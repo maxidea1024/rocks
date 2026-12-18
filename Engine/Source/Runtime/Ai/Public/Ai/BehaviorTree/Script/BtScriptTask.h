@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Ai/BehaviorTree/Script/BtScriptCallState.h>
-#include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
 #include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Pawn.h>
 #include <Meta/Annotations.h>
@@ -71,14 +71,15 @@ public:
     // 끝이다. 밖에서 중단 중이 아니면 Warning 뒤 무시한다.
     ROCKS_FUNCTION(ScriptCallable) void FinishAbort() noexcept;
 
-    // brain이 message를 받으면 task를 끝낸다(UE SetFinishOnMessage — 성공 여부는 메시지 값). 등록
+    // brain이 message 이름의 메시지를 받으면 task를 끝낸다(UE SetFinishOnMessage — 성공 여부는
+    // 메시지 값. 이름은 World 이름 pool에 넣는다 — Sparks에는 Name 타입이 없다). 이름 넣기·등록
     // 실패는 Error 로그다.
-    ROCKS_FUNCTION(ScriptCallable) void SetFinishOnMessage(Name message) noexcept;
+    ROCKS_FUNCTION(ScriptCallable) void SetFinishOnMessage(StringView message) noexcept;
 
     // requestId의 message만 받는다(UE SetFinishOnMessageWithId(FName, int32 RequestID = -1) — 값은
     // AiRequestId::FromValue(uint32 변환)라 −1은 AiRequestId::Invalid(), 아무 요청이다).
     ROCKS_FUNCTION(ScriptCallable)
-    void SetFinishOnMessageWithId(Name message, int32 requestId) noexcept;
+    void SetFinishOnMessageWithId(StringView message, int32 requestId) noexcept;
 
     // 자기 BT instance에서 이 task가 실행 중인지다(UE IsTaskExecuting — task 상태 Active).
     ROCKS_FUNCTION(ScriptCallable) bool IsTaskExecuting() const noexcept;

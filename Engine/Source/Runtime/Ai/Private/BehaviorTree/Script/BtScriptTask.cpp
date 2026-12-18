@@ -16,8 +16,6 @@ namespace {
 
 // 호출 상태가 떨어졌을 때(만들기 전·파괴 뒤) 로그의 노드 이름이다(14.12절).
 constexpr StringView DetachedScriptNodeName = "(detached)";
-// 메시지 이름을 풀지 못했을 때의 로그 글이다.
-constexpr StringView UnknownMessageName = "(unknown name)";
 // SetFinishOnMessage의 요청 id다(UE RequestID 기본 −1 — AiRequestId::Invalid(), 아무 요청).
 constexpr int32 AnyScriptRequestId = -1;
 
@@ -143,35 +141,37 @@ void BtScriptTask::FinishAbort() noexcept {
     }
 }
 
-void BtScriptTask::SetFinishOnMessage(Name message) noexcept {
+void BtScriptTask::SetFinishOnMessage(StringView message) noexcept {
     SetFinishOnMessageWithId(message, AnyScriptRequestId);
 }
 
-void BtScriptTask::SetFinishOnMessageWithId(Name message, int32 requestId) noexcept {
+void BtScriptTask::SetFinishOnMessageWithId(StringView message, int32 requestId) noexcept {
     // UE FAIRequestID(int32) 그대로 uint32로 바꾼다(−1 → Invalid, 아무 요청).
     const AiRequestId id = AiRequestId::FromValue(static_cast<uint32>(requestId));
-    ErrorCode error = ErrorCode::None;
-    const bool reached = WithScriptTaskOwner(
-        call_, [&](BehaviorTreeComponent& component, const BtRuntimeTask& node) noexcept {
-            auto waited = node.WaitForMessage(component, message, id);
-            error = waited ? ErrorCode::None : waited.Error();
-        });
-    if (!reached) {
-        error = ErrorCode::NotReady;
+
+    // 메시지 이름은 World 이름 pool에 넣는다(Sparks에는 Name 타입이 없다 — 개정 66).
+    NamePool* names = call_.world != nullptr ? call_.world->Objects().Names() : nullptr;
+    auto interned =
+        names != nullptr ? names->TryIntern(message) : Result<Name>::Failure(ErrorCode::NotReady);
+    ErrorCode error = interned ? ErrorCode::None : interned.Error();
+    if (interned) {
+        const bool reached = WithScriptTaskOwner(
+            call_, [&](BehaviorTreeComponent& component, const BtRuntimeTask& node) noexcept {
+                auto waited = node.WaitForMessage(component, interned.Value(), id);
+                error = waited ? ErrorCode::None : waited.Error();
+            });
+        if (!reached) {
+            error = ErrorCode::NotReady;
+        }
     }
 
     if (error == ErrorCode::None) {
         return;
     }
 
-    // 메시지 이름은 World 이름 pool에서 푼다(풀지 못하면 대신 글).
-    NamePool* names = call_.world != nullptr ? call_.world->Objects().Names() : nullptr;
-    auto lease = names != nullptr ? names->Acquire(message)
-                                  : Result<NameLease>::Failure(ErrorCode::NotReady);
     Log::Error(LogBehaviorTree,
                "Behavior tree script task {Node} could not wait for message {Message} ({Error})",
-               ScriptTaskNodeName(call_), lease ? lease.Value().View() : UnknownMessageName,
-               ErrorCodeName(error));
+               ScriptTaskNodeName(call_), message, ErrorCodeName(error));
 }
 
 bool BtScriptTask::IsTaskExecuting() const noexcept {

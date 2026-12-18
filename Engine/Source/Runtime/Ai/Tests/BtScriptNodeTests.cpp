@@ -89,7 +89,7 @@ constexpr StringView SchemaText =
 constexpr StringView Program = R"(class Quick : BtScriptTask {
     var Runs: int = 0;
 
-    override fn ReceiveExecute(owner: Actor?) {
+    override fn ReceiveExecute(_: Actor?) {
         Runs = Runs + 1;
         FinishExecute(true);
     }
@@ -98,7 +98,7 @@ constexpr StringView Program = R"(class Quick : BtScriptTask {
 class Failing : BtScriptTask {
     var Runs: int = 0;
 
-    override fn ReceiveExecute(owner: Actor?) {
+    override fn ReceiveExecute(_: Actor?) {
         Runs = Runs + 1;
         FinishExecute(false);
     }
@@ -112,21 +112,21 @@ class Patient : BtScriptTask {
     var Seen: int = 0;
     var AbortSeen: int = 0;
 
-    override fn ReceiveExecute(owner: Actor?) {
+    override fn ReceiveExecute(_: Actor?) {
         Runs = Runs + 1;
         if (IsTaskExecuting()) {
             Seen = 1;
         }
     }
 
-    override fn ReceiveTick(owner: Actor?, deltaSeconds: float32) {
+    override fn ReceiveTick(_: Actor?, _: float32) {
         Ticks = Ticks + 1;
         if (Ticks >= 3) {
             FinishExecute(true);
         }
     }
 
-    override fn ReceiveAbort(owner: Actor?) {
+    override fn ReceiveAbort(_: Actor?) {
         Aborts = Aborts + 1;
         if (IsTaskAborting()) {
             AbortSeen = 1;
@@ -139,11 +139,11 @@ class Yielding : BtScriptTask {
     var Runs: int = 0;
     var Aborts: int = 0;
 
-    override fn ReceiveExecute(owner: Actor?) {
+    override fn ReceiveExecute(_: Actor?) {
         Runs = Runs + 1;
     }
 
-    override fn ReceiveAbort(owner: Actor?) {
+    override fn ReceiveAbort(_: Actor?) {
         Aborts = Aborts + 1;
         FinishExecute(true);
     }
@@ -154,7 +154,7 @@ class Ticker : BtScriptTask {
     var Ticks: int = 0;
     var Last: float32 = 0.0;
 
-    override fn ReceiveTick(owner: Actor?, deltaSeconds: float32) {
+    override fn ReceiveTick(_: Actor?, deltaSeconds: float32) {
         Ticks = Ticks + 1;
         Last = deltaSeconds;
     }
@@ -169,12 +169,12 @@ class Smart : BtScriptTask {
     var Ai: int = 0;
     var Plain: int = 0;
 
-    override fn ReceiveExecuteAi(controller: AiController?, pawn: Pawn?) {
+    override fn ReceiveExecuteAi(_: AiController?, _: Pawn?) {
         Ai = Ai + 1;
         FinishExecute(true);
     }
 
-    override fn ReceiveExecute(owner: Actor?) {
+    override fn ReceiveExecute(_: Actor?) {
         Plain = Plain + 1;
         FinishExecute(true);
     }
@@ -183,7 +183,7 @@ class Smart : BtScriptTask {
 class AiOnly : BtScriptTask {
     var Ai: int = 0;
 
-    override fn ReceiveExecuteAi(controller: AiController?, pawn: Pawn?) {
+    override fn ReceiveExecuteAi(_: AiController?, _: Pawn?) {
         Ai = Ai + 1;
         FinishExecute(true);
     }
@@ -193,7 +193,7 @@ class AiOnly : BtScriptTask {
 class Quitter : BtScriptTask {
     var Runs: int = 0;
 
-    override fn ReceiveExecute(owner: Actor?) {
+    override fn ReceiveExecute(_: Actor?) {
         Runs = Runs + 1;
         FinishAbort();
     }
@@ -203,7 +203,7 @@ class Quitter : BtScriptTask {
 class Waiter : BtScriptTask {
     var Runs: int = 0;
 
-    override fn ReceiveExecute(owner: Actor?) {
+    override fn ReceiveExecute(_: Actor?) {
         Runs = Runs + 1;
     }
 }
@@ -215,19 +215,19 @@ class AiLatent : BtScriptTask {
     var Plain: int = 0;
     var Aborts: int = 0;
 
-    override fn ReceiveExecuteAi(controller: AiController?, pawn: Pawn?) {
+    override fn ReceiveExecuteAi(_: AiController?, _: Pawn?) {
         Ai = Ai + 1;
     }
 
-    override fn ReceiveTickAi(controller: AiController?, pawn: Pawn?, deltaSeconds: float32) {
+    override fn ReceiveTickAi(_: AiController?, _: Pawn?, _: float32) {
         Ticks = Ticks + 1;
     }
 
-    override fn ReceiveTick(owner: Actor?, deltaSeconds: float32) {
+    override fn ReceiveTick(_: Actor?, _: float32) {
         Plain = Plain + 1;
     }
 
-    override fn ReceiveAbortAi(controller: AiController?, pawn: Pawn?) {
+    override fn ReceiveAbortAi(_: AiController?, _: Pawn?) {
         Aborts = Aborts + 1;
     }
 }
@@ -248,7 +248,7 @@ class Looper : BtScriptTask {
     var Runs: int = 0;
     var Seen: int = 0;
 
-    override fn ReceiveExecute(owner: Actor?) {
+    override fn ReceiveExecute(_: Actor?) {
         Runs = Runs + 1;
         if (IsTaskExecuting()) {
             Seen = Seen + 1;
@@ -368,8 +368,8 @@ enum class ScriptShape : uint8 {
 // 선언한다(World 정리가 template 묶음의 시험 노드를 지우며 TreeEnv 기록을 쓴다).
 struct ScriptBtWorld {
     ScriptBtWorld() noexcept
-        : types(allocator), modules(types, allocator), schema(allocator), compiled(allocator),
-          session(allocator), reason(allocator) {
+        : types(allocator), modules(types, allocator), names(allocator), schema(allocator),
+          compiled(allocator), session(allocator), reason(allocator) {
         prepared = Prepare();
     }
 
@@ -385,9 +385,14 @@ struct ScriptBtWorld {
         }
 
         CHECK(modules.Unregister().IsOk());
+        CHECK(names.Shutdown().IsOk());
     }
 
     bool Prepare() noexcept {
+        if (!names.Initialize().IsOk()) {
+            return FailWith("names", "initialize");
+        }
+
         if (!RegisterScriptWorldTypes(modules) || !RegisterAiTypes(modules)) {
             return FailWith("register", "types");
         }
@@ -410,6 +415,7 @@ struct ScriptBtWorld {
         desc.name = "ScriptNodes";
         desc.context = {ScriptBtContext, ++scriptBtWorldsMade};
         desc.timeStep = {Frame, 0.25, 8};
+        desc.objects.names = &names;
         if (scripts) {
             desc.subsystems = ScriptOnly;
             desc.outerSubsystems = {&FindSession, &session};
@@ -589,6 +595,7 @@ struct ScriptBtWorld {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
+    NamePool names;
     StringBuilder<SchemaBytes> schema;
     Compiled compiled;
     const sparks::BytecodeModule* module = nullptr;
@@ -638,21 +645,26 @@ usize NextRuns(const ai_bt_test::TreeEnv& scene) noexcept {
 
 // template: 클래스 null·기반 자신은 거부(Error), 등록되지 않은 클래스는 template 때 받는다(해석은
 // instance 때 — AID90).
-TEST_CASE("BtScript_TemplateChecksClass") {
+TEST(BtScript_TemplateChecksClass) {
     Logs logs;
     ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
 
+    // 뿌리는 composite만 받는다 — Sequence 아래에 script node를 둔다.
     const ObjectHandle empty = scene.Tree(1);
+    const ObjectHandle emptyRoot = scene.Node<BtSequence>(empty);
     const ObjectHandle emptyTask = scene.Node<BtTaskScriptNode>(empty, ScriptNodeName);
-    REQUIRE(scene.SetRoot(empty, emptyTask));
+    REQUIRE(scene.SetRoot(empty, emptyRoot));
+    REQUIRE(scene.AddChild(emptyRoot, emptyTask));
     auto noClass = scene.Build(empty);
     CHECK(!noClass);
     CHECK(logs.Contains("Behavior tree script node Script has no script class"));
 
     const ObjectHandle based = scene.Tree(2);
+    const ObjectHandle baseRoot = scene.Node<BtSequence>(based);
     const ObjectHandle baseTask = scene.Node<BtTaskScriptNode>(based, ScriptNodeName);
-    REQUIRE(scene.SetRoot(based, baseTask));
+    REQUIRE(scene.SetRoot(based, baseRoot));
+    REQUIRE(scene.AddChild(baseRoot, baseTask));
     scene.Get<BtTaskScriptNode>(baseTask)->scriptClass = ClassRef<BtScriptTask>::Of<BtScriptTask>();
     auto baseClass = scene.Build(based);
     CHECK(!baseClass);
@@ -666,7 +678,7 @@ TEST_CASE("BtScript_TemplateChecksClass") {
 
 // 실행 안 FinishExecute(true)는 그 호출의 결과다(Sequence가 Next로 간다). 객체는 component 아래
 // 하나이고 정지가 파괴한다.
-TEST_CASE("BtScript_ExecuteFinishesInCall") {
+TEST(BtScript_ExecuteFinishesInCall) {
     Logs logs;
     ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
@@ -695,9 +707,9 @@ TEST_CASE("BtScript_ExecuteFinishesInCall") {
     CHECK(logs.Warnings() == 0);
 }
 
-// 실행 안 FinishExecute(false)·FinishAbort는 실패·Aborted다(Selector가 Next로 간다). 구현이 없으면
-// 실패다.
-TEST_CASE("BtScript_FailureResults") {
+// 실행 안 FinishExecute(false)는 실패다(Selector가 Next로 간다). 구현이 없어도 실패다.
+// FinishAbort는 Aborted라 다음 실행을 요청하지 않는다(UE) — 트리가 그 자리에 멈춘다.
+TEST(BtScript_FailureResults) {
     Logs logs;
     ai_bt_test::TreeEnv failScene;
     ai_bt_test::TreeEnv idleScene;
@@ -720,19 +732,28 @@ TEST_CASE("BtScript_FailureResults") {
     const ObjectHandle quitBrain = world.ActorBrain();
     REQUIRE(world.StartTree(failBrain, failing.set));
     REQUIRE(world.StartTree(idleBrain, idle.set));
-    REQUIRE(world.StartTree(quitBrain, quitting.set));
+    REQUIRE(world.StartTree(quitBrain, quitting.set, BtExecutionMode::Looped));
     REQUIRE(world.RunUntil([&] {
-        return NextRuns(failScene) == 1 && NextRuns(idleScene) == 1 && NextRuns(quitScene) == 1;
+        auto quits = world.ReadInt(world.NodeObject(quitBrain), QuitterRunsId);
+        return NextRuns(failScene) == 1 && NextRuns(idleScene) == 1 && quits && quits.Value() == 1;
     }));
     CHECK(world.IntIs(world.NodeObject(failBrain), FailingRunsId, 1));
     CHECK(world.IntIs(world.NodeObject(idleBrain), IdleRunsId, 0));
-    CHECK(world.IntIs(world.NodeObject(quitBrain), QuitterRunsId, 1));
+
+    // Aborted는 다음 실행을 요청하지 않는다(UE RequestExecution(LastResult)는 Aborted·InProgress를
+    // 거른다) — Looped여도 다시 시작하지 않고 Next도 돌지 않으며 트리는 멈춘 채 객체가 남는다.
+    world.Frames(3);
+    const ObjectHandle quitNode = world.NodeObject(quitBrain);
+    CHECK(world.IntIs(quitNode, QuitterRunsId, 1));
+    CHECK(NextRuns(quitScene) == 0);
+    CHECK(world.Status(quitBrain, ScriptNodeName) == BtTaskStatus::Inactive);
+    CHECK(world.Alive(quitNode));
     CHECK(logs.Warnings() == 0);
 }
 
 // latent: 실행 뒤 실행 중으로 남고(실행 안에서 IsTaskExecuting 참) tick 셋째의 FinishExecute로
 // 끝난다. 끝난 뒤 FinishExecute·FinishAbort는 Warning 뒤 무시다(AID84).
-TEST_CASE("BtScript_LatentTickFinish") {
+TEST(BtScript_LatentTickFinish) {
     Logs logs;
     ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
@@ -767,7 +788,7 @@ TEST_CASE("BtScript_LatentTickFinish") {
 // 중단: 구현이 있으면 FinishAbort까지 중단 중이다(C++가 부른다 — ReceiveAbort 안 IsTaskAborting
 // 참). 중단 안 FinishExecute는 바로 끝낸다(UE — 중단 결과 Succeeded). 중단 중 강제 정지는 객체를
 // 파괴한다.
-TEST_CASE("BtScript_AbortPaths") {
+TEST(BtScript_AbortPaths) {
     Logs logs;
     ai_bt_test::TreeEnv patientScene;
     ai_bt_test::TreeEnv yieldScene;
@@ -808,6 +829,10 @@ TEST_CASE("BtScript_AbortPaths") {
         task.FinishAbort();
     }));
     CHECK(world.Status(brain, ScriptNodeName) == BtTaskStatus::Inactive);
+
+    // 기다리던 정지는 다음 tick이 마친다(UE bDeferredStopTree 대응 — requestedStop_).
+    CHECK(world.NodeObjectCount(brain) == 1);
+    world.Frames(1);
     CHECK(world.NodeObjectCount(brain) == 0);
     CHECK(!world.Alive(node));
 
@@ -834,7 +859,7 @@ TEST_CASE("BtScript_AbortPaths") {
 
 // tick 간격: 기본(−1)은 매 frame 그 dt, 0.04 s는 첫 tick(지난 시간 interval + dt) 뒤 3 frame마다
 // 3 frame의 지난 시간이다(UE FIntervalCountdown).
-TEST_CASE("BtScript_TickInterval") {
+TEST(BtScript_TickInterval) {
     Logs logs;
     ai_bt_test::TreeEnv everyScene;
     ai_bt_test::TreeEnv spacedScene;
@@ -871,7 +896,7 @@ TEST_CASE("BtScript_TickInterval") {
 
 // AI 버전: 주인이 AiController면 AI 버전(실행·tick·중단), 일반 Actor면 일반 버전이다. AI 버전만
 // 있고 주인이 일반 Actor면 아무것도 부르지 않고 실행 중으로 남으며 Warning 한 번이다(AID92).
-TEST_CASE("BtScript_AiVersion") {
+TEST(BtScript_AiVersion) {
     Logs logs;
     ai_bt_test::TreeEnv smartScene;
     ai_bt_test::TreeEnv plainScene;
@@ -930,6 +955,7 @@ TEST_CASE("BtScript_AiVersion") {
     CHECK(world.IntIs(latentNode, AiLatentAbortsId, 1));
     CHECK(world.Status(latentBrain, ScriptNodeName) == BtTaskStatus::Aborting);
     CHECK(world.OnTask(latentNode, [](BtScriptTask& task) noexcept { task.FinishAbort(); }));
+    world.Frames(1);
     CHECK(world.NodeObjectCount(latentBrain) == 0);
 
     world.Frames(3);
@@ -941,7 +967,7 @@ TEST_CASE("BtScript_AiVersion") {
 
 // 재정의 안 `base.ReceiveExecute`는 C++ 빈 본문을 부를 뿐이다 — 스크립트의 FinishExecute(true)가
 // 결과다(AID98).
-TEST_CASE("BtScript_BaseCallKeepsResult") {
+TEST(BtScript_BaseCallKeepsResult) {
     Logs logs;
     ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
@@ -960,7 +986,7 @@ TEST_CASE("BtScript_BaseCallKeepsResult") {
 
 // 메시지로 끝내기: SetFinishOnMessageWithId는 그 요청 id만, SetFinishOnMessage는 아무 요청이다
 // (UE RequestID −1).
-TEST_CASE("BtScript_MessageFinish") {
+TEST(BtScript_MessageFinish) {
     Logs logs;
     ai_bt_test::TreeEnv idScene;
     ai_bt_test::TreeEnv anyScene;
@@ -986,10 +1012,10 @@ TEST_CASE("BtScript_MessageFinish") {
     }));
     CHECK(world.IntIs(world.NodeObject(idBrain), WaiterRunsId, 1));
     CHECK(world.OnTask(world.NodeObject(idBrain), [&](BtScriptTask& task) noexcept {
-        task.SetFinishOnMessageWithId(done, WaitedRequest);
+        task.SetFinishOnMessageWithId(MessageName, WaitedRequest);
     }));
     CHECK(world.OnTask(world.NodeObject(anyBrain),
-                       [&](BtScriptTask& task) noexcept { task.SetFinishOnMessage(done); }));
+                       [](BtScriptTask& task) noexcept { task.SetFinishOnMessage(MessageName); }));
 
     // 다른 요청 id는 끝내지 않는다.
     SendAiMessage(*world.world, idBrain,
@@ -1010,7 +1036,7 @@ TEST_CASE("BtScript_MessageFinish") {
 
 // 하위 트리: 내릴 때 보관하고 다시 들어가면 같은 객체를 되살린다(필드 유지·문맥 다시 채움 — 자기
 // instance로 IsTaskExecuting 참). 정지는 한 번만 파괴한다(보관 사본 정리 — AID96).
-TEST_CASE("BtScript_SubtreeKeepsObject") {
+TEST(BtScript_SubtreeKeepsObject) {
     Logs logs;
     ai_bt_test::TreeEnv scene;
     REQUIRE(scene.registered);
@@ -1065,7 +1091,7 @@ TEST_CASE("BtScript_SubtreeKeepsObject") {
 }
 
 // 만들기 실패: 등록되지 않은 클래스와 스크립트 session이 없는 World는 Error 뒤 task 실패다(AID91).
-TEST_CASE("BtScript_CreateFailureFails") {
+TEST(BtScript_CreateFailureFails) {
     Logs logs;
     ai_bt_test::TreeEnv scene;
     ai_bt_test::TreeEnv bareScene;
