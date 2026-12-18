@@ -87,6 +87,25 @@ inline constexpr AssetId PlumeEngineScriptDistanceBasedFalloffId{
 inline constexpr Guid PlumeEngineScriptDistanceBasedFalloffVersionId{0xb5a12845da0e4499ull,
                                                                      0xb8d1674937acce09ull};
 
+// 색 라이브러리 함수(Functions/LinearColor/ — 06.12.17절 PU4f2d2)다.
+// HSV To RGB: 색상·채도·명도(묶은 색 또는 따로 넷)를 선형 색으로.
+inline constexpr AssetId PlumeEngineScriptHSVToRGBId{
+    Guid{0x7f699a4dcfae453full, 0xa6e32a5a3f1ae437ull}};
+inline constexpr Guid PlumeEngineScriptHSVToRGBVersionId{0xfa811e1bc6744f74ull,
+                                                         0xa63c56671b62a72cull};
+
+// Hue Shift Linear Color: 선형 색의 색상 돌리기(한 바퀴 비율)와 채도·명도 배율.
+inline constexpr AssetId PlumeEngineScriptHueShiftLinearColorId{
+    Guid{0xe1270e8521e34a7full, 0x922b788c1e1612f4ull}};
+inline constexpr Guid PlumeEngineScriptHueShiftLinearColorVersionId{0xe3b0663eb4674261ull,
+                                                                    0xb94e38e1600c1815ull};
+
+// RGB To HSV: 선형 색을 색상(한 바퀴 비율)·채도·명도로(알파는 그대로).
+inline constexpr AssetId PlumeEngineScriptRGBToHSVId{
+    Guid{0x222061943b954eb8ull, 0xab4b31eb806a42c3ull}};
+inline constexpr Guid PlumeEngineScriptRGBToHSVVersionId{0x8a54bcd572dc4b82ull,
+                                                         0xb2ad87c456c938d0ull};
+
 // 회전 라이브러리 함수(Functions/Rotation/ — 06.12.15절 PU4f2b2)다.
 // Angle Unit Converter: 도·정규화 각(1 = 360도)·라디안 사이 각 바꾸기.
 inline constexpr AssetId PlumeEngineScriptAngleUnitConverterId{
@@ -185,6 +204,15 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
      "/Engine/Plume/Functions/DirectionAndLengthSafe",
      "SourceArt/Plume/Functions/DirectionAndLengthSafe.rplumescript"},
+    {PlumeEngineScriptHSVToRGBId, PlumeEngineScriptHSVToRGBVersionId,
+     "/Engine/Plume/Functions/LinearColor/HSVToRGB",
+     "SourceArt/Plume/Functions/LinearColor/HSVToRGB.rplumescript"},
+    {PlumeEngineScriptHueShiftLinearColorId, PlumeEngineScriptHueShiftLinearColorVersionId,
+     "/Engine/Plume/Functions/LinearColor/HueShiftLinearColor",
+     "SourceArt/Plume/Functions/LinearColor/HueShiftLinearColor.rplumescript"},
+    {PlumeEngineScriptRGBToHSVId, PlumeEngineScriptRGBToHSVVersionId,
+     "/Engine/Plume/Functions/LinearColor/RGBToHSV",
+     "SourceArt/Plume/Functions/LinearColor/RGBToHSV.rplumescript"},
     {PlumeEngineScriptSimulationPositionId, PlumeEngineScriptSimulationPositionVersionId,
      "/Engine/Plume/Functions/Localspace/SimulationPosition",
      "SourceArt/Plume/Functions/Localspace/SimulationPosition.rplumescript"},
