@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <PlumeCompiler/PlumeCompileVariable.h>
 #include <PlumeCompiler/PlumeCompilerVersion.h>
+#include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 #include <PlumeSchema/PlumeStaticSwitchNodeProperties.h>
 #include <TestSupport/Test.h>
 
@@ -18,8 +19,8 @@ namespace {
 constexpr usize EntryRows = 2;
 constexpr uint64 EntryModuleScript = 1;
 constexpr uint64 EntryInnerScript = 2;
-// PU4f2d1b가 올린 컴파일러 판이다(호출 입구 평가·PUD108).
-constexpr uint32 EntryCompilerVersion = 9;
+// PU4f2d1b가 올린 컴파일러 판이다(호출 입구 평가·PUD108, 구현 리뷰 반영의 걷기 — 10).
+constexpr uint32 EntryCompilerVersion = 10;
 constexpr float EntryRandomMax = 1.0f;
 constexpr int32 EntrySeeds[] = {7, 11, 13};
 constexpr StringView EntrySeedPins[] = {"Seed 1", "Seed 2", "Seed 3"};
@@ -401,6 +402,82 @@ TEST(PlumeCompiler_EntryAttributeModesBlocked) {
         CHECK(OnlyMessage(EntryCompile(env, scripts, PlumeScriptRole::ParticleSpawn),
                           PlumeCompileMessageCode::UnsupportedFeature, "Particles.UniqueID"));
     }
+}
+
+TEST(PlumeCompiler_EntryCodeUnlinkedMapSkipsInputs) {
+    // 맵 핀이 연결되지 않은 코드 노드는 값 입력도 히스토리에 걷지 않는다(UE 코드 노드는 함수 호출
+    // 히스토리를 물려받아 맵 핀이 비면 입력 방문 전에 돌아간다). 그래서 그 입력의 MapGet(저장 값
+    // EntryUnknownStored)이 아니라 뒤 MapGet(저장 값 EntryStored)이 첫 접촉이고, 입구 값이 두
+    // 읽기 모두의 값이다.
+    ScriptEnv env;
+    ScriptDoc callee(env);
+    const ModuleShell shell = MakeModuleShell(callee);
+    PlumeCustomCodeNodeProperties properties(env.allocator);
+    Need(properties.code.TryAssign("Out = In;").IsOk(), "code text failed");
+    env.Pins(properties.inputs, {{"Map", "parameterMap"}, {"In", "float"}});
+    env.Pins(properties.outputs, {{"Out", "float"}});
+    const Guid code = callee.Add(PlumeNodeKind::CustomCode, properties);
+    const Guid early = callee.MapGet({{"Local.Module.Y", "float"}});
+    callee.SetValue(early, "Local.Module.Y Default", FloatBytes({EntryUnknownStored}));
+    const Guid setMass = callee.MapSet({{"Particles.Mass", "float"}});
+    const Guid late = callee.MapGet({{"Local.Module.Y", "float"}});
+    callee.SetValue(late, "Local.Module.Y Default", FloatBytes({EntryStored}));
+    const Guid setAge = callee.MapSet({{"Particles.Age", "float"}});
+    callee.Connect(shell.map, "Output", early, "Source");
+    callee.Connect(early, "Local.Module.Y", code, "In");
+    callee.Connect(shell.map, "Output", setMass, "Source");
+    callee.Connect(code, "Out", setMass, "Particles.Mass");
+    callee.Connect(setMass, "Dest", late, "Source");
+    callee.Connect(setMass, "Dest", setAge, "Source");
+    callee.Connect(late, "Local.Module.Y", setAge, "Particles.Age");
+    callee.Connect(setAge, "Dest", shell.output, "Source");
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(EntryModuleScript), callee, Span<const PlumeCompileVariable>());
+    const PlumeCompiledScript compiled =
+        EntryCompile(env, scripts, PlumeScriptRole::ParticleUpdate);
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    CHECK(EntryRun(compiled, "Particles.Age") == EntryStored);
+    CHECK(EntryRun(compiled, "Particles.Mass") == EntryStored);
+}
+
+TEST(PlumeCompiler_EntryDisabledCallWalksInputs) {
+    // 비활성 호출도 히스토리는 값 입력을 먼저 걷고 맵을 우회한다(UE 함수 호출 히스토리 — 입력 방문
+    // 뒤 RouteParameterMapAroundMe). 그래서 그 입력의 MapGet(저장 값 EntryUnknownStored)이 첫
+    // 접촉이다. 비활성 호출은 낮추지 않지만, 뒤 MapGet(저장 값 EntryStored)도 입구가 정한 그
+    // 값을 읽는다.
+    ScriptEnv env;
+    ScriptDoc callee(env);
+    const ModuleShell shell = MakeModuleShell(callee);
+    const Guid early = callee.MapGet({{"Local.Module.Y", "float"}});
+    callee.SetValue(early, "Local.Module.Y Default", FloatBytes({EntryUnknownStored}));
+    const Guid off =
+        ModuleCall(callee, "Off", CallScriptId(EntryInnerScript), {{"Value", "float"}});
+    callee.Disable(off);
+    const Guid late = callee.MapGet({{"Local.Module.Y", "float"}});
+    callee.SetValue(late, "Local.Module.Y Default", FloatBytes({EntryStored}));
+    const Guid setAge = callee.MapSet({{"Particles.Age", "float"}});
+    callee.Connect(shell.map, "Output", early, "Source");
+    callee.Connect(shell.map, "Output", off, "Source");
+    callee.Connect(early, "Local.Module.Y", off, "Value");
+    callee.Connect(off, "Dest", late, "Source");
+    callee.Connect(off, "Dest", setAge, "Source");
+    callee.Connect(late, "Local.Module.Y", setAge, "Particles.Age");
+    callee.Connect(setAge, "Dest", shell.output, "Source");
+    ScriptDoc inner(env);
+    {
+        const ModuleShell innerShell = MakeModuleShell(inner);
+        inner.Connect(innerShell.map, "Output", innerShell.output, "Source");
+    }
+
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(EntryModuleScript), callee, Span<const PlumeCompileVariable>());
+    scripts.Add(CallScriptId(EntryInnerScript), inner, Span<const PlumeCompileVariable>());
+    const PlumeCompiledScript compiled =
+        EntryCompile(env, scripts, PlumeScriptRole::ParticleUpdate);
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    CHECK(EntryRun(compiled, "Particles.Age") == EntryUnknownStored);
 }
 
 TEST(PlumeCompiler_CompilerVersionFollowsEntry) {

@@ -1,0 +1,463 @@
+#include "StateTreeCompilerInternal.h"
+#include "StateTreeLog.h"
+
+#include <Base/NumericLimits.h>
+#include <Object/TypeLease.h>
+#include <Object/TypeRegistry.h>
+#include <StateTree/Runtime/StateTreeRuntimeTask.h>
+#include <StateTree/StateTreeCompactParameters.generated.h>
+#include <StateTree/StateTreeCompactParameters.h>
+#include <StateTree/StateTreeEvaluator.generated.h>
+#include <StateTree/StateTreeNode.generated.h>
+#include <StateTree/StateTreeTask.generated.h>
+
+// StateTree 컴파일의 evaluator·전역 task·상태 task·매개변수 자리·노드 하나·완료 mask다(UE
+// CreateEvaluators·CreateGlobalTasks·CreateStateTasksAndParameters·CreateNode·CreateTask·
+// MakeCompletionTasksMask — Docs/Design/StateTree 3.7절 2·3·4·7, 3.8절).
+namespace rocks {
+
+namespace {
+
+// template 노드 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
+constexpr usize StateTreeMaxNodes = StateTreeIndex16::InvalidValue;
+
+// instance 기본값 표 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
+constexpr usize StateTreeMaxInstanceTemplates = StateTreeIndex16::InvalidValue;
+
+// 완료 mask 한 칸의 bit 수다(UE FStateTreeTasksCompletionStatus::FMaskType = uint32).
+constexpr uint32 StateTreeCompletionMaskBits = 32;
+
+// 상태 하나의 활성 자리 수는 매개변수 하나 + task(≤ 32)라 uint8에 늘 든다(3.7절 4 — SR3가 필요
+// event 자리를 더해도 그렇다).
+static_assert(1 + StateTreeMaxTasksPerGroup + 1 <= NumericLimits<uint8>::Max());
+
+} // namespace
+
+void StateTreeCompiler::CompletionTasks::Add(const StateTreeTask& task) noexcept {
+    // 켜져 있고 완료에 드는 task만 bit를 세운다(UE MakeCompletionTasksMask).
+    if (task.taskEnabled && task.consideredForCompletion && count < StateTreeCompletionMaskBits) {
+        consideredMask |= 1u << count;
+    }
+
+    if (task.taskEnabled) {
+        ++enabledCount;
+    }
+
+    ++count;
+}
+
+StateTreeCompiler::CompletionMask
+StateTreeCompiler::MakeCompletionMask(uint32 startBit, const CompletionTasks& tasks,
+                                      const DiagnosticPlace& where) noexcept {
+    // 완료에 드는 task가 없으면 묶음 자신의 bit를 task bit들 위(상대 위치 N)에 세운다.
+    uint32 mask = tasks.consideredMask;
+    uint32 needed = tasks.count;
+    if (mask == 0) {
+        needed = tasks.count + 1;
+        if (tasks.count < StateTreeCompletionMaskBits) {
+            mask = 1u << tasks.count;
+        }
+    }
+
+    CompletionMask made;
+    made.endBit = startBit;
+    // UE는 33 bit를 밀어 자기 bit를 잃는다(mask 0 — SRD21).
+    if (needed > StateTreeCompletionMaskBits) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Where} needs more than {Limit} completion bits",
+                   AssetName(), WhereText(where).View(), StateTreeCompletionMaskBits);
+        Fail(ErrorCode::CapacityExceeded);
+        return made;
+    }
+
+    const uint32 startBuffer = startBit / StateTreeCompletionMaskBits;
+    const uint32 endBit = startBit + needed;
+    const uint32 lastBuffer = (endBit - 1) / StateTreeCompletionMaskBits;
+    if (lastBuffer != startBuffer) {
+        // 다음 uint32의 0 bit에서 시작한다.
+        made.mask = mask;
+        made.bufferIndex = static_cast<uint8>(lastBuffer);
+        made.bitsOffset = 0;
+        made.endBit = lastBuffer * StateTreeCompletionMaskBits + needed;
+    } else {
+        const uint32 offset = startBit % StateTreeCompletionMaskBits;
+        made.mask = mask << offset;
+        made.bufferIndex = static_cast<uint8>(startBuffer);
+        made.bitsOffset = static_cast<uint8>(offset);
+        made.endBit = endBit;
+    }
+
+    return made;
+}
+
+Result<void> StateTreeCompiler::CreateEvaluators() noexcept {
+    template_->evaluatorsBegin_ = static_cast<uint16>(template_->nodes_.Size());
+    for (const ObjectHandle handle : tree_.object->evaluators.View()) {
+        if (handle.IsNull()) {
+            Log::Warning(LogStateTree, "State Tree ({Asset}) has a missing evaluator", AssetName());
+            continue;
+        }
+
+        auto opened = Open<StateTreeEvaluator>(handle);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        // 전역 자리 번호 = 지금까지의 전역 자리 수다(instance 없는 노드는 자리가 없다 — 3.8절).
+        const StateTreeDataHandle slot{StateTreeDataSourceType::GlobalInstanceData,
+                                       template_->globalInstanceDataNum_,
+                                       StateTreeStateHandle::Invalid()};
+        auto created =
+            CreateNode(handle, *opened.Value().object, StateTreeNodeKind::Evaluator, slot);
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        if (created.Value() != nullptr && created.Value()->instanceDataHandle_.IsValid()) {
+            ++template_->globalInstanceDataNum_;
+        }
+    }
+
+    template_->evaluatorsNum_ =
+        static_cast<uint16>(template_->nodes_.Size() - template_->evaluatorsBegin_);
+    return EndStage();
+}
+
+Result<void> StateTreeCompiler::CreateGlobalTasks() noexcept {
+    template_->globalTasksBegin_ = static_cast<uint16>(template_->nodes_.Size());
+    CompletionTasks completion;
+    for (const ObjectHandle handle : tree_.object->globalTasks.View()) {
+        if (handle.IsNull()) {
+            Log::Warning(LogStateTree, "State Tree ({Asset}) has a missing global task",
+                         AssetName());
+            continue;
+        }
+
+        auto opened = Open<StateTreeTask>(handle);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        const StateTreeTask& task = *opened.Value().object;
+        if (completion.count == StateTreeMaxTasksPerGroup) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) exceeds the maximum number of global tasks ({Limit})",
+                       AssetName(), StateTreeMaxTasksPerGroup);
+            Fail(ErrorCode::CapacityExceeded);
+            break;
+        }
+
+        const StateTreeDataHandle slot{StateTreeDataSourceType::GlobalInstanceData,
+                                       template_->globalInstanceDataNum_,
+                                       StateTreeStateHandle::Invalid()};
+        auto created = CreateTask(handle, task, slot);
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        if (created.Value() != nullptr && created.Value()->instanceDataHandle_.IsValid()) {
+            ++template_->globalInstanceDataNum_;
+        }
+
+        completion.Add(task);
+    }
+
+    template_->globalTasksNum_ =
+        static_cast<uint16>(template_->nodes_.Size() - template_->globalTasksBegin_);
+    // 전역 task는 시작 bit 0이다(0개여도 자기 bit 하나를 쓴다 — 3.7절).
+    const CompletionMask mask = MakeCompletionMask(0, completion, DiagnosticPlace{});
+    template_->completionGlobalTasksMask_ = mask.mask;
+    globalCompletionEndBit_ = mask.endBit;
+    return EndStage();
+}
+
+Result<void> StateTreeCompiler::CreateStateTasksAndParameters() noexcept {
+    for (usize index = 0; index < stateBuilds_.Size(); ++index) {
+        auto created = CreateStateTasks(static_cast<uint16>(index));
+        if (!created) {
+            return created;
+        }
+    }
+
+    return EndStage();
+}
+
+Result<void> StateTreeCompiler::CreateStateTasks(uint16 stateIndex) noexcept {
+    StateBuild& build = stateBuilds_[stateIndex];
+    const StateTreeState& state = *build.source.object;
+    StateTreeCompactState& compact = template_->states_[stateIndex];
+
+    // 활성 자리 첫 번호와 완료 시작 bit는 편집 부모가 아니라 frame 안 부모를 따른다(활성 경로
+    // 하나의 자리가 이어진다 — 3.7절 4).
+    uint32 startBit = globalCompletionEndBit_;
+    if (compact.parent.IsValid()) {
+        const StateBuild& parent = stateBuilds_[compact.parent.index];
+        build.firstSlot = static_cast<uint16>(
+            parent.firstSlot + template_->states_[compact.parent.index].instanceDataNum);
+        startBit = parent.completionEndBit;
+    }
+
+    // 매개변수 자리가 늘 첫 자리다(UE FCompactStateTreeParameters — 3.8절).
+    auto parametersType =
+        assets_.Types().AcquireStructByNative(NativeTypeKey<StateTreeCompactParameters>());
+    if (!parametersType) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) parameter type can't be acquired ({Code})",
+                   AssetName(), ErrorCodeName(parametersType.Error()));
+        return Result<void>::Failure(parametersType.Error());
+    }
+
+    auto parameters =
+        StateTreeInstanceValue::TryMakeDefault(Move(parametersType.Value()), allocator_);
+    if (!parameters) {
+        return Result<void>::Failure(parameters.Error());
+    }
+
+    auto parameterTemplate = AddInstanceTemplate(Move(parameters.Value()));
+    if (!parameterTemplate) {
+        return Result<void>::Failure(parameterTemplate.Error());
+    }
+
+    const StateTreeStateHandle self{stateIndex};
+    compact.parameterTemplateIndex = parameterTemplate.Value();
+    compact.parameterDataHandle =
+        StateTreeDataHandle{StateTreeDataSourceType::StateParameterData, build.firstSlot, self};
+    uint32 slotCount = 1;
+
+    compact.tasksBegin = static_cast<uint16>(template_->nodes_.Size());
+    CompletionTasks completion;
+    for (const ObjectHandle handle : state.tasks.View()) {
+        if (handle.IsNull()) {
+            Log::Warning(LogStateTree, "State Tree ({Asset}) state ({State}) has a missing task",
+                         AssetName(), StateLabel(stateIndex).View());
+            continue;
+        }
+
+        auto opened = Open<StateTreeTask>(handle);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        const StateTreeTask& task = *opened.Value().object;
+        if (completion.count == StateTreeMaxTasksPerGroup) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) state ({State}) exceeds the maximum number of tasks "
+                       "({Limit})",
+                       AssetName(), StateLabel(stateIndex).View(), StateTreeMaxTasksPerGroup);
+            Fail(ErrorCode::CapacityExceeded);
+            break;
+        }
+
+        // 빈 참조가 아닌 task는 instance가 없어도 자리 하나를 차지한다(UE InstanceDataIndex++).
+        const StateTreeDataHandle slot{StateTreeDataSourceType::ActiveInstanceData,
+                                       static_cast<uint16>(build.firstSlot + slotCount), self};
+        auto created = CreateTask(handle, task, slot);
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        ++slotCount;
+        completion.Add(task);
+    }
+
+    compact.tasksNum = static_cast<uint8>(template_->nodes_.Size() - compact.tasksBegin);
+    compact.enabledTasksNum = completion.enabledCount;
+    compact.instanceDataNum = static_cast<uint8>(slotCount);
+
+    const CompletionMask mask =
+        MakeCompletionMask(startBit, completion, DiagnosticPlace{stateIndex, ObjectHandle{}});
+    compact.completionTasksMask = mask.mask;
+    compact.completionTasksMaskBufferIndex = mask.bufferIndex;
+    compact.completionTasksMaskBitsOffset = mask.bitsOffset;
+    build.completionEndBit = mask.endBit;
+    StateTreeCompactFrame& frame = template_->frames_[build.frame];
+    if (frame.numberOfTasksStatusMasks < mask.bufferIndex + 1) {
+        frame.numberOfTasksStatusMasks = static_cast<uint8>(mask.bufferIndex + 1);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateTask(ObjectHandle handle,
+                                                            const StateTreeTask& task,
+                                                            StateTreeDataHandle slot) noexcept {
+    auto created = CreateNode(handle, task, StateTreeNodeKind::Task, slot);
+    if (created && created.Value() != nullptr) {
+        auto* runtime = static_cast<StateTreeRuntimeTask*>(created.Value());
+        runtime->taskEnabled_ = task.taskEnabled;
+        runtime->transitionHandlingPriority_ = task.transitionHandlingPriority;
+    }
+
+    return created;
+}
+
+Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
+                                                            const StateTreeNode& node,
+                                                            StateTreeNodeKind kind,
+                                                            StateTreeDataHandle slot) noexcept {
+    using Created = Result<StateTreeRuntimeNode*>;
+    // 노드 번호가 넘치면 이어 갈 번호가 없으므로 바로 멈춘다.
+    if (template_->nodes_.Size() >= StateTreeMaxNodes) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) has more than {Limit} nodes", AssetName(),
+                   StateTreeMaxNodes);
+        Fail(ErrorCode::CapacityExceeded);
+        return Created::Failure(error_);
+    }
+
+    auto type = assets_.AcquireType(access_, handle);
+    if (!type) {
+        LogBorrowFailure(type.Error());
+        return Created::Failure(type.Error());
+    }
+
+    // 이름 글자: 에셋 name, 비면 클래스 도구 이름이다.
+    NodeText text;
+    text.begin = static_cast<uint32>(template_->text_.ByteCount());
+    if (!node.name.IsNone()) {
+        auto appended = AppendNodeName(node.name, template_->text_);
+        if (!appended) {
+            return Created::Failure(appended.Error());
+        }
+    } else {
+        const TypeSchema& schema = type.Value().Schema();
+        const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
+        auto appended = template_->text_.TryAppend(StringView(name.Data(), name.Size()));
+        if (!appended) {
+            return Created::Failure(appended.Error());
+        }
+    }
+
+    text.size = static_cast<uint32>(template_->text_.ByteCount()) - text.begin;
+    const StringView nodeName(template_->text_.Data() + text.begin, text.size);
+
+    // 노드 하나가 두 자리에 놓이면 Error다(UE는 Instanced 복제라 생기지 않는다 — SRD20).
+    auto used = usedObjects_.Add(handle);
+    if (!used) {
+        return Created::Failure(used.Error());
+    }
+
+    if (used.Value() == InsertOutcome::AlreadyPresent) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) node ({Node}) is used twice", AssetName(),
+                   nodeName);
+        Fail(ErrorCode::InvalidArgument);
+        return Created::Success(nullptr);
+    }
+
+    context_.nodeName_ = nodeName;
+    auto made = node.CreateRuntimeNode(context_);
+    context_.nodeName_ = StringView();
+    if (!made || made.Value().Get() == nullptr) {
+        const ErrorCode code = made ? ErrorCode::InvalidArgument : made.Error();
+        Log::Error(LogStateTree, "State Tree ({Asset}) node ({Node}) can't be created: {Error}",
+                   AssetName(), nodeName, ErrorCodeName(code));
+        Fail(code);
+        return Created::Success(nullptr);
+    }
+
+    if (made.Value()->Kind() != kind) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) node ({Node}) created a runtime node of another kind",
+                   AssetName(), nodeName);
+        Fail(ErrorCode::InvalidArgument);
+        return Created::Success(nullptr);
+    }
+
+    StateTreeRuntimeNode* runtime = made.Value().Get();
+    const uint16 nodeIndex = static_cast<uint16>(template_->nodes_.Size());
+    runtime->nodeIndex_ = nodeIndex;
+    runtime->nodeId_ = node.id;
+    runtime->nodeType_ = type.Value().Id();
+    auto pushedText = nodeTexts_.TryPushBack(text);
+    if (!pushedText) {
+        return Created::Failure(pushedText.Error());
+    }
+
+    auto pushedNode = template_->nodes_.TryPushBack(Move(made.Value()));
+    if (!pushedNode) {
+        static_cast<void>(nodeTexts_.TryPopBack());
+        return Created::Failure(pushedNode.Error());
+    }
+
+    auto pushedId = template_->nodeIds_.TryPushBack(StateTreeTemplate::IdEntry{node.id, nodeIndex});
+    if (!pushedId) {
+        return Created::Failure(pushedId.Error());
+    }
+
+    auto copied = CopyInstanceDefaults(node, *runtime, nodeName, slot);
+    if (!copied) {
+        return Created::Failure(copied.Error());
+    }
+
+    return Created::Success(runtime);
+}
+
+// instance 기본값을 template 표에 복사하고 자리 handle을 준다(3.8절). instance가 없는 노드는
+// handle과 기본값 번호가 무효로 남는다.
+Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
+                                                     StateTreeRuntimeNode& runtime,
+                                                     StringView nodeName,
+                                                     StateTreeDataHandle slot) noexcept {
+    const StateTreeInstanceDefaults defaults = node.InstanceDefaults();
+    if (defaults.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto type = assets_.Types().AcquireValueType(defaults.type, TypeKind::Struct);
+    if (!type) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) node ({Node}) instance data type {Type} can't be "
+                   "acquired ({Code})",
+                   AssetName(), nodeName, defaults.type, ErrorCodeName(type.Error()));
+        Fail(type.Error());
+        return Result<void>::Success();
+    }
+
+    // 강한 참조·Registry 컨테이너 멤버가 있는 형식은 복사 op가 없다(SRD17).
+    if (type.Value().StructOps().copy == nullptr) {
+        const TypeSchema& schema = type.Value().Schema();
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) node ({Node}) instance data type {Type} can't be copied",
+                   AssetName(), nodeName, StringView(schema.name.Data(), schema.name.Size()));
+        Fail(ErrorCode::Unsupported);
+        return Result<void>::Success();
+    }
+
+    auto value =
+        StateTreeInstanceValue::TryMakeCopy(Move(type.Value()), defaults.value, allocator_);
+    if (!value) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) node ({Node}) instance data can't be copied ({Code})",
+                   AssetName(), nodeName, ErrorCodeName(value.Error()));
+        return Result<void>::Failure(value.Error());
+    }
+
+    auto added = AddInstanceTemplate(Move(value.Value()));
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    runtime.instanceTemplateIndex_ = added.Value();
+    runtime.instanceDataHandle_ = slot;
+    return Result<void>::Success();
+}
+
+Result<StateTreeIndex16>
+StateTreeCompiler::AddInstanceTemplate(StateTreeInstanceValue value) noexcept {
+    using Added = Result<StateTreeIndex16>;
+    Array<StateTreeInstanceValue>& table = template_->instanceTemplates_;
+    if (table.Size() >= StateTreeMaxInstanceTemplates) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) has more than {Limit} instance defaults",
+                   AssetName(), StateTreeMaxInstanceTemplates);
+        Fail(ErrorCode::CapacityExceeded);
+        return Added::Failure(error_);
+    }
+
+    const StateTreeIndex16 index{static_cast<uint16>(table.Size())};
+    auto pushed = table.TryPushBack(Move(value));
+    if (!pushed) {
+        return Added::Failure(pushed.Error());
+    }
+
+    return Added::Success(index);
+}
+
+} // namespace rocks

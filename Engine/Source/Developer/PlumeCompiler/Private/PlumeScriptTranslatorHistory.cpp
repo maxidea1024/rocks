@@ -113,35 +113,64 @@ bool PlumeScriptTranslator::WalkHistory() noexcept {
             continue;
         }
 
-        // 노드는 틀마다 한 번 방문한다(전역 노드 번호가 틀마다 따로다).
+        // 노드는 틀마다 한 번 방문한다(전역 노드 번호가 틀마다 따로다). 비활성 노드는 낮추지 않는다
+        // (값이 없다 — 입력만 걷는다).
         FrontWalkStep step;
         step.node = next;
-        if (!EnsureLowered(next) || !MarkWalked(next) || !walk.TryPushBack(step)) {
+        if ((!NodeDisabled(next) && !EnsureLowered(next)) || !MarkWalked(next) ||
+            !walk.TryPushBack(step)) {
             outOfMemory_ = true;
             return false;
         }
     }
 
-    return !outOfMemory_;
+    if (outOfMemory_) {
+        return false;
+    }
+
+    history_.MarkComplete();
+    return true;
 }
 
 bool PlumeScriptTranslator::WalkStep(FrontWalkStep& step, uint32& next) noexcept {
     next = FrontNone;
     PlumeNodeKind kind = PlumeNodeKind::Input;
     const bool known = !IsReroute(step.node) && KindOf(step.node, kind);
+    const bool disabled = NodeDisabled(step.node);
     if (known && kind == PlumeNodeKind::MapGet) {
+        // 비활성 MapGet은 Source만 걷고 등록하지 않는다(UE MapGet 히스토리 — 입력 0 방문 뒤 우회).
+        if (disabled) {
+            if (step.step == 0) {
+                step.step = 1;
+                const FrontSource source = ResolveSource(step.node, sourcePin_, false);
+                if (source.kind == FrontSource::Kind::Node && !Walked(source.node)) {
+                    next = source.node;
+                }
+            }
+
+            return !outOfMemory_;
+        }
+
         return WalkMapGet(step, next);
     }
 
-    // 함수 호출 꼴(호출·Assignment)은 맵 입력이 연결되지 않았으면 건너뛴다(UE 함수 호출 히스토리).
+    // 함수 호출 꼴(호출·Assignment·코드 노드)은 맵 입력 핀이 있는데 연결되지 않았으면 입력도 걷지
+    // 않는다(UE 함수 호출 히스토리 — 코드 노드는 함수 호출을 물려받는다. 비활성이어도 같다).
     const bool callLike =
-        known && (kind == PlumeNodeKind::Call || kind == PlumeNodeKind::Assignment);
+        known && (kind == PlumeNodeKind::Call || kind == PlumeNodeKind::Assignment ||
+                  kind == PlumeNodeKind::CustomCode);
     if (callLike && step.step == 0) {
-        const nodegraph::PinDescriptor* map = FindPin(step.node, sourcePin_);
-        const bool hasMap = map != nullptr && map->direction == nodegraph::PinDirection::Input &&
-                            PlumePinTypeOf(map->type).type == PlumeTypes::ParameterMap;
-        if (hasMap && ResolveSource(step.node, sourcePin_).kind != FrontSource::Kind::Node) {
-            return !outOfMemory_;
+        // 맵 핀은 이름이 아니라 형으로 찾는다(코드 노드의 맵 핀 이름은 자유다 — UE
+        // FindParameterMapPinIndex는 첫 맵 형 입력).
+        for (const nodegraph::PinDescriptor& pin : Pins(step.node)) {
+            if (pin.direction == nodegraph::PinDirection::Input &&
+                PlumePinTypeOf(pin.type).type == PlumeTypes::ParameterMap) {
+                if (ResolveSource(step.node, pin.key, false).kind != FrontSource::Kind::Node) {
+                    return !outOfMemory_;
+                }
+
+                break;
+            }
         }
     }
 
@@ -154,7 +183,8 @@ bool PlumeScriptTranslator::WalkStep(FrontWalkStep& step, uint32& next) noexcept
         return true;
     }
 
-    if (!known) {
+    // 비활성 노드는 입력을 걸은 뒤 맵을 우회한다(UE RouteParameterMapAroundMe — 등록 없음).
+    if (!known || disabled) {
         return true;
     }
 
@@ -229,7 +259,7 @@ bool PlumeScriptTranslator::WalkInputs(FrontWalkStep& step, uint32& next, bool& 
     while (step.step < pins.Size()) {
         const Name pin = pins[step.step];
         ++step.step;
-        const FrontSource source = ResolveSource(step.node, pin);
+        const FrontSource source = ResolveSource(step.node, pin, false);
         if (source.kind == FrontSource::Kind::Node && !Walked(source.node)) {
             next = source.node;
             return !outOfMemory_;
@@ -244,7 +274,7 @@ bool PlumeScriptTranslator::WalkMapGet(FrontWalkStep& step, uint32& next) noexce
     const uint32 node = step.node;
     if (step.step == 0) {
         step.step = 1;
-        const FrontSource source = ResolveSource(node, sourcePin_);
+        const FrontSource source = ResolveSource(node, sourcePin_, false);
         if (source.kind == FrontSource::Kind::Node && !Walked(source.node)) {
             next = source.node;
             return !outOfMemory_;

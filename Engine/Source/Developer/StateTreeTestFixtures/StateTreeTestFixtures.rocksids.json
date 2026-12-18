@@ -1,0 +1,243 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestCondition::failCreate",
+      "id": "041cb51a55d649d6a83b97264a1d80ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestCondition::hasInstance",
+      "id": "97aa8efbb0ee479492c97772f7660449",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestCondition::instance",
+      "id": "f2966d4d1f4a4aa0b79bc27fe16acd9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestCondition::returnNull",
+      "id": "d0a822a59aa74a7485dcec68be3a4896",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestCondition::stateChangeEvents",
+      "id": "f1f033ac7e2d4155995fa387f75a0db8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestCondition::wrongKind",
+      "id": "0ef0a607773f475780b18582e3ed2694",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestEvaluator::failCreate",
+      "id": "e5fbad8c12044dfb8a5d642a5f4a3c31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestEvaluator::instance",
+      "id": "ea470bbbf3f848388cf19fad8175ffbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestEvaluator::returnNull",
+      "id": "ba55008bff074a7d840290b506cc6534",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestEvaluator::wrongKind",
+      "id": "81e665796a0c4afd8081cc0b6a832477",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestEvaluatorNoInstance::failCreate",
+      "id": "37aa933631ac4e09a0ad8ed0c441e067",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestEvaluatorNoInstance::returnNull",
+      "id": "186f2a7f654848df8b0fa31a1dfe2708",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestEvaluatorNoInstance::wrongKind",
+      "id": "4609fdf7bac54d8e974c52d826c43d1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestStrongInstanceData::target",
+      "id": "8c68db964abe4213bbd436808991926a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestStrongTask::failCreate",
+      "id": "5d125ab0d637456b94188368e5970fa4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestStrongTask::instance",
+      "id": "6a3150c7c2da48229d14f8c25384b508",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestStrongTask::returnNull",
+      "id": "c37b3912dbd6413d9f15b24af1e4f42e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestStrongTask::wrongKind",
+      "id": "04707093dca74a1192bacafa4c23e133",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestTask::failCreate",
+      "id": "9ccdbb8291f345d38cb748cfba5cc6a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestTask::instance",
+      "id": "50f5497e803149fd9cfea2f32e75f141",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestTask::returnNull",
+      "id": "ebc533e20c564012abd33987e8fdb516",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestTask::wrongKind",
+      "id": "3c1691238fb94e28b3efd7a6a8442c4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestTaskInstanceData::value",
+      "id": "dd3b3e4ccb544fa9aabed31c752acbf7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestTaskNoInstance::failCreate",
+      "id": "1f23138a1c0c4904a82a99961ceb3dbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestTaskNoInstance::returnNull",
+      "id": "00f9179575c145e9ae929db299f66c05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestTaskNoInstance::wrongKind",
+      "id": "c1ca4d0b852f48a48f3a3536026538fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestCondition",
+      "id": "1b3c0f6e8d3f4bd3b7be25502685f197",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestEvaluator",
+      "id": "f6f8e64186d9467c9abea7008809dd76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestEvaluatorNoInstance",
+      "id": "46c44ca777744f05b4fd7d921d970766",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestStrongInstanceData",
+      "id": "291d852e75904a0e8b7eb91be5739134",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestStrongTask",
+      "id": "bbd89931ac87498199dd441b71b9501a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestTask",
+      "id": "7ddbb353295c49ef816f54b33f0b46b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestTaskInstanceData",
+      "id": "72c971eec448442fb24c0a21a935126f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestTaskNoInstance",
+      "id": "a43f1681f0334deb99a97e327480e0f6",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+# Const engine function overrides, forbidden side (ScriptRuntime 41 33.8.6): an override of 'Gauge.Label', directly
+# or through a script override, cannot change state, directly or through a call. 'base' is not a virtual dispatch,
+# so Noisy's emit is reported in Noisy alone. With a context attribute, effects it forbids are reported under it.
+# Forbidden effects of an override are reported only there, not again at callers (Reader).
+error S0602 27:9
+error S0602 28:9
+error S0703 28:9
+error S0602 29:9
+error S0602 30:13
+error S0602 31:9
+error S0602 32:9
+error S0602 33:13
+error S0901 33:13
+error S0602 34:9
+error S0602 34:16
+error S0602 35:9
+error S0602 36:9
+error S0602 37:9
+error S0602 38:9
+error S0602 58:9
+error S0602 83:9
+error S0602 84:9
+error S0602 85:13
+error S0602 86:9
+error S0602 102:9
