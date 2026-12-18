@@ -597,6 +597,11 @@ TEST(RenderLightTable_AtmosphereLightTransmittance) {
     CHECK(expected.z < expected.x && expected.x < 1.0);
     const Vec3d lit = table.LightingColor(1);
     CHECK(lit.x == 3.0 * expected.x && lit.z == 3.0 * expected.z);
+    // 대기 밖 조도(44.5f절 VC6f — UE GetOuterSpaceIlluminance)는 색 그대로, 지면 조도는 조명 색이다.
+    CHECK(table.AtmosphereLightIlluminanceOuterSpace(0).x == 3.0 &&
+          table.AtmosphereLightIlluminanceOnGround(0).x == lit.x);
+    CHECK(table.AtmosphereLightIlluminanceOuterSpace(1).y == 1.0);
+    CHECK(table.AtmosphereLightIlluminanceOuterSpace(2).x == 0.0);
     const Vec3d secondLit = table.LightingColor(3);
     const Vec3d secondExpected = render::ComputeSkyTransmittanceAtGround(atmosphere, dim.direction);
     CHECK(secondLit.y == secondExpected.y);
@@ -917,6 +922,71 @@ TEST(RenderLightTable_VolumetricCloudOrthographicView) {
     next.views = views;
     REQUIRE(renderer.ApplyFrame(next, renderer.FrameNumber() + 1));
     CHECK(logs.Count(LogLevel::Warning, warning) == 1);
+}
+
+// 구름 표본마다 대기 투과율(44.5f절 VC6f — UE :644–663·ShouldUsePerSampleAtmosphereTransmittance):
+// 켬 + 대기면 raw 조도 = 대기 밖 조도(칸 w 1), 구름 조도 = raw × 산란 배율이다. 끄면 raw = 지면
+// 조도(w 0)이고, 대기가 없으면 켜져 있어도 w 0이다.
+TEST(RenderLightTable_VolumetricCloudPerSampleTransmittance) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    ViewDesc views[1];
+    views[0].id = ViewId{SlotHandle{0, 1}};
+    views[0].renderSize = IntVec2(64, 64);
+    views[0].bufferSize = views[0].renderSize;
+    RenderLightDesc sun = DirectionalLight(0);
+    sun.color = Vec3d(3.0, 3.0, 3.0);
+    sun.direction = Vec3d(0.6, 0.0, 0.8);
+    sun.tangent = Vec3d(0.8, 0.0, -0.6);
+    sun.atmosphereSunLightIndex = 0;
+    sun.cloudScatteredLuminanceScale = Vec3d(0.5, 0.5, 0.5);
+    const RenderLightAdd adds[] = {{Light(0), sun}};
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    packet.changes.volumetricCloudChanged = true;
+    packet.changes.volumetricCloud.present = true;
+    packet.changes.volumetricCloud.material = render::RenderMaterialId{SlotHandle{5, 1}};
+    packet.changes.volumetricCloud.usePerSampleAtmosphericLightTransmittance = true;
+    packet.changes.skyAtmosphereChanged = true;
+    packet.changes.skyAtmosphere.present = true;
+    packet.changes.skyAtmosphere.rayleighScattering = Vec3d(0.005802, 0.013558, 0.0331);
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    REQUIRE(renderer.Views().Size() == 1 && renderer.Views()[0].volumetricCloud);
+    const render::VolumetricCloudConstants& perSample =
+        renderer.Views()[0].volumetricCloudConstants;
+    CHECK(perSample.cloudLight0RawIlluminance.x == 3.0f &&
+          perSample.cloudLight0RawIlluminance.w == 1.0f);
+    CHECK(perSample.cloudLight0Illuminance.x == 1.5f);
+    CHECK(perSample.cloudLight1RawIlluminance.x == 0.0f &&
+          perSample.cloudLight1RawIlluminance.w == 0.0f);
+
+    RendererFramePacket groundPacket;
+    groundPacket.scene = Scene;
+    groundPacket.views = views;
+    groundPacket.changes.volumetricCloudChanged = true;
+    groundPacket.changes.volumetricCloud = packet.changes.volumetricCloud;
+    groundPacket.changes.volumetricCloud.usePerSampleAtmosphericLightTransmittance = false;
+    REQUIRE(renderer.ApplyFrame(groundPacket, renderer.FrameNumber() + 1));
+    const render::RenderLightTable& lights = renderer.FindScene(Scene)->Lights();
+    const float ground = static_cast<float>(lights.AtmosphereLightIlluminanceOnGround(0).x);
+    const render::VolumetricCloudConstants& onGround = renderer.Views()[0].volumetricCloudConstants;
+    CHECK(ground < 3.0f && onGround.cloudLight0RawIlluminance.x == ground &&
+          onGround.cloudLight0RawIlluminance.w == 0.0f);
+    CHECK(onGround.cloudLight0Illuminance.x ==
+          static_cast<float>(lights.AtmosphereLightIlluminanceOnGround(0).x * 0.5));
+
+    RendererFramePacket noAtmosphere;
+    noAtmosphere.scene = Scene;
+    noAtmosphere.views = views;
+    noAtmosphere.changes.volumetricCloudChanged = true;
+    noAtmosphere.changes.volumetricCloud = packet.changes.volumetricCloud;
+    noAtmosphere.changes.skyAtmosphereChanged = true;
+    REQUIRE(renderer.ApplyFrame(noAtmosphere, renderer.FrameNumber() + 1));
+    const render::VolumetricCloudConstants& plain = renderer.Views()[0].volumetricCloudConstants;
+    CHECK(plain.cloudLight0RawIlluminance.x == 3.0f && plain.cloudLight0RawIlluminance.w == 0.0f);
 }
 
 } // namespace render_light_table_tests_file

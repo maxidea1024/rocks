@@ -615,6 +615,13 @@ SkyAtmosphereLight MakeSkyAtmosphereLight(const RenderLightDesc* light) noexcept
     return out;
 }
 
+Vec3d ComputeSkyAtmosphereTransmittance(const RenderSkyAtmosphereDesc& atmosphere,
+                                        Span<const float> transmittanceLut,
+                                        const Vec3d& planetPositionKm,
+                                        const Vec3d& direction) noexcept {
+    return AtmosphereTransmittance(atmosphere, transmittanceLut, planetPositionKm, direction);
+}
+
 Vec3d ComputeSkyTransmittanceAtGround(const RenderSkyAtmosphereDesc& atmosphere,
                                       const Vec3d& lightDirection) noexcept {
     // 고도각은 world Z에서(UE GetAzimuthAndElevation — 방위는 천정 대칭이라 버린다).

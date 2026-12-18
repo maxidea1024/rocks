@@ -433,6 +433,10 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     const double orthoFarPlaneCm = view.orthographic ? view.orthoFarPlaneCm : 0.0;
     constants.cloudProjection =
         CloudFloat4(view.orthographic ? 1.0 : 0.0, orthoFarPlaneCm, 0.0, 0.0);
+    // raw 조도와 표본마다 대기 투과율(44.5f절 VC6f)이다.
+    constants.cloudLight0RawIlluminance = CloudFloat4(
+        view.lights[0].rawIlluminance, view.perSampleAtmosphereTransmittance ? 1.0 : 0.0);
+    constants.cloudLight1RawIlluminance = CloudFloat4(view.lights[1].rawIlluminance, 0.0);
     return constants;
 }
 
@@ -591,8 +595,60 @@ EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& 
             }
         }
 
-        const Vec3d sky = input.distantSkyLuminance *
-                          CloudSaturate(input.skyLightBottomVisibility + CloudSaturate(inLayer));
+        // 표본마다 대기 투과율(44.5f절 VC6f — UE :922–944)을 켜진 광원의 모든 항에 곱한다.
+        const Vec3d planetPositionKm = pointKm - input.layer.centerKm;
+        Vec3d atmosphere[RenderAtmosphereLightCount];
+        for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
+            atmosphere[light] = Vec3d(1.0, 1.0, 1.0);
+            if (input.atmosphereTransmittance == nullptr || !input.lights[light].enabled) {
+                continue;
+            }
+
+            atmosphere[light] = input.atmosphereTransmittance(light, planetPositionKm,
+                                                              input.atmosphereTransmittanceContext);
+            for (uint32 octave = 0; octave < VolumetricCloudMaxOctaveCount; ++octave) {
+                shadow[light][octave] = shadow[light][octave] * atmosphere[light];
+            }
+        }
+
+        Vec3d sky = input.distantSkyLuminance *
+                    CloudSaturate(input.skyLightBottomVisibility + CloudSaturate(inLayer));
+        // 지면 기여(44.5f절 VC6f — UE :967–1036): 지면 쪽 x² 다섯 표본의 광학 깊이(균일 매질)로 줄인
+        // 광원 raw 조도의 Lambert 지면 반사다.
+        const double maxTransmittance =
+            math::Max(transmittance.x, math::Max(transmittance.y, transmittance.z));
+        if (input.groundContribution && scatters &&
+            maxTransmittance > VolumetricCloudGroundMinTransmittance) {
+            const double altitudeInLayerCm =
+                (radius - input.layer.bottomRadiusKm) * VolumetricCloudKilometersToCentimeters;
+            const double lengthMeters =
+                math::Min(VolumetricCloudGroundMaxDistanceCm, altitudeInLayerCm) *
+                VolumetricCloudCentimetersToMeters;
+            double deltaSum = 0.0;
+            double previousT = 0.0;
+            for (uint32 step = 1; step <= VolumetricCloudGroundSampleCount; ++step) {
+                const double groundT = static_cast<double>(step) / VolumetricCloudGroundSampleCount;
+                deltaSum += groundT * groundT - previousT;
+                previousT = groundT * groundT;
+            }
+
+            const Vec3d normal = planetPositionKm * (1.0 / radius);
+            const double brdf = CloudSaturate(Dot(input.lights[0].toLight, normal)) /
+                                math::Pi<double> * VolumetricCloudGroundHemisphereIsotropic;
+            Vec3d scattered;
+            for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
+                if (input.lights[light].enabled) {
+                    scattered += atmosphere[light] * input.lights[light].rawIlluminance;
+                }
+            }
+
+            scattered = scattered * input.groundAlbedo * brdf;
+            sky += Vec3d(
+                scattered.x * platform::PlatformMath::Exp(-extinction.x * lengthMeters * deltaSum),
+                scattered.y * platform::PlatformMath::Exp(-extinction.y * lengthMeters * deltaSum),
+                scattered.z * platform::PlatformMath::Exp(-extinction.z * lengthMeters * deltaSum));
+        }
+
         Vec3d segment0(1.0, 1.0, 1.0);
         for (uint32 index = media[0].count; index-- > 0;) {
             Vec3d sunSky;

@@ -176,7 +176,14 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudTranslucentFogHidden,
     // 장면 CL 직교(44.5f절 VC6e): 층 꼭대기 높이(2 km) 카메라가 30° 아래를 보는 1 km 폭 직교 view다.
     // 근평면 위쪽 픽셀은 광선 원점이 꼭대기 구 밖(구름 있음), 아래쪽은 안(UE 이른 끝 — 구름 없음)이다.
-    CloudOrtho
+    CloudOrtho,
+    // 장면 CL 지면 기여(44.5f절 VC6f): 장면 CL 구름 run(위를 보는 카메라, 바로 위 해)의 구름이 지면
+    // 기여 머티리얼(M_VolumeGroundContribution)이다.
+    CloudGround,
+    // 장면 CL 표본마다 대기 투과율(44.5f절 VC6f): 공중 원근 끔 run(CloudAerialOff — 대기, 기운 해·
+    // 카메라)에 구름 usePerSampleAtmosphericLightTransmittance 켬, 먼 sky light 표본 끔(CVar
+    // render.volumetric_cloud.enable_distant_sky_light_sampling)이다.
+    CloudPerSample
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -641,6 +648,18 @@ double VolumetricCloudSceneBlueNoiseJitter(const VolumetricCloudSceneReadback& r
 // 뺀다.
 void CheckVolumetricCloudOrthoScene(const VolumetricCloudSceneReadback& run,
                                     VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 지면 기여 run(44.5f절 VC6f)을 대조한다: 격자 추적 텍셀이 지면 기여 CPU 층 참조(구름 지면
+// albedo, 해 raw 조도)와 맞고, 장면 CL 대조 텍셀이 구름 run(cloud)보다 2% 넘게 밝다.
+void CheckVolumetricCloudGroundScene(const VolumetricCloudSceneReadback& ground,
+                                     const VolumetricCloudSceneReadback& cloud,
+                                     VolumetricCloudSceneCheck check) noexcept;
+// 장면 CL 표본마다 대기 투과율 run(44.5f절 VC6f)을 대조한다: 격자 추적 텍셀이 대기 밖 조도 × CPU
+// 투과율 LUT(run 대기로 만든다) 참조와 맞고, 지면 조도 참조(표본마다 끔)와는 맞지 않는 텍셀이
+// 있다(시험이 두 방식을 가른다).
+void CheckVolumetricCloudPerSampleScene(const VolumetricCloudSceneReadback& run,
+                                        rocks::Allocator& allocator,
+                                        VolumetricCloudSceneCheck check) noexcept;
 
 // 실시간 sky light capture 대기 run인가다(44.5f절 VC6d2).
 bool VolumetricCloudSceneRealTimeAtmosphere(VolumetricCloudSceneMode mode) noexcept;

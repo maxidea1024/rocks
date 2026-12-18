@@ -271,6 +271,17 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
             }
         }
 
+        // 표본마다 대기 투과율(44.5f절 VC6f)의 투과율 LUT다(대기가 없으면 검정 — 읽지 않는다).
+        GraphTexture transmittanceLut = inputs.transmittanceLut;
+        if (!inputs.atmosphere || transmittanceLut.IsNull()) {
+            auto black = CreateSkyAtmosphereBlackLut(graph, "SkyCloudTransmittanceBlackLut");
+            if (!black) {
+                return Result<void>::Failure(black.Error());
+            }
+
+            transmittanceLut = black.Value();
+        }
+
         // 불투명 그림자(44.5f절 VC6d3)를 읽으면 capture 위치 기준 cascade 데이터, 아니면 빈 한 행이다.
         const shader::ShaderFloat4 noLightData[1] = {};
         const Span<const shader::ShaderFloat4> lightRows =
@@ -330,6 +341,7 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
             trace.aerialPerspective = aerialPerspective;
             trace.aerialPerspectiveSeparated = emptyVolume.Value();
             trace.volumetricFogIntegrated = emptyVolume.Value();
+            trace.transmittanceLut = transmittanceLut;
             auto traced = AddVolumetricCloudTracePass(device, handles, graph, cache,
                                                       *source.importedTextures,
                                                       *source.sceneParameters, bindings,

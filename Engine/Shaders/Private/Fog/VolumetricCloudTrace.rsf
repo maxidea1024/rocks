@@ -90,6 +90,13 @@ static float3 VolumetricCloudPassWorldPosition;
 #define VOLUMETRIC_CLOUD_OVERRIDE_AMBIENT_OCCLUSION 0
 #endif
 
+// 지면 기여(44.5f절 VC6f — UE MATERIAL_VOLUMETRIC_ADVANCED_GROUND_CONTRIBUTION)다.
+#if defined(MATERIAL_VOLUMETRIC_ADVANCED_GROUND_CONTRIBUTION) && MATERIAL_VOLUMETRIC_ADVANCED_GROUND_CONTRIBUTION
+#define VOLUMETRIC_CLOUD_GROUND_CONTRIBUTION 1
+#else
+#define VOLUMETRIC_CLOUD_GROUND_CONTRIBUTION 0
+#endif
+
 // 광원 쪽 volume 그림자를 ray march하면 1, 구름 그림자 맵에서 읽으면 0이다(44.5d절 VC4b — UE :288–289, 매크로가 없으면 0).
 #if defined(MATERIAL_VOLUMETRIC_ADVANCED_RAYMARCH_VOLUME_SHADOW) && MATERIAL_VOLUMETRIC_ADVANCED_RAYMARCH_VOLUME_SHADOW
 #define VOLUMETRIC_CLOUD_RAYMARCH_SHADOW 1
@@ -103,6 +110,10 @@ static const float VolumetricCloudShadowEnd = 1.00001;
 static const float VolumetricCloudMaxCoefficient = 65000.0;
 static const float VolumetricCloudShadowJitter = 0.5;
 static const float VolumetricCloudNoCloudTransmittance = 0.99;
+// 지면 기여(44.5f절 VC6f — UE :971–1029)의 광선 투과율 최대 하한, 지면 쪽 길이 상한(cm — 5 km), 표본 수(x² 분포)다.
+static const float VolumetricCloudGroundMinTransmittance = 0.01;
+static const float VolumetricCloudGroundMaxDistanceCm = 500000.0;
+static const float VolumetricCloudGroundSampleCount = 5.0;
 // reversed-Z 근평면 장치 깊이와 jitter가 없을 때의 표본 위치(UE 반사 view 0.5)다.
 static const float VolumetricCloudNearDeviceDepth = 1.0;
 static const float VolumetricCloudFixedJitter = 0.5;
@@ -241,6 +252,21 @@ float3 VolumetricCloudShadowExtinction(float3 translated, float3 toLight, float 
     return octave0;
 }
 
+// 행성 중심 기준 위치(km)에서 광원 쪽(단위 벡터) 대기 투과율이다(44.5f절 VC6f — UE GetAtmosphereTransmittance,
+// SkyAtmosphereCommon.ush:246–267): 행성 구와 만나면(근 하나라도 양) 0, 아니면 투과율 LUT 해독 값이다. CPU
+// ComputeSkyAtmosphereTransmittance와 같다.
+float3 VolumetricCloudAtmosphereTransmittance(float3 planetPositionKm, float3 toLight) {
+    const float2 hit = SkyRayIntersectSphere(planetPositionKm, toLight, float3(0.0, 0.0, 0.0), SkyBottomRadiusKm());
+    if (hit.x > 0.0 || hit.y > 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    const float height = length(planetPositionKm);
+    const float2 uv = SkyTransmittanceLutUv(height, dot(toLight, planetPositionKm / height));
+    const float3 encoded = SkySampleLut2D(skyTransmittanceLut, SkyTransmittanceLutSize, uv).rgb;
+    return encoded * encoded;
+}
+
 void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outColor : SV_Target0, out float2 outDepth : SV_Target1) {
     outColor = float4(0.0, 0.0, 0.0, 1.0);
     outDepth = float2(VolumetricCloudMaxHalfFloat, VolumetricCloudMaxHalfFloat);
@@ -356,11 +382,26 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                 const float basePhase1 = VolumetricCloudLightPhase(phaseCos1);
 #endif
                 const float normAltitude = VolumetricCloudPassNormAltitude;
+                const float altitudeInLayerCm = VolumetricCloudPassAltitudeInLayer;
 #if VOLUMETRIC_CLOUD_OVERRIDE_AMBIENT_OCCLUSION
-                const float3 skyHere = distantSky * surface.ambientOcclusion;
+                float3 skyHere = distantSky * surface.ambientOcclusion;
 #else
-                const float3 skyHere = distantSky * saturate(cloudShadow.z + normAltitude);
+                float3 skyHere = distantSky * saturate(cloudShadow.z + normAltitude);
 #endif
+                // 표본마다 대기 투과율(44.5f절 VC6f — UE :922–944): 행성 중심 기준 위치(km — 대기가 있으면 층 중심이
+                // 행성 중심)에서 켜진 광원 쪽 투과율이다. 꺼져 있으면 1이다.
+                const float3 planetPositionKm = translated * VolumetricCloudCentimetersToKilometers - cloudLayerCenterKm.xyz;
+                float3 atmosphereToLight0 = float3(1.0, 1.0, 1.0);
+                float3 atmosphereToLight1 = float3(1.0, 1.0, 1.0);
+                if (cloudLight0RawIlluminance.w > 0.0) {
+                    if (cloudLight0Direction.w > 0.0) {
+                        atmosphereToLight0 = VolumetricCloudAtmosphereTransmittance(planetPositionKm, toLight0);
+                    }
+
+                    if (cloudLight1Direction.w > 0.0) {
+                        atmosphereToLight1 = VolumetricCloudAtmosphereTransmittance(planetPositionKm, toLight1);
+                    }
+                }
                 // 항별 산란·소멸(UE SetupParticipatingMediaContext — 배율은 항마다 제곱)이다.
                 const float3 scattering0 = albedo * extinction;
                 const float scatteringFactor1 = factors.x;
@@ -376,6 +417,35 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                 float3 shadow1Light1 = float3(1.0, 1.0, 1.0);
                 float3 shadow2Light1 = float3(1.0, 1.0, 1.0);
                 if (any(scattering0 > 0.0)) {
+#if VOLUMETRIC_CLOUD_GROUND_CONTRIBUTION
+                    // 지면 기여(44.5f절 VC6f — UE :967–1036): 지면 쪽 x² 다섯 표본의 광학 깊이로 줄인 raw 조도의
+                    // Lambert 지면 반사를 먼 sky 휘도에 더한다. 법선은 행성 중심 기준이다. 머티리얼 공급 값을 덮어쓴다.
+                    if (max(transmittance.x, max(transmittance.y, transmittance.z)) > VolumetricCloudGroundMinTransmittance) {
+                        const float groundLengthCm = min(VolumetricCloudGroundMaxDistanceCm, altitudeInLayerCm);
+                        const float3 groundNormal = normalize(planetPositionKm);
+                        const float invGroundCount = 1.0 / VolumetricCloudGroundSampleCount;
+                        float3 groundDepth = float3(0.0, 0.0, 0.0);
+                        float previousGround = 0.0;
+                        for (float groundT = invGroundCount; groundT <= VolumetricCloudShadowEnd; groundT += invGroundCount) {
+                            const float currentGround = groundT * groundT;
+                            const float deltaGround = currentGround - previousGround;
+                            const float groundDistanceCm = groundLengthCm * (currentGround - 0.5 * deltaGround);
+                            previousGround = currentGround;
+                            if (VolumetricCloudUpdate(translated - groundNormal * groundDistanceCm, groundDistanceCm) > 0.0) {
+                                const SurfaceAttributes groundSurface = EvaluateMaterialSurface(VolumetricCloudInputs);
+                                groundDepth += clamp(groundSurface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient) *
+                                               (groundLengthCm * VolumetricCloudCentimetersToMeters * deltaGround);
+                            }
+                        }
+
+                        const float3 groundBrdf = saturate(dot(toLight0, groundNormal)) * (cloudGroundAlbedo.rgb / Pi);
+                        const float3 groundTransfer = groundBrdf * (TwoPi * VolumetricCloudIsotropicPhase);
+                        const float3 groundScattered = (atmosphereToLight0 * cloudLight0RawIlluminance.rgb +
+                                                        atmosphereToLight1 * cloudLight1RawIlluminance.rgb) *
+                                                       groundTransfer;
+                        skyHere += groundScattered * exp(-groundDepth);
+                    }
+#endif
 #if VOLUMETRIC_CLOUD_RAYMARCH_SHADOW
                     const float shadowMeters = cloudShadow.x * VolumetricCloudCentimetersToMeters;
                     float3 depth1;
@@ -417,6 +487,14 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                     shadow1Light0 *= opaque;
                     shadow2Light0 *= opaque;
                 }
+
+                // 표본마다 대기 투과율을 광원마다 모든 항에 곱한다(UE PMC.TransmittanceToLight 시작 값).
+                shadow0Light0 *= atmosphereToLight0;
+                shadow1Light0 *= atmosphereToLight0;
+                shadow2Light0 *= atmosphereToLight0;
+                shadow0Light1 *= atmosphereToLight1;
+                shadow1Light1 *= atmosphereToLight1;
+                shadow2Light1 *= atmosphereToLight1;
 
                 // 높은 항부터 0으로 내려온다(UE :1356–1440 — 항 0에서 광선 투과율을 갱신한다).
                 float3 segment0 = float3(1.0, 1.0, 1.0);

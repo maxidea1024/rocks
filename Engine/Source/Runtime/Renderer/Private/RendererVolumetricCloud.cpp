@@ -150,7 +150,7 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
 
     if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
         inputs.aerialPerspective.IsNull() || inputs.aerialPerspectiveSeparated.IsNull() ||
-        inputs.volumetricFogIntegrated.IsNull()) {
+        inputs.volumetricFogIntegrated.IsNull() || inputs.transmittanceLut.IsNull()) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -267,6 +267,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     // 추적 안 볼륨 안개(44.5f절 VC6b)다.
     parameters->volumetricFogIntegrated.texture = inputs.volumetricFogIntegrated;
     accesses.Texture(inputs.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics);
+    // 표본마다 대기 투과율(44.5f절 VC6f)의 투과율 LUT다.
+    parameters->skyTransmittanceLut.texture = inputs.transmittanceLut;
+    accesses.Texture(inputs.transmittanceLut, graphics::ResourceAccess::SrvGraphics);
 
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
         accesses

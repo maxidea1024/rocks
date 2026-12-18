@@ -69,9 +69,160 @@ double CloudOpaqueProbeVisibility(const Vec3d& translatedCm, const void* context
     return probe.visibility;
 }
 
+// 표본마다 대기 투과율 시험 콜백이다(44.5f절 VC6f): 상수 값을 돌려주고 부른 수를 센다. 행성 기준
+// 위치 반지름이 minKm–maxKm 밖이거나 광원 번호가 1을 넘으면 NaN이다.
+struct CloudAtmosphereProbe {
+    Vec3d value{1.0, 1.0, 1.0};
+    double minKm = 0.0;
+    double maxKm = 0.0;
+    mutable uint32 calls = 0;
+};
+
+Vec3d CloudAtmosphereProbeValue(uint32 light, const Vec3d& planetPositionKm,
+                                const void* context) noexcept {
+    const CloudAtmosphereProbe& probe = *static_cast<const CloudAtmosphereProbe*>(context);
+    ++probe.calls;
+    const double radius = planetPositionKm.Length();
+    const double invalid = platform::PlatformMath::QuietNaN<double>();
+    return light < render::RenderAtmosphereLightCount && radius >= probe.minKm &&
+                   radius <= probe.maxKm
+               ? probe.value
+               : Vec3d(invalid, invalid, invalid);
+}
+
+// 지면 기여·대기 투과율 시험 입력이다: 층 1–2 km, 원점에서 곧장 위, 바로 위 광원 0(조도 1, raw
+// 2), 발광·sky 0이다.
+render::VolumetricCloudLayerReferenceInput CloudLitInput() noexcept {
+    render::RenderVolumetricCloudDesc cloud = DefaultCloud();
+    cloud.layerBottomAltitudeKm = 1.0f;
+    cloud.layerHeightKm = 1.0f;
+    render::VolumetricCloudLayerReferenceInput input;
+    input.layer = render::VolumetricCloudLayerOf(cloud, render::RenderSkyAtmosphereDesc{});
+    input.cameraKm = Vec3d();
+    input.direction = Vec3d(0.0, 0.0, 1.0);
+    input.depthCm = 1.0e12;
+    input.sampleCountMax = 64.0;
+    input.settings.sampleMinCount = 64;
+    input.shadowSampleCount = 10.0;
+    input.shadowTracingDistanceCm = 15.0 * CloudKm;
+    input.stopTracingTransmittanceThreshold = 0.005;
+    input.extinction = Vec3d(0.001, 0.001, 0.001);
+    input.albedo = Vec3d(0.5, 0.5, 0.5);
+    input.lights[0].toLight = Vec3d(0.0, 0.0, 1.0);
+    input.lights[0].illuminance = Vec3d(1.0, 1.0, 1.0);
+    input.lights[0].rawIlluminance = Vec3d(2.0, 2.0, 2.0);
+    input.lights[0].enabled = true;
+    input.groundAlbedo = Vec3d(0.4, 0.4, 0.4);
+    return input;
+}
+
+bool CloudSameColor(const Vec4d& left, const Vec4d& right) noexcept {
+    return left.x == right.x && left.y == right.y && left.z == right.z && left.w == right.w;
+}
+
 } // namespace volumetric_cloud_tests_file
 
 using namespace volumetric_cloud_tests_file;
+
+// raw 조도·표본마다 대기 투과율 상수(44.5f절 VC6f): raw 조도 rgb, 광원 0의 w가 표본마다 칸이다.
+TEST(Renderer_VolumetricCloudConstantsRawIlluminance) {
+    render::VolumetricCloudViewInputs view;
+    view.traceSize = IntVec2(64, 64);
+    view.lights[0].enabled = true;
+    view.lights[0].rawIlluminance = Vec3d(1.0, 2.0, 3.0);
+    view.lights[1].enabled = true;
+    view.lights[1].rawIlluminance = Vec3d(4.0, 5.0, 6.0);
+    view.perSampleAtmosphereTransmittance = true;
+    const render::VolumetricCloudConstants on = render::ComputeVolumetricCloudConstants(
+        DefaultCloud(), render::RenderSkyAtmosphereDesc{}, render::VolumetricCloudSettings{},
+        view);
+    CHECK(on.cloudLight0RawIlluminance.x == 1.0f && on.cloudLight0RawIlluminance.y == 2.0f &&
+          on.cloudLight0RawIlluminance.z == 3.0f && on.cloudLight0RawIlluminance.w == 1.0f);
+    CHECK(on.cloudLight1RawIlluminance.x == 4.0f && on.cloudLight1RawIlluminance.z == 6.0f &&
+          on.cloudLight1RawIlluminance.w == 0.0f);
+    view.perSampleAtmosphereTransmittance = false;
+    const render::VolumetricCloudConstants off = render::ComputeVolumetricCloudConstants(
+        DefaultCloud(), render::RenderSkyAtmosphereDesc{}, render::VolumetricCloudSettings{},
+        view);
+    CHECK(off.cloudLight0RawIlluminance.x == 1.0f && off.cloudLight0RawIlluminance.w == 0.0f);
+}
+
+// 표본마다 대기 투과율(44.5f절 VC6f — UE :922–944): (1) 콜백이 1이면 없음과 byte 같고 층 안
+// 표본에서만 불린다, (2) 상수 0.5면 광원 조도 반(발광·sky 0)과 같고 투과율은 그대로다, (3) 꺼진
+// 광원은 부르지 않는다.
+TEST(Renderer_VolumetricCloudLayerReferenceAtmosphereTransmittance) {
+    render::VolumetricCloudLayerReferenceInput input = CloudLitInput();
+    const render::VolumetricCloudLayerReferenceResult plain =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CloudAtmosphereProbe probe;
+    probe.minKm = input.layer.bottomRadiusKm;
+    probe.maxKm = input.layer.topRadiusKm;
+    input.atmosphereTransmittance = &CloudAtmosphereProbeValue;
+    input.atmosphereTransmittanceContext = &probe;
+    const render::VolumetricCloudLayerReferenceResult one =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(CloudSameColor(one.color, plain.color) && probe.calls > 0);
+
+    probe.value = Vec3d(0.5, 0.5, 0.5);
+    const render::VolumetricCloudLayerReferenceResult half =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    input.atmosphereTransmittance = nullptr;
+    input.lights[0].illuminance = Vec3d(0.5, 0.5, 0.5);
+    const render::VolumetricCloudLayerReferenceResult dim =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(CloudNearRelative(half.color.x, dim.color.x, 1.0e-12) && half.color.w == plain.color.w);
+    CHECK(half.color.x < plain.color.x && half.color.x > 0.0);
+
+    input.atmosphereTransmittance = &CloudAtmosphereProbeValue;
+    input.lights[0].enabled = false;
+    probe.calls = 0;
+    (void)render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(probe.calls == 0);
+}
+
+// 지면 기여(44.5f절 VC6f — UE :967–1036): (1) 켜면 밝아지고 투과율은 그대로다, (2) 지면 albedo 두
+// 배면 증분이 두 배, 0이면 끔과 byte 같다, (3) 광원 0이 지평 아래면 끔과 같다, (4) 구름 조도가
+// 0이어도 raw 조도로 더한다, (5) raw 조도가 반이면 증분이 반이다.
+TEST(Renderer_VolumetricCloudLayerReferenceGroundContribution) {
+    render::VolumetricCloudLayerReferenceInput input = CloudLitInput();
+    const render::VolumetricCloudLayerReferenceResult plain =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    input.groundContribution = true;
+    const render::VolumetricCloudLayerReferenceResult ground =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(ground.color.x > plain.color.x && ground.color.w == plain.color.w);
+
+    input.groundAlbedo = Vec3d(0.8, 0.8, 0.8);
+    const render::VolumetricCloudLayerReferenceResult doubled =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(CloudNearRelative(doubled.color.x - plain.color.x, 2.0 * (ground.color.x - plain.color.x),
+                            1.0e-9));
+    input.groundAlbedo = Vec3d();
+    CHECK(CloudSameColor(render::EvaluateVolumetricCloudLayerReference(input).color, plain.color));
+
+    input.groundAlbedo = Vec3d(0.4, 0.4, 0.4);
+    input.lights[0].toLight = Vec3d(0.0, 0.6, -0.8);
+    const render::VolumetricCloudLayerReferenceResult below =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    input.groundContribution = false;
+    CHECK(CloudSameColor(below.color, render::EvaluateVolumetricCloudLayerReference(input).color));
+
+    input.lights[0].toLight = Vec3d(0.0, 0.0, 1.0);
+    input.lights[0].illuminance = Vec3d();
+    const render::VolumetricCloudLayerReferenceResult dark =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    input.groundContribution = true;
+    const render::VolumetricCloudLayerReferenceResult darkGround =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(darkGround.color.x > dark.color.x);
+
+    input.lights[0].illuminance = Vec3d(1.0, 1.0, 1.0);
+    input.lights[0].rawIlluminance = Vec3d(1.0, 1.0, 1.0);
+    const render::VolumetricCloudLayerReferenceResult halfRaw =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(CloudNearRelative(halfRaw.color.x - plain.color.x, 0.5 * (ground.color.x - plain.color.x),
+                            1.0e-9));
+}
 
 // 대기가 없으면 중심 (0, 0, −6360)·구름 행성 반지름, 있으면 대기 중심·바닥 반지름이다. 거리는
 // km × 1e5 cm다.

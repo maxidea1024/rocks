@@ -57,6 +57,12 @@ inline constexpr double VolumetricCloudMaxPhaseG = 0.999;
 inline constexpr uint32 VolumetricCloudMaxOctaveCount = 3;
 // 안전 소멸 계수(1/m — UE SafeExtinctionThreshold)다.
 inline constexpr double VolumetricCloudSafeExtinction = 0.000001;
+// 지면 기여(44.5f절 VC6f — UE VolumetricCloud.usf:971–1029)의 광선 투과율 최대 하한, 지면 쪽 길이
+// 상한(cm — 5 km), 표본 수(x² 분포), 지면 반구 등방 휘도 배율(2π × 1/(4π))이다.
+inline constexpr double VolumetricCloudGroundMinTransmittance = 0.01;
+inline constexpr double VolumetricCloudGroundMaxDistanceCm = 500000.0;
+inline constexpr uint32 VolumetricCloudGroundSampleCount = 5;
+inline constexpr double VolumetricCloudGroundHemisphereIsotropic = 0.5;
 // 머티리얼 소멸·발광 상한(UE SampleExtinctionCoefficients·SampleEmissive — [0, 65000]로
 // 자른다)이다.
 inline constexpr double VolumetricCloudMaxCoefficient = 65000.0;
@@ -261,7 +267,11 @@ ROCKS_RENDERER_API double VolumetricCloudShadowSampleCount(const VolumetricCloud
 // 배율(대기 광원 표본을 끄면 0), 있음이다.
 struct VolumetricCloudLight {
     Vec3d toLight;
+    // 구름 조도(UE Light0IlluminanceFinal — raw × 구름 산란 배율, 대기 광원 표본을 끄면 0)다.
     Vec3d illuminance;
+    // raw 조도(44.5f절 VC6f — UE Light0Illuminance: 표본마다 대기 투과율이면 대기 밖 조도, 아니면
+    // 지면 투과율 뒤 조도)다. 지면 기여만 쓴다.
+    Vec3d rawIlluminance;
     bool enabled = false;
 };
 
@@ -277,6 +287,9 @@ struct VolumetricCloudViewInputs {
     // 직교 view인가와 그 먼 평면(cm — 카메라 기준, 44.5f절 VC6e)이다.
     bool orthographic = false;
     double orthoFarPlaneCm = 0.0;
+    // 표본마다 대기 투과율인가다(44.5f절 VC6f — 구름 usePerSampleAtmosphericLightTransmittance ∧
+    // 대기 있음, UE ShouldUsePerSampleAtmosphereTransmittance).
+    bool perSampleAtmosphereTransmittance = false;
 };
 
 // 추적 텍스처 크기(Mode 1 — ceil(view / 2))다.
@@ -380,6 +393,13 @@ using VolumetricCloudShadowOpticalDepthFunction = double (*)(uint32 light,
 using VolumetricCloudOpaqueShadowFunction = double (*)(const Vec3d& translatedCm,
                                                        const void* context) noexcept;
 
+// 대기 투과율 콜백이다(44.5f절 VC6f — UE GetAtmosphereTransmittance): 대기 광원 번호(0·1)와 표본의
+// 행성 중심 기준 위치(km)를 받아 광원 쪽 투과율을 돌려준다. context는 입력의
+// atmosphereTransmittanceContext다.
+using VolumetricCloudAtmosphereTransmittanceFunction = Vec3d (*)(uint32 light,
+                                                                 const Vec3d& planetPositionKm,
+                                                                 const void* context) noexcept;
+
 // 분리 공중 원근 fade 거리 하한(km — UE One centimeter minimum, :2370·:2372)이다.
 inline constexpr double VolumetricCloudMinAerialPerspectiveFadeKm = 0.00001;
 
@@ -451,6 +471,14 @@ struct VolumetricCloudLayerReferenceInput {
     // 모두에 곱한다(UE PMC.TransmittanceToLight0 *= OpaqueShadow). 없으면 곱하지 않는다.
     VolumetricCloudOpaqueShadowFunction opaqueShadow = nullptr;
     const void* opaqueShadowContext = nullptr;
+    // 표본마다 대기 투과율 콜백·문맥이다(44.5f절 VC6f). 있으면 켜진 광원마다 층 안 표본의 그 값을 그
+    // 광원의 모든 항 투과율에 곱한다(UE PMC.TransmittanceToLight 시작 값). 없으면 1이다.
+    VolumetricCloudAtmosphereTransmittanceFunction atmosphereTransmittance = nullptr;
+    const void* atmosphereTransmittanceContext = nullptr;
+    // 지면 기여(44.5f절 VC6f — UE MATERIAL_VOLUMETRIC_ADVANCED_GROUND_CONTRIBUTION)와 구름 지면
+    // albedo다. 산란 있는 표본의 먼 sky 휘도에 광원 raw 조도의 지면 반사를 더한다.
+    bool groundContribution = false;
+    Vec3d groundAlbedo;
     // 공중 원근 콜백·문맥이다(44.5f절 VC6a). 있으면 소멸 있는 표본이 하나라도 있는 광선(tAP 가중 합
     // > 0 — UE bApplyFogOnCloud)의 휘도를 L = AP.rgb × (1 − T̄) + AP.a × L로 덮는다(T̄ = 평균
     // 투과율 — 멈춤 문턱으로 0을 만들기 전 값, 출력 투과율은 바꾸지 않는다). 없으면 덮지 않는다.

@@ -718,8 +718,6 @@ private:
     LocalFogVolumeSettings localFogVolume_;
     LightShaftSettings lightShaft_;
     VolumetricCloudSettings volumetricCloud_;
-    // 구름의 표본마다 대기 투과율(VC6 몫)을 무시함을 알렸는가(Warning 한 번 — 44.5b절)다.
-    bool volumetricCloudPerSampleTransmittanceReported_ = false;
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
     bool volumetricCloudModeReported_ = false;
     // 직교 view의 대기가 원근 식임을 알렸는가(Warning 한 번 — 44.5f절 VC6e, RS-T13)다.

@@ -196,6 +196,15 @@ ROCKS_RENDERER_API SkyAtmosphereLight MakeSkyAtmosphereLight(const RenderLightDe
 ROCKS_RENDERER_API Vec3d ComputeSkyTransmittanceAtGround(const RenderSkyAtmosphereDesc& atmosphere,
                                                          const Vec3d& lightDirection) noexcept;
 
+// 행성 중심 기준 위치(km)에서 방향(단위 벡터) 쪽 대기 투과율이다(44.5f절 VC6f — UE
+// GetAtmosphereTransmittance: 행성 구와 만나면 0, 아니면 투과율 LUT(BuildSkyTransmittanceLut 결과)
+// bilinear 해독 값). 셰이더 VolumetricCloudAtmosphereTransmittance와 같다.
+//
+// 예: 구름 CPU 참조의 표본마다 해 쪽 투과율.
+ROCKS_RENDERER_API Vec3d ComputeSkyAtmosphereTransmittance(
+    const RenderSkyAtmosphereDesc& atmosphere, Span<const float> transmittanceLut,
+    const Vec3d& planetPositionKm, const Vec3d& direction) noexcept;
+
 // 표본 수를 trace 배율로 정한다.
 ROCKS_RENDERER_API SkySampleCounts
 ResolveSkySampleCounts(const RenderSkyAtmosphereDesc& atmosphere) noexcept;

@@ -1127,4 +1127,25 @@ TEST(SkyAtmosphere_AerialPerspective360) {
     CHECK(Near(sampled.w, at(cellX, cellY, cellZ, 3), 0.02));
 }
 
+// 행성 기준 위치의 대기 투과율(44.5f절 VC6f — UE GetAtmosphereTransmittance): 균일 대기에서 곧장 위는
+// exp(−σ × (꼭대기 − 높이))이고, 행성 구와 만나는 방향은 0이다.
+TEST(SkyAtmosphere_AtmosphereTransmittanceAtPosition) {
+    const render::RenderSkyAtmosphereDesc atmosphere = UniformAtmosphere();
+    Array<float> lut(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(atmosphere, lut).IsOk());
+    const double height = atmosphere.bottomRadiusKm + 30.0;
+    const Vec3d up = render::ComputeSkyAtmosphereTransmittance(
+        atmosphere, lut.View(), Vec3d(0.0, 0.0, height), Vec3d(0.0, 0.0, 1.0));
+    const double expected =
+        platform::PlatformMath::Exp(-UniformScattering * (atmosphere.topRadiusKm - height));
+    CHECK(Near(up.x, expected, 0.01 * expected) && up.x == up.z);
+    const Vec3d down = render::ComputeSkyAtmosphereTransmittance(
+        atmosphere, lut.View(), Vec3d(0.0, 0.0, height), Vec3d(0.0, 0.0, -1.0));
+    CHECK(down.x == 0.0 && down.y == 0.0 && down.z == 0.0);
+    // 행성 반대편(위치 뒤에 행성이 있어도 앞으로 나가면 막히지 않는다).
+    const Vec3d away = render::ComputeSkyAtmosphereTransmittance(
+        atmosphere, lut.View(), Vec3d(0.0, 0.0, -height), Vec3d(0.0, 0.0, -1.0));
+    CHECK(Near(away.x, up.x, 1.0e-12));
+}
+
 } // namespace sky_atmosphere_tests_file

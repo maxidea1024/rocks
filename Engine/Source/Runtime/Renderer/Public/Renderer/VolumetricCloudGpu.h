@@ -147,6 +147,8 @@ struct VolumetricCloudTraceInputs {
     // 볼륨 안개 적분 볼륨(44.5f절 VC6b — 추적 안 적용, 끄면 빈 볼륨 — 구름 안개 마커가 꺼지면 읽지
     // 않는다)이다.
     GraphTexture volumetricFogIntegrated;
+    // 대기 투과율 LUT(44.5f절 VC6f — 표본마다 대기 투과율, 대기가 없으면 1×1 검정 — 읽지 않는다)다.
+    GraphTexture transmittanceLut;
     // 직접 배치(44.5f절 VC6c2 — 반사·sky capture view)의 장면 색이다. 있으면 추적 PS가 여기에 바로
     // 섞고(rgb = src + dst × src.a, a = dst.a × src.a — UE BF_One·BF_SourceAlpha, 알파
     // BF_Zero·BF_SourceAlpha) 깊이 출력은 버리는 임시 대상(UE Cloud.DummyDepth)이며, 결과

@@ -4,6 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <RenderBase/NoiseTextures.h>
+#include <Renderer/SkyAtmosphere.h>
 #include <Renderer/VolumetricCloud.h>
 #include <stdio.h>
 #include <string.h>
@@ -276,7 +277,30 @@ struct SceneClTransmittance {
     const void* context = nullptr;
     rocks::render::VolumetricCloudOpaqueShadowFunction opaqueShadow = nullptr;
     const void* opaqueContext = nullptr;
+    // 대기 몫(44.5f절 VC6f): 층의 대기(없으면 대기 없는 층), 표본마다 대기 투과율 콜백·문맥, 해 조도
+    // 배율(지면 조도 참조 — 지면 투과율)이다.
+    const rocks::render::RenderSkyAtmosphereDesc* atmosphere = nullptr;
+    rocks::render::VolumetricCloudAtmosphereTransmittanceFunction atmosphereTransmittance = nullptr;
+    const void* atmosphereContext = nullptr;
+    rocks::Vec3d lightScale{1.0, 1.0, 1.0};
 };
+
+// 표본마다 대기 투과율 문맥이다(44.5f절 VC6f): run 대기, 그 CPU 투과율 LUT, 해 방향이다.
+struct SceneClAtmosphereContext {
+    const rocks::render::RenderSkyAtmosphereDesc* atmosphere = nullptr;
+    rocks::Span<const float> lut;
+    rocks::Vec3d toLight;
+};
+
+rocks::Vec3d SceneClAtmosphereTransmittance(rocks::uint32 light,
+                                            const rocks::Vec3d& planetPositionKm,
+                                            const void* context) noexcept {
+    (void)light;
+    const SceneClAtmosphereContext& atmosphere =
+        *static_cast<const SceneClAtmosphereContext*>(context);
+    return rocks::render::ComputeSkyAtmosphereTransmittance(
+        *atmosphere.atmosphere, atmosphere.lut, planetPositionKm, atmosphere.toLight);
+}
 
 // 광선의 CPU 층 참조다: 카메라 cameraCm, reflection이면 반사 표본 수(44.5f절 VC6c2 — capture
 // view)다. orthographic이면 cameraCm은 픽셀 근평면 점이고 먼 평면이 orthoFarPlaneCm이다(VC6e).
@@ -288,8 +312,9 @@ SceneClExpectedFrom(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm,
     rocks::render::RenderVolumetricCloudDesc cloud = VolumetricCloudSceneCloud();
     rocks::render::VolumetricCloudSettings settings;
     rocks::render::VolumetricCloudLayerReferenceInput input;
-    input.layer =
-        rocks::render::VolumetricCloudLayerOf(cloud, rocks::render::RenderSkyAtmosphereDesc{});
+    input.layer = rocks::render::VolumetricCloudLayerOf(
+        cloud, transmittance.atmosphere != nullptr ? *transmittance.atmosphere
+                                                   : rocks::render::RenderSkyAtmosphereDesc{});
     input.cameraKm = cameraCm * (1.0 / SceneClKmToCm);
     input.direction = direction;
     input.jitter = jitter;
@@ -310,7 +335,14 @@ SceneClExpectedFrom(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm,
     input.lights[0].enabled = true;
     input.lights[0].toLight = VolumetricCloudSceneSun(mode).direction;
     input.lights[0].illuminance =
-        rocks::Vec3d(SceneClLightLevel, SceneClLightLevel, SceneClLightLevel);
+        rocks::Vec3d(SceneClLightLevel, SceneClLightLevel, SceneClLightLevel) *
+        transmittance.lightScale;
+    input.lights[0].rawIlluminance = input.lights[0].illuminance;
+    // 대기 몫(44.5f절 VC6f): 표본마다 대기 투과율과 지면 run의 지면 기여다.
+    input.atmosphereTransmittance = transmittance.atmosphereTransmittance;
+    input.atmosphereTransmittanceContext = transmittance.atmosphereContext;
+    input.groundContribution = mode == VolumetricCloudSceneMode::CloudGround;
+    input.groundAlbedo = cloud.groundAlbedo;
     input.skyLightBottomVisibility = 1.0 - static_cast<double>(cloud.skyLightCloudBottomOcclusion);
     input.lightTransmittance = transmittance.mode;
     input.shadowOpticalDepth = transmittance.opticalDepth;
@@ -648,11 +680,13 @@ bool VolumetricCloudSceneAerial(VolumetricCloudSceneMode mode) noexcept {
            mode == VolumetricCloudSceneMode::CloudAerialOff ||
            mode == VolumetricCloudSceneMode::CloudAerialStart ||
            mode == VolumetricCloudSceneMode::CloudAerialSeparated ||
-           mode == VolumetricCloudSceneMode::CloudAerialHidden;
+           mode == VolumetricCloudSceneMode::CloudAerialHidden ||
+           mode == VolumetricCloudSceneMode::CloudPerSample;
 }
 
 bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudAerialOff ||
+           mode == VolumetricCloudSceneMode::CloudPerSample ||
            mode == VolumetricCloudSceneMode::CloudSkyRealTimeAtmosphereAerialOff ||
            mode == VolumetricCloudSceneMode::CloudTiltedAerialOff;
 }
@@ -906,11 +940,13 @@ double VolumetricCloudSceneBlueNoiseJitter(const VolumetricCloudSceneReadback& r
     return SceneClJitter(run, x, y, scale, 0);
 }
 
-VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
-    const VolumetricCloudSceneReadback& run,
-    rocks::render::VolumetricCloudLightTransmittance transmittance,
-    rocks::render::VolumetricCloudShadowOpticalDepthFunction opticalDepth, const void* context,
-    const char* label) noexcept {
+namespace {
+
+// 격자 추적 텍셀을 고른 광원 투과율·대기 몫의 CPU 층 참조와 대조한다(CompareVolumetricCloudSceneGrid
+// 본체 — 44.5f절 VC6f가 대기 몫을 더했다).
+VolumetricCloudSceneGridResult SceneClCompareGrid(const VolumetricCloudSceneReadback& run,
+                                                  const SceneClTransmittance& chosen,
+                                                  const char* label) noexcept {
     VolumetricCloudSceneGridResult result;
     const rocks::usize texels =
         static_cast<rocks::usize>(run.traceSize.x) * static_cast<rocks::usize>(run.traceSize.y);
@@ -920,10 +956,6 @@ VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
         return result;
     }
 
-    SceneClTransmittance chosen;
-    chosen.mode = transmittance;
-    chosen.opticalDepth = opticalDepth;
-    chosen.context = context;
     for (rocks::int32 y = SceneClGridStart; y < run.traceSize.y; y += SceneClGridStep) {
         for (rocks::int32 x = SceneClGridStart; x < run.traceSize.x; x += SceneClGridStep) {
             bool box = false;
@@ -964,9 +996,98 @@ VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
     return result;
 }
 
+} // namespace
+
+VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
+    const VolumetricCloudSceneReadback& run,
+    rocks::render::VolumetricCloudLightTransmittance transmittance,
+    rocks::render::VolumetricCloudShadowOpticalDepthFunction opticalDepth, const void* context,
+    const char* label) noexcept {
+    SceneClTransmittance chosen;
+    chosen.mode = transmittance;
+    chosen.opticalDepth = opticalDepth;
+    chosen.context = context;
+    return SceneClCompareGrid(run, chosen, label);
+}
+
 bool VolumetricCloudSceneGridPasses(const VolumetricCloudSceneGridResult& result) noexcept {
     return result.compared >= SceneClGridMinCompared && result.matches &&
            result.boundary <= rocks::math::Max(1.0, result.compared * SceneClMaxBoundaryRatio);
+}
+
+void CheckVolumetricCloudGroundScene(const VolumetricCloudSceneReadback& ground,
+                                     const VolumetricCloudSceneReadback& cloud,
+                                     VolumetricCloudSceneCheck check) noexcept {
+    const VolumetricCloudSceneGridResult result =
+        SceneClCompareGrid(ground, SceneClTransmittance{}, "scene CL ground");
+    printf("    scene CL ground: %u compared, %u boundary, luminance %.5f-%.5f\n", result.compared,
+           result.boundary, result.lowest, result.highest);
+    check(VolumetricCloudSceneGridPasses(result),
+          "scene CL ground contribution clouds match the CPU layer reference with the ground "
+          "bounce");
+
+    const rocks::usize texels = static_cast<rocks::usize>(cloud.traceSize.x) *
+                                static_cast<rocks::usize>(cloud.traceSize.y);
+    bool brighter = ground.traceSize == cloud.traceSize && cloud.cloudColor.Size() == texels * 8 &&
+                    ground.cloudColor.Size() == texels * 8;
+    for (const auto& texel : SceneClTexels) {
+        if (!brighter) {
+            break;
+        }
+
+        const rocks::Vec4d lit = SceneClRgba(ground.cloudColor, ground.traceSize.x, texel[0],
+                                             texel[1]);
+        const rocks::Vec4d plain = SceneClRgba(cloud.cloudColor, cloud.traceSize.x, texel[0],
+                                               texel[1]);
+        brighter = lit.y > plain.y * (1.0 + SceneClRelativeTolerance) &&
+                   SceneClNear(lit.w, plain.w, SceneClRelativeTolerance, SceneClAbsoluteTolerance);
+        if (!brighter) {
+            printf("    scene CL ground texel (%d, %d): green %.5f, cloud run %.5f\n", texel[0],
+                   texel[1], lit.y, plain.y);
+        }
+    }
+
+    check(brighter, "scene CL ground contribution brightens the clouds over the plain cloud run");
+}
+
+void CheckVolumetricCloudPerSampleScene(const VolumetricCloudSceneReadback& run,
+                                        rocks::Allocator& allocator,
+                                        VolumetricCloudSceneCheck check) noexcept {
+    rocks::Array<float> lut(allocator);
+    const bool built =
+        run.present && run.skyAtmosphere.present &&
+        rocks::render::BuildSkyTransmittanceLut(run.skyAtmosphere, lut).IsOk();
+    check(built, "scene CL per-sample run reads back with its atmosphere transmittance LUT");
+    if (!built) {
+        return;
+    }
+
+    const rocks::render::RenderLightDesc sun = VolumetricCloudSceneSun(run.mode);
+    SceneClAtmosphereContext context;
+    context.atmosphere = &run.skyAtmosphere;
+    context.lut = lut.View();
+    context.toLight = sun.direction;
+    SceneClTransmittance perSample;
+    perSample.atmosphere = &run.skyAtmosphere;
+    perSample.atmosphereTransmittance = &SceneClAtmosphereTransmittance;
+    perSample.atmosphereContext = &context;
+    const VolumetricCloudSceneGridResult result =
+        SceneClCompareGrid(run, perSample, "scene CL per-sample");
+    printf("    scene CL per-sample: %u compared, %u boundary, luminance %.5f-%.5f\n",
+           result.compared, result.boundary, result.lowest, result.highest);
+    check(VolumetricCloudSceneGridPasses(result),
+          "scene CL per-sample atmosphere transmittance clouds match the outer space CPU layer "
+          "reference");
+
+    // 지면 조도 참조(표본마다 끔 — 해 조도 × 지면 투과율, 표본 투과율 1)와는 맞지 않아야 한다.
+    SceneClTransmittance onGround;
+    onGround.atmosphere = &run.skyAtmosphere;
+    onGround.lightScale =
+        rocks::render::ComputeSkyTransmittanceAtGround(run.skyAtmosphere, sun.direction);
+    const VolumetricCloudSceneGridResult groundResult =
+        SceneClCompareGrid(run, onGround, "scene CL per-sample (ground transmittance reference)");
+    check(groundResult.compared >= SceneClGridMinCompared && !groundResult.matches,
+          "scene CL per-sample clouds differ from the ground transmittance reference");
 }
 
 VolumetricCloudSceneOpaqueResult

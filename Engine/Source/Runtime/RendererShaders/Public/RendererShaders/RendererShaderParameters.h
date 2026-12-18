@@ -359,6 +359,11 @@ struct alignas(16) VolumetricCloudConstants {
     // 투영(44.5f절 VC6e — UE IsOrthoProjection·View.OrthoFarPlane): (직교 1·0, 직교 먼 평면 cm —
     // 카메라 기준, 0, 0)이다. 직교면 추적 광선 원점이 픽셀 근평면 점이다.
     shader::ShaderFloat4 cloudProjection;
+    // 대기 광원 0·1의 raw 조도(44.5f절 VC6f — UE Light0Illuminance·Light1Illuminance: 산란 배율·표본
+    // 켬을 곱하기 전, 지면 기여만 쓴다, 광원이 없으면 0)다. 광원 0의 w는 표본마다 대기 투과율(UE
+    // CLOUD_PER_SAMPLE_ATMOSPHERE_TRANSMITTANCE) 1·0, 광원 1의 w는 0이다.
+    shader::ShaderFloat4 cloudLight0RawIlluminance;
+    shader::ShaderFloat4 cloudLight1RawIlluminance;
 };
 
 // 볼륨 구름 그림자 맵 상수 slot `VolumetricCloudShadow`다(Renderer 44.5d절 VC4 — view·광원마다
@@ -723,6 +728,9 @@ struct alignas(16) MeshPassParameters {
     // 먼 하늘빛 LUT(투명 pass만 묶는다 — Renderer 28.8절 RS5g, 대기가 없는 view는 1×1 검정)다. 투명
     // 안개(Fog/HeightFog.rsh)가 Load로 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    // 대기 투과율 LUT(볼륨 구름 추적만 묶는다 — Renderer 44.5f절 VC6f 표본마다 대기 투과율, 대기가
+    // 없으면 셰이더가 읽지 않는 1×1 검정, 정수 Load bilinear)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyTransmittanceLut;
     // 볼륨 안개 적분 볼륨(투명 pass만 묶는다 — Renderer 40.5b절 VF2, 꺼지면 1×1×1)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
     // DBuffer A·B·C(Forward+ base pass만 묶는다, Renderer 30.5절 RS7d3 — 정수 Load, DBuffer decal이

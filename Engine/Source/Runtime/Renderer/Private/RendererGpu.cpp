@@ -9287,6 +9287,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                              ? skyAerialPerspective
                                                              : skyAerialPerspectiveSeparated;
                 traceInputs.volumetricFogIntegrated = volumetricFogIntegrated;
+                // 표본마다 대기 투과율(44.5f절 VC6f)의 장면 투과율 LUT, 대기가 없으면 검정이다.
+                traceInputs.transmittanceLut = output.skyTransmittanceLut;
+                if (traceInputs.transmittanceLut.IsNull()) {
+                    auto black = CreateSkyAtmosphereBlackLut(graph, "SkyTransmittanceBlackLut");
+                    if (!black) {
+                        return Result<void>::Failure(black.Error());
+                    }
+
+                    traceInputs.transmittanceLut = black.Value();
+                }
+
                 if (auto sampled = sampledCloudShadowMaps(traceInputs.cloudShadowMaps); !sampled) {
                     return sampled;
                 }

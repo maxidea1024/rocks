@@ -564,6 +564,34 @@ const RenderLightDesc* HeightFogSunOf(const RenderLightTable& lights) noexcept {
     return sun != nullptr ? sun : lights.FirstDirectionalLight();
 }
 
+// 구름 view 입력의 대기 광원이다(44.5b절 VC2·44.5f절 VC6f — UE :644–663). 표본마다 대기
+// 투과율(구름 usePerSampleAtmosphericLightTransmittance ∧ 대기 있음)이면 raw 조도는 대기 밖 조도,
+// 아니면 지면 투과율 뒤 조도이고, 구름 조도는 raw × 광원 구름 산란 배율(대기 광원 표본을 끄면
+// 0)이다. 주 view와 실시간 capture face가 같다.
+void FillVolumetricCloudLights(const RenderLightTable& lights,
+                               const RenderVolumetricCloudDesc& cloud,
+                               const VolumetricCloudSettings& settings,
+                               VolumetricCloudViewInputs& view) noexcept {
+    view.perSampleAtmosphereTransmittance =
+        cloud.usePerSampleAtmosphericLightTransmittance && lights.SkyAtmosphere().present;
+    for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+        const RenderLightDesc* light = lights.AtmosphereLight(index);
+        if (light == nullptr) {
+            continue;
+        }
+
+        VolumetricCloudLight& out = view.lights[index];
+        out.enabled = true;
+        out.toLight = light->direction;
+        out.rawIlluminance = view.perSampleAtmosphereTransmittance
+                                 ? lights.AtmosphereLightIlluminanceOuterSpace(index)
+                                 : lights.AtmosphereLightIlluminanceOnGround(index);
+        out.illuminance = settings.atmosphericLightsSampling
+                              ? out.rawIlluminance * light->cloudScatteredLuminanceScale
+                              : Vec3d();
+    }
+}
+
 } // namespace
 
 bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& right) noexcept {
@@ -735,17 +763,7 @@ void Renderer::BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept {
     cloudView.traceSize = IntVec2(size, size);
     // 반사 표본 수(UE :2352–2362 — 실시간 capture도 반사 렌더링)다.
     cloudView.reflection = true;
-    for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
-        if (const RenderLightDesc* light = lights.AtmosphereLight(index)) {
-            cloudView.lights[index].enabled = true;
-            cloudView.lights[index].toLight = light->direction;
-            cloudView.lights[index].illuminance =
-                volumetricCloud_.atmosphericLightsSampling
-                    ? lights.AtmosphereLightIlluminanceOnGround(index) *
-                          light->cloudScatteredLuminanceScale
-                    : Vec3d();
-        }
-    }
+    FillVolumetricCloudLights(lights, cloud, volumetricCloud_, cloudView);
 
     const VolumetricCloudRenderTarget target = VolumetricCloudDirectTargetOf(IntVec2(size, size));
     for (uint32 face = 0; face < ReflectionCaptureFaceCount; ++face) {
@@ -1333,14 +1351,6 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             VolumetricCloudSkyAoWanted(result.volumetricCloudSkyAoLight, volumetricCloud_);
 
         if (result.volumetricCloud) {
-            if (cloud.usePerSampleAtmosphericLightTransmittance &&
-                !volumetricCloudPerSampleTransmittanceReported_) {
-                volumetricCloudPerSampleTransmittanceReported_ = true;
-                Log::Warning(LogRenderer,
-                             "Volumetric cloud per-sample atmospheric light transmittance is not "
-                             "supported yet; the ground transmittance is used for every sample");
-            }
-
             VolumetricCloudViewInputs cloudView;
             cloudView.cameraLocationCm = result.view.cameraLocation;
             cloudView.traceSize = result.volumetricCloudTraceSize;
@@ -1349,17 +1359,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             // 직교 광선 원점·먼 평면(44.5f절 VC6e)이다.
             cloudView.orthographic = orthographic;
             cloudView.orthoFarPlaneCm = result.view.orthoFarPlane;
-            for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
-                if (const RenderLightDesc* light = cloudLights.AtmosphereLight(index)) {
-                    cloudView.lights[index].enabled = true;
-                    cloudView.lights[index].toLight = light->direction;
-                    cloudView.lights[index].illuminance =
-                        volumetricCloud_.atmosphericLightsSampling
-                            ? cloudLights.AtmosphereLightIlluminanceOnGround(index) *
-                                  light->cloudScatteredLuminanceScale
-                            : Vec3d();
-                }
-            }
+            // 대기 광원·표본마다 대기 투과율(44.5f절 VC6f)이다.
+            FillVolumetricCloudLights(cloudLights, cloud, volumetricCloud_, cloudView);
 
             result.volumetricCloudConstants = ComputeVolumetricCloudConstants(
                 cloud, cloudLights.SkyAtmosphere(), volumetricCloud_, cloudView);

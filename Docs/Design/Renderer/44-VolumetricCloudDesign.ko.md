@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449·VC6c2 구현 450·VC6c1 리뷰 반영 451·VC6c2 리뷰 반영 453·VC6d 세부 454·VC6e 세부 455)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449·VC6c2 구현 450·VC6c1 리뷰 반영 451·VC6c2 리뷰 반영 453·VC6d 세부 454·VC6e 세부 455·VC6f 세부 456)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -114,7 +114,7 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
   - 광선 방향은 near 점(device z 1)에서 구한다: reversed-Z의 far 점(z 0)은 w = 0이라 무한점이다.
   - 강제 mip의 Decal 샘플 mip 0(개정 419 설계)을 `MaterialTexture.rsh`에 넣었다(VC2a에서 빠졌던 것).
   - 구름 상수 slot이 아홉째라 공유 상수 slot 테이블 상한을 8 → 16으로 올렸다(RenderBase 개정 82).
-  - `usePerSampleAtmosphericLightTransmittance`가 켜져 있으면 Warning 한 번이고 지면 투과율을 쓴다(VC6). 공중 원근·지면 기여·local 광원은 켜는 칸이 없어(UE는 대기가 있으면 늘 적용) VC6·VC7에서 들일 때까지 적용하지 않는다.
+  - `usePerSampleAtmosphericLightTransmittance`가 켜져 있으면 Warning 한 번이고 지면 투과율을 쓴다(VC6 — VC6f(개정 456)가 들이고 Warning을 지웠다). 공중 원근·지면 기여·local 광원은 켜는 칸이 없어(UE는 대기가 있으면 늘 적용) VC6·VC7에서 들일 때까지 적용하지 않는다.
   - 구름 셰이더 형식이 없으면(타입 없음) Error 한 번, MSAA view는 Warning 한 번이고 구름을 그리지 않는다.
   - 시험: Renderer `VolumetricCloud` 10·Renderer_ 135·RendererShaders 12·RendererSettings 13·World 529·WorldIntegration 69·RenderBase 43 통과. 장면 CL(D3D12·D3D11·GL ES·Vulkan software, 새로 쿠킹): 추적 텍셀 여섯이 CPU 층 참조와 맞고(상대 2%·절대 2e-3·깊이 0.01 km), 합성 하늘 픽셀이 추적 텍셀과 맞고(상대 5%), 상자 안 픽셀이 구름 없음 run과 같고, 구름 없음 하늘은 검다 — 네 형식 모두 traced (0.9785, T 0.0891)·하늘 픽셀 15553, 기존 장면(R·LS·VV 등) 어긋남 0.
 
@@ -447,3 +447,25 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
   - 셰이더: `VolumetricCloudTraceRange(origin, direction, depthTest, depthCm)`(Fog/VolumetricCloudCommon.rsh), `VolumetricCloudViewForward()`(Fog/VolumetricCloudTrace.rsf).
   - CPU: `ComputeVolumetricCloudTraceRange(…, orthographic, orthoFarPlaneCm)`, `VolumetricCloudLayerReferenceInput::orthographic`·`orthoFarPlaneCm`(꼭대기 구 안 직교 원점은 깊이 출력도 하늘 값).
   - 시험: 단위 `Renderer_VolumetricCloudTraceRangeOrthographic`, `Renderer_VolumetricCloudConstants`(투영 칸), `RenderLightTable_VolumetricCloudOrthographicView`(추적 크기·표본 수·투영·Warning 한 번). Sandbox 장면 CL 직교 run `CloudOrtho` — 대조 `CheckVolumetricCloudOrthoScene`(MaterialSceneVolumetricCloudOrtho.cpp).
+
+**VC6f 세부(개정 456).** 대기 투과율 표본마다와 지면 기여다. VC2부터 Warning으로 무시하던 둘을 들인다.
+
+근거(UE 5.8): S/VolumetricCloud.usf:644–663(광원 조도 — 표본마다면 `AtmosphereLightIlluminanceOuterSpace`, 아니면 `AtmosphereLightIlluminanceOnGroundPostTransmittance`, Final = × 구름 산란 배율 × 표본 켬)·:922–944(표본의 행성 중심 기준 위치 km, 광원 0·1의 `GetAtmosphereTransmittance`, `SetupParticipatingMediaContext`가 광원 투과율의 시작 값으로 둔다)·:956–1036(산란이 있는 표본만, 지면 기여 `MATERIAL_VOLUMETRIC_ADVANCED_GROUND_CONTRIBUTION`), S/SkyAtmosphereCommon.ush:246–267(`GetAtmosphereTransmittance` — 행성에 막히면 0, 아니면 투과율 LUT 해독), R/VolumetricCloudRendering.cpp:519–523(`ShouldUsePerSampleAtmosphereTransmittance`), R/SceneRendering.cpp:1653·1673(view의 행성 중심 — 대기가 없으면 0).
+
+- **조건.** 표본마다 대기 투과율은 구름 `usePerSampleAtmosphericLightTransmittance` ∧ 장면 대기 있음(Rocks 대기 그리기 조건 `RenderLightTable` 대기 present와 같다)이다. 주 view와 실시간 capture face view가 같다(UE 같은 셰이더 permutation). 지면 기여는 머티리얼 고급 출력 `groundContribution`(머티리얼 컴파일러가 이미 내는 define)이다. VC2부터 둔 표본마다 Warning과 그 멤버는 지운다.
+- **광원 조도.** `RenderLightTable::AtmosphereLightIlluminanceOuterSpace(index)`(새 — UE `GetOuterSpaceIlluminance`, 광원 색 그대로, 광원이 없으면 0)를 둔다. 구름 광원 조도는 표본마다면 대기 밖 조도, 아니면 지금처럼 지면 투과율 뒤 조도이고, 그 값에 산란 배율·표본 켬을 곱한 것이 지금의 `illuminance`(UE Final)다. 곱하기 전 값을 `VolumetricCloudLight::rawIlluminance`(UE `Light0Illuminance` — 지면 기여만 쓴다)로 둔다. Renderer의 두 자리(주 view·capture face)는 같은 도우미로 채운다.
+- **상수.** 구름 상수 끝에 `cloudLight0RawIlluminance`(rgb, w = 표본마다 대기 투과율 1·0)·`cloudLight1RawIlluminance`(rgb, 0)를 둔다. `VolumetricCloudViewInputs`에 `perSampleAtmosphereTransmittance`를 둔다.
+- **자원.** mesh pass 파라미터에 `skyTransmittanceLut`(새 — 볼륨 구름 추적만 묶는다)를 두고 `VolumetricCloudTraceInputs::transmittanceLut`로 받는다. 주 view는 장면 투과율 LUT, capture face는 capture 입력의 투과율 LUT이고, 대기가 없으면 1×1 검정이다(셰이더가 읽지 않는다).
+- **셰이더(추적 PS) — 표본마다 대기 투과율.** 소멸이 있는 층 안 표본마다 행성 중심 기준 위치 p = 위치 × 1e-5 − 층 중심(km — 대기가 있으면 층 중심이 행성 중심이다)이다. 켜져 있으면 켜진 광원마다 `VolumetricCloudAtmosphereTransmittance(p, 광원 쪽)` = 행성 구(대기 바닥 반지름)와 만나면(근 하나라도 양) 0, 아니면 투과율 LUT(`SkyTransmittanceLutUv(|p|, 광원 쪽·p/|p|)`, Load bilinear)의 해독 값(제곱)이다. 꺼져 있거나 광원이 꺼져 있으면 1이다. 그 값을 그 광원의 모든 항 투과율(volume 그림자·불투명 그림자 뒤)에 곱한다.
+- **셰이더 — 지면 기여.** 산란이 있고 그 표본 전 광선 투과율 최대 > 0.01이면 UE :967–1036 그대로다: 길이 L = min(5 km, 층 안 고도 cm), 지면 쪽(−법선) x² 분포 다섯 표본(거리 L·(현재 − 0.5·Δ), 보수 밀도 0이면 건너뜀)의 광학 깊이 Σ 소멸 × L(m) × Δ, 지면 BRDF = saturate(광원 0 쪽·법선) × 구름 지면 albedo / π, 반구 휘도 = 2π × 등방 위상, 산란 휘도 = (대기 투과율 0 × raw 조도 0 + 대기 투과율 1 × raw 조도 1) × BRDF × 반구, 그것 × exp(−광학 깊이)를 그 표본의 먼 sky 휘도(바닥 가시성·AO를 곱한 뒤)에 더한다. 법선 = normalize(p)다.
+  - **UE와 다른 점(결정).** UE는 대기가 없으면 view 행성 중심이 0(카메라 — R/SceneRendering.cpp:1673)이라 대기 없는 장면의 "지면 법선"이 카메라 → 표본 방향이 된다. Rocks는 층 중심(구름 층의 행성 — 대기가 있으면 UE와 같다)을 쓴다. UE 주석(:1005 — 행성 위 평면 가정)이 뜻하는 값이고 대기가 있는 장면은 결과가 같다.
+- **CPU.** `ComputeSkyAtmosphereTransmittance(대기, LUT, 행성 기준 위치 km, 방향)`(새 공개 — 내부 `AtmosphereTransmittance`)를 둔다. `VolumetricCloudLayerReferenceInput`에 대기 투과율 콜백·문맥(광원 번호, 행성 기준 위치 km — 없으면 1), `groundContribution`·`groundAlbedo`를 두고, 광원 `rawIlluminance`를 쓴다. 매질이 균일한 참조라 지면 광학 깊이는 다섯 표본 합 그대로(층 안)다.
+- **시험.** 단위 — `RenderLightTable` 대기 밖 조도(광원 색, 대기가 있으면 지면 조도보다 크다), 구름 상수(raw 조도·표본마다 칸), view 값(표본마다 켬 + 대기 = 대기 밖 조도 × 배율·raw·칸 1, 대기 없음 = 칸 0, Warning 없음), CPU 참조(투과율 콜백 상수 0.5 = 조도 반(발광·sky 0일 때), 콜백 위치가 층 안 반지름, 지면 기여 albedo 0 = 끔, albedo 두 배 = 증분 두 배, 광원이 지평 아래 = 끔), `ComputeSkyAtmosphereTransmittance`(행성에 막힘 0·꼭대기 위 곧장 위 1). Sandbox 장면 CL 두 run(형식 넷):
+  - `CloudGround` — 장면 CL 구름 run(위를 보는 카메라, 바로 위 해)에 새 시험 머티리얼 M_VolumeGroundContribution(M_VolumeConstantRayMarch + `groundContribution`): 추적 텍셀이 지면 기여 CPU 참조와 맞고(장면 CL 대조와 같은 텍셀·허용), 구름 run보다 밝다.
+  - `CloudPerSample` — 공중 원근 끔 run(대기, 기운 해·카메라)에 구름 표본마다 켬, 먼 sky light 표본 끔(CVar — 대기 하늘빛을 빼 CPU 참조가 해 몫만 본다): 격자 추적 텍셀이 대기 밖 조도 × CPU 투과율 LUT 콜백 참조와 맞고(층 경계는 장면 CL 대조와 같게), 대조 텍셀 가운데 지면 조도 참조와 허용의 두 배 넘게 다른 것이 있다(시험이 두 방식을 가른다).
+- **VC6f 구현 기록(개정 456).** 설계대로다.
+  - 광원·상수: `RenderLightTable::AtmosphereLightIlluminanceOuterSpace`, `VolumetricCloudLight::rawIlluminance`, `VolumetricCloudViewInputs::perSampleAtmosphereTransmittance`, `VolumetricCloudConstants::cloudLight0RawIlluminance`·`cloudLight1RawIlluminance`. Renderer의 주 view·capture face는 `FillVolumetricCloudLights`(Renderer.cpp)로 채운다. 표본마다 Warning과 `volumetricCloudPerSampleTransmittanceReported_`를 지웠다.
+  - 자원: `MeshPassParameters::skyTransmittanceLut`, `VolumetricCloudTraceInputs::transmittanceLut`(주 view `output.skyTransmittanceLut`, capture는 capture 입력 — 없으면 `CreateSkyAtmosphereBlackLut`).
+  - 셰이더: `VolumetricCloudAtmosphereTransmittance`·`VOLUMETRIC_CLOUD_GROUND_CONTRIBUTION`(Fog/VolumetricCloudTrace.rsf). 지면 기여 상수는 셰이더·C++(`VolumetricCloudGround*` — VolumetricCloud.h)에 같은 값이다.
+  - CPU: `ComputeSkyAtmosphereTransmittance`(SkyAtmosphere.h), `VolumetricCloudAtmosphereTransmittanceFunction`, `VolumetricCloudLayerReferenceInput::atmosphereTransmittance`·`atmosphereTransmittanceContext`·`groundContribution`·`groundAlbedo`.
+  - 시험: 단위 `RenderLightTable_AtmosphereLightTransmittance`(대기 밖 조도), `RenderLightTable_VolumetricCloudPerSampleTransmittance`, `Renderer_VolumetricCloudConstantsRawIlluminance`, `Renderer_VolumetricCloudLayerReferenceAtmosphereTransmittance`, `Renderer_VolumetricCloudLayerReferenceGroundContribution`, `SkyAtmosphere_AtmosphereTransmittanceAtPosition`. Sandbox 시험 머티리얼 M_VolumeGroundContribution(TestContent — 쿠킹 결과 `.rasset`은 묶음 끝 쿠킹이 만든다), 장면 CL run `CloudGround`·`CloudPerSample` — 대조 `CheckVolumetricCloudGroundScene`·`CheckVolumetricCloudPerSampleScene`(MaterialSceneVolumetricCloud.cpp, 격자 대조 본체 `SceneClCompareGrid`가 대기 몫을 받는다).
