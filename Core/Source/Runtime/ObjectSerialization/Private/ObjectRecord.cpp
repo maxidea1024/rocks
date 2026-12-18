@@ -1201,9 +1201,10 @@ Result<void> RewriteSchemaFields(ReferenceRewrite& state, const WalkSchema& sche
     return Result<void>::Success();
 }
 
-// ScanWireNumbers·ScanWireSoftReferences·RewriteWireTextIds의 상태다. number가 있으면 0이 아닌 U32
-// 자리를, soft가 있으면 null이 아닌 SoftObjectReference 값을 넘기고, text가 있으면 Localized Text
-// id를 바꾼다. Soft·Text 걷기는 Set 원소와 Map 키도 본다(WalksKeys — 참조 번호는 키가 될 수 없어
+// ScanWireNumbers·ScanWireSoftReferences·RewriteWireTextIds·ScanWireTexts의 상태다. number가 있으면
+// 0이 아닌 U32 자리를, soft가 있으면 null이 아닌 SoftObjectReference 값을 넘기고, text가 있으면
+// Localized Text id를 바꾸고, textVisit가 있으면 Localized·CodeLiteral Text 값을 넘긴다(읽기만).
+// Soft·Text 걷기는 Set 원소와 Map 키도 본다(WalksKeys — 참조 번호는 키가 될 수 없어
 // 숫자 걷기는 보지 않는다).
 struct WireScan {
     Allocator& scratch;
@@ -1219,6 +1220,8 @@ struct WireScan {
     // 있으면 에셋 문구(Localized) Text id를 바꾼다(RewriteWireTextIds — readBase·writeBase를 같이
     // 쓴다).
     WireTextRemap text = nullptr;
+    // 있으면 에셋 문구·코드 문구 Text 값을 넘긴다(ScanWireTexts — 읽기만 한다).
+    WireTextVisit textVisit = nullptr;
     const uint8* readBase = nullptr;
     uint8* writeBase = nullptr;
     usize rewritten = 0;
@@ -1227,7 +1230,7 @@ struct WireScan {
 // Set 원소·Map 키까지 내려가는 걷기인지다. Soft 값은 키가 될 수 있다. Text는 리플렉션 키 종류가
 // 아니지만 wire는 막지 않으므로 방어로 걷는다(숫자 걷기는 보지 않는다).
 bool WalksKeys(const WireScan& state) noexcept {
-    return state.soft != nullptr || state.text != nullptr;
+    return state.soft != nullptr || state.text != nullptr || state.textVisit != nullptr;
 }
 
 Result<void> ScanWireRecord(WireScan& state, Span<const uint8> record, uint32 depth) noexcept;
@@ -1295,10 +1298,10 @@ Result<void> ScanWireSoftSlot(WireScan& state, Span<const uint8> slot) noexcept 
 Result<void> ScanWireValue(WireScan& state, uint32 wire, Span<const uint8> payload,
                            uint32 depth) noexcept;
 
-// Text 값 하나다(RewriteWireTextIds — Localized만 id를 바꾼다, 남는 byte는 손상). remap이 null
-// id를 돌려주면 InvalidArgument다.
+// Text 값 하나다(RewriteWireTextIds — Localized만 id를 바꾼다, ScanWireTexts — Localized·
+// CodeLiteral을 넘긴다, 남는 byte는 손상). remap이 null id를 돌려주면 InvalidArgument다.
 Result<void> ScanWireTextSlot(WireScan& state, Span<const uint8> slot) noexcept {
-    if (state.text == nullptr) {
+    if (state.text == nullptr && state.textVisit == nullptr) {
         return Result<void>::Success();
     }
 
@@ -1319,6 +1322,16 @@ Result<void> ScanWireTextSlot(WireScan& state, Span<const uint8> slot) noexcept 
 
     if (reader.Position() != slot.Size()) {
         return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (state.textVisit != nullptr) {
+        const TextWireForm form = value.Value().form;
+        if (form != TextWireForm::Localized && form != TextWireForm::CodeLiteral) {
+            return Result<void>::Success();
+        }
+
+        ++state.visited;
+        return state.textVisit(state.user, value.Value());
     }
 
     if (value.Value().form != TextWireForm::Localized) {
@@ -2046,6 +2059,25 @@ Result<WireTextRewrite> RewriteWireTextIds(Allocator& scratch, uint32 wireType, 
     result.rewritten = state.rewritten;
     result.opaque = state.opaque;
     return Result<WireTextRewrite>::Success(result);
+}
+
+Result<WireTextScan> ScanWireTexts(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
+                                   WireTextVisit visit, void* user) noexcept {
+    if (visit == nullptr) {
+        return Result<WireTextScan>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    WireScan state{scratch};
+    state.textVisit = visit;
+    state.user = user;
+    if (auto scanned = ScanWireValue(state, wireType, payload, 0); !scanned) {
+        return Result<WireTextScan>::Failure(scanned.Error());
+    }
+
+    WireTextScan result;
+    result.visited = state.visited;
+    result.opaque = state.opaque;
+    return Result<WireTextScan>::Success(result);
 }
 
 Result<void> ReadRecordEventBindings(Allocator& scratch, uint32 wireType, Span<const uint8> payload,

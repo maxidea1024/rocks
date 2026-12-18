@@ -1,0 +1,52 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Text/Name.h>
+#include <StateTree/StateTreeTypes.h>
+#include <Tags/Tag.h>
+
+namespace rocks {
+
+// template 상태 하나다(UE FCompactStateTreeState 중 SR1 칸 — Docs/Design/StateTree 3.8절).
+// 컴파일이 채우고 바뀌지 않는다. 범위는 template 배열(Nodes·Transitions·States) 번호다.
+struct StateTreeCompactState {
+    Name name;
+    tags::Tag tag;
+    // frame 안 부모다(frame 뿌리는 무효).
+    StateTreeStateHandle parent;
+    // 자식 범위 [childrenBegin, childrenEnd)다(childrenEnd는 다음 형제 번호).
+    uint16 childrenBegin = 0;
+    uint16 childrenEnd = 0;
+    uint16 enterConditionsBegin = 0;
+    uint16 transitionsBegin = 0;
+    uint16 tasksBegin = 0;
+    // 매개변수 자리(StateParameterData)와 그 기본값 표 번호다.
+    StateTreeDataHandle parameterDataHandle;
+    StateTreeIndex16 parameterTemplateIndex;
+    // 완료 mask(시작 bit만큼 민 값)·mask 번호(uint32 배열)·mask 안 첫 bit다.
+    uint32 completionTasksMask = 0;
+    uint8 completionTasksMaskBufferIndex = 0;
+    uint8 completionTasksMaskBitsOffset = 0;
+    StateTreeTaskCompletionType completionTasksControl = StateTreeTaskCompletionType::Any;
+    uint8 enterConditionsNum = 0;
+    uint8 transitionsNum = 0;
+    uint8 tasksNum = 0;
+    uint8 enabledTasksNum = 0;
+    // 활성 자리 수다(매개변수 + task).
+    uint8 instanceDataNum = 0;
+    uint8 depth = 0;
+    StateTreeStateType type = StateTreeStateType::State;
+    StateTreeStateSelectionBehavior selectionBehavior =
+        StateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
+    bool enabled = true;
+    bool checkPrerequisitesWhenActivatingChildDirectly = true;
+    // enter condition 중 상태 변화 event를 받는 것이 있다.
+    bool hasStateChangeConditions = false;
+    // 켜진 전환의 trigger 표지다.
+    bool hasTickTriggerTransitions = false;
+    bool hasCompletedTriggerTransitions = false;
+    bool hasSucceededTriggerTransitions = false;
+    bool hasFailedTriggerTransitions = false;
+};
+
+} // namespace rocks

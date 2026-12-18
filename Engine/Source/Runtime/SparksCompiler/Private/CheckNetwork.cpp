@@ -194,6 +194,17 @@ uint32 TypeChecker::OverriddenEngineFunction(uint32 function) const noexcept {
     return NoSymbol;
 }
 
+bool TypeChecker::OverridesConstEngineFunction(uint32 function) const noexcept {
+    const uint32 engine = OverriddenEngineFunction(function);
+    if (engine == NoSymbol) {
+        return false;
+    }
+
+    const Compilation& c = compilation_;
+    const Symbol& target = c.symbols_[engine];
+    return c.schemas_[target.index].schema.Functions()[target.item].isConst;
+}
+
 StringView TypeChecker::RpcTarget(uint32 function) const noexcept {
     // 자기 `@rpc`, 없으면 재정의한 기반 함수 사슬의 것(UE처럼 재정의는 RPC 구현만 바꾼다).
     const Compilation& c = compilation_;

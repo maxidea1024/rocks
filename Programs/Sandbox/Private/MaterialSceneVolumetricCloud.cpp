@@ -453,6 +453,10 @@ bool SceneClReconstructed(VolumetricCloudSceneMode mode) noexcept {
 
 } // namespace
 
+bool VolumetricCloudSceneRayHitsBox(const rocks::Vec3d& direction) noexcept {
+    return SceneClHitsBox(direction);
+}
+
 rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode mode) noexcept {
     rocks::render::RenderLightDesc light;
     light.kind = rocks::render::RenderLightKind::Directional;

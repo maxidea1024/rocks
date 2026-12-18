@@ -8,11 +8,15 @@
 #include <WorldBody/WorldBody.h>
 
 // 원형 부분 그래프를 한 transaction에 함께 올리는 공용 부품이다(Docs/Design/Prefab/
-// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E5 — spawn·펼치기·쿠킹 평탄화가 쓴다). 그래프마다 Begin·
-// Validate → 모든 그래프 Create → 그래프마다 Apply(import = 같은 transaction의 다른 그래프 handle)
-// → 호출자 콜백(override 적용) 한 번 → 그래프마다 Required 순서다. 그래프 하나인 원형도 같은 순서라
-// StageWorldBodyObjects + afterApply와 결과가 같다. registry 소유 스레드 전용이다.
-namespace rocks::prefab_graph_stage {
+// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E5 — spawn·펼치기·쿠킹 평탄화가 쓰고, 원형을 임시 Registry에
+// 올려 읽는 도구(번역 text-sync의 override 모으기 — Docs/Design/Localization 7.3절 "LZ5c3d2c 구현
+// 규칙")도 쓴다). 그래프마다 Begin·Validate → 모든 그래프 Create → 그래프마다 Apply(import = 같은
+// transaction의 다른 그래프 handle) → 호출자 콜백(override 적용) 한 번 → 그래프마다 Required
+// 순서다. 그래프 하나인 원형도 같은 순서라 StageWorldBodyObjects + afterApply와 결과가 같다. 노드가
+// MaxPrefabNodes를 넘는 원형은 그래프 여럿이고 그래프 사이 참조가 graph import라 그래프 하나씩 올릴
+// 수 없으므로 이 부품을 쓴다. registry 소유 스레드 전용이다. 부품은 한 번만 쓴다(Begin → Stage →
+// Commit → Finish).
+namespace rocks {
 
 // 모든 그래프 필드 적용 뒤·Required 검사 전 콜백이다(nodes는 원형 노드 순서의 handle — 삭제 노드는
 // null). 실패하면 Stage가 transaction을 그 오류로 고정한다.
@@ -20,8 +24,9 @@ using PrefabGraphAfterFields = Result<void> (*)(ConstructionContext& transaction
                                                 Span<const ObjectHandle> nodes,
                                                 void* user) noexcept;
 
-class PrefabGraphStage {
+class ROCKS_PREFAB_API PrefabGraphStage {
 public:
+    // allocator는 그래프 Stage·노드 handle 표·import 표를 둔다(부품보다 오래 산다).
     explicit PrefabGraphStage(Allocator& allocator) noexcept;
     PrefabGraphStage(const PrefabGraphStage&) = delete;
     PrefabGraphStage& operator=(const PrefabGraphStage&) = delete;
@@ -34,10 +39,11 @@ public:
     //
     // 사용 예:
     //   PrefabGraphStage stage(allocator);
-    //   if (auto begun = stage.Begin(registry, types, access, archetype, load, skip); !begun) { ...
-    //   } auto nodes = stage.Stage(transaction, &AfterFields, user);
-    //   ... transaction.Commit(...) ...
-    //   (void)stage.Finish();
+    //   auto begun = stage.Begin(registry, types, access, archetype, load, skip);
+    //   if (!begun) { return begun; }
+    //   auto nodes = stage.Stage(transaction, &AfterFields, user);
+    //   ... transaction.Commit(rootHandles, held) ...
+    //   if (auto finished = stage.Finish(); !finished) { return finished; }
     //
     // 삭제 노드를 가리키는 import 표지는 모든 그래프를 연 뒤 대상 그래프 요약의 removed로 만든다
     // (표지 노드의 Outer 자손 포함 — 16.38.1절 E5).
@@ -49,13 +55,16 @@ public:
                        const WorldBodyLoadOptions& load, Span<const uint8> skip) noexcept;
 
     // 모든 그래프 Create → 그래프마다 Apply(imports — PrefabGraphImportNone·삭제 노드는 null) →
-    // after(있으면) → 그래프마다 Required. 반환 view는 원형 노드 순서의 handle이다(Nodes()와 같다).
+    // after(있으면) → 그래프마다 Required. 반환 view는 원형 노드 순서의 handle이다(Nodes()와 같다 —
+    // 부품이 사는 동안 유효하다).
     // 오류: Begin 전·두 번 부름 InvalidArgument(transaction 고정), WorldBody 단계의 오류, after의
     // 오류(transaction을 그 오류로 고정한다), 할당 실패(transaction 고정).
     Result<Span<const ObjectHandle>> Stage(ConstructionContext& transaction,
                                            PrefabGraphAfterFields after, void* user) noexcept;
 
-    // transaction.Commit 성공 뒤 그래프마다 FinishWorldBodyCommit을 부른다. 오류: 첫 실패의 오류.
+    // transaction.Commit 성공 뒤 한 번 부른다: 그래프마다 FinishWorldBodyCommit(이벤트 바인딩 연결·
+    // 건너뛴 노드 Warning). 오류: 첫 실패의 오류 — Stage 전·단계 실패 뒤·두 번째 호출은
+    // FinishWorldBodyCommit의 InvalidArgument다(그래프 없는 노드 0개 원형은 늘 성공).
     Result<void> Finish() noexcept;
 
     // 원형 노드 node가 삭제 노드를 가리키는 값 수다(그래프 안 참조 NodeSummary().removedReferences
@@ -92,4 +101,4 @@ private:
     bool staged_ = false;
 };
 
-} // namespace rocks::prefab_graph_stage
+} // namespace rocks

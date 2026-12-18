@@ -103,6 +103,9 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
 | 함수 | `static` | 아니오 | bool(기본 false). 타입 이름으로 부르는 함수 |
 | 함수 | `async` | 아니오 | bool(기본 false). `await`로 부르는 함수 |
 | 함수 | `overridable` | 아니오 | bool(기본 false). Sparks class가 `override fn`으로 재정의할 수 있는 가상 함수인지(LC2b). `object`·`asset` 타입의 `static`이 아닌 함수만 |
+| 함수 | `abstract` | 아니오 | bool(기본 false, `overridable`과 함께만). C++ 본문이 없는 순수 가상 함수다. 그 타입을 바로 기반으로 둔 Sparks class는 재정의해야 하고(S0328), `base.F(...)`로 부를 수 없다(S0327) |
+| 함수 | `const` | 아니오 | bool(기본 false, `overridable`과 함께만). C++ const 가상 함수다. 재정의는 const 재정의 문맥이고, `pure`·`oneShot`이 아니면 호출은 엔진 호출 대신 const 엔진 호출 효과다(§3.13) |
+| 함수 | `interface` | 아니오 | 이름(`overridable`과 함께만). C++이 엔진 interface 함수를 이 타입에서 구현했다는 표지다(IR-D14). `id`는 그 interface 함수의 ID이고, 이 타입을 기반으로 둔 class는 그 interface를 base 목록에 다시 쓸 수 없다(S0329) |
 | 함수 | `typeParameters` | 아니오 | `{ "name": 영문 대문자 하나로 시작하는 이름, "constraint": 기반 타입 이름(생략 가능) }` 배열(`Find<T: Component>` 꼴) |
 | 함수 | `parameters` | 아니오 | `{ "name": lowerCamel 이름(키워드 아님), "type": 타입 표기, "perSecond": bool(기본 false) }` 배열. 이름 중복 불가 |
 | 함수 | `returns` | 아니오 | 반환 타입 표기. 없으면 `void` |

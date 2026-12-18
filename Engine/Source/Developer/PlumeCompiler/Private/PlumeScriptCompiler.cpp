@@ -312,6 +312,8 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     }
 
     plume_compiler_detail::FrontGatheredTable gathered(allocator);
+    // 마지막 모으기 번역이 걸은 맵 히스토리 표다(호출 입구 평가 — 06.12.17 PU4f2d1b).
+    plume_compiler_detail::FrontEntryTable history(allocator);
     usize mostKnown = 0;
     while (true) {
         plume_compiler_detail::PlumeScriptTranslator collect(request, allocator, true);
@@ -336,7 +338,7 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
 
         Array<PlumeScriptAttribute> merged(allocator);
         if (!CompilerMergeWritten(collect, request.attributes, merged) ||
-            !gathered.CopyFrom(collect.Gathered())) {
+            !gathered.CopyFrom(collect.Gathered()) || !history.CopyFrom(collect.History())) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -351,7 +353,7 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
 
     // 마지막 번역이 결과다(모은 표를 받는다).
     plume_compiler_detail::PlumeScriptTranslator translator(request, allocator, false);
-    if (!translator.SetGathered(gathered)) {
+    if (!translator.SetGathered(gathered) || !translator.SetHistory(history)) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 

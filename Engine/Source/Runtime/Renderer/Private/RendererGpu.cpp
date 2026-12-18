@@ -8557,7 +8557,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // VC6b — 추적 안·합성 안개)도 같은 블록을 묶는다.
         SharedConstantBindings* fogBindings = nullptr;
         ConstantBlock* fogBlockForClouds = nullptr;
-        const bool cloudFogResources = drawMaterials && view.volumetricCloud;
+        // 구름 pass를 그리는 view다(capture·직교·MSAA·셰이더 없음은 아래에서 그리지 않는다).
+        const bool cloudsTraced = drawMaterials && view.volumetricCloud && !view.skyLightCapture &&
+                                  !view.reflectionCapture &&
+                                  view.view.projection != ViewProjection::Orthographic &&
+                                  viewSamples == 1 && volumetricCloud_.IsOpen();
+        const bool cloudFogResources = cloudsTraced;
         // 볼륨 안개(40.5b절 VF2)는 셰이더가 열렸을 때만 적용한다(아니면 적용 표지를 끈 상수 — Error
         // 한 번).
         const bool volumetricFogDrawn =

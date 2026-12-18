@@ -87,7 +87,7 @@ TN3는 UE `ULandscapeHeightfieldCollisionComponent`(`L/Classes/LandscapeHeightfi
 - **리플렉션 필드는 `sectionBase`뿐이다.** UE는 크기·layer 표·bounds를 UPROPERTY로 두지만 데이터 갱신은 기록하지 않는다(`LandscapeEdit.cpp:1533` 주석 — 충돌 component를 새로 만드는 `RecreateCollisionComponent`만 `Proxy->Modify()`·`RF_Transactional`, `:1717`·`:1722`). Rocks에서는 병합 처리가 열린 Transaction 안(닫기 직전 처리 — 5.7절)에서도 돌기 때문에, 리플렉션 필드에 쓰면 기록되고 리플렉션 밖 데이터는 기록되지 않아 undo 뒤 둘이 어긋난다. 그래서 충돌 값은 모두 리플렉션 밖 데이터 하나에 둔다(개정 79 — 리뷰 M1).
 - **데이터** `TerrainCollisionData`(UE 에디터 전용 bulk `CollisionHeightData`·`DominantLayerData`와 UPROPERTY `CollisionSizeQuads`·`CollisionScale`·`SimpleCollisionSizeQuads`·`ComponentLayerInfos`·`CachedLocalBox`·`CookedPhysicalMaterials`에 해당):
   - `collisionSizeQuads`·`collisionScale`(float — UE와 같다)·`simpleCollisionSizeQuads`(0 = 단순 형상을 따로 두지 않음).
-  - `cachedLocalBox`: 짝 `TerrainComponent`의 값을 그대로 넣는다(UE `LandscapeEdit.cpp:469`·`:1560`·`:1733`).
+  - `cachedLocalBox`: 짝 `TerrainComponent`의 값을 그대로 넣는다(UE `LandscapeEdit.cpp:469`·`:1560`·`:1733`). component bounds는 이 상자를 옮긴 것이다(UE `CalcBounds` `LandscapeCollision.cpp:1602` — 구 반지름은 옮긴 상자의 |extent|, 데이터가 없으면 위치의 점 — 개정 80).
   - `heights`: (`collisionSizeQuads` + 1)², 행 우선, 2.1절 부호.
   - `componentLayerInfos`: 칠 layer info `AssetId` 목록(layer info는 soft 참조 에셋이다 — `TerrainWeightmapAllocation`·`TerrainPaintLayerSource`와 같다, 리뷰 B1).
   - `dominantLayers`: `heights`와 같은 길이이거나 비움(칠 layer 없음). 값은 `componentLayerInfos` 번호이고 255는 우세 layer 없음이다.
@@ -103,11 +103,13 @@ TN3는 UE `ULandscapeHeightfieldCollisionComponent`(`L/Classes/LandscapeHeightfi
 - **생성 기본**(UE 생성자 `LandscapeCollision.cpp:2496–2503`): profile `BlockAll`, overlap 사건 없음, 그림자 끔, Mobility Static, 내비 관여 켬, occluder 켬, cull distance volume 무시.
 - **등록.**
   - 규칙은 `TerrainComponent`와 같다(2.2절 TN2b: 주인 proxy 검사, root 붙이기, 상대 transform 맞춤).
-  - 지형 색인에 충돌 칸 표 `TerrainInfo::FindCollisionComponent(key)`를 둔다(UE `XYtoCollisionComponentMap`). 같은 칸 두 번과 `componentSizeQuads` 배수가 아닌 `sectionBase`는 거부하고 Error를 남긴다.
+  - 지형 색인에 충돌 칸 표 `TerrainInfo::FindCollisionComponent(key)`를 둔다(UE `XYtoCollisionComponentMap`). 같은 칸 두 번과 `componentSizeQuads` 배수가 아닌 `sectionBase`는 색인에 넣지 않고 Error를 남긴다. 렌더 칸 표(2.7절)와 같이 component 등록 자체는 막지 않는다 — 데이터가 있으면 body도 생긴다. 이런 component는 도구가 만들지 않고, 손으로 고친 레벨에서만 나온다(개정 80 — 리뷰).
   - 짝은 같은 칸 키의 `TerrainComponent`다. UE는 서로 참조(`RenderComponentRef`·`CollisionComponentRef`)를 저장하지만, Rocks는 색인으로 찾는다(복제·Tryout에서 참조를 고칠 일이 없다).
 - **주인 값.** proxy의 충돌 공유 속성(2.5절) 가운데 component 값인 것을 `TerrainSharedCollisionSettings`로 묶어 렌더 값(TN2b)과 같은 때(등록, proxy 편집·편집 취소·undo·redo 뒤)에 넣는다:
   - `bodyCollision`(`BodyCollisionDefaults` — profile·충돌 켬·object type·응답, UE `Proxy->BodyInstance`에서 읽는 값 — `LandscapeCollision.cpp:320–352`)은 `UseExternalCollision`으로 넣는다.
   - `generateOverlapEvents`는 `SetGenerateOverlapEvents`로 넣고, 값이 바뀌었으면 `UpdateOverlaps`를 부른다. UE는 이 값이 바뀌면 충돌 component를 다시 만들어 등록이 겹침을 다시 구하므로 같은 결과다(Rocks setter는 값만 바꾼다 — 리뷰 m4).
+  - 넣을 값이 component의 지금 값과 같으면(실효 profile 이름, Custom이면 충돌 켬·object type·응답) 넣지 않는다. proxy 편집마다 모든 component에 다시 넣어 body 갱신과 없는 profile Warning이 반복되지 않게 한다(개정 80).
+  - 넣기는 에디터 데이터 빌드에서만 한다. 게임 빌드는 저장된 component 충돌 값(기반 `PrimitiveComponent` 리플렉션 필드)을 쓴다 — 렌더 값(TN2b)과 같은 규칙이다. UE는 런타임에도 `Proxy->BodyInstance`를 읽는다(`LandscapeCollision.cpp:320–352`). 저장 값이 편집 때 넣은 값이라 결과는 같다(개정 80).
   - 데이터를 만들 때 쓰는 값(`defaultPhysicalMaterial` — `SoftObjectRef<PhysicalMaterial>`, `collisionMipLevel`·`simpleCollisionMipLevel`)은 넣지 않는다. 바뀌면 5의 Collision 예약을 낸다.
 
 **2. body 형상**(`BuildBodyGeometry`·`BuildTriangleMaterials` — UE `OnCreatePhysicsState` `:363–540`, `ResolveMaterials` `:1259–1301`).
@@ -132,7 +134,7 @@ TN3는 UE `ULandscapeHeightfieldCollisionComponent`(`L/Classes/LandscapeHeightfi
 - 등록돼 있고 body가 있으며 원소 구성(원소 수·각 N)이 같고 에디터 데이터 빌드이면, 바뀐 원소만 `PhysicsScene::ReplaceHeightfield`로 바꾼다(물리 PH13c — 정적 body 재생성 없음, 잠든 body를 깨우지 않음). 재질 표가 바뀌었으면 `RefreshBodyContactMaterial`(protected — 삼각형 재질 표를 다시 넣는다)을 부른다. `ReplaceHeightfield`는 Release에서 `Unsupported`라(`PhysicsScene.h:151–154`) 이 길은 에디터 데이터 빌드 전용이다.
 - 그 밖(원소 구성이 다름·body 없음·다른 빌드)은 `Component::RecreateSystemStateNow(SystemStateKind::Physics)`로 물리 상태를 다시 만든다.
 - 반영 뒤 `UpdateOverlaps`와 내비 알림(`NotifyNavigationDataChanged`)을 부른다(`UpdateBodyGeometry`와 같은 뒤처리).
-- 실패는 Warning `BodyShapeUpdateFailed`를 남긴다. 이전 형상은 두되 데이터는 새 값이다. 다음 반영이 다시 맞춘다.
+- 바꾸기 실패는 Warning(`BodyShapeUpdateFailed` 코드)을 남기고 다시 만들기로 넘어간다. 다시 만들기 실패는 기반이 Warning `SystemStateRecreateFailed`를 남기고 body 없이 둔다. 물리 상태를 만들거나 지우는 중에 다시 들어온 반영(`Busy`)은 지형이 같은 코드로 Warning을 남긴다. 어느 경우든 데이터는 새 값이고 다음 반영이 다시 맞춘다(개정 80 — 리뷰).
 
 **4. 데이터 만들기**(`TerrainTools` `TerrainCollisionBuild` — UE `LandscapeEdit.cpp:1476–1990`).
 

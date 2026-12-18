@@ -10,4 +10,4 @@
 | VFX | 계획 21절 | 모듈 스택·데이터 그래프. 컴파일은 도메인 |
 | PCG | 계획 24.3절 | 데이터 그래프, 타입 변환 노드 자동 삽입(`MakeWithConversion`) |
 | AI | 계획 24.1절 StateTree 계열 | 필요하면 `Structural` 핀과 `ordered` 출력 간선으로 표현. BT형 좌표 순서는 쓰지 않는다(GD4) |
-| Sparks 시각 편집 | [레벨 스크립트](../LevelScript.ko.md) LD2(보류) | 만들게 되면 이 모델 + Sparks 코드 생성기. 실행은 Sparks. 공통 등록표에 gameplay 노드를 두지 않는다(GD20) |
+| Sparks 시각 편집 | [레벨 스크립트](../LevelScript/README.ko.md) LD2(보류) | 만들게 되면 이 모델 + Sparks 코드 생성기. 실행은 Sparks. 공통 등록표에 gameplay 노드를 두지 않는다(GD20) |

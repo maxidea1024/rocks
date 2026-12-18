@@ -500,6 +500,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::EditorLinkComponent::target",
+      "id": "a973c9c55fe44b259e2f37678caf59d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::EditorNoteWorldSettings::editorNote",
       "id": "30649360a6134557a27ff2a0421cd000",
       "aliases": [],
@@ -950,6 +957,20 @@
       "kind": "field",
       "name": "rocks::world_fixture::InspectorProbeTint::red",
       "id": "54d1b129107d4f95ba643cad1f4b8b0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::LinkedLevelScript::editorTarget",
+      "id": "087f2a7afc6341e2bf6b4c82dccf020a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::LinkedLevelScript::target",
+      "id": "02c91fe4dd034a7c8b79846155c314ec",
       "aliases": [],
       "retired": false
     },
@@ -1797,6 +1818,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::ColliderLevelScript::sensor",
+      "id": "cfcafed0863742c5aff218b46e0ce244",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::InheritedTextHolder::part",
       "id": "9d4399266dfc4857a6ae32be89145d33",
       "aliases": [],
@@ -1881,6 +1909,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::AbstractLevelScript",
+      "id": "8ef6f108c79044dcb2eb4b4be88f1dfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::AbstractWorldSettings",
       "id": "f9c9642850dc435abd95b38f3056ed6e",
       "aliases": [],
@@ -1925,6 +1960,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::AvoidanceAgentFixture",
       "id": "1311c54581374cd69e78517c693be4b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ColliderLevelScript",
+      "id": "8c6b7b47866044dfb2836323e9f370c7",
       "aliases": [],
       "retired": false
     },
@@ -2084,6 +2126,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::EditorLinkComponent",
+      "id": "a197dbc3b30745bd8e8066414bdc1f4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::EditorMarkerActor",
       "id": "b0923e12cc3a427099df5771ac4229ac",
       "aliases": [],
@@ -2217,6 +2266,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::LinkedLevelScript",
+      "id": "476ebb0f00a74c25b4985da6ef320f30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::NativeInnerComponent",
       "id": "83af1c4e88bb4cc8a896605cd2b18647",
       "aliases": [],
@@ -2303,6 +2359,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::PlacementFixtureZoneVolume",
       "id": "8a5939f5189346f2ba83c5b2d3cab183",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlainLevelScript",
+      "id": "3a9daa67484541368f2e173ece08e63e",
       "aliases": [],
       "retired": false
     },
@@ -2618,6 +2681,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::TaggedActor",
       "id": "07223a0a4910492693bfba07c16eb602",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TraceActor",
+      "id": "af0dda7026af40959f1f7cf2e28c172a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TraceLevelScript",
+      "id": "edf3f6e16fe149158cdc4edd4050bc11",
       "aliases": [],
       "retired": false
     },

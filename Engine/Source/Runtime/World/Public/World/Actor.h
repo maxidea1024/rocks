@@ -439,6 +439,13 @@ public:
         return true;
     }
 
+    // 레벨 스크립트(LevelScript와 그 파생)인지다(Docs/Design/LevelScript 11.1절). World가 타입을
+    // 다시 읽지 않고 Level마다 0 또는 1개 규칙과 파괴 거부를 판정한다. LevelScript만 참을
+    // 돌려준다(final — 다른 Actor는 재정의하지 않는다).
+    virtual bool IsLevelScript() const noexcept {
+        return false;
+    }
+
     // 바라보는 회전(도)을 줄 수 있으면 out에 채우고 참이다(UE APawn::GetViewRotation의 자리 —
     // Docs/Design/EngineRuntime 26.2절). 기본은 거짓이다. Gameplay Pawn이 control rotation으로
     // 재정의하고, SpringArm의 usePawnControlRotation이 쓴다(World는 Pawn을 모른다).

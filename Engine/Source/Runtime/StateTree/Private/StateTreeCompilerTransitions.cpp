@@ -1,0 +1,450 @@
+#include "StateTreeCompilerInternal.h"
+#include "StateTreeLog.h"
+
+#include <Base/NumericLimits.h>
+#include <StateTree/Runtime/StateTreeRuntimeCondition.h>
+#include <StateTree/StateTreeCondition.generated.h>
+#include <StateTree/StateTreeTransition.generated.h>
+
+// StateTree 컴파일의 enter condition·전환·condition 식이다(UE CreateStateTransitions·
+// CreateStateEnterConditions·ResolveTransitionStateAndFallback·CreateConditions —
+// Docs/Design/StateTree 3.7절 5·6).
+namespace rocks {
+
+namespace {
+
+// 상태 하나의 enter condition·전환, 전환 하나의 condition 수 상한이다(uint8 범위 칸).
+constexpr usize StateTreeMaxListItems = NumericLimits<uint8>::Max();
+
+// template 전환 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
+constexpr usize StateTreeMaxTransitions = StateTreeIndex16::InvalidValue;
+
+constexpr StringView StateTreeUnnamedTransitionText = "(unnamed transition)";
+
+// 완료 계열 trigger다(UE EnumHasAnyFlags(Trigger, OnStateCompleted)).
+bool StateTreeIsCompletionTrigger(StateTreeTransitionTrigger trigger) noexcept {
+    return StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnStateCompleted);
+}
+
+} // namespace
+
+Result<void> StateTreeCompiler::CreateStateTransitions() noexcept {
+    for (usize index = 0; index < stateBuilds_.Size(); ++index) {
+        const uint16 stateIndex = static_cast<uint16>(index);
+        const StateBuild& build = stateBuilds_[index];
+        const StateTreeState& state = *build.source.object;
+        const DiagnosticPlace where{stateIndex, ObjectHandle{}};
+
+        uint16 enterBegin = 0;
+        uint8 enterCount = 0;
+        auto enter = CreateConditions(stateIndex, state.enterConditions.View(), where, enterBegin,
+                                      enterCount);
+        if (!enter) {
+            return Result<void>::Failure(enter.Error());
+        }
+
+        StateTreeCompactState& compact = template_->states_[index];
+        compact.enterConditionsBegin = enterBegin;
+        compact.enterConditionsNum = enterCount;
+        // UE 1458–1470: enter condition 중 상태 변화 event를 받는 것이 있다.
+        compact.hasStateChangeConditions = enter.Value();
+
+        compact.transitionsBegin = static_cast<uint16>(template_->transitions_.Size());
+        usize transitionCount = 0;
+        for (const ObjectHandle handle : state.transitions.View()) {
+            if (handle.IsNull()) {
+                Log::Warning(LogStateTree,
+                             "State Tree ({Asset}) state ({State}) has a missing transition",
+                             AssetName(), StateLabel(stateIndex).View());
+                continue;
+            }
+
+            if (transitionCount == StateTreeMaxListItems) {
+                Log::Error(LogStateTree,
+                           "State Tree ({Asset}) {Where} has more than {Limit} "
+                           "transitions",
+                           AssetName(), WhereText(where).View(), StateTreeMaxListItems);
+                Fail(ErrorCode::CapacityExceeded);
+                break;
+            }
+
+            auto created = CreateTransition(stateIndex, handle);
+            if (!created) {
+                return created;
+            }
+
+            transitionCount = template_->transitions_.Size() - compact.transitionsBegin;
+        }
+
+        template_->states_[index].transitionsNum = static_cast<uint8>(transitionCount);
+    }
+
+    return EndStage();
+}
+
+Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle handle) noexcept {
+    // 전환 객체 하나가 두 자리에 놓이면 Error다(UE는 struct 값이라 생기지 않는다 — SRD20).
+    auto used = usedObjects_.Add(handle);
+    if (!used) {
+        return Result<void>::Failure(used.Error());
+    }
+
+    if (used.Value() == InsertOutcome::AlreadyPresent) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) transition ({Transition}) is used twice",
+                   AssetName(), ObjectLabel(handle, StateTreeUnnamedTransitionText).View());
+        Fail(ErrorCode::InvalidArgument);
+        return Result<void>::Success();
+    }
+
+    // 전환 번호가 넘치면 이어 갈 번호가 없으므로 바로 멈춘다.
+    const usize index = template_->transitions_.Size();
+    if (index >= StateTreeMaxTransitions) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) has more than {Limit} transitions",
+                   AssetName(), StateTreeMaxTransitions);
+        Fail(ErrorCode::CapacityExceeded);
+        return EndStage();
+    }
+
+    auto opened = Open<StateTreeTransition>(handle);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    const StateTreeTransition& transition = *opened.Value().object;
+    const StateBuild& build = stateBuilds_[stateIndex];
+    const DiagnosticPlace where{stateIndex, handle};
+    CheckTransitionSupported(transition, where);
+
+    StateTreeCompactTransition compact;
+    compact.trigger = transition.trigger;
+    compact.priority = transition.priority;
+    compact.changeTypeTargetStateRule = transition.reactivateTargetState;
+    compact.transitionEnabled = transition.transitionEnabled;
+    if (transition.delayTransition) {
+        compact.delayDuration = transition.delayDuration;
+        compact.delayRandomVariance = transition.delayRandomVariance;
+    }
+
+    // UE 순서: 지연 옮기기 → TryFollowTransitions Warning(완료 계열도 지우기 전 — 값이 0이어도
+    // bDelayTransition만 본다) → 완료 계열 정리.
+    if (transition.delayTransition && build.source.object->selectionBehavior ==
+                                          StateTreeStateSelectionBehavior::TryFollowTransitions) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) {Where}: Transition to '{Target}' with delay will be "
+                     "ignored during state selection.",
+                     AssetName(), WhereText(where).View(), TargetLabel(transition.state).View());
+    }
+
+    if (StateTreeIsCompletionTrigger(transition.trigger)) {
+        compact.priority = StateTreeTransitionPriority::None;
+        compact.delayDuration = 0.0f;
+        compact.delayRandomVariance = 0.0f;
+        if (transition.state.linkType == StateTreeTransitionType::None) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) {Where}: State completion transition to '{Target}' "
+                       "must have transition to valid state, 'None' not accepted.",
+                       AssetName(), WhereText(where).View(), TargetLabel(transition.state).View());
+            Fail(ErrorCode::InvalidArgument);
+        }
+    }
+
+    ResolveTransitionTarget(stateIndex, transition.state, where, compact);
+
+    // 상태 표지는 켜진 전환만 모은다(UE 1737–1742 — event·delegate 표지는 SR3).
+    if (transition.transitionEnabled) {
+        StateTreeCompactState& state = template_->states_[stateIndex];
+        const StateTreeTransitionTrigger trigger = transition.trigger;
+        state.hasTickTriggerTransitions |=
+            StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnTick);
+        state.hasCompletedTriggerTransitions |=
+            StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnStateCompleted);
+        state.hasSucceededTriggerTransitions |=
+            StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnStateSucceeded);
+        state.hasFailedTriggerTransitions |=
+            StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnStateFailed);
+    }
+
+    auto pushed = template_->transitions_.TryPushBack(compact);
+    if (!pushed) {
+        return pushed;
+    }
+
+    auto pushedHandle = transitionHandles_.TryPushBack(handle);
+    if (!pushedHandle) {
+        return pushedHandle;
+    }
+
+    auto pushedId = template_->transitionIds_.TryPushBack(
+        StateTreeTemplate::IdEntry{transition.id, static_cast<uint16>(index)});
+    if (!pushedId) {
+        return pushedId;
+    }
+
+    // 전환 condition은 압축 전환 뒤에 노드 배열에 붙는다(UE 순서).
+    uint16 conditionsBegin = 0;
+    uint8 conditionsCount = 0;
+    auto conditions = CreateConditions(stateIndex, transition.conditions.View(), where,
+                                       conditionsBegin, conditionsCount);
+    if (!conditions) {
+        return Result<void>::Failure(conditions.Error());
+    }
+
+    template_->transitions_[index].conditionsBegin = conditionsBegin;
+    template_->transitions_[index].conditionsNum = conditionsCount;
+    return Result<void>::Success();
+}
+
+// SR3 전까지 받지 않는 trigger와 지연이다(3.5절 — SRD18).
+void StateTreeCompiler::CheckTransitionSupported(const StateTreeTransition& transition,
+                                                 const DiagnosticPlace& where) noexcept {
+    if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnEvent)) {
+        ReportUnsupported(WhereText(where).View(), "trigger OnEvent");
+    }
+
+    if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnDelegate)) {
+        ReportUnsupported(WhereText(where).View(), "trigger OnDelegate");
+    }
+
+    // 실행기가 지연을 모르면 바로 전환된다 — 완료 계열의 지연은 컴파일이 지운다.
+    if (transition.delayTransition && !StateTreeIsCompletionTrigger(transition.trigger)) {
+        ReportUnsupported(WhereText(where).View(),
+                          "a transition delay on a non-completion trigger");
+    }
+}
+
+Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,
+                                                 Span<const ObjectHandle> conditions,
+                                                 const DiagnosticPlace& where, uint16& begin,
+                                                 uint8& count) noexcept {
+    begin = static_cast<uint16>(template_->nodes_.Size());
+    count = 0;
+    if (conditions.Size() > StateTreeMaxListItems) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) {Where} has more than {Limit} conditions",
+                   AssetName(), WhereText(where).View(), StateTreeMaxListItems);
+        Fail(ErrorCode::CapacityExceeded);
+        return Result<bool>::Success(false);
+    }
+
+    bool hasStateChangeConditions = false;
+    StateTreeRuntimeCondition* previous = nullptr;
+    int32 previousIndent = 0;
+    for (usize at = 0; at < conditions.Size(); ++at) {
+        const ObjectHandle handle = conditions[at];
+        // 건너뛰면 식의 들여쓰기가 다시 계산돼 뜻이 바뀐다 — Error다(SRD20).
+        if (handle.IsNull()) {
+            Log::Error(LogStateTree, "State Tree ({Asset}) state ({State}) has a missing condition",
+                       AssetName(), StateLabel(stateIndex).View());
+            Fail(ErrorCode::InvalidArgument);
+            continue;
+        }
+
+        auto opened = Open<StateTreeCondition>(handle);
+        if (!opened) {
+            return Result<bool>::Failure(opened.Error());
+        }
+
+        const StateTreeCondition& condition = *opened.Value().object;
+        const bool first = at == 0;
+        const StateTreeExpressionOperand operand =
+            first ? StateTreeExpressionOperand::Copy : condition.expressionOperand;
+        const int32 indent =
+            first ? 0
+                  : static_cast<int32>(condition.expressionIndent < StateTreeMaxExpressionIndent
+                                           ? condition.expressionIndent
+                                           : StateTreeMaxExpressionIndent);
+        const StateTreeDataHandle slot{StateTreeDataSourceType::EvaluationScopeInstanceData,
+                                       evaluationSlotCount_, StateTreeStateHandle::Invalid()};
+        auto created = CreateNode(handle, condition, StateTreeNodeKind::Condition, slot);
+        if (!created) {
+            return Result<bool>::Failure(created.Error());
+        }
+
+        if (created.Value() == nullptr) {
+            continue;
+        }
+
+        auto* runtime = static_cast<StateTreeRuntimeCondition*>(created.Value());
+        // Copy는 컴파일이 첫 항에만 쓴다. Multiply는 consideration 전용이다(SRD20).
+        if (operand == StateTreeExpressionOperand::Copy && !first) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) condition ({Node}) uses the Copy operand", AssetName(),
+                       NodeNameView(runtime->nodeIndex_));
+            Fail(ErrorCode::InvalidArgument);
+        } else if (operand == StateTreeExpressionOperand::Multiply) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) condition ({Node}) uses the Multiply operand",
+                       AssetName(), NodeNameView(runtime->nodeIndex_));
+            Fail(ErrorCode::InvalidArgument);
+        }
+
+        // condition instance는 평가하는 동안만 산다 — 번호는 평가 범위 자리 수다(SRD19).
+        if (runtime->instanceDataHandle_.IsValid()) {
+            ++evaluationSlotCount_;
+        }
+
+        runtime->operand_ = operand;
+        runtime->evaluationMode_ = condition.evaluationMode;
+        if (previous != nullptr) {
+            previous->deltaIndent_ = static_cast<int8>(indent - previousIndent);
+        }
+
+        previous = runtime;
+        previousIndent = indent;
+        hasStateChangeConditions |= runtime->ShouldCallStateChangeEvents();
+    }
+
+    // 마지막 항은 들여쓰기 0까지 닫는다.
+    if (previous != nullptr) {
+        previous->deltaIndent_ = static_cast<int8>(-previousIndent);
+    }
+
+    count = static_cast<uint8>(template_->nodes_.Size() - begin);
+    return Result<bool>::Success(hasStateChangeConditions);
+}
+
+void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTreeStateLink& link,
+                                                const DiagnosticPlace& where,
+                                                StateTreeCompactTransition& compact) noexcept {
+    const uint16 editorParent = stateBuilds_[stateIndex].editorParent;
+    StateTreeStateHandle target = StateTreeStateHandle::Invalid();
+    switch (link.linkType) {
+    case StateTreeTransitionType::None:
+        break;
+    case StateTreeTransitionType::Succeeded:
+        target = StateTreeStateHandle::Succeeded();
+        break;
+    case StateTreeTransitionType::Failed:
+        target = StateTreeStateHandle::Failed();
+        break;
+    case StateTreeTransitionType::GotoState: {
+        const StateTreeStateHandle found =
+            link.id == Guid{} ? StateTreeStateHandle::Invalid() : template_->FindState(link.id);
+        if (!found.IsValid()) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) {Where}: Failed to resolve transition to state "
+                       "'{Target}'.",
+                       AssetName(), WhereText(where).View(), TargetLabel(link).View());
+            Fail(ErrorCode::InvalidArgument);
+            break;
+        }
+
+        if (EditorRoot(found.index) != EditorRoot(stateIndex)) {
+            Log::Warning(LogStateTree,
+                         "State Tree ({Asset}) {Where}: Target state '{Target}' is in different "
+                         "subtree. Verify that this is intentional.",
+                         AssetName(), WhereText(where).View(), TargetLabel(link).View());
+        }
+
+        if (stateBuilds_[found.index].source.object->selectionBehavior ==
+            StateTreeStateSelectionBehavior::None) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) {Where}: The target State '{Target}' is not "
+                       "selectable, it's selection behavior is set to None.",
+                       AssetName(), WhereText(where).View(), TargetLabel(link).View());
+            Fail(ErrorCode::InvalidArgument);
+        }
+
+        target = found;
+        break;
+    }
+
+    case StateTreeTransitionType::Parent:
+        if (editorParent == NoEditorParent) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) {Where}: Failed to resolve transition, there's no "
+                       "selectable parent state.",
+                       AssetName(), WhereText(where).View());
+            Fail(ErrorCode::InvalidArgument);
+            break;
+        }
+
+        target = StateTreeStateHandle{editorParent};
+        break;
+    case StateTreeTransitionType::NextState:
+    case StateTreeTransitionType::NextSelectableState: {
+        const uint16 next = NextSelectableSibling(stateIndex);
+        if (next == NoEditorParent) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) {Where}: Failed to resolve transition, there's no "
+                       "selectable next state.",
+                       AssetName(), WhereText(where).View());
+            Fail(ErrorCode::InvalidArgument);
+            break;
+        }
+
+        target = StateTreeStateHandle{next};
+        break;
+    }
+
+    case StateTreeTransitionType::NextParent:
+    case StateTreeTransitionType::NextSelectableParent: {
+        const uint16 next =
+            editorParent == NoEditorParent ? NoEditorParent : NextSelectableSibling(editorParent);
+        if (next == NoEditorParent) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) {Where}: Failed to resolve transition, there's no "
+                       "selectable next state for the parent state.",
+                       AssetName(), WhereText(where).View());
+            Fail(ErrorCode::InvalidArgument);
+            break;
+        }
+
+        target = StateTreeStateHandle{next};
+        break;
+    }
+    }
+
+    compact.state = target;
+    compact.fallback = link.linkType == StateTreeTransitionType::NextSelectableState ||
+                               link.linkType == StateTreeTransitionType::NextSelectableParent
+                           ? StateTreeSelectionFallback::NextSelectableSibling
+                           : StateTreeSelectionFallback::None;
+}
+
+// 편집 부모의 자식 중 자기 뒤에서 켜져 있고 선택 방식이 None이 아닌 첫 형제다(UE
+// UStateTreeState::GetNextSelectableSiblingState — 빈 자식 참조는 건너뛴다). 없으면 NoEditorParent.
+uint16 StateTreeCompiler::NextSelectableSibling(uint16 stateIndex) const noexcept {
+    const StateBuild& build = stateBuilds_[stateIndex];
+    if (build.editorParent == NoEditorParent) {
+        return NoEditorParent;
+    }
+
+    const Span<const ObjectHandle> siblings =
+        stateBuilds_[build.editorParent].source.object->children.View();
+    bool after = false;
+    for (const ObjectHandle sibling : siblings) {
+        if (!after) {
+            after = sibling == build.handle;
+            continue;
+        }
+
+        if (sibling.IsNull()) {
+            continue;
+        }
+
+        // 번호 없는 형제는 Subtree 종류다(SR4 — 1단계가 이미 Unsupported로 멈췄다).
+        const uint16* index = stateIndices_.Find(sibling);
+        if (index == nullptr) {
+            continue;
+        }
+
+        const StateTreeState& state = *stateBuilds_[*index].source.object;
+        if (state.enabled && state.selectionBehavior != StateTreeStateSelectionBehavior::None) {
+            return *index;
+        }
+    }
+
+    return NoEditorParent;
+}
+
+// 편집 위계의 맨 위 상태다(UE GetRootState — 다른 subtree 판정).
+uint16 StateTreeCompiler::EditorRoot(uint16 stateIndex) const noexcept {
+    uint16 index = stateIndex;
+    while (stateBuilds_[index].editorParent != NoEditorParent) {
+        index = stateBuilds_[index].editorParent;
+    }
+
+    return index;
+}
+
+} // namespace rocks

@@ -75,6 +75,8 @@ struct BatchActor {
     Guid entityId;
     // Actor의 rootComponent다(components 안이 아니면 정리가 비운다).
     ObjectHandle root;
+    // 레벨 스크립트다(Actor::IsLevelScript — 레벨 편입만 받고 수명은 마지막, LevelScript 11.5절).
+    bool levelScript = false;
 };
 
 // 기존 Level에 Actor 묶음을 넣는 편입이다(Docs/Design/LevelPackage/06-World.ko.md 6.7절 LP-W12 —

@@ -120,6 +120,11 @@ World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool adva
         return Result<ObjectHandle>::Failure(ErrorCode::Destroyed);
     }
 
+    // 레벨 스크립트에는 충돌체가 없다(LD18 — Docs/Design/LevelScript 11.4절, 재생성 포함).
+    if (auto allowed = CheckLevelScriptComponentType(actor, type); !allowed) {
+        return Result<ObjectHandle>::Failure(allowed.Error());
+    }
+
     // Component 하나는 각 큐에 많아야 한 번 들어간다. Actor 레코드의 Component 목록도 먼저 늘린다.
     if (!destroyComponents_.TryEnsureCapacity(componentCount_ + 1) ||
         !pendingComponentStart_.TryEnsureCapacity(componentCount_ + 1) ||

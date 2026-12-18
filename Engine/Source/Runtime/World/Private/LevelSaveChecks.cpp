@@ -2,7 +2,13 @@
 #include <World/Level.generated.h>
 #include <World/LevelMembership.h>
 #include <World/LevelSaveChecks.h>
+#include <World/LevelScript.generated.h>
+#include <World/LevelScript.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/SoftEntityId.generated.h>
+#include <World/SoftEntityId.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -291,17 +297,21 @@ Result<void> CollectOutsideReferences(ObjectRegistry& registry, const ObjectAcce
     return Result<void>::Success();
 }
 
-// WorldSettings 진단 하나를 out에 더한다(fieldPath는 "actors" 또는 "actors[index]").
-Result<void> AddWorldSettingsDiagnostic(LevelDiagnosticCode code, ObjectHandle object,
-                                        const usize* index, Array<LevelDiagnostic>& out) noexcept {
+// Level 구조 진단 하나를 out에 더한다(fieldPath는 field 또는 "field[index]" — WorldSettings·레벨
+// 스크립트 규칙).
+Result<void> AddFieldDiagnostic(LevelDiagnosticCode code, ObjectHandle object, ObjectHandle target,
+                                const char* field, const usize* index,
+                                Array<LevelDiagnostic>& out) noexcept {
     LevelDiagnostic diagnostic(out.GetAllocator());
     diagnostic.code = code;
     diagnostic.object = object;
-    char path[40] = {};
+    diagnostic.target = target;
+    char path[48] = {};
     if (index != nullptr) {
-        (void)snprintf(path, sizeof(path), "actors[%llu]", static_cast<unsigned long long>(*index));
+        (void)snprintf(path, sizeof(path), "%s[%llu]", field,
+                       static_cast<unsigned long long>(*index));
     } else {
-        (void)snprintf(path, sizeof(path), "actors");
+        (void)snprintf(path, sizeof(path), "%s", field);
     }
 
     if (auto named = diagnostic.fieldPath.TryAssign(StringView(path)); !named) {
@@ -311,12 +321,32 @@ Result<void> AddWorldSettingsDiagnostic(LevelDiagnosticCode code, ObjectHandle o
     return out.TryPushBack(Move(diagnostic));
 }
 
-// Level의 WorldSettings 규칙이다(Docs/Design/WorldSettings 4.2절): WorldSettings 형(파생 포함)
-// Actor가 정확히 하나이고 actors 0번이다. 위반을 out 끝에 담는다.
-Result<void> CheckLevelWorldSettings(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                     ObjectHandle level, Allocator& allocator,
-                                     Array<LevelDiagnostic>& out) noexcept {
-    Array<ObjectHandle> actors(allocator);
+// WorldSettings 진단 하나를 out에 더한다(fieldPath는 "actors" 또는 "actors[index]").
+Result<void> AddWorldSettingsDiagnostic(LevelDiagnosticCode code, ObjectHandle object,
+                                        const usize* index, Array<LevelDiagnostic>& out) noexcept {
+    return AddFieldDiagnostic(code, object, ObjectHandle{}, "actors", index, out);
+}
+
+// Level actors를 한 번 훑은 결과다(WorldSettings·레벨 스크립트 규칙이 함께 쓴다).
+struct LevelActorScan {
+    explicit LevelActorScan(Allocator& allocator) noexcept : actors(allocator) {
+    }
+
+    Array<ObjectHandle> actors;
+    // levelScript 필드 값과 그것이 actors에 있는지다.
+    ObjectHandle named;
+    bool listed = false;
+};
+
+// Level actors를 한 번 훑어(출시 빌드 로드마다 도는 검사라 순회는 하나다) 두 규칙을 본다. 위반을
+// out 끝에 담는다.
+// - WorldSettings(Docs/Design/WorldSettings 4.2절): WorldSettings 형(파생 포함) Actor가 정확히
+//   하나이고 actors 0번이다.
+// - LD5(Docs/Design/LevelScript 11.8절): levelScript 필드가 가리키지 않는 레벨 스크립트마다
+//   중복이다(필드가 null인데 하나여도 — 4.9절 표).
+Result<void> CheckLevelActors(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle level, LevelActorScan& scan,
+                              Array<LevelDiagnostic>& out) noexcept {
     {
         auto borrowed = registry.Resolve<Level>(access, level);
         if (!borrowed) {
@@ -328,35 +358,50 @@ Result<void> CheckLevelWorldSettings(ObjectRegistry& registry, const ObjectAcces
             return Result<void>::Failure(owner.Error());
         }
 
-        if (auto copied = actors.TryAppend(owner.Value()->Actors()); !copied) {
+        scan.named = owner.Value()->LevelScriptActor();
+        if (auto copied = scan.actors.TryAppend(owner.Value()->Actors()); !copied) {
             return copied;
         }
     }
 
     bool found = false;
-    for (usize index = 0; index < actors.Size(); ++index) {
-        if (actors[index].IsNull()) {
+    for (usize index = 0; index < scan.actors.Size(); ++index) {
+        const ObjectHandle actor = scan.actors[index];
+        if (actor.IsNull()) {
             continue;
         }
 
-        auto type = registry.AcquireType(access, actors[index]);
+        const bool named = actor == scan.named;
+        scan.listed = scan.listed || named;
+        auto type = registry.AcquireType(access, actor);
         if (!type) {
             return Result<void>::Failure(type.Error());
         }
 
-        if (!type.Value().IsA(ObjectTypeIdOf<WorldSettings>())) {
+        if (type.Value().IsA(ObjectTypeIdOf<WorldSettings>())) {
+            const LevelDiagnosticCode code = found ? LevelDiagnosticCode::DuplicateWorldSettings
+                                             : index != 0
+                                                 ? LevelDiagnosticCode::WorldSettingsNotFirst
+                                                 : LevelDiagnosticCode::MissingWorldSettings;
+            const bool violation = found || index != 0;
+            found = true;
+            if (violation) {
+                if (auto added = AddWorldSettingsDiagnostic(code, actor, &index, out); !added) {
+                    return added;
+                }
+            }
+
             continue;
         }
 
-        const LevelDiagnosticCode code = found        ? LevelDiagnosticCode::DuplicateWorldSettings
-                                         : index != 0 ? LevelDiagnosticCode::WorldSettingsNotFirst
-                                                      : LevelDiagnosticCode::MissingWorldSettings;
-        const bool violation = found || index != 0;
-        found = true;
-        if (violation) {
-            if (auto added = AddWorldSettingsDiagnostic(code, actors[index], &index, out); !added) {
-                return added;
-            }
+        if (named || !type.Value().IsA(ObjectTypeIdOf<LevelScript>())) {
+            continue;
+        }
+
+        if (auto added = AddFieldDiagnostic(LevelDiagnosticCode::DuplicateLevelScript, actor,
+                                            ObjectHandle{}, "actors", &index, out);
+            !added) {
+            return added;
         }
     }
 
@@ -410,6 +455,277 @@ Result<void> AddDiagnostic(ObjectRegistry& registry, const ObjectAccessContext& 
     }
 
     return Result<void>::Success();
+}
+
+// 인코더가 본 SoftEntityId 값 하나다(값이 든 노드 순번과 객체 안 경로 — steps의 구간).
+struct SoftEntityValue {
+    Guid entity;
+    uint32 node = 0;
+    uint32 pathOffset = 0;
+    uint32 pathCount = 0;
+};
+
+// 노드를 저장하며 SoftEntityId 값과 그 자리를 모은다(집합 밖 참조는 null로 쓴다 — byte는 버린다).
+// 저장 hook에는 객체 순번이 없으므로 노드마다 따로 저장하고 node를 그 순번으로 둔다.
+class SoftEntityCollector final : public FieldCodecHooks {
+public:
+    explicit SoftEntityCollector(Allocator& allocator) noexcept
+        : values(allocator), steps(allocator) {
+    }
+
+    Result<ExternalAdmission>
+    AdmitExternalReference(const ExternalReferenceInfo&) noexcept override {
+        return Result<ExternalAdmission>::Success(ExternalAdmission::Null);
+    }
+
+    Result<const void*> SubstituteStruct(const FieldCodecFrame& frame, TypeId type, const void*,
+                                         const void* in) noexcept override {
+        if (type != GeneratedType<SoftEntityId>::Id()) {
+            return Result<const void*>::Success(in);
+        }
+
+        const Guid entity = static_cast<const SoftEntityId*>(in)->entity;
+        if (entity == Guid{}) {
+            return Result<const void*>::Success(in);
+        }
+
+        // 프레임 사슬은 안쪽에서 바깥쪽이다. 필드가 있는 프레임만 경로 단계가 되고 컨테이너
+        // 프레임의 index가 원소 단계다(Map·Set은 삽입 순번이라 진단이 맨 위 필드로 줄인다).
+        const FieldCodecFrame* chain[MaxPropertyPathSteps] = {};
+        uint32 depth = 0;
+        for (const FieldCodecFrame* at = &frame; at != nullptr; at = at->parent) {
+            if (at->field == nullptr) {
+                continue;
+            }
+
+            if (depth == MaxPropertyPathSteps) {
+                // 깊이 한도 밖은 맨 위 필드만 남긴다(진단 경로는 맨 위 필드면 충분하다).
+                chain[0] = chain[depth - 1];
+                depth = 1;
+            }
+
+            chain[depth++] = at;
+        }
+
+        SoftEntityValue value;
+        value.entity = entity;
+        value.node = node;
+        value.pathOffset = static_cast<uint32>(steps.Size());
+        value.pathCount = depth;
+        for (uint32 index = depth; index > 0; --index) {
+            const FieldCodecFrame& at = *chain[index - 1];
+            PathStep step;
+            step.fieldId = at.field->id;
+            if (at.index != FieldCodecFrame::NoIndex) {
+                step.index = at.index;
+                step.selector = PathSelector::Index;
+            }
+
+            if (auto pushed = steps.TryPushBack(step); !pushed) {
+                return Result<const void*>::Failure(pushed.Error());
+            }
+        }
+
+        if (auto pushed = values.TryPushBack(value); !pushed) {
+            return Result<const void*>::Failure(pushed.Error());
+        }
+
+        return Result<const void*>::Success(in);
+    }
+
+    Span<const PathStep> PathOf(const SoftEntityValue& value) const noexcept {
+        return Span<const PathStep>(steps.Data() + value.pathOffset, value.pathCount);
+    }
+
+    Array<SoftEntityValue> values;
+    Array<PathStep> steps;
+    // 지금 저장하는 노드 순번이다.
+    uint32 node = 0;
+};
+
+// node를 혼자 저장해 SoftEntityId 값을 모은다. SoftEntityId는 참조를 담지 않아 참조만 저장 모드가
+// 건너뛰므로 값까지 저장한다(레벨 스크립트 소속 객체뿐이라 비용이 작다).
+Result<void> CollectSoftEntities(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 ObjectHandle node, bool cooked, Allocator& allocator,
+                                 SoftEntityCollector& collector) noexcept {
+    ObjectGraphSaveOptions options;
+    options.externals = GraphExternalPolicy::Admit;
+    options.hooks = &collector;
+    options.limits.maxObjects = CheckMaxObjects;
+    options.limits.maxExternalReferences = 0;
+    options.limits.maxTotalFields = CheckMaxTotalFields;
+    options.limits.maxTotalElements = CheckMaxTotalElements;
+    options.limits.maxBytes = CheckMaxBytes;
+    options.limits.maxValueBytes = CheckMaxValueBytes;
+    options.limits.maxWork =
+        8 * (uint64{CheckMaxTotalFields} + uint64{CheckMaxTotalElements} + uint64{CheckMaxBytes});
+    options.limits.maxMigrationBytes = CheckMaxValueBytes;
+    if (cooked) {
+        options.policy.excludedFlags = static_cast<uint32>(FieldFlags::EditorOnly);
+    }
+
+    const ObjectHandle nodes[] = {node};
+    auto saved = SaveObjectGraphSet(allocator, registry, access, Span<const ObjectHandle>(nodes, 1),
+                                    options);
+    if (!saved) {
+        return Result<void>::Failure(saved.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+// 레벨 스크립트 소속 객체의 SoftEntityId 값은 이 Level Actor의 entity만 가리킨다(Docs/Design/
+// LevelScript 11.8절 LD6 — LS2-D1·LS2-D2). 노드는 LD6 소속과 같은 정의(레벨 스크립트와 그 Outer
+// 아래 — Component·instanced 하위 객체)를 지점의 구성으로 고른다(저장 불가 클래스·Runtime 출처
+// 제외, 쿠킹이면 EditorOnly 클래스 부분 트리와 EditorOnly 필드도 제외). 같은 노드·같은 경로의
+// 위반은 하나만 담는다.
+Result<void> CheckLevelScriptEntities(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      const LevelActorScan& scan, bool cooked, Allocator& allocator,
+                                      Array<LevelDiagnostic>& out) noexcept {
+    LevelNodes nodes(allocator);
+    {
+        HashSet<ObjectHandle> seen(allocator);
+        if (auto added = AddSubtree(registry, access, scan.named, allocator, nodes, seen); !added) {
+            return added;
+        }
+    }
+
+    const Span<const ObjectHandle> chosen =
+        cooked ? nodes.cookedNodes.View() : nodes.editorNodes.View();
+    SoftEntityCollector collector(allocator);
+    for (usize index = 0; index < chosen.Size(); ++index) {
+        collector.node = static_cast<uint32>(index);
+        if (auto collected =
+                CollectSoftEntities(registry, access, chosen[index], cooked, allocator, collector);
+            !collected) {
+            return collected;
+        }
+    }
+
+    if (collector.values.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 값 쪽 집합을 만들고 actors를 한 번 훑어 이 Level Actor의 entity를 지운다(집합은 값 수만큼 —
+    // 큰 레벨에서도 Actor 수만큼 만들지 않는다). 같은 Level 값은 원래 entityGuid다(WE-D19).
+    HashSet<Guid> missing(allocator);
+    for (const SoftEntityValue& value : collector.values) {
+        if (auto added = missing.Add(value.entity); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    for (const ObjectHandle actor : scan.actors) {
+        if (missing.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        if (actor.IsNull()) {
+            continue;
+        }
+
+        auto borrowed = registry.Resolve<Actor>(access, actor);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        (void)missing.Erase(value.Value()->GetEntityGuid());
+    }
+
+    const usize start = out.Size();
+    for (const SoftEntityValue& value : collector.values) {
+        if (!missing.Contains(value.entity)) {
+            continue;
+        }
+
+        const ObjectHandle node = chosen[value.node];
+        if (auto added = AddDiagnostic(registry, access, LevelDiagnosticCode::CrossLevelReference,
+                                       node, ObjectHandle{}, collector.PathOf(value), out);
+            !added) {
+            return added;
+        }
+
+        // 같은 노드·같은 경로(한 원소 안 값 여럿, Map 항목처럼 줄인 경로)는 하나만 둔다.
+        const LevelDiagnostic& last = out[out.Size() - 1];
+        for (usize index = start; index + 1 < out.Size(); ++index) {
+            if (out[index].object == last.object &&
+                out[index].fieldPath.View() == last.fieldPath.View()) {
+                (void)out.TryPopBack();
+                break;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 레벨 스크립트 규칙의 나머지다(Docs/Design/LevelScript 11.8절 — LD5 중복은 CheckLevelActors).
+// 필드가 actors 밖이면 LevelScriptNotInLevel만 담고 끝난다(그 레벨 스크립트는 이 Level의 것이
+// 아니라 아래 규칙의 대상이 아니다). LD18(레벨 스크립트 Component에 PrimitiveComponent 없음)은 세
+// 지점 모두, SoftEntityId(LD6)는 checkEntities일 때 본다. 위반을 out 끝에 담는다.
+Result<void> CheckLevelScriptRules(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle level, const LevelActorScan& scan,
+                                   bool checkEntities, bool cooked, Allocator& allocator,
+                                   Array<LevelDiagnostic>& out) noexcept {
+    if (scan.named.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (!scan.listed) {
+        return AddFieldDiagnostic(LevelDiagnosticCode::LevelScriptNotInLevel, level, scan.named,
+                                  "levelScript", nullptr, out);
+    }
+
+    Array<ObjectHandle> components(allocator);
+    {
+        auto borrowed = registry.Resolve<Actor>(access, scan.named);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto script = borrowed.Value().Get();
+        if (!script) {
+            return Result<void>::Failure(script.Error());
+        }
+
+        if (auto copied = components.TryAppend(script.Value()->Components()); !copied) {
+            return copied;
+        }
+    }
+
+    // LD18: 레벨 스크립트는 충돌체를 갖지 않는다(EditorOnly Component도 — AddComponent 거부와
+    // 같다).
+    for (usize index = 0; index < components.Size(); ++index) {
+        if (components[index].IsNull()) {
+            continue;
+        }
+
+        auto type = registry.AcquireType(access, components[index]);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        if (!type.Value().IsA(ObjectTypeIdOf<PrimitiveComponent>())) {
+            continue;
+        }
+
+        if (auto added = AddFieldDiagnostic(LevelDiagnosticCode::LevelScriptCollider, scan.named,
+                                            components[index], "components", &index, out);
+            !added) {
+            return added;
+        }
+    }
+
+    if (!checkEntities) {
+        return Result<void>::Success();
+    }
+
+    return CheckLevelScriptEntities(registry, access, scan, cooked, allocator, out);
 }
 
 // owner의 path 자리를 읽어 target(weak)이 나오고 로드 때 그 자리에 되쓸 수 있는지다 — 펼친 노드
@@ -709,11 +1025,22 @@ Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
 
     // WorldSettings 규칙은 세 지점 모두 본다(Docs/Design/WorldSettings 4.2절).
     const usize before = out.Size();
-    if (auto checked = CheckLevelWorldSettings(registry, access, level, allocator, out); !checked) {
+    // WorldSettings 규칙과 LD5는 actors 한 번 훑기로 본다(세 지점 모두).
+    LevelActorScan scan(allocator);
+    if (auto checked = CheckLevelActors(registry, access, level, scan, out); !checked) {
         return checked;
     }
 
-    // CookedLoad는 그 밖에 LD5만 본다(levelScript 필드가 생기는 LevelScript 단계에서 넣는다).
+    // 레벨 스크립트 규칙의 나머지(Docs/Design/LevelScript 11.8절): LevelScriptNotInLevel·LD18은
+    // 세 지점 모두, SoftEntityId(LD6)는 편집기 저장·쿠킹이다(지점의 구성).
+    if (auto checked = CheckLevelScriptRules(registry, access, level, scan,
+                                             point != LevelCheckPoint::CookedLoad,
+                                             point == LevelCheckPoint::Cook, allocator, out);
+        !checked) {
+        return checked;
+    }
+
+    // CookedLoad는 그 밖의 규칙을 보지 않는다(LD5·LD18·WorldSettings만 — 출시 빌드도 끄지 않는다).
     if (point == LevelCheckPoint::CookedLoad) {
         return out.Size() == before ? Result<void>::Success()
                                     : Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -851,6 +1178,8 @@ StringView LevelDiagnosticCodeName(LevelDiagnosticCode code) noexcept {
         return "DuplicateWorldSettings";
     case LevelDiagnosticCode::WorldSettingsNotFirst:
         return "WorldSettingsNotFirst";
+    case LevelDiagnosticCode::LevelScriptCollider:
+        return "LevelScriptCollider";
     }
 
     return "Unknown";

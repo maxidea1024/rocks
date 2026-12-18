@@ -39,4 +39,4 @@
 - 세이브게임 형식(EIP 951행) — 파생 ID 규칙(3.4절)만 제공한다.
 - 렌더 instancing으로 굽기(UE Packed Level Actor 대응) — 렌더 instancing 기반이 생긴 뒤의 후속이다(4절 D1, 5.2절 PF9).
 - 별도 Level로 로드하는 묶음(UE Level Instance의 LevelStreaming 동작)과 WorldPartition 셀 편입 — 레벨 패키지·스트리밍 단계와 함께 정한다(4절 D1·D9, EIP 2064행 P2·M7).
-- 레벨 스크립트 — `LevelScript`(레벨마다 숨은 Actor)는 prefab 본문과 Level Instance 안에 둘 수 없다. prefab 저장은 LevelScript 파생 노드를 `PrefabUnsaveableNode`로 거부한다(3.11절). Level Instance(D1 (c))를 도입할 때 다시 본다([레벨 스크립트](../LevelScript.ko.md) LD11 — UE는 Level Instance에 LSA를 허용하고 break만 막으므로 Rocks가 더 엄격하다).
+- 레벨 스크립트 — `LevelScript`(레벨마다 숨은 Actor)는 prefab 본문과 Level Instance 안에 둘 수 없다. prefab 저장은 LevelScript 파생 노드를 `PrefabUnsaveableNode`로 거부한다(3.11절). Level Instance(D1 (c))를 도입할 때 다시 본다([레벨 스크립트](../LevelScript/README.ko.md) LD11 — UE는 Level Instance에 LSA를 허용하고 break만 막으므로 Rocks가 더 엄격하다).

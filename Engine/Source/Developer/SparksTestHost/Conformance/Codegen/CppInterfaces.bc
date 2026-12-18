@@ -1,0 +1,82 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content d1fb25380719e67dceb9187dcd4638b6a8a7fef9ef5bb943f44dc87893225f65
+interface 180167736f2e0e4a28f0e8227e2f363881ed2933665acc5bff4d5b89480e67c0
+k0 = 0x0000000000000000
+t0 = "Pane.Reading"
+t1 = "Pane.Press"
+t2 = "Knob.Reading"
+t3 = "Knob.Interact"
+t4 = "Knob.Press"
+t5 = "Faces.Interact"
+t6 = "Faces.Press"
+t7 = "Faces.Squeeze"
+t8 = "Lister.Interact"
+t9 = "Lister.Press"
+t10 = "Pane"
+t11 = "Gauge"
+t12 = "Knob"
+t13 = "Faces"
+t14 = "ScriptableComponent"
+t15 = "Lister"
+t16 = "Relister"
+t17 = "sparks 0.4.0"
+t18 = "Main"
+class0 = Pane : Gauge s0 r0 b0 base 5a7e0000000000000000000000000040
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Pane.Reading
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Pane.Press
+class1 = Knob : Gauge s0 r0 b0 base 5a7e0000000000000000000000000040
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Knob.Reading
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000311 -> Knob.Interact
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Knob.Press
+class2 = Faces : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Faces.Press
+  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> Faces.Interact
+  native interface owner 5a7e0000000000000000000000000035 function 5a7e0000000000000000000000000351 -> Faces.Squeeze
+class3 = Lister : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Lister.Press
+  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> Lister.Interact
+class4 = Relister : class3 s0 r0 b0
+
+function Pane.Reading  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx1
+  body fbc35c2ad6dbe01b409b95104aaf5602189e21af1b0e9e7d6e600666151f752d
+  0000  LOADK  s0, k0    ; 6:45
+  0001  RET  s0 x1    ; 6:38
+
+function Pane.Press  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body 387a74c14172ab843a5f028545a5ae375f86053f08d992182c373ff0232d5826
+  0000  RET  -    ; 7:18
+
+function Knob.Reading  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx1
+  body 605196f4e40c054920816d6ab73d54aabc31032019ad85b785822a7f44b6be79
+  0000  LOADK  s0, k0    ; 11:45
+  0001  RET  s0 x1    ; 11:38
+
+function Knob.Interact  scalar=0/0 ref=2/2 buf=0/0 params=0/2/0 returns sx0
+  body dd40250b6fba0d39dda668d691933de0c1e267f60dbca09a42d308af0b8bfc1a
+  0000  RET  -    ; 12:47
+
+function Knob.Press  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body d3307089d7f2d88b22db59cc4cab5a785dd2f61500fc8dabee5563d82708eb3d
+  0000  RET  -    ; 13:18
+
+function Faces.Interact  scalar=0/0 ref=2/2 buf=0/0 params=0/2/0 returns sx0
+  body 4da0ebfc67401696c8fb716ec26bab7fbb3ec8bf97bb1737a38c91cd616480f4
+  0000  RET  -    ; 17:38
+
+function Faces.Press  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body 51959126689a94b26da324c0f32cf82e0109c45f9c2dc5c33fb6a24d1e0892b3
+  0000  RET  -    ; 18:18
+
+function Faces.Squeeze  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body 86b6531b951394acc4e9ac20ed42e463e85e69fdcddb9300b5960428ce04680d
+  0000  RET  -    ; 19:20
+
+function Lister.Interact  scalar=0/0 ref=2/2 buf=0/0 params=0/2/0 returns sx0
+  body 2234b0cbeda76268384e035033041a3bd55eccf961f4653286699d873779b7e3
+  0000  RET  -    ; 23:38
+
+function Lister.Press  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body f7d32258b44ff232733a7b792ba31a0dde6b229f93119c0fafe53eb6298f2c37
+  0000  RET  -    ; 24:18

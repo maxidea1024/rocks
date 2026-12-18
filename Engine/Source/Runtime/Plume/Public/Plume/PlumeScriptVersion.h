@@ -66,6 +66,9 @@ public:
     ROCKS_PROPERTY(EditorOnly) Text keywords;
     ROCKS_PROPERTY(EditorOnly)
     PlumeLibraryVisibility libraryVisibility = PlumeLibraryVisibility::Unexposed;
+    // 노드 메뉴 검색이 맨 위 'Suggested' 분류에 올리는가다(UE bSuggested — 편집 메뉴 표지, 컴파일
+    // 결과와 무관).
+    ROCKS_PROPERTY(EditorOnly) bool suggested = false;
     // 모듈이 들어갈 수 있는 단계(PlumeScriptRole bit)다.
     ROCKS_PROPERTY(EditorOnly) uint32 moduleUsageMask = PlumeDefaultModuleUsageMask;
     ROCKS_PROPERTY(EditorOnly) Array<PlumeModuleDependency> moduleDependencies;

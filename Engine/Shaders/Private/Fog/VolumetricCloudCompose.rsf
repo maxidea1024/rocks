@@ -29,15 +29,8 @@ static const float VolumetricCloudComposeBilinearThreshold = 0.1;
 static const float VolumetricCloudComposeFullResolutionScale = 2.0;
 static const float VolumetricCloudComposeDirectionDeviceZ = 0.5;
 
-// 합성 표본 하나(rgb 노출 곱함, a 투과율)에 그 전체 해상도 픽셀 방향·앞 깊이(km)의 안개를 덮는다(늦은 안개 표지가
-// 꺼졌거나 덮개 0이면 그대로). 순서는 UE와 같다: height fog → (볼륨 안개 주입이면) 지역 안개 볼륨 → 볼륨 안개 →
-// (아니면) 지역 안개 볼륨.
-float4 VolumetricCloudComposeFog(float2 fullResolutionPixel, float depthKm, float4 rgbt) {
-    const float coverage = saturate(1.0 - rgbt.a);
-    if (cloudFog.z <= 0.0 || coverage <= 0.0) {
-        return rgbt;
-    }
-
+// 덮개가 있는 표본에 안개를 덮는다(VolumetricCloudComposeFog가 표지·덮개를 본 뒤 부른다).
+float4 VolumetricCloudComposeFogOver(float2 fullResolutionPixel, float depthKm, float4 rgbt, float coverage) {
     const float2 viewUv = (fullResolutionPixel - viewRectMin) * invRenderSize;
     const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
     const float4 directionPoint = mul(float4(ndc, VolumetricCloudComposeDirectionDeviceZ, 1.0), clipToTranslatedWorld);
@@ -63,6 +56,20 @@ float4 VolumetricCloudComposeFog(float2 fullResolutionPixel, float depthKm, floa
     }
 
     return float4(rgbt.rgb * fog.a + coverage * fog.rgb * preExposure, rgbt.a);
+}
+
+// 합성 표본 하나(rgb 노출 곱함, a 투과율)에 그 전체 해상도 픽셀 방향·앞 깊이(km)의 안개를 덮는다(늦은 안개 표지가
+// 꺼졌거나 덮개 0이면 그대로). 순서는 UE와 같다: height fog → (볼륨 안개 주입이면) 지역 안개 볼륨 → 볼륨 안개 →
+// (아니면) 지역 안개 볼륨.
+// 반환은 하나다(FXC — 이른 반환 뒤 [loop] 든 LFV 적분이 오면 X4000으로 본다).
+float4 VolumetricCloudComposeFog(float2 fullResolutionPixel, float depthKm, float4 rgbt) {
+    const float coverage = saturate(1.0 - rgbt.a);
+    float4 result = rgbt;
+    if (cloudFog.z > 0.0 && coverage > 0.0) {
+        result = VolumetricCloudComposeFogOver(fullResolutionPixel, depthKm, rgbt, coverage);
+    }
+
+    return result;
 }
 
 int2 VolumetricCloudComposeClamp(int2 coord) {
