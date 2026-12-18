@@ -57,10 +57,10 @@ inline constexpr double FallbackBodyInertiaKilogramSquareCentimeters = 5.24e5;
 // MassProperties.cpp:24-38).
 inline constexpr double InertiaDiagonalTolerance = 1.0e-8;
 
-// 원소 잎 형상 user data 배치다(7.1.21·7.1.22·7.1.29절): 표지 bit | 양면(bit 59) | 삼각형
+// 원소 잎 형상 user data 배치다(7.1.21·7.1.22·7.1.29절): 마커 bit | 양면(bit 59) | 삼각형
 // 메시(bit 58) | 질의 역할(bit 56 단순, bit 57 complex) | 부분 번호(bit 40–55) | 원소 충돌 켬(bit
 // 32–39) | 원소 번호(bit 0–31).
-// compound·감싸기 형상은 0이다(표지 없음 — 필터 통과).
+// compound·감싸기 형상은 0이다(마커 없음 — 필터 통과).
 inline constexpr JPH::uint64 ElementUserDataTag = JPH::uint64(1) << 63;
 inline constexpr uint32 ElementEnabledShift = 32;
 inline constexpr JPH::uint64 ElementEnabledMask = 0xff;
@@ -101,7 +101,7 @@ inline JPH::uint64 PackElementUserData(const ElementTag& tag) noexcept {
            static_cast<JPH::uint64>(tag.index);
 }
 
-// user data를 읽는다. 표지가 없으면 거짓이다(compound·감싸기 형상 — 원소 아님).
+// user data를 읽는다. 마커가 없으면 거짓이다(compound·감싸기 형상 — 원소 아님).
 inline bool UnpackElementUserData(JPH::uint64 data, ElementTag& tag) noexcept {
     if ((data & ElementUserDataTag) == 0) {
         return false;
@@ -154,6 +154,22 @@ void WarnHeightfieldRejected(const char* reason, uint32 samples) noexcept;
 // 남긴다.
 const char* HeightfieldRejection(const BodyShapeElement& element) noexcept;
 
+// HeightfieldRejection의 데이터 검사(원소 칸 — 데이터 없음·회전 — 을 뺀 것)다. 쿠킹이 같이
+// 쓴다(12.5절 PH13d).
+const char* HeightfieldDataRejection(const HeightfieldData& data) noexcept;
+
+// heightfield 슬롯 재질 테이블 크기다(12.3절 — 칸 번호 uint8 전체, 255는 구멍).
+inline constexpr uint32 HeightfieldMaterialCount = 256;
+
+// out을 256칸 슬롯 재질 테이블(번호 = 슬롯)로 채운다. 만들기와 쿠킹 복원이 같이 쓴다(12.5절 PH13d —
+// Jolt 직렬화는 재질 목록을 싣지 않는다).
+void FillHeightfieldMaterials(JPH::PhysicsMaterialList& out) noexcept;
+
+// heightfield 안쪽 형상이다(12.3절 — data는 HeightfieldDataRejection을 지난 값, center는 Jolt
+// offset). 만들기와 쿠킹이 같이 쓴다. 오류: Jolt 생성 실패(InvalidArgument, Warning).
+Result<JPH::Ref<JPH::Shape>> CreateHeightfield(const HeightfieldData& data,
+                                               const Vec3d& center) noexcept;
+
 // hull을 만들 점(원소 변환을 적용한 Jolt 축 m)과 Jolt convex radius다.
 struct HullInput {
     JPH::Array<JPH::Vec3> points;
@@ -188,7 +204,7 @@ inline constexpr bool RuntimeShapeBuilding = ROCKS_BUILD_RELEASE == 0;
 enum class CookedUse : uint8 {
     // 형식이 맞아 byte를 복원한다.
     Restore,
-    // 형식이 달라 점·삼각형 원천으로 실행 중 만든다(개발 구성 — 원인 Warning을 남겼다).
+    // 형식이 달라 점·삼각형 소스로 실행 중 만든다(개발 구성 — 원인 Warning을 남겼다).
     Build,
     // 쓸 수 없다(error — 원인 Warning을 남겼다).
     Reject
@@ -201,7 +217,7 @@ struct CookedDecision {
 
 // 원소의 쿠킹 형상을 쓸지 정한다(body 경로와 navmesh 표면 꺼내기가 같이 쓴다 — Navigation
 // 4.6절 NV2b). 쿠킹 원소는 center 0·rotation 단위여야 한다(아니면 InvalidArgument). 형식이 다르면
-// 다른 첫 필드를 Warning으로 남기고(cache가 있으면 쿠킹 형상마다 한 번), 개발 구성에 원천이
+// 다른 첫 필드를 Warning으로 남기고(cache가 있으면 쿠킹 형상마다 한 번), 개발 구성에 소스가
 // 있으면 Build, 아니면 Unsupported다. kind는 로그 이름이다.
 CookedDecision DecideCooked(const BodyShapeElement& element, bool hasSource,
                             const BodyShapeOptions& options, SharedShapeCache* cache,
@@ -276,7 +292,7 @@ struct ElementShape {
 // FLAGS_MATERIAL_BITS, 넘으면 MeshShapeSettings가 실패한다 — MeshShape.cpp:161–164).
 inline constexpr usize MaxMeshShapeMaterials = MaxCookedTriangleSlots;
 
-// 삼각형 슬롯별 재질 표다(7.1.32절 PH7b2 — UE 복잡 재질 목록, 슬롯 번호로 고른다).
+// 삼각형 슬롯별 재질 테이블이다(7.1.32절 PH7b2 — UE 복잡 재질 목록, 슬롯 번호로 고른다).
 struct TriangleMaterialTable {
     explicit TriangleMaterialTable(Allocator& allocator) noexcept : slots(allocator) {
     }
@@ -285,7 +301,7 @@ struct TriangleMaterialTable {
 };
 
 // Jolt 메시 삼각형이 단 슬롯 재질이다(7.1.32절 PH7b2 — 컴포넌트 머티리얼 슬롯 번호만 담는다, 값은
-// 부분 표에서 고른다). Rocks가 만드는 형상에서 기본이 아닌 Jolt 재질은 이것뿐이다.
+// 부분 테이블에서 고른다). Rocks가 만드는 형상에서 기본이 아닌 Jolt 재질은 이것뿐이다.
 class SlotPhysicsMaterial final : public JPH::PhysicsMaterial {
 public:
     explicit SlotPhysicsMaterial(uint16 slot) noexcept : slot_(slot) {
@@ -312,7 +328,7 @@ struct ShapePart {
     BodyMassValues mass;
     ObjectHandle component;
     ObjectHandle actor;
-    // 부분 필터 값이다(7.1.24절 — 원래 body의 object type·응답 묶음·알림 표지와 그로 만든 층). 루트
+    // 부분 필터 값이다(7.1.24절 — 원래 body의 object type·응답 묶음·알림 마커와 그로 만든 층). 루트
     // 부분의 응답 묶음은 body 칸 것이다.
     CollisionChannel objectType = CollisionChannel::WorldStatic;
     uint32 responseSet = 0;
@@ -320,8 +336,8 @@ struct ShapePart {
     JPH::ObjectLayer layer = 0;
     // 부분 물리 재질 값이다(7.1.31절 PH7a1 — 밀도·질량 거듭제곱·접촉 결합).
     BodyMaterial material;
-    // 삼각형 슬롯별 재질 표다(7.1.32절 PH7b2 — 없으면 모든 삼각형이 material). 만든 뒤 바꾸지
-    // 않는다 (바꿀 때는 새 표로 갈아 끼운다 — 부분 값을 복사해도 나눠 쥔다).
+    // 삼각형 슬롯별 재질 테이블이다(7.1.32절 PH7b2 — 없으면 모든 삼각형이 material). 만든 뒤 바꾸지
+    // 않는다 (바꿀 때는 새 테이블로 갈아 끼운다 — 부분 값을 복사해도 나눠 쥔다).
     SharedPtr<const TriangleMaterialTable> triangleMaterials;
     // physics asset body 번호·뼈 이름·body별 overlap이다(PhysicsModule 9.4절 — 루트 부분은
     // BodyCreateDesc 값, weld 자식은 컴포넌트 body라 NoBodyIndex·None).
@@ -372,9 +388,9 @@ private:
     Array<ElementShape>& elements_;
 };
 
-// 형상 묶음의 하위 형상 ID가 가리키는 원소 표지 user data다(7.1.30절): 루트에서 compound·감싸기를
-// 따라 내려가며 처음 만나는 표지 값이다(공유 안쪽 형상은 표지가 없고 body 감싸기가 가진다 — Jolt
-// GetSubShapeUserData는 잎 값이라 쓰지 않는다). 표지가 없으면 0이다.
+// 형상 묶음의 하위 형상 ID가 가리키는 원소 마커 user data다(7.1.30절): 루트에서 compound·감싸기를
+// 따라 내려가며 처음 만나는 마커 값이다(공유 안쪽 형상은 마커가 없고 body 감싸기가 가진다 — Jolt
+// GetSubShapeUserData는 잎 값이라 쓰지 않는다). 마커가 없으면 0이다.
 JPH::uint64 ElementUserDataAt(const JPH::Shape& shape, const JPH::SubShapeID& subShape) noexcept;
 
 // 원소의 실효 역할이다(motionRule을 body 운동에 적용한 값 — 7.1.29절 PH6d1b).
@@ -420,7 +436,7 @@ BodyMass ComputeBodyMass(const JPH::RefConst<JPH::Shape>& inner, Span<const Elem
 // 축별, 구 반경 × min |scale|, 캡슐·테이퍼드 캡슐 반높이 × |Z|·반경 × max(|X|, |Y|)), 중심 ×
 // scale에 둔다. 원소 하나(중심 0·회전 없음)는 그 형상, 이동·회전이 있으면 RotatedTranslatedShape,
 // 둘 이상은 StaticCompoundShape다. hull·삼각형 메시는 안쪽 형상을 늘 body 몫 ScaledShape로 감싸고
-// (scale 1도 — 7.1.30절, shared가 있으면 안쪽을 나눈다 — 그때 elements가 있어야 한다) 표지는
+// (scale 1도 — 7.1.30절, shared가 있으면 안쪽을 나눈다 — 그때 elements가 있어야 한다) 마커는
 // 감싸기에 둔다. 잎 형상 user data는 PackElementUserData, 밀도는 재질 밀도(contributeToMass
 // 거짓이면 0)다. 0인 scale 축은 KindaSmallNumber로 바꾼다 — 크기 0은 거부하지 않는다(UE처럼 body를
 // 만든다). elements가 null이 아니면 잎 형상을 그 끝에 더한다. 질량에 넣는 원소가 없으면 질량 중심을
@@ -491,7 +507,7 @@ Result<bool> WithJoltQueryShape(const CollisionShape& shape, Body&& body) noexce
 }
 
 // 실효 충돌과 운동 종류로 object 층을 만든다(6.1절 bit 배치, 7.1.3·7.1.6절): 채널 = object type,
-// 운동 묶음 = Static·Moving(실효 충돌 켬이 시뮬레이션을 안 하면 QueryOnly), 참여 표지는 실효 충돌
+// 운동 묶음 = Static·Moving(실효 충돌 켬이 시뮬레이션을 안 하면 QueryOnly), 참여 마커는 실효 충돌
 // 켬에서, 응답 묶음 색인은 responseSet(ResponseSetTable::Acquire가 준 값).
 JPH::ObjectLayer ObjectLayerFor(const ResolvedCollision& collision, BodyMotion motion,
                                 uint32 responseSet) noexcept;

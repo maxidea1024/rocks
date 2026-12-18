@@ -85,7 +85,9 @@ public:
             return Result<Guid>::Success(id);
         }
 
-        return Result<Guid>::Success(DeriveChosenTextId(self_, chosenTextIds_, id));
+        const Guid made = DeriveChosenTextId(self_, chosenTextIds_, id);
+        reissuedTexts_ = reissuedTexts_ || !(made == id);
+        return Result<Guid>::Success(made);
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
@@ -216,6 +218,11 @@ public:
         chosenTextIds_ = chosen;
     }
 
+    // 제자리 재발급 목록으로 에셋 문구 id를 하나라도 바꿨는지다(PackageWriteResult::reissuedTexts).
+    bool ReissuedTexts() const noexcept {
+        return reissuedTexts_;
+    }
+
     // Soft 참조 검사가 거부한 진단 코드와 대상이다(거부가 없으면 None).
     AssetDiagnosticCode RejectedSoft() const noexcept {
         return rejectedSoft_;
@@ -268,6 +275,7 @@ private:
     bool reissueAllTextIds_ = false;
     // 제자리 재발급 목록이다(PackageWriteOptions::reissueTextIds — 쓰는 동안 산다).
     Span<const Guid> chosenTextIds_{};
+    bool reissuedTexts_ = false;
     BulkDataRef substituted_{};
     bool unpackaged_ = false;
     int64 notCookableEventBinding_ = 0;
@@ -1210,8 +1218,10 @@ Result<void> ValidateOptions(Allocator& scratch, const PackageWriteOptions& opti
         return InvalidOption<void>();
     }
 
-    // bulk 대체 표는 복제 쓰기에만 쓴다(LevelPackage 4.2절).
-    if (options.bulkReplacement != nullptr && options.duplicateId.IsNull()) {
+    // bulk 대체 테이블은 복제 쓰기와 제자리 문구 재발급 쓰기에만 쓴다(LevelPackage 4.2절,
+    // Localization 7.3절 LZ5c3e2b1c — 값 그래프 본문을 hook이 바꾼다).
+    if (options.bulkReplacement != nullptr && options.duplicateId.IsNull() &&
+        options.reissueTextIds.IsEmpty()) {
         return InvalidOption<void>();
     }
 
@@ -2076,6 +2086,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     result.sidecarHash = sidecar.hash;
     result.optionalSidecarBytes = optionalSidecar.fileBytes;
     result.optionalSidecarHash = optionalSidecar.hash;
+    result.reissuedTexts = hooks.ReissuedTexts();
     ContentHasher fingerprint;
     fingerprint.Update(Span<const uint8>(header, PackageHeaderBytes));
     fingerprint.Update(table.View());
