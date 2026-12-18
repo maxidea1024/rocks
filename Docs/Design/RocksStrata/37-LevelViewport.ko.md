@@ -171,6 +171,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
    - `Frame()`: 33.22절 그리기 앞 hook에서 돈다. ST9b1에는 연결이 없어 시험 프레임만 보낸다. 보낼 것이 없으면 `BeginFrame`을 부르지 않는다(STD202).
    - 시험 입구 `SubmitTestFrame(const ShellSceneTestFrame&)`: 칸은 대상 id와 안개 색(`Vec3d` inscattering)이다. 다음 `Frame()`이 시험 장면 packet 하나·view 하나를 보낸다. 시험 장면 id의 세션은 `ShellSceneTestSession`(uint64 최댓값 — 연결이 주는 세션과 겹치지 않는다)이다. view는 대상 크기 전체이고 AA 없음·AO 0이다(렌더 41.6c절 시험 view 값). 안개는 매번 바뀜 표지를 단다. 대기는 하나다(두 번째는 Busy). `RemoveTestScene()`은 다음 `Frame()`이 그 장면을 제거 목록으로 보낸다. 대상 handle이 비었으면 그 프레임을 `Abandon`하고 Error다.
    - `FramesSubmitted()`는 보낸 장면 프레임 수다(self-test 단언용).
+   - `CaptureRenderTarget(id, rgba)`: UI 렌더러 캡처(`RequestCapture`·`WaitCapture`·`TakeCapture`)로 타깃을 읽는다(그 앞에 보낸 장면·UI 프레임 뒤 — lane 표지를 기다린다). viewport 화면 찍기와 self-test가 쓴다.
 3. **view 설정 공용 함수**(공개 `EditorFramework/Rendering/EditorViewSettings.h`).
    - `FillEditorViewSettings(render::ViewDesc&)`: Renderer 설정을 view에 싣는다 — `renderPath`, TAA 방식, subsurface 열둘(투과 거리·enable·scale·half res·subpixel 문턱·표본 집합·필터·force separable·Burley 다섯), 분리 반투명 둘. Sandbox `ScreenHost::SceneViewOf`와 같은 설정 함수를 쓴다. 화면 비율(view 사각형)은 view 채우기(ST9b2)가 한다.
    - `EditorSceneFrameSettings()`: `SceneFrameSettings`의 subsurface 표본 채널과 이방성(`render.max_anisotropy`)이다.

@@ -30,6 +30,7 @@
 #include "ShellSparksDictionary.h"
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestTryout.h"
+#include "ShellSelfTestScenes.h"
 #include "ShellSparksMessageLog.h"
 #include "ShellSparksRetire.h"
 #include "ShellSparksSave.h"
@@ -3644,7 +3645,8 @@ int32 RunShellSelfTest(
     ShellAssetEditors* assetEditors, ShellDrawers& drawers, ShellToolBar& toolBar,
     const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
-    const ShellAssetSource& assetSource, ModuleLoader& modules) noexcept {
+    const ShellAssetSource& assetSource, ModuleLoader& modules,
+    ShellSceneRendering& scenes) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -3669,6 +3671,8 @@ int32 RunShellSelfTest(
     // 캡처 타깃은 sRGB라 테마 바탕(선형)을 sRGB로 바꿔 비교한다.
     const Color background = primary.App().Theme().Get(ui::ThemeSlot::Background).ToSRGB();
     CheckPixels(image.View(), background, content, *menu, expect);
+    // 장면 렌더(37장 ST9b1): 그리기 앞 갱신이 보낸 시험 장면 프레임을 같은 Step 뒤 캡처로 본다.
+    expect(RunSceneRenderingSelfTest(windows, scenes), "the scene rendering checks pass");
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, panels, outputLog, logs, expect);
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);

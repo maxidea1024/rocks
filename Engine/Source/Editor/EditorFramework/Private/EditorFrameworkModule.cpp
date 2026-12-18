@@ -1,6 +1,7 @@
 #include "EditorFrameworkModule.h"
 
 #include "Projects/RecentProjects.h"
+#include "Rendering/EditorLaneProcessor.h"
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ProjectsWindow.h"
 #include "Shell/ShellAssetEditing.h"
@@ -49,6 +50,7 @@
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
@@ -86,7 +88,6 @@
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Rendering/EngineUiImages.h>
 #include <UiWindowHost/Rendering/WindowRasterImages.h>
-#include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Application/InputPreview.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -271,9 +272,10 @@ void RememberRecentProject(RecentProjects& recent, StringView descriptor) noexce
 
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
 int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
-                 ShellExtensions& extensions, AssetKindRegistry& kinds, MenuRegistry& menus,
-                 EditorCommands& commands, const ShellCommandSets& shellCommands,
-                 EditorNotifications& notifications, EditorWorldServices& worldServices) noexcept {
+                 ShellSceneRendering& scenes, ShellExtensions& extensions, AssetKindRegistry& kinds,
+                 MenuRegistry& menus, EditorCommands& commands,
+                 const ShellCommandSets& shellCommands, EditorNotifications& notifications,
+                 EditorWorldServices& worldServices) noexcept {
     Allocator& allocator = *args.allocator;
     auto styles = MakeShellStyles(allocator);
     if (!styles) {
@@ -569,7 +571,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .settings = args.settings,
                                        .modules = args.modules,
                                        .sourceCode = &sourceCode,
-                                       .messageLogs = &messageLogs});
+                                       .messageLogs = &messageLogs,
+                                       .scenes = &scenes});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
     // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
     // 뒤 붙고 집합보다 먼저 뗀다.
@@ -960,6 +963,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 원천 감시·자동 저장)이 막는 작업 안에서 재진입하지 않게(28장 28.5절 6).
     windows.SetModalFrameUpdate(
         Delegate<void()>::CreateLambda([frame]() noexcept { frame->progress->SyncWindow(); }));
+    // 장면 프레임은 배치 뒤·UI 제출 앞에 보낸다(37장 STD199 — live resize 바로 그리기 포함, 모달
+    // 프레임 제외). 서비스는 창 집합보다 오래 산다(RunShell).
+    ShellSceneRendering* sceneRendering = &scenes;
+    windows.SetPreDrawUpdate(
+        Delegate<void()>::CreateLambda([sceneRendering]() noexcept { sceneRendering->Frame(); }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
@@ -1362,7 +1370,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             projectsWindow, args.settings, autosave.Get(), args.selfTestType, scratchProject,
             shaper.Value(), kinds, assetEditing.IsStarted() ? &assetEditors : nullptr, drawers,
             toolBar, statusToolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr,
-            sparksDictionary, tryout, assetSource, *args.modules);
+            sparksDictionary, tryout, assetSource, *args.modules, scenes);
     }
 
     if (args.snapshot) {
@@ -1502,12 +1510,21 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::DeviceFailed);
     }
 
-    ui::StandaloneUiLaneProcessor processor(allocator);
+    // 에디터 lane 처리기는 UI와 장면 렌더러를 한 lane·한 handle 표에 연다(37장 STD190). 공유 상수
+    // slot 표는 호스트가 서비스로 붙인 엔진 셰이더 호스트의 것이다.
+    const auto* shaderHost = args.modules->Services().Find<render::EngineShaderHost>();
+    if (shaderHost == nullptr) {
+        Log::Error(LogEditorFramework,
+                   "The shell found no engine shader host; the render lane cannot start");
+        return ExitCode(ShellExit::LaneFailed);
+    }
+
+    EditorLaneProcessor processor(allocator, shaderHost->SharedConstantSlots());
     render::RenderLane lane(allocator, *created.Value());
     render::RenderLaneConfig config;
     config.mode = render::RenderLaneMode::Thread;
     config.processor = &processor;
-    config.pump = ui::StandaloneUiLaneProcessor::Pump();
+    config.pump = EditorLaneProcessor::Pump();
     if (auto started = lane.Start(config); !started) {
         Log::Error(LogEditorFramework, "The render lane could not start ({Error})",
                    ErrorCodeName(started.Error()));
@@ -1522,6 +1539,9 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         }
     };
     ui::LaneUiRenderer renderer(allocator, lane, processor.Ui());
+    // 셸 장면 렌더 서비스다(37장 STD201): 패널·레벨·Tryout(RunWindows 안)보다 먼저 만들어 나중에,
+    // lane Shutdown 전에 부순다.
+    ShellSceneRendering scenes(allocator, lane, processor.Scenes(), renderer);
     // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구
     // 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
     if (!fonts_) {
@@ -1559,8 +1579,8 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::FontsFailed);
     }
 
-    return RunWindows(args, renderer, font, extensions_, kinds_, menus_, commands_, shellCommands_,
-                      notifications_, worldServices_);
+    return RunWindows(args, renderer, font, scenes, extensions_, kinds_, menus_, commands_,
+                      shellCommands_, notifications_, worldServices_);
 }
 
 EditorFrameworkModule::EditorFrameworkModule() noexcept

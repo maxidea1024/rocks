@@ -20,7 +20,10 @@ namespace rocks::ui {
 // 동적으로 적재하는 모듈(에디터 셸 — Docs/Design/RocksStrata 16.5절)이 셰이더 타입을 등록할 수
 // 있다. 공급자가 없는 실행(Release, 자식 프로세스가 없는 iOS)은 엔진 쿠킹(`asset-cook --engine`)의
 // 셰이더 라이브러리를 AttachCookedLibraries로 붙여 연다(Docs/Design/IosPlatform.ko.md 7.3절). 엔진
-// 렌더러를 쓰는 프로그램은 이것 대신 엔진 lane에 UiLaneRenderer를 단다.
+// 렌더러를 쓰는 게임 프로그램은 이것 대신 엔진 lane에 UiLaneRenderer를 단다. 에디터 셸(Rocks
+// Strata)은 같은 호스트로 UI 렌더러와 장면 렌더러를 한 lane 처리기에 연다(OpenShaders 뒤 둘 다 —
+// Docs/Design/RocksStrata 37장 STD190). 장면 렌더러 셰이더 타입은 Freeze 전에 시작한 Renderer
+// 모듈이 등록한다 — Freeze 뒤 적재한 모듈은 셰이더 타입을 등록할 수 없다.
 //
 // 사용 예:
 //   StandaloneShaderHost host(context.Modules());   // 프로세스 앞부분에서 한 번, 장치보다 먼저

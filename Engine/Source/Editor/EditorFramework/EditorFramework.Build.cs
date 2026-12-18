@@ -19,7 +19,10 @@ public sealed class EditorFramework : EngineModuleRules
     // asset kind registry walks the base type chain to find the kind of an asset type (Docs/Design/RocksStrata section 33 STD147). UiFramework: the menu
     // registry entry descriptions carry menu actions and fills menu builders (section 25).
     // EditorBackend: ShellExtensions takes asset pre-save hooks (AssetPreSaveExtension) and owns their table (Docs/Design/MaterialEditor section 5.4).
-    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore", "ObjectRuntime", "UiFramework", "EditorBackend"];
+    // Renderer: the shell scene rendering service and the editor view settings name ViewDesc, SceneFrameSettings and LaneSceneRenderer in public
+    // headers, and the editor render lane processor opens the scene lane renderer next to the UI renderer (Docs/Design/RocksStrata section 37
+    // STD190 and STD191). It is outside the host closure, so it starts on request when the host loads this module, before the shader registry freezes.
+    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore", "ObjectRuntime", "UiFramework", "EditorBackend", "Renderer"];
 
     // ProductAssetHooks and AssetRuntime (with the public EditorBackend): the shell opens the asset type session, product type hooks and the editor asset session
     // that panels read (section 22.4). ProductAssetImporters and TextureTools: the session's importer table and the single-source importer
