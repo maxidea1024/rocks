@@ -194,7 +194,16 @@ enum class MeshIssue : uint8 {
     // 섹션 위치)과 원본 LOD 천 바인딩(7.7.6절 — index = 원본 LOD, count = 바인딩 위치)이다.
     RenderClothSection, // 섹션 번호·빈 섹션·천 번호·lodMap·영향 수·정점 구간·stream·섹션 index
     RenderClothMapping, // 매핑의 천 정점 번호·비유한 float·채움 byte(count = 매핑)
-    ClothSourceBinding  // 원본 바인딩 섹션 순서·천 번호·lodMap
+    ClothSourceBinding, // 원본 바인딩 섹션 순서·천 번호·lodMap
+    // 천 편집(MeshTools ClothingEditing — Docs/Design/MeshEditor 5.5절). 실패는 InvalidSetting,
+    // ClothLodVertexBudget은 경고다.
+    ClothEditSection,    // 메시 LOD·섹션 번호 밖·원본 없는 LOD·빈 섹션·이미 묶인 섹션(index = 섹션)
+    ClothEditDegenerate, // 넓이 0 삼각형(index = 섹션 안 삼각형)
+    ClothEditVertexCount, // 용접 뒤 정점 수가 3–65536 밖(index = 정점 수)
+    ClothEditBind,        // 천 LOD 없음·천 LOD가 이미 매핑됨·lodMap이 다른 천 LOD(index = 메시 LOD)
+    ClothEditTarget, // 천·천 LOD·마스크 번호 밖·하나뿐인 LOD 지우기·대상 None 켜기(index = 번호)
+    ClothEditName,   // 정리 뒤 빈 이름·None
+    ClothLodVertexBudget // 경고: 정점 수가 예산을 넘음(index = 정점 수)
 };
 
 // name이 prefix(엔진 접두 이름 — MeshAttributeName::SkinWeightsPrefix·MorphPrefix·
