@@ -6252,8 +6252,17 @@ void RunLightShaftScene(graphics::Device& device, Allocator& allocator,
     packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
     packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
-    packet.changes.fogChanged = true;
-    packet.changes.fog = LightShaftSceneFog();
+    // 지역 안개 run(44.5f절 VC6c1 리뷰 반영)은 height fog 없이 비주입 지역 안개 볼륨 하나를 둔다.
+    const render::RenderLocalFogVolumeAdd localFog{render::RenderLocalFogVolumeId{SlotHandle{0, 1}},
+                                                   LightShaftSceneLocalFogVolume()};
+    if (LightShaftSceneLocalFog(mode)) {
+        packet.changes.localFogVolumeAdds =
+            Span<const render::RenderLocalFogVolumeAdd>(&localFog, 1);
+    } else {
+        packet.changes.fogChanged = true;
+        packet.changes.fog = LightShaftSceneFog();
+    }
+
     bool ok = true;
     render::RenderHandle exported;
     Array<render::RenderHandle> frameRetired(allocator);
@@ -16129,6 +16138,23 @@ RunVolumetricCloudVertexScenes(const VolumetricCloudSceneTarget& target) noexcep
     CheckVolumetricCloudVertexScene(vertexRuns, allocator, &Check);
 }
 
+ROCKS_NOINLINE void
+RunVolumetricCloudTranslucentFogScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    Allocator& allocator = target.allocator;
+    // 장면 CS 반투명 안개(44.5f절 VC6c1 리뷰 반영 — 개정 451): 안개 없음·있음·주 pass 숨김이다.
+    VolumetricCloudSceneReadback fogRuns[] = {VolumetricCloudSceneReadback(allocator),
+                                              VolumetricCloudSceneReadback(allocator),
+                                              VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode fogModes[] = {
+        VolumetricCloudSceneMode::CloudTranslucent, VolumetricCloudSceneMode::CloudTranslucentFog,
+        VolumetricCloudSceneMode::CloudTranslucentFogHidden};
+    static_assert(sizeof(fogModes) / sizeof(fogModes[0]) ==
+                  VolumetricCloudTranslucentFogSceneRunCount);
+    RunVolumetricCloudSceneModes(target, fogModes, fogRuns);
+
+    CheckVolumetricCloudTranslucentFogScene(fogRuns, &Check);
+}
+
 ROCKS_NOINLINE void RunVolumetricCloudSkyScenes(const VolumetricCloudSceneTarget& target) noexcept {
     Allocator& allocator = target.allocator;
     // 장면 CS 대기(44.5d절 VC4b5): 대기 안 광원 0·광원 1, 대기 밖 광원 0.
@@ -16188,7 +16214,8 @@ ROCKS_NOINLINE void RunVolumetricCloudCaptureScenes(
 }
 
 // 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3)과 장면 CS(구름 그림자 — 44.5d절 VC4)를 그려
-// 대조한다: 구름 run 넷, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 대기 run 셋이다.
+// 대조한다: 구름 run 넷, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 반투명 안개 run 셋, 대기 run
+// 셋이다.
 // readback(view·대기 값을 담아 크다) 배열은 이 함수 frame에만 있다(부르는 쪽 frame에 남지 않게
 // ROCKS_NOINLINE).
 ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator& allocator,
@@ -16215,9 +16242,88 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudShadowScenes(target, cloudRuns);
     RunVolumetricCloudSurfaceScenes(target);
     RunVolumetricCloudVertexScenes(target);
+    RunVolumetricCloudTranslucentFogScenes(target);
     RunVolumetricCloudSkyScenes(target);
     RunVolumetricCloudSkyAoScenes(target);
     RunVolumetricCloudCaptureScenes(target, cloudRuns);
+}
+
+// 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈
+// tile·height fog 위·볼륨 안개 주입·안개 숨김이다. readback 배열은 이 함수 frame에만 있다
+// (RunContentChecks frame이 크다 — ROCKS_NOINLINE).
+ROCKS_NOINLINE void RunLocalFogVolumeScenes(graphics::Device& device, Allocator& allocator,
+                                            render::RenderHandleTable& handles,
+                                            render::ShaderSet& engineShaders,
+                                            render::ShaderSet& projectShaders,
+                                            const render::SharedConstantSlotTable& slots,
+                                            LoadedContent& content,
+                                            Array<render::RenderHandle>& removals) noexcept {
+    LocalFogVolumeSceneReadback fogVolumeRuns[] = {
+        LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
+        LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
+        LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
+        LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
+        LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
+        LocalFogVolumeSceneReadback(allocator)};
+    const LocalFogVolumeSceneMode fogVolumeModes[] = {
+        LocalFogVolumeSceneMode::Base,
+        LocalFogVolumeSceneMode::Off,
+        LocalFogVolumeSceneMode::PrioritySwap,
+        LocalFogVolumeSceneMode::HeightFog,
+        LocalFogVolumeSceneMode::VolumetricFog,
+        LocalFogVolumeSceneMode::IntoVolumetricFog,
+        LocalFogVolumeSceneMode::ZeroDensity,
+        LocalFogVolumeSceneMode::NotIntoVolumetricFog,
+        LocalFogVolumeSceneMode::HeightFogHidden,
+        LocalFogVolumeSceneMode::VolumetricFogHidden,
+        LocalFogVolumeSceneMode::IntoVolumetricFogHidden};
+    static_assert(sizeof(fogVolumeModes) / sizeof(fogVolumeModes[0]) ==
+                  LocalFogVolumeSceneRunCount);
+    static_assert(sizeof(fogVolumeRuns) / sizeof(fogVolumeRuns[0]) == LocalFogVolumeSceneRunCount);
+    for (uint32 index = 0; index < LocalFogVolumeSceneRunCount; ++index) {
+        RunLocalFogVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                               content, fogVolumeModes[index], removals, fogVolumeRuns[index]);
+    }
+
+    CheckLocalFogVolumeScene(fogVolumeRuns, &Check);
+}
+
+// 장면 LS(광선 축 — 40.5g절 LS1b·40.5h절 LS1c·44.5f절 VC6c1): 가림·bloom·카메라 뒤·설정 끔·Unlit·
+// TAA·지역 안개다. readback 배열은 이 함수 frame에만 있다(ROCKS_NOINLINE).
+ROCKS_NOINLINE void RunLightShaftScenes(graphics::Device& device, Allocator& allocator,
+                                        render::RenderHandleTable& handles,
+                                        render::ShaderSet& engineShaders,
+                                        render::ShaderSet& projectShaders,
+                                        const render::SharedConstantSlotTable& slots,
+                                        LoadedContent& content, const MaterialMesh& cube,
+                                        Array<render::RenderHandle>& removals) noexcept {
+    LightShaftSceneReadback shaftRuns[] = {
+        LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
+        LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
+        LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
+        LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
+        LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
+        LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator)};
+    const LightShaftSceneMode shaftModes[] = {LightShaftSceneMode::Off,
+                                              LightShaftSceneMode::Occlusion,
+                                              LightShaftSceneMode::Bloom,
+                                              LightShaftSceneMode::Behind,
+                                              LightShaftSceneMode::QualityOff,
+                                              LightShaftSceneMode::Unlit,
+                                              LightShaftSceneMode::TemporalOn,
+                                              LightShaftSceneMode::TemporalOcclusion,
+                                              LightShaftSceneMode::TemporalOff,
+                                              LightShaftSceneMode::TemporalCut,
+                                              LightShaftSceneMode::LocalFogOcclusion,
+                                              LightShaftSceneMode::LocalFog};
+    static_assert(sizeof(shaftModes) / sizeof(shaftModes[0]) == LightShaftSceneRunCount);
+    static_assert(sizeof(shaftRuns) / sizeof(shaftRuns[0]) == LightShaftSceneRunCount);
+    for (uint32 index = 0; index < LightShaftSceneRunCount; ++index) {
+        RunLightShaftScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                           content, cube, shaftModes[index], removals, shaftRuns[index]);
+    }
+
+    CheckLightShaftScene(shaftRuns, allocator, &Check);
 }
 
 UniquePtr<ShadingModelSceneReadback> NewSceneReadback(Allocator& allocator) noexcept {
@@ -17105,59 +17211,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2): 볼륨 하나·겹침·우선순위·빈
             // tile·height fog 위·볼륨 안개 주입.
             if (testContent) {
-                LocalFogVolumeSceneReadback fogVolumeRuns[] = {
-                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
-                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
-                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
-                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
-                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator)};
-                const LocalFogVolumeSceneMode fogVolumeModes[] = {
-                    LocalFogVolumeSceneMode::Base,
-                    LocalFogVolumeSceneMode::Off,
-                    LocalFogVolumeSceneMode::PrioritySwap,
-                    LocalFogVolumeSceneMode::HeightFog,
-                    LocalFogVolumeSceneMode::VolumetricFog,
-                    LocalFogVolumeSceneMode::IntoVolumetricFog,
-                    LocalFogVolumeSceneMode::ZeroDensity,
-                    LocalFogVolumeSceneMode::NotIntoVolumetricFog,
-                    LocalFogVolumeSceneMode::HeightFogHidden,
-                    LocalFogVolumeSceneMode::VolumetricFogHidden};
-                static_assert(sizeof(fogVolumeModes) / sizeof(fogVolumeModes[0]) ==
-                              LocalFogVolumeSceneRunCount);
-                for (uint32 index = 0; index < LocalFogVolumeSceneRunCount; ++index) {
-                    RunLocalFogVolumeScene(device, allocator, handles, *resources.Shaders(),
-                                           *resources.ProjectShaders(),
-                                           cooked.Host().SharedConstantSlots(), content,
-                                           fogVolumeModes[index], removals, fogVolumeRuns[index]);
-                }
-
-                CheckLocalFogVolumeScene(fogVolumeRuns, &Check);
+                RunLocalFogVolumeScenes(device, allocator, handles, *resources.Shaders(),
+                                        *resources.ProjectShaders(),
+                                        cooked.Host().SharedConstantSlots(), content, removals);
             }
 
             // 장면 LS(광선 축 — 40.5g절 LS1b): 가림·bloom·카메라 뒤·설정 끔·Unlit.
             if (meshes && testContent) {
-                LightShaftSceneReadback shaftRuns[] = {
-                    LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
-                    LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
-                    LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
-                    LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
-                    LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator)};
-                const LightShaftSceneMode shaftModes[] = {
-                    LightShaftSceneMode::Off,         LightShaftSceneMode::Occlusion,
-                    LightShaftSceneMode::Bloom,       LightShaftSceneMode::Behind,
-                    LightShaftSceneMode::QualityOff,  LightShaftSceneMode::Unlit,
-                    LightShaftSceneMode::TemporalOn,  LightShaftSceneMode::TemporalOcclusion,
-                    LightShaftSceneMode::TemporalOff, LightShaftSceneMode::TemporalCut};
-                static_assert(sizeof(shaftModes) / sizeof(shaftModes[0]) ==
-                              LightShaftSceneRunCount);
-                for (uint32 index = 0; index < LightShaftSceneRunCount; ++index) {
-                    RunLightShaftScene(device, allocator, handles, *resources.Shaders(),
-                                       *resources.ProjectShaders(),
-                                       cooked.Host().SharedConstantSlots(), content, cube,
-                                       shaftModes[index], removals, shaftRuns[index]);
-                }
-
-                CheckLightShaftScene(shaftRuns, allocator, &Check);
+                RunLightShaftScenes(device, allocator, handles, *resources.Shaders(),
+                                    *resources.ProjectShaders(),
+                                    cooked.Host().SharedConstantSlots(), content, cube, removals);
             }
 
             // 장면 VV(볼륨 머티리얼 voxel화 — 40.5i절 VF5): 상자 없음·상자·숨긴 상자.

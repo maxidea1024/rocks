@@ -244,6 +244,9 @@ struct RenderViewResult {
     // 장면 height fog를 그리는가다(fog는 지역 안개 볼륨만 있어도 참 — 44.5f절 VC6b 구름 추적 안
     // height fog는 UE HasAnyExponentialHeightFog처럼 이것만 본다).
     bool heightFog = false;
+    // fog pass를 도는가다(fog ∧ 반사 capture view면 안개의 반사 capture 표시 — 44.5f절 개정 451,
+    // UE ShouldRenderFogForView). 광선 축 가림도 이 pass의 입력이라 이것을 따른다.
+    bool fogPass = false;
     HeightFogConstants fogConstants = NoHeightFogConstants();
     // 볼륨 안개(40.5b절 VF2 — 켜졌으면 격자, 상수는 fogConstants의 volumetricFog* 칸)다.
     VolumetricFogView volumetricFog;

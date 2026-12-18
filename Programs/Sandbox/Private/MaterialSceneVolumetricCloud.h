@@ -142,7 +142,12 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudCaptureFogHidden,
     CloudCaptureShadowSpace,
     CloudSkyLightCapture,
-    NoCloudSkyLightCapture
+    NoCloudSkyLightCapture,
+    // 장면 CS 반투명 안개(44.5f절 VC6c1 리뷰 반영 — 개정 451): 정점 반투명 run(CloudTranslucent)에
+    // 장면 CL height fog를 둔 run과 그 안개의 renderInMainPass를 끈 run이다. 숨김 run은 안개 없는
+    // run과 byte 같다(반투명 forward 안개 적분을 건너뛴다).
+    CloudTranslucentFog,
+    CloudTranslucentFogHidden
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -152,6 +157,8 @@ inline constexpr rocks::uint32 VolumetricCloudShadowSceneHalfFrames = 4;
 inline constexpr rocks::uint32 VolumetricCloudSurfaceSceneRunCount = 6;
 // 장면 CS 정점 run 수다(44.5d절 VC4b3b).
 inline constexpr rocks::uint32 VolumetricCloudVertexSceneRunCount = 6;
+// 장면 CS 반투명 안개 run 수다(44.5f절 VC6c1 리뷰 반영 — 안개 없음·있음·숨김).
+inline constexpr rocks::uint32 VolumetricCloudTranslucentFogSceneRunCount = 3;
 // 장면 CS 대기 run 수다(44.5d절 VC4b5).
 inline constexpr rocks::uint32 VolumetricCloudSkySceneRunCount = 3;
 // 장면 CS sky AO run 수다(44.5e절 VC5b).
@@ -456,6 +463,12 @@ void CheckVolumetricCloudSurfaceScene(
 void CheckVolumetricCloudVertexScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudVertexSceneRunCount],
     rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CS 반투명 안개 run을 대조한다(44.5f절 VC6c1 리뷰 반영): (1) 안개 숨김 run은 안개 없는 run과
+// byte 같다, (2) 안개 run은 판 격자 픽셀 절반 이상이 안개 없는 run과 분명히 다르다.
+void CheckVolumetricCloudTranslucentFogScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudTranslucentFogSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
 
 // run의 최종 맵(RGBA16Float readback)을 CPU texel로 바꾼다(행 우선 shadowMapSize). 맵이 없거나
 // 크기가 틀리거나 할당에 실패하면 거짓이다.
