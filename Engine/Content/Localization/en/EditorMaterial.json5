@@ -7,6 +7,27 @@
     "AssetKind.Material": {
       "source": "Material"
     },
+    "MaterialEditor.Commands.Category": {
+      "source": "Material Editor"
+    },
+    "MaterialEditor.Commands.CurveWires": {
+      "source": "Curve"
+    },
+    "MaterialEditor.Commands.CurveWiresToolTip": {
+      "source": "Draws wires as curves."
+    },
+    "MaterialEditor.Commands.Home": {
+      "source": "Home"
+    },
+    "MaterialEditor.Commands.HomeToolTip": {
+      "source": "Goes home on the canvas."
+    },
+    "MaterialEditor.Commands.LineWires": {
+      "source": "Line"
+    },
+    "MaterialEditor.Commands.LineWiresToolTip": {
+      "source": "Draws wires as straight lines with rounded corners."
+    },
     "MaterialEditor.Name": {
       "source": "Material Editor"
     },
@@ -18,6 +39,12 @@
     },
     "MaterialEditor.Tab.Viewport": {
       "source": "Viewport"
+    },
+    "MaterialEditor.ToolBar.Wires": {
+      "source": "Wires"
+    },
+    "MaterialEditor.ToolBar.WiresToolTip": {
+      "source": "Choose how wires are drawn"
     },
     "MaterialEditor.Viewport.Hint": {
       "source": "Preview needs the editor viewport (ST9b) and the material preview session (MS5)."
