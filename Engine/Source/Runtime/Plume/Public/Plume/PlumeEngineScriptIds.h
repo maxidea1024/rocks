@@ -2,13 +2,13 @@
 
 #include <Plume/PlumeEngineScriptEntry.h>
 
-// 엔진 Plume 스크립트(기본 모듈·함수·동적 입력)의 고정 id 표다
+// 엔진 Plume 스크립트(기본 모듈·함수·동적 입력)의 고정 id 테이블이다
 // (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md "자리와 고정 id"). 원본은
 // 저장소 `Engine/SourceArt/Plume/<UE 분류 경로>.rplumescript`, 패키지는 `/Engine/Plume/<같은 경로>`
 // (`Engine/Content/Plume/...rasset`을 커밋)다. 패키지 형식 판이나 임포터 판이 오르면 같은 id로 다시
 // 가져온다(`asset-import /Engine/Plume/<경로> <원본> --asset-id=<id>` — 엔진 자산 시험이 낡은
-// 패키지를 잡는다). 필수 에셋 표(EngineContent.json5)에는 넣지 않는다(편집 데이터 — 쿠킹은 시스템
-// 컴파일 결과만 싣는다). 원본 `version.id`는 바꾸지 않는다(바꾸면 그 버전을 가리키는 호출이
+// 패키지를 잡는다). 필수 에셋 테이블(EngineContent.json5)에는 넣지 않는다(편집 데이터 — 쿠킹은
+// 시스템 컴파일 결과만 싣는다). 원본 `version.id`는 바꾸지 않는다(바꾸면 그 버전을 가리키는 호출이
 // ScriptNotFound).
 //
 // 사용 예(편집기 기본 스택이 모듈 호출 노드를 만든다):
@@ -22,6 +22,13 @@ inline constexpr AssetId PlumeEngineScriptGravityForceId{
     Guid{0x2a26f9cd49894bf1ull, 0xb547b66a46e5272aull}};
 inline constexpr Guid PlumeEngineScriptGravityForceVersionId{0x0468830d387f426eull,
                                                              0xa316ec160e524088ull};
+
+// Initialize Particle(Modules/Spawn/Initialization/V2/InitializeParticle — 06.12.17절 PU4f2d3):
+// 생성 때 흔한 입자 속성(수명·색·질량·sprite·메시·위치·ribbon·재질 난수)을 정한다.
+inline constexpr AssetId PlumeEngineScriptInitializeParticleId{
+    Guid{0xb611854278384bd5ull, 0x8b5c3db3c427a292ull}};
+inline constexpr Guid PlumeEngineScriptInitializeParticleVersionId{0x28ffdd4df0bc4e24ull,
+                                                                   0xa9f1deb378a4c58cull};
 
 // Add Velocity(Modules/Spawn/Velocity/AddVelocity — 06.12.16절 PU4f2c3): Particles.Velocity에
 // 선형·한 점에서·원뿔 안 속도(선택 회전)를 더한다.
@@ -43,7 +50,7 @@ inline constexpr AssetId PlumeEngineScriptSimulationPositionId{
 inline constexpr Guid PlumeEngineScriptSimulationPositionVersionId{0x2878ab4bed3c4419ull,
                                                                    0xae31463625108042ull};
 
-// Transform Base: 두 좌표 공간 사이 변환 행렬 고르기(같은 공간이면 원값 표지).
+// Transform Base: 두 좌표 공간 사이 변환 행렬 고르기(같은 공간이면 원값 마커).
 inline constexpr AssetId PlumeEngineScriptTransformBaseId{
     Guid{0xf62fee9b69db421cull, 0xb7030dfea3cd13a2ull}};
 inline constexpr Guid PlumeEngineScriptTransformBaseVersionId{0x6647bc864e024282ull,
@@ -288,6 +295,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDistanceBasedFalloffId, PlumeEngineScriptDistanceBasedFalloffVersionId,
      "/Engine/Plume/Functions/V2/DistanceBasedFalloff",
      "SourceArt/Plume/Functions/V2/DistanceBasedFalloff.rplumescript"},
+    {PlumeEngineScriptInitializeParticleId, PlumeEngineScriptInitializeParticleVersionId,
+     "/Engine/Plume/Modules/Spawn/Initialization/V2/InitializeParticle",
+     "SourceArt/Plume/Modules/Spawn/Initialization/V2/InitializeParticle.rplumescript"},
     {PlumeEngineScriptAddVelocityId, PlumeEngineScriptAddVelocityVersionId,
      "/Engine/Plume/Modules/Spawn/Velocity/AddVelocity",
      "SourceArt/Plume/Modules/Spawn/Velocity/AddVelocity.rplumescript"},
