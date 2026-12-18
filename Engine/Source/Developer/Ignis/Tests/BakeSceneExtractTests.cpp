@@ -1,8 +1,8 @@
 // 굽기 장면 추출 시험이다(Docs/Design/Ignis 14.8.7절 IG3d): Cornell box 기본 장면의 개수·원점·키·
 // 변환·대상 Level 테이블, 결정성(두 번·만드는 순서·seed), 포함 규칙(이동성·ForceSurface·숨김·그림자
 // 플래그·광원 조건), 광원 종류별 값 복사, 진단 양성·음성(라이트맵·설정·하늘·볼륨·광원 함수·메시
-// 원본), LOD, 부분 굽기, 거울 변환, half UV, 연 패키지 닫기. 텍스처 풀기(하늘 cube·IES)는 IG3d3,
-// ISM·지형은 IG3e 시험이다.
+// 원본), LOD, 부분 굽기, 거울 변환, half UV, 연 패키지 닫기, 텍스처 풀기(하늘 cube 면·회전·상자
+// 평균· 쿠킹 데이터·IES·IGN030)와 장면 파일 왕복(IG3d3). ISM·지형은 IG3e 시험이다.
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "IgnisTestScenes.h"
 
@@ -217,6 +217,42 @@ struct Fixture {
         return EditPart(part, [&](StaticMeshComponent& component) noexcept {
             return PathWrite(world.Objects(), world.Access(),
                              PathTarget::Raw(component, lease.Value()), path.View(), written);
+        });
+    }
+
+    // 하늘을 SpecifiedCubemap으로 cube 에셋에 잇는다(회전 각도·목표 한 변 포함).
+    bool UseSkyCube(AssetId cube, float angle, int32 resolution) noexcept {
+        SoftObjectRef<Object> reference(env.allocator);
+        if (!reference.TryAssign(cube, "").IsOk()) {
+            return false;
+        }
+
+        return Edit<SkyLightComponent>(box.sky, [&](SkyLightComponent& sky) noexcept {
+            if (auto source = sky.SetSourceType(SkyLightSourceType::SpecifiedCubemap); !source) {
+                return source;
+            }
+
+            if (auto assigned = sky.SetCubemap(reference); !assigned) {
+                return assigned;
+            }
+
+            if (auto rotated = sky.SetSourceCubemapAngle(angle); !rotated) {
+                return rotated;
+            }
+
+            return sky.SetCubemapResolution(resolution);
+        });
+    }
+
+    // 천장 광원에 IES 텍스처를 잇는다.
+    bool UseIes(AssetId texture) noexcept {
+        SoftObjectRef<Object> reference(env.allocator);
+        if (!reference.TryAssign(texture, "").IsOk()) {
+            return false;
+        }
+
+        return Edit<LightComponent>(box.light, [&](LightComponent& light) noexcept {
+            return light.SetIesTexture(reference);
         });
     }
 
@@ -1126,6 +1162,368 @@ TEST(BakeSceneExtract_ClosesPackagesItOpened) {
     CHECK(result.scene.instances.Size() == CornellInstances);
     CHECK(fixture.set.Find(fixture.mesh) == nullptr);
     CHECK(fixture.set.Find(open.Value()) != nullptr);
+}
+
+namespace {
+
+// 하늘 cube 시험 면 색이다(+X·−X·+Y·−Y·+Z·−Z 순서 — half로 정확히 나타나는 값).
+constexpr usize CubeFaces = 6;
+constexpr LinearColor FaceColors[CubeFaces] = {
+    LinearColor(1.0f, 0.0f, 0.0f, 1.0f),   LinearColor(0.0f, 1.0f, 0.0f, 1.0f),
+    LinearColor(0.0f, 0.0f, 1.0f, 1.0f),   LinearColor(0.5f, 0.5f, 0.0f, 1.0f),
+    LinearColor(0.0f, 0.25f, 0.75f, 1.0f), LinearColor(2.0f, 4.0f, 0.125f, 1.0f)};
+
+// Z축 90° 회전에서 목표 면마다 보이는 원본 면이다((x, y) → (−y, x) — +X는 +Y를 본다).
+constexpr usize RotatedSource[CubeFaces] = {2, 3, 1, 0, 4, 5};
+constexpr float QuarterTurn = 90.0f;
+
+// 하늘 cube 한 변(원본 = 목표)과 상자 평균 시험의 원본·목표 한 변이다.
+constexpr uint32 SkySize = 8;
+constexpr uint32 LargeSkySize = 64;
+constexpr uint32 SmallSkyTarget = 16;
+// 상자 평균 단계 수(64 → 32 → 16)만큼 한 texel이 덮는 원본 texel 수(한 축)다.
+constexpr uint32 BoxSpan = LargeSkySize / SmallSkyTarget;
+
+// IES 텍스처 한 변이다.
+constexpr uint32 IesSize = 4;
+
+constexpr StringView SkyPath = "/Game/Ignis/SkyCube";
+constexpr StringView IesPath = "/Game/Ignis/IesProfile";
+constexpr uint64 IesVariant = 1;
+
+// 면마다 단색인 cube texel이다.
+Array<LinearColor> SolidCube(Allocator& allocator, uint32 size) noexcept {
+    Array<LinearColor> texels(allocator);
+    for (usize face = 0; face < CubeFaces; ++face) {
+        for (uint32 index = 0; index < size * size; ++index) {
+            CHECK(texels.TryPushBack(FaceColors[face]).IsOk());
+        }
+    }
+
+    return texels;
+}
+
+// 값이 texel 자리인 cube다(r = x, g = y, b = 면 번호).
+Array<LinearColor> PositionCube(Allocator& allocator, uint32 size) noexcept {
+    Array<LinearColor> texels(allocator);
+    for (usize face = 0; face < CubeFaces; ++face) {
+        for (uint32 y = 0; y < size; ++y) {
+            for (uint32 x = 0; x < size; ++x) {
+                CHECK(texels
+                          .TryPushBack(LinearColor(static_cast<float>(x), static_cast<float>(y),
+                                                   static_cast<float>(face), 1.0f))
+                          .IsOk());
+            }
+        }
+    }
+
+    return texels;
+}
+
+// IES 값이다(첫 채널 = 번호 / 16, 나머지 채널은 다르게 — 첫 채널만 쓰는지 본다).
+Array<LinearColor> IesTexels(Allocator& allocator) noexcept {
+    Array<LinearColor> texels(allocator);
+    for (uint32 index = 0; index < IesSize * IesSize; ++index) {
+        const float value = static_cast<float>(index) / 16.0f;
+        CHECK(texels.TryPushBack(LinearColor(value, 1.0f - value, 0.5f, 1.0f)).IsOk());
+    }
+
+    return texels;
+}
+
+BakeTestTextureSpec CubeSpec(const Array<LinearColor>& texels, uint32 size) noexcept {
+    BakeTestTextureSpec spec;
+    spec.path = SkyPath;
+    spec.size = size;
+    spec.slices = static_cast<uint32>(CubeFaces);
+    spec.texels = texels.View();
+    return spec;
+}
+
+BakeTestTextureSpec IesSpec(const Array<LinearColor>& texels) noexcept {
+    BakeTestTextureSpec spec;
+    spec.path = IesPath;
+    spec.variant = IesVariant;
+    spec.cube = false;
+    spec.size = IesSize;
+    spec.slices = 1;
+    spec.texels = texels.View();
+    return spec;
+}
+
+bool NearColor(const LinearColor& value, const LinearColor& expected) noexcept {
+    return Near(value.r, expected.r) && Near(value.g, expected.g) && Near(value.b, expected.b) &&
+           Near(value.a, expected.a);
+}
+
+// 하늘 면 하나가 모두 color인지다.
+bool FaceIs(const BakeSky& sky, usize face, const LinearColor& color) noexcept {
+    const usize texels = static_cast<usize>(sky.resolution) * sky.resolution;
+    for (usize index = 0; index < texels; ++index) {
+        if (!NearColor(sky.faces[face * texels + index], color)) {
+            printf("  face %zu texel %zu\n", face, index);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 진단 하나가 code·detail·수준·object로 있는지다.
+bool HasDiagnostic(const BakeExtractResult& result, IgnisDiagnosticCode code, uint64 detail,
+                   IgnisDiagnosticSeverity severity, const LightBakeKey& object) noexcept {
+    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
+        if (diagnostic.code == code && diagnostic.detail == detail &&
+            diagnostic.severity == severity && diagnostic.objectKey == object) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+// 14.8.7절 텍스처 풀기: 면마다 단색인 cube 원본이면 faces가 그 색이다. sourceCubemapAngle 90°면
+// 옆면 색이 돈다(+X에 +Y — UE CopyCubemapToCubeFaceColorPS). IES가 없으면 iesProfile도 없다.
+TEST(BakeSceneExtract_SkyCubeFaces) {
+    for (const float angle : {0.0f, QuarterTurn}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.skyLight = true;
+        REQUIRE(fixture.Build(options));
+        const Array<LinearColor> texels = SolidCube(fixture.env.allocator, SkySize);
+        auto cube = MakeBakeTestTexture(fixture.set, Seed, CubeSpec(texels, SkySize));
+        REQUIRE(static_cast<bool>(cube));
+        REQUIRE(fixture.UseSkyCube(cube.Value(), angle, static_cast<int32>(SkySize)));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Ok);
+        CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 0);
+        REQUIRE(result.scene.sky.HasValue());
+        const BakeSky& sky = result.scene.sky.Value();
+        CHECK(sky.resolution == SkySize);
+        REQUIRE(sky.faces.Size() == CubeFaces * SkySize * SkySize);
+        for (usize face = 0; face < CubeFaces; ++face) {
+            const usize source = angle == 0.0f ? face : RotatedSource[face];
+            CHECK(FaceIs(sky, face, FaceColors[source]));
+        }
+
+        REQUIRE(result.scene.lights.Size() == 1);
+        CHECK(!result.scene.lights[0].iesProfile);
+    }
+}
+
+// 14.8.7절: 원본 한 변 64·목표 16이면 2 × 2 상자 평균을 두 번 한 값이다(목표 texel = 원본 4 × 4
+// 블록 평균 — r·g는 블록 가운데 자리, b는 면 번호).
+TEST(BakeSceneExtract_SkyBoxDownsample) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.skyLight = true;
+    REQUIRE(fixture.Build(options));
+    const Array<LinearColor> texels = PositionCube(fixture.env.allocator, LargeSkySize);
+    auto cube = MakeBakeTestTexture(fixture.set, Seed, CubeSpec(texels, LargeSkySize));
+    REQUIRE(static_cast<bool>(cube));
+    REQUIRE(fixture.UseSkyCube(cube.Value(), 0.0f, static_cast<int32>(SmallSkyTarget)));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    REQUIRE(result.scene.sky.HasValue());
+    const BakeSky& sky = result.scene.sky.Value();
+    REQUIRE(sky.resolution == SmallSkyTarget);
+    REQUIRE(sky.faces.Size() == CubeFaces * SmallSkyTarget * SmallSkyTarget);
+    const float blockCenter = static_cast<float>(BoxSpan - 1) * 0.5f;
+    bool same = true;
+    for (usize face = 0; face < CubeFaces && same; ++face) {
+        for (uint32 y = 0; y < SmallSkyTarget && same; ++y) {
+            for (uint32 x = 0; x < SmallSkyTarget && same; ++x) {
+                const LinearColor expected(static_cast<float>(x * BoxSpan) + blockCenter,
+                                           static_cast<float>(y * BoxSpan) + blockCenter,
+                                           static_cast<float>(face), 1.0f);
+                same = NearColor(sky.faces[(face * SmallSkyTarget + y) * SmallSkyTarget + x],
+                                 expected);
+            }
+        }
+    }
+
+    CHECK(same);
+}
+
+// 14.8.7절: 원본 없는 cube·IES는 IGN023(detail 1 하늘·2 IES)이고 쿠킹 데이터에서 같은 값을
+// 푼다(비압축 RGBA32F·RGBA16F — 값은 half로 정확히 나타난다).
+TEST(BakeSceneExtract_CookedTextures) {
+    for (const graphics::PixelFormat format :
+         {graphics::PixelFormat::RGBA32Float, graphics::PixelFormat::RGBA16Float}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.skyLight = true;
+        REQUIRE(fixture.Build(options));
+        const Array<LinearColor> cubeTexels = SolidCube(fixture.env.allocator, SkySize);
+        BakeTestTextureSpec cubeSpec = CubeSpec(cubeTexels, SkySize);
+        cubeSpec.cooked = true;
+        cubeSpec.cookedFormat = format;
+        auto cube = MakeBakeTestTexture(fixture.set, Seed, cubeSpec);
+        REQUIRE(static_cast<bool>(cube));
+        const Array<LinearColor> iesTexels = IesTexels(fixture.env.allocator);
+        BakeTestTextureSpec iesSpec = IesSpec(iesTexels);
+        iesSpec.cooked = true;
+        iesSpec.cookedFormat = format;
+        auto ies = MakeBakeTestTexture(fixture.set, Seed, iesSpec);
+        REQUIRE(static_cast<bool>(ies));
+        REQUIRE(fixture.UseSkyCube(cube.Value(), 0.0f, static_cast<int32>(SkySize)));
+        REQUIRE(fixture.UseIes(ies.Value()));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Ok);
+        CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 2);
+        CHECK(HasDiagnostic(result, IgnisDiagnosticCode::TextureSourceMissing, 1,
+                            IgnisDiagnosticSeverity::Warning, fixture.KeyOf(fixture.box.sky)));
+        CHECK(HasDiagnostic(result, IgnisDiagnosticCode::TextureSourceMissing, 2,
+                            IgnisDiagnosticSeverity::Warning, fixture.KeyOf(fixture.box.light)));
+        REQUIRE(result.scene.sky.HasValue());
+        for (usize face = 0; face < CubeFaces; ++face) {
+            CHECK(FaceIs(result.scene.sky.Value(), face, FaceColors[face]));
+        }
+
+        REQUIRE(result.scene.lights.Size() == 1);
+        REQUIRE(result.scene.lights[0].iesProfile.HasValue());
+        const BakeIesProfile& profile = result.scene.lights[0].iesProfile.Value();
+        REQUIRE(profile.values.Size() == iesTexels.Size());
+        for (usize index = 0; index < iesTexels.Size(); ++index) {
+            CHECK(Near(profile.values[index], iesTexels[index].r));
+        }
+    }
+}
+
+// 14.8.7절: IES 텍스처 원본이면 iesProfile이 width × height 첫 채널 테이블이다(IGN023 없음).
+TEST(BakeSceneExtract_IesProfile) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const Array<LinearColor> texels = IesTexels(fixture.env.allocator);
+    auto ies = MakeBakeTestTexture(fixture.set, Seed, IesSpec(texels));
+    REQUIRE(static_cast<bool>(ies));
+    REQUIRE(fixture.UseIes(ies.Value()));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 0);
+    REQUIRE(result.scene.lights.Size() == 1);
+    REQUIRE(result.scene.lights[0].iesProfile.HasValue());
+    const BakeIesProfile& profile = result.scene.lights[0].iesProfile.Value();
+    CHECK(profile.width == IesSize);
+    CHECK(profile.height == IesSize);
+    REQUIRE(profile.values.Size() == texels.Size());
+    for (usize index = 0; index < texels.Size(); ++index) {
+        CHECK(Near(profile.values[index], texels[index].r));
+    }
+}
+
+// 14.8.7절: 타입이 다른 참조(하늘에 Texture2D, IES에 TextureCube)·slice 수 불일치·지원하지 않는
+// 쿠킹 형식·없는 에셋은 Error IGN030(detail 1 하늘·2 IES)이고 굽기가 막힌다(IGN023은 없다).
+TEST(BakeSceneExtract_TextureDiagnostics) {
+    enum class Case : uint8 {
+        SkyIsTexture2D,
+        IesIsCube,
+        SkySlices,
+        SkyFormat,
+        SkyMissing
+    };
+    for (const Case which : {Case::SkyIsTexture2D, Case::IesIsCube, Case::SkySlices,
+                             Case::SkyFormat, Case::SkyMissing}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.skyLight = which != Case::IesIsCube;
+        REQUIRE(fixture.Build(options));
+        Array<LinearColor> texels(fixture.env.allocator);
+        BakeTestTextureSpec spec;
+        spec.path = SkyPath;
+        spec.size = SkySize;
+        switch (which) {
+        case Case::SkyIsTexture2D:
+            spec.cube = false;
+            spec.slices = 1;
+            break;
+        case Case::IesIsCube:
+        case Case::SkyMissing:
+            spec.slices = static_cast<uint32>(CubeFaces);
+            break;
+        case Case::SkySlices:
+            spec.slices = 1;
+            break;
+        case Case::SkyFormat:
+            spec.slices = static_cast<uint32>(CubeFaces);
+            spec.cooked = true;
+            spec.cookedFormat = graphics::PixelFormat::R8Sint;
+            break;
+        }
+
+        for (uint32 index = 0; index < spec.size * spec.size * spec.slices; ++index) {
+            REQUIRE(texels.TryPushBack(FaceColors[0]).IsOk());
+        }
+
+        spec.texels = texels.View();
+        auto texture = MakeBakeTestTexture(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(texture));
+        const AssetId used = which == Case::SkyMissing ? MissingMesh : texture.Value();
+        if (which == Case::IesIsCube) {
+            REQUIRE(fixture.UseIes(used));
+        } else {
+            REQUIRE(fixture.UseSkyCube(used, 0.0f, static_cast<int32>(SkySize)));
+        }
+
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Blocked);
+        CHECK(CountCode(result, IgnisDiagnosticCode::ReferencedTextureMissing) == 1);
+        CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 0);
+        const bool ies = which == Case::IesIsCube;
+        CHECK(HasDiagnostic(result, IgnisDiagnosticCode::ReferencedTextureMissing, ies ? 2 : 1,
+                            IgnisDiagnosticSeverity::Error,
+                            fixture.KeyOf(ies ? fixture.box.light : fixture.box.sky)));
+    }
+}
+
+// 14.8.7절: 추출한 Cornell box(하늘 cube·IES 포함)를 WriteBakeScene → ReadBakeScene하면 같은
+// 장면이다(revision이 같다 — IG3c 파일과 IG3d 추출 연결).
+TEST(BakeSceneExtract_SceneFileRoundTrip) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.skyLight = true;
+    REQUIRE(fixture.Build(options));
+    const Array<LinearColor> cubeTexels = SolidCube(fixture.env.allocator, SkySize);
+    auto cube = MakeBakeTestTexture(fixture.set, Seed, CubeSpec(cubeTexels, SkySize));
+    REQUIRE(static_cast<bool>(cube));
+    const Array<LinearColor> iesTexels = IesTexels(fixture.env.allocator);
+    auto ies = MakeBakeTestTexture(fixture.set, Seed, IesSpec(iesTexels));
+    REQUIRE(static_cast<bool>(ies));
+    REQUIRE(fixture.UseSkyCube(cube.Value(), QuarterTurn, static_cast<int32>(SkySize)));
+    REQUIRE(fixture.UseIes(ies.Value()));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    REQUIRE(result.status == BakeExtractStatus::Ok);
+
+    Array<uint8> bytes(fixture.env.allocator);
+    REQUIRE(WriteBakeScene(result.scene, bytes).IsOk());
+    BakeScene loaded(fixture.env.allocator);
+    REQUIRE(ReadBakeScene(bytes.View(), loaded).IsOk());
+    auto revision = BakeSceneRevision(loaded);
+    REQUIRE(static_cast<bool>(revision));
+    CHECK(revision.Value() == RevisionOf(result));
+    CHECK(loaded.instances.Size() == CornellInstances);
+    REQUIRE(loaded.sky.HasValue());
+    CHECK(loaded.sky.Value().resolution == SkySize);
+    REQUIRE(loaded.lights.Size() == 1);
+    CHECK(loaded.lights[0].iesProfile.HasValue());
 }
 
 } // namespace bake_scene_extract_tests_file

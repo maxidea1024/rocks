@@ -261,6 +261,10 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope, ObjectHa
         light.useIesBrightness = value.UsesIesBrightness();
         light.iesBrightnessScale = value.IesBrightnessScale();
         lightFunction = !value.LightFunctionMaterial().asset.IsNull();
+        // IES는 국소 광원만 쓴다(UE 방향 광원은 IES를 무시한다).
+        if (kind != LightKind::Directional) {
+            record.ies = value.IesTexture().asset;
+        }
     });
     if (!common) {
         return common;
@@ -324,6 +328,7 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope, ObjectHa
 
     light.key = key.Value();
     record.level = scope.target;
+    record.component = component;
     // 광원 함수는 굽기가 쓰지 않는다(UE와 같다 — 7.4.1절).
     if (lightFunction) {
         if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::LightFunctionIgnored,
@@ -355,7 +360,10 @@ Result<void> CollectSky(ExtractState& state, ObjectHandle component) noexcept {
             sky.intensity = value.Intensity();
             sky.indirectLightingIntensity = value.IndirectLightingIntensity();
             captured = value.SourceType() == SkyLightSourceType::CapturedScene;
-            emptyCubemap = value.Cubemap().asset.IsNull();
+            record.cubemap = value.Cubemap().asset;
+            record.cubemapAngle = value.SourceCubemapAngle();
+            record.cubemapResolution = static_cast<uint32>(value.CubemapResolution());
+            emptyCubemap = record.cubemap.IsNull();
         });
     if (!read) {
         return read;

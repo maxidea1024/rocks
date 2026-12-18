@@ -39,6 +39,10 @@ Result<void> RunStages(bake_extract::ExtractState& state, Span<const ObjectHandl
         return sky;
     }
 
+    if (auto textures = bake_extract::ResolveTextures(state); !textures) {
+        return textures;
+    }
+
     return bake_extract::Assemble(state, out);
 }
 

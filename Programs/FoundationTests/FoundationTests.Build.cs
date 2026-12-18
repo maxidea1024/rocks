@@ -323,9 +323,10 @@ public abstract class TestsModule : ModuleRules
         // files with valid hashes, so they compress chunks and hash them like the writer.
         ["IgnisCore"] = ["Compression", "ContentHashing"],
         // The bake scene extraction tests (Docs/Design/Ignis section 14.8.7, IG3d) build the Cornell box in an editor World with mesh
-        // packages made in an editor package set (the asset database test support and the mesh tool test support build their sources).
-        ["Ignis"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Material", "Mesh", "MeshSource", "MeshTools",
-            "StaticLightingWorld", "World", "WorldIntegration"],
+        // packages made in an editor package set (the asset database test support and the mesh tool test support build their sources), and
+        // the sky cube and IES texture packages the texture decode reads (IG3d3).
+        ["Ignis"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "GraphicsTypes", "Material", "Mesh", "MeshSource",
+            "MeshTools", "StaticLightingWorld", "Texture", "World", "WorldIntegration"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
         // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and

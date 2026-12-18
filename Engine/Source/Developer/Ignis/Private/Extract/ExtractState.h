@@ -119,6 +119,9 @@ struct LightRecord {
     BakeLight light;
     Vec3d worldPosition;
     BakeTargetLevel level;
+    // 광원 컴포넌트(텍스처 진단의 object)와 IES 텍스처 에셋이다(빈 값 = IES 없음).
+    ObjectHandle component{};
+    AssetId ies;
 };
 
 // 중요도·밀도 볼륨 하나다(형상은 world).
@@ -148,6 +151,10 @@ struct SkyRecord {
     BakeSky sky;
     // 하늘 cube를 쓸 수 있는지다(거짓이면 Error 진단을 이미 냈다).
     bool usable = false;
+    // SpecifiedCubemap 원본 cube 에셋, Z축 회전(도), 목표 한 변(texel)이다(텍스처 풀기가 쓴다).
+    AssetId cubemap;
+    float cubemapAngle = 0.0f;
+    uint32 cubemapResolution = 0;
 };
 
 struct ExtractState {
@@ -193,6 +200,10 @@ Result<void> ResolveMeshes(ExtractState& state) noexcept;
 
 // 하늘 후보에서 하나를 고른다(키가 가장 작은 것 — 나머지마다 IGN029, ExtractLights.cpp).
 Result<void> SelectSky(ExtractState& state) noexcept;
+
+// 고른 하늘의 cube와 광원 IES 텍스처를 열어 선형으로 풀고 하늘은 목표 해상도로 다시 표본한다
+// (ExtractTextures.cpp — 14.8.4절 텍스처 풀기). 못 쓰는 텍스처는 IGN030, 원본 없음은 IGN023이다.
+Result<void> ResolveTextures(ExtractState& state) noexcept;
 
 // 원점을 정하고 정렬·번호를 매겨 out을 채운다(ExtractAssemble.cpp).
 Result<void> Assemble(ExtractState& state, BakeExtractResult& out) noexcept;

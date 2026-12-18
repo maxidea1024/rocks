@@ -5,9 +5,11 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/MemoryBulkSource.h>
+#include <Core/Math/Float16.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <IgnisCore/Scene/BakeLight.h>
+#include <GraphicsTypes/PixelFormat.h>
 #include <Material/MaterialBase.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
@@ -17,6 +19,10 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/SoftObjectRef.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <Texture/TextureLightProfile.generated.h>
+#include <Texture/TextureLightProfile.h>
 #include <World/LightBake/LightBakeImportanceVolume.generated.h>
 #include <World/LightBake/LightBakeImportanceVolume.h>
 #include <World/Lights/DirectionalLight.generated.h>
@@ -37,6 +43,7 @@
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <string.h>
 
 // Cornell box 굽기 장면 함수다(Docs/Design/Ignis 14.8.6절 — 시험 지원, 공개 헤더가 아니다).
 // 형태·값은 13.3.1절이다: 안쪽 555 cm 상자(앞면 −X 열림), 블록 둘(yaw −18°·17°), 천장 rect 광원
@@ -114,6 +121,27 @@ struct BakeTestMeshSpec {
     bool generateLightmapUvs = true;
     int32 lightMapCoordinateIndex = 1;
     int32 lightMapResolution = StaticMeshDefaultLightMapResolution;
+};
+
+// 텍스처 id의 위 64 bit다(아래 64 bit = guidSeed).
+inline constexpr uint64 BakeTestTextureHigh = 0x49474e5354455800ull;
+
+// MakeBakeTestTexture의 텍스처 모양이다.
+// - cube: 참이면 TextureCube, 거짓이면 TextureLightProfile(Texture2D 파생 — IES)이다.
+// - variant: id 위 64 bit에 더하는 값이다(같은 seed의 텍스처 여럿을 가른다). path도 달라야 한다.
+// - size·slices: 한 변(texel)과 slice 수다(cube는 6, IES는 1 — 불일치 시험은 다르게 둔다).
+// - texels: slice 순·행 우선 선형 값이다(size² × slices개).
+// - cooked: 참이면 원본 없이 platformData mip 0만 cookedFormat으로 둔다(RGBA32Float·RGBA16Float의
+//   선형 값, 그 밖의 형식은 texel마다 0 byte 하나 — 지원하지 않는 형식 시험용).
+struct BakeTestTextureSpec {
+    StringView path;
+    uint64 variant = 0;
+    bool cube = true;
+    uint32 size = 4;
+    uint32 slices = 6;
+    Span<const LinearColor> texels;
+    bool cooked = false;
+    graphics::PixelFormat cookedFormat = graphics::PixelFormat::RGBA32Float;
 };
 
 struct CornellBoxMaterials {
@@ -528,6 +556,131 @@ inline Result<AssetId> MakeBakeTestMesh(EditorPackageSet& set, uint64 guidSeed,
         if (auto pushed = value.sourceLods.TryPushBack(Move(lod)); !pushed) {
             return Out::Failure(pushed.Error());
         }
+    }
+
+    return Out::Success(id);
+}
+
+namespace detail {
+
+// 텍스처 byte다: RGBA32F 또는 RGBA16F(little-endian) 선형 값, 그 밖의 형식은 texel마다 0 byte 하나.
+inline Result<void> TextureBytes(Span<const LinearColor> texels, graphics::PixelFormat format,
+                                 Array<uint8>& out) noexcept {
+    for (const LinearColor& texel : texels) {
+        const float channels[4] = {texel.r, texel.g, texel.b, texel.a};
+        for (const float channel : channels) {
+            if (format == graphics::PixelFormat::RGBA32Float) {
+                uint8 bytes[sizeof(float)];
+                memcpy(bytes, &channel, sizeof(float));
+                if (auto appended = out.TryAppend(Span<const uint8>(bytes, sizeof(float)));
+                    !appended) {
+                    return appended;
+                }
+            } else if (format == graphics::PixelFormat::RGBA16Float) {
+                const uint16 bits = Float16::FromFloat(channel).bits;
+                const uint8 bytes[2] = {static_cast<uint8>(bits & 0xffu),
+                                        static_cast<uint8>(bits >> 8)};
+                if (auto appended = out.TryAppend(Span<const uint8>(bytes, 2)); !appended) {
+                    return appended;
+                }
+            }
+        }
+
+        if (format != graphics::PixelFormat::RGBA32Float &&
+            format != graphics::PixelFormat::RGBA16Float) {
+            if (auto pushed = out.TryPushBack(0); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace detail
+
+// 굽기 시험 텍스처 패키지를 path에 id (BakeTestTextureHigh + variant, guidSeed)로 만든다. 저장하지
+// 않는다(byte는 StageBulk로 둔다). 원본은 RGBA32F 선형이다. 오류: Create·StageBulk의 오류,
+// texels 개수가 size² × slices가 아니면 InvalidArgument.
+inline Result<AssetId> MakeBakeTestTexture(EditorPackageSet& set, uint64 guidSeed,
+                                           const BakeTestTextureSpec& spec) noexcept {
+    using Out = Result<AssetId>;
+    if (spec.texels.Size() != static_cast<usize>(spec.size) * spec.size * spec.slices) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Allocator& allocator = set.Registry().ObjectAllocator();
+    const AssetId id{Guid{BakeTestTextureHigh + spec.variant, guidSeed}};
+    auto path = ParseLogicalPath(allocator, spec.path);
+    if (!path) {
+        return Out::Failure(path.Error());
+    }
+
+    const TypeId type =
+        spec.cube ? GeneratedType<TextureCube>::Id() : GeneratedType<TextureLightProfile>::Id();
+    auto package = set.Create(path.Value(), type, id);
+    if (!package) {
+        return Out::Failure(package.Error());
+    }
+
+    ObjectRegistry& registry = set.Registry();
+    const ObjectAccessContext access = set.Access();
+    auto representative = registry.FindChild(access, package.Value(), "");
+    if (!representative) {
+        return Out::Failure(representative.Error());
+    }
+
+    const graphics::PixelFormat format =
+        spec.cooked ? spec.cookedFormat : graphics::PixelFormat::RGBA32Float;
+    Array<uint8> bytes(allocator);
+    if (auto written = detail::TextureBytes(spec.texels, format, bytes); !written) {
+        return Out::Failure(written.Error());
+    }
+
+    const uint64 byteSize = bytes.Size();
+    auto staged = set.StageBulk(id, Move(bytes));
+    if (!staged) {
+        return Out::Failure(staged.Error());
+    }
+
+    auto borrowed = registry.ResolveForWrite<Texture>(access, representative.Value());
+    if (!borrowed) {
+        return Out::Failure(borrowed.Error());
+    }
+
+    auto texture = borrowed.Value().Get();
+    if (!texture) {
+        return Out::Failure(texture.Error());
+    }
+
+    Texture& value = *texture.Value();
+    if (!spec.cooked) {
+        value.source.format = TextureSourceFormat::RGBA32F;
+        value.source.sizeX = spec.size;
+        value.source.sizeY = spec.size;
+        value.source.numSlices = spec.slices;
+        value.source.numMips = 1;
+        value.source.bulk = staged.Value();
+        return Out::Success(id);
+    }
+
+    TexturePlatformData& data = value.platformData;
+    data.dimension = spec.cube ? TextureDimension::TextureCube : TextureDimension::Texture2D;
+    data.pixelFormat = static_cast<uint8>(graphics::PixelFormatNumber(format));
+    data.srgb = false;
+    data.sizeX = spec.size;
+    data.sizeY = spec.size;
+    data.sizeZ = 1;
+    data.numMips = 1;
+    data.numSlices = spec.slices;
+    TextureMipData mip;
+    mip.sizeX = spec.size;
+    mip.sizeY = spec.size;
+    mip.sizeZ = 1;
+    mip.byteSize = byteSize;
+    mip.bulk = staged.Value();
+    if (auto pushed = data.mips.TryPushBack(mip); !pushed) {
+        return Out::Failure(pushed.Error());
     }
 
     return Out::Success(id);
