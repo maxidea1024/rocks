@@ -3,7 +3,7 @@
 #include <Config/CVar.h>
 #include <Platform/Memory.h>
 
-// CVar CVR2 시험이다(Docs/Design/CVarSystem.ko.md 6·7·10·19절): 게임 lane의 `Get()`(등록 즉시 게시
+// CVar CVR2 시험이다(Docs/Design/CVarSystem/README.ko.md 6·7·10·19절): 게임 lane의 `Get()`(등록 즉시 게시
 // — VD17, 값은 Sync에서만 바뀐다), 조각 snapshot(바뀐 것이 없으면 재사용, 바뀐 칸만 세대 +1), 층
 // 순서 (Hotfix·Session·Code·Scoped·Console·Server), `Set`·`Clear`·`ClearLayer`, `ScopedOverride`
 // 중첩, `Watcher`·`OnSynced`. 여러 스레드 시험은 CVarThreadTests.cpp다.

@@ -4,7 +4,7 @@
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
 
-// CVar CVR3 범위 계층 시험이다(Docs/Design/CVarSystem.ko.md 8·10.1·13.1절): 범위 사슬과 재연결,
+// CVar CVR3 범위 계층 시험이다(Docs/Design/CVarSystem/README.ko.md 8·10.1·13.1절): 범위 사슬과 재연결,
 // snapshot의 범위 표(게시 시점·이전 snapshot), 범위 쓰기·지우기의 검사·ScopeNotAllowed·치트
 // 판정(Global AND 범위 — 받을 때·큐 순서), String·Name 범위 값, 다른 스레드의 범위 읽기·쓰기와 게임
 // lane의 범위 파괴 겹침, 콘솔 표시, ScopedOverride의 묶음 판, Sparks 읽기 API(14.5절 —

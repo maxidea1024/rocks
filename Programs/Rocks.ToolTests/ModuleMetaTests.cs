@@ -104,6 +104,7 @@ internal static partial class ModuleMetaTests
         RegisterScriptOverrides(suite, options, environment);
         RegisterEvents(suite, options, environment);
         RegisterNotify(suite, options, environment);
+        RegisterCheats(suite, options, environment);
         RegisterEditorOverrides(suite, options, environment);
         RegisterSubobjects(suite, options, environment);
     }

@@ -7,7 +7,7 @@
 #include <Core/Text/String.h>
 
 // 품질 조합 검증(Docs/Design/ConfigSystem.ko.md 6.1절 — 설정 CF4, 계획 24.2절). 품질 묶음의 정의와
-// 펼침은 CVar의 `CVarGroup`(Docs/Design/CVarSystem.ko.md 11절 — CVR5)이 맡고, 여기는 그 앞의 순수
+// 펼침은 CVar의 `CVarGroup`(Docs/Design/CVarSystem/README.ko.md 11절 — CVR5)이 맡고, 여기는 그 앞의 순수
 // 함수 하나다: "묶음 이름 → 요청 등급"과 기기 특성(DeviceTraits)·검증 규칙을 받아 "묶음 이름 → 펼칠
 // 등급 + 사유"를 돌려준다. 층에 아무것도 쓰지 않는다. 묶음 변수(사용자가 고른 등급)는 바꾸지 않고,
 // 펼칠 때 쓰는 등급만 낮춘다(장치가 바뀌면 원래 선택이 그대로 살아난다 — CVar 11절).
