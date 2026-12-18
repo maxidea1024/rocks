@@ -383,6 +383,42 @@ void ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& 
     constants.cloudHighQuality = CloudFloat4(1.0, skyInMainPass ? 1.0 : 0.0, 0.0, 0.0);
 }
 
+void ApplyVolumetricCloudOnTranslucent(HeightFogConstants& constants,
+                                       const VolumetricCloudSettings& settings,
+                                       const IntVec2& viewSize, bool vrt) noexcept {
+    const double soft = math::Max(settings.softBlendingDistanceOnTranslucentKm,
+                                  VolumetricCloudMinSoftBlendingDistanceOnTranslucentKm);
+    if (!vrt) {
+        constants.cloudOnTranslucent = CloudFloat4(0.0, soft, 1.0, 1.0);
+        return;
+    }
+
+    // 구름 버퍼 크기(Mode 0 재구성·Mode 1 추적 — 둘 다 1/2)의 UV 상한이다(UE
+    // GetVolumetricTracingUVMax·GetDstVolumetricReconstructUVMax — UV 배율은 1).
+    const IntVec2 size = VolumetricCloudTraceSize(viewSize);
+    const auto uvMax = [](int32 texels) noexcept {
+        const double n = static_cast<double>(math::Max(texels, 1));
+        return math::Max(n - VolumetricCloudOnTranslucentUvMargin, 0.0) / n;
+    };
+    constants.cloudOnTranslucent = CloudFloat4(1.0, soft, uvMax(size.x), uvMax(size.y));
+}
+
+Vec4d VolumetricCloudOverTranslucentFog(const Vec4d& fog, const Vec4d& cloud, double cloudFrontKm,
+                                        double distanceKm, double softKm) noexcept {
+    const double inside = distanceKm - cloudFrontKm;
+    if (!(inside > 0.0)) {
+        return fog;
+    }
+
+    const double blend = math::Clamp(inside / softKm, 0.0, 1.0);
+    // 위 = lerp((0, 0, 0, 1), 구름, 섞음)이고, 다른 안개는 구름 아래에 둔다(구름 버퍼에는 이미
+    // 안개·AP가 들었다 — UE 근사).
+    const Vec4d over(cloud.x * blend, cloud.y * blend, cloud.z * blend,
+                     1.0 + (cloud.w - 1.0) * blend);
+    return Vec4d(over.x + fog.x * over.w, over.y + fog.y * over.w, over.z + fog.z * over.w,
+                 over.w * fog.w);
+}
+
 double VolumetricCloudAerialPerspectiveFadeInverse(float fadeKm) noexcept {
     return 1.0 / math::Max(static_cast<double>(fadeKm), VolumetricCloudMinAerialPerspectiveFadeKm);
 }

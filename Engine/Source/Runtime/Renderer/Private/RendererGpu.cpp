@@ -6354,6 +6354,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         sceneColorCopyBlack = black.Value();
         return Result<void>::Success();
     };
+    // 반투명 위 구름(44.5f절 VC6h2)의 구름 없는 버퍼 둘(처음 쓰는 view가 만든다)이다.
+    VolumetricCloudTraceTargets cloudOnTranslucentDummy{};
+    const auto cloudOnTranslucentDummyOf = [&graph,
+                                            &cloudOnTranslucentDummy]() noexcept -> Result<void> {
+        if (!cloudOnTranslucentDummy.color.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        auto dummy = CreateVolumetricCloudOnTranslucentDummy(graph);
+        if (!dummy) {
+            return Result<void>::Failure(dummy.Error());
+        }
+
+        cloudOnTranslucentDummy = dummy.Value();
+        return Result<void>::Success();
+    };
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -8796,6 +8812,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const bool cloudsTraced =
             drawMaterials && view.volumetricCloud && volumetricCloud_.IsOpen();
         const bool cloudFogResources = cloudsTraced;
+        // 구름을 볼륨 렌더 타깃으로 그리는 view다(반투명 위 구름 — 44.5f절 VC6h2, 직접 배치는 버퍼가
+        // 없다).
+        const bool cloudsInRenderTarget = cloudsTraced && !view.reflectionCapture &&
+                                          view.view.projection != ViewProjection::Orthographic;
+        // 반투명 pass가 덮는 구름 버퍼(44.5f절 VC6h2 — Mode 1 추적, Mode 0 재구성 결과)다. 구름을
+        // 그리지 못하면 비어 있고 반투명 pass가 dummy를 묶는다.
+        VolumetricCloudTraceTargets cloudOnTranslucent{};
         // 볼륨 안개(40.5b절 VF2)는 셰이더가 열렸을 때만 적용한다(아니면 적용 마커를 끈 상수 — Error
         // 한 번).
         const bool volumetricFogDrawn =
@@ -8836,6 +8859,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             HeightFogConstants fogConstants = view.fogConstants;
+            ApplyVolumetricCloudOnTranslucent(fogConstants, view.volumetricCloudSettings,
+                                              view.view.renderSize, cloudsInRenderTarget);
             if (!volumetricFogDrawn) {
                 fogConstants.volumetricFogControls.x = 0.0f;
             } else {
@@ -9451,6 +9476,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         }
                     }
 
+                    cloudOnTranslucent = composeSource;
                     // 늦은 안개(44.5f절 VC6b) 자원은 height fog pass와 같다.
                     VolumetricCloudComposeFogInputs composeFog;
                     composeFog.distantSkyLightLut = cloudDistantLight;
@@ -9949,6 +9975,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 translucentAccesses.Texture(translucentCloudShadowMaps[1],
                                             graphics::ResourceAccess::SrvGraphics);
             }
+
+            // 반투명 위 구름(44.5f절 VC6h2)의 구름 버퍼다. 그리지 못한 view는 구름 없는 dummy다.
+            if (cloudOnTranslucent.color.IsNull() || cloudOnTranslucent.depth.IsNull()) {
+                if (auto dummy = cloudOnTranslucentDummyOf(); !dummy) {
+                    return dummy;
+                }
+
+                cloudOnTranslucent = cloudOnTranslucentDummy;
+            }
+
+            translucentParameters->cloudOnTranslucentColor.texture = cloudOnTranslucent.color;
+            translucentParameters->cloudOnTranslucentColor.sampler =
+                SamplerOverride::Of(VolumetricCloudSampler());
+            translucentParameters->cloudOnTranslucentDepth.texture = cloudOnTranslucent.depth;
+            translucentParameters->cloudOnTranslucentDepth.sampler =
+                SamplerOverride::Of(VolumetricCloudSampler());
+            translucentAccesses
+                .Texture(cloudOnTranslucent.color, graphics::ResourceAccess::SrvGraphics)
+                .Texture(cloudOnTranslucent.depth, graphics::ResourceAccess::SrvGraphics);
             // AfterMotionBlur는 depth target을 묶지 않는다(28.4.2절 — 깊이 시험 없음).
             if (depthTest) {
                 GraphDepthTarget translucentDepth;

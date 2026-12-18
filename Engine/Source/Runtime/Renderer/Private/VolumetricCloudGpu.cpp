@@ -318,6 +318,41 @@ Result<GraphTexture> CreateVolumetricCloudShadowBlackTexture(RenderGraph& graph)
     return texture;
 }
 
+Result<VolumetricCloudTraceTargets>
+CreateVolumetricCloudOnTranslucentDummy(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = VolumetricCloudColorFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto color = graph.CreateTexture(desc, "VolumetricCloudOnTranslucentDummyColor");
+    if (!color) {
+        return Result<VolumetricCloudTraceTargets>::Failure(color.Error());
+    }
+
+    // RGBA16Float (0, 0, 0, 1)이다(half 1 = 0x3C00, little-endian).
+    const uint8 colorBytes[8] = {0, 0, 0, 0, 0, 0, 0x00, 0x3C};
+    if (auto uploaded = graph.UploadTexture(color.Value(), 0, Span<const uint8>(colorBytes, 8));
+        !uploaded) {
+        return Result<VolumetricCloudTraceTargets>::Failure(uploaded.Error());
+    }
+
+    desc.format = VolumetricCloudDepthFormat;
+    auto depth = graph.CreateTexture(desc, "VolumetricCloudOnTranslucentDummyDepth");
+    if (!depth) {
+        return Result<VolumetricCloudTraceTargets>::Failure(depth.Error());
+    }
+
+    const uint8 depthBytes[4] = {};
+    if (auto uploaded = graph.UploadTexture(depth.Value(), 0, Span<const uint8>(depthBytes, 4));
+        !uploaded) {
+        return Result<VolumetricCloudTraceTargets>::Failure(uploaded.Error());
+    }
+
+    return Result<VolumetricCloudTraceTargets>::Success(
+        VolumetricCloudTraceTargets{color.Value(), depth.Value()});
+}
+
 Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
                                  const SharedConstantSlotTable& slots,
                                  VolumetricCloudShaders& out) noexcept {

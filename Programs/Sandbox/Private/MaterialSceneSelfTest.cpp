@@ -240,6 +240,9 @@ enum class TestMaterial : uint8 {
     // Volume 지면 기여(44.5f절 VC6f — M_VolumeConstantRayMarch + groundContribution, 장면 CL 지면
     // run만 쓴다).
     VolumeGroundContribution,
+    // 반투명 위 구름 판(44.5f절 VC6h2 — Unlit Translucent, 발광 (0.2, 0.3, 0.4), opacity 0.5,
+    // applyCloudFogging, 장면 CL 반투명 위 구름 run만 쓴다).
+    TranslucentCloudFogging,
     Count
 };
 
@@ -326,7 +329,8 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_VolumeConstant",
                                          "/Game/Materials/M_VolumeHalfSpace",
                                          "/Game/Materials/M_VolumeConstantRayMarch",
-                                         "/Game/Materials/M_VolumeGroundContribution"};
+                                         "/Game/Materials/M_VolumeGroundContribution",
+                                         "/Game/Materials/M_TranslucentCloudFogging"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -350,7 +354,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f}};
+    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1428,9 +1432,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 73, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 74, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -6517,6 +6522,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // 고품질 공중 원근 run(44.5f절 VC6h1)은 CVar
     // render.volumetric_cloud.high_quality_aerial_perspective를 켠다.
     desc.volumetricCloud.highQualityAerialPerspective = VolumetricCloudSceneHighQuality(mode);
+    // 반투명 위 구름 soft run(44.5f절 VC6h2)은 CVar
+    // render.volumetric_cloud.soft_blending_distance_on_translucent를 1e5 km로 둔다.
+    if (mode == VolumetricCloudSceneMode::CloudOnTranslucentSoft) {
+        desc.volumetricCloud.softBlendingDistanceOnTranslucentKm =
+            VolumetricCloudOnTranslucentSoftKm;
+    }
     // 안개 run(44.5f절 VC6b)은 CVar render.volumetric_cloud.apply_fog_late·apply_fog_on_all_pixel을
     // run마다 고른다.
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
@@ -6612,6 +6623,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                               : TestMaterial::TranslucentContactOff;
     }
 
+    // 반투명 위 구름 run(44.5f절 VC6h2)은 가림 상자 대신 구름 층 위 반투명 판이다.
+    const bool cloudOnTranslucent = VolumetricCloudSceneOnTranslucent(mode);
+    if (cloudOnTranslucent) {
+        boxTestMaterial = TestMaterial::TranslucentCloudFogging;
+    }
+
     const render::RenderMaterialId boxMaterial = MaterialIdOf(boxTestMaterial);
     const double boxScale = VolumetricCloudSceneBoxHalf / SimpleSceneCubeHalf;
     render::RenderInstanceAdd instance;
@@ -6625,6 +6642,13 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         instance.desc.localToWorld = Mat4d::Scale(half * (1.0 / SimpleSceneCubeHalf)) *
                                      Mat4d::Translation(VolumetricCloudSceneFloorCenter);
         instance.desc.actorWorldPosition = VolumetricCloudSceneFloorCenter;
+    }
+
+    if (cloudOnTranslucent) {
+        instance.desc.localToWorld =
+            Mat4d::Scale(VolumetricCloudSceneCloudPlateHalf * (1.0 / SimpleSceneCubeHalf)) *
+            Mat4d::Translation(VolumetricCloudSceneCloudPlateCenter);
+        instance.desc.actorWorldPosition = VolumetricCloudSceneCloudPlateCenter;
     }
 
     instance.desc.flags = render::RenderInstanceVisible;
@@ -16141,6 +16165,19 @@ RunVolumetricCloudHighQualityScenes(const VolumetricCloudSceneTarget& target,
     CheckVolumetricCloudHighQualityScene(runs, off, target.allocator, &Check);
 }
 
+// 장면 CL 반투명 위 구름 run 둘(44.5f절 VC6h2)이다.
+ROCKS_NOINLINE void
+RunVolumetricCloudOnTranslucentScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudOnTranslucent,
+                                              VolumetricCloudSceneMode::CloudOnTranslucentSoft};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudOnTranslucentSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudOnTranslucentScene(runs, &Check);
+}
+
 // 아래 묶음 함수는 readback 배열(view·대기 값을 담아 크다)을 제 frame에만 둔다. debug 빌드는
 // 블록 지역을 겹치지 않아 묶음을 한 함수에 두면 주 스레드 스택이 넘친다(0xC00000FD — 44.5f절
 // VC6b에서 안개 run이 열셋이 되며 드러남). 그래서 묶음마다 ROCKS_NOINLINE 함수로 나눠 frame이
@@ -16475,6 +16512,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudOrthoScenes(target);
     RunVolumetricCloudAtmosphereLightScenes(target, cloudRuns[1]);
     RunVolumetricCloudMsaaScenes(target, cloudRuns[1]);
+    RunVolumetricCloudOnTranslucentScenes(target);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈

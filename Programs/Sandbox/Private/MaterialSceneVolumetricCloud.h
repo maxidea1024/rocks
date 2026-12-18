@@ -192,7 +192,13 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 기운 해)에 CVar render.volumetric_cloud.high_quality_aerial_perspective를 켠 run과, 그것에 장면
     // CL height fog를 둔 run이다(구름 위 안개 pass).
     CloudHighQualityAerial,
-    CloudHighQualityFog
+    CloudHighQualityFog,
+    // 장면 CL 반투명 위 구름(44.5f절 VC6h2): 구름 run(Cloud — 위를 봄, Mode 1)에 가림 상자 대신 구름
+    // 층 위 5 km에 Unlit 반투명 판(M_TranslucentCloudFogging — applyCloudFogging)을 둔다. soft
+    // blending 기본(0.5 km)과 CVar render.volumetric_cloud.soft_blending_distance_on_translucent
+    // 1e5 km(섞음이 1e-4 아래 — 거의 덮지 않는다)다.
+    CloudOnTranslucent,
+    CloudOnTranslucentSoft
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -216,6 +222,15 @@ inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
 inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 6;
 // 장면 CL 고품질 공중 원근 run 수다(44.5f절 VC6h1).
 inline constexpr rocks::uint32 VolumetricCloudHighQualitySceneRunCount = 2;
+// 장면 CL 반투명 위 구름 run 수와 soft run의 soft blending 거리(km)다(44.5f절 VC6h2).
+inline constexpr rocks::uint32 VolumetricCloudOnTranslucentSceneRunCount = 2;
+inline constexpr float VolumetricCloudOnTranslucentSoftKm = 100000.0f;
+// 반투명 위 구름 run의 판(cm — 중심 높이 5 km, 한 변 40 km라 화면을 다 덮는다, 아랫면이 카메라 쪽)과
+// 판 머티리얼(M_TranslucentCloudFogging 원본)의 발광·opacity다.
+inline const rocks::Vec3d VolumetricCloudSceneCloudPlateCenter(0.0, 0.0, 500000.0);
+inline const rocks::Vec3d VolumetricCloudSceneCloudPlateHalf(2000000.0, 2000000.0, 1000.0);
+inline const rocks::Vec3d VolumetricCloudOnTranslucentEmissive(0.2, 0.3, 0.4);
+inline constexpr double VolumetricCloudOnTranslucentOpacity = 0.5;
 // 장면 CL 안개 run 수다(44.5f절 VC6b).
 inline constexpr rocks::uint32 VolumetricCloudFogSceneRunCount = 13;
 inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
@@ -298,6 +313,8 @@ bool VolumetricCloudSceneAerial(VolumetricCloudSceneMode mode) noexcept;
 bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept;
 // 고품질 공중 원근 CVar를 켜는 run(44.5f절 VC6h1)인가다.
 bool VolumetricCloudSceneHighQuality(VolumetricCloudSceneMode mode) noexcept;
+// 반투명 위 구름 run(44.5f절 VC6h2 — 판을 두는 run)인가다.
+bool VolumetricCloudSceneOnTranslucent(VolumetricCloudSceneMode mode) noexcept;
 rocks::render::RenderSkyLightDesc
 VolumetricCloudSceneSkyLight(VolumetricCloudSceneMode mode) noexcept;
 rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexcept;
@@ -690,6 +707,14 @@ void CheckVolumetricCloudMsaaScene(const VolumetricCloudSceneReadback& msaa,
 void CheckVolumetricCloudHighQualityScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudHighQualitySceneRunCount],
     const VolumetricCloudSceneReadback& off, rocks::Allocator& allocator,
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 반투명 위 구름 run 둘(44.5f절 VC6h2 — CloudOnTranslucent·CloudOnTranslucentSoft)을
+// 대조한다: 두 run의 추적 결과가 byte 같고, 장면 픽셀마다 두 run 색의 차가 α × (발광 × 노출 ×
+// (위A.a − 위B.a) + 위A.rgb − 위B.rgb)다(위는 CPU 덮기 식 — 판까지 거리 = 판 아랫면 높이 ÷ 광선 z,
+// 추적 텍셀 bilinear·Gather 최소, run마다 soft). 구름이 분명히 덮은 픽셀이 충분하다.
+void CheckVolumetricCloudOnTranslucentScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudOnTranslucentSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
 
 // 장면 CL 지면 기여 run(44.5f절 VC6f)을 대조한다: 격자 추적 텍셀이 지면 기여 CPU 층 참조(구름 지면

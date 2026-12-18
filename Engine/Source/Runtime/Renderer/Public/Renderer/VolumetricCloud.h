@@ -66,6 +66,12 @@ inline constexpr double VolumetricCloudGroundHemisphereIsotropic = 0.5;
 // 머티리얼 소멸·발광 상한(UE SampleExtinctionCoefficients·SampleEmissive — [0, 65000]로
 // 자른다)이다.
 inline constexpr double VolumetricCloudMaxCoefficient = 65000.0;
+// 반투명 위 구름(44.5f절 VC6h2)의 soft blending 거리 기본값(km — UE
+// r.VolumetricCloud.SoftBlendingDistanceOnTranslucent)과 아래 끝(UE FMath::Max(0.0001f, …)), 구름
+// 버퍼 UV 상한의 texel 여유(UE (n − 0.51) / n)다.
+inline constexpr float VolumetricCloudDefaultSoftBlendingDistanceOnTranslucentKm = 0.5f;
+inline constexpr float VolumetricCloudMinSoftBlendingDistanceOnTranslucentKm = 0.0001f;
+inline constexpr double VolumetricCloudOnTranslucentUvMargin = 0.51;
 // 구름 없음 깊이(km — UE MaxHalfFloat, 추적 RT1과 CPU 참조의 "층 없음" 값)다.
 inline constexpr double VolumetricCloudNoDepthKm = 65504.0;
 // 볼륨 렌더 타깃 방식 기본값(UE r.VolumetricRenderTarget.Mode 0)과 지원하는 가장 큰 값(1 — 2·3은
@@ -133,6 +139,10 @@ struct VolumetricCloudSettings {
     // Mode 0일 때만)과 모든 추적 픽셀에 적용(UE r.VolumetricCloud.ApplyFogOnAllPixel, 기본 끔)이다.
     bool applyFogLate = true;
     bool applyFogOnAllPixel = false;
+    // 반투명 위 구름(44.5f절 VC6h2 — UE r.VolumetricCloud.SoftBlendingDistanceOnTranslucent, km)의
+    // soft blending 거리다: 반투명 표면이 구름 앞 깊이보다 이만큼 뒤에서 구름을 다 덮는다.
+    float softBlendingDistanceOnTranslucentKm =
+        VolumetricCloudDefaultSoftBlendingDistanceOnTranslucentKm;
     // 볼륨 렌더 타깃 방식(44.5c절 VC3 — 0 = 1/4 추적 + 1/2 재구성 + 업샘플, 1 = 1/2 추적 + 업샘플,
     // 2·3은 후속이라 렌더러가 Warning 한 번 뒤 0으로 그린다 — UE r.VolumetricRenderTarget.Mode)다.
     uint32 renderTargetMode = VolumetricRenderTargetDefaultMode;
@@ -378,6 +388,25 @@ VolumetricCloudUsesHighQualityAerialPerspective(const VolumetricCloudSettings& s
 ROCKS_RENDERER_API void
 ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& constants,
                                                  bool skyInMainPass) noexcept;
+
+// 반투명 위 구름 칸(44.5f절 VC6h2 — HeightFogConstants::cloudOnTranslucent)을 싣는다. vrt는 view가
+// 구름을 볼륨 렌더 타깃으로 그리는가(구름 pass를 그림 ∧ 반사·sky capture·직교 view 아님 — 직접
+// 배치는 버퍼가 없다)다. 켜면 (1, max(1e-4, soft km), UV 상한)이고 UV 상한은 구름 버퍼 크기 n =
+// VolumetricCloudTraceSize(viewSize)의 (n − 0.51) / n이다(Mode 0 재구성·Mode 1 추적이 같은 크기).
+// 끄면 (0, soft, 1, 1)이다. 예: ApplyVolumetricCloudOnTranslucent(fog, settings, size, true).
+ROCKS_RENDERER_API void ApplyVolumetricCloudOnTranslucent(HeightFogConstants& constants,
+                                                          const VolumetricCloudSettings& settings,
+                                                          const IntVec2& viewSize,
+                                                          bool vrt) noexcept;
+
+// 반투명 안개 위에 구름을 덮는다(44.5f절 VC6h2 — UE GetCloudLuminanceTransmittanceOverFog, 셰이더
+// TranslucentFog와 같은 식). fog는 (rgb 노출 전, 투과율), cloud는 구름 버퍼 bilinear 표본(rgb는
+// 노출 배율을 나눈 값), cloudFrontKm는 앞 깊이 Gather 넷의 최소, distanceKm는 카메라 → 표면
+// 거리, softKm는 soft blending 거리(> 0)다. 안쪽 거리 = distanceKm − cloudFrontKm가 0 이하면
+// fog 그대로다. 예: VolumetricCloudOverTranslucentFog(Vec4d(0, 0, 0, 1), cloud, 1.2, 5.0, 0.5).
+ROCKS_RENDERER_API Vec4d VolumetricCloudOverTranslucentFog(const Vec4d& fog, const Vec4d& cloud,
+                                                           double cloudFrontKm, double distanceKm,
+                                                           double softKm) noexcept;
 
 // 배치·재구성 값을 구름 상수에 싣는다(추적 크기·합성 크기·추적 좌표·1/2 깊이 좌표·재구성 칸).
 ROCKS_RENDERER_API void

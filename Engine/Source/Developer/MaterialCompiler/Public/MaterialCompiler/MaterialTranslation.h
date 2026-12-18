@@ -62,6 +62,9 @@ struct MaterialTranslation {
     // 원문 FORWARD_SCREEN_SPACE_REFLECTIONS·traits와 같은 값).
     // 반투명 contact shadow 정의(MATERIAL_CONTACT_SHADOWS — Renderer 34.2절 RS10f)를 냈는가다.
     bool contactShadows = false;
+    // 반투명 위 구름 정의(MATERIAL_CLOUD_FOGGING — Renderer 44.5f절 VC6h2)를 냈는가다. 렌더러는 늘
+    // 구름 버퍼를 묶으므로 셰이더 traits에는 두지 않는다.
+    bool cloudFogging = false;
     ForwardScreenSpaceReflectionUse forwardScreenSpaceReflections =
         ForwardScreenSpaceReflectionUse::None;
     // 번역이 읽은 snapshot이다(6.12절 MS2e2 — 처음 읽은 순, 중복 없음).

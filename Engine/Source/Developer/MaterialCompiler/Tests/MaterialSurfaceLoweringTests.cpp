@@ -269,6 +269,40 @@ TEST(MaterialSurface_TranslucentContactShadowsDefine) {
     }
 }
 
+// 반투명 위 구름(Renderer 44.5f절 VC6h2 — UE MATERIAL_ENABLE_TRANSLUCENCY_CLOUD_FOGGING): traits
+// applyCloudFogging인 반투명 blend(Translucent·Additive·Modulate·AlphaComposite)만 정의
+// MATERIAL_CLOUD_FOGGING 1을 내고, 불투명·masked나 끈 반투명은 정의하지 않는다(원문이 전과 같다).
+// 셰이더 traits는 바뀌지 않는다(렌더러가 늘 묶는다).
+TEST(MaterialSurface_TranslucentCloudFoggingDefine) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        BlendMode blend;
+        bool cloudFogging;
+        bool defined;
+    } cases[] = {{BlendMode::Translucent, true, true},    {BlendMode::Additive, true, true},
+                 {BlendMode::Modulate, true, true},       {BlendMode::AlphaComposite, true, true},
+                 {BlendMode::Translucent, false, false},  {BlendMode::Opaque, true, false},
+                 {BlendMode::Masked, true, false}};
+    for (const auto& entry : cases) {
+        MaterialTraitsDesc traits = Traits(entry.blend);
+        traits.applyCloudFogging = entry.cloudFogging;
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out, MaterialTranslationTarget{}));
+        REQUIRE(out.succeeded);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, traits, TestAssetId, MainGraphId,
+                                    source));
+        CHECK(HasText(source.text.View(), "#define MATERIAL_CLOUD_FOGGING 1\n") == entry.defined);
+        CHECK(entry.defined || !HasText(source.text.View(), "MATERIAL_CLOUD_FOGGING"));
+        CHECK(out.cloudFogging == entry.defined);
+        CHECK(!out.contactShadows);
+    }
+}
+
 // ThinTranslucent 머티리얼 설정(Translucent·Surface ForwardShading — UE 규칙을 지킨다)이다.
 MaterialTraitsDesc ThinTranslucentTraits() noexcept {
     MaterialTraitsDesc traits = Traits(BlendMode::Translucent);

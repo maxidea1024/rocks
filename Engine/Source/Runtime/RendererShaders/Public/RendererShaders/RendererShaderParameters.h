@@ -476,6 +476,11 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 volumetricFogHistory;
     // 화면이 덮는 격자 UV 비(xy — history 거부 상한, UE VolumetricFogPrevUVMaxForTemporalBlend)다.
     shader::ShaderFloat4 volumetricFogHistoryUv;
+    // 반투명 위 구름(Renderer 44.5f절 VC6h2 — UE TranslucentBasePass ApplyVolumetricCloudOnTransparent·
+    // SoftBlendingDistanceKm·VolumetricCloudColorUVMax)이다: (적용 1·0, soft blending 거리 km, 구름
+    // 버퍼 UV 상한 x·y). 적용이 0이면 나머지는 읽지 않는다. 구름 버퍼는 메시 pass 파라미터
+    // cloudOnTranslucentColor·Depth다.
+    shader::ShaderFloat4 cloudOnTranslucent;
 };
 
 // 볼륨 안개 시간 표지(volumetricFogTemporal.z — 40.5c절 VF3)다: jitter, 시간 재투영 켬(history가
@@ -750,6 +755,12 @@ struct alignas(16) MeshPassParameters {
     // 구름 그림자 맵(Renderer 44.5d절 VC4b — 공유 slot CloudShadowSampling과 짝, 볼륨 구름 추적
     // pass와 반투명·물 pass — VC4b3b 정점 표본 — 가 묶는다)이다.
     CloudShadowMapResources cloudShadowMaps;
+    // 반투명 위 구름 버퍼(Renderer 44.5f절 VC6h2 — 반투명 pass만 묶는다, 짝 샘플러 bilinear·clamp):
+    // (휘도 × 노출 배율, 투과율)과 (앞 깊이 km, 추적 깊이 km)다. VRT Mode 1은 추적 결과, Mode 0은
+    // 재구성 결과이고, 구름을 그리지 못한 view는 1×1 (0, 0, 0, 1)·0이다. 머티리얼 정의
+    // MATERIAL_CLOUD_FOGGING이 켜진 셰이더만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudOnTranslucentColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudOnTranslucentDepth;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE

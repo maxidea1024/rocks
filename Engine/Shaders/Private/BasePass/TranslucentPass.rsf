@@ -13,6 +13,8 @@
 // 공급 깊이·GBuffer로 contact shadow를 추적한다(UE MATERIAL_CONTACT_SHADOWS ∧ !FORWARD_SHADING).
 // 정점 구름 그림자(44.5d절 VC4b3b — UE NEEDS_BASEPASS_CLOUD_SHADOW_INTERPOLATOR)는 VS가 대표 directional
 // 광원의 구름 그림자 맵을 표본해 tangentToWorld0.w로 넘기고 PS가 그 광원 직접광에 곱한다(상수 표지가 꺼져 있으면 1).
+// 구름 덮기를 켠 머티리얼(번역 정의 MATERIAL_CLOUD_FOGGING — 44.5f절 VC6h2, UE
+// MATERIAL_ENABLE_TRANSLUCENCY_CLOUD_FOGGING)은 안개 위에 자기 앞 구름(볼륨 렌더 타깃 버퍼)을 덮는다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -21,6 +23,9 @@
 #include "/Engine/Private/Common/ViewMode.rsh"
 #ifndef MATERIAL_CONTACT_SHADOWS
 #define MATERIAL_CONTACT_SHADOWS 0
+#endif
+#ifndef MATERIAL_CLOUD_FOGGING
+#define MATERIAL_CLOUD_FOGGING 0
 #endif
 #if MATERIAL_CONTACT_SHADOWS
 #define DIRECT_LIGHTING_CONTACT_SHADOWS 1
@@ -63,6 +68,28 @@ VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instance
     return varyings;
 }
 
+#if MATERIAL_CLOUD_FOGGING
+// 안개(rgb 노출 배율 곱하기 전, a 투과율) 위에 자기 앞 구름을 덮는다(44.5f절 VC6h2 — UE
+// GetCloudLuminanceTransmittanceOverFog, VolumetricCloudCommon.ush:76–117). viewUv는 view 안 UV,
+// distanceCm는 카메라 → 표면 거리다. 앞 깊이는 Gather 넷의 최소다(bilinear 재투영 꼬리를 피한다 —
+// UE). 구름 버퍼에는 이미 안개·AP가 들어 있어 다른 안개는 구름 아래에 둔다(UE 근사).
+float4 CloudOverTranslucentFog(float4 fog, float2 viewUv, float distanceCm) {
+    const float2 uv = min(viewUv, cloudOnTranslucent.zw);
+    const float4 front = cloudOnTranslucentDepth.Gather(cloudOnTranslucentDepthSampler, uv);
+    // cm → km(1e-5)다.
+    const float insideKm = distanceCm * 0.00001 - min(min(front.x, front.y), min(front.z, front.w));
+    float4 result = fog;
+    if (insideKm > 0.0) {
+        float4 cloud = cloudOnTranslucentColor.Sample(cloudOnTranslucentColorSampler, uv);
+        cloud.rgb /= preExposure;
+        const float4 over = lerp(float4(0.0, 0.0, 0.0, 1.0), cloud, saturate(insideKm / cloudOnTranslucent.y));
+        result = float4(over.rgb + fog.rgb * over.a, over.a * fog.a);
+    }
+
+    return result;
+}
+#endif
+
 // 안개와 대기 원근(rgb 노출 전 배율 곱, a 투과율)이다.
 float4 TranslucentFog(MaterialInputs inputs) {
     // translated world 원점이 카메라라 위치가 곧 카메라 → 수신점 벡터다.
@@ -84,6 +111,13 @@ float4 TranslucentFog(MaterialInputs inputs) {
 
     fog = CombineVolumetricFog(fog, inputs.svPosition.xy - viewRectMin, dot(inputs.translatedWorldPosition, viewForward),
                                length(inputs.translatedWorldPosition));
+#if MATERIAL_CLOUD_FOGGING
+    // 반투명 위 구름(44.5f절 VC6h2)은 볼륨 렌더 타깃으로 구름을 그린 view만이다(적용 칸).
+    if (cloudOnTranslucent.x > 0.0) {
+        fog = CloudOverTranslucentFog(fog, (inputs.svPosition.xy - viewRectMin) * invRenderSize,
+                                      length(inputs.translatedWorldPosition));
+    }
+#endif
     fog.rgb *= preExposure;
     return fog;
 }

@@ -227,6 +227,11 @@ ROCKS_RENDERER_API Result<void> OpenVolumetricCloud(Allocator& allocator, Shader
 ROCKS_RENDERER_API Result<GraphTexture>
 CreateVolumetricCloudShadowBlackTexture(RenderGraph& graph) noexcept;
 
+// 반투명 위 구름(44.5f절 VC6h2)의 구름 없는 버퍼 둘(1×1 — 색 (0, 0, 0, 1)·깊이 0, UE
+// BlackAlphaOneDummy·BlackDummy)을 만든다. 덮어도 안개가 그대로다. 실패: 그래프 오류.
+ROCKS_RENDERER_API Result<VolumetricCloudTraceTargets>
+CreateVolumetricCloudOnTranslucentDummy(RenderGraph& graph) noexcept;
+
 // 1/2 깊이 pass를 넣고 R32Float 텍스처(1/2 크기)를 돌려준다.
 ROCKS_RENDERER_API Result<GraphTexture>
 AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,

@@ -469,6 +469,14 @@ constinit CVar<int32> VolumetricCloudApplyFogLateVar =
               "r.VolumetricCloud.ApplyFogLate).")
         .Range(0, 1);
 
+constinit CVar<float> VolumetricCloudSoftBlendingDistanceOnTranslucentVar =
+    cvar::Var("render.volumetric_cloud.soft_blending_distance_on_translucent",
+              VolumetricCloudDefaultSoftBlendingDistanceOnTranslucentKm)
+        .Help("Distance in kilometers behind the cloud front over which translucent materials "
+              "with cloud fogging blend in the clouds in front of them (UE "
+              "r.VolumetricCloud.SoftBlendingDistanceOnTranslucent).")
+        .Range(0.0f, 65504.0f);
+
 constinit CVar<int32> VolumetricCloudApplyFogOnAllPixelVar =
     cvar::Var("render.volumetric_cloud.apply_fog_on_all_pixel", 0)
         .Help("Apply the fog and aerial perspective on every traced pixel, also where no cloud "
@@ -888,6 +896,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudAerialPerspectiveSamplingVar,
         renderer_settings_detail::VolumetricCloudApplyFogLateVar,
         renderer_settings_detail::VolumetricCloudApplyFogOnAllPixelVar,
+        renderer_settings_detail::VolumetricCloudSoftBlendingDistanceOnTranslucentVar,
         renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
         renderer_settings_detail::VolumetricCloudSampleAtmosphericLightShadowmapVar,
         renderer_settings_detail::SkyAtmosphereSampleLightShadowmapVar,
@@ -1003,6 +1012,8 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
         VolumetricCloudHighQualityAerialPerspectiveVar.Get() != 0;
     settings.applyFogLate = VolumetricCloudApplyFogLateVar.Get() != 0;
     settings.applyFogOnAllPixel = VolumetricCloudApplyFogOnAllPixelVar.Get() != 0;
+    settings.softBlendingDistanceOnTranslucentKm =
+        VolumetricCloudSoftBlendingDistanceOnTranslucentVar.Get();
     settings.renderTargetMode = static_cast<uint32>(VolumetricRenderTargetModeVar.Get());
     settings.minDistanceKmToEnableReprojection =
         VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar.Get();

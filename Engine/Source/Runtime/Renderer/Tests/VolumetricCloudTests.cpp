@@ -2,6 +2,7 @@
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/HeightFog.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/VolumetricCloud.h>
@@ -566,6 +567,8 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     CHECK(cloud.applyFogLate && !cloud.applyFogOnAllPixel);
     // 고품질 공중 원근(44.5f절 VC6h1 — UE 기본 0).
     CHECK(!cloud.highQualityAerialPerspective);
+    // 반투명 위 구름 soft blending(44.5f절 VC6h2 — UE 기본 0.5 km).
+    CHECK(cloud.softBlendingDistanceOnTranslucentKm == 0.5f);
     // 구름 그림자 맵(44.5d절 VC4 — UE 기본값).
     CHECK(cloud.shadowMap && cloud.shadowMapSnapLength == 20.0f && cloud.shadowMapSnapToPixelGrid);
     CHECK(cloud.shadowMapRaySampleMaxCount == 128.0f &&
@@ -606,6 +609,9 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
                                           "render.volumetric_cloud.apply_fog_on_all_pixel", "1"));
     REQUIRE(noAerialContext.AddAssignment(
         config::ConfigLayer::Session, "test",
+        "render.volumetric_cloud.soft_blending_distance_on_translucent", "2"));
+    REQUIRE(noAerialContext.AddAssignment(
+        config::ConfigLayer::Session, "test",
         "render.sky_light.real_time_capture.volumetric_cloud_resolution_divider", "4"));
     REQUIRE(noAerialContext.AddAssignment(
         config::ConfigLayer::Session, "test",
@@ -616,6 +622,7 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     CHECK(!overridden.aerialPerspectiveSampling && !overridden.applyFogLate &&
           overridden.applyFogOnAllPixel && overridden.highQualityAerialPerspective);
     CHECK(overridden.skyCaptureResolutionDivider == 4);
+    CHECK(overridden.softBlendingDistanceOnTranslucentKm == 2.0f);
     CHECK(overridden.skyCaptureShadowFromOpaque);
 }
 
@@ -1121,6 +1128,53 @@ TEST(Renderer_VolumetricCloudLayerReferenceAerialPerspective) {
     probe.calls = 0;
     (void)render::EvaluateVolumetricCloudLayerReference(input);
     CHECK(probe.calls == 0);
+}
+
+// 반투명 위 구름 칸(44.5f절 VC6h2 — UE TranslucentRendering.cpp:1238–1288): VRT view는 (1, soft,
+// UV 상한)이고 UV 상한은 구름 버퍼(⌈view / 2⌉) 크기 n의 (n − 0.51) / n이다. soft는 1e-4 아래로
+// 내려가지 않는다. VRT가 아니면 적용 0, UV 상한 1이다.
+TEST(Renderer_VolumetricCloudOnTranslucentConstants) {
+    render::VolumetricCloudSettings settings;
+    render::HeightFogConstants constants{};
+    render::ApplyVolumetricCloudOnTranslucent(constants, settings, IntVec2(200, 101), true);
+    CHECK(constants.cloudOnTranslucent.x == 1.0f && constants.cloudOnTranslucent.y == 0.5f);
+    // 크기 100 × 51이다.
+    CHECK(CloudNear(constants.cloudOnTranslucent.z, (100.0 - 0.51) / 100.0, 1.0e-6));
+    CHECK(CloudNear(constants.cloudOnTranslucent.w, (51.0 - 0.51) / 51.0, 1.0e-6));
+    settings.softBlendingDistanceOnTranslucentKm = 0.0f;
+    render::ApplyVolumetricCloudOnTranslucent(constants, settings, IntVec2(200, 101), true);
+    CHECK(constants.cloudOnTranslucent.y == 0.0001f);
+    settings.softBlendingDistanceOnTranslucentKm = 2.0f;
+    render::ApplyVolumetricCloudOnTranslucent(constants, settings, IntVec2(200, 101), false);
+    CHECK(constants.cloudOnTranslucent.x == 0.0f && constants.cloudOnTranslucent.y == 2.0f &&
+          constants.cloudOnTranslucent.z == 1.0f && constants.cloudOnTranslucent.w == 1.0f);
+    // 안개 없는 상수(NoHeightFogConstants)는 끈 칸이다.
+    CHECK(render::NoHeightFogConstants().cloudOnTranslucent.x == 0.0f);
+}
+
+// 반투명 위 구름 CPU 식(44.5f절 VC6h2 — UE GetCloudLuminanceTransmittanceOverFog): 표면이 구름 앞
+// 깊이보다 앞이면 안개 그대로, 뒤면 lerp((0, 0, 0, 1), 구름, 안쪽 거리 ÷ soft)를 안개 위에 덮는다.
+TEST(Renderer_VolumetricCloudOverTranslucentFog) {
+    const Vec4d fog(0.1, 0.2, 0.3, 0.5);
+    const Vec4d cloud(0.4, 0.6, 0.8, 0.25);
+    // 앞이거나 같은 깊이다.
+    const Vec4d front = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 1.5, 0.5);
+    CHECK(front.x == fog.x && front.y == fog.y && front.z == fog.z && front.w == fog.w);
+    const Vec4d same = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 2.0, 0.5);
+    CHECK(same.w == fog.w && same.x == fog.x);
+    // 다 덮음(안쪽 1 km ≥ soft 0.5): rgb = 구름 + 안개 × 구름 T, T = 구름 T × 안개 T다.
+    const Vec4d full = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 3.0, 0.5);
+    CHECK(CloudNear(full.x, 0.4 + 0.1 * 0.25) && CloudNear(full.y, 0.6 + 0.2 * 0.25) &&
+          CloudNear(full.z, 0.8 + 0.3 * 0.25) && CloudNear(full.w, 0.25 * 0.5));
+    // 반 덮음(안쪽 0.25 km): 위 = (구름 rgb / 2, 1 − (1 − 0.25) / 2)다.
+    const Vec4d half = render::VolumetricCloudOverTranslucentFog(fog, cloud, 2.0, 2.25, 0.5);
+    const double overT = 1.0 - 0.75 * 0.5;
+    CHECK(CloudNear(half.x, 0.2 + 0.1 * overT) && CloudNear(half.z, 0.4 + 0.3 * overT) &&
+          CloudNear(half.w, overT * 0.5));
+    // 구름 없는 버퍼(0, 0, 0, 1)는 덮어도 그대로다(dummy).
+    const Vec4d empty =
+        render::VolumetricCloudOverTranslucentFog(fog, Vec4d(0.0, 0.0, 0.0, 1.0), 0.0, 3.0, 0.5);
+    CHECK(CloudNear(empty.x, fog.x) && CloudNear(empty.w, fog.w));
 }
 
 } // namespace rocks::test

@@ -1984,6 +1984,7 @@ Result<void> Translator::Run() noexcept {
     out_.manipulatesTexCoords = false;
     out_.forwardScreenSpaceReflections = ForwardScreenSpaceReflectionUse::None;
     out_.contactShadows = false;
+    out_.cloudFogging = false;
     out_.dependencies.Clear();
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
@@ -2198,6 +2199,16 @@ Result<void> Translator::Run() noexcept {
     if (input_.traits.contactShadows && IsTranslucent(input_.traits.blendMode)) {
         out_.contactShadows = true;
         if (auto added = defines_.TryPushBack(IrDefine{"MATERIAL_CONTACT_SHADOWS", 1u}); !added) {
+            return added;
+        }
+    }
+
+    // 반투명 위 구름이다(Renderer 44.5f절 VC6h2 — UE MATERIAL_ENABLE_TRANSLUCENCY_CLOUD_FOGGING =
+    // bApplyCloudFogging, MaterialIRToHLSLTranslator.cpp:2607). 반투명 pass만 읽으므로 켠 반투명만
+    // 정의한다(엔진 셰이더 기본 0 — 다른 머티리얼 원문·쿠킹 키는 그대로).
+    if (input_.traits.applyCloudFogging && IsTranslucent(input_.traits.blendMode)) {
+        out_.cloudFogging = true;
+        if (auto added = defines_.TryPushBack(IrDefine{"MATERIAL_CLOUD_FOGGING", 1u}); !added) {
             return added;
         }
     }

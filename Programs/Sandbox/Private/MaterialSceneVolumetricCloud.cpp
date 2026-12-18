@@ -691,6 +691,11 @@ bool VolumetricCloudSceneHighQuality(VolumetricCloudSceneMode mode) noexcept {
            mode == VolumetricCloudSceneMode::CloudHighQualityFog;
 }
 
+bool VolumetricCloudSceneOnTranslucent(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudOnTranslucent ||
+           mode == VolumetricCloudSceneMode::CloudOnTranslucentSoft;
+}
+
 bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudAerialOff ||
            mode == VolumetricCloudSceneMode::CloudPerSample ||
