@@ -92,6 +92,18 @@ struct RenderLocalFogVolumeId {
     bool operator==(const RenderLocalFogVolumeId&) const noexcept = default;
 };
 
+// 장면 이종 볼륨 id다(slot + generation — Docs/Design/Renderer 47.5a절 HV1, 지역 안개 볼륨과 같은
+// 규칙).
+struct RenderHeterogeneousVolumeId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderHeterogeneousVolumeId&) const noexcept = default;
+};
+
 // 렌더 머티리얼 id다(렌더러의 머티리얼 표 — 장면들이 같이 쓴다, 23.4절).
 struct RenderMaterialId {
     SlotHandle slot;

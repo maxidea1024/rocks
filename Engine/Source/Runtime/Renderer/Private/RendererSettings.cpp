@@ -524,6 +524,82 @@ constinit CVar<float> VolumetricCloudLocalLightsShadowSampleCountVar =
               "(used between 0 and 128 — UE r.VolumetricCloud.LocalLights.ShadowSampleCount).")
         .Range(0.0f, 65504.0f);
 
+// 이종 볼륨(Renderer 47.5a절 HV1 — UE r.HeterogeneousVolumes.*, 기본값 같음)이다.
+constinit CVar<int32> HeterogeneousVolumesVar =
+    cvar::Var("render.heterogeneous_volumes", 1)
+        .Help("Heterogeneous volume components are rendered when this is not 0 (UE "
+              "r.HeterogeneousVolumes).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesAllowedVar =
+    cvar::Var("render.heterogeneous_volumes.allowed", 1)
+        .Help("Heterogeneous volumes are allowed on this platform or scalability level; 0 turns "
+              "them off whatever render.heterogeneous_volumes is (UE "
+              "r.HeterogeneousVolumes.Allowed).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesMaxStepCountVar =
+    cvar::Var("render.heterogeneous_volumes.max_step_count", HeterogeneousVolumeDefaultMaxStepCount)
+        .Help("Largest number of ray march steps per heterogeneous volume ray; the step grows "
+              "when the bounds diagonal needs more (UE r.HeterogeneousVolumes.MaxStepCount).")
+        .Range(1, 65536);
+
+constinit CVar<float> HeterogeneousVolumesStepSizeVar =
+    cvar::Var("render.heterogeneous_volumes.step_size", -1.0f)
+        .Help("Ray march step size in local units; 0 or less derives it from the voxel size (UE "
+              "r.HeterogeneousVolumes.StepSize).")
+        .Range(-1.0f, 1.0e6f);
+
+constinit CVar<float> HeterogeneousVolumesShadowStepSizeVar =
+    cvar::Var("render.heterogeneous_volumes.shadow_step_size", -1.0f)
+        .Help("Shadow ray march step size in local units; 0 or less derives it from the voxel "
+              "size (UE r.HeterogeneousVolumes.ShadowStepSize).")
+        .Range(-1.0f, 1.0e6f);
+
+constinit CVar<float> HeterogeneousVolumesMaxTraceDistanceVar =
+    cvar::Var("render.heterogeneous_volumes.max_trace_distance",
+              HeterogeneousVolumeDefaultMaxTraceDistance)
+        .Help("Largest view ray distance in centimeters through heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.MaxTraceDistance).")
+        .Range(0.0f, 1.0e9f);
+
+constinit CVar<float> HeterogeneousVolumesMaxShadowTraceDistanceVar =
+    cvar::Var("render.heterogeneous_volumes.max_shadow_trace_distance",
+              HeterogeneousVolumeDefaultMaxTraceDistance)
+        .Help("Largest shadow ray distance in centimeters through heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.MaxShadowTraceDistance).")
+        .Range(0.0f, 1.0e9f);
+
+constinit CVar<int32> HeterogeneousVolumesJitterVar =
+    cvar::Var("render.heterogeneous_volumes.jitter", 1)
+        .Help("Jitter the first ray march sample with blue noise (UE "
+              "r.HeterogeneousVolumes.Jitter).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesLightTypeDirectionalVar =
+    cvar::Var("render.heterogeneous_volumes.light_type.directional", 1)
+        .Help("Directional lights light heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.LightType.Directional).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesLightTypePointVar =
+    cvar::Var("render.heterogeneous_volumes.light_type.point", 1)
+        .Help("Point lights light heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.LightType.Point).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesLightTypeSpotVar =
+    cvar::Var("render.heterogeneous_volumes.light_type.spot", 1)
+        .Help("Spot lights light heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.LightType.Spot).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesLightTypeRectVar =
+    cvar::Var("render.heterogeneous_volumes.light_type.rect", 1)
+        .Help("Rect lights light heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.LightType.Rect).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1023,7 +1099,19 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudEmptySpaceSkippingStartTracingSliceBiasVar,
         renderer_settings_detail::VolumetricCloudEmptySpaceSkippingSampleCornersVar,
         renderer_settings_detail::VolumetricCloudEnableLocalLightsSamplingVar,
-        renderer_settings_detail::VolumetricCloudLocalLightsShadowSampleCountVar);
+        renderer_settings_detail::VolumetricCloudLocalLightsShadowSampleCountVar,
+        renderer_settings_detail::HeterogeneousVolumesVar,
+        renderer_settings_detail::HeterogeneousVolumesAllowedVar,
+        renderer_settings_detail::HeterogeneousVolumesMaxStepCountVar,
+        renderer_settings_detail::HeterogeneousVolumesStepSizeVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowStepSizeVar,
+        renderer_settings_detail::HeterogeneousVolumesMaxTraceDistanceVar,
+        renderer_settings_detail::HeterogeneousVolumesMaxShadowTraceDistanceVar,
+        renderer_settings_detail::HeterogeneousVolumesJitterVar,
+        renderer_settings_detail::HeterogeneousVolumesLightTypeDirectionalVar,
+        renderer_settings_detail::HeterogeneousVolumesLightTypePointVar,
+        renderer_settings_detail::HeterogeneousVolumesLightTypeSpotVar,
+        renderer_settings_detail::HeterogeneousVolumesLightTypeRectVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -1063,6 +1151,24 @@ VolumetricFogSettings VolumetricFogSettingsFromCVars() noexcept {
     settings.offsetThresholdToAcceptDepthOffset =
         VolumetricFogOffsetThresholdToAcceptDepthOffsetVar.Get();
     settings.filteringQuality = static_cast<uint32>(VolumetricFogFilteringQualityVar.Get());
+    return settings;
+}
+
+HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    HeterogeneousVolumeSettings settings;
+    settings.enabled =
+        HeterogeneousVolumesVar.Get() != 0 && HeterogeneousVolumesAllowedVar.Get() != 0;
+    settings.maxStepCount = HeterogeneousVolumesMaxStepCountVar.Get();
+    settings.stepSize = HeterogeneousVolumesStepSizeVar.Get();
+    settings.shadowStepSize = HeterogeneousVolumesShadowStepSizeVar.Get();
+    settings.maxTraceDistance = HeterogeneousVolumesMaxTraceDistanceVar.Get();
+    settings.maxShadowTraceDistance = HeterogeneousVolumesMaxShadowTraceDistanceVar.Get();
+    settings.jitter = HeterogeneousVolumesJitterVar.Get() != 0;
+    settings.lightTypeDirectional = HeterogeneousVolumesLightTypeDirectionalVar.Get() != 0;
+    settings.lightTypePoint = HeterogeneousVolumesLightTypePointVar.Get() != 0;
+    settings.lightTypeSpot = HeterogeneousVolumesLightTypeSpotVar.Get() != 0;
+    settings.lightTypeRect = HeterogeneousVolumesLightTypeRectVar.Get() != 0;
     return settings;
 }
 

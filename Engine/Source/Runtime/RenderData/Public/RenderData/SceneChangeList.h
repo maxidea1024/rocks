@@ -11,6 +11,7 @@
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
+#include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
@@ -151,6 +152,11 @@ struct SceneChangeList {
     Span<const RenderLocalFogVolumeId> localFogVolumeRemoves;
     Span<const RenderLocalFogVolumeAdd> localFogVolumeAdds;
     Span<const RenderLocalFogVolumeUpdate> localFogVolumeUpdates;
+    // 이종 볼륨(Docs/Design/Renderer 47.5a절 HV1 — 지역 안개 볼륨 다음에 제거 → 추가 → 값 교체
+    // 순으로 적용, 변환도 값 교체로 온다)이다.
+    Span<const RenderHeterogeneousVolumeId> heterogeneousVolumeRemoves;
+    Span<const RenderHeterogeneousVolumeAdd> heterogeneousVolumeAdds;
+    Span<const RenderHeterogeneousVolumeUpdate> heterogeneousVolumeUpdates;
     // 참이면 skyLight로 장면 sky light 값을 바꾼다(present 거짓이면 없앰).
     bool skyLightChanged = false;
     RenderSkyLightDesc skyLight;

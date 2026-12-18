@@ -15,6 +15,7 @@
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderDecalTable.h>
+#include <Renderer/RenderHeterogeneousVolumeTable.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
 
@@ -337,6 +338,15 @@ public:
         return localFogVolumes_;
     }
 
+    // 장면 이종 볼륨 표다(47.5a절 HV1 — 렌더러가 지역 안개 볼륨 뒤에 Apply한다).
+    RenderHeterogeneousVolumeTable& HeterogeneousVolumes() noexcept {
+        return heterogeneousVolumes_;
+    }
+
+    const RenderHeterogeneousVolumeTable& HeterogeneousVolumes() const noexcept {
+        return heterogeneousVolumes_;
+    }
+
     // 장면 capture sky light의 계획 값이다(30.3절 RS7b5c2 — Renderer가 쓴다).
     SkySceneCaptureState& SkySceneCapture() noexcept {
         return skySceneCapture_;
@@ -467,6 +477,7 @@ private:
     ReflectionCaptureTable captures_;
     RenderDecalTable decals_;
     RenderLocalFogVolumeTable localFogVolumes_;
+    RenderHeterogeneousVolumeTable heterogeneousVolumes_;
     SkySceneCaptureState skySceneCapture_;
     uint32 liveCount_ = 0;
     uint64 lastFrame_ = 0;

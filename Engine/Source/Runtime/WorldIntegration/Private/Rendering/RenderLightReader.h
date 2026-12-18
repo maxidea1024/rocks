@@ -31,6 +31,8 @@ enum class RenderLightRole : uint8 {
     LocalFogVolume,
     // 볼륨 구름(장면에 하나 — 가장 최근 것, Renderer 44.5a절 VC1).
     VolumetricCloud,
+    // 이종 볼륨(Renderer 47.5a절 HV1 — RenderHeterogeneousVolumeDesc로 보낸다).
+    HeterogeneousVolume,
     // 보내지 않는다(rect — RS9, Plane 반사 capture — RS-T18).
     Unsupported,
     // 광원 컴포넌트가 아니거나 사라졌다.
@@ -47,6 +49,8 @@ struct RenderLightRead {
     render::RenderReflectionCaptureDesc capture;
     render::RenderLocalFogVolumeDesc localFogVolume;
     render::RenderVolumetricCloudDesc cloud;
+    // 이종 볼륨 값이다(material은 장면 연결이 채운다).
+    render::RenderHeterogeneousVolumeDesc heterogeneousVolume;
     // Unsupported가 Plane 반사 capture인가다(거짓이면 rect — 알림 문구가 다르다).
     bool planeReflectionCapture = false;
     // 광원이 지정 texture를 쓰는가, 그 에셋과 요구 차원이다: Sky·ReflectionCapture의 지정 cube
@@ -60,7 +64,8 @@ struct RenderLightRead {
     AssetId profileTexture{};
     // 머티리얼 에셋이다(없으면 null): local 광원의 광원 함수 머티리얼(Renderer 32.14.7절 RS9e4 —
     // 장면 연결이 LightFunction 영역 Ready 머티리얼만 desc.lightFunctionMaterial에 싣는다)과 볼륨
-    // 구름 머티리얼(44.5a절 VC1 — Ready 머티리얼만 cloud.material에 싣는다)이다.
+    // 구름 머티리얼(44.5a절 VC1 — Ready 머티리얼만 cloud.material에 싣는다)과 이종 볼륨
+    // 머티리얼(47.5a절 HV1 — Ready 머티리얼만 heterogeneousVolume.material에 싣는다)이다.
     AssetId material{};
 };
 

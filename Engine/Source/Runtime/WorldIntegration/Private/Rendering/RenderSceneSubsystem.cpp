@@ -58,7 +58,8 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       freePrimitives_(allocator), instanceGenerations_(allocator), freeInstances_(allocator),
       removes_(allocator), lights_(allocator), freeLights_(allocator),
       lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
-      captureRemoves_(allocator), localFogVolumeRemoves_(allocator), visualizers_(allocator),
+      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
+      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator),
       freeVisualizers_(allocator), visualizerLines_(allocator), visualizerTriangles_(allocator),
       visualizerSprites_(allocator) {
 }
@@ -872,6 +873,14 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
             // 제거를 잃으면 렌더러에 볼륨이 남는다 — 계약을 지킬 수 없다.
             Log::Fatal(LogRenderScene, "Render scene could not queue a local fog volume removal");
         }
+    } else if (light->addSent &&
+               light->role == static_cast<uint8>(RenderLightRole::HeterogeneousVolume)) {
+        if (!heterogeneousVolumeRemoves_.TryPushBack(
+                render::RenderHeterogeneousVolumeId{light->id.slot})) {
+            // 제거를 잃으면 렌더러에 볼륨이 남는다 — 계약을 지킬 수 없다.
+            Log::Fatal(LogRenderScene,
+                       "Render scene could not queue a heterogeneous volume removal");
+        }
     } else if (light->addSent && !lightRemoves_.TryPushBack(light->id)) {
         // 제거를 잃으면 렌더러에 광원이 남는다 — 계약을 지킬 수 없다.
         Log::Fatal(LogRenderScene, "Render scene could not queue a light removal");
@@ -1043,9 +1052,11 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
         // rect light의 source texture(32.14.5절 RS9e2c)와 local 광원의 IES profile(32.14.6절
         // RS9e3)도 같은 길로 잡는다.
         const bool local = light.role == static_cast<uint8>(RenderLightRole::Light);
-        // 볼륨 구름은 머티리얼만 잡는다(44.5a절 VC1).
+        // 볼륨 구름(44.5a절 VC1)과 이종 볼륨(47.5a절 HV1)은 머티리얼만 잡는다.
         const bool cloud = light.role == static_cast<uint8>(RenderLightRole::VolumetricCloud);
-        if (!light.live || (!sky && !capture && !local && !cloud) ||
+        const bool volume =
+            light.role == static_cast<uint8>(RenderLightRole::HeterogeneousVolume);
+        if (!light.live || (!sky && !capture && !local && !cloud && !volume) ||
             (light.texturePrepared && !light.valuesDirty)) {
             continue;
         }
@@ -1098,7 +1109,7 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
 
         // 광원 함수 머티리얼(32.14.7절 RS9e4)과 구름 머티리얼(44.5a절 VC1)도 같은 규칙으로 잡는다.
         LightMaterialUse& function = light.material;
-        const AssetId wantedMaterial = local || cloud ? read.material : AssetId{};
+        const AssetId wantedMaterial = local || cloud || volume ? read.material : AssetId{};
         if (wantedMaterial == function.material) {
             continue;
         }
@@ -1121,7 +1132,10 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
             Log::Warning(LogRenderScene,
                          "{Kind} material {Asset} could not be requested ({Error}); it is sent "
                          "without that material",
-                         cloud ? "Volumetric cloud" : "Light function", wantedMaterial,
+                         cloud    ? "Volumetric cloud"
+                         : volume ? "Heterogeneous volume"
+                                  : "Light function",
+                         wantedMaterial,
                          ErrorCodeName(used.Error()));
             continue;
         }
@@ -1158,7 +1172,9 @@ RenderSceneSubsystem::ResolveLightMaterial(Light& light, const RenderLightRead& 
                          "{Kind} material {Asset} could not be used ({Error}); it is drawn "
                          "without that material",
                          read.role == RenderLightRole::VolumetricCloud ? "Volumetric cloud"
-                                                                       : "Light function",
+                         : read.role == RenderLightRole::HeterogeneousVolume
+                             ? "Heterogeneous volume"
+                             : "Light function",
                          use.material, ErrorCodeName(info.error));
         }
 
@@ -1484,6 +1500,90 @@ RenderSceneSubsystem::BuildLocalFogVolumeChanges(FrameArena& arena,
     return Result<void>::Success();
 }
 
+Result<void>
+RenderSceneSubsystem::BuildHeterogeneousVolumeChanges(FrameArena& arena,
+                                                      render::SceneChangeList& out) noexcept {
+    constexpr uint8 VolumeRole = static_cast<uint8>(RenderLightRole::HeterogeneousVolume);
+    usize addCount = 0;
+    usize updateCount = 0;
+    for (const Light& light : lights_) {
+        if (!light.live || light.role != VolumeRole) {
+            continue;
+        }
+
+        addCount += light.addSent ? 0u : 1u;
+        updateCount += light.addSent && (light.valuesDirty || light.transformDirty) ? 1u : 0u;
+    }
+
+    auto adds = arena.TryNewArray<render::RenderHeterogeneousVolumeAdd>(addCount);
+    auto updates = arena.TryNewArray<render::RenderHeterogeneousVolumeUpdate>(updateCount);
+    auto removes = CopyToArena<render::RenderHeterogeneousVolumeId>(
+        arena, heterogeneousVolumeRemoves_.View());
+    if (!adds || !updates || !removes) {
+        return Result<void>::Failure(!adds      ? adds.Error()
+                                     : !updates ? updates.Error()
+                                                : removes.Error());
+    }
+
+    usize add = 0;
+    usize update = 0;
+    for (Light& light : lights_) {
+        if (!light.live || light.role != VolumeRole) {
+            continue;
+        }
+
+        const bool needsAdd = !light.addSent;
+        const bool needsUpdate = light.addSent && (light.valuesDirty || light.transformDirty);
+        if (!needsAdd && !needsUpdate) {
+            continue;
+        }
+
+        const RenderLightRead read = ReadRenderLight(*world_, light.component);
+        if (read.role != RenderLightRole::HeterogeneousVolume) {
+            if (!light.readReported) {
+                light.readReported = true;
+                Log::Warning(LogRenderScene, "A heterogeneous volume component could not be read; "
+                                             "the volume is not sent");
+            }
+
+            continue;
+        }
+
+        // 머티리얼이 올라오는 중이면 값을 아직 보내지 않는다(광원 함수 머티리얼과 같다 — 표지를
+        // 그대로 둔다).
+        render::RenderHeterogeneousVolumeDesc desc = read.heterogeneousVolume;
+        const LightTextureState material = ResolveLightMaterial(light, read, desc.material);
+        if (material == LightTextureState::Loading) {
+            ++pendingTextures_;
+            continue;
+        }
+
+        light.material.inFlight =
+            material == LightTextureState::Ready ? light.material.material : AssetId{};
+        light.material.hasInFlight = true;
+        const render::RenderHeterogeneousVolumeId id{light.id.slot};
+        if (needsAdd) {
+            adds.Value()[add++] = render::RenderHeterogeneousVolumeAdd{id, desc};
+            light.addInFlight = true;
+        } else {
+            updates.Value()[update++] = render::RenderHeterogeneousVolumeUpdate{id, desc};
+            light.valuesInFlight = light.valuesDirty;
+            light.transformInFlight = light.transformDirty;
+        }
+
+        light.valuesDirty = false;
+        light.transformDirty = false;
+    }
+
+    heterogeneousVolumeRemovesInFlight_ = heterogeneousVolumeRemoves_.Size();
+    out.heterogeneousVolumeAdds =
+        Span<const render::RenderHeterogeneousVolumeAdd>(adds.Value().Data(), add);
+    out.heterogeneousVolumeUpdates =
+        Span<const render::RenderHeterogeneousVolumeUpdate>(updates.Value().Data(), update);
+    out.heterogeneousVolumeRemoves = removes.Value();
+    return Result<void>::Success();
+}
+
 Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                                                      render::SceneChangeList& out) noexcept {
     ResolveLights();
@@ -1620,6 +1720,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
 
     if (auto fogVolumes = BuildLocalFogVolumeChanges(arena, out); !fogVolumes) {
         return fogVolumes;
+    }
+
+    if (auto volumes = BuildHeterogeneousVolumeChanges(arena, out); !volumes) {
+        return volumes;
     }
 
     lightRemovesInFlight_ = lightRemoves_.Size();
@@ -1815,11 +1919,19 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         }
 
         localFogVolumeRemoves_ = Move(keptFogVolumes);
+        Array<render::RenderHeterogeneousVolumeId> keptVolumes(allocator_);
+        for (usize index = heterogeneousVolumeRemovesInFlight_;
+             index < heterogeneousVolumeRemoves_.Size(); ++index) {
+            (void)keptVolumes.TryPushBack(heterogeneousVolumeRemoves_[index]);
+        }
+
+        heterogeneousVolumeRemoves_ = Move(keptVolumes);
     }
 
     lightRemovesInFlight_ = 0;
     captureRemovesInFlight_ = 0;
     localFogVolumeRemovesInFlight_ = 0;
+    heterogeneousVolumeRemovesInFlight_ = 0;
     skyInFlight_ = false;
     fogInFlight_ = false;
     atmosphereInFlight_ = false;
@@ -1851,6 +1963,8 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     captureRemovesInFlight_ = 0;
     localFogVolumeRemoves_.Clear();
     localFogVolumeRemovesInFlight_ = 0;
+    heterogeneousVolumeRemoves_.Clear();
+    heterogeneousVolumeRemovesInFlight_ = 0;
     skyDirty_ = false;
     skyInFlight_ = false;
     fogDirty_ = false;

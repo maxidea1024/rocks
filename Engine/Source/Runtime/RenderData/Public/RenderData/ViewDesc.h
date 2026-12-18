@@ -156,6 +156,9 @@ struct ViewDesc {
     // 산란 후처리를 하는가(UE show flag SubsurfaceScattering)다. 거짓이면 산란 켬 view도 setup·
     // 합성곱 없이 재합성만 한다(Bypass — 에디터 보기 메뉴·시험).
     bool subsurfaceScatteringPass = true;
+    // 이종 볼륨을 그리는가(UE show flag HeterogeneousVolumes — Renderer 47.5a절 HV1)다. 거짓이면
+    // 그 view에 이종 볼륨이 없다(에디터 보기 메뉴·시험).
+    bool heterogeneousVolumes = true;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;
