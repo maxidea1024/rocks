@@ -2690,6 +2690,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::sourcePath",
+      "id": "126097a727994aa2bbb8457e08676d6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ViewModelBinding::targetField",
       "id": "2f3f69b8736c4d64acc7a4dc003d83af",
       "aliases": [],
