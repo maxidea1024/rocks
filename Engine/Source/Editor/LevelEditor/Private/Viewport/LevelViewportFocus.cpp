@@ -4,9 +4,9 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
-#include <World/Actor.h>
-#include <World/Primitives/PrimitiveComponent.h>
-#include <World/SceneComponent.h>
+#include <World/Actor.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 namespace rocks::editor {
