@@ -64,7 +64,8 @@ viewport에서 섹션을 고르고 오른쪽 클릭하면 섹션 메뉴가 열�
       - `ImportLodToClothing`이 섹션으로 천 LOD를 만들어 `TargetLod`에 더하거나 바꾼다.
       - `bRemapParameters`이고 `TargetLod > 0`이면 바꾸기라도 앞 LOD(`TargetLod − 1`)의 마스크를 새 시뮬레이션 메시로 옮긴다(`ClothingAssetFactory.cpp` 290–293행, `ClothingMeshUtils::FVertexParameterMapper`).
       - remap 없이 바꾸면 옛 마스크(정점 수가 다름)가 남고 MaxDistance map이 하나 더 붙는다.
-      - 메뉴 경로는 메시 LOD = `TargetLod`의 섹션 바인딩을 끊었다가 다시 묶는다(`SkeletalMeshEditor.cpp` 900–930행). Transaction은 없다.
+      - 메뉴 경로는 `bRemapParameters`일 때만, 메시 LOD = `TargetLod`에서 그 천에 이미 묶인 섹션과 옛 천 LOD를 기억해 두고 바인딩을 끊었다가 가져온 뒤 같은 섹션·같은 천 LOD로 다시 묶는다(`SkeletalMeshEditor.cpp` 899–932행 — 렌더 매핑 다시 계산용). 원본 섹션은 묶지 않고, remap이 아니면 바인딩을 건드리지 않는다. Transaction은 없다.
+      - 하위 설정 판은 AssetName·PhysicsAsset만 숨기고 Remove From Mesh는 보인다(`Persona/Private/SCreateClothingSettingsPanel.cpp` 309–322행). 메뉴 경로는 가져오기 전에 섹션을 끈다(884–891행 — 가져오기가 실패해도 꺼진 채 남는다).
 3. **LOD 묶음**: "Generate section {1} up to LOD {0}"(섹션을 낮은 LOD까지 만들기).
 
 ### 1.5 Clothing 탭과 칠하기(`ED/ClothPainter`)

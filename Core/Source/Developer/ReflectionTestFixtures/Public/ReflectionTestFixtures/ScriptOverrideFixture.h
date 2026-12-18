@@ -1,11 +1,16 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
+#include <Object/ObjectRefs.h>
+#include <ReflectionTestFixtures/FunctionFixture.h>
+#include <ReflectionTestFixtures/ScriptStructFixture.h>
 
 // Sparks 재정의 가능 함수(ROCKS_FUNCTION(ScriptOverridable) — Docs/Design/ScriptRuntime/
 // 40-EI10-Plan.ko.md 33.6절 a-D7) fixture다. 메타 컴파일러가 클래스마다 대리 클래스
@@ -29,17 +34,21 @@ protected:
 
 // 본문 있는 재정의 가능 함수를 모양별로 가진 확장 클래스다. C++ 구현은 calls를 올리고 받은 값을
 // 남긴다(시험이 C++ 구현이 돌았는지 본다). Reset은 private 가상 함수, Probe는 interface 함수의
-// 재정의 가능 override(C++ 구현은 값의 세 배)다.
+// 재정의 가능 override(C++ 구현은 값의 세 배)다. Deepen부터 Partner까지는 결과 모양마다 하나씩
+// 둔 함수로 Sparks 재정의 변환(ScriptRuntime 44장 33.10절 d-D7 — 엔진 struct·float32·enum·수학
+// 미러·Optional·Buf Result·`Result<void>`·객체 참조)을 본다. C++ 구현은 모두 calls를 올린다.
 ROCKS_CLASS(ScriptExtensible)
 class ScriptOverrideBase : public Object, public IScriptOverrideProbe {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit ScriptOverrideBase(Allocator& allocator) noexcept : lastText(allocator) {
+    explicit ScriptOverrideBase(Allocator& allocator) noexcept
+        : lastText(allocator), allocator_(&allocator) {
     }
 
     ROCKS_PROPERTY() int32 calls = 0;
-    ROCKS_PROPERTY() int32 lastValue = 0;
+    // Sparks 재정의가 쓰는 엔진 필드다(쓰기 통지 — 재정의 안의 reload 거부 시험).
+    ROCKS_PROPERTY(Notify, ScriptWritable) int32 lastValue = 0;
     ROCKS_PROPERTY() String lastText;
 
     ROCKS_FUNCTION(ScriptOverridable) virtual void Ping(int32 value) noexcept {
@@ -86,6 +95,71 @@ public:
         return value * 3;
     }
 
+    // value의 depth를 하나 올리고 tag를 그대로 둔 사본이다.
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual ScriptInner Deepen(const ScriptInner& value) noexcept {
+        ++calls;
+        ScriptInner made(*allocator_);
+        made.depth = value.depth + 1;
+        static_cast<void>(made.tag.TryAssign(value.tag.View()));
+        return made;
+    }
+
+    // value의 두 배다.
+    ROCKS_FUNCTION(ScriptOverridable) virtual float Scale(float value) noexcept {
+        ++calls;
+        return value * 2.0f;
+    }
+
+    // value가 음수면 Plain, 아니면 Doubled다.
+    ROCKS_FUNCTION(ScriptOverridable) virtual CallMode Mode(int32 value) noexcept {
+        ++calls;
+        return value < 0 ? CallMode::Plain : CallMode::Doubled;
+    }
+
+    // value의 두 배다.
+    ROCKS_FUNCTION(ScriptOverridable) virtual Vec3 Aim(const Vec3& value) noexcept {
+        ++calls;
+        return value * 2.0f;
+    }
+
+    // value 그대로다(늘 있음).
+    ROCKS_FUNCTION(ScriptOverridable) virtual Optional<int32> Find(int32 value) noexcept {
+        ++calls;
+        return Optional<int32>(value);
+    }
+
+    // 글자 "native"다. 음수면 NotFound다.
+    ROCKS_FUNCTION(ScriptOverridable) virtual Result<String> Label(int32 value) noexcept {
+        ++calls;
+        if (value < 0) {
+            return Result<String>::Failure(ErrorCode::NotFound);
+        }
+
+        String text(*allocator_);
+        if (auto assigned = text.TryAssign("native"); !assigned) {
+            return Result<String>::Failure(assigned.Error());
+        }
+
+        return Result<String>::Success(Move(text));
+    }
+
+    // code가 0이 아니면 그 ErrorCode로 실패한다.
+    ROCKS_FUNCTION(ScriptOverridable) virtual Result<void> Apply(int32 code) noexcept {
+        ++calls;
+        if (code != 0) {
+            return Result<void>::Failure(static_cast<ErrorCode>(code));
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 짝 객체다(C++ 구현은 null).
+    ROCKS_FUNCTION(ScriptOverridable) virtual WeakObjectRef<ScriptOverrideBase> Partner() noexcept {
+        ++calls;
+        return WeakObjectRef<ScriptOverrideBase>();
+    }
+
     // C++에서 Reset을 부르는 공개 진입점이다(가상 호출 — 대리면 재정의 판정을 지난다).
     void CallReset() noexcept {
         Reset();
@@ -96,6 +170,8 @@ private:
         ++calls;
         lastValue = 0;
     }
+
+    ROCKS_NATIVE() Allocator* allocator_;
 };
 
 // 순수 가상 재정의 가능 함수만 가진 추상 확장 클래스다. 생성자는 protected다(대리가 부른다).
@@ -162,9 +238,9 @@ public:
     }
 };
 
-// Sparks 재정의 변환이 없는 결과 모양이다(ScriptRuntime 44장 33.10.2 d-D3 (d)): Array 결과를
-// 재정의한 Sparks class는 등록이 Unsupported로 거부한다(객체 참조를 담은 struct 결과는 리플렉션이
-// RMC2704로 막는다).
+// Sparks 재정의 변환이 없는 결과 모양이다(ScriptRuntime 44장 33.10.2 d-D3 (d)): Array 결과와
+// `Optional<엔진 struct>` 결과를 재정의한 Sparks class는 등록이 Unsupported로 거부한다(객체 참조를
+// 담은 struct 결과는 리플렉션이 RMC2704로 막는다).
 ROCKS_CLASS(ScriptExtensible)
 class ScriptOverrideShapes : public Object {
     ROCKS_GENERATED_BODY()
@@ -175,6 +251,10 @@ public:
 
     ROCKS_FUNCTION(ScriptOverridable) virtual Array<int32> List() noexcept {
         return Array<int32>(*allocator_);
+    }
+
+    ROCKS_FUNCTION(ScriptOverridable) virtual Optional<ScriptInner> Spare() noexcept {
+        return Optional<ScriptInner>();
     }
 
 private:

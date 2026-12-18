@@ -12,17 +12,17 @@
   - 오류는 `Result`와 `MeshDiagnostic`(천 검증과 같은 issue 체계)이다.
 - **MXC2 섹션에서 천 만들기 `CreateClothFromSection`**(UE `CreateFromSkeletalMesh`·`ImportToLodInternal` — 1.6절):
   1. 인자: 메시, 메시 LOD, 섹션, 설정 `ClothFromSectionSettings{name, removeFromMesh, physicsAsset}`(UE `FSkeletalMeshClothBuildParams`의 Basic·Collision 칸).
-  2. 그 LOD에 원본이 없으면(축소로 만든 LOD — 원본 기록이 없음) 실패다. 빌드할 원천 섹션이 없다.
+  2. 그 LOD의 빌드 입력은 쿠킹과 같이 고른다(5.2절 — 생성 LOD는 baked가 있으면 baked, 없으면 축소 없이 원본). 원본이 없는 LOD(`hasSource` 거짓 — 쿠킹도 빼는 LOD)면 실패다.
   3. 그 LOD를 쿠킹과 같은 입력으로 빌드한다(`BuildSkinnedMeshLod` — source·baked 고르기도 쿠킹과 같다). 단 가중치는 메시 설정과 상관없이 고정밀(`useHighPrecisionSkinWeights` 참 — 합 65535)로 빌드한다. UE가 양자화 전 16비트 가중치를 쓰기 때문이다. 섹션 k는 빌드 결과 섹션 k의 연속 정점 범위다(MeshAnimationAssets 6.5절 18).
   4. 이미 그 섹션에 바인딩이 있으면 실패다(UE `HasClothingData`).
   5. 용접·정점 값·index·넓이 0 삼각형 거부는 1.6절 3·6 그대로다. 문턱은 UE 값(위치 거리² ≤ 1e-16, 외적 길이² ≤ 1e-8)이다. 법선은 빌드 결과 법선이다.
   6. 영향: 정점의 영향 칸을 앞에서부터 가중치가 0이 아닌 동안 돈다. 영향 본은 빌드 bone map → 메시 본 → 이름이다. 이름을 `usedBoneNames`에 중복 없이 더한 번호와 가중치(빌드 가중치 / 65535)를 쓴다. 남은 칸은 `(ClothUnusedBoneSlot, 0)`이다(천 2.8절 정규화). `maxBoneWeights`는 섹션 정점의 최대 영향 수다.
   7. 대상 LOD의 활성 본으로 올라가기(UE 부모 사슬)는 Rocks 필요 본이 메시 본 전체라(6.5절 11) 지금은 하지 않는다. LOD 본 빼기가 생기면 UE처럼 부모로 올라간다.
   8. 칠한 map에 MaxDistance 하나(값 0 — 모두 고정, `enabled` 참)를 둔다. 설정은 기본값(`ClothConfig`·`ClothSharedConfig`)이다. 공유 설정은 메시에 이미 천이 있으면 첫 천의 값을 복사한다(CX9b 규칙 — 메시 안 공유 설정은 하나다).
-  9. 이름: 앞뒤 공백 자르기 → UE `SanitizeObjectName`과 같은 정리 → 메시 안 고유화다. 고유화는 결정적으로 한다: 이름이 겹치면 `_1`, `_2`, … 중 가장 작은 빈 접미를 붙인다. 비교는 `ValidateClothingSet`과 같은 Name 비교다. 이름 바꾸기(MXC3)도 같은 규칙이다.
-  10. `lodMap`은 메시 LOD 수 길이로 모두 `ClothNoLod`다(묶지 않는다 — UE와 같이 Apply가 따로다). `usedBoneIndices`는 본 이름으로 다시 찾는다(`RefreshBoneMapping`과 같은 규칙, 없는 본은 0 — 재임포트 보존의 `RemapKeptClothBones`와 공용). `referenceBoneIndex`는 0이고, 묶을 때 계산한다(MXC3 `BindCloth`).
+  9. 이름: UE `SanitizeObjectName`과 같은 정리 → 메시 안 고유화다(앞뒤 공백 자르기는 이름 바꾸기만 — UE와 같음, None 거부 — 5.4절 8). 고유화는 결정적으로 한다: 이름이 겹치면 `_1`, `_2`, … 중 가장 작은 빈 접미를 붙인다. 비교는 `ValidateClothingSet`과 같은 Name 비교다. 이름 바꾸기(MXC3)도 같은 규칙이다.
+  10. `lodMap`은 메시 LOD 수 길이로 모두 `ClothNoLod`다(묶지 않는다 — UE와 같이 Apply가 따로다). `usedBoneIndices`는 본 이름으로 다시 찾는다(공용 `ResolveClothUsedBones` — UE `RefreshBoneMapping`, 없는 본은 0). `referenceBoneIndex`는 0이고, 묶을 때 계산한다(MXC3 `BindCloth`).
   11. `removeFromMesh`면 그 섹션을 그리기에서 뺀다(UE `RemoveMeshSection` = 섹션 사용자 자료 `bDisabled`). 자리는 MXC15다.
-  12. 프로젝트 설정 시뮬레이션 정점 예산(UE `ClothSettings.LODVertexBudget`)을 넘으면 Warning만 한다. 설정 자리는 천 시뮬레이션 프로젝트 설정이다.
+  12. 시뮬레이션 정점 예산(UE 에디터 ini `[ClothSettings] LODVertexBudget`)을 넘으면 Warning만 한다. Rocks도 에디터 설정의 같은 키다(5.4절 9).
 - **MXC3 나머지 연산과 Transaction 제목.** UE 글이 있으면 그대로 쓴다. "Rocks"라고 적은 것은 UE가 Transaction 없이 고치는 동작에 Rocks가 붙인 제목이다(3.2절 4).
 
   | 함수 | UE | Transaction 제목 |
@@ -35,34 +35,34 @@
   | `RenameCloth` | 칸 안 이름 바꾸기(MXC2 9 규칙) | Rename Clothing Data. |
   | `DeleteLastClothLod` | 마지막 LOD 지우기(그 LOD를 가리키는 `lodMap`·바인딩도 지움). LOD가 하나뿐이면 실패 | Delete the last Clothing Data LOD. |
   | `CopyClothFrom`(다른 메시의 천) | Add Clothing(`CreateFromSourceAsset`) | Creating clothing asset from another asset. |
-  | `RebuildClothMasks` | Rebuild Asset Parameter Masks | Rebuild Asset Parameter Masks(Rocks — 메뉴 글) |
+  | `RebuildClothMasks` | Rebuild Asset Parameter Masks — LOD n 마스크를 LOD n+1 정점으로 옮겨 차례로 덮어씀(`FVertexParameterMapper`, LOD 둘 이상, MX7) | Rebuild Asset Parameter Masks(Rocks — 메뉴 글) |
   | `AddClothMask` | 새 마스크(이름 "New Mask", 대상 None, 값 0) | Add a Mask(Rocks — 버튼 도움말) |
   | `DeleteClothMask` | 마스크 지우기 | Delete clothing parameter mask.(Rocks — 메뉴 도움말) |
   | `RenameClothMask` | 칸 안 이름 바꾸기 | Rename Mask(Rocks) |
   | `SetClothMaskTarget` | 대상 고르기 — None이면 그 마스크를 끔 | Set clothing parameter mask target.(Rocks — 메뉴 도움말) |
   | `SetClothMaskEnabled` | 켜기 — 켜면 같은 대상의 다른 마스크를 끔 | Enable Mask(Rocks) |
-  | `CopyClothMask`(다른 마스크에서) | Copy From Mask | Copy From Mask(Rocks — 메뉴 글) |
+  | `CopyClothMask`(다른 마스크에서) | Copy From Mask | Copy Mask.(UE `SClothAssetSelector.cpp` 692행) |
   | `CopyClothMaskFromVertexColor`(채널 R·G·B·A 기본 R, 배율 기본 1) | Copy From Vertex Color — 값 = 채널 / 255 × 배율 | Copy From Vertex Color(Rocks — 메뉴 글) |
   | 칠하기 한 획 | `FClothPaintTool_*` | Painting Cloth Property Values |
   | Gradient 적용 | `ApplyGradient` | Apply gradient |
   | `SmoothClothMask`(전체) | Smooth Mesh 버튼 | Smooth Mesh(Rocks — 버튼 글) |
 
   - `BindCloth` 규칙(UE `BindToSkeletalMesh`):
-    - 천 LOD가 있어야 한다.
-    - 그 천 LOD가 이미 다른 메시 LOD에 매핑돼 있으면 실패다. 알림 "Failed to bind clothing asset {0} LOD{1} as LOD{2} is already mapped to mesh LOD{3}."(UE 글).
-    - 그 메시 LOD에 이 천이 이미 매핑돼 있으면 알림 없이 실패한다(UE와 같음).
-    - 성공하면 `lodMap[메시 LOD] = 천 LOD`, 섹션 바인딩을 더하고 기준 본을 다시 계산한다(UE `CalculateReferenceBoneIndex` — 쓰는 본의 공통 조상).
+    - 천 LOD가 있어야 한다(없으면 UE 알림 `Error_NoClothingLod`).
+    - 그 천 LOD가 `lodMap`의 어느 칸에든(이 메시 LOD 포함) 있으면 실패다. 알림 "Failed to bind clothing asset {0} LOD{1} as LOD{2} is already mapped to mesh LOD{3}."(UE 글).
+    - `lodMap[메시 LOD]`가 다른 천 LOD를 가리키면 알림 없이 실패한다(UE와 같음).
+    - 성공하면 `lodMap[메시 LOD] = 천 LOD`, 섹션 바인딩을 더하고 기준 본을 다시 계산한다(공용 `ClothReferenceBone` — UE `CalculateReferenceBoneIndex`, 모든 LOD 가중 본의 가장 깊은 공통 조상).
     - 렌더 매핑(UE `MeshToMeshData`)은 Rocks에서 쿠킹이 만든다(천 시뮬레이션 7장)라 여기서 하지 않는다.
   - 실패 알림은 UE가 알림을 띄우는 경우에만 UE 글 그대로 Warning 알림으로 띄운다(Strata 27장 알림).
   - `CreateClothLodFromSection`(UE 1.4절 2.4):
-    - 인자: 대상 천, 대상 LOD(끝이면 더하기, 아니면 바꾸기), Remap Parameters.
+    - 인자: 대상 천, 대상 LOD(끝이면 더하기, 아니면 바꾸기), Remap Parameters, Remove From Mesh(UE 하위 설정 판도 보인다).
     - Remap이면 마스크를 옮겨 온다. 원본은 대상 LOD가 0보다 크면 앞 LOD(대상 LOD − 1)이고, 0이면 바꾸기 전 LOD0이다. 옮기기는 UE `FVertexParameterMapper`(MX7)다.
     - Remap이 아니면 새 LOD는 MaxDistance 하나(값 0)로 시작한다. 바꾸기에서 옛 마스크를 남기는 UE 동작은 정점 수가 달라 검증을 통과하지 못하므로 따르지 않는다(3.2절 5).
-    - 메뉴 경로는 메시 LOD = 대상 LOD의 이 섹션을 같은 Transaction 안에서 그 천·LOD로 묶는다(UE 900–930행 — 기존 바인딩은 끊고 다시 묶음).
+    - 바인딩·`lodMap`은 바꾸지 않는다. UE 메뉴 경로의 remap 때 다시 묶기(1.4절 2.4)는 렌더 매핑을 다시 계산하려는 것이라, 매핑을 쿠킹이 만드는 Rocks에서는 할 일이 없다. 바꾸기는 LOD 설정(`useMultipleInfluences` 등)을 그대로 두고 시뮬레이션 메시·마스크만 새로 한다. 세부는 5장.
   - `ClothSimMesh::colors`: Copy From Vertex Color에 필요한 시뮬레이션 정점 색이다(UE `FClothPhysicalMeshData::VertexColors`).
     - 형식은 정점마다 byte RGBA(`Array<Color>` — UE `FColor`)다.
     - EditorOnly다(`#if ROCKS_WITH_EDITOR_DATA` — 실행 중에는 쓰지 않는다. UE도 편집에서만 읽음). 쿠킹 결과에 들어가지 않으므로 쿠킹 형식은 바뀌지 않는다. stable ID는 등록한다.
-    - 섹션에서 만들기는 빌드 정점 색을 byte로 반올림해 옮긴다(감마 변환 없음 — 임포트 정점 색 값 그대로).
+    - 섹션에서 만들기는 빌드 정점 색(선형 float)을 쿠킹 패킹과 같은 8비트 sRGB로 바꿔 옮긴다(UE `FSoftSkinVertex::Color` = 렌더 정점 색 byte와 같은 값).
     - 천 시뮬레이션 2장 개정과 UnrealExchange UX10b 개정(`VertexColors` 읽기)을 MX7이 같이 한다.
 - **MXC4 Details 섹션 Clothing 콤보**(UE 1.3절 2). 스킨 메시 Asset Details의 섹션 행(MXD8 사용자 정의 행)에 콤보를 둔다.
   - 항목: "None"과 천마다·천 LOD마다 "{이름} - LOD{번호}". 열 때마다 다시 만든다. 지금 값은 그 섹션 바인딩이다.
@@ -75,7 +75,7 @@
     - Apply Clothing Data...: 하위 메뉴 "Available Assets", "{이름} - LOD{번호}". 섹션에 바인딩이 없고 천이 있을 때 켜짐.
     - Remove Clothing Data: 섹션에 바인딩이 있을 때 켜짐.
     - Create Clothing Data from Section: 섹션에 바인딩이 없을 때 켜짐. 설정 판(Asset Name·Remove From Mesh·Physics Asset 고르기 — 기본값은 UE `SCreateClothingSettingsPanel`·`FSkeletalMeshClothBuildParams` 생성자 값을 MX5 세부에서 코드로 옮긴다)과 Create 버튼.
-    - Create Clothing LOD from Section: 섹션에 바인딩이 없고 천이 있을 때 켜짐. 대상 천·대상 LOD·Remap Parameters 칸.
+    - Create Clothing LOD from Section: 섹션에 바인딩이 없고 천이 있을 때 켜짐. 대상 천·대상 LOD·Remap Parameters·Remove From Mesh 칸.
   - LOD 묶음: "Generate section {k} up to LOD {n}"(MX9 — 축소 LOD 생성이 생길 때. 그 전에는 흐림).
 - **MXC6 Clothing 탭**(UE 1.5절 2). 탭 이름 "Clothing", 탭 id `ClothPainting`, 도움말 "Tab for Painting Cloth properties"다. 처음 열면 떠 있는 패널 창이다(MXD4). 위에서 아래로:
   1. 천 선택기 "Clothing Data":
@@ -130,4 +130,7 @@
 5. **remap 없는 LOD 바꾸기는 마스크를 새로 시작한다.** UE는 옛 마스크(정점 수가 다름)를 남기고 MaxDistance를 하나 더 붙인다. Rocks 검증은 이를 InvalidSetting으로 거부하므로 MaxDistance 하나로 시작한다.
 6. **가중치 0인 영향 칸은 `usedBoneNames`에 이름을 더하지 않는다.** UE는 영향 칸 12개를 모두 돌아 빈 칸의 `BoneMap[0]` 이름도 더한다. Rocks bone map은 섹션별이 아니라 LOD 통합이라 같은 이름을 만들 수 없고, 빈 칸 이름은 시뮬레이션에 쓰이지 않는다. `usedBoneNames`에 덜 쓰인 이름이 빠질 수 있을 뿐 결과 동작은 같다.
 7. **이름 고유화가 결정적이다.** UE `MakeUniqueObjectName`은 세션 카운터라 같은 입력에서도 접미가 달라질 수 있다. Rocks는 가장 작은 빈 접미다(MXC2 9).
-8. **축소로 만든 LOD에서는 천을 만들 수 없다.** Rocks는 원본 기록이 없는 LOD를 빌드할 수 없다(MXC2 2). 축소 LOD 생성이 생기면 다시 정한다.
+8. **생성 LOD는 쿠킹이 그리는 메시로 만든다.** UE는 축소한 LOD 모델의 섹션을 쓴다. Rocks는 축소가 아직 없어 쿠킹이 baked 원본이나 축소 없는 원본을 그리므로, 천도 그 메시로 만든다(MXC2 2 — 그리는 것과 천이 맞는다). 원본이 없는 LOD는 만들 수 없다. 축소가 생기면 다시 정한다.
+9. **실패한 만들기는 아무것도 남기지 않는다.** UE 메뉴 경로는 가져오기 전에 섹션을 끄므로 실패해도 섹션이 꺼진 채 남는다. Rocks 함수는 실패하면 메시를 그대로 둔다(5.3절).
+10. **마스크 이름 바꾸기는 자르지 않고 빈 이름을 거부한다.** UE는 자르고 빈 이름(None)도 받는다(`SClothAssetSelector.cpp` 545–549행). Rocks는 마스크 이름을 목록 표시에 쓰므로 빈 이름을 막는다.
+11. **만들기 이름에 "None"을 쓸 수 없다.** Name None이 되어 천 검증(`ClothName`)에 걸린다. UE는 이 경우를 막지 않는다.

@@ -72,6 +72,7 @@
 | 69 | 2026-12-18 | PU4f2f1 구현: 기본값 분류 `Blocked`·막힌 포트 마커·`ForwardValue`(Reroute·switch 고른 경우)·맨 위 `dataPort` Input 마커·컴파일러 버전 12, PUD115(`Plume.Convert` 같은 이름 출력 키 `<이름>#Out` — 6.11.3절), 변환기 `SwitchConstant` 우선·연산 더한 입력은 `pinTypes`에서 뺌·Convert 출력 키, Shape Location 원본·패키지·고정 id·시험 넷. 판독 정정: Lathe 켬 메시지는 `Surface Only` 거짓이면 하나(`SampleCurve001`), 참이면 둘 |
 | 70 | 2026-12-18 | PU4f2f1 구현 리뷰 반영(24.51절): Convert 연결 `toPin`이 출력 목록 이름이 아니면 `InvalidComponent`(조용한 0 성분 없앰), 연결 없는 피호출 `dataPort` 매개변수는 막힌 포트 마커, `LatheCurve`는 피호출 매개변수 길(PU8 — 모듈 호출 숨은 `dataPort` 핀, PUO15), 변환기 직접 간선의 vec3 ↔ position 확인, Lathe 메시지 노드 단언 |
 | 71 | 2026-12-18 | PU4f2f2a 구현·리뷰 반영(24.52절): 6.12.19절 "PU4f2f2 나눔과 host 모델"(f2a–f2d, 공통 변환 고정, 사슬, 보는 값, 분포 성질 — \|V\|² ≤ ε면 법선·접선 0, 행·seed 사이 다름), 공용 호출 틀 `PlumeShapeLocationExpected.h`, Sphere golden(Uniform·Direct·Random × 입력·경계, seed 셋) |
+| 72 | 2026-12-18 | PU4f2f2b–d 구현·리뷰 반영(24.53·24.54절): 공용 시험 틀 `PlumeShapeLocationBench.h`, Box/Plane golden(마지막 MapSet `_54` — 접선 cross(T, N)·종법선 T, `Normalize Band Thickness` 기본값 참·결과 미사용), Cylinder golden(Random·Direct, 뚜껑 Top = 낮은 끝 UE 그대로), Cone golden(Spherical Cone — Cone 004 결과 X↔Z, Spherical Wedge — 방위각·극각·분포 seed 호출 1·2·3, 안쪽 각은 늘 도), 모듈 static `Evaluation Type` 비전파 단언(Box·Plane·Cylinder·Cone·Wedge), 6.12.19절 공통 변환 문장을 모양별 마지막 MapSet과 `MapSet_9` 조건으로 정정 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -129,3 +130,5 @@
 - [24.50 PU4f2f 설계 리뷰](24-Revisions/24.50-Pu4f2fDesignReview.ko.md)
 - [24.51 PU4f2f1 구현 리뷰](24-Revisions/24.51-Pu4f2f1Review.ko.md)
 - [24.52 PU4f2f2a 구현 리뷰](24-Revisions/24.52-Pu4f2f2aReview.ko.md)
+- [24.53 PU4f2f2b 구현 리뷰](24-Revisions/24.53-Pu4f2f2bReview.ko.md)
+- [24.54 PU4f2f2c·d 구현 리뷰](24-Revisions/24.54-Pu4f2f2cdReview.ko.md)

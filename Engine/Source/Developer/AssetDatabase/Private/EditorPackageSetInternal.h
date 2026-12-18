@@ -119,6 +119,11 @@ struct EditorPackageSet::SavePlan {
     Array<uint8> tags;
     Array<PackageDependencyEntry> extra;
     uint64 startGeneration = 0;
+    // 제자리 문구 재발급 목록이다(ReissueTextIds — 비면 평범한 저장, 쓰는 동안 산다).
+    Span<const Guid> reissueTextIds{};
+    // 재발급이 교체 직전에 닫을 때 남길 열린 id다(id 순 — 그 호출 전에 열려 있던 것, 쓰는 동안
+    // 산다).
+    Span<const AssetId> reissueOpenedBefore{};
 };
 
 } // namespace rocks

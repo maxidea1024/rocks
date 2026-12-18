@@ -313,6 +313,35 @@ TEST(AssetPackage_ReissueChosenTextIds) {
     // 원본 객체는 바뀌지 않는다.
     CHECK(IdOf(value->title) == TitleId);
 
+    // 결과는 바꿨는지를 알린다(고른 id가 그래프에 없으면 false — 집합 연산의 NotFound 판정, 목록
+    // 없는 쓰기도 false). 제자리 재발급 쓰기는 bulk 대체 테이블을 받는다(값 그래프 본문 — e2b1c).
+    struct NoReissueReplacement final : PackageBulkReplacement {
+        const BulkDataRef* Find(const BulkDataRef&) const noexcept override {
+            return nullptr;
+        }
+    } replacement;
+    PackageWriteOptions withReplacement = reissue;
+    withReplacement.bulkReplacement = &replacement;
+    MemoryPackageSink hitSink(env.allocator);
+    auto hit = WritePackage(env.allocator, registry, registry.OwnerAccess(), package.Handle(),
+                            withReplacement, hitSink);
+    REQUIRE(hit);
+    CHECK(hit.Value().reissuedTexts);
+    constexpr Guid AbsentTextId{0xab5e, 1};
+    const Guid absent[] = {AbsentTextId};
+    PackageWriteOptions missing = EditorOptions();
+    missing.reissueTextIds = Span<const Guid>(absent);
+    MemoryPackageSink missSink(env.allocator);
+    auto miss = WritePackage(env.allocator, registry, registry.OwnerAccess(), package.Handle(),
+                             missing, missSink);
+    REQUIRE(miss);
+    CHECK(!miss.Value().reissuedTexts);
+    MemoryPackageSink plainSink(env.allocator);
+    auto plain = WritePackage(env.allocator, registry, registry.OwnerAccess(), package.Handle(),
+                              EditorOptions(), plainSink);
+    REQUIRE(plain);
+    CHECK(!plain.Value().reissuedTexts);
+
     // 거부: 복제와 함께, 쿠킹, 정렬 안 됨, null.
     AssetDiagnostic failure;
     PackageWriteOptions withDuplicate = reissue;

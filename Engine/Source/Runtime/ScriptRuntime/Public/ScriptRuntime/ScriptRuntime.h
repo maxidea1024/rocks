@@ -40,6 +40,11 @@ struct ScriptLifecycleEntry;
 inline constexpr uint32 ScriptMaxSpawnsPerFragment = 1024;
 inline constexpr uint32 ScriptMaxSpawnsPerStage = 8192;
 
+// 한 스레드의 동기 스크립트 진입(C++ 가상 함수의 Sparks 재정의 호출) 깊이 상한이다(Docs/Design/
+// ScriptRuntime/44-EI10d.ko.md 33.10절 d-D9 — VM의 VmMaxNestedEntries와 같은 값, 다른 session으로
+// 가는 진입도 센다). 넘는 호출은 C++ 구현으로 간다(CapacityExceeded — Error 로그 한 번).
+inline constexpr uint32 ScriptMaxSyncNesting = 32;
+
 struct ScriptServiceClass {
     TypeId type{};
     StringView name;
@@ -765,6 +770,11 @@ private:
     // 수명 통로(ScriptRuntimeLifecycle.cpp — 등록이 lifecycle 칸에 싣는다).
     Result<ExternalLifecycleOutcome> RunLifecycle(ObjectHandle handle,
                                                   const ExternalLifecycleCall& call) noexcept;
+    // 재정의 호출 통로다(44장 33.10절 d-D6 — 등록이 invoke 칸에 싣는다). record는 handle의
+    // Registry를 묶은 이 runtime의 기록이고, function은 재정의한 엔진 함수 ID, frame은 생성 대리가
+    // 만든 호출 frame이다. called 거짓이면 reason이 원인이고 C++ 구현이 돈다.
+    ExternalInvokeOutcome InvokeOverride(detail::ScriptClassRecord& record, ObjectHandle handle,
+                                         const Guid& function, void* frame) noexcept;
     // Start hook을 처음부터 돌리고 Start 상태를 정한다(끝났고 엔진이 보류 중이면 관찰자 대기열).
     Result<void> RunStart(uint64 vm, uint32 instance, InstanceState& state) noexcept;
     // Start 상태를 바꾸고 작업 목록(Wanted·Running만)을 맞춘다.
@@ -1015,6 +1025,20 @@ private:
     Array<uint64> eventScalars_;
     Array<uint64> eventRefs_;
     Array<sparks::VmBuffer*> eventBuffers_;
+    // 재정의 호출(InvokeOverride)의 인자 배열이다. 스레드 동기 진입 깊이마다 하나라(44장 d-D6 7행)
+    // 재정의 안의 C++ 호출이 다시 재정의로 오는 중첩이 바깥 호출의 배열을 덮지 않고, 호출마다
+    // 할당하지 않는다(깊이마다 처음 쓸 때 만든다).
+    struct OverrideScratch {
+        explicit OverrideScratch(Allocator& allocator) noexcept
+            : scalars(allocator), refs(allocator), buffers(allocator) {
+        }
+
+        Array<uint64> scalars;
+        Array<uint64> refs;
+        Array<sparks::VmBuffer*> buffers;
+    };
+
+    Array<UniquePtr<OverrideScratch>> overrideScratch_;
     // 바뀐 필드가 있는 instance(VM Ref 값 — attach가 자리를 잡는다), Flush가 꺼낸 묶음, 통지 중인
     // 한 instance의 필드 목록(Flush가 instance 목록과 바꿔 쓴다), Flush 중인지.
     Array<uint64> dirty_;

@@ -4044,6 +4044,77 @@ struct ScriptClassOps {
         return record->runtime->RunLifecycle(handle, call);
     }
 
+    // reload 확정 뒤 재정의 표를 지금 모듈로 다시 잇는다(d-D10 — RelinkScriptOverrides). 기록은
+    // 기반이 파생보다 앞이라(classes_ 순서) 물려받은 항목은 기반의 이미 고친 항목을 복사한다.
+    static void RelinkOverrides(ScriptRuntime& runtime) noexcept {
+        for (usize index = 0; index < runtime.classes_.Size(); ++index) {
+            ScriptClassRecord& record = *runtime.classes_[index];
+            // 기반이 앞에 없으면 물려받은 항목이 옛 모듈을 가리킨 채 남는다(ReleaseRetired 뒤
+            // 해제된 메모리) — 순서 불변식 위반은 조용히 넘기지 않는다.
+            if (record.base != nullptr) {
+                bool earlier = false;
+                for (usize at = 0; at < index && !earlier; ++at) {
+                    earlier = runtime.classes_[at].Get() == record.base;
+                }
+
+                if (!earlier) {
+                    platform::Fatal("A Sparks class record precedes its Sparks base record");
+                }
+            }
+
+            const sparks::BytecodeModule& bytecode = record.module->Module();
+            const sparks::BytecodeClass& entry = bytecode.classes[record.classIndex];
+            for (ScriptOverrideEntry& item : record.overrides) {
+                bool own = false;
+                for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount;
+                     ++at) {
+                    const sparks::BytecodeClassNative& native = bytecode.classNatives[at];
+                    if (native.kind == sparks::BytecodeClassNativeKind::Override &&
+                        GuidOf(native.function) == item.function) {
+                        item.module = record.module;
+                        item.body = native.body;
+                        own = true;
+                    }
+                }
+
+                if (own || record.base == nullptr) {
+                    continue;
+                }
+
+                for (const ScriptOverrideEntry& inherited : record.base->overrides) {
+                    if (inherited.function == item.function) {
+                        item = inherited;
+                    }
+                }
+            }
+        }
+    }
+
+    // 재정의 표시(44장 33.10절 d-D6 — EI10a 대리가 묻는다): 등록 문맥 기록의 표에 그 함수가
+    // 있는지다(합류 runtime의 기록도 같은 모듈의 같은 표다). 할당 없음.
+    static bool Overrides(const RuntimeExternalInstanceOps& self, const Guid& function) noexcept {
+        const ScriptClassRecord& context = *static_cast<const ScriptClassRecord*>(self.context);
+        for (const ScriptOverrideEntry& entry : context.overrides) {
+            if (entry.function == function) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 재정의 호출(d-D6 1행 — 그 handle의 Registry를 묶은 runtime이 없으면 NotReady).
+    static ExternalInvokeOutcome Invoke(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
+                                        const Guid& function, void* frame) noexcept {
+        const ScriptClassRecord& context = *static_cast<const ScriptClassRecord*>(self.context);
+        ScriptClassRecord* record = ClassForHandle(context, handle);
+        if (record == nullptr) {
+            return ExternalInvokeOutcome{false, ErrorCode::NotReady};
+        }
+
+        return record->runtime->InvokeOverride(*record, handle, function, frame);
+    }
+
     // 클래스 Tick 기본값이다(14절 EI3b1d): hook 종류(Tick·FixedTick·LateTick)마다 기반 사슬부터
     // 값마다 파생 지정이 이기고, Phase는 on Tick의 것이다. 엔진 Tick 설정은 객체 하나에 하나라
     // Interval· Priority를 준 hook들은 같은 값이어야 한다(다르면 reason과 InvalidArgument — 같은
@@ -6756,6 +6827,8 @@ struct ScriptClassOps {
         record.lifecycleHooks = LifecycleHooks(record, bytecode, entry);
         ops.externalInstance.lifecycleHooks = record.lifecycleHooks;
         ops.externalInstance.lifecycle = &Lifecycle;
+        ops.externalInstance.overrides = &Overrides;
+        ops.externalInstance.invoke = &Invoke;
         if (auto ticks = ResolveTickDefaults(record, bytecode, entry, className, reason); !ticks) {
             runtime.session_.ReleaseInitialValues(record.initial);
             return ticks;
@@ -6960,6 +7033,10 @@ Result<void> StageScriptClass(ScriptRuntime& runtime, const sparks::VmLinkedModu
 
 void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept {
     ScriptClassOps::DiscardStaged(runtime, staged);
+}
+
+void RelinkScriptOverrides(ScriptRuntime& runtime) noexcept {
+    ScriptClassOps::RelinkOverrides(runtime);
 }
 
 Result<void> MatchScriptComponentDrafts(ScriptRuntime& runtime, ScriptClassRecord& record,
