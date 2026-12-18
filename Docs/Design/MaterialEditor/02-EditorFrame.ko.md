@@ -126,7 +126,7 @@
   - 그래프가 비면(결과 노드 없음) 그대로 연다. 결과 노드를 몰래 만들지 않는다. 진단(결과 노드 없음)은 ME5부터 Stats에 보인다. ME1에서는 열 때 Warning 로그를 남긴다.
 - **MED13 새 머티리얼.** Asset Browser 새로 만들기의 Material 항목은 EditorMaterial이 등록하는 종류의 `create`(`AssetCreator`)다.
   - 결과 노드 하나만 든 그래프와 그 배치로 만든다(`MaterialGraphSchema::CreateDefaultNodes`, 자리 (0, 0)). UE `UMaterialFactoryNew`는 노드를 만들지 않고, 결과 노드는 편집기 그래프(`UMaterialGraph`)의 root 노드이며 자리는 `EditorX·EditorY`(기본 0)다.
-  - 만든 뒤 바로 이 편집기로 연다.
+  - 만든 뒤 편집기를 열지 않는다(개정 22 정정 — UE Content Browser는 만든 항목을 목록에 넣고 고를 뿐이다, 5.8절 ME1d).
   - ME1의 일이다.
 
 ### 2.2 시험
