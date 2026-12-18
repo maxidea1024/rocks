@@ -569,10 +569,14 @@ private:
                         BtNodeResult& nodeResult, int32& lastDeactivatedChildIndex) noexcept;
     void ApplySearchData(const BtRuntimeNode* newActiveNode) noexcept;
     void ApplyDiscardedSearch() noexcept;
-    // 대기열(searchData_.pendingUpdates)을 적용한다(UE ApplyAllSearchUpdates·
+    // 대기열(searchState_.pendingUpdates)을 적용한다(UE ApplyAllSearchUpdates·
     // ApplySearchUpdatesImpl).
     void ApplyAllSearchUpdates(int32 newNodeExecutionIndex, bool doPostUpdate) noexcept;
     void ApplySearchUpdates(int32 newNodeExecutionIndex, bool postUpdate) noexcept;
+    // searchState_에 이 component를 묶은 탐색 view다(stack에서만 쓴다).
+    BtSearchData SearchView() noexcept {
+        return BtSearchData(*this, searchState_);
+    }
     // 병렬 task 갱신 하나를 적용한다(UE ApplySearchUpdatesImpl의 task 몫 — 5.5절).
     void ApplyParallelTaskUpdate(BtSearchUpdate& update, int32 newNodeExecutionIndex) noexcept;
     void TickNewlyAddedAuxNodes() noexcept;
@@ -628,9 +632,10 @@ private:
     ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> templates_;
     ROCKS_NATIVE() Array<BtInstance> instanceStack_;
     ROCKS_NATIVE() Array<BtInstanceId> knownInstances_;
-    ROCKS_NATIVE() BtSearchData searchData_;
+    // 탐색 값이다(콜백에는 SearchView()로 owner를 묶어 넘긴다 — 4.2절, RMC2205).
+    ROCKS_NATIVE() BtSearchState searchState_;
     // 탐색 밖 decorator 알림용 search data다(UE FakeSearchData — 용량 0, 5.6절·AID23).
-    ROCKS_NATIVE() BtSearchData detachedSearch_;
+    ROCKS_NATIVE() BtSearchState detachedSearch_;
     // UnregisterAuxNodesInBranch가 대기열을 잠시 옮겨 두는 자리다(용량은 대기열과 같다).
     ROCKS_NATIVE() Array<BtSearchUpdate> spareUpdates_;
     ROCKS_NATIVE() ExecutionRequest executionRequest_;

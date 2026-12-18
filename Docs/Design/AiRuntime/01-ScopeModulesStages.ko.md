@@ -208,6 +208,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 63(2026-12-16): AI8c 남은 시험 끝(13.16절) — 재귀 시험에 두 질의 동시 진행 확인, 질의 중 World 끝내기 Error 없음. manager 정리 때 살아 있는 component는 World 끝에서 생기지 않음(Actor 정리가 앞).
 - 개정 64(2026-12-18): AI7 상세 설계(14장) — 단계 AI7a–AI7d, Sparks 세션 선행 S1–S3(재정의 판정 공개판·World 범위 스크립트 객체·비동기 취소), 스크립트 기반 셋, 노드 instance 수명, 호출 규칙(호출마다 판정·빈 본문 표지·AI 버전), task·decorator·service 실행, 노드별 값·함수 모음, 결정 AID82–AID92. 설계 리뷰 반영(같은 날).
 - 개정 65(2026-12-18): AI7a 구현 세부(14.12절) — 받은 Sparks 기반 S1–S3·EI10f와 요청의 차이, 파일, 호출 상태·주인·목록 넣기·두 번 정리·자기 instance 상태(AID93–AID97), 로그 문구, 시험 장면, 비동기 취소 시험 미룸.
+- 개정 67(2026-12-19): 4.2절 `BtSearchData`를 값 `BtSearchState`(component 저장)와 stack 전용 view `BtSearchData`(owner·state 참조)로 나눔 — ROCKS_NATIVE 멤버의 owner 날 포인터가 RMC2205(Clang 22 정규 형식 수정 뒤 드러남)였다. 콜백 시그니처는 그대로다.
 - 개정 66(2026-12-19): AI7a 리뷰 반영(14.12절 AID98–AID100) — 구현 없음 판정을 생성 호출 helper 결과로(`base.` 호출 오판 수정), 처리기 Borrow 유지, `IsTaskAborting`·tick Reset 순서·메시지 id int32·`customDescription` EditorOnly를 UE 그대로, 시험 장면을 트리 완료와 판정 분리 꼴로 바꾸고 11개로 늘림.
 - 개정 57(2026-12-15): AI8c 리뷰 반영(13.15절) — service 완료는 id를 먼저 비움, 바깥 Aborted도 비움, 수집 원자성, 실행 중 할당은 manager 할당기(`GetAllocator`), 묶음 못 찾음 Error, 저장 중 component 끝남, 시험 더함.
 - 개정 56(2026-12-15): AI8c 구현 반영(13.14절) — AI8c1·AI8c2 한 커밋, 파일, 묶음 질의 캐시, 수집 경로 읽기·struct base 사슬, delegate 묶음 보유·메시지는 component 놓은 뒤, AI task Pawn 없음 경로, 시험 10개와 남은 시험.

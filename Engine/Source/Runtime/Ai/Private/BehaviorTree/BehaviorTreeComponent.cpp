@@ -66,7 +66,7 @@ const BtRuntimeService& BehaviorTreeServiceAt(const BehaviorTreeTemplate& tree,
 BehaviorTreeComponent::BehaviorTreeComponent(Allocator& allocator) noexcept
     : BrainComponent(allocator), defaultBehaviorTreeAsset_(allocator),
       scriptNodeObjects_(allocator), allocator_(&allocator), instanceStack_(allocator),
-      knownInstances_(allocator), searchData_(*this, allocator), detachedSearch_(*this, allocator),
+      knownInstances_(allocator), searchState_(allocator), detachedSearch_(allocator),
       spareUpdates_(allocator), pendingBranchActions_(allocator), taskMessageObservers_(allocator),
       gameplayTasks_(allocator), dynamicSubtrees_(allocator), tagCooldowns_(allocator),
       random_(DefaultBehaviorTreeRandomSeed) {
@@ -272,7 +272,7 @@ void BehaviorTreeComponent::StopTree(BtStopMode mode) noexcept {
     instanceStack_.Clear();
     ClearTaskMessageObservers();
     EndAllGameplayTasks();
-    searchData_.Reset();
+    searchState_.Reset();
     executionRequest_ = ExecutionRequest();
     pendingExecution_ = PendingExecution();
     activeInstanceIndex_ = 0;
@@ -423,7 +423,7 @@ BehaviorTreeComponent::ReserveInstanceCapacity(const BehaviorTreeTemplate& tree)
         return reserved;
     }
 
-    if (auto reserved = searchData_.pendingUpdates.TryEnsureCapacity(auxiliaries); !reserved) {
+    if (auto reserved = searchState_.pendingUpdates.TryEnsureCapacity(auxiliaries); !reserved) {
         return reserved;
     }
 
@@ -431,7 +431,7 @@ BehaviorTreeComponent::ReserveInstanceCapacity(const BehaviorTreeTemplate& tree)
         return reserved;
     }
 
-    return searchData_.pendingNotifies.TryEnsureCapacity(instances);
+    return searchState_.pendingNotifies.TryEnsureCapacity(instances);
 }
 
 Result<uint16> BehaviorTreeComponent::UpdateInstanceId(
@@ -623,9 +623,10 @@ BehaviorTreeComponent::TryPushInstance(const SharedPtr<const BehaviorTreeTemplat
     activeInstanceIndex_ = static_cast<uint16>(instanceStack_.Size() - 1);
 
     // 뿌리 service를 바로 켠다(반복 실행에서도 빼지 않는다).
+    BtSearchData search = SearchView();
     for (BtExecutionIndex index : pushed.rootNode->Services()) {
         const BtRuntimeService& service = BehaviorTreeServiceAt(tree, index);
-        service.NotifyParentActivation(searchData_);
+        service.NotifyParentActivation(search);
         BtInstance& active = instanceStack_[activeInstanceIndex_];
         active.AddToActiveAuxNodes(service);
         service.WrappedOnBecomeRelevant(*this, active.NodeMemory(service));
@@ -873,7 +874,7 @@ void BehaviorTreeComponent::AbortCurrentTask() noexcept {
     UnregisterMessageObserversFrom(task);
 
     // 중단 중 task memory는 되돌림에서 지킨다(UE).
-    searchData_.preserveActiveNodeMemoryOnRollback = true;
+    searchState_.preserveActiveNodeMemoryOnRollback = true;
 
     const BtNodeResult result = task.AbortTask(*this, current.NodeMemory(task));
 

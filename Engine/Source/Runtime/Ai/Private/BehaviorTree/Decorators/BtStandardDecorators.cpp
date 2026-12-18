@@ -226,11 +226,11 @@ BtRuntimeConditionalLoop::OnBlackboardKeyValueChange(BehaviorTreeComponent& owne
 void BtRuntimeConditionalLoop::OnNodeDeactivation(BtSearchData& search,
                                                   BtNodeResult result) const noexcept {
     Memory& memory = BtNodeMemory<Memory>::Get(search.NodeMemory(*this));
-    if (memory.searchId == search.searchId) {
+    if (memory.searchId == search.state.searchId) {
         return;
     }
 
-    memory.searchId = search.searchId;
+    memory.searchId = search.state.searchId;
     if (result == BtNodeResult::Aborted) {
         return;
     }
@@ -553,14 +553,15 @@ BtRuntimeForceSuccess::BtRuntimeForceSuccess() noexcept {
 void BtRuntimeForceSuccess::OnNodeProcessed(BtSearchData& search,
                                             BtNodeResult& result) const noexcept {
     bool canForceSuccess = true;
-    if (!search.searchInProgress) {
+    if (!search.state.searchInProgress) {
         const uint16 instanceIndex = search.Owner().ActiveInstanceIndex();
         const BtExecutionIndex parent = Parent() != InvalidBtExecutionIndex ? Parent() : 0;
         const BtRuntimeNode* myNode = MyNode();
         const BtNodeIndex parentIndex{instanceIndex, parent};
         const BtNodeIndex myIndex{instanceIndex, myNode != nullptr ? myNode->ExecutionIndex()
                                                                    : BtExecutionIndex{0}};
-        canForceSuccess = search.searchRootNode == parentIndex || search.searchRootNode == myIndex;
+        canForceSuccess =
+            search.state.searchRootNode == parentIndex || search.state.searchRootNode == myIndex;
     }
 
     if (!canForceSuccess) {
@@ -739,14 +740,14 @@ void BtRuntimeLoop::OnNodeActivation(BtSearchData& search) const noexcept {
     bool shouldLoop = false;
     if (infiniteLoop_) {
         // 무한 반복은 같은 탐색에서 한 번만 다시 고른다(UE).
-        if (search.searchId != memory.searchId) {
+        if (search.state.searchId != memory.searchId) {
             const float timeout = infiniteLoopTimeoutTime_.GetValue(owner);
             if (timeout < 0.0f || memory.timeStarted + timeout > now) {
                 shouldLoop = true;
             }
         }
 
-        memory.searchId = search.searchId;
+        memory.searchId = search.state.searchId;
     } else {
         if (memory.remainingExecutions > 0) {
             --memory.remainingExecutions;
@@ -851,11 +852,11 @@ void BtRuntimeLoopUntil::InitializeMemory(BehaviorTreeComponent& owner, uint8* m
 void BtRuntimeLoopUntil::OnNodeDeactivation(BtSearchData& search,
                                             BtNodeResult result) const noexcept {
     Memory& memory = BtNodeMemory<Memory>::Get(search.NodeMemory(*this));
-    if (memory.searchId == search.searchId) {
+    if (memory.searchId == search.state.searchId) {
         return;
     }
 
-    memory.searchId = search.searchId;
+    memory.searchId = search.state.searchId;
     if (result == BtNodeResult::Aborted) {
         return;
     }
