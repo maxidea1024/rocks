@@ -1,9 +1,12 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Guid.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <UiWidget/ViewModel/ViewModelCreation.h>
+#include <UiWidget/ViewModel/ViewModelResolver.h>
 
 namespace rocks::ui {
 
@@ -16,6 +19,10 @@ namespace rocks::ui {
 // bCreateSetterFunction). Manual은 늘 설정할 수 있고 늘 선택(optional)이다 — 소스가 비어 있어도
 // 경고하지 않는다(UE MVVMViewBlueprintCompiler.cpp 2781–2785행).
 //
+// 생성 방식 자료(53.5.1절 10항): GlobalCollection은 collectionName(모음 안 이름), PropertyPath는
+// path(UserWidget에서 시작하는 필드 id 사슬 — 끝이 아닌 단계는 객체 참조), Resolver는
+// resolver(해석기 클래스 — 인스턴스마다 객체 하나)를 쓴다. 다른 생성 방식에서는 무시한다.
+//
 // 사용 예:
 //   ViewModelDefinition health(allocator);
 //   health.id = healthId;
@@ -26,7 +33,8 @@ ROCKS_STRUCT()
 struct ViewModelDefinition {
     ROCKS_GENERATED_BODY()
 
-    explicit ViewModelDefinition(Allocator& allocator) noexcept : name(allocator) {
+    explicit ViewModelDefinition(Allocator& allocator) noexcept
+        : name(allocator), collectionName(allocator), path(allocator) {
     }
 
     ROCKS_PROPERTY() Guid id {};
@@ -35,6 +43,9 @@ struct ViewModelDefinition {
     ROCKS_PROPERTY() ViewModelCreation creation = ViewModelCreation::Manual;
     ROCKS_PROPERTY() bool optional = false;
     ROCKS_PROPERTY() bool settable = false;
+    ROCKS_PROPERTY() String collectionName;
+    ROCKS_PROPERTY() Array<Guid> path;
+    ROCKS_PROPERTY() ClassRef<ViewModelResolver> resolver;
 };
 
 } // namespace rocks::ui

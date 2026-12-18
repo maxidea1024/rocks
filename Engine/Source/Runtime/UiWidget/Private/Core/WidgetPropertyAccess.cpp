@@ -92,6 +92,21 @@ Result<WidgetPropertyAccess> ResolveWidgetProperty(const TypeLease& widget, Guid
     return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
 }
 
+namespace {
+
+// 결합이 소스 필드에 쓸 수 있는지 본다(TwoWay·OneWayToSource — 위젯 소스는 setter, 그 밖은
+// ReadOnly가 아닌 쓰기).
+bool BindingSourceWritable(const TypeLease& source, usize field, Guid fieldId) noexcept {
+    if (source.IsNativeA(NativeTypeKey<Widget>())) {
+        return static_cast<bool>(ResolveWidgetProperty(source, fieldId));
+    }
+
+    const auto* ops = source.FieldOps(field);
+    return ops && ops->write && !HasFlag(source.Schema().fields[field].flags, FieldFlags::ReadOnly);
+}
+
+} // namespace
+
 Result<WidgetPropertyAccess> ValidateWidgetPropertyBinding(const TypeLease& source,
                                                            const TypeLease& target,
                                                            Guid sourceField, Guid targetField,
@@ -106,6 +121,25 @@ Result<WidgetPropertyAccess> ValidateWidgetPropertyBinding(const TypeLease& sour
     const auto& targetValue = target.Schema().fields[to].value;
     if (sourceValue.kind != targetValue.kind || sourceValue.type != targetValue.type) {
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (mode == ViewModelBindingMode::OneWayToSource) {
+        // 대상 → 소스만 간다(53.5.2절 7항): 대상 필드를 읽고 통지를 받아 소스에 쓴다. 소스 Notify·
+        // 소스 읽기·대상 setter는 쓰지 않는다 — 대상 접근자는 없다.
+        const auto* targetOps = target.FieldOps(to);
+        if (!targetOps || !targetOps->read) {
+            return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (target.NotifyIndex(targetField) == NotifyIndexNone) {
+            return Result<WidgetPropertyAccess>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!BindingSourceWritable(source, from, sourceField)) {
+            return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
+        }
+
+        return Result<WidgetPropertyAccess>::Success(WidgetPropertyAccess{});
     }
 
     const auto* ops = source.FieldOps(from);
@@ -134,12 +168,7 @@ Result<WidgetPropertyAccess> ValidateWidgetPropertyBinding(const TypeLease& sour
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (source.IsNativeA(NativeTypeKey<Widget>())) {
-        auto reverse = ResolveWidgetProperty(source, sourceField);
-        if (!reverse) {
-            return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
-        }
-    } else if (HasFlag(source.Schema().fields[from].flags, FieldFlags::ReadOnly) || !ops->write) {
+    if (!BindingSourceWritable(source, from, sourceField)) {
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
     }
 

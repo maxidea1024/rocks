@@ -12,13 +12,13 @@ namespace rocks {
 
 class AssetManager;
 
-// 게임 viewport에 붙인 UserWidget의 표다(UE UGameViewportSubsystem — GameViewportSubsystem.h
+// 게임 viewport에 붙인 UserWidget의 테이블이다(UE UGameViewportSubsystem — GameViewportSubsystem.h
 // 52행, Docs/Design/UiToolkit 51.5절). 호스트가 EngineConfig::subsystems에 넣고(모듈 catalog에
 // 등록하지 않는다) 게임 창의 GameViewportUi를 Attach로 건다. 창 없는 헤드리스·서버는 붙이지 않는다.
 //
 // Widget은 엔진 Registry(Engine::Objects)의 UserWidget handle이다. 붙인 Widget이 어느 길로
-// 떨어지든(RemoveWidget·직접 RemoveFromParent·ReleaseElements·World 제거·플레이어 제거·Detach) 표가
-// 맞다(ViewportWidgetOwner 통지).
+// 떨어지든(RemoveWidget·직접 RemoveFromParent·ReleaseElements·World 제거·플레이어 제거·Detach)
+// 테이블이 맞다(ViewportWidgetOwner 통지).
 //
 // 사용 예:
 //   auto* viewport = engine.GetSubsystem<GameViewportUiSubsystem>();
@@ -64,6 +64,16 @@ public:
     void SetInputAssets(AssetManager* assets) noexcept;
     AssetManager* InputAssets() const noexcept;
 
+    // viewport에 붙는 화면에 줄 전역 ViewModel 모음(ViewModelCollection handle — Docs/Design/
+    // UiToolkit 53.5.1절 10항)이다. GameViewModelCollection이 GameInstance 시작에 정하고 끝에
+    // 비운다. AddWidget·AddWidgetForPlayer는 모음이 없는 화면에 이것을 준다(이미 붙은 화면은 그대로
+    // 둔다). 빈 handle은 해제다.
+    //
+    // 사용 예:
+    //   viewports->SetViewModelCollection(collection.Handle());
+    void SetViewModelCollection(ObjectHandle collection) noexcept;
+    ObjectHandle ViewModelCollection() const noexcept;
+
     // 전체 화면 canvas에 붙인다(UE AddWidget). 오류: 창이 없으면 NotReady, Detach·플레이어 제거가
     // 떼는 중이면 Busy, 자동 제거인데 world가 null이면 InvalidArgument, 이미 붙었으면
     // AlreadyExists, 없는 Widget은 Resolve 오류.
@@ -91,7 +101,7 @@ public:
     // PlayerScreenUi가 없는 LocalPlayer는 빠진다). 다음 AddPlayer·RemovePlayer까지 유효하다.
     // Initialize 전·Deinitialize 뒤는 빈 목록이다.
     Span<const ObjectHandle> Players() const noexcept;
-    // AddPlayer가 성공한 뒤·RemovePlayer가 표에서 지운 뒤 그 플레이어로 알린다(Docs/Design/
+    // AddPlayer가 성공한 뒤·RemovePlayer가 테이블에서 지운 뒤 그 플레이어로 알린다(Docs/Design/
     // UiToolkit 51.7절 "UG3c 구현 세부" 2항 — 동작 표시줄이 다른 플레이어 동작을 다시 모은다).
     // 추가 알림 때 그 플레이어의 PlayerScreenUi 문맥(Info)은 이미 있다. LocalPlayer 생성·제거
     // 중(GameInstance 빌림 안)에 오므로 처리기는 다시 만들기를 표시만 한다. 구독과 해제는
@@ -111,16 +121,19 @@ private:
 
     Result<void> AddEntry(ObjectHandle widget, ObjectHandle player,
                           const GameViewportWidgetSlot& slot) noexcept;
-    // 조건에 맞는 Widget을 먼저 모은 뒤 뗀다(떼는 동안 통지가 표를 지운다 — UE HandleRemoveWorld).
+    // 조건에 맞는 Widget을 먼저 모은 뒤 뗀다(떼는 동안 통지가 테이블을 지운다 — UE
+    // HandleRemoveWorld).
     template <class Predicate>
     void RemoveWidgetsWhere(Predicate&& predicate) noexcept;
-    // 통지 없이 표에서 버린 Widget의 owner 포인터를 지운다(이 Subsystem일 때만).
+    // 통지 없이 테이블에서 버린 Widget의 owner 포인터를 지운다(이 Subsystem일 때만).
     void ForgetOwnerOf(ObjectHandle widget) noexcept;
 
     Engine* engine_ = nullptr;
     GameViewportUi* viewport_ = nullptr;
     uint64 attachGeneration_ = 0;
     AssetManager* inputAssets_ = nullptr;
+    // 붙는 화면에 줄 ViewModelCollection handle이다(약한 값).
+    ObjectHandle viewModelCollection_{};
     UniquePtr<State> state_;
     // Detach·플레이어 제거가 Widget을 떼는 중이다(그동안 AddWidget은 Busy).
     bool detaching_ = false;

@@ -53,6 +53,8 @@ struct ScriptRegenerationItem {
     Array<ScriptRegenerationPart> parts;
     // 처리기 Restore의 엔진 필드 결과다(생성을 끝내야 보고에 옮긴 수로 센다 — 32.56절 c5b2-D3).
     ScriptRegenerationRestoreReport fields;
+    // 처리기가 다른 객체 뒤에 끝내라 한 새 객체인지다(42장 ls3-D4 — 끝내기 전에 모두 판정한다).
+    bool finishLast = false;
 };
 
 struct ScriptRegeneration {
