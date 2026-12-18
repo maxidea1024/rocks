@@ -110,12 +110,13 @@ StringView LoweringTypeName(IrType type) noexcept {
     }
 
     // 속성 집합·표면은 UE DescribeType 이름이다(HLSLMaterialTranslator.cpp:3132·3143 — 6.12절).
+    // 표면은 UE "Substrate" 대신 Rocks 이름이다(19.5절 개정 145).
     if (type.scalar == IrScalar::Attributes) {
         return "MaterialAttributes";
     }
 
     if (type.scalar == IrScalar::Surface) {
-        return "Substrate";
+        return "Surface";
     }
 
     // 사용자 aggregate의 이름은 값마다 다르다(쓰는 곳이 AggregateTypeName으로 그 이름을 쓴다).

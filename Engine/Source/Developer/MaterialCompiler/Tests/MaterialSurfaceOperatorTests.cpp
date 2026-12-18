@@ -250,7 +250,7 @@ TEST(MaterialSurfaceOperator_AllowedList) {
     MaterialTranslation out(env.allocator);
     REQUIRE(Translate(fixture, Traits(), out));
     CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::UnsupportedCapability, mix));
-    CHECK(OperatorMessage(out, "Substrate error: Operator Horizontal cannot be used with the "
+    CHECK(OperatorMessage(out, "Surface error: Operator Horizontal cannot be used with the "
                                "following data flowing through {Hair }."));
 
     GraphFixture water(env);
@@ -260,7 +260,7 @@ TEST(MaterialSurfaceOperator_AllowedList) {
     MaterialTranslation waterOut(env.allocator);
     REQUIRE(Translate(water, Traits(), waterOut));
     CHECK(HasOnlyErrorAt(waterOut, MaterialDiagnosticCode::UnsupportedCapability, weight));
-    CHECK(OperatorMessage(waterOut, "Substrate SingleLayerWater BSDF node cannot be used with "
+    CHECK(OperatorMessage(waterOut, "Surface Single Layer Water node cannot be used with "
                                     "parameter blending."));
 
     GraphFixture decal(env);
@@ -273,6 +273,9 @@ TEST(MaterialSurfaceOperator_AllowedList) {
     REQUIRE(
         Translate(decal, Traits(BlendMode::Translucent, MaterialDomain::DeferredDecal), decalOut));
     CHECK(HasOnlyErrorAt(decalOut, MaterialDiagnosticCode::UnsupportedCapability, weighted));
+    CHECK(OperatorMessage(decalOut,
+                          "Surface To Decal node must be the root of a parameter blending sub "
+                          "tree: no more surface operations can be applied over its output."));
 
     // Unlit은 Weight에는 되지만 Add에는 안 된다.
     GraphFixture unlit(env);
@@ -281,7 +284,7 @@ TEST(MaterialSurfaceOperator_AllowedList) {
     MaterialTranslation unlitOut(env.allocator);
     REQUIRE(Translate(unlit, Traits(), unlitOut));
     CHECK(HasOnlyErrorAt(unlitOut, MaterialDiagnosticCode::UnsupportedCapability, add));
-    CHECK(OperatorMessage(unlitOut, "Substrate error: Operator Add cannot be used with the "
+    CHECK(OperatorMessage(unlitOut, "Surface error: Operator Add cannot be used with the "
                                     "following data flowing through {Unlit }."));
 }
 
