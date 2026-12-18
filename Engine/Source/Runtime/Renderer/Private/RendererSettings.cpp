@@ -59,6 +59,13 @@ constinit CVar<int32> TemporalUpsamplingVar =
               "the render size and spatially upscale after tone mapping (0).")
         .Range(0, 1);
 
+constinit CVar<int32> PropagateAlphaVar =
+    cvar::Var("render.post_processing.propagate_alpha", 0)
+        .Help("Carry the scene color alpha (background visibility: 0 where opaque geometry "
+              "covers the pixel, 1 where it is empty) through temporal AA, tone mapping, FXAA "
+              "and upscaling into the output alpha (1); the output alpha is 1 otherwise (0).")
+        .Range(0, 1);
+
 constinit CVar<float> SubsurfaceTransmittanceDistanceVar =
     cvar::Var("render.subsurface.transmittance_distance", DefaultSubsurfaceTransmittanceDistance)
         .Help("Distance in meters at which the Subsurface shading model's subsurface color is the "
@@ -825,6 +832,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
         renderer_settings_detail::ScreenPercentageVar,
         renderer_settings_detail::TemporalUpsamplingVar,
+        renderer_settings_detail::PropagateAlphaVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
@@ -1120,6 +1128,10 @@ RenderPath RenderPathSetting() noexcept {
 
 bool TemporalUpsamplingSetting() noexcept {
     return renderer_settings_detail::TemporalUpsamplingVar.Get() != 0;
+}
+
+bool PropagateAlphaSetting() noexcept {
+    return renderer_settings_detail::PropagateAlphaVar.Get() != 0;
 }
 
 float ScreenPercentageSetting() noexcept {

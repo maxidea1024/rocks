@@ -122,12 +122,13 @@ inline constexpr uint32 SkyCloudCaptureExportFace = 0;
 inline constexpr float RendererVelocityMaxMagnitude = 2.0f;
 inline constexpr float RendererVelocityMinClipW = 1.0e-6f;
 
-// 장면 색 형식이다(23.5절 RB5 — clear (0, 0, 0, 0), base pass가 emissive × preExposure를 쓴다).
+// 장면 색 형식이다(23.5절 RB5 — clear (0, 0, 0, 1), base pass가 emissive × preExposure를 쓴다).
 inline constexpr graphics::PixelFormat RendererSceneColorFormat =
     graphics::PixelFormat::RGBA16Float;
 // 장면 색 clear 값이다(base pass와 MSAA 색 resolve 대상 — view 사각형 밖이 두 경로에서 같다,
-// 31.9절 RS8b2).
-inline constexpr graphics::ClearColor RendererSceneColorClear{0.0f, 0.0f, 0.0f, 0.0f};
+// 31.9절 RS8b2). 알파는 배경 보임 1이다(46.4절 HO1 — UE FClearValueBinding::Black: 불투명 pass가
+// 0을 쓰고 반투명이 덮은 만큼 줄인다).
+inline constexpr graphics::ClearColor RendererSceneColorClear{0.0f, 0.0f, 0.0f, 1.0f};
 // 굴절 누적 텍스처 형식이다(28.4절 RS5c — UE PF_FloatRGBA, offset 양수부·음수부).
 inline constexpr graphics::PixelFormat RendererDistortionFormat =
     graphics::PixelFormat::RGBA16Float;

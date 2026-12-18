@@ -10440,6 +10440,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             post.settings = &view.view.post;
             // gamma만 tone map(42.5a절 RN6a — UE PostProcessing 끔의 bGammaOnly)이다.
             post.gammaOnly = !view.view.postProcessing;
+            post.alphaInvert = view.view.alphaInvert;
             post.preExposure = view.view.preExposure;
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;

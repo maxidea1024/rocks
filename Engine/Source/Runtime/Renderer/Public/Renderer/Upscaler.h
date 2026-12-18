@@ -105,6 +105,11 @@ struct UpscaleInputs {
     float preExposure = 1.0f;
     Mat4d clipToPrevClip = Mat4d::Identity();
     uint32 frameIndex = 0;
+    // 알파 전파(46.4절 HO1 — PostSettings::propagateAlpha): 내장 temporal은 history 알파에 장면
+    // 색 a를 섞고(antighost 끔), spatial은 입력 a를 UE ProcessAlpha로 쓴다. invertAlpha는 spatial
+    // 출력 a = 1 − a다(전파가 켜졌을 때만).
+    bool propagateAlpha = false;
+    bool invertAlpha = false;
 };
 
 // 업스케일러 interface다. 객체는 렌더러 스레드 하나에서 쓴다.

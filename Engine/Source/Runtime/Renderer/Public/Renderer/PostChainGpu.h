@@ -137,6 +137,9 @@ struct PostChainInputs {
     // tone map을 gamma만 하는가(Renderer 42.5a절 RN6a — UE bGammaOnly: pow(색 / 노출 전 배율,
     // 1/2.2), LUT·vignette·bloom·grain·dither·sharpen 없음)다.
     bool gammaOnly = false;
+    // 출력 알파를 뒤집는가(46.4절 HO1 — RenderView::alphaInvert)다. settings->propagateAlpha가
+    // 켜졌을 때만 마지막 단(PostChainLastStage)이 a = 1 − a를 쓴다.
+    bool alphaInvert = false;
     graphics::ClearColor clear{0.0f, 0.0f, 0.0f, 1.0f};
     PostTemporalInputs temporal;
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
@@ -145,6 +148,22 @@ struct PostChainInputs {
     // view 사각형의 UV 변환은 아직 GPU 시험이 없다(28.4.2절 RS-T26).
     GraphTexture afterMotionBlurTranslucency{};
 };
+
+// 표시 대상에 쓰는 사슬 단이다(29.8절 — tone map → FXAA → spatial upscale).
+enum class PostChainStage : uint8 {
+    Tonemap,
+    Fxaa,
+    Upscale,
+};
+
+// 사슬의 마지막 단(표시 대상에 쓰는 pass)이다: upscale이 있으면 upscale, 아니면 FXAA가 있으면
+// FXAA, 아니면 tone map이다. 알파 반전(46.4절 HO1)은 이 단 하나만 한다(UE는 upscale이 늘
+// 마지막이다).
+//   PostChainLastStage(true, false) == PostChainStage::Fxaa
+constexpr PostChainStage PostChainLastStage(bool fxaa, bool upscale) noexcept {
+    return upscale ? PostChainStage::Upscale
+                   : (fxaa ? PostChainStage::Fxaa : PostChainStage::Tonemap);
+}
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
 struct PostChainOutputs {

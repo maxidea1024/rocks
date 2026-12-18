@@ -784,6 +784,8 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     }
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
+    // 출력 알파 전파는 설정 render.post_processing.propagate_alpha다(46.4절 HO1).
+    out.post.propagateAlpha = render::PropagateAlphaSetting();
     // Subsurface 투과 기준 거리는 설정
     // render.subsurface.transmittance_distance다(Docs/Design/Renderer 32.3절 RS9a1).
     out.subsurfaceTransmittanceDistance = render::SubsurfaceTransmittanceDistanceSetting();

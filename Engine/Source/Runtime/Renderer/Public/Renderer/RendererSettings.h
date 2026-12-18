@@ -39,6 +39,10 @@
 // - render.temporal_aa.upsampling(실행 중 변경, 0·1, 기본 1): 호스트 장면 view의 TAA 방식이다
 //   (29.9절 RS6d2 — UE r.TemporalAA.Upsampling). 1은 MainUpsampling(출력 크기), 0은 Main(render
 //   크기) 뒤 spatial upscale이다. 호스트가 PostSettings::temporalUpsampling에 준다.
+// - render.post_processing.propagate_alpha(실행 중 변경, 0·1, 기본 0): 장면 색 알파(배경 보임)를
+//   TAA·tone map·FXAA·upscale을 거쳐 출력 알파로 넘긴다(46.4절 HO1 — UE
+//   r.PostProcessing.PropagateAlpha). 0이면 출력 알파는 1이다. 호스트가
+//   PostSettings::propagateAlpha에 준다.
 // - render.subsurface.transmittance_distance(실행 중 변경, m, 0.05–1, 기본 0.15): Subsurface 모델의
 //   subsurface 색을 이 거리의 투과율로 본다(32.3절 RS9a1 — UE
 //   r.SSS.SubSurfaceColorAsTansmittanceAtDistance). 호스트가
@@ -136,6 +140,10 @@ ROCKS_RENDERER_API float ScreenPercentageSetting() noexcept;
 
 // 설정 render.temporal_aa.upsampling 값이다(등록 전이면 기본값 — MainUpsampling).
 ROCKS_RENDERER_API bool TemporalUpsamplingSetting() noexcept;
+
+// 설정 render.post_processing.propagate_alpha 값이다(등록 전이면 기본값 — 끔, 46.4절 HO1). 호스트가
+// PostSettings::propagateAlpha에 준다.
+ROCKS_RENDERER_API bool PropagateAlphaSetting() noexcept;
 
 // 설정 render.subsurface.transmittance_distance 값이다(m, 등록 전이면 기본값 0.15 — 범위는
 // RenderData/ViewDesc.h). 호스트가 ViewDesc::subsurfaceTransmittanceDistance에 준다.

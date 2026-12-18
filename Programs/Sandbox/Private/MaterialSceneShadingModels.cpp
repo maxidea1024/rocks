@@ -370,6 +370,12 @@ bool Interior(const Array<ShadingModelPixel>& pixels, IntVec2 size, int32 x, int
 }
 
 // 픽셀이나 이웃 8 픽셀 가운데 큐브 cube의 픽셀이 있는가다(CPU 기하 — 경계 판정 여백).
+// 장면 색 알파가 기대와 다른가다(46.4절 HO1 — 불투명이 0, clear 배경이 1). 큐브 안쪽 픽셀은
+// 0이어야 하고, 큐브 밖으로 분류된 픽셀(배경과 경계 1 픽셀 — ShadingModelSceneMiss)은 0이나 1이다.
+bool SceneAlphaUnexpected(double alpha, bool cubeInterior) noexcept {
+    return cubeInterior ? alpha != 0.0 : (alpha != 0.0 && alpha != 1.0);
+}
+
 bool NearCube(const Array<ShadingModelPixel>& pixels, IntVec2 size, int32 x, int32 y,
               uint32 cube) noexcept {
     for (int32 dy = -1; dy <= 1; ++dy) {
@@ -2040,24 +2046,30 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
     const bool scatterFinalRead = run.directScatterFinal.Size() == colorBytes;
     for (int32 y = 0; y < run.size.y; ++y) {
         for (int32 x = 0; x < run.size.x; ++x) {
-            // 산란 끔 view와 재합성 뒤 장면 색의 알파는 모든 픽셀(배경 포함)이 0이다(조명 pass
-            // 알파는 산란 켬 view의 profile 픽셀만, 재합성이 0으로 쓴다 — 32.6.13절 RS9b2b). 반투명
-            // 큐브와 그 이웃 픽셀은 반투명 blend가 알파를 쓰므로 보지 않는다.
+            // 산란 끔 view와 재합성 뒤 장면 색의 알파는 큐브 픽셀이 0, 배경은 clear 1이다(조명 pass
+            // 알파는 산란 켬 view의 profile 픽셀만, 재합성이 0으로 쓴다 — 32.6.13절 RS9b2b, 46.4절
+            // HO1). 반투명 큐브와 그 이웃 픽셀은 반투명 blend가 알파를 쓰므로 보지 않는다.
             const usize pixelIndex = static_cast<usize>(y) * run.size.x + x;
             const bool alphaChecked =
                 !NearCube(run.pixels, run.size, x, y, SubsurfaceProfileCubeTranslucent);
+            const bool cubeInterior = run.pixels[pixelIndex].id != ShadingModelSceneMiss;
             if (alphaChecked) {
-                offAlphaPixels += HalfAt(run.directDeferred, pixelIndex, 3) != 0.0 ||
-                                          HalfAt(run.indirectDeferred, pixelIndex, 3) != 0.0
-                                      ? 1u
-                                      : 0u;
+                offAlphaPixels +=
+                    SceneAlphaUnexpected(HalfAt(run.directDeferred, pixelIndex, 3), cubeInterior) ||
+                            SceneAlphaUnexpected(HalfAt(run.indirectDeferred, pixelIndex, 3),
+                                                 cubeInterior)
+                        ? 1u
+                        : 0u;
             }
 
             if (alphaChecked && run.deferredCustomData) {
-                finalAlphaPixels += HalfAt(run.directScatterFinal, pixelIndex, 3) != 0.0 ||
-                                            HalfAt(run.indirectScatterFinal, pixelIndex, 3) != 0.0
-                                        ? 1u
-                                        : 0u;
+                finalAlphaPixels +=
+                    SceneAlphaUnexpected(HalfAt(run.directScatterFinal, pixelIndex, 3),
+                                         cubeInterior) ||
+                            SceneAlphaUnexpected(HalfAt(run.indirectScatterFinal, pixelIndex, 3),
+                                                 cubeInterior)
+                        ? 1u
+                        : 0u;
             }
 
             if (!Interior(run.pixels, run.size, x, y)) {
@@ -2519,12 +2531,14 @@ void CheckShadingModelScene(const char* label, const ShadingModelSceneReadback& 
     }
 
     // profile 머티리얼이 없는 장면은 재합성 pass가 없고, Deferred 장면 색 알파(GBuffer pass
-    // emissive — M_LitConstant 큐브 emissive 0.01 — 와 조명 pass 가산)는 모든 픽셀이
-    // 0이다(32.6.13절 RS9b2b).
+    // emissive — M_LitConstant 큐브 emissive 0.01 — 와 조명 pass 가산)는 큐브 픽셀이 0, 배경은
+    // clear 1이다(32.6.13절 RS9b2b, 46.4절 HO1).
     uint32 alphaPixels = 0;
     for (usize pixel = 0; pixel < pixelCount; ++pixel) {
-        alphaPixels += HalfAt(run.directDeferred, pixel, 3) != 0.0 ||
-                               HalfAt(run.shadowedDeferred, pixel, 3) != 0.0
+        const bool cubeInterior = run.pixels[pixel].id != ShadingModelSceneMiss;
+        alphaPixels += SceneAlphaUnexpected(HalfAt(run.directDeferred, pixel, 3), cubeInterior) ||
+                               SceneAlphaUnexpected(HalfAt(run.shadowedDeferred, pixel, 3),
+                                                    cubeInterior)
                            ? 1u
                            : 0u;
     }

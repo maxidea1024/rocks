@@ -122,6 +122,8 @@ struct RenderView {
     // AfterDOF·AfterMotionBlur 분리 반투명 설정이다(28.4.2절 RS5c3 — 실제 사용은 capture face
     // view를 뺀 판정, 기본 켬 — UE와 같다).
     bool translucencySeparate = true;
+    // 출력 알파 반전이다(46.4절 HO1 — ViewDesc::alphaInvert).
+    bool alphaInvert = false;
     // TAA(29.9절 RS6d): TAA view인가, MainUpsampling인가, jitter(render 픽셀 — x 오른쪽·y 아래),
     // 표본 번호와 수열 길이다. TAA가 아니면 거짓·(0, 0)·0·1이다.
     bool temporalAA = false;

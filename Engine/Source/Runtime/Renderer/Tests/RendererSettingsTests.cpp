@@ -314,6 +314,39 @@ TEST(RendererSettings_TranslucencySeparateRegisteredAndDefaultsOn) {
     CHECK(render::TranslucencySeparateSetting());
 }
 
+// 출력 알파 전파(46.4절 HO1 — UE r.PostProcessing.PropagateAlpha)는 기본 끔이고 1로 켜며, 범위 밖
+// 값은 받지 않는다.
+TEST(RendererSettings_PropagateAlphaRegisteredAndDefaultsOff) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::PropagateAlphaSetting());
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.post_processing.propagate_alpha", "1"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PropagateAlphaSetting());
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.propagate_alpha", "2"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(!render::PropagateAlphaSetting());
+}
+
 // 텍스처 품질 묶음(33.2절): 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼치고, 기본 등급 3의
 // 시작 값은 8이다(UE TextureQuality). 직접 준 값이 묶음보다 강하고, 범위 밖 값은 받지 않는다.
 TEST(RendererSettings_TextureQualityGroupSetsMaxAnisotropy) {

@@ -263,6 +263,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.translucencyStandardSeparated = desc.translucencyStandardSeparated;
     view.editorView = desc.editorView;
     view.translucencySeparate = desc.translucencySeparate;
+    view.alphaInvert = desc.alphaInvert;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;
     const double width = static_cast<double>(desc.renderSize.x);

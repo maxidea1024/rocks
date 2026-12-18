@@ -276,6 +276,8 @@ struct TaaFrameInputs {
     // 0이 아니면 TAA를 후처리 사슬 전체(AddPostChainPasses, 그 크기 출력 — Main 뒤 spatial
     // upscale)로 돌린다(j). TAA history readback은 같다.
     IntVec2 chainOutputSize;
+    // 알파 전파(46.4절 HO1 — 표지 bit 8): history 알파가 장면 a이고 antighost가 없다(k).
+    bool propagateAlpha = false;
 };
 
 bool TaaIsDynamic(const TaaImage* velocity, int32 x, int32 y) noexcept {
@@ -394,6 +396,7 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
 
     // 이웃과 상자(MainUpsampling SAMPLE_DISTANCE, Main MIN_MAX + 모양)다.
     float neighbors[9][3];
+    float neighborAlphas[9];
     for (uint32 index = 0; index < 9; ++index) {
         const int32 cx = TaaClampInt(nearestX + TaaOffsets[index][0], in.viewMin.x,
                                      in.viewMin.x + in.renderSize.x - 1);
@@ -401,10 +404,13 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
                                      in.viewMin.y + in.renderSize.y - 1);
         const float rgb[3] = {scene.At(cx, cy, 0), scene.At(cx, cy, 1), scene.At(cx, cy, 2)};
         TaaRgbToYCoCg(rgb, neighbors[index]);
+        neighborAlphas[index] = scene.At(cx, cy, 3);
     }
 
     float neighborMin[3] = {neighbors[4][0], neighbors[4][1], neighbors[4][2]};
     float neighborMax[3] = {neighbors[4][0], neighbors[4][1], neighbors[4][2]};
+    float alphaMin = neighborAlphas[4];
+    float alphaMax = neighborAlphas[4];
     const float threshold =
         TaaLerp(TaaDistanceThresholdLow, TaaDistanceThresholdHigh, upscaleFactor - 1.0f);
     for (uint32 index = 0; index < 9; ++index) {
@@ -419,6 +425,9 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
                 neighborMin[channel] = TaaMinF(neighborMin[channel], neighbors[index][channel]);
                 neighborMax[channel] = TaaMaxF(neighborMax[channel], neighbors[index][channel]);
             }
+
+            alphaMin = TaaMinF(alphaMin, neighborAlphas[index]);
+            alphaMax = TaaMaxF(alphaMax, neighborAlphas[index]);
         }
     }
 
@@ -428,6 +437,9 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
                 neighborMin[channel] = TaaMinF(neighborMin[channel], neighbors[index][channel]);
                 neighborMax[channel] = TaaMaxF(neighborMax[channel], neighbors[index][channel]);
             }
+
+            alphaMin = TaaMinF(alphaMin, neighborAlphas[index]);
+            alphaMax = TaaMaxF(alphaMax, neighborAlphas[index]);
         }
     }
 
@@ -449,20 +461,24 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
                             TaaIsDynamic(in.velocity, nearestX - 1, nearestY) || dynamic4 ||
                             TaaIsDynamic(in.velocity, nearestX + 1, nearestY) ||
                             TaaIsDynamic(in.velocity, nearestX, nearestY + 1);
+    // 알파 전파면 history 알파가 장면 a라 antighost가 없다(PostTemporalAA.rsf TemporalFlagAlpha).
     bool ghost = rawHistory[3] > 0.0f;
-    tie = !offScreen && !cut && !dynamicAny && TaaAbsF(rawHistory[3]) < TaaGhostTieWidth;
+    tie = !in.propagateAlpha && !offScreen && !cut && !dynamicAny &&
+          TaaAbsF(rawHistory[3]) < TaaGhostTieWidth;
     if (tie && flipGhostTie) {
         ghost = !ghost;
     }
 
-    const bool ignoreHistory = offScreen || cut || (!dynamicAny && ghost);
+    const bool ignoreHistory = offScreen || cut || (!in.propagateAlpha && !dynamicAny && ghost);
     const float lumaHistory = historyColor[0];
     for (uint32 channel = 0; channel < 3; ++channel) {
         historyColor[channel] =
             TaaMinF(TaaMaxF(historyColor[channel], neighborMin[channel]), neighborMax[channel]);
     }
 
+    float historyAlpha = TaaMinF(TaaMaxF(rawHistory[3], alphaMin), alphaMax);
     float filteredSum[3] = {0.0f, 0.0f, 0.0f};
+    float filteredAlphaSum = 0.0f;
     float weightSum = 0.0f;
     float filteredTemporalWeight = 1.0f;
     if (in.upsampling) {
@@ -482,6 +498,7 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
                 filteredSum[channel] += weight * neighbors[tap][channel];
             }
 
+            filteredAlphaSum += weight * neighborAlphas[tap];
             weightSum += weight;
         }
 
@@ -499,6 +516,7 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
                 filteredSum[channel] += weight * neighbors[tap][channel];
             }
 
+            filteredAlphaSum += weight * neighborAlphas[tap];
             weightSum += weight;
         }
     }
@@ -506,6 +524,7 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
     const float rcpWeight = 1.0f / weightSum;
     const float filtered[3] = {filteredSum[0] * rcpWeight, filteredSum[1] * rcpWeight,
                                filteredSum[2] * rcpWeight};
+    const float filteredAlpha = filteredAlphaSum * rcpWeight;
     float blendFinal = filteredTemporalWeight * TaaCurrentFrameWeight;
     blendFinal =
         TaaLerp(blendFinal, TaaVelocityBlend, TaaSaturate(velocity / TaaVelocityBlendRange));
@@ -519,6 +538,8 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
         for (uint32 channel = 0; channel < 3; ++channel) {
             historyColor[channel] = filtered[channel];
         }
+
+        historyAlpha = filteredAlpha;
     }
 
     const float historyWeight = TaaHdrWeight(historyColor[0], exposure);
@@ -548,7 +569,8 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
         result[channel] = value + error * grain;
     }
 
-    result[3] = dynamic4 ? 1.0f : 0.0f;
+    result[3] = in.propagateAlpha ? TaaSaturate(historyAlpha * blendA + filteredAlpha * blendB)
+                                  : (dynamic4 ? 1.0f : 0.0f);
 }
 
 struct TaaRig {
@@ -748,6 +770,7 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
             inputs.preExposure = view.preExposure;
             inputs.frameIndex = view.frameIndex;
             inputs.resetHistory = view.reset;
+            inputs.propagateAlpha = view.propagateAlpha;
             if (ok && view.chainOutputSize.x > 0) {
                 // 사슬 전체(j): TAA Main → 노출·bloom·tone map → spatial upscale.
                 graphics::TextureDesc displayDesc;
@@ -857,8 +880,16 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
     return ok;
 }
 
-bool PixelMatches(const TaaImage& gpu, int32 x, int32 y, const float (&expected)[4]) noexcept {
+// 알파는 표지(0·1)면 정확히, 알파 전파면 색과 같은 허용으로 본다.
+bool PixelMatches(const TaaImage& gpu, int32 x, int32 y, const float (&expected)[4],
+                  bool blendedAlpha) noexcept {
     bool same = gpu.At(x, y, 3) == expected[3];
+    if (blendedAlpha) {
+        const float reference = TaaRoundHalf(expected[3]);
+        same = TaaAbsF(gpu.At(x, y, 3) - reference) <=
+               TaaAbsoluteTolerance + TaaRelativeTolerance * TaaAbsF(reference);
+    }
+
     for (uint32 channel = 0; channel < 3; ++channel) {
         const float reference = TaaRoundHalf(expected[channel]);
         const float actual = gpu.At(x, y, channel);
@@ -877,11 +908,11 @@ void CheckTaa(const TaaFrameInputs& in, const TaaImage& gpu, const char* what) n
             float expected[4];
             bool tie = false;
             CpuTemporalPixel(in, x, y, false, tie, expected);
-            bool same = PixelMatches(gpu, x, y, expected);
+            bool same = PixelMatches(gpu, x, y, expected, in.propagateAlpha);
             if (!same && tie) {
                 float flipped[4];
                 CpuTemporalPixel(in, x, y, true, tie, flipped);
-                same = PixelMatches(gpu, x, y, flipped);
+                same = PixelMatches(gpu, x, y, flipped, in.propagateAlpha);
             }
 
             if (!same) {
@@ -1385,6 +1416,48 @@ uint32 RunTemporalAAChecks(const char* name, graphics::Device& device,
             }
 
             rig.Retire(halfChain.handle);
+        }
+
+        // (k) 알파 전파(46.4절 HO1 — UE TAA_ALPHA_CHANNEL): 사각형(불투명)의 장면 a 0, 바탕 1.
+        // MainUpsampling reset·정지·동적 velocity·다음 정적(antighost가 없어 history 알파가 장면 a로
+        // 남는다), Main reset·정지를 CPU와 대조하고, 안쪽 a ≈ 0·바탕 a ≈ 1을 본다.
+        {
+            TaaImage alphaScene(allocator);
+            BuildTaaScene(alphaScene, Size.x, Size.y, 1.0f, 0);
+            for (int32 y = 12; y < 26; ++y) {
+                for (int32 x = 20; x < 34; ++x) {
+                    alphaScene.Set(x, y, 3, 0.0f);
+                }
+            }
+
+            constexpr float AlphaInsideMaximum = 0.01f;
+            constexpr float AlphaOutsideMinimum = 0.99f;
+            const bool upsamplingModes[] = {true, false};
+            for (const bool upsampling : upsamplingModes) {
+                TaaChain alphaChain(allocator);
+                const uint32 steps = upsampling ? 4u : 2u;
+                for (uint32 step = 0; step < steps; ++step) {
+                    frame = base;
+                    frame.scene = &alphaScene;
+                    frame.propagateAlpha = true;
+                    frame.upsampling = upsampling;
+                    frame.velocity = step == 2 ? &moving : &still;
+                    frame.hasExposure = true;
+                    frame.exposure = 1.5f;
+                    frame.jitter = upsampling ? TaaJitter(step, Size, Size) : TaaMainJitter(step);
+                    frame.frameIndex = step;
+                    frame.reset = step == 0;
+                    StepTaa(rig, alphaChain, frame,
+                            upsampling ? "(k) MainUpsampling with alpha equals the CPU TAA"
+                                       : "(k) Main with alpha equals the CPU TAA");
+                }
+
+                const bool read = alphaChain.image.width == Size.x;
+                TaaCheck(read && alphaChain.image.At(27, 19, 3) <= AlphaInsideMaximum &&
+                             alphaChain.image.At(2, 2, 3) >= AlphaOutsideMinimum,
+                         "(k) the history alpha carries the scene alpha (inside 0, outside 1)");
+                rig.Retire(alphaChain.handle);
+            }
         }
 
         rig.Retire(chain.handle);

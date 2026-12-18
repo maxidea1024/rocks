@@ -158,6 +158,10 @@ struct PostSettings {
     // 출력 크기로 쓴다)다. 거짓이면 Main(render 크기, Gaussian jitter) 뒤 spatial upscale이다.
     // 호스트는 CVar render.temporal_aa.upsampling을 준다.
     bool temporalUpsampling = true;
+    // 장면 색 알파(배경 보임 — 불투명 0, 빈 곳 1)를 TAA·tone map·FXAA·upscale을 거쳐 출력 알파로
+    // 넘기는가다(Docs/Design/Renderer 46.4절 HO1 — UE r.PostProcessing.PropagateAlpha). 거짓이면
+    // 출력 알파는 1이다. 호스트는 CVar render.post_processing.propagate_alpha를 준다.
+    bool propagateAlpha = false;
     // render 크기 ≠ 출력 크기일 때 upscale 필터(UE r.Upscale.Quality 기본 3)다.
     UpscaleMethod upscaleMethod = UpscaleMethod::CatmullRom;
     // tone map sharpen 세기(UE Sharpen — 0 끔, 1 보통, [0, 10]으로 자른다)다.

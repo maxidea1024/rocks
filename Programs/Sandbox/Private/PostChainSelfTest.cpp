@@ -625,8 +625,10 @@ struct Rig {
     }
 };
 
-// 합성 SceneColor(값 × scale × preExposure, half)를 만든다.
-render::RenderHandle CreateScene(Rig& rig, const SceneDesc& scene, double scale) noexcept {
+// 합성 SceneColor(값 × scale × preExposure, half)를 만든다. 알파는 1이고, alphaMask면 view 사각형
+// 왼쪽 반(view 폭 ÷ 2 열)이 0이다(46.4절 HO1 — 불투명이 덮은 배경 보임).
+render::RenderHandle CreateScene(Rig& rig, const SceneDesc& scene, double scale,
+                                 bool alphaMask = false) noexcept {
     Array<uint16> texels(rig.allocator);
     if (!texels.TryResize(static_cast<usize>(scene.width) * scene.height * 4)) {
         return render::RenderHandle{};
@@ -640,7 +642,11 @@ render::RenderHandle CreateScene(Rig& rig, const SceneDesc& scene, double scale)
             const uint16 half = platform::PlatformMath::FloatToHalf(value);
             const usize base = (static_cast<usize>(y) * scene.width + x) * 4;
             texels[base] = texels[base + 1] = texels[base + 2] = half;
-            texels[base + 3] = platform::PlatformMath::FloatToHalf(1.0f);
+            const int32 local = static_cast<int32>(x) - scene.viewMinX;
+            const bool covered = alphaMask && local >= 0 && local < scene.viewWidth / 2 &&
+                                 static_cast<int32>(y) >= scene.viewMinY &&
+                                 static_cast<int32>(y) < scene.viewMinY + scene.viewHeight;
+            texels[base + 3] = platform::PlatformMath::FloatToHalf(covered ? 0.0f : 1.0f);
         }
     }
 
@@ -1273,6 +1279,10 @@ struct FinishView {
     IntVec2 outputMin;
     IntVec2 outputSize;
     uint32 frameIndex = 0;
+    // 장면 알파 무늬(CreateScene alphaMask)와 출력 알파 반전(PostChainInputs::alphaInvert)이다
+    // (46.4절 HO1).
+    bool alphaMask = false;
+    bool alphaInvert = false;
 };
 
 struct FinishViewResult {
@@ -1321,7 +1331,8 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
     FinishViewResult* outputs[MaxViews] = {&result.first, &result.second};
     bool ok = views.Size() >= 1 && views.Size() <= MaxViews;
     for (usize index = 0; ok && index < views.Size(); ++index) {
-        scenes[index] = CreateScene(rig, *views[index].scene, views[index].scale);
+        scenes[index] =
+            CreateScene(rig, *views[index].scene, views[index].scale, views[index].alphaMask);
         ok = !scenes[index].IsNull();
     }
 
@@ -1362,6 +1373,7 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
             inputs.frameIndex = view.frameIndex;
             inputs.clearOutput = index == 0;
             inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+            inputs.alphaInvert = view.alphaInvert;
             auto chain = render::AddPostChainPasses(graph, rig.cache, rig.post, inputs);
             Check(chain.IsOk(), "the finish post chain passes are added");
             ok = chain.IsOk();
@@ -1552,6 +1564,49 @@ bool OutsideIsClear(const FinishResult& frame, Span<const FinishView> views) noe
     }
 
     return true;
+}
+
+// 알파 무늬 판정(46.4절 HO1)이다. image(extent 폭 RGBA8)의 사각형(min·size) 픽셀마다 render x
+// = (local x + 0.5) × renderWidth ÷ size.x가 왼쪽 반(< renderWidth ÷ 2 — 장면 a 0)이면 0, 오른쪽
+// 반이면 255다(invert면 거꾸로, opaque면 모두 255). 경계에서 margin render 픽셀 안은 필터가
+// 섞으므로 보지 않는다. 틀린 픽셀 수를 돌려준다.
+struct AlphaPattern {
+    IntVec2 min;
+    IntVec2 size;
+    int32 renderWidth = 0;
+    double margin = 0.0;
+    bool invert = false;
+    bool opaque = false;
+};
+
+uint32 CountAlphaMismatches(const Array<uint8>& image, int32 extentWidth,
+                            const AlphaPattern& pattern, const char* what) noexcept {
+    const double half = static_cast<double>(pattern.renderWidth / 2);
+    const double ratio = static_cast<double>(pattern.renderWidth) / pattern.size.x;
+    uint32 bad = 0;
+    for (int32 y = 0; y < pattern.size.y; ++y) {
+        for (int32 x = 0; x < pattern.size.x; ++x) {
+            const double renderX = (x + 0.5) * ratio;
+            if (!pattern.opaque && math::Abs(renderX - half) < pattern.margin) {
+                continue;
+            }
+
+            const bool covered = renderX < half;
+            const int expected = pattern.opaque || covered == pattern.invert ? 255 : 0;
+            const usize index =
+                (static_cast<usize>(y + pattern.min.y) * extentWidth + (x + pattern.min.x)) * 4 + 3;
+            if (index >= image.Size() || image[index] != expected) {
+                if (bad == 0) {
+                    printf("    %s alpha (%d, %d): GPU %d expected %d\n", what, x, y,
+                           index < image.Size() ? image[index] : -1, expected);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    return bad;
 }
 
 // GPU 픽셀이 CPU FXAA의 동점 갈래 중 하나와 같은지다. expected는 첫 갈래(진단 출력)다.
@@ -2025,6 +2080,78 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                                     "the second view upscales into its own rectangle");
                 Check(OutsideIsClear(finish, Span<const FinishView>(views, 2)),
                       "two views leave the outside of both rectangles cleared");
+            }
+        }
+
+        // (f) 출력 알파 전파(46.4절 HO1 — UE r.PostProcessing.PropagateAlpha): 장면 view 왼쪽 반의
+        // a가 0이다. 전파 끔이면 출력 a는 모두 1, 켬이면 장면 a, 반전이면 마지막 단만 1 − a다. FXAA는
+        // 경계 2 render 픽셀, Catmull-Rom upscale은 3 render 픽셀 안을 섞을 수 있어 보지 않는다.
+        {
+            constexpr double FxaaAlphaMargin = 2.0;
+            constexpr double UpscaleAlphaMargin = 3.0;
+            const IntVec2 renderSize(EdgesSmallScene.viewWidth, EdgesSmallScene.viewHeight);
+            render::PostSettings alphaOff = plain;
+            render::PostSettings alphaOn = plain;
+            alphaOn.propagateAlpha = true;
+            render::PostSettings alphaFxaa = alphaOn;
+            alphaFxaa.antiAliasing = render::AntiAliasingMethod::Fxaa;
+            struct AlphaCase {
+                const render::PostSettings* settings;
+                IntVec2 outputSize;
+                bool invert;
+                bool opaque;
+                double margin;
+                const char* what;
+            };
+            const AlphaCase alphaCases[] = {
+                {&alphaOff, renderSize, false, true, 0.0,
+                 "propagation off writes output alpha 1 over a scene with alpha 0"},
+                {&alphaOn, renderSize, false, false, 0.0,
+                 "the tone map as the last stage writes the scene alpha"},
+                {&alphaOn, renderSize, true, false, 0.0,
+                 "the tone map as the last stage inverts the scene alpha"},
+                {&alphaFxaa, renderSize, false, false, FxaaAlphaMargin,
+                 "FXAA as the last stage writes the scene alpha away from the edge"},
+                {&alphaFxaa, renderSize, true, false, FxaaAlphaMargin,
+                 "FXAA as the last stage inverts the scene alpha away from the edge"},
+                {&alphaOn, IntVec2(64, 48), false, false, UpscaleAlphaMargin,
+                 "the upscale writes the scene alpha away from the edge"},
+                {&alphaOn, IntVec2(64, 48), true, false, UpscaleAlphaMargin,
+                 "the upscale as the last stage inverts the scene alpha away from the edge"}};
+            for (const AlphaCase& alphaCase : alphaCases) {
+                FinishView view{&EdgesSmallScene,
+                                finishScale,
+                                alphaCase.settings,
+                                IntVec2(FinishMargin, FinishMargin),
+                                alphaCase.outputSize,
+                                0};
+                view.alphaMask = true;
+                view.alphaInvert = alphaCase.invert;
+                const IntVec2 extent(alphaCase.outputSize.x + FinishMargin * 2,
+                                     alphaCase.outputSize.y + FinishMargin * 2);
+                RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+                if (!finish.ok) {
+                    continue;
+                }
+
+                AlphaPattern display;
+                display.min = view.outputMin;
+                display.size = view.outputSize;
+                display.renderWidth = renderSize.x;
+                display.margin = alphaCase.margin;
+                display.invert = alphaCase.invert;
+                display.opaque = alphaCase.opaque;
+                Check(CountAlphaMismatches(finish.display, extent.x, display, alphaCase.what) == 0,
+                      alphaCase.what);
+                // 앞 단 LDR 중간은 장면 a 그대로다(반전은 마지막 단만).
+                AlphaPattern intermediate;
+                intermediate.size = renderSize;
+                intermediate.renderWidth = renderSize.x;
+                if (!finish.first.tonemapLdr.IsEmpty()) {
+                    Check(CountAlphaMismatches(finish.first.tonemapLdr, renderSize.x,
+                                               intermediate, "tone map LDR") == 0,
+                          "the tone map LDR intermediate keeps the scene alpha uninverted");
+                }
             }
         }
 

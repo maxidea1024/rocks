@@ -2,7 +2,8 @@
 // Upsample의 Nearest·Bilinear·CatmullRom). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다 입력(LdrColor —
 // 원점 사각형이 render 크기 전체, 장치 부호화 값)의 같은 view UV를 표본한다. 표본은 입력 안쪽 bilinear 경계로 자른 bilinear
 // (Load 넷)이고 Catmull-Rom은 UE GetBicubic2DCatmullRomSamples 5표본이다. 결과는 [0, 1]로 자르고, 표시 대상(sRGB view)에
-// 쓰면 선형으로 되돌린다. 알파는 1이다.
+// 쓰면 선형으로 되돌린다. 알파는 1이고, 알파 전파(Renderer 46.4절 HO1 — UE DIM_ALPHA_CHANNEL, alpha.x)면 색과 같은 표본의
+// a를 UE ProcessAlpha처럼 0·1 근처에서 붙이고 반전(alpha.y)이면 1 − a다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PostUpscaleConstants.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
@@ -15,7 +16,11 @@ static const uint PostUpscaleNearest = 0;
 static const uint PostUpscaleBilinear = 1;
 static const uint PostUpscaleCatmullRom = 2;
 
-float3 PostUpscaleCatmullRomSample(float2 size, float2 uv) {
+// UE ProcessAlpha의 붙이는 경계다.
+static const float PostUpscaleAlphaOne = 0.999;
+static const float PostUpscaleAlphaZero = 0.001;
+
+float4 PostUpscaleCatmullRomSample(float2 size, float2 uv) {
     const float2 rcpSize = 1.0 / size;
     const float2 pixel = uv * size;
     const float2 base = floor(pixel - 0.5) + 1.0;
@@ -26,11 +31,11 @@ float3 PostUpscaleCatmullRomSample(float2 size, float2 uv) {
     const float2 w3 = t0 + 2.0 * f * t0;
     const float2 center = (base - 0.5) * rcpSize;
     const float2 shift = ((1.25 - f2) * f + 0.5) * rcpSize;
-    float3 color = PostSampleClamped(LdrColor, size, center + float2(-rcpSize.x, shift.y)).rgb * w0.x;
-    color += PostSampleClamped(LdrColor, size, center + float2(2.0 * rcpSize.x, shift.y)).rgb * w3.x;
-    color += PostSampleClamped(LdrColor, size, center + shift).rgb * (1.0 - w0.x - w3.x - w0.y - w3.y);
-    color += PostSampleClamped(LdrColor, size, center + float2(shift.x, -rcpSize.y)).rgb * w0.y;
-    color += PostSampleClamped(LdrColor, size, center + float2(shift.x, 2.0 * rcpSize.y)).rgb * w3.y;
+    float4 color = PostSampleClamped(LdrColor, size, center + float2(-rcpSize.x, shift.y)) * w0.x;
+    color += PostSampleClamped(LdrColor, size, center + float2(2.0 * rcpSize.x, shift.y)) * w3.x;
+    color += PostSampleClamped(LdrColor, size, center + shift) * (1.0 - w0.x - w3.x - w0.y - w3.y);
+    color += PostSampleClamped(LdrColor, size, center + float2(shift.x, -rcpSize.y)) * w0.y;
+    color += PostSampleClamped(LdrColor, size, center + float2(shift.x, 2.0 * rcpSize.y)) * w3.y;
     return color;
 }
 
@@ -40,16 +45,22 @@ float4 PostUpscalePixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
     const float2 outputSize = PostUpscale.sizes.zw;
     const float2 inputUv = (float2(local) + 0.5) / outputSize;
     const uint method = (uint)PostUpscale.area.z;
-    float3 color;
+    float4 color;
     if (method == PostUpscaleNearest) {
         const int2 texel = clamp(int2(floor(inputUv * inputSize)), int2(0, 0), int2(inputSize) - 1);
-        color = LdrColor.Load(int3(texel, 0)).rgb;
+        color = LdrColor.Load(int3(texel, 0));
     } else if (method == PostUpscaleBilinear) {
-        color = PostSampleClamped(LdrColor, inputSize, inputUv).rgb;
+        color = PostSampleClamped(LdrColor, inputSize, inputUv);
     } else {
         color = PostUpscaleCatmullRomSample(inputSize, inputUv);
     }
 
     color = saturate(color);
-    return float4(PostUpscale.area.w != 0 ? SrgbToLinear(color) : color, 1.0);
+    float alpha = 1.0;
+    if (PostUpscale.alpha.x != 0) {
+        alpha = color.a > PostUpscaleAlphaOne ? 1.0 : (color.a < PostUpscaleAlphaZero ? 0.0 : color.a);
+        alpha = PostUpscale.alpha.y != 0 ? 1.0 - alpha : alpha;
+    }
+
+    return float4(PostUpscale.area.w != 0 ? SrgbToLinear(color.rgb) : color.rgb, alpha);
 }
