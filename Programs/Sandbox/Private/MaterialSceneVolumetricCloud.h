@@ -198,7 +198,11 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // blending 기본(0.5 km)과 CVar render.volumetric_cloud.soft_blending_distance_on_translucent
     // 1e5 km(섞음이 1e-4 아래 — 거의 덮지 않는다)다.
     CloudOnTranslucent,
-    CloudOnTranslucentSoft
+    CloudOnTranslucentSoft,
+    // 장면 CL 늦은 안개의 반투명 위 구름(44.5f절 VC6h3): 안개 늦게 run(CloudFogLate — Mode 0, height
+    // fog)에 CVar render.volumetric_cloud.apply_fog_late.cloud_on_translucent를 켠 run이다(재구성 안개
+    // 판).
+    CloudOnTranslucentFogLate
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -381,7 +385,8 @@ struct VolumetricCloudSceneReadback {
           skyCaptureClear(allocator), skyCaptureClouded(allocator), skyAoTraced(allocator),
           skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator), localFogVolumes(allocator),
           captureFaces(allocator), captureViews(allocator), captureAerialPerspective(allocator),
-          captureCloudColor(allocator), captureCloudDepth(allocator) {
+          captureCloudColor(allocator), captureCloudDepth(allocator),
+          cloudOnTranslucentColor(allocator) {
     }
 
     bool present = false;
@@ -398,6 +403,9 @@ struct VolumetricCloudSceneReadback {
     rocks::Array<rocks::uint8> cloudDepth;
     rocks::Array<rocks::uint8> reconstructColor;
     rocks::Array<rocks::uint8> reconstructDepth;
+    // 반투명 위 구름이 묶은 안개 든 재구성 색(44.5f절 VC6h3 — CloudOnTranslucentFogLate run만,
+    // RGBA16Float 재구성 크기)이다.
+    rocks::Array<rocks::uint8> cloudOnTranslucentColor;
     rocks::render::RenderView view;
     // 대기 광원 0의 구름 그림자 맵(44.5d절 VC4a — 렌더러 export, RGBA16Float)이다: 있는가, 추적
     // 결과·최종 맵과 그 크기, 렌더러가 쓴 맵 공간, 마지막 렌더러 frame 번호다.
@@ -716,6 +724,15 @@ void CheckVolumetricCloudHighQualityScene(
 void CheckVolumetricCloudOnTranslucentScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudOnTranslucentSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3 — CloudOnTranslucentFogLate)을 안개 늦게
+// run(late — CloudFogLate)과 대조한다: 추적·재구성·장면 색이 byte 같고, 반투명이 묶은 색이 재구성
+// 텍셀마다 rgb × fog.a + (1 − T) × fog.rgb × 노출(fog는 텍셀 중심의 전체 해상도 픽셀 방향·앞 깊이 CPU
+// 안개 — 합성 대조와 같은 식), 투과율은 재구성과 같다. 구름 텍셀이 충분하고 안개가 분명히 바꾼
+// 텍셀이 있다.
+void CheckVolumetricCloudOnTranslucentFogScene(const VolumetricCloudSceneReadback& fogged,
+                                               const VolumetricCloudSceneReadback& late,
+                                               VolumetricCloudSceneCheck check) noexcept;
 
 // 장면 CL 지면 기여 run(44.5f절 VC6f)을 대조한다: 격자 추적 텍셀이 지면 기여 CPU 층 참조(구름 지면
 // albedo, 해 raw 조도)와 맞고, 장면 CL 대조 텍셀이 구름 run(cloud)보다 2% 넘게 밝다.

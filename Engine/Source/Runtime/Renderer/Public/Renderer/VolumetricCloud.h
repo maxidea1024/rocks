@@ -143,6 +143,10 @@ struct VolumetricCloudSettings {
     // soft blending 거리다: 반투명 표면이 구름 앞 깊이보다 이만큼 뒤에서 구름을 다 덮는다.
     float softBlendingDistanceOnTranslucentKm =
         VolumetricCloudDefaultSoftBlendingDistanceOnTranslucentKm;
+    // 늦은 안개의 반투명 위 구름(44.5f절 VC6h3 — UE r.VolumetricCloud.ApplyFogLate.CloudOnTranslucent,
+    // 기본 끔)이다. 켜고 늦은 안개(Mode 0)면 재구성이 안개 든 버퍼를 하나 더 내고 반투명이 그것을
+    // 읽는다(VolumetricCloudFogsCloudOnTranslucent).
+    bool applyFogLateCloudOnTranslucent = false;
     // 볼륨 렌더 타깃 방식(44.5c절 VC3 — 0 = 1/4 추적 + 1/2 재구성 + 업샘플, 1 = 1/2 추적 + 업샘플,
     // 2·3은 후속이라 렌더러가 Warning 한 번 뒤 0으로 그린다 — UE r.VolumetricRenderTarget.Mode)다.
     uint32 renderTargetMode = VolumetricRenderTargetDefaultMode;
@@ -398,6 +402,15 @@ ROCKS_RENDERER_API void ApplyVolumetricCloudOnTranslucent(HeightFogConstants& co
                                                           const VolumetricCloudSettings& settings,
                                                           const IntVec2& viewSize,
                                                           bool vrt) noexcept;
+
+// 재구성이 반투명용 안개 든 버퍼를 내는가다(44.5f절 VC6h3 — UE
+// ShouldVolumetricCloudsApplyFogDuringUpsamplingForCloudOnTranslucent): CVar
+// applyFogLateCloudOnTranslucent ∧ 늦은 안개 표지(constants.cloudFog.z > 0 — 늦은 안개 ∧ Mode 0 ∧
+// view 안개, ApplyVolumetricCloudFog 뒤의 상수)다. 예: VolumetricCloudFogsCloudOnTranslucent(settings,
+// cloudConstants).
+ROCKS_RENDERER_API bool
+VolumetricCloudFogsCloudOnTranslucent(const VolumetricCloudSettings& settings,
+                                      const VolumetricCloudConstants& constants) noexcept;
 
 // 반투명 안개 위에 구름을 덮는다(44.5f절 VC6h2 — UE GetCloudLuminanceTransmittanceOverFog, 셰이더
 // TranslucentFog와 같은 식). fog는 (rgb 노출 전, 투과율), cloud는 구름 버퍼 bilinear 표본(rgb는

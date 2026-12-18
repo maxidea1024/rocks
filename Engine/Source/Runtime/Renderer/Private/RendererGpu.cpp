@@ -9416,6 +9416,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 if (!cloudComposed && !cloudTraced.color.IsNull()) {
+                    // 늦은 안개(44.5f절 VC6b) 자원은 height fog pass와 같다. 재구성 안개 판(VC6h3)도
+                    // 같은 것을 읽는다.
+                    VolumetricCloudComposeFogInputs composeFog;
+                    composeFog.distantSkyLightLut = cloudDistantLight;
+                    composeFog.volumetricFogIntegrated = volumetricFogIntegrated;
+                    composeFog.localFogVolumeData = localFogVolumeData;
+                    composeFog.localFogVolumeTiles = localFogVolumeTiles;
+                    composeFog.localFogVolumeSkyIrradiance = sky.irradiance;
                     VolumetricCloudTraceTargets composeSource = cloudTraced;
                     if (cloudTarget.mode == 0) {
                         // 재구성(44.5c절 VC3): 직전 결과를 import해 이번 추적과 합치고, 결과를 다음
@@ -9438,8 +9446,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             sources.historyDepth = historyDepth.Value();
                         }
 
+                        // 늦은 안개 ∧ CVar면 반투명용 안개 든 결과도 낸다(44.5f절 VC6h3).
+                        const bool fogForTranslucent = VolumetricCloudFogsCloudOnTranslucent(
+                            view.volumetricCloudSettings, cloudConstants);
                         auto reconstructed = AddVolumetricCloudReconstructPass(
-                            graph, cache, *shaders_, volumetricCloud_, cloudInputs, sources);
+                            graph, cache, *shaders_, volumetricCloud_, cloudInputs, sources,
+                            fogForTranslucent ? &composeFog : nullptr);
                         if (!reconstructed) {
                             return Result<void>::Failure(reconstructed.Error());
                         }
@@ -9476,14 +9488,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         }
                     }
 
+                    // 반투명 위 구름(44.5f절 VC6h2)은 합성 원본을, 안개 판이면(VC6h3) 안개 든 색을
+                    // 읽는다. 합성은 안개 없는 결과에 늦은 안개를 덮는다.
                     cloudOnTranslucent = composeSource;
-                    // 늦은 안개(44.5f절 VC6b) 자원은 height fog pass와 같다.
-                    VolumetricCloudComposeFogInputs composeFog;
-                    composeFog.distantSkyLightLut = cloudDistantLight;
-                    composeFog.volumetricFogIntegrated = volumetricFogIntegrated;
-                    composeFog.localFogVolumeData = localFogVolumeData;
-                    composeFog.localFogVolumeTiles = localFogVolumeTiles;
-                    composeFog.localFogVolumeSkyIrradiance = sky.irradiance;
+                    if (!composeSource.fogged.IsNull()) {
+                        cloudOnTranslucent.color = composeSource.fogged;
+                    }
+
+                    output.volumetricCloudOnTranslucentColor = cloudOnTranslucent.color;
                     if (auto composed = AddVolumetricCloudComposePass(
                             graph, cache, *shaders_, volumetricCloud_, cloudInputs,
                             composeSource.color, composeSource.depth, composeFog);

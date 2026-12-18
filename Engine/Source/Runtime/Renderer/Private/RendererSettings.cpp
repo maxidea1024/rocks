@@ -469,6 +469,13 @@ constinit CVar<int32> VolumetricCloudApplyFogLateVar =
               "r.VolumetricCloud.ApplyFogLate).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumetricCloudApplyFogLateCloudOnTranslucentVar =
+    cvar::Var("render.volumetric_cloud.apply_fog_late.cloud_on_translucent", 0)
+        .Help("When the fog is applied late over clouds, also write a fogged copy of the "
+              "reconstructed clouds for translucent materials with cloud fogging to read (UE "
+              "r.VolumetricCloud.ApplyFogLate.CloudOnTranslucent).")
+        .Range(0, 1);
+
 constinit CVar<float> VolumetricCloudSoftBlendingDistanceOnTranslucentVar =
     cvar::Var("render.volumetric_cloud.soft_blending_distance_on_translucent",
               VolumetricCloudDefaultSoftBlendingDistanceOnTranslucentKm)
@@ -897,6 +904,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudApplyFogLateVar,
         renderer_settings_detail::VolumetricCloudApplyFogOnAllPixelVar,
         renderer_settings_detail::VolumetricCloudSoftBlendingDistanceOnTranslucentVar,
+        renderer_settings_detail::VolumetricCloudApplyFogLateCloudOnTranslucentVar,
         renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
         renderer_settings_detail::VolumetricCloudSampleAtmosphericLightShadowmapVar,
         renderer_settings_detail::SkyAtmosphereSampleLightShadowmapVar,
@@ -1014,6 +1022,8 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.applyFogOnAllPixel = VolumetricCloudApplyFogOnAllPixelVar.Get() != 0;
     settings.softBlendingDistanceOnTranslucentKm =
         VolumetricCloudSoftBlendingDistanceOnTranslucentVar.Get();
+    settings.applyFogLateCloudOnTranslucent =
+        VolumetricCloudApplyFogLateCloudOnTranslucentVar.Get() != 0;
     settings.renderTargetMode = static_cast<uint32>(VolumetricRenderTargetModeVar.Get());
     settings.minDistanceKmToEnableReprojection =
         VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar.Get();

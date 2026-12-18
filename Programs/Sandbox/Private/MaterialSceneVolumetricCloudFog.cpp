@@ -133,7 +133,7 @@ rocks::render::HeightFogSample SceneFogVolumetric(const VolumetricCloudSceneRead
 }
 
 // 픽셀 (pixelX, pixelY) 방향 direction으로 distance(cm) 떨어진 점의 안개다(셰이더
-// VolumetricCloudComposeFog와 같은 순서): 해석 안개(볼륨 안개 구간을 뺀다) → 주입이면 지역 안개 →
+// VolumetricCloudLateFog와 같은 순서): 해석 안개(볼륨 안개 구간을 뺀다) → 주입이면 지역 안개 →
 // 볼륨 안개 → 비주입이면 지역 안개. localFog가 거짓이면 지역 안개를 덮지 않는다(추적 안).
 // swapped는 지역 안개와 볼륨 안개의 순서를 바꾼다(대조가 순서를 가르는지 보는 값).
 rocks::render::HeightFogSample SceneFogSample(const VolumetricCloudSceneReadback& run,
@@ -459,7 +459,101 @@ bool SceneFogLateUnfogged(const char* label, const VolumetricCloudSceneReadback&
     return same;
 }
 
+// 반투명용 안개 든 재구성 대조(44.5f절 VC6h3 — 셰이더 VolumetricCloudReconstructFogPixel): 재구성
+// 텍셀 (x, y)의 안개 픽셀은 재구성 UV × 장면 크기, 깊이는 앞 깊이다. 기대값은 rgb × fog.a + (1 − T) ×
+// fog.rgb × 노출, 투과율은 재구성과 같다(합성 대조와 같은 허용).
+SceneFogResult SceneFogOnTranslucentCompare(const VolumetricCloudSceneReadback& run) noexcept {
+    SceneFogResult result;
+    const rocks::IntVec2 half = run.reconstructSize;
+    const rocks::usize texels = static_cast<rocks::usize>(half.x) * half.y;
+    if (texels == 0 || run.reconstructColor.Size() != texels * 8 ||
+        run.reconstructDepth.Size() != texels * 4 ||
+        run.cloudOnTranslucentColor.Size() != texels * 8) {
+        result.mismatches = 1;
+        printf("    scene CL fog on translucent: result sizes differ\n");
+        return result;
+    }
+
+    const rocks::render::HeightFogConstants constants = SceneFogConstants(run);
+    const double exposure = run.view.preExposure;
+    const rocks::int32 step = SceneFogStepOf(run);
+    for (rocks::int32 y = 0; y < half.y; y += step) {
+        for (rocks::int32 x = 0; x < half.x; x += step) {
+            const rocks::usize texel = static_cast<rocks::usize>(y) * half.x + x;
+            const double transmittance = SceneFogHalf(run.reconstructColor, texel * 4 + 3);
+            if (!(transmittance < SceneFogCloudTransmittance)) {
+                continue;
+            }
+
+            const double frontKm = SceneFogHalf(run.reconstructDepth, texel * 2);
+            const double pixelX = (x + 0.5) / half.x * run.size.x;
+            const double pixelY = (y + 0.5) / half.y * run.size.y;
+            const rocks::render::HeightFogSample fog = SceneFogSample(
+                run, constants, VolumetricCloudScenePixelRay(run, pixelX, pixelY),
+                frontKm * SceneFogKmToCm, pixelX, pixelY, true, false);
+            const double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
+            bool texelMatches =
+                SceneFogHalf(run.cloudOnTranslucentColor, texel * 4 + 3) == transmittance;
+            bool texelEffective = false;
+            for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+                const double cloud = SceneFogHalf(run.reconstructColor, texel * 4 + channel);
+                const double expected = cloud * fog.transmittance +
+                                        (1.0 - transmittance) * fogColor[channel] * exposure;
+                const double actual =
+                    SceneFogHalf(run.cloudOnTranslucentColor, texel * 4 + channel);
+                const double tolerance = SceneFogComposeRelative * rocks::math::Abs(expected) +
+                                         SceneFogHalfRounding * rocks::math::Abs(actual) +
+                                         SceneFogComposeAbsolute;
+                const double ratio = rocks::math::Abs(actual - expected) / tolerance;
+                result.worst = rocks::math::Max(result.worst, ratio);
+                texelMatches = texelMatches && ratio <= 1.0;
+                const double change = rocks::math::Abs(expected - cloud);
+                texelEffective =
+                    texelEffective || change > SceneFogEffectRatio * rocks::math::Abs(cloud);
+            }
+
+            if (!texelMatches && result.mismatches == 0) {
+                printf("    scene CL fog on translucent texel (%d, %d): front %.3f km, cloud "
+                       "(%.5f, T %.4f), fog (%.5f, %.4f), fogged (%.5f, T %.4f)\n",
+                       x, y, frontKm, SceneFogHalf(run.reconstructColor, texel * 4), transmittance,
+                       fogColor[0] * exposure, fog.transmittance,
+                       SceneFogHalf(run.cloudOnTranslucentColor, texel * 4),
+                       SceneFogHalf(run.cloudOnTranslucentColor, texel * 4 + 3));
+            }
+
+            result.mismatches += texelMatches ? 0u : 1u;
+            ++result.compared;
+            result.effective += texelEffective ? 1u : 0u;
+        }
+    }
+
+    printf("    scene CL fog on translucent: %u cloud texels (%u changed > %.0f%%), %u mismatches, "
+           "worst %g x tolerance\n",
+           result.compared, result.effective, SceneFogEffectRatio * 100.0, result.mismatches,
+           result.worst);
+    return result;
+}
+
 } // namespace
+
+void CheckVolumetricCloudOnTranslucentFogScene(const VolumetricCloudSceneReadback& fogged,
+                                               const VolumetricCloudSceneReadback& late,
+                                               VolumetricCloudSceneCheck check) noexcept {
+    check(fogged.present && late.present,
+          "scene CL late fog on translucent runs read back their results");
+    const bool same = SceneFogSameBytes(fogged.cloudColor, late.cloudColor) &&
+                      SceneFogSameBytes(fogged.cloudDepth, late.cloudDepth) &&
+                      SceneFogSameBytes(fogged.reconstructColor, late.reconstructColor) &&
+                      SceneFogSameBytes(fogged.reconstructDepth, late.reconstructDepth) &&
+                      SceneFogSameBytes(fogged.color, late.color);
+    printf("    scene CL fog on translucent: trace, reconstruction and scene same bytes as the "
+           "late fog run %s\n",
+           same ? "yes" : "no");
+    check(same, "scene CL fogged clouds for translucency leave the trace, reconstruction and "
+                "composition unchanged");
+    check(SceneFogPasses(SceneFogOnTranslucentCompare(fogged)),
+          "scene CL fogged clouds for translucency match the CPU late fog over the reconstruction");
+}
 
 void CheckVolumetricCloudFogScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudFogSceneRunCount],

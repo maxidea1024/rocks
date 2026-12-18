@@ -95,8 +95,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 볼륨 머티리얼 voxel화 VS·PS(40.5i절 VF5)가 더해졌다. 볼륨 구름 추적(머티리얼)·1/2 깊이·합성
     // PS(44.5b절 VC2)가 더해졌다. 볼륨 구름 재구성 PS(44.5c절 VC3)가 더해졌다. 천 변형 CS(38.5e절
     // RS12e)가 더해졌다. 볼륨 구름 합성 표본별 판(44.5f절 VC6g)이 더해졌다. 구름 위 고품질 공중
-    // 원근·안개 PS(44.5f절 VC6h1)가 더해졌다.
-    REQUIRE(types.Size() == 137);
+    // 원근·안개 PS(44.5f절 VC6h1)가 더해졌다. 볼륨 구름 재구성 PS 안개 판(44.5f절 VC6h3)이
+    // 더해졌다.
+    REQUIRE(types.Size() == 138);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);
@@ -407,8 +408,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize VolumetricFogVoxelizeTypeCount = 1;
         // 볼륨 구름 1/2 깊이·합성 PS 둘(44.5b절 VC2 — 추적 PS는 머티리얼 타입), 재구성 PS(44.5c절
         // VC3)와 그림자 맵 CS 둘(44.5d절 VC4 — 그림자 추적 PS는 머티리얼 타입), sky AO 원뿔 필터
-        // CS(44.5e절 VC5b), 구름 위 고품질 공중 원근·안개 PS 둘(44.5f절 VC6h1)이다.
-        constexpr usize VolumetricCloudTypeCount = 8;
+        // CS(44.5e절 VC5b), 구름 위 고품질 공중 원근·안개 PS 둘(44.5f절 VC6h1), 재구성 PS 안개
+        // 판(44.5f절 VC6h3)이다.
+        constexpr usize VolumetricCloudTypeCount = 9;
         REQUIRE(combinations.Size() ==
                 EngineMeshTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
                     VolumetricFogTypeCount + SimpleElementTypeCount + ShadowCacheCopyTypeCount +
@@ -458,6 +460,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("VolumetricCloudComposePixel") ||
                        combination.type == FindType("VolumetricCloudComposeMsaaPixel") ||
                        combination.type == FindType("VolumetricCloudReconstructPixel") ||
+                       combination.type == FindType("VolumetricCloudReconstructFogPixel") ||
                        combination.type == FindType("VolumetricCloudAerialPerspectivePixel") ||
                        combination.type == FindType("VolumetricCloudFogPixel")) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);

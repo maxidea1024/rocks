@@ -328,6 +328,11 @@ struct RendererSceneOutput {
     // 1/2 올림이다. 고품질 공중 원근 view(44.5f절 VC6h1)의 색은 구름 위 AP·안개 pass를 덮은 결과다.
     GraphTexture volumetricCloudColor{};
     GraphTexture volumetricCloudDepth{};
+    // 반투명 위 구름(44.5f절 VC6h2·VC6h3 — 시험·진단이 export해 읽는다)이 묶은 구름 색이다: Mode 1은
+    // 추적 결과, Mode 0은 재구성 결과(늦은 안개 ∧ CVar
+    // render.volumetric_cloud.apply_fog_late.cloud_on_translucent면 안개 든 재구성 결과)다. 구름을
+    // 볼륨 렌더 타깃으로 그린 view만 있다.
+    GraphTexture volumetricCloudOnTranslucentColor{};
     // 반투명 scene 공급의 장면 색 복사본(28.7절 RS5f — 시험·진단이 export해 읽는다,
     // SceneColorCopyFormat 장면 extent)이다. 복사 pass가 있는 view(픽셀 문맥 Scene 투명
     // 머티리얼을 그리는 view)만 있고 나머지는 비어 있다.

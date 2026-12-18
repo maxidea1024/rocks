@@ -68,6 +68,8 @@ constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
     "/Engine/Private/Fog/VolumetricCloudReconstruct.rsf";
+constexpr char VolumetricCloudReconstructFogSource[] =
+    "/Engine/Private/Fog/VolumetricCloudReconstructFog.rsf";
 constexpr char VolumetricCloudShadowSource[] = "/Engine/Private/Fog/VolumetricCloudShadow.rsf";
 constexpr char VolumetricCloudAerialPerspectiveSource[] =
     "/Engine/Private/Sky/VolumetricCloudAerialPerspective.rsf";
@@ -1260,6 +1262,12 @@ constexpr shader::ShaderParameterLayout VolumetricCloudReconstructLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
     shader::ShaderParameterLayoutOf<VolumetricCloudReconstructParameters>()};
+// 재구성 PS 안개 판(44.5f절 VC6h3)이다.
+constexpr shader::ShaderParameterLayout VolumetricCloudReconstructFogLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudReconstructFogParameters>()};
 
 constexpr shader::ShaderTypeDesc
 MakeVolumetricCloudEnginePixel(shader::ShaderTypeName type, StringView source, StringView entry,
@@ -1281,6 +1289,10 @@ constexpr shader::ShaderTypeDesc VolumetricCloudReconstructPixelDesc =
     MakeVolumetricCloudEnginePixel(
         VolumetricCloudReconstructPixelType, VolumetricCloudReconstructSource,
         "VolumetricCloudReconstructPixel", VolumetricCloudReconstructLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudReconstructFogPixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudReconstructFogPixelType, VolumetricCloudReconstructFogSource,
+        "VolumetricCloudReconstructFogPixel", VolumetricCloudReconstructFogLayouts);
 
 // 구름 위 고품질 공중 원근·안개 PS(44.5f절 VC6h1)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudAerialPerspectiveLayouts[] = {
@@ -1678,6 +1690,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
                                                    &VolumetricCloudComposePixelDesc,
                                                    &VolumetricCloudReconstructPixelDesc,
+                                                   &VolumetricCloudReconstructFogPixelDesc,
                                                    &VolumetricCloudAerialPerspectivePixelDesc,
                                                    &VolumetricCloudFogPixelDesc,
                                                    &VolumetricCloudShadowPixelDesc,

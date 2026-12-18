@@ -383,6 +383,11 @@ void ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& 
     constants.cloudHighQuality = CloudFloat4(1.0, skyInMainPass ? 1.0 : 0.0, 0.0, 0.0);
 }
 
+bool VolumetricCloudFogsCloudOnTranslucent(const VolumetricCloudSettings& settings,
+                                           const VolumetricCloudConstants& constants) noexcept {
+    return settings.applyFogLateCloudOnTranslucent && constants.cloudFog.z > 0.0f;
+}
+
 void ApplyVolumetricCloudOnTranslucent(HeightFogConstants& constants,
                                        const VolumetricCloudSettings& settings,
                                        const IntVec2& viewSize, bool vrt) noexcept {

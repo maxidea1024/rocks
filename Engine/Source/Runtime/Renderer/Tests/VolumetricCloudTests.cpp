@@ -569,6 +569,8 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     CHECK(!cloud.highQualityAerialPerspective);
     // 반투명 위 구름 soft blending(44.5f절 VC6h2 — UE 기본 0.5 km).
     CHECK(cloud.softBlendingDistanceOnTranslucentKm == 0.5f);
+    // 늦은 안개의 반투명 위 구름(44.5f절 VC6h3 — UE 기본 0).
+    CHECK(!cloud.applyFogLateCloudOnTranslucent);
     // 구름 그림자 맵(44.5d절 VC4 — UE 기본값).
     CHECK(cloud.shadowMap && cloud.shadowMapSnapLength == 20.0f && cloud.shadowMapSnapToPixelGrid);
     CHECK(cloud.shadowMapRaySampleMaxCount == 128.0f &&
@@ -612,6 +614,9 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
         "render.volumetric_cloud.soft_blending_distance_on_translucent", "2"));
     REQUIRE(noAerialContext.AddAssignment(
         config::ConfigLayer::Session, "test",
+        "render.volumetric_cloud.apply_fog_late.cloud_on_translucent", "1"));
+    REQUIRE(noAerialContext.AddAssignment(
+        config::ConfigLayer::Session, "test",
         "render.sky_light.real_time_capture.volumetric_cloud_resolution_divider", "4"));
     REQUIRE(noAerialContext.AddAssignment(
         config::ConfigLayer::Session, "test",
@@ -623,6 +628,7 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
           overridden.applyFogOnAllPixel && overridden.highQualityAerialPerspective);
     CHECK(overridden.skyCaptureResolutionDivider == 4);
     CHECK(overridden.softBlendingDistanceOnTranslucentKm == 2.0f);
+    CHECK(overridden.applyFogLateCloudOnTranslucent);
     CHECK(overridden.skyCaptureShadowFromOpaque);
 }
 
@@ -1175,6 +1181,30 @@ TEST(Renderer_VolumetricCloudOverTranslucentFog) {
     const Vec4d empty =
         render::VolumetricCloudOverTranslucentFog(fog, Vec4d(0.0, 0.0, 0.0, 1.0), 0.0, 3.0, 0.5);
     CHECK(CloudNear(empty.x, fog.x) && CloudNear(empty.w, fog.w));
+}
+
+// 늦은 안개의 반투명 위 구름 조건(44.5f절 VC6h3 — UE
+// ShouldVolumetricCloudsApplyFogDuringUpsamplingForCloudOnTranslucent): CVar와 늦은 안개 표지(Mode 0 ∧
+// 늦게 ∧ view 안개 — ApplyVolumetricCloudFog)가 모두 켜져야 한다.
+TEST(Renderer_VolumetricCloudFogsCloudOnTranslucent) {
+    render::VolumetricCloudSettings settings;
+    render::VolumetricCloudConstants constants{};
+    // 늦은 안개 표지: 늦게 ∧ Mode 0 ∧ 안개.
+    render::ApplyVolumetricCloudFog(constants, settings, true, true, false, 0u);
+    CHECK(constants.cloudFog.z == 1.0f);
+    CHECK(!render::VolumetricCloudFogsCloudOnTranslucent(settings, constants));
+    settings.applyFogLateCloudOnTranslucent = true;
+    CHECK(render::VolumetricCloudFogsCloudOnTranslucent(settings, constants));
+    // Mode 1은 늦은 안개가 없다(추적 안 안개).
+    render::ApplyVolumetricCloudFog(constants, settings, true, true, false, 1u);
+    CHECK(!render::VolumetricCloudFogsCloudOnTranslucent(settings, constants));
+    // view 안개가 없다.
+    render::ApplyVolumetricCloudFog(constants, settings, false, false, false, 0u);
+    CHECK(!render::VolumetricCloudFogsCloudOnTranslucent(settings, constants));
+    // 늦은 안개를 끄면 추적 안이다.
+    settings.applyFogLate = false;
+    render::ApplyVolumetricCloudFog(constants, settings, true, true, false, 0u);
+    CHECK(!render::VolumetricCloudFogsCloudOnTranslucent(settings, constants));
 }
 
 } // namespace rocks::test

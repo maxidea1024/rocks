@@ -6528,6 +6528,10 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         desc.volumetricCloud.softBlendingDistanceOnTranslucentKm =
             VolumetricCloudOnTranslucentSoftKm;
     }
+    // 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3)은 CVar
+    // render.volumetric_cloud.apply_fog_late.cloud_on_translucent를 켠다.
+    const bool cloudOnTranslucentFog = mode == VolumetricCloudSceneMode::CloudOnTranslucentFogLate;
+    desc.volumetricCloud.applyFogLateCloudOnTranslucent = cloudOnTranslucentFog;
     // 안개 run(44.5f절 VC6b)은 CVar render.volumetric_cloud.apply_fog_late·apply_fog_on_all_pixel을
     // run마다 고른다.
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
@@ -6809,7 +6813,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     const uint32 frames = VolumetricCloudSceneFrames(mode);
     Array<render::RenderHandle> frameRetired(allocator);
     // 장면 색, 구름 추적 둘, 대기 run의 sky view LUT·AP 볼륨, 분리 run의 분리 AP 볼륨이다.
-    render::RenderHandle exported[6] = {};
+    render::RenderHandle exported[7] = {};
     const bool separatedAerial = mode == VolumetricCloudSceneMode::CloudAerialSeparated;
     bool ok = true;
     bool cloudExported = false;
@@ -6877,6 +6881,18 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 exported[1] = color ? color.Value() : render::RenderHandle{};
                 exported[2] = depth ? depth.Value() : render::RenderHandle{};
                 Check(ok, "scene CL cloud tracing textures export");
+            }
+
+            // 안개 든 재구성 색(44.5f절 VC6h3)은 렌더러가 history로 export한 재구성 결과와 다른
+            // 텍셀이라 따로 export한다(같은 텍스처를 묶었다면 export가 실패한다).
+            if (ok && cloudOnTranslucentFog) {
+                ok = !outputs[0].volumetricCloudOnTranslucentColor.IsNull();
+                auto onTranslucent =
+                    ok ? graph.ExportTexture(outputs[0].volumetricCloudOnTranslucentColor)
+                       : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+                ok = onTranslucent.IsOk();
+                exported[6] = onTranslucent ? onTranslucent.Value() : render::RenderHandle{};
+                Check(ok, "scene CL exports the fogged clouds bound to translucency");
             }
 
             if (ok && atmosphere) {
@@ -6955,6 +6971,13 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 ReadExported(device, handles, history.color, halfTexels * 8,
                              out.reconstructColor) &&
                 ReadExported(device, handles, history.depth, halfTexels * 4, out.reconstructDepth);
+        }
+
+        if (cloudOnTranslucentFog) {
+            const usize halfTexels =
+                static_cast<usize>(out.reconstructSize.x) * out.reconstructSize.y;
+            out.present = out.present && ReadExported(device, handles, exported[6], halfTexels * 8,
+                                                      out.cloudOnTranslucentColor);
         }
 
         Check(out.present, "scene CL output reads back");
@@ -16178,6 +16201,17 @@ RunVolumetricCloudOnTranslucentScenes(const VolumetricCloudSceneTarget& target) 
     CheckVolumetricCloudOnTranslucentScene(runs, &Check);
 }
 
+// 장면 CL 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3)이다. late는 안개 늦게 run이다.
+ROCKS_NOINLINE void
+RunVolumetricCloudOnTranslucentFogScene(const VolumetricCloudSceneTarget& target,
+                                        const VolumetricCloudSceneReadback& late) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudOnTranslucentFogLate};
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudOnTranslucentFogScene(runs[0], late, &Check);
+}
+
 // 아래 묶음 함수는 readback 배열(view·대기 값을 담아 크다)을 제 frame에만 둔다. debug 빌드는
 // 블록 지역을 겹치지 않아 묶음을 한 함수에 두면 주 스레드 스택이 넘친다(0xC00000FD — 44.5f절
 // VC6b에서 안개 run이 열셋이 되며 드러남). 그래서 묶음마다 ROCKS_NOINLINE 함수로 나눠 frame이
@@ -16236,6 +16270,7 @@ ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
     RunVolumetricCloudSceneModes(target, fogModes, fogRuns);
 
     CheckVolumetricCloudFogScene(fogRuns, cloudRuns[2], cloudRuns[3], &Check);
+    RunVolumetricCloudOnTranslucentFogScene(target, fogRuns[2]);
 }
 
 ROCKS_NOINLINE void RunVolumetricCloudShadowScenes(

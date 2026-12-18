@@ -56,6 +56,8 @@ struct VolumetricCloudShaders {
     // 합성 PS와 그 표본별 판(44.5f절 VC6g — MSAA Forward+ view, 장치·형식에 없으면 For가 nullptr)이다.
     SampledFullscreenPixelShaders compose;
     FullscreenPixelShader reconstruct;
+    // 재구성 PS의 안개 판(44.5f절 VC6h3 — 반투명용 안개 든 출력을 더한다)이다.
+    FullscreenPixelShader reconstructFog;
     // 구름 위 고품질 공중 원근 PS와 구름 위 안개 PS(44.5f절 VC6h1)다.
     FullscreenPixelShader aerialPerspective;
     FullscreenPixelShader fog;
@@ -68,7 +70,7 @@ struct VolumetricCloudShaders {
 
     bool IsOpen() const noexcept {
         return compose.single.IsOpen() && depthDownsample.IsOpen() && reconstruct.IsOpen() &&
-               aerialPerspective.IsOpen() && fog.IsOpen() &&
+               reconstructFog.IsOpen() && aerialPerspective.IsOpen() && fog.IsOpen() &&
                shadowMaps[VolumetricCloudShadowComputeCount - 1] != nullptr &&
                skyAoFilterMap != nullptr;
     }
@@ -210,10 +212,13 @@ struct VolumetricCloudFogResources {
     GraphTexture volumetricFogIntegrated;
 };
 
-// 추적 결과다((휘도, 투과율)·(앞 깊이, 추적 깊이)). 그리지 못했으면 비어 있다.
+// 추적 결과다((휘도, 투과율)·(앞 깊이, 추적 깊이)). 그리지 못했으면 비어 있다. fogged는 재구성
+// 안개 판(44.5f절 VC6h3)만 채운다: color에 늦은 안개를 덮은 (휘도, 투과율)(RGBA16Float, color와 같은
+// 크기 — 반투명 위 구름이 읽는다)이고, 그 밖에는 비어 있다.
 struct VolumetricCloudTraceTargets {
     GraphTexture color;
     GraphTexture depth;
+    GraphTexture fogged;
 };
 
 // 엔진 집합에서 구름 셰이더를 연다. 실패: 타입이 없음(옛 쿠킹 — NotFound, Log 없음 — 쓰려는 view가
@@ -239,12 +244,15 @@ AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, 
                                       const VolumetricCloudPassInputs& inputs) noexcept;
 
 // 재구성 pass를 넣고 (휘도, 투과율)·(앞 깊이, 깊이 버퍼 거리) 텍스처(1/2 크기)를 돌려준다(44.5c절 —
-// Mode 0).
+// Mode 0). fog가 있으면(44.5f절 VC6h3 — VolumetricCloudFogsCloudOnTranslucent가 참인 view) 안개 판을
+// 그리고 결과 fogged에 늦은 안개를 덮은 색을 채운다(bindings에 Fog가 묶여 있어야 한다). 실패: 열리지
+// 않음·빈 입력·fog 자원 하나라도 없음(InvalidArgument), 그래프·파이프라인 오류.
 ROCKS_RENDERER_API Result<VolumetricCloudTraceTargets>
 AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                   const VolumetricCloudShaders& opened,
                                   const VolumetricCloudPassInputs& inputs,
-                                  const VolumetricCloudReconstructSources& sources) noexcept;
+                                  const VolumetricCloudReconstructSources& sources,
+                                  const VolumetricCloudComposeFogInputs* fog = nullptr) noexcept;
 
 // 그림자 맵 CS pass를 넣고 결과(VolumetricCloudShadowFormat, 저장소 — 다음 pass가 읽는다)를
 // 돌려준다(44.5d절 VC4). Filter는 출력 크기 = floor(원본 ÷ 2), Expand는 출력 크기(전체 해상도)를

@@ -1111,6 +1111,23 @@ struct alignas(16) VolumetricCloudReconstructParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> halfDepth;
 };
 
+// 볼륨 구름 재구성 PS 안개 판의 자원이다(Renderer 44.5f절 VC6h3 — 엔진 타입
+// VolumetricCloudReconstructFogPixel, 공유 slot Fog와 짝): 재구성 다섯과 합성의 늦은 안개 다섯(먼
+// 하늘빛 LUT·볼륨 안개 적분 볼륨·지역 안개 볼륨 셋 — 합성과 같은 HLSL 이름)이다.
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudReconstructFog")
+struct alignas(16) VolumetricCloudReconstructFogParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> traceColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> traceDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> historyColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> historyDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> halfDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
+    GraphTextureParameter<shader::ShaderTexture2D<>> localFogVolumeSkyIrradiance;
+};
+
 // 볼륨 구름 그림자 맵 CS 둘의 자원이다(Renderer 44.5d절 VC4 — 엔진 타입
 // VolumetricCloudShadowFilterCompute(2×2 축소)·VolumetricCloudShadowTemporalCompute(1/2 추적
 // 복제)). 원본은 정수 Load로 읽고 대상은 RGBA16Float(앞 깊이 km, 평균 소멸 1/m, 최대 광학 깊이,

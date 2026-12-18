@@ -27,8 +27,9 @@ TraceScopeName VolumetricCloudReconstructPassName("Renderer.VolumetricCloudRecon
 TraceScopeName
     VolumetricCloudAerialPerspectivePassName("Renderer.VolumetricCloudAerialPerspective");
 TraceScopeName VolumetricCloudFogPassName("Renderer.VolumetricCloudFog");
-// 재구성 출력 개수(색·깊이)다.
+// 재구성 출력 개수(색·깊이)와 안개 판(44.5f절 VC6h3 — 안개 든 색을 더한다)의 출력 개수다.
 constexpr uint32 VolumetricCloudReconstructTargetCount = 2;
+constexpr uint32 VolumetricCloudReconstructFogTargetCount = 3;
 
 // pass 람다가 값으로 잡는 기록이다.
 struct VolumetricCloudEngineRecord {
@@ -138,6 +139,24 @@ const Parameters* FillVolumetricCloudComposeParameters(
     parameters->localFogVolumeTiles.view = fog.localFogVolumeTiles;
     parameters->localFogVolumeSkyIrradiance.texture = fog.localFogVolumeSkyIrradiance;
     return parameters;
+}
+
+// 재구성 파라미터(재구성 PS 또는 안개 판 — 같은 멤버 이름, 44.5f절 VC6h3)의 재구성 다섯을 채운다.
+// history가 없으면 이번 추적 결과를 그 자리에 묶는다(상수 history 칸 0 — 셰이더가 읽지 않는다).
+template <typename Parameters>
+void FillVolumetricCloudReconstructParameters(
+    Parameters* parameters, const VolumetricCloudReconstructSources& sources) noexcept {
+    const bool history = !sources.historyColor.IsNull();
+    const SamplerOverride sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters->traceColor.texture = sources.traceColor;
+    parameters->traceColor.sampler = sampler;
+    parameters->traceDepth.texture = sources.traceDepth;
+    parameters->traceDepth.sampler = sampler;
+    parameters->historyColor.texture = history ? sources.historyColor : sources.traceColor;
+    parameters->historyColor.sampler = sampler;
+    parameters->historyDepth.texture = history ? sources.historyDepth : sources.traceDepth;
+    parameters->historyDepth.sampler = sampler;
+    parameters->halfDepth.texture = sources.halfDepth;
 }
 
 bool VolumetricCloudHighQualityInputsUsable(
@@ -395,6 +414,15 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
             allocator, shaders, slots, opened.vertexEntry, VolumetricCloudReconstructPixelType,
             shader::ShaderParameterLayoutOf<VolumetricCloudReconstructParameters>(), "reconstruct",
             opened.reconstruct);
+        !built) {
+        return built;
+    }
+
+    // 재구성 안개 판(44.5f절 VC6h3)은 합성과 같은 지역 안개 볼륨 buffer view 이름을 쓴다.
+    if (auto built = OpenVolumetricCloudPixel(
+            allocator, shaders, slots, opened.vertexEntry, VolumetricCloudReconstructFogPixelType,
+            shader::ShaderParameterLayoutOf<VolumetricCloudReconstructFogParameters>(),
+            "reconstruct fog", opened.reconstructFog, VolumetricCloudComposeBindingNames());
         !built) {
         return built;
     }
@@ -689,24 +717,38 @@ Result<VolumetricCloudTraceTargets>
 AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                   const VolumetricCloudShaders& opened,
                                   const VolumetricCloudPassInputs& inputs,
-                                  const VolumetricCloudReconstructSources& sources) noexcept {
+                                  const VolumetricCloudReconstructSources& sources,
+                                  const VolumetricCloudComposeFogInputs* fog) noexcept {
     using ResultType = Result<VolumetricCloudTraceTargets>;
     if (!VolumetricCloudInputsUsable(opened, inputs) || sources.traceColor.IsNull() ||
         sources.traceDepth.IsNull() || sources.halfDepth.IsNull() ||
-        sources.historyColor.IsNull() != sources.historyDepth.IsNull()) {
+        sources.historyColor.IsNull() != sources.historyDepth.IsNull() ||
+        (fog != nullptr &&
+         (fog->distantSkyLightLut.IsNull() || fog->volumetricFogIntegrated.IsNull() ||
+          fog->localFogVolumeData.IsNull() || fog->localFogVolumeTiles.IsNull() ||
+          fog->localFogVolumeSkyIrradiance.IsNull()))) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto request =
-        FullscreenPipelineRequest(shaders, opened.reconstruct.entry, VolumetricCloudColorFormat);
+    // 안개 판(44.5f절 VC6h3)은 RT2에 안개 든 색을 더 쓴다.
+    const FullscreenPixelShader& pixel =
+        fog != nullptr ? opened.reconstructFog : opened.reconstruct;
+    const uint32 targetCount = fog != nullptr ? VolumetricCloudReconstructFogTargetCount
+                                              : VolumetricCloudReconstructTargetCount;
+    auto request = FullscreenPipelineRequest(shaders, pixel.entry, VolumetricCloudColorFormat);
     if (!request) {
         return ResultType::Failure(request.Error());
     }
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
-    pipeline.state.colorTargetCount = VolumetricCloudReconstructTargetCount;
+    pipeline.state.colorTargetCount = targetCount;
     pipeline.state.colorFormats[1] = VolumetricCloudDepthFormat;
+    if (fog != nullptr) {
+        pipeline.state.colorFormats[2] = VolumetricCloudColorFormat;
+        pipeline.state.bindings = VolumetricCloudComposeBindingNames();
+    }
+
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
         Log::Error(LogRenderer,
@@ -723,32 +765,54 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
     auto color = graph.CreateTexture(desc, "VolumetricCloudReconstructColor");
     desc.format = VolumetricCloudDepthFormat;
     auto depth = graph.CreateTexture(desc, "VolumetricCloudReconstructDepth");
-    auto* parameters = graph.AllocateParameters<VolumetricCloudReconstructParameters>();
     auto failures = graph.Arena().TryNew<uint32>(0u);
-    if (!color || !depth || parameters == nullptr || !failures) {
+    if (!color || !depth || !failures) {
         return ResultType::Failure(!color   ? color.Error()
                                    : !depth ? depth.Error()
                                             : ErrorCode::OutOfMemory);
     }
 
-    // history가 없으면 이번 추적 결과를 그 자리에 묶는다(상수 history 칸 0 — 셰이더가 읽지 않는다).
+    GraphTexture fogged;
+    const void* parameters = nullptr;
+    if (fog != nullptr) {
+        desc.format = VolumetricCloudColorFormat;
+        auto created = graph.CreateTexture(desc, "VolumetricCloudReconstructForCloudOnTranslucent");
+        if (!created) {
+            return ResultType::Failure(created.Error());
+        }
+
+        fogged = created.Value();
+        auto* fogParameters = graph.AllocateParameters<VolumetricCloudReconstructFogParameters>();
+        if (fogParameters != nullptr) {
+            FillVolumetricCloudReconstructParameters(fogParameters, sources);
+            fogParameters->skyDistantLightLut.texture = fog->distantSkyLightLut;
+            fogParameters->volumetricFogIntegrated.texture = fog->volumetricFogIntegrated;
+            fogParameters->localFogVolumeData.view = fog->localFogVolumeData;
+            fogParameters->localFogVolumeTiles.view = fog->localFogVolumeTiles;
+            fogParameters->localFogVolumeSkyIrradiance.texture = fog->localFogVolumeSkyIrradiance;
+        }
+
+        parameters = fogParameters;
+    } else {
+        auto* plain = graph.AllocateParameters<VolumetricCloudReconstructParameters>();
+        if (plain != nullptr) {
+            FillVolumetricCloudReconstructParameters(plain, sources);
+        }
+
+        parameters = plain;
+    }
+
+    if (parameters == nullptr) {
+        return ResultType::Failure(ErrorCode::OutOfMemory);
+    }
+
     const bool history = !sources.historyColor.IsNull();
-    const SamplerOverride sampler = SamplerOverride::Of(VolumetricCloudSampler());
-    parameters->traceColor.texture = sources.traceColor;
-    parameters->traceColor.sampler = sampler;
-    parameters->traceDepth.texture = sources.traceDepth;
-    parameters->traceDepth.sampler = sampler;
-    parameters->historyColor.texture = history ? sources.historyColor : sources.traceColor;
-    parameters->historyColor.sampler = sampler;
-    parameters->historyDepth.texture = history ? sources.historyDepth : sources.traceDepth;
-    parameters->historyDepth.sampler = sampler;
-    parameters->halfDepth.texture = sources.halfDepth;
     GraphPassAccesses accesses(graph);
-    const GraphTexture outputs[VolumetricCloudReconstructTargetCount] = {color.Value(),
-                                                                         depth.Value()};
-    for (const GraphTexture output : outputs) {
+    const GraphTexture outputs[VolumetricCloudReconstructFogTargetCount] = {color.Value(),
+                                                                            depth.Value(), fogged};
+    for (uint32 index = 0; index < targetCount; ++index) {
         GraphColorTarget target;
-        target.texture = output;
+        target.texture = outputs[index];
         target.load = GraphLoadAction::DontCare;
         accesses.ColorTarget(target);
     }
@@ -761,9 +825,17 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
             .Texture(sources.historyDepth, graphics::ResourceAccess::SrvGraphics);
     }
 
+    if (fog != nullptr) {
+        accesses.Texture(fog->distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
+            .Texture(fog->volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics)
+            .Texture(fog->localFogVolumeSkyIrradiance, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(fog->localFogVolumeData, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(fog->localFogVolumeTiles, graphics::ResourceAccess::SrvGraphics);
+    }
+
     VolumetricCloudEngineRecord record(*inputs.bindings);
-    record.slotMap = opened.reconstruct.slotMap;
-    record.resourceMap = opened.reconstruct.resourceMap.Get();
+    record.slotMap = pixel.slotMap;
+    record.resourceMap = pixel.resourceMap.Get();
     record.parameters = parameters;
     record.viewport = VolumetricCloudViewport(IntVec2(), inputs.halfSize);
     record.scissor = VolumetricCloudScissor(IntVec2(), inputs.halfSize);
@@ -780,6 +852,7 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
     VolumetricCloudTraceTargets targets;
     targets.color = color.Value();
     targets.depth = depth.Value();
+    targets.fogged = fogged;
     return ResultType::Success(targets);
 }
 
