@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 45. 지형 설계(2026-12-18, 개정 460·464·467·476·478)
+## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491)
 
 [지형](../Terrain/README.ko.md) 10.3절이 보낸 요청 TNR1(17.3절)과 머티리얼 사용 대상 요청 TNR4의 사용 대상 몫을 접수한 설계다. 설계 근거는 [지형 3장](../Terrain/03-Rendering.ko.md)이다(UE 식·배치 확인 — 3.1절). 구현은 지형 세션이 한다(사용자 결정 2026-12-17 — 막힌 요청은 지형 세션이 직접 구현한다). 렌더 세션 소관 파일(Renderer·RendererShaders·RenderData·WorldIntegration)을 고치므로, 바꾸는 곳은 이 장에 모두 적고 렌더 세션에 알린다. 개정 번호 454–459는 렌더 세션의 볼륨 구름 단계(44장 VC6d)가 쓰므로 이 장은 460부터 쓴다.
 
@@ -67,11 +67,11 @@
   - 그림자 깊이 pass는 `View` 자리에 그림자를 낳은 주 view(view 0)의 상수를 묶는다(`RendererGpu.cpp` 그림자 view 블록 — `views[0].constants`). 그래서 그림자 깊이 그리기도 `terrainLodBase`를 그대로 읽는다(45.2.5 — 개정 476 정정: 원안의 `ShadowDepthConstants::shadowTerrainLodBase`와 매크로는 두지 않는다. View·그림자 상수는 `cbuffer`라 셰이더는 접두어 없는 이름 `terrainLodBase`로 읽는다). (개정 478 정정 — view가 둘 이상이면 view 1의 cascade가 view 0 LOD로 그려져 자기 그림자가 어긋난다. 블록 시작을 그리기 상수로 옮기고 그림자 그리기는 자기 view 블록을 읽는다, 45.2.9.)
 - **지형 레코드.** `SceneResources::terrainData`(`RGBA32Float` typed — skin 레코드와 같은 방식, 38.5a절 개정 322: 정수값은 정수값 float)에 그리기 component마다 레코드 하나: heightmap scale·bias, weightmap scale·bias·subsection offset, subsection 값(`SubsectionSizeVerts`·`NumSubsections`·layer UV 이동), 격자 좌표·그룹 offset·격자 최소·크기, `lastLodIndex`·`lodBias`·`lodBlendRange`, heightmap 크기(texel·역수 — UE `HeightmapTextureSize`).
 - **그리기 레코드 자리.** `MeshDrawConstants::skinRecord`를 **`vertexInputRecord`로 개명**한다(`RendererShaderParameters.h:547`, 생성 HLSL `MeshDraw.vertexInputRecord`, skin 쪽 사용처 — `SkinRecords.h`·`ClothRecords.h`·`RendererGpu.cpp`·skin 정점 입력 소스를 함께 고친다). 뜻은 "그 정점 입력의 레코드 위치"다: skinned는 skin 레코드, 지형은 지형 레코드다. 한 그리기의 정점 입력은 하나라 자리가 겹치지 않는다. 지형 정점 입력은 `texCoordCount`를 읽지 않는다(UV 채널은 45.2.8 고정 배치).
-- **공유 정점·index 버퍼.** (subsection 정점 수, subsection 수)마다 하나를 렌더러 공용 자원 캐시에 둔다(UE 45.1절과 같은 배치 — 정점 `UByte4` LOD 0 격자, index는 **LOD마다 따로 버퍼**이고 LOD n은 xy가 0…`(SubsectionSizeVerts >> n) − 1`인 정점을 가리킨다). index 형식은 정점 수가 65535를 넘으면 32 bit, 아니면 16 bit다(UE `:3508`).
+- **공유 정점·index 버퍼.** (subsection 정점 수, subsection 수)마다 하나를 렌더러 공용 자원 캐시에 둔다(UE 45.1절과 같은 배치 — 정점 `UByte4` LOD 0 격자, index는 **LOD마다 따로 버퍼**이고 LOD n은 xy가 0…`(SubsectionSizeVerts >> n) − 1`인 정점을 가리킨다). index 형식은 정점 수가 65535를 넘으면 32 bit, 아니면 16 bit다(UE `:3508`). 개정 491 정정: index는 LOD를 이은 버퍼 하나이고 LOD마다 범위다(TNR1b1 `TerrainSharedGeometry::lods`, 45.2.10).
 - **heightmap 묶기(그리기마다).** 그리기마다 묶는 텍스처는 지금 머티리얼 자원뿐이다(`RendererMaterialDraw.h:54–82`, `IsMaterialResource`). 지형은 엔진 예약 이름 둘을 더한다:
   - `TerrainHeightmap`(Texture2D) — **정점 단계와 픽셀 단계 둘 다** 읽는다. 샘플러는 이름 하나 `TerrainHeightmapSampler`이고 값은 단계마다 다르다: 정점 단계 point·clamp(`SampleLevel`로 mip 지정), 픽셀 단계 법선은 bilinear·clamp(UE `SF_Bilinear`, 45.1절 — 개정 476 정정, 45.2.8).
   - `ShaderResourceMap::Build`는 바깥 자원 판정(`external`)이 참인 자원만 테이블 밖으로 뺀다(`ShaderResourceMap.cpp:316–319`). 지금 그 판정은 `IsMaterialResource`다. 그래서 TNR1b3은 바깥 자원 판정을 "머티리얼 자원 또는 `TerrainHeightmap`·`TerrainHeightmapSampler`"로 넓히고, 지형 그리기 묶기가 두 이름을 직접 채운다(정점 입력 자원 — skin의 본 버퍼와 같은 분류). 엔진 위치 전용 파이프라인(depth·그림자·Wireframe)도 정점 단계에서 heightmap을 읽으므로 같은 판정을 쓴다(개정 476 정정 — 원안은 판정 방향을 거꾸로 적었다).
-  - 텍스처가 아직 Pending이거나 retire되었으면 typed fallback(검정 2D — UE `GBlackTexture`와 같다)을 묶고 진단을 한 번 낸다.
+  - 텍스처가 아직 Pending이거나 retire되었으면 typed fallback(검정 2D — UE `GBlackTexture`와 같다)을 묶고 진단을 한 번 낸다. 개정 491 정정: Pending·Failed 모두 검정 fallback이고 Warning은 행마다 상태가 바뀔 때 한 번이다(45.2.10).
   - GL ES의 BGRA 흉내 swizzle(`GlesDeviceFrame.cpp:332–346`)은 pass 텍스처 묶기 경로(`BindPassTexture`)를 거쳐야 적용되므로 지형 heightmap도 그 경로로 묶는다(R·G·B·A 뜻이 형식마다 같다).
 
 #### 45.2.4 정점 입력 타입 `Terrain`
@@ -159,7 +159,7 @@
 
 두 단계로 나눈다. TNR1b3a는 렌더 lane CPU 몫이다(설정·heightmap 크기·가시성·LOD 블록·머티리얼 고르기·그리기 목록·그림자 caster·캐시 서명·버퍼 내용)와 그 자료 배치에 맞춘 셰이더 읽기다. 단위 시험과 셰이더 컴파일 시험으로 닫는다. TNR1b3b는 GPU 몫이다(버퍼 올리기·공유 기하·heightmap 묶기·셰이더 열기·pass마다 그리기 기록). 렌더러 시험과 TNR1b4 화면으로 닫는다.
 
-- **장면 자원 하나(45.2.3·45.2.8 정정).** 메시 pass의 이름 붙은 버퍼 view slot은 8개다(`graphics::MaxPipelineNamedSlots` = `MaxDrawBufferViews`). 지금 7개를 쓴다(`RendererMaterialDraw.cpp` — instance 자료·instance index·광원 둘·skin·morph·천). 두 개를 더하려면 상한을 올려야 하는데 모든 backend가 영향을 받고, GL ES는 typed buffer가 텍스처 유닛을 차지한다. 그래서 `terrainLods`를 두지 않고 `terrainData` 하나에 LOD 블록과 레코드를 함께 담는다(`TerrainDataSlot = 7`).
+- **장면 자원 하나(45.2.3·45.2.8 정정).** 메시 pass의 이름 붙은 버퍼 view slot은 8개다(개정 491에서 16 — 45.2.10, `graphics::MaxPipelineNamedSlots` = `MaxDrawBufferViews`). 지금 7개를 쓴다(`RendererMaterialDraw.cpp` — instance 자료·instance index·광원 둘·skin·morph·천). 두 개를 더하려면 상한을 올려야 하는데 모든 backend가 영향을 받고, GL ES는 typed buffer가 텍스처 유닛을 차지한다. 그래서 `terrainLods`를 두지 않고 `terrainData` 하나에 LOD 블록과 레코드를 함께 담는다(`TerrainDataSlot = 7`). 개정 491 정정: 상한을 16으로 올리고(TNR1b3b0) slot 7은 렌더 HV6b 몫이라 지형은 slot 8이다(45.2.10).
   - `terrainData`(RGBA32Float typed) = [LOD 영역: view 블록을 view 순서로 잇고 float 넷을 원소 하나에 담는다] + [그리는 행의 레코드(`TerrainRecordFloat4Count`씩, 행 오름차순)]. LOD 영역의 남는 칸은 −1이다.
   - 구현 정정(TNR1b3a): 레코드는 "그리는 행"이 아니라 살아 있고 GPU 행과 LOD 칸이 있는 행마다 둔다(view·그림자 목록과 무관하게 정해져 행 → 레코드 시작이 프레임 안에서 하나다 — `TerrainFrame::recordOfRow`).
   - view v의 블록 시작(float 번호) = v × `table.LodCellCount()`다. 레코드 시작(float4 번호) = LOD 영역 원소 수 + 그리는 행 순번 × `TerrainRecordFloat4Count`다.
@@ -211,6 +211,40 @@
 - **시험(TNR1b3a).** 설정 기본·범위·packet 전달, heightmap 크기·revision 채우기(등록부에 없는 heightmap 거부, 사각형 갱신 → 갱신 재전송), `ViewDesc::forcedLod` 채우기·검사, 가시성(frustum·거리·mainPass 끔·GPU 행 없음), LOD 블록(view마다·강제 우선순위·async 켬·끔 같은 결과·그리는 LOD 자르기), 머티리얼 고르기(own·null·대기·기본 없음·hole·Volume·투명 거부·로그 한 번), pass 판정, 그림자 caster(allow_shadows·castShadow·겹침·cascade view 블록·local view 0·VoxelSun 없음), 캐시 서명(LOD·값·heightmap revision 바뀜), 버퍼 배치(LOD 영역·남는 칸 −1·블록 시작·레코드 시작·GPU 행 bit·typed 상한), 셰이더 컴파일(형식 넷).
 - **시험(TNR1b3b).** 셰이더 열기·바깥 자원 판정(지형 이름이 지도에 없음), 공유 기하 캐시(같은 키 재사용·LOD 범위), 그리기 기록(pass마다 지형 그리기 수·record·블록 시작·LOD index 범위·직접 그리기), heightmap fallback·캐시 다시 그림, capture 다시 찍기. 화면은 TNR1b4다.
 
+#### 45.2.10 TNR1b3b 세부 — 나눔과 slot 상한(2026-12-19, 개정 491)
+
+45.2.9의 GPU 몫을 셋으로 나눈다. 앞 둘은 장치 없는 시험(RecordingDevice·순수 판정)으로 닫고, 그리기 기록은 TNR1b4 화면과 같은 Sandbox 장면으로 닫는다(그리기 기록은 실제 장치 그래프에서만 볼 수 있다 — skinned RS12a와 같은 길).
+
+- **slot 정정.** 45.2.9 "장면 자원 하나"의 `TerrainDataSlot = 7`을 고친다. 렌더 HV6b(이질 볼륨 그림자 AVSM — 렌더 로컬, 아직 push 전)가 메시 pass slot 7(`HeterogeneousVolumeShadowAvsmSlot`)을 쓴다. 지형은 slot 8이다(`TerrainDataSlot = 8`). `terrainData` 하나에 LOD 블록과 레코드를 함께 담는 결정은 그대로다(slot 수를 아끼는 몫이 아니라도 레코드와 블록을 한 버퍼에서 읽는 편이 접근 선언·묶기가 하나다).
+- **TNR1b3b0 — 이름 붙은 slot 상한 16(Graphics 기반 보강).**
+  - `graphics::MaxPipelineNamedSlots`(`ShaderCode.h`)와 `graphics::MaxDrawBufferViews`(`DeviceTypes.h` — static_assert로 같다)를 8에서 16으로 올린다. 읽기 이름(`PipelineBindingNames::bufferViews`)과 쓰기 이름(`writableBuffers`·`writableTextures`)이 같은 상수를 쓴다.
+  - 하드웨어 위치는 그대로 셰이더 layout이 정한다. 그래서 장치 상한과는 관계가 없다(실제로 쓰는 수만 장치 상한에 닿는다). 백엔드마다 확인한 것:
+    - D3D11: SRV·UAV를 셰이더 위치마다 하나씩 묶는다(`CSSetUnorderedAccessViews(location, 1, …)`). 풀 때는 `MaxBoundUnorderedViews`를 쓴다. 상한 16은 장치 UAV 8(feature level 11_0)과 무관하다.
+    - D3D12: `srvBindings`·`uavBindings`·`sources`가 셰이더 사용 수만큼 descriptor를 채운다(배열 크기만 커진다).
+    - Vulkan·GL ES·Metal: slot은 기록 배열 번호이고 binding·texture unit·buffer index는 셰이더 layout 위치다(GL ES typed buffer의 텍스처 unit은 셰이더가 실제로 읽는 수만 쓴다).
+  - 고치는 곳: 두 상수와 주석, 상한 8을 전제한 문구(RenderBase 4장 그리기 묶기 문단, 렌더러 38.5a절 slot 문단, 이 장 45.2.9). `DrawBufferSlots::usedMask`·`writeTextures`는 uint32 bit라 16까지 된다. `PipelineSlots` 묶음 상한(`ShaderBindings.h` — 2 × (텍스처 + 샘플러 + 2 × 버퍼 view))은 식이 상수를 따른다.
+  - `ShaderBindings.h`의 `MaxPipelineSlotBindings` 주석(구조화 view 4 + 쓰기 4 — 이미 틀린 값)도 고친다.
+  - 시험: Graphics `BufferViewTests`(slot 15까지 받고 16은 거부), `ShaderBindingsTests`(이름 테이블 slot 15·14의 이름이 layout 위치로 풀림), RenderBase `ShaderResourceMap`(slot 15 이름), `PipelineCache`(`bufferViews[15]`만 다른 두 요청은 다른 파이프라인). 장치 경로는 Sandbox 기존 self-test가 그대로 지나야 한다(형식 넷 — Metal은 빌드하지 못해 확인하지 않는다).
+- **TNR1b3b1 — 자원 열기.**
+  - 장면 자원: `TerrainDataSlot = 8`, `MeshPassBindingNames`에 `sceneResources_terrainData`를 더한다. `AddScenePasses`가 skin 자료 다음에 `Renderer::Terrain().data`를 그래프 버퍼(`TerrainData`, RGBA32Float typed view)로 올린다. 비었거나 `overLimit`이면 0 float4 하나다(skin 자료와 같다). `parameters->sceneResources.terrainData`에 둔다. skin 자료를 SRV로 선언하는 접근 모두에 같이 선언한다: `RendererGpu.cpp`의 그림자 캐시 정적·그림자 atlas·VoxelConeTracing 재질 voxel화·depth·base·Wireframe·velocity·물·투명·굴절(capture view는 depth·base와 같은 자리), 볼륨 구름 둘(`RendererVolumetricCloud.cpp`)·볼륨 안개 voxel화(`RendererVolumetricFogVoxelize.cpp`). 지형을 그리는 곳은 depth·base·그림자·Wireframe뿐이고 나머지는 선언만 한다(같은 장면 자원 묶음을 쓰는 pass가 빠짐없이 같은 목록을 두게 — 지도는 셰이더가 읽는 이름만 묶으므로 선언만으로는 비용이 없다). Vulkan 프레임 descriptor pool은 set마다 texel buffer 2개를 평균으로 잡고 모자라면 두 배 크기의 다음 pool로 넘어간다(`VulkanBindings.cpp` `AllocateFrameSet`). 지형 set(instance 자료·지형 자료)은 skinned(instance·skin·morph)보다 많지 않다.
+  - 공유 기하 GPU 캐시: `RendererGpu::TerrainGeometryFor(device, handles, subsectionSizeQuads, numSubsections) → Result<const TerrainGeometryGpu*>`. 항목은 (칸 수, subsection 수) 키, 정점 버퍼·index 버퍼 렌더 handle, index 형식, LOD 범위(`TerrainSharedGeometry::lods`)다. 첫 요청 때 `BuildTerrainSharedGeometry`로 만들어 `device.CreateBuffer`(Vertex·Index)와 `handles.Reserve`·`BindBuffer`로 올린다(기본 정점 stream `DefaultStream`과 같은 길). 실패한 키는 실패로 남기고 Error 한 번이다(다시 만들지 않는다 — 크기는 UE 크기 여섯·subsection 둘이라 자료가 작고, 장치 버퍼 실패가 반복되면 매 프레임 Error·재시도가 되므로 장치를 다시 열 때(`Close`가 캐시를 비운다)까지 그 크기 지형을 그리지 않는다). 크기 값 오류(`InvalidArgument`)는 항목을 남기지 않는다. 만들다 만 handle(정점 버퍼 뒤 index 버퍼 실패)은 회수 목록으로 넘긴다(`Find`가 회수 목록을 받는다 — `DefaultStream`과 같다). 장치 수명이고 `Close`가 handle을 회수 목록에 넘긴다. 독립 클래스 `TerrainGeometryCache`(Renderer 공개 — RecordingDevice로 시험)이고 `RendererGpu`가 하나를 갖는다.
+  - 바깥 자원 판정: 머티리얼 pass는 `IsMeshPassExternalResource(resource)` = `IsMaterialResource` ∨ `IsTerrainHeightmapResource`(이름 `TerrainHeightmap`·`TerrainHeightmapSampler` — RendererMaterialDraw)로 지도를 만든다(`OpenMaterialPass`). 엔진 `OpenPass`는 `IsTerrainHeightmapResource`만 쓴다(지금은 판정이 없다 — 지형 위치 전용 셰이더가 heightmap을 읽으므로 더한다. 머티리얼 이름까지 바깥으로 보면 엔진 셰이더가 실수로 머티리얼 자원을 읽을 때 지도 오류 대신 묶이지 않은 채 지나간다).
+  - 묶기 자리: `TerrainBindingSlots{texture[2], sampler[2]}`(단계 정점·픽셀, 없으면 `NoMaterialBindingSlot`)를 `PassShaders`와 `MaterialPassShaders`에 둔다. `graphics::FindTextureSlot`·`FindSamplerSlot`으로 찾는다.
+  - 엔진 셰이더: 지형 위치 전용 셋(depth·그림자·Wireframe)을 `OpenEngineShaders`에서 `TerrainVertexInputName`으로 연다(`depthTerrainShaders_`·`shadowTerrainShaders_`·`wireframeTerrainShaders_`, 열림 표시 `terrainPositionOpen_`·`wireframeTerrainOpen_`). 엔진 집합에 없으면(옛 쿠킹) 그리기 때 Error 한 번이다(skinned와 같다).
+  - 머티리얼: `MaterialGpu::terrain`(`UniquePtr<MaterialGpu>`)과 `terrainFallbackReported`다. 묶음이 `Terrain` pass를 모두 가질 때만 연다(`MaterialBundlePasses(…, TerrainVertexInputName.hash, …)` — skinned와 같은 규칙). 없으면 그리기 때 엔진 기본 머티리얼로 대체하고 Warning 한 번이다(45.2.6).
+  - 정점 배치: `BuildTerrainVertexLayout(MaterialVertexLayout&)`(`TerrainSharedGeometry.h`) — location 0(위치), `UByte4`(셰이더 `uint4`), stride 4(`TerrainVertexStride`), stream 하나다. 위치 전용 파이프라인은 `SkinnedPositionPipelineFor`를 그대로 쓴다(배치·셰이더를 받는 같은 모양 — 실패 로그의 정점 입력 이름만 인자로 받는다).
+  - 시험: 판정(`TerrainHeightmap`·`TerrainHeightmapSampler`는 둘 다 바깥, 머티리얼 이름은 머티리얼 판정만 바깥, 장면 자원 이름은 지도), `FindTerrainBindingSlots`(단계마다 자리·없으면 마커), 정점 배치 값, 공유 기하 캐시(RecordingDevice — 같은 키 재사용·다른 키 새로 만듦·LOD 범위·16·32 bit index·크기 오류는 항목 없음·만들기 실패 한 번·`Release` 회수), `MeshPassBindingNames` slot 8 이름. 셰이더 열기는 Sandbox(엔진·Project 집합이 있는 장치 경로)에서 TNR1b3b2와 같이 본다.
+- **TNR1b3b2 — 그리기 기록.**
+  - `DrawBatch`에 heightmap 그래프 텍스처와 `TerrainBindingSlots`를 더한다. `ExecuteMeshPass`가 머티리얼 다음에 단계마다 텍스처·샘플러를 묶는다(정점 point·clamp, 픽셀 bilinear·clamp — UE `LandscapeRender.cpp:2350–2352`). 샘플러 값은 기록이 끝날 때까지 장치에 남고 자기 샘플러 자리는 묶인 값이 텍스처 desc 샘플러보다 앞이므로(D3D11·Vulkan·GL ES 같은 구조), 지형 그리기 뒤 그 샘플러 자리를 `SetSampler(…, nullptr)`로 푼다(다음 머티리얼 그리기의 같은 자리 자기 샘플러가 지형 point·clamp를 쓰지 않게).
+  - heightmap은 `ImportTextureOnce`로 그래프에 들이고 pass 접근에 SRV로 선언한다. 텍스처 상태가 Pending·Failed면 검정 fallback을 묶는다: 프레임마다 한 번 그래프 1×1 RGBA8 텍스처를 만들어 0으로 올린다(`CreateVolumetricCloudShadowBlackTexture`와 같은 길 — 그래프 텍스처는 써야 읽을 수 있다). 행마다 상태가 바뀔 때 Warning 한 번이다. 결과는 UE `GBlackTexture`와 같다(높이 (0 − 32768)/128 = −256 cm, 법선 (−1, −1, 0) 정규화 — 평면). Pending 동안 이 평면이 P1 depth와 HZB에 들어가 한 프레임 잘못 가릴 수 있다(UE와 같다).
+  - `recordTerrainDraws(pass, items, blockStart, accesses, …)`가 지형 그리기 항목(`TerrainDrawItem`)에서 `DrawBatch`를 만든다: 공유 기하(행의 subsection 칸 수·수 — 정점·index 버퍼는 `ImportBufferOnce`로 들이고 `VertexOrIndex`로 선언한다), index 범위 = 그 LOD 범위(arena `RenderMeshSection` 하나 — firstIndex·indexCount, skinned 그리기와 같다), `vertexInputRecord` = 레코드 시작, `instanceOffset`(MeshDraw `instanceListOffset`) = 블록 시작, instance 1, `texCoordCount` = 0, 스텐실 기준 값·contact shadow flag = desc 마커다. 머티리얼 pass는 `MaterialGpu::terrain`의 셰이더, 위치 전용은 엔진 지형 셋이다.
+  - 붙이는 자리: depth P1(위치·머티리얼 — indirect 변환 뒤에 직접 그리기로 덧붙인다), base Forward+·GBuffer(indirect 변환 뒤 — Deferred view에서 GBuffer가 거부하는 머티리얼은 메시처럼 depth에서도 뺀다), 그림자(블록 시작 = `terrainLodView` × `LodCellCount`), Wireframe. 그림자 view는 메시 정적 몫과 같이 그 view의 이번 프레임 캐시 모드를 따른다(나누기 여부가 아니다 — `RendererGpu.cpp`의 `cacheMode`): Refresh면 캐시 정적 pass, Reuse면 그리지 않음, Uncached(나누지 않는 view, 나누는 view라도 예산 초과·투영 비호환 첫 프레임·종류 꺼짐)면 atlas pass다.
+  - `TerrainFrame::overLimit`이거나 레코드가 없는 행은 그리지 않는다.
+  - 캐시 완전성: `ShadowCacheEntry::complete`(새 칸)를 둔다. Refresh 정적 pass가 서명에 든 지형 caster를 하나라도 제대로 그리지 못하면(heightmap Pending fallback, `overLimit`·레코드 없음, 공유 기하 실패, 지형 셰이더 없음, 기록 실패) `ExportShadowCacheEntry`가 값을 쓴 **뒤** `complete = false`로 둔다. 캐시 계획은 `complete`가 거짓인 항목을 재사용하지 않는다(서명이 같아도 Refresh — 상한이 풀리거나 텍스처가 준비되면 지형이 들어간다). heightmap Failed(영구)는 fallback이 매 프레임 같으므로 완전으로 본다(매 프레임 Refresh하지 않는다). 메시 Pending도 같은 구멍이 있지만 이 단계는 지형만 표시한다(메시는 렌더 세션에 알린다).
+  - capture view는 머티리얼 Wait(`terrainWaiting`)·heightmap Pending·`overLimit`이면 `captureDrawsPending`을 세운다.
+  - 진단: `RendererGpu::LastFrameTerrainDraws()`가 마지막 프레임에 기록한 지형 그리기 목록(`TerrainDrawRecord{pass, row, record, blockStart, firstIndex, indexCount, fallbackHeightmap}` — pass는 depth·base·그림자 atlas·그림자 캐시 정적·Wireframe)을 준다(`LastFrameShadowCacheModes()`와 같은 진단 접근자).
+  - 시험: Sandbox 지형 장면(TNR1b4와 같은 장면)에서 진단 목록으로 pass마다 지형 그리기 수·record·블록 시작·LOD index 범위를 본다. heightmap Pending은 시험이 heightmap handle을 예약만 하고 N 프레임 뒤에 잇는 gate로 만든다(시간에 기대지 않는다): Pending 프레임은 fallback 표시와 캐시 다음 프레임 Refresh(`LastFrameShadowCacheModes()`), capture 다시 찍기, 잇은 뒤 프레임은 fallback 없음·Reuse다. 나누는 view의 Uncached 프레임(예산 0)에 지형이 atlas pass에 들어가는지, 지형 다음 머티리얼 그리기의 샘플러(지형 뒤 정적 머티리얼 메시가 같은 화면 해시)를 본다. `overLimit`(`SetMaxTerrainDataElements`를 작게) 뒤 상한을 풀면 캐시가 회복되는지 본다. 형식 넷의 이미지 해시는 TNR1b4다.
+
 ### 45.3 나눔
 
 | 단계 | 내용 | 선행 |
@@ -219,7 +253,9 @@
 | TNR1b1 | CPU 계산과 자원 자료(45.2.7): `ComputeBoundsScreenRadiusSquared`·`ComputeTerrainLodFromScreenSize`·`ComputeTerrainLodForView`(강제 우선순위), LOD 그룹 격자(`RenderTerrainTable`), view LOD 블록 채우기, 지형 레코드 배치(`TerrainRecordLayout.h`)·`PackTerrainRecord`, 공유 정점·LOD별 index 자료·index 형식 | TNR1a |
 | TNR1b2 | 정점 입력 `Terrain`(소스 `TerrainVertexInput.rsh`·`TerrainVertexFetch.rsh` — 45.2.4, 등록·셰이더 타입 거르기), `skinRecord` → `vertexInputRecord` 개명, 장면 자원 `terrainData`·`terrainLods` 선언, `ViewConstants::terrainLodBase`(그림자 pass는 주 view `View`를 읽는다 — 개정 476), 형식 넷 셰이더 컴파일 시험 | TNR1b1 |
 | TNR1b3a | 프레임 자료(45.2.9): heightmap 크기·내용 revision·마커, 설정 셋·`ViewDesc::forcedLod`, `ComputeVisibleTerrain`, view LOD 블록(`FillTerrainLodRows` — async), 머티리얼 고르기, 그리기 항목, 그림자 caster(그림자 view의 블록)·캐시 서명, `TerrainFrame` 버퍼 배치(LOD 영역 + 레코드, 레코드에 GPU 행), 셰이더 읽기 고침(`terrainLods`·`terrainLodBase` 지움) | TNR1b2 |
-| TNR1b3b | GPU 자원과 그리기(45.2.9): `terrainData` 올리기·접근 선언, 공유 기하 GPU 캐시, 바깥 자원 판정·heightmap 묶기·fallback, 엔진 위치 전용·머티리얼 `Terrain` 셰이더 열기, pass마다 그리기 기록 | TNR1b3a |
+| TNR1b3b0 | 이름 붙은 slot 상한 8 → 16(Graphics `MaxPipelineNamedSlots`·`MaxDrawBufferViews` — 45.2.10) | TNR1b3a |
+| TNR1b3b1 | 자원 열기(45.2.10): `terrainData` 올리기·접근 선언(slot 8), 공유 기하 GPU 캐시, 바깥 자원 판정·묶기 자리, 엔진 위치 전용·머티리얼 `Terrain` 셰이더 열기, 정점 배치 | TNR1b3b0 |
+| TNR1b3b2 | 그리기 기록(45.2.10): heightmap 묶기·fallback, pass마다 지형 그리기, 그림자 캐시 다시 그림, capture 다시 찍기 | TNR1b3b1 |
 | TNR1b4 | 화면 확인: Sandbox 지형 장면과 형식 넷 이미지 해시, LOD 이음매(45.4 처음 두 줄 — 지형 TN4 완료 기준과 같다) | TNR1b3b, 지형 TN4 |
 | TNR4a | 머티리얼 사용 대상 `Terrain`의 쿠킹 유도(지형 전용 패키지 태그 `TerrainMaterial` — 머티리얼 8.4절·12.8절) — 끝(머티리얼 세션 f06f36464) | TNR1b |
 | TNR1c | 레벨 패키지 하위 객체 머티리얼(지형 조합 instance)·런타임 동적 instance의 렌더 머티리얼 경로(`AssetId` 없는 머티리얼 — 45.2.1) | TNR1a, 지형 TN5 스펙 |
