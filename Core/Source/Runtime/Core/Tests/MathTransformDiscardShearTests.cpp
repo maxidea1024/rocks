@@ -168,5 +168,63 @@ TEST(MathTransformDiscardShear_RelativeNegativeScale) {
     CHECK(NearVector(relative.scale, child.scale));
 }
 
+// 균일 scale의 근사 역은 정확한 역이다(TryInverse와 같은 점).
+TEST(MathTransformDiscardShear_InverseUniformScale) {
+    const Transform3f value(Yaw(35.0f), Vec3(3.0f, -2.0f, 5.0f), Vec3::Splat(2.0f));
+    const Transform3f inverse = value.InverseDiscardShear();
+    const Vec3 point(1.0f, 4.0f, -3.0f);
+    CHECK(NearVector(inverse.TransformPoint(value.TransformPoint(point)), point, 1.0e-3f));
+    const auto exact = value.TryInverse();
+    REQUIRE(exact);
+    CHECK(NearVector(inverse.TransformPoint(point), exact.Value().TransformPoint(point), 1.0e-3f));
+    CHECK(NearVector(inverse.scale, Vec3::Splat(0.5f)));
+}
+
+// 세 축이 모두 1e-8 이하면 항등이고, 한 축이라도 넘으면 성분 역이다(UE Inverse 분기).
+TEST(MathTransformDiscardShear_InverseNearlyZeroScale) {
+    const Transform3d zero(Quatd::Identity(), Vec3d(1.0, 2.0, 3.0), Vec3d(1.0e-8, -1.0e-8, 0.0));
+    const Transform3d identity = zero.InverseDiscardShear();
+    CHECK(identity.rotation == Quatd::Identity());
+    CHECK(identity.translation == Vec3d::Zero());
+    CHECK(identity.scale == Vec3d::One());
+    const Transform3d oneAxis(Quatd::Identity(), Vec3d(1.0, 2.0, 3.0), Vec3d(1.0e-7, 0.0, 0.0));
+    const Transform3d inverse = oneAxis.InverseDiscardShear();
+    CHECK(Near(inverse.scale.x, 1.0e7, 1.0));
+    CHECK(inverse.scale.y == 0.0);
+    CHECK(inverse.scale.z == 0.0);
+    CHECK(Near(inverse.translation.x, -1.0e7, 1.0));
+    CHECK(inverse.translation.y == 0.0);
+}
+
+// 0 축의 역수는 0이고 이동도 그 축이 0이다(UE GetSafeScaleReciprocal).
+TEST(MathTransformDiscardShear_InverseZeroAxis) {
+    const Transform3f value(Quat::Identity(), Vec3(4.0f, 6.0f, 8.0f), Vec3(0.0f, 2.0f, 2.0f));
+    const Transform3f inverse = value.InverseDiscardShear();
+    CHECK(NearVector(inverse.scale, Vec3(0.0f, 0.5f, 0.5f)));
+    CHECK(NearVector(inverse.translation, Vec3(0.0f, -3.0f, -4.0f)));
+}
+
+// 비균일 scale + 회전: 근사 역은 UE Inverse 성분식이다(scale을 이동에 먼저 곱하고 역회전). 90°
+// 회전은 축만 바꿔 정확한 역도 있다(TryInverse — 일반 각도는 shear라 Unsupported).
+TEST(MathTransformDiscardShear_InverseNonUniformRotation) {
+    const Quat rotation = Yaw(90.0f);
+    const Transform3f value(rotation, Vec3(2.0f, 0.0f, 0.0f), Vec3(2.0f, 1.0f, 1.0f));
+    const Transform3f inverse = value.InverseDiscardShear();
+    CHECK(SameRotation(inverse.rotation, rotation.Conjugate()));
+    CHECK(NearVector(inverse.scale, Vec3(0.5f, 1.0f, 1.0f)));
+    // UE Inverse 값: −InvRot(InvScale·T) = −Yaw(−90)·(1, 0, 0) = (0, 1, 0).
+    CHECK(NearVector(inverse.translation, Vec3(0.0f, 1.0f, 0.0f)));
+    // 근사다(shear를 버린다): p = (1, 1, 0) → (1, 2, 0) → (2, 0.5, 0)이라 왕복이 p로 돌아오지
+    // 않는다.
+    const Vec3 forward = value.TransformPoint(Vec3(1.0f, 1.0f, 0.0f));
+    CHECK(NearVector(forward, Vec3(1.0f, 2.0f, 0.0f)));
+    CHECK(NearVector(inverse.TransformPoint(forward), Vec3(2.0f, 0.5f, 0.0f)));
+    // 90° 회전은 축만 바꿔 shear 없는 정확한 역이 있다(TryInverse — scale (1, 0.5, 1)) — UE
+    // Inverse는 그래도 근사다.
+    auto exact = value.TryInverse();
+    REQUIRE(exact);
+    CHECK(NearVector(exact.Value().TransformPoint(forward), Vec3(1.0f, 1.0f, 0.0f)));
+}
+
 } // namespace math_transform_discard_shear_tests_file
 } // namespace rocks::test

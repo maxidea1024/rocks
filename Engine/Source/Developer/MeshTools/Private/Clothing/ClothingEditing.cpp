@@ -1,0 +1,990 @@
+#include <MeshTools/Clothing/ClothingEditing.h>
+
+#include <Animation/AnimationDiagnostic.h>
+#include <Animation/BoneHierarchy.h>
+#include <Core/Assert.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingData.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <MeshSource/MeshSource.h>
+#include <MeshTools/Clothing/ClothBoneCook.h>
+#include <MeshTools/Clothing/ClothSectionExtract.h>
+#include <MeshTools/Clothing/ClothWeightMapPush.h>
+#include <MeshTools/SkinnedMeshBuilder.h>
+#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
+
+#include "../MeshCookCommon.h"
+#include "../SkeletalMeshLodChoice.h"
+#include "ClothingEditorCopy.h"
+
+namespace rocks {
+// 유니티 빌드에서 다른 파일의 도우미와 겹치지 않게 파일 전용 namespace에 둔다.
+namespace clothing_editing {
+
+// 이름 겹침 검사에서 뺄 천이 없음을 나타낸다.
+constexpr usize NoCloth = MaxSize;
+// 새 마스크 이름이다(UE FPointWeightMap 기본 — AddNewMask).
+constexpr StringView NewMaskName("New Mask");
+// 이름 뒤 "_N" 접미사의 최대 byte 수다('_' + uint32 십진 10자리).
+constexpr usize NameSuffixBytes = 11;
+
+// 실패 진단을 채운다(code InvalidSetting·error InvalidArgument).
+ErrorCode Reject(MeshDiagnostic* failure, MeshIssue issue, uint32 index) noexcept {
+    if (failure != nullptr) {
+        *failure = MeshDiagnostic{};
+        failure->code = AssetDiagnosticCode::InvalidSetting;
+        failure->error = ErrorCode::InvalidArgument;
+        failure->issue = issue;
+        failure->index = index;
+    }
+
+    return ErrorCode::InvalidArgument;
+}
+
+// 할당·Registry·Name pool 실패 진단을 채운다(code None·issue None).
+ErrorCode FailWith(MeshDiagnostic* failure, ErrorCode error) noexcept {
+    if (failure != nullptr) {
+        *failure = MeshDiagnostic{};
+        failure->error = error;
+    }
+
+    return error;
+}
+
+bool HasRegistry(const ClothEditContext& context) noexcept {
+    return context.registry != nullptr && context.access != nullptr;
+}
+
+bool HasSource(const ClothEditContext& context) noexcept {
+    return HasRegistry(context) && context.package != nullptr && context.names != nullptr;
+}
+
+bool IsSectionBound(const SkeletalMeshSourceLod& lod, uint32 section) noexcept {
+    for (const SkeletalMeshClothBinding& binding : lod.clothBindings) {
+        if (binding.section == section) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// UE INVALID_OBJECTNAME_CHARACTERS다.
+bool IsInvalidNameByte(char value) noexcept {
+    switch (value) {
+    case '"':
+    case '\'':
+    case ' ':
+    case ',':
+    case '/':
+    case '.':
+    case ':':
+    case '|':
+    case '&':
+    case '!':
+    case '~':
+    case '\n':
+    case '\r':
+    case '\t':
+    case '@':
+    case '#':
+    case '(':
+    case ')':
+    case '{':
+    case '}':
+    case '[':
+    case ']':
+    case '=':
+    case ';':
+    case '^':
+    case '%':
+    case '$':
+    case '`':
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool IsClothNameTaken(const SkeletalMesh& mesh, Name name, usize self) noexcept {
+    for (usize index = 0; index < mesh.clothing.Size(); ++index) {
+        if (index != self && mesh.clothing[index].name == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 천 이름 규칙(MeshEditor 5.4절 8)이다: 잘못된 글자를 '_'로 바꾸고, 비거나 None이면 실패, 다른 천과
+// 겹치면 가장 작은 빈 "_N"을 붙인다. self번 천은 겹침에서 뺀다.
+Result<Name> MakeClothName(const SkeletalMesh& mesh, NamePool& names, StringView requested,
+                           usize self, Allocator& allocator, MeshDiagnostic* failure) noexcept {
+    Array<char> text(allocator);
+    if (auto reserved = text.TryReserve(requested.ByteCount() + NameSuffixBytes); !reserved) {
+        return Result<Name>::Failure(FailWith(failure, reserved.Error()));
+    }
+
+    for (usize index = 0; index < requested.ByteCount(); ++index) {
+        const char value = requested.Data()[index];
+        (void)text.TryPushBack(IsInvalidNameByte(value) ? '_' : value);
+    }
+
+    if (text.IsEmpty()) {
+        return Result<Name>::Failure(Reject(failure, MeshIssue::ClothEditName, MeshNoIndex));
+    }
+
+    const usize baseBytes = text.Size();
+    for (uint32 suffix = 0;; ++suffix) {
+        (void)text.TryResize(baseBytes);
+        if (suffix > 0) {
+            char digits[10];
+            usize digitCount = 0;
+            for (uint32 rest = suffix; rest > 0; rest /= 10) {
+                digits[digitCount++] = static_cast<char>('0' + rest % 10);
+            }
+
+            (void)text.TryPushBack('_');
+            while (digitCount > 0) {
+                (void)text.TryPushBack(digits[--digitCount]);
+            }
+        }
+
+        auto name = names.TryIntern(StringView(text.Data(), text.Size()));
+        if (!name) {
+            return Result<Name>::Failure(FailWith(failure, name.Error()));
+        }
+
+        if (name.Value().IsNone()) {
+            return Result<Name>::Failure(Reject(failure, MeshIssue::ClothEditName, MeshNoIndex));
+        }
+
+        // 겹치는 이름은 서로 다른 천의 것이라 천 수 + 1번 안에 빈 이름을 찾는다.
+        if (!IsClothNameTaken(mesh, name.Value(), self)) {
+            return name;
+        }
+    }
+}
+
+// lod번 원본 LOD를 쿠킹과 같은 입력 고르기·고정밀 영향으로 빌드해 section번 섹션을 out으로 뽑는다
+// (MeshEditor 5.2절·5.4절). usedBoneNames에 이어 붙인다.
+Result<void> BuildClothSection(const SkeletalMesh& mesh, const ClothEditContext& context,
+                               uint32 lod, uint32 section, Array<Name>& usedBoneNames,
+                               ClothSimMesh& out, MeshDiagnostic* failure) noexcept {
+    if (lod >= mesh.sourceLods.Size()) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditSection, section));
+    }
+
+    const SkeletalLodBuildChoice choice = ChooseSkeletalLodBuild(mesh, lod);
+    if (!choice.hasInput || section >= choice.data->polygonGroupCount) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditSection, section));
+    }
+
+    Allocator& allocator = out.positions.GetAllocator();
+    MeshSource source(allocator);
+    if (auto loaded = source.Load(*choice.data, *context.package, *context.names, failure);
+        !loaded) {
+        return loaded;
+    }
+
+    Array<NameLease> slotLeases(allocator);
+    Array<StringView> slots(allocator);
+    if (auto acquired =
+            mesh_cook::AcquireSlotNames(*context.names, mesh.materialSlots, slotLeases, slots);
+        !acquired) {
+        return Result<void>::Failure(FailWith(failure, acquired.Error()));
+    }
+
+    Array<MeshBuildSectionInfo> sections(allocator);
+    Array<MeshSectionInfo> pack(allocator);
+    if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), lod,
+                                                choice.data->polygonGroupCount, sections, pack);
+        !chosen) {
+        return Result<void>::Failure(FailWith(failure, chosen.Error()));
+    }
+
+    SkinnedMeshBuildInput input;
+    input.source = &source;
+    input.bones = &mesh.bones;
+    input.settings = choice.settings;
+    input.settings.useHighPrecisionSkinWeights = true;
+    input.slotNames = slots.View();
+    input.sectionInfo = sections.View();
+    input.scratch = &allocator;
+    SkinnedMeshBuildResult built(allocator);
+    if (auto done = BuildSkinnedMeshLod(input, built, failure); !done) {
+        return done;
+    }
+
+    return ExtractClothSection(built, section, mesh.bones, usedBoneNames, out, failure);
+}
+
+// 새 천 LOD의 칠한 map과 그 push 결과다(MeshEditor 5.4절 9): {None, MaxDistance, 켬, 0} 하나.
+Result<void> SetupNewLodMasks(ClothingLod& lod, MeshDiagnostic* failure) noexcept {
+    const usize vertexCount = lod.simMesh.positions.Size();
+    ClothWeightMap map(lod.weightMaps.GetAllocator());
+    map.target = ClothWeightTarget::MaxDistance;
+    map.enabled = true;
+    if (auto resized = map.values.TryResize(vertexCount); !resized) {
+        return Result<void>::Failure(FailWith(failure, resized.Error()));
+    }
+
+    lod.weightMaps.Clear();
+    if (auto pushed = lod.weightMaps.TryPushBack(Move(map)); !pushed) {
+        return Result<void>::Failure(FailWith(failure, pushed.Error()));
+    }
+
+    if (auto pushed = PushClothWeightMaps(lod.weightMaps.View(), static_cast<uint32>(vertexCount),
+                                          lod.simMesh.weightMaps);
+        !pushed) {
+        return Result<void>::Failure(FailWith(failure, pushed.Error()));
+    }
+
+    lod.simMesh.fixedVertexCount = CountClothFixedVertices(lod.simMesh.weightMaps.View());
+    return Result<void>::Success();
+}
+
+// 섹션 disabled 켜기 계획이다(MeshEditor 5.6절 3 — 고치기 전에 용량을 잡는다).
+struct SectionDisablePlan {
+    bool apply = false;
+    bool insert = false;
+    usize position = 0;
+};
+
+Result<void> PrepareSectionDisable(SkeletalMesh& mesh, uint32 lod, uint32 section,
+                                   bool removeFromMesh, SectionDisablePlan& plan,
+                                   MeshDiagnostic* failure) noexcept {
+    if (!removeFromMesh) {
+        return Result<void>::Success();
+    }
+
+    plan.apply = true;
+    const int32 entryLod = static_cast<int32>(lod);
+    const int32 entrySection = static_cast<int32>(section);
+    plan.position = mesh.sectionInfo.Size();
+    for (usize index = 0; index < mesh.sectionInfo.Size(); ++index) {
+        const MeshSectionInfoEntry& entry = mesh.sectionInfo[index];
+        if (entry.lod == entryLod && entry.section == entrySection) {
+            plan.position = index;
+            return Result<void>::Success();
+        }
+
+        const bool after =
+            entry.lod > entryLod || (entry.lod == entryLod && entry.section > entrySection);
+        if (after && plan.position == mesh.sectionInfo.Size()) {
+            plan.position = index;
+        }
+    }
+
+    plan.insert = true;
+    if (auto reserved = mesh.sectionInfo.TryReserve(mesh.sectionInfo.Size() + 1); !reserved) {
+        return Result<void>::Failure(FailWith(failure, reserved.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+void CommitSectionDisable(SkeletalMesh& mesh, uint32 lod, uint32 section,
+                          const SectionDisablePlan& plan) noexcept {
+    if (!plan.apply) {
+        return;
+    }
+
+    if (!plan.insert) {
+        mesh.sectionInfo[plan.position].info.disabled = true;
+        return;
+    }
+
+    // 항목이 없으므로 유효 정보는 LOD 0 항목 사본(disabled 거짓)이거나 슬롯 대응이다.
+    const mesh_cook::SectionChoice choice =
+        mesh_cook::ChooseSection(mesh.sectionInfo.View(), lod, section);
+    MeshSectionInfoEntry entry;
+    entry.lod = static_cast<int32>(lod);
+    entry.section = static_cast<int32>(section);
+    if (choice.found) {
+        entry.info = choice.info;
+    } else {
+        entry.info.materialIndex = -1;
+    }
+
+    entry.info.disabled = true;
+    // 용량을 PrepareSectionDisable에서 잡았다.
+    (void)mesh.sectionInfo.TryInsert(entry, plan.position);
+}
+
+bool IsOverBudget(int32 budget, usize vertexCount) noexcept {
+    return budget > 0 && vertexCount > static_cast<usize>(budget);
+}
+
+Result<void> PrepareBudgetWarning(const ClothEditContext& context, int32 budget, usize vertexCount,
+                                  MeshDiagnostic* failure) noexcept {
+    if (context.warnings == nullptr || !IsOverBudget(budget, vertexCount)) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = context.warnings->TryReserve(context.warnings->Size() + 1); !reserved) {
+        return Result<void>::Failure(FailWith(failure, reserved.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+void CommitBudgetWarning(const ClothEditContext& context, int32 budget,
+                         usize vertexCount) noexcept {
+    if (context.warnings == nullptr || !IsOverBudget(budget, vertexCount)) {
+        return;
+    }
+
+    MeshDiagnostic warning;
+    warning.issue = MeshIssue::ClothLodVertexBudget;
+    warning.index = static_cast<uint32>(vertexCount);
+    warning.count = static_cast<uint64>(budget);
+    // 용량을 PrepareBudgetWarning에서 잡았다.
+    (void)context.warnings->TryPushBack(warning);
+}
+
+void ClearTransitions(ClothingData& cloth) noexcept {
+    for (ClothingLod& lod : cloth.lods) {
+        lod.transitionUpSkinData.Clear();
+        lod.transitionDownSkinData.Clear();
+    }
+}
+
+// 천 LOD를 찾는다(번호 밖이면 ClothEditTarget — index = 걸린 번호).
+Result<ClothingLod*> FindClothLod(SkeletalMesh& mesh, uint32 dataIndex, uint32 clothLod,
+                                  MeshDiagnostic* failure) noexcept {
+    if (dataIndex >= mesh.clothing.Size()) {
+        return Result<ClothingLod*>::Failure(
+            Reject(failure, MeshIssue::ClothEditTarget, dataIndex));
+    }
+
+    ClothingData& cloth = mesh.clothing[dataIndex];
+    if (clothLod >= cloth.lods.Size()) {
+        return Result<ClothingLod*>::Failure(Reject(failure, MeshIssue::ClothEditTarget, clothLod));
+    }
+
+    return Result<ClothingLod*>::Success(&cloth.lods[clothLod]);
+}
+
+Result<ClothWeightMap*> FindClothMask(SkeletalMesh& mesh, uint32 dataIndex, uint32 clothLod,
+                                      uint32 mask, ClothingLod*& lod,
+                                      MeshDiagnostic* failure) noexcept {
+    auto found = FindClothLod(mesh, dataIndex, clothLod, failure);
+    if (!found) {
+        return Result<ClothWeightMap*>::Failure(found.Error());
+    }
+
+    lod = found.Value();
+    if (mask >= lod->weightMaps.Size()) {
+        return Result<ClothWeightMap*>::Failure(Reject(failure, MeshIssue::ClothEditTarget, mask));
+    }
+
+    return Result<ClothWeightMap*>::Success(&lod->weightMaps[mask]);
+}
+
+// 마스크의 대상·켬 상태다(push 실패 때 되돌린다).
+struct MaskState {
+    ClothWeightTarget target = ClothWeightTarget::None;
+    bool enabled = false;
+};
+
+Result<void> TakeMaskStates(const ClothingLod& lod, Array<MaskState>& out,
+                            MeshDiagnostic* failure) noexcept {
+    if (auto reserved = out.TryReserve(lod.weightMaps.Size()); !reserved) {
+        return Result<void>::Failure(FailWith(failure, reserved.Error()));
+    }
+
+    for (const ClothWeightMap& map : lod.weightMaps) {
+        (void)out.TryPushBack(MaskState{map.target, map.enabled});
+    }
+
+    return Result<void>::Success();
+}
+
+// 칠한 map을 시뮬레이션 메시 map과 고정 정점 수로 다시 맞춘다(UE ApplyParameterMasks). 실패하면
+// 시뮬레이션 메시는 그대로다.
+Result<void> RepushMasks(ClothingLod& lod, MeshDiagnostic* failure) noexcept {
+    Array<ClothTargetWeights> pushed(lod.simMesh.weightMaps.GetAllocator());
+    if (auto done = PushClothWeightMaps(lod.weightMaps.View(),
+                                        static_cast<uint32>(lod.simMesh.positions.Size()), pushed);
+        !done) {
+        return Result<void>::Failure(FailWith(failure, done.Error()));
+    }
+
+    lod.simMesh.weightMaps = Move(pushed);
+    lod.simMesh.fixedVertexCount = CountClothFixedVertices(lod.simMesh.weightMaps.View());
+    return Result<void>::Success();
+}
+
+// 다시 맞추고, 실패하면 마스크 상태를 before로 되돌린다.
+Result<void> RepushOrRestore(ClothingLod& lod, Span<const MaskState> before,
+                             MeshDiagnostic* failure) noexcept {
+    if (auto done = RepushMasks(lod, failure); !done) {
+        for (usize index = 0; index < before.Size(); ++index) {
+            lod.weightMaps[index].target = before[index].target;
+            lod.weightMaps[index].enabled = before[index].enabled;
+        }
+
+        return done;
+    }
+
+    return Result<void>::Success();
+}
+
+void RemoveClothBindings(SkeletalMesh& mesh, uint32 dataIndex, bool anyLod,
+                         uint32 clothLod) noexcept {
+    for (SkeletalMeshSourceLod& lod : mesh.sourceLods) {
+        Array<SkeletalMeshClothBinding>& bindings = lod.clothBindings;
+        for (usize index = bindings.Size(); index > 0; --index) {
+            const SkeletalMeshClothBinding& binding = bindings[index - 1];
+            if (binding.dataIndex == dataIndex && (anyLod || binding.clothLod == clothLod)) {
+                (void)bindings.TryRemoveAt(index - 1);
+            }
+        }
+    }
+}
+
+} // namespace clothing_editing
+
+Result<uint32> CreateClothFromSection(SkeletalMesh& mesh, const ClothEditContext& context,
+                                      uint32 lod, uint32 section,
+                                      const ClothFromSectionSettings& settings,
+                                      MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    if (!HasSource(context)) {
+        return Result<uint32>::Failure(Reject(failure, MeshIssue::None, MeshNoIndex));
+    }
+
+    // 이미 묶인 섹션에서는 만들지 않는다(UE CreateFromSkeletalMesh — HasClothingData).
+    if (lod < mesh.sourceLods.Size() && IsSectionBound(mesh.sourceLods[lod], section)) {
+        return Result<uint32>::Failure(Reject(failure, MeshIssue::ClothEditSection, section));
+    }
+
+    // 1. 지역 천을 완성한다(메시는 아직 그대로다).
+    Allocator& allocator = context.registry->ObjectAllocator();
+    ClothingData cloth(allocator);
+    auto first = cloth.lods.TryEmplaceBack(allocator);
+    if (!first) {
+        return Result<uint32>::Failure(FailWith(failure, first.Error()));
+    }
+
+    ClothingLod& firstLod = *first.Value();
+    if (auto built = BuildClothSection(mesh, context, lod, section, cloth.usedBoneNames,
+                                       firstLod.simMesh, failure);
+        !built) {
+        return Result<uint32>::Failure(built.Error());
+    }
+
+    if (auto masks = SetupNewLodMasks(firstLod, failure); !masks) {
+        return Result<uint32>::Failure(masks.Error());
+    }
+
+    auto name = MakeClothName(mesh, *context.names, settings.name, NoCloth, allocator, failure);
+    if (!name) {
+        return Result<uint32>::Failure(name.Error());
+    }
+
+    cloth.name = name.Value();
+    if (!mesh.clothing.IsEmpty()) {
+        cloth.sharedConfig = mesh.clothing[0].sharedConfig;
+    }
+
+    if (auto resized = cloth.lodMap.TryResize(mesh.sourceLods.Size()); !resized) {
+        return Result<uint32>::Failure(FailWith(failure, resized.Error()));
+    }
+
+    for (int32& value : cloth.lodMap) {
+        value = ClothNoLod;
+    }
+
+    if (auto resolved =
+            ResolveClothUsedBones(cloth.usedBoneNames.View(), mesh.bones, cloth.usedBoneIndices);
+        !resolved) {
+        return Result<uint32>::Failure(FailWith(failure, resolved.Error()));
+    }
+
+    cloth.referenceBoneIndex = 0;
+    const usize vertexCount = firstLod.simMesh.positions.Size();
+    SectionDisablePlan plan;
+    if (auto prepared =
+            PrepareSectionDisable(mesh, lod, section, settings.removeFromMesh, plan, failure);
+        !prepared) {
+        return Result<uint32>::Failure(prepared.Error());
+    }
+
+    if (auto prepared = PrepareBudgetWarning(context, settings.vertexBudget, vertexCount, failure);
+        !prepared) {
+        return Result<uint32>::Failure(prepared.Error());
+    }
+
+    // 2. 메시에 넣는다. 넣은 뒤 단계가 실패하면 원소를 지운다.
+    ObjectRegistry& registry = *context.registry;
+    auto added = registry.AddElement(*context.access, context.mesh, mesh.clothing);
+    if (!added) {
+        return Result<uint32>::Failure(FailWith(failure, added.Error()));
+    }
+
+    const usize index = added.Value();
+    ErrorCode error = ErrorCode::None;
+    if (auto copied = CopyClothingDataWithMasks(cloth, mesh.clothing[index]); !copied) {
+        error = copied.Error();
+    } else if (!settings.physicsAsset.IsNull()) {
+        if (auto set = registry.SetElementReference(*context.access, context.mesh, mesh.clothing,
+                                                    index, mesh.clothing[index].physicsAsset,
+                                                    settings.physicsAsset);
+            !set) {
+            error = set.Error();
+        }
+    }
+
+    if (error != ErrorCode::None) {
+        // 방금 끝에 더한 원소 지우기다. 실패하면 메시가 반쯤 채운 천을 쥐므로 실패하지 않아야 한다.
+        [[maybe_unused]] const auto removed =
+            registry.RemoveElementAt(*context.access, context.mesh, mesh.clothing, index);
+        ROCKS_ASSERT(removed.IsOk());
+        return Result<uint32>::Failure(FailWith(failure, error));
+    }
+
+    // 3. 실패하지 않는 마무리다.
+    CommitSectionDisable(mesh, lod, section, plan);
+    CommitBudgetWarning(context, settings.vertexBudget, vertexCount);
+    return Result<uint32>::Success(static_cast<uint32>(index));
+}
+
+Result<uint32> CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditContext& context,
+                                         uint32 lod, uint32 section, uint32 dataIndex,
+                                         uint32 clothLod, bool removeFromMesh, int32 vertexBudget,
+                                         MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    if (!HasSource(context)) {
+        return Result<uint32>::Failure(Reject(failure, MeshIssue::None, MeshNoIndex));
+    }
+
+    if (dataIndex >= mesh.clothing.Size()) {
+        return Result<uint32>::Failure(Reject(failure, MeshIssue::ClothEditTarget, dataIndex));
+    }
+
+    ClothingData& cloth = mesh.clothing[dataIndex];
+    if (clothLod > cloth.lods.Size()) {
+        return Result<uint32>::Failure(Reject(failure, MeshIssue::ClothEditTarget, clothLod));
+    }
+
+    if (lod < mesh.sourceLods.Size() && IsSectionBound(mesh.sourceLods[lod], section)) {
+        return Result<uint32>::Failure(Reject(failure, MeshIssue::ClothEditSection, section));
+    }
+
+    // 1. 새 시뮬레이션 메시·마스크·쓰는 본을 지역 값으로 만든다.
+    ClothingLod fresh(cloth.lods.GetAllocator());
+    Array<Name> boneNames(cloth.usedBoneNames.GetAllocator());
+    if (auto copied = boneNames.TryAppend(cloth.usedBoneNames.View()); !copied) {
+        return Result<uint32>::Failure(FailWith(failure, copied.Error()));
+    }
+
+    if (auto built =
+            BuildClothSection(mesh, context, lod, section, boneNames, fresh.simMesh, failure);
+        !built) {
+        return Result<uint32>::Failure(built.Error());
+    }
+
+    if (auto masks = SetupNewLodMasks(fresh, failure); !masks) {
+        return Result<uint32>::Failure(masks.Error());
+    }
+
+    Array<int32> boneIndices(cloth.usedBoneIndices.GetAllocator());
+    if (auto resolved = ResolveClothUsedBones(boneNames.View(), mesh.bones, boneIndices);
+        !resolved) {
+        return Result<uint32>::Failure(FailWith(failure, resolved.Error()));
+    }
+
+    const usize vertexCount = fresh.simMesh.positions.Size();
+    SectionDisablePlan plan;
+    if (auto prepared = PrepareSectionDisable(mesh, lod, section, removeFromMesh, plan, failure);
+        !prepared) {
+        return Result<uint32>::Failure(prepared.Error());
+    }
+
+    if (auto prepared = PrepareBudgetWarning(context, vertexBudget, vertexCount, failure);
+        !prepared) {
+        return Result<uint32>::Failure(prepared.Error());
+    }
+
+    // 2. 끝에 더하기는 마지막 실패 가능 단계다. 바꾸기는 LOD 설정을 두고 메시·마스크만 바꾼다.
+    if (clothLod == cloth.lods.Size()) {
+        if (auto pushed = cloth.lods.TryPushBack(Move(fresh)); !pushed) {
+            return Result<uint32>::Failure(FailWith(failure, pushed.Error()));
+        }
+    } else {
+        ClothingLod& target = cloth.lods[clothLod];
+        target.simMesh = Move(fresh.simMesh);
+        target.weightMaps = Move(fresh.weightMaps);
+    }
+
+    cloth.usedBoneNames = Move(boneNames);
+    cloth.usedBoneIndices = Move(boneIndices);
+    ClearTransitions(cloth);
+    CommitSectionDisable(mesh, lod, section, plan);
+    CommitBudgetWarning(context, vertexBudget, vertexCount);
+    return Result<uint32>::Success(clothLod);
+}
+
+Result<void> BindCloth(SkeletalMesh& mesh, const ClothEditContext& context, uint32 lod,
+                       uint32 section, uint32 dataIndex, uint32 clothLod,
+                       MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    (void)context;
+    if (lod >= mesh.sourceLods.Size()) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditSection, section));
+    }
+
+    const SkeletalLodBuildChoice choice = ChooseSkeletalLodBuild(mesh, lod);
+    SkeletalMeshSourceLod& sourceLod = mesh.sourceLods[lod];
+    if (!choice.hasInput || section >= choice.data->polygonGroupCount ||
+        IsSectionBound(sourceLod, section)) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditSection, section));
+    }
+
+    if (dataIndex >= mesh.clothing.Size()) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditTarget, dataIndex));
+    }
+
+    // UE BindToSkeletalMesh 순서: 천 LOD 없음(번호 밖 — Error_NoClothingLod) → 천 LOD가 이미
+    // 매핑됨 → 메시 LOD가 다른 천 LOD.
+    ClothingData& cloth = mesh.clothing[dataIndex];
+    if (clothLod >= cloth.lods.Size()) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditBind, lod));
+    }
+
+    if (lod >= cloth.lodMap.Size()) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditBind, lod));
+    }
+
+    for (const int32 mapped : cloth.lodMap) {
+        if (mapped == static_cast<int32>(clothLod)) {
+            return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditBind, lod));
+        }
+    }
+
+    if (cloth.lodMap[lod] != ClothNoLod) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditBind, lod));
+    }
+
+    // 기준 본은 검증한 본 계층과 지금 본 번호로 구한다(쿠킹과 같다 — 저장된 usedBoneIndices는 낡을
+    // 수 있다).
+    Allocator& scratch = cloth.lods.GetAllocator();
+    SkeletonDiagnostic skeleton;
+    if (auto valid = ValidateBoneHierarchy(mesh.bones, scratch, &skeleton); !valid) {
+        return Result<void>::Failure(
+            valid.Error() == ErrorCode::OutOfMemory
+                ? FailWith(failure, valid.Error())
+                : Reject(failure, MeshIssue::InvalidBoneHierarchy, skeleton.index));
+    }
+
+    Array<int32> boneIndices(scratch);
+    if (auto resolved = ResolveClothUsedBones(cloth.usedBoneNames.View(), mesh.bones, boneIndices);
+        !resolved) {
+        return Result<void>::Failure(FailWith(failure, resolved.Error()));
+    }
+
+    auto reference = ClothReferenceBone(cloth.lods.View(), boneIndices.View(), mesh.bones, scratch);
+    if (!reference) {
+        return Result<void>::Failure(FailWith(failure, reference.Error()));
+    }
+
+    Array<SkeletalMeshClothBinding>& bindings = sourceLod.clothBindings;
+    usize position = bindings.Size();
+    for (usize index = 0; index < bindings.Size(); ++index) {
+        if (bindings[index].section > section) {
+            position = index;
+            break;
+        }
+    }
+
+    SkeletalMeshClothBinding binding;
+    binding.section = section;
+    binding.dataIndex = dataIndex;
+    binding.clothLod = clothLod;
+    if (auto inserted = bindings.TryInsert(binding, position); !inserted) {
+        return Result<void>::Failure(FailWith(failure, inserted.Error()));
+    }
+
+    cloth.lodMap[lod] = static_cast<int32>(clothLod);
+    cloth.referenceBoneIndex = reference.Value();
+    return Result<void>::Success();
+}
+
+Result<bool> UnbindCloth(SkeletalMesh& mesh, const ClothEditContext& context, uint32 lod,
+                         uint32 section, MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    (void)context;
+    if (lod >= mesh.sourceLods.Size()) {
+        return Result<bool>::Failure(Reject(failure, MeshIssue::ClothEditSection, section));
+    }
+
+    Array<SkeletalMeshClothBinding>& bindings = mesh.sourceLods[lod].clothBindings;
+    for (usize index = 0; index < bindings.Size(); ++index) {
+        if (bindings[index].section != section) {
+            continue;
+        }
+
+        const uint32 dataIndex = bindings[index].dataIndex;
+        (void)bindings.TryRemoveAt(index);
+        if (dataIndex < mesh.clothing.Size() && lod < mesh.clothing[dataIndex].lodMap.Size()) {
+            mesh.clothing[dataIndex].lodMap[lod] = ClothNoLod;
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<void> DeleteCloth(SkeletalMesh& mesh, const ClothEditContext& context, uint32 dataIndex,
+                         MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    if (!HasRegistry(context)) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::None, MeshNoIndex));
+    }
+
+    if (dataIndex >= mesh.clothing.Size()) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditTarget, dataIndex));
+    }
+
+    if (auto removed = context.registry->RemoveElementAt(*context.access, context.mesh,
+                                                         mesh.clothing, dataIndex);
+        !removed) {
+        return Result<void>::Failure(FailWith(failure, removed.Error()));
+    }
+
+    RemoveClothBindings(mesh, dataIndex, true, 0);
+    for (SkeletalMeshSourceLod& lod : mesh.sourceLods) {
+        for (SkeletalMeshClothBinding& binding : lod.clothBindings) {
+            if (binding.dataIndex > dataIndex) {
+                --binding.dataIndex;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<Name> RenameCloth(SkeletalMesh& mesh, const ClothEditContext& context, uint32 dataIndex,
+                         StringView name, MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    if (!HasRegistry(context) || context.names == nullptr) {
+        return Result<Name>::Failure(Reject(failure, MeshIssue::None, MeshNoIndex));
+    }
+
+    if (dataIndex >= mesh.clothing.Size()) {
+        return Result<Name>::Failure(Reject(failure, MeshIssue::ClothEditTarget, dataIndex));
+    }
+
+    auto made = MakeClothName(mesh, *context.names, name.TrimAscii(), dataIndex,
+                              context.registry->ObjectAllocator(), failure);
+    if (!made) {
+        return made;
+    }
+
+    mesh.clothing[dataIndex].name = made.Value();
+    return made;
+}
+
+Result<void> DeleteLastClothLod(SkeletalMesh& mesh, const ClothEditContext& context,
+                                uint32 dataIndex, MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    (void)context;
+    if (dataIndex >= mesh.clothing.Size() || mesh.clothing[dataIndex].lods.Size() <= 1) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditTarget, dataIndex));
+    }
+
+    ClothingData& cloth = mesh.clothing[dataIndex];
+    const uint32 last = static_cast<uint32>(cloth.lods.Size() - 1);
+    for (int32& mapped : cloth.lodMap) {
+        if (mapped == static_cast<int32>(last)) {
+            mapped = ClothNoLod;
+        }
+    }
+
+    RemoveClothBindings(mesh, dataIndex, false, last);
+    (void)cloth.lods.TryPopBack();
+    ClearTransitions(cloth);
+    return Result<void>::Success();
+}
+
+Result<uint32> AddClothMask(SkeletalMesh& mesh, const ClothEditContext& context, uint32 dataIndex,
+                            uint32 clothLod, MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    if (context.names == nullptr) {
+        return Result<uint32>::Failure(Reject(failure, MeshIssue::None, MeshNoIndex));
+    }
+
+    auto found = FindClothLod(mesh, dataIndex, clothLod, failure);
+    if (!found) {
+        return Result<uint32>::Failure(found.Error());
+    }
+
+    ClothingLod& lod = *found.Value();
+    auto name = context.names->TryIntern(NewMaskName);
+    if (!name) {
+        return Result<uint32>::Failure(FailWith(failure, name.Error()));
+    }
+
+    ClothWeightMap map(lod.weightMaps.GetAllocator());
+    map.name = name.Value();
+    if (auto resized = map.values.TryResize(lod.simMesh.positions.Size()); !resized) {
+        return Result<uint32>::Failure(FailWith(failure, resized.Error()));
+    }
+
+    // 꺼진 마스크라 시뮬레이션 메시 map은 바뀌지 않는다.
+    if (auto pushed = lod.weightMaps.TryPushBack(Move(map)); !pushed) {
+        return Result<uint32>::Failure(FailWith(failure, pushed.Error()));
+    }
+
+    return Result<uint32>::Success(static_cast<uint32>(lod.weightMaps.Size() - 1));
+}
+
+Result<void> DeleteClothMask(SkeletalMesh& mesh, const ClothEditContext& context, uint32 dataIndex,
+                             uint32 clothLod, uint32 mask, MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    (void)context;
+    ClothingLod* lod = nullptr;
+    auto found = FindClothMask(mesh, dataIndex, clothLod, mask, lod, failure);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    // 끈 상태로 먼저 다시 맞춘 뒤 지운다(push 결과가 지운 뒤와 같다).
+    Array<MaskState> before(lod->weightMaps.GetAllocator());
+    if (auto taken = TakeMaskStates(*lod, before, failure); !taken) {
+        return taken;
+    }
+
+    found.Value()->enabled = false;
+    if (auto done = RepushOrRestore(*lod, before.View(), failure); !done) {
+        return done;
+    }
+
+    (void)lod->weightMaps.TryRemoveAt(mask);
+    return Result<void>::Success();
+}
+
+Result<void> RenameClothMask(SkeletalMesh& mesh, const ClothEditContext& context, uint32 dataIndex,
+                             uint32 clothLod, uint32 mask, StringView name,
+                             MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    if (context.names == nullptr) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::None, MeshNoIndex));
+    }
+
+    ClothingLod* lod = nullptr;
+    auto found = FindClothMask(mesh, dataIndex, clothLod, mask, lod, failure);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (name.IsEmpty()) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditName, mask));
+    }
+
+    auto interned = context.names->TryIntern(name);
+    if (!interned) {
+        return Result<void>::Failure(FailWith(failure, interned.Error()));
+    }
+
+    found.Value()->name = interned.Value();
+    return Result<void>::Success();
+}
+
+Result<void> SetClothMaskTarget(SkeletalMesh& mesh, const ClothEditContext& context,
+                                uint32 dataIndex, uint32 clothLod, uint32 mask,
+                                ClothWeightTarget target, MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    (void)context;
+    ClothingLod* lod = nullptr;
+    auto found = FindClothMask(mesh, dataIndex, clothLod, mask, lod, failure);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    Array<MaskState> before(lod->weightMaps.GetAllocator());
+    if (auto taken = TakeMaskStates(*lod, before, failure); !taken) {
+        return taken;
+    }
+
+    ClothWeightMap& map = *found.Value();
+    map.target = target;
+    if (target == ClothWeightTarget::None) {
+        map.enabled = false;
+    }
+
+    return RepushOrRestore(*lod, before.View(), failure);
+}
+
+Result<void> SetClothMaskEnabled(SkeletalMesh& mesh, const ClothEditContext& context,
+                                 uint32 dataIndex, uint32 clothLod, uint32 mask, bool enabled,
+                                 MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    (void)context;
+    ClothingLod* lod = nullptr;
+    auto found = FindClothMask(mesh, dataIndex, clothLod, mask, lod, failure);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    ClothWeightMap& map = *found.Value();
+    if (enabled && map.target == ClothWeightTarget::None) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditTarget, mask));
+    }
+
+    Array<MaskState> before(lod->weightMaps.GetAllocator());
+    if (auto taken = TakeMaskStates(*lod, before, failure); !taken) {
+        return taken;
+    }
+
+    if (enabled) {
+        for (usize index = 0; index < lod->weightMaps.Size(); ++index) {
+            if (index != mask && lod->weightMaps[index].target == map.target) {
+                lod->weightMaps[index].enabled = false;
+            }
+        }
+    }
+
+    map.enabled = enabled;
+    return RepushOrRestore(*lod, before.View(), failure);
+}
+
+Result<void> CopyClothMask(SkeletalMesh& mesh, const ClothEditContext& context, uint32 dataIndex,
+                           uint32 clothLod, uint32 from, uint32 to,
+                           MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    (void)context;
+    ClothingLod* lod = nullptr;
+    auto source = FindClothMask(mesh, dataIndex, clothLod, from, lod, failure);
+    if (!source) {
+        return Result<void>::Failure(source.Error());
+    }
+
+    auto target = FindClothMask(mesh, dataIndex, clothLod, to, lod, failure);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    if (from == to) {
+        return Result<void>::Success();
+    }
+
+    ClothWeightMap& map = *target.Value();
+    Array<float> copied(map.values.GetAllocator());
+    if (auto appended = copied.TryAppend(source.Value()->values.View()); !appended) {
+        return Result<void>::Failure(FailWith(failure, appended.Error()));
+    }
+
+    Array<float> previous = Move(map.values);
+    map.values = Move(copied);
+    if (auto done = RepushMasks(*lod, failure); !done) {
+        map.values = Move(previous);
+        return done;
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks

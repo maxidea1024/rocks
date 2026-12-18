@@ -100,14 +100,32 @@ struct ScriptLifecycleEntry {
     bool nested;
 };
 
+Result<uint32> ScriptRuntime::CancelPendingCalls(ObjectHandle object) noexcept {
+    auto encoded = host_.ToVm(object);
+    if (!encoded) {
+        return Result<uint32>::Failure(encoded.Error());
+    }
+
+    const uint32 instance = session_.Find(encoded.Value());
+    if (instance == sparks::NoBytecodeIndex) {
+        return Result<uint32>::Success(0);
+    }
+
+    return Result<uint32>::Success(session_.CancelWaitingCalls(instance));
+}
+
 Result<ExternalLifecycleOutcome>
 ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& call) noexcept {
     using Out = Result<ExternalLifecycleOutcome>;
     // 중첩 거부: VM 실행 중(native 호출 안)의 수명 진입은 spawn 범위의 Awake·Enable만이다(25장
     // 29.18절 b-D6 — SL World.Spawn). 그 밖은 host 계약 밖이다(World가 Warning·계수, 생성 hook이면
     // 생성 실패, Enable이면 전달 안 됨).
-    if (session_.Running() && (spawnScopes_ == 0 || (call.hook != ExternalLifecycleHook::Awake &&
-                                                     call.hook != ExternalLifecycleHook::Enable))) {
+    // 스크립트 객체 host의 생성(46장 33.12절 so-D4)은 spawn 범위에서 Construct(`$init`만)를 먼저
+    // 부른다(spawn 범위가 instance 붙이기·`$init`·떼기를 허용한다 — b-D6).
+    if (session_.Running() &&
+        (spawnScopes_ == 0 ||
+         (call.hook != ExternalLifecycleHook::Awake && call.hook != ExternalLifecycleHook::Enable &&
+          call.hook != ExternalLifecycleHook::Construct))) {
         return Out::Failure(ErrorCode::WrongContext);
     }
 

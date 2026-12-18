@@ -212,6 +212,14 @@ public:
     // scope(BeginSpawnScope의 반환)를 닫는다. 가장 안쪽 범위여야 한다(아니면 InvalidArgument).
     Result<void> EndSpawnScope(uint64 scope) noexcept;
 
+    // object를 this로 기다리는 Sparks 비동기를 취소한다(46장 33.12절 so-D9 — World
+    // CancelPendingScriptCalls, UE AbortLatentActions): 그 instance가 시작했거나 그 instance를
+    // this로 쓰는 frame이 있는 정지 실행이다(sparks::VmSession::CancelWaitingCalls). 실행 중에도
+    // 부를 수 있고 지금 도는 조각은 취소하지 않는다. 결과는 끝난 정지 실행 수다(붙은 instance가
+    // 없으면 0). 오류: handle 변환 실패(다른 Registry·무효 handle)는 그 오류. 사용 예:
+    //   auto cancelled = runtime.CancelPendingCalls(node);
+    Result<uint32> CancelPendingCalls(ObjectHandle object) noexcept;
+
     // 리터럴 공급자·host 언어 함수를 더한다(18장 22절 a-D4 — 시스템 bridge가 `Loc`·`Action`·
     // `CVar` 등을 잇는다, 내장 Tag는 이미 있다). 링크가 표를 보므로 모듈을 더하기 전에 부른다.
     // 실패: 모듈을 이미 더했으면 WrongContext(원인 로그), 그 밖은 ScriptHost::AddLiteralProvider·

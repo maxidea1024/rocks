@@ -882,11 +882,16 @@ TEST(StaticMeshCook_NuggetKeysAndWarnings) {
         return value.sectionInfo.TryPushBack(entry).IsOk();
     });
     CHECK(sectionKey != slotKey);
+    const ContentHash disabledKey = keyAfter([](StaticMesh& value) noexcept {
+        value.sectionInfo[0].info.disabled = true;
+        return true;
+    });
+    CHECK(disabledKey != sectionKey);
     const ContentHash settingKey = keyAfter([](StaticMesh& value) noexcept {
         value.sourceLods[0].build.useFullPrecisionUVs = true;
         return true;
     });
-    CHECK(settingKey != sectionKey);
+    CHECK(settingKey != disabledKey);
     // 라이트맵 UV 생성 설정은 빌드 입력이라 키를 바꾸고, 해상도·좌표 번호는 쿠킹 LOD로 매번 제약을
     // 계산하므로 바꾸지 않는다(Docs/Design/Ignis 14.7.3절).
     const ContentHash lightmapKey = keyAfter([](StaticMesh& value) noexcept {
@@ -911,7 +916,8 @@ TEST(StaticMeshCook_NuggetKeysAndWarnings) {
     const StaticMesh* mesh = scene.LoadedMesh(loaded);
     REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 1);
     CHECK(mesh->renderData.lods[0].data.IsEmpty() &&
-          mesh->renderData.lods[0].sections[0].forceOpaque);
+          mesh->renderData.lods[0].sections[0].forceOpaque &&
+          mesh->renderData.lods[0].sections[0].disabled);
 }
 
 namespace {

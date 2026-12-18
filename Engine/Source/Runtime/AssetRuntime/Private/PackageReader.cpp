@@ -1233,6 +1233,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "ClothPhysicsAssetMissing";
     case AssetDiagnosticCode::StaleIndexTags:
         return "StaleIndexTags";
+    case AssetDiagnosticCode::LocalizedVariantTypeNotSupported:
+        return "LocalizedVariantTypeNotSupported";
     case AssetDiagnosticCode::LightmapUvPackFailed:
         return "LightmapUvPackFailed";
     case AssetDiagnosticCode::LightmapSettingAdjusted:

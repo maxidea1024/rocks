@@ -548,6 +548,8 @@ TEST(StaticLightingCook_RegistersProcessor) {
     CHECK(found.Value() == &scene.processor);
     const NuggetProcessorId identity = scene.processor.Identity();
     CHECK(identity.processor == LevelLightingDataCookProcessorId.processor);
+    // 레벨 조명 자료는 언어별 에셋 판을 가질 수 없다(Docs/Design/Localization 6.5절 LZ5d2c).
+    CHECK(!scene.processor.AcceptsLocalizedVariants());
     CHECK(identity.version == LevelLightingDataCookProcessorId.version);
 }
 

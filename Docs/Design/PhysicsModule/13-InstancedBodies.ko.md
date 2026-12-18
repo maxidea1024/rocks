@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-인스턴스 정적 메시(ISM)의 인스턴스마다 body다. [엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md) CM6a(컴포넌트 세션 — 사용자 결정 2026-12-18 "ISM은 컴포넌트 세션이 맡아")가 물리 쪽에 두 가지를 요구했다: 인스턴스 body API(만들기·지우기·옮기기·teleport·빈 자리), 그리고 hit·overlap `item` 계약(4.5·9.4절). 이 장이 그 답이다. 컴포넌트 쪽 연결(43.5절 내부 hook)은 컴포넌트 세션이 CM6a3에서 붙인다(13.3절이 규칙, 13.6절이 43장에 요청하는 것). 설계 리뷰(리뷰어 1명 — 19건) 반영을 포함한다(개정 121).
+인스턴스 정적 메시(ISM)의 인스턴스마다 body다. [엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md) CM6a(컴포넌트 세션 — 사용자 결정 2026-12-18 "ISM은 컴포넌트 세션이 맡아")가 물리 쪽에 두 가지를 요구했다: 인스턴스 body API(만들기·지우기·옮기기·teleport·빈 자리), 그리고 hit·overlap `item` 계약(4.5·9.4절). 이 장이 그 답이다. 컴포넌트 쪽 연결(43.10절 — hook보다 먼저 도는 ISM private 처리, ERD164)은 컴포넌트 세션이 CM6a3에서 붙였다(13.3절이 규칙, 13.6절이 43장에 요청하는 것). 설계 리뷰(리뷰어 1명 — 19건) 반영을 포함한다(개정 121).
 
 UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8.4), `Bodies.cpp` = `E/Private/InstancedMeshComponentBodies.cpp`, `ISM.cpp` = `E/Private/InstancedStaticMesh.cpp`, `PC.cpp` = `E/Private/Components/PrimitiveComponent.cpp`.
 
@@ -37,6 +37,8 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8.4), `Bodies.cpp`
 - 깨움·잠듦 이벤트는 body마다 낸다(9.4절). 인스턴스 body는 Kinematic·Static이라 이벤트가 없다.
 - 코드 주석의 "articulated body" 문구(`BodyCreateDesc.h`의 `bodyIndex`·`boneName`·`multiBodyOverlap`, `HitResult`·`OverlapResult`의 `item`)를 "번호 body(뼈 body·인스턴스 body)"로 고친다.
 - **overlap 합치기 비용**(PH14a에 넣는다): 지금 `FlushOverlaps`는 번호 body 결과마다 앞 결과를 모두 훑어 같은 (컴포넌트, item)을 찾는다(`JoltPhysicsSceneQueries.cpp:1091–1102` — 결과 k개에 O(k²)). (칸, 부분) 중복은 그 앞에서 이미 지웠으므로(`:1055–1068`) `multiBodyOverlap` 부분의 item은 body마다 유일하다. 그래서 `part.multiBodyOverlap`이면 이 훑기를 건너뛴다. 결과는 같다(인스턴스 수천 개가 한 질의에 걸리는 경우의 제곱 비용만 없앤다).
+  - 전제: 한 컴포넌트의 `multiBodyOverlap` body 번호는 서로 다르다. 이것은 쓰는 쪽 계약이고 장면은 번호 중복을 보지 않는다(13.2.1절). 번호가 겹치면(컴포넌트 버그, 인스턴스 번호를 하나씩 바꾸는 사이의 질의) 예전에는 결과 하나로 합쳤지만 지금은 같은 item 결과가 body마다 나온다. 43장 컴포넌트는 hook 안에서 번호를 다 바꾼 뒤에만 질의를 받는다.
+  - `multiBodyOverlap`이 아닌 번호 body(skeletal 뼈 body)는 지금처럼 앞 결과를 모두 훑는다. 한 질의에 인스턴스 결과 수천 개와 skeletal 결과가 함께 걸리면 그 둘의 곱만큼 든다. 측정에서 문제가 되면 (컴포넌트, item) 해시로 바꾼다.
 
 ### 13.2.1 `SetBodyIndex`·`BodyIndex`(새 API)
 
@@ -76,8 +78,10 @@ virtual Result<int32> BodyIndex(PhysicsBodyHandle body) const noexcept = 0;
 //   if (auto created = scene.CreateBodies(descs.View(), handles.View()); !created) { ... }
 //
 // 오류: out 크기가 descs와 다르면 InvalidArgument. desc 하나의 CreateBody 오류(값 InvalidArgument·
-// 용량 CapacityExceeded·할당 실패)면 그 오류다. 실패하면 장면은 호출 전과 같고(칸·빈 칸 목록·세대
-// 포함) out은 그대로다. descs가 비면 성공·무동작.
+// 용량 CapacityExceeded·할당 실패)면 그 오류다. 모든 desc의 값 검사가 용량 검사보다 먼저다(그래서
+// 차례 CreateBody가 먼저 용량에 걸릴 묶음도 잘못된 desc가 있으면 InvalidArgument다). 실패하면 장면은
+// 호출 전과 같고(칸·빈 칸 목록·세대·응답 묶음 빈 칸 순서 포함) out은 그대로다. descs가 비면 성공·
+// 무동작.
 virtual Result<void> CreateBodies(Span<const BodyCreateDesc> descs,
                                   Span<PhysicsBodyHandle> out) noexcept = 0;
 ```
@@ -86,8 +90,14 @@ virtual Result<void> CreateBodies(Span<const BodyCreateDesc> descs,
 
 1. **준비**(칸을 건드리지 않음): desc마다 `CreateBody`와 같은 검사를 하고 형상·부분(`MakeBodyShape`·`MakeTriangleMaterials` 등 — `JoltPhysicsScene.cpp:375–401`)을 만든다. 형상 값 오류는 여기서 나온다. 장면 용량(빈 칸 + 칸 상한)과 Jolt 용량(`GetNumBodies() + n ≤ GetMaxBodies()`)도 여기서 본다. 실패하면 만든 형상·부분을 버린다. 메모리 최대치는 desc 수만큼의 형상 참조·부분 목록이다(공유 형상은 참조만 늘어난다 — 7.1.30절 PH6e1).
 2. **넣기**: 칸을 `CreateBody` 차례대로 받고(빈 칸 재사용 순서 포함) Jolt body를 만든 뒤(넣지 않음), `BodyInterface::AddBodiesPrepare`·`AddBodiesFinalize`로 넣는다. `AddBodiesPrepare`는 받은 배열 순서를 섞으므로 handle 대응은 별도 사본 배열로 지킨다. `AddBodiesFinalize`는 묶음 하나에 깨움 방식 하나라(`BodyInterface.h:121–128`) 깨울 body 묶음(Dynamic이고 `startAwake`)과 깨우지 않을 묶음으로 나눠 두 번 넣는다. 활성 전이 기록 끄기(`activations_.SetRecordTransitions(false)`)는 `CreateBody`와 같이 감싼다(`:487–493`). 이 단계에서 할당이 실패하면(response set 용량 등) 새로 붙인 칸을 잘라 내고 빈 칸 목록 순서를 되돌린다 — 호출 전 상태와 같아서 다음 `CreateBody`의 handle도 호출 전과 같다.
+   - 깨우기: 깨울 묶음도 `DontActivate`로 넣은 뒤 desc 차례 사본으로 `ActivateBodies`를 따로 부른다. `AddBodiesFinalize(Activate)`는 `AddBodiesPrepare`가 broadphase 층 기준으로 섞은 차례로 깨우므로 Jolt 활성 목록 순서가 차례 `CreateBody`와 달라진다.
+   - 되돌리기 순서: 준비 단계에서 잡은 응답 묶음·형상은 받은 차례의 거꾸로 놓는다. 응답 묶음 표와 Jolt body ID는 빈 칸을 LIFO로 다시 쓰므로 앞에서부터 놓으면 빈 칸 순서가 뒤집힌다. 그러면 다음 body의 object layer bit와 BodyID가 실패 없는 장면과 달라진다. 넣기 단계에서 Jolt가 body를 거부하는 경로(앞 용량 검사 때문에 오지 않는다)도 만든 body를 거꾸로 지운다.
+   - 준비 목록과 넣기 임시 목록(칸 번호·ID·층·깨움 사본)은 장면이 쥐고 용량을 재사용한다. 단건 `CreateBody`(뼈 body·일반 컴포넌트)가 호출마다 할당하지 않는다.
 
-- 같은 원인의 desc별 Warning(`WarnCookedTrianglesWithoutSlots`, deformable 첫 빌드 Warning 등)은 공유 형상 때문에 desc 수만큼 반복되므로 `CreateBodies`에서는 묶음당 한 번만 남긴다.
+- 같은 원인의 desc별 Warning(`WarnCookedTrianglesWithoutSlots`, deformable 첫 빌드 Warning 등)은 공유 형상 때문에 desc 수만큼 반복되므로 `CreateBodies`에서는 묶음당 한 번만 남긴다. 원인은 문구별이다.
+  - Dynamic 원기둥, Dynamic 삼각형 메시, 재질 값, 삼각형 재질 값, 응답 묶음은 각각 묶음당 한 번이다.
+  - ComplexAsSimple의 두 문구("단순 형상이 대신 시뮬레이션"과 "시뮬레이션 충돌 없음")는 원인이 달라 따로 센다.
+  - deformable 첫 빌드 Warning(거부 사유, 재질 나눔, 퇴화 삼각형 제거 — `TriangleMeshReport`)은 원인이 소스 메시다. 그래서 바로 앞 deformable desc와 같은 소스일 때만 조용히 만든다. 다른 소스이거나 deformable이 아닌 desc는 차례 `CreateBody`처럼 알린다. 거부 사유가 조용히 사라져 묶음이 로그 없이 실패하는 일은 없다(같은 소스의 거부는 그 소스의 첫 desc에서 이미 알리고 실패한다).
 - "같다"의 범위: 만든 직후의 handle·body 값·정렬된 질의 결과 집합이다. broadphase 트리는 하나씩 넣을 때와 다르게 만들어지므로(`BodyInterface.h:96–97`) 그 뒤 step 결과의 bit 일치는 약속하지 않는다(PMD37).
 - UE는 Movable이 아닌 컴포넌트만 묶는다. Rocks는 운동 종류와 상관없이 쓴다.
 
@@ -102,16 +112,16 @@ virtual Result<void> CreateBodies(Span<const BodyCreateDesc> descs,
    - desc 값은 컴포넌트 body와 같다(`collision`·`settings`·`material`·`triangleMaterials`·`multiBodyOverlap`). 다른 값: `bodyIndex` = i, `boneName` = None, `motion` = 컴포넌트가 Movable이면 Kinematic, 아니면 Static. `simulatePhysics`는 보지 않는다(UE `bSimulatePhysics = false`).
    - 빈 자리가 아닌 인스턴스를 모아 `CreateBodies`를 한 번 부른다. 실패하면 상태 만들기 실패다(만든 body 없음).
    - body 목록 `instanceBodies_`(native `Array<PhysicsBodyHandle>`, 빈 자리는 null handle)의 길이는 인스턴스 수다.
-3. **인스턴스 변경**(43.5절 내부 hook `OnInstancesChanged` — 물리 상태가 있을 때만). 칸 배열 용량은 13.6절 1의 선확보 hook으로 변경 API가 데이터를 바꾸기 전에 확보한다(그래서 hook 안에서는 칸 배열이 실패하지 않는다).
+3. **인스턴스 변경**(43.5절 알림 묶음 — 물리 상태가 있을 때만). body 맞추기는 ISM private 처리이고 내부 virtual hook `OnInstancesChanged`보다 먼저 돈다(43.10절 ERD164 — 파생 클래스가 hook을 재정의하며 기반을 부르지 않아도 body 번호가 어긋나지 않는다). 칸 배열 용량은 늘리는 변경 API가 데이터를 바꾸기 전에 같은 private 처리로 확보한다(`ReserveInstanceStates` hook보다 먼저 — 그래서 맞추기 안에서는 칸 배열이 실패하지 않는다).
    - `Added(i)`: i 자리에 칸을 넣는다. 빈 자리 조건이 아니면 `CreateBody`로 만든다. 뒤 칸 body는 `SetBodyIndex`(새 번호)로 고친다(UE `Insert` — ISM API는 끝에만 더하므로 고칠 칸은 보통 없다).
    - `Removed(i)` 묶음: i 칸 body를 `DestroyBody`하고, 인스턴스 배열과 같은 방식으로 칸을 지운다(`supportRemoveAtSwap`이면 RemoveAtSwap, 아니면 RemoveAt). 그다음 묶음의 `Relocated(index ← oldIndex)`마다 새 자리의 body를 `SetBodyIndex(index)`로 고친다.
    - `Cleared`: 모든 body를 지우고 목록을 비운다.
    - `TransformChanged(i, teleport)`: UE `UpdateTransform` 규칙이다. 빈 자리 조건이면 body를 지운다. body가 있으면 `SetBodyTransform(world, teleport)`다(scale이 바뀌면 장면이 형상을 다시 만든다 — 7.1.5절, UE `UpdateBodyScale`). 없으면 만든다. Kinematic은 teleport 없음이면 목표 이동(3.3절 — 스텝 나눔 PMD34), Static은 즉시 옮긴다.
    - `AllTransformsChanged(teleport)`: 모든 인스턴스에 `TransformChanged` 규칙을 쓰고 기준 자세(6)를 지금 자세로 적는다(UE `UpdateComponentTransform`). 다만 `IsApplyingPhysicsResult()`(결과 반영·`skipPhysicsMove` 이동 — UE `SkipPhysicsUpdate`)이면 body를 옮기지 않고 기준 자세도 그대로 둔다(11.3.3절과 같다). 기반 `OnTransformUpdated`의 자기 body 이동은 없다(자기 body가 없다).
    - `Destroyed`: 물리 상태는 이미 없다(43.5절).
-   - 이 hook 안의 `CreateBody` 실패(장면 용량 초과·할당 실패)는 Warning `Instanced static mesh component #{Slot} instance {Index} body was not created: {Error}` 뒤 그 칸을 빈 자리로 둔다. 인스턴스 데이터는 이미 바뀌었으므로 되돌리지 않는다.
-   - 이 hook 안의 `SetBodyIndex` 실패(StaleHandle — 칸 장부 어긋남)는 Error 로그다(`DiagComponentQueryTargetMissing`과 같은 꼴 — 11.4절). 그 칸은 그대로 둔다.
-4. **전체 재구성**(43.5절 `OnInstancesRebuilt` — `Reset` 통지보다 먼저 온다): 모든 body를 지우고 2로 다시 만든다. `CreateBodies`가 실패하면 Warning(3의 문구, instance −1) 뒤 모든 칸을 빈 자리로 둔다(hook은 실패를 돌려줄 수 없다).
+   - 이 맞추기 안의 `CreateBody` 실패(장면 용량 초과·할당 실패)는 Warning `Instanced static mesh component #{Slot} instance {Index} body was not created: {Error}` 뒤 그 칸을 빈 자리로 둔다. 인스턴스 데이터는 이미 바뀌었으므로 되돌리지 않는다.
+   - 이 맞추기 안의 `SetBodyIndex` 실패(StaleHandle — 칸 장부 어긋남)는 Error 로그다(`DiagComponentQueryTargetMissing`과 같은 꼴 — 11.4절). 그 칸은 그대로 둔다.
+4. **전체 재구성**(43.2절 맞추기 — private 처리가 `OnInstancesRebuilt` hook과 구독자 `Reset` 통지보다 먼저 한다, ERD164): 모든 body를 지우고 2로 다시 만든다. `CreateBodies`가 실패하면 Warning(3의 문구, instance −1) 뒤 모든 칸을 빈 자리로 둔다(맞추기는 실패를 돌려줄 수 없다). `Reset` 통지는 받아도 무동작이다.
 5. **지우기**(`DestroySystemState(Physics)`): 모든 인스턴스 body를 `DestroyBody`하고 목록을 비운다.
 6. **컴포넌트 단위 API.**
    - `RootPhysicsBody()`는 null이고, `RootBodySettings()`는 기반 그대로 `&bodySettings_`다. 그래서 컴포넌트 단위 값 setter는 값을 담고(UE 값 틀), 다음에 만드는 인스턴스 body가 그 값을 쓴다. 물리 동작(힘·속도·깨움 등)은 body가 없어 아무것도 하지 않고, 경고 경로도 기반 규칙 그대로다(UE와 같다).
@@ -120,8 +130,8 @@ virtual Result<void> CreateBodies(Span<const BodyCreateDesc> descs,
    - `QueryBodies`는 참이고 `out` = `instanceBodies_`다(null 칸은 질의가 건너뛴다). 그래서 컴포넌트 sweep·overlap·채널 overlap(9.9.2절)과 컴포넌트 대상 질의(11.2절)가 인스턴스마다 된다. 합치기 규칙은 skeletal 갈래와 같다(time 최소, 같으면 먼저 본 body — UE `Bodies.cpp`와 같다).
    - `BodyReferencePose`는 인스턴스 body와 마지막으로 맞춘 때(만들기·재구성·`AllTransformsChanged` 처리)의 컴포넌트 월드 자세를 돌려준다(11.3.3절 — 묶은 이동 범위 안에서도 질의가 body 실제 자리로 된다).
    - `ComponentOverlapComponent`는 기반 그대로다: 놓는 쪽이 ISM(`QueryBodies` 참)이면 기반 일반 Warning(`DiagComponentOverlapUnsupported` — `PrimitiveComponentQueries.cpp:181–197`) 뒤 거짓, 받는 쪽이 ISM이면 인스턴스 body마다 잰다(11.4절). UE와 다른 점은 13.4절.
-   - weld: ISM은 자동 weld하지 않고(2), 부착 weld도 막는다 — `AllowsWeldToParent()`를 거짓으로 재정의한다(아니면 `WeldToImplementation`이 컴포넌트 위치의 메시 하나를 부모 body 부분으로 합친다 — `PrimitiveComponentWeld.cpp:117–137`). 다른 컴포넌트는 ISM에 weld하지 못한다(루트 body가 없어 7.1.23절 루트 찾기가 지나친다 — UE `!IsValidBodyInstance()`와 같은 결과).
-7. **충돌·재질 값이 바뀜.** `PushBodyCollision`을 재정의해 모든 인스턴스 body에 `SetBodyCollision`을 부른다(UE는 값 틀에만 넣는다 — 13.4절). 재질이 바뀌면 `OnBodyMaterialRefreshed`·`OnBodyContactMaterialRefreshed`에서 모든 인스턴스 body에 `SetBodyMaterial`과 `SetBodyTriangleMaterials`를 부른다(기반 `PushTriangleMaterials`는 `PhysicsBody()`가 null이라 아무것도 하지 않는다). skeletal 뼈 body와 같은 꼴이다(9.5절 PH9d3b).
+   - weld: ISM은 자동 weld하지 않고(2), 부착 weld도 막는다 — `AllowsWeldToParent()`를 거짓으로 재정의한다(아니면 `WeldToImplementation`이 컴포넌트 위치의 메시 하나를 부모 body 부분으로 합친다 — `PrimitiveComponentWeld.cpp:117–137`). 다른 컴포넌트는 ISM에 weld하지 못한다(루트 body가 없어 7.1.23절 루트 찾기가 지나친다 — UE `!IsValidBodyInstance()`와 같은 결과). 시뮬레이션하는 부모의 자동 weld(`ApplyWeldOnChildren`)는 `WeldToImplementation`을 지나지 않으므로, 기반 `CollectWeldTargets`가 weld되지 않았고 `AllowsWeldToParent()`가 거짓인 자식을 그 자손과 함께 뺀다(43.10절 ERD167 — per-poly skeletal에도 같다, 9.9.1절).
+7. **충돌·재질 값이 바뀜.** `PushBodyCollision`을 재정의해 모든 인스턴스 body에 `SetBodyCollision`을 부른다(UE는 값 틀에만 넣는다 — 13.4절). 재질이 바뀌면 `OnBodyMaterialRefreshed`·`OnBodyContactMaterialRefreshed`에서 모든 인스턴스 body에 `SetBodyMaterial`을 부른다(skeletal 뼈 body와 같은 꼴 — 9.5절 PH9d3b). 삼각형 재질 표는 재질 hook이 아니라 `PushTriangleMaterials` 재정의로 보낸다(43.10절 ERD166 — 기반이 protected virtual이다). 기반 `RefreshBodyContactMaterial`은 슬롯 0 실효 재질이 같으면 접촉 hook을 부르지 않고 삼각형 표만 다시 보내므로, 재질 hook에서만 보내면 슬롯 0이 아닌 슬롯 변경을 놓친다. 재정의는 표를 다시 만들어 지금 표와 다를 때만 모든 인스턴스 body에 `SetBodyTriangleMaterials`를 부른다.
 8. **천 환경 충돌**(ClothSimulation 13.4.9절 "ISM 대체 갈래"): 천 쪽은 겹침 결과의 `body`(인스턴스 body)로 `BodyIndex`(인스턴스 번호)와 자세를 읽고, 메시 천 형상(`StaticMeshLoadInfo::clothEnvironment`)을 쓴다. `item`에 기대지 않는다(`multiBodyOverlap`이 꺼진 ISM·`overlapPerBody` 질의는 −1). 천 쪽 구현은 CM6a3 뒤에 물리 세션이 CX7c2b2 ISM 갈래로 한다.
 
 ## 13.4 UE와 다른 점
@@ -154,6 +164,6 @@ CM6a3 시험(컴포넌트 세션 — 43.9절에 더함): 인스턴스마다 body
 
 ## 13.6 43장에 요청하는 것(컴포넌트 세션)
 
-1. **파생 상태 선확보 hook.** 43.3·43.5절의 선확보는 인스턴스·custom data·통지 버퍼뿐이라 물리 칸 배열을 미리 잡을 통로가 없다. 내부 hook `virtual Result<void> ReserveInstanceStates(int32 newCount) noexcept`(protected, 기본 성공)를 더하고, 인스턴스 수를 늘리는 변경 API(`AddInstance`·`AddInstances`·`ReserveInstances`)가 데이터를 바꾸기 전에 부르게 한다(실패면 그 오류·무변경).
+1. **파생 상태 선확보.** 43.3·43.5절의 선확보는 인스턴스·custom data·통지 버퍼뿐이라 물리 칸 배열을 미리 잡을 통로가 없었다. 43장이 내부 hook `virtual Result<void> ReserveInstanceStates(int32 newCount) noexcept`(protected, 기본 성공)를 더했고(CM6a1), 인스턴스 수를 늘리는 변경 API(`AddInstance`·`AddInstances`·`ReserveInstances`)가 데이터를 바꾸기 전에 부른다(실패면 그 오류·무변경). 물리 칸 확보는 이 hook이 아니라 그보다 먼저 도는 ISM private 처리다(43.10절 ERD164 — 13.3절 3). hook은 렌더·파생 상태용으로 남는다.
 2. **정정.** 43장의 `Bodies.cpp` 경로는 `E/Private/InstancedMeshComponentBodies.cpp`다(`InstancedStaticMesh/` 폴더가 아니다). CM6a3 행의 줄 번호는 시뮬레이션·weld 끔 `:101–108`, 빈 자리 `:63–67`·`:95–98`이다(지금 `:262–265`는 `Recreate`, `:224–228`은 `Insert`). "단순 충돌 body"는 메시 body 형상 전체(단순 충돌과 complex — UE `BodySetup`)다. 물리 상태 조건 행에 `BodySetup`이 없어도 상태를 만든다는 것을 더한다.
-3. **`OnInstancesRebuilt` 순서.** 물리는 `Reset` 통지가 아니라 `OnInstancesRebuilt`로 재구성한다(13.3절 4). 그 hook이 구독자 `Reset` 통지보다 먼저 오는 것을 43.5절에 적는다.
+3. **재구성 순서.** 물리는 `Reset` 통지가 아니라 맞추기의 private 처리로 재구성한다(13.3절 4). 그 처리가 `OnInstancesRebuilt` hook과 구독자 `Reset` 통지보다 먼저 오는 것을 43.10절이 적었다(ERD164).

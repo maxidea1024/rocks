@@ -442,6 +442,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(StringView(AssetDiagnosticName(AssetDiagnosticCode::CorruptPackage)) ==
           StringView("CorruptPackage"));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StaleIndexTags));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::LocalizedVariantTypeNotSupported));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
 }

@@ -15,14 +15,15 @@
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
+#include <RenderData/RenderTerrainDesc.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: subsurface
 // profile 추가 → profile 갱신 → 머티리얼 추가 → 머티리얼 갱신 → 메시 추가 → 인스턴스 제거 →
 // 인스턴스 추가 → 변환 갱신 → 플래그 갱신 → 머티리얼 배정 → 메시 제거 → 머티리얼 제거 → profile
-// 제거(23.4절 표·32.6.5절 — 같은 packet에서 인스턴스를 지우거나 다른 머티리얼로 다시 묶은 뒤 옛
+// 제거(23.4절 테이블·32.6.5절 — 같은 packet에서 인스턴스를 지우거나 다른 머티리얼로 다시 묶은 뒤 옛
 // 머티리얼을 지우고, 그 머티리얼이 놓은 profile을 지울 수 있다). 같은 목록 안 같은 id 명령은 목록
-// 순서다. 머티리얼·메시는 장면이 아니라 렌더러 전역 표다(장면 여럿이 같이 쓴다).
+// 순서다. 머티리얼·메시는 장면이 아니라 렌더러 전역 테이블이다(장면 여럿이 같이 쓴다).
 //
 // 변환은 행 벡터 p·M(cm)이다(UE와 같다 — Renderer 1절).
 namespace rocks::render {
@@ -106,8 +107,8 @@ struct RenderInstanceFlagsUpdate {
 };
 
 struct SceneChangeList {
-    // subsurface profile 추가·갱신(렌더러 전역 표 — Docs/Design/Renderer 32.6.5절)이다. 머티리얼
-    // 추가·갱신 앞이라 머티리얼이 같은 packet의 새 profile을 가리킬 수 있다.
+    // subsurface profile 추가·갱신(렌더러 전역 테이블 — Docs/Design/Renderer 32.6.5절)이다.
+    // 머티리얼 추가·갱신 앞이라 머티리얼이 같은 packet의 새 profile을 가리킬 수 있다.
     Span<const RenderSubsurfaceProfileAdd> subsurfaceProfileAdds;
     Span<const RenderSubsurfaceProfileUpdate> subsurfaceProfileUpdates;
     Span<const RenderMaterialAdd> materialAdds;
@@ -147,6 +148,11 @@ struct SceneChangeList {
     Span<const RenderLocalFogVolumeId> localFogVolumeRemoves;
     Span<const RenderLocalFogVolumeAdd> localFogVolumeAdds;
     Span<const RenderLocalFogVolumeUpdate> localFogVolumeUpdates;
+    // 지형 component(Docs/Design/Renderer 45.2.2절 TNR1 — 지역 안개 볼륨 다음, 머티리얼 제거 앞에
+    // 제거 → 추가 → 값 교체 순으로 적용 — 같은 packet의 머티리얼 추가를 가리킬 수 있다)다.
+    Span<const RenderTerrainId> terrainRemoves;
+    Span<const RenderTerrainAdd> terrainAdds;
+    Span<const RenderTerrainUpdate> terrainUpdates;
     // 참이면 skyLight로 장면 sky light 값을 바꾼다(present 거짓이면 없앰).
     bool skyLightChanged = false;
     RenderSkyLightDesc skyLight;

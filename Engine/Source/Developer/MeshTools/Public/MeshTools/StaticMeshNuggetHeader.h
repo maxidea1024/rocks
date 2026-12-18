@@ -10,8 +10,9 @@
 // 쓴다).
 namespace rocks {
 
-// 너겟 값 머리(part 0)의 형식 버전이다(배치가 바뀌면 올린다 — 너겟 정체성 버전도 바꾼다).
-inline constexpr uint32 StaticMeshNuggetHeaderVersion = 4;
+// 너겟 값 머리(part 0)의 형식 버전이다(배치가 바뀌면 올린다 — 너겟 정체성 버전도 바꾼다). 5: 섹션
+// disabled flag(Docs/Design/MeshEditor 5.6절).
+inline constexpr uint32 StaticMeshNuggetHeaderVersion = 5;
 // 머리의 쿠킹 삼각형 슬롯 표 상한이다(Jolt 메시 재질 한도 — PhysicsModule 7.1.32절 PH7b2b).
 inline constexpr uint32 StaticMeshNuggetMaxTriangleSlots = 32;
 

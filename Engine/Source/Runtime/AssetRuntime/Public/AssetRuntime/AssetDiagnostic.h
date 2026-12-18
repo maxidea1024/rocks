@@ -355,6 +355,10 @@ enum class AssetDiagnosticCode : uint16 {
     // 자료와 맞지 않아 쿠킹 판정이 보수적으로 됐다(예: 태그가 없어 빼야 할 라이트맵 텍스처가 쿠킹
     // 대상이 됨, related = 그 의존). 다시 저장하면 사라진다.
     StaleIndexTags,
+    // 쿠킹 대상 계산(Docs/Design/Localization 6.5절 "LZ5d2b 구현 규칙" LZ5d2c — 오류): 언어별 에셋
+    // 판을 둘 수 없는 형식(쿠킹 처리기 AcceptsLocalizedVariants가 거짓 — Prefab·레벨)의 판이다
+    // (asset = 판, related = 원본).
+    LocalizedVariantTypeNotSupported,
     // 정적 메시 빌드의 라이트맵 UV 배치(Docs/Design/Ignis 14.7.2절 — 경고): 배치가 실패해 결과
     // 채널을 쓰지 않았다(MeshIssue::LightmapUvPackFailed — index = 실패 사유, count = chart 수).
     // 빌드는 성공한다(UE와 같다).

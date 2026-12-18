@@ -423,6 +423,32 @@ struct Transform3 {
                           scale * reciprocal);
     }
 
+    // 성분별 근사 역변환이다(UE FTransform::Inverse — TransformVectorized.h:363–374, InverseFast
+    // :1423–1452). 실패하지 않는다:
+    // - 세 축 scale이 모두 |s| <= 1e-8이면 항등이다.
+    // - 아니면 회전 = rotation⁻¹(켤레), scale = R(scale), 이동 = −rotation⁻¹.RotateVector(R(scale)
+    // ·
+    //   translation)이다. R(s)는 |s| <= 1e-8이면 0, 아니면 1 / s다(UE GetSafeScaleReciprocal).
+    // 균일 scale이면 정확한 역이다. 비균일 scale과 회전이 함께 있으면 UE처럼 shear를 버린 근사이고
+    // 정확한 역이 필요하면 TryInverse를 쓴다. rotation은 단위 quaternion이어야 한다(UE checkSlow와
+    // 같은 전제 — 정규화하지 않는다). 비유한 입력은 비유한 결과다.
+    //
+    // 사용 예(world 공간 구를 component local로 — UE GetComponentTransform().Inverse()):
+    //   const Vec3d localCenter =
+    //       componentToWorld.InverseDiscardShear().TransformPoint(worldCenter);
+    Transform3 InverseDiscardShear() const noexcept {
+        const T small = static_cast<T>(detail::DiscardShearSmallNumber);
+        if (math::Abs(scale.x) <= small && math::Abs(scale.y) <= small &&
+            math::Abs(scale.z) <= small) {
+            return Identity();
+        }
+
+        const Vector3<T> inverseScale = detail::SafeScaleReciprocal(scale);
+        const Quaternion<T> inverseRotation = rotation.Conjugate();
+        return Transform3(inverseRotation,
+                          -inverseRotation.RotateVector(inverseScale * translation), inverseScale);
+    }
+
     // 역변환을 TRS로 계산한다. 역 affine(선형 부분 R⁻¹ · S⁻¹, 이동 행 -t · R⁻¹ · S⁻¹)을 double로
     // 만든 뒤 TryFromMatrix와 같은 분해로 T에 반올림한다. 비균일 scale과 회전이 함께 있으면
     // 일반적으로 표현할 수 없어 Unsupported다. 역변환할 수 없는 scale(detail::HasInvertibleScale

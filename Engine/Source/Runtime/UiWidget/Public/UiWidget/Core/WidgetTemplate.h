@@ -2,6 +2,7 @@
 
 #include <Object/ClassRef.h>
 #include <UiWidget/Core/UserWidget.h>
+#include <UiWidget/Animation/WidgetAnimationEventBinding.h>
 #include <UiWidget/Binding/WidgetEventBinding.h>
 #include <UiWidget/Extensions/WidgetTemplateExtension.h>
 
@@ -41,6 +42,8 @@ private:
     Array<uint8> graph_;
     Array<Binding> bindings_;
     Array<EventConnection> events_;
+    // 인스턴스 Commit 뒤 UserWidget 사건 결합으로 등록할 애니메이션 사건 결합이다(53.6.3절 3항).
+    Array<WidgetAnimationEventBinding> animationEvents_;
     // 에셋 확장 자료를 Compile한 값이다(53.5.1절 1항 — 인스턴스마다 확장 객체를 만든다).
     Array<SharedPtr<const WidgetTemplateExtension>> extensions_;
 };

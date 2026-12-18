@@ -1498,6 +1498,12 @@ protected:
     // 여러 body를 가진 파생은 모든 body를 바꾼다(PhysicsModule 9.5절 PH9d3b).
     virtual void PushBodyCollision() noexcept;
 
+    // body가 있으면 삼각형 슬롯별 재질 표를 장면에 보낸다(접촉 값만 — 할당 실패는 Warning).
+    // RefreshBodyMaterial·RefreshBodyContactMaterial이 슬롯 0 재질과 상관없이 부른다(슬롯 0이 아닌
+    // 슬롯만 바뀌어도). 기본은 자기 body(weld면 루트 body)다. 여러 body가 같은 표를 쓰는 파생이
+    // 모든 body에 보낸다(InstancedStaticMeshComponent — EngineRuntime 43.10절 ERD166).
+    virtual void PushTriangleMaterials() noexcept;
+
     // RefreshBodyMaterial이 실효 재질을 정해 자기 body에 넣은 뒤 부른다(override 설정·로드·해제가
     // 모두 지난다). 기본은 무동작이다. 여러 body를 가진 파생이 모든 body 재질을 바꾼다(UE
     // USkeletalMeshComponent::SetPhysMaterialOverride → UpdatePhysicalMaterials — 9.5절 PH9d3b).
@@ -1610,8 +1616,6 @@ private:
     // Warning PhysMaterialUnresolved). 놓기는 World 연결로 판단한다(OnUnregister에서도 부른다).
     void RequestOverrideMaterial() noexcept;
     void ReleaseOverrideMaterial() noexcept;
-    // body가 있으면 삼각형 슬롯별 재질 표를 장면에 보낸다(접촉 값만 — 할당 실패는 Warning).
-    void PushTriangleMaterials() noexcept;
     // 접점이 override 요청을 기다리는지다(등록 표지를 보지 않는다 — 등록 중 body 생성 판정이
     // 쓴다, 등록 해제가 요청을 놓는다).
     bool OverrideRequestPending() const noexcept;

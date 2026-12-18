@@ -49,8 +49,11 @@ class WorldCreationPermit;
 class PhysicsScene;
 class NavigationSystem;
 class BodyMaterialResolver;
+class ScriptObjectHost;
+struct ScriptObjectPrepare;
 class RenderLightScene;
 class RenderVisualizerScene;
+class RenderTerrainScene;
 class World;
 
 // World 수명과 같이하는 Subsystem의 기반이다(SubsystemCollection 참고).
@@ -411,9 +414,9 @@ struct WorldDesc {
     // Level이 클러스터 루트이고 SpawnActor·AddComponent로 만든 리플렉션 Actor·Component가 가입한다.
     // 끄는 것은 측정 비교와 객체 단위 마킹 순서를 보는 시험용이다.
     bool levelClusters = true;
-    // 설정 문맥이다(선택 — Docs/Design/CVarSystem/README.ko.md 14.2절). 있으면 Initialize가 Global의 자식
-    // CVar 범위를 만들고 Shutdown이 파괴한다(CVarScope). World와 같은 게임 lane이 소유하고
-    // World보다 오래 살아야 한다(범위가 남은 채 문맥을 파괴하면 문맥이 Fatal로 잡는다).
+    // 설정 문맥이다(선택 — Docs/Design/CVarSystem/README.ko.md 14.2절). 있으면 Initialize가
+    // Global의 자식 CVar 범위를 만들고 Shutdown이 파괴한다(CVarScope). World와 같은 게임 lane이
+    // 소유하고 World보다 오래 살아야 한다(범위가 남은 채 문맥을 파괴하면 문맥이 Fatal로 잡는다).
     config::ConfigContext* settings = nullptr;
     // 계층 태그 사전이다(선택 — Docs/Design/TagDictionary.ko.md 7절). 빌림이며 World보다 오래
     // 살아야 한다. Engine::CreateWorld는 WorldCreateDesc::tags가 없으면 엔진 사전을 넣는다. 없으면
@@ -609,6 +612,39 @@ public:
     // 접점은 뗄 때까지 살아 있어야 한다.
     Result<void> SetNavigationSystem(NavigationSystem* system) noexcept;
 
+    // --- 스크립트 객체(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D2) ---
+
+    // 스크립트 객체 host다(스크립트 session을 묶은 Game·Tryout World의 ScriptWorld가 꽂는다 —
+    // 없으면 nullptr, 스크립트 없는 World·레벨 편집 World).
+    ScriptObjectHost* ScriptObjects() const noexcept {
+        return scriptObjectHost_;
+    }
+
+    // 스크립트 객체 host를 꽂거나(host) 뗀다(nullptr). 다른 host가 꽂혀 있으면 AlreadyExists다.
+    // host는 뗄 때까지 살아 있어야 한다.
+    Result<void> SetScriptObjectHost(ScriptObjectHost* host) noexcept;
+
+    // type(Sparks 클래스)의 객체를 outer 아래 만들고 수명 hook(`$init` → prepare → Awake →
+    // Enable)을 부른다(ScriptObjectHost::CreateScriptObject). host가 없으면 Unsupported다(스크립트
+    // session이 없거나 레벨 편집 World — 호출자가 맥락과 함께 로그를 남긴다).
+    //
+    // 사용 예(Ai 스크립트 노드 — outer는 소유 component):
+    //   auto made = world.CreateScriptObject(nodeType, component, ScriptObjectPrepare{});
+    //   if (!made) { /* Error 로그 뒤 노드 실패 */ }
+    //   nodes.Add(made.Value().Handle());   // 강한 참조를 넣은 뒤 루트를 놓는다
+    Result<RootRef<Object>> CreateScriptObject(TypeId type, ObjectHandle outer,
+                                               const ScriptObjectPrepare& prepare) noexcept;
+
+    // CreateScriptObject로 만든 객체를 끝낸다(Disable → Destroy hook 뒤 파괴 — 스크립트 호출 안이면
+    // 그 호출 끝까지 미룬다). host가 없으면(스크립트 session이 끝났다 — instance는 이미 떨어졌다)
+    // Registry 파괴 요청만 한다(이미 파괴된 객체는 할 일 없음, 그 밖의 실패는 Warning).
+    void DestroyScriptObject(ObjectHandle object) noexcept;
+
+    // object를 this로 기다리는 스크립트 비동기를
+    // 취소한다(ScriptObjectHost::CancelPendingScriptCalls — UE AbortLatentActions). host가 없으면
+    // 할 일이 없다.
+    void CancelPendingScriptCalls(ObjectHandle object) noexcept;
+
     // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/WorldSettings 3.4.3절): 유효
     // WorldSettings overrideWorldGravity면 globalGravityZ, 아니면 프로젝트 기본(물리 장면의
     // DefaultGravityZ, 장면이 없으면 DefaultGravityZ −980)이다. 맡아 둔 값이라 프레임 시작에
@@ -686,6 +722,16 @@ public:
 
     // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
     Result<void> SetRenderVisualizerScene(RenderVisualizerScene* scene) noexcept;
+
+    // 지형 렌더 장면 접점이다(Docs/Design/Renderer 45.2.1절 TNR1). WorldIntegration의
+    // RenderSceneSubsystem이 꽂고, 없으면 nullptr이다(렌더 장면 없는 World — 지형은 Render 상태만
+    // 갖고 보내지 않는다).
+    RenderTerrainScene* GetRenderTerrainScene() const noexcept {
+        return renderTerrainScene_;
+    }
+
+    // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
+    Result<void> SetRenderTerrainScene(RenderTerrainScene* scene) noexcept;
 
     WorldState State() const noexcept {
         return state_;
@@ -3265,11 +3311,14 @@ private:
     PhysicsScene* physicsScene_ = nullptr;
     // 내비게이션 접점이다(빌림 — NavigationWorldSubsystem이 소유).
     NavigationSystem* navigationSystem_ = nullptr;
+    // 스크립트 객체 host다(빌림 — ScriptWorld의 ScriptWorldSubsystem이 소유).
+    ScriptObjectHost* scriptObjectHost_ = nullptr;
     // body 물리 재질 해석 접점이다(빌림 — BodyMaterialResolverSubsystem이 소유).
     BodyMaterialResolver* bodyMaterialResolver_ = nullptr;
     // 광원 렌더 장면 접점이다(빌림 — RenderSceneSubsystem이 소유).
     RenderLightScene* renderLightScene_ = nullptr;
     RenderVisualizerScene* renderVisualizerScene_ = nullptr;
+    RenderTerrainScene* renderTerrainScene_ = nullptr;
     // Physics 단계의 고정 스텝 루프 안이다(InFixedSteps).
     bool inFixedSteps_ = false;
     // 이번 Tick의 Physics 고정 스텝 루프가 끝났다(FramePhysicsPending).
