@@ -84,11 +84,13 @@ TerrainGeometryCache::Find(graphics::Device& device, RenderHandleTable& handles,
     TerrainGeometryGpu made;
     made.subsectionSizeQuads = subsectionSizeQuads;
     made.numSubsections = numSubsections;
-    auto created = Create(device, handles, made, retired);
+    bool sizeRejected = false;
+    auto created = Create(device, handles, made, retired, sizeRejected);
     if (!created) {
-        // 크기 오류(InvalidArgument)는 호출자 값 오류라 항목을 남기지 않는다. 장치·할당 실패는 실패
-        // 항목으로 남겨 Error를 한 번만 낸다.
-        if (created.Error() == ErrorCode::InvalidArgument) {
+        // 크기 오류(BuildTerrainSharedGeometry의 InvalidArgument)는 호출자 값 오류라 항목을 남기지
+        // 않는다. 장치·handle·할당 실패(장치의 InvalidArgument 포함)는 실패 항목으로 남겨 Error를
+        // 한 번만 낸다.
+        if (sizeRejected) {
             return Result<const TerrainGeometryGpu*>::Failure(created.Error());
         }
 
@@ -115,12 +117,13 @@ TerrainGeometryCache::Find(graphics::Device& device, RenderHandleTable& handles,
 }
 
 Result<void> TerrainGeometryCache::Create(graphics::Device& device, RenderHandleTable& handles,
-                                          TerrainGeometryGpu& entry,
-                                          Array<RenderHandle>& retired) noexcept {
+                                          TerrainGeometryGpu& entry, Array<RenderHandle>& retired,
+                                          bool& sizeRejected) noexcept {
     TerrainSharedGeometry geometry(*allocator_);
     if (auto built =
             BuildTerrainSharedGeometry(entry.subsectionSizeQuads, entry.numSubsections, geometry);
         !built) {
+        sizeRejected = built.Error() == ErrorCode::InvalidArgument;
         return built;
     }
 

@@ -296,6 +296,7 @@ TEST(Renderer_TerrainGeometryCacheRejectsSizeWithoutEntry) {
     Array<render::RenderHandle> retired(allocator);
     TerrainGeometryCache cache(allocator);
     TerrainGpuLogs logs;
+    LogInstallScope installed(logs.logs);
 
     CHECK(cache.Find(device, handles, 64, 1, retired).Error() == ErrorCode::InvalidArgument);
     CHECK(cache.Find(device, handles, 63, 3, retired).Error() == ErrorCode::InvalidArgument);
@@ -315,6 +316,7 @@ TEST(Renderer_TerrainGeometryCacheFailureOnce) {
     Array<render::RenderHandle> retired(allocator);
     TerrainGeometryCache cache(allocator);
     TerrainGpuLogs logs;
+    LogInstallScope installed(logs.logs);
 
     device.SetCreateBufferError(ErrorCode::OutOfMemory);
     CHECK(cache.Find(device, handles, 31, 1, retired).Error() == ErrorCode::OutOfMemory);

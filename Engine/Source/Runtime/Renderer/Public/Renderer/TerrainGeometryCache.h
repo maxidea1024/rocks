@@ -51,8 +51,8 @@ public:
     // 키의 공유 기하다(없으면 만든다). 반환 포인터는 다음 Find·Release까지 유효하다. 만들다 만
     // handle(정점 버퍼를 만든 뒤 index 버퍼 실패 등)은 retired로 넘긴다(호출자가 retire한다).
     // 오류: 크기가 UE 크기가 아니면 InvalidArgument(BuildTerrainSharedGeometry — 항목을 남기지
-    // 않는다), 장치 버퍼·handle 실패는 그 오류다. 실패한 키는 다시 만들지 않고 다음부터
-    // DependencyFailed다(첫 실패만 Error 로그).
+    // 않는다), 장치 버퍼·handle 실패는 그 오류다(장치의 InvalidArgument도 실패 항목이다). 실패한
+    // 키는 다시 만들지 않고 다음부터 DependencyFailed다(첫 실패만 Error 로그).
     Result<const TerrainGeometryGpu*> Find(graphics::Device& device, RenderHandleTable& handles,
                                            uint32 subsectionSizeQuads, uint32 numSubsections,
                                            Array<RenderHandle>& retired) noexcept;
@@ -65,8 +65,10 @@ public:
     }
 
 private:
+    // sizeRejected는 BuildTerrainSharedGeometry가 크기를 거부했을 때만 참이다(장치 오류와 가른다).
     Result<void> Create(graphics::Device& device, RenderHandleTable& handles,
-                        TerrainGeometryGpu& entry, Array<RenderHandle>& retired) noexcept;
+                        TerrainGeometryGpu& entry, Array<RenderHandle>& retired,
+                        bool& sizeRejected) noexcept;
 
     Allocator* allocator_;
     Array<TerrainGeometryGpu> entries_;
