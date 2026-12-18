@@ -37,6 +37,10 @@ public:
 
     static VirtualListKind KindOf(uint32 caseIndex) noexcept;
     static uint32 ItemsOf(uint32 caseIndex) noexcept;
+    // 경우 이름이다(Widget 판도 같은 이름 — 결과 파일이 장면마다 따로다).
+    static StringView NameOf(uint32 caseIndex) noexcept;
+    // frame의 스크롤 위치다(프레임마다 한 줄씩 삼각파 — 배치 전이면 0). Widget 판도 쓴다.
+    static double ScrollOffsetAt(const ListView& view, uint64 frame) noexcept;
 
 private:
     UniquePtr<BudgetRowSource> source_;

@@ -2062,6 +2062,10 @@ void CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
     expect(DrawShellFrames(windows), "the material window draws after the asset field menu");
     CheckMaterialGraphEdit(*window, *content, assets, *assetEditors, extensions.Graphs(), entry.id,
                            expect);
+    // 내용 안 동작(Home·연결선 모양·툴바 Auto Arrange)은 편집기 모듈의 검사가 본다(ME1c2 세부 9).
+    expect(extensions.RunAssetEditorSelfCheck(entry.type, *content, {}),
+           "the material editor checks its window content");
+    expect(DrawShellFrames(windows), "the material window draws after its content check");
     expect(assetEditors->Close(entry.id).IsOk() && DrawShellFrames(windows) &&
                assetEditors->FindWindow(entry.id) == nullptr &&
                assets.Session().Packages().Find(entry.id) != nullptr,

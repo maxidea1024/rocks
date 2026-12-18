@@ -1,0 +1,48 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content 932ac2eccce8c76ca214c93714cc307106e0301e4e50f5a5e0ac7192bfeea32d
+interface 290974050db7bd87e99d91d4d07042066852713c75ea6fed844dbdd826f506cf
+k0 = 0x3fe0000000000000
+k1 = 0x3ff0000000000000
+t0 = "Slower.on Tick"
+t1 = ">f64"
+t2 = "Time.Dilation"
+t3 = "f64>f64"
+t4 = "Time.SetDilation"
+t5 = "Slower.Applied"
+t6 = "Slower.$init"
+t7 = "Slower"
+t8 = "Actor"
+t9 = "Applied"
+t10 = "float"
+t11 = "sparks 0.4.0"
+t12 = "Main"
+ref0 = language Time.Dilation args ">f64"
+ref1 = language Time.SetDilation args "f64>f64"
+ref2 = field Slower.Applied args ">f64"
+class0 = Slower : Actor s1 r0 b0 init Slower.$init base 5a7e0000000000000000000000000001
+  field Applied s0 x1 float
+  hook Tick Slower.on Tick
+
+function Slower.on Tick  scalar=2/3 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body 02338fae2da9268e743e1f9e30567f3ad75139f1210bb2a362c5349405077d14
+  0000  CALLL  ref0    ; 5:36
+  0001  MOV.S  s0, s2    ; 5:36
+  0002  LOADK  s1, k0    ; 5:52
+  0003  MUL.F64  s0, s0, s1    ; 5:36
+  0004  MOV.S  s2, s0    ; 5:19
+  0005  CALLL  ref1    ; 5:19
+  0006  MOV.S  s0, s2    ; 5:19
+  0007  SETF.S  r0, s0, ref2    ; 5:9
+  0009  LOADK  s0, k1    ; 6:30
+  0010  MOV.S  s2, s0    ; 6:13
+  0011  CALLL  ref1    ; 6:13
+  0012  MOV.S  s0, s2    ; 6:13
+  0013  RET  -    ; 7:5
+
+function Slower.$init  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body 70afa72b59c78a45270674263a78ab4310cdb54adfb191a3f5345e3306aaa31a
+  0000  LOADK  s0, k1    ; 2:5
+  0001  SETF.S  r0, s0, ref2    ; 2:5
+  0003  RET  -    ; 8:1
