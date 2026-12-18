@@ -264,6 +264,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.editorView = desc.editorView;
     view.translucencySeparate = desc.translucencySeparate;
     view.alphaInvert = desc.alphaInvert;
+    view.allowPrimitiveAlphaHoldout = desc.allowPrimitiveAlphaHoldout;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;
     const double width = static_cast<double>(desc.renderSize.x);
@@ -455,7 +456,7 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     // profile 반사는 Deferred view만 이중 lobe다(32.6.13절 RS9b2a — UE FORWARD_SHADING).
     // 산란 표지(SubsurfaceViewScattering)는 재합성 pass를 붙이는 view(subsurfaceScattering —
     // Deferred ∧ enable ∧ 배율 > 0)만 켠다(RS9b2b2).
-    out.subsurfaceViewFlags =
+    out.viewFlags =
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
         (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
     out.deferredShading = current.renderPath == RenderPath::Deferred ? 1u : 0u;

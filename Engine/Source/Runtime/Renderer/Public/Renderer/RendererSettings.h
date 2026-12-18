@@ -43,6 +43,9 @@
 //   TAA·tone map·FXAA·upscale을 거쳐 출력 알파로 넘긴다(46.4절 HO1 — UE
 //   r.PostProcessing.PropagateAlpha). 0이면 출력 알파는 1이다. 호스트가
 //   PostSettings::propagateAlpha에 준다.
+// - render.deferred.support_primitive_alpha_holdout(Boot, 0·1, 기본 0): holdout 인스턴스가 알파를
+//   전파하는 view에서 장면을 뚫는다(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout). 호스트가
+//   RendererDesc::supportPrimitiveAlphaHoldout에 준다.
 // - render.subsurface.transmittance_distance(실행 중 변경, m, 0.05–1, 기본 0.15): Subsurface 모델의
 //   subsurface 색을 이 거리의 투과율로 본다(32.3절 RS9a1 — UE
 //   r.SSS.SubSurfaceColorAsTansmittanceAtDistance). 호스트가
@@ -127,6 +130,10 @@ ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
 // 설정 render.dbuffer 값이다(등록 전이면 기본값 — 켬, UE r.DBuffer).
 // RendererGpuDesc::dbufferDecals에 준다.
 ROCKS_RENDERER_API bool DBufferDecalsSetting() noexcept;
+
+// 설정 render.deferred.support_primitive_alpha_holdout 값이다(등록 전이면 기본값 — 끔, 46.5절
+// HO2). 호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
+ROCKS_RENDERER_API bool SupportPrimitiveAlphaHoldoutSetting() noexcept;
 
 // 설정 render.msaa_count 값이다(등록 전이면 기본값 1 — 1·2·4). RendererGpuDesc::msaaSampleCount에
 // 준다.

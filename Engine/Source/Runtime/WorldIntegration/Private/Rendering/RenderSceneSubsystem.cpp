@@ -594,6 +594,11 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (!component.CastsContactShadow()) {
                     flags |= render::RenderInstanceNoContactShadow;
                 }
+
+                // holdout(Renderer 46.5절 HO2 — UE bHoldout, 기본 끔)이다.
+                if (component.IsHoldout()) {
+                    flags |= render::RenderInstanceAlphaHoldout;
+                }
             });
         if (needsAdd) {
             auto materials =

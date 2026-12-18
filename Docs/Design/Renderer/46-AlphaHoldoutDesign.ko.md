@@ -87,3 +87,58 @@ UE 5.8의 출력 알파와 primitive alpha holdout을 들인다. 출력 알파�
   - `RendererSceneColorClear` a 1.
 - clear a 1에 따른 시험 수정: Sandbox 장면 G·I(Shading model)의 장면 색 알파 검사는 "모든 픽셀 0"이었다. 이제 큐브 안쪽 0, 큐브 밖으로 분류된 픽셀(배경과 경계 1 픽셀)은 0 또는 1이다(`SceneAlphaUnexpected`). Rocks SSS 재합성은 UE처럼 profile이 아닌 픽셀을 그대로 옮기므로(a 유지) 배경은 1로 남는다.
 - 빌드·시험은 묶음 끝에 한 번 한다(미빌드).
+
+### 46.5 HO2 세부(개정 463)
+
+UE 근거: BasePassPixelShader.usf:1004–1009(판정 `bIsHoldout` = primitive 플래그 `PRIMITIVE_SCENE_DATA_FLAG_HOLDOUT` ∧ `ResolvedView.bPrimitiveAlphaHoldoutEnabled`)·:2598–2630(불투명·마스크는 MRT0 = (0, 0, 0, 1), GBuffer MRT1–3 = 0), SceneRendering.cpp:431–435(`r.Deferred.SupportPrimitiveAlphaHoldout` ReadOnly)·:6633–6643(`IsPrimitiveAlphaHoldoutEnabled`)·:2078(View 값), ReflectionEnvironmentRealTimeCapture.cpp:572(capture view 끔), ShaderCompiler.cpp:4210(정의 `SUPPORT_PRIMITIVE_ALPHA_HOLDOUT`), ShowFlagsValues.inl:505(show flag — 기본 켬).
+
+- **지원 boot 값.** BootCVar `render.deferred.support_primitive_alpha_holdout`(0·1, 기본 0 — UE ReadOnly)다.
+  - `SupportPrimitiveAlphaHoldoutSetting()`을 호스트가 `RendererDesc::supportPrimitiveAlphaHoldout`에 준다(Sandbox ScreenRenderer).
+  - UE는 이 값으로 셰이더 정의 `SUPPORT_PRIMITIVE_ALPHA_HOLDOUT`도 정해 판정 코드를 컴파일에서 뺀다. Rocks는 정의를 두지 않는다. 판정은 그리기 상수 bit와 View bit의 균일 갈래라 비용이 작고, 셰이더 쿠킹이 boot 설정에 묶이지 않는다. 동작(언제 holdout인가)은 UE와 같다.
+- **view 허용.** `ViewDesc::allowPrimitiveAlphaHoldout`(기본 true — UE show flag AllowPrimitiveAlphaHoldout 기본 켬) → `RenderView::allowPrimitiveAlphaHoldout`이다.
+- **판정.** `PrimitiveAlphaHoldoutEnabled(support, propagateAlpha, allowed, reflectionCapture)`(Renderer/AlphaHoldout.h)는 support ∧ propagateAlpha ∧ allowed ∧ ¬reflectionCapture다(UE `IsPrimitiveAlphaHoldoutEnabled` — 모바일 아님은 늘 참, 경로 추적 view는 이 장 밖).
+  - `Renderer::AddViewResult`가 View 상수에 싣는다. 반사·하늘빛 capture view는 끈다(UE capture 끔).
+- **View 상수.** `ViewConstants::subsurfaceViewFlags`를 `viewFlags`로 이름을 바꾼다. 일반 view 표지 word로 쓰고, 벡터 수는 그대로다(GLES compute uniform 상한 — View는 약 99 vec4, 상한 128).
+  - bit 1·2는 지금 그대로 SubsurfaceView*다.
+  - bit 4는 `ViewFlagPrimitiveAlphaHoldout`이다(Shared/AlphaHoldoutDefinitions.h `VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT`).
+  - HO3의 환경 holdout bit도 이 word에 둔다.
+- **인스턴스 플래그.** `RenderInstanceAlphaHoldout`(1 << 5)다. 호스트(RenderSceneSubsystem)가 `PrimitiveComponent::IsHoldout()`에서 준다. Terrain은 component holdout을 거쳐 같은 길이다.
+  - base pass 묶음 키 bit `BatchFlagAlphaHoldout`과 `InstanceBatch::alphaHoldout`이 있다(decal 수신·contact shadow와 같은 방식 — base pass만 나눈다).
+  - 그리기 flag는 `MeshDrawFlagAlphaHoldout`(1 << 2, HLSL `MESH_DRAW_FLAG_ALPHA_HOLDOUT`)이다.
+- **셰이더.** `MeshPassPrimitiveAlphaHoldout()`(MeshPassCommon.rsh) = 그리기 flag ∧ View bit다.
+  - Forward+ 불투명(ForwardOpaquePass.rsf): 장면 색 = (0, 0, 0, 1)이다.
+  - GBuffer pass(GBufferPass.rsf): 장면 색 = (0, 0, 0, 1)이고, GBuffer는 Unlit 부호화다(A·C·D 0, B = (0, 0, 0, Unlit) — UE MRT1–3 0, shading model 0 = Unlit). Deferred 조명·SSS·SSR은 Unlit이라 더하지 않는다.
+  - 깊이·velocity·그림자 pass는 그대로 그린다(UE와 같다 — holdout 물체도 가리고 그림자를 드리운다).
+  - 마스크는 clip을 그대로 한다.
+- **범위 밖(뒤 단계).** 반투명 holdout(HO4), 물·굴절(HO5), 안개·대기·구름이 holdout 픽셀 위에 더하는 몫(HO3 — UE도 primitive holdout 픽셀에 안개를 더한다: 환경 holdout 플래그가 따로 있다).
+- **시험.**
+  - 단위:
+    - BootCVar 기본 0·덮어쓰기.
+    - 판정 함수 16 조합.
+    - base pass 묶음 분리(holdout·보통 인스턴스 — 위치 depth는 나누지 않는다).
+    - View bit(`FillViewConstants` 뒤 AddViewResult 경로 — capture view 끔).
+  - Sandbox 장면 G holdout 판(형식 넷): 장면 G 큐브 중 하나에 holdout 플래그를 단다.
+    - (a) 지원 켬·전파 끔: holdout이 꺼진다.
+    - (b) 지원 켬·전파 켬: holdout이다.
+    - (c) 지원 끔·전파 켬: holdout이 꺼진다.
+    - (c) 장면 색(Forward+·Deferred view)은 (a)와 byte 같다.
+    - (b)는 holdout 큐브 안쪽 픽셀이 정확히 (0, 0, 0, 1)(half)이다. 그 큐브 근처(경계 1 픽셀 포함)를 뺀 모든 픽셀은 (a)와 byte 같다(다른 큐브 a 0·배경 a 1 그대로).
+
+**HO2 구현 기록(개정 463).**
+- 셰이더:
+  - Shared/AlphaHoldoutDefinitions.h(`VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT` 4·`MESH_DRAW_FLAG_ALPHA_HOLDOUT` 4 — C++ 상수와 Renderer.cpp static_assert).
+  - MeshPassCommon.rsh `MeshPassPrimitiveAlphaHoldout()`.
+  - GBufferPass.rsf: holdout이면 장면 색 (0, 0, 0, 1)이고 GBuffer는 shading model Unlit으로 부호화한다(`EncodeGBuffer` 앞에서 바꾼다).
+  - ForwardOpaquePass.rsf: 마지막에 장면 색 (0, 0, 0, 1)로 덮는다.
+  - `subsurfaceViewFlags` → `viewFlags`(DeferredLighting.rsf·DirectLighting.rsh·SubsurfaceProfileLayout.h 주석).
+- C++:
+  - BootCVar `render.deferred.support_primitive_alpha_holdout`·`SupportPrimitiveAlphaHoldoutSetting()` → `RendererDesc::supportPrimitiveAlphaHoldout`(Sandbox ScreenRenderer `MakeRendererDesc`).
+  - `ViewDesc`·`RenderView::allowPrimitiveAlphaHoldout`.
+  - Renderer/AlphaHoldout.h `PrimitiveAlphaHoldoutEnabled`(constexpr), `Renderer::AddViewResult`가 `FillViewConstants` 뒤 `ViewFlagPrimitiveAlphaHoldout`을 더한다(capture view는 인자 `reflectionCapture`로 끈다).
+  - `RenderInstanceAlphaHoldout`(1 << 5) ← RenderSceneSubsystem `PrimitiveComponent::IsHoldout()`.
+  - `BatchFlagAlphaHoldout`(base pass 묶음 키)·`InstanceBatch::alphaHoldout` → RendererGpu 그리기 `alphaHoldout` → `MeshDrawFlagAlphaHoldout`.
+- 시험:
+  - 단위: `AlphaHoldout_EnabledNeedsSupportPropagateAllowAndNoCapture`(16 조합·bit 겹침), `AlphaHoldout_RendererSetsViewFlag`(Renderer 지원 켬·끔 × view 넷 — 전파 끔·허용 끔·Deferred subsurface bit 유지), `RenderMaterial_BasePassBatchesSplitByAlphaHoldout`, `RendererSettings_SupportPrimitiveAlphaHoldoutDefaultsOffAndCanBeTurnedOn`.
+  - Sandbox(MaterialSceneAlphaHoldout.cpp): 장면 G의 DefaultLit 큐브에 holdout을 달고 (a)·(b)·(c) 세 판을 그린다. 직접광·그림자 프레임의 Forward+·Deferred 장면 색 넷을 본다. 안쪽 픽셀 하한은 256이고, (a)에서는 안쪽이 (0, 0, 0, 1)이 아니어야 한다(공허한 통과 방지).
+- 스펙 정정: 바깥 비교에서 빼는 둘레를 경계 1 픽셀에서 holdout 큐브 안쪽 픽셀로부터 2 픽셀로 넓혔다. CPU 분류에서 경계 픽셀은 Miss라, 안쪽에서 2 픽셀이면 경계 픽셀과 그 바깥 이웃까지 빠진다.
+- 빌드·시험은 묶음 끝에 한 번 한다(미빌드).

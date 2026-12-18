@@ -30,6 +30,13 @@ constinit cvar::BootCVar<int32> DBufferDecalsVar =
               "those decals out of Forward+ views (UE r.DBuffer).")
         .Range(0, 1);
 
+constinit cvar::BootCVar<int32> SupportPrimitiveAlphaHoldoutVar =
+    cvar::Boot("render.deferred.support_primitive_alpha_holdout", 0)
+        .Help("Let primitives marked as holdout cut out the scene (1): in views that propagate "
+              "alpha their pixels write black with the background alpha, so the output alpha "
+              "shows them as transparent (UE r.Deferred.SupportPrimitiveAlphaHoldout).")
+        .Range(0, 1);
+
 constinit cvar::BootCVar<int32> MsaaCountVar =
     cvar::Boot("render.msaa_count", 1)
         .Help("MSAA samples of Forward+ main views: 1, 2 or 4. The device can lower it; Deferred "
@@ -829,6 +836,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
 
     return context.Register(
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
+        renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar,
         renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
         renderer_settings_detail::ScreenPercentageVar,
         renderer_settings_detail::TemporalUpsamplingVar,
@@ -1116,6 +1124,10 @@ bool DepthPrepassSetting() noexcept {
 
 bool DBufferDecalsSetting() noexcept {
     return renderer_settings_detail::DBufferDecalsVar.Get() != 0;
+}
+
+bool SupportPrimitiveAlphaHoldoutSetting() noexcept {
+    return renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar.Get() != 0;
 }
 
 uint32 MsaaCountSetting() noexcept {

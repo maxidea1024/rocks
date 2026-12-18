@@ -2,6 +2,7 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
@@ -345,6 +346,29 @@ TEST(RendererSettings_PropagateAlphaRegisteredAndDefaultsOff) {
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     CHECK(!render::PropagateAlphaSetting());
+}
+
+// primitive alpha holdout 지원(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout)은 기본 끔인
+// boot 값이고 1로 켠다. RendererDesc 기본도 끔이다.
+TEST(RendererSettings_SupportPrimitiveAlphaHoldoutDefaultsOffAndCanBeTurnedOn) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::SupportPrimitiveAlphaHoldoutSetting());
+        CHECK(!render::RendererDesc{}.supportPrimitiveAlphaHoldout);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.deferred.support_primitive_alpha_holdout", "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::SupportPrimitiveAlphaHoldoutSetting());
 }
 
 // 텍스처 품질 묶음(33.2절): 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼치고, 기본 등급 3의

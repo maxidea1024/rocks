@@ -48,7 +48,11 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceNoDecals = 1u << 3,
     // contact shadow를 드리우지 않는다(UE bCastContactShadow 거짓 — 기본은 그림자를 드리우면
     // contact shadow도 드리운다, Renderer 34.2절 RS10e1). GBuffer per-object 비트가 0이 된다.
-    RenderInstanceNoContactShadow = 1u << 4
+    RenderInstanceNoContactShadow = 1u << 4,
+    // 장면에서 뚫린 자리로 그린다(UE bHoldout — Renderer 46.5절 HO2). 렌더러가 primitive alpha
+    // holdout을 지원하고 view가 알파를 전파하면 base pass가 장면 색 (0, 0, 0, 1)과 Unlit GBuffer를
+    // 쓴다(출력 알파에서 투명). 깊이·velocity·그림자는 그대로다.
+    RenderInstanceAlphaHoldout = 1u << 5
 };
 
 struct RenderInstanceDesc {

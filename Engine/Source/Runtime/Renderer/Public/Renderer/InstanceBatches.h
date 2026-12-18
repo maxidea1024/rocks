@@ -59,6 +59,9 @@ struct InstanceBatch {
     // RenderInstanceCastShadow ∧ RenderInstanceNoContactShadow 아님, 묶음 키에 들어간다). 다른
     // pass는 늘 거짓이다.
     bool castContactShadow = false;
+    // base pass 묶음의 인스턴스가 holdout인가다(46.5절 HO2 — RenderInstanceAlphaHoldout, 묶음 키에
+    // 들어간다). 다른 pass는 늘 거짓이다.
+    bool alphaHoldout = false;
     // skinned 인스턴스의 장면 행이다(38.5a절 RS12a — skinned는 인스턴스마다 묶음 하나, 정적은
     // NoSkinRow). 렌더러가 그 행의 skin 레코드를 그리기 상수로 묶는다.
     uint32 skinRow = NoSkinRow;

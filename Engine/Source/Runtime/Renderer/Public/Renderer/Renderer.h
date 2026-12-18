@@ -190,6 +190,9 @@ struct RendererDesc {
     ShadowSettings shadows{};
     // HZB occlusion culling(27.5절 — render.occlusion, UE r.HZBOcclusion)을 쓰는가다.
     bool occlusion = true;
+    // primitive alpha holdout 지원(46.5절 HO2 — render.deferred.support_primitive_alpha_holdout,
+    // UE r.Deferred.SupportPrimitiveAlphaHoldout, 기본 끔)이다.
+    bool supportPrimitiveAlphaHoldout = false;
     // 반사 capture(30.3절 RS7b2): 장면 상한(UE 341), cube 크기(2의 거듭제곱으로 올림, [16, 1024] —
     // 벗어나면 Warning 한 번), 프레임마다 찍는 수(0 = 대기 전부)다.
     uint32 maxReflectionCaptures = DefaultMaxReflectionCaptures;
@@ -762,6 +765,7 @@ private:
     bool directionalCapLogged_ = false;
     ShadowSettings shadowSettings_;
     bool occlusion_ = true;
+    bool supportPrimitiveAlphaHoldout_ = false;
     // 설정의 atlas 한 변 상한(장치 한도와 짝 — SetShadowAtlasDeviceLimit)이다.
     uint32 shadowAtlasMaxSize_ = 0;
     ShadowFrame shadows_;

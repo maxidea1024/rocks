@@ -728,14 +728,14 @@ ForwardDirectLightingTerms ForwardSubsurfaceBxDF(ShadingParameters shading, floa
     return terms;
 }
 
-// 표면의 profile 반사 lobe다(UE GetProfileDualSpecular — View subsurfaceViewFlags SubsurfaceViewDualSpecular면 atlas
+// 표면의 profile 반사 lobe다(UE GetProfileDualSpecular — View viewFlags SubsurfaceViewDualSpecular면 atlas
 // 이중 lobe(Deferred view), 아니면 단일 lobe(UE FORWARD_SHADING)). 광원과 무관하므로 EvaluateDirectLighting이 픽셀마다
 // 한 번 구한다(atlas 크기 질의·Load를 광원마다 하지 않는다). profile 모델이 아니면 단일 lobe다(쓰지 않는다).
 SubsurfaceProfileLobes ForwardSubsurfaceProfileLobes(ShadingParameters shading) {
     // 한 변수로 돌려준다(FXC는 갈래마다 struct를 return하면 초기화되지 않은 값으로 본다 — X4000).
     SubsurfaceProfileLobes lobes = SubsurfaceProfileSingleLobe(shading.roughness);
     if (shading.shadingModel == ShadingModelSubsurfaceProfile &&
-        (subsurfaceViewFlags & SubsurfaceViewDualSpecular) != 0u) {
+        (viewFlags & SubsurfaceViewDualSpecular) != 0u) {
         lobes = SubsurfaceProfileDualSpecular(SubsurfaceProfileRow(shading.subsurfaceProfile), shading.roughness,
                                               shading.opacity);
     }

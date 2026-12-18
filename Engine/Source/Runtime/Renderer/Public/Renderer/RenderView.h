@@ -124,6 +124,8 @@ struct RenderView {
     bool translucencySeparate = true;
     // 출력 알파 반전이다(46.4절 HO1 — ViewDesc::alphaInvert).
     bool alphaInvert = false;
+    // primitive alpha holdout 허용이다(46.5절 HO2 — ViewDesc::allowPrimitiveAlphaHoldout).
+    bool allowPrimitiveAlphaHoldout = true;
     // TAA(29.9절 RS6d): TAA view인가, MainUpsampling인가, jitter(render 픽셀 — x 오른쪽·y 아래),
     // 표본 번호와 수열 길이다. TAA가 아니면 거짓·(0, 0)·0·1이다.
     bool temporalAA = false;

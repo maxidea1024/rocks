@@ -186,6 +186,11 @@ struct ViewDesc {
     // 알파 전파(PostSettings::propagateAlpha)가 켜졌을 때만 뜻이 있고, 후처리 사슬의 마지막 단이
     // a = 1 − a를 쓴다.
     bool alphaInvert = false;
+    // primitive alpha holdout을 허용하는가다(Docs/Design/Renderer 46.5절 HO2 — UE show flag
+    // AllowPrimitiveAlphaHoldout, 기본 켬). 렌더러 지원(RendererDesc::supportPrimitiveAlphaHoldout)과
+    // 알파 전파(PostSettings::propagateAlpha)가 켜졌을 때 holdout 인스턴스(RenderInstanceAlphaHoldout)가
+    // 장면 색 (0, 0, 0, 1)로 그려져 출력 알파에서 배경처럼 투명하다.
+    bool allowPrimitiveAlphaHoldout = true;
 };
 
 } // namespace rocks::render

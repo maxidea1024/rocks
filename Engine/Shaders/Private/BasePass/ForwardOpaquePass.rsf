@@ -111,4 +111,8 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     if (ViewModeUnlit()) {
         sceneColor = float4((surface.emissive + ViewModeUnlitColor(giShading)) * preExposure, 0.0);
     }
+    // holdout(46.5절 HO2 — UE BasePassPixelShader.usf:2598–2630)은 장면 색 (0, 0, 0, 1)이다.
+    if (MeshPassPrimitiveAlphaHoldout()) {
+        sceneColor = float4(0.0, 0.0, 0.0, 1.0);
+    }
 }

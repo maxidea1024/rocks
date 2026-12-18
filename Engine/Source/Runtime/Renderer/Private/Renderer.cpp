@@ -7,14 +7,20 @@
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
+#include <Renderer/AlphaHoldout.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
 #include <Renderer/SkyLightGpu.h>
+#include <Shared/AlphaHoldoutDefinitions.h>
 
 namespace rocks::render {
+
+// primitive alpha holdout bit(HLSL Shared/AlphaHoldoutDefinitions.h — 46.5절 HO2)와 같은 값이다.
+static_assert(ViewFlagPrimitiveAlphaHoldout == VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT);
+static_assert(MeshDrawFlagAlphaHoldout == MESH_DRAW_FLAG_ALPHA_HOLDOUT);
 
 namespace {
 
@@ -54,6 +60,7 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft),
       volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
       shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
+      supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
       reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
@@ -1087,6 +1094,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.occlusionFromHistory =
         occlusion_ && !result.historyReset && previous.renderSize == result.view.renderSize;
     FillViewConstants(result.view, previous, frame, result.constants);
+    // primitive alpha holdout(46.5절 HO2 — UE View.bPrimitiveAlphaHoldoutEnabled)이다. 반사·하늘빛
+    // capture view는 끈다(UE capture 끔).
+    if (PrimitiveAlphaHoldoutEnabled(supportPrimitiveAlphaHoldout_, result.view.post.propagateAlpha,
+                                     result.view.allowPrimitiveAlphaHoldout, reflectionCapture)) {
+        result.constants.viewFlags |= ViewFlagPrimitiveAlphaHoldout;
+    }
     if (auto gathered = scene.Lights().GatherViewLights(result.view, result.lights); !gathered) {
         return gathered;
     }

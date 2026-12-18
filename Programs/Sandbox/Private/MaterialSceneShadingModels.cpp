@@ -369,13 +369,13 @@ bool Interior(const Array<ShadingModelPixel>& pixels, IntVec2 size, int32 x, int
     return true;
 }
 
-// 픽셀이나 이웃 8 픽셀 가운데 큐브 cube의 픽셀이 있는가다(CPU 기하 — 경계 판정 여백).
 // 장면 색 알파가 기대와 다른가다(46.4절 HO1 — 불투명이 0, clear 배경이 1). 큐브 안쪽 픽셀은
 // 0이어야 하고, 큐브 밖으로 분류된 픽셀(배경과 경계 1 픽셀 — ShadingModelSceneMiss)은 0이나 1이다.
 bool SceneAlphaUnexpected(double alpha, bool cubeInterior) noexcept {
     return cubeInterior ? alpha != 0.0 : (alpha != 0.0 && alpha != 1.0);
 }
 
+// 픽셀이나 이웃 8 픽셀 가운데 큐브 cube의 픽셀이 있는가다(CPU 기하 — 경계 판정 여백).
 bool NearCube(const Array<ShadingModelPixel>& pixels, IntVec2 size, int32 x, int32 y,
               uint32 cube) noexcept {
     for (int32 dy = -1; dy <= 1; ++dy) {

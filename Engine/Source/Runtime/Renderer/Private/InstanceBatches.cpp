@@ -32,6 +32,7 @@ struct BatchEntry {
 // base pass 묶음 표지 bit다.
 constexpr uint32 BatchFlagNoDecals = 1u << 0;
 constexpr uint32 BatchFlagCastContactShadow = 1u << 1;
+constexpr uint32 BatchFlagAlphaHoldout = 1u << 2;
 
 bool SameKey(const BatchEntry& left, const BatchEntry& right) noexcept {
     return left.meshIndex == right.meshIndex && left.meshGeneration == right.meshGeneration &&
@@ -192,7 +193,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             // 스텐실 기준 값, BasePassRendering.cpp:1856–1888). flag는 묶을 때 읽는다(갱신에 draw
             // item을 다시 만들지 않는다).
             // contact shadow 시전(34.2절 RS10e1 — UE proxy CastShadow ∧ bCastContactShadow)도 base
-            // pass만 나눈다(그리기마다 GBuffer per-object 값 하나).
+            // pass만 나눈다(그리기마다 GBuffer per-object 값 하나). holdout(46.5절 HO2)도 base pass만
+            // 나눈다(그리기 flag 하나).
             const uint32 instanceFlags = scene.Flags(row);
             uint32 baseFlags = 0;
             if (pass == MeshPass::BasePass) {
@@ -201,6 +203,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                      (instanceFlags & RenderInstanceNoContactShadow) == 0
                                  ? BatchFlagCastContactShadow
                                  : 0u;
+                baseFlags |=
+                    (instanceFlags & RenderInstanceAlphaHoldout) != 0 ? BatchFlagAlphaHoldout : 0u;
             }
             const uint32 skinRow =
                 scene.Kind(row) == RenderInstanceKind::SkinnedMesh ? row : NoSkinRow;
@@ -251,6 +255,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                               static_cast<uint32>(indices.Size()), static_cast<uint32>(count),
                               (entries[begin].baseFlags & BatchFlagNoDecals) == 0,
                               (entries[begin].baseFlags & BatchFlagCastContactShadow) != 0,
+                              (entries[begin].baseFlags & BatchFlagAlphaHoldout) != 0,
                               entries[begin].skinRow});
             !pushed) {
             return Result<uint32>::Failure(pushed.Error());

@@ -115,10 +115,11 @@ struct alignas(16) ViewConstants {
     // RS8c1, masked coverage). 대상 attachment 표본 수와 같아야 한다(14장 계약 — 다른 표본 수의
     // 대상에 그리는 pass는 1로 채운 View를 쓴다).
     uint32 msaaSampleCount = 1;
-    // subsurface view 표지 bit(Shared/SubsurfaceProfileLayout.h SubsurfaceView* —
-    // Renderer 32.6.13절 RS9b2a)다: Deferred view는 SubsurfaceViewDualSpecular(profile 이중 반사
-    // lobe — UE FORWARD_SHADING 0)다.
-    uint32 subsurfaceViewFlags = 0;
+    // view 표지 bit word다(46.5절 HO2가 subsurface 표지 word를 넓혔다). bit 1·2는
+    // Shared/SubsurfaceProfileLayout.h SubsurfaceView*(Renderer 32.6.13절 RS9b2a — Deferred view는
+    // SubsurfaceViewDualSpecular, profile 이중 반사 lobe — UE FORWARD_SHADING 0)이고, bit 4는
+    // ViewFlagPrimitiveAlphaHoldout(primitive alpha holdout — 46.5절 HO2)이다.
+    uint32 viewFlags = 0;
     // Deferred view면 1이다(UE FORWARD_SHADING 0 — Renderer 34.2절 RS10f: Forward+·Deferred view가
     // 같이 쓰는 반투명 pass가 Deferred view에서만 머티리얼 contact shadow를 추적한다).
     uint32 deferredShading = 0;
@@ -552,6 +553,15 @@ inline constexpr uint32 MeshDrawFlagReceivesDecals = 1u << 0;
 // — UE PRIMITIVE_SCENE_DATA_FLAG_HAS_CAST_CONTACT_SHADOW, HLSL MESH_DRAW_FLAG_CAST_CONTACT_SHADOW).
 // GBuffer pass가 GBuffer A.a per-object 값의 bit 0으로 싣는다.
 inline constexpr uint32 MeshDrawFlagCastContactShadow = 1u << 1;
+// 그리기 flag bit: 이 base pass 묶음의 인스턴스가 holdout이다(Renderer 46.5절 HO2 — UE
+// PRIMITIVE_SCENE_DATA_FLAG_HOLDOUT, HLSL Shared/AlphaHoldoutDefinitions.h
+// MESH_DRAW_FLAG_ALPHA_HOLDOUT). View에 ViewFlagPrimitiveAlphaHoldout이 있으면 base pass가 장면 색
+// (0, 0, 0, 1)과 Unlit GBuffer를 쓴다.
+inline constexpr uint32 MeshDrawFlagAlphaHoldout = 1u << 2;
+// View 상수 viewFlags bit: 이 view가 primitive alpha holdout을 한다(Renderer 46.5절 HO2 — UE
+// View.bPrimitiveAlphaHoldoutEnabled, HLSL VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT). bit 1·2는
+// SubsurfaceView*다.
+inline constexpr uint32 ViewFlagPrimitiveAlphaHoldout = 1u << 2;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.

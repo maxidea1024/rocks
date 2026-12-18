@@ -421,6 +421,8 @@ struct SceneInstance {
     // 그림자 맵에 그리지 않는가(RenderInstanceCastShadow 끔 — 34.2절 RS10e2 장면 T, contact shadow
     // 시전 비트도 0이다, 장면 G류 실행만 읽는다)다.
     bool noCastShadow = false;
+    // holdout인가(46.5절 HO2 — RenderInstanceAlphaHoldout, 장면 G류 실행만 읽는다)다.
+    bool holdout = false;
 };
 
 Mat4d Place(const Vec3d& scale, const Rotator<double>& rotation, const Vec3d& offset) noexcept {
@@ -10368,6 +10370,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.atlasMaxSize = TestShadowAtlasSize;
     desc.shadows.csmResolution = TestShadowCsmResolution;
     desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.supportPrimitiveAlphaHoldout = out.alphaHoldoutSupport;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     out.shadowSettings = desc.shadows;
     render::Renderer renderer(allocator, desc);
@@ -10458,7 +10461,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         instanceDesc.flags =
             render::RenderInstanceVisible |
             (instance.noCastShadow ? 0u : render::RenderInstanceCastShadow) |
-            (instance.noContactShadow ? render::RenderInstanceNoContactShadow : 0u);
+            (instance.noContactShadow ? render::RenderInstanceNoContactShadow : 0u) |
+            (instance.holdout ? render::RenderInstanceAlphaHoldout : 0u);
         instanceDesc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
     }
 
@@ -10546,6 +10550,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     forward.bufferSize = out.size;
     forward.post.antiAliasing = render::AntiAliasingMethod::None;
     forward.post.ambientOcclusionIntensity = 0.0f;
+    // 장면 G holdout 판(46.5절 HO2)은 알파 전파를 판마다 준다(나머지 장면은 끔).
+    forward.post.propagateAlpha = out.alphaHoldoutPropagate;
     // 장면 V(36.4a절 VC3b)는 두 view의 GI가 VoxelConeTracing이다(SSAO 끔 — 화면 AO = voxel 가시도).
     if (out.kind == ShadingModelSceneKind::VoxelConeTracing) {
         forward.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
@@ -16801,6 +16807,38 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
     CheckVoxelTemporalScene(name, *temporal, &Check);
 }
 
+// 장면 G holdout 판(46.5절 HO2)을 그려 대조한다: DefaultLit 큐브에 holdout 플래그를 달고 (a) 지원
+// 켬·전파 끔, (b) 지원 켬·전파 켬, (c) 지원 끔·전파 켬을 그린다. readback 셋이 커서 heap에 두고
+// RunContentChecks의 스택 프레임에 얹지 않는다(RunContactShadowScenes와 같다).
+ROCKS_NOINLINE void RunAlphaHoldoutScenes(const char* name, graphics::Device& device,
+                                          Allocator& allocator, render::RenderHandleTable& handles,
+                                          render::ShaderSet& engineShaders,
+                                          render::ShaderSet& projectShaders,
+                                          const render::SharedConstantSlotTable& slots,
+                                          LoadedContent& content, const MaterialMesh& cube,
+                                          Array<render::RenderHandle>& removals) noexcept {
+    SceneInstance cubes[ShadingModelCubeCount];
+    for (uint32 index = 0; index < ShadingModelCubeCount; ++index) {
+        cubes[index] = ShadingModelCubes[index];
+    }
+
+    cubes[ShadingModelCubeDefaultLit].holdout = true;
+    const auto run = [&](bool support, bool propagate) noexcept {
+        UniquePtr<ShadingModelSceneReadback> readback = NewSceneReadback(allocator);
+        readback->alphaHoldoutSupport = support;
+        readback->alphaHoldoutPropagate = propagate;
+        RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                             content, cube,
+                             Span<const SceneInstance>(cubes, ShadingModelCubeCount), false, true,
+                             removals, *readback);
+        return readback;
+    };
+    const UniquePtr<ShadingModelSceneReadback> propagateOff = run(true, false);
+    const UniquePtr<ShadingModelSceneReadback> holdout = run(true, true);
+    const UniquePtr<ShadingModelSceneReadback> supportOff = run(false, true);
+    CheckAlphaHoldoutScene(name, *holdout, *propagateOff, *supportOff, &Check);
+}
+
 // 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면
 // 길이·WS 길이 판이다(그림자 프레임 대조 — 판마다 세기가 다르다). readback 넷이 크므로
 // RunContentChecks의 스택 프레임에 얹지 않게 따로 둔다(그 프레임이 이미 크다 — 드라이버·validation
@@ -17669,6 +17707,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals, overlapRun);
                 CheckShadingModelOverlap(name, overlapRun, &Check);
+                // 장면 G holdout 판(46.5절 HO2 — primitive alpha holdout)이다.
+                RunAlphaHoldoutScenes(name, device, allocator, handles, *resources.Shaders(),
+                                      *resources.ProjectShaders(),
+                                      cooked.Host().SharedConstantSlots(), content, cube, removals);
                 // 장면 N(장면 G 큐브, point 광원이 캡슐 — 32.14절 RS9e1)이다. 그림자 프레임은
                 // 대조하지 않는다.
                 const UniquePtr<ShadingModelSceneReadback> capsuleRunOwned =

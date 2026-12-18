@@ -995,4 +995,34 @@ TEST(RenderMaterial_BasePassBatchesSplitByContactShadowCast) {
     }
 }
 
+// 시험: holdout(46.5절 HO2 — RenderInstanceAlphaHoldout)도 base pass 묶음만 나눈다(그리기 flag
+// 하나). 위치 depth는 holdout 인스턴스도 같이 그린다(UE도 깊이는 그대로다).
+TEST(RenderMaterial_BasePassBatchesSplitByAlphaHoldout) {
+    Bench bench;
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(both)},
+                                {Instance(1), InstanceWith(both)},
+                                {Instance(2), InstanceWith(both)}};
+    adds[0].desc.flags |= render::RenderInstanceAlphaHoldout;
+    REQUIRE(bench.Add(adds));
+
+    // section마다 holdout 묶음(인스턴스 0 하나)과 보통 묶음(인스턴스 1·2)이다.
+    Array<render::InstanceBatch> base = bench.Batches(MeshPass::BasePass);
+    REQUIRE(!base.IsEmpty());
+    uint32 holdout = 0;
+    uint32 other = 0;
+    for (const render::InstanceBatch& batch : base) {
+        holdout += batch.alphaHoldout ? 1u : 0u;
+        other += batch.alphaHoldout ? 0u : 1u;
+        CHECK(batch.count == (batch.alphaHoldout ? 1u : 2u));
+    }
+
+    CHECK(holdout > 0 && holdout == other);
+    for (const render::InstanceBatch& batch : bench.Batches(MeshPass::PositionDepth)) {
+        CHECK(batch.count == 3 && !batch.alphaHoldout);
+    }
+}
+
 } // namespace render_material_tests_file

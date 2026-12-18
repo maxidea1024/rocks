@@ -193,6 +193,8 @@ struct DrawBatch {
     uint32 stencilReference = 0;
     // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
     bool castContactShadow = false;
+    // base pass 묶음의 인스턴스가 holdout이다(46.5절 HO2 — 그리기 flag).
+    bool alphaHoldout = false;
     // skinned 그리기의 skin 레코드 헤더 원소 번호다(38.5a절 RS12a — 정적은 0).
     uint32 skinRecord = 0;
     // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
@@ -367,7 +369,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
         const uint32 drawFlags =
             ((draw.stencilReference & RendererStencilReceiveDecal) != 0 ? MeshDrawFlagReceivesDecals
                                                                         : 0u) |
-            (draw.castContactShadow ? MeshDrawFlagCastContactShadow : 0u);
+            (draw.castContactShadow ? MeshDrawFlagCastContactShadow : 0u) |
+            (draw.alphaHoldout ? MeshDrawFlagAlphaHoldout : 0u);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
                                           draw.skinRecord};
         (void)commands.SetDrawConstants(
@@ -5527,6 +5530,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         ? RendererStencilReceiveDecal
                                         : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
+            draw.alphaHoldout = pass == MeshPass::BasePass && batch.alphaHoldout;
             draw.skinRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
             ++drawCount;
         }
