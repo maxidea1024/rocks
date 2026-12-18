@@ -463,7 +463,7 @@ static int RunTestRunner(int argc, const char* const* argv) {
 
     // 한 번에 고를 수 있는 시험 수의 상한이다. 시험 본문이 이 스레드 스택을 쓰므로 표는 정적
     // 저장소에 둔다.
-    constexpr usize MaxRunnableTests = 16384;
+    constexpr usize MaxRunnableTests = 32768;
     static test::TestCase* cases[MaxRunnableTests]{};
     usize count = 0;
     for (test::TestCase* test = test::first; test != nullptr; test = test->next) {

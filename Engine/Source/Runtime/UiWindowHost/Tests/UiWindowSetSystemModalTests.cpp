@@ -413,6 +413,36 @@ TEST(UiWindowHost_SystemModalRemovesAndCloses) {
     CHECK(runs == 1 && !scene.windows.IsSystemModal() && scene.windows.IdleWaitMilliseconds() > 0);
 }
 
+// 남은 프레임 동작·배치 전 동작이 있으면 유휴 대기가 약 한 프레임(16ms)까지다 — 매 프레임 결합이
+// 입력 없는 창에서도 돈다(Docs/Design/UiToolkit/53-Ut6Completion/53.05-Uh1Design.ko.md 53.5.4절
+// 9항).
+TEST(UiWindowHost_IdleWaitShortensForPendingHostActions) {
+    constexpr uint32 FrameWaitMilliseconds = 16;
+    SystemAllocator allocator;
+    SystemModalScene scene(allocator);
+    REQUIRE(scene.ready);
+    const SharedPtr<UiHostServices> host = scene.contentA->FindUiHostServicesRef();
+    REQUIRE(host);
+    REQUIRE(scene.windows.Step());
+    CHECK(scene.windows.IdleWaitMilliseconds() > FrameWaitMilliseconds);
+
+    int frameRuns = 0;
+    REQUIRE(host->DeferFrameAction(
+        Delegate<void()>::CreateLambda([&frameRuns]() noexcept { ++frameRuns; })));
+    CHECK(scene.windows.IdleWaitMilliseconds() <= FrameWaitMilliseconds);
+    REQUIRE(scene.windows.Step());
+    CHECK(frameRuns == 1);
+    CHECK(scene.windows.IdleWaitMilliseconds() > FrameWaitMilliseconds);
+
+    int layoutRuns = 0;
+    REQUIRE(host->DeferUntilLayout(
+        Delegate<void()>::CreateLambda([&layoutRuns]() noexcept { ++layoutRuns; })));
+    CHECK(scene.windows.IdleWaitMilliseconds() <= FrameWaitMilliseconds);
+    REQUIRE(scene.windows.Step());
+    CHECK(layoutRuns == 1);
+    CHECK(scene.windows.IdleWaitMilliseconds() > FrameWaitMilliseconds);
+}
+
 TEST(UiWindowHost_SystemModalWithoutInputDisable) {
     HostInfoCapture logs;
     REQUIRE(logs.started);

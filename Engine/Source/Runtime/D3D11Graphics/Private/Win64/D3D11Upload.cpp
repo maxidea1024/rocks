@@ -4,6 +4,22 @@
 
 namespace rocks::graphics::d3d11 {
 
+namespace {
+
+// staging 텍스처의 한 변이다. 블록 압축 형식은 블록 배수여야 만들 수 있으므로(debug layer 101)
+// mip 끝의 부분 블록(예: BC1 2×2 mip)을 블록 끝까지 올린다. 다른 형식은 그대로다.
+uint32 D3D11StagingExtent(PixelFormat format, uint32 extent, bool horizontal) noexcept {
+    const PixelFormatInfo& info = GetPixelFormatInfo(format);
+    const uint32 block = horizontal ? info.blockWidth : info.blockHeight;
+    if (info.kind != PixelFormatKind::Compressed || block <= 1) {
+        return extent;
+    }
+
+    return (extent + block - 1) / block * block;
+}
+
+} // namespace
+
 Result<void> D3D11Device::UpdateBuffer(BufferHandle handle, uint64 offset,
                                        Span<const uint8> data) noexcept {
     platform::LockGuard lock(gate_);
@@ -59,6 +75,59 @@ Result<void> D3D11Device::UpdateTexture(TextureHandle handle, uint32 mipLevel,
 
     platform::MemoryCopy(space.Value().data, pixels.Data(), pixels.Size());
     return RecordAnyUpload(*record, mipLevel, space.Value().data);
+}
+
+// 사각형은 ring에 꽉 찬 블록 행으로 옮겨 담고(호출자 버퍼는 반환 뒤 사라져도 된다) 다음 제출에서
+// UpdateSubresource(box)로 올린다. box는 texel 좌표이고 블록 압축이면 블록 끝까지 올린 값이다.
+Result<void> D3D11Device::UpdateTextureRegion(TextureHandle handle, uint32 mipLevel,
+                                              const TextureRegion2D& region, uint64 sourceRowPitch,
+                                              Span<const uint8> pixels) noexcept {
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->view || record->renderTarget || record->depthTarget) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TextureDesc desc;
+    desc.dimension = record->dimension;
+    desc.width = record->width;
+    desc.height = record->height;
+    desc.depth = record->depth;
+    desc.arraySize = record->slices;
+    desc.format = record->format;
+    desc.mipLevels = record->mipLevels;
+    desc.sampleCount = record->sampleCount;
+    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+
+    const TextureRegionLayout& shape = layout.Value();
+    auto space = StageUpload(shape.rowBytes * shape.blockRows);
+    if (!space) {
+        return Result<void>::Failure(space.Error());
+    }
+
+    CopyTextureRegionRows(shape, pixels.Data(), sourceRowPitch, space.Value().data, shape.rowBytes);
+    const PixelFormatInfo& info = GetPixelFormatInfo(record->format);
+    UploadOp op;
+    op.destination = record->texture.Get();
+    op.subresource = D3D11CalcSubresource(mipLevel, 0, record->mipLevels);
+    op.hasBox = true;
+    op.box = {region.x,
+              region.y,
+              0,
+              region.x + shape.blockColumns * info.blockWidth,
+              region.y + shape.blockRows * info.blockHeight,
+              1};
+    op.source = space.Value().data;
+    op.rowPitch = static_cast<uint32>(shape.rowBytes);
+    op.depthPitch = static_cast<uint32>(shape.rowBytes * shape.blockRows);
+    return PushUpload(op);
 }
 
 Result<GpuFencePoint> D3D11Device::SubmitUploads() noexcept {
@@ -309,8 +378,8 @@ Result<void> D3D11Device::RecordStagedSlice(const TextureRecord& record, uint32 
 
     ToDeviceLayout(record.format, width, height, pixels, converted.Data());
     D3D11_TEXTURE2D_DESC stagingDesc = {};
-    stagingDesc.Width = width;
-    stagingDesc.Height = height;
+    stagingDesc.Width = D3D11StagingExtent(record.format, width, true);
+    stagingDesc.Height = D3D11StagingExtent(record.format, height, false);
     stagingDesc.MipLevels = 1;
     stagingDesc.ArraySize = 1;
     stagingDesc.Format = MappingOf(record.format).resource;
@@ -403,8 +472,8 @@ Result<void> D3D11Device::ReadSubresource(const TextureRecord& source, uint32 mi
     HRESULT created = S_OK;
     if (record->dimension == TextureDimension::Texture3D) {
         D3D11_TEXTURE3D_DESC volumeDesc = {};
-        volumeDesc.Width = width;
-        volumeDesc.Height = height;
+        volumeDesc.Width = D3D11StagingExtent(record->format, width, true);
+        volumeDesc.Height = D3D11StagingExtent(record->format, height, false);
         volumeDesc.Depth = depthSlices;
         volumeDesc.MipLevels = 1;
         volumeDesc.Format = MappingOf(record->format).resource;
@@ -415,8 +484,8 @@ Result<void> D3D11Device::ReadSubresource(const TextureRecord& source, uint32 mi
         staging.Attach(volume.Detach());
     } else {
         D3D11_TEXTURE2D_DESC stagingDesc = {};
-        stagingDesc.Width = width;
-        stagingDesc.Height = height;
+        stagingDesc.Width = D3D11StagingExtent(record->format, width, true);
+        stagingDesc.Height = D3D11StagingExtent(record->format, height, false);
         stagingDesc.MipLevels = 1;
         stagingDesc.ArraySize = 1;
         stagingDesc.Format = MappingOf(record->format).resource;

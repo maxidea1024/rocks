@@ -438,6 +438,67 @@ Result<void> VulkanDevice::UpdateTexture(TextureHandle handle, uint32 mipLevel,
     return RecordTextureUpload(*record, mipLevel, 1, pixels, false);
 }
 
+// 사각형은 ring에 꽉 찬 블록 행(bufferRowLength 0)으로, 복사 원본 offset 규칙(texel 블록 byte와
+// 4의 배수)에 맞춰 옮긴다. imageExtent는 texel 사각형 그대로다 — CheckTextureRegion이 블록
+// 배수이거나 mip 끝에 닿는 것만 받는다(vkCmdCopyBufferToImage 규칙과 같다).
+Result<void> VulkanDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLevel,
+                                               const TextureRegion2D& region, uint64 sourceRowPitch,
+                                               Span<const uint8> pixels) noexcept {
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->isView || record->renderTarget || record->depthTarget) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TextureDesc desc;
+    desc.dimension = record->dimension;
+    desc.width = record->width;
+    desc.height = record->height;
+    desc.depth = record->depth;
+    desc.arraySize = record->slices;
+    desc.format = record->format;
+    desc.mipLevels = record->mipLevels;
+    desc.sampleCount = record->sampleCount;
+    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+
+    const TextureRegionLayout& shape = layout.Value();
+    const uint64 alignment = CopyOffsetAlignment(record->format);
+    const uint64 bytes = shape.rowBytes * shape.blockRows;
+    auto space = StageUpload(bytes + alignment);
+    if (!space) {
+        return Result<void>::Failure(space.Error());
+    }
+
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    const uint64 base = space.Value().offset;
+    const uint64 target = (base + alignment - 1) / alignment * alignment;
+    CopyTextureRegionRows(shape, pixels.Data(), sourceRowPitch,
+                          space.Value().data + (target - base), shape.rowBytes);
+    MipLayerBarriers(upload_, *record, record->committed, mipLevel, ResourceAccess::CopyDestination,
+                     false);
+    VkBufferImageCopy copy = {};
+    copy.bufferOffset = target;
+    copy.imageSubresource = {record->aspect, mipLevel, 0, 1};
+    copy.imageOffset = {static_cast<int32_t>(region.x), static_cast<int32_t>(region.y), 0};
+    copy.imageExtent = {region.width, region.height, 1};
+    functions_.vkCmdCopyBufferToImage(upload_, space.Value().buffer, record->image,
+                                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    MipLayerBarriers(upload_, *record, record->committed, mipLevel, ResourceAccess::CopyDestination,
+                     true);
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> VulkanDevice::SubmitUploads() noexcept {
     auto owner = ownership_.Check();
     if (!owner) {

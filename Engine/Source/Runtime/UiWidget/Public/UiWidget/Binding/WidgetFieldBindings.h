@@ -10,10 +10,10 @@
 namespace rocks::ui {
 
 // 화면/컨트롤러가 소유하는 변경 통지 바인딩 묶음이다(Docs/Design/UiToolkit 40장 — UE UMG MVVM의
-// FieldNotify 구독). 원천 객체의 Notify 필드 통지(ObjectRegistry::TrySubscribe — 변경 통지 CN1)를
+// FieldNotify 구독). 소스 객체의 Notify 필드 통지(ObjectRegistry::TrySubscribe — 변경 통지 CN1)를
 // 구독해, 등록 때 한 번과 그 필드가 바뀌었을 수 있을 때 경로를 읽어 대상 setter에 넘긴다. 경로는
 // 등록 때 FieldId·배열 인덱스·Map 키로 해석하고 구독은 경로의 첫 필드다. 첫 필드가 Notify가 아니면
-// 묶을 수 없다(InvalidArgument). 원천 쪽 알림은 원천이 낸다: 생성 setter·NotifyChanged·
+// 묶을 수 없다(InvalidArgument). 소스 쪽 알림은 소스가 낸다: 생성 setter·NotifyChanged·
 // SetAndNotify, 경로 쓰기(PathWrite — CN1b).
 //
 // 객체를 GC 루트로 만들지 않는다. ObjectRegistry가 이 묶음보다 오래 살아야 하며 소유 스레드의
@@ -30,7 +30,7 @@ namespace rocks::ui {
 //
 //   bindings.Unbind(bound.Value());
 //
-// 수명: 통지 안에서 setter가 이 묶음을 부숴도 된다(전달은 생존 표지를 보고 멈춘다). 원천이 파괴되면
+// 수명: 통지 안에서 setter가 이 묶음을 부숴도 된다(전달은 생존 마커를 보고 멈춘다). 소스가 파괴되면
 // 그 구독은 Registry에서 사라지고(CN-D11), 연결은 다음 Bind·SubscribeField 때 목록에서 정리된다.
 class ROCKS_UIWIDGET_API WidgetFieldBindings {
 public:
@@ -55,8 +55,12 @@ public:
                                              Setter setter) noexcept;
     // 구독 하나를 지운다(없으면 아무것도 하지 않는다).
     void Unbind(const FieldNotifyHandle& handle) noexcept;
-    // 원천이 살아 있는 구독 수다(시험·진단).
+    // 소스가 살아 있는 구독 수다(시험·진단).
     usize BindingCount() const noexcept;
+    // 이후 만드는 연결의 재진입 검사를 끈다. 기본은 적용 중 같은 연결이 다시 불리면
+    // CycleDetected(Warning)다. setter가 스스로 재귀를 막고 알리는 묶음(ViewModel 결합 guard —
+    // Docs/Design/UiToolkit/53-Ut6Completion/53.05-Uh1Design.ko.md 53.5.4절 8항)이 쓴다.
+    void AllowReentrantSetters() noexcept;
     ObjectRegistry& Registry() const noexcept;
 
 private:
@@ -65,13 +69,14 @@ private:
                                       ObjectHandle target, Setter setter, bool initial) noexcept;
     // 전달 실패를 처리한다(대상이 사라졌으면 구독을 지우고, 아니면 Warning).
     void HandleFailure(Connection& connection, ErrorCode error) noexcept;
-    // 원천이 더 살아 있지 않은 연결을 목록에서 뺀다(Registry 구독은 이미 사라졌다 — CN-D11).
+    // 소스가 더 살아 있지 않은 연결을 목록에서 뺀다(Registry 구독은 이미 사라졌다 — CN-D11).
     void PruneDead() noexcept;
     bool IsAlive(ObjectHandle object) const noexcept;
     ObjectRegistry& objects_;
     Array<SharedPtr<Connection>> connections_;
-    // 생존 표지다(통지 delegate가 약하게 잡는다 — 전달 중 묶음이 부서지면 멈춘다).
+    // 생존 마커다(통지 delegate가 약하게 잡는다 — 전달 중 묶음이 부서지면 멈춘다).
     SharedPtr<uint8> life_;
+    bool reentrantSetters_ = false;
 };
 
 // 생성 중인 위젯과 이미 공개된 위젯 모두 같은 타입 검사와 setter를 거친다.

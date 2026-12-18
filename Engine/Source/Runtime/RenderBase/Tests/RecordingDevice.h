@@ -53,6 +53,8 @@ public:
         WaitIdle,
         UpdateBuffer,
         UpdateTexture,
+        // value는 (mip << 32) | 원본 byte다. 사각형은 LastTextureRegion()이다.
+        UpdateTextureRegion,
         UploadFromStaging,
         RequestReadback,
         WriteTimestamp,
@@ -385,6 +387,9 @@ public:
                               Span<const uint8> data) noexcept override;
     Result<void> UpdateTexture(graphics::TextureHandle texture, uint32 mipLevel,
                                Span<const uint8> pixels) noexcept override;
+    Result<void> UpdateTextureRegion(graphics::TextureHandle texture, uint32 mipLevel,
+                                     const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
+                                     Span<const uint8> pixels) noexcept override;
     Result<graphics::GpuFencePoint> SubmitUploads() noexcept override;
     graphics::UploadStats UploadStatistics() const noexcept override;
     Result<graphics::StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
@@ -403,6 +408,15 @@ public:
     usize CollectTimestamps(Span<graphics::TimestampSample> out) noexcept override;
     Result<graphics::ClockCalibration>
     CalibrateClocks(graphics::QueueKind queue = graphics::QueueKind::Graphics) noexcept override;
+
+    // 마지막 UpdateTextureRegion의 사각형과 원본 행 간격이다(시험이 lane 전달을 확인한다).
+    graphics::TextureRegion2D LastTextureRegion() const noexcept {
+        return lastRegion_;
+    }
+
+    uint64 LastTextureRegionPitch() const noexcept {
+        return lastRegionPitch_;
+    }
 
     // readback이 돌려줄 byte 값이다(시험이 결과를 알아본다).
     void SetReadbackFill(uint8 value) noexcept {
@@ -844,6 +858,8 @@ private:
     CpuStaging stagingSource_;
     graphics::StagingPool staging_;
     uint8 readbackFill_ = 0;
+    graphics::TextureRegion2D lastRegion_{};
+    uint64 lastRegionPitch_ = 0;
     graphics::TimestampRing timestamps_;
     Array<uint64> timestampPool_;
     TickSource tickSource_;

@@ -250,6 +250,7 @@ inline constexpr GLenum GL_TEXTURE_SWIZZLE_B = 0x8E44;
 inline constexpr GLenum GL_TEXTURE_SWIZZLE_A = 0x8E45;
 inline constexpr GLenum GL_DEPTH_STENCIL_TEXTURE_MODE = 0x90EA;
 inline constexpr GLenum GL_UNPACK_ALIGNMENT = 0x0CF5;
+inline constexpr GLenum GL_UNPACK_ROW_LENGTH = 0x0CF2;
 inline constexpr GLenum GL_PACK_ALIGNMENT = 0x0D05;
 
 // --- framebuffer ---
