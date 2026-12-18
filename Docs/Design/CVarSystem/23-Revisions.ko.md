@@ -1,5 +1,6 @@
 ## 23. 개정 이력
 
+- 개정 24(2026-12-18): 24장 선 리뷰 반영 — 치트 판정 공개 함수 `CheatsAllowed(scope)`(Global AND 범위 — `Get(scope)`는 범위가 이기는 읽기라 쓰지 않는다), 객체 지정을 `obj.list` 출력과 왕복하는 `#slot:generation`·`<outermost>`·`<outermost>:<경로>`로, 동적 명령의 등록 즉시 게시·상태 모양·쓰는 곳별 동작 표, 더하기·빼기의 다른 스레드 Fatal(`BindCommand`와 같다), `Authority`의 역할 출처는 문맥 네트워크 역할, 가장 파생된 구체 `CheatSet`만 만들고 같은 함수는 한 번만 등록(CV8-D7), 대상 World 규칙의 실제 경우, 인자 표기(`Text`·따옴표·중첩 괄호)와 매개변수 상한, UE 대응 차이, 시험 경계.
 - 개정 23(2026-12-18): CVR8 상세 설계(24장) — 함수 지정자 `Cheat`·`Authority`·`Help`와 `FunctionSchema::help`, Config 동적 명령 처리기 쌓기(`AddCommandHandler`), `CheatSet`·`CheatSystem`, 인자 문법, 객체 콘솔 지정, 출시 규칙, 결정 CV8-D1–D6. 14.1·14.3·14.4절과 20절 CVR8 행을 24장에 맞췄다. 문서를 장별 폴더로 나눴다(내용 변경 없음).
 - 개정 22(2026-12-15): 7.1·10.1절 문맥 lane 묶음 `cvar::ContextLaneBinding`(명시 묶음이지만 그 문맥의 게시를 따라감, LIFO로 앞 lane의 최신 snapshot에 앞 깊이로 되돌림, 소유 스레드 전제 — RocksStrata 39장 ES4b 리뷰: 명시 `SnapshotBinding` 아래 Tryout Engine에서 동적 등록 변수가 같은 호출 안에서 보이지 않던 문제). `SnapshotBinding`도 앞 묶음이 lane이면 앞 깊이로 되돌린다.
 - 개정 21(2026-12-11): 14.5절 `cvar::ScopeValuesDiffer`는 값 없는 범위 노드를 건너뛴다(빈 범위의 생성·파괴는 바뀜이 아니다 — ScriptRuntime 21장 EI5d3b).

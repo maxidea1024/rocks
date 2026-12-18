@@ -54,7 +54,7 @@ public:
 | `obj.get <객체> <필드 경로>` | 필드 값 | `get` |
 | `obj.set <객체> <필드 경로> <값>` | 필드 쓰기(Cheat, 다음 Sync에 적용, struct 검증 hook 통과 필수) | `set` |
 
-- 객체 지정은 World 안 이름 경로 또는 객체 id(`#<slot>:<generation>`)다. 쓰기는 리플렉션 경로 쓰기의 검증(CV3의 struct 검증 hook)을 그대로 거친다. 명령 처리·출력 형식은 24.5절이다.
+- 객체 지정은 객체 id(`#<slot>:<generation>`), `<outermost 이름>`, `<outermost 이름>:<경로>`다(`obj.list` 출력과 왕복 — 24.5절). 쓰기는 리플렉션 경로 쓰기의 검증(CV3의 struct 검증 hook)을 그대로 거친다. 명령 처리·출력 형식은 24.5절이다.
 
 ### 14.5 Sparks·도구
 
