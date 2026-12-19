@@ -1273,8 +1273,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     };
     attachTranslationNotices(translationNotices, args.textService);
     attachTranslationNotices(previewTranslationNotices, args.previewTextService);
-    // 설정 화면의 미리보기 게임 언어 후보(8.4절 LZ5e2)다. 패널보다 먼저 만들어 나중에 부서진다.
-    const ShellPreviewCultureSource previewCultures(args.previewTextService);
+    // 설정 화면의 에디터 UI 언어·미리보기 게임 언어 후보(8.4절 LZ5e2·LZ5e5a3)다. 패널보다 먼저
+    // 만들어 나중에 부서진다.
+    const ShellCultureOptionSources cultureOptions(args.textService, args.previewTextService);
 
     // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6절). 집합보다 먼저 부서진다.
     ui::DockWindowController docks(allocator, windows);
@@ -1664,7 +1665,7 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
         return registered;
     }
 
-    // 지역·언어(게임 미리보기 언어 — Localization 8.4절 LZ3f3·LZ5e2)다.
+    // 지역·언어(에디터 UI 언어·게임 미리보기 언어 — Localization 8.4절 LZ3f3·LZ5e2·LZ5e5a2)다.
     return RegisterPreviewCultureSetting(context);
 }
 

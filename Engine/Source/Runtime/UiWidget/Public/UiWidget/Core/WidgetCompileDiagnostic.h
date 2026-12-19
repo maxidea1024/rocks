@@ -54,6 +54,10 @@ struct WidgetCompileDiagnostic {
     Guid widget{};
     Guid field{};
     String slot;
+    // RUI1020·RUI1021(WidgetTemplateLibrary)일 때 엔트리 사슬 끝의 원인 코드다 — 엔트리 에셋 자신의
+    // Compile 실패 코드(엔트리의 엔트리가 실패했으면 그 원인). 열기 실패·이벤트 카탈로그 대기처럼
+    // 코드 없는 실패와 그 밖의 코드는 None이다.
+    WidgetCompileDiagnosticCode entryCode = WidgetCompileDiagnosticCode::None;
 };
 
 } // namespace rocks::ui

@@ -71,6 +71,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::RegionAndLanguageSettings::editorLanguage",
+      "id": "e6e4d7cdbb1f40909aba157cf298cca4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage",
       "id": "edd089369eb049d7b624a05078cff074",
       "aliases": [],
@@ -85,8 +92,22 @@
     },
     {
       "kind": "function",
+      "name": "rocks::editor::EditorCultureOptions::EditorLanguages",
+      "id": "7e530af831df4971a5b09bcd4b606bf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::editor::PreviewCultureOptions::PreviewGameLanguages",
       "id": "97f461d8f24d434fbd497dcb9ceb536d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditorCultureOptions",
+      "id": "7ee80bac6aa34f8cab2b5e58956fd6c2",
       "aliases": [],
       "retired": false
     },
