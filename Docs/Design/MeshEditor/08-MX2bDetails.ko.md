@@ -134,6 +134,14 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 | `SetSectionInfo(table, lod, section, edit)` | 항목을 고친다. 없으면 정렬 자리에 넣고 고친다. 넣는 항목은 LOD 0 항목이 있으면 그 사본(`disabled` 거짓), 없으면 기본값에 `materialIndex = -1`이다(기본값 0을 그대로 넣으면 이름 대응이던 섹션이 슬롯 0으로 넘어간다 — 지금 천 편집과 같은 규칙, ClothingEditing.cpp 300–305행). `edit`가 바꾼 것이 없으면 넣지 않고 거짓을 돌려준다(`EditFields` 쓰기 함수 계약 — 바꾸지 않았으면 문서를 건드리지 않음). 천 편집의 `PrepareSectionDisable`·`CommitSectionDisable`이 이것을 쓴다 |
 | `ShiftSlotIndicesAfterRemove(table, lodMaterialMaps, resolved, removed)` | 슬롯 `removed`를 지운 뒤 섹션이 같은 슬롯을 쓰도록 번호를 고친다. `resolved`는 지우기 전 LOD마다 `ResolveSectionSlots` 결과다. 명시 번호(항목 `materialIndex`·`lodMaterialMap`)는 `removed`보다 크면 하나 줄이고, 같으면 -1(슬롯 대응으로 돌아감)로 둔다. 출처가 `Group`(묶음 번호 대체)이고 슬롯이 `removed`보다 큰 섹션에는 줄인 번호를 명시로 써 넣는다(스킨 메시는 `lodMaterialMap[section]` — -1로 늘림, 정적 메시는 `SetSectionInfo`로 항목 `materialIndex`). 출처가 `Name`인 섹션은 이름으로 다시 맞으므로 그대로다 |
 
+- 구현 기록(MX2b1 — `MeshTools/MeshSectionEditing.h`, 이동 커밋):
+  - 표의 함수 모양은 다음과 같이 정했다.
+    - `SetSectionInfo(table, lod, section, value) → Result<bool>`은 값을 받는다. 시작 값은 `SectionInfoForEdit(table, lod, section)`(위 표의 넣는 항목 규칙)이다. 템플릿 편집 함수 대신 값 둘로 나눴다. 넣기 용량을 미리 잡으면 실패하지 않는다. 천 편집 `PrepareSectionDisable`은 용량만 잡고, `CommitSectionDisable`은 이 둘을 부른다.
+    - `ResolveSectionSlots(groupSlotNames, slotNames, table, lod, lodMaterialMap, out)`은 원본 대신 묶음 슬롯 이름 목록을 받는다. 목록은 `ReadGroupSlotNames(source, out)`로 읽는다(상태 객체가 기억하는 목록과 같은 모양).
+    - 이름 비교는 `MatchMaterialSlot(groupSlotName, slotNames)`이다. 빌드 `BuildSections`도 이것을 쓴다(`MatchSlot` 지움).
+    - `ShiftSlotIndicesAfterRemove`는 정적·스킨 메시 overload(`mesh`, `resolved` — 원본 LOD 수만큼, `removed`) → `Result<bool>`이다. `resolved` 수가 다르면 InvalidArgument다.
+  - 쿠킹 `mesh_cook::ChooseSection`·`SectionChoice`·`FindSection`은 지우고 `ChooseSectionInfo`·`MeshSectionChoice`를 쓴다(쿠킹 키 byte 그대로).
+  - 시험 `MeshSectionEditing_*`(EngineTests `MeshSectionEditingTests.cpp`): `ChooseSectionInfo`, `SectionSourceOf`, `ResolveSectionSlotsMatchesBuild`, `SetSectionInfo`, `ShiftStaticSlots`, `ShiftSkeletalSlots`.
 - 사용 표(슬롯마다 쓰는 (LOD, 섹션) 목록 — UE `MaterialUsedMap`)는 Details 상태 객체가 원본 있는 LOD마다 `ResolveSectionSlots`로 만든다. 원본은 `SectionSourceOf`가 고른 `MeshSourceData`를 기존 함수로 연다.
 - 섹션 수는 원본 `polygonGroupCount`다. baked 원본이 있는 생성 LOD는 baked 원본이다(쿠킹과 같은 원본 — 5장 3.2절 8).
 - 원본을 매번 열지 않는다. 상태 객체는 LOD마다 묶음 슬롯 이름 목록(`MaterialSlotName` 값)을 원본 정체(BulkDataRef 해시)를 키로 기억하고, revision마다 표 계산(`ResolveSectionSlots`의 이름 비교 단계는 기억한 목록으로)만 다시 한다. 그래서 이름 바꾸기·머티리얼 바꾸기는 원본을 열지 않는다. 원본 정체가 바뀐 LOD(재임포트·LOD 적용)만 다시 연다.
