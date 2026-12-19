@@ -1079,6 +1079,168 @@ TEST(ConstructionContext_AssignReferencesGrowthIsAtomicAndReentrancyIsBusy) {
     CHECK(allocator.backing.Stats().liveAllocations == 0);
 }
 
+// AssignReferences(live 통째 교체): 순서대로 바꾸고 null을 정규화한다. 대상 하나라도 틀리면
+// (TypeMismatch·StaleHandle·owner 밖 배열) 내용이 그대로다. 용량 안의 교체·같은 배열의 View()는
+// 할당하지 않고, 성장 할당 실패는 OutOfMemory·불변, 성장 중 재진입은 Busy(처리 표시)다. 빠진 대상은
+// 회수되고 남은 대상은 산다.
+TEST(ObjectRefArray_AssignReferencesIsAllOrNothing) {
+    HookAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterAll(types));
+        ObjectRegistry objects(allocator, types, {0x4352, 12});
+        const auto access = objects.OwnerAccess();
+        auto holder = objects.NewObject<Holder>(access, NativeTypeIdOf<Holder>());
+        auto other = objects.NewObject<OtherItem>(access, NativeTypeIdOf<OtherItem>());
+        auto live = objects.NewObject<Holder>(access, NativeTypeIdOf<Holder>());
+        auto victim = objects.NewObject<Item>(access, NativeTypeIdOf<Item>());
+        REQUIRE(holder && other && live && victim);
+        REQUIRE(objects.RequestDestroy(access, victim.Value().Handle()));
+        const ObjectHandle owner = holder.Value().Handle();
+        RootRef<Item> items[4];
+        for (RootRef<Item>& root : items) {
+            auto created = objects.NewObject<Item>(access, NativeTypeIdOf<Item>());
+            REQUIRE(created);
+            root = Move(created.Value());
+        }
+
+        auto borrowed = objects.Resolve<Holder>(access, owner);
+        REQUIRE(borrowed);
+        Holder* pointer = Get(borrowed.Value());
+        REQUIRE(pointer != nullptr);
+        const ObjectHandle first[] = {items[0].Handle(), items[1].Handle()};
+        REQUIRE(objects.AssignReferences(access, owner, pointer->items, first));
+        CHECK(pointer->items.Size() == 2 && pointer->items[0] == items[0].Handle() &&
+              pointer->items[1] == items[1].Handle());
+
+        // 용량 안의 교체와 같은 배열의 View()는 할당하지 않는다.
+        allocator.ResetCounts();
+        const ObjectHandle swapped[] = {items[1].Handle(), items[0].Handle()};
+        REQUIRE(objects.AssignReferences(access, owner, pointer->items, swapped));
+        REQUIRE(objects.AssignReferences(access, owner, pointer->items, pointer->items.View()));
+        CHECK(allocator.refArrays == 0);
+        CHECK(pointer->items.Size() == 2 && pointer->items[0] == items[1].Handle() &&
+              pointer->items[1] == items[0].Handle());
+
+        // 대상 하나라도 틀리면 불변이다.
+        const ObjectHandle mismatched[] = {items[2].Handle(), other.Value().Handle()};
+        const ObjectHandle stale[] = {items[2].Handle(), victim.Value().Handle()};
+        CHECK(ErrorOf(objects.AssignReferences(access, owner, pointer->items, mismatched)) ==
+              ErrorCode::TypeMismatch);
+        CHECK(ErrorOf(objects.AssignReferences(access, owner, pointer->items, stale)) ==
+              ErrorCode::StaleHandle);
+        ObjectRefArray<Item> local(allocator);
+        CHECK(ErrorOf(objects.AssignReferences(access, owner, local, first)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(pointer->items.Size() == 2 && pointer->items[0] == items[1].Handle() &&
+              pointer->items[1] == items[0].Handle());
+
+        // 성장: 할당 실패는 OutOfMemory·불변, 할당 중 재진입은 Busy, 비정규 null은 정규화한다.
+        const ObjectHandle registryZero{0, 5, 7};
+        const ObjectHandle grown[] = {items[3].Handle(), registryZero, items[2].Handle(),
+                                      items[0].Handle()};
+        allocator.FailContainerAllocation(1);
+        CHECK(ErrorOf(objects.AssignReferences(access, owner, pointer->items, grown)) ==
+              ErrorCode::OutOfMemory);
+        allocator.FailContainerAllocation(0);
+        CHECK(pointer->items.Size() == 2 && pointer->items[0] == items[1].Handle());
+        {
+            auto liveBorrowed = objects.Resolve<Holder>(access, live.Value().Handle());
+            REQUIRE(liveBorrowed);
+            StagedReentry probe;
+            probe.objects = &objects;
+            probe.liveOwner = live.Value().Handle();
+            probe.liveHolder = Get(liveBorrowed.Value());
+            probe.target = items[3].Handle();
+            probe.root = &items[3];
+            allocator.Arm(RefArrayTag, ReenterDuringStagedGrowth, &probe);
+            REQUIRE(objects.AssignReferences(access, owner, pointer->items, grown));
+            CHECK(allocator.hook == nullptr);
+            CHECK(probe.resolved == ErrorCode::Busy && probe.added == ErrorCode::Busy &&
+                  probe.cloned == ErrorCode::Busy);
+            CHECK(probe.liveHolder->items.IsEmpty());
+        }
+
+        REQUIRE(pointer->items.Size() == 4);
+        CHECK(pointer->items[0] == items[3].Handle() && pointer->items[1] == ObjectHandle{} &&
+              pointer->items[2] == items[2].Handle() && pointer->items[3] == items[0].Handle());
+
+        // 빠진 대상은 회수되고 남은 대상은 산다.
+        const ObjectHandle kept[] = {items[2].Handle()};
+        REQUIRE(objects.AssignReferences(access, owner, pointer->items, kept));
+        const ObjectHandle survivor = items[2].Handle();
+        const ObjectHandle dropped = items[3].Handle();
+        borrowed.Value().Reset();
+        for (RootRef<Item>& root : items) {
+            root.Reset();
+        }
+
+        other.Value().Reset();
+        victim.Value().Reset();
+        REQUIRE(objects.Collect(access));
+        CHECK(IsAlive(objects, survivor));
+        CHECK(!IsAlive(objects, dropped));
+        // Borrow 없는 owner는 InvalidArgument다.
+        CHECK(ErrorOf(objects.AssignReferences(access, owner, pointer->items, kept)) ==
+              ErrorCode::InvalidArgument);
+        holder.Value().Reset();
+        live.Value().Reset();
+        REQUIRE(objects.Collect(access));
+        CHECK(objects.Stats().liveObjects == 0);
+    }
+
+    CHECK(allocator.backing.Stats().liveAllocations == 0);
+}
+
+// Marking 중 AssignReferences로 넣은 white 대상은 shade된다(삽입 장벽): 바로 다시 빼도 이번
+// cycle을 넘기고 다음 수집에서 회수된다.
+TEST(ObjectRefArray_AssignReferencesShadesDuringMarking) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterAll(types));
+        ObjectRegistry objects(allocator, types, {0x4352, 13});
+        const auto access = objects.OwnerAccess();
+        RootRef<Holder> padding[3];
+        for (RootRef<Holder>& root : padding) {
+            auto created = objects.NewObject<Holder>(access, NativeTypeIdOf<Holder>());
+            REQUIRE(created);
+            root = Move(created.Value());
+        }
+
+        auto holder = objects.NewObject<Holder>(access, NativeTypeIdOf<Holder>());
+        REQUIRE(holder);
+        const ObjectHandle owner = holder.Value().Handle();
+        const ObjectHandle white = Unrooted(objects);
+        REQUIRE(objects.BeginCollection(access));
+        REQUIRE(StepOnce(objects));
+        REQUIRE(objects.CollectionPhase() == GcPhase::Marking);
+        {
+            auto borrowed = objects.Resolve<Holder>(access, owner);
+            REQUIRE(borrowed);
+            Holder* pointer = Get(borrowed.Value());
+            const ObjectHandle targets[] = {white};
+            REQUIRE(objects.AssignReferences(access, owner, pointer->items, targets));
+            REQUIRE(objects.AssignReferences(access, owner, pointer->items,
+                                             Span<const ObjectHandle>()));
+        }
+
+        REQUIRE(FinishCollection(objects));
+        CHECK(IsAlive(objects, white));
+        REQUIRE(objects.Collect(access));
+        CHECK(!IsAlive(objects, white));
+        holder.Value().Reset();
+        for (RootRef<Holder>& padded : padding) {
+            padded.Reset();
+        }
+
+        REQUIRE(objects.Collect(access));
+        CHECK(objects.Stats().liveObjects == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 TEST(ConstructionContext_AssignReferencesShadesAliveTargetsBetweenSlices) {
     // slice 사이 Marking에서 staged 배열에 넣은 생존 대상은 바로 shade된다: Commit 뒤 owner가
     // 스캔되기 전에 원소를 지워도 이번 cycle에서 회수되지 않는다(다음 수집에서 회수된다).

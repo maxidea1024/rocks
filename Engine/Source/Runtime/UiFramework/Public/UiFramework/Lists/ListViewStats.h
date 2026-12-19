@@ -18,6 +18,9 @@ struct ListViewStats {
     uint64 itemRefreshes = 0;
     // RefreshItems 뒤 같은 키라 다시 묶지 않고 남긴 행 수다.
     uint64 rowsKept = 0;
+    // RefreshItems 뒤 남긴 행 중 순서가 바뀌어 자식 자리를 옮긴 행 수다(떼지 않고 옮긴다 — 초점·
+    // 입력 상태가 남는다).
+    uint64 rowsMoved = 0;
     // 잰 높이 모드의 위치 누적 트리 다시 만들기 수다(항목 수에 비례 — RebuildTops). 스크롤·새로
     // 잰 높이는 트리를 고칠 뿐 다시 만들지 않는다.
     uint64 topRebuilds = 0;

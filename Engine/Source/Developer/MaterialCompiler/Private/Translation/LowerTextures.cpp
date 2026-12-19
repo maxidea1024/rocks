@@ -1437,14 +1437,13 @@ Result<void> LowerAntialiasedTextureMask(LoweringContext& context) noexcept {
 
     if (settings.texture == Guid{}) {
         return context.Error(MaterialDiagnosticCode::MissingInput, StringView(),
-                             "UMaterialExpressionAntialiasedTextureMask> Missing input texture");
+                             "AntialiasedTextureMask> Missing input texture");
     }
 
     const MaterialTextureFacts* known = context.FindTexture(settings.texture);
     if (known != nullptr && known->virtualTexture) {
-        return context.Error(
-            MaterialDiagnosticCode::UnsupportedCapability, StringView(),
-            "UMaterialExpressionAntialiasedTextureMask> Virtual textures are not supported");
+        return context.Error(MaterialDiagnosticCode::UnsupportedCapability, StringView(),
+                             "AntialiasedTextureMask> Virtual textures are not supported");
     }
 
     // AA 마스크 전용 TextureIsValid(UE ME:19614–19628 — 가상·외부 금지, Texture2D만).

@@ -1,0 +1,53 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Result.h>
+#include <MeshSource/MeshSourceTypes.h>
+#include <MeshTools/StaticMeshBuilder.h>
+
+namespace rocks {
+
+class NamePool;
+class Package;
+class PackageBulkSource;
+class StaticMesh;
+
+// 정적 메시의 굽기 LOD 자료를 빌드한다(Docs/Design/Ignis 14.8.4절 — 정적 조명 굽기 추출). out에
+// 쿠킹 LOD마다 빌드 결과 하나를 쿠킹 LOD 순서로 담는다. 쿠킹과 같은 LOD 입력 선택(생성 LOD의 baked
+// 원본, 원본 없는 LOD 빼기)·섹션 정보·빌드 설정을 쓰므로 LOD 번호·정점·라이트맵 UV가 쿠킹 결과와
+// 같다. 빌드 설정이 useFullPrecisionUVs 거짓이면 쿠킹이 UV를 half로 저장하므로 모든 UV 채널을 같은
+// 반올림(float → half → float)으로 낮춘다(굽기와 런타임이 같은 UV를 본다 — 14.7.4절 끝).
+//
+// 인자:
+// - mesh: 에디터에서 연 정적 메시(원본 LOD가 있어야 한다).
+// - package: mesh를 담은 패키지다. 원본 bulk를 이 패키지에서 읽는다.
+// - names: mesh를 담은 Registry의 Name pool이다(슬롯 이름·속성 이름).
+// - out: 성공하면 통째로 바뀐다. 실패하면 그대로다.
+// - failure: 실패하면 원본 읽기·빌드 진단을 채운다(없으면 null). failedLod: 실패한 쿠킹 LOD 번호다.
+//
+// 오류: 쿠킹 LOD가 없음 InvalidArgument(원본 LOD가 모두 비었다), 원본 읽기·빌드 실패는 그
+// 오류(MeshSource::Load·BuildStaticMeshLod), 할당 실패 OutOfMemory.
+//
+// 예:
+//   Array<StaticMeshBuildResult> lods(allocator);
+//   if (auto built = BuildStaticMeshBakeLods(mesh, package, *registry.Names(), lods); !built) {
+//       return built;
+//   }
+//
+// 스레드: package·mesh를 읽기만 한다(그 Registry 소유 스레드에서 부른다 — MeshSource::Load).
+ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh,
+                                                         const Package& package, NamePool& names,
+                                                         Array<StaticMeshBuildResult>& out,
+                                                         MeshDiagnostic* failure = nullptr,
+                                                         uint32* failedLod = nullptr) noexcept;
+
+// 같은 빌드를 패키지 대신 bulk 원본에서 읽는다(쿠킹 처리기와 같은 원본 — 시험·도구). 규칙·오류는
+// 위와 같고 원본 읽기 오류는 MeshSource::Load(PackageBulkSource) 것이다. 스레드: bulk 원본을 쓰는
+// 스레드에서 부른다.
+ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh,
+                                                         PackageBulkSource& bulk, NamePool& names,
+                                                         Array<StaticMeshBuildResult>& out,
+                                                         MeshDiagnostic* failure = nullptr,
+                                                         uint32* failedLod = nullptr) noexcept;
+
+} // namespace rocks

@@ -1,15 +1,26 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/InspectorTargets.h>
 #include <Localization/Loc.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
+#include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
 
 // 클래스 배치 함수가 받는 작성기다(Docs/Design/RocksStrata 29장 STD112·ST6d 세부 2 — UE
 // IDetailLayoutBuilder). 등록부는 InspectorClassLayout.h다.
+namespace rocks::ui {
+
+class Element;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
 
 // 범주 정렬 우선순위다(UE ECategoryPriority와 같은 순서 — 앞이 먼저 보인다). 지정하지 않은 범주는
@@ -30,6 +41,99 @@ inline constexpr usize InspectorMaxLayoutEdits = 256;
 // 3).
 inline constexpr usize InspectorMaxObjectSections = 8;
 inline constexpr usize InspectorMaxSectionRows = 16;
+
+// 짓기 한 번의 사용자 정의 행 수(묶음 자식 포함)·묶음 수 상한이다(29장 ST6d 세부 6 ST6d4 — 넘으면
+// CapacityExceeded). 행 상한은 LOD 8 × 섹션 64를 넘는다.
+inline constexpr usize InspectorMaxCustomRows = 1024;
+inline constexpr usize InspectorMaxCustomGroups = 64;
+
+// 보기 하나의 인스턴스 배치 수 상한이다(29장 ST6d4 — InspectorViewArgs::instanceLayouts).
+inline constexpr usize InspectorMaxInstanceLayouts = 16;
+
+// 사용자 정의 행 칸 공장이다(UE FDetailWidgetRow NameContent·ValueContent·WholeRowContent). 격자가
+// 행을 묶을 때마다 부른다(가상화로 여러 번 — 지금 상태로 새 요소를 만든다). 빈 SharedPtr은 오류가
+// 아니면 InvalidArgument로 다룬다(값 칸·한 행 전체). allocator는 격자 allocator다.
+using InspectorRowFactory = Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>;
+
+// 사용자 정의 행이다(29장 ST6d4 — UE IDetailCategoryBuilder::AddCustomRow). tag는 범주(묶음 자식은
+// 그 묶음) 안에서 유일한 행 이름(UE RowTag — persistId "{기준 타입}/{범주}/{tag}", '/' 없음, 같은
+// 범주 필드 도구 이름과 겹치면 짓기가 Warning)이다. name은 표시·검색·접근성 이름(필수 — 한 행
+// 전체 행도), filterText는 검색 글자다(둘 다 Loc — 번역되는 표시 문구, 검색은 filterText 원문).
+// makeWholeRow가 있으면 이름·값 칸 대신 한 행 전체다. 없으면 makeValue가 필수이고 makeName이 비면
+// 기본 이름 칸 (name)이다. visible·enabled(비면 참)는 짓기와 다시 읽기(revision 통지)마다 묻는다 —
+// 보임이 바뀌면 다시 짓고 활성만 바뀌면 행 상태만 고친다. copy·paste(비면 메뉴 없음)·canPaste(비면
+// paste가 있으면 참)는 행 메뉴·Shift 누름 복사·붙여넣기다. 사용자 정의 행에는 되돌리기·편집 조건이
+// 없다. 값은 Inspector가 모른다 — 요소 안 값 갱신은 배치 주인이 자기 문서 구독으로 한다. delegate는
+// 보기가 놓일 때까지 불릴 수 있다(잡은 상태의 수명은 배치 주인 몫 — 인스턴스 배치).
+//
+// 사용 예(섹션 행 — 이름 칸은 기본, 값 칸은 콤보):
+//   InspectorCustomRow row;
+//   row.tag = "Section0";
+//   row.name = Loc("MeshEditor.Details.Section", "Section 0");
+//   row.filterText = Loc("MeshEditor.Details.SectionFilter", "Section");
+//   row.makeValue = InspectorRowFactory::CreateRaw(this, &MeshDetailsLayout::MakeSectionValue0);
+//   if (auto added = layout.AddCustomRow("LOD0", Move(row)); !added) { return added; }
+struct InspectorCustomRow {
+    StringView tag{};
+    Text name{};
+    Text filterText{};
+    bool advanced = false;
+    Optional<ui::PropertyGridValueWidth> valueWidth{};
+    InspectorRowFactory makeName{};
+    InspectorRowFactory makeValue{};
+    InspectorRowFactory makeWholeRow{};
+    Delegate<bool()> visible{};
+    Delegate<bool()> enabled{};
+    Delegate<void()> copy{};
+    Delegate<void()> paste{};
+    Delegate<bool()> canPaste{};
+};
+
+// 사용자 정의 묶음이다(29장 ST6d4 — UE IDetailCategoryBuilder::AddCustomBuilder 한 단계). 머리 행은
+// 격자 Group 항목이라 이름 칸만 있고(값 칸 없음 — UiToolkit 35장), makeWholeRow가 있으면 머리가 한
+// 행 전체다. name은 필수다. rows는 자식 행이다(성공하면 기록이 원소의 delegate·Text를 옮긴다 —
+// tag는 남는다). 묶음 안 묶음은 없다. 처음에는 펼쳐 있고 initiallyCollapsed면 접힌다(펼침 기억이
+// 있으면 그것).
+struct InspectorCustomGroup {
+    StringView tag{};
+    Text name{};
+    Text filterText{};
+    bool advanced = false;
+    bool initiallyCollapsed = false;
+    InspectorRowFactory makeWholeRow{};
+    Span<InspectorCustomRow> rows{};
+};
+
+// 보기 원본이 쥐는 다시 짓기 신호다(공개 API 아님 — InspectorRefreshRequest가 약하게 가리킨다,
+// 원본이 놓이면 함께 사라진다).
+struct InspectorRefreshSignal {
+    Delegate<void()> request{};
+};
+
+// 보기 다시 짓기 요청이다(29장 ST6d4 — UE IDetailLayoutBuilder::ForceRefreshDetails). 배치 주인이
+// 값으로 쥔다. Request는 다음 프레임에 같은 대상으로 다시 짓는다(화면 트리 밖이면 바로). 보기가
+// 없어졌거나 빈 요청이면 아무 일도 없다. 행 안 콜백에서 불러도 된다(짓기를 미룬다). 소유 스레드
+// 전용이다.
+//
+// 사용 예:
+//   refresh_ = layout.RefreshRequest();   // 배치 함수 안
+//   ...
+//   refresh_.Request();                   // LOD 수가 바뀐 뒤
+class ROCKS_INSPECTOR_API InspectorRefreshRequest {
+public:
+    InspectorRefreshRequest() noexcept = default;
+    explicit InspectorRefreshRequest(WeakPtr<InspectorRefreshSignal> signal) noexcept
+        : signal_(Move(signal)) {
+    }
+
+    void Request() const noexcept;
+
+    // 요청이 닿을 보기가 아직 있는지다.
+    bool IsLive() const noexcept;
+
+private:
+    WeakPtr<InspectorRefreshSignal> signal_;
+};
 
 // 객체 구획 행 하나다: 구획 필드(struct)의 멤버 도구 이름과 행 이름(UE FComponentTransformDetails의
 // "Location" 같은 이름 — Transaction 제목 "Set {이름}"·"Reset {이름}"에도 쓴다). name은 코드
@@ -81,8 +185,9 @@ public:
     // (UE IDetailLayoutBuilder::EditCategory). displayName이 비지 않으면 그 범주 행 이름이다(UE
     // NewLocalizedDisplayName — 리플렉션 필드가 없는 레이아웃 범주는 CategoryText가 수집되지
     // 않으므로 Loc을 준다, Docs/Design/Localization 6.2절 LZ5a3d). 비우면 범주 메타데이터 Text다.
-    // name은 식별자(범주 경로)다. 그 범주 행이 없으면 아무 일도 없다. 오류: 빈 이름
-    // InvalidArgument, 기록 상한 CapacityExceeded, 할당 실패.
+    // name은 식별자(범주 경로)다. 그 범주에 필드·구획 행이 없고 사용자 정의 행·묶음도 없으면
+    // 아무 일도 없다(사용자 정의 행만 있는 새 범주는 이 이름을 쓰고, 비었으면 name 그대로 보이며
+    // Warning — 29장 ST6d4). 오류: 빈 이름 InvalidArgument, 기록 상한 CapacityExceeded, 할당 실패.
     //
     // 사용 예:
     //   layout.EditCategory("Transform", InspectorCategoryPriority::Transform,
@@ -109,6 +214,35 @@ public:
     // InvalidArgument, objects가 InspectorMaxTargets 넘음·구획 수·행 수 상한 CapacityExceeded,
     // 할당 실패.
     Result<void> AddObjectSection(const InspectorObjectSection& section) noexcept;
+    // 맨 위 범주 순서를 정한다(UE SortCategories — 29장 ST6d4): 나열한 범주를 그 순서로 맨 앞에,
+    // 나머지는 지금 규칙(우선순위 → 처음 나온 순서)대로 뒤에 둔다. 없는 이름은 무시한다. 여러
+    // 번이면 마지막 기록이 이긴다. 오류: 빈 이름 InvalidArgument, 기록 상한 CapacityExceeded, 할당
+    // 실패.
+    //
+    // 사용 예:
+    //   const StringView order[] = {"Material Slots", "LODCustomMode", "LOD0", "Clothing"};
+    //   layout.SortCategories(order);
+    Result<void> SortCategories(Span<const StringView> names) noexcept;
+    // category(맨 위 범주 이름 — '|' 없음)에 사용자 정의 행을 더한다(row의 delegate를 옮긴다). 범주
+    // 안 순서는 객체 구획 → 사용자 정의 행·묶음(기록 순서) → 필드 행이다. 오류: 빈 category·tag·
+    // name, category의 '|'·tag의 '/', makeValue와 makeWholeRow가 모두 없음 InvalidArgument, 같은
+    // 범주 같은 tag AlreadyExists, 상한 CapacityExceeded, 할당 실패(실패하면 row는 그대로다).
+    Result<void> AddCustomRow(StringView category, InspectorCustomRow&& row) noexcept;
+    // category에 사용자 정의 묶음을 더한다(group.rows 원소를 옮긴다). 자식 tag는 묶음 안에서
+    // 유일하다. 오류: AddCustomRow 규칙(묶음 머리·자식 모두 — 머리는 칸 공장이 없어도 된다), 같은
+    // 범주 같은 tag·묶음 안 같은 자식 tag AlreadyExists, 행·묶음 상한 CapacityExceeded, 할당
+    // 실패(실패하면 아무것도 기록하지 않는다 — 옮기기 전에 검사한다).
+    Result<void> AddCustomGroup(StringView category, InspectorCustomGroup&& group) noexcept;
+    // 이 보기의 다시 짓기 요청이다(원본이 신호를 주지 않았으면 빈 요청 — Request가 아무것도 하지
+    // 않는다).
+    InspectorRefreshRequest RefreshRequest() const noexcept {
+        return InspectorRefreshRequest(refreshSignal_);
+    }
+
+    // 원본이 짓기 전에 부른다(배치 함수가 부르지 않는다).
+    void SetRefreshSignal(WeakPtr<InspectorRefreshSignal> signal) noexcept {
+        refreshSignal_ = Move(signal);
+    }
 
     const TypeLease& BaseType() const noexcept {
         return base_;
@@ -159,15 +293,42 @@ public:
         return sections_.View();
     }
 
+    // 기록한 사용자 정의 행·묶음이다(짓는 쪽 읽기 — 기록 순서, 묶음 바로 뒤에 그 자식이 parent로
+    // 묶음 번호를 가리킨다). 원본은 짓기 전에 TakeCustoms로 자기 저장소로 옮긴다(delegate가 보기
+    // 수명만큼 산다 — 배치 함수는 부르지 않는다).
+    struct Custom {
+        String category;
+        String tag;
+        // 묶음 자식이면 묶음 기록 번호다(맨 위면 NoCustomParent).
+        uint32 parent = NoCustomParent;
+        bool group = false;
+        bool initiallyCollapsed = false;
+        InspectorCustomRow row{};
+    };
+
+    static constexpr uint32 NoCustomParent = NumericLimits<uint32>::Max();
+
+    // 기록을 out 끝으로 옮기고 비운다(원본이 짓기 전에 — 오류: 할당 실패, 그때 기록은 그대로다).
+    Result<void> TakeCustoms(Array<Custom>& out) noexcept;
+
+    Span<const Custom> Customs() const noexcept {
+        return customs_.View();
+    }
+
+    // SortCategories의 마지막 기록이다(없으면 빈 배열 — 다음 기록·Rollback까지 유효하다).
+    Result<void> SortedCategories(Array<StringView>& out) const noexcept;
+
     // 지금까지의 기록 위치다. Rollback(mark)은 그 뒤 기록을 버린다(배치 함수 하나가 실패하면 그
     // 함수 기록만 버린다 — 범주·숨김·구획 모두).
     struct Marker {
         usize edits = 0;
         usize sections = 0;
+        usize customs = 0;
     };
 
     Marker Mark() const noexcept {
-        return Marker{.edits = edits_.Size(), .sections = sections_.Size()};
+        return Marker{
+            .edits = edits_.Size(), .sections = sections_.Size(), .customs = customs_.Size()};
     }
 
     void Rollback(Marker mark) noexcept;
@@ -177,7 +338,10 @@ private:
         Category,
         HiddenCategory,
         HiddenField,
-        FieldClass
+        FieldClass,
+        // SortCategories 한 번의 시작(이름 없음)과 그 이름들이다.
+        SortStart,
+        SortedCategory
     };
 
     struct Edit {
@@ -192,6 +356,14 @@ private:
 
     Result<void> Record(EditKind kind, StringView name, InspectorCategoryPriority priority,
                         Text displayName, TypeId type = {}) noexcept;
+    // 행 하나를 검사한다(빈·'/' 든 tag, 빈 name, 칸 공장 없음(needsFactory) InvalidArgument).
+    static Result<void> CheckCustomRow(const InspectorCustomRow& row, bool needsFactory) noexcept;
+    // 사용자 정의 기록의 범주 이름 검사다(빈 이름·'|' InvalidArgument).
+    static Result<void> CheckCustomCategory(StringView category) noexcept;
+    // 맨 위 사용자 정의 기록에 category·tag가 있는지다.
+    bool HasTopCustom(StringView category, StringView tag) const noexcept;
+    usize CustomRowCount() const noexcept;
+    usize CustomGroupCount() const noexcept;
 
     Allocator& allocator_;
     const TypeLease& base_;
@@ -200,6 +372,8 @@ private:
     const ObjectAccessContext& access_;
     Array<Edit> edits_;
     Array<Section> sections_;
+    Array<Custom> customs_;
+    WeakPtr<InspectorRefreshSignal> refreshSignal_;
 };
 
 } // namespace rocks::editor

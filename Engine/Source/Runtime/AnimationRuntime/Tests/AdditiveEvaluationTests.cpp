@@ -11,7 +11,7 @@
 #include <TestSupport/MathTestSupport.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // AR4b 시험이다(Docs/Design/AnimationRuntime 7.6.5절): additive 클립 유효성·기준 시간·pose·root
 // motion.

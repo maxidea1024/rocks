@@ -9,7 +9,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // AR4c 시험이다(Docs/Design/AnimationRuntime 7.7.5절): 커브 묶음·연산·클립·additive 커브.
 namespace rocks::test {

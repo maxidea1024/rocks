@@ -66,7 +66,7 @@ Result<void> OperatorReport(LoweringContext& context, StringView message) noexce
 Result<void> OperatorNotAllowed(LoweringContext& context, StringView name, uint16 flows) noexcept {
     SystemAllocator scratch;
     String message(scratch);
-    if (auto appended = message.TryAppend("Substrate error: Operator "); !appended) {
+    if (auto appended = message.TryAppend("Surface error: Operator "); !appended) {
         return appended;
     }
 
@@ -162,15 +162,14 @@ Result<void> LowerSurfaceOperator(LoweringContext& context,
     // Decal은 뿌리여야 하고(MES:1931–1950), SingleLayerWater는 섞지 못한다(MES:2368–2375).
     if ((flow & SurfaceFlowBit(SurfaceFlow::Decal)) != 0) {
         return OperatorReport(context,
-                              "Substrate Convert To Decal node must be the root of a parameter "
-                              "blending sub tree: no more Substrate operations can be applied a "
-                              "over its output.");
+                              "Surface To Decal node must be the root of a parameter blending "
+                              "sub tree: no more surface operations can be applied over its "
+                              "output.");
     }
 
     if ((flow & SurfaceFlowBit(SurfaceFlow::SingleLayerWater)) != 0) {
         return OperatorReport(
-            context,
-            "Substrate SingleLayerWater BSDF node cannot be used with parameter blending.");
+            context, "Surface Single Layer Water node cannot be used with parameter blending.");
     }
 
     const uint16 refused = static_cast<uint16>((flow & ~shape.allowed) | dedicated);

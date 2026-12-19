@@ -11,6 +11,9 @@
 // 숨김을 정한다.
 namespace rocks::editor {
 
+// EditorFramework/Shell/AssetDetailsLayout.h다(보기 하나의 배치 — 29장 ST6d4).
+struct InspectorInstanceLayout;
+
 // 등록부 하나가 받는 배치 함수 수의 상한이다(넘으면 CapacityExceeded).
 inline constexpr usize InspectorMaxClassLayouts = 1024;
 
@@ -48,10 +51,12 @@ public:
         return entries_.Size();
     }
 
-    // layout의 기준 타입 조상부터 자신까지(부모 배치 먼저 — UE와 같다) 등록된 함수를 부른다. 함수
-    // 오류는 그 기록을 버리고 Warning이다(타입 도구 이름·owner·오류). 오류: 조상 타입 조회 오류,
-    // 할당 실패.
-    Result<void> Apply(InspectorLayoutBuilder& layout, TypeRegistry& types) const noexcept;
+    // layout의 기준 타입 조상부터 자신까지(부모 배치 먼저 — UE와 같다) 등록된 함수를 부른다.
+    // instances(보기 하나의 인스턴스 배치 — 29장 ST6d4)에 그 타입이 있으면 등록된 함수 대신 그것을
+    // 부른다(UE DetailLayoutHelpers — 인스턴스 배치가 먼저). 함수 오류는 그 기록을 버리고
+    // Warning이다(타입 도구 이름·owner·오류). 오류: 조상 타입 조회 오류, 할당 실패.
+    Result<void> Apply(InspectorLayoutBuilder& layout, TypeRegistry& types,
+                       Span<const InspectorInstanceLayout> instances = {}) const noexcept;
 
 private:
     struct Entry {

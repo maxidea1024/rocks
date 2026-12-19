@@ -38,12 +38,17 @@
 | IGD28 | 라이트맵 굽기 시험의 기본 장면은 Cornell box 레벨이다(13.3.1절 — 사용자 결정 2026-12-18 "라이트맵 빌드 테스트는 코넬 박스 형태로 구성한다음해"). 시험은 광원·이동성·칸막이 같은 변형만 더한다 | 시험마다 따로 만든 장면: 결과를 서로 대조하기 어렵고 다중 반사·색 번짐이 드러나지 않는 장면이 섞인다. 식 정답 장면(white furnace·평면)은 정답 계산을 위해 따로 둔다 |
 | IGD29 | 라이트맵 UV 검사기는 굽기가 실제로 읽는 채널(제약을 적용한 `lightMapCoordinateIndex`)을 검사한다(14.7.4절) | UE 일괄 보고 `CheckLightMapUVs`처럼 좌표 번호 0 이하·채널 둘 이상이면 1을 검사: 굽기 보고에 굽기가 쓰지 않는 채널의 결과가 들어간다(UE Lightmass도 `LightMapCoordinateIndex`를 쓴다) |
 | IGD30 | UE `FLayoutUV` 결과와의 chart 수·면적 비 대조는 IG-U(13.9절)에서 한다. IG2는 해석 가능한 입력(평면·상자·원통·격자)으로 배치 규칙을 확인한다(14.7.5절) | IG2에서 대조: UE가 만든 라이트맵 UV를 담은 교환 묶음이 아직 없어 대조 기준이 없다 |
-| IGD31 | 굽기 설정 형(`LightBakeWorldSettings`·enum·범위 검사)은 새 런타임 모듈 `StaticLightingTypes`(Core·CoreTypeBindings만)에 두고 World와 `StaticLighting`이 함께 쓴다(14.8.1절) | `StaticLighting`에 두고 World가 의존: Texture·AssetRuntime·GraphicsTypes가 World에 공개로 들어와 "World는 텍스처 모듈을 모른다"·14.6.1절 원칙이 깨진다. World에 두기: `LevelLightingData` 헤더 snapshot을 `StaticLighting`이 담을 수 없다 |
+| IGD31 | 굽기 설정 형(`LightBakeWorldSettings`·enum·범위 검사)은 새 런타임 모듈 `StaticLightingTypes`(Core·ObjectRuntime·CoreTypeBindings만 — World가 이미 쓰는 것)에 두고 World와 `StaticLighting`이 함께 쓴다(14.8.1절) | `StaticLighting`에 두고 World가 의존: Texture·AssetRuntime·GraphicsTypes가 World에 공개로 들어와 "World는 텍스처 모듈을 모른다"·14.6.1절 원칙이 깨진다. World에 두기: `LevelLightingData` 헤더 snapshot을 `StaticLighting`이 담을 수 없다 |
 | IGD32 | 형식 판이 다른 `LevelLightingData`·`BakeScene`은 `CorruptData`다 | `UnsupportedVersion`: `ErrorCode`에 없다(에셋 진단 코드에만 있다). 기존 `Validate`도 `CorruptData`다 |
 | IGD33 | 추출은 조작 집합(편입 Level 전부 — 광원·하늘·볼륨·가림)과 굽기 집합(`buildLevels` — 할당)을 나눈다. UE `ShouldOperateOnLevel`·`ShouldBuildLightingForLevel`과 같다 | 굽기 집합만 담기: 굽지 않는 Level의 벽·광원이 사라져 결과가 편입 상태와 달라진다 |
 | IGD34 | LOD 공유 UV 대조(IGN009)는 IG3d가 함수와 손으로 만든 LOD 시험까지 만들고, 추출 경로 시험은 축소 LOD 빌드가 생기는 단계가 더한다(RQ-IG8) | IGN009를 미룸: 축소 LOD가 생길 때 대조 규칙이 없다. 원본 LOD로 시험: 원본이 있는 LOD는 공유가 아니라서 만들 수 없다 |
 | IGD35 | 하늘 광원이 둘 이상이면 굽기 키가 가장 작은 것을 쓰고 나머지마다 IGN029 | UE GPU Lightmass(나중 등록한 것): Rocks 등록 순서는 결정적이지 않다. CPU Lightmass(모두): 런타임 렌더러는 하늘 하나만 써서 굽기와 런타임이 어긋난다 |
 | IGD36 | `BakeScene` Settings chunk에는 결과를 바꾸는 값만 넣는다. backend·진행 막대·workload·예산은 worker 인자로 넘긴다 | 설정 전부: 진행 막대를 바꿔도 revision이 바뀌어 재개가 깨진다(4.5절 "실행 환경은 넣지 않는다") |
+| IGD37 | 추출은 메시·텍스처 원본을 에디터 패키지 집합(`EditorPackageSet::Open`)에서 읽고, 새로 연 패키지는 끝에 닫는다. UE Lightmass가 에디터 `UStaticMesh` 원본 모델을 읽는 것과 같다 | 컴포넌트 렌더 사본(`ComponentAssetLoader` lease): 에디터 AssetManager는 `EditorAssetSource`가 쿠킹한 객체라 원본 bulk가 없다. 연 패키지를 그대로 둠: 큰 레벨 굽기마다 메시 패키지가 쌓인다 |
+| IGD38 | 메시 원본을 열 수 없거나 빌드할 수 없으면 Error IGN032로 막는다(IGN030과 같은 규칙) | 렌더러처럼 빼고 진행: 쿠킹 사본은 그려지는데 굽기만 빠지면 결과가 조용히 어긋난다. Result 실패: 사용자가 어느 컴포넌트인지 알 수 없고 다른 진단을 한 번에 보지 못한다 |
+| IGD39 | 원본 없는 텍스처는 에디터 패키지 Texture의 `platformData`(차이 저장)를 풀고 IGN023으로 알린다. 원본·쿠킹 풀기 함수는 TextureTools 공용 API다 | AssetManager lease로 쿠킹 사본 받기: 비동기라 추출 결과가 적재 상태에 따라 달라진다. Ignis 안에 디코더: 머티리얼 평가(6.4절)·다른 도구와 중복된다 |
+| IGD40 | IG3e를 둘로 나눈다: ISM(IG3e1)은 지금, Terrain(IG3e2)은 지형 조합 머티리얼 instance(지형 TN5·TNR1c)가 생긴 뒤(RQ-IG9 — 그 전에는 IGN010 detail 2). ISM 인스턴스 world는 인스턴스 × 컴포넌트를 행 Gram-Schmidt로 직교화한 값(UE 렌더·GPU Lightmass와 같다)이고 LOD 0만 넣는다. IGN010은 굽기 집합 컴포넌트만 낸다 | Terrain을 지형 머티리얼 하나나 엔진 기본 머티리얼로 지금 추출: layer blend가 빠져 반사 색이 조용히 틀린다. CPU Lightmass식 곱만: 렌더 기하와 shear가 달라진다. 굽기 LOD마다 인스턴스: UE는 ISM에 LOD 0만 쓰고, 표본점이 없는 가림 LOD는 어떤 광선에도 맞지 않는다. 굽기 집합 밖에도 IGN010: 굽지 않는 Level마다 알림이 쌓인다 |
+| IGD41 | 굽기가 읽는 텍스처 값은 호스트 에디터 프로필로 돌린 텍스처 빌드(쿠킹과 같은 규칙 — 보정·위도·경도 → cube·`maxTextureSize`·합성·형식 선택)에서 쿠킹 LOD 편향과 마지막 손실 부호화만 뺀 값이다(TextureTools `BuildTextureLinear` — 형식 표본 규칙: 인코더 채널 배치 → 값 범위 → view swizzle). 하늘은 UE scratch cube(`CopyCubemapToCubeFaceColorPS`)처럼 첫 mip bilinear·이음매 없는 면 경계·하반구 섞기·a = 1·FP16 범위(32F는 배율 되돌림)·half 반올림이다. IES는 `TextureLightProfile`만 받고 밝기 둘을 모든 광원 종류에 담는다 | 원본 mip 0을 그대로 풀기(IG3d3): 보정·위도·경도 원본·크기 제한이 빠져 UE 에디터 화면과 값이 다르다. 쿠킹된 압축 값을 풀기: UE도 압축된 자원으로 굽고 쿠킹 너겟을 다시 쓸 수 있다. 그러나 압축 오차와 형식 대체(Android ASTC LDR — HDR 하늘이 [0, 1]로 잘림)가 프로필마다 달라 같은 장면이 프로필마다 다르게 구워진다. 압축 오차는 에셋의 뜻이 아니다. 대상 플랫폼 프로필로 빌드하기: 같은 이유로 기각한다. 선택안도 프로필(LOD 그룹·형식 범위)에 달리므로 호스트 에디터 프로필로 고정하고 쿠킹 편향을 뺀다(UE 에디터 자원과 같은 mip 사슬). 선택안의 비용: 굽기마다 빌드(mip 사슬·보정)를 다시 돌리고, 6.4절 캐시 키가 유효 빌드 설정·`TextureBuildVersion`까지 넓어진다. 캐시가 이 비용을 덮는다. 상자 평균 축소: UE는 첫 mip만 읽는다. UE의 그다음 단계(GGX prefilter mip 0·8면체 다시 표본)는 재현하지 않는다(15.2절) |
 
 ### 15.2 UE와 다른 점
 
@@ -52,6 +57,10 @@
 | CPU 계산 방식 | photon map + final gather + irradiance cache | 경로 추적(GPU Lightmass와 같은 계열) | IGD1 |
 | GPU 실행 위치 | 에디터 프로세스 | 자식 프로세스 | IGD3 |
 | 머티리얼 내보내기 | GPU 렌더(텍스처) | CPU IR 평가, 인스턴스 공간 추가 | IGD6·IGD19 |
+| 굽기가 읽는 텍스처 값 | 빌드된(압축된) 텍스처 자원 | 같은 빌드(호스트 에디터 프로필, 쿠킹 편향 없음)에서 손실 부호화만 뺀 값 | IGD41 |
+| 하늘 값의 단계 | reflection prefilter mip 0(한 변 ≤ 512면 GGX 32 표본)을 GPU Lightmass가 8면체 맵으로 다시 표본한 값 | 필터 전 scratch cube 값(첫 mip bilinear·FP16). specular용 prefilter는 diffuse 굽기의 뜻이 아니고 표본 잡음이 섞인다 | IGD41 |
+| 32F 하늘의 65504 초과 | 렌더러는 배율로 줄였다 되돌린다. GPU Lightmass는 되돌림을 빼먹어 더 어둡게 굽는다 | 렌더러와 같게 되돌린다 | IGD41 |
+| IES 테이블 값 | atlas R16F 반올림·해상도 다시 표본 | 빌드 값 R 그대로(float) | IGD41 |
 | GPU RT | RT pipeline + path tracer 머티리얼 | compute ray query + 표면 데이터 | IGD9 |
 | irradiance cache | GPU Lightmass 기본 켬 | 없음 | IGD7 |
 | 라이트맵 UV 없는 Static 메시 | GPU Lightmass는 장면에서 뺌 | 가림·반사에 참여 | IGD13 |
@@ -86,9 +95,16 @@
 | 볼륨 라이트맵 밀도 범위 | `AllowedMipLevelRange` 범위 제한 없음 | 0 ≤ min ≤ max ≤ 3(벽돌 단계 넷 — 9.5절) | 14.8.2절 |
 | 하늘 cubemap 없음 | GPU Lightmass는 log 뒤 하늘을 뺌 | IGN030 Error | 조용한 대체 금지 |
 | 하늘 광원 여럿 | GPU: 나중 등록, CPU: 모두 | 키가 가장 작은 것 + IGN029 | IGD35 |
+| ISM 인스턴스 행렬 | CPU Lightmass: 인스턴스 × 컴포넌트 곱만(shear 남음). GPU Lightmass·렌더: 곱 → 행 Gram-Schmidt | GPU Lightmass·렌더와 같다(곱 → Gram-Schmidt) | IGD40 |
 
 ### 15.3 개정 기록
 
+- 개정 24(2026-12-19): IG3e를 IG3e1(ISM)·IG3e2(Terrain — RQ-IG9 지형 조합 머티리얼 instance 뒤, 그 전에는 IGN010 detail 2)로 나눔(IGD40). ISM 인스턴스 world(곱 → 행 Gram-Schmidt, UE 렌더와 같다 — RQ-IG10)·LOD 0만·플래그·라이트맵 진단 제외·진단 object 후보·축척 0·custom data, 시험 항목. 4.1절 Terrain 행.
+- 개정 25(2026-12-19): IG3d3 리뷰 반영(IG3d4) — 텍스처를 빌드 값으로 풀기(TextureTools `PrepareTextureBuild`·`BuildTextureLinear`, 추출 인자 `profile`은 호스트 에디터 프로필, IGD41 — 위도·경도 cube·보정·크기 제한이 빠지던 문제, 쿠킹 LOD 편향은 UE 에디터처럼 뺌, 형식 표본 규칙은 인코더 채널 배치 → 범위 → swizzle), 하늘 다시 표본을 UE scratch cube 규칙으로(첫 mip bilinear·이음매 없는 면 경계·하반구 섞기·a = 1·FP16, 32F는 배율 되돌림 — 상자 축소 지움), IES는 `TextureLightProfile`만·`iesBrightness`(모든 광원 종류, Lights chunk schema 2), 쿠킹 풀기 sRGB → swizzle 순서, 꼬리 mip byte 자르기, 너무 큰 `cubemapResolution`은 IGN030.
+- 개정 26(2026-12-19): IG3d4 구현 리뷰 반영 — 32F 하늘 배율은 다시 표본·하반구 섞기 뒤 목표 해상도 FP32 cube의 최대로 정함(UE `ComputeSpecifiedCubemapColorScale`), Directional만 쓰는 IES는 텍스처를 빌드·풀지 않고 밝기만 읽음, 면 경계 대응은 방향 기하(테이블 아님)로 문구 정정, 시험 보강(합성 참조·IGN030 원인·바둑판 편향·최대 크기·BC4·BC7 무알파·norm16 대체·HalfFloat).
+- 개정 23(2026-12-19): IG3d3 세부 — 텍스처 풀기(원본·쿠킹 경로, slice 수, 하늘 다시 표본·회전 UE 식, IES 첫 채널, 스레드), 원본 없는 텍스처는 `platformData`(IGD39), TextureTools 공용 풀기 API(AssetSystem 12.17.7절).
+- 개정 22(2026-12-19): IG3d2 세부 — 추출이 메시·텍스처 원본을 에디터 패키지 집합에서 연다(IGD37), 메시 원본 없음 Error IGN032(IGD38), 메시 빌드는 게임 스레드·UV 검사와 LOD 대조는 `scheduler` 병렬, Cornell box 메시 함수 분리, 4.5절 용어(헤더·테이블).
+- 개정 21(2026-12-19): IG3a 구현 — 새 모듈 `StaticLightingTypes`(굽기 설정 형·enum·`ValidateLightBakeWorldSettings`, 의존에 ObjectRuntime — 리플렉션), WorldSettings `lightBakeSettings`·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`, primitive `lightmapType`·`lightBakeSettings`, `LightComponent` `lightBakeSettings`, `LevelLightingData` 판 2(snapshot 셋, `Auto` 거부).
 - 개정 20(2026-12-19): IG3 세부(14.8절) — IG3a 설정 형(새 모듈 `StaticLightingTypes`)·필드, IG3b 볼륨·portal, IG3c `BakeScene` 형식(필드 순서·표기·정렬·읽기 검사), IG3d 추출(조작·굽기 집합, ForceSurface, 그림자 AND, IES, 대상 Level 테이블, Task 병렬), IG3e 가림 전용 ISM·Terrain. 지문·hook·광원 테이블은 IG4b로. 진단 IGN026–IGN031(4.6절), IGD31–IGD36, RQ-IG7·RQ-IG8, 4.2절 광원 설정 자리 `LightComponent`. 설계 리뷰 반영(15.4절 리뷰 7).
 - 개정 16(2026-12-18): IG2 세부(14.7절) — 세 커밋(IG2a `LightmapUvLayout`·2D 할당기, IG2b 빌드 연결·채널 규칙·`LightmapUvPackFailed`·설정 제약·`LightmapSettingAdjusted`·임포트 기본값·쿠킹 키, IG2c 검사기·해상도·LOD 규칙), UE 옮김 값(임계값·배율 탐색·병렬 문턱), 시험(14.7.5절). IGD29(검사 채널)·IGD30(UE 대조는 IG-U). 리뷰 반영: 배치 실패는 경고(UE와 같이 빌드 계속), 첫 성공 탐색은 빈 래스터로 끝남(`ScaleUnderflow` 없음), 검사기 식(외적 곱 ≥ 0.001), 쿠킹 제약은 render 경로, 임포트 해상도는 UE Interchange와 같이 쓰지 않음(4), `WorkerScheduler`, wedge 단위 입력, 스킨 보존 유지, baked LOD·complex 충돌 빌드는 생성 안 함, 설정 검증, 병렬 중단 규칙, 5장 정정(배율 하나·좌표 번호는 임포트가 맞춤·검사 시점).
 - 개정 15(2026-12-18): IG1c2b 시험 장면을 정함(14.6.9절) — Cornell box 모양 레벨, 조명 자료·텍스처는 alwaysCook 밖(`Follow`·`Skip` 판정만으로 대상), 쿠킹 참조는 AssetManager 적재로 확인. 시험 파일 `StaticLightingCook/Tests/LightingCookFlowTests.cpp`.

@@ -128,7 +128,8 @@ public:
     ROCKS_PROPERTY()
     material::MaterialAssetReference physicalMaterialMap[MaterialPhysicalMaterialMapSize];
     // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 대체 머티리얼 override.
-    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
+                   DisplayName = "Polyte Override Material")
     Optional<material::MaterialAssetReference> virtualizedGeometryOverride;
     // subsurface profile override다(UE bOverrideSubsurfaceProfile·SubsurfaceProfile — Renderer
     // 32.6.5절). overrideSubsurfaceProfile이 참이면 subsurfaceProfileOverride(null이면 override

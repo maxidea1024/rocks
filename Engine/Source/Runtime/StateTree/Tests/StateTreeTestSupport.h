@@ -19,6 +19,7 @@
 #include <StateTree/StateTreeEvaluator.generated.h>
 #include <StateTree/StateTreeModule.h>
 #include <StateTree/StateTreeNode.generated.h>
+#include <StateTree/StateTreeSchema.generated.h>
 #include <StateTree/StateTreeState.generated.h>
 #include <StateTree/StateTreeState.h>
 #include <StateTree/StateTreeTask.generated.h>
@@ -30,6 +31,8 @@
 #include <StateTreeTestFixtures/TestEvaluator.h>
 #include <StateTreeTestFixtures/TestEvaluatorNoInstance.generated.h>
 #include <StateTreeTestFixtures/TestEvaluatorNoInstance.h>
+#include <StateTreeTestFixtures/TestSchema.generated.h>
+#include <StateTreeTestFixtures/TestSchema.h>
 #include <StateTreeTestFixtures/TestStrongTask.generated.h>
 #include <StateTreeTestFixtures/TestStrongTask.h>
 #include <StateTreeTestFixtures/TestTask.generated.h>
@@ -64,10 +67,27 @@ public:
                                     : TextBytes - 1;
             memcpy(templates[count], event.messageTemplate.Data(), bytes);
             templates[count][bytes] = 0;
+            const usize messageBytes = event.message.ByteCount() < TextBytes - 1
+                                           ? event.message.ByteCount()
+                                           : TextBytes - 1;
+            memcpy(messages[count], event.message.Data(), messageBytes);
+            messages[count][messageBytes] = 0;
             ++count;
         }
 
         return Result<void>::Success();
+    }
+
+    // 서식된 본문에 fragment가 든 level 기록 수다(인자 확인 — 겹친 id의 Kind 등).
+    uint32 CountContaining(LogLevel level, const char* fragment) const noexcept {
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] == level && strstr(messages[index], fragment) != nullptr) {
+                ++matches;
+            }
+        }
+
+        return matches;
     }
 
     uint32 Count(LogLevel level, const char* text) const noexcept {
@@ -83,6 +103,7 @@ public:
 
     LogLevel levels[MaxRecords]{};
     char templates[MaxRecords][TextBytes]{};
+    char messages[MaxRecords][TextBytes]{};
     uint32 count = 0;
 };
 
@@ -114,6 +135,11 @@ struct TreeLogs {
     uint32 Count(LogLevel level, const char* text) noexcept {
         (void)logs.Pump();
         return capture.Count(level, text);
+    }
+
+    uint32 CountContaining(LogLevel level, const char* fragment) noexcept {
+        (void)logs.Pump();
+        return capture.CountContaining(level, fragment);
     }
 
     SystemAllocator allocator;
@@ -183,8 +209,14 @@ struct TreeScene {
         return Guid{0x5354000000000000ull, ++idCounter};
     }
 
-    // id 패키지와 그 대표 StateTree 에셋을 만든다.
+    // id 패키지와 그 대표 StateTree 에셋을 만든다. 모든 fixture 노드를 받는 시험 스키마(이름
+    // Schema)를 붙인다(Docs/Design/StateTree 6.7절).
     ObjectHandle Tree(uint64 id) noexcept {
+        return Tree(id, GeneratedType<state_tree_fixture::TestSchema>::Id());
+    }
+
+    // 위와 같고 스키마 클래스가 schemaType이다(빈 값이면 스키마를 붙이지 않는다).
+    ObjectHandle Tree(uint64 id, TypeId schemaType) noexcept {
         auto made =
             NewPackage(registry, access, asset_test::FixedId(TreeIdBase + id), PackageKind::Editor);
         if (!made) {
@@ -196,7 +228,30 @@ struct TreeScene {
             return {};
         }
 
-        return asset_test::Make<StateTree>(registry, GeneratedType<StateTree>::Id(), package, "");
+        const ObjectHandle tree =
+            asset_test::Make<StateTree>(registry, GeneratedType<StateTree>::Id(), package, "");
+        if (tree.IsNull() || schemaType == TypeId{}) {
+            return tree;
+        }
+
+        const ObjectHandle schema =
+            asset_test::Make<state_tree_fixture::TestSchema>(registry, schemaType, tree, "Schema");
+        if (schema.IsNull()) {
+            return {};
+        }
+
+        const bool attached =
+            asset_test::WithBorrow<StateTree>(registry, tree, [&](StateTree& data) noexcept {
+                return registry.SetReference(access, tree, data.schema, schema).IsOk();
+            });
+        return attached ? tree : ObjectHandle{};
+    }
+
+    // 트리의 시험 스키마다(TestOtherSchema도 TestSchema다).
+    state_tree_fixture::TestSchema* Schema(ObjectHandle tree) noexcept {
+        StateTree* data = Get<StateTree>(tree);
+        return data != nullptr ? Get<state_tree_fixture::TestSchema>(data->schema.Handle())
+                               : nullptr;
     }
 
     // 트리 하위 객체 T를 만든다(객체 이름은 트리 안에서 고유한 번호 O_N — 숫자 접미사라 큰 시험도

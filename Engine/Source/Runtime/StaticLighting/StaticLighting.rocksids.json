@@ -24,6 +24,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelLightingData::bakedBackend",
+      "id": "a613832b6fda4802b510e4ab9179ed52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::bakedQuality",
+      "id": "51a1b792f6d24ea18e34b3254ce53926",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::bakedSettings",
+      "id": "ef2761520a2e48dc97b980965411023a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelLightingData::checksum",
       "id": "6c04036ae22f4fbd925ffb67428f0031",
       "aliases": [],

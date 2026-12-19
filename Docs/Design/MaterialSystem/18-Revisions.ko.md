@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 145 | 2026-12-19 | 19.5절: 화면 문구(메뉴·범주·핀 표시 이름·enum 표시 이름·번역 진단)에 UE 제품 이름을 쓰지 않는다 — Substrate → Surface("Surface To Decal node …"·"Surface error: Operator …"·형 이름 'Surface'), Nanite → Polyte(사용자 결정 2026-12-10 — 메뉴 "Polyte Pass Switch"·범주·핀 표시 이름), Lightmass → Light Bake, `virtualizedGeometryOverride` 표시 이름 "Polyte Override Material". 저장 식별자(`VirtualizedGeometry…` 노드 id·문맥 값·target 칸)는 Polyte 구현 단계에서, 핀 키·메뉴 검색 keywords의 UE 이름은 화면에 나오지 않는 대응이라 그대로. 6장 IR FunctionsAttributes·Surface·ParametersAndTextures 문구 정정, 바꾼 문구 시험(MaterialSwitch_MissingInputNames, ToDecal 두 문구). Strata 지적(Inspector "Nanite Settings" — 메시 34cff3a2d)에 맞춤 |
 | 144 | 2026-12-18 | 12.8절 TNR4a 구현 기록: MaterialSchema `TerrainVertexInputName`·`TerrainMaterialTagKey`, `DeriveMaterialVertexInputs`가 참조자의 `TerrainMaterial` 값(`AssetId::TryParse`)이 따라가는 머티리얼·instance id와 같을 때만 `Terrain`을 냄, 읽지 못하는 값은 Error·`InvalidArgument`(건너뛰지 않음), 시험 MS-T11b. 지형 세션 확인(머티리얼 세션 구현) |
 | 143 | 2026-12-18 | 8.4절 지형 사용 대상 `Terrain` 접수(지형 TNR4의 사용 대상 몫 — 이름·MaterialSchema 상수·쿠킹 유도는 지형 전용 태그 `TerrainMaterial` = 머티리얼 id — 12.8절, 레벨 패키지에 `VertexInputType`을 내면 지형 밖 머티리얼까지 퍼지므로, 렌더러 45장 개정 460). 9.3절 정적 파라미터 "지형 layer weight"는 지형 TN5 스펙 때 접수한다(아직 접수 전). |
 | 142(초안) | 2026-12-16 | 11절: Volume 영역은 기본 머티리얼이 없다(UE와 같음 — `RE/Private/Materials/Material.cpp:589–591`은 MD_Volume 칸을 Surface 기본으로 둔다). 소비자는 렌더러 40.5i절 VF5 하나이고, 쿠킹 안 된·불완전한 Volume 머티리얼은 voxel화하지 않고 Warning 하나. 머티리얼 쪽 후속 없음 |

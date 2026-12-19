@@ -1,0 +1,194 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::backend",
+      "id": "b5be4a0b569149a4bedb6ba16f3e449f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::compressLightmaps",
+      "id": "3876afef6d74486f87b04174d1dc8600",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::cpuMemoryBudgetMiB",
+      "id": "02e06bb69f0e4d1a860c174ed86d5abe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::denoise",
+      "id": "3fe4f8b799534c21800d95f6abc66f29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::denoiser",
+      "id": "5f443af96f8841109fb90fe43f709f04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::environmentColor",
+      "id": "ecf1fad037e84d9aa049c1c28f5c3d70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::environmentIntensity",
+      "id": "be72f2b43898492eb330faea3af1b84d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::giSamples",
+      "id": "62b6a26e07124651b6591751c0f67284",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::gpuDispatchBudgetMs",
+      "id": "540689353bba4901a00d4a85f68874b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::gpuMemoryBudgetMiB",
+      "id": "d3efd7d9ebaf4afd80054b099790e4e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::maxBounces",
+      "id": "eb35672ee9c24b2b9879c921bb042435",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::maxRayDistance",
+      "id": "4d356efb0932424a939b27fc0413d433",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::nonRealtimeWorkloadFactor",
+      "id": "157cdb9d2e714302b9ec40b2cc780811",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::packedLightAndShadowMapTextureSize",
+      "id": "596fdc8f9f004a5ba6366e674d6b82ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::quality",
+      "id": "9150c6b09bf94f1ea1eaebf096197274",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::realtimeWorkloadFactor",
+      "id": "58ab8f4d746342c5b2b56f7777f7d041",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::seed",
+      "id": "09a7ab442b6f4a31a5b8b66cb94cd473",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::showProgressBars",
+      "id": "85d6344e1b1f4dafa1261f5def86db33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::stationaryLightShadowSamples",
+      "id": "ec0de90e6a5343cbb99122ed3e2129e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::volumeLightmapDetailCellSize",
+      "id": "8649cf4618a444b5b343948f7ebaf0c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::volumeLightmapMaximumBrickMemoryMiB",
+      "id": "fe4cacac549544c6a5002d7f3f6a60c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeWorldSettings::volumeLightmapQualityMultiplier",
+      "id": "a74c3f8004ad4a9a990d1e15ab7a11ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakeBackend",
+      "id": "4f2fb2d5dad64b6797c0329e80ccca68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakeDenoiseMode",
+      "id": "1b7846aa30364bdda1624eef8c95ba11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakeDenoiser",
+      "id": "37faf773769a4458b0a244e44eec28f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakeQuality",
+      "id": "7dc435c8e58f48feb79d870d6afb729d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakeWorldSettings",
+      "id": "12d71128be9941ab94f57374df9d5e05",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

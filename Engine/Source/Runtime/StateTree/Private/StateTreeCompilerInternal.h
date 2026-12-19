@@ -16,6 +16,9 @@
 #include <Object/ObjectRegistry.h>
 #include <StateTree/StateTree.h>
 #include <StateTree/StateTreeBuildContext.h>
+#include <StateTree/StateTreeExternalDataHandle.h>
+#include <StateTree/StateTreeLinker.h>
+#include <StateTree/StateTreeSchema.h>
 #include <StateTree/StateTreeState.h>
 #include <StateTree/StateTreeTemplate.h>
 #include <StateTree/StateTreeTransition.h>
@@ -37,6 +40,8 @@ public:
     Result<SharedPtr<const StateTreeTemplate>> Compile(ObjectHandle tree) noexcept;
 
 private:
+    friend class StateTreeLinker;
+
     // 편집 부모가 없는 상태(맨 위)의 editorParent 값이다.
     static constexpr uint16 NoEditorParent = StateTreeStateHandle::InvalidIndex;
 
@@ -90,12 +95,31 @@ private:
         void Add(const StateTreeTask& task) noexcept;
     };
 
+    // 0단계(SR2a — 6.2·6.3절): 스키마 열기와 문맥 data 번호.
+    Result<void> OpenSchema() noexcept;
+    Result<void> CreateContextData() noexcept;
+    // 문맥·외부 data 형식을 연다(클래스·struct·interface). 등록되지 않았으면 NotFound, enum이면
+    // TypeMismatch다(로그는 부른 쪽).
+    Result<TypeLease> AcquireDataType(TypeId type) noexcept;
+    void ReportDataLimit() noexcept;
+
+    // 외부 data 연결(StateTreeLinker가 부른다 — 6.4절)과 모든 노드 뒤 스키마 연결.
+    Result<StateTreeExternalDataHandle>
+    LinkExternalData(TypeId type, StateTreeExternalDataRequirement requirement) noexcept;
+    // fatal이면 이어 갈 수 없는 오류로도 기억한다.
+    Result<StateTreeExternalDataHandle> FailLink(ErrorCode code, bool fatal = false) noexcept;
+    void LogDataLimit() const noexcept;
+    Result<void> LinkSchema() noexcept;
+
     // 1단계: 상태 번호(UE CreateStates·CreateStateRecursive).
     Result<void> CreateStates() noexcept;
     Result<void> CreateState(ObjectHandle handle, Opened<StateTreeState> source,
                              uint16 editorParent, StateTreeStateHandle parent,
                              uint32 depth) noexcept;
     void CheckStateSupported(ObjectHandle handle, const StateTreeState& state) noexcept;
+    void CheckStateAllowed(ObjectHandle handle, const StateTreeState& state) noexcept;
+    // 스키마가 완료 방식을 막으면 Any다(UE AllowTasksCompletion).
+    StateTreeTaskCompletionType CompletionControl(StateTreeTaskCompletionType asset) const noexcept;
     Result<void> CreateSubtrees() noexcept;
     Result<void> VisitSubtreeCandidate(ObjectHandle handle, HashSet<ObjectHandle>& visited,
                                        Array<ObjectHandle>& stack) noexcept;
@@ -133,7 +157,7 @@ private:
                                       StringView nodeName, StateTreeDataHandle slot) noexcept;
     Result<StateTreeIndex16> AddInstanceTemplate(StateTreeInstanceValue value) noexcept;
 
-    // 8단계: id 검사와 노드 이름 확정.
+    // 8단계: id 검사(종류 사이 — 6.3절)와 노드·문맥 data 이름 확정.
     void CheckIds() noexcept;
     void FinishNodeNames() noexcept;
 
@@ -196,7 +220,14 @@ private:
     void ReportUnsupported(StringView where, StringView value) noexcept;
 
     StringView NodeNameView(uint16 nodeIndex) const noexcept {
-        const NodeText& text = nodeTexts_[nodeIndex];
+        return TextView(nodeTexts_[nodeIndex]);
+    }
+
+    StringView ContextDataNameView(uint16 index) const noexcept {
+        return TextView(contextDataTexts_[index]);
+    }
+
+    StringView TextView(const NodeText& text) const noexcept {
         return StringView(template_->text_.Data() + text.begin, text.size);
     }
 
@@ -211,6 +242,16 @@ private:
     SharedPtr<StateTreeTemplate> owned_;
     StateTreeTemplate* template_ = nullptr;
     Opened<StateTree> tree_;
+    Opened<StateTreeSchema> schema_;
+    StateTreeLinker linker_;
+    // 문맥 data 이름 위치와 id 테이블이다(contextDataDescs_와 같은 번호 — 이름 view는 끝에 확정).
+    Array<NodeText> contextDataTexts_;
+    Array<StateTreeTemplate::IdEntry> contextDataIds_;
+    // 지금 노드(또는 스키마 Link) 안 첫 연결 오류다(노드마다 비운다).
+    ErrorCode linkError_ = ErrorCode::None;
+    // 이어 갈 수 없는 연결 오류다(형식 열기의 NotFound·TypeMismatch 밖 실패·할당 실패 — 6.4절).
+    // 노드·스키마 Link 뒤 컴파일이 이 오류로 바로 실패한다.
+    ErrorCode linkFatal_ = ErrorCode::None;
     Array<StateBuild> stateBuilds_;
     HashMap<ObjectHandle, uint16> stateIndices_;
     // 쓴 노드·전환이다(두 자리 검사).

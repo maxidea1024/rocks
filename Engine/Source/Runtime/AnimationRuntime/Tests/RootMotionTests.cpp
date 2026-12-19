@@ -8,7 +8,7 @@
 #include <TestSupport/MathTestSupport.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // AR3 시험이다(Docs/Design/AnimationRuntime 6.4절): 구간 이동·재생 이동·누적.
 namespace rocks::test {

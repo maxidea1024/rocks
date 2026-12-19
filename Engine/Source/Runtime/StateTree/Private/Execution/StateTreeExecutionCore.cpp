@@ -31,6 +31,10 @@ StateTreeExecutionCore::StateTreeExecutionCore(StateTreeExecutionContext& contex
 
 StateTreeRunStatus
 StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexcept {
+    if (RejectWhileCollecting()) {
+        return StateTreeRunStatus::Failed;
+    }
+
     // 4.5절 2: 노드 콜백 안에서 부른 Start(UE ensure).
     if (state_.phase != StateTreeUpdatePhase::Unset) {
         Log::Error(LogStateTree, "State Tree ({Asset}) can't be started while it is updating",
@@ -48,6 +52,11 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     StateTreeStateHandle startTarget;
     StateTreeStateHandle frameRoot;
     if (!FindStartState(parameters, startTarget, frameRoot)) {
+        return StateTreeRunStatus::Failed;
+    }
+
+    // 6.6절: 시작 frame 기준 수집이다(UE :1549 — 실패면 실행 상태는 시작 전).
+    if (!CollectActiveExternalData("Start", true)) {
         return StateTreeRunStatus::Failed;
     }
 
@@ -129,6 +138,15 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
 }
 
 StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) noexcept {
+    if (RejectWhileCollecting()) {
+        return StateTreeRunStatus::Failed;
+    }
+
+    // 6.6절: 미룰 Stop도 먼저 수집한다(UE :1689 순서). 실패면 멈추지 않는다.
+    if (!CollectActiveExternalData("Stop", false)) {
+        return StateTreeRunStatus::Failed;
+    }
+
     if (completion == StateTreeRunStatus::Unset || completion == StateTreeRunStatus::Running) {
         completion = StateTreeRunStatus::Stopped;
     }
@@ -156,7 +174,7 @@ StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) n
 }
 
 StateTreeRunStatus StateTreeExecutionCore::Tick(float deltaTime) noexcept {
-    const StateTreeRunStatus prelude = TickPrelude();
+    const StateTreeRunStatus prelude = TickPrelude("Tick");
     if (prelude != StateTreeRunStatus::Running) {
         return prelude;
     }
@@ -167,7 +185,7 @@ StateTreeRunStatus StateTreeExecutionCore::Tick(float deltaTime) noexcept {
 }
 
 StateTreeRunStatus StateTreeExecutionCore::TickUpdateTasks(float deltaTime) noexcept {
-    const StateTreeRunStatus prelude = TickPrelude();
+    const StateTreeRunStatus prelude = TickPrelude("TickUpdateTasks");
     if (prelude != StateTreeRunStatus::Running) {
         return prelude;
     }
@@ -177,7 +195,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickUpdateTasks(float deltaTime) noex
 }
 
 StateTreeRunStatus StateTreeExecutionCore::TickTriggerTransitions() noexcept {
-    const StateTreeRunStatus prelude = TickPrelude();
+    const StateTreeRunStatus prelude = TickPrelude("TickTriggerTransitions");
     if (prelude != StateTreeRunStatus::Running) {
         return prelude;
     }
@@ -186,8 +204,16 @@ StateTreeRunStatus StateTreeExecutionCore::TickTriggerTransitions() noexcept {
     return TickPostlude();
 }
 
-StateTreeRunStatus StateTreeExecutionCore::TickPrelude() noexcept {
-    // 4.7절 1(UE TickPrelude).
+StateTreeRunStatus StateTreeExecutionCore::TickPrelude(StringView function) noexcept {
+    // 4.7절 1(UE TickPrelude — 수집이 실행 상태 검사보다 먼저다, 6.6절).
+    if (RejectWhileCollecting()) {
+        return StateTreeRunStatus::Failed;
+    }
+
+    if (!CollectActiveExternalData(function, false)) {
+        return StateTreeRunStatus::Failed;
+    }
+
     if (state_.treeRunStatus != StateTreeRunStatus::Running) {
         return state_.treeRunStatus;
     }
