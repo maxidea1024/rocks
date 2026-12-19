@@ -81,6 +81,40 @@ ROCKS_DETERMINISTICMATH_API double Atan2(double y, double x) noexcept;
 // 고정 NaN. MikkTSpace 패치·가중 법선의 코너 각(Docs/Design/MeshAnimationAssets 결정 MA-D5)이 쓴다.
 ROCKS_DETERMINISTICMATH_API double Acos(double x) noexcept;
 
+// 아래 아홉은 Ignis 머티리얼 해석기(Docs/Design/Ignis 14.9.2절 — HLSL exp·log·log10·asin·tan·
+// sinh·cosh·tanh와 float %)가 float 피연산자를 double로 넓혀 부르고 float로 한 번 반올림한다.
+// 정확도 상한은 Exp·Log 1 ulp, 나머지 2 ulp(비정규 결과는 1 더), Fmod는 정확하다.
+//
+// 사용 예:
+//   const float value = static_cast<float>(deterministic::Exp(static_cast<double>(x)));
+
+// e^x다. x > 709.78…은 +Inf, 결과가 비정규 수 범위면 비정규 수, 너무 작으면 +0. −Inf → +0, +Inf →
+// +Inf, NaN → 고정 NaN.
+ROCKS_DETERMINISTICMATH_API double Exp(double x) noexcept;
+
+// ln x·log10 x다. 특수값은 Log2와 같다(x < 0·NaN → 고정 NaN, ±0 → −Inf, +Inf → +Inf).
+// Log10(10^k)는 정확한 k다.
+ROCKS_DETERMINISTICMATH_API double Log(double x) noexcept;
+ROCKS_DETERMINISTICMATH_API double Log10(double x) noexcept;
+
+// arcsin(x)(라디안, [−π/2, π/2])다. ±1 → ±π/2(가장 가까운 double), ±0 → ±0, |x| > 1·NaN → 고정 NaN.
+ROCKS_DETERMINISTICMATH_API double Asin(double x) noexcept;
+
+// tan(x)(라디안)다. Cos와 같은 축소(|x| ≲ 2^20·π/2에서 정확도 상한 2 ulp, 그보다 크면 결정적인
+// 값이지만 정확도는 보장하지 않는다). 홀함수(Tan(−0) = −0), ±Inf·NaN → 고정 NaN.
+ROCKS_DETERMINISTICMATH_API double Tan(double x) noexcept;
+
+// 쌍곡 함수다. Sinh·Tanh는 홀함수(−0 → −0), Sinh(±Inf) = ±Inf, Cosh(±Inf) = +Inf, Tanh(±Inf) = ±1.
+// |x| > 710.47…의 Sinh·Cosh는 넘쳐 ±Inf·+Inf다. NaN → 고정 NaN.
+ROCKS_DETERMINISTICMATH_API double Sinh(double x) noexcept;
+ROCKS_DETERMINISTICMATH_API double Cosh(double x) noexcept;
+ROCKS_DETERMINISTICMATH_API double Tanh(double x) noexcept;
+
+// x를 y로 나눈 정확한 나머지 x − n·y(n = trunc(x/y)를 정확히 — C fmod 뜻)다. 결과는 늘 double로
+// 표현되므로 반올림이 없다. 부호는 x(±0 보존), |x| < |y|면 x, y = ±0·x = ±Inf·NaN 입력 → 고정 NaN,
+// x 유한이고 y = ±Inf면 x.
+ROCKS_DETERMINISTICMATH_API double Fmod(double x, double y) noexcept;
+
 // sinc(x) = sin(πx)/(πx), sinc(0) = 1. Lanczos(x, lobes) = sinc(x)·sinc(x/lobes)(|x| < lobes), 그
 // 밖 0.
 ROCKS_DETERMINISTICMATH_API double Sinc(double x) noexcept;

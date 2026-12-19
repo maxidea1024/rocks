@@ -97,6 +97,10 @@ constexpr uint64 CosAtanDigestValue = 0x293DFB860FEF60FBull;
 // 고정).
 constexpr uint64 Atan2DigestValue = 0xB37AD78F444CE3E3ull;
 
+// 머티리얼 해석기 함수 아홉의 출력 비트
+// digest다(DeterministicMath_MaterialFunctionsSpecialValuesAndDigest — Version과 함께 고정).
+constexpr uint64 MaterialFunctionsDigestValue = 0x0000000000000000ull;
+
 // 기본 환경에서의 SubnormalDigest 값이다(Version과 함께 고정 — 비정규 결과 비트도 계약에 든다).
 constexpr uint64 SubnormalDigestValue = 0x05879A39715B3F0Dull;
 
@@ -399,6 +403,144 @@ TEST(DeterministicMath_Atan2SpecialValuesAndDigest) {
            static_cast<unsigned long long>(hash));
     CHECK(Version == 1);
     CHECK(hash == Atan2DigestValue);
+}
+
+// 머티리얼 해석기 함수 아홉의 정확도(생성 기준값 표 — Docs/Design/CoreDataFoundations.ko.md 2.3절).
+// 상한은 2.2절: Exp·Log 1, Log10·Asin·Tan·Sinh·Cosh·Tanh 2, Fmod 0(정확).
+TEST(DeterministicMath_MaterialFunctionsAccuracy) {
+    CheckReference("Exp", reference::ExpReference, 1, [](double x, double) { return Exp(x); });
+    CheckReference("Log", reference::LogReference, 1, [](double x, double) { return Log(x); });
+    CheckReference("Log10", reference::Log10Reference, 2,
+                   [](double x, double) { return Log10(x); });
+    CheckReference("Asin", reference::AsinReference, 2, [](double x, double) { return Asin(x); });
+    CheckReference("Tan", reference::TanReference, 2, [](double x, double) { return Tan(x); });
+    CheckReference("Sinh", reference::SinhReference, 2, [](double x, double) { return Sinh(x); });
+    CheckReference("Cosh", reference::CoshReference, 2, [](double x, double) { return Cosh(x); });
+    CheckReference("Tanh", reference::TanhReference, 2, [](double x, double) { return Tanh(x); });
+    CheckReference("Fmod", reference::FmodReference, 0,
+                   [](double x, double y) { return Fmod(x, y); });
+}
+
+// 머티리얼 해석기 함수 아홉의 특수값·대칭과 결과 비트 고정(Docs/Design/CoreDataFoundations.ko.md
+// 2.2절 — Ignis 14.9.2절). 기존 digest와 따로 고정한다(Log2·Pow의 핵을 나눴지만 연산은 같다 —
+// DeterministicMath_GoldenDigest가 확인한다).
+TEST(DeterministicMath_MaterialFunctionsSpecialValuesAndDigest) {
+    constexpr uint64 HalfPiBits = 0x3FF921FB54442D18ull;
+    const double payload = BitCast<double>(uint64{0xFFF8000000000ABC});
+    const double infinity = 1e300 * 1e300;
+    const double tiny = BitCast<double>(uint64{1});
+
+    // Exp: 0 → 1, ±Inf, 넘침·0 경계, NaN.
+    CHECK(Exp(0.0) == 1.0 && Exp(-0.0) == 1.0 && Exp(infinity) == infinity);
+    CHECK(Bits(Exp(-infinity)) == Bits(0.0) && Bits(Exp(payload)) == CanonicalNaN);
+    CHECK(Exp(710.0) == infinity && Bits(Exp(-746.0)) == Bits(0.0) && Exp(1e-300) == 1.0);
+    CHECK(Exp(-745.0) > 0.0 && Exp(709.78) < infinity);
+
+    // Log·Log10: 특수값은 Log2와 같다. Log10(10^k)는 정확한 k다.
+    CHECK(Bits(Log(1.0)) == Bits(0.0) && Bits(Log10(1.0)) == Bits(0.0));
+    CHECK(Log(0.0) == -infinity && Log(-0.0) == -infinity && Log10(0.0) == -infinity);
+    CHECK(Bits(Log(-1.0)) == CanonicalNaN && Bits(Log10(-tiny)) == CanonicalNaN);
+    CHECK(Bits(Log(payload)) == CanonicalNaN && Log(infinity) == infinity &&
+          Log10(infinity) == infinity);
+    double power = 1.0;
+    for (int k = 1; k <= 22; ++k) {
+        power *= 10.0;
+        if (Log10(power) != static_cast<double>(k)) {
+            printf("Log10(1e%d) is not exact\n", k);
+            CHECK(false);
+        }
+    }
+
+    CHECK(Log10(0.001) == -3.0 && Log(tiny) < -744.0);
+
+    // Asin: ±0·±1·정의역 밖·NaN·비정규 수, 홀함수, 단조 증가.
+    CHECK(Bits(Asin(0.0)) == Bits(0.0) && Bits(Asin(-0.0)) == SignBit);
+    CHECK(Bits(Asin(1.0)) == HalfPiBits && Bits(Asin(-1.0)) == (HalfPiBits | SignBit));
+    CHECK(Bits(Asin(BitCast<double>(uint64{0x3FF0000000000001}))) == CanonicalNaN);
+    CHECK(Bits(Asin(payload)) == CanonicalNaN && Bits(Asin(-infinity)) == CanonicalNaN);
+    CHECK(Bits(Asin(tiny)) == 1 &&
+          Asin(BitCast<double>(uint64{0x3FEFFFFFFFFFFFFF})) < 1.5707963267948966);
+    double previous = Asin(-1.0);
+    for (int step = 1; step <= 4096; ++step) {
+        const double x = -1.0 + static_cast<double>(step) / 2048.0;
+        const double value = Asin(x);
+        CHECK(value >= previous);
+        CHECK(Bits(Asin(-x)) == (Bits(value) ^ SignBit));
+        previous = value;
+    }
+
+    // Tan: ±0·±Inf·NaN, 작은 |x|는 그대로, 홀함수, 큰 |x|는 SinPi/CosPi, tan(π/4) ≈ 1.
+    CHECK(Bits(Tan(0.0)) == Bits(0.0) && Bits(Tan(-0.0)) == SignBit);
+    CHECK(Bits(Tan(infinity)) == CanonicalNaN && Bits(Tan(payload)) == CanonicalNaN);
+    CHECK(Bits(Tan(1e-300)) == Bits(1e-300) && Bits(Tan(tiny)) == 1);
+    const double quarter = Tan(0.7853981633974483);
+    CHECK(quarter > 1.0 - 3e-16 && quarter < 1.0 + 3e-16);
+    const double bigs[] = {1647101.0, 1e7, 1e300};
+    for (double big : bigs) {
+        const double turns = big / 3.141592653589793;
+        CHECK(Bits(Tan(big)) == Bits(SinPi(turns) / CosPi(turns)));
+    }
+
+    for (int step = 1; step <= 1024; ++step) {
+        const double x = static_cast<double>(step) / 64.0;
+        CHECK(Bits(Tan(-x)) == (Bits(Tan(x)) ^ SignBit));
+    }
+
+    // Sinh·Cosh·Tanh: ±0·±Inf·NaN, 작은 |x|, 넘침, tanh 포화, 홀·짝함수, cosh² − sinh² = 1.
+    CHECK(Bits(Sinh(0.0)) == Bits(0.0) && Bits(Sinh(-0.0)) == SignBit && Cosh(-0.0) == 1.0);
+    CHECK(Bits(Tanh(-0.0)) == SignBit && Sinh(infinity) == infinity &&
+          Sinh(-infinity) == -infinity);
+    CHECK(Cosh(-infinity) == infinity && Tanh(infinity) == 1.0 && Tanh(-infinity) == -1.0);
+    CHECK(Bits(Sinh(payload)) == CanonicalNaN && Bits(Cosh(payload)) == CanonicalNaN &&
+          Bits(Tanh(payload)) == CanonicalNaN);
+    CHECK(Bits(Sinh(1e-300)) == Bits(1e-300) && Bits(Tanh(tiny)) == 1 && Cosh(1e-9) == 1.0);
+    CHECK(Sinh(711.0) == infinity && Sinh(-711.0) == -infinity && Cosh(-711.0) == infinity);
+    CHECK(Sinh(710.0) < infinity && Tanh(23.0) == 1.0 && Tanh(-23.0) == -1.0);
+    for (int step = 1; step <= 1024; ++step) {
+        const double x = static_cast<double>(step) / 128.0;
+        CHECK(Bits(Sinh(-x)) == (Bits(Sinh(x)) ^ SignBit));
+        CHECK(Bits(Cosh(-x)) == Bits(Cosh(x)));
+        CHECK(Bits(Tanh(-x)) == (Bits(Tanh(x)) ^ SignBit));
+        if (x <= 1.0) {
+            const double unit = Cosh(x) * Cosh(x) - Sinh(x) * Sinh(x);
+            CHECK(unit > 1.0 - 8e-15 && unit < 1.0 + 8e-15);
+        }
+    }
+
+    // Fmod: 부호는 x, 나누어떨어지면 ±0, |x| < |y|면 x, 특수값, 비정규 수와 큰 지수 차.
+    CHECK(Fmod(5.5, 2.0) == 1.5 && Fmod(-5.5, 2.0) == -1.5 && Fmod(5.5, -2.0) == 1.5);
+    CHECK(Bits(Fmod(6.0, 3.0)) == Bits(0.0) && Bits(Fmod(-6.0, 3.0)) == SignBit);
+    CHECK(Bits(Fmod(-0.0, 3.0)) == SignBit && Fmod(1.0, 3.0) == 1.0 && Fmod(-1.0, -3.0) == -1.0);
+    CHECK(Fmod(2.5, infinity) == 2.5 && Bits(Fmod(infinity, 2.0)) == CanonicalNaN);
+    CHECK(Bits(Fmod(1.0, 0.0)) == CanonicalNaN && Bits(Fmod(1.0, -0.0)) == CanonicalNaN);
+    CHECK(Bits(Fmod(payload, 1.0)) == CanonicalNaN && Bits(Fmod(1.0, payload)) == CanonicalNaN);
+    CHECK(Bits(Fmod(BitCast<double>(uint64{7}), BitCast<double>(uint64{3}))) == 1);
+    CHECK(Bits(Fmod(1.7976931348623157e308, tiny)) == Bits(0.0));
+    CHECK(Fmod(1e300, 3.0) >= 0.0 && Fmod(1e300, 3.0) < 3.0);
+
+    uint64 hash = 0xCBF29CE484222325ull;
+    uint32 state = 2030;
+    for (int sample = 0; sample < 4096; ++sample) {
+        state = state * 1664525u + 1013904223u;
+        const double x = static_cast<double>(state) / 2147483648.0 - 1.0; // [−1, 1)
+        state = state * 1664525u + 1013904223u;
+        const double y = static_cast<double>(state) / 2147483648.0 - 1.0;
+        hash = Fnv(hash, Bits(Exp(x * 700.0)));
+        hash = Fnv(hash, Bits(Log((x + 1.0) * 1e3)));
+        hash = Fnv(hash, Bits(Log10((y + 1.0) * 1e-3)));
+        hash = Fnv(hash, Bits(Asin(x)));
+        hash = Fnv(hash, Bits(Tan(x * 10.0)));
+        hash = Fnv(hash, Bits(Sinh(x * 20.0)));
+        hash = Fnv(hash, Bits(Cosh(y * 20.0)));
+        hash = Fnv(hash, Bits(Tanh(x * 5.0)));
+        hash = Fnv(hash, Bits(Fmod(x * 100.0, y * 7.0)));
+    }
+
+    // 결과 비트가 바뀌면(Version을 올려야 하는 변경) 이 값과 Version을 함께 갱신한다.
+    printf("DeterministicMath material functions digest (Version %u): 0x%016llX\n", Version,
+           static_cast<unsigned long long>(hash));
+    CHECK(Version == 1);
+    CHECK(hash == MaterialFunctionsDigestValue);
 }
 
 TEST(DeterministicMath_SrgbByteTablesAreExact) {

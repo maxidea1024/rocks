@@ -254,8 +254,288 @@ public static class MathReference
 
         Emit(text, "Atan2Reference", atan2.Select(p => (p.Y, p.X, Atan2(p.Y, p.X))));
 
+        AppendMaterialFunctions(text, random);
+
         text.Append("// clang-format on\n\n} // namespace rocks::deterministic::reference\n");
         return text.ToString();
+    }
+
+    // 머티리얼 해석기 함수 아홉(2026-12-19 — Ignis 14.9.2절, CoreDataFoundations 2.3절)의 표다. 같은 xorshift
+    // 흐름을 이어 쓰므로 기존 표 뒤에만 더한다(앞 표의 표본이 그대로다). 고정소수점이 입력 비트를 모두 담도록
+    // 표본 |x|는 2^−248 이상이다(x = m·2^e에서 e ≥ −300).
+    private static void AppendMaterialFunctions(StringBuilder text, XorShift random)
+    {
+        // Exp: 넘침·비정규 경계, 0 근처, 고른 표본, 넓은 범위, 작은 |x|.
+        var exp = new List<double>
+        {
+            0.0, 1.0, -1.0, 0.5, 1e-9, -1e-9, 709.782712893384, 709.0, -708.3964185322641, -708.5, -744.4400719213812,
+            -745.1332191019411, -720.0, 0.6931471805599453, -0.6931471805599453, 20.0, -20.0
+        };
+        for (int i = 0; i < 120; ++i)
+        {
+            exp.Add(random.Uniform(-20, 20));
+        }
+
+        for (int i = 0; i < 40; ++i)
+        {
+            exp.Add(random.Uniform(-745, 709));
+        }
+
+        for (int i = 0; i < 20; ++i)
+        {
+            exp.Add(random.WideDouble(-60, -1) * (random.Next() % 2 == 0 ? 1 : -1));
+        }
+
+        Emit(text, "ExpReference", exp.Select(x => (x, 0.0, Exp(x))));
+
+        // Log·Log10: 1 근처, 10^k(정확한 double), 2의 거듭제곱, 정규·비정규 경계, 고른 표본, 넓은 지수.
+        var log = new List<double>
+        {
+            1.0, 1 + Math.ScaleB(1, -52), 1 - Math.ScaleB(1, -53), 2.0, 0.5, Math.E, 0.7071067811865476, 1.4142135623730951,
+            double.MaxValue, Math.ScaleB(1, -1022), Math.ScaleB(1, -1074), Math.ScaleB(3, -1060)
+        };
+        double power = 1.0;
+        for (int k = 1; k <= 22; ++k)
+        {
+            power *= 10.0;
+            log.Add(power);
+        }
+
+        for (int i = 0; i < 80; ++i)
+        {
+            log.Add(random.Uniform(0, 10));
+        }
+
+        for (int i = 0; i < 30; ++i)
+        {
+            log.Add(random.Uniform(0.9, 1.1));
+        }
+
+        for (int i = 0; i < 60; ++i)
+        {
+            log.Add(random.WideDouble(-1000, 1000));
+        }
+
+        Emit(text, "LogReference", log.Select(x => (x, 0.0, Log(x))));
+        Emit(text, "Log10Reference", log.Select(x => (x, 0.0, Log10(x))));
+
+        // Asin: 분기 경계(±½)·끝점(±1)·0 근처, 고른 표본, ±1 근처(√ 보정 경로), ½ 근처, √½ 근처.
+        var asin = new List<double>
+        {
+            0.5, -0.5, 0.0, 1.0, -1.0, 1e-9, -1e-9, 1e-70, 1 - Math.ScaleB(1, -53), -1 + Math.ScaleB(1, -53),
+            0.7071067811865476, -0.7071067811865476, 0.5000000000000001, -0.5000000000000001, 0.49999999999999994
+        };
+        for (int i = 0; i < 150; ++i)
+        {
+            asin.Add(random.Uniform(-1, 1));
+        }
+
+        for (int i = 0; i < 30; ++i)
+        {
+            asin.Add(1 - random.Uniform(0, 1e-6));
+            asin.Add(-1 + random.Uniform(0, 1e-6));
+        }
+
+        for (int i = 0; i < 20; ++i)
+        {
+            asin.Add(random.Uniform(0.49, 0.51));
+            asin.Add(random.Uniform(-0.51, -0.49));
+        }
+
+        Emit(text, "AsinReference", asin.Select(x => (x, 0.0, Asin(x))));
+
+        // Tan: 0·n·π/4 근처(축소 경계, π/2 근처의 큰 값), 작은 |x|, 고른 표본, 정확한 축소 범위의 큰 |x|.
+        var tan = new List<double>
+        {
+            0.0, 1e-9, -1e-9, Math.ScaleB(1, -27), 0.7853981633974483, -0.7853981633974483, 1.5707963267948966,
+            -1.5707963267948966, 1.5707963267948963, 3.141592653589793, 4.71238898038469, 1647099.3291652855,
+            1647098.9364662038
+        };
+        for (int n = 1; n <= 16; ++n)
+        {
+            tan.Add(n * 0.7853981633974483);
+        }
+
+        for (int i = 0; i < 120; ++i)
+        {
+            tan.Add(random.Uniform(-10, 10));
+        }
+
+        for (int i = 0; i < 20; ++i)
+        {
+            tan.Add(1.5707963267948966 + random.Uniform(-1e-6, 1e-6));
+        }
+
+        for (int i = 0; i < 40; ++i)
+        {
+            tan.Add(random.Uniform(-1647099.3291652855, 1647099.3291652855));
+        }
+
+        Emit(text, "TanReference", tan.Select(x => (x, 0.0, Tan(x))));
+
+        // Sinh·Cosh·Tanh: 항등 경계 2^−27, 1/8, 22(tanh = 1), 40(e^−a 항 사라짐), 넘침 경계, 고른 표본, 작은 |x|.
+        var hyperbolic = new List<double>
+        {
+            0.0, Math.ScaleB(1, -27), Math.ScaleB(1.0000001, -27), Math.ScaleB(1, -28), 1e-9, -1e-9, 0.125, -0.125, 1.0,
+            -1.0, 22.0, 22.000001, 21.9, 40.0, 40.0001, -40.0001, 709.0, 710.0, 710.4758, -710.4758, 711.0
+        };
+        for (int i = 0; i < 100; ++i)
+        {
+            hyperbolic.Add(random.Uniform(-5, 5));
+        }
+
+        for (int i = 0; i < 40; ++i)
+        {
+            hyperbolic.Add(random.Uniform(-50, 50));
+        }
+
+        for (int i = 0; i < 30; ++i)
+        {
+            hyperbolic.Add(random.WideDouble(-40, 3) * (random.Next() % 2 == 0 ? 1 : -1));
+        }
+
+        Emit(text, "SinhReference", hyperbolic.Select(x => (x, 0.0, Hyperbolic(x, HyperbolicKind.Sinh))));
+        Emit(text, "CoshReference", hyperbolic.Select(x => (x, 0.0, Hyperbolic(x, HyperbolicKind.Cosh))));
+        Emit(text, "TanhReference", hyperbolic.Select(x => (x, 0.0, Hyperbolic(x, HyperbolicKind.Tanh))));
+
+        // Fmod(입력 x, 둘째 y): 부호 조합, |x| < |y|, 나누어떨어짐, 지수 차 0–2000, 비정규 수 쌍, 고른 표본.
+        var fmod = new List<(double X, double Y)>
+        {
+            (5.5, 2.0), (-5.5, 2.0), (5.5, -2.0), (-5.5, -2.0), (1.0, 3.0), (-1.0, 3.0), (6.0, 3.0), (-6.0, 3.0),
+            (1e308, 1e-308), (double.MaxValue, Math.ScaleB(1, -1074)), (double.MaxValue, 3.0), (Math.ScaleB(7, -1074), Math.ScaleB(3, -1074)),
+            (Math.ScaleB(1, -1022), Math.ScaleB(3, -1074)), (0.1, 0.01), (1e10, 0.1), (Math.PI * 1e6, Math.PI)
+        };
+        for (int i = 0; i < 160; ++i)
+        {
+            fmod.Add((random.Uniform(-100, 100), random.Uniform(-10, 10)));
+        }
+
+        for (int i = 0; i < 40; ++i)
+        {
+            double x = random.WideDouble(-1000, 1000) * (random.Next() % 2 == 0 ? 1 : -1);
+            double y = random.WideDouble(-1070, 1000) * (random.Next() % 2 == 0 ? 1 : -1);
+            fmod.Add((x, y));
+        }
+
+        Emit(text, "FmodReference", fmod.Select(p => (p.X, p.Y, Fmod(p.X, p.Y))));
+    }
+
+    // 입력 x(|x| ≥ 2^−248 또는 0)의 정확한 고정소수점이다.
+    private static BigInteger FixedInput(double magnitude, string name)
+    {
+        var (m, e) = Exact(magnitude);
+        if (m.IsZero)
+        {
+            return 0;
+        }
+
+        if (-e > Precision - 100)
+        {
+            throw new InvalidOperationException($"{name} reference input is too small");
+        }
+
+        return e >= 0 ? (m << e) * One : (m * One) >> -e;
+    }
+
+    // e^x = 2^(x/ln2).
+    private static double Exp(double x)
+    {
+        BigInteger t = FixedInput(Math.Abs(x), "Exp") * One / Ln2Fixed;
+        var (mantissa, exponent) = Exp2Fixed(x < 0 ? -t : t);
+        return Round(mantissa, exponent);
+    }
+
+    // ln x = log2 x · ln2.
+    private static double Log(double x)
+    {
+        BigInteger value = Log2Fixed(x) * Ln2Fixed >> Precision;
+        return Round(BigInteger.Abs(value), 0, value.Sign < 0);
+    }
+
+    // log10 x = log2 x / log2 10.
+    private static double Log10(double x)
+    {
+        BigInteger value = Log2Fixed(x) * One / Log2Fixed(10.0);
+        return Round(BigInteger.Abs(value), 0, value.Sign < 0);
+    }
+
+    // asin(x): |x| ≤ √½면 AsinFixed, 그 밖은 π/2 − 2·asin(√((1 − |x|)/2))(AsinFixed 정의역 [0, √½]).
+    private static double Asin(double x)
+    {
+        BigInteger magnitude = FixedInput(Math.Abs(x), "Asin");
+        BigInteger angle;
+        if (magnitude * magnitude <= One * One / 2)
+        {
+            angle = AsinFixed(magnitude);
+        }
+        else
+        {
+            BigInteger half = (One - magnitude) / 2;
+            angle = PiFixed / 2 - 2 * AsinFixed(IntegerSqrt(half * One));
+        }
+
+        return Round(angle, 0, x < 0);
+    }
+
+    // tan(x): 2π로 나눈 나머지를 [−π, π]로 옮긴 뒤 sin/cos.
+    private static double Tan(double x)
+    {
+        BigInteger magnitude = FixedInput(Math.Abs(x), "Tan");
+        BigInteger twoPi = 2 * PiFixed;
+        BigInteger r = magnitude % twoPi;
+        if (r > PiFixed)
+        {
+            r -= twoPi;
+        }
+
+        var (sine, cosine) = SinCosFixed(r);
+        BigInteger value = sine * One / cosine;
+        bool negative = (value.Sign < 0) != (x < 0);
+        return Round(BigInteger.Abs(value), 0, negative && value.Sign != 0);
+    }
+
+    private enum HyperbolicKind
+    {
+        Sinh,
+        Cosh,
+        Tanh
+    }
+
+    // 쌍곡 함수: E = e^|x|와 1/E를 고정소수점(필요하면 2^n 배)으로 만들어 합·차·비를 계산한다.
+    private static double Hyperbolic(double x, HyperbolicKind kind)
+    {
+        BigInteger t = FixedInput(Math.Abs(x), "Hyperbolic") * One / Ln2Fixed;
+        BigInteger e = Scaled(Exp2Fixed(t));
+        BigInteger inverse = Scaled(Exp2Fixed(-t));
+        if (kind == HyperbolicKind.Sinh)
+        {
+            return Round(e - inverse, -1, x < 0 && e != inverse);
+        }
+
+        if (kind == HyperbolicKind.Cosh)
+        {
+            return Round(e + inverse, -1);
+        }
+
+        BigInteger ratio = (e - inverse) * One / (e + inverse);
+        return Round(ratio, 0, x < 0 && ratio.Sign != 0);
+    }
+
+    // Exp2Fixed 결과(mantissa·2^exponent)를 고정소수점 하나로.
+    private static BigInteger Scaled((BigInteger Mantissa, BigInteger Exponent) value)
+    {
+        int exponent = (int)value.Exponent;
+        return exponent >= 0 ? value.Mantissa << exponent : value.Mantissa >> -exponent;
+    }
+
+    // C fmod: x − n·y(n = trunc(x/y))를 정수 mantissa로 정확히. 부호는 x.
+    private static double Fmod(double x, double y)
+    {
+        var (mx, ex) = Exact(Math.Abs(x));
+        var (my, ey) = Exact(Math.Abs(y));
+        int low = Math.Min(ex, ey);
+        BigInteger remainder = (mx << (ex - low)) % (my << (ey - low));
+        return Round(remainder, low + Precision, x < 0);
     }
 
     private static void Emit(StringBuilder text, string name, IEnumerable<(double Input, double Second, double Expected)> cases)
