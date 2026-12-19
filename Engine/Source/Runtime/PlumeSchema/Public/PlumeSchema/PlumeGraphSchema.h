@@ -67,6 +67,11 @@ public:
     // 한다.
     static bool Assignable(PlumePinTypeRef input, PlumePinTypeRef output) noexcept;
 
+    // 연산 노드의 일반 수치 핀이 풀릴 수 있는 구체 타입인지다(UE IsValidNumericInput — 기반
+    // 구조체가 수치 구조체: float·int·vec2–4·color·position·quat, enum은 int 기반이라 된다).
+    // 정적 타입과 genericNumeric 자신은 아니다. 예: NumericInput({mode enum, false})는 참이다.
+    static bool NumericInput(PlumePinTypeRef type) noexcept;
+
     // from → to 대입이 손실 변환인지다(UE IsLossyConversion — 정적 표지는 보지 않는다).
     static bool Lossy(PlumePinTypeRef from, PlumePinTypeRef to) noexcept;
 

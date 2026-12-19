@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -635,8 +636,10 @@ TEST(Spline_ReflectionAndSaveRoundTrip) {
         // tickSettings — A5c, 태그 — ER 31.4절, 물리 이벤트 — PH4e·PH5d,
         // returnMaterialOnMove·traceComplexOnMove — PH7b3, multiBodyOverlap — PH9c,
         // canEverAffectNavigation — NV2a, alwaysCreatePhysicsState — 9.9.10절, 접촉 쌍 이벤트 —
-        // PH10, SceneComponent transformUpdated — Navigation 2.7.3절) + 스플라인 10.
-        CHECK(schema.fields.Size() == 82);
+        // PH10, SceneComponent transformUpdated — Navigation 2.7.3절) + 스플라인 10 + 굽기 필드
+        // (lightmapType, 에디터 데이터 빌드의 lightBakeSettings — Ignis 14.8.1절).
+        constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
+        CHECK(schema.fields.Size() == 82 + PrimitiveBakeFields);
     }
 
     World& world = *fixture.world;

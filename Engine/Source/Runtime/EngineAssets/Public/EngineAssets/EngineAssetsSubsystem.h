@@ -88,7 +88,8 @@ struct EngineAssetsStats {
     bool editorSource = false;
     // 에셋 언어(AssetManager::SetAssetCulture)를 텍스트 언어로 바꾼 횟수와 바꾸지 못한 횟수다
     // (Docs/Design/Localization 6.5절 LZ5d4 — 실패는 Warning 한 번씩, 앞 언어 그대로). 처음 건
-    // 언어도 바꾼 횟수에 든다(원문 공급자의 en 포함 — 표는 원본 그대로여도).
+    // 언어도 바꾼 횟수에 든다(원문 공급자의 en 포함 — 표는 원본 그대로여도). 에디터 Engine과 원천
+    // 모드는 걸지 않아 둘 다 0이다(LZ5d5).
     uint64 assetCultureChanges = 0;
     uint64 assetCultureFailures = 0;
 };
@@ -141,8 +142,8 @@ public:
     // 준비자 만들기(서비스 CreatePreparer)·AssetManager 초기화(프로파일 다름 IncompatibleCook 등)의
     // 오류, 할당 실패.
     Result<void> Initialize(Engine& engine) noexcept override;
-    // 에셋 언어를 텍스트 언어에 맞춘 뒤(Docs/Design/Localization 6.5절 LZ5d4) World Tick 전
-    // Pump(11.8절 5).
+    // 에셋 언어를 텍스트 언어에 맞춘 뒤(Docs/Design/Localization 6.5절 LZ5d4 — 에디터 Engine·원천
+    // 모드는 맞추지 않는다, LZ5d5) World Tick 전 Pump(11.8절 5).
     void OnFrameBegin(Engine& engine) noexcept override;
     // 에셋 객체 Registry GC 한 조각(11.8절 5).
     void OnFrameEnd(Engine& engine) noexcept override;
@@ -190,7 +191,8 @@ private:
     // 기본 텍스트 공급자(DefaultTextContextProvider)의 문맥 언어를 에셋 언어로 건다(Localization
     // 6.5절 LZ5d4 — Initialize 끝과 프레임 시작, 게임 스레드). 공급자가 없거나 문맥 revision이
     // 그대로면 아무것도 하지 않는다. 공급자가 중간에 없어지면 마지막 언어를 그대로 둔다. 걸지 못한
-    // 언어는 다른 언어가 올 때까지 다시 하지 않는다. 원천 모드는 판 짝이 없어 걸지 않는다(LZ5d5).
+    // 언어는 다른 언어가 올 때까지 다시 하지 않는다. 에디터 Engine(EngineConfig::editor)과 원천
+    // 모드(준비자 — 판 짝이 없다)는 걸지 않는다(LZ5d5).
     void SyncAssetCulture() noexcept;
 
     Engine* engine_ = nullptr;

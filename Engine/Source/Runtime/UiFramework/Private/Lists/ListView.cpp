@@ -19,13 +19,27 @@ constexpr uint8 DoubleClickCount = 2;
 // Measured 배치에서 잰 높이를 반영해 다시 맞추는 최대 횟수다.
 constexpr uint32 MeasuredArrangePasses = 3;
 
+// 행 기록 배열의 from 원소를 to로 옮기고 사이를 한 칸씩 민다(Element::MoveChildWithin과 같은
+// 순서 — 붙은 행과 행 기록이 같이 움직인다).
+template <class T>
+void RotateRowRecord(Array<T>& records, usize from, usize to) noexcept {
+    T held = Move(records[from]);
+    while (from != to) {
+        const usize next = from < to ? from + 1 : from - 1;
+        records[from] = Move(records[next]);
+        from = next;
+    }
+
+    records[to] = Move(held);
+}
+
 } // namespace
 
 ListView::ListView(Allocator& allocator, TableRowSource& source) noexcept
     : Element(allocator), source_(source), allocator_(allocator), items_(allocator),
       rowKinds_(allocator), spare_(allocator), spareKinds_(allocator), measured_(allocator),
-      heightTree_(allocator), countTree_(allocator), keptIndices_(allocator), selected_(allocator),
-      presses_(allocator) {
+      heightTree_(allocator), countTree_(allocator), keptIndices_(allocator),
+      keepIndexOfKey_(allocator), selected_(allocator), presses_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -784,38 +798,61 @@ Optional<uint32> ListView::FindKeyFrom(uint64 key, uint32 from, uint32 end) cons
 }
 
 Result<void> ListView::KeepRows(uint32 start, uint32 end) noexcept {
-    // UE STableViewBase::ReGenerateItems처럼 보일 항목마다 붙은 행을 키로 찾는다. 남긴 행은 새
-    // 번호가 커지는 순서만 둔다(자식 순서를 바꾸지 않는다 — 입력·초점 상태가 행에 남는다).
+    // UE STableViewBase::ReGenerateItems처럼 보일 항목마다 붙은 행을 키로 찾는다(UE도 항목 → 행
+    // map이라 순서와 무관하다). 남긴 행은 새 번호 순서로 자식 자리를 옮긴다(MoveChildWithin — 떼지
+    // 않으므로 초점·포인터 캡처와 행 상태가 남는다).
     keptIndices_.Clear();
-    if (auto reserved = keptIndices_.TryReserve(items_.Size()); !reserved) {
+    keepIndexOfKey_.Clear();
+    const usize capacity = math::Max(items_.Size(), static_cast<usize>(end - start));
+    if (auto reserved = keptIndices_.TryReserve(capacity); !reserved) {
         return reserved;
     }
 
-    // 앞 행보다 뒤 번호에서만 찾는다(순서를 거스르는 행은 반납 — 찾기는 보일 범위만큼이다).
-    Optional<uint32> last;
+    for (uint32 i = start; i < end; ++i) {
+        if (auto inserted = keepIndexOfKey_.InsertOrAssign(ItemAt(i).key, i); !inserted) {
+            // 행이 옛 번호의 항목을 보이고 있으니 다음 배치가 모두 다시 묶게 한다.
+            refresh_ = true;
+            InvalidateLayout();
+            return Result<void>::Failure(inserted.Error());
+        }
+    }
+
     usize row = 0;
     while (row < items_.Size()) {
-        const Optional<uint32> index = FindKeyFrom(items_[row].key, last ? *last + 1 : start, end);
-        const bool keep = index && source_.RowKind(ItemAt(*index)) == rowKinds_[row];
-        if (!keep) {
+        const uint64 key = items_[row].key;
+        const uint32* found = keepIndexOfKey_.Find(key);
+        const Optional<uint32> index =
+            found != nullptr ? Optional<uint32>(*found) : Optional<uint32>{};
+        if (!index || source_.RowKind(ItemAt(*index)) != rowKinds_[row]) {
             RecycleRow(row);
             continue;
         }
 
-        // 위에서 자리를 잡아 두어 실패하지 않는다.
+        // 한 키에는 행 하나만 남긴다(같은 키의 둘째 행은 반납 — 키가 유일하지 않은 원본도 행
+        // 자리가 어긋나지 않는다). 자리는 위에서 잡아 두어 실패하지 않는다.
+        (void)keepIndexOfKey_.Erase(key);
         (void)keptIndices_.TryPushBack(*index);
-        last = index;
         ++row;
     }
 
-    // 남긴 행 사이·앞뒤 빈 번호에 행을 붙이고, 남긴 행은 바뀐 항목 값만 알린다. 도중에 실패하면
-    // 행 자리가 번호와 어긋나므로 다음 배치가 모두 다시 묶게 한다.
+    // position 앞은 맞춘 행이고 뒤는 아직 맞추지 않은 남긴 행이다. 번호 i의 남긴 행을 뒤에서 찾아
+    // 옮기고(순서를 지킨 행은 바로 그 자리다) 바뀐 항목 값만 알린다. 없으면 새로 붙인다. 도중에
+    // 실패하면 행 자리가 번호와 어긋나므로 다음 배치가 모두 다시 묶게 한다.
     first_ = start;
     usize position = 0;
-    usize kept = 0;
     for (uint32 i = start; i < end; ++i) {
         Result<void> done = Result<void>::Success();
-        if (kept < keptIndices_.Size() && keptIndices_[kept] == i) {
+        usize found = position;
+        while (found < keptIndices_.Size() && keptIndices_[found] != i) {
+            ++found;
+        }
+
+        if (found < keptIndices_.Size()) {
+            if (found != position) {
+                MoveRow(found, position);
+                ++stats_.rowsMoved;
+            }
+
             const TableItem item = ItemAt(i);
             Element& child = *ChildAt(position);
             if (!(items_[position] == item)) {
@@ -830,10 +867,13 @@ Result<void> ListView::KeepRows(uint32 start, uint32 end) noexcept {
             if (done) {
                 source_.SetRowSelected(child, item, IsSelected(item.key));
                 ++stats_.rowsKept;
-                ++kept;
             }
         } else {
             done = AttachRowAt(i, position);
+            if (done) {
+                // 남긴 행 수 + 새 행 수 ≤ 보일 범위라 위에서 잡은 자리 안이다.
+                (void)keptIndices_.TryInsert(i, position);
+            }
         }
 
         if (!done) {
@@ -846,6 +886,13 @@ Result<void> ListView::KeepRows(uint32 start, uint32 end) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void ListView::MoveRow(usize from, usize to) noexcept {
+    MoveChildWithin(from, to);
+    RotateRowRecord(items_, from, to);
+    RotateRowRecord(rowKinds_, from, to);
+    RotateRowRecord(keptIndices_, from, to);
 }
 
 bool ListView::IsArranging() const noexcept {

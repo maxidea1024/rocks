@@ -502,6 +502,24 @@ public:
     Result<void> ClearReferences(const ObjectAccessContext& access, ObjectHandle owner,
                                  ObjectRefArray<T>& array) noexcept;
 
+    // 배열 내용을 targets로 통째로 바꾼다(UE TArray 대입 — 목록 Widget의 SetListItems처럼 원소를
+    // 한 번에 바꿔야 할 때). 원소마다 null 정규화·대상 검증·삽입 장벽은 위 공통 규칙과 같고, 모든
+    // 대상을 먼저 검증해 하나라도 틀리면 배열은 그대로다(all-or-nothing). targets는 같은 배열의
+    // View()여도 된다. 용량이 모자라거나 관찰자 Registry면 처리 표시(processing_) 아래 잠금 밖에서
+    // 새 버퍼를 할당하고 옛·새 원소의 패키지 쌍 차이를 합쳐 예약한 뒤(그동안 다른 Registry 변경은
+    // Busy) 한 잠금 안에서 다시 검증하고 바꾸고 기록한다 — 차이가 0인 쌍은 기록·예약하지 않는다.
+    // 용량이 충분하고 관찰자가 없으면 할당하지 않는다. 오류: owner·Borrow·배열 위치는
+    // InvalidArgument, 대상은 StaleHandle·TypeMismatch, 원소 수가 uint32를 넘으면 Overflow, 할당·
+    // 예약 실패는 OutOfMemory, 키 상한 초과는 CapacityExceeded다.
+    //
+    // 사용 예:
+    //   const ObjectHandle next[] = {third, first};
+    //   registry.AssignReferences(access, list, listPointer->items_, next);
+    template <class T>
+    Result<void> AssignReferences(const ObjectAccessContext& access, ObjectHandle owner,
+                                  ObjectRefArray<T>& array,
+                                  Span<const ObjectHandle> targets) noexcept;
+
     // ObjectRefMap의 live 변경 API다(ObjectRefMap.h — 리플렉션 B9f4, Docs/Design/
     // ReflectionExtensions.ko.md 7.4절). owner·Borrow·컨테이너 위치·encode 고정·대상 검증·null
     // 정규화·삽입 장벽·관찰자 기록 규칙은 위 ObjectRefArray 공통 규칙과 같다. 다른 점:
@@ -1378,6 +1396,10 @@ private:
                                  bool swap = false) noexcept;
     Result<void> ClearArrayEdges(const ObjectAccessContext&, ObjectHandle,
                                  detail::ObjectRefArrayStorage&) noexcept;
+    // live 배열 통째 교체 본문이다(AssignReferences).
+    Result<void> AssignLiveArrayEdges(const ObjectAccessContext&, ObjectHandle,
+                                      detail::ObjectRefArrayStorage&, Span<const ObjectHandle>,
+                                      const void* nativeType) noexcept;
     Result<void> AssignArrayEdges(const ObjectAccessContext&, ObjectHandle,
                                   detail::ObjectRefArrayStorage&, Span<const ObjectHandle>,
                                   uint64 transaction, const void*) noexcept;

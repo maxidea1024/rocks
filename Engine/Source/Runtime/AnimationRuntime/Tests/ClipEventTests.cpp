@@ -4,7 +4,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // AR5 시험이다(Docs/Design/AnimationRuntime 8.5절): 이벤트 뽑기.
 namespace rocks::test {

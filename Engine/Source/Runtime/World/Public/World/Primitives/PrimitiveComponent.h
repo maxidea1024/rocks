@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Collision/BodySettings.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Collision/CollisionTypes.h>
@@ -24,6 +25,8 @@
 #include <World/Physics/QueryParams.h>
 #include <World/SceneComponent.h>
 #include <World/Primitives/PrimitiveTypes.h>
+#include <World/Primitives/LightBakePrimitiveSettings.h>
+#include <World/Primitives/LightmapType.h>
 
 namespace rocks {
 
@@ -377,6 +380,32 @@ public:
     void SetLightingChannels(const rocks::LightingChannels& channels) noexcept {
         Change(lightingChannels_, channels);
     }
+
+    // 미리 계산한 조명을 받는 방식이다(UE LightmapType — Docs/Design/Ignis 4.2·11.4절). 렌더러
+    // 정책 선택과 굽기 추출(14.8.4절)이 읽는다. 예:
+    //   mesh.SetLightmapType(LightmapType::ForceVolumetric);
+    rocks::LightmapType LightmapType() const noexcept {
+        return lightmapType_;
+    }
+
+    void SetLightmapType(rocks::LightmapType type) noexcept {
+        Change(lightmapType_, type);
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 굽기 설정이다(EditorOnly — UE LightmassSettings, Docs/Design/Ignis 4.2·14.8.1절). 굽기
+    // 추출만 읽고 런타임 렌더러는 쓰지 않는다.
+    const LightBakePrimitiveSettings& LightBakeSettings() const noexcept {
+        return lightBakeSettings_;
+    }
+
+    // 굽기 설정을 바꾼다. 예:
+    //   LightBakePrimitiveSettings settings = mesh.LightBakeSettings();
+    //   settings.diffuseBoost = 2.0f;
+    //   (void)mesh.SetLightBakeSettings(settings);
+    // 오류: diffuseBoost·emissiveBoost가 음수·비유한이면 InvalidArgument(값을 바꾸지 않는다).
+    Result<void> SetLightBakeSettings(const LightBakePrimitiveSettings& settings) noexcept;
+#endif
 
     // --- bounds·충돌 ---
 
@@ -1363,6 +1392,14 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "lightingChannels", Edit, Advanced, Category = "Lighting",
                    Help = "Lighting channels that affect the primitive.")
     rocks::LightingChannels lightingChannels_;
+    ROCKS_PROPERTY(ReadOnly, Name = "lightmapType", Edit, Advanced, Category = "Lighting",
+                   Help = "How the primitive receives precomputed lighting.")
+    rocks::LightmapType lightmapType_ = rocks::LightmapType::Default;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, Name = "lightBakeSettings", Edit, Advanced,
+                   Category = "Lighting", Help = "Settings of the light bake.")
+    LightBakePrimitiveSettings lightBakeSettings_;
+#endif
     ROCKS_PROPERTY(ReadOnly, Name = "boundsScale", Edit, Advanced, Category = "Rendering", Min = 0,
                    ExclusiveMin, SliderMin = 1, SliderMax = 10,
                    Help = "Scale applied to the bounds used for culling.")

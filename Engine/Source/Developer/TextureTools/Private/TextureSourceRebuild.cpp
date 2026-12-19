@@ -6,6 +6,7 @@
 #include <Platform/Memory.h>
 #include <Texture/Texture.generated.h>
 #include <TextureTools/TextureImport.h>
+#include <TextureTools/TextureLinearDecode.h>
 #include <TextureTools/TextureSourceConvert.h>
 
 // 텍스처 원본 묶음 재구성이다(Docs/Design/AssetSystem 12.14절 A5j2a·A5j2b — UE
@@ -68,19 +69,6 @@ bool SourceBytes(TextureSourceFormat format, uint64 x, uint64 y, uint64 slices,
     return out <= BundleMaxSourceBytes;
 }
 
-// 원소 원본의 감마다(UE GetGammaSpace(0) — Texture.cpp 3189–3213: 8비트 정수 형식·SRGB on이면 sRGB,
-// legacy gamma면 Pow22, 그 밖은 선형).
-TextureSourceGamma SourceGamma(const Texture& texture) noexcept {
-    const TextureSourceFormat format = texture.source.format;
-    const bool eightBit = format == TextureSourceFormat::G8 || format == TextureSourceFormat::GA8 ||
-                          format == TextureSourceFormat::RGBA8;
-    if (!eightBit || texture.srgb == 0) {
-        return TextureSourceGamma::Linear;
-    }
-
-    return texture.useLegacyGamma != 0 ? TextureSourceGamma::Pow22 : TextureSourceGamma::Srgb;
-}
-
 // 원소 하나의 값 사본이다(Borrow를 오래 쥐지 않는다).
 struct ElementFacts {
     TextureSource source;
@@ -104,7 +92,7 @@ Result<ElementFacts> ReadElement(const AssetTypeHookContext& context,
     const Texture& texture = *value.Value();
     ElementFacts facts;
     facts.source = texture.source;
-    facts.gamma = SourceGamma(texture);
+    facts.gamma = TextureSourceGammaOf(texture);
     facts.compression = texture.compressionSettings;
     facts.lodGroup = texture.lodGroup;
     return Result<ElementFacts>::Success(facts);
@@ -268,8 +256,8 @@ Result<void> RebuildArray(const AssetTypeHookContext& context,
         }
 
         // Cube 원소는 면 여섯이다(UE의 longlat 한 장 원소는 아직 받지 않는다 — CubeArray
-        // longlat은 후속, Renderer 28.10절). CubeArray는 크기가 다르면 거부한다(UE CheckArrayTexturesCompatibility — 12.14절
-        // A5j2b 3번).
+        // longlat은 후속, Renderer 28.10절). CubeArray는 크기가 다르면 거부한다(UE
+        // CheckArrayTexturesCompatibility — 12.14절 A5j2b 3번).
         const ElementFacts* first = facts.IsEmpty() ? &element : &facts[0];
         if (element.source.numSlices != slicesPerElement ||
             (cube && (element.source.sizeX != first->source.sizeX ||

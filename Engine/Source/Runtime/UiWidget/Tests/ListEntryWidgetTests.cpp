@@ -632,4 +632,286 @@ TEST(UiWidget_TreeEntryWidgetsChildrenAndExpansion) {
     bench.app.SetRoot({});
 }
 
+// 항목 차이 반영(53.7.2절 — UE SetListItems·RequestRefresh): AddItem·RemoveItem·SetListItems 뒤
+// 남는 항목의 엔트리는 같은 객체로 남고 항목 통지를 다시 받지 않는다. 순서를 거스르는 이동도 반납·
+// 생성 없이 행 자리만 옮긴다. 빠진 항목의 선택은 다음 배치에서 지우고 선택 변경을 한 번 알리며 남은
+// 선택은 그대로다. 빈 handle·중복은 InvalidArgument이고 항목은 그대로다.
+TEST(UiWidget_ListSetItemsKeepsSurvivingEntries) {
+    constexpr uint32 SetItemsShown = 5;
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    EntryListBench bench;
+    REQUIRE(bench.Build(4208));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    const ObjectHandle listId = bench.MakeList<ListViewWidget>(FixtureEntryClass());
+    REQUIRE(!listId.IsNull());
+    REQUIRE(bench.AddItems(listId, EntryFewItems));
+    auto listBorrow = bench.objects->ResolveForWrite<ListViewWidget>(access, listId);
+    REQUIRE(listBorrow);
+    ListViewWidget& list = *listBorrow.Value().Get().Value();
+    int32 generated = 0;
+    int32 released = 0;
+    int32 selectionChanges = 0;
+    REQUIRE(list.OnEntryWidgetGenerated().TryAddLambda(
+        [&generated](WeakObjectRef<UserWidget>) noexcept { ++generated; }));
+    REQUIRE(list.OnEntryWidgetReleased().TryAddLambda(
+        [&released](WeakObjectRef<UserWidget>) noexcept { ++released; }));
+    REQUIRE(list.OnSelectionChanged().TryAddLambda(
+        [&selectionChanges]() noexcept { ++selectionChanges; }));
+    REQUIRE(bench.Attach(listId));
+    ObjectHandle entries[SetItemsShown];
+    for (uint32 i = 0; i < SetItemsShown; ++i) {
+        entries[i] = list.EntryWidgetFromItem(bench.items[i]);
+        REQUIRE(!entries[i].IsNull());
+    }
+
+    // [from, to) 항목의 엔트리가 같은 객체로 남고 항목 통지를 한 번만 받았는지 본다.
+    const auto entriesKept = [&](uint32 from, uint32 to) noexcept {
+        for (uint32 i = from; i < to; ++i) {
+            ListEntryFixtureWidget* widget = bench.Entry(entries[i]);
+            if (list.EntryWidgetFromItem(bench.items[i]) != entries[i] || widget == nullptr ||
+                widget->itemSets != 1) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    REQUIRE(list.SetSelectedItem(bench.items[2]));
+    REQUIRE(bench.Update());
+    const int32 selectedOnce = selectionChanges;
+
+    // 앞 항목 하나를 빼고 다시 넣는다: 남은 엔트리는 그대로이고 선택도 남는다.
+    REQUIRE(list.RemoveItem(*bench.objects, bench.items[0]));
+    REQUIRE(bench.Update());
+    CHECK(list.EntryWidgetFromItem(bench.items[0]).IsNull());
+    CHECK(entriesKept(1, SetItemsShown));
+    CHECK(list.IsItemSelected(bench.items[2]) && selectionChanges == selectedOnce);
+    REQUIRE(list.InsertItem(*bench.objects, 0, bench.items[0]));
+    REQUIRE(bench.Update());
+    CHECK(entriesKept(1, SetItemsShown));
+    const Optional<uint32> front = list.FindItem(bench.items[0]);
+    const Optional<uint32> fourth = list.FindItem(bench.items[3]);
+    CHECK(front && *front == 0 && fourth && *fourth == 3);
+
+    // 스크롤은 보던 맨 위 항목(키)을 붙잡으므로(50.6절 UB3) 앞에 다시 넣은 항목은 화면 위에 있다.
+    // 맨 위로 올리면 그 항목에 엔트리를 묶는다(풀에서 다시 쓴 엔트리일 수 있어 통지 수는 보지
+    // 않는다).
+    CHECK(list.EntryWidgetFromItem(bench.items[0]).IsNull());
+    REQUIRE(list.SetScrollOffset(0));
+    REQUIRE(bench.Update());
+    const ObjectHandle frontEntry = list.EntryWidgetFromItem(bench.items[0]);
+    REQUIRE(!frontEntry.IsNull());
+
+    // 맨 위 기준 항목은 두고 그 뒤 넷을 거꾸로 세운다: 반납·생성 없이 행 자리만 옮기고 항목 통지도
+    // 없다.
+    const int32 generatedBefore = generated;
+    const int32 releasedBefore = released;
+    Array<ObjectHandle> reordered(bench.allocator);
+    REQUIRE(reordered.TryPushBack(bench.items[0]));
+    for (uint32 i = SetItemsShown; i > 1; --i) {
+        REQUIRE(reordered.TryPushBack(bench.items[i - 1]));
+    }
+
+    for (uint32 i = SetItemsShown; i < EntryFewItems; ++i) {
+        REQUIRE(reordered.TryPushBack(bench.items[i]));
+    }
+
+    REQUIRE(list.SetListItems(*bench.objects,
+                              Span<const ObjectHandle>(reordered.Data(), reordered.Size())));
+    REQUIRE(bench.Update());
+    CHECK(generated == generatedBefore && released == releasedBefore);
+    CHECK(entriesKept(1, SetItemsShown) && list.EntryWidgetFromItem(bench.items[0]) == frontEntry);
+    Array<ObjectHandle> shown(bench.allocator);
+    REQUIRE(list.DisplayedEntryWidgets(shown));
+    REQUIRE(shown.Size() >= SetItemsShown);
+    CHECK(list.ItemFromEntryWidget(shown[0]) == bench.items[0] &&
+          list.ItemFromEntryWidget(shown[1]) == bench.items[SetItemsShown - 1] &&
+          list.ItemFromEntryWidget(shown[SetItemsShown - 1]) == bench.items[1]);
+    const Optional<uint32> moved = list.FindItem(bench.items[1]);
+    CHECK(moved && *moved == SetItemsShown - 1);
+    CHECK(list.SelectedItem() == bench.items[2] && selectionChanges == selectedOnce);
+
+    // 고른 항목을 빼면 다음 배치에서 선택을 지우고 한 번 알린다.
+    Array<ObjectHandle> without(bench.allocator);
+    for (const ObjectHandle item : reordered) {
+        if (item != bench.items[2]) {
+            REQUIRE(without.TryPushBack(item));
+        }
+    }
+
+    REQUIRE(list.SetListItems(*bench.objects,
+                              Span<const ObjectHandle>(without.Data(), without.Size())));
+    REQUIRE(bench.Update());
+    CHECK(list.SelectedItem().IsNull() && selectionChanges == selectedOnce + 1);
+    CHECK(list.EntryWidgetFromItem(bench.items[2]).IsNull());
+
+    // 빈 handle·중복은 InvalidArgument이고 항목은 그대로다.
+    const ObjectHandle duplicated[] = {bench.items[1], bench.items[1]};
+    const ObjectHandle withNull[] = {bench.items[1], ObjectHandle{}};
+    CHECK(list.SetListItems(*bench.objects, duplicated).Error() == ErrorCode::InvalidArgument);
+    CHECK(list.SetListItems(*bench.objects, withNull).Error() == ErrorCode::InvalidArgument);
+    CHECK(list.Items().Size() == EntryFewItems - 1 && list.Items()[0] == bench.items[0]);
+    const Optional<uint32> after = list.FindItem(bench.items[SetItemsShown]);
+    CHECK(after && *after == SetItemsShown - 1);
+    CHECK(list.SetItemSelection(ObjectHandle{}, true).Error() == ErrorCode::InvalidArgument);
+    list.ReleaseElements();
+    bench.app.SetRoot({});
+    CHECK(released == generated);
+    CHECK(warnings.UiWarnings() == 0);
+}
+
+// 만 개 항목의 SetListItems(53.7.2절 7항): 보이는 범위 밖의 차이(뒤쪽 뒤집기·절반 빼기)는
+// 엔트리를 만들거나 반납하지 않고 보이는 엔트리에 다시 통지하지 않는다. 떼어 낸 목록에
+// SetListItems한 뒤 붙이면 새 순서로 엔트리를 만들고 선택은 비어 있다.
+TEST(UiWidget_ListSetItemsOutsideViewAndDetached) {
+    constexpr uint32 KeptFront = 10;
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    EntryListBench bench;
+    REQUIRE(bench.Build(4209));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    const ObjectHandle listId = bench.MakeList<ListViewWidget>(FixtureEntryClass());
+    REQUIRE(!listId.IsNull());
+    REQUIRE(bench.AddItems(listId, EntryManyItems));
+    auto listBorrow = bench.objects->ResolveForWrite<ListViewWidget>(access, listId);
+    REQUIRE(listBorrow);
+    ListViewWidget& list = *listBorrow.Value().Get().Value();
+    int32 generated = 0;
+    int32 released = 0;
+    REQUIRE(list.OnEntryWidgetGenerated().TryAddLambda(
+        [&generated](WeakObjectRef<UserWidget>) noexcept { ++generated; }));
+    REQUIRE(list.OnEntryWidgetReleased().TryAddLambda(
+        [&released](WeakObjectRef<UserWidget>) noexcept { ++released; }));
+    REQUIRE(bench.Attach(listId));
+    Array<ObjectHandle> shown(bench.allocator);
+    REQUIRE(list.DisplayedEntryWidgets(shown));
+    REQUIRE(!shown.IsEmpty() && shown.Size() < KeptFront);
+    const int32 generatedBefore = generated;
+
+    Array<ObjectHandle> next(bench.allocator);
+    REQUIRE(next.TryReserve(EntryManyItems));
+    for (uint32 i = 0; i < KeptFront; ++i) {
+        REQUIRE(next.TryPushBack(bench.items[i]));
+    }
+
+    for (uint32 i = EntryManyItems; i > KeptFront; --i) {
+        if ((i - 1) % 2 == 0) {
+            REQUIRE(next.TryPushBack(bench.items[i - 1]));
+        }
+    }
+
+    REQUIRE(list.SetListItems(*bench.objects, Span<const ObjectHandle>(next.Data(), next.Size())));
+    REQUIRE(bench.Update());
+    CHECK(generated == generatedBefore && released == 0);
+    for (const ObjectHandle entry : shown) {
+        ListEntryFixtureWidget* widget = bench.Entry(entry);
+        REQUIRE(widget != nullptr);
+        CHECK(widget->itemSets == 1);
+    }
+
+    CHECK(list.Items().Size() == next.Size());
+    const Optional<uint32> tail = list.FindItem(bench.items[EntryManyItems - 2]);
+    CHECK(tail && *tail == KeptFront);
+    CHECK(!list.FindItem(bench.items[EntryManyItems - 1]));
+
+    // 떼어 낸 뒤 순서를 바꾸고 다시 붙인다: 새 순서로 엔트리를 만들고 선택은 비어 있다.
+    REQUIRE(list.SetSelectedItem(bench.items[0]));
+    REQUIRE(bench.Update());
+    list.ReleaseElements();
+    bench.app.SetRoot({});
+    CHECK(released == generated);
+    const ObjectHandle swapped[] = {bench.items[3], bench.items[1], bench.items[2]};
+    REQUIRE(list.SetListItems(*bench.objects, swapped));
+    CHECK(list.SetSelectedItem(bench.items[0]).Error() == ErrorCode::NotFound);
+    REQUIRE(bench.Attach(listId));
+    shown.Clear();
+    REQUIRE(list.DisplayedEntryWidgets(shown));
+    REQUIRE(shown.Size() == 3);
+    CHECK(list.ItemFromEntryWidget(shown[0]) == bench.items[3] &&
+          list.ItemFromEntryWidget(shown[2]) == bench.items[2]);
+    CHECK(list.SelectedItem().IsNull());
+    list.ReleaseElements();
+    bench.app.SetRoot({});
+    CHECK(released == generated);
+    CHECK(warnings.UiWarnings() == 0);
+}
+
+// 트리는 보이지 않게 된 항목의 선택을 지운다(53.7.2절 5항 — UE STreeView 기본
+// bAllowInvisibleItemSelection = false): 자식을 고르고 부모를 접으면 다음 배치에서 선택을 지우고
+// 한 번 알린다. 뿌리 SetListItems는 남는 뿌리의 엔트리를 그대로 두고 자리만 옮긴다.
+TEST(UiWidget_TreeSetItemsAndCollapsedSelection) {
+    constexpr uint32 SetTreeRoots = 3;
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    EntryListBench bench;
+    REQUIRE(bench.Build(4210));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    const ObjectHandle treeId = bench.MakeList<TreeViewWidget>(FixtureEntryClass());
+    REQUIRE(!treeId.IsNull());
+    REQUIRE(bench.AddItems(treeId, SetTreeRoots));
+    auto child = bench.objects->NewObject<SpacerWidget>(access, GeneratedType<SpacerWidget>::Id());
+    REQUIRE(child);
+    const ObjectHandle childItem = child.Value().Handle();
+    const ObjectHandle parent = bench.items[0];
+    auto treeBorrow = bench.objects->ResolveForWrite<TreeViewWidget>(access, treeId);
+    REQUIRE(treeBorrow);
+    TreeViewWidget& tree = *treeBorrow.Value().Get().Value();
+    tree.SetOnGetItemChildren(TreeViewWidget::GetItemChildren::CreateLambda(
+        [&](ObjectRegistry&, ObjectHandle item, Array<ObjectHandle>& out) noexcept {
+            return item == parent ? out.TryPushBack(childItem) : Result<void>::Success();
+        }));
+    int32 selectionChanges = 0;
+    REQUIRE(tree.OnSelectionChanged().TryAddLambda(
+        [&selectionChanges]() noexcept { ++selectionChanges; }));
+    REQUIRE(bench.Attach(treeId));
+    REQUIRE(tree.SetItemExpansion(parent, true));
+    REQUIRE(bench.Update());
+    // 앞 뿌리가 펼쳐져 있어도 뒤 뿌리를 고르면 그 뿌리다(펼친 행 번호 ≠ 뿌리 번호). Multi에서도
+    // SetSelectedItem은 하나만 남긴다(UE SetSelection).
+    tree.SetSelectionMode(ListSelectionMode::Multi);
+    REQUIRE(tree.SetSelectedItem(bench.items[1]));
+    REQUIRE(bench.Update());
+    CHECK(tree.SelectedItem() == bench.items[1] && !tree.IsItemSelected(childItem));
+    REQUIRE(tree.ScrollObjectIntoView(childItem));
+    REQUIRE(tree.SetSelectedItem(childItem));
+    CHECK(!tree.IsItemSelected(bench.items[1]) && tree.SelectedKeys().Size() == 1);
+    tree.SetSelectionMode(ListSelectionMode::Single);
+    REQUIRE(bench.Update());
+    CHECK(tree.IsItemSelected(childItem) && tree.SelectedItem() == childItem);
+    const int32 selectedOnce = selectionChanges;
+
+    REQUIRE(tree.SetItemExpansion(parent, false));
+    REQUIRE(bench.Update());
+    CHECK(!tree.IsItemSelected(childItem) && tree.SelectedItem().IsNull());
+    CHECK(selectionChanges == selectedOnce + 1);
+
+    // 뿌리 순서를 뒤집는다: 엔트리는 같은 객체로 남고 항목 통지를 다시 받지 않는다.
+    ObjectHandle rootEntries[SetTreeRoots];
+    for (uint32 i = 0; i < SetTreeRoots; ++i) {
+        rootEntries[i] = tree.EntryWidgetFromItem(bench.items[i]);
+        REQUIRE(!rootEntries[i].IsNull());
+    }
+
+    const ObjectHandle reversed[] = {bench.items[2], bench.items[1], bench.items[0]};
+    REQUIRE(tree.SetListItems(*bench.objects, reversed));
+    REQUIRE(bench.Update());
+    for (uint32 i = 0; i < SetTreeRoots; ++i) {
+        CHECK(tree.EntryWidgetFromItem(bench.items[i]) == rootEntries[i]);
+        CHECK(bench.Entry(rootEntries[i])->itemSets == 1);
+    }
+
+    Array<ObjectHandle> shown(bench.allocator);
+    REQUIRE(tree.DisplayedEntryWidgets(shown));
+    REQUIRE(shown.Size() == SetTreeRoots);
+    CHECK(tree.ItemFromEntryWidget(shown[0]) == bench.items[2]);
+    CHECK(warnings.UiWarnings() == 0);
+    tree.ReleaseElements();
+    bench.app.SetRoot({});
+}
+
 } // namespace rocks::ui

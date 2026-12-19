@@ -1,0 +1,1864 @@
+// ScaleColor: particle update module, converted from the UE graph (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.21-UpdateAppearanceModules.ko.md PU4f4a).
+// Asset id 40ccb24d-5002-498e-8303-4bb2050d8476.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "5b3de01f-edc5-4964-823e-903ae404ecc5",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "suggested": true,
+      "category": "Color",
+      "description": "By Default, accepts the initial color as determined in the particle spawn script (Cached off as Particles.Initial.Color), and scales the RGB and Alpha components separately.",
+      "moduleUsageMask": 224,
+      "numericOutputTypeSelection": "Largest",
+      "changeNote": "Suport scale as linear color"
+    },
+    "variables": [
+      {
+        "name": "Module.Linear Color Curve",
+        "type": "dataPort",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Module.Curve Index",
+        "type": "float",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Module.Color Value To Scale",
+        "type": "color",
+        "defaultMode": "Custom"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "6a2b38fe-b4e4-57bb-bd93-3581f8924077",
+    "graphs": [
+      {
+        "id": "6a2b38fe-b4e4-57bb-bd93-3581f8924077",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "4622a5ee-ccb0-553a-9323-44105aafab94",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 2336.0,
+              "y": 16.0
+            }
+          },
+          {
+            "id": "24ce18f5-bced-5323-a9bb-d964f14aca11",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1232.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "2dc1c231-5cfd-58b2-891c-e5da551e31fd",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Color Value To Scale",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.ParticleColorScaleFactor",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Scale RGB",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Scale Alpha",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Transient.ParticleColorScaleFactor Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAPw=="
+                }
+              },
+              "Module.Scale RGB Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/"
+                }
+              },
+              "Module.Scale Alpha Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -640.0,
+              "y": 96.0
+            }
+          },
+          {
+            "id": "1a799abd-c8be-5128-8e6c-7bb34ceb7d7b",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Color",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.ParticleColorScaleFactor",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 880.0,
+              "y": -80.0
+            }
+          },
+          {
+            "id": "d1fcbbdb-eb15-5455-a98b-e18067dd0ae9",
+            "type": "Plume.Convert",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeConvertNodeProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Input0",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Input2",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Output0",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ],
+                "connections": [
+                  {
+                    "fromPin": "Input0",
+                    "fromComponent": "X",
+                    "toPin": "Output0",
+                    "toComponent": "R"
+                  },
+                  {
+                    "fromPin": "Input0",
+                    "fromComponent": "Y",
+                    "toPin": "Output0",
+                    "toComponent": "G"
+                  },
+                  {
+                    "fromPin": "Input0",
+                    "fromComponent": "Z",
+                    "toPin": "Output0",
+                    "toComponent": "B"
+                  },
+                  {
+                    "fromPin": "Input2",
+                    "fromComponent": "Value",
+                    "toPin": "Output0",
+                    "toComponent": "A"
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 160.0,
+              "y": 256.0
+            }
+          },
+          {
+            "id": "74009f34-294e-533d-a764-78be5cec2534",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Initial.Color",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Initial.Color Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -928.0,
+              "y": 144.0
+            }
+          },
+          {
+            "id": "fedca37c-b357-5a47-b290-fcf544557b97",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -1232.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "ab9c205d-3799-50b2-8b8f-6f7c100ed9c2",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Color Value To Scale",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Scale RGBA",
+                    "type": "vec4",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.ParticleColorScaleFactor",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Scale RGBA Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAPw=="
+                }
+              },
+              "Transient.ParticleColorScaleFactor Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -288.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "ecaac5db-8777-57c3-a3cc-8235c6537aa7",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Initial.Color",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Initial.Color Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -576.0,
+              "y": -400.0
+            }
+          },
+          {
+            "id": "65261a0b-8134-50f3-8fa2-74f61401ef10",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -768.0,
+              "y": -400.0
+            }
+          },
+          {
+            "id": "f260ae3d-bfa1-5b71-8df9-92abf302f2c2",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Color",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.ParticleColorScaleFactor",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 1168.0,
+              "y": -672.0
+            }
+          },
+          {
+            "id": "7dab2576-364b-51cd-8e88-2c8cdbe04db4",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 448.0,
+              "y": -576.0
+            }
+          },
+          {
+            "id": "38de9a54-02c5-56e4-826f-4ae5cd440622",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "ScaleRGB",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Vector if false": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/"
+                }
+              }
+            },
+            "layout": {
+              "x": -160.0,
+              "y": 224.0
+            }
+          },
+          {
+            "id": "d5cfd7c2-4a7c-53b3-9dfa-4a6a7841ac31",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "ScaleA",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraFloat",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "NiagaraFloat if false": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -192.0,
+              "y": 352.0
+            }
+          },
+          {
+            "id": "326c72f6-55ab-5af2-b85c-622bfcaa2869",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "ScaleRGBA",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "LinearColor",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "TransientColor",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 688.0,
+              "y": -480.0
+            }
+          },
+          {
+            "id": "97fc5173-cfa8-5da3-9745-f00c797e2513",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 288.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "d459685a-0bfc-5fe9-a468-7d9075945e30",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 432.0,
+              "y": 144.0
+            }
+          },
+          {
+            "id": "4279730e-ac5d-55a3-a95a-b95a4c83171f",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 608.0,
+              "y": -32.0
+            }
+          },
+          {
+            "id": "9cb04897-77cc-5d43-b6a7-ef1c8ae537f5",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Color Value To Scale",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.ParticleColorScaleFactor",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Linear Color Curve",
+                    "type": "dataPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Curve Index",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Transient.ParticleColorScaleFactor Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -752.0,
+              "y": 720.0
+            }
+          },
+          {
+            "id": "6c50a19e-67d6-5b41-84db-817d37d16306",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Initial.Color",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Initial.Color Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1152.0,
+              "y": 736.0
+            }
+          },
+          {
+            "id": "c784e002-ae23-5c9f-9a8d-38daa9f6213d",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -1344.0,
+              "y": 736.0
+            }
+          },
+          {
+            "id": "fda2eeb1-e9a5-526b-9d7a-2f32f3501760",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Color",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.ParticleColorScaleFactor",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 880.0,
+              "y": 512.0
+            }
+          },
+          {
+            "id": "c0726280-4770-5f5d-a686-49e607205b55",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 496.0,
+              "y": 672.0
+            }
+          },
+          {
+            "id": "ca024e63-f59e-539f-893d-4cacfa1b0bdf",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 512.0,
+              "y": 912.0
+            }
+          },
+          {
+            "id": "6eb85fee-1d0c-5cc0-b169-920f8047f935",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": true,
+                "name": "ColorCurve",
+                "type": "dataPort",
+                "defaultValue": "",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -1104.0,
+              "y": 928.0
+            }
+          },
+          {
+            "id": "fbe8e851-a24b-557a-a99e-b4b44b8583f9",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "SampleColorCurve",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "SampleColorCurve",
+                "portType": "ColorCurve",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "ColorCurve",
+                    "type": "dataPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "X",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Value",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 96.0,
+              "y": 976.0
+            }
+          },
+          {
+            "id": "ba5fe44b-073a-5a3f-aad7-5509bdffdfd0",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeScriptContext",
+                "caseCount": 3,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Script.Context",
+                "outputs": [
+                  {
+                    "name": "NiagaraFloat",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -1184.0,
+              "y": 1152.0
+            }
+          },
+          {
+            "id": "631014f3-d25a-5986-80df-e55169737b44",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Emitter.NormalizedLoopAge",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Emitter.NormalizedLoopAge Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1552.0,
+              "y": 1136.0
+            }
+          },
+          {
+            "id": "4feecc79-6f82-57c3-a4fe-81ae2993eb45",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "System.NormalizedLoopAge",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "System.NormalizedLoopAge Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1568.0,
+              "y": 976.0
+            }
+          },
+          {
+            "id": "5a683129-371d-5b0b-8750-fc97f63a2cbe",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.NormalizedAge",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.NormalizedAge Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1552.0,
+              "y": 1312.0
+            }
+          },
+          {
+            "id": "3510174d-3f33-5f24-b90a-2369b3cf3f01",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -1856.0,
+              "y": 1056.0
+            }
+          },
+          {
+            "id": "7f64f957-5324-55dc-b819-fb084d67feca",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Integer",
+                "enumType": "",
+                "caseCount": 4,
+                "inputParameter": "Scale Mode",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1728.0,
+              "y": 16.0
+            }
+          },
+          {
+            "id": "5c7abbe7-f879-5354-be5b-0d34c0e9b24b",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Color Value To Scale",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.ParticleColorScaleFactor",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Color Scale",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Transient.ParticleColorScaleFactor Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAPw=="
+                }
+              },
+              "Module.Color Scale Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -368.0,
+              "y": 1552.0
+            }
+          },
+          {
+            "id": "0ae6cb1f-b480-52a9-b5be-418a57b14f7c",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Initial.Color",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Initial.Color Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -656.0,
+              "y": 1600.0
+            }
+          },
+          {
+            "id": "dbb9f588-d543-5060-963d-314e3dbaad30",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -960.0,
+              "y": 1568.0
+            }
+          },
+          {
+            "id": "c1a48be0-beff-5473-9078-a7a2a3066ecd",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Color",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.ParticleColorScaleFactor",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 800.0,
+              "y": 1408.0
+            }
+          },
+          {
+            "id": "18d17ed7-41b9-5fe0-898a-9e46fd44362b",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 128.0,
+              "y": 1680.0
+            }
+          },
+          {
+            "id": "2849af0f-9e97-5099-9413-01b33e5aa142",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 320.0,
+              "y": 1536.0
+            }
+          },
+          {
+            "id": "a479cda9-daf1-537d-968a-0781866edf5a",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Scale Mode",
+                "type": "int",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "1fa5f363-2d89-5032-9436-52a3efd02787",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "ScaleA",
+                "type": "bool",
+                "defaultValue": "/////w==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 120.0
+            }
+          },
+          {
+            "id": "ba85c6f4-a73e-553b-aaea-52e0cfe89868",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "ScaleRGB",
+                "type": "bool",
+                "defaultValue": "/////w==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "2a7595d3-1dac-5964-b009-bf2be92d6f4b",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "ScaleRGBA",
+                "type": "bool",
+                "defaultValue": "/////w==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 360.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "7f64f957-5324-55dc-b819-fb084d67feca",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "4622a5ee-ccb0-553a-9323-44105aafab94",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "74009f34-294e-533d-a764-78be5cec2534",
+              "Particles.Initial.Color"
+            ],
+            "to": [
+              "2dc1c231-5cfd-58b2-891c-e5da551e31fd",
+              "Module.Color Value To Scale Default"
+            ]
+          },
+          {
+            "from": [
+              "24ce18f5-bced-5323-a9bb-d964f14aca11",
+              "Output"
+            ],
+            "to": [
+              "2dc1c231-5cfd-58b2-891c-e5da551e31fd",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "24ce18f5-bced-5323-a9bb-d964f14aca11",
+              "Output"
+            ],
+            "to": [
+              "1a799abd-c8be-5128-8e6c-7bb34ceb7d7b",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "4279730e-ac5d-55a3-a95a-b95a4c83171f",
+              "Result"
+            ],
+            "to": [
+              "1a799abd-c8be-5128-8e6c-7bb34ceb7d7b",
+              "Particles.Color"
+            ]
+          },
+          {
+            "from": [
+              "d459685a-0bfc-5fe9-a468-7d9075945e30",
+              "Result"
+            ],
+            "to": [
+              "1a799abd-c8be-5128-8e6c-7bb34ceb7d7b",
+              "Transient.ParticleColorScaleFactor"
+            ]
+          },
+          {
+            "from": [
+              "38de9a54-02c5-56e4-826f-4ae5cd440622",
+              "Vector"
+            ],
+            "to": [
+              "d1fcbbdb-eb15-5455-a98b-e18067dd0ae9",
+              "Input0"
+            ]
+          },
+          {
+            "from": [
+              "d5cfd7c2-4a7c-53b3-9dfa-4a6a7841ac31",
+              "NiagaraFloat"
+            ],
+            "to": [
+              "d1fcbbdb-eb15-5455-a98b-e18067dd0ae9",
+              "Input2"
+            ]
+          },
+          {
+            "from": [
+              "fedca37c-b357-5a47-b290-fcf544557b97",
+              "Output"
+            ],
+            "to": [
+              "74009f34-294e-533d-a764-78be5cec2534",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "ecaac5db-8777-57c3-a3cc-8235c6537aa7",
+              "Particles.Initial.Color"
+            ],
+            "to": [
+              "ab9c205d-3799-50b2-8b8f-6f7c100ed9c2",
+              "Module.Color Value To Scale Default"
+            ]
+          },
+          {
+            "from": [
+              "24ce18f5-bced-5323-a9bb-d964f14aca11",
+              "Output"
+            ],
+            "to": [
+              "ab9c205d-3799-50b2-8b8f-6f7c100ed9c2",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "65261a0b-8134-50f3-8fa2-74f61401ef10",
+              "Output"
+            ],
+            "to": [
+              "ecaac5db-8777-57c3-a3cc-8235c6537aa7",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "24ce18f5-bced-5323-a9bb-d964f14aca11",
+              "Output"
+            ],
+            "to": [
+              "f260ae3d-bfa1-5b71-8df9-92abf302f2c2",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "326c72f6-55ab-5af2-b85c-622bfcaa2869",
+              "LinearColor"
+            ],
+            "to": [
+              "f260ae3d-bfa1-5b71-8df9-92abf302f2c2",
+              "Particles.Color"
+            ]
+          },
+          {
+            "from": [
+              "326c72f6-55ab-5af2-b85c-622bfcaa2869",
+              "TransientColor"
+            ],
+            "to": [
+              "f260ae3d-bfa1-5b71-8df9-92abf302f2c2",
+              "Transient.ParticleColorScaleFactor"
+            ]
+          },
+          {
+            "from": [
+              "ab9c205d-3799-50b2-8b8f-6f7c100ed9c2",
+              "Module.Color Value To Scale"
+            ],
+            "to": [
+              "7dab2576-364b-51cd-8e88-2c8cdbe04db4",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "97fc5173-cfa8-5da3-9745-f00c797e2513",
+              "Result"
+            ],
+            "to": [
+              "7dab2576-364b-51cd-8e88-2c8cdbe04db4",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "2dc1c231-5cfd-58b2-891c-e5da551e31fd",
+              "Module.Scale RGB"
+            ],
+            "to": [
+              "38de9a54-02c5-56e4-826f-4ae5cd440622",
+              "Vector if true"
+            ]
+          },
+          {
+            "from": [
+              "2dc1c231-5cfd-58b2-891c-e5da551e31fd",
+              "Module.Scale Alpha"
+            ],
+            "to": [
+              "d5cfd7c2-4a7c-53b3-9dfa-4a6a7841ac31",
+              "NiagaraFloat if true"
+            ]
+          },
+          {
+            "from": [
+              "7dab2576-364b-51cd-8e88-2c8cdbe04db4",
+              "Result"
+            ],
+            "to": [
+              "326c72f6-55ab-5af2-b85c-622bfcaa2869",
+              "LinearColor if true"
+            ]
+          },
+          {
+            "from": [
+              "97fc5173-cfa8-5da3-9745-f00c797e2513",
+              "Result"
+            ],
+            "to": [
+              "326c72f6-55ab-5af2-b85c-622bfcaa2869",
+              "TransientColor if true"
+            ]
+          },
+          {
+            "from": [
+              "ab9c205d-3799-50b2-8b8f-6f7c100ed9c2",
+              "Module.Color Value To Scale"
+            ],
+            "to": [
+              "326c72f6-55ab-5af2-b85c-622bfcaa2869",
+              "LinearColor if false"
+            ]
+          },
+          {
+            "from": [
+              "ab9c205d-3799-50b2-8b8f-6f7c100ed9c2",
+              "Transient.ParticleColorScaleFactor"
+            ],
+            "to": [
+              "326c72f6-55ab-5af2-b85c-622bfcaa2869",
+              "TransientColor if false"
+            ]
+          },
+          {
+            "from": [
+              "ab9c205d-3799-50b2-8b8f-6f7c100ed9c2",
+              "Module.Scale RGBA"
+            ],
+            "to": [
+              "97fc5173-cfa8-5da3-9745-f00c797e2513",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "ab9c205d-3799-50b2-8b8f-6f7c100ed9c2",
+              "Transient.ParticleColorScaleFactor"
+            ],
+            "to": [
+              "97fc5173-cfa8-5da3-9745-f00c797e2513",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "2dc1c231-5cfd-58b2-891c-e5da551e31fd",
+              "Transient.ParticleColorScaleFactor"
+            ],
+            "to": [
+              "d459685a-0bfc-5fe9-a468-7d9075945e30",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "d1fcbbdb-eb15-5455-a98b-e18067dd0ae9",
+              "Output0"
+            ],
+            "to": [
+              "d459685a-0bfc-5fe9-a468-7d9075945e30",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "2dc1c231-5cfd-58b2-891c-e5da551e31fd",
+              "Module.Color Value To Scale"
+            ],
+            "to": [
+              "4279730e-ac5d-55a3-a95a-b95a4c83171f",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "d459685a-0bfc-5fe9-a468-7d9075945e30",
+              "Result"
+            ],
+            "to": [
+              "4279730e-ac5d-55a3-a95a-b95a4c83171f",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "6c50a19e-67d6-5b41-84db-817d37d16306",
+              "Particles.Initial.Color"
+            ],
+            "to": [
+              "9cb04897-77cc-5d43-b6a7-ef1c8ae537f5",
+              "Module.Color Value To Scale Default"
+            ]
+          },
+          {
+            "from": [
+              "6eb85fee-1d0c-5cc0-b169-920f8047f935",
+              "Output"
+            ],
+            "to": [
+              "9cb04897-77cc-5d43-b6a7-ef1c8ae537f5",
+              "Module.Linear Color Curve Default"
+            ]
+          },
+          {
+            "from": [
+              "ba5fe44b-073a-5a3f-aad7-5509bdffdfd0",
+              "NiagaraFloat"
+            ],
+            "to": [
+              "9cb04897-77cc-5d43-b6a7-ef1c8ae537f5",
+              "Module.Curve Index Default"
+            ]
+          },
+          {
+            "from": [
+              "24ce18f5-bced-5323-a9bb-d964f14aca11",
+              "Output"
+            ],
+            "to": [
+              "9cb04897-77cc-5d43-b6a7-ef1c8ae537f5",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c784e002-ae23-5c9f-9a8d-38daa9f6213d",
+              "Output"
+            ],
+            "to": [
+              "6c50a19e-67d6-5b41-84db-817d37d16306",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "24ce18f5-bced-5323-a9bb-d964f14aca11",
+              "Output"
+            ],
+            "to": [
+              "fda2eeb1-e9a5-526b-9d7a-2f32f3501760",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c0726280-4770-5f5d-a686-49e607205b55",
+              "Result"
+            ],
+            "to": [
+              "fda2eeb1-e9a5-526b-9d7a-2f32f3501760",
+              "Particles.Color"
+            ]
+          },
+          {
+            "from": [
+              "ca024e63-f59e-539f-893d-4cacfa1b0bdf",
+              "Result"
+            ],
+            "to": [
+              "fda2eeb1-e9a5-526b-9d7a-2f32f3501760",
+              "Transient.ParticleColorScaleFactor"
+            ]
+          },
+          {
+            "from": [
+              "9cb04897-77cc-5d43-b6a7-ef1c8ae537f5",
+              "Module.Color Value To Scale"
+            ],
+            "to": [
+              "c0726280-4770-5f5d-a686-49e607205b55",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "ca024e63-f59e-539f-893d-4cacfa1b0bdf",
+              "Result"
+            ],
+            "to": [
+              "c0726280-4770-5f5d-a686-49e607205b55",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "fbe8e851-a24b-557a-a99e-b4b44b8583f9",
+              "Value"
+            ],
+            "to": [
+              "ca024e63-f59e-539f-893d-4cacfa1b0bdf",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "9cb04897-77cc-5d43-b6a7-ef1c8ae537f5",
+              "Transient.ParticleColorScaleFactor"
+            ],
+            "to": [
+              "ca024e63-f59e-539f-893d-4cacfa1b0bdf",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "9cb04897-77cc-5d43-b6a7-ef1c8ae537f5",
+              "Module.Linear Color Curve"
+            ],
+            "to": [
+              "fbe8e851-a24b-557a-a99e-b4b44b8583f9",
+              "ColorCurve"
+            ]
+          },
+          {
+            "from": [
+              "9cb04897-77cc-5d43-b6a7-ef1c8ae537f5",
+              "Module.Curve Index"
+            ],
+            "to": [
+              "fbe8e851-a24b-557a-a99e-b4b44b8583f9",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "4feecc79-6f82-57c3-a4fe-81ae2993eb45",
+              "System.NormalizedLoopAge"
+            ],
+            "to": [
+              "ba5fe44b-073a-5a3f-aad7-5509bdffdfd0",
+              "NiagaraFloat if System"
+            ]
+          },
+          {
+            "from": [
+              "631014f3-d25a-5986-80df-e55169737b44",
+              "Emitter.NormalizedLoopAge"
+            ],
+            "to": [
+              "ba5fe44b-073a-5a3f-aad7-5509bdffdfd0",
+              "NiagaraFloat if Emitter"
+            ]
+          },
+          {
+            "from": [
+              "5a683129-371d-5b0b-8750-fc97f63a2cbe",
+              "Particles.NormalizedAge"
+            ],
+            "to": [
+              "ba5fe44b-073a-5a3f-aad7-5509bdffdfd0",
+              "NiagaraFloat if Particle"
+            ]
+          },
+          {
+            "from": [
+              "3510174d-3f33-5f24-b90a-2369b3cf3f01",
+              "Output"
+            ],
+            "to": [
+              "631014f3-d25a-5986-80df-e55169737b44",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "3510174d-3f33-5f24-b90a-2369b3cf3f01",
+              "Output"
+            ],
+            "to": [
+              "4feecc79-6f82-57c3-a4fe-81ae2993eb45",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "3510174d-3f33-5f24-b90a-2369b3cf3f01",
+              "Output"
+            ],
+            "to": [
+              "5a683129-371d-5b0b-8750-fc97f63a2cbe",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "1a799abd-c8be-5128-8e6c-7bb34ceb7d7b",
+              "Dest"
+            ],
+            "to": [
+              "7f64f957-5324-55dc-b819-fb084d67feca",
+              "NiagaraParameterMap if 0"
+            ]
+          },
+          {
+            "from": [
+              "f260ae3d-bfa1-5b71-8df9-92abf302f2c2",
+              "Dest"
+            ],
+            "to": [
+              "7f64f957-5324-55dc-b819-fb084d67feca",
+              "NiagaraParameterMap if 1"
+            ]
+          },
+          {
+            "from": [
+              "fda2eeb1-e9a5-526b-9d7a-2f32f3501760",
+              "Dest"
+            ],
+            "to": [
+              "7f64f957-5324-55dc-b819-fb084d67feca",
+              "NiagaraParameterMap if 2"
+            ]
+          },
+          {
+            "from": [
+              "c1a48be0-beff-5473-9078-a7a2a3066ecd",
+              "Dest"
+            ],
+            "to": [
+              "7f64f957-5324-55dc-b819-fb084d67feca",
+              "NiagaraParameterMap if 3"
+            ]
+          },
+          {
+            "from": [
+              "0ae6cb1f-b480-52a9-b5be-418a57b14f7c",
+              "Particles.Initial.Color"
+            ],
+            "to": [
+              "5c7abbe7-f879-5354-be5b-0d34c0e9b24b",
+              "Module.Color Value To Scale Default"
+            ]
+          },
+          {
+            "from": [
+              "24ce18f5-bced-5323-a9bb-d964f14aca11",
+              "Output"
+            ],
+            "to": [
+              "5c7abbe7-f879-5354-be5b-0d34c0e9b24b",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "dbb9f588-d543-5060-963d-314e3dbaad30",
+              "Output"
+            ],
+            "to": [
+              "0ae6cb1f-b480-52a9-b5be-418a57b14f7c",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "24ce18f5-bced-5323-a9bb-d964f14aca11",
+              "Output"
+            ],
+            "to": [
+              "c1a48be0-beff-5473-9078-a7a2a3066ecd",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "2849af0f-9e97-5099-9413-01b33e5aa142",
+              "Result"
+            ],
+            "to": [
+              "c1a48be0-beff-5473-9078-a7a2a3066ecd",
+              "Particles.Color"
+            ]
+          },
+          {
+            "from": [
+              "18d17ed7-41b9-5fe0-898a-9e46fd44362b",
+              "Result"
+            ],
+            "to": [
+              "c1a48be0-beff-5473-9078-a7a2a3066ecd",
+              "Transient.ParticleColorScaleFactor"
+            ]
+          },
+          {
+            "from": [
+              "5c7abbe7-f879-5354-be5b-0d34c0e9b24b",
+              "Transient.ParticleColorScaleFactor"
+            ],
+            "to": [
+              "18d17ed7-41b9-5fe0-898a-9e46fd44362b",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "5c7abbe7-f879-5354-be5b-0d34c0e9b24b",
+              "Module.Color Scale"
+            ],
+            "to": [
+              "18d17ed7-41b9-5fe0-898a-9e46fd44362b",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "5c7abbe7-f879-5354-be5b-0d34c0e9b24b",
+              "Module.Color Value To Scale"
+            ],
+            "to": [
+              "2849af0f-9e97-5099-9413-01b33e5aa142",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "18d17ed7-41b9-5fe0-898a-9e46fd44362b",
+              "Result"
+            ],
+            "to": [
+              "2849af0f-9e97-5099-9413-01b33e5aa142",
+              "B"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

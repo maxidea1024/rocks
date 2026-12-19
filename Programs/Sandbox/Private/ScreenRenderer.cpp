@@ -357,6 +357,7 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     display.clear = packet.clear;
     scenes_.SetSubsurfaceSamplingChannel(packet.subsurfaceSamplingChannel);
     scenes_.SetMaxAnisotropy(packet.maxAnisotropy);
+    scenes_.SetTerrainSettings(packet.terrain);
     if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
                                        context.FrameNumber(), packet.scenes, packet.removedScenes,
                                        sceneOutputs_, sceneRetired_, &display);

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -79,6 +80,19 @@ Result<void> LightComponent::SetIesBrightnessScale(float scale) noexcept {
 
     return ChangeLightData(iesBrightnessScale_, scale, "iesBrightnessScale");
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> LightComponent::SetLightBakeSettings(const LightBakeLightSettings& settings) noexcept {
+    // 굽기 입력만 바뀌므로 렌더 광원 자료는 다시 보내지 않는다.
+    if (!math::IsFinite(settings.indirectLightingSaturation) ||
+        settings.indirectLightingSaturation < 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    lightBakeSettings_ = settings;
+    return Result<void>::Success();
+}
+#endif
 
 Result<void>
 LightComponent::SetLightFunctionMaterial(const SoftObjectRef<Object>& material) noexcept {
