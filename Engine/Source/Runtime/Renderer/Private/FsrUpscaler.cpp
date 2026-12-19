@@ -32,6 +32,7 @@ TraceScopeName FsrPrepareReactivityPassName("Renderer.FsrPrepareReactivity");
 TraceScopeName FsrLumaInstabilityPassName("Renderer.FsrLumaInstability");
 TraceScopeName FsrAccumulatePassName("Renderer.FsrAccumulate");
 TraceScopeName FsrRcasPassName("Renderer.FsrRcas");
+TraceScopeName FsrGenerateReactivePassName("Renderer.FsrGenerateReactive");
 TraceScopeName FsrClearPassName("Renderer.FsrClear");
 
 // FFX 품질 모드 범위다(Ultra Performance 1/3 — Native AA 1). render 크기는 비율을 반올림한 값이라
@@ -65,6 +66,16 @@ constexpr uint32 FsrSpdLumaMip = 5;
 constexpr uint32 FsrMaxClears = 32;
 // 루트 상수 byte의 최대다(motion 준비 — 가장 큰 루트 구조체).
 constexpr uint32 FsrMaxRootBytes = sizeof(FsrPrepareMotionConstants);
+// reactive 생성 값이다(FFX 예제 기본 — scale 1, threshold 0.2, binary 0.9, tonemap·threshold·
+// 성분 max 표지, ffx_fsr3upscaler_resources.h FFX_FSR3UPSCALER_AUTOREACTIVEFLAGS_*).
+constexpr float FsrAutoReactiveScale = 1.0f;
+constexpr float FsrAutoReactiveThreshold = 0.2f;
+constexpr float FsrAutoReactiveBinaryValue = 0.9f;
+constexpr uint32 FsrAutoReactiveApplyTonemap = 1;
+constexpr uint32 FsrAutoReactiveApplyThreshold = 4;
+constexpr uint32 FsrAutoReactiveUseComponentsMax = 8;
+constexpr uint32 FsrAutoReactiveFlags =
+    FsrAutoReactiveApplyTonemap | FsrAutoReactiveApplyThreshold | FsrAutoReactiveUseComponentsMax;
 // frame info 초기값(FFX — 노출 −1, 직전 노출 1)이다.
 constexpr float FsrFrameInfoInitialExposure = -1.0f;
 constexpr float FsrFrameInfoInitialPreviousExposure = 1.0f;
@@ -176,6 +187,14 @@ FsrPassInfo FsrPassInfoOf(FsrPass pass) noexcept {
                 &FsrRcasPassName,
                 "RCAS"};
         break;
+    case FsrPass::GenerateReactive:
+        info = {&FsrGenerateReactiveComputeType,
+                0,
+                &shader::ShaderParameterLayoutOf<FsrGenerateReactiveParameters>(),
+                sizeof(FsrGenerateReactiveConstants),
+                &FsrGenerateReactivePassName,
+                "generate reactive"};
+        break;
     }
 
     return info;
@@ -234,6 +253,9 @@ graphics::PipelineBindingNames FsrBindingNames(FsrPass pass) noexcept {
     case FsrPass::Rcas:
         names.writableTextures[0] = "fsrUpscaledOutputTarget";
         break;
+    case FsrPass::GenerateReactive:
+        names.writableTextures[0] = "fsrAutoReactiveTarget";
+        break;
     }
 
     return names;
@@ -285,7 +307,7 @@ Result<GraphTexture> CreateFsrTexture(RenderGraph& graph, uint32 width, uint32 h
     return graph.CreateTexture(desc, name);
 }
 
-// CPU 값으로 채운 1 mip 샘플 텍스처다(LUT·기본 reactive·기본 노출).
+// CPU 값으로 채운 1 mip 샘플 텍스처다(LUT·기본 노출).
 Result<GraphTexture> CreateFsrConstantTexture(RenderGraph& graph, uint32 width,
                                               graphics::PixelFormat format,
                                               Span<const uint8> pixels, const char* name) noexcept {
@@ -418,6 +440,8 @@ UpscalerCaps FsrUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const noex
     // FSR은 알파를 다루지 않고(출력 알파 1) 깊이 변환이 원근 전제다(50.6절 UP2c).
     out.propagatesAlpha = false;
     out.orthographic = false;
+    // reactive 생성이 반투명 앞 장면 색을 읽는다(50.6절 UP2d).
+    out.needsPreTranslucencyColor = true;
     out.minFraction = FsrMinFraction;
     out.maxFraction = FsrMaxFraction;
     return out;
@@ -660,12 +684,16 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (inputs.colorRectMin.x != 0 || inputs.colorRectMin.y != 0) {
+    // 입력은 장면 텍스처 안 view 사각형이다(콜백이 view min을 더한다 — 50.6절 UP2d).
+    if (inputs.colorRectMin.x < 0 || inputs.colorRectMin.y < 0 ||
+        inputs.colorExtent.x < inputs.colorRectMin.x + inputs.renderSize.x ||
+        inputs.colorExtent.y < inputs.colorRectMin.y + inputs.renderSize.y) {
         Log::Error(LogRenderer,
-                   "Renderer FSR reads its inputs from (0, 0); a view at ({X}, {Y}) needs the "
-                   "origin copy (Docs/Design/Renderer 50.6 UP2d)",
-                   inputs.colorRectMin.x, inputs.colorRectMin.y);
-        return ResultType::Failure(ErrorCode::Unsupported);
+                   "Renderer FSR view rectangle ({X}, {Y}) {Width}x{Height} is outside the scene "
+                   "texture {ExtentX}x{ExtentY}",
+                   inputs.colorRectMin.x, inputs.colorRectMin.y, inputs.renderSize.x,
+                   inputs.renderSize.y, inputs.colorExtent.x, inputs.colorExtent.y);
+        return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
     ShaderSet& set = *inputs.engineShaders;
@@ -810,7 +838,6 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
         lutPixels[index * 2] = lut[index];
     }
 
-    const uint8 zeroMask[1] = {};
     const float zeroExposure[4] = {};
     auto lanczosLut = CreateFsrConstantTexture(
         graph, FsrLanczosLutWidth, FsrLanczosLutFormat,
@@ -820,18 +847,35 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
         return ResultType::Failure(lanczosLut.Error());
     }
 
+    // mask는 장면 extent 크기다(읽기가 view min을 더한다 — 50.6절 UP2d). 호출자 reactive가 없고
+    // 반투명 앞 장면 색이 있으면 만들고, 그래도 없는 mask는 매 프레임 0으로 지운 텍스처다.
+    const uint32 extentWidth = static_cast<uint32>(inputs.colorExtent.x);
+    const uint32 extentHeight = static_cast<uint32>(inputs.colorExtent.y);
     GraphTexture reactive = inputs.reactiveMask;
     GraphTexture transparency = inputs.transparencyMask;
-    if (reactive.IsNull() || transparency.IsNull()) {
-        auto defaultMask = CreateFsrConstantTexture(graph, 1, FsrMaskFormat,
-                                                    Span<const uint8>(zeroMask, sizeof(zeroMask)),
-                                                    "FsrDefaultReactive");
-        if (!defaultMask) {
-            return ResultType::Failure(defaultMask.Error());
+    GraphTexture autoReactive{};
+    GraphTexture defaultMask{};
+    if (reactive.IsNull() && !inputs.preTranslucencyColor.IsNull()) {
+        auto made =
+            CreateFsrTexture(graph, extentWidth, extentHeight, FsrMaskFormat, "FsrAutoReactive");
+        if (!made) {
+            return ResultType::Failure(made.Error());
         }
 
-        reactive = reactive.IsNull() ? defaultMask.Value() : reactive;
-        transparency = transparency.IsNull() ? defaultMask.Value() : transparency;
+        autoReactive = made.Value();
+        reactive = autoReactive;
+    }
+
+    if (reactive.IsNull() || transparency.IsNull()) {
+        auto made =
+            CreateFsrTexture(graph, extentWidth, extentHeight, FsrMaskFormat, "FsrDefaultMask");
+        if (!made) {
+            return ResultType::Failure(made.Error());
+        }
+
+        defaultMask = made.Value();
+        reactive = reactive.IsNull() ? defaultMask : reactive;
+        transparency = transparency.IsNull() ? defaultMask : transparency;
     }
 
     // 노출이 없으면 1×1 값 0(FFX 기본 — 셰이더가 1로 읽는다)이다. velocity가 없는 view의 자리도
@@ -865,6 +909,7 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
     constantInputs.deltaTime = inputs.deltaTime;
     constantInputs.preExposure = inputs.preExposure;
     constantInputs.reset = reset;
+    constantInputs.inputOffset = inputs.colorRectMin;
     UpdateFsrConstants(state, constantInputs);
     auto constants = graph.CreateConstants(FsrRootBytes(state.constants), "FsrUpscaler");
     if (!constants) {
@@ -912,6 +957,10 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
     if (clearAdded) {
         clearAdded =
             AddFsrClear(graph, clearList, newLocks.Value(), upscaleWidth, upscaleHeight, zero);
+    }
+
+    if (clearAdded && !defaultMask.IsNull()) {
+        clearAdded = AddFsrClear(graph, clearList, defaultMask, extentWidth, extentHeight, zero);
     }
 
     for (uint32 mip = 0; clearAdded && mip < spdMipCount; ++mip) {
@@ -1087,7 +1136,25 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
     FsrRcasConstants rcasConstants;
     rcasConstants.config = FsrRcasConfig(inputs.sharpness);
 
-    // dispatch(FFX 순서 — motion 준비가 앞에 선다).
+    // reactive 생성(FFX ffxFsr3UpscalerContextGenerateReactiveMask — dispatch 앞)이다.
+    FsrGenerateReactiveConstants reactiveConstants;
+    reactiveConstants.factors = {FsrAutoReactiveScale, FsrAutoReactiveThreshold,
+                                 FsrAutoReactiveBinaryValue, 0.0f};
+    reactiveConstants.flags = {FsrAutoReactiveFlags, 0u, 0u, 0u};
+    FsrGenerateReactiveParameters* generate = nullptr;
+    if (!autoReactive.IsNull()) {
+        auto reactiveWrite = FsrWriteView(graph, autoReactive);
+        generate = graph.AllocateParameters<FsrGenerateReactiveParameters>();
+        if (!reactiveWrite || generate == nullptr) {
+            return ResultType::Failure(ErrorCode::OutOfMemory);
+        }
+
+        FsrRead(generate->fsrOpaqueOnly, inputs.preTranslucencyColor);
+        FsrRead(generate->fsrInputColor, inputs.color);
+        generate->fsrAutoReactiveTarget.view = reactiveWrite.Value();
+    }
+
+    // dispatch(FFX 순서 — reactive 생성·motion 준비가 앞에 선다).
     const auto add = [&](FsrPass pass, Span<const uint8> root, const auto* parameters,
                          ComputeGroupCount groups) noexcept {
         const uint32 index = static_cast<uint32>(pass);
@@ -1097,8 +1164,17 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
                           parameters, groups);
     };
     const Span<const uint8> noRoot;
-    Result<void> added =
-        add(FsrPass::PrepareMotion, FsrRootBytes(motionConstants), prepareMotion, renderGroups);
+    Result<void> added = Result<void>::Success();
+    if (generate != nullptr) {
+        added =
+            add(FsrPass::GenerateReactive, FsrRootBytes(reactiveConstants), generate, renderGroups);
+    }
+
+    if (added) {
+        added =
+            add(FsrPass::PrepareMotion, FsrRootBytes(motionConstants), prepareMotion, renderGroups);
+    }
+
     if (added) {
         added = add(FsrPass::PrepareInputs, noRoot, prepareInputs, renderGroups);
     }

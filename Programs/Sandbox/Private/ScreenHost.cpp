@@ -751,6 +751,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // 못 얻으면 (방식, 모드)마다 Warning 한 번과 화면 비율이다.
     const render::TemporalUpscalerMethod upscaler = render::TemporalUpscalerSetting();
     const render::UpscalerQualityMode quality = render::UpscalerQualitySetting();
+    const float upscalerSharpness = render::FsrSharpnessSetting();
     if (quality != render::UpscalerQualityMode::Custom) {
         if (auto qualityFraction = render::TemporalUpscalerQualityFraction(upscaler, quality)) {
             fraction = qualityFraction.Value();
@@ -816,6 +817,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // render.temporal_upscaler·upscaler_quality다(50.5절 UP1).
     out.post.temporalUpscaler = upscaler;
     out.post.upscalerQuality = quality;
+    out.post.upscalerSharpness = upscalerSharpness;
     // 출력 알파 전파는 설정 render.post_processing.propagate_alpha다(46.4절 HO1).
     out.post.propagateAlpha = render::PropagateAlphaSetting();
     // Subsurface 투과 기준 거리는 설정

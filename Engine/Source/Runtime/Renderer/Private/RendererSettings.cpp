@@ -79,6 +79,12 @@ constinit CVar<int32> UpscalerQualityVar =
               "native AA (1), quality (2), balanced (3), performance (4) or ultra performance (5).")
         .Range(0, 5);
 
+constinit CVar<float> FsrSharpnessVar =
+    cvar::Var("render.fsr.sharpness", 0.0f)
+        .Help("FSR sharpening (RCAS) strength from 0 to 1; 0 turns it off and leaves only the tone "
+              "map sharpen (UE r.FidelityFX.FSR3.Sharpness).")
+        .Range(0.0f, 1.0f);
+
 constinit CVar<int32> PropagateAlphaVar =
     cvar::Var("render.post_processing.propagate_alpha", 0)
         .Help("Carry the scene color alpha (background visibility: 0 where opaque geometry "
@@ -1451,7 +1457,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::ScreenPercentageVar,
         renderer_settings_detail::TemporalUpsamplingVar,
         renderer_settings_detail::TemporalUpscalerVar, renderer_settings_detail::UpscalerQualityVar,
-        renderer_settings_detail::PropagateAlphaVar,
+        renderer_settings_detail::FsrSharpnessVar, renderer_settings_detail::PropagateAlphaVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
@@ -1959,6 +1965,10 @@ TemporalUpscalerMethod TemporalUpscalerSetting() noexcept {
 
 UpscalerQualityMode UpscalerQualitySetting() noexcept {
     return static_cast<UpscalerQualityMode>(renderer_settings_detail::UpscalerQualityVar.Get());
+}
+
+float FsrSharpnessSetting() noexcept {
+    return renderer_settings_detail::FsrSharpnessVar.Get();
 }
 
 bool PropagateAlphaSetting() noexcept {

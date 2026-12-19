@@ -28,7 +28,7 @@
 // 놓은 handle은 TakeRetiredHandles로 넘긴다. 객체는 렌더러 스레드 하나에서 쓴다.
 namespace rocks::render {
 
-// FSR CS 열의 순서다(UP2c가 여는 것 — generate reactive는 UP2d).
+// FSR CS 열의 순서다(motion 준비·FFX 일곱·accumulate 두 판·RCAS·reactive 생성).
 enum class FsrPass : uint32 {
     PrepareMotion,
     PrepareInputs,
@@ -39,10 +39,11 @@ enum class FsrPass : uint32 {
     LumaInstability,
     Accumulate,
     AccumulateSharpen,
-    Rcas
+    Rcas,
+    GenerateReactive
 };
 
-inline constexpr uint32 FsrPassCount = static_cast<uint32>(FsrPass::Rcas) + 1;
+inline constexpr uint32 FsrPassCount = static_cast<uint32>(FsrPass::GenerateReactive) + 1;
 
 // 짝(ping-pong) 자원 수와 오래 사는 자원의 순서다.
 inline constexpr uint32 FsrPairCount = 2;
@@ -80,10 +81,10 @@ public:
     // fraction [1/3, 1]의 render 크기다(FFX 품질 모드 범위 — 밖이면 InvalidArgument).
     Result<UpscalePlan> Configure(const UpscaleConfig& config) const noexcept override;
 
-    // FFX dispatch 순서대로 pass를 넣고 출력 크기 장면 색을 돌려준다. 실패: 입력 누락(색·깊이·
-    // engineShaders)·크기 0·비율 범위 밖 InvalidArgument, view 원점이 (0, 0)이 아님 Unsupported
-    // (원점 사본은 UP2d), 엔진 집합에 FSR 항목 없음 NotFound(쿠킹 누락), 파이프라인·그래프 실패는
-    // 그 오류다(모두 Log Error).
+    // FFX dispatch 순서대로 pass를 넣고 출력 크기 장면 색을 돌려준다. 반투명 앞 장면 색이 있고
+    // 호출자 reactive가 없으면 reactive를 만든다(50.6절 UP2d). 실패: 입력 누락(색·깊이·
+    // engineShaders)·크기 0·view 사각형이 장면 extent 밖·비율 범위 밖 InvalidArgument, 엔진 집합에
+    // FSR 항목 없음 NotFound(쿠킹 누락), 파이프라인·그래프 실패는 그 오류다(모두 Log Error).
     Result<GraphTexture> AddPasses(RenderGraph& graph, PipelineCache& cache,
                                    const UpscaleInputs& inputs) noexcept override;
 

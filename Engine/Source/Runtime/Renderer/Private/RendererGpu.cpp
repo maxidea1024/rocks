@@ -10587,8 +10587,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // 외부 업스케일러가 반투명 앞 장면 색을 읽는가다(50.6절 UP2d — UE FSR plugin PostOpaque
+        // 사본 자리, 반투명을 그리는 view만). scene 공급 복사본과 같은 복사 pass를 함께 쓴다.
+        bool upscalerPreTranslucency = false;
+        if (translucentDraws && view.view.temporalAA) {
+            const TemporalUpscalerMethod method =
+                buffers.temporalUpscalerViews.MethodOf(view.view.id);
+            upscalerPreTranslucency =
+                method != TemporalUpscalerMethod::Builtin &&
+                temporalUpscalerAvailability_.methods[static_cast<uint32>(method)]
+                    .needsPreTranslucencyColor;
+        }
+
         GraphTexture translucentSceneColorCopy{};
-        if (translucentSceneColorReads) {
+        if (translucentSceneColorReads || upscalerPreTranslucency) {
             SceneColorCopyInputs copyInputs;
             copyInputs.sceneColor = output.sceneColor;
             copyInputs.sampleCount = viewSamples;
@@ -10603,7 +10615,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             translucentSceneColorCopy = copied.Value();
-            output.sceneColorCopy = translucentSceneColorCopy;
+            if (translucentSceneColorReads) {
+                output.sceneColorCopy = translucentSceneColorCopy;
+            }
+
+            if (upscalerPreTranslucency) {
+                output.preTranslucencyColor = translucentSceneColorCopy;
+            }
         } else if (translucentSceneReads) {
             // SceneDepth만 읽는 정점 Scene 머티리얼 — 색 복사 자리는 검정(읽는 셰이더가 없다).
             if (auto black = sceneColorCopyBlackOf(); !black) {
@@ -11648,6 +11666,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.engineShaders = shaders_;
                 post.nearPlane = static_cast<float>(view.view.nearPlane);
                 post.tanHalfFov = Vec2(static_cast<float>(tanX), static_cast<float>(tanX / aspect));
+                // RCAS 세기와 반투명 앞 장면 색(50.6절 UP2d)이다.
+                post.upscalerSharpness = math::Clamp(view.view.post.upscalerSharpness, 0.0f, 1.0f);
+                post.preTranslucencyColor = output.preTranslucencyColor;
             }
 
             if (view.view.temporalAA) {

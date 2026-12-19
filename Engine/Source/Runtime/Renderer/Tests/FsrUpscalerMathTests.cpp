@@ -88,6 +88,7 @@ TEST(FsrUpscalerMath_UpdateConstants) {
     in.deltaTime = 2.0f;
     in.preExposure = 2.0f;
     in.reset = true;
+    in.inputOffset = IntVec2(16, 8);
     render::UpdateFsrConstants(state, in);
     const render::FsrUpscalerConstants& c = state.constants;
     CHECK(c.fsrRenderSize.x == 960 && c.fsrRenderSize.y == 540);
@@ -107,6 +108,9 @@ TEST(FsrUpscalerMath_UpdateConstants) {
           c.fsrShadingChangeScale == 1.0f);
     CHECK(c.fsrAccumulationAddedPerFrame == 1.0f / 3.0f);
     CHECK(c.fsrMinDisocclusionAccumulation == -1.0f / 3.0f);
+    // 입력 offset(50.6절 UP2d — 장면 텍스처 안 view min)이다.
+    CHECK(c.fsrInputOffset.x == 16 && c.fsrInputOffset.y == 8);
+    CHECK(c.fsrInputOffset.z == 0 && c.fsrInputOffset.w == 0);
 
     // 이어지는 프레임: render가 1.5배 비율(phase 18)로 바뀌면 길이는 한 번에 1씩만 준다.
     in.reset = false;

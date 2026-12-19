@@ -151,12 +151,14 @@ struct PostChainInputs {
     // 키다.
     TemporalUpscalerAdapter* temporalAdapter = nullptr;
     RenderSceneId scene{};
-    // 외부 어댑터 입력이다(50.6절 UP2c — UpscaleInputs 같은 이름 칸): 엔진 셰이더 집합, 원근
-    // near(cm), 수평·수직 tan(화각 / 2), RCAS 세기.
+    // 외부 어댑터 입력이다(50.6절 UP2c·UP2d — UpscaleInputs 같은 이름 칸): 엔진 셰이더 집합, 원근
+    // near(cm), 수평·수직 tan(화각 / 2), RCAS 세기, 반투명 앞 장면 색(sceneColor와 같은 extent·view
+    // 사각형 — 없으면 null).
     ShaderSet* engineShaders = nullptr;
     float nearPlane = 0.0f;
     Vec2 tanHalfFov;
     float upscalerSharpness = 0.0f;
+    GraphTexture preTranslucencyColor{};
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
     // null이면 없음이다. TAA view만 받는다(TAA 뒤 새 텍스처에 합성 — history는 그대로). TAA가 아닌
     // view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다). MainUpsampling·원점 아닌

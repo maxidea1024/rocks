@@ -350,6 +350,10 @@ struct RendererSceneOutput {
     // SceneColorCopyFormat 장면 extent)이다. 복사 pass가 있는 view(픽셀 문맥 Scene 투명
     // 머티리얼을 그리는 view)만 있고 나머지는 비어 있다.
     GraphTexture sceneColorCopy{};
+    // 외부 업스케일러의 반투명 앞 장면 색(50.6절 UP2d — 시험·진단이 export해 읽는다,
+    // SceneColorCopyFormat 장면 extent)이다. 고른 어댑터가 읽고(caps needsPreTranslucencyColor)
+    // 반투명을 그린 view만 있다. scene 공급 복사본이 있으면 같은 텍스처다.
+    GraphTexture preTranslucencyColor{};
     // 분리 반투명(28.4.2절 RS5c3 — 시험·진단이 export해 읽는다, 그 묶음이 없는 view는 비어
     // 있다): AfterDOF 분리 색·Modulate 투과(Modulate batch가 없으면 비어 있다), AfterMotionBlur
     // 분리 색(view 표본 수 — MSAA view는 AddMsaaUnpackPass로 읽는다), AfterMotionBlur를 장면 색

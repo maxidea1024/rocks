@@ -134,6 +134,7 @@ void UpdateFsrConstants(FsrConstantState& state, const FsrConstantInputs& in) no
     c.fsrShadingChangeScale = 1.0f;
     c.fsrAccumulationAddedPerFrame = FsrDefaultAccumulationAddedPerFrame;
     c.fsrMinDisocclusionAccumulation = FsrDefaultMinDisocclusionAccumulation;
+    c.fsrInputOffset = {in.inputOffset.x, in.inputOffset.y, 0, 0};
 }
 
 } // namespace rocks::render

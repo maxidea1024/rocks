@@ -75,6 +75,8 @@ struct FsrConstantInputs {
     float preExposure = 1.0f;
     // 이력을 버리는가(첫 실행·cut·자원 재생성)다.
     bool reset = false;
+    // 장면 텍스처 안 view min(픽셀 — 콜백이 입력 Load·Sample에 더한다, 50.6절 UP2d)이다.
+    IntVec2 inputOffset;
 };
 
 // 프레임 사이에 잇는 상수 상태다(FFX context의 constants·preExposure).

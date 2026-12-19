@@ -40,9 +40,10 @@ struct TemporalUpscalerAvailabilityEntry {
     bool supported = false;
     float minFraction = 0.0f;
     float maxFraction = 0.0f;
-    // UpscalerCaps의 propagatesAlpha·orthographic이다.
+    // UpscalerCaps의 propagatesAlpha·orthographic·needsPreTranslucencyColor다.
     bool propagatesAlpha = false;
     bool orthographic = false;
+    bool needsPreTranslucencyColor = false;
 };
 
 // 방식마다의 쓸 수 있음이다(Builtin 칸은 쓰지 않는다).

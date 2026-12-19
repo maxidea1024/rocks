@@ -22,9 +22,9 @@
 //   parameters->fsrShadingChangeTarget = graph.CreateUav(shadingChange);
 namespace rocks::render {
 
-// FSR 공통 상수다(160 byte, FFX cbFSR3Upscaler와 같은 멤버·순서 — 생성 cbuffer는 멤버를 전역
-// 이름으로 펼친다). 크기는 픽셀, jitter는 render 픽셀 단위, motion은 UV 차이(이전 − 현재)다.
-// host(UP2c)가 FFX fsr3upscalerDispatch 식으로 dispatch마다 채운다.
+// FSR 공통 상수다(176 byte, FFX cbFSR3Upscaler와 같은 멤버·순서에 Rocks 입력 offset slot — 생성
+// cbuffer는 멤버를 전역 이름으로 펼친다). 크기는 픽셀, jitter는 render 픽셀 단위, motion은 UV
+// 차이(이전 − 현재)다. host(UP2c)가 FFX fsr3upscalerDispatch 식으로 dispatch마다 채운다.
 ROCKS_SHADER_PARAMETERS(Name = "FsrUpscaler")
 struct alignas(16) FsrUpscalerConstants {
     // render 크기와 직전 프레임 render 크기다.
@@ -62,6 +62,10 @@ struct alignas(16) FsrUpscalerConstants {
     float fsrShadingChangeScale;
     float fsrAccumulationAddedPerFrame;
     float fsrMinDisocclusionAccumulation;
+    // 장면 텍스처 안 view min(xy 픽셀, zw 0)이다(Rocks 확장 — 50.6절 UP2d). 콜백이 입력 색·깊이·
+    // mask·반투명 앞 색의 Load·Sample에 더한다(FFX는 입력을 (0, 0)부터 읽는다). float 칸과 섞지
+    // 않게 새 slot이다.
+    shader::ShaderInt4 fsrInputOffset;
 };
 
 // 단일 pass 하향 사슬(SPD) 상수다(32 byte — 셰이더는 FsrSpd.<멤버>, FFX cbSPD). counts = (mip 수,
@@ -264,7 +268,8 @@ struct alignas(16) FsrRcasParameters {
 };
 
 // reactive 생성 pass 자원이다(FFX ffx_fsr3upscaler_autogen_reactive_pass.hlsl — 반투명 전 장면 색과
-// 이번 장면 색의 차이로 R8 reactive mask를 쓴다).
+// 이번 장면 색의 차이로 R8 reactive mask를 쓴다 — 셋 다 장면 텍스처 크기, view min은
+// fsrInputOffset).
 ROCKS_SHADER_PARAMETERS(Name = "FsrGenerateReactiveResources")
 struct alignas(16) FsrGenerateReactiveParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> fsrOpaqueOnly;

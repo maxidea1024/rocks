@@ -188,6 +188,10 @@ struct PostSettings {
     // view는 내장 TAA이고 Warning 한 번이다.
     TemporalUpscalerMethod temporalUpscaler = TemporalUpscalerMethod::Builtin;
     UpscalerQualityMode upscalerQuality = UpscalerQualityMode::Custom;
+    // 내부 sharpen이 있는 어댑터의 세기(50.6절 UP2d — FSR RCAS, 0–1, 0이면 끔 — UE
+    // r.FidelityFX.FSR3.Sharpness 기본 0)다. 호스트는 CVar render.fsr.sharpness를 준다. 사슬 tone
+    // map sharpen(sharpen)과 따로다.
+    float upscalerSharpness = 0.0f;
     // 장면 색 알파(배경 보임 — 불투명 0, 빈 곳 1)를 TAA·tone map·FXAA·upscale을 거쳐 출력 알파로
     // 넘기는가다(Docs/Design/Renderer 46.4절 HO1 — UE r.PostProcessing.PropagateAlpha). 거짓이면
     // 출력 알파는 1이다. 호스트는 CVar render.post_processing.propagate_alpha를 준다.

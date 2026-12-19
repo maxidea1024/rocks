@@ -8,7 +8,8 @@
 // 진입점 .rsf가 먼저 자기 pass의 생성 헤더를 include하고 FFX와 같은 표지(FSR3UPSCALER_BIND_SRV_*·UAV_*·
 // CB_*)를 정의한 뒤 이 파일을 include한다. 표지가 있는 자원의 getter만 정의된다(FFX 논리 헤더는 getter만
 // 부른다). 고정 옵션: HDR 입력·저해상도 motion·역 깊이·reprojection Lanczos LUT 켬, jitter 든 motion·
-// FP16·wave 연산 끔.
+// FP16·wave 연산 끔. 입력(색·깊이·mask·반투명 앞 색)은 장면 텍스처 안 view min(fsrInputOffset)을 더해
+// 읽는다(Rocks 확장 — 50.6절 UP2d, FFX는 (0, 0)부터 읽는다).
 //
 // 사용 예(.rsf):
 //   #include "/Engine/Generated/RendererShaders/FsrUpscalerConstants.rsh"
@@ -43,6 +44,16 @@
 #include "/ThirdParty/FidelityFX/api/internal/gpu/ffx_core.h"
 
 #if defined(FSR3UPSCALER_BIND_CB_FSR3UPSCALER)
+// 입력 자원 안 view min(픽셀)이다.
+FfxUInt32x2 FsrInputOffset() {
+    return FfxUInt32x2(fsrInputOffset.xy);
+}
+
+// 자원 UV(FFX ClampUv 결과)에 view min을 더한다. size는 그 자원의 크기다.
+FfxFloat32x2 FsrInputUv(FfxFloat32x2 fUV, FfxUInt32 width, FfxUInt32 height) {
+    return fUV + FfxFloat32x2(fsrInputOffset.xy) / FfxFloat32x2(width, height);
+}
+
 FfxInt32x2 RenderSize() {
     return fsrRenderSize;
 }
@@ -190,17 +201,20 @@ FfxFloat32x2 SampleSPDMipLevel(FfxFloat32x2 fUV, FfxUInt32 mipLevel) {
 
 #if defined(FSR3UPSCALER_BIND_SRV_INPUT_DEPTH)
 FfxFloat32 LoadInputDepth(FfxUInt32x2 iPxPos) {
-    return fsrInputDepth[iPxPos];
+    return fsrInputDepth[iPxPos + FsrInputOffset()];
 }
 
 FfxFloat32 SampleInputDepth(FfxFloat32x2 fUV) {
-    return fsrInputDepth.SampleLevel(fsrInputDepthSampler, fUV, 0).x;
+    FfxUInt32 uWidth;
+    FfxUInt32 uHeight;
+    fsrInputDepth.GetDimensions(uWidth, uHeight);
+    return fsrInputDepth.SampleLevel(fsrInputDepthSampler, FsrInputUv(fUV, uWidth, uHeight), 0).x;
 }
 #endif
 
 #if defined(FSR3UPSCALER_BIND_SRV_REACTIVE_MASK)
 FfxFloat32 LoadReactiveMask(FfxUInt32x2 iPxPos) {
-    return fsrReactiveMask[iPxPos] * fsrReactivenessScale;
+    return fsrReactiveMask[iPxPos + FsrInputOffset()] * fsrReactivenessScale;
 }
 
 FfxInt32x2 GetReactiveMaskResourceDimensions() {
@@ -211,13 +225,15 @@ FfxInt32x2 GetReactiveMaskResourceDimensions() {
 }
 
 FfxFloat32 SampleReactiveMask(FfxFloat32x2 fUV) {
-    return fsrReactiveMask.SampleLevel(fsrReactiveMaskSampler, fUV, 0).x * fsrReactivenessScale;
+    const FfxInt32x2 size = GetReactiveMaskResourceDimensions();
+    const FfxFloat32x2 uv = FsrInputUv(fUV, FfxUInt32(size.x), FfxUInt32(size.y));
+    return fsrReactiveMask.SampleLevel(fsrReactiveMaskSampler, uv, 0).x * fsrReactivenessScale;
 }
 #endif
 
 #if defined(FSR3UPSCALER_BIND_SRV_TRANSPARENCY_AND_COMPOSITION_MASK)
 FfxFloat32 LoadTransparencyAndCompositionMask(FfxUInt32x2 iPxPos) {
-    return fsrTransparencyAndCompositionMask[iPxPos];
+    return fsrTransparencyAndCompositionMask[iPxPos + FsrInputOffset()];
 }
 
 FfxInt32x2 GetTransparencyAndCompositionMaskResourceDimensions() {
@@ -228,17 +244,22 @@ FfxInt32x2 GetTransparencyAndCompositionMaskResourceDimensions() {
 }
 
 FfxFloat32 SampleTransparencyAndCompositionMask(FfxFloat32x2 fUV) {
-    return fsrTransparencyAndCompositionMask.SampleLevel(fsrTransparencyAndCompositionMaskSampler, fUV, 0).x;
+    const FfxInt32x2 size = GetTransparencyAndCompositionMaskResourceDimensions();
+    const FfxFloat32x2 uv = FsrInputUv(fUV, FfxUInt32(size.x), FfxUInt32(size.y));
+    return fsrTransparencyAndCompositionMask.SampleLevel(fsrTransparencyAndCompositionMaskSampler, uv, 0).x;
 }
 #endif
 
 #if defined(FSR3UPSCALER_BIND_SRV_INPUT_COLOR)
 FfxFloat32x3 LoadInputColor(FfxUInt32x2 iPxPos) {
-    return fsrInputColor[iPxPos].rgb;
+    return fsrInputColor[iPxPos + FsrInputOffset()].rgb;
 }
 
 FfxFloat32x3 SampleInputColor(FfxFloat32x2 fUV) {
-    return fsrInputColor.SampleLevel(fsrInputColorSampler, fUV, 0).rgb;
+    FfxUInt32 uWidth;
+    FfxUInt32 uHeight;
+    fsrInputColor.GetDimensions(uWidth, uHeight);
+    return fsrInputColor.SampleLevel(fsrInputColorSampler, FsrInputUv(fUV, uWidth, uHeight), 0).rgb;
 }
 #endif
 
@@ -509,7 +530,7 @@ void StoreDilatedReactiveMasks(FFX_PARAMETER_IN FfxUInt32x2 iPxPos,
 
 #if defined(FSR3UPSCALER_BIND_SRV_INPUT_OPAQUE_ONLY)
 FfxFloat32x3 LoadOpaqueOnly(FFX_PARAMETER_IN FFX_MIN16_I2 iPxPos) {
-    return fsrOpaqueOnly[iPxPos].xyz;
+    return fsrOpaqueOnly[FfxInt32x2(iPxPos) + FfxInt32x2(FsrInputOffset())].xyz;
 }
 #endif
 
