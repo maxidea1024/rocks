@@ -142,3 +142,4 @@
 - 개정 77(2026-12-10): 7.2절 7항 — PS 입력 `SV_SampleIndex`(표본 빈도 shading)를 런타임 확인 기능 `sampleRateShading`으로 연다(모든 형식, SC10 정의 `ROCKS_FEATURE_SAMPLE_RATE_SHADING` — 너겟 한 번 무효화). 셰이더 타입 요구 기능, SPIR-V `BuiltIn SampleId` 리플렉션 철자, 셰이더 집합의 장치 확인(`DeviceFeatures::sampleRateShading`). Renderer RS8a(31장) MSAA resolve self-test에서 드러남.
 - 개정 76(2026-12-09): 12.2절 셰이더 타입 표지 `ShaderTypeDomainSpecific`(한 머티리얼 영역 전용 머티리얼 타입 — 엔진 기본 머티리얼 완결 검사 EC3에서 뺀다, Renderer 30.5절 개정 136 deferred decal PS).
 - 개정 137(2026-12-15): 16.3절 SP-AS6 계약 — `ShaderProvider::BundleProvision`·`BundleProvisionGeneration`, `MaterialBundleProvision`(MaterialSystem 11.6절 MDS-3 세부).
+- 개정 84(2026-12-19): 3절·11.1절 SC2·12.2절 — 가상 루트 `/ThirdParty/<이름>`(엔진이 `Engine/Source/ThirdParty`에 들인 외부 셰이더 원문, 엔진 소속, `.h` 허용, include 대상만). 엔진 셰이더 mount 세 곳과 감시 재컴파일이 공용 표 `EngineThirdPartyShaderDirectories`를 함께 mount한다(Renderer 50.6절 UP2a — FidelityFX FSR).

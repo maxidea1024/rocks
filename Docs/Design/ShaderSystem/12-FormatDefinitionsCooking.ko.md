@@ -67,7 +67,7 @@
   - UE `ModifyCompilationEnvironment`(타입·퍼뮤테이션별 정의·컴파일 플래그 추가) 대응은 후속이다. SH2는 차원 정의와 정점 입력 타입 정의만 쓴다.
 - **SSD3 등록·소속·쿠커의 모듈 집합.** UE는 정적 생성자가 전역 연결 목록에 넣는다(`IMPLEMENT_GLOBAL_SHADER` → `FShaderTypeRegistration`, `Runtime/RenderCore/Public/GlobalShader.h:433`). Rocks는 정적 초기화 순서에 기대지 않으므로 **모듈 수명 객체의 `Startup`에서 등록**한다([모듈 로더](../ModuleLoader/03-Design/03.12-HostServices.ko.md) 3.12절).
   - 셰이더 타입을 정의하는 모듈의 수명 객체가 `Startup(context)`에서 `ShaderTypeRegistry::Register(desc 목록)`를 부르고 `Shutdown`에서 거둔다. 등록부는 엔진 부트가 렌더 lane 시작 전에 `Freeze()`하며, 그 뒤 읽기 전용이고 이름 해시순으로 정렬해 둔다(등록 순서는 결과에 영향이 없다).
-  - 등록 오류(`InvalidArgument`, 진단에 타입 이름): 같은 이름 두 번, 다른 이름의 같은 `nameHash`(해시 충돌), 가상 경로 규칙 위반(SC2), 단계가 한 비트가 아님, 도메인 크기 상한 초과(SSD4), 소속과 가상 경로 루트가 맞지 않음(`Engine` → `/Engine`, 플러그인 → `/Plugin/<이름>`, `Project` → `/Project`).
+  - 등록 오류(`InvalidArgument`, 진단에 타입 이름): 같은 이름 두 번, 다른 이름의 같은 `nameHash`(해시 충돌), 가상 경로 규칙 위반(SC2), 단계가 한 비트가 아님, 도메인 크기 상한 초과(SSD4), 소속과 가상 경로 루트가 맞지 않음(`Engine` → `/Engine`(엔진 타입의 엔트리 `.rsf`는 `/Engine`에 둔다 — `/ThirdParty/<이름>`은 include 대상만, 개정 84), 플러그인 → `/Plugin/<이름>`, `Project` → `/Project`).
   - **소속과 라이브러리(UE와 같다).** `Engine`·`EnginePlugin` 타입은 `Engine` 라이브러리, `Project`·`ProjectPlugin` 타입은 `Project` 라이브러리로 간다(12.3.1절 SSD11).
   - **쿠커의 모듈 집합.** 쿠커가 등록부를 채우는 모듈 집합은 쿠킹 대상 Game 타깃의 활성 모듈 집합(엔진 모듈 + 활성 플러그인 모듈 + 프로젝트 모듈)과 같아야 한다. 라이브러리 머리에 그 집합의 셰이더 타입 해시 목록 SHA-256을 기록하고, 런타임 등록부가 만든 값과 다르면 셰이더 집합을 열 때 `IncompatibleCook`이다. 프로젝트·플러그인 셰이더 타입을 쿠킹하려면 쿠커가 그 모듈을 적재해야 하므로 BuildTargets BS4·모듈 로더 ML5b가 선행이다. 그 전에는 `Engine` 라이브러리(엔진 모듈 타입)만 쿠킹한다.
 - **SSD4 퍼뮤테이션 도메인.**
