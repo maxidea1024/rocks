@@ -427,10 +427,11 @@ struct DevelopmentShaderProvider::State {
             return false;
         }
 
-        char path[ProviderPathBytes];
-        snprintf(path, sizeof(path), "%s/Shaders", engine);
-        if (!tree.Mount(EngineShaderVirtualRoot, StringView(path))) {
-            Note("cannot mount /Engine");
+        if (const ShaderSourceStatus mounted = MountEngineShaderSources(tree, StringView(engine));
+            !mounted) {
+            char note[ProviderNoteBytes];
+            snprintf(note, sizeof(note), "cannot mount %s: %s", mounted.path, mounted.message);
+            Note(StringView(note));
             return false;
         }
 

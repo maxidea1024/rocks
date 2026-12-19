@@ -387,4 +387,32 @@ bool MakeWatchedShaderPath(StringView virtualRoot, StringView relative, String& 
     return true;
 }
 
+ShaderSourceStatus MountEngineShaderSources(ShaderSourceTree& tree,
+                                            StringView engineDirectory) noexcept {
+    String path(tree.GetAllocator());
+    const auto mountOne = [&](StringView virtualRoot, StringView relative) noexcept {
+        if (!path.TryAssign(engineDirectory) || !path.TryAppend("/") || !path.TryAppend(relative)) {
+            return source_detail::MakeSourceStatus(ShaderSourceError::OutOfMemory, virtualRoot, 0,
+                                                   "cannot build the engine shader directory");
+        }
+
+        return tree.Mount(virtualRoot, path.View());
+    };
+
+    if (ShaderSourceStatus mounted = mountOne(StringView(EngineShaderVirtualRoot), "Shaders");
+        !mounted) {
+        return mounted;
+    }
+
+    for (const EngineThirdPartyShaderDirectory& entry : EngineThirdPartyShaderDirectories) {
+        if (ShaderSourceStatus mounted =
+                mountOne(StringView(entry.virtualRoot), StringView(entry.directory));
+            !mounted) {
+            return mounted;
+        }
+    }
+
+    return ShaderSourceStatus{};
+}
+
 } // namespace rocks::shader

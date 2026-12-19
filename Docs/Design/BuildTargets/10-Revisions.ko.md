@@ -45,3 +45,4 @@
 | 41 | 2026-11-29 | 3.11절: EngineModular에 선행 타깃 ShaderCompileWorker(Modular는 동반 불가 — 시험 폴더의 옛 워커로 셰이더 시험이 WorkerFailed), 워커 찾기 공용 함수 `FindShaderCompileWorker`(실행 파일 옆 → 형제 출력)로 세 사본(공급자·명령·시험 지원)을 합침 |
 | 42 | 2026-12-11 | 3.9절: 타깃 설정 `AllowEnginePluginsEnabledByDefault`(UE `bAllowEnginePluginsEnabledByDefault`)를 더하고 `Engine` 타깃이 끈다 — 기본 활성 엔진 플러그인이 생긴 뒤 SDK export가 멈춘 문제 |
 | 43 | 2026-12-11 | 3.6절: Rocks Strata가 프로젝트를 열 때 C++ `Projects` 모듈로 같은 플러그인 해석을 다시 한다([Rocks Strata](../RocksStrata/30-ProjectOpen.ko.md) 30.4절 5). C#·C++ 시험이 `Programs/Rocks.Build.Tests/Data/PluginResolution/` fixture를 함께 읽는다. 게임 Editor 빌드의 프로젝트 manifest `targetPlugins`는 조건을 평가한 값이다 |
+| 44 | 2026-12-19 | 3.5절: 데이터 라이브러리(`kind: data`)도 원본 수정(`modifications`·`patch`)을 둘 수 있다. 검사는 code 라이브러리와 같다(patch 역적용 → 기록한 upstream SHA-256). 첫 사용처는 FidelityFX 셰이더 원문의 조건식·include 경로([렌더러](../Renderer/50-UpscalerAdapterDesign.ko.md) 50.6절 UP2a). |

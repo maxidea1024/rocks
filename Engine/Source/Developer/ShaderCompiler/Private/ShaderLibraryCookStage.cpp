@@ -386,10 +386,7 @@ private:
     // 4. 원문·워커·너겟·관리자 준비다.
     Result<void> PrepareCompile(bool& proceed) noexcept {
         proceed = false;
-        char shaders[StagePathBytes];
-        snprintf(shaders, sizeof(shaders), "%s/Shaders", engine_);
-        if (const ShaderSourceStatus mounted =
-                tree_.Mount(StringView(EngineShaderVirtualRoot), StringView(shaders));
+        if (const ShaderSourceStatus mounted = MountEngineShaderSources(tree_, StringView(engine_));
             !mounted) {
             return ReportEnvironment(ErrorCode::NotFound, mounted.message);
         }

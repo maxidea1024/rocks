@@ -22,7 +22,7 @@ public static partial class PolicyChecks
     /// 미리 빌드한 바이너리(<c>"binary"</c>) 라이브러리는 <c>&lt;Lib&gt;.Build.cs</c>도 있어야 하고(소비 모듈이 의존으로 쓴다 —
     /// Docs/Design/BuildTargets 3.5절 BS3a), 그 밖의 파일은 manifest의 번역 단위로 등록한 Rocks 글루(.c)뿐이다. 데이터 전용
     /// (<c>"kind": "data"</c>)과 include 디렉터리가 없는 라이브러리(sdk·system 출처 바이너리)는 모듈 규칙이 없어야 한다. 데이터는 지시문 검사를 하지 않는다(파일
-    /// 집합·SHA-256·라이선스 검사는 같다).</item>
+    /// 집합·SHA-256·라이선스 검사와 추적 가능한 수정 검사는 같다 — 셰이더 원문 조건식 수정 등, Docs/Design/BuildTargets 3.5절).</item>
     /// <item>binary: 커밋한 공개 헤더(원본 디렉터리)에 위 검사를 똑같이 하고, build 출처는 <c>Build/</c>의 파일 집합이 manifest
     /// <c>build.scripts</c>·<c>build.patches</c>와 정확히 같아야 한다. 커밋한 파일이 없는 sdk·system 출처는 manifest만 둔다.</item>
     /// <item>원본 디렉터리의 실제 파일 집합이 manifest <c>files</c>와 정확히 같고 SHA-256(byte 기준)이 일치한다.
@@ -33,6 +33,7 @@ public static partial class PolicyChecks
     /// <item>adapter 헤더(엔진 번역 단위가 include하는 외부 헤더)는 진단 억제를 같은 계열의 push/pop 안에서만 쓰고,
     /// 따옴표로 include하는 원본 파일도 adapter 헤더여야 한다. 엔진 소스는 adapter 헤더 외의 원본을 include하지 않는다
     /// (등록된 글루는 자기 라이브러리의 원본 .c를 include할 수 있다).</item>
+    /// <item>엔진 서드파티 셰이더 mount 표가 패키징 목록과 같다(<see cref="CheckThirdPartyShaderMounts"/>).</item>
     /// </list>
     /// </summary>
     public static IReadOnlyList<CheckFailure> ThirdParty(string root)
@@ -77,6 +78,7 @@ public static partial class PolicyChecks
         }
 
         CheckOwnedIncludes(root, libraries, failures);
+        CheckThirdPartyShaderMounts(root, failures);
         return failures;
     }
 
