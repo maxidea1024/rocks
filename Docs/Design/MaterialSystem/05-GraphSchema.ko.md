@@ -195,7 +195,7 @@
   - 번역 결과가 바뀌므로 `MaterialTranslationNuggetId` 버전 Guid(`MaterialTranslationKey.h`)를 올린다. Surface 연결이 없는 golden·fixture(`MaterialSource_DefaultSurface.txt` 등)를 새 결과로 갱신하고 TestContent를 재쿠킹한다.
 - 새 머티리얼 기본 그래프는 이미 결과 노드 하나다(`MaterialGraphSchema::CreateDefaultNodes` — UE `CreateDefaultNodes`).
 - 교환: UnrealExchange는 UE 고전 루트를 `SurfaceFromShadingModel` + `Output.Surface`로 들인다(그대로 동작). 결과 노드 고전 핀으로 바로 잇는 단순화는 교환 스펙 후속이다(MS11c 알림).
-- **후속(MS11d).** MaterialSample(다른 머티리얼의 Surface 핀 입력을 읽는 노드 — 19장)은 고전 핀만 쓴 머티리얼을 아직 읽지 못한다(그 머티리얼의 결과 노드 Surface 핀이 비어 있다). 샘플한 머티리얼의 고전 핀 숨은 변환을 함께 펼치는 일은 MS11d다.
+- **MaterialSample과 고전 핀(MS11d — 개정 150).** MaterialSample(다른 머티리얼의 Surface 핀 입력을 읽는 노드 — 19장)은 고전 핀만 쓴 머티리얼을 읽지 않는다. UE `UMaterialExpressionMaterialSample::DynamicCompile`(`MaterialExpressionMaterialSample.cpp:28–60`)은 참조 머티리얼의 FrontMaterial 식만 컴파일하고, 없으면 값 없이 끝난다(숨은 변환을 펼치지 않는다). Rocks는 같은 범위이고 지금처럼 "Referenced material has no Surface connection"으로 진단한다(06-IR 6.12절 MS2e2 문구). 고전 핀 머티리얼을 샘플하려면 그 머티리얼에 `SurfaceFromShadingModel` → `Surface`를 잇는다.
 - MS11a(스키마·판정 함수)와 MS11b(번역)는 한 번에 push한다. 핀만 바뀌고 번역이 그대로인 중간 상태(고전 핀 연결이 무시되는 그래프)를 남기지 않는다.
 
 UE의 RuntimeVirtualTexture 영역은 deprecated이며 로드 때 Surface + RVT 출력 노드로 바뀐다(`RE/Public/MaterialDomain.h:26–27`, `RE/Private/Materials/Material.cpp:3259–3333`). Rocks는 이것을 영역으로 두지 않는다. Surface의 추가 출력 노드 `RuntimeVirtualTextureOutput`이다(19.6절, 공급 `rvt`).
