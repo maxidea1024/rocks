@@ -25,4 +25,7 @@ uint32 TexCoordContextIndex() noexcept;
 // PixelNormal 문맥 값의 번호다(Normal 진입점은 이 값이 닿을 때만 훑는다 — 14.9.1절 개정 31).
 uint32 PixelNormalContextIndex() noexcept;
 
+// TwoSidedSign 문맥 값의 번호다(대표 노멀 부호 — 평가기가 공급을 부른다, 14.9.2절 IG4a2b).
+uint32 TwoSidedSignContextIndex() noexcept;
+
 } // namespace rocks::bake_material

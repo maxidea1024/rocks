@@ -3,24 +3,20 @@
 // 특수값 테이블· *Fast 근사), 정수·변환의 고정값, 이항·삼항·행렬, Double(MaterialDouble.rsh 식), 형
 // 계약·계약 위반· 공급 오류, 결정성. 값은 시험 공급(표본점마다 정한 값)이 Extern으로 넣는다.
 #include "../Private/Material/BakeMaterialEvalFunctions.h"
-#include "../Private/Material/BakeMaterialEvaluator.h"
 #include "../Private/Material/BakeMaterialOperations.h"
+#include "BakeMaterialEvalFixture.h"
 
-#include <Core/Memory/SystemAllocator.h>
 #include <DeterministicMath/DeterministicMath.h>
-#include <MaterialCompiler/MaterialIrBuilder.h>
-#include <MaterialCompiler/MaterialIrModule.h>
+#include <MaterialCompiler/MaterialIrTexture.h>
 #include <MaterialCompiler/MaterialIrTextureSample.h>
-#include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialDoubleSplit.h>
-#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
-#include <TestSupport/Test.h>
 
 using namespace rocks;
 namespace bake_material_evaluator_tests_file {
 
 using namespace rocks::bake_material;
+using namespace rocks::bake_material_test;
 using namespace rocks::material;
 
 namespace {
@@ -30,199 +26,6 @@ constexpr float QuietNaN = __builtin_nanf("");
 constexpr float TestPi = 3.14159265358979323846f;
 constexpr float TestHalfPi = 1.57079632679489661923f;
 constexpr float TileSize = 2097152.0f;
-constexpr uint32 MaxTestInputs = 8;
-constexpr uint32 MaxTestOutputs = 24;
-
-uint32 Bits(float value) noexcept {
-    uint32 bits = 0;
-    platform::MemoryCopy(&bits, &value, sizeof(bits));
-    return bits;
-}
-
-float FloatOf(uint32 bits) noexcept {
-    float value = 0.0f;
-    platform::MemoryCopy(&value, &bits, sizeof(value));
-    return value;
-}
-
-// 같은 bit이거나 둘 다 NaN이다.
-bool Same(float actual, float expected) noexcept {
-    return Bits(actual) == Bits(expected) || (actual != actual && expected != expected);
-}
-
-uint32 ContextIndex(StringView name) noexcept {
-    const Span<const MaterialContextValue> values = MaterialContextValues();
-    for (usize index = 0; index < values.Size(); ++index) {
-        if (values[index].name == name) {
-            return static_cast<uint32>(index);
-        }
-    }
-
-    return NumericLimits<uint32>::Max();
-}
-
-// 시험 공급이다. 문맥 값 번호마다 칸 값(칸 순서, 칸마다 width word)을 둔다. lanes가 1이면 모든 칸이
-// 그 한 칸이다.
-class TestInputs final : public BakeMaterialInputs {
-public:
-    void Set(StringView name, const uint32* words, uint32 width, uint32 lanes) noexcept {
-        entries_[count_++] = Entry{ContextIndex(name), words, width, lanes, 0};
-    }
-
-    uint32 Calls(StringView name) const noexcept {
-        const uint32 context = ContextIndex(name);
-        for (uint32 index = 0; index < count_; ++index) {
-            if (entries_[index].context == context) {
-                return entries_[index].calls;
-            }
-        }
-
-        return 0;
-    }
-
-    void ResetCalls() noexcept {
-        for (uint32 index = 0; index < count_; ++index) {
-            entries_[index].calls = 0;
-        }
-    }
-
-    // 인자 있는 마지막 Extern 호출의 인자 수와 첫 인자 칸 0의 첫 word다.
-    uint32 lastArgumentCount = 0;
-    uint32 lastArgumentWord = 0;
-
-    Result<void> Extern(const IrValue& value, Span<const BakeMaterialSlot> arguments,
-                        const BakeMaterialBatch& batch, BakeMaterialSlot out) noexcept override {
-        if (arguments.Size() > 0) {
-            lastArgumentCount = static_cast<uint32>(arguments.Size());
-            lastArgumentWord = arguments[0].Lane(0)[0];
-        }
-
-        for (uint32 index = 0; index < count_; ++index) {
-            Entry& entry = entries_[index];
-            if (entry.context != static_cast<uint32>(value.immediate[0])) {
-                continue;
-            }
-
-            ++entry.calls;
-            const uint32 lanes = out.wide ? batch.laneCount : 1;
-            for (uint32 lane = 0; lane < lanes; ++lane) {
-                const uint32 source = entry.lanes == 1 ? 0 : lane;
-                for (uint32 word = 0; word < out.width; ++word) {
-                    out.Lane(lane)[word] = entry.words[source * entry.width + word];
-                }
-            }
-
-            return Result<void>::Success();
-        }
-
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-private:
-    struct Entry {
-        uint32 context = 0;
-        const uint32* words = nullptr;
-        uint32 width = 0;
-        uint32 lanes = 0;
-        uint32 calls = 0;
-    };
-
-    Entry entries_[MaxTestInputs];
-    uint32 count_ = 0;
-};
-
-constexpr StringView OutputSlots[MaxTestOutputs] = {
-    "R0",  "R1",  "R2",  "R3",  "R4",  "R5",  "R6",  "R7",  "R8",  "R9",  "R10", "R11",
-    "R12", "R13", "R14", "R15", "R16", "R17", "R18", "R19", "R20", "R21", "R22", "R23"};
-
-// 빌더 → 모듈 → 평가기 준비를 묶은 시험 틀이다. 출력 i는 모듈에서 다시 매긴 번호로 찾는다.
-struct EvalFixture {
-    SystemAllocator allocator;
-    IrBuilder builder{allocator};
-    IrModule module{allocator};
-    TestInputs inputs;
-    BakeMaterialEvaluator evaluator{allocator};
-    IrValueId outputs[MaxTestOutputs] = {};
-    uint32 outputCount = 0;
-
-    IrValueId Take(Result<IrValueId> result) noexcept {
-        CHECK(result.IsOk());
-        return result ? result.Value() : NoIrValue;
-    }
-
-    IrValueId Input(StringView name, IrType type, IrFrequency frequency) noexcept {
-        return Take(builder.Extern(ContextIndex(name), IrExternVariant::Current, type, frequency,
-                                   Span<const IrValueId>()));
-    }
-
-    IrValueId Float(float value) noexcept {
-        const float components[] = {value};
-        return Take(builder.FloatConstant(components));
-    }
-
-    IrValueId Unary(IrOp op, IrValueId x) noexcept {
-        return Take(builder.Unary(op, x));
-    }
-
-    IrValueId Binary(IrOp op, IrValueId x, IrValueId y) noexcept {
-        return Take(builder.Binary(op, x, y));
-    }
-
-    IrValueId Swizzle(IrValueId x, Span<const uint8> components) noexcept {
-        return Take(builder.Swizzle(x, components));
-    }
-
-    // values를 결과로 모듈을 만들고 평가기를 준비한다.
-    bool Build(Span<const IrValueId> values) noexcept {
-        IrResult results[MaxTestOutputs];
-        outputCount = static_cast<uint32>(values.Size());
-        for (uint32 index = 0; index < outputCount; ++index) {
-            results[index] = IrResult{IrEntry::Surface, OutputSlots[index], values[index]};
-        }
-
-        if (!BuildIrModule(builder, Span<const IrResult>(results, outputCount), module)) {
-            return false;
-        }
-
-        for (uint32 index = 0; index < outputCount; ++index) {
-            outputs[index] = NoIrValue;
-            for (const IrResult& result : module.Results()) {
-                if (result.slot == OutputSlots[index]) {
-                    outputs[index] = result.value;
-                }
-            }
-        }
-
-        return evaluator.Prepare(module, Span<const IrValueId>(outputs, outputCount)).IsOk();
-    }
-
-    Result<void> Run(uint32 lanes,
-                     BakeMaterialBatchKind kind = BakeMaterialBatchKind::Grid) noexcept {
-        BakeMaterialBatch batch;
-        batch.kind = kind;
-        batch.laneCount = lanes;
-        return evaluator.Evaluate(batch, inputs);
-    }
-
-    BakeMaterialSlot Out(uint32 index) const noexcept {
-        return evaluator.Slot(outputs[index]);
-    }
-
-    uint32 Word(uint32 index, uint32 lane, uint32 word = 0) const noexcept {
-        return Out(index).Lane(lane)[word];
-    }
-
-    float Value(uint32 index, uint32 lane, uint32 component = 0) const noexcept {
-        return FloatOf(Word(index, lane, component));
-    }
-};
-
-// 칸마다 float 하나인 입력 칸이다.
-void FillFloats(uint32* words, Span<const float> values) noexcept {
-    for (usize index = 0; index < values.Size(); ++index) {
-        words[index] = Bits(values[index]);
-    }
-}
 
 } // namespace
 
@@ -295,10 +98,10 @@ TEST(BakeMaterialEvaluator_BranchComputesChosenSide) {
             sign[lane] = Bits(-static_cast<float>(lane));
         }
 
-        f.inputs.Set("PixelNormal", normal, 3, BakeMaterialLanes);
+        f.inputs.Set("LocalPosition", normal, 3, BakeMaterialLanes);
         f.inputs.Set("VertexColor", color, 4, BakeMaterialLanes);
         f.inputs.Set("TwoSidedSign", sign, 1, BakeMaterialLanes);
-        const IrValueId n = f.Input("PixelNormal", IrFloat(3), IrFrequency::Pixel);
+        const IrValueId n = f.Input("LocalPosition", IrFloat(3), IrFrequency::Pixel);
         const uint8 first[] = {0};
         const IrValueId condition = f.Binary(IrOp::GreaterThan, f.Swizzle(n, first), f.Float(0.0f));
         const IrValueId whenTrue =
@@ -444,12 +247,12 @@ TEST(BakeMaterialEvaluator_Atan2AndPowSpecialValues) {
 
     f.inputs.Set("TwoSidedSign", sign, 1, BakeMaterialLanes);
     f.inputs.Set("VertexColor", color, 4, BakeMaterialLanes);
-    f.inputs.Set("PixelNormal", normal, 3, BakeMaterialLanes);
+    f.inputs.Set("LocalPosition", normal, 3, BakeMaterialLanes);
     const uint8 first[] = {0};
     const uint8 second[] = {1};
     const IrValueId y = f.Input("TwoSidedSign", IrFloat(1), IrFrequency::Pixel);
     const IrValueId x = f.Swizzle(f.Input("VertexColor", IrFloat(4), IrFrequency::Pixel), first);
-    const IrValueId n = f.Input("PixelNormal", IrFloat(3), IrFrequency::Pixel);
+    const IrValueId n = f.Input("LocalPosition", IrFloat(3), IrFrequency::Pixel);
     const IrValueId base = f.Swizzle(n, first);
     const IrValueId exponent = f.Swizzle(n, second);
     const IrValueId outputs[] = {f.Binary(IrOp::ATan2, y, x), f.Binary(IrOp::Pow, base, exponent),
@@ -560,7 +363,7 @@ TEST(BakeMaterialEvaluator_IntegerFixedValues) {
 
     f.inputs.Set("TwoSidedSign", sign, 1, BakeMaterialLanes);
     f.inputs.Set("VertexColor", color, 4, BakeMaterialLanes);
-    f.inputs.Set("PixelNormal", normal, 3, BakeMaterialLanes);
+    f.inputs.Set("LocalPosition", normal, 3, BakeMaterialLanes);
     const uint8 first[] = {0};
     const IrValueId a = f.Take(
         f.builder.Convert(f.Input("TwoSidedSign", IrFloat(1), IrFrequency::Pixel), IrScalar::Int));
@@ -568,7 +371,7 @@ TEST(BakeMaterialEvaluator_IntegerFixedValues) {
         f.Swizzle(f.Input("VertexColor", IrFloat(4), IrFrequency::Pixel), first), IrScalar::Int));
     const IrValueId ua = f.Take(f.builder.Convert(a, IrScalar::UInt));
     const IrValueId ub = f.Take(f.builder.Convert(b, IrScalar::UInt));
-    const IrValueId c = f.Swizzle(f.Input("PixelNormal", IrFloat(3), IrFrequency::Pixel), first);
+    const IrValueId c = f.Swizzle(f.Input("LocalPosition", IrFloat(3), IrFrequency::Pixel), first);
     const IrValueId outputs[] = {f.Binary(IrOp::Divide, a, b),
                                  f.Binary(IrOp::Modulo, a, b),
                                  f.Binary(IrOp::Divide, ua, ub),
@@ -633,11 +436,11 @@ TEST(BakeMaterialEvaluator_FloatBinaryAndTernary) {
 
     f.inputs.Set("TwoSidedSign", sign, 1, BakeMaterialLanes);
     f.inputs.Set("VertexColor", color, 4, BakeMaterialLanes);
-    f.inputs.Set("PixelNormal", normal, 3, BakeMaterialLanes);
+    f.inputs.Set("LocalPosition", normal, 3, BakeMaterialLanes);
     const uint8 first[] = {0};
     const IrValueId a = f.Input("TwoSidedSign", IrFloat(1), IrFrequency::Pixel);
     const IrValueId b = f.Swizzle(f.Input("VertexColor", IrFloat(4), IrFrequency::Pixel), first);
-    const IrValueId c = f.Swizzle(f.Input("PixelNormal", IrFloat(3), IrFrequency::Pixel), first);
+    const IrValueId c = f.Swizzle(f.Input("LocalPosition", IrFloat(3), IrFrequency::Pixel), first);
     const IrValueId outputs[] = {
         f.Binary(IrOp::Fmod, a, b),
         f.Binary(IrOp::Modulo, a, b),
@@ -685,10 +488,10 @@ TEST(BakeMaterialEvaluator_VectorAndMatrix) {
     }
 
     f.inputs.Set("VertexColor", color, 4, 1);
-    f.inputs.Set("PixelNormal", normal, 3, 1);
+    f.inputs.Set("LocalPosition", normal, 3, 1);
     f.inputs.Set("TangentToWorld", matrix, 9, 1);
     const IrValueId c = f.Input("VertexColor", IrFloat(4), IrFrequency::Pixel);
-    const IrValueId n = f.Input("PixelNormal", IrFloat(3), IrFrequency::Pixel);
+    const IrValueId n = f.Input("LocalPosition", IrFloat(3), IrFrequency::Pixel);
     const IrValueId m = f.Input("TangentToWorld", IrFloatMatrix(3, 3), IrFrequency::Pixel);
     const uint8 xyz[] = {0, 1, 2};
     const IrValueId v = f.Swizzle(c, xyz);
@@ -781,7 +584,8 @@ TEST(BakeMaterialEvaluator_DoubleOperations) {
 }
 
 // 형 계약(Extern 형이 문맥 값 테이블과 다름 — TypeMismatch), 계약 위반 연산(InvalidArgument),
-// 평가 함수가 아직 없는 연산(Unsupported — IG4a2b 몫), 공급 오류(그대로), 준비 전·칸 수 범위 밖.
+// 평가 함수가 아직 없는 연산(Unsupported — 텍스처 셋은 IG4a4 몫), 공급 오류(그대로), 준비 전·칸 수
+// 범위 밖.
 TEST(BakeMaterialEvaluator_FailuresNameTheValue) {
     {
         EvalFixture f;
@@ -796,14 +600,17 @@ TEST(BakeMaterialEvaluator_FailuresNameTheValue) {
     }
 
     {
+        // 텍스처 셋은 IG4a4 몫이다: 피연산자 Texture 값이 먼저 Unsupported다.
         EvalFixture f;
-        uint32 words[1] = {Bits(1.0f)};
-        f.inputs.Set("TwoSidedSign", words, 1, 1);
-        const IrValueId x = f.Input("TwoSidedSign", IrFloat(1), IrFrequency::Pixel);
-        const IrValueId outputs[] = {f.Unary(IrOp::Ddx, x)};
+        IrTexture texture;
+        texture.id = Guid{1, 2};
+        texture.defaultAsset = texture.id;
+        const IrValueId object = f.Take(f.builder.Texture(texture, 0));
+        const IrValueId outputs[] = {f.Take(f.builder.TextureSize(object, false))};
         REQUIRE(f.Build(outputs));
         CHECK(f.Run(BakeMaterialLanes).Error() == ErrorCode::Unsupported);
-        CHECK(f.evaluator.FailedValue() == f.outputs[0]);
+        REQUIRE(f.evaluator.FailedValue() != NoIrValue);
+        CHECK(f.module.Values()[f.evaluator.FailedValue()].op == IrOp::Texture);
     }
 
     {
@@ -1018,10 +825,12 @@ TEST(BakeMaterialEvaluator_LogicArgumentsAndNarrowBranch) {
         normal[lane * 3 + 2] = Bits(4.0f);
     }
 
+    // 픽셀 TexCoord는 기본이 CustomizedUv 보간이다. 공급 인자를 보려고 하네스 선택을 쓴다.
+    f.options.pixelTexCoordSource = BakeMaterialTexCoordSource::Supply;
     f.inputs.Set("TwoSidedSign", sign, 1, BakeMaterialLanes);
     f.inputs.Set("TexCoord", coordinates, 2, BakeMaterialLanes);
     f.inputs.Set("Time", time, 1, 1);
-    f.inputs.Set("PixelNormal", normal, 3, BakeMaterialLanes);
+    f.inputs.Set("LocalPosition", normal, 3, BakeMaterialLanes);
     f.inputs.Set("VertexColor", normal, 4, 1);
     const IrValueId x = f.Input("TwoSidedSign", IrFloat(1), IrFrequency::Pixel);
     const IrValueId positive = f.Binary(IrOp::GreaterThan, x, f.Float(0.0f));
@@ -1031,7 +840,7 @@ TEST(BakeMaterialEvaluator_LogicArgumentsAndNarrowBranch) {
     const IrValueId channelArgument[] = {channel};
     const IrValueId uv = f.Take(f.builder.Extern(ContextIndex("TexCoord"), IrExternVariant::Current,
                                                  IrFloat(2), IrFrequency::Pixel, channelArgument));
-    const IrValueId n = f.Input("PixelNormal", IrFloat(3), IrFrequency::Pixel);
+    const IrValueId n = f.Input("LocalPosition", IrFloat(3), IrFrequency::Pixel);
     const float squares[] = {2.0f, 2.0f, 2.0f};
     const float mixed[] = {2.0f, 2.0f, 3.0f};
     const IrValueId t = f.Input("Time", IrFloat(1), IrFrequency::Uniform);
@@ -1074,16 +883,32 @@ TEST(BakeMaterialEvaluator_LogicArgumentsAndNarrowBranch) {
     CHECK(f.inputs.Calls("VertexColor") == 0u);
 }
 
-// 연산 테이블의 평가 함수 칸: IG4a2a는 85칸을 채운다(빈 칸은 IG4a2b의 11칸과 Custom 셋).
+// 연산 테이블의 평가 함수 칸: IG4a2b 끝의 빈 칸은 텍스처 셋(IG4a4 몫)과 Custom 셋뿐이다(14.9.2절
+// IG4a2b "텍스처 셋을 IG4a4로 옮긴다").
 TEST(BakeMaterialEvaluator_OperationFunctions) {
+    const IrOp expected[] = {IrOp::Texture,         IrOp::TextureSample, IrOp::TextureSize,
+                             IrOp::CustomArguments, IrOp::CustomCall,    IrOp::CustomOutput};
     usize empty = 0;
     for (uint32 index = 0; index < IrOpCount; ++index) {
-        empty += OperationEvalFunction(static_cast<IrOp>(index)) == nullptr ? 1 : 0;
+        const IrOp op = static_cast<IrOp>(index);
+        if (OperationEvalFunction(op) != nullptr) {
+            continue;
+        }
+
+        ++empty;
+        bool listed = false;
+        for (const IrOp candidate : expected) {
+            listed = listed || candidate == op;
+        }
+
+        CHECK(listed);
     }
 
-    CHECK(empty == 14);
-    CHECK(OperationEvalFunction(IrOp::CustomCall) == nullptr);
-    CHECK(OperationEvalFunction(IrOp::Ddx) == nullptr);
+    CHECK(empty == sizeof(expected) / sizeof(expected[0]));
+    CHECK(OperationEvalFunction(IrOp::Ddx) == &OpDerivative);
+    CHECK(OperationEvalFunction(IrOp::Interpolate) == &OpInterpolate);
+    CHECK(OperationEvalFunction(IrOp::Pending) == &OpPending);
+    CHECK(OperationEvalFunction(IrOp::Library) == &OpLibrary);
     CHECK(OperationEvalFunction(IrOp::WorldPositionTile) == &OpContract);
     CHECK(OperationEvalFunction(IrOp::Branch) == &OpSelect);
     CHECK(OperationEvalFunction(static_cast<IrOp>(IrOpCount)) == nullptr);

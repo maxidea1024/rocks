@@ -391,9 +391,7 @@ Result<void> OpTernary(const BakeMaterialEvalContext& context, const material::I
 
         return Result<void>::Success();
     case material::IrOp::Lerp:
-        // DXC TranslateLerp: x + s × (y − x).
-        EvalMapFloat3(context, value, out,
-                      [](float x, float y, float s) noexcept { return x + s * (y - x); });
+        EvalMapFloat3(context, value, out, EvalLerp);
         return Result<void>::Success();
     case material::IrOp::Smoothstep:
         // DXC TranslateSmoothStep: s = saturate((x − min) / (max − min)), s × (s × (3 − s × 2)).

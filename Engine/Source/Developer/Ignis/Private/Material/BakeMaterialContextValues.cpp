@@ -27,10 +27,11 @@ bool IsOneOf(StringView name, Span<const StringView> names) noexcept {
     return false;
 }
 
-// Vertex 묶음: 표본점 기하 값(정확·인스턴스). 채널 0 TexCoord와 TwoSidedSign만 인스턴스 값이
-// 아니다(TexCoord 채널은 훑기가 본다).
+// Vertex 묶음: 표본점 기하 값(정확·인스턴스). 채널 0 TexCoord·TwoSidedSign·PixelNormal만 인스턴스
+// 값이 아니다(TexCoord 채널은 훑기가 본다. PixelNormal은 Normal 결과 — 공간은 Normal 진입점 훑기가
+// 정한다, 14.9.3절 개정 36).
 BakeContextRule VertexRule(StringView name) noexcept {
-    const StringView material[] = {"TexCoord", "TwoSidedSign"};
+    const StringView material[] = {"TexCoord", "TwoSidedSign", "PixelNormal"};
     return IsOneOf(name, material) ? ExactRule : ExactInstanceRule;
 }
 
@@ -147,6 +148,10 @@ uint32 TexCoordContextIndex() noexcept {
 
 uint32 PixelNormalContextIndex() noexcept {
     return bake_material_context::IndexOf("PixelNormal");
+}
+
+uint32 TwoSidedSignContextIndex() noexcept {
+    return bake_material_context::IndexOf("TwoSidedSign");
 }
 
 } // namespace rocks::bake_material

@@ -2,9 +2,11 @@
 
 #include "BakeMaterialEvalContext.h"
 
+#include <Base/NumericLimits.h>
 #include <DeterministicMath/DeterministicMath.h>
 #include <MaterialCompiler/MaterialIrType.h>
 #include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 
 // 연산 평가 함수가 함께 쓰는 칸 읽기·쓰기와 성분 반복이다(Docs/Design/Ignis 14.9.2절). 칸 배치는
 // BakeMaterialSlot이다.
@@ -202,6 +204,50 @@ inline int32 EvalSignOf(float x) noexcept {
 // float log·log2(DeterministicMath — 특수값은 IEEE 전개식과 같다: 0 → −Inf, 음수 → NaN).
 inline float EvalLog(float x) noexcept {
     return EvalWiden(deterministic::Log, x);
+}
+
+// 1/sqrt(x)를 binary64로 계산해 한 번 반올림한다(DXIL Rsqrt — IGD48). +0은 +Inf, −0은 −Inf다.
+inline float EvalRsqrt(float x) noexcept {
+    return static_cast<float>(1.0 / platform::PlatformMath::Sqrt(static_cast<double>(x)));
+}
+
+// HLSL lerp(DXC TranslateLerp — x + s × (y − x)).
+inline float EvalLerp(float x, float y, float s) noexcept {
+    return x + s * (y - x);
+}
+
+// float 성분 하나를 정수로 바꾼다(14.9.2절 "정의되지 않은 경우의 고정값": NaN은 0, 범위 밖은 그
+// 형의 최소·최대, 안쪽은 0 쪽으로 자른다 — HLSL).
+inline uint32 EvalFloatToInteger(float value, bool isSigned) noexcept {
+    if (value != value) {
+        return 0;
+    }
+
+    const double truncated = deterministic::Trunc(value);
+    if (isSigned) {
+        constexpr double IntLow = -2147483648.0;
+        constexpr double IntHigh = 2147483647.0;
+        if (truncated <= IntLow) {
+            return static_cast<uint32>(NumericLimits<int32>::Min());
+        }
+
+        if (truncated >= IntHigh) {
+            return static_cast<uint32>(NumericLimits<int32>::Max());
+        }
+
+        return static_cast<uint32>(static_cast<int32>(truncated));
+    }
+
+    constexpr double UIntHigh = 4294967295.0;
+    if (truncated <= 0.0) {
+        return 0;
+    }
+
+    if (truncated >= UIntHigh) {
+        return NumericLimits<uint32>::Max();
+    }
+
+    return static_cast<uint32>(truncated);
 }
 
 } // namespace rocks::bake_material

@@ -28,9 +28,10 @@ public sealed class Ignis : EngineModuleRules
     // MaterialCook, MaterialCompiler, MaterialSchema, NodeGraph and ShaderCore: the material bake translation (section 14.9.1 — the
     // translation input assembly, the lightBake translation, the context value table, the translation diagnostics and the format
     // facts). AssetCooker: the dependency opener over the editor package set. DeterministicMath: the material evaluator's
-    // transcendental functions (section 14.9.2 — the same bits on every machine).
+    // transcendental functions (section 14.9.2 — the same bits on every machine). RenderBase: the noise lookup tables the
+    // evaluator samples directly for the Noise LUT functions (section 14.9.2 "library").
     protected override string[] PrivateDependencies =>
         ["StaticLightingWorld", "WorldIntegration", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material", "Texture",
             "TextureTools", "Terrain", "MaterialCook", "MaterialCompiler", "MaterialSchema", "NodeGraph", "ShaderCore", "AssetCooker",
-            "DeterministicMath"];
+            "DeterministicMath", "RenderBase"];
 }

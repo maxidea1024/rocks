@@ -83,9 +83,46 @@ Result<void> OpDoubleCompare(const BakeMaterialEvalContext& context, const mater
 Result<void> OpAddressDemote(const BakeMaterialEvalContext& context, const material::IrValue& value,
                              BakeMaterialSlot out) noexcept;
 
-// 문맥 값(BakeMaterialEvalExtern.cpp): 형 계약을 확인하고 공급을 부른다.
+// 문맥 값(BakeMaterialEvalExtern.cpp): 형 계약을 확인하고 공급을 부른다. 픽셀 단계 TexCoord(출처가
+// Interpolated일 때)·PixelNormal은 평가기 단계 상태에서 채운다(14.9.2절 IG4a2b).
 Result<void> OpExtern(const BakeMaterialEvalContext& context, const material::IrValue& value,
                       BakeMaterialSlot out) noexcept;
+
+// 파라미터·컬렉션·profile 행(BakeMaterialEvalExtern.cpp — 공급 호출, 한 칸).
+Result<void> OpParameter(const BakeMaterialEvalContext& context, const material::IrValue& value,
+                         BakeMaterialSlot out) noexcept;
+Result<void> OpCollectionValue(const BakeMaterialEvalContext& context,
+                               const material::IrValue& value, BakeMaterialSlot out) noexcept;
+Result<void> OpSubsurfaceProfile(const BakeMaterialEvalContext& context,
+                                 const material::IrValue& value, BakeMaterialSlot out) noexcept;
+
+// Pending 자리 값(BakeMaterialEvalStructure.cpp)이다. 형별 0이고, 고른 칸 진단은 평가기가 칸 mask로
+// 한다(14.9.2절 IG4a2b "Pending").
+Result<void> OpPending(const BakeMaterialEvalContext& context, const material::IrValue& value,
+                       BakeMaterialSlot out) noexcept;
+
+// quad 미분(BakeMaterialEvalDerivative.cpp — Ddx·Ddy, ddx_fine·ddy_fine). 정점 묶음은 0, 정점
+// 단계는 계약 위반(InvalidArgument)이다.
+Result<void> OpDerivative(const BakeMaterialEvalContext& context, const material::IrValue& value,
+                          BakeMaterialSlot out) noexcept;
+
+// 정점 → 픽셀 보간(BakeMaterialEvalInterpolate.cpp). 꼭짓점 칸은 평가기가 채운다(context.stage).
+Result<void> OpInterpolate(const BakeMaterialEvalContext& context, const material::IrValue& value,
+                           BakeMaterialSlot out) noexcept;
+
+// 정점 루트 root의 lane 칸 보간 값 elements개를 out에 쓴다(Interpolate·픽셀 TexCoord가 함께 쓴다).
+void EvalInterpolateLane(const BakeMaterialEvalContext& context, material::IrValueId root,
+                         uint32 lane, uint32 elements, uint32* out) noexcept;
+
+// 라이브러리(BakeMaterialEvalLibrary.cpp — Noise·VectorNoise, MaterialNoise.rsh).
+Result<void> OpLibrary(const BakeMaterialEvalContext& context, const material::IrValue& value,
+                       BakeMaterialSlot out) noexcept;
+
+// Library 값의 (함수 번호, 형)이 서명 테이블과 맞는가다(14.9.2절 "형 계약" — Prepare가 부른다).
+// Noise는 피연산자 둘(position Float3·Double3, filterWidth Float1)·결과 Float1, VectorNoise는
+// 피연산자 하나(Float3)·결과 Float4다.
+bool LibrarySignatureMatches(Span<const material::IrValue> values,
+                             const material::IrValue& value) noexcept;
 
 // 계약 위반 연산(SurfaceRef·AttributesRef·AggregateRef·WorldPositionTile)이다. 늘
 // InvalidArgument다.

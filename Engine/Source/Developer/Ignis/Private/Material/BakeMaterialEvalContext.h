@@ -3,6 +3,7 @@
 #include "BakeMaterialBatch.h"
 #include "BakeMaterialInputs.h"
 #include "BakeMaterialSlot.h"
+#include "BakeMaterialStageState.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
@@ -19,6 +20,8 @@ struct BakeMaterialEvalContext {
     Span<const BakeMaterialSlot> slots;
     const BakeMaterialBatch* batch = nullptr;
     BakeMaterialInputs* inputs = nullptr;
+    // 평가 단계 상태다(정점·픽셀 단계, 꼭짓점 칸, 평가기가 채우는 문맥 값 — IG4a2b).
+    const BakeMaterialStageState* stage = nullptr;
 
     // out에 쓰는 칸 수다(wide면 묶음 칸 수, 아니면 1).
     uint32 Lanes(const BakeMaterialSlot& out) const noexcept {

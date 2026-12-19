@@ -13,8 +13,8 @@ using material::IrOp;
 struct OperationRow {
     IrOp op;
     BakeMaterialStatus status;
-    // 평가 함수다. null은 IG4a2b(미분·보간·Pending·파라미터·컬렉션·텍스처·라이브러리·profile)가
-    // 채울 칸과 미지원 Custom 셋이다.
+    // 평가 함수다. null은 IG4a4가 채울 텍스처 셋(Texture·TextureSample·TextureSize)과 미지원
+    // Custom 셋이다.
     BakeMaterialEvalFunction evaluate;
 };
 
@@ -72,8 +72,8 @@ constexpr OperationRow Operations[] = {
     {IrOp::Transpose, Exact, bake_material::OpTranspose},
     {IrOp::Truncate, Exact, bake_material::OpUnary},
     {IrOp::Normalize, Exact, bake_material::OpNormalize},
-    {IrOp::Ddx, Exact, nullptr},
-    {IrOp::Ddy, Exact, nullptr},
+    {IrOp::Ddx, Exact, bake_material::OpDerivative},
+    {IrOp::Ddy, Exact, bake_material::OpDerivative},
     {IrOp::Equals, Exact, bake_material::OpCompare},
     {IrOp::GreaterThan, Exact, bake_material::OpCompare},
     {IrOp::GreaterThanOrEquals, Exact, bake_material::OpCompare},
@@ -108,23 +108,23 @@ constexpr OperationRow Operations[] = {
     {IrOp::Smoothstep, Exact, bake_material::OpTernary},
     // 문맥 값은 문맥 값 테이블(14.9.3절)이 상태를 정한다.
     {IrOp::Extern, Exact, bake_material::OpExtern},
-    {IrOp::Interpolate, Exact, nullptr},
-    {IrOp::Pending, Exact, nullptr},
-    {IrOp::Parameter, Exact, nullptr},
-    {IrOp::CollectionValue, Exact, nullptr},
+    {IrOp::Interpolate, Exact, bake_material::OpInterpolate},
+    {IrOp::Pending, Exact, bake_material::OpPending},
+    {IrOp::Parameter, Exact, bake_material::OpParameter},
+    {IrOp::CollectionValue, Exact, bake_material::OpCollectionValue},
     {IrOp::Texture, Exact, nullptr},
     {IrOp::TextureSample, Exact, nullptr},
     {IrOp::AddressDemote, Exact, bake_material::OpAddressDemote},
     {IrOp::TextureSize, Exact, nullptr},
     {IrOp::SurfaceRef, Contract, bake_material::OpContract},
     {IrOp::AttributesRef, Contract, bake_material::OpContract},
-    {IrOp::Library, Exact, nullptr},
+    {IrOp::Library, Exact, bake_material::OpLibrary},
     // Custom HLSL 원문은 CPU에서 해석하지 않는다(14.9.2절).
     {IrOp::CustomArguments, Unsupported, nullptr},
     {IrOp::CustomCall, Unsupported, nullptr},
     {IrOp::CustomOutput, Unsupported, nullptr},
     {IrOp::AggregateRef, Contract, bake_material::OpContract},
-    {IrOp::SubsurfaceProfile, Exact, nullptr},
+    {IrOp::SubsurfaceProfile, Exact, bake_material::OpSubsurfaceProfile},
 };
 
 static_assert(sizeof(Operations) / sizeof(Operations[0]) == material::IrOpCount,

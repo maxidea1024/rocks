@@ -17,11 +17,6 @@ using material::IrValue;
 constexpr uint32 FloatMagnitudeMask = 0x7FFFFFFFu;
 constexpr uint32 FloatInfinityBits = 0x7F800000u;
 
-// 1/sqrt(x)를 binary64로 계산해 한 번 반올림한다(DXIL Rsqrt — IGD48). +0은 +Inf, −0은 −Inf다.
-float Rsqrt(float x) noexcept {
-    return static_cast<float>(1.0 / platform::PlatformMath::Sqrt(static_cast<double>(x)));
-}
-
 // float 성분 단항이다. 처리하지 않는 연산이면 false다.
 bool FloatUnary(const BakeMaterialEvalContext& context, const IrValue& value,
                 BakeMaterialSlot out) noexcept {
@@ -62,7 +57,7 @@ bool FloatUnary(const BakeMaterialEvalContext& context, const IrValue& value,
                                      [](float x) noexcept { return 1.0f / x; });
         return true;
     case IrOp::Rsqrt:
-        bake_material::EvalMapFloat1(context, value, out, Rsqrt);
+        bake_material::EvalMapFloat1(context, value, out, bake_material::EvalRsqrt);
         return true;
     case IrOp::Sqrt:
         bake_material::EvalMapFloat1(
@@ -195,7 +190,7 @@ Result<void> OpNormalize(const BakeMaterialEvalContext& context, const material:
             dot = dot + element * element;
         }
 
-        const float scale = bake_material_unary::Rsqrt(dot);
+        const float scale = EvalRsqrt(dot);
         uint32* result = out.Lane(lane);
         for (uint32 component = 0; component < components; ++component) {
             result[component] = EvalBits(EvalFloat(x[component]) * scale);

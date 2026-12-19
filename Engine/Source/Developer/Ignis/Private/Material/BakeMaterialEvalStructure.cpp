@@ -1,7 +1,6 @@
 #include "BakeMaterialDoubleMath.h"
 #include "BakeMaterialEvalFunctions.h"
 
-#include <Base/NumericLimits.h>
 #include <MaterialSchema/MaterialDoubleSplit.h>
 
 // 구조 연산이다(Docs/Design/Ignis 14.9.2절 "연산 규칙"). Double 성분은 (tile, offset) 두 word를 한
@@ -22,40 +21,6 @@ void CopyComponent(uint32* target, uint32 targetComponent, const uint32* source,
     for (uint32 word = 0; word < width; ++word) {
         target[targetComponent * width + word] = source[sourceComponent * width + word];
     }
-}
-
-// float 성분 하나를 정수로 바꾼다(14.9.2절 "정의되지 않은 경우의 고정값": NaN은 0, 범위 밖은 그
-// 형의 최소·최대, 안쪽은 0 쪽으로 자른다 — HLSL).
-uint32 FloatToInteger(float value, bool isSigned) noexcept {
-    if (value != value) {
-        return 0;
-    }
-
-    const double truncated = deterministic::Trunc(value);
-    if (isSigned) {
-        constexpr double IntLow = -2147483648.0;
-        constexpr double IntHigh = 2147483647.0;
-        if (truncated <= IntLow) {
-            return static_cast<uint32>(NumericLimits<int32>::Min());
-        }
-
-        if (truncated >= IntHigh) {
-            return static_cast<uint32>(NumericLimits<int32>::Max());
-        }
-
-        return static_cast<uint32>(static_cast<int32>(truncated));
-    }
-
-    constexpr double UIntHigh = 4294967295.0;
-    if (truncated <= 0.0) {
-        return 0;
-    }
-
-    if (truncated >= UIntHigh) {
-        return NumericLimits<uint32>::Max();
-    }
-
-    return static_cast<uint32>(truncated);
 }
 
 // Double이 아닌 성분 하나를 float로 읽는다(HLSL (floatN) 변환 — Bool은 1·0).
@@ -100,7 +65,8 @@ void ConvertComponent(const uint32* source, uint32 component, IrScalar from, IrS
     case IrScalar::Int:
     case IrScalar::UInt:
         if (origin == IrScalar::Float) {
-            target[component] = FloatToInteger(EvalFloat(word), to == IrScalar::Int);
+            target[component] =
+                bake_material::EvalFloatToInteger(EvalFloat(word), to == IrScalar::Int);
         } else if (origin == IrScalar::Bool) {
             target[component] = word != 0 ? 1u : 0u;
         } else {
@@ -260,6 +226,20 @@ Result<void> OpSelect(const BakeMaterialEvalContext& context, const material::Ir
                 mask[component] != 0 ? whenTrue.Lane(lane) : whenFalse.Lane(lane);
             bake_material_structure::CopyComponent(out.Lane(lane), component, chosen, component,
                                                    width);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> OpPending(const BakeMaterialEvalContext& context, const material::IrValue&,
+                       BakeMaterialSlot out) noexcept {
+    // 원문 ((T)0)이다(MaterialSourceWriter — 형별 0). 칸은 묶음마다 다시 쓰므로 0을 직접 쓴다.
+    const uint32 lanes = context.Lanes(out);
+    for (uint32 lane = 0; lane < lanes; ++lane) {
+        uint32* words = out.Lane(lane);
+        for (uint32 word = 0; word < out.width; ++word) {
+            words[word] = 0;
         }
     }
 
