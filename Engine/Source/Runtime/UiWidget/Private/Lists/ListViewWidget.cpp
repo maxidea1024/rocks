@@ -17,8 +17,9 @@ constexpr LogCategory LogListViewWidget{"UiWidget.List"};
 } // namespace
 
 ListViewWidget::ListViewWidget(Allocator& allocator) noexcept
-    : ListViewBaseWidget(allocator), items_(allocator), entryWidgets_(allocator),
-      entryGenerated_(allocator), entryReleased_(allocator), itemIndex_(allocator) {
+    : ListViewBaseWidget(allocator), items_(allocator), entryWidgetAsset_(allocator),
+      entryWidgets_(allocator), entryGenerated_(allocator), entryReleased_(allocator),
+      itemIndex_(allocator) {
 }
 
 Result<void> ListViewWidget::UseObjectItems(ObjectRegistry& objects, CreateEntry&& create,
@@ -51,7 +52,7 @@ Result<void> ListViewWidget::SetEntryWidgetClass(ClassRef<UserWidget> type) noex
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (HasForeignSource() || (!type.IsNull() && entryTemplate_)) {
+    if (HasForeignSource() || (!type.IsNull() && (entryTemplate_ || !entryWidgetAsset_.IsNull()))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -76,6 +77,26 @@ Result<void> ListViewWidget::SetEntryTemplate(SharedPtr<const WidgetTemplate> en
     entryTemplate_ = Move(entry);
     entrySource_.Reset();
     return ResetSource();
+}
+
+Result<void> ListViewWidget::SetEntryWidgetAsset(AssetId asset) noexcept {
+    if (CachedElement()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!asset.IsNull() && !entryWidgetClass_.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return entryWidgetAsset_.TryAssign(asset, {});
+}
+
+AssetId ListViewWidget::EntryWidgetAsset() const noexcept {
+    return entryWidgetAsset_.asset;
+}
+
+const SoftObjectRef<WidgetAsset>& ListViewWidget::EntryWidgetAssetRef() const noexcept {
+    return entryWidgetAsset_;
 }
 
 Event<WeakObjectRef<UserWidget>>& ListViewWidget::OnEntryWidgetGenerated() noexcept {
@@ -166,6 +187,22 @@ Result<SharedPtr<Element>> ListViewWidget::BuildElement(ObjectRegistry& objects)
         if (auto reset = ResetSource(); !reset) {
             return Result<SharedPtr<Element>>::Failure(reset.Error());
         }
+    }
+
+    // 엔트리 클래스와 엔트리 에셋을 둘 다 두지 않는다(리플렉션 편집 — Compile은 RUI1020이다).
+    if (!entryWidgetClass_.IsNull() && !entryWidgetAsset_.IsNull()) {
+        Log::Error(LogListViewWidget,
+                   "A list has both an entry widget class and an entry widget asset; pick one");
+        return Result<SharedPtr<Element>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 엔트리 에셋은 WidgetTemplateLibrary가 template으로 실어야 쓰인다(53.7.3절 2항 — 목록마다 한
+    // 번 경고한다).
+    if (!entryWidgetAsset_.IsNull() && !entryTemplate_ && !missingTemplateWarned_) {
+        missingTemplateWarned_ = true;
+        Log::Warning(LogListViewWidget,
+                     "A list has an entry widget asset but no entry template; create the screen "
+                     "through WidgetTemplateLibrary or call SetEntryTemplate");
     }
 
     // 엔트리 클래스와 다른 원본은 함께 쓰지 않는다(53.7.1절 2항 — 조용히 덮어쓰지 않는다).

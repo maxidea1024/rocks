@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Object/AssetId.h>
 #include <Object/ClassRef.h>
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWidget/Animation/WidgetAnimationEventBinding.h>
@@ -17,18 +18,38 @@ public:
 
     // 에셋 저장소와 다른 게임 저장소에도 생성할 수 있다. 객체 그래프·결합·확장 객체를 한 번에
     // 공개한다. ViewModel 소스는 인스턴스를 만든 뒤 UserWidget::SetViewModel로 준다(53.5.1절 3항 —
-    // 결합은 Construct 때 실행한다).
+    // 결합은 Construct 때 실행한다). 목록 노드의 엔트리 에셋(entryWidgetAsset)은
+    // WidgetTemplateLibrary가 풀어 실은 template을 목록 Widget에 준다(53.7.3절 2항). 풀리지 않은
+    // 엔트리 에셋이 있으면(라이브러리를 거치지 않은 Compile) NotReady와 Error 로그다.
     Result<RootRef<UserWidget>>
     Instantiate(ObjectRegistry& objects, ObjectHandle outer = {}, StringView name = {},
                 const WidgetEventCatalog* events = nullptr) const noexcept;
 
+    // 라이브러리가 아직 풀지 않은 엔트리 에셋이 있는지다.
+    bool HasUnresolvedEntries() const noexcept;
+
+    // Compile에 준 사건 카탈로그다(없으면 nullptr). 목록 행처럼 template을 대신 생성하는 쪽은
+    // 이 값을 Instantiate에 넘긴다. 예: entry->Instantiate(objects, owner, name,
+    // entry->CompiledEventCatalog()). 수명: 카탈로그는 이 template보다 오래 살아야 한다.
+    const WidgetEventCatalog* CompiledEventCatalog() const noexcept;
+
 private:
     friend class WidgetAsset;
+    friend class WidgetTemplateLibrary;
     struct Binding {
         TypeId declaringType;
         Guid field;
         usize nodeIndex;
         bool animation;
+    };
+
+    // 목록 노드의 엔트리 에셋이다(53.7.3절 2항 — resolved는 WidgetTemplateLibrary가 채운다).
+    struct EntryAsset {
+        usize nodeIndex = 0;
+        AssetId asset{};
+        // 목록 노드 stable ID다(진단 대상 칸).
+        Guid widget{};
+        SharedPtr<const WidgetTemplate> resolved;
     };
 
     struct EventConnection {
@@ -46,6 +67,9 @@ private:
     Array<WidgetAnimationEventBinding> animationEvents_;
     // 에셋 확장 자료를 Compile한 값이다(53.5.1절 1항 — 인스턴스마다 확장 객체를 만든다).
     Array<SharedPtr<const WidgetTemplateExtension>> extensions_;
+    Array<EntryAsset> entryAssets_;
+    // Compile 때 쓴 사건 카탈로그다(소유하지 않음).
+    const WidgetEventCatalog* eventCatalog_ = nullptr;
 };
 
 } // namespace rocks::ui
