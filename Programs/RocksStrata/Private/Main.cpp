@@ -16,6 +16,7 @@
 #include <EditorShellApi/EditorShell.h>
 #include <HostConfig/HostSettings.h>
 #include <Launch/EntryPoint.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -29,7 +30,6 @@
 #include <SplashScreen/StartupModuleLoads.h>
 #include <SplashScreen/StartupProgress.h>
 #include <TextCatalog/HostTextService.h>
-#include <TextCatalog/StartupCulture.h>
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
 
 namespace {
@@ -47,7 +47,7 @@ constexpr rocks::StringView StrataBuildConfiguration = ROCKS_BUILD_DEBUG        
                                                        : ROCKS_BUILD_DEVELOPMENT ? "Development"
                                                                                  : "Release";
 // 시작 화면 제목·버전 칸이다(Docs/Design/SplashScreen 6.1절 — 프로젝트가 생기면 " — <프로젝트>").
-constexpr rocks::StringView SplashTitle = "Rocks Strata";
+constexpr rocks::TextLiteral SplashTitle = rocks::Invariant("Rocks Strata");
 constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
 // 버전 칸 글자의 byte 상한이다(접두와 "65535.65535.65535"가 들어간다).
 constexpr rocks::usize SplashVersionBytes = 64;
@@ -391,7 +391,7 @@ void BeginStrataStartup(StrataSplash& splash, rocks::Allocator& allocator,
                         rocks::StringView profileRoot,
                         const rocks::TextContextSnapshot& textContext,
                         rocks::splash::SplashShowDesc& desc) noexcept {
-    const rocks::Text appTitle = rocks::Text::FromValue(SplashTitle);
+    const rocks::Text appTitle = SplashTitle;
     rocks::splash::StartupProgressDesc startupDesc;
     startupDesc.appTitle = &appTitle;
     startupDesc.steps = rocks::Span<const rocks::splash::StartupStep>(StrataStartupSteps);
@@ -468,7 +468,7 @@ void ShowStrataSplash(StrataSplash& splash, rocks::Allocator& allocator, bool un
         version.Clear();
     }
     const rocks::splash::SplashTextValue texts[] = {
-        {rocks::splash::SplashTextSlot::Title, SplashTitle},
+        {rocks::splash::SplashTextSlot::Title, SplashTitle.Source()},
         {rocks::splash::SplashTextSlot::Version, version.View()},
     };
     rocks::splash::SplashShowDesc desc;
@@ -500,9 +500,10 @@ struct StrataTextServices {
     rocks::UniquePtr<rocks::TextService> preview;
 };
 
-// Strata의 두 TextService를 만든다. 에디터 UI 서비스의 설정 값은 사용자 설정 CVar
-// internationalization.culture이고(BootStrataSettings 뒤), 실행 중 바뀌면 셸의 설정 sync
-// 지점(ShellSettingsSync)에서 따라간다(8.3절 "설정 따르기", LZ3f2). 사람 없는 실행(self-test·
+// Strata의 두 TextService를 만든다. 에디터 UI 서비스의 설정 값은 에디터 설정
+// internationalization.editor_culture이고(BootStrataSettings 뒤 — Region & Language 절의 Editor
+// Language, 게임 언어 설정과 따로다), 실행 중 바뀌면 셸의 설정 sync 지점(ShellSettingsSync)에서
+// 따라간다(8.3절 "설정 따르기", 8.4절 LZ5e5a3). 사람 없는 실행(self-test·
 // snapshot)은 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록을 쓰지 않는다. 엔진 폴더는 한 번
 // 찾는다 — 찾지 못하거나 서비스를 만들 수 없으면 Error 로그와 그 오류다. 개발 빌드는 두 서비스 모두
 // 번역 파일을 감시해 같은 sync 지점에서 다시 게시한다(8.3절 "파일 감시와 재게시").
@@ -523,7 +524,9 @@ StartStrataTextServices(rocks::Span<const rocks::StringView> arguments, bool una
     rocks::HostTextServiceDesc uiDesc;
     uiDesc.engineDir = engineDir;
     uiDesc.arguments = arguments;
-    uiDesc.setting = rocks::ReadCultureSetting();
+    // 처음 값도 에디터 설정에서 읽는다(설정 시작 때 EditorFramework의 RegisterSettings가
+    // RegionAndLanguageSettings를 등록했다 — 없으면 시작 실패).
+    uiDesc.cultureSettingName = rocks::editor::EditorCultureSettingName;
     uiDesc.useOsLanguages = !unattended;
     uiDesc.config = &config;
     // 코드 문구 등록부는 게임 문구 원문까지 있는 게임 미리보기 서비스가 채운다(Localization 7.3절).

@@ -197,17 +197,26 @@ public:
     // Fatal). 오류: 이미 걸었으면 AlreadyExists, AddSyncHook의 오류(다른 스레드 WrongThread 등).
     Result<void> ReloadAtConfigSync(config::ConfigContext& config) noexcept;
 
-    // 설정 internationalization.culture를 따른다(Docs/Design/Localization 8.3절 "설정 따르기",
-    // LZ3f2 — UE 에디터 언어 설정을 바꾸면 바로 적용되는 것과 같다). config의 OnSynced를 구독해
-    // 변경 목록에 그 설정이 있으면 Info 로그 뒤 ApplyStartupCulture와 같은 규칙으로 다시 고른다
-    // (명령줄 없이 설정 → OS(useOsLanguages일 때) → 원문). 고르기 실패는 그 함수가 Error를 남기고
-    // 지금 언어가 그대로다. 출시 빌드에서도 쓴다. config는 서비스보다 오래 살아야 하고, 서비스 파괴
-    // 때 구독을 뗀다(설정 문맥의 소유 스레드에서, Sync 리스너 밖에서 파괴한다 — 뗄 수 없으면
-    // Fatal). 오류: 이미 걸었으면 AlreadyExists, 구독 할당 실패.
+    // 콘솔 이름이 settingName인 문자열 사용자 설정을 따른다(Docs/Design/Localization 8.3절 "설정
+    // 따르기", LZ3f2·LZ5e5a1 — UE 에디터 언어 설정을 바꾸면 바로 적용되는 것과 같다). 게임 호스트는
+    // CultureSettingName, Strata 에디터 UI는 에디터 설정 internationalization.editor_culture다.
+    // 지금 값을 기억하고 config의 OnSynced를 구독해, Sync 뒤 값이 기억한 값과 다르면 Info 로그 뒤
+    // ApplyStartupCulture와 같은 규칙으로 다시 고른다(명령줄 없이 설정 → OS(useOsLanguages일 때) →
+    // 원문). 설정 struct 필드는 Sync 변경 목록에 struct 단위로만 들어오므로 값을 비교한다(같은 절의
+    // 다른 필드가 바뀌어도 다시 고르지 않는다). 고르기 실패는 그 함수가 Error를 남기고 지금 언어가
+    // 그대로다. 출시 빌드에서도 쓴다. config는 서비스보다 오래 살아야 하고, 서비스 파괴 때 구독을
+    // 뗀다(설정 문맥의 소유 스레드에서, Sync 리스너 밖에서 파괴한다 — 뗄 수 없으면 Fatal). 설정
+    // 문맥의 소유 스레드에서 부른다.
     //
-    // 사용 예(호스트 — StartHostTextService가 desc.config로 부른다):
-    //   if (auto followed = service.FollowCultureSetting(settings, !unattended); !followed) { ... }
-    Result<void> FollowCultureSetting(config::ConfigContext& config, bool useOsLanguages) noexcept;
+    // 오류: 이미 걸었으면 AlreadyExists, 이름 오류(ReadCultureSetting(config, name)과 같다 — 빈
+    // 이름 InvalidArgument, 등록되지 않은 이름 NotFound, 문자열이 아닌 설정 TypeMismatch, 다른
+    // 스레드 WrongThread), 이름·값 복사의 String 오류(할당 실패 등).
+    //
+    // 사용 예(호스트 — StartHostTextService가 desc.config·desc.cultureSettingName으로 부른다):
+    //   auto followed = service.FollowCultureSetting(settings, CultureSettingName, !unattended);
+    //   if (!followed) { ... }
+    Result<void> FollowCultureSetting(config::ConfigContext& config, StringView settingName,
+                                      bool useOsLanguages) noexcept;
 
     // 루트의 원문 언어 파일(ReadSourceTexts — 서비스의 파일 기억)로 코드 문구 등록부
     // (SetCodeTextRegistry)를 통째 채운다(Docs/Design/Localization 7.3절 "코드 문구 등록부
@@ -313,6 +322,11 @@ private:
     config::ConfigContext* settingConfig_ = nullptr;
     DelegateHandle settingHandle_{};
     bool settingUsesOs_ = false;
+    // 따르는 설정의 콘솔 이름과 마지막으로 본 값, 그 값을 기억하는지다(LZ5e5a1 — 기억 실패 뒤엔
+    // 비교 없이 고른다).
+    String settingName_;
+    String settingValue_;
+    bool settingRemembered_ = false;
 };
 
 } // namespace rocks

@@ -54,8 +54,8 @@ void EvaluateMaterialVertexPrevious(in MaterialVertexInputs c, inout MaterialVer
 }
 
 float3 EvaluateMaterialNormalUnsigned(in MaterialInputs c) {
-    const float3 m2 = MaterialContextVertexNormal(c);
-    return m2;
+    const float3 m4 = MaterialContextVertexNormal(c);
+    return m4;
 }
 
 float3 EvaluateMaterialNormal(in MaterialInputs c) {
@@ -64,12 +64,22 @@ float3 EvaluateMaterialNormal(in MaterialInputs c) {
 
 SurfaceAttributes EvaluateMaterialSurface(in MaterialInputs c) {
     SurfaceAttributes s = DefaultSurfaceAttributes();
-    const float3 m2 = MaterialContextVertexNormal(c);
-    const float3 m3 = MaterialContextVertexTangent(c);
-    s.normal = m2;
-    s.tangent = m3;
+    const float3 m4 = MaterialContextVertexNormal(c);
+    const float3 m5 = MaterialContextVertexTangent(c);
+    s.baseColor = float3(0.0, 0.0, 0.0);
+    s.metallic = 0.0;
+    s.specular = 0.5;
+    s.roughness = 0.5;
+    s.anisotropy = 0.0;
+    s.emissive = float3(0.0, 0.0, 0.0);
+    s.normal = m4;
+    s.tangent = m5;
+    s.subsurfaceColor = float3(1.0, 1.0, 1.0);
+    s.customData0 = 1.0;
+    s.customData1 = 0.1;
     s.shadingModel = 1u;
     s.ambientOcclusion = 1.0;
+    s.opacity = 1.0;
     return s;
 }
 

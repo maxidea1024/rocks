@@ -30,7 +30,8 @@ namespace rocks::editor {
 // ConsoleName, 기본 빈 값 = 원문).
 inline constexpr StringView PreviewCultureSettingName = "internationalization.preview_culture";
 
-// RegionAndLanguageSettings를 등록한다(EditorFrameworkModule::RegisterSettings). 콘솔 이름 영역
+// RegionAndLanguageSettings(에디터 UI 언어 editorLanguage와 게임 미리보기 언어
+// previewGameLanguage)를 등록한다(EditorFrameworkModule::RegisterSettings). 콘솔 이름 영역
 // internationalization은 없으면 먼저 더한다(TextCatalog가 먼저 더했으면 그대로 쓴다). 오류: 설정
 // 문맥의 등록 오류.
 Result<void> RegisterPreviewCultureSetting(config::ConfigContext& context) noexcept;
@@ -55,29 +56,39 @@ Result<void> ApplyPreviewCulture(TextService& preview, StringView setting) noexc
 // (범위가 바꾸는 것이 없다). 결과는 TextContextProviderScope에 바로 넘긴다.
 TextContextProvider* TryoutTextProvider(TextService* preview) noexcept;
 
-// 설정 화면의 미리보기 게임 언어 후보 출처다(8.4절 LZ5e2 — PreviewCultureOptions::SetSource).
-// RunShell이 미리보기 번역 서비스로 만들고 그 수명 동안 쥔다(패널보다 먼저 만들어 나중에
-// 부서진다). preview가 null(시험 호스트)이면 걸지 않는다(후보는 원문 언어 하나). 걸지 못하면
-// Warning 뒤 후보는 원문 언어 하나다. 소멸이 건 출처를 푼다. 셸 스레드 전용이다.
-class ShellPreviewCultureSource {
+// 설정 화면의 언어 후보 출처 둘이다(8.4절 LZ5e2·LZ5e5a3): 에디터 UI 번역 서비스(ui — 엔진 번역만)는
+// EditorCultureOptions, 미리보기 번역 서비스(preview)는 PreviewCultureOptions에 건다. RunShell이 그
+// 수명 동안 쥔다(패널보다 먼저 만들어 나중에 부서진다). null 서비스(시험 호스트)는 걸지 않는다(그
+// 후보는 원문 언어 하나). 걸지 못하면 Warning 뒤 그 후보는 원문 언어 하나다. 소멸이 건 출처를
+// 푼다. 셸 스레드 전용이다.
+//
+// 사용 예(RunShell):
+//   const ShellCultureOptionSources cultureOptions(args.textService, args.previewTextService);
+class ShellCultureOptionSources {
 public:
-    explicit ShellPreviewCultureSource(TextService* preview) noexcept;
-    ~ShellPreviewCultureSource() noexcept;
+    ShellCultureOptionSources(TextService* ui, TextService* preview) noexcept;
+    ~ShellCultureOptionSources() noexcept;
 
-    ShellPreviewCultureSource(const ShellPreviewCultureSource&) = delete;
-    ShellPreviewCultureSource& operator=(const ShellPreviewCultureSource&) = delete;
+    ShellCultureOptionSources(const ShellCultureOptionSources&) = delete;
+    ShellCultureOptionSources& operator=(const ShellCultureOptionSources&) = delete;
 
-    // 출처를 걸었는지다.
-    bool Attached() const noexcept {
-        return attached_;
+    // 에디터 UI 언어 출처를 걸었는지다.
+    bool EditorAttached() const noexcept {
+        return editorAttached_;
+    }
+
+    // 미리보기 게임 언어 출처를 걸었는지다.
+    bool PreviewAttached() const noexcept {
+        return previewAttached_;
     }
 
 private:
-    bool attached_ = false;
+    bool editorAttached_ = false;
+    bool previewAttached_ = false;
 };
 
 // 후보 출처의 list 함수다(state는 TextService — LocalizedCultures를 태그 글자로 out에 쓴다).
 // 실패는 Warning 뒤 그 오류다(out은 비어 있다). 시험이 직접 부른다.
-Result<void> ListPreviewCultures(void* state, Array<String>& out) noexcept;
+Result<void> ListLocalizedCultures(void* state, Array<String>& out) noexcept;
 
 } // namespace rocks::editor
