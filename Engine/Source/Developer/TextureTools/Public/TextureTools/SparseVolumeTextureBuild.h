@@ -80,7 +80,7 @@ struct SparseVolumeTextureSourceMip {
     }
 
     Array<uint32> pageTable;
-    Array<uint8> tileData[SparseVolumeAttributeCount];
+    Array<uint8> tileData[graphics::SparseVolumeAttributeCount];
     uint32 tileCount = 0;
 };
 
@@ -90,7 +90,7 @@ struct SparseVolumeTextureSource {
     }
 
     SparseVolumeTextureHeader header;
-    Vec4 quantizedFallback[SparseVolumeAttributeCount] = {};
+    Vec4 quantizedFallback[graphics::SparseVolumeAttributeCount] = {};
     Array<SparseVolumeTextureSourceMip> mips;
 };
 

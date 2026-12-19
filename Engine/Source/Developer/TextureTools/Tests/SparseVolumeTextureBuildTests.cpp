@@ -37,8 +37,8 @@ Vec4 PatternB(float value) noexcept {
 
 Vec4 Quantize(PixelFormat format, const Vec4& value) noexcept {
     uint8 bytes[16] = {};
-    WriteSparseVolumeVoxel(bytes, 0, format, value);
-    return ReadSparseVolumeVoxel(bytes, 0, format);
+    graphics::WriteSparseVolumeVoxel(bytes, 0, format, value);
+    return graphics::ReadSparseVolumeVoxel(bytes, 0, format);
 }
 
 bool SameVec(const Vec4& left, const Vec4& right) noexcept {
@@ -56,15 +56,17 @@ struct DenseVolume {
         info.formatB = FormatB;
         const IntVec3 size = maximum - minimum;
         const usize count = usize(size.x) * usize(size.y) * usize(size.z);
-        REQUIRE(a.TryResize(count * SparseVolumeVoxelBytes(FormatA)));
-        REQUIRE(b.TryResize(count * SparseVolumeVoxelBytes(FormatB)));
+        REQUIRE(a.TryResize(count * graphics::SparseVolumeVoxelBytes(FormatA)));
+        REQUIRE(b.TryResize(count * graphics::SparseVolumeVoxelBytes(FormatB)));
         usize index = 0;
         for (int32 z = 0; z < size.z; ++z) {
             for (int32 y = 0; y < size.y; ++y) {
                 for (int32 x = 0; x < size.x; ++x) {
                     const float value = PatternValue(minimum + IntVec3(x, y, z), center, radius);
-                    WriteSparseVolumeVoxel(a.Data(), int64(index), FormatA, Vec4(value, 0, 0, 0));
-                    WriteSparseVolumeVoxel(b.Data(), int64(index), FormatB, PatternB(value));
+                    graphics::WriteSparseVolumeVoxel(a.Data(), int64(index), FormatA,
+                                                     Vec4(value, 0, 0, 0));
+                    graphics::WriteSparseVolumeVoxel(b.Data(), int64(index), FormatB,
+                                                     PatternB(value));
                     ++index;
                 }
             }
@@ -129,16 +131,16 @@ Vec4 FrameVoxel(Allocator& allocator, const SparseVolumeTextureFrameData& frame,
     const PixelFormat format = SparseVolumeAttributeFormat(frame.header, attribute);
     const SparseVolumeTextureMipPages& range = frame.topology.mips[usize(mip)];
     for (uint32 index = range.pageOffset; index < range.pageOffset + range.pageCount; ++index) {
-        if (!(UnpackSparseVolumePageCoord(frame.topology.pageCoords[index]) == page)) {
+        if (!(graphics::UnpackSparseVolumePageCoord(frame.topology.pageCoords[index]) == page)) {
             continue;
         }
         Array<uint8> padded(allocator);
         REQUIRE(DecompressSparseVolumeTextureTile(frame, frame.rootData.View(), streamable.View(),
                                                   frame.topology.tileIndices[index], attribute,
                                                   padded));
-        const int32 side = SparseVolumeTilePaddedSize;
+        const int32 side = graphics::SparseVolumeTilePaddedSize;
         const int64 voxel = (int64(local.z + 1) * side + (local.y + 1)) * side + (local.x + 1);
-        return ReadSparseVolumeVoxel(padded.Data(), voxel, format);
+        return graphics::ReadSparseVolumeVoxel(padded.Data(), voxel, format);
     }
     return Quantize(format, SparseVolumeAttributeFallback(frame.header, attribute));
 }
@@ -175,7 +177,7 @@ TEST(SparseVolumeTextureBuild_SourceFromDenseAndProvider) {
     REQUIRE(denseMip.pageTable.Size() == providerMip.pageTable.Size());
     CHECK(memcmp(denseMip.pageTable.Data(), providerMip.pageTable.Data(),
                  denseMip.pageTable.Size() * sizeof(uint32)) == 0);
-    for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
         REQUIRE(denseMip.tileData[attribute].Size() == providerMip.tileData[attribute].Size());
         CHECK(memcmp(denseMip.tileData[attribute].Data(), providerMip.tileData[attribute].Data(),
                      denseMip.tileData[attribute].Size()) == 0);
@@ -193,8 +195,10 @@ TEST(SparseVolumeTextureBuild_SourceFromDenseAndProvider) {
         for (int32 y = 0; y < 20; ++y) {
             for (int32 x = 0; x < 64; ++x) {
                 const IntVec3 coord(x, y, z);
-                const Vec4 a = ReadSparseVolumeVoxel(dense.a.Data(), int64(index), FormatA);
-                const Vec4 b = ReadSparseVolumeVoxel(dense.b.Data(), int64(index), FormatB);
+                const Vec4 a =
+                    graphics::ReadSparseVolumeVoxel(dense.a.Data(), int64(index), FormatA);
+                const Vec4 b =
+                    graphics::ReadSparseVolumeVoxel(dense.b.Data(), int64(index), FormatB);
                 CHECK(SameVec(LoadSparseVolumeTextureVoxel(fromDense, coord, 0, 0, addressing), a));
                 CHECK(SameVec(LoadSparseVolumeTextureVoxel(fromDense, coord, 0, 1, addressing), b));
                 ++index;
@@ -217,7 +221,8 @@ TEST(SparseVolumeTextureBuild_UnalignedDense) {
     for (int32 z = 5; z < 19; ++z) {
         for (int32 y = 3; y < 17; ++y) {
             for (int32 x = 21; x < 40; ++x) {
-                const Vec4 a = ReadSparseVolumeVoxel(dense.a.Data(), int64(index), FormatA);
+                const Vec4 a =
+                    graphics::ReadSparseVolumeVoxel(dense.a.Data(), int64(index), FormatA);
                 CHECK(SameVec(
                     LoadSparseVolumeTextureVoxel(source, IntVec3(x, y, z), 0, 0, addressing), a));
                 ++index;
@@ -286,9 +291,9 @@ TEST(SparseVolumeTextureBuild_FrameMipsBordersAndCompression) {
                 const PixelFormat format = attribute == 0 ? FormatA : FormatB;
                 const Vec4 expected =
                     Quantize(format, Vec4(sum.x / 8.0f, sum.y / 8.0f, sum.z / 8.0f, sum.w / 8.0f));
-                const IntVec3 page = voxel / SparseVolumeTileSize;
+                const IntVec3 page = voxel / graphics::SparseVolumeTileSize;
                 CHECK(SameVec(FrameVoxel(allocator, frame, streamable, 1, page,
-                                         voxel - page * SparseVolumeTileSize, attribute),
+                                         voxel - page * graphics::SparseVolumeTileSize, attribute),
                               expected));
             }
         }
@@ -298,9 +303,11 @@ TEST(SparseVolumeTextureBuild_FrameMipsBordersAndCompression) {
             const SparseVolumeTextureMipPages& range = frame.topology.mips[usize(mip)];
             for (uint32 index = range.pageOffset; index < range.pageOffset + range.pageCount;
                  ++index) {
-                const IntVec3 page = UnpackSparseVolumePageCoord(frame.topology.pageCoords[index]);
+                const IntVec3 page =
+                    graphics::UnpackSparseVolumePageCoord(frame.topology.pageCoords[index]);
                 const uint32 parent = frame.topology.parentIndices[index];
-                CHECK(UnpackSparseVolumePageCoord(frame.topology.pageCoords[parent]) == page / 2);
+                CHECK(graphics::UnpackSparseVolumePageCoord(frame.topology.pageCoords[parent]) ==
+                      page / 2);
             }
         }
     }
@@ -317,8 +324,8 @@ TEST(SparseVolumeTextureBuild_TileDeduplication) {
     Array<uint8> constant(allocator);
     REQUIRE(constant.TryResize(voxels * 4));
     for (usize index = 0; index < voxels; ++index) {
-        WriteSparseVolumeVoxel(constant.Data(), int64(index), PixelFormat::R32Float,
-                               Vec4(0.5f, 0, 0, 0));
+        graphics::WriteSparseVolumeVoxel(constant.Data(), int64(index), PixelFormat::R32Float,
+                                         Vec4(0.5f, 0, 0, 0));
     }
 
     // 상수 볼륨(Wrap): mip 0 page 4개·mip 1 2개·mip 2 1개가 모두 같은 tile이다.
@@ -340,7 +347,8 @@ TEST(SparseVolumeTextureBuild_TileDeduplication) {
 
     // 한 page만 다른 값이면 그 page와 그 page가 섞인 위 mip은 다른 tile이다.
     {
-        WriteSparseVolumeVoxel(constant.Data(), 5, PixelFormat::R32Float, Vec4(0.75f, 0, 0, 0));
+        graphics::WriteSparseVolumeVoxel(constant.Data(), 5, PixelFormat::R32Float,
+                                         Vec4(0.75f, 0, 0, 0));
         SparseVolumeTextureSource source(allocator);
         REQUIRE(CreateSparseVolumeTextureSourceFromDense(info, constant.View(), {}, source));
         SparseVolumeTextureFrameData frame(allocator);

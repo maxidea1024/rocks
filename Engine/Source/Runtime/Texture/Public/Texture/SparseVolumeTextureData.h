@@ -9,10 +9,12 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <GraphicsTypes/PixelFormat.h>
+#include <GraphicsTypes/SparseVolumeTextureFormat.h>
 #include <Meta/Annotations.h>
 
-// sparse volume texture(SVT)의 쿠킹 데이터와 voxel 형식 함수다(Docs/Design/Renderer 48.7절 SVT1, UE
-// 5.8 Engine/Classes/SparseVolumeTexture/SparseVolumeTexture.h·SparseVolumeTextureUtility). 볼륨은
+// sparse volume texture(SVT)의 쿠킹 데이터다(Docs/Design/Renderer 48.7절 SVT1, UE 5.8
+// Engine/Classes/SparseVolumeTexture/SparseVolumeTexture.h). 형식 상수·voxel 읽기/쓰기·좌표 묶음·
+// tile layout은 GraphicsTypes/SparseVolumeTextureFormat.h(렌더러와 같이 쓴다 — 48.8절 1)다. 볼륨은
 // 16³ voxel tile(page)로 나뉘고, 데이터가 있는 page만 tile을 가진다. tile은 둘레 1 voxel 테두리를
 // 덧대 18³으로 저장한다. 속성은 둘(A·B)이고 속성마다 형식과 fallback 값(데이터 없는 곳의 값)을
 // 가진다. mip은 page table 해상도가 1이 될 때까지 있고 맨 위 mip의 page 하나(root)는 항상 상주한다.
@@ -24,67 +26,6 @@
 //   // header.pageTableResolution == (4, 2, 1) — 40/16 올림 3 → 2의 거듭제곱 4
 //   if (!ValidateSparseVolumeTextureHeader(header)) { ... }
 namespace rocks {
-
-inline constexpr int32 SparseVolumeTileSize = 16;
-inline constexpr int32 SparseVolumeTileBorder = 1;
-inline constexpr int32 SparseVolumeTilePaddedSize =
-    SparseVolumeTileSize + 2 * SparseVolumeTileBorder;
-inline constexpr int32 SparseVolumeVoxelsPerPaddedTile =
-    SparseVolumeTilePaddedSize * SparseVolumeTilePaddedSize * SparseVolumeTilePaddedSize;
-inline constexpr int32 SparseVolumeOccupancyWordsPerPaddedTile =
-    (SparseVolumeVoxelsPerPaddedTile + 31) / 32;
-inline constexpr uint32 SparseVolumeOccupancyBytesPerPaddedTile =
-    uint32(SparseVolumeOccupancyWordsPerPaddedTile) * 4u;
-// 장치와 무관하게 정한 page table 한 축의 상한과 GPU 자원 하나의 상한이다(UE 값).
-inline constexpr int32 SparseVolumeMaxPageTableDim = 2048;
-inline constexpr int64 SparseVolumeMaxResourceBytes = 2048LL * 1024LL * 1024LL;
-// 속성 수(A·B)와 root page의 부모 index다.
-inline constexpr int32 SparseVolumeAttributeCount = 2;
-inline constexpr uint32 SparseVolumeNoParent = 0xFFFFFFFFu;
-
-// SVT 속성 형식인지다. Unknown(속성 없음)과 R8Unorm·RG8Unorm·RGBA8Unorm·BGRA8Unorm·R16Float·
-// RG16Float·RGBA16Float·R32Float·RG32Float·RGBA32Float·RGB10A2Unorm·RG11B10Ufloat만 참이다(UE
-// IsSupportedFormat — 대응은 48.7절 1).
-ROCKS_TEXTURE_API bool IsSparseVolumeTextureFormat(graphics::PixelFormat format) noexcept;
-
-// voxel 하나의 byte 수다(Unknown 0).
-ROCKS_TEXTURE_API uint32 SparseVolumeVoxelBytes(graphics::PixelFormat format) noexcept;
-
-// voxel 배열 bytes의 index번째 voxel을 읽는다. 없는 성분은 0이다(UE ReadVoxel). format은 SVT
-// 형식이어야 하고(아니면 0), bytes는 (index + 1)·SparseVolumeVoxelBytes 이상이어야 한다.
-ROCKS_TEXTURE_API Vec4 ReadSparseVolumeVoxel(const uint8* bytes, int64 index,
-                                             graphics::PixelFormat format) noexcept;
-
-// index번째 voxel에 value를 쓴다. component가 −1이면 모든 성분, 0..3이면 그 성분만 쓴다. 양자화는
-// UE WriteVoxel과 같다(unorm은 [0, 1]로 자른 뒤 최대값을 곱해 버림, half는 Float16::FromFloat).
-// 묶음 형식(RGB10A2Unorm·RG11B10Ufloat)은 그 성분 bit를 먼저 지운다(UE는 OR만 한다 — 48.7절 1
-// 정정).
-ROCKS_TEXTURE_API void WriteSparseVolumeVoxel(uint8* bytes, int64 index,
-                                              graphics::PixelFormat format, const Vec4& value,
-                                              int32 component = -1) noexcept;
-
-// page table 좌표를 x 11·y 11·z 10 bit로 묶는다(넘치는 bit는 버린다 — UE PackX11Y11Z10).
-constexpr uint32 PackSparseVolumePageCoord(const IntVec3& coord) noexcept {
-    return (uint32(coord.x) & 0x7FFu) | ((uint32(coord.y) & 0x7FFu) << 11u) |
-           ((uint32(coord.z) & 0x3FFu) << 22u);
-}
-
-constexpr IntVec3 UnpackSparseVolumePageCoord(uint32 packed) noexcept {
-    return IntVec3(int32(packed & 0x7FFu), int32((packed >> 11u) & 0x7FFu),
-                   int32((packed >> 22u) & 0x3FFu));
-}
-
-// 물리 tile 좌표(tile 단위)를 축마다 8 bit로 묶는다(UE PackPageTableEntry — 위 8 bit는 page table이
-// tile의 mip을 둔다).
-constexpr uint32 PackSparseVolumeTileCoord(const IntVec3& coord) noexcept {
-    return (uint32(coord.x) & 0xFFu) | ((uint32(coord.y) & 0xFFu) << 8u) |
-           ((uint32(coord.z) & 0xFFu) << 16u);
-}
-
-constexpr IntVec3 UnpackSparseVolumeTileCoord(uint32 packed) noexcept {
-    return IntVec3(int32(packed & 0xFFu), int32((packed >> 8u) & 0xFFu),
-                   int32((packed >> 16u) & 0xFFu));
-}
 
 // SVT 한 프레임의 크기·형식이다(UE UE::SVT::FHeader). AABB는 [min, max)이고 page table AABB는
 // voxel AABB를 16으로 나눈 것(최소는 내림·최대는 올림)을 해상도가 2의 거듭제곱이도록 늘린 것이다.
@@ -142,7 +83,7 @@ struct SparseVolumeTextureMipPages {
 
 // 데이터 있는 page 목록이다(UE FPageTopology). page는 맨 위 mip부터 mip 순서로 한 줄이고, page마다
 // page table 좌표(PackSparseVolumePageCoord — mip page table 안 좌표)·tile index·부모 page
-// index(root는 SparseVolumeNoParent)를 가진다. mips는 mip 0부터다.
+// index(root는 graphics::SparseVolumeNoParent)를 가진다. mips는 mip 0부터다.
 ROCKS_STRUCT()
 struct SparseVolumeTexturePageTopology {
     ROCKS_GENERATED_BODY()
@@ -174,18 +115,6 @@ struct SparseVolumeTextureTileStreaming {
     ROCKS_PROPERTY() uint32 firstStreamingTile = 0;
 };
 
-// 압축 tile 하나의 구획이다(UE FTileInfo). offset은 rootData(root tile) 또는 streamable 바이트(그
-// 밖) 안의 시작이고, 나머지 offset은 tile 시작 기준이다.
-struct SparseVolumeTextureTileLayout {
-    uint32 offset = 0;
-    uint32 size = 0;
-    uint32 occupancyOffsets[SparseVolumeAttributeCount] = {};
-    uint32 occupancySizes[SparseVolumeAttributeCount] = {};
-    uint32 voxelOffsets[SparseVolumeAttributeCount] = {};
-    uint32 voxelSizes[SparseVolumeAttributeCount] = {};
-    uint32 voxelCounts[SparseVolumeAttributeCount] = {};
-};
-
 // tile 수다(voxelCountsA 길이).
 inline uint32 SparseVolumeTileCount(const SparseVolumeTextureTileStreaming& streaming) noexcept {
     return uint32(streaming.voxelCountsA.Size());
@@ -197,7 +126,7 @@ SparseVolumeRootTileBytes(const SparseVolumeTextureTileStreaming& streaming) noe
 
 // tile의 구획이다(UE GetTileInfo). voxelBytesA·B는 속성 형식의 voxel byte(없으면 0)다. tile은 범위
 // 안이어야 하고 streaming은 ValidateSparseVolumeTextureFrame을 통과한 것이어야 한다.
-ROCKS_TEXTURE_API SparseVolumeTextureTileLayout
+ROCKS_TEXTURE_API graphics::SparseVolumeTextureTileLayout
 SparseVolumeTileLayoutOf(const SparseVolumeTextureTileStreaming& streaming, uint32 tile,
                          uint32 voxelBytesA, uint32 voxelBytesB) noexcept;
 

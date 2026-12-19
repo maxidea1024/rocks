@@ -10,9 +10,9 @@
 
 #include <string.h>
 
-// SVT 쿠킹 데이터 시험이다(Docs/Design/Renderer 48.7절 5 — Texture): 형식 표, voxel 읽기/쓰기
-// 왕복(형식 13개·성분 하나·묶음 형식 덮어쓰기), 좌표 묶음, header 식(AABB 올림·맞춤·mip 수·검증
-// 오류), tile layout, 프레임 검증(CorruptData 경우별), 등록 형태와 UE 기본값.
+// SVT 쿠킹 데이터 시험이다(Docs/Design/Renderer 48.7절 5 — Texture): header 식(AABB 올림·맞춤·
+// mip 수·검증 오류), streaming overload, 프레임 검증(CorruptData 경우별), 등록 형태와 UE
+// 기본값. 형식·voxel·좌표·배열 검사는 GraphicsTypes SparseVolumeTextureFormatTests다.
 using namespace rocks;
 namespace sparse_volume_texture_data_tests_file {
 
@@ -41,8 +41,8 @@ void MakeValidFrame(SparseVolumeTextureFrameData& frame) noexcept {
     frame.topology.mips[0].pageCount = 1;
     REQUIRE(frame.topology.pageCoords.TryPushBack(0u));
     REQUIRE(frame.topology.tileIndices.TryPushBack(0u));
-    REQUIRE(frame.topology.parentIndices.TryPushBack(SparseVolumeNoParent));
-    const uint32 tileBytes = SparseVolumeOccupancyBytesPerPaddedTile + 3;
+    REQUIRE(frame.topology.parentIndices.TryPushBack(graphics::SparseVolumeNoParent));
+    const uint32 tileBytes = graphics::SparseVolumeOccupancyBytesPerPaddedTile + 3;
     REQUIRE(frame.streaming.tileDataOffsets.TryPushBack(0u));
     REQUIRE(frame.streaming.tileDataOffsets.TryPushBack(tileBytes));
     REQUIRE(frame.streaming.voxelCountsA.TryPushBack(uint16(3)));
@@ -52,107 +52,6 @@ void MakeValidFrame(SparseVolumeTextureFrameData& frame) noexcept {
 }
 
 } // namespace
-
-// SVT 형식은 UE IsSupportedFormat의 12개(+ Unknown)뿐이고 voxel byte는 형식 블록 byte다.
-TEST(SparseVolumeTexture_FormatTable) {
-    const PixelFormat supported[] = {
-        PixelFormat::R8Unorm,     PixelFormat::RG8Unorm,     PixelFormat::RGBA8Unorm,
-        PixelFormat::BGRA8Unorm,  PixelFormat::R16Float,     PixelFormat::RG16Float,
-        PixelFormat::RGBA16Float, PixelFormat::R32Float,     PixelFormat::RG32Float,
-        PixelFormat::RGBA32Float, PixelFormat::RGB10A2Unorm, PixelFormat::RG11B10Ufloat};
-    const uint32 bytes[] = {1, 2, 4, 4, 2, 4, 8, 4, 8, 16, 4, 4};
-    for (usize index = 0; index < sizeof(supported) / sizeof(supported[0]); ++index) {
-        CHECK(IsSparseVolumeTextureFormat(supported[index]));
-        CHECK(SparseVolumeVoxelBytes(supported[index]) == bytes[index]);
-    }
-    CHECK(IsSparseVolumeTextureFormat(PixelFormat::Unknown));
-    CHECK(SparseVolumeVoxelBytes(PixelFormat::Unknown) == 0);
-    const PixelFormat rejected[] = {PixelFormat::R8Uint,   PixelFormat::RGBA8UnormSrgb,
-                                    PixelFormat::BC1Unorm, PixelFormat::R16Unorm,
-                                    PixelFormat::D32Float, PixelFormat::RGB9E5Ufloat};
-    for (PixelFormat format : rejected) {
-        CHECK(!IsSparseVolumeTextureFormat(format));
-        CHECK(SparseVolumeVoxelBytes(format) == 0);
-    }
-    CHECK(SparseVolumeOccupancyWordsPerPaddedTile == 183);
-    CHECK(SparseVolumeVoxelsPerPaddedTile == 5832);
-}
-
-// 쓰고 읽으면 UE 양자화 값이다(unorm 버림, half 정확값, 묶음 형식 bit 배치).
-TEST(SparseVolumeTexture_VoxelRoundTrip) {
-    const Vec4 value(0.25f, 0.5f, 0.75f, 1.0f);
-    struct Case {
-        PixelFormat format;
-        Vec4 expected;
-    };
-    const Case cases[] = {
-        {PixelFormat::R8Unorm, Vec4(63 / 255.0f, 0, 0, 0)},
-        {PixelFormat::RG8Unorm, Vec4(63 / 255.0f, 127 / 255.0f, 0, 0)},
-        {PixelFormat::RGBA8Unorm, Vec4(63 / 255.0f, 127 / 255.0f, 191 / 255.0f, 1.0f)},
-        {PixelFormat::BGRA8Unorm, Vec4(63 / 255.0f, 127 / 255.0f, 191 / 255.0f, 1.0f)},
-        {PixelFormat::R16Float, Vec4(0.25f, 0, 0, 0)},
-        {PixelFormat::RG16Float, Vec4(0.25f, 0.5f, 0, 0)},
-        {PixelFormat::RGBA16Float, value},
-        {PixelFormat::R32Float, Vec4(0.25f, 0, 0, 0)},
-        {PixelFormat::RG32Float, Vec4(0.25f, 0.5f, 0, 0)},
-        {PixelFormat::RGBA32Float, value},
-        {PixelFormat::RGB10A2Unorm, Vec4(255 / 1023.0f, 511 / 1023.0f, 767 / 1023.0f, 1.0f)},
-        {PixelFormat::RG11B10Ufloat, Vec4(0.25f, 0.5f, 0.75f, 0.0f)},
-    };
-    for (const Case& one : cases) {
-        uint8 bytes[32] = {};
-        WriteSparseVolumeVoxel(bytes, 1, one.format, value);
-        CHECK(SameVec(ReadSparseVolumeVoxel(bytes, 1, one.format), one.expected));
-        // index 0은 건드리지 않는다.
-        CHECK(SameVec(ReadSparseVolumeVoxel(bytes, 0, one.format), Vec4()));
-    }
-
-    // BGRA는 메모리 순서 B·G·R·A다.
-    uint8 bgra[4] = {};
-    WriteSparseVolumeVoxel(bgra, 0, PixelFormat::BGRA8Unorm, Vec4(1.0f, 0.0f, 0.0f, 0.0f));
-    CHECK(bgra[2] == 255 && bgra[0] == 0);
-
-    // 성분 하나만 쓴다.
-    uint8 rgba[4] = {9, 9, 9, 9};
-    WriteSparseVolumeVoxel(rgba, 0, PixelFormat::RGBA8Unorm, Vec4(0, 1.0f, 0, 0), 1);
-    CHECK(rgba[0] == 9 && rgba[1] == 255 && rgba[2] == 9 && rgba[3] == 9);
-
-    // 범위 밖 unorm은 자른다.
-    uint8 clamped[1] = {};
-    WriteSparseVolumeVoxel(clamped, 0, PixelFormat::R8Unorm, Vec4(-2.0f, 0, 0, 0));
-    CHECK(clamped[0] == 0);
-    WriteSparseVolumeVoxel(clamped, 0, PixelFormat::R8Unorm, Vec4(7.0f, 0, 0, 0));
-    CHECK(clamped[0] == 255);
-
-    // 묶음 형식은 덮어쓸 때 이전 bit를 지운다(UE OR 정정).
-    const PixelFormat packedFormats[] = {PixelFormat::RGB10A2Unorm, PixelFormat::RG11B10Ufloat};
-    for (PixelFormat format : packedFormats) {
-        uint8 packed[4] = {};
-        WriteSparseVolumeVoxel(packed, 0, format, Vec4(1.0f, 1.0f, 1.0f, 1.0f));
-        WriteSparseVolumeVoxel(packed, 0, format, Vec4(0.0f, 0.0f, 0.0f, 0.0f));
-        CHECK(SameVec(ReadSparseVolumeVoxel(packed, 0, format), Vec4()));
-        WriteSparseVolumeVoxel(packed, 0, format, Vec4(1.0f, 1.0f, 1.0f, 1.0f));
-        WriteSparseVolumeVoxel(packed, 0, format, Vec4(0.0f, 0.0f, 0.0f, 0.0f), 1);
-        const Vec4 read = ReadSparseVolumeVoxel(packed, 0, format);
-        CHECK(Near(read.x, 1.0f) && Near(read.y, 0.0f) && Near(read.z, 1.0f));
-    }
-
-    // Unknown은 읽으면 0, 쓰면 아무것도 하지 않는다.
-    uint8 untouched[4] = {1, 2, 3, 4};
-    WriteSparseVolumeVoxel(untouched, 0, PixelFormat::Unknown, value);
-    CHECK(untouched[0] == 1 && untouched[3] == 4);
-    CHECK(SameVec(ReadSparseVolumeVoxel(untouched, 0, PixelFormat::Unknown), Vec4()));
-}
-
-// page 좌표는 11|11|10, tile 좌표는 8|8|8이다.
-TEST(SparseVolumeTexture_PackCoords) {
-    const IntVec3 page(2047, 1234, 1023);
-    CHECK(UnpackSparseVolumePageCoord(PackSparseVolumePageCoord(page)) == page);
-    CHECK(PackSparseVolumePageCoord(IntVec3(1, 2, 3)) == (1u | (2u << 11u) | (3u << 22u)));
-    const IntVec3 tile(255, 7, 128);
-    CHECK(UnpackSparseVolumeTileCoord(PackSparseVolumeTileCoord(tile)) == tile);
-    CHECK(PackSparseVolumeTileCoord(IntVec3(1, 2, 3)) == 0x00030201u);
-}
 
 // header: page AABB는 16 단위 올림·2의 거듭제곱 해상도, 맞춤은 2^(mip − 1) 배수 내림, 검증 오류.
 TEST(SparseVolumeTexture_Header) {
@@ -202,37 +101,22 @@ TEST(SparseVolumeTexture_Header) {
     CHECK(ValidateSparseVolumeTextureHeader(fits));
 }
 
-// tile layout은 | occ A | occ B | voxel A | voxel B |이고 streaming tile offset은 root 크기를 뺀다.
+// Texture overload는 streaming 배열로 GraphicsTypes tile layout을 부른다(자세한 경우는
+// SparseVolumeTextureFormatTests).
 TEST(SparseVolumeTexture_TileLayout) {
     SystemAllocator allocator;
     SparseVolumeTextureTileStreaming streaming(allocator);
-    const uint32 occupancy = SparseVolumeOccupancyBytesPerPaddedTile;
-    // tile 0: A 3개(2 byte)·B 2개(4 byte), tile 1: A 1개·B 0개.
-    const uint32 size0 = 2 * occupancy + 3 * 2 + 2 * 4;
-    const uint32 size1 = 2 * occupancy + 1 * 2;
+    const uint32 occupancy = graphics::SparseVolumeOccupancyBytesPerPaddedTile;
+    const uint32 size0 = occupancy + 3 * 2;
     REQUIRE(streaming.tileDataOffsets.TryPushBack(0u));
     REQUIRE(streaming.tileDataOffsets.TryPushBack(size0));
-    REQUIRE(streaming.tileDataOffsets.TryPushBack(size0 + size1));
     REQUIRE(streaming.voxelCountsA.TryPushBack(uint16(3)));
-    REQUIRE(streaming.voxelCountsA.TryPushBack(uint16(1)));
     streaming.firstStreamingTile = 1;
-    CHECK(SparseVolumeTileCount(streaming) == 2);
+    CHECK(SparseVolumeTileCount(streaming) == 1);
     CHECK(SparseVolumeRootTileBytes(streaming) == size0);
-
-    const SparseVolumeTextureTileLayout root = SparseVolumeTileLayoutOf(streaming, 0, 2, 4);
-    CHECK(root.offset == 0 && root.size == size0);
-    CHECK(root.occupancyOffsets[0] == 0 && root.occupancyOffsets[1] == occupancy);
-    CHECK(root.voxelOffsets[0] == 2 * occupancy && root.voxelSizes[0] == 6);
-    CHECK(root.voxelOffsets[1] == 2 * occupancy + 6 && root.voxelSizes[1] == 8);
-    CHECK(root.voxelCounts[0] == 3 && root.voxelCounts[1] == 2);
-
-    const SparseVolumeTextureTileLayout streamed = SparseVolumeTileLayoutOf(streaming, 1, 2, 4);
-    CHECK(streamed.offset == 0 && streamed.size == size1);
-    CHECK(streamed.voxelCounts[0] == 1 && streamed.voxelCounts[1] == 0);
-
-    // B가 없으면 occupancy B 구획이 없다.
-    const SparseVolumeTextureTileLayout onlyA = SparseVolumeTileLayoutOf(streaming, 0, 2, 0);
-    CHECK(onlyA.occupancySizes[1] == 0 && onlyA.voxelOffsets[0] == occupancy);
+    const graphics::SparseVolumeTextureTileLayout root =
+        SparseVolumeTileLayoutOf(streaming, 0, 2, 0);
+    CHECK(root.size == size0 && root.voxelOffsets[0] == occupancy && root.voxelCounts[0] == 3);
 }
 
 // 프레임 검증: 올바른 프레임은 통과하고 어긋남마다 CorruptData(header는 InvalidArgument)다.

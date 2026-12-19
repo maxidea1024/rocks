@@ -14,26 +14,26 @@ using graphics::PixelFormat;
 
 namespace {
 
-constexpr int32 SvtbTile = SparseVolumeTileSize;
-constexpr int32 SvtbBorder = SparseVolumeTileBorder;
-constexpr int32 SvtbPadded = SparseVolumeTilePaddedSize;
-constexpr int64 SvtbPaddedVoxels = SparseVolumeVoxelsPerPaddedTile;
+constexpr int32 SvtbTile = graphics::SparseVolumeTileSize;
+constexpr int32 SvtbBorder = graphics::SparseVolumeTileBorder;
+constexpr int32 SvtbPadded = graphics::SparseVolumeTilePaddedSize;
+constexpr int64 SvtbPaddedVoxels = graphics::SparseVolumeVoxelsPerPaddedTile;
 constexpr uint32 SvtbNone = 0xFFFFFFFFu;
 
 // 속성 둘의 형식·voxel byte·양자화 fallback 바이트다.
 struct SvtbFormats {
-    PixelFormat format[SparseVolumeAttributeCount] = {};
-    uint32 bytes[SparseVolumeAttributeCount] = {};
-    uint8 nullValue[SparseVolumeAttributeCount][16] = {};
+    PixelFormat format[graphics::SparseVolumeAttributeCount] = {};
+    uint32 bytes[graphics::SparseVolumeAttributeCount] = {};
+    uint8 nullValue[graphics::SparseVolumeAttributeCount][16] = {};
 };
 
 SvtbFormats SvtbFormatsOf(const SparseVolumeTextureHeader& header) noexcept {
     SvtbFormats formats;
-    for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
         formats.format[attribute] = SparseVolumeAttributeFormat(header, attribute);
-        formats.bytes[attribute] = SparseVolumeVoxelBytes(formats.format[attribute]);
-        WriteSparseVolumeVoxel(formats.nullValue[attribute], 0, formats.format[attribute],
-                               SparseVolumeAttributeFallback(header, attribute));
+        formats.bytes[attribute] = graphics::SparseVolumeVoxelBytes(formats.format[attribute]);
+        graphics::WriteSparseVolumeVoxel(formats.nullValue[attribute], 0, formats.format[attribute],
+                                         SparseVolumeAttributeFallback(header, attribute));
     }
     return formats;
 }
@@ -128,8 +128,8 @@ Vec4 SvtbReadTileVoxel(const SparseVolumeTextureSource& source, uint32 tile, con
         return source.quantizedFallback[attribute];
     }
 
-    return ReadSparseVolumeVoxel(level.tileData[attribute].Data(), SvtbPaddedIndex(tile, local),
-                                 format);
+    return graphics::ReadSparseVolumeVoxel(level.tileData[attribute].Data(),
+                                           SvtbPaddedIndex(tile, local), format);
 }
 
 void SvtbWriteTileVoxel(SparseVolumeTextureSource& source, uint32 tile, const IntVec3& local,
@@ -140,15 +140,15 @@ void SvtbWriteTileVoxel(SparseVolumeTextureSource& source, uint32 tile, const In
     }
 
     const PixelFormat format = SparseVolumeAttributeFormat(source.header, attribute);
-    WriteSparseVolumeVoxel(level.tileData[attribute].Data(), SvtbPaddedIndex(tile, local), format,
-                           value, component);
+    graphics::WriteSparseVolumeVoxel(level.tileData[attribute].Data(), SvtbPaddedIndex(tile, local),
+                                     format, value, component);
 }
 
 // mip에 tileCount개 tile 바이트를 잡고 양자화 fallback으로 채운다.
 Result<void> SvtbAllocateTiles(SparseVolumeTextureSourceMip& level, uint32 tileCount,
                                const SvtbFormats& formats) noexcept {
     level.tileCount = tileCount;
-    for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
         const uint32 bytes = formats.bytes[attribute];
         Array<uint8>& data = level.tileData[attribute];
         data.Clear();
@@ -202,9 +202,9 @@ Result<void> SvtbBeginSource(const SparseVolumeTextureCreateInfo& info,
     }
 
     formats = SvtbFormatsOf(out.header);
-    for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
-        out.quantizedFallback[attribute] =
-            ReadSparseVolumeVoxel(formats.nullValue[attribute], 0, formats.format[attribute]);
+    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
+        out.quantizedFallback[attribute] = graphics::ReadSparseVolumeVoxel(
+            formats.nullValue[attribute], 0, formats.format[attribute]);
     }
 
     auto level = out.mips.TryEmplaceBack(out.mips.GetAllocator());
@@ -229,7 +229,7 @@ public:
     void OnVoxel(const IntVec3& coord, int32 attribute, int32 component,
                  float value) noexcept override {
         const SparseVolumeTextureHeader& header = source_.header;
-        if (attribute < 0 || attribute >= SparseVolumeAttributeCount || component < 0 ||
+        if (attribute < 0 || attribute >= graphics::SparseVolumeAttributeCount || component < 0 ||
             component > 3 || !SvtbInBounds(coord, header.virtualAabbMin, header.virtualAabbMax)) {
             invalid = true;
             return;
@@ -256,7 +256,7 @@ public:
     void OnVoxel(const IntVec3& coord, int32 attribute, int32 component,
                  float value) noexcept override {
         const SparseVolumeTextureHeader& header = source_.header;
-        if (attribute < 0 || attribute >= SparseVolumeAttributeCount || component < 0 ||
+        if (attribute < 0 || attribute >= graphics::SparseVolumeAttributeCount || component < 0 ||
             component > 3 || !SvtbInBounds(coord, header.virtualAabbMin, header.virtualAabbMax)) {
             invalid = true;
             return;
@@ -325,7 +325,8 @@ void SvtbWriteBorders(SparseVolumeTextureSource& source, int32 mip, Span<const I
                     if (SvtbInBounds(local, IntVec3(), inner)) {
                         continue;
                     }
-                    for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+                    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount;
+                         ++attribute) {
                         const Vec4 value = LoadSparseVolumeTextureVoxel(source, base + local, mip,
                                                                         attribute, addressing);
                         SvtbWriteTileVoxel(source, tile, local, mip, attribute, value, -1);
@@ -386,7 +387,8 @@ Result<void> SvtbGenerateMips(SparseVolumeTextureSource& source, int32 mipCount,
         for (const IntVec3& page : pages) {
             const uint32 tile = table[usize(SvtbLinear(page, box.resolution))] - 1;
             const IntVec3 parentBase = (box.minimum + page) * (SvtbTile * 2);
-            for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+            for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount;
+                 ++attribute) {
                 if (formats.bytes[attribute] == 0) {
                     continue;
                 }
@@ -419,9 +421,9 @@ Result<void> SvtbGenerateMips(SparseVolumeTextureSource& source, int32 mipCount,
 }
 
 bool SvtbSameTile(const SparseVolumeTextureSource& source, int32 mipA, uint32 tileA,
-                  const Array<uint8> (&derived)[SparseVolumeAttributeCount], uint32 tileB,
+                  const Array<uint8> (&derived)[graphics::SparseVolumeAttributeCount], uint32 tileB,
                   const SvtbFormats& formats) noexcept {
-    for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
         const usize bytes = usize(formats.bytes[attribute]) * usize(SvtbPaddedVoxels);
         if (bytes == 0) {
             continue;
@@ -480,8 +482,8 @@ Result<void> CreateSparseVolumeTextureSourceFromDense(const SparseVolumeTextureC
 
     const SparseVolumeTextureHeader& header = out.header;
     const usize voxels = usize(SvtbVolume(header.virtualResolution));
-    const Span<const uint8> inputs[SparseVolumeAttributeCount] = {a, b};
-    for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+    const Span<const uint8> inputs[graphics::SparseVolumeAttributeCount] = {a, b};
+    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
         if (inputs[attribute].Size() != voxels * formats.bytes[attribute]) {
             return SvtbInvalid(out);
         }
@@ -495,7 +497,8 @@ Result<void> CreateSparseVolumeTextureSourceFromDense(const SparseVolumeTextureC
             for (int32 x = 0; x < resolution.x; ++x) {
                 const usize source = usize(SvtbLinear(IntVec3(x, y, z), resolution));
                 bool differs = false;
-                for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+                for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount;
+                     ++attribute) {
                     const uint32 bytes = formats.bytes[attribute];
                     differs =
                         differs || (bytes > 0 && memcmp(inputs[attribute].Data() + source * bytes,
@@ -526,7 +529,8 @@ Result<void> CreateSparseVolumeTextureSourceFromDense(const SparseVolumeTextureC
                 }
                 const usize source = usize(SvtbLinear(IntVec3(x, y, z), resolution));
                 const int64 destination = SvtbPaddedIndex(entry - 1, SvtbModTile(coord));
-                for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+                for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount;
+                     ++attribute) {
                     const uint32 bytes = formats.bytes[attribute];
                     if (bytes > 0) {
                         memcpy(level.tileData[attribute].Data() + usize(destination) * bytes,
@@ -543,7 +547,7 @@ Result<void> CreateSparseVolumeTextureSourceFromDense(const SparseVolumeTextureC
 Vec4 LoadSparseVolumeTextureVoxel(const SparseVolumeTextureSource& source, const IntVec3& coord,
                                   int32 mip, int32 attribute,
                                   const SparseVolumeTextureAddressing& addressing) noexcept {
-    if (attribute < 0 || attribute >= SparseVolumeAttributeCount || mip < 0 ||
+    if (attribute < 0 || attribute >= graphics::SparseVolumeAttributeCount || mip < 0 ||
         usize(mip) >= source.mips.Size()) {
         return attribute == 1 ? source.quantizedFallback[1] : source.quantizedFallback[0];
     }
@@ -596,7 +600,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
     }
     SparseVolumeTextureSourceMip& mip0 = mipped.mips[0];
     mip0.tileCount = sourceMip0.tileCount;
-    for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
         auto copied = mip0.tileData[attribute].TryAppend(sourceMip0.tileData[attribute].View());
         if (!copied) {
             return copied;
@@ -657,8 +661,8 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
         return mipsSized;
     }
 
-    Array<uint8> derived[SparseVolumeAttributeCount] = {Array<uint8>(allocator),
-                                                        Array<uint8>(allocator)};
+    Array<uint8> derived[graphics::SparseVolumeAttributeCount] = {Array<uint8>(allocator),
+                                                                  Array<uint8>(allocator)};
     HashMap<uint64, uint32> firstByHash(allocator);
     Array<uint32> nextSameHash(allocator);
     Array<HashMap<uint32, uint32>> pageIndexByCoord(allocator);
@@ -688,7 +692,8 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
 
                     const uint32 sourceTile = entry - 1;
                     uint64 hash = 0;
-                    for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+                    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount;
+                         ++attribute) {
                         const usize bytes =
                             usize(formats.bytes[attribute]) * usize(SvtbPaddedVoxels);
                         if (bytes > 0) {
@@ -712,7 +717,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
 
                     if (tile == SvtbNone) {
                         tile = writtenTiles++;
-                        for (int32 attribute = 0; attribute < SparseVolumeAttributeCount;
+                        for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount;
                              ++attribute) {
                             const usize bytes =
                                 usize(formats.bytes[attribute]) * usize(SvtbPaddedVoxels);
@@ -741,18 +746,18 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
                         }
                     }
 
-                    const uint32 packed = PackSparseVolumePageCoord(page);
+                    const uint32 packed = graphics::PackSparseVolumePageCoord(page);
                     const uint32 pageIndex = uint32(out.topology.pageCoords.Size());
                     auto indexed = pageIndexByCoord[usize(mip)].Insert(packed, pageIndex);
                     if (!indexed) {
                         return Result<void>::Failure(indexed.Error());
                     }
 
-                    uint32 parent = SparseVolumeNoParent;
+                    uint32 parent = graphics::SparseVolumeNoParent;
                     if (mip + 1 < mipCount) {
                         const IntVec3 parentPage(x / 2, y / 2, z / 2);
                         const uint32* found = pageIndexByCoord[usize(mip + 1)].Find(
-                            PackSparseVolumePageCoord(parentPage));
+                            graphics::PackSparseVolumePageCoord(parentPage));
                         if (found == nullptr) {
                             return Result<void>::Failure(ErrorCode::CorruptData);
                         }
@@ -774,11 +779,11 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
     // 5. tile 압축(UE CompressTiles): occupancy bit와 fallback이 아닌 voxel만 담는다.
     const uint32 tileCount = writtenTiles;
     const int32 textureCount = (formats.bytes[0] > 0 ? 1 : 0) + (formats.bytes[1] > 0 ? 1 : 0);
-    Array<uint32> occupancy[SparseVolumeAttributeCount] = {Array<uint32>(allocator),
-                                                           Array<uint32>(allocator)};
-    Array<uint16> voxelCounts[SparseVolumeAttributeCount] = {Array<uint16>(allocator),
-                                                             Array<uint16>(allocator)};
-    for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+    Array<uint32> occupancy[graphics::SparseVolumeAttributeCount] = {Array<uint32>(allocator),
+                                                                     Array<uint32>(allocator)};
+    Array<uint16> voxelCounts[graphics::SparseVolumeAttributeCount] = {Array<uint16>(allocator),
+                                                                       Array<uint16>(allocator)};
+    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
         auto counted = voxelCounts[attribute].TryResize(tileCount);
         if (!counted) {
             return counted;
@@ -787,14 +792,14 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
         if (bytes == 0) {
             continue;
         }
-        auto words = occupancy[attribute].TryResize(usize(tileCount) *
-                                                    SparseVolumeOccupancyWordsPerPaddedTile);
+        auto words = occupancy[attribute].TryResize(
+            usize(tileCount) * graphics::SparseVolumeOccupancyWordsPerPaddedTile);
         if (!words) {
             return words;
         }
         for (uint32 tile = 0; tile < tileCount; ++tile) {
-            uint32* bits =
-                occupancy[attribute].Data() + usize(tile) * SparseVolumeOccupancyWordsPerPaddedTile;
+            uint32* bits = occupancy[attribute].Data() +
+                           usize(tile) * graphics::SparseVolumeOccupancyWordsPerPaddedTile;
             for (int64 voxel = 0; voxel < SvtbPaddedVoxels; ++voxel) {
                 const uint8* data = derived[attribute].Data() +
                                     (usize(tile) * SvtbPaddedVoxels + usize(voxel)) * bytes;
@@ -821,8 +826,8 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
     uint64 offset = 0;
     for (uint32 tile = 0; tile < tileCount; ++tile) {
         streaming.tileDataOffsets[tile] = uint32(offset);
-        offset += uint64(SparseVolumeOccupancyBytesPerPaddedTile) * uint64(textureCount);
-        for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+        offset += uint64(graphics::SparseVolumeOccupancyBytesPerPaddedTile) * uint64(textureCount);
+        for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
             offset += uint64(voxelCounts[attribute][tile]) * formats.bytes[attribute];
         }
         if (offset > 0xFFFFFFFFull) {
@@ -846,22 +851,22 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
         const bool streamed = tile >= streaming.firstStreamingTile;
         uint8* write = streamed ? streamable.Data() + (streaming.tileDataOffsets[tile] - rootBytes)
                                 : out.rootData.Data() + streaming.tileDataOffsets[tile];
-        for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+        for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
             if (formats.bytes[attribute] == 0) {
                 continue;
             }
-            const uint32* bits =
-                occupancy[attribute].Data() + usize(tile) * SparseVolumeOccupancyWordsPerPaddedTile;
-            memcpy(write, bits, SparseVolumeOccupancyBytesPerPaddedTile);
-            write += SparseVolumeOccupancyBytesPerPaddedTile;
+            const uint32* bits = occupancy[attribute].Data() +
+                                 usize(tile) * graphics::SparseVolumeOccupancyWordsPerPaddedTile;
+            memcpy(write, bits, graphics::SparseVolumeOccupancyBytesPerPaddedTile);
+            write += graphics::SparseVolumeOccupancyBytesPerPaddedTile;
         }
-        for (int32 attribute = 0; attribute < SparseVolumeAttributeCount; ++attribute) {
+        for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
             const uint32 bytes = formats.bytes[attribute];
             if (bytes == 0) {
                 continue;
             }
-            const uint32* bits =
-                occupancy[attribute].Data() + usize(tile) * SparseVolumeOccupancyWordsPerPaddedTile;
+            const uint32* bits = occupancy[attribute].Data() +
+                                 usize(tile) * graphics::SparseVolumeOccupancyWordsPerPaddedTile;
             for (int64 voxel = 0; voxel < SvtbPaddedVoxels; ++voxel) {
                 if ((bits[voxel / 32] & (1u << uint32(voxel % 32))) == 0) {
                     continue;
@@ -885,12 +890,12 @@ Result<void> DecompressSparseVolumeTextureTile(const SparseVolumeTextureFrameDat
                                                uint32 tile, int32 attribute,
                                                Array<uint8>& out) noexcept {
     const SvtbFormats formats = SvtbFormatsOf(frame.header);
-    if (attribute < 0 || attribute >= SparseVolumeAttributeCount ||
+    if (attribute < 0 || attribute >= graphics::SparseVolumeAttributeCount ||
         tile >= SparseVolumeTileCount(frame.streaming) || formats.bytes[attribute] == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const SparseVolumeTextureTileLayout layout =
+    const graphics::SparseVolumeTextureTileLayout layout =
         SparseVolumeTileLayoutOf(frame.streaming, tile, formats.bytes[0], formats.bytes[1]);
     const Span<const uint8> bytes = tile < frame.streaming.firstStreamingTile ? root : streamable;
     if (uint64(layout.offset) + layout.size > bytes.Size()) {
@@ -905,7 +910,7 @@ Result<void> DecompressSparseVolumeTextureTile(const SparseVolumeTextureFrameDat
     }
 
     const uint8* tileBytes = bytes.Data() + layout.offset;
-    uint32 bits[SparseVolumeOccupancyWordsPerPaddedTile];
+    uint32 bits[graphics::SparseVolumeOccupancyWordsPerPaddedTile];
     memcpy(bits, tileBytes + layout.occupancyOffsets[attribute], sizeof(bits));
     const uint8* voxels = tileBytes + layout.voxelOffsets[attribute];
     uint32 read = 0;
