@@ -1,0 +1,49 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Text/StringView.h>
+
+// 편집 viewport 명령 셋의 이름과 명령 id다(Docs/Design/RocksStrata 37.12절 3 — UE
+// FEditorViewportCommands, binding context "EditorViewport"). EditorViewport 모듈이 셋을 정의해 셸
+// 명령 등록부에 올리고, viewport를 쓰는 쪽(레벨 viewport 패널 등)이 자기 명령 목록에 동작을
+// 묶는다.
+namespace rocks::editor {
+
+// EditorViewport 모듈 이름이다(호스트 기능 모듈 목록).
+inline constexpr StringView EditorViewportModuleName = "EditorViewport";
+// 명령 셋 이름이다(UE binding context "EditorViewport"). 부모는 Strata.Generic이다.
+inline constexpr StringView EditorViewportCommandSetName = "EditorViewport";
+// 명령 id 영역이다("EDVIEWPT" — 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다).
+inline constexpr uint64 EditorViewportCommandDomain = 0x4544564945575054ull;
+
+// 보기 종류다(UE Perspective·Front·Back·Top·Bottom·Left·Right).
+inline constexpr Guid EditorViewportPerspectiveCommand{EditorViewportCommandDomain, 1};
+inline constexpr Guid EditorViewportFrontCommand{EditorViewportCommandDomain, 2};
+inline constexpr Guid EditorViewportBackCommand{EditorViewportCommandDomain, 3};
+inline constexpr Guid EditorViewportTopCommand{EditorViewportCommandDomain, 4};
+inline constexpr Guid EditorViewportBottomCommand{EditorViewportCommandDomain, 5};
+inline constexpr Guid EditorViewportLeftCommand{EditorViewportCommandDomain, 6};
+inline constexpr Guid EditorViewportRightCommand{EditorViewportCommandDomain, 7};
+// 보기 모드다(UE LitMode·UnlitMode·WireframeMode·DetailLightingMode·LightingOnlyMode·
+// ReflectionOverrideMode).
+inline constexpr Guid EditorViewportLitModeCommand{EditorViewportCommandDomain, 8};
+inline constexpr Guid EditorViewportUnlitModeCommand{EditorViewportCommandDomain, 9};
+inline constexpr Guid EditorViewportWireframeModeCommand{EditorViewportCommandDomain, 10};
+inline constexpr Guid EditorViewportDetailLightingModeCommand{EditorViewportCommandDomain, 11};
+inline constexpr Guid EditorViewportLightingOnlyModeCommand{EditorViewportCommandDomain, 12};
+inline constexpr Guid EditorViewportReflectionsModeCommand{EditorViewportCommandDomain, 13};
+// Realtime 토글이다(UE ToggleRealTime).
+inline constexpr Guid EditorViewportToggleRealtimeCommand{EditorViewportCommandDomain, 14};
+// 고른 것에 카메라를 맞춘다(UE FocusViewportToSelection).
+inline constexpr Guid EditorViewportFrameSelectedCommand{EditorViewportCommandDomain, 15};
+// 바닥 격자 토글이다(UE Show > Grid show flag — 37.14절 5).
+inline constexpr Guid EditorViewportToggleGridCommand{EditorViewportCommandDomain, 16};
+// gizmo 모드·좌표계다(Docs/Design/RocksStrata 42.8절 5 — UE TranslateMode·RotateMode·ScaleMode·
+// CycleTransformGizmos·CycleTransformGizmoCoordSystem).
+inline constexpr Guid EditorViewportTranslateModeCommand{EditorViewportCommandDomain, 17};
+inline constexpr Guid EditorViewportRotateModeCommand{EditorViewportCommandDomain, 18};
+inline constexpr Guid EditorViewportScaleModeCommand{EditorViewportCommandDomain, 19};
+inline constexpr Guid EditorViewportCycleGizmoModeCommand{EditorViewportCommandDomain, 20};
+inline constexpr Guid EditorViewportCycleCoordinateSystemCommand{EditorViewportCommandDomain, 21};
+
+} // namespace rocks::editor

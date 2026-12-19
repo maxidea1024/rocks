@@ -10,6 +10,9 @@ namespace {
 
 constexpr LogCategory LogMenuAnchor{"UiFramework.MenuAnchor"};
 
+// 초점에서 메뉴 stack을 찾아 올라가는 단계 수 한도다(누름 경로 한도와 같은 크기 — 순환 끊기).
+constexpr usize MaxMenuStackWalk = 4096;
+
 } // namespace
 
 MenuAnchor::MenuAnchor(Allocator& allocator) noexcept : Button(allocator), allocator_(allocator) {
@@ -249,8 +252,34 @@ void MenuAnchor::WatchOutsidePresses() noexcept {
         return;
     }
 
+    // 초점이 메뉴 밖일 때의 Esc도 이 메뉴를 닫는다(20.15절 초점 밖 Esc — 마우스로 연 콤보는 초점을
+    // 메뉴에 넣지 않는다). 초점이 이 메뉴 stack 안이면 평소 길(메뉴 층·anchor 키 처리)에 맡긴다.
+    auto escape = app->AddInputPreprocessor(
+        Application::InputPreprocessor::CreateLambda(
+            [this, app](const InputPreview& preview) noexcept {
+                if (preview.key == nullptr || preview.key->type != input::InputEventType::KeyDown ||
+                    preview.key->key != input::Key::Escape || !IsOpen()) {
+                    return false;
+                }
+
+                const SharedPtr<Element> focus = app->GetFocus(preview.user);
+                if (focus && IsInMenuStack(*focus)) {
+                    return false;
+                }
+
+                Close();
+                return true;
+            }),
+        {.stage = InputPreprocessorStage::Overlay});
+    if (!escape) {
+        Log::Warning(LogMenuAnchor,
+                     "The menu cannot watch Escape ({Error}); Escape closes it only from inside",
+                     ErrorCodeName(escape.Error()));
+    }
+
     pressApp_ = Move(weak.Value());
     pressObserver_ = observer.Value();
+    escapePreprocessor_ = escape ? escape.Value() : 0;
 }
 
 void MenuAnchor::StopWatchingPresses() noexcept {
@@ -260,9 +289,13 @@ void MenuAnchor::StopWatchingPresses() noexcept {
 
     if (auto app = pressApp_.Lock(); app && *app) {
         (*app)->RemovePressObserver(pressObserver_);
+        if (escapePreprocessor_ != 0) {
+            (*app)->RemoveInputPreprocessor(escapePreprocessor_);
+        }
     }
 
     pressObserver_ = 0;
+    escapePreprocessor_ = 0;
     pressApp_ = {};
 }
 
@@ -272,6 +305,27 @@ bool MenuAnchor::IsInPressPath(Span<const SharedPtr<Element>> path) const noexce
         if (element.Get() == this || (layer_ && element.Get() == layer_.Get())) {
             return true;
         }
+    }
+
+    return false;
+}
+
+bool MenuAnchor::IsInMenuStack(const Element& element) const noexcept {
+    // 누름 경로와 같이 올라간다(팝업 층에서는 그 층을 연 요소로 — 하위 메뉴 안 초점도 이 메뉴 층을
+    // 지난다). 단계 수 한도는 순환(층을 연 요소가 그 층 안 — 계약 위반)을 끊는다.
+    const Element* at = &element;
+    for (usize step = 0; at != nullptr && step < MaxMenuStackWalk; ++step) {
+        if (at == this || (layer_ && at == layer_.Get())) {
+            return true;
+        }
+
+        const Element* parent = at->Parent();
+        if (parent == nullptr) {
+            return false;
+        }
+
+        const SharedPtr<Element> owner = parent->HostedPopupOwner(*at);
+        at = owner ? owner.Get() : parent;
     }
 
     return false;

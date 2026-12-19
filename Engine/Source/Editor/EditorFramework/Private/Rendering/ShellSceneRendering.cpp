@@ -1,0 +1,613 @@
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
+
+#include "SceneLoadsInFlight.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Rendering/EditorViewSettings.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/RendererFramePacket.h>
+#include <RenderData/SceneChangeList.h>
+#include <UiRender/LaneUiRenderer.h>
+#include <WorldIntegration/Rendering/RenderSceneCaches.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Textures/TextureRenderCache.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 시험 장면 id다(세션은 연결이 주지 않는 값 — 37.10절 2).
+constexpr render::RenderSceneId ShellTestSceneId{ShellSceneTestSession, 1, 0};
+// 시험 view id다(장면 하나에 view 하나).
+constexpr SlotHandle ShellTestViewSlot{0, 1};
+// 시험 안개 밀도다(렌더 41.6c절 시험 장면 — Sandbox SceneLaneFog와 같다).
+constexpr float ShellTestFogDensity = 2.0e-3f;
+
+// 프레임에 실을 일이 있는가다: 장면 제거, view가 있는 packet, 바뀜이 있는 packet(37.13절 4).
+bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
+                      Span<const render::RenderSceneId> removed) noexcept {
+    if (!removed.IsEmpty()) {
+        return true;
+    }
+
+    for (const render::RendererFramePacket& packet : packets) {
+        if (!packet.views.IsEmpty() || render::HasSceneChanges(packet.changes)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+ShellSceneRendering::ShellSceneRendering(Allocator& allocator, render::RenderLane& lane,
+                                         const graphics::Device& device,
+                                         render::SceneLaneRenderer& laneRenderer,
+                                         ui::LaneUiRenderer& ui) noexcept
+    : lane_(lane), device_(device), scenes_(lane, laneRenderer), ui_(ui), notices_(allocator),
+      targets_(allocator), views_(allocator), viewElements_(allocator) {
+    // 레벨 내용이 처음 준비된 프레임에 view cut을 건다(37.16절 STD236).
+    views_.SetContentLoadingQuery(&ShellSceneRendering::ContentLoading, this);
+}
+
+ShellSceneRendering::~ShellSceneRendering() noexcept {
+    if (connection_ != nullptr) {
+        // 재료가 연결을 부수기 전에 떼야 한다(STD201 — 여기서는 포인터만 놓는다).
+        Log::Error(LogEditorFramework,
+                   "The shell scene rendering closed while a render scene connection was attached");
+        AttachConnection(nullptr, nullptr, nullptr);
+    }
+
+    if (targets_.IsEmpty()) {
+        return;
+    }
+
+    // 패널이 놓지 않은 타깃이다(STD200 — 패널은 닫힐 때 놓는다).
+    Log::Warning(LogEditorFramework,
+                 "{Count} scene render targets were still held when the shell scene rendering "
+                 "closed",
+                 targets_.Size());
+    for (const ui::UiTextureId target : targets_) {
+        ui_.ReleaseTexture(target);
+    }
+
+    targets_.Clear();
+}
+
+Result<ui::UiTextureId> ShellSceneRendering::CreateRenderTarget(uint32 width,
+                                                                uint32 height) noexcept {
+    if (width == 0 || height == 0) {
+        return Result<ui::UiTextureId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 자리를 먼저 잡는다(만든 뒤 넣지 못해 놓치는 타깃이 없게).
+    if (auto reserved = targets_.TryEnsureCapacity(targets_.Size() + 1); !reserved) {
+        return Result<ui::UiTextureId>::Failure(reserved.Error());
+    }
+
+    ui::UiTextureDesc desc;
+    desc.width = width;
+    desc.height = height;
+    desc.format = ui::UiTextureFormat::Rgba8Srgb;
+    desc.usage = ui::UiTextureUsage::RenderTarget;
+    desc.sampling = ui::UiTextureSampling::Image;
+    auto created = ui_.CreateTexture(desc, Span<const uint8>());
+    if (!created) {
+        return created;
+    }
+
+    (void)targets_.TryPushBack(created.Value());
+    return created;
+}
+
+Result<void> ShellSceneRendering::ResizeRenderTarget(ui::UiTextureId target, uint32 width,
+                                                     uint32 height) noexcept {
+    if (!IsOwnTarget(target) || width == 0 || height == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return ui_.ResizeRenderTarget(target, width, height);
+}
+
+void ShellSceneRendering::ReleaseRenderTarget(ui::UiTextureId target) noexcept {
+    for (usize index = 0; index < targets_.Size(); ++index) {
+        if (targets_[index] != target) {
+            continue;
+        }
+
+        ui_.ReleaseTexture(target);
+        (void)targets_.TryRemoveAt(index);
+        // 대기한 시험 프레임이 이 타깃을 가리키면 보내지 않는다(놓은 handle을 그리지 않게).
+        if (testFramePending_ && testFrame_.target == target) {
+            testFramePending_ = false;
+        }
+
+        return;
+    }
+}
+
+IntVec2 ShellSceneRendering::RenderTargetSize(ui::UiTextureId target) const noexcept {
+    if (!IsOwnTarget(target)) {
+        return IntVec2();
+    }
+
+    auto described = ui_.DescribeTexture(target);
+    return described ? IntVec2(static_cast<int32>(described.Value().width),
+                               static_cast<int32>(described.Value().height))
+                     : IntVec2();
+}
+
+render::RenderHandle
+ShellSceneRendering::RenderTargetHandle(ui::UiTextureId target) const noexcept {
+    return IsOwnTarget(target) ? ui_.HandleOf(target) : render::RenderHandle{};
+}
+
+void ShellSceneRendering::NoteTargetDrawn(ui::UiTextureId target) noexcept {
+    if (IsOwnTarget(target)) {
+        ui_.NoteTextureContentChanged(target);
+    }
+}
+
+Result<void> ShellSceneRendering::CaptureRenderTarget(ui::UiTextureId target,
+                                                      Array<uint8>& rgba) noexcept {
+    if (!IsOwnTarget(target)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto capture = ui_.RequestCapture(target);
+    if (!capture) {
+        return Result<void>::Failure(capture.Error());
+    }
+
+    if (auto waited = ui_.WaitCapture(capture.Value()); !waited) {
+        return waited;
+    }
+
+    return ui_.TakeCapture(capture.Value(), rgba);
+}
+
+void ShellSceneRendering::Frame() noexcept {
+    TakeNotices();
+    UpdateConnection();
+    SendFrame();
+}
+
+void ShellSceneRendering::FlushConnection() noexcept {
+    if (connection_ == nullptr) {
+        return;
+    }
+
+    TakeNotices();
+    UpdateConnection();
+    SendFrame();
+}
+
+void ShellSceneRendering::SendFrame() noexcept {
+    // 보낼 것이 없으면 프레임 slot을 잡지 않는다(STD202).
+    const bool connectionWork = HasConnectionWork();
+    if (!connectionWork) {
+        // 연결 일이 없어진 동안의 오류는 끝난 것으로 본다(다시 나면 새로 남긴다).
+        reportedConnectionError_ = ErrorCode::None;
+    }
+
+    if (!connectionWork && !testFramePending_ && !testRemovePending_) {
+        return;
+    }
+
+    const Result<void> submitted = SubmitPending(connectionWork);
+    testFramePending_ = false;
+    testRemovePending_ = false;
+    if (submitted) {
+        reportedFrameError_ = ErrorCode::None;
+        return;
+    }
+
+    if (submitted.Error() != reportedFrameError_) {
+        reportedFrameError_ = submitted.Error();
+        Log::Error(LogEditorFramework, "The shell scene frame could not be submitted ({Error})",
+                   ErrorCodeName(submitted.Error()));
+    }
+}
+
+void ShellSceneRendering::AttachConnection(RenderSceneConnection* connection,
+                                           RenderSceneCaches* caches,
+                                           TextureRenderCache* textures) noexcept {
+    const bool all = connection != nullptr && caches != nullptr && textures != nullptr;
+    const bool none = connection == nullptr && caches == nullptr && textures == nullptr;
+    if (!all && !none) {
+        Log::Error(LogEditorFramework,
+                   "The render scene connection was attached without its caches; it is detached");
+    }
+
+    connection_ = all ? connection : nullptr;
+    caches_ = all ? caches : nullptr;
+    textures_ = all ? textures : nullptr;
+    committedWorlds_ = 0;
+    reportedConnectionError_ = ErrorCode::None;
+    reportedFrameError_ = ErrorCode::None;
+    // 떼면 이번 프레임 목록도 비운다(채운 공급자에 알리지 않는다).
+    views_.DiscardFrame();
+}
+
+Result<void> ShellSceneRendering::SubmitTestFrame(const ShellSceneTestFrame& frame) noexcept {
+    if (!IsOwnTarget(frame.target)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (testFramePending_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    testFrame_ = frame;
+    testFramePending_ = true;
+    return Result<void>::Success();
+}
+
+void ShellSceneRendering::RemoveTestScene() noexcept {
+    // 렌더러에 들어간 적 없는 장면은 뺄 것이 없다. 대기한 시험 프레임은 보내지 않는다.
+    testFramePending_ = false;
+    testRemovePending_ = testSceneLive_;
+}
+
+bool ShellSceneRendering::IsOwnTarget(ui::UiTextureId target) const noexcept {
+    for (const ui::UiTextureId own : targets_) {
+        if (own == target) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void ShellSceneRendering::TakeNotices() noexcept {
+    // 통지는 큐 하나라 연결이 없어도·건너뛰는 프레임에도 모두 거둔다(UI 프레임마다
+    // FrameCompleted가 쌓인다 — 37.13절 4).
+    notices_.Clear();
+    auto taken = lane_.Notices().TakeAll(notices_);
+    if (taken) {
+        reportedNoticeError_ = ErrorCode::None;
+        return;
+    }
+
+    // 실패하면 큐는 그대로다(다음 프레임에 다시 거둔다 — 이번 프레임에는 나누지 않는다).
+    notices_.Clear();
+    if (taken.Error() != reportedNoticeError_) {
+        reportedNoticeError_ = taken.Error();
+        Log::Error(LogEditorFramework, "The render lane notices could not be taken ({Error})",
+                   ErrorCodeName(taken.Error()));
+    }
+}
+
+void ShellSceneRendering::UpdateConnection() noexcept {
+    if (connection_ == nullptr) {
+        return;
+    }
+
+    (void)textures_->HandleNotices(notices_.View());
+    (void)caches_->HandleNotices(notices_.View());
+    (void)textures_->Update();
+    caches_->Update();
+    connection_->Update();
+}
+
+bool ShellSceneRendering::HasConnectionWork() const noexcept {
+    // 준비 전에는 BuildFrame이 빈 프레임이다(기본 머티리얼·셰이더 묶음 대기 — slot을 잡지 않는다).
+    if (connection_ == nullptr || !connection_->IsReady()) {
+        return false;
+    }
+
+    return connection_->WorldCount() != 0 || connection_->PendingReleases() != 0 ||
+           committedWorlds_ != 0;
+}
+
+Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
+    auto begun = scenes_.BeginFrame();
+    if (!begun) {
+        return Result<void>::Failure(begun.Error());
+    }
+
+    render::LaneSceneRenderer::Frame frame = Move(begun.Value());
+    FrameArena& arena = frame.Arena();
+    bool built = false;
+    auto fail = [&](ErrorCode error) noexcept {
+        scenes_.Abandon(Move(frame));
+        if (built) {
+            connection_->Commit(false);
+        }
+
+        views_.DiscardFrame();
+        return Result<void>::Failure(error);
+    };
+
+    RenderSceneFrame connectionFrame;
+    if (connectionWork) {
+        if (auto made = connection_->BuildFrame(arena, &SceneViewRegistry::ViewSource, &views_,
+                                                connectionFrame);
+            !made) {
+            // 변경은 다음 프레임에 다시 싣는다. 대기한 시험 일은 연결 packet 없이 보낸다(조용히
+            // 잃지 않게).
+            connection_->Commit(false);
+            views_.DiscardFrame();
+            connectionFrame = RenderSceneFrame{};
+            ReportConnectionError(made.Error());
+            if (!testFramePending_ && !testRemovePending_) {
+                scenes_.Abandon(Move(frame));
+                return Result<void>::Success();
+            }
+        } else {
+            built = true;
+            reportedConnectionError_ = ErrorCode::None;
+        }
+    }
+
+    // 편집 view의 격자 등 편집 단순 요소를 view 공급자에게서 받아 싣는다(37.14절 2).
+    auto withElements = AppendViewElements(arena, connectionFrame.packets);
+    if (!withElements) {
+        return fail(withElements.Error());
+    }
+
+    auto appended = AppendTestPacket(arena, withElements.Value());
+    if (!appended) {
+        return fail(appended.Error());
+    }
+
+    const Span<const render::RendererFramePacket> packets = appended.Value();
+    Span<const render::RenderSceneId> removed = connectionFrame.removedScenes;
+    if (testRemovePending_) {
+        auto ids = arena.TryNewArray<render::RenderSceneId>(removed.Size() + 1);
+        if (!ids) {
+            return fail(ids.Error());
+        }
+
+        for (usize index = 0; index < removed.Size(); ++index) {
+            ids.Value()[index] = removed[index];
+        }
+
+        ids.Value()[removed.Size()] = ShellTestSceneId;
+        removed = Span<const render::RenderSceneId>(ids.Value().Data(), removed.Size() + 1);
+    }
+
+    // 실을 것이 없으면(그릴 view도 바뀜도 제거도 없다 — Realtime이 꺼진 viewport만 있는 World)
+    // 보내지 않는다(STD202). 빈 프레임은 받아들여진 것과 같다 — Commit(true)라야 텍스처 Release
+    // 대기가 lane 표지를 받는다(실은 바뀜이 없어 잃는 변경도 없다).
+    if (!CarriesSceneWork(packets, removed)) {
+        scenes_.Abandon(Move(frame));
+        if (built) {
+            connection_->Commit(true);
+            committedWorlds_ = connection_->WorldCount();
+        }
+
+        views_.DiscardFrame();
+        return Result<void>::Success();
+    }
+
+    // 실패하면 Submit이 slot을 버린다.
+    if (auto sent = scenes_.Submit(Move(frame), packets, removed, EditorSceneFrameSettings());
+        !sent) {
+        if (built) {
+            connection_->Commit(false);
+        }
+
+        views_.DiscardFrame();
+        return sent;
+    }
+
+    ++framesSubmitted_;
+    lastEditorElementLines_ = pendingEditorElementLines_;
+    lastEditorElementTriangles_ = pendingEditorElementTriangles_;
+    if (built) {
+        connection_->Commit(true);
+        committedWorlds_ = connection_->WorldCount();
+    }
+
+    // 렌더러는 제거 뒤 packet을 적용하므로 같은 프레임에 둘이 실리면 장면은 다시 산다.
+    const bool testSent = testFramePending_;
+    testSceneLive_ = testSent || (testSceneLive_ && !testRemovePending_);
+    if (testSent) {
+        // 시험 타깃을 그리는 창도 내용이 바뀐 것을 알아야 다시 제출한다(41.18절).
+        NoteTargetDrawn(testFrame_.target);
+    }
+
+    NotifyAccepted(connectionFrame.packets);
+    return Result<void>::Success();
+}
+
+Result<Span<const render::RendererFramePacket>>
+ShellSceneRendering::AppendTestPacket(FrameArena& arena,
+                                      Span<const render::RendererFramePacket> packets) noexcept {
+    using Packets = Span<const render::RendererFramePacket>;
+    if (!testFramePending_) {
+        return Result<Packets>::Success(packets);
+    }
+
+    // 리사이즈하면 handle이 바뀌므로 보낼 때 다시 읽는다(STD200).
+    const render::RenderHandle handle = ui_.HandleOf(testFrame_.target);
+    auto described = ui_.DescribeTexture(testFrame_.target);
+    if (handle.IsNull() || !described) {
+        return Result<Packets>::Failure(described ? ErrorCode::StaleHandle : described.Error());
+    }
+
+    auto made = arena.TryNewArray<render::RendererFramePacket>(packets.Size() + 1);
+    auto views = arena.TryNewArray<render::ViewDesc>(1);
+    if (!made || !views) {
+        return Result<Packets>::Failure(!made ? made.Error() : views.Error());
+    }
+
+    for (usize index = 0; index < packets.Size(); ++index) {
+        made.Value()[index] = packets[index];
+    }
+
+    const IntVec2 size(static_cast<int32>(described.Value().width),
+                       static_cast<int32>(described.Value().height));
+    render::ViewDesc& view = views.Value()[0];
+    FillEditorViewSettings(view);
+    view.id = render::ViewId{ShellTestViewSlot};
+    view.renderSize = size;
+    view.bufferSize = size;
+    view.frameIndex = static_cast<uint32>(framesSubmitted_);
+    // 렌더 41.6c절 시험 view 값이다(AA·AO 없음 — 프레임마다 같은 하늘 색).
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.outputTarget = render::RenderTextureRef{handle.slot};
+    view.outputTargetSize = size;
+    render::RendererFramePacket& packet = made.Value()[packets.Size()];
+    packet = render::RendererFramePacket{};
+    packet.scene = ShellTestSceneId;
+    packet.views = Span<const render::ViewDesc>(views.Value().Data(), 1);
+    packet.changes.fogChanged = true;
+    packet.changes.fog.present = true;
+    packet.changes.fog.density[0] = ShellTestFogDensity;
+    packet.changes.fog.inscatteringColor = testFrame_.fogColor;
+    return Result<Packets>::Success(Packets(made.Value().Data(), packets.Size() + 1));
+}
+
+Result<Span<const render::RendererFramePacket>>
+ShellSceneRendering::AppendViewElements(FrameArena& arena,
+                                        Span<const render::RendererFramePacket> packets) noexcept {
+    using Packets = Span<const render::RendererFramePacket>;
+    using Sets = Span<const render::RenderSimpleElementSet>;
+    pendingEditorElementLines_ = 0;
+    pendingEditorElementTriangles_ = 0;
+    render::RendererFramePacket* rewritten = nullptr;
+    for (usize packetIndex = 0; packetIndex < packets.Size(); ++packetIndex) {
+        const render::RendererFramePacket& packet = packets[packetIndex];
+        for (const render::ViewDesc& view : packet.views) {
+            if (!view.editorView) {
+                continue;
+            }
+
+            viewElements_.Clear();
+            if (auto drawn = views_.DrawViewElements(view, viewElements_); !drawn) {
+                if (drawn.Error() != reportedViewElementsError_) {
+                    reportedViewElementsError_ = drawn.Error();
+                    Log::Warning(LogEditorFramework,
+                                 "A viewport's editor elements were left out of the scene frame "
+                                 "({Error})",
+                                 ErrorCodeName(drawn.Error()));
+                }
+
+                continue;
+            }
+
+            reportedViewElementsError_ = ErrorCode::None;
+            if (viewElements_.IsEmpty()) {
+                continue;
+            }
+
+            // 처음 선을 낸 view에서 packet 목록을 arena에 옮겨 쓴다(연결 packet은 그대로).
+            if (rewritten == nullptr) {
+                auto made = arena.TryNewArray<render::RendererFramePacket>(packets.Size());
+                if (!made) {
+                    return Result<Packets>::Failure(made.Error());
+                }
+
+                for (usize index = 0; index < packets.Size(); ++index) {
+                    made.Value()[index] = packets[index];
+                }
+
+                rewritten = made.Value().Data();
+            }
+
+            render::RendererFramePacket& target = rewritten[packetIndex];
+            const Sets before = target.simpleElements;
+            auto sets = arena.TryNewArray<render::RenderSimpleElementSet>(
+                before.Size() + render::RenderDepthGroupCount);
+            if (!sets) {
+                return Result<Packets>::Failure(sets.Error());
+            }
+
+            usize count = 0;
+            for (const render::RenderSimpleElementSet& set : before) {
+                sets.Value()[count++] = set;
+            }
+
+            const render::RenderDepthGroup groups[] = {render::RenderDepthGroup::World,
+                                                       render::RenderDepthGroup::Foreground};
+            for (const render::RenderDepthGroup group : groups) {
+                const Span<const render::RenderSimpleLine> lines = viewElements_.Lines(group);
+                const Span<const render::RenderSimpleTriangle> triangles =
+                    viewElements_.Triangles(group);
+                if (lines.IsEmpty() && triangles.IsEmpty()) {
+                    continue;
+                }
+
+                auto copiedLines = arena.TryNewArray<render::RenderSimpleLine>(lines.Size());
+                if (!copiedLines) {
+                    return Result<Packets>::Failure(copiedLines.Error());
+                }
+
+                for (usize index = 0; index < lines.Size(); ++index) {
+                    copiedLines.Value()[index] = lines[index];
+                }
+
+                auto copiedTriangles =
+                    arena.TryNewArray<render::RenderSimpleTriangle>(triangles.Size());
+                if (!copiedTriangles) {
+                    return Result<Packets>::Failure(copiedTriangles.Error());
+                }
+
+                for (usize index = 0; index < triangles.Size(); ++index) {
+                    copiedTriangles.Value()[index] = triangles[index];
+                }
+
+                render::RenderSimpleElementSet& set = sets.Value()[count++];
+                set = render::RenderSimpleElementSet{};
+                set.collection = render::RenderSimpleElementCollection::Editor;
+                set.group = group;
+                set.view = view.id;
+                set.lines =
+                    Span<const render::RenderSimpleLine>(copiedLines.Value().Data(), lines.Size());
+                set.triangles = Span<const render::RenderSimpleTriangle>(
+                    copiedTriangles.Value().Data(), triangles.Size());
+                pendingEditorElementLines_ += lines.Size();
+                pendingEditorElementTriangles_ += triangles.Size();
+            }
+
+            target.simpleElements = Sets(sets.Value().Data(), count);
+        }
+    }
+
+    viewElements_.Clear();
+    return Result<Packets>::Success(rewritten != nullptr ? Packets(rewritten, packets.Size())
+                                                         : packets);
+}
+
+void ShellSceneRendering::NotifyAccepted(Span<const render::RendererFramePacket> packets) noexcept {
+    // 바뀜을 먼저 알린다 — 등록부가 이번 프레임에 그 장면을 그린 공급자는 건너뛴다(렌더러는
+    // 바뀜을 적용한 뒤 view를 그린다 — 37.13절 4). 그려짐은 채운 때의 값을 옮기므로 순서와
+    // 상관없이 맞다.
+    for (const render::RendererFramePacket& packet : packets) {
+        if (render::HasSceneChanges(packet.changes)) {
+            views_.NotifySceneChanged(packet.scene);
+        }
+    }
+
+    views_.NotifyDrawn();
+}
+
+bool ShellSceneRendering::ContentLoading(void* user) noexcept {
+    const auto* self = static_cast<const ShellSceneRendering*>(user);
+    if (self->connection_ == nullptr) {
+        return false;
+    }
+
+    return SceneLoadsInFlight(*self->caches_, *self->textures_);
+}
+
+void ShellSceneRendering::ReportConnectionError(ErrorCode error) noexcept {
+    if (error == reportedConnectionError_) {
+        return;
+    }
+
+    reportedConnectionError_ = error;
+    Log::Error(LogEditorFramework,
+               "The editor scene packets could not be built ({Error}); the changes are sent "
+               "again next frame",
+               ErrorCodeName(error));
+}
+
+} // namespace rocks::editor

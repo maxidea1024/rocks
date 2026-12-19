@@ -5,7 +5,7 @@
   "domain": "Mesh",
   "texts": {
     "0080e587-7048-1ff7-d5be-be8360dae38f": {
-      "source": "High",
+      "source": "High Weight",
       "context": "rocks::ClothWeightedValue::high DisplayName"
     },
     "0095ba5d-6cc2-b0d7-d564-f254cf877ed3": {
@@ -41,7 +41,7 @@
       "context": "rocks::ClothTether DisplayName"
     },
     "04b28cf9-12b3-9f10-e807-75814b1c67b9": {
-      "source": "Area Stiffness Weighted",
+      "source": "Area Stiffness",
       "context": "rocks::ClothConfig::areaStiffnessWeighted DisplayName"
     },
     "060d538b-5cf7-8509-7542-3831f171e34b": {
@@ -105,8 +105,12 @@
       "context": "rocks::MeshBuildSettings::generateDistanceFieldAsIfTwoSided DisplayName"
     },
     "108f60a3-6f98-92cd-3cd2-47af98d5a34d": {
-      "source": "Low",
+      "source": "Low Weight",
       "context": "rocks::ClothWeightedValue::low DisplayName"
+    },
+    "1096bf88-47d7-e570-c407-eaae567783cd": {
+      "source": "Environmental Properties",
+      "context": "Category Environmental Properties"
     },
     "12c54470-3664-7e4c-afea-920958481154": {
       "source": "Low",
@@ -135,10 +139,6 @@
     "152a9a25-a50a-4132-f1ff-1d44e59b8154": {
       "source": "Light Map Coordinate Index",
       "context": "rocks::StaticMesh::lightMapCoordinateIndex DisplayName"
-    },
-    "15432126-8a00-b029-d799-8ad47c057246": {
-      "source": "Damping",
-      "context": "Category Damping"
     },
     "15740ff0-aff1-0c21-2046-6c94fa2245dc": {
       "source": "Visibility Aided",
@@ -231,6 +231,10 @@
     "2187e123-2a6c-eacd-dc8d-ae01260ab8da": {
       "source": "Triangle Slots",
       "context": "rocks::StaticMeshCookedCollision::triangleSlots DisplayName"
+    },
+    "21e3b4aa-832b-62e8-dcd6-be5d896b850a": {
+      "source": "Collision Properties",
+      "context": "Category Collision Properties"
     },
     "221964e2-94fe-7d6b-fcc0-fe61e8131713": {
       "source": "Outer Lift",
@@ -489,7 +493,7 @@
       "context": "rocks::ClothConfig::useSelfCollisionSpheres DisplayName"
     },
     "3e767ab2-429b-b2f7-8a54-be0a18b939ec": {
-      "source": "Max Lumen Mesh Cards",
+      "source": "Max Radia Mesh Cards",
       "context": "rocks::MeshBuildSettings::maxLumenMeshCards DisplayName"
     },
     "3ecd80cd-0506-1b5c-d90b-669a5ae63690": {
@@ -592,10 +596,6 @@
       "source": "Use Gravity Override",
       "context": "rocks::ClothConfig::useGravityOverride DisplayName"
     },
-    "4b3eb8e4-f6c5-ac11-f0f8-037d0e061d15": {
-      "source": "Pressure",
-      "context": "Category Pressure"
-    },
     "4b40a42a-dde1-605b-7f36-61c5a986a59b": {
       "source": "Sphere Radius",
       "context": "rocks::StaticMeshRenderData::sphereRadius DisplayName"
@@ -665,7 +665,7 @@
       "context": "rocks::SkinnedRenderLod::positions DisplayName"
     },
     "511bab1f-2e42-56ed-1eb6-5caf7d5cf89d": {
-      "source": "Enable Nanite Support",
+      "source": "Enable Polyte Support",
       "context": "rocks::VirtualGeometrySettings::enabled DisplayName"
     },
     "52a6706b-9bde-a30d-7823-2f010c138d78": {
@@ -732,16 +732,12 @@
       "source": "Cloth Weighted Value",
       "context": "rocks::ClothWeightedValue DisplayName"
     },
-    "5cadc79d-910f-aceb-20cf-ffd9412577c4": {
-      "source": "Unsupported",
-      "context": "Category Unsupported"
-    },
     "5d7490cf-4a54-df71-fbb6-5c9db88b8c06": {
       "source": "Animation Properties",
       "context": "Category Animation Properties"
     },
     "5d87b572-e39c-d945-f391-830fd99144cb": {
-      "source": "Bending Stiffness Weighted",
+      "source": "Bending Stiffness",
       "context": "rocks::ClothConfig::bendingStiffnessWeighted DisplayName"
     },
     "5df9d81d-d7fb-b7fa-5208-7685c8341294": {
@@ -777,16 +773,12 @@
       "context": "rocks::VirtualGeometryShapePreservation::Voxelize DisplayName"
     },
     "6144b897-ad95-5822-e4e3-f45fc525e94b": {
-      "source": "Buckling Stiffness Weighted",
+      "source": "Buckling Stiffness",
       "context": "rocks::ClothConfig::bucklingStiffnessWeighted DisplayName"
     },
     "61aeb1cb-1fc8-d847-8f2f-d45bca657392": {
       "source": "Normal Precision",
       "context": "rocks::VirtualGeometrySettings::normalPrecision DisplayName"
-    },
-    "630cc8a5-2398-2602-10b5-b75e32c06121": {
-      "source": "Mass",
-      "context": "Category Mass"
     },
     "6322435b-aa9a-4a3c-7fd1-a4368c0f386e": {
       "source": "Drag",
@@ -940,6 +932,10 @@
       "source": "Build",
       "context": "rocks::StaticMeshSourceLod::build DisplayName"
     },
+    "7610158e-aa5c-ec07-8b6b-4f9b34451c92": {
+      "source": "Polyte Settings",
+      "context": "Category Polyte Settings"
+    },
     "7643a79f-6def-1c34-4913-d15ea9ff371f": {
       "source": "Force Opaque",
       "context": "rocks::MeshSectionInfo::forceOpaque DisplayName"
@@ -1015,10 +1011,6 @@
     "825dd3c7-18e7-21e8-9242-e36fd887d1b9": {
       "source": "Pixel Error",
       "context": "rocks::MeshReductionSettings::pixelError DisplayName"
-    },
-    "8597aae5-eb1e-b8cd-5215-05d3d928f83e": {
-      "source": "Shape Target",
-      "context": "Category Shape Target"
     },
     "865b9e70-cdde-553e-68ef-397e29ad3ccd": {
       "source": "Skeletal Mesh",
@@ -1136,6 +1128,10 @@
       "source": "Total Mass",
       "context": "rocks::ClothMassMode::TotalMass DisplayName"
     },
+    "9353bb9c-2b64-60eb-a7d7-ba4232b3c754": {
+      "source": "Material Properties",
+      "context": "Category Material Properties"
+    },
     "936c94ae-29a2-1496-7e63-0ec627b78648": {
       "source": "Index Format",
       "context": "rocks::SkinnedRenderLod::indexFormat DisplayName"
@@ -1163,6 +1159,10 @@
     "9645b042-2cc1-0486-421d-52c9bc60bf72": {
       "source": "High",
       "context": "rocks::MeshFeatureImportance::High DisplayName"
+    },
+    "965c52d0-1515-46df-7330-10e9f6f3d74c": {
+      "source": "Disabled",
+      "context": "rocks::MeshRenderSection::disabled DisplayName"
     },
     "96986086-177c-7812-5c11-63ccfab75fc2": {
       "source": "Config",
@@ -1300,10 +1300,6 @@
       "source": "Mesh Build Settings",
       "context": "rocks::MeshBuildSettings DisplayName"
     },
-    "aaa0b6e4-b830-ed16-9721-38e71b1e360e": {
-      "source": "Nanite Settings",
-      "context": "Category Nanite Settings"
-    },
     "ab369098-4fd0-20ee-c84f-c69fc3c36a46": {
       "source": "Enabled",
       "context": "rocks::ClothWeightMap::enabled DisplayName"
@@ -1345,7 +1341,7 @@
       "context": "rocks::ClothSharedConfig DisplayName"
     },
     "b214068c-346f-9034-6cb5-90b3bcb109e8": {
-      "source": "Use XPBD Constraints",
+      "source": "Use Xpbd Constraints",
       "context": "rocks::ClothSharedConfig::useXpbdConstraints DisplayName"
     },
     "b2887734-f113-5a65-3c45-aaf8878a1a25": {
@@ -1676,9 +1672,9 @@
       "source": "Gravity Scale",
       "context": "rocks::ClothConfig::gravityScale DisplayName"
     },
-    "df368dca-5b25-9dfa-593c-e0743a86f818": {
-      "source": "Aerodynamics",
-      "context": "Category Aerodynamics"
+    "e08de895-c1b3-b835-1eb3-a2d4b325d4c9": {
+      "source": "Disabled",
+      "context": "rocks::MeshSectionInfo::disabled DisplayName"
     },
     "e1cd6869-1726-31f2-a085-da93161e1879": {
       "source": "Enable Collision",
@@ -1872,10 +1868,6 @@
       "source": "Anim Drive Stiffness",
       "context": "rocks::ClothConfig::animDriveStiffness DisplayName"
     },
-    "f6d07170-9041-404e-0400-597c2636af31": {
-      "source": "Gravity",
-      "context": "Category Gravity"
-    },
     "f809d6e8-f95d-73dc-c862-8ba96c47b41e": {
       "source": "Mesh Reduction Settings",
       "context": "rocks::MeshReductionSettings DisplayName"
@@ -1888,6 +1880,10 @@
       "source": "Indices",
       "context": "rocks::StaticMeshRenderLod::indices DisplayName"
     },
+    "f9cffe3e-6a22-23b9-39ea-e61de1b44d44": {
+      "source": "Mass Properties",
+      "context": "Category Mass Properties"
+    },
     "fa62a0e9-e4f8-83ca-4928-ba0452df3f8f": {
       "source": "Lock Mesh Edges",
       "context": "rocks::SkeletalMeshReductionSettings::lockEdges DisplayName"
@@ -1897,7 +1893,7 @@
       "context": "rocks::ClothRenderMapping DisplayName"
     },
     "faaee364-7b02-ebe0-21f0-243c5b879bbd": {
-      "source": "Edge Stiffness Weighted",
+      "source": "Edge Stiffness",
       "context": "rocks::ClothConfig::edgeStiffnessWeighted DisplayName"
     },
     "faf5d502-79fd-849a-0aca-2f563a1ff497": {

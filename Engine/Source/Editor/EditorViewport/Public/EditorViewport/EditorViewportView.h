@@ -1,0 +1,224 @@
+#pragma once
+
+#include <Core/Delegate.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <EditorViewport/EditorViewportCamera.h>
+#include <EditorViewport/EditorViewportInteraction.h>
+#include <EditorViewport/EditorViewportNavigation.h>
+#include <EditorViewport/EditorViewportRedraw.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/ViewDesc.h>
+#include <UiCore/Element.h>
+#include <UiCore/KeyEvent.h>
+#include <UiCore/KeyReply.h>
+#include <UiCore/Rendering/UiTexture.h>
+
+namespace rocks::ui {
+
+class UiTimer;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class ShellSceneRendering;
+
+// 편집 viewport 요소다(Docs/Design/RocksStrata 37.11절 6 — UE SEditorViewport와
+// FEditorViewportClient의 입력 몫). 셸 장면 렌더 서비스의 렌더 타깃을 요소 사각형에 1:1로 그리고,
+// 배치 물리 크기로 타깃을 만들거나 리사이즈하며(같은 프레임의 그리기 앞 hook이 새 크기로 그린다 —
+// STD199), 포인터·키·프레임 시간을 조작(EditorViewportNavigation)으로 넘긴다.
+//
+// view: 셸 view 공급자(ST9b3)가 프레임마다 FillView로 ViewDesc를 받는다(handle은 매번 서비스에서
+// 다시 읽는다 — STD200). 장면 프레임이 이 view를 그린 뒤 NotifySceneFrame이 다시 그리기를 건다.
+//
+// Realtime: 켜져 있으면 프레임 타이머를 쥐어 매 프레임 다시 그린다(STD197). 꺼져 있으면 마지막으로
+// 그린 뒤 바뀜(카메라·크기·보기 종류·보기 모드·Frame·RequestRedraw)이 있을 때만 FillView가 채운다
+// (37.13절 4 — UE bNeedsRedraw, 그 밖에는 지난 이미지를 그대로 그린다). 저장은 레벨 viewport가
+// 한다(STD203 — ST9b3).
+//
+// 수명: scenes는 요소보다 오래 산다(셸 서비스). null이면(셸 밖·시험) 배경만 그리고 view를 내지
+// 않는다. 요소가 부서질 때 렌더 타깃을 놓는다 — view 토큰은 그 전에 놓아야 한다(STD200).
+//
+// 사용 예(레벨 viewport 패널):
+//   auto view = SharedPtr<EditorViewportView>::TryMake(allocator, allocator, context.scenes,
+//                                                      EditorViewportType::Perspective);
+//   view.Value()->SetOnRealtimeChanged(EditorViewportView::RealtimeChangedHandler::CreateLambda(
+//       [this](bool realtime) noexcept { SaveRealtime(realtime); }));
+//   ...view 공급자 안에서:
+//   if (view->FillView(desc, id, true)) { ...보낸다... }
+class ROCKS_EDITORVIEWPORT_API EditorViewportView final : public ui::Element {
+    ROCKS_UI_ELEMENT(EditorViewportView, Element)
+
+public:
+    using RealtimeChangedHandler = Delegate<void(bool)>;
+    using ViewChangedHandler = Delegate<void()>;
+
+    // Realtime 초깃값은 UE 기본이다(원근 켬·직교 끔 — STD197).
+    EditorViewportView(Allocator& allocator, ShellSceneRendering* scenes,
+                       EditorViewportType type) noexcept;
+    ~EditorViewportView() noexcept override;
+
+    EditorViewportNavigation& Navigation() noexcept {
+        return navigation_;
+    }
+
+    const EditorViewportNavigation& Navigation() const noexcept {
+        return navigation_;
+    }
+
+    bool IsRealtime() const noexcept {
+        return realtime_;
+    }
+
+    // Realtime을 바꾼다(같으면 아무 일도 없다). 바뀌면 Realtime 처리기와 바뀜 처리기를 부르고 다시
+    // 그린다.
+    void SetRealtime(bool realtime) noexcept;
+    void SetOnRealtimeChanged(RealtimeChangedHandler&& handler) noexcept;
+
+    // 바닥 격자를 보이는가다(37.14절 5 — UE Show > Grid, 기본 켬·저장하지 않음).
+    bool IsGridVisible() const noexcept {
+        return gridVisible_;
+    }
+
+    // 바닥 격자 보임을 바꾼다(같으면 아무 일도 없다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
+    void SetGridVisible(bool visible) noexcept;
+
+    EditorViewportType ViewportType() const noexcept {
+        return navigation_.Camera().type;
+    }
+
+    // 보기 종류를 바꾼다(37.12절 4 — 같으면 아무 일도 없다). 다음 view는 cut이고 Realtime은
+    // 그대로다(UE SetViewportType도 bIsRealtime을 바꾸지 않는다). 바뀌면 바뀜 처리기를 부른다.
+    void SetViewportType(EditorViewportType type) noexcept;
+
+    // 지금 보기 종류의 보기 모드다(원근·직교가 따로 기억한다 — UE PerspViewModeIndex·
+    // OrthoViewModeIndex, 기본 둘 다 Lit).
+    render::RenderViewMode ViewMode() const noexcept;
+    // 지금 보기 종류의 보기 모드를 바꾼다(같으면 아무 일도 없다). 값이 렌더러 보기 모드 밖이면
+    // InvalidArgument(바꾸지 않는다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
+    Result<void> SetViewMode(render::RenderViewMode mode) noexcept;
+
+    // bounds(중심·반 크기, cm)에 카메라를 맞춘다(37.12절 4 — UE F, 직교 확대도 맞춘다). 다음
+    // view는 cut이다. 유한하지 않은 값이면 InvalidArgument다(카메라 그대로).
+    Result<void> FrameBox(const Vec3d& center, const Vec3d& extent) noexcept;
+
+    // 원근 화각(도)을 바꾸고 다시 그린다(툴바 Field of View — EditorViewportNavigation::
+    // SetFieldOfView 규칙).
+    Result<void> SetFieldOfView(double degrees) noexcept;
+
+    // 보기 종류·보기 모드·Realtime이 바뀌면 부른다(툴바 콤보 글이 따라간다 — 37.12절 6).
+    void SetOnViewChanged(ViewChangedHandler&& handler) noexcept;
+
+    // 입력 hook을 건다(42.8절 2 STD251 — null이면 뗀다). hook은 요소보다 오래 살거나 부서지기 전에
+    // null로 풀어야 한다. 받은 누름이 진행 중이면 그 누름을 잃음으로 끝낸 뒤 바꾼다.
+    void SetInteraction(EditorViewportInteraction* interaction) noexcept;
+
+    // 마지막 배치의 논리 픽셀당 물리 픽셀이다(gizmo 치수).
+    float DpiScale() const noexcept {
+        return dpiScale_;
+    }
+
+    // 마지막 배치의 물리 픽셀 크기다(STD198).
+    IntVec2 PixelSize() const noexcept {
+        return pixelSize_;
+    }
+
+    // 서비스에서 받은 렌더 타깃이다(없으면 NoUiTexture).
+    ui::UiTextureId RenderTarget() const noexcept {
+        return target_;
+    }
+
+    // view를 채운다(렌더러 설정 → 카메라·크기·출력 — 37.11절 6). 서비스·타깃이 없거나 크기가
+    // 0이거나 handle이 비었거나 다시 그릴 일이 없으면(NeedsRedraw 거짓) 거짓이다. 성공하면
+    // frameIndex를 늘리고 cut을 소비한다.
+    bool FillView(render::ViewDesc& view, render::ViewId id, bool editorView) noexcept;
+    // 장면 프레임이 이 view를 그렸다 — 채운 때까지의 바뀜을 그린 것으로 적고 다시 그리기를
+    // 건다(그린 창이 있어야 present가 있다).
+    void NotifySceneFrame() noexcept;
+    // 장면이 바뀌었다 — Realtime이 꺼져 있어도 다음 장면 프레임에 다시 그린다(37.13절 4 바뀜 마커).
+    void RequestRedraw() noexcept;
+    // 다음 장면 프레임에 view를 낼 일이 있는가다(Realtime이거나 그린 뒤 바뀜이 있다).
+    bool NeedsRedraw() const noexcept;
+    // 다시 그리기 바뀜 수다(시험·진단 — 크기·보기 종류·보기 모드·Frame·Realtime·RequestRedraw가
+    // 하나씩 센다, 카메라는 조작 revision이 따로 센다).
+    uint64 RedrawChanges() const noexcept {
+        return redraw_.Changes();
+    }
+
+    // 장면 프레임마다 늘어나는 view 번호다(시험·진단).
+    uint32 FrameIndex() const noexcept {
+        return frameIndex_;
+    }
+
+    // 프레임 타이머를 쥐고 있는가다(시험 — Realtime이거나 조작이 Tick을 원할 때).
+    bool HasFrameTimer() const noexcept {
+        return static_cast<bool>(timer_);
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
+    ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
+    void OnPointerCaptureLost(ui::PointerSource source, uint32 user,
+                              uint32 pointer) noexcept override;
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    void OnFocusLost(uint32 user) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
+
+private:
+    EditorViewportModifiers ModifiersOf(uint32 user) const noexcept;
+    // 창 좌표 position의 hook 포인터다(viewport 물리 픽셀). 자기 창 자리를 모르면(배치 전 등) 빈
+    // 값이다 — 그 사건은 hook에 넘기지 않는다.
+    Optional<EditorViewportPointer> PointerOf(Vec2 position, uint32 user) const noexcept;
+    // hook이 받은 누름을 잃음으로 끝낸다(없으면 아무 일도 없다).
+    void LoseInteractionPress() noexcept;
+    void EnsureTarget() noexcept;
+    void ReportTargetFailure(ErrorCode error, bool resize) noexcept;
+    void UpdateTimer() noexcept;
+    void OnFrame(double delta) noexcept;
+    // 조작이 카메라를 바꿨으면 다시 그린다.
+    void AfterInput(uint64 revision) noexcept;
+    // 그릴 바뀜을 세고 다시 그리기를 건다.
+    void MarkChanged() noexcept;
+
+    ShellSceneRendering* scenes_ = nullptr;
+    EditorViewportNavigation navigation_{};
+    RealtimeChangedHandler onRealtimeChanged_{};
+    ViewChangedHandler onViewChanged_{};
+    // 원근·직교 보기 모드다.
+    render::RenderViewMode perspectiveViewMode_ = render::RenderViewMode::Lit;
+    render::RenderViewMode orthoViewMode_ = render::RenderViewMode::Lit;
+    SharedPtr<ui::UiTimer> timer_{};
+    ui::UiTextureId target_{};
+    IntVec2 targetSize_{};
+    IntVec2 pixelSize_{};
+    // 끌기 직전 포인터 자리(창 좌표 — 잠그지 않은 직교 끌기의 이동량)다.
+    Vec2 lastPointer_{};
+    // 끌기를 시작한 사용자다(프레임 Tick의 수정키).
+    uint32 user_ = 0;
+    uint32 frameIndex_ = 0;
+    // 다시 그리기 판정이다(37.13절 4).
+    EditorViewportRedraw redraw_{};
+    // 마지막으로 남긴 타깃 실패다(같은 오류가 이어지면 다시 남기지 않는다).
+    ErrorCode reportedFailure_ = ErrorCode::None;
+    // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).
+    ErrorCode reportedTimerFailure_ = ErrorCode::None;
+    bool realtime_ = false;
+    bool gridVisible_ = true;
+    // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
+    bool cursorLocked_ = false;
+    // 입력 hook과 그것이 받은 왼쪽 누름이 진행 중인가다.
+    EditorViewportInteraction* interaction_ = nullptr;
+    bool interactionPress_ = false;
+    float dpiScale_ = 1.0f;
+};
+
+} // namespace rocks::editor

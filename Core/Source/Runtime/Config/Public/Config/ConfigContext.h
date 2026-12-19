@@ -522,6 +522,18 @@ public:
     Result<void> GetSources(StringView branch, StringView section, StringView path,
                             Array<ConfigSourceRef>& out) const noexcept;
 
+    // 섹션(branch, section)을 layer보다 약한 층의 입력만으로 합친 값의 정규 JSON(ExportJson — 키는
+    // 필드 도구 이름)을 out에 쓴다. 설정 화면이 확정 값이 아래 층 값과 같으면 대상 층에 쓰지 않고
+    // 그 필드를 지우는 데 쓴다(RocksStrata 31장 STD132 개정 23 — UE도 아래 설정과 같은 키는 ini에
+    // 남기지 않는다). 마지막 Sync에 적용된 입력 기준이고 큐에 든 쓰기는 보지 않는다. 거부되는
+    // 입력은 건너뛰고 진단을 남긴다(Sync와 같다).
+    //   String below(allocator);
+    //   REQUIRE(config.ExportBelowLayer(ConfigLayer::User, "Editor", "Viewport", below));
+    // 오류: 초기화 전·layer 범위 밖 InvalidArgument, 모르는 섹션 NotFound, 다른 스레드 WrongThread,
+    // 할당 실패.
+    Result<void> ExportBelowLayer(ConfigLayer layer, StringView branch, StringView section,
+                                  String& out) noexcept;
+
     // 진단 모음이다(AddLayerText·AddAssignment·Sync가 더한다 — 호출자가 Clear로 비운다).
     ConfigDiagnostics& Diagnostics() noexcept;
 

@@ -246,7 +246,7 @@ void InspectorSource::OnEditConditionChanged(uint64 key, bool enabled) noexcept 
         return;
     }
 
-    if (commands_ == nullptr || IsReadOnlyNode(*node)) {
+    if (!CanEdit() || IsReadOnlyNode(*node)) {
         Log::Warning(LogInspector,
                      "The Inspector could not toggle the edit condition of {Field} (read-only)",
                      node->persistId.View());

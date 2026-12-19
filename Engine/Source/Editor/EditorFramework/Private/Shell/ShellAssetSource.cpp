@@ -9,6 +9,8 @@
 #include <EditorAssetSourceHost/EditorAssetSourceHostDesc.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Localization/Loc.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 
@@ -56,8 +58,10 @@ void ShellAssetSource::Start(config::ConfigContext* settings, graphics::Backend 
     desc.settings = settings;
     desc.deviceBackend = StringView(graphics::BackendName(backend));
     desc.deviceShaderFormat = render::EngineShaderFormat(backend);
-    // 셸에는 장면 렌더러의 셰이더 타입 등록부가 아직 없다(ST9b4가 Start 자리를 옮긴다 — STD214).
-    desc.shaderTypes = nullptr;
+    // 셸 엔진 셰이더 호스트의 등록부다(37.13절 2 — Main이 셸 실행 전에 Freeze했고 장면 렌더러는
+    // lane 시작 때 열렸다). 호스트가 없으면 구독자 없이 연다(STD214 Info).
+    const auto* shaders = modules_.Services().Find<render::EngineShaderHost>();
+    desc.shaderTypes = shaders != nullptr ? &shaders->Registry() : nullptr;
     if (auto started = host_.Start(desc); !started) {
         // 단계와 오류는 호스트가 Error로 남겼다(STD215).
         NotifyStartFailed(started.Error());
