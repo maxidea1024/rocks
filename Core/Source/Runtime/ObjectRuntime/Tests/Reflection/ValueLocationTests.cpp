@@ -137,6 +137,10 @@ Guid Table() noexcept {
     return FieldOf<LocationRoot>("table");
 }
 
+Guid Marks() noexcept {
+    return FieldOf<LocationRoot>("marks");
+}
+
 Guid Linked() noexcept {
     return FieldOf<LocationRoot>("linked");
 }
@@ -588,6 +592,94 @@ TEST(ValueLocation_EndValueInfo) {
     REQUIRE(ResolveValueLocation(fixture.types, fixture.leaf, PropertyPath{}, {}, wholeLeaf));
     CHECK(wholeLeaf.IsWholeValue() && wholeLeaf.CanCopy());
     CHECK(wholeLeaf.TargetType() == GeneratedType<LocationLeaf>::Id());
+    fixture.Finish();
+}
+
+// 컨테이너 통째 끝 값의 내부 형식·키·N, InstancedStruct 내용 함수와 Array 길이 함수다(7.2절 SR2b2).
+TEST(ValueLocation_ContainerEndInfo) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    LocationRoot value(fixture.allocator);
+    ValueLocation maybe;
+    const PathStep maybePath[] = {Member(Maybe())};
+    REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(maybePath), {}, maybe));
+    CHECK(maybe.ElementKind() == ValueKind::Struct);
+    CHECK(maybe.ElementTargetType() == GeneratedType<LocationLeaf>::Id());
+    CHECK(maybe.TargetType() == TypeId{} && maybe.ElementCount() == 0);
+    CHECK(maybe.KeyKind() == ValueKind::Opaque && maybe.ArrayResize() == nullptr);
+
+    ValueLocation table;
+    const PathStep tablePath[] = {Member(Table())};
+    REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(tablePath), {}, table));
+    CHECK(table.Kind() == ValueKind::Map && table.KeyKind() == ValueKind::Int32);
+    CHECK(table.ElementKind() == ValueKind::Int32 && table.KeyTargetType() == TypeId{});
+
+    ValueLocation marks;
+    const PathStep marksPath[] = {Member(Marks())};
+    REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(marksPath), {}, marks));
+    CHECK(marks.Kind() == ValueKind::Set && marks.ElementKind() == ValueKind::Int32);
+    CHECK(marks.KeyKind() == ValueKind::Opaque);
+
+    // 정적 배열 통째: N이 있고 길이를 바꿀 수 없다.
+    ValueLocation fixed;
+    const PathStep fixedPath[] = {Member(Fixed())};
+    REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(fixedPath), {}, fixed));
+    CHECK(fixed.Kind() == ValueKind::StaticArray && fixed.ElementCount() == 3);
+    CHECK(fixed.ElementKind() == ValueKind::Struct && fixed.ArrayResize() == nullptr);
+    REQUIRE(fixed.ElementAddress() != nullptr);
+    CHECK(fixed.ElementAddress()(&value.fixed, 2) == &value.fixed[2]);
+    CHECK(fixed.ElementAddress()(&value.fixed, 3) == nullptr);
+    CHECK(fixed.ElementOps() != nullptr && fixed.ElementOps()->size == sizeof(LocationLeaf));
+
+    // Array<E> 통째: 길이 함수가 원소를 기본값으로 늘리고 줄인다.
+    ValueLocation counts;
+    const PathStep countsPath[] = {Member(Counts())};
+    REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(countsPath), {}, counts));
+    CHECK(counts.ElementKind() == ValueKind::Int32 && counts.ElementCount() == 0);
+    REQUIRE(counts.ArrayResize() != nullptr);
+    REQUIRE(value.counts.TryPushBack(7));
+    REQUIRE(counts.ArrayResize()(&value.counts, 3));
+    CHECK(value.counts.Size() == 3 && value.counts[0] == 7 && value.counts[2] == 0);
+    REQUIRE(counts.ArrayResize()(&value.counts, 1));
+    CHECK(value.counts.Size() == 1 && value.counts[0] == 7);
+    REQUIRE(counts.ElementAddress() != nullptr);
+    CHECK(counts.ElementAddress()(&value.counts, 0) == &value.counts[0]);
+    CHECK(counts.ElementAddress()(&value.counts, 1) == nullptr);
+    CHECK(counts.ElementOps() != nullptr && counts.ElementOps()->size == sizeof(int32));
+
+    // Registry 컨테이너 통째는 원소 자리가 없다.
+    ValueLocation links;
+    const PathStep linksPath[] = {Member(Links())};
+    REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(linksPath), {}, links));
+    CHECK(links.ElementAddress() == nullptr && links.ArrayResize() == nullptr);
+    CHECK(maybe.ElementAddress() == nullptr && maybe.ElementOps() == nullptr);
+
+    // 원소 끝 값은 컨테이너 정보가 없다.
+    ValueLocation element;
+    const PathStep elementPath[] = {Element(Counts(), 0)};
+    REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(elementPath), {}, element));
+    CHECK(element.Kind() == ValueKind::Int32 && element.ElementKind() == ValueKind::Opaque);
+    CHECK(element.ArrayResize() == nullptr && element.InstancedContent() == nullptr);
+
+    // InstancedStruct 끝 값(멤버·원소)은 내용 함수가 있다.
+    ValueLocation payload;
+    const PathStep payloadPath[] = {Member(Payload())};
+    REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(payloadPath), {}, payload));
+    REQUIRE(payload.InstancedContent() != nullptr);
+    const TypeLease* contained = nullptr;
+    CHECK(payload.InstancedContent()(&value.payload, contained) == nullptr);
+    REQUIRE(value.payload.Emplace<LocationLeaf>(fixture.types, fixture.allocator));
+    CHECK(payload.InstancedContent()(&value.payload, contained) ==
+          value.payload.Get<LocationLeaf>());
+    REQUIRE(contained != nullptr);
+    CHECK(contained->Id() == GeneratedType<LocationLeaf>::Id());
+    ValueLocation payloadElement;
+    const PathStep payloadElementPath[] = {Element(Payloads(), 0)};
+    REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(payloadElementPath), {},
+                                 payloadElement));
+    CHECK(payloadElement.Kind() == ValueKind::InstancedStruct);
+    CHECK(payloadElement.InstancedContent() != nullptr);
+    value.payload.Reset();
     fixture.Finish();
 }
 } // namespace value_location_tests_file

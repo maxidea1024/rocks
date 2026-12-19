@@ -121,6 +121,13 @@ enum class PropertyPathError : uint8 {
     NotPropertyBag
 };
 
+// 사유의 열거자 이름이다(진단 문구용 — 예: UnknownField). 모르는 값은 "Unknown"이다. 반환 글자는
+// 정적 수명이다.
+//
+// 사용 예:
+//   Log::Error(LogX, "failed to resolve {Path}: {Reason}", path, PropertyPathErrorName(reason));
+ROCKS_OBJECTRUNTIME_API StringView PropertyPathErrorName(PropertyPathError reason) noexcept;
+
 // 경로 연산·문자열 해석의 실패 위치와 사유다. step은 실패한 단계의 index다: 경로 연산에서 문맥·
 // 수명(AcquireType)과 Borrow 획득 오류는 0, 17단계 초과는 17이고, 고정·게시 직전 재확인·Registry
 // 호출 오류는 그 연산을 하던 단계다. offset은 문자열 해석의 byte 위치다(경로 연산은 0). 연산을

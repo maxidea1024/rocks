@@ -1,0 +1,56 @@
+#pragma once
+
+#include <Meta/TypeSchema.h>
+#include <StateTree/StateTreePropertyCopy.h>
+
+namespace rocks {
+
+class TypeRegistry;
+
+// property binding 호환과 복사 종류 판정이다(UE GetPropertyCompatibility·
+// ResolveCopyInfoBetweenIndirections — Docs/Design/StateTree 7.7절 표, SRD52). 판정은 복사 방향의
+// (소스 끝 값, 대상 끝 값)이다 — 출력 binding은 뒤집은 쌍을 넘긴다. 객체 소스 통째(ObjectHandle)는
+// 부르는 쪽이 따로 본다.
+//
+// 사용 예:
+//   const StateTreeCopyRules::Decision decision = StateTreeCopyRules::Decide(types, from, to);
+//   if (!decision.compatible) { /* Error: properties are incompatible */ }
+class StateTreeCopyRules {
+public:
+    // 끝 값 하나의 형식 정보다(ValueLocation에서 옮긴다 — enum은 underlying을 부르는 쪽이 채운다).
+    struct EndType {
+        ValueKind kind = ValueKind::Opaque;
+        TypeId target{};
+        ValueKind elementKind = ValueKind::Opaque;
+        TypeId elementTarget{};
+        ValueKind keyKind = ValueKind::Opaque;
+        TypeId keyTarget{};
+        uint32 elementCount = 0;
+        // Enum 끝 값의 underlying 종류다(그 밖은 Opaque).
+        ValueKind underlying = ValueKind::Opaque;
+        // Array<Enum> 끝 값 원소의 underlying 종류다(그 밖은 Opaque).
+        ValueKind elementUnderlying = ValueKind::Opaque;
+        bool bit = false;
+        bool whole = false;
+    };
+
+    struct Decision {
+        bool compatible = false;
+        StateTreeCopyKind kind = StateTreeCopyKind::Plain;
+        ValueKind promoteFrom = ValueKind::Opaque;
+        ValueKind promoteTo = ValueKind::Opaque;
+    };
+
+    // from → to 복사를 판정한다. 참조 파생(Weak·Soft)은 types에서 형식을 열어 본다(열지 못하면
+    // 호환되지 않는다).
+    static Decision Decide(TypeRegistry& types, const EndType& from, const EndType& to) noexcept;
+
+    // 수 승격 표의 쌍인지다(Bool·UInt8·Int32·UInt32·Int64·Float32·Float64 — 7.7절).
+    static bool CanPromote(ValueKind from, ValueKind to) noexcept;
+
+    // source 대상 형식의 참조가 target 대상 형식의 참조 자리에 들어갈 수 있는지다(빈 target =
+    // Object — 모두 받는다).
+    static bool ReferenceDerives(TypeRegistry& types, TypeId source, TypeId target) noexcept;
+};
+
+} // namespace rocks
