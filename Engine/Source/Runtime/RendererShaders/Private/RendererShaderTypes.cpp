@@ -11,6 +11,8 @@
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 
+#include "FsrShaderTypeDescs.h"
+
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
 namespace rocks::render {
@@ -2407,7 +2409,19 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &VolumetricFogFinalIntegrationComputeDesc,
     &SimpleElementVertexDesc,
     &SimpleElementPixelDesc,
-    &SimpleElementCompositePixelDesc};
+    &SimpleElementCompositePixelDesc,
+    // FSR 3.1 업스케일러(50.6절 UP2b)다.
+    &fsr::PrepareMotionComputeDesc,
+    &fsr::PrepareInputsComputeDesc,
+    &fsr::LumaPyramidComputeDesc,
+    &fsr::ShadingChangePyramidComputeDesc,
+    &fsr::ShadingChangeComputeDesc,
+    &fsr::PrepareReactivityComputeDesc,
+    &fsr::LumaInstabilityComputeDesc,
+    &fsr::AccumulateComputeDesc,
+    &fsr::RcasComputeDesc,
+    &fsr::GenerateReactiveComputeDesc,
+};
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {
     shader::MakeMaterialVertexInputType(StaticMeshVertexInputName, StaticMeshVertexInputSource,

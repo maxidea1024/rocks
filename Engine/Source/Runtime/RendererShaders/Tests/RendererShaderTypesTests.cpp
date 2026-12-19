@@ -109,8 +109,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // CS(머티리얼)· 격자 만들기 엔진 CS 넷·격자 그림자 맵 엔진 CS(47.5f절 HV7b1)가 더해졌다.
     // majorant 격자 엔진 CS 셋·격자 디버그 보기 엔진 CS(47.5f절 HV7b2)가 더해졌다. sparse volume
     // texture tile 올리기·page table 갱신 엔진 CS(48.8절 SVT2)가 더해졌다. SVT 표본 대조 엔진
-    // CS(48.10절 SVT4b)가 더해졌다.
-    REQUIRE(types.Size() == 195);
+    // CS(48.10절 SVT4b)가 더해졌다. FSR 업스케일러 엔진 CS 열(50.6절 UP2b)이 더해졌다.
+    REQUIRE(types.Size() == 205);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -375,6 +375,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                   (forwardPlusOnly(type) ? shader::ShaderRenderPathForwardPlus : 0u));
         }
     }
+
     const StringView engineTypes[] = {"DepthPositionOnlyVertex", "VelocityPositionOnlyVertex",
                                       "VelocityPositionOnlyPixel"};
     // 그림자 depth(26.6절 RS3b): 머티리얼 둘·엔진 메시 pass 둘, 파라미터는 메시 pass 넷 +
@@ -397,6 +398,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(type->flags == shader::ShaderTypeVertexInputAxis && type->shouldCompile != nullptr);
         CHECK(type->parameterLayouts.Size() == 5 && type->renderPaths == 0);
     }
+
     // HZB 생성 CS(22.9.1절)는 정점 입력 축이 없는 엔진 compute 타입이고 퍼뮤테이션 HZB_FORMAT은
     // GLES에서 R32f만 남긴다.
     const shader::ShaderTypeDesc* hzb = FindType("HzbBuildCompute");
@@ -446,11 +448,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 
     // 엔진 열거에는 엔진 메시 타입 셋 × StaticMesh, HZB CS의 퍼뮤테이션(D3D12 둘, GLES는 R32f
     // 하나), light grid CS 넷, 인스턴스 culling CS 넷, height fog PS 하나가 나온다(머티리얼 타입은
-    // 묶음마다 — SSD88).
+    // 묶음마다 — SSD88). FSR CS 열(50.6절 UP2b — accumulate는 선명화 퍼뮤테이션 둘)은 GLES에서
+    // 빠진다.
     const struct {
         const char* format;
         usize hzbPermutations;
-    } enumerations[] = {{"D3D12_SM6", 2}, {"GLES31_PC", 1}};
+        usize fsrCombinations;
+    } enumerations[] = {{"D3D12_SM6", 2, 11}, {"GLES31_PC", 1, 0}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -526,7 +530,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                     TranslucentHoldoutTypeCount + MsaaPassCombinationCount +
                     RectLightAtlasTypeCount + LightProfileAtlasTypeCount + VoxelizeTypeCount +
                     LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
-                    VolumetricCloudTypeCount);
+                    VolumetricCloudTypeCount + expected.fsrCombinations);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -1359,10 +1363,8 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
         return;
     }
 
-    char engine[manager_test::ManagerPathBytes];
-    REQUIRE(shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine)));
     shader::ShaderSourceTree tree(allocator);
-    REQUIRE(tree.Mount("/Engine", StringView(engine)));
+    REQUIRE(shader_source_test::MountRepositoryEngineShaders(tree));
     manager_test::KeyEnv keys;
     REQUIRE(keys.registered);
 

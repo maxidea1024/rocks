@@ -1,0 +1,49 @@
+// FSR reactive 생성 CS다(엔진 셰이더 타입 FsrGenerateReactiveCompute — Docs/Design/Renderer 50.6절 UP2d, FidelityFX
+// ffx_fsr3upscaler_autogen_reactive_pass.hlsl(MIT)을 Rocks 이름으로 옮겼다). 반투명 전 장면 색(fsrOpaqueOnly)과 이번
+// 장면 색의 차이에 배율을 곱하고, 문턱 표지가 있으면 문턱 미만은 0·이상은 binary 값으로 R8 reactive mask에 쓴다.
+// 둘 다 render 크기·원점이다. 8×8 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FsrUpscalerConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FsrGenerateReactiveConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FsrGenerateReactiveParameters.rsh"
+
+#define FSR3UPSCALER_BIND_SRV_INPUT_OPAQUE_ONLY
+#define FSR3UPSCALER_BIND_SRV_INPUT_COLOR
+#define FSR3UPSCALER_BIND_CB_FSR3UPSCALER
+#define FSR3UPSCALER_BIND_CB_REACTIVE
+
+#include "/Engine/Private/PostProcess/Fsr/FsrUpscalerCallbacks.rsh"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_common.h"
+
+[numthreads(8, 8, 1)]
+void FsrGenerateReactiveCompute(uint2 groupId : SV_GroupID, uint2 groupThreadId : SV_GroupThreadID) {
+    const uint2 pixel = groupId * uint2(8, 8) + groupThreadId;
+    // render 크기 밖은 쓰지 않는다(D3D는 텍스처 밖 쓰기를 버리지만 Vulkan·GL은 정의되지 않는다).
+    if (any(int2(pixel) >= RenderSize())) {
+        return;
+    }
+
+    float3 colorPreAlpha = LoadOpaqueOnly(FFX_MIN16_I2(pixel)).rgb;
+    float3 colorPostAlpha = LoadInputColor(pixel).rgb;
+    const uint flags = GenReactiveFlags();
+    if ((flags & FFX_FSR3UPSCALER_AUTOREACTIVEFLAGS_APPLY_TONEMAP) != 0u) {
+        colorPreAlpha = Tonemap(colorPreAlpha);
+        colorPostAlpha = Tonemap(colorPostAlpha);
+    }
+
+    if ((flags & FFX_FSR3UPSCALER_AUTOREACTIVEFLAGS_APPLY_INVERSETONEMAP) != 0u) {
+        colorPreAlpha = InverseTonemap(colorPreAlpha);
+        colorPostAlpha = InverseTonemap(colorPostAlpha);
+    }
+
+    const float3 delta = abs(colorPostAlpha - colorPreAlpha);
+    float reactive = (flags & FFX_FSR3UPSCALER_AUTOREACTIVEFLAGS_USE_COMPONENTS_MAX) != 0u
+                         ? max(delta.x, max(delta.y, delta.z))
+                         : length(delta);
+    reactive *= GenReactiveScale();
+    if ((flags & FFX_FSR3UPSCALER_AUTOREACTIVEFLAGS_APPLY_THRESHOLD) != 0u) {
+        reactive = reactive < GenReactiveThreshold() ? 0.0 : GenReactiveBinaryValue();
+    }
+
+    fsrAutoReactiveTarget[pixel] = reactive;
+}

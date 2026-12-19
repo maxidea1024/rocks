@@ -143,3 +143,4 @@
 - 개정 76(2026-12-09): 12.2절 셰이더 타입 표지 `ShaderTypeDomainSpecific`(한 머티리얼 영역 전용 머티리얼 타입 — 엔진 기본 머티리얼 완결 검사 EC3에서 뺀다, Renderer 30.5절 개정 136 deferred decal PS).
 - 개정 137(2026-12-15): 16.3절 SP-AS6 계약 — `ShaderProvider::BundleProvision`·`BundleProvisionGeneration`, `MaterialBundleProvision`(MaterialSystem 11.6절 MDS-3 세부).
 - 개정 84(2026-12-19): 3절·11.1절 SC2·12.2절 — 가상 루트 `/ThirdParty/<이름>`(엔진이 `Engine/Source/ThirdParty`에 들인 외부 셰이더 원문, 엔진 소속, `.h` 허용, include 대상만). 엔진 셰이더 mount 세 곳과 감시 재컴파일이 공용 표 `EngineThirdPartyShaderDirectories`를 함께 mount한다(Renderer 50.6절 UP2a — FidelityFX FSR).
+- 개정 85(2026-12-20): 7.2절 1항·16.2절 SH3 — storage image 형식 태그 `ShaderImageR8`(`r8`, unorm 8 bit 한 채널)과 UAV 서술자 `ShaderGloballyCoherentRWTexture2D<원소, 형식>`(생성 선언 `ROCKS_IMAGE_FORMAT(<형식>) globallycoherent RWTexture2D<T>`). 워커의 형식 지정 검사가 형식 지정과 타입 사이의 `globallycoherent`를 건너뛴다(Renderer 50.6절 UP2b — FidelityFX FSR 누적 R8 자원과 SPD 마지막 group이 읽는 mip·원자 계수).
