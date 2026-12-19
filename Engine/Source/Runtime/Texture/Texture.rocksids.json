@@ -3,6 +3,300 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AnimatedSparseVolumeTexture::previewFrameIndex",
+      "id": "be6793fd31e34708b9d9c4b1e8600587",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::addressX",
+      "id": "699b69a6c98543fab390f09bdd809cee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::addressY",
+      "id": "437eff89bd5b4e4baf5b5cb182730b17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::addressZ",
+      "id": "b0fce5724ae544349c00b771d1dccdf5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::fallbackA",
+      "id": "0c0ec21b29254ce794662a14b519d967",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::fallbackB",
+      "id": "9910eed27758449bb0669c9cb0c03ffc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::formatA",
+      "id": "6801a02108d04fbdaab85f3c6ab5c046",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::formatB",
+      "id": "d80ddb2493754cf5bf96f4c731462b12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::frames",
+      "id": "d8314246bd2a4b6e83cd123236187c3a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::mipCount",
+      "id": "f4de73643f2c4ada89e22db6cd387242",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::prefetchFrameCount",
+      "id": "be3a958ea17d4ca28da485791e3ab73e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::prefetchPercentageBias",
+      "id": "eddd4173f686488d9d1afea326c661ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::prefetchPercentageStepSize",
+      "id": "a183985f6fcb4d4a9d84db9f7ddbe6e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::streamingPoolSizeFactor",
+      "id": "9e8d34bc01bf4158a59176d308837d23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::volumeResolution",
+      "id": "62fe31e7c12440cda6067c7cf2feba4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrameData::header",
+      "id": "269615a015394569b7cec4c15cb18f42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrameData::mipCount",
+      "id": "f58267b24d304095a6f20b5e92ba42e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrameData::rootData",
+      "id": "cca4df3e4c3a451f889a8045917719ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrameData::streamableBytes",
+      "id": "bcb793456bff40dcbec9399d000ed08e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrameData::streamableMips",
+      "id": "99f801eb8f7649df8f7af95538a7fb10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrameData::streaming",
+      "id": "d86d0d43ba6b47ce88a762abe094f788",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrameData::topology",
+      "id": "d9887939212e46c98bac43c1db3de5e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrameData::transform",
+      "id": "7f1ef2e70bf547eb9bcba6aa5ff245d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureHeader::fallbackA",
+      "id": "7b0e1e7c71ec40bdb6437f39e461b941",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureHeader::fallbackB",
+      "id": "d870d5833fd24e01aff15b03213ae837",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureHeader::formatA",
+      "id": "8bfd603fc6274e3e9b79725d1cf1bee3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureHeader::formatB",
+      "id": "c855d249e8af4f928ec1f194daf5426d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureHeader::pageTableAabbMax",
+      "id": "4533566563cd40f48cc689a8b6beced5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureHeader::pageTableAabbMin",
+      "id": "b6f5e2f6b3cc4a61a86ebb549878215f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureHeader::pageTableResolution",
+      "id": "419d605f07cc45139399ab2450fe8d5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureHeader::virtualAabbMax",
+      "id": "9c299cfe2d8346b4862d92ff63e8e259",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureHeader::virtualAabbMin",
+      "id": "a9c000fe2e3a4b05b113de08d9c84f72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureHeader::virtualResolution",
+      "id": "fdd36ff1d79c48d6bc1d8636c142facf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureMipPages::pageCount",
+      "id": "5b5a7de59de54196bddef0d2a4b3ce86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureMipPages::pageOffset",
+      "id": "bee34ffb0641453e870ecefd794db7fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexturePageTopology::mips",
+      "id": "ed7509347ec342ac8033d5aa6a6c4d9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexturePageTopology::pageCoords",
+      "id": "3cc3ae4243bd49719f09ea3ba9174bbd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexturePageTopology::parentIndices",
+      "id": "e36779fed49a40f0a46bc413f91a15f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexturePageTopology::tileIndices",
+      "id": "ecf1be4e3da84caa8f6bfa8420b6b9c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureTileStreaming::firstStreamingTile",
+      "id": "59359d68a8a74bc087f69817cf24be53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureTileStreaming::tileDataOffsets",
+      "id": "42777de7059e46ecaf4d6c3362927aff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureTileStreaming::voxelCountsA",
+      "id": "6531f6187c374ce0ba5e3cab251f4d91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Texture2D::addressX",
       "id": "3d6b6cfa2a8d45ebbf51121c1bdee435",
       "aliases": [],
@@ -1489,6 +1783,62 @@
       "kind": "field",
       "name": "rocks::VolumeTexture::source2DTileSizeY",
       "id": "94c69ad1e6504f94ab7516ac20fffeaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimatedSparseVolumeTexture",
+      "id": "43842df8745a40c0bcf0052bf8565c4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeTexture",
+      "id": "70d45c45188347afaebe71abb2466d1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeTextureFrameData",
+      "id": "77f1b5848dea43dcb887d7154de6afa3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeTextureHeader",
+      "id": "892c414b97de44458ea2576f558940b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeTextureMipPages",
+      "id": "7e2d0cccae9e4146aa88b7aed90e85c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeTexturePageTopology",
+      "id": "6cc500da0056431ab2f50b645829dcb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeTextureTileStreaming",
+      "id": "c695e95898e6477a99b3261f15078048",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticSparseVolumeTexture",
+      "id": "d9ff3dbfdc15482b9cc233745aa2aba7",
       "aliases": [],
       "retired": false
     },
