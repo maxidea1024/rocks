@@ -114,7 +114,14 @@ material::IrValueId PropagateBakeMaterialReach(Span<const material::IrValue> val
             continue;
         }
 
-        if (stopAtInterpolate && value.op == material::IrOp::Interpolate) {
+        // 픽셀 닿음은 Interpolate에서 멈추지만 피연산자 수·번호 검사는 그대로 한다(14.9.1절 범위
+        // 검사).
+        const bool stop = stopAtInterpolate && value.op == material::IrOp::Interpolate;
+        if (stop && value.operandCount != 1) {
+            if (violation == material::NoIrValue) {
+                violation = id;
+            }
+
             continue;
         }
 
@@ -128,28 +135,32 @@ material::IrValueId PropagateBakeMaterialReach(Span<const material::IrValue> val
                 continue;
             }
 
-            marks[operand] = 1;
+            if (!stop) {
+                marks[operand] = 1;
+            }
         }
     }
 
     return violation;
 }
 
-bool ReachesBakeMaterialContext(Span<const material::IrValue> values, Span<const uint8> marks,
-                                uint32 context) noexcept {
+material::IrValueId FindReachedBakeMaterialContext(Span<const material::IrValue> values,
+                                                   Span<const uint8> marks,
+                                                   uint32 context) noexcept {
     for (usize index = 0; index < values.Size(); ++index) {
         const material::IrValue& value = values[index];
         if (marks[index] != 0 && value.op == material::IrOp::Extern &&
             value.immediate[0] == context) {
-            return true;
+            return static_cast<material::IrValueId>(index);
         }
     }
 
-    return false;
+    return material::NoIrValue;
 }
 
 void MarkBakeMaterialVertexRoots(Span<const material::IrValue> values, Span<const uint8> pixel,
                                  const BakeMaterialStageResults& results, uint32 texCoordContext,
+                                 BakeMaterialTexCoordSource texCoordSource,
                                  Span<uint8> vertex) noexcept {
     namespace reach = bake_material_stage_reach;
     for (usize index = 0; index < values.Size(); ++index) {
@@ -164,7 +175,9 @@ void MarkBakeMaterialVertexRoots(Span<const material::IrValue> values, Span<cons
             continue;
         }
 
-        if (value.op != material::IrOp::Extern || value.immediate[0] != texCoordContext) {
+        // Supply면 픽셀 TexCoord는 공급이라 CustomizedUv 결과를 읽지 않는다.
+        if (texCoordSource != BakeMaterialTexCoordSource::Interpolated ||
+            value.op != material::IrOp::Extern || value.immediate[0] != texCoordContext) {
             continue;
         }
 

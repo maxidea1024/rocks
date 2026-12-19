@@ -227,6 +227,27 @@ TEST(BakeMaterialNoise_AllFunctionsDeterministic) {
     (void)FunctionVoronoi;
 }
 
+// tiling 크기 0: frac(v / 0)이 NaN이라 칸 seed는 고정값 0이다(14.9.2절 — 어느 위치든 (0, 0, 0) 칸,
+// WARP 대조에서는 뺀다). ALU 함수도 같은 입력에 같은 bit다.
+TEST(BakeMaterialNoise_TilingSizeZero) {
+    uint32 hash[3] = {};
+    ReferencePcg16(0, 0, 0, hash);
+    const NoiseFloat3 positions[] = {{5.5f, 1.0f, 2.0f}, {-3.25f, 0.0f, 7.0f}};
+    for (const NoiseFloat3& position : positions) {
+        const NoiseFloat4 result = BakeMaterialVectorNoise(position, 1, 0, true, 0.0f);
+        CHECK(result.x == static_cast<float>(hash[0]) / 65535.0f);
+        CHECK(result.y == static_cast<float>(hash[1]) / 65535.0f);
+        CHECK(result.z == static_cast<float>(hash[2]) / 65535.0f);
+        CHECK(result.w == 1.0f);
+    }
+
+    BakeMaterialNoiseSettings settings = Settings(FunctionGradientAlu);
+    settings.tiling = true;
+    settings.repeatSize = 0.0f;
+    const float first = BakeMaterialNoise(positions[0], 0.0f, settings);
+    CHECK(Bits(first) == Bits(BakeMaterialNoise(positions[0], 0.0f, settings)));
+}
+
 // Double 위치는 tile 안 오프셋으로 낮춘 float 판과 같다(작은 값은 tile 0 — 그대로).
 TEST(BakeMaterialNoise_DoublePositionLowersToTile) {
     const BakeMaterialNoiseSettings settings = Settings(FunctionGradientAlu);

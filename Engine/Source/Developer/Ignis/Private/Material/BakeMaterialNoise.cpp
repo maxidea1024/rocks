@@ -88,15 +88,6 @@ NoiseFloat3 TileWrap(NoiseFloat3 v, bool tiling, float repeatSize) noexcept {
     return tiling ? Frac(v / repeatSize) * repeatSize : v;
 }
 
-// :56–59 UE PerlinRamp(w 성분은 결과에 쓰지 않는다).
-float PerlinRamp(float t) noexcept {
-    return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
-}
-
-NoiseFloat3 PerlinRamp(NoiseFloat3 t) noexcept {
-    return {PerlinRamp(t.x), PerlinRamp(t.y), PerlinRamp(t.z)};
-}
-
 // :62–67 UE MGradient의 기여(w)다.
 float GradientContribution(int32 seed, NoiseFloat3 offset) noexcept {
     const uint32 rand = Rand3DPcg16(seed, 0, 0).x;
@@ -161,7 +152,7 @@ float Value3D(NoiseFloat3 v, bool tiling, float repeatSize) noexcept {
     const NoiseFloat3 fv = Seeds(v, tiling, repeatSize, seeds);
     float values[CornerCount];
     for (uint32 corner = 0; corner < CornerCount; ++corner) {
-        values[corner] = RandBbs(seeds[corner]) * 2.0f - 1.0f;
+        values[corner] = ToSigned(RandBbs(seeds[corner]));
     }
 
     return Trilinear(values, PerlinRamp(fv));
@@ -169,7 +160,7 @@ float Value3D(NoiseFloat3 v, bool tiling, float repeatSize) noexcept {
 
 // :143–157 UE VoronoiCornerSample.
 NoiseFloat3 VoronoiCorner(NoiseFloat3 position, int32 quality) noexcept {
-    const NoiseFloat3 noise = ToFloat(Rand3DPcg16(position)) / Pcg16Max - 0.5f;
+    const NoiseFloat3 noise = ToFloat(Rand3DPcg16(position)) / Pcg16Max - NoiseHalf;
     if (quality <= 2) {
         return Normalize(noise) * VoronoiJitterLow;
     }
@@ -210,9 +201,9 @@ NoiseFloat4 VoronoiVisit(NoiseFloat4 minimum, NoiseFloat3 cell, NoiseFloat3 frac
 NoiseFloat4 Voronoi3D(NoiseFloat3 v, int32 quality, bool tiling, float repeatSize,
                       bool distanceOnly) noexcept {
     const NoiseFloat3 fv = Frac(v);
-    const NoiseFloat3 fv2 = Frac(v + 0.5f);
+    const NoiseFloat3 fv2 = Frac(v + NoiseHalf);
     const NoiseFloat3 iv = Floor(v);
-    const NoiseFloat3 iv2 = Floor(v + 0.5f);
+    const NoiseFloat3 iv2 = Floor(v + NoiseHalf);
     NoiseFloat4 minimum = {0.0f, 0.0f, 0.0f, VoronoiStartDistance};
     constexpr int32 WideLow = -1;
     constexpr int32 WideHigh = 1;
@@ -280,6 +271,10 @@ constexpr float SimplexUnskewDivisor = 6.0f;
 constexpr float SimplexSixth = static_cast<float>(1.0 / 6.0);
 constexpr float SimplexThird = static_cast<float>(1.0 / 3.0);
 constexpr float SimplexHalf = 0.5f;
+// :248·:257 거리 제곱의 곱(saturate(2 · dot(f, f)))이다.
+constexpr float SimplexDistanceScale = 2.0f;
+// :272 꼭짓점 seed 격자의 곱이다(6 · corner + 0.5).
+constexpr float JacobianSeedScale = 6.0f;
 
 // HLSL step(edge, x) = x < edge ? 0 : 1.
 float Step(float edge, float x) noexcept {
@@ -308,7 +303,7 @@ NoiseFloat4 SimplexSmooth(const NoiseFloat3 (&f)[SimplexCornerCount]) noexcept {
     constexpr float Constant3 = 3.0f * SimplexScale;
     float result[SimplexCornerCount];
     for (uint32 corner = 0; corner < SimplexCornerCount; ++corner) {
-        const float s = EvalSaturate(2.0f * Dot(f[corner], f[corner]));
+        const float s = EvalSaturate(SimplexDistanceScale * Dot(f[corner], f[corner]));
         result[corner] = Constant1 + s * (ConstantMinus3 + s * (Constant3 - s * SimplexScale));
     }
 
@@ -323,7 +318,7 @@ void SimplexDSmooth(const NoiseFloat3 (&f)[SimplexCornerCount], NoiseFloat4 (&ro
     constexpr float Twelve = 12.0f;
     float s[SimplexCornerCount];
     for (uint32 corner = 0; corner < SimplexCornerCount; ++corner) {
-        const float raw = EvalSaturate(2.0f * Dot(f[corner], f[corner]));
+        const float raw = EvalSaturate(SimplexDistanceScale * Dot(f[corner], f[corner]));
         s[corner] = ConstantMinus12 + raw * (Constant24 - raw * Twelve * SimplexScale);
     }
 
@@ -368,8 +363,8 @@ void JacobianSimplex(NoiseFloat3 v, bool tiling, float repeatSize,
     float contributions[3][SimplexCornerCount];
     for (uint32 corner = 0; corner < SimplexCornerCount; ++corner) {
         fv[corner] = v - t.corners[corner];
-        const NoiseUInt3 rand =
-            Rand3DPcg16(Floor(TileWrap(6.0f * t.corners[corner] + 0.5f, tiling, repeatSize)));
+        const NoiseUInt3 rand = Rand3DPcg16(
+            Floor(TileWrap(JacobianSeedScale * t.corners[corner] + NoiseHalf, tiling, repeatSize)));
         gradients[0][corner] = GradientDirection(rand.x);
         gradients[1][corner] = GradientDirection(rand.y);
         gradients[2][corner] = GradientDirection(rand.z);
@@ -404,7 +399,7 @@ float Noise3D(int32 function, NoiseFloat3 position, int32 quality, bool tiling,
     case 4:
         return Value3D(position, tiling, repeatSize);
     case 5:
-        return Voronoi3D(position, quality, tiling, repeatSize, true).w * 2.0f - 1.0f;
+        return ToSigned(Voronoi3D(position, quality, tiling, repeatSize, true).w);
     default:
         return 0.0f;
     }
@@ -437,7 +432,7 @@ float BakeMaterialNoise(NoiseFloat3 position, float filterWidth,
     }
 
     if (!settings.turbulence) {
-        result = result * 0.5f + 0.5f;
+        result = ToUnsigned(result);
     }
 
     return EvalLerp(settings.outputMin, settings.outputMax, result);
@@ -450,7 +445,7 @@ float BakeMaterialNoiseDouble(const material::MaterialDoubleParts (&position)[3]
     for (uint32 component = 0; component < 3; ++component) {
         const material::MaterialDoubleParts& part = position[component];
         const float tile = bake_material::EvalFloor(
-            part.tile + (part.offset * bake_material::EvalDoubleTileSizeRcp + 0.5f));
+            part.tile + (part.offset * bake_material::EvalDoubleTileSizeRcp + NoiseHalf));
         local[component] = (part.tile - tile) * bake_material::EvalDoubleTileSize + part.offset;
     }
 

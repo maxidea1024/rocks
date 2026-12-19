@@ -37,14 +37,26 @@ Result<void> OpInterpolate(const BakeMaterialEvalContext& context, const materia
                            BakeMaterialSlot out) noexcept {
     // 피연산자는 정점 단계 값이라 픽셀 단계에서는 계산하지 않는다(평가기가 쌓지 않는다). 꼭짓점
     // 칸이 없으면 계약 위반이다(정점 단계 안의 Interpolate — 번역기 StageViolation).
-    if (context.stage == nullptr || context.stage->vertexStage || context.stage->cornerCount == 0) {
+    const BakeMaterialStageState* stage = context.stage;
+    if (stage == nullptr || stage->vertexStage || stage->cornerCount == 0 ||
+        value.operandCount != 1) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 피연산자가 정점 루트가 아니면(꼭짓점 칸 없음) 계약 위반이다(Prepare가 막지만 읽기 전에 한 번
+    // 더 본다).
+    const material::IrValueId root = value.operands[0];
+    for (uint32 corner = 0; corner < stage->cornerCount; ++corner) {
+        if (root >= stage->corners[corner].Size() ||
+            stage->corners[corner][root].words == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     const uint32 elements = EvalElements(value.type);
     const uint32 lanes = context.Lanes(out);
     for (uint32 lane = 0; lane < lanes; ++lane) {
-        EvalInterpolateLane(context, value.operands[0], lane, elements, out.Lane(lane));
+        EvalInterpolateLane(context, root, lane, elements, out.Lane(lane));
     }
 
     return Result<void>::Success();

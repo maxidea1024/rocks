@@ -24,7 +24,8 @@ class IrModule;
 //   if (auto found = FindBakeMaterialStageResults(module, results); !found) { ... }
 //   // pixel에 저장 루트를 표시한 뒤
 //   if (PropagateBakeMaterialReach(values, pixel, true) != NoIrValue) { /* 계약 위반 */ }
-//   MarkBakeMaterialVertexRoots(values, pixel, results, TexCoordContextIndex(), vertex);
+//   MarkBakeMaterialVertexRoots(values, pixel, results, TexCoordContextIndex(),
+//                               BakeMaterialTexCoordSource::Interpolated, vertex);
 //   PropagateBakeMaterialReach(values, vertex, false);
 namespace rocks::bake_material {
 
@@ -45,22 +46,25 @@ Result<void> FindBakeMaterialStageResults(const material::IrModule& module,
                                           BakeMaterialStageResults& out) noexcept;
 
 // marks의 표시(0이 아니면 닿음)를 피연산자로 퍼뜨린다. 피연산자는 값보다 앞 번호라(IrModule 6.6절)
-// 뒤에서부터 한 번이다. stopAtInterpolate면 Interpolate의 피연산자로 넘지 않는다(픽셀 닿음).
-// 반환은 계약 위반(피연산자 수 초과·값보다 앞 번호가 아닌 피연산자)인 첫 값 번호다(뒤 번호부터 —
-// 없으면 NoIrValue). 위반 값의 피연산자는 퍼뜨리지 않고 나머지는 계속 퍼뜨린다.
+// 뒤에서부터 한 번이다. stopAtInterpolate면 Interpolate의 피연산자로 넘지 않는다(픽셀 닿음 —
+// 피연산자 검사는 한다). 반환은 계약 위반(피연산자 수 초과·값보다 앞 번호가 아닌
+// 피연산자·피연산자가 하나가 아닌 Interpolate)인 첫 값 번호다(뒤 번호부터 — 없으면 NoIrValue). 위반
+// 값의 피연산자는 퍼뜨리지 않고 나머지는 계속 퍼뜨린다.
 material::IrValueId PropagateBakeMaterialReach(Span<const material::IrValue> values,
                                                Span<uint8> marks, bool stopAtInterpolate) noexcept;
 
-// 닿음 marks에 번호 context의 문맥 값(Extern)이 있는가다(PixelNormal이 닿는가 — Normal 결과를
-// 더한다).
-bool ReachesBakeMaterialContext(Span<const material::IrValue> values, Span<const uint8> marks,
-                                uint32 context) noexcept;
+// 닿음 marks 안에서 번호 context인 첫 문맥 값(Extern)의 번호다(없으면 NoIrValue — PixelNormal이
+// 닿으면 Normal 결과를 더한다).
+material::IrValueId FindReachedBakeMaterialContext(Span<const material::IrValue> values,
+                                                   Span<const uint8> marks,
+                                                   uint32 context) noexcept;
 
 // 픽셀 닿음 pixel에서 정점 루트를 vertex에 표시한다: 닿은 Interpolate의 피연산자와, TexCoord
 // Extern(번호 texCoordContext)이 읽는 CustomizedUv 결과(채널이 상수 k면 그 결과, 상수가 아니면
-// 모두).
+// 모두). texCoordSource가 Supply면 픽셀 TexCoord가 결과를 읽지 않으므로 Interpolate 피연산자만이다.
 void MarkBakeMaterialVertexRoots(Span<const material::IrValue> values, Span<const uint8> pixel,
                                  const BakeMaterialStageResults& results, uint32 texCoordContext,
+                                 BakeMaterialTexCoordSource texCoordSource,
                                  Span<uint8> vertex) noexcept;
 
 } // namespace rocks::bake_material

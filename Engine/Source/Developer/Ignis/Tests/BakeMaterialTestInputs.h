@@ -101,6 +101,8 @@ public:
     uint32 parameterCalls = 0;
     uint32 collectionCalls = 0;
     uint32 profileCalls = 0;
+    // 참이면 profile 행을 id 하위 32 bit 그대로 준다(255 넘는 행 — 공급 계약 위반 시험).
+    bool unmaskedProfileRow = false;
 
     Result<void> Extern(const material::IrValue& value,
                         Span<const bake_material::BakeMaterialSlot> arguments,
@@ -181,7 +183,8 @@ public:
 
     Result<void> SubsurfaceProfile(const material::IrValue& value, uint32& row) noexcept override {
         ++profileCalls;
-        row = static_cast<uint32>(value.immediate[1] & ProfileRowMask);
+        row = static_cast<uint32>(unmaskedProfileRow ? value.immediate[1]
+                                                     : value.immediate[1] & ProfileRowMask);
         return Result<void>::Success();
     }
 

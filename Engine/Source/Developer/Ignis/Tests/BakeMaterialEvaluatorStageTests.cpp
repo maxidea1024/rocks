@@ -4,6 +4,7 @@
 // 호출 셋.
 #include "../Private/Material/BakeMaterialEvalFunctions.h"
 #include "../Private/Material/BakeMaterialNoise.h"
+#include "../Private/Material/BakeMaterialStageReach.h"
 #include "BakeMaterialEvalFixture.h"
 
 #include <MaterialCompiler/MaterialIrLibrary.h>
@@ -223,10 +224,32 @@ TEST(BakeMaterialEvaluatorStage_StageContracts) {
         CHECK(f.Prepare().Error() == ErrorCode::InvalidArgument);
         CHECK(f.evaluator.FailedValue() == NoIrValue);
     }
+
+    // 픽셀 닿음은 Interpolate에서 멈춰도 피연산자 수·번호는 검사한다(표시만 하지 않는다).
+    IrValue values[2];
+    values[1].op = IrOp::Interpolate;
+    values[1].type = IrFloat(1);
+    values[1].operandCount = 1;
+    values[1].operands[0] = 0;
+    uint8 marks[2] = {0, 1};
+    CHECK(PropagateBakeMaterialReach(Span<const IrValue>(values, 2), Span<uint8>(marks, 2), true) ==
+          NoIrValue);
+    CHECK(marks[0] == 0);
+    CHECK(PropagateBakeMaterialReach(Span<const IrValue>(values, 2), Span<uint8>(marks, 2),
+                                     false) == NoIrValue);
+    CHECK(marks[0] == 1);
+    values[1].operands[0] = 1;
+    marks[0] = 0;
+    CHECK(PropagateBakeMaterialReach(Span<const IrValue>(values, 2), Span<uint8>(marks, 2), true) ==
+          1u);
+    values[1].operandCount = 0;
+    CHECK(PropagateBakeMaterialReach(Span<const IrValue>(values, 2), Span<uint8>(marks, 2), true) ==
+          1u);
 }
 
 // 픽셀 TexCoord: 칸마다 다른 채널(상수가 아님 — CustomizedUv 결과를 모두 정점 루트로), 결과가 있는
-// 채널은 보간 값, 없는 채널·8 이상은 (0, 0)이다. 하네스 선택 Supply면 공급 값이다.
+// 채널은 보간 값, 없는 채널·8 이상은 (0, 0)이다. 하네스 선택 Supply면 공급 값이고 CustomizedUv
+// 결과는 정점 루트가 아니다(정점 단계 없음 — barycentrics 없이도 평가한다).
 TEST(BakeMaterialEvaluatorStage_PixelTexCoordChannels) {
     const BakeMaterialTexCoordSource sources[] = {BakeMaterialTexCoordSource::Interpolated,
                                                   BakeMaterialTexCoordSource::Supply};
@@ -247,7 +270,8 @@ TEST(BakeMaterialEvaluatorStage_PixelTexCoordChannels) {
             f.Input("TwoSidedSign", IrFloat(1), IrFrequency::Pixel), IrScalar::UInt));
         const IrValueId outputs[] = {f.TexCoord(channel)};
         REQUIRE(f.Build(outputs));
-        REQUIRE(f.Run(BakeMaterialLanes).IsOk());
+        const bool supplied = source == BakeMaterialTexCoordSource::Supply;
+        REQUIRE(f.Run(BakeMaterialLanes, BakeMaterialBatchKind::Grid, !supplied).IsOk());
 
         for (uint32 lane = 0; lane < BakeMaterialLanes; ++lane) {
             for (uint32 component = 0; component < 2; ++component) {
@@ -265,10 +289,10 @@ TEST(BakeMaterialEvaluatorStage_PixelTexCoordChannels) {
             }
         }
 
-        // 정점 단계 TexCoord(0)는 늘 공급(꼭짓점마다)이다.
-        CHECK(f.inputs.Calls("TexCoord", 0) == 1u);
-        CHECK(f.inputs.Calls("TexCoord", NoCornerSlot) ==
-              (source == BakeMaterialTexCoordSource::Supply ? 1u : 0u));
+        // Interpolated면 정점 단계 TexCoord(0)를 꼭짓점마다 공급하고, Supply면 정점 단계가 없어
+        // 픽셀 TexCoord만 공급한다.
+        CHECK(f.inputs.Calls("TexCoord", 0) == (supplied ? 0u : 1u));
+        CHECK(f.inputs.Calls("TexCoord", NoCornerSlot) == (supplied ? 1u : 0u));
     }
 }
 
@@ -291,6 +315,9 @@ TEST(BakeMaterialEvaluatorStage_PixelNormal) {
             }
 
             f.inputs.Set("LocalPosition", position, 3, BakeMaterialLanes);
+            // 공급 PixelNormal은 다른 값이다(평가기가 공급을 부르면 값과 호출 수가 어긋난다).
+            uint32 supplied[3] = {Bits(7.0f), Bits(7.0f), Bits(7.0f)};
+            f.inputs.Set("PixelNormal", supplied, 3, 1);
             const IrValueId local = f.Input("LocalPosition", IrFloat(3), IrFrequency::Pixel);
             if (hasNormal) {
                 f.Extra(IrEntry::Normal, "Normal", local);
@@ -318,10 +345,12 @@ TEST(BakeMaterialEvaluatorStage_PixelNormal) {
         }
     }
 
-    // PixelNormal이 닿지 않으면 Normal 결과는 평가하지 않는다.
+    // PixelNormal이 닿지 않으면 Normal 결과는 평가하지 않는다(공급이 있어도 부르지 않는다).
     EvalFixture f;
     LaneFloats sign;
     sign.Install(f.inputs, [](uint32) noexcept { return 1.0f; });
+    uint32 local[3] = {Bits(1.0f), Bits(2.0f), Bits(3.0f)};
+    f.inputs.Set("LocalPosition", local, 3, 1);
     f.Extra(IrEntry::Normal, "Normal", f.Input("LocalPosition", IrFloat(3), IrFrequency::Pixel));
     const IrValueId outputs[] = {f.Input("TwoSidedSign", IrFloat(1), IrFrequency::Pixel)};
     REQUIRE(f.Build(outputs));
@@ -607,6 +636,41 @@ TEST(BakeMaterialEvaluatorStage_Library) {
         CHECK(Same(f.Value(2, lane, 0), expected.x) && Same(f.Value(2, lane, 1), expected.y) &&
               Same(f.Value(2, lane, 2), expected.z) && Same(f.Value(2, lane, 3), expected.w));
     }
+
+    // Double3 위치(LWC — 칸마다 tile·offset 두 word)는 tile 안 오프셋으로 낮춘 판과 같다. 홀수 칸은
+    // tile 1 + 큰 음수 offset이라 정규화한다.
+    EvalFixture d;
+    constexpr uint32 DoubleWords = 6;
+    constexpr float FarOffset = -2097150.0f;
+    uint32 world[BakeMaterialLanes * DoubleWords] = {};
+    for (uint32 lane = 0; lane < BakeMaterialLanes; ++lane) {
+        const float tile = static_cast<float>(lane % 2);
+        const float base = 0.37f * static_cast<float>(lane) - 3.0f;
+        const float offsets[] = {lane % 2 == 1 ? FarOffset + base : base, 1.25f,
+                                 -0.5f * static_cast<float>(lane % 5)};
+        for (uint32 component = 0; component < 3; ++component) {
+            world[lane * DoubleWords + component * 2] = Bits(component == 0 ? tile : 0.0f);
+            world[lane * DoubleWords + component * 2 + 1] = Bits(offsets[component]);
+        }
+    }
+
+    d.inputs.Set("WorldPosition", world, DoubleWords, BakeMaterialLanes);
+    const IrValueId doubleArguments[] = {d.Input("WorldPosition", IrDouble(3), IrFrequency::Pixel),
+                                         d.Float(0.25f)};
+    const IrValueId doubleOutputs[] = {d.Take(d.builder.Library(
+        static_cast<uint32>(IrLibraryFunction::Noise), noise, IrFloat(1), doubleArguments))};
+    REQUIRE(d.Build(doubleOutputs));
+    REQUIRE(d.Run(BakeMaterialLanes).IsOk());
+    for (uint32 lane = 0; lane < BakeMaterialLanes; ++lane) {
+        material::MaterialDoubleParts parts[3];
+        for (uint32 component = 0; component < 3; ++component) {
+            parts[component].tile = FloatOf(world[lane * DoubleWords + component * 2]);
+            parts[component].offset = FloatOf(world[lane * DoubleWords + component * 2 + 1]);
+        }
+
+        CHECK(Same(d.Value(0, lane),
+                   bake_material_noise::BakeMaterialNoiseDouble(parts, 0.25f, settings)));
+    }
 }
 
 // 공급 호출 셋: 파라미터(Scalar·Vector·DoubleVector — Double은 공급이 tile·offset으로 나눈다),
@@ -657,6 +721,14 @@ TEST(BakeMaterialEvaluatorStage_SupplyCalls) {
     CHECK(f.inputs.parameterCalls == 3u);
     CHECK(f.inputs.collectionCalls == 1u);
     CHECK(f.inputs.profileCalls == 1u);
+
+    // 255 넘는 profile 행은 공급 계약 위반이다(GBuffer 8 bit 칸 — 1을 넘기지 않는다).
+    EvalFixture wide;
+    wide.inputs.unmaskedProfileRow = true;
+    constexpr uint32 WideRow = 256;
+    const IrValueId profiles[] = {wide.Take(wide.builder.SubsurfaceProfile(Guid{5, WideRow}))};
+    REQUIRE(wide.Build(profiles));
+    CHECK(wide.Run(BakeMaterialLanes).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace bake_material_evaluator_stage_tests_file

@@ -46,7 +46,8 @@ public:
 
     // subsurface profile 행 번호(value.op == SubsurfaceProfile — 즉시값 [0]·[1] profile asset id,
     // null이면 머티리얼 기본 profile)를 row에 둔다. 행 규칙은 런타임 상수 프로그램과 같다(첫
-    // profile 또는 기본 행). 값은 평가기가 float(row) / 255로 만든다. 오류: 값을 낼 수 없음.
+    // profile 또는 기본 행 — 0–255). 값은 평가기가 float(row) / 255로 만든다. 오류: 값을 낼 수
+    // 없음. 255 넘는 행은 평가기가 InvalidArgument로 돌려준다.
     virtual Result<void> SubsurfaceProfile(const material::IrValue& value,
                                            uint32& row) noexcept = 0;
 };

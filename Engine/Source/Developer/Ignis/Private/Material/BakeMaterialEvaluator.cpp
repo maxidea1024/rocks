@@ -176,15 +176,8 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
 
     normalRoot_ = material::NoIrValue;
     pixelNormalValue_ = material::NoIrValue;
-    const uint32 pixelNormal = PixelNormalContextIndex();
-    for (usize id = 0; id < count; ++id) {
-        const material::IrValue& value = values_[id];
-        if (pixelReach_[id] != evaluator::Unmarked && value.op == evaluator::IrOp::Extern &&
-            value.immediate[0] == pixelNormal) {
-            pixelNormalValue_ = static_cast<material::IrValueId>(id);
-            break;
-        }
-    }
+    pixelNormalValue_ =
+        FindReachedBakeMaterialContext(values_, pixelReach_.View(), PixelNormalContextIndex());
 
     if (pixelNormalValue_ != material::NoIrValue && results_.normal != material::NoIrValue) {
         normalRoot_ = results_.normal;
@@ -198,7 +191,7 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
 
     // 정점 닿음이다. 정점 루트는 퍼뜨리기 전 표시다.
     MarkBakeMaterialVertexRoots(values_, pixelReach_.View(), results_, TexCoordContextIndex(),
-                                vertexReach_.View());
+                                options_.pixelTexCoordSource, vertexReach_.View());
     usize rootCount = 0;
     for (const uint8 mark : vertexReach_) {
         rootCount += mark != evaluator::Unmarked ? 1 : 0;
@@ -390,10 +383,11 @@ Result<void> BakeMaterialEvaluator::AllocateStageSlots() noexcept {
         signSlot_ = BakeMaterialSlot{normalWords_.Data() + evaluator::NormalWords, 1, true};
     }
 
-    // 부호 공급 호출 값이다(TwoSidedSign — Float1, 빈도 Vertex, 인자 없음).
+    // 부호 공급 호출 값이다(TwoSidedSign — Float1, 빈도 Pixel, 인자 없음). 픽셀 전용 문맥 값이라
+    // lowering이 주는 빈도와 같다(LoweringContext.cpp:604–606).
     twoSidedSign_ = material::IrValue{};
     twoSidedSign_.op = evaluator::IrOp::Extern;
-    twoSidedSign_.frequency = material::IrFrequency::Vertex;
+    twoSidedSign_.frequency = material::IrFrequency::Pixel;
     twoSidedSign_.immediate[0] = TwoSidedSignContextIndex();
 
     pendingMasks_.Clear();

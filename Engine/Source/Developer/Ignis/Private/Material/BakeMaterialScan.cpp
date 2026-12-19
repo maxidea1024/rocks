@@ -137,14 +137,16 @@ Result<void> ReachStages(const material::IrModule& module, bool normalChannel, S
     MarkUsedResults(module, normalChannel, reached, out);
     Propagate(values, reached, true, out);
     if (results.normal != material::NoIrValue &&
-        bake_material::ReachesBakeMaterialContext(values, reached,
-                                                  bake_material::PixelNormalContextIndex())) {
+        bake_material::FindReachedBakeMaterialContext(
+            values, reached, bake_material::PixelNormalContextIndex()) != material::NoIrValue) {
         reached[results.normal] = 1;
         Propagate(values, reached, true, out);
     }
 
+    // 표면 데이터 생성은 픽셀 TexCoord를 늘 보간한다(Interpolated).
     bake_material::MarkBakeMaterialVertexRoots(
-        values, reached, results, bake_material::TexCoordContextIndex(), vertex.View());
+        values, reached, results, bake_material::TexCoordContextIndex(),
+        bake_material::BakeMaterialTexCoordSource::Interpolated, vertex.View());
     Propagate(values, vertex.View(), false, out);
     for (usize index = 0; index < values.Size(); ++index) {
         if (vertex[index] == 0) {

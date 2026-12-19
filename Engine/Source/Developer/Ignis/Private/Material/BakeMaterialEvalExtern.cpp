@@ -114,10 +114,16 @@ Result<void> OpCollectionValue(const BakeMaterialEvalContext& context,
 
 Result<void> OpSubsurfaceProfile(const BakeMaterialEvalContext& context,
                                  const material::IrValue& value, BakeMaterialSlot out) noexcept {
-    // 런타임 상수 프로그램과 같은 식이다(MaterialRuntime.cpp — float(row) / 255).
+    // 런타임 상수 프로그램과 같은 식이다(MaterialRuntime.cpp — float(row) / 255). 행은 GBuffer 8
+    // bit 칸이라 255 넘는 행은 공급 계약 위반이다(조용히 1을 넘기지 않는다).
+    constexpr uint32 MaxProfileRow = 255;
     uint32 row = 0;
     if (auto supplied = context.inputs->SubsurfaceProfile(value, row); !supplied) {
         return supplied;
+    }
+
+    if (row > MaxProfileRow) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     out.Lane(0)[0] = EvalBits(static_cast<float>(row) / material::SubsurfaceProfileRowDivisor);
