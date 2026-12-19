@@ -12,6 +12,7 @@
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -33,7 +34,8 @@ constexpr uint32 InspectorFocusUser = 0;
 
 InspectorView::InspectorView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
                              ui::Platform platform) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform) {
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
+      textCulture_(allocator) {
 }
 
 InspectorView::~InspectorView() noexcept {
@@ -303,6 +305,29 @@ void InspectorView::Watch(EditDocument* document) noexcept {
 
 void InspectorView::OnRevisionChanged(const EditDocument&, uint64) noexcept {
     ScheduleReread(true);
+}
+
+void InspectorView::ApplyTextContext(const ui::UiHostServices& host) noexcept {
+    Element::ApplyTextContext(host);
+    const StringView culture = host.TextContext().Culture();
+    if (textCulture_.View() == culture) {
+        return;
+    }
+
+    const bool first = textCulture_.IsEmpty();
+    if (auto kept = textCulture_.TryAssign(culture); !kept) {
+        textCulture_.Clear();
+        Log::Warning(LogInspector,
+                     "The Inspector could not keep the interface language ({Error}); value cells "
+                     "named in that language update with the next edit",
+                     ErrorCodeName(kept.Error()));
+        return;
+    }
+
+    // 측정 중이라 바로 다시 읽지 않는다(다음 프레임).
+    if (!first) {
+        ScheduleReread(false);
+    }
 }
 
 void InspectorView::ScheduleReread(bool canRunNow) noexcept {
