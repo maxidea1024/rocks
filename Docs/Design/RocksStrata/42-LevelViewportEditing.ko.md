@@ -1,6 +1,6 @@
 ## 42. 레벨 viewport 편집(ST9c 상세 설계)
 
-상태: 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
 
@@ -207,7 +207,7 @@
   - 문턱을 넘으면 사각형이 켜지고 걸음마다 끝점을 옮긴다(view 밖은 view 안으로 자름). 켜진 뒤에는 다른 버튼을 삼킨다(왼쪽을 뗄 때까지 — UE 끌기 도구가 capture를 쥔다).
   - 뗄 때 켜져 있으면 hook `OnMarquee(EditorViewportMarquee)`, 안 켜졌으면 왼쪽 클릭이다.
   - `EditorViewportMarquee`: `start`·`end`(출력 픽셀 — 아래 좌표, 끝 포함), `modifiers`(뗄 때 값 — UE `EndDrag`가 그때 `InputState`를 본다), `orthographic`.
-- **좌표.** `EditorViewportPointer::pixel`은 창 로컬 논리 좌표다. 요청에 쓰는 출력 픽셀은 `floor(pixel × dpiScale)`를 [0, 출력 크기 − 1]로 자른 값이다(view 출력 사각형 = viewport 타깃).
+- **좌표.** `EditorViewportPointer::pixel`은 viewport 물리 픽셀이다(창 좌표 − 요소 창 사각형 왼쪽 위 — 창 좌표가 이미 DPI를 곱한 물리 픽셀이다, 개정 8에서 바로잡음). 요청에 쓰는 출력 픽셀은 `floor(pixel)`을 [0, 출력 크기 − 1]로 자른 값이다(view 출력 사각형 = viewport 타깃). 점선 칠하기는 물리 픽셀을 `dpiScale`로 나눠 요소 로컬 좌표로 바꾼다.
 - **사각형 그리기.** `EditorViewportView::OnPaint`가 장면 이미지·축 표시 위에 UE 기본(Crossing — `MarqueeSelectionMode` 기본) 그대로 흰 점선 사각형을 칠한다: 선 1 물리 픽셀, 점 12·틈 6 논리 픽셀(UE `FCanvasDashedBoxItem` `DashLength` 12·`DashGap` 6, canvas는 DPI로 나눈 단위), 꼭짓점은 왼쪽 위로 맞춤, 안쪽 채움 없음. UI 칠하기라 장면 프레임을 기다리지 않는다(STD255).
 - **hook.** `EditorViewportInteraction`에 `OnClick`·`OnMarquee`를 더하고 기본은 아무 일도 없게 둔다(에셋 viewport hook은 고치지 않아도 된다). viewport 슬롯은 하나이므로 레벨 viewport는 합성 hook `LevelViewportInteraction`(LevelEditor)을 건다: 누름·끌기·hover는 gizmo로, 클릭·사각형은 picking으로 보낸다.
 
@@ -275,3 +275,4 @@
 | 5 | 2026-12-19 | 구현 리뷰 2차: 42.8절 4 시작 크기 0 축은 UE Offset 방식, 변환 불가 actor는 시작 때 뺌, 항등 걸음은 위치 셈 안 함, 최소 크기 부호는 값의 것, 5 창 자리 모르는 왼쪽 누름은 삼킴, 42.7절 8(최소 크기는 Rocks 차이) |
 | 6 | 2026-12-19 | 사각형 선택(사용자 보고 — 계획에서 빠졌던 기본 조작): 42.1절 6 UE 확인, STD254, SP-RN2a 사각형 요청, ST9c1에 포함, 42.6절 시험, 42.7절 9(직교 판정 차이). 렌더에 SP-RN2a·b 최우선 요청 |
 | 7 | 2026-12-19 | ST9c1 상세(42.9절): UE 값(클릭 문턱·더블클릭·hit proxy 고르기·외곽선 색인), 입력 판정(`OnClick`·`OnMarquee`), 요청·결과 길(공급자 `CollectEditorPicks`·`OnEditorPickResult`, readback 번호마다 결과 — 렌더 49장), 클릭·사각형 규칙 표, `Select` 제목 인자(18장 개정 23), 외곽선 flag, 시험. STD255–STD258, STD254 테두리는 UI 칠하기로. 42.1절 4의 낡은 42.9절 참조 정정. 리뷰 반영: UE 5.8 기본은 ITF 경로라 42.1절 1·6을 고쳐 씀(끌기 문턱 2 px·카메라는 문턱 뒤·카메라 움직인 누름은 클릭 아님·수정키는 뗄 때·Crossing 점선·제목 "Clicking on Elements"·직교 Ctrl이 Shift보다 먼저), 커서 잠금 아래 끌기 거리는 delta 합, 사각형 후보 중 다른 버튼, 합성 hook, 출력 픽셀 변환, 자른 영역 가운데, 도착 순 적용, 외곽선 표시 유지(렌더 답), 42.7절 1 바꿈·10–12 |
+| 8 | 2026-12-19 | 42.9절 2 좌표: `EditorViewportPointer::pixel`은 viewport 물리 픽셀(창 좌표가 물리 픽셀 — `Geometry` layout이 DPI를 곱한다), 출력 픽셀은 `floor(pixel)`, 점선은 `dpiScale`로 나눠 로컬로 |
