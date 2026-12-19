@@ -361,6 +361,8 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
             skipped = "waiting for a restore decision on its previous autosave";
         } else if (info.readOnly) {
             skipped = "read-only";
+        } else if (info.writeProtected) {
+            skipped = "write-protected content";
         } else if (!info.unresolved.IsEmpty()) {
             skipped = "missing an import target";
         } else if (owner != nullptr) {

@@ -8,6 +8,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RingLogSink.h>
+#include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringBuilder.h>
 #include <Graphics/GraphicsBackendRegistry.h>
@@ -19,7 +20,9 @@
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ProjectManifestPluginCheck.h>
+#include <Platform/Atomics.h>
 #include <PlatformWindow/Window.h>
+#include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressTypes.h>
 #include <SplashScreen/SplashScreen.h>
@@ -50,11 +53,11 @@ constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
 constexpr rocks::usize SplashVersionBytes = 64;
 // 엔진 폴더 경로의 byte 상한이다(FindEngineDirectory).
 constexpr rocks::usize EngineDirectoryBytes = 4096;
-// 시작 진행 단계다(Docs/Design/SplashScreen 7.2a절). 셸이 프레임 경계를 알리지 않으므로
-// FirstFrame은 밝히지 않는다 — Content가 숨긴 주 창의 첫 그리기까지다.
+// 시작 진행 단계다(Docs/Design/SplashScreen 7.2a절 개정 12). Shaders·FirstFrame은 셸이
+// enterStartupStage로 넘긴다(장치 생성·lane 시작 작업의 셰이더 컴파일이 Shaders다).
 constexpr rocks::splash::StartupStep StrataStartupSteps[] = {
-    rocks::splash::StartupStep::HostServices, rocks::splash::StartupStep::Shaders,
-    rocks::splash::StartupStep::Content, rocks::splash::StartupStep::FirstFrame};
+    rocks::splash::StartupStep::HostServices, rocks::splash::StartupStep::Content,
+    rocks::splash::StartupStep::Shaders, rocks::splash::StartupStep::FirstFrame};
 // 시작 단계 보정 프로필(SplashScreen 8.2절)의 루트 기준 경로·대상 이름·경로 칸 크기다. 프로젝트가
 // 있으면 프로젝트 폴더, 없으면 엔진 폴더가 루트다.
 constexpr rocks::StringView StrataStartupProfileRelative = "Saved/Startup/StartupProfile.json";
@@ -91,19 +94,12 @@ constexpr rocks::StringView StrataFeatureModules[] = {
 // 에디터가 싣는 엔진 런타임 리플렉션 모듈이다(40.14절 7 — UE 에디터가 엔진 런타임 모듈을 시작
 // 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
 // 갖춰진다.
-constexpr rocks::StringView StrataRuntimeModules[] = {"Ai",
-                                                      "EngineAudio",
-                                                      "Plume",
-                                                      "PlumeSchema",
-                                                      "ScriptRuntime",
-                                                      "ScriptWorld",
-                                                      "StaticLighting",
-                                                      "StaticLightingWorld",
-                                                      "Terrain",
-                                                      "UiScreens",
-                                                      "UiWidget",
-                                                      "UiWorld",
-                                                      "WorldIntegration"};
+constexpr rocks::StringView StrataRuntimeModules[] = {
+    "Ai",          "EngineAudio",    "Plume",
+    "PlumeSchema", "ScriptRuntime",  "ScriptWorld",
+    "StateTree",   "StaticLighting", "StaticLightingWorld",
+    "Terrain",     "UiBudgetModels", "UiScreens",
+    "UiWidget",    "UiWorld",        "WorldIntegration"};
 
 // 붙인 프로젝트 게임 모듈이 엔진 모듈 묶음과 함께 시작했는지 모듈마다 기록한다(Docs/Design/
 // RocksStrata 30.4절 6 — 완료 확인 근거). 붙인 행은 로더 테이블의 마지막 AttachedModuleCount()개다.
@@ -284,6 +280,64 @@ struct StrataSplash {
         }
     }
 
+    // 셸이 넘기는 시작 단계다(SplashScreen 7.2a절 개정 12): Shaders에서 단계 계수를 만들어 셰이더
+    // 준비 진행(공급자의 아무 스레드)을 잇고, FirstFrame에서 떼고 넘어간다. 시작 진행이 이미
+    // 닫혔으면(셸을 다시 돌린 실행) 아무 일도 하지 않는다.
+    void EnterShellStage(rocks::editor::ShellStartupStage stage) noexcept {
+        if (!startup) {
+            return;
+        }
+
+        switch (stage) {
+        case rocks::editor::ShellStartupStage::Shaders:
+            Enter(rocks::splash::StartupStep::Shaders);
+            if (shaders == nullptr || shaderProgressAttached) {
+                return;
+            }
+
+            if (auto counter = startup.Value().MakeStepCounter(0)) {
+                shaderCounter = rocks::Move(counter.Value());
+            }
+
+            shaders->SetPreparationProgress({&ShaderJobsAdded, &ShaderJobsFinished, this});
+            shaderProgressAttached = true;
+            return;
+        case rocks::editor::ShellStartupStage::FirstFrame:
+            DetachShaderProgress();
+            Enter(rocks::splash::StartupStep::FirstFrame);
+            return;
+        }
+    }
+
+    // 셰이더 준비 진행을 뗀다(셰이더 호스트를 만든 범위가 끝날 때도 부른다). 두 번째부터는 아무
+    // 일도 하지 않는다.
+    void DetachShaderProgress() noexcept {
+        if (!shaderProgressAttached) {
+            return;
+        }
+
+        shaders->SetPreparationProgress({});
+        shaderProgressAttached = false;
+        // 뗀 뒤에는 받는 곳이 불리지 않으므로 계수를 놓는다(시작 진행보다 먼저).
+        shaderCounter = rocks::ProgressCounter();
+        rocks::Log::Info(rocks::editor::LogRocksStrata,
+                         "Startup shader preparation reported {Finished} of {Added} shader job(s)",
+                         shaderJobsFinished.Load<rocks::platform::MemoryOrder::Acquire>(),
+                         shaderJobsAdded.Load<rocks::platform::MemoryOrder::Acquire>());
+    }
+
+    static void ShaderJobsAdded(void* context, rocks::uint64 jobs) noexcept {
+        auto& self = *static_cast<StrataSplash*>(context);
+        (void)self.shaderJobsAdded.FetchAdd<rocks::platform::MemoryOrder::AcquireRelease>(jobs);
+        self.shaderCounter.AddTotal(jobs);
+    }
+
+    static void ShaderJobsFinished(void* context, rocks::uint64 jobs) noexcept {
+        auto& self = *static_cast<StrataSplash*>(context);
+        (void)self.shaderJobsFinished.FetchAdd<rocks::platform::MemoryOrder::AcquireRelease>(jobs);
+        self.shaderCounter.Add(jobs);
+    }
+
     void FinishStartup(rocks::ProgressOutcome outcome) noexcept {
         if (startup) {
             startup.Value().Finish(outcome);
@@ -295,7 +349,19 @@ struct StrataSplash {
     rocks::Optional<rocks::splash::StartupProgress> startup;
     // 셸이 숨긴 주 창을 처음 그렸다(넘기기 판정의 첫 호출 — MarkReady 시점).
     bool ready = false;
+    // 셰이더 준비 진행을 받는 셰이더 호스트다(만든 뒤 걸고, 그 범위가 끝나기 전에 뗀다).
+    rocks::ui::StandaloneShaderHost* shaders = nullptr;
+    // Shaders 단계의 계수와 받은 job 수(로그용)다. 받는 곳은 공급자 스레드에서 불린다.
+    rocks::ProgressCounter shaderCounter;
+    rocks::platform::Atomic<rocks::uint64> shaderJobsAdded{0};
+    rocks::platform::Atomic<rocks::uint64> shaderJobsFinished{0};
+    bool shaderProgressAttached = false;
 };
+
+// 셸이 넘기는 시작 단계를 시작 진행에 잇는다(16.14절).
+void EnterShellStartupStage(void* context, rocks::editor::ShellStartupStage stage) noexcept {
+    static_cast<StrataSplash*>(context)->EnterShellStage(stage);
+}
 
 // 셸이 숨긴 주 창을 그린 뒤 부른다. 처음 불릴 때 준비 시점을 찍는다(SP5 — 최소 표시 대기를 단계
 // 시간에서 뺀다).
@@ -674,10 +740,24 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         }
     } serviceScope{context.Modules()};
 
-    splash.Enter(rocks::splash::StartupStep::Shaders);
+    // 셰이더 호스트 시작은 셰이더 타입 등록만 한다(컴파일은 셸의 lane 시작 — HostServices에 둔다).
     rocks::ui::StandaloneShaderHost shaderHost(context.Modules());
     if (!shaderHost.IsStarted()) {
         return ShaderHostFailed;
+    }
+
+    // 셸이 Shaders 단계에서 셰이더 준비 진행을 건다. 셰이더 호스트보다 먼저 뗀다(시작 화면은 더
+    // 오래 산다).
+    splash.shaders = &shaderHost;
+    struct ShaderProgressScope {
+        StrataSplash& splash;
+        ~ShaderProgressScope() {
+            splash.DetachShaderProgress();
+            splash.shaders = nullptr;
+        }
+    } shaderProgressScope{splash};
+    if (splash.screen) {
+        args.enterStartupStage = &EnterShellStartupStage;
     }
 
     ReportProjectModules(project, context.Modules());
@@ -689,8 +769,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return failed;
     }
 
-    // 셰이더 고정·셸 시작(장치·주 창·기본 화면)부터 첫 그리기까지다(SplashScreen 7.2a절).
-    splash.Enter(rocks::splash::StartupStep::FirstFrame);
+    // 셰이더 고정까지 Content다. 셸이 장치를 만들 때 Shaders, lane 시작 뒤 FirstFrame으로 넘긴다
+    // (SplashScreen 7.2a절 개정 12).
     if (!shaderHost.Freeze()) {
         return ShaderHostFailed;
     }

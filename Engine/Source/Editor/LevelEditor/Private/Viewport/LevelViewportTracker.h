@@ -1,0 +1,59 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <EditorViewport/EditorViewportCamera.h>
+
+namespace rocks::editor {
+
+class LevelViewportPanel;
+
+// 살아 있는 레벨 viewport 패널과 지금 viewport를 아는 곳이다(Docs/Design/RocksStrata 37.12절 5 —
+// UE GCurrentLevelEditingViewportClient). 지금 viewport는 마지막으로 누름을 받은 패널이고,
+// 그런 패널이 없으면 먼저 열린 패널이다. 배치 메뉴(37.12절 8)가 그 카메라로 놓을 자리를 정한다.
+//
+// 사용 예(패널):
+//   (void)tracker.Add(*this);          // 만들 때
+//   tracker.SetCurrent(*this);         // 누름
+//   tracker.Remove(*this);             // 부서질 때
+//   // 배치:
+//   const Optional<EditorViewportCamera> camera = tracker.CurrentCamera();
+//
+// 수명: LevelEditor 모듈이 하나를 쥔다(패널 확장 토큰보다 먼저 선언 — 패널이 모두 부서진 뒤
+// 부서진다). 패널은 부서질 때 스스로 뺀다. 셸 UI 스레드 전용이다.
+class LevelViewportTracker final {
+public:
+    explicit LevelViewportTracker(Allocator& allocator) noexcept;
+    // 남은 패널이 있으면 Error로 수를 남긴다(패널이 빼지 않은 계약 위반).
+    ~LevelViewportTracker() noexcept;
+
+    LevelViewportTracker(const LevelViewportTracker&) = delete;
+    LevelViewportTracker& operator=(const LevelViewportTracker&) = delete;
+
+    // 패널을 더한다. 이미 있으면 AlreadyExists, 할당 실패는 OutOfMemory다.
+    Result<void> Add(LevelViewportPanel& panel) noexcept;
+    // 패널을 뺀다(없으면 아무 일도 없다). 지금 viewport였으면 지운다.
+    void Remove(LevelViewportPanel& panel) noexcept;
+    // 지금 viewport로 정한다(더하지 않은 패널이면 아무 일도 없다).
+    void SetCurrent(LevelViewportPanel& panel) noexcept;
+
+    // 지금 viewport다(없으면 먼저 열린 패널, 패널이 없으면 null).
+    LevelViewportPanel* Current() const noexcept;
+    // 지금 viewport의 카메라다(패널이 없으면 빈 Optional — 배치는 원점에 놓는다).
+    Optional<EditorViewportCamera> CurrentCamera() const noexcept;
+    // 모든 패널이 선택을 맞춘다(37.15절 3 — UE MoveViewportCamerasToActor, bActiveViewportOnly
+    // 거짓). 패널이 없거나 맞출 것이 없으면 아무 일도 없다.
+    void FrameSelectionInAll() noexcept;
+
+    usize Size() const noexcept {
+        return panels_.Size();
+    }
+
+private:
+    Array<LevelViewportPanel*> panels_;
+    LevelViewportPanel* current_ = nullptr;
+};
+
+} // namespace rocks::editor

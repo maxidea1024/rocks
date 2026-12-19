@@ -28,6 +28,8 @@ render::RenderView IdentityView() noexcept {
     view.cameraLocation = Vec3d(0.0, 0.0, 0.0);
     view.translatedWorldToClip = Mat4d::Identity();
     view.clipToTranslatedWorld = Mat4d::Identity();
+    view.translatedWorldToClipNoJitter = Mat4d::Identity();
+    view.clipToTranslatedWorldNoJitter = Mat4d::Identity();
     view.renderSize = IntVec2(200, 100);
     return view;
 }
@@ -40,6 +42,7 @@ uint32 BuildAll(const render::RenderView& view, Span<const RenderSimpleElementSe
                 uint32 maxVertices, SimpleElementViewVertices& out) noexcept {
     out.Clear();
     return render::BuildSimpleElementVertices(view, sets, view.renderSize, AllCollections,
+                                              render::SimpleElementProjection::Jittered,
                                               maxVertices, out);
 }
 
@@ -174,7 +177,8 @@ TEST(Renderer_SimpleElementCollectionMaskAndPixelSize) {
     SimpleElementViewVertices out(allocator);
     const uint32 normalOnly =
         render::SimpleElementCollectionBit(RenderSimpleElementCollection::Normal);
-    CHECK(render::BuildSimpleElementVertices(view, sets, view.renderSize, normalOnly, 1u << 10,
+    CHECK(render::BuildSimpleElementVertices(view, sets, view.renderSize, normalOnly,
+                                             render::SimpleElementProjection::Jittered, 1u << 10,
                                              out) == 0);
     CHECK(
         WorldNormal(out).triangles.Size() == 6 &&
@@ -182,7 +186,8 @@ TEST(Renderer_SimpleElementCollectionMaskAndPixelSize) {
     // 출력 크기가 두 배면 같은 두께 10이 NDC로 반이다(±5 픽셀 / 100 → ±0.05).
     const uint32 editorOnly =
         render::SimpleElementCollectionBit(RenderSimpleElementCollection::Editor);
-    CHECK(render::BuildSimpleElementVertices(view, sets, IntVec2(400, 200), editorOnly, 1u << 10,
+    CHECK(render::BuildSimpleElementVertices(view, sets, IntVec2(400, 200), editorOnly,
+                                             render::SimpleElementProjection::NoJitter, 1u << 10,
                                              out) == 0);
     const render::SimpleElementBatch& editor =
         out.At(RenderSimpleElementCollection::Editor, RenderDepthGroup::World);
@@ -194,6 +199,35 @@ TEST(Renderer_SimpleElementCollectionMaskAndPixelSize) {
 
     CHECK(math::Abs(maxY - 0.05) <= Tolerance);
     CHECK(out.VertexCount() == 12);
+}
+
+// 투영(39.5b절): Jittered는 TAA jitter가 든 행렬, NoJitter는 jitter를 뺀 행렬로 clip 좌표를 낸다 —
+// PostChain 뒤 합성 선이 멈춘 카메라에서 프레임마다 흔들리지 않는다.
+TEST(Renderer_SimpleElementProjectionRemovesJitter) {
+    SystemAllocator allocator;
+    render::RenderView view = IdentityView();
+    // jitter 행렬은 clip x를 0.01, y를 −0.02 옮긴다(w = 1).
+    view.translatedWorldToClip = Mat4d::Translation(Vec3d(0.01, -0.02, 0.0));
+    const RenderSimpleLine lines[] = {{Vec3d(-0.5, 0.25, 0.5), Vec3d(0.5, -0.25, 0.25), Red, 0.0f}};
+    RenderSimpleElementSet set;
+    set.lines = lines;
+    SimpleElementViewVertices out(allocator);
+    const uint32 normal = render::SimpleElementCollectionBit(RenderSimpleElementCollection::Normal);
+    CHECK(render::BuildSimpleElementVertices(
+              view, Span<const RenderSimpleElementSet>(&set, 1), view.renderSize, normal,
+              render::SimpleElementProjection::Jittered, 1u << 10, out) == 0);
+    REQUIRE(WorldNormal(out).lines.Size() == 2);
+    CHECK(Near(WorldNormal(out).lines[0].clip[0], -0.49));
+    CHECK(Near(WorldNormal(out).lines[0].clip[1], 0.23));
+    out.Clear();
+    CHECK(render::BuildSimpleElementVertices(
+              view, Span<const RenderSimpleElementSet>(&set, 1), view.renderSize, normal,
+              render::SimpleElementProjection::NoJitter, 1u << 10, out) == 0);
+    REQUIRE(WorldNormal(out).lines.Size() == 2);
+    CHECK(Near(WorldNormal(out).lines[0].clip[0], -0.5));
+    CHECK(Near(WorldNormal(out).lines[0].clip[1], 0.25));
+    CHECK(Near(WorldNormal(out).lines[1].clip[0], 0.5));
+    CHECK(Near(WorldNormal(out).lines[1].clip[1], -0.25));
 }
 
 // 삼각형(39.5d절 RS13d1)은 앞에 있으면 정점 셋이고, 근평면 뒤 꼭짓점이 하나면 사각형(삼각형 둘),

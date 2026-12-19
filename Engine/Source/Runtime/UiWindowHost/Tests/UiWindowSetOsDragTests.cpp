@@ -151,6 +151,14 @@ TEST(UiWindowHost_OsFileDragRoutesToElements) {
     int frameCalls = 0;
     windows.SetFrameUpdate(
         Delegate<void()>::CreateLambda([&frameCalls]() noexcept { ++frameCalls; }));
+    // 그리기 앞 갱신은 Step(프레임 갱신 뒤)과 바로 그리기 둘 다에서 불린다(33.22절).
+    int preDrawCalls = 0;
+    int framesAtPreDraw = 0;
+    windows.SetPreDrawUpdate(
+        Delegate<void()>::CreateLambda([&preDrawCalls, &framesAtPreDraw, &frameCalls]() noexcept {
+            ++preDrawCalls;
+            framesAtPreDraw = frameCalls;
+        }));
     RemovedCounter counter;
     REQUIRE(windows.AddListener(counter));
 
@@ -167,6 +175,7 @@ TEST(UiWindowHost_OsFileDragRoutesToElements) {
     REQUIRE(windows.Step());
     CHECK(backgroundCalls == 1);
     CHECK(frameCalls == 1);
+    CHECK(preDrawCalls == 1 && framesAtPreDraw == 1);
 
     // Enter: 대상이 거부하면 OS 효과는 없고 표시는 거부다.
     FileCandidate& target = *candidate.Value();
@@ -176,12 +185,14 @@ TEST(UiWindowHost_OsFileDragRoutesToElements) {
     CHECK(primaryFake.Send(platform::OsFileDragPhase::Over, {3, 3}));
     CHECK(target.hint == DropHintState::Active);
     CHECK(backgroundCalls > 1 && frameCalls == 1);
+    CHECK(preDrawCalls > 1);
     // 같은 표시로 다시 오는 Over는 바로 그리지 않는다(36.4절 — 바로 그리기는 백그라운드 갱신을
     // 부른다).
     const int rendered = backgroundCalls;
+    const int preDrawRendered = preDrawCalls;
     CHECK(primaryFake.Send(platform::OsFileDragPhase::Over, {4, 4}));
     CHECK(primaryFake.Send(platform::OsFileDragPhase::Over, {5, 5}));
-    CHECK(backgroundCalls == rendered);
+    CHECK(backgroundCalls == rendered && preDrawCalls == preDrawRendered);
     // Drop은 경로를 연산에 넣어 OnDrop으로 보낸다.
     String path(allocator);
     REQUIRE(path.TryAssign("C:/Files/a.png"));

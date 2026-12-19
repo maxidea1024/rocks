@@ -206,6 +206,30 @@ TEST(MaterialEditor_RegisterRollsBackOnKindClash) {
     CHECK(set->Parent() == nullptr);
 }
 
+// 새 머티리얼 만들기(5.8절 ME1d 세부 2): 종류에 만드는 함수가 있고, 셸 에셋 세션이 걸리지 않은
+// 셸 재료면 NotReady다(편집기 catalog도 만들지 않는다). 세션이 걸린 만들기와 저장 왕복은 Strata
+// self-test(CheckNewMaterial)가 본다.
+TEST(MaterialEditor_CreateNeedsAssetSession) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    AssetKindRegistry kinds(allocator, nullptr);
+    EditorCommands commands(allocator);
+    MenuRegistry menus(allocator);
+    const TypeId material = ObjectTypeIdOf<Material>();
+
+    MaterialEditorRegistration registration(allocator);
+    REQUIRE(registration.Register(
+        {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus}, {}));
+    CHECK(kinds.CanCreate(material));
+    REQUIRE(extensions.AssetSession() == nullptr);
+    auto made = kinds.Create({.path = "/Game/Materials/M_New", .type = material});
+    CHECK(made.Error() == ErrorCode::NotReady);
+    CHECK(registration.Catalog() == nullptr);
+
+    registration.Release();
+    CHECK(!kinds.CanCreate(material));
+}
+
 } // namespace material_editor_registration_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

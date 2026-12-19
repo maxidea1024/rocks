@@ -1004,6 +1004,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
         info.fileName = Move(source.fileName);
         info.mount = source.mount;
         info.store = source.store;
+        info.writeProtected = ProtectsMount(info.mount);
         // 사본으로 연 루트: 지문은 원래 파일(새 패키지는 unsaved와 논리 경로), dirty다.
         if (source.copy != nullptr) {
             info.fingerprint = source.copy->fingerprint;
@@ -1291,6 +1292,12 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         return fail(AssetDiagnosticCode::None, ErrorCode::Busy);
     }
 
+    // 엔진 콘텐츠를 보호하는 집합은 `/Engine`에 새 패키지를 만들지 않는다(저장할 수 없는 패키지가
+    // 된다 — protectEngineContent).
+    if (ProtectsMount(path.GetMount())) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+    }
+
     // 쌓인 간선 변화를 먼저 적용한다(열기와 같다).
     if (auto synced = SyncReferences(); !synced) {
         return fail(AssetDiagnosticCode::None, synced.Error());
@@ -1574,6 +1581,20 @@ Result<void> EditorPackageSet::MarkReadOnly(AssetId id) noexcept {
 
     open_[at].readOnly = true;
     return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::MarkWriteProtected(AssetId id) noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    open_[at].writeProtected = true;
+    return Result<void>::Success();
+}
+
+bool EditorPackageSet::ProtectsMount(AssetMount mount) const noexcept {
+    return config_.protectEngineContent && mount == AssetMount::Engine;
 }
 
 Result<BulkDataRef> EditorPackageSet::StageBulk(AssetId id, Array<uint8>&& raw) noexcept {
@@ -2219,6 +2240,11 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
     };
     if (info.readOnly) {
         return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
+    }
+
+    // 쓰기 보호(쓸 수 없는 콘텐츠)는 정책 거부다(내용 문제가 아니다 — 진단 코드 None).
+    if (info.writeProtected) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
     }
 
     if (!info.unresolved.IsEmpty() && !options.dropUnresolved) {

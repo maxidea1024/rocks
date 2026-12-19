@@ -345,6 +345,7 @@
     {symbol: "ShellExtensions::RunGalleryPageCheck", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "ShellPathDialogArgs", name: "defaultFolder", reason: "path or URL, not translated"},
     {symbol: "ShellPathDialogArgs", name: "defaultName", reason: "asset name (identifier the user types), not translated"},
+    {symbol: "ShellMenuToolBar::Build", name: "menuName", reason: "menu registry name (identifier for the tool menu lookup), not shown as text"},
     {symbol: "SourceCodeAccess::OpenFileAtLine", name: "path", reason: "path or URL, not translated"},
     {symbol: "SourceCodeAccess::SetProjectDirectory", name: "directory", reason: "path or URL, not translated"},
     {symbol: "SpinBox::SetSpinBoxStyleName", name: "name", reason: "style, theme, font or icon name (identifier)"},

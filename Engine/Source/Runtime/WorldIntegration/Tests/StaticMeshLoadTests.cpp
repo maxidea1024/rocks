@@ -4,6 +4,7 @@
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -18,8 +19,10 @@
 #include <Material/MaterialBase.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Meta/GeneratedType.h>
+#include <Object/EditObjects.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
@@ -988,6 +991,7 @@ struct LoadRig {
         desc.context = {0x4d4c4f4144ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = WorldKind::Game;
+        desc.outerSubsystems = outer;
         if (withLoader) {
             desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, withPhysics ? 3 : 1);
         }
@@ -1284,6 +1288,8 @@ struct LoadRig {
     UniquePtr<AssetManager> manager;
     // [0] loader, [1] 물리 장면, [2] 재질 해석 접점(StartWorld의 withPhysics).
     WorldSubsystemType subsystemTypes[3];
+    // StartWorld가 World 바깥 조회 창으로 넘긴다(빈 값이면 바깥 없음 — 37.13절 3 시험).
+    OuterSubsystemLookup outer{};
     UniquePtr<World> world;
     bool ready = false;
 };
@@ -1347,6 +1353,62 @@ TEST(MeshLoad_ReplaceDiscardsStaleNotice) {
     REQUIRE(rig.Settle());
     CHECK(rig.ResidentUnits() == 0);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 33.7절 10(ERD168): 리플렉션 편집(setter AssignStaticMesh)으로 staticMesh를 바꾸면 사본을 지우고
+// 새 메시를 요청한다. 같은 값 편집은 요청하지 않고, undo로 돌아가면 옛 메시를 다시 요청한다.
+TEST(MeshLoad_EditRequestsNewMesh) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsA);
+
+    World& world = *rig.world;
+    auto type = rig.types.Acquire(ObjectTypeIdOf<StaticMeshComponent>());
+    REQUIRE(type);
+    PropertyPathBuffer meshPath;
+    REQUIRE(ParsePropertyPath(type.Value(), StringView("staticMesh"), meshPath));
+    const Guid meshField = meshPath.View().steps[0].fieldId;
+    DetachedValue before(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), mesh, meshField, before));
+
+    const ObjectHandle targets[] = {mesh};
+    FieldValue meshB(rig.allocator);
+    meshB.kind = ValueKind::SoftObjectReference;
+    meshB.guid = FixedId(MeshB).value;
+    auto edited = EditField(world.Objects(), world.Access(), targets, meshPath.View(), meshB,
+                            EditChangeKind::Committed, EditOrigin::Tool);
+    REQUIRE(edited);
+    // ReadOnly지만 setter가 있어 쓰인다(CN-D14).
+    CHECK(edited.Value().written == 1 && edited.Value().failed == 0);
+    CHECK(!rig.View(mesh).loaded && rig.View(mesh).pending);
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsB);
+    const auto requests = rig.Loader()->Stats().requests;
+
+    // 같은 값은 쓰지 않아 다시 요청하지 않는다(사본 그대로).
+    auto same = EditField(world.Objects(), world.Access(), targets, meshPath.View(), meshB,
+                          EditChangeKind::Committed, EditOrigin::Tool);
+    REQUIRE(same);
+    CHECK(same.Value().unchanged == 1 && same.Value().written == 0);
+    CHECK(rig.View(mesh).loaded && !rig.View(mesh).pending);
+    CHECK(rig.Loader()->Stats().requests == requests);
+
+    // undo는 A를 되쓰고 다시 요청한다.
+    const Guid fields[] = {meshField};
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget undo[] = {
+        {mesh, Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(undo, 1)));
+    CHECK(!rig.View(mesh).loaded && rig.View(mesh).pending);
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsA);
+    CHECK(rig.View(mesh).extent.x == HalfA);
+}
+#endif
 
 // 33.7절 3: 컴포넌트 파괴는 lease를 놓는다(Settle 뒤 상주 0). 대기 중 파괴는 늦은 통지가
 // 무동작이다.
@@ -1438,6 +1500,49 @@ TEST(MeshLoad_NoLoaderOrUnboundLoader) {
     CHECK(rig.View(mesh).pending);
     REQUIRE(rig.Settle());
     CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsB);
+}
+
+// 33.7절 5: EngineAssets 없는 World는 바깥 계약 키 AssetManager에 묶이고(RocksStrata 37.13절 3)
+// 묶인 loader가 요청한다. 그 키에 값이 없는 창이면 묶이지 않는다.
+TEST(MeshLoad_OuterManagerBinds) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets());
+    rig.outer.context = rig.manager.Get();
+    rig.outer.find = [](const void* context, SubsystemKey key) noexcept -> void* {
+        if (key != SubsystemKeyOf<AssetManager>()) {
+            return nullptr;
+        }
+
+        return const_cast<void*>(context);
+    };
+    REQUIRE(rig.StartWorld(true, false));
+    CHECK(rig.Loader()->Manager() == rig.manager.Get());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh));
+    CHECK(rig.View(mesh).pending);
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsA);
+
+    // 창이 AssetManager 키를 묻고도 값을 주지 않으면 묶이지 않는다(다른 키 값은 그 형으로 읽히므로
+    // 어느 키에도 값을 주지 않는다). 창 문맥은 World보다 오래 산다.
+    struct OuterProbe {
+        bool askedManager = false;
+    };
+    OuterProbe probe;
+    LoadRig other;
+    REQUIRE(other.StartAssets());
+    other.outer.context = &probe;
+    other.outer.find = [](const void* context, SubsystemKey key) noexcept -> void* {
+        if (key == SubsystemKeyOf<AssetManager>()) {
+            const_cast<OuterProbe*>(static_cast<const OuterProbe*>(context))->askedManager = true;
+        }
+
+        return nullptr;
+    };
+    REQUIRE(other.StartWorld(true, false));
+    CHECK(probe.askedManager);
+    CHECK(other.Loader()->Manager() == nullptr);
 }
 
 // 33.7절 9: 하위 객체 경로 참조는 요청하지 않는다(Warning, 대기 없음, Actor 바로 시작 — 33.6절).
@@ -1559,6 +1664,34 @@ TEST(MeshLoad_CopyMarksRenderState) {
     REQUIRE(rig.SetMesh(mesh, 0));
     REQUIRE(rig.world->Tick(FrameSeconds));
     CHECK(creates() == registered + 2);
+}
+
+// Rocks Strata 37.14절 4b STD232: Tick하지 않는 편집 World에서도 메시 로드가 남긴 Render 다시
+// 보내기를 UpdateEditorFrame이 한다(배치한 Cube가 장면에 들어가는 길).
+TEST(MeshLoad_EditorFrameRecreatesRenderState) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshA, actor, mesh));
+    auto creates = [&]() noexcept {
+        auto counted = rig.world->With<RenderProbeMesh>(
+            mesh, [](RenderProbeMesh& probe) noexcept { return probe.renderCreates; });
+        return counted ? counted.Value() : 0u;
+    };
+    REQUIRE(rig.world->UpdateEditorFrame());
+    const uint32 registered = creates();
+    CHECK(registered >= 1);
+    CHECK(!rig.world->HasPendingFrameUpdates());
+
+    // 로드가 사본을 넣으면 다시 보내기만 남는다(Tick 없이는 다시 만들지 않는다).
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded);
+    CHECK(creates() == registered);
+    CHECK(rig.world->HasPendingFrameUpdates());
+    REQUIRE(rig.world->UpdateEditorFrame());
+    CHECK(creates() == registered + 1);
+    CHECK(!rig.world->HasPendingFrameUpdates());
 }
 
 // PhysicsModule 7.1.26절: 메시 단순 충돌이 UE 생성 순서(구·상자·캡슐·테이퍼드 캡슐)와 값으로
