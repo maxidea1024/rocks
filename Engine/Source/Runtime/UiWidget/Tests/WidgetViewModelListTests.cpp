@@ -318,6 +318,33 @@ ObjectHandle ViewModelListEntryAsset(ViewModelBench& bench) noexcept {
     return ViewModelBind(bench, data, binding) ? asset : ObjectHandle{};
 }
 
+// 정의 "Item"(Manual, ItemType)만 가진 엔트리 에셋이다(controller ListEntryFixtureWidget, root
+// CheckBox — 결합 없음).
+template <class ItemType>
+ObjectHandle ViewModelListTypedEntryAsset(ViewModelBench& bench) noexcept {
+    const ObjectHandle asset = ViewModelMakeAsset(bench);
+    {
+        auto owner = bench.objects.ResolveForWrite<WidgetAsset>(bench.access, asset);
+        if (!owner) {
+            return {};
+        }
+
+        owner.Value().Get().Value()->SetController(
+            ClassRef<UserWidget>::Of<ListEntryFixtureWidget>());
+    }
+
+    const ObjectHandle check =
+        ViewModelConstruct(bench, asset, GeneratedType<CheckBoxWidget>::Id(), "check", true);
+    const ObjectHandle data = ViewModelData(bench, asset);
+    if (check.IsNull() || data.IsNull() ||
+        !ViewModelDefine<ItemType>(bench, data, ViewModelTestId(ViewModelListIdBase + 2), "Item",
+                                   ViewModelCreation::Manual)) {
+        return {};
+    }
+
+    return asset;
+}
+
 // item을 보이는 엔트리의 CheckBox가 켜졌는가(엔트리가 없으면 거짓 — found가 그것을 알린다).
 bool ViewModelListEntryChecked(ViewModelBench& bench, const ViewModelListScreen& screen,
                                ObjectHandle item, bool& found) noexcept {
@@ -693,6 +720,59 @@ TEST(UiWidget_ViewModelListItemsWithEntryViewModel) {
     CHECK(found);
     CHECK(warnings.UiWarnings() == 0);
     ViewModelListRelease(bench, screen);
+}
+
+// 엔트리 ViewModel 원소 타입(53.7.4절 6항 d — UH3d2): 목록 items 결합의 원소 클래스가 엔트리 정의
+// 클래스와 같거나 파생이면 라이브러리 Compile이 통과하고, 원소가 정의 클래스의 기반이면 RUI1021
+// TypeMismatch(목록 노드, 엔트리 사슬 코드 없음)다. 원소가 Object인 배열(빈 사슬)도 맞지 않는다.
+// items 결합이 없으면 검사하지 않는다.
+TEST(UiWidget_ViewModelListItemsEntryType) {
+    constexpr uint64 EntryTypeIdHigh = 0x564d4c495354;
+    constexpr uint64 EntryTypeScreenLow = 10;
+    SystemAllocator allocator;
+    ViewModelBench bench(allocator);
+    REQUIRE(ViewModelListRegister(bench));
+    ViewModelListSource source(bench.objects, allocator);
+    const AssetId itemEntry{Guid{EntryTypeIdHigh, 3}};
+    const AssetId rareEntry{Guid{EntryTypeIdHigh, 4}};
+    const ObjectHandle itemAsset = ViewModelListTypedEntryAsset<ViewModelFixtureItem>(bench);
+    const ObjectHandle rareAsset = ViewModelListTypedEntryAsset<ViewModelFixtureRareItem>(bench);
+    REQUIRE(!itemAsset.IsNull() && !rareAsset.IsNull());
+    REQUIRE(source.Add(itemEntry, itemAsset));
+    REQUIRE(source.Add(rareEntry, rareAsset));
+
+    const struct {
+        const AssetId* entry;
+        StringView field;
+        ErrorCode error;
+    } cases[] = {
+        {&itemEntry, "items", ErrorCode::None},
+        {&itemEntry, "rareItems", ErrorCode::None},
+        {&rareEntry, "rareItems", ErrorCode::None},
+        {&rareEntry, "items", ErrorCode::TypeMismatch},
+        {&itemEntry, "anyItems", ErrorCode::TypeMismatch},
+        {&rareEntry, {}, ErrorCode::None},
+    };
+    uint64 screenLow = EntryTypeScreenLow;
+    for (const auto& item : cases) {
+        ViewModelListAsset made(bench, item.entry);
+        REQUIRE(made.ready);
+        if (!item.field.IsEmpty()) {
+            REQUIRE(made.Bind(item.field, ViewModelBindingMode::OneWay));
+        }
+
+        const AssetId screenId{Guid{EntryTypeIdHigh, screenLow++}};
+        REQUIRE(source.Add(screenId, made.asset));
+        WidgetTemplateLibrary library(source, allocator);
+        WidgetCompileDiagnostic diagnostic(allocator);
+        auto compiled = library.FindOrCompile(screenId, &diagnostic);
+        CHECK((compiled ? ErrorCode::None : compiled.Error()) == item.error);
+        if (item.error != ErrorCode::None) {
+            CHECK(diagnostic.code == WidgetCompileDiagnosticCode::ListEntryViewModelInvalid);
+            CHECK(diagnostic.widget == ViewModelStableId(bench, made.list));
+            CHECK(diagnostic.entryCode == WidgetCompileDiagnosticCode::None);
+        }
+    }
 }
 
 } // namespace rocks::ui

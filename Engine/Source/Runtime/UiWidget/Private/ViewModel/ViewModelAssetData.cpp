@@ -48,6 +48,26 @@ public:
         return Result<ViewModelCreation>::Failure(ErrorCode::NotFound);
     }
 
+    Result<TypeId> FindViewModelType(StringView name) const noexcept override {
+        for (const CompiledViewModelDefinition& definition : view_->definitions) {
+            if (definition.name.View() == name) {
+                return Result<TypeId>::Success(definition.type);
+            }
+        }
+
+        return Result<TypeId>::Failure(ErrorCode::NotFound);
+    }
+
+    Result<Span<const TypeId>> FindListItemTypes(usize node) const noexcept override {
+        for (const CompiledViewModelListItems& items : view_->listItems) {
+            if (items.node == node) {
+                return Result<Span<const TypeId>>::Success(items.types.View());
+            }
+        }
+
+        return Result<Span<const TypeId>>::Failure(ErrorCode::NotFound);
+    }
+
 private:
     SharedPtr<const ViewModelViewData> view_;
 };

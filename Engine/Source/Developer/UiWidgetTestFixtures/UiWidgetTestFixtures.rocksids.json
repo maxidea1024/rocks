@@ -10,6 +10,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureInventory::anyItems",
+      "id": "c025060d174a4d949033507e3a7ac28e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui_widget_fixture::ViewModelFixtureInventory::items",
       "id": "8e0d69c6fe704c758123c4170848f670",
       "aliases": [],
