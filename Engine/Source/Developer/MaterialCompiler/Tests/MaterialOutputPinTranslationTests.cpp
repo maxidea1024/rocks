@@ -79,6 +79,21 @@ Guid AddShadingModel(GraphFixture& fixture, ShadingModelPreset model) noexcept {
     return fixture.Add("Material.ShadingModel", fixture.env.Save(properties));
 }
 
+// 번역 때 TypeMismatch인 노드(float2 + float3 — UE도 컴파일 오류)다.
+Guid AddMismatchedAdd(GraphFixture& fixture) noexcept {
+    Constant2Properties pair;
+    pair.r = 1.0f;
+    pair.g = 2.0f;
+    Constant3Properties triple;
+    triple.constant = LinearColor(1.0f, 2.0f, 3.0f, 0.0f);
+    const Guid two = fixture.Add("Material.Constant2", fixture.env.Save(pair));
+    const Guid three = fixture.Add("Material.Constant3", fixture.env.Save(triple));
+    const Guid add = fixture.Add("Material.Add");
+    fixture.Connect(two, "Result", add, "A");
+    fixture.Connect(three, "Result", add, "B");
+    return add;
+}
+
 bool TranslateOk(GraphFixture& fixture, const MaterialTraitsDesc& traits,
                  MaterialTranslation& out) noexcept {
     return fixture.ready && Translate(fixture, traits, out).IsOk() && out.succeeded;
@@ -168,6 +183,57 @@ TEST(MaterialOutputPins_InactiveClassicPinWarns) {
     const IrResult* emissive = FindEntry(out, IrEntry::Surface, "Emissive");
     REQUIRE(emissive != nullptr);
     CHECK(ValueOf(out, emissive->value).op != IrOp::Constant);
+}
+
+// 비활성 핀 아래 노드는 번역하지 않는다(UE는 활성 속성만 컴파일한다 — 그 아래 오류도 없다).
+// shading model을 정하는 핀(ShadingModel·Surface)을 먼저 번역해 집합을 정한 뒤 활성 핀만 번역한다.
+TEST(MaterialOutputPins_InactiveSubgraphIsNotTranslated) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTraitsDesc traits = Traits();
+    traits.shadingModel = ShadingModelPreset::FromMaterialExpression;
+    GraphFixture classic(env);
+    classic.Connect(AddShadingModel(classic, ShadingModelPreset::Unlit), "Result", OutputNodeId,
+                    "ShadingModel");
+    classic.Connect(AddMismatchedAdd(classic), "Result", OutputNodeId, "BaseColor");
+    MaterialTranslation unlit(env.allocator);
+    REQUIRE(TranslateOk(classic, traits, unlit));
+    CHECK(unlit.shadingModels == ModelBit(rocks::ShadingModel::Unlit));
+    CHECK(CountErrors(unlit) == 0);
+    CHECK(CountMessage(unlit, InactiveMessage) == 1);
+    // Surface + Unlit BSDF의 AO 아래도 같다.
+    GraphFixture layered(env);
+    layered.Connect(layered.Add("Material.SurfaceUnlit"), "Result", OutputNodeId, "Surface");
+    layered.Connect(AddMismatchedAdd(layered), "Result", OutputNodeId, "AmbientOcclusion");
+    MaterialTranslation surface(env.allocator);
+    REQUIRE(TranslateOk(layered, Traits(), surface));
+    CHECK(CountErrors(surface) == 0);
+    CHECK(CountMessage(surface, InactiveMessage) == 1);
+    // 활성 핀이면 같은 노드가 오류다.
+    GraphFixture active(env);
+    const Guid add = AddMismatchedAdd(active);
+    active.Connect(add, "Result", OutputNodeId, "BaseColor");
+    MaterialTranslation failed(env.allocator);
+    REQUIRE(Translate(active, Traits(), failed));
+    CHECK(!failed.succeeded);
+    CHECK(HasOnlyErrorAt(failed, MaterialDiagnosticCode::TypeMismatch, add));
+}
+
+// 번호표에 없는 preset(PreintegratedSkin — Renderer 14.2절이 SubsurfaceProfile로 대신)은 고전 핀
+// 숨은 변환에서도 InvalidProperty다(SurfaceFromShadingModel·속성 집합 변환과 같은 규칙 — 조용히
+// DefaultLit로 바꾸지 않는다).
+TEST(MaterialOutputPins_UnsupportedPresetIsError) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTraitsDesc traits = Traits();
+    traits.shadingModel = ShadingModelPreset::PreintegratedSkin;
+    GraphFixture fixture(env);
+    REQUIRE(fixture.ready);
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(fixture, traits, out));
+    CHECK(!out.succeeded);
+    CHECK(CountErrors(out) == 1);
+    CHECK(CountMessage(out, "Shading model is not supported: PreintegratedSkin") == 1);
 }
 
 // Surface가 연결되면 고전 핀 연결은 V5 경고이고 표면은 BSDF 트리다.
@@ -285,6 +351,61 @@ TEST(MaterialOutputPins_VolumeExtinctionRaw) {
     CHECK(ValueOf(out, extinction->value).op != IrOp::Saturate);
     CHECK(ValueOf(out, albedo->value).op == IrOp::Saturate);
     CHECK(CountMessage(out, InactiveMessage) == 0);
+}
+
+// Volume 영역 숨은 변환은 VolumetricFogCloud다(UE CompileWithDefaultFloat3): 연결 없고 작성자 값도
+// 없는 Extinction은 노드 기본값 0이고(결과 노드 핀 기본 1이 아니다), 작성자 값이 있으면 그 값이다.
+TEST(MaterialOutputPins_VolumeUsesNodeDefaults) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const MaterialTraitsDesc traits = Traits(BlendMode::Additive, MaterialDomain::Volume);
+    GraphFixture plain(env);
+    MaterialTranslation defaults(env.allocator);
+    REQUIRE(TranslateOk(plain, traits, defaults));
+    const IrResult* zero = FindEntry(defaults, IrEntry::Surface, "SubsurfaceColor");
+    REQUIRE(zero != nullptr);
+    CHECK(ValueOf(defaults, zero->value).op == IrOp::Constant);
+    CHECK(FloatOf(ValueOf(defaults, zero->value), 0) == 0.0f);
+    GraphFixture authored(env);
+    authored.SetValue(OutputNodeId, "SubsurfaceColor", PinValue(2.0f, 3));
+    MaterialTranslation set(env.allocator);
+    REQUIRE(TranslateOk(authored, traits, set));
+    const IrResult* two = FindEntry(set, IrEntry::Surface, "SubsurfaceColor");
+    REQUIRE(two != nullptr);
+    CHECK(ValueOf(set, two->value).op == IrOp::Constant);
+    CHECK(FloatOf(ValueOf(set, two->value), 0) == 2.0f);
+}
+
+// UI 영역 숨은 변환은 SurfaceUserInterface와 같다(UE SubstrateUI::CompileCommon — Additive는
+// emissive × saturate(opacity)).
+TEST(MaterialOutputPins_UserInterfaceMatchesSurfaceNode) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const MaterialTraitsDesc traits = Traits(BlendMode::Additive, MaterialDomain::UserInterface);
+    GraphFixture classic(env);
+    classic.Connect(AddVarying(classic, 0.5f), "Result", OutputNodeId, "EmissiveColor");
+    classic.Connect(AddVarying(classic, 0.25f), "Result", OutputNodeId, "Opacity");
+    GraphFixture node(env);
+    const Guid ui = node.Add("Material.SurfaceUserInterface");
+    node.Connect(AddVarying(node, 0.5f), "Result", ui, "Color");
+    node.Connect(AddVarying(node, 0.25f), "Result", ui, "Opacity");
+    node.Connect(ui, "Result", OutputNodeId, "Surface");
+    MaterialTranslation fromPins(env.allocator);
+    MaterialTranslation fromNode(env.allocator);
+    REQUIRE(TranslateOk(classic, traits, fromPins));
+    REQUIRE(TranslateOk(node, traits, fromNode));
+    CHECK(fromPins.diagnostics.items.Size() == 0);
+    CHECK(fromPins.module.Results().Size() == fromNode.module.Results().Size());
+    for (const IrResult& result : fromNode.module.Results()) {
+        const IrResult* same = FindEntry(fromPins, result.entry, result.slot);
+        REQUIRE(same != nullptr);
+        CHECK(ValueOf(fromPins, same->value).op == ValueOf(fromNode, result.value).op);
+        CHECK(ValueOf(fromPins, same->value).type == ValueOf(fromNode, result.value).type);
+    }
+
+    const IrResult* emissive = FindEntry(fromPins, IrEntry::Surface, "Emissive");
+    REQUIRE(emissive != nullptr);
+    CHECK(ValueOf(fromPins, emissive->value).op == IrOp::Multiply);
 }
 
 // Normal: tangent 공간이 아니면 연결 없는 Normal은 정점 노멀이고, tangent 공간에서 바꾼 핀 값은

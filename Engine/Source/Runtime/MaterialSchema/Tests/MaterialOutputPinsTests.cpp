@@ -320,6 +320,20 @@ TEST(MaterialOutputPins_ActivityTable) {
         CHECK(Active(row.pin, traits, row.surface, One(row.model)) == row.expected);
     }
 
+    // UI: Surface 연결이어도 Masked면 OpacityMask다.
+    CHECK(Active(P::OpacityMask, TraitsOf(MaterialDomain::UserInterface, BlendMode::Masked), true,
+                 One(M::Unlit)));
+    // 섞인 집합: Unlit이 있으면 IsLit이 아니고(BaseColor·AO 비활성), 모델별 핀은 집합 안 하나로
+    // 활성이다(UE FMaterialShadingModelField::HasAnyShadingModel).
+    MaterialShadingModelSet mixed = One(M::Unlit);
+    mixed.Add(M::Hair);
+    CHECK(!mixed.IsLit());
+    const MaterialTraitsDesc opaque = TraitsOf(MaterialDomain::Surface, BlendMode::Opaque);
+    CHECK(!Active(P::BaseColor, opaque, false, mixed));
+    CHECK(!Active(P::AmbientOcclusion, opaque, false, mixed));
+    CHECK(Active(P::CustomData0, opaque, false, mixed));
+    CHECK(Active(P::EmissiveColor, opaque, false, mixed));
+
     // traits 갈래: PostProcess 알파 출력, ShadingModel 핀, 두께, 테셀레이션, 굴절, 반투명 velocity,
     // 반투명 조명 방식.
     MaterialTraitsDesc post = TraitsOf(MaterialDomain::PostProcess, BlendMode::Opaque);

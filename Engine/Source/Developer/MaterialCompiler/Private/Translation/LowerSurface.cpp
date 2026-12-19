@@ -383,14 +383,18 @@ struct ClassicSource {
     // IsMaterialOutputPinActive이고, shading model은 ShadingModel 입력을 읽은 뒤 정해진다.
     const MaterialTraitsDesc* outputTraits = nullptr;
     MaterialShadingModelSet outputModels;
+    // 영역 노드 숨은 변환(PostProcess·LightFunction·UserInterface·Volume)이면 연결 없는 활성 핀은
+    // 작성자가 값을 정했을 때만 핀 값이고 아니면 노드 기본값이다(UE CompileWithDefaultFloatN의
+    // RootNodeInput UseConstant — MaterialExpressionSubstrate.cpp:96–120, 5.6.1절).
+    bool authoredOnly = false;
 };
 
 // 고전 입력 키 → 결과 노드 핀 키다(UE 결과 노드 속성 이름 — 5.6.1절). 결과 노드에 없는 입력(얇은
 // 투과·clear coat 아래 노멀·custom tangent)은 빈 키다.
 StringView ClassicOutputKey(StringView key) noexcept {
-    const StringView direct[] = {"BaseColor",  "Metallic",      "Specular", "Roughness",
-                                 "Anisotropy", "EmissiveColor", "Opacity",  "Normal",
-                                 "Tangent",    "ShadingModel"};
+    const StringView direct[] = {"BaseColor",  "Metallic",      "Specular",        "Roughness",
+                                 "Anisotropy", "EmissiveColor", "Opacity",         "Normal",
+                                 "Tangent",    "ShadingModel",  "AmbientOcclusion"};
     for (StringView item : direct) {
         if (item == key) {
             return item;
@@ -533,12 +537,20 @@ Result<IrValueId> ClassicFloat(ClassicSource& source, StringView key, uint8 widt
     if (source.outputTraits != nullptr) {
         const StringView outputKey = ClassicOutputKey(key);
         if (!outputKey.IsEmpty() && ClassicOutputActive(source, outputKey)) {
-            auto pinValue = context.Input(outputKey);
-            if (!pinValue || pinValue.Value() == NoIrValue) {
-                return pinValue;
+            auto authored = source.authoredOnly ? context.HasAuthoredPinValue(outputKey)
+                                                : Result<bool>::Success(true);
+            if (!authored) {
+                return Result<IrValueId>::Failure(authored.Error());
             }
 
-            return context.CoerceToWidth(pinValue.Value(), width, outputKey);
+            if (authored.Value()) {
+                auto pinValue = context.Input(outputKey);
+                if (!pinValue || pinValue.Value() == NoIrValue) {
+                    return pinValue;
+                }
+
+                return context.CoerceToWidth(pinValue.Value(), width, outputKey);
+            }
         }
     }
 
@@ -917,6 +929,29 @@ Result<void> LowerSurfaceFromAttributes(LoweringContext& context) noexcept {
     return EmitSurface(context, record);
 }
 
+// UE SubstrateCreateUIMaterial: Additive는 emissive × saturate(opacity)다(SLC:677–716 — opacity를
+// 먼저 0..1로 자른다. UI pass의 알파도 saturate한 opacity다). record의 Emissive·Opacity 칸을 쓴다.
+Result<void> ApplyUserInterfaceAdditive(LoweringContext& context, SurfaceRecord& record) noexcept {
+    if (context.Traits().blendMode != BlendMode::Additive) {
+        return Result<void>::Success();
+    }
+
+    auto clamped =
+        context.Unary(IrOp::Saturate, record.Field(SurfaceField::Opacity), NumberRule::FloatOnly);
+    if (!clamped) {
+        return Result<void>::Failure(clamped.Error());
+    }
+
+    auto scaled = context.Binary(IrOp::Multiply, record.Field(SurfaceField::Emissive),
+                                 clamped.Value(), NumberRule::FloatOnly);
+    if (!scaled) {
+        return Result<void>::Failure(scaled.Error());
+    }
+
+    record.Field(SurfaceField::Emissive) = scaled.Value();
+    return Result<void>::Success();
+}
+
 // Unlit 표면이다(UE Unlit BSDF·영역 표면 — MES 1.6–1.10). colorKey는 emissive, opacityKey는
 // opacity다.
 Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, StringView colorKey,
@@ -953,22 +988,10 @@ Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, Str
         }
 
         record.Field(SurfaceField::Opacity) = opacity.Value();
-        // UE SubstrateCreateUIMaterial: Additive는 emissive × saturate(opacity)다(SLC:677–716 —
-        // opacity를 먼저 0..1로 자른다. UI pass의 알파도 saturate한 opacity다).
-        if (usage == SurfaceUsage::UserInterface &&
-            context.Traits().blendMode == BlendMode::Additive) {
-            auto clamped = context.Unary(IrOp::Saturate, opacity.Value(), NumberRule::FloatOnly);
-            if (!clamped) {
-                return Result<void>::Failure(clamped.Error());
+        if (usage == SurfaceUsage::UserInterface) {
+            if (auto applied = ApplyUserInterfaceAdditive(context, record); !applied) {
+                return applied;
             }
-
-            auto scaled = context.Binary(IrOp::Multiply, color.Value(), clamped.Value(),
-                                         NumberRule::FloatOnly);
-            if (!scaled) {
-                return Result<void>::Failure(scaled.Error());
-            }
-
-            record.Field(SurfaceField::Emissive) = scaled.Value();
         }
     }
 
@@ -1710,10 +1733,148 @@ Result<IrValueId> ClassicSurfaceFromAttributes(LoweringContext& context,
     return context.MakeSurface(record);
 }
 
+namespace {
+
+// 영역 Unlit 표면의 숨은 변환이다(UE HLSLMaterialTranslator.cpp:1589–1600 — SubstrateLightFunction·
+// SubstratePostProcess·SubstrateUI CompileCommon, 영역 표면 노드(LowerUnlitSurface)와 같은 기록).
+// 위쪽 오류면 false다.
+Result<bool> BuildDomainUnlitRecord(ClassicSource& source, SurfaceUsage usage, bool withOpacity,
+                                    SurfaceRecord& record) noexcept {
+    LoweringContext& context = *source.context;
+    record = SurfaceRecord();
+    record.kind = SurfaceKind::Unlit;
+    record.usage = usage;
+    record.flow = UsageFlow(usage);
+    const uint32 unlit = static_cast<uint32>(rocks::ShadingModel::Unlit);
+    auto model = context.Builder().UIntConstant(Span<const uint32>(&unlit, 1));
+    if (!model) {
+        return Result<bool>::Failure(model.Error());
+    }
+
+    auto color = ClassicFloat(source, "EmissiveColor", 3, 0.0f);
+    if (!color || color.Value() == NoIrValue) {
+        return color ? Result<bool>::Success(false) : Result<bool>::Failure(color.Error());
+    }
+
+    record.Field(SurfaceField::ShadingModel) = model.Value();
+    record.Field(SurfaceField::Emissive) = color.Value();
+    if (!withOpacity) {
+        return Result<bool>::Success(true);
+    }
+
+    auto opacity = ClassicFloat(source, "Opacity", 1, 1.0f);
+    if (!opacity || opacity.Value() == NoIrValue) {
+        return opacity ? Result<bool>::Success(false) : Result<bool>::Failure(opacity.Error());
+    }
+
+    record.Field(SurfaceField::Opacity) = opacity.Value();
+    if (usage == SurfaceUsage::UserInterface) {
+        if (auto applied = ApplyUserInterfaceAdditive(context, record); !applied) {
+            return Result<bool>::Failure(applied.Error());
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// Volume 영역의 숨은 변환이다(UE SubstrateVolumetricFogCloudBSDF::CompileCommon —
+// HLSLMaterialTranslator.cpp:1578–1587, MaterialExpressionSubstrate.cpp:1533–1546, 영역 표면
+// 노드(LowerSurfaceVolumetricFogCloud)와 같은 기록). shading model이 Unlit 하나면 emissive만이다.
+// 위쪽 오류면 false다.
+Result<bool> BuildVolumeRecord(ClassicSource& source, SurfaceRecord& record) noexcept {
+    LoweringContext& context = *source.context;
+    record = SurfaceRecord();
+    record.kind = SurfaceKind::VolumetricFogCloud;
+    record.usage = SurfaceUsage::Volume;
+    record.flow = UsageFlow(SurfaceUsage::Volume);
+    const bool emissiveOnly =
+        source.outputModels == MaterialShadingModelSet::Of(ShadingModelPreset::Unlit);
+    const uint32 number = static_cast<uint32>(emissiveOnly ? rocks::ShadingModel::Unlit
+                                                           : rocks::ShadingModel::DefaultLit);
+    auto model = context.Builder().UIntConstant(Span<const uint32>(&number, 1));
+    if (!model) {
+        return Result<bool>::Failure(model.Error());
+    }
+
+    auto emissive = ClassicFloat(source, "EmissiveColor", 3, 0.0f);
+    if (!emissive || emissive.Value() == NoIrValue) {
+        return emissive ? Result<bool>::Success(false) : Result<bool>::Failure(emissive.Error());
+    }
+
+    record.Field(SurfaceField::ShadingModel) = model.Value();
+    record.Field(SurfaceField::Emissive) = emissive.Value();
+    if (emissiveOnly) {
+        return Result<bool>::Success(true);
+    }
+
+    struct Input {
+        SurfaceField field;
+        StringView key;
+        uint8 width;
+        float fallback;
+    };
+
+    const Input inputs[] = {
+        {SurfaceField::BaseColor, "BaseColor", 3, 0.0f},
+        {SurfaceField::SubsurfaceColor, "SubSurfaceColor", 3, 0.0f},
+        {SurfaceField::AmbientOcclusion, "AmbientOcclusion", 1, 1.0f},
+    };
+    for (const Input& input : inputs) {
+        auto value = ClassicFloat(source, input.key, input.width, input.fallback);
+        if (!value || value.Value() == NoIrValue) {
+            return value ? Result<bool>::Success(false) : Result<bool>::Failure(value.Error());
+        }
+
+        record.Field(input.field) = value.Value();
+    }
+
+    // AO를 쓰는가는 활성 핀의 연결이다(영역 표면 노드의 AmbientOcclusion 연결과 같다).
+    bool occlusion = false;
+    auto read = ClassicRead(source, "AmbientOcclusion", occlusion);
+    if (!read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    record.writesOcclusion = occlusion;
+    return Result<bool>::Success(true);
+}
+
+// 영역별 숨은 변환 기록이다(UE CompileFrontMaterial — HLSLMaterialTranslator.cpp:1541–1600):
+// Surface·DeferredDecal은 고전 legacy 변환, 나머지 영역은 영역 전용 표면이다. 위쪽 오류면 false다.
+Result<bool> BuildOutputPinRecord(ClassicSource& source, SurfaceRecord& record) noexcept {
+    const MaterialTraitsDesc& traits = *source.outputTraits;
+    switch (traits.domain) {
+    case MaterialDomain::PostProcess:
+        source.authoredOnly = true;
+        return BuildDomainUnlitRecord(source, SurfaceUsage::PostProcess, true, record);
+    case MaterialDomain::LightFunction:
+        source.authoredOnly = true;
+        return BuildDomainUnlitRecord(source, SurfaceUsage::LightFunction, false, record);
+    case MaterialDomain::UserInterface:
+        source.authoredOnly = true;
+        return BuildDomainUnlitRecord(source, SurfaceUsage::UserInterface, true, record);
+    case MaterialDomain::Volume:
+        source.authoredOnly = true;
+        return BuildVolumeRecord(source, record);
+    case MaterialDomain::DeferredDecal:
+        source.fallback = ShadingModelPreset::DefaultLit;
+        return BuildClassicRecord(source, StringView(), record);
+    case MaterialDomain::Surface:
+        break;
+    }
+
+    source.fallback = traits.shadingModel == ShadingModelPreset::FromMaterialExpression
+                          ? ShadingModelPreset::DefaultLit
+                          : traits.shadingModel;
+    return BuildClassicRecord(source, StringView(), record);
+}
+
+} // namespace
+
 Result<IrValueId> ClassicSurfaceFromOutputPins(LoweringContext& context,
                                                MaterialShadingModelSet& models) noexcept {
-    // 결과 노드 고전 핀의 숨은 변환이다(5.6.1절 MS11 — UE Blendable 숨은 변환
-    // SubstrateTranslatorCommon.cpp:1579–1593). shading model은 영역이 정하거나(UE
+    // 결과 노드 고전 핀의 숨은 변환이다(5.6.1절 MS11 — UE 숨은 변환 SubstrateTranslatorCommon.cpp:
+    // 1579–1593·HLSLMaterialTranslator.cpp:1541–1600). shading model은 영역이 정하거나(UE
     // GetShadingModels) traits, FromMaterialExpression이면 ShadingModel 핀(없으면 DefaultLit)이다.
     const MaterialTraitsDesc& traits = context.Traits();
     ClassicSource source;
@@ -1721,25 +1882,8 @@ Result<IrValueId> ClassicSurfaceFromOutputPins(LoweringContext& context,
     source.waterPins = false;
     source.outputTraits = &traits;
     source.outputModels = MaterialShadingModelsForDomain(traits, MaterialShadingModelSet());
-    switch (traits.domain) {
-    case MaterialDomain::PostProcess:
-    case MaterialDomain::LightFunction:
-    case MaterialDomain::UserInterface:
-        source.fallback = ShadingModelPreset::Unlit;
-        break;
-    case MaterialDomain::DeferredDecal:
-        source.fallback = ShadingModelPreset::DefaultLit;
-        break;
-    case MaterialDomain::Surface:
-    case MaterialDomain::Volume:
-        source.fallback = traits.shadingModel == ShadingModelPreset::FromMaterialExpression
-                              ? ShadingModelPreset::DefaultLit
-                              : traits.shadingModel;
-        break;
-    }
-
     SurfaceRecord record;
-    auto built = BuildClassicRecord(source, StringView(), record);
+    auto built = BuildOutputPinRecord(source, record);
     models = source.outputModels;
     if (!built || !built.Value()) {
         return built ? Result<IrValueId>::Success(NoIrValue)

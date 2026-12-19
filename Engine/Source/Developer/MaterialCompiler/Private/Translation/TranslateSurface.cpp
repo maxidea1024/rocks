@@ -69,11 +69,6 @@ bool UsageFitsDomain(const SurfaceRecord& record, MaterialDomain domain) noexcep
 constexpr StringView ClassicPinKeys[] = {
     "BaseColor", "Metallic", "Specular",        "Roughness",   "Anisotropy",  "EmissiveColor",
     "Normal",    "Tangent",  "SubsurfaceColor", "CustomData0", "CustomData1", "ShadingModel"};
-// 표면 번역 뒤 shading model로 다시 판정하는 픽셀 문맥 출력 핀이다(5.6.1절 — Translator
-// OutputSlots).
-constexpr StringView ModelDependentSlots[] = {"AmbientOcclusion", "Refraction",
-                                              "SurfaceThickness", "Opacity",
-                                              "OpacityMask",      "PixelDepthOffset"};
 // subsurface profile 칸을 읽는 shading model이다(Renderer 32.6.5절 — UE bSupportDefaultSSSProfile).
 constexpr uint32 ProfileShadingModelBits =
     (1u << static_cast<uint32>(rocks::ShadingModel::SubsurfaceProfile)) |
@@ -138,6 +133,7 @@ const SurfaceRecord* Translator::FindSurface(IrValueId value) const noexcept {
 }
 
 Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
+    surfacePending_ = false;
     auto connected = context.IsConnected("Surface");
     if (!connected) {
         return Result<void>::Failure(connected.Error());
@@ -416,12 +412,10 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
             continue;
         }
 
-        // VolumetricFogCloud와 Volume 영역 고전 표면의 subsurfaceColor는 Extinction(1/m)이라
-        // 원값이다(UE 볼륨 경로 GetMaterialSubsurfaceDataRaw — MT:4102, 5.6.1절 MS11).
+        // VolumetricFogCloud(Volume 영역 고전 핀 숨은 변환 포함 — 5.6.1절 MS11)의 subsurfaceColor는
+        // Extinction(1/m)이라 원값이다(UE 볼륨 경로 GetMaterialSubsurfaceDataRaw — MT:4102).
         const bool extinction = field == SurfaceField::SubsurfaceColor &&
-                                (exported.kind == SurfaceKind::VolumetricFogCloud ||
-                                 (exported.kind == SurfaceKind::Classic &&
-                                  input_.traits.domain == MaterialDomain::Volume));
+                                exported.kind == SurfaceKind::VolumetricFogCloud;
         if (SaturatedField(field) && !extinction) {
             auto saturated = context.Unary(IrOp::Saturate, value, NumberRule::FloatOnly);
             if (!saturated) {
@@ -446,16 +440,6 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         }
     }
 
-    // 표면 AO(VolumetricFogCloud)는 출력 노드 AO 결과를 대신한다.
-    const bool surfaceOcclusion = exported.Field(SurfaceField::AmbientOcclusion) != NoIrValue;
-    for (usize index = 0; index < results_.Size(); ++index) {
-        if (surfaceOcclusion && results_[index].entry == IrEntry::Surface &&
-            results_[index].slot == StringView("AmbientOcclusion")) {
-            results_[index].value = exported.Field(SurfaceField::AmbientOcclusion);
-            exported.Field(SurfaceField::AmbientOcclusion) = NoIrValue;
-        }
-    }
-
     // shading model 집합(UE ShadingModelsFromCompilation): static으로 닿는 상수의 합집합이다.
     auto reached = ReachableShadingModels(builder_, exported.Field(SurfaceField::ShadingModel));
     if (!reached) {
@@ -463,46 +447,6 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
     }
 
     shadingModels_ = reached.Value();
-
-    // 정해진 shading model로 출력 핀 활성을 다시 본다(5.6.1절 MS11 — UE는 GetShadingModels로 판정
-    // 한다). 비활성이 된 결과는 버리고, 연결이 있으면 V5 경고다(속성 집합 칸은 조용히 버린다).
-    const MaterialShadingModelSet exact = ExactShadingModels();
-    usize kept = 0;
-    for (usize index = 0; index < results_.Size(); ++index) {
-        const IrResult result = results_[index];
-        bool drop = false;
-        for (StringView slot : ModelDependentSlots) {
-            if (result.slot == slot && result.entry != IrEntry::Vertex &&
-                result.entry != IrEntry::VertexPrevious && !OutputPinActive(slot, &exact)) {
-                drop = true;
-            }
-        }
-
-        if (drop && !input_.traits.useMaterialAttributes) {
-            auto pinConnected = context.IsConnected(result.slot);
-            if (!pinConnected) {
-                return Result<void>::Failure(pinConnected.Error());
-            }
-
-            if (pinConnected.Value()) {
-                if (auto reported = context.Warning(
-                        MaterialDiagnosticCode::InactiveOutput, result.slot,
-                        "Output pin is not used by this domain, blend mode and shading model; it "
-                        "is ignored");
-                    !reported) {
-                    return reported;
-                }
-            }
-        }
-
-        if (!drop) {
-            results_[kept++] = result;
-        }
-    }
-
-    while (results_.Size() > kept) {
-        (void)results_.TryPopBack();
-    }
 
     // profile을 읽는 모델에 닿는데 profile 칸이 없으면(속성이 빈 고전·Eye) 머티리얼 기본
     // profile이다(UE bSupportDefaultSSSProfile). 닿지 않으면 칸을 내지 않는다(읽는 모델이 없는
@@ -516,6 +460,28 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         }
 
         exported.Field(SurfaceField::SubsurfaceProfile) = profile.Value();
+    }
+
+    pendingSurface_ = exported;
+    surfacePending_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> Translator::FinishSurface(LoweringContext& context) noexcept {
+    if (!surfacePending_) {
+        return Result<void>::Success();
+    }
+
+    surfacePending_ = false;
+    SurfaceRecord exported = pendingSurface_;
+    // 표면 AO(VolumetricFogCloud)는 출력 노드 AO 결과를 대신한다.
+    const bool surfaceOcclusion = exported.Field(SurfaceField::AmbientOcclusion) != NoIrValue;
+    for (usize index = 0; index < results_.Size(); ++index) {
+        if (surfaceOcclusion && results_[index].entry == IrEntry::Surface &&
+            results_[index].slot == StringView("AmbientOcclusion")) {
+            results_[index].value = exported.Field(SurfaceField::AmbientOcclusion);
+            exported.Field(SurfaceField::AmbientOcclusion) = NoIrValue;
+        }
     }
 
     for (usize index = 0; index < SurfaceFieldCount; ++index) {
