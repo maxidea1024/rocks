@@ -1,5 +1,6 @@
 #include "MaterialCookLog.h"
 #include "MaterialCookParameterTable.h"
+#include "MaterialTranslationGather.h"
 
 #include <Base/Compiler.h>
 
@@ -215,32 +216,14 @@ public:
     Result<void> Gather(ObjectHandle asset, const Material& material) noexcept {
         const MaterialCookGatherContext gather{context_.registry, context_.access,
                                                context_.dependencies};
-        // 변형 유효 레이어 스택의 함수도 연다(12.10절 MS7a 4항).
-        Array<MaterialCookReference> extra(allocator_);
-        for (const material::MaterialLayerOverride& layer : Layers()) {
-            const Guid functions[] = {layer.layer, layer.blend};
-            for (const Guid function : functions) {
-                if (function == Guid{}) {
-                    continue;
-                }
-
-                if (auto pushed = extra.TryPushBack(MaterialCookReference{
-                        material::MaterialAssetReferenceRole::Function, AssetId{function}, {}});
-                    !pushed) {
-                    return CookFail(context_, AssetDiagnosticCode::None, pushed.Error());
-                }
-            }
-        }
-
-        if (auto gathered = sources_.Gather(gather, material.graph, extra.View()); !gathered) {
-            return CookFail(context_, AssetDiagnosticCode::None, gathered.Error());
-        }
-
-        // 변형은 인스턴스 번호 공간(루트 표 ++ 사슬 레이어 표 — 12.10절 MS7a 5항)으로 대조한다.
+        // 모으기·참조 동기화 대조·변형 static 값 거르기는 조명 굽기와 같은 함수다(12.10절 끝 개정
+        // 145).
+        const detail::MaterialTranslationGatherInputs inputs{
+            &gather,  &catalog_,   variant_ != nullptr ? instance_ : asset,
+            variant_, graphAsset_, &material};
         AssetId missing{};
-        auto inSync = variant_ != nullptr
-                          ? MaterialInstanceReferencesInSync(gather, instance_, sources_, missing)
-                          : MaterialReferencesInSync(gather, asset, sources_, missing);
+        auto inSync =
+            detail::GatherMaterialTranslation(allocator_, inputs, sources_, statics_, missing);
         if (!inSync) {
             return CookFail(context_, AssetDiagnosticCode::None, inSync.Error());
         }
@@ -270,16 +253,6 @@ public:
                                                variant_ != nullptr ? instance_ : asset, tables_);
             !tables) {
             return CookFail(context_, AssetDiagnosticCode::None, tables.Error());
-        }
-
-        // 변형 static 값은 루트 기본값과 다른 것만 번역 입력이다(12.9절 MS6b 3항).
-        if (!statics_.IsEmpty()) {
-            const detail::ParameterTableInputs inputs{&catalog_.Catalog(), &material.graph,
-                                                      graphAsset_, &sources_};
-            detail::ParameterTable scan(allocator_);
-            if (auto kept = scan.KeepChangedStatics(inputs, statics_); !kept) {
-                return CookFail(context_, AssetDiagnosticCode::None, kept.Error());
-            }
         }
 
         return Result<void>::Success();
@@ -1321,27 +1294,6 @@ Result<void> StoreBundles(CookContext& context, MaterialCookRun& run,
     return Result<void>::Success();
 }
 
-// 객체가 든 패키지의 AssetId다.
-Result<AssetId> PackageAssetId(ObjectRegistry& registry, const ObjectAccessContext& access,
-                               ObjectHandle object) noexcept {
-    auto outermost = registry.GetOutermost(access, object);
-    if (!outermost) {
-        return Result<AssetId>::Failure(outermost.Error());
-    }
-
-    auto package = registry.Resolve<Package>(access, outermost.Value());
-    if (!package) {
-        return Result<AssetId>::Failure(package.Error());
-    }
-
-    auto pointer = package.Value().Get();
-    if (!pointer) {
-        return Result<AssetId>::Failure(pointer.Error());
-    }
-
-    return Result<AssetId>::Success(pointer.Value()->Id());
-}
-
 } // namespace
 #endif
 
@@ -1402,7 +1354,7 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
             return CookFail(context, AssetDiagnosticCode::None, resolved.Error());
         }
 
-        auto rootId = PackageAssetId(registry, access, inputs.root);
+        auto rootId = detail::MaterialPackageAssetId(registry, access, inputs.root);
         if (!rootId) {
             return CookFail(context, AssetDiagnosticCode::None, rootId.Error());
         }
