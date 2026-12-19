@@ -101,7 +101,8 @@ Result<SharedPtr<Element>> WidgetEntryRowSource::CreateRow(Allocator&) noexcept 
 
     Result<RootRef<UserWidget>> made = Result<RootRef<UserWidget>>::Failure(ErrorCode::NotReady);
     if (entryTemplate_) {
-        made = entryTemplate_->Instantiate(objects_, owner_, name.View());
+        made = entryTemplate_->Instantiate(objects_, owner_, name.View(),
+                                           entryTemplate_->CompiledEventCatalog());
     } else {
         made = objects_.NewObject<UserWidget>(access, entryClass_, owner_, name.View());
     }

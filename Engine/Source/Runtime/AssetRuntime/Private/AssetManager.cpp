@@ -8,6 +8,8 @@
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AssetManager)
+
 // AssetManager 공개 API와 handle 클래스다(Docs/Design/AssetSystem 11.7절).
 namespace rocks {
 

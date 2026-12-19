@@ -1,12 +1,12 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-18, 개정 17. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-18, 개정 22. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
 UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [NodeGraph](../NodeGraph/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **ME0·ME1a·ME1b 완료, ME1c1 완료(개정 11 — 5.8절), ME1c2a 완료(개정 13 — 5.10절), ME1c2b1 완료(개정 14·15 — 5.8절), ME1c2b1b 완료(개정 15·16 — 5.8절), ME1c2b2 완료(개정 17 — 5.8절 세부 6·7: 창 조각 문맥, 결과 노드는 복제 금지 능력으로 빠짐)**. 결정은 모두 권장안이다. 다음은 ME1c2c다.
+상태: **ME0·ME1a·ME1b 완료, ME1c1 완료(개정 11 — 5.8절), ME1c2a 완료(개정 13 — 5.10절), ME1c2b1 완료(개정 14·15 — 5.8절), ME1c2b1b 완료(개정 15·16 — 5.8절), ME1c2b2 완료(개정 17 — 5.8절 세부 6·7: 창 조각 문맥, 결과 노드는 복제 금지 능력으로 빠짐)**. 결정은 모두 권장안이다. ME1b4a·ME1b4b 구현(개정 18–20 — 쓸 수 없는 콘텐츠의 에셋 창·레벨, 사용자 지적, 빌드·push는 ST9b 묶음 끝). ME1c2c 구현(개정 21 — 5.8절). ME1d 구현(개정 22 — 5.8절 ME1d 세부: 새 머티리얼은 만든 뒤 열지 않음(UE), `/Engine` 시험 콘텐츠는 EngineContent에 넣지 않음, 임포트는 묶음 끝). 다음은 ST9b1–4다.
 
 ## 장
 
@@ -16,7 +16,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [02-EditorFrame](02-EditorFrame.ko.md) | 편집기 창·host·탭·툴바·명령·저장의 결정(MED1–MED13) |
 | [03-GraphLook](03-GraphLook.ko.md) | 그래프 화면 시각 정돈(GraphView 기본 모양 — MEG1–MEG8, ME0 범위, 대체되는 NodeGraph 결정) |
 | [04-Stages](04-Stages.ko.md) | 단계 ME0–ME9, 선행·막힘, 완료 기준, 화면 확인, 창 상태 표시줄 |
-| [05-ME1Details](05-ME1Details.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 테이블, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
+| [05-ME1Details](05-ME1Details/README.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 테이블, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
 
 ## 요약
 
@@ -58,3 +58,8 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 15 | 2026-12-18 | ME1c2b1 리뷰 반영(5.8절): 마스크 출력이 열쇠 R·G·B·A라는 코드 사실 정정(PixelDepth·SceneDepth·WorldPosition Z·DoubleVectorParameter X·Y·Z·W 등은 다름), 색 테이블 수명(catalog는 Initialize에서만 등록 — 스냅샷), 마스크 색 제외에 파생 클래스. ME1c2b1b 세부: UE 출력 마스크 테이블(생성), Substrate 핀 색(연결 안 됨만 보라·연산 입력 accent·BSDF 출력·함수 핀·결과 노드 흰색), 연결선 입력 쪽 판정. GraphView 연결 상태별 핀 색·노드별 핀 타입 색·4인자 `WireColor`(NodeGraph 개정 38). 5.10절 ME1c2b1b 시험 |
 | 16 | 2026-12-18 | 색 테이블 키를 Rocks 노드 종류 이름으로(5.8절 ME1c2b 세부 1, ME1c2b1b 세부 2·3 — 사용자 지적, Rocks 용어 규칙): UE 클래스 이름은 대응표(`MaterialNodeCatalog.json`)에만, 생성 결과는 대응표로 Rocks 종류로 옮김, 테이블 이름이 대응표에 없거나 겹치면 시험 실패·실행 중 Error 로그. ME1c2b1b 리뷰 반영(5.8절): 마스크 줄 동적 핀 표시(정적 줄은 동적 핀 노드도 정적 출력 확인), (종류, 열쇠) 중복, 연산 입력 Surface 입력 확인, BSDF·함수 테이블 시험, LayerOutput 제외 이유, 자리 노드 연결선 차이, ME1c2b 옛 규칙 대체 표시, `UnresolvedPinType` 색 등록 거부(NodeGraph 개정 39). 화면 확인: 축소 화면에서 제목 위 띠·구분선 최소 1 장치 픽셀(3장 MEG3) |
 | 17 | 2026-12-18 | ME1c2b2 세부(5.8절 세부 6·7, 5.9절, 5.10절): 결과 노드는 정의의 능력 플래그(`CanDuplicate`·`CanDelete` 없음 — UE `CanDuplicateNode`·`CanUserDeleteNode` 거짓)가 Copy·붙여넣기에서 빼므로 `MaterialGraphSchema::CanPasteNode`를 더하지 않음(옛 결정 대체, 머티리얼 세션 알림 없음, 개정 14 코드 사실 정정). 창 클립보드 재료(에셋 세션 없으면 InvalidArgument, 출처는 그래프 세션 에셋 id), release가 문맥을 먼저 뗌. 시험은 `MaterialEditor_ResultNodeIsNotDuplicable`과 self-check 복사·붙여넣기(노드 하나, 결과 노드 포함 전체) |
+| 18 | 2026-12-18 | 5장을 절 파일로 나눔(내용 그대로). ME1b4(5.7절 — 사용자 지적: 엔진 에셋을 에셋 창에서 고쳐 저장할 수 있었다): 편집 가능 콘텐츠는 `/Game`(`IsEditableContentMount` — Asset Browser와 같은 규칙, UE `EditableFolderPermissionList` 대응·UE 기본과 다른 Rocks 결정), 에셋 창은 `MarkReadOnly`로 읽기 전용, 툴바 Read Only 표시(UE `GenerateReadOnlyToolbar` 모양·이유 툴팁), Inspector가 문서 읽기 전용을 따름, self-test 편집 검사는 `/Game` 사본, 레벨도 읽기 전용(ME1b4b). 단계 ME1b4a·ME1b4b를 ME1c2c 앞에 둠 |
+| 19 | 2026-12-18 | ME1b4 구현 세부(5.7절 세부 1·7, 5.10절): 표시를 공용 `MarkReadOnlyContent(set, id)`로 모음(에셋 창·레벨), 표시는 패키지 readOnly가 아닌 새 쓰기 보호 `writeProtected`(저장·자동 저장만 막음 — readOnly는 복제·굽기·배치도 막아 엔진 에셋을 `/Game`으로 복사할 수 없었다, Strata 19장 한 줄), 레벨은 패키지를 먼저 열어 표시한 뒤 세션을 연다(열림 알림 때 이미 읽기 전용), 레벨 시험은 백엔드 `EditorLevelSession_EngineContentReadOnly`(셸 레벨 시험 장치 없음), Inspector 시험 이름 `InspectorWrite_ReadOnlyDocument`. |
+| 20 | 2026-12-18 | ME1b4 리뷰 반영(5.7절 세부 8, 5.10절): 집합 단위 `/Engine` 보호 `EditorPackageSetConfig::protectEngineContent`(열 때 쓰기 보호·`/Engine` Create 거부, `ProtectsMount`) — 의존·자동 저장 복원·다시 열기로 열린 엔진 패키지도 보호, 셸 `ShellAssets`가 켬. 임포트·재임포트가 쓰기 보호 대상을 PermissionDenied로 거부. Save Content·나가기 물음이 저장할 수 없는 패키지를 뺌(self-test 물음 검사는 `/Game` 사본으로). 에셋 창·레벨 열기 실패는 `CloseOpened`로 의존까지 닫음. 표시는 툴바 줄 옆에 나란히(겹침 아님 — 정정), 툴팁 고르기 `ReadOnlyBadgeTip`. |
+| 21 | 2026-12-18 | ME1c2c 세부(5.8절 ME1c2c, 5.10절): 결과 노드 없음 Warning·Viewport Info(창 Build), 결과 노드 지우기는 정의 능력(`CanDelete` 없음)으로 이미 막힘(hook 없음 — self-test 사본 Delete 뒤 결과 노드 하나), Home 원점 시험, 열기 실패 시험 `MaterialEditor_OpenFailures`, Details 분류 순서는 Rocks 기반 우선 규칙을 두고 `Material` `PrioritizeCategories`로 UE 순서(UE는 Material이 첫 분류 — 세부 12의 "Physical Material이 앞" 정정). |
+| 22 | 2026-12-18 | ME1d 세부(5.8절 ME1d, 5.10절, 2.1절 MED13): 셸 에셋 세션 걸기(`ShellExtensions::AttachAssetSession`), 머티리얼 종류 `create`(`MaterialEditorRegistration::Create` — 실패는 Error와 셸 알림), init `FillNewMaterial`·`FillNewMaterialGraph`(결과 노드 하나 — schema `CreateDefaultNodes`를 mutator로). 만든 뒤 편집기를 열지 않음(UE `OnFinalizeCreateAsset` — 정정). `/Engine/Editor/Tests` 시험 텍스처·머티리얼은 고정 id로 임포트하고 `EngineContent.json5`에 넣지 않음(requiredAssets가 `/Engine/Editor` 거부 — 정정). self-test `CheckEngineTestMaterial`·`CheckNewMaterial`(저장 왕복). |

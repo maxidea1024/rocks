@@ -3,6 +3,7 @@
 #include "../LevelEditorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/TypeRegistry.h>
@@ -24,6 +25,24 @@ constexpr StringView PlacementVisualEffectTypes[] = {
     "PostProcessVolume", "SkyAtmosphere",           "VolumetricCloud",      "HeightFog",
     "LocalFogVolume",    "SphereReflectionCapture", "BoxReflectionCapture", "PlanarReflection",
     "DecalActor"};
+
+// 기본 도형 표다(36.3절 24 STD230 — UE PlacementModeModule.cpp 194–247행 순서·글, 놓는 타입은
+// StaticMeshActor, 그림은 클래스 아이콘 표의 도형 이름).
+struct PlacementShape {
+    StringView path;
+    StringView iconName;
+    TextLiteral label;
+};
+
+constexpr StringView PlacementShapeActorType = "StaticMeshActor";
+
+constexpr PlacementShape PlacementShapes[] = {
+    {"/Engine/BasicShapes/Cube", "Cube", Loc("LevelEditor.Placement.Shape.Cube", "Cube")},
+    {"/Engine/BasicShapes/Sphere", "Sphere", Loc("LevelEditor.Placement.Shape.Sphere", "Sphere")},
+    {"/Engine/BasicShapes/Cylinder", "Cylinder",
+     Loc("LevelEditor.Placement.Shape.Cylinder", "Cylinder")},
+    {"/Engine/BasicShapes/Cone", "Cone", Loc("LevelEditor.Placement.Shape.Cone", "Cone")},
+    {"/Engine/BasicShapes/Plane", "Plane", Loc("LevelEditor.Placement.Shape.Plane", "Plane")}};
 
 // 클래스 아이콘 표다(이름과 그림 경로 — Engine/Content/Editor/Icons/ClassIcons, 36.3절 4).
 struct PlacementClassIcon {
@@ -52,7 +71,14 @@ constexpr PlacementClassIcon PlacementClassIcons[] = {
     {"PlaneReflectionCapture", "ClassIcons/PlaneReflectionCapture"},
     {"Volume", "ClassIcons/Volume"},
     {"StaticMeshActor", "ClassIcons/StaticMeshActor"},
-    {"SkeletalMeshActor", "ClassIcons/SkeletalMeshActor"}};
+    {"SkeletalMeshActor", "ClassIcons/SkeletalMeshActor"},
+    // 기본 도형 그림이다(타입 이름이 아니다 — PlacementShapes가 이름으로 찾는다, UE ClassIcon.Cube
+    // 등).
+    {"Cube", "ClassIcons/Cube"},
+    {"Sphere", "ClassIcons/Sphere"},
+    {"Cylinder", "ClassIcons/Cylinder"},
+    {"Cone", "ClassIcons/Cone"},
+    {"Plane", "ClassIcons/Plane"}};
 
 // 사슬을 오르는 최대 깊이다(등록부가 순환을 막지만 끝없는 루프를 막는 안전 장치 — 넘으면 Actor
 // 아이콘).
@@ -62,6 +88,16 @@ const PlacementClassIcon* FindPlacementClassIcon(StringView name) noexcept {
     for (const PlacementClassIcon& icon : PlacementClassIcons) {
         if (icon.name == name) {
             return &icon;
+        }
+    }
+
+    return nullptr;
+}
+
+const PlacementShape* FindPlacementShape(StringView path) noexcept {
+    for (const PlacementShape& shape : PlacementShapes) {
+        if (shape.path == path) {
+            return &shape;
         }
     }
 
@@ -138,7 +174,17 @@ Result<void> PlacementCatalog::Collect(PlacementCategory category, Span<const St
     switch (category) {
     case PlacementCategory::Recent:
         for (const StringView name : recent) {
-            if (auto added = AppendNamed(name, out); !added) {
+            // `/`로 시작하면 에셋 경로다(타입 도구 이름과 겹치지 않는다 — 36.3절 24).
+            auto added = name.StartsWith("/") ? AppendShape(name, out) : AppendNamed(name, out);
+            if (!added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    case PlacementCategory::Shapes:
+        for (const PlacementShape& shape : PlacementShapes) {
+            if (auto added = AppendShape(shape.path, out); !added) {
                 return added;
             }
         }
@@ -217,6 +263,48 @@ Result<void> PlacementCatalog::AppendNamed(StringView name, Array<PlacementItem>
     }
 
     return Append(lease.Value(), out);
+}
+
+Result<void> PlacementCatalog::AppendShape(StringView path, Array<PlacementItem>& out) noexcept {
+    const PlacementShape* shape = FindPlacementShape(path);
+    if (shape == nullptr) {
+        if (NoteLeftOut(path)) {
+            Log::Info(LogLevelEditor,
+                      "The placement entry '{Path}' is not a basic shape; it is left out", path);
+        }
+
+        return Result<void>::Success();
+    }
+
+    auto lease = types_.AcquireByToolName(
+        Span<const char>(PlacementShapeActorType.Data(), PlacementShapeActorType.ByteCount()));
+    if (!lease && lease.Error() != ErrorCode::NotFound) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    // 놓을 타입이 없으면 도형 전체가 빠진다(Info는 타입 이름으로 한 번 — 36.3절 14).
+    if (!lease || !IsPlaceableActorType(lease.Value(), true)) {
+        if (NoteLeftOut(PlacementShapeActorType)) {
+            Log::Info(LogLevelEditor,
+                      "The placement entry '{Type}' is not a registered placeable actor type; it "
+                      "is left out",
+                      PlacementShapeActorType);
+        }
+
+        return Result<void>::Success();
+    }
+
+    PlacementItem item(out.GetAllocator());
+    item.type = lease.Value().Schema().id;
+    if (auto named = item.typeName.TryAssign(PlacementShapeActorType); !named) {
+        return named;
+    }
+
+    item.displayName = Text(shape->label);
+    item.iconName = shape->iconName;
+    item.icon = ClassIconKey(shape->iconName);
+    item.asset = shape->path;
+    return out.TryPushBack(Move(item));
 }
 
 Result<void> PlacementCatalog::AppendDerived(TypeId base, Array<PlacementItem>& out) noexcept {

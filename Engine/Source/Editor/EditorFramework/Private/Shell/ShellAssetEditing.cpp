@@ -6,6 +6,7 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
@@ -68,23 +69,45 @@ Result<AssetDocument*> ShellAssetEditing::Open(AssetId id, AssetDiagnostic* fail
     }
 
     if (AssetDocument* existing = editing_.FindDocument(id)) {
+        if (auto marked = MarkReadOnlyContent(assets_.Packages(), id); !marked) {
+            return Result<AssetDocument*>::Failure(marked.Error());
+        }
+
         return Result<AssetDocument*>::Success(existing);
     }
 
+    // 열기 전에 열린 id(id 순)를 적어 둔다 — 문서가 실패하면 이 호출이 연 패키지(에셋과 그 의존
+    // 닫힘)만 닫는다(EditorPackageSet::CloseOpened).
     EditorPackageSet& set = assets_.Packages();
     const bool wasOpen = set.Find(id) != nullptr;
+    Array<AssetId> before(allocator_);
+    if (auto reserved = before.TryReserve(set.Count()); !reserved) {
+        return Result<AssetDocument*>::Failure(reserved.Error());
+    }
+
+    for (usize at = 0; at < set.Count(); ++at) {
+        (void)before.TryPushBack(set.At(at).id);
+    }
+
     if (!wasOpen) {
         if (auto opened = set.Open(id, nullptr, failure); !opened) {
             return Result<AssetDocument*>::Failure(opened.Error());
         }
     }
 
-    auto document = editing_.OpenDocument(id);
+    // 쓸 수 없는 콘텐츠(`/Engine`)는 읽기 전용으로 연다(MaterialEditor 5.7절 ME1b4 세부 2 — 문서·
+    // 그래프 모델·Save·편집 명령이 IsReadOnly(패키지 readOnly·writeProtected)를 따른다). 편집기
+    // 집합(protectEngineContent)은 열 때 이미 보호한다 — 이 표시는 설정이 꺼진 집합에서도 창이
+    // 같게 동작하게 한다. 문서를 만들기 전에 표시한다.
+    const Result<bool> marked = MarkReadOnlyContent(set, id);
+    auto document =
+        marked ? editing_.OpenDocument(id) : Result<AssetDocument*>::Failure(marked.Error());
+
     if (!document && !wasOpen) {
         // 이 호출이 연 패키지만 닫는다(깨끗하다 — 닫기 실패는 열린 채 남을 뿐이다).
-        if (auto closed = set.Close(id); !closed) {
+        if (auto closed = set.CloseOpened(before.View()); !closed) {
             Log::Warning(LogEditorFramework,
-                         "The package {Id} opened for an asset window could not be closed after "
+                         "The packages opened for an asset window ({Id}) could not be closed after "
                          "the document failed ({Error})",
                          id, ErrorCodeName(closed.Error()));
         }
@@ -132,7 +155,10 @@ Result<void> ShellAssetEditing::DirtyPackages(Array<AssetId>& out) const noexcep
     const AssetId level = levels_.LevelId();
     for (usize at = 0; at < set.Count(); ++at) {
         const EditorPackageInfo& info = set.At(at);
-        if (info.dirty && info.id != level) {
+        // 저장할 수 없는 패키지(readOnly·writeProtected — `/Engine`)는 묻지 않는다: 저장이 언제나
+        // 거부되고 첫 실패가 나머지 저장을 멈춘다. dirty는 열 때 원본 재구성 hook이 만든 것이라
+        // 버려도 파일은 그대로다.
+        if (info.dirty && info.id != level && !info.readOnly && !info.writeProtected) {
             if (auto pushed = out.TryPushBack(info.id); !pushed) {
                 return pushed;
             }

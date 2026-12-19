@@ -94,6 +94,9 @@
     "LevelEditor.Panel.Outliner": {
       "source": "Outliner"
     },
+    "LevelEditor.Panel.Viewport": {
+      "source": "Viewport 1"
+    },
     "LevelEditor.Placement.All": {
       "source": "All"
     },
@@ -114,6 +117,21 @@
     },
     "LevelEditor.Placement.Recent": {
       "source": "Recent"
+    },
+    "LevelEditor.Placement.Shape.Cone": {
+      "source": "Cone"
+    },
+    "LevelEditor.Placement.Shape.Cube": {
+      "source": "Cube"
+    },
+    "LevelEditor.Placement.Shape.Cylinder": {
+      "source": "Cylinder"
+    },
+    "LevelEditor.Placement.Shape.Plane": {
+      "source": "Plane"
+    },
+    "LevelEditor.Placement.Shape.Sphere": {
+      "source": "Sphere"
     },
     "LevelEditor.Placement.Shapes": {
       "source": "Shapes"
@@ -168,6 +186,57 @@
     },
     "LevelEditor.ToolBar.SparksToolTip": {
       "source": "List of world Sparks classes available to the user for editing or creation."
+    },
+    "LevelEditor.Viewport.NoLevel": {
+      "source": "Open a level to view it here."
+    },
+    "LevelEditor.Viewport.NoScene": {
+      "source": "Scene rendering needs the editor asset source"
+    },
+    "LevelEditor.ViewportToolbar.CameraSpeed": {
+      "source": "Camera Speed"
+    },
+    "LevelEditor.ViewportToolbar.CameraToolTip": {
+      "source": "Camera type and movement options"
+    },
+    "LevelEditor.ViewportToolbar.CommonShowFlagsHeading": {
+      "source": "Common Show Flags"
+    },
+    "LevelEditor.ViewportToolbar.FieldOfView": {
+      "source": "Field of View"
+    },
+    "LevelEditor.ViewportToolbar.MouseScrollCameraSpeed": {
+      "source": "Mouse Scroll Camera Speed"
+    },
+    "LevelEditor.ViewportToolbar.MovementHeading": {
+      "source": "Movement"
+    },
+    "LevelEditor.ViewportToolbar.OrthographicHeading": {
+      "source": "Orthographic"
+    },
+    "LevelEditor.ViewportToolbar.Performance": {
+      "source": "Performance and Scalability"
+    },
+    "LevelEditor.ViewportToolbar.PerspectiveHeading": {
+      "source": "Perspective"
+    },
+    "LevelEditor.ViewportToolbar.Settings": {
+      "source": "Settings"
+    },
+    "LevelEditor.ViewportToolbar.ShowToolTip": {
+      "source": "Show flags related to the current viewport"
+    },
+    "LevelEditor.ViewportToolbar.ViewHeading": {
+      "source": "View"
+    },
+    "LevelEditor.ViewportToolbar.ViewModeHeading": {
+      "source": "View Mode"
+    },
+    "LevelEditor.ViewportToolbar.ViewModesToolTip": {
+      "source": "View mode options"
+    },
+    "LevelEditor.ViewportToolbar.ViewportHeading": {
+      "source": "Viewport"
     },
     "Outliner.Column.Label": {
       "source": "Item Label"

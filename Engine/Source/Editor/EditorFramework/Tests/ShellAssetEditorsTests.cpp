@@ -4,6 +4,7 @@
 #include "../Private/Shell/ShellAssetEditors.h"
 #include "../Private/Shell/ShellCommandSets.h"
 #include "../Private/Shell/ShellProgress.h"
+#include "../Private/Shell/ShellReadOnlyBadge.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -112,9 +113,14 @@ namespace {
 constexpr uint64 PlainHostId = 3290;
 constexpr uint64 GraphHostId = 3291;
 constexpr uint64 LinkHostId = 3292;
+// 쓸 수 없는 콘텐츠(`/Engine`)의 에셋이다(읽기 전용 창 — MaterialEditor 5.7절 ME1b4).
+constexpr uint64 EngineHostId = 3293;
 constexpr StringView PlainHostPath = "/Game/HostEdit/Plain";
 constexpr StringView GraphHostPath = "/Game/HostEdit/Graph";
 constexpr StringView LinkHostPath = "/Game/HostEdit/Link";
+constexpr StringView EngineHostPath = "/Engine/HostEdit/Plain";
+// 에디터 그림 폴더다(엔진 폴더 기준 — 셸 EditorFrameworkModule EditorIconDirectory와 같다).
+constexpr StringView HostEditorIconDirectory = "Content/Editor/Icons";
 constexpr StringView PlainHostName = "Plain";
 constexpr StringView GraphEditorName = "GraphProbe";
 constexpr StringView GraphMainMenu = "AssetEditor.GraphProbe.MainMenu";
@@ -562,6 +568,30 @@ bool HostTextsHave(const Array<String>& texts, StringView text) noexcept {
     return false;
 }
 
+// 에셋 창 Save 명령이 켜져 있는지다(창 메뉴 막대 채우기 문맥의 목록 — 툴바 단추와 같은 질의).
+bool HostCanSave(editor::ShellAssetEditors& host, AssetId asset) noexcept {
+    const editor::ShellMenuBar* bar = host.FindMenuBar(asset);
+    const ui::CommandList* commands =
+        bar != nullptr ? bar->FillContext().FindCommands(editor::AssetEditorSaveCommand) : nullptr;
+    return commands != nullptr && commands->IsEnabled(editor::AssetEditorSaveCommand);
+}
+
+// root 아래(자신 포함)에 툴팁이 달린 요소가 있는지다.
+bool HostHasToolTip(const ui::Element& root) noexcept {
+    if (root.HasToolTip()) {
+        return true;
+    }
+
+    for (usize at = 0; at < root.ChildCount(); ++at) {
+        const ui::Element* child = root.ChildAt(at);
+        if (child != nullptr && HostHasToolTip(*child)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // path에 파일(또는 폴더)이 있는지다.
 bool HostPathExists(StringView path) noexcept {
     bool exists = false;
@@ -638,6 +668,8 @@ struct HostBench {
                          PlainHostId) ||
             !CreateAsset(GraphHostPath, GeneratedType<EditableGraphAsset>::Id(), GraphHostId) ||
             !CreateAsset(LinkHostPath, GeneratedType<EditableLinkAsset>::Id(), LinkHostId) ||
+            !CreateAsset(EngineHostPath, GeneratedType<asset_fixture::EditableAsset>::Id(),
+                         EngineHostId) ||
             !nodes.ready || !SeedGraph() || !sets.Register(commands) || !editorLog.Initialize()) {
             return false;
         }
@@ -727,6 +759,12 @@ struct HostBench {
 
         // 창 툴바 아이콘(Save·Browse)은 엔진 공용 그림이다(셸 RunWindows와 같다).
         if (!ui::RegisterEngineUiImages(icons)) {
+            return false;
+        }
+
+        // 에디터 그림(Read Only 표시 Toolbar/ReadOnly 등)이다(셸 EditorFrameworkModule과 같은
+        // 폴더).
+        if (!ui::RegisterEngineImageDirectory(icons, HostEditorIconDirectory)) {
             return false;
         }
 
@@ -1815,6 +1853,85 @@ TEST(AssetEditorHost_StatusBar) {
     bench.progress.ApplyStatusBar({});
     CHECK(!plain->progress->IsShown());
     CHECK(kept->IsShown());
+}
+
+// 쓸 수 없는 콘텐츠의 에셋 창(MaterialEditor 5.7절 ME1b4 세부 2·3): `/Engine` 에셋 창은 패키지·
+// 문서가 읽기 전용이고 툴바 줄 끝에 Read Only 표시(이유 Content)가 붙으며 Save가 꺼진다. 툴바 줄
+// 묶음 수는 `/Game` 창과 같다. 창을 닫았다 다시 열어도 읽기 전용이다.
+TEST(AssetEditorHost_ReadOnlyEngineAsset) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId engine = FixedId(EngineHostId);
+    REQUIRE(host.Open(engine));
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    const EditorPackageInfo* info = bench.scene.session.Packages().Find(engine);
+    REQUIRE(info != nullptr);
+    CHECK(info->writeProtected && !info->readOnly);
+    CHECK(host.IsReadOnly(engine));
+    CHECK(!HostCanSave(host, engine));
+    ui::Element* badge = host.FindReadOnlyBadge(engine);
+    REQUIRE(badge != nullptr);
+    CHECK(badge->Parent() != nullptr);
+    const Optional<editor::ReadOnlyBadgeReason> reason = host.FindReadOnlyReason(engine);
+    REQUIRE(reason.HasValue());
+    CHECK(*reason == editor::ReadOnlyBadgeReason::Content);
+    // 표시에 이유 툴팁이 달리고, 두 이유의 글은 서로 다르며 비지 않는다(세부 3).
+    CHECK(HostHasToolTip(*badge));
+    const Text contentTip = editor::ReadOnlyBadgeTip(editor::ReadOnlyBadgeReason::Content);
+    const Text packageTip = editor::ReadOnlyBadgeTip(editor::ReadOnlyBadgeReason::Package);
+    CHECK(!contentTip.IsEmpty() && !packageTip.IsEmpty() && !contentTip.IsIdentical(packageTip));
+    // 이미 열린 창을 다시 열면 같은 창이고 표시가 그대로다(다시 표시해도 참 — 바뀌지 않는다).
+    REQUIRE(host.Open(engine));
+    const EditorPackageInfo* reopened = bench.scene.session.Packages().Find(engine);
+    CHECK(host.FindReadOnlyBadge(engine) == badge && reopened != nullptr &&
+          reopened->writeProtected);
+
+    editor::ShellMenuToolBar* engineBar = host.FindToolBar(engine);
+    editor::ShellMenuToolBar* plainBar = host.FindToolBar(FixedId(PlainHostId));
+    REQUIRE(engineBar != nullptr && engineBar->Current() != nullptr && plainBar != nullptr &&
+            plainBar->Current() != nullptr);
+    CHECK(engineBar->Current()->BlockCount() == plainBar->Current()->BlockCount());
+
+    REQUIRE(host.Close(engine));
+    REQUIRE(bench.windows.Step());
+    CHECK(host.FindReadOnlyBadge(engine) == nullptr);
+    REQUIRE(host.Open(engine));
+    CHECK(host.IsReadOnly(engine));
+    CHECK(host.FindReadOnlyBadge(engine) != nullptr);
+}
+
+// `/Game` 에셋 창은 읽기 전용이 아니다(회귀 — 표시·이유 없음, 패키지 표시 안 바뀜).
+TEST(AssetEditorHost_ReadOnlyGameAsset) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId plain = FixedId(PlainHostId);
+    REQUIRE(host.Open(plain));
+    const EditorPackageInfo* info = bench.scene.session.Packages().Find(plain);
+    REQUIRE(info != nullptr);
+    CHECK(!info->readOnly && !info->writeProtected);
+    CHECK(!host.IsReadOnly(plain));
+    CHECK(host.FindReadOnlyBadge(plain) == nullptr);
+    CHECK(!host.FindReadOnlyReason(plain).HasValue());
+}
+
+// 패키지 판정으로 읽기 전용인 `/Game` 에셋 창은 표시 이유가 Package다(세부 3 툴팁).
+TEST(AssetEditorHost_ReadOnlyPackage) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId plain = FixedId(PlainHostId);
+    EditorPackageSet& set = bench.scene.session.Packages();
+    REQUIRE(set.Open(plain, nullptr, nullptr));
+    REQUIRE(set.MarkReadOnly(plain));
+    REQUIRE(host.Open(plain));
+    CHECK(host.IsReadOnly(plain));
+    CHECK(!HostCanSave(host, plain));
+    CHECK(host.FindReadOnlyBadge(plain) != nullptr);
+    const Optional<editor::ReadOnlyBadgeReason> reason = host.FindReadOnlyReason(plain);
+    REQUIRE(reason.HasValue());
+    CHECK(*reason == editor::ReadOnlyBadgeReason::Package);
 }
 
 } // namespace shell_asset_editors_tests_file

@@ -46,6 +46,11 @@ public:
     // 넘긴다). commands는 만든 툴바보다 오래 산다. 나머지는 위 AddCommand와 같다.
     void AddCommand(Guid id, const CommandList& commands, MenuCheckKind check = MenuCheckKind::None,
                     VectorImageKey icon = {}, const Text& labelOverride = {}) noexcept;
+    // 아이콘만 있는 commands 목록의 명령 버튼이다(UE LabelOverride 빈 글 — 새 viewport 툴바
+    // Transform 묶음처럼 글 없이 아이콘·툴팁만 둔다). 넘침 메뉴에서는 명령 이름이 보인다. 나머지는
+    // 위 AddCommand와 같다.
+    void AddIconCommand(Guid id, const CommandList& commands, MenuCheckKind check,
+                        VectorImageKey icon) noexcept;
     // 동작 버튼이다(action의 execute·canExecute·isChecked·check를 쓴다 — check가 None이 아니면
     // 토글). toolTip이 비면 action의 툴팁 문구를 쓴다.
     void AddButton(const Text& label, VectorImageKey icon, MenuAction action,
@@ -73,8 +78,8 @@ public:
     Result<SharedPtr<ToolBar>> MakeToolBar() noexcept;
 
 private:
-    // commands(null이면 NotFound) 목록의 명령 버튼이다.
-    void AddCommandFrom(Guid id, const CommandList* commands, MenuCheckKind check,
+    // commands(null이면 NotFound) 목록의 명령 버튼이다(iconOnly면 글이 없다).
+    void AddCommandFrom(Guid id, const CommandList* commands, MenuCheckKind check, bool iconOnly,
                         VectorImageKey icon, const Text& labelOverride) noexcept;
     // 새 블록을 만든다(실패하면 상태에 남기고 null).
     SharedPtr<ToolBarBlock> NewBlock(ToolBarBlockKind kind, const Text& label, VectorImageKey icon,

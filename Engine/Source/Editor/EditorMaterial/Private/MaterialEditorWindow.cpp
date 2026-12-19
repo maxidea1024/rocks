@@ -11,6 +11,8 @@
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCommands.h"
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -188,6 +190,19 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
         return built;
     }
 
+    // 결과 노드가 없는 그래프도 연다(MED12 — Home은 원점으로 간다). 한 번 Warning이다.
+    usize nodes = 0;
+    usize results = 0;
+    if (CountNodes(nodes, results) && results == 0) {
+        auto entry = editor.details.assets->Service().Index().FindById(asset_);
+        if (entry) {
+            Log::Warning(LogEditorMaterial, "The material {Asset} has no result node",
+                         entry.Value()->path.View());
+        } else {
+            Log::Warning(LogEditorMaterial, "The material {Asset} has no result node", asset_);
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -246,7 +261,8 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(text.Error());
     }
 
-    clipboardAsset_ = session.Value()->GetAssetId().value;
+    asset_ = session.Value()->GetAssetId();
+    clipboardAsset_ = asset_.value;
     canvas.Value()->SetClipboard({.text = text.Value().Get(), .sourceAsset = clipboardAsset_});
     clipboardText_ = Move(text.Value());
     model_ = Move(model.Value());
@@ -341,6 +357,11 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
 
     viewport_ = SharedPtr<ui::Element>(frame.Value());
     docks_ = Move(docks.Value());
+    // 미리 보기 자리 글을 보인다는 Info다(창마다 한 번 — 탭 내용은 이때 한 번 짓고 다시 열어도
+    // 같은 요소다).
+    Log::Info(LogEditorMaterial,
+              "The material editor viewport shows a placeholder until the editor viewport (ST9b) "
+              "and the material preview session (MS5) exist");
     return Result<void>::Success();
 }
 
@@ -521,6 +542,50 @@ bool MaterialEditorWindow::SelfCheckClipboard() noexcept {
     return passed;
 }
 
+bool MaterialEditorWindow::SelfCheckReadOnly() noexcept {
+    bool passed = true;
+    const GraphCanvasClipboard original = canvas_->Clipboard();
+    const ui::CommandList* generic = canvas_->Commands();
+    const SharedPtr<ui::CommandList> element = ElementCommands();
+    usize nodes = 0;
+    usize results = 0;
+    if (!MaterialEditorSelfExpect(
+            generic != nullptr && element && CountNodes(nodes, results) && nodes > 1,
+            "the read-only material graph has nodes and command lists", passed)) {
+        return false;
+    }
+
+    // 메모리 대역으로 바꾼다(Copy가 OS 클립보드를 건드리지 않게 — 끝나면 되돌린다).
+    String buffer(allocator_);
+    MaterialEditorSelfCheckClipboard = &buffer;
+    GraphCanvasClipboard memory = original;
+    memory.platform.readClipboardText = &MaterialEditorSelfCheckClipboardRead;
+    memory.platform.writeClipboardText = &MaterialEditorSelfCheckClipboardWrite;
+    canvas_->SetClipboard(memory);
+    const usize before = nodes;
+    canvas_->SelectAll();
+    const bool copied = generic->IsEnabled(GenericCopyCommand) &&
+                        generic->Execute(GenericCopyCommand) && !buffer.IsEmpty();
+    MaterialEditorSelfExpect(canvas_->Model()->IsReadOnly() && copied,
+                             "the read-only material graph copies its selection", passed);
+    MaterialEditorSelfExpect(
+        !generic->IsEnabled(GenericCutCommand) && !generic->IsEnabled(GenericPasteCommand) &&
+            !generic->IsEnabled(GenericDeleteCommand) &&
+            !generic->IsEnabled(GenericDuplicateCommand) &&
+            !element->IsEnabled(GraphAutoArrangeCommand),
+        "Cut, Paste, Delete, Duplicate and Auto Arrange are off in the read-only material graph",
+        passed);
+    // 꺼진 명령은 실행해도 그래프를 바꾸지 않는다(단축키 경로와 같은 목록).
+    (void)generic->Execute(GenericPasteCommand);
+    (void)generic->Execute(GenericDeleteCommand);
+    MaterialEditorSelfExpect(CountNodes(nodes, results) && nodes == before,
+                             "the read-only material graph keeps its nodes", passed);
+    canvas_->ClearSelection();
+    canvas_->SetClipboard(original);
+    MaterialEditorSelfCheckClipboard = nullptr;
+    return passed;
+}
+
 bool MaterialEditorWindow::SelfCheck() noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
@@ -559,6 +624,15 @@ bool MaterialEditorWindow::SelfCheck() noexcept {
                commands.IsChecked(MaterialEditorCurveWiresCommand) &&
                !commands.IsChecked(MaterialEditorLineWiresCommand),
            "the Curve command draws curve wires and checks Curve");
+
+    // 읽기 전용 문서는 편집 검사 대신 꺼짐을 본다(ME1b4 세부 6).
+    if (canvas_->Model()->IsReadOnly()) {
+        if (!SelfCheckReadOnly()) {
+            passed = false;
+        }
+
+        return passed;
+    }
 
     // 툴바 Auto Arrange(세부 4): 캔버스 GraphEditor 목록으로 실행되어 배치가 바뀌고 undo 하나로
     // 되돌아간다(선택 없이 그래프 전체 — Home이 고른 선택을 먼저 비운다).

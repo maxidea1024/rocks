@@ -74,16 +74,22 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
 
 void ToolBarBuilder::AddCommand(Guid id, MenuCheckKind check, VectorImageKey icon,
                                 const Text& labelOverride) noexcept {
-    AddCommandFrom(id, commands_.Get(), check, icon, labelOverride);
+    AddCommandFrom(id, commands_.Get(), check, false, icon, labelOverride);
 }
 
 void ToolBarBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind check,
                                 VectorImageKey icon, const Text& labelOverride) noexcept {
-    AddCommandFrom(id, &commands, check, icon, labelOverride);
+    AddCommandFrom(id, &commands, check, false, icon, labelOverride);
+}
+
+void ToolBarBuilder::AddIconCommand(Guid id, const CommandList& commands, MenuCheckKind check,
+                                    VectorImageKey icon) noexcept {
+    AddCommandFrom(id, &commands, check, true, icon, Text());
 }
 
 void ToolBarBuilder::AddCommandFrom(Guid id, const CommandList* commands, MenuCheckKind check,
-                                    VectorImageKey icon, const Text& labelOverride) noexcept {
+                                    bool iconOnly, VectorImageKey icon,
+                                    const Text& labelOverride) noexcept {
     if (!status_) {
         return;
     }
@@ -97,9 +103,10 @@ void ToolBarBuilder::AddCommandFrom(Guid id, const CommandList* commands, MenuCh
     }
 
     const bool checkable = check != MenuCheckKind::None || commands->IsCheckable(id);
-    auto block =
-        NewBlock(checkable ? ToolBarBlockKind::Toggle : ToolBarBlockKind::Button,
-                 labelOverride.IsEmpty() ? info->label : labelOverride, icon, info->description);
+    const Text noLabel;
+    const Text& commandLabel = labelOverride.IsEmpty() ? info->label : labelOverride;
+    auto block = NewBlock(checkable ? ToolBarBlockKind::Toggle : ToolBarBlockKind::Button,
+                          iconOnly ? noLabel : commandLabel, icon, info->description);
     if (!block) {
         return;
     }

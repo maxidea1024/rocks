@@ -791,8 +791,11 @@ Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
     buffer.SetMaterialTime(
         {static_cast<float>(now), static_cast<float>(now), static_cast<float>(delta)});
 
-    // 그리기 목록이 받은 SVG 자리의 페이지와 글리프를 그리기 전에 올린다(17.2절).
+    // 그리기 목록이 받은 SVG 자리의 페이지와 글리프를 그리기 전에 올린다(17.2절). 이 올리기는 UI
+    // 밖 내용 변경이 아니다(41.18절 2 개정 36 — 올리기 전 값을 본 창은 올린 뒤 값으로 넘긴다).
+    const uint64 beforeUpload = renderer_.TextureContentRevision();
     auto drawn = UploadPaintResources();
+    AdvanceTextureContentSeen(beforeUpload);
     if (drawn) {
         drawn = renderer_.DrawWindows(buffer);
     }
@@ -961,6 +964,10 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
         repaint = true;
     }
 
+    // UI 밖에서 내용이 바뀐 텍스처(장면 viewport 렌더 타깃 등)를 그리면 목록이 같아도 다시
+    // 제출한다(Docs/Design/UiToolkit 41.18절).
+    const uint64 textureContent = renderer_.TextureContentRevision();
+    repaint = DrawsChangedTexture(host) || repaint;
     host.stats_.Mark(FrameStage::Batch);
     host.stats_.EndFrame(host.statsIndex_);
     if (frameSamples_) {
@@ -994,7 +1001,40 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     host.presentedHeight_ = host.window_->Height();
     host.presentedIconsRevision_ = icons_.Revision();
     host.fontSerialPainted_ = fontCommitSerial_;
+    host.textureContentSeen_ = textureContent;
     return Result<bool>::Success(true);
+}
+
+void UiWindowSet::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
+    const uint64 now = renderer_.TextureContentRevision();
+    if (now == beforeUpload) {
+        return;
+    }
+
+    for (usize i = 0; i < windows_.SlotCount(); ++i) {
+        const SlotHandle handle = windows_.HandleAt(i);
+        if (!handle.IsNull() && windows_[handle]->textureContentSeen_ >= beforeUpload) {
+            windows_[handle]->textureContentSeen_ = now;
+        }
+    }
+}
+
+bool UiWindowSet::DrawsChangedTexture(UiWindow& host) noexcept {
+    const uint64 now = renderer_.TextureContentRevision();
+    if (now == host.textureContentSeen_) {
+        return false;
+    }
+
+    for (const DrawCommand& command : host.batch_.Commands()) {
+        if (!command.resource.IsNull() &&
+            renderer_.TextureContentRevision(command.resource) > host.textureContentSeen_) {
+            return true;
+        }
+    }
+
+    // 이 창은 바뀐 텍스처를 그리지 않는다 — 다음 판정은 지금 값부터 본다.
+    host.textureContentSeen_ = now;
+    return false;
 }
 
 void UiWindowSet::RenderNow(UiWindow& window) noexcept {
@@ -1022,6 +1062,8 @@ void UiWindowSet::RenderNow(UiWindow& window) noexcept {
     auto rendered = Render(window, false, buffer);
     Result<void> drawn = Result<void>::Success();
     if (rendered) {
+        // 크기를 끄는 중에도 장면이 새 배치 크기로 나오게 제출 앞에서 부른다(33.22절).
+        preDrawUpdate_.ExecuteIfBound();
         drawn = DrawFrame(buffer);
     }
 
@@ -1042,6 +1084,10 @@ void UiWindowSet::SetBackgroundUpdate(Delegate<bool()>&& update) noexcept {
 
 void UiWindowSet::SetFrameUpdate(Delegate<void()>&& update) noexcept {
     frameUpdate_ = Move(update);
+}
+
+void UiWindowSet::SetPreDrawUpdate(Delegate<void()>&& update) noexcept {
+    preDrawUpdate_ = Move(update);
 }
 
 void UiWindowSet::SetModalFrameUpdate(Delegate<void()>&& update) noexcept {
@@ -1322,6 +1368,8 @@ Result<bool> UiWindowSet::Step() noexcept {
         }
     }
 
+    // 이번 배치 크기로 장면 프레임을 UI 제출보다 먼저 lane에 낸다(33.22절 — 그린 창이 없어도).
+    preDrawUpdate_.ExecuteIfBound();
     submitStats_.Begin();
     auto drawn = DrawFrame(frame_);
     submitStats_.Mark(FrameStage::Submit);

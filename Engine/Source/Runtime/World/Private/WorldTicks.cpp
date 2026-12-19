@@ -532,6 +532,22 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
     }
 }
 
+Result<void> World::UpdateEditorFrame() noexcept {
+    // 진입 검사는 Settle과 같다(Tick 밖에서 Tick의 정리 일부를 하는 길).
+    if (auto entered = CheckSettle(); !entered) {
+        return entered;
+    }
+
+    ObjectAccessScope scope(Access());
+    // Tick과 같은 순서다: 편집 효과(Tick 시작) → 넘긴 지연 변경(7.4절 ERD104 고정 지점) → 시스템
+    // 상태 다시 보내기(PreRender 끝 — UE SendAllEndOfFrameUpdates). 처리 중 hook이 남긴 표시는 다음
+    // 프레임 몫이다(Tick과 같다).
+    FlushDeferredEditEffects();
+    ApplyDeferredChangesAtBoundary();
+    FlushSystemStateUpdates();
+    return Result<void>::Success();
+}
+
 Result<void> World::Tick(double realDeltaSeconds) noexcept {
     if (inTick_ || hookDepth_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);

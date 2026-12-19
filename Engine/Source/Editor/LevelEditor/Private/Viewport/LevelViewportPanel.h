@@ -1,0 +1,212 @@
+#pragma once
+
+#include "LevelViewportToolbarContext.h"
+
+#include <Core/Delegate.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/StringView.h>
+#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorFramework/Rendering/SceneViewProvider.h>
+#include <EditorFramework/Rendering/SceneViewRegistration.h>
+#include <EditorViewport/EditorViewportView.h>
+#include <Localization/Loc.h>
+#include <UiCore/Element.h>
+
+namespace rocks {
+
+class World;
+
+} // namespace rocks
+
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
+
+namespace rocks::ui {
+
+class CommandList;
+class Overlay;
+class TextLabel;
+class TextShaper;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class EditorCommands;
+class EditorLevelSession;
+class LevelViewportGizmo;
+class LevelViewportPreferences;
+class LevelViewportTracker;
+class MenuRegistry;
+class SceneViewRegistry;
+class ShellMenuToolBar;
+class ShellSceneRendering;
+class ShellTryoutState;
+struct PanelSelfCheckContext;
+
+// 레벨 viewport 패널 재료다(Docs/Design/RocksStrata 37.12절 5). 포인터는 모두 패널보다 오래 산다
+// (셸 서비스·모듈 객체). null이면 그 몫이 빠진다(시험 — 아래 각 줄).
+struct LevelViewportPanelArgs {
+    // 셸 장면 렌더 서비스다(null이면 장면을 그리지 않고 안내 글이 보인다).
+    ShellSceneRendering* scenes = nullptr;
+    // view 등록부다(null이면 scenes의 것 — 시험이 따로 준다, scenes도 없으면 view를 걸지 않는다).
+    SceneViewRegistry* views = nullptr;
+    // 셸 명령 등록부다(null이면 Warning 뒤 명령 키·툴바 명령 항목이 없다).
+    EditorCommands* commands = nullptr;
+    // 셸 메뉴 등록부다(null이면 Warning 뒤 툴바가 없다).
+    MenuRegistry* menus = nullptr;
+    // 셸 Tryout 상태다(null이면 Tryout이 없는 것으로 본다).
+    const ShellTryoutState* tryout = nullptr;
+    // 지금 viewport를 아는 곳이다(null이면 배치가 이 패널을 모른다 — 원점).
+    LevelViewportTracker* tracker = nullptr;
+    // Realtime 저장이다(null이면 저장하지 않고 UE 기본값으로 시작한다).
+    LevelViewportPreferences* preferences = nullptr;
+    // 호스트 설정 문맥이다(null이면 preferences를 붙이지 않고 — 메모리 값만 — 조작 설정도
+    // 기본값이다).
+    config::ConfigContext* settings = nullptr;
+};
+
+// 레벨 viewport 패널이다(Docs/Design/RocksStrata 37.12절 5 — UE SLevelViewport). 세로로 툴바 줄
+// (`LevelEditor.ViewportToolbar` — 37.12절 6)과 viewport 칸(EditorViewportView + 가운데 안내 글)을
+// 둔다. 명령 셋 "EditorViewport"를 자기 명령 목록에 묶어 보기 종류·보기 모드·Realtime·Frame
+// Selected를 맡고(UE SEditorViewport::BindCommands), viewport 요소가 받지 않은 키를 목록에
+// 넘긴다(Tryout 중 Tryout 키는 양보한다).
+//
+// view: 편집 레벨 세션 관찰자다. 열린 World가 있고 view 등록부가 있으면 그 World에 자기를
+// 공급자로 건다(37.12절 2). 레벨이 바뀌면 토큰을 놓고 새 World로 다시 건다(STD200).
+//
+// Realtime: 초깃값은 저장값이 있으면 그것, 없으면 원근이고 원격 세션이 아님이다(STD197 — UE
+// EditorViewportLayout). 바뀌면 저장한다(STD203).
+//
+// 사용 예(LevelEditor 패널 내용 함수):
+//   auto panel = SharedPtr<LevelViewportPanel>::TryMake(allocator, allocator, *context.levels,
+//                                                       context.shaper, args);
+//   if (auto ready = panel.Value()->Initialize(); !ready) { return ...; }
+//
+// 수명: 소멸 순서는 관찰자 해제 → view 토큰 → 툴바 → 요소(렌더 타깃)다(37.12절 5). 셸 UI 스레드
+// 전용이다.
+class LevelViewportPanel final : public ui::Element,
+                                 private EditorLevelSessionListener,
+                                 private SceneViewProvider {
+    ROCKS_UI_ELEMENT(LevelViewportPanel, Element)
+
+public:
+    LevelViewportPanel(Allocator& allocator, EditorLevelSession& session,
+                       SharedPtr<ui::TextShaper> shaper,
+                       const LevelViewportPanelArgs& args) noexcept;
+    ~LevelViewportPanel() noexcept override;
+
+    // 부품을 짓고 세션 관찰·view 등록·지금 viewport 등록을 시작한다. 두 번이면 AlreadyExists,
+    // shaper가 없으면 InvalidArgument, 나머지는 할당 오류다.
+    Result<void> Initialize() noexcept;
+
+    EditorViewportView& Viewport() noexcept {
+        return *viewport_;
+    }
+
+    const EditorViewportView& Viewport() const noexcept {
+        return *viewport_;
+    }
+
+    // 패널 명령 목록이다(셋 "EditorViewport" — 없으면 null).
+    const ui::CommandList* Commands() const noexcept {
+        return commands_.Get();
+    }
+
+    // 셸 글꼴 셰이퍼다(툴바 메뉴 숫자 칸).
+    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
+        return shaper_;
+    }
+
+    // 툴바다(메뉴 등록부가 없거나 아직 붙지 않았으면 null — self-check·시험).
+    const ShellMenuToolBar* ToolBar() const noexcept {
+        return toolBar_.Get();
+    }
+
+    // 보이는 안내 글이다(숨었으면 빈 Text — 시험·self-check).
+    Text HintText() const noexcept;
+
+    // view를 쥐고 있는지다(시험).
+    bool HasSceneView() const noexcept {
+        return registration_.IsActive();
+    }
+
+    // 선택을 맞춘다(Frame Selected — 37.12절 8). 맞출 것이 없으면 아무 일도 하지 않는다.
+    void FrameSelection() noexcept;
+    // Frame Selected를 할 수 있는지다(열린 레벨이 있고 선택이 비지 않음).
+    bool CanFrameSelection() const noexcept;
+    // 변환 gizmo다(Initialize 뒤 늘 있다 — 시험·툴바).
+    LevelViewportGizmo* Gizmo() noexcept {
+        return gizmo_.Get();
+    }
+
+    // 셸 self-check다(37.12절 10 — 툴바 묶음·명령 실행·안내 글). 실패마다 Error 뒤 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    // 누름이 이 패널을 지금 viewport로 정한다(UE SetCurrentViewport — 마우스가 viewport에 들어갈
+    // 때·누를 때). 누름은 그대로 자식에게 간다.
+    ui::PointerReply OnPreviewPointerDown(const ui::PointerEvent& event) noexcept override;
+
+private:
+    void OnLevelChanged(EditorLevelSession& session) noexcept override;
+    bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
+    void OnSceneViewDrawn() noexcept override;
+    void OnSceneChanged() noexcept override;
+    Result<void> DrawSceneViewElements(const render::ViewDesc& view,
+                                       SceneViewElements& out) noexcept override;
+
+    Result<void> BuildCommands() noexcept;
+    // 툴바를 짓는다(창에 붙은 뒤 Arrange가 한 번 부른다 — Application이 있어야 한다).
+    void BuildToolBar() noexcept;
+    // 열린 World에 view를 다시 건다(앞 토큰을 놓는다).
+    void ConnectView() noexcept;
+    // gizmo를 지금 레벨 선택에 건다(실패는 Warning).
+    void ConnectGizmo() noexcept;
+    // gizmo 모드·좌표계가 바뀌었다(툴바 Transform 묶음을 다시 짓는다 — 좌표계 아이콘).
+    void OnGizmoChanged() noexcept;
+    void UpdateHint() noexcept;
+    void OnViewChanged() noexcept;
+    void SaveRealtime(bool realtime) noexcept;
+    // 조작 설정(LevelViewportControlSettings)을 조작에 넣는다(37.15절 2 — 시작·Sync마다). 문맥에
+    // 등록되지 않았으면 기본값이고 Warning 한 번이다.
+    void ApplyControlSettings() noexcept;
+    // Tryout 중 Tryout 키면 참이다(창 목록이 받는다 — Outliner와 같다).
+    bool YieldsToTryout(const ui::KeyChord& chord) const noexcept;
+
+    Allocator& allocator_;
+    EditorLevelSession& session_;
+    SharedPtr<ui::TextShaper> shaper_;
+    LevelViewportPanelArgs args_;
+    SceneViewRegistry* views_ = nullptr;
+    // 툴바 채우기 문맥 객체다(툴바보다 먼저 선언 — 툴바가 가리킨다).
+    LevelViewportToolbarContext toolbarContext_;
+    SharedPtr<ui::CommandList> commands_;
+    SharedPtr<EditorViewportView> viewport_;
+    // 변환 gizmo다(Docs/Design/RocksStrata 42.8절 2 — viewport 입력 hook, 요소보다 먼저 푼다).
+    UniquePtr<LevelViewportGizmo> gizmo_;
+    SharedPtr<ui::Overlay> toolBarHost_;
+    SharedPtr<ui::TextLabel> hint_;
+    UniquePtr<ShellMenuToolBar> toolBar_;
+    SceneViewRegistration registration_;
+    // 설정 Sync 알림 구독이다(args_.settings가 있을 때).
+    DelegateHandle synced_{};
+    // 보이는 안내 글이다(null이면 숨음).
+    const TextLiteral* hintShown_ = nullptr;
+    bool initialized_ = false;
+    bool listening_ = false;
+    bool tracked_ = false;
+    bool preferencesAttached_ = false;
+    // 조작 설정이 없음을 알렸는지다(한 번만 Warning).
+    bool controlSettingsMissingNoted_ = false;
+    // 툴바를 지으려 했는지다(실패해도 다시 하지 않는다 — Warning 한 번).
+    bool toolBarTried_ = false;
+};
+
+} // namespace rocks::editor

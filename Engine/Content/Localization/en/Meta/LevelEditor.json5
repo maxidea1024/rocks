@@ -4,13 +4,53 @@
   "culture": "en",
   "domain": "LevelEditor",
   "texts": {
+    "057c9334-844b-e6ca-d28e-a3a3a10ae646": {
+      "source": "Viewports",
+      "context": "rocks::editor::LevelViewportUserSettings::viewports DisplayName"
+    },
+    "188884d3-a9d9-d1aa-6e4d-2fcf4dd12c01": {
+      "source": "Per-viewport level editor viewport state.",
+      "context": "rocks::editor::LevelViewportUserSettings Help"
+    },
+    "281cc95f-053a-05c7-ff2f-6cc34cf503ed": {
+      "source": "Realtime",
+      "context": "rocks::editor::LevelViewportInstanceSettings::realtime DisplayName"
+    },
     "436b01ea-d854-ae6c-e782-2e2fe96b6882": {
       "source": "Placement",
       "context": "rocks::editor::PlacementUserSettings DisplayName"
     },
+    "4b75040f-cbe3-c058-d890-924c94b8ee1b": {
+      "source": "Controls",
+      "context": "Category Controls"
+    },
+    "6983c516-afe6-40b8-eb1c-8b9e3a9a7542": {
+      "source": "Level Viewport Instance Settings",
+      "context": "rocks::editor::LevelViewportInstanceSettings DisplayName"
+    },
     "7bc0f1c3-00dc-db1b-abec-d32ea91ca0a9": {
       "source": "Recently placed actor types.",
       "context": "rocks::editor::PlacementUserSettings Help"
+    },
+    "80f80a66-bbb3-7e80-b6e0-1a67fdcc8056": {
+      "source": "Invert Middle Mouse Pan",
+      "context": "rocks::editor::LevelViewportControlSettings::invertMiddleMousePan DisplayName"
+    },
+    "82401a54-44dc-8b7c-5f96-86adf461fcb7": {
+      "source": "Viewports",
+      "context": "rocks::editor::LevelViewportControlSettings DisplayName"
+    },
+    "8cfecdf8-6c85-e217-4884-ff2d76bed34a": {
+      "source": "How the mouse and keyboard move level editor viewport cameras.",
+      "context": "rocks::editor::LevelViewportControlSettings Help"
+    },
+    "cadc4bbf-2cc2-0d5a-7541-d9a850d8847f": {
+      "source": "Invert the direction of middle mouse panning in viewports.",
+      "context": "rocks::editor::LevelViewportControlSettings::invertMiddleMousePan Help"
+    },
+    "ce28aac5-e984-8d74-5436-05fef7d23c09": {
+      "source": "Level Viewport",
+      "context": "rocks::editor::LevelViewportUserSettings DisplayName"
     },
     "fc200876-98dc-1402-d3ee-5ffe1e98ae42": {
       "source": "Recently Placed",

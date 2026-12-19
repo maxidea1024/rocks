@@ -1,0 +1,277 @@
+## 42. 레벨 viewport 편집(ST9c 상세 설계)
+
+상태: 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+
+이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
+
+- viewport 클릭 선택(picking)과 선택 외곽선
+- 이동·회전·크기 gizmo
+- viewport 편집 명령(Delete·Duplicate·Copy·Cut·Paste·Select All·선택 해제)과 오른쪽 클릭 문맥 메뉴
+- Asset Browser에서 viewport로 끌어 놓기(36장 STD187 (3))
+- Transform·Snapping 툴바(37장 STD196 `Left` 묶음)와 격자 맞춤
+
+### 42.1 확인한 사실(UE 5.8)
+
+경로 약어: **UEd/** = `Engine/Source/Editor/UnrealEd/Private`, **UEn/** = `Engine/Source/Runtime/Engine/Private`, **URn/** = `Engine/Source/Runtime/Renderer/Private`.
+
+1. **클릭 선택 규칙**(UE 5.8 기본은 ITF 경로다 — `FEditorModeTools::UsesViewportITF()` 참(EditorModeManager.h 680행 `bViewportITF`), LevelEditor/Private/SLevelEditor.cpp 855–871행 `RegisterViewportInteractions`가 `ULevelViewportClickSelection`·`ULevelViewportClickContextMenu`·`ULevelViewportDoubleClick`을 건다. 처리는 LevelEditor/Private/ViewportInteractions/LevelViewportClickSelection.cpp `ProcessClick` 21–100행 → UEd/ViewportSelectionUtilities.cpp `ClickElement` 101–200행(맞은 요소 — actor hit proxy는 컴포넌트 요소를 주고 선택 집합이 actor로 올린다)·`ClickBackdrop` 866–925행(빈 곳)).
+   - 왼쪽 클릭(수정키 없음): 모두 해제하고 그 actor만 고른다.
+   - Ctrl+왼쪽 클릭: 그 actor 선택을 뒤집는다(토글). Ctrl이 Shift보다 먼저다.
+   - Shift+왼쪽 클릭: 고르지 않은 actor면 더한다(이미 골랐으면 그대로).
+   - 왼쪽 더블클릭: Secondary 방식으로 같은 처리다(단독 선택된 actor를 다시 더블클릭하면 컴포넌트를 고른다 — `ComponentElementLevelEditorSelectionCustomization`).
+   - 오른쪽 클릭(Ctrl 없음, 왼쪽 버튼 안 누름): 그 actor가 선택에 없으면 모두 해제하고 고른 뒤 문맥 메뉴를 연다(Shift는 보지 않는다). 빈 곳 오른쪽 클릭은 **해제하지 않고** 메뉴만 연다.
+   - 빈 곳 왼쪽 클릭: Ctrl이 없으면 모두 해제한다(Shift여도). Ctrl이면 그대로다.
+   - 기록: 맞은 요소는 "Clicking on Elements"(왼쪽·오른쪽 모두), 빈 곳은 "Clicking Background"다. 많은 actor 경고 대화상자는 옛 `ClickActor` 몫이라 ITF 경로에는 없다.
+2. **hit proxy**(UEn/UnrealClient.cpp `FViewport::GetHitProxy` 2045–2100행, `HitProxySize` 1541행 기본 5).
+   - 클릭 자리 ±5 px(11×11, viewport 안으로 자름)의 hit proxy 지도를 읽는다.
+   - 가운데 proxy를 먼저 잡고, 영역을 행 순서로 훑어 **우선순위가 더 높은** proxy가 있으면 그것으로 바꾼다(원근 `Priority`, 직교 `OrthoPriority` — gizmo·Foreground가 높다). 가운데가 비면 영역 안 첫 proxy가 잡힌다.
+   - 지도는 별도 렌더(hit proxy pass — 각 primitive가 자기 proxy id 색으로 그린다)다. 클릭 때 지도가 낡았으면 그 자리에서 렌더하고 읽는다(동기).
+3. **선택 외곽선**(URn/PostProcess/PostProcessSelectionOutline.cpp 452행, Shaders/Private/PostProcessSelectionOutline.usf 337행).
+   - 에디터 view에서 선택된 primitive를 따로 깊이·stencil(`EditorPrimitivesStencil`)에 그린다. 전체 화면 pass가 stencil 경계(이웃 4방향 표본)를 찾아 테두리를 칠한다.
+   - 보이는 테두리는 선택색 불투명이다. 장면에 가려진 테두리는 점무늬(`LowContrastPatternMask` — 0.2와 1 사이)로 흐리게 칠한다.
+   - 안쪽 강조는 `SelectionHighlightIntensity`(기본 0 — BaseEditorPerProjectUserSettings.ini 469행)라 기본은 테두리만이다.
+   - 선택색은 `GEngine->GetSelectionOutlineColor()`이고 기본은 에디터 스타일 `SelectionColor` 선형 (0.828, 0.364, 0.003)이다(UEd/Settings/EditorStyleClasses.cpp 39행). 하위 선택(부모가 선택된 자식 등)은 `SubduedSelectionOutlineColor`다.
+4. **gizmo**. UE 5.8 기본은 새 TRS gizmo `UEditorTRSGizmo`다(EditorInteractiveToolsFramework — `UTransformGizmoEditorSettings::bUseEditorTRSGizmo = true`, `bUseExperimentalGizmo = true`, ini가 덮지 않는다). 옛 `FWidget`(UEd/UnrealWidgetRender.cpp)은 설정을 끌 때만 쓴다. 치수·색·끌기 값은 42.8절 1에 모았다.
+   - 모드: 이동(W)·회전(E)·크기(R), Space로 차례 바꿈(`CycleTransformGizmos`), 좌표계 World·Local(Ctrl+\` — `CycleTransformGizmoCoordSystem`). UEd/EditorViewportCommands.cpp 155–198행.
+   - 축 색: X·Y·Z는 축 표시와 같은 색(`AxisDisplayInfo::GetAxisColor`), 평면 손잡이는 그 평면 법선 축 색이다.
+   - 크기: 화면 픽셀로 일정하다(요소 단위가 픽셀 × DPI 배율 × `GetSizeCoefficient` 1.5). 자리는 마지막으로 고른 actor의 pivot이다.
+   - 잡기: 요소마다 화면 거리 판정(`PixelHitDistanceThreshold` — gizmo 스타일 15 px)이다. hit proxy를 쓰지 않는다.
+6. **사각형(marquee) 선택**(ITF — EIT/Private/EditorDragTools/FrustumSelectInteraction.cpp·BoxSelectInteraction.cpp·MarqueeSelectInteraction.cpp, EIT/Private/Behaviors/ViewportClickDragBehavior.cpp. 옛 `FMouseDeltaTracker` 끌기 도구는 ITF면 바로 돌아간다 — MouseDeltaTracker.cpp 349–351행).
+   - 시작: 누른 자리에서 곧은 거리 2 px를 넘게 끌 때다(`DragDistanceThreshold` 2). 원근은 **왼쪽+Ctrl+Alt**(Shift 선택 — `UFrustumSelectInteraction` 묶음) — 수정키 없는 왼쪽 끌기는 카메라 이동(37장)이다. 직교는 **왼쪽**(Shift 선택 — `UBoxSelectInteraction`, 직교일 때만 받는다).
+   - 그림: 기본 `MarqueeSelectionMode=Crossing`(LevelEditorViewportSettings.h 582행)이라 흰 **점선** 사각형이다(`FCanvasDashedBoxItem` — 점 12·틈 6, 꼭짓점을 왼쪽 위로 맞춤, MarqueeSelectInteraction.cpp 32–66행). 실선은 Window 모드일 때만이다. hover 미리보기는 기본 꺼짐(`bEnableViewportHoverFeedback=False`).
+   - 판정(원근): 기본 `bTransparentBoxSelection=False`라 **hit proxy 지도의 사각형**(`GetElementHandlesInRect` — 끝 픽셀 포함, viewport 안으로 자름)에 그려진 요소의 actor를 고른다(가려진 것은 안 골림). Crossing이라 일부만 걸려도 고른다.
+   - 판정(직교): 사각형을 world 상자로 바꿔 actor 형상과 겹침을 CPU로 본다(가려진 것도 골림).
+   - 적용: 수정키는 뗄 때 값이다(`InputState`). 원근은 Shift면 더하고 아니면 새 선택으로 바꾼다(빈 결과면 모두 해제 — Ctrl은 보지 않는다). 직교는 Ctrl이면 빼고(Shift보다 먼저), Shift면 더하고, 아니면 바꾼다. 기록 하나("Marquee Select").
+7. **편집 명령**(GenericCommands — Delete·Duplicate(Ctrl+D)·Copy·Cut·Paste, LevelEditor `SelectAll`(Ctrl+A)·`SelectNone`(Esc)). Copy·Paste는 actor를 T3D 글로 클립보드에 쓴다. Duplicate는 Copy·Paste와 같은 길이다(`edactDuplicateSelected`). Alt+gizmo 끌기는 복제 끌기다.
+
+### 42.2 Rocks 지금 상태
+
+- **카메라 조작**은 37장 ST9b로 끝났다(오른쪽·가운데·Alt 끌기, 휠, F, 직교 끌기). 누른 뒤 끌지 않고 뗀 왼쪽·오른쪽 클릭은 **아무것도 하지 않는다**.
+- **선택**은 문서 선택 `SelectionSet`과 편집 명령 `EditCommands::Select(header, SelectionEdit)`(Replace·Add·Toggle — 기록 "Select")이 있다. Outliner가 이것을 쓴다(29장 ST9a).
+- **편집 단순 요소**: view 공급자가 view마다 선을 낸다(`SceneViewProvider::DrawSceneViewElements` → `SceneViewElements` — 37.14절 STD222). 렌더러 단순 요소에는 삼각형(`RenderSimpleTriangle` — RS13d1)도 있지만 `SceneViewElements`는 선만 받는다.
+- **렌더러**: 장면 인스턴스(`RenderInstanceDesc` — flags·mesh·머티리얼)에 선택 표시도 hit proxy id도 없다. 편집 합성(PC9a)은 단순 요소만 그린다(Renderer 39장 RS13).
+- **명령**: Generic 명령 셋에 Delete·Duplicate·Cut·Copy·Paste 정의와 단축키가 있다(셸). 레벨 편집기에는 Outliner의 삭제·이름 바꾸기·부모 바꾸기만 있다. actor Duplicate·Copy·Paste는 어디에도 없다.
+
+### 42.3 결정
+
+| ID | 결정 | 버린 안 | 상태 |
+|---|---|---|---|
+| STD240 | **클릭 규칙은 UE 그대로다**(42.1절 1 — UE 5.8 ITF `ClickElement`·`ClickBackdrop`, 개정 7). 끌기 문턱 안에서 누르고 뗀 왼쪽·오른쪽·더블클릭만 클릭이다. 카메라 끌기가 시작된 누름은 클릭이 아니다. 클릭 선택은 `EditCommands::Select` 기록 하나다(제목 UE "Clicking on Elements"·"Clicking Background") | 누르는 순간 고르기(끌기와 겹친다) | 확정(권장안) |
+| STD241 | **picking은 GPU hit proxy다**(UE 방식 — 42.1절 2). 렌더러가 편집 view의 클릭 자리 11×11 영역에 장면 인스턴스 id를 그려 읽어 준다(SP-RN2a). 결과는 비동기다 — 클릭은 결과가 올 때 처리한다(같은 view의 다음 장면 프레임 — 시간에 기대지 않고 결과 도착으로). 그 사이 들어온 다른 클릭은 순서대로 처리한다 | CPU 광선·삼각형 판정(메시 CPU 사본이 필요하고 masked·skinned·지형·foliage가 UE와 달라진다), bounds만 판정(겹친 물체를 잘못 고른다) | 확정(권장안) |
+| STD242 | **고르는 단위는 actor다**. 인스턴스 id → 컴포넌트 → 소유 actor로 올린다(UE `HActor`). 컴포넌트 선택·하위 선택은 뒤(UE도 기본은 actor다) | 컴포넌트를 바로 고르기 | 확정(권장안) |
+| STD243 | **선택 외곽선은 렌더러 편집 pass다**(SP-RN2b — UE PostProcessSelectionOutline). 호스트가 선택된 actor의 장면 인스턴스에 편집 표시 flag를 단다. 색은 UE 기본 선택색 선형 (0.828, 0.364, 0.003), 가려진 테두리는 흐린 점무늬, 안쪽 강조 0(UE 기본) | 외곽선을 단순 요소 선으로 그리기(실루엣을 CPU에서 구할 수 없다), 강조 색으로 물체 칠하기(UE와 다르다) | 확정(권장안) |
+| STD244 | **gizmo는 UE 5.8 TRS gizmo 모양을 편집 단순 요소(Foreground)로 그리고 CPU로 잡는다.** `SceneViewElements`에 삼각형을 더한다(렌더 경계 변경 없음 — RS13d1 삼각형). 잡기는 UE처럼 요소별 화면 거리 판정이다(UE TRS gizmo도 hit proxy를 쓰지 않는다). 우선순위는 gizmo가 actor보다 먼저다(클릭 자리가 gizmo에 닿으면 picking을 기다리지 않는다). 치수·색은 42.8절 | 옛 `FWidget` 모양(UE 5.8 기본이 아니다), gizmo도 hit proxy로 | 확정(권장안, 개정 2) |
+| STD245 | **gizmo 끌기는 Transaction 하나다**(`BeginTransaction` → 걸음마다 actor마다 `SetProperty` → 놓을 때 `EndTransaction` — undo 하나, 제목 UE "Move Actors"·"Rotate Actors"·"Scale Actors"). 값이 actor마다 달라 한 값 끌기(`BeginInteractive`)는 맞지 않는다 — Inspector 회전 끌기와 같은 길이다. 움직이지 않고 놓으면 기록 없이 취소한다. Alt+끌기 복제는 ST9c3 Duplicate 뒤 | 한 값 끌기(actor마다 값이 달라 못 쓴다), 걸음마다 따로 기록(undo가 프레임마다 쌓인다) | 확정(권장안, 개정 2) |
+| STD246 | **Copy·Paste 형식은 레벨 텍스트 조각이다**(UE T3D 대응 — 레벨 패키지 직렬화의 actor 단위 글, 클립보드 글). Duplicate는 Copy·Paste와 같은 길이되 클립보드를 건드리지 않는다(UE는 클립보드를 쓴다 — 사용자 클립보드를 지우지 않는 쪽으로 다르게). Paste 자리는 UE처럼 원래 자리다 | 메모리 안 복사(다른 창·다른 레벨로 못 옮긴다), 이진 형식(클립보드 글이 아니다) | 확정(권장안) |
+| STD247 | **문맥 메뉴는 UE 레벨 viewport 메뉴 순서의 첫 판이다**: actor 위 — Edit(Cut·Copy·Paste·Duplicate·Delete·Rename)·Select(Select All·Unselect All·Invert)·Transform(Snap to Floor는 뒤)·Browse to Asset·Edit Asset. 빈 곳 — Paste·Select All, Add(36장 배치 메뉴 그대로 — 자리는 클릭 광선이 닿은 곳, picking 깊이로) | 자체 순서 | 확정(권장안) |
+| STD248 | **Asset Browser 끌어 놓기**: 메시 에셋 → StaticMeshActor, 배치 목록 항목(36장) → 그 actor 타입. 자리는 커서 광선이 장면에 닿은 곳(SP-RN2a 깊이), 안 닿으면 37.7절 10 배치 거리 규칙. 끄는 동안 미리보기 actor는 뒤(UE는 미리보기를 띄운다 — 첫 판은 놓을 때 만든다) | 화면 가운데에 놓기 | 확정(권장안) |
+| STD254 | **사각형 선택은 UE 기본 그대로 hit proxy 사각형이다**(42.1절 6, 개정 6). 시작 조건·흰 점선 테두리(UE 기본 Crossing — viewport UI 칠하기, 개정 7 STD255)·Shift 더하기·직교 Ctrl 빼기·기록 "Marquee Select"는 UE 그대로다. 판정은 SP-RN2a 사각형 결과(그려진 인스턴스 id 집합 → actor)다. 직교도 같은 사각형 결과로 판정한다(42.7절 9). 결과는 클릭처럼 비동기 — 뗄 때 요청하고 결과 도착 때 적용한다 | 원근도 CPU 절두체·bounds(UE 기본이 아니고 겹친 물체를 잘못 고른다), 사각형 선택을 미룸(사용자 보고 — 기본 기능) | 확정(권장안, 개정 6) |
+| STD249 | **Snapping 툴바·격자 맞춤**은 UE 값이다: 이동 격자 1·5·10·50·100·500·1000·5000·10000 cm(기본 10, 켬), 회전 5·10·15·30·45·60·90·120°(기본 10, 켬), 크기 10·1·0.5·0.25·0.125·0.1·0.0625·0.03125(기본 0.25, 켬) — BaseEditorPerProjectUserSettings.ini 377–452행(`CurrentPosGridSize=2`·`CurrentRotGridSize=1`·`CurrentScalingGridSize=3`, 세 Enabled 모두 True). 2의 거듭제곱 격자·360 나눔 회전은 뒤. 값은 사용자 설정(Editor Preferences 저장 — 31장) | 자체 값 | 확정(권장안) |
+
+### 42.4 렌더 요청(SP-RN2 — Renderer 문서의 새 장으로)
+
+렌더 세션이 Renderer 문서에 설계를 쓰고 구현한다. 이 절은 Strata가 쓰는 계약이다.
+
+1. **SP-RN2a picking.**
+   - 요청: 편집 view(`ViewDesc::editorView`) 하나와 픽셀 점 하나, 요청 번호. 프레임 packet에 싣는다(그 프레임 view의 카메라로 판정 — 클릭 때 보던 화면과 같은 프레임).
+   - 결과: 11×11 영역(viewport 안으로 자름)의 장면 인스턴스 id 지도와 가운데 픽셀의 장면 깊이(device z 또는 view 거리 cm — 정하는 쪽은 렌더). 결과는 다음 프레임 결과 통지로 돌아온다(요청 번호로 짝짓는다). 영역에서 고르는 규칙(42.1절 2 — 가운데 먼저, 비면 행 순서 첫 칸)은 Strata가 한다. 우선순위(gizmo)는 Strata CPU 몫이라 렌더 결과에는 없다.
+   - 그리는 것: 불투명·masked 장면 인스턴스(masked 버림 포함 — UE hit proxy pass와 같다), 지형·skinned 포함. 투명은 UE처럼 그린다(편집에서 고를 수 있다). 숨긴 인스턴스는 그리지 않는다.
+   - 사각형 요청(개정 6 — STD254): 점 대신 픽셀 사각형(min·max, viewport 안으로 자름, 크기 제한 없음)을 줄 수 있다. 결과는 사각형 안에 그려진 장면 인스턴스 id 집합(중복 없음, 순서 무관)이다. 클릭과 같은 hit proxy pass를 쓰고 한 프레임에 요청 여러 개(점·사각형 섞임)를 받는다.
+   - 에디터 view가 아니거나 요청이 없으면 pass가 frame graph에 없다(비용 0).
+2. **SP-RN2b 선택 외곽선.**
+   - 호스트가 인스턴스 flag `RenderInstanceEditorSelected`(편집 표시 — 장면 상태, 인스턴스 갱신으로 켜고 끈다)와 `RenderInstanceEditorSubdued`(하위 선택색)를 단다.
+   - 편집 view에서만 UE 42.1절 3대로 그린다: 선택 인스턴스의 깊이·stencil, 경계 4방향 표본, 보이는 테두리 선택색 불투명, 가려진 테두리 흐린 점무늬, 안쪽 강조 0. 색은 view 설정(`ViewDesc` 편집 값 — 선택색·하위 선택색, 기본 42.3절 STD243)이다.
+   - 합성 자리는 PC9a(편집 합성) 앞이다(UE `EPass::SelectionOutline`이 EditorPrimitive 앞).
+3. **시험(렌더 쪽):** 형식 넷에서 인스턴스 둘이 겹친 장면의 picking 결과 id·깊이, 외곽선 테두리 픽셀 색, 가려진 테두리 점무늬, 에디터 view 아님 → pass 없음.
+
+### 42.5 단계
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| ST9c1 | 클릭 선택(STD240–STD242 — 클릭 판정·picking 요청·결과 처리·id → actor), 사각형 선택(STD254), 선택 외곽선 flag 연결(STD243) | SP-RN2a·SP-RN2b |
+| ST9c2 | gizmo(STD244·STD245·42.8절 — 이동·회전·크기, W·E·R·Space·Ctrl+\`, World·Local, 끌기 Transaction, 툴바 Transform 묶음) | — (편집 단순 요소 삼각형) |
+| ST9c3 | 편집 명령(Delete·Duplicate·Copy·Cut·Paste·Select All·Esc 해제 — STD246), 문맥 메뉴(STD247 — 빈 곳 Add 자리는 SP-RN2a 깊이, 없으면 배치 거리) | ST9c2(Alt 복제 끌기) |
+| ST9c4 | Asset Browser 끌어 놓기(STD248) | SP-RN2a 깊이 |
+| ST9c5 | Snapping 툴바·격자 맞춤(STD249) | ST9c2 |
+
+순서: 렌더 요청(SP-RN2a·b)을 먼저 보내고, 렌더가 하는 동안 ST9c2 → ST9c3 → ST9c5를 한다. ST9c1·ST9c4는 SP-RN2가 오면 한다.
+
+### 42.6 시험
+
+- EditorTests: 클릭 판정(끌기 문턱 안·밖, 카메라 끌기 뒤 뗌), 클릭 규칙 표(수정키 × 맞음·빈 곳 × 왼쪽·오른쪽·더블 — 선택 결과와 기록 수), 영역 고르기 규칙(가운데·비면 첫 칸·자름), id → actor, 사각형 선택(원근 Ctrl+Alt·직교 왼쪽 시작 조건, 수정키 없는 원근 끌기는 카메라, gizmo 위 누름은 사각형 아님, 흰 점선 테두리(42.9절 6), Shift 더하기·직교 Ctrl 빼기·빈 결과 해제, 기록 "Marquee Select" 하나), gizmo 축 잡기(축·평면·고리, 화면 일정 크기), 끌기 명령 undo 하나, Copy → Paste 왕복(같은 속성·새 id·원래 자리), Duplicate가 클립보드를 건드리지 않음, Snapping 값 표.
+- 셸 self-test: viewport 클릭 → picking 결과 → 선택(결과 도착 gate — 시간 대기 없음).
+- 화면: 실제 에디터에서 Cube 클릭 선택·외곽선·gizmo 끌기·Ctrl+D·Delete를 캡처로 직접 본다.
+
+### 42.7 UE와 다른 점
+
+1. 단독 선택된 actor를 다시 더블클릭할 때 컴포넌트를 고르는 것(UE Secondary 방식)은 컴포넌트 선택(STD242)과 함께 뒤다. 그 전에는 더블클릭도 actor Replace다(개정 7 — 개정 6까지의 "많은 actor 경고 대화상자"는 ITF 경로에 없어 뺐다).
+2. picking은 다음 프레임 결과다(UE는 클릭 때 동기 렌더). 결과가 오기 전 화면이 바뀌어도 클릭 때 프레임으로 판정한다.
+3. Duplicate가 클립보드를 쓰지 않는다(STD246).
+4. 끌어 놓기 미리보기 actor는 뒤다(STD248).
+5. 컴포넌트·하위 선택은 뒤다(STD242).
+
+6. gizmo 표면은 UE 머티리얼(`TransformGizmoMaterial_PseudoLitMasked` — 에셋이라 식을 읽을 수 없다) 대신 삼각형마다 CPU 음영이다(42.8절 3). 회전 중 각도 글·이동 중 delta 글(UE `DeltaLabel`)과 회전 delta 부채꼴은 뒤다(STD252).
+7. 모드·좌표계는 저장하지 않는다(세션 안에서만 — STD253).
+8. gizmo 크기 끌기는 성분 절댓값을 0.0001 아래로 내리지 않는다(42.8절 4). UE는 `MinimumScale` 속성(0.0001)만 있고 쓰지 않아 0 크기가 될 수 있다 — Rocks는 0 크기가 자식 틀 역행렬을 깨므로 자른다. 0을 지나 음수로 가는 거울은 UE처럼 둔다.
+9. 직교 사각형 선택도 hit proxy 사각형으로 판정한다(STD254) — UE 직교는 world 상자와 actor 형상의 CPU 겹침이라 가려진 actor도 골린다. 메시 CPU 형상 판정이 생기면 UE대로 바꾼다.
+10. 지형은 렌더 인스턴스가 아니어서(렌더 49장 49.7절 1) 클릭하면 빈 곳이다 — 지형 세션이 picking을 더하면 따른다.
+11. 외곽선 고유 id가 인스턴스마다라 한 actor의 컴포넌트끼리 맞닿은 자리에도 선이 생긴다(49.7절 2 — UE는 actor마다).
+12. 사각형 모드는 UE 기본 Crossing만이다(Window·CrossLeft 등 설정은 뒤). T·L·S·A를 누른 채 왼쪽 클릭(UE 광원·메시 놓기 단축)은 없다.
+
+### 42.8 ST9c2 gizmo 상세(개정 2, 4)
+
+**1. UE 값(UE 5.8 TRS gizmo).** 경로 약어 **EIT/** = `Engine/Source/Editor/Experimental/EditorInteractiveToolsFramework`.
+
+- 단위: 요소 길이는 화면 픽셀 × DPI 배율 × `GetSizeCoefficient()` 1.5다(EIT/Private/EditorGizmos/TransformGizmo.cpp 3741행 — `PixelToWorldScale`로 거리와 무관하게 일정). 아래 "px"는 이 1.5를 곱한 논리 픽셀이다.
+- 이동(EIT/Public/EditorGizmos/GizmoElementTranslate.h 32–160행, GizmoElementTranslateAxis.cpp `ApplyStyle`, GizmoElementTranslateGroup.cpp `ApplyStyle`):
+  - 축 화살표: 중심에서 30 px 떨어져 시작(`AxisOffsetFromCenter` 20), 몸통 73.5 px(`AxisLength` 49)·반지름 1.125 px(`LineThickness` 1.5 ÷ 2), 원뿔 머리 길이 30 px(`ArrowHeight` 20)·반지름 7.5 px(`ArrowRadius` 5), 옆면 32조각.
+  - 평면 손잡이: 두 축 방향으로 각 75 px 자리(`PlanarAxisOffsetFromOrigin` 50)의 15 px 정사각형(`Size` 10), 두께 1.125 px(`Thickness` 0.75), 색은 평면 법선 축 색(XY → Z 파랑).
+  - 화면 이동 손잡이: 카메라를 보는 18 px 정사각형 테두리(`Uniform.Size` 12, 선 2.25 px — `LineThickness` 1.5), 선 색 회색 선형 0.6(`GreyColor`).
+  - 원점 점: 반지름 2.25 px 원(`OriginRadius` 1.5), 흰색.
+- 회전(GizmoElementRotate.h 30–190행, GizmoElementRotateAxis.cpp 455–495행, EditorTRSGizmo.cpp 3210–3390행):
+  - 축 고리: 반지름 105 px(`Radius` 70) 관(torus)·관 반지름 1.125 px, 원 64조각 × 단면 8조각. **카메라 쪽 반원만** 그린다(`PartialViewDependent` 0–π) — 고리 면이 카메라를 마주 보면 전체 원이다.
+  - 화면 회전 고리: 반지름 123.9 px(`Radius` + `ScreenSpaceRadiusOffset` 12.6), 선 1 px(`ScreenSpaceLineThickness` 0.625 × 1.5, 최소 1), 색 선형 0.9(`ScreenSpaceCircleColor`).
+  - arcball: 고리 안쪽 원(반지름 105 px, 잡기 우선순위 −10 — 다른 것이 없을 때만). 기본 상태는 보이지 않고 hover·끌기 때 채움이 보인다.
+- 크기(GizmoElementScale.h 30–200행): 축은 30 px에서 시작해 93 px(`AxisLength` 62)·반지름 1.125 px, 머리 정육면체 한 변 12 px(`HeadSize` 8). 평면 손잡이는 이동과 같다(75 px 자리·15 px). 가운데 균일 크기 정육면체 한 변 15 px(`Uniform.Size` 10). 크기 gizmo는 늘 actor 축(Local)이다.
+- 상태 색(TransformGizmo.h `FTransformGizmoStyle`): 기본은 축 색, hover 주황 선형 (1, 0.5526, 0.0245), 끄는 중 노랑 (1, 1, 0). hover 때 선·관 굵기 × 1.5(`HoverLineThicknessMultiplier` — 선 요소인 화면 이동 테두리·화면 고리와 회전 고리 관 `SetHoverInnerRadiusMultiplier`에만 건다. 축 원기둥·평면 상자·머리는 선 요소가 아니라 굵기가 그대로다, 끄는 중 배율은 1 — EditorTRSGizmo.cpp 3284–3287행, GizmoElementRotateAxis.cpp 785–786행). 음영 `bUseShading` 켬·`ShadingAmbient` 0.8.
+- 보기 따라 숨김(Runtime/InteractiveToolsFramework/Public/BaseGizmos/GizmoElementBase.h 34–35행): 축이 보는 방향과 거의 나란하면(|cos| ≥ 0.998) 축 요소를 숨기고, 평면이 보는 방향과 거의 나란하면(법선 |cos| ≤ 0.052) 평면 요소를 숨긴다.
+- 잡기: 요소마다 화면 거리 문턱 15 px(`PixelHitDistanceThreshold`). 끄는 중 커서는 UE GrabHandClosed다.
+- 회전 끌기 기본 방식 `ScreenArc`(GizmoElementRotate.h 200행), 고리 면이 보는 방향과 거의 나란하면(|cos| < 0.2 — EditorTRSGizmo.cpp 7182행 `DotThreshold`) 화면 접선 끌기로 바꾼다. 크기 끌기는 누른 자리에서 화면 방향으로 끈 거리를 고정 나눗수로 나눈 비율이다(기본 `DistanceSource` FromStart·`DistanceType` Directional·`ScaleType` PercentageBased — GizmoElementScale.h, EditorTRSGizmo.cpp 6455–6735행 `OnClickPressScale`·`OnClickDragScale`, 6880–6900행 목표 = 시작 × (1 + 변화)). 화면 방향은 축이면 그 축의 화면 방향(정규화 — TransformGizmo.cpp 3746행 `GetScreenProjectedAxis`), 평면이면 두 축 화면 방향의 합(정규화), 균일이면 오른쪽 위 (1, −1)(`ScaleInteraction.Direction` (1, 1) × (1, −1))이고, 나눗수는 `AxisOffsetFromCenter` 20 + `AxisLength` 62 × 1.5 = 113 픽셀이다(앞 항은 배율 없음, DPI도 곱하지 않는다 — 6553행 그대로).
+
+**2. 구조(Rocks).**
+
+- `EditorViewport` 모듈(UE UnrealEd `FWidget`·EIT gizmo 자리 — 레벨 편집기 밖에서도 쓴다):
+  - `EditorViewportProjection` — 카메라·물리 픽셀 크기로 world → 픽셀, 픽셀 → 광선, 한 점의 픽셀당 world 길이(원근: 수평 화각, 직교: `OrthoUnitsPerPixel`). 렌더러 view 채우기(37.11절 4)와 같은 식이다.
+  - `EditorViewportGizmo` — 모드(Translate·Rotate·Scale)·좌표계(World·Local)·부위(축 X·Y·Z, 평면 XY·YZ·XZ, 화면 이동, 회전 X·Y·Z·화면·arcball, 크기 X·Y·Z·평면 셋·균일)와 그리기(`AppendEditorViewportGizmo` — 삼각형·선을 Foreground로)·잡기(`HitTestEditorViewportGizmo`)다. 입력은 gizmo 틀(원점·세 축)·카메라·픽셀 크기·DPI 배율·hover 부위·끄는 부위다.
+  - `EditorViewportGizmoDrag` — 끌기 수학(아래 4). 시작 틀·부위·시작 픽셀을 쥐고 픽셀마다 변화(이동 cm·회전 quaternion·크기 비)를 낸다.
+  - `EditorViewportInteraction` — viewport 입력 hook 인터페이스다(UE `FEditorViewportClient::InputKey`가 모드 도구에 먼저 주는 자리). `EditorViewportView`가 왼쪽 누름·움직임·뗌·포인터 떠남·capture 잃음을 카메라 조작보다 먼저 준다. 받으면(참) 카메라 조작은 그 누름을 모른다.
+- `LevelEditor` 모듈 `LevelViewportGizmo`(패널이 쥔다): 선택에서 pivot을 정하고(마지막으로 고른 actor의 루트 world 위치, Local이면 그 회전), hover·끌기 상태를 쥐고, 끌기를 STD245 Transaction으로 쓴다.
+
+**3. 그리기.** 위 1의 치수를 그 점의 픽셀당 world 길이로 바꿔 world 삼각형으로 낸다(직교도 같다).
+
+- 음영은 삼각형마다 `색 × (0.8 + 0.2 × |n · 보는 방향|)`이다(UE `ShadingAmbient` 0.8의 headlight 근사 — UE 머티리얼 식을 읽을 수 없어 Rocks 근사, 42.7절 6).
+- 색은 선형 값을 sRGB 8비트로 부호화한다(축 색은 격자 축선과 같은 값 — 37.14절). hover 주황 (255, 196, 43), 끄는 중 노랑 (255, 255, 0).
+- 끄는 동안은 잡은 부위만 그린다(UE도 끄는 동안 다른 부위를 흐리게 숨긴다 — `SubdueColor`. 첫 판은 숨김).
+- arcball 채움은 반투명이 필요해 뒤다(단순 요소 삼각형은 불투명 — 잡기는 된다).
+- 겹침: Foreground 단순 요소는 자기들끼리 깊이 시험 없이 낸 순서대로 그려진다(렌더러 PC9a). 그래서 gizmo가 CPU에서 뒷면을 버리고(바깥 법선 · 눈 방향 ≤ 0) 부위를 먼 것부터 낸다(원근은 눈까지 거리², 직교는 앞 방향 내적 — 화가 순서). 이동 원점 점은 맨 끝이다. 부위 깊이 기준점은 축·평면이면 손잡이 자리, 회전 고리면 카메라 쪽 반원의 가운데 점(원점 + 반원 가운데 방향 × 105 px)이다(셋 다 원점이면 순서가 정해지지 않는다 — 개정 4).
+
+**4. 끌기 수학.** 시작 때 틀(pivot·축)을 고정하고 걸음마다 시작 픽셀과 지금 픽셀로 다시 셈한다(걸음 누적 없음).
+
+- 이동 축: 축을 품고 카메라를 가장 마주 보는 평면(법선 = 축 × (보는 방향 × 축))에 두 광선을 맞혀 차이를 축에 사영한다. 평면: 그 평면에 맞힌 차이다. 화면 이동: 원점을 지나 보는 방향에 수직인 평면이다. 광선이 평면과 거의 나란하면(|cos| < 0.0001) 그 걸음은 앞 값을 둔다. 누른 자리의 광선이 평면을 못 맞히면 끌기를 시작하지 않는다(누름은 gizmo가 받지 않는다).
+- 회전 축: 고리 평면에 두 광선을 맞혀 원점에서 본 각 차이다(고리 위 잡은 점이 커서를 따라간다 — UE ScreenArc). 고리 면이 보는 방향과 거의 나란하면(|cos| < 0.2) 화면에 그린 고리 접선 방향 끌기 픽셀 ÷ 고리 화면 반지름(라디안)이다(접선은 누른 자리에 가장 가까운 고리 표본의 것 — 화면에서 점으로 줄어든 표본은 건너뛰고, 쓸 표본이 없으면 끌기를 시작하지 않는다). 화면 고리: 보는 방향 축으로, 원점 화면 자리에서 본 커서 각 차이다. arcball: 화면 끌기 벡터에 수직인 화면 축으로, 끌기 픽셀 ÷ 105 px(라디안)다.
+- 크기 축·평면·균일(UE FromStart·Directional — 위 1, 개정 4에서 바로잡음): r = 1 + (화면 방향 · (커서 − 누른 자리)) ÷ 113(화면 픽셀 — 위 1의 px 배율 없음)을 잡은 축 성분에 곱한다(평면은 두 성분, 균일은 셋 다). 원점에서 잡아도 같은 거리면 같은 비다. 화면 방향을 정할 수 없으면(축이 보는 방향과 나란해 화면 길이 0) 끌기를 시작하지 않는다. 비는 0을 지나 음수가 될 수 있다(UE처럼 거울). 시작 크기에 0인 성분(|값| ≤ 1e-8 — UE `IsNearlyZero`)이 있는 actor는 곱하면 그 성분이 끝내 0이므로 UE처럼 더하는 Offset 방식이다: 성분 = 시작 + (r − 1) × 부호(시작이 음수면 −1 — UE `ScaleSignModifier`, `Multiplier` 기본 1; EditorTRSGizmo.cpp 6876–6945행). 결과 성분은 아래 쓰기의 최소 크기로 자른다.
+- 여러 actor: 이동은 같은 변화를 더한다. 회전은 pivot 둘레로 위치와 회전을 함께 돌린다. 크기는 각 actor의 상대 크기에 곱하고, 위치도 pivot에서 그 actor 회전 틀로 본 차이에 같은 비를 곱해 옮긴다(UE `AActor::EditorApplyScale` — 개정 3에서 바로잡음).
+- 대상: 선택에서 조상 actor가 함께 선택된 actor는 뺀다(부모가 옮기면 따라온다 — UE `GetEditorNormalizedSelectionSet`의 `FollowAttachment`). 루트 컴포넌트가 없는 actor도 뺀다. 시작 world 값을 상대 값으로 바꿀 수 없는 actor(부모 틀 역행렬이 없음 — 크기 0 축 부모 등)도 Warning 뒤 시작 때 뺀다(넣어 두면 첫 걸음이 실패해 함께 고른 actor까지 모두 멈춘다).
+- 쓰기: 새 world 위치·회전을 `SceneComponent::TryRelativeTransformForWorld`(`SetWorldLocationAndRotation`과 같은 변환 — 부모 틀·socket·절대 위치·회전 성분을 따른다, 바꾸지 않는다)로 상대 값으로 바꿔 루트 컴포넌트 상대 위치·회전·크기 필드(`relativeTransform`의 성분)에 명령으로 쓴다. 크기는 상대 값에 바로 곱한다. 크기 성분의 절댓값이 0.0001보다 작아지면 0.0001로 자른다(부호는 그 값의 것, 정확히 0이면 시작 값의 것 — 42.7절 8).
+- 쓰는 성분: 회전 끌기는 회전, 크기 끌기는 크기를 쓰고, 위치는 world 위치가 시작과 달라진 actor만 쓴다(혼자 돌리거나 키운 pivot actor는 위치를 쓰지 않는다 — 상대 변환 되풀이의 반올림이 기록에 들어가지 않는다). 한 번 위치를 쓴 actor는 제자리로 돌아와도 쓴다. 회전이 항등이거나 크기 비가 (1, 1, 1)인 걸음은 world 위치를 셈하지 않고 시작 그대로 둔다(pivot이 아닌 actor도 되풀이 반올림으로 위치가 써지지 않는다).
+- 쓰기 실패(명령 거부·변환 실패): Warning을 남기고 그 끌기의 남은 걸음은 버리며, 놓을 때 CancelTransaction으로 이미 쓴 값까지 모두 되돌린다(일부만 바뀐 actor를 남기지 않는다).
+- Snapping은 ST9c5가 끈다(그 전에는 끔 — STD249 값은 ST9c5에서 처음 켠다).
+
+**5. 입력·명령.**
+
+- 왼쪽 누름이 gizmo 부위에 닿으면 끌기를 시작한다(STD245 BeginTransaction — 제목 "Move Actors"·"Rotate Actors"·"Scale Actors"). 뗄 때 바뀐 것이 있으면 EndTransaction, 없으면 CancelTransaction이다. capture를 잃으면 뗌과 같다(지금 값으로 끝낸다). viewport는 왼쪽 누름을 hook에 주기 **전에** 초점을 자기에게 옮긴다 — 다른 칸(Inspector 입력 등)이 초점을 잃으며 커밋하는 값이 gizmo Transaction에 섞이지 않는다. 자기 창 자리를 모르는 사건(배치 전)은 hook에 주지 않는다 — 왼쪽 누름은 카메라 끌기로 돌리지 않고 삼키고, 뗌이면 지금 값으로 끝낸다. Alt를 누른 왼쪽 누름은 ST9c2에서 받지 않는다(카메라 궤도 — Alt 복제 끌기는 ST9c3, STD245).
+- 단추 없이 움직이면 hover 부위를 다시 정하고 바뀌면 다시 그린다. 포인터가 떠나면 hover를 지운다.
+- 명령(셋 "EditorViewport", 단축키 UE 그대로): Translate Mode(W)·Rotate Mode(E)·Scale Mode(R)·Cycle Between Translate, Rotate, and Scale(Space)·Cycle Transform Coordinate System(Ctrl+\`). 툴바 왼쪽에 모드 버튼 셋(고른 것 강조)과 좌표계 버튼(World 지구·Local 상자 아이콘 — 자체 SVG)을 둔다(UE 새 viewport 툴바 왼쪽 Transform 묶음).
+- 선택이 비었거나 열린 레벨이 없으면 gizmo가 없다. 선택이 바뀌거나 actor가 움직이면(Outliner·Inspector·undo) 다음 그리기 때 pivot을 다시 읽는다.
+
+**6. 결정 추가.**
+
+| ID | 결정 | 버린 안 | 상태 |
+|---|---|---|---|
+| STD250 | gizmo 계산(투영·그리기·잡기·끌기 수학)은 `EditorViewport` 모듈에, 선택·쓰기는 `LevelEditor`에 둔다(UE FWidget이 UnrealEd에 있는 것과 같은 나눔 — 에셋 viewport도 같은 gizmo를 쓴다) | 모두 LevelEditor에 | 확정(권장안) |
+| STD251 | viewport 입력 hook(`EditorViewportInteraction`)을 둔다 — 카메라 조작보다 먼저 받고, 받은 누름은 카메라가 모른다 | gizmo를 EditorViewportView에 직접 넣기(에셋 viewport·클릭 선택이 같은 자리를 또 뚫는다) | 확정(권장안) |
+| STD252 | 끄는 중 각도·거리 글(UE DeltaLabel)과 회전 부채꼴, arcball 반투명 채움은 뒤다(글은 HUD 그리기, 채움은 반투명 단순 요소가 필요하다) | 지금 같이 | 확정(권장안) |
+| STD253 | 모드·좌표계는 viewport 패널마다 세션 안에서만 기억한다(UE는 모드 도구 하나가 모든 viewport에 같다 — Rocks도 레벨 편집기 하나에 하나를 둔다) | 설정 저장 | 확정(권장안) |
+
+**7. 시험.** 투영 왕복(원근·직교), 화면 일정 크기(거리 두 배여도 화살표 픽셀 길이 같음), 잡기(축 끝·평면 손잡이·고리 앞 반원만·arcball은 다른 것 없을 때만), 보기 따라 숨김(cos 0.99854는 X 축 삼각형이 빠지고 0.99750은 있음 — 삼각형 수 비교), 끌기 수학(축 이동이 축 위만·평면 이동·회전 각 부호 — 잡은 고리 점이 커서를 따라감·화면 접선 대체·크기 FromStart·Directional — 방향으로 113 화면 픽셀이면 2, 반대 절반이면 0.5, 직각이면 그대로, 축이 눈과 나란하면 시작 거부), 레벨 gizmo(끌기 하나 = undo 하나, 제자리 놓기 기록 없음, 옮기고 돌리고 키운 부모 아래 actor는 world 축으로만 움직임, 절대 위치 actor는 상대 값이 곧 world, 혼자 키운 pivot actor는 위치 안 씀, W·E·R·Space·Ctrl+\` 명령), 화면(Cube 선택 → 세 모드 gizmo 캡처, hover 주황, 끌기 뒤 위치와 undo).
+
+### 42.9 ST9c1 클릭·사각형 선택 상세(개정 7)
+
+렌더 계약은 Renderer 문서 49장(개정 494 — SP-RN2)이다. 이름은 그 장의 것을 그대로 쓴다. `RenderSceneSubsystem::FindComponent`·`SetEditorSelection`은 렌더 세션이 SP-RN2와 함께 더한다(WorldIntegration — push 알림 뒤 구현).
+
+**1. UE 값(5.8 기본 ITF 경로 — 42.1절 1·6).**
+- 끌기 문턱: 누른 자리에서 지금 자리까지 곧은 거리가 2 px를 넘으면 끌기다(EIT/Public/Behaviors/ViewportClickDragBehavior.h 153행 `DragDistanceThreshold` 2, .cpp 74·243행). 카메라 끌기·사각형 선택은 모두 이 문턱을 넘어야 시작한다(click-drag behavior). 그래서 문턱 안에서는 카메라가 움직이지 않는다.
+- 클릭: 뗄 때 카메라가 움직였으면 클릭이 아니다(EIT/Private/ViewportInteractions/ViewportClickInteraction.cpp 98–104행 `HasCameraMoved`). 수정키는 뗄 때 값이다(같은 파일 126행 — `FViewportClick`을 뗄 때 만든다).
+- 더블클릭: 왼쪽 두 번째 누름(`bDoubleClicked`)은 `ULevelViewportDoubleClick`이 받아 `ClickElement`에 Secondary 방식으로 넘긴다(LevelViewportClickSelection.cpp 250–282행).
+- hit proxy 영역: `HitProxySize` 5 → 11×11(렌더 `EditorPickRadius` 5). 고르기(UEn/UnrealClient.cpp `FViewport::GetHitProxy` 2045–2096행): **자른 영역의 가운데 칸**(`TestSizeY/2 * TestSizeX + TestSizeX/2`)으로 시작해 행 순서로 돌며 우선순위가 더 큰 것만 바꾼다. actor는 우선순위가 같으므로 가운데가 비지 않으면 그것, 비면 행 순서 첫 비지 않은 칸이다(gizmo 우선순위는 Strata CPU 몫 — 42.4절 1).
+- 외곽선 색 선택(URn/SceneHitProxyRendering.cpp `FEditorSelectionMeshProcessor::GetStencilValue`): 선택된 actor의 모든 primitive는 부모 선택(`IsParentSelected`)이라 선택색(색인 0)이다. 하위 선택색은 컴포넌트를 따로 골랐을 때(`bHasSelectedComponents`)만 쓴다. 붙은 자식 actor는 외곽선이 없다.
+- hover 강조는 기본 꺼짐이다(`bEnableViewportHoverFeedback=False`). gizmo hover만 있다(42.8절).
+
+**2. 입력(EditorViewport 모듈 — `EditorViewportView`).**
+- **누름 추적.** 버튼이 하나도 안 눌린 상태의 누름(왼쪽·오른쪽·가운데)이 누름 하나를 연다. 누름은 끌기 거리(걸음 `delta`의 합 — 커서를 잠가도 `position`이 아니라 delta로 잰다, 물리 픽셀)와 끌기 여부를 쥔다. 거리가 2 px(`EditorViewportDragThreshold`)를 넘으면 끌기가 된다.
+- **카메라는 끌기가 된 뒤에 움직인다**(UE 문턱 — 1). 문턱 전 걸음의 delta는 쌓아 두고, 문턱을 넘는 걸음에서 쌓인 delta를 한 번에 카메라에 준다(잃는 움직임 없음). 커서 잠금도 그때 건다. 문턱 전 휠은 카메라를 움직이고 그 누름을 끌기로 만든다(카메라가 움직였다 — 클릭 아님).
+- **클릭.** 누름의 버튼을 뗄 때 끌기가 아니고 다른 버튼이 끼지 않았으면 hook `OnClick(EditorViewportClick)`이다. 왼쪽·오른쪽만이고 가운데는 클릭이 아니다(UE 가운데 클릭은 Alt 축 고정만 — 뒤). gizmo가 받은 왼쪽 누름(`OnLeftDown` 참)은 hook 몫이라 클릭이 아니다.
+  - `EditorViewportClick`: `pointer`(뗀 자리·뗄 때 수정키), `button`(Left·Right), `doubleClick`(누름 이벤트 `clickCount ≥ 2`, 왼쪽만).
+- **사각형 후보.** 왼쪽 누름이 gizmo에 안 닿았고(hook `OnLeftDown` 거짓) 원근이면 누를 때 Ctrl+Alt(Shift 무관 — UE FrustumSelect 묶음 LMB·LeftControl·LeftAlt, Shift 선택), 직교면 수정키 무관(UE BoxSelect 묶음 LMB, Shift 선택)일 때 연다. 이 왼쪽은 카메라에 주지 않는다.
+  - 문턱 전에 오른쪽·가운데가 눌리면 후보를 닫고 왼쪽을 카메라에 넘긴 뒤 그 버튼도 넘긴다(직교 왼쪽+오른쪽 확대 — 37장이 그대로 된다). 클릭도 아니다.
+  - 문턱을 넘으면 사각형이 켜지고 걸음마다 끝점을 옮긴다(view 밖은 view 안으로 자름). 켜진 뒤에는 다른 버튼을 삼킨다(왼쪽을 뗄 때까지 — UE 끌기 도구가 capture를 쥔다).
+  - 뗄 때 켜져 있으면 hook `OnMarquee(EditorViewportMarquee)`, 안 켜졌으면 왼쪽 클릭이다.
+  - `EditorViewportMarquee`: `start`·`end`(출력 픽셀 — 아래 좌표, 끝 포함), `modifiers`(뗄 때 값 — UE `EndDrag`가 그때 `InputState`를 본다), `orthographic`.
+- **좌표.** `EditorViewportPointer::pixel`은 창 로컬 논리 좌표다. 요청에 쓰는 출력 픽셀은 `floor(pixel × dpiScale)`를 [0, 출력 크기 − 1]로 자른 값이다(view 출력 사각형 = viewport 타깃).
+- **사각형 그리기.** `EditorViewportView::OnPaint`가 장면 이미지·축 표시 위에 UE 기본(Crossing — `MarqueeSelectionMode` 기본) 그대로 흰 점선 사각형을 칠한다: 선 1 물리 픽셀, 점 12·틈 6 논리 픽셀(UE `FCanvasDashedBoxItem` `DashLength` 12·`DashGap` 6, canvas는 DPI로 나눈 단위), 꼭짓점은 왼쪽 위로 맞춤, 안쪽 채움 없음. UI 칠하기라 장면 프레임을 기다리지 않는다(STD255).
+- **hook.** `EditorViewportInteraction`에 `OnClick`·`OnMarquee`를 더하고 기본은 아무 일도 없게 둔다(에셋 viewport hook은 고치지 않아도 된다). viewport 슬롯은 하나이므로 레벨 viewport는 합성 hook `LevelViewportInteraction`(LevelEditor)을 건다: 누름·끌기·hover는 gizmo로, 클릭·사각형은 picking으로 보낸다.
+
+**3. 요청과 결과(EditorFramework — 공급자·등록부·셸).**
+- `SceneViewProvider`에 둘을 더한다. 기본은 아무 일도 없다.
+  - `CollectEditorPicks(const render::ViewDesc& view, Array<render::EditorPickRequest>& out)`: 이번 프레임 view에 실을 요청을 더한다(`view` 필드는 등록부가 채운다).
+  - `OnEditorPickResult(const render::EditorPickResult& result)`: 결과 하나를 받는다.
+- `SceneViewRegistry::CollectPicks(view, out)`(이번 프레임에 채운 view의 공급자 — 아니면 NotFound), `DeliverPickResult(result)`(`result.view` 슬롯의 공급자, generation이 다르거나 등록이 없으면 버리고 Verbose 한 줄).
+- 셸(`ShellSceneRendering`)은 편집 view마다 `AppendViewElements`와 같은 자리에서 요청을 모아 프레임 arena에 두고 packet의 `editorPicks`로 건다. 알림을 거둘 때 `kind == ReadbackReady && value == EditorPickReadbackTag`면 `TakeReadback(notice.frame)`(readback 번호 — 결과마다 하나) → `DecodeEditorPickResult` → `DeliverPickResult`다. 꺼내기·풀기 실패는 Warning 한 번이다(그 결과는 잃는다). 통지 순서에 기대지 않는다(렌더 49장).
+- 레벨 viewport 패널의 picking 몫(`LevelViewportPicking`, LevelEditor):
+  - 요청 번호는 패널마다 1부터 늘리고 레벨이 바뀌어도 다시 쓰지 않는다(늦게 온 옛 결과가 새 요청과 짝지어지지 않게).
+  - 대기열 원소는 번호·종류·자리·클릭/사각형 정보다. 상태: 대기(아직 안 실림) → 실림(`CollectEditorPicks`가 넘김) → 보냄(`OnSceneViewDrawn` — 프레임이 받아들여짐). 실렸는데 다음 `CollectEditorPicks`까지 보냄이 안 되면(프레임 거부·건너뜀) 다시 싣는다.
+  - 요청을 넣으면 viewport에 다시 그리기를 청한다(Realtime이 꺼져도 다음 장면 프레임이 view를 싣는다).
+  - **결과는 도착 순으로 적용한다.** 이미 적용한 번호보다 앞 번호 결과는 버린다(Verbose — 렌더는 요청 순으로 readback을 내므로 드물다). 결과를 적용하면 그보다 앞 번호의 보낸 원소는 대기열에서 뺀다(잃은 결과가 뒤 클릭을 막지 않는다 — 시간 대기 없음). `Rejected`(view 크기 바뀜·안 그려짐 등)는 그 원소를 아무 일 없이 닫는다(Verbose).
+  - 레벨이 바뀌거나 등록이 풀리면 대기열을 비운다. 모르는 번호의 결과는 버린다.
+
+**4. 결과 → 선택(LevelEditor).**
+- id → actor: `RenderSceneSubsystem::FindComponent(id)`(지난 generation이면 없음) → `Component::GetOwner()` → 레벨 문서의 살아 있는 actor. 없으면 빈 곳이다.
+- 점 결과: 1의 고르기 규칙(결과 `origin`·`size`의 가운데 칸 먼저)으로 id 하나 → actor 하나. 사각형 결과: id 집합 → actor 집합(중복 없음, 문서 순서). 부분만 걸려도 고른다(Crossing).
+- 클릭 규칙(UEd/ViewportSelectionUtilities.cpp `ClickElement` 101–200행·`ClickBackdrop` 866–925행 → `SelectionEdit`):
+
+  | 경우 | 맞은 actor | 빈 곳 |
+  |---|---|---|
+  | 왼쪽(수정키 없음·Alt만) | Replace [actor] | Clear |
+  | 왼쪽 Ctrl | Toggle [actor] | 그대로 |
+  | 왼쪽 Shift(Ctrl 없음) | Add [actor] | Clear |
+  | 왼쪽 더블 | Replace [actor](42.7절 1) | Clear |
+  | 오른쪽(Ctrl 없음) | 선택에 없으면 Replace [actor], 있으면 그대로(Shift 무관) | 그대로 |
+  | 오른쪽 Ctrl | 그대로 | 그대로 |
+
+  - Ctrl이 Shift보다 먼저다(`ClickElement` 148–170행). 제목: 맞은 actor는 "Clicking on Elements"(왼쪽·오른쪽 모두 — 146행), 빈 곳은 "Clicking Background"(924행). 오른쪽 클릭의 문맥 메뉴는 ST9c3이 결과 뒤에 연다.
+- 사각형 규칙(42.1절 6): 직교 Ctrl(Shift 무관 — Ctrl 먼저) → Remove, Shift → Add, 둘 다 없음 → Replace(빈 결과면 Clear). 원근 Ctrl은 시작 조건이라 빼기가 아니다(FrustumSelectInteraction.cpp 227·392행은 Shift만 본다). 제목 "Marquee Select".
+- 바뀐 것이 없으면 기록이 없다(EditCommands::Select 규칙).
+- `EditCommands::Select`에 범위 제목 인자 `title`(비면 "Select")을 더한다(18장 18.6절 개정 23 — 값 명령 제목 인자와 같은 꼴, UE 기록 제목을 부르는 쪽이 준다).
+
+**5. 외곽선 flag(LevelEditor — `LevelSelectionOutline`).**
+- 레벨 문서 선택을 구독하고, 선택된 actor의 모든 primitive 컴포넌트에 `SetEditorSelection(component, Selected)`, 빠진 것에 `None`을 준다. 지난번에 표시한 컴포넌트 집합을 쥐어 차이만 보낸다.
+- 표시는 subsystem이 컴포넌트 handle 기준으로 기억한다(렌더 상태 다시 만들기·등록 해제 → 재등록에도 유지, 사라진 컴포넌트는 subsystem이 버림 — 렌더 세션 답). 그래서 Strata는 선택된 actor에 컴포넌트가 **더해질 때**만 그 actor를 다시 맞춘다(변경 통지).
+- 레벨이 바뀌면 집합을 비운다(옛 World는 렌더 장면과 함께 사라진다).
+- `Subdued`는 컴포넌트 선택(뒤 — STD242)이 생길 때 쓴다.
+- Tryout World에는 표시하지 않는다(편집 World만).
+
+**6. 시험.**
+- EditorViewport: 끌기 문턱(2 px 이하 클릭·넘으면 끌기, 커서를 잠근 끌기도 delta 합으로 — 뗀 `position`이 누른 자리와 같아도 끌기), 문턱 전 카메라 그대로·넘는 걸음에서 쌓인 delta를 한 번에, 문턱 전 휠은 클릭 아님, 오른쪽 클릭, 더블클릭(`clickCount` 2), 다른 버튼이 끼면 클릭 아님, gizmo가 받은 누름은 클릭 아님, 클릭·사각형 수정키는 뗄 때 값(끄는 중 수정키 바뀜), 사각형 시작(원근 Ctrl+Alt만 — Alt만은 궤도, 수정키 없음은 카메라, 직교 왼쪽), 사각형 후보 중 오른쪽 누름 → 직교 확대로 넘김, 문턱 전 뗌은 왼쪽 클릭, 끝점 자름, 출력 픽셀 변환(DPI 1.5·가장자리 자름), 칠하기에 점선 조각(12·6)이 있음.
+- EditorFramework: 등록부 `CollectPicks`·`DeliverPickResult`(지난 generation 버림), 셸 알림 처리(태그 다른 readback은 건드리지 않음 — 가짜 lane).
+- LevelEditor: 대기열 상태(거부 프레임 뒤 다시 실음), 도착 순 적용·앞 번호 늦은 결과 버림·잃은 결과가 뒤를 막지 않음, 레벨 바뀐 뒤 옛 결과 무시, Rejected 닫음, 고르기 규칙(자른 영역 가운데·첫 칸·모두 빔 — 가장자리 클릭), id → actor(지난 generation은 빈 곳), 클릭 규칙 표 전부(선택 결과·기록 수·제목), 사각형 규칙(Replace·빈 결과 Clear·Shift Add·직교 Ctrl Remove·직교 Ctrl+Shift Remove·원근 Ctrl은 Replace), 외곽선 표시 차이(고름·해제·컴포넌트 추가·레벨 바뀜).
+- 셸 self-test: 실제 렌더로 Cube 가운데 클릭 → 결과 도착 gate → 선택이 Cube, 빈 곳 클릭 → 해제, Cube를 덮는 사각형 → 선택(시간 대기 없음 — 결과 도착 수로 gate).
+- 화면: 실제 에디터에서 클릭 선택·외곽선·Ctrl 토글·Shift 더하기·사각형 점선과 선택을 캡처로 직접 본다.
+
+| ID | 결정 | 버린 안 | 상태 |
+|---|---|---|---|
+| STD255 | 사각형 테두리는 viewport 요소의 UI 칠하기다(장면 단순 요소가 아니라 — UE canvas와 같은 자리, 장면 프레임을 기다리지 않아 커서를 바로 따른다). 모양은 UE 기본 Crossing의 흰 점선이다 | 편집 단순 요소 화면 선(개정 6 — 장면 프레임마다 한 박자 늦다), 실선(UE Window 모드 — 기본 아님) | 확정(권장안, 개정 7) |
+| STD256 | 클릭·사각형 판정과 끌기 문턱은 `EditorViewportView`가 하고 hook에 `OnClick`·`OnMarquee`로 넘긴다(에셋 viewport도 같은 판정을 쓴다 — STD250 나눔). 카메라는 문턱을 넘은 뒤에 움직인다(UE click-drag) | LevelEditor 패널이 포인터를 따로 보기, 카메라 즉시 이동 + 카메라 움직임을 클릭에서 뺌(작은 손떨림이 클릭을 잃는다) | 확정(권장안) |
+| STD257 | picking 요청·결과는 장면 view 공급자 길로 다닌다(`CollectEditorPicks`·`OnEditorPickResult` — 요소 그리기와 같은 길, view id 슬롯으로 짝). 결과는 도착 순으로 적용하고 앞 번호 늦은 결과는 버린다 | 셸에 별도 picking 서비스(view와 공급자를 다시 짝지어야 한다), 번호 순서 엄수(잃은 결과 하나가 뒤 클릭을 영영 막는다) | 확정(권장안) |
+| STD258 | 외곽선은 선택된 actor의 모든 primitive 컴포넌트에 Selected다(UE 부모 선택 색인 0). 하위 선택색은 컴포넌트 선택 때 | 루트만 표시(UE와 다르다) | 확정(권장안) |
+
+### 42.10 개정 이력
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2026-12-19 | 초안: 범위, UE 확인(클릭 규칙·hit proxy·외곽선·gizmo·편집 명령), 결정 STD240–STD249, 렌더 요청 SP-RN2a·b, 단계 ST9c1–ST9c5 |
+| 2 | 2026-12-19 | ST9c2 상세(42.8절): UE 5.8 기본 gizmo는 TRS gizmo로 바로잡음(42.1절 4), STD244·STD245 고침(끌기는 Transaction — actor마다 값), 결정 STD250–STD253, 툴바 Transform 묶음을 ST9c2로 |
+| 3 | 2026-12-19 | 42.8절 3 겹침(뒷면 버림·화가 순서), 4 여러 actor 크기는 위치도 옮김(UE EditorApplyScale)·조상 선택 actor 뺌·부모 틀·최소 크기, 5 Alt 누름은 ST9c3까지 받지 않음 |
+| 4 | 2026-12-19 | 구현 리뷰 반영: 42.8절 1·4 크기 끌기를 UE FromStart·Directional(누른 자리 기준 ÷ 113 화면 픽셀)로 바로잡음, 1 hover 굵기는 선 요소·고리 관에만(UE 그대로), 3 고리 깊이 기준점, 4 쓰기는 `SceneComponent::TryRelativeTransformForWorld`(절대 성분)·바뀐 위치만 씀·실패하면 끌기 전체 취소·시작 광선이 못 맞히면 거부, 5 초점을 hook보다 먼저, 7 시험 보강 |
+| 5 | 2026-12-19 | 구현 리뷰 2차: 42.8절 4 시작 크기 0 축은 UE Offset 방식, 변환 불가 actor는 시작 때 뺌, 항등 걸음은 위치 셈 안 함, 최소 크기 부호는 값의 것, 5 창 자리 모르는 왼쪽 누름은 삼킴, 42.7절 8(최소 크기는 Rocks 차이) |
+| 6 | 2026-12-19 | 사각형 선택(사용자 보고 — 계획에서 빠졌던 기본 조작): 42.1절 6 UE 확인, STD254, SP-RN2a 사각형 요청, ST9c1에 포함, 42.6절 시험, 42.7절 9(직교 판정 차이). 렌더에 SP-RN2a·b 최우선 요청 |
+| 7 | 2026-12-19 | ST9c1 상세(42.9절): UE 값(클릭 문턱·더블클릭·hit proxy 고르기·외곽선 색인), 입력 판정(`OnClick`·`OnMarquee`), 요청·결과 길(공급자 `CollectEditorPicks`·`OnEditorPickResult`, readback 번호마다 결과 — 렌더 49장), 클릭·사각형 규칙 표, `Select` 제목 인자(18장 개정 23), 외곽선 flag, 시험. STD255–STD258, STD254 테두리는 UI 칠하기로. 42.1절 4의 낡은 42.9절 참조 정정. 리뷰 반영: UE 5.8 기본은 ITF 경로라 42.1절 1·6을 고쳐 씀(끌기 문턱 2 px·카메라는 문턱 뒤·카메라 움직인 누름은 클릭 아님·수정키는 뗄 때·Crossing 점선·제목 "Clicking on Elements"·직교 Ctrl이 Shift보다 먼저), 커서 잠금 아래 끌기 거리는 delta 합, 사각형 후보 중 다른 버튼, 합성 hook, 출력 픽셀 변환, 자른 영역 가운데, 도착 순 적용, 외곽선 표시 유지(렌더 답), 42.7절 1 바꿈·10–12 |

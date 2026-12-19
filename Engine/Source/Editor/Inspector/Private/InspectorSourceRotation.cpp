@@ -56,7 +56,7 @@ Result<InspectorSource::RotationRow> InspectorSource::RotationNode(uint64 key,
         return Result<RotationRow>::Failure(ErrorCode::Unsupported);
     }
 
-    if (writable && (commands_ == nullptr || IsReadOnlyNode(*row))) {
+    if (writable && (!CanEdit() || IsReadOnlyNode(*row))) {
         return Result<RotationRow>::Failure(ErrorCode::PermissionDenied);
     }
 
