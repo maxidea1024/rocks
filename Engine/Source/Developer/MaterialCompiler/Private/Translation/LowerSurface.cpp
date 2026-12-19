@@ -1,4 +1,5 @@
 #include <Core/Text/String.h>
+#include <MaterialSchema/MaterialOutputPins.h>
 #include <MaterialSchema/MaterialPrerequisite.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceNodeEnums.h>
@@ -378,7 +379,49 @@ struct ClassicSource {
     bool waterPins = true;
     // ShadingModel 입력·override 필드가 없을 때의 preset이다(숨은 변환은 traits.shadingModel).
     ShadingModelPreset fallback = ShadingModelPreset::DefaultLit;
+    // 결과 노드 고전 핀에서 읽는가다(5.6.1절 MS11 — 비면 노드 핀·속성 칸). 핀 활성은
+    // IsMaterialOutputPinActive이고, shading model은 ShadingModel 입력을 읽은 뒤 정해진다.
+    const MaterialTraitsDesc* outputTraits = nullptr;
+    MaterialShadingModelSet outputModels;
 };
+
+// 고전 입력 키 → 결과 노드 핀 키다(UE 결과 노드 속성 이름 — 5.6.1절). 결과 노드에 없는 입력(얇은
+// 투과·clear coat 아래 노멀·custom tangent)은 빈 키다.
+StringView ClassicOutputKey(StringView key) noexcept {
+    const StringView direct[] = {"BaseColor",  "Metallic",      "Specular", "Roughness",
+                                 "Anisotropy", "EmissiveColor", "Opacity",  "Normal",
+                                 "Tangent",    "ShadingModel"};
+    for (StringView item : direct) {
+        if (item == key) {
+            return item;
+        }
+    }
+
+    if (key == StringView("SubSurfaceColor")) {
+        return "SubsurfaceColor";
+    }
+
+    if (key == StringView("ClearCoat")) {
+        return "CustomData0";
+    }
+
+    if (key == StringView("ClearCoatRoughness")) {
+        return "CustomData1";
+    }
+
+    return StringView();
+}
+
+// 결과 노드 핀이 지금 shading model 집합에서 활성인가다(Surface 미연결 — 고전 갈래).
+bool ClassicOutputActive(const ClassicSource& source, StringView outputKey) noexcept {
+    const Optional<MaterialOutputPin> pin = FindMaterialOutputPin(outputKey);
+    if (!pin) {
+        return false;
+    }
+
+    const MaterialOutputPinState state{*source.outputTraits, false, source.outputModels};
+    return IsMaterialOutputPinActive(pin.Value(), state);
+}
 
 // 고전 입력 키 → 속성 이름이다(UE SubstrateConvertMaterialAttributes::CompileCommon —
 // MaterialExpressionSubstrate.cpp:3957–4156, custom 속성 4개 포함).
@@ -412,6 +455,26 @@ constexpr ClassicAttributeName ClassicAttributeNames[] = {
 Result<IrValueId> ClassicRead(ClassicSource& source, StringView key, bool& present) noexcept {
     LoweringContext& context = *source.context;
     present = false;
+    if (source.outputTraits != nullptr) {
+        // 비활성 핀은 없는 것으로 본다(UE는 비활성 속성을 컴파일하지 않는다 — 연결은 V5 경고).
+        const StringView outputKey = ClassicOutputKey(key);
+        if (outputKey.IsEmpty() || !ClassicOutputActive(source, outputKey)) {
+            return Result<IrValueId>::Success(NoIrValue);
+        }
+
+        auto connected = context.IsConnected(outputKey);
+        if (!connected) {
+            return Result<IrValueId>::Failure(connected.Error());
+        }
+
+        if (!connected.Value()) {
+            return Result<IrValueId>::Success(NoIrValue);
+        }
+
+        present = true;
+        return context.Input(outputKey);
+    }
+
     if (!source.attributes) {
         auto connected = context.IsConnected(key);
         if (!connected) {
@@ -465,6 +528,20 @@ Result<IrValueId> ClassicFloat(ClassicSource& source, StringView key, uint8 widt
         return context.CoerceToWidth(value.Value(), width, key);
     }
 
+    // 결과 노드의 연결 없는 활성 핀은 핀 값(작성자가 바꾼 값 또는 UE 기본값)이다(UE UseConstant —
+    // 5.6.1절). 비활성 핀은 아래 UE 기본값이다.
+    if (source.outputTraits != nullptr) {
+        const StringView outputKey = ClassicOutputKey(key);
+        if (!outputKey.IsEmpty() && ClassicOutputActive(source, outputKey)) {
+            auto pinValue = context.Input(outputKey);
+            if (!pinValue || pinValue.Value() == NoIrValue) {
+                return pinValue;
+            }
+
+            return context.CoerceToWidth(pinValue.Value(), width, outputKey);
+        }
+    }
+
     float values[MaxIrComponents] = {fallback, fallback, fallback, fallback};
     return context.FloatConstant(Span<const float>(values, width), key);
 }
@@ -481,15 +558,45 @@ Result<IrValueId> ClassicBasis(ClassicSource& source, StringView key, StringView
         return value;
     }
 
+    IrValueId input = value.Value();
+    StringView inputKey = key;
+    if (!present && allowed && source.outputTraits != nullptr) {
+        // 결과 노드의 연결 없는 활성 핀은 핀 값이다. Normal은 tangent 공간이 아니면 정점
+        // 노멀이다(UE Material.cpp:7246–7251 — 5.6.1절).
+        const StringView outputKey = ClassicOutputKey(key);
+        const bool vertexNormal = key == StringView("Normal") && !context.TangentSpaceNormal();
+        if (!outputKey.IsEmpty() && !vertexNormal && ClassicOutputActive(source, outputKey)) {
+            auto pinValue = context.Input(outputKey);
+            if (!pinValue) {
+                return pinValue;
+            }
+
+            // tangent 공간 기본 기저((0, 0, 1)·(1, 0, 0))는 정점 기저와 같다(변환 식을 만들지
+            // 않는다).
+            const float normalAxis[] = {0.0f, 0.0f, 1.0f};
+            const float tangentAxis[] = {1.0f, 0.0f, 0.0f};
+            const bool vertexAxis =
+                context.TangentSpaceNormal() &&
+                context.IsFloatConstant(pinValue.Value(), key == StringView("Normal")
+                                                              ? Span<const float>(normalAxis)
+                                                              : Span<const float>(tangentAxis));
+            if (!vertexAxis) {
+                present = true;
+                input = pinValue.Value();
+                inputKey = outputKey;
+            }
+        }
+    }
+
     if (!present || !allowed) {
         return context.ContextValue(vertex);
     }
 
-    if (value.Value() == NoIrValue) {
-        return value;
+    if (input == NoIrValue) {
+        return Result<IrValueId>::Success(NoIrValue);
     }
 
-    auto vector = context.CoerceToWidth(value.Value(), 3, key);
+    auto vector = context.CoerceToWidth(input, 3, inputKey);
     if (!vector || vector.Value() == NoIrValue) {
         return vector;
     }
@@ -575,6 +682,15 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
         // 픽셀마다 고르는 shading model은 slab 최악 경우다(UE MES:632–773 — 후보 검사는 연산이
         // 한다, 6.11절 MS2d2).
         record.flow = SurfaceFlowBit(SurfaceFlow::Slab);
+    }
+
+    // 결과 노드 핀의 활성은 정해진 shading model 집합으로 본다(UE GetShadingModels — 5.6.1절).
+    if (source.outputTraits != nullptr) {
+        MaterialTraitsDesc fromGraph = *source.outputTraits;
+        fromGraph.shadingModel = ShadingModelPreset::FromMaterialExpression;
+        MaterialShadingModelSet reached;
+        reached.bits = static_cast<uint16>(modelSet);
+        source.outputModels = MaterialShadingModelsForDomain(fromGraph, reached);
     }
 
     struct Input {
@@ -1586,6 +1702,45 @@ Result<IrValueId> ClassicSurfaceFromAttributes(LoweringContext& context,
                           : fallback;
     SurfaceRecord record;
     auto built = BuildClassicRecord(source, StringView(), record);
+    if (!built || !built.Value()) {
+        return built ? Result<IrValueId>::Success(NoIrValue)
+                     : Result<IrValueId>::Failure(built.Error());
+    }
+
+    return context.MakeSurface(record);
+}
+
+Result<IrValueId> ClassicSurfaceFromOutputPins(LoweringContext& context,
+                                               MaterialShadingModelSet& models) noexcept {
+    // 결과 노드 고전 핀의 숨은 변환이다(5.6.1절 MS11 — UE Blendable 숨은 변환
+    // SubstrateTranslatorCommon.cpp:1579–1593). shading model은 영역이 정하거나(UE
+    // GetShadingModels) traits, FromMaterialExpression이면 ShadingModel 핀(없으면 DefaultLit)이다.
+    const MaterialTraitsDesc& traits = context.Traits();
+    ClassicSource source;
+    source.context = &context;
+    source.waterPins = false;
+    source.outputTraits = &traits;
+    source.outputModels = MaterialShadingModelsForDomain(traits, MaterialShadingModelSet());
+    switch (traits.domain) {
+    case MaterialDomain::PostProcess:
+    case MaterialDomain::LightFunction:
+    case MaterialDomain::UserInterface:
+        source.fallback = ShadingModelPreset::Unlit;
+        break;
+    case MaterialDomain::DeferredDecal:
+        source.fallback = ShadingModelPreset::DefaultLit;
+        break;
+    case MaterialDomain::Surface:
+    case MaterialDomain::Volume:
+        source.fallback = traits.shadingModel == ShadingModelPreset::FromMaterialExpression
+                              ? ShadingModelPreset::DefaultLit
+                              : traits.shadingModel;
+        break;
+    }
+
+    SurfaceRecord record;
+    auto built = BuildClassicRecord(source, StringView(), record);
+    models = source.outputModels;
     if (!built || !built.Value()) {
         return built ? Result<IrValueId>::Success(NoIrValue)
                      : Result<IrValueId>::Failure(built.Error());

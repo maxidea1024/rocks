@@ -62,8 +62,8 @@ void EvaluateMaterialVertexPrevious(in MaterialVertexInputs c, inout MaterialVer
 }
 
 float3 EvaluateMaterialNormalUnsigned(in MaterialInputs c) {
-    const float3 m14 = MaterialContextVertexNormal(c);
-    return m14;
+    const float3 m15 = MaterialContextVertexNormal(c);
+    return m15;
 }
 
 float3 EvaluateMaterialNormal(in MaterialInputs c) {
@@ -81,19 +81,29 @@ SurfaceAttributes EvaluateMaterialSurface(in MaterialInputs c) {
     const bool m9 = (m1 >= 0.0);
     const float m12 = MaterialSelect(m9, 0.25, 0.75);
     const float m13 = MaterialSelect(m7, m12, 0.5);
-    const float3 m14 = MaterialContextVertexNormal(c);
-    const float3 m15 = MaterialContextVertexTangent(c);
-    const float m17 = m4.z;
-    const bool m19 = (m17 <= 2.980233e-08);
-    const float m21 = pow(m17, 2.0);
-    const float m22 = MaterialSelect(m19, 0.0, m21);
-    const float m23 = MaterialAsinFast(m22);
-    const float m24 = saturate(m23);
-    s.normal = m14;
-    s.tangent = m15;
+    const float3 m15 = MaterialContextVertexNormal(c);
+    const float3 m16 = MaterialContextVertexTangent(c);
+    const float m21 = m4.z;
+    const bool m23 = (m21 <= 2.980233e-08);
+    const float m25 = pow(m21, 2.0);
+    const float m26 = MaterialSelect(m23, 0.0, m25);
+    const float m27 = MaterialAsinFast(m26);
+    const float m28 = saturate(m27);
+    s.baseColor = float3(0.0, 0.0, 0.0);
+    s.metallic = 0.0;
+    s.specular = 0.5;
+    s.roughness = 0.5;
+    s.anisotropy = 0.0;
+    s.emissive = float3(0.0, 0.0, 0.0);
+    s.normal = m15;
+    s.tangent = m16;
+    s.subsurfaceColor = float3(1.0, 1.0, 1.0);
+    s.customData0 = 1.0;
+    s.customData1 = 0.1;
     s.shadingModel = 1u;
     s.ambientOcclusion = m13;
-    s.opacityMask = m24;
+    s.opacity = 1.0;
+    s.opacityMask = m28;
     return s;
 }
 
@@ -106,28 +116,28 @@ float EvaluateMaterialOpacityMask(in MaterialInputs c) {
     const float2 m2 = float2(m1, m1);
     const float m3 = cos(m1);
     const float3 m4 = float3(m2, m3);
-    const float m17 = m4.z;
-    const bool m19 = (m17 <= 2.980233e-08);
-    const float m21 = pow(m17, 2.0);
-    const float m22 = MaterialSelect(m19, 0.0, m21);
-    const float m23 = MaterialAsinFast(m22);
-    const float m24 = saturate(m23);
-    return m24;
+    const float m21 = m4.z;
+    const bool m23 = (m21 <= 2.980233e-08);
+    const float m25 = pow(m21, 2.0);
+    const float m26 = MaterialSelect(m23, 0.0, m25);
+    const float m27 = MaterialAsinFast(m26);
+    const float m28 = saturate(m27);
+    return m28;
 }
 
 float EvaluateMaterialPixelDepthOffset(in MaterialInputs c) {
     const float m1 = sin(0.5);
-    const bool m26 = (m1 < 1.0);
-    const float m27 = trunc(m1);
-    const uint m28 = uint(m27);
-    const float m29 = float(m28);
-    float m30;
-    [branch] if (m26) {
-        m30 = m29;
+    const bool m29 = (m1 < 1.0);
+    const float m30 = trunc(m1);
+    const uint m31 = uint(m30);
+    const float m32 = float(m31);
+    float m33;
+    [branch] if (m29) {
+        m33 = m32;
     } else {
-        m30 = 2.0;
+        m33 = 2.0;
     }
-    return m30;
+    return m33;
 }
 
 float4 EvaluateMaterialPreview(in MaterialInputs c) {

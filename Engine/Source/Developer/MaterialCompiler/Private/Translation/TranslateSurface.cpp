@@ -65,7 +65,15 @@ bool UsageFitsDomain(const SurfaceRecord& record, MaterialDomain domain) noexcep
     return false;
 }
 
-constexpr uint32 UnlitShadingModelBit = 1u << static_cast<uint32>(rocks::ShadingModel::Unlit);
+// Surface 미연결 숨은 변환의 고전 핀이다(5.6.1절 MS11 — UE 결과 노드 고전 속성).
+constexpr StringView ClassicPinKeys[] = {
+    "BaseColor", "Metallic", "Specular",        "Roughness",   "Anisotropy",  "EmissiveColor",
+    "Normal",    "Tangent",  "SubsurfaceColor", "CustomData0", "CustomData1", "ShadingModel"};
+// 표면 번역 뒤 shading model로 다시 판정하는 픽셀 문맥 출력 핀이다(5.6.1절 — Translator
+// OutputSlots).
+constexpr StringView ModelDependentSlots[] = {"AmbientOcclusion", "Refraction",
+                                              "SurfaceThickness", "Opacity",
+                                              "OpacityMask",      "PixelDepthOffset"};
 // subsurface profile 칸을 읽는 shading model이다(Renderer 32.6.5절 — UE bSupportDefaultSSSProfile).
 constexpr uint32 ProfileShadingModelBits =
     (1u << static_cast<uint32>(rocks::ShadingModel::SubsurfaceProfile)) |
@@ -139,8 +147,44 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
     IrValueId surface = NoIrValue;
     // 예산 루프의 뿌리다(6.11절 LS-G3 — 표면 기록이 없으면 기본 slab으로 센다).
     IrValueId budgetRoot = NoIrValue;
-    if (input_.traits.useMaterialAttributes) {
-        // FrontMaterial 칸이 있으면 그 표면, 없으면 고전 변환이다(6.12절 MS2e1 — UE 숨은 변환).
+    if (connected.Value()) {
+        // Surface 핀이 이긴다(속성 집합이어도 — UE CompilePropertyEx는 FrontMaterial을 루트 핀에서
+        // 읽는다, 5.6.1절 MS11).
+        auto input = context.Input("Surface");
+        if (!input) {
+            return Result<void>::Failure(input.Error());
+        }
+
+        if (input.Value() == NoIrValue) {
+            // 위쪽 오류가 이미 진단했다.
+            return Result<void>::Success();
+        }
+
+        surface = input.Value();
+        // 고전 핀은 쓰지 않는다(V5 — 속성 집합이면 Translator가 이미 남겼다).
+        for (StringView key : ClassicPinKeys) {
+            if (input_.traits.useMaterialAttributes) {
+                break;
+            }
+
+            auto classic = context.IsConnected(key);
+            if (!classic) {
+                return Result<void>::Failure(classic.Error());
+            }
+
+            if (classic.Value()) {
+                if (auto reported = context.Warning(
+                        MaterialDiagnosticCode::InactiveOutput, key,
+                        "Output pin is not used when the Surface input is connected; it is "
+                        "ignored");
+                    !reported) {
+                    return reported;
+                }
+            }
+        }
+    } else if (input_.traits.useMaterialAttributes) {
+        // FrontMaterial 칸이 있으면 그 표면, 없으면 고전 변환이다(6.12절 MS2e1 — UE 숨은 변환,
+        // FrontMaterial 칸은 Rocks 편차 — 5.6.1절).
         const MaterialAttributeDefinition* front = FindAttributeByName("FrontMaterial");
         for (const AttributeEntry& entry : attributeOutputs_) {
             if (front != nullptr && entry.id == front->id) {
@@ -161,18 +205,42 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
 
             surface = converted.Value();
         }
-    } else if (connected.Value()) {
-        auto input = context.Input("Surface");
-        if (!input) {
-            return Result<void>::Failure(input.Error());
+    } else {
+        // 결과 노드 고전 핀의 숨은 변환이다(5.6.1절 MS11). 비활성 핀 연결은 V5 경고다.
+        MaterialShadingModelSet models;
+        auto converted = ClassicSurfaceFromOutputPins(context, models);
+        if (!converted) {
+            return Result<void>::Failure(converted.Error());
         }
 
-        if (input.Value() == NoIrValue) {
-            // 위쪽 오류가 이미 진단했다.
+        for (StringView key : ClassicPinKeys) {
+            const Optional<MaterialOutputPin> pin = FindMaterialOutputPin(key);
+            if (!pin || IsMaterialOutputPinActive(
+                            pin.Value(), MaterialOutputPinState{input_.traits, false, models})) {
+                continue;
+            }
+
+            auto classic = context.IsConnected(key);
+            if (!classic) {
+                return Result<void>::Failure(classic.Error());
+            }
+
+            if (classic.Value()) {
+                if (auto reported = context.Warning(
+                        MaterialDiagnosticCode::InactiveOutput, key,
+                        "Output pin is not used by this domain, blend mode and shading model; it "
+                        "is ignored");
+                    !reported) {
+                    return reported;
+                }
+            }
+        }
+
+        if (converted.Value() == NoIrValue) {
             return Result<void>::Success();
         }
 
-        surface = input.Value();
+        surface = converted.Value();
     }
 
     // 늦은 진단 자리 값(TODO 표면 노드)이면 그 자리를 baseColor로 내보낸다(결과에 닿으므로
@@ -348,10 +416,12 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
             continue;
         }
 
-        // VolumetricFogCloud의 subsurfaceColor는 Extinction(1/m)이라 원값이다(UE 볼륨 경로
-        // GetMaterialSubsurfaceDataRaw — MT:4102).
+        // VolumetricFogCloud와 Volume 영역 고전 표면의 subsurfaceColor는 Extinction(1/m)이라
+        // 원값이다(UE 볼륨 경로 GetMaterialSubsurfaceDataRaw — MT:4102, 5.6.1절 MS11).
         const bool extinction = field == SurfaceField::SubsurfaceColor &&
-                                exported.kind == SurfaceKind::VolumetricFogCloud;
+                                (exported.kind == SurfaceKind::VolumetricFogCloud ||
+                                 (exported.kind == SurfaceKind::Classic &&
+                                  input_.traits.domain == MaterialDomain::Volume));
         if (SaturatedField(field) && !extinction) {
             auto saturated = context.Unary(IrOp::Saturate, value, NumberRule::FloatOnly);
             if (!saturated) {
@@ -393,6 +463,46 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
     }
 
     shadingModels_ = reached.Value();
+
+    // 정해진 shading model로 출력 핀 활성을 다시 본다(5.6.1절 MS11 — UE는 GetShadingModels로 판정
+    // 한다). 비활성이 된 결과는 버리고, 연결이 있으면 V5 경고다(속성 집합 칸은 조용히 버린다).
+    const MaterialShadingModelSet exact = ExactShadingModels();
+    usize kept = 0;
+    for (usize index = 0; index < results_.Size(); ++index) {
+        const IrResult result = results_[index];
+        bool drop = false;
+        for (StringView slot : ModelDependentSlots) {
+            if (result.slot == slot && result.entry != IrEntry::Vertex &&
+                result.entry != IrEntry::VertexPrevious && !OutputPinActive(slot, &exact)) {
+                drop = true;
+            }
+        }
+
+        if (drop && !input_.traits.useMaterialAttributes) {
+            auto pinConnected = context.IsConnected(result.slot);
+            if (!pinConnected) {
+                return Result<void>::Failure(pinConnected.Error());
+            }
+
+            if (pinConnected.Value()) {
+                if (auto reported = context.Warning(
+                        MaterialDiagnosticCode::InactiveOutput, result.slot,
+                        "Output pin is not used by this domain, blend mode and shading model; it "
+                        "is ignored");
+                    !reported) {
+                    return reported;
+                }
+            }
+        }
+
+        if (!drop) {
+            results_[kept++] = result;
+        }
+    }
+
+    while (results_.Size() > kept) {
+        (void)results_.TryPopBack();
+    }
 
     // profile을 읽는 모델에 닿는데 profile 칸이 없으면(속성이 빈 고전·Eye) 머티리얼 기본
     // profile이다(UE bSupportDefaultSSSProfile). 닿지 않으면 칸을 내지 않는다(읽는 모델이 없는
@@ -450,34 +560,6 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         if (auto added = results_.TryPushBack(IrResult{IrEntry::Opacity, "Opacity", coverage});
             !added) {
             return added;
-        }
-    }
-
-    // AO는 lit shading model만 쓴다(UE Material.cpp:7929–7930 — Unlit 하나면 비활성, V5).
-    if (shadingModels_ == UnlitShadingModelBit) {
-        for (usize index = 0; index < results_.Size(); ++index) {
-            if (results_[index].entry != IrEntry::Surface ||
-                results_[index].slot != StringView("AmbientOcclusion")) {
-                continue;
-            }
-
-            auto aoConnected = context.IsConnected("AmbientOcclusion");
-            if (!aoConnected) {
-                return Result<void>::Failure(aoConnected.Error());
-            }
-
-            if (aoConnected.Value()) {
-                if (auto reported = context.Warning(
-                        MaterialDiagnosticCode::InactiveOutput, "AmbientOcclusion",
-                        "Output pin is not used by this domain and blend mode; it is ignored");
-                    !reported) {
-                    return reported;
-                }
-            }
-
-            results_[index] = results_[results_.Size() - 1];
-            (void)results_.TryPopBack();
-            break;
         }
     }
 

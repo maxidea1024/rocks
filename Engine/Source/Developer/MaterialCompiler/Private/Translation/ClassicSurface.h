@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <MaterialCompiler/MaterialIrValue.h>
+#include <MaterialSchema/MaterialOutputPins.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
 
 #include "AttributeEntry.h"
@@ -19,6 +20,13 @@ class LoweringContext;
 Result<IrValueId> ClassicSurfaceFromAttributes(LoweringContext& context,
                                                Span<const AttributeEntry> entries,
                                                ShadingModelPreset fallback) noexcept;
+
+// 결과 노드 고전 핀에서 고전 preset 표면을 만든다(5.6.1절 MS11 — Surface 미연결 숨은 변환).
+// context는 결과 노드 문맥이다. 연결이 없는 활성 핀은 핀 값, 비활성 핀은 UE 기본값이고, models는
+// 정해진 shading model 집합(UE GetShadingModels — 활성 판정과 V5 경고가 쓴다)이다. 위쪽 오류면
+// NoIrValue다.
+Result<IrValueId> ClassicSurfaceFromOutputPins(LoweringContext& context,
+                                               MaterialShadingModelSet& models) noexcept;
 
 // shading model preset을 UInt 번호 상수로 만든다(Renderer 14.2절 번호). 번호표에 없는
 // preset(PreintegratedSkin·FromMaterialExpression)은 InvalidProperty "Shading model is not

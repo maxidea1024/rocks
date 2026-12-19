@@ -16,6 +16,7 @@
 #include <MaterialCompiler/MaterialTargetField.h>
 #include <MaterialCompiler/MaterialTranslationInput.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
+#include <MaterialSchema/MaterialOutputPins.h>
 
 #include "AggregateLayout.h"
 #include "AttributeEntry.h"
@@ -390,6 +391,12 @@ private:
     Result<void> TranslateOutputs(const nodegraph::GraphNode& output) noexcept;
     // 지금 문맥의 활성 출력 핀이다.
     Result<void> ContextRoots(Array<Name>& roots) const noexcept;
+    // 결과 노드 핀 key가 활성인가다(5.6.1절 MS11 — V5 판정은 IsMaterialOutputPinActive 하나).
+    // exact가 없으면 shading model을 아직 모르는 때라 그래프가 정할 수 있는 집합(lit 전부 또는
+    // Unlit) 가운데 하나라도 활성이면 활성이다. 표면을 번역한 뒤 exact로 다시 본다.
+    bool OutputPinActive(StringView key, const MaterialShadingModelSet* exact) const noexcept;
+    // 표면 번역이 정한 shading model 집합이다(UE GetShadingModels — 영역 고정 포함).
+    MaterialShadingModelSet ExactShadingModels() const noexcept;
     // V4(단계 — 미분·문맥 값 단계 집합)·V6(문맥 값 영역) 검사다(6.9절).
     Result<void> CheckContextValues() noexcept;
     // 출력 노드 Attributes 핀의 칸이다(연결이 없으면 비어 있다 — 6.12절 MS2e1).
@@ -651,6 +658,8 @@ private:
     Array<IrDefine> defines_;
     // 출력 노드다(Run 동안).
     const nodegraph::GraphNode* outputNode_ = nullptr;
+    // 출력 노드 Surface 핀이 연결됐는가다(UE FrontMaterial 연결 — 5.6.1절).
+    bool surfaceConnected_ = false;
     Name rerouteType_;
     Name rerouteIn_;
     Name rerouteOut_;
