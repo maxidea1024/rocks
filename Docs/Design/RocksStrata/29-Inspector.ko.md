@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 47(2026-12-19 — ST6d5 공개 에셋 칸 설계, MeshEditor MXR8). 개정 46(2026-12-19 — ST6d4 사용자 정의 행·인스턴스 배치 설계, MeshEditor MXR1). 개정 45(2026-12-17 — 배치 `RestrictFieldClass`, 41.6절 2 WSP1d2). 개정 44(2026-12-12 — ST6b3d1–ST6b3d4 끝(ST6b3d), ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2 끝(ST6d2), ST6d3a·ST6d3b·ST6d3c 끝(ST6d3), ST6e1·ST6e2·ST6e3 끝(ST6e), ST6b3b4 끝(ST6b3b), ST6 교차검증 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 48(2026-12-19 — ST6d5 리뷰 반영: 사용자 정의 행 되돌리기·복사 조건). 개정 47(2026-12-19 — ST6d5 공개 에셋 칸 설계, MeshEditor MXR8). 개정 46(2026-12-19 — ST6d4 사용자 정의 행·인스턴스 배치 설계, MeshEditor MXR1). 개정 45(2026-12-17 — 배치 `RestrictFieldClass`, 41.6절 2 WSP1d2). 개정 44(2026-12-12 — ST6b3d1–ST6b3d4 끝(ST6b3d), ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2 끝(ST6d2), ST6d3a·ST6d3b·ST6d3c 끝(ST6d3), ST6e1·ST6e2·ST6e3 끝(ST6e), ST6b3b4 끝(ST6b3b), ST6 교차검증 반영).
 
 ### 29.1 확인한 사실
 
@@ -130,7 +130,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | ST6d3b | Inspector 2–4 탭(셸 확장 `openOnRegister`, 탭마다 보기 기억·잠금) | self-test |
 | ST6d3c | 단일 속성 보기 `InspectorSinglePropertyView` | EditorTests |
 | ST6d4 | 사용자 정의 행·묶음·새 범주·범주 순서·인스턴스 배치·다시 짓기 요청, 셸 `AssetDetailsArgs::instanceLayouts`(아래 ST6d 세부 6 — MeshEditor MXR1) | EditorTests |
-| ST6d5 | 공개 에셋 칸 `InspectorObjectEntryBox`, 에셋 메뉴 값 연결 분리, 배치 UI 재료 `RowUi`(아래 ST6d 세부 7 — MeshEditor MXR8) | EditorTests |
+| ST6d5 | 공개 에셋 칸 `InspectorObjectEntryBox`, 에셋 메뉴 값 연결 분리, 배치 UI 재료 `RowUi`, 사용자 정의 행 되돌리기·복사 조건(아래 ST6d 세부 7 — MeshEditor MXR8) | EditorTests |
 | ST6e1 | 셸 부품 갤러리 쪽 등록(`RegisterGalleryPage`)과 ToolParts 패널 쪽 고르기(아래 ST6d 세부 5) | EditorTests, self-test |
 | ST6e2 | 갤러리 객체(Developer `InspectorGallery`)와 갤러리 장면(자기 World·문서) | EditorTests |
 | ST6e3 | Inspector 갤러리 쪽(보기·대상 하나·둘·단일 속성 줄) | self-test, 캡처 |
@@ -364,12 +364,14 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 7. **ST6d5 — 공개 에셋 칸(MeshEditor MXR8 — 물리 세션이 개정·구현, Strata 확인).** 메시 편집기 Material Slots(MeshEditor 8.3절)가 머티리얼·덧씌움 머티리얼 칸에 쓴다. 쓰기는 배치 주인이 한다(머티리얼을 바꾸면 슬롯 이름도 채우는 쓰기 — 필드 행 `SetProperty`로는 못 한다).
    - 확인한 UE 5.8 사실:
      - `SObjectPropertyEntryBox`(`PropertyCustomizationHelpers.h` 공개 위젯)는 필드 handle 없이도 쓴다. 인자는 지금 값 getter `ObjectPath`, 바뀜 콜백 `OnObjectChanged`, `AllowedClass`, `AllowClear`, `DisplayThumbnail`·`ThumbnailPool`, `CustomContentSlot`(칸 아래 내용)이다. 모양은 handle 있는 에셋 칸(`SPropertyEditorAsset`)과 같다(메뉴 콤보·Use Selected·Browse).
-     - Persona `FMaterialItemView`(`MaterialList.cpp` 175행 근처)가 `ObjectPath`·`OnObjectChanged`·`AllowClear(false)`·`CustomContentSlot`(텍스처 메뉴·슬롯 줄)으로 쓴다.
+     - `FMaterialItemView`(PropertyEditor `MaterialList.cpp` 182–200행 — 스킨·정적 메시 Details가 같이 쓰는 머티리얼 목록)가 `ObjectPath`·`OnObjectChanged`·`AllowClear(false)`·`DisplayCompactSize(true)`·`CustomContentSlot`(텍스처 메뉴·슬롯 줄)으로 쓴다.
+     - 같은 목록 행은 `FDetailWidgetRow::OverrideResetToDefault(FResetToDefaultOverride::Create(보임, 누름))`로 되돌리기 화살표를 직접 정하고(MaterialList.cpp 788–793행 — 보임은 `GetResetToBaseVisibility`, 누르면 null로 바꿈), `CopyAction`에 CanExecute를 준다(PersonaMeshDetails.cpp 2600행 — 슬롯이 없으면 목록 복사 꺼짐).
+     - UE `ObjectPath`는 경로 글이다. Rocks 문서 객체 참조는 열린 객체 handle이라 getter도 handle이다(필드 행 객체 참조 칸 — 33.13절 5와 같은 값 모양·같은 글 규칙).
      - 배치 함수는 `IDetailLayoutBuilder::GetDetailFont`·`GetThumbnailPool`로 보기와 같은 글꼴·썸네일을 얻는다.
    - **`InspectorObjectEntryBox`**(Inspector Public, Element): 에셋 문서 객체 참조 하나를 보이고 고르는 칸이다. 메뉴·글·단추는 지금 에셋 값 칸(33.13절 5)과 같다.
      - 인자 `InspectorObjectEntryArgs`:
        - `allowedType`: 고를 수 있는 대표 객체 타입(파생 포함 — UE `AllowedClass`)이다.
-       - `current`: 지금 값 getter(`Delegate<ObjectHandle()>` — null 값 = None)다.
+       - `current`: 지금 값 getter(`Delegate<ObjectHandle()>` — null 값 = None)다. 글은 필드 행 객체 참조 칸과 같다: handle의 에셋이 색인에 없으면 "Missing Asset", 대표 객체가 아닌 하위 객체면 고름 없음(`InspectorAssetMenu::Current`의 `pickable` 거짓).
        - `onChanged`: 새 값 콜백(`Delegate<void(ObjectHandle)>`)이다. 고른 에셋은 열어서 대표 객체 handle로 넘긴다(에셋 값 칸의 객체 참조와 같다). 지금 값과 같으면 부르지 않는다. 에셋 열기가 실패하면 지금 에셋 값 칸과 같이 Warning만 남기고 콜백을 부르지 않는다(값 그대로).
        - `allowClear`: 거짓이면 Clear 항목과 "None" 고르기가 없다(UE `AllowClear`).
        - `enabled`: 켜짐 getter다(비면 참). 꺼지면 콤보·Use Selected를 끄고 Browse는 둔다(에셋 값 칸 읽기 전용과 같다).
@@ -381,6 +383,10 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
      - 연결이 하는 일: 읽기(같음·고를 수 있음·에셋), 고르기 쓰기, 받는 에셋인지, 읽기 전용, 비우기 가능, 에셋 문맥이다.
      - 필드 행은 `FieldHandle` 연결을, 에셋 칸은 delegate 연결을 쓴다. 메뉴 동작·글·Warning은 하나다.
      - 에셋 문맥 함수(표시 이름, 참조 글 만들기·풀기, 에셋 열기, 찾아가기, 받음 검사)는 `InspectorSource` 밖 Private 공용 함수로 옮겨 둘이 같이 쓴다(동작 그대로 — 기존 에셋 값 칸 시험이 그대로 통과). 옮기기는 Localization LZ5e(`FieldHandle::ValueOptions`·`InspectorSource::ValueOptions` — Inspector 변경) 병합 뒤에 한다(충돌 줄이기 — Strata 2026-12-19).
+   - **사용자 정의 행 되돌리기·복사 조건(ST6d4 보강 — 개정 48).** `InspectorCustomRow`에 셋을 더한다.
+     - `canCopy`(`Delegate<bool()>` — 비면 copy가 있으면 참): 행 메뉴 Copy·Shift 누름 복사의 켜짐이다(UE `CopyAction`의 CanExecute).
+     - `reset`(`Delegate<void()>`)·`resetVisible`(`Delegate<bool()>` — 비면 참): reset이 있으면 행에 되돌리기 화살표가 생기고 resetVisible이 보임이다(UE `OverrideResetToDefault`). 누르면 reset을 부른다. 쓰기와 Transaction 제목은 배치 주인 몫이다(원본은 명령을 내지 않는다). 보임은 짓기와 다시 읽기마다 묻는다(`visible`·`enabled`와 같은 때 — 바뀌면 행 상태만 고친다). 행이 꺼져(`enabled` 거짓) 있으면 화살표도 꺼진다.
+     - Describe는 되돌림 가능을 reset·resetVisible로 채운다. ST6d4의 "사용자 정의 행에는 되돌리기가 없다"는 "reset이 없으면 되돌리기가 없다"로 바뀐다. `Request()` 미루기 규칙의 사용자 정의 delegate에 셋이 들어간다.
    - **배치 UI 재료.** `InspectorLayoutBuilder::RowUi()`는 `InspectorRowUi{shaper, platform, fontSize, assets}`를 준다(UE `GetDetailFont`·`GetThumbnailPool`). 사용자 정의 행 공장이 보기와 같은 셰이퍼·글자 크기로 위젯을 만든다. 값은 짓기 동안 원본이 채운다. 셰이퍼는 SharedPtr 사본이라 행 위젯이 보기보다 오래 살아도 안전하다. 보기가 다시 지어지면 행 공장이 다시 불려 새 `RowUi` 값으로 위젯을 만든다(배치 함수는 짓기마다 `RowUi()`를 다시 읽는다 — 지난 짓기의 값을 쥐지 않는다).
    - 시험(EditorTests `InspectorObjectEntry_*`):
      - 글: None, 에셋 이름, 색인에 없는 에셋은 "Missing Asset"이다.
@@ -390,6 +396,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
      - `enabled` 거짓이면 콤보가 꺼진다.
      - `Refresh`가 getter의 새 값을 보인다.
      - `RowUi`가 보기 셰이퍼를 준다.
+     - 사용자 정의 행(`InspectorCustomRow_ResetAndCanCopy`): canCopy 거짓이면 Copy 꺼짐, reset 있는 행의 화살표 보임(resetVisible 참·거짓 바뀜이 다시 짓지 않고 행 상태만 고침), 누르면 reset 한 번, reset 없는 행은 화살표 없음, 행이 꺼지면 화살표 꺼짐.
      - 기존 에셋 값 칸 시험이 그대로 통과한다.
 
 ### 29.9 개정 이력
@@ -442,4 +449,5 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 44 | 2026-12-12 | ST6 교차검증 반영: 끌기 확정·끝 실패 시 끌기를 버리고 다시 읽음(`DropFailedDrag` — 끌기가 갇히지 않는다), 레벨 닫힘에 `InspectorSource::ForgetDocument`(끌기 버림·대상 비움 — 닫힌 문서에 명령을 보내지 않는다), Quat 칸 축별 같음(`FieldHandle::ReadRotationAxes`·`InspectorRotationAxisCount`, `ReadInspectorQuatEuler` 지움), AssetId 행 붙여넣기 형식 검사(`AcceptsAsset`), Class·InstancedStruct·Optional 콤보 글자 Loc, 익명 helper 이름 고유화, STD112 등록 해제 문구를 코드(`UnregisterOwner`)에 맞춤, 29.4절 3항(읽기 실패 값 글자 없음)·8항(조상 배치 모두 적용)·9항 정정, 29.5절 시험 더함·빠진 시험, 29.7절 UE와 같은 주의 다섯 |
 | 45 | 2026-12-17 | ST6d 세부 2 배치 작성기 `RestrictFieldClass(toolName, base)`(UE SetInstanceMetaData MetaClass — 최상위 필드와 그 아래 ClassReference 행 후보를 base 파생으로 좁힘, 마지막 기록이 이김). 소비는 41.6절 2(WorldSettings Director Override) |
 | 46 | 2026-12-19 | ST6d 세부 6 ST6d4(MeshEditor MXR1 — 물리 세션 개정): UE 사용자 정의 행·빌더·새 범주·SortCategories·인스턴스 배치·ForceRefreshDetails 확인 사실, `InspectorInstanceLayout`(EditorFramework `AssetDetailsLayout.h` — 보기·셸 세부 공장), 새 범주, `SortCategories`, `AddCustomRow`·`AddCustomGroup`, 범주 안 순서, `RefreshRequest`, 마디 `Custom`·`CustomGroup`, 시험 |
+| 48 | 2026-12-19 | ST6d5 리뷰 반영(MeshEditor 8장 리뷰): 사용자 정의 행 `canCopy`·`reset`·`resetVisible`(UE `CopyAction` CanExecute·`OverrideResetToDefault` — MaterialList.cpp 788행), `FMaterialItemView` 위치 정정(PropertyEditor — `DisplayCompactSize`), getter가 handle인 까닭과 Missing Asset 규칙(필드 행 객체 참조 칸과 같음), 시험 |
 | 47 | 2026-12-19 | ST6d 세부 7 ST6d5(MeshEditor MXR8 — 물리 세션 개정): UE `SObjectPropertyEntryBox` 확인 사실, 공개 에셋 칸 `InspectorObjectEntryBox`(객체 handle getter·바뀜 콜백·허용 타입·비우기·켜짐·아래 줄), 에셋 메뉴 값 연결 분리(`FieldHandle`·delegate — 에셋 문맥 함수 공용화, LZ5e 병합 뒤), 배치 UI 재료 `RowUi`(수명), 열기 실패 규칙, 시험. Strata 확인 |

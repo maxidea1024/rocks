@@ -51,11 +51,11 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 
    | 칸 | UE | Rocks |
    |---|---|---|
-   | 검색 글 | "Materials Operation Add Material Slot" | 같은 글(Loc) |
+   | 검색 글 | 스킨 메시 "Materials Operation Add Material Slot", 정적 메시 "Add Material Slot"(S 2734행) | 종류마다 UE 글(Loc) |
    | 이름 칸 | "Material Slots"(굵은 글 아님, 기본 글꼴) | 기본 이름 칸 (name) |
-   | 값 칸 | 글 `"{0} {0}\|plural(one=Material Slot,other=Material Slots)"`(P 5147행) + `HoverHintOnly` 단추(아이콘 `Icons.PlusCircle`, 글 "Add Material Slot") | 같은 글(Loc 복수형), 단추는 `ui::icons::PlusCircle`과 글, 테두리 없는 단추 모양 |
+   | 값 칸 | 스킨 메시 글 `"{0} {0}\|plural(one=Material Slot,other=Material Slots)"`(P 5147행), 정적 메시 글 "{N} Material Slots"(복수형 없음 — S 2939행) + `HoverHintOnly` 단추. 단추 내용이 `SImage`(`Icons.PlusCircle`)라 아이콘만 보인다(`SButton`은 내용이 있으면 `.Text`를 그리지 않는다 — SButton.cpp 134–145행, P 2944–2961행) | 두 종류 모두 복수형 글(Loc — 8.8절 7). 단추는 `ui::icons::PlusCircle` 아이콘만, 테두리 없는 단추 모양. "Add Material Slot"은 접근성 이름이다 |
    | 단추 툴팁 | "Add Material Slot at the end of the Material slot array. Those Material slots can be used to override a LODs section, (not the base LOD)" | 같은 글 |
-   | 복사 | 슬롯이 하나 이상이면 켬, 슬롯 배열 JSON(P 2578행) | 슬롯 배열 JSON(8.3절 7) |
+   | 복사 | 슬롯이 하나 이상이면 켬(P 2600행 `OnCanCopyMaterialList`), 슬롯 배열 JSON(P 2578행) | 같음 — 켬 조건은 사용자 정의 행 `canCopy`(29장 ST6d5), 글은 아래 9 |
    | 붙여넣기 | 원소마다 머티리얼·덧씌움 머티리얼만, 슬롯 수는 그대로(P 2613행) | 같음 |
 
 3. **슬롯 행**(슬롯마다 사용자 정의 행, tag `"Element{i}"`):
@@ -65,10 +65,10 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    | 칸 | UE | Rocks |
    |---|---|---|
    | 이름 칸 | "Element {ElementIndex}"(ML 133행) + 사용자 정의 이름 위젯(Highlight·Isolate — MX5) | "Element {0}"(Loc) |
-   | 값 칸 위 | `SObjectPropertyEntryBox`(머티리얼, `AllowClear(false)`, 썸네일) | MXR8 에셋 칸(8.9절 — 허용 타입 `MaterialBase`, 비우기 없음, 썸네일 없음 — 8.8절 1) |
+   | 값 칸 위 | `SObjectPropertyEntryBox`(머티리얼, `AllowClear(false)`, `DisplayCompactSize(true)`, 썸네일 — ML 182–200행) | MXR8 에셋 칸(8.9절 — 허용 타입 `MaterialBase`, 비우기 없음, 썸네일 없음 — 8.8절 1) |
    | 값 칸 가운데 | 에셋 칸 `CustomContentSlot`: 텍스처 메뉴(MX2b4) + `SMaterialSlotWidget`(PCH 2039행) | 에셋 칸 아래 줄: 슬롯 줄(아래 4) |
    | 값 칸 아래 | 덧씌움 줄(P 5303행, S 3040행) | 같음(아래 5) |
-   | 되돌리기 | 스킨 메시 없음. 정적 메시는 기본 머티리얼로(S 3205행 — 머티리얼이 기본과 다를 때 보임) | 스킨 메시 없음. 정적 메시는 머티리얼 비우기(Rocks에서 null = 엔진 기본 머티리얼 — 머티리얼이 있을 때 보임) |
+   | 되돌리기 | 두 종류 모두 늘 보인다(ML 264행 `GetResetToBaseVisibility` — `OnMaterialChanged`가 묶였고 `bCanBeReplaced` 참, P 5048행·S 2957행). 누르면 머티리얼이 있을 때 `ReplaceMaterial(nullptr)`(ML 271행)이다. 스킨 메시는 null을 쓰고(P 5065행), 정적 메시는 null을 쓴 뒤 기본 머티리얼로 보인다(S 3205행·2953행) | 사용자 정의 행 되돌리기(`reset`·`resetVisible` — 29장 ST6d5), 늘 보임. 누르면 머티리얼이 있을 때만 null을 쓴다(Rocks null = 엔진 기본 머티리얼). 없으면 아무것도 하지 않는다(같은 값) |
    | 행 복사·붙여넣기 | 슬롯 struct JSON, 붙여넣기는 머티리얼·덧씌움만(P 2652·2693행) | 같음 |
 
 4. **슬롯 줄**(UE `SMaterialSlotWidget`): 왼쪽부터 다음 순서다.
@@ -90,7 +90,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    | 슬롯 지우기 | "Persona editor: Delete material slot"(P 5391행) | "Staticmesh editor: Deleted material slot"(S 3279행) | 아래 7 |
    | 이름 바꾸기 | "Persona editor: Material slot name change"(P 5238행) | "Staticmesh editor: Material slot name change" | 확정 글을 `Name`으로(빈 글 = None). 지금 이름과 같으면 쓰지 않음 |
    | 머티리얼 바꾸기 | "Persona editor: material changed"(P 5068행) | "StaticMesh: Material changed"(SM 10180행) | 아래 8 |
-   | 정적 되돌리기 | — | "StaticMesh: Material changed" | 머티리얼 비우기 |
+   | 되돌리기 | "Persona editor: material changed" | "StaticMesh: Material changed" | 머티리얼 null(아래 8 — null이라 이름 채우기 없음) |
    | 덧씌움 바꾸기 | "Persona editor: Set Overlay Material For Material Slot" | "Staticmesh editor: Set Overlay Material For Material Slot" | `overlayMaterial` |
    | 행 붙여넣기 | "Persona editor: Pasted material item" | "Staticmesh editor: Pasted material item" | 그 슬롯의 머티리얼·덧씌움 |
    | 목록 붙여넣기 | "Persona editor: Pasted material list" | "Staticmesh editor: Pasted material list" | 앞에서부터 겹치는 슬롯마다 머티리얼·덧씌움 |
@@ -98,13 +98,14 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 7. **슬롯 지우기.**
    - 조건: 슬롯을 쓰는 섹션이 없을 때만 된다(단추가 꺼져 있다 — PCH 2088행).
    - 경고: 상태 객체에서 처음 지울 때 한 번 묻는다. `MessageDialog` OkCancel, 글은 "WARNING - Deleting a material slot can break the game play blueprint or the game play code. All indexes after the delete slot will change"다. Cancel이면 아무것도 하지 않는다.
-   - 쓰기: 슬롯을 지우고 명시 번호를 고친다(8.5절 `ShiftSlotIndicesAfterRemove`). 고칠 필드는 `materialSlots`·`sectionInfo`이고, 스킨 메시는 `sourceLods`도 고친다.
-   - UE와 다른 점은 8.8절 4다.
+   - 쓰기: 슬롯을 지우고 섹션 번호를 고친다(8.5절 `ShiftSlotIndicesAfterRemove`). 지운 슬롯 뒤를 쓰던 섹션은 지운 뒤에도 같은 슬롯을 쓴다. 고칠 필드는 `materialSlots`·`sectionInfo`이고, 스킨 메시는 `sourceLods`(`lodMaterialMap`)도 고친다.
+   - UE 스킨 메시(P 5400–5418행 — 지운 번호보다 큰 슬롯을 쓰는 섹션마다 `LODMaterialMap`에 줄인 번호를 써 넣음)와 같은 결과다(8.8절 4).
 8. **머티리얼 바꾸기**(UE SM 10170행 `UStaticMesh::SetMaterial`과 P 5052행 — 규칙이 같다):
    - `material`을 새 값으로 쓴다.
-   - 새 값이 있고 `slotName`이 None이면 `slotName`을 새 머티리얼의 이름으로 쓴다. 이름은 에셋 논리 경로의 마지막 구성 요소다.
+   - 새 값이 있고 `slotName`이 None이면 `slotName`을 새 머티리얼의 이름으로 쓴다. 이름은 에셋 이름(논리 경로의 마지막 구성 요소)이다. UE는 새 머티리얼 객체 이름 `GetFName`(P 5076행, SM 10190행)이고, UE 에셋의 대표 객체 이름은 에셋 이름과 같다.
    - 새 값이 있고 `importedSlotName`이 None이면 고유한 이름을 쓴다. 후보는 머티리얼 이름, `{이름}_1`, `{이름}_2`…이고, 다른 슬롯의 `importedSlotName`과 겹치지 않는 첫 이름이다.
    - 값이 모두 같으면 쓰지 않는다.
+   - 쓰기 순서: 고른 에셋은 `onChanged` 전에 에셋 칸이 연다(29장 ST6d5 — 콜백은 열린 대표 객체 handle을 받는다). apply 안에서는 명령을 부르지 않는다(Busy — 18장 `EditFields` 계약). 슬롯의 `material`·`overlayMaterial`은 StructRefArray 원소 참조라 `ObjectRegistry::SetElementReference`로 쓴다(`MeshMaterialSlot` 규칙 — 참조 멤버는 Registry가 쓴다). 이름 필드는 원소(`operator[]`)에 직접 쓴다. 슬롯 더하기·지우기도 Registry의 원소 API다.
 9. **복사 글**: 리플렉션 JSON(`ReflectionText` `ExportJson`, 용도 Copy — UE `FJsonObjectConverter`)이다.
    - 행 복사는 `MeshMaterialSlot` 객체, 목록 복사는 슬롯 배열이다.
    - 붙여넣기는 `ImportJson`으로 임시 값에 읽은 뒤, 위 표의 필드만 옮긴다.
@@ -113,12 +114,12 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 ### 8.4 범주 순서
 
 1. **스킨 메시**(UE P `CustomizeDetails` 끝 `SortCategories`):
-   - 순서: "Material Slots" → "LODCustomMode" → "LOD0"… → "LOD Settings" → "Clothing" → "Animation" → "Mesh" → "Skin Weights" → "Nanite Settings" → "Import Settings".
+   - 순서: "Material Slots" → "LODCustomMode" → "LOD0"… → "LOD Settings" → "Clothing" → "Animation" → "Mesh" → "Mirroring" → "Skin Weights" → "Nanite Settings" → "Import Settings"(UE P 4822–4834행).
    - Rocks 범주 이름은 표시 이름이다(UE 식별자 `SkeletalMesh`·`LodSettings`·`SkinWeights`·`NaniteSettings`·`ImportSettings`의 표시 글).
-   - UE 식별자 `SkeletalMesh`(표시 "Skeletal Mesh")와 `Mesh` 둘은 Rocks에서 `"Mesh"` 하나다.
+   - UE 식별자 `SkeletalMesh`(표시 "Skeletal Mesh")와 `Mesh` 둘은 Rocks에서 `"Mesh"` 하나다. UE에서는 둘 사이에 `Mirroring`이 있다. Rocks는 `"Mesh"`를 앞쪽(`SkeletalMesh`) 자리에 둔다.
    - 없는 범주는 건너뛴다(`SortCategories` 규칙). MX2b1은 지금 있는 범주만 나열한다. "LODCustomMode"·"LOD{n}"은 MX2b2·MX2b3에서 더한다.
 2. **정적 메시**(UE S 169행 `CustomizeDetails` — `SortCategories` 없음):
-   - 우선순위로 정한다: "Material Slots"·"LOD Picker"·"LOD{n}"는 Important(S 3879·3898·4000행), "LOD Settings"·"General Settings"·"Collision"은 Default, "Navigation"은 Uncommon이다.
+   - 우선순위로 정한다: "Material Slots"·"LOD Picker"·"LOD{n}"는 Important(S 3879·3898·4000행), "LOD Settings"·"General Settings"·"Collision"·"Import Settings"는 Default(S 171–174행), "Navigation"은 Uncommon이다.
    - 같은 우선순위 안은 UE처럼 처음 나온 순서다.
 
 ### 8.5 MeshTools 공개 섹션 함수
@@ -128,12 +129,14 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 | 함수 | 내용 |
 |---|---|
 | `ChooseSectionInfo(table, lod, section)` | 지금 `ChooseSection`(그 LOD 항목 → LOD 0 항목 → 기본값, LOD 0 대체면 `disabled` 거짓). 쿠킹·천 편집·Details가 같이 쓴다 |
-| `ResolveSectionSlots(source, slots, table, lodMaterialMap, out)` | 원본 LOD의 섹션마다 유효 슬롯 번호다. 순서: `lodMaterialMap` 덮어쓰기(스킨 메시, 슬롯 범위 안 값만) → 항목의 `materialIndex`(0 이상) → 다각형 묶음 `MaterialSlotName`과 `importedSlotName` 첫 일치 → 묶음 번호(빌드의 `MaterialSlotFallback`과 같음). 빌드·쿠킹과 같은 결과다(시험으로 묶음) |
-| `SetSectionInfo(table, lod, section, edit)` | 항목을 고친다. 없으면 정렬 자리에 `ChooseSectionInfo` 사본으로 넣고 고친다. `edit`가 바꾼 것이 없으면 넣지 않고 거짓을 돌려준다(`EditFields` 쓰기 함수 계약 — 바꾸지 않았으면 문서를 건드리지 않음). 천 편집의 `PrepareSectionDisable`·`CommitSectionDisable`이 이것을 쓴다 |
-| `ShiftSlotIndicesAfterRemove(table, lodMaterialMaps, removed)` | 슬롯 `removed`를 지운 뒤의 명시 번호를 고친다. `removed`보다 큰 번호는 하나 줄이고, 같은 번호는 -1(슬롯 대응으로 돌아감)로 둔다 |
+| `SectionSourceOf(mesh, lod)` | 원본 LOD `lod`의 섹션이 읽는 원본 자료다(쿠킹과 같은 고르기 — 생성 LOD에 baked가 있으면 baked, 아니면 원본, 원본이 없으면 null). 스킨 메시는 지금 `ChooseSkeletalLodBuild`(SkeletalMeshLodChoice.h), 정적 메시는 `StaticMeshLodInputs`의 같은 규칙을 감싼다(두 헤더는 Private 그대로). 정적·스킨 메시 overload 둘 |
+| `ResolveSectionSlots(source, slots, table, lodMaterialMap, out)` | 원본 LOD의 섹션마다 유효 슬롯 번호와 출처(`SectionSlot{slot, origin}` — origin은 `Map`·`Entry`·`Name`·`Group`)다. 순서: `lodMaterialMap` 덮어쓰기(스킨 메시, 슬롯 범위 안 값만) → 항목의 `materialIndex`(0 이상) → 다각형 묶음 `MaterialSlotName`과 `importedSlotName` 첫 일치 → 묶음 번호(빌드의 `MaterialSlotFallback`과 같음). 빌드·쿠킹과 같은 결과다(시험으로 묶음) |
+| `SetSectionInfo(table, lod, section, edit)` | 항목을 고친다. 없으면 정렬 자리에 넣고 고친다. 넣는 항목은 LOD 0 항목이 있으면 그 사본(`disabled` 거짓), 없으면 기본값에 `materialIndex = -1`이다(기본값 0을 그대로 넣으면 이름 대응이던 섹션이 슬롯 0으로 넘어간다 — 지금 천 편집과 같은 규칙, ClothingEditing.cpp 300–305행). `edit`가 바꾼 것이 없으면 넣지 않고 거짓을 돌려준다(`EditFields` 쓰기 함수 계약 — 바꾸지 않았으면 문서를 건드리지 않음). 천 편집의 `PrepareSectionDisable`·`CommitSectionDisable`이 이것을 쓴다 |
+| `ShiftSlotIndicesAfterRemove(table, lodMaterialMaps, resolved, removed)` | 슬롯 `removed`를 지운 뒤 섹션이 같은 슬롯을 쓰도록 번호를 고친다. `resolved`는 지우기 전 LOD마다 `ResolveSectionSlots` 결과다. 명시 번호(항목 `materialIndex`·`lodMaterialMap`)는 `removed`보다 크면 하나 줄이고, 같으면 -1(슬롯 대응으로 돌아감)로 둔다. 출처가 `Group`(묶음 번호 대체)이고 슬롯이 `removed`보다 큰 섹션에는 줄인 번호를 명시로 써 넣는다(스킨 메시는 `lodMaterialMap[section]` — -1로 늘림, 정적 메시는 `SetSectionInfo`로 항목 `materialIndex`). 출처가 `Name`인 섹션은 이름으로 다시 맞으므로 그대로다 |
 
-- 사용 표(슬롯마다 쓰는 (LOD, 섹션) 목록 — UE `MaterialUsedMap`)는 Details 상태 객체가 원본 있는 LOD마다 `ResolveSectionSlots`로 만든다. 원본은 `MeshSourceData`를 읽는 기존 함수로 연다.
+- 사용 표(슬롯마다 쓰는 (LOD, 섹션) 목록 — UE `MaterialUsedMap`)는 Details 상태 객체가 원본 있는 LOD마다 `ResolveSectionSlots`로 만든다. 원본은 `SectionSourceOf`가 고른 `MeshSourceData`를 기존 함수로 연다.
 - 섹션 수는 원본 `polygonGroupCount`다. baked 원본이 있는 생성 LOD는 baked 원본이다(쿠킹과 같은 원본 — 5장 3.2절 8).
+- 원본을 매번 열지 않는다. 상태 객체는 LOD마다 묶음 슬롯 이름 목록(`MaterialSlotName` 값)을 원본 정체(BulkDataRef 해시)를 키로 기억하고, revision마다 표 계산(`ResolveSectionSlots`의 이름 비교 단계는 기억한 목록으로)만 다시 한다. 그래서 이름 바꾸기·머티리얼 바꾸기는 원본을 열지 않는다. 원본 정체가 바뀐 LOD(재임포트·LOD 적용)만 다시 연다.
 
 ### 8.6 MX2b2 — LOD n 범주와 섹션 행
 
@@ -169,15 +172,16 @@ UE 사실은 지금까지 읽은 것이다. 세부 표(행 순서·툴팁·`IsEn
 1. **썸네일 없음**: 에셋 칸에 썸네일이 없다. Strata ST8b(SP-RN4 썸네일) 뒤에 MXR8 에셋 칸이 썸네일 칸을 얻는다. 그때까지 칸은 종류 아이콘과 이름이다.
 2. **Nanite 덮어쓰기 찾아가기 없음**: Rocks 머티리얼에는 Nanite 덮어쓰기 머티리얼이 없다(ML 334행).
 3. **사용 표의 출처**: UE는 빌드된 렌더 데이터에서 사용 표를 만든다. Rocks는 빌드 없이 원본과 섹션 정보로 만든다(MXD8 — 결과는 빌드와 같다, 8.5절 시험).
-4. **슬롯 지우기 뒤 번호**: UE 스킨 메시는 지운 슬롯 뒤를 쓰는 모든 섹션에 `LODMaterialMap` 덮어쓰기를 써 넣는다(P 5404행). Rocks는 섹션 기본 슬롯이 이름 대응이라(UE 정적 메시 `FMeshDescription`과 같음 — S 3283행 주석) 명시 번호만 고친다. 그래서 결과로 그려지는 슬롯은 같다.
-5. **정적 되돌리기**: UE는 엔진 기본 머티리얼 객체를 쓴다. Rocks는 null(= 엔진 기본 머티리얼)로 비운다.
+4. **슬롯 지우기 뒤 번호**: UE 스킨 메시는 지운 슬롯 뒤를 쓰는 모든 섹션에 `LODMaterialMap` 덮어쓰기를 써 넣는다(P 5400–5418행). Rocks 섹션 기본 슬롯은 이름 대응이라(UE 정적 메시 `FMeshDescription`과 같음 — S 3283행 주석) 이름으로 맞은 섹션은 그대로 두고, 명시 번호와 묶음 번호 대체 섹션만 고친다(8.5절). 그려지는 슬롯은 UE와 같다.
+5. **되돌리기 뒤 보이는 값**: UE 정적 메시는 null을 쓴 뒤 칸에 엔진 기본 머티리얼을 보인다(S 2953행). Rocks는 두 종류 모두 "None"을 보인다(null = 엔진 기본 머티리얼 — 스킨 메시 UE와 같은 모양).
 6. **붙여넣기 실패**: UE는 조용히 무시한다. Rocks는 Warning 로그를 남긴다(조용한 실패 금지).
+7. **슬롯 수 글**: UE 정적 메시는 복수형 없이 "{N} Material Slots"다(S 2939행). Rocks는 두 종류 모두 스킨 메시 글(복수형 — "1 Material Slot")을 쓴다.
 
 ### 8.9 요청 MXR8 — Inspector 공개 에셋 칸
 
 머티리얼 칸은 필드 행이 아니다. UE는 `SObjectPropertyEntryBox`(PCH — `PropertyCustomizationHelpers.h` 공개 위젯)에 지금 값 getter(`ObjectPath`)와 바뀜 콜백(`OnObjectChanged`)을 주고, 쓰기는 배치가 한다(8.3절 8 — 이름 채우기가 함께 가는 쓰기). Rocks Inspector의 에셋 칸(`InspectorAssetCombo`·`InspectorAssetMenu` — 33.13절 5)은 Private이고 `FieldHandle`에 묶여 있다.
 
-- Strata 29장 개정 47(ST6d 세부 7 ST6d5)로 더한다. 내용은 공개 에셋 칸 `InspectorObjectEntryBox`(객체 handle getter·바뀜 콜백·허용 타입·비우기·켜짐·아래 줄), 에셋 메뉴 값 연결 분리, 배치 UI 재료 `InspectorLayoutBuilder::RowUi()`다. API·시험은 29장이 정한다.
+- Strata 29장 개정 47·48(ST6d 세부 7 ST6d5)로 더한다. 내용은 공개 에셋 칸 `InspectorObjectEntryBox`(객체 handle getter·바뀜 콜백·허용 타입·비우기·켜짐·아래 줄), 에셋 메뉴 값 연결 분리, 배치 UI 재료 `InspectorLayoutBuilder::RowUi()`, 사용자 정의 행 `canCopy`·`resetVisible`·`reset`(개정 48 — UE `CopyAction` CanExecute·`OverrideResetToDefault`)이다. API·시험은 29장이 정한다.
 - MXR1처럼 물리 세션이 개정·구현하고, 구현 전 diff를 Strata에 보여 확인받는다.
 - 메시 쪽 사용: 머티리얼 칸은 `allowedType = MaterialBase`, `allowClear = false`, `current`는 슬롯 `material`, `onChanged`는 8.3절 8 쓰기, `customContent`는 슬롯 줄이다. 덧씌움 칸은 `allowClear = true`, 아래 줄 없음이다.
 
@@ -186,15 +190,17 @@ UE 사실은 지금까지 읽은 것이다. 세부 표(행 순서·툴팁·`IsEn
 - **MeshTools**(`MeshSectionEditingTests.cpp`):
   - `ChooseSectionInfo` 이동 뒤 쿠킹 byte가 그대로다(기존 쿠킹 시험 통과).
   - `ResolveSectionSlots`: 덮어쓰기 순서 넷과 범위 밖 `lodMaterialMap`, 빌드 섹션 `materialIndex`와 같다(작은 메시 빌드와 비교).
-  - `SetSectionInfo`: 정렬 넣기, 같은 값이면 넣지 않음, LOD 0 대체에서 `disabled` 거짓.
-  - `ShiftSlotIndicesAfterRemove`: 큼·같음·작음.
+  - `SectionSourceOf`: 생성 LOD baked·원본·원본 없음(쿠킹 입력 고르기와 같음).
+  - `SetSectionInfo`: 정렬 넣기, 같은 값이면 넣지 않음, LOD 0 대체에서 `disabled` 거짓, LOD 0 항목이 없을 때 넣은 뒤 `ResolveSectionSlots` 값 그대로(`materialIndex = -1`).
+  - `ShiftSlotIndicesAfterRemove`: 명시 번호 큼·같음·작음, 묶음 번호 대체 섹션에 줄인 번호를 써 넣음, 이름 대응 섹션 그대로. 고친 뒤 `ResolveSectionSlots`가 지우기 전과 같은 슬롯(번호는 하나 줄인 값)을 준다.
 - **EditorMesh**(`MeshDetailsLayoutTests.cpp` — 창을 지어 세부 표를 읽는다):
   - 범주 순서(스킨·정적), `materialSlots` 필드 행 없음.
-  - 머리 행 글(0·1·2 슬롯 — 복수형), "No Materials".
+  - 머리 행 글(0·1·2 슬롯 — 복수형), "No Materials", 슬롯이 없으면 목록 복사 꺼짐.
   - 더하기 → 슬롯 수와 다시 짓기, undo·redo, 제목.
   - 이름 바꾸기(같은 글이면 기록 없음).
   - 머티리얼 바꾸기: 이름 채우기와 고유 가져온 이름 `_1`.
   - 지우기: 사용 중이면 단추 꺼짐, 경고 한 번(시험 대화상자 hook), 명시 번호 고침.
   - 덧씌움 줄 보임 조건(CVar·값), 행·목록 복사·붙여넣기(JSON 왕복, 슬롯 수 그대로).
-  - 정적 되돌리기, 다른 쪽 쓰기 뒤 이름 칸 값 맞추기(다시 짓지 않음).
+  - 되돌리기(스킨·정적 — 머티리얼 null, 없으면 기록 없음), 다른 쪽 쓰기 뒤 이름 칸 값 맞추기(다시 짓지 않음).
+  - 이름 바꾸기 뒤 원본을 다시 열지 않음(묶음 슬롯 이름 기억).
 - **self-test**: 정적·스킨 메시 창 스냅샷에서 Material Slots 범주가 맨 위에 있는지 본다(push 전 직접 확인).
