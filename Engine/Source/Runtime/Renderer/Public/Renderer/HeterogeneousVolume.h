@@ -7,6 +7,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <GraphicsTypes/PixelFormat.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderIds.h>
 
@@ -143,6 +144,16 @@ struct HeterogeneousVolumeSettings {
     int32 shadowCameraDownsampleFactor = 2;
     bool shadowUseCameraSceneDepth = false;
     bool supportOverlappingVolumes = false;
+    // preshading(47.5f절 HV7a): 머티리얼을 3D 텍스처로 구워 그것으로 추적하는가(UE Preshading 0),
+    // 굽기 해상도 방식(1 CLOD 계수로 나눔·2 조명 캐시 해상도·그 밖 볼륨 해상도 — UE
+    // Preshading.CLOD 1), 구운 텍스처 형식(0 R16Float·1·2 R11G11B10Float·3 RGBA16Float·그 밖 2 —
+    // UE Preshading.PixelFormat 2)이다.
+    bool preshading = false;
+    int32 preshadingClod = 1;
+    int32 preshadingPixelFormat = 2;
+    // 볼륨 voxel 해상도 덮어쓰기다(UE VolumeResolution.X·Y·Z 0): 성분이 > 0이면 그 축을 바꾼다.
+    // preshading 굽기와 조명 캐시 해상도(live 포함)가 읽고, live step의 voxel 크기는 읽지 않는다.
+    IntVec3 volumeResolutionOverride{0, 0, 0};
 };
 
 // local bounds다(중심·반 크기). sphereRadius는 world bounds의 구 반경이다(UE FBoxSphereBounds —
@@ -212,6 +223,17 @@ struct HeterogeneousVolumeReferenceMedium {
     // 자기 그림자 투과율을 곱하는가다(UE bApplyShadowTransmittance — 광원 CastsVolumetricShadow).
     bool shadowTransmittance = true;
 };
+
+// 표본 소멸·발광의 상한이다(UE LiveShadingUtils.ush:36–74 — 47.5f절 HV2 정정).
+inline constexpr float HeterogeneousVolumeSampleMax = 65000.0f;
+
+// 머티리얼 표본 자르기다(47.5f절 HV2 정정 — 셰이더 HeterogeneousVolumeSample과 같다): 소멸·발광을
+// 성분마다 [0, 65000]으로, albedo를 [0, 1]로 자른다. CPU 참조 함수는 매질을 이것으로 자른 뒤
+// 쓴다.
+//   medium.albedo = {2, 0.5, -1};  // → {1, 0.5, 0}
+//   const auto clamped = HeterogeneousVolumeClampSample(medium);
+ROCKS_RENDERER_API HeterogeneousVolumeReferenceMedium
+HeterogeneousVolumeClampSample(const HeterogeneousVolumeReferenceMedium& medium) noexcept;
 
 // CPU 참조 자기 그림자 행진 값이다(47.5b절 HV2 — 셰이더 HeterogeneousVolumeShadowTransmittance와
 // 같다): 광원 쪽 광선 [0, distance]와 box 교차 구간을 step = HeterogeneousVolumeStepSize(toLight,
@@ -388,7 +410,7 @@ ROCKS_RENDERER_API HeterogeneousVolumeLod HeterogeneousVolumeContinuousLod(
 ROCKS_RENDERER_API float HeterogeneousVolumeLodFactor(float lod, float bias) noexcept;
 
 // 조명 캐시 해상도다(UE GetLightingCacheResolution — LOD 0): 계수 = (설정 덮어쓰기 > 0 ? 그것 :
-// 볼륨 lightingDownsampleFactor)를 0.125 아래로 자르고, int(voxel 해상도(축마다 [1, 1024]) ÷
+// 볼륨 lightingDownsampleFactor)를 0.125 아래로 자르고, int(HeterogeneousVolumeResolution ÷
 // 계수)를 x·y [1, 1024], z [1, 512]로 자른다.
 //   // 해상도 128³, 계수 2 → 64³
 //   const IntVec3 size = HeterogeneousVolumeLightingCacheResolution(desc, settings);
@@ -401,6 +423,30 @@ HeterogeneousVolumeLightingCacheResolution(const RenderHeterogeneousVolumeDesc& 
 ROCKS_RENDERER_API IntVec3 HeterogeneousVolumeLightingCacheResolution(
     const RenderHeterogeneousVolumeDesc& volume, const HeterogeneousVolumeSettings& settings,
     float lod) noexcept;
+
+// 덮어쓰기를 넣은 볼륨 해상도다(UE GetVolumeResolution — 47.5f절 HV7a): 축마다 설정
+// volumeResolutionOverride 성분이 > 0이면 그 값, 아니면 볼륨 voxelResolution 성분을 [1, 1024]로
+// 자른다. 조명 캐시와 preshading 굽기 해상도가 읽는다.
+//   // 볼륨 128³, 덮어쓰기 (0, 64, 0) → (128, 64, 128)
+//   const IntVec3 size = HeterogeneousVolumeResolution(desc, settings);
+ROCKS_RENDERER_API IntVec3
+HeterogeneousVolumeResolution(const RenderHeterogeneousVolumeDesc& volume,
+                              const HeterogeneousVolumeSettings& settings) noexcept;
+
+// preshading 굽기 해상도다(UE RenderWithPreshading — PreshadingPipeline.cpp:1655–1668).
+// preshadingClod 1이면 d = max(int(2^(lod + bias)), 1)(UE는 FIntVector ÷ float에서 float를 int로
+// 자른다 — d = 0의 0 나눗셈 대신 1 하한)로 HeterogeneousVolumeResolution을 축마다 정수 나눗셈해
+// [1, 1024]로 자른다. 2면 LOD를 넣은 조명 캐시 해상도, 그 밖이면 HeterogeneousVolumeResolution이다.
+//   // 128³, lod 1.5·bias 0 → d = int(2.83) = 2 → 64³
+//   const IntVec3 size = HeterogeneousVolumePreshadingResolution(desc, settings, {1.5f, 0.0f});
+ROCKS_RENDERER_API IntVec3 HeterogeneousVolumePreshadingResolution(
+    const RenderHeterogeneousVolumeDesc& volume, const HeterogeneousVolumeSettings& settings,
+    const HeterogeneousVolumeLod& lod) noexcept;
+
+// 구운 텍스처 형식이다(UE GetPreshadingPixelFormat): 0 R16Float, 1·2 RG11B10Ufloat(UE
+// PF_FloatR11G11B10·PF_FloatRGB — 같은 형식), 3 RGBA16Float, 그 밖 RG11B10Ufloat다.
+ROCKS_RENDERER_API graphics::PixelFormat
+HeterogeneousVolumePreshadingFormat(const HeterogeneousVolumeSettings& settings) noexcept;
 
 // 광원의 경계 구다(UE GetBoundingSphere): point·rect는 (위치, 감쇠 반경), spot은 원뿔 경계 구(UE
 // ComputeBoundingSphereForCone — 축은 비추는 방향), directional은 반경 0이다.

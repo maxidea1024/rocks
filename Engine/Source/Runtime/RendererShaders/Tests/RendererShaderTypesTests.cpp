@@ -103,8 +103,26 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 재구성 PS와 안개 판(44.5g절 VC8e1)이 더해졌다. 빈 공간 건너뛰기 CS(44.5h절 VC7a)가 더해졌다.
     // 이종 볼륨 단일 산란 CS(머티리얼)·합성 PS(47.5b절 HV2)·조명 캐시 CS(머티리얼 — 47.5c절 HV3)가
     // 더해졌다. 이종 볼륨 holdout 합성 PS·업샘플 CS·필터 CS(47.5d절 HV5)가 더해졌다. 이종 볼륨 Beer
-    // 그림자 맵 CS(머티리얼 — 47.5e절 HV6a)가 더해졌다.
-    REQUIRE(types.Size() == 171);
+    // 그림자 맵 CS(머티리얼 — 47.5e절 HV6a)가 더해졌다. 편집 hit proxy VS·PS·선택 PS(엔진·머티리얼
+    // 판)·picking 모음 CS·선택 외곽선 PS(49장 SP-RN2)가 더해졌다. 이종 볼륨 굽기 CS(머티리얼)·
+    // preshaded 조명 캐시·단일 산란 CS(47.5f절 HV7a)가 더해졌다.
+    REQUIRE(types.Size() == 182);
+    // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
+    // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
+    const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
+    REQUIRE(bake != nullptr);
+    CHECK(bake->permutation.dimensions.Size() == 1);
+    CHECK((bake->flags & shader::ShaderTypeMaterialShader) != 0);
+    const shader::ShaderTypeDesc* preshadedScatter =
+        FindType("HeterogeneousVolumePreshadedSingleScatteringCompute");
+    const shader::ShaderTypeDesc* preshadedCache =
+        FindType("HeterogeneousVolumePreshadedLightingCacheCompute");
+    REQUIRE(preshadedScatter != nullptr);
+    REQUIRE(preshadedCache != nullptr);
+    CHECK(preshadedScatter->owner == shader::ShaderTypeOwner::Engine);
+    CHECK((preshadedScatter->flags & shader::ShaderTypeMaterialShader) == 0);
+    CHECK(preshadedScatter->parameterLayouts.Size() == 6);
+    CHECK(preshadedCache->parameterLayouts.Size() == 6);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);

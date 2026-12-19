@@ -16,10 +16,11 @@
 // world box를 local 범위 128(local unit = 600/256 cm — 광선이 box를 지나는 local 길이 256)로
 // 두고, 그 아래 DefaultLit 바닥(M_LitOccluded — 윗면 z −900)과 그림자 맵을 켠 해를 더한다. 반투명
 // run 셋(47.5e절 HV6c1·HV6c2)은 볼륨 앞(x 1000)에 Unlit 반투명 판(M_TranslucentCloudFogging — 발광
-// (0.2, 0.3, 0.4), opacity 0.5)을 둔다.
+// (0.2, 0.3, 0.4), opacity 0.5)을 둔다. preshading run 둘(47.5f절 HV7a)은 볼륨 run과 같은 장면을
+// 구운 텍스처로 그린다.
 namespace sandbox {
 
-inline constexpr rocks::uint32 HeterogeneousVolumeSceneRunCount = 16;
+inline constexpr rocks::uint32 HeterogeneousVolumeSceneRunCount = 18;
 
 // run 종류다: 볼륨 없음(기준), 볼륨(Deferred — 기본 조명 캐시 in-scattering), show flag 끔,
 // Forward+ view, 숨긴 볼륨, 조명 캐시 끔(방식 0), 투과율 캐시(방식 1 — 47.5c절 HV3), 축소 2(업샘플
@@ -27,7 +28,8 @@ inline constexpr rocks::uint32 HeterogeneousVolumeSceneRunCount = 16;
 // 그림자 맵(방식 0)·AVSM 그림자 맵과 조명 캐시 자기 그림자(47.5e절 HV6b), 볼륨 앞 반투명 판의
 // 반투명 합성 끔·켬(47.5e절 HV6c1 — 끔은 볼륨을 반투명 뒤에 합성, 켬은 Beer 카메라 맵·반투명 앞
 // 합성)·AVSM 카메라 맵 합성(47.5e절 HV6c2 — 종류 0), 판 없이 AVSM 카메라 맵을 읽는 겹친
-// 볼륨(HV6c2). runner는 jitter·CLOD를 끈다(CPU 참조와 같은 step).
+// 볼륨(HV6c2), preshading(47.5f절 HV7a — 기본 형식 R11G11B10Float)·R16Float 형식 preshading.
+// runner는 jitter·CLOD를 끈다(CPU 참조와 같은 step — preshading 굽기 해상도도 볼륨 해상도다).
 enum class HeterogeneousVolumeSceneMode : rocks::uint8 {
     NoVolume,
     Volume,
@@ -44,7 +46,9 @@ enum class HeterogeneousVolumeSceneMode : rocks::uint8 {
     TranslucentFront,
     TranslucentFrontComposite,
     TranslucentFrontAvsm,
-    OverlappingVolumes
+    OverlappingVolumes,
+    Preshading,
+    PreshadingR16
 };
 
 // run의 조명 캐시 방식 값이다(scalability Cinematic에서 — 47.5c절).
@@ -85,7 +89,7 @@ struct HeterogeneousVolumeSceneReadback {
 
 using HeterogeneousVolumeSceneCheck = void (*)(bool, const char*) noexcept;
 
-// 열여섯 run을 CPU 참조와 대조한다(47.5b–47.5e절 장면 run): (1) 볼륨 run 셋(캐시 2·0·1)의
+// 열여덟 run을 CPU 참조와 대조한다(47.5b–47.5f절 장면 run): (1) 볼륨 run 셋(캐시 2·0·1)의
 // 가운데 픽셀이 같은 방식의 CPU 참조(EvaluateHeterogeneousVolumeBox — 같은 step·자기 그림자 행진·
 // 캐시)와 상대 1e−2 안이고 볼륨 없는 run보다 밝다(축소 2 run은 상대 3e−2 — 상수 매질이라 이웃이
 // 같다), (2) 볼륨에서 먼 픽셀은 볼륨 없는 run과 같다, (3) show flag 끔·Forward+·숨긴 볼륨 run은
@@ -95,6 +99,9 @@ using HeterogeneousVolumeSceneCheck = void (*)(bool, const char*) noexcept;
 // 안이다. (6) 반투명 합성 끔 run의 가운데 픽셀은 볼륨 run + T·α·E(볼륨을 판 뒤에 합성 — T는 가운데
 // 광선의 CPU 투과율), 켬 run(Beer·AVSM 카메라 맵 둘)은 α·E + (1 − α)·볼륨 run(판이 볼륨 앞)과 상대
 // 1e−2 안이다. (7) 겹친 볼륨 run의 가운데 픽셀은 볼륨 run(행진 투과율)과 상대 3e−2 안이다.
+// (8) preshading run의 가운데 픽셀은 볼륨 run과 상대 2e−2 안이다(R11G11B10Float 굽기 반올림 —
+// 상수 매질이라 삼선형은 정확하다). R16Float run은 R이 볼륨 run R과 상대 1e−2 안이고 G·B는 볼륨
+// 없는 run과 같다(굽기가 r만 남겨 albedo·발광·소멸의 G·B가 0이다).
 void CheckHeterogeneousVolumeScene(
     const HeterogeneousVolumeSceneReadback (&runs)[HeterogeneousVolumeSceneRunCount],
     HeterogeneousVolumeSceneCheck check) noexcept;

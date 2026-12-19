@@ -309,6 +309,35 @@ inline constexpr char HeterogeneousVolumeAvsmLinkedListOutputName[] =
 // 반투명 pass·이종 볼륨 CS가 버퍼 view slot 7로, Deferred 직접광이 slot 2로 읽는 AVSM 버퍼
 // (MeshPassParameters·DeferredLightingParameters 멤버 — 47.5e절 HV6b)의 이름이다.
 inline constexpr char HeterogeneousVolumeShadowAvsmName[] = "heterogeneousVolumeShadowAvsm";
+// 이종 볼륨 preshading 머티리얼 굽기 CS(47.5f절 HV7a — UE FHeterogeneousVolumesBakeMaterialCS)다.
+// 원문·파라미터·거르기는 단일 산란 CS와 같고 퍼뮤테이션 HETEROGENEOUS_VOLUME_BAKE_FORMAT
+// (HeterogeneousVolumeBakeFormat 번호)이 쓰기 형식이다. 쓰기 slot 0·1·2가 소멸·발광·albedo 3D
+// 텍스처이고 묶음은 HeterogeneousVolumeBakeGroupSize³ 스레드다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeBakeMaterialComputeType,
+                       "HeterogeneousVolumeBakeMaterialCompute");
+inline constexpr char HeterogeneousVolumeBakeExtinctionOutputName[] =
+    "HeterogeneousVolumeBakeExtinctionOutput";
+inline constexpr char HeterogeneousVolumeBakeEmissionOutputName[] =
+    "HeterogeneousVolumeBakeEmissionOutput";
+inline constexpr char HeterogeneousVolumeBakeAlbedoOutputName[] =
+    "HeterogeneousVolumeBakeAlbedoOutput";
+inline constexpr uint32 HeterogeneousVolumeBakeGroupSize = 4;
+// 굽기 쓰기 형식이다(퍼뮤테이션 번호 — 47.5f절 HV7a): R16Float, R11G11B10Float(RG11B10Ufloat),
+// RGBA16Float.
+enum class HeterogeneousVolumeBakeFormat : uint32 {
+    R16Float = 0,
+    R11G11B10Float = 1,
+    Rgba16Float = 2
+};
+inline constexpr uint32 HeterogeneousVolumeBakeFormatCount = 3;
+// preshaded 조명 캐시·단일 산란 엔진 CS(47.5f절 HV7a — UE RenderLightingCacheWithPreshadingCS·
+// RenderSingleScatteringWithPreshadingCS)다. 원문 HeterogeneousVolumePreshaded.rsf가 단일 산란
+// 원문을 구운 텍스처 판으로 include한다. 엔트리·파라미터·이름 표·묶음 크기는 머티리얼 판
+// (HeterogeneousVolumeLightingCacheCompute·HeterogeneousVolumeSingleScatteringCompute)과 같다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumePreshadedLightingCacheComputeType,
+                       "HeterogeneousVolumePreshadedLightingCacheCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumePreshadedSingleScatteringComputeType,
+                       "HeterogeneousVolumePreshadedSingleScatteringCompute");
 // AVSM 합치기·압축 엔진 CS(47.5e절 HV6b — UE CombineVolumetricShadowMapsCS·
 // CompressVolumetricShadowMapCS)와 Beer 카메라 변환 CS(47.5e절 HV6c1 — UE
 // ConvertBeerLawShadowMapToVolumetricShadowMapCS)다. 파라미터는 HeterogeneousVolumeAvsm(버퍼 view
@@ -527,20 +556,23 @@ ROCKS_SHADER_TYPE_NAME(WireframePixelType, "WireframePixel");
 // 타입, WireframeMaterialNeeded일 때만)이다.
 ROCKS_SHADER_TYPE_NAME(WireframeMaterialVertexType, "WireframeMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(WireframeMaterialPixelType, "WireframeMaterialPixel");
-// 편집 hit proxy·선택 깊이(Renderer 49.4·49.5절 SP-RN2, 원문 /Engine/Private/Editor/HitProxyPass.rsf
-// — 엔진 타입, 정점 입력 축)다. 위치만 그린다: HitProxyPixel은 GPU Scene 행 + 1을 RGBA8 byte로,
-// EditorSelectionPixel은 선택 코드를 R8로 쓴다(VS는 둘 다 HitProxyVertex).
+// 편집 hit proxy·선택 깊이(Renderer 49.4·49.5절 SP-RN2, 원문
+// /Engine/Private/Editor/HitProxyPass.rsf — 엔진 타입, 정점 입력 축)다. 위치만 그린다:
+// HitProxyPixel은 GPU Scene 행 + 1을 RGBA8 byte로, EditorSelectionPixel은 선택 코드를 R8로
+// 쓴다(VS는 둘 다 HitProxyVertex).
 ROCKS_SHADER_TYPE_NAME(HitProxyVertexType, "HitProxyVertex");
 ROCKS_SHADER_TYPE_NAME(HitProxyPixelType, "HitProxyPixel");
 ROCKS_SHADER_TYPE_NAME(EditorSelectionPixelType, "EditorSelectionPixel");
 // 마스크·양면·WPO·PDO 머티리얼의 hit proxy·선택 깊이(원문
-// /Engine/Private/Editor/HitProxyMaterialPass.rsf — 머티리얼 타입, HitProxyMaterialNeeded일 때만)다.
+// /Engine/Private/Editor/HitProxyMaterialPass.rsf — 머티리얼 타입, HitProxyMaterialNeeded일
+// 때만)다.
 ROCKS_SHADER_TYPE_NAME(HitProxyMaterialVertexType, "HitProxyMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(HitProxyMaterialPixelType, "HitProxyMaterialPixel");
 ROCKS_SHADER_TYPE_NAME(EditorSelectionMaterialPixelType, "EditorSelectionMaterialPixel");
-// 편집 picking 모음 CS(49.4절, 원문 /Engine/Private/Editor/EditorPick.rsf — 엔진 타입)다. 퍼뮤테이션
-// EDITOR_PICK_STEP(EditorPickStep 값 — 0 점, 1–5 사각형 지우기·표시·세기·scan·쓰기, 6 거부), 파라미터
-// EditorPickConstants(루트 상수)·EditorPickParameters, 1차원 64 스레드(감싼 dispatch)다.
+// 편집 picking 모음 CS(49.4절, 원문 /Engine/Private/Editor/EditorPick.rsf — 엔진 타입)다.
+// 퍼뮤테이션 EDITOR_PICK_STEP(EditorPickStep 값 — 0 점, 1–5 사각형 지우기·표시·세기·scan·쓰기, 6
+// 거부), 파라미터 EditorPickConstants(루트 상수)·EditorPickParameters, 1차원 64 스레드(감싼
+// dispatch)다.
 ROCKS_SHADER_TYPE_NAME(EditorPickComputeType, "EditorPickCompute");
 // 선택 외곽선 합성 PS(49.5절 SP-RN2b, 원문 /Engine/Private/Editor/SelectionOutline.rsf — 엔진
 // 타입): FullscreenTriangleVertex와 짝, 파라미터 SelectionOutlineConstants(루트 상수)·

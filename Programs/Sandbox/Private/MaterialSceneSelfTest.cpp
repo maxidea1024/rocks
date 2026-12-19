@@ -6917,6 +6917,14 @@ void RunHeterogeneousVolumeScene(
     desc.heterogeneousVolume.translucencyType = avsmCamera ? 0 : 1;
     desc.heterogeneousVolume.supportOverlappingVolumes =
         mode == HeterogeneousVolumeSceneMode::OverlappingVolumes;
+    // preshading run(47.5f절 HV7a — 기본 형식과 R16Float)이다. CLOD를 껐으니 굽기 해상도는 볼륨
+    // 해상도다.
+    desc.heterogeneousVolume.preshading = mode == HeterogeneousVolumeSceneMode::Preshading ||
+                                          mode == HeterogeneousVolumeSceneMode::PreshadingR16;
+    if (mode == HeterogeneousVolumeSceneMode::PreshadingR16) {
+        desc.heterogeneousVolume.preshadingPixelFormat = 0;
+    }
+
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -18364,10 +18372,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumeMaterialScene(volumeRuns, &Check);
             }
 
-            // 장면 HV(이종 볼륨 — 47.5b–47.5e절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시
-            // 끔·투과율 캐시·축소 2·그림자 켬·끔(바닥 cube)·AVSM 둘·반투명 판 앞 합성 끔·켬.
+            // 장면 HV(이종 볼륨 — 47.5b–47.5f절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시
+            // 끔·투과율 캐시·축소 2·그림자 켬·끔(바닥 cube)·AVSM 둘·반투명 판 앞 합성 끔·켬·
+            // AVSM 카메라 맵·겹친 볼륨·preshading 둘.
             if (meshes && testContent) {
                 HeterogeneousVolumeSceneReadback heterogeneousRuns[] = {
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
@@ -18398,7 +18409,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneMode::TranslucentFront,
                     HeterogeneousVolumeSceneMode::TranslucentFrontComposite,
                     HeterogeneousVolumeSceneMode::TranslucentFrontAvsm,
-                    HeterogeneousVolumeSceneMode::OverlappingVolumes};
+                    HeterogeneousVolumeSceneMode::OverlappingVolumes,
+                    HeterogeneousVolumeSceneMode::Preshading,
+                    HeterogeneousVolumeSceneMode::PreshadingR16};
                 static_assert(sizeof(heterogeneousModes) / sizeof(heterogeneousModes[0]) ==
                               HeterogeneousVolumeSceneRunCount);
                 for (uint32 index = 0; index < HeterogeneousVolumeSceneRunCount; ++index) {

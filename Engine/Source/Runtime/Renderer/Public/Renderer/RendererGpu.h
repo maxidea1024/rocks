@@ -1396,6 +1396,21 @@ private:
         bool ready = false;
     };
 
+    // preshaded 조명 캐시·단일 산란 엔진 CS(47.5f절 HV7a)와 HeterogeneousVolume 상수 지도다.
+    // set·epoch가 지금 엔진 집합과 다르면 다시 연다(OpenHeterogeneousVolumePreshaded).
+    struct HeterogeneousVolumePreshadedShaders {
+        explicit HeterogeneousVolumePreshadedShaders(Allocator& allocator) noexcept
+            : cache(allocator), scatter(allocator) {
+        }
+
+        MaterialPassShaders cache;
+        ShaderBindingMap cacheConstants;
+        MaterialPassShaders scatter;
+        ShaderBindingMap scatterConstants;
+        const ShaderSet* set = nullptr;
+        uint64 epoch = 0;
+    };
+
     // decal stage 수(GBuffer·DBuffer·Emissive·AO — 30.5절 RS7d2)다.
     static constexpr uint32 DecalPassCount = 4;
 
@@ -1414,7 +1429,8 @@ private:
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
               heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
-              textures(allocator) {
+              heterogeneousVolumeBakeR16(allocator), heterogeneousVolumeBakeR11G11B10(allocator),
+              heterogeneousVolumeBakeRgba16(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -1515,6 +1531,15 @@ private:
         ShaderBindingMap heterogeneousVolumeAvsmShadowConstants;
         bool hasHeterogeneousVolumeAvsmShadow = false;
         bool heterogeneousVolumeShadowFailureReported = false;
+        // preshading 굽기 CS(47.5f절 HV7a — 형식 퍼뮤테이션마다, HeterogeneousVolumeBakeFormat
+        // 순서, 같은 형식 조건)와 상수 지도, 연 형식 bit(옛 쿠킹이면 0), preshading으로 그리지
+        // 못한다고 알렸는가(revision마다 한 번)다.
+        MaterialPassShaders heterogeneousVolumeBakeR16;
+        MaterialPassShaders heterogeneousVolumeBakeR11G11B10;
+        MaterialPassShaders heterogeneousVolumeBakeRgba16;
+        ShaderBindingMap heterogeneousVolumeBakeConstants[3];
+        uint32 heterogeneousVolumeBakeMask = 0;
+        bool heterogeneousVolumePreshadingReported = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
@@ -1637,6 +1662,9 @@ private:
     // RendererHeterogeneousVolume.cpp). 형식에 CS가 없으면 열지 않고 성공이다. 실패면 영어 이유다.
     const char* PrepareHeterogeneousVolumePass(const RenderMaterial& material, uint32 textureCount,
                                                MaterialGpu& entry) noexcept;
+    // preshaded 엔진 CS를 연다(47.5f절 HV7a — 엔진 집합에서 처음 쓸 때). 집합에 없거나 지도를
+    // 만들지 못하면 null이다(그리려는 view가 알린다).
+    const HeterogeneousVolumePreshadedShaders* OpenHeterogeneousVolumePreshaded() noexcept;
     // 이종 볼륨 pass 입력이다(장면 깊이(1표본), view 광원 데이터, 그림자 atlas).
     struct HeterogeneousVolumeInputs {
         GraphTexture sceneDepth;
@@ -2111,6 +2139,10 @@ private:
     // 않음을 알렸는가(각 한 번)다.
     bool heterogeneousVolumeShadow32Reported_ = false;
     bool heterogeneousVolumeShadowUnsupportedReported_ = false;
+    // preshaded 엔진 CS(47.5f절 HV7a — 처음 쓰는 view가 연다)와 조명 캐시 방식 0이라 직접광 없이
+    // 그림을 알렸는가(한 번)다.
+    UniquePtr<HeterogeneousVolumePreshadedShaders> heterogeneousVolumePreshaded_;
+    bool heterogeneousVolumePreshadingCacheReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
     // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)
     // 대상마다 한 번만 들이고 재사용하며, 처음 들인 view가 지운다. 쌍이 바뀌면 비운다.

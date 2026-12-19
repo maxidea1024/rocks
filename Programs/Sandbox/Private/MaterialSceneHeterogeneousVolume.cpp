@@ -36,6 +36,8 @@ constexpr double SceneHvSameTolerance = 1.0e-4;
 constexpr double SceneHvShadowTolerance = 3.0e-2;
 constexpr double SceneHvLitTolerance = 1.0e-2;
 constexpr double SceneHvLitOffsetY = 700.0;
+// preshading run(47.5f절 HV7a)의 상대 허용 오차다(R11G11B10Float 가수 6 bit 반올림).
+constexpr double SceneHvPreshadingTolerance = 2.0e-2;
 // 반투명 판(원본 M_TranslucentCloudFogging)의 발광·opacity다.
 const rocks::Vec3d SceneHvPlaneEmissive(0.2, 0.3, 0.4);
 constexpr double SceneHvPlaneOpacity = 0.5;
@@ -420,6 +422,26 @@ void CheckHeterogeneousVolumeScene(
     printf(
         "    scene HV overlapping volumes: center (%.5f, %.5f, %.5f) marched (%.5f, %.5f, %.5f)\n",
         overlapped.x, overlapped.y, overlapped.z, volumeCenter.x, volumeCenter.y, volumeCenter.z);
+    // (8) preshading(47.5f절 HV7a)이다: 굽기 해상도가 볼륨 해상도라 step이 live와 같다.
+    const rocks::Vec3d preshaded = SceneHvPixel(runs[16], SceneHvCenterPixel, SceneHvCenterPixel);
+    check(SceneHvNear(preshaded, volumeCenter, SceneHvPreshadingTolerance,
+                      SceneHvAbsoluteTolerance) &&
+              preshaded.x > without.x + SceneHvAbsoluteTolerance,
+          "scene HV preshading matches the live volume at the center");
+    const rocks::Vec3d preshadedR16 =
+        SceneHvPixel(runs[17], SceneHvCenterPixel, SceneHvCenterPixel);
+    const bool redMatches =
+        rocks::math::Abs(preshadedR16.x - volumeCenter.x) <=
+        SceneHvAbsoluteTolerance + SceneHvRelativeTolerance * rocks::math::Abs(volumeCenter.x);
+    const bool greenBlueClear =
+        rocks::math::Abs(preshadedR16.y - without.y) <= SceneHvSameTolerance &&
+        rocks::math::Abs(preshadedR16.z - without.z) <= SceneHvSameTolerance;
+    check(redMatches && greenBlueClear,
+          "scene HV R16Float preshading keeps only the red channel of the baked medium");
+    printf("    scene HV preshading: center (%.5f, %.5f, %.5f), R16Float (%.5f, %.5f, %.5f), live "
+           "(%.5f, %.5f, %.5f)\n",
+           preshaded.x, preshaded.y, preshaded.z, preshadedR16.x, preshadedR16.y, preshadedR16.z,
+           volumeCenter.x, volumeCenter.y, volumeCenter.z);
     printf("    scene HV: center (%.5f, %.5f, %.5f) CPU (%.5f, %.5f, %.5f), far pixels %u\n",
            actual.x, actual.y, actual.z, expected.x, expected.y, expected.z, farPixels);
 }

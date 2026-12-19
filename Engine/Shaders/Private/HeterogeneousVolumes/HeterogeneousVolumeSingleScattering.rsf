@@ -28,10 +28,26 @@
 // 쓰고, 자기 그림자(hvFeatures.z — UE .LightingCache.UseAVSM)는 행진 대신 그 광원의 기록(Beer·AVSM)을 표본한다.
 // HV6c2: AVSM 카메라 맵은 같은 AVSM CS가 카메라 기록으로 만들고, 겹친 볼륨(hvLights.w)이면 단일 산란이 행진 투과율 대신
 // 그 맵을 읽는다.
+// HV7a(47.5f절 — preshading): 굽기 CS(HeterogeneousVolumeBakeMaterialCompute — 퍼뮤테이션
+// HETEROGENEOUS_VOLUME_BAKE_FORMAT)가 같은 원문의 머티리얼 엔트리로 소멸·발광·albedo를 3D 텍스처에 굽는다.
+// HeterogeneousVolumePreshaded.rsf가 HETEROGENEOUS_VOLUME_PRESHADED 1로 이 원문을 include하면 머티리얼 입력이 빠지고
+// HeterogeneousVolumeSample이 구운 텍스처를 읽는다(엔진 CS — 조명 캐시는 자기 그림자를 늘 곱하고 단일 산란 jitter는
+// interleaved gradient noise다).
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
 
+#ifndef HETEROGENEOUS_VOLUME_PRESHADED
+#define HETEROGENEOUS_VOLUME_PRESHADED 0
+#endif
+
+#if HETEROGENEOUS_VOLUME_PRESHADED
+// 머티리얼 공급 없이 장면 파라미터(view·메시 pass·draw 상수)만 들인다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Math/ExtendedPrecision.rsh"
+#include "/Engine/Private/Math/MatrixMath.rsh"
+#include "/Engine/Private/Scene/GpuSceneRead.rsh"
+#else
 #define MATERIAL_SUPPLY_VIEW 1
 #define MATERIAL_SUPPLY_VERTEX 1
 #define MATERIAL_SUPPLY_PRIMITIVE 1
@@ -49,6 +65,7 @@
 
 #include "/Engine/Private/Material/MaterialContext.rsh"
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
+#endif
 
 // 광원 데이터·그림자(UE DeferredLightUniforms·ForwardDirLightShadow·VolumeShadowingShaderParameters 몫)다. 볼륨 산란 배율과
 // 볼륨 그림자 표지를 읽는다.
@@ -66,13 +83,16 @@
 #include "/Engine/Generated/RendererShaders/HeterogeneousVolumeConstants.rsh"
 #include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
+#if !HETEROGENEOUS_VOLUME_PRESHADED
 #include "/Engine/Private/Material/MaterialCommon.rsh"
+#endif
 #include "/Engine/Private/Common/TextureLoadFilter.rsh"
 #include "/Engine/Private/Fog/HeightFog.rsh"
 // 볼륨 안개 적분 볼륨(Renderer 40.5b절 VF2 — 없는 view는 빈 볼륨)이다.
 #define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
 #include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
 #include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Lighting/ScreenRayNoise.rsh"
 #include "/Engine/Private/Math/RandomNumbers.rsh"
 #include "/Engine/Private/BasePass/VelocityEncoding.rsh"
 // 자기 그림자용 그림자 맵(47.5e절 HV6b — 그림자 맵 CS는 빈 맵·빈 버퍼를 묶는다)이다.
@@ -133,6 +153,38 @@ ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> HeterogeneousVolumeBeerCameraOut
 // 자기 그림자 표본 방식이다(UE AVSM_SAMPLE_MODE — hvFeatures.w, 1 Performance 2단 벡터, 2 Quality 이진 탐색).
 #define HETEROGENEOUS_VOLUME_AVSM_SAMPLE_PERFORMANCE 1u
 
+// 매질 표본 하나다(UE SampleExtinction·SampleEmission·SampleAlbedo — LiveShadingUtils.ush:36–74).
+struct HeterogeneousVolumeMedium {
+    float3 extinction;
+    float3 emission;
+    float3 albedo;
+};
+
+// 표본 소멸·발광의 상한이다(UE LiveShadingUtils.ush:36–74 — C++ HeterogeneousVolumeSampleMax와 같다).
+static const float HeterogeneousVolumeSampleMax = 65000.0;
+
+#if HETEROGENEOUS_VOLUME_PRESHADED
+// 광선 하나의 입력 시작이다(구운 텍스처 판 — 머티리얼 입력이 없다).
+void HeterogeneousVolumeBeginInputs(float4 svPosition, float3 translatedEnd) {
+}
+
+// local 위치의 구운 매질이다(47.5f절 HV7a — UE PreshadingUtils.ush SampleExtinction·SampleEmission·SampleAlbedo):
+// UVW = (local − (O − E)) ÷ 2E의 하드웨어 삼선형 mip 0이다(UVW는 자르지 않는다 — clamp 샘플러가 가장자리를 맡는다).
+// R16Float 굽기는 rgb = (r, 0, 0)이다(UE와 같다).
+HeterogeneousVolumeMedium HeterogeneousVolumeSample(float3 localPosition) {
+    const float3 boundsMin = hvBoundsOrigin.xyz - hvBoundsExtent.xyz;
+    const float3 uvw = (localPosition - boundsMin) / (2.0 * hvBoundsExtent.xyz);
+    HeterogeneousVolumeMedium medium;
+    medium.extinction = heterogeneousVolumePreshadedExtinction
+                            .SampleLevel(heterogeneousVolumePreshadedExtinctionSampler, uvw, 0.0)
+                            .rgb;
+    medium.emission =
+        heterogeneousVolumePreshadedEmission.SampleLevel(heterogeneousVolumePreshadedEmissionSampler, uvw, 0.0).rgb;
+    medium.albedo =
+        heterogeneousVolumePreshadedAlbedo.SampleLevel(heterogeneousVolumePreshadedAlbedoSampler, uvw, 0.0).rgb;
+    return medium;
+}
+#else
 static MaterialInputs HeterogeneousVolumeInputs;
 
 // pass 상수로 만든 인스턴스다(47.2절 — UE가 pass의 LocalToWorld·WorldToLocal로 primitive 값을 덮어쓴다, decal과 같다).
@@ -177,14 +229,8 @@ void HeterogeneousVolumeBeginInputs(float4 svPosition, float3 translatedEnd) {
     HeterogeneousVolumeInputs.pixelNormal = float3(0.0, 0.0, 1.0);
 }
 
-// 매질 표본 하나다(UE SampleExtinction·SampleEmission·SampleAlbedo — LiveShadingUtils.ush:36–75, 자르지 않는다).
-struct HeterogeneousVolumeMedium {
-    float3 extinction;
-    float3 emission;
-    float3 albedo;
-};
-
 // local 위치(instance 공간)의 매질이다(UE CreateVolumeSampleContext — world 위치 = 표본 위치, local 위치 = 표본 local 위치).
+// 소멸·발광은 [0, 65000], albedo는 [0, 1]로 자른다(47.5f절 HV2 정정 — UE LiveShadingUtils.ush:36–74).
 HeterogeneousVolumeMedium HeterogeneousVolumeSample(float3 localPosition) {
     const float3 translated = mul(float4(localPosition, 1.0), hvLocalToTranslated).xyz;
     HeterogeneousVolumeInputs.translatedWorldPosition = translated;
@@ -201,11 +247,13 @@ HeterogeneousVolumeMedium HeterogeneousVolumeSample(float3 localPosition) {
     const SurfaceAttributes surface = EvaluateMaterialSurface(HeterogeneousVolumeInputs);
     HeterogeneousVolumeMedium medium;
     const bool unlit = surface.shadingModel == ShadingModelUnlit;
-    medium.extinction = unlit ? float3(0.0, 0.0, 0.0) : surface.subsurfaceColor;
-    medium.emission = surface.emissive;
-    medium.albedo = unlit ? float3(0.0, 0.0, 0.0) : surface.baseColor;
+    medium.extinction =
+        unlit ? float3(0.0, 0.0, 0.0) : clamp(surface.subsurfaceColor, 0.0, HeterogeneousVolumeSampleMax);
+    medium.emission = clamp(surface.emissive, 0.0, HeterogeneousVolumeSampleMax);
+    medium.albedo = unlit ? float3(0.0, 0.0, 0.0) : saturate(surface.baseColor);
     return medium;
 }
+#endif
 
 // step 크기(local 단위)다(UE CalcStepSize·CalcShadowStepSize — RayMarchingTypes.ush:146–157): 고정 크기가 있으면 그것,
 // 아니면 voxel(반 크기 ÷ 해상도)의 축별 |voxel ÷ 방향| 최소 × 계수이고 0.01 이상이다.
@@ -419,7 +467,8 @@ float3 HeterogeneousVolumeInscattering(ForwardLight light, uint lightIndex, floa
     }
 
     // 자기 그림자(UE bApplyShadowTransmittance = CastsVolumetricShadow — BiasedWorldPosition = 표본 + L × bias)다.
-    if (light.castsVolumetricShadow && any(inscattering > 0.0)) {
+    // preshading은 광원과 무관하게 늘 곱한다(47.5f절 HV7a — UE PreshadingUtils ShouldApplyShadowTransmittance() 1).
+    if ((HETEROGENEOUS_VOLUME_PRESHADED != 0 || light.castsVolumetricShadow) && any(inscattering > 0.0)) {
         const float3 biased = translated + L * shadowBias;
         const float record = HeterogeneousVolumeSelfShadowRecord(lightIndex);
         if (transmittanceCache) {
@@ -475,8 +524,15 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
     // 표본 jitter(UE bJitter — 파란 잡음, 8 프레임 주기)와 화면 jitter다. 화면 jitter는 픽셀 중심 + TAA jitter(HV2
     // 규약), 오프라인 렌더는 픽셀 모서리 + 파란 잡음 쌍(UE BlueNoiseVec2 — 스칼라 표본 둘, 둘째는 + (64, 64))이다.
     const bool offline = hvView.w != 0u;
+#if HETEROGENEOUS_VOLUME_PRESHADED
+    // preshading은 interleaved gradient noise다(47.5f절 HV7a — UE InterleavedGradientNoise(ViewPixelCoord,
+    // StateFrameIndexMod8)).
+    const float jitter =
+        hvView.y != 0u ? ScreenRayInterleavedGradientNoise(float2(viewPixel), stateFrameIndex % 8u) : 0.0;
+#else
     const float jitter =
         hvView.y != 0u ? BlueNoiseScalar(systemTextures_blueNoise, viewPixel, frameIndexMod8) : 0.0;
+#endif
     float2 screen = float2(localPixel) + 0.5 + temporalAaParams.zw;
     if (offline) {
         screen = float2(localPixel) +
@@ -975,3 +1031,62 @@ void HeterogeneousVolumeAvsmShadowMapCompute(uint3 dispatchThread : SV_DispatchT
     HeterogeneousVolumeAvsmFinish(list, HeterogeneousVolumeAvsmMakeSample(lastWorldT, Luminance(transmittance)), prev,
                                   index);
 }
+
+#if defined(HETEROGENEOUS_VOLUME_BAKE_FORMAT) && !HETEROGENEOUS_VOLUME_PRESHADED
+// 굽기 쓰기 형식이다(C++ HeterogeneousVolumeBakeFormat — 0 R16Float, 1 R11G11B10Float, 2 RGBA16Float). R16Float는 r만
+// 쓴다(UE PF_R16F — 표본이 (r, 0, 0)이 된다).
+#if HETEROGENEOUS_VOLUME_BAKE_FORMAT == 0
+#define HETEROGENEOUS_VOLUME_BAKE_IMAGE_FORMAT r16f
+#define HETEROGENEOUS_VOLUME_BAKE_TYPE float
+#define HETEROGENEOUS_VOLUME_BAKE_VALUE(Value) ((Value).r)
+#elif HETEROGENEOUS_VOLUME_BAKE_FORMAT == 1
+#define HETEROGENEOUS_VOLUME_BAKE_IMAGE_FORMAT r11f_g11f_b10f
+#define HETEROGENEOUS_VOLUME_BAKE_TYPE float3
+#define HETEROGENEOUS_VOLUME_BAKE_VALUE(Value) (Value)
+#elif HETEROGENEOUS_VOLUME_BAKE_FORMAT == 2
+#define HETEROGENEOUS_VOLUME_BAKE_IMAGE_FORMAT rgba16f
+#define HETEROGENEOUS_VOLUME_BAKE_TYPE float4
+#define HETEROGENEOUS_VOLUME_BAKE_VALUE(Value) float4((Value), 0.0)
+#else
+#error "HeterogeneousVolumeBakeMaterialCompute takes HETEROGENEOUS_VOLUME_BAKE_FORMAT 0, 1 or 2"
+#endif
+
+// ROCKS_IMAGE_FORMAT은 인자를 문자열로 만들므로 형식 매크로를 한 번 펼친 뒤 넘긴다.
+#define HETEROGENEOUS_VOLUME_BAKE_ATTRIBUTE(Format) ROCKS_IMAGE_FORMAT(Format)
+HETEROGENEOUS_VOLUME_BAKE_ATTRIBUTE(HETEROGENEOUS_VOLUME_BAKE_IMAGE_FORMAT)
+RWTexture3D<HETEROGENEOUS_VOLUME_BAKE_TYPE> HeterogeneousVolumeBakeExtinctionOutput;
+HETEROGENEOUS_VOLUME_BAKE_ATTRIBUTE(HETEROGENEOUS_VOLUME_BAKE_IMAGE_FORMAT)
+RWTexture3D<HETEROGENEOUS_VOLUME_BAKE_TYPE> HeterogeneousVolumeBakeEmissionOutput;
+HETEROGENEOUS_VOLUME_BAKE_ATTRIBUTE(HETEROGENEOUS_VOLUME_BAKE_IMAGE_FORMAT)
+RWTexture3D<HETEROGENEOUS_VOLUME_BAKE_TYPE> HeterogeneousVolumeBakeAlbedoOutput;
+
+// 머티리얼 굽기 CS다(47.5f절 HV7a — UE FHeterogeneousVolumesBakeMaterialCS, MaterialBakingPipeline.usf:1–100). 굽기
+// 해상도 r = hvResolution.xyz의 voxel i마다 jitter J(기본 0.5, hvView.y면 파란 잡음 — 위치 p = (i.y·r.x + i.x, i.z),
+// state frame: J.xy = 쌍(둘째는 p + (64, 64)), J.z = 스칼라)로 UVW = (i + J) ÷ r, local = UVW × 2E + (O − E)의 머티리얼
+// 표본(HeterogeneousVolumeSample — 자르기 포함)을 소멸·발광·albedo 텍스처에 쓴다. 모든 voxel을 쓰므로 지우지 않는다.
+[numthreads(HETEROGENEOUS_VOLUME_CACHE_GROUP_SIZE, HETEROGENEOUS_VOLUME_CACHE_GROUP_SIZE, HETEROGENEOUS_VOLUME_CACHE_GROUP_SIZE)]
+void HeterogeneousVolumeBakeMaterialCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    const uint3 resolution = uint3(hvResolution.xyz);
+    if (any(dispatchThread >= resolution)) {
+        return;
+    }
+
+    float3 jitter = float3(0.5, 0.5, 0.5);
+    if (hvView.y != 0u) {
+        const uint2 noisePixel = uint2(dispatchThread.y * resolution.x + dispatchThread.x, dispatchThread.z);
+        jitter.x = BlueNoiseScalar(systemTextures_blueNoise, noisePixel, stateFrameIndex);
+        jitter.y = BlueNoiseScalar(systemTextures_blueNoise, noisePixel + uint2(64u, 64u), stateFrameIndex);
+        jitter.z = BlueNoiseScalar(systemTextures_blueNoise, noisePixel, stateFrameIndex);
+    }
+
+    const float3 uvw = (float3(dispatchThread) + jitter) / float3(resolution);
+    const float3 boundsMin = hvBoundsOrigin.xyz - hvBoundsExtent.xyz;
+    const float3 localPosition = uvw * hvBoundsExtent.xyz * 2.0 + boundsMin;
+    const float3 translated = mul(float4(localPosition, 1.0), hvLocalToTranslated).xyz;
+    HeterogeneousVolumeBeginInputs(float4(0.0, 0.0, 0.0, 1.0), translated);
+    const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(localPosition);
+    HeterogeneousVolumeBakeExtinctionOutput[dispatchThread] = HETEROGENEOUS_VOLUME_BAKE_VALUE(medium.extinction);
+    HeterogeneousVolumeBakeEmissionOutput[dispatchThread] = HETEROGENEOUS_VOLUME_BAKE_VALUE(medium.emission);
+    HeterogeneousVolumeBakeAlbedoOutput[dispatchThread] = HETEROGENEOUS_VOLUME_BAKE_VALUE(medium.albedo);
+}
+#endif

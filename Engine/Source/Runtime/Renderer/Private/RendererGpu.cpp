@@ -2228,6 +2228,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     heterogeneousVolumeHoldoutCompose_ = FullscreenPixelShader{};
     heterogeneousVolumeUpsample_ = HeterogeneousVolumeUpsampleShaders{};
     heterogeneousVolumeAvsm_ = HeterogeneousVolumeAvsmShaders{};
+    heterogeneousVolumePreshaded_ = UniquePtr<HeterogeneousVolumePreshadedShaders>{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();

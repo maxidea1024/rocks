@@ -857,6 +857,39 @@ constinit CVar<int32> HeterogeneousVolumesSupportOverlappingVolumesVar =
               "translucency of type 0 (UE r.HeterogeneousVolumes.SupportOverlappingVolumes).")
         .Range(0, 1);
 
+constinit CVar<int32> HeterogeneousVolumesPreshadingVar =
+    cvar::Var("render.heterogeneous_volumes.preshading", 0)
+        .Help("Evaluates the material into a canonical preshaded volume before rendering the "
+              "result (UE r.HeterogeneousVolumes.Preshading).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesPreshadingClodVar =
+    cvar::Var("render.heterogeneous_volumes.preshading.clod", 1)
+        .Help("Preshading resolution: 1 divides the volume resolution by the continuous level of "
+              "detail factor, 2 uses the lighting cache resolution, otherwise the volume "
+              "resolution (UE r.HeterogeneousVolumes.Preshading.CLOD).");
+
+constinit CVar<int32> HeterogeneousVolumesPreshadingPixelFormatVar =
+    cvar::Var("render.heterogeneous_volumes.preshading.pixel_format", 2)
+        .Help(
+            "Pixel format of the preshaded volumes: 0 R16Float, 1 or 2 R11G11B10Float, 3 "
+            "RGBA16Float; other values use 2 (UE r.HeterogeneousVolumes.Preshading.PixelFormat).");
+
+constinit CVar<int32> HeterogeneousVolumesVolumeResolutionXVar =
+    cvar::Var("render.heterogeneous_volumes.volume_resolution.x", 0)
+        .Help("Overrides the preshading and lighting volume resolution in X; 0 uses the volume "
+              "resolution (UE r.HeterogeneousVolumes.VolumeResolution.X).");
+
+constinit CVar<int32> HeterogeneousVolumesVolumeResolutionYVar =
+    cvar::Var("render.heterogeneous_volumes.volume_resolution.y", 0)
+        .Help("Overrides the preshading and lighting volume resolution in Y; 0 uses the volume "
+              "resolution (UE r.HeterogeneousVolumes.VolumeResolution.Y).");
+
+constinit CVar<int32> HeterogeneousVolumesVolumeResolutionZVar =
+    cvar::Var("render.heterogeneous_volumes.volume_resolution.z", 0)
+        .Help("Overrides the preshading and lighting volume resolution in Z; 0 uses the volume "
+              "resolution (UE r.HeterogeneousVolumes.VolumeResolution.Z).");
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1409,7 +1442,13 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::HeterogeneousVolumesRefractionTransmittanceThresholdVar,
         renderer_settings_detail::HeterogeneousVolumesShadowsCameraDownsampleFactorVar,
         renderer_settings_detail::HeterogeneousVolumesShadowsUseCameraSceneDepthVar,
-        renderer_settings_detail::HeterogeneousVolumesSupportOverlappingVolumesVar);
+        renderer_settings_detail::HeterogeneousVolumesSupportOverlappingVolumesVar,
+        renderer_settings_detail::HeterogeneousVolumesPreshadingVar,
+        renderer_settings_detail::HeterogeneousVolumesPreshadingClodVar,
+        renderer_settings_detail::HeterogeneousVolumesPreshadingPixelFormatVar,
+        renderer_settings_detail::HeterogeneousVolumesVolumeResolutionXVar,
+        renderer_settings_detail::HeterogeneousVolumesVolumeResolutionYVar,
+        renderer_settings_detail::HeterogeneousVolumesVolumeResolutionZVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -1516,6 +1555,12 @@ HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
         HeterogeneousVolumesShadowsUseCameraSceneDepthVar.Get() != 0;
     settings.supportOverlappingVolumes =
         HeterogeneousVolumesSupportOverlappingVolumesVar.Get() != 0;
+    settings.preshading = HeterogeneousVolumesPreshadingVar.Get() != 0;
+    settings.preshadingClod = HeterogeneousVolumesPreshadingClodVar.Get();
+    settings.preshadingPixelFormat = HeterogeneousVolumesPreshadingPixelFormatVar.Get();
+    settings.volumeResolutionOverride = IntVec3(HeterogeneousVolumesVolumeResolutionXVar.Get(),
+                                                HeterogeneousVolumesVolumeResolutionYVar.Get(),
+                                                HeterogeneousVolumesVolumeResolutionZVar.Get());
     return settings;
 }
 

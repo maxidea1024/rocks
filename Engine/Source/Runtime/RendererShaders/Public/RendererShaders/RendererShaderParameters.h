@@ -837,6 +837,12 @@ struct alignas(16) MeshPassParameters {
     // 맵과 같은 소비처가 버퍼 view slot 7(HeterogeneousVolumeShadowAvsmName)로 읽는다(AVSM 맵이
     // 없는 view는 원소 넷 0).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeShadowAvsm;
+    // 이종 볼륨 preshading의 구운 소멸·발광·albedo(Renderer 47.5f절 HV7a — 3D, 굽기 형식, mip 하나,
+    // 짝 샘플러 bilinear clamp)다. preshaded 조명 캐시·단일 산란 엔진 CS만 읽는다(이종 볼륨 pass의
+    // 다른 CS에는 1×1×1 빈 볼륨을 묶는다).
+    GraphTextureParameter<shader::ShaderTexture3D<>> heterogeneousVolumePreshadedExtinction;
+    GraphTextureParameter<shader::ShaderTexture3D<>> heterogeneousVolumePreshadedEmission;
+    GraphTextureParameter<shader::ShaderTexture3D<>> heterogeneousVolumePreshadedAlbedo;
     // 반투명 위 이종 볼륨 휘도(47.5e절 HV6c1 — 업샘플 뒤 휘도 타깃, rgb 휘도 × 노출 전 배율·a
     // 투과율, 짝 샘플러 bilinear clamp)다. 반투명 pass만 묶고 Fog 상수
     // heterogeneousVolumeOnTranslucent.y가 0이면 읽지 않는다(그리지 않은 view는 1×1 검정).
