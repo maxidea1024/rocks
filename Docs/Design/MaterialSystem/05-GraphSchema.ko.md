@@ -159,7 +159,12 @@
   - PostProcess·LightFunction·UserInterface는 Unlit 고정, DeferredDecal은 DefaultLit 고정.
   - Surface·Volume은 preset 하나면 그 원소, `FromMaterialExpression`이면 `graphModels`(비면 DefaultLit — UE `RebuildShadingModelField`, `Material.cpp:5795–5820`).
 - `graphModels`의 출처:
-  - 번역: 표면을 번역한 뒤 실제로 나온 shading model 집합이다. 표면 번역 전(문맥 뿌리·출력 핀 결과)에는 넓게 판정한다: traits가 집합을 정하면(고전 preset, Surface 미연결) 그 집합, 아니면 lit 모델 전부 또는 Unlit 하나 가운데 하나라도 활성이면 활성이다. 표면을 번역한 뒤 실제 집합으로 다시 판정해 비활성이 된 결과를 버리고 연결이면 V5 경고다. Surface + Unlit BSDF면 AO가 비활성인 것도 이 재판정으로 맞는다(개정 147 — 순서를 바꾸지 않는다).
+  - 번역: 표면을 번역한 뒤 실제로 나온 shading model 집합이다. 픽셀 문맥은 집합을 정한 뒤 그 집합에서 활성인 핀만 번역한다(UE는 활성 속성만 컴파일하므로 비활성 핀 아래 노드는 진단도, 텍스처·파라미터 사용도 없다 — 개정 148):
+    1. 집합을 정하는 핀을 먼저 번역한다: `Surface`, Surface 미연결이면 활성 `ShadingModel` 핀(속성 집합이면 `Attributes` 전체).
+    2. Surface 미연결 고전 핀 모드면 `ShadingModel` 핀이 닿는 상수로 고전 집합을 정하고(`MaterialShadingModelsForDomain`), 그 집합에서 활성인 고전 핀과 `Opacity`(고전 기록이 읽는다)를 번역한다.
+    3. 표면을 번역해 실제 집합을 정한다.
+    4. 그 집합에서 활성인 출력 슬롯(AO·Refraction·Opacity·OpacityMask·PDO·SurfaceThickness 등)만 번역해 결과를 낸다. 비활성 핀 연결은 V5 경고다(Surface + Unlit BSDF의 AO). 표면 결과(Surface·Normal·Opacity 진입점)는 슬롯 결과 뒤에 낸다(결과 순서는 그대로).
+    - 정점 문맥(WPO 등)은 shading model에 기대지 않아 집합 없이 판정한다. 집합을 정하기 전 판정(위쪽 오류로 집합을 못 정한 때)은 넓은 판정이다: traits가 집합을 정하면(고전 preset, Surface 미연결) 그 집합, 아니면 lit 모델 전부 또는 Unlit 하나 가운데 하나라도 활성이면 활성이다.
   - 편집기: 마지막 번역 결과의 집합이다. 첫 번역 전에는 `Result<MaterialShadingModelSet> MaterialGraphShadingModels(const nodegraph::GraphDocument&, Name shadingModelType, Allocator& scratch)`가 문서 안(접은 그래프 포함) `ShadingModel` 노드 값을 모은다(UE `RebuildShadingModelField`와 같은 방식, `MSM_NUM` 밖 값은 건너뛴다). 함수 호출이 부르는 함수 그래프는 다른 에셋이라 부르는 쪽이 함수마다 불러 합친다. 속성 바이트가 깨졌으면 CorruptData다.
 - `bool IsMaterialOutputPinVisible(MaterialOutputPin, const MaterialOutputPinState&)` — UE `IsVisiblePin`(숨은 변환 켬 고정):
   - `useMaterialAttributes`면 `Attributes`·`Surface`만.
@@ -175,16 +180,16 @@
 - 편집기(Strata MaterialEditor)는 보이지 않는 핀을 숨기고, 비활성 핀을 흐리게 그리고, 표시 이름·툴팁·값 상자 여부를 이 테이블·함수로 얻는다(화면 결정은 Strata 스펙).
 
 **번역(6장 IR — 6.10절·6.12절 개정).**
-- `useMaterialAttributes`가 아니고 `Surface`가 연결되지 않았으면 결과 노드의 고전 핀이 "뿌리에 바로 이어진 고전 preset"이다(UE Blendable 숨은 변환 — `SubstrateTranslatorCommon.cpp:1579–1593`, 이 경우 UE는 고전 머티리얼로 컴파일한다). 값 소스는 결과 노드 핀이다: 연결되면 그 값, 아니면 핀 기본값(작성자가 바꾼 값 포함, 값 편집이 "아니오"인 핀은 UE 기본값). 변환은 속성 집합 숨은 변환과 같은 `ClassicSurfaceFromAttributes`이고 shading model은 위 `MaterialShadingModelsForDomain`이다(`FromMaterialExpression`이면 `ShadingModel` 핀, 연결이 없으면 DefaultLit). 비활성 고전 핀의 연결은 V5 경고이고 값은 버린다(UE는 비활성 속성을 컴파일하지 않는다).
+- `useMaterialAttributes`가 아니고 `Surface`가 연결되지 않았으면 결과 노드의 고전 핀이 "뿌리에 바로 이어진 고전 preset"이다(UE Blendable 숨은 변환 — `SubstrateTranslatorCommon.cpp:1579–1593`, 이 경우 UE는 고전 머티리얼로 컴파일한다). 값 소스는 결과 노드 핀이다: 연결되면 그 값, 아니면 핀 기본값(작성자가 바꾼 값 포함, 값 편집이 "아니오"인 핀은 UE 기본값). 변환은 영역마다 UE `CompileFrontMaterial`(`HLSLMaterialTranslator.cpp:1541–1600`)과 같다: Surface·DeferredDecal은 속성 집합 숨은 변환과 같은 고전 legacy 변환(`ClassicSurfaceFromAttributes`와 같은 기록), PostProcess·LightFunction·UserInterface는 영역 Unlit 표면(`SurfacePostProcess`·`SurfaceLightFunction`·`SurfaceUserInterface`와 같은 기록 — UI Additive의 emissive × saturate(opacity) 포함), Volume은 `SurfaceVolumetricFogCloud`와 같은 기록(Albedo = BaseColor, Extinction = SubsurfaceColor, Emissive, AO, shading model이 Unlit 하나면 emissive만)이다(개정 148). 영역 표면 변환의 연결 없는 활성 핀은 작성자가 값을 정했을 때만 그 값이고 아니면 노드 기본값이다(UE `CompileWithDefaultFloatN`의 루트 입력 UseConstant — Extinction 기본 0, 결과 노드 핀 기본 1이 아니다). shading model은 위 `MaterialShadingModelsForDomain`이다(`FromMaterialExpression`이면 `ShadingModel` 핀, 연결이 없으면 DefaultLit). 비활성 고전 핀의 연결은 V5 경고이고 값은 버린다(UE는 비활성 속성을 컴파일하지 않는다). Renderer 번호표에 없는 preset(`PreintegratedSkin` — Renderer 14.2절이 SubsurfaceProfile로 대신)은 이 숨은 변환에서도 InvalidProperty "Shading model is not supported: PreintegratedSkin"이다(`SurfaceFromShadingModel`·속성 집합 변환과 같은 규칙, 조용히 DefaultLit로 바꾸지 않는다 — 개정 148).
   - **Normal.** 연결이 없으면 traits `tangentSpaceNormal`일 때만 핀 값(기본 (0, 0, 1))이다. 아니면 칸을 비워 정점 노멀을 쓴다(UE `Material.cpp:7246–7251` — 상수 기본값의 월드 공간 노멀은 VertexNormal). tangent 공간의 기본 축((0, 0, 1) Normal·(1, 0, 0) Tangent) 상수는 변환하면 정점 기저와 같으므로 정점 기저를 그대로 쓴다(같은 결과, 변환 식을 만들지 않는다 — 개정 147).
   - **비활성 핀 값.** 비활성 고전 핀은 연결도 핀 값도 쓰지 않고 UE 속성 기본값이다(UE는 비활성 속성을 컴파일하지 않고 기본 식을 쓴다 — TwoSidedFoliage의 SubsurfaceColor 0 포함).
   - **진단 문구.** 비활성 핀 V5는 "Output pin is not used by this domain, blend mode and shading model; it is ignored", Surface 연결 때의 고전 핀은 "Output pin is not used when the Surface input is connected; it is ignored"다.
   - **연결 비트.** 표면 기록의 `connected` 비트는 결과 노드 핀에 실제로 이어진 것만 켠다(기본값으로 채운 칸은 끈다). DeferredDecal 쓰기 마스크가 이 비트를 쓴다(UE `DecalRenderingCommon.cpp:128–129` — 연결된 속성만 쓴다).
-  - **Volume.** SubsurfaceColor(extinction)는 saturate하지 않는다(UE MD_Volume은 extinction 범위를 자르지 않는다 — 지금 `VolumetricFogCloud` 종류만 원본 값을 두는 내보내기를 Volume 영역 고전 기록에도 적용한다).
+  - **Volume.** SubsurfaceColor(extinction)는 saturate하지 않는다(UE MD_Volume은 extinction 범위를 자르지 않는다 — 숨은 변환이 `VolumetricFogCloud` 기록이라 그 내보내기 규칙을 그대로 따른다, 개정 148).
 - `Surface`가 연결되면 지금과 같다(BSDF 트리). 그때 고전 핀(BaseColor·Metallic·Specular·Roughness·Anisotropy·EmissiveColor·Normal·Tangent·SubsurfaceColor·CustomData0·1·ShadingModel)의 연결은 V5 경고다.
 - `useMaterialAttributes`면 `Surface` 핀이 연결됐을 때 그 표면을 쓴다(UE `CompilePropertyEx`는 FrontMaterial만 루트 핀에서 읽는다 — `Material.cpp:7217, 7243`). 아니면 지금처럼 속성 FrontMaterial 칸, 그것도 없으면 고전 변환이다. 개별 고전 핀은 V5 경고(숨김)다.
   - **편차(속성 FrontMaterial 칸).** UE는 속성 집합의 FrontMaterial 칸을 루트에서 읽지 않는다. Rocks는 그 칸을 계속 읽는다(교환이 UE Substrate 속성 그래프를 그 칸으로 들인다 — MD1). `Surface` 핀이 연결되면 핀이 이긴다.
-- 영역은 고전 preset 기록이 모든 영역에 맞는 규칙(6장 IR Surface `UsageFitsDomain`)을 따른다: LightFunction·PostProcess·UserInterface는 Emissive(PostProcess는 알파 출력이면 Opacity도), Volume은 BaseColor = albedo·SubsurfaceColor = extinction·Emissive·AO(UE MD_Volume 고전 갈래), DeferredDecal은 블렌드 모드별 고전 속성이다. 내보내기가 이 대응을 갖지 않으면 MS11b에서 채운다.
+- 영역별 핀: LightFunction·PostProcess·UserInterface는 Emissive(PostProcess는 알파 출력이면 Opacity도, UserInterface는 반투명 블렌드면 Opacity도), Volume은 BaseColor = albedo·SubsurfaceColor = extinction·Emissive·AO(UE MD_Volume 고전 갈래), DeferredDecal은 블렌드 모드별 고전 속성이다. 기록 쓰임은 위 영역별 변환이 정한다(6장 IR Surface `UsageFitsDomain`).
 - 기존 에셋은 그대로 열리고 같은 결과를 낸다: 이미 `Surface`가 연결된 그래프는 위 둘째 규칙이다. `Surface`도 고전 핀도 연결되지 않은 그래프는 지금 기본 표면 대신 고전 기본값(DefaultLit·BaseColor 0)으로 바뀐다(UE와 같다 — 새 머티리얼의 검은 표면).
   - 번역 결과가 바뀌므로 `MaterialTranslationNuggetId` 버전 Guid(`MaterialTranslationKey.h`)를 올린다. Surface 연결이 없는 golden·fixture(`MaterialSource_DefaultSurface.txt` 등)를 새 결과로 갱신하고 TestContent를 재쿠킹한다.
 - 새 머티리얼 기본 그래프는 이미 결과 노드 하나다(`MaterialGraphSchema::CreateDefaultNodes` — UE `CreateDefaultNodes`).
