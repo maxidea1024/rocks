@@ -1,6 +1,6 @@
 ## 44. 툴바·아웃라이너·상태바 마감(UD 상세 설계)
 
-상태: 개정 2(2026-12-19 — 리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 3(2026-12-19 — 44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19, UE 5.8 스크린샷과 함께)가 범위를 정했다.
 
@@ -145,6 +145,34 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 
 단계마다 구현 전에 덧붙인다(UD1부터). UD2 세부에는 숨긴 Actor를 Outliner에서 고를 때의 gizmo·선택 표시를 UE 동작으로 확인해 적는다.
 
+#### 44.4.1 UD1 세부(개정 3)
+
+**1. 칸별 스타일(UI 툴킷 — STD267).**
+- `ToolBarBlock`에 `styleName`(복제해 쥔 문자열, 비면 툴바 스타일)을 더한다. `ToolBarBuilder::SetNextBlockStyle(StringView)`는 다음에 더하는 블록 하나에 이름을 준다(버튼·토글·콤보·위젯 — 구분선은 받지 않고 이름을 그대로 다음 블록에 넘긴다, UE 구분선은 툴바 스타일).
+- `ToolBar`는 칸마다 쓰는 스타일을 칸 정보(`BlockCell`)에 쥔다. 이름이 있으면 활성 스타일 집합에서 `ToolBarStyle`을 찾는다. 못 찾으면 블록 번호·이름을 적은 Warning 한 번(같은 이름은 다음 스타일 바뀜까지 다시 남기지 않는다) 뒤 툴바 스타일로 짓는다.
+- 칸 스타일에서 읽는 것: 단추 스타일·토글 스타일·콤보 스타일, 칸 여백(버튼 `buttonPadding` 좌우, 콤보 `comboButtonPadding`), 아이콘 크기·여백, 라벨 스타일·여백, 라벨 보임(`showLabels` — 툴바의 라벨 보임 덮어쓰기가 있으면 그것이 먼저다, UE `bShowLabels`·`LabelVisibility` 순서). 넘침 메뉴 항목은 칸 스타일을 쓰지 않는다(UE 메뉴 항목과 같다).
+- `ApplyStyles`는 툴바 스타일과 함께 칸 이름도 다시 찾고, 어느 하나라도 바뀌면 다음 프레임에 그 블록들을 다시 짓는다(테마·밀도 바뀜 — 명시 스타일 툴바도 칸 이름은 다시 찾는다).
+- 메뉴 등록부: `MenuEntryDesc::styleName`(Action·Command·SubMenu, 비면 없음)을 툴바 채우기가 `SetNextBlockStyle`로 넘긴다. 메뉴 채우기는 무시한다.
+- SubMenu 항목의 `action.canExecute`를 툴바 콤보 켜짐에 쓴다(Play Options가 Tryout 중에 꺼진다 — UE `CanShowNonPlayWorldOnlyActions`). 지금은 SubMenu가 icon·toolTip만 쓴다.
+
+**2. 파생 테마 색(UI 툴킷 — STD268).** `ColorRef`에 `saturationScale`·`valueScale`(기본 1)을 더하고 `static Result<ColorRef> FromThemeScaled(ThemeSlot, float saturationScale, float valueScale)`를 둔다. 배율이 유한하지 않거나 음수면 InvalidArgument다. `Resolve`는 테마 색(선형)을 HSV로 바꿔 채도·명도에 배율을 곱하고 0..1로 자른 뒤 되돌린다(UE `LinearRGBToHSV` → `HSVToLinearRGB`, 알파 그대로). 배율이 둘 다 1이면 지금과 같은 값이다.
+
+**3. backplate 스타일 여섯(에디터 스타일 집합 — STD268).** `AddEditorStyles`에 `Toolbar.BackplateLeft`·`LeftPlay`·`Center`·`CenterStop`·`Right`·`RightCombo`를 `ToolBarStyle`로 등록한다. 바탕은 `SlimToolBar`를 복사해 아래만 바꾼다(44.1 값):
+- 단추 네 상태 바탕: `Dropdown` 둥근 상자, 모서리(왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래) Left (4, 0, 0, 4) · Center 0 · Right (0, 4, 4, 0).
+- 단추 여백: Left (8, 2, 6, 2), Center (2, 2, 6, 2), Right (2, 2, 8, 2), RightCombo (7, 2, 6, 2). 칸 여백(`buttonPadding`): Left (10, 0, 0, 0), Center·Right 0(Right의 칸 오른쪽 4는 UE 값 (0, 0, 4, 0)).
+- LeftPlay·CenterStop 전경: normal `AccentGreen`·`AccentRed`, hovered `FromThemeScaled(·, 0.5, 1)`, pressed `FromThemeScaled(·, 1, 0.5)`. disabled는 SlimToolBar 값.
+- RightCombo: 콤보 단추 바탕은 Right 모서리, 콤보 칸 여백 (1, 0, 8, 0), 아래 화살표는 새 SVG `Common/EllipsisVerticalNarrow`(6×24, 자체 제작 — 세로 점 셋), 화살표 여백 (1, 0, 2, 0).
+- 구분선 여백 값은 스타일에 적어 두되 쓰이지 않는다(1 — UE와 같다).
+
+**4. 플레이 묶음(EditorFramework `ShellToolBar` — STD269).**
+- 항목 스타일: Play → `LeftPlay`, Resume·Pause → `Left`, Skip → `Center`, Stop → `CenterStop`, 새 SubMenu "PlayOptions"(라벨 "Play Options", 툴팁 "Change Play Mode and Play Settings", 아이콘 없음 — 라벨은 툴바가 숨기므로 화살표만 보인다) → `RightCombo`.
+- Play Options 메뉴(새 메뉴 `Strata.MainToolBar.PlayOptions`): 묶음 "Modes"(머리글 "Modes")의 "Selected Viewport"(툴팁 "Play this level in the active level editor viewport", 누르면 Play 명령, 라디오 체크 — 지금은 모드가 하나라 늘 켜짐), 묶음 "Tip"(구분선 + UE 안내 글 위젯 — 폭 300에서 줄바꿈, 흐린 글자). 켜짐은 Tryout 세션이 없을 때다.
+- 문구는 Loc 키 `Strata.ToolBar.*`로 둔다.
+
+**5. 겹침 아이콘(UI 툴킷 — STD270).** `MenuAction`에 `overlayIcon`(VectorImageKey)과 `overlayColor`(ColorRef, 기본 전경)를 더한다. 툴바 단추·콤보와 메뉴 항목(넘침 메뉴 포함)이 아이콘 위에 같은 크기·같은 자리로 겹쳐 그린다. Add 콤보는 바탕 `MainToolbar/PlaceActorsBase`(20×20, 오른쪽 아래 9–20 비움)와 겹침 `MainToolbar/ToolBadgePlus`(오른쪽 아래 더하기, `AccentGreen`)를 쓴다. 두 SVG는 UE 치수만 기준으로 직접 그린다.
+
+**6. 확인.** snapshot 주 툴바를 4배로 잘라 UE 5.8 스크린샷과 나란히 본다: 바탕판 모서리·높이, Play 초록·Stop 빨강, 칸 사이 틈(Left 앞 10), ⋮ 화살표, Add 겹침, 잠금·잠금 해제 16픽셀 구분.
+
 ### 44.5 시험
 
 - EditorTests:
@@ -187,3 +215,4 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 |---|---|---|
 | 1 | 2026-12-19 | 초안: 사용자 보고 여섯(툴바 디테일, 플레이 묶음, 잠금 해제 아이콘, 아웃라이너 부가 열, 상태바 두께, 에셋 에디터 Dock in Layout), UE 5.8 확인 사실(AssetEditorToolbar·backplate·StyleNameOverride·PIECombo·Add overlay·Gutter·Unsaved·Pinned), 상태바·Dock in Layout, 결정 STD267–STD274, 단계 UD1–UD3, 렌더 요청 SP-RN3 |
 | 2 | 2026-12-19 | 리뷰 반영: Dock in Layout은 UE nomad 탭 규칙(주 창에 붙고 주 창이 앞으로 — STD274를 UE 흐름으로 바꿈), 숨김 렌더 경로(`ShouldRender`), 상태바 구획 틈 2픽셀·단추마다 구획·`SConsoleInputBox`, Play Options 실제 메뉴(바로 시작·안내 글·Spawn player at·Multiplayer·play 중 꺼짐), 화살표 경로, 자식 = 부착 Actor·폴더 행 규칙, Add SVG는 치수 기준만, STD267 읽는 칸·구분선 제외·테마 다시 찾기, `ColorRef` 파생 색, dirty 없는 기록 선행, 숨김 수명·Tryout 제외, 숨기기 명령 STD275, Cmd 입력 문맥·STD39 개정, `HeaderRow` 아이콘 머리, 고칠 문서·시험 보강 |
+| 3 | 2026-12-19 | 44.4.1 UD1 세부: `ToolBarBlock::styleName`·`SetNextBlockStyle`·칸 스타일 찾기(Warning·테마 바뀜 다시 찾기), SubMenu 켜짐, `ColorRef::FromThemeScaled`(InvalidArgument·0..1 자름 — UI 세션 의견), backplate 여섯 값, Play Options 메뉴(Selected Viewport·안내 글), `MenuAction::overlayIcon`·`overlayColor`, 확인 방법 |
