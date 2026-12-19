@@ -32,6 +32,7 @@
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
+#include <Renderer/SparseVolumeTextureStreaming.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SimpleElementVertices.h>
@@ -558,6 +559,22 @@ public:
         return sparseVolumeTexturesEnabled_;
     }
 
+    // sparse volume texture 스트리밍 관리자다(48.9절 3 — 표에 넣은 SVT를 Track하고 packet 요청을
+    // 받는다. RendererGpu가 GPU 자원을 만들 때 Activate하고 렌더러 프레임마다 Update한다).
+    SparseVolumeTextureStreaming& SparseVolumeTextureStreamingManager() noexcept {
+        return sparseVolumeTextureStreaming_;
+    }
+
+    const SparseVolumeTextureStreaming& SparseVolumeTextureStreamingManager() const noexcept {
+        return sparseVolumeTextureStreaming_;
+    }
+
+    // 스트리밍 설정을 준다(48.9절 9 — 호스트가 RendererLaneScenes로 준다).
+    void SetSparseVolumeTextureStreamingSettings(
+        const SparseVolumeTextureStreamingSettings& settings) noexcept {
+        sparseVolumeTextureStreaming_.SetSettings(settings);
+    }
+
     // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
     // 판정·텍스처 상태 hook; null이면 문맥 없음, 모든 머티리얼이 Wait). 바뀐 판정은 다음
     // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
@@ -726,7 +743,10 @@ private:
     // 위반은 그 change만 무시한다(Error 로그, materialContractViolations_). 오류: 할당 실패.
     Result<void> AddAndUpdateSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
     void RemoveSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
-    Result<void> AddSparseVolumeTextures(const SceneChangeList& changes) noexcept;
+    // SVT를 표에 넣고 스트리밍 관리자에 Track한다(48.8절 2·48.9절 3). consumed는 처리한 추가 수다
+    // (그 소스는 관리자가 갖거나 여기서 놓았다 — 남은 추가의 소스는 ApplyFrame이 놓는다). 오류:
+    // 할당 실패.
+    Result<void> AddSparseVolumeTextures(const SceneChangeList& changes, usize& consumed) noexcept;
     void RemoveSparseVolumeTextures(const SceneChangeList& changes) noexcept;
     // 바뀐 머티리얼을 쓰는 모든 장면 행을 다시 만들고 바뀐 목록을 비운다.
     void ApplyMaterialChanges() noexcept;
@@ -788,6 +808,8 @@ private:
     bool sparseVolumeTexturesEnabled_ = true;
     RenderMaterialTable materials_;
     RenderSparseVolumeTextureTable sparseVolumeTextures_;
+    // 표 행을 가리키므로 표 뒤에 두어 먼저 지운다(소멸자가 진행 읽기를 기다리고 소스를 놓는다).
+    SparseVolumeTextureStreaming sparseVolumeTextureStreaming_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
     // scenes_와 같은 번호의 GPU Scene이다.

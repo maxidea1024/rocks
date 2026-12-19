@@ -111,6 +111,12 @@ public:
                          Span<const uint8> root, Span<const uint8> streamable,
                          uint32 tile) noexcept;
 
+    // AddTile과 같되 바이트를 bytes에서 읽는다. bytes는 tile layout offset 기준 bytesOffset부터의
+    // 바이트다(root tile은 root, 그 밖은 streamable 기준 — 스트리밍 읽기 버퍼 하나가 연속 tile
+    // 범위를 담는다, 48.9절 7). 오류는 AddTile과 같다(범위 밖 바이트는 CorruptData).
+    Result<void> AddTileAt(uint32 slotCoord, const graphics::SparseVolumeTextureFrameView& frame,
+                           uint32 tile, Span<const uint8> bytes, uint64 bytesOffset) noexcept;
+
     // 끝 0 word와 4 byte 채움을 붙인다(한 번). 오류: 할당 실패.
     Result<void> Finish() noexcept;
 

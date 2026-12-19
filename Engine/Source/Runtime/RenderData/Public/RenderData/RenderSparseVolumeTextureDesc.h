@@ -5,6 +5,7 @@
 #include <Core/Math/Vector4.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderSparseVolumeTextureStream.h>
 
 // sparse volume texture(SVT) 기술이다(Docs/Design/Renderer 48.8절 2 — UE FStreamingManager::
 // AddInternal의 입력). 게임 lane(다리 층)이 SVT 에셋의 프레임 쿠킹 데이터를 이 중립 desc로 넘기고
@@ -72,6 +73,16 @@ struct RenderSparseVolumeTextureDesc {
     RenderSparseVolumeTextureResidency residency = RenderSparseVolumeTextureResidency::RootOnly;
     // 프레임들이다(1개 이상).
     Span<const RenderSparseVolumeTextureFrameDesc> frames;
+    // root 밖 tile 바이트 소스다(48.9절 1). RootOnly에서 streamableBytes가 0이 아닌 프레임이 있으면
+    // 필수이고, AllMips에서는 null이어야 한다. 렌더러가 OnRendererReleased를 부를 때까지
+    // 산다(추가가 거부돼도 부른다).
+    RenderSparseVolumeTextureStreamSource* streamSource = nullptr;
+    // 미리 받기 값이다(UE NumberOfPrefetchFrames·PrefetchPercentageStepSize·PrefetchPercentageBias
+    // —
+    // %, 48.9절 6).
+    int32 prefetchFrameCount = 3;
+    float prefetchPercentageStepSize = 20.0f;
+    float prefetchPercentageBias = 20.0f;
 };
 
 struct RenderSparseVolumeTextureAdd {

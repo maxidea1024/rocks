@@ -241,3 +241,11 @@ UE 대응: StreamingManager.cpp:258–552(갱신 순서)·:896–1132(요청 합
     - Renderer 단위(가짜 소스 — complete를 시험이 명시로 낸다, sleep 없음): 할당자(초기 순서·null slot·잠금·LRU — 오래된 갱신 먼저·같은 갱신이면 아래 mip 먼저·같은 갱신 재사용 금지·Free 맨 앞·가득 참), instance(창·감김 거리·감김 평균·프레임 속도 추정·방향·blocking·지우기), 미리 받기 mip 비율 식(UE 값), 대역 제한(예산 mip 소수부 식), 거르기(소수 page 수·우선순위 범위·request_size 끊기·max_pending 자르기·정렬), IO 내기·쫓아내기(용량 넘침 → 오래된 tile이 쫓겨나고 page table이 부모를 가리킴, 범위 전체가 쫓겨나면 Cancel), FIFO 준비(뒤 칸이 먼저 끝나도 앞 칸까지 기다림), 실패(CorruptData → failedTiles·Warning 한 번, IO 오류 재시도 3번), blocking(같은 갱신에 resident — 소스가 Read 안에서 complete), 제거 중 진행 읽기(complete 뒤에 OnRendererReleased), 48.5 (d) 전부.
     - WorldIntegration 단위(SVT3b): 메모리 패키지 SVT 에셋 → Acquire → 추가 packet(배열 span·소스) → Release → 제거, StreamedBulk 소스의 손상 블록 → CorruptData.
     - Sandbox GPU(묶음 끝): RootOnly SVT(메모리 소스)에 mip 0 요청 → 정해진 갱신 수 뒤 page table·tile 텍스처 readback이 CPU 기대값과 같음, 용량을 줄인 SVT에서 프레임을 바꿔 요청 → 쫓겨난 page가 부모 tile을 가리킴.
+12. **구현 정정(SVT3a).**
+    - 관리자 API는 행 수명과 GPU 수명을 나눈다: `Track(row)`(표에 넣은 뒤 — 소스를 받는다)·`Untrack(index)`(표에서 빼기 전 — 3의 제거), `Activate(index, tileTextureTiles, out)`(GPU 자원을 만들 때 — 3의 추가)·`Deactivate(index, revision)`(GPU 자원을 놓을 때 — revision이 지금 행과 다르면 무동작). 만들기 실패·unavailable SVT는 Track된 채 비활성이고, 비활성 SVT의 요청은 instance만 갱신하고 거르기에서 빠진다(8의 Remove 대신).
+    - 출력은 SVT마다 `SparseVolumeTextureGpuUpdate`(Finish한 올리기 묶음, page table 갱신 word 쌍, (프레임, mip, 첫 쌍, 쌍 수) dispatch 목록)다. SVT2 만들기도 `Activate` 출력을 같은 기록 함수(`RecordSparseVolumeTextureGpuUpdate`)로 넣는다.
+    - 소스 수명: `ApplyFrame`이 SVT 추가를 처리하기 전에 실패하면 남은 추가의 소스를 그 자리에서 놓는다. 표 추가나 Track이 거부되면 바로 놓는다. 관리자 소멸(렌더러 소멸 — `RendererGpu::Close`가 아니다)이 진행 읽기를 Cancel하고 complete를 기다린 뒤 모든 소스를 놓는다.
+    - 완료 통지 순서: 오류를 두고 event를 켠 뒤 `completed`를 마지막으로 발행한다(Signal은 잠금을 푼 뒤에도 event를 건드린다). 렌더 lane은 `completed`를 본 뒤에야 칸을 다시 쓰고, 기다릴 때는 event 뒤 `completed`를 spin으로 확인한다. Cancel은 렌더 lane이 complete를 보기 전까지 오므로 complete와 겹치거나 뒤에 올 수 있다(소스는 무동작으로 받는다).
+    - `empty_physical_tile_textures`는 렌더 lane이 CVar를 되돌릴 수 없으므로 0 → 1로 바뀐 다음 갱신에서 한 번이다(다시 하려면 0으로 뒀다가 1). 설정은 `SparseVolumeTextureStreamingSettings`(가벼운 헤더) 하나로 `SceneFrameSettings`에 싣는다. SVT2의 `render.sparse_volume_texture`도 이제 등록 목록에 있다(빠져 있었다).
+    - SVT가 없거나 꺼졌거나 CS가 없어도 `PrepareSparseVolumeTextures`가 갱신을 부른다(제거한 SVT의 소스를 진행 읽기가 끝나면 놓는다).
+    - 설치는 그 읽기를 기다리는 tile(진행 칸 = 이 칸)만 하고, 할당 실패로 설치하지 못한 tile은 놓는다(다음 요청이 다시 낸다).

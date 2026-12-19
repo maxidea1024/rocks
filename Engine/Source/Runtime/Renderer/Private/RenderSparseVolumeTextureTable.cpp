@@ -48,6 +48,8 @@ MakeDescFrameView(const RenderSparseVolumeTextureDesc& desc,
 Result<void> ValidateDesc(const RenderSparseVolumeTextureDesc& desc) noexcept {
     if (desc.frames.IsEmpty() || desc.volumeResolution.x < 1 || desc.volumeResolution.y < 1 ||
         desc.volumeResolution.z < 1 || !math::IsFinite(desc.streamingPoolSizeFactor) ||
+        !math::IsFinite(desc.prefetchPercentageStepSize) ||
+        !math::IsFinite(desc.prefetchPercentageBias) || desc.prefetchFrameCount < 0 ||
         !IsValidSvtFormat(desc.formatA) || !IsValidSvtFormat(desc.formatB) ||
         (desc.formatA == graphics::PixelFormat::Unknown &&
          desc.formatB == graphics::PixelFormat::Unknown)) {
@@ -55,7 +57,15 @@ Result<void> ValidateDesc(const RenderSparseVolumeTextureDesc& desc) noexcept {
     }
 
     const bool allMips = desc.residency == RenderSparseVolumeTextureResidency::AllMips;
+    if (allMips && desc.streamSource != nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (const RenderSparseVolumeTextureFrameDesc& frame : desc.frames) {
+        if (!allMips && frame.streamableBytes > 0 && desc.streamSource == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         // mip 수 상한은 view 검사도 보지만 고정 배열에 풀기 전에 막는다.
         if (frame.mips.Size() > usize(graphics::SparseVolumeMaxMipCount)) {
             return Result<void>::Failure(ErrorCode::CorruptData);
@@ -230,6 +240,10 @@ RenderSparseVolumeTextureTable::Add(RenderSparseVolumeTextureId id,
     row.fallbackA = desc.fallbackA;
     row.fallbackB = desc.fallbackB;
     row.streamingPoolSizeFactor = desc.streamingPoolSizeFactor;
+    row.prefetchFrameCount = desc.prefetchFrameCount;
+    row.prefetchPercentageStepSize = desc.prefetchPercentageStepSize;
+    row.prefetchPercentageBias = desc.prefetchPercentageBias;
+    row.streamSource = desc.streamSource;
     row.residency = desc.residency;
     if (auto reserved = row.frames.TryReserve(desc.frames.Size()); !reserved) {
         return reserved;

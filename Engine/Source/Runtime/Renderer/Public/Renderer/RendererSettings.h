@@ -10,6 +10,7 @@
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLightTimeSlice.h>
+#include <Renderer/SparseVolumeTextureStreamingSettings.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricFogGrid.h>
@@ -116,6 +117,12 @@ ROCKS_RENDERER_API uint32 MaxAnisotropySetting() noexcept;
 // r.SparseVolumeTexture). 게임 lane에서 읽어 RendererLaneScenes::SetSparseVolumeTexturesEnabled에
 // 준다.
 ROCKS_RENDERER_API bool SparseVolumeTextureSetting() noexcept;
+
+// 설정 render.sparse_volume_texture.streaming.* 값이다(Renderer 48.9절 9 — UE
+// r.SparseVolumeTexture.Streaming.*). 게임 lane에서 읽어
+// RendererLaneScenes::SetSparseVolumeTextureStreamingSettings에 준다.
+ROCKS_RENDERER_API SparseVolumeTextureStreamingSettings
+SparseVolumeTextureStreamingSetting() noexcept;
 
 // 머티리얼 공유 샘플러(SharedWrapSampler·SharedClampSampler) desc다(33.2절). 필터는 World 텍스처
 // 그룹 값 AnisotropicPoint(다섯 target profile 공통 — UE 기본 World 그룹), maxAnisotropy 0(장치

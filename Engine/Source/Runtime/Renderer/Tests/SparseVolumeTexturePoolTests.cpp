@@ -1,5 +1,6 @@
 #include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Renderer/MemorySparseVolumeTextureStreamSource.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/SparseVolumeTexturePool.h>
 #include <TestSupport/Test.h>
@@ -91,8 +92,10 @@ bool SameUpdate(const SparseVolumePageTableUpdate& update, uint32 mip, uint32 co
     return update.mip == mip && update.coord == coord && update.entry == entry;
 }
 
-// 표에 넣을 desc 재료다(TwoMipFrame과 같은 배열 + 바이트).
+// 표에 넣을 desc 재료다(TwoMipFrame과 같은 배열 + 바이트, RootOnly라 스트리밍 소스가 있다).
 struct DescStorage {
+    SystemAllocator allocator;
+    MemorySparseVolumeTextureStreamSource source{allocator};
     TwoMipFrame frame;
     RenderSparseVolumeMipPages mips[2] = {{1, 2}, {0, 1}};
     uint8 root[OccupancyBytes + 3] = {};
@@ -117,6 +120,7 @@ struct DescStorage {
         desc.volumeResolution = IntVec3(32, 16, 16);
         desc.formatA = PixelFormat::R8Unorm;
         desc.frames = Span<const RenderSparseVolumeTextureFrameDesc>(&frameDesc, 1);
+        desc.streamSource = &source;
     }
 
     DescStorage(const DescStorage&) = delete;
@@ -394,6 +398,11 @@ TEST(SparseVolumeTexturePool_TableAddRemove) {
     CHECK(frame.streamable.IsEmpty());
     CHECK(frame.streamableBytes == storage.frame.StreamableBytes());
     CHECK(graphics::ValidateSparseVolumeTextureFrameLayout(row->FrameView(0)));
+    // 소스와 미리 받기 값도 행에 있다(48.9절 3).
+    CHECK(row->streamSource == &storage.source);
+    CHECK(row->prefetchFrameCount == 3);
+    CHECK(row->prefetchPercentageStepSize == 20.0f);
+    CHECK(row->prefetchPercentageBias == 20.0f);
 
     // 살아 있는 index는 AlreadyExists, 지난 generation은 StaleHandle이다.
     CHECK(table.Add(Svt(2, 2), storage.desc).Error() == ErrorCode::AlreadyExists);
@@ -407,6 +416,7 @@ TEST(SparseVolumeTexturePool_TableAddRemove) {
 
     // 다음 generation은 새 revision으로 들어간다.
     storage.desc.residency = RenderSparseVolumeTextureResidency::AllMips;
+    storage.desc.streamSource = nullptr;
     storage.frameDesc.streamable = storage.streamable;
     REQUIRE(table.Add(Svt(2, 2), storage.desc));
     row = table.Find(Svt(2, 2));
@@ -434,6 +444,17 @@ TEST(SparseVolumeTexturePool_TableValidation) {
         [](DescStorage& storage) { storage.desc.formatA = PixelFormat::BC1Unorm; },
         [](DescStorage& storage) { storage.desc.formatA = PixelFormat::Unknown; },
         [](DescStorage& storage) { storage.frameDesc.pageTableResolution = IntVec3(2, 1, 0); },
+        // 미리 받기 값(48.9절 3).
+        [](DescStorage& storage) { storage.desc.prefetchFrameCount = -1; },
+        [](DescStorage& storage) { storage.desc.prefetchPercentageStepSize = Infinity(); },
+        [](DescStorage& storage) { storage.desc.prefetchPercentageBias = NotANumber(); },
+        // RootOnly인데 streamable 바이트가 있고 소스가 없다.
+        [](DescStorage& storage) { storage.desc.streamSource = nullptr; },
+        // AllMips인데 소스가 있다(streamable은 맞다).
+        [](DescStorage& storage) {
+            storage.desc.residency = RenderSparseVolumeTextureResidency::AllMips;
+            storage.frameDesc.streamable = storage.streamable;
+        },
     };
     for (Breaker breaker : invalid) {
         DescStorage storage;
@@ -453,6 +474,7 @@ TEST(SparseVolumeTexturePool_TableValidation) {
         // AllMips인데 streamable이 비었다.
         [](DescStorage& storage) {
             storage.desc.residency = RenderSparseVolumeTextureResidency::AllMips;
+            storage.desc.streamSource = nullptr;
         },
         [](DescStorage& storage) {
             static const RenderSparseVolumeMipPages many[13] = {};

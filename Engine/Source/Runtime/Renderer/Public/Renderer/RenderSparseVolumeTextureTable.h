@@ -74,6 +74,11 @@ struct RenderSparseVolumeTexture {
     Vec4 fallbackA{};
     Vec4 fallbackB{};
     float streamingPoolSizeFactor = 3.0f;
+    int32 prefetchFrameCount = 3;
+    float prefetchPercentageStepSize = 20.0f;
+    float prefetchPercentageBias = 20.0f;
+    // 스트리밍 소스다(빌린다 — 렌더러의 스트리밍 관리자가 OnRendererReleased를 부른다).
+    RenderSparseVolumeTextureStreamSource* streamSource = nullptr;
     RenderSparseVolumeTextureResidency residency = RenderSparseVolumeTextureResidency::RootOnly;
     Array<RenderSparseVolumeTextureFrame> frames;
 
@@ -95,8 +100,9 @@ public:
     // SVT를 복사해 넣는다. 오류:
     // - InvalidArgument: null id, RenderIdIndexLimit 이상 index, 프레임 없음, volumeResolution 축 <
     // 1,
-    //   streamingPoolSizeFactor가 유한하지 않음, 형식이 SVT 형식이 아니거나 둘 다 Unknown, 프레임
-    //   page table 축이 1..2048 밖.
+    //   streamingPoolSizeFactor·미리 받기 값이 유한하지 않거나 prefetchFrameCount < 0, 형식이 SVT
+    //   형식이 아니거나 둘 다 Unknown, 프레임 page table 축이 1..2048 밖, RootOnly인데 streamable
+    //   바이트가 있고 streamSource가 null, AllMips인데 streamSource가 있음.
     // - CorruptData: 프레임 배열 검사 실패(ValidateSparseVolumeTextureFrameLayout), rootData 크기가
     //   root tile 크기와 다름, AllMips인데 streamable 크기가 streamableBytes와 다름, page table
     //   offset이 11|11|10 bit에 담기지 않음.

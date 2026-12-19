@@ -137,6 +137,8 @@ struct ScreenPacket {
     // sparse volume texture GPU 자원을 만드는가다(Renderer 48.8절 4 —
     // render.sparse_volume_texture).
     bool sparseVolumeTextures = true;
+    // 스트리밍 설정이다(Renderer 48.9절 9 — render.sparse_volume_texture.streaming.*).
+    render::SparseVolumeTextureStreamingSettings sparseVolumeTextureStreaming;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8UnormSrgb RenderTarget,

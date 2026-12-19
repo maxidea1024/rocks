@@ -532,9 +532,9 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), frameCloth_(allocator),
       lastFrameShadowCacheModes_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
-      sparseVolumeTextureGpu_(allocator), outputTargetsWritten_(allocator),
-      editorPickResults_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
-      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      sparseVolumeTextureGpu_(allocator), sparseVolumeTextureUpdates_(allocator),
+      outputTargetsWritten_(allocator), editorPickResults_(allocator), preintegratedGf_(allocator),
+      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
@@ -2946,6 +2946,7 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
     if (pass == MeshPass::Wireframe) {
         request.state.raster.fillMode = graphics::FillMode::Wireframe;
     }
+
     request.state.drawConstantBytes = sizeof(MeshDrawConstants);
     request.state.bindings = MeshPassBindingNames();
     auto pipeline = cache.FindOrCreate(request);
@@ -3009,6 +3010,7 @@ RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
     if (pass == MeshPass::Wireframe) {
         request.state.raster.fillMode = graphics::FillMode::Wireframe;
     }
+
     request.state.drawConstantBytes = sizeof(MeshDrawConstants);
     request.state.bindings = MeshPassBindingNames();
     auto pipeline = cache.FindOrCreate(request);
@@ -5173,6 +5175,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         !added) {
         return added;
     }
+
     // 머티리얼 noise LUT 시스템 텍스처(21.13절)다. 모든 메시 pass 파라미터(decal 포함)가 이
     // 구조체를 복사한다. 문맥 전이면 머티리얼을 그리지 않으므로 비워 둔다.
     if (!systemTextures_.perlinNoiseGradient.IsNull()) {
@@ -5829,6 +5832,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (pass == MeshPass::Wireframe) {
                 request.state.raster.fillMode = graphics::FillMode::Wireframe;
             }
+
             request.state.drawConstantBytes = sizeof(MeshDrawConstants);
             request.state.bindings = MeshPassBindingNames();
             auto pipeline = cache.FindOrCreate(request);
@@ -8252,6 +8256,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !baseRecord.bindings.Bind("ForwardScreenSpaceReflections", forwardSsrBlock)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
+
             if (auto added = graph.AddPass(BasePassName, GraphPassKind::Raster,
                                            GraphPassFlags::None, baseAccesses,
                                            [baseRecord](GraphPassContext& pass) noexcept {
@@ -9014,6 +9019,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         burley.history = history.Value();
                                     }
                                 }
+
                                 // UE BufferUVJitter = jitter(render 픽셀) ÷ render 크기 × 산란 UV
                                 // viewport 크기다(TAA가 아니면 0).
                                 const SubsurfaceViewport& scatter = classified.Value().viewport;
@@ -9063,6 +9069,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                     (void)retired.TryPushBack(historyHandle.Value());
                                     return pushed;
                                 }
+
                                 scattered = Result<SubsurfaceSeparableOutputs>::Success(
                                     burleyResult.Value().scattered);
                             } else {
@@ -10299,6 +10306,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         if (cloudTraced.secondary.IsNull() && !cloudTarget.fullResolutionDepth) {
                             sources.halfDepth = traceDepth;
                         }
+
                         if (cloudHistory != nullptr) {
                             auto historyColor =
                                 graph.ImportTexture(cloudHistory->color, "VolumetricCloudHistory");
@@ -11054,6 +11062,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !bound) {
                 return bound;
             }
+
             GraphColorTarget distortionColor;
             distortionColor.texture = distortionTexture.Value();
             distortionColor.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};

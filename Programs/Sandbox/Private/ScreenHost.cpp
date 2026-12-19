@@ -465,7 +465,6 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
         out.integerScale = static_cast<float>(1.0 / maximum);
         return;
     }
-
     default:
         out.component = InspectorComponent::Float;
         if (IsNormalMapSwizzle(swizzle)) {
@@ -667,6 +666,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.maxAnisotropy = render::MaxAnisotropySetting();
         // sparse volume texture 설정(render.sparse_volume_texture — Renderer 48.8절 4)도 싣는다.
         packet.sparseVolumeTextures = render::SparseVolumeTextureSetting();
+        packet.sparseVolumeTextureStreaming = render::SparseVolumeTextureStreamingSetting();
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;
@@ -784,6 +784,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     if (out.cut) {
         Log::Info(LogSandboxScreen, "Camera path cut applied at frame {Frame}", host.submitted_);
     }
+
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
     // 출력 알파 전파는 설정 render.post_processing.propagate_alpha다(46.4절 HO1).

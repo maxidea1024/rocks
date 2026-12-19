@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/AlphaHoldout.h>
@@ -55,7 +56,8 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
            !changes.sparseVolumeTextureAdds.IsEmpty() ||
-           !changes.sparseVolumeTextureRemoves.IsEmpty();
+           !changes.sparseVolumeTextureRemoves.IsEmpty() ||
+           !changes.sparseVolumeTextureRequests.IsEmpty();
 }
 
 } // namespace
@@ -63,10 +65,11 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator),
-      sparseVolumeTextures_(allocator), scenes_(allocator), gpuScenes_(allocator),
-      instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
-      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
-      gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
+      sparseVolumeTextures_(allocator), sparseVolumeTextureStreaming_(allocator),
+      scenes_(allocator), gpuScenes_(allocator), instanceIndices_(allocator),
+      instanceCandidates_(allocator), editorPicks_(allocator), editorPickInstanceIds_(allocator),
+      editorSelectedRows_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
+      maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
@@ -117,6 +120,18 @@ Renderer::~Renderer() {
 }
 
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
+    // 넘겨받은 SVT 스트리밍 소스는 추가를 거쳐 관리자가 갖거나 그 자리에서 놓는다. 추가 전에 실패해
+    // 돌아가면 남은 추가의 소스를 놓는다(48.9절 1 수명 — 어느 길에서도 정확히 한 번).
+    usize sparseVolumeTextureAddsConsumed = 0;
+    ROCKS_ON_SCOPE_EXIT {
+        const Span<const RenderSparseVolumeTextureAdd> adds =
+            packet.changes.sparseVolumeTextureAdds;
+        for (usize add = sparseVolumeTextureAddsConsumed; add < adds.Size(); ++add) {
+            if (adds[add].desc.streamSource != nullptr) {
+                adds[add].desc.streamSource->OnRendererReleased();
+            }
+        }
+    };
     viewCount_ = 0;
     instanceIndices_.Clear();
     instanceCandidates_.Clear();
@@ -169,8 +184,15 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return updated;
     }
 
-    if (auto added = AddSparseVolumeTextures(packet.changes); !added) {
+    if (auto added = AddSparseVolumeTextures(packet.changes, sparseVolumeTextureAddsConsumed);
+        !added) {
         return added;
+    }
+
+    // 스트리밍 요청(48.9절 2 — 같은 packet의 SVT 추가 뒤)이다. 다음 Update가 계획한다.
+    for (const RenderSparseVolumeTextureRequest& request :
+         packet.changes.sparseVolumeTextureRequests) {
+        sparseVolumeTextureStreaming_.Request(request);
     }
 
     if (auto updated = AddAndUpdateMaterials(packet.changes); !updated) {
@@ -460,11 +482,24 @@ void Renderer::RemoveMaterials(const SceneChangeList& changes) noexcept {
     }
 }
 
-Result<void> Renderer::AddSparseVolumeTextures(const SceneChangeList& changes) noexcept {
+Result<void> Renderer::AddSparseVolumeTextures(const SceneChangeList& changes,
+                                               usize& consumed) noexcept {
     for (const RenderSparseVolumeTextureAdd& add : changes.sparseVolumeTextureAdds) {
+        ++consumed;
         auto added = sparseVolumeTextures_.Add(add.id, add.desc);
         if (added) {
-            continue;
+            // 관리자가 소스를 받는다. 받지 못하면 행도 빼고 소스를 놓는다.
+            auto tracked = sparseVolumeTextureStreaming_.Track(*sparseVolumeTextures_.Find(add.id));
+            if (tracked) {
+                continue;
+            }
+
+            (void)sparseVolumeTextures_.Remove(add.id);
+            added = Move(tracked);
+        }
+
+        if (add.desc.streamSource != nullptr) {
+            add.desc.streamSource->OnRendererReleased();
         }
 
         if (added.Error() == ErrorCode::OutOfMemory) {
@@ -482,6 +517,11 @@ Result<void> Renderer::AddSparseVolumeTextures(const SceneChangeList& changes) n
 
 void Renderer::RemoveSparseVolumeTextures(const SceneChangeList& changes) noexcept {
     for (const RenderSparseVolumeTextureId id : changes.sparseVolumeTextureRemoves) {
+        // 진행 읽기를 Cancel하고 소스를 놓을 차례에 둔다(행을 지우기 전 — 48.9절 3).
+        if (sparseVolumeTextures_.Find(id) != nullptr) {
+            sparseVolumeTextureStreaming_.Untrack(id.slot.index);
+        }
+
         if (auto removed = sparseVolumeTextures_.Remove(id); !removed) {
             Log::Warning(LogRenderer,
                          "Sparse volume texture remove ignored for texture {Index}:{Generation}: "
@@ -1458,6 +1498,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                     result.volumetricCloudShadowDirectional[index] = static_cast<int32>(position);
                 }
             }
+
             result.volumetricCloudShadow =
                 result.volumetricCloudShadow || result.volumetricCloudShadowWanted[index];
         }

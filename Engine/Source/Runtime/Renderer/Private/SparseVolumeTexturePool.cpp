@@ -261,6 +261,13 @@ Result<void> SparseVolumeTileUploadBatch::AddNullTile(uint32 slotCoord) noexcept
 Result<void> SparseVolumeTileUploadBatch::AddTile(
     uint32 slotCoord, const graphics::SparseVolumeTextureFrameView& frame, Span<const uint8> root,
     Span<const uint8> streamable, uint32 tile) noexcept {
+    return AddTileAt(slotCoord, frame, tile, tile < frame.firstStreamingTile ? root : streamable,
+                     0);
+}
+
+Result<void> SparseVolumeTileUploadBatch::AddTileAt(
+    uint32 slotCoord, const graphics::SparseVolumeTextureFrameView& frame, uint32 tile,
+    Span<const uint8> bytes, uint64 bytesOffset) noexcept {
     if (tile >= frame.voxelCountsA.Size() || usize(tile) + 1 >= frame.tileDataOffsets.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -269,12 +276,12 @@ Result<void> SparseVolumeTileUploadBatch::AddTile(
     const uint32 bytesB = graphics::SparseVolumeVoxelBytes(formats_[1]);
     const graphics::SparseVolumeTextureTileLayout layout = graphics::SparseVolumeTileLayoutOf(
         frame.tileDataOffsets, frame.voxelCountsA, frame.firstStreamingTile, tile, bytesA, bytesB);
-    const Span<const uint8> source = tile < frame.firstStreamingTile ? root : streamable;
-    if (uint64(layout.offset) + layout.size > source.Size()) {
+    if (uint64(layout.offset) < bytesOffset ||
+        uint64(layout.offset) - bytesOffset + layout.size > bytes.Size()) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    const uint8* base = source.Data() + layout.offset;
+    const uint8* base = bytes.Data() + (uint64(layout.offset) - bytesOffset);
     for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
         if ((attribute == 0 ? bytesA : bytesB) == 0) {
             continue;

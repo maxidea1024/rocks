@@ -107,6 +107,13 @@ public:
         renderer_.SetSparseVolumeTexturesEnabled(enabled);
     }
 
+    // sparse volume texture 스트리밍 설정을 준다(48.9절 9 — 호스트가 게임 lane에서
+    // SparseVolumeTextureStreamingSetting을 읽어 lane packet에 싣고 Record 전에 이것을 부른다).
+    void SetSparseVolumeTextureStreamingSettings(
+        const SparseVolumeTextureStreamingSettings& settings) noexcept {
+        renderer_.SetSparseVolumeTextureStreamingSettings(settings);
+    }
+
     const Renderer& GetRenderer() const noexcept {
         return renderer_;
     }

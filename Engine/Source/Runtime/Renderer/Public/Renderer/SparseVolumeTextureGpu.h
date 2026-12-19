@@ -56,6 +56,8 @@ struct SparseVolumeTextureGpuEntry {
         : pageTables(allocator), graphPageTables(allocator) {
     }
 
+    // 행 slot index와 revision이다.
+    uint32 index = 0;
     uint64 revision = 0;
     // 만들지 않았다(형식·장치 능력·크기·셰이더 — 그 행에 Warning 한 번). 행이 바뀔 때까지 binding이
     // 없다.

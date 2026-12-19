@@ -143,6 +143,9 @@ struct SceneChangeList {
     Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
     // sparse volume texture 제거다(머티리얼 제거 뒤).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextureRemoves;
+    // sparse volume texture 스트리밍 요청이다(48.9절 2 — SVT 추가 뒤 렌더러 전역 스트리밍 관리자에
+    // 넣는다, 없는 id는 무시).
+    Span<const RenderSparseVolumeTextureRequest> sparseVolumeTextureRequests;
     // 광원(Docs/Design/Renderer 24.2절 — 인스턴스 다음에 제거 → 추가 → 값 교체 → 변환 순으로
     // 적용)이다.
     Span<const RenderLightId> lightRemoves;

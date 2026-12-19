@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <Core/ScopeExit.h>
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/ClearResources.h>
@@ -15,6 +16,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SparseVolumeTextureGpu.h>
+#include <Renderer/SparseVolumeTextureStreaming.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -22,7 +24,8 @@
 // sparse volume texture GPU 자원이다(Docs/Design/Renderer 48.8절 4–9 — UE
 // SparseVolumeTextureStreamingManager.cpp AddInternal·root 올리기, UpdateSparseVolumeTexture.usf).
 // 장면 그래프 맨 앞에서 렌더러 전역 SVT 테이블을 따라 GPU 자원을 만들거나(page table 지우기 → tile
-// 올리기 → page table 갱신) 들이고, 지운 행의 자원을 retired로 넘긴다.
+// 올리기 → page table 갱신) 들이고, 지운 행의 자원을 retired로 넘긴다. 렌더러 프레임마다 한 번
+// 스트리밍 관리자를 갱신해 읽어 온 tile과 page table 갱신을 같은 CS로 기록한다(48.9절 7).
 namespace rocks::render {
 
 namespace {
@@ -350,6 +353,11 @@ RendererGpu::SparseVolumeTextureGpuAt(uint32 index) const noexcept {
 
 void RendererGpu::ReleaseSparseVolumeTextureGpu(SparseVolumeTextureGpuEntry& entry,
                                                 Array<RenderHandle>& retired) noexcept {
+    // tile 풀이 사라지므로 스트리밍 상주 상태도 지운다(그 index에 새 SVT가 있으면 무동작).
+    if (renderer_ != nullptr) {
+        renderer_->SparseVolumeTextureStreamingManager().Deactivate(entry.index, entry.revision);
+    }
+
     const auto release = [&retired](RenderHandle& handle) noexcept {
         if (handle.IsNull()) {
             return;
@@ -399,8 +407,9 @@ Result<void> RendererGpu::PrepareSparseVolumeTextures(graphics::Device& device,
         entry = UniquePtr<SparseVolumeTextureGpuEntry>();
     }
 
+    // SVT가 없거나 꺼져도 스트리밍은 갱신한다(제거한 SVT의 소스를 진행 읽기가 끝나면 놓는다).
     if (!enabled || table.LiveCount() == 0) {
-        return Result<void>::Success();
+        return UpdateSparseVolumeTextureStreaming(graph, cache, table);
     }
 
     if (!sparseVolumeTextureShaders_.IsOpen()) {
@@ -412,7 +421,7 @@ Result<void> RendererGpu::PrepareSparseVolumeTextures(graphics::Device& device,
                          "binding (reported once)");
         }
 
-        return Result<void>::Success();
+        return UpdateSparseVolumeTextureStreaming(graph, cache, table);
     }
 
     if (auto reserved = sparseVolumeTextureGpu_.TryEnsureCapacity(table.IndexCount()); !reserved) {
@@ -455,6 +464,7 @@ Result<void> RendererGpu::PrepareSparseVolumeTextures(graphics::Device& device,
             }
 
             slot = Move(made.Value());
+            slot->index = index;
             slot->revision = svt->revision;
             if (auto created = CreateSparseVolumeTextureGpu(device, graph, cache, *svt, *slot);
                 !created) {
@@ -492,7 +502,37 @@ Result<void> RendererGpu::PrepareSparseVolumeTextures(graphics::Device& device,
         sparseVolumeTextureBlack_ = black.Value();
     }
 
-    return Result<void>::Success();
+    return UpdateSparseVolumeTextureStreaming(graph, cache, table);
+}
+
+Result<void> RendererGpu::UpdateSparseVolumeTextureStreaming(
+    RenderGraph& graph, PipelineCache& cache,
+    const RenderSparseVolumeTextureTable& table) noexcept {
+    // 렌더러 프레임마다 한 번이다(장면 그래프가 여럿이면 첫 그래프 — 48.9절 7).
+    const uint64 frame = renderer_->FrameNumber();
+    if (frame == sparseVolumeTextureStreamingFrame_) {
+        return Result<void>::Success();
+    }
+
+    sparseVolumeTextureStreamingFrame_ = frame;
+    // 실패해도 낸 것은 관리자가 상주로 두었으므로 모두 기록한다.
+    Result<void> updated =
+        renderer_->SparseVolumeTextureStreamingManager().Update(sparseVolumeTextureUpdates_);
+    for (const UniquePtr<SparseVolumeTextureGpuUpdate>& update : sparseVolumeTextureUpdates_) {
+        const RenderSparseVolumeTexture* svt = table.AtIndex(update->index);
+        const SparseVolumeTextureGpuEntry* entry = SparseVolumeTextureGpuAt(update->index);
+        if (svt == nullptr || entry == nullptr || entry->unavailable ||
+            entry->revision != svt->revision) {
+            continue;
+        }
+
+        if (auto recorded = RecordSparseVolumeTextureGpuUpdate(graph, cache, *svt, *entry, *update);
+            !recorded && updated) {
+            updated = Move(recorded);
+        }
+    }
+
+    return updated;
 }
 
 Result<void>
@@ -634,6 +674,22 @@ Result<void> RendererGpu::CreateSparseVolumeTextureGpu(
         return unavailable("its tile texture is larger than the device 3D texture limit");
     }
 
+    // 스트리밍 관리자가 tile 풀을 열고 처음 올릴 것(null·root tile, AllMips면 모든 tile)을 낸다
+    // (48.9절 3). 아래에서 실패하면 다음 그래프가 다시 만들므로 비활성으로 되돌린다.
+    SparseVolumeTextureStreaming& streaming = renderer_->SparseVolumeTextureStreamingManager();
+    SparseVolumeTextureGpuUpdate initial(*allocator_);
+    if (auto activated = streaming.Activate(svt.id.slot.index, size.tiles, initial); !activated) {
+        if (activated.Error() == ErrorCode::OutOfMemory) {
+            return activated;
+        }
+
+        return unavailable(activated.Error() == ErrorCode::CorruptData
+                               ? "its root tile bytes do not match the tile layout"
+                               : "its tile pool could not be opened");
+    }
+
+    auto deactivate = MakeScopeExit(
+        [&streaming, &svt]() noexcept { streaming.Deactivate(svt.id.slot.index, svt.revision); });
     entry.tileTextureTiles = size.tiles;
     entry.tileTextureVoxels = voxels;
     for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
@@ -699,192 +755,9 @@ Result<void> RendererGpu::CreateSparseVolumeTextureGpu(
         }
     }
 
-    // 올리기 묶음과 page table 갱신이다(48.8절 5–7): slot 0 null, 프레임마다 root tile, AllMips면
-    // 그 뒤 프레임 순·tile 순.
-    SparseVolumeTileUploadBatch batch(*allocator_);
-    batch.Reset(svt.formatA, svt.formatB);
-    if (auto added = batch.AddNullTile(0); !added) {
-        return added;
-    }
-
-    Array<uint32> entries(*allocator_);
-    Array<uint8> resident(*allocator_);
-    Array<uint8> residentPages(*allocator_);
-    Array<SparseVolumePageTableUpdate> updates(*allocator_);
-    Array<uint32> updateWords(*allocator_);
-    // 프레임·mip마다 (프레임, mip, 첫 갱신, 갱신 수)다.
-    struct MipUpdates {
-        uint32 frame = 0;
-        uint32 mip = 0;
-        uint32 first = 0;
-        uint32 count = 0;
-    };
-    Array<MipUpdates> dispatches(*allocator_);
-    uint32 rootSlot = 1;
-    uint32 streamingSlot = 1 + rootTiles;
-    for (uint32 frame = 0; frame < svt.frames.Size(); ++frame) {
-        const RenderSparseVolumeTextureFrame& data = svt.frames[frame];
-        const graphics::SparseVolumeTextureFrameView view = svt.FrameView(frame);
-        entries.Clear();
-        resident.Clear();
-        if (auto sized = entries.TryResize(data.TileCount()); !sized) {
-            return sized;
-        }
-
-        if (auto sized = resident.TryResize(data.TileCount()); !sized) {
-            return sized;
-        }
-
-        for (uint32 tile = 0; tile < data.TileCount(); ++tile) {
-            const bool root = tile < data.firstStreamingTile;
-            if (!root && !allMips) {
-                continue;
-            }
-
-            const uint32 slotIndex = root ? rootSlot++ : streamingSlot++;
-            const uint32 coord = graphics::PackSparseVolumeTileCoord(
-                SparseVolumeTileSlotCoord(slotIndex, size.tiles));
-            entries[tile] = coord;
-            resident[tile] = 1;
-            if (auto added =
-                    batch.AddTile(coord, view, data.rootData.View(), data.streamable.View(), tile);
-                !added) {
-                return added;
-            }
-        }
-
-        residentPages.Clear();
-        if (auto sized = residentPages.TryResize(data.pageCoords.Size()); !sized) {
-            return sized;
-        }
-
-        if (auto built = BuildSparseVolumePageTableUpdates(view, resident.View(), entries.View(),
-                                                           residentPages, updates);
-            !built) {
-            return built;
-        }
-
-        for (const SparseVolumePageTableUpdate& update : updates) {
-            if (dispatches.IsEmpty() || dispatches[dispatches.Size() - 1].frame != frame ||
-                dispatches[dispatches.Size() - 1].mip != update.mip) {
-                MipUpdates mip;
-                mip.frame = frame;
-                mip.mip = update.mip;
-                mip.first = uint32(updateWords.Size() / 2);
-                if (auto pushed = dispatches.TryPushBack(mip); !pushed) {
-                    return pushed;
-                }
-            }
-
-            ++dispatches[dispatches.Size() - 1].count;
-            if (auto pushed = updateWords.TryPushBack(update.coord); !pushed) {
-                return pushed;
-            }
-
-            if (auto pushed = updateWords.TryPushBack(update.entry); !pushed) {
-                return pushed;
-            }
-        }
-    }
-
-    if (auto finished = batch.Finish(); !finished) {
-        return finished;
-    }
-
-    // tile 올리기 dispatch다(속성마다 하나 — 48.8절 8).
-    const uint32 tileCount = batch.TileCount();
-    const uint32 groups = tileCount < MaxWrappedGroupsPerAxis ? tileCount : MaxWrappedGroupsPerAxis;
-    auto dstCoords = UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.DstCoords()),
-                                                 "SparseVolumeTextureUploadCoords");
-    if (!dstCoords) {
-        return Result<void>::Failure(dstCoords.Error());
-    }
-
-    const Vec4 fallbacks[graphics::SparseVolumeAttributeCount] = {svt.fallbackA, svt.fallbackB};
-    for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
-        if (formats[attribute] == graphics::PixelFormat::Unknown) {
-            continue;
-        }
-
-        auto occupancy =
-            UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.Occupancy(attribute)),
-                                        "SparseVolumeTextureUploadOccupancy");
-        auto starts =
-            UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.VoxelStarts(attribute)),
-                                        "SparseVolumeTextureUploadStarts");
-        auto voxelBytes = UploadSparseVolumeRawBuffer(graph, batch.Voxels(attribute),
-                                                      "SparseVolumeTextureUploadVoxels");
-        graphics::TextureViewDesc write;
-        write.access = graphics::ViewAccess::ReadWrite;
-        auto target = graph.CreateTextureView(entry.graphTiles[attribute], write);
-        auto* parameters = graph.AllocateParameters<SparseVolumeTextureUploadParameters>();
-        if (!occupancy || !starts || !voxelBytes || !target || parameters == nullptr) {
-            const ErrorCode error = !occupancy    ? occupancy.Error()
-                                    : !starts     ? starts.Error()
-                                    : !voxelBytes ? voxelBytes.Error()
-                                    : !target     ? target.Error()
-                                                  : ErrorCode::OutOfMemory;
-            return Result<void>::Failure(error);
-        }
-
-        parameters->sparseVolumeUploadDstCoords.view = dstCoords.Value();
-        parameters->sparseVolumeUploadOccupancy.view = occupancy.Value();
-        parameters->sparseVolumeUploadVoxelStarts.view = starts.Value();
-        parameters->sparseVolumeUploadVoxels.view = voxelBytes.Value();
-        const Vec4 fallback =
-            graphics::QuantizeSparseVolumeVoxel(formats[attribute], fallbacks[attribute]);
-        SparseVolumeTextureUploadConstants constants{};
-        constants.uploadTiles = shader::ShaderUint4{
-            tileCount, groups, formats[attribute] == graphics::PixelFormat::BGRA8Unorm ? 1u : 0u,
-            0u};
-        constants.uploadFallback =
-            shader::ShaderFloat4{fallback.x, fallback.y, fallback.z, fallback.w};
-        const uint32 upload = uint32(uploads[attribute]);
-        if (auto added = AddSparseVolumeDispatch(
-                graph, cache, *shaders_, sparseVolumeTextureShaders_.uploadEntries[upload],
-                *sparseVolumeTextureShaders_.uploadMaps[upload],
-                SparseVolumeTextureUploadBindingNames(), parameters, constants, target.Value(),
-                ComputeGroupCount{groups, 1, 1}, SparseVolumeTextureUploadPassName);
-            !added) {
-            return added;
-        }
-    }
-
-    // page table 갱신 dispatch다(프레임·mip마다 하나).
-    if (!dispatches.IsEmpty()) {
-        auto updatesView = UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(updateWords.View()),
-                                                       "SparseVolumeTexturePageTableUpdates");
-        if (!updatesView) {
-            return Result<void>::Failure(updatesView.Error());
-        }
-
-        for (const MipUpdates& mip : dispatches) {
-            graphics::TextureViewDesc write;
-            write.firstMip = mip.mip;
-            write.mipCount = 1;
-            write.access = graphics::ViewAccess::ReadWrite;
-            auto target = graph.CreateTextureView(entry.graphPageTables[mip.frame], write);
-            auto* parameters =
-                graph.AllocateParameters<SparseVolumeTexturePageTableUpdateParameters>();
-            if (!target || parameters == nullptr) {
-                return Result<void>::Failure(!target ? target.Error() : ErrorCode::OutOfMemory);
-            }
-
-            parameters->sparseVolumePageTableUpdates.view = updatesView.Value();
-            parameters->sparseVolumePageTable.view = target.Value();
-            SparseVolumeTexturePageTableUpdateConstants constants{};
-            constants.pageTableUpdates = shader::ShaderUint4{mip.count, mip.first, 0u, 0u};
-            if (auto added = AddSparseVolumeDispatch(
-                    graph, cache, *shaders_, sparseVolumeTextureShaders_.pageTableEntry,
-                    *sparseVolumeTextureShaders_.pageTableMap,
-                    SparseVolumeTexturePageTableBindingNames(), parameters, constants,
-                    GraphTextureView{},
-                    WrapGroupCount(GroupsFor(mip.count, SparseVolumeTextureUploadGroupSize)),
-                    SparseVolumeTexturePageTablePassName);
-                !added) {
-                return added;
-            }
-        }
+    if (auto recorded = RecordSparseVolumeTextureGpuUpdate(graph, cache, svt, entry, initial);
+        !recorded) {
+        return recorded;
     }
 
     // 내보낸다(다음 그래프부터 들인다). 실패하면 이 entry는 다음 그래프에서 다시 만든다.
@@ -908,6 +781,124 @@ Result<void> RendererGpu::CreateSparseVolumeTextureGpu(
         }
 
         (void)entry.pageTables.TryPushBack(exported.Value());
+    }
+
+    deactivate.Dismiss();
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
+    RenderGraph& graph, PipelineCache& cache, const RenderSparseVolumeTexture& svt,
+    const SparseVolumeTextureGpuEntry& entry, const SparseVolumeTextureGpuUpdate& update) noexcept {
+    // tile 올리기 dispatch다(속성마다 하나 — 48.8절 8).
+    const SparseVolumeTileUploadBatch& batch = update.batch;
+    const uint32 tileCount = batch.TileCount();
+    if (tileCount != 0) {
+        const uint32 groups =
+            tileCount < MaxWrappedGroupsPerAxis ? tileCount : MaxWrappedGroupsPerAxis;
+        auto dstCoords = UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.DstCoords()),
+                                                     "SparseVolumeTextureUploadCoords");
+        if (!dstCoords) {
+            return Result<void>::Failure(dstCoords.Error());
+        }
+
+        const graphics::PixelFormat formats[graphics::SparseVolumeAttributeCount] = {svt.formatA,
+                                                                                     svt.formatB};
+        const Vec4 fallbacks[graphics::SparseVolumeAttributeCount] = {svt.fallbackA, svt.fallbackB};
+        for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
+            SparseVolumeTextureUploadFormat upload{};
+            if (formats[attribute] == graphics::PixelFormat::Unknown ||
+                entry.graphTiles[attribute].IsNull() ||
+                !SparseVolumeTextureUploadFormatOf(formats[attribute], upload)) {
+                continue;
+            }
+
+            auto occupancy =
+                UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.Occupancy(attribute)),
+                                            "SparseVolumeTextureUploadOccupancy");
+            auto starts =
+                UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.VoxelStarts(attribute)),
+                                            "SparseVolumeTextureUploadStarts");
+            auto voxelBytes = UploadSparseVolumeRawBuffer(graph, batch.Voxels(attribute),
+                                                          "SparseVolumeTextureUploadVoxels");
+            graphics::TextureViewDesc write;
+            write.access = graphics::ViewAccess::ReadWrite;
+            auto target = graph.CreateTextureView(entry.graphTiles[attribute], write);
+            auto* parameters = graph.AllocateParameters<SparseVolumeTextureUploadParameters>();
+            if (!occupancy || !starts || !voxelBytes || !target || parameters == nullptr) {
+                const ErrorCode error = !occupancy    ? occupancy.Error()
+                                        : !starts     ? starts.Error()
+                                        : !voxelBytes ? voxelBytes.Error()
+                                        : !target     ? target.Error()
+                                                      : ErrorCode::OutOfMemory;
+                return Result<void>::Failure(error);
+            }
+
+            parameters->sparseVolumeUploadDstCoords.view = dstCoords.Value();
+            parameters->sparseVolumeUploadOccupancy.view = occupancy.Value();
+            parameters->sparseVolumeUploadVoxelStarts.view = starts.Value();
+            parameters->sparseVolumeUploadVoxels.view = voxelBytes.Value();
+            const Vec4 fallback =
+                graphics::QuantizeSparseVolumeVoxel(formats[attribute], fallbacks[attribute]);
+            SparseVolumeTextureUploadConstants constants{};
+            constants.uploadTiles = shader::ShaderUint4{
+                tileCount, groups,
+                formats[attribute] == graphics::PixelFormat::BGRA8Unorm ? 1u : 0u, 0u};
+            constants.uploadFallback =
+                shader::ShaderFloat4{fallback.x, fallback.y, fallback.z, fallback.w};
+            const uint32 format = uint32(upload);
+            if (auto added = AddSparseVolumeDispatch(
+                    graph, cache, *shaders_, sparseVolumeTextureShaders_.uploadEntries[format],
+                    *sparseVolumeTextureShaders_.uploadMaps[format],
+                    SparseVolumeTextureUploadBindingNames(), parameters, constants, target.Value(),
+                    ComputeGroupCount{groups, 1, 1}, SparseVolumeTextureUploadPassName);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    // page table 갱신 dispatch다(프레임·mip마다 하나).
+    if (update.dispatches.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto updatesView =
+        UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(update.pageTableWords.View()),
+                                    "SparseVolumeTexturePageTableUpdates");
+    if (!updatesView) {
+        return Result<void>::Failure(updatesView.Error());
+    }
+
+    for (const SparseVolumePageTableDispatch& dispatch : update.dispatches) {
+        if (dispatch.frame >= entry.graphPageTables.Size()) {
+            continue;
+        }
+
+        graphics::TextureViewDesc write;
+        write.firstMip = dispatch.mip;
+        write.mipCount = 1;
+        write.access = graphics::ViewAccess::ReadWrite;
+        auto target = graph.CreateTextureView(entry.graphPageTables[dispatch.frame], write);
+        auto* parameters = graph.AllocateParameters<SparseVolumeTexturePageTableUpdateParameters>();
+        if (!target || parameters == nullptr) {
+            return Result<void>::Failure(!target ? target.Error() : ErrorCode::OutOfMemory);
+        }
+
+        parameters->sparseVolumePageTableUpdates.view = updatesView.Value();
+        parameters->sparseVolumePageTable.view = target.Value();
+        SparseVolumeTexturePageTableUpdateConstants constants{};
+        constants.pageTableUpdates = shader::ShaderUint4{dispatch.count, dispatch.first, 0u, 0u};
+        if (auto added = AddSparseVolumeDispatch(
+                graph, cache, *shaders_, sparseVolumeTextureShaders_.pageTableEntry,
+                *sparseVolumeTextureShaders_.pageTableMap,
+                SparseVolumeTexturePageTableBindingNames(), parameters, constants,
+                GraphTextureView{},
+                WrapGroupCount(GroupsFor(dispatch.count, SparseVolumeTextureUploadGroupSize)),
+                SparseVolumeTexturePageTablePassName);
+            !added) {
+            return added;
+        }
     }
 
     return Result<void>::Success();

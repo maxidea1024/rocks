@@ -44,6 +44,7 @@
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SparseVolumeTextureGpu.h>
+#include <Renderer/SparseVolumeTextureStreaming.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
@@ -1358,8 +1359,19 @@ private:
                                               PipelineCache& cache,
                                               const RenderSparseVolumeTexture& svt,
                                               SparseVolumeTextureGpuEntry& entry) noexcept;
+    // 자원을 retired로 넘기고 스트리밍 관리자를 Deactivate한다.
     void ReleaseSparseVolumeTextureGpu(SparseVolumeTextureGpuEntry& entry,
                                        Array<RenderHandle>& retired) noexcept;
+    // 스트리밍 GPU 기록 거리(올리기 묶음·page table 갱신)를 SVT2 CS로 넣는다(48.9절 7).
+    Result<void>
+    RecordSparseVolumeTextureGpuUpdate(RenderGraph& graph, PipelineCache& cache,
+                                       const RenderSparseVolumeTexture& svt,
+                                       const SparseVolumeTextureGpuEntry& entry,
+                                       const SparseVolumeTextureGpuUpdate& update) noexcept;
+    // 렌더러 프레임마다 한 번 스트리밍 관리자를 갱신하고 출력을 기록한다(48.9절 7).
+    Result<void>
+    UpdateSparseVolumeTextureStreaming(RenderGraph& graph, PipelineCache& cache,
+                                       const RenderSparseVolumeTextureTable& table) noexcept;
     Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
                                                const RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -2000,6 +2012,7 @@ private:
         return pass == MeshPass::EditorSelection ? editorSelectionOpen_[input]
                                                  : hitProxyOpen_[input];
     }
+
     // 장면의 SkyLight 상수 블록(30.2절 RS7a2 — 없으면 만든다)이다. 값은 PrepareSkyLight가 채운다.
     Result<ConstantBlock*> SkyLightConstantBlock(SceneBuffers& scene) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
@@ -2279,6 +2292,9 @@ private:
     Array<UniquePtr<SparseVolumeTextureGpuEntry>> sparseVolumeTextureGpu_;
     GraphTexture sparseVolumeTextureBlack_;
     bool sparseVolumeTextureShadersMissingReported_ = false;
+    // 스트리밍을 마지막으로 갱신한 렌더러 프레임 번호와 그 출력이다(48.9절 7).
+    uint64 sparseVolumeTextureStreamingFrame_ = 0;
+    Array<UniquePtr<SparseVolumeTextureGpuUpdate>> sparseVolumeTextureUpdates_;
     uint64 lastHeterogeneousVolumeVoxelGridTooLarge_ = 0;
     bool heterogeneousVolumeVoxelGridBottomClampReported_ = false;
     bool heterogeneousVolumeHoldoutMissingReported_ = false;

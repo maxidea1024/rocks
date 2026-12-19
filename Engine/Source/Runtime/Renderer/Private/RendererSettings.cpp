@@ -191,6 +191,65 @@ constinit CVar<int32> SparseVolumeTextureVar =
               "textures without GPU resources so they have no binding (UE r.SparseVolumeTexture).")
         .Range(0, 1);
 
+// sparse volume texture 스트리밍(48.9절 9 — UE r.SparseVolumeTexture.Streaming.*)이다.
+constinit CVar<int32> SvtStreamingForceBlockingRequestsVar =
+    cvar::Var("render.sparse_volume_texture.streaming.force_blocking_requests", 0)
+        .Help("Makes every sparse volume texture streaming request blocking: the renderer waits "
+              "for the reads in the same update (UE "
+              "r.SparseVolumeTexture.Streaming.ForceBlockingRequests).")
+        .Range(0, 1);
+
+constinit CVar<int32> SvtStreamingEmptyPhysicalTileTexturesVar =
+    cvar::Var("render.sparse_volume_texture.streaming.empty_physical_tile_textures", 0)
+        .Help("Debug: when it changes from 0 to 1, the next streaming update evicts every "
+              "streamed sparse volume texture tile and cancels the pending reads; set it back to "
+              "0 to repeat (UE r.SparseVolumeTexture.Streaming.EmptyPhysicalTileTextures).")
+        .Range(0, 1);
+
+constinit cvar::BootCVar<int32> SvtStreamingMaxPendingRequestsVar =
+    cvar::Boot("render.sparse_volume_texture.streaming.max_pending_requests", 8192)
+        .Help("Maximum number of sparse volume texture streaming reads in flight (UE "
+              "r.SparseVolumeTexture.Streaming.MaxPendingRequests).")
+        .Range(1, 1 << 20);
+
+constinit CVar<int32> SvtStreamingRequestSizeVar =
+    cvar::Var("render.sparse_volume_texture.streaming.request_size", -1)
+        .Help("Target size in KiB of one sparse volume texture streaming read; contiguous tiles "
+              "are split at this size, -1 or 0 does not split (UE "
+              "r.SparseVolumeTexture.Streaming.RequestSize).")
+        .Range(-1, 1 << 20);
+
+constinit CVar<int32> SvtStreamingBandwidthLimitVar =
+    cvar::Var("render.sparse_volume_texture.streaming.bandwidth_limit", 512)
+        .Help("Sparse volume texture streaming bandwidth limit in MiB/s; instances lower their "
+              "mip until the sum fits, 0 disables the limit (UE "
+              "r.SparseVolumeTexture.Streaming.BandwidthLimit).")
+        .Range(0, 1 << 20);
+
+constinit CVar<int32> SvtStreamingInstanceCleanupThresholdVar =
+    cvar::Var("render.sparse_volume_texture.streaming.instance_cleanup_threshold", 5)
+        .Help("Streaming updates without a request after which a sparse volume texture playback "
+              "instance is removed (UE r.SparseVolumeTexture.Streaming.InstanceCleanupThreshold).")
+        .Range(1, 1 << 20);
+
+constinit CVar<float> SvtStreamingInstanceWindowSizeVar =
+    cvar::Var("render.sparse_volume_texture.streaming.instance_window_size", 5.0f)
+        .Help("Frame distance within which requests with the same key join one sparse volume "
+              "texture playback instance (UE r.SparseVolumeTexture.Streaming.InstanceWindowSize).")
+        .Range(0.0f, 1000000.0f);
+
+constinit CVar<int32> SvtStreamingForceEstimateFrameRateVar =
+    cvar::Var("render.sparse_volume_texture.streaming.force_estimate_frame_rate", 0)
+        .Help("Estimates the playback frame rate from the request frames and times even when the "
+              "request carries one (UE r.SparseVolumeTexture.Streaming.ForceEstimateFrameRate).")
+        .Range(0, 1);
+
+constinit CVar<int32> SvtStreamingRequestSizeGranularityVar =
+    cvar::Var("render.sparse_volume_texture.streaming.request_size_granularity", 128 * 1024)
+        .Help("Byte granularity the streaming bandwidth and prefetch sizes are rounded up to (UE "
+              "r.SparseVolumeTexture.Streaming.RequestSizeGranularity).")
+        .Range(1, 1 << 30);
+
 // 텍스처 품질 묶음이다(UE BaseScalability.ini [TextureQuality@0..Cine]의 r.MaxAnisotropy).
 constinit cvar::CVarGroup TextureQualityGroup =
     cvar::Group("quality.texture", DefaultTextureQualityLevel)
@@ -1569,7 +1628,17 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::HeterogeneousVolumesIndirectionGridVar,
         renderer_settings_detail::HeterogeneousVolumesIndirectionGridResolutionVar,
         renderer_settings_detail::HeterogeneousVolumesMinimumVoxelSizeInFrustumVar,
-        renderer_settings_detail::HeterogeneousVolumesMinimumVoxelSizeOutsideFrustumVar);
+        renderer_settings_detail::HeterogeneousVolumesMinimumVoxelSizeOutsideFrustumVar,
+        renderer_settings_detail::SparseVolumeTextureVar,
+        renderer_settings_detail::SvtStreamingForceBlockingRequestsVar,
+        renderer_settings_detail::SvtStreamingEmptyPhysicalTileTexturesVar,
+        renderer_settings_detail::SvtStreamingMaxPendingRequestsVar,
+        renderer_settings_detail::SvtStreamingRequestSizeVar,
+        renderer_settings_detail::SvtStreamingBandwidthLimitVar,
+        renderer_settings_detail::SvtStreamingInstanceCleanupThresholdVar,
+        renderer_settings_detail::SvtStreamingInstanceWindowSizeVar,
+        renderer_settings_detail::SvtStreamingForceEstimateFrameRateVar,
+        renderer_settings_detail::SvtStreamingRequestSizeGranularityVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -1937,6 +2006,21 @@ uint32 MaxAnisotropySetting() noexcept {
 
 bool SparseVolumeTextureSetting() noexcept {
     return renderer_settings_detail::SparseVolumeTextureVar.Get() != 0;
+}
+
+SparseVolumeTextureStreamingSettings SparseVolumeTextureStreamingSetting() noexcept {
+    using namespace renderer_settings_detail;
+    SparseVolumeTextureStreamingSettings settings;
+    settings.forceBlockingRequests = SvtStreamingForceBlockingRequestsVar.Get() != 0;
+    settings.emptyPhysicalTileTextures = SvtStreamingEmptyPhysicalTileTexturesVar.Get() != 0;
+    settings.maxPendingRequests = static_cast<uint32>(SvtStreamingMaxPendingRequestsVar.Get());
+    settings.requestSizeKiB = SvtStreamingRequestSizeVar.Get();
+    settings.bandwidthLimitMiB = SvtStreamingBandwidthLimitVar.Get();
+    settings.instanceCleanupThreshold = SvtStreamingInstanceCleanupThresholdVar.Get();
+    settings.instanceWindowSize = SvtStreamingInstanceWindowSizeVar.Get();
+    settings.forceEstimateFrameRate = SvtStreamingForceEstimateFrameRateVar.Get() != 0;
+    settings.requestSizeGranularity = SvtStreamingRequestSizeGranularityVar.Get();
+    return settings;
 }
 
 graphics::SamplerDesc MaterialSharedSamplerDesc(graphics::AddressMode address) noexcept {
