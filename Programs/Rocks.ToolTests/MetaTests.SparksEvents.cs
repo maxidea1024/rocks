@@ -41,9 +41,10 @@ internal static partial class MetaTests
                 "ROCKS_PROPERTY(Params = \"text, leaf, mode, who, sound, values\", ScriptAssignable, ScriptName = \"Placed\") " +
                 "rocks::Event<const rocks::String&, const Leaf&, Mode, rocks::WeakObjectRef<Thing>, const rocks::SoftObjectRef<Sound>&, " +
                 "const rocks::Array<rocks::int32>&> place_it;\n" +
+                "ROCKS_PROPERTY(Params = \"item\", ScriptAssignable) rocks::Event<rocks::ObjectHandle> picked;\n" +
                 "ROCKS_PROPERTY(Params = \"amount\") rocks::Event<rocks::int32> hidden;\n" +
                 "ROCKS_PROPERTY(Transient, SaveGame, ScriptAssignable) rocks::Event<> quiet;",
-                "scored(allocator), pinged(allocator), place_it(allocator), hidden(allocator), quiet(allocator)"));
+                "scored(allocator), pinged(allocator), place_it(allocator), picked(allocator), hidden(allocator), quiet(allocator)"));
             using (JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(probe.BindingSchema)))
             {
                 JsonElement thing = BindingType(schema, "Thing");
@@ -66,6 +67,7 @@ internal static partial class MetaTests
                     "name=\"Pinged\"",
                     "name=\"Placed\",parameters=[{\"name\":\"text\",\"type\":\"string\"},{\"name\":\"leaf\",\"type\":\"Leaf\"},{\"name\":\"mode\",\"type\":\"Mode\"}," +
                         "{\"name\":\"who\",\"type\":\"Thing?\"},{\"name\":\"sound\",\"type\":\"Soft<Sound>?\"},{\"name\":\"values\",\"type\":\"Array<int32>\"}]",
+                    "name=\"Picked\",parameters=[{\"name\":\"item\",\"type\":\"Object?\"}]",
                     "name=\"Quiet\""
                 ];
                 Verify.That(shapes.SequenceEqual(expected.Select(Compact)), "events:\n" + string.Join("\n", shapes));
@@ -93,9 +95,8 @@ internal static partial class MetaTests
         AddRejectGroup(context, "Meta.SparksEventTypes", [
             SparksEventOne("Params = \"key\", ScriptAssignable", "rocks::Event<rocks::Guid>")],
             "RMC2601", "");
-        // 노출하지 않은 인자 대상(RMC2602): ObjectHandle(rocks::Object), 비노출 클래스·enum.
+        // 노출하지 않은 인자 대상(RMC2602): 비노출 클래스·enum(ObjectHandle은 개정 16부터 `Object?`).
         AddRejectGroup(context, "Meta.SparksEventTargets", [
-            SparksEventOne("Params = \"who\", ScriptAssignable", "rocks::Event<rocks::ObjectHandle>"),
             SparksEventOne("Params = \"who\", ScriptAssignable", "rocks::Event<rocks::WeakObjectRef<Plain>>"),
             SparksEventOne("Params = \"kind\", ScriptAssignable", "rocks::Event<Secret>")],
             "RMC2602", "");

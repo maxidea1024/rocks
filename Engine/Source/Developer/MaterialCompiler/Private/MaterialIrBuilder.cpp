@@ -50,6 +50,24 @@ bool IsFiniteBits(uint64 bits) noexcept {
     return (static_cast<uint32>(bits) & ExponentMask) != ExponentMask;
 }
 
+// float 피연산자의 성분 가운데 NaN·Inf가 있는가.
+bool HasNonFiniteFloat(const IrValue* const* operands, uint8 count) noexcept {
+    for (uint8 operand = 0; operand < count; ++operand) {
+        const IrValue& value = *operands[operand];
+        if (value.type.scalar != IrScalar::Float) {
+            continue;
+        }
+
+        for (uint8 index = 0; index < value.type.components; ++index) {
+            if (!IsFiniteBits(value.immediate[index])) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 bool IsNumeric(IrScalar scalar) noexcept {
     return scalar != IrScalar::Bool;
 }
@@ -636,6 +654,15 @@ Result<IrValueId> IrBuilder::Fold(const IrValue& value) noexcept {
         return none();
     }
 
+    // 값을 옮기기만 하는 연산 밖에서는 NaN·Inf 피연산자를 접지 않는다. GPU 규칙이 호스트
+    // IEEE와 다르다(DXC step(edge, NaN) = 1, saturate(NaN) = 0, NaN의 int 변환 — 6.5절).
+    const bool movesOnly = value.op == IrOp::Splat || value.op == IrOp::Swizzle ||
+                           value.op == IrOp::Append || value.op == IrOp::Select ||
+                           value.op == IrOp::Branch;
+    if (!movesOnly && HasNonFiniteFloat(operands, value.operandCount)) {
+        return none();
+    }
+
     switch (value.op) {
     case IrOp::Splat:
         for (uint8 index = 0; index < components; ++index) {
@@ -1061,9 +1088,11 @@ Result<IrValueId> IrBuilder::Select(IrValueId condition, IrValueId whenTrue,
 
     const IrType conditionType = values_[condition].type;
     const IrType type = values_[whenTrue].type;
+    // 행렬 값의 조건은 스칼라만이다(성분별 행렬 선택은 HLSL MaterialSelect가 받지 않는다).
     if (conditionType.scalar != IrScalar::Bool || conditionType.IsMatrix() ||
         type != values_[whenFalse].type ||
-        (conditionType.components != 1 && conditionType.components != type.components)) {
+        (conditionType.components != 1 &&
+         (type.IsMatrix() || conditionType.components != type.components))) {
         return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
     }
 

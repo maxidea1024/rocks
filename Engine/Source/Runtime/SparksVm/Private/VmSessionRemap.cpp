@@ -336,6 +336,15 @@ Result<void> VmSession::RemapObjects(Span<const VmObjectRemap> remaps,
                 Span<VmBuffer* const>(itemBuffers_.Data() + item.firstBuffer, item.bufferCount));
         }
 
+        for (const Launch& launch : launches_) {
+            if (launch.live) {
+                refs(Span<uint64>(launchValues_.Data() + launch.firstValue + launch.scalarCount,
+                                  launch.refCount));
+                buffers(Span<VmBuffer* const>(launchBuffers_.Data() + launch.firstBuffer,
+                                              launch.bufferCount));
+            }
+        }
+
         for (const Item& item : inbox_) {
             refs(Span<uint64>(inboxValues_.Data() + item.firstRef, item.refCount));
             buffers(
