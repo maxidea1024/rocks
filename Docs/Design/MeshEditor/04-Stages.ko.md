@@ -41,7 +41,7 @@
 | MXR3 | Strata(39장 에디터 에셋 원천)·엔진 런타임·렌더 | 편집 중(저장 전) 메시 객체의 미리보기 빌드: 고친 객체에서 렌더 데이터를 다시 만들어 미리보기 컴포넌트에 주는 길과 완료 이벤트. 에셋 원천(SP-AS5)은 저장된 패키지를 쿠킹하므로, 에셋이 아닌 렌더 데이터를 올리는 길은 렌더 세션과 정한다. **Strata가 ST9b4와 같은 때 39장 개정으로 받음**(2026-12-18) | MX5 |
 | MXR4 | Strata(37장 viewport) | 미리보기 장면(MXD7)의 자리. **정해짐** — `EditorViewport`(37장 STD189, 장면 렌더 `ShellSceneRendering` STD191·`AddView` STD192). ST9b2가 끝나면 Strata가 알림 | MX5 |
 | MXR5 | Strata(23장 임포트) | 열린 문서를 둔 채 제자리 재임포트하고 문서를 새 값으로 바꾸는 공개 진입점(지금 STD51은 열린 출력을 먼저 닫고 dirty면 Busy, 진입점은 AssetBrowser 안쪽). "+ LODs"(LOD 원본 재임포트)와 "Reimport Content"(Geometry·Skinning And Weights만 다시 읽기)도 포함. **물리 세션이 23장을 개정하고 구현한다**(Strata 답 — 구현 전 스펙 diff를 보여 STD51 충돌을 확인받는다) | MX2 |
-| MXR7 | Strata(18장 편집 명령) | 함수 편집 명령 `EditFields`(UE `FScopedTransaction` + `Modify` + 직접 쓰기): 고칠 최상위 필드를 밝히고 쓰기 함수로 고친다(undo 하나). 섹션 정보 테이블 항목 넣기(MX2b — `MeshSectionInfoEntry::lod`·`section`은 DisplayOnly라 `SetProperty`로 쓰지 못함), 천 묶기·풀기(MX4), LOD 적용(MX2c), 칠하기 한 획(MX6)이 쓴다. **물리 세션이 18장 개정 23(ST4d6)으로 구현**(Strata 확인) | MX2b |
+| MXR7 | Strata(18장 편집 명령) | 함수 편집 명령 `EditFields`(UE `FScopedTransaction` + `Modify` + 직접 쓰기): 고칠 최상위 필드를 밝히고 쓰기 함수로 고친다(undo 하나). 섹션 정보 테이블 항목 넣기(MX2b — `MeshSectionInfoEntry::lod`·`section`은 DisplayOnly라 `SetProperty`로 쓰지 못함), 천 묶기·풀기(MX4), LOD 적용(MX2c), 칠하기 한 획(MX6)이 쓴다. **물리 세션이 18장 개정 24(ST4d6)으로 구현**(Strata 확인) | MX2b |
 | MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함) | MX5 |
 
 ### 4.4 시험
