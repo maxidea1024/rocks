@@ -2,7 +2,9 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Time/GameClock.h>
 #include <Engine/Engine.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
@@ -61,7 +63,7 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
       heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
       visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
-      editorSelections_(allocator) {
+      editorSelections_(allocator), sparseVolumeTextureRequests_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -762,6 +764,26 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.removes = removes.Value();
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
+    // SVT 요청(48.9절 2)은 추가가 렌더러에 갔거나 이번 packet에 실린 것만 싣는다.
+    auto requests = arena.TryNewArray<render::RenderSparseVolumeTextureRequest>(
+        sparseVolumeTextureRequests_.Size());
+    if (!requests) {
+        return Result<void>::Failure(requests.Error());
+    }
+
+    usize request = 0;
+    for (const SparseVolumeTextureRequest& pending : sparseVolumeTextureRequests_) {
+        render::RenderSparseVolumeTextureId id;
+        if (connection_ != nullptr &&
+            connection_->FindSendableSparseVolumeTexture(pending.svt, id)) {
+            requests.Value()[request] = pending.request;
+            requests.Value()[request].id = id;
+            ++request;
+        }
+    }
+
+    out.sparseVolumeTextureRequests =
+        Span<const render::RenderSparseVolumeTextureRequest>(requests.Value().Data(), request);
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     out.pendingLoads = PendingPrimitives();
@@ -915,7 +937,32 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
 
     removesInFlight_ = 0;
     defaultInFlight_ = false;
+    // 요청은 프레임마다 새로 받는다(거부된 packet의 요청도 다시 싣지 않는다 — 48.9절 2).
+    sparseVolumeTextureRequests_.Clear();
     CommitLights(accepted);
+}
+
+Result<void> RenderSceneSubsystem::RequestSparseVolumeTexture(AssetId svt, uint32 instanceKey,
+                                                              float frameRate, float frame,
+                                                              float mip, uint8 flags) noexcept {
+    if (svt.IsNull() || !math::IsFinite(frameRate) || !math::IsFinite(frame) ||
+        !math::IsFinite(mip)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (connection_ == nullptr || world_ == nullptr || !connection_->UsesSparseVolumeTexture(svt)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    SparseVolumeTextureRequest pending;
+    pending.svt = svt;
+    pending.request.instanceKey = instanceKey;
+    pending.request.frameRate = frameRate;
+    pending.request.frame = frame;
+    pending.request.mip = mip;
+    pending.request.time = world_->Clock().GameTimeSeconds();
+    pending.request.flags = flags;
+    return sparseVolumeTextureRequests_.TryPushBack(pending);
 }
 
 uint32 RenderSceneSubsystem::LivePrimitives() const noexcept {

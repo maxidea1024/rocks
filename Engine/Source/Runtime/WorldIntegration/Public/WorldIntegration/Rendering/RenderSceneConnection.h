@@ -129,6 +129,7 @@ public:
     bool IsBuildOpen() const noexcept {
         return buildOpen_;
     }
+
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept;
 
     // --- 텍스처(지정 cube가 쓴다 — 사용자 수, Renderer 30.3절 RS7b5a) ---
@@ -139,6 +140,21 @@ public:
     Result<void> UseTexture(AssetId texture) noexcept;
     void UnuseTexture(AssetId texture) noexcept;
     bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept;
+
+    // --- sparse volume texture(Renderer 48.9절 10 — SVT3b, 소비자가 쓴다 — 사용자 수) ---
+    // svt 사용자를 하나 더하고 렌더러 id를 준다(첫 사용자면 자원을 요청하고 id를 잡는다). 자원이
+    // Ready가 되면 다음 BuildFrame이 추가를 첫 packet에 싣는다. 사용자가 0이 되면 제거를 마지막
+    // packet에 싣고, 받아들여진 뒤 lane 표지가 도달하면 자원을 놓는다(메시와 같다). 오류: null id
+    // InvalidArgument, 자원 요청 오류, id 한도 CapacityExceeded, 할당 실패.
+    Result<render::RenderSparseVolumeTextureId> UseSparseVolumeTexture(AssetId svt) noexcept;
+    void UnuseSparseVolumeTexture(AssetId svt) noexcept;
+    bool FindSparseVolumeTexture(AssetId svt, SparseVolumeTextureRenderInfo& out) const noexcept;
+    // svt에 사용자가 있는가다(요청 API가 본다).
+    bool UsesSparseVolumeTexture(AssetId svt) const noexcept;
+    // svt 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸으면 그 id를 out에 쓰고 참이다(요청을
+    // 실을 수 있다).
+    bool FindSendableSparseVolumeTexture(AssetId svt,
+                                         render::RenderSparseVolumeTextureId& out) const noexcept;
 
     // --- 프레임 ---
     // 표지가 도달한 Release 대기 자원을 놓는다. 기본 머티리얼이 Failed거나 셰이더 묶음 판정이 Fatal
@@ -169,6 +185,10 @@ public:
 
     uint32 LiveTextures() const noexcept {
         return static_cast<uint32>(textures_.Count());
+    }
+
+    uint32 LiveSparseVolumeTextures() const noexcept {
+        return static_cast<uint32>(sparseVolumeTextures_.Count());
     }
 
     uint32 LiveSubsurfaceProfiles() const noexcept {
@@ -225,7 +245,9 @@ private:
         // 렌더러 제거 없음 — 다음 Commit(true)의 표지 뒤 놓는다.
         Texture,
         // 놓을 자원 없음 — 렌더러 제거와 id index 재사용만이다.
-        SubsurfaceProfile
+        SubsurfaceProfile,
+        // 메시와 같다(렌더러 제거 → 표지 → 자원 Release).
+        SparseVolumeTexture
     };
 
     // 사용자가 0이 된 뒤 렌더러 제거·자원 Release를 기다리는 항목이다.
@@ -283,6 +305,8 @@ private:
     // 머티리얼 추가 desc 복사본에 기록한 profile의 연결 id를 채운다(arena).
     Result<void> FillProfileIds(FrameArena& arena, AssetId material,
                                 render::RenderMaterialDesc& desc) const noexcept;
+    // 이번 BuildFrame에 실은 SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
+    void NoteSparseVolumeTextureAddsSent() noexcept;
     // 이번 BuildFrame의 추가 표지를 지운다(추가를 실은 월드 packet이 없는 프레임 — Commit(true)가
     // 보내지 않은 추가를 added로 만들지 않게).
     void ClearAddsInFlight() noexcept;
@@ -296,11 +320,13 @@ private:
     // 텍스처 사용자 수다(Shared::users만 쓴다).
     HashMap<AssetId, Shared, AssetIdHash> textures_;
     HashMap<AssetId, ProfileShared, AssetIdHash> profiles_;
+    HashMap<AssetId, Shared, AssetIdHash> sparseVolumeTextures_;
     // 머티리얼 에셋 → 사용자를 잡은 profile 목록이다.
     HashMap<AssetId, MaterialProfiles, AssetIdHash> materialProfiles_;
     SlotPool meshSlots_;
     SlotPool materialSlots_;
     SlotPool profileSlots_;
+    SlotPool sparseVolumeTextureSlots_;
     Array<Retiring> releases_;
     Array<render::RenderSceneId> removedScenes_;
     // 이번 BuildFrame에 실은 사라진 장면 수다(Commit(true)가 앞에서 그만큼 지운다).

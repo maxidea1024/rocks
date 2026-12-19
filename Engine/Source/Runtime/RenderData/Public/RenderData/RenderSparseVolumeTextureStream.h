@@ -51,8 +51,9 @@ public:
                               bool critical) noexcept = 0;
 
     // 진행 중 읽기의 취소를 요청한다(최선 노력 — complete는 Cancelled 또는 원래 결과로 한 번이고,
-    // 이 호출 안에서 부르지 않는다). 렌더러는 complete를 보기 전까지 부르므로 complete와 겹치거나
-    // 그 뒤에 올 수 있다: 이미 complete한 읽기면 무동작이다(소스가 스스로 동기화한다).
+    // 아직 IO를 내지 않은 읽기면 이 호출 안에서 부를 수 있다 — StreamedBulk 취소). 렌더러는
+    // complete를 보기 전까지 부르므로 complete와 겹치거나 그 뒤에 올 수 있다: 이미 complete한
+    // 읽기면 무동작이다(소스가 스스로 동기화한다).
     virtual void Cancel(RenderSparseVolumeTextureStreamRead& read) noexcept = 0;
 
     // 렌더러가 이 소스를 더 쓰지 않는다(위 수명).

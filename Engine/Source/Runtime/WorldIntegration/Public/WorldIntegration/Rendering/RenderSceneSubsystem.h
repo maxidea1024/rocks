@@ -118,6 +118,21 @@ public:
     //   }
     Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const noexcept;
 
+    // --- sparse volume texture 스트리밍 요청(Renderer 48.9절 2·10 — UE Request_GameThread) ---
+    // 이번 프레임 packet에 svt 요청 하나를 더한다(소비자 — HV8·SVT6 컨트롤러가 프레임마다 부른다).
+    // frame·mip은 실수(내림이 프레임 index, mip 소수부는 그 mip page의 일부), frameRate는
+    // flags에 RenderSparseVolumeTextureRequestHasFrameRate가 있을 때 쓰인다. 시각은 이 World의
+    // 게임 시계다. svt의 추가가 아직 렌더러에 가지 않았으면(자원 준비 전) 그 프레임 요청은
+    // 버려진다(UE와 같다 — 다음 프레임 요청이 대신한다). 요청은 받아들여졌든 아니든 Commit에서
+    // 지운다. 오류: null id·유한하지 않은 값 InvalidArgument, 연결 없음·연결에 사용자 없는 svt
+    // NotFound, 할당 실패.
+    //
+    // 사용 예(소비자 — 연결의 UseSparseVolumeTexture로 사용자를 잡은 뒤):
+    //   scene->RequestSparseVolumeTexture(svt, componentKey, 30.0f, frame, 0.0f,
+    //                                     render::RenderSparseVolumeTextureRequestHasFrameRate);
+    Result<void> RequestSparseVolumeTexture(AssetId svt, uint32 instanceKey, float frameRate,
+                                            float frame, float mip, uint8 flags) noexcept;
+
     // --- 광원(RenderLightScene — 광원 컴포넌트가 부른다) ---
     Result<SlotHandle> AddLight(ObjectHandle component) noexcept override;
     void RemoveLight(SlotHandle light) noexcept override;
@@ -361,6 +376,12 @@ private:
     Array<uint32> freeInstances_;
     Array<render::RenderInstanceId> removes_;
     usize removesInFlight_ = 0;
+    // 이번 프레임 SVT 요청이다(id는 BuildChanges가 연결에서 찾는다).
+    struct SparseVolumeTextureRequest {
+        AssetId svt;
+        render::RenderSparseVolumeTextureRequest request;
+    };
+    Array<SparseVolumeTextureRequest> sparseVolumeTextureRequests_;
     bool defaultSent_ = false;
     bool defaultInFlight_ = false;
     Array<Light> lights_;
