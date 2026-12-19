@@ -154,6 +154,7 @@ Result<WidgetTemplate> CompileFail(WidgetCompileDiagnostic* diagnostic,
         diagnostic->widget = widget;
         diagnostic->field = field;
         diagnostic->slot.Clear();
+        diagnostic->entryCode = WidgetCompileDiagnosticCode::None;
         (void)diagnostic->slot.TryAssign(slot);
     }
 

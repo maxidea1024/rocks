@@ -10,8 +10,10 @@ namespace {
 
 constexpr LogCategory LogWidgetTemplateLibrary{"UiWidget.TemplateLibrary"};
 
-// 엔트리 에셋 실패를 목록 노드의 RUI1020으로 쓴다(할당 실패는 코드 없이 둔다).
-void WriteEntryFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error, Guid widget) noexcept {
+// 엔트리 에셋 실패를 목록 노드의 RUI1020으로 쓴다(할당 실패는 코드 없이 둔다). inner는 엔트리
+// Compile의 진단이다(없으면 null) — 사슬 끝의 원인 코드를 entryCode로 옮긴다.
+void WriteEntryFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error, Guid widget,
+                       const WidgetCompileDiagnostic* inner = nullptr) noexcept {
     if (diagnostic == nullptr) {
         return;
     }
@@ -22,6 +24,12 @@ void WriteEntryFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error, Gui
     diagnostic->widget = widget;
     diagnostic->field = Guid{};
     diagnostic->slot.Clear();
+    diagnostic->entryCode = WidgetCompileDiagnosticCode::None;
+    if (inner != nullptr) {
+        // RUI1020만 사슬이다(엔트리의 엔트리 실패) — RUI1021은 그 엔트리 자신의 원인이다.
+        const bool chained = inner->code == WidgetCompileDiagnosticCode::ListEntryInvalid;
+        diagnostic->entryCode = chained ? inner->entryCode : inner->code;
+    }
 }
 
 // 엔트리 ViewModel 위반을 목록 노드의 RUI1021로 쓴다.
@@ -110,7 +118,7 @@ WidgetTemplateLibrary::Build(AssetId asset, WidgetCompileDiagnostic* diagnostic)
                              ErrorCodeName(resolved.Error()));
             }
 
-            WriteEntryFailure(diagnostic, resolved.Error(), entry.widget);
+            WriteEntryFailure(diagnostic, resolved.Error(), entry.widget, &inner);
             return Made::Failure(resolved.Error());
         }
 

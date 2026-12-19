@@ -59,6 +59,7 @@ ViewModelCompileResult ViewModelCompileFail(WidgetCompileDiagnostic* diagnostic,
         diagnostic->widget = widget;
         diagnostic->field = field;
         diagnostic->slot.Clear();
+        diagnostic->entryCode = WidgetCompileDiagnosticCode::None;
     }
 
     return ViewModelCompileResult::Failure(error);

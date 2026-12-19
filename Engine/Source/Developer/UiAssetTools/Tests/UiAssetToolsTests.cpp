@@ -41,7 +41,7 @@ constexpr Guid MissingTarget{0x5255493130303900ull, 0x99};
 struct ValidateRun {
     explicit ValidateRun(Allocator& allocator) noexcept : captured(allocator) {
         context.allocator = &allocator;
-        context.modules = &test::ProcessModules();
+        context.modules = &rocks::test::ProcessModules();
         context.typeModule = "UiWidget";
     }
 
