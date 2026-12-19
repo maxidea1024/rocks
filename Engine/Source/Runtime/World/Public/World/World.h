@@ -1030,19 +1030,22 @@ public:
         return pendingEditEffects_.Size();
     }
 
-    // Tick하지 않는 World(에디터 편집 World)의 프레임 끝 갱신이다(Docs/Design/RocksStrata 37.14절
-    // 4b STD232 — UE 편집 World Tick(LEVELTICK_ViewportsOnly) 끝의 SendAllEndOfFrameUpdates 자리).
-    // Tick과 같은 순서로 미룬 편집 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기만 한다. 시계·
-    // Tick 함수·물리·파괴 정리는 하지 않는다. 호스트가 장면을 그리기 직전 프레임마다 부른다.
-    // 오류는 Settle 진입과 같다: Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료
-    // 이후 ShuttingDown.
+    // Tick하지 않는 World(에디터 편집 World)의 프레임 갱신이다(Docs/Design/RocksStrata 37.14절
+    // 4b STD232·37.18절 STD278 — UE 편집 World Tick(LEVELTICK_TimeOnly)의 시간 진행과 끝의
+    // SendAllEndOfFrameUpdates 자리). WorldSettings 값을 다시 읽고 시계를 realDeltaSeconds만큼
+    // 진행한 뒤(LastStep이 그 계획이 된다 — view delta·시간의 소스) Tick과 같은 순서로 미룬 편집
+    // 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기를 한다. Tick 함수·고정 스텝·물리·파괴 정리는
+    // 하지 않는다(고정 스텝 수는 계획에 남지만 돌리지 않는다). 호스트가 장면을 그리기 직전
+    // 프레임마다 앞 프레임과의 실제 시간 차를 넘겨 부른다. 오류는 Settle 진입과 같다:
+    // Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown. 음수·비유한
+    // delta는 InvalidArgument이고 시계와 대기열은 그대로다.
     //
     // 사용 예:
-    //   if (auto updated = world.UpdateEditorFrame(); !updated) {
+    //   if (auto updated = world.UpdateEditorFrame(frameSeconds); !updated) {
     //       Log::Error(...);
     //   }
-    //   scenes.Frame();   // 다시 만든 Render 상태가 이번 장면에 실린다
-    Result<void> UpdateEditorFrame() noexcept;
+    //   scenes.Frame();   // 다시 만든 Render 상태와 진행한 시간이 이번 장면에 실린다
+    Result<void> UpdateEditorFrame(double realDeltaSeconds) noexcept;
 
     // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시 보내기
     // 가운데 하나 — 호스트의 유휴 대기 판정).
