@@ -256,7 +256,7 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
     // 머티리얼 묶음 공급 상태는 호스트 공급자에 묻는다(MaterialSystem 11.6절 MDS-3 세부).
     render::RendererGpuMaterialHooks hooks;
     hooks.provider = resources_.Provider();
-    if (auto scenes = scenes_.Open(context.Handles(), *resources_.Shaders(),
+    if (auto scenes = scenes_.Open(device, context.Handles(), *resources_.Shaders(),
                                    resources_.ProjectShaders(), host_.SharedConstantSlots(), hooks);
         !scenes) {
         Log::Warning(LogSandboxScreen,

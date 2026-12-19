@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 50. 외부 업스케일러 어댑터 설계(2026-12-19, 개정 502 — 장 신설·UP1 세부, 개정 503 — UP2 세부, 개정 504 — UP2b 구현 세부, 개정 505 — UP2c 세부, 개정 506 — UP2d 세부)
+## 50. 외부 업스케일러 어댑터 설계(2026-12-19, 개정 502 — 장 신설·UP1 세부, 개정 503 — UP2 세부, 개정 504 — UP2b 구현 세부, 개정 505 — UP2c 세부, 개정 506 — UP2d 세부, 개정 507 — UP2e 등록)
 
 계획 12.1절(U2 FSR, U3 DLSS·XeSS)과 29.8절 `Upscaler` interface가 남긴 외부 temporal 업스케일러를 들인다. UE 5.8 엔진은 TSR·TAA만 내장하고 FSR·DLSS·XeSS는 공급자 plugin이 `ITemporalUpscaler`(`R/PostProcess/TemporalUpscaler.h` — `FSceneViewFamily::SetTemporalUpscalerInterface`)로 temporal 자리를 바꾼다. Rocks는 같은 자리(29.9절 내장 TAA·TAAU 자리)를 `Upscaler` 구현으로 바꾼다. 이 장은 범위·결정·단계를 정하고 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44·47·48장과 같다).
 
@@ -56,7 +56,7 @@
 7. **사슬.** `PostChainInputs::temporalAdapter`(고른 어댑터 — null이면 내장)와 `scene`(history 키)이다. 어댑터에는 내장 history(`history`·`historySize`)를 넘기지 않는다. 어댑터면 `UpscaleInputs`(장면 색·깊이·velocity·노출·jitter·이력 버림·view·출력 크기 = 출력 사각형 크기·`deltaTime`)로 `AddPasses`를 부르고 그 출력이 뒤 사슬의 장면 색이다(AfterMotionBlur 합성·tone map은 내장 MainUpsampling과 같은 길). 반투명 전 장면 색 사본(D4)은 첫 소비자 UP2가 caps `needsPreTranslucencyColor`와 함께 더한다.
 8. **시험(UP1).** 단위(`TemporalUpscalerSelectionTests`): 설정 기본값·CVar 범위, `UsesTemporalUpsampling` 표, 고르기 표(AA 셋 × 방식 넷 × 등록 안 됨·지원 안 함·비율 범위 밖·경계 값), 품질 비율(FSR 다섯 — 1, 1/1.5, 1/1.7, 1/2, 1/3, Custom·Builtin 거부, DLSS·XeSS NotFound), view 상태(Warning 한 번·이유 사라짐 뒤 다시·방식 바뀜 놓을 방식·없는 view 지움·같은 방식 유지는 놓지 않음·같은 view 두 번 거부), RendererGpu 등록(가짜 어댑터 — 쓸 수 있음 기록·AlreadyRegistered·null·Builtin 거부·지원 안 함 등록). 어댑터를 실제로 부르는 GPU 경로는 UP2 FSR 장면 run이 확인한다.
 
-### 50.6 UP2 세부(개정 503·504·505·506)
+### 50.6 UP2 세부(개정 503·504·505·506·507)
 
 FFX 원문을 읽고 정한 것이다(FFX/upscalers/fsr3 — `internal/ffx_fsr3upscaler.cpp` host, `include/gpu/fsr3upscaler/*.h` GPU 논리, `internal/shaders/ffx_fsr3upscaler_*_pass.hlsl` 진입점).
 
@@ -105,4 +105,5 @@ FFX 원문을 읽고 정한 것이다(FFX/upscalers/fsr3 — `internal/ffx_fsr3u
      - **RCAS 세기.** `PostSettings::upscalerSharpness`(0–1, 기본 0)를 더한다. 호스트는 CVar `render.fsr.sharpness`(실행 중 변경, 0–1, 기본 0 — UE `r.FidelityFX.FSR3.Sharpness`)를 준다(`FsrSharpnessSetting`). RendererGpu가 어댑터 view의 `PostChainInputs::upscalerSharpness`에 넣는다.
      - **시험.** `UpdateFsrConstants`의 입력 offset, FSR caps `needsPreTranslucencyColor`, 고르기 등록의 칸 복사, `PostSettings` 기본값, CVar `render.fsr.sharpness` 기본·범위.
 5. **장면 run(UP2e, 묶음 끝).** Sandbox: (가) `render.temporal_upscaler=1`·`render.upscaler_quality=4`(Performance, 50%) 정지 장면 — 64 프레임 뒤 화면이 같은 장면의 출력 해상도 내장 TAA(100%) 기준과 PSNR 30 dB 이상, (나) 같은 설정 카메라 경로 rotate — 실패 없음·잔상 검사(경계 픽셀이 현재 프레임 색과 문턱 안 — 문턱은 run 때 측정값으로 적는다), (다) 반투명 장면 reactive 켬·끔이 다름, (라) GLES에서 Warning `Unsupported`와 내장 그림이 내장만 고른 것과 같음, (마) `render.temporal_upscaler=2`(DLSS 미등록)가 내장과 같고 Warning `NotRegistered`. D3D12·Vulkan(GTX 1060·lavapipe)·D3D11 장치마다.
+   - **등록(개정 507).** 엔진이 싣는 어댑터는 lane 장면 도우미가 등록한다 — `RendererLaneScenes::Open`이 장치를 첫 인자로 받고(Record·Close와 같다) `RendererGpu::Open` 바로 뒤 `FsrUpscaler`를 만들어 `SetTemporalUpscalerAdapter(device.Caps(), …)`로 건다. 그래서 lane 장면 도우미를 쓰는 호스트(Sandbox `ScreenRenderer`·`SceneLaneRenderer`)는 모두 `render.temporal_upscaler=1`로 FSR을 고를 수 있다. 지원 안 함(장치 비트 부족 — GLES)도 등록되고 고르기가 `Unsupported` Warning을 낸다. 할당 실패·등록 오류는 `Open` 오류로 돌려준다(조용히 넘기지 않는다). `Close`가 `ReleaseAll` 뒤 어댑터를 놓으므로 다시 열면 다시 등록된다(AlreadyRegistered 없음). DLSS(UP3)·XeSS(UP4)도 같은 자리에 더한다.
 6. **시험(UP2 단위).** 반입 정책(파일 집합·SHA-256·패치 역적용 — 정책이 한다), mount 표(가상 경로 검사·중복 거부), FFX 식 대조(Lanczos LUT 128개 — FFX `lanczos2` 식 손 계산 몇 점, jitter phase count, deviceToViewDepth 역·무한 값, SPD setup 묶음 수, RCAS 상수 `FsrRcasCon` 식), context 자원 크기 표(최대 크기 바뀜 → 다시 만듦)·`RetireSceneView`가 자원을 retired로 넘김(장치·엔진 집합이 필요해 UP2e GPU run이 본다 — 단위 시험은 caps·비율·빈 놓기), `AlphaUnsupported` 고르기, CVar `render.fsr.sharpness` 범위. 셰이더 타입 수 시험(RendererShaderTypesTests)에 열 개(아홉 + motion 준비)를 더한다.

@@ -1,21 +1,42 @@
 #include <Renderer/RendererLaneScenes.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Graphics/Device.h>
+#include <Renderer/FsrUpscaler.h>
 #include <Renderer/RendererLog.h>
 
 namespace rocks::render {
 
 RendererLaneScenes::RendererLaneScenes(Allocator& allocator, const RendererDesc& desc,
                                        const RendererGpuDesc& gpuDesc) noexcept
-    : renderer_(allocator, desc), gpu_(allocator, renderer_, gpuDesc) {
+    : allocator_(allocator), renderer_(allocator, desc), gpu_(allocator, renderer_, gpuDesc) {
 }
 
-Result<void> RendererLaneScenes::Open(RenderHandleTable& handles, ShaderSet& shaders,
-                                      ShaderSet* projectShaders,
+Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTable& handles,
+                                      ShaderSet& shaders, ShaderSet* projectShaders,
                                       const SharedConstantSlotTable& slots,
                                       const RendererGpuMaterialHooks& hooks) noexcept {
     if (auto opened = gpu_.Open(shaders, projectShaders, slots); !opened) {
         return opened;
+    }
+
+    // 엔진이 싣는 외부 업스케일러다(Docs/Design/Renderer 50.6절 5 등록). 지원 안 함도 등록되고
+    // 고르기가 Unsupported로 알린다. Close가 놓으므로 다시 열면 다시 등록된다.
+    auto fsr = UniquePtr<FsrUpscaler>::TryMake(allocator_, allocator_);
+    if (!fsr) {
+        Log::Error(LogRenderer, "The FSR upscaler could not be created: {Error}",
+                   ErrorCodeName(fsr.Error()));
+        return Result<void>::Failure(fsr.Error());
+    }
+
+    if (auto registered = gpu_.SetTemporalUpscalerAdapter(
+            device.Caps(), UniquePtr<TemporalUpscalerAdapter>(Move(fsr.Value())));
+        !registered) {
+        Log::Error(LogRenderer, "The FSR upscaler could not be registered: {Error}",
+                   ErrorCodeName(registered.Error()));
+        return registered;
     }
 
     if (projectShaders != nullptr) {

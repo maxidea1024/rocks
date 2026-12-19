@@ -37,7 +37,8 @@ Result<void> SceneLaneRenderer::Open(RenderLaneContext& context, ShaderSet& shad
     }
 
     pool_ = Move(pool.Value());
-    if (auto opened = scenes_.Open(context.Handles(), shaders, projectShaders, slots, hooks);
+    if (auto opened =
+            scenes_.Open(device, context.Handles(), shaders, projectShaders, slots, hooks);
         !opened) {
         Close(context);
         return opened;

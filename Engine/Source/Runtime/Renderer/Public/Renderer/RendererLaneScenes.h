@@ -40,11 +40,12 @@ public:
     RendererLaneScenes(const RendererLaneScenes&) = delete;
     RendererLaneScenes& operator=(const RendererLaneScenes&) = delete;
 
-    // RendererGpu를 열고 머티리얼 판정 문맥을 건다(Project 집합이 있을 때). hooks는 텍스처 크기
+    // RendererGpu를 열고 엔진이 싣는 외부 업스케일러(FSR — 50.6절 5 등록)를 device의 능력으로
+    // 등록한 뒤 머티리얼 판정 문맥을 건다(Project 집합이 있을 때). hooks는 텍스처 크기
     // 공급이다(없으면 머티리얼 텍스처 크기 상수가 0 — RS-T2 후속). 오류: RendererGpu::Open·
-    // InstallMaterialContext의 오류.
-    Result<void> Open(RenderHandleTable& handles, ShaderSet& shaders, ShaderSet* projectShaders,
-                      const SharedConstantSlotTable& slots,
+    // 어댑터 할당·SetTemporalUpscalerAdapter·InstallMaterialContext의 오류.
+    Result<void> Open(graphics::Device& device, RenderHandleTable& handles, ShaderSet& shaders,
+                      ShaderSet* projectShaders, const SharedConstantSlotTable& slots,
                       const RendererGpuMaterialHooks& hooks = {}) noexcept;
 
     // 사라진 장면을 놓고(Renderer·RendererGpu RemoveScene), packets를 순서대로 적용
@@ -119,6 +120,7 @@ public:
     }
 
 private:
+    Allocator& allocator_;
     Renderer renderer_;
     RendererGpu gpu_;
     // Open의 handle 표와 hook이다(나중에 생긴 Project 집합의 판정 문맥 설치 — MDS-3 세부).
