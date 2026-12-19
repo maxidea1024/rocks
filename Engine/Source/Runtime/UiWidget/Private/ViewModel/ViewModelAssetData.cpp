@@ -1,7 +1,9 @@
+#include "../Core/ObjectArrayField.h"
 #include "ViewModelInstanceSetup.h"
 #include <UiWidget/ViewModel/ViewModelAssetData.h>
 #include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
+#include <UiWidget/Lists/ListViewWidget.generated.h>
 #include <UiWidget/ViewModel/ViewModelResolver.generated.h>
 #include <UiWidget/ViewModel/ViewModelConversionLibrary.generated.h>
 
@@ -50,6 +52,27 @@ private:
     SharedPtr<const ViewModelViewData> view_;
 };
 
+// 목록 items 필드의 실효 이름이다(ListViewWidget::items_ — Name = "items").
+constexpr StringView ListItemsFieldName = "items";
+// 원소 클래스 기반 사슬의 길이 상한이다(등록이 순환을 막지만 깨진 스키마에서 멈추게 한다).
+constexpr usize MaxListItemTypeChain = 64;
+
+// 결합 대상이 목록 items인가(53.7.4절 6항 b — ListViewWidget 파생 노드의 실효 이름 items 필드).
+bool IsListItemsTarget(const TypeLease& target, Guid field) noexcept {
+    if (!target.IsNativeA(NativeTypeKey<ListViewWidget>())) {
+        return false;
+    }
+
+    const usize index = target.FieldIndex(field);
+    if (index == TypeLease::NoField) {
+        return false;
+    }
+
+    const FieldSchema& schema = target.Schema().fields[index];
+    const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
+    return StringView(name.Data(), name.Size()) == ListItemsFieldName;
+}
+
 ViewModelCompileResult ViewModelCompileFail(WidgetCompileDiagnostic* diagnostic,
                                             WidgetCompileDiagnosticCode code, ErrorCode error,
                                             Guid widget = {}, Guid field = {}) noexcept {
@@ -63,6 +86,82 @@ ViewModelCompileResult ViewModelCompileFail(WidgetCompileDiagnostic* diagnostic,
     }
 
     return ViewModelCompileResult::Failure(error);
+}
+
+// 목록 items 대상 객체 배열 결합을 검사해 view에 싣는다(53.7.4절 6항 b). compiled는 소스·대상 칸을
+// 채운 결합, node는 대상 template 노드 번호다. 실패 원인은 code다(할당·타입 조회 실패는 None).
+Result<void> AppendListItemsBinding(ObjectRegistry& registry, ViewModelViewData& view,
+                                    const TypeLease& source, const ViewModelBinding& binding,
+                                    usize node, CompiledViewModelBinding compiled,
+                                    WidgetCompileDiagnosticCode& code) noexcept {
+    const auto fail = [&code](WidgetCompileDiagnosticCode reason, ErrorCode error) noexcept {
+        code = reason;
+        return Result<void>::Failure(error);
+    };
+
+    code = WidgetCompileDiagnosticCode::None;
+    if (binding.mode != ViewModelBindingMode::OneWay &&
+        binding.mode != ViewModelBindingMode::OneTime) {
+        return fail(WidgetCompileDiagnosticCode::ViewModelBindingModeInvalid,
+                    ErrorCode::InvalidArgument);
+    }
+
+    if (source.FieldIndex(binding.sourceField) == TypeLease::NoField) {
+        return fail(WidgetCompileDiagnosticCode::BindingFieldMissing, ErrorCode::NotFound);
+    }
+
+    TypeId element{};
+    if (!IsObjectArrayField(source, binding.sourceField, &element)) {
+        return fail(WidgetCompileDiagnosticCode::BindingTypeMismatch, ErrorCode::TypeMismatch);
+    }
+
+    if (binding.mode == ViewModelBindingMode::OneWay &&
+        source.NotifyIndex(binding.sourceField) == NotifyIndexNone) {
+        return fail(WidgetCompileDiagnosticCode::ViewModelNotifyMissing,
+                    ErrorCode::InvalidArgument);
+    }
+
+    // 목록 차이 반영은 배치 전에 한 번 한다 — 통지 안에서 행을 다시 만들지 않는다(Auto는 지연).
+    if (binding.execution == ViewModelExecution::Immediate) {
+        return fail(WidgetCompileDiagnosticCode::BindingInvalid, ErrorCode::InvalidArgument);
+    }
+
+    compiled.execution = binding.execution == ViewModelExecution::Auto ? ViewModelExecution::Delayed
+                                                                       : binding.execution;
+    compiled.collection = true;
+    compiled.forward = WidgetPropertyAccess{};
+    CompiledViewModelListItems items(view.listItems.GetAllocator());
+    items.node = node;
+    TypeId current = element;
+    for (usize depth = 0; current != TypeId{} && depth < MaxListItemTypeChain; ++depth) {
+        if (auto pushed = items.types.TryPushBack(current); !pushed) {
+            return pushed;
+        }
+
+        auto lease = registry.Types().Acquire(current);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        current = lease.Value().Schema().baseType;
+    }
+
+    // 상한을 넘는 사슬은 깨진 스키마(순환)다 — 잘린 사슬을 싣지 않고 Compile을 실패시킨다(진단
+    // RUI1012, 오류 CorruptData).
+    if (current != TypeId{}) {
+        return fail(WidgetCompileDiagnosticCode::BindingInvalid, ErrorCode::CorruptData);
+    }
+
+    if (auto reserved = view.listItems.TryEnsureCapacity(view.listItems.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto stored = view.bindings.TryPushBack(compiled); !stored) {
+        return stored;
+    }
+
+    (void)view.listItems.TryPushBack(Move(items));
+    return Result<void>::Success();
 }
 
 // 노드 번호의 노드 칸 번호다(없으면 칸을 더한다).
@@ -838,6 +937,19 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
         auto sourceLease = context.source.Types().Acquire(sourceType);
         if (!sourceLease) {
             return ViewModelCompileResult::Failure(sourceLease.Error());
+        }
+
+        // 목록 items 대상은 객체 배열 결합이다(53.7.4절 6항 b).
+        if (IsListItemsTarget(targetLease.Value(), binding.targetField)) {
+            WidgetCompileDiagnosticCode itemsReason = WidgetCompileDiagnosticCode::None;
+            auto items = AppendListItemsBinding(context.source, view, sourceLease.Value(), binding,
+                                                *target, compiled, itemsReason);
+            if (!items) {
+                return ViewModelCompileFail(context.diagnostic, itemsReason, items.Error(),
+                                            binding.widget, binding.targetField);
+            }
+
+            continue;
         }
 
         WidgetCompileDiagnosticCode reason = WidgetCompileDiagnosticCode::None;
