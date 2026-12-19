@@ -22,8 +22,9 @@ public sealed class FoundationTarget : TargetRules
     public override string TestExecutable => "FoundationTests";
 }
 
-// Engine layer (World, Engine, assets) test target. Also runs all Foundation tests. Tests that need a GPU do not go into
-// this target (Sandbox --self-test).
+// Engine layer (World, Engine, assets) test target. Also runs all Foundation tests. Tests that need a hardware GPU do not go
+// into this target (Sandbox --self-test). Tests on the D3D12 WARP software device may (Docs/Design/Ignis section 15 IGD52 — the
+// Ignis material evaluator WARP comparison); they skip where the device cannot be made.
 public sealed class EngineTestsTarget : TargetRules
 {
     public override string Name => "EngineTests";

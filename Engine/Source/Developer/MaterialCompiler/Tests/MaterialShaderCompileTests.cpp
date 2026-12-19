@@ -39,6 +39,7 @@
 
 #include "MaterialGraphFixture.h"
 #include "MaterialMathGraph.h"
+#include "MaterialSupplyStubs.h"
 
 // MS2 완료 시험이다(Docs/Design/MaterialSystem 7.8절): 머티리얼 모음(구현 노드마다 만드는 노드 모음
 // + 손 모음)의 생성 원문을 시험 pass 셰이더(Tests/Shaders/MaterialTestPass.rsf)의 엔트리 × 공급
@@ -148,30 +149,6 @@ private:
     const MaterialColorCurveSnapshot& curve_;
     MaterialCurveAtlasSnapshot atlas_{CorpusAtlasRows};
 };
-
-// 공급 전부 퍼뮤테이션이 정의해야 하는 함수형 문맥 값(MaterialPass<이름>·이전 프레임 판)의 0 값
-// stub 매크로다(7.8절 — 시험 pass는 값을 실행하지 않는다). 문맥 값 표에서 만들어 표와 늘 맞는다.
-Result<void> AppendSupplyStubs(StringBuilder<>& out) noexcept {
-    out << "// Test pass supply stubs (Docs/Design/MaterialSystem 7.8).\n";
-    for (const MaterialContextValue& value : MaterialContextValues()) {
-        const StringView type = MaterialContextTypeName(value.type);
-        if (value.form != MaterialContextValueForm::Function || type.IsEmpty()) {
-            continue;
-        }
-
-        for (uint32 variant = 0; variant < (value.hasPrevious ? 2u : 1u); ++variant) {
-            out << "#define MaterialPass" << (variant == 1 ? StringView("Previous") : StringView())
-                << value.name << "(c";
-            for (uint8 argument = 0; argument < value.argumentCount; ++argument) {
-                out << ", a" << argument;
-            }
-
-            out << ") ((" << type << ")0)\n";
-        }
-    }
-
-    return out.Status();
-}
 
 usize CountLines(StringView text) noexcept {
     usize lines = 0;
@@ -1059,7 +1036,7 @@ TEST(MaterialShaders_CompileCorpus) {
     const CorpusSources sources(curve);
     Corpus corpus(env, sources);
     StringBuilder<> stubs(env.allocator);
-    REQUIRE(AppendSupplyStubs(stubs));
+    REQUIRE(material_supply_stubs::AppendMaterialSupplyStubs(stubs));
     corpus.stubs = stubs.View();
     const usize stubLines = CountLines(stubs.View());
 

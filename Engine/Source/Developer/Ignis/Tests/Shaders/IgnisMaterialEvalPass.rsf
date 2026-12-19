@@ -1,0 +1,150 @@
+// Ignis 머티리얼 해석기 WARP 대조 pass다(Docs/Design/Ignis 14.9.2절 IG4a2c, 14.9.7절 "WARP 대조").
+// job마다 /Engine/Generated/Material.rsh가 공급 stub + 머티리얼 생성 원문으로 이어진다(머티리얼
+// 컴파일 시험 MaterialTestPass.rsf와 같은 틀). 8 × 8 타깃에 캔버스 삼각형 둘(T0 = (0, 0)·(1, 0)·
+// (1, 1), T1 = (0, 0)·(1, 1)·(0, 1))을 그려 Preview 결과를 결과 타깃에, (1, 픽셀 번호, 삼각형 번호,
+// 0)을 덮기 타깃에 낸다.
+//
+// 입력(하네스 BakeMaterialWarpHarness.cpp가 채운다):
+// - ignisEvalPixels: 픽셀마다 float4 일곱 칸 — [0–3] TexCoord 여덟 쌍(칸 k의 xy = 채널 2k, zw = 2k
+//   + 1), [4] 정점 색, [5] world 위치 tile, [6] world 위치 offset.
+// - IgnisEvalConstants: tangentToWorld 행 셋(w 버림), cameraViewToTranslatedWorld 행 넷.
+// - IGNIS_EVAL_TEXCOORD_SOURCE: 0이면 픽셀 TexCoord가 버퍼 칸, 1이면 보간된 customizedUvs다.
+
+#define IGNIS_EVAL_TEXCOORDS 8
+#define IGNIS_EVAL_SIDE 8
+#define IGNIS_EVAL_PIXEL_SLOTS 7
+#define IGNIS_EVAL_VERTEX_COLOR_SLOT 4
+#define IGNIS_EVAL_WORLD_TILE_SLOT 5
+#define IGNIS_EVAL_WORLD_OFFSET_SLOT 6
+#define IGNIS_EVAL_TRIANGLE_CORNERS 3
+
+#ifndef IGNIS_EVAL_TEXCOORD_SOURCE
+#define IGNIS_EVAL_TEXCOORD_SOURCE 0
+#endif
+
+// noise 시스템 텍스처다(Noise LUT 함수 — MaterialTestPass.rsf와 같은 선언, 자기 샘플러는 텍스처
+// desc의 샘플러 — 2D point·wrap, 3D bilinear·wrap).
+#if MATERIAL_SUPPLY_VIEW
+Texture2D ignisEvalPerlinNoiseGradient;
+SamplerState ignisEvalPerlinNoiseGradientSampler;
+Texture3D ignisEvalPerlinNoise3D;
+SamplerState ignisEvalPerlinNoise3DSampler;
+#define MaterialPassPerlinNoiseGradientTexture ignisEvalPerlinNoiseGradient
+#define MaterialPassPerlinNoiseGradientTextureSampler ignisEvalPerlinNoiseGradientSampler
+#define MaterialPassPerlinNoise3DTexture ignisEvalPerlinNoise3D
+#define MaterialPassPerlinNoise3DTextureSampler ignisEvalPerlinNoise3DSampler
+#endif
+
+// TexCoord pass 함수다(실제 pass MaterialPassSupply와 같은 이름·모양 — 단계마다 셰이더가 채운다).
+// 공급 stub은 이 함수를 빼고 낸다(AppendMaterialSupplyStubs의 skipped).
+static float2 MaterialPassTexCoords[IGNIS_EVAL_TEXCOORDS];
+#define MaterialPassTexCoord(c, a0) MaterialPassTexCoords[(uint)(a0)]
+
+#include "/Engine/Private/Material/MaterialCommon.rsh"
+
+StructuredBuffer<float4> ignisEvalPixels;
+
+cbuffer IgnisEvalConstants {
+    float4 ignisEvalTangentRows[3];
+    float4 ignisEvalCameraRows[4];
+};
+
+// 단계 사이 값이다(셰이더 시스템 7.2절 7항 — SV_Position이 맨 앞, 그 뒤 TEXCOORDn 오름차순).
+struct IgnisEvalVarying {
+    float4 position : SV_Position;
+    float4 customizedUvs0 : TEXCOORD0;
+    float4 customizedUvs1 : TEXCOORD1;
+    float4 customizedUvs2 : TEXCOORD2;
+    float4 customizedUvs3 : TEXCOORD3;
+    float4 interpolants0 : TEXCOORD4;
+    float4 interpolants1 : TEXCOORD5;
+    float4 interpolants2 : TEXCOORD6;
+    float4 interpolants3 : TEXCOORD7;
+    nointerpolation uint triangleIndex : TEXCOORD8;
+};
+
+struct IgnisEvalTargets {
+    float4 result : SV_Target0;
+    float4 coverage : SV_Target1;
+};
+
+float3x3 IgnisEvalTangentToWorld() {
+    return float3x3(ignisEvalTangentRows[0].xyz, ignisEvalTangentRows[1].xyz,
+                    ignisEvalTangentRows[2].xyz);
+}
+
+float4x4 IgnisEvalCameraViewToTranslatedWorld() {
+    return float4x4(ignisEvalCameraRows[0], ignisEvalCameraRows[1], ignisEvalCameraRows[2],
+                    ignisEvalCameraRows[3]);
+}
+
+// 캔버스 꼭짓점 UV다(삼각형 t의 꼭짓점 c — 정점 번호 = t × 3 + c).
+float2 IgnisEvalCornerUv(uint vertexId) {
+    const float2 corners[6] = {float2(0, 0), float2(1, 0), float2(1, 1),
+                               float2(0, 0), float2(1, 1), float2(0, 1)};
+    return corners[vertexId];
+}
+
+IgnisEvalVarying IgnisEvalVertex(uint vertexId : SV_VertexID) {
+    const float2 uv = IgnisEvalCornerUv(vertexId);
+    for (uint channel = 0; channel < IGNIS_EVAL_TEXCOORDS; ++channel) {
+        MaterialPassTexCoords[channel] = uv + float(channel).xx;
+    }
+
+    // 결과가 없는 CustomizedUv 채널과 보간 값은 0이다(실제 pass와 같다 — CPU도 (0, 0)으로 둔다).
+    MaterialVertexInputs inputs = (MaterialVertexInputs)0;
+    MaterialVertexResult result = (MaterialVertexResult)0;
+    inputs.vertexColor = float4(uv.x, uv.y, 1.0 - uv.x, 1.0);
+    inputs.tangentToWorld = IgnisEvalTangentToWorld();
+    inputs.cameraViewToTranslatedWorld = IgnisEvalCameraViewToTranslatedWorld();
+    EvaluateMaterialVertex(inputs, result);
+
+    IgnisEvalVarying output;
+    output.position = float4(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y, 0.0, 1.0);
+    output.customizedUvs0 = float4(result.customizedUvs[0], result.customizedUvs[1]);
+    output.customizedUvs1 = float4(result.customizedUvs[2], result.customizedUvs[3]);
+    output.customizedUvs2 = float4(result.customizedUvs[4], result.customizedUvs[5]);
+    output.customizedUvs3 = float4(result.customizedUvs[6], result.customizedUvs[7]);
+    output.interpolants0 = result.interpolants[0];
+    output.interpolants1 = result.interpolants[1];
+    output.interpolants2 = result.interpolants[2];
+    output.interpolants3 = result.interpolants[3];
+    output.triangleIndex = vertexId / IGNIS_EVAL_TRIANGLE_CORNERS;
+    return output;
+}
+
+IgnisEvalTargets IgnisEvalPixel(IgnisEvalVarying varying) {
+    const uint2 texel = uint2(varying.position.xy);
+    const uint pixel = texel.y * IGNIS_EVAL_SIDE + texel.x;
+    const uint base = pixel * IGNIS_EVAL_PIXEL_SLOTS;
+
+#if IGNIS_EVAL_TEXCOORD_SOURCE
+    const float4 packed[4] = {varying.customizedUvs0, varying.customizedUvs1,
+                              varying.customizedUvs2, varying.customizedUvs3};
+#else
+    const float4 packed[4] = {ignisEvalPixels[base], ignisEvalPixels[base + 1],
+                              ignisEvalPixels[base + 2], ignisEvalPixels[base + 3]};
+#endif
+    for (uint slot = 0; slot < 4; ++slot) {
+        MaterialPassTexCoords[slot * 2] = packed[slot].xy;
+        MaterialPassTexCoords[slot * 2 + 1] = packed[slot].zw;
+    }
+
+    MaterialInputs inputs = (MaterialInputs)0;
+    inputs.svPosition = varying.position;
+    inputs.vertexColor = ignisEvalPixels[base + IGNIS_EVAL_VERTEX_COLOR_SLOT];
+    inputs.worldPosition.tile = ignisEvalPixels[base + IGNIS_EVAL_WORLD_TILE_SLOT].xyz;
+    inputs.worldPosition.offset = ignisEvalPixels[base + IGNIS_EVAL_WORLD_OFFSET_SLOT].xyz;
+    inputs.tangentToWorld = IgnisEvalTangentToWorld();
+    inputs.cameraViewToTranslatedWorld = IgnisEvalCameraViewToTranslatedWorld();
+    inputs.interpolants[0] = varying.interpolants0;
+    inputs.interpolants[1] = varying.interpolants1;
+    inputs.interpolants[2] = varying.interpolants2;
+    inputs.interpolants[3] = varying.interpolants3;
+    inputs.pixelNormal = EvaluateMaterialNormal(inputs);
+
+    IgnisEvalTargets targets;
+    targets.result = EvaluateMaterialPreview(inputs);
+    targets.coverage = float4(1.0, float(pixel), float(varying.triangleIndex), 0.0);
+    return targets;
+}

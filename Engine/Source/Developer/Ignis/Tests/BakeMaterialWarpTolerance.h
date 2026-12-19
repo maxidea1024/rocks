@@ -1,0 +1,44 @@
+#pragma once
+
+#include <Base/Types.h>
+
+// WARP 대조 성분 하나의 허용 오차다(Docs/Design/Ignis 14.9.7절 "허용 오차"). 유한 값 둘은
+// |GPU − CPU| ≤ absolute + ulps × ulp(|CPU|)이면 같다(ulp는 그 크기의 float 한 칸 — 정규 수 아래는
+// 최소 정규 수의 칸). 특수값은 분류(NaN·±inf·±0과 비정규 수·유한)로 본다(IGD50).
+//
+// 값의 묶음(14.9.2절 "값의 뜻"):
+// - (a) D3D11.3 정밀도가 정해진 DXIL 연산: 더하기·빼기·곱하기·비교·정수·bit·Convert·floor류·
+//   min·max는 0이고, 나누기·rcp·rsqrt·sqrt·exp2·log2·sin·cos는 functional spec 3.1절 값이다.
+// - (b) DXC 전개와 곱한 뒤 더하기(축약 여부를 드라이버가 정한다): 전개식에 (a) 오차를 전파한
+// 값이다.
+// - (c) 드라이버가 값을 정하는 연산: WARP에서 잰 오차에 여유를 둔 값이다.
+// 값은 IG4a2c 첫 실행에서 재고(묶음 끝 검증) 14.9.7절에 개정으로 옮긴다.
+namespace rocks::bake_material_warp {
+
+struct WarpTolerance {
+    // 허용하는 float 칸 수다.
+    uint32 ulps = 0;
+    // 허용하는 절대 오차다.
+    float absolute = 0.0f;
+};
+
+// (a) 오차 0이다(정확한 연산 — 담기 연산도 정확하다).
+inline constexpr WarpTolerance WarpExact{};
+// (a) 나누기(2.5 ulp)·rcp(1 ulp)·rsqrt(2 ulp)·sqrt(3 ulp — 위쪽으로 둔다)·exp2(3 ulp)다.
+inline constexpr WarpTolerance WarpDivide{3, 0.0f};
+inline constexpr WarpTolerance WarpReciprocal{1, 0.0f};
+inline constexpr WarpTolerance WarpRsqrt{2, 0.0f};
+inline constexpr WarpTolerance WarpSqrt{3, 0.0f};
+inline constexpr WarpTolerance WarpExp2{3, 0.0f};
+// (a) log2: [0.5, 2] 밖은 3 ulp, 안은 절대 2^-21이다.
+inline constexpr WarpTolerance WarpLog2{3, 4.76837158e-7f};
+// (a) sin·cos: [−100π, 100π] 안 절대 0.0008이다.
+inline constexpr WarpTolerance WarpSinCos{0, 0.0008f};
+// (b) 전개식·곱한 뒤 더하기·보간이다(전개 단계마다 (a) 오차가 쌓인다 — 첫 실행에서 줄인다).
+inline constexpr WarpTolerance WarpExpanded{64, 1.0e-6f};
+// (b) 초월 전개(exp·log·log10·pow·atan2 — 안의 exp2·log2 오차가 결과 크기에 비례해 커진다)다.
+inline constexpr WarpTolerance WarpTranscendentalExpanded{256, 1.0e-5f};
+// (c) 드라이버가 정하는 연산(tan·asin·acos·atan·sinh·cosh·tanh·float %)이다(첫 실행 값에 여유).
+inline constexpr WarpTolerance WarpDriverDefined{4096, 1.0e-4f};
+
+} // namespace rocks::bake_material_warp
