@@ -78,3 +78,4 @@
 - [47. 이종 볼륨 설계(HV1–HV8 — live shading 단일 산란·조명 캐시·간접광·안개·그림자·preshading·SVT 소비)](47-HeterogeneousVolumeDesign/README.ko.md)
 - [48. sparse volume texture 설계(SVT1–SVT6 — 데이터·빌더·GPU page table·스트리밍·셰이더 표본·컨트롤러, 쿠킹·OpenVDB는 에셋 빌드)](48-SparseVolumeTextureDesign.ko.md)
 - [49. 편집 picking·선택 외곽선 설계(SP-RN2 — hit proxy pass·점·사각형 picking·선택 외곽선)](49-EditorPickingOutlineDesign.ko.md)
+- [50. 외부 업스케일러 어댑터 설계(UP1–UP4 — 공통 기반·FSR 3.1·DLSS·XeSS)](50-UpscalerAdapterDesign.ko.md)
