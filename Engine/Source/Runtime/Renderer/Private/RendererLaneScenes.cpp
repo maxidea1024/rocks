@@ -6,12 +6,14 @@
 #include <Graphics/Device.h>
 #include <Renderer/FsrUpscaler.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/TemporalUpscalerRegistry.h>
 
 namespace rocks::render {
 
 RendererLaneScenes::RendererLaneScenes(Allocator& allocator, const RendererDesc& desc,
                                        const RendererGpuDesc& gpuDesc) noexcept
-    : allocator_(allocator), renderer_(allocator, desc), gpu_(allocator, renderer_, gpuDesc) {
+    : allocator_(allocator), temporalUpscalers_(gpuDesc.temporalUpscalers),
+      renderer_(allocator, desc), gpu_(allocator, renderer_, gpuDesc) {
 }
 
 Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTable& handles,
@@ -38,6 +40,8 @@ Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTabl
                    ErrorCodeName(registered.Error()));
         return registered;
     }
+
+    RegisterPluginUpscalers(device);
 
     if (projectShaders != nullptr) {
         if (auto installed = gpu_.InstallMaterialContext(handles, hooks); !installed) {
@@ -134,6 +138,45 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
     }
 
     return first;
+}
+
+void RendererLaneScenes::RegisterPluginUpscalers(graphics::Device& device) noexcept {
+    if (temporalUpscalers_ == nullptr) {
+        return;
+    }
+
+    for (uint32 index = 0; index < TemporalUpscalerMethodCount; ++index) {
+        const auto method = static_cast<TemporalUpscalerMethod>(index);
+        const TemporalUpscalerFactory factory = temporalUpscalers_->Factory(method);
+        if (factory == nullptr) {
+            continue;
+        }
+
+        auto made = factory(allocator_);
+        if (!made) {
+            Log::Error(LogRenderer,
+                       "The temporal upscaler plugin for method {Method} could not be created: "
+                       "{Error}; the method stays unregistered",
+                       index, ErrorCodeName(made.Error()));
+            continue;
+        }
+
+        if (made.Value()->Method() != method) {
+            Log::Error(LogRenderer,
+                       "The temporal upscaler plugin for method {Method} made an adapter for "
+                       "method {Adapter}; the method stays unregistered",
+                       index, static_cast<uint32>(made.Value()->Method()));
+            continue;
+        }
+
+        if (auto registered = gpu_.SetTemporalUpscalerAdapter(device.Caps(), Move(made.Value()));
+            !registered) {
+            Log::Error(LogRenderer,
+                       "The temporal upscaler plugin for method {Method} could not be registered: "
+                       "{Error}; the method stays unregistered",
+                       index, ErrorCodeName(registered.Error()));
+        }
+    }
 }
 
 void RendererLaneScenes::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {

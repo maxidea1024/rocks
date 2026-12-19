@@ -15,6 +15,7 @@
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RendererLaneScenes.h>
+#include <Renderer/TemporalUpscalerRegistry.h>
 #include <Task/WorkerScheduler.h>
 #include <UiRender/UiFramePacket.h>
 #include <UiRender/UiLaneRenderer.h>
@@ -204,10 +205,12 @@ struct ScreenRendererStats {
 };
 
 // 렌더 lane 처리기다. 엔진 렌더 자원·파이프라인 캐시·그래프 풀·UI 렌더러를 lane에서 만들고 lane에서
-// 정리한다. allocator와 host는 이 객체보다 오래 산다.
+// 정리한다. allocator와 host는 이 객체보다 오래 산다. upscalers는 플러그인 업스케일러 공장
+// 등록부(호스트 서비스 — Renderer 50.7절 UP3c, null이면 엔진 FSR만)이고 이 객체보다 오래 산다.
 class ScreenRenderer final : public render::RenderLaneProcessor {
 public:
-    ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host) noexcept;
+    ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
+                   const render::TemporalUpscalerRegistry* upscalers = nullptr) noexcept;
     ~ScreenRenderer() noexcept;
     ScreenRenderer(const ScreenRenderer&) = delete;
     ScreenRenderer& operator=(const ScreenRenderer&) = delete;

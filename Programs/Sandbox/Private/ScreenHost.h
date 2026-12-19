@@ -10,6 +10,7 @@
 #include <Core/Text/StringView.h>
 #include <Gameplay/PlayerController.h>
 #include <Graphics/Device.h>
+#include <Graphics/VulkanExtensionRequests.h>
 #include <Input/InputState.h>
 #include <PlatformWindow/Window.h>
 #include <RenderBase/RenderLane.h>
@@ -90,16 +91,19 @@ inline constexpr char ScreenPathCutLog[] = "Camera path cut applied";
 bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept;
 
 // 장치를 만든다(Auto는 위 순서로 시도). 실패는 Warning(생성 보고의 단계·원인)과 그 오류다.
-Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, ScreenBackend backend,
-                                                       bool validation) noexcept;
+// vulkanExtensions는 플러그인이 요청한 Vulkan 확장(호스트 서비스 — Renderer 50.7절 UP3a2, null이면
+// 없음)이다.
+Result<UniquePtr<graphics::Device>>
+CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+                   const graphics::VulkanExtensionRequests* vulkanExtensions = nullptr) noexcept;
 
 // order(쿠킹 매니페스트의 graphicsBackends 순서 — ShaderSystem 16.1절 SSD48, 미리보기 backend는
 // 빠진다 — Renderer 31.10절 RS8c2)로 만들 수 있는 첫
 // 장치를 만든다. Metal 등 이 실행 파일이 만들지 않는 backend는 건너뛴다. 모두 실패하면 마지막 오류
 // (없으면 Unsupported)다.
-Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(Allocator& allocator,
-                                                              Span<const graphics::Backend> order,
-                                                              bool validation) noexcept;
+Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(
+    Allocator& allocator, Span<const graphics::Backend> order, bool validation,
+    const graphics::VulkanExtensionRequests* vulkanExtensions = nullptr) noexcept;
 
 // 엔진 셰이더를 열 원천(쿠킹 라이브러리 원천이나 공급자)이 있는가. 없으면(Release·Android) 렌더
 // 경로를 시작하지 않는다(18.5절 1항).
@@ -184,9 +188,10 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
 
 class ScreenHost {
 public:
-    // device·host는 이 객체보다 오래 산다.
-    ScreenHost(Allocator& allocator, graphics::Device& device,
-               const render::EngineShaderHost& host) noexcept;
+    // device·host·upscalers는 이 객체보다 오래 산다(upscalers — 플러그인 업스케일러 공장 등록부,
+    // null이면 엔진 FSR만).
+    ScreenHost(Allocator& allocator, graphics::Device& device, const render::EngineShaderHost& host,
+               const render::TemporalUpscalerRegistry* upscalers = nullptr) noexcept;
     // 시작했으면 Shutdown을 부른다(종료 hook이 이미 닫았으면 아무 일도 하지 않는다).
     ~ScreenHost() noexcept;
     ScreenHost(const ScreenHost&) = delete;

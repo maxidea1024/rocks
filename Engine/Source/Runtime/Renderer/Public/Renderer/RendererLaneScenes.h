@@ -40,10 +40,12 @@ public:
     RendererLaneScenes(const RendererLaneScenes&) = delete;
     RendererLaneScenes& operator=(const RendererLaneScenes&) = delete;
 
-    // RendererGpu를 열고 엔진이 싣는 외부 업스케일러(FSR — 50.6절 5 등록)를 device의 능력으로
-    // 등록한 뒤 머티리얼 판정 문맥을 건다(Project 집합이 있을 때). hooks는 텍스처 크기
-    // 공급이다(없으면 머티리얼 텍스처 크기 상수가 0 — RS-T2 후속). 오류: RendererGpu::Open·
-    // 어댑터 할당·SetTemporalUpscalerAdapter·InstallMaterialContext의 오류.
+    // RendererGpu를 열고 엔진이 싣는 외부 업스케일러(FSR — 50.6절 5 등록)와 플러그인 공장
+    // (RendererGpuDesc::temporalUpscalers — 50.7절 UP3c)이 만든 어댑터를 device의 능력으로 등록한
+    // 뒤 머티리얼 판정 문맥을 건다(Project 집합이 있을 때). 플러그인 공장·등록 실패는 Error 로그와
+    // 그 방식 미등록이고 계속한다(외부 SDK가 렌더러를 막지 않는다 — 고르기가 NotRegistered를
+    // 알린다). hooks는 텍스처 크기 공급이다(없으면 머티리얼 텍스처 크기 상수가 0 — RS-T2 후속).
+    // 오류: RendererGpu::Open·FSR 할당·등록·InstallMaterialContext의 오류.
     Result<void> Open(graphics::Device& device, RenderHandleTable& handles, ShaderSet& shaders,
                       ShaderSet* projectShaders, const SharedConstantSlotTable& slots,
                       const RendererGpuMaterialHooks& hooks = {}) noexcept;
@@ -120,7 +122,11 @@ public:
     }
 
 private:
+    // 플러그인 업스케일러 공장을 칸마다 불러 등록한다(Open — 실패는 로그만).
+    void RegisterPluginUpscalers(graphics::Device& device) noexcept;
+
     Allocator& allocator_;
+    const TemporalUpscalerRegistry* temporalUpscalers_ = nullptr;
     Renderer renderer_;
     RendererGpu gpu_;
     // Open의 handle 표와 hook이다(나중에 생긴 Project 집합의 판정 문맥 설치 — MDS-3 세부).

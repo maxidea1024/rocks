@@ -95,6 +95,7 @@ class GraphPassAccesses;
 
 class BuiltinResources;
 class Renderer;
+class TemporalUpscalerRegistry;
 struct RenderViewResult;
 struct ShadowFrame;
 class RenderGraph;
@@ -443,6 +444,9 @@ struct RendererGpuDesc {
     // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
     // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).
     const BuiltinResources* builtinResources = nullptr;
+    // 플러그인 업스케일러 공장 등록부다(50.7절 UP3c — 호스트 서비스, null이면 엔진이 싣는 FSR만).
+    // RendererLaneScenes::Open이 칸마다 어댑터를 만든다. 렌더러보다 오래 산다.
+    const TemporalUpscalerRegistry* temporalUpscalers = nullptr;
 };
 
 // 판정 문맥의 텍스처 크기 hook이다(MaterialTextureExtent — 머티리얼 상수 TextureSize 입력). handle

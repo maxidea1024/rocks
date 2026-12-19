@@ -125,18 +125,22 @@ render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler) noexcept {
 
 // 렌더러 GPU desc다: 머티리얼 noise 시스템 텍스처는 내장 팩에서 온다(Renderer 21.13절 — 팩은
 // resources가 갖고 렌더러보다 먼저 생기고 늦게 사라진다).
-render::RendererGpuDesc MakeRendererGpuDesc(render::EngineRenderResources& resources) noexcept {
+render::RendererGpuDesc
+MakeRendererGpuDesc(render::EngineRenderResources& resources,
+                    const render::TemporalUpscalerRegistry* upscalers) noexcept {
     render::RendererGpuDesc desc;
     desc.builtinResources = &resources.Builtins();
+    desc.temporalUpscalers = upscalers;
     return desc;
 }
 
 } // namespace
 
-ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host) noexcept
+ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
+                               const render::TemporalUpscalerRegistry* upscalers) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
       captured_(allocator), scheduler_(allocator),
-      scenes_(allocator, MakeRendererDesc(scheduler_), MakeRendererGpuDesc(resources_)),
+      scenes_(allocator, MakeRendererDesc(scheduler_), MakeRendererGpuDesc(resources_, upscalers)),
       sceneRetired_(allocator), sceneOutputs_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
     if (captured_.TryReserve(MaxCaptureSlots)) {

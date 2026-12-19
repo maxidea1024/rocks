@@ -271,11 +271,13 @@ const char* ScreenBackendName(ScreenBackend backend) noexcept {
 // Unsupported를 경고하지 않는다(Windows Auto가 Metal을 먼저 시도해도 경고가 남지 않는다).
 namespace {
 
-Result<UniquePtr<graphics::Device>> CreateOneScreenDevice(Allocator& allocator,
-                                                          ScreenBackend backend, bool validation,
-                                                          bool quietUnsupported) noexcept {
+Result<UniquePtr<graphics::Device>>
+CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+                      bool quietUnsupported,
+                      const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     graphics::DeviceDesc desc;
     desc.enableValidation = validation;
+    desc.vulkanExtensions = vulkanExtensions;
     graphics::DeviceCreateReport report;
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
@@ -313,10 +315,11 @@ Result<UniquePtr<graphics::Device>> CreateOneScreenDevice(Allocator& allocator,
 
 } // namespace
 
-Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, ScreenBackend backend,
-                                                       bool validation) noexcept {
+Result<UniquePtr<graphics::Device>>
+CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+                   const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     if (backend != ScreenBackend::Auto) {
-        return CreateOneScreenDevice(allocator, backend, validation, false);
+        return CreateOneScreenDevice(allocator, backend, validation, false, vulkanExtensions);
     }
 
     // macOS는 Metal이 먼저다(다른 플랫폼은 Metal이 Unsupported로 조용히 넘어간다).
@@ -325,7 +328,7 @@ Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, Scr
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
     for (ScreenBackend candidate : Order) {
-        created = CreateOneScreenDevice(allocator, candidate, validation, true);
+        created = CreateOneScreenDevice(allocator, candidate, validation, true, vulkanExtensions);
         if (created) {
             break;
         }
@@ -334,9 +337,10 @@ Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, Scr
     return created;
 }
 
-Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(Allocator& allocator,
-                                                              Span<const graphics::Backend> order,
-                                                              bool validation) noexcept {
+Result<UniquePtr<graphics::Device>>
+CreateScreenDeviceInOrder(Allocator& allocator, Span<const graphics::Backend> order,
+                          bool validation,
+                          const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
     for (const graphics::Backend backend : order) {
@@ -363,7 +367,7 @@ Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(Allocator& allocat
             continue;
         }
 
-        created = CreateOneScreenDevice(allocator, screen, validation, true);
+        created = CreateOneScreenDevice(allocator, screen, validation, true, vulkanExtensions);
         if (created) {
             break;
         }
@@ -481,8 +485,9 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
 }
 
 ScreenHost::ScreenHost(Allocator& allocator, graphics::Device& device,
-                       const render::EngineShaderHost& host) noexcept
-    : device_(device), renderer_(allocator, host), lane_(allocator, device),
+                       const render::EngineShaderHost& host,
+                       const render::TemporalUpscalerRegistry* upscalers) noexcept
+    : device_(device), renderer_(allocator, host, upscalers), lane_(allocator, device),
       ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), inspectors_(allocator),
       notices_(allocator) {
     for (uint32& entry : engineEntries_) {
