@@ -383,10 +383,6 @@ struct ClassicSource {
     // IsMaterialOutputPinActive이고, shading model은 ShadingModel 입력을 읽은 뒤 정해진다.
     const MaterialTraitsDesc* outputTraits = nullptr;
     MaterialShadingModelSet outputModels;
-    // 영역 노드 숨은 변환(PostProcess·LightFunction·UserInterface·Volume)이면 연결 없는 활성 핀은
-    // 작성자가 값을 정했을 때만 핀 값이고 아니면 노드 기본값이다(UE CompileWithDefaultFloatN의
-    // RootNodeInput UseConstant — MaterialExpressionSubstrate.cpp:96–120, 5.6.1절).
-    bool authoredOnly = false;
 };
 
 // 고전 입력 키 → 결과 노드 핀 키다(UE 결과 노드 속성 이름 — 5.6.1절). 결과 노드에 없는 입력(얇은
@@ -537,20 +533,12 @@ Result<IrValueId> ClassicFloat(ClassicSource& source, StringView key, uint8 widt
     if (source.outputTraits != nullptr) {
         const StringView outputKey = ClassicOutputKey(key);
         if (!outputKey.IsEmpty() && ClassicOutputActive(source, outputKey)) {
-            auto authored = source.authoredOnly ? context.HasAuthoredPinValue(outputKey)
-                                                : Result<bool>::Success(true);
-            if (!authored) {
-                return Result<IrValueId>::Failure(authored.Error());
+            auto pinValue = context.Input(outputKey);
+            if (!pinValue || pinValue.Value() == NoIrValue) {
+                return pinValue;
             }
 
-            if (authored.Value()) {
-                auto pinValue = context.Input(outputKey);
-                if (!pinValue || pinValue.Value() == NoIrValue) {
-                    return pinValue;
-                }
-
-                return context.CoerceToWidth(pinValue.Value(), width, outputKey);
-            }
+            return context.CoerceToWidth(pinValue.Value(), width, outputKey);
         }
     }
 
@@ -1840,21 +1828,19 @@ Result<bool> BuildVolumeRecord(ClassicSource& source, SurfaceRecord& record) noe
 }
 
 // 영역별 숨은 변환 기록이다(UE CompileFrontMaterial — HLSLMaterialTranslator.cpp:1541–1600):
-// Surface·DeferredDecal은 고전 legacy 변환, 나머지 영역은 영역 전용 표면이다. 위쪽 오류면 false다.
+// Surface·DeferredDecal은 고전 legacy 변환, 나머지 영역은 영역 전용 표면이다. 연결 없는 활성 핀은
+// 어느 쪽이든 핀 값이다(UE 에디터가 연결 없는 결과 핀을 UseConstant로 둔다 — MaterialGraph.cpp:530,
+// CompileWithDefaultFloatN이 그 상수를 쓴다). 위쪽 오류면 false다.
 Result<bool> BuildOutputPinRecord(ClassicSource& source, SurfaceRecord& record) noexcept {
     const MaterialTraitsDesc& traits = *source.outputTraits;
     switch (traits.domain) {
     case MaterialDomain::PostProcess:
-        source.authoredOnly = true;
         return BuildDomainUnlitRecord(source, SurfaceUsage::PostProcess, true, record);
     case MaterialDomain::LightFunction:
-        source.authoredOnly = true;
         return BuildDomainUnlitRecord(source, SurfaceUsage::LightFunction, false, record);
     case MaterialDomain::UserInterface:
-        source.authoredOnly = true;
         return BuildDomainUnlitRecord(source, SurfaceUsage::UserInterface, true, record);
     case MaterialDomain::Volume:
-        source.authoredOnly = true;
         return BuildVolumeRecord(source, record);
     case MaterialDomain::DeferredDecal:
         source.fallback = ShadingModelPreset::DefaultLit;

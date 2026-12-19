@@ -353,9 +353,6 @@ public:
     bool ConstantBool(IrValueId value, bool& out) const noexcept;
     // 값이 성분 expected(폭 = 성분 수)인 Float 상수인가다.
     bool IsFloatConstant(IrValueId value, Span<const float> expected) const noexcept;
-    // 핀 key에 작성자가 정한 값이 있는가다(UE 결과 노드 입력 UseConstant — 값 편집을 숨긴 핀은
-    // 늘 거짓). 정의에 없는 key는 InvalidArgument다.
-    Result<bool> HasAuthoredPinValue(StringView key) noexcept;
 
 private:
     Result<Name> PinName(StringView key) noexcept;

@@ -353,19 +353,20 @@ TEST(MaterialOutputPins_VolumeExtinctionRaw) {
     CHECK(CountMessage(out, InactiveMessage) == 0);
 }
 
-// Volume 영역 숨은 변환은 VolumetricFogCloud다(UE CompileWithDefaultFloat3): 연결 없고 작성자 값도
-// 없는 Extinction은 노드 기본값 0이고(결과 노드 핀 기본 1이 아니다), 작성자 값이 있으면 그 값이다.
-TEST(MaterialOutputPins_VolumeUsesNodeDefaults) {
+// Volume 영역 숨은 변환은 VolumetricFogCloud다(UE CompileWithDefaultFloat3): 연결 없는 Extinction은
+// 결과 노드 핀 값이다(UE 에디터가 연결 없는 결과 핀을 UseConstant로 둔다 — 기본 1, 작성자 값이면 그
+// 값).
+TEST(MaterialOutputPins_VolumeUsesPinValues) {
     TranslatorEnv env;
     REQUIRE(env.ready);
     const MaterialTraitsDesc traits = Traits(BlendMode::Additive, MaterialDomain::Volume);
     GraphFixture plain(env);
     MaterialTranslation defaults(env.allocator);
     REQUIRE(TranslateOk(plain, traits, defaults));
-    const IrResult* zero = FindEntry(defaults, IrEntry::Surface, "SubsurfaceColor");
-    REQUIRE(zero != nullptr);
-    CHECK(ValueOf(defaults, zero->value).op == IrOp::Constant);
-    CHECK(FloatOf(ValueOf(defaults, zero->value), 0) == 0.0f);
+    const IrResult* one = FindEntry(defaults, IrEntry::Surface, "SubsurfaceColor");
+    REQUIRE(one != nullptr);
+    CHECK(ValueOf(defaults, one->value).op == IrOp::Constant);
+    CHECK(FloatOf(ValueOf(defaults, one->value), 0) == 1.0f);
     GraphFixture authored(env);
     authored.SetValue(OutputNodeId, "SubsurfaceColor", PinValue(2.0f, 3));
     MaterialTranslation set(env.allocator);

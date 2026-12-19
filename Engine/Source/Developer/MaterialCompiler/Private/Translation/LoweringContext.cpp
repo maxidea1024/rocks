@@ -2010,31 +2010,6 @@ bool LoweringContext::ConstantFloat(IrValueId value, float& out) const noexcept 
     return true;
 }
 
-Result<bool> LoweringContext::HasAuthoredPinValue(StringView key) noexcept {
-    const MaterialPinDefinition* pin = FindPin(key);
-    if (pin == nullptr) {
-        // lowering 코드가 정의에 없는 키를 물었다(코드의 잘못).
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (HasPinFlag(pin->flags, MaterialPinFlags::HideValue)) {
-        return Result<bool>::Success(false);
-    }
-
-    auto name = PinName(key);
-    if (!name) {
-        return Result<bool>::Failure(name.Error());
-    }
-
-    for (const nodegraph::PinValueEntry& entry : node_.inputDefaults) {
-        if (entry.pin == name.Value()) {
-            return Result<bool>::Success(true);
-        }
-    }
-
-    return Result<bool>::Success(false);
-}
-
 bool LoweringContext::IsFloatConstant(IrValueId value, Span<const float> expected) const noexcept {
     if (value == NoIrValue || expected.Size() == 0 || expected.Size() > MaxIrComponents) {
         return false;

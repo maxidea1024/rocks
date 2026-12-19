@@ -1463,6 +1463,14 @@ Result<void> Translator::ContextRoots(RootPhase phase, Array<Name>& roots) const
             }
         }
 
+        // Volume 숨은 변환(VolumetricFogCloud 기록)은 AO 핀도 읽는다.
+        if (input_.traits.domain == MaterialDomain::Volume &&
+            OutputPinActive("AmbientOcclusion", nullptr)) {
+            if (auto added = addRoot("AmbientOcclusion"); !added) {
+                return added;
+            }
+        }
+
         return OutputPinActive("Opacity", nullptr) ? addRoot("Opacity") : Result<void>::Success();
     }
 
