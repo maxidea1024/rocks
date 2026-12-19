@@ -156,6 +156,16 @@ TEST(EditorViewport_GizmoHitTest) {
     CHECK(HitTestEditorViewportGizmo(*projection, translate, Vec2d(5.0, 5.0)) ==
           EditorViewportGizmoPart::None);
 
+    // Select: gizmo가 없어 이동 손잡이·원점 자리도 잡지 않는다(42.8절 5 개정 9 — UE WM_None).
+    const EditorViewportGizmoState select = MakeGizmoState(EditorViewportGizmoMode::Select);
+    CHECK(HitTestEditorViewportGizmo(
+              *projection, select,
+              GizmoPixelAt(*projection, origin, Vec3d::UnitX(), GizmoTranslateHandleUnits)) ==
+          EditorViewportGizmoPart::None);
+    CHECK(HitTestEditorViewportGizmo(*projection, select,
+                                     GizmoPixelAt(*projection, origin, Vec3d::UnitX(), 0.0)) ==
+          EditorViewportGizmoPart::None);
+
     // 회전: 카메라 쪽 고리 점은 그 고리다(다른 고리와 만나는 축 위 점은 피해 60° 자리). 고리 안 빈
     // 곳은 arcball이다(다른 것이 없을 때만).
     const EditorViewportGizmoState rotate = MakeGizmoState(EditorViewportGizmoMode::Rotate);
@@ -223,6 +233,12 @@ TEST(EditorViewport_GizmoDrawsForegroundTriangles) {
                        camera.perspective.location - projection->Axes().forward * 100.0),
         none));
     CHECK(none.IsEmpty());
+
+    // Select 모드는 아무것도 더하지 않는다(42.8절 5 개정 9 — gizmo 없음, 원점 점도 없음).
+    SceneViewElements select(allocator);
+    REQUIRE(AppendEditorViewportGizmo(*projection, MakeGizmoState(EditorViewportGizmoMode::Select),
+                                      select));
+    CHECK(select.IsEmpty());
 }
 
 TEST(EditorViewport_GizmoDragTranslate) {

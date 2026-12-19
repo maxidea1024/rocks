@@ -22,6 +22,10 @@ struct ToolBarBlock {
     Text label;
     Text toolTip;
     VectorImageKey icon{};
+    // 아이콘 위에 같은 크기로 겹쳐 그리는 아이콘과 그 색이다(UE FSlateIcon overlay — Docs/Design/
+    // RocksStrata 44.4.1 5, 비면 겹침 없음).
+    VectorImageKey overlayIcon{};
+    ColorRef overlayColor{ColorSource::Foreground};
     // 명령 블록이면 명령 id다(툴팁 단축키를 바인딩에서 그때그때 찾는다).
     Optional<Guid> command{};
     // 명령 블록의 체크 표시 종류다(Toggle 블록은 Check).

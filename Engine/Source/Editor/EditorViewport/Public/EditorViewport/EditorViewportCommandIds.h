@@ -45,5 +45,7 @@ inline constexpr Guid EditorViewportRotateModeCommand{EditorViewportCommandDomai
 inline constexpr Guid EditorViewportScaleModeCommand{EditorViewportCommandDomain, 19};
 inline constexpr Guid EditorViewportCycleGizmoModeCommand{EditorViewportCommandDomain, 20};
 inline constexpr Guid EditorViewportCycleCoordinateSystemCommand{EditorViewportCommandDomain, 21};
+// Select 모드다(42.8절 5 개정 9 — UE SelectMode, gizmo 없음).
+inline constexpr Guid EditorViewportSelectModeCommand{EditorViewportCommandDomain, 22};
 
 } // namespace rocks::editor

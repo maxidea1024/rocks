@@ -1577,8 +1577,15 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     // 렌더러 자원을 쓰는 객체(RunWindows 안)가 모두 부서진 뒤, 장치보다 먼저 lane을 닫는다.
     ROCKS_ON_SCOPE_EXIT {
         if (auto shut = lane.Shutdown(); !shut) {
-            Log::Error(LogEditorFramework, "The render lane did not shut down cleanly ({Error})",
-                       ErrorCodeName(shut.Error()));
+            // Busy의 원인(남은 handle·Retire·장치 회수 대기 또는 끝나지 않은 lane 작업)을 함께
+            // 남긴다.
+            const render::RenderLaneStats stats = lane.Stats();
+            Log::Error(LogEditorFramework,
+                       "The render lane did not shut down cleanly ({Error}): {Handles} live "
+                       "handles, {Retires} retires pending, {DeviceRetires} device retires "
+                       "pending, {Completed} of {Posted} tasks completed",
+                       ErrorCodeName(shut.Error()), stats.liveHandles, stats.retiresPending,
+                       stats.devicePendingRetires, stats.tasksCompleted, stats.tasksPosted);
         }
     };
     ui::LaneUiRenderer renderer(allocator, lane, processor.Ui());

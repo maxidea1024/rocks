@@ -6,6 +6,10 @@
 #include <Core/Result.h>
 #include <EditorViewport/EditorViewportCamera.h>
 
+namespace rocks::ui {
+struct KeyChord;
+} // namespace rocks::ui
+
 namespace rocks::editor {
 
 class LevelViewportPanel;
@@ -46,6 +50,9 @@ public:
     // 모든 패널이 선택을 맞춘다(37.15절 3 — UE MoveViewportCamerasToActor, bActiveViewportOnly
     // 거짓). 패널이 없거나 맞출 것이 없으면 아무 일도 없다.
     void FrameSelectionInAll() noexcept;
+    // 다른 패널(Outliner)이 받지 않은 키를 지금 viewport에 보낸다(37.17절 STD276 —
+    // `LevelViewportPanel::ProcessForwardedKey`). 패널이 없거나 받지 않았으면 거짓이다.
+    bool ProcessForwardedKey(const ui::KeyChord& chord, bool repeat) const noexcept;
 
     usize Size() const noexcept {
         return panels_.Size();

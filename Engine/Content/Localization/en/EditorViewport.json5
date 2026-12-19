@@ -97,6 +97,12 @@
     "EditorViewport.Commands.ScaleModeToolTip": {
       "source": "Select and scale objects"
     },
+    "EditorViewport.Commands.SelectMode": {
+      "source": "Select Mode"
+    },
+    "EditorViewport.Commands.SelectModeToolTip": {
+      "source": "Select objects"
+    },
     "EditorViewport.Commands.ToggleGrid": {
       "source": "Grid"
     },

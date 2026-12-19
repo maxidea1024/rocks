@@ -22,6 +22,10 @@ namespace {
 constexpr LinearColor ViewportBackgroundColor{0.0f, 0.0f, 0.0f, 1.0f};
 // 렌더 타깃 이미지의 tint다(색을 바꾸지 않는다).
 constexpr LinearColor ViewportImageTint{1.0f, 1.0f, 1.0f, 1.0f};
+// 사각형 선택 점선이다(42.9절 2 — UE FCanvasDashedBoxItem DashLength 12·DashGap 6, 흰색).
+constexpr float MarqueeDashLength = 12.0f;
+constexpr float MarqueeDashGap = 6.0f;
+constexpr LinearColor MarqueeColor{1.0f, 1.0f, 1.0f, 1.0f};
 
 // 배치 변환의 축 길이다(창 DPI·배치 배율 — 물리 픽셀 ÷ 논리 단위). UI 배치 변환은 균등 배율이라
 // x축 하나로 잰다(축마다 다른 배율의 render transform은 viewport 크기에 넣지 않는다).
@@ -217,8 +221,9 @@ Result<void> EditorViewportView::OnPaint(ui::PaintList& list, int32 layer) const
     }
 
     // 이번 배치 크기의 타깃만 그린다(리사이즈 실패로 크기가 다르면 늘이지 않는다 — STD198 1:1).
+    // 사각형은 이미지가 없어도 커서를 따른다.
     if (target_.IsNull() || !(targetSize_ == pixelSize_)) {
-        return Result<void>::Success();
+        return PaintMarquee(list, layer);
     }
 
     ui::PaintBox image{GetGeometry(), ViewportImageTint, layer};
@@ -228,8 +233,67 @@ Result<void> EditorViewportView::OnPaint(ui::PaintList& list, int32 layer) const
     }
 
     // 왼쪽 아래 축 표시다(37.14절 6 — UE DrawAxes, 장면 이미지 위).
-    return PaintEditorViewportAxisIndicator(list, GetGeometry(),
-                                            navigation_.Camera().ViewRotation(), layer);
+    if (auto painted = PaintEditorViewportAxisIndicator(list, GetGeometry(),
+                                                        navigation_.Camera().ViewRotation(), layer);
+        !painted) {
+        return painted;
+    }
+
+    return PaintMarquee(list, layer);
+}
+
+Result<void> EditorViewportView::PaintMarquee(ui::PaintList& list, int32 layer) const noexcept {
+    if (marquee_ != MarqueeState::Active || dpiScale_ <= 0.0f) {
+        return Result<void>::Success();
+    }
+
+    // UE 기본 Crossing 사각형: 흰 점선(점 12·틈 6 논리 픽셀), 선 1 물리 픽셀, 채움 없음, 꼭짓점은
+    // 물리 픽셀 왼쪽 위로 맞춘다(42.9절 2 STD255 — UE FCanvasDashedBoxItem).
+    const double left = math::Floor(math::Min(marqueeStart_.x, marqueeEnd_.x));
+    const double top = math::Floor(math::Min(marqueeStart_.y, marqueeEnd_.y));
+    const double right = math::Floor(math::Max(marqueeStart_.x, marqueeEnd_.x));
+    const double bottom = math::Floor(math::Max(marqueeStart_.y, marqueeEnd_.y));
+    const float toLocal = 1.0f / dpiScale_;
+    const float dash = MarqueeDashLength * dpiScale_;
+    const float period = (MarqueeDashLength + MarqueeDashGap) * dpiScale_;
+    // 변 하나를 점 조각 상자로 칠한다(시작 자리·길이는 물리 픽셀, 가로면 x로 늘어난다).
+    const auto paintEdge = [&](Vec2 origin, float length, bool horizontal) noexcept -> Result<void> {
+        for (float at = 0.0f; at < length; at += period) {
+            const float piece = math::Min(dash, length - at);
+            const Vec2 position =
+                horizontal ? Vec2{origin.x + at, origin.y} : Vec2{origin.x, origin.y + at};
+            const Vec2 size = horizontal ? Vec2{piece, 1.0f} : Vec2{1.0f, piece};
+            ui::AffineTransform2D layout;
+            layout.tx = position.x * toLocal;
+            layout.ty = position.y * toLocal;
+            const ui::PaintBox box{
+                GetGeometry().MakeChild(size * toLocal, layout, ui::AffineTransform2D{}, Vec2{}),
+                MarqueeColor, layer};
+            if (auto painted = list.TryAddBox(box); !painted) {
+                return painted;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+
+    const float width = static_cast<float>(right - left + 1.0);
+    const float height = static_cast<float>(bottom - top + 1.0);
+    const Vec2 topLeft{static_cast<float>(left), static_cast<float>(top)};
+    if (auto painted = paintEdge(topLeft, width, true); !painted) {
+        return painted;
+    }
+
+    if (auto painted = paintEdge(Vec2{topLeft.x, static_cast<float>(bottom)}, width, true);
+        !painted) {
+        return painted;
+    }
+
+    if (auto painted = paintEdge(topLeft, height, false); !painted) {
+        return painted;
+    }
+
+    return paintEdge(Vec2{static_cast<float>(right), topLeft.y}, height, false);
 }
 
 ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& event) noexcept {
@@ -275,14 +339,14 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
 
         // 초점은 hook보다 먼저 옮긴다 — 다른 칸(Inspector 입력 등)이 초점을 잃으며 커밋하는 값이
         // hook이 여는 Transaction에 섞이지 않는다(42.8절 2).
-        if (!navigation_.AnyButtonDown()) {
+        if (!pressOpen_) {
             if (ui::Application* app = ui::Application::Find(*this)) {
                 (void)app->SetFocus(event.userId, *this);
             }
         }
 
-        const bool hookFirst = *button == EditorViewportButton::Left &&
-                               !navigation_.AnyButtonDown() && interaction_ != nullptr;
+        const bool hookFirst =
+            *button == EditorViewportButton::Left && !pressOpen_ && interaction_ != nullptr;
         const Optional<EditorViewportPointer> pointer =
             hookFirst ? PointerOf(event.position, event.userId) : Optional<EditorViewportPointer>();
         if (hookFirst && !pointer) {
@@ -299,18 +363,39 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             return reply;
         }
 
-        if (!navigation_.AnyButtonDown()) {
-            user_ = event.userId;
-            lastPointer_ = event.position;
+        reply.handled = true;
+        reply.capture = true;
+        if (!pressOpen_) {
+            OpenPress(*button, event);
+            // 사각형 후보는 카메라에 주지 않는다(42.9절 2 — 자리를 모르면 후보를 열지 않는다).
+            if (*button == EditorViewportButton::Left && AllowsMarquee(ModifiersOf(event.userId))) {
+                if (const Optional<EditorViewportPointer> start =
+                        PointerOf(event.position, event.userId)) {
+                    marquee_ = MarqueeState::Candidate;
+                    marqueeStart_ = ClampToViewport(start->pixel);
+                    marqueeEnd_ = marqueeStart_;
+                    break;
+                }
+            }
+        } else {
+            // 켜진 사각형은 왼쪽을 뗄 때까지 다른 단추를 삼킨다(UE 끌기 도구가 capture를 쥔다).
+            if (marquee_ == MarqueeState::Active) {
+                return reply;
+            }
+
+            // 문턱 전 사각형 후보에 다른 단추가 끼면 왼쪽을 카메라에 넘긴다(직교 왼쪽+오른쪽 확대).
+            if (marquee_ == MarqueeState::Candidate) {
+                HandMarqueeToCamera();
+            }
+
+            pressMixed_ = true;
         }
 
         navigation_.ButtonDown(*button);
-        reply.handled = true;
-        reply.capture = true;
         break;
     }
     case ui::PointerEventType::Move: {
-        if (!navigation_.AnyButtonDown()) {
+        if (!pressOpen_) {
             if (interaction_ != nullptr) {
                 interaction_->OnHover(PointerOf(event.position, event.userId));
             }
@@ -320,10 +405,37 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
 
         const Vec2 delta = event.hasDelta ? event.delta : event.position - lastPointer_;
         lastPointer_ = event.position;
-        navigation_.MouseMove(delta, ModifiersOf(event.userId));
         reply.handled = true;
-        // 원근 카메라 끌기는 처음 움직일 때 커서를 숨기고 잠근다(UE는 누르기만 하면 커서를 두고
-        // 움직여야 숨긴다 — 클릭 선택이 커서를 잃지 않는다). 직교는 포인터가 내용을 잡고 움직인다.
+        Vec2 cameraDelta = delta;
+        if (!pressDragging_) {
+            // 문턱 전 움직임은 쌓아 두고 카메라를 움직이지 않는다(42.9절 2 — UE click-drag).
+            if (!AccumulatePress(delta)) {
+                break;
+            }
+
+            // 문턱을 넘는 걸음에서 쌓인 움직임을 한 번에 준다(잃는 움직임 없음).
+            cameraDelta = pressPending_;
+            pressPending_ = Vec2{};
+            if (marquee_ == MarqueeState::Candidate) {
+                marquee_ = MarqueeState::Active;
+            }
+        }
+
+        if (marquee_ == MarqueeState::Active) {
+            // 사각형 끝점은 지금 자리를 viewport 안으로 자른 값이다(자리를 모르면 그대로 둔다).
+            if (const Optional<EditorViewportPointer> at =
+                    PointerOf(event.position, event.userId)) {
+                marqueeEnd_ = ClampToViewport(at->pixel);
+            }
+
+            InvalidatePaint();
+            break;
+        }
+
+        navigation_.MouseMove(cameraDelta, ModifiersOf(event.userId));
+        // 원근 카메라 끌기는 끌기가 된 뒤 처음 움직일 때 커서를 숨기고 잠근다(UE는 누르기만 하면
+        // 커서를 두고 움직여야 숨긴다 — 클릭 선택이 커서를 잃지 않는다). 직교는 포인터가 내용을
+        // 잡고 움직인다.
         if (!cursorLocked_ && navigation_.Camera().IsPerspective()) {
             reply.lockCursor = true;
             cursorLocked_ = true;
@@ -333,22 +445,80 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
     }
     case ui::PointerEventType::Up: {
         const Optional<EditorViewportButton> button = ViewportButtonOf(event.button);
-        if (!button || !navigation_.IsButtonDown(*button)) {
+        if (!button) {
+            return reply;
+        }
+
+        if (marquee_ != MarqueeState::None) {
+            // 켜진 사각형이 삼킨 단추의 뗌도 삼킨다.
+            if (*button != EditorViewportButton::Left) {
+                reply.handled = true;
+                return reply;
+            }
+
+            const bool active = marquee_ == MarqueeState::Active;
+            const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+            const bool doubleClick = pressDoubleClick_;
+            EditorViewportMarquee marquee;
+            marquee.start = IntVec2(static_cast<int32>(math::Floor(marqueeStart_.x)),
+                                    static_cast<int32>(math::Floor(marqueeStart_.y)));
+            marquee.end = IntVec2(static_cast<int32>(math::Floor(marqueeEnd_.x)),
+                                  static_cast<int32>(math::Floor(marqueeEnd_.y)));
+            marquee.modifiers = ModifiersOf(event.userId);
+            marquee.orthographic = !navigation_.Camera().IsPerspective();
+            ClosePress();
+            reply.handled = true;
+            reply.releaseCapture = true;
+            // 상태를 닫은 뒤 hook을 부른다(hook이 view를 다시 불러도 누름이 남지 않는다).
+            if (interaction_ != nullptr) {
+                if (active) {
+                    interaction_->OnMarquee(marquee);
+                } else if (pointer) {
+                    // 문턱 전 뗌은 왼쪽 클릭이다.
+                    interaction_->OnClick(EditorViewportClick{*pointer, EditorViewportButton::Left,
+                                                              doubleClick});
+                }
+            }
+
+            return reply;
+        }
+
+        if (!navigation_.IsButtonDown(*button)) {
             return reply;
         }
 
         navigation_.ButtonUp(*button);
         reply.handled = true;
+        // 클릭: 누름의 단추를 뗐고, 끌기가 아니고, 카메라가 움직이지 않았고(휠·비행 키), 다른
+        // 단추가 끼지 않았다. 가운데는 클릭이 아니다(42.9절 2).
+        const bool click = pressOpen_ && *button == pressButton_ && !pressDragging_ &&
+                           !pressMixed_ && navigation_.Revision() == pressRevision_ &&
+                           *button != EditorViewportButton::Middle;
+        const bool doubleClick = pressDoubleClick_;
         // 남은 단추가 있으면 capture를 쥔 채 둔다.
         reply.capture = navigation_.AnyButtonDown();
         reply.releaseCapture = !reply.capture;
         if (reply.releaseCapture) {
             cursorLocked_ = false;
+            ClosePress();
+        }
+
+        if (click && interaction_ != nullptr) {
+            if (const Optional<EditorViewportPointer> pointer =
+                    PointerOf(event.position, event.userId)) {
+                interaction_->OnClick(EditorViewportClick{*pointer, *button, doubleClick});
+            }
         }
 
         break;
     }
     case ui::PointerEventType::Wheel: {
+        // 켜진 사각형 중에는 카메라를 움직이지 않는다(끌기 도구가 입력을 쥔다).
+        if (marquee_ == MarqueeState::Active) {
+            reply.handled = true;
+            return reply;
+        }
+
         const Result<Box2<float>> bounds = GetGeometry().WindowBounds();
         if (!bounds) {
             return reply;
@@ -358,11 +528,20 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         navigation_.Wheel(event.wheel, event.position - box.min, box.max - box.min,
                           ModifiersOf(event.userId));
         reply.handled = true;
+        // 문턱 전 휠은 카메라를 움직이므로 그 누름은 끌기다(클릭 아님 — 42.9절 2).
+        if (pressOpen_ && !pressDragging_) {
+            pressDragging_ = true;
+            if (marquee_ == MarqueeState::Candidate) {
+                HandMarqueeToCamera();
+            }
+        }
+
         break;
     }
     case ui::PointerEventType::Cancel:
         navigation_.ReleaseAll();
         cursorLocked_ = false;
+        ClosePress();
         break;
     }
 
@@ -378,12 +557,14 @@ void EditorViewportView::OnPointerCaptureLost(ui::PointerSource source, uint32 u
     cursorLocked_ = false;
     // hook이 받은 누름이 뗌 없이 capture를 잃었다(뗌은 interactionPress_를 먼저 지운다).
     LoseInteractionPress();
-    // 마지막 단추의 Up도 capture를 놓으며 여기 온다 — 단추가 남았을 때만 끌기를 끊는다(창 밖
-    // 클릭·창 잃음). 그때도 키는 초점이 남아 있으면 그대로다(OnFocusLost가 놓는다).
-    if (!navigation_.AnyButtonDown()) {
+    // 마지막 단추의 Up도 capture를 놓으며 여기 온다 — 누름이 남았을 때만 끌기를 끊는다(창 밖
+    // 클릭·창 잃음 — 사각형은 고르지 않고 닫는다). 그때도 키는 초점이 남아 있으면 그대로다
+    // (OnFocusLost가 놓는다).
+    if (!pressOpen_ && !navigation_.AnyButtonDown()) {
         return;
     }
 
+    ClosePress();
     navigation_.ReleaseAll();
     UpdateTimer();
 }
@@ -404,6 +585,7 @@ ui::KeyReply EditorViewportView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 void EditorViewportView::OnFocusLost(uint32 user) noexcept {
     (void)user;
     LoseInteractionPress();
+    ClosePress();
     navigation_.ReleaseAll();
     UpdateTimer();
 }
@@ -422,6 +604,67 @@ void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) 
 
     LoseInteractionPress();
     interaction_ = interaction;
+}
+
+void EditorViewportView::OpenPress(EditorViewportButton button,
+                                   const ui::PointerEvent& event) noexcept {
+    pressOpen_ = true;
+    pressButton_ = button;
+    pressPending_ = Vec2{};
+    pressDragging_ = false;
+    pressMixed_ = false;
+    pressDoubleClick_ = button == EditorViewportButton::Left && event.clickCount >= 2;
+    pressRevision_ = navigation_.Revision();
+    user_ = event.userId;
+    lastPointer_ = event.position;
+}
+
+void EditorViewportView::ClosePress() noexcept {
+    if (marquee_ == MarqueeState::Active) {
+        InvalidatePaint();
+    }
+
+    pressOpen_ = false;
+    pressPending_ = Vec2{};
+    pressDragging_ = false;
+    pressMixed_ = false;
+    pressDoubleClick_ = false;
+    marquee_ = MarqueeState::None;
+    marqueeStart_ = Vec2d{};
+    marqueeEnd_ = Vec2d{};
+}
+
+bool EditorViewportView::AllowsMarquee(const EditorViewportModifiers& modifiers) const noexcept {
+    // 원근은 Ctrl+Alt(Shift 무관 — UE FrustumSelect), 직교는 수정키 무관(UE BoxSelect)이다.
+    if (navigation_.Camera().IsPerspective()) {
+        return modifiers.control && modifiers.alt;
+    }
+
+    return true;
+}
+
+void EditorViewportView::HandMarqueeToCamera() noexcept {
+    marquee_ = MarqueeState::None;
+    marqueeStart_ = Vec2d{};
+    marqueeEnd_ = Vec2d{};
+    navigation_.ButtonDown(EditorViewportButton::Left);
+}
+
+Vec2d EditorViewportView::ClampToViewport(const Vec2d& pixel) const noexcept {
+    const double maxX = math::Max(0.0, static_cast<double>(pixelSize_.x) - 1.0);
+    const double maxY = math::Max(0.0, static_cast<double>(pixelSize_.y) - 1.0);
+    return Vec2d(math::Clamp(pixel.x, 0.0, maxX), math::Clamp(pixel.y, 0.0, maxY));
+}
+
+bool EditorViewportView::AccumulatePress(Vec2 delta) noexcept {
+    pressPending_ += delta;
+    const double travel = static_cast<double>(pressPending_.Length());
+    if (travel <= EditorViewportDragThreshold) {
+        return false;
+    }
+
+    pressDragging_ = true;
+    return true;
 }
 
 Optional<EditorViewportPointer> EditorViewportView::PointerOf(Vec2 position,
