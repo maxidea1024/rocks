@@ -30,6 +30,7 @@
 #include <World/Primitives/SphereComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <math.h>
@@ -43,6 +44,8 @@ namespace world_light_bake_volume_tests_file {
 namespace {
 
 constexpr double Tolerance = 1.0e-6;
+// 저장본을 원본 Level이 살아 있는 World에 다시 편입할 때의 레벨 인스턴스 id다.
+constexpr Guid ReloadInstance{0x4c42564f00000000ull, 1};
 
 bool Near(double value, double expected) noexcept {
     const bool same = fabs(value - expected) <= Tolerance;
@@ -368,33 +371,58 @@ TEST(LightBakeVolume_DensitySaveRoundTrip) {
         saved = Move(bytes.Value());
     }
 
-    ObjectRegistry loaded(fixture.allocator, fixture.types, {0x4c42564full, 2});
-    const auto access = loaded.OwnerAccess();
-    auto root = LoadObjectGraph(fixture.allocator, loaded, fixture.types, access, saved.View());
-    REQUIRE(root);
-    auto borrowed = loaded.Resolve<Level>(access, root.Value().Handle());
-    REQUIRE(borrowed);
-    Level* pointer = Get(borrowed.Value());
-    REQUIRE(pointer != nullptr);
+    // 부착 부모(native)는 저장 필드 attachParent로 남고 레벨 편입이 다시 만든다(SceneComponent
+    // 주석). 그래서 바깥 생성 허가로 World에 읽어 편입한 뒤 본다. 원본 Level이 살아 있으므로 레벨
+    // 인스턴스로 편입한다(Entity ID가 겹치지 않게 — Docs/Design/WorldEditing.ko.md 2.3절).
+    auto permit = world.BeginExternalCreation();
+    REQUIRE(permit);
+    ObjectGraphLoadOptions loadOptions;
+    loadOptions.worldOnlyCreationKey = permit.Value().CreationKey();
+    auto loaded = LoadObjectGraph(fixture.allocator, world.Objects(), fixture.types, world.Access(),
+                                  saved.View(), loadOptions);
+    REQUIRE(loaded);
+    const ObjectHandle loadedLevel = loaded.Value().Handle();
+    LevelAdoptOptions adoptOptions;
+    adoptOptions.levelInstanceGuid = ReloadInstance;
+    auto adopted = world.AdoptLevel(Move(loaded.Value()), adoptOptions);
+    permit.Value().Release();
+    REQUIRE(adopted);
+    CHECK(adopted.Value().droppedEntries == 0);
+
+    auto actorCount =
+        world.With<Level>(loadedLevel, [](Level& value) noexcept { return value.Actors().Size(); });
+    REQUIRE(actorCount);
     ObjectHandle loadedVolume;
-    for (usize index = 0; index < pointer->Actors().Size(); ++index) {
-        if (loaded.Resolve<VolumeLightmapDensityVolume>(access, pointer->Actors()[index])) {
-            loadedVolume = pointer->Actors()[index];
+    for (usize index = 0; index < actorCount.Value(); ++index) {
+        auto actor = world.With<Level>(
+            loadedLevel, [index](Level& value) noexcept { return value.Actors()[index]; });
+        REQUIRE(actor);
+        // 형이 다르면 With가 실패한다(밀도 볼륨 Actor만 찾는다).
+        if (world.With<VolumeLightmapDensityVolume>(
+                actor.Value(), [](VolumeLightmapDensityVolume&) noexcept { return true; })) {
+            loadedVolume = actor.Value();
         }
     }
 
-    REQUIRE(!loadedVolume.IsNull());
-    auto actor = loaded.Resolve<VolumeLightmapDensityVolume>(access, loadedVolume);
-    REQUIRE(actor);
-    VolumeLightmapDensityVolume* volume = Get(actor.Value());
-    REQUIRE(volume != nullptr);
-    auto component =
-        loaded.Resolve<VolumeLightmapDensityVolumeComponent>(access, volume->VolumeHandle());
-    REQUIRE(component);
-    VolumeLightmapDensityVolumeComponent* value = Get(component.Value());
-    REQUIRE(value != nullptr);
-    CHECK(value->AllowedMipLevelMin() == 0 && value->AllowedMipLevelMax() == 2);
-    CHECK(value->Parent() == volume->BoundsHandle());
+    REQUIRE(!loadedVolume.IsNull() && loadedVolume != density.Value());
+    auto loadedRole = world.With<VolumeLightmapDensityVolume>(
+        loadedVolume,
+        [](VolumeLightmapDensityVolume& value) noexcept { return value.VolumeHandle(); });
+    REQUIRE(loadedRole && !loadedRole.Value().IsNull());
+    auto bounds = world.With<VolumeLightmapDensityVolume>(
+        loadedVolume,
+        [](VolumeLightmapDensityVolume& value) noexcept { return value.BoundsHandle(); });
+    REQUIRE(bounds && !bounds.Value().IsNull());
+    auto range = world.With<VolumeLightmapDensityVolumeComponent>(
+        loadedRole.Value(), [](VolumeLightmapDensityVolumeComponent& value) noexcept {
+            return value.AllowedMipLevelMin() == 0 && value.AllowedMipLevelMax() == 2;
+        });
+    CHECK(range && range.Value());
+    auto attached = world.With<VolumeLightmapDensityVolumeComponent>(
+        loadedRole.Value(), [&](VolumeLightmapDensityVolumeComponent& value) noexcept {
+            return value.Parent() == bounds.Value();
+        });
+    CHECK(attached && attached.Value());
 }
 
 } // namespace world_light_bake_volume_tests_file
