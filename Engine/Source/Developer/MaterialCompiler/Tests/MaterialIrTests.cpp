@@ -83,6 +83,34 @@ TEST(MaterialIr_ConstantFolding) {
     REQUIRE(overflow);
     CHECK(builder.Value(overflow.Value()).op == IrOp::Multiply);
 
+    // NaN·Inf 피연산자는 계산 연산에서 접지 않는다(DXC step(edge, NaN) = 1, saturate(NaN) = 0).
+    // 값을 옮기기만 하는 splat은 접는다.
+    constexpr uint32 QuietNanBits = 0x7FC00000u;
+    constexpr uint32 InfinityBits = 0x7F800000u;
+    float quietNan = 0.0f;
+    float infinity = 0.0f;
+    platform::MemoryCopy(&quietNan, &QuietNanBits, sizeof(quietNan));
+    platform::MemoryCopy(&infinity, &InfinityBits, sizeof(infinity));
+    auto nanStep = builder.Binary(IrOp::Step, Float(builder, 0.5f), Float(builder, quietNan));
+    REQUIRE(nanStep);
+    CHECK(builder.Value(nanStep.Value()).op == IrOp::Step);
+    auto nanSaturate = builder.Unary(IrOp::Saturate, Float(builder, quietNan));
+    REQUIRE(nanSaturate);
+    CHECK(builder.Value(nanSaturate.Value()).op == IrOp::Saturate);
+    auto infMin = builder.Binary(IrOp::Min, Float(builder, infinity), Float(builder, 1.0f));
+    REQUIRE(infMin);
+    CHECK(builder.Value(infMin.Value()).op == IrOp::Min);
+    auto nanCompare =
+        builder.Binary(IrOp::NotEquals, Float(builder, quietNan), Float(builder, 1.0f));
+    REQUIRE(nanCompare);
+    CHECK(builder.Value(nanCompare.Value()).op == IrOp::NotEquals);
+    auto nanConvert = builder.Convert(Float(builder, quietNan), IrScalar::Int);
+    REQUIRE(nanConvert);
+    CHECK(builder.Value(nanConvert.Value()).op == IrOp::Convert);
+    auto nanSplat = builder.Splat(Float(builder, quietNan), 3);
+    REQUIRE(nanSplat);
+    CHECK(builder.Value(nanSplat.Value()).op == IrOp::Constant);
+
     auto sine = builder.Unary(IrOp::Sin, Float(builder, 1.0f));
     REQUIRE(sine);
     CHECK(builder.Value(sine.Value()).op == IrOp::Sin);

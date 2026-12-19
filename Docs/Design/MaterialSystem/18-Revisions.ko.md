@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 151 | 2026-12-19 | 6.5절 상수 접기: 피연산자에 NaN·Inf가 있으면 계산 연산은 접지 않는다(Ignis 알림 — 빌더 상수는 V11을 거치지 않고, DXC `step(edge, NaN)` = 1·`saturate(NaN)` = 0이라 호스트 IEEE로 접으면 값이 달라진다. NaN의 정수 변환은 정의되지 않는다). splat·swizzle·append·select는 그대로 접는다. 시험 MaterialIr_ConstantFolding에 NaN·Inf 경우 여섯 |
 | 150 | 2026-12-19 | 5.6.1절 MS11d 결정: MaterialSample은 고전 핀만 쓴 머티리얼을 읽지 않는다(UE DynamicCompile은 FrontMaterial 식만 — 없으면 값 없음). Rocks는 기존 진단 "Referenced material has no Surface connection"을 그대로 두고 구현하지 않는다. 15.2절 MS11 |
 | 148 | 2026-12-19 | 5.6.1절 MS11 리뷰 반영: 번역은 표면 뒤 재판정 대신 단계 번역(집합을 정하는 핀 → 고전 집합·활성 고전 핀 → 표면 → 활성 출력 슬롯) — 비활성 핀 아래 노드는 번역하지 않는다(UE와 같이 진단 없음). 고전 핀 숨은 변환의 `PreintegratedSkin` preset은 다른 경로와 같이 InvalidProperty. 숨은 변환은 영역마다 UE `CompileFrontMaterial`과 같게(Surface·DeferredDecal 고전 legacy, PostProcess·LightFunction·UserInterface 영역 Unlit 표면 — UI Additive 포함, Volume VolumetricFogCloud), 연결 없는 활성 핀은 어느 변환이든 핀 값(UE 에디터 UseConstant — Volume Extinction 기본 1). 편차: Volume + FromMaterialExpression은 DefaultLit |
 | 147 | 2026-12-19 | 5.6.1절 MS11a·b 구현 반영: `MaterialOutputPinDisplayName`은 고정 버퍼 `MaterialOutputPinLabel`, `MaterialOutputPinInfoOf`, `MaterialGraphShadingModels(문서, 노드 종류 이름, scratch)`, `MaterialShadingModelSet` 멤버. 번역은 표면 전 넓은 판정 + 표면 뒤 실제 집합 재판정(순서 불변), 비활성 고전 핀은 UE 기본값, tangent 공간 기본 축은 정점 기저, V5 문구 둘. 후속 MS11d(MaterialSample의 고전 핀 머티리얼). 15.2절 MS11 |
