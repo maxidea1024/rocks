@@ -79,6 +79,8 @@ constexpr char HeterogeneousVolumeVoxelGridSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGrid.rsf";
 constexpr char HeterogeneousVolumeVoxelGridDebugSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGridDebug.rsf";
+constexpr char UpdateSparseVolumeTextureSource[] =
+    "/Engine/Private/SparseVolumeTexture/UpdateSparseVolumeTexture.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1626,6 +1628,70 @@ constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeVoxelGridDebugCompute() 
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridDebugComputeDesc =
     MakeHeterogeneousVolumeVoxelGridDebugCompute();
 
+// sparse volume texture tile 올리기 형식 퍼뮤테이션 이름이다(SparseVolumeTextureUploadFormat 순서).
+constexpr StringView SparseVolumeTextureUploadFormatNames[] = {
+    "R8",   "Rg8",   "Rgba8",   "R16f",    "Rg16f",     "Rgba16f",
+    "R32f", "Rg32f", "Rgba32f", "Rgb10a2", "R11g11b10f"};
+static_assert(
+    sizeof(SparseVolumeTextureUploadFormatNames) /
+            sizeof(SparseVolumeTextureUploadFormatNames[0]) ==
+        SparseVolumeTextureUploadFormatCount,
+    "SparseVolumeTextureUploadFormatNames must list every SparseVolumeTextureUploadFormat");
+constexpr shader::ShaderPermutationDimension SparseVolumeTextureUploadDimensions[] = {
+    shader::ShaderPermutationDimension::Enum("SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT",
+                                             SparseVolumeTextureUploadFormatNames)};
+
+// tile 올리기 CS 거르기다(48.8절 4): GLES 3.2 core image 형식(rgba8·rgba16f·rgba32f·r32f)만이다.
+bool SparseVolumeTextureUploadShouldCompile(shader::VertexInputTypeId, uint32 permutation,
+                                            const shader::ShaderFormatFacts& format) noexcept {
+    if (format.backend != shader::ShaderBackend::OpenGL) {
+        return true;
+    }
+
+    const auto upload = static_cast<SparseVolumeTextureUploadFormat>(permutation);
+    return upload == SparseVolumeTextureUploadFormat::Rgba8 ||
+           upload == SparseVolumeTextureUploadFormat::Rgba16f ||
+           upload == SparseVolumeTextureUploadFormat::Rgba32f ||
+           upload == SparseVolumeTextureUploadFormat::R32f;
+}
+
+// sparse volume texture 엔진 CS(48.8절 8)다.
+constexpr shader::ShaderParameterLayout SparseVolumeTextureUploadLayouts[] = {
+    shader::ShaderParameterLayoutOf<SparseVolumeTextureUploadParameters>(),
+    shader::ShaderParameterLayoutOf<SparseVolumeTextureUploadConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeSparseVolumeTextureUploadTilesCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SparseVolumeTextureUploadTilesComputeType, UpdateSparseVolumeTextureSource,
+        "SparseVolumeTextureUploadTilesCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.permutation.dimensions = SparseVolumeTextureUploadDimensions;
+    desc.shouldCompile = &SparseVolumeTextureUploadShouldCompile;
+    desc.parameterLayouts = SparseVolumeTextureUploadLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SparseVolumeTextureUploadTilesComputeDesc =
+    MakeSparseVolumeTextureUploadTilesCompute();
+
+constexpr shader::ShaderParameterLayout SparseVolumeTexturePageTableUpdateLayouts[] = {
+    shader::ShaderParameterLayoutOf<SparseVolumeTexturePageTableUpdateParameters>(),
+    shader::ShaderParameterLayoutOf<SparseVolumeTexturePageTableUpdateConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeSparseVolumeTexturePageTableUpdateCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SparseVolumeTexturePageTableUpdateComputeType, UpdateSparseVolumeTextureSource,
+        "SparseVolumeTexturePageTableUpdateCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.parameterLayouts = SparseVolumeTexturePageTableUpdateLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SparseVolumeTexturePageTableUpdateComputeDesc =
+    MakeSparseVolumeTexturePageTableUpdateCompute();
+
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudShadowLayouts[] = {
@@ -2239,6 +2305,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &HeterogeneousVolumeVoxelGridMajorantDownsampleComputeDesc,
     &HeterogeneousVolumeVoxelGridMajorantCopyComputeDesc,
     &HeterogeneousVolumeVoxelGridDebugComputeDesc,
+    &SparseVolumeTextureUploadTilesComputeDesc,
+    &SparseVolumeTexturePageTableUpdateComputeDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,

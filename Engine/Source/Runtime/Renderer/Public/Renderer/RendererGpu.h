@@ -43,6 +43,7 @@
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SkyLightTimeSlice.h>
+#include <Renderer/SparseVolumeTextureGpu.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
@@ -54,6 +55,7 @@
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <ShaderCore/ShaderType.h>
 
 // 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d, 23.5절 RS0b3). Renderer(CPU
@@ -643,6 +645,15 @@ public:
     // 장치 Retire하고 GPU Scene 버퍼·HZB handle은 retired에 붙인다(주인이 회수한다). 건 판정 문맥을
     // 뗀다. 그 뒤 Open 전 상태다.
     void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
+
+    // sparse volume texture binding이다(48.8절 9 — 이 렌더 lane의 마지막 AddScenePasses 그래프
+    // 자원, 그 그래프의 pass를 넣는 동안만 쓴다). 행이 없거나 만들지 않았거나(장치 능력·크기·셰이더
+    // 없음·설정 꺼짐) frame이 범위 밖이면 거짓이다.
+    bool FindSparseVolumeTextureBinding(RenderSparseVolumeTextureId id, uint32 frame,
+                                        SparseVolumeTextureBinding& out) const noexcept;
+
+    // slot index의 SVT GPU 자원이다(시험 readback — 없으면 null).
+    const SparseVolumeTextureGpuEntry* SparseVolumeTextureGpuAt(uint32 index) const noexcept;
 
     // 마지막 Renderer::ApplyFrame의 장면(scene)의 GPU Scene 버퍼를 보장하고(처음이면 만들어 handle
     // 테이블에 잇는다) 이번 업로드 구간을 올린 뒤 Scene 상수를 commit한다. ApplyFrame이 성공한 뒤
@@ -1330,6 +1341,25 @@ private:
     Result<void> PrepareLightProfileAtlas(const RenderHandleTable& handles, RenderGraph& graph,
                                           PipelineCache& cache, SceneBuffers& buffers,
                                           Array<RenderHandle>& retired, GraphTexture& out) noexcept;
+
+    // 렌더러 전역 SVT 테이블을 따라 GPU 자원을 이 그래프에 둔다(48.8절 9 — 장면 그래프 맨 앞):
+    // 지운· 바뀐 행의 자원은 retired로 넘기고, 있는 자원은 들이고, 새 행은 만든다(page table 지우기
+    // → tile 올리기 → page table 갱신). 없는 속성이 있으면 내장 검정 3D 텍스처를 만든다.
+    Result<void> PrepareSparseVolumeTextures(graphics::Device& device,
+                                             const RenderHandleTable& handles, RenderGraph& graph,
+                                             PipelineCache& cache,
+                                             Array<RenderHandle>& retired) noexcept;
+    // 장치 자원이 Ready가 아니면 NotFound다(호출자가 놓고 다시 만든다).
+    Result<void> ImportSparseVolumeTextureGpu(const RenderHandleTable& handles, RenderGraph& graph,
+                                              const RenderSparseVolumeTexture& svt,
+                                              SparseVolumeTextureGpuEntry& entry) noexcept;
+    // 만들 수 없으면(형식·능력·크기·셰이더) entry.unavailable과 Warning 한 번이고 성공이다.
+    Result<void> CreateSparseVolumeTextureGpu(graphics::Device& device, RenderGraph& graph,
+                                              PipelineCache& cache,
+                                              const RenderSparseVolumeTexture& svt,
+                                              SparseVolumeTextureGpuEntry& entry) noexcept;
+    void ReleaseSparseVolumeTextureGpu(SparseVolumeTextureGpuEntry& entry,
+                                       Array<RenderHandle>& retired) noexcept;
     Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
                                                const RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -2243,6 +2273,12 @@ private:
     bool heterogeneousVolumeVoxelGridMissingReported_ = false;
     // 격자 디버그 보기(47.5f절 HV7b2)가 격자 CS 없음을 알렸는가다(한 번).
     bool heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
+    // sparse volume texture 엔진 CS·행마다 GPU 자원(slot index)·이 그래프의 내장 검정 3D 텍스처와
+    // CS 없음을 알렸는가다(48.8절 8·9).
+    SparseVolumeTextureShaders sparseVolumeTextureShaders_;
+    Array<UniquePtr<SparseVolumeTextureGpuEntry>> sparseVolumeTextureGpu_;
+    GraphTexture sparseVolumeTextureBlack_;
+    bool sparseVolumeTextureShadersMissingReported_ = false;
     uint64 lastHeterogeneousVolumeVoxelGridTooLarge_ = 0;
     bool heterogeneousVolumeVoxelGridBottomClampReported_ = false;
     bool heterogeneousVolumeHoldoutMissingReported_ = false;

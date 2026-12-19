@@ -429,6 +429,28 @@ inline constexpr char HeterogeneousVolumeGridDebugMajorantName[] =
     "heterogeneousVolumeGridDebugMajorant";
 inline constexpr char HeterogeneousVolumeGridDebugOutputName[] =
     "heterogeneousVolumeGridDebugOutput";
+// sparse volume texture 엔진 CS(48.8절 8 — UE UpdateSparseVolumeTexture.usf)다. 원문
+// SparseVolumeTexture/UpdateSparseVolumeTexture.rsf, 묶음은 64 스레드다.
+// - tile 올리기: 파라미터 SparseVolumeTextureUpload(버퍼 view slot 0–3 = 대상 좌표·occupancy·시작
+//   voxel·voxel 바이트)와 root 상수 SparseVolumeTextureUploadRoot, 쓰기 텍스처 slot 0 = tile 텍스처
+//   (원문 선언 SparseVolumeTextureUploadTarget), 퍼뮤테이션 SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT
+//   (SparseVolumeTextureUploadFormat — GLES는 core image 형식 넷만).
+// - page table 갱신: 파라미터 SparseVolumeTexturePageTableUpdate(버퍼 view slot 0 = 갱신, 쓰기
+// 텍스처
+//   slot 0 = page table mip)와 root 상수 SparseVolumeTexturePageTableUpdateRoot.
+ROCKS_SHADER_TYPE_NAME(SparseVolumeTextureUploadTilesComputeType,
+                       "SparseVolumeTextureUploadTilesCompute");
+ROCKS_SHADER_TYPE_NAME(SparseVolumeTexturePageTableUpdateComputeType,
+                       "SparseVolumeTexturePageTableUpdateCompute");
+inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
+inline constexpr char SparseVolumeUploadOccupancyName[] = "sparseVolumeUploadOccupancy";
+inline constexpr char SparseVolumeUploadVoxelStartsName[] = "sparseVolumeUploadVoxelStarts";
+inline constexpr char SparseVolumeUploadVoxelsName[] = "sparseVolumeUploadVoxels";
+inline constexpr char SparseVolumeTextureUploadTargetName[] = "SparseVolumeTextureUploadTarget";
+inline constexpr char SparseVolumePageTableUpdatesName[] = "sparseVolumePageTableUpdates";
+inline constexpr char SparseVolumePageTableName[] = "sparseVolumePageTable";
+// 올리기·page table CS 묶음 스레드 수다.
+inline constexpr uint32 SparseVolumeTextureUploadGroupSize = 64;
 // 격자 래스터 머티리얼 CS(47.5f절 HV7b1 — UE RasterizeBottomLevelOrthoGridCS, 단일 산란 원문)다.
 // 거르기·파라미터는 단일 산란 CS와 같고(격자 값은 HeterogeneousVolume 상수 hvGrid*), 쓰기 버퍼
 // slot 0–7이 top·indirection·bottom 할당자·소멸·발광·산란·raster tile·tile 할당자다(R32Uint 읽고
@@ -837,6 +859,25 @@ enum class HzbFormat : uint8 {
 };
 
 inline constexpr uint32 HzbFormatCount = 2;
+
+// sparse volume texture tile 올리기 형식 퍼뮤테이션 값이다(SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT —
+// 48.8절 4, tile 텍스처 형식 순서: R8Unorm·RG8Unorm·RGBA8Unorm(BGRA8Unorm 포함)·R16Float·RG16Float·
+// RGBA16Float·R32Float·RG32Float·RGBA32Float·RGB10A2Unorm·RG11B10Ufloat).
+enum class SparseVolumeTextureUploadFormat : uint8 {
+    R8,
+    Rg8,
+    Rgba8,
+    R16f,
+    Rg16f,
+    Rgba16f,
+    R32f,
+    Rg32f,
+    Rgba32f,
+    Rgb10a2,
+    R11g11b10f
+};
+
+inline constexpr uint32 SparseVolumeTextureUploadFormatCount = 11;
 
 // 정적 메시 정점 입력 타입이다(21.5절). 이름은 머티리얼 사용 대상 이름(MaterialSchema
 // VertexInputUsage "StaticMesh")과 같아 이름 해시가 곧 정점 입력 id다.

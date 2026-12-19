@@ -53,16 +53,19 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            !changes.heterogeneousVolumeAdds.IsEmpty() ||
            !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
            changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
+           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
+           !changes.sparseVolumeTextureAdds.IsEmpty() ||
+           !changes.sparseVolumeTextureRemoves.IsEmpty();
 }
 
 } // namespace
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
-      meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator), scenes_(allocator),
-      gpuScenes_(allocator), instanceIndices_(allocator), instanceCandidates_(allocator),
-      editorPicks_(allocator), editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
+      meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator),
+      sparseVolumeTextures_(allocator), scenes_(allocator), gpuScenes_(allocator),
+      instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
+      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
@@ -153,12 +156,21 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return reserved;
     }
 
-    // 23.4절 적용 순서: profile 추가·갱신(32.6.5절) → 머티리얼 추가·갱신 → 메시 추가 →
-    // 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거 → profile
-    // 제거.
+    if (auto reserved = sparseVolumeTextures_.Reserve(packet.changes.sparseVolumeTextureAdds);
+        !reserved) {
+        return reserved;
+    }
+
+    // 23.4절 적용 순서: profile 추가·갱신(32.6.5절) → SVT 추가(48.8절 2) → 머티리얼 추가·갱신 →
+    // 메시 추가 → 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거
+    // → SVT 제거 → profile 제거.
     const uint64 frame = frameNumber;
     if (auto updated = AddAndUpdateSubsurfaceProfiles(packet.changes); !updated) {
         return updated;
+    }
+
+    if (auto added = AddSparseVolumeTextures(packet.changes); !added) {
+        return added;
     }
 
     if (auto updated = AddAndUpdateMaterials(packet.changes); !updated) {
@@ -207,6 +219,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.HeterogeneousVolumes().Apply(packet.changes);
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
+    RemoveSparseVolumeTextures(packet.changes);
     RemoveSubsurfaceProfiles(packet.changes);
     ApplyMaterialChanges();
     frame_ = frame;
@@ -443,6 +456,37 @@ void Renderer::RemoveMaterials(const SceneChangeList& changes) noexcept {
             Log::Error(LogRenderer,
                        "Render material remove ignored for material {Index}:{Generation}: {Error}",
                        id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
+        }
+    }
+}
+
+Result<void> Renderer::AddSparseVolumeTextures(const SceneChangeList& changes) noexcept {
+    for (const RenderSparseVolumeTextureAdd& add : changes.sparseVolumeTextureAdds) {
+        auto added = sparseVolumeTextures_.Add(add.id, add.desc);
+        if (added) {
+            continue;
+        }
+
+        if (added.Error() == ErrorCode::OutOfMemory) {
+            return added;
+        }
+
+        // UE는 잘못된 SVT를 경고로 건너뛴다(그 SVT를 쓰는 머티리얼은 검정 3D를 읽는다).
+        Log::Warning(LogRenderer,
+                     "Sparse volume texture add ignored for texture {Index}:{Generation}: {Error}",
+                     add.id.slot.index, add.id.slot.generation, ErrorCodeName(added.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+void Renderer::RemoveSparseVolumeTextures(const SceneChangeList& changes) noexcept {
+    for (const RenderSparseVolumeTextureId id : changes.sparseVolumeTextureRemoves) {
+        if (auto removed = sparseVolumeTextures_.Remove(id); !removed) {
+            Log::Warning(LogRenderer,
+                         "Sparse volume texture remove ignored for texture {Index}:{Generation}: "
+                         "{Error}",
+                         id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
         }
     }
 }

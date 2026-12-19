@@ -126,6 +126,17 @@ struct RenderSubsurfaceProfileId {
     bool operator==(const RenderSubsurfaceProfileId&) const noexcept = default;
 };
 
+// sparse volume texture id다(렌더러의 SVT 표 — 머티리얼처럼 장면들이 같이 쓴다, 48.8절 2).
+struct RenderSparseVolumeTextureId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderSparseVolumeTextureId&) const noexcept = default;
+};
+
 // view id다(ViewHistory 키 — 장면 id와 함께).
 struct ViewId {
     SlotHandle slot;

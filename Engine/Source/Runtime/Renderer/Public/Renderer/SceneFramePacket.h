@@ -17,6 +17,8 @@ struct SceneFrameSettings {
     SubsurfaceSamplingChannel subsurfaceSamplingChannel =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
     uint32 maxAnisotropy = 0;
+    // render.sparse_volume_texture(48.8절 4)다.
+    bool sparseVolumeTextures = true;
 };
 
 // 게임 lane이 RenderLane::SubmitFrame으로 넘기는 장면 프레임 packet이다(41.6c절 RS14c). 목록은

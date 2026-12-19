@@ -12,6 +12,7 @@
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
+#include <RenderData/RenderSparseVolumeTextureDesc.h>
 #include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
@@ -121,6 +122,9 @@ struct SceneChangeList {
     // 추가·갱신 앞이라 머티리얼이 같은 packet의 새 profile을 가리킬 수 있다.
     Span<const RenderSubsurfaceProfileAdd> subsurfaceProfileAdds;
     Span<const RenderSubsurfaceProfileUpdate> subsurfaceProfileUpdates;
+    // sparse volume texture 추가(렌더러 전역 표 — Docs/Design/Renderer 48.8절 2)다. 머티리얼
+    // 추가 앞이라 머티리얼이 같은 packet의 새 SVT를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
+    Span<const RenderSparseVolumeTextureAdd> sparseVolumeTextureAdds;
     Span<const RenderMaterialAdd> materialAdds;
     Span<const RenderMaterialUpdate> materialUpdates;
     Span<const RenderMeshAdd> meshAdds;
@@ -137,6 +141,8 @@ struct SceneChangeList {
     Span<const RenderMaterialId> materialRemoves;
     // subsurface profile 제거다. 머티리얼 제거 뒤라 지운 머티리얼이 놓은 profile을 지울 수 있다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
+    // sparse volume texture 제거다(머티리얼 제거 뒤).
+    Span<const RenderSparseVolumeTextureId> sparseVolumeTextureRemoves;
     // 광원(Docs/Design/Renderer 24.2절 — 인스턴스 다음에 제거 → 추가 → 값 교체 → 변환 순으로
     // 적용)이다.
     Span<const RenderLightId> lightRemoves;

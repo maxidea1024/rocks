@@ -134,6 +134,9 @@ struct ScreenPacket {
         render::SubsurfaceSamplingChannel::MaxMeanFreePath;
     // 장치 기본 이방성이다(Renderer 33.2절 — 게임 lane이 render.max_anisotropy를 읽어 싣는다).
     uint32 maxAnisotropy = graphics::DefaultDeviceMaxAnisotropy;
+    // sparse volume texture GPU 자원을 만드는가다(Renderer 48.8절 4 —
+    // render.sparse_volume_texture).
+    bool sparseVolumeTextures = true;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8UnormSrgb RenderTarget,

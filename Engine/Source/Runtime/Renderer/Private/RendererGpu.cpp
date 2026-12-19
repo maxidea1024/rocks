@@ -532,8 +532,9 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), frameCloth_(allocator),
       lastFrameShadowCacheModes_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
-      outputTargetsWritten_(allocator), editorPickResults_(allocator), preintegratedGf_(allocator),
-      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      sparseVolumeTextureGpu_(allocator), outputTargetsWritten_(allocator),
+      editorPickResults_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
+      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
@@ -1032,6 +1033,14 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // sparse volume texture 엔진 CS(48.8절 8)다. 옛 쿠킹이면 없다(SVT 준비가 알린다).
+    SparseVolumeTextureShaders sparseVolumeTextureShaders;
+    if (auto opened =
+            OpenSparseVolumeTextureShaders(*allocator_, shaders, sparseVolumeTextureShaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1136,6 +1145,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     heterogeneousVolumeAvsm_ = Move(heterogeneousVolumeAvsm);
     heterogeneousVolumeVoxelGrid_ = Move(heterogeneousVolumeVoxelGrid);
     heterogeneousVolumeVoxelGridMissingReported_ = false;
+    sparseVolumeTextureShaders_ = Move(sparseVolumeTextureShaders);
+    sparseVolumeTextureShadersMissingReported_ = false;
     heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
     heterogeneousVolumeUpsampleMissingReported_ = false;
@@ -2154,6 +2165,14 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
 
     materials_.Clear();
     FlushRetiringMaterials(device, true);
+    for (UniquePtr<SparseVolumeTextureGpuEntry>& entry : sparseVolumeTextureGpu_) {
+        if (entry != nullptr) {
+            ReleaseSparseVolumeTextureGpu(*entry, retired);
+        }
+    }
+
+    sparseVolumeTextureGpu_.Clear();
+    sparseVolumeTextureBlack_ = GraphTexture{};
     if (!defaultStream_.IsNull()) {
         if (auto pushed = retired.TryPushBack(defaultStream_); !pushed) {
             Log::Error(LogRenderer, "Renderer default vertex stream handle could not be handed "
@@ -2242,6 +2261,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     heterogeneousVolumeAvsm_ = HeterogeneousVolumeAvsmShaders{};
     heterogeneousVolumeVoxelGrid_ = HeterogeneousVolumeVoxelGridShaders{};
     heterogeneousVolumePreshaded_ = UniquePtr<HeterogeneousVolumePreshadedShaders>{};
+    sparseVolumeTextureShaders_ = SparseVolumeTextureShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -4613,6 +4633,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     if (auto prepared = PrepareInstanceCullingPipelines(*shaders_, cache, instanceCulling_);
+        !prepared) {
+        return prepared;
+    }
+
+    // sparse volume texture 갱신이 view pass보다 먼저다(48.8절 9 — UE BeginAsyncUpdate 자리).
+    if (auto prepared = PrepareSparseVolumeTextures(device, handles, graph, cache, retired);
         !prepared) {
         return prepared;
     }

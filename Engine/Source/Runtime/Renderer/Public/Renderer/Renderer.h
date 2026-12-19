@@ -31,6 +31,7 @@
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SimpleElementVertices.h>
@@ -482,6 +483,12 @@ public:
         return subsurfaceProfiles_;
     }
 
+    // sparse volume texture 테이블이다(48.8절 9 — 렌더러 전역, RendererGpu가 행마다 GPU tile 풀·
+    // page table을 만든다).
+    const RenderSparseVolumeTextureTable& SparseVolumeTextures() const noexcept {
+        return sparseVolumeTextures_;
+    }
+
     // atlas 표면 albedo·DMFP 열의 a 채널 기준이다(32.6.5절 — 설정
     // render.subsurface.profile.sampling_channel, UE r.SSProfilesSamplingChannelSelection).
     // 호스트가 프레임마다 준다(RendererLaneScenes::SetSubsurfaceSamplingChannel). 바뀌면 atlas가
@@ -538,6 +545,17 @@ public:
 
     uint32 GetMaxAnisotropy() const noexcept {
         return maxAnisotropy_;
+    }
+
+    // sparse volume texture GPU 자원을 만드는가다(48.8절 4 — 설정 render.sparse_volume_texture,
+    // 호스트가 RendererLaneScenes::SetSparseVolumeTexturesEnabled로 준다). 거짓이면 SVT 테이블은
+    // 그대로 받고 RendererGpu가 GPU 자원을 놓는다(binding 없음).
+    void SetSparseVolumeTexturesEnabled(bool enabled) noexcept {
+        sparseVolumeTexturesEnabled_ = enabled;
+    }
+
+    bool SparseVolumeTexturesEnabled() const noexcept {
+        return sparseVolumeTexturesEnabled_;
     }
 
     // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
@@ -708,6 +726,8 @@ private:
     // 위반은 그 change만 무시한다(Error 로그, materialContractViolations_). 오류: 할당 실패.
     Result<void> AddAndUpdateSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
     void RemoveSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
+    Result<void> AddSparseVolumeTextures(const SceneChangeList& changes) noexcept;
+    void RemoveSparseVolumeTextures(const SceneChangeList& changes) noexcept;
     // 바뀐 머티리얼을 쓰는 모든 장면 행을 다시 만들고 바뀐 목록을 비운다.
     void ApplyMaterialChanges() noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
@@ -765,7 +785,9 @@ private:
     SubsurfaceSamplingChannel subsurfaceSamplingChannel_ =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
     uint32 maxAnisotropy_ = 0;
+    bool sparseVolumeTexturesEnabled_ = true;
     RenderMaterialTable materials_;
+    RenderSparseVolumeTextureTable sparseVolumeTextures_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
     // scenes_와 같은 번호의 GPU Scene이다.

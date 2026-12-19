@@ -189,3 +189,11 @@ UE 대응: StreamingManager.cpp:618–835(추가·root 올리기)·:1680–1825(
     - GraphicsTypes: 옮긴 형식 시험(SVT1 것)과 span layout.
     - Renderer 단위: 용량 식(정적·애니메이션·f clamp·최소 1·AllMips), tile 텍스처 해상도(UE 예·줄이기 순서·2 GiB·2048 한도), slot 좌표, page table 갱신(RootOnly — 모든 page가 root를 가리키고 mip bit가 root mip, AllMips — 자기 slot, tile 하나를 내렸다 올림 — 바뀐 page와 자손만 갱신), 올리기 묶음(null tile 맨 앞·offset·끝 0 word·4 byte 채움), packed 값, 검사 실패 경우별, 장치 능력 없음 Warning.
     - Sandbox GPU(묶음 끝): 빌더로 만든 SVT 둘(RootOnly·AllMips, 형식 R16Float + RGBA8Unorm, BGRA8·RGB10A2 하나씩)을 추가하고 page table mip 전부와 tile 텍스처를 readback해 CPU 기대값(`DecompressSparseVolumeTextureTile`·`BuildSparseVolumePageTableUpdates`)과 바이트 비교한다. GPU 표본 대조(48.5 (c))는 SVT4 include가 생긴 뒤다.
+11. **구현 정정**(SVT2 구현 때 확정 — 위 항목보다 우선).
+    - 헤더: CPU 계획 함수(용량·해상도·slot·page table 갱신·올리기 묶음·packed 값)는 `Renderer/SparseVolumeTexturePool.h`, GPU 항목·binding·셰이더 열기는 `Renderer/SparseVolumeTextureGpu.h`, 표는 `Renderer/RenderSparseVolumeTextureTable.h`다.
+    - 표는 `Renderer`가 가진다(머티리얼 표 옆 — 적용 순서가 머티리얼과 묶인다). `RendererGpu`는 표 행의 revision으로 GPU 항목(tile 텍스처·page table)을 만들고 지운다.
+    - 프레임 desc에 `mipCount` 필드는 없다(`mips` 길이가 mip 수다).
+    - page table 지우기는 기존 `ClearWritableTexture`(r32ui 3D)를 mip마다 부른다(따로 CS를 두지 않는다).
+    - CVar 이름은 `render.sparse_volume_texture`(Rocks CVar 규칙 — UE `r.SparseVolumeTexture`)다. 게임 lane이 읽어 `SceneFrameSettings`로 넘기고 `RendererLaneScenes::SetSparseVolumeTexturesEnabled` → `Renderer::SetSparseVolumeTexturesEnabled`로 간다. 0이면 기존 GPU 항목도 지운다.
+    - tile 텍스처는 `TextureUsage::Storage`(표본 + 쓰기)다. 장치 3D 텍스처 한도(`Caps().limits.textureSize3D`)도 본다: tile 텍스처 voxel 크기나 page table 크기가 넘으면 그 SVT를 만들지 않고 Warning이다.
+    - GPU 갱신은 장면 pass 기록 때(`AddScenePasses`의 instance culling 준비 뒤, 장면 버퍼 앞) `PrepareSparseVolumeTextures`가 한다: 바뀌었거나 지워진 항목 해제 → 있는 항목 import → 새 항목 만들기(지우기 → 올리기 → page table 갱신 → export). import가 실패하면(장치 자원이 사라짐) Warning 뒤 다시 만든다.

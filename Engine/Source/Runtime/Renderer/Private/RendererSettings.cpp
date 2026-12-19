@@ -185,6 +185,12 @@ constinit CVar<int32> MaxAnisotropyVar =
         .Range(static_cast<int32>(graphics::MinMaxAnisotropy),
                static_cast<int32>(graphics::MaxMaxAnisotropy));
 
+constinit CVar<int32> SparseVolumeTextureVar =
+    cvar::Var("render.sparse_volume_texture", 1)
+        .Help("Creates the GPU tile pools and page tables of sparse volume textures; 0 keeps the "
+              "textures without GPU resources so they have no binding (UE r.SparseVolumeTexture).")
+        .Range(0, 1);
+
 // 텍스처 품질 묶음이다(UE BaseScalability.ini [TextureQuality@0..Cine]의 r.MaxAnisotropy).
 constinit cvar::CVarGroup TextureQualityGroup =
     cvar::Group("quality.texture", DefaultTextureQualityLevel)
@@ -1927,6 +1933,10 @@ bool SubsurfaceBurleyBilateralNormalSetting() noexcept {
 
 uint32 MaxAnisotropySetting() noexcept {
     return static_cast<uint32>(renderer_settings_detail::MaxAnisotropyVar.Get());
+}
+
+bool SparseVolumeTextureSetting() noexcept {
+    return renderer_settings_detail::SparseVolumeTextureVar.Get() != 0;
 }
 
 graphics::SamplerDesc MaterialSharedSamplerDesc(graphics::AddressMode address) noexcept {

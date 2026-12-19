@@ -1,0 +1,219 @@
+// sparse volume texture tile 올리기·page table 갱신 CS다(엔진 셰이더 타입 SparseVolumeTextureUploadTilesCompute·
+// SparseVolumeTexturePageTableUpdateCompute — Docs/Design/Renderer 48.8절 7·8, UE UpdateSparseVolumeTexture.usf
+// SparseVolumeTextureUpdateFromSparseBufferCS·SparseVolumeTextureUpdatePageTableCS). CPU 묶기는
+// Renderer/SparseVolumeTexturePool.h SparseVolumeTileUploadBatch·BuildSparseVolumePageTableUpdates다.
+//
+// 올리기 버퍼는 모두 raw(ByteAddressBuffer)다:
+//   - sparseVolumeUploadDstCoords: tile마다 대상 slot 좌표(8|8|8),
+//   - sparseVolumeUploadOccupancy: tile마다 occupancy word 183개(bit i = 선형 voxel i가 있음)와 묶음 끝 0 word 하나(마지막
+//     64 voxel이 word 183을 읽는다),
+//   - sparseVolumeUploadVoxelStarts: tile마다 데이터 시작 voxel index,
+//   - sparseVolumeUploadVoxels: 속성 형식 그대로 이어 붙인 voxel 바이트(끝은 4 byte로 채움)다.
+// root 상수 SparseVolumeTextureUploadRoot(C++ SparseVolumeTextureUploadConstants): uploadTiles = (tile 수, dispatch한 묶음
+// 수, BGRA 바이트 순서 0/1, 0), uploadFallback = 빈 voxel 값(C++가 속성 형식으로 양자화한 값 — 48.8절 8 정정)이다.
+//
+// 퍼뮤테이션 SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT(C++ SparseVolumeTextureUploadFormat 순서)이 tile 텍스처 image 형식과 voxel
+// 바이트 풀기를 정한다. BGRA8Unorm 속성은 rgba8 퍼뮤테이션에 BGRA 순서 1이다(tile 텍스처는 RGBA8Unorm).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/SparseVolumeTextureUploadParameters.rsh"
+#include "/Engine/Generated/RendererShaders/SparseVolumeTextureUploadConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SparseVolumeTexturePageTableUpdateParameters.rsh"
+#include "/Engine/Generated/RendererShaders/SparseVolumeTexturePageTableUpdateConstants.rsh"
+
+// 테두리를 더한 tile 한 축 voxel 수·tile voxel 수·tile occupancy word 수다(C++ GraphicsTypes
+// SparseVolumeTilePaddedSize·SparseVolumeVoxelsPerPaddedTile·SparseVolumeOccupancyWordsPerPaddedTile).
+static const uint SparseVolumePaddedTileSize = 18u;
+static const uint SparseVolumeVoxelsPerPaddedTile = 5832u;
+static const uint SparseVolumeOccupancyWordsPerPaddedTile = 183u;
+static const uint SparseVolumeUploadGroupSize = 64u;
+
+#if defined(SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT)
+// 형식마다 image 형식·원소 형식·voxel byte 수와 쓰기 값이다. 푼 값은 C++ ReadSparseVolumeVoxel과 같다.
+#if SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 0
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT r8
+#define SPARSE_VOLUME_UPLOAD_TYPE float
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 1u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) ((Value).r)
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 1
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT rg8
+#define SPARSE_VOLUME_UPLOAD_TYPE float2
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 2u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) ((Value).rg)
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 2
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT rgba8
+#define SPARSE_VOLUME_UPLOAD_TYPE float4
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 4u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) (Value)
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 3
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT r16f
+#define SPARSE_VOLUME_UPLOAD_TYPE float
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 2u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) ((Value).r)
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 4
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT rg16f
+#define SPARSE_VOLUME_UPLOAD_TYPE float2
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 4u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) ((Value).rg)
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 5
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT rgba16f
+#define SPARSE_VOLUME_UPLOAD_TYPE float4
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 8u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) (Value)
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 6
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT r32f
+#define SPARSE_VOLUME_UPLOAD_TYPE float
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 4u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) ((Value).r)
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 7
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT rg32f
+#define SPARSE_VOLUME_UPLOAD_TYPE float2
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 8u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) ((Value).rg)
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 8
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT rgba32f
+#define SPARSE_VOLUME_UPLOAD_TYPE float4
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 16u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) (Value)
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 9
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT rgb10a2
+#define SPARSE_VOLUME_UPLOAD_TYPE float4
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 4u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) (Value)
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 10
+#define SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT r11g11b10f
+#define SPARSE_VOLUME_UPLOAD_TYPE float3
+#define SPARSE_VOLUME_UPLOAD_VOXEL_BYTES 4u
+#define SPARSE_VOLUME_UPLOAD_STORE(Value) ((Value).rgb)
+#else
+#error "SparseVolumeTextureUploadTilesCompute takes SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT 0 to 10"
+#endif
+
+// ROCKS_IMAGE_FORMAT은 인자를 문자열로 만들므로 형식 매크로를 한 번 펼친 뒤 넘긴다.
+#define SPARSE_VOLUME_UPLOAD_ATTRIBUTE(Format) ROCKS_IMAGE_FORMAT(Format)
+SPARSE_VOLUME_UPLOAD_ATTRIBUTE(SPARSE_VOLUME_UPLOAD_IMAGE_FORMAT)
+RWTexture3D<SPARSE_VOLUME_UPLOAD_TYPE> SparseVolumeTextureUploadTarget;
+
+// 8 bit unorm 성분 넷이다(바이트 0이 x).
+float4 SparseVolumeUnpackUnorm8x4(uint bits) {
+    return float4(bits & 0xFFu, (bits >> 8u) & 0xFFu, (bits >> 16u) & 0xFFu, bits >> 24u) / 255.0;
+}
+
+// voxel index의 값이다(raw 버퍼는 4 byte 단위로 읽고 1·2 byte voxel은 담은 word에서 자른다).
+float4 SparseVolumeUploadLoadVoxel(uint index, bool bgra) {
+    const uint address = index * SPARSE_VOLUME_UPLOAD_VOXEL_BYTES;
+#if SPARSE_VOLUME_UPLOAD_VOXEL_BYTES == 1u
+    const uint bits = (sparseVolumeUploadVoxels.Load(address & ~3u) >> ((address & 3u) * 8u)) & 0xFFu;
+#elif SPARSE_VOLUME_UPLOAD_VOXEL_BYTES == 2u
+    const uint bits = (sparseVolumeUploadVoxels.Load(address & ~3u) >> ((address & 2u) * 8u)) & 0xFFFFu;
+#elif SPARSE_VOLUME_UPLOAD_VOXEL_BYTES == 4u
+    const uint bits = sparseVolumeUploadVoxels.Load(address);
+#elif SPARSE_VOLUME_UPLOAD_VOXEL_BYTES == 8u
+    const uint2 bits = sparseVolumeUploadVoxels.Load2(address);
+#else
+    const uint4 bits = sparseVolumeUploadVoxels.Load4(address);
+#endif
+
+#if SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 0
+    return float4(bits / 255.0, 0.0, 0.0, 0.0);
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 1
+    return float4(SparseVolumeUnpackUnorm8x4(bits).xy, 0.0, 0.0);
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 2
+    const float4 value = SparseVolumeUnpackUnorm8x4(bits);
+    return bgra ? value.zyxw : value;
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 3
+    return float4(f16tof32(bits), 0.0, 0.0, 0.0);
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 4
+    return float4(f16tof32(bits & 0xFFFFu), f16tof32(bits >> 16u), 0.0, 0.0);
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 5
+    return float4(f16tof32(bits.x & 0xFFFFu), f16tof32(bits.x >> 16u), f16tof32(bits.y & 0xFFFFu),
+                  f16tof32(bits.y >> 16u));
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 6
+    return float4(asfloat(bits), 0.0, 0.0, 0.0);
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 7
+    return float4(asfloat(bits), 0.0, 0.0);
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 8
+    return asfloat(bits);
+#elif SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT == 9
+    return float4(float(bits & 0x3FFu) / 1023.0, float((bits >> 10u) & 0x3FFu) / 1023.0,
+                  float((bits >> 20u) & 0x3FFu) / 1023.0, float(bits >> 30u) / 3.0);
+#else
+    // 성분마다 half의 지수 5 bit와 위 가수(R·G 6 bit, B 5 bit)다(C++ ReadSparseVolumeVoxel·UE ReadVoxel).
+    return float4(f16tof32((bits >> 17u) & 0x7FF0u), f16tof32((bits >> 6u) & 0x7FF0u),
+                  f16tof32((bits << 5u) & 0x7FE0u), 0.0);
+#endif
+}
+
+// 64 voxel 묶음 안 voxel의 앞 voxel 수(prefix sum)와 있음이다(UE ComputeLocalVoxelDataLoadIndex).
+uint SparseVolumeUploadLocalIndex(uint voxel, uint2 occupancy, out bool valid) {
+    const uint bit = voxel & 63u;
+    if (bit < 32u) {
+        valid = (occupancy.x & (1u << bit)) != 0u;
+        return countbits(occupancy.x & ((1u << bit) - 1u));
+    }
+
+    const uint high = bit - 32u;
+    valid = (occupancy.y & (1u << high)) != 0u;
+    return countbits(occupancy.x) + countbits(occupancy.y & ((1u << high) - 1u));
+}
+
+// tile 안 선형 voxel 번호의 좌표다(x가 가장 빠르다).
+uint3 SparseVolumeUploadVoxelCoord(uint voxel) {
+    const uint slice = SparseVolumePaddedTileSize * SparseVolumePaddedTileSize;
+    const uint z = voxel / slice;
+    const uint rest = voxel - z * slice;
+    const uint y = rest / SparseVolumePaddedTileSize;
+    return uint3(rest - y * SparseVolumePaddedTileSize, y, z);
+}
+
+// tile 올리기 CS다(48.8절 8 — UE CopyToTileDataTexture). 묶음 하나가 tile 하나를 맡고 묶음 수보다 tile이 많으면 묶음 수
+// 간격으로 건너 돈다. 스레드마다 64 voxel 간격으로 돌며 occupancy 64 bit의 prefix sum으로 데이터 index를 얻는다(없는
+// voxel은 fallback). tile 텍스처의 모든 voxel을 쓴다(null tile 포함).
+[numthreads(64, 1, 1)]
+void SparseVolumeTextureUploadTilesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint tileCount = SparseVolumeTextureUploadRoot.uploadTiles.x;
+    const uint groupCount = SparseVolumeTextureUploadRoot.uploadTiles.y;
+    const bool bgra = SparseVolumeTextureUploadRoot.uploadTiles.z != 0u;
+    const float4 fallback = SparseVolumeTextureUploadRoot.uploadFallback;
+    for (uint tile = groupId.x; tile < tileCount; tile += groupCount) {
+        const uint packed = sparseVolumeUploadDstCoords.Load(tile << 2u);
+        const uint3 base = uint3(packed & 0xFFu, (packed >> 8u) & 0xFFu, (packed >> 16u) & 0xFFu) *
+                           SparseVolumePaddedTileSize;
+        const uint voxelStart = sparseVolumeUploadVoxelStarts.Load(tile << 2u);
+        uint occupancyWord = tile * SparseVolumeOccupancyWordsPerPaddedTile;
+        uint readVoxels = 0u;
+        for (uint voxel = groupIndex; voxel < SparseVolumeVoxelsPerPaddedTile; voxel += SparseVolumeUploadGroupSize) {
+            const uint2 occupancy = sparseVolumeUploadOccupancy.Load2(occupancyWord << 2u);
+            bool valid = false;
+            const uint local = SparseVolumeUploadLocalIndex(voxel, occupancy, valid);
+            float4 value = fallback;
+            if (valid) {
+                value = SparseVolumeUploadLoadVoxel(voxelStart + readVoxels + local, bgra);
+            }
+
+            SparseVolumeTextureUploadTarget[base + SparseVolumeUploadVoxelCoord(voxel)] =
+                SPARSE_VOLUME_UPLOAD_STORE(value);
+            occupancyWord += 2u;
+            readVoxels += countbits(occupancy.x) + countbits(occupancy.y);
+        }
+    }
+}
+#endif
+
+// page table 갱신 CS다(48.8절 8 — UE SparseVolumeTextureUpdatePageTableCS). 갱신마다 (page table 좌표 11|11|10, 항목) uint
+// 둘이고, root 상수 SparseVolumeTexturePageTableUpdateRoot(C++ SparseVolumeTexturePageTableUpdateConstants)
+// pageTableUpdates = (갱신 수, 첫 갱신 번호, 0, 0)이다. dispatch 하나가 mip 하나(쓰기 view)에 쓴다. 묶음 수는 감싸 낸다
+// (WrapGroupCount).
+[numthreads(64, 1, 1)]
+void SparseVolumeTexturePageTableUpdateCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, SparseVolumeUploadGroupSize);
+    const uint count = SparseVolumeTexturePageTableUpdateRoot.pageTableUpdates.x;
+    if (index >= count) {
+        return;
+    }
+
+    const uint first = SparseVolumeTexturePageTableUpdateRoot.pageTableUpdates.y;
+    const uint2 update = sparseVolumePageTableUpdates.Load2((first + index) << 3u);
+    const uint3 coord = uint3(update.x & 0x7FFu, (update.x >> 11u) & 0x7FFu, update.x >> 22u);
+    sparseVolumePageTable[coord] = update.y;
+}

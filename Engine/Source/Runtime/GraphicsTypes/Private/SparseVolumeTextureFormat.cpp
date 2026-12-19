@@ -132,6 +132,7 @@ void WriteSparseVolumeVoxel(uint8* bytes, int64 index, PixelFormat format, const
         if (SvtWrites(component, 0)) {
             bytes[index] = SvtToUnorm8(values[0]);
         }
+
         break;
     case PixelFormat::RG8Unorm:
         for (int32 channel = 0; channel < 2; ++channel) {
@@ -139,6 +140,7 @@ void WriteSparseVolumeVoxel(uint8* bytes, int64 index, PixelFormat format, const
                 bytes[index * 2 + channel] = SvtToUnorm8(values[channel]);
             }
         }
+
         break;
     case PixelFormat::RGBA8Unorm:
         for (int32 channel = 0; channel < 4; ++channel) {
@@ -146,6 +148,7 @@ void WriteSparseVolumeVoxel(uint8* bytes, int64 index, PixelFormat format, const
                 bytes[index * 4 + channel] = SvtToUnorm8(values[channel]);
             }
         }
+
         break;
     case PixelFormat::BGRA8Unorm: {
         // 메모리 순서 B·G·R·A다.
@@ -155,6 +158,7 @@ void WriteSparseVolumeVoxel(uint8* bytes, int64 index, PixelFormat format, const
                 bytes[index * 4 + offsets[channel]] = SvtToUnorm8(values[channel]);
             }
         }
+
         break;
     }
     case PixelFormat::R16Float:
@@ -167,6 +171,7 @@ void WriteSparseVolumeVoxel(uint8* bytes, int64 index, PixelFormat format, const
                 halves[index * count + channel] = SvtToHalf(values[channel]);
             }
         }
+
         break;
     }
     case PixelFormat::R32Float:
@@ -179,6 +184,7 @@ void WriteSparseVolumeVoxel(uint8* bytes, int64 index, PixelFormat format, const
                 floats[index * count + channel] = values[channel];
             }
         }
+
         break;
     }
     case PixelFormat::RGB10A2Unorm: {
@@ -190,10 +196,12 @@ void WriteSparseVolumeVoxel(uint8* bytes, int64 index, PixelFormat format, const
                 SvtSetBits(packed, field << shift, 0x3FFu << shift);
             }
         }
+
         if (SvtWrites(component, 3)) {
             const uint32 field = uint32(SvtClampUnit(values[3]) * 3.0f) & 0x3u;
             SvtSetBits(packed, field << 30u, 0x3u << 30u);
         }
+
         break;
     }
     case PixelFormat::RG11B10Ufloat: {
@@ -201,12 +209,15 @@ void WriteSparseVolumeVoxel(uint8* bytes, int64 index, PixelFormat format, const
         if (SvtWrites(component, 0)) {
             SvtSetBits(packed, uint32(SvtToHalf(values[0])) << 17u, 0xFFE00000u);
         }
+
         if (SvtWrites(component, 1)) {
             SvtSetBits(packed, uint32(SvtToHalf(values[1])) << 6u, 0x001FFC00u);
         }
+
         if (SvtWrites(component, 2)) {
             SvtSetBits(packed, uint32(SvtToHalf(values[2])) >> 5u, 0x000003FFu);
         }
+
         break;
     }
     default:
@@ -252,6 +263,7 @@ SparseVolumeTextureTileLayout SparseVolumeTileLayoutOf(Span<const uint32> tileDa
     if (tile >= firstStreamingTile) {
         layout.offset -= tileDataOffsets[firstStreamingTile];
     }
+
     return layout;
 }
 
@@ -287,8 +299,10 @@ ValidateSparseVolumeTextureFrameLayout(const SparseVolumeTextureFrameView& frame
         if (frame.mipPageOffsets[level] != expectedOffset) {
             return SvtCorrupt();
         }
+
         expectedOffset += frame.mipPageCounts[level];
     }
+
     if (expectedOffset != pageCount) {
         return SvtCorrupt();
     }
@@ -323,6 +337,7 @@ ValidateSparseVolumeTextureFrameLayout(const SparseVolumeTextureFrameView& frame
                 if (parent != SparseVolumeNoParent) {
                     return SvtCorrupt();
                 }
+
                 continue;
             }
 
@@ -336,11 +351,13 @@ ValidateSparseVolumeTextureFrameLayout(const SparseVolumeTextureFrameView& frame
     if (frame.tileDataOffsets.Size() != usize(tileCount) + 1 || frame.tileDataOffsets[0] != 0) {
         return SvtCorrupt();
     }
+
     for (uint32 tile = 0; tile < tileCount; ++tile) {
         if (frame.tileDataOffsets[tile + 1] < frame.tileDataOffsets[tile]) {
             return SvtCorrupt();
         }
     }
+
     if (frame.firstStreamingTile != topCount || frame.firstStreamingTile > tileCount) {
         return SvtCorrupt();
     }
@@ -362,6 +379,7 @@ ValidateSparseVolumeTextureFrameLayout(const SparseVolumeTextureFrameView& frame
         if (used > size || (bytesA == 0 && frame.voxelCountsA[tile] != 0)) {
             return SvtCorrupt();
         }
+
         const uint64 rest = size - used;
         if ((bytesB == 0 && rest != 0) || (bytesB > 0 && rest % bytesB != 0)) {
             return SvtCorrupt();

@@ -1380,6 +1380,45 @@ struct alignas(16) HeterogeneousVolumeVoxelGridDebugConstants {
     shader::ShaderUint4 debugControl;
 };
 
+// sparse volume texture tile 올리기 CS의 자원이다(Renderer 48.8절 7·8 — 엔진 타입
+// SparseVolumeTextureUploadTilesCompute). 모두 raw 버퍼(읽기)다: 대상 slot 좌표(tile마다 8|8|8),
+// occupancy(tile마다 183 word + 끝 0 word), tile 데이터 시작 voxel index, voxel 바이트(속성 형식).
+// 쓰기 tile 텍스처는 형식 퍼뮤테이션이라 원문이 직접 선언한다(SparseVolumeTextureUploadTarget).
+ROCKS_SHADER_PARAMETERS(Name = "SparseVolumeTextureUpload")
+struct alignas(16) SparseVolumeTextureUploadParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> sparseVolumeUploadDstCoords;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> sparseVolumeUploadOccupancy;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> sparseVolumeUploadVoxelStarts;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> sparseVolumeUploadVoxels;
+};
+
+// tile 올리기 CS의 dispatch별 상수다(32 byte — 셰이더는 SparseVolumeTextureUploadRoot.<멤버>).
+// uploadTiles = (tile 수, dispatch한 묶음 수, BGRA 바이트 순서 0/1, 0), uploadFallback = 속성
+// 형식으로 양자화한 빈 voxel 값이다.
+ROCKS_SHADER_PARAMETERS(Name = "SparseVolumeTextureUploadRoot", RootConstants)
+struct alignas(16) SparseVolumeTextureUploadConstants {
+    shader::ShaderUint4 uploadTiles;
+    shader::ShaderFloat4 uploadFallback;
+};
+
+// page table 갱신 CS의 자원이다(Renderer 48.8절 6·8 — 엔진 타입
+// SparseVolumeTexturePageTableUpdateCompute). updates는 갱신마다 (좌표 11|11|10, 항목) uint 둘인
+// raw 버퍼, pageTable은 page table mip 하나의 쓰기 view(R32Uint 3D)다.
+ROCKS_SHADER_PARAMETERS(Name = "SparseVolumeTexturePageTableUpdate")
+struct alignas(16) SparseVolumeTexturePageTableUpdateParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> sparseVolumePageTableUpdates;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<uint32, shader::ShaderImageR32ui>>
+        sparseVolumePageTable;
+};
+
+// page table 갱신 CS의 dispatch별 상수다(16 byte — 셰이더는
+// SparseVolumeTexturePageTableUpdateRoot.<멤버>). pageTableUpdates = (갱신 수, 첫 갱신 번호, 0,
+// 0)다.
+ROCKS_SHADER_PARAMETERS(Name = "SparseVolumeTexturePageTableUpdateRoot", RootConstants)
+struct alignas(16) SparseVolumeTexturePageTableUpdateConstants {
+    shader::ShaderUint4 pageTableUpdates;
+};
+
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입
 // VolumetricCloudComposeMsaaPixel). HLSL 이름은 1표본 판과 같고 장면 깊이만 MSAA다(표본 번호로
 // Load).

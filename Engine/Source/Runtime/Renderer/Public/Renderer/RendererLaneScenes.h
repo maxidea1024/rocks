@@ -100,6 +100,13 @@ public:
         renderer_.SetMaxAnisotropy(maxAnisotropy);
     }
 
+    // sparse volume texture GPU 자원을 만드는가를 준다(48.8절 4 — 호스트가 게임 lane에서
+    // render.sparse_volume_texture(SparseVolumeTextureSetting)를 읽어 lane packet에 싣고 Record
+    // 전에 이것을 부른다).
+    void SetSparseVolumeTexturesEnabled(bool enabled) noexcept {
+        renderer_.SetSparseVolumeTexturesEnabled(enabled);
+    }
+
     const Renderer& GetRenderer() const noexcept {
         return renderer_;
     }

@@ -45,8 +45,8 @@
 //   r.PostProcessing.PropagateAlpha). 0이면 출력 알파는 1이다. 호스트가
 //   PostSettings::propagateAlpha에 준다.
 // - render.deferred.support_primitive_alpha_holdout(Boot, 0·1, 기본 0): holdout 인스턴스가 알파를
-//   전파하는 view에서 장면을 뚫는다(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout). 호스트가
-//   RendererDesc::supportPrimitiveAlphaHoldout에 준다.
+//   전파하는 view에서 장면을 뚫는다(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout).
+//   호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
 // - render.subsurface.transmittance_distance(실행 중 변경, m, 0.05–1, 기본 0.15): Subsurface 모델의
 //   subsurface 색을 이 거리의 투과율로 본다(32.3절 RS9a1 — UE
 //   r.SSS.SubSurfaceColorAsTansmittanceAtDistance). 호스트가
@@ -111,6 +111,11 @@ inline constexpr int32 DefaultTextureQualityLevel = 3;
 // 설정 render.max_anisotropy 값이다(1–16, 등록 전이면 기본값 4). 게임 lane에서 읽어
 // RendererLaneScenes::SetMaxAnisotropy에 준다(CVar snapshot이 있는 스레드).
 ROCKS_RENDERER_API uint32 MaxAnisotropySetting() noexcept;
+
+// 설정 render.sparse_volume_texture 값이다(0·1, 기본 1 — Renderer 48.8절 4, UE
+// r.SparseVolumeTexture). 게임 lane에서 읽어 RendererLaneScenes::SetSparseVolumeTexturesEnabled에
+// 준다.
+ROCKS_RENDERER_API bool SparseVolumeTextureSetting() noexcept;
 
 // 머티리얼 공유 샘플러(SharedWrapSampler·SharedClampSampler) desc다(33.2절). 필터는 World 텍스처
 // 그룹 값 AnisotropicPoint(다섯 target profile 공통 — UE 기본 World 그룹), maxAnisotropy 0(장치

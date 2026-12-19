@@ -665,6 +665,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.subsurfaceSamplingChannel = render::SubsurfaceSamplingChannelSetting();
         // 장치 기본 이방성(render.max_anisotropy — Renderer 33.2절)도 같이 싣는다.
         packet.maxAnisotropy = render::MaxAnisotropySetting();
+        // sparse volume texture 설정(render.sparse_volume_texture — Renderer 48.8절 4)도 싣는다.
+        packet.sparseVolumeTextures = render::SparseVolumeTextureSetting();
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;
