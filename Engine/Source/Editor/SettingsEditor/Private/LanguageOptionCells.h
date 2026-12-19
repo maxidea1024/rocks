@@ -11,7 +11,8 @@ class InspectorValueEditors;
 // 설정 화면의 언어 칸이다(Docs/Design/Localization 8.4절 "LZ5e5b 구현 규칙" LZ5e5b4 — UE
 // InternationalizationSettingsModelDetails의 SCulturePicker, ActiveAndNativeCultureDisplayName):
 // RegionAndLanguageSettings의 editorLanguage·previewGameLanguage 행은 후보 콤보이고 항목 글자는
-// 언어 이름이다.
+// 언어 이름이다. previewGameLanguage 칸만 맨 앞에 빈 값(원문 언어) "None" 항목이 있다(LZ5e5c — UE
+// CanSelectNone).
 
 // 언어 칸 필드 공장의 등록 주인 이름이다(SettingsEditor 모듈의 다른 등록과 섞이지 않는 이름).
 inline constexpr StringView LanguageCellsOwner = "SettingsEditor.LanguageCells";

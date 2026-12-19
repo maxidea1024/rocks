@@ -11,7 +11,8 @@
 // Inspector 필드 공장과 글자 붙은 후보 콤보 시험이다(Docs/Design/Localization 8.4절 "LZ5e5b 구현
 // 규칙" LZ5e5b3 — UE details customization이 속성 하나의 값 칸을 바꾸는 몫, SCulturePicker 글자):
 // 필드 공장은 그 필드 자신의 행에서 후보 콤보·값 종류 공장보다 앞이고 원소 행에는 쓰지 않는다.
-// 글자 붙은 칸은 항목 글자만 labeler 글자이고 저장 값은 값이다.
+// 글자 붙은 칸은 항목 글자만 labeler 글자이고 저장 값은 값이다. Offered 칸은 맨 앞이 빈 값
+// "None" 항목이다(LZ5e5c — UE SCulturePicker CanSelectNone).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -35,6 +36,7 @@ constexpr StringView TagsRow = "InspectorOptionsProbeComponent/Options/tags";
 constexpr StringView FirstTagRow = "InspectorOptionsProbeComponent/Options/tags/0";
 constexpr StringView ShownOnlyRow = "InspectorOptionsProbeComponent/Options/shownOnly";
 constexpr StringView PlainRow = "InspectorOptionsProbeComponent/Options/plain";
+constexpr StringView ChannelRow = "InspectorOptionsProbeComponent/Options/channel";
 constexpr StringView TestOwner = "InspectorFieldEditorsTests";
 // labeler가 실패하는 후보 값이다(그 항목은 값 글자 그대로).
 constexpr StringView UnnamedOption = "High";
@@ -55,7 +57,14 @@ Result<void> PrefixLabel(StringView value, String& out) noexcept {
 }
 
 Result<InspectorValueCell> MakePrefixedCell(const InspectorValueArgs& args) noexcept {
-    return editor::MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&PrefixLabel));
+    return editor::MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&PrefixLabel),
+                                          editor::InspectorEmptyOption::Hidden);
+}
+
+// 빈 값 항목이 있는 칸이다(빈 값에 labeler를 부르면 "Quality: "가 보인다 — "None"이 아니다).
+Result<InspectorValueCell> MakeOfferedCell(const InspectorValueArgs& args) noexcept {
+    return editor::MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&PrefixLabel),
+                                          editor::InspectorEmptyOption::Offered);
 }
 
 Result<InspectorValueCell> MakeUnusedCell(const InspectorValueArgs&) noexcept {
@@ -114,6 +123,20 @@ String ReadQuality(Fixture& fixture, ObjectHandle probe) noexcept {
             CHECK(text.TryAssign(value.quality.View()).IsOk());
             return Result<void>::Success();
         });
+    return text;
+}
+
+// row 값 글자다(Name 행은 표시 글자, None은 빈 글자).
+String ReadRowText(InspectorSource& source, StringView row, Allocator& allocator) noexcept {
+    FieldValue value(allocator);
+    String text(allocator);
+    const editor::FieldHandle handle = source.Handle(source.FindKey(row));
+    if (handle.Read(value) && !(value.kind == ValueKind::Name && value.name.IsNone())) {
+        CHECK((value.kind == ValueKind::Name ? handle.NameText(value.name, text)
+                                             : text.TryAssign(value.string.View()))
+                  .IsOk());
+    }
+
     return text;
 }
 
@@ -242,9 +265,120 @@ TEST(InspectorFieldEditors_ScopeAndReadOnly) {
     const InspectorUiContext context{};
     const InspectorValueArgs args{
         .handle = handle, .item = item, .allocator = fixture.allocator, .ui = context};
-    CHECK(editor::MakeLabeledOptionsCell(args, InspectorOptionLabeler{}).Error() ==
-          ErrorCode::InvalidArgument);
+    CHECK(editor::MakeLabeledOptionsCell(args, InspectorOptionLabeler{},
+                                         editor::InspectorEmptyOption::Offered)
+              .Error() == ErrorCode::InvalidArgument);
     CHECK(setup.editors.UnregisterOwner(TestOwner) == 3u);
+}
+
+// Offered: 빈 값 항목이 맨 앞이고 글자는 "None"(labeler를 부르지 않는다), 지금 값이 비면 그
+// 항목을 고르고, 후보 밖 값은 그 뒤, 그 항목을 고르면 String 행은 빈 문자열·Name 행은 None을
+// 쓴다.
+TEST(InspectorFieldEditors_EmptyOption) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorOptionsProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    CellSetup setup(fixture, source);
+    REQUIRE(setup.ready);
+    labelPrefix = "Quality: ";
+    REQUIRE(setup.editors.RegisterField(FieldIdOf(source, QualityRow), TestOwner, &MakeOfferedCell)
+                .IsOk());
+    REQUIRE(setup.editors.RegisterField(FieldIdOf(source, ChannelRow), TestOwner, &MakeOfferedCell)
+                .IsOk());
+
+    SharedPtr<ui::Element> cell;
+    ui::SearchableComboBox* quality = MakeCombo(fixture, source, QualityRow, cell);
+    REQUIRE(quality != nullptr);
+    const StringView offered[] = {"None", "Quality: Low", "High"};
+    CHECK(HasOptions(*quality, Span<const StringView>(offered)));
+    CHECK(quality->Combo()->SelectedIndex() == 0);
+
+    REQUIRE(quality->Combo()->Select(1, ui::SelectionCause::Pointer).IsOk());
+    CHECK(ReadQuality(fixture, probe).View() == StringView("Low"));
+    source.ReadValues();
+    source.SyncCells(nullptr);
+    CHECK(HasOptions(*quality, Span<const StringView>(offered)));
+    CHECK(quality->Combo()->SelectedIndex() == 1);
+    REQUIRE(quality->Combo()->Select(0, ui::SelectionCause::Pointer).IsOk());
+    CHECK(ReadQuality(fixture, probe).IsEmpty());
+
+    // 후보 밖 값은 빈 값 항목 다음이다.
+    (void)fixture.world->With<InspectorOptionsProbeComponent>(
+        probe, [](InspectorOptionsProbeComponent& value) noexcept {
+            CHECK(value.quality.TryAssign(StringView("Custom")).IsOk());
+            return Result<void>::Success();
+        });
+    source.ReadValues();
+    source.SyncCells(nullptr);
+    const StringView withCustom[] = {"None", "Quality: Custom", "Quality: Low", "High"};
+    CHECK(HasOptions(*quality, Span<const StringView>(withCustom)));
+    CHECK(quality->Combo()->SelectedIndex() == 1);
+
+    // Name 행: 고른 값을 쓰고, 빈 값 항목은 None을 쓴다.
+    ui::SearchableComboBox* channel = MakeCombo(fixture, source, ChannelRow, cell);
+    REQUIRE(channel != nullptr);
+    const StringView channels[] = {"None", "Quality: Music", "Quality: Voice"};
+    CHECK(HasOptions(*channel, Span<const StringView>(channels)));
+    CHECK(channel->Combo()->SelectedIndex() == 0);
+    REQUIRE(channel->Combo()->Select(2, ui::SelectionCause::Pointer).IsOk());
+    source.ReadValues();
+    CHECK(ReadRowText(source, ChannelRow, fixture.allocator).View() == StringView("Voice"));
+    REQUIRE(channel->Combo()->Select(0, ui::SelectionCause::Pointer).IsOk());
+    bool none = false;
+    (void)fixture.world->With<InspectorOptionsProbeComponent>(
+        probe, [&](InspectorOptionsProbeComponent& value) noexcept {
+            none = value.channel.IsNone();
+            return Result<void>::Success();
+        });
+    CHECK(none);
+    source.ReadValues();
+    source.SyncCells(nullptr);
+    CHECK(channel->Combo()->SelectedIndex() == 0);
+    CHECK(setup.editors.UnregisterOwner(TestOwner) == 2u);
+}
+
+// Offered와 여러 대상: 값이 다르면 빈 값 항목이 있어도 고름 없음이고, 빈 값 항목을 고르면 모든
+// 대상에 빈 값을 쓴다.
+TEST(InspectorFieldEditors_EmptyOptionMixedTargets) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.MakeProbe<InspectorOptionsProbeComponent>();
+    const ObjectHandle second = fixture.MakeProbe<InspectorOptionsProbeComponent>();
+    REQUIRE(!first.IsNull());
+    REQUIRE(!second.IsNull());
+    (void)fixture.world->With<InspectorOptionsProbeComponent>(
+        first, [](InspectorOptionsProbeComponent& value) noexcept {
+            CHECK(value.quality.TryAssign(StringView("Low")).IsOk());
+            return Result<void>::Success();
+        });
+    (void)fixture.world->With<InspectorOptionsProbeComponent>(
+        second, [](InspectorOptionsProbeComponent& value) noexcept {
+            CHECK(value.quality.TryAssign(StringView("High")).IsOk());
+            return Result<void>::Success();
+        });
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle both[] = {first, second};
+    REQUIRE(source.SetTargets(fixture.Targets(both)).IsOk());
+    CellSetup setup(fixture, source);
+    REQUIRE(setup.ready);
+    labelPrefix = "Quality: ";
+    REQUIRE(setup.editors.RegisterField(FieldIdOf(source, QualityRow), TestOwner, &MakeOfferedCell)
+                .IsOk());
+
+    SharedPtr<ui::Element> cell;
+    ui::SearchableComboBox* quality = MakeCombo(fixture, source, QualityRow, cell);
+    REQUIRE(quality != nullptr);
+    const StringView offered[] = {"None", "Quality: Low", "High"};
+    CHECK(HasOptions(*quality, Span<const StringView>(offered)));
+    CHECK(quality->Combo()->SelectedIndex() == -1);
+    REQUIRE(quality->Combo()->Select(0, ui::SelectionCause::Pointer).IsOk());
+    CHECK(ReadQuality(fixture, first).IsEmpty());
+    CHECK(ReadQuality(fixture, second).IsEmpty());
+    CHECK(setup.editors.UnregisterOwner(TestOwner) == 1u);
 }
 
 } // namespace inspector_field_editors_tests_file

@@ -265,6 +265,14 @@ public:
     - 지금 UI 언어가 pseudo(8.5절)면 이름은 원문 언어(en)로 짓는다(pseudo는 CLDR 언어가 아니다 — 글자는 pseudo 변환 없이 보인다).
     - 이름 짓기에 실패한 후보는 Warning 하나 뒤 태그 그대로 보인다(그 칸만 — 다른 후보는 이름). 설정 패널 selfCheck가 두 콤보에 원문 언어(en) 후보의 글자(지금 UI 언어로 지은 것 — en UI면 "English")가 있는지 본다.
   - **시험**: 10장 "언어 표시 이름(LZ5e5b)" 행.
+- **LZ5e5c 구현 규칙**(2026-12-20 — 빈 값 "None" 고르기 — UE `SCulturePicker`의 `CanSelectNone`):
+  - UE 근거: `SCulturePicker`는 `CanSelectNone`이면 목록 맨 앞에 culture 없는 항목을 더하고, 그 행과 culture 없는 콤보 머리 글자는 `LOCTEXT("None", "None")`이다. `InternationalizationSettingsModelDetails`는 미리보기 게임 언어 고르기에만 `.CanSelectNone(true)`를 준다. 에디터 언어 콤보에는 없다.
+  - `MakeLabeledOptionsCell(args, labeler, empty)`: 세 번째 인자 `InspectorEmptyOption`(`Hidden`·`Offered`)은 명시 인자다(기본 인자 없음 — 쓰는 곳이 고른다). `Offered`면 빈 값 항목이 늘 맨 앞이다(UE도 None은 늘 맨 앞). 후보 속 빈 값은 건너뛴다(빈 값 항목 하나). 순서는 빈 값 항목 → 후보 밖의 지금 값 → 후보다. 빈 값은 후보 밖 값이 아니다.
+  - 빈 값 항목 글자는 Inspector가 준다: `Inspector.Combo.None`("None" — 클래스·struct 고르기 콤보의 비우기 항목과 같은 키)을 기본 텍스트 공급자(`DefaultTextContextProvider`, 없으면 원문 언어 문맥)로 푼다. labeler는 빈 값에 부르지 않는다. 풀지 못하면 칸마다 Warning 한 번 뒤 원문 패턴이다(OutOfMemory는 칸 실패). 다시 보이기·펼침마다 다시 푼다(UI 언어가 바뀌면 새 글자).
+  - 지금 값이 비면 빈 값 항목을 고른다. `Hidden`이면 지금처럼 고름 없음이다. 여러 대상의 값이 다르면 빈 값 항목이 있어도 고름 없음이다(고르면 모두에 빈 값). 행 값을 읽지 못하면 고름 없음이고 칸마다 Warning 한 번이다(빈 값 항목을 고른 것처럼 보이지 않게 — 조용한 대체 금지).
+  - 빈 값 항목을 고르면 빈 값을 쓴다: String 행은 빈 문자열, Name 행은 None Name이다(`MakeName`을 거치지 않는다).
+  - SettingsEditor: `previewGameLanguage`는 `Offered`(빈 값 = 원문 언어), `editorLanguage`는 `Hidden`이다(빈 값 = OS UI 언어, 그다음 원문 언어 — UE도 이 콤보에 None 항목이 없다). 필드마다 공장이 다르다. UE와 다른 점 둘: 빈 에디터 언어의 콤보 머리 글자는 UE가 "None"이고 우리는 빈 글자다(고름 없음 — 콤보 머리 글자를 따로 주는 기반이 생기면 맞춘다). UE는 None 항목을 검색 필터 밖에 두어 늘 보이고, 우리 `SearchableComboBox`는 보이는 글자로 걸러 검색어가 있으면 None도 걸러진다(고정 항목 기반이 생기면 맞춘다 — UI 툴킷 몫).
+  - 시험: 10장 "빈 값 None 고르기(LZ5e5c)" 행.
 
 ### 8.5 pseudo 언어
 

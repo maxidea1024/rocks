@@ -16,15 +16,33 @@ namespace rocks::editor {
 
 namespace {
 
-// 언어 칸을 쓰는 RegionAndLanguageSettings 필드다(실효 이름).
-constexpr StringView LanguageCellsFields[] = {"editorLanguage", "previewGameLanguage"};
 // 자기 이름을 감싸는 글자다(UE SCulturePicker "{0} [{1}]").
 constexpr StringView LanguageCellsNativeOpen = " [";
 constexpr StringView LanguageCellsNativeClose = "]";
 
-Result<InspectorValueCell> LanguageCellsMake(const InspectorValueArgs& args) noexcept {
-    return MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&LanguageOptionLabel));
+// 에디터 언어 칸이다. 빈 값(OS UI 언어, 그다음 원문 언어)은 고르는 항목이 아니다(UE도 이 콤보에
+// CanSelectNone이 없다).
+Result<InspectorValueCell> LanguageCellsMakeEditor(const InspectorValueArgs& args) noexcept {
+    return MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&LanguageOptionLabel),
+                                  InspectorEmptyOption::Hidden);
 }
+
+// 미리보기 게임 언어 칸이다. 빈 값(원문 언어)은 맨 앞 "None" 항목이다(UE CanSelectNone(true)).
+Result<InspectorValueCell> LanguageCellsMakePreview(const InspectorValueArgs& args) noexcept {
+    return MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&LanguageOptionLabel),
+                                  InspectorEmptyOption::Offered);
+}
+
+// 언어 칸을 쓰는 RegionAndLanguageSettings 필드(실효 이름)와 그 공장이다.
+struct LanguageCellsField {
+    StringView name;
+    InspectorValueFactory factory;
+};
+
+constexpr LanguageCellsField LanguageCellsFields[] = {
+    {.name = "editorLanguage", .factory = &LanguageCellsMakeEditor},
+    {.name = "previewGameLanguage", .factory = &LanguageCellsMakePreview},
+};
 
 // RegionAndLanguageSettings 필드의 ID다(실효 이름으로 찾는다, 없으면 빈 ID).
 Guid LanguageCellsFieldId(StringView name) noexcept {
@@ -105,11 +123,12 @@ Result<void> LanguageOptionLabel(StringView value, String& out) noexcept {
 Result<void> RegisterLanguageCells(InspectorValueEditors& editors) noexcept {
     bool failed = false;
     ErrorCode lastError = ErrorCode::NotFound;
-    for (const StringView name : LanguageCellsFields) {
+    for (const LanguageCellsField& cell : LanguageCellsFields) {
+        const StringView name = cell.name;
         const Guid field = LanguageCellsFieldId(name);
         Result<void> registered =
             field == Guid{} ? Result<void>::Failure(ErrorCode::NotFound)
-                            : editors.RegisterField(field, LanguageCellsOwner, &LanguageCellsMake);
+                            : editors.RegisterField(field, LanguageCellsOwner, cell.factory);
         if (!registered) {
             Log::Warning(LogSettingsEditor,
                          "The language cell of {Field} could not be registered ({Error}); the row "

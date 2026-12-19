@@ -1,10 +1,12 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
+#include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <StateTree/StateTreeEvaluator.h>
+#include <StateTree/StateTreePropertyBinding.h>
 #include <StateTree/StateTreeSchema.h>
 #include <StateTree/StateTreeState.h>
 #include <StateTree/StateTreeTask.h>
@@ -29,7 +31,7 @@ class ROCKS_STATETREE_API StateTree final : public Asset {
 
 public:
     explicit StateTree(Allocator& allocator) noexcept
-        : subTrees(allocator), evaluators(allocator), globalTasks(allocator) {
+        : subTrees(allocator), evaluators(allocator), globalTasks(allocator), bindings(allocator) {
     }
 
     // 스키마다(UE EditorData->Schema — Docs/Design/StateTree 6.2절). 이 에셋의 하위 객체이고
@@ -44,6 +46,9 @@ public:
     // 전역 task 완료 방식이다(UE GlobalTasksCompletion).
     ROCKS_PROPERTY(Edit, Category = "StateTree")
     StateTreeTaskCompletionType globalTasksCompletion = StateTreeTaskCompletionType::Any;
+    // property binding 목록이다(UE EditorData->EditorBindings — Docs/Design/StateTree 7.4절).
+    // 같은 대상 경로가 둘 이상이면 컴파일 Error다.
+    ROCKS_PROPERTY(Edit, Category = "StateTree") Array<StateTreePropertyBinding> bindings;
 };
 
 } // namespace rocks

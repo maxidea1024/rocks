@@ -107,6 +107,8 @@ Result<void> StateTreeCompiler::CreateEvaluators() noexcept {
         const StateTreeDataHandle slot{StateTreeDataSourceType::GlobalInstanceData,
                                        template_->globalInstanceDataNum_,
                                        StateTreeStateHandle::Invalid()};
+        nodeRole_ = NodeRole::Evaluator;
+        nodeState_ = NoEditorParent;
         auto created =
             CreateNode(handle, *opened.Value().object, StateTreeNodeKind::Evaluator, slot);
         if (!created) {
@@ -150,6 +152,8 @@ Result<void> StateTreeCompiler::CreateGlobalTasks() noexcept {
         const StateTreeDataHandle slot{StateTreeDataSourceType::GlobalInstanceData,
                                        template_->globalInstanceDataNum_,
                                        StateTreeStateHandle::Invalid()};
+        nodeRole_ = NodeRole::GlobalTask;
+        nodeState_ = NoEditorParent;
         auto created = CreateTask(handle, task, slot);
         if (!created) {
             return Result<void>::Failure(created.Error());
@@ -250,6 +254,8 @@ Result<void> StateTreeCompiler::CreateStateTasks(uint16 stateIndex) noexcept {
         // 빈 참조가 아닌 task는 instance가 없어도 자리 하나를 차지한다(UE InstanceDataIndex++).
         const StateTreeDataHandle slot{StateTreeDataSourceType::ActiveInstanceData,
                                        static_cast<uint16>(build.firstSlot + slotCount), self};
+        nodeRole_ = NodeRole::StateTask;
+        nodeState_ = stateIndex;
         auto created = CreateTask(handle, task, slot);
         if (!created) {
             return Result<void>::Failure(created.Error());
@@ -397,9 +403,15 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
         return Created::Failure(pushedText.Error());
     }
 
+    auto pushedBuild = nodeBuilds_.TryPushBack(NodeBuild{nodeRole_, nodeState_});
+    if (!pushedBuild) {
+        return Created::Failure(pushedBuild.Error());
+    }
+
     auto pushedNode = template_->nodes_.TryPushBack(Move(made.Value()));
     if (!pushedNode) {
         static_cast<void>(nodeTexts_.TryPopBack());
+        static_cast<void>(nodeBuilds_.TryPopBack());
         return Created::Failure(pushedNode.Error());
     }
 

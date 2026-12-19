@@ -120,6 +120,9 @@ TEST(LanguageOptionCells_Registers) {
     const Guid previewField = FieldId("previewGameLanguage");
     CHECK(editors.FindField(editorField) != nullptr);
     CHECK(editors.FindField(previewField) != nullptr);
+    // 두 칸은 공장이 다르다(미리보기 게임 언어만 빈 값 "None" 항목 — LZ5e5c, 칸 내용은 설정
+    // 패널 selfCheck가 본다).
+    CHECK(editors.FindField(editorField) != editors.FindField(previewField));
     CHECK(editor::RegisterLanguageCells(editors).Error() == ErrorCode::AlreadyRegistered);
     CHECK(editors.UnregisterOwner(LanguageCellsOwner) == 2u);
 

@@ -621,6 +621,9 @@ struct RuntimeStructFieldOps {
     //     값에서 담긴 struct 값 주소와 형식 lease를 준다(비어 있으면 nullptr이고 type은 빈 lease를
     //     가리킨다).
     //   - readBit·writeBit: bit 멤버(uint8 x : 1)의 읽기·쓰기다(struct 값 주소를 받는다).
+    //   - resize: Array<E> 멤버 값의 원소 수를 바꾼다(늘어난 원소는 기본값, 줄면 뒤 원소 소멸,
+    //     실패하면 값 그대로 — 배열의 allocator). 원소가 예외 없이 기본 생성되는 Array<E>만이고
+    //     정적 배열·Registry 컨테이너는 null이다(binding 배열 승격 — 같은 문서 7.7절).
     void* (*address)(void* structValue) noexcept = nullptr;
     const RuntimeValueOps* value = nullptr;
     void* (*element)(void* arrayValue, usize index) noexcept = nullptr;
@@ -628,6 +631,7 @@ struct RuntimeStructFieldOps {
     void* (*instancedContent)(void* instancedValue, const TypeLease*& type) noexcept = nullptr;
     bool (*readBit)(const void* structValue) noexcept = nullptr;
     void (*writeBit)(void* structValue, bool bit) noexcept = nullptr;
+    Result<void> (*resize)(void* arrayValue, usize count) noexcept = nullptr;
 };
 
 // struct·클래스의 옛 버전 Record를 현재 버전으로 올린다(RuntimeStructOps::migrate·
