@@ -4,6 +4,7 @@
 #include <CoreTypeBindings/CoreValueTypes.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <MaterialCompiler/MaterialContextValueType.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialContextValue.h>
@@ -590,11 +591,7 @@ Result<IrValueId> LoweringContext::ContextValue(StringView name,
 
     const MaterialContextValue& value = table[index];
     IrType type;
-    if (value.type == MaterialPinType::Float3x3) {
-        type = IrFloatMatrix(3, 3);
-    } else if (value.type == MaterialPinType::Float4x4) {
-        type = IrFloatMatrix(4, 4);
-    } else if (!LoweringPinIrType(value.type, type)) {
+    if (!MaterialContextValueIrType(value, type)) {
         return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -2097,3 +2094,21 @@ bool LoweringContext::ConstantBool(IrValueId value, bool& out) const noexcept {
 }
 
 } // namespace rocks::material::detail
+
+namespace rocks::material {
+
+bool MaterialContextValueIrType(const MaterialContextValue& value, IrType& out) noexcept {
+    if (value.type == MaterialPinType::Float3x3) {
+        out = IrFloatMatrix(3, 3);
+        return true;
+    }
+
+    if (value.type == MaterialPinType::Float4x4) {
+        out = IrFloatMatrix(4, 4);
+        return true;
+    }
+
+    return detail::LoweringPinIrType(value.type, out);
+}
+
+} // namespace rocks::material

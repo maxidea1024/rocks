@@ -27,8 +27,10 @@ public sealed class Ignis : EngineModuleRules
     // texture assets, their build values and the cooked decode. Terrain: the terrain components the extraction reports (IGN010).
     // MaterialCook, MaterialCompiler, MaterialSchema, NodeGraph and ShaderCore: the material bake translation (section 14.9.1 — the
     // translation input assembly, the lightBake translation, the context value table, the translation diagnostics and the format
-    // facts). AssetCooker: the dependency opener over the editor package set.
+    // facts). AssetCooker: the dependency opener over the editor package set. DeterministicMath: the material evaluator's
+    // transcendental functions (section 14.9.2 — the same bits on every machine).
     protected override string[] PrivateDependencies =>
         ["StaticLightingWorld", "WorldIntegration", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material", "Texture",
-            "TextureTools", "Terrain", "MaterialCook", "MaterialCompiler", "MaterialSchema", "NodeGraph", "ShaderCore", "AssetCooker"];
+            "TextureTools", "Terrain", "MaterialCook", "MaterialCompiler", "MaterialSchema", "NodeGraph", "ShaderCore", "AssetCooker",
+            "DeterministicMath"];
 }
