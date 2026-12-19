@@ -99,7 +99,7 @@ public:
     const MaterialTranslationTarget& Target(MaterialTargetField field) noexcept;
 
     // 번역기가 스스로 넣는 표면 기저 값이다(표면 Normal·Tangent 칸 기본값, slab·고전 표면 기저
-    // 입력의 기본값, 표면 export 기본 칸 — 6.9절 "표면 노멀 입력" 개정 148). 대상 lightBake면 UE
+    // 입력의 기본값, 표면 export 기본 칸 — 6.9절 "표면 노멀 입력" 개정 149). 대상 lightBake면 UE
     // 내보내기 캔버스 기저(정점 노멀 (0, 0, 1)·정점 tangent (1, 0, 0) — Docs/Design/Ignis 14.9.1절
     // "표면 기저")이고, 아니면 문맥 값 VertexNormal·VertexTangent다. 사용자 노드는 이 함수를 쓰지
     // 않는다(문맥 값 그대로).

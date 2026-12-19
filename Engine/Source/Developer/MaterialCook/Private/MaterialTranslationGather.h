@@ -10,7 +10,7 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
-// 번역 입력 모으기의 공용 단계다(Docs/Design/MaterialSystem 12.10절 끝 개정 148 — 쿠킹 처리기와
+// 번역 입력 모으기의 공용 단계다(Docs/Design/MaterialSystem 12.10절 끝 개정 149 — 쿠킹 처리기와
 // 조명 굽기 PrepareMaterialTranslation이 같은 함수를 쓴다). 쿠킹 전용 단계(참조 번호
 // 공간·artifact)는 쿠킹에 남는다.
 //

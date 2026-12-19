@@ -999,7 +999,7 @@ Result<void> SurfaceExporter::ExportSlab(const SurfaceSlab& input, const Guid& o
     SurfaceMath& m = math_;
     SurfaceSlab slab = input;
     // F90 굽기의 NoV는 정점 노멀 기준이다(UE BPPS SurfaceWorldNormal = TangentToWorld[2]).
-    // lightBake면 둘 다 캔버스 값이다(6.9절 "표면 노멀 입력" 개정 148).
+    // lightBake면 둘 다 캔버스 값이다(6.9절 "표면 노멀 입력" 개정 149).
     auto vertexNormal = context_.SurfaceVertexBasis(SurfaceBasisVector::Normal);
     auto camera = context_.SurfaceViewVector();
     if (!vertexNormal || !camera) {

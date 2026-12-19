@@ -312,7 +312,7 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
     exportedSurface_ = exported;
 
     // 정해지지 않은 기저·shading model 칸을 채운다(연결이 없으면 정점 기저 — lightBake면 캔버스
-    // 기저, 6.9절 "표면 노멀 입력" 개정 148 — DefaultLit).
+    // 기저, 6.9절 "표면 노멀 입력" 개정 149 — DefaultLit).
     if (exported.Field(SurfaceField::Normal) == NoIrValue) {
         auto normal = context.SurfaceVertexBasis(SurfaceBasisVector::Normal);
         if (!normal) {

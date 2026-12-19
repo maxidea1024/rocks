@@ -435,7 +435,7 @@ TEST(MaterialSurface_RepresentativeNormal) {
           ContextIndex("TransformTangentNormalToWorld"));
 }
 
-// 조명 굽기 대상의 표면 기저는 UE 내보내기 캔버스 값이다(6.9절 "표면 노멀 입력" 개정 148 —
+// 조명 굽기 대상의 표면 기저는 UE 내보내기 캔버스 값이다(6.9절 "표면 노멀 입력" 개정 149 —
 // Docs/Design/Ignis 14.9.1절 "표면 기저"). 노멀 미연결은 상수 (0, 0, 1), tangent 노멀은 정규화만,
 // world 노멀은 정규화 뒤 TransformWorldVectorToTangent, slab export NoV는 문맥 값을 읽지 않는다.
 // 사용자 VertexNormal 노드는 그대로 문맥 값이다.

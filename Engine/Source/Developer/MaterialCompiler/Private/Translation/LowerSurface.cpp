@@ -172,7 +172,7 @@ Result<IrValueId> BasisOr(LoweringContext& context, StringView key,
 
     // tangent 공간이면 UE TransformTangentNormalToWorld(정규화 포함), 아니면 정규화다(UE
     // TransformNormalFromRequestedBasisToWorld — HT:11521–11531). lightBake면 접선 공간
-    // 값이다(6.9절 "표면 노멀 입력" 개정 148).
+    // 값이다(6.9절 "표면 노멀 입력" 개정 149).
     return context.SurfaceBasisFromInput(vector.Value());
 }
 
@@ -493,7 +493,7 @@ Result<IrValueId> ClassicBasis(ClassicSource& source, StringView key, SurfaceBas
 
     // tangent 공간이면 UE TransformTangentNormalToWorld(정규화 포함), 아니면 정규화다(UE
     // TransformNormalFromRequestedBasisToWorld — HT:11521–11531). lightBake면 접선 공간
-    // 값이다(6.9절 "표면 노멀 입력" 개정 148).
+    // 값이다(6.9절 "표면 노멀 입력" 개정 149).
     return context.SurfaceBasisFromInput(vector.Value());
 }
 
