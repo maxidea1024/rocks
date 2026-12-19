@@ -131,6 +131,13 @@ TEST(ShellAssetEditing_OpenSaveClose) {
         CHECK(kept->dirty);
         REQUIRE(editing.DirtyPackages(dirty));
         CHECK(dirty.Size() == 1 && HasShellEditId(dirty, OtherShellEditId));
+
+        // 저장할 수 없는 dirty 패키지(쓰기 보호 — `/Engine`)는 목록에서 뺀다(MaterialEditor 5.7절
+        // ME1b4 세부 1 — 저장이 언제나 거부된다).
+        REQUIRE(set.MarkWriteProtected(FixedId(OtherShellEditId)));
+        dirty.Clear();
+        REQUIRE(editing.DirtyPackages(dirty));
+        CHECK(dirty.Size() == 0 && set.Find(FixedId(OtherShellEditId))->dirty);
     }
 
     // 소멸이 참여자를 뗀다(뒤 Tick이 부서진 기반을 부르지 않는다).

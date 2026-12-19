@@ -42,73 +42,73 @@ ROCKS_STRUCT()
 struct VirtualGeometrySettings {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", DisplayName = "Enable Nanite Support")
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", DisplayName = "Enable Polyte Support")
     bool enabled = false;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled")
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", EnableIf = "enabled")
     bool explicitTangents = false;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", DisplayName = "Lerp UVs",
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", DisplayName = "Lerp UVs",
                    EnableIf = "enabled")
     bool lerpUvs = true;
     ROCKS_PROPERTY(
-        Edit, Category = "Nanite Settings",
+        Edit, Category = "Polyte Settings",
         EnableIf = "enabled && shapePreservation == VirtualGeometryShapePreservation::Voxelize")
     bool separable = false;
     ROCKS_PROPERTY(
-        Edit, Category = "Nanite Settings", DisplayName = "Voxel NDF",
+        Edit, Category = "Polyte Settings", DisplayName = "Voxel NDF",
         EnableIf = "enabled && shapePreservation == VirtualGeometryShapePreservation::Voxelize")
     bool voxelNdf = true;
     ROCKS_PROPERTY(
-        Edit, Category = "Nanite Settings",
+        Edit, Category = "Polyte Settings",
         EnableIf = "enabled && shapePreservation == VirtualGeometryShapePreservation::Voxelize")
     bool voxelOpacity = false;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled")
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", EnableIf = "enabled")
     VirtualGeometryShapePreservation shapePreservation = VirtualGeometryShapePreservation::None;
     // 위치 정밀도다(UE MIN_int32 = 자동).
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled")
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", EnableIf = "enabled")
     int32 positionPrecision = NumericLimits<int32>::Min();
     // 법선·tangent·본 가중치 정밀도다(−1 = 자동).
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled")
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", EnableIf = "enabled")
     int32 normalPrecision = -1;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled",
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", EnableIf = "enabled",
                    ShowIf = "explicitTangents")
     int32 tangentPrecision = -1;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled")
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", EnableIf = "enabled")
     int32 boneWeightPrecision = -1;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings",
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings",
                    DisplayName = "Minimum Residency (Root Geometry)", EnableIf = "enabled")
     uint32 targetMinimumResidencyInKb = 0;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", DisplayName = "Keep Triangle Percent",
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", DisplayName = "Keep Triangle Percent",
                    Min = 0, Max = 1, EnableIf = "enabled")
     float keepPercentTriangles = 1.0f;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", Min = 0, EnableIf = "enabled")
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", Min = 0, EnableIf = "enabled")
     float trimRelativeError = 0.0f;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", DisplayName = "Generate Fallback Mesh",
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", DisplayName = "Generate Fallback Mesh",
                    EnableIf = "enabled")
     VirtualGeometryFallbackMode generateFallback = VirtualGeometryFallbackMode::PlatformDefault;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled")
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", EnableIf = "enabled")
     VirtualGeometryFallbackTarget fallbackTarget = VirtualGeometryFallbackTarget::Auto;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", DisplayName = "Fallback Triangle Percent",
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", DisplayName = "Fallback Triangle Percent",
                    Min = 0, Max = 1, EnableIf = "enabled",
                    ShowIf = "fallbackTarget == VirtualGeometryFallbackTarget::PercentTriangles")
     float fallbackPercentTriangles = 1.0f;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", Min = 0, EnableIf = "enabled",
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", Min = 0, EnableIf = "enabled",
                    ShowIf = "fallbackTarget == VirtualGeometryFallbackTarget::RelativeError")
     float fallbackRelativeError = 1.0f;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled")
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", EnableIf = "enabled")
     float maxEdgeLengthFactor = 0.0f;
     ROCKS_PROPERTY(
-        Edit, Category = "Nanite Settings",
+        Edit, Category = "Polyte Settings",
         EnableIf = "enabled && shapePreservation == VirtualGeometryShapePreservation::Voxelize")
     int32 numRays = 64;
     ROCKS_PROPERTY(
-        Edit, Category = "Nanite Settings",
+        Edit, Category = "Polyte Settings",
         EnableIf = "enabled && shapePreservation == VirtualGeometryShapePreservation::Voxelize")
     int32 voxelLevel = 0;
     ROCKS_PROPERTY(
-        Edit, Category = "Nanite Settings",
+        Edit, Category = "Polyte Settings",
         EnableIf = "enabled && shapePreservation == VirtualGeometryShapePreservation::Voxelize")
     float rayBackUp = 0.0f;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", DisplayName = "Displacement UV Channel",
+    ROCKS_PROPERTY(Edit, Category = "Polyte Settings", DisplayName = "Displacement UV Channel",
                    Min = 0, Max = 4, EnableIf = "enabled")
     int32 displacementUvChannel = 0;
 };

@@ -18,14 +18,15 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorViewport"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
     // source test (Docs/Design/RocksStrata section 39.4 ES4a) compares the editor asset source context constants with the shell context. The level
     // editor Sparks owner tests (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.128) compile Sparks sources (test only; the editor runs the
-    // compiler as a separate tool, SR-D1).
-    private static readonly string[] EditorTestDependencies = ["PrefabEditor", "ProductAssetHooks", "EditorAssetSourceHost", "SparksCompiler"];
+    // compiler as a separate tool, SR-D1). The placement Shapes tests (Docs/Design/RocksStrata section 36.3 item 24) register the
+    // WorldIntegration types for StaticMeshActor and its root StaticMeshComponent.
+    private static readonly string[] EditorTestDependencies = ["PrefabEditor", "ProductAssetHooks", "EditorAssetSourceHost", "SparksCompiler", "WorldIntegration"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress", "Projects"];
@@ -239,8 +240,10 @@ public abstract class TestsModule : ModuleRules
         // (section 41.3) open levels with the EditorBackend level session test support.
         ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves"],
         // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
-        // (Docs/Design/RocksStrata section 36.4).
-        ["LevelEditor"] = ["WorldTestFixtures", "Gameplay", "Navigation"],
+        // (Docs/Design/RocksStrata section 36.4); the level viewport panel tests open a level in the editor asset session scene
+        // (EditorBackend/Tests/EditorAssetSessionTestSupport.h — Docs/Design/RocksStrata section 37.12). The Shapes placement tests
+        // place a StaticMeshActor and read its root StaticMeshComponent mesh (WorldIntegration — Docs/Design/RocksStrata section 36.3 item 24).
+        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "Gameplay", "Navigation", "WorldIntegration"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
         // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
         ["LocalizationTools"] = ["ReflectionTestFixtures", "AssetRuntime"],

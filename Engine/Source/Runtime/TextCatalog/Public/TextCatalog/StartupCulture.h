@@ -6,6 +6,10 @@
 #include <Platform/UiLanguages.h>
 #include <TextCatalog/TextService.h>
 
+namespace rocks::config {
+class ConfigContext;
+} // namespace rocks::config
+
 // 처음 언어 고르기다(Docs/Design/Localization 8.2절, LZ3d2): 명령줄 → 사용자 설정 → OS UI 언어
 // 목록 → 원문 언어 순으로 TextService::SetCulture를 부른다.
 namespace rocks {
@@ -50,6 +54,21 @@ ROCKS_TEXTCATALOG_API Result<bool> FindCultureArgument(Span<const StringView> ar
 //   StartupCultureRequest request;
 //   request.setting = ReadCultureSetting();
 ROCKS_TEXTCATALOG_API StringView ReadCultureSetting() noexcept;
+
+// config에서 콘솔 이름이 name인 문자열 사용자 설정의 지금 값이다(빈 뷰면 없음 — Docs/Design/
+// Localization 8.4절 LZ5e5a1). CVar와 설정 struct 필드의 ConsoleName이 한 이름 공간이다. 호스트가
+// 처음 언어 고르기 값을 읽는 데 쓴다(Strata 에디터 UI는 internationalization.editor_culture).
+// 설정 문맥이 시작을 마친 뒤 그 소유 스레드에서 부른다. 반환 뷰는 그 문맥의 다음 Sync까지 산다.
+//
+// 오류: 빈 이름 InvalidArgument, 등록되지 않은 이름 NotFound, 문자열이 아닌 설정 TypeMismatch,
+// 다른 스레드 WrongThread.
+//
+// 사용 예(Strata — 설정 시작 뒤):
+//   auto setting = ReadCultureSetting(settings, EditorCultureSettingName);
+//   if (!setting) { ... }
+//   desc.setting = setting.Value();
+ROCKS_TEXTCATALOG_API Result<StringView> ReadCultureSetting(const config::ConfigContext& config,
+                                                            StringView name) noexcept;
 
 // OS UI 언어 목록과 그 뷰다. views는 raw를 가리키므로 복사·이동하지 않는다.
 struct OsUiLanguages {

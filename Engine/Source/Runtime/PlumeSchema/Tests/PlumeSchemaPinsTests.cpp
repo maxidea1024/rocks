@@ -315,6 +315,13 @@ TEST(PlumeSchema_PinsOpTypes) {
     const Guid genericType = addOp("Numeric::Add", {env.Pin("B", "genericNumeric")}, false);
     const Guid matrixType = addOp("Numeric::Add", {env.Pin("B", "matrix")}, false);
     const Guid unknownType = addOp("Numeric::Add", {env.Pin("B", "NoSuchType")}, false);
+    // enum은 int 기반이라 일반 수치 핀이 풀릴 수 있다(UE IsValidNumericInput — 06.12.20 PUD119).
+    const PlumeTypeId quality = PinsTestEnum();
+    const Guid enumBoth = addOp(
+        "Numeric::CmpNEQ",
+        {env.Pin("A", "PlumeSchemaPinsQuality"), env.Pin("B", "PlumeSchemaPinsQuality")}, false);
+    const Guid staticEnum =
+        addOp("Numeric::CmpNEQ", {env.Pin("B", "PlumeSchemaPinsQuality", true)}, false);
     REQUIRE(doc.ready);
 
     const nodegraph::PinTypeId numeric = PinOf(PlumeTypes::GenericNumeric);
@@ -327,6 +334,11 @@ TEST(PlumeSchema_PinsOpTypes) {
                {"B", In, PinOf(PlumeTypes::Float)},
                {"C", In, numeric},
                {"Result", Out, numeric}});
+    CheckPins(doc, enumBoth,
+              {{"A", In, PinOf(quality)},
+               {"B", In, PinOf(quality)},
+               {"Result", Out, PinOf(PlumeTypes::Bool)}});
+    CheckRejected(doc, staticEnum);
     CheckRejected(doc, notGeneric);
     CheckRejected(doc, unknownName);
     CheckRejected(doc, addedName);

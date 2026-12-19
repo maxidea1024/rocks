@@ -443,8 +443,8 @@ void WarnUnselectable(const SelectionOutcome& outcome) noexcept {
 
 } // namespace
 
-CommandResult EditCommands::Select(const CommandHeader& header,
-                                   const SelectionEdit& edit) noexcept {
+CommandResult EditCommands::Select(const CommandHeader& header, const SelectionEdit& edit,
+                                   StringView title) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
     if (!CheckDocument(documents_, header, false, document, result)) {
@@ -474,7 +474,7 @@ CommandResult EditCommands::Select(const CommandHeader& header,
     }
 
     TransactionHistory& history = document->History();
-    auto begun = history.Begin(SelectTitle);
+    auto begun = history.Begin(title.IsEmpty() ? SelectTitle : title);
     if (!begun) {
         Fail(result, begun.Error());
         result.revision = document->Revision();

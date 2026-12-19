@@ -60,7 +60,9 @@ public:
     // id 에셋 문서를 연다(이미 열렸으면 그것). 패키지가 열리지 않았으면 집합에서 연다. 오류(진단은
     // failure): 시작 전 NotReady, 집합 Open의 오류(없는 id NotFound 등), 레벨 패키지
     // InvalidArgument(레벨은 레벨 세션 몫), AssetEditing::OpenDocument의 오류. 이 호출이 연
-    // 패키지는 문서 열기가 실패하면 닫는다.
+    // 패키지는 문서 열기가 실패하면 닫는다. 쓸 수 없는 콘텐츠(`/Engine` — IsEditableContentMount
+    // 거짓)의 패키지는 읽기 전용으로 표시한다(MaterialEditor 5.7절 ME1b4 세부 2 — 문서·Save·편집
+    // 명령이 따른다).
     Result<AssetDocument*> Open(AssetId id, AssetDiagnostic* failure = nullptr) noexcept;
 
     // id 패키지를 저장한다(에셋 세션 쓰기 구간 안). 성공하면 자동 저장 기록을 지운다. 오류(진단은
@@ -73,8 +75,9 @@ public:
     // 오류 — 문서는 열린 채다), AssetEditing::CloseDocument의 오류.
     Result<void> CloseDocument(AssetDocument& document) noexcept;
 
-    // 레벨 세션이 연 레벨 밖의 dirty 패키지 id를 out 끝에 붙인다(집합 순서 — 나가기 물음). 오류:
-    // 할당 실패.
+    // 레벨 세션이 연 레벨 밖의 dirty 패키지 id를 out 끝에 붙인다(집합 순서 — 나가기 물음).
+    // 저장할 수 없는 패키지(readOnly·writeProtected)는 뺀다(MaterialEditor 5.7절 ME1b4 세부 1).
+    // 오류: 할당 실패.
     Result<void> DirtyPackages(Array<AssetId>& out) const noexcept;
 
     // 자동 저장 서비스를 건다(null이면 뗀다 — 32장 STD141 확장). 편집 기반을 참여자로 걸고 저장

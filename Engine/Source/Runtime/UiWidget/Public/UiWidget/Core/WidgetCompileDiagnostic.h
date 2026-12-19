@@ -32,6 +32,12 @@ enum class WidgetCompileDiagnosticCode : uint16 {
     // 애니메이션 이벤트 키·사건 결합이 규칙을 어김(53.6.3절 — 함수 없음·규칙 위반·길이 밖 키·없는
     // 애니메이션). 대상 칸은 애니메이션 stable ID다.
     AnimationEventInvalid = 1019,
+    // 목록 엔트리 에셋이 규칙을 어김(53.7.3절 3항 — 클래스와 에셋을 둘 다 지정, 엔트리 에셋 없음,
+    // WidgetAsset이 아님, 엔트리 Compile 실패, 엔트리 사슬 순환). 대상 칸은 목록 노드 stable ID다.
+    ListEntryInvalid = 1020,
+    // 엔트리 ViewModel 이름이 규칙을 어김(53.7.3절 3항 — 정의 없음, Manual이 아님, 컬렉션 결합의
+    // 원소 타입 불일치). 대상 칸은 목록 노드 stable ID다.
+    ListEntryViewModelInvalid = 1021,
 };
 
 // 코드 이름이다(테이블의 이름 — 모르는 값은 "Unknown").
@@ -48,6 +54,10 @@ struct WidgetCompileDiagnostic {
     Guid widget{};
     Guid field{};
     String slot;
+    // RUI1020·RUI1021(WidgetTemplateLibrary)일 때 엔트리 사슬 끝의 원인 코드다 — 엔트리 에셋 자신의
+    // Compile 실패 코드(엔트리의 엔트리가 실패했으면 그 원인). 열기 실패·이벤트 카탈로그 대기처럼
+    // 코드 없는 실패와 그 밖의 코드는 None이다.
+    WidgetCompileDiagnosticCode entryCode = WidgetCompileDiagnosticCode::None;
 };
 
 } // namespace rocks::ui

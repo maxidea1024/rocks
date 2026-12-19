@@ -14,7 +14,8 @@
       "libraryVisibility": "Library",
       "description": "Takes the script execution count and divides it by the Exec Index to return a 0-1 value for all the particles on that script execution\n\nBy default, the range is Inclusive, meaning the normalized range includes 1. In some cases, making the range exclusive of 1 can be desirable, for instance when feeding a periodic function.",
       "moduleUsageMask": 504,
-      "numericOutputTypeSelection": "Largest"
+      "numericOutputTypeSelection": "Largest",
+      "changeNote": "automatically bind engine.executioncount for user friendliness"
     }
   },
   "graph": {

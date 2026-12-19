@@ -274,9 +274,11 @@ private:
     Result<void> AttachRow(uint32 index, bool prepend) noexcept;
     // 항목 index의 행을 자식 자리 position에 붙인다(first_는 바꾸지 않는다).
     Result<void> AttachRowAt(uint32 index, usize position) noexcept;
-    // RefreshItems 뒤 첫 맞추기다: [start, end) 항목에 같은 키의 붙은 행을 순서대로 다시 쓰고
-    // 나머지는 반납·새로 붙인다.
+    // RefreshItems 뒤 첫 맞추기다: [start, end) 항목에 같은 키의 붙은 행을 다시 쓰고(순서가
+    // 바뀌었으면 자식 자리를 옮긴다) 나머지는 반납·새로 붙인다.
     Result<void> KeepRows(uint32 start, uint32 end) noexcept;
+    // 붙은 행 from을 자식 자리 to로 옮긴다(행 기록·KeepRows 번호도 같이 — 떼지 않는다).
+    void MoveRow(usize from, usize to) noexcept;
     // 반납 행을 붙은 행 수만큼만 남긴다.
     void TrimSpareRows() noexcept;
     // 반납 행 앞 count개를 원본에 알리고 버린다(TableRowSource::DiscardRow).
@@ -395,6 +397,8 @@ private:
     bool refreshItemsDeferred_ = false;
     // KeepRows가 남긴 행의 새 항목 번호다(붙은 행 순서 — 칸은 다시 쓴다).
     Array<uint32> keptIndices_;
+    // KeepRows가 보일 범위의 항목 키 → 번호를 담는다(칸은 다시 쓴다).
+    HashMap<uint64, uint32> keepIndexOfKey_;
     bool pointerScrolling_ = true;
     bool selectOnNavigation_ = true;
     bool selectOnSpace_ = false;

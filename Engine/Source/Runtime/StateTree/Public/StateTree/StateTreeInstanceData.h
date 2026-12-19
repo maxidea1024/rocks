@@ -88,6 +88,9 @@ private:
     void* evaluationScope_ = nullptr;
     // 평가 범위 버퍼를 목록 하나가 쓰는 중이다(겹쳐 쓰면 Fatal — 4.3절).
     bool evaluationScopeInUse_ = false;
+    // 외부 data 수집기를 부르는 중이다(그 안에서 이 data로 Start·Stop·Tick을 부르면 Error —
+    // Docs/Design/StateTree 6.6절 5).
+    bool collectingExternalData_ = false;
 };
 
 } // namespace rocks

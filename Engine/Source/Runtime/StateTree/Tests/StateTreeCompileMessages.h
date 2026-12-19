@@ -74,4 +74,55 @@ inline constexpr const char* MultiplyOperandTemplate =
 inline constexpr const char* NodeNameUnreadableTemplate =
     "State Tree ({Asset}) node name can't be read ({Code})";
 
+// 스키마·문맥 data·외부 data(6장 — SR2a)다.
+inline constexpr const char* NoSchemaTemplate = "State Tree ({Asset}) has no schema";
+inline constexpr const char* NodeNotAllowedTemplate =
+    "State Tree ({Asset}) node ({Node}) type {Type} is not allowed by the schema";
+inline constexpr const char* StateTypeRestrictedTemplate =
+    "State Tree ({Asset}) state ({State}): The State '{StateName}' has a restricted type for the "
+    "schema.";
+inline constexpr const char* SelectionRestrictedTemplate =
+    "State Tree ({Asset}) state ({State}): The State '{StateName}' has a restricted selection "
+    "behavior "
+    "for the schema.";
+inline constexpr const char* ContextEmptyNameTemplate =
+    "State Tree ({Asset}) context data has an empty name";
+inline constexpr const char* ContextNameTwiceTemplate =
+    "State Tree ({Asset}) context data name {Name} is used twice";
+inline constexpr const char* ContextNoTypeTemplate =
+    "State Tree ({Asset}) context data ({Name}) has no type";
+inline constexpr const char* ContextNotRegisteredTemplate =
+    "State Tree ({Asset}) context data ({Name}) type {Type} is not registered";
+inline constexpr const char* ContextKindTemplate =
+    "State Tree ({Asset}) context data ({Name}) type {Type} is not a class, interface or struct";
+inline constexpr const char* DataLimitTemplate =
+    "State Tree ({Asset}) has more than {Limit} context and external data";
+inline constexpr const char* ExternalNotRegisteredTemplate =
+    "State Tree ({Asset}) external data type {Type} is not registered";
+inline constexpr const char* ExternalKindTemplate =
+    "State Tree ({Asset}) external data type {Type} is not a class, interface or struct";
+inline constexpr const char* ExternalNotAllowedTemplate =
+    "State Tree ({Asset}) External data of type '{Type}' used by current node is not allowed by "
+    "schema '{Schema}' (i.e. rejected by IsExternalItemAllowed)";
+inline constexpr const char* NodeUnresolvedTemplate =
+    "State Tree ({Asset}) node ({Node}) failed to resolve its references";
+inline constexpr const char* SchemaUnresolvedTemplate =
+    "State Tree ({Asset}) schema failed to resolve its references";
+inline constexpr const char* ContextMissingTemplate =
+    "State Tree ({Tree}) context data '{Name}' is missing or has an incompatible type";
+inline constexpr const char* CollectFailedTemplate =
+    "{Function}: Failed to collect external data ({Tree})";
+inline constexpr const char* NoCollectorTemplate =
+    "The StateTree asset has external data, expecting CollectExternalData delegate to be "
+    "provided.";
+inline constexpr const char* CollectorWhileUpdatingTemplate =
+    "SetExternalDataCollector can't be called while the tree is updating ({Tree})";
+inline constexpr const char* CollectingReentryTemplate =
+    "State Tree ({Asset}) can't be updated while collecting external data";
+inline constexpr const char* SchemaMismatchTemplate =
+    "State Tree ({Tree}) can't share the context data of '{Parent}': their schemas don't match";
+inline constexpr const char* DescriptionsMismatchTemplate =
+    "State Tree ({Tree}) can't share the context data of '{Parent}': their context data "
+    "descriptions don't match";
+
 } // namespace rocks::state_tree_test

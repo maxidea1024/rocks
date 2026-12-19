@@ -480,7 +480,7 @@ Result<void> LowerMeshPaintTextureSwitch(LoweringContext& context) noexcept {
 // UE NaniteReplace(MaterialExpressions.cpp:18637–18648): 지원하지 않는 대상은 Default만.
 Result<void> LowerVirtualizedGeometryPassSwitch(LoweringContext& context) noexcept {
     auto both =
-        RequireBoth(context, "Default", "Missing input Default", "Nanite", "Missing input Nanite");
+        RequireBoth(context, "Default", "Missing input Default", "Nanite", "Missing input Polyte");
     if (!both || !both.Value()) {
         return both ? Result<void>::Success() : Result<void>::Failure(both.Error());
     }
@@ -489,13 +489,13 @@ Result<void> LowerVirtualizedGeometryPassSwitch(LoweringContext& context) noexce
         return EmitSwitch(context, context.Input("Default"));
     }
 
-    return LowerRuntimeSwitch(context, "VirtualizedGeometryPass", "Nanite", "Missing input Nanite");
+    return LowerRuntimeSwitch(context, "VirtualizedGeometryPass", "Nanite", "Missing input Polyte");
 }
 
 // UE LightmassReplace(MaterialExpressions.cpp:17570–17601).
 Result<void> LowerLightBakePassSwitch(LoweringContext& context) noexcept {
-    auto both = RequireBoth(context, "Realtime", "Missing LightmassReplace input Realtime",
-                            "Lightmass", "Missing LightmassReplace input Lightmass");
+    auto both = RequireBoth(context, "Realtime", "Missing input Realtime", "Lightmass",
+                            "Missing input Light Bake");
     if (!both || !both.Value()) {
         return both ? Result<void>::Success() : Result<void>::Failure(both.Error());
     }

@@ -45,7 +45,9 @@ internal static class ModuleDescriptor
     // 아니면 "" — Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md 33.6절 a-D2). 파생 모듈이 상속 재정의 가능 함수의 대리 override와 dispatch 키를 낸다.
     // 22: 함수 flags Cheat·Authority와 함수 항목 help(치트 함수의 콘솔 도움말, 아니면 "" — Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.2절).
     // 파생 모듈의 상속 함수가 flag를 잃지 않고, reader가 치트 조합을 다시 본다.
-    internal const int DescriptorSchema = 22;
+    // 23: 필드 flags BindInput·BindOutput·BindContext·BindOptional(binding 용도 — Docs/Design/StateTree/07-PropertyBinding.ko.md 7.3절). 파생 모듈이
+    // 상속 필드를 schema에 다시 실을 때 flag를 잃지 않는다.
+    internal const int DescriptorSchema = 23;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
@@ -701,7 +703,8 @@ internal static class ModuleDescriptor
                 (field.Spec.NonTryoutDuplicateTransient, "NonTryoutDuplicateTransient"), (field.Spec.SaveGame, "SaveGame"),
                 (field.Spec.TextExportTransient, "TextExportTransient"), (field.Spec.TextMapMergeByKey, "TextMapMergeByKey"),
                 (field.Spec.ScriptReadOnly, "ScriptReadOnly"), (field.Spec.ScriptWritable, "ScriptWritable"), (field.Spec.Notify, "Notify"),
-                (field.Spec.LazyLoad, "LazyLoad") })
+                (field.Spec.LazyLoad, "LazyLoad"), (field.Spec.BindInput, "BindInput"), (field.Spec.BindOutput, "BindOutput"),
+                (field.Spec.BindContext, "BindContext"), (field.Spec.BindOptional, "BindOptional") })
             {
                 if (set)
                 {
@@ -1197,7 +1200,7 @@ internal static class ModuleDescriptor
                 string[] fieldFlags = field.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
                 if (fieldFlags.Any(flag => flag is not ("Transient" or "ReadOnly" or "EditorOnly" or "Required" or "DuplicateTransient" or
                         "NonTryoutDuplicateTransient" or "SaveGame" or "TextExportTransient" or "TextMapMergeByKey" or "ScriptReadOnly" or "ScriptWritable" or
-                        "Notify" or "LazyLoad")) ||
+                        "Notify" or "LazyLoad" or "BindInput" or "BindOutput" or "BindContext" or "BindOptional")) ||
                     fieldFlags.Distinct(StringComparer.Ordinal).Count() != fieldFlags.Length)
                 {
                     throw Invalid("unknown or duplicate field flag");
@@ -1277,6 +1280,10 @@ internal static class ModuleDescriptor
                         ScriptWritable = fieldFlags.Contains("ScriptWritable"),
                         ScriptName = ScriptNameOf(field, fieldFlags, Invalid),
                         Notify = fieldFlags.Contains("Notify"),
+                        BindInput = fieldFlags.Contains("BindInput"),
+                        BindOutput = fieldFlags.Contains("BindOutput"),
+                        BindContext = fieldFlags.Contains("BindContext"),
+                        BindOptional = fieldFlags.Contains("BindOptional"),
                         Editor = ReadFieldEditor(field, Invalid)
                     },
                     Kind = kind,

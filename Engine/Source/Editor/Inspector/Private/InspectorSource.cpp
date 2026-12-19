@@ -186,13 +186,18 @@ ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexce
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
     : allocator_(allocator), rotationStarts_(allocator), ratioStarts_(allocator),
-      warnedKinds_(allocator), targets_(allocator), groups_(allocator), table_(allocator),
-      warnedReads_(allocator), cells_(allocator), showChecks_(allocator), showSteps_(allocator),
-      showKeys_(allocator) {
+      retiredCustoms_(allocator), warnedLayout_(allocator), customs_(allocator),
+      customShown_(allocator), warnedKinds_(allocator), targets_(allocator), groups_(allocator),
+      table_(allocator), warnedReads_(allocator), cells_(allocator), showChecks_(allocator),
+      showSteps_(allocator), showKeys_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
     AbandonDrag();
+    // 남은 다시 짓기 요청이 사라진 보기를 부르지 않게 한다(요청은 신호를 약하게 가리킨다).
+    if (refreshSignal_) {
+        refreshSignal_->request.Unbind();
+    }
 }
 
 ObjectRegistry& InspectorSource::Registry() const noexcept {
@@ -229,6 +234,8 @@ void InspectorSource::ClearTargets() noexcept {
     showChecks_.Clear();
     showSteps_.Clear();
     showKeys_.Clear();
+    refreshRequested_ = false;
+    RetireCustoms();
 }
 
 bool InspectorSource::HasMissingTargets() const noexcept {
@@ -300,12 +307,24 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
         // 클래스 배치(29장 ST6d 세부 2)를 짓기 전에 부른다. 배치 기록은 짓기 동안만 산다. 객체
         // 구획은 묶음으로 확인한다(세부 3).
         InspectorLayoutBuilder layout(allocator_, base_, targets_.View(), Registry(), Access());
+        if (refreshSignal_) {
+            layout.SetRefreshSignal(WeakPtr<InspectorRefreshSignal>(refreshSignal_));
+        }
+
         Array<InspectorBuildSection> sections(allocator_);
         Array<InspectorBuildSectionRow> sectionRows(allocator_);
-        if (layouts_ != nullptr) {
-            auto applied = layouts_->Apply(layout, types);
+        Array<InspectorBuildCustom> customs(allocator_);
+        if (layouts_ != nullptr || !instanceLayouts_.IsEmpty()) {
+            // 등록부가 없으면 빈 등록부로 인스턴스 배치만 부른다.
+            InspectorClassLayouts none(allocator_);
+            const InspectorClassLayouts& registry = layouts_ != nullptr ? *layouts_ : none;
+            auto applied = registry.Apply(layout, types, instanceLayouts_);
             if (applied) {
                 applied = ResolveSections(layout, sections, sectionRows);
+            }
+
+            if (applied) {
+                applied = TakeCustoms(layout, customs);
             }
 
             if (!applied) {
@@ -318,6 +337,8 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
 
             builder.SetLayout(&layout);
             builder.SetSections(sections.View());
+            builder.SetCustoms(customs.View());
+            builder.SetWarned(&warnedLayout_);
         }
 
         if (auto built = builder.Build(base_); !built) {
@@ -335,6 +356,8 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
         MarkResettable();
     }
 
+    // 다시 지었다 — 받은 다시 짓기 요청은 끝났다(29장 ST6d4).
+    refreshRequested_ = false;
     ReadValues();
     return Result<void>::Success();
 }
@@ -435,6 +458,7 @@ void InspectorSource::ReadValues() noexcept {
     // 머리·모양 먼저: 원소 수나 Optional 모양이 지을 때와 다르면 표를 다시 지어야 한다(원소 행
     // 읽기 실패는 알리지 않는다 — 다시 짓기가 고친다, 29장 ST6b3b 세부 3·ST6b3c 세부 3).
     structureChanged_ = false;
+    ReadCustoms();
     for (InspectorNode& node : table_.nodes) {
         if (node.kind == InspectorNodeKind::Container) {
             ReadContainer(node);
@@ -596,6 +620,10 @@ void InspectorSource::WarnReadFailure(const InspectorNode& node, ErrorCode error
                  rows, node.persistId.View(), ErrorCodeName(error));
 }
 
+bool InspectorSource::CanEdit() const noexcept {
+    return commands_ != nullptr && (document_ == nullptr || !document_->IsReadOnly());
+}
+
 bool InspectorSource::HasBaseType() const noexcept {
     return base_.IsValid();
 }
@@ -678,8 +706,8 @@ void InspectorSource::ReadOne(InspectorNode& node) noexcept {
 
 bool InspectorSource::CanWrite(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
-    return node != nullptr && IsValueNode(*node) && commands_ != nullptr &&
-           !IsReadOnlyNode(*node) && !node->unreadable;
+    return node != nullptr && IsValueNode(*node) && CanEdit() && !IsReadOnlyNode(*node) &&
+           !node->unreadable;
 }
 
 Result<InspectorNode*> InspectorSource::WritableNode(uint64 key) noexcept {
@@ -692,7 +720,7 @@ Result<InspectorNode*> InspectorSource::WritableNode(uint64 key) noexcept {
         return Result<InspectorNode*>::Failure(ErrorCode::Unsupported);
     }
 
-    if (commands_ == nullptr || IsReadOnlyNode(*node) || node->unreadable) {
+    if (!CanEdit() || IsReadOnlyNode(*node) || node->unreadable) {
         return Result<InspectorNode*>::Failure(ErrorCode::PermissionDenied);
     }
 
@@ -1009,7 +1037,7 @@ Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
         return Result<CommandResult>::Failure(ErrorCode::Unsupported);
     }
 
-    if (commands_ == nullptr || IsReadOnlyNode(*parent)) {
+    if (!CanEdit() || IsReadOnlyNode(*parent)) {
         return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
     }
 
@@ -1254,7 +1282,11 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
         out.arrayCount = node->count;
         break;
     case InspectorNodeKind::More:
+    case InspectorNodeKind::Custom:
         out.kind = ui::PropertyGridItemKind::Property;
+        break;
+    case InspectorNodeKind::CustomGroup:
+        out.kind = ui::PropertyGridItemKind::Group;
         break;
     }
 
@@ -1285,14 +1317,22 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
 
     // 읽지 못한 대상이 있는 행과 편집 명령이 없는 원본의 행은 읽기 전용이다(29.4절 3). Set 원소
     // 값 칸은 키 글자뿐이라(키 바꾸기는 29.7절 후속) 원소 메뉴(Delete)만 이 상태를 따른다.
-    out.readOnly = IsReadOnlyNode(*node) || node->unreadable || commands_ == nullptr;
+    out.readOnly = IsReadOnlyNode(*node) || node->unreadable || !CanEdit();
     out.valueWidth =
         ValueWidthOf(*node, editors_ != nullptr && editors_->Find(node->value) != nullptr);
+    DescribeCustom(*node, out);
     return true;
 }
 
 Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::PropertyGridItem& item,
                                                                  Allocator& allocator) noexcept {
+    // 사용자 정의 행은 배치 공장이다(29장 ST6d4 — 값 칸 등록부가 필요 없다, 한 행 전체면 격자가
+    // 값 칸을 묻지 않는다).
+    if (const InspectorLayoutBuilder::Custom* custom = CustomOf(item.key);
+        custom != nullptr && !custom->group) {
+        return MakeCustomElement(custom->row.makeValue, allocator, true);
+    }
+
     if (editors_ == nullptr) {
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
@@ -1303,7 +1343,8 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
     }
 
     if (node->kind == InspectorNodeKind::Category || node->kind == InspectorNodeKind::Group ||
-        node->kind == InspectorNodeKind::Container) {
+        node->kind == InspectorNodeKind::Container ||
+        node->kind == InspectorNodeKind::CustomGroup) {
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::Unsupported);
     }
 
@@ -1356,6 +1397,17 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
                      "The Inspector cannot show {Field} as a scale row ({Error}); the row uses "
                      "its value editor without the ratio lock",
                      node->persistId.View(), ErrorCodeName(cell.Error()));
+    }
+
+    // 후보 함수가 있는 String·Name 행은 후보 콤보다(Localization 8.4절 LZ5e3 — 읽기 전용 행은
+    // 꺼진 콤보, 다른 콤보 칸과 같다).
+    if (HasValueOptions(*node)) {
+        auto cell = MakeOptionsValue(args);
+        if (!cell) {
+            return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
+        }
+
+        return KeepCell(item.key, Move(cell.Value()));
     }
 
     if (factory == nullptr) {

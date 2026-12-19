@@ -141,7 +141,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | `FStateTreeActiveStates`·`FStateTreeExecutionFrame`·`FStateTreeTransitionResult` | `StateTreeActiveStates`·`StateTreeExecutionFrame`·`StateTreeTransitionResult` |
 | `FStateTreeEvent`·`FStateTreeEventQueue`·`FStateTreeSharedEvent` | `StateTreeEvent`·`StateTreeEventQueue`·`StateTreeSharedEvent`(tag는 `tags::Tag`, payload는 `InstancedStruct<>`) |
 | `FStateTreeDelegateDispatcher`·`FStateTreeDelegateListener` | `StateTreeDelegateDispatcher`·`StateTreeDelegateListener` |
-| `FStateTreePropertyBindings`·`FPropertyBindingPath`·`FStateTreePropertyRef` | `StateTreePropertyBindings`·Core `PropertyPathBuffer`(SRD5)·`StateTreePropertyRef` |
+| `FStateTreePropertyBindings`·`FPropertyBindingPath`·`FStateTreePropertyRef` | template 복사 표(`Copies()`·`CopyBatches()` — 7.7절)·에셋 `StateTreeBindingPath`(필드 id 세그먼트 — SRD50)·`StateTreePropertyRef` |
 | `FInstancedPropertyBag`·`UPropertyBag` | Core `PropertyBag`(SR0 — SRD4) |
 | `FStateTreeReference`·`FStateTreeReferenceOverrides` | `StateTreeReference`·`StateTreeReferenceOverrides` |
 | `UStateTreeSchema`·`FStateTreeExternalDataDesc`·`FStateTreeLinker` | `StateTreeSchema`·`StateTreeExternalDataDesc`·`StateTreeLinker` |
@@ -166,6 +166,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(SR0 = 2장).
 - SR1은 UE 실행기 몫이 커서 SR1a(에셋·컴파일·instance data 배치 — 3장)·SR1b(실행기 핵심)·SR1c(시작 인자·나눠 부르는 Tick·요청 API)로 나눈다(SRD16).
+- SR2는 SR2a(스키마·문맥·외부 data — 6장)·SR2b(property binding — 7장)·SR2c(매개변수·property ref — 8장)로 나눈다(SRD41). SR2b는 다시 SR2b1(Core 값 자리·용도 플래그)·SR2b2(편집 데이터·컴파일)·SR2b3(실행 복사)로 나눈다(SRD47).
 
 ### 1.7 결정
 
@@ -184,6 +185,10 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 19(2026-12-19): SR2b1 구현 결정(7.2·7.3절) — 값 연산 표는 깊은 복사·무할당 교환이 되는 형식만(아니면 null, `CanCopy` 거짓), `element`는 정적 배열도 채우고 Registry 컨테이너는 비움, InstancedStruct 담긴 값 thunk `instancedContent` 추가, 단계 종류 넷(`Member`·`StaticElement`·`ArrayElement`·`Instanced`), 빈 경로는 root `StructOps`로 복사, `LevenshteinDistance`는 `Result`와 짧은 쪽 상한 1024, MetaCompiler 진단 RMC2214와 descriptor schema 23. 리뷰 반영: 파생 struct를 담은 InstancedStruct는 실행 중 `RuntimeStructOps::reflectedBase`(생성 `ReflectedBaseValue`)로 base 하위 객체로 옮긴다(빈 base 때문에 offset이 0이 아닐 수 있다), 담을 수 없는 형식은 풀기 거부, 정규형이 아닌 단계는 Syntax, `IsWholeValue`는 성공한 빈 경로만.
+- 개정 18(2026-12-19): SR2b 설계(7장) — SR2b 나눔(SRD47), Core 값 자리는 멤버 주소 thunk·값 연산 표(SRD48 — SRD5의 offset을 대신함), binding 용도 필드 플래그(SRD49), 편집 데이터와 필드 id 세그먼트(SRD50), 소스 접근 규칙과 아직 없는 소스(SRD51), 호환·승격(SRD52), 복사 시점(SRD53), 묶음 순서(SRD54), 객체 멤버 소스는 SR6(SRD55). 설계 리뷰 반영 — 아직 없는 소스와 condition 복사 실패는 UE처럼 condition 목록 강제 거짓, condition 상태 변화 event 앞 복사, 문맥 소스 형식은 IsA, InstancedStruct 단계는 파생 형식을 받고 형식은 기본값에서 채움·lease는 template이 쥠, 복사할 수 없는 끝 값·condition 출력·없는 대상 id는 Error, Subtree에서 접근 경로 멈춤, 단계 pool, Core `LevenshteinDistance`·`KnownFieldFlags`, 1.5절 경로 저장 대응.
+- 개정 17(2026-12-19): SR2a 구현 결정(6장) — id 종류 사이 검사 순서는 상태 → 노드 → 전환 → 문맥 data, 외부 data enum·열기 실패 문구, fixture(`TestOtherSchema`·시험 hook `TestDataCallback`·시험 형식)와 `TreeScene::Tree(id, schemaType)`. 구현 리뷰 반영 — 외부 data의 이어 갈 수 없는 연결 오류는 컴파일을 바로 끝냄, 무효 handle 판정이 콜백 검사보다 먼저, 부모 문맥 생성자는 문맥 서술이 다르면 Error, Tick Warning의 함수 이름, 완료 방식 실행 시험.
+- 개정 16(2026-12-19): SR2a 설계(6장) — SR2를 SR2a·SR2b·SR2c로 나눔(SRD41), 스키마 하위 객체와 컴파일 제한(SRD42), data view(SRD43), 문맥 안 view 칸 64(SRD44), 수집 때마다 필수 문맥 data 검사와 외부 수집 결과 기억(SRD45), 부모 문맥 생성자(SRD46), linker(노드 단위 실패)·수집기, id 겹침은 종류 사이. 설계 리뷰 반영.
 - 개정 15(2026-12-18): SR1c 구현 리뷰 반영(5장) — 대기열 소비 중 넣은 요청은 다음 판정(SRD40), 시작 인자 헤더 셋(클래스당 파일), fixture `ProbeCondition::requestFresh`·`TestCallLog::Truncate`, 리뷰 반영 시험.
 - 개정 14(2026-12-18): SR1c 구현 정정(5장) — 시작 상태 찾기는 깊이별 배열 훑기(대기열 없음), 대기열 원소는 공개 헤더, frame `listed` 마커, 문맥 `InstanceData()`, Sustained로 남는 상태의 ExitState 끝내기는 같은 Tick의 다음 판정 반복에서 완료, fixture 칸(`finishSecondType`·`freshContext`·`publishSelf`·`finishOther`·`restartSplit`·기록 `target`).
 - 개정 13(2026-12-18): SR1c 설계(5장)와 설계 리뷰 반영 — 시작 대상은 실행 상태 되돌림(4a) 뒤에 찾음, 압축 부모로 frame 뿌리, 바로 처리 마커는 판정 함수 전체, Start 중 요청은 frame 없음 Warning(`frameListed`), handle로 활성 id 찾기, 대기열 원소·내부 판정 결과 이름, 태그 시작 상태(너비 우선·frame 뿌리)와 태그 사전 문맥 인자(SRD36), 나눠 부르는 Tick, RequestTransition 바로 처리·대기열 32(SRD38)·소비, condition 안 바로 처리 요청 거부(SRD37), FinishTask(계약 위반 Error — SRD39), 지금 상태 마커, `RandomSeed`는 SR3(SRD35).

@@ -535,13 +535,24 @@ void SceneComponent::DropAnchor() noexcept {
 
 Result<void> SceneComponent::SetWorldLocationAndRotation(const Vec3d& location,
                                                          const Quatd& rotation) noexcept {
+    auto relative = TryRelativeTransformForWorld(location, rotation);
+    if (!relative) {
+        return Result<void>::Failure(relative.Error());
+    }
+
+    return SetRelativeTransform(relative.Value());
+}
+
+Result<Transform>
+SceneComponent::TryRelativeTransformForWorld(const Vec3d& location,
+                                             const Quatd& rotation) const noexcept {
     // UE InternalSetWorldLocationAndRotation(SceneComponent.cpp:3265): 월드 값을 부모 frame 기준
     // 상대 값으로 바꾼다. 위치는 부모 frame 행렬의 역(Rocks 월드 행렬과 짝), 회전은 (부모 회전 ×
     // socket 회전)⁻¹ × 회전이다. 절대 성분은 월드 값을 그대로 둔다.
     auto unit = rotation.TryNormalize();
     if (!unit || !math::IsFinite(location.x) || !math::IsFinite(location.y) ||
         !math::IsFinite(location.z)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return Result<Transform>::Failure(ErrorCode::InvalidArgument);
     }
 
     Transform relative = relative_;
@@ -551,7 +562,7 @@ Result<void> SceneComponent::SetWorldLocationAndRotation(const Vec3d& location,
         if (!absoluteLocation_) {
             auto inverse = ParentFrameMatrix().TryInverse();
             if (!inverse) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
+                return Result<Transform>::Failure(ErrorCode::InvalidArgument);
             }
 
             relative.translation = inverse.Value().TransformPoint(location);
@@ -565,7 +576,7 @@ Result<void> SceneComponent::SetWorldLocationAndRotation(const Vec3d& location,
         }
     }
 
-    return SetRelativeTransform(relative);
+    return Result<Transform>::Success(relative);
 }
 
 void SceneComponent::NotifyChildSocketsChanged() noexcept {

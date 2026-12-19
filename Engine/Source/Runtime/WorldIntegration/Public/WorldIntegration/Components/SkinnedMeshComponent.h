@@ -799,7 +799,8 @@ private:
                           "detail.")
     float streamingDistanceMultiplier_ = 1.0f;
     ROCKS_PROPERTY(ReadOnly, Name = "nanitePixelProgrammableDistance", Edit, Advanced,
-                   Category = "Rendering", Min = 0, Units = "Centimeters")
+                   DisplayName = "Polyte Pixel Programmable Distance", Category = "Rendering",
+                   Min = 0, Units = "Centimeters")
     float nanitePixelProgrammableDistance_ = 0.0f;
     ROCKS_PROPERTY(
         ReadOnly, Name = "worldPositionOffsetDisableDistance", Edit, Advanced,
@@ -809,9 +810,11 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "evaluateWorldPositionOffset", Edit, Advanced,
                    Category = "Rendering")
     bool evaluateWorldPositionOffset_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "disallowNanite", Edit, Advanced, Category = "Rendering")
+    ROCKS_PROPERTY(ReadOnly, Name = "disallowNanite", Edit, Advanced, Category = "Rendering",
+                   DisplayName = "Disallow Polyte")
     bool disallowNanite_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceDisableNanite") bool forceDisableNanite_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "forceDisableNanite", DisplayName = "Force Disable Polyte")
+    bool forceDisableNanite_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "visibilityBasedPoseTick", Edit, Advanced,
                    Category = "Optimization",
                    Help = "How the pose ticks and bones refresh when the mesh is not rendered.")

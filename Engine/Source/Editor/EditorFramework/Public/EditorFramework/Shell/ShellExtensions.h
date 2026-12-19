@@ -20,6 +20,8 @@
 
 namespace rocks::editor {
 
+class EditorAssetSession;
+
 // 확장 패널의 기본 배치 자리다(셸이 기본 배치를 만들 때 쓴다 — Docs/Design/RocksStrata 20장
 // STD32: 기본 배치를 바꾸면 셸 배치 판을 올린다).
 struct PanelPlacement {
@@ -141,6 +143,18 @@ public:
     // 셸 그래프 편집 기반이다(셸이 걸기 전이나 Detach 뒤면 null).
     GraphEditing* Graphs() const noexcept {
         return graphs_;
+    }
+
+    // 셸 에셋 세션을 건다(Docs/Design/MaterialEditor 5.8절 ME1d 세부 1 — 셸 RunWindows가 걸고
+    // Detach가 비운다). 편집기 모듈의 종류 만드는 함수(AssetCreator)가 새 에셋을 만들 때 쓴다.
+    // session은 Detach까지 산다.
+    void AttachAssetSession(EditorAssetSession* session) noexcept {
+        assetSession_ = session;
+    }
+
+    // 셸 에셋 세션이다(셸이 걸기 전이나 Detach 뒤면 null).
+    EditorAssetSession* AssetSession() const noexcept {
+        return assetSession_;
     }
 
     // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 순서는 배치
@@ -410,6 +424,8 @@ private:
     RestartAction restart_{};
     // 셸 그래프 편집 기반이다(AttachGraphEditing — Detach가 비운다).
     GraphEditing* graphs_ = nullptr;
+    // 셸 에셋 세션이다(AttachAssetSession — Detach가 비운다).
+    EditorAssetSession* assetSession_ = nullptr;
     // 저장 전 hook 표와 그 등록이다(등록이 표보다 먼저 부서진다 — 선언 순서).
     AssetPreSaveHooks preSaveHooks_;
     Array<PreSaveEntry> preSaves_;

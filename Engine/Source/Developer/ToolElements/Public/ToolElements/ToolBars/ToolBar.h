@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <ToolElements/ToolBars/ToolBarKind.h>
@@ -47,6 +48,10 @@ public:
         Array<SharedPtr<ToolBarBlock>>* blocks = nullptr;
         // Widget 블록 번호별 들여쓰기 없음 표지다(blocks와 같은 길이이거나 비어 있다).
         Array<bool>* noIndent = nullptr;
+        // 블록 번호별 칸 스타일 이름이다(blocks와 같은 길이이거나 비어 있다 — 빈 이름은 툴바
+        // 스타일, Docs/Design/RocksStrata 44.4.1 1 — UE FMultiBlock::StyleNameOverride). 내용은
+        // 툴바로 옮겨진다.
+        Array<String>* styleNames = nullptr;
     };
 
     ToolBar(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
@@ -60,6 +65,10 @@ public:
     usize BlockCount() const noexcept;
     const ToolBarBlock* BlockAt(usize index) const noexcept;
     Element* BlockElement(usize index) const noexcept;
+    // index 블록의 칸 스타일 이름과 지금 쓰는 스타일이다(44.4.1 1 — 이름이 비었거나 못 찾으면
+    // 툴바 스타일, 범위 밖이면 빈 이름·툴바 스타일).
+    StringView BlockStyleName(usize index) const noexcept;
+    const ToolBarStyle& BlockStyle(usize index) const noexcept;
     // index 블록이 넘쳐 잘렸는지다.
     bool IsBlockClipped(usize index) const noexcept;
     bool IsOverflowing() const noexcept;
@@ -86,6 +95,13 @@ private:
     // 블록 칸 정보다(위젯 칸을 그 자리에서 다시 꾸밀 때 쓴다).
     struct BlockCell {
         bool noIndent = false;
+        // 칸 스타일 이름으로 찾은 스타일이다(비면 툴바 스타일 — 이름이 없거나 못 찾음).
+        Optional<ToolBarStyle> style{};
+        // 다음 프레임에 받을 칸 스타일이다(pendingCellStyle이 참일 때만 뜻이 있다).
+        Optional<ToolBarStyle> pendingStyle{};
+        bool pendingCellStyle = false;
+        // 못 찾은 이름을 이미 경고했는가다(찾을 때까지 다시 남기지 않는다).
+        bool reportedMissing = false;
         // 위젯 칸 라벨의 여백 Frame과 라벨이다(라벨 없는 위젯·다른 블록은 null).
         SharedPtr<Frame> labelFrame{};
         SharedPtr<TextLabel> label{};
@@ -102,7 +118,9 @@ private:
     void ScheduleRestyle() noexcept;
     // 예약된 스타일(pendingStyle_)을 받아 블록을 다시 짓는다.
     void RunRestyle() noexcept;
-    // index 위젯 칸의 칸 여백·라벨 여백·라벨 색·글자 크기를 style_로 고친다.
+    // 칸이 쓰는 스타일이다(칸 스타일이 있으면 그것, 아니면 툴바 스타일).
+    const ToolBarStyle& CellStyle(const BlockCell& cell) const noexcept;
+    // index 위젯 칸의 칸 여백·라벨 여백·라벨 색·글자 크기를 칸 스타일로 고친다.
     Result<void> RestyleWidgetCell(usize index) noexcept;
     // ClippingRow 정리 콜백이다(다음 프레임): 잘린 콤보 블록의 열린 메뉴와, 사라진 넘침 버튼
     // (IndexNone)의 열린 넘침 메뉴를 닫는다(32.3절 — 메뉴 막대와 같은 규칙).
@@ -124,6 +142,8 @@ private:
     Array<SharedPtr<ToolBarBlock>> blocks_;
     // 블록마다 하나다(blocks_와 같은 길이).
     Array<BlockCell> cells_;
+    // 블록마다 칸 스타일 이름이다(blocks_와 같은 길이 — 빈 이름은 툴바 스타일).
+    Array<String> styleNames_;
     SharedPtr<ClippingRow> row_;
     SharedPtr<ToolBarComboButton> overflow_;
     // 넘침 칸(구분선 + 넘침 버튼 — wrapButton.includeSeparator면 묶음, 아니면 버튼 자체)이다.

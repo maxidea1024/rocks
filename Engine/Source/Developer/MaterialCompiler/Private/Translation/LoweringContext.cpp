@@ -117,12 +117,13 @@ StringView LoweringTypeName(IrType type) noexcept {
     }
 
     // 속성 집합·표면은 UE DescribeType 이름이다(HLSLMaterialTranslator.cpp:3132·3143 — 6.12절).
+    // 표면은 UE "Substrate" 대신 Rocks 이름이다(19.5절 개정 145).
     if (type.scalar == IrScalar::Attributes) {
         return "MaterialAttributes";
     }
 
     if (type.scalar == IrScalar::Surface) {
-        return "Substrate";
+        return "Surface";
     }
 
     // 사용자 aggregate의 이름은 값마다 다르다(쓰는 곳이 AggregateTypeName으로 그 이름을 쓴다).
@@ -2059,6 +2060,25 @@ bool LoweringContext::ConstantFloat(IrValueId value, float& out) const noexcept 
     }
 
     out = LoweringFloatBits(item.immediate[0]);
+    return true;
+}
+
+bool LoweringContext::IsFloatConstant(IrValueId value, Span<const float> expected) const noexcept {
+    if (value == NoIrValue || expected.Size() == 0 || expected.Size() > MaxIrComponents) {
+        return false;
+    }
+
+    const IrValue& item = translator_.Builder().Value(value);
+    if (item.op != IrOp::Constant || item.type != IrFloat(static_cast<uint8>(expected.Size()))) {
+        return false;
+    }
+
+    for (usize index = 0; index < expected.Size(); ++index) {
+        if (LoweringFloatBits(item.immediate[index]) != expected[index]) {
+            return false;
+        }
+    }
+
     return true;
 }
 

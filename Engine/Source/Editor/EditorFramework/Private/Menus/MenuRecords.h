@@ -25,7 +25,7 @@ struct StoredInsert {
 // 수 없고, 소유자를 놓아 기록이 사라지면 열린 메뉴의 전달은 풀린다).
 struct MenuEntryRecord {
     explicit MenuEntryRecord(Allocator& allocator) noexcept
-        : name(allocator), subMenu(allocator), insert(allocator) {
+        : name(allocator), subMenu(allocator), styleName(allocator), insert(allocator) {
     }
 
     void Execute() noexcept {
@@ -48,6 +48,8 @@ struct MenuEntryRecord {
     ui::KeyChord shortcut{};
     Guid command{};
     String subMenu;
+    // 툴바 칸 스타일 이름이다(MenuEntryDesc::styleName — 비면 툴바 스타일).
+    String styleName;
     StoredInsert insert;
 };
 

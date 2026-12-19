@@ -271,6 +271,23 @@ bool EditorLevelSession::LevelPath(String& out) const noexcept {
     return static_cast<bool>(out.TryAssign(info->logicalPath.View()));
 }
 
+void EditorLevelSession::UpdateWorldFrame() noexcept {
+    if (!world_) {
+        return;
+    }
+
+    auto updated = world_->UpdateEditorFrame();
+    const ErrorCode error = updated ? ErrorCode::None : updated.Error();
+    if (error != ErrorCode::None && error != lastWorldFrameError_) {
+        Log::Error(LogEditorBackend,
+                   "The editor World could not run its frame updates ({Error}); edits and loaded "
+                   "assets do not reach the viewport until it succeeds",
+                   ErrorCodeName(error));
+    }
+
+    lastWorldFrameError_ = error;
+}
+
 bool EditorLevelSession::IsDirty() const noexcept {
     if (!IsOpen() || !config_.assets->IsOpen()) {
         return false;
@@ -291,7 +308,7 @@ bool EditorLevelSession::IsReadOnly() const noexcept {
 
     const EditorPackageInfo* info =
         config_.assets->IsOpen() ? config_.assets->Packages().Find(levelId_) : nullptr;
-    return info != nullptr && info->readOnly;
+    return info != nullptr && (info->readOnly || info->writeProtected);
 }
 
 Result<void> EditorLevelSession::AddListener(EditorLevelSessionListener& listener) noexcept {

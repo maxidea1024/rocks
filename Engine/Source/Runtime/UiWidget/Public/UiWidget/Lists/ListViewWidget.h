@@ -1,11 +1,14 @@
 #pragma once
 
 #include <UiWidget/Core/UserWidget.h>
+#include <UiWidget/Core/WidgetAsset.h>
 #include <UiWidget/Lists/ListViewBaseWidget.h>
 #include <UiWidget/Lists/WidgetListRowHeightMode.h>
+#include <Core/Containers/HashMap.h>
 #include <Object/ClassRef.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
 
 namespace rocks::ui {
 
@@ -25,13 +28,36 @@ public:
     // create는 빈 행을 만들고 bind는 현재 객체에 맞춰 내용을 모두 덮어쓴다.
     Result<void> UseObjectItems(ObjectRegistry& objects, CreateEntry&& create,
                                 BindEntry&& bind) noexcept;
+    // 항목 하나를 끝에 더하거나(AddItem) index에 넣거나(InsertItem) 뺀다(RemoveItem — UE
+    // UListView::AddItem·RemoveItem). 남는 항목의 엔트리는 그대로다(RefreshItems). 빈 handle은
+    // InvalidArgument, 이미 있는 항목은 AlreadyExists, 없는 항목 빼기는 NotFound다.
     Result<void> AddItem(ObjectRegistry& objects, ObjectHandle item) noexcept;
     Result<void> InsertItem(ObjectRegistry& objects, usize index, ObjectHandle item) noexcept;
     Result<void> RemoveItem(ObjectRegistry& objects, ObjectHandle item) noexcept;
+    // 항목을 모두 빼고 선택을 지운다(UE ClearListItems — 행을 모두 반납한다).
     Result<void> ClearItems(ObjectRegistry& objects) noexcept;
+    // 항목 배열을 통째로 바꾼다(UE UListView::SetListItems). 남는 항목의 엔트리는 그대로 두고
+    // (순서가 바뀌면 행 자리만 옮긴다 — RefreshItems) 빠진 항목의 엔트리만 반납한다. 빠진
+    // 항목의 선택은 다음 배치에서 지우고 선택 변경을 한 번 알린다. 빈 handle·중복은
+    // InvalidArgument이고 항목은 그대로다(UE는 null을 조용히 버린다 — 53.7.2절 1항). 대상 검증
+    // 실패(StaleHandle·TypeMismatch — ObjectRegistry::AssignReferences)도 그대로다. 트리는 뿌리
+    // 항목을 바꾼다.
+    //
+    // 사용 예:
+    //   const ObjectHandle next[] = {sword, shield};
+    //   inventory.SetListItems(objects, next);
+    Result<void> SetListItems(ObjectRegistry& objects, Span<const ObjectHandle> items) noexcept;
     Span<const ObjectHandle> Items() const noexcept;
+    // item의 번호다(항목 → 번호 색인 — 상수 시간, 없거나 빈 handle이면 빈 값).
     Optional<uint32> FindItem(ObjectHandle item) const noexcept;
+    // item 하나만 고른다(UE SetSelectedItem — 선택 방식과 무관하게 바꾼다, 트리는 보이는 자식
+    // 항목도 된다). 빈 handle은 InvalidArgument, 떼어 낸 목록은 NotReady(뿌리에 없으면
+    // NotFound), 보이는 모델에 없는 항목은 NotFound다.
     Result<void> SetSelectedItem(ObjectHandle item) noexcept;
+    // item을 고르거나 푼다(UE SetItemSelection — 트리는 보이는 자식 항목도 된다, 53.7.2절 5항).
+    // 빈 handle은 InvalidArgument, 보이는 모델에 없는 항목 고르기는 NotFound다.
+    using ListViewBaseWidget::SetItemSelection;
+    Result<void> SetItemSelection(ObjectHandle item, bool selected) noexcept;
     // 고른 항목 객체다(UE UListView::GetSelectedItem — 여럿이면 첫째, 없으면 빈 handle).
     ObjectHandle SelectedItem() const noexcept;
     Result<void> ScrollObjectIntoView(ObjectHandle item) noexcept;
@@ -52,7 +78,7 @@ public:
     // UserWidget 엔트리를 행으로 쓴다(스크롤하면 다른 항목에 다시 쓴다). 엔트리가
     // IUserListEntry를 구현했으면 선택·펼침·반납을, IUserObjectListEntry까지 구현했으면 항목도
     // 알린다. 빈 ClassRef는 엔트리 클래스를 끈다. 화면에 붙은 뒤에는 Busy, UseObjectItems를 이미
-    // 불렀으면 InvalidArgument다.
+    // 불렀거나 엔트리 template·엔트리 에셋이 있으면 InvalidArgument다.
     //
     // 사용 예:
     //   (void)list->SetEntryWidgetClass(
@@ -61,8 +87,33 @@ public:
     Result<void> SetEntryWidgetClass(ClassRef<UserWidget> type) noexcept;
     ClassRef<UserWidget> EntryWidgetClass() const noexcept;
     // 에셋에서 Compile한 엔트리 template이다(엔트리 클래스 대신 — 53.7.3절). 클래스와 함께 주면
-    // InvalidArgument, 붙은 뒤에는 Busy다. null은 template을 끈다.
+    // InvalidArgument, 붙은 뒤에는 Busy다. null은 template을 끈다. 에셋 트리의 목록은
+    // WidgetTemplate::Instantiate가 엔트리 에셋의 template을 여기로 준다.
     Result<void> SetEntryTemplate(SharedPtr<const WidgetTemplate> entry) noexcept;
+    // 엔트리 위젯 에셋이다(UE 위젯 블루프린트 엔트리 클래스 — 53.7.3절 1항). 에셋 트리에 두면
+    // WidgetTemplateLibrary가 그 에셋을 Compile해 인스턴스의 목록에 엔트리 template으로 싣는다.
+    // 코드로 만든 목록에는 실리지 않는다(SetEntryTemplate을 쓴다 — 에셋만 있고 template이 없으면
+    // 붙을 때 Warning이다). 빈 ID는 끈다. 붙은 뒤 Busy, 엔트리 클래스가 있으면 InvalidArgument,
+    // 할당 실패 OutOfMemory다.
+    //
+    // 사용 예(에디터 트리):
+    //   (void)list->SetEntryWidgetAsset(inventoryEntryAsset);
+    Result<void> SetEntryWidgetAsset(AssetId asset) noexcept;
+    AssetId EntryWidgetAsset() const noexcept;
+    // 엔트리 에셋 참조 그대로다(Compile이 대표 객체 경로까지 본다).
+    const SoftObjectRef<WidgetAsset>& EntryWidgetAssetRef() const noexcept;
+    // 엔트리 ViewModel 이름이다(UE EntryViewModelName — 53.7.3절 4항). 비어 있지 않으면 항목을
+    // 엔트리에 기록할 때 항목 통지(OnListItemObjectSet) 뒤, 생성 사건 앞에 엔트리의 그 ViewModel
+    // 슬롯에 항목 객체를 넣고(UserWidget::SetViewModel), 반납 때 비운다. 항목이 정의 클래스가
+    // 아니거나(TypeMismatch) 정의가 없으면(NotFound) 목록마다 한 번 Error이고 슬롯은 빈다. 에셋
+    // 트리의 목록은 WidgetTemplateLibrary가 엔트리 에셋의 Manual 정의인지 검사한다(RUI1021). 빈
+    // 이름은 끈다. 붙은 뒤 Busy, 할당 실패 OutOfMemory다.
+    //
+    // 사용 예:
+    //   (void)list->SetEntryViewModel("Item");
+    Result<void> SetEntryViewModel(StringView name) noexcept;
+    // 엔트리 ViewModel 이름이다(없으면 빈 문자열 — 목록이 살아 있는 동안 유효).
+    StringView EntryViewModel() const noexcept;
     // 엔트리가 항목을 받아 붙었다·떨어졌다(UE OnEntryWidgetGenerated·OnEntryWidgetReleased —
     // 인자는 엔트리 Widget — UE UUserWidget&). 붙을 때마다 생성, 떨어질 때마다 해제가 짝이다.
     // 생성은 항목 통지 (OnListItemObjectSet) 뒤, 선택 통지 앞이다.
@@ -96,6 +147,9 @@ private:
     // 엔트리 클래스나 template을 쓰는지다.
     bool UsesEntryWidgets() const noexcept;
     bool HasForeignSource() const noexcept;
+    // 항목 → 번호 색인을 맞춘다(무효면 항목 배열에서 다시 만든다 — 53.7.2절 6항). 할당이
+    // 실패하면 Warning과 거짓이다(찾기는 훑기로 한다).
+    bool EnsureItemIndex() const noexcept;
     // 트리 보기가 parent 항목의 자식 키를 준다(기본은 자식 없음 — TreeViewWidget이 재정의한다,
     // 53.7.1절 12항). 돌려준 구간은 다음 호출까지만 쓴다.
     virtual Span<const uint64> ItemChildKeys(ObjectRegistry& objects, uint64 parent) noexcept;
@@ -108,6 +162,14 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "entryWidgetClass", Edit, Category = "List Entries",
                    DisplayName = "Entry Widget Class")
     ClassRef<UserWidget> entryWidgetClass_;
+    ROCKS_PROPERTY(ReadOnly, Name = "entryWidgetAsset", Edit, Category = "List Entries",
+                   DisplayName = "Entry Widget Asset",
+                   Help = "Widget asset used for each entry; its controller is the entry class.")
+    SoftObjectRef<WidgetAsset> entryWidgetAsset_;
+    ROCKS_PROPERTY(ReadOnly, Name = "entryViewModel", Edit, Category = "List Entries",
+                   DisplayName = "Entry ViewModel",
+                   Help = "Name of the entry's Manual ViewModel that receives each list item.")
+    String entryViewModel_;
     // 엔트리 객체를 쥔다(GC root가 아니다 — 엔트리 → 항목 → 화면 순환도 거둔다, 53.7.1절 4항).
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "entryWidgets")
     ObjectRefArray<UserWidget> entryWidgets_;
@@ -118,6 +180,11 @@ private:
     ROCKS_NATIVE() SharedPtr<const WidgetTemplate> entryTemplate_;
     ROCKS_NATIVE() SharedPtr<WidgetEntryRowSource> entrySource_;
     ROCKS_NATIVE() Delegate<bool(ObjectHandle)> isItemSelectable_;
+    // 항목 → 번호 색인이다(항목 배열을 바꾸는 쪽이 무효로 하고 찾기가 다시 만든다).
+    ROCKS_NATIVE() mutable HashMap<ObjectHandle, uint32> itemIndex_;
+    ROCKS_NATIVE() mutable bool itemIndexValid_ = false;
+    // "엔트리 template 없음" 경고를 이 목록에서 이미 냈는지다(한 번만 낸다).
+    ROCKS_NATIVE() bool missingTemplateWarned_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "rowHeight", Edit, Category = "List Entries",
                    DisplayName = "Entry Height", Min = 0, ExclusiveMin)
     float rowHeight_ = 24;

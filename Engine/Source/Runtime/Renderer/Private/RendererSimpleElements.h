@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderBase/PipelineCache.h>
@@ -56,6 +57,8 @@ struct SimpleElementCompositeInputs {
     IntVec2 outputSize;
     IntVec2 viewRectMin;
     IntVec2 renderSize;
+    // 장면 깊이의 TAA jitter(render 픽셀 — TAA가 아니면 0)다. 합성 정점은 jitter가 없다.
+    Vec2 sceneDepthJitter;
     // 가려진 World 조각을 어둡게 dither로 그린다(PC9a), 아니면 버린다(PC9b).
     bool occludedDither = false;
     SimpleElementTextureSource textures;

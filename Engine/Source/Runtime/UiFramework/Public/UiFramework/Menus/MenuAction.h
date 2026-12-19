@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <Localization/Text.h>
+#include <UiCore/ColorRef.h>
 #include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
@@ -24,6 +25,11 @@ struct MenuAction {
     MenuCheckKind check = MenuCheckKind::None;
     VectorImageKey icon{};
     Text toolTip{};
+    // 아이콘 위에 같은 크기·같은 자리로 겹쳐 그리는 아이콘과 그 색이다(UE FSlateIcon overlay —
+    // Docs/Design/RocksStrata 44.4.1 5). 툴바 단추·콤보와 메뉴 항목(넘침 메뉴 포함)이 그린다.
+    // 아이콘이 없으면 겹침도 그리지 않는다.
+    VectorImageKey overlayIcon{};
+    ColorRef overlayColor{ColorSource::Foreground};
 };
 
 } // namespace rocks::ui

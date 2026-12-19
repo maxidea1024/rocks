@@ -10,12 +10,16 @@
 
 // 단순 요소 → view별 clip 정점이다(Docs/Design/Renderer 39.5a절 RS13a — UE FBatchedElements가
 // 두꺼운 선·sprite를 CPU 사각형으로 만드는 것과 같다). 1픽셀 선은 LineList 정점 둘, 두꺼운 선·점은
-// 화면 공간에서 펼친 삼각형 둘이다. clip 좌표는 view의 translatedWorldToClip(jitter 포함)이다.
+// 화면 공간에서 펼친 삼각형 둘이다. clip 좌표는 장면 안 경로가 view의 translatedWorldToClip(jitter
+// 포함 — TAA가 함께 거른다), PostChain 뒤 합성 경로가 translatedWorldToClipNoJitter다(39.5b절 — UE
+// CreateCompositePrimitiveView의 HackRemoveTemporalAAProjectionJitter).
 //
 // 사용 예(렌더러 — view마다):
 //   SimpleElementViewVertices vertices(allocator);
-//   const uint32 dropped = BuildSimpleElementVertices(view, packet.simpleElements, maxVertices,
-//                                                     vertices);
+//   const uint32 dropped = BuildSimpleElementVertices(view, packet.simpleElements, view.renderSize,
+//                                                     normalMask,
+//                                                     SimpleElementProjection::Jittered,
+//                                                     maxVertices, vertices);
 //
 // 스레드: 렌더 lane 전용이다.
 namespace rocks::render {
@@ -89,6 +93,14 @@ struct SimpleElementViewVertices {
 // 기준값 [0, 1], 삼각형 꼭짓점 유한). 모르는 view는 호출자가 본다.
 ROCKS_RENDERER_API bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept;
 
+// 정점을 만드는 투영이다. Jittered는 TAA jitter가 든 view 행렬(장면 안에 그려 TAA를 거치는 수집),
+// NoJitter는 jitter를 뺀 행렬(PostChain 뒤 합성 수집 — 화면에 그대로 남아 jitter가 있으면
+// 프레임마다 흔들린다)이다.
+enum class SimpleElementProjection : uint8 {
+    Jittered,
+    NoJitter,
+};
+
 // 수집 bit(collectionMask에 쓴다)다.
 constexpr uint32 SimpleElementCollectionBit(RenderSimpleElementCollection collection) noexcept {
     return 1u << static_cast<uint32>(collection);
@@ -96,12 +108,14 @@ constexpr uint32 SimpleElementCollectionBit(RenderSimpleElementCollection collec
 
 // view에 그릴 집합(view가 null이거나 그 view, 수집이 collectionMask 안)의 정점을 out 뒤에
 // 붙인다(호출자가 먼저 Clear한다). pixelSize는 두께·점 크기의 픽셀 기준(일반 경로 render 크기, 합성
-// 출력 크기 — 39.5b절)이다. 유효하지 않은 집합은 건너뛴다(호출자가 IsValidSimpleElementSet으로
-// 알린다). out 정점 수가 maxVertices를 넘으면 그 요소부터 빼고 뺀 요소 수를 돌려준다(호출자가
-// Warning — 조용히 자르지 않는다). 할당 실패도 그 요소부터 뺀 것으로 센다.
+// 출력 크기 — 39.5b절)이다. projection은 쓸 view 행렬이다(일반 경로 Jittered, 합성 NoJitter).
+// 유효하지 않은 집합은 건너뛴다(호출자가 IsValidSimpleElementSet으로 알린다). out 정점 수가
+// maxVertices를 넘으면 그 요소부터 빼고 뺀 요소 수를 돌려준다(호출자가 Warning — 조용히 자르지
+// 않는다). 할당 실패도 그 요소부터 뺀 것으로 센다.
 ROCKS_RENDERER_API uint32 BuildSimpleElementVertices(const RenderView& view,
                                                      Span<const RenderSimpleElementSet> sets,
                                                      IntVec2 pixelSize, uint32 collectionMask,
+                                                     SimpleElementProjection projection,
                                                      uint32 maxVertices,
                                                      SimpleElementViewVertices& out) noexcept;
 
