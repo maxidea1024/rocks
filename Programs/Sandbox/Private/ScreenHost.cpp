@@ -18,6 +18,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <MetalGraphics/MetalDevice.h>
 #include <Renderer/RendererSettings.h>
+#include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/ViewResolution.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
@@ -744,9 +745,33 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // render.screen_percentage(0이면 표시 픽셀 수의 자동 비율)로 줄이거나 늘린다.
     const IntVec2 output(static_cast<int32>(host.width_), static_cast<int32>(host.height_));
     const float percentage = render::ScreenPercentageSetting();
-    const float fraction = percentage > 0.0f
-                               ? percentage / 100.0f
-                               : render::AutoResolutionFraction(int64{output.x} * output.y);
+    float fraction = percentage > 0.0f ? percentage / 100.0f
+                                       : render::AutoResolutionFraction(int64{output.x} * output.y);
+    // 외부 업스케일러 품질 모드(Docs/Design/Renderer 50.5절 4): Custom이 아니면 그 모드 비율이고,
+    // 못 얻으면 (방식, 모드)마다 Warning 한 번과 화면 비율이다.
+    const render::TemporalUpscalerMethod upscaler = render::TemporalUpscalerSetting();
+    const render::UpscalerQualityMode quality = render::UpscalerQualitySetting();
+    if (quality != render::UpscalerQualityMode::Custom) {
+        if (auto qualityFraction = render::TemporalUpscalerQualityFraction(upscaler, quality)) {
+            fraction = qualityFraction.Value();
+            host.upscalerQualityWarned_ = 0xFFFFFFFFu;
+        } else {
+            const uint32 key = (static_cast<uint32>(upscaler) << 8) | static_cast<uint32>(quality);
+            if (host.upscalerQualityWarned_ != key) {
+                host.upscalerQualityWarned_ = key;
+                Log::Warning(LogSandboxScreen,
+                             "render.upscaler_quality {Quality} has no render fraction for the "
+                             "{Upscaler} temporal upscaler ({Error}); the scene uses "
+                             "render.screen_percentage",
+                             static_cast<int32>(quality),
+                             render::TemporalUpscalerMethodName(upscaler),
+                             ErrorCodeName(qualityFraction.Error()));
+            }
+        }
+    } else {
+        host.upscalerQualityWarned_ = 0xFFFFFFFFu;
+    }
+
     render::ScaledViewRect rect;
     if (!render::ScaleViewRect(IntVec2(0, 0), output, fraction, rect)) {
         if (host.screenPercentageWarned_ != percentage) {
@@ -787,6 +812,10 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
 
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
+    // TemporalAA 자리 업스케일러·품질 모드는 설정
+    // render.temporal_upscaler·upscaler_quality다(50.5절 UP1).
+    out.post.temporalUpscaler = upscaler;
+    out.post.upscalerQuality = quality;
     // 출력 알파 전파는 설정 render.post_processing.propagate_alpha다(46.4절 HO1).
     out.post.propagateAlpha = render::PropagateAlphaSetting();
     // Subsurface 투과 기준 거리는 설정

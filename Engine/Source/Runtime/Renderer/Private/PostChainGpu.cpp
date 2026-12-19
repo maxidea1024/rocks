@@ -12,6 +12,8 @@
 #include <Renderer/PostUpscale.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/TemporalUpscalerAdapter.h>
+#include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/Upscaler.h>
 #include <Renderer/ViewResolution.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -673,9 +675,15 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 크기라 render ≠ 출력이면 tone map·FXAA 뒤 spatial upscale이 붙는다.
     PostChainInputs chain = inputs;
     if (settings.antiAliasing == AntiAliasingMethod::TemporalAA) {
-        const bool upsampling = settings.temporalUpsampling;
+        // 외부 어댑터는 늘 출력 크기다(50.5절 UP1 — 고른 뒤 내장으로 돌아가도 jitter와 판이 맞게
+        // UsesTemporalUpsampling).
+        const bool upsampling =
+            inputs.temporalAdapter != nullptr || UsesTemporalUpsampling(settings);
         const IntVec2 temporalSize = upsampling ? outputSize : inputs.renderSize;
-        TemporalUpscaler upscaler(upsampling ? opened.temporal : opened.temporalMain, upsampling);
+        TemporalUpscaler builtin(upsampling ? opened.temporal : opened.temporalMain, upsampling);
+        Upscaler& upscaler = inputs.temporalAdapter != nullptr
+                                 ? static_cast<Upscaler&>(*inputs.temporalAdapter)
+                                 : static_cast<Upscaler&>(builtin);
         UpscaleInputs temporal;
         temporal.color = inputs.sceneColor;
         temporal.colorRectMin = inputs.viewRectMin;
@@ -694,6 +702,14 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         temporal.resetHistory = inputs.temporal.reset;
         temporal.frameIndex = inputs.frameIndex;
         temporal.propagateAlpha = settings.propagateAlpha;
+        temporal.scene = inputs.scene;
+        temporal.deltaTime = inputs.deltaTime;
+        if (inputs.temporalAdapter != nullptr) {
+            // 어댑터 history는 어댑터 소유다(50.2절 D8).
+            temporal.history = GraphTexture{};
+            temporal.historySize = IntVec2(0, 0);
+        }
+
         auto history = upscaler.AddPasses(graph, cache, temporal);
         if (!history) {
             return Result<PostChainOutputs>::Failure(history.Error());

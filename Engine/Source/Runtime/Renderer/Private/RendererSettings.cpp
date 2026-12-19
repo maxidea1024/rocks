@@ -66,6 +66,19 @@ constinit CVar<int32> TemporalUpsamplingVar =
               "the render size and spatially upscale after tone mapping (0).")
         .Range(0, 1);
 
+constinit CVar<int32> TemporalUpscalerVar =
+    cvar::Var("render.temporal_upscaler", 0)
+        .Help("Temporal upscaler of the host scene views when anti-aliasing is temporal AA: "
+              "built-in (0), FSR (1), DLSS (2) or XeSS (3). An unavailable upscaler falls back to "
+              "the built-in temporal AA with one warning per view.")
+        .Range(0, 3);
+
+constinit CVar<int32> UpscalerQualityVar =
+    cvar::Var("render.upscaler_quality", 0)
+        .Help("Quality mode of the selected temporal upscaler: custom screen percentage (0), "
+              "native AA (1), quality (2), balanced (3), performance (4) or ultra performance (5).")
+        .Range(0, 5);
+
 constinit CVar<int32> PropagateAlphaVar =
     cvar::Var("render.post_processing.propagate_alpha", 0)
         .Help("Carry the scene color alpha (background visibility: 0 where opaque geometry "
@@ -1437,6 +1450,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
         renderer_settings_detail::ScreenPercentageVar,
         renderer_settings_detail::TemporalUpsamplingVar,
+        renderer_settings_detail::TemporalUpscalerVar, renderer_settings_detail::UpscalerQualityVar,
         renderer_settings_detail::PropagateAlphaVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
@@ -1937,6 +1951,14 @@ RenderPath RenderPathSetting() noexcept {
 
 bool TemporalUpsamplingSetting() noexcept {
     return renderer_settings_detail::TemporalUpsamplingVar.Get() != 0;
+}
+
+TemporalUpscalerMethod TemporalUpscalerSetting() noexcept {
+    return static_cast<TemporalUpscalerMethod>(renderer_settings_detail::TemporalUpscalerVar.Get());
+}
+
+UpscalerQualityMode UpscalerQualitySetting() noexcept {
+    return static_cast<UpscalerQualityMode>(renderer_settings_detail::UpscalerQualityVar.Get());
 }
 
 bool PropagateAlphaSetting() noexcept {

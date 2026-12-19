@@ -46,6 +46,9 @@
 #include <Renderer/SparseVolumeTextureGpu.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
+#include <Renderer/TemporalUpscalerAdapter.h>
+#include <Renderer/TemporalUpscalerSelection.h>
+#include <Renderer/TemporalUpscalerViewStates.h>
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
@@ -912,8 +915,25 @@ public:
         IntVec2 rectMin;
         IntVec2 rectSize;
         bool temporalAA = true;
+        // 이 history를 만든 TemporalAA 자리 방식이다(50.5절 UP1 — 외부 어댑터면 그 출력).
+        TemporalUpscalerMethod method = TemporalUpscalerMethod::Builtin;
     };
     TemporalHistoryInfo LatestTemporalHistory(RenderSceneId scene, ViewId view) const noexcept;
+
+    // TemporalAA 자리의 외부 업스케일러를 등록한다(Docs/Design/Renderer 50.5절 UP1 — UP2·UP3·UP4가
+    // Open 뒤 부른다). 등록 때 QueryCaps(caps)로 그 방식의 쓸 수 있음(지원·비율 범위)을 적는다.
+    // 오류: null·Builtin·알 수 없는 방식 InvalidArgument, 그 방식이 이미 있으면 AlreadyRegistered,
+    // Kind가 Temporal이 아니면 InvalidArgument. Close가 ReleaseAll 뒤 놓는다.
+    Result<void> SetTemporalUpscalerAdapter(const graphics::DeviceCaps& caps,
+                                            UniquePtr<TemporalUpscalerAdapter> adapter) noexcept;
+
+    // 방식마다의 쓸 수 있음이다(등록 전이면 모두 등록 안 됨).
+    const TemporalUpscalerAvailability& TemporalUpscalerAvailabilityInfo() const noexcept {
+        return temporalUpscalerAvailability_;
+    }
+
+    // 마지막 AddScenePasses가 view에 고른 TemporalAA 자리 방식이다(없는 장면·view는 Builtin).
+    TemporalUpscalerMethod LatestTemporalUpscaler(RenderSceneId scene, ViewId view) const noexcept;
 
     // 마지막 AddScenePasses가 export한 view의 SSR 시간 필터 출력(다음 프레임 history — 34.2절
     // RS10c)과 그 extent·사각형·preExposure다. 그 pass를 돌리지 않은 view는 handle이 null이다.
@@ -951,6 +971,13 @@ public:
                      Array<RenderHandle>& retired) noexcept;
 
 private:
+    // 이번 프레임 view마다 TemporalAA 자리 방식을 정하고 Warning·어댑터 history 놓기를 한다(50.5절
+    // UP1 3·6 — AddScenePasses가 history 잇기 앞에서 부른다).
+    void UpdateTemporalUpscalerViews(SceneBuffers& buffers,
+                                     Span<const RenderViewResult> frameViews) noexcept;
+    // 어댑터 방식의 (scene, view) history를 놓는다(Builtin·등록 안 됨은 아무것도 하지 않는다).
+    void RetireTemporalUpscalerView(RenderSceneId scene, ViewId view,
+                                    TemporalUpscalerMethod method) noexcept;
     // view 하나의 export한 HZB다.
     struct HzbEntry {
         ViewId view;
@@ -976,6 +1003,8 @@ private:
         IntVec2 rectMin;
         IntVec2 rectSize;
         bool temporalAA = true;
+        // 이 history를 만든 방식이다(50.5절 UP1 5 — 다음 프레임은 같은 방식일 때만 잇는다).
+        TemporalUpscalerMethod method = TemporalUpscalerMethod::Builtin;
     };
 
     // view 하나의 export한 GTAO 시간 필터 출력이다(30.4절 RS7c3b — TAA history와 같은 수명, 크기가
@@ -1081,7 +1110,8 @@ private:
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
               cloudSkyAoSamplingConstants(allocator), latestHzb(allocator), previousHzb(allocator),
               latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
-              latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
+              latestTemporal(allocator), previousTemporal(allocator),
+              temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
@@ -1136,6 +1166,8 @@ private:
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
+        // view마다 지난 프레임 TemporalAA 자리 방식과 알린 Warning이다(50.5절 UP1 3·6).
+        TemporalUpscalerViewStates temporalUpscalerViews;
         // 마지막 AddScenePasses가 export한 GTAO 이력과 이어 쓸 직전 이력이다(30.4절 RS7c3b).
         Array<GtaoHistoryEntry> latestGtaoHistory;
         Array<GtaoHistoryEntry> previousGtaoHistory;
@@ -2375,6 +2407,11 @@ private:
     };
     Array<OutputTargetImport> outputTargetsWritten_;
     uint64 outputTargetsFrame_ = 0;
+    // TemporalAA 자리 외부 어댑터(방식 index — Builtin 칸은 비어 있다)와 그 쓸 수 있음, EndFrame이
+    // 지운 view 목록(재사용)이다(50.5절 UP1).
+    UniquePtr<TemporalUpscalerAdapter> temporalUpscalers_[TemporalUpscalerMethodCount];
+    TemporalUpscalerAvailability temporalUpscalerAvailability_;
+    Array<TemporalUpscalerViewRetire> temporalUpscalerRetired_;
     // 이번 프레임 AddScenePasses가 export한 편집 picking 결과(요청마다 하나 — 49.4절 SP-RN2a)와 그
     // Renderer 프레임 번호다. PostEditorPickReadbacks가 게시하고 비운다(게시 없이 다음 프레임이
     // 오면 Error 한 번과 함께 버린다).

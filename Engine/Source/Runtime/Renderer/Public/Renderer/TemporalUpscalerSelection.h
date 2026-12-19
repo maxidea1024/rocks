@@ -1,0 +1,79 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Result.h>
+#include <RenderData/PostSettings.h>
+
+// 외부 temporal 업스케일러 고르기다(Docs/Design/Renderer 50.5절 UP1 — D1·D2). view의
+// PostSettings와 장치에서의 쓸 수 있음으로 이번 프레임 방식을 정하고, 품질 모드의 화면 비율을
+// 준다. 모두 순수 함수다(스레드 제약 없음).
+//
+// 사용 예(RendererGpu — view마다):
+//   const TemporalUpscalerResolution chosen =
+//       ResolveTemporalUpscaler(view.post, availability, fraction);
+//   if (chosen.reason != TemporalUpscalerUnavailableReason::None) { /* Warning 한 번 */ }
+namespace rocks::render {
+
+// 방식 수(TemporalUpscalerMethod 값 0–3)와 품질 모드 수(UpscalerQualityMode 값 0–5)다.
+inline constexpr uint32 TemporalUpscalerMethodCount = 4;
+inline constexpr uint32 UpscalerQualityModeCount = 6;
+
+// 고른 어댑터를 쓸 수 없는 이유다(50.5절 3).
+enum class TemporalUpscalerUnavailableReason : uint8 {
+    None = 0,
+    // 그 방식의 어댑터가 등록되지 않았다(SDK·셰이더 없음 — 빌드에 없음).
+    NotRegistered = 1,
+    // 이 장치에서 지원하지 않는다(QueryCaps supported 거짓).
+    Unsupported = 2,
+    // render ÷ 출력 비율이 어댑터 범위 밖이다.
+    FractionOutOfRange = 3,
+};
+
+// 방식 하나의 쓸 수 있음이다(RendererGpu가 등록 때 QueryCaps로 채운다).
+struct TemporalUpscalerAvailabilityEntry {
+    bool registered = false;
+    bool supported = false;
+    float minFraction = 0.0f;
+    float maxFraction = 0.0f;
+};
+
+// 방식마다의 쓸 수 있음이다(Builtin 칸은 쓰지 않는다).
+struct TemporalUpscalerAvailability {
+    TemporalUpscalerAvailabilityEntry methods[TemporalUpscalerMethodCount];
+};
+
+// 이번 프레임 방식과, 고른 방식을 쓰지 못했으면 그 이유다.
+struct TemporalUpscalerResolution {
+    TemporalUpscalerMethod method = TemporalUpscalerMethod::Builtin;
+    TemporalUpscalerUnavailableReason reason = TemporalUpscalerUnavailableReason::None;
+};
+
+// jitter·내장 TAA가 upsampling 판인가다(50.5절 3): temporalUpsampling이거나 외부 방식을 골랐다.
+ROCKS_RENDERER_API bool UsesTemporalUpsampling(const PostSettings& post) noexcept;
+
+// 이번 프레임 방식이다(50.5절 3). AA가 TemporalAA가 아니거나 Builtin이면 Builtin(이유 없음), 고른
+// 어댑터가 없음·지원 안 함·fraction(render 폭 ÷ 출력 폭)이 범위 밖(NaN 포함)이면 Builtin과 그
+// 이유다. 알 수 없는 방식 값은 NotRegistered다.
+ROCKS_RENDERER_API TemporalUpscalerResolution
+ResolveTemporalUpscaler(const PostSettings& post, const TemporalUpscalerAvailability& availability,
+                        float fraction) noexcept;
+
+// FSR 품질 모드의 출력 ÷ render 비율이다(FFX ffxFsr3UpscalerGetUpscaleRatioFromQualityMode —
+// NativeAA 1, Quality 1.5, Balanced 1.7, Performance 2, UltraPerformance 3). Custom·알 수 없는
+// 값은 0이다.
+ROCKS_RENDERER_API float FsrUpscaleRatio(UpscalerQualityMode mode) noexcept;
+
+// 품질 모드의 화면 비율(render ÷ 출력)이다(50.5절 4). 오류: Custom InvalidArgument(호출자가 화면
+// 비율을 쓴다), Builtin에 Custom 아닌 모드 Unsupported, DLSS·XeSS NotFound(UP3·UP4가 SDK 질의
+// 값을 준다), 알 수 없는 방식·모드 InvalidArgument.
+//   TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Fsr, UpscalerQualityMode::Performance)
+//       → 0.5
+ROCKS_RENDERER_API Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,
+                                                                 UpscalerQualityMode mode) noexcept;
+
+// 방식·이유의 로그 이름이다("Builtin"·"Fsr"·"Dlss"·"XeSS", "NotRegistered" 등).
+ROCKS_RENDERER_API const char* TemporalUpscalerMethodName(TemporalUpscalerMethod method) noexcept;
+ROCKS_RENDERER_API const char*
+TemporalUpscalerUnavailableReasonName(TemporalUpscalerUnavailableReason reason) noexcept;
+
+} // namespace rocks::render

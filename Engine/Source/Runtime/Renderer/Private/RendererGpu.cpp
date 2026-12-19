@@ -534,8 +534,9 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), frameCloth_(allocator),
       lastFrameShadowCacheModes_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
       sparseVolumeTextureGpu_(allocator), sparseVolumeTextureUpdates_(allocator),
-      outputTargetsWritten_(allocator), editorPickResults_(allocator), preintegratedGf_(allocator),
-      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      outputTargetsWritten_(allocator), temporalUpscalerRetired_(allocator),
+      editorPickResults_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
+      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
@@ -1558,6 +1559,20 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestTemporal.Clear();
     scene.previousTemporal.Clear();
+    // 장면의 모든 view가 사라진다 — 어댑터 history도 놓는다(50.5절 UP1 6).
+    scene.temporalUpscalerViews.BeginFrame();
+    if (auto ended = scene.temporalUpscalerViews.EndFrame(temporalUpscalerRetired_); !ended) {
+        Log::Error(LogRenderer,
+                   "Temporal upscaler views of a removed scene could not be listed for release: "
+                   "{Error}",
+                   ErrorCodeName(ended.Error()));
+    }
+
+    for (const TemporalUpscalerViewRetire& gone : temporalUpscalerRetired_) {
+        RetireTemporalUpscalerView(scene.scene, gone.view, gone.method);
+    }
+
+    temporalUpscalerRetired_.Clear();
     for (const GtaoHistoryEntry& entry : scene.latestGtaoHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -2160,6 +2175,16 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     }
 
     scenes_.Clear();
+    // 외부 업스케일러는 모든 view history를 놓고 떠난다(50.5절 UP1 6).
+    for (UniquePtr<TemporalUpscalerAdapter>& adapter : temporalUpscalers_) {
+        if (adapter != nullptr) {
+            adapter->ReleaseAll();
+            adapter.Reset();
+        }
+    }
+
+    temporalUpscalerAvailability_ = TemporalUpscalerAvailability{};
+    temporalUpscalerRetired_.Clear();
     for (UniquePtr<MaterialGpu>& material : materials_) {
         ReleaseMaterial(device, *material);
     }
@@ -2395,7 +2420,8 @@ RendererGpu::TemporalHistoryInfo RendererGpu::LatestTemporalHistory(RenderSceneI
         for (const TemporalHistoryEntry& entry : buffers->latestTemporal) {
             if (entry.view == view) {
                 return TemporalHistoryInfo{entry.handle,  entry.size,     entry.preExposure,
-                                           entry.rectMin, entry.rectSize, entry.temporalAA};
+                                           entry.rectMin, entry.rectSize, entry.temporalAA,
+                                           entry.method};
             }
         }
     }
@@ -4752,8 +4778,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestExposure.Clear();
+    // 이번 프레임 TemporalAA 자리 방식(50.5절 UP1)을 history 잇기 전에 정한다.
+    UpdateTemporalUpscalerViews(buffers, frameViews);
     // 직전 TAA history(29.9절): 이번 프레임에도 TAA이고 이어지며(historyReset 아님) handle이
-    // Ready인 view만. 크기가 바뀌어도 이어 쓴다.
+    // Ready이고 같은 방식(50.5절 UP1 5)인 view만. 크기가 바뀌어도 이어 쓴다.
     buffers.previousTemporal.Clear();
     for (const TemporalHistoryEntry& entry : buffers.latestTemporal) {
         auto state = handles.State(entry.handle);
@@ -4761,7 +4789,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         for (const RenderViewResult& view : frameViews) {
             // 장면 색 추출(RS10d3)은 이번 프레임에도 시간 AA가 아닌 view만 이어 쓴다.
             if (ready && view.view.id == entry.view && !view.historyReset &&
-                view.view.temporalAA == entry.temporalAA) {
+                view.view.temporalAA == entry.temporalAA &&
+                buffers.temporalUpscalerViews.MethodOf(view.view.id) == entry.method) {
                 if (auto pushed = buffers.previousTemporal.TryPushBack(entry); !pushed) {
                     Log::Error(LogRenderer,
                                "Temporal history of view {Index} dropped (the list could not "
@@ -11598,7 +11627,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            // TAA 입력(29.9절 RS6d1)이다.
+            // TAA 입력(29.9절 RS6d1)이다. 외부 어댑터를 골랐으면(50.5절 UP1 7) 그 어댑터다.
+            const TemporalUpscalerMethod temporalMethod =
+                buffers.temporalUpscalerViews.MethodOf(view.view.id);
+            post.scene = scene;
+            if (view.view.temporalAA && temporalMethod != TemporalUpscalerMethod::Builtin) {
+                post.temporalAdapter =
+                    temporalUpscalers_[static_cast<uint32>(temporalMethod)].Get();
+            }
+
             if (view.view.temporalAA) {
                 post.temporal.depth = output.depth;
                 post.temporal.velocity = output.velocity;
@@ -11625,7 +11662,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
-                    if (entry.view == view.view.id) {
+                    // 내장 TAA는 Builtin 항목만 읽는다(50.5절 UP1 5 — 어댑터 history는 어댑터 것).
+                    if (entry.view == view.view.id &&
+                        entry.method == TemporalUpscalerMethod::Builtin &&
+                        post.temporalAdapter == nullptr) {
                         // SSR이 이미 import했으면 같은 그래프 텍스처를 쓴다(34.2절 RS10b).
                         GraphTexture imported = importedTemporalHistory;
                         if (imported.IsNull()) {
@@ -11877,7 +11917,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (auto pushed = buffers.latestTemporal.TryPushBack(TemporalHistoryEntry{
                         view.view.id, historyHandle.Value(), chain.Value().temporalHistorySize,
                         view.view.preExposure, IntVec2(0, 0), chain.Value().temporalHistorySize,
-                        true});
+                        true, temporalMethod});
                     !pushed) {
                     (void)retired.TryPushBack(historyHandle.Value());
                     return pushed;

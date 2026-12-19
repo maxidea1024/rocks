@@ -46,6 +46,31 @@ enum class UpscaleMethod : uint8 {
     CatmullRom = 2
 };
 
+// TemporalAA 자리의 temporal 업스케일러다(Docs/Design/Renderer 50.2절 D1 — UE plugin
+// r.FidelityFX.FSR3.Enabled·r.NGX.DLSS.Enable 대응). antiAliasing이 TemporalAA일 때만 뜻이 있다.
+enum class TemporalUpscalerMethod : uint8 {
+    // 내장 TAA·TAAU(29.9절)다.
+    Builtin = 0,
+    // AMD FidelityFX Super Resolution 3.1(UP2)이다.
+    Fsr = 1,
+    // NVIDIA DLSS Super Resolution(UP3)이다.
+    Dlss = 2,
+    // Intel XeSS Super Resolution(UP4)이다.
+    XeSS = 3
+};
+
+// 외부 업스케일러 품질 모드다(50.2절 D2). Custom이면 화면 비율(render.screen_percentage)이고 그
+// 밖이면 어댑터가 render 비율을 정한다.
+enum class UpscalerQualityMode : uint8 {
+    Custom = 0,
+    // 출력 해상도 그대로 AA만(비율 1)이다.
+    NativeAA = 1,
+    Quality = 2,
+    Balanced = 3,
+    Performance = 4,
+    UltraPerformance = 5
+};
+
 // 화면 AO 방식이다(UE r.AmbientOcclusion.Method — Docs/Design/Renderer 30.4절 RS7c).
 enum class AmbientOcclusionMethod : uint8 {
     // SSAO(UE 0 — 기본)다.
@@ -158,6 +183,11 @@ struct PostSettings {
     // 출력 크기로 쓴다)다. 거짓이면 Main(render 크기, Gaussian jitter) 뒤 spatial upscale이다.
     // 호스트는 CVar render.temporal_aa.upsampling을 준다.
     bool temporalUpsampling = true;
+    // TemporalAA 자리의 업스케일러와 품질 모드다(50.5절 UP1 — 호스트는 CVar
+    // render.temporal_upscaler·render.upscaler_quality를 준다). 고른 어댑터를 쓸 수 없으면 그
+    // view는 내장 TAA이고 Warning 한 번이다.
+    TemporalUpscalerMethod temporalUpscaler = TemporalUpscalerMethod::Builtin;
+    UpscalerQualityMode upscalerQuality = UpscalerQualityMode::Custom;
     // 장면 색 알파(배경 보임 — 불투명 0, 빈 곳 1)를 TAA·tone map·FXAA·upscale을 거쳐 출력 알파로
     // 넘기는가다(Docs/Design/Renderer 46.4절 HO1 — UE r.PostProcessing.PropagateAlpha). 거짓이면
     // 출력 알파는 1이다. 호스트는 CVar render.post_processing.propagate_alpha를 준다.

@@ -32,8 +32,8 @@
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| UP1 | 공통 기반: 설정(방식·품질 모드)·CVar, 어댑터 등록·고르기·쓸 수 없음 Warning과 내장 TAA, 품질 모드 → 비율(Configure), 반투명 전 장면 색 사본 경로, view별 어댑터 history 수명 | RS6d |
-| UP2 | FSR 3.1.6: ThirdParty 반입, pass CS 타입·퍼뮤테이션, host(상수·자원·dispatch), reactive 만들기, RCAS(사슬 sharpen과 겹치지 않게), 장면 run | UP1 |
+| UP1 | 공통 기반: 설정(방식·품질 모드)·CVar, 어댑터 등록·고르기·쓸 수 없음 Warning과 내장 TAA, 품질 모드 → 비율, 방식별 history, view별 어댑터 history 수명 | RS6d |
+| UP2 | FSR 3.1.6: ThirdParty 반입, pass CS 타입·퍼뮤테이션, host(상수·자원·dispatch), 반투명 전 장면 색 사본·reactive 만들기, RCAS(사슬 sharpen과 겹치지 않게), 장면 run | UP1 |
 | UP3 | UP3a Graphics native interop·외부 기록 pass, UP3b DLSS(NGX 초기화·지원 질의·품질 모드·평가·해제) | UP1 |
 | UP4 | XeSS(D3D12·Vulkan) | UP3a |
 
@@ -44,10 +44,14 @@
 
 ### 50.5 UP1 세부(개정 502)
 
-1. **설정.** `RenderData/PostSettings.h`에 `TemporalUpscalerMethod`·`UpscalerQualityMode`(D1·D2 값)와 `PostSettings::temporalUpscaler`·`upscalerQuality`를 더한다. CVar `render.temporal_upscaler`(0–3, 기본 0)·`render.upscaler_quality`(0–5, 기본 0)는 렌더러 설정 묶음(`RendererSettings`)이 `SceneFrameSettings`로 옮긴다(기존 `render.temporal_aa.upsampling`과 같은 길).
-2. **어댑터 등록.** `Renderer/TemporalUpscalerAdapter.h`: `class TemporalUpscalerAdapter : public Upscaler`(`Method()`, `QueryCaps`, `Configure`, `QualityFraction(mode, outputSize) → Result<float>`, `AddPasses`, `ReleaseView(ViewId)`, `ReleaseAll()`). `RendererGpu`가 방식마다 어댑터 하나를 가진다(`SetTemporalUpscalerAdapter(method, UniquePtr)` — UP2·UP3·UP4가 Open에서 등록, 없으면 null).
-3. **고르기.** view마다 `ResolveTemporalUpscaler(settings, caps, adapterPresent) → {method, reason}`: AA가 TemporalAA가 아니면 `Builtin`(adapter 쓰지 않음, Warning 없음), `Builtin`이면 그대로, 어댑터 없음·`QueryCaps().supported` 거짓·비율 범위 밖이면 `Builtin`과 이유(`NotRegistered`·`Unsupported`·`FractionOutOfRange`). 이유가 있으면 (view, 방식, 이유)마다 Warning 한 번(이유가 사라졌다 다시 생기면 다시 한 번).
-4. **비율.** 고른 방식이 어댑터이고 품질 모드가 `Custom`이 아니면 render 크기 = `Configure({outputSize, QualityFraction(mode)})`, `Custom`이면 지금 화면 비율이다. 내장이 `Custom`이 아닌 품질 모드를 받으면 Warning 한 번과 `Custom`이다. 어댑터가 고르는 비율은 그 view의 `ScaleViewRect`에 그대로 쓴다(29.8절 규칙 — min 8 올림).
-5. **반투명 전 장면 색.** 어댑터 caps에 `needsPreTranslucencyColor`를 더한다. 참이면 반투명 pass 바로 앞에서 장면 색을 같은 형식 그래프 텍스처로 복사하고 `UpscaleInputs::preTranslucencyColor`로 넘긴다(아니면 만들지 않는다).
-6. **history 수명.** view가 사라지면(RenderView 표 제거) `ReleaseView`, 렌더러 Close·장치 잃음이면 `ReleaseAll`이다. 방식이 바뀌면 이전 어댑터의 그 view history를 놓는다. 내장 TAA history는 어댑터를 쓰는 동안 만들지 않고, 내장으로 돌아오면 이력 버림(reset)으로 시작한다.
-7. **시험(UP1).** 단위: 설정 기본값·CVar 범위 거부, 고르기 표(AA 셋 × 방식 넷 × 어댑터 없음·지원 안 함·비율 범위 밖), Warning 한 번·이유 바뀜 다시 한 번, 품질 모드 내장 거부, 시험용 가짜 어댑터로 Configure 비율·ReleaseView 호출 시점·방식 바뀜 history 놓기·내장 복귀 reset.
+1. **설정.** `RenderData/PostSettings.h`에 `TemporalUpscalerMethod`·`UpscalerQualityMode`(D1·D2 값)와 `PostSettings::temporalUpscaler`·`upscalerQuality`를 더한다. CVar `render.temporal_upscaler`(실행 중 변경, 0–3, 기본 0)·`render.upscaler_quality`(실행 중 변경, 0–5, 기본 0)와 읽기 함수 `TemporalUpscalerSetting()`·`UpscalerQualitySetting()`을 `RendererSettings`에 둔다. 호스트가 view의 `PostSettings`에 준다(기존 `render.temporal_aa.upsampling`과 같은 길 — Sandbox `ScreenHost`).
+2. **어댑터.** `Renderer/TemporalUpscalerAdapter.h`: `class TemporalUpscalerAdapter : public Upscaler` — `QueryCaps`·`Configure`·`AddPasses`·`RetireView(ViewId)`(29.8절 그대로) 위에 `Method()`·`RetireSceneView(scene, view)`·`ReleaseAll()`. history 키는 (장면, view)다(Rocks history는 장면마다 — `UpscaleInputs::scene`을 더한다, 내장은 읽지 않는다). 상속한 `RetireView(view)`는 모든 장면의 그 view다. `RendererGpu::SetTemporalUpscalerAdapter(caps, UniquePtr)`가 방식(`Method()`)마다 하나를 가진다(UP2·UP3·UP4가 Open 뒤 등록, Close가 `ReleaseAll` 뒤 놓는다). 등록 때 `QueryCaps(caps)`로 그 방식의 쓸 수 있음(`TemporalUpscalerAvailability` — 등록됨·지원·비율 범위)을 적어 둔다. 오류: null·`Builtin`·알 수 없는 방식·지원하는데 종류가 Temporal 아님 InvalidArgument, 그 방식이 이미 있으면 AlreadyRegistered. 지원 안 함도 등록은 된다(고르기가 `Unsupported`로 알린다). 구현은 `RendererTemporalUpscaler.cpp`(RendererGpu 큰 파일 밖)다.
+3. **고르기**(`Renderer/TemporalUpscalerSelection.h`).
+   - `UsesTemporalUpsampling(post)` = `temporalUpsampling` 또는 방식 ≠ `Builtin`이다. jitter(29.9절 — 균일 Halton·upsampling 표본 수)와 내장 TAA 판(MainUpsampling)이 이것을 쓴다: 어댑터를 골랐다가 내장으로 돌아가도 jitter와 내장 판이 맞는다.
+   - `ResolveTemporalUpscaler(post, availability, fraction) → {method, reason}`: AA가 TemporalAA가 아니거나 `Builtin`이면 `Builtin`(이유 없음), 어댑터 없음 → `NotRegistered`, 지원 안 함 → `Unsupported`, fraction(render 폭 ÷ 출력 폭)이 범위 밖 → `FractionOutOfRange`이고 이유가 있으면 `Builtin`이다.
+   - Warning은 `TemporalUpscalerViewStates`(view마다 지난 프레임 방식과 알린 (방식, 이유))가 정한다: 같은 (방식, 이유)는 한 번, 이유가 사라졌다 다시 생기거나 다른 (방식, 이유)면 다시 한 번이다.
+4. **비율.** `TemporalUpscalerQualityFraction(method, mode) → Result<float>`(render ÷ 출력): `Custom` → InvalidArgument(호출자가 화면 비율을 쓴다), `Builtin`에 `Custom` 아닌 모드 → Unsupported, FSR → 1 ÷ 표 비율(D2), DLSS·XeSS → NotFound(UP3·UP4가 SDK 질의 값을 등록하면 그 값). 호스트는 실패하면 (방식, 모드)마다 Warning 한 번과 화면 비율이고, 성공하면 그 비율로 `ScaleViewRect`(29.8절 규칙)다.
+5. **history.** `TemporalHistoryEntry`에 `method`를 더한다. 다음 프레임에 잇는 조건에 "이번 프레임 고른 방식 = 그 항목 방식"을 더한다(지금의 `temporalAA` 같음 조건 옆). 내장 TAA는 `Builtin` 항목만 history로 읽는다. 어댑터 출력(출력 크기 HDR 장면 색)도 그 방식의 항목으로 export한다 — 이전 장면 색을 읽는 SSR 등은 방식과 무관하게 쓴다(29.9절 MainUpsampling history와 같은 뜻의 텍스처). 그래서 방식이 바뀐 첫 프레임은 이력 버림과 같다.
+6. **어댑터 history 수명.** `TemporalUpscalerViewStates`(장면 버퍼마다 — `BeginFrame` → view마다 `Update` → `EndFrame`)가 view마다 지난 방식을 기억하고: 방식이 바뀌면 이전 어댑터의 `RetireSceneView`, 이번 프레임 view 목록에 없는 view는 지우고 그 어댑터의 `RetireSceneView`(내장 TAA history가 그 프레임에 끊기는 것과 같다), 장면을 놓으면(`ReleaseScene`) 그 장면의 어댑터 view 모두, Close는 모든 어댑터 `ReleaseAll`이다. 한 프레임에 같은 view를 두 번 `Update`하면 InvalidArgument(Error 로그 — 렌더러 view id는 한 장면 안에서 하나다). 마지막 고른 방식은 `RendererGpu::LatestTemporalUpscaler(scene, view)`(시험·진단)다.
+7. **사슬.** `PostChainInputs::temporalAdapter`(고른 어댑터 — null이면 내장)와 `scene`(history 키)이다. 어댑터에는 내장 history(`history`·`historySize`)를 넘기지 않는다. 어댑터면 `UpscaleInputs`(장면 색·깊이·velocity·노출·jitter·이력 버림·view·출력 크기 = 출력 사각형 크기·`deltaTime`)로 `AddPasses`를 부르고 그 출력이 뒤 사슬의 장면 색이다(AfterMotionBlur 합성·tone map은 내장 MainUpsampling과 같은 길). 반투명 전 장면 색 사본(D4)은 첫 소비자 UP2가 caps `needsPreTranslucencyColor`와 함께 더한다.
+8. **시험(UP1).** 단위(`TemporalUpscalerSelectionTests`): 설정 기본값·CVar 범위, `UsesTemporalUpsampling` 표, 고르기 표(AA 셋 × 방식 넷 × 등록 안 됨·지원 안 함·비율 범위 밖·경계 값), 품질 비율(FSR 다섯 — 1, 1/1.5, 1/1.7, 1/2, 1/3, Custom·Builtin 거부, DLSS·XeSS NotFound), view 상태(Warning 한 번·이유 사라짐 뒤 다시·방식 바뀜 놓을 방식·없는 view 지움·같은 방식 유지는 놓지 않음·같은 view 두 번 거부), RendererGpu 등록(가짜 어댑터 — 쓸 수 있음 기록·AlreadyRegistered·null·Builtin 거부·지원 안 함 등록). 어댑터를 실제로 부르는 GPU 경로는 UP2 FSR 장면 run이 확인한다.

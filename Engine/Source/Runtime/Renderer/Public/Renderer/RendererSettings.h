@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <GraphicsTypes/Sampler.h>
+#include <RenderData/PostSettings.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/LightGrid.h>
@@ -41,6 +42,14 @@
 // - render.temporal_aa.upsampling(실행 중 변경, 0·1, 기본 1): 호스트 장면 view의 TAA 방식이다
 //   (29.9절 RS6d2 — UE r.TemporalAA.Upsampling). 1은 MainUpsampling(출력 크기), 0은 Main(render
 //   크기) 뒤 spatial upscale이다. 호스트가 PostSettings::temporalUpsampling에 준다.
+// - render.temporal_upscaler(실행 중 변경, 0–3, 기본 0): 호스트 장면 view의 TemporalAA 자리
+//   업스케일러다(50.5절 UP1 — 0 내장, 1 FSR, 2 DLSS, 3 XeSS, UE plugin r.FidelityFX.FSR3.Enabled·
+//   r.NGX.DLSS.Enable 대응). 쓸 수 없으면 내장 TAA와 Warning 한 번이다. 호스트가
+//   PostSettings::temporalUpscaler에 준다.
+// - render.upscaler_quality(실행 중 변경, 0–5, 기본 0): 외부 업스케일러 품질 모드다(0 Custom —
+//   render.screen_percentage, 1 NativeAA, 2 Quality, 3 Balanced, 4 Performance, 5
+//   UltraPerformance). 호스트가 PostSettings::upscalerQuality에 주고 Custom이 아니면 그 비율로
+//   render 크기를 정한다.
 // - render.post_processing.propagate_alpha(실행 중 변경, 0·1, 기본 0): 장면 색 알파(배경 보임)를
 //   TAA·tone map·FXAA·upscale을 거쳐 출력 알파로 넘긴다(46.4절 HO1 — UE
 //   r.PostProcessing.PropagateAlpha). 0이면 출력 알파는 1이다. 호스트가
@@ -160,6 +169,11 @@ ROCKS_RENDERER_API float ScreenPercentageSetting() noexcept;
 
 // 설정 render.temporal_aa.upsampling 값이다(등록 전이면 기본값 — MainUpsampling).
 ROCKS_RENDERER_API bool TemporalUpsamplingSetting() noexcept;
+
+// 설정 render.temporal_upscaler·render.upscaler_quality 값이다(등록 전이면 기본값 — Builtin·
+// Custom).
+ROCKS_RENDERER_API TemporalUpscalerMethod TemporalUpscalerSetting() noexcept;
+ROCKS_RENDERER_API UpscalerQualityMode UpscalerQualitySetting() noexcept;
 
 // 설정 render.post_processing.propagate_alpha 값이다(등록 전이면 기본값 — 끔, 46.4절 HO1). 호스트가
 // PostSettings::propagateAlpha에 준다.

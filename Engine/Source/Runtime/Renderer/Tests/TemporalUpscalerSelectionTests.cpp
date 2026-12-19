@@ -1,0 +1,402 @@
+#include <Base/InitializerList.h>
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Graphics/DeviceCaps.h>
+#include <Platform/PlatformMath.h>
+#include <RenderData/PostSettings.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/RendererSettings.h>
+#include <Renderer/TemporalUpscalerAdapter.h>
+#include <Renderer/TemporalUpscalerSelection.h>
+#include <Renderer/TemporalUpscalerViewStates.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/Test.h>
+
+// 외부 temporal 업스케일러 공통 기반 시험이다(Docs/Design/Renderer 50.5절 UP1 8): 설정 기본값·
+// CVar 범위, UsesTemporalUpsampling 표, 고르기 표, 품질 모드 비율(FFX 표 — 손 계산), view 상태
+// (Warning 한 번·놓기), RendererGpu 등록.
+using namespace rocks;
+
+namespace temporal_upscaler_selection_tests_file {
+
+namespace {
+
+using render::TemporalUpscalerMethod;
+using render::TemporalUpscalerUnavailableReason;
+using render::UpscalerQualityMode;
+
+constexpr render::ViewId ViewA{SlotHandle{0, 1}};
+constexpr render::ViewId ViewB{SlotHandle{1, 1}};
+
+render::PostSettings TemporalPost(TemporalUpscalerMethod method) noexcept {
+    render::PostSettings post;
+    post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    post.temporalUpscaler = method;
+    return post;
+}
+
+// FSR만 등록·지원하고 비율 [1/3, 1]이다(FFX QueryCaps가 줄 값 모양).
+render::TemporalUpscalerAvailability FsrOnly(bool supported) noexcept {
+    render::TemporalUpscalerAvailability availability;
+    render::TemporalUpscalerAvailabilityEntry& fsr =
+        availability.methods[static_cast<uint32>(TemporalUpscalerMethod::Fsr)];
+    fsr.registered = true;
+    fsr.supported = supported;
+    fsr.minFraction = 1.0f / 3.0f;
+    fsr.maxFraction = 1.0f;
+    return availability;
+}
+
+render::TemporalUpscalerResolution Unavailable(TemporalUpscalerUnavailableReason reason) noexcept {
+    render::TemporalUpscalerResolution resolution;
+    resolution.reason = reason;
+    return resolution;
+}
+
+render::TemporalUpscalerResolution Chosen(TemporalUpscalerMethod method) noexcept {
+    render::TemporalUpscalerResolution resolution;
+    resolution.method = method;
+    return resolution;
+}
+
+// 등록 시험용 어댑터다(그래프 pass는 넣지 않는다).
+class FakeAdapter final : public render::TemporalUpscalerAdapter {
+public:
+    FakeAdapter(TemporalUpscalerMethod method, render::UpscalerCaps caps) noexcept
+        : method_(method), caps_(caps) {
+    }
+
+    render::UpscalerCaps QueryCaps(const graphics::DeviceCaps&) const noexcept override {
+        return caps_;
+    }
+
+    Result<render::UpscalePlan> Configure(const render::UpscaleConfig&) const noexcept override {
+        return Result<render::UpscalePlan>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<render::GraphTexture> AddPasses(render::RenderGraph&, render::PipelineCache&,
+                                           const render::UpscaleInputs&) noexcept override {
+        return Result<render::GraphTexture>::Failure(ErrorCode::Unsupported);
+    }
+
+    void RetireView(render::ViewId) noexcept override {
+    }
+
+    TemporalUpscalerMethod Method() const noexcept override {
+        return method_;
+    }
+
+    void RetireSceneView(render::RenderSceneId, render::ViewId) noexcept override {
+    }
+
+    void ReleaseAll() noexcept override {
+    }
+
+private:
+    TemporalUpscalerMethod method_;
+    render::UpscalerCaps caps_;
+};
+
+Result<UniquePtr<render::TemporalUpscalerAdapter>>
+MakeFake(Allocator& allocator, TemporalUpscalerMethod method, bool supported) noexcept {
+    render::UpscalerCaps caps;
+    caps.supported = supported;
+    caps.kind = render::UpscalerKind::Temporal;
+    caps.minFraction = 0.5f;
+    caps.maxFraction = 1.0f;
+    auto made = UniquePtr<FakeAdapter>::TryMake(allocator, method, caps);
+    if (!made) {
+        return Result<UniquePtr<render::TemporalUpscalerAdapter>>::Failure(made.Error());
+    }
+
+    return Result<UniquePtr<render::TemporalUpscalerAdapter>>::Success(
+        UniquePtr<render::TemporalUpscalerAdapter>(Move(made.Value())));
+}
+
+} // namespace
+
+// 기본은 내장·Custom이고 CVar 두 개가 0–3·0–5를 받는다.
+TEST(TemporalUpscaler_SettingsDefaultsAndRanges) {
+    const render::PostSettings post;
+    CHECK(post.temporalUpscaler == TemporalUpscalerMethod::Builtin);
+    CHECK(post.upscalerQuality == UpscalerQualityMode::Custom);
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::TemporalUpscalerSetting() == TemporalUpscalerMethod::Builtin);
+        CHECK(render::UpscalerQualitySetting() == UpscalerQualityMode::Custom);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.temporal_upscaler", "3"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.upscaler_quality", "5"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::TemporalUpscalerSetting() == TemporalUpscalerMethod::XeSS);
+        CHECK(render::UpscalerQualitySetting() == UpscalerQualityMode::UltraPerformance);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.temporal_upscaler",
+                                 "4"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.temporal_upscaler",
+                                 "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.upscaler_quality",
+                                 "6"));
+}
+
+// upsampling 판: temporalUpsampling이거나 외부 방식이다(내장으로 돌아가도 jitter와 판이 맞는다).
+TEST(TemporalUpscaler_UsesTemporalUpsampling) {
+    render::PostSettings post;
+    post.temporalUpsampling = true;
+    CHECK(render::UsesTemporalUpsampling(post));
+    post.temporalUpsampling = false;
+    CHECK(!render::UsesTemporalUpsampling(post));
+    for (TemporalUpscalerMethod method : {TemporalUpscalerMethod::Fsr, TemporalUpscalerMethod::Dlss,
+                                          TemporalUpscalerMethod::XeSS}) {
+        post.temporalUpscaler = method;
+        CHECK(render::UsesTemporalUpsampling(post));
+    }
+}
+
+// 고르기 표: AA 셋 × 방식 넷 × 등록 안 됨·지원 안 함·비율 범위 밖·경계 값.
+TEST(TemporalUpscaler_ResolveTable) {
+    const render::TemporalUpscalerAvailability fsr = FsrOnly(true);
+    const TemporalUpscalerMethod methods[] = {
+        TemporalUpscalerMethod::Builtin, TemporalUpscalerMethod::Fsr, TemporalUpscalerMethod::Dlss,
+        TemporalUpscalerMethod::XeSS};
+    // TemporalAA가 아니면 무엇을 골라도 내장·이유 없음이다.
+    for (render::AntiAliasingMethod aa :
+         {render::AntiAliasingMethod::None, render::AntiAliasingMethod::Fxaa}) {
+        for (TemporalUpscalerMethod method : methods) {
+            render::PostSettings post = TemporalPost(method);
+            post.antiAliasing = aa;
+            const auto resolved = render::ResolveTemporalUpscaler(post, fsr, 0.5f);
+            CHECK(resolved.method == TemporalUpscalerMethod::Builtin);
+            CHECK(resolved.reason == TemporalUpscalerUnavailableReason::None);
+        }
+    }
+
+    // TemporalAA: 내장은 이유 없음, FSR은 등록·지원이라 FSR, DLSS·XeSS는 등록 안 됨.
+    CHECK(render::ResolveTemporalUpscaler(TemporalPost(TemporalUpscalerMethod::Builtin), fsr, 0.5f)
+              .reason == TemporalUpscalerUnavailableReason::None);
+    CHECK(render::ResolveTemporalUpscaler(TemporalPost(TemporalUpscalerMethod::Fsr), fsr, 0.5f)
+              .method == TemporalUpscalerMethod::Fsr);
+    for (TemporalUpscalerMethod method :
+         {TemporalUpscalerMethod::Dlss, TemporalUpscalerMethod::XeSS}) {
+        const auto resolved = render::ResolveTemporalUpscaler(TemporalPost(method), fsr, 0.5f);
+        CHECK(resolved.method == TemporalUpscalerMethod::Builtin);
+        CHECK(resolved.reason == TemporalUpscalerUnavailableReason::NotRegistered);
+    }
+
+    // 알 수 없는 방식 값은 등록 안 됨이다.
+    const auto unknown = render::ResolveTemporalUpscaler(
+        TemporalPost(static_cast<TemporalUpscalerMethod>(9)), fsr, 0.5f);
+    CHECK(unknown.method == TemporalUpscalerMethod::Builtin);
+    CHECK(unknown.reason == TemporalUpscalerUnavailableReason::NotRegistered);
+    // 지원 안 함.
+    const auto unsupported = render::ResolveTemporalUpscaler(
+        TemporalPost(TemporalUpscalerMethod::Fsr), FsrOnly(false), 0.5f);
+    CHECK(unsupported.method == TemporalUpscalerMethod::Builtin);
+    CHECK(unsupported.reason == TemporalUpscalerUnavailableReason::Unsupported);
+    // 경계 값은 받고(1/3, 1) 넘으면 범위 밖이다(NaN 포함).
+    const render::PostSettings fsrPost = TemporalPost(TemporalUpscalerMethod::Fsr);
+    CHECK(render::ResolveTemporalUpscaler(fsrPost, fsr, 1.0f / 3.0f).method ==
+          TemporalUpscalerMethod::Fsr);
+    CHECK(render::ResolveTemporalUpscaler(fsrPost, fsr, 1.0f).method ==
+          TemporalUpscalerMethod::Fsr);
+    const float nan = platform::PlatformMath::QuietNaN<float>();
+    for (float fraction : {0.3f, 1.01f, nan}) {
+        const auto resolved = render::ResolveTemporalUpscaler(fsrPost, fsr, fraction);
+        CHECK(resolved.method == TemporalUpscalerMethod::Builtin);
+        CHECK(resolved.reason == TemporalUpscalerUnavailableReason::FractionOutOfRange);
+    }
+}
+
+// 품질 모드 비율: FSR 1, 1/1.5, 1/1.7, 1/2, 1/3. Custom·Builtin 거부, DLSS·XeSS는 SDK 질의 전.
+TEST(TemporalUpscaler_QualityFraction) {
+    const struct {
+        UpscalerQualityMode mode;
+        float fraction;
+    } fsr[] = {{UpscalerQualityMode::NativeAA, 1.0f},
+               {UpscalerQualityMode::Quality, 1.0f / 1.5f},
+               {UpscalerQualityMode::Balanced, 1.0f / 1.7f},
+               {UpscalerQualityMode::Performance, 0.5f},
+               {UpscalerQualityMode::UltraPerformance, 1.0f / 3.0f}};
+    for (const auto& row : fsr) {
+        auto fraction =
+            render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Fsr, row.mode);
+        REQUIRE(fraction);
+        CHECK(fraction.Value() == row.fraction);
+    }
+
+    CHECK(render::FsrUpscaleRatio(UpscalerQualityMode::Balanced) == 1.7f);
+    CHECK(render::FsrUpscaleRatio(UpscalerQualityMode::Custom) == 0.0f);
+    CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Fsr,
+                                                  UpscalerQualityMode::Custom)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Builtin,
+                                                  UpscalerQualityMode::Quality)
+              .Error() == ErrorCode::Unsupported);
+    CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Dlss,
+                                                  UpscalerQualityMode::Quality)
+              .Error() == ErrorCode::NotFound);
+    CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::XeSS,
+                                                  UpscalerQualityMode::Performance)
+              .Error() == ErrorCode::NotFound);
+    CHECK(render::TemporalUpscalerQualityFraction(static_cast<TemporalUpscalerMethod>(7),
+                                                  UpscalerQualityMode::Quality)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Fsr,
+                                                  static_cast<UpscalerQualityMode>(6))
+              .Error() == ErrorCode::InvalidArgument);
+}
+
+// view 상태: 같은 (방식, 이유)는 한 번, 이유가 사라졌다 다시 생기면 또 한 번, 다른 이유면 다시.
+TEST(TemporalUpscaler_ViewStatesWarnOnce) {
+    SystemAllocator allocator;
+    render::TemporalUpscalerViewStates states(allocator);
+    Array<render::TemporalUpscalerViewRetire> retired(allocator);
+    const auto notRegistered = Unavailable(TemporalUpscalerUnavailableReason::NotRegistered);
+    const bool expected[] = {true, false, false};
+    for (bool warn : expected) {
+        states.BeginFrame();
+        auto update = states.Update(ViewA, TemporalUpscalerMethod::Dlss, notRegistered);
+        REQUIRE(update);
+        CHECK(update.Value().warn == warn);
+        CHECK(!update.Value().retire);
+        REQUIRE(states.EndFrame(retired));
+        CHECK(retired.IsEmpty());
+    }
+
+    // 다른 방식의 같은 이유는 새 알림이다.
+    states.BeginFrame();
+    CHECK(states.Update(ViewA, TemporalUpscalerMethod::XeSS, notRegistered).Value().warn);
+    // 이유가 사라졌다가(내장 고름) 다시 생기면 또 한 번이다.
+    states.BeginFrame();
+    CHECK(!states
+               .Update(ViewA, TemporalUpscalerMethod::Builtin,
+                       Chosen(TemporalUpscalerMethod::Builtin))
+               .Value()
+               .warn);
+    states.BeginFrame();
+    CHECK(states.Update(ViewA, TemporalUpscalerMethod::XeSS, notRegistered).Value().warn);
+    // 같은 방식의 다른 이유도 새 알림이다.
+    states.BeginFrame();
+    CHECK(states
+              .Update(ViewA, TemporalUpscalerMethod::XeSS,
+                      Unavailable(TemporalUpscalerUnavailableReason::Unsupported))
+              .Value()
+              .warn);
+    // 한 프레임에 같은 view 두 번은 InvalidArgument다.
+    CHECK(states.Update(ViewA, TemporalUpscalerMethod::XeSS, notRegistered).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
+// view 상태: 방식이 바뀌면 이전 어댑터를 놓고, 같은 방식 유지·내장 → 어댑터는 놓지 않으며, 없는
+// view는 지우고 어댑터였으면 놓는다.
+TEST(TemporalUpscaler_ViewStatesRetire) {
+    SystemAllocator allocator;
+    render::TemporalUpscalerViewStates states(allocator);
+    Array<render::TemporalUpscalerViewRetire> retired(allocator);
+    const auto fsr = Chosen(TemporalUpscalerMethod::Fsr);
+    const auto dlss = Chosen(TemporalUpscalerMethod::Dlss);
+    const auto builtin = Chosen(TemporalUpscalerMethod::Builtin);
+
+    states.BeginFrame();
+    CHECK(!states.Update(ViewA, TemporalUpscalerMethod::Fsr, fsr).Value().retire);
+    CHECK(!states.Update(ViewB, TemporalUpscalerMethod::Builtin, builtin).Value().retire);
+    REQUIRE(states.EndFrame(retired));
+    CHECK(retired.IsEmpty());
+    CHECK(states.MethodOf(ViewA) == TemporalUpscalerMethod::Fsr);
+    CHECK(states.MethodOf(ViewB) == TemporalUpscalerMethod::Builtin);
+
+    // 같은 방식 유지는 놓지 않는다.
+    states.BeginFrame();
+    CHECK(!states.Update(ViewA, TemporalUpscalerMethod::Fsr, fsr).Value().retire);
+    // 내장 → 어댑터는 놓을 것이 없다.
+    CHECK(!states.Update(ViewB, TemporalUpscalerMethod::Dlss, dlss).Value().retire);
+    REQUIRE(states.EndFrame(retired));
+
+    // FSR → DLSS는 FSR을 놓고, 내장으로 돌아가면(쓸 수 없음) DLSS를 놓는다.
+    states.BeginFrame();
+    auto changed = states.Update(ViewA, TemporalUpscalerMethod::Dlss, dlss);
+    CHECK(changed.Value().retire && changed.Value().retireMethod == TemporalUpscalerMethod::Fsr);
+    auto fellBack = states.Update(ViewB, TemporalUpscalerMethod::Dlss,
+                                  Unavailable(TemporalUpscalerUnavailableReason::Unsupported));
+    CHECK(fellBack.Value().retire && fellBack.Value().retireMethod == TemporalUpscalerMethod::Dlss);
+    CHECK(fellBack.Value().warn);
+    REQUIRE(states.EndFrame(retired));
+    CHECK(retired.IsEmpty());
+
+    // B만 오면 A(DLSS)는 지워지고 놓을 목록에 든다. B(내장)는 다음 프레임에 빠져도 목록에 없다.
+    states.BeginFrame();
+    (void)states.Update(ViewB, TemporalUpscalerMethod::Builtin, builtin);
+    REQUIRE(states.EndFrame(retired));
+    REQUIRE(retired.Size() == 1);
+    CHECK(retired[0].view == ViewA && retired[0].method == TemporalUpscalerMethod::Dlss);
+    CHECK(states.ViewCount() == 1);
+    CHECK(states.MethodOf(ViewA) == TemporalUpscalerMethod::Builtin);
+    states.BeginFrame();
+    REQUIRE(states.EndFrame(retired));
+    CHECK(retired.IsEmpty());
+    CHECK(states.ViewCount() == 0);
+}
+
+// RendererGpu 등록: 쓸 수 있음을 적고, 같은 방식 둘·null·Builtin은 거부한다.
+TEST(TemporalUpscaler_RendererGpuRegistration) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    render::RendererGpu gpu(allocator, renderer, render::RendererGpuDesc{});
+    const graphics::DeviceCaps caps{};
+    const auto& before = gpu.TemporalUpscalerAvailabilityInfo()
+                             .methods[static_cast<uint32>(TemporalUpscalerMethod::Fsr)];
+    CHECK(!before.registered);
+
+    auto fsr = MakeFake(allocator, TemporalUpscalerMethod::Fsr, true);
+    REQUIRE(fsr);
+    REQUIRE(gpu.SetTemporalUpscalerAdapter(caps, Move(fsr.Value())));
+    const auto& entry = gpu.TemporalUpscalerAvailabilityInfo()
+                            .methods[static_cast<uint32>(TemporalUpscalerMethod::Fsr)];
+    CHECK(entry.registered && entry.supported);
+    CHECK(entry.minFraction == 0.5f && entry.maxFraction == 1.0f);
+
+    auto again = MakeFake(allocator, TemporalUpscalerMethod::Fsr, true);
+    REQUIRE(again);
+    CHECK(gpu.SetTemporalUpscalerAdapter(caps, Move(again.Value())).Error() ==
+          ErrorCode::AlreadyRegistered);
+    auto builtin = MakeFake(allocator, TemporalUpscalerMethod::Builtin, true);
+    REQUIRE(builtin);
+    CHECK(gpu.SetTemporalUpscalerAdapter(caps, Move(builtin.Value())).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(gpu.SetTemporalUpscalerAdapter(caps, UniquePtr<render::TemporalUpscalerAdapter>{})
+              .Error() == ErrorCode::InvalidArgument);
+
+    // 지원 안 함도 등록은 된다(고르기가 Unsupported로 알린다).
+    auto dlss = MakeFake(allocator, TemporalUpscalerMethod::Dlss, false);
+    REQUIRE(dlss);
+    REQUIRE(gpu.SetTemporalUpscalerAdapter(caps, Move(dlss.Value())));
+    const auto& dlssEntry = gpu.TemporalUpscalerAvailabilityInfo()
+                                .methods[static_cast<uint32>(TemporalUpscalerMethod::Dlss)];
+    CHECK(dlssEntry.registered && !dlssEntry.supported);
+    CHECK(gpu.LatestTemporalUpscaler(render::RenderSceneId{1, 1, 0}, ViewA) ==
+          TemporalUpscalerMethod::Builtin);
+}
+
+} // namespace temporal_upscaler_selection_tests_file

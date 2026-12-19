@@ -92,6 +92,9 @@ struct UpscaleInputs {
     graphics::ClearColor clear{0.0f, 0.0f, 0.0f, 1.0f};
     // temporal 입력이다: view, 투영 jitter(픽셀), 프레임 간격(초), 이력 버림.
     ViewId view{};
+    // view가 속한 장면이다(외부 어댑터의 history 키는 (scene, view) — 50.5절 UP1, 내장은 읽지
+    // 않는다).
+    RenderSceneId scene{};
     Vec2 jitter;
     float deltaTime = 0.0f;
     bool resetHistory = false;

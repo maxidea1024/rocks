@@ -9,6 +9,7 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderData/PostSettings.h>
+#include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/Upscaler.h>
 
@@ -108,6 +109,8 @@ struct PostTemporalInputs {
 };
 
 // view 하나의 사슬 입력이다(그래프 자원은 같은 그래프의 것).
+class TemporalUpscalerAdapter;
+
 struct PostChainInputs {
     GraphTexture sceneColor;
     // SceneColor 텍스처 폭·높이(bloom 축소의 UV)다.
@@ -142,6 +145,12 @@ struct PostChainInputs {
     bool alphaInvert = false;
     graphics::ClearColor clear{0.0f, 0.0f, 0.0f, 1.0f};
     PostTemporalInputs temporal;
+    // TemporalAA 자리의 외부 어댑터다(50.5절 UP1 — null이면 내장 TAA). 어댑터면 history·
+    // historySize·historyPreExposure·clipToPrevClip은 읽지 않고 그 AddPasses 출력(출력 크기 HDR
+    // 장면 색, 원점 사각형)이 뒤 사슬의 장면 색과 outputs.temporalHistory다. scene은 그 history
+    // 키다.
+    TemporalUpscalerAdapter* temporalAdapter = nullptr;
+    RenderSceneId scene{};
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
     // null이면 없음이다. TAA view만 받는다(TAA 뒤 새 텍스처에 합성 — history는 그대로). TAA가 아닌
     // view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다). MainUpsampling·원점 아닌
