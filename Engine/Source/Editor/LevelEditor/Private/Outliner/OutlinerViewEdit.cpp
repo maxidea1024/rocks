@@ -4,7 +4,9 @@
 #include "OutlinerMenus.h"
 #include "OutlinerRow.h"
 #include "OutlinerViewWarnings.h"
+#include "../LevelEditorTryoutKeys.h"
 #include "../Selection/LevelEditorCommands.h"
+#include "../Viewport/LevelViewportTracker.h"
 
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -14,7 +16,6 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
-#include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Application/Application.h>
@@ -512,19 +513,7 @@ bool OutlinerView::CanApplySelection(LevelSelectionKind kind) const noexcept {
 }
 
 bool OutlinerView::YieldsToTryout(const ui::KeyChord& chord) const noexcept {
-    if (menuContext_.tryout == nullptr || !menuContext_.tryout->IsTryoutInProgress() ||
-        shellCommands_ == nullptr) {
-        return false;
-    }
-
-    const ui::CommandSet* play = shellCommands_->FindSet(PlayWorldCommandSetName);
-    if (play == nullptr) {
-        return false;
-    }
-
-    const Optional<ui::CommandChordMatch> match =
-        shellCommands_->Bindings().FindByChord(chord, *play);
-    return match.HasValue() && match.Value().set == play;
+    return LevelEditorYieldsToTryout(menuContext_.tryout, shellCommands_, chord);
 }
 
 void OutlinerView::ApplySelection(LevelSelectionKind kind) noexcept {
@@ -653,11 +642,14 @@ void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder&
 ui::KeyReply OutlinerView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // 범위 목록에 묻는다 — 바인딩이 키를 정하고, 켜지지 않은 명령은 키를 위로 넘긴다(UE
     // SSceneOutliner::OnKeyDown ProcessCommandBindings, 26장 STD88). Tryout 중 Tryout 키는 레벨
-    // 목록이 보지 않는다(창 목록이 받는다 — Escape는 Stop, 36장 36.3절 18).
+    // 목록이 보지 않는다(창 목록이 받는다 — Escape는 Stop, 36장 36.3절 18). 둘 다 받지 않은 키
+    // 가운데 선택에 쓰는 viewport 키(F·W·E·R·Space·Ctrl+`)는 지금 viewport가 받는다(37장 37.17절
+    // STD276 — 초점은 Outliner에 남는다).
     if (key.input.type == input::InputEventType::KeyDown &&
         ((commands_ && commands_->Process(key.chord, key.input.repeat)) ||
          (levelCommands_ && !YieldsToTryout(key.chord) &&
-          levelCommands_->Process(key.chord, key.input.repeat)))) {
+          levelCommands_->Process(key.chord, key.input.repeat)) ||
+         (viewports_ != nullptr && viewports_->ProcessForwardedKey(key.chord, key.input.repeat)))) {
         return ui::KeyReply::Handled();
     }
 

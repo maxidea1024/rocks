@@ -10,7 +10,10 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
 #include <Meta/EditorMetadata.h>
+#include <Object/EditCondition.h>
+#include <Object/EditOptions.h>
 #include <Object/InstancedStruct.h>
+#include <Object/PathTarget.h>
 #include <Object/TypeRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
@@ -255,6 +258,45 @@ Result<void> InspectorSource::StructChoices(uint64 key,
 Result<void> InspectorSource::ClassChoices(uint64 key,
                                            Array<InspectorTypeChoice>& out) const noexcept {
     return TypeChoices(key, ValueKind::ClassReference, out);
+}
+
+bool InspectorSource::HasValueOptions(const InspectorNode& node) noexcept {
+    const bool textValue =
+        node.value.kind == ValueKind::Utf8String || node.value.kind == ValueKind::Name;
+    return node.kind == InspectorNodeKind::Value && textValue && node.field != nullptr &&
+           node.field->editor != nullptr && node.field->editor->options != Guid{};
+}
+
+Result<void> InspectorSource::ValueOptions(uint64 key, Array<String>& out) const noexcept {
+    out.Clear();
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!HasValueOptions(*node)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 멤버 함수는 필드 주인(필드 단계를 뗀 경로)에서, static 함수는 대상 없이 부른다.
+    const Span<const ObjectHandle> targets = TargetsOf(*node);
+    const PropertyPath ownerPath = OwnerPathOf(*node);
+    Array<EditConditionOwner> owners(allocator_);
+    if (auto reserved = owners.TryReserve(targets.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const ObjectHandle target : targets) {
+        (void)owners.TryPushBack(EditConditionOwner{PathTarget(target), ownerPath});
+    }
+
+    ObjectRegistry& registry = Registry();
+    const EditConditionTarget target{.registry = &registry,
+                                     .access = &Access(),
+                                     .types = &registry.Types(),
+                                     .allocator = &allocator_,
+                                     .owners = owners.View()};
+    return CallEditOptions(target, *node->field->editor, out);
 }
 
 Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,

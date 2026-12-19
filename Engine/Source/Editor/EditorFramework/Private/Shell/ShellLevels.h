@@ -220,6 +220,11 @@ private:
     void HandlePromptClosed(int32 result) noexcept;
     // 오류 대화상자를 띄운다(띄우지 못하면 Warning — 원인은 호출자가 이미 Error로 남겼다).
     void ShowError(const Text& message) noexcept;
+    // 세션으로 레벨을 연다(OpenLevel·OpenLevelQuiet 공용 — MaterialEditor 5.7절 ME1b4 세부 7).
+    // 쓸 수 없는 콘텐츠(`/Engine`) 레벨은 패키지를 먼저 열어 읽기 전용으로 표시한 뒤 열고(레벨
+    // 열림 알림을 받는 패널이 읽기 전용을 본다) Info를 남긴다. 이 호출이 연 패키지는 실패하면
+    // 닫는다. 오류: 패키지 열기·표시·세션 Open의 오류.
+    Result<void> OpenSession(AssetId id, AssetDiagnostic* failure) noexcept;
     // 지금 창 제목이다.
     Result<void> BuildTitle(String& out) const noexcept;
     // Undo·Redo 공용 실행이다.

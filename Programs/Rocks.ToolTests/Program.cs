@@ -137,13 +137,14 @@ internal static class Program
 
                     return writeTables || !tablesChanged ? 0 : 1;
                 case "cldr-tables":
-                    // CLDR 원본에서 Localization의 언어 태그 표(CldrTables.OutputPath)와 언어 규칙 표(CldrTables.RulesOutputPath)를
-                    // 다시 만든다(기본은 차이만 보고, --write면 고친다).
+                    // CLDR 원본에서 Localization의 언어 태그 표(CldrTables.OutputPath)·언어 규칙 표(CldrTables.RulesOutputPath)와
+                    // TextCatalog의 언어 이름 표(CldrTables.NamesOutputPath)를 다시 만든다(기본은 차이만 보고, --write면 고친다).
                     bool writeCldr = options.Write;
                     bool cldrChanged = CldrTables.Run(root, writeCldr);
                     if (cldrChanged)
                     {
-                        Console.WriteLine((writeCldr ? "updated " : "stale ") + CldrTables.OutputPath + " / " + CldrTables.RulesOutputPath + " / " + CldrTables.RuleExamplesOutputPath);
+                        Console.WriteLine((writeCldr ? "updated " : "stale ") + CldrTables.OutputPath + " / " + CldrTables.RulesOutputPath + " / " +
+                            CldrTables.RuleExamplesOutputPath + " / " + CldrTables.NamesOutputPath);
                     }
 
                     return writeCldr || !cldrChanged ? 0 : 1;

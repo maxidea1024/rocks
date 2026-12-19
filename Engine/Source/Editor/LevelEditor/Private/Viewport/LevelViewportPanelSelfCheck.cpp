@@ -1,0 +1,130 @@
+#include "../LevelEditorLog.h"
+#include "LevelViewportPanel.h"
+#include "LevelViewportToolbar.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorFramework/Menus/MenuOutlineItem.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Menus/ShellMenuToolBar.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorViewport/EditorViewportCommands.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Text/TextLabel.h>
+
+// 레벨 viewport 패널 셸 self-check다(Docs/Design/RocksStrata 37.12절 10): 툴바 묶음 순서, 보기
+// 종류·보기 모드 명령 실행 → 요소 값(되돌림), Realtime 토글(버려도 되는 프로젝트만), Grid 토글·
+// 격자 선, 안내 글, 화면 캡처.
+namespace rocks::editor {
+
+namespace {
+
+// self-check 화면 캡처 파일 이름이다(셸 self-test 출력 폴더).
+constexpr StringView LevelViewportCaptureFileName = "LevelViewport.ppm";
+// 툴바 묶음 수다(Left·Right — 37.12절 6).
+constexpr usize LevelViewportToolbarSections = 2;
+
+} // namespace
+
+bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogLevelEditor, "Shell self-test check failed: {What}", what);
+            passed = false;
+        }
+    };
+
+    // 툴바: 셸 안이면 메뉴 등록부가 있다 — 묶음은 Left, Right 순서다(37.12절 6).
+    expect(args_.menus != nullptr, "the level viewport has the shell menu registry");
+    if (args_.menus != nullptr) {
+        expect(toolBar_ && toolBar_->Current() != nullptr, "the level viewport tool bar is built");
+        Array<MenuOutlineItem> outline(allocator_);
+        const bool outlined = args_.menus->Outline(LevelViewportToolbarMenuName, outline).IsOk();
+        expect(outlined, "the level viewport tool bar menu is registered");
+        if (outlined) {
+            StringView sections[LevelViewportToolbarSections] = {};
+            usize count = 0;
+            for (const MenuOutlineItem& item : outline) {
+                if (item.kind == MenuOutlineKind::Section && count < LevelViewportToolbarSections) {
+                    sections[count] = item.name;
+                    ++count;
+                }
+            }
+
+            expect(count == LevelViewportToolbarSections &&
+                       sections[0] == LevelViewportToolbarLeftSection &&
+                       sections[1] == LevelViewportToolbarRightSection,
+                   "the level viewport tool bar sections are Left then Right");
+        }
+    }
+
+    // 명령: 셋 "EditorViewport"로 지은 목록이 보기 종류·보기 모드를 바꾼다(되돌린다).
+    expect(commands_ != nullptr, "the level viewport binds the EditorViewport command set");
+    if (commands_) {
+        const EditorViewportType type = viewport_->ViewportType();
+        for (const EditorViewportTypeCommand& command : EditorViewportTypeCommands) {
+            expect(commands_->Execute(command.id) && viewport_->ViewportType() == command.type &&
+                       commands_->IsChecked(command.id),
+                   "a viewport type command switches the viewport type");
+        }
+
+        viewport_->SetViewportType(type);
+        const render::RenderViewMode mode = viewport_->ViewMode();
+        for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
+            expect(commands_->Execute(command.id) && viewport_->ViewMode() == command.mode &&
+                       commands_->IsChecked(command.id),
+                   "a view mode command switches the view mode");
+        }
+
+        expect(viewport_->SetViewMode(mode).IsOk(), "the view mode is restored");
+        // Realtime 토글은 사용자 설정에 쓴다 — 버려도 되는 프로젝트에서만 본다.
+        if (context.scratchProject) {
+            const bool realtime = viewport_->IsRealtime();
+            expect(commands_->Execute(EditorViewportToggleRealtimeCommand) &&
+                       viewport_->IsRealtime() != realtime,
+                   "the Realtime command toggles realtime");
+            expect(commands_->Execute(EditorViewportToggleRealtimeCommand) &&
+                       viewport_->IsRealtime() == realtime,
+                   "the Realtime command toggles realtime back");
+        } else {
+            Log::Info(LogLevelEditor,
+                      "The level viewport Realtime check is skipped (it writes user settings and "
+                      "this is not a scratch project)");
+        }
+
+        // Grid는 저장하지 않으므로 늘 본다(37.14절 5).
+        const bool grid = viewport_->IsGridVisible();
+        expect(commands_->Execute(EditorViewportToggleGridCommand) &&
+                   viewport_->IsGridVisible() != grid,
+               "the Grid command toggles the grid");
+        expect(commands_->Execute(EditorViewportToggleGridCommand) &&
+                   viewport_->IsGridVisible() == grid,
+               "the Grid command toggles the grid back");
+    }
+
+    // 격자: 보이고 크기가 있으면 장면 프레임에 실을 선이 있다(37.14절 2 — 지금 카메라로 짓는다).
+    if (viewport_->IsGridVisible() && viewport_->PixelSize().x > 0 &&
+        viewport_->PixelSize().y > 0) {
+        SceneViewElements elements(allocator_);
+        expect(DrawSceneViewElements(render::ViewDesc{}, elements).IsOk() && !elements.IsEmpty(),
+               "the level viewport grid has lines");
+    }
+
+    // 안내 글: 레벨이 없거나 장면 연결이 없으면 보인다(37.12절 5).
+    const bool hinted =
+        !session_.IsOpen() || args_.scenes == nullptr || !args_.scenes->IsSceneConnected();
+    expect(hinted == (hintShown_ != nullptr) &&
+               hinted == (hint_->GetVisibility() != ui::Visibility::Collapsed),
+           "the level viewport hint matches the level and scene connection");
+    if (context.capture.IsBound()) {
+        expect(context.capture.Execute(LevelViewportCaptureFileName),
+               "the level viewport is captured");
+    }
+
+    return passed;
+}
+
+} // namespace rocks::editor

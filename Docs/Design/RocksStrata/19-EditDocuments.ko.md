@@ -119,7 +119,7 @@ protected:
 **`AssetDocument`**(`AssetEditing/AssetDocument.h`) — 열린 에셋 패키지 하나의 문서다(UE 에셋 편집기 하나).
 - `Contains(object)`: 살아 있고 `GetOutermost`가 이 패키지다.
 - `TargetScope`: `Archetype`이다(에셋 객체는 배치 인스턴스가 아니다 — EditorMetadata 7.3 (a)).
-- 읽기 전용: `EditorPackageInfo::readOnly`를 문서 읽기 전용에 잇는다(명령 `ReadOnly` 거부 — 18.6절 1단계). `EditDocument::IsReadOnly`를 가상으로 두고 에셋 문서는 패키지 상태를 매번 본다(연 뒤 `MarkReadOnly` 포함).
+- 읽기 전용: `EditorPackageInfo::readOnly`를 문서 읽기 전용에 잇는다(명령 `ReadOnly` 거부 — 18.6절 1단계). `EditDocument::IsReadOnly`를 가상으로 두고 에셋 문서는 패키지 상태를 매번 본다(연 뒤 `MarkReadOnly` 포함). 쓸 수 없는 콘텐츠(`/Engine`)의 쓰기 보호(`EditorPackageInfo::writeProtected` — MaterialEditor 5.7절 ME1b4 세부 1, 저장만 거부)도 문서 읽기 전용이다. 편집기 집합은 `/Engine` 패키지를 어느 길로 열든 쓰기 보호로 연다(`protectEngineContent` — MaterialEditor 5.7절 ME1b4 세부 8).
 - 레벨 패키지(대표 에셋이 `LevelAsset`)는 열지 않는다(`InvalidArgument` — World 문서로만 연다. 한 패키지의 dirty를 기록부 둘이 다루지 않게).
 - 열린 패키지만 문서로 연다(집합에 없으면 `NotFound` — 패키지 열기는 집합·서비스의 일이다).
 - undo 장벽은 걸지 않는다(STD28). 모달 편집기가 원하면 `History().PushUndoBarrier()`를 직접 쓴다.

@@ -1970,4 +1970,73 @@ TEST(WorldEdit_CommonFieldsDeferEffectsAndMatchRuntimeApis) {
     REQUIRE(world.Shutdown());
 }
 
+// Rocks Strata 37.14절 4b STD232: Tick하지 않는 편집 World(Initialize만 함)는 UpdateEditorFrame
+// 한 번으로 미룬 편집 효과를 끝낸다. 남은 일 판정이 참에서 거짓이 되고, Created World는 거부한다.
+TEST(WorldEdit_UpdateEditorFrameFlushesWithoutTick) {
+    ResetEvents();
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    auto early = world.UpdateEditorFrame(0.0);
+    REQUIRE(!early);
+    CHECK(early.Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<LoggingActor>();
+    REQUIRE(actor);
+    auto scene = world.AddComponent<VisibilityScene>(actor.Value());
+    REQUIRE(scene);
+    REQUIRE(world.UpdateEditorFrame(0.0));
+    ResetEvents();
+    CHECK(!world.HasPendingFrameUpdates());
+
+    auto sceneType = fixture.types.Acquire(ObjectTypeIdOf<SceneComponent>());
+    REQUIRE(sceneType);
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(sceneType.Value(), StringView("visible"), path));
+    FieldValue hidden(fixture.allocator);
+    hidden.kind = ValueKind::Bool;
+    hidden.boolean = false;
+    const ObjectHandle scenes[] = {scene.Value()};
+    auto edited = EditField(world.Objects(), world.Access(), scenes, path.View(), hidden,
+                            EditChangeKind::Committed, EditOrigin::User);
+    REQUIRE(edited);
+    CHECK(edited.Value().written == 1);
+    CHECK(CountEvent("s.visibility") == 0);
+    CHECK(world.HasPendingFrameUpdates());
+
+    REQUIRE(world.UpdateEditorFrame(0.0));
+    CHECK(CountEvent("s.visibility") == 1);
+    CHECK(world.DeferredEditEffectCount() == 0);
+    CHECK(!world.HasPendingFrameUpdates());
+    // 할 일이 없으면 다시 불러도 아무것도 하지 않는다.
+    REQUIRE(world.UpdateEditorFrame(0.0));
+    CHECK(CountEvent("s.visibility") == 1);
+    REQUIRE(world.Shutdown());
+}
+
+// Rocks Strata 37.18절 STD278: 편집 World의 프레임 갱신은 시계만 진행한다(UE LEVELTICK_TimeOnly).
+// LastStep이 그 프레임 delta가 되고 Tick 함수는 불리지 않는다. 음수 delta는 시계를 그대로 둔다.
+TEST(WorldEdit_UpdateEditorFrameAdvancesClockWithoutTicks) {
+    ResetEvents();
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.SpawnActor<LoggingActor>());
+    constexpr double FrameSeconds = 0.125;
+    REQUIRE(world.UpdateEditorFrame(FrameSeconds));
+    REQUIRE(world.UpdateEditorFrame(FrameSeconds));
+    CHECK(world.Clock().UnscaledTimeSeconds() == FrameSeconds * 2.0);
+    CHECK(world.LastStep().unscaledDeltaSeconds == FrameSeconds);
+    CHECK(CountEvent("a.tick") == 0);
+
+    auto negative = world.UpdateEditorFrame(-1.0);
+    REQUIRE(!negative);
+    CHECK(negative.Error() == ErrorCode::InvalidArgument);
+    CHECK(world.Clock().UnscaledTimeSeconds() == FrameSeconds * 2.0);
+    CHECK(world.LastStep().unscaledDeltaSeconds == FrameSeconds);
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace world_tests_file

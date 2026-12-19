@@ -189,11 +189,13 @@ internal sealed class FieldModel
 
     // FieldFlags 비트: Transient 1, ReadOnly 2, EditorOnly 4, Required 8, DuplicateTransient 16, NonTryoutDuplicateTransient 32, SaveGame 64,
     // TextExportTransient 128(리플렉션 B9h1), TextMapMergeByKey 256(AssetSystem 10.3.1절), Notify 512(ChangeNotification CN-D1),
-    // LazyLoad 1024(LevelPackage 2.4절), Sparks 노출 ScriptReadOnly 2048·ScriptWritable 4096·ScriptAssignable 8192(ScriptRuntime 10장 g-D1).
+    // LazyLoad 1024(LevelPackage 2.4절), Sparks 노출 ScriptReadOnly 2048·ScriptWritable 4096·ScriptAssignable 8192(ScriptRuntime 10장 g-D1),
+    // binding 용도 BindInput 16384·BindOutput 32768·BindContext 65536·BindOptional 131072(StateTree 7.3절).
     public uint Flags => (Spec.Transient ? 1u : 0u) | (Spec.ReadOnly ? 2u : 0u) | (Spec.EditorOnly ? 4u : 0u) | (Spec.Required ? 8u : 0u) |
         (Spec.DuplicateTransient ? 16u : 0u) | (Spec.NonTryoutDuplicateTransient ? 32u : 0u) | (Spec.SaveGame ? 64u : 0u) |
         (Spec.TextExportTransient ? 128u : 0u) | (Spec.TextMapMergeByKey ? 256u : 0u) | (Spec.Notify ? 512u : 0u) | (Spec.LazyLoad ? 1024u : 0u) |
-        (Spec.ScriptReadOnly ? 2048u : 0u) | (Spec.ScriptWritable ? 4096u : 0u) | (Spec.ScriptAssignable ? 8192u : 0u);
+        (Spec.ScriptReadOnly ? 2048u : 0u) | (Spec.ScriptWritable ? 4096u : 0u) | (Spec.ScriptAssignable ? 8192u : 0u) |
+        (Spec.BindInput ? 16384u : 0u) | (Spec.BindOutput ? 32768u : 0u) | (Spec.BindContext ? 65536u : 0u) | (Spec.BindOptional ? 131072u : 0u);
 
     // 도구 이름(지정하지 않았으면 필드 이름)이다. 상속 포함 대소문자 무시로 유일해야 한다(RMC2203).
     public string EffectiveToolName => Spec.ToolName.Length != 0 ? Spec.ToolName : Name;

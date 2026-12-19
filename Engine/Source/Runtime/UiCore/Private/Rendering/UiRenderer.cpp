@@ -37,6 +37,17 @@ bool UiRenderer::HasPendingMaterialUpdates() const noexcept {
     return false;
 }
 
+void UiRenderer::NoteTextureContentChanged(UiTextureId) noexcept {
+}
+
+uint64 UiRenderer::TextureContentRevision() const noexcept {
+    return 0;
+}
+
+uint64 UiRenderer::TextureContentRevision(UiTextureId) const noexcept {
+    return 0;
+}
+
 WeakPtr<UiRendererLifetime> UiRenderer::LifetimeToken() const noexcept {
     return {};
 }

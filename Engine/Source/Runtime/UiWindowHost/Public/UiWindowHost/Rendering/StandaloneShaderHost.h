@@ -20,7 +20,10 @@ namespace rocks::ui {
 // 동적으로 적재하는 모듈(에디터 셸 — Docs/Design/RocksStrata 16.5절)이 셰이더 타입을 등록할 수
 // 있다. 공급자가 없는 실행(Release, 자식 프로세스가 없는 iOS)은 엔진 쿠킹(`asset-cook --engine`)의
 // 셰이더 라이브러리를 AttachCookedLibraries로 붙여 연다(Docs/Design/IosPlatform.ko.md 7.3절). 엔진
-// 렌더러를 쓰는 프로그램은 이것 대신 엔진 lane에 UiLaneRenderer를 단다.
+// 렌더러를 쓰는 게임 프로그램은 이것 대신 엔진 lane에 UiLaneRenderer를 단다. 에디터 셸(Rocks
+// Strata)은 같은 호스트로 UI 렌더러와 장면 렌더러를 한 lane 처리기에 연다(OpenShaders 뒤 둘 다 —
+// Docs/Design/RocksStrata 37장 STD190). 장면 렌더러 셰이더 타입은 Freeze 전에 시작한 Renderer
+// 모듈이 등록한다 — Freeze 뒤 적재한 모듈은 셰이더 타입을 등록할 수 없다.
 //
 // 사용 예:
 //   StandaloneShaderHost host(context.Modules());   // 프로세스 앞부분에서 한 번, 장치보다 먼저
@@ -58,6 +61,16 @@ public:
     // NotFound, 읽기·해석 오류, 할당 실패.
     Result<void> AttachCookedLibraries(Allocator& allocator, StringView cookedRoot) noexcept;
 
+    // 엔진 셰이더 준비 진행을 받는 곳을 건다(빈 값이면 뗀다 — render::EngineShaderHost::
+    // SetPreparationProgress와 같다, 시작 화면 Shaders 단계 — Docs/Design/SplashScreen 7.2a절).
+    // 받는 곳은 공급자의 아무 스레드에서 불린다. 떼기가 돌아온 뒤에는 불리지 않는다. 시작 전에도
+    // 부를 수 있다(공급자가 없으면 불리지 않는다).
+    //
+    // 사용 예:
+    //   host.SetPreparationProgress({&OnAdded, &OnFinished, &counter});
+    //   ...                                      // 장치·렌더 lane 시작(셰이더 컴파일)
+    //   host.SetPreparationProgress({});
+    void SetPreparationProgress(const render::ShaderPreparationProgress& progress) noexcept;
     // 장치의 엔진 셰이더 집합(UI 셰이더 포함)을 resources로 연다. 렌더 lane 처리기가
     // OnLaneStart에서 부른다(장치 소유 스레드). 실패: 호스트가 Freeze 전이거나 집합을 열지 못하면
     // NotReady(원인은 resources.Problem()).

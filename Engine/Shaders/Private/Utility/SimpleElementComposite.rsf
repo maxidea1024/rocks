@@ -1,8 +1,12 @@
 // 단순 요소 합성 PS다(PC9a 편집·PC9b 디버그 — Docs/Design/Renderer 39.5b절 RS13b, UE PostProcessCompositeEditorPrimitives·
 // CompositeDebugPrimitives). PostChain 뒤 표시 대상(sRGB 형식)의 출력 사각형에 그리므로 선형 색을 쓴다(장치가 부호화 —
 // 입력 sRGB 색 그대로, tone map·FXAA를 거치지 않는다). 깊이 attachment 없이 장면 깊이(1표본, reversed Z)를 읽어 조각
-// 깊이와 비교한다: 출력 픽셀 → render 픽셀은 최근접 대응이다. 상수 flags.x가 0이면(Foreground) 판정하지 않는다. 가려진
-// 조각은 flags.y가 0이면(PC9b) 버리고, 1이면(PC9a) 2×2 체커 한 칸 걸러 버린 뒤 색 × 0.5로 그린다(UE 가림 dither).
+// 깊이와 비교한다. 정점은 jitter가 없으므로(UE HackRemoveTemporalAAProjectionJitter) 출력 픽셀 중심을 render 픽셀 연속
+// 좌표로 옮기고 TAA jitter만큼 더한 자리에서 겹선형으로 읽는다(UE 합성의 de-jitter 겹선형 표본 — 평면 깊이가 프레임마다
+// 흔들리지 않는다). 판정은 UE ComputeDepthMask의 부드러운 여유(장치 깊이 0.00005)를 둔다 — 바닥과 같은 높이의 격자 선이
+// 반쯤 가려져 깜빡이지 않는다. 상수 flags.x가 0이면(PC9b Foreground) 판정하지 않는다. 가려진 조각은 flags.y가 0이면
+// (World — 렌더러 개정 485, UE는 깊이 사본에 깊이 시험) 버리고, 1이면(PC9a Foreground) 2×2 체커 한 칸 걸러 버린 뒤
+// 색 × 0.5로 그린다(UE 가림 dither).
 // SIMPLE_ELEMENT_TEXTURED이면 sprite다(39.5c절 RS13c — SimpleElement.rsf와 같은 masked 판정, 출력 알파 1).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
@@ -21,6 +25,27 @@ SamplerState SimpleElementTextureSampler;
 
 // 가려진 조각의 밝기 배율이다(UE 합성 셰이더의 가림 표시).
 static const float SimpleElementOccludedScale = 0.5;
+// 장면이 조각보다 이만큼(장치 깊이) 가까워야 완전히 가린다(UE ComputeDepthMask DeviceDepthFade).
+static const float SimpleElementDepthFade = 0.00005;
+// 보임 정도가 이보다 작으면 가려진 조각으로 다룬다(부드러운 여유의 가운데).
+static const float SimpleElementHiddenThreshold = 0.5;
+
+// 장면 깊이를 render 픽셀 연속 좌표 position(픽셀 중심이 x.5)에서 겹선형으로 읽는다. 네 texel은 render 사각형 안으로
+// 자른다.
+float SimpleElementSceneDepthBilinear(float2 position) {
+    const int2 rectMin = SimpleElementComposite.sceneRect.xy;
+    const int2 rectMax = rectMin + SimpleElementComposite.sceneRect.zw - 1;
+    const float2 texel = position - 0.5;
+    const float2 base = floor(texel);
+    const float2 weight = texel - base;
+    const int2 low = clamp(int2(base), rectMin, rectMax);
+    const int2 high = clamp(int2(base) + 1, rectMin, rectMax);
+    const float d00 = SimpleElementSceneDepth.Load(int3(low.x, low.y, 0));
+    const float d10 = SimpleElementSceneDepth.Load(int3(high.x, low.y, 0));
+    const float d01 = SimpleElementSceneDepth.Load(int3(low.x, high.y, 0));
+    const float d11 = SimpleElementSceneDepth.Load(int3(high.x, high.y, 0));
+    return lerp(lerp(d00, d10, weight.x), lerp(d01, d11, weight.x), weight.y);
+}
 
 // SimpleElementVertex 출력과 같은 배치다(/Engine/Private/Utility/SimpleElement.rsf).
 struct SimpleElementCompositeVaryings {
@@ -42,13 +67,16 @@ float4 SimpleElementCompositePixel(SimpleElementCompositeVaryings input) : SV_Ta
     alpha = 1.0;
 #endif
     if (SimpleElementComposite.flags.x != 0u) {
-        // 출력 사각형 안 픽셀은 음수가 아니다(viewport·scissor) — FXC 정수 나눗셈 경고를 피해 uint로 나눈다.
-        const uint2 outputPixel = uint2(int2(input.position.xy) - SimpleElementComposite.outputRect.xy);
-        const int2 scenePixel = SimpleElementComposite.sceneRect.xy +
-                                int2((outputPixel * uint2(SimpleElementComposite.sceneRect.zw)) /
-                                     uint2(SimpleElementComposite.outputRect.zw));
-        const float sceneDepth = SimpleElementSceneDepth.Load(int3(scenePixel, 0));
-        if (input.position.z < sceneDepth) {
+        // 출력 픽셀 중심(SV_Position.xy) → render 픽셀 연속 좌표다. jitter가 든 장면은 jitter만큼 옮겨져 있으므로
+        // jitter 없는 조각 자리는 그만큼 더한 곳이다(UE MainTemporalUpsampleDepthPS의 PPCo와 같은 부호).
+        const float2 outputUv =
+            (input.position.xy - float2(SimpleElementComposite.outputRect.xy)) / float2(SimpleElementComposite.outputRect.zw);
+        const float2 scenePosition = float2(SimpleElementComposite.sceneRect.xy) +
+                                     outputUv * float2(SimpleElementComposite.sceneRect.zw) +
+                                     SimpleElementComposite.depthJitter.xy;
+        const float sceneDepth = SimpleElementSceneDepthBilinear(scenePosition);
+        const float visible = saturate(1.0 - (sceneDepth - input.position.z) / SimpleElementDepthFade);
+        if (visible < SimpleElementHiddenThreshold) {
             const uint2 pixel = uint2(input.position.xy);
             if (SimpleElementComposite.flags.y == 0u || ((pixel.x + pixel.y) & 1u) != 0u) {
                 discard;

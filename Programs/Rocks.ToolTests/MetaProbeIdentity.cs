@@ -56,6 +56,13 @@ internal static class MetaProbeIdentity
 
     private static readonly string[] FunctionFields = ["probe::Root::a", "probe::Mixed::b", "probe::Mixed::c", "probe::Thing::time"];
 
+    // binding 용도 지정자 시험(MetaTests.BindUsage)의 타입·필드다.
+    private static readonly string[] BindUsageTypes = ["probe::Slots"];
+
+    private static readonly string[] BindUsageFields =
+        ["probe::Slots::input", "probe::Slots::output", "probe::Slots::context", "probe::Slots::optional", "probe::Slots::value",
+            "probe::Holder::result", "probe::Holder::value"];
+
     // 이벤트 필드 시험(MetaTests.Events)의 필드다.
     private static readonly string[] EventFields =
         ["probe::Value::changed", "probe::Value::named", "probe::Value::pinged", "probe::Value::placed", "probe::Value::edited",
@@ -138,7 +145,7 @@ internal static class MetaProbeIdentity
                 "probe::AtomicLeaf", "probe::A", "probe::B", "probe::RefBase", "probe::Range", "probe::Hidden", "probe::Child",
                 "probe::Range::Inner", "probe::ModeBinding", "probe::KeeperBinding", "probe::Tone", "probe::Hollow", "probe::Cell",
                 "probe::ViaAliasTemplate", "probe::ViaMemberTypedef", "probe::ViaDecltype", "probe::TwoTags", "probe::Tool" }
-                .Concat(Enumerable.Range(1, 17).Select(level => $"probe::Chain{level}")).Concat(SparksBindingTypes).Concat(FunctionTypes).Concat(SubobjectTypes).Concat(SetterTypes).Concat(InterfaceTypes).Concat(EditHookTypes).Concat(OverrideTypes).Concat(CheatTypes))
+                .Concat(Enumerable.Range(1, 17).Select(level => $"probe::Chain{level}")).Concat(SparksBindingTypes).Concat(FunctionTypes).Concat(SubobjectTypes).Concat(SetterTypes).Concat(InterfaceTypes).Concat(EditHookTypes).Concat(OverrideTypes).Concat(CheatTypes).Concat(BindUsageTypes))
             {
                 manifest.Register("type", name);
             }
@@ -199,7 +206,7 @@ internal static class MetaProbeIdentity
                 "probe::Holder::range", "probe::Holder::plain", "probe::Value::range", "probe::Value::child",
                 "probe::Holder::cell", "probe::Holder::array", "probe::Holder::fixed", "probe::Holder::mapKey", "probe::Holder::mapValue",
                 "probe::Holder::set", "probe::Holder::maybe", "probe::Cell::cell" }
-                .Concat(Enumerable.Range(2, 16).Select(level => $"probe::Chain{level}::inner")).Concat(SparksBindingFields).Concat(FunctionFields).Concat(EventFields).Concat(SubobjectFields).Concat(SetterFields).Concat(CheatFields).Append("probe::Holder2::target"))
+                .Concat(Enumerable.Range(2, 16).Select(level => $"probe::Chain{level}::inner")).Concat(SparksBindingFields).Concat(FunctionFields).Concat(EventFields).Concat(SubobjectFields).Concat(SetterFields).Concat(CheatFields).Concat(BindUsageFields).Append("probe::Holder2::target"))
             {
                 manifest.Register("field", name);
             }

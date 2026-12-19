@@ -76,7 +76,7 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LOD Group")
     Name lodGroup;
     // 가상 기하 설정이다(UE NaniteSettings — 보존).
-    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Nanite Settings", FlattenStruct)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte Settings", FlattenStruct)
     VirtualGeometrySettings virtualGeometry;
     // 복잡 충돌에 쓸 다른 메시다(UE ComplexCollisionMesh — 보존, 물리 쿠킹 단계에서 Build 의존).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Collision")

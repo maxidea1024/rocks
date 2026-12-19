@@ -444,6 +444,41 @@ TEST(UiRender_LaneRendererValidatesTargetsAndTextures) {
     CHECK(bench.lane.Handles().Count() == 0);
 }
 
+// 텍스처 내용 revision이다(Docs/Design/UiToolkit 41.18절 1항): 화소 갱신·렌더 타깃 크기 변경·
+// 알림이 그 텍스처에 전체 revision을 새로 매기고, 실패한 갱신·모르는 id·해제한 id는 올리지 않는다.
+TEST(UiRender_LaneRendererCountsTextureContentRevisions) {
+    testing::LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        const uint8 pixels[2 * 2 * 4]{};
+        auto image = renderer.CreateTexture(
+            {.width = 2, .height = 2, .usage = UiTextureUsage::Dynamic}, pixels);
+        auto target = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+        REQUIRE(image && target);
+        CHECK(renderer.TextureContentRevision() == 0);
+        REQUIRE(renderer.UpdateTexture(image.Value(), pixels));
+        CHECK(renderer.TextureContentRevision() == 1);
+        CHECK(renderer.TextureContentRevision(image.Value()) == 1);
+        CHECK(renderer.TextureContentRevision(target.Value()) == 0);
+        // 거부된 갱신은 내용을 바꾸지 않는다.
+        CHECK(!renderer.UpdateTexture(target.Value(), pixels));
+        CHECK(renderer.TextureContentRevision() == 1);
+        REQUIRE(renderer.ResizeRenderTarget(target.Value(), 8, 4));
+        CHECK(renderer.TextureContentRevision(target.Value()) == 2);
+        renderer.NoteTextureContentChanged(target.Value());
+        CHECK(renderer.TextureContentRevision(target.Value()) == 3);
+        renderer.NoteTextureContentChanged(SlotHandle{40, 1});
+        CHECK(renderer.TextureContentRevision() == 3);
+        REQUIRE(bench.Settle());
+        renderer.ReleaseTexture(image.Value());
+        CHECK(renderer.TextureContentRevision(image.Value()) == 0);
+        renderer.ReleaseTexture(target.Value());
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+}
+
 TEST(UiRender_LaneRendererRejectsMismatchedAndMissingResources) {
     testing::LaneBench bench;
     REQUIRE(bench.Start());

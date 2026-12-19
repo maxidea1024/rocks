@@ -171,8 +171,7 @@ TEST(MaterialPinValue_EncodeMatchesReflection) {
     REQUIRE(env.ready);
     GraphFixture fixture(env);
     REQUIRE(fixture.ready);
-    PinValueProbe offset(env, fixture, OutputNodeId, "WorldPositionOffset",
-                         MaterialPinType::Float3);
+    PinValueProbe offset(env, fixture, OutputNodeId, "EmissiveColor", MaterialPinType::Float3);
     Array<uint8> bytes(env.allocator);
     REQUIRE(offset.Encode(PinValueOf(GraphPinValueKind::Vector3, 0.25, -1.0, 2.0), bytes));
     const Array<uint8> saved = env.Save(StoredValue(0.25f, -1.0f, 2.0f, 0.0f, 3));
@@ -199,7 +198,7 @@ TEST(MaterialPinValue_EncodeMatchesReflection) {
     REQUIRE(Translate(fixture, Traits(), out));
     REQUIRE(out.succeeded);
     const float expected[] = {0.25f, -1.0f, 2.0f};
-    CHECK(IsFloatResult(out, "WorldPositionOffset", expected));
+    CHECK(IsFloatResult(out, "Emissive", expected));
 
     // 정수·Bool은 x 하나에 담는다.
     GraphFixture other(env);
@@ -233,8 +232,7 @@ TEST(MaterialPinValue_DecodeMismatch) {
     GraphFixture fixture(env);
     const Guid multiply = fixture.Add("Material.Multiply");
     REQUIRE(fixture.ready);
-    PinValueProbe offset(env, fixture, OutputNodeId, "WorldPositionOffset",
-                         MaterialPinType::Float3);
+    PinValueProbe offset(env, fixture, OutputNodeId, "EmissiveColor", MaterialPinType::Float3);
     GraphPinValue value;
     REQUIRE(offset.Decode(env.Save(StoredValue(2.0f, 0.0f, 0.0f, 0.0f, 1)), value));
     CHECK(value.components[0] == 2.0);

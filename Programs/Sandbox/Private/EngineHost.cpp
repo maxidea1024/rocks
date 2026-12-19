@@ -1968,7 +1968,7 @@ Result<UniquePtr<TextService>> StartSandboxTextService(LogHost& host,
     HostTextServiceDesc desc;
     desc.engineDir = engineDirectory;
     desc.arguments = options.arguments;
-    desc.setting = ReadCultureSetting();
+    desc.cultureSettingName = CultureSettingName;
     desc.useOsLanguages = options.window && options.frames == 0 && options.capturePath == nullptr &&
                           !options.ignoreInput;
     desc.config = &config;

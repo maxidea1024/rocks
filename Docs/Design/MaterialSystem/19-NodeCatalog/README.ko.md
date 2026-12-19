@@ -260,8 +260,8 @@ UE도 Landscape·MaterialX·Paper2D 노드는 엔진 머티리얼 모듈 밖에 
 ### 19.8 출력 속성 대응
 
 5.6절 출력 노드의 Surface 영역 핀과 UE `EMaterialProperty`의 대응이다.
-- 표면 속성 값(BaseColor·Metallic·Specular·Roughness·Anisotropy·Normal·Tangent·Subsurface·ClearCoat 두 값·Emissive)은 출력 노드에 고전 입력으로 두지 않는다. `Surface` 입력의 BSDF 노드 핀이다(결정 MD1, 10절).
-- 고전 입력 그래프는 `SurfaceFromShadingModel`·`SurfaceFromAttributes`가 받는다.
+- 표면 속성 값(BaseColor·Metallic·Specular·Roughness·Anisotropy·Normal·Tangent·Subsurface·ClearCoat 두 값·Emissive)은 UE처럼 결과 노드 고전 핀이다(개정 146 — 5.6.1절). `Surface`가 연결되지 않으면 그 핀들이 고전 preset이다(UE 숨은 변환). `Surface`가 연결되면 BSDF 노드 핀이 정한다(결정 MD1, 10절).
+- 그래프 안의 고전 입력은 `SurfaceFromShadingModel`·`SurfaceFromAttributes`가 받는다(UE `SubstrateShadingModels`·`SubstrateConvertMaterialAttributes`).
 
 | UE `EMaterialProperty` | Rocks 출력 노드 핀 | 상태 |
 |---|---|---|
@@ -274,10 +274,10 @@ UE도 Landscape·MaterialX·Paper2D 노드는 엔진 머티리얼 모듈 밖에 
 | `MP_Refraction` | `Refraction` | 구현(MS2d). 공급은 `scene`(반투명 RS5) |
 | `MP_SurfaceThickness` | `SurfaceThickness` | 구현(MS2d) |
 | `MP_Displacement` | `Displacement` | 구현(MS2d). 쓰는 pass(가상화 geometry·테셀레이션 — `MPQ-VirtualizedGeometry`)가 생기기 전에는 정보 진단 |
-| `MP_ShadingModel` | `ShadingModel` 노드 → `SurfaceFromShadingModel` | 구현(MS2d) |
+| `MP_ShadingModel` | `ShadingModel`(결과 노드 핀 — MS11) 또는 `ShadingModel` 노드 → `SurfaceFromShadingModel` | 구현(MS2d), 결과 노드 핀은 MS11 |
 | `MP_MaterialAttributes` | `Attributes`(속성 `useMaterialAttributes`일 때) | 구현(MS2e) |
 | `MP_CustomOutput` | 추가 출력 노드(19.6절 "추가 출력") | 구현(MS2d) |
-| 고전 표면 값 11개 | `Surface` 아래 BSDF 핀 | 구현(MS2d) |
+| 고전 표면 값(`MP_BaseColor`·`MP_Metallic`·`MP_Specular`·`MP_Roughness`·`MP_Anisotropy`·`MP_EmissiveColor`·`MP_Normal`·`MP_Tangent`·`MP_SubsurfaceColor`·`MP_CustomData0`·`MP_CustomData1`) | 같은 이름의 결과 노드 핀(`SubsurfaceColor`·`CustomData0`·`CustomData1` — 5.6.1절), `Surface` 연결 때는 BSDF 핀 | MS11 |
 | `MP_DiffuseColor`·`MP_SpecularColor` | 없음(조명 굽기 도구가 IR에서 유도) | UE 내부 값 |
 | `MP_WorldDisplacement_DEPRECATED`·`MP_TessellationMultiplier_DEPRECATED` | 없음 | 제외(deprecated) |
 
