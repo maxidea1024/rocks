@@ -1,5 +1,9 @@
 #include "InspectorSource.h"
 
+#include "InspectorLog.h"
+
+#include <Core/Diagnostics/Log.h>
+
 // 사용자 정의 행·묶음과 다시 짓기 요청이다(Docs/Design/RocksStrata 29장 ST6d 세부 6 ST6d4).
 namespace rocks::editor {
 
@@ -133,6 +137,45 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
     }
 
     out.valueWidth = row.valueWidth;
+    // 되돌리기 화살표는 reset이 있고 resetVisible(비면 참)일 때다(29장 ST6d5 — UE
+    // OverrideResetToDefault).
+    out.customResetVisible = false;
+    if (row.reset.IsBound()) {
+        out.customResetVisible = true;
+        if (row.resetVisible.IsBound()) {
+            const CustomCall call(*this);
+            out.customResetVisible = row.resetVisible.Execute();
+        }
+    }
+}
+
+bool InspectorSource::ResetCustom(uint64 key) noexcept {
+    const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
+    if (custom == nullptr || custom->group) {
+        return false;
+    }
+
+    const InspectorCustomRow& row = custom->row;
+    bool shown = row.reset.IsBound();
+    if (shown && row.resetVisible.IsBound()) {
+        const CustomCall call(*this);
+        shown = row.resetVisible.Execute();
+    }
+
+    bool enabled = true;
+    if (shown && row.enabled.IsBound()) {
+        const CustomCall call(*this);
+        enabled = row.enabled.Execute();
+    }
+
+    if (!shown || !enabled) {
+        Log::Warning(LogInspector, "The Inspector row {Tag} cannot be reset", custom->tag.View());
+        return true;
+    }
+
+    const CustomCall call(*this);
+    row.reset.Execute();
+    return true;
 }
 
 Result<SharedPtr<ui::Element>>
