@@ -206,6 +206,13 @@ void* ContainerElementAddress(void* arrayValue, usize index) noexcept {
     }
 }
 
+// Array<E> 값의 원소 수를 바꾼다(RuntimeStructFieldOps::resize — 원소가 예외 없이 기본 생성되는
+// 배열만 채운다).
+template <class Container>
+Result<void> ArrayResizeValue(void* arrayValue, usize count) noexcept {
+    return static_cast<Container*>(arrayValue)->TryResize(count);
+}
+
 // InstancedStruct 값의 담긴 struct 값 주소와 형식이다(비어 있으면 nullptr —
 // RuntimeStructFieldOps::instancedContent).
 template <class Instanced>
@@ -270,6 +277,10 @@ RuntimeStructFieldOps StructFieldOps(Guid fieldId,
         if constexpr (!ArrayField<Member>::Registry) {
             ops.element = &ContainerElementAddress<Member>;
             ops.elementValue = CopyableValueOps<Element>();
+            if constexpr (IsNothrowConstructibleV<Element>) {
+                ops.resize = &ArrayResizeValue<Member>;
+            }
+
             if constexpr (InstancedStructField<Element>::Supported) {
                 ops.instancedContent = &InstancedContentAddress<Element>;
             }

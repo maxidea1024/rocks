@@ -62,6 +62,7 @@ UE 원본:
 | `ObjectRefArray<StateTreeEvaluator> evaluators` | `Evaluators` | 전역 evaluator |
 | `ObjectRefArray<StateTreeTask> globalTasks` | `GlobalTasks` | 전역 task |
 | `StateTreeTaskCompletionType globalTasksCompletion` | `GlobalTasksCompletion`(Any) | 전역 task 완료 방식 |
+| `Array<StateTreePropertyBinding> bindings` | `EditorData->EditorBindings` | property binding 목록({소스 경로, 대상 경로} — 7.4절, SR2b2) |
 
 - 스키마·전역 매개변수(SR2), 상태 선택 규칙(SR4)은 그 단계에서 더한다.
 - 상태·전환·노드는 이 에셋의 하위 객체(같은 패키지)다. 하나가 두 자리에 놓이면 컴파일 Error다(3.7절 — UE는 Instanced 복제·struct 값이라 생기지 않는다).
@@ -135,7 +136,7 @@ UE 원본:
 
 | 클래스 | 공통 정보 |
 |---|---|
-| `StateTreeRuntimeNode` | `NodeIndex()`(uint16 — template 노드 배열 번호), `NodeId()`(Guid), `NodeName()`, `NodeType()`(에셋 노드 클래스 `TypeId`), `Kind()`(`StateTreeNodeKind` — Task·Condition·Evaluator), `InstanceDataHandle()`(3.8절 — instance 없으면 무효), `InstanceTemplateIndex()`(template 기본값 테이블 번호, 없으면 무효) |
+| `StateTreeRuntimeNode` | `NodeIndex()`(uint16 — template 노드 배열 번호), `NodeId()`(Guid), `NodeName()`, `NodeType()`(에셋 노드 클래스 `TypeId`), `Kind()`(`StateTreeNodeKind` — Task·Condition·Evaluator), `InstanceDataHandle()`(3.8절 — instance 없으면 무효), `InstanceTemplateIndex()`(template 기본값 테이블 번호, 없으면 무효), `BindingsBatch()`·`OutputBindingsBatch()`(template 복사 묶음 번호 — 없으면 무효, 7.7절) |
 | `StateTreeRuntimeTask` | 에셋에서 옮긴 `TaskEnabled()`·`TransitionHandlingPriority()`, 생성자 마커 7개(위), virtual `EnterState`·`ExitState`·`StateCompleted`·`Tick`·`TriggerTransitions` |
 | `StateTreeRuntimeCondition` | 컴파일이 정한 `Operand()`·`DeltaIndent()`(int8), `EvaluationMode()`, 생성자 마커 `ShouldCallStateChangeEvents()`, virtual `TestCondition` |
 | `StateTreeRuntimeEvaluator` | virtual `TreeStart`·`TreeStop`·`Tick` |
@@ -178,6 +179,7 @@ UE 원본:
 7. **노드 하나 만들기**(`CreateNode`·`CreateTask`·`CreateEvaluator`): 노드 번호를 주고(16 bit — 넘으면 `CapacityExceeded`), `CreateRuntimeNode`를 부른다(실패는 Error `State Tree ({Asset}) node ({Node}) can't be created: {Error}`와 그 오류). 실행 노드 종류가 자리와 다르면 Error `... created a runtime node of another kind`와 `InvalidArgument`. instance 기본값이 있으면 template 기본값 테이블에 복사한다(3.8절). 노드 하나가 두 자리에 나오면 Error `State Tree ({Asset}) node ({Node}) is used twice`.
 8. **id와 이름 테이블**: 상태 id → handle, 노드 id → 번호, 전환 id → 번호(UE `IDToStateMappings` 등 — 기록 전환·debugger). 상태·전환·노드 id가 비었거나 에셋 안에서 겹치면 Error `State Tree ({Asset}) {Kind} ({Name}) has an empty id`·`... id {Id} is used twice`와 `InvalidArgument`다(SRD20 — 기록 전환이 다른 process에서 같은 대상을 가리켜야 하고, binding 소스 id(SR2)가 하나를 가리켜야 한다).
    - 선행: Strata StateTree 편집의 복사·붙여넣기·복제는 이 id를 다시 발급해야 한다(LZ5c2a1 Text 키 재발급과 같은 자리의 hook). 그 hook 없이 복제하면 정상 편집이 컴파일 Error가 된다 — Strata StateTree 편집 단계의 선행으로 적는다.
+8a. **property binding**(SR2b2 — 7.4–7.7절): id 검사가 끝난 뒤(소스·대상 id를 id 테이블로 찾으므로 id가 겹치지 않아야 한다), 실행 데이터 마무리(9단계 전 SR1b 마커·평가 범위) 앞이다. 대상 노드 번호 순으로 binding을 풀어 복사 묶음을 만든다. UE는 노드를 만들며 묶음을 만들지만 결과(노드별 묶음·묶음 안 순서)는 같다.
 9. 실패하면 만든 실행 노드·기본값을 모두 소멸한다(누수 없음).
 
 **완료 mask**(UE `MakeCompletionTasksMask`, mask 형식 uint32):
@@ -203,6 +205,7 @@ UE 원본:
 | `FindState(Guid)`·`FindNode(Guid)`·`FindTransition(Guid)` | 이름 테이블 |
 | `AssetName()`·`Asset()` | 설명·같은 에셋 판정 |
 | `NeedsTagDictionary()` | SRD6 마커(SR3이 켠다 — 태그 시작 상태는 Start 인자라 사전 필요를 Start가 판정한다, SRD36) |
+| `Copies()`·`CopyBatches()`·`CopySteps()`·`BindingTypes()` | property binding 복사 표·묶음·공용 값 자리 단계 pool·binding이 쓰는 형식 lease(7.7절 — SR2b2) |
 
 **instance 기본값 테이블**: 항목마다 `{ TypeLease type; 기본값(type 크기·정렬로 template allocator에 만든 값) }`. 노드의 `InstanceDefaults()`를 형식의 복사 op로 복사해 만든다(복사 op가 없는 형식은 Error `State Tree ({Asset}) node ({Node}) instance data type {Type} can't be copied`). template 소멸이 값을 소멸한다.
 

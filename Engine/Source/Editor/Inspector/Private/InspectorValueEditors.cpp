@@ -79,7 +79,7 @@ Result<void> InspectorValueEditors::RegisterKind(ValueKind kind, StringView owne
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Add(kind, TypeId{}, owner, factory);
+    return Add(kind, TypeId{}, Guid{}, owner, factory);
 }
 
 Result<void> InspectorValueEditors::RegisterStruct(TypeId type, StringView owner,
@@ -88,17 +88,27 @@ Result<void> InspectorValueEditors::RegisterStruct(TypeId type, StringView owner
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Add(ValueKind::Struct, type, owner, factory);
+    return Add(ValueKind::Struct, type, Guid{}, owner, factory);
 }
 
-Result<void> InspectorValueEditors::Add(ValueKind kind, TypeId type, StringView owner,
-                                        InspectorValueFactory factory) noexcept {
+Result<void> InspectorValueEditors::RegisterField(const Guid& field, StringView owner,
+                                                  InspectorValueFactory factory) noexcept {
+    if (field == Guid{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 필드 공장의 종류 칸은 Opaque다(Find는 필드 ID가 있는 항목을 건너뛴다).
+    return Add(ValueKind::Opaque, TypeId{}, field, owner, factory);
+}
+
+Result<void> InspectorValueEditors::Add(ValueKind kind, TypeId type, const Guid& field,
+                                        StringView owner, InspectorValueFactory factory) noexcept {
     if (owner.IsEmpty() || factory == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     for (const Entry& entry : entries_) {
-        if (entry.kind == kind && entry.type == type) {
+        if (entry.kind == kind && entry.type == type && entry.field == field) {
             return Result<void>::Failure(ErrorCode::AlreadyRegistered);
         }
     }
@@ -107,20 +117,38 @@ Result<void> InspectorValueEditors::Add(ValueKind kind, TypeId type, StringView 
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    Entry entry{.kind = kind, .type = type, .owner = String(allocator_), .factory = factory};
+    Entry entry{.kind = kind,
+                .type = type,
+                .field = field,
+                .owner = String(allocator_),
+                .factory = factory};
     if (auto named = entry.owner.TryAssign(owner); !named) {
         return named;
     }
 
-    return entries_.TryPushBack(Move(entry));
+    if (auto pushed = entries_.TryPushBack(Move(entry)); !pushed) {
+        return pushed;
+    }
+
+    if (field != Guid{}) {
+        ++fieldEntries_;
+    }
+
+    return Result<void>::Success();
 }
 
 usize InspectorValueEditors::UnregisterOwner(StringView owner) noexcept {
     usize removed = 0;
     for (usize index = entries_.Size(); index > 0; --index) {
         // 범위 안 번호라 실패하지 않는다.
-        if (entries_[index - 1].owner.View() == owner && entries_.TryRemoveAt(index - 1)) {
+        if (entries_[index - 1].owner.View() != owner) {
+            continue;
+        }
+
+        const bool isField = entries_[index - 1].field != Guid{};
+        if (entries_.TryRemoveAt(index - 1)) {
             ++removed;
+            fieldEntries_ -= isField ? 1 : 0;
         }
     }
 
@@ -130,11 +158,25 @@ usize InspectorValueEditors::UnregisterOwner(StringView owner) noexcept {
 InspectorValueFactory InspectorValueEditors::Find(ValueType type) const noexcept {
     const bool isStruct = type.kind == ValueKind::Struct;
     for (const Entry& entry : entries_) {
-        if (entry.kind != type.kind) {
+        if (entry.kind != type.kind || entry.field != Guid{}) {
             continue;
         }
 
         if (!isStruct || entry.type == type.type) {
+            return entry.factory;
+        }
+    }
+
+    return nullptr;
+}
+
+InspectorValueFactory InspectorValueEditors::FindField(const Guid& field) const noexcept {
+    if (fieldEntries_ == 0 || field == Guid{}) {
+        return nullptr;
+    }
+
+    for (const Entry& entry : entries_) {
+        if (entry.field == field) {
             return entry.factory;
         }
     }

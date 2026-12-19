@@ -41,6 +41,31 @@ void WriteEntryViewModelFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode e
     }
 }
 
+// 화면 template의 목록 items 원소 클래스 사슬에 엔트리 ViewModel 정의 클래스가 있는지 본다(53.7.4절
+// 6항 d). items 결합이 없으면 검사하지 않는다. 빈 사슬(원소가 Object)은 어떤 정의 클래스와도 맞지
+// 않는다.
+Result<void> CheckEntryItemType(const WidgetTemplate& screen, const WidgetTemplate& entryTemplate,
+                                usize node, StringView viewModel) noexcept {
+    auto chain = screen.FindListItemTypes(node);
+    if (!chain) {
+        return chain.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                    : Result<void>::Failure(chain.Error());
+    }
+
+    auto type = entryTemplate.FindViewModelType(viewModel);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    for (const TypeId element : chain.Value()) {
+        if (element == type.Value()) {
+            return Result<void>::Success();
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::TypeMismatch);
+}
+
 } // namespace
 
 WidgetTemplateLibrary::WidgetTemplateLibrary(WidgetAssetSource& source, Allocator& allocator,
@@ -129,6 +154,15 @@ WidgetTemplateLibrary::Build(AssetId asset, WidgetCompileDiagnostic* diagnostic)
                 const ErrorCode error = creation ? ErrorCode::InvalidArgument : creation.Error();
                 WriteEntryViewModelFailure(diagnostic, error, entry.widget);
                 return Made::Failure(error);
+            }
+
+            // 목록에 items 결합이 있으면 엔트리 정의 클래스가 원소 클래스 사슬에 있어야 한다(원소가
+            // 정의 클래스와 같거나 파생 — 53.7.4절 6항 d, RUI1021 TypeMismatch).
+            if (auto checked = CheckEntryItemType(made, *resolved.Value(), entry.nodeIndex,
+                                                  entry.viewModel.View());
+                !checked) {
+                WriteEntryViewModelFailure(diagnostic, checked.Error(), entry.widget);
+                return Made::Failure(checked.Error());
             }
         }
 

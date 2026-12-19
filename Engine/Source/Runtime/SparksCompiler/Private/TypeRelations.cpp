@@ -10,6 +10,9 @@ namespace rocks::sparks::detail {
 
 namespace {
 
+// 루트 객체 타입의 언어 이름이다(ScriptRuntime 49장 ob-D1).
+constexpr StringView ObjectRootName = "Object";
+
 struct NumericName {
     StringView name;
     NumericKind kind;
@@ -98,6 +101,11 @@ bool TypeFacts::IsReference(uint32 type) const noexcept {
         return true;
     }
 
+    // 루트 `Object`는 참조 타입이다(값은 엔진 객체 handle — ScriptRuntime 49장 ob-D1).
+    if (entry.kind == SymbolKind::PreludeType) {
+        return entry.name == ObjectRootName;
+    }
+
     if (entry.kind != SymbolKind::EngineType) {
         return false;
     }
@@ -108,7 +116,10 @@ bool TypeFacts::IsReference(uint32 type) const noexcept {
 }
 
 bool TypeFacts::IsAssetType(uint32 type) const noexcept {
-    uint32 at = SymbolOf(type);
+    return SymbolIsAsset(SymbolOf(type));
+}
+
+bool TypeFacts::SymbolIsAsset(uint32 at) const noexcept {
     for (uint32 step = 0; at != NoSymbol && step < compilation_.Symbols().Size(); ++step) {
         const Symbol& entry = compilation_.Symbols()[at];
         if (entry.kind == SymbolKind::EngineType) {
@@ -132,6 +143,12 @@ bool TypeFacts::IsDerived(uint32 type, uint32 base) const noexcept {
 
 bool TypeFacts::SymbolDerives(uint32 at, uint32 target) const noexcept {
     const Span<const Symbol> symbols = compilation_.Symbols();
+    // 루트 `Object`는 모든 객체 참조의 기반이다(ob-D1 — 에셋 사슬은 아니다).
+    if (target != NoSymbol && target < symbols.Size() &&
+        symbols[target].kind == SymbolKind::PreludeType && symbols[target].name == ObjectRootName) {
+        return SymbolIsObject(at);
+    }
+
     const Span<const uint32> bases = compilation_.SymbolBases();
     for (uint32 step = 0; at != NoSymbol && step < symbols.Size(); ++step) {
         if (at == target) {
@@ -213,9 +230,11 @@ bool TypeFacts::IsEquatable(uint32 type) const noexcept {
 
     // `Class<T>`는 이름 번호를 비교한다(ScriptRuntime 23장 27.11절 g4d-D1 — 같은 클래스는 같은
     // 번호).
+    // `Object`는 참조 같음이다(49장 ob-D1).
     if (target.kind == SymbolKind::PreludeType) {
         return target.name == "Tag" || target.name == "InputAction" || target.name == "Soft" ||
-               target.name == "Row" || target.name == "Clock" || target.name == "Class";
+               target.name == "Row" || target.name == "Clock" || target.name == "Class" ||
+               target.name == ObjectRootName;
     }
 
     if (target.kind == SymbolKind::Enum) {
@@ -266,6 +285,42 @@ bool TypeFacts::MemberAvailable(uint32 member, uint32 receiver) const noexcept {
 
 bool TypeFacts::IsObjectType(uint32 type) const noexcept {
     return type != NoType && IsReference(type) && !IsAssetType(type);
+}
+
+bool TypeFacts::IsObjectRoot(uint32 type) const noexcept {
+    const uint32 symbol = SymbolOf(type);
+    if (symbol == NoSymbol) {
+        return false;
+    }
+
+    const Symbol& entry = compilation_.Symbols()[symbol];
+    return entry.kind == SymbolKind::PreludeType && entry.name == ObjectRootName;
+}
+
+bool TypeFacts::SymbolIsObject(uint32 at) const noexcept {
+    const Span<const Symbol> symbols = compilation_.Symbols();
+    if (at == NoSymbol || at >= symbols.Size()) {
+        return false;
+    }
+
+    const Symbol& entry = symbols[at];
+    switch (entry.kind) {
+    case SymbolKind::PreludeType:
+        return entry.name == ObjectRootName;
+    // EngineTypeParameter는 지금 IsReference가 거짓이라 IsAssignable에서 닿지 않는다(제약 판정
+    // `IsDerived(T, Object)`가 이 자리를 쓴다 — ob-D2).
+    case SymbolKind::Interface:
+    case SymbolKind::EngineTypeParameter:
+        return true;
+    case SymbolKind::Class:
+        return !SymbolIsAsset(at);
+    case SymbolKind::EngineType: {
+        const SchemaTypeKind kind = compilation_.Schema(entry.index).Types()[entry.item].kind;
+        return kind == SchemaTypeKind::Object || kind == SchemaTypeKind::Interface;
+    }
+    default:
+        return false;
+    }
 }
 
 uint32 TypeChecker::SymbolOf(uint32 type) const noexcept {
@@ -426,10 +481,11 @@ bool TypeChecker::HasDefault(uint32 type) const noexcept {
     case SymbolKind::BuiltinType:
         return true;
     case SymbolKind::PreludeType:
-        // Tag·InputAction·Soft·Row에는 기본값이 없다(3.2절 SD19).
+        // Tag·InputAction·Soft·Row에는 기본값이 없다(3.2절 SD19). `Object`도 객체 참조라 없다
+        // (null 금지 — 49장 ob-D1).
         return !(entry.name == "Tag" || entry.name == "InputAction" || entry.name == "Soft" ||
                  entry.name == "Row" || entry.name == "Result" || entry.name == "LoadRequest" ||
-                 entry.name == "CVarRef" || entry.name == "Class");
+                 entry.name == "CVarRef" || entry.name == "Class" || entry.name == ObjectRootName);
     case SymbolKind::Enum:
         return true;
     case SymbolKind::Struct:

@@ -54,8 +54,19 @@ public:
         return instanceTemplateIndex_;
     }
 
+    // property binding 입력·출력 복사 묶음 번호다(template CopyBatches() — 없으면 무효,
+    // Docs/Design/StateTree 7.7절).
+    StateTreeIndex16 BindingsBatch() const noexcept {
+        return bindingsBatch_;
+    }
+
+    StateTreeIndex16 OutputBindingsBatch() const noexcept {
+        return outputBindingsBatch_;
+    }
+
 private:
     friend class StateTreeCompiler;
+    friend class StateTreeBindingCompiler;
     // 종류 기반 셋만 기반 생성자를 부른다 — Kind()와 실제 형식이 늘 맞아 컴파일러가 종류를 본
     // 뒤 그 기반으로 바꿀 수 있다.
     friend class StateTreeRuntimeTask;
@@ -70,6 +81,8 @@ private:
     StringView nodeName_;
     StateTreeDataHandle instanceDataHandle_;
     StateTreeIndex16 instanceTemplateIndex_;
+    StateTreeIndex16 bindingsBatch_;
+    StateTreeIndex16 outputBindingsBatch_;
     uint16 nodeIndex_ = 0;
     StateTreeNodeKind kind_;
 };

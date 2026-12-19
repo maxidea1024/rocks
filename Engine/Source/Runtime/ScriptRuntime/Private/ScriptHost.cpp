@@ -28,6 +28,26 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogScriptHost{"ScriptHost"};
+// 스크립트가 `Log.*`로 남긴 기록의 범주다(48장 lg-D3).
+constexpr LogCategory LogSparks{"Sparks"};
+// 스크립트 로그 한 줄의 템플릿이다(lg-D3 — 스크립트 문자열은 인자 Message로만 들어간다).
+constexpr char SparksLogTemplate[] = "{Message} ({Module}:{Line}:{Column} in {Function})";
+
+// 기록 위치의 모듈 원문 경로와 함수 이름이다(없으면 빈 값 — OnIgnored·OnScriptLog).
+void SiteNames(const sparks::VmLinkedModule* link, uint32 functionIndex, StringView& module,
+               StringView& function) noexcept {
+    module = StringView();
+    function = StringView();
+    if (link == nullptr) {
+        return;
+    }
+
+    const sparks::BytecodeModule& code = link->Module();
+    module = code.path != sparks::NoBytecodeIndex ? code.String(code.path) : StringView();
+    function = functionIndex < code.functions.Size()
+                   ? code.String(code.functions[functionIndex].name)
+                   : StringView();
+}
 
 // VmHostCall::Ignore의 host 번호다(42장 34.3절 ls3-D3 — 0은 없음, VM은 뜻을 모른다). 권한 없는
 // `@net` 쓰기 무시는 Networking 단계가 다음 번호로 더한다.
@@ -2871,14 +2891,7 @@ void ScriptHost::OnIgnored(const sparks::VmIgnoredSite& site) noexcept {
 
     StringView module;
     StringView function;
-    if (site.module != nullptr) {
-        const sparks::BytecodeModule& code = site.module->Module();
-        module = code.path != sparks::NoBytecodeIndex ? code.String(code.path) : StringView();
-        function = site.function < code.functions.Size()
-                       ? code.String(code.functions[site.function].name)
-                       : StringView();
-    }
-
+    SiteNames(site.module, site.function, module, function);
     // 창은 모든 엔진 함수를 감싸므로 거부를 낸 엔진 함수 이름을 그대로 쓴다(RequestDestroy만이
     // 아니다 — 안에서 레벨 스크립트 파괴를 부르는 다른 함수도 있다, LS3a 리뷰 S4).
     Log::Warning(
@@ -2890,6 +2903,34 @@ void ScriptHost::OnIgnored(const sparks::VmIgnoredSite& site) noexcept {
         ignoredTarget_.slot, LevelScriptDestroyRejectedCode);
     ignoredTarget_ = ObjectHandle{};
     ignoredFunction_ = StringView();
+}
+
+bool ScriptHost::OnScriptLog(const sparks::VmLogSite& site, sparks::VmLogLevel level,
+                             StringView message) noexcept {
+    StringView module;
+    StringView function;
+    SiteNames(site.module, site.function, module, function);
+    // 스크립트 문자열은 인자로만 넘긴다(템플릿으로 읽히지 않게 — lg-D3).
+    switch (level) {
+    case sparks::VmLogLevel::Info:
+        Log::Info(LogSparks, SparksLogTemplate, message, module, site.location.line,
+                  site.location.column, function);
+        break;
+    case sparks::VmLogLevel::Warning:
+        Log::Warning(LogSparks, SparksLogTemplate, message, module, site.location.line,
+                     site.location.column, function);
+        break;
+    case sparks::VmLogLevel::Error:
+        Log::Error(LogSparks, SparksLogTemplate, message, module, site.location.line,
+                   site.location.column, function);
+        break;
+    case sparks::VmLogLevel::Debug:
+        Log::Debug(LogSparks, SparksLogTemplate, message, module, site.location.line,
+                   site.location.column, function);
+        break;
+    }
+
+    return true;
 }
 
 sparks::VmFaultKind ScriptHost::InvokeFromWindow(sparks::VmHostCall& call, const Binding& binding,

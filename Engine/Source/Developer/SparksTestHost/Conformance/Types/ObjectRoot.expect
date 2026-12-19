@@ -1,0 +1,17 @@
+# Root object type 'Object' (ScriptRuntime 49 ob-D1): every object reference (engine object and interface types,
+# Sparks classes and interfaces) converts up to 'Object' implicitly; 'as?' converts an 'Object' down to a class or
+# interface. Asset values, invariant generics and T? to T are S0401; 'as? Object' and 'as?' from 'Object' to an asset
+# type are S0420; 'Object' has no members, is not a class base and is not a Soft or Class argument.
+error S0401 40:29
+error S0401 41:30
+error S0401 42:26
+error S0401 43:31
+error S0420 44:9
+error S0420 45:9
+error S0420 46:9
+error S0326 47:9
+error S0322 51:16
+error S0411 54:23
+error S0411 54:45
+# Type rules only: flow rules and unused names (LC2d) are checked elsewhere.
+stage types

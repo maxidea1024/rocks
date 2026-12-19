@@ -132,6 +132,7 @@ enum class DiagnosticCode : uint16 {
     LocKeyConflict = 432,
     UnknownLiteralName = 433,
     LiteralTypeMismatch = 434,
+    InvalidLaunch = 435,
     IntegerDivision = 501,
     FloatToIntConversion = 502,
     ConstantOverflow = 503,

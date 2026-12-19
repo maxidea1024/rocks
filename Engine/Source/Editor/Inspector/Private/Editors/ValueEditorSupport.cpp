@@ -15,9 +15,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 콤보 비우기 선택지 글이다(UE 클래스·struct·참조 고르기의 "None").
-constexpr TextLiteral InspectorComboNoneText = Loc("Inspector.Combo.None", "None");
-
 StringView EditorTextView(Span<const char> text) noexcept {
     return StringView(text.Data(), text.Size());
 }

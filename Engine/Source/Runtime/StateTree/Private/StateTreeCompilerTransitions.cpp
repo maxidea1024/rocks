@@ -254,6 +254,9 @@ Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,
                                            : StateTreeMaxExpressionIndent);
         const StateTreeDataHandle slot{StateTreeDataSourceType::EvaluationScopeInstanceData,
                                        evaluationSlotCount_, StateTreeStateHandle::Invalid()};
+        nodeRole_ =
+            where.transition.IsNull() ? NodeRole::EnterCondition : NodeRole::TransitionCondition;
+        nodeState_ = stateIndex;
         auto created = CreateNode(handle, condition, StateTreeNodeKind::Condition, slot);
         if (!created) {
             return Result<bool>::Failure(created.Error());
