@@ -2,9 +2,12 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
-#include <Config/CVar.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <EditorBackend/Localization/PreviewCultureOptions.h>
+#include <EditorBackend/Localization/RegionAndLanguageSettings.generated.h>
+#include <EditorBackend/Localization/RegionAndLanguageSettings.h>
 #include <Localization/TextContext.h>
 #include <TextCatalog/StartupCulture.h>
 #include <TextCatalog/TextService.h>
@@ -13,11 +16,31 @@ namespace rocks::editor {
 
 namespace {
 
-constinit CVar<String> PreviewCultureSettingVar =
-    cvar::Var(PreviewCultureSettingName, "")
-        .Help("Culture tag the game text uses in Tryout, such as ko or pt-BR. Empty uses the "
-              "source language. The editor UI language is internationalization.culture.")
-        .UserSetting();
+// cultures의 태그를 글자로 out 뒤에 더한다. 오류: 할당 실패.
+Result<void> AppendCultureTags(const Array<CultureTag>& cultures, Array<String>& out) noexcept {
+    for (const CultureTag& culture : cultures) {
+        String tag(out.GetAllocator());
+        if (auto assigned = tag.TryAssign(culture.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = out.TryPushBack(Move(tag)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 목록 실패를 Warning으로 남기고 out을 비운 뒤 그 실패를 돌려준다.
+Result<void> WarnUnlisted(const Result<void>& failed, Array<String>& out) noexcept {
+    out.Clear();
+    Log::Warning(LogEditorFramework,
+                 "The preview game languages could not be listed ({Error}); only the source "
+                 "language is offered",
+                 ErrorCodeName(failed.Error()));
+    return Result<void>::Failure(failed.Error());
+}
 
 } // namespace
 
@@ -27,11 +50,16 @@ Result<void> RegisterPreviewCultureSetting(config::ConfigContext& context) noexc
         return region;
     }
 
-    return context.Register(PreviewCultureSettingVar);
+    return context.RegisterSettings<RegionAndLanguageSettings>();
 }
 
-StringView ReadPreviewCultureSetting() noexcept {
-    return PreviewCultureSettingVar.Get();
+StringView ReadPreviewCultureSetting(const config::ConfigContext& context) noexcept {
+    const void* value = context.FindSettings(GeneratedType<RegionAndLanguageSettings>::Id());
+    if (value == nullptr) {
+        return StringView();
+    }
+
+    return static_cast<const RegionAndLanguageSettings*>(value)->previewGameLanguage.View();
 }
 
 Result<void> ApplyPreviewCulture(TextService& preview, StringView setting) noexcept {
@@ -62,6 +90,40 @@ Result<void> ApplyPreviewCulture(TextService& preview, StringView setting) noexc
 
 TextContextProvider* TryoutTextProvider(TextService* preview) noexcept {
     return preview != nullptr ? preview : DefaultTextContextProvider();
+}
+
+Result<void> ListPreviewCultures(void* state, Array<String>& out) noexcept {
+    out.Clear();
+    const auto* preview = static_cast<const TextService*>(state);
+    Array<CultureTag> cultures(out.GetAllocator());
+    auto listed = preview->LocalizedCultures(cultures);
+    if (listed) {
+        const auto copied = AppendCultureTags(cultures, out);
+        return copied ? Result<void>::Success() : WarnUnlisted(copied, out);
+    }
+
+    return WarnUnlisted(listed, out);
+}
+
+ShellPreviewCultureSource::ShellPreviewCultureSource(TextService* preview) noexcept {
+    if (preview == nullptr) {
+        return;
+    }
+
+    auto set = PreviewCultureOptions::SetSource({.list = &ListPreviewCultures, .state = preview});
+    attached_ = static_cast<bool>(set);
+    if (!attached_) {
+        Log::Warning(LogEditorFramework,
+                     "The preview game language options could not attach ({Error}); only the "
+                     "source language is offered",
+                     ErrorCodeName(set.Error()));
+    }
+}
+
+ShellPreviewCultureSource::~ShellPreviewCultureSource() noexcept {
+    if (attached_) {
+        PreviewCultureOptions::ClearSource();
+    }
 }
 
 } // namespace rocks::editor

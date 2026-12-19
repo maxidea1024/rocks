@@ -196,6 +196,20 @@ public:
     //   if (auto listed = handle.ClassChoices(choices); !listed) { return listed; }
     Result<void> ClassChoices(Array<InspectorTypeChoice>& out) const noexcept;
 
+    // String·Name 값 행(필드·배열 원소)의 후보 목록이다(Docs/Design/EditorMetadata 2.5절 Options —
+    // UE GetOptions, Localization 8.4절 LZ5e3). 필드의 후보 함수를 대상마다 불러 첫 대상 순서의
+    // 교집합을 out에 둔다(CallEditOptions — 같은 후보는 한 번). 부를 때마다 함수를 다시 부른다(값
+    // 칸이 펼칠 때마다 부른다). out은 먼저 비운다.
+    //
+    // 사용 예(후보 콤보를 펼칠 때):
+    //   Array<String> options(allocator);
+    //   if (auto listed = handle.ValueOptions(options); !listed) { ... }
+    //
+    // 오류(실패하면 out은 비어 있다): 없는 행 NotFound, 후보 함수가 없거나 String·Name 값 행이
+    // 아님 Unsupported, 그 밖은 CallEditOptions의 오류(함수 조회·호출·반환 형식·함수 자신의 실패),
+    // 할당 실패.
+    Result<void> ValueOptions(Array<String>& out) const noexcept;
+
     // 객체 참조 행(ObjectReference·WeakObjectReference — 필드·원소·Map 값)에 고를 수 있는 객체를
     // 표시 이름 byte 순(같으면 handle 순)으로 out에 둔다(29장 ST6b3d 세부 4 — World 문서의 파괴
     // 대기 아닌 Actor·Component 가운데 행 기대 형식을 만족하고 AllowedTypes·ExcludedTypes·

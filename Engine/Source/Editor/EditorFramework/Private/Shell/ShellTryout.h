@@ -73,8 +73,9 @@ public:
     // settings는 게임 시작 설명을 읽는 셸 설정 문맥이고(없으면 null — 기본 클래스·설정 없는 맵),
     // layout은 액션 이름 폴더의 엔진·프로젝트 뿌리다(35장 35.15절 ST10f — BuildGameStartConfig).
     // preview는 게임 미리보기 번역 서비스다(없으면 null — Tryout 게임 글은 에디터 UI 언어). 있으면
-    // 시작 때 internationalization.preview_culture로 언어를 고르고(설정 snapshot이 이 스레드에
-    // 묶여 있어야 한다) 세션 시작·프레임 동안 기본 공급자로 설치한다(Localization 8.4절 LZ3f3).
+    // 시작 때 settings의 RegionAndLanguageSettings 미리보기 게임 언어로 언어를 고르고(settings가
+    // 없거나 그 절이 등록되지 않았으면 원문 언어 — RunShell은 preview가 있으면 settings도 준다)
+    // 세션 시작·프레임 동안 기본 공급자로 설치한다(Localization 8.4절 LZ3f3·LZ5e2).
     // assetSource는 셸 에디터 에셋 원천이고(없으면 null — EngineAssets 없음), settingsBoot는 Tryout
     // 설정 문맥을 세우는 호스트 함수다(39장 STD218). scripts는 Sparks 프로그램 재료다(ScriptRuntime
     // 35장 32.93절 f-D1 — 비면 스크립트 없음). 모두 이 객체보다 오래 산다.

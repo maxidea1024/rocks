@@ -168,7 +168,12 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5d4 | TextService 언어 → AssetManager 해석기 연결 |
 | LZ5d5 | 에디터 Engine은 판으로 바꾸지 않음(6.5절 "LZ5d5 구현 규칙" — `EngineConfig::editor`·UE `GIsEditor`, Tryout이 참). 처음 계획(에디터 원천 짝 테이블로 Tryout 판 고르기)은 하지 않음 |
 | LZ5d6 | Sandbox 원천 모드(게임 호스트)의 판 짝 테이블 — 준비자가 색인에서 짝을 지음(후속, 쓰는 곳이 생기면) |
-| LZ5e | 에디터 미리보기 언어 메뉴(8.4절): 게임 미리보기 언어 고르기 UI, Tryout 창 subtree 연결(ST10e), Standalone 실행에 미리보기 언어 인자(LZ5d5) |
+| LZ5e | 에디터 미리보기 언어 고르기(8.4절 "LZ5e 구현 규칙" — UE Editor Preferences Region & Language). 처음 계획의 툴바 메뉴는 UE 5.8에 없어 설정 절로 바꿈 |
+| LZ5e1 | `TextService::LocalizedCultures`(UE `GetLocalizedCultureNames` — 번역 폴더·쿠킹 catalog 언어, 원문 제외, 정렬) |
+| LZ5e2 | EditorBackend `RegionAndLanguageSettings`(`previewGameLanguage` — `ConsoleName`·`Options`), 후보 함수·출처 `PreviewCultureOptions`(`PreviewGameLanguages`·`SetSource` — 셸이 미리보기 서비스로 건다), EditorFramework CVar를 설정 struct로, `ReadPreviewCultureSetting(문맥)` |
+| LZ5e3 | Inspector `Options` 후보 콤보(String·Name 행 — `CallEditOptions`, 펼칠 때 다시, 지금 값이 없으면 맨 앞에) — EditorMetadata 2.5절 소비 |
+| LZ5e4 | 설정 패널 selfCheck: Region & Language 절 콤보·첫 후보, 캡처 `RegionAndLanguage.ppm` |
+| LZ5e5 | 후속: 에디터 UI 언어 고르기(`internationalization.culture` 자리 결정 뒤), 언어 표시 이름, Tryout 창 하위 트리(ST10e), Standalone `--culture=` |
 
 ### 11.2 순서와 선행
 

@@ -1399,6 +1399,17 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
                      node->persistId.View(), ErrorCodeName(cell.Error()));
     }
 
+    // 후보 함수가 있는 String·Name 행은 후보 콤보다(Localization 8.4절 LZ5e3 — 읽기 전용 행은
+    // 꺼진 콤보, 다른 콤보 칸과 같다).
+    if (HasValueOptions(*node)) {
+        auto cell = MakeOptionsValue(args);
+        if (!cell) {
+            return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
+        }
+
+        return KeepCell(item.key, Move(cell.Value()));
+    }
+
     if (factory == nullptr) {
         if (node->kind == InspectorNodeKind::Struct) {
             return EmptyValue(allocator);
