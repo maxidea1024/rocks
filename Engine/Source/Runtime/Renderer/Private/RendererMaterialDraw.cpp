@@ -67,7 +67,43 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
         commands.SetTexture(binding.stage, binding.slot, pass.Texture(binding.texture));
     }
 
+    const graphics::SamplerDesc tile = SparseVolumeTileSamplerDesc();
+    for (uint32 index = 0; index < material.sparseVolumeCount; ++index) {
+        const MaterialSparseVolumeBinding& binding = material.sparseVolumes[index];
+        if (binding.samplerSlot != NoMaterialBindingSlot &&
+            !commands.SetSampler(binding.stage, binding.samplerSlot, &tile)) {
+            return false;
+        }
+
+        if (binding.uniformsSlot != NoMaterialBindingSlot) {
+            commands.SetConstantBuffer(binding.stage, binding.uniformsSlot,
+                                       pass.Constants(binding.uniforms));
+        }
+    }
+
     return true;
+}
+
+void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
+                                   uint32* out) noexcept {
+    char name[material::MaterialTextureNameBytes];
+    out[MaterialSparseVolumeTileASlot] = SlotOrNone(graphics::FindTextureSlot(
+        layout, material::MaterialTextureName(slot, material::SparseVolumeTileASuffix, name)));
+    out[MaterialSparseVolumeTileBSlot] = SlotOrNone(graphics::FindTextureSlot(
+        layout, material::MaterialTextureName(slot, material::SparseVolumeTileBSuffix, name)));
+    out[MaterialSparseVolumeSamplerSlot] = SlotOrNone(graphics::FindSamplerSlot(
+        layout, material::MaterialTextureName(slot, material::MaterialSamplerSuffix, name)));
+    out[MaterialSparseVolumeUniformsSlot] = SlotOrNone(graphics::FindConstantBufferSlot(
+        layout, material::MaterialTextureName(slot, material::SparseVolumeUniformsSuffix, name)));
+}
+
+graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept {
+    graphics::SamplerDesc desc;
+    desc.filter = graphics::Filter::Bilinear;
+    desc.addressU = graphics::AddressMode::Clamp;
+    desc.addressV = graphics::AddressMode::Clamp;
+    desc.addressW = graphics::AddressMode::Clamp;
+    return desc;
 }
 
 Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& imported,

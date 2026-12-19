@@ -1,6 +1,11 @@
+#include "RendererTestMaterials.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <MaterialSchema/MaterialTextureKind.h>
+#include <MaterialSchema/MaterialTextureSlot.h>
 #include <Renderer/MemorySparseVolumeTextureStreamSource.h>
+#include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/SparseVolumeTexturePool.h>
 #include <TestSupport/Test.h>
@@ -489,4 +494,80 @@ TEST(SparseVolumeTexturePool_TableValidation) {
 
     CHECK(table.LiveCount() == 0);
     CHECK(table.Find(Svt(1)) == nullptr);
+}
+
+// SVT4a(48.10절 3·4): 머티리얼의 SVT 참조다. 수가 referencedSparseVolumeTextureCount와 다르면
+// InvalidArgument, 살아 있지 않은 id는 NotFound(SVT 표가 없으면 null만 받는다), null은 받는다. 같은
+// 값 갱신은 revision 그대로이고 바꾸면 오른다. SVT slot은 텍스처 상태를 묻지 않는다(텍스처
+// Pending이어도 Draw). artifact의 SVT slot 번호가 SVT 표 크기 밖이면 쿠킹 데이터 손상(Skip
+// Failed)이다.
+TEST(SparseVolumeTexturePool_MaterialReferences) {
+    SystemAllocator allocator;
+    RenderSparseVolumeTextureTable table(allocator);
+    DescStorage storage;
+    REQUIRE(table.Add(Svt(2), storage.desc));
+    RenderMaterialTable materials(allocator);
+    materials.SetSparseVolumeTextures(&table);
+    renderer_test::TestMaterialContext context;
+    context.texture = RenderResourceState::Pending;
+    materials.SetContext(&context.context);
+    renderer_test::TestMaterial svtMaterial(allocator, renderer_test::TestMaterialOptions{});
+    material::MaterialTextureSlot slot;
+    slot.kind = material::MaterialTextureKind::SparseVolumeTexture;
+    slot.texture = 0;
+    REQUIRE(svtMaterial.ready);
+    REQUIRE(svtMaterial.artifacts[0].textures.TryPushBack(slot));
+    const RenderMaterialId first{SlotHandle{0, 1}};
+    const RenderMaterialId second{SlotHandle{1, 1}};
+    const RenderSparseVolumeTextureId live[] = {Svt(2)};
+    const RenderSparseVolumeTextureId missing[] = {Svt(5)};
+    const RenderSparseVolumeTextureId none[] = {RenderSparseVolumeTextureId{}};
+
+    RenderMaterialDesc desc = svtMaterial.Desc();
+    desc.sparseVolumeTextures = live;
+    CHECK(materials.Add(first, desc).Error() == ErrorCode::InvalidArgument);
+    desc.referencedSparseVolumeTextureCount = 1;
+    desc.sparseVolumeTextures = missing;
+    CHECK(materials.Add(first, desc).Error() == ErrorCode::NotFound);
+    desc.sparseVolumeTextures = live;
+    REQUIRE(materials.Add(first, desc));
+    const RenderMaterial* material = materials.Find(first);
+    REQUIRE(material != nullptr);
+    CHECK(material->verdict == RenderMaterialVerdict::Draw);
+    REQUIRE(material->sparseVolumeTextures.Size() == 1);
+    CHECK(material->sparseVolumeTextures[0] == Svt(2));
+    const uint64 revision = material->revision;
+
+    RenderMaterialUpdate update;
+    update.id = first;
+    update.parameters = svtMaterial.parameters.View();
+    update.textures = svtMaterial.textures.View();
+    update.sparseVolumeTextures = live;
+    REQUIRE(materials.Update(update));
+    CHECK(material->revision == revision);
+    update.sparseVolumeTextures = none;
+    REQUIRE(materials.Update(update));
+    CHECK(material->revision > revision);
+    CHECK(material->sparseVolumeTextures[0].IsNull());
+    update.sparseVolumeTextures = missing;
+    CHECK(materials.Update(update).Error() == ErrorCode::NotFound);
+    update.sparseVolumeTextures = {};
+    CHECK(materials.Update(update).Error() == ErrorCode::InvalidArgument);
+    CHECK(material->sparseVolumeTextures[0].IsNull());
+    REQUIRE(materials.Remove(first));
+
+    // SVT 표가 없으면 null만 받는다.
+    RenderMaterialTable bare(allocator);
+    bare.SetContext(&context.context);
+    CHECK(bare.Add(first, desc).Error() == ErrorCode::NotFound);
+    desc.sparseVolumeTextures = none;
+    REQUIRE(bare.Add(first, desc));
+
+    // SVT slot 번호 0이 SVT 표(크기 0) 밖이다.
+    RenderMaterialDesc corrupt = svtMaterial.Desc();
+    REQUIRE(materials.Add(second, corrupt));
+    const RenderMaterial* broken = materials.Find(second);
+    REQUIRE(broken != nullptr);
+    CHECK(broken->verdict == RenderMaterialVerdict::Skip);
+    CHECK(broken->reason == RenderMaterialReason::Failed);
 }

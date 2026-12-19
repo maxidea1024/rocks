@@ -11,6 +11,7 @@
 #include <RenderBase/ShaderParameters.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/GraphParameterCollector.h>
+#include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/Renderer.h>
@@ -18,6 +19,8 @@
 #include <Renderer/SparseVolumeTextureGpu.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
 #include <RendererShaders/RendererShaderParameters.h>
+
+#include "RendererMaterialDraw.h"
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
@@ -346,6 +349,159 @@ bool RendererGpu::FindSparseVolumeTextureBinding(RenderSparseVolumeTextureId id,
     return true;
 }
 
+Result<void> RendererGpu::SparseVolumeTextureFallback(RenderGraph& graph,
+                                                      SparseVolumeTextureBinding& out,
+                                                      GraphConstantBuffer& uniforms) noexcept {
+    // 1×1×1 3D 텍스처 하나를 0으로 만든다(UE GBlackUintVolumeTexture·GBlackVolumeTexture).
+    const auto makeZero = [&graph](graphics::PixelFormat format,
+                                   const char* name) noexcept -> Result<GraphTexture> {
+        graphics::TextureDesc desc;
+        desc.dimension = graphics::TextureDimension::Texture3D;
+        desc.width = 1;
+        desc.height = 1;
+        desc.depth = 1;
+        desc.format = format;
+        desc.usage = graphics::TextureUsage::Sampled;
+        auto texture = graph.CreateTexture(desc, name);
+        if (!texture) {
+            return texture;
+        }
+
+        const uint8 zero[4] = {};
+        if (auto uploaded = graph.UploadTexture(texture.Value(), 0, Span<const uint8>(zero, 4));
+            !uploaded) {
+            return Result<GraphTexture>::Failure(uploaded.Error());
+        }
+
+        return texture;
+    };
+    if (sparseVolumeTextureBlackUint_.IsNull()) {
+        auto made = makeZero(graphics::PixelFormat::R32Uint, "SparseVolumeTextureBlackPageTable");
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        sparseVolumeTextureBlackUint_ = made.Value();
+    }
+
+    if (sparseVolumeTextureBlack_.IsNull()) {
+        auto made = makeZero(graphics::PixelFormat::RGBA8Unorm, "SparseVolumeTextureBlack");
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        sparseVolumeTextureBlack_ = made.Value();
+    }
+
+    if (sparseVolumeTextureZeroUniforms_.IsNull()) {
+        const SparseVolumeTexturePackedUniforms zero{};
+        auto made = graph.CreateConstants(
+            Span<const uint8>(reinterpret_cast<const uint8*>(&zero), sizeof(zero)),
+            "SparseVolumeTextureZeroUniforms");
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        sparseVolumeTextureZeroUniforms_ = made.Value();
+    }
+
+    out = SparseVolumeTextureBinding{};
+    out.pageTable = sparseVolumeTextureBlackUint_;
+    out.tileA = sparseVolumeTextureBlack_;
+    out.tileB = sparseVolumeTextureBlack_;
+    uniforms = sparseVolumeTextureZeroUniforms_;
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::AppendMaterialSparseVolumeBindings(
+    RenderGraph& graph, GraphPassAccesses& accesses, graphics::ResourceAccess access,
+    const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
+    MaterialTextureBinding* textures, uint32& textureCount,
+    MaterialSparseVolumeBinding* sparseVolumes, uint32& sparseVolumeCount,
+    Array<GraphTexture>* declared) noexcept {
+    const uint32 firstTexture = textureCount;
+    // 접근은 그래프 텍스처마다 한 번 선언한다(page table·tile이 slot 사이·없음 binding에서 겹친다).
+    const auto declare = [&](GraphTexture texture) noexcept -> Result<void> {
+        if (declared != nullptr) {
+            for (const GraphTexture& entry : *declared) {
+                if (entry == texture) {
+                    return Result<void>::Success();
+                }
+            }
+
+            accesses.Texture(texture, access);
+            return declared->TryPushBack(texture);
+        }
+
+        for (uint32 index = firstTexture; index < textureCount; ++index) {
+            if (textures[index].texture == texture) {
+                return Result<void>::Success();
+            }
+        }
+
+        accesses.Texture(texture, access);
+        return Result<void>::Success();
+    };
+    for (const MaterialSparseVolumeSlot& entry : material.sparseVolumeSlots) {
+        SparseVolumeTextureBinding binding;
+        GraphConstantBuffer uniforms;
+        if (!entry.id.IsNull() && FindSparseVolumeTextureBinding(entry.id, frame, binding)) {
+            auto made = graph.CreateConstants(
+                Span<const uint8>(reinterpret_cast<const uint8*>(&binding.packed),
+                                  sizeof(binding.packed)),
+                "SparseVolumeTextureUniforms");
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            uniforms = made.Value();
+        } else if (auto fallback = SparseVolumeTextureFallback(graph, binding, uniforms);
+                   !fallback) {
+            return fallback;
+        }
+
+        const GraphTexture resources[MaterialTextureBindingsPerSlot] = {
+            binding.pageTable, binding.tileA, binding.tileB};
+        for (const GraphTexture& texture : resources) {
+            if (auto declaredOnce = declare(texture); !declaredOnce) {
+                return declaredOnce;
+            }
+        }
+
+        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+            const usize place = static_cast<usize>(entry.slot) * MaterialStageCount + stage;
+            const usize first = place * MaterialSparseVolumeSlotsPerStage;
+            if (place >= shaders.textureSlots.Size() ||
+                first + MaterialSparseVolumeSlotsPerStage > shaders.sparseVolumeSlots.Size()) {
+                continue;
+            }
+
+            const graphics::ShaderStage bindStage = MaterialBindStage(shaders.compute, stage);
+            const uint32 textureSlots[MaterialTextureBindingsPerSlot] = {
+                shaders.textureSlots[place],
+                shaders.sparseVolumeSlots[first + MaterialSparseVolumeTileASlot],
+                shaders.sparseVolumeSlots[first + MaterialSparseVolumeTileBSlot]};
+            for (uint32 index = 0; index < MaterialTextureBindingsPerSlot; ++index) {
+                if (textureSlots[index] != NoMaterialBindingSlot) {
+                    textures[textureCount++] =
+                        MaterialTextureBinding{bindStage, textureSlots[index], resources[index]};
+                }
+            }
+
+            const uint32 samplerSlot =
+                shaders.sparseVolumeSlots[first + MaterialSparseVolumeSamplerSlot];
+            const uint32 uniformsSlot =
+                shaders.sparseVolumeSlots[first + MaterialSparseVolumeUniformsSlot];
+            if (samplerSlot != NoMaterialBindingSlot || uniformsSlot != NoMaterialBindingSlot) {
+                sparseVolumes[sparseVolumeCount++] =
+                    MaterialSparseVolumeBinding{bindStage, samplerSlot, uniformsSlot, uniforms};
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 const SparseVolumeTextureGpuEntry*
 RendererGpu::SparseVolumeTextureGpuAt(uint32 index) const noexcept {
     return index < sparseVolumeTextureGpu_.Size() ? sparseVolumeTextureGpu_[index].Get() : nullptr;
@@ -388,7 +544,10 @@ Result<void> RendererGpu::PrepareSparseVolumeTextures(graphics::Device& device,
                                                       const RenderHandleTable& handles,
                                                       RenderGraph& graph, PipelineCache& cache,
                                                       Array<RenderHandle>& retired) noexcept {
+    // 이 그래프의 없음 binding은 처음 쓸 때 다시 만든다(48.10절 4).
     sparseVolumeTextureBlack_ = GraphTexture{};
+    sparseVolumeTextureBlackUint_ = GraphTexture{};
+    sparseVolumeTextureZeroUniforms_ = GraphConstantBuffer{};
     const RenderSparseVolumeTextureTable& table = renderer_->SparseVolumeTextures();
     const bool enabled = renderer_->SparseVolumeTexturesEnabled();
     // 지운 행·바뀐 행·꺼진 설정의 자원을 놓는다.

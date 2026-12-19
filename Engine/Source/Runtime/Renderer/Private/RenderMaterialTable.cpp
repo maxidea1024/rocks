@@ -12,6 +12,7 @@
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/RendererLog.h>
 #include <ShaderCore/ShaderLibrary.h>
 
@@ -182,11 +183,13 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
                                       const RenderMaterialDesc& desc) noexcept {
     if (id.IsNull() || id.slot.index >= RenderIdIndexLimit ||
         desc.textures.Size() != desc.referencedTextureCount ||
-        desc.subsurfaceProfiles.Size() != desc.subsurfaceProfileCount) {
+        desc.subsurfaceProfiles.Size() != desc.subsurfaceProfileCount ||
+        desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!ProfilesLive(desc.subsurfaceProfiles, desc.subsurfaceProfileOverride)) {
+    if (!ProfilesLive(desc.subsurfaceProfiles, desc.subsurfaceProfileOverride) ||
+        !SparseVolumeTexturesLive(desc.sparseVolumeTextures)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -220,9 +223,19 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
         return reserved;
     }
 
+    if (auto reserved =
+            material.sparseVolumeTextures.TryEnsureCapacity(desc.sparseVolumeTextures.Size());
+        !reserved) {
+        return reserved;
+    }
+
     if (auto copied = CopyTextures(material, desc.textures); !copied) {
         return copied;
     }
+
+    material.sparseVolumeTextures.Clear();
+    (void)material.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
+    material.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
 
     // 죽은 행은 잡은 profile이 없다(Remove가 놓았다).
     material.subsurfaceProfiles.Clear();
@@ -273,11 +286,13 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
 
     RenderMaterial& material = materials_[update.id.slot.index];
     if (update.textures.Size() != material.referencedTextureCount ||
-        update.subsurfaceProfiles.Size() != material.subsurfaceProfileCount) {
+        update.subsurfaceProfiles.Size() != material.subsurfaceProfileCount ||
+        update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!ProfilesLive(update.subsurfaceProfiles, update.subsurfaceProfileOverride)) {
+    if (!ProfilesLive(update.subsurfaceProfiles, update.subsurfaceProfileOverride) ||
+        !SparseVolumeTexturesLive(update.sparseVolumeTextures)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -300,6 +315,13 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         texturesChanged = texturesChanged || !(material.textures[index] == update.textures[index]);
     }
 
+    // SVT 교체도 텍스처처럼 revision을 올린다(GPU 행의 SVT id가 바뀐다). 수가 같으므로 용량은
+    // 있다(추가 때 잡았다).
+    for (usize index = 0; index < update.sparseVolumeTextures.Size(); ++index) {
+        texturesChanged = texturesChanged || !(material.sparseVolumeTextures[index] ==
+                                               update.sparseVolumeTextures[index]);
+    }
+
     if (auto copied = CopyTextures(material, update.textures); !copied) {
         return copied;
     }
@@ -308,6 +330,10 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
             ReplaceProfiles(material, update.subsurfaceProfiles, update.subsurfaceProfileOverride);
         !replaced) {
         return replaced;
+    }
+
+    for (usize index = 0; index < update.sparseVolumeTextures.Size(); ++index) {
+        material.sparseVolumeTextures[index] = update.sparseVolumeTextures[index];
     }
 
     material.parameters = update.parameters;
@@ -335,6 +361,8 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
     material.formatArtifacts = {};
     material.artifact = nullptr;
     material.textures.Clear();
+    material.sparseVolumeTextures.Clear();
+    material.referencedSparseVolumeTextureCount = 0;
     material.constants.Clear();
     --liveCount_;
     return Result<void>::Success();
@@ -417,6 +445,18 @@ Result<void> RenderMaterialTable::CopyTextures(RenderMaterial& material,
     material.textures.Clear();
     (void)material.textures.TryAppend(textures);
     return Result<void>::Success();
+}
+
+bool RenderMaterialTable::SparseVolumeTexturesLive(
+    Span<const RenderSparseVolumeTextureId> ids) const noexcept {
+    for (const RenderSparseVolumeTextureId id : ids) {
+        if (!id.IsNull() && (sparseVolumeTextureTable_ == nullptr ||
+                             sparseVolumeTextureTable_->Find(id) == nullptr)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool RenderMaterialTable::ProfilesLive(Span<const RenderSubsurfaceProfileId> profiles,
@@ -529,10 +569,10 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     };
 
     // 쿠킹 데이터 전체를 한 번 검증한다(머티리얼 EC4c — 번호 필드를 믿기 전에).
-    if (!material::ValidateCookedMaterial(material.parameters, material.artifacts,
-                                          material.formatArtifacts, material.referencedTextureCount,
-                                          material.parameterCollectionCount,
-                                          material.subsurfaceProfileCount)) {
+    if (!material::ValidateCookedMaterial(
+            material.parameters, material.artifacts, material.formatArtifacts,
+            material.referencedTextureCount, material.parameterCollectionCount,
+            material.subsurfaceProfileCount, material.referencedSparseVolumeTextureCount)) {
         fail("cooked material data is corrupt (ValidateCookedMaterial)");
         return;
     }
@@ -572,6 +612,25 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
         extents_[slot] = material::MaterialTextureExtent{};
         const uint32 reference =
             material::MaterialTextureReference(artifact, material.parameters, slot);
+        // SVT slot은 상태에 들지 않는다(아직 GPU 자원이 없으면 0 표본 — UE와 같다, 48.10절 4).
+        // 크기는 SVT 가상 해상도다.
+        if (artifact.textures[slot].kind == material::MaterialTextureKind::SparseVolumeTexture) {
+            const RenderSparseVolumeTexture* svt =
+                sparseVolumeTextureTable_ != nullptr &&
+                        reference < material.sparseVolumeTextures.Size() &&
+                        !material.sparseVolumeTextures[reference].IsNull()
+                    ? sparseVolumeTextureTable_->Find(material.sparseVolumeTextures[reference])
+                    : nullptr;
+            if (svt != nullptr) {
+                extents_[slot] =
+                    material::MaterialTextureExtent{static_cast<uint32>(svt->volumeResolution.x),
+                                                    static_cast<uint32>(svt->volumeResolution.y),
+                                                    static_cast<uint32>(svt->volumeResolution.z)};
+            }
+
+            continue;
+        }
+
         if (reference == material::NoMaterialReference || reference >= material.textures.Size() ||
             material.textures[reference].IsNull()) {
             continue;

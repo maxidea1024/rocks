@@ -104,8 +104,8 @@ graphics::PipelineBindingNames VolumetricCloudTraceMinMaxComputeBindingNames() n
     return names;
 }
 
-// 빈 공간 건너뛰기 CS의 파이프라인 이름 표다: 추적 CS 버퍼 view(읽지 않는 지역 안개 자리 포함 — 같은
-// 파라미터 구조체)와 쓰기 slot 0 앞 깊이(44.5h절 VC7a).
+// 빈 공간 건너뛰기 CS의 파이프라인 이름 표다: 추적 CS 버퍼 view(읽지 않는 지역 안개 자리 포함 —
+// 같은 파라미터 구조체)와 쓰기 slot 0 앞 깊이(44.5h절 VC7a).
 graphics::PipelineBindingNames VolumetricCloudEmptySpaceSkippingBindingNames() noexcept {
     graphics::PipelineBindingNames names = VolumetricCloudTraceComputeBufferNames();
     names.writableTextures[0] = VolumetricCloudEmptySpaceSkippingOutputName;
@@ -121,8 +121,8 @@ bool StorageReadWrite(graphics::Device& device, graphics::PixelFormat format) no
 
 // 추적 CS 갈래 판정 입력이다(44.5g절 VC8a — 추적 pass와 min/max 판정이 같은 값을 쓴다).
 VolumetricCloudComputeSupport VolumetricCloudTraceSupport(graphics::Device& device,
-                                                          bool disableCompute,
-                                                          bool computeShader, uint32 sampleCount,
+                                                          bool disableCompute, bool computeShader,
+                                                          uint32 sampleCount,
                                                           bool targetStorage) noexcept {
     VolumetricCloudComputeSupport support;
     support.disableCompute = disableCompute;
@@ -275,11 +275,11 @@ const char* RendererGpu::PrepareVolumetricCloudPass(const RenderMaterial& materi
         }
     }
 
-    // 빈 공간 건너뛰기 CS(44.5h절 VC7a — UE FRenderVolumetricCloudEmptySpaceSkippingCS)도 같은 조건이다.
-    if (auto skipping =
-            project_->FindMaterialEntry(material.bundleId,
-                                        VolumetricCloudEmptySpaceSkippingComputeType.hash,
-                                        shader::NoVertexInputType)) {
+    // 빈 공간 건너뛰기 CS(44.5h절 VC7a — UE FRenderVolumetricCloudEmptySpaceSkippingCS)도 같은
+    // 조건이다.
+    if (auto skipping = project_->FindMaterialEntry(
+            material.bundleId, VolumetricCloudEmptySpaceSkippingComputeType.hash,
+            shader::NoVertexInputType)) {
         if (!OpenMaterialComputePass(*project_, skipping.Value(),
                                      VolumetricCloudEmptySpaceSkippingBindingNames(), textureCount,
                                      entry.volumetricCloudEmptySpaceSkipping)) {
@@ -371,16 +371,15 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     const uint8 path = static_cast<uint8>(compute ? 2u : 1u);
     if (!direct && volumetricCloudTracePath_ != path) {
         volumetricCloudTracePath_ = path;
-        Log::Info(LogRenderer,
-                  "Renderer volumetric cloud tracing uses the {Path} (disable_compute {Disable}, "
-                  "RGBA16Float storage {Color}, RG16Float storage {Depth}, R16Float storage "
-                  "{Holdout}, compute shader {Shader})",
-                  compute ? "compute shader" : "pixel shader",
-                  static_cast<uint32>(support.disableCompute),
-                  static_cast<uint32>(support.colorStorage),
-                  static_cast<uint32>(support.depthStorage),
-                  static_cast<uint32>(support.holdoutStorage),
-                  static_cast<uint32>(support.computeShader));
+        Log::Info(
+            LogRenderer,
+            "Renderer volumetric cloud tracing uses the {Path} (disable_compute {Disable}, "
+            "RGBA16Float storage {Color}, RG16Float storage {Depth}, R16Float storage "
+            "{Holdout}, compute shader {Shader})",
+            compute ? "compute shader" : "pixel shader",
+            static_cast<uint32>(support.disableCompute), static_cast<uint32>(support.colorStorage),
+            static_cast<uint32>(support.depthStorage), static_cast<uint32>(support.holdoutStorage),
+            static_cast<uint32>(support.computeShader));
     }
 
     // local 광원(44.5h절 VC7b)은 CS 퍼뮤테이션만이다(UE도 PS 퍼뮤테이션이 없다 — ensure).
@@ -394,8 +393,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     }
 
     const MaterialPassShaders& shaders =
-        minMax ? (localLights ? material->volumetricCloudMinMaxComputeLocalLights
-                              : material->volumetricCloudMinMaxCompute)
+        minMax    ? (localLights ? material->volumetricCloudMinMaxComputeLocalLights
+                                 : material->volumetricCloudMinMaxCompute)
         : compute ? (localLights ? material->volumetricCloudComputeLocalLights
                                  : material->volumetricCloudCompute)
                   : material->volumetricCloud;
@@ -437,10 +436,13 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     }();
     auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
     auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-        material->textures.Size() * MaterialStageCount + 1);
+        material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
+    auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
+        material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
     auto* parameters = graph.AllocateParameters<MeshPassParameters>();
     auto failures = graph.Arena().TryNew<uint32>(0u);
-    if (!drawMaterial || !textureBindings || parameters == nullptr || !failures) {
+    if (!drawMaterial || !textureBindings || !sparseBindings || parameters == nullptr ||
+        !failures) {
         return ResultType::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -448,6 +450,11 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     bool recorded = pipeline.IsOk();
     uint32 textureCount = 0;
     for (usize index = 0; recorded && index < material->textures.Size(); ++index) {
+        // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+        if (material->textures[index].IsNull()) {
+            continue;
+        }
+
         auto texture =
             ImportTextureOnce(device, handles, graph, importedTextures, material->textures[index]);
         recorded = texture.IsOk();
@@ -459,13 +466,19 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
             const uint32 bindSlot = shaders.textureSlots[index * MaterialStageCount + stage];
             if (bindSlot != NoMaterialBindingSlot) {
-                textureBindings.Value()[textureCount++] =
-                    MaterialTextureBinding{
+                textureBindings.Value()[textureCount++] = MaterialTextureBinding{
                     MaterialBindStage(shaders.compute, stage), bindSlot, texture.Value()};
             }
         }
     }
 
+    // SVT는 프레임 0이다(48.10절 4).
+    uint32 sparseVolumeCount = 0;
+    recorded =
+        recorded && AppendMaterialSparseVolumeBindings(
+                        graph, accesses, srv, *material, shaders, 0, textureBindings.Value().Data(),
+                        textureCount, sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
+                        .IsOk();
     if (!recorded) {
         if (!material->recordFailureReported) {
             Log::Error(LogRenderer,
@@ -504,13 +517,11 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     // 대기 광원 0 불투명 그림자(44.5d절 VC4b2)는 광원 데이터의 cascade 칸과 그림자 atlas를 읽는다.
     parameters->forwardLight.lightData.view = inputs.lightData;
     parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
-    accesses.BufferView(inputs.lightData, srv)
-        .Texture(inputs.shadowAtlas, srv);
+    accesses.BufferView(inputs.lightData, srv).Texture(inputs.shadowAtlas, srv);
     // 공중 원근(44.5f절 VC6a)은 view의 카메라 AP 볼륨을 읽는다.
     parameters->aerialPerspectiveVolume.texture = inputs.aerialPerspective;
     parameters->aerialPerspectiveSeparated.texture = inputs.aerialPerspectiveSeparated;
-    accesses.Texture(inputs.aerialPerspective, srv)
-        .Texture(inputs.aerialPerspectiveSeparated, srv);
+    accesses.Texture(inputs.aerialPerspective, srv).Texture(inputs.aerialPerspectiveSeparated, srv);
     // 추적 안 볼륨 안개(44.5f절 VC6b)다.
     parameters->volumetricFogIntegrated.texture = inputs.volumetricFogIntegrated;
     accesses.Texture(inputs.volumetricFogIntegrated, srv);
@@ -568,11 +579,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     }
 
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
-        accesses
-            .Texture(sceneParameters.systemTextures.perlinNoiseGradient.texture,
-                     srv)
-            .Texture(sceneParameters.systemTextures.perlinNoise3D.texture,
-                     srv);
+        accesses.Texture(sceneParameters.systemTextures.perlinNoiseGradient.texture, srv)
+            .Texture(sceneParameters.systemTextures.perlinNoise3D.texture, srv);
     }
 
     // 머티리얼 공급이 GPU Scene 읽기를 include한다 — 메시 pass처럼 장면 buffer를 선언한다.
@@ -626,9 +634,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         return ResultType::Failure(depth.Error());
     }
 
-    // holdout 덮개(44.5g절 VC8e2 — UE OutCloudAlphaHoldout)다. 일반 추적 CS는 쓰기 slot 2를 늘 묶는다:
-    // Mode 3 누적이면 추적 크기(지우기 pass가 0으로 지운다 — 묶기가 실패해도 덮개 0), 아니면 1 × 1
-    // dummy(UE DefaultCloudAlphaHoldout — 쓰지 않는다)다.
+    // holdout 덮개(44.5g절 VC8e2 — UE OutCloudAlphaHoldout)다. 일반 추적 CS는 쓰기 slot 2를 늘
+    // 묶는다: Mode 3 누적이면 추적 크기(지우기 pass가 0으로 지운다 — 묶기가 실패해도 덮개 0),
+    // 아니면 1 × 1 dummy(UE DefaultCloudAlphaHoldout — 쓰지 않는다)다.
     const bool holdoutBound = compute && !minMax;
     const bool accumulateHoldout = holdoutBound && !direct && inputs.accumulateHoldout;
     GraphTexture holdout;
@@ -637,10 +645,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         holdoutDesc.format = VolumetricCloudHoldoutFormat;
         holdoutDesc.width = accumulateHoldout ? desc.width : 1u;
         holdoutDesc.height = accumulateHoldout ? desc.height : 1u;
-        holdoutDesc.usage =
-            accumulateHoldout
-                ? graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage
-                : graphics::TextureUsage::Storage;
+        holdoutDesc.usage = accumulateHoldout ? graphics::TextureUsage::RenderTarget |
+                                                    graphics::TextureUsage::Storage
+                                              : graphics::TextureUsage::Storage;
         auto created =
             graph.CreateTexture(holdoutDesc, accumulateHoldout ? "VolumetricCloudHoldout"
                                                                : "VolumetricCloudHoldoutDummy");
@@ -689,9 +696,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         // 직접 배치(44.5g절 VC8b)는 지우지 않는다: 장면 색을 읽어 섞고, 묶기가 실패해 dispatch하지
         // 않으면 장면 색이 그대로다(임시 깊이는 아무도 읽지 않는다).
         if (!direct) {
-            if (auto added = graph.AddPass(VolumetricCloudTraceClearPassName,
-                                           GraphPassKind::Raster, GraphPassFlags::None,
-                                           clearAccesses, [](GraphPassContext&) noexcept {});
+            if (auto added = graph.AddPass(VolumetricCloudTraceClearPassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, clearAccesses,
+                                           [](GraphPassContext&) noexcept {});
                 !added) {
                 return ResultType::Failure(added.Error());
             }
@@ -736,6 +743,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
 
     bound.textures = textureBindings.Value().Data();
     bound.textureCount = textureCount;
+    bound.sparseVolumes = sparseBindings.Value().Data();
+    bound.sparseVolumeCount = sparseVolumeCount;
     VolumetricCloudTraceRecord record(bindings);
     record.pipeline = pipeline.Value();
     record.material = drawMaterial.Value();
@@ -757,11 +766,11 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     record.groupsY = (static_cast<uint32>(inputs.traceSize.y) + VolumetricCloudTraceGroupSize - 1) /
                      VolumetricCloudTraceGroupSize;
     const GraphPassKind kind = compute ? GraphPassKind::Compute : GraphPassKind::Raster;
-    if (auto added = graph.AddPass(VolumetricCloudTracePassName, kind,
-                                   GraphPassFlags::None, accesses,
-                                   [record](GraphPassContext& pass) noexcept {
-                                       ExecuteVolumetricCloudTrace(pass, record);
-                                   });
+    if (auto added =
+            graph.AddPass(VolumetricCloudTracePassName, kind, GraphPassFlags::None, accesses,
+                          [record](GraphPassContext& pass) noexcept {
+                              ExecuteVolumetricCloudTrace(pass, record);
+                          });
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -795,10 +804,13 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     auto pipeline = cache.FindOrCreate(request);
     auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
     auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-        material.textures.Size() * MaterialStageCount + 1);
+        material.textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
+    auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
+        material.sparseVolumeSlots.Size() * MaterialStageCount + 1);
     auto* parameters = graph.AllocateParameters<MeshPassParameters>();
     auto failures = graph.Arena().TryNew<uint32>(0u);
-    if (!drawMaterial || !textureBindings || parameters == nullptr || !failures) {
+    if (!drawMaterial || !textureBindings || !sparseBindings || parameters == nullptr ||
+        !failures) {
         return ResultType::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -807,6 +819,11 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     bool recorded = pipeline.IsOk();
     uint32 textureCount = 0;
     for (usize index = 0; recorded && index < material.textures.Size(); ++index) {
+        // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+        if (material.textures[index].IsNull()) {
+            continue;
+        }
+
         auto texture =
             ImportTextureOnce(device, handles, graph, importedTextures, material.textures[index]);
         recorded = texture.IsOk();
@@ -824,6 +841,13 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
         }
     }
 
+    // SVT는 프레임 0이다(48.10절 4).
+    uint32 sparseVolumeCount = 0;
+    recorded =
+        recorded && AppendMaterialSparseVolumeBindings(
+                        graph, accesses, srv, material, shaders, 0, textureBindings.Value().Data(),
+                        textureCount, sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
+                        .IsOk();
     if (!recorded) {
         if (!material.recordFailureReported) {
             Log::Error(LogRenderer,
@@ -889,6 +913,8 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
 
     bound.textures = textureBindings.Value().Data();
     bound.textureCount = textureCount;
+    bound.sparseVolumes = sparseBindings.Value().Data();
+    bound.sparseVolumeCount = sparseVolumeCount;
     VolumetricCloudTraceRecord record(bindings);
     record.pipeline = pipeline.Value();
     record.material = drawMaterial.Value();
@@ -990,11 +1016,13 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         auto shadowBindings = graph.Arena().TryNew<SharedConstantBindings>(bindings);
         auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
         auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-            material->textures.Size() * MaterialStageCount + 1);
+            material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
+        auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
+            material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
         auto* parameters = graph.AllocateParameters<MeshPassParameters>();
         auto failures = graph.Arena().TryNew<uint32>(0u);
-        if (!shadowBindings || !drawMaterial || !textureBindings || parameters == nullptr ||
-            !failures) {
+        if (!shadowBindings || !drawMaterial || !textureBindings || !sparseBindings ||
+            parameters == nullptr || !failures) {
             return ResultType::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -1005,6 +1033,11 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         GraphPassAccesses accesses(graph);
         uint32 textureCount = 0;
         for (usize index = 0; index < material->textures.Size(); ++index) {
+            // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+            if (material->textures[index].IsNull()) {
+                continue;
+            }
+
             auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
                                              material->textures[index]);
             if (!texture) {
@@ -1019,6 +1052,16 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
                         MaterialTextureBinding{MaterialStages[stage], bindSlot, texture.Value()};
                 }
             }
+        }
+
+        // SVT는 프레임 0이다(48.10절 4).
+        uint32 sparseVolumeCount = 0;
+        if (auto appended = AppendMaterialSparseVolumeBindings(
+                graph, accesses, graphics::ResourceAccess::SrvGraphics, *material, shaders, 0,
+                textureBindings.Value().Data(), textureCount, sparseBindings.Value().Data(),
+                sparseVolumeCount, nullptr);
+            !appended) {
+            return ResultType::Failure(appended.Error());
         }
 
         *parameters = sceneParameters;
@@ -1074,6 +1117,8 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;
+        bound.sparseVolumes = sparseBindings.Value().Data();
+        bound.sparseVolumeCount = sparseVolumeCount;
         VolumetricCloudTraceRecord record(*shadowBindings.Value());
         record.pipeline = pipeline.Value();
         record.material = drawMaterial.Value();

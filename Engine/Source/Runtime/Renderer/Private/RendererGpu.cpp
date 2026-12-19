@@ -12,6 +12,7 @@
 #include <Graphics/ShaderBindings.h>
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialBindingNames.h>
+#include <MaterialSchema/MaterialTextureKind.h>
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/BuiltinResources.h>
@@ -2173,6 +2174,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
 
     sparseVolumeTextureGpu_.Clear();
     sparseVolumeTextureBlack_ = GraphTexture{};
+    sparseVolumeTextureBlackUint_ = GraphTexture{};
+    sparseVolumeTextureZeroUniforms_ = GraphConstantBuffer{};
     if (!defaultStream_.IsNull()) {
         if (auto pushed = retired.TryPushBack(defaultStream_); !pushed) {
             Log::Error(LogRenderer, "Renderer default vertex stream handle could not be handed "
@@ -3401,8 +3404,9 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
-    if (!map ||
-        !out.textureSlots.TryResize(static_cast<usize>(textureCount) * MaterialStageCount)) {
+    const usize places = static_cast<usize>(textureCount) * MaterialStageCount;
+    if (!map || !out.textureSlots.TryResize(places) ||
+        !out.sparseVolumeSlots.TryResize(places * MaterialSparseVolumeSlotsPerStage)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -3418,6 +3422,10 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
             char name[material::MaterialTextureNameBytes];
             out.textureSlots[slot * MaterialStageCount + stage] = SlotOrNone(
                 graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
+            FindMaterialSparseVolumeSlots(
+                layout, slot,
+                &out.sparseVolumeSlots[(slot * MaterialStageCount + stage) *
+                                       MaterialSparseVolumeSlotsPerStage]);
         }
     }
 
@@ -3462,8 +3470,9 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
-    if (!map ||
-        !out.textureSlots.TryResize(static_cast<usize>(textureCount) * MaterialStageCount)) {
+    const usize places = static_cast<usize>(textureCount) * MaterialStageCount;
+    if (!map || !out.textureSlots.TryResize(places) ||
+        !out.sparseVolumeSlots.TryResize(places * MaterialSparseVolumeSlotsPerStage)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -3483,6 +3492,12 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
         out.textureSlots[slot * MaterialStageCount] = SlotOrNone(
             graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
         out.textureSlots[slot * MaterialStageCount + 1] = NoMaterialBindingSlot;
+        uint32* sparse =
+            &out.sparseVolumeSlots[slot * MaterialStageCount * MaterialSparseVolumeSlotsPerStage];
+        FindMaterialSparseVolumeSlots(layout, slot, sparse);
+        for (uint32 index = 0; index < MaterialSparseVolumeSlotsPerStage; ++index) {
+            sparse[MaterialSparseVolumeSlotsPerStage + index] = NoMaterialBindingSlot;
+        }
     }
 
     out.compute = true;
@@ -3508,10 +3523,12 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
     for (MaterialPassShaders* pass : passes) {
         pass->resourceMap = UniquePtr<ShaderResourceMap>{};
         pass->textureSlots.Clear();
+        pass->sparseVolumeSlots.Clear();
         pass->ready = false;
     }
 
     material.textures.Clear();
+    material.sparseVolumeSlots.Clear();
     material.hasDepth = false;
     material.ready = false;
 }
@@ -3964,6 +3981,22 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     for (uint32 slot = 0; slot < textureCount; ++slot) {
         const uint32 reference =
             material::MaterialTextureReference(artifact, found->parameters, slot);
+        // SVT slot은 텍스처 handle이 없고 SVT id를 둔다(48.10절 4 — null id는 없음 binding).
+        if (artifact.textures[slot].kind == material::MaterialTextureKind::SparseVolumeTexture) {
+            if (reference == material::NoMaterialReference ||
+                reference >= found->sparseVolumeTextures.Size()) {
+                return fail("a sparse volume texture slot has no reference");
+            }
+
+            entry->textures[slot] = RenderHandle{};
+            if (!entry->sparseVolumeSlots.TryPushBack(
+                    MaterialSparseVolumeSlot{slot, found->sparseVolumeTextures[reference]})) {
+                return fail("out of memory");
+            }
+
+            continue;
+        }
+
         if (reference == material::NoMaterialReference || reference >= found->textures.Size()) {
             return fail("a texture slot has no texture");
         }
@@ -5840,8 +5873,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             auto sections = graph.Arena().TryNewArray<RenderMeshSection>(1);
             auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
             auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-                material->textures.Size() * MaterialStageCount + 1);
-            bool recorded = pipeline && indexBuffer && sections && drawMaterial && bindings;
+                material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot +
+                1);
+            auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
+                material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
+            bool recorded =
+                pipeline && indexBuffer && sections && drawMaterial && bindings && sparseBindings;
             // 실패 원인(첫 실패)이다 — Log Error에 남긴다.
             const char* failedStep = !pipeline      ? "pipeline"
                                      : !indexBuffer ? "index buffer import"
@@ -5879,6 +5916,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             uint32 textureBindings = 0;
             for (usize slot = 0; recorded && slot < material->textures.Size(); ++slot) {
+                // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+                if (material->textures[slot].IsNull()) {
+                    continue;
+                }
+
                 auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
                                                  material->textures[slot]);
                 recorded = texture.IsOk();
@@ -5904,6 +5946,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         bindings.Value()[textureBindings++] = MaterialTextureBinding{
                             MaterialStages[stage], bindSlot, texture.Value()};
                     }
+                }
+            }
+
+            uint32 sparseVolumeBindings = 0;
+            if (recorded) {
+                // 메시 pass는 SVT 프레임 0이다(48.10절 4).
+                auto appended = AppendMaterialSparseVolumeBindings(
+                    graph, accesses, graphics::ResourceAccess::SrvGraphics, *material, shaders, 0,
+                    bindings.Value().Data(), textureBindings, sparseBindings.Value().Data(),
+                    sparseVolumeBindings, &declared);
+                recorded = appended.IsOk();
+                if (!recorded) {
+                    failedStep = "sparse volume texture bindings";
+                    failedError = appended.Error();
                 }
             }
 
@@ -5940,6 +5996,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             bound.textures = bindings.Value().Data();
             bound.textureCount = textureBindings;
+            bound.sparseVolumes = sparseBindings.Value().Data();
+            bound.sparseVolumeCount = sparseVolumeBindings;
             sections.Value()[0] = mesh->sections[batch.section];
             accesses.Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
             draw.pipeline = pipeline.Value();

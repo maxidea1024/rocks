@@ -65,6 +65,34 @@ struct MaterialTextureBinding {
     GraphTexture texture;
 };
 
+// 텍스처 slot 하나가 단계마다 내는 텍스처 묶기 최대 수다(SVT slot은 page table·tile A·B — 48.10절
+// 4). 묶기 배열은 slot 수 × MaterialStageCount × 이 값 + 1이다.
+inline constexpr uint32 MaterialTextureBindingsPerSlot = 3;
+// SVT slot 하나가 단계마다 쓰는 MaterialPassShaders::sparseVolumeSlots 자리 수다(tile A·tile B·tile
+// 샘플러·packed 상수 블록 — page table은 textureSlots의 MaterialTexture<k> 자리).
+inline constexpr uint32 MaterialSparseVolumeSlotsPerStage = 4;
+inline constexpr uint32 MaterialSparseVolumeTileASlot = 0;
+inline constexpr uint32 MaterialSparseVolumeTileBSlot = 1;
+inline constexpr uint32 MaterialSparseVolumeSamplerSlot = 2;
+inline constexpr uint32 MaterialSparseVolumeUniformsSlot = 3;
+
+// 머티리얼 SVT slot의 샘플러·packed 상수 블록 묶기 하나다(48.10절 4 — 텍스처 셋은
+// MaterialTextureBinding). 샘플러는 늘 bilinear·clamp다(UE SF_Bilinear·AM_Clamp).
+struct MaterialSparseVolumeBinding {
+    graphics::ShaderStage stage = graphics::ShaderStage::Pixel;
+    uint32 samplerSlot = NoMaterialBindingSlot;
+    uint32 uniformsSlot = NoMaterialBindingSlot;
+    GraphConstantBuffer uniforms;
+};
+
+// SVT tile 샘플러다(bilinear·clamp — UE TStaticSamplerState<SF_Bilinear, AM_Clamp×3>).
+graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept;
+
+// 텍스처 slot의 SVT 자리 넷(MaterialTexture<slot>TileA·TileB·Sampler·Uniforms — 48.10절 2)을 layout
+// 에서 찾아 out[MaterialSparseVolumeSlotsPerStage]에 쓴다(없으면 NoMaterialBindingSlot).
+void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
+                                   uint32* out) noexcept;
+
 // 머티리얼 그리기의 묶기 값이다(그래프 arena — 23.5절). 지도는 머티리얼 GPU 자원의 것이다(그래프
 // 실행까지 그대로다: 머티리얼 자원은 다음 AddScenePasses에서만 바뀐다).
 struct MaterialDraw {
@@ -78,6 +106,9 @@ struct MaterialDraw {
     uint32 sharedClampSlots[MaterialStageCount] = {};
     const MaterialTextureBinding* textures = nullptr;
     uint32 textureCount = 0;
+    // SVT slot의 샘플러·상수 블록 묶기다(48.10절 4 — 없으면 0개).
+    const MaterialSparseVolumeBinding* sparseVolumes = nullptr;
+    uint32 sparseVolumeCount = 0;
 };
 
 graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
@@ -87,8 +118,8 @@ bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept;
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept;
 
-// 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는
-// 건너뛴다).
+// 머티리얼 상수·텍스처·공유 샘플러·SVT 샘플러와 상수 블록을 묶는다. 샘플러 값 묶기가 실패하면
+// 거짓이다(그 그리기는 건너뛴다).
 bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept;
 
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,

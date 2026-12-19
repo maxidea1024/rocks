@@ -86,6 +86,9 @@ class Device;
 namespace rocks::render {
 
 struct MaterialVertexLayout;
+struct MaterialTextureBinding;
+struct MaterialSparseVolumeBinding;
+class GraphPassAccesses;
 
 class BuiltinResources;
 class Renderer;
@@ -655,6 +658,11 @@ public:
 
     // slot index의 SVT GPU 자원이다(시험 readback — 없으면 null).
     const SparseVolumeTextureGpuEntry* SparseVolumeTextureGpuAt(uint32 index) const noexcept;
+
+    // 이 그래프의 SVT 없음 binding이다(48.10절 4 — 1×1×1 R32Uint 0 page table·검정 3D tile·packed 0
+    // 상수, 그래프마다 처음 부를 때 만든다). 오류: 그래프 자원 만들기 실패.
+    Result<void> SparseVolumeTextureFallback(RenderGraph& graph, SparseVolumeTextureBinding& out,
+                                             GraphConstantBuffer& uniforms) noexcept;
 
     // 마지막 Renderer::ApplyFrame의 장면(scene)의 GPU Scene 버퍼를 보장하고(처음이면 만들어 handle
     // 테이블에 잇는다) 이번 업로드 구간을 올린 뒤 Scene 상수를 commit한다. ApplyFrame이 성공한 뒤
@@ -1468,7 +1476,8 @@ private:
     // 머티리얼 pass 하나(base 또는 머티리얼 depth)의 셰이더 항목·지도·머티리얼 자원 자리다. 자리
     // 배열은 단계(0 정점, 1 픽셀)마다이고 없으면 NoMaterialBindingSlot이다.
     struct MaterialPassShaders {
-        explicit MaterialPassShaders(Allocator& allocator) noexcept : textureSlots(allocator) {
+        explicit MaterialPassShaders(Allocator& allocator) noexcept
+            : textureSlots(allocator), sparseVolumeSlots(allocator) {
         }
 
         ShaderSet* vertexSet = nullptr;
@@ -1492,7 +1501,16 @@ private:
         uint32 sharedClampSlots[2] = {};
         // 텍스처 slot k의 단계 s 자리는 [k × 2 + s]다.
         Array<uint32> textureSlots;
+        // SVT slot k의 단계 s 자리 j(MaterialSparseVolume*Slot — tile A·B·샘플러·상수 블록)는
+        // [(k × 2 + s) × 4 + j]다(48.10절 4 — SVT slot이 아니면 모두 없음).
+        Array<uint32> sparseVolumeSlots;
         bool ready = false;
+    };
+
+    // 머티리얼 SVT slot 하나다(텍스처 slot 번호와 SVT — null이면 없음 binding, 48.10절 4).
+    struct MaterialSparseVolumeSlot {
+        uint32 slot = 0;
+        RenderSparseVolumeTextureId id;
     };
 
     // preshaded 조명 캐시·단일 산란 엔진 CS(47.5f절 HV7a)와 HeterogeneousVolume 상수 지도다.
@@ -1529,7 +1547,8 @@ private:
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
               heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
               heterogeneousVolumeBakeR16(allocator), heterogeneousVolumeBakeR11G11B10(allocator),
-              heterogeneousVolumeBakeRgba16(allocator), textures(allocator) {
+              heterogeneousVolumeBakeRgba16(allocator), textures(allocator),
+              sparseVolumeSlots(allocator) {
         }
 
         RenderMaterialId id;
@@ -1645,8 +1664,10 @@ private:
         ShaderBindingMap heterogeneousVolumeBakeConstants[3];
         uint32 heterogeneousVolumeBakeMask = 0;
         bool heterogeneousVolumePreshadingReported = false;
-        // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
+        // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef). SVT
+        // slot은 null이고 sparseVolumeSlots에 있다(48.10절 4).
         Array<RenderHandle> textures;
+        Array<MaterialSparseVolumeSlot> sparseVolumeSlots;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
         bool recordFailureReported = false;
         // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 revision마다 한 번,
@@ -1672,6 +1693,20 @@ private:
         UniquePtr<MaterialGpu> cloth;
         bool clothFallbackReported = false;
     };
+
+    // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
+    // frame)의 page table·tile A·B를 textures에(단계마다 자리가 있는 것만), packed 두 값의 그래프
+    // 상수와 tile 샘플러·상수 블록 자리를 sparseVolumes에 더하고 텍스처 접근(access)을 선언한다.
+    // binding이 없으면 없음 binding이다(SparseVolumeTextureFallback). declared가 있으면 그 목록으로
+    // 접근 선언을 한 번만 하고(여러 그리기 pass), 없으면 이 호출 안에서만 거른다. textures·
+    // sparseVolumes는 slot 수 × MaterialStageCount × MaterialTextureBindingsPerSlot·slot 수 ×
+    // MaterialStageCount 크기여야 한다. 오류: 그래프 상수·자원 만들기 실패.
+    Result<void> AppendMaterialSparseVolumeBindings(
+        RenderGraph& graph, GraphPassAccesses& accesses, graphics::ResourceAccess access,
+        const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
+        MaterialTextureBinding* textures, uint32& textureCount,
+        MaterialSparseVolumeBinding* sparseVolumes, uint32& sparseVolumeCount,
+        Array<GraphTexture>* declared) noexcept;
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
     static constexpr uint8 DecalDrawFailureNoShader = 1u << 0;
@@ -2291,6 +2326,10 @@ private:
     SparseVolumeTextureShaders sparseVolumeTextureShaders_;
     Array<UniquePtr<SparseVolumeTextureGpuEntry>> sparseVolumeTextureGpu_;
     GraphTexture sparseVolumeTextureBlack_;
+    // 이 그래프의 없음 binding page table·packed 0 상수다(48.10절 4 — PrepareSparseVolumeTextures가
+    // 지우고 처음 쓸 때 만든다).
+    GraphTexture sparseVolumeTextureBlackUint_;
+    GraphConstantBuffer sparseVolumeTextureZeroUniforms_;
     bool sparseVolumeTextureShadersMissingReported_ = false;
     // 스트리밍을 마지막으로 갱신한 렌더러 프레임 번호와 그 출력이다(48.9절 7).
     uint64 sparseVolumeTextureStreamingFrame_ = 0;

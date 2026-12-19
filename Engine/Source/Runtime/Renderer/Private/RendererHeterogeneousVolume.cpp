@@ -1424,6 +1424,11 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
 
         bool recorded = true;
         for (usize index = 0; index < material->textures.Size(); ++index) {
+            // SVT slot은 dispatch마다 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+            if (material->textures[index].IsNull()) {
+                continue;
+            }
+
             auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
                                              material->textures[index]);
             if (!texture) {
@@ -1490,16 +1495,23 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
             const usize materialTextureCount = engine ? 0 : material->textures.Size();
             auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-                materialTextureCount * MaterialStageCount + 1);
+                materialTextureCount * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
+            auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
+                (engine ? 0 : material->sparseVolumeSlots.Size()) * MaterialStageCount + 1);
             auto* parameters = graph.AllocateParameters<MeshPassParameters>();
             auto failures = graph.Arena().TryNew<uint32>(0u);
-            if (!drawMaterial || !textureBindings || parameters == nullptr || !failures) {
+            if (!drawMaterial || !textureBindings || !sparseBindings || parameters == nullptr ||
+                !failures) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
             GraphPassAccesses accesses(graph);
             uint32 textureCount = 0;
             for (usize index = 0; index < materialTextureCount; ++index) {
+                if (material->textures[index].IsNull()) {
+                    continue;
+                }
+
                 accesses.Texture(imported.Value()[index], srv);
                 for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
                     const uint32 bindSlot =
@@ -1586,8 +1598,21 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                 bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
             }
 
+            // SVT는 프레임 0이다(HV8이 HV desc의 프레임으로 바꾼다 — 48.10절 4).
+            uint32 sparseVolumeCount = 0;
+            if (!engine) {
+                if (auto appended = AppendMaterialSparseVolumeBindings(
+                        graph, accesses, srv, *material, shaders, 0, textureBindings.Value().Data(),
+                        textureCount, sparseBindings.Value().Data(), sparseVolumeCount, nullptr);
+                    !appended) {
+                    return appended;
+                }
+            }
+
             bound.textures = textureBindings.Value().Data();
             bound.textureCount = textureCount;
+            bound.sparseVolumes = sparseBindings.Value().Data();
+            bound.sparseVolumeCount = sparseVolumeCount;
             HeterogeneousVolumeRecord record(bindings);
             record.pipeline = pipeline.Value();
             record.material = drawMaterial.Value();
@@ -1634,6 +1659,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             base.hvFeatures.z = 1u;
             base.hvFeatures.w = HeterogeneousVolumeAvsmSampleCount(settings) > 16 ? 2u : 1u;
         }
+
         const float shadowBias = HeterogeneousVolumeShadowBias(item.desc, cacheSize);
         const auto withCache = [&](HeterogeneousVolumeConstants constants, float bias) noexcept {
             constants.hvLightingCache = {static_cast<float>(cacheSize.x),
@@ -2355,10 +2381,13 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         auto pipeline = cache.FindOrCreate(request);
         auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
         auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-            material->textures.Size() * MaterialStageCount + 1);
+            material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
+        auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
+            material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
         auto* parameters = graph.AllocateParameters<MeshPassParameters>();
         auto failures = graph.Arena().TryNew<uint32>(0u);
-        if (!drawMaterial || !textureBindings || parameters == nullptr || !failures) {
+        if (!drawMaterial || !textureBindings || !sparseBindings || parameters == nullptr ||
+            !failures) {
             return CasterResult::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -2366,6 +2395,11 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         bool recorded = static_cast<bool>(pipeline);
         uint32 textureCount = 0;
         for (usize slot = 0; recorded && slot < material->textures.Size(); ++slot) {
+            // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+            if (material->textures[slot].IsNull()) {
+                continue;
+            }
+
             auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
                                              material->textures[slot]);
             if (!texture) {
@@ -2385,6 +2419,13 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
             }
         }
 
+        // SVT는 프레임 0이다(HV8이 HV desc의 프레임으로 바꾼다 — 48.10절 4).
+        uint32 sparseVolumeCount = 0;
+        recorded = recorded && AppendMaterialSparseVolumeBindings(
+                                   graph, accesses, srv, *material, *shadowShaders, 0,
+                                   textureBindings.Value().Data(), textureCount,
+                                   sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
+                                   .IsOk();
         if (!recorded) {
             if (!material->recordFailureReported) {
                 material->recordFailureReported = true;
@@ -2465,6 +2506,8 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;
+        bound.sparseVolumes = sparseBindings.Value().Data();
+        bound.sparseVolumeCount = sparseVolumeCount;
         // 볼륨 상수(47.5e절): 그림자 step 계수에 LOD 계수(cascade 맵은 1)를 곱하고, hvShadow =
         // Beer (맵 추적 거리, 기록 위치, 층, 32-bit)·AVSM (맵 추적 거리, 기록 위치, 절대·상대
         // 오차 문턱), AVSM hvFeatures.z = 압축이다. 광원 목록·안개는 쓰지 않는다.
