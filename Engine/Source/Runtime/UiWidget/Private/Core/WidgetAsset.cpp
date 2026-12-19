@@ -956,10 +956,14 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
                                            ErrorCode::InvalidArgument, value.StableId());
                     }
 
-                    WidgetTemplate::EntryAsset record;
+                    WidgetTemplate::EntryAsset record(allocator);
                     record.nodeIndex = i;
                     record.asset = entry.asset;
                     record.widget = value.StableId();
+                    if (auto named = record.viewModel.TryAssign(view.EntryViewModel()); !named) {
+                        return Result<WidgetTemplate>::Failure(named.Error());
+                    }
+
                     if (auto kept = result.entryAssets_.TryPushBack(Move(record)); !kept) {
                         return Result<WidgetTemplate>::Failure(kept.Error());
                     }

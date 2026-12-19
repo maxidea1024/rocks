@@ -33,6 +33,14 @@ public:
     // entry->CompiledEventCatalog()). 수명: 카탈로그는 이 template보다 오래 살아야 한다.
     const WidgetEventCatalog* CompiledEventCatalog() const noexcept;
 
+    // 이름이 name인 ViewModel 정의의 생성 방식이다(53.7.3절 3항 — 목록 엔트리 ViewModel 검사).
+    // 정의가 없으면 NotFound다.
+    //
+    // 사용 예:
+    //   auto creation = entry->FindViewModelCreation("Item");
+    //   bool manual = creation && creation.Value() == ViewModelCreation::Manual;
+    Result<ViewModelCreation> FindViewModelCreation(StringView name) const noexcept;
+
 private:
     friend class WidgetAsset;
     friend class WidgetTemplateLibrary;
@@ -45,10 +53,15 @@ private:
 
     // 목록 노드의 엔트리 에셋이다(53.7.3절 2항 — resolved는 WidgetTemplateLibrary가 채운다).
     struct EntryAsset {
+        explicit EntryAsset(Allocator& allocator) noexcept : viewModel(allocator) {
+        }
+
         usize nodeIndex = 0;
         AssetId asset{};
         // 목록 노드 stable ID다(진단 대상 칸).
         Guid widget{};
+        // 목록의 엔트리 ViewModel 이름이다(53.7.3절 4항 — 비면 쓰지 않는다).
+        String viewModel;
         SharedPtr<const WidgetTemplate> resolved;
     };
 

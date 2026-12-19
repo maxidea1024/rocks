@@ -24,6 +24,15 @@ void WriteEntryFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error, Gui
     diagnostic->slot.Clear();
 }
 
+// 엔트리 ViewModel 위반을 목록 노드의 RUI1021로 쓴다.
+void WriteEntryViewModelFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error,
+                                Guid widget) noexcept {
+    WriteEntryFailure(diagnostic, error, widget);
+    if (diagnostic != nullptr && diagnostic->code != WidgetCompileDiagnosticCode::None) {
+        diagnostic->code = WidgetCompileDiagnosticCode::ListEntryViewModelInvalid;
+    }
+}
+
 } // namespace
 
 WidgetTemplateLibrary::WidgetTemplateLibrary(WidgetAssetSource& source, Allocator& allocator,
@@ -103,6 +112,16 @@ WidgetTemplateLibrary::Build(AssetId asset, WidgetCompileDiagnostic* diagnostic)
 
             WriteEntryFailure(diagnostic, resolved.Error(), entry.widget);
             return Made::Failure(resolved.Error());
+        }
+
+        // 엔트리 ViewModel은 엔트리 template의 Manual 정의여야 한다(RUI1021 — 53.7.3절 3항).
+        if (!entry.viewModel.IsEmpty()) {
+            auto creation = resolved.Value()->FindViewModelCreation(entry.viewModel.View());
+            if (!creation || creation.Value() != ViewModelCreation::Manual) {
+                const ErrorCode error = creation ? ErrorCode::InvalidArgument : creation.Error();
+                WriteEntryViewModelFailure(diagnostic, error, entry.widget);
+                return Made::Failure(error);
+            }
         }
 
         entry.resolved = Move(resolved.Value());
