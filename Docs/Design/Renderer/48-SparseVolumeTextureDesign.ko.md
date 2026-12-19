@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로, 개정 499 — SVT3 세부)
+## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로, 개정 499 — SVT3 세부, 개정 500 — SVT4 세부)
 
 UE sparse volume texture(SVT)를 들인다. 47.2절(HV 결정)이 "SVT는 별도 설계 장으로 둔다(쿠킹·가져오기는 에셋 빌드 세션 몫을 그 장이 나눈다)"고 정했다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44·47장과 같다). HV의 SVT 소비(HV8)는 47장에 남고, 이 장의 SVT1–SVT6 뒤에 온다.
 
@@ -257,3 +257,39 @@ UE 대응: StreamingManager.cpp:258–552(갱신 순서)·:896–1132(요청 합
     - 1의 `Cancel` 계약을 고친다: 아직 IO를 내지 않은 읽기면 complete가 Cancel 안에서 올 수 있다(StreamedBulk 제출 전 취소의 worker 제출 실패 경로). 렌더러 관리자는 완료 칸만 쓰므로 그대로 받는다.
     - 연결: `RenderSceneConnection::UseSparseVolumeTexture(asset)`(id·사용자 수)·`UnuseSparseVolumeTexture`가 메시와 같은 규칙이다(추가는 첫 packet, 제거는 마지막 packet·월드가 없으면 관리용 packet, 받아들여진 뒤 표지가 도달하면 자원 Release, 보낸 적 없으면 바로 놓기).
     - 요청: `RequestSparseVolumeTexture`는 연결에 사용자가 있는 SVT만 받는다(없으면 NotFound, null·유한하지 않은 값 InvalidArgument). id는 BuildChanges가 찾고 추가가 렌더러에 갔거나 그 packet에 실린 것만 싣는다(아니면 그 프레임 요청을 버린다). 요청은 Commit에서 받아들여짐과 무관하게 지운다. 시각은 그 World의 `GameClock::GameTimeSeconds`다.
+
+### 48.10 SVT4 세부(개정 500)
+
+UE 대응: S/SparseVolumeTexture/SparseVolumeTextureCommon.ush 전체, HLSLMaterialTranslator.cpp:15906–16167(lowering), MaterialUniformExpressions.cpp:627–633·815–845(uniform 배치)·1491–1510(packed 값)·1912–1945(텍스처·샘플러 묶기). SVT4는 둘로 나눈다: **SVT4a** include·머티리얼 binding 계약·렌더러 묶기, **SVT4b** 표본 대조 CS(48.5 (c) — Sandbox GPU 시험은 묶음 끝).
+
+1. **include**(`Engine/Shaders/Private/SparseVolumeTexture/SparseVolumeTextureCommon.rsh`, UE 함수를 Rocks 이름으로 하나씩).
+   - 상수 `SparseVolumeTextureTileSize` 16·`…TileBorder` 1·`…PaddedTileSize` 18, 주소 모드 `SparseVolumeTextureAddressClamp` 0·`…Wrap` 1·`…Mirror` 2(UE `SVTADDRESSMODE_*` 값 그대로 — lowering이 상수로 넣는다).
+   - `SPARSE_VOLUME_TEXTURE_SOFTWARE_LINEAR_MIP_FILTERING`(기본 1 — UE와 같다). 0이면 mip 계산에 `InterleavedGradientNoise(svPosition, frameIndexMod8)`(Math/ScreenNoise.rsh)를 더하고 두 번째 mip 표본은 0, 보간은 첫 표본이다(UE 확률 mip 경로).
+   - `SparseVolumeTextureApplyAddressMode(v, mode)`·float3 판: Wrap = frac, Mirror = 1 − |frac(v/2)·2 − 1|, Clamp = clamp(v, 0, 1 − 1/65536).
+   - `SparseVolumeTextureUniforms`{`volumePageResolution`·`pageTableOffset`·`tileDataTexelSize`(float3), `frameIndex`·`highestMipLevel`(int)}와 `SparseVolumeTextureUnpackUniforms(packed0, packed1)`(48.8절 9 배치 — UE 그대로).
+   - `SparseVolumeTextureCalculateMipLevel(uniforms, uvwDdx, uvwDdy, mipBias, svPositionXY, frameIndexMod8)`: 0.5·log2(max(|ddx·res|², |ddy·res|², 1e-8)) + bias + 잡음, 0 아래는 0(res = page 해상도 × 16). UE는 frame을 View에서 읽는다 — Rocks include는 view를 모르므로 인자로 받는다(머티리얼 문맥의 `stateFrameIndexMod8`).
+   - `SparseVolumeTextureGetVoxelCoord(pageTable, uniforms, pageTableCoord, mip)`·`SparseVolumeTextureSamplePageTable(pageTable, uniforms, uvw, addressU, addressV, addressW, mip)`(→ tile 텍스처 uvw)·`SparseVolumeTextureLoadPageTable(pageTable, uniforms, texel, mip)`(→ 정수 voxel 좌표, 범위 밖 mip은 null tile)·`SparseVolumeTextureSamplePhysicalTileData(tileA, tileB, sampler, voxelUvw, attribute)`(SampleLevel 0, 속성 0·1 밖은 0)·`…SecondMipWrapper` 둘·`SparseVolumeTextureCombineMipSamples(lower, upper, frac)` — 식은 UE와 같다(page table 항목의 실제 mip이 요청 mip보다 높으면 좌표를 2^(차이)로 나눠 부모 tile을 읽는다).
+   - 편의 함수 `SparseVolumeTextureSample(pageTable, tileA, tileB, sampler, uniforms, uvw, addressU, addressV, addressW, mip, attribute)`: floor·ceil 두 mip 표본과 frac 보간(UE lowering이 펼치는 순서 그대로 — 소비 셰이더·표본 대조 CS가 쓴다. 머티리얼 lowering은 UE처럼 조각 함수를 부르거나 이 함수를 부른다).
+2. **머티리얼 binding 계약**(MaterialSchema — 머티리얼 세션 lowering과 렌더러가 같은 상수를 쓴다).
+   - `MaterialTextureKind::SparseVolumeTexture` = 7(텍스처 slot 종류 — UE `MCT_SparseVolumeTexture`). 검증(`MaterialArtifactValidation`)이 받는다. 이 slot은 `sampler`(샘플러 출처)를 쓰지 않는다 — tile 샘플러는 늘 bilinear·clamp다(UE `TStaticSamplerState<SF_Bilinear, AM_Clamp×3>`, 주소 모드는 셰이더 상수 — 공유 샘플러는 비등방이라 쓰지 않는다).
+   - 이름(`MaterialBindingNames.h` — 텍스처 slot 번호 k를 같이 쓴다): page table `MaterialTexture<k>`(`Texture3D<uint>`), tile `MaterialTexture<k>TileA`·`MaterialTexture<k>TileB`(`Texture3D<float4>`), tile 샘플러 `MaterialTexture<k>Sampler`, packed uniform 상수 블록 `MaterialTexture<k>Uniforms`(`uint4 MaterialTexture<k>Packed0`·`…Packed1`). UE는 packed 값을 머티리얼 uniform buffer에 두지만 Rocks 머티리얼 상수 블록은 머티리얼 행마다 한 번 만들고 SVT 프레임은 그리기마다 고르므로(48.7절 3 — 프레임은 소비자가 준다) slot마다 작은 상수 블록을 둔다. 이름 함수 `MaterialTextureName(k, suffix, out)` overload(접미 없는 판은 그대로).
+   - slot의 `texture`·SVT 파라미터 기본값 번호는 `Material::referencedSparseVolumeTextures`(머티리얼 세션이 더한다 — `ObjectRefArray<SparseVolumeTexture>`, UE ReferencedTextures의 SVT 몫) 번호 공간이다. `MaterialTextureReference`가 그 번호를 낸다(종류만 다르다).
+   - lowering(머티리얼 세션 — MaterialSystem 19.4.1절 `MPQ-SparseVolumeTexture`): Object·ObjectParameter는 slot, Sample은 UE 15906–16167 순서(미분 방식·MipLevel·MipBias → `SparseVolumeTextureCalculateMipLevel` → floor·ceil 두 page table 표본·tile 표본 → `SparseVolumeTextureCombineMipSamples`)로 include 함수를 부르고 주소 모드는 컴파일 때 에셋 값(UE `SSM_FromTextureAsset`, 그 밖 Wrap·Clamp 규칙)을 상수로 넣는다. 좌표 기본값(로컬 bounds 정규화)도 UE 그대로다.
+3. **RenderData.**
+   - `RenderMaterialDesc::sparseVolumeTextures`(Span<const RenderSparseVolumeTextureId> — `referencedSparseVolumeTextures` 순, null = 없음)·`referencedSparseVolumeTextureCount`. `RenderMaterialUpdate::sparseVolumeTextures`도 같은 규칙(수는 추가 때와 같다). null이 아닌 id는 같은 packet까지 추가된 SVT여야 한다(SVT 추가가 머티리얼 추가 앞 — 48.8절 2). 아니면 그 머티리얼 추가·갱신 실패다(subsurface profile과 같은 규칙).
+   - 다리 층(머티리얼 render cache)이 SVT 참조를 `RenderSceneConnection::UseSparseVolumeTexture`로 쓴다(머티리얼 Use가 SVT Use를 함께 쥔다) — `referencedSparseVolumeTextures`가 생길 때 머티리얼 세션 lowering과 같이 붙인다. 그 전에는 빈 span이다.
+4. **렌더러 묶기**(SVT4a).
+   - 머티리얼 GPU 행: slot마다 SVT 여부와 id(`sparseVolumeTextures` — SVT slot이 없으면 비어 있음). SVT slot은 텍스처 handle이 없다("a texture slot has no texture" 판정에서 뺀다). null id는 허용(아래 없음 binding).
+   - `MaterialPassShaders::sparseVolumeSlots`: (slot, 단계)마다 tile A·tile B·샘플러·상수 블록 자리(page table은 `textureSlots`의 `MaterialTexture<k>` 자리). `OpenMaterialPass`·`OpenMaterialComputePass`가 찾는다.
+   - 공용 함수 `AppendMaterialSparseVolumeBindings`(RendererMaterialDraw): SVT slot마다 `FindSparseVolumeTextureBinding(id, frame)`으로 page table·tile A·B를 텍스처 binding에 더하고, packed 두 값으로 그래프 상수(`CreateConstants` 32 byte)를 만들어 SVT binding(`MaterialSparseVolumeBinding` — 단계·샘플러 자리·상수 자리·상수)에 더한다. `BindMaterial`이 샘플러(bilinear·clamp)와 상수 블록을 묶는다. 텍스처 binding 배열 크기는 slot × 단계 × 3이다.
+   - 없음 binding(id null·SVT 없음·만들지 않음·프레임 범위 밖·꺼짐 — UE GBlackUintVolumeTexture·GBlackVolumeTexture·packed 0): 그래프마다 한 번 만드는 1×1×1 `R32Uint` 0 page table·검정 3D tile·0 상수다. 표본 값은 0이다. **정정**: D8·48.8절 4의 "binding 없음을 fallback 값으로"를 "0으로"로 고친다(UE와 같다 — fallback 값은 tile 텍스처 null slot에만 있다). 만들지 않은 이유는 SVT2 Warning(한 번)이 이미 알린다.
+   - 프레임: 메시·decal·광원 함수·볼륨 구름·볼륨 안개 voxel 등 일반 pass는 프레임 0이다. HV pass는 HV desc의 프레임이다(HV8 — 그 전에는 0). 머티리얼 묶기 자리 일곱(메시 pass·decal·HV 둘·HV voxel grid·광원 함수 atlas·볼륨 구름)이 공용 함수를 부른다.
+5. **표본 대조 CS**(SVT4b — `SparseVolumeTexture/SparseVolumeTextureSample.rsf`, 엔진 CS `SparseVolumeTextureSampleCompute` 64 thread).
+   - 입력 raw buffer: 표본마다 (uvw, mip) float4. 출력 raw buffer: 표본마다 A·B float4 둘. root 상수: packed 두 값·(주소 U·V·W, 표본 수).
+   - include의 `SparseVolumeTextureSample`(두 mip 보간 포함)을 그대로 부른다 — include 컴파일 확인과 48.5 (c)의 GPU 쪽이다. SVT6 보기·시각화 디버그도 쓴다.
+   - 기록 함수 `RecordSparseVolumeTextureSample(graph, cache, binding, addressModes, samples, count, output)`(RendererGpu 공개 — Sandbox 시험용).
+6. **시험.**
+   - MaterialSchema: 이름 함수(접미 넷·번호 자리수), 종류 7 검증 통과·8 거부.
+   - Renderer 단위: 머티리얼 추가의 SVT 수 불일치·없는 id → 실패, null id 허용, 갱신 수 규칙. `MaterialPassShaders` 자리 찾기는 셰이더가 있어야 하므로 Sandbox.
+   - 셰이더 타입 수 +1(SVT4b CS — RendererShaderTypesTests).
+   - Sandbox GPU(묶음 끝, 48.5 (c)): RootOnly·AllMips SVT를 voxel 중심 uvw·정수 mip 표본(주소 모드 셋, 범위 밖 uvw 포함)으로 읽어 `LoadSparseVolumeTextureVoxel`과 비교(형식 R16Float·RGBA8Unorm·RGB10A2 — voxel 중심이라 필터 가중이 0·1이므로 1e-4 안), 소수 mip은 두 CPU 값의 lerp와 1e-5 안, 없음 binding은 0.
