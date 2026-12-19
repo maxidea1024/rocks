@@ -3,7 +3,8 @@
 
 // 한도 안 OSA 편집 거리 시험이다(Core/Text/EditDistance.h): 알려진 거리, 빈 텍스트, 대칭, 인접
 // 맞바꾸기, ASCII 대소문자 무시, 한도를 넘으면 한도 + 1, 한도가 최댓값보다 크면 줄여 계산, 전체
-// 행렬 기준과의 전수 대조.
+// 행렬 기준과의 전수 대조. Levenshtein 거리(UE Algo::LevenshteinDistance와 같은 값 — 맞바꾸기 2, 빈
+// 텍스트, 긴 텍스트, 짧은 쪽 상한)와 전체 행렬 기준 대조.
 using namespace rocks;
 namespace edit_distance_tests_file {
 
@@ -149,6 +150,112 @@ TEST(EditDistance_MatchesFullMatrixOnSmallAlphabet) {
                     const usize got = EditDistance(left, right, limit, textCase);
                     mismatches += got == (expected <= limit ? expected : limit + 1) ? 0 : 1;
                 }
+            }
+        }
+    }
+
+    CHECK(mismatches == 0);
+}
+
+// UE Algo::LevenshteinDistance와 같은 값이다: 맞바꾸기는 2, 빈 텍스트는 다른 쪽 길이, 대칭.
+TEST(LevenshteinDistance_MatchesUnrealValues) {
+    CHECK(LevenshteinDistance("kitten", "sitting", Sensitive).Value() == 3);
+    CHECK(LevenshteinDistance("sitting", "kitten", Sensitive).Value() == 3);
+    CHECK(LevenshteinDistance("flaw", "lawn", Sensitive).Value() == 2);
+    CHECK(LevenshteinDistance("ab", "ba", Sensitive).Value() == 2);
+    CHECK(LevenshteinDistance("abcdefgh", "hgfedcba", Sensitive).Value() == 8);
+    CHECK(LevenshteinDistance("ca", "abc", Sensitive).Value() == 3);
+    CHECK(LevenshteinDistance("", "abc", Sensitive).Value() == 3);
+    CHECK(LevenshteinDistance("abc", "", Sensitive).Value() == 3);
+    CHECK(LevenshteinDistance("", "", Sensitive).Value() == 0);
+    CHECK(LevenshteinDistance("Actor", "actor", Sensitive).Value() == 1);
+    CHECK(LevenshteinDistance("Actor", "actor", Insensitive).Value() == 0);
+    CHECK(LevenshteinDistance("\xC3\x89", "\xC3\xA9", Insensitive).Value() == 1);
+}
+
+// 한도가 없다: 긴 텍스트의 먼 거리도 정확히 센다. 짧은 쪽이 상한을 넘으면 InvalidArgument다(긴 쪽은
+// 상한이 없다).
+TEST(LevenshteinDistance_LongTextsAndShorterSideLimit) {
+    constexpr usize LongBytes = MaxLevenshteinShorterBytes + 1;
+    static char xs[LongBytes];
+    static char ys[LongBytes];
+    for (usize index = 0; index < LongBytes; ++index) {
+        xs[index] = 'x';
+        ys[index] = 'y';
+    }
+
+    const StringView atLimitX(xs, MaxLevenshteinShorterBytes);
+    const StringView atLimitY(ys, MaxLevenshteinShorterBytes);
+    CHECK(LevenshteinDistance(atLimitX, atLimitY, Sensitive).Value() == MaxLevenshteinShorterBytes);
+    CHECK(LevenshteinDistance("", StringView(xs, LongBytes), Sensitive).Value() == LongBytes);
+    CHECK(LevenshteinDistance(StringView(xs, LongBytes), "xy", Sensitive).Value() == LongBytes - 1);
+
+    auto over =
+        LevenshteinDistance(StringView(xs, LongBytes), StringView(ys, LongBytes), Sensitive);
+    REQUIRE(!over);
+    CHECK(over.Error() == ErrorCode::InvalidArgument);
+}
+
+namespace {
+
+// 전체 행렬로 구한 Levenshtein 기준 거리다(맞바꾸기 없음).
+usize ReferenceLevenshtein(StringView left, StringView right, EditDistanceCase textCase) noexcept {
+    usize table[MaxReferenceLength + 1][MaxReferenceLength + 1];
+    const usize n = left.ByteCount();
+    const usize m = right.ByteCount();
+    for (usize i = 0; i <= n; ++i) {
+        for (usize j = 0; j <= m; ++j) {
+            if (i == 0 || j == 0) {
+                table[i][j] = i + j;
+                continue;
+            }
+
+            const char a = FoldReference(left.Data()[i - 1], textCase);
+            const char b = FoldReference(right.Data()[j - 1], textCase);
+            usize best = Smaller(table[i - 1][j] + 1, table[i][j - 1] + 1);
+            table[i][j] = Smaller(best, table[i - 1][j - 1] + (a == b ? 0 : 1));
+        }
+    }
+
+    return table[n][m];
+}
+
+} // namespace
+
+// 길이 5 이하의 {a, b, A} 텍스트 쌍 전부에서 전체 행렬 Levenshtein 기준과 맞는다(두 비교 방식
+// 모두).
+TEST(LevenshteinDistance_MatchesFullMatrixOnSmallAlphabet) {
+    constexpr char Alphabet[] = {'a', 'b', 'A'};
+    constexpr usize TextCapacity = 1 + 3 + 9 + 27 + 81 + 243;
+    char texts[TextCapacity][MaxReferenceLength];
+    usize lengths[TextCapacity];
+    usize count = 0;
+    usize combinations = 1;
+    for (usize length = 0; length <= MaxReferenceLength; ++length) {
+        for (usize code = 0; code < combinations; ++code) {
+            usize rest = code;
+            for (usize index = 0; index < length; ++index) {
+                texts[count][index] = Alphabet[rest % 3];
+                rest /= 3;
+            }
+
+            lengths[count++] = length;
+        }
+
+        combinations *= 3;
+    }
+
+    REQUIRE(count == TextCapacity);
+    const EditDistanceCase cases[] = {Sensitive, Insensitive};
+    usize mismatches = 0;
+    for (const EditDistanceCase textCase : cases) {
+        for (usize a = 0; a < count; ++a) {
+            for (usize b = 0; b < count; ++b) {
+                const StringView left(texts[a], lengths[a]);
+                const StringView right(texts[b], lengths[b]);
+                auto got = LevenshteinDistance(left, right, textCase);
+                mismatches +=
+                    got && got.Value() == ReferenceLevenshtein(left, right, textCase) ? 0 : 1;
             }
         }
     }
