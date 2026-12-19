@@ -245,16 +245,12 @@
       "context": "rocks::MaterialAggregateAttribute DisplayName"
     },
     "5e1fd8ef-4031-1a2e-99bd-608892773aed": {
-      "source": "Virtualized Geometry Override",
+      "source": "Polyte Override Material",
       "context": "rocks::MaterialInstance::virtualizedGeometryOverride DisplayName"
     },
     "635340c6-de1a-fd4d-f522-dcc007d68196": {
       "source": "Link State",
       "context": "rocks::MaterialLayerEntry::linkState DisplayName"
-    },
-    "6478610e-2000-2f47-2c01-40f001c73629": {
-      "source": "Virtualized Geometry",
-      "context": "Category Virtualized Geometry"
     },
     "65cb786d-7123-636e-15c2-abffa8abbb4a": {
       "source": "Parent",
@@ -520,6 +516,10 @@
       "source": "Collection Overrides",
       "context": "rocks::MaterialInstance::collectionOverrides DisplayName"
     },
+    "e617a479-02d3-6f83-49f0-8831b829135a": {
+      "source": "Polyte",
+      "context": "Category Polyte"
+    },
     "e7976260-c86e-9da8-0c8b-9fc607b0d680": {
       "source": "Virtual Texture Overrides",
       "context": "rocks::MaterialFunctionInstance::virtualTextureOverrides DisplayName"
@@ -581,7 +581,7 @@
       "context": "rocks::MaterialInstance::physicalMaterialMap DisplayName"
     },
     "f79ba6b5-e14a-9bf2-6b96-3fdb54817fb1": {
-      "source": "Virtualized Geometry Override",
+      "source": "Polyte Override Material",
       "context": "rocks::Material::virtualizedGeometryOverride DisplayName"
     },
     "fce09eab-ee52-0ddc-9e43-926f5da7a13d": {

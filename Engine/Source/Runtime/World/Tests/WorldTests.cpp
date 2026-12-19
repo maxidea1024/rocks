@@ -1977,7 +1977,7 @@ TEST(WorldEdit_UpdateEditorFrameFlushesWithoutTick) {
     Fixture fixture;
     REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
     World& world = *fixture.world;
-    auto early = world.UpdateEditorFrame();
+    auto early = world.UpdateEditorFrame(0.0);
     REQUIRE(!early);
     CHECK(early.Error() == ErrorCode::InvalidArgument);
 
@@ -1986,7 +1986,7 @@ TEST(WorldEdit_UpdateEditorFrameFlushesWithoutTick) {
     REQUIRE(actor);
     auto scene = world.AddComponent<VisibilityScene>(actor.Value());
     REQUIRE(scene);
-    REQUIRE(world.UpdateEditorFrame());
+    REQUIRE(world.UpdateEditorFrame(0.0));
     ResetEvents();
     CHECK(!world.HasPendingFrameUpdates());
 
@@ -2005,13 +2005,37 @@ TEST(WorldEdit_UpdateEditorFrameFlushesWithoutTick) {
     CHECK(CountEvent("s.visibility") == 0);
     CHECK(world.HasPendingFrameUpdates());
 
-    REQUIRE(world.UpdateEditorFrame());
+    REQUIRE(world.UpdateEditorFrame(0.0));
     CHECK(CountEvent("s.visibility") == 1);
     CHECK(world.DeferredEditEffectCount() == 0);
     CHECK(!world.HasPendingFrameUpdates());
     // 할 일이 없으면 다시 불러도 아무것도 하지 않는다.
-    REQUIRE(world.UpdateEditorFrame());
+    REQUIRE(world.UpdateEditorFrame(0.0));
     CHECK(CountEvent("s.visibility") == 1);
+    REQUIRE(world.Shutdown());
+}
+
+// Rocks Strata 37.18절 STD278: 편집 World의 프레임 갱신은 시계만 진행한다(UE LEVELTICK_TimeOnly).
+// LastStep이 그 프레임 delta가 되고 Tick 함수는 불리지 않는다. 음수 delta는 시계를 그대로 둔다.
+TEST(WorldEdit_UpdateEditorFrameAdvancesClockWithoutTicks) {
+    ResetEvents();
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.SpawnActor<LoggingActor>());
+    constexpr double FrameSeconds = 0.125;
+    REQUIRE(world.UpdateEditorFrame(FrameSeconds));
+    REQUIRE(world.UpdateEditorFrame(FrameSeconds));
+    CHECK(world.Clock().UnscaledTimeSeconds() == FrameSeconds * 2.0);
+    CHECK(world.LastStep().unscaledDeltaSeconds == FrameSeconds);
+    CHECK(CountEvent("a.tick") == 0);
+
+    auto negative = world.UpdateEditorFrame(-1.0);
+    REQUIRE(!negative);
+    CHECK(negative.Error() == ErrorCode::InvalidArgument);
+    CHECK(world.Clock().UnscaledTimeSeconds() == FrameSeconds * 2.0);
+    CHECK(world.LastStep().unscaledDeltaSeconds == FrameSeconds);
     REQUIRE(world.Shutdown());
 }
 

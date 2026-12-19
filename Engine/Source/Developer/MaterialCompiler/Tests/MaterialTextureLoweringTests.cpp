@@ -1037,8 +1037,10 @@ TEST(MaterialTexture_ViewMipBiasConditions) {
     CHECK(FindSample(small)->immediate[1] == static_cast<uint64>(IrTextureMipMode::Implicit));
 
     MaterialTranslation post(env.allocator);
-    REQUIRE(TranslateTextures(fixture, post,
-                              Traits(BlendMode::AlphaComposite, MaterialDomain::PostProcess)));
+    // PostProcess는 알파 출력일 때만 Opacity를 쓴다(5.6.1절 MS11).
+    MaterialTraitsDesc postTraits = Traits(BlendMode::AlphaComposite, MaterialDomain::PostProcess);
+    postTraits.postProcess.outputAlpha = true;
+    REQUIRE(TranslateTextures(fixture, post, postTraits));
     REQUIRE(post.succeeded);
     REQUIRE(FindSample(post) != nullptr);
     CHECK(FindSample(post)->immediate[1] == static_cast<uint64>(IrTextureMipMode::Implicit));

@@ -532,12 +532,21 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
     }
 }
 
-Result<void> World::UpdateEditorFrame() noexcept {
+Result<void> World::UpdateEditorFrame(double realDeltaSeconds) noexcept {
     // 진입 검사는 Settle과 같다(Tick 밖에서 Tick의 정리 일부를 하는 길).
     if (auto entered = CheckSettle(); !entered) {
         return entered;
     }
 
+    // 시간만 진행한다(Rocks Strata 37.18절 STD278 — UE LEVELTICK_TimeOnly). Tick과 같이
+    // WorldSettings 시간 범위를 먼저 읽는다. 고정 스텝은 돌리지 않는다.
+    RefreshWorldSettingsValues();
+    auto plan = clock_.Advance(realDeltaSeconds);
+    if (!plan) {
+        return Result<void>::Failure(plan.Error());
+    }
+
+    lastStep_ = plan.Value();
     ObjectAccessScope scope(Access());
     // Tick과 같은 순서다: 편집 효과(Tick 시작) → 넘긴 지연 변경(7.4절 ERD104 고정 지점) → 시스템
     // 상태 다시 보내기(PreRender 끝 — UE SendAllEndOfFrameUpdates). 처리 중 hook이 남긴 표시는 다음
