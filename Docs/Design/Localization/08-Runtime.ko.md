@@ -210,7 +210,7 @@ public:
     - 읽기 전용 행은 꺼진 콤보다(클래스·에셋·Instanced 콤보 칸과 같다 — UE도 편집 불가 행의 콤보를 끈다). 쓸 층이 없는 설정 화면(사람 없는 실행)에서도 후보 칸 모양이 보인다.
   - **LZ5e4 설정 화면 확인**: 설정 패널 selfCheck가 Editor Preferences의 Region & Language 절을 열고 `previewGameLanguage` 행이 콤보이고(쓸 층이 없으면 꺼짐) 행 handle의 `ValueOptions` 첫 항목이 원문 언어인지 본다(완전한 이름의 static 후보 함수가 struct 주인 행에서 불리는지). 캡처 `RegionAndLanguage.ppm`을 push 전에 직접 본다.
   - **처음 계획과 다른 점**: 툴바 메뉴(처음 "UE 툴바의 미리보기 언어 메뉴")가 아니다. UE 5.8 에디터의 미리보기 게임 언어는 Editor Preferences 절과 UMG 디자이너 툴바에만 있다.
-  - **후속**: 에디터 UI 언어는 아래 "LZ5e5a 구현 규칙"이다. 언어 표시 이름(UE `ActiveAndNativeCultureDisplayName` — Rocks에 언어 이름 데이터가 없다)과 전용 언어 고르기 칸(UE `SCulturePickerCombo`는 빈 값을 "None"으로 보이고 고를 수 있다 — 지금은 일반 후보 콤보라 빈 값이면 머리가 빈 칸이다), Tryout 창 하위 트리(ST10e), Standalone 실행의 `--culture=`(LZ5d5), `Optional<String>`·`Optional<Name>` 필드의 `Options`(MetaCompiler는 받지만 Inspector Optional 행은 지금 글자 칸이다 — Optional 값 행을 콤보로 하거나 MetaCompiler에서 막는 것은 따로 정한다).
+  - **후속**: 에디터 UI 언어는 아래 "LZ5e5a 구현 규칙", 언어 표시 이름(UE `ActiveAndNativeCultureDisplayName`)은 "LZ5e5b 구현 규칙"이다. 전용 언어 고르기 칸(UE `SCulturePickerCombo`는 빈 값을 "None"으로 보이고 고를 수 있다 — 지금은 일반 후보 콤보라 빈 값이면 머리가 빈 칸이다), Tryout 창 하위 트리(ST10e), Standalone 실행의 `--culture=`(LZ5d5), `Optional<String>`·`Optional<Name>` 필드의 `Options`(MetaCompiler는 받지만 Inspector Optional 행은 지금 글자 칸이다 — Optional 값 행을 콤보로 하거나 MetaCompiler에서 막는 것은 따로 정한다).
   - **시험**: 10장 "미리보기 언어 고르기(LZ5e)" 행.
 - **LZ5e5a 구현 규칙**(2026-12-19 — 에디터 UI 언어 "Editor Language"):
   - **UE 확인**(5.8.4): Region & Language 절의 "Editor Language"다(`InternationalizationSettingsModelDetails.cpp` `SEditorLanguageComboButton` — 후보는 `GetLocalizedCultureNames(ELocalizationLoadFlags::Editor)` 64행, 고르면 `SetEditorLanguage`가 에디터 설정 파일 `GEditorSettingsIni`의 `[Internationalization] Language`에 쓰고(`InternationalizationSettingsModel.cpp` 57행) 바로 `SetCurrentLanguage`다(Details 111–115행)). 시작할 때 에디터(`GIsEditor`)는 명령줄 → 에디터 설정 파일 → 엔진 설정 순이고 게임 사용자·게임 설정 파일은 읽지 않는다(TLMC 283–297행). 그래서 게임 언어 설정과 에디터 언어는 서로를 바꾸지 않는다.
@@ -229,6 +229,50 @@ public:
   - **LZ5e5a3 호스트·셸**: Strata Main은 에디터 UI 서비스에 `cultureSettingName = EditorCultureSettingName`이다(처음 값도 `StartHostTextService`가 그 설정에서 읽는다 — 읽지 못하면 Error 뒤 텍스트 서비스 실패 종료 코드, 설정 등록은 모든 모듈의 `RegisterSettings`가 설정 시작 때 끝나 있다). Sandbox는 `setting`을 넘기지 않고 `CultureSettingName`으로 같은 규칙이다. 셸은 RunShell 동안 `EditorShellArgs::textService`의 `LocalizedCultures`를 `EditorCultureOptions` 출처로 건다(엔진 번역만 — UE `ELocalizationLoadFlags::Editor`). 미리보기 출처와 함께 거는 RAII 하나(`ShellCultureOptionSources`)다. 값을 바꾸면 셸 설정 sync 지점에서 바로 따른다(UE도 바로 적용한다).
   - **LZ5e5a4 확인**: 설정 패널 selfCheck가 같은 절에서 `editorLanguage` 행도 콤보이고(쓸 층이 없으면 꺼짐) 첫 후보가 원문 언어인지 본다. `RegionAndLanguage.ppm`을 다시 본다(두 행).
   - **시험**: 10장 "에디터 UI 언어(LZ5e5a)" 행.
+- **LZ5e5b 구현 규칙**(2026-12-19 — 언어 표시 이름):
+  - **UE 확인**(5.8):
+    - `SCulturePicker.cpp` 31–60행 `GetCultureDisplayName`: `ActiveAndNativeCultureDisplayName`이면 지금 언어로 쓴 이름과 그 언어 자신의 이름이 다를 때 "{지금 언어 이름} [{자기 이름}]", 같으면 하나다. 에디터 언어·미리보기 게임 언어 칸이 모두 이 꼴이다(`InternationalizationSettingsModelDetails.cpp` 92·162·219행).
+    - 이름은 ICU `Locale::getDisplayName`이다(`ICUCulture.cpp` 242–284행 — `GetDisplayName`은 지금 언어, `GetNativeName`은 자기 언어). ICU 표준 이름은 언어 이름 뒤에 "(문자 체계, 지역, 변형)"을 CLDR `localePattern`·`localeSeparator`로 붙인다. 방언 이름("British English")은 쓰지 않는다 → "English (United Kingdom)", "Chinese (Simplified)".
+  - **LZ5e5b1 데이터·생성기**:
+    - 표시 로캘 D는 생성기의 modern 로캘(coverageLevels가 modern인 언어의 `availableLocales` full — LZ4a와 같다) 가운데 지역 subtag가 없는 것이다(CLDR 49에서 119개, 비교형 키가 같은 것을 합쳐 표 109개). 지역 변형 로캘(`en-GB`·`pt-PT` 등)의 이름 차이는 넣지 않고 부모 사슬의 D를 쓴다(크기 — 아래).
+    - vendoring: D와 그 상속 사슬의 로캘(`hi-Latn` → `en-IN` → `en-001`), root(`und` — 패턴만)의 `cldr-localenames-full/main/<로캘>/` `languages.json`·`scripts.json`·`territories.json`·`variants.json`·`localeDisplayNames.json`(있는 것만)과 `cldr-localenames-full/LICENSE`를 CldrData에 더한다(byte 그대로, 566개 약 7.5 MB, manifest 해시·라이선스 항목, `embeddedIn`에 TextCatalog). 생성기는 manifest의 로캘 목록이 고른 로캘과 정확히 같은지 본다.
+    - 이름 집합(게임 언어 태그에 나올 코드):
+      - 언어는 `availableLocales` full의 언어 253개와 und(254개)다.
+      - 문자 체계는 `availableLocales` full에 나온 것과 그 언어들의 likely 문자 체계(39개)다.
+      - 지역은 en `territories`의 모든 코드(295개 — UE ICU처럼 `en-AQ`도 "English (Antarctica)")다.
+      - 변형은 `availableLocales` full에 나온 3개(polyton·tarask·valencia)다.
+      - 집합 밖 코드(라틴어 `la`, 문자 체계 `Zsye`)는 코드 그대로다 — UE(ICU 전체 데이터)는 이름을 쓴다. 차이는 받아들인다(전체 en 언어 약 700개는 테이블이 몇 MB 늘어난다).
+      - `-alt-…` 이름은 쓰지 않는다. 문자 체계는 `-alt-stand-alone`이 아닌 이름이다(ICU `uloc_getDisplayName`이 문맥 이름 `Scripts`를 쓴다 — en Hans는 "Simplified").
+    - 패턴 계약: `localePattern`은 {0} 하나가 {1} 하나보다 앞이다. `localeSeparator`는 "{0}…{1}" 꼴이고 가운데 조각만 싣는다(ICU도 {0} 앞·{1} 뒤를 버린다). 어기면 생성 실패다.
+    - D의 파일에 이름이 없으면 생성기가 CLDR 상속(parentLocales, subtag 떼기, root)으로 풀어 넣는다. root까지 없으면 코드 그대로다(UTS #35 — 이름이 없는 부분은 코드).
+    - 생성기 `CldrTables`가 `Engine/Source/Runtime/TextCatalog/Private/CldrNames.generated.h`도 만든다. 명령(`cldr-tables --write`)과 정책 검사(`cldr-tables`)는 같다. 로캘마다 이름 글자 blob 하나와 코드 순 offset이다.
+    - 두는 곳은 TextCatalog(엔진 runtime)이다. Core Localization에는 두지 않는다(Core는 가볍게, 표가 크다). 크기(LZ5e5b1 측정): 로캘 110개(root 포함) × 칸 593개 = 65,230칸(칸마다 4 byte, 약 261 KB)과 이름 글자 약 1.03 MB(로캘 안 같은 이름은 한 번 — 가장 큰 로캘 16.4 KB, uint16 offset 상한 64 KB를 넘으면 생성 실패)로 모두 약 1.29 MB다. 생성 헤더는 약 4.0 MB(UTF-8 8진 escape)다. 원본 판·생성기 판·원본 해시 묶음(이름 순 "경로 해시" 줄의 SHA-256)을 머리에 적는다.
+  - **LZ5e5b2 API**(TextCatalog 공개 헤더 `TextCatalog/CultureNames.h`):
+    - `Result<String> CultureDisplayName(const CultureTag& culture, const CultureTag& displayCulture)`: culture의 이름을 displayCulture의 언어로 쓴다.
+      - 표시 로캘: displayCulture에 변형이 있으면 먼저 그 비교형(`el-polyton` → `el-Grek-polyton`)을 찾는다(사슬은 변형을 지역보다 먼저 떼어 변형 로캘 키에 닿지 않는다). 그다음 부모 사슬(`BuildCultureChain`)에서 테이블에 있는 첫 D다. 없으면 root(코드)다. ICU는 root 전에 기본 로캘(UE는 지금 언어)을 거친다 — 우리는 거치지 않는다(결과가 호출 맥락에 따라 달라지지 않게).
+      - 조합(ICU `uloc_getDisplayName`과 같다): 언어 이름(언어 subtag만) 뒤에 나머지 subtag 이름(문자 체계·지역·변형 순, 구분자 가운데 조각으로 이음)을 `localePattern`의 {1}로 붙인다. subtag가 언어뿐이면 언어 이름만이다.
+      - 나머지 이름 속 괄호는 대괄호다: 패턴에 U+FF08(전각 여는 괄호)이 있으면 전각 `（）`→`［］`, 없으면 ASCII `()`→`[]`. 언어 이름은 그대로다. 예: en-MM → "English (Myanmar [Burma])", zh로 fr-CD → "法语（刚果［金］）".
+      - 변형이 여럿이면 하나씩 이름을 찾아 잇는다(`ca-ES-polyton-valencia` → "Catalan (Spain, Polytonic, Valencian)"). ICU는 여러 변형을 한 키(`POLYTON_VALENCIA`)로 찾아 없으면 코드를 쓴다 — 차이는 받아들인다(게임 언어 태그에 변형 둘은 드물고 우리 쪽이 읽기 좋다).
+    - `Result<String> CultureNativeName(const CultureTag& culture)`: `CultureDisplayName(culture, culture)`다.
+    - 반환 문자열은 문구 allocator(`TextAllocator`)다. 오류: 빈 태그·pseudo 언어(8.5절 — CLDR 언어가 아니다) InvalidArgument, `CultureMatchForm`·`BuildCultureChain`의 Unsupported 밖 오류(CapacityExceeded), 생성 테이블의 패턴이 깨짐 CorruptData, 할당·복사 실패(String 오류 그대로).
+  - **LZ5e5b3 필드 값 칸 customization**(Inspector — UE `InternationalizationSettingsModelDetails`가 두 언어 칸을 `SCulturePicker`로 그리는 details customization):
+    - 범용 `Options` 표시 글자(후보 함수가 값과 글자 쌍을 돌려주기)는 하지 않는다: 리플렉션 결과 형식(`Array<struct>`)·MetaCompiler·ObjectRuntime `CallEditOptions`를 함께 바꿔야 하고, UE도 culture 칸만 customization으로 그린다.
+    - `InspectorValueEditors::RegisterField(필드 ID, 주인 이름, 공장)`: 필드 하나의 값 칸 공장이다(UE IDetailCustomization의 그 속성 몫). 열쇠는 필드의 안정 ID(`FieldSchema::id` — 전역에서 유일하고 상속 필드도 같은 ID라 UE가 파생 클래스에도 customization을 쓰는 것과 같다)다. 찾기 순서는 필드 공장 → struct TypeId 공장 → 값 종류 공장이다. 필드 공장은 그 필드 자신의 행(값·struct·Optional — Optional은 안쪽 칸 공장)에만 쓰고 컨테이너 원소 행에는 쓰지 않는다. 후보 함수(Options) 콤보보다 앞이다. 같은 필드 두 번은 AlreadyRegistered, 빈 ID는 InvalidArgument, `UnregisterOwner`가 함께 지운다. `FindField(필드 ID)`가 그 공장(없으면 null)이다.
+    - Inspector 공개 도우미 `MakeLabeledOptionsCell(args, labeler)`: LZ5e3 후보 콤보와 같은 칸(검색 콤보·후보는 펼칠 때마다 다시 읽음·지금 값이 후보 밖이면 맨 앞·읽기 전용은 꺼짐·여러 값은 고름 없음)에 항목 글자만 labeler(`Delegate<Result<void>(StringView 값, String& 글자)>`)가 준 글자로 보인다. 저장 값은 값이다. 글자는 항목을 지을 때마다(칸 만들기·펼침·다시 보이기) 다시 짓는다. 에디터 UI 언어가 바뀌면 InspectorView가 다음 프레임에 다시 읽어(호스트 문맥 언어가 지난번과 다를 때 — `ApplyTextContext`) 새 글자다(UE `SCulturePickerCombo`는 글자가 속성이라 매 프레임 다시 계산한다). 검색은 보이는 글자만 본다 — UE `SCulturePicker`는 태그·표시 이름·자기 이름 셋을 모두 거르고 행 툴팁에 태그를 보인다. 우리 글자에는 두 이름이 다 있어 태그("pt-BR")로 찾는 것만 빠진다. `SearchableComboBox`에 항목별 검색 보조 키·툴팁이 생기면 값을 넣는다(후속 — UI 툴킷 몫). labeler 실패는 칸마다 Warning 한 번 뒤 그 값 그대로(OutOfMemory는 칸 실패), 빈 labeler는 InvalidArgument, String·Name 행이 아니면 TypeMismatch다. 고른 항목은 번호로 값을 찾고, 콤보가 보이는 글자와 지금 항목 글자가 다르면(항목 바꾸기 실패로 남은 이전 항목) 쓰지 않고 Warning이다.
+  - **LZ5e5b4 언어 칸**:
+    - SettingsEditor 모듈이 `RegionAndLanguageSettings::editorLanguage`·`previewGameLanguage`에 필드 공장을 등록한다(주인 이름 "SettingsEditor.LanguageCells" — Startup에서 등록, Shutdown에서 패널을 놓은 뒤 지운다). UE도 설정 화면 모듈(InternationalizationSettings)이 customization을 등록한다. EditorFramework는 Inspector에 의존하지 않고 SettingsEditor는 Inspector·EditorBackend에 이미 의존한다(이름 짓기에 TextCatalog를 더한다). 필드 ID는 `GeneratedType<RegionAndLanguageSettings>`의 필드에서 실효 이름(`EffectiveToolName`)으로 찾는다. 필드마다 따로 등록하고, 찾지 못하거나 등록하지 못한 필드는 Warning 뒤 그 칸만 기본 후보 콤보다. 주인 이름은 "SettingsEditor.LanguageCells"다(모듈의 다른 등록과 섞이지 않는다). 수명: 공장과 칸의 labeler는 SettingsEditor 코드다. 두 필드는 설정 패널(모듈 lease로 등록 — 셸은 등록을 놓을 때 패널 내용을 먼저 닫는다)의 Inspector 보기에만 보이고, Shutdown은 패널 등록을 놓은 뒤 공장을 지우므로 칸이 모듈 코드보다 먼저 사라진다. 다른 보기에 이 필드를 보이면 그 보기도 모듈 lease를 쥐어야 한다.
+    - 후보는 지금처럼 각 후보 함수(`EditorLanguages`·`PreviewGameLanguages`)이고 글자는 UE `ActiveAndNativeCultureDisplayName` 꼴이다: 지금 에디터 UI 언어로 쓴 이름과 자기 이름이 다르면 "{이름} [{자기 이름}]", 같으면 하나다. 지금 UI 언어는 기본 텍스트 공급자(`DefaultTextContextProvider` — Strata는 UI TextService를 설치한다, Application도 이것으로 Loc를 푼다)의 문맥 언어이고 공급자가 없으면 원문 언어(en)다. 글자는 칸을 짓거나 다시 보일 때마다 다시 짓는다. 목록은 평평해서 모든 항목이 UE `bIsRootItem` 조건(뿌리 항목만 두 이름)을 만족한다고 본다. UE와 다른 점 둘: 닫힌 콤보 머리 글자는 UE가 표시 이름 하나("Korean")이고 우리는 고른 항목 글자 그대로("Korean [한국어]")다(콤보 머리 글자를 따로 주는 기반이 생기면 맞춘다). 순서는 UE가 표시 이름 순이고 우리는 LZ5e 결정대로 원문 언어 다음 태그 순이다.
+    - 지금 UI 언어가 pseudo(8.5절)면 이름은 원문 언어(en)로 짓는다(pseudo는 CLDR 언어가 아니다 — 글자는 pseudo 변환 없이 보인다).
+    - 이름 짓기에 실패한 후보는 Warning 하나 뒤 태그 그대로 보인다(그 칸만 — 다른 후보는 이름). 설정 패널 selfCheck가 두 콤보에 원문 언어(en) 후보의 글자(지금 UI 언어로 지은 것 — en UI면 "English")가 있는지 본다.
+  - **시험**: 10장 "언어 표시 이름(LZ5e5b)" 행.
+- **LZ5e5c 구현 규칙**(2026-12-20 — 빈 값 "None" 고르기 — UE `SCulturePicker`의 `CanSelectNone`):
+  - UE 근거: `SCulturePicker`는 `CanSelectNone`이면 목록 맨 앞에 culture 없는 항목을 더하고, 그 행과 culture 없는 콤보 머리 글자는 `LOCTEXT("None", "None")`이다. `InternationalizationSettingsModelDetails`는 미리보기 게임 언어 고르기에만 `.CanSelectNone(true)`를 준다. 에디터 언어 콤보에는 없다.
+  - `MakeLabeledOptionsCell(args, labeler, empty)`: 세 번째 인자 `InspectorEmptyOption`(`Hidden`·`Offered`)은 명시 인자다(기본 인자 없음 — 쓰는 곳이 고른다). `Offered`면 빈 값 항목이 늘 맨 앞이다(UE도 None은 늘 맨 앞). 후보 속 빈 값은 건너뛴다(빈 값 항목 하나). 순서는 빈 값 항목 → 후보 밖의 지금 값 → 후보다. 빈 값은 후보 밖 값이 아니다.
+  - 빈 값 항목 글자는 Inspector가 준다: `Inspector.Combo.None`("None" — 클래스·struct 고르기 콤보의 비우기 항목과 같은 키)을 기본 텍스트 공급자(`DefaultTextContextProvider`, 없으면 원문 언어 문맥)로 푼다. labeler는 빈 값에 부르지 않는다. 풀지 못하면 칸마다 Warning 한 번 뒤 원문 패턴이다(OutOfMemory는 칸 실패). 다시 보이기·펼침마다 다시 푼다(UI 언어가 바뀌면 새 글자).
+  - 지금 값이 비면 빈 값 항목을 고른다. `Hidden`이면 지금처럼 고름 없음이다. 여러 대상의 값이 다르면 빈 값 항목이 있어도 고름 없음이다(고르면 모두에 빈 값). 행 값을 읽지 못하면 고름 없음이고 칸마다 Warning 한 번이다(빈 값 항목을 고른 것처럼 보이지 않게 — 조용한 대체 금지).
+  - 빈 값 항목을 고르면 빈 값을 쓴다: String 행은 빈 문자열, Name 행은 None Name이다(`MakeName`을 거치지 않는다).
+  - SettingsEditor: `previewGameLanguage`는 `Offered`(빈 값 = 원문 언어), `editorLanguage`는 `Hidden`이다(빈 값 = OS UI 언어, 그다음 원문 언어 — UE도 이 콤보에 None 항목이 없다). 필드마다 공장이 다르다. UE와 다른 점 둘: 빈 에디터 언어의 콤보 머리 글자는 UE가 "None"이고 우리는 빈 글자다(고름 없음 — 콤보 머리 글자를 따로 주는 기반이 생기면 맞춘다). UE는 None 항목을 검색 필터 밖에 두어 늘 보이고, 우리 `SearchableComboBox`는 보이는 글자로 걸러 검색어가 있으면 None도 걸러진다(고정 항목 기반이 생기면 맞춘다 — UI 툴킷 몫).
+  - 시험: 10장 "빈 값 None 고르기(LZ5e5c)" 행.
 
 ### 8.5 pseudo 언어
 

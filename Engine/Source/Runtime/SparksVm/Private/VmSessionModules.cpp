@@ -171,6 +171,7 @@ void VmSession::RemoveModules(Span<const VmLinkedModule* const> removing) noexce
         }
 
         static_cast<void>(modules_.TryRemoveAt(position));
+        DropModuleLaunches(removed); // 시작 전 떼어 낸 실행 요청(50장 dl-D3)
         // 후속 없는 이전 revision 기록이다(대응표 없음 — 필드 번역이 지나가지 않는다).
         Retired record(*allocator_);
         record.link = removed;

@@ -152,10 +152,12 @@ void ViewModelSourcePathWatch::Evaluate(usize hop) noexcept {
         return;
     }
 
-    auto subscribed = bindings_.SubscribeField(
-        leaf, setup_.sourceField, setup_.target,
-        ViewModelDeferredBindings::NotifySetter(setup_.forward, setup_.deferred, setup_.execution,
-                                                setup_.key));
+    auto setter = ViewModelDeferredBindings::NotifySetter(setup_.forward, setup_.deferred,
+                                                          setup_.execution, setup_.key);
+    auto subscribed =
+        setup_.collection
+            ? bindings_.SubscribeChange(leaf, setup_.sourceField, setup_.target, Move(setter))
+            : bindings_.SubscribeField(leaf, setup_.sourceField, setup_.target, Move(setter));
     if (!subscribed) {
         Log::Warning(LogViewModelPaths,
                      "The view model binding {Binding} could not subscribe to its source field "

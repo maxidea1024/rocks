@@ -53,6 +53,22 @@ public:
     // 첫 값 없이 구독만 한다(초기값을 staged 객체에 적용한 템플릿 생성이 쓴다).
     Result<FieldNotifyHandle> SubscribeField(ObjectHandle source, Guid field, ObjectHandle target,
                                              Setter setter) noexcept;
+    // 첫 값 없이 구독하고, 통지가 오면 값을 읽지 않고 빈 FieldValue(kind Opaque)로 setter를
+    // 부른다(Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.4절 6항 c —
+    // FieldValue에 실을 수 없는 객체 배열 필드의 바뀜을 지연 실행에 알린다). 인자: source는 통지를
+    // 내는 객체, field는 source의 Notify 필드 id, target은 setter에 넘길 객체다. 오류: setter가
+    // 비었거나 field가 빈 id면 InvalidArgument, field가 Notify가 아니면 Registry 구독의 오류
+    // (InvalidArgument 등), 할당 실패 OutOfMemory다. 수명: Unbind하거나 이 묶음이 소멸할 때까지
+    // 산다(소스가 파괴되면 위 클래스 주석과 같이 정리된다).
+    //
+    // 사용 예:
+    //   bindings.SubscribeChange(model, itemsField, list, Setter::CreateLambda(
+    //       [state, key](ObjectRegistry&, ObjectHandle, const FieldValue&) noexcept {
+    //           state->Queue(key);
+    //           return Result<void>::Success();
+    //       }));
+    Result<FieldNotifyHandle> SubscribeChange(ObjectHandle source, Guid field, ObjectHandle target,
+                                              Setter setter) noexcept;
     // 구독 하나를 지운다(없으면 아무것도 하지 않는다).
     void Unbind(const FieldNotifyHandle& handle) noexcept;
     // 소스가 살아 있는 구독 수다(시험·진단).
@@ -66,7 +82,8 @@ public:
 private:
     struct Connection;
     Result<FieldNotifyHandle> Connect(ObjectHandle source, const PropertyPathBuffer& path,
-                                      ObjectHandle target, Setter setter, bool initial) noexcept;
+                                      ObjectHandle target, Setter setter, bool initial,
+                                      bool readValue = true) noexcept;
     // 전달 실패를 처리한다(대상이 사라졌으면 구독을 지우고, 아니면 Warning).
     void HandleFailure(Connection& connection, ErrorCode error) noexcept;
     // 소스가 더 살아 있지 않은 연결을 목록에서 뺀다(Registry 구독은 이미 사라졌다 — CN-D11).

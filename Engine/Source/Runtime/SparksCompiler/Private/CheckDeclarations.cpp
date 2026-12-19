@@ -352,6 +352,18 @@ void TypeChecker::CheckDeclarationRules(uint32 module) noexcept {
                 continue;
             }
 
+            // 소유 component 필드는 그 component 타입으로 선언한다(49장 ob-D1 — host가 만들 타입을
+            // 선언 타입으로 정한다, `Object`는 대상 타입이 없다).
+            if (ownedComponent && TypeFacts(compilation_).IsObjectRoot(type)) {
+                Report(context, DiagnosticCode::ObjectFieldNeedsOptional,
+                       tree.Child(member, 3) != NoNode ? tree.Child(member, 3)
+                                                       : tree.Child(member, 2),
+                       "An owned component field cannot be declared as 'Object'.",
+                       "The engine creates the component from the field's declared type.",
+                       "Declare the field with the component's type.");
+                continue;
+            }
+
             if (ownedComponent || (edit && lifecycle)) {
                 continue;
             }

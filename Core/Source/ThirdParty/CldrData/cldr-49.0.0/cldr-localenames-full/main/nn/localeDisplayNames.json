@@ -1,0 +1,381 @@
+{
+  "main": {
+    "nn": {
+      "identity": {
+        "language": "nn"
+      },
+      "localeDisplayNames": {
+        "localeDisplayPattern": {
+          "localePattern": "{0} ({1})",
+          "localeSeparator": "{0}, {1}",
+          "localeKeyTypePattern": "{0}: {1}"
+        },
+        "subdivisions": {
+          "gbeng": "England",
+          "gbsct": "Skottland",
+          "gbwls": "Wales"
+        },
+        "keys": {
+          "calendar": "kalender",
+          "cf": "valutaformat",
+          "colAlternate": "ignorer sortering etter symbol",
+          "colBackwards": "omvendt sortering etter aksent",
+          "colCaseFirst": "organisering av store og små bokstavar",
+          "colCaseLevel": "sortering av store og små bokstavar",
+          "collation": "sorteringsrekkjefølgje",
+          "colNormalization": "normalisert sortering",
+          "colNumeric": "numerisk sortering",
+          "colReorder": "omorganisering etter skriftsystem/blokk",
+          "colStrength": "sorteringsstyrke",
+          "currency": "valuta",
+          "d0": "transformeringsmål",
+          "dx": "unntak for ordbokbasert tekstbryting",
+          "em": "emojivising",
+          "fw": "første vekedag",
+          "h0": "blanda inn",
+          "hc": "timesyklus (12 eller 24)",
+          "i0": "inndatametode",
+          "k0": "tastatur",
+          "kv": "høgste ignorerte",
+          "lb": "lineskiftstil",
+          "lw": "lineskift innanfor ord",
+          "m0": "transformasjonsreglar",
+          "ms": "målesystem",
+          "mu": "måleining",
+          "numbers": "tal",
+          "rg": "region for tilleggsdata",
+          "s0": "transformasjonskjelde",
+          "sd": "underregion",
+          "ss": "ny setning etter fork.",
+          "t": "transformer",
+          "t0": "maskinomsett",
+          "timezone": "tidssone",
+          "va": "språkvariant",
+          "x": "privat bruk",
+          "x0": "privat transformasjon"
+        },
+        "types": {
+          "calendar": {
+            "buddhist": "buddhistisk kalender",
+            "_core": {
+              "buddhist": "buddhistisk",
+              "chinese": "kinesisk",
+              "coptic": "koptisk",
+              "dangi": "dangisk",
+              "ethiopic": "etiopisk",
+              "ethiopic-amete-alem": "etiopisk amete-alem",
+              "gregorian": "gregoriansk",
+              "hebrew": "hebraisk",
+              "indian": "indisk nasjonalkalender",
+              "islamic": "hijri",
+              "islamic-civil": "hijri (tabell, sivil)",
+              "islamic-rgsa": "hijri, saudiarabisk observasjon",
+              "islamic-tbla": "hijri (tabulær, astronomisk epoke)",
+              "islamic-umalqura": "hijri (Umm al-Qura)",
+              "iso8601": "gregoriansk",
+              "japanese": "japansk",
+              "persian": "persisk",
+              "roc": "minguo"
+            },
+            "chinese": "kinesisk kalender",
+            "coptic": "koptisk kalender",
+            "dangi": "dangisk kalender",
+            "ethiopic": "etiopisk kalender",
+            "ethiopic-amete-alem": "etiopisk amete-alem-kalender",
+            "gregorian": "gregoriansk kalender",
+            "hebrew": "hebraisk kalender",
+            "indian": "indisk nasjonalkalender",
+            "islamic": "hijrikalender",
+            "islamic-civil": "hijrikalender (tabell, sivil)",
+            "islamic-rgsa": "islamsk kalender (Saudi-Arabia, observasjon)",
+            "islamic-tbla": "islamsk kalender (tabell, astronomisk)",
+            "islamic-umalqura": "hijrikalender (Umm al-Qura)",
+            "iso8601": "ISO 8601-kalender",
+            "japanese": "japansk kalender",
+            "persian": "persisk kalender",
+            "roc": "minguo-kalender"
+          },
+          "cf": {
+            "account": "valutaformat for rekneskapsføring",
+            "_core": {
+              "account": "rekneskapsføring",
+              "standard": "standard"
+            },
+            "standard": "standard valutaformat"
+          },
+          "colAlternate": {
+            "non-ignorable": "sortér symboler",
+            "shifted": "Ignorer symboler under sortering"
+          },
+          "colBackwards": {
+            "no": "sortér aksenttegn normalt",
+            "yes": "sortér aksenttegn i motsatt rekkefølge"
+          },
+          "colCaseFirst": {
+            "lower": "Sortér små bokstaver først",
+            "_core": {
+              "lower": "små bokstavar",
+              "no": "små bokstavar",
+              "upper": "store bokstavar"
+            },
+            "no": "Sortér store og små bokstaver i vanlig rekkefølge",
+            "upper": "Sortér store bokstaver først"
+          },
+          "colCaseLevel": {
+            "no": "Sortér uavhengig av store og små bokstaver.",
+            "yes": "Sortér med skille mellom små og store bokstaver"
+          },
+          "collation": {
+            "compat": "forrige sorteringsrekkefølge (for kompatibilitet)",
+            "_core": {
+              "compat": "kompatibilitet",
+              "dictionary": "ordliste",
+              "ducet": "standard Unicode",
+              "emoji": "emoji",
+              "eor": "europeiske reglar",
+              "phonebook": "telefonkatalog",
+              "phonetic": "fonetisk",
+              "pinyin": "pinyin",
+              "search": "søk",
+              "searchjl": "koreansk første konsonant",
+              "standard": "standard",
+              "stroke": "strek",
+              "traditional": "tradisjonell",
+              "unihan": "radikal-strek",
+              "zhuyin": "zhuyin"
+            },
+            "dictionary": "ordlistesortering",
+            "ducet": "standard Unicode-sorteringsrekkjefølgje",
+            "emoji": "emoji-sorteringsrekkefølge",
+            "eor": "sorteringsrekkefølge for flerspråklige europeiske dokumenter",
+            "phonebook": "telefonkatalogsortering",
+            "phonetic": "fonetisk sortering",
+            "pinyin": "pinyin-sortering",
+            "search": "generelt søk",
+            "searchjl": "Søk etter første konsonant i hangul",
+            "standard": "standard sorteringsrekkefølge",
+            "stroke": "streksortering",
+            "traditional": "tradisjonell sortering",
+            "unihan": "radikal-strek-sortering",
+            "zhuyin": "zhuyin-sortering"
+          },
+          "colNormalization": {
+            "no": "Sortér uten normalisering",
+            "yes": "Sortér Unicode normalisert"
+          },
+          "colNumeric": {
+            "no": "Sortér sifre individuelt",
+            "yes": "Sortér sifre numerisk"
+          },
+          "colReorder": {
+            "_core": {
+              "currency": "valuta",
+              "digit": "siffer",
+              "punct": "teiknsetjing",
+              "space": "mellomrom",
+              "symbol": "symbol"
+            }
+          },
+          "colStrength": {
+            "identical": "Sortér alle",
+            "_core": {
+              "identical": "alle",
+              "primary": "kun grunnbokstavar",
+              "quaternary": "grunnbokstavar, aksentar, kasus, variantar, kana",
+              "secondary": "grunnbokstavar, aksentar",
+              "tertiary": "grunnbokstavar, aksentar, kasus, variantar"
+            },
+            "primary": "Sortér bare basisbokstaver",
+            "quaternary": "Sortér aksenttegn / små og store bokstaver / bredde / kana",
+            "secondary": "Sortér aksenttegn",
+            "tertiary": "Sortér aksenttegn / små og store bokstaver / bredde"
+          },
+          "d0": {
+            "fwidth": "full breidd",
+            "hwidth": "halv breidd",
+            "npinyin": "Numerisk"
+          },
+          "em": {
+            "_core": {
+              "default": "standard",
+              "emoji": "emoji",
+              "text": "tekst"
+            }
+          },
+          "hc": {
+            "c12": "12-timarssystem",
+            "_core": {
+              "c12": "12",
+              "c24": "24",
+              "h11": "12 (0–11)",
+              "h12": "12 (1–12)",
+              "h23": "24 (0–23)",
+              "h24": "24 (1–24)"
+            },
+            "c24": "24-timarssystem",
+            "h11": "12-timarssystem (0–11)",
+            "h12": "12-timarssystem (1–12)",
+            "h23": "24-timarssystem (0–23)",
+            "h24": "24-timarssystem (1–24)"
+          },
+          "kv": {
+            "_core": {
+              "currency": "forskyv mellomrom, teiknsetjing, alle symbol",
+              "punct": "forskyv mellomrom, teiknsetjing",
+              "space": "forskyv mellomrom, teiknsetjing",
+              "symbol": "forskyv mellomrom, teiknsetjing, ikkje-valutasymbol"
+            }
+          },
+          "lb": {
+            "loose": "laus lineskiftstil",
+            "_core": {
+              "loose": "laus",
+              "normal": "normal",
+              "strict": "streng"
+            },
+            "normal": "normal lineskiftstil",
+            "strict": "streng lineskiftstil"
+          },
+          "lw": {
+            "_core": {
+              "breakall": "bryt alle",
+              "keepall": "behald alle",
+              "normal": "normal",
+              "phrase": "behald i fraser"
+            }
+          },
+          "m0": {
+            "bgn": "USBGN-translitterasjon",
+            "ungegn": "UNGEGN-translitterasjon"
+          },
+          "ms": {
+            "metric": "metrisk system",
+            "_core": {
+              "metric": "metrisk",
+              "uksystem": "britisk",
+              "ussystem": "amerikansk"
+            },
+            "uksystem": "britisk målesystem",
+            "ussystem": "amerikansk målesystem"
+          },
+          "numbers": {
+            "arab": "arabisk-indiske siffer",
+            "arabext": "utvida arabisk-indiske siffer",
+            "_core": {
+              "arabext": "utvida arabisk-indisk",
+              "armnlow": "små armenske",
+              "finance": "finans",
+              "fullwide": "full breidd",
+              "greklow": "små greske",
+              "hanidays": "han-teikn for nummerering av dagar i månaden i tradisjonelle kalendrarar",
+              "hanidec": "posisjonelt desimalsystem med kinesiske talteikn som siffer",
+              "hansfin": "forenkla kinesisk finans",
+              "hantfin": "tradisjonell kinesisk finansielle",
+              "jpanfin": "japanske finansielle",
+              "jpanyear": "japansk gannen-nummerering for det første året",
+              "lanatham": "tai tham tham (kyrkjeleg)",
+              "mathbold": "matematisk halvfeit",
+              "mathdbl": "matematisk dobbelstreka",
+              "mathmono": "matematisk fastbreiddeskrift",
+              "mathsanb": "matematisk sans-serif halvfeit",
+              "mathsans": "matematisk sans-serif",
+              "mymrepka": "myanmarsk austleg pwo-karen",
+              "mymrpao": "myanmarsk pao",
+              "mymrshan": "myanmarsk shan",
+              "mymrtlng": "myanmarsk tai-laing",
+              "native": "språkspesifikke siffer",
+              "outlined": "omriss",
+              "roman": "store romartal",
+              "romanlow": "små romartal",
+              "segment": "segmentert",
+              "tamldec": "moderne tamil",
+              "traditional": "tradisjonelle tal"
+            },
+            "armn": "armenske tal",
+            "armnlow": "små armenske tal",
+            "bali": "baliske tall",
+            "beng": "bengalske siffer",
+            "brah": "brahmiske tall",
+            "cakm": "chakma-sifre",
+            "cham": "cham-tall",
+            "cyrl": "kyrilliske tall",
+            "deva": "devanagari-siffer",
+            "ethi": "etiopiske tal",
+            "finance": "Finansielle tall",
+            "fullwide": "siffer med full breidd",
+            "geor": "georgiske tal",
+            "grek": "greske tal",
+            "greklow": "små greske tal",
+            "gujr": "gujarati-siffer",
+            "guru": "gurmukhi-siffer",
+            "hanidec": "kinesiske desimaltal",
+            "hans": "forenkla kinesiske tal",
+            "hansfin": "forenkla kinesiske finanstal",
+            "hant": "tradisjonelle kinesiske tal",
+            "hantfin": "tradisjonelle kinesiske finanstal",
+            "hebr": "hebraiske tal",
+            "java": "javanesiske siffer",
+            "jpan": "japanske tal",
+            "jpanfin": "japanske finanstal",
+            "kali": "kayah li-tall",
+            "kawi": "kawi-sifre",
+            "khmr": "khmer-siffer",
+            "knda": "kannada-siffer",
+            "lana": "thai tham hora-tall",
+            "lanatham": "tai tham tham-tall",
+            "laoo": "laotiske siffer",
+            "latn": "vestlege siffer",
+            "lepc": "lepecha-tall",
+            "limb": "limbu-tall",
+            "mlym": "malayalam-siffer",
+            "mong": "mongolske tall",
+            "mtei": "meetei mayek-siffer",
+            "mymr": "burmesiske siffer",
+            "mymrshan": "myanmar shan-tall",
+            "native": "språkspesifikke siffer",
+            "nkoo": "n’ko-tall",
+            "olck": "ol chiki-sifre",
+            "orya": "odia-siffer",
+            "osma": "osmanya-tall",
+            "roman": "romartal",
+            "romanlow": "små romartal",
+            "saur": "sarushatra-tall",
+            "shrd": "sharada-tall",
+            "sora": "sora sompeng-tall",
+            "sund": "sundanese-tall",
+            "takr": "takri-tall",
+            "talu": "ny tai lue-tall",
+            "taml": "tamilske tal",
+            "tamldec": "tamilske siffer",
+            "telu": "telugu-siffer",
+            "thai": "thailandske siffer",
+            "tibt": "tibetanske siffer",
+            "tirh": "tirhuta-sifre",
+            "tnsa": "tangsa-sifre",
+            "traditional": "Tradisjonelle tall",
+            "vaii": "vai-siffer"
+          },
+          "ss": {
+            "_core": {
+              "none": "av",
+              "standard": "på"
+            }
+          },
+          "t0": {
+            "und": "uspesifisert maskinomsetting"
+          },
+          "va": {
+            "_core": {
+              "posix": "POSIX-variant"
+            }
+          }
+        },
+        "codePatterns": {
+          "language": "Språk: {0}",
+          "script": "Skrift: {0}",
+          "territory": "Område: {0}"
+        }
+      }
+    }
+  }
+}

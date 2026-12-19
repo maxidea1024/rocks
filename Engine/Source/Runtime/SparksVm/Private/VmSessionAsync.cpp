@@ -742,6 +742,8 @@ void VmSession::CancelExecutions(uint32 instance, bool frames) noexcept {
     // instance의 정지 실행을 취소한다: frame의 Buf를 놓고 대기를 돌려받는다(SL 6.1절 — 취소는 await
     // 지점에서만, 유지 자원 해제는 LC6d). frames면 그 instance를 this(frame의 Ref 0번)로 쓰는
     // frame이 있는 실행도 취소한다(다른 instance가 부른 이 instance의 async 메서드 안의 정지).
+    // 시작 전 떼어 낸 실행 요청도 버린다(50장 dl-D3 — Disable·Detach·격리).
+    static_cast<void>(DropLaunches(instance));
     const uint64 handle = instance < instances_.Size() ? instances_[instance].handle : 0;
     for (uint32 at = 0; at < suspended_.Size(); ++at) {
         const Suspended& entry = suspended_[at];
@@ -767,6 +769,8 @@ uint32 VmSession::CancelWaitingCalls(uint32 instance) noexcept {
     // 남긴다(46장 so-D9): 그 하위 대기는 부모 묶음도 기다리는 정지 실행도 없어 취소가 전파되지
     // 않으므로(FailWait), 조각이 이어서 묶거나 기다리면 아무도 깨우지 않는 정지가 된다. 실행 중이
     // 아니면 그런 대기는 없다(SettleWaits가 조각 끝에 돌려받는다).
+    // 시작 전 떼어 낸 실행 요청도 지우고 그 수를 더한다(50장 dl-D3).
+    const uint32 dropped = instance < instances_.Size() ? DropLaunches(instance) : 0;
     const uint32 before = SuspendedCount();
     const uint64 handle = instance < instances_.Size() ? instances_[instance].handle : 0;
     for (uint32 at = 0; at < suspended_.Size(); ++at) {
@@ -793,7 +797,7 @@ uint32 VmSession::CancelWaitingCalls(uint32 instance) noexcept {
         }
     }
 
-    return before - SuspendedCount();
+    return dropped + before - SuspendedCount();
 }
 
 void VmSession::CancelSuspended(uint32 suspended, bool propagate) noexcept {

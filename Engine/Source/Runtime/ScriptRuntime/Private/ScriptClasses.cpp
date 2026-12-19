@@ -245,6 +245,10 @@ struct HostValueSlot {
     bool required = false;
 };
 
+// 루트 객체 타입 `Object`의 필드·원소 표기다(49장 ob-D3 — 대상 TypeId 없이 표기로 구별한다).
+constexpr StringView ObjectRootNotation = "Object";
+constexpr StringView OptionalObjectRootNotation = "Object?";
+
 // Sparks 타입 표기가 `T?`(없음이 있는 자리)인지다.
 bool IsOptionalNotation(StringView type) noexcept {
     return type.EndsWith("?");
@@ -4509,8 +4513,9 @@ struct ScriptClassOps {
                 return Refuse(ErrorCode::Unsupported, AssetValueKey);
             }
 
-            if (target != TypeId{}) {
-                // 객체 키는 엔진 형식이 weak 키라 죽은 대상의 null 키가 겹친다(12절 EI2f8d2).
+            if (target != TypeId{} || inner == ObjectRootNotation) {
+                // 객체 키는 엔진 형식이 weak 키라 죽은 대상의 null 키가 겹친다(12절 EI2f8d2 —
+                // `Object` 키도 같다, 49장 ob-D4).
                 return Refuse(ErrorCode::Unsupported,
                               "object set elements and map keys wait for destruction "
                               "notifications (EI3) to remove dead keys");
@@ -4611,6 +4616,10 @@ struct ScriptClassOps {
                 return Refuse(ErrorCode::NotFound, UnregisteredSparksEnum);
             } else if (IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Struct)) {
                 return RefuseStruct(inner);
+            } else if (inner == ObjectRootNotation || inner == OptionalObjectRootNotation) {
+                // 원소·값·struct 멤버 `Object`(`Object?`)는 대상 TypeId가 없는 약한 참조다(49장
+                // ob-D4).
+                out = ValueType{ValueKind::WeakObjectReference, TypeId{}};
             } else if (target == TypeId{}) {
                 return Refuse(ErrorCode::InvalidArgument,
                               "a container element has no target TypeId (the manifest entry is "
@@ -6512,6 +6521,11 @@ struct ScriptClassOps {
                        (type == "Text" || type == "Text?")) {
                 // `Text`·`Text?`는 엔진 Text 필드다(19장 b-D9 — 빈 Text와 없음이 같은 null).
                 value.kind = ValueKind::Text;
+            } else if (field.slots == 1 && field.bank == RefBank &&
+                       (type == ObjectRootNotation || type == OptionalObjectRootNotation)) {
+                // 루트 `Object` 필드는 대상 TypeId가 없는 약한 참조다(49장 ob-D4 — 엔진
+                // WeakObjectRef<Object> 칸과 같다, 아무 객체나 받는다).
+                value = ValueType{ValueKind::WeakObjectReference, TypeId{}};
             } else if (field.slots == 1 && field.bank == RefBank && !field.targetId.IsZero()) {
                 // 객체 필드는 대상 TypeId의 약한 참조다(XF-D5) — 엔진 경로가 다른 타입을 넣지
                 // 못한다.

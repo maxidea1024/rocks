@@ -146,6 +146,11 @@ public:
     Result<void> ValueOptions(uint64 key, Array<String>& out) const noexcept;
     // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있음 — LZ5e3).
     static bool HasValueOptions(const InspectorNode& node) noexcept;
+    // 마디의 필드 공장이다(Localization 8.4절 LZ5e5b3 — 그 필드 자신의 값·struct·Optional 행만,
+    // 원소 행은 아니다. 등록부가 없거나 공장이 없으면 null).
+    InspectorValueFactory FieldFactoryOf(const InspectorNode& node) const noexcept;
+    // 마디의 값 칸 공장이다(필드 공장, 없으면 등록부의 값 형식 공장 — 없으면 null).
+    InspectorValueFactory FactoryOf(const InspectorNode& node) const noexcept;
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;

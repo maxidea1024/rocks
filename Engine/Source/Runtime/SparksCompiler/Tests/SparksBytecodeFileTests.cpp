@@ -72,9 +72,18 @@ class Door : ScriptableComponent {
     async fn Both() {
         await All(Pulse(), Opened);
     }
+
+    fn Kick() {
+        Launch(Pulse());
+    }
+}
+
+fn Note(x: int) {
+    _ = x;
 }
 
 fn Twice(x: int): int {
+    Note(x);
     return x * 2;
 }
 
@@ -459,10 +468,10 @@ TEST(SparksBytecodeFile_VerifierRejections) {
 
         return uint32(0);
     };
-    const Opcode needed[] = {Opcode::LoadK,  Opcode::LoadStr, Opcode::Jmp,  Opcode::ToStr,
-                             Opcode::Switch, Opcode::GetE,    Opcode::SetE, Opcode::GetSFS,
-                             Opcode::TryS,   Opcode::Await,   Opcode::Conv, Opcode::Call,
-                             Opcode::Ret,    Opcode::WaitEv,  Opcode::CallW};
+    const Opcode needed[] = {Opcode::LoadK,  Opcode::LoadStr, Opcode::Jmp,   Opcode::ToStr,
+                             Opcode::Switch, Opcode::GetE,    Opcode::SetE,  Opcode::GetSFS,
+                             Opcode::TryS,   Opcode::Await,   Opcode::Conv,  Opcode::Call,
+                             Opcode::Ret,    Opcode::WaitEv,  Opcode::CallW, Opcode::CallD};
     for (const Opcode op : needed) {
         REQUIRE(find(op) < original.words.Size());
     }
@@ -572,6 +581,41 @@ TEST(SparksBytecodeFile_VerifierRejections) {
     CHECK(verify([&](BytecodeModule& m) noexcept {
               m.functions[spawning].frame[1] = m.functions[spawning].registers[1];
           }) == BytecodeLoadError::BadRegister);
+    // CALLD(형식 24 — ScriptRuntime 50장 dl-D5): 함수가 아닌 참조, this 창(Ref 0번) 없음, 결과가
+    // 있는 대상, this 없는 대상.
+    CHECK(patch(Opcode::CallD, [&](uint32) noexcept {
+              return EncodeABx(Opcode::CallD, 0, notFunction);
+          }) == BytecodeLoadError::BadReference);
+    const uint32 launching = functionOf(find(Opcode::CallD));
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.functions[launching].frame[1] = m.functions[launching].registers[1];
+          }) == BytecodeLoadError::BadRegister);
+    auto functionRef = [&](bool withResult, bool withThis) noexcept {
+        for (uint32 index = 0; index < original.refs.Size(); ++index) {
+            const BytecodeRef& ref = original.refs[index];
+            if (ref.kind != BytecodeRefKind::Function) {
+                continue;
+            }
+
+            const BytecodeFunction& callee = original.functions[ref.detail];
+            const bool hasThis = callee.parameters[static_cast<uint32>(BytecodeBank::Ref)] != 0;
+            if ((callee.returnSlots != 0) == withResult && hasThis == withThis) {
+                return index;
+            }
+        }
+
+        return static_cast<uint32>(original.refs.Size());
+    };
+    const uint32 withResult = functionRef(true, false);
+    const uint32 withoutThis = functionRef(false, false);
+    REQUIRE(withResult < original.refs.Size());
+    REQUIRE(withoutThis < original.refs.Size());
+    CHECK(patch(Opcode::CallD, [&](uint32) noexcept {
+              return EncodeABx(Opcode::CallD, 0, withResult);
+          }) == BytecodeLoadError::BadReference);
+    CHECK(patch(Opcode::CallD, [&](uint32) noexcept {
+              return EncodeABx(Opcode::CallD, 0, withoutThis);
+          }) == BytecodeLoadError::BadReference);
     // 형식 v4(SparksRuntime 2.6절): held 구간이 할당 수 밖, CLASS 필드의 모르는 표지·Scalar held.
     CHECK(verify([&](BytecodeModule& m) noexcept {
               m.functions[0].heldFirst = m.functions[0].registers[1];

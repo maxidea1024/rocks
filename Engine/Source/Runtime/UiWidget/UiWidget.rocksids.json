@@ -2445,6 +2445,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::TreeViewWidget::childrenField_",
+      "id": "7b2f5f0ddf0e47a2a5714f0eb60db075",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::TreeViewWidget::treeChildren_",
       "id": "3c50c04b996a46f4be07bf5a4a37f3e1",
       "aliases": [],

@@ -41,12 +41,38 @@ const WidgetEventCatalog* WidgetTemplate::CompiledEventCatalog() const noexcept 
 
 Result<ViewModelCreation> WidgetTemplate::FindViewModelCreation(StringView name) const noexcept {
     for (const auto& extension : extensions_) {
-        if (auto found = extension->FindViewModelCreation(name)) {
+        // NotFound만 다음 확장으로 넘기고 다른 오류는 그대로 돌려준다(조용한 대체 금지).
+        if (auto found = extension->FindViewModelCreation(name);
+            found || found.Error() != ErrorCode::NotFound) {
             return found;
         }
     }
 
     return Result<ViewModelCreation>::Failure(ErrorCode::NotFound);
+}
+
+Result<TypeId> WidgetTemplate::FindViewModelType(StringView name) const noexcept {
+    for (const auto& extension : extensions_) {
+        // NotFound만 다음 확장으로 넘기고 다른 오류는 그대로 돌려준다(조용한 대체 금지).
+        if (auto found = extension->FindViewModelType(name);
+            found || found.Error() != ErrorCode::NotFound) {
+            return found;
+        }
+    }
+
+    return Result<TypeId>::Failure(ErrorCode::NotFound);
+}
+
+Result<Span<const TypeId>> WidgetTemplate::FindListItemTypes(usize node) const noexcept {
+    for (const auto& extension : extensions_) {
+        // NotFound만 다음 확장으로 넘기고 다른 오류는 그대로 돌려준다(조용한 대체 금지).
+        if (auto found = extension->FindListItemTypes(node);
+            found || found.Error() != ErrorCode::NotFound) {
+            return found;
+        }
+    }
+
+    return Result<Span<const TypeId>>::Failure(ErrorCode::NotFound);
 }
 
 Result<RootRef<UserWidget>>

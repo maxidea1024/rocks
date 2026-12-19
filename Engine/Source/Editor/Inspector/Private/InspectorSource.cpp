@@ -668,10 +668,30 @@ uint64 InspectorSource::FindTopFieldRow(StringView field) const noexcept {
         const bool valueRow = node.kind == InspectorNodeKind::Value ||
                               node.kind == InspectorNodeKind::Struct ||
                               node.kind == InspectorNodeKind::Optional;
-        return valueRow && editors_->Find(node.value) != nullptr ? node.key : 0;
+        return valueRow && FactoryOf(node) != nullptr ? node.key : 0;
     }
 
     return 0;
+}
+
+InspectorValueFactory InspectorSource::FieldFactoryOf(const InspectorNode& node) const noexcept {
+    if (editors_ == nullptr || node.field == nullptr || node.element != InspectorNoElement) {
+        return nullptr;
+    }
+
+    const bool fieldRow = node.kind == InspectorNodeKind::Value ||
+                          node.kind == InspectorNodeKind::Struct ||
+                          node.kind == InspectorNodeKind::Optional;
+    return fieldRow ? editors_->FindField(node.field->id) : nullptr;
+}
+
+InspectorValueFactory InspectorSource::FactoryOf(const InspectorNode& node) const noexcept {
+    if (editors_ == nullptr) {
+        return nullptr;
+    }
+
+    const InspectorValueFactory field = FieldFactoryOf(node);
+    return field != nullptr ? field : editors_->Find(node.value);
 }
 
 const FieldSchema* InspectorSource::FieldOf(uint64 key) const noexcept {
@@ -1323,8 +1343,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     // 읽지 못한 대상이 있는 행과 편집 명령이 없는 원본의 행은 읽기 전용이다(29.4절 3). Set 원소
     // 값 칸은 키 글자뿐이라(키 바꾸기는 29.7절 후속) 원소 메뉴(Delete)만 이 상태를 따른다.
     out.readOnly = IsReadOnlyNode(*node) || node->unreadable || !CanEdit();
-    out.valueWidth =
-        ValueWidthOf(*node, editors_ != nullptr && editors_->Find(node->value) != nullptr);
+    out.valueWidth = ValueWidthOf(*node, FactoryOf(*node) != nullptr);
     DescribeCustom(*node, out);
     return true;
 }
@@ -1374,7 +1393,10 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
     const FieldHandle handle(*this, item.key);
     const InspectorValueArgs args{
         .handle = handle, .item = item, .allocator = allocator, .ui = ui_};
-    const InspectorValueFactory factory = editors_->Find(node->value);
+    // 필드 공장이 있으면 그 공장이 배율 칸·후보 콤보보다 앞이다(Localization 8.4절 LZ5e5b3 — UE
+    // details customization이 그 속성의 값 칸을 바꾼다).
+    const bool customField = FieldFactoryOf(*node) != nullptr;
+    const InspectorValueFactory factory = FactoryOf(*node);
 
     // Optional 칸은 모양이 원본 몫이라 여기서 짓는다(안쪽 칸만 등록부 공장 — 29장 ST6b3c 세부 3).
     if (node->kind == InspectorNodeKind::Optional) {
@@ -1388,7 +1410,7 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
 
     // 비율 행은 배율 칸이다(29장 ST6d2c2 — 잠금 버튼은 MakeNameExtension). x·y·z 숫자 struct가 아닌
     // 배치 실수는 알리고 등록부 칸으로 보인다.
-    if (node->keepsRatio && node->kind == InspectorNodeKind::Struct) {
+    if (!customField && node->keepsRatio && node->kind == InspectorNodeKind::Struct) {
         auto cell = MakeScaleValue(args, preferences_);
         if (cell) {
             return KeepCell(item.key, Move(cell.Value()));
@@ -1406,7 +1428,7 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
 
     // 후보 함수가 있는 String·Name 행은 후보 콤보다(Localization 8.4절 LZ5e3 — 읽기 전용 행은
     // 꺼진 콤보, 다른 콤보 칸과 같다).
-    if (HasValueOptions(*node)) {
+    if (!customField && HasValueOptions(*node)) {
         auto cell = MakeOptionsValue(args);
         if (!cell) {
             return Result<SharedPtr<ui::Element>>::Failure(cell.Error());

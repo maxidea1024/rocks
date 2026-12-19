@@ -241,6 +241,8 @@ internal static partial class MetaTests
                 "ROCKS_FUNCTION(ScriptCallable, Pure) virtual rocks::int32 Rank() const noexcept = 0;\nprotected:\n~IRank() = default;\n};\n" +
                 "ROCKS_INTERFACE(ScriptType, NativeOnly)\nclass INative {\nROCKS_GENERATED_BODY()\npublic:\nvirtual void Hide() noexcept = 0;\n" +
                 "protected:\n~INative() = default;\n};\n" +
+                "ROCKS_INTERFACE(ScriptType)\nclass IPick {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_FUNCTION(ScriptCallable) virtual void Pick(rocks::ObjectHandle item) noexcept { (void)item; }\nprotected:\n~IPick() = default;\n};\n" +
                 "ROCKS_CLASS(ScriptType)\nclass Impl : public rocks::Object, public IScore2 {\nROCKS_GENERATED_BODY()\npublic:\n" +
                 "rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\n};\n" +
                 "ROCKS_CLASS()\nclass Impl2 : public Impl, public IRank, public INative {\nROCKS_GENERATED_BODY()\npublic:\n" +
@@ -254,6 +256,10 @@ internal static partial class MetaTests
             Verify.That(!score.TryGetProperty("scriptImplementable", out _), "implementable by default");
             Verify.That(score.GetProperty("functions").EnumerateArray().Any(), "ScriptCallable interface function");
             Verify.Equal(false, BindingType(schema, "INative").GetProperty("scriptImplementable").GetBoolean(), "NativeOnly interface");
+            // ObjectHandle 인자는 `Object?`라 Sparks가 구현할 수 있다(SparksBinding 개정 16 — ScriptRuntime 49장 ob-D2).
+            JsonElement pick = BindingType(schema, "IPick");
+            Verify.That(!pick.TryGetProperty("scriptImplementable", out _), "an ObjectHandle argument keeps the interface implementable");
+            Verify.Equal("Object?", pick.GetProperty("functions")[0].GetProperty("parameters")[0].GetProperty("type").GetString(), "ObjectHandle is Object?");
             Verify.That(!schema.RootElement.GetProperty("types").EnumerateArray().Any(type => type.GetProperty("name").GetString() == "IScore2"),
                 "NotScriptType interface is hidden");
             string[] Implemented(string name) => BindingType(schema, name).TryGetProperty("interfaces", out JsonElement list)

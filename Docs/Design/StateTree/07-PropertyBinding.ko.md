@@ -72,6 +72,12 @@ UE는 경로를 `FProperty` offset 사슬로 풀어 실행 중 `base + offset`�
 - InstancedStruct에 단계 형식의 파생이 담기면 실행 중에 담긴 값의 리플렉션 base 하위 객체로 옮긴다(`RuntimeStructOps::reflectedBase` — 생성 코드 `GeneratedType<S>::ReflectedBaseValue`). 빈 비리플렉션 base가 앞에 있으면 MSVC 배치에서 base offset이 0이 아니므로 파생 값 주소에 base 형식의 멤버 thunk를 그대로 쓰지 않는다(UE는 USTRUCT 단일 상속이라 offset 0을 전제한다 — Rocks는 빈 base를 허용해 따로 옮긴다). InstancedStruct에 담을 수 없는 struct(`detail::CheckInstancedStructContent`)는 풀기가 `TypeMismatch(StaticTypeMismatch)`다. `ValueLocationMiss::step`은 경로 단계가 아니라 `Steps()` 안 번호다.
 - 수명: 멤버 struct 기록은 바깥 struct 등록이 붙잡는다(`StructView` 주석 — Unregister는 Busy). InstancedStruct 단계의 담긴 형식은 붙잡히지 않으므로(`Object/TypeRegistry.h` 의존 목록은 `Base`까지) `ResolveValueLocation`이 그 형식 lease를 `out`에 쥐어 주고, template이 복사 표와 함께 lease를 가진다. template은 root(instance 형식·문맥 서술 형식) lease도 쥔다(3.8절).
 
+**SR2b2가 더하는 것**(binding 컴파일이 필요로 하는 끝 값 정보 — 개정 20):
+
+- 끝 값이 컨테이너 통째일 때의 내부 형식: `ElementKind()`·`ElementTargetType()`가 `Array<E>`·정적 배열뿐 아니라 Map(값)·Set(원소)·Optional(내부)도 채운다. Map은 `KeyKind()`·`KeyTargetType()`도 채운다. 정적 배열 통째는 `ElementCount()`가 N이다(그 밖은 0). 같은 형식 판정(7.7절)이 값 종류·대상 형식·내부 형식·N을 비교한다. 값 연산 표의 `nativeType`은 쓰지 않는다 — native 등록 타입 키는 실행 이미지마다 다를 수 있다(`Object/Object.h` NativeTypeKey 주석).
+- 끝 값이 InstancedStruct면 `InstancedContent()`가 그 값의 담긴 struct 주소·형식 함수다(멤버 함수표 `instancedContent` — 원소 끝 값이면 원소의 것). 컴파일이 instance 기본값의 InstancedStruct 단계 형식을 읽을 때 쓴다(7.6절 0).
+- 끝 값이 `Array<E>` 통째면 `ArrayResize()`가 원소 수를 바꾸는 함수다(`Result<void> (*)(void* arrayValue, usize count) noexcept` — 배열이 자기 allocator를 쓴다. 늘어난 원소는 기본값, 줄면 뒤 원소 소멸, 실패하면 값 그대로). `RuntimeStructFieldOps::resize`(`Array<E>` 멤버 중 원소가 예외 없이 기본 생성되는 것만 — 정적 배열·Registry 컨테이너는 null)가 주고 `detail::StructFieldOps`가 채운다. `PromoteArray` 복사(7.7절)가 대상 배열 길이를 소스에 맞출 때 쓴다(UE `FScriptArrayHelper::Resize`). 끝 값이 `Array<E>`·정적 배열 통째면 `ElementAddress()`(멤버 함수표 `element` — 범위 밖은 nullptr라 원소 수도 이것으로 센다)와 `ElementOps()`(`elementValue`)도 준다 — 배열 승격이 원소마다 읽고 쓴다.
+
 **TypeRegistry 등록 검사**: 새 플래그 넷(7.3절)을 `KnownFieldFlags`에 더하고, 등록이 MetaCompiler와 같은 규칙(용도 셋 중 둘 이상, `BindOptional` 단독, EditorOnly와 함께)을 `InvalidArgument`로 거부한다 — MetaCompiler를 거치지 않는 런타임 struct 등록도 같은 불변식이다.
 
 ### 7.3 binding 용도 필드 플래그(SR2b1)
@@ -98,7 +104,7 @@ UE는 instance data 필드의 용도를 편집 메타 `Category`(Input·Output·
 |---|---|---|
 | `StateTreePropertyBinding` | `FStateTreePropertyPathBinding` | `StateTreeBindingPath source`, `StateTreeBindingPath target` |
 | `StateTreeBindingPath` | `FPropertyBindingPath` | `Guid structId`(binding 소스·대상 id — 노드 id·문맥 data id. 매개변수 id는 SR2c), `Array<StateTreeBindingSegment> segments` |
-| `StateTreeBindingSegment` | `FPropertyBindingPathSegment` | `Guid field`(필드 id — 리플렉션 안정 id), `int32 arrayIndex`(IndexNone = 원소 아님), `Guid instancedType`(InstancedStruct 멤버 단계의 담긴 struct 형식 id, 그 밖은 빈 값 — `TypeId`는 `Guid`다) |
+| `StateTreeBindingSegment` | `FPropertyBindingPathSegment` | `Guid field`(필드 id — 리플렉션 안정 id), `int32 arrayIndex`(`StateTreeBindingNoIndex`(−1) = 원소 아님, 그 밖의 음수는 컴파일 Error), `Guid instancedType`(InstancedStruct 멤버 단계의 담긴 struct 형식 id, 그 밖은 빈 값 — `TypeId`는 `Guid`다) |
 
 - 세그먼트는 이름이 아니라 필드 id다. UE는 이름과 redirect로 옛 경로를 고치지만 Rocks 필드 id는 이름을 바꿔도 같다.
 - 출력 binding 여부는 저장하지 않는다. 컴파일이 대상 경로 첫 멤버의 `BindOutput`으로 정한다(UE는 저장한 마커를 대상 메타와 대조해 Info 로그로 고친다 — 고칠 저장 값이 없다).
@@ -131,7 +137,7 @@ binding마다(대상 노드별, 노드 만들기 순서 — 결정적):
 0. InstancedStruct 단계 형식은 값이 있으면 값에서 채운다(UE `UpdateSegmentsFromValue` — 소스·대상 모두): 노드(소스·대상)는 그 노드의 instance 기본값을 경로대로 따라가 InstancedStruct에 지금 담긴 형식을 쓰고(비었으면 Error `... failed to resolve binding path {Path}: InstancedEmpty`), 저장된 `instancedType`은 쓰지 않는다. 값이 없는 문맥 data 소스는 저장된 형식을 쓴다. 실행 중 instance 값이 다른 형식을 담으면 7.9절의 실행 중 실패다.
 1. 대상 경로를 대상 instance 형식에 `ResolveValueLocation`으로 푼다. 빈 대상 경로는 Error `... target struct can not be bound directly`(UE 같은 뜻)다. 실패는 Error `... failed to resolve binding path {Path}: {Reason}`다(`{Path}`는 필드 도구 이름 경로 — `FormatPropertyPath`와 같은 모양).
 2. 소스 경로를 소스 형식에 푼다. 소스가 객체 형식(Context 클래스·interface)이면 경로가 비어야 한다(아니면 Error `... binding into object members is not supported yet` — SRD55).
-3. 출력 binding이면(대상 첫 멤버가 `BindOutput`) 복사 방향을 뒤집어 호환을 본다(UE `bCopyFromTargetToSource`). 출력 binding의 소스는 struct 소스여야 한다(객체 소스면 Error — 쓸 자리가 없다). condition 대상의 출력 binding은 Error `... output binding on condition ({Node}) is not supported`다(UE는 묶음을 만들지만 실행하지 않는다 — `STE/Private/StateTreeCompiler.cpp:1914`. 돌지 않는 binding을 조용히 두지 않는다).
+3. 출력 binding이면(대상 첫 멤버가 `BindOutput`) 복사 방향을 뒤집어 호환을 본다(UE `bCopyFromTargetToSource`). 출력 binding의 소스는 struct 소스여야 한다(객체 소스면 Error — 쓸 자리가 없다). condition 대상의 출력 binding은 Error `... node ({Node}): output binding on condition is not supported`다(UE는 묶음을 만들지만 실행하지 않는다 — `STE/Private/StateTreeCompiler.cpp:1914`. 돌지 않는 binding을 조용히 두지 않는다).
 4. 호환과 복사 종류(7.7절)를 정한다. 안 되면 Error `... cannot copy properties between {Source} and {Target}, properties are incompatible`(UE 문구)다. 복사가 값 연산 copy를 쓰는데 끝 값이 `CanCopy()` 거짓이면(강한 참조·Registry 컨테이너 — 쓰기 barrier를 우회하므로 소스·대상 모두 금지) Error `... property {Path} can't be copied`다.
 5. 대상 끝 값의 유효 플래그가 ReadOnly여도 막지 않는다(UE도 binding은 편집 가능 여부와 무관하다).
 
@@ -163,9 +169,22 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 - 실수 → 정수는 0 쪽으로 자르고 대상 범위로 포화하며 NaN은 0이다(UE는 C++ 변환 — 범위 밖은 미정의 동작. Rocks는 결정적으로 정한다). 정수 → Float32는 가까운 값으로 반올림한다(UE 주석의 손실 허용과 같다).
 - String·Name·Text 사이 변환은 없다(UE도 없다).
 
-**복사 묶음**(UE `FPropertyBindingCopyInfoBatch`): 대상 노드마다 입력 묶음 하나와 출력 묶음 하나(출력 binding이 있을 때). template 칸 `Copies()`(`StateTreePropertyCopy` 배열)·`CopyBatches()`(`StateTreeCopyBatch {uint16 begin, end}`), 실행 노드 칸 `BindingsBatch()`·`OutputBindingsBatch()`(`StateTreeIndex16` — 없으면 무효). `StateTreePropertyCopy`: {소스 data handle(Context는 문맥 번호, 노드는 그 노드 instance handle), 소스 형식 lease 주소(실행 중 view 검사용), 소스·대상 단계 {시작, 수}(template 공용 단계 pool `CopySteps()` — 7.2절), 소스·대상 끝 값(값 연산 표·bit 함수), 복사 종류, 승격 쌍, 출력 마커}. template은 InstancedStruct 단계 형식 lease 목록도 쥔다(7.2절 수명).
-- 묶음 안 순서(UE `CompileBatch` 정렬 — SRD54): 대상 경로를 단계마다 [멤버의 스키마 순번 → 원소 index(원소 아님이 먼저)]로 비교하고 공통 앞부분이 같으면 짧은 경로가 먼저다. 안정 정렬이다. 그래서 struct 통째 복사 뒤에 그 안 멤버 복사가 덮는다(UE의 offset 순과 같은 결과 — Rocks는 offset이 없어 스키마 순번을 쓴다).
+**복사 묶음**(UE `FPropertyBindingCopyInfoBatch`): 대상 노드마다 입력 묶음 하나와 출력 묶음 하나(출력 binding이 있을 때). template 칸 `Copies()`(`StateTreePropertyCopy` 배열)·`CopyBatches()`(`StateTreeCopyBatch {uint16 begin, end}`)·`CopySteps()`(공용 단계 pool), 실행 노드 칸 `BindingsBatch()`·`OutputBindingsBatch()`(`StateTreeIndex16` — 없으면 무효). template은 binding이 쓰는 형식 lease(소스·대상 root와 InstancedStruct 단계 형식)를 `BindingTypes()`에 쥔다(7.2절 수명).
+- `StateTreePropertyCopy`(struct당 파일): `sourceHandle`(Context는 문맥 번호, 노드는 그 노드 instance handle), `sourceType`(소스 root 형식 id — 실행 중 view 검사용, 7.9절), `source`·`target`(`StateTreeCopyEnd` — binding의 소스·대상 끝 값), `kind`(`StateTreeCopyKind`), `promoteFrom`·`promoteTo`(`Promote`·`PromoteArray`의 복사 방향 수 종류 — enum은 underlying 종류, 그 밖은 Opaque), `output`(참이면 복사 방향이 대상 → 소스).
+- `StateTreeCopyEnd`(struct당 파일): `stepsBegin`(uint16 — `CopySteps()` 안)·`stepsCount`(uint8), `ops`(끝 값의 값 연산 표 — 통째 값·bit는 null), `elementAddress`·`elementOps`(`PromoteArray` 배열의 원소 주소 함수·원소 값 연산 표), `readBit`·`writeBit`(bit 끝 값), `arrayResize`(`PromoteArray` 대상 배열 길이 함수), `whole`(빈 경로 — struct 통째). 복사에 쓰는 크기·연산은 복사 방향의 대상 끝 값 것이다(`Struct`·`Complex`·`Plain` — 소스·대상이 같은 형식이라 같다. `Struct`는 통째 쪽 ops가 null이므로 멤버 쪽 ops를 쓴다).
+- `StateTreeCopyKind`: `Struct`·`ObjectHandle`·`Plain`·`Complex`·`Bit`·`Promote`·`PromoteArray`(위 표).
+- 묶음 안 순서(UE `CompileBatch` 정렬 — SRD54): 대상 경로를 단계마다 [멤버의 스키마 순번 → 원소 index(원소 아님이 먼저)]로 비교하고 공통 앞부분이 같으면 짧은 경로가 먼저다. 안정 정렬이다. 그래서 struct 통째 복사 뒤에 그 안 멤버 복사가 덮는다(앞부분 관계 — 통째 → 멤버, 배열 통째 → 원소 — 는 UE offset 순과 같다. 형제 멤버 사이는 스키마 순번이고 스키마는 필드 id 순이라 선언 순서·offset 순과 다를 수 있다 — 결정적이고 형제끼리는 겹치지 않아 결과가 같다).
 - 묶음 수·복사 수가 `uint16`을 넘으면 Error `... too many property copies`(UE `IsValidIndex16`)다.
+
+**SR2b2 구현 결정**(개정 20):
+- 오류 코드(첫 데이터 오류가 컴파일 결과 — 3.7절 규칙): 대상·소스 id 없음과 문맥 data 못 찾음 `NotFound`, 데이터 없는 노드·같은 대상 둘·빈 대상 경로·보이지 않는 소스·출력 → 객체·음수 원소 번호·17단계 초과 `InvalidArgument`, 호환 아님 `TypeMismatch`, 복사할 수 없는 끝 값·객체 멤버·객체 → Soft·condition 출력 `Unsupported`, 경로 풀기 실패는 `ResolveValueLocation`의 코드, 상한 `CapacityExceeded`. 할당 실패만 Failure로 바로 끝낸다.
+- 진단 문구(시험이 template으로 센다): 같은 대상 `... node ({Node}): property {Path} is bound twice`, 출력 → 객체 `... node ({Node}): output property {Target} cannot be bound to object {Source}`, 객체 → Soft `... node ({Node}): binding object {Source} to the soft reference {Target} is not supported yet`, 음수 원소 `... failed to resolve binding path: array index {Index} is negative`, 17단계 초과 `... failed to resolve binding path of {Count} segments: TooDeep`. 같은 대상 둘은 앞의 것만 푼다.
+- 대상 노드가 아닌 id(문맥 data id 등)를 대상으로 쓰면 `binding target ({Id}) not found`다(노드 id만 찾는다).
+- 노드 역할·상태는 컴파일러가 노드를 만들 때 함께 기록한다(`NodeBuild {role, state}` — 접근 규칙이 쓴다). 전역 노드끼리는 만든 순서(번호)로, 같은 상태의 task끼리도 번호로 앞뒤를 본다.
+- 문맥 자동 binding은 합성 binding(소스 = 서술 id, 빈 경로 / 대상 = 그 멤버 한 단계)으로 같은 길을 탄다. 그 binding의 대상 경로도 정렬 키에 들어간다.
+- 정렬 키는 단계마다 `(멤버 스키마 순번 << 32) | (원소 index + 1, 원소 아님은 0)`이고 같은 키는 만든 순서다.
+- `PromoteArray`가 아닌 복사는 끝 값의 원소·길이 칸을 비운다. 객체 소스 끝 값은 단계가 없고 `whole`이다.
+- 시험이 아직 다루지 못하는 것: Subtree에서 멈춤(Subtree 상태 컴파일은 SR4), 복사할 수 없는 끝 값(instance data가 될 수 있는 형식은 copy가 있다 — InstancedStruct 안 경로로는 닿지 않는다), 참조 원소 `PromoteArray`.
 
 ### 7.8 실행 복사 시점(SR2b3)
 
@@ -206,16 +225,18 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 | Core `TypeRegistry` 등록 | 새 플래그 넷 받음, 용도 둘 이상·Optional 단독·EditorOnly와 함께는 InvalidArgument |
 | Core `LevenshteinDistance` | UE 결과와 같은 값(맞바꾸기 2, 빈 문자열, 긴 문자열) |
 | MetaCompiler(ToolTests meta) | 용도 지정자 넷의 플래그, 둘 이상·Optional 단독·EditorOnly Error |
-| `StateTreeBinding_Compile` | 접근 규칙(전역 순서·경로 상태·Subtree에서 멈춤·자기 상태 task 순서·condition 소스 거부·보이지 않는 소스 Error), 없는 소스·대상 id 없음·데이터 없는 노드, 경로 풀기 실패, InstancedStruct 형식은 기본값에서(저장 형식이 낡아도 성공·빈 값 Error), 호환 표 전부(승격 쌍·enum·Array 승격·형식 다름 거부·Rocks 전용 정수·Soft 파생·객체 → Soft Error), 복사할 수 없는 끝 값 Error, 출력 판정(방향 뒤집힌 호환·객체 소스 거부·condition 출력 Error), 같은 대상 둘 Error, Input 필수·Optional, Context 자동(하나·여럿 이름 점수·없음·형식 Error·파생 문맥 struct는 서술 형식이 달라 incompatible), 묶음 정렬, 결정성 |
+| `StateTreeBinding_Compile*`(SR2b2 — Copies·References·Outputs·Visibility·Usage·Errors) | 접근 규칙(전역 순서·경로 상태·Subtree에서 멈춤·자기 상태 task 순서·condition 소스 거부·보이지 않는 소스 Error), 없는 소스·대상 id 없음·데이터 없는 노드, 경로 풀기 실패, InstancedStruct 형식은 기본값에서(저장 형식이 낡아도 성공·빈 값 Error), 호환 표 전부(승격 쌍·enum·Array 승격·형식 다름 거부·Rocks 전용 정수·Soft 파생·객체 → Soft Error), 복사할 수 없는 끝 값 Error, 출력 판정(방향 뒤집힌 호환·객체 소스 거부·condition 출력 Error), 같은 대상 둘 Error, Input 필수·Optional, Context 자동(하나·여럿 이름 점수·없음·형식 Error·파생 문맥 struct는 서술 형식이 달라 incompatible), 묶음 정렬, 결정성 |
 | `StateTreeBinding_Exec` | 시점 표의 칸마다 복사가 그 순서로 일어남(task 마커 Tick·ExitState 끔, 전체 복사의 꺼진 task, Stop의 전체 복사 순서 포함), condition 상태 변화 event 앞 복사, 출력 복사(Failed면 없음, 상태 변화 호출이 없으면 없음), enter condition의 아직 없는 소스와 빈 선택 문맥 data는 목록 강제 거짓 Warning, task 대상 실패는 값 그대로, 범위 밖 원소 Verbose 건너뜀, 할당 실패 → Failed(할당 실패 allocator), 파생 문맥 view, 승격 값(bit 소스·포화·NaN) |
 
 ### 7.11 앞 장 변경
 
+SR2b2가 1·3장에 반영했다(개정 20 — 4장은 SR2b3이 반영한다).
+
 - 1.7절 SRD5: "offset"은 Core 값 자리(멤버 주소 thunk — SRD48)로, 경로 저장 "`PropertyPathBuffer`"는 에셋 struct `StateTreeBindingPath`(필드 id 세그먼트 — SRD50)로 읽는다. 컴파일은 저장 경로를 Core `PropertyPath`로 바꿔 푼다. 1.5절 대응 테이블의 경로 저장 칸도 같이 고친다.
 - 3.4절: 에셋 칸 `bindings`.
 - 3.6절: 실행 노드 칸 `BindingsBatch()`·`OutputBindingsBatch()`.
-- 3.7절: 노드를 모두 만든 뒤(스키마 `Link` 앞) binding 컴파일 단계.
-- 3.8절: template `Copies()`·`CopyBatches()`.
+- 3.7절: id 검사 뒤(실행 데이터 마무리 앞 — 8a단계) binding 컴파일 단계.
+- 3.8절: template `Copies()`·`CopyBatches()`·`CopySteps()`·`BindingTypes()`.
 - 4장: 7.8절 시점의 복사 호출.
 
 ### 7.12 결정

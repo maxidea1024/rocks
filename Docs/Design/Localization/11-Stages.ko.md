@@ -178,7 +178,13 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5e5a2 | `RegionAndLanguageSettings::editorLanguage`(`internationalization.editor_culture`)·`EditorCultureOptions`·`CultureOptionsSource`, EditorShellApi `EditorCultureSettingName` |
 | LZ5e5a3 | Strata Main 에디터 UI 서비스가 에디터 설정을 읽고 따름, 셸 `ShellCultureOptionSources`(두 후보 출처) |
 | LZ5e5a4 | 설정 패널 selfCheck: Editor Language 행 콤보·첫 후보 원문, 캡처 확인 |
-| LZ5e5 | 후속: 언어 표시 이름, Tryout 창 하위 트리(ST10e), Standalone `--culture=`(Strata Standalone 실행이 생기면) |
+| LZ5e5b | 언어 표시 이름(8.4절 "LZ5e5b 구현 규칙" — UE `ActiveAndNativeCultureDisplayName`) |
+| LZ5e5b1 | CLDR localenames vendoring(지역 없는 modern 표시 로캘 119과 상속 사슬·root — 566 파일), 생성기 `CldrNames.generated.h`(TextCatalog, 약 1.29 MB — 언어 254·문자 체계 39·지역 295·변형 3), 크기 기록 |
+| LZ5e5b2 | `TextCatalog/CultureNames.h`: `CultureDisplayName`·`CultureNativeName`(ICU 표준 이름 조합) |
+| LZ5e5b3 | Inspector 필드 값 칸 공장(`RegisterField` — UE details customization), `MakeLabeledOptionsCell` |
+| LZ5e5b4 | SettingsEditor 언어 칸 공장: 글자 "{이름} [{자기 이름}]", 설정 패널 selfCheck |
+| LZ5e5c | 빈 값 "None" 언어 고르기 칸(8.4절 "LZ5e5c 구현 규칙" — UE `SCulturePicker` `CanSelectNone`): `InspectorEmptyOption`, 미리보기 게임 언어만 `Offered` |
+| LZ5e5 | 후속: Tryout 창 하위 트리(ST10e), Standalone `--culture=`(Strata Standalone 실행이 생기면) |
 
 ### 11.2 순서와 선행
 
