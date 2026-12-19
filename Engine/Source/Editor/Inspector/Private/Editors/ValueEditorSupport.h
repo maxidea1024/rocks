@@ -29,6 +29,9 @@ Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args
                                                   ui::VectorImageKey icon, const Text& toolTip,
                                                   Delegate<void()>&& onClicked) noexcept;
 
+// 콤보 비우기·빈 값 항목 글이다(UE 클래스·struct·참조 고르기와 SCulturePicker의 LOCTEXT "None").
+inline constexpr TextLiteral InspectorComboNoneText = Loc("Inspector.Combo.None", "None");
+
 // 대상마다 값이 다를 때 값 칸에 보이는 문구다(UE PropertyEditorConstants::DefaultUndeterminedText).
 inline constexpr TextLiteral InspectorMultipleValuesText =
     Loc("Inspector.MultipleValues", "Multiple Values");

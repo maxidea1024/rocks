@@ -4,6 +4,8 @@
 #include "../InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Meta/TypeSchema.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
@@ -11,14 +13,16 @@
 #include <UiFramework/Controls/SelectionCause.h>
 
 // String·Name 후보 콤보다(Docs/Design/EditorMetadata 2.5절 Options — UE SPropertyEditorCombo의
-// GetOptions 목록, Localization 8.4절 "LZ5e 구현 규칙" LZ5e3). 글자 붙은 후보 콤보는 LZ5e5b3이다.
+// GetOptions 목록, Localization 8.4절 "LZ5e 구현 규칙" LZ5e3). 글자 붙은 후보 콤보는 LZ5e5b3, 빈 값
+// 항목은 LZ5e5c다.
 namespace rocks::editor {
 
 namespace {
 
 // 후보 콤보 행의 상태다(콜백이 함께 쥔다). shown은 행 값 글자(대상 값이 다르면 비고
-// undetermined), listed는 마지막으로 읽은 후보, options는 보이는 항목이다(지금 값이 후보 밖이면
-// 맨 앞). 후보 함수는 칸을 만들 때와 펼칠 때만 부른다(다시 보이기는 listed로 짓는다).
+// undetermined), listed는 마지막으로 읽은 후보, options는 보이는 항목이다(Offered면 빈 값 항목,
+// 지금 값이 후보 밖이면 그 값, 그다음 후보 순). 후보 함수는 칸을 만들 때와 펼칠 때만 부른다
+// (다시 보이기는 listed로 짓는다).
 struct OptionsEdit {
     explicit OptionsEdit(Allocator& allocator) noexcept
         : shown(allocator), listed(allocator), options(allocator), labels(allocator),
@@ -30,6 +34,8 @@ struct OptionsEdit {
     Allocator* allocator = nullptr;
     String shown;
     bool undetermined = false;
+    // 행 값을 읽지 못했는지다(shown은 비고 고름 없음 — 빈 값으로 보이지 않는다).
+    bool unread = false;
     Array<String> listed;
     Array<String> options;
     // 글자 붙은 칸(labeled)의 항목 글자다(options와 같은 순서 — 아니면 비어 있다).
@@ -38,10 +44,16 @@ struct OptionsEdit {
     Array<StringView> views;
     bool labeled = false;
     InspectorOptionLabeler labeler{};
+    // 빈 값 항목을 맨 앞에 둘지다(글자 붙은 칸만 — 아니면 Hidden).
+    InspectorEmptyOption empty = InspectorEmptyOption::Hidden;
     // 후보 함수 실패를 이 칸에서 이미 알렸는지다(펼칠 때마다 다시 부르므로 한 번만 남긴다).
     bool warned = false;
     // labeler 실패를 이 칸에서 이미 알렸는지다.
     bool labelWarned = false;
+    // 빈 값 항목 글자를 풀지 못한 것을 이 칸에서 이미 알렸는지다.
+    bool noneWarned = false;
+    // 행 값 읽기 실패를 이 칸에서 이미 알렸는지다.
+    bool readWarned = false;
 
     // 경고에 쓰는 필드 이름이다.
     StringView FieldName() const noexcept {
@@ -51,9 +63,11 @@ struct OptionsEdit {
         return StringView(name.Data(), name.Size());
     }
 
-    // 행 값을 shown에 읽는다(다르거나 읽지 못하면 빈 글자).
+    // 행 값을 shown에 읽는다(다르거나 읽지 못하면 빈 글자 — 둘 다 고름 없음). 읽기 실패는 칸마다
+    // Warning 한 번이다(Offered에서 빈 값 항목을 고른 것처럼 보이지 않게 unread로 둔다).
     Result<void> ReadShown(const InspectorValueArgs& args) noexcept {
         shown.Clear();
+        unread = false;
         undetermined = args.item.undetermined;
         if (undetermined) {
             return Result<void>::Success();
@@ -61,11 +75,20 @@ struct OptionsEdit {
 
         FieldValue value(args.allocator);
         if (auto read = args.handle.Read(value); !read) {
+            unread = true;
+            if (!readWarned) {
+                readWarned = true;
+                Log::Warning(LogInspector,
+                             "The Inspector could not read {Field} ({Error}); the options show "
+                             "no choice",
+                             FieldName(), ErrorCodeName(read.Error()));
+            }
+
             return Result<void>::Success();
         }
 
-        // None은 빈 값이다(Name 표시 글자 "None"을 후보 밖 값으로 더하지 않는다 — UE도 None은 고름
-        // 없음이다).
+        // None은 빈 값이다(Name 표시 글자 "None"을 후보 밖 값으로 더하지 않는다 — Hidden이면 고름
+        // 없음, Offered면 빈 값 항목이다. UE SCulturePicker도 culture 없음은 None 항목이다).
         if (kind == ValueKind::Name) {
             return value.name.IsNone() ? Result<void>::Success()
                                        : args.handle.NameText(value.name, shown);
@@ -105,9 +128,19 @@ struct OptionsEdit {
     // shown과 listed로 항목을 짓는다. 오류: 할당 실패(항목은 비어 있다).
     Result<void> Compose() noexcept {
         ClearItems();
-        // 지금 값이 후보에 없으면 맨 앞에 더한다(값을 조용히 바꾸지 않는다). 빈 값·다른 값은 더하지
-        // 않는다(고름 없음).
-        bool present = undetermined || shown.IsEmpty();
+        // Offered면 빈 값 항목이 늘 맨 앞이다(후보 속 빈 값은 아래에서 건너뛴다 — UE도 None은 늘
+        // 맨 앞).
+        const bool offered = empty == InspectorEmptyOption::Offered;
+        if (offered) {
+            if (auto pushed = options.TryPushBack(String(*allocator)); !pushed) {
+                ClearItems();
+                return pushed;
+            }
+        }
+
+        // 지금 값이 후보에 없으면 그다음에 더한다(값을 조용히 바꾸지 않는다). 빈 값·다른 값은
+        // 더하지 않는다(Hidden이면 고름 없음, Offered면 빈 값 항목).
+        bool present = undetermined || unread || shown.IsEmpty();
         for (const String& option : listed) {
             present = present || option.View() == shown.View();
         }
@@ -126,6 +159,10 @@ struct OptionsEdit {
         }
 
         for (const String& option : listed) {
+            if (offered && option.IsEmpty()) {
+                continue;
+            }
+
             String copy(*allocator);
             auto pushed = copy.TryAssign(option.View());
             if (pushed) {
@@ -157,8 +194,36 @@ struct OptionsEdit {
         return Result<void>::Success();
     }
 
-    // options마다 labeler 글자를 labels에 짓는다. labeler 실패(대상이 사라짐 포함)는 칸마다
-    // Warning 한 번 뒤 값 글자 그대로다. 오류: 할당 실패(labels는 비어 있다).
+    // 빈 값 항목 글자("None"을 지금 UI 언어로 푼 것)를 out에 둔다. 풀지 못하면 칸마다 Warning 한
+    // 번 뒤 원문이다. 오류: 할당 실패.
+    Result<void> NoneLabel(String& out) noexcept {
+        const Text text(InspectorComboNoneText);
+        const TextContextProvider* provider = DefaultTextContextProvider();
+        const TextContextSnapshot context =
+            provider != nullptr ? provider->Acquire() : TextContextSnapshot::Source();
+        auto resolved = ResolveText(text, context);
+        if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(resolved.Error());
+        }
+
+        if (!resolved) {
+            if (!noneWarned) {
+                noneWarned = true;
+                Log::Warning(LogInspector,
+                             "The Inspector could not resolve the empty option of {Field} "
+                             "({Error}); the option shows its source text",
+                             FieldName(), ErrorCodeName(resolved.Error()));
+            }
+
+            return out.TryAssign(text.SourcePattern());
+        }
+
+        return out.TryAssign(resolved.Value().value.View());
+    }
+
+    // options마다 labeler 글자를 labels에 짓는다(Offered의 빈 값 항목은 NoneLabel). labeler
+    // 실패(대상이 사라짐 포함)는 칸마다 Warning 한 번 뒤 값 글자 그대로다. 오류: 할당 실패(labels는
+    // 비어 있다).
     Result<void> Label() noexcept {
         labels.Clear();
         if (auto reserved = labels.TryReserve(options.Size()); !reserved) {
@@ -167,6 +232,16 @@ struct OptionsEdit {
 
         for (const String& option : options) {
             String label(*allocator);
+            if (empty == InspectorEmptyOption::Offered && option.IsEmpty()) {
+                if (auto named = NoneLabel(label); !named) {
+                    labels.Clear();
+                    return named;
+                }
+
+                (void)labels.TryPushBack(Move(label));
+                continue;
+            }
+
             // 약한 대상(CreateWeak)이 사라졌으면 IsBound가 거짓이다 — 실패와 같게 값 글자다.
             Result<void> made = labeler.IsBound() ? labeler.Execute(option.View(), label)
                                                   : Result<void>::Failure(ErrorCode::NotReady);
@@ -199,7 +274,7 @@ struct OptionsEdit {
 
     // 지금 값의 항목 번호다(다르거나 빈 값이 후보에 없으면 −1 — 고름 없음).
     int32 SelectedIndex() const noexcept {
-        if (undetermined) {
+        if (undetermined || unread) {
             return -1;
         }
 
@@ -233,11 +308,13 @@ struct OptionsEdit {
         Write(options[at].View());
     }
 
-    // 값 글자 chosen을 행에 쓴다.
+    // 값 글자 chosen을 행에 쓴다. Name 행의 빈 값은 None이다(ReadShown의 반대).
     void Write(StringView chosen) noexcept {
         FieldValue value(*allocator);
         value.kind = kind;
-        if (kind == ValueKind::Name) {
+        if (kind == ValueKind::Name && chosen.IsEmpty()) {
+            value.name = Name{};
+        } else if (kind == ValueKind::Name) {
             auto name = handle.MakeName(chosen);
             if (!name) {
                 Log::Warning(LogInspector,
@@ -257,9 +334,10 @@ struct OptionsEdit {
     }
 };
 
-// 후보 콤보 칸이다(labeled면 항목 글자는 labeler).
+// 후보 콤보 칸이다(labeled면 항목 글자는 labeler, empty는 빈 값 항목).
 Result<InspectorValueCell> MakeOptionsCell(const InspectorValueArgs& args, bool labeled,
-                                           InspectorOptionLabeler labeler) noexcept {
+                                           InspectorOptionLabeler labeler,
+                                           InspectorEmptyOption empty) noexcept {
     const ValueKind kind = args.handle.Type().kind;
     if (kind != ValueKind::Utf8String && kind != ValueKind::Name) {
         return Result<InspectorValueCell>::Failure(ErrorCode::TypeMismatch);
@@ -276,6 +354,7 @@ Result<InspectorValueCell> MakeOptionsCell(const InspectorValueArgs& args, bool 
     state.allocator = &args.allocator;
     state.labeled = labeled;
     state.labeler = Move(labeler);
+    state.empty = empty;
     if (auto read = state.ReadShown(args); !read) {
         return Result<InspectorValueCell>::Failure(read.Error());
     }
@@ -365,16 +444,17 @@ Result<InspectorValueCell> MakeOptionsCell(const InspectorValueArgs& args, bool 
 } // namespace
 
 Result<InspectorValueCell> MakeOptionsValue(const InspectorValueArgs& args) noexcept {
-    return MakeOptionsCell(args, false, InspectorOptionLabeler{});
+    return MakeOptionsCell(args, false, InspectorOptionLabeler{}, InspectorEmptyOption::Hidden);
 }
 
 Result<InspectorValueCell> MakeLabeledOptionsCell(const InspectorValueArgs& args,
-                                                  InspectorOptionLabeler labeler) noexcept {
+                                                  InspectorOptionLabeler labeler,
+                                                  InspectorEmptyOption empty) noexcept {
     if (!labeler.IsBound()) {
         return Result<InspectorValueCell>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return MakeOptionsCell(args, true, Move(labeler));
+    return MakeOptionsCell(args, true, Move(labeler), empty);
 }
 
 } // namespace rocks::editor

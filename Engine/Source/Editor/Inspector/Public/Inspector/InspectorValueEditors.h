@@ -143,11 +143,27 @@ private:
 // 후보 수만큼 불린다. 실패는 그 오류다.
 using InspectorOptionLabeler = Delegate<Result<void>(StringView value, String& out)>;
 
+// 글자 붙은 후보 콤보에 빈 값 항목을 둘지다(Docs/Design/Localization 8.4절 "LZ5e5c 구현 규칙" —
+// UE SCulturePicker CanSelectNone).
+enum class InspectorEmptyOption : uint8 {
+    // 빈 값 항목이 없다. 지금 값이 비면 고름 없음이다.
+    Hidden,
+    // 맨 앞에 빈 값 항목(글자 "None" — Inspector.Combo.None을 지금 UI 언어로 푼 것)을 둔다.
+    // 지금 값이 비면 그 항목을 고르고, 그 항목을 고르면 빈 값(String 행은 빈 문자열, Name 행은
+    // None)을 쓴다. 빈 값이 "고르지 않음"이 아닌 뜻(예: 원문 언어)을 가질 때 쓴다.
+    Offered,
+};
+
 // 후보 함수(Options)가 있는 String·Name 행의 후보 콤보 칸을 항목 글자만 labeler로 바꿔 만든다
 // (Docs/Design/Localization 8.4절 "LZ5e5b 구현 규칙" LZ5e5b3 — UE SCulturePicker가 culture 이름을
 // 보이는 것). 칸은 기본 후보 콤보와 같다: 검색 콤보, 후보는 펼칠 때마다 다시 읽음, 지금 값이 후보
-// 밖이면 맨 앞, 읽기 전용 행은 꺼짐, 대상 값이 다르면 고름 없음. 저장 값은 값이고 글자는 항목을
-// 지을 때마다(펼침·다시 보이기) labeler로 다시 짓는다. 검색은 보이는 글자만 본다. 필드 공장
+// 밖이면 후보 앞에 더함, 읽기 전용 행은 꺼짐, 대상 값이 다르면 고름 없음. 저장 값은 값이고 글자는
+// 항목을 지을 때마다(펼침·다시 보이기) labeler로 다시 짓는다. 검색은 보이는 글자만 본다.
+//
+// empty가 Offered면 항목 순서는 빈 값 항목, 후보 밖의 지금 값, 후보다(후보 속 빈 값은 빈 값 항목
+// 하나로 친다). 빈 값 항목 글자는 Inspector가 기본 텍스트 공급자(DefaultTextContextProvider,
+// 없으면 원문 언어)로 "None"을 풀어 짓고 labeler는 부르지 않는다(풀지 못하면 칸마다 Warning 한
+// 번 뒤 원문 "None"). Hidden이면 빈 값 항목이 없다. 필드 공장
 // (InspectorValueEditors::RegisterField)이 부른다. labeler는 칸이 복사해 칸이 사는 동안 쥔다 —
 // 붙잡은 대상은 칸(Inspector 보기)보다 오래 살아야 한다.
 //
@@ -159,9 +175,11 @@ using InspectorOptionLabeler = Delegate<Result<void>(StringView value, String& o
 //   return MakeLabeledOptionsCell(
 //       args, InspectorOptionLabeler::CreateLambda([](StringView value, String& out) noexcept {
 //           return out.TryAssign(LanguageLabel(value));
-//       }));
+//       }),
+//       InspectorEmptyOption::Offered);
 ROCKS_INSPECTOR_API Result<InspectorValueCell>
-MakeLabeledOptionsCell(const InspectorValueArgs& args, InspectorOptionLabeler labeler) noexcept;
+MakeLabeledOptionsCell(const InspectorValueArgs& args, InspectorOptionLabeler labeler,
+                       InspectorEmptyOption empty) noexcept;
 
 // 기본 공장을 InspectorDefaultEditorsOwner 이름으로 등록한다(29장 STD112 — bool 체크 상자,
 // 정수·실수 숫자 칸, 문자열·Name 글자 상자, enum 콤보, Text·Guid·AssetId·Digest256 읽기 전용 글자,
