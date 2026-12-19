@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
+#include <MaterialSchema/MaterialDoubleSplit.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <Platform/Memory.h>
@@ -573,18 +574,14 @@ Result<void> EvaluateMaterialConstants(const MaterialArtifact& artifact,
                 out[first + component] = static_cast<float>(number);
                 break;
             case MaterialConstantSlotKind::DoubleTile:
-                // 생성 원문 상수(MaterialSourceWriter DoubleLiteral)·MaterialDouble.rsh와 같은
-                // 규칙: double로 floor(v / 크기 + 0.5). UE GetTileFor는 float로 바꾼 뒤
-                // floor한다(큰 값의 경계에서 다를 수 있다 — Rocks는 원문 쪽에 맞춘다).
-                out[first + component] = static_cast<float>(
-                    platform::PlatformMath::Floor(number / MaterialDoubleTileSize + 0.5));
+                // 생성 원문 상수(MaterialSourceWriter DoubleLiteral)·Ignis 해석기와 같은 함수다
+                // (double로 floor(v / 크기 + 0.5)). UE GetTileFor는 float로 바꾼 뒤 floor한다(큰
+                // 값의 경계에서 다를 수 있다 — Rocks는 원문 쪽에 맞춘다).
+                out[first + component] = SplitMaterialDouble(number).tile;
                 break;
-            case MaterialConstantSlotKind::DoubleOffset: {
-                const double tile =
-                    platform::PlatformMath::Floor(number / MaterialDoubleTileSize + 0.5);
-                out[first + component] = static_cast<float>(number - tile * MaterialDoubleTileSize);
+            case MaterialConstantSlotKind::DoubleOffset:
+                out[first + component] = SplitMaterialDouble(number).offset;
                 break;
-            }
             default:
                 return Result<void>::Failure(ErrorCode::CorruptData);
             }

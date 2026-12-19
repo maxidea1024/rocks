@@ -2,11 +2,11 @@
 #include <MaterialCompiler/MaterialIrTextureSample.h>
 #include <Base/NumericLimits.h>
 #include <Core/Text/StringBuilder.h>
-#include <DeterministicMath/DeterministicMath.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/MaterialDoubleSplit.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Platform/Memory.h>
 
@@ -892,18 +892,16 @@ bool SourceWriter::InvolvesDouble(const IrValue& value) const noexcept {
 }
 
 Result<void> SourceWriter::DoubleLiteral(const IrValue& value) noexcept {
-    // tile = floor(v / T + 0.5), offset = float(v − tile × T)(6.9절 — T가 2의 거듭제곱이라 뺄셈은
-    // double에서 정확하다).
+    // tile = floor(v / T + 0.5), offset = float(v − tile × T)(6.9절 — 런타임 상수 프로그램·Ignis
+    // 해석기와 같은 SplitMaterialDouble).
     IrValue tiles = value;
     IrValue offsets = value;
     tiles.type.scalar = IrScalar::Float;
     offsets.type.scalar = IrScalar::Float;
     for (uint8 index = 0; index < value.type.components; ++index) {
-        const double number = WriterDouble(value.immediate[index]);
-        const double tile = deterministic::Floor(number / IrDoubleTileSize + 0.5);
-        tiles.immediate[index] = WriterFloatBits(static_cast<float>(tile));
-        offsets.immediate[index] =
-            WriterFloatBits(static_cast<float>(number - tile * IrDoubleTileSize));
+        const MaterialDoubleParts parts = SplitMaterialDouble(WriterDouble(value.immediate[index]));
+        tiles.immediate[index] = WriterFloatBits(parts.tile);
+        offsets.immediate[index] = WriterFloatBits(parts.offset);
     }
 
     if (auto make = Raw("Make"); !make) {
