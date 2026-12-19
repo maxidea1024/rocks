@@ -1417,7 +1417,7 @@
       "context": "rocks::material::MaterialAggregateAttributeType::Bool1 DisplayName"
     },
     "3e4db0b6-b09e-0e8f-18b2-d03e5c7b1a7c": {
-      "source": "Substrate Data",
+      "source": "Surface",
       "context": "rocks::material::MaterialAggregateAttributeType::SubstrateData DisplayName"
     },
     "3e6ce637-57ed-bb94-1f4d-cba6d0d9ac24": {
