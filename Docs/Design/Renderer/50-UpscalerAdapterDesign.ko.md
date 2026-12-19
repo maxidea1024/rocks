@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 50. 외부 업스케일러 어댑터 설계(2026-12-19, 개정 502 — 장 신설·UP1 세부, 개정 503 — UP2 세부, 개정 504 — UP2b 구현 세부, 개정 505 — UP2c 세부, 개정 506 — UP2d 세부, 개정 507 — UP2e 등록)
+## 50. 외부 업스케일러 어댑터 설계(2026-12-19, 개정 502 — 장 신설·UP1 세부, 개정 503 — UP2 세부, 개정 504 — UP2b 구현 세부, 개정 505 — UP2c 세부, 개정 506 — UP2d 세부, 개정 507 — UP2e 등록, 개정 508 — UP3 세부)
 
 계획 12.1절(U2 FSR, U3 DLSS·XeSS)과 29.8절 `Upscaler` interface가 남긴 외부 temporal 업스케일러를 들인다. UE 5.8 엔진은 TSR·TAA만 내장하고 FSR·DLSS·XeSS는 공급자 plugin이 `ITemporalUpscaler`(`R/PostProcess/TemporalUpscaler.h` — `FSceneViewFamily::SetTemporalUpscalerInterface`)로 temporal 자리를 바꾼다. Rocks는 같은 자리(29.9절 내장 TAA·TAAU 자리)를 `Upscaler` 구현으로 바꾼다. 이 장은 범위·결정·단계를 정하고 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44·47·48장과 같다).
 
@@ -34,7 +34,7 @@
 |---|---|---|
 | UP1 | 공통 기반: 설정(방식·품질 모드)·CVar, 어댑터 등록·고르기·쓸 수 없음 Warning과 내장 TAA, 품질 모드 → 비율, 방식별 history, view별 어댑터 history 수명 | RS6d |
 | UP2 | FSR 3.1.6(50.6절): UP2a ThirdParty 반입·`/ThirdParty/FidelityFX` 셰이더 mount, UP2b Rocks 콜백·pass CS 타입, UP2c host(자원·상수·dispatch·(장면, view) context), UP2d 입력 준비(motion·노출)·반투명 전 사본·reactive·RCAS, UP2e 장면 run | UP1 |
-| UP3 | UP3a Graphics native interop·외부 기록 pass, UP3b DLSS(NGX 초기화·지원 질의·품질 모드·평가·해제) | UP1 |
+| UP3 | UP3a Graphics native interop·외부 기록 pass, UP3b DLSS(NGX 초기화·지원 질의·품질 모드·평가·해제) — 개정 508로 UP3a1·a2·b·c·d·e(50.7절) | UP1 |
 | UP4 | XeSS(D3D12·Vulkan) | UP3a |
 
 ### 50.4 완료 기준
@@ -107,3 +107,34 @@ FFX 원문을 읽고 정한 것이다(FFX/upscalers/fsr3 — `internal/ffx_fsr3u
 5. **장면 run(UP2e, 묶음 끝).** Sandbox: (가) `render.temporal_upscaler=1`·`render.upscaler_quality=4`(Performance, 50%) 정지 장면 — 64 프레임 뒤 화면이 같은 장면의 출력 해상도 내장 TAA(100%) 기준과 PSNR 30 dB 이상, (나) 같은 설정 카메라 경로 rotate — 실패 없음·잔상 검사(경계 픽셀이 현재 프레임 색과 문턱 안 — 문턱은 run 때 측정값으로 적는다), (다) 반투명 장면 reactive 켬·끔이 다름, (라) GLES에서 Warning `Unsupported`와 내장 그림이 내장만 고른 것과 같음, (마) `render.temporal_upscaler=2`(DLSS 미등록)가 내장과 같고 Warning `NotRegistered`. D3D12·Vulkan(GTX 1060·lavapipe)·D3D11 장치마다.
    - **등록(개정 507).** 엔진이 싣는 어댑터는 lane 장면 도우미가 등록한다 — `RendererLaneScenes::Open`이 장치를 첫 인자로 받고(Record·Close와 같다) `RendererGpu::Open` 바로 뒤 `FsrUpscaler`를 만들어 `SetTemporalUpscalerAdapter(device.Caps(), …)`로 건다. 그래서 lane 장면 도우미를 쓰는 호스트(Sandbox `ScreenRenderer`·`SceneLaneRenderer`)는 모두 `render.temporal_upscaler=1`로 FSR을 고를 수 있다. 지원 안 함(장치 비트 부족 — GLES)도 등록되고 고르기가 `Unsupported` Warning을 낸다. 할당 실패·등록 오류는 `Open` 오류로 돌려준다(조용히 넘기지 않는다). `Close`가 `ReleaseAll` 뒤 어댑터를 놓으므로 다시 열면 다시 등록된다(AlreadyRegistered 없음). DLSS(UP3)·XeSS(UP4)도 같은 자리에 더한다.
 6. **시험(UP2 단위).** 반입 정책(파일 집합·SHA-256·패치 역적용 — 정책이 한다), mount 표(가상 경로 검사·중복 거부), FFX 식 대조(Lanczos LUT 128개 — FFX `lanczos2` 식 손 계산 몇 점, jitter phase count, deviceToViewDepth 역·무한 값, SPD setup 묶음 수, RCAS 상수 `FsrRcasCon` 식), context 자원 크기 표(최대 크기 바뀜 → 다시 만듦)·`RetireSceneView`가 자원을 retired로 넘김(장치·엔진 집합이 필요해 UP2e GPU run이 본다 — 단위 시험은 caps·비율·빈 놓기), `AlphaUnsupported` 고르기, CVar `render.fsr.sharpness` 범위. 셰이더 타입 수 시험(RendererShaderTypesTests)에 열 개(아홉 + motion 준비)를 더한다.
+
+### 50.7 UP3 세부(개정 508)
+
+근거: UE 5.8은 backend마다 native 접근 interface를 둔다 — `D3D12RHI/Public/ID3D12DynamicRHI.h:29–65`(`RHIGetDevice`·`RHIGetCommandQueue`·`RHIGetGraphicsCommandList`·`RHIGetResource`·`RHIFinishExternalComputeWork`·`RHIFlushResourceBarriers`), `VulkanRHI/Public/IVulkanDynamicRHI.h:115–189`(`RHIGetVkInstance`·`RHIGetVkDevice`·`RHIGetVkPhysicalDevice`·`RHIGetVkCommandBuffer`·`RHIGetVkImage`·`RHIGetViewVkFormat`·`RHIFinishExternalComputeWork`, 정적 `AddEnabledInstanceExtensionsAndLayers`·`AddEnabledDeviceExtensionsAndLayers`). DLSS SDK는 NVIDIA/DLSS v310.9.16(commit 9981c6350dc5 — DLSS Programming Guide 2026-03-31, 이하 **G**). G 3.4: 입력(색·motion·깊이·노출)은 읽기 상태(D3D12 `NON_PIXEL_SHADER_RESOURCE`, Vulkan sampled), 출력은 UAV(storage)이고 평가 뒤 같은 상태로 돌려놓는다. G 3.7.2 비율 표: UltraPerformance 3.0·Performance 2.0·Balanced 1.724·Quality 1.5·DLAA 1.0. `nvsdk_ngx_loader.h`의 header-only 적재는 CUDA 전용이라 D3D·Vulkan은 정적 라이브러리 `lib/Windows_x86_64/x64/nvsdk_ngx_d.lib`(동적 CRT)를 링크한다(이 라이브러리가 드라이버의 `_nvngx.dll`을 연다). 기능 DLL은 `lib/Windows_x86_64/rel/nvngx_dlss.dll`.
+
+1. **나눔.** UP3a1 Graphics native 접근, UP3a2 Vulkan 확장 요청, UP3b ThirdParty `download` 출처(도구·빌드), UP3c 어댑터 공장 등록·`NvidiaDlss` 플러그인 뼈대, UP3d DLSS 어댑터, UP3e run(묶음 끝).
+2. **UP3a1 native 접근**(`Graphics/NativeInterop.h` — UE 두 interface를 backend 공통 struct로).
+   - `enum class NativeApi : uint8 { None, D3D11, D3D12, Vulkan }`.
+   - `NativeDevice { api, device(ID3D11Device*·ID3D12Device*·VkDevice), queue(D3D11 immediate context·ID3D12CommandQueue*·VkQueue), instance(VkInstance), physicalDevice(VkPhysicalDevice), getInstanceProcAddr·getDeviceProcAddr(Vulkan 함수 포인터), queueFamily, adapterLuid }` — 쓰지 않는 칸은 null·0.
+   - `NativeTexture { resource(ID3D11Resource*·ID3D12Resource*·VkImage), view(Vulkan 전체 범위 image view — D3D는 null), format(DXGI_FORMAT·VkFormat — 보기 형식), width·height·mipCount, state(D3D12_RESOURCE_STATES·VkImageLayout — D3D11 0) }`.
+   - `NativeCommands { api, commands(ID3D11DeviceContext*·ID3D12GraphicsCommandList*·VkCommandBuffer) }`.
+   - `Device::GetNativeDevice() → Result<NativeDevice>`(기본 Unsupported — GLES·Metal·Null).
+   - `CommandContext::GetNativeTexture(TextureHandle) → Result<NativeTexture>`: 이 context가 아는 지금 상태(그래프가 pass 앞에 넣은 전이 뒤)다. view handle이면 그 view의 형식·mip 범위. 무효 handle InvalidArgument.
+   - `CommandContext::BeginNativeCommands() → Result<NativeCommands>`: 쌓인 barrier를 내보낸 뒤 native 목록을 준다. render pass(attachment 있는 pass) 안이면 WrongContext — compute pass 전용. `EndNativeCommands()`: backend 상태 캐시(pipeline·root signature·descriptor heap·묶음·D3D11 바인딩)를 무효로 해 다음 Rocks 명령이 다시 건다(UE `RHIFinishExternalComputeWork`). 짝이 안 맞는 Begin·End는 WrongContext(Error 로그). 외부 코드는 자원 상태를 기록 전 상태로 돌려놓아야 한다(G 3.4가 보장).
+   - `DeviceCaps::nativeInterop`(D3D11·D3D12·Vulkan 참).
+   - 시험: 단위 — Null 장치 Unsupported. GPU(묶음 끝, D3D11·D3D12·Vulkan): compute pass 안에서 native 목록으로 텍스처 A→B 복사(D3D11 `CopyResource`·D3D12 `CopyResource`·Vulkan `vkCmdCopyImage` — 상태는 복사 전후 원래대로), End 뒤 Rocks compute가 B를 읽어 C에 쓰고 readback C = A(상태 캐시 무효 확인).
+3. **UP3a2 Vulkan 확장 요청**(`Graphics/VulkanExtensionRequests.h` — UE 정적 `AddEnabled*` 대응). `class VulkanExtensionProvider { InstanceExtensions(Array<const char*>&); DeviceExtensions(void* instance, void* physicalDevice, Array<const char*>&); }`, `RegisterVulkanExtensionProvider`·`UnregisterVulkanExtensionProvider`(프로세스 전역, mutex). Vulkan 장치 생성이 instance 만들기 전·device 만들기 전에 provider들에게 모아 지원되는 것만 켠다(없는 것은 이름마다 Warning 한 번 — provider가 자기 기능을 쓸 수 없음으로 판정한다). 문자열은 provider가 등록 동안 살아 있게 둔다.
+4. **UP3b `download` 출처**(BuildTargets 개정 45). binary manifest에 `download: { repository, commit }` 출처를 더한다. 호스트 파일마다 `url`(https, commit 고정 경로)·`sha256`·`size`·`role`. 역할 `header`(소비 모듈의 include — `includeDirectories`가 저장소 디렉터리 기준)·`link`(정적·import 라이브러리 — 소비 모듈이 링크)를 더한다. bootstrap이 파일마다 받아 SHA-256·크기 검사 뒤 사용자 저장소(내용 주소 디렉터리)에 둔다. 저장소에는 파일을 커밋하지 않는다 — Rocks 저장소는 공개이고 NVIDIA RTX SDK 라이선스(1c·3b)는 응용 프로그램에 든 object code 형태 배포만 허용한다(헤더 원문 게시 금지). `redist` 파일은 그 모듈을 링크한 실행 파일의 출력 폴더에 복사한다(빌드 단계 — 지금까지 `redist`를 쓰는 소비자가 없었다). 저장소에 없으면(bootstrap 안 함) 그 모듈을 쓰는 대상의 빌드가 원인과 함께 실패한다. 시험: manifest 해석(양성·음성 — url 비https·commit 아닌 경로·역할 오류), 저장소 설치(가짜 fetch — 파일별 SHA 불일치 거부), 빌드 모델(include·link·redist 복사 행).
+5. **UP3c 공장·플러그인.** `Renderer/TemporalUpscalerRegistry.h`: `using TemporalUpscalerFactory = Result<UniquePtr<TemporalUpscalerAdapter>> (*)(Allocator&)`, `RegisterTemporalUpscalerFactory(method, factory)`·`UnregisterTemporalUpscalerFactory(method)`(프로세스 전역, mutex — `Builtin`·`Fsr`·범위 밖 InvalidArgument, 같은 방식 두 번 AlreadyRegistered). `RendererLaneScenes::Open`이 FSR 뒤 등록된 공장마다 만들어 `SetTemporalUpscalerAdapter`로 건다. 공장 실패는 Error 로그와 그 방식 미등록(고르기가 `NotRegistered` Warning — 조용한 대체 아님)이고 `Open`은 계속한다(외부 SDK 실패가 렌더러를 막지 않는다). 플러그인 `Engine/Plugins/Runtime/NvidiaDlss`(`NvidiaDlss.rocksplugin`, 모듈 `NvidiaDlss` — Runtime·`PostConfigInit`, Win64만): `Startup`이 공장과 Vulkan 확장 provider를 등록, `Shutdown`이 푼다.
+6. **UP3d DLSS 어댑터**(`NvidiaDlssUpscaler : TemporalUpscalerAdapter`).
+   - 설정: CVar `render.dlss.project_id`(문자열, 시작 때만 — NVIDIA가 준 id 또는 GUID). D6의 "프로젝트 설정 GUID"는 Rocks 프로젝트 기술자에 GUID가 없어 플러그인 설정으로 바꾼다. 비면 쓸 수 없음(이유 Warning).
+   - 초기화(첫 `QueryCaps`): `NVSDK_NGX_{D3D11,D3D12,VULKAN}_Init_with_ProjectID`(엔진 종류 `NVSDK_NGX_ENGINE_TYPE_CUSTOM`, 엔진 버전 = Rocks 버전 문자열, 자료 경로 = 로그 폴더, 기능 경로 = 실행 파일 폴더). 이어 `GetCapabilityParameters` → `SuperSampling_Available`·`SuperSampling_NeedsUpdatedDriver`(최소 드라이버 판)·`SuperSampling_FeatureInitResult`. 실패 사유는 caps `supported` 거짓과 Info 로그 한 줄(사유·NGX 결과 코드), 고르기가 `Unsupported` Warning.
+   - caps: 지원이면 종류 Temporal, 비율 [1/3, 1], `needsPreTranslucencyColor` 참(반투명 bias mask — 아래), `propagatesAlpha`·`orthographic` 거짓.
+   - 비율(`TemporalUpscalerQualityFraction`): DLSS는 G 3.7.2 고정 표(NativeAA = DLAA 1.0, Quality 1/1.5, Balanced 1/1.724, Performance 1/2, UltraPerformance 1/3)다 — 호스트(게임 lane)가 장치 없이 정한다. feature를 만들 때 `NGX_DLSS_GET_OPTIMAL_SETTINGS`와 render 크기가 1 px 넘게 다르면 (view, 모드)마다 Warning 한 번.
+   - context: (장면, view)마다 feature 하나. 만들기 값: render 최대·출력 크기, PerfQualityValue(비율에 가장 가까운 모드), 기능 flag `IsHDR`·`MVLowRes`·`MVJittered`(Rocks velocity는 jitter 뺀 값이면 끔 — FSR 입력 규칙과 같다)·`DepthInverted`(역 Z), 노출 텍스처를 주므로 `AutoExposure` 끔. render가 최대보다 크거나 출력·flag가 바뀌면 다시 만든다. 만들기·평가는 외부 기록 compute pass(UP3a1) 안이다.
+   - 평가: 읽기 — 장면 색·깊이·velocity·노출(1×1)·bias mask, 쓰기 — 출력(UAV). jitter는 render 픽셀 단위(부호는 FSR과 같은 변환), motion 배율은 Rocks velocity → render 픽셀, reset = 이력 버림, render 부분 사각형(`InRenderSubrectDimensions`)·입력 offset(UP2d와 같은 extent 규칙).
+   - bias mask(D4): FSR reactive 생성 CS(`FsrGenerateReactive` — 반투명 전·후 색 차)를 렌더러 공용 도우미 `UpscalerReactiveMask`(엔진 집합에서 열고 pass를 더한다)로 빼서 FSR·DLSS가 같이 쓴다 → `InBiasCurrentColorMask`.
+   - 해제: `RetireSceneView`·다시 만들기의 옛 feature는 GPU가 끝낸 뒤(`Device::IsFenceComplete` — 그 프레임 fence) `ReleaseFeature`, `ReleaseAll`은 장치 idle 뒤(lane 정지 — `RendererGpu::Close`) 모두 놓고 `NVSDK_NGX_*_Shutdown1`.
+   - D3D11·D3D12·Vulkan만. GLES·Metal·Null은 `supported` 거짓(사유 NativeInterop 없음).
+7. **UP3e run(묶음 끝).** 이 머신(GTX 1060): `render.temporal_upscaler=2`·`render.upscaler_quality=4` — Warning `Unsupported`(NGX 사유)와 그림이 내장만 고른 것과 같음(D3D12·Vulkan·D3D11). 플러그인을 끄면 `NotRegistered`. RTX 실행(정지 장면 수렴·rotate 잔상·반투명)은 사람 확인 목록.
+8. **시험(UP3 단위).** native 접근(Null Unsupported), Vulkan 확장 요청(등록·해제·중복 이름 한 번), 공장 등록(Builtin·Fsr·범위 밖 거부·AlreadyRegistered·해제 뒤 다시), DLSS 비율 표(손 계산 다섯), 가장 가까운 PerfQuality 고르기, ThirdParty download 출처(4항).
