@@ -90,7 +90,7 @@ struct GizmoRingBasis {
 
 GizmoRingBasis MakeGizmoRingBasis(const GizmoSpace& space, int32 normalAxis) noexcept;
 
-// 모드의 부위 목록(잡기·그리기 순서)이다.
+// 모드의 부위 목록(잡기·그리기 순서)이다. Select는 빈 목록이다(gizmo 없음 — 42.8절 5).
 Span<const EditorViewportGizmoPart> GizmoPartsOf(EditorViewportGizmoMode mode) noexcept;
 
 } // namespace rocks::editor::detail

@@ -878,6 +878,8 @@ TEST(EditCommand_SelectKeepsRevision) {
     CHECK(fixture.document->Selection().Contains(probe));
     CHECK(fixture.document->Revision() == revision);
     CHECK(fixture.History().UndoCount() == 1);
+    // 제목 인자가 비면 "Select"다.
+    CHECK(fixture.History().NextUndoTitle() == StringView("Select"));
 
     auto again = fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, pick});
     CHECK(again.IsSuccess() && again.selection.added == 0);
@@ -885,6 +887,12 @@ TEST(EditCommand_SelectKeepsRevision) {
 
     REQUIRE(fixture.History().Undo());
     CHECK(fixture.document->Selection().Count() == 0);
+
+    // 부르는 쪽이 준 제목으로 기록한다(18.6절 개정 23 — viewport 클릭 "Clicking on Elements").
+    auto titled = fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, pick},
+                                          "Clicking on Elements");
+    CHECK(titled.IsSuccess());
+    CHECK(fixture.History().NextUndoTitle() == StringView("Clicking on Elements"));
 }
 
 // 명령 진입 Busy: 편집 관찰자 Before 안(열린 편집)의 Select·SetProperty는 범위를 열기 전에

@@ -102,4 +102,49 @@ usize EditDistance(StringView left, StringView right, usize limit,
     return previous[static_cast<usize>(columns - static_cast<isize>(n) + lim)];
 }
 
+Result<usize> LevenshteinDistance(StringView left, StringView right,
+                                  EditDistanceCase textCase) noexcept {
+    // 짧은 쪽을 열(행 버퍼)로 둔다 — 거리는 대칭이다.
+    StringView rows = left;
+    StringView columns = right;
+    if (columns.ByteCount() > rows.ByteCount()) {
+        rows = right;
+        columns = left;
+    }
+
+    const usize width = columns.ByteCount();
+    if (width > MaxLevenshteinShorterBytes) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // UE Algo::LevenshteinDistance와 같은 한 행 갱신이다: count[j]는 (지금 행 - 1, j) 거리이고
+    // last는 지금 행의 왼쪽 칸이다.
+    usize count[MaxLevenshteinShorterBytes + 1];
+    for (usize j = 0; j <= width; ++j) {
+        count[j] = j;
+    }
+
+    const char* a = rows.Data();
+    const char* b = columns.Data();
+    for (usize i = 0; i < rows.ByteCount(); ++i) {
+        usize last = i + 1;
+        const char leftChar = Fold(a[i], textCase);
+        for (usize j = 0; j < width; ++j) {
+            usize next = count[j];
+            if (leftChar != Fold(b[j], textCase)) {
+                usize smallest = next < last ? next : last;
+                smallest = count[j + 1] < smallest ? count[j + 1] : smallest;
+                next = smallest + 1;
+            }
+
+            count[j] = last;
+            last = next;
+        }
+
+        count[width] = last;
+    }
+
+    return Result<usize>::Success(count[width]);
+}
+
 } // namespace rocks

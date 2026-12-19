@@ -68,6 +68,15 @@ Result<void> FieldHandle::ClassChoices(Array<InspectorTypeChoice>& out) const no
     return source_->ClassChoices(key_, out);
 }
 
+Result<void> FieldHandle::ValueOptions(Array<String>& out) const noexcept {
+    if (source_ == nullptr) {
+        out.Clear();
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ValueOptions(key_, out);
+}
+
 Result<void> FieldHandle::ObjectChoices(Array<InspectorObjectChoice>& out) const noexcept {
     if (source_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);

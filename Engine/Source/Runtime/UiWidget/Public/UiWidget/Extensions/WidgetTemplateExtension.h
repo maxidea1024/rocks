@@ -2,7 +2,9 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Object/ConstructionContext.h>
+#include <UiWidget/ViewModel/ViewModelCreation.h>
 
 namespace rocks::ui {
 
@@ -18,6 +20,15 @@ public:
     // 순서). 만들 것이 없으면 빈 handle이다. 오류는 인스턴스 생성 실패다.
     virtual Result<ObjectHandle> CreateInstance(ConstructionContext& stage, ObjectHandle owner,
                                                 Span<const ObjectHandle> nodes) const noexcept = 0;
+
+    // 이 확장이 이름이 name인 ViewModel 정의를 가지면 그 생성 방식이다(53.7.3절 3항 — 목록 엔트리
+    // ViewModel 검사). ViewModel 정의를 가진 확장만 재정의하고(이름은 ASCII 대소문자 구분),
+    // 그 밖의 확장은 기본 구현 그대로 NotFound다. 쓰는 쪽은 보통
+    // WidgetTemplate::FindViewModelCreation을 부른다.
+    //
+    // 사용 예(재정의):
+    //   Result<ViewModelCreation> FindViewModelCreation(StringView name) const noexcept override;
+    virtual Result<ViewModelCreation> FindViewModelCreation(StringView name) const noexcept;
 };
 
 } // namespace rocks::ui

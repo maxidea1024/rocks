@@ -75,4 +75,10 @@ void LevelViewportTracker::FrameSelectionInAll() noexcept {
     }
 }
 
+bool LevelViewportTracker::ProcessForwardedKey(const ui::KeyChord& chord,
+                                               bool repeat) const noexcept {
+    LevelViewportPanel* panel = Current();
+    return panel != nullptr && panel->ProcessForwardedKey(chord, repeat);
+}
+
 } // namespace rocks::editor

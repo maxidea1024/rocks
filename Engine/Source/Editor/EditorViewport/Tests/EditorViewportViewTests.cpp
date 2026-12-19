@@ -67,9 +67,24 @@ struct ViewportBench {
         return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(ViewTestViewport, {}), 1));
     }
 
-    bool Pointer(ui::PointerEventType type, Vec2 position, input::MouseButton button) noexcept {
+    bool Pointer(ui::PointerEventType type, Vec2 position, input::MouseButton button,
+                 uint8 clickCount = 1) noexcept {
         ui::PointerEvent event{type, position};
         event.button = button;
+        event.clickCount = clickCount;
+        const Result<bool> routed = app.RoutePointer(event);
+        return routed && routed.Value();
+    }
+
+    // 수정키 눌림을 Application에 알린다(처리 여부와 무관하게 수정키 상태가 바뀐다).
+    bool Modifier(input::Key key, bool down) noexcept {
+        return static_cast<bool>(
+            app.RouteKey(0, down ? input::InputEvent::KeyDown(key) : input::InputEvent::KeyUp(key)));
+    }
+
+    bool Wheel(Vec2 position, float notches) noexcept {
+        ui::PointerEvent event{ui::PointerEventType::Wheel, position};
+        event.wheel = notches;
         const Result<bool> routed = app.RoutePointer(event);
         return routed && routed.Value();
     }
@@ -95,6 +110,34 @@ struct ViewportBench {
     SharedPtr<ui::Overlay> host;
     SharedPtr<EditorViewportView> view;
     bool ok = false;
+};
+
+// 클릭·사각형 hook 기록이다(42.9절 2). takeLeft면 왼쪽 누름을 받는다(gizmo 흉내).
+struct RecordingInteraction final : public editor::EditorViewportInteraction {
+    bool OnLeftDown(const editor::EditorViewportPointer&) noexcept override {
+        return takeLeft;
+    }
+
+    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {}
+    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {}
+    void OnLeftLost() noexcept override {}
+    void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {}
+
+    void OnClick(const editor::EditorViewportClick& click) noexcept override {
+        ++clicks;
+        lastClick = click;
+    }
+
+    void OnMarquee(const editor::EditorViewportMarquee& marquee) noexcept override {
+        ++marquees;
+        lastMarquee = marquee;
+    }
+
+    bool takeLeft = false;
+    int32 clicks = 0;
+    int32 marquees = 0;
+    editor::EditorViewportClick lastClick{};
+    editor::EditorViewportMarquee lastMarquee{};
 };
 
 } // namespace
@@ -397,6 +440,207 @@ TEST(EditorViewport_ViewRedrawMarks) {
     CHECK(view.NeedsRedraw());
     view.SetRealtime(true);
     CHECK(view.RedrawChanges() == changes + 1);
+}
+
+// 끌기 문턱(42.9절 1·2 — UE DragDistanceThreshold 2): 문턱 안 움직임은 카메라를 움직이지 않고
+// 커서도 잠그지 않으며 뗌은 클릭이다. 넘는 걸음에서 쌓인 움직임을 한 번에 주고 그 누름은 클릭이
+// 아니다.
+TEST(EditorViewport_ViewClickThreshold) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    RecordingInteraction hook;
+    view.SetInteraction(&hook);
+
+    const Vec2 near = ViewTestCenter + Vec2(1.0f, 1.0f);
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, near, input::MouseButton::Right));
+    CHECK(Near(view.Navigation().Camera().perspective.rotation.yaw, -90.0));
+    CHECK(!bench.app.IsCursorLocked(ui::PointerSource::Mouse, 0, 0));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, near, input::MouseButton::Right));
+    CHECK(hook.clicks == 1);
+    CHECK(hook.lastClick.button == EditorViewportButton::Right);
+    CHECK(!hook.lastClick.doubleClick);
+    CHECK(Near(hook.lastClick.pointer.pixel.x, 161.0));
+    CHECK(Near(hook.lastClick.pointer.pixel.y, 121.0));
+
+    // 1 다음 3(합 3 > 2)에서 끌기가 되어 쌓인 3 px을 한 번에 준다 — yaw +0.6°.
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, ViewTestCenter + Vec2(1.0f, 0.0f),
+                        input::MouseButton::Right));
+    CHECK(Near(view.Navigation().Camera().perspective.rotation.yaw, -90.0));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, ViewTestCenter + Vec2(3.0f, 0.0f),
+                        input::MouseButton::Right));
+    CHECK(Near(view.Navigation().Camera().perspective.rotation.yaw, -89.4));
+    CHECK(bench.app.IsCursorLocked(ui::PointerSource::Mouse, 0, 0));
+    // 되돌아와 뗀 자리가 누른 자리와 같아도 끌기였다(잠긴 커서 차이의 합으로 잰다).
+    CHECK(bench.MoveBy(ViewTestCenter, Vec2(-3.0f, 0.0f)));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
+    CHECK(hook.clicks == 1);
+}
+
+// 클릭 규칙(42.9절 2): 왼쪽·오른쪽만, 왼쪽 더블클릭, 가운데·휠·다른 단추가 낀 누름·hook이 받은
+// 누름은 클릭이 아니다.
+TEST(EditorViewport_ViewClickRules) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    RecordingInteraction hook;
+    view.SetInteraction(&hook);
+
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+    CHECK(hook.clicks == 1);
+    CHECK(hook.lastClick.button == EditorViewportButton::Left);
+    CHECK(!hook.lastClick.doubleClick);
+
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left, 2));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+    CHECK(hook.clicks == 2);
+    CHECK(hook.lastClick.doubleClick);
+
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Middle));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Middle));
+    CHECK(hook.clicks == 2);
+
+    // 문턱 전 휠은 카메라를 움직이므로 클릭이 아니다.
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    CHECK(bench.Wheel(ViewTestCenter, 1.0f));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
+    CHECK(hook.clicks == 2);
+
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
+    CHECK(hook.clicks == 2);
+    CHECK(!view.Navigation().AnyButtonDown());
+
+    hook.takeLeft = true;
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+    CHECK(hook.clicks == 2);
+    view.SetInteraction(nullptr);
+}
+
+// 원근 사각형(42.9절 2): Ctrl+Alt 왼쪽만 후보를 열고 카메라에 주지 않는다. 문턱 전 뗌은 왼쪽
+// 클릭, 넘으면 켜져 끝점을 viewport 안으로 자르고, 켜진 동안 다른 단추를 삼키며, 뗄 때 수정키로
+// 알린다. 칠하기는 점 12·틈 6 조각이다.
+TEST(EditorViewport_ViewMarqueePerspective) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    RecordingInteraction hook;
+    view.SetInteraction(&hook);
+
+    // 수정키 없는 왼쪽 끌기는 카메라다.
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, ViewTestCenter + Vec2(10.0f, 0.0f),
+                        input::MouseButton::Left));
+    CHECK(!view.IsMarqueeActive());
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter + Vec2(10.0f, 0.0f),
+                        input::MouseButton::Left));
+    CHECK(hook.marquees == 0);
+
+    const uint64 revisionBefore = view.Navigation().Revision();
+    REQUIRE(bench.Modifier(input::Key::LeftControl, true));
+    REQUIRE(bench.Modifier(input::Key::LeftAlt, true));
+    // 문턱 전 뗌은 왼쪽 클릭이다.
+    CHECK(bench.Pointer(ui::PointerEventType::Down, Vec2(100.0f, 100.0f), input::MouseButton::Left));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, Vec2(101.0f, 100.0f), input::MouseButton::Left));
+    CHECK(hook.marquees == 0);
+    const int32 clicks = hook.clicks;
+    CHECK(clicks >= 1);
+    CHECK(hook.lastClick.button == EditorViewportButton::Left);
+
+    CHECK(bench.Pointer(ui::PointerEventType::Down, Vec2(100.0f, 100.0f), input::MouseButton::Left));
+    CHECK(!view.Navigation().AnyButtonDown());
+    CHECK(bench.Pointer(ui::PointerEventType::Move, Vec2(101.0f, 100.0f), input::MouseButton::Left));
+    CHECK(!view.IsMarqueeActive());
+    CHECK(bench.Pointer(ui::PointerEventType::Move, Vec2(150.0f, 130.0f), input::MouseButton::Left));
+    CHECK(view.IsMarqueeActive());
+    CHECK(Near(view.MarqueeStart().x, 100.0));
+    CHECK(Near(view.MarqueeStart().y, 100.0));
+    CHECK(Near(view.MarqueeEnd().x, 150.0));
+    CHECK(Near(view.MarqueeEnd().y, 130.0));
+    CHECK(view.Navigation().Revision() == revisionBefore);
+    CHECK(!bench.app.IsCursorLocked(ui::PointerSource::Mouse, 0, 0));
+
+    // 51 × 31 사각형: 가로 변마다 조각 셋(0·18·36), 세로 변마다 둘(0·18), 바탕 하나다.
+    {
+        ui::PaintList list(bench.allocator);
+        REQUIRE(view.OnPaint(list, 0));
+        CHECK(list.Boxes().Size() == 11u);
+    }
+
+    CHECK(bench.Pointer(ui::PointerEventType::Move, Vec2(400.0f, -50.0f), input::MouseButton::Left));
+    CHECK(Near(view.MarqueeEnd().x, 319.0));
+    CHECK(Near(view.MarqueeEnd().y, 0.0));
+
+    // 켜진 동안 다른 단추는 삼킨다.
+    CHECK(bench.Pointer(ui::PointerEventType::Down, Vec2(400.0f, -50.0f), input::MouseButton::Right));
+    CHECK(!view.Navigation().AnyButtonDown());
+    CHECK(bench.Pointer(ui::PointerEventType::Up, Vec2(400.0f, -50.0f), input::MouseButton::Right));
+    CHECK(view.IsMarqueeActive());
+
+    // 수정키는 뗄 때 값이다.
+    REQUIRE(bench.Modifier(input::Key::LeftControl, false));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, Vec2(400.0f, -50.0f), input::MouseButton::Left));
+    CHECK(!view.IsMarqueeActive());
+    CHECK(hook.marquees == 1);
+    CHECK(hook.clicks == clicks);
+    CHECK(hook.lastMarquee.start == IntVec2(100, 100));
+    CHECK(hook.lastMarquee.end == IntVec2(319, 0));
+    CHECK(!hook.lastMarquee.modifiers.control);
+    CHECK(hook.lastMarquee.modifiers.alt);
+    CHECK(!hook.lastMarquee.orthographic);
+    CHECK(!bench.app.HasMouseCapture(view, 0, 0));
+    REQUIRE(bench.Modifier(input::Key::LeftAlt, false));
+    view.SetInteraction(nullptr);
+}
+
+// 직교 사각형(42.9절 2): 수정키 없는 왼쪽이 후보다. 문턱 전 오른쪽이 끼면 왼쪽을 카메라에 넘기고
+// (왼쪽+오른쪽 확대), capture를 잃으면 고르지 않고 닫는다.
+TEST(EditorViewport_ViewMarqueeOrtho) {
+    ViewportBench bench(EditorViewportType::Top);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    RecordingInteraction hook;
+    view.SetInteraction(&hook);
+
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    CHECK(view.Navigation().IsButtonDown(EditorViewportButton::Left));
+    CHECK(view.Navigation().IsButtonDown(EditorViewportButton::Right));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, ViewTestCenter + Vec2(0.0f, 10.0f),
+                        input::MouseButton::Right));
+    CHECK(!view.IsMarqueeActive());
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+    CHECK(hook.clicks == 0);
+    CHECK(hook.marquees == 0);
+
+    REQUIRE(bench.Modifier(input::Key::LeftShift, true));
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, ViewTestCenter + Vec2(5.0f, 5.0f),
+                        input::MouseButton::Left));
+    CHECK(view.IsMarqueeActive());
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter + Vec2(5.0f, 5.0f),
+                        input::MouseButton::Left));
+    CHECK(hook.marquees == 1);
+    CHECK(hook.lastMarquee.orthographic);
+    CHECK(hook.lastMarquee.modifiers.shift);
+    CHECK(hook.lastMarquee.end == IntVec2(165, 125));
+    REQUIRE(bench.Modifier(input::Key::LeftShift, false));
+
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, ViewTestCenter + Vec2(5.0f, 5.0f),
+                        input::MouseButton::Left));
+    CHECK(view.IsMarqueeActive());
+    view.OnPointerCaptureLost(ui::PointerSource::Mouse, 0, 0);
+    CHECK(!view.IsMarqueeActive());
+    CHECK(hook.marquees == 1);
+    view.SetInteraction(nullptr);
 }
 
 } // namespace editor_viewport_view_tests_file

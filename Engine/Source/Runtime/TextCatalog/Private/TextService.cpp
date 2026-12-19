@@ -1,10 +1,8 @@
 #include <TextCatalog/TextService.h>
 #include "CatalogReadRevision.h"
 #include "TextCatalogLog.h"
-#include "TextCatalogSettings.h"
 #include "TranslationMissLog.h"
 #include <Base/Compiler.h>
-#include <Config/CVarAccess.h>
 #include <Config/ConfigContext.h>
 #include <Core/Algorithms.h>
 #include <Core/FileError.h>
@@ -256,7 +254,8 @@ TextService::TextService(ConstructionKey, const TextServiceDesc& desc) noexcept
       cookedFolder_(TextAllocator()), changed_(TextAllocator()),
       current_(TextContextSnapshot::Source()), missLogs_(TextAllocator()),
       rootNumberCultures_(TextAllocator()), languages_(TextAllocator()),
-      rejections_(TextAllocator()), rejected_(TextAllocator()), watchers_(TextAllocator()) {
+      rejections_(TextAllocator()), rejected_(TextAllocator()), watchers_(TextAllocator()),
+      settingName_(TextAllocator()), settingValue_(TextAllocator()) {
 }
 
 // 서비스보다 오래 사는 문맥이 있어도 카운터는 더 바꾸지 않는다. sync hook은 먼저 뺀다.
@@ -719,9 +718,23 @@ void TextService::OnConfigSync(void* context, config::ConfigContext&) noexcept {
 }
 
 Result<void> TextService::FollowCultureSetting(config::ConfigContext& config,
+                                               StringView settingName,
                                                bool useOsLanguages) noexcept {
     if (settingConfig_ != nullptr) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto current = ReadCultureSetting(config, settingName);
+    if (!current) {
+        return Result<void>::Failure(current.Error());
+    }
+
+    if (auto named = settingName_.TryAssign(settingName); !named) {
+        return named;
+    }
+
+    if (auto remembered = settingValue_.TryAssign(current.Value()); !remembered) {
+        return remembered;
     }
 
     TextService* self = this;
@@ -734,18 +747,43 @@ Result<void> TextService::FollowCultureSetting(config::ConfigContext& config,
     settingConfig_ = &config;
     settingHandle_ = added.Value();
     settingUsesOs_ = useOsLanguages;
+    settingRemembered_ = true;
     return Result<void>::Success();
 }
 
 void TextService::OnSettingsSynced(const config::SyncChanges& changes) noexcept {
-    if (!textcatalog::IsCultureSettingChange(changes)) {
+    // 바뀐 것이 없는 Sync는 보지 않는다.
+    if (changes.variables.IsEmpty() && changes.settings.IsEmpty()) {
         return;
     }
 
-    // 이 스레드에 다른 문맥이 묶여 있어도(한 스레드의 여러 Engine) 구독한 문맥의 값을 읽는다.
-    // 묶음은 고르기가 끝날 때까지 산다(setting 뷰가 이 snapshot을 가리킨다).
-    const cvar::SnapshotBinding bound{settingConfig_->Acquire()};
-    const StringView setting = ReadCultureSetting();
+    // 구독한 문맥의 값이다(뷰는 그 문맥의 다음 Sync까지 — 고르기가 끝날 때까지 산다). 등록된
+    // 이름이라 읽기 실패는 등록부가 바뀐 경우뿐이다.
+    auto read = ReadCultureSetting(*settingConfig_, settingName_.View());
+    if (!read) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "The culture setting '{Setting}' could not be read ({Error})",
+                   settingName_.View(), ErrorCodeName(read.Error()));
+        return;
+    }
+
+    // 설정 struct 필드는 변경 목록에 struct 단위로 들어온다 — 값이 그대로면 다시 고르지 않는다.
+    // 기억한 값이 없으면(지난 기억 실패) 비교하지 않고 고른다.
+    const StringView setting = read.Value();
+    if (settingRemembered_ && setting == settingValue_.View()) {
+        return;
+    }
+
+    // 기억하지 못하면 다음 값 변경 Sync는 비교 없이 다시 고른다(이전 값으로 돌아가도 놓치지 않게).
+    if (auto remembered = settingValue_.TryAssign(setting); !remembered) {
+        settingRemembered_ = false;
+        Log::Error(textcatalog::LogTextCatalog,
+                   "The culture setting value could not be remembered ({Error})",
+                   ErrorCodeName(remembered.Error()));
+    } else {
+        settingRemembered_ = true;
+    }
+
     if (setting.IsEmpty()) {
         Log::Info(textcatalog::LogTextCatalog, "The culture setting was cleared");
     } else {
@@ -820,18 +858,32 @@ bool TextService::IsSourceTextPath(StringView path) noexcept {
     return name.EndsWith(TextCatalogFileExtension, StringComparison::CaseSensitive);
 }
 
-Result<void> TextService::FindCultureFolders(Array<CultureTag>& folders) const noexcept {
-    if (!cookedFolder_.IsEmpty()) {
-        return FindCookedCultures(folders);
+Result<void> TextService::LocalizedCultures(Array<CultureTag>& out) const noexcept {
+    out.Clear();
+    auto found = FindCultureFolders(out);
+    if (!found) {
+        out.Clear();
     }
 
-    for (const StringView root : rootViews_) {
-        if (auto found = FindRootFolders(root, folders); !found) {
+    return found;
+}
+
+Result<void> TextService::FindCultureFolders(Array<CultureTag>& folders) const noexcept {
+    if (!cookedFolder_.IsEmpty()) {
+        if (auto found = FindCookedCultures(folders); !found) {
             return found;
+        }
+    } else {
+        for (const StringView root : rootViews_) {
+            if (auto found = FindRootFolders(root, folders); !found) {
+                return found;
+            }
         }
     }
 
-    // 여러 루트의 같은 언어 폴더는 한 언어다. 순서는 SelectCultureFolders가 사슬로 정한다.
+    // 여러 루트의 같은 언어 폴더는 한 언어다. 쿠킹 방식의 파일 이름 순은 태그 순과 다를 수 있다
+    // ("fr-CA.textcat"이 "fr.textcat" 앞). 그래서 두 방식 모두 태그 byte 순으로 맞춘다. 사슬 순서는
+    // SelectCultureFolders가 정한다.
     algo::Sort(folders.View(), [](const CultureTag& left, const CultureTag& right) noexcept {
         return StringView::CompareBytes(left.View(), right.View()) < 0;
     });
@@ -940,7 +992,8 @@ Result<void> TextService::FindCookedCultures(Array<CultureTag>& cultures) const 
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    // 목록은 이름 byte 순이고 정규화 표기 이름만 넣으므로 같은 언어가 두 번 들지 않는다. 이름은
+    // 정규화 표기 이름만 넣으므로 같은 언어가 두 번 들지 않는다(순서는 FindCultureFolders가 태그
+    // byte 순으로 맞춘다). 이름은
     // 폴더 접두 뒤 전부다(ListDirectoryFiles의 경로 규칙 — POSIX에서 '\\'가 든 이름을 자르지
     // 않는다).
     const usize prefixBytes = folder.ByteCount() + (CookedFolderSeparated(folder) ? 0 : 1);

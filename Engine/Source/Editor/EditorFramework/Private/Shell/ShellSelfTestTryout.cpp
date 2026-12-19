@@ -9,7 +9,6 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 
-#include <Config/CVarAccess.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
@@ -211,9 +210,10 @@ bool SpawnTryoutActor(EditorLevelSession& level, uint64& requestId) noexcept {
 }
 
 // Tryout 설정 문맥 검사다(39장 STD218·ES4b): Tryout Engine 문맥은 셸 문맥과 다른 Tryout 문맥이고,
-// EngineAssets가 에디터 에셋 원천으로 읽는다. 셸 문맥에만 미리보기 언어를 넣고 Tryout
-// 프레임(Tick)을 직접 돌린 뒤 셸 스레드가 셸 값을 읽고(묶음이 셸로 돌아옴) Tryout 문맥은 쓰기 전
-// 값 그대로다. 프로젝트 파일이 미리보기 언어를 정했을 수 있으므로 쓰기 전 값과 비교한다.
+// EngineAssets가 에디터 에셋 원천으로 읽는다. 셸 문맥에만 미리보기 언어(설정 struct 필드의 콘솔
+// 이름 — Localization 8.4절 LZ5e2)를 넣고 Tryout 프레임(Tick)을 직접 돌린 뒤 셸 문맥은 셸 값이고
+// Tryout 문맥은 쓰기 전 값 그대로다(Tryout 문맥에 그 설정이 없으면 빈 값 그대로). 프로젝트 파일이
+// 미리보기 언어를 정했을 수 있으므로 쓰기 전 값과 비교한다.
 // 끝나면(일찍 끝나도) 자기 태그의 대입만 뺀다. 세션은 Running이다.
 void CheckTryoutSettings(Allocator& allocator, ShellTryout& tryout, TryoutSession& session,
                          config::ConfigContext* settings, const auto& expect) noexcept {
@@ -234,11 +234,8 @@ void CheckTryoutSettings(Allocator& allocator, ShellTryout& tryout, TryoutSessio
            "the Tryout engine reads assets from the editor asset source");
     String shellBefore(allocator);
     String tryoutBefore(allocator);
-    bool copied = shellBefore.TryAssign(ReadPreviewCultureSetting()).IsOk();
-    {
-        const cvar::SnapshotBinding bound{tryoutSettings->Acquire()};
-        copied = tryoutBefore.TryAssign(ReadPreviewCultureSetting()).IsOk() && copied;
-    }
+    const bool copied = shellBefore.TryAssign(ReadPreviewCultureSetting(*settings)).IsOk() &&
+                        tryoutBefore.TryAssign(ReadPreviewCultureSetting(*tryoutSettings)).IsOk();
 
     if (!expect(copied && shellBefore.View() != TryoutSelfTestShellCulture,
                 "the preview culture before the check is kept and is not the shell-only value")) {
@@ -250,18 +247,18 @@ void CheckTryoutSettings(Allocator& allocator, ShellTryout& tryout, TryoutSessio
                                              PreviewCultureSettingName, TryoutSelfTestShellCulture)
                              .IsOk() &&
                          settings->Sync().IsOk();
-    if (expect(written && ReadPreviewCultureSetting() == TryoutSelfTestShellCulture,
+    if (expect(written && ReadPreviewCultureSetting(*settings) == TryoutSelfTestShellCulture,
                "the shell settings take a shell-only preview culture")) {
         tryout.Tick();
-        expect(ReadPreviewCultureSetting() == TryoutSelfTestShellCulture,
-               "the shell thread reads the shell settings after a Tryout frame");
-        const cvar::SnapshotBinding bound{tryoutSettings->Acquire()};
-        expect(ReadPreviewCultureSetting() == tryoutBefore.View(),
+        expect(ReadPreviewCultureSetting(*settings) == TryoutSelfTestShellCulture,
+               "the shell settings keep the shell value after a Tryout frame");
+        expect(ReadPreviewCultureSetting(*tryoutSettings) == tryoutBefore.View(),
                "the Tryout settings do not see the shell-only value");
     }
 
     expect(settings->Unset(config::ConfigLayer::Console, TryoutSelfTestShellTag).IsOk() &&
-               settings->Sync().IsOk() && ReadPreviewCultureSetting() == shellBefore.View(),
+               settings->Sync().IsOk() &&
+               ReadPreviewCultureSetting(*settings) == shellBefore.View(),
            "the shell-only preview culture is removed");
 }
 
