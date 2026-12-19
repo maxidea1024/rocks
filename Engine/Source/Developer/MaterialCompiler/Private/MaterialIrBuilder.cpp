@@ -1088,9 +1088,11 @@ Result<IrValueId> IrBuilder::Select(IrValueId condition, IrValueId whenTrue,
 
     const IrType conditionType = values_[condition].type;
     const IrType type = values_[whenTrue].type;
+    // 행렬 값의 조건은 스칼라만이다(성분별 행렬 선택은 HLSL MaterialSelect가 받지 않는다).
     if (conditionType.scalar != IrScalar::Bool || conditionType.IsMatrix() ||
         type != values_[whenFalse].type ||
-        (conditionType.components != 1 && conditionType.components != type.components)) {
+        (conditionType.components != 1 &&
+         (type.IsMatrix() || conditionType.components != type.components))) {
         return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
     }
 

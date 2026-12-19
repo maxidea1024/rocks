@@ -286,6 +286,22 @@ TEST(MaterialIr_TypeRules) {
           ErrorCode::InvalidArgument);
     CHECK(!IsValidIrType(IrFloatMatrix(2, 2)) && IsValidIrType(IrFloatMatrix(4, 4)));
     CHECK(!IsValidIrType(IrFloat(5)));
+
+    // 행렬 값의 선택은 스칼라 조건만 받는다(Bool3 조건 + float3x3 값은 거부).
+    const IrValueId noArguments[] = {NoIrValue};
+    auto first = builder.Extern(0, IrExternVariant::Current, IrFloatMatrix(3, 3),
+                                IrFrequency::Pixel, Span<const IrValueId>(noArguments, 0));
+    auto second = builder.Extern(1, IrExternVariant::Current, IrFloatMatrix(3, 3),
+                                 IrFrequency::Pixel, Span<const IrValueId>(noArguments, 0));
+    REQUIRE(first && second);
+    CHECK(builder.Select(equal.Value(), first.Value(), second.Value()).Error() ==
+          ErrorCode::InvalidArgument);
+    auto scalarCondition =
+        builder.Binary(IrOp::LessThan, Varying(builder, 1.0f), Float(builder, 0.5f));
+    REQUIRE(scalarCondition);
+    auto matrixChoice = builder.Select(scalarCondition.Value(), first.Value(), second.Value());
+    REQUIRE(matrixChoice);
+    CHECK(builder.Value(matrixChoice.Value()).type == IrFloatMatrix(3, 3));
 }
 
 // 모듈: 닿지 않는 값은 빠지고, 번호는 결과 순서의 후위 순(피연산자가 먼저)이며, 결과는 진입점
