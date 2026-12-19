@@ -23,6 +23,17 @@ public:
     // source에 쓴다. targetField는 Notify여야 한다.
     Result<void> AddToSource(ObjectHandle target, Guid targetField, ObjectHandle source,
                              WidgetFieldBindings::Setter writer) noexcept;
+    // 소스 field가 바뀌면 값을 읽지 않고 빈 값으로 setter를 부른다(WidgetFieldBindings::
+    // SubscribeChange — 목록 items 객체 배열 결합의 지연 실행, Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.4절 6항 c). field는 Notify여야 한다. 다른 Add와
+    // 같이 Activate 전까지 쌓아 두기만 하고(이 호출의 오류는 쌓을 저장소 할당 실패 OutOfMemory뿐),
+    // 구독 오류는 Activate가 낸다. 구독은 이 묶음이 소멸할 때 풀린다.
+    //
+    // 사용 예:
+    //   (void)connections.AddChange(model, itemsField, list, deferredNotifySetter);
+    //   if (auto active = connections.Activate(); !active) { ... }
+    Result<void> AddChange(ObjectHandle source, Guid field, ObjectHandle target,
+                           WidgetFieldBindings::Setter setter) noexcept;
     // 모델 field 경로 쓰기 setter다(모델 소스의 TwoWay·OneWayToSource 역방향 — CN1b가 모델 필드
     // 통지를 낸다).
     static WidgetFieldBindings::Setter FieldWriter(Guid field) noexcept;
@@ -41,6 +52,8 @@ private:
         Guid field;
         ObjectHandle target;
         WidgetFieldBindings::Setter setter;
+        // 참이면 값을 읽지 않는 구독이다(AddChange).
+        bool change = false;
     };
 
     Allocator& allocator_;

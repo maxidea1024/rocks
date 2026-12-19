@@ -28,9 +28,11 @@ struct WidgetFieldBindings::Connection {
             applying = false;
         };
         FieldValue value(objects.ObjectAllocator());
-        auto read = PathRead(objects, objects.OwnerAccess(), source, path.View(), value);
-        if (!read) {
-            return read;
+        if (readValue) {
+            auto read = PathRead(objects, objects.OwnerAccess(), source, path.View(), value);
+            if (!read) {
+                return read;
+            }
         }
 
         if (!setter.IsBound()) {
@@ -48,6 +50,8 @@ struct WidgetFieldBindings::Connection {
     bool applying = false;
     // 재진입을 setter가 막는다(AllowReentrantSetters).
     bool reentrant = false;
+    // 거짓이면 값을 읽지 않고 빈 값으로 setter를 부른다(SubscribeChange).
+    bool readValue = true;
 };
 
 WidgetFieldBindings::WidgetFieldBindings(ObjectRegistry& objects) noexcept
@@ -92,10 +96,23 @@ Result<FieldNotifyHandle> WidgetFieldBindings::SubscribeField(ObjectHandle sourc
     return Connect(source, resolved, target, Move(setter), false);
 }
 
+Result<FieldNotifyHandle> WidgetFieldBindings::SubscribeChange(ObjectHandle source, Guid field,
+                                                               ObjectHandle target,
+                                                               Setter setter) noexcept {
+    if (!setter.IsBound() || field == Guid{}) {
+        return Result<FieldNotifyHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    PropertyPathBuffer resolved;
+    resolved.steps[0] = {field};
+    resolved.count = 1;
+    return Connect(source, resolved, target, Move(setter), false, false);
+}
+
 Result<FieldNotifyHandle> WidgetFieldBindings::Connect(ObjectHandle source,
                                                        const PropertyPathBuffer& path,
                                                        ObjectHandle target, Setter setter,
-                                                       bool initial) noexcept {
+                                                       bool initial, bool readValue) noexcept {
     PruneDead();
     if (!life_) {
         auto life = SharedPtr<uint8>::TryMake(objects_.ObjectAllocator(), uint8{0});
@@ -120,6 +137,7 @@ Result<FieldNotifyHandle> WidgetFieldBindings::Connect(ObjectHandle source,
     Connection& entry = *made.Value();
     entry.path = path;
     entry.reentrant = reentrantSetters_;
+    entry.readValue = readValue;
     // 구독을 먼저 건다(Notify가 아닌 소스는 첫 값 전에 거부 — InvalidArgument), 첫 값은 그 뒤다.
     auto subscribed = objects_.TrySubscribe(
         objects_.OwnerAccess(), source, NotifyTarget{path.steps[0].fieldId},
