@@ -1,0 +1,357 @@
+{
+  "main": {
+    "pt": {
+      "identity": {
+        "language": "pt"
+      },
+      "localeDisplayNames": {
+        "localeDisplayPattern": {
+          "localePattern": "{0} ({1})",
+          "localeSeparator": "{0}, {1}",
+          "localeKeyTypePattern": "{0}: {1}"
+        },
+        "subdivisions": {
+          "gbeng": "Inglaterra",
+          "gbsct": "Escócia",
+          "gbwls": "País de Gales"
+        },
+        "keys": {
+          "calendar": "Calendário",
+          "cf": "Formato de moeda",
+          "colAlternate": "Ignorar classificação de símbolos",
+          "colBackwards": "Classificação de acentos invertida",
+          "colCaseFirst": "Ordem de maiúsculas/minúsculas",
+          "colCaseLevel": "Classificação com distinção entre maiúsculas e minúsculas",
+          "collation": "Ordenação",
+          "colNormalization": "Classificação normalizada",
+          "colNumeric": "Classificação numérica",
+          "colReorder": "Reordenação de scripts/blocos",
+          "colStrength": "Prioridade da classificação",
+          "currency": "Moeda",
+          "d0": "Alvo da transformação",
+          "dx": "Exclusões de quebra de dicionário",
+          "em": "Tipo de emoji",
+          "fw": "Primeiro dia da semana",
+          "h0": "Misturado",
+          "hc": "Ciclo de horário (12 vs. 24)",
+          "i0": "Método de entrada",
+          "k0": "Teclado",
+          "kv": "Mais altos ignorados",
+          "lb": "Estilo de quebra de linha",
+          "lw": "Quebras de linha em palavras",
+          "m0": "Regras de transformação",
+          "ms": "Sistema de medição",
+          "mu": "Unidade de medida",
+          "numbers": "Números",
+          "rg": "Região para dados complementares",
+          "s0": "Origem da transformação",
+          "sd": "Subdivisão da região",
+          "ss": "Espaço após abreviação",
+          "t": "Transformação",
+          "t0": "Tradução automática",
+          "timezone": "Fuso horário",
+          "va": "Variante de localidade",
+          "x": "Uso privado",
+          "x0": "Transformação de uso privado"
+        },
+        "types": {
+          "calendar": {
+            "buddhist": "Calendário Budista",
+            "_core": {
+              "buddhist": "Budista",
+              "chinese": "Chinês",
+              "coptic": "Copta",
+              "dangi": "Dangi",
+              "ethiopic": "Etíope",
+              "ethiopic-amete-alem": "Amete Alem Etíope",
+              "gregorian": "Gregoriano",
+              "hebrew": "Hebraico",
+              "indian": "Nacional Indiano",
+              "islamic": "Hegírico",
+              "islamic-civil": "Hegírico (tabular, época civil)",
+              "islamic-rgsa": "Hegírico, avistamento na Arábia Saudita",
+              "islamic-tbla": "Hegírico (tabular, época astronômica)",
+              "islamic-umalqura": "Hegírico (Umm al‑Qura)",
+              "iso8601": "Gregoriano",
+              "japanese": "Japonês",
+              "persian": "Persa",
+              "roc": "Minguo"
+            },
+            "chinese": "Calendário Chinês",
+            "coptic": "Calendário Copta",
+            "dangi": "Calendário Dangi",
+            "ethiopic": "Calendário Etíope",
+            "ethiopic-amete-alem": "Calendário Amete Alem Etíope",
+            "gregorian": "Calendário Gregoriano",
+            "hebrew": "Calendário Hebraico",
+            "indian": "Calendário Nacional Indiano",
+            "islamic": "Calendário Hegírico",
+            "islamic-civil": "Calendário Hegírico (tabular, época civil)",
+            "islamic-umalqura": "Calendário Hegírico (Umm al‑Qura)",
+            "iso8601": "Calendário ISO-8601",
+            "japanese": "Calendário Japonês",
+            "persian": "Calendário Persa",
+            "roc": "Calendário da República da China"
+          },
+          "cf": {
+            "account": "Formato de moeda para contabilidade",
+            "_core": {
+              "account": "Contabilidade",
+              "standard": "Padrão"
+            },
+            "standard": "Formato de moeda padrão"
+          },
+          "colAlternate": {
+            "non-ignorable": "Classificar símbolos",
+            "shifted": "Classificar ignorando símbolos"
+          },
+          "colBackwards": {
+            "no": "Classificar acentos normalmente",
+            "yes": "Classificação reversa de acentos"
+          },
+          "colCaseFirst": {
+            "lower": "Classificar por minúsculas",
+            "_core": {
+              "lower": "Minúsculas",
+              "no": "Minúsculas",
+              "upper": "Maiúsculas"
+            },
+            "no": "Classificação normal de maiúsculas e minúsculas",
+            "upper": "Classificar por maiúsculas"
+          },
+          "colCaseLevel": {
+            "no": "Classificação sem diferenciação de maiúsculas e minúsculas",
+            "yes": "Classificação com diferenciação de maiúsculas e minúsculas"
+          },
+          "collation": {
+            "compat": "Ordem anterior, para compatibilidade",
+            "_core": {
+              "compat": "Compatibilidade",
+              "dictionary": "Dicionário",
+              "ducet": "Padrão do Unicode",
+              "emoji": "Emoji",
+              "eor": "Regras europeias",
+              "phonebook": "Lista telefônica",
+              "phonetic": "Fonética",
+              "pinyin": "Pinyin",
+              "search": "Pesquisa",
+              "searchjl": "Consoante inicial coreana",
+              "standard": "Padrão",
+              "stroke": "Traços",
+              "traditional": "Tradicional",
+              "unihan": "Radical-Traços",
+              "zhuyin": "Zhuyin"
+            },
+            "dictionary": "Ordem do dicionário",
+            "ducet": "Ordem padrão do Unicode",
+            "eor": "Regras europeias de ordenação",
+            "phonebook": "Ordem de lista telefônica",
+            "phonetic": "Ordem de classificação fonética",
+            "pinyin": "Ordem Pin-yin",
+            "search": "Pesquisa de uso geral",
+            "searchjl": "Pesquisar por consonante inicial hangul",
+            "standard": "Ordem padrão",
+            "stroke": "Ordem dos traços",
+            "traditional": "Ordem tradicional",
+            "unihan": "Ordem por Radical-Traços",
+            "zhuyin": "Ordem Zhuyin"
+          },
+          "colNormalization": {
+            "no": "Classificar sem normalização",
+            "yes": "Classificar Unicode normalizado"
+          },
+          "colNumeric": {
+            "no": "Classificar dígitos individualmente",
+            "yes": "Classificar dígitos numericamente"
+          },
+          "colReorder": {
+            "_core": {
+              "currency": "Moeda",
+              "digit": "Dígitos",
+              "punct": "Pontuação",
+              "space": "Espaço em branco",
+              "symbol": "Símbolo"
+            }
+          },
+          "colStrength": {
+            "identical": "Classificar tudo",
+            "_core": {
+              "identical": "Tudo",
+              "primary": "Apenas alfabeto básico",
+              "quaternary": "Alfabeto básico, acentos, maiúscula e minúscula, variantes, kana",
+              "secondary": "Alfabeto básico, acentos",
+              "tertiary": "Alfabeto básico, acentos, maiúscula e minúscula, variantes"
+            },
+            "primary": "Classificar somente letras básicas",
+            "quaternary": "Classificar acentos/maiúsculas e minúsculas/largura/kana",
+            "secondary": "Classificar acentos",
+            "tertiary": "Classificar acentos/maiúsculas e minúsculas/largura"
+          },
+          "d0": {
+            "fwidth": "Largura inteira",
+            "hwidth": "Meia largura",
+            "npinyin": "Numérico"
+          },
+          "em": {
+            "_core": {
+              "default": "Padrão",
+              "emoji": "Emoji",
+              "text": "Texto"
+            }
+          },
+          "hc": {
+            "c12": "Sistema de 12 horas",
+            "_core": {
+              "c12": "12",
+              "c24": "24",
+              "h11": "12 (0–11)",
+              "h12": "12 (1–12)",
+              "h23": "24 (0–23)",
+              "h24": "24 (1–24)"
+            },
+            "c24": "Sistema de 24 horas",
+            "h11": "Sistema de 12 horas (0–11)",
+            "h12": "Sistema de 12 horas (1–12)",
+            "h23": "Sistema de 24 horas (0–23)",
+            "h24": "Sistema de 24 horas (1–24)"
+          },
+          "kv": {
+            "_core": {
+              "currency": "Deslocar espaços, pontuação, todos os símbolos",
+              "punct": "Deslocar espaços, pontuação",
+              "space": "Deslocar espaços, pontuação",
+              "symbol": "Deslocar espaços, pontuação, símbolos não monetários"
+            }
+          },
+          "lb": {
+            "loose": "Quebra de linha com estilo solto",
+            "_core": {
+              "loose": "Solto",
+              "normal": "Normal",
+              "strict": "Estrito"
+            },
+            "normal": "Quebra de linha com estilo normal",
+            "strict": "Quebra de linha com estilo estrito"
+          },
+          "lw": {
+            "_core": {
+              "breakall": "Quebrar tudo",
+              "keepall": "Manter tudo",
+              "normal": "Normal",
+              "phrase": "Manter em frases"
+            }
+          },
+          "m0": {
+            "bgn": "Transliteração BGN EUA",
+            "ungegn": "Transliteração UN GEGN"
+          },
+          "ms": {
+            "metric": "Sistema métrico",
+            "_core": {
+              "metric": "Métrico",
+              "uksystem": "Reino Unido",
+              "ussystem": "EUA"
+            },
+            "uksystem": "Sistema de medição imperial",
+            "ussystem": "Sistema de medição americano"
+          },
+          "numbers": {
+            "arab": "Algarismos indo-arábicos",
+            "arabext": "Algarismos indo-arábicos estendidos",
+            "_core": {
+              "arabext": "Indo-arábicos estendidos",
+              "armnlow": "Armênios em minúsculas",
+              "finance": "Financeiros",
+              "fullwide": "Extensão total",
+              "greklow": "Gregos em minúsculas",
+              "hanidays": "Numeração de dias do mês em caracteres Han para calendários tradicionais",
+              "hanidec": "Sistema decimal posicional que usa ideogramas numéricos chineses como dígitos",
+              "hansfin": "Chinês simplificado financeiro",
+              "hantfin": "Chinês tradicional financeiro",
+              "jpanfin": "Japonês financeiro",
+              "jpanyear": "Numeração japonesa com Gannen para o primeiro ano",
+              "lanatham": "Tai Tham Tham (eclesiástico)",
+              "mathbold": "Matemático em negrito",
+              "mathdbl": "Matemático contornado",
+              "mathmono": "Matemático monoespaçado",
+              "mathsanb": "Matemático sem serifa em negrito",
+              "mathsans": "Matemático sem serifa",
+              "mymrepka": "Mianmarense karen pwo oriental",
+              "mymrpao": "Mianmarense pao",
+              "mymrshan": "Mianmarense shan",
+              "mymrtlng": "Mianmarense tai laing",
+              "native": "Algarismos nativos",
+              "outlined": "Contornado",
+              "roman": "Romanos em maiúsculas",
+              "romanlow": "Romanos em minúsculas",
+              "segment": "Segmentados",
+              "tamldec": "Tâmil moderno",
+              "traditional": "Algarismos tradicionais"
+            },
+            "armn": "Algarismos armênios",
+            "armnlow": "Algarismos armênios em minúsculas",
+            "beng": "Algarismos bengali",
+            "cakm": "Algarismos chakma",
+            "deva": "Algarismos devanágari",
+            "ethi": "Algarismos etiopianos",
+            "finance": "Numerais financeiros",
+            "fullwide": "Algarismos em extensão total",
+            "geor": "Algarismos georgianos",
+            "grek": "Algarismos gregos",
+            "greklow": "Algarismos gregos minúsculos",
+            "gujr": "Algarismos guzerate",
+            "guru": "Algarismos gurmuqui",
+            "hanidec": "Algarismos decimais chineses",
+            "hans": "Algarismos chineses simplificados",
+            "hansfin": "Algarismos financeiros chineses simplificados",
+            "hant": "Algarismos chineses tradicionais",
+            "hantfin": "Algarismos financeiros chineses tradicionais",
+            "hebr": "Algarismos hebraicos",
+            "java": "Algarismos javaneses",
+            "jpan": "Algarismos japoneses",
+            "jpanfin": "Algarismos financeiros japoneses",
+            "khmr": "Algarismos khmer",
+            "knda": "Algarismos canareses",
+            "laoo": "Algarismos laosianos",
+            "latn": "Algarismos ocidentais",
+            "mlym": "Algarismos malaialos",
+            "mong": "Algarismos mongóis",
+            "mtei": "Algarismos meetei mayek",
+            "mymr": "Algarismos mianmarenses",
+            "native": "Algarismos nativos",
+            "olck": "Algarismos ol chiki",
+            "orya": "Algarismos oriá",
+            "roman": "Algarismos romanos",
+            "romanlow": "Algarismos romanos minúsculos",
+            "taml": "Algarismos tâmil tradicionais",
+            "tamldec": "Algarismos tâmil",
+            "telu": "Algarismos telugos",
+            "thai": "Algarismos tailandeses",
+            "tibt": "Algarismos tibetanos",
+            "traditional": "Numerais tradicionais",
+            "vaii": "Algarismos vai"
+          },
+          "ss": {
+            "_core": {
+              "none": "Desativado",
+              "standard": "Ativado"
+            }
+          },
+          "t0": {
+            "und": "Tradução automática não especificada"
+          },
+          "va": {
+            "_core": {
+              "posix": "Variante POSIX"
+            }
+          }
+        },
+        "codePatterns": {
+          "language": "Idioma: {0}",
+          "script": "Alfabeto: {0}",
+          "territory": "Região: {0}"
+        }
+      }
+    }
+  }
+}

@@ -18,6 +18,7 @@
 #include <MeshSource/MeshSourceData.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <MeshTools/MeshCookWarning.h>
+#include <MeshTools/MeshSectionEditing.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <Object/StructRefArray.h>
 #include <Platform/Memory.h>
@@ -328,47 +329,6 @@ inline Result<void> AcquireSlotNames(NamePool& names,
     return Result<void>::Success();
 }
 
-// 섹션 하나의 유효 섹션 정보다(found면 표 항목, 아니면 슬롯 대응 — 5.5.2절 6).
-struct SectionChoice {
-    bool found = false;
-    MeshSectionInfo info;
-};
-
-inline const MeshSectionInfoEntry* FindSection(Span<const MeshSectionInfoEntry> table, int32 lod,
-                                               int32 section) noexcept {
-    for (const MeshSectionInfoEntry& entry : table) {
-        if (entry.lod == lod && entry.section == section) {
-            return &entry;
-        }
-    }
-
-    return nullptr;
-}
-
-// 원본 LOD lod의 섹션 section 정보다(그 LOD → LOD 0 → 없음 — UE FMeshSectionInfoMap::Get).
-// disabled는 LOD마다라 LOD 0 항목을 대신 쓰면 거짓이다(UE bDisabled — MeshAnimationAssets 4.4절).
-inline SectionChoice ChooseSection(Span<const MeshSectionInfoEntry> table, uint32 lod,
-                                   uint32 section) noexcept {
-    SectionChoice choice;
-    const MeshSectionInfoEntry* entry =
-        FindSection(table, static_cast<int32>(lod), static_cast<int32>(section));
-    bool fallback = false;
-    if (entry == nullptr) {
-        entry = FindSection(table, 0, static_cast<int32>(section));
-        fallback = lod != 0;
-    }
-
-    if (entry != nullptr) {
-        choice.found = true;
-        choice.info = entry->info;
-        if (fallback) {
-            choice.info.disabled = false;
-        }
-    }
-
-    return choice;
-}
-
 // 원본 LOD lod의 섹션 groups개 정보를 빌드 입력(표에 없으면 슬롯 대응)과 패킹 플래그(표에 없으면
 // 기본값)로 고른다.
 inline Result<void> ChooseSections(Span<const MeshSectionInfoEntry> table, uint32 lod,
@@ -379,7 +339,7 @@ inline Result<void> ChooseSections(Span<const MeshSectionInfoEntry> table, uint3
     }
 
     for (uint32 section = 0; section < groups; ++section) {
-        const SectionChoice choice = ChooseSection(table, lod, section);
+        const MeshSectionChoice choice = ChooseSectionInfo(table, lod, section);
         MeshBuildSectionInfo info;
         info.castShadow = choice.info.castShadow;
         if (choice.found && choice.info.materialIndex >= 0) {
@@ -428,7 +388,7 @@ inline void WriteSectionKey(NuggetKeyWriter& writer, Span<const MeshSectionInfoE
                             uint32 lod, uint32 groups) noexcept {
     writer.WriteList(groups);
     for (uint32 section = 0; section < groups; ++section) {
-        const SectionChoice choice = ChooseSection(table, lod, section);
+        const MeshSectionChoice choice = ChooseSectionInfo(table, lod, section);
         writer.WriteBool(choice.found);
         writer.WriteI64(choice.info.materialIndex);
         writer.WriteBool(choice.info.enableCollision);
