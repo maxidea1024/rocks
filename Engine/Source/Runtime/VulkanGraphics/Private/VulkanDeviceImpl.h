@@ -751,7 +751,7 @@ private:
     // --- VulkanDevice.cpp ---
     Result<void> CreateInstance(const DeviceDesc& desc) noexcept;
     Result<void> PickPhysicalDevice(const DeviceDesc& desc) noexcept;
-    Result<void> CreateLogicalDevice() noexcept;
+    Result<void> CreateLogicalDevice(const DeviceDesc& desc) noexcept;
     Result<void> CreateSharedObjects(const DeviceDesc& desc) noexcept;
     // 실패 진단을 LastError(와 생성 중이면 report)에 남기고 오류를 돌려준다.
     Result<void> Fail(const char* stage, VkResult result) noexcept;

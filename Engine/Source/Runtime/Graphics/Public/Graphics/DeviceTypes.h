@@ -21,6 +21,8 @@ namespace rocks::graphics {
 
 // 그래픽 backend(Backend·BackendName)는 GraphicsTypes/GraphicsBackend.h에 있다(쿠커도 쓴다).
 
+class VulkanExtensionRequests;
+
 // backend 장치가 받는 셰이더 코드 종류다(D3D12 Dxil, D3D11 Dxbc, OpenGL Essl, Vulkan Spirv, Metal
 // Metallib).
 constexpr ShaderCodeKind ShaderCodeKindOf(Backend backend) noexcept {
@@ -101,6 +103,10 @@ struct DeviceDesc {
     uint64 uploadRingBytes = 0;
     // 스트리밍 staging pool 예산이다(0이면 DefaultStagingBudgetBytes).
     uint64 stagingBudgetBytes = 0;
+    // 외부 SDK가 켜 달라는 Vulkan 확장 등록부다(Graphics/VulkanExtensionRequests.h — 호스트
+    // 서비스, null이면 요청 없음). Vulkan만 쓰며 장치 생성 동안만 읽는다. 지원하지 않는 이름은
+    // 경고를 남기고 빼고 계속한다(그 SDK의 기능 확인이 실패를 낸다).
+    const VulkanExtensionRequests* vulkanExtensions = nullptr;
 };
 
 // 장치 생성 실패의 원인 기록이다(Docs/Design/LoggingSystem.ko.md 13절). 호출자 스택에 두고 생성
