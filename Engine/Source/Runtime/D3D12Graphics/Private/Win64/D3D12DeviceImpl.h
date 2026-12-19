@@ -124,6 +124,7 @@ public:
         while (*text != '\0' && length_ + 1 < sizeof(buffer_)) {
             buffer_[length_++] = *text++;
         }
+
         buffer_[length_] = '\0';
         return *this;
     }
@@ -138,6 +139,7 @@ public:
         while (count > 0 && length_ + 1 < sizeof(buffer_)) {
             buffer_[length_++] = digits[--count];
         }
+
         buffer_[length_] = '\0';
         return *this;
     }
@@ -453,17 +455,20 @@ public:
         if (FAILED(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(heap_.Out())))) {
             return Result<void>::Failure(ErrorCode::DependencyFailed);
         }
+
         increment_ = device->GetDescriptorHandleIncrementSize(type);
         capacity_ = capacity;
         auto reserved = free_.TryReserve(capacity);
         if (!reserved) {
             return reserved;
         }
+
         // 낮은 번호부터 쓰도록 거꾸로 쌓는다.
         for (uint32 index = capacity; index > 0; --index) {
             auto pushed = free_.TryPushBack(index - 1);
             (void)pushed;
         }
+
         return Result<void>::Success();
     }
 
@@ -471,6 +476,7 @@ public:
         if (free_.Size() == 0) {
             return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
         }
+
         return Result<uint32>::Success(free_.TryPopBack().Value());
     }
 
@@ -479,6 +485,7 @@ public:
         if (index >= capacity_ || free_.Size() >= capacity_) {
             platform::Fatal("D3D12 descriptor freed out of range or twice");
         }
+
         // 용량을 미리 확보했으므로 실패하지 않는다.
         auto pushed = free_.TryPushBack(index);
         (void)pushed;
@@ -519,11 +526,13 @@ public:
                                                    IID_PPV_ARGS(resource.Out())))) {
             return Result<StagingMemory>::Failure(ErrorCode::OutOfMemory);
         }
+
         void* mapped = nullptr;
         const D3D12_RANGE noRead = {0, 0};
         if (FAILED(resource->Map(0, &noRead, &mapped))) {
             return Result<StagingMemory>::Failure(ErrorCode::DependencyFailed);
         }
+
         StagingMemory memory;
         memory.resource = resource.Detach();
         memory.data = static_cast<uint8*>(mapped);
@@ -616,6 +625,8 @@ public:
     DeviceInfo Info() const noexcept override;
 
     const DeviceCaps& Caps() const noexcept override;
+
+    Result<NativeDevice> GetNativeDevice() const noexcept override;
 
     uint32 GetPixelFormatSampleCounts(PixelFormat format) const noexcept override;
 
@@ -1328,6 +1339,11 @@ private:
 
     void PopMarker() noexcept override;
 
+    // native 접근(Docs/Design/Renderer 50.7절 UP3a1)이다. D3D12Native.cpp.
+    Result<NativeTexture> GetNativeTexture(TextureHandle texture) noexcept override;
+    Result<NativeCommands> BeginNativeCommands() noexcept override;
+    void EndNativeCommands() noexcept override;
+
     String adapterName_;
     String lastError_;
     SlotArray<BufferRecord> buffers_;
@@ -1543,6 +1559,8 @@ private:
     uint64 computeTimestampFrequency_ = 0;
     // 지금 기록이 compute queue 기록이다.
     bool computeRecording_ = false;
+    // 외부 기록(BeginNativeCommands)이 열려 있다. 기록 시작(ResetBindings)이 끈다.
+    bool nativeOpen_ = false;
 };
 
 } // namespace rocks::graphics::d3d12

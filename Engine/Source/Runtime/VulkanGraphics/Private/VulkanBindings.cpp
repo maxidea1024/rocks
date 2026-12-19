@@ -92,6 +92,7 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     // 늘 된다(배율은 samplerAnisotropy 한도로 줄인다).
     features.textureViewSwizzle = true;
     features.textureViewRanges = true;
+    features.nativeInterop = true;
     features.anisotropicPointFilter = true;
     // sRGB 짝 형식은 MUTABLE_FORMAT 이미지의 view로 읽는다(Docs/Design/PixelFormat 14.2절).
     features.srgbPairView = true;

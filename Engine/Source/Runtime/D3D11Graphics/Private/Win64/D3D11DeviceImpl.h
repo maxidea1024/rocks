@@ -260,6 +260,8 @@ public:
 
     DeviceInfo Info() const noexcept override;
     const DeviceCaps& Caps() const noexcept override;
+
+    Result<NativeDevice> GetNativeDevice() const noexcept override;
     uint32 GetPixelFormatSampleCounts(PixelFormat format) const noexcept override;
     Result<BufferViewHandle> CreateBufferView(BufferHandle buffer,
                                               const BufferViewDesc& desc) noexcept override;
@@ -425,6 +427,13 @@ private:
     Result<uint64> WriteTimestamp() noexcept override;
     void PushMarker(StringView name) noexcept override;
     void PopMarker() noexcept override;
+
+    // native 접근(Docs/Design/Renderer 50.7절 UP3a1)이다. D3D11Native.cpp.
+    Result<NativeTexture> GetNativeTexture(TextureHandle texture) noexcept override;
+    Result<NativeCommands> BeginNativeCommands() noexcept override;
+    void EndNativeCommands() noexcept override;
+    // 외부 기록이 연 timestamp disjoint 구간을 닫는다(EndFrame 실패 경로 — 잠금 안).
+    void CloseOpenDisjoint() noexcept;
 
     // --- GX3·GX4(D3D11Commands.cpp) ---
 
@@ -621,6 +630,12 @@ private:
 
     Allocator& allocator_;
     String adapterName_;
+    // adapter LUID다(NativeDevice::adapterLuid — 읽지 못하면 0).
+    uint64 adapterLuid_ = 0;
+    // 외부 기록(BeginNativeCommands)이 열려 있다. 기록 시작이 끈다.
+    bool nativeOpen_ = false;
+    // 외부 기록이 연 이 프레임의 timestamp disjoint query다(EndFrame이 닫는다).
+    ID3D11Query* openDisjoint_ = nullptr;
     String lastError_;
     SlotArray<BufferRecord> buffers_;
     SlotArray<TextureRecord> textures_;

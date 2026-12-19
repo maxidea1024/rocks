@@ -193,6 +193,10 @@ struct DeviceFeatures {
     // 전체·하나는 모든 장치에서 그 범위다. 일부(둘 이상 — cube 배열의 cube 하나 등)는 이 값이
     // 참이면 그 범위, 거짓이면 level의 모든 층이 묶이고 셰이더가 TextureViewBaseSlice를 더한다.
     bool textureViewRanges = false;
+    // native 접근(Device::GetNativeDevice·CommandContext::GetNativeTexture·Begin/EndNativeCommands
+    // — Docs/Design/Renderer 50.7절 UP3a1)이다. D3D11·D3D12·Vulkan은 참, OpenGL ES·Metal은
+    // 거짓이다.
+    bool nativeInterop = false;
     // 이방성 + 최근접 mip 필터(Filter::AnisotropicPoint)다. D3D12는 OPTIONS19
     // AnisoFilterWithPointMipSupported(D3D12_FILTER_MIN_MAG_ANISOTROPIC_MIP_POINT)일 때다. Vulkan·
     // OpenGL ES는 늘 참이다(mipmapMode NEAREST·LINEAR_MIPMAP_NEAREST에 이방성 배율을 더하며, 배율은

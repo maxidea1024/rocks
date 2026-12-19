@@ -196,6 +196,9 @@ struct TextureRecord {
     SlotHandle heap;
 };
 
+// 접근 상태의 image layout이다(VulkanAccess.cpp LayoutFor — native 접근이 지금 상태를 알린다).
+VkImageLayout ImageLayoutOf(ResourceAccess access, VkImageAspectFlags aspect) noexcept;
+
 // mip level의 깊이 면 수다(3D만 1보다 크다).
 inline uint32 MipDepth(const TextureRecord& record, uint32 level) noexcept {
     return record.dimension == TextureDimension::Texture3D ? MipExtent(record.depth, level) : 1u;
@@ -504,6 +507,8 @@ public:
     // --- Device ---
     DeviceInfo Info() const noexcept override;
     const DeviceCaps& Caps() const noexcept override;
+
+    Result<NativeDevice> GetNativeDevice() const noexcept override;
     uint32 GetPixelFormatSampleCounts(PixelFormat format) const noexcept override;
     Result<BufferViewHandle> CreateBufferView(BufferHandle buffer,
                                               const BufferViewDesc& desc) noexcept override;
@@ -634,6 +639,11 @@ private:
     Result<uint64> WriteTimestamp() noexcept override;
     void PushMarker(StringView name) noexcept override;
     void PopMarker() noexcept override;
+
+    // native 접근(Docs/Design/Renderer 50.7절 UP3a1)이다. VulkanNative.cpp.
+    Result<NativeTexture> GetNativeTexture(TextureHandle texture) noexcept override;
+    Result<NativeCommands> BeginNativeCommands() noexcept override;
+    void EndNativeCommands() noexcept override;
     // --- GX3·GX4(VulkanCompute.cpp) ---
     void SetWritableBufferView(uint32 slot, BufferViewHandle view) noexcept override;
     void SetWritableTexture(uint32 slot, TextureHandle view) noexcept override;
@@ -1114,6 +1124,8 @@ private:
     // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 1–16·장치 한도로 자른 값, gate_ 아래).
     uint32 defaultMaxAnisotropy_ = DefaultDeviceMaxAnisotropy;
     bool insideRenderPass_ = false;
+    // 외부 기록(BeginNativeCommands)이 열려 있다. 기록 시작이 끈다.
+    bool nativeOpen_ = false;
     Target target_;
     // 지금 기록의 스왑체인(BeginFrame)과 EndFrame이 present할지다.
     SwapChainHandle presentTarget_;

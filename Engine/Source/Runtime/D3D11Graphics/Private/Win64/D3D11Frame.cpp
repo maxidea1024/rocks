@@ -60,6 +60,7 @@ Result<CommandContext*> D3D11Device::BeginFrame(const SwapChainPassDesc& desc) n
 void D3D11Device::BeginRecording(const Target& target, const PassDesc& pass) noexcept {
     target_ = target;
     recording_ = true;
+    nativeOpen_ = false;
     markerDepth_ = 0;
     boundPipeline_ = {};
     for (BoundVertexBuffer& bound : boundVertex_) {
@@ -85,6 +86,7 @@ void D3D11Device::BeginRecording(const Target& target, const PassDesc& pass) noe
             boundSamplers_[stage][slot] = nullptr;
         }
     }
+
     for (auto& stage : boundConstants_) {
         for (BoundConstant& bound : stage) {
             bound = {};
@@ -189,6 +191,7 @@ Result<GpuFencePoint> D3D11Device::EndFrame() noexcept {
     // 이 프레임 전에 쌓인 업로드(내용 갱신·staging 업로드)를 먼저 실행한다.
     auto uploads = FlushUploadsLocked();
     if (!uploads) {
+        CloseOpenDisjoint();
         AssignPendingRetires(fenceValue_);
         timestamps_.Close(fenceValue_, false);
         return Result<GpuFencePoint>::Failure(uploads.Error());
@@ -196,6 +199,7 @@ Result<GpuFencePoint> D3D11Device::EndFrame() noexcept {
 
     if (FAILED(finished)) {
         // 아무것도 제출하지 않았다. 이 기록만 참조하던 자원은 지금까지의 제출 뒤에 놓아도 된다.
+        CloseOpenDisjoint();
         AssignPendingRetires(fenceValue_);
         timestamps_.Close(fenceValue_, false);
         return FailWith<GpuFencePoint>("ID3D11DeviceContext::FinishCommandList", finished);
@@ -204,10 +208,15 @@ Result<GpuFencePoint> D3D11Device::EndFrame() noexcept {
     // 이 프레임의 timestamp를 slot의 disjoint query로 감싼다(D3D11 timestamp는 disjoint 구간
     // 안에서만 의미가 있다).
     ID3D11Query* disjoint = nullptr;
+    // 외부 기록(BeginNativeCommands)이 이미 열었으면 그 구간을 이어 쓴다.
     if (stamps.count != 0) {
         disjoint = disjointQueries_[stamps.first / MaxTimestampsPerFrame].Get();
-        immediate_->Begin(disjoint);
+        if (openDisjoint_ == nullptr) {
+            immediate_->Begin(disjoint);
+        }
     }
+
+    openDisjoint_ = nullptr;
 
     immediate_->ExecuteCommandList(commands.Get(), FALSE);
     if (disjoint != nullptr) {

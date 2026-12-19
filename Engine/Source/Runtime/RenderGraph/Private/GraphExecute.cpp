@@ -538,6 +538,7 @@ Result<void> OpenComputeRecording(GraphState& state, uint32 pass) noexcept {
         state.computeTrace->BeginFrame(*state.device, *state.commands, state.frame);
         state.computeFrameOpen = true;
     }
+
     ++state.stats.recordings;
     ++state.stats.computeRecordings;
     RestoreScopeMarkers(state);
@@ -766,7 +767,9 @@ Result<void> RecordPassesInParallel(RenderGraph& graph, FrameArena& arena,
                                     GraphState& state) noexcept {
     ArenaArray<uint32> order;
     for (uint32 pass = 0; pass < state.passes.Size(); ++pass) {
-        if (!state.passes[pass].culled) {
+        // NeverParallel pass는 ExecutePass가 장치 기록에 직접 기록한다(recorded가 null).
+        if (!state.passes[pass].culled &&
+            !HasGraphPassFlag(state.passes[pass].flags, GraphPassFlags::NeverParallel)) {
             auto pushed = order.TryPushBack(arena, pass);
             if (!pushed) {
                 return pushed;
