@@ -250,8 +250,15 @@ void SubmitValue(const FieldHandle& handle, const FieldValue& value) noexcept {
 Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args,
                                                   ui::VectorImageKey icon, const Text& toolTip,
                                                   Delegate<void()>&& onClicked) noexcept {
-    auto button = SharedPtr<ui::Button>::TryMake(args.allocator, args.allocator);
-    auto image = SharedPtr<ui::Frame>::TryMake(args.allocator, args.allocator);
+    return MakeValueIconButton(args.allocator, args.ui.shaper, icon, toolTip, Move(onClicked));
+}
+
+Result<SharedPtr<ui::Button>> MakeValueIconButton(Allocator& allocator,
+                                                  const SharedPtr<ui::TextShaper>& shaper,
+                                                  ui::VectorImageKey icon, const Text& toolTip,
+                                                  Delegate<void()>&& onClicked) noexcept {
+    auto button = SharedPtr<ui::Button>::TryMake(allocator, allocator);
+    auto image = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
     if (!button || !image) {
         return Result<SharedPtr<ui::Button>>::Failure(!button ? button.Error() : image.Error());
     }
@@ -272,7 +279,7 @@ Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args
     }
 
     if (built) {
-        built = ui::SetTextToolTip(*button.Value(), args.allocator, args.ui.shaper, toolTip);
+        built = ui::SetTextToolTip(*button.Value(), allocator, shaper, toolTip);
     }
 
     if (!built) {

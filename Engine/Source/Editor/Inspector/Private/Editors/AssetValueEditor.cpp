@@ -1,5 +1,6 @@
 #include "DefaultValueEditors.h"
 #include "InspectorAssetCombo.h"
+#include "InspectorAssetLine.h"
 #include "InspectorAssetMenu.h"
 
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
@@ -10,7 +11,7 @@
 // 에셋 참조 값 칸이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5·6, 33.13절 5 — UE
 // SPropertyEditorAsset의 에셋 모양: 메뉴 콤보(SPropertyMenuAssetPicker), Use Selected Asset, Browse
 // to Asset). AssetId·Soft 값과 에셋 문서의 객체 참조(고르면 그 에셋을 열어 대표 객체 handle을
-// 쓴다)가 같은 모양이다.
+// 쓴다)가 같은 모양이다. 줄은 공개 에셋 칸(29장 ST6d5)과 같이 쓴다.
 namespace rocks::editor {
 
 namespace {
@@ -22,44 +23,66 @@ constexpr TextLiteral UseSelectedAssetToolTip =
 constexpr TextLiteral BrowseToAssetToolTip =
     Loc("Inspector.Reference.BrowseToAsset", "Browse to Asset in the Asset Browser");
 
-// 에셋 칸 줄의 자식 순서다(콤보, Use Selected, 찾아가기 — 지어진 뒤 바뀌지 않는다).
-constexpr usize AssetComboChild = 0;
-constexpr usize AssetBrowseChild = 2;
-
-// 에셋 칸을 만든다(메뉴 콤보 + Use Selected + 찾아가기 — 읽기 전용이면 콤보·Use Selected를 끄고
-// 찾아가기는 둔다, UE와 같다). 다시 보이기는 콤보 글과 찾아가기 켜짐을 맞춘다.
+// 필드 행 에셋 칸이다(줄 하나 — 다시 보이기는 줄 맞추기).
 Result<InspectorValueCell> MakeAssetCell(const InspectorValueArgs& args) noexcept {
-    auto state = SharedPtr<InspectorAssetMenu>::TryMake(args.allocator, args.allocator, args.handle,
-                                                        args.ui.platform, args.item.readOnly);
-    auto row = SharedPtr<ui::HorizontalStack>::TryMake(args.allocator, args.allocator);
-    if (!state || !row) {
-        return Result<InspectorValueCell>::Failure(!state ? state.Error() : row.Error());
+    auto menu = InspectorAssetMenu::ForField(args.allocator, args.handle, args.ui.platform,
+                                             args.item.readOnly);
+    if (!menu) {
+        return Result<InspectorValueCell>::Failure(menu.Error());
     }
 
-    auto combo = SharedPtr<InspectorAssetCombo>::TryMake(
-        args.allocator, args.allocator, state.Value(), args.ui.shaper, args.ui.fontSize);
-    if (!combo) {
-        return Result<InspectorValueCell>::Failure(combo.Error());
+    auto line =
+        MakeInspectorAssetLine(args.allocator, menu.Value(), args.ui.shaper, args.ui.fontSize);
+    if (!line) {
+        return Result<InspectorValueCell>::Failure(line.Error());
+    }
+
+    const auto sync = [](ui::Element& element, const InspectorValueArgs&) noexcept {
+        auto* shown = ui::ElementCast<ui::HorizontalStack>(&element);
+        if (shown == nullptr) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        return SyncInspectorAssetLine(*shown);
+    };
+    return Result<InspectorValueCell>::Success(InspectorValueCell{
+        .element = line.Value(), .sync = InspectorValueSync::CreateLambda(sync)});
+}
+
+} // namespace
+
+Result<SharedPtr<ui::HorizontalStack>>
+MakeInspectorAssetLine(Allocator& allocator, const SharedPtr<InspectorAssetMenu>& menu,
+                       const SharedPtr<ui::TextShaper>& shaper, float fontSize) noexcept {
+    if (!menu) {
+        return Result<SharedPtr<ui::HorizontalStack>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
+    auto combo =
+        SharedPtr<InspectorAssetCombo>::TryMake(allocator, allocator, menu, shaper, fontSize);
+    if (!row || !combo) {
+        return Result<SharedPtr<ui::HorizontalStack>>::Failure(!row ? row.Error() : combo.Error());
     }
 
     if (auto ready = combo.Value()->Initialize(); !ready) {
-        return Result<InspectorValueCell>::Failure(ready.Error());
+        return Result<SharedPtr<ui::HorizontalStack>>::Failure(ready.Error());
     }
 
-    const SharedPtr<InspectorAssetMenu> shared = state.Value();
+    const SharedPtr<InspectorAssetMenu> shared = menu;
     auto use = MakeValueIconButton(
-        args, ui::icons::Use, Text(UseSelectedAssetToolTip),
+        allocator, shaper, ui::icons::Use, Text(UseSelectedAssetToolTip),
         Delegate<void()>::CreateLambda([shared]() noexcept { shared->UseSelected(); }));
     auto browse = MakeValueIconButton(
-        args, ui::icons::BrowseContent, Text(BrowseToAssetToolTip),
+        allocator, shaper, ui::icons::BrowseContent, Text(BrowseToAssetToolTip),
         Delegate<void()>::CreateLambda([shared]() noexcept { shared->Browse(); }));
     if (!use || !browse) {
-        return Result<InspectorValueCell>::Failure(!use ? use.Error() : browse.Error());
+        return Result<SharedPtr<ui::HorizontalStack>>::Failure(!use ? use.Error() : browse.Error());
     }
 
-    combo.Value()->SetEnabled(!args.item.readOnly);
-    use.Value()->SetEnabled(!args.item.readOnly);
-    browse.Value()->SetEnabled(shared->CanBrowse());
+    combo.Value()->SetEnabled(!menu->IsReadOnly());
+    use.Value()->SetEnabled(!menu->IsReadOnly());
+    browse.Value()->SetEnabled(menu->CanBrowse());
     ui::HorizontalStack& line = *row.Value();
     auto built = line.TryAddChild(combo.Value());
     if (built) {
@@ -79,28 +102,28 @@ Result<InspectorValueCell> MakeAssetCell(const InspectorValueArgs& args) noexcep
     }
 
     if (!built) {
-        return Result<InspectorValueCell>::Failure(built.Error());
+        return Result<SharedPtr<ui::HorizontalStack>>::Failure(built.Error());
     }
 
-    const auto sync = [](ui::Element& element, const InspectorValueArgs&) noexcept {
-        auto* shown = ui::ElementCast<ui::HorizontalStack>(&element);
-        if (shown == nullptr || shown->ChildCount() <= AssetBrowseChild) {
-            return Result<void>::Failure(ErrorCode::TypeMismatch);
-        }
-
-        auto* picker = ui::ElementCast<InspectorAssetCombo>(shown->ChildAt(AssetComboChild));
-        if (picker == nullptr || !picker->Menu()) {
-            return Result<void>::Failure(ErrorCode::TypeMismatch);
-        }
-
-        shown->ChildAt(AssetBrowseChild)->SetEnabled(picker->Menu()->CanBrowse());
-        return picker->Refresh();
-    };
-    return Result<InspectorValueCell>::Success(
-        InspectorValueCell{.element = row.Value(), .sync = InspectorValueSync::CreateLambda(sync)});
+    return Result<SharedPtr<ui::HorizontalStack>>::Success(row.Value());
 }
 
-} // namespace
+Result<void> SyncInspectorAssetLine(ui::HorizontalStack& line) noexcept {
+    if (line.ChildCount() <= InspectorAssetLineBrowse) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto* picker = ui::ElementCast<InspectorAssetCombo>(line.ChildAt(InspectorAssetLineCombo));
+    if (picker == nullptr || !picker->Menu()) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const InspectorAssetMenu& menu = *picker->Menu();
+    picker->SetEnabled(!menu.IsReadOnly());
+    line.ChildAt(InspectorAssetLineUse)->SetEnabled(!menu.IsReadOnly());
+    line.ChildAt(InspectorAssetLineBrowse)->SetEnabled(menu.CanBrowse());
+    return picker->Refresh();
+}
 
 Result<InspectorValueCell> MakeAssetValue(const InspectorValueArgs& args) noexcept {
     return MakeAssetCell(args);

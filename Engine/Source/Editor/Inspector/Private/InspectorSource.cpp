@@ -311,6 +311,11 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
             layout.SetRefreshSignal(WeakPtr<InspectorRefreshSignal>(refreshSignal_));
         }
 
+        layout.SetRowUi(InspectorRowUi{.shaper = ui_.shaper,
+                                       .platform = ui_.platform,
+                                       .fontSize = ui_.fontSize,
+                                       .assets = assets_});
+
         Array<InspectorBuildSection> sections(allocator_);
         Array<InspectorBuildSectionRow> sectionRows(allocator_);
         Array<InspectorBuildCustom> customs(allocator_);

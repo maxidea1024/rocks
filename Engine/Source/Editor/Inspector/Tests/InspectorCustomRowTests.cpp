@@ -298,6 +298,52 @@ struct Editors {
     bool ready = false;
 };
 
+// 되돌리기·복사 가능 시험의 배치다(UE FResetToDefaultOverride·CanCopy 자리).
+struct ResetState {
+    uint32 resets = 0;
+    uint32 copies = 0;
+    bool resetShown = true;
+    bool rowEnabled = true;
+    bool copyAllowed = false;
+
+    void Reset() noexcept {
+        ++resets;
+    }
+
+    bool ResetShown() noexcept {
+        return resetShown;
+    }
+
+    bool Enabled() noexcept {
+        return rowEnabled;
+    }
+
+    void Copy() noexcept {
+        ++copies;
+    }
+
+    bool CanCopy() noexcept {
+        return copyAllowed;
+    }
+
+    // Slot은 되돌리기·복사 가능 delegate가 있고, Plain은 되돌리기가 없다.
+    Result<void> Customize(InspectorLayoutBuilder& layout) noexcept {
+        InspectorCustomRow slot = BlankRow("Slot");
+        slot.enabled = Delegate<bool()>::CreateRaw(this, &ResetState::Enabled);
+        slot.copy = Delegate<void()>::CreateRaw(this, &ResetState::Copy);
+        slot.canCopy = Delegate<bool()>::CreateRaw(this, &ResetState::CanCopy);
+        slot.reset = Delegate<void()>::CreateRaw(this, &ResetState::Reset);
+        slot.resetVisible = Delegate<bool()>::CreateRaw(this, &ResetState::ResetShown);
+        if (auto added = layout.AddCustomRow("LOD0", Move(slot)); !added) {
+            return added;
+        }
+
+        InspectorCustomRow plain = BlankRow("Plain");
+        plain.copy = Delegate<void()>::CreateRaw(this, &ResetState::Copy);
+        return layout.AddCustomRow("LOD0", Move(plain));
+    }
+};
+
 } // namespace
 
 // 인스턴스 배치는 같은 타입의 등록부 배치 대신 쓰이고, 조상 타입의 등록부 배치는 그대로 쓰인다(UE
@@ -467,6 +513,64 @@ TEST(InspectorCustomRow_FactoriesActionsAndVisibility) {
     REQUIRE(source.Rebuild().IsOk());
     CHECK(source.FindKey("InspectorProbeComponent/LOD0/Toggled") == 0);
     CHECK(source.FindKey("InspectorProbeComponent/LOD0/Counted") != 0);
+}
+
+// 되돌리기 화살표는 reset이 있고 resetVisible이 참일 때만 보이고(다시 짓지 않고 Describe마다
+// 묻는다), 누르면 reset을 한 번 부른다. 숨었거나 행이 비활성이면 부르지 않는다. canCopy가 거짓이면
+// 복사할 수 없다(Docs/Design/RocksStrata 29장 ST6d5).
+TEST(InspectorCustomRow_ResetAndCanCopy) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    ResetState state;
+    const InspectorInstanceLayout instances[] = {
+        {.type = GeneratedType<InspectorProbeComponent>::Id(),
+         .customize = CustomizeDelegate::CreateRaw(&state, &ResetState::Customize)}};
+    InspectorSource source(fixture.allocator);
+    source.SetInstanceLayouts(instances);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+
+    const uint64 slot = source.FindKey("InspectorProbeComponent/LOD0/Slot");
+    const uint64 plain = source.FindKey("InspectorProbeComponent/LOD0/Plain");
+    REQUIRE(slot != 0);
+    REQUIRE(plain != 0);
+
+    // 복사 가능: canCopy가 거짓이면 복사하지 않고, 참이면 복사한다. canCopy가 없으면 copy만 본다.
+    CHECK(!source.CanCopy(slot));
+    source.OnCopy(slot);
+    CHECK(state.copies == 0u);
+    state.copyAllowed = true;
+    CHECK(source.CanCopy(slot));
+    source.OnCopy(slot);
+    CHECK(state.copies == 1u);
+    CHECK(source.CanCopy(plain));
+
+    // 되돌리기 화살표: 보임은 Describe마다 묻는다(다시 짓기 없음).
+    CHECK(Describe(source, slot).customResetVisible);
+    state.resetShown = false;
+    CHECK(!Describe(source, slot).customResetVisible);
+    source.OnResetToDefault(slot);
+    CHECK(state.resets == 0u);
+    state.resetShown = true;
+    CHECK(Describe(source, slot).customResetVisible);
+    source.OnResetToDefault(slot);
+    CHECK(state.resets == 1u);
+
+    // 비활성 행은 화살표가 보여도 되돌리지 않는다(격자가 화살표를 끈다).
+    state.rowEnabled = false;
+    const ui::PropertyGridItem disabled = Describe(source, slot);
+    CHECK(disabled.customResetVisible);
+    CHECK(!disabled.enabled);
+    source.OnResetToDefault(slot);
+    CHECK(state.resets == 1u);
+    state.rowEnabled = true;
+
+    // reset이 없으면 화살표가 없다.
+    CHECK(!Describe(source, plain).customResetVisible);
+    source.OnResetToDefault(plain);
+    CHECK(state.resets == 1u);
 }
 
 // 작성기 규칙: 빈 이름·공장 없음 InvalidArgument, 중복 AlreadyExists(실패하면 행을 옮기지 않는다),
