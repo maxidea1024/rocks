@@ -52,7 +52,7 @@ constexpr OperationRow Operations[] = {
     {IrOp::Logarithm, Exact},
     {IrOp::Logarithm10, Exact},
     {IrOp::Logarithm2, Exact},
-    {IrOp::WorldPositionTile, Exact},
+    {IrOp::WorldPositionTile, Contract},
     {IrOp::Reciprocal, Exact},
     {IrOp::Round, Exact},
     {IrOp::Rsqrt, Exact},
@@ -103,7 +103,7 @@ constexpr OperationRow Operations[] = {
     // 문맥 값은 문맥 값 테이블(14.9.3절)이 상태를 정한다.
     {IrOp::Extern, Exact},
     {IrOp::Interpolate, Exact},
-    {IrOp::Pending, Contract},
+    {IrOp::Pending, Exact},
     {IrOp::Parameter, Exact},
     {IrOp::CollectionValue, Exact},
     {IrOp::Texture, Exact},

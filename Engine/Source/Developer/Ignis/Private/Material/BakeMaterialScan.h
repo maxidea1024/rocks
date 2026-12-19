@@ -64,8 +64,8 @@ struct BakeMaterialScan {
     // 처음 닿은 미분 값(Ddx·Ddy·Implicit mip 텍스처 표본)이다. 정점 평가를 쓰는 조합이면
     // 근사다(14.9.2절 — 부르는 쪽이 평가 방식을 보고 IGN021로 낸다).
     Optional<BakeScanSite> derivative;
-    // 처음 만난 계약 위반(모듈에 남은 Pending·SurfaceRef·AttributesRef·AggregateRef, 범위 밖
-    // 피연산자·문맥 값 번호)이다(Error IGN033 detail 3).
+    // 처음 만난 계약 위반(모듈에 남은 SurfaceRef·AttributesRef·AggregateRef·WorldPositionTile, 범위
+    // 밖 피연산자·문맥 값 번호)이다(Error IGN033 detail 3).
     Optional<BakeScanSite> contract;
 };
 

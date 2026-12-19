@@ -55,8 +55,10 @@
 | IGD45 | Grayscale 수동 감마 근사(`MATERIAL_MANUAL_GRAYSCALE_SRGB`)는 굽기에 적용하지 않는다(14.9.4절) | 호스트 형식대로 적용: 빌드 값은 이미 정확히 선형화되어 두 번 바뀐다 |
 | IGD46 | 표면 채널 다섯을 모두 `lightBake` 번역 하나로 평가한다(14.9.5절) | UE처럼 Translucent·Modulate 색만 Lightmass 상수 없는 번역: 그 값은 내보내기 view의 시점 값에 기대 뜻이 없고 번역이 둘로 는다 |
 | IGD47 | 재질 공간 한 변을 2의 거듭제곱으로 올리고, 이방성 filter는 Trilinear로 평가한다(14.9.4·14.9.5절) | UE `TruncToInt` 크기: GPU 백엔드 배열 층이 크기 등급마다 하나라 층이 크기 수만큼 는다. 이방성 재현: GPU마다 표본 방식이 달라 기준이 없다 |
-| IGD48 | 해석기의 초월 함수는 float 피연산자를 double DeterministicMath로 계산해 한 번 반올림한 값이다. 특수값만 DXC 전개식의 IEEE 결과를 따른다(14.9.2절) | GPU 전개식 재현(`exp2(y·log2 x)` 등을 float로 그대로): GPU마다 근사 오차가 달라 재현할 기준이 없고 정확도만 떨어진다. CRT 함수: 기계마다 값이 다르다 |
+| IGD48 | 해석기의 초월 함수는 float 피연산자를 double DeterministicMath로 계산해 한 번 반올림한 값이다. DXC가 펼치는 함수(`exp`·`log`·`log10`·`pow`·`atan2`)는 특수값만 전개식의 IEEE 결과, 드라이버가 정하는 DXIL 연산(`tan`·`asin`·`acos`·`atan`·`sinh`·`cosh`·`tanh`)은 수학 극한을 따른다(14.9.2절 — 개정 32 고침) | GPU 전개식 재현(`exp2(y·log2 x)` 등을 float로 그대로): GPU마다 근사 오차가 달라 재현할 기준이 없고 정확도만 떨어진다. CRT 함수: 기계마다 값이 다르다 |
 | IGD49 | WARP 대조는 생성 원문 전체를 8 × 8 렌더 타깃 픽셀 셰이더로 그려 Preview 결과를 읽는다(14.9.7절) | 연산마다 손으로 쓴 compute 셰이더: 생성 원문을 거치지 않아 원문 식과의 차이를 못 잡고, compute 미분은 SM6.6 quad 규칙에 기대야 한다 |
+| IGD50 | 해석기는 비정규 수를 IEEE 그대로 보존하고, WARP 대조는 비정규 수와 ±0을 같은 분류로 본다 | FTZ로 평가: DXC에 `-denorm`을 주지 않아 GPU 처리가 정해지지 않으므로 기준이 없고, CPU 결정성은 보존으로도 같다. 비정규 수를 대조에서 뺌: 곱하기·`Convert` 경계 시험이 없어진다 |
+| IGD51 | 조건 가지에 남은 `Pending`은 형별 0으로 평가하고, 굽기 조건 값이 그 가지를 고른 칸이 있으면 IGN033 detail 3이다 | 계약 위반으로 늘 거부: 번역이 Warning으로 통과시킨 머티리얼을 쓰지 않는 가지 때문에 굽지 못한다. 조용히 0: 진단이 가리키는 미완성 값을 구워 결과가 틀린 줄 모른다 |
 
 ### 15.2 UE와 다른 점
 
@@ -112,6 +114,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 32(2026-12-19): IG4a2 세부 리뷰 반영 — DXC 내림 세 묶음(D3D11.3 정밀도 DXIL 연산·DXC 전개·드라이버가 정하는 DXIL 연산 `tan`·`asin`·`acos`·`atan`·`sinh`·`cosh`·`tanh`)으로 값의 뜻과 허용 오차 테이블을 나눔(IGD48 고침), 특수값 테이블(`pow` 지수 상수 2 → x · x, `atan2` ±0·±inf), `Fmod`는 DXC 전개식·float `Modulo`는 정확한 나머지(DeterministicMath `Fmod` 더함 — 함수 아홉), 정의되지 않은 경우의 고정값(float → int·정수 0 나누기·INT_MIN / −1, WARP에서 뺌), 비정규 수 보존(IGD50), 원문 `ddx`·`ddy`는 coarse라 미분 WARP 대조는 quad 안 선형 식만, `WorldPositionTile`은 계약 위반(원문을 내지 않음 — 원문 연산 92개), `Pending`은 형별 0이고 고른 칸만 IGN033 detail 3(IGD51), 공급 interface에 `SubsurfaceProfile`·Extern 인자, 텍스처는 평가기가 LOD·샘플 종류 처리를 하고 공급은 `Fetch`(raw 값), Noise LUT는 RenderBase noise 표를 직접 표본(LUT 시험을 IG4a2b·c로 당김), `SplitMaterialDouble`은 `deterministic::Floor`이고 원문 생성기 `DoubleLiteral`도 부름, tile 경계 ±1,048,576 cm, WARP 하네스 보강(결과 나누기·문맥 입력·단계별 `MaterialPassTexCoord`·시험 모듈 의존·컴파일 오류는 실패·`sin`·`cos` 범위), CoreDataFoundations 초안 8(Asin·Log·Tan 커널, 생성기 제약, `Fmod`)
 - 개정 31(2026-12-19): IG4a1 구현 리뷰 반영 — 표면 기저 규칙(`lightBake`면 번역기가 넣는 기저·export NoV는 UE 캔버스 값, world 노멀은 `TransformWorldVectorToTangent` — 14.9.1절), `Normal` 칸은 normal 채널을 쓰는 blend mode에서만·Normal 진입점은 `PixelNormal`이 닿을 때만 훑음, world 노멀 공간 규칙 삭제(일반 규칙으로), 번역 키 실패는 IGN033 detail 2, 피연산자 형 검사는 IG4a2a. 머티리얼 개정 149(IG4a1 접수를 145에서 다시 매김 — 145–148은 머티리얼 세션 몫).
 - 개정 30(2026-12-19): IG4a2 세부 — IG4a2를 IG4a2a(DeterministicMath 함수 여덟 `Exp`·`Log`·`Log10`·`Asin`·`Tan`·`Sinh`·`Cosh`·`Tanh`, MaterialSchema `SplitMaterialDouble`, 평가기 뼈대·연산 평가 함수)·IG4a2b(미분·정점 단계·`PixelNormal`·Noise)·IG4a2c(WARP 대조 하네스)로 나눔. 입력 공급 interface `BakeMaterialInputs`, 초월 함수 특수값은 DXC 전개식(IGD48), WARP 대조는 생성 원문 Preview 결과를 8 × 8 픽셀 셰이더로(IGD49), Uniform 값 대조는 IG4a3, Noise LUT 값 시험은 IG4a4. CoreDataFoundations 초안 7.
 - 개정 24(2026-12-19): IG3e를 IG3e1(ISM)·IG3e2(Terrain — RQ-IG9 지형 조합 머티리얼 instance 뒤, 그 전에는 IGN010 detail 2)로 나눔(IGD40). ISM 인스턴스 world(곱 → 행 Gram-Schmidt, UE 렌더와 같다 — RQ-IG10)·LOD 0만·플래그·라이트맵 진단 제외·진단 object 후보·축척 0·custom data, 시험 항목. 4.1절 Terrain 행.

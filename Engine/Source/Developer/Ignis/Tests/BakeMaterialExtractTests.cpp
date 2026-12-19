@@ -470,8 +470,8 @@ TEST(BakeMaterialExtract_SpaceDecision) {
     }
 }
 
-// 연산 테이블: Custom 셋만 미지원, 자리 값 넷은 계약 위반, 미분은 정확(정점 평가만 근사 — 부르는
-// 쪽), 범위 밖은 계약 위반.
+// 연산 테이블: Custom 셋만 미지원, 계약 위반 넷(자리 값 셋·WorldPositionTile), Pending은 정확(형별
+// 0), 미분은 정확(정점 평가만 근사 — 부르는 쪽), 범위 밖은 계약 위반.
 TEST(BakeMaterialExtract_OperationTable) {
     using bake_material::BakeMaterialStatus;
     usize unsupported = 0;
@@ -487,7 +487,9 @@ TEST(BakeMaterialExtract_OperationTable) {
     CHECK(contract == 4);
     CHECK(bake_material::OperationStatus(material::IrOp::CustomCall) ==
           BakeMaterialStatus::Unsupported);
-    CHECK(bake_material::OperationStatus(material::IrOp::Pending) == BakeMaterialStatus::Contract);
+    CHECK(bake_material::OperationStatus(material::IrOp::Pending) == BakeMaterialStatus::Exact);
+    CHECK(bake_material::OperationStatus(material::IrOp::WorldPositionTile) ==
+          BakeMaterialStatus::Contract);
     CHECK(bake_material::OperationStatus(material::IrOp::Ddx) == BakeMaterialStatus::Exact);
     CHECK(bake_material::OperationStatus(static_cast<material::IrOp>(material::IrOpCount)) ==
           BakeMaterialStatus::Contract);
