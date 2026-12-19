@@ -123,6 +123,18 @@ Result<void> VmSession::VisitRefValues(RefVisitor visit, void* context) const no
             context);
     }
 
+    for (const Launch& launch : launches_) {
+        if (launch.live) {
+            VisitRefSpan(
+                Span<const uint64>(launchValues_.Data() + launch.firstValue + launch.scalarCount,
+                                   launch.refCount),
+                visit, context);
+            VisitBufferSpan(Span<VmBuffer* const>(launchBuffers_.Data() + launch.firstBuffer,
+                                                  launch.bufferCount),
+                            visit, context);
+        }
+    }
+
     for (const Item& item : inbox_) {
         VisitRefSpan(Span<const uint64>(inboxValues_.Data() + item.firstRef, item.refCount), visit,
                      context);

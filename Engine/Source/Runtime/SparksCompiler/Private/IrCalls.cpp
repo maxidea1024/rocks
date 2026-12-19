@@ -219,6 +219,11 @@ uint32 IrBuilder::LowerCall(uint32 node, uint32 expected) noexcept {
     }
 
     const Symbol& entry = c_.symbols_[callee];
+    if (checker_.IsLaunch(callee)) {
+        LowerLaunch(arguments);
+        return NoIrRegister;
+    }
+
     // 타입 이름 호출: 숫자·bool·string 변환, 위치 생성(벡터), 이름 지정 생성.
     if (entry.kind == SymbolKind::BuiltinType || entry.kind == SymbolKind::PreludeType ||
         entry.kind == SymbolKind::Struct || entry.kind == SymbolKind::EngineType ||
@@ -324,6 +329,33 @@ uint32 IrBuilder::LowerCall(uint32 node, uint32 expected) noexcept {
     return result;
 }
 
+void IrBuilder::LowerLaunch(Span<const uint32> arguments) noexcept {
+    // 검사기가 모양(this의 비가상 void async 메서드 호출 하나)을 확인했다.
+    if (arguments.Size() != 1) {
+        return;
+    }
+
+    uint32 value = tree_->Child(arguments[0], 1);
+    while (value != NoNode && tree_->Node(value).kind == SyntaxKind::Parenthesized) {
+        value = tree_->Child(value, 0);
+    }
+
+    if (value == NoNode || tree_->Node(value).kind != SyntaxKind::Call) {
+        return;
+    }
+
+    const uint32 launched = c_.NodeSymbol(module_, tree_->Child(value, 0));
+    if (launched == NoSymbol) {
+        return;
+    }
+
+    const uint32 list = tree_->Child(value, 1);
+    const Span<const uint32> inner = list != NoNode && tree_->Node(list).kind == SyntaxKind::List
+                                         ? tree_->Children(list)
+                                         : Span<const uint32>();
+    static_cast<void>(EmitCall(value, launched, this_, inner, checker_.voidType_, IrCallDetached));
+}
+
 uint32 IrBuilder::EmitCall(uint32 node, uint32 callee, uint32 receiver,
                            Span<const uint32> arguments, uint32 type, uint8 sub) noexcept {
     const Symbol& entry = c_.symbols_[callee];
@@ -369,6 +401,14 @@ uint32 IrBuilder::EmitCall(uint32 node, uint32 callee, uint32 receiver,
             Fail(pushed.Error());
             return NoIrRegister;
         }
+    }
+
+    // 떼어 낸 실행 요청(CALLD)은 결과가 없다(시작은 진입 끝 — dl-D2).
+    if (sub == IrCallDetached) {
+        const uint32 detachedOperands = AddOperands(values.View());
+        Add(IrOp::Call, NoIrRegister, detachedOperands, static_cast<uint32>(values.Size()), callee,
+            node, IrCallDetached);
+        return NoIrRegister;
     }
 
     // 대기를 만드는 호출(`async fn`, `await void` 함수 — Delay·NextTick·All·Race)의 결과는 대기

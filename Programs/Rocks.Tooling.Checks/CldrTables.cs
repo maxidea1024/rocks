@@ -116,7 +116,11 @@ public static partial class CldrTables
     private static (string Path, Func<string> Generate)[] Generators(string root)
     {
         var rules = new Lazy<(string Rules, string Examples)>(() => BuildRules(root));
-        return [(OutputPath, () => Generate(root)), (RulesOutputPath, () => rules.Value.Rules), (RuleExamplesOutputPath, () => rules.Value.Examples)];
+        return
+        [
+            (OutputPath, () => Generate(root)), (RulesOutputPath, () => rules.Value.Rules), (RuleExamplesOutputPath, () => rules.Value.Examples),
+            (NamesOutputPath, () => GenerateNames(root)),
+        ];
     }
 
     // JSON 모양이 기대와 다를 때 나는 예외를 생성 실패(FormatException)로 바꾼다.

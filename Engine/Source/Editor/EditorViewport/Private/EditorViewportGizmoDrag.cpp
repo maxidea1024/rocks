@@ -208,6 +208,9 @@ EditorViewportGizmoDelta EditorViewportGizmoDrag::Update(const Vec2d& pixel) noe
     case EditorViewportGizmoMode::Translate:
         last_ = Translate(pixel);
         break;
+    case EditorViewportGizmoMode::Select:
+        // 부위의 모드는 Select가 아니다(EditorViewportGizmoModeOf — Select에는 부위가 없다).
+        break;
     }
 
     return last_;

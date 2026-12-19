@@ -246,36 +246,16 @@ Result<void> SetupNewLodMasks(ClothingLod& lod, MeshDiagnostic* failure) noexcep
 // 섹션 disabled 켜기 계획이다(MeshEditor 5.6절 3 — 고치기 전에 용량을 잡는다).
 struct SectionDisablePlan {
     bool apply = false;
-    bool insert = false;
-    usize position = 0;
 };
 
-Result<void> PrepareSectionDisable(SkeletalMesh& mesh, uint32 lod, uint32 section,
-                                   bool removeFromMesh, SectionDisablePlan& plan,
-                                   MeshDiagnostic* failure) noexcept {
+Result<void> PrepareSectionDisable(SkeletalMesh& mesh, bool removeFromMesh,
+                                   SectionDisablePlan& plan, MeshDiagnostic* failure) noexcept {
     if (!removeFromMesh) {
         return Result<void>::Success();
     }
 
     plan.apply = true;
-    const int32 entryLod = static_cast<int32>(lod);
-    const int32 entrySection = static_cast<int32>(section);
-    plan.position = mesh.sectionInfo.Size();
-    for (usize index = 0; index < mesh.sectionInfo.Size(); ++index) {
-        const MeshSectionInfoEntry& entry = mesh.sectionInfo[index];
-        if (entry.lod == entryLod && entry.section == entrySection) {
-            plan.position = index;
-            return Result<void>::Success();
-        }
-
-        const bool after =
-            entry.lod > entryLod || (entry.lod == entryLod && entry.section > entrySection);
-        if (after && plan.position == mesh.sectionInfo.Size()) {
-            plan.position = index;
-        }
-    }
-
-    plan.insert = true;
+    // 항목을 넣을 수 있는 용량이다(CommitSectionDisable의 SetSectionInfo가 실패하지 않는다).
     if (auto reserved = mesh.sectionInfo.TryReserve(mesh.sectionInfo.Size() + 1); !reserved) {
         return Result<void>::Failure(FailWith(failure, reserved.Error()));
     }
@@ -289,26 +269,12 @@ void CommitSectionDisable(SkeletalMesh& mesh, uint32 lod, uint32 section,
         return;
     }
 
-    if (!plan.insert) {
-        mesh.sectionInfo[plan.position].info.disabled = true;
-        return;
-    }
-
-    // 항목이 없으므로 유효 정보는 LOD 0 항목 사본(disabled 거짓)이거나 슬롯 대응이다.
-    const mesh_cook::SectionChoice choice =
-        mesh_cook::ChooseSection(mesh.sectionInfo.View(), lod, section);
-    MeshSectionInfoEntry entry;
-    entry.lod = static_cast<int32>(lod);
-    entry.section = static_cast<int32>(section);
-    if (choice.found) {
-        entry.info = choice.info;
-    } else {
-        entry.info.materialIndex = -1;
-    }
-
-    entry.info.disabled = true;
+    // 항목이 없으면 유효 정보(LOD 0 항목 사본 — disabled 거짓, 또는 슬롯 대응 -1)로 넣는다
+    // (MeshEditor 8.5절 SetSectionInfo).
+    MeshSectionInfo info = SectionInfoForEdit(mesh.sectionInfo.View(), lod, section);
+    info.disabled = true;
     // 용량을 PrepareSectionDisable에서 잡았다.
-    (void)mesh.sectionInfo.TryInsert(entry, plan.position);
+    (void)SetSectionInfo(mesh.sectionInfo, lod, section, info);
 }
 
 bool IsOverBudget(int32 budget, usize vertexCount) noexcept {
@@ -505,8 +471,7 @@ Result<uint32> CreateClothFromSection(SkeletalMesh& mesh, const ClothEditContext
     cloth.referenceBoneIndex = 0;
     const usize vertexCount = firstLod.simMesh.positions.Size();
     SectionDisablePlan plan;
-    if (auto prepared =
-            PrepareSectionDisable(mesh, lod, section, settings.removeFromMesh, plan, failure);
+    if (auto prepared = PrepareSectionDisable(mesh, settings.removeFromMesh, plan, failure);
         !prepared) {
         return Result<uint32>::Failure(prepared.Error());
     }
@@ -597,8 +562,7 @@ Result<uint32> CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditCont
 
     const usize vertexCount = fresh.simMesh.positions.Size();
     SectionDisablePlan plan;
-    if (auto prepared = PrepareSectionDisable(mesh, lod, section, removeFromMesh, plan, failure);
-        !prepared) {
+    if (auto prepared = PrepareSectionDisable(mesh, removeFromMesh, plan, failure); !prepared) {
         return Result<uint32>::Failure(prepared.Error());
     }
 

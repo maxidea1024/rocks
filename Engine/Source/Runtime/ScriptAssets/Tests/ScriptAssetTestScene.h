@@ -28,7 +28,8 @@ class AssetScene {
 public:
     explicit AssetScene(asset_test::AssetEnv& env) noexcept
         : manifest(env.allocator), io(env.allocator), worker(env.allocator), env_(env),
-          packages_(env.allocator), ids_(env.allocator), files_(env.allocator) {
+          packages_(env.allocator), ids_(env.allocator), files_(env.allocator),
+          variants_(env.allocator) {
     }
 
     AssetScene(const AssetScene&) = delete;
@@ -47,6 +48,12 @@ public:
         const ObjectHandle asset =
             asset_test::Make<T>(source, TypeIdOf<T>(), made.Value().Handle(), "");
         return !asset.IsNull() && packages_.TryPushBack(Move(made.Value())) && ids_.TryPushBack(id);
+    }
+
+    // Start가 매니페스트에 더할 언어별 판 짝이다(source 에셋의 culture 판이 variant — 둘 다
+    // AddAsset으로 만든 id, Localization 6.5절 LZ5d2a).
+    bool AddVariant(uint64 source, StringView culture, uint64 variant) noexcept {
+        return variants_.TryPushBack(Variant{source, culture, variant}).IsOk();
     }
 
     // 만든 패키지를 쿠킹 byte로 써서 매니페스트·io에 넣고 AssetManager를 띄운다.
@@ -73,6 +80,13 @@ public:
             if (!asset_test::LoaderPackagePath(path, Root, ids_[index],
                                                manifest.entries[index].packageHash) ||
                 !io.Add(path.View(), files_[index].View())) {
+                return false;
+            }
+        }
+
+        for (const Variant& variant : variants_) {
+            if (!asset_test::AddLocalizedVariant(manifest, variant.source, variant.culture,
+                                                 variant.variant)) {
                 return false;
             }
         }
@@ -131,10 +145,17 @@ public:
     AssetManagerConfig config;
 
 private:
+    struct Variant {
+        uint64 source = 0;
+        StringView culture;
+        uint64 variant = 0;
+    };
+
     asset_test::AssetEnv& env_;
     Array<RootRef<Package>> packages_;
     Array<uint64> ids_;
     Array<Array<uint8>> files_;
+    Array<Variant> variants_;
 
 public:
     // 마지막 멤버라 가장 먼저 파괴된다(io·files_·매니페스트보다 먼저 — 로더가 그것을 본다).

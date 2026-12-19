@@ -29,6 +29,9 @@ public:
         usize key = 0;
         // 정의가 선택이면 빈 끝 객체를 알리지 않는다.
         bool optional = false;
+        // 목록 items 객체 배열 결합이면 끝 구독이 값을 읽지 않는다(SubscribeChange — 53.7.4절 6항
+        // c, 실행 시점은 늘 지연·Tick이라 키만 넣는다).
+        bool collection = false;
         SharedPtr<ViewModelBindingGuard> forward;
         SharedPtr<ViewModelBindingGuard> reverse;
         SharedPtr<ViewModelDeferredBindings> deferred;

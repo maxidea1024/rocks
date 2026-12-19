@@ -554,6 +554,10 @@ ExpressionValue TypeChecker::CallFunction(const CheckContext& context, uint32 no
         }
     }
 
+    if (IsLaunch(callee.symbol)) {
+        return CheckLaunch(context, node, arguments.View());
+    }
+
     if (entry.signature == NoSignature) {
         for (const uint32 argument : arguments) {
             static_cast<void>(Check(context, tree.Child(argument, 1), UnresolvedType));
@@ -873,6 +877,109 @@ ExpressionValue TypeChecker::CallFunction(const CheckContext& context, uint32 no
 
     result.kind = K::Typed;
     result.type = callee.chained ? MakeOptional(returnType) : returnType;
+    return result;
+}
+
+bool TypeChecker::IsLaunch(uint32 symbol) const noexcept {
+    if (symbol == NoSymbol) {
+        return false;
+    }
+
+    const Symbol& entry = compilation_.symbols_[symbol];
+    return entry.owner == NoSymbol && entry.name == "Launch" &&
+           (entry.kind == SymbolKind::LanguageFunction || entry.kind == SymbolKind::PreludeValue);
+}
+
+ExpressionValue TypeChecker::CheckLaunch(const CheckContext& context, uint32 node,
+                                         Span<const uint32> arguments) noexcept {
+    using K = ExpressionValue::Kind;
+    const SyntaxTree& tree = compilation_.trees_[context.module];
+    ExpressionValue result;
+    result.kind = K::Void;
+    result.type = voidType_;
+    constexpr StringView Why = "'Launch' starts an async method of 'this' that runs on its own; "
+                               "the object's cancellation (disable, destroy, CancelPendingCalls) "
+                               "ends it.";
+    auto refuse = [&](uint32 at, StringView message, StringView fix) noexcept {
+        Report(context, DiagnosticCode::InvalidLaunch, at, message, Why, fix);
+    };
+    if (arguments.Size() != 1) {
+        refuse(node, "'Launch' takes one call of an async method.",
+               "Pass one call, as in 'Launch(Later())'.");
+        for (const uint32 argument : arguments) {
+            static_cast<void>(Check(context, tree.Child(argument, 1), UnresolvedType));
+        }
+
+        return result;
+    }
+
+    uint32 value = tree.Child(arguments[0], 1);
+    while (value != NoNode && tree.Node(value).kind == SyntaxKind::Parenthesized) {
+        value = tree.Child(value, 0);
+    }
+
+    // this가 있는 class 본문(메서드·handler·override)이다(dl-D1 — 최상위·struct·static은 없다).
+    const bool classBody = context.thisType != NoType && context.owner != NoSymbol &&
+                           compilation_.symbols_[context.owner].kind == SymbolKind::Class;
+    if (!classBody) {
+        refuse(node, "'Launch' is only in a class method or handler.",
+               "Move the call into a method of the class whose async method it starts.");
+        static_cast<void>(Check(context, value, UnresolvedType));
+        return result;
+    }
+
+    if (value == NoNode || tree.Node(value).kind != SyntaxKind::Call) {
+        refuse(value == NoNode ? node : value, "'Launch' takes a call of an async method.",
+               "Pass the call itself, as in 'Launch(Later())'.");
+        if (value != NoNode) {
+            static_cast<void>(Check(context, value, UnresolvedType));
+        }
+
+        return result;
+    }
+
+    const ExpressionValue launched = Check(context, value, NoType);
+    if (launched.kind == K::Error) {
+        return result;
+    }
+
+    // 수신자는 this다(이름만 쓴 자기 메서드 또는 `this.F`).
+    const uint32 calleeNode = tree.Child(value, 0);
+    bool thisReceiver =
+        calleeNode != NoNode && tree.Node(calleeNode).kind == SyntaxKind::Identifier;
+    if (calleeNode != NoNode && tree.Node(calleeNode).kind == SyntaxKind::Member) {
+        uint32 object = tree.Child(calleeNode, 0);
+        while (object != NoNode && tree.Node(object).kind == SyntaxKind::Parenthesized) {
+            object = tree.Child(object, 0);
+        }
+
+        thisReceiver = object != NoNode && tree.Node(object).kind == SyntaxKind::This &&
+                       (tree.Node(calleeNode).flags & SyntaxFlags::NullConditional) == 0;
+    }
+
+    const uint32 symbol =
+        calleeNode == NoNode ? NoSymbol : compilation_.NodeSymbol(context.module, calleeNode);
+    const Symbol* target = symbol == NoSymbol ? nullptr : &compilation_.symbols_[symbol];
+    if (target == nullptr || target->kind != SymbolKind::Method ||
+        (target->flags & SymbolFlags::Static) != 0 || !thisReceiver) {
+        refuse(value, "'Launch' starts an async method of 'this'.",
+               "Call a method of this class, as in 'Launch(Later())'; waits such as 'Delay' "
+               "belong inside that method.");
+        return result;
+    }
+
+    // 가상 메서드는 실행 중 대상이 정해진다(떼어 낸 실행 요청은 함수를 직접 가리킨다).
+    if ((target->flags & (SymbolFlags::Open | SymbolFlags::Override)) != 0) {
+        refuse(value, "'Launch' cannot start an overridable method.",
+               "Launch a non-overridable async method that calls it.");
+        return result;
+    }
+
+    if (launched.kind != K::Wait || launched.type != voidType_) {
+        refuse(value, "'Launch' starts an 'async fn' without a result.",
+               "Make the method 'async fn' with no result; keep results in fields.");
+    }
+
     return result;
 }
 

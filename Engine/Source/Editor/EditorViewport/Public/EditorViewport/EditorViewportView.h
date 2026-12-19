@@ -116,6 +116,20 @@ public:
     // null로 풀어야 한다. 받은 누름이 진행 중이면 그 누름을 잃음으로 끝낸 뒤 바꾼다.
     void SetInteraction(EditorViewportInteraction* interaction) noexcept;
 
+    // 사각형 선택이 켜져 있는가다(끌기 문턱을 넘은 사각형 — 42.9절 2, 시험·진단).
+    bool IsMarqueeActive() const noexcept {
+        return marquee_ == MarqueeState::Active;
+    }
+
+    // 켜진 사각형의 두 끝이다(viewport 물리 픽셀, 누른 자리 → 지금 자리 — 꺼져 있으면 0).
+    Vec2d MarqueeStart() const noexcept {
+        return marqueeStart_;
+    }
+
+    Vec2d MarqueeEnd() const noexcept {
+        return marqueeEnd_;
+    }
+
     // 마지막 배치의 논리 픽셀당 물리 픽셀이다(gizmo 치수).
     float DpiScale() const noexcept {
         return dpiScale_;
@@ -174,6 +188,26 @@ public:
     void OnMouseLeave(uint32 user) noexcept override;
 
 private:
+    // 사각형 선택 상태다(42.9절 2): 후보(왼쪽을 눌렀고 문턱 전) → 켜짐(문턱을 넘음).
+    enum class MarqueeState : uint8 {
+        None,
+        Candidate,
+        Active
+    };
+
+    // 버튼이 하나도 안 눌린 상태의 누름을 연다(클릭·끌기 판정의 시작).
+    void OpenPress(EditorViewportButton button, const ui::PointerEvent& event) noexcept;
+    // 누름과 사각형을 닫는다(켜진 사각형은 다시 칠한다).
+    void ClosePress() noexcept;
+    // 누를 때 수정키로 사각형 후보를 열 수 있는가다(원근 Ctrl+Alt, 직교는 늘).
+    bool AllowsMarquee(const EditorViewportModifiers& modifiers) const noexcept;
+    // 사각형 후보를 닫고 왼쪽 누름을 카메라 조작에 넘긴다(문턱 전에 다른 단추가 눌렸다).
+    void HandMarqueeToCamera() noexcept;
+    // viewport 물리 픽셀 자리를 [0, 크기 − 1]로 자른다.
+    Vec2d ClampToViewport(const Vec2d& pixel) const noexcept;
+    // 문턱 전 움직임을 쌓고, 넘으면 끌기로 바꾼다. 끌기가 되면 참이다.
+    bool AccumulatePress(Vec2 delta) noexcept;
+    Result<void> PaintMarquee(ui::PaintList& list, int32 layer) const noexcept;
     EditorViewportModifiers ModifiersOf(uint32 user) const noexcept;
     // 창 좌표 position의 hook 포인터다(viewport 물리 픽셀). 자기 창 자리를 모르면(배치 전 등) 빈
     // 값이다 — 그 사건은 hook에 넘기지 않는다.
@@ -218,6 +252,18 @@ private:
     // 입력 hook과 그것이 받은 왼쪽 누름이 진행 중인가다.
     EditorViewportInteraction* interaction_ = nullptr;
     bool interactionPress_ = false;
+    // 카메라·사각형 누름이다(42.9절 2 — hook이 받은 누름은 따로 센다). 첫 단추·문턱 전 쌓인 움직임
+    // (물리 픽셀)·끌기 여부·다른 단추가 끼었는가·왼쪽 더블클릭·연 때의 조작 revision이다.
+    bool pressOpen_ = false;
+    EditorViewportButton pressButton_ = EditorViewportButton::Left;
+    Vec2 pressPending_{};
+    bool pressDragging_ = false;
+    bool pressMixed_ = false;
+    bool pressDoubleClick_ = false;
+    uint64 pressRevision_ = 0;
+    MarqueeState marquee_ = MarqueeState::None;
+    Vec2d marqueeStart_{};
+    Vec2d marqueeEnd_{};
     float dpiScale_ = 1.0f;
 };
 

@@ -465,14 +465,25 @@ void ScriptRuntime::EndLifecycleEntry() noexcept {
     }
 
     // 깊이를 쥔 채 비운다: 통지·콜백 안의 진입(엔진 handler → 활성 전환 등)은 비우지 않고, 그
-    // 쓰기·완료도 이 순회가 빌 때까지 같은 바깥 진입 안에서 낸다.
-    for (uint32 round = 0; !dirty_.IsEmpty() || !startsDone_.IsEmpty(); ++round) {
+    // 쓰기·완료도 이 순회가 빌 때까지 같은 바깥 진입 안에서 낸다. 떼어 낸 실행 요청(`Launch` — 50장
+    // dl-D2)을 먼저 시작한다: 그 첫 조각의 쓰기·완료도 같은 순회가 낸다. World의 지연 변경(미룬
+    // 파괴 — so-D5)은 그 뒤 경계 끝이다.
+    for (uint32 round = 0;
+         !dirty_.IsEmpty() || !startsDone_.IsEmpty() || session_.LaunchCount() != 0; ++round) {
         if (round == MaxFlushRounds) {
             Log::Error(LogScriptLifecycle,
                        "Sparks lifecycle entry kept producing notifications for {Rounds} rounds; "
                        "the rest wait for the next entry",
                        MaxFlushRounds);
             break;
+        }
+
+        if (session_.LaunchCount() != 0) {
+            if (auto started = session_.StartLaunches(); !started) {
+                Log::Error(LogScriptLifecycle,
+                           "Sparks launched calls could not all start ({Error})",
+                           ErrorCodeName(started.Error()));
+            }
         }
 
         FlushFieldWrites();

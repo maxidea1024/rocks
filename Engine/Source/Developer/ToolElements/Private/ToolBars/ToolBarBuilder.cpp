@@ -14,7 +14,8 @@ ToolBarBuilder::ToolBarBuilder(Allocator& allocator, SharedPtr<TextShaper> shape
                                SharedPtr<const CommandList> commands, ToolBarKind kind,
                                Optional<ToolBarStyle> style) noexcept
     : allocator_(allocator), shaper_(Move(shaper)), commands_(Move(commands)), kind_(kind),
-      style_(Move(style)), blocks_(allocator), noIndent_(allocator) {
+      style_(Move(style)), blocks_(allocator), noIndent_(allocator), styleNames_(allocator),
+      nextStyle_(allocator) {
     if (!shaper_) {
         status_ = Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -60,15 +61,37 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
                 status_ = noIndent_.TryPushBack(false);
             }
 
+            if (status_) {
+                status_ = styleNames_.TryPushBack(String(allocator_));
+            }
+
             if (!status_) {
                 return;
             }
         }
     }
 
+    // 구분선은 칸 스타일·겹침을 받지 않는다(UE 구분선은 툴바 스타일 — 다음 블록에 넘긴다).
+    String styleName(allocator_);
+    if (block->kind != ToolBarBlockKind::Separator) {
+        styleName = Move(nextStyle_);
+        nextStyle_ = String(allocator_);
+        if (block->overlayIcon == VectorImageKey{} && !(nextOverlay_ == VectorImageKey{})) {
+            block->overlayIcon = nextOverlay_;
+            block->overlayColor = nextOverlayColor_;
+        }
+
+        nextOverlay_ = VectorImageKey{};
+        nextOverlayColor_ = ColorRef{ColorSource::Foreground};
+    }
+
     status_ = blocks_.TryPushBack(Move(block));
     if (status_) {
         status_ = noIndent_.TryPushBack(noIndent);
+    }
+
+    if (status_) {
+        status_ = styleNames_.TryPushBack(Move(styleName));
     }
 }
 
@@ -130,12 +153,14 @@ void ToolBarBuilder::AddButton(const Text& label, VectorImageKey icon, MenuActio
     if (label.IsEmpty() && icon == VectorImageKey{}) {
         Log::Warning(LogToolBarBuilder,
                      "Toolbar button skipped: it has neither a label nor an icon");
+        DropNextBlockLook();
         return;
     }
 
     if (!action.execute.IsBound()) {
         Log::Warning(LogToolBarBuilder, "Toolbar button '{Label}' skipped: no execute action",
                      label.SourcePattern());
+        DropNextBlockLook();
         return;
     }
 
@@ -150,6 +175,8 @@ void ToolBarBuilder::AddButton(const Text& label, VectorImageKey icon, MenuActio
     block->execute = Move(action.execute);
     block->canExecute = Move(action.canExecute);
     block->isChecked = Move(action.isChecked);
+    block->overlayIcon = action.overlayIcon;
+    block->overlayColor = action.overlayColor;
     Push(Move(block));
 }
 
@@ -162,6 +189,7 @@ void ToolBarBuilder::AddToggle(const Text& label, VectorImageKey icon, Delegate<
     if (label.IsEmpty() && icon == VectorImageKey{}) {
         Log::Warning(LogToolBarBuilder,
                      "Toolbar toggle skipped: it has neither a label nor an icon");
+        DropNextBlockLook();
         return;
     }
 
@@ -177,7 +205,7 @@ void ToolBarBuilder::AddToggle(const Text& label, VectorImageKey icon, Delegate<
 }
 
 void ToolBarBuilder::AddComboButton(const Text& label, VectorImageKey icon, MenuFill fill,
-                                    const Text& toolTip) noexcept {
+                                    const Text& toolTip, Delegate<bool()> canExecute) noexcept {
     if (!status_) {
         return;
     }
@@ -194,6 +222,7 @@ void ToolBarBuilder::AddComboButton(const Text& label, VectorImageKey icon, Menu
     }
 
     block->fill = shared.Value();
+    block->canExecute = Move(canExecute);
     Push(Move(block));
 }
 
@@ -206,6 +235,7 @@ void ToolBarBuilder::AddWidget(const Text& label, ToolBarWidgetFactory factory,
     if (!factory.IsBound()) {
         Log::Warning(LogToolBarBuilder, "Toolbar widget '{Label}' skipped: no factory",
                      label.SourcePattern());
+        DropNextBlockLook();
         return;
     }
 
@@ -243,6 +273,25 @@ void ToolBarBuilder::SetLabelVisibility(Optional<bool> visible) noexcept {
     labelVisibility_ = visible;
 }
 
+void ToolBarBuilder::SetNextBlockStyle(StringView name) noexcept {
+    if (!status_) {
+        return;
+    }
+
+    status_ = nextStyle_.TryAssign(name);
+}
+
+void ToolBarBuilder::SetNextBlockOverlay(VectorImageKey icon, ColorRef color) noexcept {
+    nextOverlay_ = icon;
+    nextOverlayColor_ = color;
+}
+
+void ToolBarBuilder::DropNextBlockLook() noexcept {
+    nextStyle_ = String(allocator_);
+    nextOverlay_ = VectorImageKey{};
+    nextOverlayColor_ = ColorRef{ColorSource::Foreground};
+}
+
 Result<SharedPtr<ToolBar>> ToolBarBuilder::MakeToolBar() noexcept {
     if (!status_) {
         return Result<SharedPtr<ToolBar>>::Failure(status_.Error());
@@ -258,12 +307,14 @@ Result<SharedPtr<ToolBar>> ToolBarBuilder::MakeToolBar() noexcept {
                                              .labelVisibility = labelVisibility_,
                                              .commands = commands_,
                                              .blocks = &blocks_,
-                                             .noIndent = &noIndent_});
+                                             .noIndent = &noIndent_,
+                                             .styleNames = &styleNames_});
     if (!made) {
         return Result<SharedPtr<ToolBar>>::Failure(made.Error());
     }
 
     noIndent_.Clear();
+    styleNames_.Clear();
     return toolbar;
 }
 

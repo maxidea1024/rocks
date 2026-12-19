@@ -18,8 +18,8 @@ constexpr LogCategory LogListViewWidget{"UiWidget.List"};
 
 ListViewWidget::ListViewWidget(Allocator& allocator) noexcept
     : ListViewBaseWidget(allocator), items_(allocator), entryWidgetAsset_(allocator),
-      entryWidgets_(allocator), entryGenerated_(allocator), entryReleased_(allocator),
-      itemIndex_(allocator) {
+      entryViewModel_(allocator), entryWidgets_(allocator), entryGenerated_(allocator),
+      entryReleased_(allocator), itemIndex_(allocator) {
 }
 
 Result<void> ListViewWidget::UseObjectItems(ObjectRegistry& objects, CreateEntry&& create,
@@ -97,6 +97,18 @@ AssetId ListViewWidget::EntryWidgetAsset() const noexcept {
 
 const SoftObjectRef<WidgetAsset>& ListViewWidget::EntryWidgetAssetRef() const noexcept {
     return entryWidgetAsset_;
+}
+
+Result<void> ListViewWidget::SetEntryViewModel(StringView name) noexcept {
+    if (CachedElement()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return entryViewModel_.TryAssign(name);
+}
+
+StringView ListViewWidget::EntryViewModel() const noexcept {
+    return entryViewModel_.View();
 }
 
 Event<WeakObjectRef<UserWidget>>& ListViewWidget::OnEntryWidgetGenerated() noexcept {
@@ -181,8 +193,9 @@ Result<SharedPtr<Element>> ListViewWidget::BuildElement(ObjectRegistry& objects)
         entrySource_->DiscardAllRows();
     }
 
-    // 엔트리 클래스가 setter 없이(리플렉션 편집) 바뀌었으면 원본을 다시 만든다.
-    if (entrySource_ && !entrySource_->Matches(entryWidgetClass_.Id(), entryTemplate_.Get())) {
+    // 엔트리 클래스·ViewModel 이름이 setter 없이(리플렉션 편집) 바뀌었으면 원본을 다시 만든다.
+    if (entrySource_ && !entrySource_->Matches(entryWidgetClass_.Id(), entryTemplate_.Get(),
+                                               entryViewModel_.View())) {
         entrySource_.Reset();
         if (auto reset = ResetSource(); !reset) {
             return Result<SharedPtr<Element>>::Failure(reset.Error());
@@ -225,6 +238,13 @@ Result<SharedPtr<Element>> ListViewWidget::BuildElement(ObjectRegistry& objects)
             objects.ObjectAllocator(), objects, Handle(), entryWidgetClass_.Id(), entryTemplate_);
         if (!source) {
             return Result<SharedPtr<Element>>::Failure(source.Error());
+        }
+
+        if (auto named = source.Value()->AssignEntryViewModel(entryViewModel_.View()); !named) {
+            Log::Error(LogListViewWidget,
+                       "A list could not keep its entry ViewModel name ({Error})",
+                       ErrorCodeName(named.Error()));
+            return Result<SharedPtr<Element>>::Failure(named.Error());
         }
 
         if (auto set = SetSource(source.Value()); !set) {

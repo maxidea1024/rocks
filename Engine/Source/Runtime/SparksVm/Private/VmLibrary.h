@@ -124,6 +124,8 @@ struct VmLibraryContext {
     uint64* r = nullptr;
     VmBuffer** b = nullptr;
     uint64 budget = 0;
+    // `CALLL` 명령의 모듈 단어 번호다(`Log.*` 위치 — ScriptRuntime 48장 lg-D2).
+    uint32 word = NoBytecodeIndex;
     ErrorCode error = ErrorCode::None;
 
     const VmTypeNode& Node(uint32 index) const noexcept {
@@ -215,6 +217,8 @@ public:
     static Allocator& AllocatorOf(VmLibraryContext& context) noexcept;
     // 로그 기록을 더한다(할당 실패는 기록을 버린다 — 로그는 결과에 영향을 주지 않는다).
     static void Log(VmLibraryContext& context, VmLogLevel level, StringView message) noexcept;
+    // `Log.*`를 부른 `CALLL`의 위치다(ScriptRuntime 48장 lg-D2).
+    static VmLogSite LogSite(const VmLibraryContext& context) noexcept;
 };
 
 } // namespace rocks::sparks::detail

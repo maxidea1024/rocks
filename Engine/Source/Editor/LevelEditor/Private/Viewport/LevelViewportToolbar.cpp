@@ -33,9 +33,11 @@ constexpr ui::VectorImageKey LevelViewportPerformanceIcon =
     ui::VectorImageKey::FromPath("Viewport/Performance");
 constexpr ui::VectorImageKey LevelViewportSettingsIcon =
     ui::VectorImageKey::FromPath("Viewport/Settings");
-// Transform 묶음 아이콘이다(42.8절 5 — UE TransformMove·TransformRotate·TransformScale·globe·
-// transform-local 자리, 자체 SVG). 모드 순서는 EditorViewportGizmoMode 값 순서다.
+// Transform 묶음 아이콘이다(42.8절 5 — UE
+// select·TransformMove·TransformRotate·TransformScale·globe· transform-local 자리, 자체 SVG). 모드
+// 순서는 EditorViewportGizmoMode 값 순서다.
 constexpr ui::VectorImageKey LevelViewportGizmoModeIcons[] = {
+    ui::VectorImageKey::FromPath("Viewport/Select"),
     ui::VectorImageKey::FromPath("Viewport/TransformMove"),
     ui::VectorImageKey::FromPath("Viewport/TransformRotate"),
     ui::VectorImageKey::FromPath("Viewport/TransformScale"),

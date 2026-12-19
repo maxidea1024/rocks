@@ -10,8 +10,10 @@ namespace {
 
 constexpr LogCategory LogWidgetTemplateLibrary{"UiWidget.TemplateLibrary"};
 
-// 엔트리 에셋 실패를 목록 노드의 RUI1020으로 쓴다(할당 실패는 코드 없이 둔다).
-void WriteEntryFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error, Guid widget) noexcept {
+// 엔트리 에셋 실패를 목록 노드의 RUI1020으로 쓴다(할당 실패는 코드 없이 둔다). inner는 엔트리
+// Compile의 진단이다(없으면 null) — 사슬 끝의 원인 코드를 entryCode로 옮긴다.
+void WriteEntryFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error, Guid widget,
+                       const WidgetCompileDiagnostic* inner = nullptr) noexcept {
     if (diagnostic == nullptr) {
         return;
     }
@@ -22,6 +24,46 @@ void WriteEntryFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error, Gui
     diagnostic->widget = widget;
     diagnostic->field = Guid{};
     diagnostic->slot.Clear();
+    diagnostic->entryCode = WidgetCompileDiagnosticCode::None;
+    if (inner != nullptr) {
+        // RUI1020만 사슬이다(엔트리의 엔트리 실패) — RUI1021은 그 엔트리 자신의 원인이다.
+        const bool chained = inner->code == WidgetCompileDiagnosticCode::ListEntryInvalid;
+        diagnostic->entryCode = chained ? inner->entryCode : inner->code;
+    }
+}
+
+// 엔트리 ViewModel 위반을 목록 노드의 RUI1021로 쓴다.
+void WriteEntryViewModelFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error,
+                                Guid widget) noexcept {
+    WriteEntryFailure(diagnostic, error, widget);
+    if (diagnostic != nullptr && diagnostic->code != WidgetCompileDiagnosticCode::None) {
+        diagnostic->code = WidgetCompileDiagnosticCode::ListEntryViewModelInvalid;
+    }
+}
+
+// 화면 template의 목록 items 원소 클래스 사슬에 엔트리 ViewModel 정의 클래스가 있는지 본다(53.7.4절
+// 6항 d). items 결합이 없으면 검사하지 않는다. 빈 사슬(원소가 Object)은 어떤 정의 클래스와도 맞지
+// 않는다.
+Result<void> CheckEntryItemType(const WidgetTemplate& screen, const WidgetTemplate& entryTemplate,
+                                usize node, StringView viewModel) noexcept {
+    auto chain = screen.FindListItemTypes(node);
+    if (!chain) {
+        return chain.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                    : Result<void>::Failure(chain.Error());
+    }
+
+    auto type = entryTemplate.FindViewModelType(viewModel);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    for (const TypeId element : chain.Value()) {
+        if (element == type.Value()) {
+            return Result<void>::Success();
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::TypeMismatch);
 }
 
 } // namespace
@@ -101,8 +143,27 @@ WidgetTemplateLibrary::Build(AssetId asset, WidgetCompileDiagnostic* diagnostic)
                              ErrorCodeName(resolved.Error()));
             }
 
-            WriteEntryFailure(diagnostic, resolved.Error(), entry.widget);
+            WriteEntryFailure(diagnostic, resolved.Error(), entry.widget, &inner);
             return Made::Failure(resolved.Error());
+        }
+
+        // 엔트리 ViewModel은 엔트리 template의 Manual 정의여야 한다(RUI1021 — 53.7.3절 3항).
+        if (!entry.viewModel.IsEmpty()) {
+            auto creation = resolved.Value()->FindViewModelCreation(entry.viewModel.View());
+            if (!creation || creation.Value() != ViewModelCreation::Manual) {
+                const ErrorCode error = creation ? ErrorCode::InvalidArgument : creation.Error();
+                WriteEntryViewModelFailure(diagnostic, error, entry.widget);
+                return Made::Failure(error);
+            }
+
+            // 목록에 items 결합이 있으면 엔트리 정의 클래스가 원소 클래스 사슬에 있어야 한다(원소가
+            // 정의 클래스와 같거나 파생 — 53.7.4절 6항 d, RUI1021 TypeMismatch).
+            if (auto checked = CheckEntryItemType(made, *resolved.Value(), entry.nodeIndex,
+                                                  entry.viewModel.View());
+                !checked) {
+                WriteEntryViewModelFailure(diagnostic, checked.Error(), entry.widget);
+                return Made::Failure(checked.Error());
+            }
         }
 
         entry.resolved = Move(resolved.Value());

@@ -13,6 +13,8 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Layout/SpacerWidget.generated.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
+#include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
+#include <UiWidget/ViewModel/ViewModelDefinition.h>
 #include <UiWidgetTestFixtures/ListEntryFixtureWidget.generated.h>
 #include <UiWidgetTestFixtures/UiWidgetTestFixtures.module.generated.h>
 
@@ -30,6 +32,10 @@ constexpr Guid LibraryBrokenEntryAsset{0x4c49425245, 5};
 constexpr Guid LibraryCycleA{0x4c49425245, 6};
 constexpr Guid LibraryCycleB{0x4c49425245, 7};
 constexpr Guid LibraryMissingNavigationTarget{0x4c49425245, 99};
+constexpr Guid LibraryModelEntryAsset{0x4c49425245, 30};
+constexpr Guid LibraryModelMissingScreen{0x4c49425245, 31};
+constexpr Guid LibraryCreatedEntryAsset{0x4c49425245, 32};
+constexpr Guid LibraryCreatedScreen{0x4c49425245, 33};
 
 // 같은 Registry의 객체를 에셋 ID로 여는 시험 소스다(열린 횟수를 센다).
 class LibraryMemorySource final : public WidgetAssetSource {
@@ -151,6 +157,40 @@ struct LibraryBench {
         const ObjectHandle asset = MakeAsset(ClassRef<UserWidget>::Of<ListEntryFixtureWidget>(),
                                              GeneratedType<SpacerWidget>::Id(), rootOut);
         return !asset.IsNull() && memory->Add(id, asset) ? asset : ObjectHandle{};
+    }
+
+    // 엔트리 에셋에 ViewModel 정의 하나(이름 name, 클래스 Spacer, 생성 방식 creation)를 더한다.
+    bool AddEntryViewModel(ObjectHandle entryAsset, StringView name,
+                           ViewModelCreation creation) noexcept {
+        const auto access = objects->OwnerAccess();
+        auto asset = objects->ResolveForWrite<WidgetAsset>(access, entryAsset);
+        if (!asset) {
+            return false;
+        }
+
+        auto data = asset.Value().Get().Value()->CreateExtension(
+            *objects, GeneratedType<ViewModelAssetData>::Id());
+        if (!data) {
+            return false;
+        }
+
+        auto models = objects->ResolveForWrite<ViewModelAssetData>(access, data.Value().Handle());
+        if (!models) {
+            return false;
+        }
+
+        ViewModelDefinition definition(allocator);
+        definition.id = Guid{0x4c4942564d, static_cast<uint64>(creation) + 1};
+        definition.type = GeneratedType<SpacerWidget>::Id();
+        definition.creation = creation;
+        return definition.name.TryAssign(name) &&
+               models.Value().Get().Value()->AddDefinition(definition);
+    }
+
+    // 목록의 엔트리 ViewModel 이름을 둔다.
+    bool SetListViewModel(ObjectHandle list, StringView name) noexcept {
+        auto view = objects->ResolveForWrite<ListViewWidget>(objects->OwnerAccess(), list);
+        return view && view.Value().Get().Value()->SetEntryViewModel(name);
     }
 
     // 자기 root 없이 parent를 부모로 둔 파생 에셋을 만들어 id로 등록한다.
@@ -557,6 +597,289 @@ TEST(UiWidget_TemplateLibraryListEntryDiagnostics) {
           "ListEntryInvalid");
     CHECK(WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode::ListEntryViewModelInvalid) ==
           "ListEntryViewModelInvalid");
+}
+
+namespace {
+
+// 목록 인스턴스(에셋 화면의 root 목록)를 찾는다.
+ObjectHandle LibraryRootList(ObjectRegistry& objects, ObjectHandle screen) noexcept {
+    const auto access = objects.OwnerAccess();
+    auto user = objects.Resolve<UserWidget>(access, screen);
+    if (!user) {
+        return {};
+    }
+
+    auto tree = objects.Resolve<WidgetTree>(access, user.Value().Get().Value()->Tree());
+    return tree ? tree.Value().Get().Value()->RootWidget() : ObjectHandle{};
+}
+
+// entry의 이름 name ViewModel 소스를 out에 읽는다. 엔트리가 살아 있고 정의가 있을 때만 참이다(빈
+// 슬롯은 참·빈 handle).
+bool LibraryEntryModel(ObjectRegistry& objects, ObjectHandle entry, StringView name,
+                       ObjectHandle& out) noexcept {
+    auto user = objects.Resolve<UserWidget>(objects.OwnerAccess(), entry);
+    if (!user) {
+        return false;
+    }
+
+    auto model = user.Value().Get().Value()->ViewModel(objects, name);
+    if (!model) {
+        return false;
+    }
+
+    out = model.Value();
+    return true;
+}
+
+} // namespace
+
+// 엔트리 ViewModel(53.7.3절 4항): 항목을 엔트리에 기록하면 엔트리의 Manual ViewModel 슬롯이 그
+// 항목이고, 반납하면 비고, 재사용한 엔트리는 새 항목을 받는다. 정의 클래스가 아닌 항목은 목록마다
+// 한 번 Error이고 슬롯은 빈다.
+TEST(UiWidget_ListEntryViewModelTakesItem) {
+    constexpr uint32 ModelItems = 8;
+    constexpr Vec2 ModelArea{100, 50};
+    constexpr StringView ModelName = "Item";
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    LibraryBench bench;
+    REQUIRE(bench.Build(5));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    const ObjectHandle entryAsset = bench.MakeEntry(AssetId{LibraryEntryAsset});
+    REQUIRE(!entryAsset.IsNull());
+    REQUIRE(bench.AddEntryViewModel(entryAsset, ModelName, ViewModelCreation::Manual));
+    ObjectHandle assetList;
+    REQUIRE(!bench.MakeScreen(AssetId{LibraryScreenAsset}, AssetId{LibraryEntryAsset}, &assetList)
+                 .IsNull());
+    REQUIRE(bench.SetListViewModel(assetList, ModelName));
+
+    WidgetTemplateLibrary library(*bench.memory, bench.allocator);
+    auto made = library.FindOrCompile(AssetId{LibraryScreenAsset});
+    REQUIRE(made);
+    auto screen = made.Value()->Instantiate(*bench.objects);
+    REQUIRE(screen);
+    const ObjectHandle listId = LibraryRootList(*bench.objects, screen.Value().Handle());
+    auto listBorrow = bench.objects->ResolveForWrite<ListViewWidget>(access, listId);
+    REQUIRE(listBorrow);
+    ListViewWidget& list = *listBorrow.Value().Get().Value();
+    CHECK(list.EntryViewModel() == ModelName);
+    Array<ObjectHandle> items(bench.allocator);
+    for (uint32 i = 0; i < ModelItems; ++i) {
+        auto item =
+            bench.objects->NewObject<SpacerWidget>(access, GeneratedType<SpacerWidget>::Id());
+        REQUIRE(item);
+        REQUIRE(items.TryPushBack(item.Value().Handle()));
+        REQUIRE(list.AddItem(*bench.objects, item.Value().Handle()));
+    }
+
+    // 순서(53.7.3절 4항): 생성 사건 때 슬롯은 이미 항목이고, 해제 사건 때는 아직 항목이다.
+    bool checkOrder = true;
+    uint32 generated = 0;
+    uint32 releasedEvents = 0;
+    uint32 orderMisses = 0;
+    REQUIRE(list.OnEntryWidgetGenerated().TryAddLambda(
+        [&](WeakObjectRef<UserWidget> entryRef) noexcept {
+            ++generated;
+            ObjectHandle model;
+            if (checkOrder &&
+                (!LibraryEntryModel(*bench.objects, entryRef.Handle(), ModelName, model) ||
+                 model != list.ItemFromEntryWidget(entryRef.Handle()))) {
+                ++orderMisses;
+            }
+        }));
+    REQUIRE(
+        list.OnEntryWidgetReleased().TryAddLambda([&](WeakObjectRef<UserWidget> entryRef) noexcept {
+            ++releasedEvents;
+            ObjectHandle model;
+            if (checkOrder &&
+                (!LibraryEntryModel(*bench.objects, entryRef.Handle(), ModelName, model) ||
+                 model.IsNull())) {
+                ++orderMisses;
+            }
+        }));
+
+    REQUIRE(list.SetRowHeight(10));
+    Application app(bench.allocator);
+    auto view = list.TakeElement(*bench.objects);
+    REQUIRE(view);
+    app.SetRoot(view.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(ModelArea, {}), 1));
+    Array<ObjectHandle> shown(bench.allocator);
+    REQUIRE(list.DisplayedEntryWidgets(shown));
+    REQUIRE(!shown.IsEmpty());
+    for (const ObjectHandle entry : shown) {
+        ObjectHandle model;
+        REQUIRE(LibraryEntryModel(*bench.objects, entry, ModelName, model));
+        CHECK(model == list.ItemFromEntryWidget(entry));
+    }
+
+    // 앞 항목만 남기면 뒤 항목의 엔트리가 반납되고(반납 보관은 남은 항목 수까지라 엔트리는 살아
+    // 있다) 슬롯이 빈다.
+    constexpr usize ModelKept = 3;
+    REQUIRE(shown.Size() > ModelKept);
+    Array<ObjectHandle> released(bench.allocator);
+    for (const ObjectHandle entry : shown) {
+        const ObjectHandle item = list.ItemFromEntryWidget(entry);
+        bool kept = false;
+        for (usize i = 0; i < ModelKept; ++i) {
+            kept = kept || items[i] == item;
+        }
+
+        if (!kept) {
+            REQUIRE(released.TryPushBack(entry));
+        }
+    }
+
+    REQUIRE(list.SetListItems(*bench.objects, items.View().Slice(0, ModelKept)));
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(ModelArea, {}), 2));
+    for (const ObjectHandle entry : released) {
+        ObjectHandle model;
+        REQUIRE(LibraryEntryModel(*bench.objects, entry, ModelName, model));
+        CHECK(model.IsNull());
+    }
+
+    // 다시 넣으면 재사용한 엔트리가 새 항목을 받는다.
+    REQUIRE(list.SetListItems(*bench.objects, items.View()));
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(ModelArea, {}), 3));
+    shown.Clear();
+    REQUIRE(list.DisplayedEntryWidgets(shown));
+    REQUIRE(!shown.IsEmpty());
+    for (const ObjectHandle entry : shown) {
+        ObjectHandle model;
+        REQUIRE(LibraryEntryModel(*bench.objects, entry, ModelName, model));
+        CHECK(model == list.ItemFromEntryWidget(entry));
+    }
+
+    CHECK(generated == released.Size() + shown.Size() && releasedEvents == released.Size());
+    CHECK(orderMisses == 0);
+    CHECK(warnings.UiWarnings() == 0);
+
+    // 정의 클래스(Spacer)가 아닌 항목: Error 한 번, 그 엔트리의 슬롯은 빈다.
+    checkOrder = false;
+    warnings.Watch("UiWidget.List", "could not be set or cleared");
+    for (uint32 i = 0; i < 2; ++i) {
+        auto wrong =
+            bench.objects->NewObject<CheckBoxWidget>(access, GeneratedType<CheckBoxWidget>::Id());
+        REQUIRE(wrong);
+        REQUIRE(list.InsertItem(*bench.objects, 0, wrong.Value().Handle()));
+    }
+
+    // 스크롤은 보던 맨 위 항목을 붙잡으므로(53.7.2절 8항) 한 번 배치한 뒤 맨 위로 올린다.
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(ModelArea, {}), 4));
+    REQUIRE(list.SetScrollOffset(0));
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(ModelArea, {}), 5));
+    CHECK(warnings.Watched() == 1);
+    const ObjectHandle wrongEntry = list.EntryWidgetFromItem(list.Items()[0]);
+    REQUIRE(!wrongEntry.IsNull());
+    ObjectHandle wrongModel;
+    REQUIRE(LibraryEntryModel(*bench.objects, wrongEntry, ModelName, wrongModel));
+    CHECK(wrongModel.IsNull());
+
+    list.ReleaseElements();
+    app.SetRoot({});
+}
+
+// RUI1021 두 사례(53.7.3절 3항 — UH3c2): 엔트리 ViewModel 이름이 엔트리 template의 정의에 없음
+// (NotFound), 그 정의가 Manual이 아님(InvalidArgument). 대상 칸은 목록 노드 stable ID다. 코드로
+// 만든 목록(Compile 검사 없음)은 붙을 때 Error 한 번이다.
+TEST(UiWidget_ListEntryViewModelDiagnostics) {
+    constexpr uint32 DiagnosticItems = 3;
+    constexpr Vec2 DiagnosticArea{100, 50};
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    LibraryBench bench;
+    REQUIRE(bench.Build(6));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    WidgetTemplateLibrary library(*bench.memory, bench.allocator);
+
+    // 정의에 없는 이름.
+    {
+        const ObjectHandle entryAsset = bench.MakeEntry(AssetId{LibraryModelEntryAsset});
+        REQUIRE(bench.AddEntryViewModel(entryAsset, "Item", ViewModelCreation::Manual));
+        ObjectHandle list;
+        REQUIRE(!bench
+                     .MakeScreen(AssetId{LibraryModelMissingScreen},
+                                 AssetId{LibraryModelEntryAsset}, &list)
+                     .IsNull());
+        REQUIRE(bench.SetListViewModel(list, "Missing"));
+        WidgetCompileDiagnostic why(bench.allocator);
+        auto made = library.FindOrCompile(AssetId{LibraryModelMissingScreen}, &why);
+        REQUIRE(!made);
+        CHECK(made.Error() == ErrorCode::NotFound);
+        CHECK(why.code == WidgetCompileDiagnosticCode::ListEntryViewModelInvalid);
+        CHECK(why.widget == bench.StableIdOf(list));
+    }
+
+    // Manual이 아닌 정의.
+    {
+        const ObjectHandle entryAsset = bench.MakeEntry(AssetId{LibraryCreatedEntryAsset});
+        REQUIRE(bench.AddEntryViewModel(entryAsset, "Item", ViewModelCreation::CreateInstance));
+        ObjectHandle list;
+        REQUIRE(!bench
+                     .MakeScreen(AssetId{LibraryCreatedScreen}, AssetId{LibraryCreatedEntryAsset},
+                                 &list)
+                     .IsNull());
+        REQUIRE(bench.SetListViewModel(list, "Item"));
+        WidgetCompileDiagnostic why(bench.allocator);
+        auto made = library.FindOrCompile(AssetId{LibraryCreatedScreen}, &why);
+        REQUIRE(!made);
+        CHECK(made.Error() == ErrorCode::InvalidArgument);
+        CHECK(why.code == WidgetCompileDiagnosticCode::ListEntryViewModelInvalid);
+        CHECK(why.widget == bench.StableIdOf(list));
+    }
+
+    // 실패한 화면은 캐시에 없어 다시 물어도 실패다. 유효한 엔트리 template 둘은 캐시에 남는다.
+    CHECK(library.CachedCount() == 2);
+    CHECK(library.FindOrCompile(AssetId{LibraryModelMissingScreen}).Error() == ErrorCode::NotFound);
+    CHECK(library.CachedCount() == 2);
+
+    // 코드 목록: 엔트리 클래스에 ViewModel 확장이 없다 — 붙을 때 Error 한 번, 엔트리는 만든다.
+    auto made =
+        bench.objects->NewObject<ListViewWidget>(access, GeneratedType<ListViewWidget>::Id());
+    REQUIRE(made);
+    auto listBorrow = bench.objects->ResolveForWrite<ListViewWidget>(access, made.Value().Handle());
+    REQUIRE(listBorrow);
+    ListViewWidget& list = *listBorrow.Value().Get().Value();
+    REQUIRE(list.SetEntryWidgetClass(ClassRef<UserWidget>::Of<ListEntryFixtureWidget>()));
+    REQUIRE(list.SetEntryViewModel("Item"));
+    for (uint32 i = 0; i < DiagnosticItems; ++i) {
+        auto item =
+            bench.objects->NewObject<SpacerWidget>(access, GeneratedType<SpacerWidget>::Id());
+        REQUIRE(item);
+        REQUIRE(list.AddItem(*bench.objects, item.Value().Handle()));
+    }
+
+    REQUIRE(list.SetRowHeight(10));
+    warnings.Watch("UiWidget.List", "could not be set or cleared");
+    Application app(bench.allocator);
+    auto view = list.TakeElement(*bench.objects);
+    REQUIRE(view);
+    app.SetRoot(view.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(DiagnosticArea, {}), 1));
+    CHECK(warnings.Watched() == 1);
+    Array<ObjectHandle> shown(bench.allocator);
+    REQUIRE(list.DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == DiagnosticItems);
+    // 붙은 뒤에는 이름을 바꾸지 못한다.
+    CHECK(list.SetEntryViewModel("Other").Error() == ErrorCode::Busy);
+
+    // 떼면 바꿀 수 있고, 다시 붙이면 새 이름으로 원본을 만든다(빈 이름 — 더 Error가 없다).
+    list.ReleaseElements();
+    app.SetRoot({});
+    REQUIRE(list.SetEntryViewModel({}));
+    auto again = list.TakeElement(*bench.objects);
+    REQUIRE(again);
+    app.SetRoot(again.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(DiagnosticArea, {}), 2));
+    shown.Clear();
+    REQUIRE(list.DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == DiagnosticItems);
+    CHECK(warnings.Watched() == 1);
+
+    list.ReleaseElements();
+    app.SetRoot({});
 }
 
 } // namespace rocks::ui

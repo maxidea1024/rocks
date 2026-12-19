@@ -18,6 +18,9 @@ public:
     // entryClass(엔트리 클래스) 또는 entryTemplate(에셋 엔트리) 중 하나로 엔트리를 만든다.
     WidgetEntryRowSource(ObjectRegistry& objects, ObjectHandle owner, TypeId entryClass,
                          SharedPtr<const WidgetTemplate> entryTemplate) noexcept;
+    // 비어 있지 않으면 항목을 엔트리의 이 이름 ViewModel 슬롯에 넣는다(53.7.3절 4항). 행을 만들기
+    // 전에만 바꾼다(행이 있으면 Busy). 할당 실패는 OutOfMemory다(원본을 쓰지 않는다).
+    Result<void> AssignEntryViewModel(StringView name) noexcept;
 
     Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override;
     Result<void> BindRow(Element& row, TableItem item) noexcept override;
@@ -39,8 +42,10 @@ public:
     // 원본에 돌아오지 못했을 때 새 Element를 만들기 전에 쓴다(ListView 소멸자는 원본을 부르지
     // 않는다 — 53.7.1절 3항).
     void DiscardAllRows() noexcept;
-    // 이 원본이 entryClass·entryTemplate로 엔트리를 만드는지다(목록 설정이 바뀌었는지 본다).
-    bool Matches(TypeId entryClass, const WidgetTemplate* entryTemplate) const noexcept;
+    // 이 원본이 entryClass·entryTemplate·entryViewModel로 엔트리를 만드는지다(목록 설정이
+    // 바뀌었는지 본다).
+    bool Matches(TypeId entryClass, const WidgetTemplate* entryTemplate,
+                 StringView entryViewModel) const noexcept;
 
 private:
     struct Row {
@@ -67,13 +72,19 @@ private:
     void BroadcastEntryEvent(bool generated, ObjectHandle entry) noexcept;
     // 통지 실패를 목록마다 한 번 남긴다.
     void WarnOnce(StringView function, ErrorCode error) noexcept;
+    // 엔트리 ViewModel 슬롯에 model을 넣는다(빈 handle은 비운다 — 53.7.3절 4항).
+    void SetEntryViewModel(ObjectHandle entry, ObjectHandle model) noexcept;
+    // 엔트리 ViewModel 넣기·비우기 실패를 목록마다 한 번 Error로 남긴다.
+    void LogViewModelFailure(ErrorCode error) noexcept;
 
     TypeId entryClass_;
     SharedPtr<const WidgetTemplate> entryTemplate_;
+    String entryViewModel_;
     Array<Row> rows_;
     // 다음 엔트리 이름 번호다(목록 outer 아래 이름이 겹치지 않게 — Entry0, Entry1, ...).
     uint32 nextEntry_ = 0;
     bool warned_ = false;
+    bool viewModelErrorLogged_ = false;
 };
 
 } // namespace rocks::ui

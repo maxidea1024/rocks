@@ -40,6 +40,13 @@ constinit CVar<int32> ReloadUnrelatedSettingVar =
         .Help("Test setting that is not the culture")
         .UserSetting();
 
+// 이름으로 따르는 언어 설정이다(LZ5e5a1 — Strata 에디터 UI의 internationalization.editor_culture
+// 자리). 게임 설정 internationalization.culture와 따로다.
+constexpr StringView NamedCultureSettingName = "internationalization.reloadtestnamed";
+constinit CVar<String> NamedCultureSettingVar = cvar::Var(NamedCultureSettingName, "")
+                                                    .Help("Test culture setting followed by name")
+                                                    .UserSetting();
+
 // 문법이 깨진 ko 번역 파일이다(번역자가 저장 중 실수한 꼴 — 3행에서 끊김).
 constexpr StringView BrokenKoreanFile = "{\n  format: 1,\n  culture: \"ko\",\n  texts: {\n";
 constexpr StringView KoreanFilePath = "Engine/ko/Edit.json5";
@@ -506,9 +513,14 @@ TEST(TextServiceWatch_HostConfigWiring) {
     const String engine = CatalogRootPath(folder, "Engine");
     ConfigFixture fixture(DevelopmentRules());
     config::ConfigContext& settings = fixture.Context();
+    REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
+    // 처음 값은 따르는 설정에서 읽는다(desc.setting은 비운다 — LZ5e5a1).
+    REQUIRE(
+        settings.AddAssignment(config::ConfigLayer::Console, "korean", CultureSettingName, "ko"));
+    REQUIRE(settings.Sync());
     HostTextServiceDesc desc;
     desc.engineDir = engine.View();
-    desc.setting = "ko";
+    desc.cultureSettingName = CultureSettingName;
     desc.useOsLanguages = false;
     desc.config = &settings;
     auto started = StartHostTextService(desc);
@@ -516,7 +528,8 @@ TEST(TextServiceWatch_HostConfigWiring) {
     TextService& service = *started.Value();
     CHECK(ShowWith(service.Acquire(), "Edit.Copy", "Copy").View() == "복사");
     // 설정 따르기는 출시 빌드에서도 걸려 있다.
-    CHECK(service.FollowCultureSetting(settings, false).Error() == ErrorCode::AlreadyExists);
+    CHECK(service.FollowCultureSetting(settings, CultureSettingName, false).Error() ==
+          ErrorCode::AlreadyExists);
     if (IsReleaseBuild) {
         return;
     }
@@ -578,7 +591,7 @@ TEST(TextServiceWatch_GamePreviewRole) {
         settings.AddAssignment(config::ConfigLayer::Console, "korean", CultureSettingName, "ko"));
     REQUIRE(settings.Sync());
     CHECK(service.Culture() == "en");
-    CHECK(service.FollowCultureSetting(settings, false));
+    CHECK(service.FollowCultureSetting(settings, CultureSettingName, false));
 
     // 언어는 셸이 고른다. 프로젝트와 엔진 번역이 함께 보인다.
     REQUIRE(service.SetCulture("ko"));
@@ -608,8 +621,9 @@ TEST(TextServiceSetting_FollowsTheCultureSetting) {
     REQUIRE(settings.Register(ReloadUnrelatedSettingVar));
     REQUIRE(settings.Sync());
     UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
-    REQUIRE(service->FollowCultureSetting(settings, false));
-    CHECK(service->FollowCultureSetting(settings, false).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(service->FollowCultureSetting(settings, CultureSettingName, false));
+    CHECK(service->FollowCultureSetting(settings, CultureSettingName, false).Error() ==
+          ErrorCode::AlreadyExists);
     ServiceLogs logs;
     LogInstallScope installed(logs.logs);
 
@@ -671,6 +685,121 @@ TEST(TextServiceSetting_FollowsTheCultureSetting) {
     REQUIRE(
         settings.AddAssignment(config::ConfigLayer::Console, "later", CultureSettingName, "ko"));
     CHECK(settings.Sync());
+}
+
+// 이름으로 따르기(8.4절 LZ5e5a1): 따르는 이름의 값이 바뀌면 다시 고르고, 게임 설정
+// internationalization.culture가 바뀌어도 그대로다(값 비교 — 바뀐 Sync지만 따르는 값은 같다). 이름
+// 오류는 FollowCultureSetting과 ReadCultureSetting(config, name)이 같다.
+TEST(TextServiceSetting_FollowsANamedSetting) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    ConfigFixture fixture(DevelopmentRules());
+    config::ConfigContext& settings = fixture.Context();
+    REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
+    REQUIRE(settings.Register(NamedCultureSettingVar, ReloadUnrelatedSettingVar));
+    REQUIRE(settings.Sync());
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+
+    // 이름 오류다. 실패한 걸기는 다음 걸기를 막지 않는다.
+    CHECK(service->FollowCultureSetting(settings, "", false).Error() == ErrorCode::InvalidArgument);
+    CHECK(service->FollowCultureSetting(settings, "internationalization.missing", false).Error() ==
+          ErrorCode::NotFound);
+    CHECK(service->FollowCultureSetting(settings, "internationalization.reloadtestunrelated", false)
+              .Error() == ErrorCode::TypeMismatch);
+    CHECK(ReadCultureSetting(settings, "").Error() == ErrorCode::InvalidArgument);
+    CHECK(ReadCultureSetting(settings, "internationalization.missing").Error() ==
+          ErrorCode::NotFound);
+    CHECK(ReadCultureSetting(settings, "internationalization.reloadtestunrelated").Error() ==
+          ErrorCode::TypeMismatch);
+    auto empty = ReadCultureSetting(settings, NamedCultureSettingName);
+    REQUIRE(empty);
+    CHECK(empty.Value().IsEmpty());
+
+    REQUIRE(service->FollowCultureSetting(settings, NamedCultureSettingName, false));
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    ReloadWatch watch(*service);
+
+    // 게임 설정만 바뀐 Sync는 따르는 값이 그대로라 다시 고르지 않는다.
+    REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "game", CultureSettingName, "ko"));
+    REQUIRE(settings.Sync());
+    CHECK(watch.revisions == 0);
+    CHECK(service->Culture() == "en");
+    CHECK(logs.Count(LogLevel::Info, SettingChangedTemplate) == 0);
+
+    REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "editor", NamedCultureSettingName,
+                                   "ko"));
+    REQUIRE(settings.Sync());
+    CHECK(watch.revisions == 1);
+    CHECK(service->Culture() == "ko");
+    CHECK(logs.Count(LogLevel::Info, SettingChangedTemplate) == 1);
+    auto korean = ReadCultureSetting(settings, NamedCultureSettingName);
+    REQUIRE(korean);
+    CHECK(korean.Value() == "ko");
+
+    // 따르는 값이 그대로인 Sync(다른 변수만 바뀜)도 그대로다.
+    REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "unrelated",
+                                   "internationalization.reloadtestunrelated", "3"));
+    REQUIRE(settings.Sync());
+    CHECK(watch.revisions == 1);
+    CHECK(logs.Count(LogLevel::Info, SettingChangedTemplate) == 1);
+
+    // 비우면 원문이다(게임 설정 ko는 보지 않는다).
+    REQUIRE(settings.Unset(config::ConfigLayer::Console, "editor"));
+    REQUIRE(settings.Sync());
+    CHECK(logs.Count(LogLevel::Info, SettingClearedTemplate) == 1);
+    CHECK(watch.revisions == 2);
+    CHECK(service->Culture() == "en");
+}
+
+// config가 있는 Ui 역할은 따를 설정 이름이 있어야 하고(조용히 게임 설정을 따르지 않는다), 이름
+// 오류는 시작 실패다. GamePreview 역할은 이름을 보지 않는다.
+TEST(TextServiceSetting_HostNeedsASettingName) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteCatalog(folder, "Engine/Content/Localization", "en", "en", "Edit",
+                         "    \"Edit.Copy\": { source: \"Copy\" },\n"));
+    const String engine = CatalogRootPath(folder, "Engine");
+    ConfigFixture fixture(DevelopmentRules());
+    config::ConfigContext& settings = fixture.Context();
+    REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
+    REQUIRE(settings.Sync());
+    HostTextServiceDesc desc;
+    desc.engineDir = engine.View();
+    desc.useOsLanguages = false;
+    desc.config = &settings;
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    auto unnamed = StartHostTextService(desc);
+    CHECK(!unnamed && unnamed.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Count(LogLevel::Error,
+                     "The text service has a settings context but no culture setting name to "
+                     "follow") == 1);
+
+    desc.cultureSettingName = "internationalization.missing";
+    auto missing = StartHostTextService(desc);
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+    CHECK(logs.Count(LogLevel::Error,
+                     "The culture setting '{Setting}' could not be followed ({Error})") == 1);
+
+    // 따르는 Ui 역할은 처음 값을 그 설정에서 읽으므로 따로 넘긴 값은 거부한다(두 값이 어긋나지
+    // 않게).
+    desc.cultureSettingName = CultureSettingName;
+    desc.setting = "ko";
+    auto mixed = StartHostTextService(desc);
+    CHECK(!mixed && mixed.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Count(LogLevel::Error,
+                     "The text service reads its first culture from the setting '{Setting}'; the "
+                     "host must leave the setting value empty") == 1);
+
+    // GamePreview 역할은 이름(없는 이름이어도)과 값을 보지 않는다.
+    desc.role = HostTextServiceRole::GamePreview;
+    desc.cultureSettingName = "internationalization.missing";
+    auto preview = StartHostTextService(desc);
+    CHECK(preview);
 }
 
 // 감시를 연다. 없는 루트는 Info 뒤 빼고, 두 번 열면 AlreadyExists다(출시 빌드는 Unsupported).
