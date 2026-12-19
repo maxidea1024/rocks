@@ -70,6 +70,13 @@ struct TerrainRenderDesc {
     // heightmap 삽입 텍스처와 UV scale·bias(UE HeightmapUVScaleBias)다.
     RenderTextureRef heightmap;
     Vec4 heightmapScaleBias{1.0f, 1.0f, 0.0f, 0.0f};
+    // heightmap mip 0 텍셀 크기다(UE HeightmapTextureSize — 렌더러 CPU에는 텍스처 테이블이 없어
+    // 값으로 싣는다, Renderer 45.2.9절). WorldIntegration이 삽입 텍스처 등록부에서 채운다(공급자
+    // 값은 무시한다). x·y > 0이다.
+    IntVec2 heightmapSize{};
+    // heightmap 내용 revision이다(WorldIntegration이 그 삽입 텍스처의 사각형 갱신마다 올린다 —
+    // 그림자 캐시 서명이 읽는다, 45.2.9절).
+    uint32 heightmapRevision = 0;
     // weightmap UV scale·bias와 subsection offset(UE WeightmapUVScaleBias·WeightmapSubsectionOffset
     // — weightmap 텍스처는 머티리얼 파라미터다)이다.
     Vec4 weightmapScaleBias{1.0f, 1.0f, 0.0f, 0.0f};
@@ -106,6 +113,10 @@ struct TerrainRenderDesc {
     bool renderCustomDepth = false;
     uint8 customDepthStencilValue = 0;
     bool visibleInMainPass = true;
+    // decal을 받는가와 contact shadow를 드리우는가다(UE primitive 기본 decal 수신·지형 proxy
+    // bCastContactShadow — 둘 다 기본 참, base pass 스텐실 기준 값·그리기 flag가 읽는다, 45.2.9절).
+    bool receivesDecals = true;
+    bool castContactShadow = true;
     // 최대 그리기 거리(cm — 0 = 끝없음)다.
     double maxDrawDistance = 0.0;
 

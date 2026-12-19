@@ -16,7 +16,7 @@ struct PositionOnlyDepthVaryings {
 };
 
 PositionOnlyDepthVaryings DepthPositionOnlyVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    const GpuSceneInstance instance = LoadGpuSceneInstance(GpuSceneInstanceIndex(instanceId));
+    const GpuSceneInstance instance = LoadGpuSceneInstance(GetVertexInputInstanceIndex(instanceId));
     PositionOnlyDepthVaryings varyings;
     varyings.position =
         GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input)));

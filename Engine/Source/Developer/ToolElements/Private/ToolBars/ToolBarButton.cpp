@@ -52,6 +52,8 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
     auto content = MakeToolBarContent(allocator_, shaper_, style,
                                       {.kind = args.kind,
                                        .icon = args.block->icon,
+                                       .overlayIcon = args.block->overlayIcon,
+                                       .overlayColor = args.block->overlayColor,
                                        .label = args.block->label.Clone(),
                                        .showLabel = args.showLabel});
     if (!content) {

@@ -1,6 +1,7 @@
 #include <UiCore/TimeUnits.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui {
 
@@ -113,6 +114,17 @@ private:
     // 키보드 초점 툴팁은 커서가 아니라 소유자 아래 왼쪽에 놓는다.
     bool belowOwner_;
 };
+
+// 툴팁을 가졌어도 지금은 소유자가 되지 않는 요소다 — 메뉴가 열린 MenuAnchor(Docs/Design/
+// UiToolkit 20.16절, UE SComboButton::GetFilteredToolTipText). 소유자 찾기는 부모로 계속 간다.
+bool IsToolTipSuppressed(const Element& element) noexcept {
+    const auto* anchor = ElementCast<MenuAnchor>(&element);
+    return anchor && anchor->IsOpen();
+}
+
+bool OffersToolTip(const Element& element) noexcept {
+    return element.HasToolTip() && !IsToolTipSuppressed(element);
+}
 } // namespace
 
 double Application::ToolTipTime() const noexcept {
@@ -226,7 +238,7 @@ void Application::ObserveToolTip(const PointerEvent& event, Element* hit,
     }
 
     Element* owner = hit;
-    while (owner && !owner->HasToolTip()) {
+    while (owner && !OffersToolTip(*owner)) {
         owner = owner == scope.Get() ? nullptr : owner->Parent();
     }
 
@@ -284,7 +296,7 @@ SharedPtr<Element> Application::FindToolTipOwner(const SharedPtr<Element>& focus
     }
 
     for (Element* node = focus.Get(); node; node = node->Parent()) {
-        if (node->HasToolTip()) {
+        if (OffersToolTip(*node)) {
             if (node == focus.Get()) {
                 return focus;
             }
@@ -491,7 +503,7 @@ void Application::AdvanceToolTips() noexcept {
         auto owner = toolTips_[i].owner.Lock();
         const bool ownerChanged =
             !toolTips_[i].placed &&
-            (!owner || !owner->HasToolTip() || owner->ToolTipRevision() != toolTips_[i].revision);
+            (!owner || !OffersToolTip(*owner) || owner->ToolTipRevision() != toolTips_[i].revision);
         if (!root_ || !owner || !owner->IsInputPathActive(*root_, true, false) || ownerChanged ||
             (toolTips_[i].leaveDue != 0 && now >= toolTips_[i].leaveDue)) {
             CloseToolTip(user);

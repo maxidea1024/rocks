@@ -319,6 +319,11 @@ ROCKS_TEXTURETOOLS_API float Clamp01NansTo0(float value) noexcept;
 // level을 choice 형식으로 부호화한다(12.17.5 3). 오류: 할당 실패, 인코더 오류.
 Result<void> Encode(Allocator& allocator, const Level& level, const TextureFormatChoice& choice,
                     const EncodeOptions& options, Array<uint8>& out) noexcept;
+// level을 choice 형식을 GPU가 표본한 값에서 양자화만 뺀 RGBA32F 선형 byte로 쓴다(굽기 빌드 값 —
+// Docs/Design/AssetSystem 12.13.1절). 순서: 인코더 입력 채널 배치 → 형식 값 범위(NaN → 0) → view
+// swizzle. 오류: 할당 실패.
+Result<void> EncodeLinear(const Level& level, const TextureFormatChoice& choice,
+                          const EncodeOptions& options, Array<uint8>& out) noexcept;
 // 채널을 복제한다(12.17절 TD6).
 void Replicate(Level& level, TextureChannelReplicate replicate) noexcept;
 

@@ -9,6 +9,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Application/InputAdapter.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Popups/ToolTip.h>
 
 namespace rocks::ui {
@@ -481,6 +482,97 @@ TEST(UiFramework_ToolTipHeaderArrangesInsideNarrowWindow) {
     REQUIRE(tipBounds && keyBounds);
     CHECK(keyBounds.Value().max.x <= tipBounds.Value().max.x);
     CHECK(title.Value()->Layout().Lines().Size() > 1);
+}
+
+} // namespace rocks::ui
+
+namespace rocks::ui {
+
+namespace {
+
+double anchorTipClock = 0;
+double ReadAnchorTipClock() noexcept {
+    return anchorTipClock;
+}
+
+// 만든 횟수를 세는 툴팁 factory다(어느 소유자의 툴팁이 열렸는지 본다).
+Element::ToolTipFactory CountingToolTip(const SharedPtr<Frame>& content, int* made) noexcept {
+    return Element::ToolTipFactory::CreateLambda(
+        [content, made]() noexcept -> Result<SharedPtr<Element>> {
+            ++*made;
+            return Result<SharedPtr<Element>>::Success(content);
+        });
+}
+
+} // namespace
+
+TEST(UiFramework_ToolTipSkipsOpenMenuAnchor) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    auto root = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    auto holder = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto anchor = SharedPtr<MenuAnchor>::TryMake(allocator, allocator);
+    auto face = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto holderTip = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto anchorTip = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(root && holder && anchor && face && holderTip && anchorTip);
+    face.Value()->SetDesiredSize({20, 10});
+    holderTip.Value()->SetDesiredSize({30, 10});
+    anchorTip.Value()->SetDesiredSize({30, 10});
+    REQUIRE(anchor.Value()->Construct(
+        {.content = face.Value(),
+         .makeMenu = MenuAnchor::MenuFactory::CreateLambda(
+             [&allocator]() noexcept -> Result<SharedPtr<Element>> {
+                 auto menu = SharedPtr<Frame>::TryMake(allocator, allocator);
+                 if (!menu) {
+                     return Result<SharedPtr<Element>>::Failure(menu.Error());
+                 }
+
+                 menu.Value()->SetDesiredSize({40, 20});
+                 return Result<SharedPtr<Element>>::Success(menu.Value());
+             })}));
+    int holderMade = 0;
+    int anchorMade = 0;
+    REQUIRE(holder.Value()->SetToolTipFactory(CountingToolTip(holderTip.Value(), &holderMade)));
+    REQUIRE(anchor.Value()->SetToolTipFactory(CountingToolTip(anchorTip.Value(), &anchorMade)));
+    REQUIRE(holder.Value()->TryAddChild(anchor.Value()));
+    REQUIRE(
+        root.Value()->TryAddSlot(holder.Value(), {.offset = {0, 0, 20, 10}, .alignment = {0, 0}}));
+    app.SetRoot(root.Value());
+    anchorTipClock = 0;
+    app.SetClock(ClockFunction::CreateStatic(&ReadAnchorTipClock));
+    REQUIRE(app.SetToolTipTiming(0.5, 0));
+    const auto frame = [&app]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root({100, 60}, {}), 1));
+    };
+    const auto elapse = [&frame]() noexcept {
+        anchorTipClock += 1;
+        return frame() && frame();
+    };
+    REQUIRE(frame());
+    // 닫힌 anchor 위에서는 anchor 자신의 툴팁이 뜬다.
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {5, 5}}));
+    REQUIRE(elapse());
+    CHECK(app.IsToolTipOpen(0));
+    CHECK(anchorMade == 1 && holderMade == 0);
+    // 툴팁이 열린 채 메뉴가 열리면(키보드 등) 다음 진행에서 닫는다(20.16절).
+    REQUIRE(anchor.Value()->Open());
+    REQUIRE(frame());
+    CHECK(!app.IsToolTipOpen(0));
+    // 메뉴가 열린 동안 anchor 위 이동은 anchor를 건너뛰고 부모 툴팁을 띄운다(UE 빈 툴팁 — 부모로).
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {6, 5}}));
+    REQUIRE(elapse());
+    CHECK(app.IsToolTipOpen(0));
+    CHECK(anchorMade == 1 && holderMade == 1);
+    // 메뉴가 닫히면 다음 이동부터 anchor가 다시 소유자다(지연은 처음부터).
+    anchor.Value()->Close();
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {7, 5}}));
+    REQUIRE(frame());
+    CHECK(anchorMade == 1);
+    REQUIRE(elapse());
+    CHECK(app.IsToolTipOpen(0));
+    CHECK(anchorMade == 2 && holderMade == 1);
+    app.SetClock({});
 }
 
 } // namespace rocks::ui

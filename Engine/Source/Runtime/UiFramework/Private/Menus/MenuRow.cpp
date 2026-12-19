@@ -52,6 +52,8 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
     isChecked_ = Move(args.isChecked);
     execute_ = Move(args.execute);
     icon_ = args.icon;
+    overlayIcon_ = args.overlayIcon;
+    overlayColor_ = args.overlayColor;
     hasSubMenu_ = static_cast<bool>(args.subMenu);
     if (hasSubMenu_) {
         // 바깥 누름 닫기는 켠 채다 — 부모 메뉴의 다른 곳을 누르면 하위 메뉴만 닫힌다(UE
@@ -110,6 +112,14 @@ MenuCheckKind MenuRow::CheckKind() const noexcept {
 
 StringView MenuRow::LabelText() const noexcept {
     return label_ ? label_->GetText() : StringView{};
+}
+
+VectorImageKey MenuRow::OverlayIcon() const noexcept {
+    return overlayIcon_;
+}
+
+ColorRef MenuRow::OverlayColor() const noexcept {
+    return overlayColor_;
 }
 
 Text MenuRow::KeybindingText() const noexcept {
@@ -261,6 +271,17 @@ Result<void> MenuRow::OnPaintOverlay(PaintList& list, int32 layer) const noexcep
             size, {1, 0, 0, 1, columnX + (columnWidth - size.x) * 0.5f, middle - size.y * 0.5f}, {},
             {});
         painted = list.TryAddBrush(at, Brush::Vector(icon_, size), ink, layer);
+        if (painted && overlayIcon_ != VectorImageKey{}) {
+            // 겹침은 아이콘과 같은 자리·크기에 자기 색으로 그린다(UE FSlateIcon overlay). 전경
+            // 색이거나 꺼진 행이면 행 글자 색(비활성 흐림 포함)을 따른다(UE는 꺼진 이미지 전체를
+            // 흐린다).
+            const LinearColor overlayInk =
+                overlayColor_.source == ColorSource::Foreground || !IsEnabled()
+                    ? ink
+                    : overlayColor_.Resolve(list.Theme(), list.ColorContext());
+            painted = list.TryAddBrush(at, Brush::Vector(overlayIcon_, size), overlayInk, layer);
+        }
+
         if (!painted) {
             return painted;
         }

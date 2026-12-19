@@ -381,7 +381,7 @@ TEST(PlumeCook_EnginePackagesCurrent) {
 }
 
 // UE bSuggested가 참인 엔진 스크립트(Add Velocity 1.2, RGBToHSV·HSVToRGB 2.0, Shape Location
-// 1.1)만 suggested다(원본 버전 속성 — 06.12.16·06.12.17·06.12.19절).
+// 1.1, Scale Color 1.1)만 suggested다(원본 버전 속성 — 06.12.16·06.12.17·06.12.19·06.12.21절).
 TEST(PlumeCook_EngineScriptsSuggested) {
     ModuleBench bench;
     REQUIRE(bench.ready);
@@ -390,7 +390,8 @@ TEST(PlumeCook_EngineScriptsSuggested) {
         const AssetId id = PlumeEngineScripts[index].id;
         const bool expected =
             id == PlumeEngineScriptAddVelocityId || id == PlumeEngineScriptRGBToHSVId ||
-            id == PlumeEngineScriptHSVToRGBId || id == PlumeEngineScriptShapeLocationId;
+            id == PlumeEngineScriptHSVToRGBId || id == PlumeEngineScriptShapeLocationId ||
+            id == PlumeEngineScriptScaleColorId;
         CHECK(bench.Version(index).suggested == expected);
     }
 }

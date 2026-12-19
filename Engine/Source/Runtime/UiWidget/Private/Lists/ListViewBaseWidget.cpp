@@ -163,6 +163,12 @@ void ListViewBaseWidget::Refresh() noexcept {
     }
 }
 
+void ListViewBaseWidget::RefreshItems() noexcept {
+    if (auto live = CachedElement()) {
+        StaticElementCast<ListView>(*live).RefreshItems();
+    }
+}
+
 void ListViewBaseWidget::SetPointerScrolling(bool enabled) noexcept {
     pointerScrolling_ = enabled;
     if (auto live = CachedElement()) {

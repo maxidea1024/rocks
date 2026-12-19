@@ -1,0 +1,67 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Result.h>
+#include <EditorViewport/EditorViewportCamera.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/ViewDesc.h>
+
+namespace rocks::editor {
+
+// 직교 view 깊이 범위의 반(cm)이다(37.11절 4 — 렌더러는 음수 near를 받지 않아 카메라를 이만큼
+// 뒤로 물리고 near 0·far 두 배로 둔다. UE 직교 near −UE_OLD_WORLD_MAX의 대응).
+inline constexpr double EditorViewportOrthoDepthHalfRange = 1048576.0;
+// Frame Selected의 최소 반경(cm — UE MinimumFocusRadius)이다.
+inline constexpr double EditorViewportMinFocusRadius = 10.0;
+// 원근 Frame Selected 거리 배수다(37.15절 4 — STD235, UE는 1: bounds 구가 높이에 꼭 맞아 답답하다).
+inline constexpr double EditorViewportFocusPadding = 1.5;
+
+// view 채우기 입력이다(카메라 밖의 값).
+struct EditorViewportViewInput {
+    render::ViewId id{};
+    // 물리 픽셀 크기다(렌더 타깃 크기와 같다).
+    IntVec2 size{};
+    // 출력 렌더 타깃 handle이다(채울 때마다 서비스에서 다시 읽는다 — STD200).
+    render::RenderHandle target{};
+    uint32 frameIndex = 0;
+    // 보기 모드다(37.12절 4 — 렌더러 설정 뒤에 실어 설정이 덮지 않는다).
+    render::RenderViewMode viewMode = render::RenderViewMode::Lit;
+    bool cut = false;
+    // 편집 view인가다(Tryout 게임 view는 거짓 — 37.4절 2).
+    bool editorView = true;
+};
+
+// 카메라와 입력으로 view의 카메라·크기·출력 칸을 채운다(Docs/Design/RocksStrata 37.11절 4). 렌더러
+// 설정(FillEditorViewSettings)과 시간 칸은 건드리지 않는다 — 부르는 쪽이 먼저 채운다. 크기가 0
+// 이하이거나 handle이 비었으면 view를 건드리지 않고 거짓이다(view 없음 — STD198).
+//
+// 사용 예:
+//   render::ViewDesc view;
+//   FillEditorViewSettings(view);
+//   if (FillEditorViewportView(navigation.Camera(), {.id = id, .size = size, .target = handle,
+//                                                    .frameIndex = frame, .cut = cut}, view)) { ...
+//                                                    }
+ROCKS_EDITORVIEWPORT_API bool FillEditorViewportView(const EditorViewportCamera& camera,
+                                                     const EditorViewportViewInput& input,
+                                                     render::ViewDesc& view) noexcept;
+
+// 배치 크기(논리)와 배율(요소 배치 변환의 축 길이)로 물리 픽셀 크기를 셈한다(STD198 — 축마다
+// 반올림, 0.5 올림). 배율·크기가 유한한 양수가 아니면 그 축은 0이다.
+//   EditorViewportPixelSize(Vec2(101, 51), 1.5f);  // (152, 77)
+ROCKS_EDITORVIEWPORT_API IntVec2 EditorViewportPixelSize(Vec2 layoutSize, float scale) noexcept;
+
+// bounds(중심·반 크기)에 카메라를 맞춘다(37.11절 5 — UE FocusViewportOnBox, 바로 옮김). 원근은
+// 회전을 두고 거리를 옮기며 LookAt을 중심에 둔다(거리는 UE 값 × EditorViewportFocusPadding —
+// 37.15절 4). 직교는 위치를 중심에 두고, keepOrthoZoom(UE Ctrl)이 아니면 확대를 반경 × 30으로
+// 맞춘다. viewSize는 물리 픽셀이다(0이면 원근 비 1, 직교 기본 확대). 결과를
+// EditorViewportNavigation::SetCamera로 넣으면 다음 view가 cut이다. 중심·반 크기·화각이 유한하지
+// 않거나 결과 위치가 넘치면 InvalidArgument다.
+ROCKS_EDITORVIEWPORT_API Result<EditorViewportCamera>
+FrameEditorViewportBox(const EditorViewportCamera& camera, const Vec3d& center, const Vec3d& extent,
+                       IntVec2 viewSize, bool keepOrthoZoom) noexcept;
+
+} // namespace rocks::editor

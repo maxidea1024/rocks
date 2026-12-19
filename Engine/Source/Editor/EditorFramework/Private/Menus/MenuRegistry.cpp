@@ -172,6 +172,10 @@ Result<void> StoreMenuEntry(detail::MenuEntryRecord& record, uint64 owner,
         return sub;
     }
 
+    if (auto style = record.styleName.TryAssign(desc.styleName); !style) {
+        return style;
+    }
+
     return StoreMenuInsert(record.insert, desc.insert);
 }
 

@@ -80,6 +80,11 @@ struct EditorPackageSetConfig {
     usize fileCacheCapacity = DefaultPackageFileCacheCapacity;
     // 엔진 쓰기 잠금 대기다(BeginEngineWrite — 시험은 0으로 줄여 Busy를 바로 본다).
     uint32 engineWriteWaitMilliseconds = EngineWriteLockWaitMilliseconds;
+    // 참이면 `/Engine` 패키지를 열거나 만들 때 바로 쓰기 보호한다(EditorPackageInfo::writeProtected
+    // — Docs/Design/MaterialEditor 5.7절 ME1b4 세부 1). 편집기 세션이 켠다: 에셋 창·레벨 밖 길(의존
+    // 닫힘·자동 저장 사본 복원·다시 열기)로 열린 엔진 패키지도 저장되지 않는다. 엔진 콘텐츠를 쓰는
+    // 도구(CLI 임포트·명령 모드)는 끈다.
+    bool protectEngineContent = false;
 };
 
 // 열기·저장 경고 종류다.
@@ -244,6 +249,10 @@ struct EditorPackageInfo {
     PackageFingerprint fingerprint{};
     // 더 새 타입·커스텀 버전·섹션, 다른 스키마·더 새 버전 ImportRecord로 읽기 전용이다.
     bool readOnly = false;
+    // 편집 정책으로 저장하지 않는 패키지다(MarkWriteProtected — 쓸 수 없는 콘텐츠 `/Engine`,
+    // Docs/Design/MaterialEditor 5.7절 ME1b4). readOnly와 달리 내용은 파일과 같아 복제·굽기·
+    // reimport·참조는 그대로 되고 저장만 거부된다(자동 저장 사본도 건너뛴다).
+    bool writeProtected = false;
     // null로 이은 import다(비어 있지 않으면 저장은 명시 선택이 있어야 한다 — A2c2b).
     Array<PackageUnresolvedImport> unresolved;
     // 열 때 읽은 ImportRecord byte와 ImportOwner 의존이다(저장이 그대로 쓴다 — 임포트 A2f가 새로
@@ -341,7 +350,8 @@ public:
     // 게시한 뒤 이번에 새로 연 패키지마다(id 순, 읽기 전용·미해결 import 패키지 제외) 대표 에셋의
     // 원본 재구성 hook을 까닭 Open으로 부른다(Docs/Design/AssetSystem 12.14절 A5j2c — UE PostLoad).
     // hook이 원본을 다시 썼으면 그 패키지를 dirty로 표시하고(저장하지 않는다), 경고는
-    // SourceRebuildWarning으로 붙는다.
+    // SourceRebuildWarning으로 붙는다. protectEngineContent 집합은 이번에 연 `/Engine` 패키지(루트·
+    // 의존 모두)를 쓰기 보호로 연다(writeProtected).
     //
     // 오류(failure 진단): Initialize 전 InvalidArgument, 색인에 없음 NotFound(진단 None), 같은 id
     // 파일 둘 DuplicateAssetId / AlreadyExists, 파일 열기 실패(없음 MissingFile / NotFound, 그 밖의
@@ -369,7 +379,8 @@ public:
     // 포함)가 OS 상한을 넘으면 InvalidPath / CapacityExceeded, 같은 id가 열려 있거나 색인에 있으면
     // DuplicateAssetId / AlreadyExists, id 발급 실패(진단 None과 그 오류), type이 에셋 클래스가
     // 아니면 Registry의 오류(진단 None), initializer의 오류(진단 None — 자세한 내용은 initializer가
-    // 남긴다), initializer 안에서 부르면 Busy, 할당 실패.
+    // 남긴다), initializer 안에서 부르면 Busy, protectEngineContent 집합에서 `/Engine` 경로면
+    // PermissionDenied(진단 None), 할당 실패.
     Result<ObjectHandle> Create(const LogicalPath& path, TypeId type, AssetId id = {},
                                 AssetDiagnostic* failure = nullptr,
                                 EditorAssetInitializer* initializer = nullptr) noexcept;
@@ -411,6 +422,20 @@ public:
     // 내용이 파일과 같지 않다고 판정할 때 쓴다(Docs/Design/LevelPackage 2.5절 — 모르는 타입을
     // 건너뛰고 연 레벨, 6.6절 LP-W9 — 편입이 원소를 정리한 레벨). 오류: 열리지 않음 NotFound.
     Result<void> MarkReadOnly(AssetId id) noexcept;
+    // 열린 패키지를 쓰기 보호한다(저장이 PermissionDenied로 거부한다 — 진단 코드 None, 자동 저장
+    // 사본도 건너뛴다). 편집기가 고쳐 저장하면 안 되는 콘텐츠(`/Engine`)를 열 때 쓴다(Docs/Design/
+    // MaterialEditor 5.7절 ME1b4 — 셸 에셋 창·레벨). MarkReadOnly와 달리 복제·굽기·참조는 막지
+    // 않는다(내용은 파일과 같다). 임포트·재임포트는 그 출력·전파 대상이 쓰기 보호면
+    // PermissionDenied로 거부한다(출력을 저장하기 전에). 열린 동안 유지되고, 닫았다 다시 열면 집합
+    // 설정(protectEngineContent)으로 새로 정한다. 오류: 열리지 않음 NotFound.
+    //
+    // 사용 예:
+    //   if (!IsEditableContentMount(info->mount)) { (void)set.MarkWriteProtected(info->id); }
+    Result<void> MarkWriteProtected(AssetId id) noexcept;
+    // 이 집합이 mount의 패키지를 쓰기 보호로 열고 그 마운트에 만들기를 거부하는지다
+    // (protectEngineContent와 `/Engine`). 아직 열지 않은 대상의 저장 가능 여부를 미리 판정할 때
+    // 쓴다(재임포트 주 출력).
+    bool ProtectsMount(AssetMount mount) const noexcept;
 
     // 열린 패키지 id에 다음 저장이 쓸 bulk를 더하고 그 ref를 준다(raw는 소비된다 — 저장 단계가 만든
     // 값, Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.2절 6: 레벨 본문). 원본 재구성 sink의

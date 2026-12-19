@@ -1,10 +1,15 @@
 #pragma once
 
+#include <Core/Containers/InlineArray.h>
+#include <Core/Text/StringView.h>
 #include <Meta/GeneratedType.h>
 #include <Meta/TypeSchema.h>
+#include <Object/ObjectHandle.h>
 #include <StateTree/Execution/StateTreeActiveStates.h>
+#include <StateTree/Execution/StateTreeDataView.h>
 #include <StateTree/Execution/StateTreeStartParameters.h>
 #include <StateTree/Execution/StateTreeTransitionRequest.h>
+#include <StateTree/StateTreeExternalDataHandle.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
@@ -14,6 +19,7 @@ class TagDictionary;
 } // namespace tags
 
 class StateTreeExecutionCore;
+class StateTreeExternalDataCollector;
 class StateTreeInstanceData;
 class StateTreeRuntimeNode;
 class StateTreeRuntimeTask;
@@ -50,6 +56,13 @@ public:
                                        const tags::TagDictionary* tags = nullptr) noexcept
         : data_(data), tags_(tags) {
     }
+
+    // 부모 문맥에서 만드는 문맥이다(UE 복사 생성자 — Docs/Design/StateTree 6.5절, SRD46). 노드
+    // 콜백 안에서 다른 instance data를 돌릴 때(RunParallel 등) 쓴다. 태그 사전·수집기를 넘기고, 두
+    // template의 스키마가 같으면 문맥 data view를 복사한다. 다르면 Error 뒤 문맥 data는 빈 채다.
+    // 외부 data 수집 결과는 넘기지 않는다(이 문맥이 자기 template으로 수집한다).
+    StateTreeExecutionContext(const StateTreeExecutionContext& parent,
+                              StateTreeInstanceData& data) noexcept;
 
     StateTreeExecutionContext(const StateTreeExecutionContext&) = delete;
     StateTreeExecutionContext& operator=(const StateTreeExecutionContext&) = delete;
@@ -126,13 +139,70 @@ public:
         return static_cast<T*>(InstanceDataOfType(node, TypeIdOf<T>()));
     }
 
+    // ---- 문맥 data(6.5절). 스키마가 정한 이름으로 설정한다. view의 lease·값은 이 문맥보다
+    // 오래 살아야 한다. 필수 data가 없거나 형식이 맞지 않으면 Start·Stop·Tick이 Error 뒤
+    // Failed다(6.6절).
+
+    // 이름의 문맥 data를 설정한다(빈 view로 지운다). 없는 이름이면 거짓이다.
+    bool SetContextDataByName(StringView name, StateTreeDataView view) noexcept;
+
+    // 이름의 문맥 data다(없는 이름·설정 안 함은 빈 view).
+    StateTreeDataView ContextDataByName(StringView name) const noexcept;
+
+    // 필수 문맥 data가 모두 설정·호환이고 선택은 설정됐으면 호환인지다(UE
+    // AreContextDataViewsValid).
+    bool AreContextDataViewsValid() const noexcept;
+
+    // 외부 data 수집기다(UE SetCollectExternalDataCallback). 갱신 중(노드 콜백 안)이면 Error 뒤
+    // 무시한다. 수집기는 이 문맥보다 오래 살아야 한다.
+    void SetExternalDataCollector(StateTreeExternalDataCollector* collector) noexcept;
+
+    // ---- 노드 콜백이 읽는 외부 data(6.5절). 무효 handle(연결하지 않은 칸)은 빈 값이다. 지금
+    // 콜백 중인 노드가 없거나 이 문맥의 수집이 성공하지 않았거나 handle이 이 template의 서술과
+    // 맞지 않으면 Fatal이다.
+
+    // 수집한 view다(선택 data가 없으면 빈 view).
+    StateTreeDataView ExternalData(const StateTreeExternalDataHandle& handle) const noexcept;
+
+    // struct 외부 data를 T로 본다(선택 data가 없으면 nullptr). 서술이 struct가 아니거나 handle
+    // 형식이 T가 아니면 Fatal이다. T의 MetaCompiler 생성 헤더가 먼저 포함돼야 한다.
+    template <class T>
+    T* ExternalDataAs(const StateTreeExternalDataHandle& handle) const noexcept {
+        return static_cast<T*>(ExternalStructOfType(handle, TypeIdOf<T>()));
+    }
+
+    // 객체(클래스·interface 서술) 외부 data의 handle이다(선택 data가 없으면 빈 handle). 서술이
+    // struct면 Fatal이다. 노드는 handle로 Registry에서 빌린다.
+    ObjectHandle ExternalObject(const StateTreeExternalDataHandle& handle) const noexcept;
+
 private:
     friend class StateTreeExecutionCore;
 
+    // 외부 data 수집 결과다(문맥마다 한 번 — UE CollectedExternalCache, 6.6절 2).
+    enum class ExternalCollection : uint8 {
+        NotCollected,
+        Succeeded,
+        Failed
+    };
+
     void* InstanceDataOfType(const StateTreeRuntimeNode& node, TypeId type) noexcept;
+    void* ExternalStructOfType(const StateTreeExternalDataHandle& handle,
+                               TypeId type) const noexcept;
+    // handle의 template 서술 번호다(무효 handle은 거짓 — 계약 위반은 Fatal).
+    bool ExternalDescIndex(const StateTreeExternalDataHandle& handle, usize& index) const noexcept;
+    // view 칸을 지금 template의 문맥 + 외부 수로 연다(template이 바뀌었으면 비우고 다시 연다).
+    void OpenDataViews() noexcept;
+    // 번호의 문맥 data view다(칸을 아직 열지 않았으면 빈 view).
+    StateTreeDataView ContextView(usize index) const noexcept;
 
     StateTreeInstanceData& data_;
     const tags::TagDictionary* tags_ = nullptr;
+    StateTreeExternalDataCollector* collector_ = nullptr;
+    // 문맥 data(앞, template 수) + 외부 data(뒤)다(UE ContextAndExternalDataViews — SRD44).
+    InlineArray<StateTreeDataView, StateTreeMaxDataViews> dataViews_;
+    // dataViews_를 연 template이다(null이면 아직 열지 않았다).
+    const StateTreeTemplate* dataViewsTemplate_ = nullptr;
+    ExternalCollection externalCollection_ = ExternalCollection::NotCollected;
     // 이 문맥으로 호출 중인 실행 핵심이다(Start·Stop·Tick 동안만 — 바로 처리 요청이 쓴다).
     StateTreeExecutionCore* core_ = nullptr;
     // 지금 콜백 중인 노드다(UE FNodeInstanceDataScope — 없으면 nullptr).

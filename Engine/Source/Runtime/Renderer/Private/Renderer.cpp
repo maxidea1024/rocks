@@ -15,36 +15,6 @@
 
 namespace rocks::render {
 
-namespace {
-
-// packet이 장면을 바꾸는가다(PathTracing 장면 무효화 — 35.2절 RS11b, UE
-// InvalidatePathTracedOutput을 부르는 변경들). 로드 대기 수만 있는 packet은 바꾸지 않는다.
-// skinned pose도 장면을 바꾼다(38.5b절 RS12b — UE는 skinned 컴포넌트 bounds·morph 갱신). 천 갱신은
-// 목록 유무로 보지 않는다(매 packet 온다 — 값이 바뀐 갱신만, RenderScene::ClothChangeFrame, 38.5e절
-// RS12e).
-bool HasSceneChanges(const SceneChangeList& changes) noexcept {
-    return !changes.subsurfaceProfileAdds.IsEmpty() ||
-           !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.materialAdds.IsEmpty() ||
-           !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
-           !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
-           !changes.flagUpdates.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
-           !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
-           !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
-           !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
-           !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
-           !changes.reflectionCaptureAdds.IsEmpty() ||
-           !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
-           !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
-           !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
-           !changes.localFogVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
-           !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
-           !changes.skinPoses.IsEmpty() || changes.skyLightChanged || changes.fogChanged ||
-           changes.skyAtmosphereChanged || changes.volumetricCloudChanged ||
-           !changes.engineDefaultMaterial.IsNull();
-}
-
-} // namespace
-
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator), scenes_(allocator),
@@ -55,13 +25,13 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft),
       volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
       shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
-      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
-      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
-      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
-      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
-      lightFunctionReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
-      reflectionCaptureResolution_(0),
+      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), terrain_(allocator),
+      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
+      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
+      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
+      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
+      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
+      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     // capture cube 크기(30.3절 — sky light와 같은 규칙: 2의 거듭제곱으로 올림, [16, 1024])다.
@@ -240,6 +210,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         shadows_.views.Clear();
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
+        shadows_.terrainDraws.Clear();
+        terrain_.Clear();
         return built;
     }
 
@@ -251,7 +223,22 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         shadows_.views.Clear();
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
+        shadows_.terrainDraws.Clear();
+        terrain_.Clear();
         return shadows;
+    }
+
+    // 지형 프레임 자료(45.2.9절 TNR1b3 — view LOD 블록과 레코드)다.
+    if (auto terrain = BuildTerrain(scene); !terrain) {
+        viewCount_ = 0;
+        instanceIndices_.Clear();
+        instanceCandidates_.Clear();
+        shadows_.views.Clear();
+        shadows_.batches.Clear();
+        shadows_.ranges.Clear();
+        shadows_.terrainDraws.Clear();
+        terrain_.Clear();
+        return terrain;
     }
 
     return Result<void>::Success();
@@ -772,13 +759,15 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
                                        ? result.view.outputSize
                                        : result.view.renderSize;
         result.simpleElements.Clear();
+        // 장면 안 수집은 jitter 행렬로 TAA가 함께 거르고, PostChain 뒤 합성 수집은 jitter를 뺀
+        // 행렬로 그린다(39.5b절 — 아니면 멈춘 카메라에서도 편집 선이 프레임마다 흔들린다).
         const uint32 dropped =
             BuildSimpleElementVertices(result.view, packet.simpleElements, result.view.renderSize,
-                                       normalMask, maxSimpleElementVertices_,
-                                       result.simpleElements) +
+                                       normalMask, SimpleElementProjection::Jittered,
+                                       maxSimpleElementVertices_, result.simpleElements) +
             BuildSimpleElementVertices(result.view, packet.simpleElements, outputSize,
-                                       compositeMask, maxSimpleElementVertices_,
-                                       result.simpleElements);
+                                       compositeMask, SimpleElementProjection::NoJitter,
+                                       maxSimpleElementVertices_, result.simpleElements);
         if (dropped != 0 && !simpleElementDroppedReported_) {
             simpleElementDroppedReported_ = true;
             Log::Warning(LogRenderer,
@@ -1335,6 +1324,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             ComputeVisibleRows(scene, result.view, *scheduler_, *allocator_, result.visibleRows);
         !visible) {
         return visible;
+    }
+
+    // 지형(45.2.9절 TNR1b3 — Wireframe view도 Wireframe 항목을 만든다)이다.
+    if (auto terrain = AddViewTerrain(scene, result); !terrain) {
+        return terrain;
     }
 
     // depth prepass 묶음과 velocity 묶음(움직인 행만, historyReset view는 없음 — 22.9절)이다.

@@ -13,7 +13,7 @@ bool AssetDocument::IsReadOnly() const noexcept {
     }
 
     const EditorPackageInfo* info = set_.Find(id_);
-    return info != nullptr && info->readOnly;
+    return info != nullptr && (info->readOnly || info->writeProtected);
 }
 
 AssetDocument::~AssetDocument() {

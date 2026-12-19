@@ -7,7 +7,18 @@ InspectorLayoutBuilder::InspectorLayoutBuilder(Allocator& allocator, const TypeL
                                                ObjectRegistry& registry,
                                                const ObjectAccessContext& access) noexcept
     : allocator_(allocator), base_(base), targets_(targets), registry_(registry), access_(access),
-      edits_(allocator), sections_(allocator) {
+      edits_(allocator), sections_(allocator), customs_(allocator) {
+}
+
+void InspectorRefreshRequest::Request() const noexcept {
+    if (const SharedPtr<InspectorRefreshSignal> signal = signal_.Lock()) {
+        signal->request.ExecuteIfBound();
+    }
+}
+
+bool InspectorRefreshRequest::IsLive() const noexcept {
+    const SharedPtr<InspectorRefreshSignal> signal = signal_.Lock();
+    return signal && signal->request.IsBound();
 }
 
 Result<void> InspectorLayoutBuilder::EditCategory(StringView name,
@@ -163,6 +174,239 @@ InspectorLayoutBuilder::AddObjectSection(const InspectorObjectSection& section) 
     return sections_.TryPushBack(Move(recorded));
 }
 
+Result<void> InspectorLayoutBuilder::SortCategories(Span<const StringView> names) noexcept {
+    for (const StringView name : names) {
+        if (name.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (edits_.Size() + names.Size() + 1 > InspectorMaxLayoutEdits) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // 시작 기록 뒤 이름들이다(이름 없는 시작 기록은 Record를 거치지 않는다 — 빈 이름 검사).
+    const Marker mark = Mark();
+    Edit start{.kind = EditKind::SortStart, .name = String(allocator_)};
+    if (auto pushed = edits_.TryPushBack(Move(start)); !pushed) {
+        return pushed;
+    }
+
+    for (const StringView name : names) {
+        if (auto recorded =
+                Record(EditKind::SortedCategory, name, InspectorCategoryPriority::Default, Text());
+            !recorded) {
+            Rollback(mark);
+            return recorded;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InspectorLayoutBuilder::SortedCategories(Array<StringView>& out) const noexcept {
+    out.Clear();
+    usize start = edits_.Size();
+    for (usize index = edits_.Size(); index > 0; --index) {
+        if (edits_[index - 1].kind == EditKind::SortStart) {
+            start = index;
+            break;
+        }
+    }
+
+    for (usize index = start; index < edits_.Size(); ++index) {
+        if (edits_[index].kind == EditKind::SortedCategory) {
+            if (auto pushed = out.TryPushBack(edits_[index].name.View()); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& row,
+                                                    bool needsFactory) noexcept {
+    // 이름 없는 마디는 짓기 전체를 실패시킨다(InspectorBuilder — 행 이름 Text 필수), '/'는
+    // persistId 구분자다.
+    if (row.tag.IsEmpty() || row.tag.Contains("/") || !row.name.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (needsFactory && !row.makeValue.IsBound() && !row.makeWholeRow.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InspectorLayoutBuilder::CheckCustomCategory(StringView category) noexcept {
+    // 맨 위 범주 이름만 받는다(범주 경로 "A|B"는 짓기가 새 맨 위 범주로 만든다).
+    if (category.IsEmpty() || category.Contains("|")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InspectorLayoutBuilder::TakeCustoms(Array<Custom>& out) noexcept {
+    if (auto reserved = out.TryReserve(out.Size() + customs_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (Custom& custom : customs_) {
+        // 예약했으므로 실패하지 않는다.
+        (void)out.TryPushBack(Move(custom));
+    }
+
+    customs_.Clear();
+    return Result<void>::Success();
+}
+
+bool InspectorLayoutBuilder::HasTopCustom(StringView category, StringView tag) const noexcept {
+    for (const Custom& custom : customs_) {
+        if (custom.parent == NoCustomParent && custom.category.View() == category &&
+            custom.tag.View() == tag) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+usize InspectorLayoutBuilder::CustomRowCount() const noexcept {
+    usize count = 0;
+    for (const Custom& custom : customs_) {
+        count += custom.group ? 0 : 1;
+    }
+
+    return count;
+}
+
+usize InspectorLayoutBuilder::CustomGroupCount() const noexcept {
+    return customs_.Size() - CustomRowCount();
+}
+
+Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
+                                                  InspectorCustomRow&& row) noexcept {
+    if (auto checked = CheckCustomCategory(category); !checked) {
+        return checked;
+    }
+
+    if (auto checked = CheckCustomRow(row, true); !checked) {
+        return checked;
+    }
+
+    if (HasTopCustom(category, row.tag)) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (CustomRowCount() >= InspectorMaxCustomRows) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    Custom custom{.category = String(allocator_), .tag = String(allocator_)};
+    if (auto named = custom.category.TryAssign(category); !named) {
+        return named;
+    }
+
+    if (auto tagged = custom.tag.TryAssign(row.tag); !tagged) {
+        return tagged;
+    }
+
+    if (auto reserved = customs_.TryReserve(customs_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    // 실패할 일이 남지 않은 뒤 옮긴다(실패하면 row는 그대로다). tag는 기록의 String이 쥔다.
+    custom.row = Move(row);
+    custom.row.tag = StringView{};
+    return customs_.TryPushBack(Move(custom));
+}
+
+Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
+                                                    InspectorCustomGroup&& group) noexcept {
+    if (auto checked = CheckCustomCategory(category); !checked) {
+        return checked;
+    }
+
+    // 머리 행은 이름만 있어도 된다(격자 Group 항목 — 한 행 전체는 선택).
+    InspectorCustomRow header;
+    header.tag = group.tag;
+    header.name = group.name.Clone();
+    if (auto checked = CheckCustomRow(header, false); !checked) {
+        return checked;
+    }
+
+    for (usize index = 0; index < group.rows.Size(); ++index) {
+        if (auto checked = CheckCustomRow(group.rows[index], true); !checked) {
+            return checked;
+        }
+
+        for (usize other = 0; other < index; ++other) {
+            if (group.rows[other].tag == group.rows[index].tag) {
+                return Result<void>::Failure(ErrorCode::AlreadyExists);
+            }
+        }
+    }
+
+    if (HasTopCustom(category, group.tag)) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (CustomGroupCount() >= InspectorMaxCustomGroups ||
+        CustomRowCount() + group.rows.Size() > InspectorMaxCustomRows) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // 이름 사본을 먼저 모두 만든다(옮기기 전에 할당 실패를 끝낸다).
+    Array<Custom> made(allocator_);
+    if (auto reserved = made.TryReserve(group.rows.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index <= group.rows.Size(); ++index) {
+        const StringView tag = index == 0 ? group.tag : group.rows[index - 1].tag;
+        Custom custom{.category = String(allocator_), .tag = String(allocator_)};
+        if (auto named = custom.category.TryAssign(category); !named) {
+            return named;
+        }
+
+        if (auto tagged = custom.tag.TryAssign(tag); !tagged) {
+            return tagged;
+        }
+
+        if (auto pushed = made.TryPushBack(Move(custom)); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto reserved = customs_.TryReserve(customs_.Size() + made.Size()); !reserved) {
+        return reserved;
+    }
+
+    const auto groupIndex = static_cast<uint32>(customs_.Size());
+    made[0].group = true;
+    made[0].initiallyCollapsed = group.initiallyCollapsed;
+    made[0].row.name = Move(group.name);
+    made[0].row.filterText = Move(group.filterText);
+    made[0].row.advanced = group.advanced;
+    made[0].row.makeWholeRow = Move(group.makeWholeRow);
+    for (usize index = 0; index < group.rows.Size(); ++index) {
+        Custom& child = made[index + 1];
+        child.parent = groupIndex;
+        child.row = Move(group.rows[index]);
+        child.row.tag = StringView{};
+    }
+
+    for (Custom& custom : made) {
+        // 예약했으므로 실패하지 않는다.
+        (void)customs_.TryPushBack(Move(custom));
+    }
+
+    return Result<void>::Success();
+}
+
 void InspectorLayoutBuilder::Rollback(Marker mark) noexcept {
     // 범위 안 삭제라 실패하지 않는다.
     if (mark.edits < edits_.Size()) {
@@ -171,6 +415,10 @@ void InspectorLayoutBuilder::Rollback(Marker mark) noexcept {
 
     if (mark.sections < sections_.Size()) {
         (void)sections_.TryRemoveAt(mark.sections, sections_.Size() - mark.sections);
+    }
+
+    if (mark.customs < customs_.Size()) {
+        (void)customs_.TryRemoveAt(mark.customs, customs_.Size() - mark.customs);
     }
 }
 

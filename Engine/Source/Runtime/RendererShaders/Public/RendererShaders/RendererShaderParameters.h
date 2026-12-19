@@ -125,10 +125,6 @@ struct alignas(16) ViewConstants {
     // 편집 보기 모드(RenderViewMode 값 — Renderer 42.5a절 RN6a)다. 스칼라 묶음 끝의 빈 칸이라 벡터
     // 수가 늘지 않는다(GLES uniform 상한).
     uint32 viewMode = 0;
-    // 지형 LOD 블록 시작이다(Renderer 45.2.3·45.2.8 TNR1b2 — SceneResources::terrainLods 안 이
-    // view 블록의 첫 원소, 지형이 없으면 0). viewMode 뒤 같은 벡터의 빈 칸이다. 그림자 깊이 pass도
-    // 그림자를 낳은 주 view의 View 상수를 묶어 이 값을 읽는다(45.2.5).
-    uint32 terrainLodBase = 0;
     // 간접광 배율(선형 RGB, w 0 — Renderer 35.2절 RS11a, UE IndirectLightingColorScale·
     // PrecomputedIndirectLightingColorScale·PrecomputedIndirectSpecularColorScale)이다: 후처리
     // 간접광 색 × 세기, 정적 간접 diffuse 몫(Radia GI면 0), 반사 capture 몫(Radia 반사면 0).
@@ -176,13 +172,12 @@ struct alignas(16) SceneResources {
     // 정점마다 (P′_prev.xyz, w_t_prev)의 float 비트, Renderer 38.5e절 RS12e)다. 천 그리기가 없으면
     // 1원소 0이다. SkinnedMeshCloth 정점 입력만 읽는다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> clothVertices;
-    // 지형 레코드(component마다 float4 TerrainRecordFloat4Count개 — Renderer 45.2.7, 정수값은
-    // 정수값 float)다. Terrain 정점 입력만 읽고 그리기는 MeshDrawConstants::vertexInputRecord로 첫
-    // 원소를 받는다(채우기는 TNR1b3).
+    // 지형 자료(Renderer 45.2.9절 TNR1b3 — Renderer::Terrain())다: [LOD 영역 — view 블록을 view
+    // 순서로 잇고 float 넷을 원소 하나에 담는다, 빈 칸 −1] + [레코드 — component마다 float4
+    // TerrainRecordFloat4Count개, 정수값은 정수값 float, GPU Scene 행 칸은 bit]. Terrain 정점
+    // 입력만 읽는다: 레코드는 MeshDrawConstants::vertexInputRecord, LOD 블록 시작(float 번호)은
+    // MeshDrawConstants::instanceListOffset이다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> terrainData;
-    // view마다 지형 LOD 블록(칸마다 연속 LOD, 빈 칸 −1 — Renderer 45.2.3)이다. Terrain 정점 입력만
-    // 읽는다(블록 시작은 ViewConstants::terrainLodBase, 채우기는 TNR1b3).
-    GraphBufferSrvParameter<shader::ShaderBuffer<float>> terrainLods;
 };
 
 // Forward+ 광원 공유 자원 구조체다(Renderer 24.5절 RS1d — 상수 없음). 메시 pass 파라미터가 멤버
@@ -547,7 +542,10 @@ inline constexpr uint32 MeshDrawFlagCastContactShadow = 1u << 1;
 // 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshDraw", RootConstants)
 struct alignas(16) MeshDrawConstants {
-    // 이 그리기의 인스턴스 번호 목록 시작이다.
+    // 이 그리기의 인스턴스 번호 목록 시작이다. 정점 입력 Terrain에서는 이 그리기가 읽을 LOD 블록
+    // 시작(SceneResources::terrainData 안 float 번호 — Renderer 45.2.9절)이다: 지형은 instance
+    // 목록을 읽지 않고 GPU Scene 행을 레코드에서 읽는다(뜻은 vertexInputRecord처럼 정점 입력이
+    // 정한다).
     uint32 instanceListOffset = 0;
     // 이 그리기 메시의 UV 채널 수다(0–8). 셰이더가 머티리얼이 읽는 채널을 이 수로 clamp한다(UE
     // LocalVertexFactory의 VF_NumTexcoords — Renderer 21.5절).
@@ -598,16 +596,20 @@ struct alignas(16) LightGridConstants {
     shader::ShaderUint4 counts;
 };
 
-// 단순 요소 합성 PS의 그리기별 상수다(48 byte, Renderer 39.5b절 RS13b — 셰이더는
+// 단순 요소 합성 PS의 그리기별 상수다(64 byte, Renderer 39.5b절 RS13b — 셰이더는
 // SimpleElementComposite.<멤버>로 읽는다).
 ROCKS_SHADER_PARAMETERS(Name = "SimpleElementComposite", RootConstants)
 struct alignas(16) SimpleElementCompositeConstants {
     // 표시 대상 출력 사각형(min x·y, 크기 x·y)과 장면 깊이의 render 사각형(min x·y, 크기 x·y)이다.
     shader::ShaderInt4 outputRect;
     shader::ShaderInt4 sceneRect;
-    // x: 장면 깊이 판정(World 1, Foreground 0), y: 가림 표시(PC9a 1 — 어둡게 dither, PC9b 0 —
-    // 버림), 예약 0 둘이다.
+    // x: 장면 깊이 판정(World 늘 1, Foreground는 PC9a 1·PC9b 0), y: 가려진 조각을 어둡게 dither
+    // 할지(PC9a Foreground 1, 그 밖 0 — 버림), 예약 0 둘이다(렌더러 개정 485 — UE와 같이 가려진
+    // World는 늘 버린다).
     shader::ShaderUint4 flags;
+    // x·y: 장면 깊이의 TAA jitter(render 픽셀 — TAA가 아니면 0), 예약 0 둘이다. 합성 정점은
+    // jitter가 없으므로 장면 깊이를 jitter만큼 옮긴 자리에서 읽는다(UE DepthTextureJitter).
+    shader::ShaderFloat4 depthJitter;
 };
 
 // morph gather CS의 dispatch별 상수다(32 byte, Renderer 38.5c절 RS12c — 셰이더는

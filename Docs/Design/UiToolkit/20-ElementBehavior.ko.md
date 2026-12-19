@@ -343,6 +343,24 @@
   - **초점.** 누른 요소가 누름 초점(20.12절)으로 초점을 받은 뒤 메뉴가 닫히므로, 닫힘의 초점 되돌림(초점이 메뉴·막대 안이거나 트리에서 떨어졌을 때만 — UW7c R1)은 일어나지 않는다. 초점을 받지 않는 곳을 누르면 Rocks는 초점을 그대로 두므로(UE는 창이 받는다 — 47.6절 `WindowFocusReason`) 메뉴 안에 남은 초점을 되돌림이 메뉴를 열기 전 초점으로 돌린다.
 - **UE와 다르게 정한 것.**
   - 닫는 기준이 초점이 아니라 누른 자리다. UE는 초점을 메뉴에 넣지 않고 연 메뉴(`SetIsOpen(true, false)`)를 바깥 누름으로 닫지 않고, 누름 처리기가 초점을 어떤 메뉴 안으로 옮기면 닫지 않는다. Rocks는 `SetCloseOnOutsidePress`를 켠 anchor면 초점과 관계없이 닫는다. Rocks 콤보는 마우스로 열 때 초점을 메뉴에 넣지 않으므로(`SetFocusMenuOnOpen` 기본 끔 — UE 콤보는 넣는다) 초점 기준이면 콤보가 바깥 누름으로 닫히지 않는다. 초점을 넣지 않는 팝업은 anchor 설정으로 끈다(47장 장면 MenuOpenUnfocused).
+- **초점 밖 Esc(2026-12-19 Strata STD239 — 레벨 viewport 툴바의 Lit 콤보를 마우스로 연 뒤 Esc를 눌러도 메뉴가 남음).**
+  - UE: 메뉴를 열면 초점이 메뉴 내용으로 간다(`SMenuAnchor::SetIsOpen(true, bFocusMenu = true)` 기본 — `FSlateApplication::PushMenu`의 bFocusImmediately). 그래서 Esc는 메뉴가 받아 닫는다.
+  - Rocks: 마우스로 연 콤보·툴바 콤보는 초점을 메뉴에 넣지 않는다(위 "UE와 다르게 정한 것"). 초점이 viewport·입력란 등 메뉴 밖에 남으면 Esc가 메뉴 층(`MenuPopupLayer::OnPreviewKeyChord`)에도 anchor(`MenuAnchor::OnKeyEvent`)에도 가지 않았다.
+  - 규칙: 바깥 누름 닫기를 켠 anchor(`SetCloseOnOutsidePress(true)` — 기본)는 열린 동안 누름 관찰자와 함께 입력 전처리기(44.2절, `Overlay` 구간)를 붙인다. Esc 누름(KeyDown)이 오면 그 사용자의 초점에서 위로 — 팝업 층에서는 그 층을 연 요소로 건너가며(누름 경로와 같다) — anchor나 그 메뉴 층을 지나는지 본다. 지나면(초점이 이 메뉴 stack 안 — 하위 메뉴 포함) 아무것도 하지 않고 평소 길이 처리한다(한 단계씩 닫힘). 지나지 않으면 메뉴를 닫고 Esc를 소비한다(초점 밖 요소에 Esc가 가지 않는다 — UE에서 초점이 메뉴에 있어 밖으로 가지 않는 것과 같다). 메뉴가 닫히면 전처리기를 뗀다.
+  - 바깥 누름 닫기를 끈 팝업(편집 상자 오류 표지·제안 목록·메뉴 막대 버튼)은 대상이 아니다 — 메뉴 막대는 막대가, 입력란 팝업은 입력란이 Esc를 처리한다.
+  - 시험 `UiFramework_MenuClosesOnEscapeWithFocusOutside` — 초점을 다른 버튼에 둔 채 연 메뉴가 Esc로 닫히고 그 Esc는 초점 요소에 가지 않음, 초점이 메뉴 안이면 평소 길(메뉴 층)이 닫음, 닫힌 뒤 Esc는 초점 요소에 감.
 - **창이 초점을 잃을 때(2026-12-18 사용자 보고 — Strata 주 메뉴를 연 채 다른 창의 제목 막대나 안쪽 컨트롤을 눌러도 메뉴가 남음).**
   - UE: 메뉴가 아닌 창이 활성화되면 메뉴 stack 전부를 닫는다(`FMenuStack::OnWindowActivated` — `MenuStack.cpp` 846–880행 `DismissAll`). 다른 앱으로 바뀌어도 닫고 툴팁도 닫는다(`SlateApplication.cpp` 7262–7285행).
   - Rocks: 메뉴·콤보·툴팁은 그 창 안 팝업 층이라, 메뉴로 초점이 옮겨 가서 창이 초점을 잃는 일은 없다. 그래서 `InputAdapter`가 `FocusLost`(Win32 `WM_KILLFOCUS` — 다른 창이나 다른 앱이 초점을 가져감)를 받으면 `Application::DismissPopups`로 모두 닫은 뒤 입력을 초기화한다. 창 테두리 누름(`NonClientPressed`)은 지금처럼 닫는다. 시험 `UiFramework_MenuClosesWhenWindowLosesFocus`.
+
+### 20.16 열린 메뉴를 연 버튼의 툴팁(Strata STD237)
+
+2026-12-19 Strata 화면 확인에서 찾았다 — 레벨 viewport 툴바의 "Lit" 콤보를 눌러 메뉴를 연 뒤 커서를 조금 움직이면 "View mode options" 툴팁이 열린 메뉴의 머리 위에 겹쳐 그려진다(Settings·Add 콤보도 같다). 누름은 툴팁을 닫지만(`ObserveToolTip` — 이동이 아닌 사건) 다음 이동에서 같은 콤보가 다시 소유자가 되어 지연 뒤 툴팁을 연다.
+
+- **UE 규칙(5.8).** `SComboButton`은 툴팁 글자를 `GetFilteredToolTipText`로 주고, 메뉴가 열려 있으면 빈 글자를 돌려준다(SComboButton.cpp 128–136행). `FSlateUser::UpdateTooltip`은 빈 툴팁을 고르지 않고 부모 위젯으로 계속 찾는다(SlateUser.cpp 1378–1390행). 그래서 열린 콤보 위에는 그 콤보의 툴팁이 뜨지 않는다. 콤보는 툴팁 force field도 켜서(열린 메뉴 사각형까지 넓힘, 109–120행) 경로 안 다른 툴팁을 메뉴 밖으로 민다.
+- **Rocks 규칙.** 메뉴가 열린 `MenuAnchor`(콤보·툴바 콤보·메뉴 막대 버튼·`ActionButton` 콤보 등 모든 여는 버튼 — 모두 `MenuAnchor` 파생)는 툴팁 소유자가 되지 않는다. 툴팁 소유자 찾기는 그 anchor를 건너뛰고 부모로 계속 간다(UE 빈 툴팁과 같다).
+  - 포인터 hover 소유자 찾기(`ObserveToolTip`), 키보드 초점 툴팁 소유자 찾기(`FindToolTipOwner`)가 같은 판정(`IsToolTipSuppressed` — 파일 안 함수)을 쓴다.
+  - 열려 있는 툴팁·지연 중인 툴팁의 소유자가 그 뒤 메뉴를 열면(키보드로 연 경우 포함) 다음 `AdvanceToolTips`에서 닫는다(소유자가 툴팁을 잃은 것과 같다). 자리에 연 툴팁(`ShowToolTipAt`)은 소유자 확인을 하지 않으므로 대상이 아니다.
+  - 메뉴가 닫히면 다음 이동부터 다시 소유자가 된다(지연은 처음부터).
+- **UE와 다르게 정한 것.** force field(다른 위젯 툴팁을 열린 메뉴 밖으로 밀기)는 두지 않는다. 보고된 겹침은 모두 메뉴를 연 버튼 자신의 툴팁이었다. 다른 요소의 툴팁이 열린 메뉴와 겹치는 것이 화면에서 보이면 그때 force field를 더한다.
+- **시험.** `UiFramework_ToolTipSkipsOpenMenuAnchor` — 툴팁 있는 anchor를 열고 그 위로 이동하면 지연이 지나도 툴팁이 없고, 부모에 툴팁이 있으면 부모 툴팁이 뜬다; 툴팁이 열린 뒤 anchor를 (키보드로) 열면 다음 진행에서 닫힌다; 닫은 뒤 이동하면 지연 뒤 다시 뜬다.

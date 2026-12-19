@@ -27,7 +27,7 @@ UE도 에디터가 장면을 내보내고(`ED/Lightmass/Lightmass.cpp` `FLightma
 | 모듈 | 위치 | 하는 일 | 의존 |
 | --- | --- | --- | --- |
 | `StaticLighting` | `Engine/Source/Runtime/StaticLighting` | 런타임 데이터 타입, `LevelLightingData` 에셋, 쿠킹 형식, CPU 디코딩 | Core, ObjectRuntime, AssetRuntime, Texture, CoreTypeBindings, StaticLightingTypes, ContentHashing(World 없음 — 14.6.1절) |
-| `StaticLightingTypes` | `Engine/Source/Runtime/StaticLightingTypes` | 굽기 설정 형 `LightBakeWorldSettings`·enum·범위 검사(14.8.1절 — World와 `StaticLighting`이 함께 쓴다, IGD31) | Core, CoreTypeBindings |
+| `StaticLightingTypes` | `Engine/Source/Runtime/StaticLightingTypes` | 굽기 설정 형 `LightBakeWorldSettings`·enum·범위 검사(14.8.1절 — World와 `StaticLighting`이 함께 쓴다, IGD31) | Core, ObjectRuntime, CoreTypeBindings |
 | `StaticLightingWorld` | `Engine/Source/Runtime/StaticLightingWorld` | 등록부(World subsystem — 11.2절), 컴포넌트 굽기 키, 유효성 hook | StaticLighting, World, EngineAssets, ModuleLoader |
 | `StaticLightingCook` | `Engine/Source/Developer/StaticLightingCook` | `LevelLightingData` 쿠킹 처리기(프로파일별 HQ·LQ 빼기 — 14.6.9절) | StaticLighting, AssetCooker |
 | `IgnisCore` | `Engine/Source/Developer/IgnisCore` | `BakeScene` 형식·읽기·쓰기, 작업 단위·manifest, 추정식 공통 정의(RNG·표본열·항 정의), 후처리, 인코딩, 결과 파일 형식, 백엔드 interface | Core, Serialization, Compression, ContentHashing, Task, Progress, StaticLighting |

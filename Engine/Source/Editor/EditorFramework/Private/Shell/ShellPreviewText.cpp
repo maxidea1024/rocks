@@ -2,9 +2,13 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
-#include <Config/CVar.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <EditorBackend/Localization/EditorCultureOptions.h>
+#include <EditorBackend/Localization/PreviewCultureOptions.h>
+#include <EditorBackend/Localization/RegionAndLanguageSettings.generated.h>
+#include <EditorBackend/Localization/RegionAndLanguageSettings.h>
 #include <Localization/TextContext.h>
 #include <TextCatalog/StartupCulture.h>
 #include <TextCatalog/TextService.h>
@@ -13,11 +17,43 @@ namespace rocks::editor {
 
 namespace {
 
-constinit CVar<String> PreviewCultureSettingVar =
-    cvar::Var(PreviewCultureSettingName, "")
-        .Help("Culture tag the game text uses in Tryout, such as ko or pt-BR. Empty uses the "
-              "source language. The editor UI language is internationalization.culture.")
-        .UserSetting();
+// 후보 출처를 걸지 못한 Warning의 목록 이름이다.
+constexpr StringView EditorOptionsName = "editor language";
+constexpr StringView PreviewOptionsName = "preview game language";
+
+// 후보 출처를 걸지 못했다(그 후보는 원문 언어 하나다).
+void WarnUnattached(StringView options, ErrorCode error) noexcept {
+    Log::Warning(LogEditorFramework,
+                 "The {Options} options could not attach ({Error}); only the source language is "
+                 "offered",
+                 options, ErrorCodeName(error));
+}
+
+// cultures의 태그를 글자로 out 뒤에 더한다. 오류: 할당 실패.
+Result<void> AppendCultureTags(const Array<CultureTag>& cultures, Array<String>& out) noexcept {
+    for (const CultureTag& culture : cultures) {
+        String tag(out.GetAllocator());
+        if (auto assigned = tag.TryAssign(culture.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = out.TryPushBack(Move(tag)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 목록 실패를 Warning으로 남기고 out을 비운 뒤 그 실패를 돌려준다.
+Result<void> WarnUnlisted(const Result<void>& failed, Array<String>& out) noexcept {
+    out.Clear();
+    Log::Warning(LogEditorFramework,
+                 "The localized languages could not be listed ({Error}); only the source "
+                 "language is offered",
+                 ErrorCodeName(failed.Error()));
+    return Result<void>::Failure(failed.Error());
+}
 
 } // namespace
 
@@ -27,11 +63,16 @@ Result<void> RegisterPreviewCultureSetting(config::ConfigContext& context) noexc
         return region;
     }
 
-    return context.Register(PreviewCultureSettingVar);
+    return context.RegisterSettings<RegionAndLanguageSettings>();
 }
 
-StringView ReadPreviewCultureSetting() noexcept {
-    return PreviewCultureSettingVar.Get();
+StringView ReadPreviewCultureSetting(const config::ConfigContext& context) noexcept {
+    const void* value = context.FindSettings(GeneratedType<RegionAndLanguageSettings>::Id());
+    if (value == nullptr) {
+        return StringView();
+    }
+
+    return static_cast<const RegionAndLanguageSettings*>(value)->previewGameLanguage.View();
 }
 
 Result<void> ApplyPreviewCulture(TextService& preview, StringView setting) noexcept {
@@ -62,6 +103,49 @@ Result<void> ApplyPreviewCulture(TextService& preview, StringView setting) noexc
 
 TextContextProvider* TryoutTextProvider(TextService* preview) noexcept {
     return preview != nullptr ? preview : DefaultTextContextProvider();
+}
+
+Result<void> ListLocalizedCultures(void* state, Array<String>& out) noexcept {
+    out.Clear();
+    const auto* service = static_cast<const TextService*>(state);
+    Array<CultureTag> cultures(out.GetAllocator());
+    auto listed = service->LocalizedCultures(cultures);
+    if (listed) {
+        const auto copied = AppendCultureTags(cultures, out);
+        return copied ? Result<void>::Success() : WarnUnlisted(copied, out);
+    }
+
+    return WarnUnlisted(listed, out);
+}
+
+ShellCultureOptionSources::ShellCultureOptionSources(TextService* ui,
+                                                     TextService* preview) noexcept {
+    if (ui != nullptr) {
+        auto set = EditorCultureOptions::SetSource({.list = &ListLocalizedCultures, .state = ui});
+        editorAttached_ = static_cast<bool>(set);
+        if (!editorAttached_) {
+            WarnUnattached(EditorOptionsName, set.Error());
+        }
+    }
+
+    if (preview != nullptr) {
+        auto set =
+            PreviewCultureOptions::SetSource({.list = &ListLocalizedCultures, .state = preview});
+        previewAttached_ = static_cast<bool>(set);
+        if (!previewAttached_) {
+            WarnUnattached(PreviewOptionsName, set.Error());
+        }
+    }
+}
+
+ShellCultureOptionSources::~ShellCultureOptionSources() noexcept {
+    if (editorAttached_) {
+        EditorCultureOptions::ClearSource();
+    }
+
+    if (previewAttached_) {
+        PreviewCultureOptions::ClearSource();
+    }
 }
 
 } // namespace rocks::editor

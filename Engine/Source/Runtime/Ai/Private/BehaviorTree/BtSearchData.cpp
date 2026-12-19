@@ -4,10 +4,11 @@
 #include <Ai/BehaviorTree/Runtime/BtRuntimeAuxiliary.h>
 #include <Ai/BehaviorTree/Runtime/BtSearchData.h>
 
-// 실행기 탐색 상태다(UE FBehaviorTreeSearchData — Docs/Design/AiRuntime 4.2절).
+// 실행기 탐색 view다(UE FBehaviorTreeSearchData — Docs/Design/AiRuntime 4.2절).
 namespace rocks {
 
-void BtSearchData::AddUniqueUpdate(const BtSearchUpdate& update) noexcept {
+void BtSearchData::AddUniqueUpdate(const BtSearchUpdate& update) const noexcept {
+    Array<BtSearchUpdate>& pendingUpdates = state.pendingUpdates;
     bool skipAdding = false;
     for (usize index = 0; index < pendingUpdates.Size(); ++index) {
         const BtSearchUpdate& info = pendingUpdates[index];
@@ -28,7 +29,7 @@ void BtSearchData::AddUniqueUpdate(const BtSearchUpdate& update) noexcept {
 
     // 활성이 아닌 보조 노드의 Remove는 같은 탐색의 뒤 Add를 막으므로 넣지 않는다(UE).
     if (!skipAdding && update.mode == BtNodeUpdateMode::Remove && update.auxNode != nullptr) {
-        skipAdding = !owner_->IsAuxNodeActive(*update.auxNode, update.instanceIndex);
+        skipAdding = !owner_.IsAuxNodeActive(*update.auxNode, update.instanceIndex);
     }
 
     if (skipAdding) {
@@ -38,7 +39,7 @@ void BtSearchData::AddUniqueUpdate(const BtSearchUpdate& update) noexcept {
     // 용량은 push 때 노드마다 한 항목으로 잡았다(4.11절). 넘으면 계약 위반이다.
     if (pendingUpdates.Size() >= pendingUpdates.Capacity()) {
         Log::Error(LogBehaviorTree, "Behavior tree ({Asset}) search update list is full",
-                   owner_->CurrentAssetName());
+                   owner_.CurrentAssetName());
         return;
     }
 
@@ -48,23 +49,8 @@ void BtSearchData::AddUniqueUpdate(const BtSearchUpdate& update) noexcept {
     (void)pendingUpdates.TryPushBack(added);
 }
 
-void BtSearchData::Reset() noexcept {
-    pendingUpdates.Clear();
-    pendingNotifies.Clear();
-    searchRootNode = BtNodeIndex();
-    searchStart = BtNodeIndex();
-    searchEnd = BtNodeIndex();
-    rollbackInstanceIndex = -1;
-    deactivatedBranchStart = BtNodeIndex();
-    deactivatedBranchEnd = BtNodeIndex();
-    filterOutRequestFromDeactivatedBranch = false;
-    searchInProgress = false;
-    postponeSearch = false;
-    preserveActiveNodeMemoryOnRollback = false;
-}
-
 uint8* BtSearchData::NodeMemory(const BtRuntimeNode& node) const noexcept {
-    return owner_->NodeMemory(node, owner_->ActiveInstanceIndex());
+    return owner_.NodeMemory(node, owner_.ActiveInstanceIndex());
 }
 
 uint8* BtSearchData::SpecialMemory(const BtRuntimeNode& node) const noexcept {

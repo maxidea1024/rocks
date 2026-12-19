@@ -7,7 +7,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // AR1 시험이다(Docs/Design/AnimationRuntime 3.6절): 연결·가상 본·소켓·필요 본·pose.
 

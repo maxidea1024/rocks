@@ -4,6 +4,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Localization/CultureTag.h>
 #include <Localization/Catalog.h>
 #include <Localization/Loc.h>
@@ -311,6 +312,21 @@ TEST(ShellExtensions_AttachAndRelease) {
 
     again.Value().Reset();
     extensions.Detach();
+}
+
+// 셸 에셋 세션 걸기다(Docs/Design/MaterialEditor 5.8절 ME1d 세부 1): 걸기 전 null, 건 뒤 그 세션,
+// Detach 뒤 null.
+TEST(ShellExtensions_AttachAssetSession) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    editor::EditorAssetSession session(allocator);
+    CHECK(extensions.AssetSession() == nullptr);
+
+    extensions.AttachAssetSession(&session);
+    CHECK(extensions.AssetSession() == &session);
+
+    extensions.Detach();
+    CHECK(extensions.AssetSession() == nullptr);
 }
 
 TEST(ShellExtensions_AttachFailures) {

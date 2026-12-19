@@ -182,6 +182,11 @@ public:
     // 쓴다, 절대 성분은 그대로, scale은 유지). 오류: 비유한 위치·0 quaternion, 부모 frame 역변환
     // 실패 (InvalidArgument), Mobility 위반(23.3절). 실패하면 바뀌지 않는다.
     Result<void> SetWorldLocationAndRotation(const Vec3d& location, const Quatd& rotation) noexcept;
+    // SetWorldLocationAndRotation이 쓸 상대 Transform이다(바꾸지 않는다 — 편집기가 같은 값을
+    // 명령으로 쓸 때, 예: 레벨 viewport gizmo). scale은 지금 상대 값 그대로다. 오류는 위와
+    // 같다(Mobility 검사는 없다 — 쓰는 쪽 몫).
+    Result<Transform> TryRelativeTransformForWorld(const Vec3d& location,
+                                                   const Quatd& rotation) const noexcept;
 
     // 월드 scale이다(UE GetComponentTransform().GetScale3D()): 부모 사슬의 상대 scale과 부착 socket
     // scale을 성분별로 곱한다(UE FTransform 합성 — 회전과 무관하게 축별 곱이고 부호를 지킨다).

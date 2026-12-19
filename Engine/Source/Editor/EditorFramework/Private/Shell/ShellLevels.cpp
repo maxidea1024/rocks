@@ -7,8 +7,10 @@
 
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <Localization/Loc.h>
@@ -325,7 +327,7 @@ Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
     }
 
     AssetDiagnostic failure;
-    auto opened = session_.Open(id, &failure);
+    auto opened = OpenSession(id, &failure);
     if (!opened) {
         Log::Error(LogEditorFramework, "The level could not be opened ({Error}, {Diagnostic})",
                    ErrorCodeName(opened.Error()), AssetDiagnosticName(failure.code));
@@ -345,7 +347,74 @@ Result<void> ShellLevels::OpenLevelQuiet(AssetId id, AssetDiagnostic* failure) n
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    return session_.Open(id, failure);
+    return OpenSession(id, failure);
+}
+
+Result<void> ShellLevels::OpenSession(AssetId id, AssetDiagnostic* failure) noexcept {
+    EditorPackageSet& set = assets_.Session().Packages();
+    const bool wasOpen = set.Find(id) != nullptr;
+    auto entry = assets_.Session().Service().Index().FindById(id);
+    if (!wasOpen && !entry) {
+        // 열리지 않았고 색인에도 없으면 판정할 마운트가 없다 — 세션 열기가 그 오류를 낸다.
+        return session_.Open(id, failure);
+    }
+
+    const AssetMount mount = wasOpen ? set.Find(id)->mount : entry.Value()->mount;
+    if (IsEditableContentMount(mount)) {
+        return session_.Open(id, failure);
+    }
+
+    // 열기 전에 열린 id(id 순)를 적어 둔다 — 실패하면 이 호출이 연 패키지(레벨과 그 의존 닫힘)만
+    // 닫는다(EditorPackageSet::CloseOpened).
+    Array<AssetId> before(allocator_);
+    if (auto reserved = before.TryReserve(set.Count()); !reserved) {
+        return reserved;
+    }
+
+    for (usize at = 0; at < set.Count(); ++at) {
+        (void)before.TryPushBack(set.At(at).id);
+    }
+
+    const auto closeOpened = [&]() noexcept {
+        if (auto closed = set.CloseOpened(before.View()); !closed) {
+            Log::Warning(LogEditorFramework,
+                         "The packages opened for the level {Id} could not be closed after the "
+                         "level failed to open ({Error})",
+                         id, ErrorCodeName(closed.Error()));
+        }
+    };
+
+    if (!wasOpen) {
+        if (auto opened = set.Open(id, nullptr, failure); !opened) {
+            closeOpened();
+            return Result<void>::Failure(opened.Error());
+        }
+    }
+
+    if (auto marked = MarkReadOnlyContent(set, id); !marked) {
+        closeOpened();
+        return Result<void>::Failure(marked.Error());
+    }
+
+    auto opened = session_.Open(id, failure);
+    if (!opened) {
+        closeOpened();
+        return opened;
+    }
+
+    // 저장하지 않은 새 패키지는 논리 경로를, 저장된 패키지는 색인 경로를 쓴다(둘 다 비면 id).
+    const EditorPackageInfo* info = set.Find(id);
+    const StringView path = entry             ? entry.Value()->path.View()
+                            : info != nullptr ? info->logicalPath.View()
+                                              : StringView();
+    if (path.IsEmpty()) {
+        Log::Info(LogEditorFramework, "The level {Id} is engine content and opened read-only", id);
+    } else {
+        Log::Info(LogEditorFramework, "The level {Path} is engine content and opened read-only",
+                  path);
+    }
+
+    return opened;
 }
 
 Result<AssetId> ShellLevels::CreateLevel(const AssetCreateArgs& args) noexcept {

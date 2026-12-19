@@ -175,6 +175,10 @@ bool PlumeGraphSchema::Assignable(PlumePinTypeRef input, PlumePinTypeRef output)
            (SchemaIsPlain(output, PlumeTypes::GenericNumeric) && SchemaIsNumeric(input));
 }
 
+bool PlumeGraphSchema::NumericInput(PlumePinTypeRef type) noexcept {
+    return !type.isStatic && type.type != PlumeTypes::GenericNumeric && SchemaIsNumeric(type);
+}
+
 bool PlumeGraphSchema::Lossy(PlumePinTypeRef from, PlumePinTypeRef to) noexcept {
     const auto pair = [&from, &to](PlumeTypeId a, PlumeTypeId b) noexcept {
         return (from.type == a && to.type == b) || (from.type == b && to.type == a);

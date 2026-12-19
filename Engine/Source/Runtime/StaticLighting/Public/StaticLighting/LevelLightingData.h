@@ -14,11 +14,15 @@
 #include <StaticLighting/Lightmap/LightmapInstanceEntry.h>
 #include <StaticLighting/Lights/LightBakeLightEntry.h>
 #include <StaticLighting/Volume/VolumeLightmapEntry.h>
+#include <StaticLightingTypes/LightBakeBackend.h>
+#include <StaticLightingTypes/LightBakeQuality.h>
+#include <StaticLightingTypes/LightBakeWorldSettings.h>
 
 namespace rocks {
 
-// LevelLightingData 형식 판이다(필드 뜻을 바꾸면 올린다 — Docs/Design/Ignis 14.6.4절).
-inline constexpr uint32 LevelLightingDataFormatVersion = 1;
+// LevelLightingData 형식 판이다(필드 뜻을 바꾸면 올린다 — Docs/Design/Ignis 14.6.4절). 판 2는
+// 굽기 설정 snapshot 칸(bakedBackend·bakedQuality·bakedSettings)을 더했다(14.8.1절).
+inline constexpr uint32 LevelLightingDataFormatVersion = 2;
 
 // 레벨 하나의 굽기 결과 에셋이다(Docs/Design/Ignis 9.6·14.6.4절 — UE UMapBuildDataRegistry,
 // `<레벨>_BuiltData`). 레벨 패키지와 따로 저장되고 LevelAsset.lightingData가 Soft로 가리킨다(결정
@@ -34,8 +38,9 @@ inline constexpr uint32 LevelLightingDataFormatVersion = 1;
 //   허용), brickSize가 0이면 벽돌 층이 모두 빈다.
 //
 // 에디터 데이터 빌드만 가진 헤더(bakeSceneRevision·checksum·seed·backendVersion·
-// levelFingerprint)는 굽기 재현과 최신성 판단(3.5·12.5절)에 쓰고 쿠킹 패키지에는 없다. 백엔드
-// 종류·품질 등급·설정 snapshot 칸은 IG3가 더하고 형식 판을 올린다.
+// levelFingerprint·bakedBackend·bakedQuality·bakedSettings)는 굽기 재현과 최신성 판단(3.5·12.3·
+// 12.5절)에 쓰고 쿠킹 패키지에는 없다. bakedBackend는 실제로 쓴 Cpu·Gpu다(Auto는 Validate가
+// CorruptData로 거부한다).
 //
 // 사용 예(등록부가 올리기 전):
 //   if (auto valid = data.Validate(); !valid) { /* CorruptData — 그 Level은 미구움으로 그린다 */ }
@@ -77,6 +82,18 @@ public:
     // 레벨 입력 지문(12.5절)이다.
     ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
     uint64 levelFingerprint = 0;
+
+    // 실제로 쓴 굽기 백엔드다(Cpu·Gpu — 14.8.1절).
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
+    LightBakeBackend bakedBackend = LightBakeBackend::Cpu;
+
+    // 굽기 품질 등급이다.
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
+    LightBakeQuality bakedQuality = LightBakeQuality::Medium;
+
+    // 굽기 때 WorldSettings 굽기 설정 snapshot이다(다시 굽기 판정·재개 manifest 대조 — 12.3절).
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
+    LightBakeWorldSettings bakedSettings;
 #endif
 
     ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Lighting Data")

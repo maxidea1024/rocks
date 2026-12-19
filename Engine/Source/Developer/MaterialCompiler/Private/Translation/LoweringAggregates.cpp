@@ -524,7 +524,7 @@ Result<IrValueId> LoweringContext::SelectAggregates(IrValueId condition, IrValue
         if (first[index] != second[index]) {
             if (TypeOf(first[index]).IsSurface()) {
                 if (auto reported = Error(MaterialDiagnosticCode::TypeMismatch, StringView(),
-                                          "Cannot select values of type 'Substrate'");
+                                          "Cannot select values of type 'Surface'");
                     !reported) {
                     return Result<IrValueId>::Failure(reported.Error());
                 }

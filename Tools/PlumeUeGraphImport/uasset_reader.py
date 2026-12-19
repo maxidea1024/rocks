@@ -37,6 +37,12 @@ UE4_NON_OUTER_PACKAGE_IMPORT = 520
 # Custom version GUIDs (DevObjectVersion.cpp) gating pin fields (EdGraphPin.cpp).
 UE5_MAIN_GUID = "697DD581E64F41ABAA4A51ECBEB7B628"  # EdGraphPinSourceIndex = 50
 UE5_RELEASE_GUID = "D89B5E4224BD4D468412ACA8DF641779"  # SerializeFloatPinDefaultValuesAsSinglePrecision = 36
+# FFortniteMainBranchObjectVersion (FortniteMainBranchObjectVersions.inl) gating the Base text history
+# DevNotes string (TextHistory.cpp FTextHistory_Base::Serialize).
+FORTNITE_MAIN_GUID = "601D1886AC644F84AA16D3DE0DEAC7D6"
+FORTNITE_MAIN_ADD_DEV_NOTES_TO_FTEXT = 260
+# EPackageFlags PKG_FilterEditorOnly (ObjectMacros.h): the package was saved without editor-only data.
+PKG_FILTER_EDITOR_ONLY = 0x80000000
 
 # Legacy tags (before PROPERTY_TAG_COMPLETE_TYPE_NAME) do not name map key/value structs; the
 # engine takes them from the property definition. Known Niagara properties (NiagaraNodeParameterMapGet.h).
@@ -46,11 +52,13 @@ LEGACY_CONTAINER_STRUCTS = {
 
 
 class Reader:
-    def __init__(self, data, names=None, pos=0, end=None):
+    def __init__(self, data, names=None, pos=0, end=None, text_dev_notes=False):
         self.data = data
         self.pos = pos
         self.end = len(data) if end is None else end
         self.names = names
+        # Base text histories carry a DevNotes string (package FortniteMainBranch version >= 260).
+        self.text_dev_notes = text_dev_notes
 
     def take(self, count):
         if count < 0 or self.pos + count > self.end:
@@ -127,7 +135,10 @@ class Reader:
             namespace = self.fstring()
             key = self.fstring()
             source = self.fstring()
-            return {"text": source, "namespace": namespace, "key": key, "flags": flags}
+            value = {"text": source, "namespace": namespace, "key": key, "flags": flags}
+            if self.text_dev_notes:
+                value["devNotes"] = self.fstring()
+            return value
         raise ReadError(f"unsupported text history {history}")
 
 
@@ -190,6 +201,9 @@ class Package:
             r.i32()  # TotalHeaderSize
         r.fstring()  # PackageName
         self.package_flags = r.u32()
+        # TextHistory.cpp FTextHistory_Base::Serialize: version >= AddDevNotesToFText and not editor-only filtered.
+        self.text_dev_notes = (self.custom_versions.get(FORTNITE_MAIN_GUID, 0) >= FORTNITE_MAIN_ADD_DEV_NOTES_TO_FTEXT
+                               and not self.package_flags & PKG_FILTER_EDITOR_ONLY)
         self.name_count = r.i32()
         self.name_offset = r.i32()
         self.soft_path_count = 0
@@ -197,7 +211,7 @@ class Package:
         if self.ue5 >= UE5_ADD_SOFTOBJECTPATH_LIST:
             self.soft_path_count = r.i32()
             self.soft_path_offset = r.i32()
-        if not self.package_flags & 0x80000000 and self.ue4 >= UE4_ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID:
+        if not self.package_flags & PKG_FILTER_EDITOR_ONLY and self.ue4 >= UE4_ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID:
             r.fstring()  # LocalizationId
         r.i32()
         r.i32()  # gatherable text
@@ -368,7 +382,7 @@ class Package:
             if type_name[0] == "BoolProperty":
                 value = bool(flags & 0x10)
             else:
-                sub = Reader(self.data, self.names, start, start + size)
+                sub = Reader(self.data, self.names, start, start + size, self.text_dev_notes)
                 try:
                     value = self.read_value(sub, type_name, size, bool(flags & 0x08))
                     if sub.pos != start + size:
@@ -471,7 +485,8 @@ class Package:
     # ---- exports ----
 
     def export_reader(self, export):
-        return Reader(self.data, self.names, export["offset"], export["offset"] + export["size"])
+        return Reader(self.data, self.names, export["offset"], export["offset"] + export["size"],
+                      self.text_dev_notes)
 
     def read_export(self, export):
         r = self.export_reader(export)

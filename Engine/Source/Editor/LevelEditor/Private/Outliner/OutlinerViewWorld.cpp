@@ -2,6 +2,7 @@
 
 #include "../LevelEditorLog.h"
 #include "../Placement/PlacementCatalog.h"
+#include "../Viewport/LevelViewportTracker.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -154,10 +155,19 @@ void OutlinerView::OpenWorldSettings() noexcept {
 }
 
 void OutlinerView::OnItemDoubleClicked(uint64 key) noexcept {
-    // World 줄 → World Settings(UE SWorldTreeLabel::HandleDoubleClick). Actor 줄(UE 뷰포트 카메라
-    // 이동)은 뷰포트 단계 몫이다.
-    if (key == OutlinerWorldItemKey && model_.HasWorldItem()) {
-        OpenWorldSettings();
+    // World 줄 → World Settings(UE SWorldTreeLabel::HandleDoubleClick).
+    if (key == OutlinerWorldItemKey) {
+        if (model_.HasWorldItem()) {
+            OpenWorldSettings();
+        }
+
+        return;
+    }
+
+    // Actor 줄 → 모든 레벨 viewport가 선택에 맞춘다(37.15절 3 — UE FActorBrowsingMode::
+    // OnItemDoubleClick의 MoveViewportCamerasToActor, 첫 누름이 이미 그 줄을 골랐다).
+    if (viewports_ != nullptr && model_.FindByKey(key) != OutlinerNoItem) {
+        viewports_->FrameSelectionInAll();
     }
 }
 

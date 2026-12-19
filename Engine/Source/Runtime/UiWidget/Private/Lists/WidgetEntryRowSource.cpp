@@ -59,7 +59,16 @@ WidgetEntryRowSource::WidgetEntryRowSource(ObjectRegistry& objects, ObjectHandle
                                            TypeId entryClass,
                                            SharedPtr<const WidgetTemplate> entryTemplate) noexcept
     : ObjectListRowSource(objects, owner, {}, {}), entryClass_(entryClass),
-      entryTemplate_(Move(entryTemplate)), rows_(objects.ObjectAllocator()) {
+      entryTemplate_(Move(entryTemplate)), entryViewModel_(objects.ObjectAllocator()),
+      rows_(objects.ObjectAllocator()) {
+}
+
+Result<void> WidgetEntryRowSource::AssignEntryViewModel(StringView name) noexcept {
+    if (!rows_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return entryViewModel_.TryAssign(name);
 }
 
 Result<SharedPtr<Element>> WidgetEntryRowSource::CreateRow(Allocator&) noexcept {
@@ -101,7 +110,8 @@ Result<SharedPtr<Element>> WidgetEntryRowSource::CreateRow(Allocator&) noexcept 
 
     Result<RootRef<UserWidget>> made = Result<RootRef<UserWidget>>::Failure(ErrorCode::NotReady);
     if (entryTemplate_) {
-        made = entryTemplate_->Instantiate(objects_, owner_, name.View());
+        made = entryTemplate_->Instantiate(objects_, owner_, name.View(),
+                                           entryTemplate_->CompiledEventCatalog());
     } else {
         made = objects_.NewObject<UserWidget>(access, entryClass_, owner_, name.View());
     }
@@ -261,9 +271,10 @@ void WidgetEntryRowSource::DiscardAt(usize index) noexcept {
     }
 }
 
-bool WidgetEntryRowSource::Matches(TypeId entryClass,
-                                   const WidgetTemplate* entryTemplate) const noexcept {
-    return entryClass_ == entryClass && entryTemplate_.Get() == entryTemplate;
+bool WidgetEntryRowSource::Matches(TypeId entryClass, const WidgetTemplate* entryTemplate,
+                                   StringView entryViewModel) const noexcept {
+    return entryClass_ == entryClass && entryTemplate_.Get() == entryTemplate &&
+           entryViewModel_.View() == entryViewModel;
 }
 
 bool WidgetEntryRowSource::IsRowSelectable(Element& element, TableItem) noexcept {
@@ -368,6 +379,12 @@ void WidgetEntryRowSource::Attach(Row& row, ObjectHandle item, bool expanded) no
         }
     }
 
+    // 엔트리 ViewModel은 항목 통지 뒤, 생성 사건 앞이다(53.7.3절 4항 — UE OnEntryInitialized).
+    // 항목 통지 처리기가 이 엔트리를 반납·재기록했으면 옛 항목을 넣지 않는다.
+    if (ItemOfEntry(entry) == item) {
+        SetEntryViewModel(entry, item);
+    }
+
     BroadcastEntryEvent(true, entry);
     // 사건 처리기가 목록을 바꿨을 수 있어 행을 다시 찾는다.
     if (expanded) {
@@ -395,6 +412,49 @@ void WidgetEntryRowSource::Detach(Row& row) noexcept {
     }
 
     BroadcastEntryEvent(false, entry);
+    // 반납 통지가 모두 끝난 뒤 슬롯을 비운다(빠진 항목을 붙잡지 않는다 — 53.7.3절 4항).
+    SetEntryViewModel(entry, {});
+}
+
+void WidgetEntryRowSource::SetEntryViewModel(ObjectHandle entry, ObjectHandle model) noexcept {
+    if (entryViewModel_.IsEmpty()) {
+        return;
+    }
+
+    auto widget = objects_.ResolveForWrite<UserWidget>(objects_.OwnerAccess(), entry);
+    if (!widget) {
+        LogViewModelFailure(widget.Error());
+        return;
+    }
+
+    UserWidget& screen = *widget.Value().Get().Value();
+    auto set = screen.SetViewModel(objects_, entryViewModel_.View(), model);
+    if (set) {
+        return;
+    }
+
+    // 넣기·비우기 실패 모두 목록마다 한 번 Error다(비우기 실패는 빠진 항목을 붙잡는다).
+    LogViewModelFailure(set.Error());
+    if (model.IsNull()) {
+        return;
+    }
+
+    // 맞지 않는 항목 대신 앞 항목이 남지 않게 슬롯을 비운다.
+    if (auto cleared = screen.SetViewModel(objects_, entryViewModel_.View(), {}); !cleared) {
+        LogViewModelFailure(cleared.Error());
+    }
+}
+
+void WidgetEntryRowSource::LogViewModelFailure(ErrorCode error) noexcept {
+    if (viewModelErrorLogged_) {
+        return;
+    }
+
+    viewModelErrorLogged_ = true;
+    Log::Error(LogWidgetEntryRows,
+               "A list entry ViewModel {Name} could not be set or cleared ({Error}); later "
+               "failures of this list are not logged",
+               entryViewModel_.View(), ErrorCodeName(error));
 }
 
 void WidgetEntryRowSource::NotifySelection(Row& row, bool selected) noexcept {

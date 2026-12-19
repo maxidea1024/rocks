@@ -27,12 +27,15 @@
 #include <World/Physics/PhysicsVolume.generated.h>
 #include <World/Volume.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
 #include <WorldTestFixtures/PlacementFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <string.h>
 
 // 배치 목록 시험이다(Docs/Design/RocksStrata 36.3절 14·36.4절 PA2a):
-// 분류 표의 UE 순서, 없는 타입 빠짐과 Info(이름마다 한 번), 빈 분류(Shapes), Volumes(`Volume`
+// 분류 표의 UE 순서, 없는 타입 빠짐과 Info(이름마다 한 번), 기본 도형(Shapes — UE 순서·도형 경로·
+// StaticMeshActor가 없으면 빠짐·Recent 경로), Volumes(`Volume`
 // 파생 — PhysicsVolume·NavMeshBoundsVolume·NavModifierVolume·fixture 볼륨), All에서 Abstract·
 // Deprecated·NotPlaceable·HiddenInPicker 빠짐과 표시 이름 순서, Recent 이름 순서와 모르는 이름
 // 빠짐, 아이콘 부모 사슬(아이콘 없는 파생은 Actor, 볼륨 파생은 Volume).
@@ -56,6 +59,8 @@ namespace {
 // 빠짐 Info 문구 틀이다(PlacementCatalog.cpp와 같다).
 constexpr const char* PlacementLeftOutTemplate =
     "The placement entry '{Type}' is not a registered placeable actor type; it is left out";
+constexpr const char* PlacementShapeLeftOutTemplate =
+    "The placement entry '{Path}' is not a basic shape; it is left out";
 
 // 시험 동안 남은 로그 틀을 센다.
 class PlacementLogCapture final : public RuntimeLogSink {
@@ -125,12 +130,15 @@ struct PlacementLogs {
     LogInstallScope install{logs};
 };
 
-// World·Gameplay·Navigation·World fixture 타입을 등록한 등록부다.
+// World·Gameplay·Navigation·World fixture 타입을 등록한 등록부다(meshActors면 StaticMeshActor가
+// 있는 WorldIntegration도 — 기본 도형 시험).
 struct PlacementTypes {
-    PlacementTypes() noexcept : types(allocator), modules(types, allocator) {
+    explicit PlacementTypes(bool meshActors = false) noexcept
+        : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk() && RegisterGameplayTypes(modules).IsOk() &&
                      RegisterNavigationTypes(modules).IsOk() &&
-                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
+                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk() &&
+                     (!meshActors || RegisterWorldIntegrationTypes(modules).IsOk());
     }
 
     ~PlacementTypes() {
@@ -221,10 +229,6 @@ TEST(PlacementCatalog_TablesFollowUeOrder) {
     const StringView lights[] = {"DirectionalLight", "PointLight", "SpotLight", "RectLight",
                                  "SkyLight"};
     CHECK(SameNames(items, lights));
-
-    // 기본 도형은 PA7b까지 없다(하위 메뉴가 없다).
-    REQUIRE(catalog.Collect(PlacementCategory::Shapes, {}, items));
-    CHECK(items.IsEmpty());
 
     // 없는 둘(PostProcessVolume·PlanarReflection)은 빠지고 이름마다 한 번 Info다.
     REQUIRE(catalog.Collect(PlacementCategory::VisualEffects, {}, items));
@@ -356,6 +360,65 @@ TEST(PlacementCatalog_RecentKeepsOrderAndDropsUnknown) {
     // 다른 분류는 recent를 보지 않는다.
     REQUIRE(catalog.Collect(PlacementCategory::Lights, recent, items));
     CHECK(items.Size() == 5);
+}
+
+// 기본 도형은 UE 순서 다섯이고 StaticMeshActor + 도형 경로다(36.3절 24 STD230).
+TEST(PlacementCatalog_ShapesFollowUeOrder) {
+    PlacementLogs logs;
+    PlacementTypes fixture(true);
+    REQUIRE(fixture.registered);
+    PlacementCatalog catalog(fixture.allocator, fixture.types);
+    Array<PlacementItem> items(fixture.allocator);
+
+    REQUIRE(catalog.Collect(PlacementCategory::Shapes, {}, items));
+    const StringView names[] = {"Cube", "Sphere", "Cylinder", "Cone", "Plane"};
+    const StringView paths[] = {"/Engine/BasicShapes/Cube", "/Engine/BasicShapes/Sphere",
+                                "/Engine/BasicShapes/Cylinder", "/Engine/BasicShapes/Cone",
+                                "/Engine/BasicShapes/Plane"};
+    const StringView icons[] = {"ClassIcons/Cube", "ClassIcons/Sphere", "ClassIcons/Cylinder",
+                                "ClassIcons/Cone", "ClassIcons/Plane"};
+    REQUIRE(items.Size() == 5);
+    for (usize index = 0; index < items.Size(); ++index) {
+        const PlacementItem& item = items[index];
+        CHECK(item.type == ObjectTypeIdOf<StaticMeshActor>());
+        CHECK(item.typeName.View() == "StaticMeshActor");
+        CHECK(item.asset == paths[index]);
+        CHECK(item.displayName.SourcePattern() == names[index]);
+        CHECK(item.help.IsEmpty());
+        CHECK(item.iconName == names[index]);
+        CHECK(item.icon == ui::VectorImageKey::FromPath(icons[index]));
+    }
+
+    // 타입 항목은 에셋이 없다.
+    REQUIRE(catalog.Collect(PlacementCategory::Lights, {}, items));
+    CHECK(items[0].asset.IsEmpty());
+
+    // Recent의 `/` 이름은 도형 경로다(모르는 경로는 경로 Info 한 번 뒤 빠짐, 타입 이름과 섞인다).
+    const StringView recent[] = {"/Engine/BasicShapes/Sphere", "/Engine/BasicShapes/Torus",
+                                 "PointLight", "/Engine/BasicShapes/Cube",
+                                 "/Engine/BasicShapes/Torus"};
+    REQUIRE(catalog.Collect(PlacementCategory::Recent, recent, items));
+    REQUIRE(items.Size() == 3);
+    CHECK(items[0].asset == "/Engine/BasicShapes/Sphere");
+    CHECK(items[1].typeName.View() == "PointLight" && items[1].asset.IsEmpty());
+    CHECK(items[2].asset == "/Engine/BasicShapes/Cube");
+    CHECK(logs.Count(LogLevel::Info, PlacementShapeLeftOutTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 0);
+}
+
+// StaticMeshActor가 없으면 도형 전체가 빠지고 그 타입 이름으로 Info 한 번이다(하위 메뉴가 없다).
+TEST(PlacementCatalog_ShapesNeedStaticMeshActor) {
+    PlacementLogs logs;
+    PlacementTypes fixture;
+    REQUIRE(fixture.registered);
+    PlacementCatalog catalog(fixture.allocator, fixture.types);
+    Array<PlacementItem> items(fixture.allocator);
+
+    REQUIRE(catalog.Collect(PlacementCategory::Shapes, {}, items));
+    CHECK(items.IsEmpty());
+    REQUIRE(catalog.Collect(PlacementCategory::Shapes, {}, items));
+    CHECK(items.IsEmpty());
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 1);
 }
 
 TEST(PlacementCatalog_IconFollowsParentChain) {

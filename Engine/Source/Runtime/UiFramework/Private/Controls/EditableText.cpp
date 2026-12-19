@@ -62,6 +62,22 @@ float EditableLineHeightAt(const text::TextLayoutModel& layout, float top,
     return emptyHeight;
 }
 
+// key가 [first, last] 안인지다(Key 값 순서 — InputTypes.h 열거 순서가 이어진 구간만 쓴다).
+bool KeyInRange(input::Key key, input::Key first, input::Key last) noexcept {
+    return static_cast<uint8>(key) >= static_cast<uint8>(first) &&
+           static_cast<uint8>(key) <= static_cast<uint8>(last);
+}
+
+// 수식키 없이(Shift는 괜찮다) 누르면 뒤따라 Text 사건으로 글자를 만드는 키다 — 글자·숫자·
+// 공백·구두점·숫자 패드 글자(UE FKeyEvent::GetCharacter가 0이 아닌 키). Tab·Enter·Escape는
+// 제 처리가 있어 넣지 않는다.
+bool KeyTypesText(input::Key key) noexcept {
+    using input::Key;
+    return KeyInRange(key, Key::A, Key::Z) || KeyInRange(key, Key::Digit0, Key::Digit9) ||
+           key == Key::Space || KeyInRange(key, Key::Minus, Key::Grave) ||
+           KeyInRange(key, Key::Numpad0, Key::NumpadDecimal);
+}
+
 // [begin, end)에 강제 줄바꿈이 있는지다(조합은 한 hard line 안에서만 밑줄을 긋는다 — UE).
 bool EditableRangeCrossesHardLine(StringView text, usize begin, usize end) noexcept {
     for (usize index = begin; index < end && index < text.ByteCount(); ++index) {
@@ -1218,6 +1234,13 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
 
     const bool extend = chord_.shift;
     const bool command = (chord_.control || chord_.super) && !chord_.alt;
+    if (!chord_.control && !chord_.super && !chord_.alt && KeyTypesText(event.key)) {
+        // 곧 Text 사건으로 글자가 들어온다 — 누름을 삼켜 위 요소의 키 바인딩(viewport W·E·R,
+        // Outliner 명령)이 받지 않게 한다(UE FSlateEditableTextLayout::HandleKeyDown 끝 "Absorb
+        // this event so it is not bubbled").
+        return KeyReply::Handled();
+    }
+
     switch (event.key) {
     case Key::C:
     case Key::X:

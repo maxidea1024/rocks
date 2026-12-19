@@ -20,7 +20,11 @@ public:
     // 화면 트리에서 분리하고 ReleaseElements를 호출한 뒤 소스를 교체할 수 있다. 초점·수식자는
     // 목록이 붙은 트리의 Application에 묻는다(Docs/Design/UiToolkit 26.3절).
     Result<void> SetSource(const SharedRef<TableRowSource>& source) noexcept;
+    // 항목을 모두 다시 묶는다(UE RebuildList — 붙지 않았으면 아무것도 하지 않는다).
     void Refresh() noexcept;
+    // 항목 목록이 바뀌었다(UE RequestRefresh — 남는 항목의 행은 다시 묶지 않고, 순서가 바뀌면
+    // 자리만 옮긴다. 붙지 않았으면 아무것도 하지 않는다).
+    void RefreshItems() noexcept;
     Result<void> SetScrollOffset(double offset) noexcept;
     double ScrollOffset() const noexcept;
     Result<void> ScrollToStart() noexcept;

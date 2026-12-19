@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -365,6 +366,28 @@ TEST(Light_SettersValidateValues) {
     REQUIRE(!point.IsNull() && !rect.IsNull() && !directional.IsNull() && !sky.IsNull());
     const float nan = NAN;
     const float infinity = INFINITY;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 굽기 설정(Ignis 14.8.1절): 채도는 음수·비유한을 거부하고 값을 그대로 둔다. 하늘 광원에는
+    // 없다(LightComponent 필드).
+    auto bakeChecked =
+        world.With<PointLightComponent>(point, [&](PointLightComponent& light) noexcept {
+            CHECK(light.LightBakeSettings() == LightBakeLightSettings{});
+            LightBakeLightSettings bake;
+            bake.indirectLightingSaturation = -0.1f;
+            CHECK(ErrorOf(light.SetLightBakeSettings(bake)) == ErrorCode::InvalidArgument);
+            bake.indirectLightingSaturation = nan;
+            CHECK(ErrorOf(light.SetLightBakeSettings(bake)) == ErrorCode::InvalidArgument);
+            bake.indirectLightingSaturation = infinity;
+            CHECK(ErrorOf(light.SetLightBakeSettings(bake)) == ErrorCode::InvalidArgument);
+            CHECK(light.LightBakeSettings() == LightBakeLightSettings{});
+            bake.indirectLightingSaturation = 0.0f;
+            bake.useAreaShadowsForStationaryLight = true;
+            CHECK(light.SetLightBakeSettings(bake));
+            CHECK(light.LightBakeSettings() == bake);
+        });
+    CHECK(bakeChecked);
+#endif
 
     auto pointChecked =
         world.With<PointLightComponent>(point, [&](PointLightComponent& light) noexcept {
@@ -1055,16 +1078,24 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
     // 구름 그림자 아홉 — 44.5d절 VC4)·Sky 13(구름 sky AO 다섯 — 44.5e절 VC5), 광원 Actor 1(선언
     // root — Prefab 10.7절)이다. 에디터
     // 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
-    // 06-World.ko.md 6.1절 LP-W2).
+    // 06-World.ko.md 6.1절 LP-W2). LightComponent는 에디터 데이터 빌드에 EditorOnly
+    // lightBakeSettings가 하나 더 있다(하늘 광원에는 없다 — Ignis 14.8.1절).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
+    constexpr usize LightBakeFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(), 26, true},
-        {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 54, true},
-        {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 57, true},
-        {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 62, false},
-        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 64, false},
-        {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 65, false},
-        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 84, false},
+        {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
+         54 + LightBakeFields, true},
+        {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(),
+         57 + LightBakeFields, true},
+        {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(),
+         62 + LightBakeFields, false},
+        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(),
+         64 + LightBakeFields, false},
+        {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(),
+         65 + LightBakeFields, false},
+        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(),
+         84 + LightBakeFields, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 40, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 13 + ActorEditorFields, false},
@@ -1112,6 +1143,16 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
             if (auto set = light.SetAttenuationRadius(777.0f); !set) {
                 return set;
             }
+
+#if ROCKS_WITH_EDITOR_DATA
+            // 굽기 설정 저장 왕복(Ignis 14.8.1절).
+            LightBakeLightSettings bake;
+            bake.indirectLightingSaturation = 0.25f;
+            bake.useAreaShadowsForStationaryLight = true;
+            if (auto set = light.SetLightBakeSettings(bake); !set) {
+                return set;
+            }
+#endif
 
             return light.SetOuterConeAngle(33.0f);
         });
@@ -1226,6 +1267,10 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         REQUIRE(light != nullptr);
         CHECK(light->IntensityUnits() == LightUnits::Candelas);
         CHECK(light->Intensity() == 1234.5f);
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(light->LightBakeSettings().indirectLightingSaturation == 0.25f);
+        CHECK(light->LightBakeSettings().useAreaShadowsForStationaryLight);
+#endif
         CHECK(light->LightColor() == Color(1, 2, 3, 4));
         CHECK(light->LightingChannels() == channels);
         CHECK(light->AttenuationRadius() == 777.0f);

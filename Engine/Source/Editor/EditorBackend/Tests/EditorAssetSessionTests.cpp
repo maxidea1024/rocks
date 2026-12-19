@@ -242,6 +242,15 @@ TEST(EditorAssetSession_Opens) {
     CHECK(session.TrashDirectory(AssetMount::Game).IsEmpty() &&
           !session.TrashDirectory(AssetMount::Engine).IsEmpty());
     CHECK(scene.Entry("/Game/Hero") == nullptr);
+    // 엔진 콘텐츠 보호는 기본 꺼짐이고 설정이 패키지 집합에 닿는다(MaterialEditor 5.7절 ME1b4
+    // 세부 1).
+    CHECK(!session.Packages().ProtectsMount(AssetMount::Engine));
+    session.Close();
+    EditorAssetSessionConfig protecting = scene.Config(env);
+    protecting.protectEngineContent = true;
+    REQUIRE(session.Open(protecting));
+    CHECK(session.Packages().ProtectsMount(AssetMount::Engine) &&
+          !session.Packages().ProtectsMount(AssetMount::Game));
 }
 
 // 감시: 원천 이벤트를 Tick이 반영해 revision이 오르고, 이벤트가 없으면 그대로다. 쓰기 구간을 열
