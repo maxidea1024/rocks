@@ -1,0 +1,123 @@
+# 렌더러(Renderer) 설계 — 48. sparse volume texture 설계
+
+[목차](README.ko.md)
+
+## 48. sparse volume texture 설계(2026-12-19, 개정 497)
+
+UE sparse volume texture(SVT)를 들인다. 47.2절(HV 결정)이 "SVT는 별도 설계 장으로 둔다(쿠킹·가져오기는 에셋 빌드 세션 몫을 그 장이 나눈다)"고 정했다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44·47장과 같다). HV의 SVT 소비(HV8)는 47장에 남고, 이 장의 SVT1–SVT6 뒤에 온다.
+
+- 경로 약어: **E/** = `Engine/Source/Runtime/Engine`, **R/** = `Engine/Source/Runtime/Renderer/Private`, **S/** = `Engine/Shaders/Private`, **Ed/** = `Engine/Source/Editor/SparseVolumeTexture`(UE 5.8 로컬 클론).
+- Rocks 이름과 UE 이름의 대응은 48.2절 테이블에만 둔다.
+
+### 48.1 UE 구조
+
+1. **에셋 계층**(E/Classes/SparseVolumeTexture/SparseVolumeTexture.h).
+   - `USparseVolumeTexture`(추상 — 해상도·프레임 수·mip 수·프레임 변환·속성 형식 둘·fallback 값 둘·주소 모드 셋), `UStreamableSparseVolumeTexture`(프레임 배열 `Frames`·`StreamingPoolSizeFactor` 3·`NumberOfPrefetchFrames` 3·`PrefetchPercentageStepSize` 20·`PrefetchPercentageBias` 20), 그 아래 `UStaticSparseVolumeTexture`(프레임 1)·`UAnimatedSparseVolumeTexture`(프레임 N, 미리보기 프레임).
+   - `USparseVolumeTextureFrame`: 프레임 하나(Owner·FrameIndex·Transform·`FResources`·render 자원). 머티리얼 파라미터에는 프레임 객체가 들어간다(재생 중인 컴포넌트가 매 tick 바꿔 넣는다).
+   - 텍스처 계층(`UTexture`) 밖의 `UObject`다. 주소 모드 기본은 Wrap이다.
+2. **데이터 모델**(같은 헤더 :14–180).
+   - tile 16³ voxel, 테두리 1(주소 모드로 채운 이웃 voxel), 덧댄 tile 18³. tile 하나가 page 하나다.
+   - `FHeader`: 가상 해상도·AABB(voxel), page table 해상도·AABB(page, mip 0은 2의 거듭제곱으로 올림), 속성 형식 A·B(`PF_Unknown`이면 없음), fallback 값 A·B.
+   - `FPageTopology`: mip마다 (page 시작, page 수), page마다 page table 좌표(11|11|10 bit)·tile index·부모 page index. 맨 위 mip은 page 1개(root)다.
+   - `FTileStreamingMetaData`: tile마다 데이터 offset(prefix sum N+1)·A voxel 수. root tile(맨 위 mip)은 항상 상주하고 `RootData`에, 나머지 mip은 `StreamableMipLevels` bulk에 둔다.
+   - tile 압축: 덧댄 tile의 voxel마다 occupancy bit(fallback과 같으면 0)와 0이 아닌 voxel만 차례로 담는다(`CompressTiles`).
+   - 지원 형식(SparseVolumeTextureUtility.cpp:178–199): R8·G8·R8G8·R8G8B8A8·B8G8R8A8·R16F·G16R16F·FloatRGBA·R32_FLOAT·G32R32F·A32B32G32R32F·A2B10G10R10·FloatR11G11B10.
+3. **빌드**(E/Private/SparseVolumeTexture/SparseVolumeTextureData.cpp).
+   - 입력은 voxel 방문자(`ITextureDataProvider` — 좌표·속성·성분·값) 또는 dense 배열(`CreateFromDense`)이다. voxel 값이 fallback과 다르면(양자화한 바이트 비교) 그 page를 할당한다(:70, :246–252).
+   - mip(:438–575): page table 해상도가 1이 될 때까지. 아래 mip의 2×2×2 page 중 하나라도 할당됐으면 할당하고, voxel은 아래 mip 8개의 평균(fallback 포함 `Load`)이다.
+   - 테두리(:576): 이웃 voxel을 주소 모드(Clamp·Wrap·Mirror)로 읽어 채운다.
+   - 파생 데이터(`FDerivedTextureData`): 모든 mip의 page를 한 줄로(mip 순서), tile을 한 줄로, root tile을 0번에 둔다. 애니메이션은 모든 프레임이 같은 전역 mip 수(`UpdatePageTableFromGlobalNumMipLevels`)를 쓴다.
+4. **GPU 자원**(SparseVolumeTextureStreamingManager.cpp:618–835, SparseVolumeTextureTileDataTexture.cpp).
+   - page table: 프레임마다 `R32_UINT` 3D 텍스처(mip 포함), 0으로 지운다. 항목 = 물리 tile 좌표 x|y<<8|z<<16 | 그 tile의 실제 mip<<24다. 0은 null tile(fallback 값)이다.
+   - tile 데이터 텍스처: SVT 하나에 A·B 3D 텍스처 한 쌍(프레임이 공유). 용량 = root tile 수 + ⌈clamp(`StreamingPoolSizeFactor`, 1, 프레임 수) × 프레임 최대 tile 수⌉(최소 1). tile 단위 해상도는 용량을 담는 가장 작은 정육면체에서 Z·Y·X 순으로 줄인다(`GetVolumeResolutionInTiles`). 좌표는 축마다 8 bit다. 0번 slot은 null tile이다.
+   - 올리기 CS(S/SparseVolumeTexture/UpdateSparseVolumeTexture.usf): tile당 group 64, occupancy bit prefix sum으로 압축 voxel을 풀어 덧댄 tile에 쓰고 빈 voxel은 fallback이다. page table 고치기 CS는 (좌표 11|11|10, 값) 목록을 쓴다.
+5. **스트리밍**(`UE::SVT::IStreamingManager` — ISparseVolumeTextureStreamingManager.h, StreamingManager.cpp, StreamingInstance.cpp).
+   - 요청: (SVT, instance 키, 프레임 속도, 프레임(실수), mip(실수), 플래그 Blocking·HasFrameRate). instance는 재생 맥락 하나(컴포넌트 등)이고 `InstanceCleanupThreshold` 5번 갱신 동안 요청이 없으면 지운다.
+   - 미리 받기(:303–321): 재생 중이면 앞뒤 `NumberOfPrefetchFrames` 프레임도 요청하고, 거리 i마다 mip 비율 = clamp(1 − |i|·step + (i≠0 ? bias : 0), 0, 1)이다. blocking이면 미리 받기를 하지 않는다.
+   - 대역 제한(:923–964): instance마다 요청 대역(프레임 속도 × mip별 크기)을 합해 `BandwidthLimit`(512 MiB/s)를 넘으면 같은 비율로 줄이고, 줄인 대역에 맞는 가장 낮은 mip(실수)을 instance에 둔다. blocking 요청은 대역에서 빼고 제한도 받지 않는다.
+   - 거르기(:966–1132): 위 mip부터 요청 mip까지 page를 모아 tile 범위(연속 index, `RequestSize` 상한)로 만든다. 실수 mip의 소수부는 그 mip page의 앞쪽 일부(⌈수 × (1 − frac)⌉)만 받는다.
+   - tile 할당(`FTileAllocator` — StreamingManager.h:49–90): slot마다 (프레임, tile index, 잠금)과 우선순위 heap이다. 오래 안 쓴 slot부터 다시 쓰고(갱신 번호 + 여유), root tile은 잠근다. 쫓겨난 tile의 page는 page table에서 부모 tile로 되돌린다.
+   - 설치·page table 고치기(:1399–1825): IO가 끝난 요청만 올리기 CS로 올리고 page table을 고친다. 비동기 갱신(`BeginAsyncUpdate`·`EndAsyncUpdate`)이 렌더 그래프 안에서 돈다.
+6. **셰이더 표본**(S/SparseVolumeTexture/SparseVolumeTextureCommon.ush).
+   - uniform 두 `uint4`: Packed0 = page 해상도 xyz(float bit)·page table offset(11|11|10), Packed1 = tile 데이터 texel 크기 xyz(float bit)·프레임 index(16)|상주 최고 mip(16).
+   - 주소 모드: Wrap = frac, Mirror = 삼각파, Clamp = [0, 1 − 1/65536].
+   - mip 계산: voxel 단위 미분 길이의 log2 + bias(소프트웨어 선형 mip 필터가 기본이라 noise 0).
+   - page table 읽기: mip을 [0, 상주 최고]로 자르고, 항목의 실제 mip이 요청 mip보다 높으면(아직 안 온 tile) 좌표를 2^(차이)로 나눠 부모 tile을 읽는다. 물리 좌표 = tile 좌표 × 18 + frac × 16 + 1.
+   - 두 mip 표본의 선형 보간(`SPARSE_VOLUME_TEXTURE_SOFTWARE_LINEAR_MIP_FILTERING` 1).
+7. **머티리얼**(E/Public/Materials/MaterialExpressionSparseVolumeTexture*.h, MaterialExpressions.cpp:22212–, HLSLMaterialTranslator.cpp:15906–16040).
+   - 노드 넷(Object·ObjectParameter·Sample·SampleParameter). Sample 출력은 `Attributes A`·`Attributes B`(float4 둘)다.
+   - 좌표 기본값 = (로컬 위치 − 로컬 bounds 최소) ÷ bounds 크기. mip은 MipLevel·MipBias·Derivative 방식이고 기본은 `ConstMipValue`다.
+   - 머티리얼 uniform에 SVT마다 packed uniform 두 칸과 page table·tile A·B 텍스처 자리가 생긴다.
+8. **소비자.**
+   - HV 컴포넌트(E/Private/Components/HeterogeneousVolumeComponent.cpp:640–700): 머티리얼의 첫 SVT 파라미터를 찾아 매 tick `Frame += Δt × FrameRate`(재생 중), 반복이면 [Start, End]로 감고 아니면 자른다. `GetOptimalStreamingMipLevel`로 mip을 구해 요청하고 프레임 객체를 MID 파라미터에 넣는다. 해상도·프레임 변환이 바뀌면 render 상태를 고친다.
+   - 최적 mip(SparseVolumeTexture.cpp:985–1017): view마다 픽셀 폭 = 1 ÷ (화면 크기 × 0.5), 거리 = max(1, |view − 중심| − 반폭의 길이), 덮는 픽셀 = 2·최대 반폭 ÷ (거리 × 픽셀 폭), mip = clamp(log2(최소 해상도 ÷ 덮는 픽셀) + bias + `RequestMipBias`, 0, mip 수 − 1), view 중 최소다.
+   - `UAnimatedSparseVolumeTextureController`(Time·재생·FrameRate 24·MipLevel·blocking — 두 프레임 보간 받기), SVT 보기 컴포넌트(R/SparseVolumeTexture/SparseVolumeTextureViewer*)·스트리밍 시각화(SparseVolumeTextureStreamingVisualize), Niagara SVT data interface.
+9. **CVar**: `r.SparseVolumeTexture`, `….Streaming.ForceBlockingRequests`·`AsyncThread`·`EmptyPhysicalTileTextures`·`PrintMemoryStats`·`LogVerbosity`·`MaxPendingRequests`·`RequestSize`·`BandwidthLimit`·`InstanceCleanupThreshold`·`RequestMipBias`·`AsyncCompute`·`UseReservedResources`·`ReservedResourcesMemoryLimit`·`InstanceWindowSize`·`ForceEstimateFrameRate`·`RequestSizeGranularity`, `RemoteDDCBehavior`·`DDCChunkSize`.
+10. **가져오기**(Ed/ — OpenVDB, 에디터 전용).
+    - OpenVDB 파일(또는 번호 붙은 시퀀스)의 grid를 고르고 속성 A·B의 성분 넷마다 (grid, 성분)을 대응시킨다. 속성 형식은 Unorm8·Float16·Float32 중 하나다(`OpenVDBImportOptions.h`).
+    - 시퀀스는 animated, 하나는 static SVT가 된다. grid 변환이 프레임 변환이 된다. Interchange 경로(SVT factory·pipeline)도 같은 결과를 만든다.
+
+### 48.2 대응
+
+| Rocks | UE |
+|---|---|
+| `SparseVolumeTexture`(추상)·`StaticSparseVolumeTexture`·`AnimatedSparseVolumeTexture` | `USparseVolumeTexture`·`UStreamableSparseVolumeTexture`·`UStaticSparseVolumeTexture`·`UAnimatedSparseVolumeTexture` |
+| `SparseVolumeTextureFrame` | `USparseVolumeTextureFrame` |
+| `SparseVolumeTextureHeader`·`…PageTopology`·`…TileStreamingInfo`·`…FrameData` | `UE::SVT::FHeader`·`FPageTopology`·`FTileStreamingMetaData`·`FResources` |
+| `SparseVolumeTextureBuilder`(TextureTools) | `UE::SVT::FTextureData`·`FDerivedTextureData` |
+| `SparseVolumeTextureStreaming`(Renderer) | `UE::SVT::FStreamingManager` |
+| `SparseVolumeTextureController` | `UAnimatedSparseVolumeTextureController` |
+| `SparseVolumeTextureViewerComponent` | `USparseVolumeTextureViewerComponent` |
+| `SparseVolumeTextureCommon.rsh` | `SparseVolumeTextureCommon.ush` |
+
+### 48.3 Rocks 결정(권장안)
+
+- **D1 범위.** UE SVT 전체(에셋 셋·빌드·tile 압축·GPU page table·스트리밍·대역 제한·미리 받기·셰이더 표본·머티리얼 노드 넷·컨트롤러·보기 컴포넌트·시각화·OpenVDB 가져오기)를 들인다. 축소하지 않는다.
+- **D2 모듈.**
+  - 에셋 객체와 쿠킹 데이터 타입: Texture 모듈(`Texture/SparseVolumeTexture.h`). Texture 계층 밖의 에셋 객체다(UE와 같다).
+  - 빌더(provider·dense → page·mip·테두리·파생·tile 압축): Developer/TextureTools. 쿠커와 시험이 함께 쓴다.
+  - GPU 자원·스트리밍·올리기 CS·page table 고치기: Renderer. UE는 RHI 때문에 Engine에 두지만 Rocks는 GPU 자원을 렌더러가 가진다.
+  - 셰이더 include: `Engine/Shaders/Private/SparseVolumeTexture/SparseVolumeTextureCommon.rsh`.
+- **D3 세션 몫.**
+  - 이 세션(렌더): SVT1 데이터 모델·빌더, SVT2 GPU 자원, SVT3 스트리밍, SVT4 셰이더 표본·머티리얼 binding, SVT6 컨트롤러·보기·시각화, HV8.
+  - 에셋 빌드 세션: SVT5 쿠킹 단계(빌더 호출·bulk 기록·파생 캐시)와 OpenVDB 가져오기(외부 lib OpenVDB를 ThirdParty에 — 에디터·쿠커 전용, 런타임에 들어가지 않음)·가져오기 창. 빌더 자체는 이 세션이 SVT1에서 먼저 만들어 시험이 쿠킹을 기다리지 않게 한다.
+  - 머티리얼 세션: `MPQ-SparseVolumeTexture` 풀기 — 노드 넷 lowering(SVT4가 정한 include 함수·uniform 자리를 부른다). SVT4 세부가 정해지면 알린다.
+- **D4 형식 값.** tile 16·테두리 1·덧댄 18, page table 항목 bit 배치, packed uniform 배치, 지원 형식 목록을 UE와 같게 둔다. 쿠킹 데이터에 형식 판(version)을 둔다.
+- **D5 스트리밍은 텍스처 스트리밍과 따로.** UE처럼 SVT 전용 관리자를 둔다(tile 단위·프레임 단위라 mip 교체 전략과 다르다). 대신 TextureStreaming 문서의 규칙을 따른다.
+  - 계획 층(요청 모으기·미리 받기·대역·거르기·tile 할당)은 CPU 전용·결정적이고 가짜 IO로 시험한다.
+  - IO·올리기는 완료 이벤트로 진행한다(sleep 폴링·시간 초과 금지).
+  - 대역 계산의 시간은 요청에 실린 프레임 속도와 갱신마다 명시로 받은 Δt만 쓴다(벽시계를 읽지 않는다).
+- **D6 IO.** root tile은 프레임 데이터에 함께 싣고(로드 때 상주), 나머지 mip은 에셋 bulk payload로 둔다. 읽기는 AssetRuntime의 비동기 bulk 읽기를 쓴다. UE의 DDC chunk 스트리밍(에디터)은 Rocks 파생 캐시가 쿠킹 결과를 주므로 따로 두지 않는다.
+- **D7 reserved resource.** `UseReservedResources`(tiled 3D 텍스처)는 장치 기능이 있을 때만 켜는 선택지다. 1차는 일반 3D 텍스처이고, 기능 질의가 생기면 같은 단계에 붙인다(조용한 대체 금지 — 켜려 했는데 기능이 없으면 Warning 한 번).
+- **D8 backend.** D3D11·D3D12·Vulkan·GL ES 3.2가 같은 경로다. 3D UAV 쓰기·`R32_UINT` 3D 표본이 필요하고, 없는 장치에서는 SVT를 `r.SparseVolumeTexture` 0처럼 끄고 머티리얼은 fallback 값을 낸다(Warning 한 번).
+- **D9 소비자 순서.** HV8(47장) → 컨트롤러·보기 컴포넌트(SVT6) → Plume SVT data interface(Plume 후속 — Plume 스펙에 요청으로 남긴다).
+
+### 48.4 단계
+
+| 단계 | 내용 | 몫 | 선행 |
+|---|---|---|---|
+| SVT1 | 데이터 타입·직렬화(Texture), 빌더: provider·dense 입력, fallback 판정, page 할당, mip, 테두리(주소 모드 셋), 파생 데이터, tile 압축·풀기, CPU `Load` | 렌더 | — |
+| SVT2 | GPU 자원: 프레임별 page table(mip 포함)·SVT별 tile 데이터 A·B·null tile·root tile 올리기, 올리기 CS·page table 고치기 CS | 렌더 | SVT1 |
+| SVT3 | 스트리밍: 요청·instance·미리 받기·대역 제한·거르기·tile 할당(LRU·잠금)·쫓아낼 때 부모 되돌리기·IO 완료 설치·blocking·CVar | 렌더 | SVT2 |
+| SVT4 | 셰이더 표본 include(주소 모드·mip 계산·page table 읽기·두 mip 보간)와 머티리얼 binding 자리(packed uniform 둘·텍스처 셋), 머티리얼 세션에 lowering 알림 | 렌더(+머티리얼) | SVT2 |
+| SVT5 | 쿠킹 단계·OpenVDB 가져오기·가져오기 창·시퀀스 | 에셋 빌드 | SVT1 |
+| SVT6 | 컨트롤러(재생·두 프레임 보간 받기)·최적 mip 식·보기 컴포넌트·스트리밍 시각화 | 렌더 | SVT3·SVT4 |
+| HV8 | 47.3절 HV8 | 렌더 | SVT3·SVT4 |
+
+SVT5가 늦어도 SVT1 빌더로 만든 시험 SVT로 SVT2–SVT4·HV8을 진행한다.
+
+### 48.5 완료 기준
+
+- (a) 빌더: dense 입력 → mip 0 `Load`가 원본 voxel과 바이트 같음. fallback과 같은 page는 할당되지 않음. mip k의 voxel = mip k−1 8개 평균. 테두리가 주소 모드 셋 모두에서 이웃 voxel과 같음. 압축·풀기 왕복이 무손실.
+- (b) 직렬화 왕복이 같음, 형식 판이 다르면 CorruptData.
+- (c) GPU: root만 상주일 때와 모든 mip 상주일 때, GPU 표본 readback이 CPU `Load`(mip 고정·점 필터)와 같음(4 backend).
+- (d) 스트리밍(가짜 IO): 요청 mip이 정해진 갱신 수 안에 상주, 용량 넘으면 오래 안 쓴 tile부터 쫓겨나고 page table이 부모를 가리킴, 대역 제한이 mip을 올림, blocking 요청은 같은 프레임에 상주, 미리 받기 비율 식이 UE와 같음.
+- (e) 머티리얼: SVT Sample 노드가 컴파일되고 결과가 CPU 표본과 같음(머티리얼 세션 lowering 뒤).
+- (f) HV: 47.4절 (e).
+
+### 48.6 다른 문서에 미치는 것
+
+- 47장: HV8 선행을 "48장 SVT3·SVT4"로 읽는다.
+- MaterialSystem 19.4.1절 `MPQ-SparseVolumeTexture`: SVT4가 자원 종류·binding을 정한다(머티리얼 세션이 고친다).
+- TextureStreaming: SVT는 그 문서의 대상 종류 밖이고 D5 규칙만 공유한다.
+- Plume: SVT data interface 요청(D9).

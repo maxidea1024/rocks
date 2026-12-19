@@ -76,4 +76,5 @@
 - [44. 볼륨 구름 설계(VC1–VC8 — 추적 CS·볼륨 렌더 타깃·그림자 맵·sky AO)](44-VolumetricCloudDesign/README.ko.md)
 - [46. 알파 holdout 설계(HO1–HO5 — 출력 알파 전파·primitive·환경·반투명 holdout)](46-AlphaHoldoutDesign.ko.md)
 - [47. 이종 볼륨 설계(HV1–HV8 — live shading 단일 산란·조명 캐시·간접광·안개·그림자·preshading·SVT 소비)](47-HeterogeneousVolumeDesign/README.ko.md)
+- [48. sparse volume texture 설계(SVT1–SVT6 — 데이터·빌더·GPU page table·스트리밍·셰이더 표본·컨트롤러, 쿠킹·OpenVDB는 에셋 빌드)](48-SparseVolumeTextureDesign.ko.md)
 - [49. 편집 picking·선택 외곽선 설계(SP-RN2 — hit proxy pass·점·사각형 picking·선택 외곽선)](49-EditorPickingOutlineDesign.ko.md)
