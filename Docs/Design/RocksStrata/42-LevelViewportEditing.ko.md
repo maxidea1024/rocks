@@ -1,6 +1,6 @@
 ## 42. 레벨 viewport 편집(ST9c 상세 설계)
 
-상태: 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
 
@@ -171,7 +171,8 @@
 
 - 왼쪽 누름이 gizmo 부위에 닿으면 끌기를 시작한다(STD245 BeginTransaction — 제목 "Move Actors"·"Rotate Actors"·"Scale Actors"). 뗄 때 바뀐 것이 있으면 EndTransaction, 없으면 CancelTransaction이다. capture를 잃으면 뗌과 같다(지금 값으로 끝낸다). viewport는 왼쪽 누름을 hook에 주기 **전에** 초점을 자기에게 옮긴다 — 다른 칸(Inspector 입력 등)이 초점을 잃으며 커밋하는 값이 gizmo Transaction에 섞이지 않는다. 자기 창 자리를 모르는 사건(배치 전)은 hook에 주지 않는다 — 왼쪽 누름은 카메라 끌기로 돌리지 않고 삼키고, 뗌이면 지금 값으로 끝낸다. Alt를 누른 왼쪽 누름은 ST9c2에서 받지 않는다(카메라 궤도 — Alt 복제 끌기는 ST9c3, STD245).
 - 단추 없이 움직이면 hover 부위를 다시 정하고 바뀌면 다시 그린다. 포인터가 떠나면 hover를 지운다.
-- 명령(셋 "EditorViewport", 단축키 UE 그대로): Translate Mode(W)·Rotate Mode(E)·Scale Mode(R)·Cycle Between Translate, Rotate, and Scale(Space)·Cycle Transform Coordinate System(Ctrl+\`). 툴바 왼쪽에 모드 버튼 셋(고른 것 강조)과 좌표계 버튼(World 지구·Local 상자 아이콘 — 자체 SVG)을 둔다(UE 새 viewport 툴바 왼쪽 Transform 묶음).
+- 명령(셋 "EditorViewport", 단축키 UE 그대로): Select Mode(Q)·Translate Mode(W)·Rotate Mode(E)·Scale Mode(R)·Cycle Between Translate, Rotate, and Scale(Space)·Cycle Transform Coordinate System(Ctrl+\`). 툴바 왼쪽에 모드 버튼 넷(Select·Translate·Rotate·Scale 순 — 고른 것 강조)과 좌표계 버튼(World 지구·Local 상자 아이콘 — 자체 SVG)을 둔다(UE 새 viewport 툴바 왼쪽 Transform 묶음).
+- **Select 모드(개정 9, STD277).** UE 5.8 `SelectMode`(EditorViewportCommands.cpp 154 — "Select Mode"·"Select objects"·Q, RadioButton)는 `SetWidgetMode(WM_None)`이다(SEditorViewport.cpp 485–490). gizmo를 그리지도 잡지도 않고, 클릭·사각형 선택·카메라 끌기는 다른 모드와 같다(UE `FMouseDeltaTracker::ConditionalBeginUsingDragTool`도 모드를 보지 않는다 — Select 모드 왼쪽 끌기는 원근에서 카메라, 직교에서 사각형 선택 그대로). Space 순환은 Select 모드에서 아무것도 하지 않는다(UE `OnCycleWidgetMode` — "Can't cycle the widget mode if we don't currently have a widget"). 순환은 Select로 돌아가지 않는다(Translate → Rotate → Scale → Translate). 시작 모드는 UE처럼 Translate다. 툴바 아이콘은 화살표 커서 자체 SVG(`Viewport/Select`)다.
 - 선택이 비었거나 열린 레벨이 없으면 gizmo가 없다. 선택이 바뀌거나 actor가 움직이면(Outliner·Inspector·undo) 다음 그리기 때 pivot을 다시 읽는다.
 
 **6. 결정 추가.**
@@ -182,8 +183,9 @@
 | STD251 | viewport 입력 hook(`EditorViewportInteraction`)을 둔다 — 카메라 조작보다 먼저 받고, 받은 누름은 카메라가 모른다 | gizmo를 EditorViewportView에 직접 넣기(에셋 viewport·클릭 선택이 같은 자리를 또 뚫는다) | 확정(권장안) |
 | STD252 | 끄는 중 각도·거리 글(UE DeltaLabel)과 회전 부채꼴, arcball 반투명 채움은 뒤다(글은 HUD 그리기, 채움은 반투명 단순 요소가 필요하다) | 지금 같이 | 확정(권장안) |
 | STD253 | 모드·좌표계는 viewport 패널마다 세션 안에서만 기억한다(UE는 모드 도구 하나가 모든 viewport에 같다 — Rocks도 레벨 편집기 하나에 하나를 둔다) | 설정 저장 | 확정(권장안) |
+| STD277 | Select 모드는 gizmo 모드 열거형의 첫 값 `EditorViewportGizmoMode::Select`다(UE `WM_None`이 같은 열거형에 있는 것과 같다). 그 모드의 부위 목록은 비어 있어 그리기·잡기가 아무것도 하지 않는다. 명령 id는 `EditorViewport` 도메인 22, 명령 수 22 | gizmo 숨김 bool을 따로(툴바 라디오 넷이 한 값이 아니게 된다), 모드 버튼만 두고 Q 없음 | 확정(권장안, 개정 9) |
 
-**7. 시험.** 투영 왕복(원근·직교), 화면 일정 크기(거리 두 배여도 화살표 픽셀 길이 같음), 잡기(축 끝·평면 손잡이·고리 앞 반원만·arcball은 다른 것 없을 때만), 보기 따라 숨김(cos 0.99854는 X 축 삼각형이 빠지고 0.99750은 있음 — 삼각형 수 비교), 끌기 수학(축 이동이 축 위만·평면 이동·회전 각 부호 — 잡은 고리 점이 커서를 따라감·화면 접선 대체·크기 FromStart·Directional — 방향으로 113 화면 픽셀이면 2, 반대 절반이면 0.5, 직각이면 그대로, 축이 눈과 나란하면 시작 거부), 레벨 gizmo(끌기 하나 = undo 하나, 제자리 놓기 기록 없음, 옮기고 돌리고 키운 부모 아래 actor는 world 축으로만 움직임, 절대 위치 actor는 상대 값이 곧 world, 혼자 키운 pivot actor는 위치 안 씀, W·E·R·Space·Ctrl+\` 명령), 화면(Cube 선택 → 세 모드 gizmo 캡처, hover 주황, 끌기 뒤 위치와 undo).
+**7. 시험.** 투영 왕복(원근·직교), 화면 일정 크기(거리 두 배여도 화살표 픽셀 길이 같음), 잡기(축 끝·평면 손잡이·고리 앞 반원만·arcball은 다른 것 없을 때만), 보기 따라 숨김(cos 0.99854는 X 축 삼각형이 빠지고 0.99750은 있음 — 삼각형 수 비교), 끌기 수학(축 이동이 축 위만·평면 이동·회전 각 부호 — 잡은 고리 점이 커서를 따라감·화면 접선 대체·크기 FromStart·Directional — 방향으로 113 화면 픽셀이면 2, 반대 절반이면 0.5, 직각이면 그대로, 축이 눈과 나란하면 시작 거부), 레벨 gizmo(끌기 하나 = undo 하나, 제자리 놓기 기록 없음, 옮기고 돌리고 키운 부모 아래 actor는 world 축으로만 움직임, 절대 위치 actor는 상대 값이 곧 world, 혼자 키운 pivot actor는 위치 안 씀, W·E·R·Space·Ctrl+\` 명령), 화면(Cube 선택 → 세 모드 gizmo 캡처, hover 주황, 끌기 뒤 위치와 undo). Select 모드(개정 9): 요소를 더하지 않음·잡기 None·Q로 들어가고 Space는 그대로·W로 돌아옴·툴바 모드 버튼 넷.
 
 ### 42.9 ST9c1 클릭·사각형 선택 상세(개정 7)
 
@@ -276,3 +278,4 @@
 | 6 | 2026-12-19 | 사각형 선택(사용자 보고 — 계획에서 빠졌던 기본 조작): 42.1절 6 UE 확인, STD254, SP-RN2a 사각형 요청, ST9c1에 포함, 42.6절 시험, 42.7절 9(직교 판정 차이). 렌더에 SP-RN2a·b 최우선 요청 |
 | 7 | 2026-12-19 | ST9c1 상세(42.9절): UE 값(클릭 문턱·더블클릭·hit proxy 고르기·외곽선 색인), 입력 판정(`OnClick`·`OnMarquee`), 요청·결과 길(공급자 `CollectEditorPicks`·`OnEditorPickResult`, readback 번호마다 결과 — 렌더 49장), 클릭·사각형 규칙 표, `Select` 제목 인자(18장 개정 23), 외곽선 flag, 시험. STD255–STD258, STD254 테두리는 UI 칠하기로. 42.1절 4의 낡은 42.9절 참조 정정. 리뷰 반영: UE 5.8 기본은 ITF 경로라 42.1절 1·6을 고쳐 씀(끌기 문턱 2 px·카메라는 문턱 뒤·카메라 움직인 누름은 클릭 아님·수정키는 뗄 때·Crossing 점선·제목 "Clicking on Elements"·직교 Ctrl이 Shift보다 먼저), 커서 잠금 아래 끌기 거리는 delta 합, 사각형 후보 중 다른 버튼, 합성 hook, 출력 픽셀 변환, 자른 영역 가운데, 도착 순 적용, 외곽선 표시 유지(렌더 답), 42.7절 1 바꿈·10–12 |
 | 8 | 2026-12-19 | 42.9절 2 좌표: `EditorViewportPointer::pixel`은 viewport 물리 픽셀(창 좌표가 물리 픽셀 — `Geometry` layout이 DPI를 곱한다), 출력 픽셀은 `floor(pixel)`, 점선은 `dpiScale`로 나눠 로컬로 |
+| 9 | 2026-12-19 | 사용자 보고("선택 모드가 없다 — 이동·회전·크기만 있다"): 42.8절 5에 Select 모드(UE `SelectMode` Q — `WM_None`, gizmo 없음·순환 안 함), 툴바 모드 버튼 넷, STD277 |
