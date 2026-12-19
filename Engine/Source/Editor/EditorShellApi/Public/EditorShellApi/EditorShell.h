@@ -86,6 +86,10 @@ struct EditorShellArgs {
     ModuleLoader* modules = nullptr;
     // 창을 띄우지 않고(WARP 장치) 셸을 조립·검사한 뒤 끝낸다(16.6절).
     bool selfTest = false;
+    // 홈 창 self-test다(`--home-test` — Docs/Design/RocksStrata 43.4.1절 8). selfTest와 함께만
+    // 쓴다(셸 RunShell이 장치를 만들기 전에 확인한다 — 아니면 InvalidArguments). 참이면 셸은 주 창
+    // 대신 홈 창을 조립해 검사한다.
+    bool homeTest = false;
     // 셸 화면을 오프스크린으로 캡처해 사람 확인 그림을 쓴다(16.6절 — 통과 기준이 아니다).
     bool snapshot = false;
     // self-test가 Inspector에 보일지 볼 게임 타입의 도구 이름이다(`--self-test-type=<이름>` — 30장
