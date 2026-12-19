@@ -59,6 +59,7 @@
 | IGD49 | WARP 대조는 생성 원문 전체를 8 × 8 렌더 타깃 픽셀 셰이더로 그려 Preview 결과를 읽는다(14.9.7절) | 연산마다 손으로 쓴 compute 셰이더: 생성 원문을 거치지 않아 원문 식과의 차이를 못 잡고, compute 미분은 SM6.6 quad 규칙에 기대야 한다 |
 | IGD50 | 해석기는 비정규 수를 IEEE 그대로 보존하고, WARP 대조는 비정규 수와 ±0을 같은 분류로 본다 | FTZ로 평가: DXC에 `-denorm`을 주지 않아 GPU 처리가 정해지지 않으므로 기준이 없고, CPU 결정성은 보존으로도 같다. 비정규 수를 대조에서 뺌: 곱하기·`Convert` 경계 시험이 없어진다 |
 | IGD51 | 조건 가지에 남은 `Pending`은 형별 0으로 평가하고, 굽기 조건 값이 그 가지를 고른 담는 칸(helper·다른 삼각형 칸 제외 — 개정 36)이 있으면 IGN033 detail 3이다 | 계약 위반으로 늘 거부: 번역이 Warning으로 통과시킨 머티리얼을 쓰지 않는 가지 때문에 굽지 못한다. 조용히 0: 진단이 가리키는 미완성 값을 구워 결과가 틀린 줄 모른다 |
+| IGD52 | WARP 대조 시험은 EngineTests(Ignis 시험)에 두고 D3D12 WARP 장치로 그린다. EngineTests의 "GPU 시험 제외" 규칙은 하드웨어 GPU 시험에 대한 것이고, WARP는 CPU 소프트웨어 장치라 예외다. 장치를 못 만드는 호스트(Windows 밖 포함)는 WARP 부분만 SKIP이다(14.9.2절 IG4a2c) | Sandbox self-test로 옮김: Sandbox는 Game 타깃이라 Release에서 Developer 모듈에 닿지 못하는데 대조에는 Developer 모듈 Ignis의 평가기와 ShaderCompiler가 필요하고, 실패가 엔진 시험 결과에 모이지 않는다. CPU 부분만 EngineTests에 두고 그리기는 따로: 한 경우의 IR·CPU 값·GPU 값을 한 곳에서 대조하지 못한다 |
 
 ### 15.2 UE와 다른 점
 
@@ -114,6 +115,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 39(2026-12-20): IG4a2c 세부 리뷰 반영 — WARP 시험은 EngineTests에 두고 `EngineTestDependencies`에 `D3D12Graphics`(IGD52 — target 주석은 하드웨어 GPU로 좁힘), 행렬 × 벡터 삭제(IR에 없음), 그리기 확인(덮기 타깃·`IgnoredDraws`·NotFound slot은 묶지 않음), Double 연산 전부를 (b) 묶음으로 대조·덮기는 (연산, 스칼라 종류) 쌍, `MaterialVertexResult` 0 초기화, 단계 사이 struct·w = 1·깊이 없음, Double3·4는 둘씩, 14.9.7절 문장 맞춤, stub 함수는 공용 시험 헤더 `MaterialSupplyStubs.h`, traits `tangentSpaceNormal` 거짓, 하네스 공급 `BakeMaterialWarpSupply`, 규모·캐시 없음·실패 원문 폴더, Noise 범위 밖 6·VectorNoise 0–4와 5
 - 개정 38(2026-12-20): IG4a2c 세부 — 범위 86개(IG4a3·IG4a4 셋씩 뺌), 시험 파일·모듈 의존(EngineTests Ignis 행에 D3D12Graphics·Graphics·ShaderCompiler), 피연산자는 실행 값(빌더·DXC 상수 접기), pass 셰이더 자원(픽셀 일곱 칸 버퍼·행렬 cbuffer·noise 텍스처)·캔버스 그리기·정점 셰이더 꼭짓점 값, CPU 쪽 삼각형마다 격자 묶음과 시험 공급, Preview 담기(Double은 `Convert`와 기준 상수 뺀 `Convert`), 한 번 컴파일·경우마다 그리기, 시험 목록
 - 개정 37(2026-12-20): IG4a2b 구현 — 단계 경계 `BakeMaterialStageReach`(평가기·상태 검사 훑기 공용), `Supply`면 `CustomizedUv` 결과는 정점 루트 아님, 픽셀 닿음도 `Interpolate` 피연산자 검사, 결과 형 계약(`CustomizedUv` Float2·Normal Float3), `TwoSidedSign` IR 값 빈도 Pixel·실패 값 `PixelNormal`, profile 행 255 초과는 `InvalidArgument`, 보간 같은 값 문장 정정(부호 있는 0), 시험 고정 장치 나눔
 - 개정 36(2026-12-20): IG4a2b 세부 리뷰 반영 — 단계는 빈도가 아니라 평가 상태(같은 `TexCoord` 값 번호가 정점·픽셀 단계에 걸침), 단계별 닿음(`Interpolate` 경계, 상수 채널 k → `CustomizedUv k` — 상태 검사 훑기도), 정점 닿음의 Pixel 값·미분은 계약 위반, `PixelNormal`은 원문 `EvaluateMaterialNormal` 값 그대로(변환 없음 — traits면 `TwoSidedSign` 곱, `PixelNormal`은 인스턴스 값 아님), 격자 묶음은 (quad, 삼각형) 평가 16개와 재질 공간 캔버스 꼭짓점 순서·top-left 소유·quad 규칙(IGD43), `Pending`은 Pending마다 mask·담는 칸만 진단(IGD51), WARP 하네스용 `pixelTexCoordSource`, Library 즉시값·기본 분기·고정값 변환, LUT 2D 유클리드 wrap·3D 섞기 식, Double 파라미터·profile row 형, `BakeMaterialEvaluatorOptions`
