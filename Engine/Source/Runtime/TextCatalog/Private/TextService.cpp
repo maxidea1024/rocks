@@ -820,18 +820,32 @@ bool TextService::IsSourceTextPath(StringView path) noexcept {
     return name.EndsWith(TextCatalogFileExtension, StringComparison::CaseSensitive);
 }
 
-Result<void> TextService::FindCultureFolders(Array<CultureTag>& folders) const noexcept {
-    if (!cookedFolder_.IsEmpty()) {
-        return FindCookedCultures(folders);
+Result<void> TextService::LocalizedCultures(Array<CultureTag>& out) const noexcept {
+    out.Clear();
+    auto found = FindCultureFolders(out);
+    if (!found) {
+        out.Clear();
     }
 
-    for (const StringView root : rootViews_) {
-        if (auto found = FindRootFolders(root, folders); !found) {
+    return found;
+}
+
+Result<void> TextService::FindCultureFolders(Array<CultureTag>& folders) const noexcept {
+    if (!cookedFolder_.IsEmpty()) {
+        if (auto found = FindCookedCultures(folders); !found) {
             return found;
+        }
+    } else {
+        for (const StringView root : rootViews_) {
+            if (auto found = FindRootFolders(root, folders); !found) {
+                return found;
+            }
         }
     }
 
-    // 여러 루트의 같은 언어 폴더는 한 언어다. 순서는 SelectCultureFolders가 사슬로 정한다.
+    // 여러 루트의 같은 언어 폴더는 한 언어다. 쿠킹 방식의 파일 이름 순은 태그 순과 다를 수 있다
+    // ("fr-CA.textcat"이 "fr.textcat" 앞). 그래서 두 방식 모두 태그 byte 순으로 맞춘다. 사슬 순서는
+    // SelectCultureFolders가 정한다.
     algo::Sort(folders.View(), [](const CultureTag& left, const CultureTag& right) noexcept {
         return StringView::CompareBytes(left.View(), right.View()) < 0;
     });
@@ -940,7 +954,8 @@ Result<void> TextService::FindCookedCultures(Array<CultureTag>& cultures) const 
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    // 목록은 이름 byte 순이고 정규화 표기 이름만 넣으므로 같은 언어가 두 번 들지 않는다. 이름은
+    // 정규화 표기 이름만 넣으므로 같은 언어가 두 번 들지 않는다(순서는 FindCultureFolders가 태그
+    // byte 순으로 맞춘다). 이름은
     // 폴더 접두 뒤 전부다(ListDirectoryFiles의 경로 규칙 — POSIX에서 '\\'가 든 이름을 자르지
     // 않는다).
     const usize prefixBytes = folder.ByteCount() + (CookedFolderSeparated(folder) ? 0 : 1);

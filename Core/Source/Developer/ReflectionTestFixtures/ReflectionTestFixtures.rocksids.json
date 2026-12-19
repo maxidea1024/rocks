@@ -3331,6 +3331,174 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::LocationBoostedLeaf::boost",
+      "id": "05c14cd9977a4a6abe653f5dbb303a38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationLeaf::amount",
+      "id": "2a5c16b5385a43dfa5d393dd86302171",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationLeaf::ready",
+      "id": "bda4c522cc6f4b6e9422f2504136eb28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationLeaf::speed",
+      "id": "62e2c3bc0bff424aa121802d398e9a57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationLinked::count",
+      "id": "5b454f2af15643b788215d131b9d446a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationLinked::target",
+      "id": "1e794aa922f94d7bb9459837798311cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationOther::other",
+      "id": "9b382e73333246aa93039af4dbbaf665",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::context",
+      "id": "f04f778cb5d54d909d060e0129f2a33b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::counts",
+      "id": "348995cbdd114566951fd2e37963755f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::fixed",
+      "id": "d4e227ff920d49d3a90d5c4d19ea2e32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::flag",
+      "id": "3a0123b8c0d44144a8b5782a2f762437",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::input",
+      "id": "21aa5654622c4837919556015783c8e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::leaves",
+      "id": "e3e565ce0a6845d59c21d38330b3453f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::linked",
+      "id": "9153411e2e5f4546a605182b59c3a1c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::links",
+      "id": "bbf1390ddd7448c2bcb1f49ebbdbfd33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::maybe",
+      "id": "e6f236b5b9e3468fb577b9a3bb56d4e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::nested",
+      "id": "6c6a1e0dc84e4806b7adf634ae417d7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::optionalInput",
+      "id": "c3baf01cbc1a45eb8a538946932b30b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::output",
+      "id": "7a51fc2cc244486dbeb338dce7e50fae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::payload",
+      "id": "814c5cafbf40411c959ca2e81bdfd2be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::payloads",
+      "id": "b07d577bf6f347d094079989677c0962",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::table",
+      "id": "07160fb153bd483297b0298b5494ef08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::watcher",
+      "id": "9aa9db0398ff49bdbb0a9b14efc8d5e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationShiftedLeaf::shift",
+      "id": "10f02f887a754728be98d41a769af040",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::MapBag::points",
       "id": "9d7ad406e976494f999c968a9011a534",
       "aliases": [],
@@ -8151,6 +8319,48 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::LinkTarget",
       "id": "c9a6f5c366734f18952d67a75fe8192c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationBoostedLeaf",
+      "id": "ae35e3d58fc84192a9a2f55ad6468a2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationLeaf",
+      "id": "6906585fa0d2447286d71ebf392333c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationLinked",
+      "id": "f860e5748e61415b89687625b9c46e70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationOther",
+      "id": "d6a892ff94a946bfa8478d87e97a5f6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationRoot",
+      "id": "8b63f8b6c60b4c7aae2e5b1b47d50c24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationShiftedLeaf",
+      "id": "8c1e6c0b817e415eb177f26af8977374",
       "aliases": [],
       "retired": false
     },

@@ -38,10 +38,11 @@ UE는 경로를 `FProperty` offset 사슬로 풀어 실행 중 `base + offset`�
 | 칸 | 뜻 | 채우는 곳 |
 |---|---|---|
 | `void* (*address)(void* structValue) noexcept` | struct 값 안 그 멤버의 주소(`&static_cast<Owner*>(v)->*Member`) | `detail::StructFieldOps<Owner, Member>`(생성 코드·수동 시험 공용 — MetaCompiler 변경 없음) |
-| `const RuntimeValueOps* value` | 멤버 형식의 값 연산 표(`detail::ValueOpsOf<Member>()` — 크기·정렬·생성·소멸·복사·교환) | 같은 곳 |
-| `void* (*element)(void* arrayValue, usize index) noexcept` | `Array<E>` 멤버의 원소 주소(범위 밖은 nullptr) | 같은 곳 — Array 멤버만 |
-| `const RuntimeValueOps* elementValue` | 정적 배열·`Array<E>` 원소의 값 연산 표 | 같은 곳 — 배열 멤버만 |
-| `bool (*readBit)(const void*) noexcept`·`void (*writeBit)(void*, bool) noexcept` | bit 멤버(`bool x : 1`)의 읽기·쓰기 | `detail::BitfieldStructFieldOps`(이미 받는 Get·Set 함수) |
+| `const RuntimeValueOps* value` | 멤버 형식의 값 연산 표(`detail::ValueOpsOf<Member>()` — 크기·정렬·생성·소멸·복사·교환). 깊은 복사와 무할당 교환이 모두 되는 형식만이고 그 밖은 null이다(경로 Detach와 같은 조건 — 강한 참조·Registry 컨테이너를 담은 형식) | 같은 곳 |
+| `void* (*element)(void* arrayValue, usize index) noexcept` | `Array<E>`·정적 배열 멤버의 원소 주소(범위 밖은 nullptr) | 같은 곳 — Registry 컨테이너(`ObjectRefArray`·`StructRefArray`)는 비운다 |
+| `const RuntimeValueOps* elementValue` | 원소 형식의 값 연산 표(`value`와 같은 조건) | 같은 곳 — 배열 멤버만 |
+| `void* (*instancedContent)(void* instancedValue, const TypeLease*& type) noexcept` | InstancedStruct 멤버(또는 원소가 InstancedStruct인 배열 멤버의 원소) 값의 담긴 struct 값 주소와 형식 lease(비면 nullptr) | 같은 곳 — InstancedStruct 멤버·원소만 |
+| `bool (*readBit)(const void*) noexcept`·`void (*writeBit)(void*, bool) noexcept` | bit 멤버(`uint8 x : 1`)의 읽기·쓰기 | `detail::BitfieldStructFieldOps`(이미 받는 Get·Set 함수) |
 
 - bit 멤버는 주소가 없다(`address` null). 수동 함수표와 런타임 struct 멤버(XF10 — 배치 문맥)는 이 칸을 비워도 된다 — 그 멤버로 들어가는 값 자리 풀기가 `Unsupported(NoPathAccess)`다. 묶음 배치 멤버는 SR2c가 채운다.
 
@@ -52,20 +53,23 @@ UE는 경로를 `FProperty` offset 사슬로 풀어 실행 중 `base + offset`�
 //   ValueLocation location;
 //   auto resolved = ResolveValueLocation(types, instanceType, path, instancedTypes, location);
 //   ValueLocationMiss miss;
-//   void* value = location.Resolve(instanceMemory, &miss);
+//   void* value = ResolveValueSteps(location.Steps(), instanceMemory, &miss);
 ```
 
 - `ResolveValueLocation(TypeRegistry& types, const TypeLease& root, PropertyPath path, Span<const TypeId> instancedTypes, ValueLocation& out, PropertyPathFailure* failure = nullptr) → Result<void>`. root는 struct lease다(아니면 `TypeMismatch(NotStruct)`). `instancedTypes`는 단계마다 하나(빈 Span 또는 단계 수와 같음 — 다르면 `InvalidArgument`)이고, InstancedStruct 멤버 단계에서 그 안에 담길 것으로 보는 struct 형식이다(UE segment `InstanceStruct`). 빈 경로는 struct 통째다(`IsWholeValue`).
 - 단계 규칙(실패는 기존 `PropertyPathError` 사유를 쓴다):
-  - 멤버 단계(selector None): 스키마의 멤버를 찾는다(없으면 `NotFound(UnknownField)`). 멤버 함수표에 `address`·`value`가 없고 bit 멤버도 아니면 `Unsupported(NoPathAccess)`.
+  - 멤버 단계(selector None): 스키마의 멤버를 찾는다(없으면 `NotFound(UnknownField)`). 멤버 함수표에 `address`가 없고 bit 멤버도 아니면 `Unsupported(NoPathAccess)`(값 연산 표 `value`가 없는 것은 끝 값 `CanCopy` 거짓일 뿐이다).
   - 원소 단계(selector Index): 정적 배열은 원소 단계 하나이고 범위를 여기서 본다(`InvalidArgument(IndexOutOfRange)`). `Array<E>`는 실행 중 범위를 본다(UE `IndexArray`). 그 밖은 `TypeMismatch(NotArray)`.
   - key 단계(selector Key)는 `Unsupported(NotKeyed)`다(Map·Set은 binding 대상이 아니다 — UE도 없다).
   - 다음 단계로 내려가는 값은 struct(멤버 struct·struct 원소)이거나 InstancedStruct(그 단계의 `instancedTypes` 형식이 struct이고 비지 않아야 한다 — 비면 `NotFound(InstancedEmpty)`, struct가 아니거나 InstancedStruct의 `Base` 파생이 아니면 `TypeMismatch`)다. Optional·Map·Set·묶음 안으로는 내려가지 않는다(`TypeMismatch(NotStruct)` — 묶음은 SR2c).
   - 단계 수 상한은 `MaxPropertyPathSteps`(17)다.
-  - 끝 값의 값 연산에 copy가 없으면(강한 참조·Registry 컨테이너·복사 의미가 없는 NATIVE 멤버를 담은 값 — `Object/ValueCopy.h`) 실패하지 않고 `CanCopy()`가 거짓이다. binding 쪽이 Error로 바꾼다(7.6절).
+  - 끝 값의 값 연산 표가 없거나 copy가 없으면(강한 참조·Registry 컨테이너·복사 의미가 없는 NATIVE 멤버를 담은 값 — `Object/ValueCopy.h`) 실패하지 않고 `CanCopy()`가 거짓이다. binding 쪽이 Error로 바꾼다(7.6절). 복사할 수 없는 struct 안의 복사할 수 있는 멤버로는 내려간다(주소 thunk만 쓴다).
+  - 원소 단계가 아닌데 index가 있으면 `InvalidArgument(Syntax)`다. bit 멤버는 마지막 단계만이다(원소 단계 `NotArray`, 안으로 내려가면 `NotStruct`). InstancedStruct 단계의 형식이 등록되지 않았으면 `NotFound(NotStruct)`, Base 파생이 아니면 `TypeMismatch(StaticTypeMismatch)`다. `instancedTypes`의 마지막 단계 항목과 InstancedStruct가 아닌 단계 항목은 보지 않는다(끝 값이 InstancedStruct면 그 값 통째다).
+  - 빈 경로(`IsWholeValue`)는 Kind Struct·root id이고 `Ops()`는 null이다 — 복사는 root `StructOps()`로 한다(`CanCopy`는 그 copy가 있는지).
 - 끝 값 정보: `Kind()`(`ValueKind`), `TargetType()`(Enum·Struct 값의 형식 id, Weak·Soft·ClassRef의 대상 클래스 id, 배열이면 원소 기준 — 그 밖은 빈 값), `ElementKind()`·`ElementTargetType()`(`Array<E>` 끝 값의 원소), `Ops()`(값 연산 표), `CanCopy()`, `IsBit()`, `Flags()`(끝 필드의 유효 플래그 — `PropagateFieldFlags`), `RootFieldFlags()`(첫 단계 멤버의 자기 플래그 — 7.3절 용도 판정), `Steps()`(단계 목록 — `Span<const ValueLocationStep>`).
 - 실행 쪽은 단계 목록만 쓴다: `ResolveValueSteps(Span<const ValueLocationStep> steps, void* base, ValueLocationMiss* miss) → void*`(정적 함수). 단계를 차례로 따라 끝 값의 주소를 준다. 실행 중 실패는 nullptr와 사유다: `ArrayIndexOutOfRange`(`Array<E>` 원소 단계 범위 밖), `InstancedTypeMismatch`(InstancedStruct가 비었거나 담긴 형식이 단계 형식의 파생이 아님 — UE `IsChildOf`). bit 끝 값은 주소 대신 그 bit를 담은 struct 주소를 주고 끝 값의 `ReadBit`·`WriteBit`로 읽고 쓴다. 할당하지 않는다.
-- `ValueLocationStep`은 공개 struct다(종류·index·멤버 주소 함수·원소 주소 함수·원소 크기·InstancedStruct 단계의 형식 lease 주소). 함수 주소와 값 연산 표 주소는 등록 사본이 아니라 모듈 정적 표(`ValueOpsOf<T>()`·생성 thunk)라 모듈이 붙어 있는 동안 유효하다. 쓰는 쪽(template)은 단계를 자기 공용 단계 pool에 복사해 {시작, 수}로 가리킨다 — 복사 하나마다 고정 배열 17칸을 두지 않는다. `ValueLocation`(풀기 결과)은 컴파일 동안만 쓰는 지역 값이다.
+- `ValueLocationStep`은 공개 struct다(종류 `Member`·`StaticElement`·`ArrayElement`·`Instanced`, index, 멤버 주소 함수, 원소 주소 함수, InstancedStruct 담긴 값 함수, InstancedStruct 단계의 형식 id). 경로 단계 하나가 단계를 셋까지 낸다(멤버 → 원소 → Instanced). 함수 주소와 값 연산 표 주소는 등록 사본이 아니라 모듈 정적 표(`ValueOpsOf<T>()`·생성 thunk)라 모듈이 붙어 있는 동안 유효하다. 쓰는 쪽(template)은 단계를 자기 공용 단계 pool에 복사해 {시작, 수}로 가리킨다 — 복사 하나마다 고정 배열 17칸을 두지 않는다. `ValueLocation`(풀기 결과)은 컴파일 동안만 쓰는 지역 값이다.
+- InstancedStruct에 단계 형식의 파생이 담기면 실행 중에 담긴 값의 리플렉션 base 하위 객체로 옮긴다(`RuntimeStructOps::reflectedBase` — 생성 코드 `GeneratedType<S>::ReflectedBaseValue`). 빈 비리플렉션 base가 앞에 있으면 MSVC 배치에서 base offset이 0이 아니므로 파생 값 주소에 base 형식의 멤버 thunk를 그대로 쓰지 않는다(UE는 USTRUCT 단일 상속이라 offset 0을 전제한다 — Rocks는 빈 base를 허용해 따로 옮긴다). InstancedStruct에 담을 수 없는 struct(`detail::CheckInstancedStructContent`)는 풀기가 `TypeMismatch(StaticTypeMismatch)`다. `ValueLocationMiss::step`은 경로 단계가 아니라 `Steps()` 안 번호다.
 - 수명: 멤버 struct 기록은 바깥 struct 등록이 붙잡는다(`StructView` 주석 — Unregister는 Busy). InstancedStruct 단계의 담긴 형식은 붙잡히지 않으므로(`Object/TypeRegistry.h` 의존 목록은 `Base`까지) `ResolveValueLocation`이 그 형식 lease를 `out`에 쥐어 주고, template이 복사 표와 함께 lease를 가진다. template은 root(instance 형식·문맥 서술 형식) lease도 쥔다(3.8절).
 
 **TypeRegistry 등록 검사**: 새 플래그 넷(7.3절)을 `KnownFieldFlags`에 더하고, 등록이 MetaCompiler와 같은 규칙(용도 셋 중 둘 이상, `BindOptional` 단독, EditorOnly와 함께)을 `InvalidArgument`로 거부한다 — MetaCompiler를 거치지 않는 런타임 struct 등록도 같은 불변식이다.
@@ -82,7 +86,7 @@ UE는 instance data 필드의 용도를 편집 메타 `Category`(Input·Output·
 | `BindOptional = 131072` | `BindOptional` | `meta=(Optional)` | `BindInput`과 함께 쓴다 — binding이 없어도 된다 |
 
 - 플래그가 없으면 UE `Parameter`(기본)다 — binding해도 되고 값으로 둬도 된다. SR2c는 매개변수 묶음 용도에 따로 지정자를 더하지 않는다(UE `Parameter`가 기본값이라서).
-- MetaCompiler 규칙(새 진단 — 다음 빈 RMC 번호): `BindInput`·`BindOutput`·`BindContext` 중 둘 이상이면 Error, `BindOptional`이 `BindInput` 없이 오면 Error, EditorOnly 필드(`#if ROCKS_WITH_EDITOR_DATA`)에 오면 Error. 클래스 필드·struct 멤버 모두 받는다(뜻은 binding 소비자가 정한다 — StateTree는 instance data struct의 최상위 멤버만 본다, UE도 root 속성만 본다).
+- MetaCompiler 규칙(새 진단 RMC2214): `BindInput`·`BindOutput`·`BindContext` 중 둘 이상이면 Error, `BindOptional`이 `BindInput` 없이 오면 Error, EditorOnly 필드(`#if ROCKS_WITH_EDITOR_DATA`)에 오면 Error. 이벤트 필드에는 오지 않는다(RMC2805). 모듈 descriptor는 schema 23에서 이 flag 넷을 싣는다(파생 모듈이 상속 필드 flag를 잃지 않는다). 등록 검사와 MetaCompiler는 같은 판정 `ValidBindingFieldFlags`(`Meta/TypeSchema.h`)를 따른다. 클래스 필드·struct 멤버 모두 받는다(뜻은 binding 소비자가 정한다 — StateTree는 instance data struct의 최상위 멤버만 본다, UE도 root 속성만 본다).
 - 안쪽으로 전파하지 않는다(`PropagateFieldFlags`의 전파 목록에 넣지 않는다). 지문·golden(`ClassDefaults_FingerprintGolden` 등 플래그를 쓰는 것)은 이 플래그가 있는 fixture가 생길 때만 바뀐다.
 - MetaCompiler 세션에 착수 때 알린다(SR0b와 같은 절차).
 
@@ -133,7 +137,7 @@ binding마다(대상 노드별, 노드 만들기 순서 — 결정적):
 
 노드마다 용도 검사(UE `GetAndValidateBindings` 뒷부분 — 대상 instance 형식의 최상위 멤버를 스키마 순서로):
 - `BindInput`(선택 아님)인데 그 멤버를 첫 세그먼트로 하는 binding이 없으면 Error `... input property '{Property}' on {Node} is expected to have a binding`.
-- `BindContext`는 멤버 형식이 struct이거나 객체 참조(`WeakObjectRef`)여야 한다(아니면 Error `... the type of context property '{Property}' on {Node} is expected to be object reference or struct`). binding이 없으면 문맥 data 서술 중 형식이 맞는 것(struct는 IsA, 클래스는 서술 클래스가 멤버 대상 클래스의 파생, interface 서술은 받지 않음)을 찾는다: 없으면 Error `... could not find matching context data for context property '{Property}' on '{Node}'. Property must have manual binding`, 하나면 그것, 여럿이면 이름 점수가 가장 높은 앞의 것(UE `FindContextData` — ASCII 소문자 비교, 점수 = 1 − 거리 / (두 길이 합), 서술 이름이 비면 1, 같은 점수면 앞의 것). 거리는 UE와 같은 Levenshtein(한도 없음)이고 Core `Core/Text/EditDistance.h`에 `LevenshteinDistance`를 더한다(기존 함수는 맞바꾸기를 1로 세는 OSA·한도 32라 순위가 UE와 달라질 수 있다). 길이는 byte다(UE UTF-16 — 이름은 ASCII 도구 이름이라 같다). 점수 비교는 교차 곱 정수 비교다(결정적). 찾으면 그 문맥 data 통째 → 그 멤버 binding을 더한다.
+- `BindContext`는 멤버 형식이 struct이거나 객체 참조(`WeakObjectRef`)여야 한다(아니면 Error `... the type of context property '{Property}' on {Node} is expected to be object reference or struct`). binding이 없으면 문맥 data 서술 중 형식이 맞는 것(struct는 IsA, 클래스는 서술 클래스가 멤버 대상 클래스의 파생, interface 서술은 받지 않음)을 찾는다: 없으면 Error `... could not find matching context data for context property '{Property}' on '{Node}'. Property must have manual binding`, 하나면 그것, 여럿이면 이름 점수가 가장 높은 앞의 것(UE `FindContextData` — ASCII 소문자 비교, 점수 = 1 − 거리 / (두 길이 합), 서술 이름이 비면 1, 같은 점수면 앞의 것). 거리는 UE와 같은 Levenshtein(한도 없음)이고 Core `Core/Text/EditDistance.h`에 `Result<usize> LevenshteinDistance(left, right, EditDistanceCase)`를 더한다(기존 함수는 맞바꾸기를 1로 세는 OSA·한도 32라 순위가 UE와 달라질 수 있다). 할당하지 않으려고 짧은 쪽 byte 수 상한 `MaxLevenshteinShorterBytes`(1024)를 두고 넘으면 `InvalidArgument`다 — binding 컴파일은 그것을 Error로 낸다. 길이는 byte다(UE UTF-16 — 이름은 ASCII 도구 이름이라 같다). 점수 비교는 교차 곱 정수 비교다(결정적). 찾으면 그 문맥 data 통째 → 그 멤버 binding을 더한다.
 
 ### 7.7 복사 종류와 승격(SR2b2)
 

@@ -143,6 +143,9 @@ public:
     Result<CommandResult> SetInstancedType(uint64 key, TypeId type) noexcept;
     Result<void> StructChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
     Result<void> ClassChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
+    Result<void> ValueOptions(uint64 key, Array<String>& out) const noexcept;
+    // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있음 — LZ5e3).
+    static bool HasValueOptions(const InspectorNode& node) noexcept;
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;

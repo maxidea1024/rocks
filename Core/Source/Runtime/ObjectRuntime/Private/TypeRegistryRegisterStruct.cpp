@@ -582,6 +582,7 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
     record->structOps.swap = ops.swap;
     record->structOps.validate = ops.validate;
     record->structOps.validateTree = ops.validateTree;
+    record->structOps.reflectedBase = ops.reflectedBase;
     record->structOps.requiresWorldOnlyOwner = requiresWorldOnlyOwner;
     record->structOps.fields = {fieldOps, schema.fields.Size()};
 

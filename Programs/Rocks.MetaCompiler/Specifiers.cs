@@ -151,6 +151,19 @@ internal sealed record PropertySpec(bool Transient, bool ReadOnly, string Catego
     // SchemaValidator가 RMC2603으로 거부한다.
     public bool ScriptAssignable { get; init; }
 
+    // property binding 용도 마커다(Docs/Design/StateTree/07-PropertyBinding.ko.md 7.3절 — UE instance data 속성의 Category="Input"·"Output"·
+    // "Context"와 meta=(Optional)). 앞의 셋은 하나까지, BindOptional은 BindInput과 함께만, EditorOnly 필드와 이벤트 필드에는 쓰지 않는다
+    // (SchemaValidator RMC2214·RMC2805).
+    public bool BindInput { get; init; }
+
+    public bool BindOutput { get; init; }
+
+    public bool BindContext { get; init; }
+
+    public bool BindOptional { get; init; }
+
+    public bool HasBinding => BindInput || BindOutput || BindContext || BindOptional;
+
     // 이벤트 필드 인자 이름 목록 Params="a,b"(Docs/Design/EventReflection.ko.md ED14·ED18 — Event<…> 필드 전용, 쓰지 않았으면 null)다.
     // 이름 규칙과 수는 SchemaValidator(RMC2803)가 본다.
     public string? Params { get; init; }
@@ -439,7 +452,8 @@ internal static class Specifiers
         {
             bool flag = key is "Transient" or "ReadOnly" or "EditorOnly" or "Required" or "DuplicateTransient" or "NonTryoutDuplicateTransient" or
                 "SaveGame" or "TextExportTransient" or "TextMapMergeByKey" or "UserConfig" or "RestartRequired" or "StartupOnly" or "RenderRead" or "DevelopmentOnly" or
-                "ScriptReadOnly" or "ScriptWritable" or "ScriptAssignable" or "Notify" or "Subobject" or "Root" or "LazyLoad";
+                "ScriptReadOnly" or "ScriptWritable" or "ScriptAssignable" or "Notify" or "Subobject" or "Root" or "LazyLoad" or "BindInput" or
+                "BindOutput" or "BindContext" or "BindOptional";
             bool label = key is "Category" or "DisplayName" or "Name" or "ConsoleName" or "AssetBundles" or "ScriptName" or "Params" or "AttachParent" or "Apply" or "Getter";
             bool number = key is "MaxElements";
             // 편집 메타데이터 지정자(Docs/Design/EditorMetadata 2장)는 값 모양만 여기서 본다(규칙은 EditorSpecifiers·SchemaValidator.Editor).
@@ -599,6 +613,10 @@ internal static class Specifiers
             ScriptWritable = scriptWritable,
             ScriptName = scriptName,
             ScriptAssignable = scriptAssignable,
+            BindInput = values.ContainsKey("BindInput"),
+            BindOutput = values.ContainsKey("BindOutput"),
+            BindContext = values.ContainsKey("BindContext"),
+            BindOptional = values.ContainsKey("BindOptional"),
             Notify = values.ContainsKey("Notify"),
             Apply = apply,
             Getter = getter,
