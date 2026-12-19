@@ -55,6 +55,7 @@ TEST(WorldIntegration_RenderSceneHeterogeneousVolumes) {
     CHECK(desc.shadowBiasFactor == 0.5f && desc.lightingDownsampleFactor == 2.0f);
     CHECK(desc.lightingChannels == 1u && desc.visible && !desc.holdout);
     CHECK(desc.material.IsNull() && added.pendingLoads == 0);
+    CHECK(desc.sparseVolumeTextureFrame == 0);
     rig.connection->Commit(true);
 
     REQUIRE(rig.Frame(frame));
@@ -75,6 +76,32 @@ TEST(WorldIntegration_RenderSceneHeterogeneousVolumes) {
     rig.connection->Commit(false);
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.heterogeneousVolumeUpdates.Size() == 1);
+    rig.connection->Commit(true);
+
+    // SVT 프레임은 0 쪽 버림 정수로 가고 정수가 바뀔 때만 값 교체다(47.5g절 2).
+    REQUIRE(rig.world->With<HeterogeneousVolumeComponent>(
+        volume,
+        [](HeterogeneousVolumeComponent& value) noexcept { return value.SetFrame(2.7f).IsOk(); }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.heterogeneousVolumeRemoves.IsEmpty());
+    REQUIRE(frame.packets[0].changes.heterogeneousVolumeUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.heterogeneousVolumeUpdates[0].desc.sparseVolumeTextureFrame ==
+          2);
+    rig.connection->Commit(true);
+    REQUIRE(rig.world->With<HeterogeneousVolumeComponent>(
+        volume,
+        [](HeterogeneousVolumeComponent& value) noexcept { return value.SetFrame(2.9f).IsOk(); }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.heterogeneousVolumeUpdates.IsEmpty());
+    rig.connection->Commit(true);
+    REQUIRE(rig.world->With<HeterogeneousVolumeComponent>(
+        volume, [](HeterogeneousVolumeComponent& value) noexcept {
+            return value.SetFrame(3.0e9f).IsOk();
+        }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.heterogeneousVolumeUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.heterogeneousVolumeUpdates[0].desc.sparseVolumeTextureFrame ==
+          -1);
     rig.connection->Commit(true);
 
     // 속성이 바뀌면 다시 만든다(UE MarkRenderStateDirty — 제거 + 추가).

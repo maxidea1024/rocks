@@ -4,6 +4,8 @@
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
+#include <World/Environment/HeterogeneousVolumeSparseVolumeInfo.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Primitives/PrimitiveComponent.h>
 
@@ -35,16 +37,14 @@ public:
     static constexpr float DefaultShadowBiasFactor = 0.5f;
     static constexpr float DefaultLightingDownsampleFactor = 2.0f;
 
-    explicit HeterogeneousVolumeComponent(Allocator& allocator) noexcept
-        : PrimitiveComponent(allocator), material_(allocator) {
-    }
+    explicit HeterogeneousVolumeComponent(Allocator& allocator) noexcept;
 
     // voxel 해상도다(각 축 ≥ 1 — UE VolumeResolution). bounds 반 크기는 해상도 ÷ 2다.
     const IntVec3& VolumeResolution() const noexcept {
         return volumeResolution_;
     }
 
-    // 오류: 축 하나라도 1 미만.
+    // 오류: 축 하나라도 1 미만, SVT가 해상도를 정하고 있음(WrongContext — 47.5g절 5).
     Result<void> SetVolumeResolution(const IntVec3& resolution) noexcept;
 
     // voxel 격자 → local 변환이다(UE FrameTransform — SVT 프레임이 쓴다, HV8).
@@ -55,8 +55,10 @@ public:
     // 오류: 유한하지 않은 값.
     Result<void> SetFrameTransform(const Transform& transform) noexcept;
 
-    // SVT 프레임 애니메이션 값이다(UE Frame·FrameRate·StartFrame·EndFrame·bPlaying·bLooping — HV8이
-    // 쓴다, 그 전에는 데이터만). 오류: 유한하지 않음, frameRate < 0.
+    // SVT 프레임 애니메이션 값이다(UE Frame·FrameRate·StartFrame·EndFrame·bPlaying·bLooping —
+    // 47.5g절 4·5). SVT가 있으면 Frame은 [Start, End], Start는 [0, End], End는 [Start, 프레임 수
+    // − 1]로 자른다(UE 편집 자르기). 렌더러는 Frame의 정수 프레임을 표본한다. 오류: 유한하지 않음,
+    // frameRate < 0.
     float Frame() const noexcept {
         return frame_;
     }
@@ -93,7 +95,8 @@ public:
 
     Result<void> SetLooping(bool looping) noexcept;
 
-    // SVT streaming mip bias와 blocking 요청이다(UE StreamingMipBias·bIssueBlockingRequests — HV8).
+    // SVT streaming mip bias와 blocking 요청이다(UE StreamingMipBias·bIssueBlockingRequests —
+    // HV8b가 요청에 쓴다).
     // 오류: 유한하지 않음.
     float StreamingMipBias() const noexcept {
         return streamingMipBias_;
@@ -148,17 +151,60 @@ public:
     // 오류: 잘못된 참조(SoftObjectRef::Validate).
     Result<void> SetMaterial(const SoftObjectRef<Object>& material) noexcept;
 
+    // 렌더러가 표본할 정수 프레임이다(47.5g절 2 — UE static_cast<int32>, 0 쪽 버림). 유한하지
+    // 않거나 |frame| ≥ 2^31이면 −1(없음 binding)이다.
+    static int32 SparseVolumeTextureFrameIndex(float frame) noexcept;
+
+    // 소비하는 SVT다(없으면 null — ApplySparseVolumeTexture가 정한다).
+    const AssetId& SparseVolumeTexture() const noexcept {
+        return sparseVolumeTexture_;
+    }
+
+    // SVT 프레임 수다(SVT가 없으면 0).
+    uint32 SparseVolumeTextureFrameCount() const noexcept {
+        return sparseVolumeTextureFrameCount_;
+    }
+
+    // 소비하는 SVT를 정한다(47.5g절 3 — UE OnSparseVolumeTextureChanged). 이전과 같은 SVT면
+    // 아무것도 하지 않는다. 다른 SVT면 해상도 = SVT 해상도, Start = 0, End = 프레임 수 − 1,
+    // Frame을 그 범위로 자르고 애니메이션 tick을 켠다. null이면 Frame·Start·End = 0이고 tick을
+    // 끈다(해상도는 그대로).
+    //
+    // 사용 예(HV8b — 머티리얼의 첫 SVT 파라미터):
+    //   HeterogeneousVolumeSparseVolumeInfo info;
+    //   info.sparseVolumeTexture = svtAsset;
+    //   info.volumeResolution = IntVec3(256, 256, 128);
+    //   info.frameCount = 48;
+    //   (void)volume.ApplySparseVolumeTexture(&info);
+    //
+    // 오류: null id·해상도 축 < 1·프레임 수 0 → InvalidArgument(바뀌지 않음).
+    Result<void> ApplySparseVolumeTexture(const HeterogeneousVolumeSparseVolumeInfo* info) noexcept;
+
+    // 현재 SVT 프레임의 해상도와 voxel 격자 변환을 넣는다(47.5g절 3 — UE tick의 프레임 해상도·
+    // FrameTransform). 다르면 bounds를 무효로 하고 render 상태를 다시 만든다. 오류: SVT 없음
+    // WrongContext, 해상도 축 < 1·잘못된 변환 InvalidArgument.
+    Result<void> ApplySparseVolumeTextureFrame(const IntVec3& resolution,
+                                               const Transform& transform) noexcept;
+
 protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
     void OnTransformUpdated() noexcept override;
+    // SVT 프레임 애니메이션이다(47.5g절 4 — UE TickComponent).
+    void OnTick(const TickContext& context) noexcept override;
     // local bounds다(UE CalcBounds — 해상도 ÷ 2를 FrameTransform으로 옮긴 상자).
     bool TryLocalBounds(ComponentBounds& bounds) const noexcept override;
 
 private:
     // 유한하고 minimum보다 크면(exclusive면 초과, 아니면 이상) 넣는다.
     Result<void> AssignChecked(float& field, float value, float minimum, bool exclusive) noexcept;
+    // Frame을 넣고 정수 프레임이 바뀌었으면 렌더 값을 다시 보낸다(47.5g절 2).
+    void AssignFrame(float frame) noexcept;
+
+    bool HasSparseVolumeTexture() const noexcept {
+        return sparseVolumeTextureFrameCount_ != 0;
+    }
 
     ROCKS_PROPERTY(ReadOnly, Name = "volumeResolution", Edit, Category = "Volume",
                    Help = "Voxel resolution of the volume; one voxel is one unit.")
@@ -214,6 +260,9 @@ private:
     // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
     ROCKS_NATIVE() uint32 renderVolumeIndex_ = 0;
     ROCKS_NATIVE() uint32 renderVolumeGeneration_ = 0;
+    // 소비하는 SVT와 그 프레임 수다(UE PreviousSVT — 0이면 SVT 없음, 47.5g절 3).
+    ROCKS_NATIVE() AssetId sparseVolumeTexture_;
+    ROCKS_NATIVE() uint32 sparseVolumeTextureFrameCount_ = 0;
 };
 
 } // namespace rocks

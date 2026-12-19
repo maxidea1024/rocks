@@ -247,8 +247,8 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
         return read;
     }
 
-    // 이종 볼륨(Renderer 47.5a절 HV1 — UE FHeterogeneousVolumeSceneProxy: local bounds = 해상도 ÷ 2,
-    // 최소 voxel = 2 × world bounds 반 크기 ÷ 해상도의 최소, 계수는 속성 그대로).
+    // 이종 볼륨(Renderer 47.5a절 HV1 — UE FHeterogeneousVolumeSceneProxy: local bounds = 해상도 ÷
+    // 2, 최소 voxel = 2 × world bounds 반 크기 ÷ 해상도의 최소, 계수는 속성 그대로).
     if (TryRead<HeterogeneousVolumeComponent>(
             world, component, [&](HeterogeneousVolumeComponent& volume) noexcept {
                 read.role = RenderLightRole::HeterogeneousVolume;
@@ -264,16 +264,18 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                     volume.IsPivotAtCentroid() ? Vec3(0.0f, 0.0f, 0.0f) : extent;
                 desc.voxelResolution = resolution;
                 const Vec3d& worldExtent = volume.Bounds().boxExtent;
-                const double voxel =
-                    math::Min(2.0 * worldExtent.x / resolution.x,
-                              math::Min(2.0 * worldExtent.y / resolution.y,
-                                        2.0 * worldExtent.z / resolution.z));
+                const double voxel = math::Min(2.0 * worldExtent.x / resolution.x,
+                                               math::Min(2.0 * worldExtent.y / resolution.y,
+                                                         2.0 * worldExtent.z / resolution.z));
                 desc.minimumVoxelSize = static_cast<float>(math::Max(voxel, 0.001));
                 desc.stepFactor = volume.StepFactor();
                 desc.shadowStepFactor = volume.ShadowStepFactor();
                 desc.shadowBiasFactor = volume.ShadowBiasFactor();
                 desc.lightingDownsampleFactor = volume.LightingDownsampleFactor();
                 desc.mipBias = volume.StreamingMipBias();
+                // SVT 프레임은 0 쪽 버림이다(47.5g절 2).
+                desc.sparseVolumeTextureFrame =
+                    HeterogeneousVolumeComponent::SparseVolumeTextureFrameIndex(volume.Frame());
                 desc.pivotAtCentroid = volume.IsPivotAtCentroid();
                 desc.holdout = volume.IsHoldout();
                 desc.castShadow = volume.CastsShadow();

@@ -1598,12 +1598,14 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                 bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
             }
 
-            // SVT는 프레임 0이다(HV8이 HV desc의 프레임으로 바꾼다 — 48.10절 4).
+            // SVT는 desc 프레임이다(47.5g절 1 — 음수는 uint32로 범위 밖이라 없음 binding).
             uint32 sparseVolumeCount = 0;
             if (!engine) {
+                const uint32 svtFrame = static_cast<uint32>(item.desc.sparseVolumeTextureFrame);
                 if (auto appended = AppendMaterialSparseVolumeBindings(
-                        graph, accesses, srv, *material, shaders, 0, textureBindings.Value().Data(),
-                        textureCount, sparseBindings.Value().Data(), sparseVolumeCount, nullptr);
+                        graph, accesses, srv, *material, shaders, svtFrame,
+                        textureBindings.Value().Data(), textureCount, sparseBindings.Value().Data(),
+                        sparseVolumeCount, nullptr);
                     !appended) {
                     return appended;
                 }
@@ -2419,10 +2421,11 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
             }
         }
 
-        // SVT는 프레임 0이다(HV8이 HV desc의 프레임으로 바꾼다 — 48.10절 4).
+        // SVT는 desc 프레임이다(47.5g절 1 — 음수는 uint32로 범위 밖이라 없음 binding).
         uint32 sparseVolumeCount = 0;
+        const uint32 svtFrame = static_cast<uint32>(caster.desc.sparseVolumeTextureFrame);
         recorded = recorded && AppendMaterialSparseVolumeBindings(
-                                   graph, accesses, srv, *material, *shadowShaders, 0,
+                                   graph, accesses, srv, *material, *shadowShaders, svtFrame,
                                    textureBindings.Value().Data(), textureCount,
                                    sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
                                    .IsOk();

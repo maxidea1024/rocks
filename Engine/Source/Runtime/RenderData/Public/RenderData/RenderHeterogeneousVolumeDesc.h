@@ -31,13 +31,18 @@ struct RenderHeterogeneousVolumeDesc {
     IntVec3 voxelResolution{128, 128, 128};
     // 최소 voxel 크기(cm, > 0 — UE GetMinimumVoxelSize)다.
     float minimumVoxelSize = 1.0f;
-    // ray march step 계수·그림자 step 계수·그림자 bias 계수·조명 다운샘플 계수다(> 0 — UE 같은 이름).
+    // ray march step 계수·그림자 step 계수·그림자 bias 계수·조명 다운샘플 계수다(> 0 — UE 같은
+    // 이름).
     float stepFactor = 1.0f;
     float shadowStepFactor = 2.0f;
     float shadowBiasFactor = 0.5f;
     float lightingDownsampleFactor = 2.0f;
-    // SVT streaming mip bias다(UE GetMipBias — HV8이 쓴다, 유한).
+    // SVT streaming mip bias다(UE GetMipBias — HV8b가 쓴다, 유한).
     float mipBias = 0.0f;
+    // 머티리얼 SVT가 표본할 프레임이다(Renderer 47.5g절 1 — UE
+    // GetFrame(static_cast<int32>(Frame))). 음수·프레임 수 이상이면 binding 없음(0 표본)이다. 모든
+    // 값이 뜻이 있어 표가 검사하지 않는다.
+    int32 sparseVolumeTextureFrame = 0;
     // local bounds 중심이 원점인가다(UE IsPivotAtCentroid).
     bool pivotAtCentroid = false;
     // holdout으로 그리는가다(UE IsHoldout — Renderer 46장).

@@ -751,10 +751,11 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
             }
         }
 
-        // SVT는 프레임 0이다(48.10절 4).
+        // SVT는 desc 프레임이다(47.5g절 1 — 음수는 uint32로 범위 밖이라 없음 binding).
         uint32 sparseVolumeCount = 0;
+        const uint32 svtFrame = static_cast<uint32>(item.desc.sparseVolumeTextureFrame);
         recorded = recorded && AppendMaterialSparseVolumeBindings(
-                                   graph, accesses, srv, *material, rasterize, 0,
+                                   graph, accesses, srv, *material, rasterize, svtFrame,
                                    textureBindings.Value().Data(), textureCount,
                                    sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
                                    .IsOk();
