@@ -65,6 +65,11 @@ struct ShellSettingAssignment {
 // 경로다).
 inline constexpr StringView StartupLevelArgument = "--level=";
 
+// 에디터 UI 언어 설정의 콘솔 이름이다(Docs/Design/Localization 8.4절 LZ5e5a2 — EditorBackend
+// RegionAndLanguageSettings::editorLanguage의 ConsoleName). 호스트가 에디터 UI 번역 서비스를 만들
+// 때 읽고 따른다(HostTextServiceDesc::cultureSettingName). 빈 값이면 OS 언어 → 원문 언어다.
+inline constexpr StringView EditorCultureSettingName = "internationalization.editor_culture";
+
 // 셸이 시작 화면에 알리는 시작 단계다(Docs/Design/RocksStrata 16.14절, SplashScreen 7.2a절).
 enum class ShellStartupStage : uint8 {
     // 장치를 만들고 렌더 lane 시작 작업(장치 셰이더 집합 열기 — 셰이더 컴파일)을 기다린다.

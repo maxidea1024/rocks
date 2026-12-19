@@ -15,8 +15,8 @@ inline constexpr StringView LocalizationContentPath = "Content/Localization";
 
 // 호스트 서비스의 쓰임이다(Docs/Design/Localization 8.4절).
 enum class HostTextServiceRole : uint8 {
-    // 화면 UI 언어다(게임·Sandbox·UiDemo, Strata 에디터 UI): 처음 언어를 고르고 설정
-    // internationalization.culture를 따른다.
+    // 화면 UI 언어다(게임·Sandbox·UiDemo, Strata 에디터 UI): 처음 언어를 고르고
+    // cultureSettingName의 설정을 따른다.
     Ui,
     // 에디터의 게임 미리보기 언어다(Strata Tryout — LZ3f3): 원문 언어로 시작하고 처음 언어
     // 고르기와 설정 따르기를 하지 않는다(arguments·setting·useOsLanguages는 보지 않는다). 언어는
@@ -35,14 +35,19 @@ struct HostTextServiceDesc {
     StringView projectDir;
     // 호스트 명령줄 인자다(`--culture=` — ApplyStartupCulture).
     Span<const StringView> arguments;
-    // 사용자 설정 internationalization.culture의 값이다(ReadCultureSetting). 설정 문맥이 없는
-    // 호스트는 빈 값이다.
+    // 처음 언어 고르기의 사용자 설정 값이다. 설정 문맥이 없는 호스트(UiDemo·시험)만 쓴다. config가
+    // 있는 Ui 역할은 따르는 설정(cultureSettingName)의 지금 값을 직접 읽으므로 비워 둔다(값이
+    // 있으면 InvalidArgument — 두 값이 어긋나지 않게, LZ5e5a1).
     StringView setting;
+    // Ui 역할이 따르는 사용자 설정의 콘솔 이름이다(Docs/Design/Localization 8.4절 LZ5e5a1 — 게임
+    // 호스트 CultureSettingName, Strata 에디터 UI EditorCultureSettingName). config가 있는 Ui
+    // 역할은 비울 수 없다(InvalidArgument). config가 없거나 GamePreview 역할이면 보지 않는다.
+    StringView cultureSettingName;
     // OS UI 언어 목록을 쓸지다. 사람 없는 실행(self-test·snapshot)은 거짓으로 둔다 — 화면과 로그가
     // 기계의 OS 언어에 따라 달라지지 않게.
     bool useOsLanguages = true;
-    // 설정 문맥이다. 있으면 Ui 역할은 FollowCultureSetting(설정 internationalization.culture가
-    // 바뀌면 다시 고른다 — 8.3절 "설정 따르기")을 걸고, 두 역할 모두 출시 빌드가 아니면
+    // 설정 문맥이다. 있으면 Ui 역할은 FollowCultureSetting(cultureSettingName의 설정이 바뀌면 다시
+    // 고른다 — 8.3절 "설정 따르기")을 걸고, 두 역할 모두 출시 빌드가 아니면
     // StartWatching과 ReloadAtConfigSync를 부른다(엔진 프레임 sync 지점에서 재게시 — "파일
     // 감시와 재게시").
     // 프레임마다 설정을 sync하지 않는 호스트(UiDemo)는 비워 둔다. 서비스보다 오래 살아야 한다.
@@ -60,8 +65,10 @@ struct HostTextServiceDesc {
 // OS → 원문). GamePreview 역할은 원문 언어 그대로 돌려준다. 게임 스레드에서 부른다.
 //
 // 오류(모두 Error 로그를 남긴다 — 호스트는 다시 남기지 않고 시작 실패로 끝낸다): 루트 경로를
-// 만들 수 없음(할당 실패 — 기본 문구 allocator면 Fatal), TextService::Create의 오류,
-// FollowCultureSetting의 오류(구독 할당 실패), 등록부를 다른 서비스가 소유 중
+// 만들 수 없음(할당 실패 — 기본 문구 allocator면 Fatal), TextService::Create의 오류, config가 있는
+// Ui 역할의 빈 cultureSettingName·비지 않은 setting InvalidArgument, FollowCultureSetting의
+// 오류(등록되지 않은 이름 NotFound, 문자열이 아닌 설정 TypeMismatch, 다른 스레드 WrongThread, 복사
+// 실패), 등록부를 다른 서비스가 소유 중
 // AlreadyRegistered(호스트 구성 오류 — fillsCodeTextRegistry인 서비스 둘),
 // ApplyStartupCulture의 오류(명령줄 값을 쓸 수 없음, catalog 문제).
 //
@@ -69,7 +76,8 @@ struct HostTextServiceDesc {
 //   HostTextServiceDesc desc;
 //   desc.engineDir = engineDir;
 //   desc.arguments = arguments;
-//   desc.setting = ReadCultureSetting();
+//   desc.cultureSettingName = CultureSettingName;   // 처음 값도 이 설정에서 읽는다
+//   desc.config = &settings;
 //   auto text = StartHostTextService(desc);
 //   if (!text) { return StartupFailedExitCode; }
 //   TextContextProviderScope installed(text.Value().Get());   // 서비스보다 먼저 닫힌다

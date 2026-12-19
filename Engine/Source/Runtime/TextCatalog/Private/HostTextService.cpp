@@ -73,15 +73,33 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
     }
 
     const bool previewsGame = desc.role == HostTextServiceRole::GamePreview;
-    // 설정을 따른다(8.3절 "설정 따르기" — 출시 빌드 포함). 할당 실패뿐이라 시작 실패다. 게임
+    const bool followsSetting = desc.config != nullptr && !previewsGame;
+    // 설정을 따른다(8.3절 "설정 따르기" — 출시 빌드 포함). 이름 오류·복사 실패는 시작 실패다. 게임
     // 미리보기는 따르지 않는다(8.4절 — Tryout 시작 때 셸이 고른다).
-    if (desc.config != nullptr && !previewsGame) {
-        if (auto followed =
-                service.Value()->FollowCultureSetting(*desc.config, desc.useOsLanguages);
+    if (followsSetting) {
+        // 따를 설정을 조용히 고르지 않는다(게임 설정과 에디터 설정이 다르다 — 8.4절 LZ5e5a1).
+        if (desc.cultureSettingName.IsEmpty()) {
+            Log::Error(textcatalog::LogTextCatalog,
+                       "The text service has a settings context but no culture setting name to "
+                       "follow");
+            return Result<UniquePtr<TextService>>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 처음 값도 따르는 설정에서 읽는다 — 호스트가 따로 넘긴 값과 어긋나지 않게(LZ5e5a1).
+        if (!desc.setting.IsEmpty()) {
+            Log::Error(textcatalog::LogTextCatalog,
+                       "The text service reads its first culture from the setting '{Setting}'; "
+                       "the host must leave the setting value empty",
+                       desc.cultureSettingName);
+            return Result<UniquePtr<TextService>>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto followed = service.Value()->FollowCultureSetting(
+                *desc.config, desc.cultureSettingName, desc.useOsLanguages);
             !followed) {
             Log::Error(textcatalog::LogTextCatalog,
-                       "The culture setting could not be followed ({Error})",
-                       ErrorCodeName(followed.Error()));
+                       "The culture setting '{Setting}' could not be followed ({Error})",
+                       desc.cultureSettingName, ErrorCodeName(followed.Error()));
             return Result<UniquePtr<TextService>>::Failure(followed.Error());
         }
     }
@@ -121,6 +139,19 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
     StartupCultureRequest request;
     request.arguments = desc.arguments;
     request.setting = desc.setting;
+    // 따르는 설정의 지금 값이다(FollowCultureSetting이 방금 읽었다 — 다음 Sync까지 산다).
+    if (followsSetting) {
+        auto current = ReadCultureSetting(*desc.config, desc.cultureSettingName);
+        if (!current) {
+            Log::Error(textcatalog::LogTextCatalog,
+                       "The culture setting '{Setting}' could not be read ({Error})",
+                       desc.cultureSettingName, ErrorCodeName(current.Error()));
+            return Result<UniquePtr<TextService>>::Failure(current.Error());
+        }
+
+        request.setting = current.Value();
+    }
+
     if (desc.useOsLanguages) {
         ReadOsUiLanguages(os);
         request.osLanguages = os.View();
