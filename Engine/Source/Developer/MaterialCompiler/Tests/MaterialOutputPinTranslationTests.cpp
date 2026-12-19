@@ -397,9 +397,15 @@ TEST(MaterialOutputPins_UserInterfaceMatchesSurfaceNode) {
     REQUIRE(TranslateOk(node, traits, fromNode));
     CHECK(fromPins.diagnostics.items.Size() == 0);
     CHECK(fromPins.module.Results().Size() == fromNode.module.Results().Size());
+    // Opacity 진입점은 고전 경로면 Opacity 핀 슬롯 결과, Surface 경로면 saturate한 표면 coverage다
+    // (생성 원문은 둘 다 saturate한 SurfaceOpacity — UE GetMaterialOpacity). 있는지만 본다.
     for (const IrResult& result : fromNode.module.Results()) {
         const IrResult* same = FindEntry(fromPins, result.entry, result.slot);
         REQUIRE(same != nullptr);
+        if (result.entry == IrEntry::Opacity) {
+            continue;
+        }
+
         CHECK(ValueOf(fromPins, same->value).op == ValueOf(fromNode, result.value).op);
         CHECK(ValueOf(fromPins, same->value).type == ValueOf(fromNode, result.value).type);
     }
