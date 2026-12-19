@@ -41,6 +41,18 @@ constexpr TextLiteral LevelViewportNoLevelHint =
 constexpr TextLiteral LevelViewportNoSceneHint =
     Loc("LevelEditor.Viewport.NoScene", "Scene rendering needs the editor asset source");
 
+// 다른 패널(Outliner)에서 넘겨 받는 명령이다(37.17절 2 — 선택에 쓰는 것만, viewport 자체를
+// 바꾸는 보기 종류·보기 모드·Realtime·격자는 넣지 않는다).
+constexpr Guid LevelViewportForwardedCommands[] = {
+    EditorViewportFrameSelectedCommand,
+    EditorViewportSelectModeCommand,
+    EditorViewportTranslateModeCommand,
+    EditorViewportRotateModeCommand,
+    EditorViewportScaleModeCommand,
+    EditorViewportCycleGizmoModeCommand,
+    EditorViewportCycleCoordinateSystemCommand,
+};
+
 // 왼쪽 위 원점 배치 변환이다(x, y만큼 옮긴다).
 ui::AffineTransform2D LevelViewportOffset(float x, float y) noexcept {
     return {1, 0, 0, 1, x, y};
@@ -324,6 +336,11 @@ ui::KeyReply LevelViewportPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     return Element::OnKeyEvent(key);
 }
 
+bool LevelViewportPanel::ProcessForwardedKey(const ui::KeyChord& chord, bool repeat) noexcept {
+    return forwardedCommands_ && !YieldsToTryout(chord) &&
+           forwardedCommands_->Process(chord, repeat);
+}
+
 ui::PointerReply LevelViewportPanel::OnPreviewPointerDown(const ui::PointerEvent& event) noexcept {
     if (tracked_) {
         args_.tracker->SetCurrent(*this);
@@ -445,7 +462,7 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
                  [self]() noexcept { return self->viewport_->IsGridVisible(); })});
     }
 
-    // gizmo 모드·좌표계다(42.8절 5 — UE TranslateMode·RotateMode·ScaleMode·Cycle 명령).
+    // gizmo 모드·좌표계다(42.8절 5 — UE SelectMode·TranslateMode·RotateMode·ScaleMode·Cycle 명령).
     for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
         if (!mapped) {
             break;
@@ -481,7 +498,27 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
         return mapped;
     }
 
+    // 넘겨 받는 키의 목록이다(37.17절 2). 동작은 패널 목록에 묻는다 — 켜짐·실행이 한 곳이다.
+    auto forwarded = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *set,
+                                                         args_.commands->Bindings());
+    if (!forwarded) {
+        return Result<void>::Failure(forwarded.Error());
+    }
+
+    const ui::CommandList* panelList = list.Value().Get();
+    for (const Guid id : LevelViewportForwardedCommands) {
+        mapped = forwarded.Value()->Map(
+            id, {.execute = Delegate<void()>::CreateLambda(
+                     [panelList, id]() noexcept { (void)panelList->Execute(id); }),
+                 .canExecute = Delegate<bool()>::CreateLambda(
+                     [panelList, id]() noexcept { return panelList->IsEnabled(id); })});
+        if (!mapped) {
+            return mapped;
+        }
+    }
+
     commands_ = Move(list.Value());
+    forwardedCommands_ = Move(forwarded.Value());
     return Result<void>::Success();
 }
 

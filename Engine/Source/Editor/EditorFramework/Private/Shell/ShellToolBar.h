@@ -29,6 +29,9 @@ class ShellTryout;
 // Add 콤보 아이콘이다(Engine/Content/Editor/Icons/Toolbar/AddContent.svg — 36장 36.3절 16).
 inline constexpr ui::VectorImageKey ShellAddContentIcon =
     ui::VectorImageKey::FromPath("Toolbar/AddContent");
+// Add 콤보 아이콘에 겹치는 + 배지다(AddContentBadge.svg — 44.4.1 5, UE ToolBadgePlus, 초록).
+inline constexpr ui::VectorImageKey ShellAddContentBadgeIcon =
+    ui::VectorImageKey::FromPath("Toolbar/AddContentBadge");
 
 // 셸 주 툴바다(Docs/Design/RocksStrata 20.11절 STD164–STD166 — UE FLevelEditorToolBar). 등록부
 // 메뉴 둘(왼쪽 `Shell.MainToolBar`, 오른쪽 `Shell.MainToolBar.Settings`)로 Slim 툴바 둘을 지어 독
@@ -108,6 +111,10 @@ private:
     bool HasLevel() const noexcept;
     // Add 콤보·Add 메뉴 Get Content를 등록한다(ShellToolBarAdd.cpp).
     Result<void> RegisterAddEntries() noexcept;
+    // Play Options 콤보와 그 메뉴를 등록한다(ShellToolBarPlayOptions.cpp — 44.4.1 4).
+    Result<void> RegisterPlayOptionsEntries() noexcept;
+    // Play Options 메뉴의 흐린 안내 글이다(폭 250에서 줄바꿈, 여백 (16, 3)).
+    Result<SharedPtr<ui::Element>> MakePlayTip() noexcept;
     // 고른 폴더로 임포트를 연다(실패면 Error와 오류 대화상자).
     void ImportInto(StringView folder) noexcept;
     void ShowImportError(StringView folder, ErrorCode error) noexcept;

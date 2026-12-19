@@ -295,8 +295,20 @@ Result<void> PathBitfieldStructMember(const RuntimeStructFieldOps&, PathCursor& 
     return PathBitfield<Owner, Get, Set>(cursor, *static_cast<Owner*>(structValue));
 }
 
+// struct bit 멤버의 값 자리 읽기·쓰기다(RuntimeStructFieldOps::readBit·writeBit — Docs/Design/
+// StateTree/07-PropertyBinding.ko.md 7.2절).
+template <class Owner, auto Get>
+bool ReadStructBit(const void* structValue) noexcept {
+    return Get(*static_cast<const Owner*>(structValue));
+}
+
+template <class Owner, auto Set>
+void WriteStructBit(void* structValue, bool bit) noexcept {
+    Set(*static_cast<Owner*>(structValue), bit);
+}
+
 // struct bitfield bool 멤버 하나의 함수표다(생성 코드 — 리플렉션 B9m, Owner는 함수표를 내는
-// struct).
+// struct). bit 멤버는 주소가 없어 값 자리 칸 중 readBit·writeBit만 채운다.
 //
 // 생성 코드:
 //   detail::BitfieldStructFieldOps<::Flags, &GeneratedType<::Flags>::Get_on,
@@ -308,6 +320,8 @@ RuntimeStructFieldOps BitfieldStructFieldOps(Guid fieldId) noexcept {
     ops.encode = &EncodeBitfieldMember<Owner, Get, Set>;
     ops.decode = &DecodeBitfieldMember<Owner, Get, Set>;
     ops.path = &PathBitfieldStructMember<Owner, Get, Set>;
+    ops.readBit = &ReadStructBit<Owner, Get>;
+    ops.writeBit = &WriteStructBit<Owner, Set>;
     return ops;
 }
 

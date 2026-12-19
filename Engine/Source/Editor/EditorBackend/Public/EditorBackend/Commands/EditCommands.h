@@ -191,8 +191,11 @@ public:
 
     // 문서 선택을 바꾼다(SelectionSet::Apply, 자기 범위 "Select" — UE "Clicking on Elements").
     // 선택은 내용이 아니므로 revision을 검사하지 않고 읽기 전용 문서에서도 된다. 바뀐 것이 없으면
-    // 기록이 남지 않는다. 선택 거부(Busy 등)는 Rejected다.
-    CommandResult Select(const CommandHeader& header, const SelectionEdit& edit) noexcept;
+    // 기록이 남지 않는다. 선택 거부(Busy 등)는 Rejected다. title은 자기 범위 제목이다(비면
+    // "Select" — UE 기록 제목은 부르는 쪽이 준다: viewport 클릭 "Clicking on Elements"·빈 곳
+    // "Clicking Background"·사각형 "Marquee Select", 18.6절 개정 23).
+    CommandResult Select(const CommandHeader& header, const SelectionEdit& edit,
+                         StringView title = {}) noexcept;
 
     // 끌기를 시작한다(18.6절 명령 표 — 기록부 토큰을 열고 InteractiveEdit::Begin). 결과의
     // transactionId가 끌기 번호다(뒤 Update·Commit·Cancel의 header.transactionId). 끝날 때까지 그

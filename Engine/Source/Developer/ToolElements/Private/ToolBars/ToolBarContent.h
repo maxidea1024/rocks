@@ -18,6 +18,9 @@ class TextShaper;
 struct ToolBarContentArgs {
     ToolBarKind kind = ToolBarKind::Normal;
     VectorImageKey icon{};
+    // 아이콘 위 겹침 그림과 색이다(비면 없음 — Docs/Design/RocksStrata 44.4.1 5).
+    VectorImageKey overlayIcon{};
+    ColorRef overlayColor{ColorSource::Foreground};
     // 칸 글자다(묶인 레이블 — 비면 접는다).
     Text label{};
     bool showLabel = true;

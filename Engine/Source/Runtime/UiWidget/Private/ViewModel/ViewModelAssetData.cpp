@@ -36,6 +36,16 @@ public:
         return ViewModelInstanceSetup::Create(stage, owner, view_, nodes);
     }
 
+    Result<ViewModelCreation> FindViewModelCreation(StringView name) const noexcept override {
+        for (const CompiledViewModelDefinition& definition : view_->definitions) {
+            if (definition.name.View() == name) {
+                return Result<ViewModelCreation>::Success(definition.creation);
+            }
+        }
+
+        return Result<ViewModelCreation>::Failure(ErrorCode::NotFound);
+    }
+
 private:
     SharedPtr<const ViewModelViewData> view_;
 };
@@ -49,6 +59,7 @@ ViewModelCompileResult ViewModelCompileFail(WidgetCompileDiagnostic* diagnostic,
         diagnostic->widget = widget;
         diagnostic->field = field;
         diagnostic->slot.Clear();
+        diagnostic->entryCode = WidgetCompileDiagnosticCode::None;
     }
 
     return ViewModelCompileResult::Failure(error);

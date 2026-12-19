@@ -113,6 +113,8 @@ GizmoRingBasis MakeGizmoRingBasis(const GizmoSpace& space, int32 normalAxis) noe
 
 Span<const EditorViewportGizmoPart> GizmoPartsOf(EditorViewportGizmoMode mode) noexcept {
     switch (mode) {
+    case EditorViewportGizmoMode::Select:
+        return Span<const Part>();
     case EditorViewportGizmoMode::Rotate:
         return Span<const Part>(RotateParts);
     case EditorViewportGizmoMode::Scale:

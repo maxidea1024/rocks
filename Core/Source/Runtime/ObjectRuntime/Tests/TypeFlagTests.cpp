@@ -4,7 +4,8 @@
 
 // B2 플래그·도구 이름 등록 검증 시험이다(Docs/Design/ReflectionFoundations.ko.md 2.6절): 알려진
 // 플래그 마스크, Required는 참조 필드만, WorldOnly 상속, 도구 이름 문법·대소문자 무시 유일성·깊은
-// 복사, 상속 필드 도구 이름 일치.
+// 복사, 상속 필드 도구 이름 일치, binding 용도 플래그 조합(Docs/Design/StateTree/
+// 07-PropertyBinding.ko.md 7.3절).
 using namespace rocks;
 namespace type_flag_tests_file {
 
@@ -69,10 +70,9 @@ TEST(TypeFlags_KnownFlagsAreAcceptedAndUnknownBitsRejected) {
           ErrorCode::InvalidArgument);
     CHECK(RegisterBase(types, {}, static_cast<uint32>(TypeFlags::Atomic)).Error() ==
           ErrorCode::InvalidArgument);
-    // 알려진 마지막 필드 플래그(ScriptAssignable 8192 — Docs/Design/ScriptRuntime 10장 g-D1) 다음
-    // 비트다.
+    // 알려진 마지막 필드 플래그(BindOptional 131072 — Docs/Design/StateTree 7.3절) 다음 비트다.
     FieldSchema unknown[] = {
-        Field(1, "value", FieldKind::Value, Flag(FieldFlags::ScriptAssignable) << 1)};
+        Field(1, "value", FieldKind::Value, Flag(FieldFlags::BindOptional) << 1)};
     CHECK(RegisterBase(types, Span<const FieldSchema>(unknown, 1)).Error() ==
           ErrorCode::InvalidArgument);
 
@@ -88,6 +88,56 @@ TEST(TypeFlags_KnownFlagsAreAcceptedAndUnknownBitsRejected) {
     CHECK(HasFlag(lease.Value().Schema().fields[0].flags, FieldFlags::EditorOnly));
     lease.Value().Reset();
     REQUIRE(types.Unregister(registered.Value()));
+    CHECK(types.Shutdown());
+}
+
+// binding 용도 플래그(StateTree 7.3절): 넷을 각각 받고(BindOptional은 BindInput과 함께), 용도 둘
+// 이상·BindOptional 단독·EditorOnly 필드와 함께는 InvalidArgument다. 플래그는 등록 사본에 그대로
+// 남는다.
+TEST(TypeFlags_BindingUsageFlags) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    const uint32 input = Flag(FieldFlags::BindInput);
+    const uint32 output = Flag(FieldFlags::BindOutput);
+    const uint32 context = Flag(FieldFlags::BindContext);
+    const uint32 optional = Flag(FieldFlags::BindOptional);
+    const uint32 editorOnly = Flag(FieldFlags::EditorOnly);
+    FieldSchema accepted[] = {Field(1, "input", FieldKind::Value, input),
+                              Field(2, "output", FieldKind::Value, output),
+                              Field(3, "context", FieldKind::Value, context),
+                              Field(4, "optional", FieldKind::Value, input | optional),
+                              Field(5, "plain", FieldKind::Value, editorOnly)};
+    auto registered = RegisterBase(types, Span<const FieldSchema>(accepted, 5));
+    REQUIRE(registered);
+    auto lease = types.Acquire(BaseId);
+    REQUIRE(lease);
+    const uint32 expected[] = {input, output, context, input | optional, editorOnly};
+    for (usize index = 0; index < 5; ++index) {
+        const usize at = lease.Value().FieldIndex(accepted[index].id);
+        REQUIRE(at != TypeLease::NoField);
+        CHECK(lease.Value().Schema().fields[at].flags == expected[index]);
+    }
+
+    lease.Value().Reset();
+    REQUIRE(types.Unregister(registered.Value()));
+
+    const uint32 rejected[] = {input | output,
+                               input | context,
+                               output | context,
+                               input | output | context,
+                               optional,
+                               output | optional,
+                               context | optional,
+                               input | editorOnly,
+                               output | editorOnly,
+                               context | editorOnly,
+                               input | optional | editorOnly};
+    for (const uint32 flags : rejected) {
+        FieldSchema field[] = {Field(1, "value", FieldKind::Value, flags)};
+        CHECK(RegisterBase(types, Span<const FieldSchema>(field, 1)).Error() ==
+              ErrorCode::InvalidArgument);
+    }
+
     CHECK(types.Shutdown());
 }
 

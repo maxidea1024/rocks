@@ -39,6 +39,16 @@ const WidgetEventCatalog* WidgetTemplate::CompiledEventCatalog() const noexcept 
     return eventCatalog_;
 }
 
+Result<ViewModelCreation> WidgetTemplate::FindViewModelCreation(StringView name) const noexcept {
+    for (const auto& extension : extensions_) {
+        if (auto found = extension->FindViewModelCreation(name)) {
+            return found;
+        }
+    }
+
+    return Result<ViewModelCreation>::Failure(ErrorCode::NotFound);
+}
+
 Result<RootRef<UserWidget>>
 WidgetTemplate::Instantiate(ObjectRegistry& objects, ObjectHandle outer, StringView name,
                             const WidgetEventCatalog* events) const noexcept {

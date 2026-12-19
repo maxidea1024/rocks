@@ -1436,9 +1436,17 @@ internal static partial class CppEmitter
         EmitValueCopy(type, native, baseNative, Line, Body);
         EmitSameValue(type, native, baseNative, Line);
         EmitValidateTree(type, native, baseNative, checks, Line, Body);
+        // 리플렉션 base 사슬의 하위 객체 주소다(RuntimeStructOps::reflectedBase — 파생 struct를 담은 InstancedStruct의 값 자리, Docs/Design/
+        // StateTree/07-PropertyBinding.ko.md 7.2절). base가 offset 0이 아닐 수 있으므로(빈 base가 앞에 있는 MSVC 배치) C++ 형 변환으로 옮긴다.
+        Line("static void* ReflectedBaseValue(void* value, TypeId target) noexcept {");
+        Line("if (target == Id()) { return value; }");
+        Line(baseNative is null ? "return nullptr;"
+            : $"return GeneratedType<{baseNative}>::ReflectedBaseValue(static_cast<{baseNative}*>(static_cast<{native}*>(value)), target);");
+        Line("}");
         Line("static RuntimeStructOps Ops(ModuleLease module = {}) noexcept;");
         Body($"RuntimeStructOps {self}::Ops(ModuleLease module) noexcept {{");
         Body($"auto ops = MakeRuntimeStructOps<{native}>(Move(module));");
+        Body("ops.reflectedBase = &ReflectedBaseValue;");
         Body("if constexpr (ValueCopyable) {");
         Body($"ops.copy = +[](void* destination, const void* source, Allocator& allocator) noexcept -> Result<void> {{ return CopyValue(*static_cast<{native}*>(destination), *static_cast<const {native}*>(source), allocator); }};");
         Body("}");

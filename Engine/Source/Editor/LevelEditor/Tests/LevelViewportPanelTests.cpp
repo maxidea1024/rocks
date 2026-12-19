@@ -486,6 +486,39 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     CHECK(gizmo->Mode() == EditorViewportGizmoMode::Rotate);
     CHECK(commands->Execute(EditorViewportTranslateModeCommand));
 
+    // 넘겨 받는 키(37.17절 STD276 — Outliner가 받지 않은 키): R은 Scale Mode, tracker는 지금
+    // viewport에 보낸다. viewport 자체를 바꾸는 Ctrl+R(Realtime)은 받지 않는다. F는 레벨이 없어
+    // 꺼졌으니 받지 않는다(키는 위로 간다). 패널이 없는 tracker는 거짓이다.
+    CHECK(panel.ProcessForwardedKey(ui::KeyChord{.key = input::Key::R}, false));
+    CHECK(gizmo->Mode() == EditorViewportGizmoMode::Scale);
+    CHECK(scene.tracker.ProcessForwardedKey(ui::KeyChord{.key = input::Key::W}, false));
+    CHECK(gizmo->Mode() == EditorViewportGizmoMode::Translate);
+    const bool realtime = panel.Viewport().IsRealtime();
+    CHECK(!panel.ProcessForwardedKey(EditorViewportRealtimeChord, false));
+    CHECK(panel.Viewport().IsRealtime() == realtime);
+    CHECK(!panel.ProcessForwardedKey(EditorViewportFrameSelectedChord, false));
+    {
+        LevelViewportTracker empty(env.allocator);
+        CHECK(!empty.ProcessForwardedKey(ui::KeyChord{.key = input::Key::E}, false));
+    }
+
+    // Select 모드(42.8절 5 개정 9 — UE SelectMode Q): 라디오가 Select로 가고, Space 순환은
+    // 그대로이며(UE OnCycleWidgetMode), 넘겨 받는 Q도 같다. W로 돌아온다.
+    CHECK(panel
+              .OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Q),
+                                       .chord = ui::KeyChord{.key = input::Key::Q}})
+              .IsHandled());
+    CHECK(gizmo->Mode() == EditorViewportGizmoMode::Select);
+    CHECK(commands->IsChecked(EditorViewportSelectModeCommand));
+    CHECK(!commands->IsChecked(EditorViewportTranslateModeCommand));
+    CHECK(commands->Execute(EditorViewportCycleGizmoModeCommand));
+    CHECK(gizmo->Mode() == EditorViewportGizmoMode::Select);
+    CHECK(commands->Execute(EditorViewportTranslateModeCommand));
+    CHECK(gizmo->Mode() == EditorViewportGizmoMode::Translate);
+    CHECK(panel.ProcessForwardedKey(ui::KeyChord{.key = input::Key::Q}, false));
+    CHECK(gizmo->Mode() == EditorViewportGizmoMode::Select);
+    CHECK(commands->Execute(EditorViewportTranslateModeCommand));
+
     // 레벨이 없으면 잡을 것이 없다.
     EditorViewportPointer pointer;
     pointer.dpiScale = panel.Viewport().DpiScale();
@@ -553,6 +586,16 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     pointer.modifiers.alt = true;
     CHECK(!gizmo->OnLeftDown(pointer));
     pointer.modifiers.alt = false;
+
+    // Select 모드는 손잡이 자리도 잡지 않고 hover도 없다(42.8절 5 개정 9 — 누름은 클릭 선택으로
+    // 간다).
+    gizmo->SetMode(EditorViewportGizmoMode::Select);
+    gizmo->OnHover(Optional<EditorViewportPointer>(pointer));
+    CHECK(gizmo->Hovered() == EditorViewportGizmoPart::None);
+    CHECK(!gizmo->OnLeftDown(pointer));
+    CHECK(!gizmo->IsDragging());
+    CHECK(history.UndoCount() == undoStart);
+    gizmo->SetMode(EditorViewportGizmoMode::Translate);
 
     // 제자리 놓기는 기록이 없다.
     REQUIRE(gizmo->OnLeftDown(pointer));

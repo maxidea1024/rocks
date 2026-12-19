@@ -36,6 +36,9 @@ public:
         MenuFactory subMenu{};
         // 아이콘 칸 그림(체크 표시가 없을 때)이다.
         VectorImageKey icon{};
+        // 아이콘 위 겹침 그림과 색이다(MenuAction::overlayIcon — 비면 없음).
+        VectorImageKey overlayIcon{};
+        ColorRef overlayColor{ColorSource::Foreground};
         // 항목에 머무르면 보이는 설명이다(명령 설명). 문맥의 레이블 factory로 글자 툴팁을 만든다(열
         // 때 묶으므로 그 창의 언어다). 비면(Text::IsEmpty) 툴팁이 없다.
         Text toolTip{};
@@ -48,6 +51,9 @@ public:
     bool IsChecked() const noexcept;
     MenuCheckKind CheckKind() const noexcept;
     StringView LabelText() const noexcept;
+    // 아이콘 위 겹침 그림과 그 색이다(Args::overlayIcon — 없으면 빈 키).
+    VectorImageKey OverlayIcon() const noexcept;
+    ColorRef OverlayColor() const noexcept;
     // 단축키 칸에 묶인 Text의 사본이다(KeyChordText 결과 — 할당 없음). 단축키가 없으면 비어 있는
     // Text(IsValid 거짓)다. 확인 코드는 같은 chord의 KeyChordText와 IsIdentical로 비교한다.
     //
@@ -93,6 +99,8 @@ private:
     Delegate<bool()> isChecked_;
     Delegate<void()> execute_;
     VectorImageKey icon_{};
+    VectorImageKey overlayIcon_{};
+    ColorRef overlayColor_{ColorSource::Foreground};
     Text toolTip_;
     bool hasSubMenu_ = false;
     MenuPanel* panel_ = nullptr;
