@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로)
+## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로, 개정 499 — SVT3 세부)
 
 UE sparse volume texture(SVT)를 들인다. 47.2절(HV 결정)이 "SVT는 별도 설계 장으로 둔다(쿠킹·가져오기는 에셋 빌드 세션 몫을 그 장이 나눈다)"고 정했다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44·47장과 같다). HV의 SVT 소비(HV8)는 47장에 남고, 이 장의 SVT1–SVT6 뒤에 온다.
 
@@ -197,3 +197,47 @@ UE 대응: StreamingManager.cpp:618–835(추가·root 올리기)·:1680–1825(
     - CVar 이름은 `render.sparse_volume_texture`(Rocks CVar 규칙 — UE `r.SparseVolumeTexture`)다. 게임 lane이 읽어 `SceneFrameSettings`로 넘기고 `RendererLaneScenes::SetSparseVolumeTexturesEnabled` → `Renderer::SetSparseVolumeTexturesEnabled`로 간다. 0이면 기존 GPU 항목도 지운다.
     - tile 텍스처는 `TextureUsage::Storage`(표본 + 쓰기)다. 장치 3D 텍스처 한도(`Caps().limits.textureSize3D`)도 본다: tile 텍스처 voxel 크기나 page table 크기가 넘으면 그 SVT를 만들지 않고 Warning이다.
     - GPU 갱신은 장면 pass 기록 때(`AddScenePasses`의 instance culling 준비 뒤, 장면 버퍼 앞) `PrepareSparseVolumeTextures`가 한다: 바뀌었거나 지워진 항목 해제 → 있는 항목 import → 새 항목 만들기(지우기 → 올리기 → page table 갱신 → export). import가 실패하면(장치 자원이 사라짐) Warning 뒤 다시 만든다.
+
+### 48.9 SVT3 세부(개정 499)
+
+UE 대응: StreamingManager.cpp:258–552(갱신 순서)·:896–1132(요청 합치기·대역·거르기)·:1133–1398(IO 내기·쫓아내기)·:1399–1672(준비·설치)·:1994–2117(`FTileAllocator`), StreamingInstance.cpp 전체, StreamingManager.h:49–90. SVT3는 둘로 나눈다: **SVT3a** 렌더러 스트리밍(CPU 계획·IO 경계·GPU 연결), **SVT3b** 다리 층(에셋 → 렌더러 추가·제거·요청, StreamedBulk 소스).
+
+1. **IO 경계**(RenderData `RenderData/RenderSparseVolumeTextureStream.h`). 렌더러는 AssetRuntime에 의존하지 않으므로 streamable 바이트 읽기를 추상 소스로 받는다(UE는 렌더 스레드가 bulk를 직접 읽는다).
+   - `RenderSparseVolumeTextureStreamRead`(렌더러가 가진다, 완료까지 산다): `frame`, `offset`(그 프레임 streamable 바이트 안 — 0 = 첫 streaming tile), `destination`(Span<uint8>), `complete(read, ErrorCode)`·`owner`(렌더러가 채운다), `sourceState`(소스가 쓰는 자리).
+   - `RenderSparseVolumeTextureStreamSource`(추상, 스레드 안전): `Read(read, critical)` — 읽기 시작(즉시 실패는 그 오류이고 complete를 부르지 않는다, 성공한 읽기는 아무 스레드에서 정확히 한 번 complete — Read가 반환하기 전이어도 된다), `Cancel(read)`(최선 노력 — complete는 Cancelled 또는 원래 결과로 한 번), `OnRendererReleased()`(렌더러가 이 소스를 더 쓰지 않는다 — 제거된 뒤 진행 읽기가 모두 complete된 다음 렌더 lane에서 한 번). 소스 객체는 그때까지 산다(다리 층이 지연 해제 목록에 둔다 — StreamedBulkIo와 같은 모양).
+   - 완료 통지는 짧다: 요청 칸의 원자 상태(Pending → Done·Failed·Cancelled)를 쓰고 오류 코드를 둔 뒤, 그 칸의 `ManualResetEvent`(Platform/Sync.h)를 켠다. 렌더 lane 작업을 post하지 않는다(lane 종료 순서와 무관 — Strata 진단 RenderLane Busy 참고).
+   - desc 추가: `RenderSparseVolumeTextureDesc::streamSource`(RootOnly에서 streamable 바이트가 있는 프레임이 있으면 필수 — 없으면 InvalidArgument), `prefetchFrameCount`(int32, 기본 3)·`prefetchPercentageStepSize`(float, 20)·`prefetchPercentageBias`(float, 20)(UE 에셋 값 그대로). AllMips는 소스를 쓰지 않는다(null이어야 한다 — 아니면 InvalidArgument).
+   - 메모리 소스 `MemorySparseVolumeTextureStreamSource`(Renderer 공개 — 프레임마다 Span<const uint8>를 빌려 Read 안에서 복사하고 바로 complete): 시험·Sandbox·에디터 미리보기용이다.
+2. **요청**(RenderData `RenderSparseVolumeTextureRequest` — `SceneChangeList::sparseVolumeTextureRequests`, 프레임 packet마다 새로).
+   - `{id, instanceKey(uint32), frameRate(float), frame(float), mip(float), time(double — 게임 lane 시각 초), flags(Blocking = 1, HasFrameRate = 2)}`(UE Request_GameThread 인자 + time).
+   - **결정**: UE는 instance의 Δt를 벽시계(FDateTime::Now)로 잰다. Rocks는 요청에 실린 게임 lane 시각을 쓴다(D5 — 벽시계 금지, 일시정지·시간 배율이 프레임 속도 추정에 그대로 들어간다).
+   - 렌더러는 packet 적용 때(SVT 추가·제거 뒤) 요청을 스트리밍 관리자에 넣는다. 없는 id·프레임 범위 밖(⌊frame⌋ < 0 또는 ≥ 프레임 수)은 무시한다(UE와 같다). 모든 장면의 요청이 한 관리자에 모인다(SVT 표는 렌더러 전역).
+3. **스트리밍 관리자**(Renderer `Renderer/SparseVolumeTextureStreaming.h` — `SparseVolumeTextureStreaming`, 장치 없는 CPU 상태 기계, 시험은 가짜 소스로 한다).
+   - SVT마다: 프레임마다 `tileSlots`(tile → slot 좌표, 0 = 없음), `streamingTiles`·`residentTiles`·`residentPages`(bit), `failedTiles`(bit — 아래 7), tile → 진행 요청 칸 대응, `mipStreamingSizes`(UE :678–691 — mip마다 모든 프레임의 최대값: 그 mip까지 참조하는 tile index 최대 + 1의 누적 offset − root 크기), instance 목록, tile 할당자, 소스.
+   - 추가(`Add(row, tileTextureTiles)`): 할당자를 tile 텍스처 크기로 초기화하고 root tile을 잠근 할당으로 slot 1부터 넣는다(SVT2 배치와 같다). AllMips는 모든 tile을 잠근 할당으로 넣고 스트리밍하지 않는다(요청은 받아 instance만 갱신한다).
+   - 제거(`Remove(index)`): 그 SVT의 합친 요청을 지우고 진행 읽기를 Cancel한 뒤 "비우는 중" 목록으로 옮긴다. 진행 읽기가 모두 complete되면 버퍼를 놓고 `OnRendererReleased`를 부른다(매 갱신 확인). 렌더러 종료(`RendererGpu::Close`)는 모두 Cancel한 뒤 각 칸의 event를 기다리고(완료 이벤트 — sleep 폴링 아님) 소스를 놓는다.
+4. **tile 할당자**(`SparseVolumeTileAllocator` — UE FTileAllocator).
+   - slot마다 (프레임, tile, 잠금, 할당됨). 잠기지 않은 slot은 열쇠 (갱신 번호 << 32) + tile 우선순위의 최소 heap에 있다. **결정**: 같은 열쇠는 slot 번호가 작은 것 먼저다(UE `FBinaryHeap`의 같은 열쇠 순서는 구현 우연이다 — 결정적으로 정한다). slot 0은 null tile로 늘 잠김이다.
+   - `Allocate(update, freeThreshold, frame, tile, priority, locked, out previous)`: heap 맨 위의 마지막 요청 갱신 + freeThreshold ≥ update면 없음(이번 갱신에 요청된 slot은 다시 쓰지 않는다), 아니면 그 slot을 주고 앞 할당을 돌려준다. 잠금이면 heap에서 빼고 아니면 새 열쇠로 갱신한다. 우선순위 = 프레임 tile 수 − tile index(UE — 높은 index tile, 곧 아래 mip이 먼저 쫓겨난다).
+   - `UpdateUsage(update, slot, priority)`(heap에 있을 때만 열쇠 갱신), `Free(slot)`(열쇠 0으로 맨 앞 — 잠긴 slot이면 heap에 넣는다).
+5. **instance**(`SparseVolumeTextureStreamingInstance` — UE FStreamingInstance 그대로): 열쇠·평균 프레임·앞 평균·추정 프레임 속도·이번 갱신 최저 요청 mip(blocking 따로)·재생 방향·blocking. 창 판정(최단 감김 거리 ≤ `instance_window_size`), 감김 가중 평균, 프레임 속도(HasFrameRate이고 `force_estimate_frame_rate` 0이면 그 값, 아니면 |최단 감김 거리(평균, 앞 평균)| ÷ Δt), `GetPrefetchMipLevel`·`ComputeLowestMipLevelInBandwidthBudget`·`GetRequestedBandwidth`(요청 크기 `request_size_granularity` 배수로 올림)·`GetStreamingSize`(mip 사이 선형) 식이 UE와 같다. 갱신 `instance_cleanup_threshold`(최소 1)번 넘게 요청이 없으면 지운다.
+6. **요청 → 합친 요청**(UE Request·AddRequest): instance를 찾거나 만들고(같은 열쇠·창 안), blocking이 아니면 재생 방향 쪽으로 min(prefetchFrameCount, 프레임 수)개 앞 프레임까지(감김) 요청한다. 거리 i의 mip 비율 = clamp(1 − |i|·step + (i ≠ 0 ? bias : 0), 0, 1)(step·bias는 % ÷ 100, step clamp [0, 1], bias clamp [−1, 1]), mip = instance의 prefetch mip, 우선순위 = blocking이면 255, 아니면 max(0, 미리 받기 수 − |i|). (SVT, 프레임) 열쇠로 mip 마스크 OR·최저 mip 소수부·mip별 우선순위 max를 합친다.
+7. **갱신 순서**(`Update(params, out)` — 렌더러 프레임마다 한 번, UE BeginAsyncUpdate + EndAsyncUpdate를 한 번에):
+   1) 오래된 instance 지우기, `empty_physical_tile_textures`(1회성 디버그 — root 밖 모든 tile을 내리고 진행 읽기 Cancel, 끝나면 0으로).
+   2) 대역 제한(UE :923–964): 활성 instance의 요청 대역 합(blocking instance는 0)이 `bandwidth_limit` MiB/s를 넘으면 비율로 나눈 예산마다 대역 안 최저 mip(실수)을 둔다.
+   3) 거르기(UE :966–1132): 합친 요청마다 위 streaming mip(mip 수 − 2)부터 요청 mip까지 page를 모은다. 요청 최저 mip·대역 최저 mip의 소수부는 그 mip page의 앞 ⌈수 × (1 − frac)⌉개다(blocking은 대역 제한 없음). 이미 streaming인 tile은 할당자에 사용을 알린다. 같은 우선순위의 연속 tile을 범위로 만들고 `request_size` KiB를 넘으면 끊는다. 범위를 (우선순위 내림, tile offset 오름)으로 정렬하고 `max_pending_requests` − 진행 수까지 자른다. **정정**: UE `TMap` 순회 순서는 정해지지 않으므로 합친 요청을 (SVT index, 프레임) 순으로 훑는다.
+   4) IO 내기(UE :1133–1398): 범위의 tile마다 slot을 할당하고(실패하면 범위를 거기서 자른다), 쫓겨난 tile은 streaming·resident를 끄고 그 프레임을 갱신 대상에 넣는다. 쫓겨난 tile의 요청 범위에 streaming tile이 하나도 남지 않으면 그 읽기를 Cancel한다. 범위마다 요청 칸(고리 — `max_pending_requests`)을 잡아 범위 바이트 크기의 버퍼를 만들고 `Read(read, critical = blocking)`를 부른다(우선순위 Critical·Low). 즉시 실패는 Warning이고 그 범위 slot을 놓는다. blocking(`force_blocking_requests` 포함) 읽기는 이 갱신 안에서 event를 기다린다.
+   5) 준비 판정(UE :1399–1512): 고리의 앞에서부터 complete된 칸만(앞 칸이 진행 중이면 멈춘다 — FIFO). Cancelled·취소 표시 칸은 건너뛴다. **결정(UE와 다름 — UE는 무한 재시도)**: CorruptData(소스가 해시로 거른 손상)는 그 범위 tile을 `failedTiles`에 넣고 slot을 놓으며 Warning 한 번(SVT·프레임별) — 다시 요청하지 않는다(SVT를 다시 추가하면 풀린다). 그 밖 IO 오류는 같은 칸으로 다시 읽기를 내고(UE와 같다) 3번 실패하면 CorruptData처럼 처리한다.
+   6) 설치(UE :1514–1672): 준비된 칸의 tile 중 아직 streaming인 것만 SVT별 `SparseVolumeTileUploadBatch`에 (slot 좌표, 버퍼 안 tile 바이트)로 더하고 resident로 표시한다(올리기 묶음이 바이트를 복사하므로 칸 버퍼는 바로 놓는다). null tile은 넣지 않는다(SVT2에서 올렸다).
+   7) page table 갱신(UE PatchPageTable): 갱신 대상 프레임마다 `BuildSparseVolumePageTableUpdates(frame, residentTiles, tileSlots, residentPages, …)`(SVT2 함수 그대로).
+   - 출력 `SparseVolumeTextureStreamingOutput`: SVT index마다 올리기 묶음 하나와 (프레임, page table 갱신 목록). 렌더러가 다음 단계로 GPU에 기록한다.
+8. **GPU 연결**(`RendererSparseVolumeTexture.cpp`). `PrepareSparseVolumeTextures`가 렌더러 프레임마다 한 번(같은 렌더러 프레임 번호면 건너뜀 — 여러 장면 그래프): SVT2 자원 준비(만들기·import) 뒤 `Update`를 부르고, 출력이 있는 SVT마다 tile 올리기 dispatch(속성마다)·page table 갱신 dispatch(프레임·mip마다)를 기록한다(SVT2 CS 그대로). 만들기 실패·unavailable SVT는 스트리밍에서 뺀다(Remove).
+9. **CVar**(UE 이름은 48.1 9). `render.sparse_volume_texture.streaming.force_blocking_requests`(0)·`.empty_physical_tile_textures`(0, 1회성)·`.max_pending_requests`(8192, Boot)·`.request_size`(KiB, −1 = 제한 없음)·`.bandwidth_limit`(MiB/s, 512, 0 = 끔)·`.instance_cleanup_threshold`(5)·`.instance_window_size`(5.0)·`.force_estimate_frame_rate`(0)·`.request_size_granularity`(byte, 131072). 게임 lane이 읽어 `SceneFrameSettings`로 넘긴다(SVT2 CVar와 같은 길). 두지 않는 것: `AsyncThread`(설치는 렌더 lane에서 — 복사는 올리기 묶음이 한다), `AsyncCompute`(graphics queue만), `LogVerbosity`(Log 범주 verbosity로), `PrintMemoryStats`·`RequestMipBias`(SVT6 시각화·최적 mip), `UseReservedResources`·`ReservedResourcesMemoryLimit`(D7), DDC 둘(D6).
+10. **SVT3b 다리 층**(WorldIntegration `Textures/SparseVolumeTextureRenderCache.h` — TextureRenderCache와 같은 모양).
+    - `Acquire(assetId)`·`Release(assetId)`·`Find(assetId)` → RenderSparseVolumeTextureId. 첫 Acquire가 에셋을 요청하고, 패키지가 공개되면 프레임마다 Texture `ValidateSparseVolumeTextureFrame`을 통과시킨 뒤 desc(root는 rootData, mips·배열은 에셋 배열 span)와 소스를 만들어 추가를 packet에 넣는다. 마지막 Release가 제거를 넣는다.
+    - `StreamedBulkSparseVolumeTextureStreamSource`: 프레임마다 `AssetManager::OpenStreamedBulk(lease, frame.streamableMips)`를 열어 두고 Read를 `StreamedBulk::Read`(블록 해시 검증 — 손상은 CorruptData)로 옮긴다. 렌더러의 OnRendererReleased가 온 뒤 lease를 놓는다.
+    - 게임 쪽 요청 API: `RenderSceneSubsystem::RequestSparseVolumeTexture(assetId, instanceKey, frameRate, frame, mip, flags)`가 그 프레임 packet 요청 목록에 (id, …, 게임 시각)을 더한다(UE Request_GameThread). 소비자(HV8·SVT6 컨트롤러)가 부른다.
+11. **시험.**
+    - Renderer 단위(가짜 소스 — complete를 시험이 명시로 낸다, sleep 없음): 할당자(초기 순서·null slot·잠금·LRU — 오래된 갱신 먼저·같은 갱신이면 아래 mip 먼저·같은 갱신 재사용 금지·Free 맨 앞·가득 참), instance(창·감김 거리·감김 평균·프레임 속도 추정·방향·blocking·지우기), 미리 받기 mip 비율 식(UE 값), 대역 제한(예산 mip 소수부 식), 거르기(소수 page 수·우선순위 범위·request_size 끊기·max_pending 자르기·정렬), IO 내기·쫓아내기(용량 넘침 → 오래된 tile이 쫓겨나고 page table이 부모를 가리킴, 범위 전체가 쫓겨나면 Cancel), FIFO 준비(뒤 칸이 먼저 끝나도 앞 칸까지 기다림), 실패(CorruptData → failedTiles·Warning 한 번, IO 오류 재시도 3번), blocking(같은 갱신에 resident — 소스가 Read 안에서 complete), 제거 중 진행 읽기(complete 뒤에 OnRendererReleased), 48.5 (d) 전부.
+    - WorldIntegration 단위(SVT3b): 메모리 패키지 SVT 에셋 → Acquire → 추가 packet(배열 span·소스) → Release → 제거, StreamedBulk 소스의 손상 블록 → CorruptData.
+    - Sandbox GPU(묶음 끝): RootOnly SVT(메모리 소스)에 mip 0 요청 → 정해진 갱신 수 뒤 page table·tile 텍스처 readback이 CPU 기대값과 같음, 용량을 줄인 SVT에서 프레임을 바꿔 요청 → 쫓겨난 page가 부모 tile을 가리킴.
