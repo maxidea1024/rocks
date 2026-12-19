@@ -67,6 +67,10 @@ struct LevelLoadOptions {
     LoadPriority priority = LoadPriority::Normal;
     // 주 Level로 편입한다(LevelAdoptOptions::main — Docs/Design/WorldSettings 2.4절, 맵 열기).
     bool main = false;
+    // 편입할 때 레벨 전체에 적용하는 Transform이다(LevelAdoptOptions::levelTransform — Docs/Design/
+    // Prefab 16.42절 T1). 기본은 항등이다. 유효하지 않은 값·0 scale, main과 항등 아닌 값을 함께
+    // 주면 RequestLevel·PrepareLevelNow가 InvalidArgument다.
+    Transform levelTransform{};
 };
 
 // 편입한 레벨이다(move-only — Level handle과 수). LevelAsset lease는 World Level 레코드의

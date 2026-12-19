@@ -3,6 +3,7 @@
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <PrefabEditor/PrefabPlacementSync.h>
+#include <World/LevelTransform.h>
 #include <World/World.h>
 
 // 편집기 레벨 배치 동기화다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2).
@@ -11,6 +12,23 @@ namespace rocks {
 namespace prefab_placement_sync {
 
 constexpr LogCategory LogPrefabPlacementSync{"Prefab"};
+
+// World 좌표 transform을 level의 레벨 좌표로 바꾼다(Docs/Design/Prefab 16.42절 T4 — 배치 기록은
+// 레벨 좌표다). 항등 Level이면 그대로다. 오류: level이 이 World의 Level이 아님 StaleHandle.
+Result<Transform> ToLevelSpace(World& world, ObjectHandle level,
+                               const Transform& transform) noexcept {
+    auto levelTransform = world.GetLevelTransform(level);
+    if (!levelTransform) {
+        return Result<Transform>::Failure(levelTransform.Error());
+    }
+
+    if (IsIdentityLevelTransform(levelTransform.Value())) {
+        return Result<Transform>::Success(transform);
+    }
+
+    return Result<Transform>::Success(ApplyLevelTransformTo(
+        InverseLevelTransform(levelTransform.Value()), transform, LevelTransformParts::All()));
+}
 
 } // namespace prefab_placement_sync
 
@@ -48,7 +66,14 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
     }
 
     out.baseRevision = record->resolvedRevision;
-    out.transform = record->transform;
+    // 인스턴스 기록은 World 좌표라 레벨 좌표로 되돌려 쓴다(16.42절 T4).
+    auto local =
+        prefab_placement_sync::ToLevelSpace(prefabs.GetWorld(), record->level, record->transform);
+    if (!local) {
+        return Result<void>::Failure(local.Error());
+    }
+
+    out.transform = local.Value();
     // 층 쿠킹 키는 레벨 쿠커만 채운다(편집기 저장은 비운다 — 29-Pf8Cook.ko.md 16.37.3절 B9 4).
     out.layerRevisions.Clear();
     out.entityFrame.Clear();
@@ -291,7 +316,13 @@ Result<PrefabInstanceId> DuplicatePrefabPlacement(PrefabPlacementSync& sync,
     // 복제본은 새 정체성이라 틀을 비운다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O4).
     captured.instanceGuid = instanceGuid;
     captured.entityFrame.Clear();
-    captured.transform = transform;
+    // transform은 World 좌표다 — 배치 기록의 레벨 좌표로 바꿔 넣는다(16.42절 T4).
+    auto local = prefab_placement_sync::ToLevelSpace(prefabs.GetWorld(), level, transform);
+    if (!local) {
+        return fail(local.Error());
+    }
+
+    captured.transform = local.Value();
     auto spawned = SpawnPrefabPlacement(placements, level, captured, issues, failure);
     if (!spawned) {
         return fail(spawned.Error());

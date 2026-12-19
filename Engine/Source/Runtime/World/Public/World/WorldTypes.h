@@ -2,6 +2,7 @@
 
 #include <Core/Assert.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
@@ -458,6 +459,12 @@ struct LevelAdoptOptions {
     // ULevel::MapBuildData). World는 형식을 모르고 Level 레코드에 두어
     // World::GetLevelLightingData로 돌려주기만 한다(로드는 조명 등록부가 한다).
     AssetId lightingData{};
+    // 레벨 Transform이다(Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 — UE AddToWorld의
+    // LevelTransform). identity가 아니면 편입이 정리 뒤 최종 부모가 없는 Scene Component의 모든
+    // 성분과 부모 있는 Component의 absolute 성분을 ApplyLevelTransformTo로 옮긴다(T2). 받을 수 없는
+    // 값(IsAcceptableLevelTransform 위반)이나 main과 함께인 identity 아닌 값은
+    // InvalidArgument다(T3). Level 레코드가 기억하고 World::GetLevelTransform으로 돌려준다.
+    Transform levelTransform{};
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

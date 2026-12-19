@@ -1,4 +1,5 @@
 #include <AssetRuntime/DuplicatedTextId.h>
+#include <Base/InitializerList.h>
 #include <Base/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -12,6 +13,7 @@
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
+#include <World/SceneComponent.generated.h>
 #include <World/WorldTypes.generated.h>
 #include <WorldTestFixtures/DuplicateTextFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -550,6 +552,178 @@ TEST(WorldBody_ChosenTextIdsRewrite) {
     CHECK(EncodeWorldBody(fixture.allocator, world.Objects(), fixture.types, world.Access(), roots,
                           options, rejected)
               .Error() == ErrorCode::InvalidArgument);
+}
+
+namespace {
+
+// 옮긴 Level 저장 시험의 편입 대상이다: 원본 본문을 새 World에 같은 인스턴스
+// Guid·levelTransform으로 편입한다(본문의 Actor root는 (100, 0, 0), 자식은 부모 기준 (0, 50, 0)).
+struct MovedTarget {
+    UniquePtr<World> world;
+    ObjectHandle level;
+};
+
+constexpr Guid MovedInstance{0x1a57a2ce00000000ull, 0x42};
+
+bool AdoptMoved(EncodeWorld& source, const LevelBodyEncodeResult& body,
+                const Transform& levelTransform, MovedTarget& out) noexcept {
+    WorldDesc desc;
+    desc.name = "LevelBodyMoved";
+    desc.context = {0x4c424dull, 1};
+    desc.timeStep = {1.0 / 60.0, 0.25, 8};
+    auto made = UniquePtr<World>::TryMake(source.allocator, source.allocator, source.types, desc);
+    if (!made || !made.Value()->Initialize()) {
+        return false;
+    }
+
+    out.world = Move(made.Value());
+    World& target = *out.world;
+    const WorldBodyTables tables{body.description.types.View(), body.description.subobjects.View()};
+    WorldBodyLoadOptions options;
+    options.configuration = ClassDefaultsConfiguration::Editor;
+    auto stage = BeginLevelBody(source.allocator, target.Objects(), source.types, target.Access(),
+                                body.bytes.View(), tables, options);
+    if (!stage || !ValidateWorldBody(*stage.Value())) {
+        return false;
+    }
+
+    LevelAdoptOptions adopt;
+    adopt.levelInstanceGuid = MovedInstance;
+    adopt.levelTransform = levelTransform;
+    auto adopted = AdoptLevelBody(source.allocator, target, *stage.Value(), Move(adopt));
+    if (!adopted) {
+        return false;
+    }
+
+    out.level = adopted.Value().level;
+    return true;
+}
+
+// level 첫 Actor의 root와 그 자식이다.
+bool MovedComponents(World& world, ObjectHandle level, ObjectHandle& root,
+                     ObjectHandle& child) noexcept {
+    ObjectHandle actor;
+    (void)world.With<Level>(level, [&](Level& value) noexcept {
+        if (!value.Actors().IsEmpty()) {
+            actor = value.Actors()[0];
+        }
+    });
+    auto found = world.With<Actor>(actor, [&](Actor& value) noexcept {
+        root = value.RootComponent();
+        for (const ObjectHandle component : value.Components()) {
+            if (component != root) {
+                child = component;
+            }
+        }
+    });
+    return found && !root.IsNull() && !child.IsNull();
+}
+
+Transform MovedRelative(World& world, ObjectHandle component) noexcept {
+    Transform out;
+    (void)world.With<SceneComponent>(
+        component, [&](SceneComponent& value) noexcept { out = value.RelativeTransform(); });
+    return out;
+}
+
+bool SameMovedTransform(const Transform& left, const Transform& right) noexcept {
+    return left.translation.x == right.translation.x && left.translation.y == right.translation.y &&
+           left.translation.z == right.translation.z && left.rotation.x == right.rotation.x &&
+           left.rotation.y == right.rotation.y && left.rotation.z == right.rotation.z &&
+           left.rotation.w == right.rotation.w && left.scale.x == right.scale.x &&
+           left.scale.y == right.scale.y && left.scale.z == right.scale.z;
+}
+
+} // namespace
+
+// Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 T5: 옮긴 Level을 EncodeLevelBody로 쓰면
+// Scene Component 상대 Transform이 레벨 좌표로 쓰인다 — 정수 이동만 있는 Transform으로 편입한
+// Level의 본문이 항등으로 편입한 같은 본문과 byte까지 같다. 인코딩 뒤 상대 값은 World 좌표로
+// 되돌아와 있다. 회전이 있는 Transform도 인코딩 뒤 값이 정확히 되돌아온다.
+TEST(LevelTransform_SaveWritesLevelCoordinates) {
+    EncodeWorld source;
+    REQUIRE(source.registered && source.world.Get() != nullptr);
+    World& world = *source.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Moved");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto holder = world.SpawnActor<Actor>(params);
+    REQUIRE(holder);
+    auto parent = world.AddComponent<SceneComponent>(holder.Value());
+    auto child = world.AddComponent<SceneComponent>(holder.Value());
+    REQUIRE(parent && child);
+    REQUIRE(world.With<Actor>(holder.Value(), [&](Actor& actor) noexcept {
+        return actor.SetRootComponent(parent.Value());
+    }));
+    REQUIRE(world.With<SceneComponent>(parent.Value(), [](SceneComponent& c) noexcept {
+        return c.SetRelativeLocation(Vec3d(100.0, 0.0, 0.0));
+    }));
+    REQUIRE(world.With<SceneComponent>(child.Value(), [&](SceneComponent& c) noexcept {
+        if (auto attached = c.AttachTo(parent.Value()); !attached) {
+            return attached;
+        }
+
+        return c.SetRelativeLocation(Vec3d(0.0, 50.0, 0.0));
+    }));
+    LevelBodyEncodeResult body(source.allocator);
+    REQUIRE(EncodeLevelBody(source.allocator, world.Objects(), source.types, world.Access(),
+                            level.Value(), LevelSaveConfig::Editor, body));
+
+    // 항등 편입 본문(같은 인스턴스 Guid — 파생 Entity ID가 같다).
+    MovedTarget plain;
+    REQUIRE(AdoptMoved(source, body, Transform{}, plain));
+    LevelBodyEncodeResult plainBody(source.allocator);
+    REQUIRE(EncodeLevelBody(source.allocator, plain.world->Objects(), source.types,
+                            plain.world->Access(), plain.level, LevelSaveConfig::Editor,
+                            plainBody));
+
+    // 정수 이동만 있는 Transform으로 편입하면 root가 옮겨지고, 쓴 본문은 항등 본문과 같다.
+    Transform shift;
+    shift.translation = Vec3d(1000.0, -200.0, 30.0);
+    MovedTarget moved;
+    REQUIRE(AdoptMoved(source, body, shift, moved));
+    ObjectHandle movedRoot;
+    ObjectHandle movedChild;
+    REQUIRE(MovedComponents(*moved.world, moved.level, movedRoot, movedChild));
+    const Transform rootBefore = MovedRelative(*moved.world, movedRoot);
+    CHECK(rootBefore.translation.x == 1100.0 && rootBefore.translation.y == -200.0 &&
+          rootBefore.translation.z == 30.0);
+    LevelBodyEncodeResult movedBody(source.allocator);
+    REQUIRE(EncodeLevelBody(source.allocator, moved.world->Objects(), source.types,
+                            moved.world->Access(), moved.level, LevelSaveConfig::Editor,
+                            movedBody));
+    CHECK(movedBody.bytes.Size() == plainBody.bytes.Size() &&
+          platform::MemoryEquals(movedBody.bytes.Data(), plainBody.bytes.Data(),
+                                 plainBody.bytes.Size()));
+    CHECK(SameMovedTransform(MovedRelative(*moved.world, movedRoot), rootBefore));
+    CHECK(MovedRelative(*moved.world, movedChild).translation.y == 50.0);
+
+    // 회전이 있는 Transform: 인코딩은 성공하고 값은 정확히 되돌아온다.
+    Transform turn;
+    turn.translation = Vec3d(10.0, 20.0, 0.0);
+    turn.rotation = Quatd(0.0, 0.0, 0.70710678118654752440, 0.70710678118654752440);
+    turn.scale = Vec3d(1.0, 2.0, 3.0);
+    MovedTarget turned;
+    REQUIRE(AdoptMoved(source, body, turn, turned));
+    ObjectHandle turnedRoot;
+    ObjectHandle turnedChild;
+    REQUIRE(MovedComponents(*turned.world, turned.level, turnedRoot, turnedChild));
+    const Transform turnedBefore = MovedRelative(*turned.world, turnedRoot);
+    LevelBodyEncodeResult turnedBody(source.allocator);
+    REQUIRE(EncodeLevelBody(source.allocator, turned.world->Objects(), source.types,
+                            turned.world->Access(), turned.level, LevelSaveConfig::Editor,
+                            turnedBody));
+    CHECK(turnedBody.bytes.Size() == plainBody.bytes.Size());
+    CHECK(SameMovedTransform(MovedRelative(*turned.world, turnedRoot), turnedBefore));
+
+    for (MovedTarget* target : {&plain, &moved, &turned}) {
+        REQUIRE(target->world->Shutdown());
+        target->world.Reset();
+    }
+
+    REQUIRE(world.Shutdown());
 }
 
 } // namespace level_body_encode_tests_file

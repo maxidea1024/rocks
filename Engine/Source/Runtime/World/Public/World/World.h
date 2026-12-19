@@ -1956,6 +1956,17 @@ public:
     // World의 Level이 아니면 StaleHandle이다.
     Result<Guid> GetLevelInstanceGuid(ObjectHandle level) const noexcept;
 
+    // level을 편입할 때 받은 레벨 Transform이다(LevelAdoptOptions::levelTransform — CreateLevel·
+    // Transform 없는 편입은 identity, Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 T1).
+    // 편입이 root·absolute 성분에 이미 적용했다(T2). 레벨 좌표로 미리 계산한 자료를 가진 쪽(배치
+    // 펼치기· 내비게이션·레벨 listener)이 Adopted에서 본다(T7). 이 World의 Level이 아니면
+    // StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto moved = world.GetLevelTransform(level);
+    //   if (moved && !IsIdentityLevelTransform(moved.Value())) { /* 레벨 좌표 자료를 옮긴다 */ }
+    Result<Transform> GetLevelTransform(ObjectHandle level) const noexcept;
+
     // --- 레벨 배치 기록(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절) ---
 
     // level의 배치 기록(Level::Placements)을 통째로 placements로 바꾼다. 저장 직전 동기화 전용이다:
@@ -2504,6 +2515,8 @@ private:
         AssetId levelAsset;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
+        // 편입 때 받은 레벨 Transform이다(Docs/Design/Prefab 16.42.2절 T1 — 기본 identity).
+        Transform levelTransform;
         // 레벨 listener에 Adopted를 알렸다(Removing은 이 Level만 알린다 — 14.6.6절).
         bool announced = false;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
@@ -2963,6 +2976,10 @@ private:
     // FinishActorBatch의 앞 단계(손상 정리·부착 재구성)와 뒤 단계(수명)다. Level 편입은 그 사이에
     // WorldSettings를 먼저 생성 마친다(Docs/Design/WorldSettings 2.5절). 앞 단계는 한 번만 부른다.
     void RebuildActorBatchGraph(detail::ActorBatch& batch) noexcept;
+    // 레벨 Transform을 묶음 Scene Component의 relative에 적용한다(Docs/Design/Prefab 16.42.2절 T2 —
+    // 정리 뒤 최종 부모 기준, 알림 없음). 부착 재구성 전에 부른다.
+    void ApplyLevelTransformToBatch(detail::ActorBatch& batch,
+                                    const Transform& levelTransform) noexcept;
     uint32 FinishActorBatchLifetimes(detail::ActorBatch& batch,
                                      Span<uint8> groupFailed = {}) noexcept;
     // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.

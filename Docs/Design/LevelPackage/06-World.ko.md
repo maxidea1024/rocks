@@ -183,7 +183,7 @@ Result<bool> World::IsLevelPendingDestroy(ObjectHandle level) const noexcept;
 - **레벨 AssetId**(LP-W8): Level 레코드가 기억한다(Level 필드가 아니다 — 저장되는 값이 아니고, 같은 본문이 여러 인스턴스로 편입될 때도 패키지는 하나다). 4.4절 `entityLevels` 채우기는 `GetActorLevel` → `GetLevelAsset`이다. 빈 값(CreateLevel로 만든 Level의 Actor)은 4.4절의 "대상 레벨 모름" 경고로 간다. 같은 AssetId를 인스턴스 Guid 없이 두 번 편입하면 Entity ID 중복으로 거부된다(WE-D3 — Actor가 없는 레벨은 겹칠 값이 없어 거부되지 않는다).
 - **편집 World 모드**(LP-W9 — Prefab D18 (가) 계약): 편집 World(`WorldKind::Editor`)의 `FinishSpawning`은 등록만 한다 — OnRegister와 시스템 상태(렌더·물리 표현)까지이고 OnAwake·OnEnable·OnStart 같은 게임 hook을 부르지 않는다. `SpawnActor`·`AddComponent`·`AdoptLevel`이 같은 규칙이다(편입에 hook 끄기 칸을 따로 두지 않는다). UE 편집기 World도 BeginPlay를 하지 않는다. LP3w가 넣는다.
 - **편집 열기의 손실 금지**: 편집 열기(3.2절)에서 `AdoptLevel` 결과의 `failedActors`나 `droppedEntries`가 0이 아니면 `OpenLevel`은 Warning을 남기고 읽기 전용으로 연다(`MarkReadOnly` — 내용은 보여 주고 저장만 막는다. 이미 편입한 Level을 되돌려 실패시키는 것보다 원인을 보고 고칠 수 있다). 그 상태로 저장하면 레벨 내용이 조용히 바뀌기 때문이다. 게임 로드는 지금처럼 결과로 알린다.
-- **레벨 Transform**(LP-W10): 1차는 없다(본문 좌표 그대로). UE `AddToWorld`의 LevelTransform(`World.cpp:3666`)은 레벨 인스턴스 배치·스트리밍(CR22)과 함께 정한다. 그때 `LevelAdoptOptions`에 칸을 더해 편입이 root Component의 상대 Transform에 곱하고, 저장은 역변환해 원래 좌표로 쓴다(UE와 같다).
+- **레벨 Transform**(LP-W10, 개정 13): `LevelAdoptOptions::levelTransform`(기본 identity)·`LevelLoadOptions::levelTransform`이다. 상세는 [Prefab 16.42.2절 PF9a](../Prefab/34-Pf9LevelInstance.ko.md)다. 편입은 정리 뒤 최종 부모가 없는 Scene Component의 모든 성분과 부모 있는 Component의 absolute 성분을 옮기고(UE `FLevelUtils::ApplyLevelTransform`), Level 레코드가 값을 기억해 `World::GetLevelTransform`으로 돌려준다. 저장(`EncodeLevelBody`)은 역변환해 원래 좌표로 쓴다(UE PreSave·PostSave와 같다). 배치 기록은 레벨 좌표이고 펼칠 때 곱한다. 주 Level은 identity여야 한다.
 
 ## 6.7 생성 허가·Actor 묶음 편입
 
@@ -319,7 +319,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 | LP-W7 | 검증 함수 하나가 지점별 규칙을 고르고, 진단은 World enum → `LevelAssets`가 AS 코드로. 참조 판정은 graph 인코더의 외부 참조 hook(World → ObjectSerialization 비공개 의존) | 각 호출자가 규칙을 나눠 부름 — 지점마다 빠지는 규칙이 생긴다 |
 | LP-W8 | 레벨 AssetId는 Level 레코드(편입 옵션) | Level 필드 — 저장 값이 아니고 인스턴스마다 같은 값을 객체에 둘 까닭이 없다 |
 | LP-W9 | 편집 World 모드: Editor 종류의 FinishSpawning은 등록만(Prefab D18 (가)), 편집 열기의 손실은 실패 | 편입에만 hook 끄기 칸 — Spawn과 편입이 어긋난다. 손실을 결과로만 알림 — 저장하면 레벨이 조용히 바뀐다 |
-| LP-W10 | 레벨 Transform 1차 없음, 레벨 인스턴스·CR22에서 편입 옵션과 저장 역변환으로 | 지금 — 쓰는 곳(인스턴스 배치)이 없다 |
+| LP-W10 | 레벨 Transform은 편입 옵션·Level 레코드·저장 역변환(Prefab 16.42.2절 PF9a) | 레벨 인스턴스(PF9b)가 쓴다 — UE `AddToWorld` LevelTransform |
 | LP-W11 | 키 정책은 실수 방지 장치, 허가는 move-only 객체(문맥을 만들고, 편의 복원용 키는 호출 안에서만 — 계약), 발급은 Spawn과 같은 조건, 남은 허가는 상태를 바꾸지 않는 Shutdown `Busy` | 키를 진짜 비밀로 — ObjectRuntime 정책·문맥 접근자를 다 가려야 하고 얻는 것이 적다(같은 프로세스 코드다). hook 안 금지 — 실행 중 프리팹 spawn이 막힌다 |
 | LP-W12 | 기존 Level에 묶음을 넣는 `AdoptActors`(프리팹 spawn·붙여넣기 공용) | 경로마다 편입 — 장부·색인·클러스터 규칙이 여러 벌 |
 | LP-W13 | lease는 편입 옵션으로 받는 Level 레코드의 `LevelKeepAlive`, 레코드를 지운 직후 소멸(소멸자는 World를 부르지 않는다) | Level NATIVE 칸 — 리플렉션 객체가 AssetRuntime을 안다. 회수 통지 — 콜백 하나가 더 생긴다 |

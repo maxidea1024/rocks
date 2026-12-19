@@ -13,6 +13,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
 #include <World/LevelKeepAlive.h>
+#include <World/LevelTransform.h>
 #include <Task/WorkerScheduler.h>
 #include <TraceCapture/TraceCpuScope.h>
 #include <TraceCapture/TraceMark.h>
@@ -25,6 +26,17 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogLevelLoader{"LevelAssets"};
+
+// 레벨 Transform 옵션이 편입 규칙(Docs/Design/Prefab 16.42절 T3)에 맞는지다 — 유효하지 않은 값·0
+// scale이나 주 Level에 항등 아닌 값이면 false다. 요청 단계에서 미리 거른다(편입이 같은 검사를 다시
+// 한다).
+bool IsAcceptableLoadTransform(const LevelLoadOptions& options) noexcept {
+    if (!IsAcceptableLevelTransform(options.levelTransform)) {
+        return false;
+    }
+
+    return !options.main || IsIdentityLevelTransform(options.levelTransform);
+}
 
 // 본문 읽기 callback(worker)의 완료 표지다. callback은 결과를 쓰고 event를 알린 뒤 마지막으로
 // done을 Release로 세운다 — done을 Acquire로 본 쪽은 callback이 표지를 더 건드리지 않음을 안다
@@ -437,6 +449,10 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(const SoftObjectRef<LevelAsset
         return Out::Failure(ErrorCode::Unsupported);
     }
 
+    if (!IsAcceptableLoadTransform(options)) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto made = UniquePtr<Request>::TryMake(allocator_, allocator_);
     if (!made) {
         return Out::Failure(made.Error());
@@ -500,6 +516,10 @@ Result<PreparedLevel> LevelLoader::PrepareLevelNow(const SoftObjectRef<LevelAsse
 
     if (manager_ == nullptr) {
         return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!IsAcceptableLoadTransform(options)) {
+        return Out::Failure(ErrorCode::InvalidArgument);
     }
 
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.PrepareNow");
@@ -1381,6 +1401,7 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     adopt.navigationData = request.navigationBytes;
     adopt.lightingData = request.lighting;
     adopt.main = request.options.main;
+    adopt.levelTransform = request.options.levelTransform;
     // 준비가 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;

@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "RecordingNavigation.h"
 
+#include <Base/InitializerList.h>
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
@@ -789,6 +790,46 @@ TEST(LevelLoader_LoadsCookedSidecarLevel) {
         CHECK(scene.loader->UnloadLevel(Move(instance.level)));
         CHECK(scene.loader->UnloadLevel(LoadedLevel()).Error() == ErrorCode::InvalidArgument);
     }
+}
+
+// Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 T1·T3: 요청 옵션의 levelTransform이
+// 편입까지 가서 GetLevelTransform에 보인다. 받을 수 없는 값(0 scale)과 main + 항등 아닌 값은
+// RequestLevel·PrepareLevelNow가 바로 InvalidArgument다(callback을 부르지 않는다).
+TEST(LevelLoader_PassesLevelTransform) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LoadRecord rejected;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}));
+    SoftObjectRef<LevelAsset> level(env.allocator);
+    REQUIRE(level.TryAssign(FixedId(LevelId), ""));
+    LevelLoadOptions options;
+    options.levelInstanceGuid = InstanceGuid;
+    options.levelTransform.translation = Vec3d(500.0, 0.0, 0.0);
+    auto ticket = scene.loader->RequestLevel(level, options, Record(env.allocator, record));
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    REQUIRE(record.calls == 1 && record.error == ErrorCode::None);
+    auto stored = scene.world->GetLevelTransform(record.level.Level());
+    REQUIRE(stored);
+    CHECK(stored.Value().translation.x == 500.0 && stored.Value().translation.y == 0.0 &&
+          stored.Value().translation.z == 0.0);
+    CHECK(scene.loader->UnloadLevel(Move(record.level)));
+
+    LevelLoadOptions mainMoved;
+    mainMoved.main = true;
+    mainMoved.levelTransform.translation = Vec3d(1.0, 0.0, 0.0);
+    LevelLoadOptions zeroScale;
+    zeroScale.levelInstanceGuid = InstanceGuid;
+    zeroScale.levelTransform.scale = Vec3d(0.0, 1.0, 1.0);
+    for (const LevelLoadOptions* each : {&mainMoved, &zeroScale}) {
+        CHECK(scene.loader->RequestLevel(level, *each, Record(env.allocator, rejected)).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(scene.loader->PrepareLevelNow(level, *each).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(rejected.calls == 0);
 }
 
 // 패키지 안 본문(서버 프로필 — sidecar 없음)과 worker 검증(World GC scheduler — 검증이 끝나야

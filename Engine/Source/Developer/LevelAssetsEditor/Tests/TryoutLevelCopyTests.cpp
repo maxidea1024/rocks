@@ -3,12 +3,15 @@
 #include "RecordingLevelScriptBinder.h"
 
 #include <Core/Memory/UniquePtr.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <World/Actor.generated.h>
 #include <Object/ClassRef.h>
 #include <World/Level.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/WorldCreationPermit.h>
 #include <World/LevelScript.generated.h>
 #include <World/LevelScript.h>
 #include <World/World.h>
@@ -500,6 +503,101 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     // 편집 World는 그대로다.
     CHECK(CountActors(*edit) == editActors);
     CHECK(ScoreOf(*edit, guids[0]) == UnsavedScore);
+
+    REQUIRE(tryout->Shutdown());
+    REQUIRE(edit->Shutdown());
+}
+
+// Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 T5a: 레벨 Transform으로 옮긴 편집 Level을
+// 복제하면 본문은 레벨 좌표로 쓰이고 body.levelTransform이 그 Transform을 담아, Tryout에서도 편집
+// World와 같은 자리에 놓인다(편집 World 값은 그대로다).
+TEST(TryoutLevelCopy_KeepsLevelTransform) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TryoutTypes tryoutTypes(true);
+    REQUIRE(tryoutTypes.registered);
+    UniquePtr<World> edit = MakeCopyWorld(env.allocator, env.types, WorldKind::Editor, 3);
+    REQUIRE(edit.Get() != nullptr);
+
+    // 원본 Level: root SceneComponent (100, 0, 0)인 Actor 하나. 저장했다가 (500, 0, 0)으로 옮겨
+    // 레벨 인스턴스로 편입한다.
+    auto source = edit->CreateLevel("TryoutMovedSource");
+    REQUIRE(source);
+    SpawnParams params;
+    params.level = source.Value();
+    auto holder = edit->SpawnActor<Actor>(params);
+    REQUIRE(holder);
+    auto root = edit->AddComponent<SceneComponent>(holder.Value());
+    REQUIRE(root);
+    REQUIRE(edit->With<Actor>(holder.Value(), [&](Actor& actor) noexcept {
+        return actor.SetRootComponent(root.Value());
+    }));
+    REQUIRE(edit->With<SceneComponent>(root.Value(), [](SceneComponent& c) noexcept {
+        return c.SetRelativeLocation(Vec3d(100.0, 0.0, 0.0));
+    }));
+    auto bytes = SaveObjectGraph(env.allocator, edit->Objects(), edit->Access(), source.Value());
+    REQUIRE(bytes);
+    auto permit = edit->BeginExternalCreation();
+    REQUIRE(permit);
+    ObjectGraphLoadOptions loadOptions;
+    loadOptions.worldOnlyCreationKey = permit.Value().CreationKey();
+    auto loaded = LoadObjectGraph(env.allocator, edit->Objects(), env.types, edit->Access(),
+                                  bytes.Value().View(), loadOptions);
+    REQUIRE(loaded);
+    const ObjectHandle level = loaded.Value().Handle();
+    LevelAdoptOptions options;
+    options.levelInstanceGuid = Guid{0x54524d56ull, 1};
+    options.levelTransform.translation = Vec3d(500.0, 0.0, 0.0);
+    auto adopted = edit->AdoptLevel(Move(loaded.Value()), Move(options));
+    permit.Value().Release();
+    REQUIRE(adopted);
+    ObjectHandle movedActor{};
+    REQUIRE(edit->With<Level>(level, [&](Level& value) noexcept {
+        for (const ObjectHandle actor : value.Actors()) {
+            auto rooted = edit->With<Actor>(
+                actor, [](Actor& each) noexcept { return !each.RootComponent().IsNull(); });
+            const bool settings =
+                static_cast<bool>(edit->With<WorldSettings>(actor, [](WorldSettings&) noexcept {}));
+            if (rooted && rooted.Value() && !settings) {
+                movedActor = actor;
+            }
+        }
+    }));
+    REQUIRE(!movedActor.IsNull());
+    const Guid entity = edit->GetEntityId(movedActor);
+
+    REQUIRE(SyncLevelsForTryout(*edit));
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
+    CHECK(body.levelTransform.translation == Vec3d(500.0, 0.0, 0.0));
+
+    UniquePtr<World> tryout =
+        MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 4);
+    REQUIRE(tryout.Get() != nullptr);
+    auto copied = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr);
+    REQUIRE(copied);
+    auto copiedTransform = tryout->GetLevelTransform(copied.Value().adopted.level);
+    REQUIRE(copiedTransform);
+    CHECK(copiedTransform.Value().translation == Vec3d(500.0, 0.0, 0.0));
+    const ObjectHandle copy = tryout->FindActorByEntityId(entity);
+    REQUIRE(!copy.IsNull());
+    Vec3d copyLocation;
+    ObjectHandle copyRoot{};
+    REQUIRE(tryout->With<Actor>(copy,
+                                [&](Actor& actor) noexcept { copyRoot = actor.RootComponent(); }));
+    REQUIRE(tryout->With<SceneComponent>(
+        copyRoot, [&](SceneComponent& c) noexcept { copyLocation = c.WorldLocation(); }));
+    CHECK(copyLocation == Vec3d(600.0, 0.0, 0.0));
+    // 편집 World 값은 그대로다(인코딩이 되돌린다).
+    ObjectHandle editRoot{};
+    REQUIRE(edit->With<Actor>(movedActor,
+                              [&](Actor& actor) noexcept { editRoot = actor.RootComponent(); }));
+    REQUIRE(edit->With<SceneComponent>(editRoot, [](SceneComponent& c) noexcept {
+        CHECK(c.RelativeLocation() == Vec3d(600.0, 0.0, 0.0));
+    }));
 
     REQUIRE(tryout->Shutdown());
     REQUIRE(edit->Shutdown());
