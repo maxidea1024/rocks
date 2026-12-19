@@ -67,7 +67,10 @@ Result<void> ShellToolBar::RegisterAddEntries() noexcept {
             {.kind = MenuEntryKind::SubMenu,
              .name = ShellToolBarAddContentEntry,
              .label = ToolBarAddText,
-             .action = {.icon = ShellAddContentIcon, .toolTip = ToolBarAddToolTip},
+             .action = {.icon = ShellAddContentIcon,
+                        .toolTip = ToolBarAddToolTip,
+                        .overlayIcon = ShellAddContentBadgeIcon,
+                        .overlayColor = ui::ColorRef::FromTheme(ui::ThemeSlot::AccentGreen)},
              .subMenu = ShellAddQuickMenuName});
     }
 

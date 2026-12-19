@@ -60,6 +60,8 @@ StringView TitleOf(EditorViewportGizmoMode mode) noexcept {
     case EditorViewportGizmoMode::Scale:
         return ScaleActorsTitle;
     case EditorViewportGizmoMode::Translate:
+    // 잡은 부위의 모드라 Select는 오지 않는다(Select에는 부위가 없다).
+    case EditorViewportGizmoMode::Select:
         break;
     }
 
@@ -163,6 +165,9 @@ void LevelViewportGizmo::CycleMode() noexcept {
     case EditorViewportGizmoMode::Scale:
         SetMode(EditorViewportGizmoMode::Translate);
         return;
+    case EditorViewportGizmoMode::Select:
+        // gizmo가 없으면 순환하지 않는다(UE OnCycleWidgetMode — WM_None이면 그대로).
+        return;
     }
 }
 
@@ -220,7 +225,8 @@ bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexce
 
     CommandHeader header;
     header.document = listened_->Id();
-    const CommandResult begun = session_.Commands().BeginTransaction(header, TitleOf(mode_));
+    const CommandResult begun =
+        session_.Commands().BeginTransaction(header, TitleOf(EditorViewportGizmoModeOf(part)));
     if (!begun.IsSuccess()) {
         Log::Warning(LogLevelEditor, "The gizmo could not start an edit ({Status}, {Issue})",
                      CommandStatusName(begun.status), CommandIssueName(begun.issue));
@@ -495,6 +501,9 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
 
             break;
         }
+        case EditorViewportGizmoMode::Select:
+            // 부위의 모드는 Select가 아니다(Select에는 부위가 없어 끌기가 시작되지 않는다).
+            break;
         }
 
         // 부모 틀·socket·절대 성분은 SceneComponent가 SetWorldLocationAndRotation과 같은 식으로

@@ -69,7 +69,8 @@ public:
 
     // 모드를 바꾼다(끄는 중이면 무시 — UE도 끄는 동안 모드 키를 받지 않는다).
     void SetMode(EditorViewportGizmoMode mode) noexcept;
-    // Translate → Rotate → Scale → Translate다(UE CycleTransformGizmos).
+    // Translate → Rotate → Scale → Translate다(UE CycleTransformGizmos). Select면 그대로다(gizmo가
+    // 없다 — UE OnCycleWidgetMode).
     void CycleMode() noexcept;
 
     EditorViewportGizmoSpace Space() const noexcept {

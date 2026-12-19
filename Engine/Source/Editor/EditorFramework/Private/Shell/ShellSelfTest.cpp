@@ -97,6 +97,7 @@
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
@@ -183,10 +184,10 @@ constexpr usize SparksRetirePromptCancelButton = 1;
 constexpr StringView MessageLogSelfTestId = "SelfTest";
 constexpr TextLiteral MessageLogSelfTestName = Invariant("Self Test");
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
-// 16)·구분선·Play·Resume·Pause·Skip·Stop). LevelEditor가 Sparks 콤보를 Add 뒤에 달면 하나 늘고
-// 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1).
+// 16)·구분선·Play·Resume·Pause·Skip·Stop·Play Options 콤보 — 44장 44.4.1). LevelEditor가 Sparks
+// 콤보를 Add 뒤에 달면 하나 늘고 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
-constexpr usize ToolBarSelfTestBlockCount = 10;
+constexpr usize ToolBarSelfTestBlockCount = 11;
 // Add 콤보 블록 번호와 Sparks 콤보 블록 번호(있을 때)다.
 constexpr usize ToolBarAddBlock = 3;
 constexpr usize ToolBarSparksBlock = 4;
@@ -3408,7 +3409,8 @@ void CheckStatusBarToolBar(const ShellStatusBarToolBar& statusToolBar, MenuRegis
 
 // 주 툴바 검사다(20.11절 STD164–STD166): 툴바 줄이 독 영역 위에 있고, 왼쪽 툴바 블록이 Save
 // Current Level 명령·Browse Level·구분선·Play·Resume·Pause·Skip·Stop 명령(레벨이 없어 모두 꺼지고
-// Play·Skip·Stop만 보임 — 35.14절 4) 순이며, 오른쪽 툴바에 Settings 콤보가 있다.
+// Play·Skip·Stop만 보임 — 35.14절 4)·Play Options 콤보(44.4.1 4) 순이며, 오른쪽 툴바에 Settings
+// 콤보가 있다.
 // 시험 소유자가 File 묶음에 항목을 더하면 다음 프레임 툴바가 다시 지어져 블록이 늘고, 토큰을
 // 놓으면 줄어든다. 툴바를 그렸고 캡처 ToolBar.ppm을 쓴다.
 void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -3455,9 +3457,32 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                blockIs(6 + shift, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
                blockIs(7 + shift, ui::ToolBarBlockKind::Button, ui::icons::Pause) &&
                blockIs(8 + shift, ui::ToolBarBlockKind::Button, ui::icons::Skip) &&
-               blockIs(9 + shift, ui::ToolBarBlockKind::Button, ui::icons::Stop),
-           "the main tool bar has Save, Browse Level, Add, Play, Resume, Pause, Skip and Stop in "
-           "order");
+               blockIs(9 + shift, ui::ToolBarBlockKind::Button, ui::icons::Stop) &&
+               blockIs(10 + shift, ui::ToolBarBlockKind::ComboButton, {}),
+           "the main tool bar has Save, Browse Level, Add, Play, Resume, Pause, Skip, Stop and "
+           "Play Options in order");
+    // Add 콤보는 초록 + 배지를 겹치고(44.4.1 5), Play 묶음은 backplate 칸 스타일이며 Play Options는
+    // 세션이 없어 켜진다(44.4.1 4).
+    const ui::ToolBarBlock* addBlock = main->BlockAt(ToolBarAddBlock);
+    expect(addBlock != nullptr && addBlock->overlayIcon == ShellAddContentBadgeIcon &&
+               addBlock->overlayColor == ui::ColorRef::FromTheme(ui::ThemeSlot::AccentGreen),
+           "the Add combo overlays the green plus badge");
+    constexpr StringView playStyles[] = {
+        ui::BackplateLeftPlayToolBarStyleName,   ui::BackplateLeftToolBarStyleName,
+        ui::BackplateLeftToolBarStyleName,       ui::BackplateCenterToolBarStyleName,
+        ui::BackplateCenterStopToolBarStyleName, ui::BackplateRightComboToolBarStyleName};
+    bool playStyled = main->BlockStyleName(0).IsEmpty();
+    for (usize i = 0; i < sizeof(playStyles) / sizeof(playStyles[0]); ++i) {
+        const usize index = 5 + shift + i;
+        playStyled = playStyled && main->BlockStyleName(index) == playStyles[i] &&
+                     !(main->BlockStyle(index) == main->Style());
+    }
+
+    expect(playStyled, "the Play group blocks use the backplate block styles");
+    const ui::ToolBarBlock* playOptions = main->BlockAt(10 + shift);
+    expect(playOptions != nullptr && playOptions->canExecute.IsBound() &&
+               playOptions->canExecute.Execute(),
+           "the Play Options combo is enabled without a session");
     // Play 묶음은 PlayWorld 명령이고 레벨이 없으면 모두 꺼지며 Play·Skip·Stop만 보인다(35.14절 4).
     struct PlayBlockExpectation {
         Guid command;

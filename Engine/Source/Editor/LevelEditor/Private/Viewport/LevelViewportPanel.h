@@ -150,6 +150,10 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    // 다른 패널(Outliner)이 받지 않은 키를 받는다(37.17절 STD276). 선택에 쓰는 명령(Frame
+    // Selected·변환 모드·gizmo 순환·좌표계 순환)만 듣고, Tryout 키는 창 목록에 양보한다. 명령을
+    // 실행했으면 참이다(목록이 없거나 묶인 명령이 꺼졌으면 거짓 — 부르는 쪽이 키를 위로 넘긴다).
+    bool ProcessForwardedKey(const ui::KeyChord& chord, bool repeat) noexcept;
     // 누름이 이 패널을 지금 viewport로 정한다(UE SetCurrentViewport — 마우스가 viewport에 들어갈
     // 때·누를 때). 누름은 그대로 자식에게 간다.
     ui::PointerReply OnPreviewPointerDown(const ui::PointerEvent& event) noexcept override;
@@ -188,6 +192,8 @@ private:
     // 툴바 채우기 문맥 객체다(툴바보다 먼저 선언 — 툴바가 가리킨다).
     LevelViewportToolbarContext toolbarContext_;
     SharedPtr<ui::CommandList> commands_;
+    // 넘겨 받는 키의 목록이다(같은 셋·바인딩, 동작은 commands_로 잇는다 — 37.17절 2).
+    SharedPtr<ui::CommandList> forwardedCommands_;
     SharedPtr<EditorViewportView> viewport_;
     // 변환 gizmo다(Docs/Design/RocksStrata 42.8절 2 — viewport 입력 hook, 요소보다 먼저 푼다).
     UniquePtr<LevelViewportGizmo> gizmo_;
