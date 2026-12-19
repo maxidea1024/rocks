@@ -104,8 +104,9 @@ bool OpPinsHasGeneric(const PlumeOp& op, StringView name) noexcept {
     return OpPinsListHasGeneric(op.inputs, name) || OpPinsListHasGeneric(op.outputs, name);
 }
 
-// pinTypes를 읽어 검사한다(6.11.3절): 이름은 표의 genericNumeric 핀 하나씩, 타입은 static이 아닌
-// 구체 수치 타입(genericNumeric에 대입되는 타입)이다. 어기면 InvalidArgument다.
+// pinTypes를 읽어 검사한다(6.11.3절): 이름은 표의 genericNumeric 핀 하나씩, 타입은 일반 수치 핀이
+// 풀릴 수 있는 구체 타입(PlumeGraphSchema::NumericInput — enum 포함, 06.12.20 PUD119)이다. 어기면
+// InvalidArgument다.
 Result<void> OpPinsReadTypes(nodegraph::NodePropertyReader& reader, const PlumeOp& op,
                              Array<OpPinsTypeOverride>& out) noexcept {
     auto pins = reader.OpenStructArray("pinTypes", GeneratedType<PlumeGraphPin>::Schema());
@@ -138,10 +139,7 @@ Result<void> OpPinsReadTypes(nodegraph::NodePropertyReader& reader, const PlumeO
             return Result<void>::Failure(type.Error());
         }
 
-        const PlumePinTypeRef concrete = PlumePinTypeOf(type.Value());
-        if (concrete.type == PlumeTypes::GenericNumeric ||
-            !PlumeGraphSchema::Assignable(PlumePinTypeRef{PlumeTypes::GenericNumeric, false},
-                                          concrete)) {
+        if (!PlumeGraphSchema::NumericInput(PlumePinTypeOf(type.Value()))) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

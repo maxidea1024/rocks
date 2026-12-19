@@ -92,6 +92,10 @@ struct EditorAssetSessionConfig {
     // 새 레벨(CreateLevel — NewLevelAsset)에 둘 WorldSettings 클래스다(Docs/Design/WorldSettings
     // 4.1절 — 프로젝트 설정 클래스, types에 등록된 것). 비면 WorldSettings다.
     TypeId worldSettingsType{};
+    // 참이면 패키지 집합이 `/Engine` 패키지를 쓰기 보호로 열고 `/Engine`에 새 패키지를 만들지
+    // 않는다(EditorPackageSetConfig::protectEngineContent — Docs/Design/MaterialEditor 5.7절 ME1b4
+    // 세부 1). 편집기 창(ShellAssets)이 켠다. 엔진 콘텐츠를 쓰는 도구·시험은 끈 채로 둔다.
+    bool protectEngineContent = false;
 };
 
 class ROCKS_EDITORBACKEND_API EditorAssetSession {

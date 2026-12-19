@@ -1,0 +1,74 @@
+#include "EditorLaneProcessor.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
+#include <UiWindowHost/Rendering/StandaloneShaderHost.h>
+#include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 장면 렌더러 기술이다(37.10절 1 — Sandbox ScreenRenderer와 같다).
+render::RendererDesc MakeEditorRendererDesc(WorkerScheduler& scheduler) noexcept {
+    return render::RendererDesc{&scheduler, render::DefaultFrameSlots};
+}
+
+// 머티리얼 noise 시스템 텍스처는 내장 팩에서 온다(Renderer 21.13절 — 팩은 resources가 갖고 장면
+// 렌더러보다 먼저 생기고 늦게 사라진다).
+render::RendererGpuDesc
+MakeEditorRendererGpuDesc(render::EngineRenderResources& resources) noexcept {
+    render::RendererGpuDesc desc;
+    desc.builtinResources = &resources.Builtins();
+    return desc;
+}
+
+} // namespace
+
+EditorLaneProcessor::EditorLaneProcessor(Allocator& allocator,
+                                         const render::SharedConstantSlotTable& slots) noexcept
+    : slots_(slots), resources_(allocator), ui_(allocator), scheduler_(allocator),
+      scenes_(allocator, MakeEditorRendererDesc(scheduler_),
+              MakeEditorRendererGpuDesc(resources_)) {
+}
+
+Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context) noexcept {
+    graphics::Device& device = context.Device();
+    if (auto opened = ui::StandaloneShaderHost::OpenShaders(resources_, device); !opened) {
+        Log::Error(LogEditorFramework, "The editor shader set could not be opened: {Problem}",
+                   resources_.Problem());
+        return opened;
+    }
+
+    // 집합 소스로 연다 — 감시 재컴파일의 셰이더 교체를 UI 프레임마다 받는다(SSD76).
+    if (auto opened = ui_.Open(device, resources_, graphics::PixelFormat::RGBA8UnormSrgb);
+        !opened) {
+        Log::Error(LogEditorFramework, "The editor UI renderer could not be opened ({Error})",
+                   ErrorCodeName(opened.Error()));
+        return opened;
+    }
+
+    // 자원 판이다: Project 집합 교체(epoch)를 따른다. 교체 적용은 UI 프레임 맨 앞이 한다.
+    if (auto opened = scenes_.Open(context, resources_, slots_); !opened) {
+        Log::Error(LogEditorFramework, "The editor scene renderer could not be opened ({Error})",
+                   ErrorCodeName(opened.Error()));
+        return opened;
+    }
+
+    return Result<void>::Success();
+}
+
+void EditorLaneProcessor::OnLaneStop(render::RenderLaneContext& context) noexcept {
+    scenes_.Close(context);
+    ui_.Close(context.Device());
+    resources_.Retire(context.Device());
+}
+
+render::RenderLanePump EditorLaneProcessor::Pump() noexcept {
+    return ui::StandaloneUiLaneProcessor::Pump();
+}
+
+} // namespace rocks::editor

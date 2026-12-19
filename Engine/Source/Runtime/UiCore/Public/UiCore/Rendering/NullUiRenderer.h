@@ -46,6 +46,9 @@ public:
     void ReleaseMaterial(UiMaterialId material) noexcept override;
     Result<void> SetDefaultMaterial(UiMaterialId material) noexcept override;
     bool HasPendingMaterialUpdates() const noexcept override;
+    void NoteTextureContentChanged(UiTextureId texture) noexcept override;
+    uint64 TextureContentRevision() const noexcept override;
+    uint64 TextureContentRevision(UiTextureId texture) const noexcept override;
     WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept override;
     Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept override;
     Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override;
@@ -82,6 +85,13 @@ private:
         uint32 height = 0;
     };
 
+    // 텍스처 내용이 마지막으로 바뀐 때의 전체 revision이다(41.18절 — 바뀐 적 없는 텍스처는 목록에
+    // 없다).
+    struct ContentMark {
+        UiTextureId texture{};
+        uint64 revision = 0;
+    };
+
     Allocator& allocator_;
     SlotArray<UiTextureDesc> textures_;
     SlotArray<UiWindowSurfaceDesc> windows_;
@@ -90,6 +100,8 @@ private:
     UiMaterialId defaultMaterial_ = NoUiMaterial;
     UiMaterialTime lastMaterialTime_{};
     Array<Capture> captures_;
+    Array<ContentMark> contentMarks_;
+    uint64 textureContentRevision_ = 0;
     uint64 nextCapture_ = 0;
     Stats stats_;
     // 렌더러 생존 표지다(첫 CreateMaterial 때 만든다 — 41.12절 6항).

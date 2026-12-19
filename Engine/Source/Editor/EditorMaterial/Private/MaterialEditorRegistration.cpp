@@ -5,6 +5,7 @@
 #include "MaterialEditorRegistration.h"
 
 #include "EditorMaterialLog.h"
+#include "MaterialEditorCreate.h"
 #include "MaterialEditorVisuals.h"
 #include "MaterialEditorWindow.h"
 
@@ -12,7 +13,9 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuEntryDesc.h>
 #include <EditorFramework/Menus/MenuSectionDesc.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetCategory.h>
+#include <EditorFramework/Shell/AssetCreateArgs.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -22,6 +25,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <GraphView/GraphEditorCommandIds.h>
@@ -37,6 +41,7 @@
 #include <Platform/Fatal.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 
 namespace rocks::editor {
 
@@ -46,6 +51,10 @@ namespace {
 constexpr TextLiteral MaterialKindText = Loc("AssetKind.Material", "Material");
 constexpr ui::VectorImageKey MaterialKindIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/Material");
+// 새 머티리얼 만들기 실패 알림 글이다(5.8절 ME1d 세부 2 — UE ContentBrowserAssetDataSource
+// Error_FailedToCreateAsset).
+constexpr TextLiteral MaterialCreateFailedText =
+    Loc("MaterialEditor.CreateFailed", "Failed to create asset");
 // 편집기 표시 이름이다(UE FMaterialEditor::GetBaseToolkitName "Material Editor").
 constexpr TextLiteral MaterialEditorDisplayText = Loc("MaterialEditor.Name", "Material Editor");
 // 첫 창 크기와 배치 판이다(5.8절 Startup 2 — UE FallbackWindowSize 1000×600).
@@ -142,14 +151,16 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
         ReleaseCommands();
     };
     const TypeId material = ObjectTypeIdOf<Material>();
-    auto kind = shell.kinds.Register({.type = material,
-                                      .displayName = Text(MaterialKindText),
-                                      .icon = MaterialKindIcon,
-                                      .tint = ui::ThemeSlot::AccentGreen,
-                                      .categories = AssetCategoryBit(AssetCategory::Material),
-                                      .open = {},
-                                      .create = {},
-                                      .lease = lease});
+    auto kind = shell.kinds.Register(
+        {.type = material,
+         .displayName = Text(MaterialKindText),
+         .icon = MaterialKindIcon,
+         .tint = ui::ThemeSlot::AccentGreen,
+         .categories = AssetCategoryBit(AssetCategory::Material),
+         .open = {},
+         .create = AssetCreator::CreateLambda(
+             [this](const AssetCreateArgs& args) noexcept { return Create(args); }),
+         .lease = lease});
     if (!kind) {
         Log::Error(LogEditorMaterial, "The Material asset kind could not be registered ({Error})",
                    ErrorCodeName(kind.Error()));
@@ -197,6 +208,7 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     preSave_ = Move(preSave.Value());
     extensions_ = &shell.extensions;
     commands_ = &shell.commands;
+    notifications_ = shell.notifications;
     return Result<void>::Success();
 }
 
@@ -228,6 +240,7 @@ void MaterialEditorRegistration::Release() noexcept {
     visuals_.Reset();
     extensions_ = nullptr;
     commands_ = nullptr;
+    notifications_ = nullptr;
 }
 
 Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
@@ -381,7 +394,11 @@ Result<void> MaterialEditorRegistration::SyncReferences(const AssetPreSaveArgs& 
 }
 
 Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
-    if (auto ready = EnsureCatalog(args); !ready) {
+    // 그래프 세션 Open은 결합 등록부와 에셋 Registry의 Name pool이 같기를 요구한다.
+    NamePool* names = args.details.assets != nullptr
+                          ? args.details.assets->Packages().Registry().Names()
+                          : nullptr;
+    if (auto ready = EnsureCatalog(names); !ready) {
         return Result<AssetEditorContent>::Failure(ready.Error());
     }
 
@@ -433,6 +450,57 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
          .release = Move(release.Value())});
 }
 
+Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) noexcept {
+    EditorAssetSession* session = extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
+    if (session == nullptr || !session->IsOpen()) {
+        Log::Error(LogEditorMaterial,
+                   "The material '{Path}' could not be created: the editor asset session is not "
+                   "attached or not open",
+                   args.path);
+        return Result<AssetId>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto ready = EnsureCatalog(session->Packages().Registry().Names()); !ready) {
+        Log::Error(LogEditorMaterial,
+                   "The material '{Path}' could not be created: the material node catalog is not "
+                   "ready ({Error})",
+                   args.path, ErrorCodeName(ready.Error()));
+        NotifyCreateFailed(ready.Error());
+        return Result<AssetId>::Failure(ready.Error());
+    }
+
+    const nodegraph::NodeTypeRegistry* registry = &catalog_->Registry();
+    const auto init = AssetCreateInitializer::CreateLambda(
+        [registry](const AssetCreateInitArgs& initArgs) noexcept {
+            return FillNewMaterial(*registry, initArgs);
+        });
+    AssetOperationReport report(allocator_);
+    if (auto created = session->CreateAsset(args.path, args.type, init, report); !created) {
+        Log::Error(LogEditorMaterial,
+                   "The material '{Path}' could not be created ({Error}, {Diagnostic})", args.path,
+                   ErrorCodeName(created.Error()), AssetDiagnosticName(report.diagnostic.code));
+        NotifyCreateFailed(created.Error());
+        return Result<AssetId>::Failure(created.Error());
+    }
+
+    // 편집기는 열지 않는다(UE OnFinalizeCreateAsset — Asset Browser가 새 항목을 고른다).
+    return Result<AssetId>::Success(report.id);
+}
+
+void MaterialEditorRegistration::NotifyCreateFailed(ErrorCode error) noexcept {
+    if (notifications_ == nullptr) {
+        return;
+    }
+
+    ui::NotificationInfo info(allocator_);
+    info.text = Text(MaterialCreateFailedText);
+    info.subText = Text::FromValue(ErrorCodeName(error));
+    info.defaultState = ui::NotificationCompletionState::Fail;
+    (void)notifications_->AddShowLogLink(info);
+    // 띄우지 못하면 Add가 원인 Warning을 남긴다.
+    (void)notifications_->Add(Move(info));
+}
+
 bool MaterialEditorRegistration::SelfCheck(ui::Element& content) noexcept {
     for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
         SharedPtr<MaterialEditorWindow> window = weak.Lock();
@@ -452,15 +520,11 @@ void MaterialEditorCatalogDeleter::operator()(MaterialCookCatalog* catalog) cons
     }
 }
 
-Result<void> MaterialEditorRegistration::EnsureCatalog(const AssetEditorArgs& args) noexcept {
+Result<void> MaterialEditorRegistration::EnsureCatalog(NamePool* names) noexcept {
     if (catalog_) {
         return Result<void>::Success();
     }
 
-    // 그래프 세션 Open은 결합 등록부와 에셋 Registry의 Name pool이 같기를 요구한다.
-    NamePool* names = args.details.assets != nullptr
-                          ? args.details.assets->Packages().Registry().Names()
-                          : nullptr;
     if (names == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }

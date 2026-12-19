@@ -37,6 +37,14 @@ MODULE_HEADER = "spawn location on a shape primitive, converted from the UE grap
 UPDATE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3b"
 UPDATE_HEADER = "particle update solver function, converted from the UE graph"
 MATH_HEADER = "unit conversion math function, converted from the UE graph"
+UPDATE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3c"
+UPDATE_MODULE_HEADER = "particle update module, converted from the UE graph"
+SOLVE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3d"
+APPEARANCE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.21-UpdateAppearanceModules.ko.md PU4f4a"
+SUBUV_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.22-SubUvAnimation.ko.md PU4f4b"
+HELPER_HEADER = "helper function, converted from the UE graph"
+# UE FNiagaraModuleDependency 기본 OnlyEvaluateInScriptUsage(Spawn·Update·Event·SimulationStage bit 1–4)다.
+ALL_DEPENDENCY_USAGES = 30
 PROJECT_FILE = '{\n  "fileVersion": 1,\n  "engineVersion": "0.1",\n  "plugins": []\n}\n'
 
 # path: UE content path under /Niagara (= Rocks /Engine/Plume path). source: the script source export of the
@@ -46,6 +54,11 @@ SCRIPTS = [
     # 갱신 해석기 함수(06.12.20 PU4f3b).
     {"path": "Functions/Drag/DragVelocity", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 248,
      "visibility": "Unexposed", "doc": UPDATE_DOC, "header": UPDATE_HEADER},
+    # SubUV Animation이 부르는 timer 함수(06.12.22 PU4f4b) — SubUV보다 먼저 만든다(부르는 쪽 인터페이스).
+    {"path": "Functions/Helpers/SetBoolByTimer", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1,
+     "category": "Helpers", "keywords": "Bool Timer",
+     "description": "Returns a bool which says whether a timer is active or not. Takes a timer attribute (Particles.MyDelayTimer, for example) as input and expects that attribute to be written back to the parameter map for subsequent reads as the timer ticks down. The timer is triggered by a \"Timer Trigger\" Which sets the state of the timer upon the toggling of the bool.",
+     "doc": SUBUV_DOC, "header": HELPER_HEADER},
     {"path": "Functions/Math/CentimeterMeterConversion", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 3,
      "category": "Math", "keywords": "Centimeters meters convert units cm m",
      "description": "This function converts meters to centimeters and centimeters to meters.",
@@ -73,12 +86,59 @@ SCRIPTS = [
      "category": "Rotation", "keywords": "Rotation update velocity rate",
      "description": "Converts a Rotational Velocity vector into a quat and multiplies it against the existing orientation quat. ",
      "doc": UPDATE_DOC, "header": UPDATE_HEADER},
+    # 입자 갱신 해석기 모듈(06.12.20 PU4f3d): 노출 판 1.0의 소스는 NiagaraScriptSource_0이다.
+    {"path": "Modules/Solvers/SolveForcesAndVelocity", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 160,
+     "role": "Module", "category": "Forces", "keywords": "Force Solve",
+     "description": "Takes the values accumulated into Transient.PhysicsForce, multiplies by Engine.DeltaTime and "
+                    "adds to the current Velocity. Outputs the updated Particles.Velocity and Particles.Position."
+                    "\r\n\r\nIf the forces have been converted to Velocity (Write to Intrinsic Properties is "
+                    "checked in the advanced tab which means the force was applied to velocity), then zero out "
+                    "Transient.PhysicsForce and Transient.PhysicsDrag.",
+     "doc": SOLVE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
     # 모듈(06.12.19 PU4f2f): 노출 1.1의 소스는 NiagaraScriptSource_0이다.
     {"path": "Modules/Spawn/Location/V2/ShapeLocation", "source": "NiagaraScriptSource_0", "minor": 1, "mask": 248,
      "role": "Module", "suggested": True, "category": "Location",
      "keywords": "Sphere Cylinder Ring Torus Knot Disc Disk Cone Plane Box",
      "description": "Spawn particles using number of different shape primitives",
      "doc": MODULE_DOC, "header": MODULE_HEADER},
+    # 입자 갱신 모듈(06.12.20 PU4f3c): 노출 판 소스는 Drag 1.1 = _1, Particle State 1.2 = _2다.
+    {"path": "Modules/Update/Forces/Drag", "source": "NiagaraScriptSource_1", "minor": 1, "mask": 160,
+     "role": "Module", "category": "Forces", "keywords": "Forces drag slow dampen reduce",
+     "description": "Applies Drag directly to particle velocity and/or rotational velocity, irrespective of Mass."
+                    "\r\n\r\nAccumulates into Transient.PhysicsDrag and Transient.PhysicsRotationalDrag which are "
+                    "applied in Solve Forces and Velocity and Solve Rotational Forces And Velocity, respectively.",
+     "doc": UPDATE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
+    {"path": "Modules/Update/Lifetime/ParticleState", "source": "NiagaraScriptSource_2", "minor": 2, "mask": 160,
+     "role": "Module", "category": "Lifetime",
+     "description": "Manages Particle Age/Lifetime.\r\n\r\nTakes the current Particles.Age attribute and updates it by "
+                    "adding Engine.DeltaTime. \r\n\r\nIf \"Enable Particle Lifetime Looping\" is set and \"Kill "
+                    "Particles When Lifetime Has Elapsed\" is unset then Particles.Age will wrap around to 0 after "
+                    "exceeding Particles.Lifetime.  \r\n\r\nElse if \"Kill Particles When Lifetime Has Elapsed\" is "
+                    "disabled the particle lives indefinitely.\r\n\r\nOtherwise the particle is killed when "
+                    "Particles.Age exceeds Particles.Lifetime.\r\n\r\nA normalized version of Particles.Age is stored "
+                    "in Particles.NormalizedAge, where a value 0.0 is the birth of the particle and 1.0 is a full "
+                    "lifetime. This is convenient in animated ranges.",
+     "doc": UPDATE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
+    # 입자 갱신 외형 모듈(06.12.21 PU4f4a): 노출 판 소스는 Scale Color 1.1 = _1, Scale Sprite Size 1.1 = _1,
+    # Sprite Rotation Rate 1.0 = _0이다. 커브 모드는 포트 호출이라 PU8 전 막힌다(PUO15).
+    {"path": "Modules/Update/Color/ScaleColor", "source": "NiagaraScriptSource_1", "minor": 1, "mask": 224,
+     "role": "Module", "suggested": True, "category": "Color",
+     "description": "By Default, accepts the initial color as determined in the particle spawn script (Cached off as "
+                    "Particles.Initial.Color), and scales the RGB and Alpha components separately.",
+     "doc": APPEARANCE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
+    {"path": "Modules/Update/Size/ScaleSpriteSize", "source": "NiagaraScriptSource_1", "minor": 1, "mask": 160,
+     "role": "Module", "category": "Size",
+     "description": "Takes the initial particle scale as set in the spawn script, and scales it by a scale factor.",
+     "doc": APPEARANCE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
+    {"path": "Modules/Update/Orientation/SpriteRotationRate", "source": "NiagaraScriptSource_0", "minor": 0,
+     "mask": 224, "role": "Module", "category": "Orientation",
+     "keywords": "Rotation Mesh Orient Orientation Turn Rotate",
+     "description": "Rotate a sprite over time. Input is in Degrees, use the NormalizedAngleToDegrees dynamic input to "
+                    "remap the input range to 0-1 if desired.",
+     "doc": APPEARANCE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
+    {"path": "Modules/Update/SubUV/V2/SubUVAnimation", "source": "NiagaraScriptSource_2", "minor": 2,
+     "mask": 1786, "role": "Module", "category": "SubUV", "keywords": "Flipbook UV Movie Loop",
+     "doc": SUBUV_DOC, "header": UPDATE_MODULE_HEADER},
 ]
 
 
@@ -103,7 +163,23 @@ def load_ids():
     return ids
 
 
-def version_properties(script):
+def ue_version_data(exports, source):
+    """The UE VersionedNiagaraScriptData whose graph source is `source` (the converted version)."""
+    for export in exports:
+        if export.get("class") != "NiagaraScript":
+            continue
+        for item in export["props"].get("VersionData") or []:
+            if (item.get("Source") or {}).get("ref", "").endswith("." + source):
+                return item
+    raise SystemExit(f"no UE version data for source {source}")
+
+
+def enum_entry(value):
+    """UE enum text "EType::Entry" → "Entry"."""
+    return value.rsplit("::", 1)[-1]
+
+
+def version_properties(script, ue_version):
     properties = {"version.major": 1}
     if script["minor"]:
         properties["version.minor"] = script["minor"]
@@ -115,6 +191,30 @@ def version_properties(script):
             properties[key] = script[key]
     properties["moduleUsageMask"] = script["mask"]
     properties["numericOutputTypeSelection"] = "Largest"
+    # 변경 설명·제공 의존·필요 의존은 UE 버전 데이터 그대로다(06.12.20 PU4f3c — PUD106 꼴, 배열은 쉼표 목록).
+    change = (ue_version.get("VersionChangeDescription") or {}).get("text", "")
+    if change:
+        properties["changeNote"] = change
+    provided = ue_version.get("ProvidedDependencies") or []
+    if any("," in name for name in provided):
+        raise SystemExit(f"{script['path']}: provided dependency name with a comma: {provided}")
+    if provided:
+        properties["providedDependencies"] = ",".join(provided)
+    for index, dependency in enumerate(ue_version.get("RequiredDependencies") or []):
+        key = f"moduleDependencies[{index}]"
+        properties[key] = "{}"
+        properties[key + ".id"] = dependency["Id"]
+        properties[key + ".type"] = enum_entry(dependency["Type"])
+        properties[key + ".scriptConstraint"] = enum_entry(dependency["ScriptConstraint"])
+        if dependency.get("RequiredVersion"):
+            properties[key + ".requiredVersion"] = dependency["RequiredVersion"]
+        # UE OnlyEvaluateInScriptUsage는 ENiagaraModuleDependencyUsage 값 bit다(Rocks 같은 번호). 기본은 네 단계 전부.
+        usage = int(dependency.get("OnlyEvaluateInScriptUsage", ALL_DEPENDENCY_USAGES))
+        if usage != ALL_DEPENDENCY_USAGES:
+            properties[key + ".evaluateUsageMask"] = usage
+        description = (dependency.get("Description") or {}).get("text", "")
+        if description:
+            properties[key + ".description"] = description
     return properties
 
 
@@ -158,12 +258,13 @@ def main():
         path = script["path"]
         asset_id, version_id = ids[path]
         package = content / (path + ".uasset")
+        exports = read_exports(package)
         try:
             text, node_count, edge_count = convert({
-                "engine": ENGINE, "content": content, "ue_exports": read_exports(package), "source": script["source"],
+                "engine": ENGINE, "content": content, "ue_exports": exports, "source": script["source"],
                 "path": path,
                 "role": script.get("role", "Function"), "asset_id": asset_id, "version_id": version_id,
-                "properties": version_properties(script),
+                "properties": version_properties(script, ue_version_data(exports, script["source"])),
                 "header": [f"{path.rsplit('/', 1)[-1]}: {script.get('header', SHAPE_HEADER)} "
                            f"({script.get('doc', SHAPE_DOC)})."],
             })

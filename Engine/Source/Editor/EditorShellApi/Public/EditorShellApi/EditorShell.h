@@ -65,6 +65,14 @@ struct ShellSettingAssignment {
 // 경로다).
 inline constexpr StringView StartupLevelArgument = "--level=";
 
+// 셸이 시작 화면에 알리는 시작 단계다(Docs/Design/RocksStrata 16.14절, SplashScreen 7.2a절).
+enum class ShellStartupStage : uint8 {
+    // 장치를 만들고 렌더 lane 시작 작업(장치 셰이더 집합 열기 — 셰이더 컴파일)을 기다린다.
+    Shaders,
+    // lane이 시작됐다. 주 창·기본 화면을 만들고 첫 그리기까지다.
+    FirstFrame,
+};
+
 // 셸 실행 인자다(Docs/Design/RocksStrata 16.2·16.5절). 호스트가 채운다. splash 콜백은 시작 화면이
 // 없으면 비어 있다(self-test·snapshot): canHideSplash가 참을 돌려줄 때(최소 표시 시간 — 16.3절)
 // hideSplash로 닫는다.
@@ -96,6 +104,15 @@ struct EditorShellArgs {
     bool (*canHideSplash)(void* splash) noexcept = nullptr;
     void (*hideSplash)(void* splash) noexcept = nullptr;
     void* splash = nullptr;
+    // 시작 단계 넘기기(선택 — 16.14절)다. splash가 있을 때만 셸 스레드에서 부른다: 장치를 만들기
+    // 직전에 Shaders, 렌더 lane 시작 작업을 기다린 뒤(성공·실패 모두)에 FirstFrame이다. 각각 많아야
+    // 한 번이고 Shaders까지 가지 못하고 끝나면 부르지 않는다.
+    //
+    // 사용 예(호스트):
+    //   args.enterStartupStage = [](void* splash, editor::ShellStartupStage stage) noexcept {
+    //       static_cast<HostSplash*>(splash)->Enter(stage);
+    //   };
+    void (*enterStartupStage)(void* splash, ShellStartupStage stage) noexcept = nullptr;
     // Output Log 패널이 읽는 최근 로그 고리와 그것을 단 로그 시스템이다(21장 STD38). 호스트가 Run
     // 맨 앞에 달고 RunShell이 끝난 뒤 뗀다. 둘은 함께 있거나 함께 없다(일부만이면 RunShell이
     // InvalidArguments). 없으면 셸은 Warning을 남기고 Output Log 패널을 안내 글자로 연다(STD40).

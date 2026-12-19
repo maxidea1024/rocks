@@ -126,6 +126,16 @@ TEST(PlumeSchema_AssignableTable) {
     CHECK(!Schema::Assignable(Plain(PlumeTypes::GenericNumeric), Plain(PlumeTypes::Matrix)));
     CHECK(!Schema::Assignable(Plain(PlumeTypes::GenericNumeric), Plain(mode)));
     CHECK(!Schema::Assignable(Plain(mode), Plain(PlumeTypes::GenericNumeric)));
+    // 일반 수치 핀이 풀릴 수 있는 타입(UE IsValidNumericInput): enum은 int 기반이라 된다(PUD119).
+    CHECK(Schema::NumericInput(Plain(mode)));
+    CHECK(Schema::NumericInput(Plain(PlumeTypes::Int)));
+    CHECK(Schema::NumericInput(Plain(PlumeTypes::Position)));
+    CHECK(!Schema::NumericInput(Static(mode)));
+    CHECK(!Schema::NumericInput(Static(PlumeTypes::Float)));
+    CHECK(!Schema::NumericInput(Plain(PlumeTypes::GenericNumeric)));
+    CHECK(!Schema::NumericInput(Plain(PlumeTypes::Bool)));
+    CHECK(!Schema::NumericInput(Plain(PlumeTypes::Matrix)));
+    CHECK(!Schema::NumericInput(Plain(PlumeTypes::Texture)));
     // 객체 타입은 같은 타입끼리만.
     CHECK(Schema::Assignable(Plain(PlumeTypes::Texture), Plain(PlumeTypes::Texture)));
     CHECK(!Schema::Assignable(Plain(PlumeTypes::Texture), Plain(PlumeTypes::Object)));

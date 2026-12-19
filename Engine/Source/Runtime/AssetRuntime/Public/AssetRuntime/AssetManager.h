@@ -7,6 +7,7 @@
 #include <Base/NumericLimits.h>
 #include <Meta/LaneTransfer.h>
 #include <Core/Function.h>
+#include <Core/TypeKey.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ReferenceObserver.h>
 #include <Task/TaskLane.h>
@@ -606,3 +607,8 @@ private:
 // AssetLease는 lane 전달 가능하다(11.7절 14 — 받는 lane은 이동·소멸만, 소멸은 해제 큐로 다음 Pump가
 // 반영한다).
 ROCKS_LANE_TRANSFERABLE(rocks::AssetLease);
+
+// World 바깥 조회 창의 계약 키 SubsystemKeyOf<AssetManager>()다(Docs/Design/EngineRuntime 33장 —
+// EngineAssets 없는 편집 World의 ComponentAssetLoader가 에디터 셸 viewport AssetManager를 찾는다).
+// 넣는 모듈과 찾는 모듈의 키가 같도록 export한다.
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::AssetManager, ROCKS_ASSETRUNTIME_API)

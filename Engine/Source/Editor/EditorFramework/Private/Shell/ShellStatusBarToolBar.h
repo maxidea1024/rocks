@@ -1,9 +1,8 @@
 #pragma once
 
-#include "ShellMenuToolBar.h"
-
 #include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 
 #include <Core/Memory/SharedPtr.h>

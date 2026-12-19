@@ -118,8 +118,12 @@ private:
     // 바깥 누름 관찰자다(열린 동안, closeOnOutside_일 때 — 20.15절).
     WeakPtr<Application*> pressApp_;
     uint64 pressObserver_ = 0;
+    // 초점 밖 Esc 전처리기다(열린 동안, closeOnOutside_일 때 — 20.15절 초점 밖 Esc).
+    uint64 escapePreprocessor_ = 0;
     // 누름 경로에 anchor나 메뉴 층이 있는지다(메뉴 stack 안 — 20.15절).
     bool IsInPressPath(Span<const SharedPtr<Element>> path) const noexcept;
+    // element에서 위로(팝업 층은 연 요소로 건너) anchor나 메뉴 층을 지나는지다(하위 메뉴 포함).
+    bool IsInMenuStack(const Element& element) const noexcept;
     bool keepWhileHidden_ = false;
     bool focusOnOpen_ = false;
     Vec2 menuOffset_{};

@@ -179,6 +179,96 @@ TEST(ConstantBlock_CommitByLifetimeAndApplyToPlacements) {
     CHECK(device.PendingRetireCount() == 0);
 }
 
+// 생성 표는 모듈 DLL마다 따로 있다(9.11절 7항 개정 87). 주소가 다른 같은 생성 표 두 벌은 같은 표로
+// 묶이고, 구조체 identity·크기가 다르거나 손으로 쓴 표의 다른 사본이면 거부한다.
+constexpr ShaderParameterLayout GeneratedMaterialA = {
+    "Material", false, 16, MaterialMembers, "rocks::test::MaterialParameters", "", ""};
+constexpr ShaderParameterLayout GeneratedMaterialB = {
+    "Material", false, 16, MaterialMembers, "rocks::test::MaterialParameters", "", ""};
+constexpr ShaderParameterLayout GeneratedOther = {
+    "Material", false, 16, MaterialMembers, "rocks::test::OtherParameters", "", ""};
+constexpr ShaderParameterLayout GeneratedLarger = {
+    "Material", false, 32, MaterialMembers, "rocks::test::MaterialParameters", "", ""};
+constexpr ShaderParameterLayout HandMaterialCopy = {"Material", false, 16, MaterialMembers};
+constexpr ShaderParameterMember GeneratedTintMembers[] = {
+    {"tint", ShaderParameterType::Float4, 0, 0}};
+constexpr ShaderParameterLayout GeneratedTintA = {
+    "Tint", true, 16, GeneratedTintMembers, "rocks::test::TintParameters", "", ""};
+constexpr ShaderParameterLayout GeneratedTintB = {
+    "Tint", true, 16, GeneratedTintMembers, "rocks::test::TintParameters", "", ""};
+
+TEST(ConstantBlock_GeneratedLayoutCopiesAreTheSameTable) {
+    REQUIRE(&GeneratedMaterialA != &GeneratedMaterialB);
+    REQUIRE(GeneratedMaterialA.structId != 0 &&
+            GeneratedMaterialA.structId == GeneratedMaterialB.structId);
+    RecordingDevice device(Allocator_());
+    Stages stages;
+    stages.vertex.resources[0].structId = GeneratedMaterialA.structId;
+    stages.pixel.resources[0].structId = GeneratedMaterialA.structId;
+    const ShaderBindingLayout* layouts[] = {&stages.vertex, &stages.pixel};
+    auto map = ShaderBindingMap::Build(GeneratedMaterialA, layouts);
+    REQUIRE(map);
+
+    graphics::PassDesc pass;
+    auto recording = device.BeginPass(pass);
+    REQUIRE(recording);
+    graphics::CommandContext& commands = *recording.Value();
+
+    // 다른 사본(다른 모듈이 만든 블록)도 묶인다.
+    ConstantBlock copy(Allocator_(), GeneratedMaterialB, ConstantBlockLifetime::PerFrame);
+    REQUIRE(copy.Initialize());
+    REQUIRE(copy.Commit(device));
+    REQUIRE(ApplyConstantBlock(commands, map.Value(), copy));
+    CHECK(CountOps(device, RecordingDevice::Op::SetConstantBuffer) == 2);
+
+    // 구조체 identity·크기가 다르면 거부한다.
+    const ShaderParameterLayout* const mismatched[] = {&GeneratedOther, &GeneratedLarger};
+    for (const ShaderParameterLayout* layout : mismatched) {
+        ConstantBlock other(Allocator_(), *layout, ConstantBlockLifetime::PerDraw);
+        REQUIRE(other.Initialize());
+        CHECK(ApplyConstantBlock(commands, map.Value(), other).Error() ==
+              ErrorCode::InvalidArgument);
+    }
+
+    // 손으로 쓴 표는 주소로 본다(같은 내용의 다른 사본은 거부).
+    auto handMap = ShaderBindingMap::Build(MaterialLayout, layouts);
+    REQUIRE(handMap);
+    ConstantBlock handCopy(Allocator_(), HandMaterialCopy, ConstantBlockLifetime::PerDraw);
+    REQUIRE(handCopy.Initialize());
+    CHECK(ApplyConstantBlock(commands, handMap.Value(), handCopy).Error() ==
+          ErrorCode::InvalidArgument);
+
+    // 루트 상수 표도 같다(ApplyDrawConstants).
+    ShaderBindingLayout rooted(Allocator_());
+    rooted.stage = ShaderStagePixel;
+    rooted.rootConstantBytes = 16;
+    rooted.rootConstantStructId = GeneratedTintA.structId;
+    const ShaderBindingLayout* rootStages[] = {&rooted};
+    auto tint = ShaderBindingMap::Build(GeneratedTintA, rootStages);
+    REQUIRE(tint);
+    // 기록 장치는 그리기별 상수 크기를 선언한 파이프라인이 묶여 있어야 받는다(실제 장치 계약).
+    graphics::PipelineDesc pipelineDesc;
+    pipelineDesc.drawConstantBytes = 16;
+    auto pipeline = device.CreatePipeline(pipelineDesc);
+    REQUIRE(pipeline);
+    commands.SetPipeline(pipeline.Value());
+    ConstantBlock tintCopy(Allocator_(), GeneratedTintB, ConstantBlockLifetime::PerDraw);
+    REQUIRE(tintCopy.Initialize());
+    CHECK(ApplyDrawConstants(commands, tint.Value(), tintCopy));
+    CHECK(CountOps(device, RecordingDevice::Op::SetDrawConstants) == 1);
+    ConstantBlock tintOther(Allocator_(), GeneratedTintA, ConstantBlockLifetime::PerDraw);
+    REQUIRE(tintOther.Initialize());
+    CHECK(ApplyDrawConstants(commands, tint.Value(), tintOther));
+    ConstantBlock tintHand(Allocator_(), TintLayout, ConstantBlockLifetime::PerDraw);
+    REQUIRE(tintHand.Initialize());
+    CHECK(ApplyDrawConstants(commands, tint.Value(), tintHand).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(device.EndFrame());
+    copy.Release(device);
+    device.Retire(pipeline.Value());
+    REQUIRE(device.WaitIdle());
+}
+
 // SetBytes·SetStruct는 블록 전체 값을 바꾸고 version을 올린다. Initialize 전이거나 크기가 다르면
 // InvalidArgument이고 값은 그대로다(Renderer 22.9.2절 View·Scene 상수).
 TEST(ConstantBlock_SetBytesReplacesWholeBlock) {

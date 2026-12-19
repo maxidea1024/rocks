@@ -268,6 +268,41 @@ TEST(InspectorWrite_RejectsReadOnlyRowsAndReportsConflict) {
     CHECK(readOnly.Handle(readOnlySpeed).Set(number).Error() == ErrorCode::PermissionDenied);
 }
 
+// 대상 문서가 읽기 전용이면(쓸 수 없는 콘텐츠의 에셋 창 — Docs/Design/MaterialEditor 5.7절 ME1b4
+// 세부 4, 29장 29.4절 4) 모든 행이 읽기 전용이고 쓰기는 명령 없이 PermissionDenied다. 문서가 쓸 수
+// 있게 되면 다시 쓴다.
+TEST(InspectorWrite_ReadOnlyDocument) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    const uint64 speedKey = source.FindKey(SpeedRow);
+    REQUIRE(speedKey != 0);
+    const FieldHandle speed = source.Handle(speedKey);
+    REQUIRE(speed.IsEditable());
+
+    fixture.document->SetReadOnly(true);
+    CHECK(!source.CanEdit());
+    CHECK(!speed.IsEditable());
+    CHECK(Describe(source, speedKey).readOnly);
+    CHECK(speed.Set(Int32Value(fixture.allocator, 5)).Error() == ErrorCode::PermissionDenied);
+    CHECK(speed.BeginDrag().Error() == ErrorCode::PermissionDenied);
+    CHECK(fixture.History().UndoCount() == 0);
+    CHECK(Speed(fixture, probe) != 5);
+
+    fixture.document->SetReadOnly(false);
+    CHECK(source.CanEdit());
+    CHECK(speed.IsEditable());
+    auto written = speed.Set(Int32Value(fixture.allocator, 5));
+    REQUIRE(written.IsOk());
+    CHECK(written.Value().IsSuccess());
+    CHECK(Speed(fixture, probe) == 5);
+}
+
 } // namespace inspector_write_tests_file
 
 #endif

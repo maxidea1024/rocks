@@ -539,6 +539,11 @@ Result<void> StaticMeshComponent::SetStaticMesh(const SoftObjectRef<StaticMesh>&
         return assigned;
     }
 
+    RestartMeshLoad();
+    return Result<void>::Success();
+}
+
+void StaticMeshComponent::RestartMeshLoad() noexcept {
     // 옛 요청을 놓고 사본을 지운 뒤 새 메시를 요청한다(33.3절 3 — 등록된 동안만).
     ReleaseMeshLoad();
     ClearLoadedMeshInfo();
@@ -546,8 +551,6 @@ Result<void> StaticMeshComponent::SetStaticMesh(const SoftObjectRef<StaticMesh>&
     if (IsRegistered()) {
         RequestMeshLoad();
     }
-
-    return Result<void>::Success();
 }
 
 Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,

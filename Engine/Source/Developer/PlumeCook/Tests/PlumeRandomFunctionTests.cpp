@@ -67,15 +67,6 @@ constexpr int32 RandomSecondEmitter = 1;
 // 시스템 스크립트 번역의 이미터 이름이다(이미터 단계도 시스템 스크립트 안에서 번역된다).
 constexpr StringView RandomSystemTranslation = "";
 
-// Integer 함수 기대값이다: Min + int(r × (Max − Min + 1)).
-int32 RandomExpectedInteger(const RandomSeeds& seeds, int32 min, int32 max) noexcept {
-    float lanes[RandomLanes] = {};
-    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 1, lanes);
-    const int32 width = max - min + 1;
-    const float product = lanes[0] * static_cast<float>(width);
-    return min + static_cast<int32>(product);
-}
-
 // 절대값이다(허용 오차 비교).
 float RandomAbs(float value) noexcept {
     return value < 0.0f ? -value : value;

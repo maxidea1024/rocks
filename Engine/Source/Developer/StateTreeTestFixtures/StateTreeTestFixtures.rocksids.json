@@ -262,6 +262,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::TestContextObject::value",
+      "id": "cf46e87da77147678e37947e3958ee1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestContextValue::value",
+      "id": "936702ef925f40b4ae69a40a7aa2444e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestDerivedContextValue::extra",
+      "id": "290d78987fa443f9b836e96fea03cb8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::TestEvaluator::failCreate",
       "id": "e5fbad8c12044dfb8a5d642a5f4a3c31",
       "aliases": [],
@@ -306,6 +327,20 @@
       "kind": "field",
       "name": "rocks::state_tree_fixture::TestEvaluatorNoInstance::wrongKind",
       "id": "4609fdf7bac54d8e974c52d826c43d1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestInterfaceObject::value",
+      "id": "89fc43c58107452c81f7ab8b38269348",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestOtherValue::other",
+      "id": "e2583ee18f59457baf42c9e6133f5974",
       "aliases": [],
       "retired": false
     },
@@ -402,6 +437,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::state_tree_fixture::ITestContextInterface",
+      "id": "05e77ec3c3b24de4bb1f1e75e54218eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::state_tree_fixture::ProbeAllocatingInstanceData",
       "id": "3ce9c942c1df434ba0857411ec6ddb1b",
       "aliases": [],
@@ -444,6 +486,41 @@
     },
     {
       "kind": "type",
+      "name": "rocks::state_tree_fixture::TestContextEnum",
+      "id": "7f73cb09f315437d874e6fe77155ff86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestContextObject",
+      "id": "97e5147c2432448c81dddc84a442430e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestContextValue",
+      "id": "58d0abaf21fd44da90c97d4daa88d256",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestDerivedContextObject",
+      "id": "5b05ebd9478e449b81f564d49d4d6491",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestDerivedContextValue",
+      "id": "b1af2c3705b845bfa49741d650cf8e24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::state_tree_fixture::TestEvaluator",
       "id": "f6f8e64186d9467c9abea7008809dd76",
       "aliases": [],
@@ -453,6 +530,41 @@
       "kind": "type",
       "name": "rocks::state_tree_fixture::TestEvaluatorNoInstance",
       "id": "46c44ca777744f05b4fd7d921d970766",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestExternalDataTask",
+      "id": "a36440df32144cf8a191ca7f0a7a60c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestInterfaceObject",
+      "id": "009bd8643691451c91be8194fbf3a427",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestOtherSchema",
+      "id": "2f7c204aaebf4ed584d3b76af99b86bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestOtherValue",
+      "id": "b295f1830be6404f97f37ed46faf08cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestSchema",
+      "id": "ed56311af358407e907a965bec46ab2f",
       "aliases": [],
       "retired": false
     },

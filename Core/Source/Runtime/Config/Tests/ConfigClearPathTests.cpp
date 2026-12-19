@@ -1,4 +1,5 @@
 #include "ConfigTestSupport.h"
+#include <Core/Text/Json.h>
 
 // 층에서 경로 빼기(ConfigContext::ClearPath)와 설정 struct 목록(GetSettingsTypes) 시험이다
 // (Docs/Design/RocksStrata/31-SettingsEditor.ko.md STD132): 그 층 모든 입력에서 필드를 빼 아래 층
@@ -182,6 +183,63 @@ TEST(Config_ProjectDirectoryCopiesOption) {
     ConfigFixture fixture(options);
     project.Clear();
     CHECK(fixture.Context().ProjectDirectory() == "D:/Projects/Probe");
+}
+
+// 층 아래 값(ExportBelowLayer — RocksStrata 31장 세부 3 개정 23)은 주어진 층보다 약한 입력만 합친
+// 값이다. 지금 값(더 강한 층 포함)과 큐에 든 쓰기는 보지 않는다.
+TEST(Config_ExportBelowLayerSkipsTargetAndStronger) {
+    SystemAllocator allocator;
+    ConfigFixture fixture;
+    ConfigContext& context = fixture.Context();
+    REQUIRE(context.AddLayerText(ConfigLayer::Engine, "Render.json5", "Render", "engine",
+                                 R"({"RenderGraph": {"maxPasses": 10}})"));
+    REQUIRE(context.AddLayerText(ConfigLayer::Project, "Render.json5", "Render", "project",
+                                 R"({"RenderGraph": {"maxPasses": 20, "workers": 3}})"));
+    REQUIRE(
+        context.AddAssignment(ConfigLayer::Session, "--set", "Render.RenderGraph.maxPasses", "30"));
+    REQUIRE(context.Sync());
+    CHECK(fixture.Graph().maxPasses == 30);
+
+    const auto exportBelow = [&context, &allocator](ConfigLayer layer, int64& passes,
+                                                    int64& workers) noexcept {
+        String text(allocator);
+        JsonDocument document(allocator);
+        if (!context.ExportBelowLayer(layer, "Render", "RenderGraph", text) ||
+            !document.Parse(text.View()).Succeeded()) {
+            return false;
+        }
+
+        auto foundPasses = document.Root().Find("maxPasses").TryGetInt64();
+        auto foundWorkers = document.Root().Find("workers").TryGetInt64();
+        if (!foundPasses || !foundWorkers) {
+            return false;
+        }
+
+        passes = foundPasses.Value();
+        workers = foundWorkers.Value();
+        return true;
+    };
+    int64 passes = 0;
+    int64 workers = 0;
+    REQUIRE(exportBelow(ConfigLayer::Project, passes, workers));
+    CHECK(passes == 10);
+    CHECK(workers != 3);
+    REQUIRE(exportBelow(ConfigLayer::Session, passes, workers));
+    CHECK(passes == 20 && workers == 3);
+    // 큐에 든 프로젝트 쓰기는 다음 Sync 전까지 보이지 않는다.
+    REQUIRE(context.AddAssignment(ConfigLayer::Project, "set", "Render.RenderGraph.workers", "5"));
+    REQUIRE(exportBelow(ConfigLayer::Session, passes, workers));
+    CHECK(workers == 3);
+    // 지금 값은 그대로다(조회는 값을 바꾸지 않는다).
+    CHECK(fixture.Graph().maxPasses == 30);
+
+    String text(allocator);
+    CHECK(context.ExportBelowLayer(ConfigLayer::Project, "Render", "Missing", text).Error() ==
+          ErrorCode::NotFound);
+    CHECK(context
+              .ExportBelowLayer(static_cast<ConfigLayer>(ConfigLayerCount), "Render", "RenderGraph",
+                                text)
+              .Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace config_clear_path_tests_file

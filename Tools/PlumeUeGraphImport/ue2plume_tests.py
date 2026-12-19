@@ -6,7 +6,9 @@ Builds small UE graphs as uasset_reader export lists (no UE package needed) and 
 static pins (MapGet output through a reroute, Op all-static and partly static), the Select selector type
 (stored, unreadable stored → Selector pin, mismatch), Binding variables without a binding name, and
 NiagaraNodeOutputTag (properties, input pins in order without AddPin, map pins Source·Dest, literal
-defaults, unknown severity). Exit code 1 when a check fails.
+defaults, unknown severity), and Op generic numeric pins fed by an enum (PU4f3c — PUD119: a linked pin stays generic
+numeric even through a reroute, only the enum literal pin is typed), and the reader's Base text history DevNotes
+string (06.12.21 PU4f4a — FortniteMainBranch version 260). Exit code 1 when a check fails.
 """
 
 import base64
@@ -25,6 +27,8 @@ FLOAT = "/Script/Niagara.NiagaraFloat"
 BOOL = "/Script/Niagara.NiagaraBool"
 INT = "/Script/Niagara.NiagaraInt32"
 MAP = "/Script/Niagara.NiagaraParameterMap"
+NUMERIC = "/Script/Niagara.NiagaraNumeric"
+STATE = "/Script/Niagara.ENiagaraExecutionState"
 SOURCE = "NiagaraScriptSource_0"
 SOURCE_OUTER = "Pkg." + SOURCE
 GRAPH_OUTER = SOURCE_OUTER + ".NiagaraGraph_0"
@@ -185,7 +189,9 @@ def test_select_selector():
 
 def test_empty_binding():
     # 빈 binding은 Binding 모드만 적고, 이름 있는 binding은 그대로다.
+    # 이름이 None인 낡은 변수는 버린다.
     document = run([map_input()], [variable("Particles.Mass", "Binding", ""),
+                                   variable("None", "FailIfPreviouslyNotSet", ""),
                                    variable("Particles.RotationalInertia", "Binding", "Particles.Mass")])
     return document["version"]["variables"] == [
         {"name": "Particles.Mass", "type": "float", "defaultMode": "Binding"},
@@ -193,7 +199,87 @@ def test_empty_binding():
          "defaultBinding": "Particles.Mass"}]
 
 
-TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding]
+def enum_compare_graph():
+    get = node("NiagaraNodeParameterMapGet", "Get", [
+        pin("Source", "in", MAP, links=[f"{INPUT}.InputMap"]),
+        pin("None", "in", STATE, "Enum", default="Active", persistent="StateDefault"),
+        pin("None", "in", FLOAT, default="0.0", persistent="AgeDefault"),
+        pin("Emitter.ExecutionState", "out", STATE, "Enum", persistent="State"),
+        pin("Particles.Age", "out", FLOAT, persistent="Age")],
+        {"PinOutputToPinDefaultPersistentId": [["State", "StateDefault"], ["Age", "AgeDefault"]]})
+    reroute = node("NiagaraNodeReroute", REROUTE, [
+        pin("InputPin", "in", STATE, "Enum", links=["Get.Emitter.ExecutionState"]),
+        pin("OutputPin", "out", STATE, "Enum")])
+    state = node("NiagaraNodeOp", "State", [
+        pin("A", "in", NUMERIC, links=[f"{REROUTE}.OutputPin"]),
+        pin("B", "in", STATE, "Enum", default="Active"),
+        pin("Result", "out", BOOL)], {"OpName": "Numeric::CmpNEQ"})
+    age = node("NiagaraNodeOp", "Age", [
+        pin("A", "in", NUMERIC, links=["Get.Particles.Age"]),
+        pin("B", "in", FLOAT, default="1.0"),
+        pin("Result", "out", BOOL)], {"OpName": "Numeric::CmpNEQ"})
+    return [map_input(), get, reroute, state, age]
+
+
+def test_op_enum_numeric_input():
+    # 연결된 일반 수치 핀은 근원이 enum이어도(reroute를 지나도) UE처럼 일반 수치로 두고 근원에 바로 잇는다.
+    # B 리터럴만 저장 타입(enum·float)이다(06.12.20 PUD119).
+    document = run(enum_compare_graph())
+    state_types = find(document, "State")["properties"]["value"]["pinTypes"]
+    age_types = find(document, "Age")["properties"]["value"]["pinTypes"]
+    state_edge = ((node_id("Get"), "Emitter.ExecutionState"), (node_id("State"), "A"))
+    return ([(item["name"], item["type"]) for item in state_types] == [("B", "PlumeExecutionState")]
+            and [(item["name"], item["type"]) for item in age_types] == [("B", "float")]
+            and state_edge in edges(document))
+
+
+def switch_node(expose, parameter):
+    props = {"SwitchTypeData": {"bExposeAsPin": expose}, "NumOptionsPerVariable": 2,
+             "OutputVars": [{"name": "NiagaraParameterMap", "type": type_ref(MAP)}]}
+    if parameter:
+        props["InputParameterName"] = parameter
+    pins = [pin("Selector", "in", BOOL, "StaticType")] if expose else []
+    return node("NiagaraNodeStaticSwitch", "Switch", pins + [pin("NiagaraParameterMap", "out", MAP)], props)
+
+
+def test_static_switch_exposed_selector():
+    # 핀으로 정하는 switch(UE IsSetByPin)는 이름 없이 받고, 이름도 핀도 상수도 없으면 ConvertError다
+    # (06.12.20 PU4f3d — Solve 끌림 오프셋).
+    exposed = find(run([switch_node(True, "")]), "Switch")["properties"]["value"]
+    named = find(run([switch_node(False, "Flag")]), "Switch")["properties"]["value"]
+    return (exposed["exposeAsPin"] and exposed["inputParameter"] == ""
+            and not named["exposeAsPin"] and named["inputParameter"] == "Flag"
+            and raises([switch_node(False, "")], "static switch without a parameter name, a switch constant or a pin"))
+
+
+def fstring_bytes(text):
+    raw = text.encode("latin-1") + b"\0"
+    return struct.pack("<i", len(raw)) + raw
+
+
+def base_text_bytes(dev_notes):
+    # FText: Flags, HistoryType 0(Base), Namespace·Key·SourceString, 그 뒤 DevNotes(버전 260 이상), 끝 표시 정수.
+    data = struct.pack("<Ib", 0, 0) + fstring_bytes("") + fstring_bytes("BE1A5FBE40A5F8EAD1C25084964073AF")
+    data += fstring_bytes("NiagaraFloat")
+    if dev_notes is not None:
+        data += fstring_bytes(dev_notes)
+    return data + struct.pack("<i", -1)
+
+
+def test_text_dev_notes():
+    # Base history FText는 FortniteMainBranch 260 이상에서 DevNotes 문자열이 뒤따른다(06.12.21 PU4f4 — 읽지 않으면
+    # 뒤 pin 필드가 어긋나 SubUV Animation 노드 71개의 pin을 잃었다). 260 미만 꼴은 DevNotes 없이 읽는다.
+    from uasset_reader import Reader
+    with_notes = Reader(base_text_bytes("note"), text_dev_notes=True)
+    text = with_notes.ftext()
+    without_notes = Reader(base_text_bytes(None))
+    old = without_notes.ftext()
+    return (text["text"] == "NiagaraFloat" and text["devNotes"] == "note" and with_notes.i32() == -1
+            and old["text"] == "NiagaraFloat" and "devNotes" not in old and without_notes.i32() == -1)
+
+
+TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
+         test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes]
 
 
 def main():
