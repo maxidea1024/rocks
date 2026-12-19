@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 48. sparse volume texture 설계(2026-12-19, 개정 497)
+## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로)
 
 UE sparse volume texture(SVT)를 들인다. 47.2절(HV 결정)이 "SVT는 별도 설계 장으로 둔다(쿠킹·가져오기는 에셋 빌드 세션 몫을 그 장이 나눈다)"고 정했다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44·47장과 같다). HV의 SVT 소비(HV8)는 47장에 남고, 이 장의 SVT1–SVT6 뒤에 온다.
 
@@ -149,3 +149,43 @@ SVT5가 늦어도 SVT1 빌더로 만든 시험 SVT로 SVT2–SVT4·HV8을 진행
 5. **시험.**
    - Texture: 형식 표·voxel 읽기/쓰기 왕복(형식 13개, 묶음 형식 덮어쓰기)·좌표 묶음·header 식(AABB 올림·맞춤·mip 수·검증 오류)·tile layout·frame 검증(CorruptData 경우별)·등록 형태와 기본값.
    - TextureTools: 48.5절 (a) 전부(dense·provider 같은 결과, mip 0 바이트 같음, fallback page 미할당, mip 평균, 테두리 주소 모드 셋, 같은 tile 합침과 충돌 아님, 압축·풀기 왕복, root·streamable 나눔).
+
+### 48.8 SVT2 세부(개정 498)
+
+UE 대응: StreamingManager.cpp:618–835(추가·root 올리기)·:1680–1825(page table 항목), SparseVolumeTextureTileDataTexture.cpp(용량·해상도), UpdateSparseVolumeTexture.usf, SparseVolumeTexture.cpp:870(packed uniform).
+
+1. **형식 함수를 GraphicsTypes로**(SVT1 정리). 렌더러는 Texture 모듈에 의존하지 않으므로(RenderData의 중립 desc만 받는다) 반사가 없는 형식 지식을 `GraphicsTypes/SparseVolumeTextureFormat.h`로 옮겨 쿠커·빌더·렌더러가 같이 쓴다: 상수, `IsSparseVolumeTextureFormat`·`SparseVolumeVoxelBytes`·`Read/WriteSparseVolumeVoxel`, 좌표 묶기·풀기, tile layout(`SparseVolumeTileLayoutOf(tileDataOffsets, voxelCountsA, firstStreamingTile, tile, bytesA, bytesB)` — span 인자), `SparseVolumeRootTileBytes(tileDataOffsets, firstStreamingTile)`, `SparseVolumeTileCount(tileDataOffsets)`. Texture 헤더는 반사 struct와 그것을 받는 얇은 overload만 남는다. 시험도 GraphicsTypes로 옮긴다.
+2. **RenderData**(`RenderData/RenderSparseVolumeTextureDesc.h`, id는 `RenderIds.h`).
+   - `RenderSparseVolumeTextureId`(slot + generation — 렌더러 전역 표, 장면들이 같이 쓴다. 머티리얼 id와 같은 규칙).
+   - `RenderSparseVolumeTextureFrameDesc`: `pageTableResolution`·`pageTableAabbMin`(IntVec3), `mipCount`, `mips`(Span<const RenderSparseVolumeMipPages{pageOffset, pageCount}>), `pageCoords`·`tileIndices`·`parentIndices`·`tileDataOffsets`(Span<const uint32>), `voxelCountsA`(Span<const uint16>), `firstStreamingTile`, `rootData`(Span<const uint8>), `streamable`(Span<const uint8> — `AllMips`일 때만, 아래).
+   - `RenderSparseVolumeTextureDesc`: `volumeResolution`(IntVec3 — 프레임 AABB 합집합, packed uniform용), `formatA`·`formatB`(PixelFormat), `fallbackA`·`fallbackB`(Vec4 — 양자화 전 값, 렌더러가 양자화한다), `streamingPoolSizeFactor`(float), `residency`(`RootOnly` 기본 — UE와 같다, `AllMips` — 모든 tile을 추가 때 올린다: 시험·에디터 미리보기, SVT3 전까지 유일한 전체 상주 경로), `frames`(Span).
+   - `SceneChangeList`: `sparseVolumeTextureAdds`(머티리얼 추가 앞 — 머티리얼이 같은 packet의 SVT를 가리킬 수 있다)·`sparseVolumeTextureRemoves`(머티리얼 제거 뒤). 값 교체는 없다(UE도 다시 만든다 — 제거 + 추가). span은 packet arena이고 렌더러가 복사한다.
+3. **검사.** 렌더러는 메모리 안전에 필요한 것만 본다(쿠킹 데이터 전체 검증은 다리 층이 Texture `ValidateSparseVolumeTextureFrame`으로 먼저 한다): 형식이 SVT 형식이고 둘 중 하나는 있음, 배열 길이, mip 범위가 연속이고 맨 위 mip page ≤ 1(있으면 page 0·tile 0), page의 tile·부모 index 범위, tileDataOffsets 단조·마지막 offset = root 크기 + streamable 크기, rootData 크기 = root tile 크기, `AllMips`면 streamable 크기 = 마지막 offset − root 크기, page table 축 ≤ 2048, mip 수 1..12. 어긋나면 그 SVT를 만들지 않고 Warning 한 번(id별), binding 조회는 없음이다.
+4. **형식·장치 능력.**
+   - tile 텍스처 형식은 속성 형식과 같고 `BGRA8Unorm`만 `RGBA8Unorm`이다(SPIR-V image 형식에 bgra8이 없다 — 올리기 CS가 풀어 쓰므로 표본 값은 같다).
+   - tile 텍스처는 `Texture3D | Filterable | StorageWrite`, page table(`R32Uint`)은 `Texture3D | StorageWrite`가 필요하다(`device.GetPixelFormatCaps`). 없으면 그 SVT를 만들지 않고 Warning 한 번이다(D8 — 조용한 대체 없음, 소비자는 binding 없음을 fallback 값으로 처리한다 — SVT4).
+   - 올리기 CS 쓰기 형식 퍼뮤테이션 `SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT` 11개(r8·rg8·rgba8·r16f·rg16f·rgba16f·r32f·rg32f·rgba32f·rgb10a2·r11g11b10f — `ROCKS_IMAGE_FORMAT` DXC 철자). GLES는 core image 형식(rgba8·rgba16f·rgba32f·r32f)만 컴파일한다(나머지 형식은 GLES 장치가 StorageWrite를 내지 않는다).
+   - CVar `r.SparseVolumeTexture`(기본 1, 0이면 추가를 받아 두기만 하고 GPU 자원을 만들지 않는다 — binding 없음).
+5. **tile 풀**(Renderer `Renderer/SparseVolumeTextureGpu.h` — CPU 함수는 시험 가능하게 공개).
+   - `SparseVolumeTileCapacity(rootTiles, maxFrameTiles, frameCount, poolSizeFactor)` = max(1, root 수 + ⌈(프레임 ≤ 1이면 1, 아니면 clamp(f, 1, 프레임 수)) × 프레임 최대 tile 수⌉)(UE :707–708). `AllMips`는 1 + 모든 프레임 tile 합이다(null tile + 전부).
+   - `SparseVolumeTileTextureResolution(capacity, maxVoxelBytes)`: UE `GetVolumeResolutionInTiles`(가장 작은 정육면체 → Z·Y·X 순 줄이기)이고, 축 × 18 > 2048이거나 크기 > 2 GiB면 UE `GetLargestPossibleVolumeResolutionInTiles`로 줄이고 Warning이다. `AllMips`가 줄어들면 담을 수 없으므로 그 SVT를 만들지 않는다(Warning). reserved resource(D7)는 SVT3 뒤 선택지다.
+   - slot 번호 = x + y·rx + z·rx·ry, tile 좌표 묶음 8|8|8. slot 0은 null tile이다. SVT2 배치: slot 0 null, 그 뒤 프레임 순 root tile, `AllMips`면 그 뒤 프레임 순·tile 순. SVT3가 LRU 할당자로 바꾸되 이 초기 배치는 유지한다.
+6. **page table**(프레임마다).
+   - `R32Uint` Texture3D, 크기 max(1, pageTableResolution), mip 수 = 프레임 mip 수. 만들 때 모든 mip을 0으로 지운다(`ClearWritableCompute` r32ui 3D).
+   - 항목 = tile slot 좌표(8|8|8) | mip << 24, 0 = null tile(fallback). 빌더가 할당하지 않은 page는 topology에 없으므로 늘 0이다.
+   - `BuildSparseVolumePageTableUpdates(frame, residentTiles, tileSlots, residentPages(in/out), out updates)`(UE :1680–1825 그대로): 새 상주 page = (부모 없음 또는 부모 상주) 그리고 tile 상주. 갱신 대상 = 상주가 바뀐 page + 그 자손 중 상주 아닌 page. 항목: 상주면 자기 slot | 자기 mip << 24, 아니면 가장 가까운 상주 조상 slot | 그 조상 mip << 24. 결과는 mip별 (page table 좌표 11|11|10, 항목) 목록이다(위 mip부터).
+7. **올리기 묶음**(`SparseVolumeTileUploadBatch` — CPU 묶기, 시험 가능).
+   - tile마다 대상 slot 좌표(8|8|8). 속성마다 occupancy word(tile당 183, 묶음 끝에 0 word 하나 — CS가 마지막 64 voxel에서 word 183을 읽는다, UE는 다음 tile·버퍼 밖을 읽는다), tile 데이터 시작 voxel index, voxel 바이트(속성 형식 그대로 이어 붙이고 끝을 4 byte로 채움).
+   - null tile은 occupancy 0·voxel 0개 tile로 첫 묶음 맨 앞에 넣는다(UE와 같다).
+   - 버퍼는 모두 raw(ByteAddressBuffer)다. UE는 voxel을 typed buffer(`Buffer<float4>`)로 읽지만 GLES·Vulkan의 texel buffer 형식이 RGB10A2·RG11B10·BGRA8 등을 보장하지 않으므로 CS가 속성 형식 번호로 바이트를 푼다(1·2 byte voxel은 담은 word를 읽어 자른다). 푼 값은 `ReadSparseVolumeVoxel`과 같다.
+8. **CS**(`Engine/Shaders/Private/SparseVolumeTexture/UpdateSparseVolumeTexture.rsf`, 엔진 CS).
+   - `SparseVolumeTextureUploadTilesCompute`(64 thread, group당 tile 하나, group 수 = min(tile 수, 65535)이고 넘으면 group이 tile을 건너 돈다): UE `CopyToTileDataTexture`와 같은 occupancy prefix sum. 속성마다 dispatch 하나(UE는 A·B 마스크 퍼뮤테이션으로 한 번 — 형식 퍼뮤테이션 곱을 피한다). 빈 voxel은 **양자화한 fallback**을 쓴다(정정 — UE는 양자화 전 값을 unorm 텍스처에 써서 하드웨어 반올림이 CPU `Load`의 버림과 다르다).
+   - `SparseVolumeTexturePageTableUpdateCompute`(64 thread): (좌표, 항목) 목록을 page table mip 하나의 RWTexture3D<uint>에 쓴다(mip마다 dispatch 하나).
+9. **표와 실행.**
+   - `RenderSparseVolumeTextureTable`(렌더러 전역, `RendererGpu`가 가진다): 추가는 검사·자원 계획(용량·해상도·root 배치·page table 갱신)을 CPU에서 하고 GPU 일을 대기열에 둔다. 다음 장면 그래프 맨 앞(view pass 앞)의 SVT 갱신 pass가 page table 지우기 → tile 올리기 → page table 갱신 순으로 기록한다(UE BeginAsyncUpdate 자리, 1차는 graphics queue).
+   - 제거는 텍스처를 GPU 완료 뒤 Retire한다(다른 장치 자원과 같은 지연 해제).
+   - binding 조회 `FindSparseVolumeTextureBinding(id, frameIndex)` → `{pageTable, tileA, tileB(TextureHandle — 없는 속성은 내장 검정 3D 텍스처), packed0, packed1(UintVec4)}`. packed 값은 UE `GetPackedUniforms`(page 해상도 = volumeResolution ÷ 16의 float bit·page table offset 11|11|10, tile texel 크기 float bit·프레임 index(16)|(mip 수 − 1)(16))다. 첫 GPU 갱신이 기록되기 전·프레임 범위 밖·만들지 않은 SVT는 없음이다.
+10. **시험.**
+    - GraphicsTypes: 옮긴 형식 시험(SVT1 것)과 span layout.
+    - Renderer 단위: 용량 식(정적·애니메이션·f clamp·최소 1·AllMips), tile 텍스처 해상도(UE 예·줄이기 순서·2 GiB·2048 한도), slot 좌표, page table 갱신(RootOnly — 모든 page가 root를 가리키고 mip bit가 root mip, AllMips — 자기 slot, tile 하나를 내렸다 올림 — 바뀐 page와 자손만 갱신), 올리기 묶음(null tile 맨 앞·offset·끝 0 word·4 byte 채움), packed 값, 검사 실패 경우별, 장치 능력 없음 Warning.
+    - Sandbox GPU(묶음 끝): 빌더로 만든 SVT 둘(RootOnly·AllMips, 형식 R16Float + RGBA8Unorm, BGRA8·RGB10A2 하나씩)을 추가하고 page table mip 전부와 tile 텍스처를 readback해 CPU 기대값(`DecompressSparseVolumeTextureTile`·`BuildSparseVolumePageTableUpdates`)과 바이트 비교한다. GPU 표본 대조(48.5 (c))는 SVT4 include가 생긴 뒤다.
