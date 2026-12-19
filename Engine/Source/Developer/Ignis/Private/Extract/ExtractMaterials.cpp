@@ -248,7 +248,7 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
     if (auto prepared = pass.prepared.Prepare(pass.gather, pass.catalog, representative.Value());
         !prepared) {
         return IsHardFailure(prepared.Error())
-                   ? prepared
+                   ? Result<void>::Failure(prepared.Error())
                    : TranslationFailed(state, record, MaterialUnavailable);
     }
 
@@ -259,8 +259,11 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
 
     auto key = pass.prepared.TranslationKey(pass.registry, pass.access, pass.catalog, nullptr,
                                             pass.target, Guid{});
+    // 번역 키는 의존 내용 키를 읽는다. 에셋 문제로 실패하면 의존 누락이다(14.9.1절 개정 31 —
+    // 오류는 모두 모으고 다음 조합으로 간다).
     if (!key) {
-        return Result<void>::Failure(key.Error());
+        return IsHardFailure(key.Error()) ? Result<void>::Failure(key.Error())
+                                          : TranslationFailed(state, record, DependencyMissing);
     }
 
     record.variantHash = key.Value();

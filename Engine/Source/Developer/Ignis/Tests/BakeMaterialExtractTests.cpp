@@ -10,6 +10,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialSchema/MaterialContextValue.h>
+#include <RenderData/MaterialEnums.h>
 #include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.generated.h>
 #include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.h>
 #include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
@@ -95,12 +96,13 @@ Result<void> MakeTexCoordMaterial(Fixture& fixture, AssetId id, StringView path,
         });
 }
 
-// 상수 노멀(0, 0, 1)을 쓰는 world 노멀 머티리얼이다(tangentSpaceNormal 거짓, blendMode).
-Result<void> MakeWorldNormalMaterial(Fixture& fixture, AssetId id, StringView path,
-                                     material::BlendMode blendMode) noexcept {
+// 상수 노멀(0, 0, 1)을 쓰는 머티리얼이다(tangentSpace면 tangent 공간 노멀 map, 아니면 world 노멀 —
+// blendMode).
+Result<void> MakeNormalMaterial(Fixture& fixture, AssetId id, StringView path, BlendMode blendMode,
+                                bool tangentSpace) noexcept {
     return MakeTestMaterial(
         fixture.set, id, path, [&](TestMaterialGraph& graph, Material& value) noexcept {
-            value.traits.tangentSpaceNormal = false;
+            value.traits.tangentSpaceNormal = tangentSpace;
             value.traits.blendMode = blendMode;
             material::Constant3Properties normal;
             normal.constant = LinearColor(0.0f, 0.0f, 1.0f, 1.0f);
@@ -440,18 +442,23 @@ TEST(BakeMaterialExtract_SpaceDecision) {
     REQUIRE(MakeTexCoordMaterial(fixture, uv1, "/Game/Ignis/M_Uv1", 1));
     const AssetId opaqueNormal = TestMaterialId(36);
     const AssetId translucentNormal = TestMaterialId(37);
-    REQUIRE(MakeWorldNormalMaterial(fixture, opaqueNormal, "/Game/Ignis/M_WorldNormal",
-                                    material::BlendMode::Opaque));
-    REQUIRE(MakeWorldNormalMaterial(fixture, translucentNormal,
-                                    "/Game/Ignis/M_WorldNormalTranslucent",
-                                    material::BlendMode::Translucent));
+    const AssetId tangentNormal = TestMaterialId(38);
+    REQUIRE(MakeNormalMaterial(fixture, opaqueNormal, "/Game/Ignis/M_WorldNormal",
+                               BlendMode::Opaque, false));
+    REQUIRE(MakeNormalMaterial(fixture, translucentNormal, "/Game/Ignis/M_WorldNormalTranslucent",
+                               BlendMode::Translucent, false));
+    // tangent 노멀 map은 번역이 캔버스 기저로 정규화만 해 재질 공간이다(14.9.1절 "표면 기저" —
+    // 개정 31 리뷰 회귀).
+    REQUIRE(MakeNormalMaterial(fixture, tangentNormal, "/Game/Ignis/M_TangentNormal",
+                               BlendMode::Opaque, true));
     const struct {
         AssetId id;
         BakeMaterialSpace space;
     } decided[] = {{uv0, BakeMaterialSpace::Material},
                    {uv1, BakeMaterialSpace::Instance},
                    {opaqueNormal, BakeMaterialSpace::Instance},
-                   {translucentNormal, BakeMaterialSpace::Material}};
+                   {translucentNormal, BakeMaterialSpace::Material},
+                   {tangentNormal, BakeMaterialSpace::Material}};
     for (const auto& item : decided) {
         BakeExtractResult result;
         REQUIRE(ExtractWith(fixture, item.id, result));
@@ -459,6 +466,7 @@ TEST(BakeMaterialExtract_SpaceDecision) {
         const BakeMaterialCombo* combo = FindCombo(result, item.id);
         REQUIRE(combo != nullptr);
         CHECK(combo->space == item.space);
+        CHECK(CountCode(result, IgnisDiagnosticCode::MaterialApproximated) == 0);
     }
 }
 

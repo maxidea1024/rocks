@@ -19,7 +19,7 @@
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRefs.h>
 
-// 쿠킹 밖에서 머티리얼을 번역하는 입력 조립이다(Docs/Design/MaterialSystem 12.10절 끝 개정 145,
+// 쿠킹 밖에서 머티리얼을 번역하는 입력 조립이다(Docs/Design/MaterialSystem 12.10절 끝 개정 148,
 // Docs/Design/Ignis 14.9.1절). 대표 에셋(Material 또는 MaterialInstance)에서 루트 Material·static
 // 변형 유효 입력을 풀고, 루트를 읽기 borrow로 쥔 채 쿠킹과 같은 함수로 번역 입력을 모은다(그래프
 // 참조 닫힘·참조 동기화 대조·변형 static 값 거르기). 대상(형식 사실·품질·lightBake)은 부르는 쪽이

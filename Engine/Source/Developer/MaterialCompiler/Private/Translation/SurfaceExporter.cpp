@@ -318,8 +318,9 @@ IrValueId SurfaceExporter::FieldDefault(SurfaceField field) noexcept {
         return m.UInt(ExportModel(ShadingModel::DefaultLit));
     case SurfaceField::Normal:
     case SurfaceField::Tangent: {
-        auto vertex =
-            context_.ContextValue(field == SurfaceField::Normal ? "VertexNormal" : "VertexTangent");
+        auto vertex = context_.SurfaceVertexBasis(field == SurfaceField::Normal
+                                                      ? SurfaceBasisVector::Normal
+                                                      : SurfaceBasisVector::Tangent);
         return vertex ? vertex.Value() : NoIrValue;
     }
     case SurfaceField::SubsurfaceProfile:
@@ -714,7 +715,7 @@ Result<void> SurfaceExporter::LegacyModelSlab(const SurfaceRecord& record, Shadi
 IrValueId SurfaceExporter::SlabNoV(const SurfaceSlab& slab) noexcept {
     if (camera_ == NoIrValue) {
         // 실패는 math_의 첫 실패로 남긴다(Status가 돌려준다).
-        camera_ = math_.Track(context_.ContextValue("CameraVector"));
+        camera_ = math_.Track(context_.SurfaceViewVector());
     }
 
     return math_.Saturate(math_.Dot(slab[SlabValue::Normal], camera_));
@@ -998,8 +999,9 @@ Result<void> SurfaceExporter::ExportSlab(const SurfaceSlab& input, const Guid& o
     SurfaceMath& m = math_;
     SurfaceSlab slab = input;
     // F90 굽기의 NoV는 정점 노멀 기준이다(UE BPPS SurfaceWorldNormal = TangentToWorld[2]).
-    auto vertexNormal = context_.ContextValue("VertexNormal");
-    auto camera = context_.ContextValue("CameraVector");
+    // lightBake면 둘 다 캔버스 값이다(6.9절 "표면 노멀 입력" 개정 148).
+    auto vertexNormal = context_.SurfaceVertexBasis(SurfaceBasisVector::Normal);
+    auto camera = context_.SurfaceViewVector();
     if (!vertexNormal || !camera) {
         return Result<void>::Failure(!vertexNormal ? vertexNormal.Error() : camera.Error());
     }

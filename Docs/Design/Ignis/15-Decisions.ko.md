@@ -112,6 +112,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 31(2026-12-19): IG4a1 구현 리뷰 반영 — 표면 기저 규칙(`lightBake`면 번역기가 넣는 기저·export NoV는 UE 캔버스 값, world 노멀은 `TransformWorldVectorToTangent` — 14.9.1절), `Normal` 칸은 normal 채널을 쓰는 blend mode에서만·Normal 진입점은 `PixelNormal`이 닿을 때만 훑음, world 노멀 공간 규칙 삭제(일반 규칙으로), 번역 키 실패는 IGN033 detail 2, 피연산자 형 검사는 IG4a2a. 머티리얼 개정 148(IG4a1 접수를 145에서 다시 매김 — 145·146은 머티리얼 세션이 먼저 씀).
 - 개정 30(2026-12-19): IG4a2 세부 — IG4a2를 IG4a2a(DeterministicMath 함수 여덟 `Exp`·`Log`·`Log10`·`Asin`·`Tan`·`Sinh`·`Cosh`·`Tanh`, MaterialSchema `SplitMaterialDouble`, 평가기 뼈대·연산 평가 함수)·IG4a2b(미분·정점 단계·`PixelNormal`·Noise)·IG4a2c(WARP 대조 하네스)로 나눔. 입력 공급 interface `BakeMaterialInputs`, 초월 함수 특수값은 DXC 전개식(IGD48), WARP 대조는 생성 원문 Preview 결과를 8 × 8 픽셀 셰이더로(IGD49), Uniform 값 대조는 IG4a3, Noise LUT 값 시험은 IG4a4. CoreDataFoundations 초안 7.
 - 개정 24(2026-12-19): IG3e를 IG3e1(ISM)·IG3e2(Terrain — RQ-IG9 지형 조합 머티리얼 instance 뒤, 그 전에는 IGN010 detail 2)로 나눔(IGD40). ISM 인스턴스 world(곱 → 행 Gram-Schmidt, UE 렌더와 같다 — RQ-IG10)·LOD 0만·플래그·라이트맵 진단 제외·진단 object 후보·축척 0·custom data, 시험 항목. 4.1절 Terrain 행.
 - 개정 25(2026-12-19): IG3d3 리뷰 반영(IG3d4) — 텍스처를 빌드 값으로 풀기(TextureTools `PrepareTextureBuild`·`BuildTextureLinear`, 추출 인자 `profile`은 호스트 에디터 프로필, IGD41 — 위도·경도 cube·보정·크기 제한이 빠지던 문제, 쿠킹 LOD 편향은 UE 에디터처럼 뺌, 형식 표본 규칙은 인코더 채널 배치 → 범위 → swizzle), 하늘 다시 표본을 UE scratch cube 규칙으로(첫 mip bilinear·이음매 없는 면 경계·하반구 섞기·a = 1·FP16, 32F는 배율 되돌림 — 상자 축소 지움), IES는 `TextureLightProfile`만·`iesBrightness`(모든 광원 종류, Lights chunk schema 2), 쿠킹 풀기 sRGB → swizzle 순서, 꼬리 mip byte 자르기, 너무 큰 `cubemapResolution`은 IGN030.

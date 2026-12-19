@@ -73,6 +73,18 @@ bool Generate(GraphFixture& fixture, const MaterialTraitsDesc& traits, MaterialT
            source.succeeded;
 }
 
+// 모듈에 name 문맥 값(현재 변형)이 있는가.
+bool HasExtern(const MaterialTranslation& out, StringView name) noexcept {
+    for (const IrValue& value : out.module.Values()) {
+        if (value.op == IrOp::Extern && value.immediate[0] == ContextIndex(name) &&
+            value.immediate[1] == static_cast<uint64>(IrExternVariant::Current)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Guid AddPreset(GraphFixture& fixture, ShadingModelPreset model) noexcept {
     SurfaceFromShadingModelProperties properties;
     properties.shadingModelOverride = model;
@@ -421,6 +433,84 @@ TEST(MaterialSurface_RepresentativeNormal) {
     REQUIRE(decalNormal != nullptr);
     CHECK(ValueOf(decalOut, decalNormal->value).immediate[0] ==
           ContextIndex("TransformTangentNormalToWorld"));
+}
+
+// 조명 굽기 대상의 표면 기저는 UE 내보내기 캔버스 값이다(6.9절 "표면 노멀 입력" 개정 148 —
+// Docs/Design/Ignis 14.9.1절 "표면 기저"). 노멀 미연결은 상수 (0, 0, 1), tangent 노멀은 정규화만,
+// world 노멀은 정규화 뒤 TransformWorldVectorToTangent, slab export NoV는 문맥 값을 읽지 않는다.
+// 사용자 VertexNormal 노드는 그대로 문맥 값이다.
+TEST(MaterialSurface_LightBakeCanvasBasis) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTranslationTarget bake;
+    bake.lightBake = true;
+    const float up[] = {0.0f, 0.0f, 1.0f};
+    {
+        GraphFixture fixture(env);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, bake));
+        REQUIRE(out.succeeded);
+        CHECK(IsFloatResult(out, "Normal", Span<const float>(up)));
+        CHECK(!HasExtern(out, "VertexNormal"));
+        CHECK(!HasExtern(out, "VertexTangent"));
+        CHECK((out.consultedTarget & ToMask(MaterialTargetField::LightBake)) != 0);
+    }
+
+    GraphFixture fixture(env);
+    const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+    fixture.Connect(AddVarying(fixture, 0.5f), "Result", preset, "Normal");
+    fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+    {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, bake));
+        REQUIRE(out.succeeded);
+        const IrResult* normal = FindEntry(out, IrEntry::Normal, "Normal");
+        REQUIRE(normal != nullptr);
+        CHECK(ValueOf(out, normal->value).op == IrOp::Normalize);
+        CHECK(!HasExtern(out, "TransformTangentNormalToWorld"));
+    }
+
+    {
+        MaterialTraitsDesc worldSpace = Traits();
+        worldSpace.tangentSpaceNormal = false;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, worldSpace, out, bake));
+        REQUIRE(out.succeeded);
+        const IrResult* normal = FindEntry(out, IrEntry::Surface, "Normal");
+        REQUIRE(normal != nullptr);
+        const IrValue& tangent = ValueOf(out, normal->value);
+        CHECK(tangent.op == IrOp::Extern);
+        CHECK(tangent.immediate[0] == ContextIndex("TransformWorldVectorToTangent"));
+        REQUIRE(tangent.operandCount == 1);
+        CHECK(ValueOf(out, tangent.operands[0]).op == IrOp::Normalize);
+    }
+
+    {
+        GraphFixture slabFixture(env);
+        const Guid slab = slabFixture.Add("Material.SurfaceSlab");
+        slabFixture.Connect(slab, "Result", OutputNodeId, "Surface");
+        MaterialTranslation baked(env.allocator);
+        REQUIRE(Translate(slabFixture, Traits(), baked, bake));
+        REQUIRE(baked.succeeded);
+        CHECK(!HasExtern(baked, "VertexNormal"));
+        CHECK(!HasExtern(baked, "CameraVector"));
+        MaterialTranslation realtime(env.allocator);
+        REQUIRE(Translate(slabFixture, Traits(), realtime));
+        REQUIRE(realtime.succeeded);
+        CHECK(HasExtern(realtime, "VertexNormal"));
+        CHECK(HasExtern(realtime, "CameraVector"));
+    }
+
+    {
+        // 사용자 노드는 바꾸지 않는다(인스턴스 공간에서 정확 — Ignis IGD19).
+        GraphFixture userFixture(env);
+        const Guid vertex = userFixture.Add("Material.VertexNormal");
+        userFixture.Connect(vertex, "Result", OutputNodeId, "BaseColor");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(userFixture, Traits(), out, bake));
+        REQUIRE(out.succeeded);
+        CHECK(HasExtern(out, "VertexNormal"));
+    }
 }
 
 // 대표 노멀 경로에 PixelNormal이 닿으면 UE 문구의 순환 오류다. 다른 칸에서 읽는 것은 된다.

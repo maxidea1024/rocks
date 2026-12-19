@@ -25,6 +25,7 @@
 #include "AggregateLayout.h"
 #include "FunctionOverrideHit.h"
 #include "AttributeEntry.h"
+#include "SurfaceBasisVector.h"
 #include "SurfaceRecord.h"
 
 // lowering 함수 하나가 보는 노드 문맥이다(Docs/Design/MaterialSystem 6.8절). 입력 값 요청(연결 →
@@ -96,6 +97,24 @@ public:
 
     // 번역 대상이다. field를 읽은 항목으로 기록한다(6.9절 MS2b3 — 쿠킹 번역 키).
     const MaterialTranslationTarget& Target(MaterialTargetField field) noexcept;
+
+    // 번역기가 스스로 넣는 표면 기저 값이다(표면 Normal·Tangent 칸 기본값, slab·고전 표면 기저
+    // 입력의 기본값, 표면 export 기본 칸 — 6.9절 "표면 노멀 입력" 개정 148). 대상 lightBake면 UE
+    // 내보내기 캔버스 기저(정점 노멀 (0, 0, 1)·정점 tangent (1, 0, 0) — Docs/Design/Ignis 14.9.1절
+    // "표면 기저")이고, 아니면 문맥 값 VertexNormal·VertexTangent다. 사용자 노드는 이 함수를 쓰지
+    // 않는다(문맥 값 그대로).
+    Result<IrValueId> SurfaceVertexBasis(SurfaceBasisVector which) noexcept;
+
+    // 연결된 표면 기저 입력(Float3)을 표면 기저 값으로 바꾼다. tangent 공간(TangentSpaceNormal)이면
+    // TransformTangentNormalToWorld(정규화 포함), world 공간이면 정규화다(UE
+    // TransformNormalFromRequestedBasisToWorld). 대상 lightBake면 결과가 늘 접선 공간이다: tangent
+    // 공간은 정규화만(캔버스 기저는 단위 행렬), world 공간은 정규화 뒤
+    // TransformWorldVectorToTangent. vector가 NoIrValue면 그대로 돌려준다.
+    Result<IrValueId> SurfaceBasisFromInput(IrValueId vector) noexcept;
+
+    // 표면 export가 NoV에 쓰는 시점 방향이다. 대상 lightBake면 상수 (0, 0, 1)(UE
+    // FLightmassMaterialCompiler::CameraVector — 캔버스 값), 아니면 문맥 값 CameraVector다.
+    Result<IrValueId> SurfaceViewVector() noexcept;
 
     // 번역 입력의 static 파라미터 값이다(6.10절 MS2c2, 12.10절 MS7a0 — id·종류가 같고, 레이어 안
     // 노드는 그 레이어 scope 값에만, 밖·공유 노드는 Global 값에만 맞는다). 없으면 null이다(노드

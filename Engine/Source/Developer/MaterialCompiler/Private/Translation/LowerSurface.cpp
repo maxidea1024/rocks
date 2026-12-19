@@ -148,15 +148,16 @@ Result<void> MarkConnectedPins(LoweringContext& context, Span<const ConnectedPin
 }
 
 // 노멀·tangent 입력이다(UE CompileWithDefaultNormalWS·TangentWS). 연결이 없으면 정점 기저
-// 값(world), 연결되면 tangent 공간 노멀이면 world로 바꿔 정규화한다.
-Result<IrValueId> BasisOr(LoweringContext& context, StringView key, StringView vertex) noexcept {
+// 값(world — lightBake면 캔버스 기저), 연결되면 tangent 공간 노멀이면 world로 바꿔 정규화한다.
+Result<IrValueId> BasisOr(LoweringContext& context, StringView key,
+                          SurfaceBasisVector vertex) noexcept {
     auto connected = context.IsConnected(key);
     if (!connected) {
         return Result<IrValueId>::Failure(connected.Error());
     }
 
     if (!connected.Value()) {
-        return context.ContextValue(vertex);
+        return context.SurfaceVertexBasis(vertex);
     }
 
     auto input = context.Input(key);
@@ -170,13 +171,9 @@ Result<IrValueId> BasisOr(LoweringContext& context, StringView key, StringView v
     }
 
     // tangent 공간이면 UE TransformTangentNormalToWorld(정규화 포함), 아니면 정규화다(UE
-    // TransformNormalFromRequestedBasisToWorld — HT:11521–11531).
-    if (context.TangentSpaceNormal()) {
-        const IrValueId arguments[] = {vector.Value()};
-        return context.ContextValue("TransformTangentNormalToWorld", arguments);
-    }
-
-    return context.Unary(IrOp::Normalize, vector.Value(), NumberRule::FloatOnly);
+    // TransformNormalFromRequestedBasisToWorld — HT:11521–11531). lightBake면 접선 공간
+    // 값이다(6.9절 "표면 노멀 입력" 개정 148).
+    return context.SurfaceBasisFromInput(vector.Value());
 }
 
 // static shading model 하나인 고전 preset의 흐르는 종류다(UE MES:632–773).
@@ -472,7 +469,7 @@ Result<IrValueId> ClassicFloat(ClassicSource& source, StringView key, uint8 widt
 // 노멀·tangent 입력이다(BasisOr와 같다 — 있으면 tangent 공간이면 world로 바꿔 정규화, 없으면 정점
 // 기저). allowed가 거짓이면 없음으로 본다(속성 Tangent는 Anisotropy 칸이 있을 때만 — UE
 // :3993–4003).
-Result<IrValueId> ClassicBasis(ClassicSource& source, StringView key, StringView vertex,
+Result<IrValueId> ClassicBasis(ClassicSource& source, StringView key, SurfaceBasisVector vertex,
                                bool allowed) noexcept {
     LoweringContext& context = *source.context;
     bool present = false;
@@ -482,7 +479,7 @@ Result<IrValueId> ClassicBasis(ClassicSource& source, StringView key, StringView
     }
 
     if (!present || !allowed) {
-        return context.ContextValue(vertex);
+        return context.SurfaceVertexBasis(vertex);
     }
 
     if (value.Value() == NoIrValue) {
@@ -495,13 +492,9 @@ Result<IrValueId> ClassicBasis(ClassicSource& source, StringView key, StringView
     }
 
     // tangent 공간이면 UE TransformTangentNormalToWorld(정규화 포함), 아니면 정규화다(UE
-    // TransformNormalFromRequestedBasisToWorld — HT:11521–11531).
-    if (context.TangentSpaceNormal()) {
-        const IrValueId arguments[] = {vector.Value()};
-        return context.ContextValue("TransformTangentNormalToWorld", arguments);
-    }
-
-    return context.Unary(IrOp::Normalize, vector.Value(), NumberRule::FloatOnly);
+    // TransformNormalFromRequestedBasisToWorld — HT:11521–11531). lightBake면 접선 공간
+    // 값이다(6.9절 "표면 노멀 입력" 개정 148).
+    return context.SurfaceBasisFromInput(vector.Value());
 }
 
 // 고전 preset 기록을 만든다(SurfaceFromShadingModel·SurfaceFromAttributes·출력 노드 속성 집합 변환
@@ -618,8 +611,8 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
         anisotropic = hasAnisotropy;
     }
 
-    auto normal = ClassicBasis(source, "Normal", "VertexNormal", true);
-    auto tangent = ClassicBasis(source, "Tangent", "VertexTangent", anisotropic);
+    auto normal = ClassicBasis(source, "Normal", SurfaceBasisVector::Normal, true);
+    auto tangent = ClassicBasis(source, "Tangent", SurfaceBasisVector::Tangent, anisotropic);
     if (!normal || !tangent) {
         return Result<bool>::Failure(!normal ? normal.Error() : tangent.Error());
     }
@@ -857,7 +850,7 @@ Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, Str
     }
 
     if (!normalKey.IsEmpty()) {
-        auto normal = BasisOr(context, normalKey, "VertexNormal");
+        auto normal = BasisOr(context, normalKey, SurfaceBasisVector::Normal);
         if (!normal || normal.Value() == NoIrValue) {
             return normal ? Result<void>::Success() : Result<void>::Failure(normal.Error());
         }
@@ -1045,8 +1038,9 @@ Result<bool> ReadSurfaceInputs(LoweringContext& context, Span<const SurfaceInput
 }
 
 // 기저 입력 둘(노멀·tangent)을 읽는다.
-Result<bool> ReadBasis(LoweringContext& context, StringView normalKey, StringView normalDefault,
-                       IrValueId& normal, StringView tangentKey, IrValueId& tangent) noexcept {
+Result<bool> ReadBasis(LoweringContext& context, StringView normalKey,
+                       SurfaceBasisVector normalDefault, IrValueId& normal, StringView tangentKey,
+                       IrValueId& tangent) noexcept {
     auto n = BasisOr(context, normalKey, normalDefault);
     if (!n) {
         return Result<bool>::Failure(n.Error());
@@ -1061,7 +1055,7 @@ Result<bool> ReadBasis(LoweringContext& context, StringView normalKey, StringVie
         return Result<bool>::Success(true);
     }
 
-    auto t = BasisOr(context, tangentKey, "VertexTangent");
+    auto t = BasisOr(context, tangentKey, SurfaceBasisVector::Tangent);
     if (!t) {
         return Result<bool>::Failure(t.Error());
     }
@@ -1188,8 +1182,8 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
         slab[SlabValue::FuzzRoughness] = fuzz.Value();
     }
 
-    auto basis = ReadBasis(context, "Normal", "VertexNormal", slab[SlabValue::Normal], "Tangent",
-                           slab[SlabValue::Tangent]);
+    auto basis = ReadBasis(context, "Normal", SurfaceBasisVector::Normal, slab[SlabValue::Normal],
+                           "Tangent", slab[SlabValue::Tangent]);
     if (!basis || !basis.Value()) {
         return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
     }
@@ -1293,8 +1287,8 @@ Result<void> LowerSurfaceSimpleClearCoat(LoweringContext& context) noexcept {
     }
 
     IrValueId unused = NoIrValue;
-    auto basis =
-        ReadBasis(context, "Normal", "VertexNormal", slab[SlabValue::Normal], StringView(), unused);
+    auto basis = ReadBasis(context, "Normal", SurfaceBasisVector::Normal, slab[SlabValue::Normal],
+                           StringView(), unused);
     if (!basis || !basis.Value()) {
         return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
     }
@@ -1310,7 +1304,7 @@ Result<void> LowerSurfaceSimpleClearCoat(LoweringContext& context) noexcept {
     auto zero3 = context.FloatConstant(Span<const float>(zeros, 3), StringView());
     auto one = context.FloatScalar(1.0f);
     auto zero = context.FloatScalar(0.0f);
-    auto tangent = context.ContextValue("VertexTangent");
+    auto tangent = context.SurfaceVertexBasis(SurfaceBasisVector::Tangent);
     auto simple = context.Builder().BoolConstant(Span<const bool>(&SurfaceTrue, 1));
     if (!one3 || !zero3 || !one || !zero || !tangent || !simple) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -1363,8 +1357,8 @@ Result<void> LowerSurfaceHair(LoweringContext& context) noexcept {
     }
 
     IrValueId unused = NoIrValue;
-    auto basis = ReadBasis(context, "Tangent", "VertexTangent", record.Field(SurfaceField::Normal),
-                           StringView(), unused);
+    auto basis = ReadBasis(context, "Tangent", SurfaceBasisVector::Tangent,
+                           record.Field(SurfaceField::Normal), StringView(), unused);
     if (!basis || !basis.Value()) {
         return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
     }
@@ -1414,7 +1408,7 @@ Result<void> LowerSurfaceEye(LoweringContext& context) noexcept {
     }
 
     IrValueId unused = NoIrValue;
-    auto cornea = ReadBasis(context, "CorneaNormal", "VertexTangent",
+    auto cornea = ReadBasis(context, "CorneaNormal", SurfaceBasisVector::Tangent,
                             record.Field(SurfaceField::Normal), StringView(), unused);
     if (!cornea || !cornea.Value()) {
         return cornea ? Result<void>::Success() : Result<void>::Failure(cornea.Error());
@@ -1489,8 +1483,8 @@ Result<void> LowerSurfaceSingleLayerWater(LoweringContext& context) noexcept {
     }
 
     IrValueId unused = NoIrValue;
-    auto basis = ReadBasis(context, "Normal", "VertexNormal", record.Field(SurfaceField::Normal),
-                           StringView(), unused);
+    auto basis = ReadBasis(context, "Normal", SurfaceBasisVector::Normal,
+                           record.Field(SurfaceField::Normal), StringView(), unused);
     if (!basis || !basis.Value()) {
         return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
     }

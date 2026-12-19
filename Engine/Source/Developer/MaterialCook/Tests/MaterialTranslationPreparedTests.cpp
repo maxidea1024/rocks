@@ -93,7 +93,7 @@ TEST(MaterialCook_TranslationPreparedMaterial) {
     material::MaterialTranslation translation(scene.env.allocator);
     const material::MaterialTranslationInput input =
         value.Input(prepared.catalog, names, nullptr, prepared.target);
-    CHECK(&input.graph == &value.Root()->graph);
+    CHECK(&input.document == &value.Root()->graph);
     REQUIRE(material::TranslateMaterial(scene.env.allocator, input, translation));
     CHECK(translation.succeeded);
 

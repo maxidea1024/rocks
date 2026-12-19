@@ -114,6 +114,18 @@ BakeContextRule FeatureRule(const material::MaterialContextValue& value) noexcep
     return BakeContextRule{BakeMaterialStatus::Contract, false};
 }
 
+// 문맥 값 테이블에서 이름의 번호다. 없으면 uint32 최댓값이다.
+uint32 IndexOf(StringView name) noexcept {
+    const Span<const material::MaterialContextValue> values = material::MaterialContextValues();
+    for (usize index = 0; index < values.Size(); ++index) {
+        if (values[index].name == name) {
+            return static_cast<uint32>(index);
+        }
+    }
+
+    return NumericLimits<uint32>::Max();
+}
+
 } // namespace
 
 } // namespace rocks::bake_material_context
@@ -130,14 +142,11 @@ BakeContextRule ContextRule(uint32 index) noexcept {
 }
 
 uint32 TexCoordContextIndex() noexcept {
-    const Span<const material::MaterialContextValue> values = material::MaterialContextValues();
-    for (usize index = 0; index < values.Size(); ++index) {
-        if (values[index].name == StringView("TexCoord")) {
-            return static_cast<uint32>(index);
-        }
-    }
+    return bake_material_context::IndexOf("TexCoord");
+}
 
-    return NumericLimits<uint32>::Max();
+uint32 PixelNormalContextIndex() noexcept {
+    return bake_material_context::IndexOf("PixelNormal");
 }
 
 } // namespace rocks::bake_material
