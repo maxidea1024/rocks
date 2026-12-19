@@ -11,7 +11,6 @@ namespace rocks::bake_material_evaluator {
 namespace {
 
 using material::IrFrequency;
-using material::IrValue;
 
 constexpr uint8 Unmarked = 0;
 constexpr uint8 Marked = 1;
@@ -21,6 +20,8 @@ constexpr uint8 StageBranchSides = 2;
 constexpr uint32 BranchCondition = 0;
 constexpr uint32 BranchTrue = 1;
 constexpr uint32 BranchFalse = 2;
+// Visit이 처음 쌓는 뿌리 프레임 수다.
+constexpr usize RootFrames = 1;
 
 // 표본점마다 바뀌는 빈도다(칸 64개 — 14.9.2절 "묶음").
 bool VariesPerLane(IrFrequency frequency) noexcept {
@@ -68,9 +69,10 @@ Result<void> BakeMaterialEvaluator::Prepare(const material::IrModule& module,
     }
 
     // 닿음을 피연산자로 퍼뜨린다. 피연산자는 값보다 앞 번호라(IrModule 6.6절) 뒤에서부터 한 번이다.
-    // 쌓기 칸 상한: 값마다 피연산자를 한 번만 쌓으므로(같은 값의 두 칸이 동시에 펼쳐지지 않는다 —
-    // 순환이 없다) 뿌리 수 + 피연산자 수 합이다.
-    usize stackLimit = roots.Size() + 1;
+    // 쌓기 칸 상한: Visit은 뿌리마다 빈 쌓기 칸에서 뿌리 프레임 하나로 시작하고, 값마다 피연산자를
+    // 한 번만 쌓는다(같은 값의 두 칸이 동시에 펼쳐지지 않는다 — 순환이 없다). 그래서 뿌리 프레임
+    // 하나 + 닿은 값의 피연산자 수 합이다.
+    usize stackLimit = evaluator::RootFrames;
     for (usize index = count; index > 0; --index) {
         const material::IrValueId id = static_cast<material::IrValueId>(index - 1);
         if (reached_[id] == evaluator::Unmarked) {

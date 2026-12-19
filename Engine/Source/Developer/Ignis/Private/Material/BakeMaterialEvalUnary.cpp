@@ -11,10 +11,7 @@ namespace {
 
 using bake_material::BakeMaterialEvalContext;
 using bake_material::BakeMaterialSlot;
-using bake_material::EvalBits;
-using bake_material::EvalFloat;
 using material::IrOp;
-using material::IrScalar;
 using material::IrValue;
 
 constexpr uint32 FloatMagnitudeMask = 0x7FFFFFFFu;

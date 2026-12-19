@@ -22,9 +22,12 @@ inline uint32 EvalBits(float value) noexcept {
     return bits;
 }
 
-// 성분(행렬은 원소) 하나의 word 수다(Double은 tile·offset 둘).
+// Double 성분 하나의 word 수다(tile·offset).
+inline constexpr uint32 EvalDoubleWords = 2;
+
+// 성분(행렬은 원소) 하나의 word 수다.
 inline uint32 EvalComponentWidth(material::IrType type) noexcept {
-    return type.scalar == material::IrScalar::Double ? 2 : 1;
+    return type.scalar == material::IrScalar::Double ? EvalDoubleWords : 1;
 }
 
 // 성분(행렬은 원소) 수다.

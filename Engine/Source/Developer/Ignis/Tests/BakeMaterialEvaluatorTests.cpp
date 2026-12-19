@@ -86,8 +86,17 @@ public:
         }
     }
 
-    Result<void> Extern(const IrValue& value, Span<const BakeMaterialSlot>,
+    // 인자 있는 마지막 Extern 호출의 인자 수와 첫 인자 칸 0의 첫 word다.
+    uint32 lastArgumentCount = 0;
+    uint32 lastArgumentWord = 0;
+
+    Result<void> Extern(const IrValue& value, Span<const BakeMaterialSlot> arguments,
                         const BakeMaterialBatch& batch, BakeMaterialSlot out) noexcept override {
+        if (arguments.Size() > 0) {
+            lastArgumentCount = static_cast<uint32>(arguments.Size());
+            lastArgumentWord = arguments[0].Lane(0)[0];
+        }
+
         for (uint32 index = 0; index < count_; ++index) {
             Entry& entry = entries_[index];
             if (entry.context != static_cast<uint32>(value.immediate[0])) {
@@ -848,6 +857,221 @@ TEST(BakeMaterialEvaluator_Deterministic) {
     for (uint32 lane = 0; lane < 5; ++lane) {
         CHECK(f.Word(0, lane) == first[lane]);
     }
+}
+
+// 초월 함수 특수값 행(14.9.2절 특수값 테이블 — (b) 전개식의 IEEE 결과, (c)는 C99 극한).
+TEST(BakeMaterialEvaluator_TranscendentalSpecialRows) {
+    EvalFixture f;
+    const float lanes[] = {Infinity, -Infinity, 0.0f, -1.0f, 2.0f, QuietNaN};
+    uint32 words[BakeMaterialLanes] = {};
+    FillFloats(words, lanes);
+    f.inputs.Set("TwoSidedSign", words, 1, BakeMaterialLanes);
+    const IrValueId x = f.Input("TwoSidedSign", IrFloat(1), IrFrequency::Pixel);
+    const IrOp ops[] = {IrOp::Exponential,  IrOp::Logarithm, IrOp::Logarithm10, IrOp::Logarithm2,
+                        IrOp::Exponential2, IrOp::ASin,      IrOp::ACos,        IrOp::Tanh,
+                        IrOp::Sinh,         IrOp::Cosh,      IrOp::ATan};
+    constexpr usize OpCount = sizeof(ops) / sizeof(ops[0]);
+    IrValueId outputs[OpCount] = {};
+    for (usize index = 0; index < OpCount; ++index) {
+        outputs[index] = f.Unary(ops[index], x);
+    }
+
+    REQUIRE(f.Build(outputs));
+    REQUIRE(f.Run(6, BakeMaterialBatchKind::Vertex).IsOk());
+    // 행: exp, log, log10, log2, exp2, asin, acos, tanh, sinh, cosh, atan. 칸: +Inf, −Inf, 0, −1,
+    // 2, NaN.
+    const float expected[OpCount][6] = {
+        {Infinity, 0.0f, 1.0f, static_cast<float>(deterministic::Exp(-1.0)),
+         static_cast<float>(deterministic::Exp(2.0)), QuietNaN},
+        {Infinity, QuietNaN, -Infinity, QuietNaN, static_cast<float>(deterministic::Log(2.0)),
+         QuietNaN},
+        {Infinity, QuietNaN, -Infinity, QuietNaN, static_cast<float>(deterministic::Log10(2.0)),
+         QuietNaN},
+        {Infinity, QuietNaN, -Infinity, QuietNaN, 1.0f, QuietNaN},
+        {Infinity, 0.0f, 1.0f, 0.5f, 4.0f, QuietNaN},
+        {QuietNaN, QuietNaN, 0.0f, -TestHalfPi, QuietNaN, QuietNaN},
+        {QuietNaN, QuietNaN, TestHalfPi, TestPi, QuietNaN, QuietNaN},
+        {1.0f, -1.0f, 0.0f, static_cast<float>(deterministic::Tanh(-1.0)),
+         static_cast<float>(deterministic::Tanh(2.0)), QuietNaN},
+        {Infinity, -Infinity, 0.0f, static_cast<float>(deterministic::Sinh(-1.0)),
+         static_cast<float>(deterministic::Sinh(2.0)), QuietNaN},
+        {Infinity, Infinity, 1.0f, static_cast<float>(deterministic::Cosh(-1.0)),
+         static_cast<float>(deterministic::Cosh(2.0)), QuietNaN},
+        {TestHalfPi, -TestHalfPi, 0.0f, static_cast<float>(deterministic::Atan(-1.0)),
+         static_cast<float>(deterministic::Atan(2.0)), QuietNaN}};
+    for (usize index = 0; index < OpCount; ++index) {
+        for (uint32 lane = 0; lane < 6; ++lane) {
+            CHECK(Same(f.Value(static_cast<uint32>(index), lane), expected[index][lane]));
+        }
+    }
+}
+
+// Double 나머지 연산(MaterialDouble.rsh): Divide(역수 식), Min·Max, IntegerTile 뒤
+// Ceil·Round·Truncate, Negate, Equals·NotEquals, 벡터 조건 Select(성분마다 두 word), Splat·Append,
+// Double ↔ 정수 변환.
+TEST(BakeMaterialEvaluator_DoubleRemainingOperations) {
+    EvalFixture f;
+    const double positions[2][3] = {{1.0e7 + 0.75, -3.25e6, 0.5},
+                                    {3.0 * 2097152.0 + 0.25, 1.0, -2.0}};
+    uint32 words[2 * 6] = {};
+    for (uint32 lane = 0; lane < 2; ++lane) {
+        for (uint32 component = 0; component < 3; ++component) {
+            const MaterialDoubleParts parts = SplitMaterialDouble(positions[lane][component]);
+            words[lane * 6 + component * 2] = Bits(parts.tile);
+            words[lane * 6 + component * 2 + 1] = Bits(parts.offset);
+        }
+    }
+
+    f.inputs.Set("WorldPosition", words, 6, 2);
+    const IrValueId w = f.Input("WorldPosition", IrDouble(3), IrFrequency::Pixel);
+    const double constants[] = {2.0, -0.5, 3.0};
+    const IrValueId c = f.Take(f.builder.DoubleConstant(constants));
+    const uint8 first[] = {0};
+    const uint8 rest[] = {1, 2};
+    const IrValueId x = f.Swizzle(w, first);
+    const IrValueId integer = f.Take(f.builder.Convert(w, IrScalar::Int));
+    const IrValueId outputs[] = {f.Binary(IrOp::Divide, w, c),
+                                 f.Binary(IrOp::Min, w, c),
+                                 f.Binary(IrOp::Max, w, c),
+                                 f.Unary(IrOp::Ceil, w),
+                                 f.Unary(IrOp::Round, w),
+                                 f.Unary(IrOp::Truncate, w),
+                                 f.Unary(IrOp::Negate, w),
+                                 f.Binary(IrOp::Equals, w, w),
+                                 f.Binary(IrOp::NotEquals, w, c),
+                                 f.Take(f.builder.Select(f.Binary(IrOp::LessThan, w, c), w, c)),
+                                 f.Take(f.builder.Splat(x, 3)),
+                                 f.Take(f.builder.Append(x, f.Swizzle(w, rest))),
+                                 integer,
+                                 f.Take(f.builder.Convert(w, IrScalar::UInt)),
+                                 f.Take(f.builder.Convert(integer, IrScalar::Double))};
+    REQUIRE(f.Build(outputs));
+    REQUIRE(f.Run(2, BakeMaterialBatchKind::Vertex).IsOk());
+
+    for (uint32 lane = 0; lane < 2; ++lane) {
+        for (uint32 component = 0; component < 3; ++component) {
+            const MaterialDoubleParts v = SplitMaterialDouble(positions[lane][component]);
+            const MaterialDoubleParts k = SplitMaterialDouble(constants[component]);
+            const float inverse =
+                (1.0f / (k.offset * (1.0f / TileSize) + k.tile)) * (1.0f / TileSize);
+            const uint32 tileWord = component * 2;
+            const uint32 offsetWord = component * 2 + 1;
+            CHECK(Same(f.Value(0, lane, tileWord), v.tile * inverse));
+            CHECK(Same(f.Value(0, lane, offsetWord), v.offset * inverse));
+            const bool less = positions[lane][component] < constants[component];
+            const MaterialDoubleParts low = less ? v : k;
+            const MaterialDoubleParts high = less ? k : v;
+            CHECK(Same(f.Value(1, lane, tileWord), low.tile) &&
+                  Same(f.Value(1, lane, offsetWord), low.offset));
+            CHECK(Same(f.Value(2, lane, tileWord), high.tile) &&
+                  Same(f.Value(2, lane, offsetWord), high.offset));
+            CHECK(Same(f.Value(6, lane, tileWord), -v.tile) &&
+                  Same(f.Value(6, lane, offsetWord), -v.offset));
+            CHECK(f.Word(7, lane, component) == 1u);
+            CHECK(f.Word(8, lane, component) == 1u);
+            CHECK(Same(f.Value(9, lane, tileWord), low.tile) &&
+                  Same(f.Value(9, lane, offsetWord), low.offset));
+            const MaterialDoubleParts first0 = SplitMaterialDouble(positions[lane][0]);
+            CHECK(Same(f.Value(10, lane, tileWord), first0.tile) &&
+                  Same(f.Value(10, lane, offsetWord), first0.offset));
+            CHECK(Same(f.Value(11, lane, tileWord), v.tile) &&
+                  Same(f.Value(11, lane, offsetWord), v.offset));
+            // Convert → 정수는 (int)MaterialDoubleDemote(x)다(이 값들은 범위 안 — 0 쪽으로 자른다).
+            const float demoted = v.tile * TileSize + v.offset;
+            CHECK(f.Word(12, lane, component) == static_cast<uint32>(static_cast<int32>(demoted)));
+            CHECK(f.Word(13, lane, component) ==
+                  (demoted < 0.0f ? 0u : static_cast<uint32>(demoted)));
+            // 정수 → Double은 MaterialDoublePromote((float)x)다(tile 0).
+            CHECK(Same(f.Value(14, lane, tileWord), 0.0f));
+            CHECK(Same(f.Value(14, lane, offsetWord),
+                       static_cast<float>(static_cast<int32>(demoted))));
+        }
+    }
+
+    // 1e7 + 0.75: tile 5, offset −485759.25 → ceil −485759, round −485759, trunc −485759.
+    CHECK(Same(f.Value(3, 0, 0), 5.0f) && Same(f.Value(3, 0, 1), -485759.0f));
+    CHECK(Same(f.Value(4, 0, 1), -485759.0f));
+    CHECK(Same(f.Value(5, 0, 1), -485759.0f));
+    // 3 × T + 0.25: tile 3, offset 0.25 → ceil 1, round 0, trunc 0.
+    CHECK(Same(f.Value(3, 1, 1), 1.0f));
+    CHECK(Same(f.Value(4, 1, 1), 0.0f));
+    CHECK(Same(f.Value(5, 1, 1), 0.0f));
+}
+
+// Bool 논리, 인자 있는 Extern(인자 칸이 공급에 간다), 벡터 상수 지수 pow, 좁은 조건 Branch.
+TEST(BakeMaterialEvaluator_LogicArgumentsAndNarrowBranch) {
+    EvalFixture f;
+    const float signs[] = {-1.0f, 2.0f, 0.5f, -3.0f};
+    uint32 sign[BakeMaterialLanes] = {};
+    FillFloats(sign, signs);
+    uint32 coordinates[BakeMaterialLanes * 2] = {};
+    for (uint32 lane = 0; lane < BakeMaterialLanes; ++lane) {
+        coordinates[lane * 2] = Bits(0.25f * static_cast<float>(lane));
+        coordinates[lane * 2 + 1] = Bits(-1.0f);
+    }
+
+    const uint32 time[] = {Bits(-1.0f)};
+    uint32 normal[BakeMaterialLanes * 3] = {};
+    for (uint32 lane = 0; lane < BakeMaterialLanes; ++lane) {
+        normal[lane * 3] = Bits(-3.0f);
+        normal[lane * 3 + 1] = Bits(-2.0f);
+        normal[lane * 3 + 2] = Bits(4.0f);
+    }
+
+    f.inputs.Set("TwoSidedSign", sign, 1, BakeMaterialLanes);
+    f.inputs.Set("TexCoord", coordinates, 2, BakeMaterialLanes);
+    f.inputs.Set("Time", time, 1, 1);
+    f.inputs.Set("PixelNormal", normal, 3, BakeMaterialLanes);
+    f.inputs.Set("VertexColor", normal, 4, 1);
+    const IrValueId x = f.Input("TwoSidedSign", IrFloat(1), IrFrequency::Pixel);
+    const IrValueId positive = f.Binary(IrOp::GreaterThan, x, f.Float(0.0f));
+    const IrValueId small = f.Binary(IrOp::LessThan, x, f.Float(1.0f));
+    const uint32 channels[] = {3u};
+    const IrValueId channel = f.Take(f.builder.UIntConstant(channels));
+    const IrValueId channelArgument[] = {channel};
+    const IrValueId uv = f.Take(f.builder.Extern(ContextIndex("TexCoord"), IrExternVariant::Current,
+                                                 IrFloat(2), IrFrequency::Pixel, channelArgument));
+    const IrValueId n = f.Input("PixelNormal", IrFloat(3), IrFrequency::Pixel);
+    const float squares[] = {2.0f, 2.0f, 2.0f};
+    const float mixed[] = {2.0f, 2.0f, 3.0f};
+    const IrValueId t = f.Input("Time", IrFloat(1), IrFrequency::Uniform);
+    const IrValueId color = f.Input("VertexColor", IrFloat(4), IrFrequency::Pixel);
+    const uint8 first[] = {0};
+    const IrValueId outputs[] = {
+        f.Unary(IrOp::Not, positive),
+        f.Binary(IrOp::And, positive, small),
+        f.Binary(IrOp::Or, positive, small),
+        uv,
+        f.Binary(IrOp::Pow, n, f.Take(f.builder.FloatConstant(squares))),
+        f.Binary(IrOp::Pow, n, f.Take(f.builder.FloatConstant(mixed))),
+        f.Take(f.builder.Branch(f.Binary(IrOp::GreaterThan, t, f.Float(0.0f)),
+                                f.Swizzle(color, first), x))};
+    REQUIRE(f.Build(outputs));
+    REQUIRE(f.Run(4, BakeMaterialBatchKind::Vertex).IsOk());
+
+    const uint32 notPositive[] = {1u, 0u, 0u, 1u};
+    const uint32 both[] = {0u, 0u, 1u, 0u};
+    const uint32 either[] = {1u, 1u, 1u, 1u};
+    for (uint32 lane = 0; lane < 4; ++lane) {
+        CHECK(f.Word(0, lane) == notPositive[lane]);
+        CHECK(f.Word(1, lane) == both[lane]);
+        CHECK(f.Word(2, lane) == either[lane]);
+        CHECK(f.Value(3, lane, 0) == 0.25f * static_cast<float>(lane));
+        // 지수가 모든 성분 2.0인 리터럴이면 x × x(음수 밑도 값), 성분이 다르면 전개식(음수 밑 NaN).
+        CHECK(Same(f.Value(4, lane, 0), 9.0f) && Same(f.Value(4, lane, 1), 4.0f) &&
+              Same(f.Value(4, lane, 2), 16.0f));
+        CHECK(Same(f.Value(5, lane, 0), QuietNaN) && Same(f.Value(5, lane, 1), QuietNaN) &&
+              Same(f.Value(5, lane, 2), static_cast<float>(deterministic::Pow(4.0, 3.0))));
+        // Time이 음수라 좁은 조건은 거짓 — x 쪽.
+        CHECK(Same(f.Value(6, lane), signs[lane]));
+    }
+
+    // TexCoord 인자(채널 3)는 평가기가 먼저 계산해 공급에 넘긴다. Branch는 좁은 조건이 거짓이라
+    // 참 쪽(VertexColor)을 계산하지 않는다.
+    CHECK(f.inputs.Calls("TexCoord") == 1u);
+    CHECK(f.inputs.lastArgumentCount == 1u && f.inputs.lastArgumentWord == 3u);
+    CHECK(f.Out(6).wide);
+    CHECK(f.inputs.Calls("VertexColor") == 0u);
 }
 
 // 연산 테이블의 평가 함수 칸: IG4a2a는 85칸을 채운다(빈 칸은 IG4a2b의 11칸과 Custom 셋).

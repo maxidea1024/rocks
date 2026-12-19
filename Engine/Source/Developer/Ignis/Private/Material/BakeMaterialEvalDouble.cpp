@@ -10,11 +10,8 @@ namespace rocks::bake_material_double {
 
 namespace {
 
-using bake_material::BakeMaterialEvalContext;
-using bake_material::BakeMaterialSlot;
-using bake_material::MaterialDoubleParts;
 using material::IrOp;
-using material::IrValue;
+using material::MaterialDoubleParts;
 
 // MaterialDoubleFloor·Ceil·Round·Truncate: IntegerTile 뒤 offset만 내림·올림·반올림·자르기다.
 MaterialDoubleParts Rounded(MaterialDoubleParts value, float (*round)(float) noexcept) noexcept {

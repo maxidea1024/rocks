@@ -11,13 +11,8 @@ namespace rocks::bake_material_binary {
 
 namespace {
 
-using bake_material::BakeMaterialEvalContext;
-using bake_material::BakeMaterialSlot;
-using bake_material::EvalBits;
 using bake_material::EvalFloat;
 using material::IrOp;
-using material::IrScalar;
-using material::IrValue;
 
 constexpr uint32 ShiftMask = 31;
 constexpr uint32 AllBits = 0xFFFFFFFFu;
@@ -199,10 +194,7 @@ Result<void> OpCompare(const BakeMaterialEvalContext& context, const material::I
         });
         return Result<void>::Success();
     case material::IrScalar::Bool:
-        if (op != material::IrOp::Equals && op != material::IrOp::NotEquals) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
+        // Bool은 Equals·NotEquals만 온다(IrBuilder BinaryType).
         EvalMap2(context, value, out, [op](uint32 a, uint32 b) noexcept {
             const bool same = (a != 0) == (b != 0);
             return (op == material::IrOp::Equals) == same ? 1u : 0u;
@@ -357,10 +349,6 @@ Result<void> OpMatrixMultiply(const BakeMaterialEvalContext& context,
     const uint32 rows = leftType.IsMatrix() ? leftType.rows : 1;
     const uint32 inner = leftType.components;
     const uint32 columns = rightType.components;
-    if (inner != rightType.rows) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
     const uint32 lanes = context.Lanes(out);
     for (uint32 lane = 0; lane < lanes; ++lane) {
         const uint32* a = left.Lane(lane);

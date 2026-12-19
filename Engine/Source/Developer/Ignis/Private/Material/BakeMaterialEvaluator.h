@@ -24,8 +24,9 @@ class IrModule;
 // 사용 예:
 //   BakeMaterialEvaluator evaluator(allocator);
 //   const IrValueId roots[] = {baseColor, emissive};
-//   if (auto prepared = evaluator.Prepare(module, roots); !prepared) { ... }   // 평가 작업마다 한
-//   번 for (each batch) {
+//   // 평가 작업마다 한 번 준비한다.
+//   if (auto prepared = evaluator.Prepare(module, roots); !prepared) { ... }
+//   for (each batch) {
 //       if (auto done = evaluator.Evaluate(batch, inputs); !done) {
 //           /* IGN033 detail 3 등 — evaluator.FailedValue()가 그 값 */
 //       }

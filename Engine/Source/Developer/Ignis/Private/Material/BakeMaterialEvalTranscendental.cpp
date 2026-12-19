@@ -11,11 +11,8 @@ namespace rocks::bake_material_transcendental {
 
 namespace {
 
-using bake_material::BakeMaterialEvalContext;
-using bake_material::BakeMaterialSlot;
 using bake_material::EvalAbs;
 using bake_material::EvalLog;
-using bake_material::EvalWiden;
 using material::IrOp;
 using material::IrValue;
 

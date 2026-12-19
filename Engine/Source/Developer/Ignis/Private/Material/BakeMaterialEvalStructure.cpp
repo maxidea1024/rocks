@@ -10,13 +10,9 @@ namespace rocks::bake_material_structure {
 
 namespace {
 
-using bake_material::BakeMaterialEvalContext;
-using bake_material::BakeMaterialSlot;
 using bake_material::EvalBits;
-using bake_material::EvalComponentWidth;
 using bake_material::EvalFloat;
 using material::IrScalar;
-using material::IrValue;
 
 constexpr uint32 SwizzleBitsPerComponent = 2;
 constexpr uint64 SwizzleComponentMask = 3;
@@ -174,16 +170,12 @@ Result<void> OpSplat(const BakeMaterialEvalContext& context, const material::IrV
 Result<void> OpSwizzle(const BakeMaterialEvalContext& context, const material::IrValue& value,
                        BakeMaterialSlot out) noexcept {
     const BakeMaterialSlot& source = context.Operand(value, 0);
-    const uint32 sourceComponents = context.OperandValue(value, 0).type.components;
     const uint32 width = EvalComponentWidth(value.type);
     uint32 picks[material::MaxIrComponents] = {};
     for (uint32 component = 0; component < value.type.components; ++component) {
         picks[component] = static_cast<uint32>(
             (value.immediate[0] >> (component * bake_material_structure::SwizzleBitsPerComponent)) &
             bake_material_structure::SwizzleComponentMask);
-        if (picks[component] >= sourceComponents) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
     }
 
     const uint32 lanes = context.Lanes(out);
@@ -241,7 +233,8 @@ Result<void> OpSelect(const BakeMaterialEvalContext& context, const material::Ir
     const BakeMaterialSlot& whenFalse = context.Operand(value, 2);
     const uint32 conditionComponents = context.OperandValue(value, 0).type.components;
     if (conditionComponents != 1 && value.type.IsMatrix()) {
-        // 행렬은 스칼라 조건만이다(HLSL — 성분 조건은 벡터만).
+        // 행렬은 스칼라 조건만이다(HLSL — 성분 조건은 벡터만). IrBuilder::Select는 성분 수만 비교해
+        // 이 조합을 받으므로(빌더 빈틈 — 머티리얼 세션에 알림) 여기서 계약 위반으로 막는다.
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
