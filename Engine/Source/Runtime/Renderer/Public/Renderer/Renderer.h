@@ -24,6 +24,7 @@
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/HeterogeneousVolumeShadow.h>
+#include <Renderer/HeterogeneousVolumeVoxelGrid.h>
 #include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricCloudShadow.h>
 #include <Renderer/VolumetricFog.h>
@@ -605,6 +606,12 @@ public:
         return heterogeneousVolume_;
     }
 
+    // 이번 장면 렌더의 voxel 격자다(47.5f절 HV7b1 — 격자 그림자 pipeline이 아니면 빈 격자,
+    // BuildHeterogeneousVolumeShadows가 정한다). RendererGpu가 GPU 격자를 만든다.
+    const HeterogeneousVolumeVoxelGrid& GetHeterogeneousVolumeVoxelGrid() const noexcept {
+        return heterogeneousVolumeGrid_;
+    }
+
     Span<const RenderViewResult> Views() const noexcept {
         return Span<const RenderViewResult>(views_.Data(), viewCount_);
     }
@@ -802,6 +809,8 @@ private:
     Array<RenderViewResult> views_;
     usize viewCount_ = 0;
     Array<ViewHistoryEntry> history_;
+    // 장면 렌더마다 다시 정하는 voxel 격자다(47.5f절 HV7b1 — 볼륨 목록 용량 유지).
+    HeterogeneousVolumeVoxelGrid heterogeneousVolumeGrid_;
     uint64 frame_ = 0;
     RenderSceneId lastScene_;
     uint64 meshContractViolations_ = 0;

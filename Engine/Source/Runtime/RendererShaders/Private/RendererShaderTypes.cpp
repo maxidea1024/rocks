@@ -75,6 +75,8 @@ constexpr char HeterogeneousVolumeAvsmSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeAvsm.rsf";
 constexpr char HeterogeneousVolumePreshadedSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumePreshaded.rsf";
+constexpr char HeterogeneousVolumeVoxelGridSource[] =
+    "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGrid.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1381,6 +1383,23 @@ constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeAvsmShadowMapCompute() n
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeAvsmShadowMapComputeDesc =
     MakeHeterogeneousVolumeAvsmShadowMapCompute();
 
+// 격자 래스터 CS(47.5f절 HV7b1 — UE RasterizeBottomLevelOrthoGridCS)다. 거르기·파라미터는 단일
+// 산란 CS와 같다(격자 buffer를 읽고 고친다 — R32Uint typed UAV load·atomics).
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeVoxelGridRasterizeCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        HeterogeneousVolumeVoxelGridRasterizeComputeType, HeterogeneousVolumeSingleScatteringSource,
+        "HeterogeneousVolumeVoxelGridRasterizeCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &HeterogeneousVolumeShouldCompile;
+    desc.parameterLayouts = HeterogeneousVolumeSingleScatteringLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridRasterizeComputeDesc =
+    MakeHeterogeneousVolumeVoxelGridRasterizeCompute();
+
 // 굽기 형식 퍼뮤테이션 이름이다(HeterogeneousVolumeBakeFormat 순서).
 constexpr StringView HeterogeneousVolumeBakeFormatNames[] = {"R16Float", "R11G11B10Float",
                                                              "Rgba16Float"};
@@ -1510,6 +1529,53 @@ constexpr shader::ShaderTypeDesc HeterogeneousVolumeAvsmCompressComputeDesc =
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeBeerToAvsmComputeDesc =
     MakeHeterogeneousVolumeAvsmType(HeterogeneousVolumeBeerToAvsmComputeType,
                                     "HeterogeneousVolumeBeerToAvsmCompute");
+
+// voxel 격자 만들기 엔진 CS(47.5f절 HV7b1)다. 칸 값을 읽고 고친다(typed UAV load·atomics).
+constexpr shader::ShaderParameterLayout HeterogeneousVolumeVoxelGridLayouts[] = {
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridParameters>(),
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakeHeterogeneousVolumeVoxelGridType(const shader::ShaderTypeName& type,
+                                     const char* entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, HeterogeneousVolumeVoxelGridSource, entry,
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
+    desc.parameterLayouts = HeterogeneousVolumeVoxelGridLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridVoxelSizeComputeDesc =
+    MakeHeterogeneousVolumeVoxelGridType(HeterogeneousVolumeVoxelGridVoxelSizeComputeType,
+                                         "HeterogeneousVolumeVoxelGridVoxelSizeCompute");
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridAllocateComputeDesc =
+    MakeHeterogeneousVolumeVoxelGridType(HeterogeneousVolumeVoxelGridAllocateComputeType,
+                                         "HeterogeneousVolumeVoxelGridAllocateCompute");
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridRasterTilesComputeDesc =
+    MakeHeterogeneousVolumeVoxelGridType(HeterogeneousVolumeVoxelGridRasterTilesComputeType,
+                                         "HeterogeneousVolumeVoxelGridRasterTilesCompute");
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridIndirectArgsComputeDesc =
+    MakeHeterogeneousVolumeVoxelGridType(HeterogeneousVolumeVoxelGridIndirectArgsComputeType,
+                                         "HeterogeneousVolumeVoxelGridIndirectArgsCompute");
+
+// 격자 광원·카메라 맵 엔진 CS(47.5f절 HV7b1)다. list 노드를 읽고 고친다(typed UAV load).
+constexpr shader::ShaderParameterLayout HeterogeneousVolumeVoxelGridShadowLayouts[] = {
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridShadowParameters>(),
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridShadowConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeVoxelGridShadowMapCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        HeterogeneousVolumeVoxelGridShadowMapComputeType, HeterogeneousVolumeVoxelGridSource,
+        "HeterogeneousVolumeVoxelGridShadowMapCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
+    desc.parameterLayouts = HeterogeneousVolumeVoxelGridShadowLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridShadowMapComputeDesc =
+    MakeHeterogeneousVolumeVoxelGridShadowMapCompute();
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -2105,6 +2171,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &HeterogeneousVolumeShadowMapComputeDesc,
     &HeterogeneousVolumeAvsmShadowMapComputeDesc,
     &HeterogeneousVolumeBakeMaterialComputeDesc,
+    &HeterogeneousVolumeVoxelGridRasterizeComputeDesc,
     &HeterogeneousVolumePreshadedLightingCacheComputeDesc,
     &HeterogeneousVolumePreshadedSingleScatteringComputeDesc,
     &HeterogeneousVolumeComposePixelDesc,
@@ -2114,6 +2181,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &HeterogeneousVolumeAvsmCombineComputeDesc,
     &HeterogeneousVolumeAvsmCompressComputeDesc,
     &HeterogeneousVolumeBeerToAvsmComputeDesc,
+    &HeterogeneousVolumeVoxelGridVoxelSizeComputeDesc,
+    &HeterogeneousVolumeVoxelGridAllocateComputeDesc,
+    &HeterogeneousVolumeVoxelGridRasterTilesComputeDesc,
+    &HeterogeneousVolumeVoxelGridIndirectArgsComputeDesc,
+    &HeterogeneousVolumeVoxelGridShadowMapComputeDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,

@@ -26,6 +26,7 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
+#include "RendererHeterogeneousVolumeShared.h"
 #include "RendererMaterialDraw.h"
 
 // 이종 볼륨 pass다(Docs/Design/Renderer 47.5b절 HV2 — UE
@@ -70,6 +71,8 @@ constexpr graphics::PixelFormat HeterogeneousVolumeRadianceFormat =
 // holdout 타깃 형식이다(47.5d절 HV5 — UE PF_R8, 결정: storage 읽기·쓰기가 장치마다 되는 R32Float).
 constexpr graphics::PixelFormat HeterogeneousVolumeHoldoutFormat = graphics::PixelFormat::R32Float;
 
+} // namespace
+
 // 단일 산란 CS의 파이프라인 이름 표다: 메시 pass 이름에서 skin slot을 광원 번호 목록으로
 // 바꾸고(CS는 정점 입력이 없어 skin을 읽지 않는다 — 구름 추적 CS와 같은 방식) 쓰기 slot 0이 휘도
 // 타깃이다.
@@ -84,6 +87,8 @@ graphics::PipelineBindingNames HeterogeneousVolumeBindingNames() noexcept {
     names.writableTextures[3] = HeterogeneousVolumeBeerCameraOutputName;
     return names;
 }
+
+namespace {
 
 // 조명 캐시 CS의 이름 표다(47.5c절 HV3 — 단일 산란과 같고 쓰기 slot 0이 캐시 3D 텍스처).
 graphics::PipelineBindingNames HeterogeneousVolumeCacheBindingNames() noexcept {
@@ -336,13 +341,6 @@ bool HeterogeneousVolumeStorageReadWrite(graphics::Device& device) noexcept {
                                         graphics::PixelFormatCaps::StorageWrite);
 }
 
-// 단일 산란 dispatch의 view 몫이다(47.5d절 HV5 — hvView·hvFeatures).
-struct HeterogeneousVolumeDispatchFlags {
-    int32 downsampleFactor = 1;
-    bool offline = false;
-    bool velocity = false;
-};
-
 // 업샘플·필터 CS 한 번의 기록이다(47.5d절 HV5).
 struct HeterogeneousVolumeUpsampleRecord {
     const ShaderResourceMap* resourceMap = nullptr;
@@ -429,13 +427,8 @@ Result<void> AddHeterogeneousVolumeUpsampleDispatch(
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-// R32Uint 버퍼의 읽기·쓰기 view다(47.5e절 HV6b — AVSM list·view 버퍼).
-struct HeterogeneousVolumeUintBuffer {
-    GraphBufferView read;
-    GraphBufferView write;
-};
+} // namespace
 
-// 원소 count개(0이면 1) R32Uint 버퍼를 만든다.
 Result<HeterogeneousVolumeUintBuffer>
 CreateHeterogeneousVolumeUintBuffer(RenderGraph& graph, uint64 count, const char* name) noexcept {
     using ResultType = Result<HeterogeneousVolumeUintBuffer>;
@@ -459,6 +452,8 @@ CreateHeterogeneousVolumeUintBuffer(RenderGraph& graph, uint64 count, const char
 
     return ResultType::Success(HeterogeneousVolumeUintBuffer{read.Value(), write.Value()});
 }
+
+namespace {
 
 // AVSM view 버퍼를 0(노드 0개 — 어느 거리에서 읽어도 투과율 1)으로 지우는 pass다. 실패하면
 // 그래프마다 Error 한 번이다.
@@ -718,13 +713,13 @@ uint32 HeterogeneousVolumeCacheGroups(int32 size) noexcept {
     return (static_cast<uint32>(size) + group - 1) / group;
 }
 
-// 묶음 수다(올림).
+} // namespace
+
 uint32 HeterogeneousVolumeGroups(int32 size) noexcept {
     return (static_cast<uint32>(size) + HeterogeneousVolumeGroupSize - 1) /
            HeterogeneousVolumeGroupSize;
 }
 
-// 볼륨 하나의 pass 상수다(47.5b절 — translated world 행렬·상위 위치, local bounds, 해상도, step).
 HeterogeneousVolumeConstants MakeHeterogeneousVolumeConstants(
     const HeterogeneousVolumeViewItem& item, const HeterogeneousVolumeSettings& settings,
     const RenderView& view, HeterogeneousVolumeLightingCache mode,
@@ -785,8 +780,6 @@ HeterogeneousVolumeConstants MakeHeterogeneousVolumeConstants(
                             0u, 0u};
     return constants;
 }
-
-} // namespace
 
 Result<void> OpenHeterogeneousVolumeUpsample(Allocator& allocator, ShaderSet& shaders,
                                              HeterogeneousVolumeUpsampleShaders& out) noexcept {
@@ -1062,6 +1055,7 @@ const char* RendererGpu::PrepareHeterogeneousVolumePass(const RenderMaterial& ma
     // Beer 그림자 맵 CS(47.5e절 HV6a — 같은 형식 조건)다. 옛 쿠킹이면 없다(그림자 pass가
     // 머티리얼마다 알린다 — 볼륨은 그대로 그린다).
     entry.hasHeterogeneousVolumeShadow = false;
+    entry.hasHeterogeneousVolumeGridRasterize = false;
     auto shadowCompute = project_->FindMaterialEntry(
         material.bundleId, HeterogeneousVolumeShadowMapComputeType.hash, shader::NoVertexInputType);
     if (!shadowCompute) {
@@ -1116,6 +1110,34 @@ const char* RendererGpu::PrepareHeterogeneousVolumePass(const RenderMaterial& ma
 
     entry.heterogeneousVolumeAvsmShadowConstants = avsmMap.Value();
     entry.hasHeterogeneousVolumeAvsmShadow = true;
+    // voxel 격자 래스터 CS(47.5f절 HV7b1 — 같은 형식 조건)다. 옛 쿠킹이면 없다(격자를 만드는 view가
+    // 머티리얼마다 알린다 — 그 볼륨은 격자에 없다).
+    auto gridCompute = project_->FindMaterialEntry(
+        material.bundleId, HeterogeneousVolumeVoxelGridRasterizeComputeType.hash,
+        shader::NoVertexInputType);
+    if (!gridCompute) {
+        return nullptr;
+    }
+
+    if (!OpenMaterialComputePass(*project_, gridCompute.Value(),
+                                 HeterogeneousVolumeVoxelGridBindingNames(), textureCount,
+                                 entry.heterogeneousVolumeGridRasterize)) {
+        return "heterogeneous volume voxel grid binding maps could not be built";
+    }
+
+    const shader::ShaderBindingLayout* gridStages[] = {
+        project_->BindingLayout(gridCompute.Value())};
+    auto gridMap = ShaderBindingMap::Build(
+        shader::ShaderParameterLayoutOf<HeterogeneousVolumeConstants>(), gridStages, &reason);
+    if (!gridMap) {
+        Log::Error(LogRenderer,
+                   "Renderer heterogeneous volume voxel grid constant map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return "the heterogeneous volume voxel grid constant map could not be built";
+    }
+
+    entry.heterogeneousVolumeGridRasterizeConstants = gridMap.Value();
+    entry.hasHeterogeneousVolumeGridRasterize = true;
     return nullptr;
 }
 
@@ -2059,7 +2081,8 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
     PipelineCache& cache, Array<ImportedTexture>& importedTextures, const RenderViewResult& view,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
-    GraphBufferView lightData, GraphTexture sceneDepth) noexcept {
+    GraphBufferView lightData, GraphTexture sceneDepth,
+    HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept {
     using ResultType = Result<HeterogeneousVolumeShadowResources>;
     const HeterogeneousVolumeShadowView& shadows = view.heterogeneousVolumeShadows;
     // 쓰지 않는 쪽과 그림자 맵 CS가 묶는 빈 자원이다(47.5e절 HV6b — 그림자 맵 CS는 자기 맵을 읽지
@@ -2079,9 +2102,10 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
     }
 
     bool lightMaps = layers > 0 && shadows.maxFaces > 0 && shadows.resolution > 0;
-    // AVSM 카메라 맵(47.5e절 HV6c2)은 기록이 붙고 시전 볼륨이 있으면 그림자 CS로 만든다.
-    bool cameraMap =
-        shadows.cameraRecordOffset >= 0 && shadows.camera.avsm && shadows.cameraCasterCount > 0;
+    // AVSM 카메라 맵(47.5e절 HV6c2)은 기록이 붙고 시전 볼륨이 있으면 그림자 CS로, 격자 카메라
+    // 맵(47.5f절 HV7b1)이면 격자 그림자 CS로 만든다.
+    bool cameraMap = shadows.cameraRecordOffset >= 0 && shadows.camera.avsm &&
+                     (shadows.cameraCasterCount > 0 || shadows.cameraGrid);
     // view AVSM 버퍼(광원 구역 — indirection 4·r²·Σn 뒤 표본 r²·Σn·S, 그 뒤 반투명 합성 카메라
     // 구역 w·h·(4 + S(M_cam)) — 47.5e절 HV6b·HV6c1·HV6c2)를 0(노드 0개 — 투과율 1)으로 지운다.
     // 표본이 빠진 맵(CS 없음·합치기·압축 없음)도 투과율 1이다. 카메라 구역은 AVSM 카메라 맵이면
@@ -2146,6 +2170,25 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
 
         lightMaps = lightMaps && !avsm;
         cameraMap = false;
+    }
+
+    // 격자 맵(47.5f절 HV7b1)은 장면 렌더의 GPU 격자를 읽는다(처음 그리는 view가 만든다). 만들지
+    // 못했으면(빈 격자·엔진 CS 없음·장치 상한 — 만들기가 알린다) 격자 맵을 그리지 않는다(view
+    // 버퍼는 지운 값 — 투과율 1).
+    const bool gridLights = lightMaps && shadows.voxelGrid;
+    const bool gridCamera = cameraMap && shadows.cameraGrid;
+    if ((gridLights || gridCamera) && !voxelGrid.built) {
+        if (auto built = AddHeterogeneousVolumeVoxelGridPasses(
+                device, handles, graph, cache, importedTextures, view, sceneParameters, bindings,
+                blueNoise.Value(), voxelGrid);
+            !built) {
+            return ResultType::Failure(built.Error());
+        }
+    }
+
+    if (voxelGrid.top.IsNull()) {
+        lightMaps = lightMaps && !gridLights;
+        cameraMap = cameraMap && !gridCamera;
     }
 
     if (lightMaps && !avsm) {
@@ -2461,14 +2504,26 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
     };
     // 맵 하나의 시전 볼륨들([casterOffset, casterOffset + casterCount))을 그린다. AVSM이면 둘째
     // 볼륨부터 앞 list와 합치고(UE CombineVolumetricShadowMapsCS — 순서대로) 압축 CS가 view
-    // 버퍼에 쓴다(UE CompressVolumetricShadowMapCS — list가 없으면 0 그대로).
+    // 버퍼에 쓴다(UE CompressVolumetricShadowMapCS — list가 없으면 0 그대로). 격자 맵(grid —
+    // 47.5f절 HV7b1, 늘 AVSM·시전 볼륨 없음)은 격자 그림자 CS의 list 하나를 압축한다.
     const auto addMap = [&](uint32 casterOffset, uint32 casterCount, bool avsmMap,
                             uint32 recordOffset, float traceDistance, uint32 layer, uint32 width,
                             uint32 height, uint32 faces, uint32 sampleCount,
-                            const HeterogeneousVolumeAvsmConstants& avsmConstants,
-                            bool camera) noexcept -> Result<void> {
+                            const HeterogeneousVolumeAvsmConstants& avsmConstants, bool camera,
+                            bool grid) noexcept -> Result<void> {
         const uint64 listElements = 2ull * width * height * faces * sampleCount;
         GraphBufferView merged;
+        if (grid) {
+            auto list = AddHeterogeneousVolumeVoxelGridShadowMap(
+                graph, cache, view, voxelGrid, lightData, blueNoise.Value(), recordOffset, width,
+                height, faces, listElements, traceDistance);
+            if (!list) {
+                return Result<void>::Failure(list.Error());
+            }
+
+            merged = list.Value();
+        }
+
         for (uint32 index = casterOffset; index < casterOffset + casterCount; ++index) {
             auto list = addCaster(shadows.casters[index], avsmMap, recordOffset, traceDistance,
                                   layer, width, height, faces, listElements, camera);
@@ -2538,7 +2593,8 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         if (auto added = addMap(map.casterOffset, map.casterCount, avsm, map.recordOffset,
                                 static_cast<float>(map.setup.maxTraceDistance), map.layer,
                                 static_cast<uint32>(resolution), static_cast<uint32>(resolution),
-                                map.setup.faceCount, maxSampleCount, avsmConstants, false);
+                                map.setup.faceCount, maxSampleCount, avsmConstants, false,
+                                shadows.voxelGrid);
             !added) {
             return ResultType::Failure(added.Error());
         }
@@ -2556,10 +2612,10 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         cameraConstants.avsmMap = {width, height, 1u, camera.maxSampleCount};
         cameraConstants.avsmControl = {compression ? 1u : 0u, static_cast<uint32>(region),
                                        static_cast<uint32>(region + 4ull * width * height), 0u};
-        if (auto added =
-                addMap(shadows.cameraCasterOffset, shadows.cameraCasterCount, true,
-                       static_cast<uint32>(shadows.cameraRecordOffset), settings.maxTraceDistance,
-                       0u, width, height, 1u, camera.maxSampleCount, cameraConstants, true);
+        if (auto added = addMap(shadows.cameraCasterOffset, shadows.cameraCasterCount, true,
+                                static_cast<uint32>(shadows.cameraRecordOffset),
+                                settings.maxTraceDistance, 0u, width, height, 1u,
+                                camera.maxSampleCount, cameraConstants, true, shadows.cameraGrid);
             !added) {
             return ResultType::Failure(added.Error());
         }

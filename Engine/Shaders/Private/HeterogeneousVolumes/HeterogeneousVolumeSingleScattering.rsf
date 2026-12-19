@@ -149,6 +149,17 @@ ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeAvsmLinkedListOutput
 // 쓰지 않는 1×1)다.
 ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> HeterogeneousVolumeBeerCameraOutput;
 #include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeAvsmList.rsh"
+// voxel 격자(47.5f절 HV7b1 — 래스터 CS만 쓴다, R32Uint 읽고 쓰기·atomics)다: top·indirection 칸, bottom 할당자, bottom
+// 소멸·발광·산란(voxel마다 uint 둘), raster tile((칸 번호, 칸 안 번호) 쌍)과 tile 할당자다.
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeGridTopOutput;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeGridIndirectionOutput;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeGridBottomAllocatorOutput;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeGridExtinctionOutput;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeGridEmissionOutput;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeGridScatteringOutput;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeGridRasterTilesOutput;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeGridRasterTileAllocatorOutput;
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGridSampling.rsh"
 
 // 자기 그림자 표본 방식이다(UE AVSM_SAMPLE_MODE — hvFeatures.w, 1 Performance 2단 벡터, 2 Quality 이진 탐색).
 #define HETEROGENEOUS_VOLUME_AVSM_SAMPLE_PERFORMANCE 1u
@@ -1088,5 +1099,194 @@ void HeterogeneousVolumeBakeMaterialCompute(uint3 dispatchThread : SV_DispatchTh
     HeterogeneousVolumeBakeExtinctionOutput[dispatchThread] = HETEROGENEOUS_VOLUME_BAKE_VALUE(medium.extinction);
     HeterogeneousVolumeBakeEmissionOutput[dispatchThread] = HETEROGENEOUS_VOLUME_BAKE_VALUE(medium.emission);
     HeterogeneousVolumeBakeAlbedoOutput[dispatchThread] = HETEROGENEOUS_VOLUME_BAKE_VALUE(medium.albedo);
+}
+#endif
+
+#if !HETEROGENEOUS_VOLUME_PRESHADED
+// 격자 래스터 묶음 공유 값이다(스레드 Morton 번호 자리).
+groupshared float3 HeterogeneousVolumeGridExtinctionShared[64];
+groupshared float3 HeterogeneousVolumeGridEmissionShared[64];
+groupshared float3 HeterogeneousVolumeGridScatteringShared[64];
+groupshared float HeterogeneousVolumeGridVarianceShared[64];
+groupshared float HeterogeneousVolumeGridZeroShared[64];
+groupshared uint HeterogeneousVolumeGridSlotShared;
+groupshared uint HeterogeneousVolumeGridWasAllocatedShared;
+
+// 묶음 64칸 나무 합이다(간격 32, 16, …, 1 — C++ 참조 TreeSum과 같은 순서, UE 경쟁 루프 대신 47.5f절 결정).
+void HeterogeneousVolumeGridReduce(uint thread, bool media) {
+    [unroll] for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (thread < stride) {
+            if (media) {
+                HeterogeneousVolumeGridExtinctionShared[thread] += HeterogeneousVolumeGridExtinctionShared[thread + stride];
+                HeterogeneousVolumeGridEmissionShared[thread] += HeterogeneousVolumeGridEmissionShared[thread + stride];
+                HeterogeneousVolumeGridScatteringShared[thread] += HeterogeneousVolumeGridScatteringShared[thread + stride];
+            } else {
+                HeterogeneousVolumeGridVarianceShared[thread] += HeterogeneousVolumeGridVarianceShared[thread + stride];
+                HeterogeneousVolumeGridZeroShared[thread] += HeterogeneousVolumeGridZeroShared[thread + stride];
+            }
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+
+// bottom voxel 하나에 값을 쓴다(앞 볼륨이 할당한 칸이면 기존 값에 더한다). 리소스를 함수 인자로 넘기지 않으려고 매크로다
+// (SPIR-V·GLSL 백엔드 호환).
+#define HETEROGENEOUS_VOLUME_GRID_STORE(buffer, voxel, value, add)              \
+    {                                                                           \
+        float3 storeValue = (value);                                            \
+        if (add) {                                                              \
+            storeValue += HeterogeneousVolumeGridUnpackHalf3(                   \
+                uint2(buffer[2u * (voxel)], buffer[2u * (voxel) + 1u]));        \
+        }                                                                       \
+        const uint2 storePacked = HeterogeneousVolumeGridPackHalf3(storeValue); \
+        buffer[2u * (voxel)] = storePacked.x;                                   \
+        buffer[2u * (voxel) + 1u] = storePacked.y;                              \
+    }
+
+// 격자 래스터 CS다(47.5f절 HV7b1 — UE RasterizeBottomLevelOrthoGridCS, MaterialBakingPipeline.usf:236–480). 간접 dispatch
+// 묶음 하나가 raster tile 하나(묶음 번호 = x + (z·128 + y)·128)이고 hvGrid* 상수는 격자를 만드는 view의 translated 공간이다.
+//   - tile 칸 box가 볼륨 box(hvGridVolumeMin·Max)와 겹치지 않으면 끝이다.
+//   - voxel v = MortonDecode3(칸 안 번호)·4 + 스레드, 해상도 r_b = 칸 해상도(indirection이면 × bottom 해상도), jitter J = 0.5
+//     (hvGridControl.z면 파란 잡음 — 위치 (v.y·r_b + v.x, v.z), state frame, 쌍 둘째는 + (64, 64))다.
+//   - v < r_b이고 instance 점이 local bounds 안(닫힌 비교)이면 σ = 소멸·√3 ÷ s, 발광 = 발광·√3 ÷ s, 산란 = albedo·σ(s =
+//     |L(1, 1, 1) − L(0)|)다.
+//   - 묶음 합, 균질 합치기(hvGridControl.w — 상대 표준 오차 < 문턱 ∧ 빈 voxel < 4면 1칸 평균, k − 1 = 0이면 분산 0),
+//     할당(대상 칸이 비고 Σσ > 1e−6 — 넘치면 할당자 = V·빈 칸), 쓰기(기록된 해상도 k′칸에 자기 값(같은 k·비균질) 또는
+//     평균을 앞 볼륨 값에 더한다 — 47.5f절 결정)다.
+[numthreads(HETEROGENEOUS_VOLUME_CACHE_GROUP_SIZE, HETEROGENEOUS_VOLUME_CACHE_GROUP_SIZE, HETEROGENEOUS_VOLUME_CACHE_GROUP_SIZE)]
+void HeterogeneousVolumeVoxelGridRasterizeCompute(uint3 groupId : SV_GroupID, uint3 groupThread : SV_GroupThreadID) {
+    const uint tile = groupId.x + (groupId.z * 128u + groupId.y) * 128u;
+    if (tile >= HeterogeneousVolumeGridRasterTileAllocatorOutput[0]) {
+        return;
+    }
+
+    const uint linear = HeterogeneousVolumeGridRasterTilesOutput[2u * tile];
+    const uint offset = HeterogeneousVolumeGridRasterTilesOutput[2u * tile + 1u];
+    const uint3 gridResolution = hvGridTop.xyz;
+    float3 low;
+    float3 high;
+    HeterogeneousVolumeGridCellBounds(HeterogeneousVolumeGridCellOf(linear, gridResolution), hvGridMin.xyz, hvGridSize.xyz,
+                                      gridResolution, low, high);
+    if (any(hvGridVolumeMin.xyz > high) || any(low > hvGridVolumeMax.xyz)) {
+        return;
+    }
+
+    const uint top = HeterogeneousVolumeGridTopOutput[linear];
+    const bool indirection = hvGridControl.y != 0u;
+    const uint bottomResolution = hvGridControl.x;
+    uint resolution = HeterogeneousVolumeGridCellResolution(top);
+    if (indirection) {
+        resolution *= bottomResolution;
+    }
+
+    const uint3 voxel = MortonDecode3D(offset) * 4u + groupThread;
+    float3 jitter = float3(0.5, 0.5, 0.5);
+    if (hvGridControl.z != 0u) {
+        const uint2 noisePixel = uint2(voxel.y * resolution + voxel.x, voxel.z);
+        jitter.x = BlueNoiseScalar(systemTextures_blueNoise, noisePixel, stateFrameIndex);
+        jitter.y = BlueNoiseScalar(systemTextures_blueNoise, noisePixel + uint2(64u, 64u), stateFrameIndex);
+        jitter.z = BlueNoiseScalar(systemTextures_blueNoise, noisePixel, stateFrameIndex);
+    }
+
+    float3 extinction = float3(0.0, 0.0, 0.0);
+    float3 emission = float3(0.0, 0.0, 0.0);
+    float3 scattering = float3(0.0, 0.0, 0.0);
+    if (all(voxel < resolution)) {
+        const float3 uvw = (float3(voxel) + jitter) / float(resolution);
+        const float3 translated = uvw * (high - low) + low;
+        const float3 localPosition = mul(float4(translated, 1.0), hvTranslatedToLocal).xyz;
+        const float3 boundsMin = hvBoundsOrigin.xyz - hvBoundsExtent.xyz;
+        const float3 boundsMax = hvBoundsOrigin.xyz + hvBoundsExtent.xyz;
+        if (all(localPosition >= boundsMin) && all(localPosition <= boundsMax)) {
+            const float3 worldOrigin = mul(float4(0.0, 0.0, 0.0, 1.0), hvLocalToTranslated).xyz;
+            const float3 worldCorner = mul(float4(1.0, 1.0, 1.0, 1.0), hvLocalToTranslated).xyz;
+            const float scale = 1.7320508075688772 / length(worldCorner - worldOrigin);
+            HeterogeneousVolumeBeginInputs(float4(0.0, 0.0, 0.0, 1.0), translated);
+            const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(localPosition);
+            extinction = medium.extinction * scale;
+            emission = medium.emission * scale;
+            scattering = medium.albedo * extinction;
+        }
+    }
+
+    const uint thread = MortonEncode3D(groupThread);
+    HeterogeneousVolumeGridExtinctionShared[thread] = extinction;
+    HeterogeneousVolumeGridEmissionShared[thread] = emission;
+    HeterogeneousVolumeGridScatteringShared[thread] = scattering;
+    GroupMemoryBarrierWithGroupSync();
+    HeterogeneousVolumeGridReduce(thread, true);
+    const float3 extinctionSum = HeterogeneousVolumeGridExtinctionShared[0];
+    const uint allocatedResolution = indirection ? bottomResolution : resolution;
+    const uint voxelCount = allocatedResolution * allocatedResolution * allocatedResolution;
+    const float inverseCount = 1.0 / float(voxelCount);
+    const float3 extinctionMean = extinctionSum * inverseCount;
+    const float3 emissionMean = HeterogeneousVolumeGridEmissionShared[0] * inverseCount;
+    const float3 scatteringMean = HeterogeneousVolumeGridScatteringShared[0] * inverseCount;
+    uint count = voxelCount;
+    uint countResolution = allocatedResolution;
+    bool homogeneous = false;
+    if (hvGridControl.w != 0u) {
+        const float3 delta = extinctionMean - extinction;
+        HeterogeneousVolumeGridVarianceShared[thread] = dot(delta, delta);
+        HeterogeneousVolumeGridZeroShared[thread] = all(extinction < 1.0e-5) ? 1.0 : 0.0;
+        GroupMemoryBarrierWithGroupSync();
+        HeterogeneousVolumeGridReduce(thread, false);
+        const float variance = voxelCount > 1u ? HeterogeneousVolumeGridVarianceShared[0] / float(voxelCount - 1u) : 0.0;
+        const float relativeError = sqrt(variance * inverseCount) / Luminance(extinctionMean);
+        if (relativeError < hvGridMin.w && HeterogeneousVolumeGridZeroShared[0] < 4.0) {
+            homogeneous = true;
+            count = 1u;
+            countResolution = 1u;
+        }
+    }
+
+    const uint slotIndex = indirection ? HeterogeneousVolumeGridCellIndex(top) + offset : linear;
+    if (thread == 0u) {
+        uint slot = indirection ? HeterogeneousVolumeGridIndirectionOutput[slotIndex] : top;
+        const bool wasAllocated = HeterogeneousVolumeGridCellAllocated(slot);
+        if (!wasAllocated && any(extinctionSum > 1.0e-6)) {
+            uint start;
+            InterlockedAdd(HeterogeneousVolumeGridBottomAllocatorOutput[0], count, start);
+            if (start + count > hvGridTop.w) {
+                uint previous;
+                InterlockedExchange(HeterogeneousVolumeGridBottomAllocatorOutput[0], hvGridTop.w, previous);
+                slot = HeterogeneousVolumeGridPackCell(HETEROGENEOUS_VOLUME_GRID_EMPTY_INDEX, 0u);
+            } else {
+                slot = HeterogeneousVolumeGridPackCell(start, countResolution);
+            }
+
+            if (indirection) {
+                HeterogeneousVolumeGridIndirectionOutput[slotIndex] = slot;
+            } else {
+                HeterogeneousVolumeGridTopOutput[slotIndex] = slot;
+            }
+        }
+
+        HeterogeneousVolumeGridSlotShared = slot;
+        HeterogeneousVolumeGridWasAllocatedShared = wasAllocated ? 1u : 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    const uint slot = HeterogeneousVolumeGridSlotShared;
+    if (!HeterogeneousVolumeGridCellAllocated(slot)) {
+        return;
+    }
+
+    const uint recorded = HeterogeneousVolumeGridCellResolution(slot);
+    const uint recordedCount = recorded * recorded * recorded;
+    if (thread >= recordedCount) {
+        return;
+    }
+
+    const bool own = !homogeneous && recordedCount == count;
+    const bool add = HeterogeneousVolumeGridWasAllocatedShared != 0u;
+    const uint at = HeterogeneousVolumeGridCellIndex(slot) + thread;
+    HETEROGENEOUS_VOLUME_GRID_STORE(HeterogeneousVolumeGridExtinctionOutput, at,
+                                    own ? extinction : extinctionMean, add)
+    HETEROGENEOUS_VOLUME_GRID_STORE(HeterogeneousVolumeGridEmissionOutput, at,
+                                    own ? emission : emissionMean, add)
+    HETEROGENEOUS_VOLUME_GRID_STORE(HeterogeneousVolumeGridScatteringOutput, at,
+                                    own ? scattering : scatteringMean, add)
 }
 #endif

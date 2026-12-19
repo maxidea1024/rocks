@@ -506,6 +506,44 @@ struct HeterogeneousVolumeShadowResources {
     GraphBufferView avsmWrite;
 };
 
+// 장면 렌더 하나의 voxel 격자 GPU 자원이다(47.5f절 HV7b1 — 격자 맵을 처음 그리는 view가 만들고 뒤
+// view가 읽는다). built가 거짓이면 아직 만들지 않았고, top이 null이면 만들지 않았다(빈 격자·엔진
+// CS 없음·장치 상한 — 격자 맵을 그리지 않는다). 셋은 R32Uint 읽기 view다.
+struct HeterogeneousVolumeVoxelGridResources {
+    bool built = false;
+    GraphBufferView top;
+    GraphBufferView indirection;
+    GraphBufferView extinction;
+};
+
+// voxel 격자 엔진 CS 항목과 자원 지도다(47.5f절 HV7b1): 만들기 넷(voxel 크기·할당·raster tile·간접
+// 인자 순서)과 격자 광원·카메라 맵이다. 옛 쿠킹이면 열리지 않는다(IsOpen 거짓 — 격자 pipeline
+// view가 Warning 한 번 알리고 격자 맵을 그리지 않는다).
+struct HeterogeneousVolumeVoxelGridShaders {
+    static constexpr uint32 BuildCount = 4;
+    uint32 buildEntries[BuildCount] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
+                                       NoShaderSetEntry};
+    UniquePtr<ShaderResourceMap> buildMaps[BuildCount];
+    uint32 shadowEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> shadowMap;
+
+    bool IsOpen() const noexcept {
+        for (const UniquePtr<ShaderResourceMap>& map : buildMaps) {
+            if (map == nullptr) {
+                return false;
+            }
+        }
+
+        return shadowMap != nullptr;
+    }
+};
+
+// voxel 격자 엔진 CS를 연다(47.5f절 HV7b1). 하나라도 집합에 없으면 비워 두고 NotFound다. 지도를
+// 만들지 못하면 Log Error와 그 오류다.
+ROCKS_RENDERER_API Result<void>
+OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& shaders,
+                                 HeterogeneousVolumeVoxelGridShaders& out) noexcept;
+
 // 이종 볼륨 pass 결과다(47.5d절 HV5): 합성이 읽는 휘도(업샘플·필터 뒤)와 그 배율(남은 배율),
 // holdout 타깃(holdout 볼륨이 없으면 null)과 그 배율(처음 축소 배율)이다. 반투명 합성(47.5e절
 // HV6c1)이 켜져 있으면 cameraComposite가 참이고, 카메라 맵을 채웠으면 cameraRecord가 그 기록
@@ -1531,6 +1569,12 @@ private:
         ShaderBindingMap heterogeneousVolumeAvsmShadowConstants;
         bool hasHeterogeneousVolumeAvsmShadow = false;
         bool heterogeneousVolumeShadowFailureReported = false;
+        // voxel 격자 래스터 CS와 그 상수 지도(47.5f절 HV7b1 — 같은 형식 조건, 옛 쿠킹이면 없다),
+        // 없다고 알렸는가(revision마다 한 번)다.
+        MaterialPassShaders heterogeneousVolumeGridRasterize;
+        ShaderBindingMap heterogeneousVolumeGridRasterizeConstants;
+        bool hasHeterogeneousVolumeGridRasterize = false;
+        bool heterogeneousVolumeGridFailureReported = false;
         // preshading 굽기 CS(47.5f절 HV7a — 형식 퍼뮤테이션마다, HeterogeneousVolumeBakeFormat
         // 순서, 같은 형식 조건)와 상수 지도, 연 형식 bit(옛 쿠킹이면 0), preshading으로 그리지
         // 못한다고 알렸는가(revision마다 한 번)다.
@@ -1710,6 +1754,9 @@ private:
     //   - AVSM 카메라 맵(47.5e절 HV6c2): 광원 맵 뒤에 view 목록 볼륨마다 같은 AVSM CS가 카메라
     //     기록으로 list를 만들고 합쳐 카메라 구역에 압축한다(sceneDepth — base pass 깊이, 장면
     //     깊이 자르기에 쓴다).
+    //   - 격자 pipeline(47.5f절 HV7b1 — 그림자 view의 voxelGrid·cameraGrid): 광원 맵·카메라 맵을
+    //     머티리얼 CS 대신 격자 그림자 CS 하나로 만들어(합치기 없음) 압축한다. 격자 GPU 자원은
+    //     voxelGrid가 아직 만들어지지 않았으면 이 view가 만든다(장면 렌더마다 한 번).
     // 머티리얼에 CS가 없으면 그 볼륨을 건너뛴다(머티리얼마다 Warning 한 번). 쓰지 않는 쪽은 빈
     // 자원이다. 오류: 광원 데이터가 없음·카메라 맵인데 장면 깊이가 없음(InvalidArgument), 할당
     // 실패.
@@ -1717,8 +1764,30 @@ private:
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
         const RenderViewResult& view, const MeshPassParameters& sceneParameters,
-        const SharedConstantBindings& bindings, GraphBufferView lightData,
-        GraphTexture sceneDepth) noexcept;
+        const SharedConstantBindings& bindings, GraphBufferView lightData, GraphTexture sceneDepth,
+        HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept;
+    // 장면 렌더의 voxel 격자(Renderer::GetHeterogeneousVolumeVoxelGrid)를 GPU에 만든다(47.5f절
+    // HV7b1 — RendererHeterogeneousVolumeVoxelGrid.cpp): 만들기 테이블을 올리고 top·indirection을
+    // 빈 값, 할당자를 0으로 지운 뒤 voxel 크기·할당·raster tile·간접 인자 CS와 볼륨마다 머티리얼
+    // 래스터 CS 간접 dispatch를 넣는다(이 view의 bindings·파라미터 — hvGrid*는 이 view translated).
+    // out.built는 늘 참이 된다. 빈 격자·엔진 CS 없음(Warning 한 번)·top·indirection·raster tile이
+    // 장치 typed buffer 상한을 넘음(Warning — 바뀔 때)이면 자원 없이 성공이다. bottom voxel 수가
+    // 상한을 넘으면 줄이고 Warning 한 번이다. 머티리얼에 래스터 CS가 없으면 그 볼륨을 뺀다(머티리얼
+    // 마다 Warning 한 번). 오류: 할당 실패.
+    Result<void> AddHeterogeneousVolumeVoxelGridPasses(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
+        const SharedConstantBindings& bindings, GraphTexture blueNoise,
+        HeterogeneousVolumeVoxelGridResources& out) noexcept;
+    // 격자 광원·카메라 맵 하나의 list를 만든다(47.5f절 HV7b1 — 격자 그림자 CS를 (⌈w/8⌉, ⌈h/8⌉,
+    // 면 수)로 dispatch한다, 기록 recordOffset, list 원소 listElements, cameraTraceDistance는
+    // 카메라 기록의 광선 길이). list 읽기 view를 돌려준다. 오류: 파이프라인 실패·할당 실패.
+    Result<GraphBufferView> AddHeterogeneousVolumeVoxelGridShadowMap(
+        RenderGraph& graph, PipelineCache& cache, const RenderViewResult& view,
+        const HeterogeneousVolumeVoxelGridResources& grid, GraphBufferView lightData,
+        GraphTexture blueNoise, uint32 recordOffset, uint32 width, uint32 height, uint32 faces,
+        uint64 listElements, float cameraTraceDistance) noexcept;
     // 이종 볼륨이 장면 velocity를 쓰는 view인가다(47.5d절 HV5 — HeterogeneousVolumeWritesVelocity ∧
     // 볼륨 있음 ∧ 장치가 RG16Float storage 쓰기를 함). 참이면 장면 velocity를 storage로도 만든다.
     bool HeterogeneousVolumeVelocityStorage(graphics::Device& device,
@@ -2133,6 +2202,12 @@ private:
     // AVSM 합치기·압축 CS(47.5e절 HV6b — 옛 쿠킹이면 열리지 않는다)와 없음을 알렸는가다.
     HeterogeneousVolumeAvsmShaders heterogeneousVolumeAvsm_;
     bool heterogeneousVolumeAvsmMissingReported_ = false;
+    // voxel 격자 엔진 CS(47.5f절 HV7b1 — 옛 쿠킹이면 열리지 않는다)와 없음을 알렸는가, 장치 상한을
+    // 넘어 만들지 않은 top 칸 수(바뀔 때 알린다 — 0은 맞음), bottom voxel 수를 줄였다고 알렸는가다.
+    HeterogeneousVolumeVoxelGridShaders heterogeneousVolumeVoxelGrid_;
+    bool heterogeneousVolumeVoxelGridMissingReported_ = false;
+    uint64 lastHeterogeneousVolumeVoxelGridTooLarge_ = 0;
+    bool heterogeneousVolumeVoxelGridBottomClampReported_ = false;
     bool heterogeneousVolumeHoldoutMissingReported_ = false;
     bool heterogeneousVolumeUpsampleMissingReported_ = false;
     // 이종 볼륨 그림자 맵(47.5e절 HV6a): 32-bit 형식이 안 돼 16-bit로 그림·형식이 전혀 안 돼 그리지

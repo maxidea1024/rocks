@@ -352,6 +352,66 @@ ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeBeerToAvsmComputeType,
 inline constexpr char HeterogeneousVolumeAvsmListInput0Name[] = "heterogeneousVolumeAvsmListInput0";
 inline constexpr char HeterogeneousVolumeAvsmListInput1Name[] = "heterogeneousVolumeAvsmListInput1";
 inline constexpr char HeterogeneousVolumeAvsmOutputName[] = "heterogeneousVolumeAvsmOutput";
+// voxel 격자 만들기 엔진 CS(47.5f절 HV7b1 — UE TopLevelGridCalculateVoxelSize·
+// AllocateBottomLevelGrid·GenerateRasterTiles·SetRasterizeBottomLevelGridIndirectArgs)다. 원문
+// HeterogeneousVolumeVoxelGrid.rsf, 파라미터 HeterogeneousVolumeVoxelGrid(버퍼 view slot 0 =
+// 테이블, 쓰기 버퍼 slot 0–5 = top·indirection·indirection 할당자·raster tile·tile 할당자·간접
+// 인자)와 root 상수 HeterogeneousVolumeVoxelGridRoot, 묶음은 4³ 스레드(간접 인자는 1)다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridVoxelSizeComputeType,
+                       "HeterogeneousVolumeVoxelGridVoxelSizeCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridAllocateComputeType,
+                       "HeterogeneousVolumeVoxelGridAllocateCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridRasterTilesComputeType,
+                       "HeterogeneousVolumeVoxelGridRasterTilesCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridIndirectArgsComputeType,
+                       "HeterogeneousVolumeVoxelGridIndirectArgsCompute");
+inline constexpr char HeterogeneousVolumeGridTableName[] = "heterogeneousVolumeGridTable";
+inline constexpr char HeterogeneousVolumeGridTopName[] = "heterogeneousVolumeGridTop";
+inline constexpr char HeterogeneousVolumeGridIndirectionName[] =
+    "heterogeneousVolumeGridIndirection";
+inline constexpr char HeterogeneousVolumeGridIndirectionAllocatorName[] =
+    "heterogeneousVolumeGridIndirectionAllocator";
+inline constexpr char HeterogeneousVolumeGridRasterTilesName[] =
+    "heterogeneousVolumeGridRasterTiles";
+inline constexpr char HeterogeneousVolumeGridRasterTileAllocatorName[] =
+    "heterogeneousVolumeGridRasterTileAllocator";
+inline constexpr char HeterogeneousVolumeGridIndirectArgsName[] =
+    "heterogeneousVolumeGridIndirectArgs";
+// 격자 광원·카메라 맵 엔진 CS(47.5f절 HV7b1 — UE
+// RenderVolumetricShadowMapForLightWithVoxelGridCS)다. 원문 같음, 파라미터
+// HeterogeneousVolumeVoxelGridShadow(버퍼 view slot 0 = 광원 데이터, 1–3 = top·indirection·소멸,
+// 파란 잡음 텍스처, 쓰기 버퍼 slot 0 = list)와 root 상수 HeterogeneousVolumeVoxelGridShadowRoot,
+// 묶음은 HeterogeneousVolumeGroupSize² 스레드, z가 면이다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridShadowMapComputeType,
+                       "HeterogeneousVolumeVoxelGridShadowMapCompute");
+inline constexpr char HeterogeneousVolumeGridShadowDataName[] = "heterogeneousVolumeGridShadowData";
+inline constexpr char HeterogeneousVolumeGridTopInputName[] = "heterogeneousVolumeGridTopInput";
+inline constexpr char HeterogeneousVolumeGridIndirectionInputName[] =
+    "heterogeneousVolumeGridIndirectionInput";
+inline constexpr char HeterogeneousVolumeGridExtinctionInputName[] =
+    "heterogeneousVolumeGridExtinctionInput";
+inline constexpr char HeterogeneousVolumeGridShadowListName[] = "heterogeneousVolumeGridShadowList";
+// 격자 래스터 머티리얼 CS(47.5f절 HV7b1 — UE RasterizeBottomLevelOrthoGridCS, 단일 산란 원문)다.
+// 거르기·파라미터는 단일 산란 CS와 같고(격자 값은 HeterogeneousVolume 상수 hvGrid*), 쓰기 버퍼
+// slot 0–7이 top·indirection·bottom 할당자·소멸·발광·산란·raster tile·tile 할당자다(R32Uint 읽고
+// 쓰기·atomics — 읽기만 하는 tile 둘도 쓰기 slot이다). 묶음은 4³ 스레드이고 간접 dispatch다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridRasterizeComputeType,
+                       "HeterogeneousVolumeVoxelGridRasterizeCompute");
+inline constexpr char HeterogeneousVolumeGridTopOutputName[] = "HeterogeneousVolumeGridTopOutput";
+inline constexpr char HeterogeneousVolumeGridIndirectionOutputName[] =
+    "HeterogeneousVolumeGridIndirectionOutput";
+inline constexpr char HeterogeneousVolumeGridBottomAllocatorOutputName[] =
+    "HeterogeneousVolumeGridBottomAllocatorOutput";
+inline constexpr char HeterogeneousVolumeGridExtinctionOutputName[] =
+    "HeterogeneousVolumeGridExtinctionOutput";
+inline constexpr char HeterogeneousVolumeGridEmissionOutputName[] =
+    "HeterogeneousVolumeGridEmissionOutput";
+inline constexpr char HeterogeneousVolumeGridScatteringOutputName[] =
+    "HeterogeneousVolumeGridScatteringOutput";
+inline constexpr char HeterogeneousVolumeGridRasterTilesOutputName[] =
+    "HeterogeneousVolumeGridRasterTilesOutput";
+inline constexpr char HeterogeneousVolumeGridRasterTileAllocatorOutputName[] =
+    "HeterogeneousVolumeGridRasterTileAllocatorOutput";
 // 이종 볼륨 합성 엔진 PS(47.5b절 HV2 — UE HeterogeneousVolumesComposite.usf,
 // FullscreenTriangleVertex와 짝): 휘도 타깃을 (휘도, 투과율)로 내고 블렌드가 장면 색에 합성한다.
 ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeComposePixelType, "HeterogeneousVolumeComposePixel");

@@ -105,8 +105,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 더해졌다. 이종 볼륨 holdout 합성 PS·업샘플 CS·필터 CS(47.5d절 HV5)가 더해졌다. 이종 볼륨 Beer
     // 그림자 맵 CS(머티리얼 — 47.5e절 HV6a)가 더해졌다. 편집 hit proxy VS·PS·선택 PS(엔진·머티리얼
     // 판)·picking 모음 CS·선택 외곽선 PS(49장 SP-RN2)가 더해졌다. 이종 볼륨 굽기 CS(머티리얼)·
-    // preshaded 조명 캐시·단일 산란 CS(47.5f절 HV7a)가 더해졌다.
-    REQUIRE(types.Size() == 182);
+    // preshaded 조명 캐시·단일 산란 CS(47.5f절 HV7a)가 더해졌다. 이종 볼륨 격자 래스터
+    // CS(머티리얼)· 격자 만들기 엔진 CS 넷·격자 그림자 맵 엔진 CS(47.5f절 HV7b1)가 더해졌다.
+    REQUIRE(types.Size() == 188);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");

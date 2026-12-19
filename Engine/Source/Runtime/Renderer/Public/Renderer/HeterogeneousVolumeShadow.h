@@ -35,6 +35,7 @@ class RenderHeterogeneousVolumeTable;
 class RenderLightTable;
 struct ViewLights;
 struct ViewLightGrid;
+struct HeterogeneousVolumeVoxelGrid;
 
 // 한 맵의 면 상한(point·rect 6면, directional cascade 상한 — UE 배열 6)이다.
 inline constexpr uint32 HeterogeneousVolumeShadowMaxFaces = 6;
@@ -146,13 +147,16 @@ struct HeterogeneousVolumeShadowMapSetup {
 
 // 맵 설정 입력이다. lightViews는 이 view에서 그 광원의 그림자 view(directional은 이 view의
 // cascade를 단 순서로, local은 그 광원 view)다. cascadeBounds는 autofit 방식에서 단마다 그 단과
-// 겹치는 시전 볼륨 bounds의 합(없으면 globalBounds)이다.
+// 겹치는 시전 볼륨 bounds의 합(없으면 globalBounds)이다. voxelGrid는 격자 맵(47.5f절 HV7b1 — UE
+// :3990–4093)이다: directional은 cascade 없이 globalBounds(격자 box — 구 반경 |반 크기|) 면
+// 하나, point·rect는 near 1과 면 0만 평면, spot은 같다.
 struct HeterogeneousVolumeShadowSetupInput {
     const RenderView* view = nullptr;
     const RenderLightDesc* light = nullptr;
     Span<const ShadowViewSetup* const> lightViews;
     HeterogeneousVolumeBounds globalBounds;
     Span<const HeterogeneousVolumeBounds> cascadeBounds;
+    bool voxelGrid = false;
 };
 
 // 맵 설정을 만든다(47.5e절 — UE :2435–2860 식 그대로). 오류: InvalidArgument(view·광원 없음,
@@ -276,6 +280,10 @@ struct HeterogeneousVolumeShadowView {
     uint32 avsmTooLarge = 0;
     // 맵 설정을 만들지 못한 광원 수다(Warning 판단용).
     uint32 setupFailures = 0;
+    // voxel 격자 맵인가다(47.5f절 HV7b1 — 시전 볼륨 없이 장면 렌더 격자를 행진한다, 늘 AVSM).
+    // cameraGrid는 AVSM 카메라 맵도 격자로 만드는가다.
+    bool voxelGrid = false;
+    bool cameraGrid = false;
     // 반투명 합성 카메라 맵(47.5e절 HV6c1·HV6c2 — BuildHeterogeneousVolumeCameraMap): 만드는가,
     // 설정, forward light data 안 기록 위치(없으면 −1 — AppendHeterogeneousVolumeShadowRecords가
     // 채운다), AVSM 카메라 맵 시전 볼륨(casters 끝의 (시작, 수) — Beer는 0), 설정 실패(직교 view
@@ -292,22 +300,28 @@ struct HeterogeneousVolumeShadowView {
 // view의 맵 목록을 만든다(47.5e절 광원 고르기·시전 볼륨·맵 설정): wanted(Deferred view ∧ HV view
 // 목록이 비지 않음)와 설정 shadows가 참일 때(종류 0 AVSM·1 Beer) 광원 데이터 순서로 종류 허용 ∧
 // castVolumetricShadow ∧ 동적 그림자(광원 칸 6.y > 0) ∧ 시전 볼륨이 있는 광원마다 맵 하나다.
-// shadowViews는 프레임 그림자 view 전체(Renderer shadows_.views)다. 오류: 할당 실패.
+// shadowViews는 프레임 그림자 view 전체(Renderer shadows_.views)다. voxelGrid(격자 pipeline이면
+// 장면 렌더 격자 — 47.5f절 HV7b1)가 있으면 늘 AVSM이고 시전 볼륨 대신 격자가 비지 않았으면 맵을
+// 만든다(UE bShouldRenderShadowMaps — 시전 볼륨·LOD 계수 없음). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void> BuildHeterogeneousVolumeShadowView(
     const RenderHeterogeneousVolumeTable& table, const RenderLightTable& lightTable,
     const ViewLights& lights, const ViewLightGrid& grid, Span<const ShadowViewSetup> shadowViews,
     uint32 viewIndex, const HeterogeneousVolumeSettings& settings, const RenderView& view,
-    bool wanted, HeterogeneousVolumeShadowView& out) noexcept;
+    bool wanted, HeterogeneousVolumeShadowView& out,
+    const HeterogeneousVolumeVoxelGrid* voxelGrid = nullptr) noexcept;
 
 // view의 카메라 맵을 정한다(47.5e절 HV6c1·HV6c2): wanted(HV를 그리는 view — 목록이 비지 않음)이고
 // 합성이 켜져 있으면 설정을 만든다(실패면 cameraSetupFailures). AVSM 카메라 맵이면 view 목록
 // volumes의 볼륨 전체(castShadow와 무관 — UE bCollectForShadowCasting false)를 목록 순서로 casters
-// 끝에 붙이고 카메라 LOD 계수를 채운다(다시 부르면 앞 호출이 붙인 것을 뗀다).
-// BuildHeterogeneousVolumeShadowView 뒤·Append 앞에 부른다. 오류: 할당 실패.
+// 끝에 붙이고 카메라 LOD 계수를 채운다(다시 부르면 앞 호출이 붙인 것을 뗀다). voxelGrid가 있으면
+// AVSM 카메라 맵은 시전 볼륨 없이 격자로 만든다(cameraGrid — 격자가 비지 않았을 때, UE
+// RenderAdaptiveVolumetricCameraMapWithVoxelGrid). BuildHeterogeneousVolumeShadowView 뒤·Append
+// 앞에 부른다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void>
 BuildHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
                                   const RenderView& view, const HeterogeneousVolumeView& volumes,
-                                  bool wanted, HeterogeneousVolumeShadowView& out) noexcept;
+                                  bool wanted, HeterogeneousVolumeShadowView& out,
+                                  const HeterogeneousVolumeVoxelGrid* voxelGrid = nullptr) noexcept;
 
 // 반투명·굴절 pass의 이종 볼륨 칸(Fog 상수 heterogeneousVolumeOnTranslucent — 47.5e절 HV6c1)이다:
 // 카메라 기록이 붙었으면(maps.cameraRecordOffset ≥ 0) (기록 위치, 1/(f·타깃 폭), 1/(f·타깃 높이),

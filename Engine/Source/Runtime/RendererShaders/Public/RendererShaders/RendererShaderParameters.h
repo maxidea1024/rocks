@@ -1256,6 +1256,76 @@ struct alignas(16) HeterogeneousVolumeAvsmConstants {
     shader::ShaderUint4 avsmControl;
 };
 
+// 이종 볼륨 voxel 격자 만들기 CS의 자원이다(Renderer 47.5f절 HV7b1 — 엔진 타입
+// HeterogeneousVolumeVoxelGridVoxelSizeCompute·…AllocateCompute·…RasterTilesCompute·
+// …IndirectArgsCompute). table은 view·볼륨 테이블(float4 — view마다 일곱, 볼륨마다 둘), 나머지는
+// R32Uint 쓰기 buffer다: top(N), indirection(N·64), indirection 할당자(2), raster tile(2·tile
+// 상한), tile 할당자(1), 간접 인자(3)다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeVoxelGrid")
+struct alignas(16) HeterogeneousVolumeVoxelGridParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>>
+        heterogeneousVolumeGridTable;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        heterogeneousVolumeGridTop;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        heterogeneousVolumeGridIndirection;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        heterogeneousVolumeGridIndirectionAllocator;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        heterogeneousVolumeGridRasterTiles;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        heterogeneousVolumeGridRasterTileAllocator;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        heterogeneousVolumeGridIndirectArgs;
+};
+
+// 격자 만들기 CS의 dispatch별 상수다(96 byte — 셰이더는 HeterogeneousVolumeVoxelGridRoot.<멤버>).
+// 위치는 격자 공간(world − 격자 원점 O)이다: gridMin = (격자 min − O, 0), gridSize = (2E, 0),
+// gridTop = (R_top xyz, N), gridCounts = (view 수, 볼륨 수, bottom 해상도, indirection 0/1),
+// gridRates = (frustum 안 rate, 밖 rate, 안 최소 voxel, 밖 최소 voxel), gridLimits = (indirection
+// 원소 수, raster tile 상한, 장치 dispatch 축 상한 x, y)다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeVoxelGridRoot", RootConstants)
+struct alignas(16) HeterogeneousVolumeVoxelGridConstants {
+    shader::ShaderFloat4 gridMin;
+    shader::ShaderFloat4 gridSize;
+    shader::ShaderUint4 gridTop;
+    shader::ShaderUint4 gridCounts;
+    shader::ShaderFloat4 gridRates;
+    shader::ShaderUint4 gridLimits;
+};
+
+// 격자 광원·카메라 맵 CS의 자원이다(Renderer 47.5f절 HV7b1 — 엔진 타입
+// HeterogeneousVolumeVoxelGridShadowMapCompute). shadowData는 기록이 붙은 view 광원 데이터(float4),
+// top·indirection·extinction은 격자 buffer(R32Uint — 그림자는 소멸만 읽는다), blueNoise는 파란
+// 잡음(RenderBase 11.6절 — 정수 Load), list는 맵 list(R32Uint, 원소 2·w·h·n·M)다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeVoxelGridShadow")
+struct alignas(16) HeterogeneousVolumeVoxelGridShadowParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>>
+        heterogeneousVolumeGridShadowData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeGridTopInput;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeGridIndirectionInput;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeGridExtinctionInput;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> heterogeneousVolumeGridBlueNoise;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        heterogeneousVolumeGridShadowList;
+};
+
+// 격자 광원·카메라 맵 CS의 dispatch별 상수다(96 byte — 셰이더는
+// HeterogeneousVolumeVoxelGridShadowRoot.<멤버>). shadowGridMin = (격자 min — 그 view translated,
+// step Δ), shadowGridSize = (2E, 최대 step 수), shadowGridTop = (R_top xyz, bottom 해상도 |
+// indirection << 8), shadowGridControl = (기록 위치, jitter 0/1, 압축 0/1, frameIndexMod8),
+// shadowGridError = (절대 오차 문턱, 상대 오차 문턱, 카메라 최대 추적 거리, 0), shadowGridJitter =
+// (TAA jitter xy — 픽셀, 0, 0)다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeVoxelGridShadowRoot", RootConstants)
+struct alignas(16) HeterogeneousVolumeVoxelGridShadowConstants {
+    shader::ShaderFloat4 shadowGridMin;
+    shader::ShaderFloat4 shadowGridSize;
+    shader::ShaderUint4 shadowGridTop;
+    shader::ShaderUint4 shadowGridControl;
+    shader::ShaderFloat4 shadowGridError;
+    shader::ShaderFloat4 shadowGridJitter;
+};
+
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입
 // VolumetricCloudComposeMsaaPixel). HLSL 이름은 1표본 판과 같고 장면 깊이만 MSAA다(표본 번호로
 // Load).
@@ -2253,6 +2323,15 @@ struct alignas(16) HeterogeneousVolumeConstants {
     // (velocity 쓰기 0/1, stochastic filtering 방식 0–3, 자기 그림자 맵 0/1 — AVSM 그림자 맵 CS는
     // 압축 0/1, 자기 그림자 표본 방식 1·2 — 47.5e절 HV6b)이다.
     shader::ShaderUint4 hvFeatures;
+    // voxel 격자 래스터 CS(47.5f절 HV7b1 — 다른 pass는 0): (격자 min — translated xyz, 균질 문턱),
+    // (2E, 0), (R_top xyz, bottom voxel 수 V), (bottom 해상도, indirection 0/1, jitter 0/1, 균질
+    // 합치기 0/1), 볼륨 world box (min, 0)·(max, 0)(translated)이다.
+    shader::ShaderFloat4 hvGridMin;
+    shader::ShaderFloat4 hvGridSize;
+    shader::ShaderUint4 hvGridTop;
+    shader::ShaderUint4 hvGridControl;
+    shader::ShaderFloat4 hvGridVolumeMin;
+    shader::ShaderFloat4 hvGridVolumeMax;
 };
 
 } // namespace rocks::render

@@ -5,6 +5,7 @@
 #include <Core/Math/Rotator.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/HeterogeneousVolumeAvsm.h>
+#include <Renderer/HeterogeneousVolumeVoxelGrid.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/RenderHeterogeneousVolumeTable.h>
 #include <Renderer/RenderLightTable.h>
@@ -221,8 +222,8 @@ SetupHeterogeneousVolumeShadowMap(const HeterogeneousVolumeSettings& settings,
         setup.directional = true;
         const Mat4d rotation = InverseRotationOf(L);
         const HeterogeneousVolumeCascadeMode mode = HeterogeneousVolumeShadowCascadeMode(settings);
-        if (mode == HeterogeneousVolumeCascadeMode::Disabled) {
-            // cascade 없음(UE :2770–2795): globalBounds 구 하나.
+        if (mode == HeterogeneousVolumeCascadeMode::Disabled || input.voxelGrid) {
+            // cascade 없음(UE :2770–2795, 격자 맵 :3990–4020): globalBounds 구 하나.
             setup.faceCount = 1;
             const Mat4d worldToShadow =
                 Mat4d::Translation(-global.origin) * rotation *
@@ -349,9 +350,11 @@ SetupHeterogeneousVolumeShadowMap(const HeterogeneousVolumeSettings& settings,
         {-1.0, 0.0, 0.0, 0.0, 0.0, 1.0}, {1.0, 0.0, 0.0, 0.0, 0.0, 1.0},
         {0.0, -1.0, 0.0, 0.0, 0.0, 1.0}, {0.0, 1.0, 0.0, 0.0, 0.0, 1.0},
         {0.0, 0.0, -1.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 1.0, 0.0, 0.0}};
+    // 격자 맵은 near 1(UE :4060 FPerspectiveMatrix(π/4, r, r, 1.0, 반경))이다.
     const double resolution = static_cast<double>(setup.resolution);
-    auto perspective = TryMakePerspective(math::Pi<double> / 4.0, resolution, resolution,
-                                          static_cast<double>(settings.shadowNearClippingDistance),
+    const double nearPlane =
+        input.voxelGrid ? 1.0 : static_cast<double>(settings.shadowNearClippingDistance);
+    auto perspective = TryMakePerspective(math::Pi<double> / 4.0, resolution, resolution, nearPlane,
                                           light.attenuationRadius, DepthRange::Standard);
     if (!perspective) {
         return SetupResult::Failure(ErrorCode::InvalidArgument);
@@ -369,6 +372,11 @@ SetupHeterogeneousVolumeShadowMap(const HeterogeneousVolumeSettings& settings,
         const Mat4d matrix = toLight * lookFrom.Value() * perspective.Value() * screen;
         if (auto finished = FinishFace(matrix, lightTranslated, L, setup.faces[index]); !finished) {
             return SetupResult::Failure(finished.Error());
+        }
+
+        // 격자 맵은 면 0만 평면을 둔다(UE :4070–4085 — 표본은 directional만 평면을 읽는다).
+        if (input.voxelGrid && index > 0) {
+            setup.faces[index].plane = Vector4<double>(0.0, 0.0, 0.0, 0.0);
         }
     }
 
@@ -554,10 +562,11 @@ void PackHeterogeneousVolumeCameraRecord(const HeterogeneousVolumeCameraMapSetup
         static_cast<float>(lightFaceSlots), static_cast<float>(lightSampleCount)};
 }
 
-Result<void> BuildHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
-                                               const RenderView& view,
-                                               const HeterogeneousVolumeView& volumes, bool wanted,
-                                               HeterogeneousVolumeShadowView& out) noexcept {
+Result<void>
+BuildHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
+                                  const RenderView& view, const HeterogeneousVolumeView& volumes,
+                                  bool wanted, HeterogeneousVolumeShadowView& out,
+                                  const HeterogeneousVolumeVoxelGrid* voxelGrid) noexcept {
     // 앞 호출이 붙인 카메라 시전 볼륨(늘 casters 끝)을 뗀다.
     if (out.cameraCasterCount > 0) {
         if (auto trimmed = out.casters.TryResize(out.cameraCasterOffset); !trimmed) {
@@ -572,6 +581,7 @@ Result<void> BuildHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings
     out.cameraCasterCount = 0;
     out.cameraSetupFailures = 0;
     out.cameraTooLarge = 0;
+    out.cameraGrid = false;
     if (!wanted || !settings.translucencyComposite) {
         return Result<void>::Success();
     }
@@ -585,6 +595,12 @@ Result<void> BuildHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings
     out.camera = camera.Value();
     out.cameraWanted = true;
     if (!out.camera.avsm) {
+        return Result<void>::Success();
+    }
+
+    // 격자 카메라 맵(47.5f절 HV7b1)은 시전 볼륨 없이 격자(= castShadow 볼륨)를 행진한다.
+    if (voxelGrid != nullptr) {
+        out.cameraGrid = !voxelGrid->IsEmpty();
         return Result<void>::Success();
     }
 
@@ -703,7 +719,8 @@ Result<void> BuildHeterogeneousVolumeShadowView(
     const RenderHeterogeneousVolumeTable& table, const RenderLightTable& lightTable,
     const ViewLights& lights, const ViewLightGrid& grid, Span<const ShadowViewSetup> shadowViews,
     uint32 viewIndex, const HeterogeneousVolumeSettings& settings, const RenderView& view,
-    bool wanted, HeterogeneousVolumeShadowView& out) noexcept {
+    bool wanted, HeterogeneousVolumeShadowView& out,
+    const HeterogeneousVolumeVoxelGrid* voxelGrid) noexcept {
     out.maps.Clear();
     out.casters.Clear();
     out.cameraCasterOffset = 0;
@@ -712,8 +729,10 @@ Result<void> BuildHeterogeneousVolumeShadowView(
     out.maxFaces = 0;
     out.precision32 = settings.shadowPrecision == 1;
     out.setupFailures = 0;
-    // 종류 0이 AVSM(47.5e절 HV6b), 나머지는 Beer다(UE clamp 0–1).
-    out.avsm = settings.shadowType <= 0;
+    // 종류 0이 AVSM(47.5e절 HV6b), 나머지는 Beer다(UE clamp 0–1). 격자 맵은 늘 AVSM이다(47.5f절
+    // HV7b1 — UE 격자 경로는 AVSM만 만든다).
+    out.voxelGrid = voxelGrid != nullptr;
+    out.avsm = out.voxelGrid || settings.shadowType <= 0;
     out.maxSampleCount = HeterogeneousVolumeAvsmSampleCount(settings);
     out.faceSlotCount = 0;
     out.avsmTooLarge = 0;
@@ -753,6 +772,39 @@ Result<void> BuildHeterogeneousVolumeShadowView(
             }
 
             lightViews[position] = &setup;
+        }
+
+        if (out.voxelGrid) {
+            if (voxelGrid->IsEmpty()) {
+                continue;
+            }
+
+            // 격자 box(UE FBoxSphereBounds(FBox) — 구 반경 |반 크기|)다.
+            HeterogeneousVolumeBounds gridBounds;
+            gridBounds.origin = (voxelGrid->boundsMin + voxelGrid->boundsMax) * 0.5;
+            gridBounds.extent = (voxelGrid->boundsMax - voxelGrid->boundsMin) * 0.5;
+            gridBounds.sphereRadius = gridBounds.extent.Length();
+            HeterogeneousVolumeShadowSetupInput input;
+            input.view = &view;
+            input.light = &light;
+            input.lightViews = Span<const ShadowViewSetup* const>(lightViews, lightViewCount);
+            input.globalBounds = gridBounds;
+            input.voxelGrid = true;
+            auto setup = SetupHeterogeneousVolumeShadowMap(settings, input);
+            if (!setup) {
+                ++out.setupFailures;
+                continue;
+            }
+
+            HeterogeneousVolumeShadowMap map;
+            map.lightIndex = slot;
+            map.lightRow = row;
+            map.setup = setup.Value();
+            if (auto added = out.maps.TryPushBack(map); !added) {
+                return added;
+            }
+
+            continue;
         }
 
         const usize casterOffset = out.casters.Size();

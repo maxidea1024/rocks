@@ -1,5 +1,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Renderer/HeterogeneousVolumeShadow.h>
+#include <Renderer/HeterogeneousVolumeVoxelGrid.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 
@@ -16,15 +17,48 @@ Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene)
     uint32 cameraSetupFailures = 0;
     uint32 cameraTooLarge = 0;
     const Span<const ShadowViewSetup> shadowViews = shadows_.views.View();
+    const auto volumesWanted = [this](const RenderViewResult& result) noexcept {
+        return HeterogeneousVolumesWanted(heterogeneousVolume_, result.view,
+                                          result.reflectionCapture) &&
+               !result.skyLightCapture;
+    };
+    // voxel 격자(47.5f절 HV7b1 — UE CollectHeterogeneousVolumeMeshBatches Shadows)는 장면 렌더마다
+    // 하나다: HV를 그리는 view들의 목록(view 순서)으로 정한다. 격자 pipeline이 아니면 빈 격자다.
+    const bool gridPipeline = HeterogeneousVolumeShadowPipelineGrid(heterogeneousVolume_);
+    heterogeneousVolumeGrid_.volumes.Clear();
+    heterogeneousVolumeGrid_.views.Clear();
+    heterogeneousVolumeGrid_.topResolution = IntVec3(0, 0, 0);
+    if (gridPipeline) {
+        Array<HeterogeneousVolumeVoxelGridSource> sources(*allocator_);
+        for (usize viewIndex = 0; viewIndex < viewCount_; ++viewIndex) {
+            const RenderViewResult& result = views_[viewIndex];
+            if (!volumesWanted(result) || result.heterogeneousVolumes.volumes.IsEmpty()) {
+                continue;
+            }
+
+            if (auto pushed = sources.TryPushBack(
+                    HeterogeneousVolumeVoxelGridSource{&result.view, &result.heterogeneousVolumes});
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        if (auto setup = SetupHeterogeneousVolumeVoxelGrid(heterogeneousVolume_, sources.View(),
+                                                           heterogeneousVolumeGrid_);
+            !setup) {
+            return setup;
+        }
+    }
+
+    const HeterogeneousVolumeVoxelGrid* voxelGrid =
+        gridPipeline ? &heterogeneousVolumeGrid_ : nullptr;
     for (usize viewIndex = 0; viewIndex < viewCount_; ++viewIndex) {
         RenderViewResult& result = views_[viewIndex];
-        const bool wanted = HeterogeneousVolumesWanted(heterogeneousVolume_, result.view,
-                                                       result.reflectionCapture) &&
-                            !result.skyLightCapture;
+        const bool wanted = volumesWanted(result);
         if (auto built = BuildHeterogeneousVolumeShadowView(
                 scene.HeterogeneousVolumes(), scene.Lights(), result.lights, result.lightGrid,
                 shadowViews, static_cast<uint32>(viewIndex), heterogeneousVolume_, result.view,
-                wanted, result.heterogeneousVolumeShadows);
+                wanted, result.heterogeneousVolumeShadows, voxelGrid);
             !built) {
             return built;
         }
@@ -34,7 +68,7 @@ Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene)
         if (auto camera = BuildHeterogeneousVolumeCameraMap(
                 heterogeneousVolume_, result.view, result.heterogeneousVolumes,
                 wanted && !result.heterogeneousVolumes.volumes.IsEmpty(),
-                result.heterogeneousVolumeShadows);
+                result.heterogeneousVolumeShadows, voxelGrid);
             !camera) {
             return camera;
         }

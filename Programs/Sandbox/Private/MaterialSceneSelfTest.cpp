@@ -6900,7 +6900,8 @@ void RunHeterogeneousVolumeScene(
     // 둘(47.5e절 HV6b)은 방식 0이고, 자기 그림자 run은 조명 캐시가 AVSM 맵을 표본한다.
     desc.heterogeneousVolume.shadows = mode == HeterogeneousVolumeSceneMode::Shadow ||
                                        mode == HeterogeneousVolumeSceneMode::ShadowAvsm ||
-                                       mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm;
+                                       mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm ||
+                                       mode == HeterogeneousVolumeSceneMode::VoxelGridShadow;
     if (mode == HeterogeneousVolumeSceneMode::ShadowAvsm ||
         mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm) {
         desc.heterogeneousVolume.shadowType = 0;
@@ -6911,7 +6912,8 @@ void RunHeterogeneousVolumeScene(
     // 반투명 합성(47.5e절 HV6c1 — Beer 카메라 맵, composition 0이라 반투명 앞 합성)과 AVSM 카메라
     // 맵·겹친 볼륨(HV6c2 — 종류 0)이다.
     const bool avsmCamera = mode == HeterogeneousVolumeSceneMode::TranslucentFrontAvsm ||
-                            mode == HeterogeneousVolumeSceneMode::OverlappingVolumes;
+                            mode == HeterogeneousVolumeSceneMode::OverlappingVolumes ||
+                            mode == HeterogeneousVolumeSceneMode::VoxelGridCameraMap;
     desc.heterogeneousVolume.translucencyComposite =
         mode == HeterogeneousVolumeSceneMode::TranslucentFrontComposite || avsmCamera;
     desc.heterogeneousVolume.translucencyType = avsmCamera ? 0 : 1;
@@ -6923,6 +6925,13 @@ void RunHeterogeneousVolumeScene(
                                           mode == HeterogeneousVolumeSceneMode::PreshadingR16;
     if (mode == HeterogeneousVolumeSceneMode::PreshadingR16) {
         desc.heterogeneousVolume.preshadingPixelFormat = 0;
+    }
+
+    // voxel 격자 run(47.5f절 HV7b1)은 격자 pipeline이다(그림자 run은 종류 1 그대로 — 격자 맵은
+    // 늘 AVSM).
+    if (mode == HeterogeneousVolumeSceneMode::VoxelGridShadow ||
+        mode == HeterogeneousVolumeSceneMode::VoxelGridCameraMap) {
+        desc.heterogeneousVolume.shadowPipeline = 1;
     }
 
     render::Renderer renderer(allocator, desc);
@@ -18411,7 +18420,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneMode::TranslucentFrontAvsm,
                     HeterogeneousVolumeSceneMode::OverlappingVolumes,
                     HeterogeneousVolumeSceneMode::Preshading,
-                    HeterogeneousVolumeSceneMode::PreshadingR16};
+                    HeterogeneousVolumeSceneMode::PreshadingR16,
+                    HeterogeneousVolumeSceneMode::VoxelGridShadow,
+                    HeterogeneousVolumeSceneMode::VoxelGridCameraMap};
                 static_assert(sizeof(heterogeneousModes) / sizeof(heterogeneousModes[0]) ==
                               HeterogeneousVolumeSceneRunCount);
                 for (uint32 index = 0; index < HeterogeneousVolumeSceneRunCount; ++index) {

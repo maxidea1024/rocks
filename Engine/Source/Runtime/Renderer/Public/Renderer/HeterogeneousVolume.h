@@ -154,6 +154,32 @@ struct HeterogeneousVolumeSettings {
     // 볼륨 voxel 해상도 덮어쓰기다(UE VolumeResolution.X·Y·Z 0): 성분이 > 0이면 그 축을 바꾼다.
     // preshading 굽기와 조명 캐시 해상도(live 포함)가 읽고, live step의 voxel 크기는 읽지 않는다.
     IntVec3 volumeResolutionOverride{0, 0, 0};
+    // voxel 격자 그림자 pipeline이다(47.5f절 HV7b1 — UE .Shadows.Pipeline 0, clamp 0–1): 0 live
+    // 광원·카메라 맵(HV6), 1 voxel 격자로 만드는 AVSM 맵이다.
+    int32 shadowPipeline = 0;
+    // 격자 맵 행진 step(world 단위 — UE .Shadows.StepSize 2, ≥ 0.01), frustum 안·밖 shading
+    // rate(UE .Shadows.ShadingRate 1·.Shadows.OutOfFrustumShadingRate 2 — int, ≥ 0.1)와 격자
+    // 래스터 jitter(UE .Shadows.Jitter 0)다.
+    float shadowGridStepSize = 2.0f;
+    float shadowShadingRate = 1.0f;
+    int32 shadowOutOfFrustumShadingRate = 2;
+    bool shadowGridJitter = false;
+    // ortho 격자(UE OrthoGrid 1)와 bottom 단계 메모리 상한(MB — UE
+    // OrthoGrid.MaxBottomLevelMemoryInMegabytes 128, ≥ 1)이다.
+    bool orthoGrid = true;
+    int32 orthoGridMaxBottomLevelMemoryMb = 128;
+    // bottom 해상도(UE Tessellation.BottomLevelGrid.Resolution 4 — clamp 1–4)·균질 합치기(1)·그
+    // 문턱(1e−3)이다.
+    int32 gridBottomLevelResolution = 4;
+    bool gridHomogeneousAggregation = true;
+    float gridHomogeneousThreshold = 1.0e-3f;
+    // indirection 격자(UE Tessellation.IndirectionGrid 1)와 해상도(4 — clamp 1–4)다.
+    bool gridIndirection = true;
+    int32 gridIndirectionResolution = 4;
+    // frustum 안·밖 최소 voxel 크기(UE Tessellation.MinimumVoxelSizeInFrustum 0.1·
+    // …OutsideFrustum 100 — ≥ 0.01)다.
+    float gridMinVoxelSizeInFrustum = 0.1f;
+    float gridMinVoxelSizeOutsideFrustum = 100.0f;
 };
 
 // local bounds다(중심·반 크기). sphereRadius는 world bounds의 구 반경이다(UE FBoxSphereBounds —

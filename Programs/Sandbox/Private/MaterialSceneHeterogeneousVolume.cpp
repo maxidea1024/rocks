@@ -211,13 +211,15 @@ bool HeterogeneousVolumeSceneShadowRun(HeterogeneousVolumeSceneMode mode) noexce
     return mode == HeterogeneousVolumeSceneMode::Shadow ||
            mode == HeterogeneousVolumeSceneMode::ShadowOff ||
            mode == HeterogeneousVolumeSceneMode::ShadowAvsm ||
-           mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm;
+           mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm ||
+           mode == HeterogeneousVolumeSceneMode::VoxelGridShadow;
 }
 
 bool HeterogeneousVolumeSceneTranslucentRun(HeterogeneousVolumeSceneMode mode) noexcept {
     return mode == HeterogeneousVolumeSceneMode::TranslucentFront ||
            mode == HeterogeneousVolumeSceneMode::TranslucentFrontComposite ||
-           mode == HeterogeneousVolumeSceneMode::TranslucentFrontAvsm;
+           mode == HeterogeneousVolumeSceneMode::TranslucentFrontAvsm ||
+           mode == HeterogeneousVolumeSceneMode::VoxelGridCameraMap;
 }
 
 rocks::render::RenderLightDesc
@@ -255,7 +257,8 @@ HeterogeneousVolumeSceneVolume(rocks::render::RenderMaterialId material, bool vi
     desc.minimumVoxelSize = static_cast<float>(HeterogeneousVolumeSceneWorldPerLocal);
     desc.material = material;
     desc.visible = visible;
-    desc.castShadow = shadowRun;
+    // 격자 카메라 맵 run(47.5f절 HV7b1)은 격자에 들도록 castShadow다(해는 그림자 없음).
+    desc.castShadow = shadowRun || mode == HeterogeneousVolumeSceneMode::VoxelGridCameraMap;
     return desc;
 }
 
@@ -360,7 +363,11 @@ void CheckHeterogeneousVolumeScene(
                       {&runs[11],
                        "scene HV AVSM self-shadow run dims the floor under the volume by the CPU "
                        "transmittance",
-                       "scene HV AVSM self-shadow run leaves the floor beside the volume lit"}};
+                       "scene HV AVSM self-shadow run leaves the floor beside the volume lit"},
+                      {&runs[18],
+                       "scene HV voxel grid shadow dims the floor under the volume by the CPU "
+                       "transmittance",
+                       "scene HV voxel grid shadow leaves the floor beside the volume lit"}};
     for (const auto& entry : shadowRuns) {
         const double underRatio = pixels ? SceneHvRatio(*entry.run, unshadowed, underPixel) : -1.0;
         const double besideRatio =
@@ -402,7 +409,10 @@ void CheckHeterogeneousVolumeScene(
          "scene HV composited with translucency keeps the plane in front of the volume"},
         {&runs[14], plane + volumeCenter * (1.0 - SceneHvPlaneOpacity),
          "scene HV composited with translucency through the adaptive camera map keeps the plane "
-         "in front of the volume"}};
+         "in front of the volume"},
+        {&runs[19], plane + volumeCenter * (1.0 - SceneHvPlaneOpacity),
+         "scene HV composited with translucency through the voxel grid camera map keeps the "
+         "plane in front of the volume"}};
     for (const auto& entry : translucentRuns) {
         const rocks::Vec3d pixel = SceneHvPixel(*entry.run, SceneHvCenterPixel, SceneHvCenterPixel);
         check(

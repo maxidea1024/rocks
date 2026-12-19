@@ -890,6 +890,88 @@ constinit CVar<int32> HeterogeneousVolumesVolumeResolutionZVar =
         .Help("Overrides the preshading and lighting volume resolution in Z; 0 uses the volume "
               "resolution (UE r.HeterogeneousVolumes.VolumeResolution.Z).");
 
+constinit CVar<int32> HeterogeneousVolumesShadowsPipelineVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.pipeline", 0)
+        .Help(
+            "Shadow pipeline: 0 marches the volume materials for every light and camera map, 1 "
+            "builds a voxel grid once and marches it (UE r.HeterogeneousVolumes.Shadows.Pipeline).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesShadowsStepSizeVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.step_size", 2.0f)
+        .Help("Step size in world units of the voxel grid light and camera map march; values below "
+              "0.01 use 0.01 (UE r.HeterogeneousVolumes.Shadows.StepSize).");
+
+constinit CVar<float> HeterogeneousVolumesShadowsShadingRateVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.shading_rate", 1.0f)
+        .Help("Voxel grid shading rate inside the view frustum; values below 0.1 use 0.1 (UE "
+              "r.HeterogeneousVolumes.Shadows.ShadingRate).");
+
+constinit CVar<int32> HeterogeneousVolumesShadowsOutOfFrustumShadingRateVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.out_of_frustum_shading_rate", 2)
+        .Help("Voxel grid shading rate outside the view frustum (UE "
+              "r.HeterogeneousVolumes.Shadows.OutOfFrustumShadingRate).");
+
+constinit CVar<int32> HeterogeneousVolumesShadowsJitterVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.jitter", 0)
+        .Help("Jitters the voxel grid rasterization samples with blue noise (UE "
+              "r.HeterogeneousVolumes.Shadows.Jitter).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesOrthoGridVar =
+    cvar::Var("render.heterogeneous_volumes.ortho_grid", 1)
+        .Help("Builds the orthographic voxel grid for the voxel grid shadow pipeline (UE "
+              "r.HeterogeneousVolumes.OrthoGrid).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesOrthoGridMaxBottomLevelMemoryVar =
+    cvar::Var("render.heterogeneous_volumes.ortho_grid.max_bottom_level_memory_in_megabytes", 128)
+        .Help("Memory of each bottom level voxel buffer in megabytes; values below 1 use 1 (UE "
+              "r.HeterogeneousVolumes.OrthoGrid.MaxBottomLevelMemoryInMegabytes).");
+
+constinit CVar<int32> HeterogeneousVolumesBottomLevelGridResolutionVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.bottom_level_grid.resolution", 4)
+        .Help("Bottom level voxel grid resolution per cell, clamped to 1-4 (UE "
+              "r.HeterogeneousVolumes.Tessellation.BottomLevelGrid.Resolution).");
+
+constinit CVar<int32> HeterogeneousVolumesHomogeneousAggregationVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.bottom_level_grid.homogeneous_aggregation",
+              1)
+        .Help("Stores a homogeneous bottom level cell as one voxel (UE "
+              "r.HeterogeneousVolumes.Tessellation.BottomLevelGrid.HomogeneousAggregation).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesHomogeneousAggregationThresholdVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.bottom_level_grid."
+              "homogeneous_aggregation_threshold",
+              1.0e-3f)
+        .Help("Relative standard error below which a bottom level cell is homogeneous (UE "
+              "r.HeterogeneousVolumes.Tessellation.BottomLevelGrid.HomogeneousAggregationThreshold"
+              ").");
+
+constinit CVar<int32> HeterogeneousVolumesIndirectionGridVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.indirection_grid", 1)
+        .Help("Adds an indirection level between the top and bottom voxel grids (UE "
+              "r.HeterogeneousVolumes.Tessellation.IndirectionGrid).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesIndirectionGridResolutionVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.indirection_grid.resolution", 4)
+        .Help("Indirection voxel grid resolution per cell, clamped to 1-4 (UE "
+              "r.HeterogeneousVolumes.Tessellation.IndirectionGrid.Resolution).");
+
+constinit CVar<float> HeterogeneousVolumesMinimumVoxelSizeInFrustumVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.minimum_voxel_size_in_frustum", 0.1f)
+        .Help("Smallest voxel grid voxel inside the view frustum in world units; values below "
+              "0.01 use 0.01 (UE r.HeterogeneousVolumes.Tessellation.MinimumVoxelSizeInFrustum).");
+
+constinit CVar<float> HeterogeneousVolumesMinimumVoxelSizeOutsideFrustumVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.minimum_voxel_size_outside_frustum",
+              100.0f)
+        .Help("Smallest voxel grid voxel outside the view frustum in world units; values below "
+              "0.01 use 0.01 (UE "
+              "r.HeterogeneousVolumes.Tessellation.MinimumVoxelSizeOutsideFrustum).");
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1448,7 +1530,21 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::HeterogeneousVolumesPreshadingPixelFormatVar,
         renderer_settings_detail::HeterogeneousVolumesVolumeResolutionXVar,
         renderer_settings_detail::HeterogeneousVolumesVolumeResolutionYVar,
-        renderer_settings_detail::HeterogeneousVolumesVolumeResolutionZVar);
+        renderer_settings_detail::HeterogeneousVolumesVolumeResolutionZVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsPipelineVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsStepSizeVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsShadingRateVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsOutOfFrustumShadingRateVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsJitterVar,
+        renderer_settings_detail::HeterogeneousVolumesOrthoGridVar,
+        renderer_settings_detail::HeterogeneousVolumesOrthoGridMaxBottomLevelMemoryVar,
+        renderer_settings_detail::HeterogeneousVolumesBottomLevelGridResolutionVar,
+        renderer_settings_detail::HeterogeneousVolumesHomogeneousAggregationVar,
+        renderer_settings_detail::HeterogeneousVolumesHomogeneousAggregationThresholdVar,
+        renderer_settings_detail::HeterogeneousVolumesIndirectionGridVar,
+        renderer_settings_detail::HeterogeneousVolumesIndirectionGridResolutionVar,
+        renderer_settings_detail::HeterogeneousVolumesMinimumVoxelSizeInFrustumVar,
+        renderer_settings_detail::HeterogeneousVolumesMinimumVoxelSizeOutsideFrustumVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -1561,6 +1657,24 @@ HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
     settings.volumeResolutionOverride = IntVec3(HeterogeneousVolumesVolumeResolutionXVar.Get(),
                                                 HeterogeneousVolumesVolumeResolutionYVar.Get(),
                                                 HeterogeneousVolumesVolumeResolutionZVar.Get());
+    settings.shadowPipeline = HeterogeneousVolumesShadowsPipelineVar.Get();
+    settings.shadowGridStepSize = HeterogeneousVolumesShadowsStepSizeVar.Get();
+    settings.shadowShadingRate = HeterogeneousVolumesShadowsShadingRateVar.Get();
+    settings.shadowOutOfFrustumShadingRate =
+        HeterogeneousVolumesShadowsOutOfFrustumShadingRateVar.Get();
+    settings.shadowGridJitter = HeterogeneousVolumesShadowsJitterVar.Get() != 0;
+    settings.orthoGrid = HeterogeneousVolumesOrthoGridVar.Get() != 0;
+    settings.orthoGridMaxBottomLevelMemoryMb =
+        HeterogeneousVolumesOrthoGridMaxBottomLevelMemoryVar.Get();
+    settings.gridBottomLevelResolution = HeterogeneousVolumesBottomLevelGridResolutionVar.Get();
+    settings.gridHomogeneousAggregation = HeterogeneousVolumesHomogeneousAggregationVar.Get() != 0;
+    settings.gridHomogeneousThreshold =
+        HeterogeneousVolumesHomogeneousAggregationThresholdVar.Get();
+    settings.gridIndirection = HeterogeneousVolumesIndirectionGridVar.Get() != 0;
+    settings.gridIndirectionResolution = HeterogeneousVolumesIndirectionGridResolutionVar.Get();
+    settings.gridMinVoxelSizeInFrustum = HeterogeneousVolumesMinimumVoxelSizeInFrustumVar.Get();
+    settings.gridMinVoxelSizeOutsideFrustum =
+        HeterogeneousVolumesMinimumVoxelSizeOutsideFrustumVar.Get();
     return settings;
 }
 

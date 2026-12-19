@@ -1023,6 +1023,14 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // voxel 격자 엔진 CS(47.5f절 HV7b1)다. 옛 쿠킹이면 없다(격자 pipeline view가 알린다).
+    HeterogeneousVolumeVoxelGridShaders heterogeneousVolumeVoxelGrid;
+    if (auto opened =
+            OpenHeterogeneousVolumeVoxelGrid(*allocator_, shaders, heterogeneousVolumeVoxelGrid);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1125,6 +1133,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     heterogeneousVolumeHoldoutCompose_ = Move(heterogeneousVolumeHoldoutCompose);
     heterogeneousVolumeUpsample_ = Move(heterogeneousVolumeUpsample);
     heterogeneousVolumeAvsm_ = Move(heterogeneousVolumeAvsm);
+    heterogeneousVolumeVoxelGrid_ = Move(heterogeneousVolumeVoxelGrid);
+    heterogeneousVolumeVoxelGridMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
     heterogeneousVolumeUpsampleMissingReported_ = false;
     skyAtmosphere_ = Move(sky);
@@ -2228,6 +2238,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     heterogeneousVolumeHoldoutCompose_ = FullscreenPixelShader{};
     heterogeneousVolumeUpsample_ = HeterogeneousVolumeUpsampleShaders{};
     heterogeneousVolumeAvsm_ = HeterogeneousVolumeAvsmShaders{};
+    heterogeneousVolumeVoxelGrid_ = HeterogeneousVolumeVoxelGridShaders{};
     heterogeneousVolumePreshaded_ = UniquePtr<HeterogeneousVolumePreshadedShaders>{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
@@ -6798,6 +6809,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                     "old cook); editor pick requests get no result");
         }
     };
+    // voxel 격자 GPU 자원(47.5f절 HV7b1)은 장면 렌더마다 하나다(격자 맵을 처음 그리는 view가
+    // 만든다).
+    HeterogeneousVolumeVoxelGridResources heterogeneousVolumeGrid;
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -8602,7 +8616,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (drawMaterials) {
             auto volumeShadows = AddHeterogeneousVolumeShadowPasses(
                 device, handles, graph, cache, importedTextures, view, *parameters, bindings,
-                lightGridOutput.lightDataView, depth.Value());
+                lightGridOutput.lightDataView, depth.Value(), heterogeneousVolumeGrid);
             if (!volumeShadows) {
                 return Result<void>::Failure(volumeShadows.Error());
             }
