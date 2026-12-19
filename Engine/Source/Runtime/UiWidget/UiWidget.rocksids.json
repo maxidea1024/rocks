@@ -855,6 +855,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryWidgetAsset_",
+      "id": "0887e038e3604f05bc3b023b70e8ac35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ListViewWidget::entryWidgetClass_",
       "id": "e6306ff1c8464377a371566f9abb8310",
       "aliases": [],
