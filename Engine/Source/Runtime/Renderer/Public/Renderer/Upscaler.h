@@ -27,6 +27,8 @@
 //   auto written = upscaler.AddPasses(graph, cache, in);  // 스왑체인이면 null 텍스처
 namespace rocks::render {
 
+class ShaderSet;
+
 enum class UpscalerKind : uint8 {
     // 한 프레임만 읽는다(tone map 뒤, LDR 부호화 입력).
     Spatial = 0,
@@ -48,6 +50,11 @@ struct UpscalerCaps {
     bool hdrInput = false;
     // 내부 sharpen이 있는지다(있으면 사슬 sharpen과 겹치지 않게 호스트가 고른다).
     bool internalSharpen = false;
+    // history 알파를 옮기는지다(PostSettings::propagateAlpha view — 50.6절 UP2c). 거짓이면 그런
+    // view는 내장으로 돈다(AlphaUnsupported).
+    bool propagatesAlpha = false;
+    // 직교 view를 받는지다(50.6절 UP2c — 거짓이면 직교 view는 내장, ProjectionUnsupported).
+    bool orthographic = false;
     // 받는 화면 비율(render ÷ 출력, 축마다) 범위다.
     float minFraction = 0.0f;
     float maxFraction = 0.0f;
@@ -98,6 +105,13 @@ struct UpscaleInputs {
     Vec2 jitter;
     float deltaTime = 0.0f;
     bool resetHistory = false;
+    // 외부 어댑터의 입력이다(50.6절 UP2c): 엔진 셰이더 집합(사슬이 채운다 — 어댑터는 자기 CS
+    // 항목을 집합·epoch가 바뀌면 다시 연다), 원근 near(cm), 수평·수직 tan(화각 / 2), RCAS 세기(0–1,
+    // 0이면 끔). 내장은 읽지 않는다.
+    ShaderSet* engineShaders = nullptr;
+    float nearPlane = 0.0f;
+    Vec2 tanHalfFov;
+    float sharpness = 0.0f;
     // 내장 temporal(29.9절)의 입력이다: color 텍스처 폭·높이, 직전 출력(원점 사각형 history —
     // null이면 이력 버림과 같다)과 그 크기·preExposure, 이번 preExposure, 현재 → 이전 jitter 없는
     // clip 행렬, 양자화 프레임 번호(ViewDesc::frameIndex)다.

@@ -16,7 +16,7 @@ bool UsesTemporalUpsampling(const PostSettings& post) noexcept {
 
 TemporalUpscalerResolution ResolveTemporalUpscaler(const PostSettings& post,
                                                    const TemporalUpscalerAvailability& availability,
-                                                   float fraction) noexcept {
+                                                   float fraction, bool orthographic) noexcept {
     TemporalUpscalerResolution resolution;
     if (post.antiAliasing != AntiAliasingMethod::TemporalAA ||
         post.temporalUpscaler == TemporalUpscalerMethod::Builtin) {
@@ -37,6 +37,16 @@ TemporalUpscalerResolution ResolveTemporalUpscaler(const PostSettings& post,
 
     if (!(fraction >= entry.minFraction && fraction <= entry.maxFraction)) {
         resolution.reason = TemporalUpscalerUnavailableReason::FractionOutOfRange;
+        return resolution;
+    }
+
+    if (post.propagateAlpha && !entry.propagatesAlpha) {
+        resolution.reason = TemporalUpscalerUnavailableReason::AlphaUnsupported;
+        return resolution;
+    }
+
+    if (orthographic && !entry.orthographic) {
+        resolution.reason = TemporalUpscalerUnavailableReason::ProjectionUnsupported;
         return resolution;
     }
 
@@ -96,6 +106,10 @@ TemporalUpscalerUnavailableReasonName(TemporalUpscalerUnavailableReason reason) 
         return "Unsupported";
     case TemporalUpscalerUnavailableReason::FractionOutOfRange:
         return "FractionOutOfRange";
+    case TemporalUpscalerUnavailableReason::AlphaUnsupported:
+        return "AlphaUnsupported";
+    case TemporalUpscalerUnavailableReason::ProjectionUnsupported:
+        return "ProjectionUnsupported";
     }
 
     return "Unknown";

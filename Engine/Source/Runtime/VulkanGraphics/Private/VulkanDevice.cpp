@@ -722,6 +722,8 @@ Result<void> VulkanDevice::CreateLogicalDevice() noexcept {
     features.imageCubeArray = supported.imageCubeArray;
     features.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;
     features.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
+    // 확장 storage image 형식(rg16f·r16f·r8 등 — Renderer 50.6절 FSR)이다.
+    features.shaderStorageImageExtendedFormats = supported.shaderStorageImageExtendedFormats;
     features.shaderInt64 = atomic64_ ? supported.shaderInt64 : VK_FALSE;
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue = {};

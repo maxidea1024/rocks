@@ -76,6 +76,9 @@ DeviceCaps QueryDeviceCaps(ID3D11Device* device, IDXGIAdapter1* adapter) noexcep
     limits.textureArrayLayers = D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION;
     limits.samplerAnisotropy = D3D11_MAX_MAXANISOTROPY;
 
+    D3D11_FEATURE_DATA_D3D11_OPTIONS2 options2 = {};
+    const bool options2Known = SUCCEEDED(
+        device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2, &options2, sizeof(options2)));
     D3D11_FEATURE_DATA_D3D11_OPTIONS3 options3 = {};
     const bool options3Known = SUCCEEDED(
         device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS3, &options3, sizeof(options3)));
@@ -103,6 +106,10 @@ DeviceCaps QueryDeviceCaps(ID3D11Device* device, IDXGIAdapter1* adapter) noexcep
     features.srgbPairView = true;
     features.vertexStores = level11_1;
     features.pixelStores = true;
+    // FL 11.0 typed UAV 저장 필수 형식이다. 읽기는 OPTIONS2다.
+    features.storageImageExtendedFormats = true;
+    features.typedUavLoadAdditionalFormats =
+        options2Known && options2.TypedUAVLoadAdditionalFormats;
     features.hdrOutput = dxgi::AdapterHasHdrOutput(adapter);
     features.resourceBindingTier = 0;
     features.shaderModel = 50;

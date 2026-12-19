@@ -529,61 +529,86 @@ FfxFloat32x4 FrameInfo() {
 }
 #endif
 
-#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_0)
-// mip 0–5 UAV다(mip 5는 마지막 group이 다른 group의 값을 읽어 globallycoherent — 생성 선언).
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_5)
+// mip 0–5 UAV다(mip 5는 마지막 group이 다른 group의 값을 읽어 globallycoherent — 생성 선언). mip마다
+// 묶는 조건이 따로다: luma pyramid는 mip 5만 읽고 쓰므로 mip 5만 묶는다(UAV 수 — 50.6절 UP2c).
 FfxFloat32x2 RWLoadPyramid(FFX_PARAMETER_IN FfxInt32x2 iPxPos, FFX_PARAMETER_IN FfxUInt32 index) {
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_0)
     if (index == 0) {
         return fsrSpdMip0Target[iPxPos];
     }
+#endif
 
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_1)
     if (index == 1) {
         return fsrSpdMip1Target[iPxPos];
     }
+#endif
 
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_2)
     if (index == 2) {
         return fsrSpdMip2Target[iPxPos];
     }
+#endif
 
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_3)
     if (index == 3) {
         return fsrSpdMip3Target[iPxPos];
     }
+#endif
 
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_4)
     if (index == 4) {
         return fsrSpdMip4Target[iPxPos];
     }
+#endif
 
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_5)
     if (index == 5) {
         return fsrSpdMip5Target[iPxPos];
     }
+#endif
 
     return 0;
 }
 
 void StorePyramid(FFX_PARAMETER_IN FfxInt32x2 iPxPos, FFX_PARAMETER_IN FfxFloat32x2 outValue,
                   FFX_PARAMETER_IN FfxUInt32 index) {
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_0)
     if (index == 0) {
         fsrSpdMip0Target[iPxPos] = outValue;
     }
+#endif
 
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_1)
     if (index == 1) {
         fsrSpdMip1Target[iPxPos] = outValue;
     }
+#endif
 
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_2)
     if (index == 2) {
         fsrSpdMip2Target[iPxPos] = outValue;
     }
+#endif
 
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_3)
     if (index == 3) {
         fsrSpdMip3Target[iPxPos] = outValue;
     }
+#endif
 
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_4)
     if (index == 4) {
         fsrSpdMip4Target[iPxPos] = outValue;
     }
+#endif
 
+#if defined(FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_5)
     if (index == 5) {
         fsrSpdMip5Target[iPxPos] = outValue;
     }
+#endif
 }
 #endif
 

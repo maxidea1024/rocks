@@ -27,6 +27,11 @@ enum class TemporalUpscalerUnavailableReason : uint8 {
     Unsupported = 2,
     // render ÷ 출력 비율이 어댑터 범위 밖이다.
     FractionOutOfRange = 3,
+    // view가 알파를 전파하는데(PostSettings::propagateAlpha) 어댑터가 알파를 옮기지 않는다(50.6절
+    // UP2c).
+    AlphaUnsupported = 4,
+    // 직교 view인데 어댑터가 원근만 받는다(50.6절 UP2c).
+    ProjectionUnsupported = 5,
 };
 
 // 방식 하나의 쓸 수 있음이다(RendererGpu가 등록 때 QueryCaps로 채운다).
@@ -35,6 +40,9 @@ struct TemporalUpscalerAvailabilityEntry {
     bool supported = false;
     float minFraction = 0.0f;
     float maxFraction = 0.0f;
+    // UpscalerCaps의 propagatesAlpha·orthographic이다.
+    bool propagatesAlpha = false;
+    bool orthographic = false;
 };
 
 // 방식마다의 쓸 수 있음이다(Builtin 칸은 쓰지 않는다).
@@ -51,12 +59,13 @@ struct TemporalUpscalerResolution {
 // jitter·내장 TAA가 upsampling 판인가다(50.5절 3): temporalUpsampling이거나 외부 방식을 골랐다.
 ROCKS_RENDERER_API bool UsesTemporalUpsampling(const PostSettings& post) noexcept;
 
-// 이번 프레임 방식이다(50.5절 3). AA가 TemporalAA가 아니거나 Builtin이면 Builtin(이유 없음), 고른
-// 어댑터가 없음·지원 안 함·fraction(render 폭 ÷ 출력 폭)이 범위 밖(NaN 포함)이면 Builtin과 그
-// 이유다. 알 수 없는 방식 값은 NotRegistered다.
+// 이번 프레임 방식이다(50.5절 3·50.6절 UP2c). AA가 TemporalAA가 아니거나 Builtin이면 Builtin(이유
+// 없음), 고른 어댑터가 없음·지원 안 함·fraction(render 폭 ÷ 출력 폭)이 범위 밖(NaN 포함)·알파
+// 전파 view인데 어댑터가 알파를 옮기지 않음·직교 view(orthographic)인데 어댑터가 원근만 받음이면 그
+// 순서로 처음 걸린 이유와 Builtin이다. 알 수 없는 방식 값은 NotRegistered다.
 ROCKS_RENDERER_API TemporalUpscalerResolution
 ResolveTemporalUpscaler(const PostSettings& post, const TemporalUpscalerAvailability& availability,
-                        float fraction) noexcept;
+                        float fraction, bool orthographic = false) noexcept;
 
 // FSR 품질 모드의 출력 ÷ render 비율이다(FFX ffxFsr3UpscalerGetUpscaleRatioFromQualityMode —
 // NativeAA 1, Quality 1.5, Balanced 1.7, Performance 2, UltraPerformance 3). Custom·알 수 없는

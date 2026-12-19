@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
+#include <RenderBase/RenderHandle.h>
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <Renderer/Upscaler.h>
@@ -15,8 +17,9 @@
 //
 // 수명: history(SDK context·내부 자원)는 어댑터가 (UpscaleInputs::scene, view)마다 가진다.
 // RendererGpu가 view·장면이 사라지거나 그 view의 방식이 바뀌면 RetireSceneView, Close에서
-// ReleaseAll을 부른다. 상속한 RetireView(view)는 모든 장면의 그 view를 놓는다. 객체는 렌더러
-// 스레드 하나에서 쓴다.
+// ReleaseAll을 부른다. 상속한 RetireView(view)는 모든 장면의 그 view를 놓는다. 놓은 렌더 handle은
+// 어댑터가 모아 두고 RendererGpu가 TakeRetiredHandles로 받아 그 프레임 retired에 붙인다(50.6절
+// UP2c). 객체는 렌더러 스레드 하나에서 쓴다.
 namespace rocks::render {
 
 class ROCKS_RENDERER_API TemporalUpscalerAdapter : public Upscaler {
@@ -29,6 +32,11 @@ public:
 
     // 모든 view의 history와 장치 자원을 놓는다(렌더러 Close·장치 잃음).
     virtual void ReleaseAll() noexcept = 0;
+
+    // 놓은 렌더 handle(RetireSceneView·RetireView·ReleaseAll·크기가 바뀌어 다시 만든 자원)을
+    // retired 뒤에 붙이고 비운다. 붙이지 못한(할당 실패) handle은 남겨 다음 호출에 다시 넘긴다
+    // (Log Error 한 번).
+    virtual void TakeRetiredHandles(Array<RenderHandle>& retired) noexcept = 0;
 };
 
 } // namespace rocks::render

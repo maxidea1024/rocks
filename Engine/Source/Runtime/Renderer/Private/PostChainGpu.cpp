@@ -704,6 +704,10 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         temporal.propagateAlpha = settings.propagateAlpha;
         temporal.scene = inputs.scene;
         temporal.deltaTime = inputs.deltaTime;
+        temporal.engineShaders = inputs.engineShaders;
+        temporal.nearPlane = inputs.nearPlane;
+        temporal.tanHalfFov = inputs.tanHalfFov;
+        temporal.sharpness = inputs.upscalerSharpness;
         if (inputs.temporalAdapter != nullptr) {
             // 어댑터 history는 어댑터 소유다(50.2절 D8).
             temporal.history = GraphTexture{};

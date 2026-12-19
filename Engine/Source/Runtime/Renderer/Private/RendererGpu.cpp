@@ -1573,6 +1573,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     temporalUpscalerRetired_.Clear();
+    TakeTemporalUpscalerHandles(retired);
     for (const GtaoHistoryEntry& entry : scene.latestGtaoHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -2179,6 +2180,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     for (UniquePtr<TemporalUpscalerAdapter>& adapter : temporalUpscalers_) {
         if (adapter != nullptr) {
             adapter->ReleaseAll();
+            adapter->TakeRetiredHandles(retired);
             adapter.Reset();
         }
     }
@@ -4736,6 +4738,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 모두 retired로 넘긴다(HZB와 같다).
     buffers.previousExposure.Clear();
     buffers.temporalExposure.Clear();
+    // 외부 업스케일러가 놓은 handle(지난 프레임까지 놓은 view·크기가 바뀌어 다시 만든 자원)은 이
+    // 그래프 뒤에 회수한다(50.6절 UP2c). 아래 예약보다 먼저 붙인다(이번 프레임에 놓는 view는 다음
+    // 프레임에 붙는다 — 어댑터는 놓은 자원을 다시 쓰지 않는다).
+    TakeTemporalUpscalerHandles(retired);
     // retired 자리를 먼저 확보한다 — 넘기는 도중 실패하면 넘긴 handle이 latest에 남아 다음 프레임에
     // 다시 retire되거나 import된다.
     if (auto reserved = retired.TryReserve(
@@ -11634,6 +11640,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (view.view.temporalAA && temporalMethod != TemporalUpscalerMethod::Builtin) {
                 post.temporalAdapter =
                     temporalUpscalers_[static_cast<uint32>(temporalMethod)].Get();
+                // 어댑터 입력(50.6절 UP2c): 수평 화각과 render 크기 비로 수직 tan을 얻는다(고르기가
+                // 직교 view를 원근만 받는 어댑터에서 뺐다).
+                const double tanX = math::Tan(view.view.horizontalFov * 0.5);
+                const double aspect = static_cast<double>(view.view.renderSize.x) /
+                                      static_cast<double>(view.view.renderSize.y);
+                post.engineShaders = shaders_;
+                post.nearPlane = static_cast<float>(view.view.nearPlane);
+                post.tanHalfFov = Vec2(static_cast<float>(tanX), static_cast<float>(tanX / aspect));
             }
 
             if (view.view.temporalAA) {

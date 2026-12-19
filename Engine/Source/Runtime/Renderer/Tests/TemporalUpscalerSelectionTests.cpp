@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Core/Text/StringView.h>
 #include <Graphics/DeviceCaps.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/PostSettings.h>
@@ -95,6 +96,9 @@ public:
     }
 
     void ReleaseAll() noexcept override {
+    }
+
+    void TakeRetiredHandles(Array<render::RenderHandle>&) noexcept override {
     }
 
 private:
@@ -226,6 +230,43 @@ TEST(TemporalUpscaler_ResolveTable) {
         CHECK(resolved.method == TemporalUpscalerMethod::Builtin);
         CHECK(resolved.reason == TemporalUpscalerUnavailableReason::FractionOutOfRange);
     }
+}
+
+// 알파 전파·직교 view(50.6절 UP2c): 어댑터 칸이 거짓이면 그 이유로 내장이고, 참이면 FSR이다.
+// 판정 순서는 비율 범위 → 알파 → 투영이다.
+TEST(TemporalUpscaler_ResolveAlphaAndProjection) {
+    render::TemporalUpscalerAvailability fsr = FsrOnly(true);
+    render::PostSettings alpha = TemporalPost(TemporalUpscalerMethod::Fsr);
+    alpha.propagateAlpha = true;
+    const auto alphaRefused = render::ResolveTemporalUpscaler(alpha, fsr, 0.5f);
+    CHECK(alphaRefused.method == TemporalUpscalerMethod::Builtin);
+    CHECK(alphaRefused.reason == TemporalUpscalerUnavailableReason::AlphaUnsupported);
+    const render::PostSettings plain = TemporalPost(TemporalUpscalerMethod::Fsr);
+    const auto orthoRefused = render::ResolveTemporalUpscaler(plain, fsr, 0.5f, true);
+    CHECK(orthoRefused.method == TemporalUpscalerMethod::Builtin);
+    CHECK(orthoRefused.reason == TemporalUpscalerUnavailableReason::ProjectionUnsupported);
+    // 둘 다 걸리면 알파가 먼저이고, 비율 범위 밖이 그보다 먼저다.
+    CHECK(render::ResolveTemporalUpscaler(alpha, fsr, 0.5f, true).reason ==
+          TemporalUpscalerUnavailableReason::AlphaUnsupported);
+    CHECK(render::ResolveTemporalUpscaler(alpha, fsr, 0.2f, true).reason ==
+          TemporalUpscalerUnavailableReason::FractionOutOfRange);
+    // 원근 view·알파 없음은 칸과 상관없이 FSR이다.
+    CHECK(render::ResolveTemporalUpscaler(plain, fsr, 0.5f, false).method ==
+          TemporalUpscalerMethod::Fsr);
+    // 칸이 참이면 받는다.
+    render::TemporalUpscalerAvailabilityEntry& entry =
+        fsr.methods[static_cast<uint32>(TemporalUpscalerMethod::Fsr)];
+    entry.propagatesAlpha = true;
+    entry.orthographic = true;
+    const auto accepted = render::ResolveTemporalUpscaler(alpha, fsr, 0.5f, true);
+    CHECK(accepted.method == TemporalUpscalerMethod::Fsr);
+    CHECK(accepted.reason == TemporalUpscalerUnavailableReason::None);
+    CHECK(StringView(render::TemporalUpscalerUnavailableReasonName(
+              TemporalUpscalerUnavailableReason::AlphaUnsupported)) ==
+          StringView("AlphaUnsupported"));
+    CHECK(StringView(render::TemporalUpscalerUnavailableReasonName(
+              TemporalUpscalerUnavailableReason::ProjectionUnsupported)) ==
+          StringView("ProjectionUnsupported"));
 }
 
 // 품질 모드 비율: FSR 1, 1/1.5, 1/1.7, 1/2, 1/3. Custom·Builtin 거부, DLSS·XeSS는 SDK 질의 전.

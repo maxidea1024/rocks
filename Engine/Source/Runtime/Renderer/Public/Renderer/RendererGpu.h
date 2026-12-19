@@ -978,6 +978,9 @@ private:
     // 어댑터 방식의 (scene, view) history를 놓는다(Builtin·등록 안 됨은 아무것도 하지 않는다).
     void RetireTemporalUpscalerView(RenderSceneId scene, ViewId view,
                                     TemporalUpscalerMethod method) noexcept;
+    // 등록한 어댑터마다 놓은 렌더 handle을 retired에 붙인다(50.6절 UP2c — AddScenePasses·장면
+    // 제거·Close).
+    void TakeTemporalUpscalerHandles(Array<RenderHandle>& retired) noexcept;
     // view 하나의 export한 HZB다.
     struct HzbEntry {
         ViewId view;

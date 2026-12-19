@@ -140,21 +140,7 @@ struct alignas(16) FsrLumaPyramidParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
         fsrFrameInfoTarget;
-    GraphTextureUavParameter<
-        shader::ShaderRWTexture2D<shader::ShaderFloat2, shader::ShaderImageRg16f>>
-        fsrSpdMip0Target;
-    GraphTextureUavParameter<
-        shader::ShaderRWTexture2D<shader::ShaderFloat2, shader::ShaderImageRg16f>>
-        fsrSpdMip1Target;
-    GraphTextureUavParameter<
-        shader::ShaderRWTexture2D<shader::ShaderFloat2, shader::ShaderImageRg16f>>
-        fsrSpdMip2Target;
-    GraphTextureUavParameter<
-        shader::ShaderRWTexture2D<shader::ShaderFloat2, shader::ShaderImageRg16f>>
-        fsrSpdMip3Target;
-    GraphTextureUavParameter<
-        shader::ShaderRWTexture2D<shader::ShaderFloat2, shader::ShaderImageRg16f>>
-        fsrSpdMip4Target;
+    // SPD mip 5만 쓴다(FFX SpdLoad·SpdStore — UAV 수, 50.6절 UP2c).
     GraphTextureUavParameter<
         shader::ShaderGloballyCoherentRWTexture2D<shader::ShaderFloat2, shader::ShaderImageRg16f>>
         fsrSpdMip5Target;

@@ -139,3 +139,4 @@
 - 개정 83(2026-12-16): 11.6절 파란 잡음 시스템 텍스처(`BuiltinTexture::BlueNoise2D` — 128×128 R8 void-and-cluster 표, `Tools/BlueNoise/generate.py`, 셰이더 `BlueNoiseScalar`). Renderer 44.5c절 VC3 구름 jitter가 쓴다.
 - 개정 82(2026-12-16): 9.11절 공유 slot 표 상한 `MaxSharedConstantSlots`를 8에서 16으로 올렸다(Renderer 44.5b절 VC2 — 볼륨 구름 상수 slot `VolumetricCloud`가 아홉째). 표 상한은 등록 수이고 셰이더 하나의 상수 버퍼 예산(9.5절 10)과 따로다.
 - 개정 81(2026-12-15): 9.12절 7항 개발 `Project` 공급(SP-AS6 MRB10 — 공급자 경로 `Project` 집합 열기·교체, 채택 묶음 게시). 세부는 MaterialSystem 11.6절 MDS-3 세부.
+- 개정 88(2026-12-20): 4.4절 GX1 장치 능력에 `DeviceFeatures::storageImageExtendedFormats`(확장 storage image 형식 선언 — Vulkan `shaderStorageImageExtendedFormats`를 지원하면 켠다, D3D11·D3D12 참, OpenGL ES 거짓)와 `typedUavLoadAdditionalFormats`(R32 밖 형식 typed UAV 읽기 — D3D12 OPTIONS·D3D11 OPTIONS2, Vulkan 참, OpenGL ES 거짓)를 더했다. 첫 소비자는 Renderer 50.6절 UP2c FSR caps다(개정 85–87은 지형 세션).

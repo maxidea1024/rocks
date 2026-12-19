@@ -70,6 +70,8 @@ UpscalerCaps SpatialUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const 
     UpscalerCaps out;
     out.supported = true;
     out.kind = UpscalerKind::Spatial;
+    out.propagatesAlpha = true;
+    out.orthographic = true;
     out.minFraction = ViewMinResolutionFraction;
     out.maxFraction = ViewMaxResolutionFraction;
     return out;
@@ -169,6 +171,8 @@ UpscalerCaps TemporalUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const
     UpscalerCaps out;
     out.supported = true;
     out.kind = UpscalerKind::Temporal;
+    out.propagatesAlpha = true;
+    out.orthographic = true;
     out.needsDepth = true;
     out.needsMotion = true;
     out.needsJitter = true;

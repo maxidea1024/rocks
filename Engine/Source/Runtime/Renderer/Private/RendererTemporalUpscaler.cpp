@@ -35,6 +35,8 @@ RendererGpu::SetTemporalUpscalerAdapter(const graphics::DeviceCaps& caps,
     entry.supported = upscalerCaps.supported;
     entry.minFraction = upscalerCaps.minFraction;
     entry.maxFraction = upscalerCaps.maxFraction;
+    entry.propagatesAlpha = upscalerCaps.propagatesAlpha;
+    entry.orthographic = upscalerCaps.orthographic;
     temporalUpscalers_[index] = Move(adapter);
     Log::Info(LogRenderer,
               "Temporal upscaler {Upscaler} registered (supported {Supported}, fraction {Min} to "
@@ -64,6 +66,14 @@ void RendererGpu::RetireTemporalUpscalerView(RenderSceneId scene, ViewId view,
     temporalUpscalers_[index]->RetireSceneView(scene, view);
 }
 
+void RendererGpu::TakeTemporalUpscalerHandles(Array<RenderHandle>& retired) noexcept {
+    for (UniquePtr<TemporalUpscalerAdapter>& adapter : temporalUpscalers_) {
+        if (adapter != nullptr) {
+            adapter->TakeRetiredHandles(retired);
+        }
+    }
+}
+
 void RendererGpu::UpdateTemporalUpscalerViews(SceneBuffers& buffers,
                                               Span<const RenderViewResult> frameViews) noexcept {
     TemporalUpscalerViewStates& states = buffers.temporalUpscalerViews;
@@ -77,7 +87,8 @@ void RendererGpu::UpdateTemporalUpscalerViews(SceneBuffers& buffers,
             const float fraction = static_cast<float>(view.view.renderSize.x) /
                                    static_cast<float>(view.view.outputSize.x);
             resolution =
-                ResolveTemporalUpscaler(view.view.post, temporalUpscalerAvailability_, fraction);
+                ResolveTemporalUpscaler(view.view.post, temporalUpscalerAvailability_, fraction,
+                                        view.view.projection == ViewProjection::Orthographic);
         }
 
         auto updated = states.Update(view.view.id, requested, resolution);

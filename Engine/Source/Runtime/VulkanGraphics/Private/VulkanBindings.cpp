@@ -97,6 +97,10 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     features.srgbPairView = true;
     features.vertexStores = enabledFeatures_.vertexPipelineStoresAndAtomics == VK_TRUE;
     features.pixelStores = enabledFeatures_.fragmentStoresAndAtomics == VK_TRUE;
+    features.storageImageExtendedFormats =
+        enabledFeatures_.shaderStorageImageExtendedFormats == VK_TRUE;
+    // 형식을 선언한 storage image 읽기는 core다(형식 능력은 형식 질의가 판정한다).
+    features.typedUavLoadAdditionalFormats = true;
     // HDR 출력은 surface 형식·색 공간 질의가 필요하다(스왑체인 HDR 단계). 장치만으로는 모른다.
     features.hdrOutput = false;
     features.resourceBindingTier = 0;
