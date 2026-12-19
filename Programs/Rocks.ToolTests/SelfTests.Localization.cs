@@ -19,6 +19,8 @@ internal static partial class SelfTests
         {
             NoFailures(CldrTables.Check(options.Root));
             Verify.Equal(CldrTables.Generate(options.Root), CldrTables.Generate(options.Root), "CLDR table generator is not deterministic");
+            Verify.Equal(CldrTables.GenerateNames(options.Root), CldrTables.GenerateNames(options.Root),
+                "CLDR name table generator is not deterministic");
         });
 
         suite.Add("Policy.CldrTablesDetectEdits", () =>
@@ -33,7 +35,7 @@ internal static partial class SelfTests
                 File.Copy(file, temporary.FilePath(relative));
             }
 
-            Verify.That(CldrTables.Check(temporary.Root).Count == 3, "missing generated CLDR tables escaped audit");
+            Verify.That(CldrTables.Check(temporary.Root).Count == 4, "missing generated CLDR tables escaped audit");
             Verify.That(CldrTables.Run(temporary.Root, write: true), "generator must write missing CLDR tables");
             NoFailures(CldrTables.Check(temporary.Root));
             Verify.That(!CldrTables.Run(temporary.Root, write: false), "fresh CLDR tables must not be reported stale");
@@ -41,6 +43,8 @@ internal static partial class SelfTests
             Verify.That(CldrTables.Check(temporary.Root).Count == 1, "edited generated CLDR tables escaped audit");
             File.AppendAllText(temporary.FilePath(CldrTables.RulesOutputPath), "// edited\n");
             Verify.That(CldrTables.Check(temporary.Root).Count == 2, "edited generated CLDR rule tables escaped audit");
+            File.AppendAllText(temporary.FilePath(CldrTables.NamesOutputPath), "// edited\n");
+            Verify.That(CldrTables.Check(temporary.Root).Count == 3, "edited generated CLDR name tables escaped audit");
 
             string likely = Path.Combine(library, "cldr-49.0.0", "cldr-core", "supplemental", "likelySubtags.json");
             File.AppendAllText(temporary.FilePath(likely), " ");
@@ -86,16 +90,27 @@ internal static partial class SelfTests
 
             string library = Path.Combine(ThirdPartyManifest.CoreThirdPartyRoot, CldrTables.LibraryName);
             string upstream = Path.Combine(library, "cldr-49.0.0");
-            void Mutated(string relative, string from, string to, string expected)
+            void CopyLibrary(TemporaryDirectory temporary)
             {
-                using TemporaryDirectory temporary = new();
                 foreach (string file in Directory.EnumerateFiles(Path.Combine(options.Root, library), "*", SearchOption.AllDirectories))
                 {
                     string copied = Path.GetRelativePath(options.Root, file).Replace('\\', '/');
                     Directory.CreateDirectory(Path.GetDirectoryName(temporary.FilePath(copied))!);
                     File.Copy(file, temporary.FilePath(copied));
                 }
+            }
 
+            void ExpectSingleFailure(TemporaryDirectory temporary, string expected, string what)
+            {
+                IReadOnlyList<CheckFailure> failures = CldrTables.Check(temporary.Root);
+                Verify.That(failures.Count == 1 && failures[0].Message.Contains(expected, StringComparison.Ordinal),
+                    $"{what} must fail with '{expected}' but gave: {string.Join(" | ", failures.Select(failure => failure.Message))}");
+            }
+
+            void Mutated(string relative, string from, string to, string expected)
+            {
+                using TemporaryDirectory temporary = new();
+                CopyLibrary(temporary);
                 string manifest = temporary.FilePath(Path.Combine(library, "ThirdParty.json"));
                 string target = temporary.FilePath(Path.Combine(upstream, relative));
                 string oldHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(target)));
@@ -104,9 +119,7 @@ internal static partial class SelfTests
                 File.WriteAllText(target, content.Replace(from, to, StringComparison.Ordinal));
                 string newHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(target)));
                 File.WriteAllText(manifest, File.ReadAllText(manifest).Replace(oldHash, newHash, StringComparison.Ordinal));
-                IReadOnlyList<CheckFailure> failures = CldrTables.Check(temporary.Root);
-                Verify.That(failures.Count == 1 && failures[0].Message.Contains(expected, StringComparison.Ordinal),
-                    $"changed {relative} must fail with '{expected}' but gave: {string.Join(" | ", failures.Select(failure => failure.Message))}");
+                ExpectSingleFailure(temporary, expected, $"changed {relative}");
             }
 
             Mutated("cldr-core/supplemental/plurals.json", "\"i = 1 and v = 0 @integer 1\"", "\"i = 2 and v = 0 @integer 1\"",
@@ -116,6 +129,41 @@ internal static partial class SelfTests
             Mutated("cldr-numbers-full/main/de/numbers.json", "\"standard\": \"#,##0.###\"", "\"standard\": \"#,##0.##\"",
                 "decimal pattern");
             Mutated("cldr-core/availableLocales.json", "\"pt-PT\",", "\"pt-PT\", \"pt-XX\",", "missing: cldr-numbers-full/main/pt-XX/numbers.json");
+            // 언어 이름 테이블(LZ5e5b1, Docs/Design/Localization 8.4절): 패턴·구분자 자리표시 계약, 빈 이름.
+            Mutated("cldr-localenames-full/main/en/localeDisplayNames.json", "\"localePattern\": \"{0} ({1})\"",
+                "\"localePattern\": \"{0}\"", "locale pattern that is not one {0} before one {1}");
+            Mutated("cldr-localenames-full/main/en/localeDisplayNames.json", "\"localePattern\": \"{0} ({1})\"",
+                "\"localePattern\": \"{1} ({0})\"", "locale pattern that is not one {0} before one {1}");
+            Mutated("cldr-localenames-full/main/en/localeDisplayNames.json", "\"localeSeparator\": \"{0}, {1}\"",
+                "\"localeSeparator\": \"[{0}, {1}]\"", "locale separator that is not {0}…{1}");
+            Mutated("cldr-localenames-full/main/en/languages.json", "\"ko\": \"Korean\"", "\"ko\": \"\"", "empty languages name for ko");
+
+            // 이름 로캘의 파일이 manifest에서 빠지면(af 폴더와 그 줄을 지운 복사본) 빠진 로캘을 적는다.
+            const string afPrefix = "cldr-localenames-full/main/af/";
+            using (TemporaryDirectory temporary = new())
+            {
+                CopyLibrary(temporary);
+                string manifest = temporary.FilePath(Path.Combine(library, "ThirdParty.json"));
+                string[] kept = File.ReadAllLines(manifest).Where(line => !line.Contains(afPrefix, StringComparison.Ordinal)).ToArray();
+                File.WriteAllLines(manifest, kept);
+                Directory.Delete(temporary.FilePath(Path.Combine(upstream, afPrefix)), recursive: true);
+                ExpectSingleFailure(temporary, "missing: af;", "a name locale missing from the manifest");
+            }
+
+            // 로캘 폴더에 이름 파일이 아닌 파일이 있으면 거부한다(manifest 해시는 맞춘다).
+            using (TemporaryDirectory temporary = new())
+            {
+                CopyLibrary(temporary);
+                string manifest = temporary.FilePath(Path.Combine(library, "ThirdParty.json"));
+                string extra = afPrefix + "extra.json";
+                File.WriteAllText(temporary.FilePath(Path.Combine(upstream, extra)), "{}");
+                string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(
+                    temporary.FilePath(Path.Combine(upstream, extra)))));
+                string languages = $"\"{afPrefix}languages.json\":";
+                File.WriteAllText(manifest, File.ReadAllText(manifest).Replace(languages, $"\"{extra}\": \"{hash}\",\n    {languages}",
+                    StringComparison.Ordinal));
+                ExpectSingleFailure(temporary, "unexpected locale name file " + extra, "an unexpected locale name file");
+            }
         });
 
         suite.Add("Policy.LocalizationUiStringSites", () =>

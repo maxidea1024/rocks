@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-19, 개정 10. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-19, 개정 11. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 10)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7 끝, 다음은 MXR8(Strata 29장 ST6d5 공개 에셋 칸 — 확인 뒤 구현) → MX2b1이다.
+상태: **설계(개정 11)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7 끝, 다음은 MXR8(Strata 29장 ST6d5 공개 에셋 칸 — 확인 뒤 구현) → MX2b1이다.
 
 ## 장
 
@@ -41,6 +41,7 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 11 | 2026-12-19 | 8장 리뷰 반영: `SetSectionInfo`가 넣는 항목 `materialIndex = -1`(LOD 0 항목 없을 때), 되돌리기는 두 종류 모두(UE `GetResetToBaseVisibility` — null 쓰기, 사용자 정의 행 `reset` — 29장 개정 48), 슬롯 지우기 번호 고침에 묶음 번호 대체 섹션 포함(UE P 5400행과 같은 결과 — `ResolveSectionSlots` 출처), `SectionSourceOf`, 원본 묶음 슬롯 이름 기억, 쓰기 순서(`SetElementReference`), 더하기 단추 아이콘만·정적 메시 글 차이·목록 복사 조건(`canCopy`), 범주 순서 Mirroring·Import Settings |
 | 10 | 2026-12-19 | MX2b 세부(8장): MX2b1(Details 상태 객체·범주 순서·Material Slots — UE `FPersonaMeshDetails`·`FMeshMaterialsLayout`·`FMaterialList`·`SMaterialSlotWidget`의 행·글·제목, 지우기 경고·번호 고침, 머티리얼 바꾸기 이름 채우기, JSON 복사), MX2b2(섹션 행 — Generate Up To·Recompute Tangents 데이터 먼저), MX2b3(LOD Picker·LOD Info — 요청 MXR9 필드 경로 행), MX2b4(텍스처 메뉴). MeshTools 공개 섹션 함수(쿠킹 섹션 고르기·슬롯 대응 이동). 요청 MXR8(Strata 29장 ST6d5 `InspectorObjectEntryBox` — UE `SObjectPropertyEntryBox`). MXR7 끝(18장 개정 24, push 3aa33914f) |
 | 9 | 2026-12-19 | MX2a 끝(Strata 29장 ST6d4 push 507b024c9). 요청 MXR7(Strata 18장 개정 24 함수 편집 명령 `EditFields` — 물리 세션이 구현): 섹션 정보 테이블 항목 넣기·천 묶기·LOD 적용·칠하기가 undo 하나로 고치는 길. 7.3절에 섹션 쓰기 경로 |
 | 8 | 2026-12-19 | MX2 세부(7장): MX2를 a(MXR1 — Strata 29장 개정 46 ST6d4: 인스턴스 배치·사용자 정의 행·묶음·새 범주·범주 순서·다시 짓기 요청)·b(Details 배치)·c(Apply Changes)·d(Reimport·MXR5)로 나눔. b–d 세부는 그 단계 시작 때 |

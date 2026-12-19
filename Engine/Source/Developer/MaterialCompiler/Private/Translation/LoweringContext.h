@@ -351,6 +351,8 @@ public:
     bool ConstantFloat(IrValueId value, float& out) const noexcept;
     // 값이 Bool 스칼라 상수면 그 값이다.
     bool ConstantBool(IrValueId value, bool& out) const noexcept;
+    // 값이 성분 expected(폭 = 성분 수)인 Float 상수인가다.
+    bool IsFloatConstant(IrValueId value, Span<const float> expected) const noexcept;
 
 private:
     Result<Name> PinName(StringView key) noexcept;
