@@ -187,7 +187,7 @@ struct MaterialTraitsDesc {
     ROCKS_PROPERTY(Edit, Category = "Virtual Texture",
                    DisplayName = "Relax Runtime Virtual Texture Restrictions")
     bool relaxVirtualTextureRestrictions = false;
-    ROCKS_PROPERTY(Edit, Category = "Virtualized Geometry", FlattenStruct)
+    ROCKS_PROPERTY(Edit, Category = "Polyte", FlattenStruct)
     MaterialDisplacementTraits displacement;
     ROCKS_PROPERTY(Edit, Category = "Translucency", FlattenStruct)
     MaterialTranslucencyTraits translucency;

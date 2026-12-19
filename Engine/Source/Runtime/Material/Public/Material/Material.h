@@ -89,7 +89,7 @@ public:
     material::MaterialAssetReference physicalMaterialMap[MaterialPhysicalMaterialMapSize];
     // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 경로용 대체 머티리얼(UE
     // NaniteOverrideMaterial).
-    ROCKS_PROPERTY(Edit, Category = "Virtualized Geometry")
+    ROCKS_PROPERTY(Edit, Category = "Polyte", DisplayName = "Polyte Override Material")
     material::MaterialAssetReference virtualizedGeometryOverride;
 
     // ---- 쿠킹 데이터(12.4절, 12.8절 MS3d2) — 에디터 패키지에서는 빈다, 쿠킹 처리기가 쓰기 동안만

@@ -342,14 +342,40 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
         return Created::Success(nullptr);
     }
 
+    // 스키마가 받지 않는 노드 형식은 만들지 않는다(6.2절 — SRD42).
+    if (!schema_.object->IsNodeTypeAllowed(type.Value())) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) node ({Node}) type {Type} is not allowed by the schema",
+                   AssetName(), nodeName, type.Value().Name());
+        Fail(ErrorCode::InvalidArgument);
+        return Created::Success(nullptr);
+    }
+
+    // 연결 실패는 노드 단위로 판정한다(앞 노드의 실패가 이 노드의 Error가 되지 않는다 — 6.4절).
+    const uint32 failuresBefore = linker_.FailureCount();
+    linkError_ = ErrorCode::None;
     context_.nodeName_ = nodeName;
     auto made = node.CreateRuntimeNode(context_);
     context_.nodeName_ = StringView();
+    // 이어 갈 수 없는 연결 오류면 노드가 무엇을 돌려줬든 바로 멈춘다(6.4절 규칙 1).
+    if (linkFatal_ != ErrorCode::None) {
+        return Created::Failure(linkFatal_);
+    }
+
     if (!made || made.Value().Get() == nullptr) {
         const ErrorCode code = made ? ErrorCode::InvalidArgument : made.Error();
         Log::Error(LogStateTree, "State Tree ({Asset}) node ({Node}) can't be created: {Error}",
                    AssetName(), nodeName, ErrorCodeName(code));
         Fail(code);
+        return Created::Success(nullptr);
+    }
+
+    // 실패를 무시하고 실행 노드를 돌려준 노드다(UE UStateTree::Link :836).
+    if (linker_.FailureCount() != failuresBefore) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) node ({Node}) failed to resolve its references",
+                   AssetName(), nodeName);
+        Fail(linkError_);
         return Created::Success(nullptr);
     }
 

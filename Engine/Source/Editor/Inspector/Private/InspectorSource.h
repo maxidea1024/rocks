@@ -268,6 +268,11 @@ public:
     void OnPaste(uint64 key) noexcept override;
     bool CanCopy(uint64 key) const noexcept override;
     bool CanPaste(uint64 key) const noexcept override;
+    // 사용자 정의 행의 이름 칸·한 행 전체다(29장 ST6d4 — 배치 공장, 다른 행은 기본).
+    Result<SharedPtr<ui::Element>> MakeNameElement(const ui::PropertyGridItem& item,
+                                                   Allocator& allocator) noexcept override;
+    Result<SharedPtr<ui::Element>> MakeWholeRowElement(const ui::PropertyGridItem& item,
+                                                       Allocator& allocator) noexcept override;
 
     // 복사·붙여넣기 클립보드다(보기가 준다 — 시험은 가짜 클립보드).
     void SetPlatform(ui::Platform platform) noexcept {
@@ -279,6 +284,18 @@ public:
     void SetClassLayouts(const InspectorClassLayouts* layouts) noexcept {
         layouts_ = layouts;
     }
+
+    // 이 보기의 인스턴스 배치다(29장 ST6d4 — 빌린다, 보기를 놓을 때까지 살아야 한다). 다음
+    // SetTargets부터 쓴다.
+    void SetInstanceLayouts(Span<const InspectorInstanceLayout> layouts) noexcept {
+        instanceLayouts_ = layouts;
+    }
+
+    // 다시 짓기 요청을 받는다(29장 ST6d4 — 보기가 준다, 배치의 RefreshRequest가 이 신호를 약하게
+    // 가리킨다). wake는 요청마다 불린다(보기가 다음 프레임 다시 읽기를 건다 — 다시 읽기가 표를 다시
+    // 짓는다). 인자 canRunNow가 거짓이면(사용자 정의 delegate 안 — 표를 쓰는 중) 바로 다시 읽지
+    // 말고 미루기만 한다. 오류: 할당 실패.
+    Result<void> SetRefreshWake(Delegate<void(bool)>&& wake) noexcept;
 
     // 사용자 설정이다(29장 ST6d2c2·31장 세부 12 — 배율 잠금, null이면 잠금 버튼·비율 맞춤 없음).
     // 원본보다 오래 살아야 한다.
@@ -299,6 +316,29 @@ public:
     }
 
 private:
+    // 사용자 정의 행 기록을 배치에서 옮기고 짓는 쪽 뷰를 만든다(29장 ST6d4 — 보임 delegate를
+    // 묻는다).
+    Result<void> TakeCustoms(InspectorLayoutBuilder& layout,
+                             Array<InspectorBuildCustom>& out) noexcept;
+    // 사용자 정의 행 하나가 보이는지다(visible이 비면 참, 묶음 자식은 묶음도 보여야 한다).
+    bool CustomShown(uint32 custom) const noexcept;
+    // 다시 읽기의 사용자 정의 몫이다: 보임이 지을 때와 다르거나 다시 짓기 요청이 있으면 구조
+    // 바뀜이다.
+    void ReadCustoms() noexcept;
+    // 사용자 정의 마디의 기록이다(아니면 null).
+    const InspectorLayoutBuilder::Custom* CustomOf(uint64 key) const noexcept;
+    // 사용자 정의 행 항목 서술이다(Describe 뒤 — 이름·검색 글자·활성·값 폭).
+    void DescribeCustom(const InspectorNode& node, ui::PropertyGridItem& out) const noexcept;
+    // 공장을 불러 요소를 만든다(required면 빈 결과가 InvalidArgument).
+    Result<SharedPtr<ui::Element>> MakeCustomElement(const InspectorRowFactory& factory,
+                                                     Allocator& allocator,
+                                                     bool required) const noexcept;
+    // 사용자 정의 delegate 호출 구간이다(깊이 — 그 안에서 지운 기록은 retiredCustoms_로 미루고
+    // 다시 짓기 깨우기는 미루기만 한다: 실행 중인 delegate를 지우지 않는다).
+    class CustomCall;
+    // 기록을 비운다(호출 구간 안이면 retiredCustoms_로 옮긴다).
+    void RetireCustoms() noexcept;
+
     // ShowIf 판정 하나의 기억이다(세부 3·4 — 주인 경로는 showSteps_·showKeys_ 안 범위, 키 wire는 표
     // keyWires를 빌린다 — 다음 짓기까지 유효).
     struct ShowCheck {
@@ -547,6 +587,22 @@ private:
     InspectorEditGate* editGate_ = nullptr;
     const InspectorValueEditors* editors_ = nullptr;
     const InspectorClassLayouts* layouts_ = nullptr;
+    Span<const InspectorInstanceLayout> instanceLayouts_{};
+    // 다시 짓기 신호·보기 깨우기와 받은 요청이다(29장 ST6d4 — 요청은 실제로 다시 지을 때까지
+    // 남는다).
+    SharedPtr<InspectorRefreshSignal> refreshSignal_;
+    Delegate<void(bool)> refreshWake_;
+    bool refreshRequested_ = false;
+    // 사용자 정의 delegate 호출 깊이와 그 안에서 놓은 기록이다(밖으로 나온 뒤 다음 짓기에서
+    // 놓는다).
+    mutable uint32 customCallDepth_ = 0;
+    Array<InspectorLayoutBuilder::Custom> retiredCustoms_;
+    // 알린 Warning 기억이다(InspectorBuilder::SetWarned).
+    HashSet<uint64> warnedLayout_;
+    // 마지막 짓기의 사용자 정의 행 기록과 그때의 보임이다(29장 ST6d4 — 칸 공장이 보기 수명 동안
+    // 불린다). 표 마디가 번호로 가리킨다.
+    Array<InspectorLayoutBuilder::Custom> customs_;
+    Array<uint8> customShown_;
     InspectorUiContext ui_{};
     InspectorAssetContext assets_{};
     // 공장이 없다고 알린 값 종류다(종류마다 Warning 한 번).
@@ -567,6 +623,25 @@ private:
     ui::Platform platform_{};
     // 기준 비교 실패 Warning을 한 번만 내려고 기억한 오류다(대상을 바꾸면 지운다).
     ErrorCode warnedDefaults_ = ErrorCode::None;
+};
+
+// 사용자 정의 delegate 호출 구간이다(깊이를 센다 — 원본 const 함수에서도 쓴다, 공장·Defaults가 함께
+// 쓴다).
+class InspectorSource::CustomCall {
+public:
+    explicit CustomCall(const InspectorSource& source) noexcept : source_(source) {
+        ++source_.customCallDepth_;
+    }
+
+    ~CustomCall() noexcept {
+        --source_.customCallDepth_;
+    }
+
+    CustomCall(const CustomCall&) = delete;
+    CustomCall& operator=(const CustomCall&) = delete;
+
+private:
+    const InspectorSource& source_;
 };
 
 } // namespace rocks::editor

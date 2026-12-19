@@ -992,15 +992,15 @@ Result<void> LowerSurfaceToDecal(LoweringContext& context) noexcept {
     const SurfaceRecord* inner = context.SurfaceOf(child.Value());
     if (inner != nullptr && (inner->flow & SurfaceFlowBit(SurfaceFlow::Decal)) != 0) {
         return context.Error(MaterialDiagnosticCode::UnsupportedCapability, "DecalMaterial",
-                             "Substrate Convert To Decal node must be the root of a parameter "
-                             "blending sub tree: no more Substrate operations can be applied a "
-                             "over its output.");
+                             "Surface To Decal node must be the root of a parameter blending "
+                             "sub tree: no more surface operations can be applied over its "
+                             "output.");
     }
 
     if (inner == nullptr || inner->flow != SurfaceFlowBit(SurfaceFlow::Slab)) {
         return context.Error(MaterialDiagnosticCode::UnsupportedCapability, "DecalMaterial",
-                             "Substrate Convert To Decal node must receive SubstrateData a "
-                             "parameter blended Substrate material sub tree.");
+                             "Surface To Decal node must receive a parameter blended surface "
+                             "sub tree.");
     }
 
     auto coverage = FloatOr(context, "Coverage", 1, 1.0f);

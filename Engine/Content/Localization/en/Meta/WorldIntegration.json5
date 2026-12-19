@@ -149,7 +149,7 @@
       "context": "rocks::DrawFrustumComponent::frustumColor_ DisplayName"
     },
     "1a6eadcf-de81-028a-231d-ffd1fd9c1f9a": {
-      "source": "Animation Blueprint",
+      "source": "Animation Graph",
       "context": "rocks::AnimationMode::AnimationBlueprint DisplayName"
     },
     "1ba5396a-e24e-a62f-f517-032413f52e67": {

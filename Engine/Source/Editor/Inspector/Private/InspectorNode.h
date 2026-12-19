@@ -35,7 +35,8 @@ inline constexpr uint32 InspectorMaxElementRows = 1000;
 // (값 형식은 안쪽 형식 — 모든 대상이 set이면 안쪽 단일 값은 이 마디가 값 행, 안쪽 값 struct는
 // 멤버가 자식, 29장 ST6b3c 세부 3). Instanced는 InstancedStruct 값(필드·배열 원소·Map 값)이다(값
 // 형식은 그 InstancedStruct 형식 — 모든 대상이 같은 형으로 차 있으면 담긴 struct 멤버가 자식, 세부
-// 4).
+// 4). Custom·CustomGroup은 배치가 더한 사용자 정의 행·묶음이다(29장 ST6d4 — 필드 없음, 칸은 배치
+// 공장, custom이 원본 사용자 정의 저장소 번호).
 enum class InspectorNodeKind : uint8 {
     Category,
     Group,
@@ -45,8 +46,14 @@ enum class InspectorNodeKind : uint8 {
     More,
     Key,
     Optional,
-    Instanced
+    Instanced,
+    Custom,
+    CustomGroup
 };
+
+// 사용자 정의 행이 아님이다(InspectorNode::custom — 작성기 InspectorLayoutBuilder::NoCustomParent와
+// 같은 값이다, InspectorSourceCustom.cpp static_assert).
+inline constexpr uint32 InspectorNoCustom = NumericLimits<uint32>::Max();
 
 // 행 마디 하나다(Docs/Design/RocksStrata 29.3절 InspectorNode). 경로는 표의 단계 저장소 안
 // 범위(pathStart·pathCount — 기준 타입 기준 PropertyPath)이고, field·internalName은 기준 타입
@@ -126,6 +133,8 @@ struct InspectorNode {
     // 비율 행이다(29장 ST6d2c2 — 구획 행의 keepsRatio, 값 칸은 배율 칸이고 잠금이면 멤버 쓰기가
     // 대상마다 다른 멤버를 비율로 맞춘다).
     bool keepsRatio = false;
+    // 사용자 정의 행·묶음의 원본 저장소 번호다(29장 ST6d4 — 아니면 InspectorNoCustom).
+    uint32 custom = InspectorNoCustom;
 };
 
 // 행이 편집을 막는지다: 필드 메타(DisplayOnly·ReadOnly — 지을 때)나 행 hook(InspectorEditGate —

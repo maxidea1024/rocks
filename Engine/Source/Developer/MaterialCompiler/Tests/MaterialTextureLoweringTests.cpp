@@ -921,7 +921,7 @@ TEST(MaterialTexture_AntialiasedTextureMask) {
     empty.Connect(lonely, "Result", OutputNodeId, "AmbientOcclusion");
     MaterialTranslation missing(env.allocator);
     REQUIRE(TranslateTextures(empty, missing));
-    CHECK(HasMessage(missing, "UMaterialExpressionAntialiasedTextureMask> Missing input texture"));
+    CHECK(HasMessage(missing, "AntialiasedTextureMask> Missing input texture"));
 }
 
 // 가상 샘플 종류: 가상 텍스처를 끈 형식은 비가상 처리 함수로 샘플하고(UE ApplyMaterialSamplerType),

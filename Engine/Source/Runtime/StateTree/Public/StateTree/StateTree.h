@@ -3,7 +3,9 @@
 #include <AssetRuntime/Package.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/ObjectRefs.h>
 #include <StateTree/StateTreeEvaluator.h>
+#include <StateTree/StateTreeSchema.h>
 #include <StateTree/StateTreeState.h>
 #include <StateTree/StateTreeTask.h>
 #include <StateTree/StateTreeTypes.h>
@@ -30,6 +32,9 @@ public:
         : subTrees(allocator), evaluators(allocator), globalTasks(allocator) {
     }
 
+    // 스키마다(UE EditorData->Schema — Docs/Design/StateTree 6.2절). 이 에셋의 하위 객체이고
+    // 없으면 컴파일 Error다.
+    ROCKS_PROPERTY(Edit, Category = "StateTree") ObjectRef<StateTreeSchema> schema;
     // 맨 위 상태들이다(UE SubTrees). Subtree 종류가 아닌 것이 뿌리 frame이 된다.
     ROCKS_PROPERTY(Edit, Category = "StateTree") ObjectRefArray<StateTreeState> subTrees;
     // 전역 evaluator다(UE Evaluators).
