@@ -257,8 +257,10 @@ HeterogeneousVolumeSceneVolume(rocks::render::RenderMaterialId material, bool vi
     desc.minimumVoxelSize = static_cast<float>(HeterogeneousVolumeSceneWorldPerLocal);
     desc.material = material;
     desc.visible = visible;
-    // 격자 카메라 맵 run(47.5f절 HV7b1)은 격자에 들도록 castShadow다(해는 그림자 없음).
-    desc.castShadow = shadowRun || mode == HeterogeneousVolumeSceneMode::VoxelGridCameraMap;
+    // 격자 카메라 맵 run(47.5f절 HV7b1)과 격자 디버그 보기 run(HV7b2)은 격자에 들도록
+    // castShadow다(해는 그림자 없음).
+    desc.castShadow = shadowRun || mode == HeterogeneousVolumeSceneMode::VoxelGridCameraMap ||
+                      mode == HeterogeneousVolumeSceneMode::VoxelGridDebug;
     return desc;
 }
 
@@ -452,6 +454,20 @@ void CheckHeterogeneousVolumeScene(
            "(%.5f, %.5f, %.5f)\n",
            preshaded.x, preshaded.y, preshaded.z, preshadedR16.x, preshadedR16.y, preshadedR16.z,
            volumeCenter.x, volumeCenter.y, volumeCenter.z);
+    // (10) 격자 디버그 보기(47.5f절 HV7b2 — debug 2, 표본 행진)다: 휘도 1 − T(노출 전 배율 없음)를
+    // alpha 휘도(T)로 장면에 섞는다. 허용은 시작 jitter·마지막 step 하나의 소멸(step = local 1 —
+    // 최소 voxel 37.5라 R_top 1)과 상대 1e−2다.
+    const rocks::Vec3d debugCenter = SceneHvPixel(runs[20], SceneHvCenterPixel, SceneHvCenterPixel);
+    const rocks::Vec3d debugExpected =
+        rocks::Vec3d(1.0 - centerTransmittance, 1.0 - centerTransmittance,
+                     1.0 - centerTransmittance) +
+        without * centerTransmittance;
+    const double debugAbsolute = 1.0 - exp(-static_cast<double>(SceneHvExtinction));
+    check(SceneHvNear(debugCenter, debugExpected, SceneHvRelativeTolerance, debugAbsolute),
+          "scene HV voxel grid debug view shows one minus the CPU transmittance at the center");
+    printf("    scene HV voxel grid debug: center (%.5f, %.5f, %.5f) expected (%.5f, %.5f, %.5f)\n",
+           debugCenter.x, debugCenter.y, debugCenter.z, debugExpected.x, debugExpected.y,
+           debugExpected.z);
     printf("    scene HV: center (%.5f, %.5f, %.5f) CPU (%.5f, %.5f, %.5f), far pixels %u\n",
            actual.x, actual.y, actual.z, expected.x, expected.y, expected.z, farPixels);
 }

@@ -56,6 +56,11 @@ inline constexpr uint32 HeterogeneousVolumeVoxelGridBytesPerVoxel = 8;
 inline constexpr uint32 HeterogeneousVolumeVoxelGridViewFloat4Count = 7;
 inline constexpr uint32 HeterogeneousVolumeVoxelGridVolumeFloat4Count = 2;
 inline constexpr uint32 HeterogeneousVolumeVoxelGridFrustumPlaneCount = 5;
+// 디버그 보기 방식 수(UE FRenderTransmittanceWithVoxelGridCS FDebugMode 0–8)와 표본 step의 bottom
+// 나눔(UE CalcStepSizeLocal — top 칸 × 16), DDA 경계 보정·멈춤 문턱(UE 1e−4)이다.
+inline constexpr int32 HeterogeneousVolumeVoxelGridDebugModeCount = 9;
+inline constexpr float HeterogeneousVolumeVoxelGridDebugStepDivisions = 16.0f;
+inline constexpr float HeterogeneousVolumeVoxelGridDdaEpsilon = 1.0e-4f;
 
 // 격자 설정이다(UE getter의 clamp를 건 값 — HeterogeneousVolumeVoxelGridOptionsOf가 채운다).
 struct HeterogeneousVolumeVoxelGridOptions {
@@ -82,6 +87,10 @@ struct HeterogeneousVolumeVoxelGridOptions {
     float minVoxelSizeOutsideFrustum = 100.0f;
     // 격자 광원·카메라 맵 행진 step(world 단위 — UE Shadows.StepSize 2 — ≥ 0.01)이다.
     float stepSize = 2.0f;
+    // majorant 격자와 최대 majorant 줄이기(UE Tessellation.MajorantGrid 1·…Max 0 — 47.5f절
+    // HV7b2)다.
+    bool majorant = true;
+    bool majorantMax = false;
 };
 
 // 설정에서 격자 설정을 만든다(위 clamp).
@@ -91,6 +100,11 @@ HeterogeneousVolumeVoxelGridOptionsOf(const HeterogeneousVolumeSettings& setting
 // 그림자 pipeline이 voxel 격자인가다(UE .Shadows.Pipeline — clamp(shadowPipeline, 0, 1) = 1).
 ROCKS_RENDERER_API bool
 HeterogeneousVolumeShadowPipelineGrid(const HeterogeneousVolumeSettings& settings) noexcept;
+
+// 디버그 보기 방식이다(47.5f절 HV7b2 — UE r.HeterogeneousVolumes.Debug): 0이면 −1(끔), 아니면
+// clamp(값 − 1, 0, 8)(UE는 범위가 없다 — 음수도 방식 0)이다.
+ROCKS_RENDERER_API int32
+HeterogeneousVolumeVoxelGridDebugMode(const HeterogeneousVolumeSettings& settings) noexcept;
 
 // view 하나의 픽셀 폭이다(UE CalcGlobalBounds — tan(가로 FOV ÷ 2) ÷ (render 폭 × 0.5 ÷ HV 축소
 // 배율)). 직교 view는 0이다(47.5f절 결정 — 거리 배율 없이 최소 크기만 쓴다).
@@ -172,6 +186,11 @@ struct HeterogeneousVolumeVoxelGrid {
     uint64 MaxRasterTiles() const noexcept {
         return options.indirection ? TopCellCount() * HeterogeneousVolumeVoxelGridIndirectionCells
                                    : TopCellCount();
+    }
+
+    // majorant 칸 수다(47.5f절 HV7b2 — majorant 켬이면 N, 끔이면 0 칸 하나).
+    uint64 MajorantCellCount() const noexcept {
+        return options.majorant && !IsEmpty() ? TopCellCount() : 1u;
     }
 };
 
@@ -293,5 +312,36 @@ ROCKS_RENDERER_API HeterogeneousVolumeGridMarch MarchHeterogeneousVolumeGridRefe
     const HeterogeneousVolumeVoxelGrid& grid, const HeterogeneousVolumeGridReference& reference,
     const Vec3d& start, const Vec3d& direction, double length,
     const HeterogeneousVolumeGridMarchOptions& options) noexcept;
+
+// majorant 격자 참조다(47.5f절 HV7b2 — UE BuildMajorantVoxelGrid, 셰이더
+// HeterogeneousVolumeVoxelGridMajorantCompute·…DownsampleCompute·…CopyCompute와 같은 식): out은
+// MajorantCellCount()개다. majorant 켬이면 top 칸마다 그 칸 bottom voxel(indirection이면 할당된
+// indirection 칸의 voxel 전부) 소멸 max축의 max(할당되지 않은 칸 0)이고, majorantMax면 4³ 묶음
+// max 줄이기를 축 하나라도 > 1인 동안 반복해 마지막 값을 칸 0에 쓴다. 끔이면 0 하나다. 오류:
+// 할당 실패.
+ROCKS_RENDERER_API Result<void>
+BuildHeterogeneousVolumeGridMajorantReference(const HeterogeneousVolumeVoxelGrid& grid,
+                                              const HeterogeneousVolumeGridReference& reference,
+                                              Array<float>& out) noexcept;
+
+// 격자 계층 DDA 투과율 참조다(47.5f절 HV7b2 디버그 방식 0 — UE TraceOrthoVoxelGrid, 셰이더와 같은
+// 식): world 광선(start, 단위 direction)의 [tMin, tMax]를 격자 box로 자르고 top 칸 → indirection
+// 칸 → bottom voxel을 DDA로 걷는다(경계 보정 1e−4, 구간 가운데 칸, 방향 성분 0인 축은 경계 t =
+// ∞). 구간 world 길이 = 비율 × world 길이, T ×= saturate(exp(−σ·길이))이고 어느 성분이든 T ≤
+// 1e−4면 멈춘다. 교차가 없거나 빈 격자면 1이다.
+ROCKS_RENDERER_API Vec3 TraceHeterogeneousVolumeGridReference(
+    const HeterogeneousVolumeVoxelGrid& grid, const HeterogeneousVolumeGridReference& reference,
+    const Vec3d& start, const Vec3d& direction, double tMin, double tMax) noexcept;
+
+// 디버그 표본 행진 step이다(UE CalcStepSizeLocal): min축((2E ÷ (R_top·16)) ÷ |방향|).
+ROCKS_RENDERER_API float
+HeterogeneousVolumeVoxelGridDebugStepSize(const HeterogeneousVolumeVoxelGrid& grid,
+                                          const Vec3d& direction) noexcept;
+
+// 표본 행진 투과율 참조다(47.5f절 HV7b2 디버그 방식 1 — UE SampleBasedMarch): t = tMin부터 t <
+// tMax이고 어느 성분이든 T > 1e−4인 동안 T ×= exp(−σ(start + direction·t)·step), t += step이다.
+ROCKS_RENDERER_API Vec3 MarchHeterogeneousVolumeGridSamplesReference(
+    const HeterogeneousVolumeVoxelGrid& grid, const HeterogeneousVolumeGridReference& reference,
+    const Vec3d& start, const Vec3d& direction, double tMin, double tMax, float step) noexcept;
 
 } // namespace rocks::render

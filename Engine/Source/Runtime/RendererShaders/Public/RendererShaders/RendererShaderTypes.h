@@ -391,6 +391,44 @@ inline constexpr char HeterogeneousVolumeGridIndirectionInputName[] =
 inline constexpr char HeterogeneousVolumeGridExtinctionInputName[] =
     "heterogeneousVolumeGridExtinctionInput";
 inline constexpr char HeterogeneousVolumeGridShadowListName[] = "heterogeneousVolumeGridShadowList";
+// majorant 격자 엔진 CS(47.5f절 HV7b2 — UE BuildMajorantVoxelGrid의 셋)다. 원문
+// HeterogeneousVolumeVoxelGrid.rsf, 파라미터 HeterogeneousVolumeVoxelGridMajorant(버퍼 view slot
+// 0–3 = top·indirection·소멸·입력, 쓰기 버퍼 slot 0 = 출력)와 root 상수
+// HeterogeneousVolumeVoxelGridMajorantRoot, 묶음은 4³ 스레드(복사는 1)다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridMajorantComputeType,
+                       "HeterogeneousVolumeVoxelGridMajorantCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridMajorantDownsampleComputeType,
+                       "HeterogeneousVolumeVoxelGridMajorantDownsampleCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridMajorantCopyComputeType,
+                       "HeterogeneousVolumeVoxelGridMajorantCopyCompute");
+inline constexpr char HeterogeneousVolumeMajorantTopName[] = "heterogeneousVolumeMajorantTop";
+inline constexpr char HeterogeneousVolumeMajorantIndirectionName[] =
+    "heterogeneousVolumeMajorantIndirection";
+inline constexpr char HeterogeneousVolumeMajorantExtinctionName[] =
+    "heterogeneousVolumeMajorantExtinction";
+inline constexpr char HeterogeneousVolumeMajorantInputName[] = "heterogeneousVolumeMajorantInput";
+inline constexpr char HeterogeneousVolumeMajorantOutputName[] = "heterogeneousVolumeMajorantOutput";
+// 격자 디버그 보기 엔진 CS(47.5f절 HV7b2 — UE RenderTransmittanceWithVoxelGridCS)다. 원문
+// HeterogeneousVolumeVoxelGridDebug.rsf, 파라미터 ViewConstants·HeterogeneousVolumeVoxelGridDebug
+// (장면 깊이 텍스처, 버퍼 view slot 0–5 = top·indirection·소멸·발광·산란·majorant, 쓰기 텍스처
+// slot 0 = 출력)와 root 상수 HeterogeneousVolumeVoxelGridDebugRoot, 묶음은
+// HeterogeneousVolumeGroupSize² 스레드다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridDebugComputeType,
+                       "HeterogeneousVolumeVoxelGridDebugCompute");
+inline constexpr char HeterogeneousVolumeGridDebugDepthName[] = "heterogeneousVolumeGridDebugDepth";
+inline constexpr char HeterogeneousVolumeGridDebugTopName[] = "heterogeneousVolumeGridDebugTop";
+inline constexpr char HeterogeneousVolumeGridDebugIndirectionName[] =
+    "heterogeneousVolumeGridDebugIndirection";
+inline constexpr char HeterogeneousVolumeGridDebugExtinctionName[] =
+    "heterogeneousVolumeGridDebugExtinction";
+inline constexpr char HeterogeneousVolumeGridDebugEmissionName[] =
+    "heterogeneousVolumeGridDebugEmission";
+inline constexpr char HeterogeneousVolumeGridDebugScatteringName[] =
+    "heterogeneousVolumeGridDebugScattering";
+inline constexpr char HeterogeneousVolumeGridDebugMajorantName[] =
+    "heterogeneousVolumeGridDebugMajorant";
+inline constexpr char HeterogeneousVolumeGridDebugOutputName[] =
+    "heterogeneousVolumeGridDebugOutput";
 // 격자 래스터 머티리얼 CS(47.5f절 HV7b1 — UE RasterizeBottomLevelOrthoGridCS, 단일 산란 원문)다.
 // 거르기·파라미터는 단일 산란 CS와 같고(격자 값은 HeterogeneousVolume 상수 hvGrid*), 쓰기 버퍼
 // slot 0–7이 top·indirection·bottom 할당자·소멸·발광·산란·raster tile·tile 할당자다(R32Uint 읽고

@@ -77,6 +77,8 @@ constexpr char HeterogeneousVolumePreshadedSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumePreshaded.rsf";
 constexpr char HeterogeneousVolumeVoxelGridSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGrid.rsf";
+constexpr char HeterogeneousVolumeVoxelGridDebugSource[] =
+    "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGridDebug.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1577,6 +1579,53 @@ constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeVoxelGridShadowMapComput
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridShadowMapComputeDesc =
     MakeHeterogeneousVolumeVoxelGridShadowMapCompute();
 
+// majorant 격자 엔진 CS(47.5f절 HV7b2)다. 읽기는 모두 buffer view라 typed UAV load가 필요 없다.
+constexpr shader::ShaderParameterLayout HeterogeneousVolumeVoxelGridMajorantLayouts[] = {
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridMajorantParameters>(),
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridMajorantConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakeHeterogeneousVolumeVoxelGridMajorantType(const shader::ShaderTypeName& type,
+                                             const char* entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, HeterogeneousVolumeVoxelGridSource, entry,
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.parameterLayouts = HeterogeneousVolumeVoxelGridMajorantLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridMajorantComputeDesc =
+    MakeHeterogeneousVolumeVoxelGridMajorantType(HeterogeneousVolumeVoxelGridMajorantComputeType,
+                                                 "HeterogeneousVolumeVoxelGridMajorantCompute");
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridMajorantDownsampleComputeDesc =
+    MakeHeterogeneousVolumeVoxelGridMajorantType(
+        HeterogeneousVolumeVoxelGridMajorantDownsampleComputeType,
+        "HeterogeneousVolumeVoxelGridMajorantDownsampleCompute");
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridMajorantCopyComputeDesc =
+    MakeHeterogeneousVolumeVoxelGridMajorantType(
+        HeterogeneousVolumeVoxelGridMajorantCopyComputeType,
+        "HeterogeneousVolumeVoxelGridMajorantCopyCompute");
+
+// 격자 디버그 보기 엔진 CS(47.5f절 HV7b2)다. View 상수로 광선을 만든다.
+constexpr shader::ShaderParameterLayout HeterogeneousVolumeVoxelGridDebugLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridDebugParameters>(),
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridDebugConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeVoxelGridDebugCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        HeterogeneousVolumeVoxelGridDebugComputeType, HeterogeneousVolumeVoxelGridDebugSource,
+        "HeterogeneousVolumeVoxelGridDebugCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.parameterLayouts = HeterogeneousVolumeVoxelGridDebugLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridDebugComputeDesc =
+    MakeHeterogeneousVolumeVoxelGridDebugCompute();
+
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudShadowLayouts[] = {
@@ -2186,6 +2235,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &HeterogeneousVolumeVoxelGridRasterTilesComputeDesc,
     &HeterogeneousVolumeVoxelGridIndirectArgsComputeDesc,
     &HeterogeneousVolumeVoxelGridShadowMapComputeDesc,
+    &HeterogeneousVolumeVoxelGridMajorantComputeDesc,
+    &HeterogeneousVolumeVoxelGridMajorantDownsampleComputeDesc,
+    &HeterogeneousVolumeVoxelGridMajorantCopyComputeDesc,
+    &HeterogeneousVolumeVoxelGridDebugComputeDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,

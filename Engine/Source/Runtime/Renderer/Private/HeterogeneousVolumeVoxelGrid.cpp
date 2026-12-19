@@ -283,11 +283,23 @@ HeterogeneousVolumeVoxelGridOptionsOf(const HeterogeneousVolumeSettings& setting
     options.minVoxelSizeInFrustum = math::Max(settings.gridMinVoxelSizeInFrustum, 0.01f);
     options.minVoxelSizeOutsideFrustum = math::Max(settings.gridMinVoxelSizeOutsideFrustum, 0.01f);
     options.stepSize = math::Max(settings.shadowGridStepSize, 0.01f);
+    options.majorant = settings.gridMajorant;
+    options.majorantMax = settings.gridMajorantMax;
     return options;
 }
 
 bool HeterogeneousVolumeShadowPipelineGrid(const HeterogeneousVolumeSettings& settings) noexcept {
     return math::Clamp(settings.shadowPipeline, 0, 1) == 1;
+}
+
+int32 HeterogeneousVolumeVoxelGridDebugMode(const HeterogeneousVolumeSettings& settings) noexcept {
+    if (settings.debug == 0) {
+        return -1;
+    }
+
+    const int64 mode = static_cast<int64>(settings.debug) - 1;
+    return static_cast<int32>(math::Clamp(
+        mode, int64{0}, static_cast<int64>(HeterogeneousVolumeVoxelGridDebugModeCount - 1)));
 }
 
 double HeterogeneousVolumeVoxelGridPixelWidth(const HeterogeneousVolumeSettings& settings,
@@ -926,6 +938,388 @@ MarchHeterogeneousVolumeGridReference(const HeterogeneousVolumeVoxelGrid& grid,
     HeterogeneousVolumeAvsmFinish(march.list, {t, transmittance.x}, prev, index);
     march.transmittance = transmittance;
     return march;
+}
+
+Result<void>
+BuildHeterogeneousVolumeGridMajorantReference(const HeterogeneousVolumeVoxelGrid& grid,
+                                              const HeterogeneousVolumeGridReference& reference,
+                                              Array<float>& out) noexcept {
+    out.Clear();
+    if (auto sized = out.TryResize(static_cast<usize>(grid.MajorantCellCount())); !sized) {
+        return sized;
+    }
+
+    for (float& value : out) {
+        value = 0.0f;
+    }
+
+    if (!grid.options.majorant || grid.IsEmpty()) {
+        return {};
+    }
+
+    // 칸 max(UE BuildMajorantVoxelGridCS — UpdateMajorantData: max축의 max)다.
+    const uint64 voxelCount = reference.extinction.Size() / 2;
+    const auto addVoxels = [&](float& majorant, uint32 cell) noexcept {
+        const uint32 resolution = HeterogeneousVolumeGridCellResolution(cell);
+        const uint32 count = resolution * resolution * resolution;
+        for (uint32 voxel = 0; voxel < count; ++voxel) {
+            const uint64 at = static_cast<uint64>(HeterogeneousVolumeGridCellIndex(cell)) + voxel;
+            if (at < voxelCount) {
+                const Vec3 extinction = LoadHalf3(reference.extinction, at);
+                majorant = math::Max(
+                    majorant, math::Max(extinction.x, math::Max(extinction.y, extinction.z)));
+            }
+        }
+    };
+    for (usize linear = 0; linear < out.Size() && linear < reference.top.Size(); ++linear) {
+        const uint32 top = reference.top[linear];
+        if (!HeterogeneousVolumeGridCellAllocated(top)) {
+            continue;
+        }
+
+        if (!grid.options.indirection) {
+            addVoxels(out[linear], top);
+            continue;
+        }
+
+        const uint32 resolution = HeterogeneousVolumeGridCellResolution(top);
+        const uint32 count = resolution * resolution * resolution;
+        for (uint32 index = 0; index < count; ++index) {
+            const usize at = static_cast<usize>(HeterogeneousVolumeGridCellIndex(top)) + index;
+            if (at < reference.indirection.Size() &&
+                HeterogeneousVolumeGridCellAllocated(reference.indirection[at])) {
+                addVoxels(out[linear], reference.indirection[at]);
+            }
+        }
+    }
+
+    if (!grid.options.majorantMax) {
+        return {};
+    }
+
+    // 4³ 묶음 max 줄이기(UE DownsampleMajorantVoxelGridCS — 축 하나라도 > 1인 동안, 47.5f절
+    // 결정)와 칸 0 복사(UE CopyMaximumIntoMajorantVoxelGridCS)다.
+    constexpr int32 group = static_cast<int32>(HeterogeneousVolumeVoxelGridGroupSize);
+    IntVec3 dimensions = grid.topResolution;
+    Array<float> input(out.GetAllocator());
+    Array<float> output(out.GetAllocator());
+    if (auto copied = input.TryResize(out.Size()); !copied) {
+        return copied;
+    }
+
+    for (usize index = 0; index < out.Size(); ++index) {
+        input[index] = out[index];
+    }
+
+    bool reduced = false;
+    while (dimensions.x > 1 || dimensions.y > 1 || dimensions.z > 1) {
+        const IntVec3 next((dimensions.x + group - 1) / group, (dimensions.y + group - 1) / group,
+                           (dimensions.z + group - 1) / group);
+        output.Clear();
+        if (auto sized = output.TryResize(static_cast<usize>(next.x) * next.y * next.z); !sized) {
+            return sized;
+        }
+
+        for (int32 z = 0; z < next.z; ++z) {
+            for (int32 y = 0; y < next.y; ++y) {
+                for (int32 x = 0; x < next.x; ++x) {
+                    float maximum = 0.0f;
+                    for (uint32 thread = 0; thread < GroupVoxels; ++thread) {
+                        const IntVec3 offset = CellOf(thread, IntVec3(group, group, group));
+                        const IntVec3 cell(x * group + offset.x, y * group + offset.y,
+                                           z * group + offset.z);
+                        if (cell.x < dimensions.x && cell.y < dimensions.y &&
+                            cell.z < dimensions.z) {
+                            maximum = math::Max(maximum, input[LinearOf(cell, dimensions)]);
+                        }
+                    }
+
+                    output[LinearOf(IntVec3(x, y, z), next)] = maximum;
+                }
+            }
+        }
+
+        input.Clear();
+        if (auto sized = input.TryResize(output.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize index = 0; index < output.Size(); ++index) {
+            input[index] = output[index];
+        }
+
+        dimensions = next;
+        reduced = true;
+    }
+
+    if (reduced) {
+        out[0] = input[0];
+    }
+
+    return {};
+}
+
+namespace {
+
+// DDA 한 단계의 상태다(UE TraceOrthoVoxelGrid의 VoxelBoundsHitT — 방향 성분 0인 축은 ∞,
+// 47.5f절 결정).
+struct GridDda {
+    Vec3 position;
+    Vec3 direction;
+    Vec3 step;
+    Vec3 boundsT;
+    float t = 0.0f;
+    float length = 0.0f;
+};
+
+constexpr float DdaInfinity = 3.402823466e+38f;
+
+float AxisOf(const Vec3& value, int axis) noexcept {
+    return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
+}
+
+float& AxisOf(Vec3& value, int axis) noexcept {
+    return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
+}
+
+// begin → end(같은 칸 단위)의 DDA를 시작한다(길이 0이면 걷지 않는다).
+GridDda StartDda(const Vec3& begin, const Vec3& end) noexcept {
+    GridDda dda;
+    dda.position = begin;
+    const Vec3 delta = end - begin;
+    dda.length = delta.Length();
+    dda.direction = dda.length > 0.0f ? delta / dda.length : Vec3(0.0f, 0.0f, 0.0f);
+    for (int axis = 0; axis < 3; ++axis) {
+        const float along = AxisOf(dda.direction, axis);
+        const float at = AxisOf(begin, axis);
+        if (along == 0.0f) {
+            AxisOf(dda.step, axis) = 0.0f;
+            AxisOf(dda.boundsT, axis) = DdaInfinity;
+            continue;
+        }
+
+        const float inverse = 1.0f / along;
+        const float bound =
+            along > 0.0f ? PlatformMath::Floor(at) + 1.0f : PlatformMath::Ceil(at) - 1.0f;
+        float hit = (bound - at) * inverse;
+        if (hit <= HeterogeneousVolumeVoxelGridDdaEpsilon) {
+            hit += math::Abs(inverse);
+        }
+
+        AxisOf(dda.step, axis) = math::Abs(inverse);
+        AxisOf(dda.boundsT, axis) = hit;
+    }
+
+    return dda;
+}
+
+// 다음 구간 길이(전체 길이로 자름)다(UE 축 고르기 순서 — x < y면 x·z 비교, 아니면 y·z 비교).
+float NextDdaDelta(GridDda& dda) noexcept {
+    int axis = 2;
+    if (dda.boundsT.x < dda.boundsT.y) {
+        axis = dda.boundsT.x < dda.boundsT.z ? 0 : 2;
+    } else {
+        axis = dda.boundsT.y < dda.boundsT.z ? 1 : 2;
+    }
+
+    float delta = AxisOf(dda.boundsT, axis) - dda.t;
+    AxisOf(dda.boundsT, axis) += AxisOf(dda.step, axis);
+    if (dda.t + delta > dda.length) {
+        delta = dda.length - dda.t;
+    }
+
+    return delta;
+}
+
+IntVec3 ClampedCell(const Vec3& position, int32 resolution) noexcept {
+    const auto axisIndex = [resolution](float value) noexcept {
+        return math::Clamp(
+            static_cast<int32>(math::Clamp(value, 0.0f, static_cast<float>(resolution - 1))), 0,
+            resolution - 1);
+    };
+    return IntVec3(axisIndex(position.x), axisIndex(position.y), axisIndex(position.z));
+}
+
+bool DdaOpaque(const Vec3& transmittance) noexcept {
+    return !(transmittance.x > HeterogeneousVolumeVoxelGridDdaEpsilon &&
+             transmittance.y > HeterogeneousVolumeVoxelGridDdaEpsilon &&
+             transmittance.z > HeterogeneousVolumeVoxelGridDdaEpsilon);
+}
+
+// 칸 하나(top 또는 indirection) 안을 칸 해상도 단위로 걷는다(UE MarchBottomLevelVoxelGrid·
+// MarchIndirectionOrthoVoxelGrid). begin·end는 바깥 칸 단위, worldSpan ÷ outerLength가 바깥 단위
+// 하나의 world 길이다. indirection이면 칸마다 bottom을 다시 걷는다.
+void MarchGridCell(const HeterogeneousVolumeGridReference& reference, const Vec3& begin,
+                   const Vec3& end, float worldSpan, float outerLength, uint32 cell,
+                   bool indirection, Vec3& transmittance) noexcept {
+    const uint32 base = HeterogeneousVolumeGridCellIndex(cell);
+    const int32 resolution = static_cast<int32>(HeterogeneousVolumeGridCellResolution(cell));
+    const float scale = static_cast<float>(resolution);
+    const float segment = (end - begin).Length();
+    const Vec3 middle = (begin + end) * 0.5f;
+    const Vec3 minimum(PlatformMath::Floor(middle.x), PlatformMath::Floor(middle.y),
+                       PlatformMath::Floor(middle.z));
+    GridDda dda = StartDda((begin - minimum) * scale, (end - minimum) * scale);
+    if (!(dda.length > 0.0f)) {
+        return;
+    }
+
+    const uint64 voxelCount = reference.extinction.Size() / 2;
+    while (dda.t < dda.length && !DdaOpaque(transmittance)) {
+        const float delta = NextDdaDelta(dda);
+        const Vec3 next = dda.position + dda.direction * delta;
+        const IntVec3 voxel = ClampedCell((dda.position + next) * 0.5f, resolution);
+        const uint64 at = static_cast<uint64>(base) + HeterogeneousVolumeMortonEncode3(voxel);
+        if (indirection) {
+            // indirection 칸 안의 bottom이다(UE WorldRayHitSpan × LocalScaleFactor).
+            if (at < reference.indirection.Size() &&
+                HeterogeneousVolumeGridCellAllocated(reference.indirection[at])) {
+                MarchGridCell(reference, dda.position, next, worldSpan * (segment / dda.length),
+                              outerLength, reference.indirection[at], false, transmittance);
+            }
+        } else if (at < voxelCount) {
+            const Vec3 extinction = LoadHalf3(reference.extinction, at);
+            const float world =
+                math::Max((delta / dda.length) * segment * worldSpan / outerLength, 0.0f);
+            const Vec3 factor = ExpNegative(extinction * world);
+            transmittance = transmittance * Vec3(math::Clamp(factor.x, 0.0f, 1.0f),
+                                                 math::Clamp(factor.y, 0.0f, 1.0f),
+                                                 math::Clamp(factor.z, 0.0f, 1.0f));
+        }
+
+        dda.t += delta;
+        dda.position = next;
+    }
+}
+
+// 광선을 격자 box로 자른 world 구간이다(UE IntersectAABB — 교차가 없으면 거짓).
+bool ClipToGrid(const HeterogeneousVolumeVoxelGrid& grid, const Vec3d& start,
+                const Vec3d& direction, double& t0, double& t1) noexcept {
+    for (int axis = 0; axis < 3; ++axis) {
+        const double from = axis == 0 ? start.x : (axis == 1 ? start.y : start.z);
+        const double along = axis == 0 ? direction.x : (axis == 1 ? direction.y : direction.z);
+        const double low =
+            axis == 0 ? grid.boundsMin.x : (axis == 1 ? grid.boundsMin.y : grid.boundsMin.z);
+        const double high =
+            axis == 0 ? grid.boundsMax.x : (axis == 1 ? grid.boundsMax.y : grid.boundsMax.z);
+        if (along == 0.0) {
+            if (from < low || from > high) {
+                return false;
+            }
+
+            continue;
+        }
+
+        const double a = (low - from) / along;
+        const double b = (high - from) / along;
+        t0 = math::Max(t0, math::Min(a, b));
+        t1 = math::Min(t1, math::Max(a, b));
+    }
+
+    return t1 > t0;
+}
+
+} // namespace
+
+Vec3 TraceHeterogeneousVolumeGridReference(const HeterogeneousVolumeVoxelGrid& grid,
+                                           const HeterogeneousVolumeGridReference& reference,
+                                           const Vec3d& start, const Vec3d& direction, double tMin,
+                                           double tMax) noexcept {
+    Vec3 transmittance(1.0f, 1.0f, 1.0f);
+    double t0 = tMin;
+    double t1 = tMax;
+    if (grid.IsEmpty() || !ClipToGrid(grid, start, direction, t0, t1)) {
+        return transmittance;
+    }
+
+    // voxel 공간(top 칸 단위 — 격자 min 기준)으로 바꾼다.
+    const Vec3d size = grid.boundsMax - grid.boundsMin;
+    const auto toVoxel = [&](double t) noexcept {
+        const Vec3d at = start + direction * t - grid.boundsMin;
+        return Vec3(static_cast<float>(at.x / size.x * grid.topResolution.x),
+                    static_cast<float>(at.y / size.y * grid.topResolution.y),
+                    static_cast<float>(at.z / size.z * grid.topResolution.z));
+    };
+    const float worldLength = static_cast<float>(t1 - t0);
+    GridDda dda = StartDda(toVoxel(t0), toVoxel(t1));
+    if (!(dda.length > 0.0f)) {
+        return transmittance;
+    }
+
+    const uint64 voxelCount = reference.extinction.Size() / 2;
+    const float topLength = dda.length;
+    while (dda.t < dda.length && !DdaOpaque(transmittance)) {
+        const float delta = NextDdaDelta(dda);
+        const Vec3 next = dda.position + dda.direction * delta;
+        const Vec3 middle = (dda.position + next) * 0.5f;
+        const IntVec3 cell(math::Clamp(static_cast<int32>(middle.x), 0, grid.topResolution.x - 1),
+                           math::Clamp(static_cast<int32>(middle.y), 0, grid.topResolution.y - 1),
+                           math::Clamp(static_cast<int32>(middle.z), 0, grid.topResolution.z - 1));
+        const uint32 linear = LinearOf(cell, grid.topResolution);
+        const uint32 top = linear < reference.top.Size() ? reference.top[linear]
+                                                         : HeterogeneousVolumeVoxelGridClearValue;
+        if (HeterogeneousVolumeGridCellAllocated(top)) {
+            if (grid.options.indirection) {
+                MarchGridCell(reference, dda.position, next, worldLength, topLength, top, true,
+                              transmittance);
+            } else if (HeterogeneousVolumeGridCellResolution(top) > 1) {
+                MarchGridCell(reference, dda.position, next, worldLength, topLength, top, false,
+                              transmittance);
+            } else if (HeterogeneousVolumeGridCellIndex(top) < voxelCount) {
+                const Vec3 extinction =
+                    LoadHalf3(reference.extinction, HeterogeneousVolumeGridCellIndex(top));
+                const float world = math::Max(delta * worldLength / topLength, 0.0f);
+                const Vec3 factor = ExpNegative(extinction * world);
+                transmittance = transmittance * Vec3(math::Clamp(factor.x, 0.0f, 1.0f),
+                                                     math::Clamp(factor.y, 0.0f, 1.0f),
+                                                     math::Clamp(factor.z, 0.0f, 1.0f));
+            }
+        }
+
+        dda.t += delta;
+        dda.position = next;
+    }
+
+    return transmittance;
+}
+
+float HeterogeneousVolumeVoxelGridDebugStepSize(const HeterogeneousVolumeVoxelGrid& grid,
+                                                const Vec3d& direction) noexcept {
+    const Vec3d size = grid.boundsMax - grid.boundsMin;
+    float step = DdaInfinity;
+    for (int axis = 0; axis < 3; ++axis) {
+        const double along =
+            math::Abs(axis == 0 ? direction.x : (axis == 1 ? direction.y : direction.z));
+        const double extent = axis == 0 ? size.x : (axis == 1 ? size.y : size.z);
+        const double cells = static_cast<double>(Component(grid.topResolution, axis)) *
+                             HeterogeneousVolumeVoxelGridDebugStepDivisions;
+        if (along > 0.0 && cells > 0.0) {
+            step = math::Min(step, static_cast<float>(extent / cells / along));
+        }
+    }
+
+    return step;
+}
+
+Vec3 MarchHeterogeneousVolumeGridSamplesReference(const HeterogeneousVolumeVoxelGrid& grid,
+                                                  const HeterogeneousVolumeGridReference& reference,
+                                                  const Vec3d& start, const Vec3d& direction,
+                                                  double tMin, double tMax, float step) noexcept {
+    Vec3 transmittance(1.0f, 1.0f, 1.0f);
+    if (!(step > 0.0f)) {
+        return transmittance;
+    }
+
+    float t = static_cast<float>(tMin);
+    const float end = static_cast<float>(tMax);
+    while (t < end && AnyAbove(transmittance, HeterogeneousVolumeVoxelGridDdaEpsilon)) {
+        const Vec3 extinction = SampleHeterogeneousVolumeGridReference(
+            grid, reference, start + direction * static_cast<double>(t));
+        transmittance = transmittance * ExpNegative(extinction * step);
+        t += step;
+    }
+
+    return transmittance;
 }
 
 } // namespace rocks::render

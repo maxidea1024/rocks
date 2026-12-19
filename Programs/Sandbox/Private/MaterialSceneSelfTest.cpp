@@ -6928,10 +6928,15 @@ void RunHeterogeneousVolumeScene(
     }
 
     // voxel 격자 run(47.5f절 HV7b1)은 격자 pipeline이다(그림자 run은 종류 1 그대로 — 격자 맵은
-    // 늘 AVSM).
+    // 늘 AVSM). 격자 디버그 보기 run(HV7b2)은 debug 2(표본 행진)다.
     if (mode == HeterogeneousVolumeSceneMode::VoxelGridShadow ||
-        mode == HeterogeneousVolumeSceneMode::VoxelGridCameraMap) {
+        mode == HeterogeneousVolumeSceneMode::VoxelGridCameraMap ||
+        mode == HeterogeneousVolumeSceneMode::VoxelGridDebug) {
         desc.heterogeneousVolume.shadowPipeline = 1;
+    }
+
+    if (mode == HeterogeneousVolumeSceneMode::VoxelGridDebug) {
+        desc.heterogeneousVolume.debug = 2;
     }
 
     render::Renderer renderer(allocator, desc);
@@ -18383,7 +18388,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 HV(이종 볼륨 — 47.5b–47.5f절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시
             // 끔·투과율 캐시·축소 2·그림자 켬·끔(바닥 cube)·AVSM 둘·반투명 판 앞 합성 끔·켬·
-            // AVSM 카메라 맵·겹친 볼륨·preshading 둘.
+            // AVSM 카메라 맵·겹친 볼륨·preshading 둘·격자 그림자·격자 카메라 맵·격자 디버그 보기.
             if (meshes && testContent) {
                 HeterogeneousVolumeSceneReadback heterogeneousRuns[] = {
                     HeterogeneousVolumeSceneReadback(allocator),
@@ -18401,7 +18406,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator)};
+                static_assert(sizeof(heterogeneousRuns) / sizeof(heterogeneousRuns[0]) ==
+                              HeterogeneousVolumeSceneRunCount);
                 const HeterogeneousVolumeSceneMode heterogeneousModes[] = {
                     HeterogeneousVolumeSceneMode::NoVolume,
                     HeterogeneousVolumeSceneMode::Volume,
@@ -18422,7 +18434,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneMode::Preshading,
                     HeterogeneousVolumeSceneMode::PreshadingR16,
                     HeterogeneousVolumeSceneMode::VoxelGridShadow,
-                    HeterogeneousVolumeSceneMode::VoxelGridCameraMap};
+                    HeterogeneousVolumeSceneMode::VoxelGridCameraMap,
+                    HeterogeneousVolumeSceneMode::VoxelGridDebug};
                 static_assert(sizeof(heterogeneousModes) / sizeof(heterogeneousModes[0]) ==
                               HeterogeneousVolumeSceneRunCount);
                 for (uint32 index = 0; index < HeterogeneousVolumeSceneRunCount; ++index) {

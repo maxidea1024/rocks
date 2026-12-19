@@ -18,10 +18,12 @@
 // run 셋(47.5e절 HV6c1·HV6c2)은 볼륨 앞(x 1000)에 Unlit 반투명 판(M_TranslucentCloudFogging — 발광
 // (0.2, 0.3, 0.4), opacity 0.5)을 둔다. preshading run 둘(47.5f절 HV7a)은 볼륨 run과 같은 장면을
 // 구운 텍스처로 그린다. voxel 격자 run 둘(47.5f절 HV7b1)은 그림자 run·AVSM 카메라 맵 run을 격자
-// pipeline으로 그린다(카메라 맵 run의 볼륨도 castShadow — 격자는 castShadow 볼륨이다).
+// pipeline으로 그린다(카메라 맵 run의 볼륨도 castShadow — 격자는 castShadow 볼륨이다). 격자 디버그
+// 보기 run(47.5f절 HV7b2)은 볼륨 run 장면을 격자 pipeline·debug 2(표본 행진)로 그린다(볼륨
+// castShadow).
 namespace sandbox {
 
-inline constexpr rocks::uint32 HeterogeneousVolumeSceneRunCount = 20;
+inline constexpr rocks::uint32 HeterogeneousVolumeSceneRunCount = 21;
 
 // run 종류다: 볼륨 없음(기준), 볼륨(Deferred — 기본 조명 캐시 in-scattering), show flag 끔,
 // Forward+ view, 숨긴 볼륨, 조명 캐시 끔(방식 0), 투과율 캐시(방식 1 — 47.5c절 HV3), 축소 2(업샘플
@@ -30,7 +32,8 @@ inline constexpr rocks::uint32 HeterogeneousVolumeSceneRunCount = 20;
 // 반투명 합성 끔·켬(47.5e절 HV6c1 — 끔은 볼륨을 반투명 뒤에 합성, 켬은 Beer 카메라 맵·반투명 앞
 // 합성)·AVSM 카메라 맵 합성(47.5e절 HV6c2 — 종류 0), 판 없이 AVSM 카메라 맵을 읽는 겹친
 // 볼륨(HV6c2), preshading(47.5f절 HV7a — 기본 형식 R11G11B10Float)·R16Float 형식 preshading,
-// 격자 그림자 맵(47.5f절 HV7b1 — pipeline 1, 종류 1이어도 AVSM)·격자 AVSM 카메라 맵 합성.
+// 격자 그림자 맵(47.5f절 HV7b1 — pipeline 1, 종류 1이어도 AVSM)·격자 AVSM 카메라 맵 합성, 격자
+// 디버그 보기(47.5f절 HV7b2 — 표본 행진).
 // runner는 jitter·CLOD를 끈다(CPU 참조와 같은 step — preshading 굽기 해상도도 볼륨 해상도다).
 enum class HeterogeneousVolumeSceneMode : rocks::uint8 {
     NoVolume,
@@ -52,7 +55,8 @@ enum class HeterogeneousVolumeSceneMode : rocks::uint8 {
     Preshading,
     PreshadingR16,
     VoxelGridShadow,
-    VoxelGridCameraMap
+    VoxelGridCameraMap,
+    VoxelGridDebug
 };
 
 // run의 조명 캐시 방식 값이다(scalability Cinematic에서 — 47.5c절).
@@ -93,7 +97,7 @@ struct HeterogeneousVolumeSceneReadback {
 
 using HeterogeneousVolumeSceneCheck = void (*)(bool, const char*) noexcept;
 
-// 스무 run을 CPU 참조와 대조한다(47.5b–47.5f절 장면 run): (1) 볼륨 run 셋(캐시 2·0·1)의
+// 스물한 run을 CPU 참조와 대조한다(47.5b–47.5f절 장면 run): (1) 볼륨 run 셋(캐시 2·0·1)의
 // 가운데 픽셀이 같은 방식의 CPU 참조(EvaluateHeterogeneousVolumeBox — 같은 step·자기 그림자 행진·
 // 캐시)와 상대 1e−2 안이고 볼륨 없는 run보다 밝다(축소 2 run은 상대 3e−2 — 상수 매질이라 이웃이
 // 같다), (2) 볼륨에서 먼 픽셀은 볼륨 없는 run과 같다, (3) show flag 끔·Forward+·숨긴 볼륨 run은
@@ -106,7 +110,10 @@ using HeterogeneousVolumeSceneCheck = void (*)(bool, const char*) noexcept;
 // (8) preshading run의 가운데 픽셀은 볼륨 run과 상대 2e−2 안이다(R11G11B10Float 굽기 반올림 —
 // 상수 매질이라 삼선형은 정확하다). R16Float run은 R이 볼륨 run R과 상대 1e−2 안이고 G·B는 볼륨
 // 없는 run과 같다(굽기가 r만 남겨 albedo·발광·소멸의 G·B가 0이다). (9) 격자 그림자 run은 (4)의
-// 바닥 비 검사, 격자 카메라 맵 run은 (6)의 AVSM 카메라 맵 run과 같은 식이다.
+// 바닥 비 검사, 격자 카메라 맵 run은 (6)의 AVSM 카메라 맵 run과 같은 식이다. (10) 격자 디버그 보기
+// run의 가운데 픽셀은 (1 − T) + 볼륨 없는 run·T(디버그 휘도 1 − T, alpha 휘도(T) — T는 가운데
+// 광선의 CPU 투과율 exp(−σ·16))와 절대 (1 − exp(−σ·1))(표본 step 하나 — R_top 1이라 step = local 1)
+// + 상대 1e−2 안이다.
 void CheckHeterogeneousVolumeScene(
     const HeterogeneousVolumeSceneReadback (&runs)[HeterogeneousVolumeSceneRunCount],
     HeterogeneousVolumeSceneCheck check) noexcept;

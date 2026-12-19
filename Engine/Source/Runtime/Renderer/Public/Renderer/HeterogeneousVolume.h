@@ -180,6 +180,13 @@ struct HeterogeneousVolumeSettings {
     // …OutsideFrustum 100 — ≥ 0.01)다.
     float gridMinVoxelSizeInFrustum = 0.1f;
     float gridMinVoxelSizeOutsideFrustum = 100.0f;
+    // majorant 격자(UE Tessellation.MajorantGrid 1)와 최대 majorant 줄이기(UE
+    // …MajorantGrid.Max 0)다(47.5f절 HV7b2).
+    bool gridMajorant = true;
+    bool gridMajorantMax = false;
+    // 디버그 보기(UE r.HeterogeneousVolumes.Debug 0 — 범위 없음)다: 0이 아니면 view의 HV pass 대신
+    // 격자 투과율 보기(방식 clamp(값 − 1, 0, 8) — HeterogeneousVolumeVoxelGridDebugMode)다.
+    int32 debug = 0;
 };
 
 // local bounds다(중심·반 크기). sphereRadius는 world bounds의 구 반경이다(UE FBoxSphereBounds —

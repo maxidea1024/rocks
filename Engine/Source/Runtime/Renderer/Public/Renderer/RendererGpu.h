@@ -506,26 +506,38 @@ struct HeterogeneousVolumeShadowResources {
     GraphBufferView avsmWrite;
 };
 
-// 장면 렌더 하나의 voxel 격자 GPU 자원이다(47.5f절 HV7b1 — 격자 맵을 처음 그리는 view가 만들고 뒤
-// view가 읽는다). built가 거짓이면 아직 만들지 않았고, top이 null이면 만들지 않았다(빈 격자·엔진
-// CS 없음·장치 상한 — 격자 맵을 그리지 않는다). 셋은 R32Uint 읽기 view다.
+// 장면 렌더 하나의 voxel 격자 GPU 자원이다(47.5f절 HV7b1 — 격자 맵이나 디버그 보기를 처음 그리는
+// view가 만들고 뒤 view가 읽는다). built가 거짓이면 아직 만들지 않았고, top이 null이면 만들지
+// 않았다(빈 격자·엔진 CS 없음·장치 상한 — 격자 맵·디버그 보기를 그리지 않는다). 모두 R32Uint 읽기
+// view다. majorant는 majorant 격자(47.5f절 HV7b2 — 원소 2·majorantCount, 꺼지면 0인 칸 하나)다.
 struct HeterogeneousVolumeVoxelGridResources {
     bool built = false;
     GraphBufferView top;
     GraphBufferView indirection;
     GraphBufferView extinction;
+    GraphBufferView emission;
+    GraphBufferView scattering;
+    GraphBufferView majorant;
+    uint32 majorantCount = 1;
 };
 
-// voxel 격자 엔진 CS 항목과 자원 지도다(47.5f절 HV7b1): 만들기 넷(voxel 크기·할당·raster tile·간접
-// 인자 순서)과 격자 광원·카메라 맵이다. 옛 쿠킹이면 열리지 않는다(IsOpen 거짓 — 격자 pipeline
-// view가 Warning 한 번 알리고 격자 맵을 그리지 않는다).
+// voxel 격자 엔진 CS 항목과 자원 지도다(47.5f절 HV7b1·HV7b2): 만들기 넷(voxel 크기·할당·raster
+// tile·간접 인자 순서), 격자 광원·카메라 맵, majorant 셋(칸·줄이기·복사 순서), 디버그 보기(View
+// 상수 지도 포함)다. 옛 쿠킹이면 열리지 않는다(IsOpen 거짓 — 격자 pipeline view와 디버그 view가
+// 각각 Warning 한 번 알리고 격자 맵·디버그 보기를 그리지 않는다).
 struct HeterogeneousVolumeVoxelGridShaders {
     static constexpr uint32 BuildCount = 4;
+    static constexpr uint32 MajorantCount = 3;
     uint32 buildEntries[BuildCount] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
                                        NoShaderSetEntry};
     UniquePtr<ShaderResourceMap> buildMaps[BuildCount];
     uint32 shadowEntry = NoShaderSetEntry;
     UniquePtr<ShaderResourceMap> shadowMap;
+    uint32 majorantEntries[MajorantCount] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
+    UniquePtr<ShaderResourceMap> majorantMaps[MajorantCount];
+    uint32 debugEntry = NoShaderSetEntry;
+    SharedConstantSlotMap debugSlotMap;
+    UniquePtr<ShaderResourceMap> debugMap;
 
     bool IsOpen() const noexcept {
         for (const UniquePtr<ShaderResourceMap>& map : buildMaps) {
@@ -534,14 +546,21 @@ struct HeterogeneousVolumeVoxelGridShaders {
             }
         }
 
-        return shadowMap != nullptr;
+        for (const UniquePtr<ShaderResourceMap>& map : majorantMaps) {
+            if (map == nullptr) {
+                return false;
+            }
+        }
+
+        return shadowMap != nullptr && debugMap != nullptr;
     }
 };
 
-// voxel 격자 엔진 CS를 연다(47.5f절 HV7b1). 하나라도 집합에 없으면 비워 두고 NotFound다. 지도를
-// 만들지 못하면 Log Error와 그 오류다.
+// voxel 격자 엔진 CS를 연다(47.5f절 HV7b1·HV7b2 — slots는 디버그 보기의 View 상수 표). 하나라도
+// 집합에 없으면 비워 두고 NotFound다. 지도를 만들지 못하면 Log Error와 그 오류다.
 ROCKS_RENDERER_API Result<void>
 OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& shaders,
+                                 const SharedConstantSlotTable& slots,
                                  HeterogeneousVolumeVoxelGridShaders& out) noexcept;
 
 // 이종 볼륨 pass 결과다(47.5d절 HV5): 합성이 읽는 휘도(업샘플·필터 뒤)와 그 배율(남은 배율),
@@ -1723,6 +1742,9 @@ private:
         GraphTexture velocity;
         // 이 view의 그림자 자원이다(47.5e절 HV6b — 자기 그림자 표본, 둘 다 null이 아니어야 한다).
         HeterogeneousVolumeShadowResources shadows;
+        // 장면 렌더의 voxel 격자다(47.5f절 HV7b2 — 디버그 보기가 읽고, 아직 만들지 않았으면
+        // 만든다). 디버그 보기가 켜졌으면 null이 아니어야 한다.
+        HeterogeneousVolumeVoxelGridResources* voxelGrid = nullptr;
     };
     // view의 이종 볼륨을 휘도 타깃((render 크기 + view min) ÷ 축소 배율, RGBA16Float, (0, 0, 0,
     // 1)에서 시작)에 가까운 것부터 그리고 업샘플·필터한 결과를 돌려준다(47.5b절·47.5d절 HV5 —
@@ -1736,6 +1758,18 @@ private:
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
         const RenderViewResult& view, const MeshPassParameters& sceneParameters,
         const SharedConstantBindings& bindings, const HeterogeneousVolumeInputs& inputs) noexcept;
+    // 격자 디버그 보기(47.5f절 HV7b2 — UE RenderTransmittanceWithVoxelGridCS)를 휘도 타깃 쓰기
+    // view output(지운 타깃)에 쓴다: 방식 mode(0–8), 축소 배율 downsampleFactor, sceneDepth는 장면
+    // 깊이(1표본)다. 격자를 아직 만들지 않았으면 만든다(blueNoise·sceneParameters — 만들기 몫).
+    // 빈 격자·장치 상한이면 dispatch하지 않고 성공이다(지운 타깃이 빈 격자 결과와 같다). CS가
+    // 없으면(옛 쿠킹) Warning 한 번 뒤 성공이다. 오류: 파이프라인 실패·할당 실패.
+    Result<void> AddHeterogeneousVolumeVoxelGridDebug(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
+        const SharedConstantBindings& bindings, GraphTexture blueNoise, GraphTexture sceneDepth,
+        GraphTextureView output, int32 mode, int32 downsampleFactor,
+        HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept;
     // 휘도를 장면 색에 섞고(색 One·SrcAlpha, 알파 Zero·SrcAlpha — 47.5b절 합성, view 픽셀 ÷ 남은
     // 배율에서 읽는다) holdout 타깃이 있으면 alpha에 더한다(47.5d절 HV5 — mask A, One·One).
     Result<void> AddHeterogeneousVolumeComposePass(RenderGraph& graph, PipelineCache& cache,
@@ -1769,8 +1803,9 @@ private:
     // 장면 렌더의 voxel 격자(Renderer::GetHeterogeneousVolumeVoxelGrid)를 GPU에 만든다(47.5f절
     // HV7b1 — RendererHeterogeneousVolumeVoxelGrid.cpp): 만들기 테이블을 올리고 top·indirection을
     // 빈 값, 할당자를 0으로 지운 뒤 voxel 크기·할당·raster tile·간접 인자 CS와 볼륨마다 머티리얼
-    // 래스터 CS 간접 dispatch를 넣는다(이 view의 bindings·파라미터 — hvGrid*는 이 view translated).
-    // out.built는 늘 참이 된다. 빈 격자·엔진 CS 없음(Warning 한 번)·top·indirection·raster tile이
+    // 래스터 CS 간접 dispatch를 넣고 majorant 격자(47.5f절 HV7b2 — 칸 CS, 켜졌으면 줄이기·복사)를
+    // 만든다(이 view의 bindings·파라미터 — hvGrid*는 이 view translated). out.built는 늘 참이
+    // 된다. 빈 격자·엔진 CS 없음(Warning 한 번)·top·indirection·raster tile이
     // 장치 typed buffer 상한을 넘음(Warning — 바뀔 때)이면 자원 없이 성공이다. bottom voxel 수가
     // 상한을 넘으면 줄이고 Warning 한 번이다. 머티리얼에 래스터 CS가 없으면 그 볼륨을 뺀다(머티리얼
     // 마다 Warning 한 번). 오류: 할당 실패.
@@ -2206,6 +2241,8 @@ private:
     // 넘어 만들지 않은 top 칸 수(바뀔 때 알린다 — 0은 맞음), bottom voxel 수를 줄였다고 알렸는가다.
     HeterogeneousVolumeVoxelGridShaders heterogeneousVolumeVoxelGrid_;
     bool heterogeneousVolumeVoxelGridMissingReported_ = false;
+    // 격자 디버그 보기(47.5f절 HV7b2)가 격자 CS 없음을 알렸는가다(한 번).
+    bool heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     uint64 lastHeterogeneousVolumeVoxelGridTooLarge_ = 0;
     bool heterogeneousVolumeVoxelGridBottomClampReported_ = false;
     bool heterogeneousVolumeHoldoutMissingReported_ = false;

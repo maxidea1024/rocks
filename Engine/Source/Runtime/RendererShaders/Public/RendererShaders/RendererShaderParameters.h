@@ -1326,6 +1326,60 @@ struct alignas(16) HeterogeneousVolumeVoxelGridShadowConstants {
     shader::ShaderFloat4 shadowGridJitter;
 };
 
+// majorant 격자 CS의 자원이다(Renderer 47.5f절 HV7b2 — 엔진 타입
+// HeterogeneousVolumeVoxelGridMajorantCompute·…MajorantDownsampleCompute·…MajorantCopyCompute).
+// top·indirection·extinction은 격자 buffer(R32Uint — 읽기), input은 줄이기·복사가 읽는 앞 단계
+// 결과(R32Uint, 원소 2·칸), output은 쓰는 단계 결과(R32Uint 쓰기, 원소 2·칸 — [0] = 0, [1] = asuint
+// σ̄)다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeVoxelGridMajorant")
+struct alignas(16) HeterogeneousVolumeVoxelGridMajorantParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeMajorantTop;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeMajorantIndirection;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeMajorantExtinction;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeMajorantInput;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        heterogeneousVolumeMajorantOutput;
+};
+
+// majorant 격자 CS의 dispatch별 상수다(32 byte — 셰이더는
+// HeterogeneousVolumeVoxelGridMajorantRoot.<멤버>). majorantInput = (입력 해상도 xyz, indirection
+// 0/1), majorantOutput = (출력 해상도 xyz, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeVoxelGridMajorantRoot", RootConstants)
+struct alignas(16) HeterogeneousVolumeVoxelGridMajorantConstants {
+    shader::ShaderUint4 majorantInput;
+    shader::ShaderUint4 majorantOutput;
+};
+
+// 격자 디버그 보기 CS의 자원이다(Renderer 47.5f절 HV7b2 — 엔진 타입
+// HeterogeneousVolumeVoxelGridDebugCompute). depth는 장면 깊이, top·indirection·소멸·발광·산란은
+// 격자 buffer(R32Uint — 읽기), majorant는 majorant 격자(R32Uint, 원소 2·칸 — 꺼지면 둘), output은
+// 볼륨 radiance target(RGBA16Float 쓰기 — (radiance, Luminance(T)))이다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeVoxelGridDebug")
+struct alignas(16) HeterogeneousVolumeVoxelGridDebugParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> heterogeneousVolumeGridDebugDepth;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeGridDebugTop;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeGridDebugIndirection;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeGridDebugExtinction;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeGridDebugEmission;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeGridDebugScattering;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeGridDebugMajorant;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        heterogeneousVolumeGridDebugOutput;
+};
+
+// 격자 디버그 보기 CS의 dispatch별 상수다(64 byte — 셰이더는
+// HeterogeneousVolumeVoxelGridDebugRoot.<멤버>). debugGridMin = (격자 min — translated, 최대 추적
+// 거리), debugGridSize = (2E, 0), debugGridTop = (R_top xyz, bottom 해상도 | indirection << 8),
+// debugControl = (모드, 해상도 배율 f, majorant 칸 수, stateFrameIndex)다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeVoxelGridDebugRoot", RootConstants)
+struct alignas(16) HeterogeneousVolumeVoxelGridDebugConstants {
+    shader::ShaderFloat4 debugGridMin;
+    shader::ShaderFloat4 debugGridSize;
+    shader::ShaderUint4 debugGridTop;
+    shader::ShaderUint4 debugControl;
+};
+
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입
 // VolumetricCloudComposeMsaaPixel). HLSL 이름은 1표본 판과 같고 장면 깊이만 MSAA다(표본 번호로
 // Load).

@@ -24,12 +24,13 @@
 #include "RendererHeterogeneousVolumeShared.h"
 #include "RendererMaterialDraw.h"
 
-// voxel 격자 그림자 pipeline의 GPU pass다(Docs/Design/Renderer 47.5f절 HV7b1 — UE
-// BuildOrthoVoxelGrid·RenderVolumetricShadowMapForLightWithVoxelGridCS·
-// RenderAdaptiveVolumetricCameraMapWithVoxelGrid). 장면 렌더마다 격자 하나를 만든다: 만들기
-// 테이블(view·볼륨 값)을 올리고 voxel 크기 → 할당 → raster tile → 간접 인자 엔진 CS 뒤 볼륨마다
-// 머티리얼 래스터 CS를 간접 dispatch한다. 격자 광원·카메라 맵은 격자 그림자 CS 하나가 list를 만들고
-// HV6b 압축 CS가 view AVSM 버퍼에 쓴다(RendererHeterogeneousVolume.cpp).
+// voxel 격자 그림자 pipeline의 GPU pass다(Docs/Design/Renderer 47.5f절 HV7b1·HV7b2 — UE
+// BuildOrthoVoxelGrid·BuildMajorantVoxelGrid·RenderVolumetricShadowMapForLightWithVoxelGridCS·
+// RenderAdaptiveVolumetricCameraMapWithVoxelGrid·RenderTransmittanceWithVoxelGridCS). 장면 렌더마다
+// 격자 하나를 만든다: 만들기 테이블(view·볼륨 값)을 올리고 voxel 크기 → 할당 → raster tile → 간접
+// 인자 엔진 CS 뒤 볼륨마다 머티리얼 래스터 CS를 간접 dispatch하고 majorant 격자를 만든다. 격자
+// 광원·카메라 맵은 격자 그림자 CS 하나가 list를 만들고 HV6b 압축 CS가 view AVSM 버퍼에
+// 쓴다(RendererHeterogeneousVolume.cpp). 디버그 보기는 격자 투과율을 휘도 타깃에 쓴다.
 namespace rocks::render {
 
 namespace {
@@ -46,6 +47,12 @@ TraceScopeName
     HeterogeneousVolumeGridRasterizePassName("Renderer.HeterogeneousVolumeGridRasterize");
 TraceScopeName
     HeterogeneousVolumeGridShadowMapPassName("Renderer.HeterogeneousVolumeGridShadowMap");
+TraceScopeName HeterogeneousVolumeGridMajorantPassName("Renderer.HeterogeneousVolumeGridMajorant");
+TraceScopeName HeterogeneousVolumeGridMajorantDownsamplePassName(
+    "Renderer.HeterogeneousVolumeGridMajorantDownsample");
+TraceScopeName
+    HeterogeneousVolumeGridMajorantCopyPassName("Renderer.HeterogeneousVolumeGridMajorantCopy");
+TraceScopeName HeterogeneousVolumeGridDebugPassName("Renderer.HeterogeneousVolumeGridDebug");
 
 // 래스터 CS의 쓰기 버퍼 수다(HeterogeneousVolumeVoxelGridBindingNames 순서).
 constexpr uint32 HeterogeneousVolumeGridWriteCount = 8;
@@ -76,6 +83,72 @@ graphics::PipelineBindingNames HeterogeneousVolumeVoxelGridShadowBindingNames() 
     names.bufferViews[3] = HeterogeneousVolumeGridExtinctionInputName;
     names.writableBuffers[0] = HeterogeneousVolumeGridShadowListName;
     return names;
+}
+
+// majorant CS의 이름 표다(47.5f절 HV7b2 — 버퍼 view slot 0–3 top·indirection·소멸·입력, 쓰기 버퍼
+// slot 0 출력).
+graphics::PipelineBindingNames HeterogeneousVolumeVoxelGridMajorantBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = HeterogeneousVolumeMajorantTopName;
+    names.bufferViews[1] = HeterogeneousVolumeMajorantIndirectionName;
+    names.bufferViews[2] = HeterogeneousVolumeMajorantExtinctionName;
+    names.bufferViews[3] = HeterogeneousVolumeMajorantInputName;
+    names.writableBuffers[0] = HeterogeneousVolumeMajorantOutputName;
+    return names;
+}
+
+// 디버그 보기 CS의 이름 표다(47.5f절 HV7b2 — 버퍼 view slot 0–5 top·indirection·소멸·발광·산란·
+// majorant, 쓰기 텍스처 slot 0 휘도 타깃).
+graphics::PipelineBindingNames HeterogeneousVolumeVoxelGridDebugBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = HeterogeneousVolumeGridDebugTopName;
+    names.bufferViews[1] = HeterogeneousVolumeGridDebugIndirectionName;
+    names.bufferViews[2] = HeterogeneousVolumeGridDebugExtinctionName;
+    names.bufferViews[3] = HeterogeneousVolumeGridDebugEmissionName;
+    names.bufferViews[4] = HeterogeneousVolumeGridDebugScatteringName;
+    names.bufferViews[5] = HeterogeneousVolumeGridDebugMajorantName;
+    names.writableTextures[0] = HeterogeneousVolumeGridDebugOutputName;
+    return names;
+}
+
+// 디버그 보기 CS 한 번의 기록이다(View 상수 — 그래프 arena).
+struct HeterogeneousVolumeGridDebugRecord {
+    explicit HeterogeneousVolumeGridDebugRecord(const SharedConstantBindings& source) noexcept
+        : bindings(source) {
+    }
+
+    SharedConstantBindings bindings;
+    SharedConstantSlotMap slotMap;
+    const ShaderResourceMap* resourceMap = nullptr;
+    const HeterogeneousVolumeVoxelGridDebugParameters* parameters = nullptr;
+    graphics::PipelineHandle pipeline;
+    HeterogeneousVolumeVoxelGridDebugConstants constants{};
+    uint32 groupsX = 1;
+    uint32 groupsY = 1;
+    uint32* failures = nullptr;
+};
+
+void ExecuteHeterogeneousVolumeGridDebug(
+    GraphPassContext& pass, const HeterogeneousVolumeGridDebugRecord& record) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(record.pipeline);
+    const bool constants =
+        commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+    const bool bound = record.bindings.Apply(commands, record.slotMap) &&
+                       pass.SetParameters(*record.resourceMap, record.parameters).IsOk() &&
+                       constants;
+    if (!bound) {
+        // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 지운 타깃이 남는다).
+        if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+            Log::Error(LogRenderer,
+                       "Renderer heterogeneous volume voxel grid debug view could not bind its "
+                       "constants or resources; the debug view is empty this frame");
+        }
+
+        return;
+    }
+
+    commands.Dispatch(record.groupsX, record.groupsY, 1);
 }
 
 // 엔진 CS 한 번의 기록이다(만들기 넷·격자 그림자 — 파라미터·root 상수 형식마다).
@@ -281,6 +354,7 @@ graphics::PipelineBindingNames HeterogeneousVolumeVoxelGridBindingNames() noexce
 }
 
 Result<void> OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& shaders,
+                                              const SharedConstantSlotTable& slots,
                                               HeterogeneousVolumeVoxelGridShaders& out) noexcept {
     const shader::ShaderTypeName* const
         buildTypes[HeterogeneousVolumeVoxelGridShaders::BuildCount] = {
@@ -336,6 +410,43 @@ Result<void> OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& s
         return built;
     }
 
+    // majorant 셋과 디버그 보기(47.5f절 HV7b2)다.
+    const shader::ShaderTypeName* const
+        majorantTypes[HeterogeneousVolumeVoxelGridShaders::MajorantCount] = {
+            &HeterogeneousVolumeVoxelGridMajorantComputeType,
+            &HeterogeneousVolumeVoxelGridMajorantDownsampleComputeType,
+            &HeterogeneousVolumeVoxelGridMajorantCopyComputeType};
+    for (uint32 index = 0; index < HeterogeneousVolumeVoxelGridShaders::MajorantCount; ++index) {
+        if (auto built = build(
+                *majorantTypes[index],
+                shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridMajorantParameters>(),
+                HeterogeneousVolumeVoxelGridMajorantBindingNames(), opened.majorantEntries[index],
+                opened.majorantMaps[index]);
+            !built) {
+            return built;
+        }
+    }
+
+    if (auto built = build(
+            HeterogeneousVolumeVoxelGridDebugComputeType,
+            shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridDebugParameters>(),
+            HeterogeneousVolumeVoxelGridDebugBindingNames(), opened.debugEntry, opened.debugMap);
+        !built) {
+        return built;
+    }
+
+    const shader::ShaderBindingLayout* debugStages[] = {shaders.BindingLayout(opened.debugEntry)};
+    const char* reason = nullptr;
+    auto slotMap = SharedConstantSlotMap::Build(slots, debugStages, &reason);
+    if (!slotMap) {
+        Log::Error(LogRenderer,
+                   "Renderer heterogeneous volume voxel grid debug shared constant map failed: "
+                   "{Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(slotMap.Error());
+    }
+
+    opened.debugSlotMap = slotMap.Value();
     out = Move(opened);
     return Result<void>::Success();
 }
@@ -727,9 +838,109 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         }
     }
 
+    // majorant 격자(47.5f절 HV7b2 — UE BuildMajorantVoxelGrid)다. 꺼지면 원소 2를 0으로 지운
+    // buffer(칸 하나)다. 쓰지 않는 입력은 null이다(셰이더가 읽지 않는다).
+    const uint32 majorantCount = static_cast<uint32>(grid.MajorantCellCount());
+    auto majorant = CreateHeterogeneousVolumeUintBuffer(graph, 2ull * majorantCount,
+                                                        "HeterogeneousVolumeGridMajorant");
+    if (!majorant) {
+        return Result<void>::Failure(majorant.Error());
+    }
+
+    const auto majorantPass =
+        [&](uint32 index, GraphBufferView input, GraphBufferView output, const IntVec3& inputSize,
+            const IntVec3& outputSize, uint32 groupsX, uint32 groupsY, uint32 groupsZ,
+            TraceScopeName& name, const char* label) noexcept -> Result<void> {
+        auto* parameters =
+            graph.AllocateParameters<HeterogeneousVolumeVoxelGridMajorantParameters>();
+        if (parameters == nullptr) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        const bool cells = index == 0;
+        parameters->heterogeneousVolumeMajorantTop.view = cells ? top.read : GraphBufferView{};
+        parameters->heterogeneousVolumeMajorantIndirection.view =
+            cells ? indirection.read : GraphBufferView{};
+        parameters->heterogeneousVolumeMajorantExtinction.view =
+            cells ? extinction.read : GraphBufferView{};
+        parameters->heterogeneousVolumeMajorantInput.view = input;
+        parameters->heterogeneousVolumeMajorantOutput.view = output;
+        HeterogeneousVolumeVoxelGridMajorantConstants majorantConstants{};
+        majorantConstants.majorantInput = {
+            static_cast<uint32>(inputSize.x), static_cast<uint32>(inputSize.y),
+            static_cast<uint32>(inputSize.z), cells && options.indirection ? 1u : 0u};
+        majorantConstants.majorantOutput = {static_cast<uint32>(outputSize.x),
+                                            static_cast<uint32>(outputSize.y),
+                                            static_cast<uint32>(outputSize.z), 0u};
+        return AddHeterogeneousVolumeGridDispatch(
+            graph, cache, *shaders_, heterogeneousVolumeVoxelGrid_.majorantEntries[index],
+            *heterogeneousVolumeVoxelGrid_.majorantMaps[index],
+            HeterogeneousVolumeVoxelGridMajorantBindingNames(),
+            static_cast<const HeterogeneousVolumeVoxelGridMajorantParameters*>(parameters),
+            majorantConstants, groupsX, groupsY, groupsZ, name, label);
+    };
+    if (!options.majorant) {
+        if (auto cleared =
+                AddHeterogeneousVolumeGridClear(graph, majorant.Value().write, 0u, "majorant");
+            !cleared) {
+            return cleared;
+        }
+    } else {
+        if (auto added = majorantPass(0, GraphBufferView{}, majorant.Value().write,
+                                      grid.topResolution, grid.topResolution, groupsX, groupsY,
+                                      groupsZ, HeterogeneousVolumeGridMajorantPassName, "majorant");
+            !added) {
+            return added;
+        }
+
+        // 4³ 묶음 max 줄이기(축 하나라도 > 1인 동안 — 47.5f절 결정)와 칸 0 복사다.
+        IntVec3 dimensions = grid.topResolution;
+        GraphBufferView input = majorant.Value().read;
+        bool reduced = false;
+        while (options.majorantMax && (dimensions.x > 1 || dimensions.y > 1 || dimensions.z > 1)) {
+            const IntVec3 next(static_cast<int32>(HeterogeneousVolumeGridGroups(dimensions.x)),
+                               static_cast<int32>(HeterogeneousVolumeGridGroups(dimensions.y)),
+                               static_cast<int32>(HeterogeneousVolumeGridGroups(dimensions.z)));
+            auto reducedBuffer = CreateHeterogeneousVolumeUintBuffer(
+                graph,
+                2ull * static_cast<uint64>(next.x) * static_cast<uint64>(next.y) *
+                    static_cast<uint64>(next.z),
+                "HeterogeneousVolumeGridMajorantReduced");
+            if (!reducedBuffer) {
+                return Result<void>::Failure(reducedBuffer.Error());
+            }
+
+            if (auto added = majorantPass(1, input, reducedBuffer.Value().write, dimensions, next,
+                                          static_cast<uint32>(next.x), static_cast<uint32>(next.y),
+                                          static_cast<uint32>(next.z),
+                                          HeterogeneousVolumeGridMajorantDownsamplePassName,
+                                          "majorant downsample");
+                !added) {
+                return added;
+            }
+
+            input = reducedBuffer.Value().read;
+            dimensions = next;
+            reduced = true;
+        }
+
+        if (reduced) {
+            if (auto added =
+                    majorantPass(2, input, majorant.Value().write, dimensions, dimensions, 1u, 1u,
+                                 1u, HeterogeneousVolumeGridMajorantCopyPassName, "majorant copy");
+                !added) {
+                return added;
+            }
+        }
+    }
+
     out.top = top.read;
     out.indirection = indirection.read;
     out.extinction = extinction.read;
+    out.emission = emission.read;
+    out.scattering = scattering.read;
+    out.majorant = majorant.Value().read;
+    out.majorantCount = majorantCount;
     return Result<void>::Success();
 }
 
@@ -796,6 +1007,114 @@ Result<GraphBufferView> RendererGpu::AddHeterogeneousVolumeVoxelGridShadowMap(
     }
 
     return ResultType::Success(list.Value().read);
+}
+
+Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridDebug(
+    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+    PipelineCache& cache, Array<ImportedTexture>& importedTextures, const RenderViewResult& view,
+    const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
+    GraphTexture blueNoise, GraphTexture sceneDepth, GraphTextureView output, int32 mode,
+    int32 downsampleFactor, HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept {
+    if (sceneDepth.IsNull() || output.IsNull() || mode < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!heterogeneousVolumeVoxelGrid_.IsOpen()) {
+        if (!heterogeneousVolumeVoxelGridDebugMissingReported_) {
+            heterogeneousVolumeVoxelGridDebugMissingReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Renderer heterogeneous volume voxel grid debug view needs the voxel grid "
+                         "compute shaders (recook the engine shaders); the debug view is empty "
+                         "(reported once)");
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 격자는 장면 렌더마다 하나다(격자 맵을 그린 view가 없었으면 이 view가 만든다).
+    if (!voxelGrid.built) {
+        if (auto built = AddHeterogeneousVolumeVoxelGridPasses(
+                device, handles, graph, cache, importedTextures, view, sceneParameters, bindings,
+                blueNoise, voxelGrid);
+            !built) {
+            return built;
+        }
+    }
+
+    // 빈 격자(그림자 pipeline 0 포함)·장치 상한이면 지운 타깃이 결과다(휘도 0·T = 1).
+    if (voxelGrid.top.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    ComputePipelineRequest request;
+    request.set = shaders_;
+    request.computeEntry = heterogeneousVolumeVoxelGrid_.debugEntry;
+    request.state.drawConstantBytes = sizeof(HeterogeneousVolumeVoxelGridDebugConstants);
+    request.state.bindings = HeterogeneousVolumeVoxelGridDebugBindingNames();
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        Log::Error(LogRenderer,
+                   "Renderer heterogeneous volume voxel grid debug pipeline could not be created: "
+                   "{Error}",
+                   ErrorCodeName(pipeline.Error()));
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    auto* parameters = graph.AllocateParameters<HeterogeneousVolumeVoxelGridDebugParameters>();
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (parameters == nullptr || !failures) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    parameters->heterogeneousVolumeGridDebugDepth.texture = sceneDepth;
+    parameters->heterogeneousVolumeGridDebugTop.view = voxelGrid.top;
+    parameters->heterogeneousVolumeGridDebugIndirection.view = voxelGrid.indirection;
+    parameters->heterogeneousVolumeGridDebugExtinction.view = voxelGrid.extinction;
+    parameters->heterogeneousVolumeGridDebugEmission.view = voxelGrid.emission;
+    parameters->heterogeneousVolumeGridDebugScattering.view = voxelGrid.scattering;
+    parameters->heterogeneousVolumeGridDebugMajorant.view = voxelGrid.majorant;
+    parameters->heterogeneousVolumeGridDebugOutput.view = output;
+    GraphPassAccesses accesses(graph);
+    if (auto collected = CollectGraphPassAccesses(
+            accesses, GraphPassKind::Compute,
+            shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridDebugParameters>(),
+            parameters, heterogeneousVolumeVoxelGrid_.debugMap.Get());
+        !collected) {
+        return collected;
+    }
+
+    // root 상수(47.5f절 — 이 view translated 공간)다.
+    const HeterogeneousVolumeVoxelGrid& grid = renderer_->GetHeterogeneousVolumeVoxelGrid();
+    const HeterogeneousVolumeSettings& settings = renderer_->GetHeterogeneousVolumeSettings();
+    const HeterogeneousVolumeVoxelGridOptions& options = grid.options;
+    const uint32 factor = static_cast<uint32>(math::Max(downsampleFactor, 1));
+    HeterogeneousVolumeGridDebugRecord debug(bindings);
+    debug.slotMap = heterogeneousVolumeVoxelGrid_.debugSlotMap;
+    debug.resourceMap = heterogeneousVolumeVoxelGrid_.debugMap.Get();
+    debug.parameters = parameters;
+    debug.pipeline = pipeline.Value();
+    debug.constants.debugGridMin = HeterogeneousVolumeGridFloat4(
+        grid.boundsMin - view.view.cameraLocation, settings.maxTraceDistance);
+    debug.constants.debugGridSize =
+        HeterogeneousVolumeGridFloat4(grid.boundsMax - grid.boundsMin, 0.0f);
+    debug.constants.debugGridTop = {static_cast<uint32>(grid.topResolution.x),
+                                    static_cast<uint32>(grid.topResolution.y),
+                                    static_cast<uint32>(grid.topResolution.z),
+                                    static_cast<uint32>(options.bottomLevelResolution) |
+                                        ((options.indirection ? 1u : 0u) << 8)};
+    debug.constants.debugControl = {static_cast<uint32>(mode), factor, voxelGrid.majorantCount,
+                                    view.constants.stateFrameIndex};
+    debug.groupsX = HeterogeneousVolumeGroups(
+        static_cast<int32>((static_cast<uint32>(view.view.renderSize.x) + factor - 1) / factor));
+    debug.groupsY = HeterogeneousVolumeGroups(
+        static_cast<int32>((static_cast<uint32>(view.view.renderSize.y) + factor - 1) / factor));
+    debug.failures = failures.Value();
+    auto added =
+        graph.AddPass(HeterogeneousVolumeGridDebugPassName, GraphPassKind::Compute,
+                      GraphPassFlags::None, accesses, [debug](GraphPassContext& pass) noexcept {
+                          ExecuteHeterogeneousVolumeGridDebug(pass, debug);
+                      });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
 } // namespace rocks::render

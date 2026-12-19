@@ -17,6 +17,7 @@
 #include <Renderer/HeterogeneousVolumeAvsm.h>
 #include <Renderer/HeterogeneousVolumeShadow.h>
 #include <Renderer/HeterogeneousVolumeShadowGpu.h>
+#include <Renderer/HeterogeneousVolumeVoxelGrid.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
@@ -1203,6 +1204,13 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
     flags.downsampleFactor = HeterogeneousVolumeDownsampleFactor(settings);
     flags.offline = HeterogeneousVolumeOfflineRender(settings, view.view);
     flags.velocity = !inputs.velocity.IsNull();
+    // 격자 디버그 보기(47.5f절 HV7b2 — 끔 −1)는 볼륨 pass를 대신한다(holdout·velocity·Beer 카메라
+    // 텍스처를 쓰지 않는다).
+    const int32 debugMode = HeterogeneousVolumeVoxelGridDebugMode(settings);
+    if (debugMode >= 0 && inputs.voxelGrid == nullptr) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
     const IntVec2 targetSize = HeterogeneousVolumeDownsampledSize(
         IntVec2(view.view.renderSize.x + view.view.viewRectMin.x,
                 view.view.renderSize.y + view.view.viewRectMin.y),
@@ -1255,6 +1263,8 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
     for (const HeterogeneousVolumeViewItem& item : volumes.volumes) {
         anyHoldout = anyHoldout || HeterogeneousVolumeIsHoldout(item.desc, propagateAlpha);
     }
+
+    anyHoldout = anyHoldout && debugMode < 0;
 
     HeterogeneousVolumeOutputs result;
     result.holdoutFactor = flags.downsampleFactor;
@@ -1315,7 +1325,8 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
     // 열렸으면 휘도 타깃 크기 RGBA16Float를 (최대 추적 거리, 0, 1, 1 — 무효)로 지우고 단일 산란
     // dispatch가 hvLights.z = 1로 쓴다. 아니면 쓰지 않는 1×1이다.
     const int32 cameraRecord = view.heterogeneousVolumeShadows.cameraRecordOffset;
-    bool beerCamera = cameraRecord >= 0 && !view.heterogeneousVolumeShadows.camera.avsm;
+    bool beerCamera =
+        debugMode < 0 && cameraRecord >= 0 && !view.heterogeneousVolumeShadows.camera.avsm;
     // 겹친 볼륨(47.5e절 HV6c2 — UE USE_CAMERA_AVSM)이면 단일 산란이 AVSM 카메라 맵 투과율을 읽는다
     // (hvLights.w = 카메라 기록 위치 + 1). 카메라 맵이 없으면(Warning이 이미 났다) 행진한다.
     const uint32 overlapRecord = HeterogeneousVolumeOverlappingVolumes(settings) &&
@@ -1368,7 +1379,19 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
         return ResultType::Failure(emptyVolume.Error());
     }
 
-    for (const HeterogeneousVolumeViewItem& item : volumes.volumes) {
+    if (debugMode >= 0) {
+        if (auto added = AddHeterogeneousVolumeVoxelGridDebug(
+                device, handles, graph, cache, importedTextures, view, sceneParameters, bindings,
+                blueNoise.Value(), inputs.sceneDepth, output.Value(), debugMode,
+                flags.downsampleFactor, *inputs.voxelGrid);
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+    }
+
+    const Span<const HeterogeneousVolumeViewItem> drawn(
+        volumes.volumes.Data(), debugMode >= 0 ? 0u : volumes.volumes.Size());
+    for (const HeterogeneousVolumeViewItem& item : drawn) {
         MaterialGpu* material = PrepareMaterial(device, item.material);
         if (material == nullptr || !material->hasHeterogeneousVolume) {
             // 준비 실패는 PrepareMaterial이 revision마다 알린다. CS가 없으면 여기서 한 번 알린다

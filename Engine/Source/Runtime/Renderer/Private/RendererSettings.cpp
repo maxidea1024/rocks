@@ -972,6 +972,25 @@ constinit CVar<float> HeterogeneousVolumesMinimumVoxelSizeOutsideFrustumVar =
               "0.01 use 0.01 (UE "
               "r.HeterogeneousVolumes.Tessellation.MinimumVoxelSizeOutsideFrustum).");
 
+constinit CVar<int32> HeterogeneousVolumesMajorantGridVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.majorant_grid", 1)
+        .Help("Builds a majorant grid (largest extinction per top level voxel grid cell) after "
+              "the voxel grid (UE r.HeterogeneousVolumes.Tessellation.MajorantGrid).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesMajorantGridMaxVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.majorant_grid.max", 0)
+        .Help("Reduces the majorant grid to its largest value and stores it in the first cell "
+              "(UE r.HeterogeneousVolumes.Tessellation.MajorantGrid.Max).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesDebugVar =
+    cvar::Var("render.heterogeneous_volumes.debug", 0)
+        .Help("Draws the voxel grid transmittance instead of the heterogeneous volumes: 1 DDA, 2 "
+              "sample marching, 3 majorant marching, 4 maximum majorant marching, 5 majorant DDA "
+              "with sample marching, 6 delta tracking, 7 ratio tracking, 8 spectral ratio "
+              "tracking, 9 majorant DDA with delta tracking (UE r.HeterogeneousVolumes.Debug).");
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1675,6 +1694,9 @@ HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
     settings.gridMinVoxelSizeInFrustum = HeterogeneousVolumesMinimumVoxelSizeInFrustumVar.Get();
     settings.gridMinVoxelSizeOutsideFrustum =
         HeterogeneousVolumesMinimumVoxelSizeOutsideFrustumVar.Get();
+    settings.gridMajorant = HeterogeneousVolumesMajorantGridVar.Get() != 0;
+    settings.gridMajorantMax = HeterogeneousVolumesMajorantGridMaxVar.Get() != 0;
+    settings.debug = HeterogeneousVolumesDebugVar.Get();
     return settings;
 }
 

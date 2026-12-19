@@ -1023,10 +1023,11 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
-    // voxel 격자 엔진 CS(47.5f절 HV7b1)다. 옛 쿠킹이면 없다(격자 pipeline view가 알린다).
+    // voxel 격자 엔진 CS(47.5f절 HV7b1·HV7b2)다. 옛 쿠킹이면 없다(격자 pipeline view와 디버그
+    // view가 알린다).
     HeterogeneousVolumeVoxelGridShaders heterogeneousVolumeVoxelGrid;
-    if (auto opened =
-            OpenHeterogeneousVolumeVoxelGrid(*allocator_, shaders, heterogeneousVolumeVoxelGrid);
+    if (auto opened = OpenHeterogeneousVolumeVoxelGrid(*allocator_, shaders, slots,
+                                                       heterogeneousVolumeVoxelGrid);
         !opened && opened.Error() != ErrorCode::NotFound) {
         return opened;
     }
@@ -1135,6 +1136,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     heterogeneousVolumeAvsm_ = Move(heterogeneousVolumeAvsm);
     heterogeneousVolumeVoxelGrid_ = Move(heterogeneousVolumeVoxelGrid);
     heterogeneousVolumeVoxelGridMissingReported_ = false;
+    heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
     heterogeneousVolumeUpsampleMissingReported_ = false;
     skyAtmosphere_ = Move(sky);
@@ -9845,6 +9847,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.distantSkyLightLut = skyDistantLight;
             volumeInputs.volumetricFogIntegrated = volumetricFogIntegrated;
             volumeInputs.shadows = heterogeneousVolumeShadows;
+            volumeInputs.voxelGrid = &heterogeneousVolumeGrid;
             if (HeterogeneousVolumeVelocityStorage(device, view)) {
                 volumeInputs.velocity = output.velocity;
             }
