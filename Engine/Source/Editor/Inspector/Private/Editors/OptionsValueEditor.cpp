@@ -11,7 +11,7 @@
 #include <UiFramework/Controls/SelectionCause.h>
 
 // String·Name 후보 콤보다(Docs/Design/EditorMetadata 2.5절 Options — UE SPropertyEditorCombo의
-// GetOptions 목록, Localization 8.4절 "LZ5e 구현 규칙" LZ5e3).
+// GetOptions 목록, Localization 8.4절 "LZ5e 구현 규칙" LZ5e3). 글자 붙은 후보 콤보는 LZ5e5b3이다.
 namespace rocks::editor {
 
 namespace {
@@ -21,7 +21,8 @@ namespace {
 // 맨 앞). 후보 함수는 칸을 만들 때와 펼칠 때만 부른다(다시 보이기는 listed로 짓는다).
 struct OptionsEdit {
     explicit OptionsEdit(Allocator& allocator) noexcept
-        : shown(allocator), listed(allocator), options(allocator), views(allocator) {
+        : shown(allocator), listed(allocator), options(allocator), labels(allocator),
+          views(allocator) {
     }
 
     FieldHandle handle;
@@ -31,9 +32,24 @@ struct OptionsEdit {
     bool undetermined = false;
     Array<String> listed;
     Array<String> options;
+    // 글자 붙은 칸(labeled)의 항목 글자다(options와 같은 순서 — 아니면 비어 있다).
+    Array<String> labels;
+    // 콤보에 주는 항목 글자다(labeled면 labels, 아니면 options).
     Array<StringView> views;
+    bool labeled = false;
+    InspectorOptionLabeler labeler{};
     // 후보 함수 실패를 이 칸에서 이미 알렸는지다(펼칠 때마다 다시 부르므로 한 번만 남긴다).
     bool warned = false;
+    // labeler 실패를 이 칸에서 이미 알렸는지다.
+    bool labelWarned = false;
+
+    // 경고에 쓰는 필드 이름이다.
+    StringView FieldName() const noexcept {
+        const FieldSchema* field = handle.Field();
+        const Span<const char> name =
+            field != nullptr ? EffectiveToolName(*field) : Span<const char>();
+        return StringView(name.Data(), name.Size());
+    }
 
     // 행 값을 shown에 읽는다(다르거나 읽지 못하면 빈 글자).
     Result<void> ReadShown(const InspectorValueArgs& args) noexcept {
@@ -63,30 +79,32 @@ struct OptionsEdit {
     Result<void> Rebuild() noexcept {
         if (auto got = handle.ValueOptions(listed); !got) {
             if (got.Error() == ErrorCode::OutOfMemory) {
-                options.Clear();
-                views.Clear();
+                ClearItems();
                 return got;
             }
 
             if (!warned) {
                 warned = true;
-                const FieldSchema* field = handle.Field();
-                const Span<const char> name =
-                    field != nullptr ? EffectiveToolName(*field) : Span<const char>();
                 Log::Warning(LogInspector,
                              "The Inspector could not list the options of {Field} ({Error}); only "
                              "the current value is offered",
-                             StringView(name.Data(), name.Size()), ErrorCodeName(got.Error()));
+                             FieldName(), ErrorCodeName(got.Error()));
             }
         }
 
         return Compose();
     }
 
+    // 항목(값·글자·보이는 글자)을 모두 비운다(실패 경로 — 셋이 늘 함께 맞는다).
+    void ClearItems() noexcept {
+        options.Clear();
+        labels.Clear();
+        views.Clear();
+    }
+
     // shown과 listed로 항목을 짓는다. 오류: 할당 실패(항목은 비어 있다).
     Result<void> Compose() noexcept {
-        options.Clear();
-        views.Clear();
+        ClearItems();
         // 지금 값이 후보에 없으면 맨 앞에 더한다(값을 조용히 바꾸지 않는다). 빈 값·다른 값은 더하지
         // 않는다(고름 없음).
         bool present = undetermined || shown.IsEmpty();
@@ -97,10 +115,12 @@ struct OptionsEdit {
         if (!present) {
             String current(*allocator);
             if (auto copied = current.TryAssign(shown.View()); !copied) {
+                ClearItems();
                 return copied;
             }
 
             if (auto pushed = options.TryPushBack(Move(current)); !pushed) {
+                ClearItems();
                 return pushed;
             }
         }
@@ -113,18 +133,65 @@ struct OptionsEdit {
             }
 
             if (!pushed) {
-                options.Clear();
+                ClearItems();
                 return pushed;
             }
         }
 
+        if (labeled) {
+            if (auto named = Label(); !named) {
+                ClearItems();
+                return named;
+            }
+        }
+
         if (auto reserved = views.TryReserve(options.Size()); !reserved) {
-            options.Clear();
+            ClearItems();
+            return reserved;
+        }
+
+        for (const String& option : labeled ? labels : options) {
+            (void)views.TryPushBack(option.View());
+        }
+
+        return Result<void>::Success();
+    }
+
+    // options마다 labeler 글자를 labels에 짓는다. labeler 실패(대상이 사라짐 포함)는 칸마다
+    // Warning 한 번 뒤 값 글자 그대로다. 오류: 할당 실패(labels는 비어 있다).
+    Result<void> Label() noexcept {
+        labels.Clear();
+        if (auto reserved = labels.TryReserve(options.Size()); !reserved) {
             return reserved;
         }
 
         for (const String& option : options) {
-            (void)views.TryPushBack(option.View());
+            String label(*allocator);
+            // 약한 대상(CreateWeak)이 사라졌으면 IsBound가 거짓이다 — 실패와 같게 값 글자다.
+            Result<void> made = labeler.IsBound() ? labeler.Execute(option.View(), label)
+                                                  : Result<void>::Failure(ErrorCode::NotReady);
+            if (!made && made.Error() == ErrorCode::OutOfMemory) {
+                labels.Clear();
+                return made;
+            }
+
+            if (!made) {
+                if (!labelWarned) {
+                    labelWarned = true;
+                    Log::Warning(LogInspector,
+                                 "The Inspector could not name the option \"{Text}\" of {Field} "
+                                 "({Error}); the option shows its value",
+                                 option.View(), FieldName(), ErrorCodeName(made.Error()));
+                }
+
+                label.Clear();
+                if (auto copied = label.TryAssign(option.View()); !copied) {
+                    labels.Clear();
+                    return copied;
+                }
+            }
+
+            (void)labels.TryPushBack(Move(label));
         }
 
         return Result<void>::Success();
@@ -145,9 +212,29 @@ struct OptionsEdit {
         return -1;
     }
 
-    // 사용자가 고른 콤보 항목 글자(chosen)를 쓴다. 글자는 콤보가 보이는 항목에서 읽는다(항목
-    // 바꾸기가 할당 실패로 남은 이전 항목이어도 보이는 글자를 쓴다).
-    void Selected(StringView chosen) noexcept {
+    // 사용자가 고른 콤보 항목(index, 보이는 글자 chosen)을 쓴다. 글자 없는 칸은 보이는 글자가
+    // 값이다(항목 바꾸기가 할당 실패로 남은 이전 항목이어도 보이는 글자를 쓴다). 글자 붙은 칸은
+    // 번호로 값을 찾고, 지금 항목 글자가 보이는 글자와 다르면(이전 항목) 쓰지 않고 알린다.
+    void Selected(int32 index, StringView chosen) noexcept {
+        if (!labeled) {
+            Write(chosen);
+            return;
+        }
+
+        const auto at = static_cast<usize>(index);
+        if (index < 0 || at >= views.Size() || views[at] != chosen) {
+            Log::Warning(LogInspector,
+                         "The options of {Field} changed before the choice \"{Text}\" was "
+                         "written; the value is unchanged",
+                         FieldName(), chosen);
+            return;
+        }
+
+        Write(options[at].View());
+    }
+
+    // 값 글자 chosen을 행에 쓴다.
+    void Write(StringView chosen) noexcept {
         FieldValue value(*allocator);
         value.kind = kind;
         if (kind == ValueKind::Name) {
@@ -170,9 +257,9 @@ struct OptionsEdit {
     }
 };
 
-} // namespace
-
-Result<InspectorValueCell> MakeOptionsValue(const InspectorValueArgs& args) noexcept {
+// 후보 콤보 칸이다(labeled면 항목 글자는 labeler).
+Result<InspectorValueCell> MakeOptionsCell(const InspectorValueArgs& args, bool labeled,
+                                           InspectorOptionLabeler labeler) noexcept {
     const ValueKind kind = args.handle.Type().kind;
     if (kind != ValueKind::Utf8String && kind != ValueKind::Name) {
         return Result<InspectorValueCell>::Failure(ErrorCode::TypeMismatch);
@@ -187,6 +274,8 @@ Result<InspectorValueCell> MakeOptionsValue(const InspectorValueArgs& args) noex
     state.handle = args.handle;
     state.kind = kind;
     state.allocator = &args.allocator;
+    state.labeled = labeled;
+    state.labeler = Move(labeler);
     if (auto read = state.ReadShown(args); !read) {
         return Result<InspectorValueCell>::Failure(read.Error());
     }
@@ -216,7 +305,7 @@ Result<InspectorValueCell> MakeOptionsValue(const InspectorValueArgs& args) noex
                      return;
                  }
 
-                 shared->Selected(shown->OptionAt(static_cast<usize>(index)));
+                 shared->Selected(index, shown->OptionAt(static_cast<usize>(index)));
              }),
          // 펼칠 때마다 후보를 다시 읽는다(UE SPropertyComboBox 열기 → OnGetComboBoxStrings).
          .onOpening = Delegate<void()>::CreateLambda([shared, weakCombo]() noexcept {
@@ -271,6 +360,21 @@ Result<InspectorValueCell> MakeOptionsValue(const InspectorValueArgs& args) noex
     };
     return Result<InspectorValueCell>::Success(InspectorValueCell{
         .element = combo.Value(), .sync = InspectorValueSync::CreateLambda(sync)});
+}
+
+} // namespace
+
+Result<InspectorValueCell> MakeOptionsValue(const InspectorValueArgs& args) noexcept {
+    return MakeOptionsCell(args, false, InspectorOptionLabeler{});
+}
+
+Result<InspectorValueCell> MakeLabeledOptionsCell(const InspectorValueArgs& args,
+                                                  InspectorOptionLabeler labeler) noexcept {
+    if (!labeler.IsBound()) {
+        return Result<InspectorValueCell>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return MakeOptionsCell(args, true, Move(labeler));
 }
 
 } // namespace rocks::editor

@@ -271,12 +271,12 @@ bool EditorLevelSession::LevelPath(String& out) const noexcept {
     return static_cast<bool>(out.TryAssign(info->logicalPath.View()));
 }
 
-void EditorLevelSession::UpdateWorldFrame() noexcept {
+void EditorLevelSession::UpdateWorldFrame(double realDeltaSeconds) noexcept {
     if (!world_) {
         return;
     }
 
-    auto updated = world_->UpdateEditorFrame();
+    auto updated = world_->UpdateEditorFrame(realDeltaSeconds);
     const ErrorCode error = updated ? ErrorCode::None : updated.Error();
     if (error != ErrorCode::None && error != lastWorldFrameError_) {
         Log::Error(LogEditorBackend,

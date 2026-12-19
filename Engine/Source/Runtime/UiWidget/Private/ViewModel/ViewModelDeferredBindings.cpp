@@ -1,4 +1,5 @@
 #include "ViewModelDeferredBindings.h"
+#include <UiWidget/Lists/ListViewWidget.generated.h>
 #include <UiWidget/ViewModel/WidgetViewModels.h>
 #include <UiWidget/ViewModel/WidgetViewModels.generated.h>
 
@@ -49,11 +50,52 @@ Result<void> ViewModelBindingGuard::Run(ObjectRegistry& objects, ObjectHandle wr
         return Result<void>::Success();
     }
 
+    if (!setter.IsBound()) {
+        Log::Warning(LogViewModelDeferred,
+                     "The view model binding {Binding} has no value setter; it was not executed",
+                     binding);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     running = true;
     ROCKS_ON_SCOPE_EXIT {
         running = false;
     };
     return setter.Execute(objects, written, value);
+}
+
+Result<void> ViewModelBindingGuard::ApplyItems(ObjectRegistry& objects, ObjectHandle list,
+                                               Span<const ObjectHandle> items) noexcept {
+    auto view = objects.ResolveForWrite<ListViewWidget>(objects.OwnerAccess(), list);
+    if (!view) {
+        return Result<void>::Failure(view.Error());
+    }
+
+    ListViewWidget& widget = *view.Value().Get().Value();
+    const Span<const ObjectHandle> current = widget.Items();
+    bool same = current.Size() == items.Size();
+    for (usize index = 0; same && index < items.Size(); ++index) {
+        same = current[index] == items[index];
+    }
+
+    return same ? Result<void>::Success() : widget.SetListItems(objects, items);
+}
+
+Result<void> ViewModelBindingGuard::RunItems(ObjectRegistry& objects, ObjectHandle list,
+                                             Span<const ObjectHandle> items) noexcept {
+    if (running) {
+        Log::Warning(LogViewModelDeferred,
+                     "The view model binding {Binding} was skipped because it is already running "
+                     "(recursive view model binding)",
+                     binding);
+        return Result<void>::Success();
+    }
+
+    running = true;
+    ROCKS_ON_SCOPE_EXIT {
+        running = false;
+    };
+    return ApplyItems(objects, list, items);
 }
 
 void ViewModelDeferredBindings::Queue(usize key) noexcept {

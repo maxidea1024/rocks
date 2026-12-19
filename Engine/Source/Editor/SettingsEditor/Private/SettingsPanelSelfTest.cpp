@@ -1,3 +1,4 @@
+#include "LanguageOptionCells.h"
 #include "SettingsEditorLog.h"
 #include "SettingsPanel.h"
 #include "SettingsSession.h"
@@ -45,6 +46,8 @@ constexpr StringView SelfTestPreviewLanguageField = "previewGameLanguage";
 constexpr StringView SelfTestPreviewLanguageRow =
     "SettingsSectionObject/Internationalization/value/previewGameLanguage";
 constexpr StringView SelfTestEditorLanguageField = "editorLanguage";
+// en UI에서 원문 언어 후보의 글자다(LZ5e5b4).
+constexpr StringView SelfTestSourceLanguageName = "English";
 constexpr StringView SelfTestEditorLanguageRow =
     "SettingsSectionObject/Internationalization/value/editorLanguage";
 // 캡처 파일 이름이다.
@@ -141,13 +144,16 @@ struct LanguageRowCheck {
     StringView row;
     StringView optionsCheck;
     StringView comboCheck;
+    StringView labelCheck;
 };
 
 constexpr LanguageRowCheck SelfTestLanguageRows[] = {
     {SelfTestEditorLanguageRow, "the editor language options start with the source language",
-     "the editor language row is an options combo box"},
+     "the editor language row is an options combo box with language names",
+     "the source language has a name for the editor language row"},
     {SelfTestPreviewLanguageRow, "the preview game language options start with the source language",
-     "the preview game language row is an options combo box"},
+     "the preview game language row is an options combo box with language names",
+     "the source language has a name for the preview game language row"},
 };
 
 // 행의 후보가 원문 언어로 시작하는지 본다(완전한 이름의 static 후보 함수가 struct 주인 행에서
@@ -162,17 +168,30 @@ void ExpectSourceFirst(InspectorView& inspector, const LanguageRowCheck& check,
 }
 
 // 그린 행의 값 칸이 원문 언어 항목이 든 후보 콤보이고(지금 값이 후보 밖이면 그 값이 맨 앞에 더
-// 있다) 쓸 층이 있을 때만 켜지는지 본다.
+// 있다) 쓸 층이 있을 때만 켜지는지 본다. 항목 글자는 언어 이름이다(LZ5e5b4 — 원문 언어 항목은 지금
+// UI 언어로 지은 글자, en UI면 "English").
 void ExpectOptionsCombo(InspectorView& inspector, const LanguageRowCheck& check, bool editable,
-                        SelfCheckLog& log) noexcept {
+                        Allocator& allocator, SelfCheckLog& log) noexcept {
     const FieldHandle handle = inspector.FindField(check.row);
     const ui::Element* row =
         inspector.Grid() != nullptr ? inspector.Grid()->RowElement(handle.Key()) : nullptr;
     const ui::SearchableComboBox* combo = row != nullptr ? FindCombo(*row) : nullptr;
+    String sourceLabel(allocator);
+    bool labeled = LanguageOptionLabel(SourceTextCulture, sourceLabel).IsOk();
+    // en UI면 글자를 리터럴로도 본다(labeler가 태그를 그대로 내도 통과하지 않게).
+    const TextContextProvider* provider = DefaultTextContextProvider();
+    const bool englishUi =
+        provider == nullptr || provider->Acquire().Culture() == SourceTextCulture;
+    if (englishUi) {
+        labeled = labeled && sourceLabel.View() == SelfTestSourceLanguageName;
+    }
+
     bool offersSource = false;
     for (usize index = 0; combo != nullptr && index < combo->OptionCount(); ++index) {
-        offersSource = offersSource || combo->OptionAt(index) == SourceTextCulture;
+        offersSource = offersSource || combo->OptionAt(index) == sourceLabel.View();
     }
+
+    log.Expect(labeled, check.labelCheck);
 
     log.Expect(combo != nullptr && offersSource && combo->IsEnabled() == editable,
                check.comboCheck);
@@ -279,7 +298,7 @@ bool SettingsPanel::CheckRegionAndLanguage(const PanelSelfCheckContext& context)
         log.Expect(context.capture.Execute(RegionAndLanguageCaptureFileName),
                    "the Region & Language section is captured")) {
         for (const LanguageRowCheck& check : SelfTestLanguageRows) {
-            ExpectOptionsCombo(*inspector, check, view_->IsEditable(), log);
+            ExpectOptionsCombo(*inspector, check, view_->IsEditable(), allocator_, log);
         }
     }
 
