@@ -422,4 +422,42 @@ TEST(MaterialSwitch_ReviewRegressions) {
     }
 }
 
+// 진단에서 같은 문구를 찾는다.
+bool SwitchHasMessage(const MaterialTranslation& out, StringView message) noexcept {
+    for (const nodegraph::GraphDiagnostic& diagnostic : out.diagnostics.items) {
+        if (diagnostic.message.View() == message) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 빠진 입력 진단은 핀 표시 이름(Rocks 이름)을 쓴다 — UE 제품 이름이 아니다(19.5절 개정 145).
+TEST(MaterialSwitch_MissingInputNames) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    {
+        GraphFixture fixture(env);
+        const Guid select = fixture.Add("Material.VirtualizedGeometryPassSwitch");
+        fixture.Connect(AddConstant(fixture, 0.1f), "Result", select, "Default");
+        fixture.Connect(select, "Result", OutputNodeId, "AmbientOcclusion");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out));
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::MissingInput, select));
+        CHECK(SwitchHasMessage(out, "Missing input Polyte"));
+    }
+
+    {
+        GraphFixture fixture(env);
+        const Guid select = fixture.Add("Material.LightBakePassSwitch");
+        fixture.Connect(AddConstant(fixture, 0.1f), "Result", select, "Realtime");
+        fixture.Connect(select, "Result", OutputNodeId, "AmbientOcclusion");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out));
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::MissingInput, select));
+        CHECK(SwitchHasMessage(out, "Missing input Light Bake"));
+    }
+}
+
 } // namespace material_switch_lowering_tests_file

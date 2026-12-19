@@ -6,7 +6,7 @@
 
 UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 8)**. 결정은 모두 권장안이다. MX1·MX3 끝, 다음은 MX2a다(7장 — Strata 29장 ST6d4 확인 뒤 구현).
+상태: **설계(개정 9)**. 결정은 모두 권장안이다. MX1·MX3·MX2a 끝, 다음은 MXR7(Strata 18장 개정 24 `EditFields` — 확인 뒤 구현) → MX2b다.
 
 ## 장
 
@@ -40,6 +40,7 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-19 | MX2a 끝(Strata 29장 ST6d4 push 507b024c9). 요청 MXR7(Strata 18장 개정 24 함수 편집 명령 `EditFields` — 물리 세션이 구현): 섹션 정보 테이블 항목 넣기·천 묶기·LOD 적용·칠하기가 undo 하나로 고치는 길. 7.3절에 섹션 쓰기 경로 |
 | 8 | 2026-12-19 | MX2 세부(7장): MX2를 a(MXR1 — Strata 29장 개정 46 ST6d4: 인스턴스 배치·사용자 정의 행·묶음·새 범주·범주 순서·다시 짓기 요청)·b(Details 배치)·c(Apply Changes)·d(Reimport·MXR5)로 나눔. b–d 세부는 그 단계 시작 때 |
 | 7 | 2026-12-19 | MX1 세부(6장): UE 5.8 이름 확인(표시 이름 "StaticMesh Editor"·"SkeletalMeshEditor", 탭 "Viewport"·"Details"·"Viewport 1"·"Asset Details", 명령 문맥 "StaticMesh Editor"(부모 EditorViewport — MX5에서 잇는다)·"Skeletal Mesh Editor"), 의존은 쓰는 것만, 셸 테이블에서 메시 종류 둘을 옮김, 빈 명령 셋, 정적 배치 몫 0.25 / 0.95, self-test는 `CreateAsset`으로 빈 메시를 만들어 엶 |
 | 6 | 2026-12-18 | MX3 구현 리뷰 반영(5장): 만들기도 묶인 섹션 거부, 묶기의 천 LOD 번호 밖은 `ClothEditBind`(UE `Error_NoClothingLod`), 묶기가 본 계층 검증·쓰는 본 번호 다시 구하기, 만들기 설정 이름은 `StringView`, `DeleteCloth` 순서 문구, 되돌리기 assert |
