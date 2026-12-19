@@ -1,7 +1,9 @@
 #include "WarningCapture.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <Input/InputEvent.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Lists/ListView.h>
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -143,6 +145,32 @@ struct EntryListBench {
 
 ClassRef<UserWidget> FixtureEntryClass() noexcept {
     return ClassRef<UserWidget>::Of<ListEntryFixtureWidget>();
+}
+
+// 붙은 목록 Element(Application root)다.
+ListView& EntryRootView(EntryListBench& bench) noexcept {
+    return StaticElementCast<ListView>(*bench.app.GetRoot());
+}
+
+// 패드 단추 하나를 눌렀다 떼고 한 번 배치한다(Application::RouteGamepadState — D-pad는 초점
+// 요소에서 navigation이 된다, UiToolkit 20.8절). 라우팅·배치가 성공했는지 돌려준다. 목록이 방향을
+// 처리했는지는 여기서 알 수 없다: 초점 요소의 navigation은 대상을 찾지 못해도 처리된 키다(UE
+// FReply::SetNavigation) — 경계는 EntryListTakesNavigation으로 본다.
+bool PressEntryPad(EntryListBench& bench, input::GamepadButton button) noexcept {
+    input::GamepadSnapshot pad;
+    pad.connected = true;
+    pad.buttons = uint32{1} << static_cast<uint32>(button);
+    const auto pressed = bench.app.RouteGamepadState(0, 0, pad);
+    const auto released =
+        bench.app.RouteGamepadState(0, 0, input::GamepadSnapshot{.connected = true});
+    return pressed && released && bench.Update();
+}
+
+// 목록이 direction을 처리하는지다(ListView::OnNavigation — 경계면 거짓이라 초점이 목록 밖으로
+// 나간다). 처리하면 선택이 옮겨지므로 배치까지 한다.
+bool EntryListTakesNavigation(EntryListBench& bench, FocusDirection direction) noexcept {
+    const bool handled = EntryRootView(bench).OnNavigation(0, direction).handled;
+    return bench.Update() && handled;
 }
 
 } // namespace
@@ -1047,6 +1075,216 @@ TEST(UiWidget_TreeSetItemsAndCollapsedSelection) {
     REQUIRE(shown.Size() == SetTreeRoots);
     CHECK(tree.ItemFromEntryWidget(shown[0]) == bench.items[2]);
     CHECK(warnings.UiWarnings() == 0);
+    tree.ReleaseElements();
+    bench.app.SetRoot({});
+}
+
+// 패드 D-pad가 Widget 층 목록의 선택을 옮긴다(53.7.5절 6항 a — UE SListView::OnNavigation): 첫
+// 누름은 맨 위 보이는 항목을 고르고, 고를 수 없는 항목은 건너뛰며, 보이는 범위 밖으로 가면
+// 스크롤이 따르고 엔트리는 보이는 줄만큼만 산다. selectOnNavigation이 거짓이면 기준 행만 옮긴다.
+// 첫 항목에서 위·마지막 항목에서 아래는 처리하지 않는다(경계 탈출 — 끝에 붙잡지 않는다).
+TEST(UiWidget_ListPadNavigation) {
+    constexpr uint32 PadSteps = 20;
+    EntryListBench bench;
+    REQUIRE(bench.Build(4211));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    const ObjectHandle listId = bench.MakeList<ListViewWidget>(FixtureEntryClass());
+    REQUIRE(!listId.IsNull());
+    REQUIRE(bench.AddItems(listId, EntryManyItems));
+    auto listBorrow = bench.objects->ResolveForWrite<ListViewWidget>(access, listId);
+    REQUIRE(listBorrow);
+    ListViewWidget& list = *listBorrow.Value().Get().Value();
+    int32 generated = 0;
+    int32 released = 0;
+    REQUIRE(list.OnEntryWidgetGenerated().TryAddLambda(
+        [&generated](WeakObjectRef<UserWidget>) noexcept { ++generated; }));
+    REQUIRE(list.OnEntryWidgetReleased().TryAddLambda(
+        [&released](WeakObjectRef<UserWidget>) noexcept { ++released; }));
+    const ObjectHandle blocked = bench.items[7];
+    list.SetIsItemSelectable(Delegate<bool(ObjectHandle)>::CreateLambda(
+        [blocked](ObjectHandle item) noexcept { return item != blocked; }));
+    REQUIRE(bench.Attach(listId));
+    ListView& view = EntryRootView(bench);
+    REQUIRE(bench.app.SetFocus(0, bench.app.GetRoot()));
+
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    CHECK(list.IsItemSelected(bench.items[0]));
+    CHECK(!EntryListTakesNavigation(bench, FocusDirection::Up));
+    CHECK(list.IsItemSelected(bench.items[0]));
+
+    // 여섯 번 내려 여섯째(6)에 오고, 다음 누름은 고를 수 없는 7을 건너뛴다.
+    for (uint32 i = 0; i < 6; ++i) {
+        REQUIRE(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    }
+
+    CHECK(list.IsItemSelected(bench.items[6]));
+    REQUIRE(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    CHECK(list.IsItemSelected(bench.items[8]) && !list.IsItemSelected(blocked));
+    CHECK(list.ScrollOffset() > 0 && !list.EntryWidgetFromItem(bench.items[8]).IsNull());
+
+    // 더 내려가도 엔트리는 보이는 줄만큼만 산다(반납한 엔트리를 다시 쓴다).
+    for (uint32 i = 0; i < PadSteps; ++i) {
+        REQUIRE(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    }
+
+    const ObjectHandle far = bench.items[8 + PadSteps];
+    CHECK(list.IsItemSelected(far) && !list.EntryWidgetFromItem(far).IsNull());
+    Array<ObjectHandle> shown(bench.allocator);
+    REQUIRE(list.DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() >= 5 && shown.Size() <= 6);
+    CHECK(generated - released == static_cast<int32>(shown.Size()));
+
+    // selectOnNavigation 거짓: 기준 행만 옮기고 선택은 그대로다.
+    list.SetSelectOnNavigation(false);
+    REQUIRE(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    CHECK(list.IsItemSelected(far) && !list.IsItemSelected(bench.items[9 + PadSteps]));
+    list.SetSelectOnNavigation(true);
+    // 기준 행은 옮겨졌다: 다시 켜고 내리면 기준(9 + PadSteps)의 다음 항목이 골라진다.
+    REQUIRE(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    CHECK(list.IsItemSelected(bench.items[10 + PadSteps]) && !list.IsItemSelected(far));
+
+    // 마지막 항목에서 아래는 처리하지 않는다.
+    REQUIRE(view.NavigateToIndex(EntryManyItems - 1, 0));
+    REQUIRE(bench.Update());
+    const ObjectHandle last = bench.items[EntryManyItems - 1];
+    CHECK(list.IsItemSelected(last));
+    CHECK(!EntryListTakesNavigation(bench, FocusDirection::Down));
+    CHECK(list.IsItemSelected(last));
+    list.ReleaseElements();
+    bench.app.SetRoot({});
+    CHECK(released == generated);
+}
+
+// 타일의 패드 이동은 2차원이다(53.7.5절 6항 a — UE STileView::OnNavigation·UTileView): 좌우는 같은
+// 줄 안 한 칸, 상하는 한 줄이다. 줄 끝 좌우는 처리하지 않고(wrapHorizontalNavigation 기본 거짓),
+// 켜면 앞뒤 줄로 넘어간다. 마지막 줄이 들쭉날쭉하면 그 위 줄에서 아래는 마지막 항목으로 간다.
+TEST(UiWidget_TilePadNavigation) {
+    constexpr float PadTileWidth = 25;
+    // 세 열(스크롤 막대가 폭을 먹는다 — UiWidget_TileEntryWidgetsReuse) 열한 줄, 마지막 줄은
+    // 하나다.
+    constexpr uint32 PadTileItems = 31;
+    EntryListBench bench;
+    REQUIRE(bench.Build(4212));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    const ObjectHandle tileId = bench.MakeList<TileViewWidget>(FixtureEntryClass());
+    REQUIRE(!tileId.IsNull());
+    REQUIRE(bench.AddItems(tileId, PadTileItems));
+    auto tileBorrow = bench.objects->ResolveForWrite<TileViewWidget>(access, tileId);
+    REQUIRE(tileBorrow);
+    TileViewWidget& tile = *tileBorrow.Value().Get().Value();
+    REQUIRE(tile.SetTileWidth(PadTileWidth, false));
+    CHECK(!tile.WrapHorizontalNavigation());
+    REQUIRE(bench.Attach(tileId));
+    ListView& view = EntryRootView(bench);
+    REQUIRE(bench.app.SetFocus(0, bench.app.GetRoot()));
+    const auto selected = [&](uint32 index) noexcept {
+        return tile.IsItemSelected(bench.items[index]);
+    };
+
+    REQUIRE(view.NavigateToIndex(0, 0));
+    REQUIRE(bench.Update());
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadRight));
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadRight));
+    CHECK(selected(2));
+    CHECK(!EntryListTakesNavigation(bench, FocusDirection::Right));
+    CHECK(selected(2));
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    CHECK(selected(5));
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadLeft));
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadLeft));
+    CHECK(selected(3));
+    CHECK(!EntryListTakesNavigation(bench, FocusDirection::Left));
+    CHECK(selected(3));
+
+    // wrap이면 줄 끝 좌우가 앞뒤 줄로 넘어간다.
+    tile.SetWrapHorizontalNavigation(true);
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadLeft));
+    CHECK(selected(2));
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadRight));
+    CHECK(selected(3));
+
+    // 첫 줄에서 위는 처리하지 않는다.
+    REQUIRE(view.NavigateToIndex(1, 0));
+    REQUIRE(bench.Update());
+    CHECK(!EntryListTakesNavigation(bench, FocusDirection::Up));
+    CHECK(selected(1));
+
+    // 들쭉날쭉한 마지막 줄: 28(10째 줄)에서 아래는 31이 없어 마지막 항목 30으로, 그 뒤 아래는
+    // 처리하지 않는다.
+    REQUIRE(view.NavigateToIndex(28, 0));
+    REQUIRE(bench.Update());
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    CHECK(selected(PadTileItems - 1));
+    CHECK(!EntryListTakesNavigation(bench, FocusDirection::Down));
+    CHECK(selected(PadTileItems - 1));
+    tile.ReleaseElements();
+    bench.app.SetRoot({});
+}
+
+// 트리의 패드 이동은 보이는 순서를 따른다(53.7.5절 6항 a): 펼친 뿌리 아래로는 자식으로 내려가고,
+// 접으면 자식을 건너뛰어 다음 뿌리로 간다.
+TEST(UiWidget_TreePadNavigation) {
+    constexpr uint32 PadTreeRoots = 3;
+    constexpr uint32 PadTreeChildren = 2;
+    EntryListBench bench;
+    REQUIRE(bench.Build(4213));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    const ObjectHandle treeId = bench.MakeList<TreeViewWidget>(FixtureEntryClass());
+    REQUIRE(!treeId.IsNull());
+    REQUIRE(bench.AddItems(treeId, PadTreeRoots));
+    Array<ObjectHandle> children(bench.allocator);
+    for (uint32 i = 0; i < PadTreeChildren; ++i) {
+        auto child =
+            bench.objects->NewObject<SpacerWidget>(access, GeneratedType<SpacerWidget>::Id());
+        REQUIRE(child);
+        REQUIRE(children.TryPushBack(child.Value().Handle()));
+        auto pinned = bench.objects->TryPin<Object>(access, child.Value().Handle());
+        REQUIRE(pinned);
+        REQUIRE(bench.roots.TryPushBack(Move(pinned.Value())));
+    }
+
+    auto treeBorrow = bench.objects->ResolveForWrite<TreeViewWidget>(access, treeId);
+    REQUIRE(treeBorrow);
+    TreeViewWidget& tree = *treeBorrow.Value().Get().Value();
+    const ObjectHandle parent = bench.items[0];
+    tree.SetOnGetItemChildren(TreeViewWidget::GetItemChildren::CreateLambda(
+        [&](ObjectRegistry&, ObjectHandle item, Array<ObjectHandle>& out) noexcept {
+            if (item == parent) {
+                for (const ObjectHandle child : children) {
+                    if (auto pushed = out.TryPushBack(child); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+
+            return Result<void>::Success();
+        }));
+    REQUIRE(bench.Attach(treeId));
+    ListView& view = EntryRootView(bench);
+    REQUIRE(bench.app.SetFocus(0, bench.app.GetRoot()));
+    REQUIRE(tree.SetItemExpansion(parent, true));
+    REQUIRE(bench.Update());
+
+    REQUIRE(view.NavigateToIndex(0, 0));
+    REQUIRE(bench.Update());
+    CHECK(tree.IsItemSelected(parent));
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    CHECK(tree.IsItemSelected(children[0]));
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    CHECK(tree.IsItemSelected(children[1]));
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    CHECK(tree.IsItemSelected(bench.items[1]));
+
+    // 접으면 자식을 건너뛴다.
+    REQUIRE(tree.SetItemExpansion(parent, false));
+    REQUIRE(bench.Update());
+    REQUIRE(view.NavigateToIndex(0, 0));
+    REQUIRE(bench.Update());
+    CHECK(PressEntryPad(bench, input::GamepadButton::DPadDown));
+    CHECK(tree.IsItemSelected(bench.items[1]));
     tree.ReleaseElements();
     bench.app.SetRoot({});
 }
