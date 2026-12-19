@@ -22,6 +22,15 @@ inline constexpr float ToolBarSeparatorThickness = 2.0f;
 // 등록 이름이다(UE "ToolBar"·"SlimToolBar" — StarshipCoreStyle.cpp 2362·2460행, CoreStyle 집합).
 inline constexpr StringView ToolBarStyleName = "ToolBar";
 inline constexpr StringView SlimToolBarStyleName = "SlimToolBar";
+// 플레이 묶음 backplate 칸 스타일 이름이다(UE StarshipStyle.cpp 6173–6282행 — 에디터 스타일 집합,
+// Docs/Design/RocksStrata 44.4.1 3). 툴바 칸 스타일(ToolBarBuilder::SetNextBlockStyle)로 쓴다.
+inline constexpr StringView BackplateLeftToolBarStyleName = "Toolbar.BackplateLeft";
+inline constexpr StringView BackplateLeftPlayToolBarStyleName = "Toolbar.BackplateLeftPlay";
+inline constexpr StringView BackplateCenterToolBarStyleName = "Toolbar.BackplateCenter";
+inline constexpr StringView BackplateCenterStopToolBarStyleName = "Toolbar.BackplateCenterStop";
+inline constexpr StringView BackplateRightToolBarStyleName = "Toolbar.BackplateRight";
+inline constexpr StringView BackplateRightComboToolBarStyleName = "Toolbar.BackplateRightCombo";
+
 // 단계 밖 UE 여백 값이다(나머지 여백은 단계 — Docs/Design/UiToolkit 42.7절 UWS3c3a): 들여 쓴 위젯
 // 칸 왼쪽 18(2329행), Slim 바탕 세로 6(2366행), Slim 구분선 세로 -5(2381행), Slim 넘침 칸
 // (0, -6, -4, -6)(2393행), Slim 넘침 단추 가로 6(2404–2405행).

@@ -674,6 +674,28 @@ Result<void> AddEditorStyles(StyleSet& styles, const StyleMetrics& metrics) noex
             detail::MakeActionButtonStyle(metrics, action.kind, action.combo));
     }
 
+    // 플레이 묶음 backplate 칸 스타일 여섯(UE StarshipStyle.cpp 6173–6282행 — Docs/Design/
+    // RocksStrata 44.4.1 3).
+    struct BackplateEntry {
+        StringView name;
+        detail::BackplateToolBarKind kind;
+    };
+    constexpr BackplateEntry backplates[] = {
+        {BackplateLeftToolBarStyleName, detail::BackplateToolBarKind::Left},
+        {BackplateLeftPlayToolBarStyleName, detail::BackplateToolBarKind::LeftPlay},
+        {BackplateCenterToolBarStyleName, detail::BackplateToolBarKind::Center},
+        {BackplateCenterStopToolBarStyleName, detail::BackplateToolBarKind::CenterStop},
+        {BackplateRightToolBarStyleName, detail::BackplateToolBarKind::Right},
+        {BackplateRightComboToolBarStyleName, detail::BackplateToolBarKind::RightCombo}};
+    for (const BackplateEntry& backplate : backplates) {
+        if (!added) {
+            break;
+        }
+
+        added = styles.Set<ToolBarStyle>(
+            backplate.name, detail::MakeBackplateToolBarStyle(metrics, backplate.kind));
+    }
+
     return added;
 }
 

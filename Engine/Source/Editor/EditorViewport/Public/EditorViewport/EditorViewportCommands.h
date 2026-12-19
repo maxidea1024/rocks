@@ -147,8 +147,8 @@ inline constexpr TextLiteral EditorViewportGridLabelText =
 inline constexpr TextLiteral EditorViewportGridDescriptionText =
     Loc("EditorViewport.Commands.ToggleGridToolTip", "Show Grid");
 
-// gizmo 모드 명령 줄이다(42.8절 5 — UE TranslateMode·RotateMode·ScaleMode, 툴바 Transform 묶음
-// 버튼도 이 글·툴팁을 쓴다).
+// gizmo 모드 명령 줄이다(42.8절 5 — UE SelectMode·TranslateMode·RotateMode·ScaleMode, 툴바
+// Transform 묶음 버튼도 이 글·툴팁을 쓴다). 순서는 열거형·툴바 순서다.
 struct EditorViewportGizmoModeCommand {
     Guid id;
     TextLiteral label;
@@ -158,6 +158,9 @@ struct EditorViewportGizmoModeCommand {
 };
 
 inline constexpr EditorViewportGizmoModeCommand EditorViewportGizmoModeCommands[] = {
+    {EditorViewportSelectModeCommand, Loc("EditorViewport.Commands.SelectMode", "Select Mode"),
+     Loc("EditorViewport.Commands.SelectModeToolTip", "Select objects"),
+     ui::KeyChord{.key = input::Key::Q}, EditorViewportGizmoMode::Select},
     {EditorViewportTranslateModeCommand,
      Loc("EditorViewport.Commands.TranslateMode", "Translate Mode"),
      Loc("EditorViewport.Commands.TranslateModeToolTip", "Select and translate objects"),
@@ -186,11 +189,11 @@ inline constexpr TextLiteral EditorViewportCycleCoordinateSystemDescriptionText 
 inline constexpr ui::KeyChord EditorViewportCycleCoordinateSystemChord{.key = input::Key::Grave,
                                                                        .control = true};
 
-// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid + gizmo 모드 셋 +
+// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid + gizmo 모드 넷 +
 // 모드 차례 + 좌표계 차례).
-inline constexpr uint32 EditorViewportCommandCount = 21;
+inline constexpr uint32 EditorViewportCommandCount = 22;
 
-// set에 명령 스물하나를 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
+// set에 명령 스물둘을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.
 //
 // 사용 예:

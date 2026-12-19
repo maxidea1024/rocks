@@ -35,6 +35,11 @@ inline constexpr VectorImageKey ChevronLeft = VectorImageKey::FromPath("Common/C
 inline constexpr VectorImageKey ChevronUp = VectorImageKey::FromPath("Common/ChevronUp");
 inline constexpr VectorImageKey ChevronDown = VectorImageKey::FromPath("Common/ChevronDown");
 inline constexpr VectorImageKey Ellipsis = VectorImageKey::FromPath("Common/Ellipsis");
+// 좁은 세로 말줄임이다(UE "Starship/Common/ellipsis-vertical-narrow" 6x24 — 플레이 묶음 Play
+// Options 콤보 화살표, Docs/Design/RocksStrata 44.4.1 3, Rocks가 그린 세로 점 셋 SVG).
+inline constexpr VectorImageKey EllipsisVerticalNarrow =
+    VectorImageKey::FromPath("Common/EllipsisVerticalNarrow");
+inline constexpr Vec2 EllipsisVerticalNarrowSize{6.0f, 24.0f};
 inline constexpr VectorImageKey CloseSmall = VectorImageKey::FromPath("Common/CloseSmall");
 inline constexpr VectorImageKey Search = VectorImageKey::FromPath("Common/Search");
 // 메뉴 체크 표시다(UE "Menu.Check" — Starship/Common/check).

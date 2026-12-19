@@ -14,8 +14,10 @@ class EditorViewportProjection;
 // EditorFramework 셸 장면 서비스의 view 요소 목록이다(EditorViewportGrid.h와 같다).
 class SceneViewElements;
 
-// gizmo 모드다(UE W·E·R — WM_Translate·WM_Rotate·WM_Scale).
+// gizmo 모드다(UE Q·W·E·R — WM_None·WM_Translate·WM_Rotate·WM_Scale). Select는 gizmo가 없다(부위가
+// 없어 그리기·잡기가 아무것도 하지 않는다 — Docs/Design/RocksStrata 42.8절 5 STD277).
 enum class EditorViewportGizmoMode : uint8 {
+    Select,
     Translate,
     Rotate,
     Scale

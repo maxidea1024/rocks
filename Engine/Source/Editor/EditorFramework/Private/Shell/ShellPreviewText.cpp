@@ -5,6 +5,7 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorBackend/Localization/EditorCultureOptions.h>
 #include <EditorBackend/Localization/PreviewCultureOptions.h>
 #include <EditorBackend/Localization/RegionAndLanguageSettings.generated.h>
 #include <EditorBackend/Localization/RegionAndLanguageSettings.h>
@@ -15,6 +16,18 @@
 namespace rocks::editor {
 
 namespace {
+
+// 후보 출처를 걸지 못한 Warning의 목록 이름이다.
+constexpr StringView EditorOptionsName = "editor language";
+constexpr StringView PreviewOptionsName = "preview game language";
+
+// 후보 출처를 걸지 못했다(그 후보는 원문 언어 하나다).
+void WarnUnattached(StringView options, ErrorCode error) noexcept {
+    Log::Warning(LogEditorFramework,
+                 "The {Options} options could not attach ({Error}); only the source language is "
+                 "offered",
+                 options, ErrorCodeName(error));
+}
 
 // cultures의 태그를 글자로 out 뒤에 더한다. 오류: 할당 실패.
 Result<void> AppendCultureTags(const Array<CultureTag>& cultures, Array<String>& out) noexcept {
@@ -36,7 +49,7 @@ Result<void> AppendCultureTags(const Array<CultureTag>& cultures, Array<String>&
 Result<void> WarnUnlisted(const Result<void>& failed, Array<String>& out) noexcept {
     out.Clear();
     Log::Warning(LogEditorFramework,
-                 "The preview game languages could not be listed ({Error}); only the source "
+                 "The localized languages could not be listed ({Error}); only the source "
                  "language is offered",
                  ErrorCodeName(failed.Error()));
     return Result<void>::Failure(failed.Error());
@@ -92,11 +105,11 @@ TextContextProvider* TryoutTextProvider(TextService* preview) noexcept {
     return preview != nullptr ? preview : DefaultTextContextProvider();
 }
 
-Result<void> ListPreviewCultures(void* state, Array<String>& out) noexcept {
+Result<void> ListLocalizedCultures(void* state, Array<String>& out) noexcept {
     out.Clear();
-    const auto* preview = static_cast<const TextService*>(state);
+    const auto* service = static_cast<const TextService*>(state);
     Array<CultureTag> cultures(out.GetAllocator());
-    auto listed = preview->LocalizedCultures(cultures);
+    auto listed = service->LocalizedCultures(cultures);
     if (listed) {
         const auto copied = AppendCultureTags(cultures, out);
         return copied ? Result<void>::Success() : WarnUnlisted(copied, out);
@@ -105,23 +118,32 @@ Result<void> ListPreviewCultures(void* state, Array<String>& out) noexcept {
     return WarnUnlisted(listed, out);
 }
 
-ShellPreviewCultureSource::ShellPreviewCultureSource(TextService* preview) noexcept {
-    if (preview == nullptr) {
-        return;
+ShellCultureOptionSources::ShellCultureOptionSources(TextService* ui,
+                                                     TextService* preview) noexcept {
+    if (ui != nullptr) {
+        auto set = EditorCultureOptions::SetSource({.list = &ListLocalizedCultures, .state = ui});
+        editorAttached_ = static_cast<bool>(set);
+        if (!editorAttached_) {
+            WarnUnattached(EditorOptionsName, set.Error());
+        }
     }
 
-    auto set = PreviewCultureOptions::SetSource({.list = &ListPreviewCultures, .state = preview});
-    attached_ = static_cast<bool>(set);
-    if (!attached_) {
-        Log::Warning(LogEditorFramework,
-                     "The preview game language options could not attach ({Error}); only the "
-                     "source language is offered",
-                     ErrorCodeName(set.Error()));
+    if (preview != nullptr) {
+        auto set =
+            PreviewCultureOptions::SetSource({.list = &ListLocalizedCultures, .state = preview});
+        previewAttached_ = static_cast<bool>(set);
+        if (!previewAttached_) {
+            WarnUnattached(PreviewOptionsName, set.Error());
+        }
     }
 }
 
-ShellPreviewCultureSource::~ShellPreviewCultureSource() noexcept {
-    if (attached_) {
+ShellCultureOptionSources::~ShellCultureOptionSources() noexcept {
+    if (editorAttached_) {
+        EditorCultureOptions::ClearSource();
+    }
+
+    if (previewAttached_) {
         PreviewCultureOptions::ClearSource();
     }
 }

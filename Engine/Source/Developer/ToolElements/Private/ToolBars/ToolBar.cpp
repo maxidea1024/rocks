@@ -55,7 +55,7 @@ Delegate<void()> BlockExecute(const SharedPtr<ToolBarBlock>& block) noexcept {
 
 ToolBar::ToolBar(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), blocks_(allocator),
-      cells_(allocator) {
+      cells_(allocator), styleNames_(allocator) {
 }
 
 Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
@@ -65,7 +65,9 @@ Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
 
     if (!args.blocks || !shaper_ ||
         (args.noIndent && !args.noIndent->IsEmpty() &&
-         args.noIndent->Size() != args.blocks->Size())) {
+         args.noIndent->Size() != args.blocks->Size()) ||
+        (args.styleNames && !args.styleNames->IsEmpty() &&
+         args.styleNames->Size() != args.blocks->Size())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -100,12 +102,27 @@ Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
             added = cells_.TryPushBack(Move(cell));
         }
 
+        // 칸 스타일 이름은 활성 스타일 집합을 볼 수 있을 때(ApplyStyles) 찾는다 — 그 전에는 툴바
+        // 스타일로 짓는다.
+        if (added) {
+            String name(allocator_);
+            if (args.styleNames && !args.styleNames->IsEmpty()) {
+                name = Move((*args.styleNames)[i]);
+            }
+
+            added = styleNames_.TryPushBack(Move(name));
+        }
+
         if (!added) {
             return added;
         }
     }
 
     args.blocks->Clear();
+    if (args.styleNames) {
+        args.styleNames->Clear();
+    }
+
     auto overflow = MakeOverflowButton();
     if (!overflow) {
         return overflow;
@@ -117,7 +134,8 @@ Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
 Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBlock>& block,
                                                      BlockCell& cell) noexcept {
     using ElementResult = Result<SharedPtr<Element>>;
-    const bool showLabel = ResolveToolBarLabelVisibility(labelVisibility_, style_, block->label);
+    const ToolBarStyle& style = CellStyle(cell);
+    const bool showLabel = ResolveToolBarLabelVisibility(labelVisibility_, style, block->label);
     switch (block->kind) {
     case ToolBarBlockKind::Button:
     case ToolBarBlockKind::Toggle: {
@@ -128,12 +146,12 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
 
         auto made = button.Value()->Initialize({.block = block,
                                                 .kind = kind_,
-                                                .style = &style_,
+                                                .style = &style,
                                                 .showLabel = showLabel,
                                                 .commands = commands_});
         if (made) {
             made =
-                button.Value()->SetSlotPlacement({.padding = HorizontalOnly(style_.buttonPadding)});
+                button.Value()->SetSlotPlacement({.padding = HorizontalOnly(style.buttonPadding)});
         }
 
         return made ? ElementResult::Success(button.Value()) : ElementResult::Failure(made.Error());
@@ -146,11 +164,11 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
 
         auto made = combo.Value()->Initialize({.block = block,
                                                .kind = kind_,
-                                               .style = &style_,
+                                               .style = &style,
                                                .showLabel = showLabel,
                                                .focusable = kind_ == ToolBarKind::Normal});
         if (made) {
-            made = combo.Value()->SetSlotPlacement({.padding = style_.comboButtonPadding});
+            made = combo.Value()->SetSlotPlacement({.padding = style.comboButtonPadding});
         }
 
         return made ? ElementResult::Success(combo.Value()) : ElementResult::Failure(made.Error());
@@ -179,19 +197,19 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
         // (UE SWidgetBlock 214–222행 — 32.2절).
         SharedPtr<Element> element = widget.Value();
         if (!block->label.IsEmpty()) {
-            auto label = MakePlainLabel(allocator_, shaper_, block->label, style_.label.font.size);
+            auto label = MakePlainLabel(allocator_, shaper_, block->label, style.label.font.size);
             auto padded = SharedPtr<Frame>::TryMake(allocator_, allocator_);
             auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
             if (!label || !padded || !row) {
                 return ElementResult::Failure(ErrorCode::OutOfMemory);
             }
 
-            label.Value()->SetColor(style_.label.color);
+            label.Value()->SetColor(style.label.color);
             label.Value()->SetVisibility(Visibility::HitTestInvisible);
             // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
             auto built = padded.Value()->SetStyleBrush(StyleBrush::None());
             if (built) {
-                built = padded.Value()->SetPadding(style_.widgetLabelPadding);
+                built = padded.Value()->SetPadding(style.widgetLabelPadding);
             }
 
             if (built) {
@@ -217,7 +235,7 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
 
         // 위젯 칸 여백이다(UE SWidgetBlock 106행 — bNoIndent면 BlockPadding, 아니면 Indented).
         auto made = element->SetSlotPlacement(
-            {.padding = cell.noIndent ? style_.blockPadding : style_.indentedBlockPadding});
+            {.padding = cell.noIndent ? style.blockPadding : style.indentedBlockPadding});
         return made ? ElementResult::Success(element) : ElementResult::Failure(made.Error());
     }
     }
@@ -335,7 +353,7 @@ void ToolBar::RestyleBlocks() noexcept {
 
         Element* old = BlockElement(i);
         const bool focused = focus && old && focus->IsWithin(*old);
-        BlockCell cell{.noIndent = cells_[i].noIndent};
+        BlockCell cell{.noIndent = cells_[i].noIndent, .style = cells_[i].style};
         auto element = MakeBlockElement(blocks_[i], cell);
         auto replaced = element ? row_->ReplaceItem(i, element.Value())
                                 : Result<void>::Failure(element.Error());
@@ -368,17 +386,18 @@ Result<void> ToolBar::RestyleWidgetCell(usize index) noexcept {
     }
 
     const BlockCell& cell = cells_[index];
-    auto done = element->SetSlotPlacement(
-        {.padding = cell.noIndent ? style_.blockPadding : style_.indentedBlockPadding});
+    auto done = element->SetSlotPlacement({.padding = cell.noIndent
+                                                          ? CellStyle(cell).blockPadding
+                                                          : CellStyle(cell).indentedBlockPadding});
     if (!done || !cell.label || !cell.labelFrame) {
         return done;
     }
 
-    cell.label->SetColor(style_.label.color);
-    done = cell.labelFrame->SetPadding(style_.widgetLabelPadding);
+    cell.label->SetColor(CellStyle(cell).label.color);
+    done = cell.labelFrame->SetPadding(CellStyle(cell).widgetLabelPadding);
     if (done) {
         done = BindPlainLabel(*cell.label, shaper_, BlankIfEmpty(blocks_[index]->label),
-                              style_.label.font.size);
+                              CellStyle(cell).label.font.size);
     }
 
     return done;
@@ -386,21 +405,60 @@ Result<void> ToolBar::RestyleWidgetCell(usize index) noexcept {
 
 void ToolBar::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
-    if (explicitStyle_ || !row_) {
+    if (!row_) {
         return;
     }
 
     // 배치 중에는 블록·메뉴·초점을 바꾸지 않는다 — 메뉴를 닫거나 블록을 떼면 지금 자식을 순회 중인
     // 조상(팝업 층을 든 Overlay)의 자식 배열이 바뀐다. 값만 적고 다음 프레임 시작에 다시 짓는다.
-    const ToolBarStyle& next =
-        FindStyle<ToolBarStyle>(KindStyleName(kind_), KindDefaultStyle(kind_));
-    const bool scheduled = pendingStyle_ && restyle_;
-    if (scheduled ? next == *pendingStyle_ : next == style_) {
-        return;
+    bool changed = false;
+    if (!explicitStyle_) {
+        const ToolBarStyle& next =
+            FindStyle<ToolBarStyle>(KindStyleName(kind_), KindDefaultStyle(kind_));
+        const bool scheduled = pendingStyle_ && restyle_;
+        if (!(scheduled ? next == *pendingStyle_ : next == style_)) {
+            pendingStyle_ = next;
+            changed = true;
+        }
     }
 
-    pendingStyle_ = next;
-    ScheduleRestyle();
+    // 칸 스타일은 명시 스타일 툴바도 이름으로 다시 찾는다(테마·밀도 바뀜 — 44.4.1 1).
+    for (usize i = 0; i < cells_.Size() && i < styleNames_.Size(); ++i) {
+        if (styleNames_[i].IsEmpty()) {
+            continue;
+        }
+
+        BlockCell& cell = cells_[i];
+        const ToolBarStyle* found = host.FindStyle<ToolBarStyle>(styleNames_[i].View());
+        if (!found && !cell.reportedMissing) {
+            Log::Warning(LogToolBar,
+                         "Toolbar block {Index} names the style '{Name}', which the active style "
+                         "set does not have; the toolbar style is used",
+                         i, styleNames_[i].View());
+        }
+
+        cell.reportedMissing = found == nullptr;
+        // 예약이 실제로 걸렸을 때만 대기 값과 비교한다(툴바 스타일과 같다 — 다시 붙음·예약 실패
+        // 뒤에는 대기 값이 적용되지 않았다).
+        const bool scheduled = cell.pendingCellStyle && restyle_;
+        const Optional<ToolBarStyle>& current = scheduled ? cell.pendingStyle : cell.style;
+        const bool same = found ? (current && *current == *found) : !current;
+        if (same) {
+            continue;
+        }
+
+        cell.pendingStyle = found ? Optional<ToolBarStyle>(*found) : Optional<ToolBarStyle>();
+        cell.pendingCellStyle = true;
+        changed = true;
+    }
+
+    if (changed) {
+        ScheduleRestyle();
+    }
+}
+
+const ToolBarStyle& ToolBar::CellStyle(const BlockCell& cell) const noexcept {
+    return cell.style ? *cell.style : style_;
 }
 
 void ToolBar::ScheduleRestyle() noexcept {
@@ -432,22 +490,48 @@ void ToolBar::ScheduleRestyle() noexcept {
 void ToolBar::OnUiHostServicesChanged() noexcept {
     restyle_.Reset();
     pendingStyle_.Reset();
+    // 칸 대기도 버린다 — 새 스타일 집합에서 다시 찾는다. 없는 이름은 새 집합에서 다시 알린다.
+    for (BlockCell& cell : cells_) {
+        cell.pendingCellStyle = false;
+        cell.pendingStyle.Reset();
+        cell.reportedMissing = false;
+    }
+
     Element::OnUiHostServicesChanged();
 }
 
 void ToolBar::RunRestyle() noexcept {
     restyle_.Reset();
-    if (!pendingStyle_) {
+    bool changed = false;
+    if (pendingStyle_) {
+        ToolBarStyle next = *pendingStyle_;
+        pendingStyle_.Reset();
+        if (!(next == style_)) {
+            style_ = next;
+            changed = true;
+        }
+    }
+
+    for (BlockCell& cell : cells_) {
+        if (!cell.pendingCellStyle) {
+            continue;
+        }
+
+        cell.pendingCellStyle = false;
+        const bool same =
+            cell.pendingStyle ? (cell.style && *cell.style == *cell.pendingStyle) : !cell.style;
+        if (!same) {
+            cell.style = cell.pendingStyle;
+            changed = true;
+        }
+
+        cell.pendingStyle.Reset();
+    }
+
+    if (!changed) {
         return;
     }
 
-    ToolBarStyle next = *pendingStyle_;
-    pendingStyle_.Reset();
-    if (next == style_) {
-        return;
-    }
-
-    style_ = next;
     RestyleBlocks();
     InvalidateLayout();
     InvalidatePaint();
@@ -488,6 +572,14 @@ Element* ToolBar::BlockElement(usize index) const noexcept {
     return row_ ? row_->ItemAt(index) : nullptr;
 }
 
+StringView ToolBar::BlockStyleName(usize index) const noexcept {
+    return index < styleNames_.Size() ? styleNames_[index].View() : StringView{};
+}
+
+const ToolBarStyle& ToolBar::BlockStyle(usize index) const noexcept {
+    return index < cells_.Size() ? CellStyle(cells_[index]) : style_;
+}
+
 bool ToolBar::IsBlockClipped(usize index) const noexcept {
     return row_ && row_->IsClipped(index);
 }
@@ -518,11 +610,21 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
             break;
         case ToolBarBlockKind::ComboButton:
             // 이름 없는 콤보도 빈 글자 행으로 넣는다(무효 Text는 메뉴 레이블을 묶지 못한다).
-            menu.AddSubMenu(BlankIfEmpty(block->label),
-                            MenuFill::CreateLambda([fill = block->fill](MenuBuilder& sub) noexcept {
-                                return fill && fill->IsBound() ? fill->Execute(sub)
-                                                               : Result<void>::Success();
-                            }));
+            menu.AddSubMenu(
+                BlankIfEmpty(block->label),
+                MenuFill::CreateLambda([fill = block->fill](MenuBuilder& sub) noexcept {
+                    return fill && fill->IsBound() ? fill->Execute(sub) : Result<void>::Success();
+                }),
+                MenuAction{.canExecute =
+                               block->canExecute.IsBound()
+                                   ? Delegate<bool()>::CreateLambda([shared = block]() noexcept {
+                                         return shared->canExecute.Execute();
+                                     })
+                                   : Delegate<bool()>(),
+                           .icon = block->icon,
+                           .toolTip = block->toolTip.Clone(),
+                           .overlayIcon = block->overlayIcon,
+                           .overlayColor = block->overlayColor});
             break;
         case ToolBarBlockKind::Widget: {
             auto widget = block->widget && block->widget->IsBound()
@@ -563,7 +665,9 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
                 .check =
                     block->kind == ToolBarBlockKind::Toggle ? MenuCheckKind::Check : block->check,
                 .icon = block->icon,
-                .toolTip = block->toolTip.Clone()};
+                .toolTip = block->toolTip.Clone(),
+                .overlayIcon = block->overlayIcon,
+                .overlayColor = block->overlayColor};
             menu.AddEntry(block->label, Move(action));
             break;
         }

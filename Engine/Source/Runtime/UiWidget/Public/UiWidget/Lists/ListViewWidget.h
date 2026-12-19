@@ -102,6 +102,18 @@ public:
     AssetId EntryWidgetAsset() const noexcept;
     // 엔트리 에셋 참조 그대로다(Compile이 대표 객체 경로까지 본다).
     const SoftObjectRef<WidgetAsset>& EntryWidgetAssetRef() const noexcept;
+    // 엔트리 ViewModel 이름이다(UE EntryViewModelName — 53.7.3절 4항). 비어 있지 않으면 항목을
+    // 엔트리에 기록할 때 항목 통지(OnListItemObjectSet) 뒤, 생성 사건 앞에 엔트리의 그 ViewModel
+    // 슬롯에 항목 객체를 넣고(UserWidget::SetViewModel), 반납 때 비운다. 항목이 정의 클래스가
+    // 아니거나(TypeMismatch) 정의가 없으면(NotFound) 목록마다 한 번 Error이고 슬롯은 빈다. 에셋
+    // 트리의 목록은 WidgetTemplateLibrary가 엔트리 에셋의 Manual 정의인지 검사한다(RUI1021). 빈
+    // 이름은 끈다. 붙은 뒤 Busy, 할당 실패 OutOfMemory다.
+    //
+    // 사용 예:
+    //   (void)list->SetEntryViewModel("Item");
+    Result<void> SetEntryViewModel(StringView name) noexcept;
+    // 엔트리 ViewModel 이름이다(없으면 빈 문자열 — 목록이 살아 있는 동안 유효).
+    StringView EntryViewModel() const noexcept;
     // 엔트리가 항목을 받아 붙었다·떨어졌다(UE OnEntryWidgetGenerated·OnEntryWidgetReleased —
     // 인자는 엔트리 Widget — UE UUserWidget&). 붙을 때마다 생성, 떨어질 때마다 해제가 짝이다.
     // 생성은 항목 통지 (OnListItemObjectSet) 뒤, 선택 통지 앞이다.
@@ -154,6 +166,10 @@ private:
                    DisplayName = "Entry Widget Asset",
                    Help = "Widget asset used for each entry; its controller is the entry class.")
     SoftObjectRef<WidgetAsset> entryWidgetAsset_;
+    ROCKS_PROPERTY(ReadOnly, Name = "entryViewModel", Edit, Category = "List Entries",
+                   DisplayName = "Entry ViewModel",
+                   Help = "Name of the entry's Manual ViewModel that receives each list item.")
+    String entryViewModel_;
     // 엔트리 객체를 쥔다(GC root가 아니다 — 엔트리 → 항목 → 화면 순환도 거둔다, 53.7.1절 4항).
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "entryWidgets")
     ObjectRefArray<UserWidget> entryWidgets_;

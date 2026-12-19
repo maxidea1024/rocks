@@ -58,9 +58,10 @@ public:
     // 토글이다. isChecked가 상태를 정하고 누르면 onChanged(새 값)를 부른다.
     void AddToggle(const Text& label, VectorImageKey icon, Delegate<bool()> isChecked,
                    Delegate<void(bool)> onChanged, const Text& toolTip = {}) noexcept;
-    // 콤보 버튼이다(누르면 fill로 메뉴를 짓는다).
+    // 콤보 버튼이다(누르면 fill로 메뉴를 짓는다). canExecute가 묶였으면 그 값이 켜짐이다(UE 콤보
+    // 블록의 FUIAction CanExecute — 넘침 메뉴의 하위 메뉴 항목도 같다).
     void AddComboButton(const Text& label, VectorImageKey icon, MenuFill fill,
-                        const Text& toolTip = {}) noexcept;
+                        const Text& toolTip = {}, Delegate<bool()> canExecute = {}) noexcept;
     // 위젯 칸이다(factory는 툴바용·넘침 메뉴용으로 부른다). noIndent면 blockPadding, 아니면
     // indentedBlockPadding이다(UE AddWidget bNoIndent).
     void AddWidget(const Text& label, ToolBarWidgetFactory factory, bool noIndent = false) noexcept;
@@ -69,6 +70,14 @@ public:
     void BeginSection(StringView name = {}, bool separator = true) noexcept;
     // 글자 보이기 덮어쓰기다(비우면 스타일 showLabels).
     void SetLabelVisibility(Optional<bool> visible) noexcept;
+    // 다음에 더하는 블록 하나(버튼·토글·콤보·위젯)의 칸 스타일 이름이다(Docs/Design/RocksStrata
+    // 44.4.1 1 — UE StyleNameOverride). 구분선은 받지 않고 이름을 다음 블록에 넘긴다. 빈 이름은
+    // 툴바 스타일이다. 툴바가 활성 스타일 집합에서 그 이름의 ToolBarStyle을 찾는다(없으면 Warning
+    // 뒤 툴바 스타일).
+    void SetNextBlockStyle(StringView name) noexcept;
+    // 다음에 더하는 블록 하나의 겹침 아이콘이다(UE FSlateIcon overlay — 44.4.1 5). 아이콘 위에 같은
+    // 크기로 color 색을 겹쳐 그린다. 빈 키면 겹침이 없다.
+    void SetNextBlockOverlay(VectorImageKey icon, ColorRef color) noexcept;
     // 생성자에 준 명령 목록이다(없으면 null). AddCommand는 이 목록에서 찾으므로, 메뉴 등록부처럼
     // 명령 항목을 넣기 전에 정의가 있는지 미리 볼 때 쓴다(없는 id는 빌더 상태를 NotFound로 둔다).
     const CommandList* Commands() const noexcept {
@@ -85,6 +94,8 @@ private:
     SharedPtr<ToolBarBlock> NewBlock(ToolBarBlockKind kind, const Text& label, VectorImageKey icon,
                                      const Text& toolTip) noexcept;
     void Push(SharedPtr<ToolBarBlock> block, bool noIndent = false) noexcept;
+    // 뺀 블록의 칸 스타일·겹침을 버린다(다음 블록에 넘어가지 않게).
+    void DropNextBlockLook() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -95,6 +106,12 @@ private:
     Optional<bool> labelVisibility_{};
     Array<SharedPtr<ToolBarBlock>> blocks_;
     Array<bool> noIndent_;
+    // 블록마다 칸 스타일 이름이다(blocks_와 같은 길이).
+    Array<String> styleNames_;
+    // 다음 블록에 줄 칸 스타일 이름·겹침 아이콘이다.
+    String nextStyle_;
+    VectorImageKey nextOverlay_{};
+    ColorRef nextOverlayColor_{ColorSource::Foreground};
     // BeginSection 뒤 첫 블록 앞에 구분선을 넣을지다(UE bSectionNeedsToBeApplied).
     bool sectionPending_ = false;
     bool sectionSeparator_ = false;
