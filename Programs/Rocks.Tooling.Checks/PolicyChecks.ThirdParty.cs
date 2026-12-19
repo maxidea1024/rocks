@@ -178,8 +178,9 @@ public static partial class PolicyChecks
         bool code = manifest.Kind == ThirdPartyKind.Code;
         ThirdPartyToolBuild? build = manifest.Binary?.Build;
         bool hasRule = File.Exists(Path.Combine(library, name + ".Build.cs"));
-        // 모듈 규칙이 있어야 하는 라이브러리: code, 그리고 include 디렉터리가 있는 headers·binary(소스 없는 헤더 모듈 — BS3a).
-        bool ruled = code || !data && manifest.IncludeDirectories.Count != 0;
+        // 모듈 규칙이 있어야 하는 라이브러리: code, 그리고 include 디렉터리가 있는 headers·binary(소스 없는 헤더 모듈 — BS3a)와 download 출처
+        // binary(저장소 디렉터리의 include·링크 — BuildTargets 3.5절 개정 45).
+        bool ruled = code || !data && (manifest.IncludeDirectories.Count != 0 || manifest.Binary?.Download is not null);
         if (ruled && !hasRule)
         {
             Fail(relativeLibrary, 0, $"missing module rule {name}.Build.cs");

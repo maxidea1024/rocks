@@ -857,6 +857,24 @@ internal static class ActionGraph
             }
         }
 
+        // 재배포 파일(서드파티 download 출처의 redist — 예: nvngx_dlss.dll)은 실행 파일 폴더에 복사한다. 링크가 없는 빌드(라이브러리만)는
+        // 복사하지 않는다. 다른 원본이 같은 이름으로 오면 아래 출력 중복 검사가 막는다.
+        if (actions.Any(value => value.Kind == "Link"))
+        {
+            foreach (string redist in ordered.SelectMany(module => module.RedistributableFiles).Select(Absolute)
+                .Distinct(NativeToolchains.PathComparer))
+            {
+                if (!File.Exists(redist))
+                {
+                    throw new FileNotFoundException("Redistributable file does not exist (run the third-party bootstrap).", redist);
+                }
+
+                string destination = Path.Combine(output, "bin", Path.GetFileName(redist));
+                actions.Add(new("redist:" + Path.GetFileName(redist), "Redist", "Copy", "", [],
+                    [destination], [redist], [], [], [], [request.ContextFingerprint]));
+            }
+        }
+
         if (actions.SelectMany(value => value.Outputs).Distinct(NativeToolchains.PathComparer).Count() != actions.Sum(value => value.Outputs.Count))
         {
             throw new ArgumentException("More than one action produces the same output.");
