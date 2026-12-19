@@ -117,6 +117,8 @@ constexpr uint32 ShellWidth = 1600;
 constexpr uint32 ShellHeight = 900;
 // 시작 화면을 넘기기 전 그리지 않은 Step 뒤에 기다리는 시간(밀리초)이다(16.14절).
 constexpr uint32 SplashPollMilliseconds = 16;
+// 단조 시계 ns를 초로 바꾸는 배율이다(편집 World 프레임 시간 — 37.18절 STD278).
+constexpr double NanosecondsToSeconds = 1.0e-9;
 // 글자 레이블을 패널 셰이퍼로 묶어 만드는 함수다(창 제목·메뉴·탭·상태 표시줄·패널 — 그 창의
 // 언어로 풀린다, Docs/Design/Localization 9.2c절 LZ2c2). 실패는 원인을 남긴다. Delegate는 복사되지
 // 않으므로 쓰는 곳마다 새로 만든다.
@@ -984,11 +986,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 편집 World의 프레임 끝 갱신(미룬 편집 효과·시스템 상태 다시 보내기)이 그 바로 앞이다(37.14절
     // 4b STD232 — UE도 편집 World Tick 뒤 viewport를 그린다). 같은 프레임 입력의 편집과 앞선 프레임
     // 갱신의 메시 로드 통지가 이번 장면에 실린다.
+    // 편집 World 시계는 hook 사이의 실제 시간만큼 흐른다(37.18절 STD278 — UE LEVELTICK_TimeOnly).
+    // 첫 hook은 0이고, 긴 멈춤 뒤의 큰 값은 World 게임 프레임 시간 최대가 view delta를 자른다.
     ShellSceneRendering* sceneRendering = &scenes;
     EditorLevelSession* levelSession = &levels.Session();
-    windows.SetPreDrawUpdate(
-        Delegate<void()>::CreateLambda([sceneRendering, levelSession]() noexcept {
-            levelSession->UpdateWorldFrame();
+    windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda(
+        [sceneRendering, levelSession, lastFrame = uint64{0}]() mutable noexcept {
+            const uint64 now = platform::MonotonicNanoseconds();
+            const double frameSeconds =
+                lastFrame == 0 ? 0.0 : static_cast<double>(now - lastFrame) * NanosecondsToSeconds;
+            lastFrame = now;
+            levelSession->UpdateWorldFrame(frameSeconds);
             sceneRendering->Frame();
         }));
     ROCKS_ON_SCOPE_EXIT {

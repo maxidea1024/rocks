@@ -203,11 +203,12 @@ public:
         return generation_;
     }
 
-    // 편집 World의 프레임 끝 갱신이다(Docs/Design/RocksStrata 37.14절 4b STD232 — 미룬 편집 효과·
-    // 시스템 상태 다시 보내기, World::UpdateEditorFrame). 셸이 장면을 그리기 직전 프레임마다
-    // 부른다. 열린 레벨이 없으면 아무것도 하지 않는다. 실패는 같은 오류가 이어지면 처음 한 번만
-    // Error로 남긴다(다음 프레임이 다시 해 본다).
-    void UpdateWorldFrame() noexcept;
+    // 편집 World의 프레임 갱신이다(Docs/Design/RocksStrata 37.14절 4b STD232·37.18절 STD278 —
+    // 시계를 realDeltaSeconds(앞 프레임과의 실제 시간 차, 초)만큼 진행하고 미룬 편집 효과·시스템
+    // 상태 다시 보내기, World::UpdateEditorFrame). 셸이 장면을 그리기 직전 프레임마다 부른다. 열린
+    // 레벨이 없으면 아무것도 하지 않는다. 실패는 같은 오류가 이어지면 처음 한 번만 Error로 남긴다
+    // (다음 프레임이 다시 해 본다).
+    void UpdateWorldFrame(double realDeltaSeconds) noexcept;
 
     // UpdateWorldFrame이 할 일이 남았는지다(셸 유휴 대기 판정 — 열린 레벨이 없으면 거짓).
     bool HasPendingWorldFrame() const noexcept {

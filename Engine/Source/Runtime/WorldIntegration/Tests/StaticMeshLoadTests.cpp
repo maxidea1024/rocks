@@ -1679,7 +1679,7 @@ TEST(MeshLoad_EditorFrameRecreatesRenderState) {
             mesh, [](RenderProbeMesh& probe) noexcept { return probe.renderCreates; });
         return counted ? counted.Value() : 0u;
     };
-    REQUIRE(rig.world->UpdateEditorFrame());
+    REQUIRE(rig.world->UpdateEditorFrame(0.0));
     const uint32 registered = creates();
     CHECK(registered >= 1);
     CHECK(!rig.world->HasPendingFrameUpdates());
@@ -1689,7 +1689,7 @@ TEST(MeshLoad_EditorFrameRecreatesRenderState) {
     CHECK(rig.View(mesh).loaded);
     CHECK(creates() == registered);
     CHECK(rig.world->HasPendingFrameUpdates());
-    REQUIRE(rig.world->UpdateEditorFrame());
+    REQUIRE(rig.world->UpdateEditorFrame(0.0));
     CHECK(creates() == registered + 1);
     CHECK(!rig.world->HasPendingFrameUpdates());
 }
