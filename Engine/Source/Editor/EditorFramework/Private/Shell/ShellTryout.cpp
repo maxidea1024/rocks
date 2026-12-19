@@ -436,7 +436,9 @@ void ShellTryout::StartSession() noexcept {
     // 쓸 수 없는 값은 Warning 뒤 원문이고, 원문도 고르지 못하면(할당 실패) Error를 남기고 시작하지
     // 않는다.
     if (preview_ != nullptr) {
-        if (auto chosen = ApplyPreviewCulture(*preview_, ReadPreviewCultureSetting()); !chosen) {
+        const StringView setting =
+            settings_ != nullptr ? ReadPreviewCultureSetting(*settings_) : StringView();
+        if (auto chosen = ApplyPreviewCulture(*preview_, setting); !chosen) {
             NotifyStartFailed(chosen.Error());
             return;
         }
