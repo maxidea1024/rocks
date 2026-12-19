@@ -76,21 +76,6 @@ bool AssetLess(const AssetId& left, const AssetId& right) noexcept {
     return GuidLess(left.value, right.value);
 }
 
-// 섹션의 머티리얼이다: 컴포넌트 override → 메시 슬롯 머티리얼 → 엔진 기본 머티리얼(렌더러와 같은
-// 대체 — 진단 없음).
-AssetId SectionMaterial(const MeshComponent& component, const MeshAsset& mesh,
-                        uint32 slot) noexcept {
-    if (slot < component.overrides.Size() && !component.overrides[slot].IsNull()) {
-        return component.overrides[slot];
-    }
-
-    if (slot < mesh.slotMaterials.Size() && !mesh.slotMaterials[slot].IsNull()) {
-        return mesh.slotMaterials[slot];
-    }
-
-    return EngineDefaultSurfaceMaterialId;
-}
-
 // 굽기 LOD 빌드 결과를 BakeMesh로 옮긴다(라이트맵 UV는 제약 뒤 좌표 번호 채널 — 없으면 빈다).
 Result<void> FillMesh(const MeshAsset& asset, uint32 lod, BakeMesh& out) noexcept {
     const StaticMeshBuildResult& built = asset.lods[lod];
@@ -242,28 +227,17 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         }
     }
 
-    // 머티리얼 조합은 쓰인 머티리얼 에셋의 정렬·중복 제거다.
-    Array<AssetId> materials(allocator);
-    for (const InstanceRecord& instance : state.instances) {
-        const MeshComponent& component = state.meshComponents[instance.component];
-        const MeshAsset& mesh = state.meshes[component.mesh];
-        for (const MeshBuildSection& section : mesh.lods[instance.lod].sections) {
-            if (auto pushed =
-                    materials.TryPushBack(SectionMaterial(component, mesh, section.materialIndex));
-                !pushed) {
-                return pushed;
-            }
-        }
+    // 머티리얼 조합은 머티리얼 단계(ResolveMaterials)가 정렬·번역한 것이다.
+    if (auto reserved = scene.materialCombos.TryReserve(state.materials.Size()); !reserved) {
+        return reserved;
     }
 
-    algo::Sort(materials.View(), AssetLess);
-    for (usize index = 0; index < materials.Size(); ++index) {
-        if (index == 0 || !(materials[index] == materials[index - 1])) {
-            if (auto pushed = scene.materialCombos.TryPushBack(BakeMaterialCombo{materials[index]});
-                !pushed) {
-                return pushed;
-            }
-        }
+    for (const MaterialRecord& record : state.materials) {
+        BakeMaterialCombo combo;
+        combo.material = record.material;
+        combo.variantHash = record.variantHash;
+        combo.space = record.space;
+        (void)scene.materialCombos.TryPushBack(combo);
     }
 
     const Span<const BakeMaterialCombo> combos = scene.materialCombos.View();
@@ -409,7 +383,15 @@ bool DiagnosticLess(const PendingDiagnostic& left, const PendingDiagnostic& righ
         return LightBakeKeyLess(left.objectKey, right.objectKey);
     }
 
-    return left.detail < right.detail;
+    if (left.detail != right.detail) {
+        return left.detail < right.detail;
+    }
+
+    if (!(left.asset == right.asset)) {
+        return GuidLess(left.asset.value, right.asset.value);
+    }
+
+    return GuidLess(left.node, right.node);
 }
 
 // 진단을 정렬해 EntityRef로 바꾸고 상태를 정한다.
@@ -426,6 +408,8 @@ Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) no
         diagnostic.severity = pending.severity;
         diagnostic.objectKey = pending.objectKey;
         diagnostic.detail = pending.detail;
+        diagnostic.asset = pending.asset;
+        diagnostic.node = pending.node;
         if (pending.hasObject) {
             auto reference = state.world.MakeEntityRef(allocator, pending.object);
             if (!reference) {
@@ -448,6 +432,19 @@ Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) no
 } // namespace
 
 } // namespace extract_assemble
+
+AssetId SectionMaterial(const MeshComponent& component, const MeshAsset& mesh,
+                        uint32 slot) noexcept {
+    if (slot < component.overrides.Size() && !component.overrides[slot].IsNull()) {
+        return component.overrides[slot];
+    }
+
+    if (slot < mesh.slotMaterials.Size() && !mesh.slotMaterials[slot].IsNull()) {
+        return mesh.slotMaterials[slot];
+    }
+
+    return EngineDefaultSurfaceMaterialId;
+}
 
 Result<void> AddDiagnostic(ExtractState& state, IgnisDiagnosticCode code,
                            IgnisDiagnosticSeverity severity, ObjectHandle object,

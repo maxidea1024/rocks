@@ -1,0 +1,373 @@
+#include "../Material/BakeMaterialScan.h"
+#include "ExtractState.h"
+
+#include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Algorithms.h>
+#include <MaterialCompiler/MaterialTranslator.h>
+#include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialCookReference.h>
+#include <MaterialCook/MaterialCookTarget.h>
+#include <MaterialCook/MaterialTranslationPrepared.h>
+#include <Object/ObjectRegistry.h>
+#include <ShaderCore/ShaderFormatFacts.h>
+#include <TargetProfiles/TargetProfile.h>
+
+// 머티리얼 번역 연결이다(Docs/Design/Ignis 14.9.1절 IG4a1): 인스턴스 섹션이 쓰는 머티리얼 조합을
+// 모아 lightBake 대상으로 번역하고(같은 variantHash는 한 번), 번역 모듈을 훑어 상태 검사(IGN005·
+// IGN021·IGN033)와 공간 판정을 한다. 게임 스레드에서 한다(번역 입력 조립이 Registry를 읽는다).
+namespace rocks::bake_extract {
+
+namespace extract_materials {
+
+namespace {
+
+// IGN033 detail이다(14.9.8절).
+constexpr uint64 FormatFactsMissing = 1;
+constexpr uint64 DependencyMissing = 2;
+constexpr uint64 ContractViolation = 3;
+constexpr uint64 MaterialUnavailable = 4;
+constexpr uint64 TranslationErrorBase = 100;
+
+// 추출을 멈추는 오류다(나머지 열기·조립 실패는 진단으로 남긴다).
+bool IsHardFailure(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory;
+}
+
+// 섹션 하나가 쓰는 머티리얼이다.
+struct MaterialUse {
+    AssetId material;
+    LightBakeKey key;
+    ObjectHandle component{};
+    bool vertex = false;
+};
+
+bool UseLess(const MaterialUse& left, const MaterialUse& right) noexcept {
+    if (!(left.material == right.material)) {
+        return GuidLess(left.material.value, right.material.value);
+    }
+
+    return LightBakeKeyLess(left.key, right.key);
+}
+
+// 인스턴스 섹션의 머티리얼을 material 순 조합으로 모은다(사용자 가운데 키가 가장 작은 컴포넌트와
+// 할당 없는 사용자 유무).
+Result<void> CollectMaterials(ExtractState& state) noexcept {
+    Array<MaterialUse> uses(state.allocator);
+    for (const InstanceRecord& instance : state.instances) {
+        const MeshComponent& component = state.meshComponents[instance.component];
+        const MeshAsset& mesh = state.meshes[component.mesh];
+        for (const MeshBuildSection& section : mesh.lods[instance.lod].sections) {
+            MaterialUse use;
+            use.material = SectionMaterial(component, mesh, section.materialIndex);
+            use.key = component.key;
+            use.component = component.component;
+            use.vertex = instance.resolution == 0;
+            if (auto pushed = uses.TryPushBack(use); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    algo::Sort(uses.View(), UseLess);
+    for (const MaterialUse& use : uses) {
+        const usize count = state.materials.Size();
+        if (count > 0 && state.materials[count - 1].material == use.material) {
+            MaterialRecord& last = state.materials[count - 1];
+            last.vertexUser = last.vertexUser || use.vertex;
+            continue;
+        }
+
+        MaterialRecord record;
+        record.material = use.material;
+        record.firstUser = use.component;
+        record.firstUserKey = use.key;
+        record.vertexUser = use.vertex;
+        if (auto pushed = state.materials.TryPushBack(record); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 호스트 에디터 프로필의 첫 backend 첫 형식 사실이다(IGD42). 없으면 null이다.
+const shader::ShaderFormatFacts* HostFormatFacts(const ExtractState& state) noexcept {
+    if (ShaderCookBackendCount(state.profile) == 0) {
+        return nullptr;
+    }
+
+    const ShaderFormatList* list =
+        state.profile.shaderFormats.Find(ShaderCookBackendAt(state.profile, 0));
+    if (list == nullptr || list->formats.IsEmpty()) {
+        return nullptr;
+    }
+
+    for (const shader::ShaderFormatFacts& facts : state.formats) {
+        if (facts.FormatId() == list->formats[0].View()) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
+// 굽기 번역 대상이다: 품질 None, 프로젝트 셰이더 설정은 쿠킹과 같이 프로필에서, lightBake 참.
+material::MaterialTranslationTarget BakeTarget(const ExtractState& state,
+                                               const shader::ShaderFormatFacts& facts) noexcept {
+    material::MaterialTranslationTarget target =
+        MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts);
+    target.clearCoatBottomNormal = state.profile.shaderSettings.clearCoatBottomNormal;
+    target.irisNormal = state.profile.shaderSettings.irisNormal;
+    target.forwardScreenSpaceReflections =
+        state.profile.shaderSettings.forwardScreenSpaceReflections;
+    target.lightBake = true;
+    return target;
+}
+
+// 조합 진단이다(object = 조합의 첫 사용자, asset = 조합 머티리얼 — 14.9.8절).
+Result<void> AddMaterialDiagnostic(ExtractState& state, const MaterialRecord& record,
+                                   IgnisDiagnosticCode code, IgnisDiagnosticSeverity severity,
+                                   uint64 detail, Guid node) noexcept {
+    PendingDiagnostic diagnostic;
+    diagnostic.code = code;
+    diagnostic.severity = severity;
+    diagnostic.object = record.firstUser;
+    diagnostic.objectKey = record.firstUser.IsNull() ? LightBakeKey{} : record.firstUserKey;
+    diagnostic.hasObject = !record.firstUser.IsNull();
+    diagnostic.detail = detail;
+    diagnostic.asset = record.material;
+    diagnostic.node = node;
+    return state.diagnostics.TryPushBack(diagnostic);
+}
+
+Result<void> TranslationFailed(ExtractState& state, const MaterialRecord& record, uint64 detail,
+                               Guid node = Guid{}) noexcept {
+    return AddMaterialDiagnostic(state, record, IgnisDiagnosticCode::MaterialTranslationFailed,
+                                 IgnisDiagnosticSeverity::Error, detail, node);
+}
+
+// 번역 실행 하나의 공유 값이다.
+struct MaterialPass {
+    ExtractState& state;
+    ObjectRegistry& registry;
+    ObjectAccessContext access;
+    EditorDependencyOpener& opener;
+    const MaterialCookGatherContext& gather;
+    const MaterialCookCatalog& catalog;
+    const material::MaterialTranslationTarget& target;
+    MaterialTranslationPrepared& prepared;
+};
+
+// 번역 진단과 훑기다(번역을 처음 만드는 조합이 낸다 — 같은 variantHash 조합은 나눠 쓴다).
+Result<void> CheckTranslation(MaterialPass& pass, const MaterialRecord& record,
+                              MaterialTranslationRecord& out) noexcept {
+    const material::MaterialTranslation& translation = out.translation;
+    if (!translation.succeeded) {
+        for (const nodegraph::GraphDiagnostic& item : translation.diagnostics.items) {
+            if (item.severity == nodegraph::GraphDiagnosticSeverity::Error) {
+                return TranslationFailed(pass.state, record, TranslationErrorBase + item.code,
+                                         item.node);
+            }
+        }
+
+        return TranslationFailed(pass.state, record, TranslationErrorBase);
+    }
+
+    // 번역 의존은 모은 참조 안이어야 한다(쿠킹 MaterialDependencyUndeclared와 같은 검사).
+    for (const material::MaterialTranslationDependency& dependency : translation.dependencies) {
+        bool declared = false;
+        for (const MaterialCookReference& reference : pass.prepared.Sources().References()) {
+            declared = declared || reference.asset.value == dependency.asset;
+        }
+
+        if (!declared) {
+            return TranslationFailed(pass.state, record, DependencyMissing);
+        }
+    }
+
+    bake_material::BakeMaterialScan scan(pass.state.allocator);
+    if (auto scanned =
+            bake_material::ScanBakeMaterial(translation.module, pass.prepared.Traits(), scan);
+        !scanned) {
+        return scanned;
+    }
+
+    for (const bake_material::BakeScanSite& site : scan.unsupported) {
+        if (auto added = AddMaterialDiagnostic(
+                pass.state, record, IgnisDiagnosticCode::MaterialUnsupportedOperation,
+                IgnisDiagnosticSeverity::Error, site.Detail(), site.node);
+            !added) {
+            return added;
+        }
+    }
+
+    if (scan.contract.HasValue()) {
+        const bake_material::BakeScanSite& site = scan.contract.Value();
+        if (auto added = TranslationFailed(pass.state, record, ContractViolation, site.node);
+            !added) {
+            return added;
+        }
+    }
+
+    out.space = scan.space;
+    out.approximate = scan.approximate.HasValue();
+    if (out.approximate) {
+        out.approximateDetail = scan.approximate.Value().Detail();
+        out.approximateNode = scan.approximate.Value().node;
+    }
+
+    out.derivative = scan.derivative.HasValue();
+    if (out.derivative) {
+        out.derivativeDetail = scan.derivative.Value().Detail();
+        out.derivativeNode = scan.derivative.Value().node;
+    }
+
+    out.usable = scan.unsupported.IsEmpty() && !scan.contract.HasValue();
+    return Result<void>::Success();
+}
+
+// 조합의 번역을 찾거나 만든다(record.translation·variantHash를 채운다).
+Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcept {
+    ExtractState& state = pass.state;
+    auto opened = pass.opener.Open(record.material, nullptr);
+    if (!opened) {
+        return IsHardFailure(opened.Error())
+                   ? Result<void>::Failure(opened.Error())
+                   : TranslationFailed(state, record, MaterialUnavailable);
+    }
+
+    auto representative = pass.registry.FindChild(pass.access, opened.Value(), "");
+    if (!representative) {
+        return IsHardFailure(representative.Error())
+                   ? Result<void>::Failure(representative.Error())
+                   : TranslationFailed(state, record, MaterialUnavailable);
+    }
+
+    if (auto prepared = pass.prepared.Prepare(pass.gather, pass.catalog, representative.Value());
+        !prepared) {
+        return IsHardFailure(prepared.Error())
+                   ? prepared
+                   : TranslationFailed(state, record, MaterialUnavailable);
+    }
+
+    // 참조 동기화 밖이면 쿠킹처럼 번역하지 않는다(의존 누락 — 저장하면 맞춰진다).
+    if (!(pass.prepared.MissingReference() == AssetId{})) {
+        return TranslationFailed(state, record, DependencyMissing);
+    }
+
+    auto key = pass.prepared.TranslationKey(pass.registry, pass.access, pass.catalog, nullptr,
+                                            pass.target, Guid{});
+    if (!key) {
+        return Result<void>::Failure(key.Error());
+    }
+
+    record.variantHash = key.Value();
+    for (usize index = 0; index < state.translations.Size(); ++index) {
+        if (state.translations[index]->variantHash == record.variantHash) {
+            record.translation = static_cast<uint32>(index);
+            return Result<void>::Success();
+        }
+    }
+
+    auto made = UniquePtr<MaterialTranslationRecord>::TryMake(state.allocator, state.allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    MaterialTranslationRecord& translation = *made.Value();
+    translation.variantHash = record.variantHash;
+    NamePool& names = *pass.registry.Names();
+    if (auto translated = material::TranslateMaterial(
+            state.allocator, pass.prepared.Input(pass.catalog, names, nullptr, pass.target),
+            translation.translation);
+        !translated) {
+        return translated;
+    }
+
+    if (auto checked = CheckTranslation(pass, record, translation); !checked) {
+        return checked;
+    }
+
+    record.translation = static_cast<uint32>(state.translations.Size());
+    return state.translations.TryPushBack(Move(made.Value()));
+}
+
+// 조합의 공간과 근사 진단이다(IGN021 — 조합마다 처음 한 번, 정점 평가 조합은 미분도 근사).
+Result<void> FinishRecord(ExtractState& state, MaterialRecord& record) noexcept {
+    if (record.translation == NoMaterialTranslation) {
+        return Result<void>::Success();
+    }
+
+    const MaterialTranslationRecord& translation = *state.translations[record.translation];
+    record.space = translation.space;
+    if (translation.approximate) {
+        return AddMaterialDiagnostic(state, record, IgnisDiagnosticCode::MaterialApproximated,
+                                     IgnisDiagnosticSeverity::Info, translation.approximateDetail,
+                                     translation.approximateNode);
+    }
+
+    const bool vertexEvaluated = record.space == BakeMaterialSpace::Instance && record.vertexUser;
+    if (vertexEvaluated && translation.derivative) {
+        return AddMaterialDiagnostic(state, record, IgnisDiagnosticCode::MaterialApproximated,
+                                     IgnisDiagnosticSeverity::Info, translation.derivativeDetail,
+                                     translation.derivativeNode);
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+} // namespace extract_materials
+
+Result<void> ResolveMaterials(ExtractState& state) noexcept {
+    if (auto collected = extract_materials::CollectMaterials(state); !collected) {
+        return collected;
+    }
+
+    if (state.materials.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 형식 사실이 없으면 어느 조합도 번역하지 않는다(조합과 무관한 진단 하나 — 14.9.8절).
+    const shader::ShaderFormatFacts* facts = extract_materials::HostFormatFacts(state);
+    if (facts == nullptr) {
+        return AddDiagnostic(state, IgnisDiagnosticCode::MaterialTranslationFailed,
+                             IgnisDiagnosticSeverity::Error, ObjectHandle{}, LightBakeKey{},
+                             extract_materials::FormatFactsMissing);
+    }
+
+    ObjectRegistry& registry = state.packages.Registry();
+    NamePool* names = registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    MaterialCookCatalog catalog(state.allocator, *names);
+    if (auto initialized = catalog.Initialize(); !initialized) {
+        return initialized;
+    }
+
+    uint64 opens = 0;
+    EditorDependencyOpener opener(state.packages, opens);
+    const MaterialCookGatherContext gather{&registry, state.packages.Access(), &opener};
+    const material::MaterialTranslationTarget target = extract_materials::BakeTarget(state, *facts);
+    MaterialTranslationPrepared prepared(state.allocator);
+    extract_materials::MaterialPass pass{
+        state, registry, state.packages.Access(), opener, gather, catalog, target, prepared};
+    for (MaterialRecord& record : state.materials) {
+        if (auto translated = extract_materials::TranslateRecord(pass, record); !translated) {
+            return translated;
+        }
+
+        if (auto finished = extract_materials::FinishRecord(state, record); !finished) {
+            return finished;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::bake_extract

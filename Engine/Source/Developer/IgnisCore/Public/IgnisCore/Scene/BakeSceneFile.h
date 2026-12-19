@@ -31,6 +31,9 @@ inline constexpr uint32 BakeSceneFormatVersion = 1;
 inline constexpr uint32 BakeSceneChunkSchemaVersion = 1;
 // Lights chunk의 schema 판이다(IG3d4 — IES 텍스처 밝기를 더했다).
 inline constexpr uint32 BakeSceneLightsSchemaVersion = 2;
+// MaterialCombos chunk의 schema 판이다(IG4a1 — variantHash·space를 더했다, Docs/Design/Ignis
+// 14.9.6절).
+inline constexpr uint32 BakeSceneMaterialCombosSchemaVersion = 2;
 // 쓰기 zstd 수준이다(단일 스레드 — 같은 입력이면 같은 byte).
 inline constexpr int32 BakeSceneCompressionLevel = 3;
 inline constexpr usize BakeSceneHeaderBytes = 44;

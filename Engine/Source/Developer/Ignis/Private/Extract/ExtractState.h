@@ -5,6 +5,7 @@
 #include <Core/Guid.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/VolumeShape.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Ignis/BakeDiagnostic.h>
 #include <Core/Result.h>
@@ -12,6 +13,7 @@
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/BakeTargetLevel.h>
 #include <IgnisCore/Scene/BakeScene.h>
+#include <MaterialCompiler/MaterialTranslation.h>
 #include <MeshTools/LightmapUvCheck.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <Object/AssetId.h>
@@ -26,6 +28,12 @@ class EditorPackageSet;
 class World;
 class WorkerScheduler;
 
+namespace shader {
+
+struct ShaderFormatFacts;
+
+} // namespace shader
+
 } // namespace rocks
 
 namespace rocks::bake_extract {
@@ -38,6 +46,9 @@ struct PendingDiagnostic {
     LightBakeKey objectKey;
     bool hasObject = false;
     uint64 detail = 0;
+    // 머티리얼 진단의 에셋·그래프 노드다(14.9.8절 — 다른 진단은 빈 값).
+    AssetId asset;
+    Guid node;
 };
 
 // 컴포넌트가 쓰는 메시 에셋 하나다(메시 에셋마다 한 번 빌드·검사한다).
@@ -173,6 +184,42 @@ struct SkyRecord {
     uint32 cubemapResolution = 0;
 };
 
+// 머티리얼 번역 하나다(같은 variantHash 조합이 나눈다 — 14.9.1절). IG4a2 해석기가 모듈을
+// 평가한다.
+struct MaterialTranslationRecord {
+    explicit MaterialTranslationRecord(Allocator& allocator) noexcept : translation(allocator) {
+    }
+
+    ContentHash variantHash;
+    material::MaterialTranslation translation;
+    // 번역·상태 검사가 Error 없이 끝났다(거짓이면 평가하지 않는다).
+    bool usable = false;
+    // 훑기 결과다: 공간, 처음 닿은 근사 값(IGN021), 처음 닿은 미분 값(정점 평가면 근사).
+    BakeMaterialSpace space = BakeMaterialSpace::Material;
+    bool approximate = false;
+    uint64 approximateDetail = 0;
+    Guid approximateNode;
+    bool derivative = false;
+    uint64 derivativeDetail = 0;
+    Guid derivativeNode;
+};
+
+inline constexpr uint32 NoMaterialTranslation = 0xffffffffu;
+
+// 머티리얼 조합 하나다(BakeMaterialCombo — material 순, 14.9.1절).
+struct MaterialRecord {
+    AssetId material;
+    ContentHash variantHash;
+    BakeMaterialSpace space = BakeMaterialSpace::Material;
+    // ExtractState::translations 번호다(NoMaterialTranslation = 열기·조립 실패로 번역 없음).
+    uint32 translation = NoMaterialTranslation;
+    // 이 조합을 쓰는 인스턴스 컴포넌트 가운데 굽기 키가 가장 작은 것이다(진단 object).
+    ObjectHandle firstUser{};
+    LightBakeKey firstUserKey;
+    // 라이트맵 할당 없는 사용자가 있다(인스턴스 공간이면 정점 평가 — IGD44).
+    bool vertexUser = false;
+};
+
 struct ExtractState {
     ExtractState(World& extractWorld, const BakeExtractOptions& extractOptions,
                  Allocator& extractAllocator) noexcept
@@ -181,7 +228,9 @@ struct ExtractState {
           meshes(extractAllocator), meshIndex(extractAllocator), meshComponents(extractAllocator),
           instances(extractAllocator), lights(extractAllocator),
           importanceVolumes(extractAllocator), densityVolumes(extractAllocator),
-          portals(extractAllocator), skies(extractAllocator), diagnostics(extractAllocator) {
+          portals(extractAllocator), skies(extractAllocator), materials(extractAllocator),
+          translations(extractAllocator), diagnostics(extractAllocator),
+          formats(extractOptions.formats) {
     }
 
     World& world;
@@ -200,8 +249,18 @@ struct ExtractState {
     Array<VolumeRecord> densityVolumes;
     Array<PortalRecord> portals;
     Array<SkyRecord> skies;
+    // 머티리얼 조합(material 순)과 번역(처음 만든 순)이다.
+    Array<MaterialRecord> materials;
+    Array<UniquePtr<MaterialTranslationRecord>> translations;
     Array<PendingDiagnostic> diagnostics;
+    // 셰이더 형식 정의 사실 표다(추출 인자).
+    Span<const shader::ShaderFormatFacts> formats;
 };
+
+// 섹션의 머티리얼이다: 컴포넌트 override → 메시 슬롯 머티리얼 → 엔진 기본 머티리얼(렌더러와 같은
+// 대체 — 진단 없음, ExtractAssemble.cpp).
+AssetId SectionMaterial(const MeshComponent& component, const MeshAsset& mesh,
+                        uint32 slot) noexcept;
 
 // 진단을 더한다. object가 null이면 객체 없는 진단이다.
 Result<void> AddDiagnostic(ExtractState& state, IgnisDiagnosticCode code,
@@ -221,6 +280,10 @@ Result<void> SelectSky(ExtractState& state) noexcept;
 // 고른 하늘의 cube와 광원 IES 텍스처를 열어 선형으로 풀고 하늘은 목표 해상도로 다시 표본한다
 // (ExtractTextures.cpp — 14.8.4절 텍스처 풀기). 못 쓰는 텍스처는 IGN030, 원본 없음은 IGN023이다.
 Result<void> ResolveTextures(ExtractState& state) noexcept;
+
+// 인스턴스가 쓰는 머티리얼 조합을 모아 lightBake 대상으로 번역하고 상태 검사·공간 판정을 한다
+// (ExtractMaterials.cpp — 14.9.1절). 실패는 IGN033·IGN005, 근사는 IGN021이다.
+Result<void> ResolveMaterials(ExtractState& state) noexcept;
 
 // 원점을 정하고 정렬·번호를 매겨 out을 채운다(ExtractAssemble.cpp).
 Result<void> Assemble(ExtractState& state, BakeExtractResult& out) noexcept;

@@ -1,0 +1,527 @@
+// 머티리얼 번역 연결 시험이다(Docs/Design/Ignis 14.9.7절 "번역" — IG4a1): Cornell box 조합(번역·
+// variantHash·재질 공간), 번역 공유(같은 루트의 인스턴스 — 진단 한 번), IGN033 detail 1·4·100+,
+// 상태 검사(미지원 IGN005·근사 IGN021·LightBakePassSwitch 통과), 공간 판정(UV0·UV1·정점 색·world
+// 위치·TwoSidedSign·PerInstanceFadeAmount·world 노멀 Opaque·Translucent), 연산·문맥 값 규칙 테이블.
+#include "../Private/Material/BakeMaterialContextValues.h"
+#include "../Private/Material/BakeMaterialOperations.h"
+#include "../Private/Material/BakeMaterialScan.h"
+#include "IgnisExtractFixture.h"
+
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
+#include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.generated.h>
+#include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.h>
+#include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
+#include <MaterialSchema/Nodes/Math/ComponentMaskProperties.h>
+#include <TestSupport/Test.h>
+
+using namespace rocks;
+namespace bake_material_extract_tests_file {
+
+using namespace rocks::ignis_test;
+using namespace rocks::ignis_extract_test;
+
+namespace {
+
+constexpr uint64 TestMaterialHigh = 0x49474e4d41540000ull;
+constexpr AssetId MissingMaterial{Guid{TestMaterialHigh, 0xdead}};
+
+constexpr AssetId TestMaterialId(uint64 number) noexcept {
+    return AssetId{Guid{TestMaterialHigh, number}};
+}
+
+// 문맥 값 번호다(없으면 NoContextValue — 시험이 실패한다).
+uint32 ContextIndex(StringView name) noexcept {
+    const Span<const material::MaterialContextValue> values = material::MaterialContextValues();
+    for (usize index = 0; index < values.Size(); ++index) {
+        if (values[index].name == name) {
+            return static_cast<uint32>(index);
+        }
+    }
+
+    return bake_material::NoContextValue;
+}
+
+uint64 ExternDetail(StringView name) noexcept {
+    return static_cast<uint64>(material::IrOp::Extern) |
+           (static_cast<uint64>(ContextIndex(name)) << bake_material::ContextDetailShift);
+}
+
+// from(fromPin)의 첫 성분을 BaseColor에 잇는다(스칼라는 세 성분으로 넓어진다).
+Result<void> FirstComponentToBaseColor(TestMaterialGraph& graph, Guid from,
+                                       StringView fromPin) noexcept {
+    material::ComponentMaskProperties mask;
+    mask.r = true;
+    const Guid node = TestMaterialNode(90);
+    if (auto added = graph.Add(node, "Material.ComponentMask", mask); !added) {
+        return added;
+    }
+
+    if (auto connected = graph.Connect(from, fromPin, node, "Input"); !connected) {
+        return connected;
+    }
+
+    return graph.ToSurface(node, "BaseColor");
+}
+
+// type 노드(속성 없음) 하나의 출력 pin 첫 성분을 BaseColor로 쓰는 머티리얼이다.
+Result<void> MakeReadingMaterial(Fixture& fixture, AssetId id, StringView path, StringView type,
+                                 StringView pin = "Result") noexcept {
+    return MakeTestMaterial(fixture.set, id, path,
+                            [&](TestMaterialGraph& graph, Material&) noexcept {
+                                const Guid node = TestMaterialNode(1);
+                                if (auto added = graph.Add(node, type); !added) {
+                                    return added;
+                                }
+
+                                return FirstComponentToBaseColor(graph, node, pin);
+                            });
+}
+
+// 채널 index TexCoord의 첫 성분을 BaseColor로 쓰는 머티리얼이다.
+Result<void> MakeTexCoordMaterial(Fixture& fixture, AssetId id, StringView path,
+                                  int32 index) noexcept {
+    return MakeTestMaterial(
+        fixture.set, id, path, [&](TestMaterialGraph& graph, Material&) noexcept {
+            material::TextureCoordinateProperties coordinate;
+            coordinate.coordinateIndex = index;
+            const Guid node = TestMaterialNode(1);
+            if (auto added = graph.Add(node, "Material.TextureCoordinate", coordinate); !added) {
+                return added;
+            }
+
+            return FirstComponentToBaseColor(graph, node, "Result");
+        });
+}
+
+// 상수 노멀(0, 0, 1)을 쓰는 world 노멀 머티리얼이다(tangentSpaceNormal 거짓, blendMode).
+Result<void> MakeWorldNormalMaterial(Fixture& fixture, AssetId id, StringView path,
+                                     material::BlendMode blendMode) noexcept {
+    return MakeTestMaterial(
+        fixture.set, id, path, [&](TestMaterialGraph& graph, Material& value) noexcept {
+            value.traits.tangentSpaceNormal = false;
+            value.traits.blendMode = blendMode;
+            material::Constant3Properties normal;
+            normal.constant = LinearColor(0.0f, 0.0f, 1.0f, 1.0f);
+            const Guid node = TestMaterialNode(1);
+            if (auto added = graph.Add(node, "Material.Constant3", normal); !added) {
+                return added;
+            }
+
+            return graph.ToSurface(node, "Normal");
+        });
+}
+
+// parent 아래 override 없는 MaterialInstance 패키지를 만든다.
+Result<void> MakeTestInstance(Fixture& fixture, AssetId id, StringView path,
+                              AssetId parent) noexcept {
+    EditorPackageSet& set = fixture.set;
+    ObjectRegistry& registry = set.Registry();
+    const ObjectAccessContext access = set.Access();
+    auto logical = ParseLogicalPath(registry.ObjectAllocator(), path);
+    auto parentPackage = set.Open(parent);
+    if (!logical || !parentPackage) {
+        return Result<void>::Failure(!logical ? logical.Error() : parentPackage.Error());
+    }
+
+    auto parentObject = registry.FindChild(access, parentPackage.Value(), "");
+    auto package = set.Create(logical.Value(), GeneratedType<MaterialInstance>::Id(), id);
+    if (!parentObject || !package) {
+        return Result<void>::Failure(!parentObject ? parentObject.Error() : package.Error());
+    }
+
+    auto instance = registry.FindChild(access, package.Value(), "");
+    if (!instance) {
+        return Result<void>::Failure(instance.Error());
+    }
+
+    auto borrowed = registry.ResolveForWrite<MaterialInstance>(access, instance.Value());
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    return registry.SetReference(access, instance.Value(), value.Value()->parent,
+                                 parentObject.Value());
+}
+
+// part의 슬롯 0 머티리얼을 material로 바꾼다.
+bool UseMaterial(Fixture& fixture, CornellPart part, AssetId material) noexcept {
+    SoftObjectRef<MaterialBase> reference(fixture.env.allocator);
+    if (!reference.TryAssign(material, "").IsOk()) {
+        return false;
+    }
+
+    return fixture.EditPart(part, [&](StaticMeshComponent& component) noexcept {
+        return component.SetMaterial(0, reference);
+    });
+}
+
+const BakeMaterialCombo* FindCombo(const BakeExtractResult& result, AssetId material) noexcept {
+    for (const BakeMaterialCombo& combo : result.scene.materialCombos) {
+        if (combo.material == material) {
+            return &combo;
+        }
+    }
+
+    return nullptr;
+}
+
+const BakeDiagnostic* FindMaterialDiagnostic(const BakeExtractResult& result,
+                                             IgnisDiagnosticCode code, AssetId asset) noexcept {
+    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
+        if (diagnostic.code == code && diagnostic.asset == asset) {
+            return &diagnostic;
+        }
+    }
+
+    return nullptr;
+}
+
+usize CountMaterialDiagnostics(const BakeExtractResult& result) noexcept {
+    usize count = 0;
+    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
+        const bool counted = diagnostic.code == IgnisDiagnosticCode::MaterialUnsupportedOperation ||
+                             diagnostic.code == IgnisDiagnosticCode::MaterialApproximated ||
+                             diagnostic.code == IgnisDiagnosticCode::MaterialTranslationFailed;
+        count += counted ? 1 : 0;
+    }
+
+    return count;
+}
+
+bool IsZero(const ContentHash& hash) noexcept {
+    return hash == ContentHash{};
+}
+
+// 한 머티리얼을 Floor에 쓴 장면을 추출한다.
+bool ExtractWith(Fixture& fixture, AssetId material, BakeExtractResult& out) noexcept {
+    return UseMaterial(fixture, CornellPart::Floor, material) && fixture.Extract(out).IsOk();
+}
+
+} // namespace
+
+// Cornell box: 색 셋이 조합이고 모두 번역되어 variantHash가 있고(서로 다름) 재질 공간이다. 머티리얼
+// 진단이 없고 두 번 추출해도 같다.
+TEST(BakeMaterialExtract_CornellBoxCombos) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(CountMaterialDiagnostics(result) == 0);
+    REQUIRE(result.scene.materialCombos.Size() == 3);
+    for (const BakeMaterialCombo& combo : result.scene.materialCombos) {
+        CHECK(!IsZero(combo.variantHash));
+        CHECK(combo.space == BakeMaterialSpace::Material);
+    }
+
+    const BakeMaterialCombo* white = FindCombo(result, Materials.white);
+    const BakeMaterialCombo* red = FindCombo(result, Materials.red);
+    REQUIRE(white != nullptr && red != nullptr);
+    CHECK(!(white->variantHash == red->variantHash));
+
+    BakeExtractResult again;
+    REQUIRE(fixture.Extract(again).IsOk());
+    REQUIRE(again.scene.materialCombos.Size() == 3);
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(again.scene.materialCombos[index] == result.scene.materialCombos[index]);
+    }
+
+    CHECK(RevisionOf(again) == RevisionOf(result));
+}
+
+// 형식 사실이 없으면 IGN033 detail 1 하나(object·asset 없음)이고 조합은 번역되지 않는다.
+TEST(BakeMaterialExtract_FormatFactsMissing) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    BakeExtractOptions options;
+    options.packages = &fixture.set;
+    options.profile = &fixture.profile;
+    BakeExtractResult result;
+    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, result).IsOk());
+    CHECK(result.status == BakeExtractStatus::Blocked);
+    REQUIRE(CountCode(result, IgnisDiagnosticCode::MaterialTranslationFailed) == 1);
+    const BakeDiagnostic* failed = FindCode(result, IgnisDiagnosticCode::MaterialTranslationFailed);
+    CHECK(failed->detail == 1);
+    CHECK(failed->asset == AssetId{});
+    CHECK(failed->object.entity == Guid{});
+    REQUIRE(result.scene.materialCombos.Size() == 3);
+    CHECK(IsZero(result.scene.materialCombos[0].variantHash));
+}
+
+// 열 수 없는 머티리얼은 IGN033 detail 4(object = 그 부분, asset = 그 id)이고 다른 조합은 그대로
+// 번역된다.
+TEST(BakeMaterialExtract_MaterialUnavailable) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    BakeExtractResult result;
+    REQUIRE(ExtractWith(fixture, MissingMaterial, result));
+    CHECK(result.status == BakeExtractStatus::Blocked);
+    const BakeDiagnostic* failed = FindMaterialDiagnostic(
+        result, IgnisDiagnosticCode::MaterialTranslationFailed, MissingMaterial);
+    REQUIRE(failed != nullptr);
+    CHECK(failed->detail == 4);
+    CHECK(failed->objectKey == fixture.PartKey(CornellPart::Floor));
+    CHECK(CountMaterialDiagnostics(result) == 1);
+    const BakeMaterialCombo* white = FindCombo(result, Materials.white);
+    REQUIRE(white != nullptr);
+    CHECK(!IsZero(white->variantHash));
+    // 메시 에셋은 열리지만 머티리얼이 아니다(detail 4).
+    BakeExtractResult mesh;
+    REQUIRE(ExtractWith(fixture, fixture.mesh, mesh));
+    const BakeDiagnostic* notMaterial =
+        FindMaterialDiagnostic(mesh, IgnisDiagnosticCode::MaterialTranslationFailed, fixture.mesh);
+    REQUIRE(notMaterial != nullptr);
+    CHECK(notMaterial->detail == 4);
+}
+
+// 번역 오류는 IGN033 detail 100 + 첫 오류 코드이고 node가 그 노드다(모르는 노드 종류).
+TEST(BakeMaterialExtract_TranslationError) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const AssetId broken = TestMaterialId(1);
+    REQUIRE(MakeTestMaterial(fixture.set, broken, "/Game/Ignis/M_Broken",
+                             [](TestMaterialGraph& graph, Material&) noexcept {
+                                 const Guid node = TestMaterialNode(1);
+                                 if (auto added = graph.Add(node, "Material.NoSuchNode"); !added) {
+                                     return added;
+                                 }
+
+                                 return graph.ToSurface(node, "BaseColor");
+                             }));
+    BakeExtractResult result;
+    REQUIRE(ExtractWith(fixture, broken, result));
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Blocked);
+    const BakeDiagnostic* failed =
+        FindMaterialDiagnostic(result, IgnisDiagnosticCode::MaterialTranslationFailed, broken);
+    REQUIRE(failed != nullptr);
+    CHECK(failed->detail >= 100);
+    CHECK(failed->node == TestMaterialNode(1));
+    const BakeMaterialCombo* combo = FindCombo(result, broken);
+    REQUIRE(combo != nullptr);
+    CHECK(!IsZero(combo->variantHash));
+}
+
+// 같은 루트의 override 없는 인스턴스 둘은 루트와 variantHash가 같고 번역을 나눈다: 루트의 미지원
+// 값 진단(IGN005)은 번역마다 한 번이다(첫 조합 — AssetId 순).
+TEST(BakeMaterialExtract_SharedTranslation) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const AssetId root = TestMaterialId(10);
+    const AssetId first = TestMaterialId(11);
+    const AssetId second = TestMaterialId(12);
+    REQUIRE(MakeReadingMaterial(fixture, root, "/Game/Ignis/M_Distance",
+                                "Material.DistanceToNearestSurface"));
+    REQUIRE(MakeTestInstance(fixture, first, "/Game/Ignis/MI_DistanceA", root));
+    REQUIRE(MakeTestInstance(fixture, second, "/Game/Ignis/MI_DistanceB", root));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, first));
+    REQUIRE(UseMaterial(fixture, CornellPart::Ceiling, second));
+    REQUIRE(UseMaterial(fixture, CornellPart::Back, root));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    const BakeMaterialCombo* rootCombo = FindCombo(result, root);
+    const BakeMaterialCombo* firstCombo = FindCombo(result, first);
+    const BakeMaterialCombo* secondCombo = FindCombo(result, second);
+    REQUIRE(rootCombo != nullptr && firstCombo != nullptr && secondCombo != nullptr);
+    CHECK(firstCombo->variantHash == rootCombo->variantHash);
+    CHECK(secondCombo->variantHash == rootCombo->variantHash);
+    CHECK(CountCode(result, IgnisDiagnosticCode::MaterialUnsupportedOperation) == 1);
+    const BakeDiagnostic* unsupported =
+        FindCode(result, IgnisDiagnosticCode::MaterialUnsupportedOperation);
+    REQUIRE(unsupported != nullptr);
+    CHECK(unsupported->asset == root);
+    CHECK(unsupported->detail == ExternDetail("DistanceToNearestSurface"));
+    CHECK(unsupported->node == TestMaterialNode(1));
+    CHECK(unsupported->severity == IgnisDiagnosticSeverity::Error);
+    CHECK(result.status == BakeExtractStatus::Blocked);
+}
+
+// 상태 검사: 근사 값(Time)은 Info IGN021 한 번이고 상태는 Ready다. LightBakePassSwitch의 Realtime
+// 쪽 미지원 값은 닿지 않아 진단이 없다.
+TEST(BakeMaterialExtract_StatusScan) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const AssetId timed = TestMaterialId(20);
+    REQUIRE(MakeReadingMaterial(fixture, timed, "/Game/Ignis/M_Time", "Material.Time"));
+    BakeExtractResult result;
+    REQUIRE(ExtractWith(fixture, timed, result));
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(CountCode(result, IgnisDiagnosticCode::MaterialApproximated) == 1);
+    const BakeDiagnostic* approximated =
+        FindMaterialDiagnostic(result, IgnisDiagnosticCode::MaterialApproximated, timed);
+    REQUIRE(approximated != nullptr);
+    CHECK(approximated->severity == IgnisDiagnosticSeverity::Info);
+    CHECK(approximated->detail == ExternDetail("Time"));
+
+    const AssetId switched = TestMaterialId(21);
+    REQUIRE(MakeTestMaterial(fixture.set, switched, "/Game/Ignis/M_Switch",
+                             [](TestMaterialGraph& graph, Material&) noexcept {
+                                 const Guid distance = TestMaterialNode(1);
+                                 const Guid constant = TestMaterialNode(2);
+                                 const Guid pass = TestMaterialNode(3);
+                                 material::Constant3Properties color;
+                                 color.constant = LinearColor(0.5f, 0.5f, 0.5f, 1.0f);
+                                 const Result<void> steps[] = {
+                                     graph.Add(distance, "Material.DistanceToNearestSurface"),
+                                     graph.Add(constant, "Material.Constant3", color),
+                                     graph.Add(pass, "Material.LightBakePassSwitch"),
+                                     graph.Connect(distance, "Result", pass, "Realtime"),
+                                     graph.Connect(constant, "Result", pass, "Lightmass"),
+                                     graph.ToSurface(pass, "BaseColor")};
+                                 for (const Result<void>& step : steps) {
+                                     if (!step) {
+                                         return step;
+                                     }
+                                 }
+
+                                 return Result<void>::Success();
+                             }));
+    BakeExtractResult passed;
+    REQUIRE(ExtractWith(fixture, switched, passed));
+    PrintDiagnostics(passed);
+    CHECK(passed.status == BakeExtractStatus::Ok);
+    CHECK(CountMaterialDiagnostics(passed) == 0);
+}
+
+// 공간 판정: 인스턴스 값을 읽으면 인스턴스 공간이다(14.9.1절).
+TEST(BakeMaterialExtract_SpaceDecision) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    struct Case {
+        uint64 number;
+        StringView path;
+        StringView node;
+        StringView pin;
+        BakeMaterialSpace space;
+    };
+
+    const Case reading[] = {
+        {30, "/Game/Ignis/M_VertexColor", "Material.VertexColor", "Result",
+         BakeMaterialSpace::Instance},
+        {31, "/Game/Ignis/M_WorldPosition", "Material.WorldPosition", "XYZ",
+         BakeMaterialSpace::Instance},
+        {32, "/Game/Ignis/M_TwoSided", "Material.TwoSidedSign", "Result",
+         BakeMaterialSpace::Material},
+        {33, "/Game/Ignis/M_Fade", "Material.PerInstanceFadeAmount", "Result",
+         BakeMaterialSpace::Material},
+    };
+    for (const Case& item : reading) {
+        const AssetId id = TestMaterialId(item.number);
+        REQUIRE(MakeReadingMaterial(fixture, id, item.path, item.node, item.pin));
+        BakeExtractResult result;
+        REQUIRE(ExtractWith(fixture, id, result));
+        PrintDiagnostics(result);
+        const BakeMaterialCombo* combo = FindCombo(result, id);
+        REQUIRE(combo != nullptr);
+        CHECK(combo->space == item.space);
+        CHECK(CountCode(result, IgnisDiagnosticCode::MaterialTranslationFailed) == 0);
+    }
+
+    const AssetId uv0 = TestMaterialId(34);
+    const AssetId uv1 = TestMaterialId(35);
+    REQUIRE(MakeTexCoordMaterial(fixture, uv0, "/Game/Ignis/M_Uv0", 0));
+    REQUIRE(MakeTexCoordMaterial(fixture, uv1, "/Game/Ignis/M_Uv1", 1));
+    const AssetId opaqueNormal = TestMaterialId(36);
+    const AssetId translucentNormal = TestMaterialId(37);
+    REQUIRE(MakeWorldNormalMaterial(fixture, opaqueNormal, "/Game/Ignis/M_WorldNormal",
+                                    material::BlendMode::Opaque));
+    REQUIRE(MakeWorldNormalMaterial(fixture, translucentNormal,
+                                    "/Game/Ignis/M_WorldNormalTranslucent",
+                                    material::BlendMode::Translucent));
+    const struct {
+        AssetId id;
+        BakeMaterialSpace space;
+    } decided[] = {{uv0, BakeMaterialSpace::Material},
+                   {uv1, BakeMaterialSpace::Instance},
+                   {opaqueNormal, BakeMaterialSpace::Instance},
+                   {translucentNormal, BakeMaterialSpace::Material}};
+    for (const auto& item : decided) {
+        BakeExtractResult result;
+        REQUIRE(ExtractWith(fixture, item.id, result));
+        PrintDiagnostics(result);
+        const BakeMaterialCombo* combo = FindCombo(result, item.id);
+        REQUIRE(combo != nullptr);
+        CHECK(combo->space == item.space);
+    }
+}
+
+// 연산 테이블: Custom 셋만 미지원, 자리 값 넷은 계약 위반, 미분은 정확(정점 평가만 근사 — 부르는
+// 쪽), 범위 밖은 계약 위반.
+TEST(BakeMaterialExtract_OperationTable) {
+    using bake_material::BakeMaterialStatus;
+    usize unsupported = 0;
+    usize contract = 0;
+    for (uint32 index = 0; index < material::IrOpCount; ++index) {
+        const BakeMaterialStatus status =
+            bake_material::OperationStatus(static_cast<material::IrOp>(index));
+        unsupported += status == BakeMaterialStatus::Unsupported ? 1 : 0;
+        contract += status == BakeMaterialStatus::Contract ? 1 : 0;
+    }
+
+    CHECK(unsupported == 3);
+    CHECK(contract == 4);
+    CHECK(bake_material::OperationStatus(material::IrOp::CustomCall) ==
+          BakeMaterialStatus::Unsupported);
+    CHECK(bake_material::OperationStatus(material::IrOp::Pending) == BakeMaterialStatus::Contract);
+    CHECK(bake_material::OperationStatus(material::IrOp::Ddx) == BakeMaterialStatus::Exact);
+    CHECK(bake_material::OperationStatus(static_cast<material::IrOp>(material::IrOpCount)) ==
+          BakeMaterialStatus::Contract);
+}
+
+// 문맥 값 규칙: 247개 모두 규칙이 있고(계약 위반 없음) 묶음별 개수·예외가 14.9.3절 테이블과 같다.
+TEST(BakeMaterialExtract_ContextRules) {
+    using bake_material::BakeMaterialStatus;
+    const Span<const material::MaterialContextValue> values = material::MaterialContextValues();
+    CHECK(values.Size() == 247);
+    usize unsupported = 0;
+    for (uint32 index = 0; index < values.Size(); ++index) {
+        const bake_material::BakeContextRule rule = bake_material::ContextRule(index);
+        CHECK(rule.status != BakeMaterialStatus::Contract);
+        unsupported += rule.status == BakeMaterialStatus::Unsupported ? 1 : 0;
+    }
+
+    // Scene 13·DistanceField 3·RVT 4·Neural 2·PhysicsField 6·PathTracing 버퍼 2.
+    CHECK(unsupported == 30);
+    const auto rule = [](StringView name) noexcept {
+        return bake_material::ContextRule(ContextIndex(name));
+    };
+    CHECK(rule("VertexColor").instance && rule("VertexColor").status == BakeMaterialStatus::Exact);
+    CHECK(!rule("TwoSidedSign").instance && !rule("TexCoord").instance);
+    CHECK(rule("WorldPosition").instance && rule("PixelNormal").instance);
+    CHECK(rule("DistanceCullFade").status == BakeMaterialStatus::Approximate &&
+          !rule("DistanceCullFade").instance);
+    CHECK(!rule("PerInstanceFadeAmount").instance && !rule("PerInstanceRandom").instance);
+    CHECK(rule("ObjectBounds").instance && rule("LightmapUvs").instance);
+    CHECK(rule("PrecomputedAoMask").status == BakeMaterialStatus::Approximate);
+    CHECK(rule("LightBakePass").status == BakeMaterialStatus::Exact);
+    CHECK(rule("MaterialTextureMipBias").status == BakeMaterialStatus::Exact);
+    CHECK(rule("CameraVector").status == BakeMaterialStatus::Approximate);
+    CHECK(rule("Time").status == BakeMaterialStatus::Approximate);
+    CHECK(rule("PathTracingPass").status == BakeMaterialStatus::Exact);
+    CHECK(rule("PathTracingBufferTextureLookup").status == BakeMaterialStatus::Unsupported);
+    CHECK(rule("SceneDepthAt").status == BakeMaterialStatus::Unsupported);
+    CHECK(rule("HairUv").status == BakeMaterialStatus::Exact && !rule("HairUv").instance);
+    CHECK(rule("PreSkinnedPosition").instance);
+    CHECK(bake_material::ContextRule(static_cast<uint32>(values.Size())).status ==
+          BakeMaterialStatus::Contract);
+    CHECK(bake_material::TexCoordContextIndex() == ContextIndex("TexCoord"));
+}
+
+} // namespace bake_material_extract_tests_file

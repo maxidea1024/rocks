@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Base/Types.h>
 #include <IgnisCore/IgnisDiagnosticCode.h>
 #include <IgnisCore/IgnisDiagnosticSeverity.h>
+#include <Object/AssetId.h>
 #include <StaticLighting/LightBakeKey.h>
 #include <World/EntityRef.h>
 
@@ -28,6 +30,10 @@ struct BakeDiagnostic {
     LightBakeKey objectKey;
     // 코드마다 뜻이 정해진 값이다(14.8.5절).
     uint64 detail = 0;
+    // 진단이 가리키는 에셋이다(머티리얼 진단은 조합 머티리얼 — 14.9.8절). 없으면 빈 값이다.
+    AssetId asset;
+    // 머티리얼 그래프 노드다(IR 값의 원인 위치 — 14.9.8절). 없으면 빈 값이다.
+    Guid node;
 };
 
 } // namespace rocks

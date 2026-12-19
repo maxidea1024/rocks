@@ -61,8 +61,14 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
     scene.settings.forceVolumeLightmapsOnly = true;
     scene.origin = Vec3d(512.0, -3.0, 0.5);
 
-    CHECK(scene.materialCombos.TryPushBack(BakeMaterialCombo{Asset(1, 1)}).IsOk());
-    CHECK(scene.materialCombos.TryPushBack(BakeMaterialCombo{Asset(2, 0)}).IsOk());
+    BakeMaterialCombo first{Asset(1, 1)};
+    first.variantHash.bytes[0] = 0x11;
+    first.variantHash.bytes[ContentHash::Bytes - 1] = 0x22;
+    BakeMaterialCombo second{Asset(2, 0)};
+    second.variantHash.bytes[5] = 0x33;
+    second.space = BakeMaterialSpace::Instance;
+    CHECK(scene.materialCombos.TryPushBack(first).IsOk());
+    CHECK(scene.materialCombos.TryPushBack(second).IsOk());
 
     Allocator& allocator = scene.GetAllocator();
     BakeMesh& quad = *scene.meshes.TryEmplaceBack(allocator).Value();
@@ -326,7 +332,9 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
         CHECK(loaded.meshes[1].lightmapUvs.Size() == 0 && loaded.meshes[1].colors.Size() == 0);
         CHECK(loaded.instances[2] == scene.instances[2]);
         CHECK(loaded.allocations[1] == (BakeAllocation{2, 64, 1}));
+        CHECK(loaded.materialCombos[0] == scene.materialCombos[0]);
         CHECK(loaded.materialCombos[1] == scene.materialCombos[1]);
+        CHECK(loaded.materialCombos[1].space == BakeMaterialSpace::Instance);
         REQUIRE(loaded.lights.Size() == 2);
         CHECK(loaded.lights[0].type == BakeLightType::Rect);
         CHECK(loaded.lights[0].tangent == Vec3(1.0f, 0.0f, 0.0f));
@@ -389,6 +397,11 @@ TEST(BakeScene_RevisionFollowsContentOnly) {
     CHECK(changed([](BakeScene& value) noexcept { value.allocations[0].resolution = 256; }));
     CHECK(
         changed([](BakeScene& value) noexcept { value.materialCombos[1].material = Asset(3, 0); }));
+    CHECK(changed(
+        [](BakeScene& value) noexcept { value.materialCombos[0].variantHash.bytes[9] = 1; }));
+    CHECK(changed([](BakeScene& value) noexcept {
+        value.materialCombos[0].space = BakeMaterialSpace::Instance;
+    }));
     CHECK(changed([](BakeScene& value) noexcept { value.lights[1].intensity = 3.0f; }));
     CHECK(changed([](BakeScene& value) noexcept { value.sky.Value().intensity = 2.0f; }));
     CHECK(
@@ -509,6 +522,19 @@ TEST(BakeScene_InvalidChunkContentIsCorruptData) {
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0, Span<const uint8>(lightsOld)) ==
           ErrorCode::CorruptData);
 
+    // MaterialCombos는 schema 2다(IG4a1 — variantHash·space). 옛 판 1은 읽지 않는다. 조합:
+    // schema 4 · 개수 8 · material 16 · variantHash 32 · space @60(첫 조합).
+    const uint32 combos = static_cast<uint32>(BakeSceneChunk::MaterialCombos) - 1;
+    REQUIRE(raw.Chunk(combos).Size() == 12 + 2 * (16 + ContentHash::Bytes + 1));
+    CHECK(raw.Chunk(combos)[0] == BakeSceneMaterialCombosSchemaVersion);
+    CHECK(ReadPatched(allocator, raw, BakeSceneChunk::MaterialCombos, 0,
+                      Span<const uint8>(lightsOld)) == ErrorCode::CorruptData);
+    CHECK(ReadPatched(allocator, raw, BakeSceneChunk::MaterialCombos, 60, Span<const uint8>(two)) ==
+          ErrorCode::CorruptData);
+    const uint8 instanceSpace[] = {1};
+    CHECK(ReadPatched(allocator, raw, BakeSceneChunk::MaterialCombos, 60,
+                      Span<const uint8>(instanceSpace)) == ErrorCode::None);
+
     // 빈 chunk(MaterialSurfaces)의 개수가 0이 아니면 schema 1 위반이다.
     const uint8 one[] = {1};
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::MaterialSurfaces, 4,
@@ -583,10 +609,12 @@ TEST(BakeScene_DiagnosticCodesMatchTable) {
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::LodLightmapUvMismatch) == 9);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::SettingOutOfRange) == 26);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::VolumeShapeMissing) == 28);
-    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MeshSourceUnavailable) ==
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MeshSourceUnavailable) == 32);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MaterialTranslationFailed) == 33);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MaterialTextureMissing) ==
           IgnisDiagnosticCodeMax);
-    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(32) &&
-          !IsKnownIgnisDiagnosticCode(33));
+    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(34) &&
+          !IsKnownIgnisDiagnosticCode(35));
 }
 
 } // namespace rocks::test::bake_scene_tests_file

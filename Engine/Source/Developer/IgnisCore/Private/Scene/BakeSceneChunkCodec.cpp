@@ -55,6 +55,13 @@ public:
         Record(writer_.WriteGuid(asset.value));
     }
 
+    // 32 byte 그대로다.
+    void Hash(const ContentHash& hash) noexcept {
+        for (const uint8 value : hash.bytes) {
+            U8(value);
+        }
+    }
+
     void Vector(const Vec2& value) noexcept {
         F32(value.x);
         F32(value.y);
@@ -220,6 +227,15 @@ public:
         return AssetId{Take(Move(guid))};
     }
 
+    ContentHash Hash() noexcept {
+        ContentHash hash;
+        for (uint8& value : hash.bytes) {
+            value = U8();
+        }
+
+        return hash;
+    }
+
     Vec2 Vector2() noexcept {
         const float x = F32();
         const float y = F32();
@@ -321,7 +337,7 @@ private:
 constexpr usize MeshMinBytes = 16 + 4 + 8 * 8;
 constexpr usize InstanceMinBytes = 16 + 4 * 4 + 12 * 4 + 4 * 4;
 constexpr usize AllocationMinBytes = 12;
-constexpr usize MaterialComboMinBytes = 16;
+constexpr usize MaterialComboMinBytes = 16 + ContentHash::Bytes + 1;
 constexpr usize LightMinBytes = 16 + 2;
 constexpr usize VolumeShapeMinBytes = 1 + 8 * 12;
 constexpr usize PortalMinBytes = 16 + 12 * 4;
@@ -493,12 +509,19 @@ void EncodeMaterialCombos(const BakeScene& scene, ChunkEncoder& encoder) noexcep
     encoder.Count(scene.materialCombos.Size());
     for (const BakeMaterialCombo& combo : scene.materialCombos) {
         encoder.Asset(combo.material);
+        encoder.Hash(combo.variantHash);
+        encoder.U8(static_cast<uint8>(combo.space));
     }
 }
 
 void DecodeMaterialCombos(ChunkDecoder& decoder, BakeScene& scene) noexcept {
-    decoder.Elements(scene.materialCombos, MaterialComboMinBytes,
-                     [&]() noexcept { return BakeMaterialCombo{decoder.Asset()}; });
+    decoder.Elements(scene.materialCombos, MaterialComboMinBytes, [&]() noexcept {
+        BakeMaterialCombo combo;
+        combo.material = decoder.Asset();
+        combo.variantHash = decoder.Hash();
+        combo.space = decoder.Enum(BakeMaterialSpace::Instance);
+        return combo;
+    });
 }
 
 void EncodeLights(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
@@ -705,10 +728,14 @@ void DecodePortals(ChunkDecoder& decoder, BakeScene& scene) noexcept {
     });
 }
 
-// chunk의 schema 판이다(Lights만 2 — IG3d4).
+// chunk의 schema 판이다(Lights 2 — IG3d4, MaterialCombos 2 — IG4a1).
 uint32 SchemaOf(BakeSceneChunk kind) noexcept {
-    return kind == BakeSceneChunk::Lights ? BakeSceneLightsSchemaVersion
-                                          : BakeSceneChunkSchemaVersion;
+    if (kind == BakeSceneChunk::Lights) {
+        return BakeSceneLightsSchemaVersion;
+    }
+
+    return kind == BakeSceneChunk::MaterialCombos ? BakeSceneMaterialCombosSchemaVersion
+                                                  : BakeSceneChunkSchemaVersion;
 }
 
 } // namespace
