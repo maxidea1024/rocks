@@ -10,11 +10,13 @@
 #include <UiWidget/Lists/TileViewWidget.generated.h>
 #include <UiWidget/Lists/TreeViewWidget.generated.h>
 #include <UiWidgetTestFixtures/ListEntryFixtureWidget.generated.h>
+#include <UiWidgetTestFixtures/ViewModelFixtureItem.generated.h>
 #include <UiWidgetTestFixtures/UiWidgetTestFixtures.module.generated.h>
 
 namespace rocks::ui {
 
 using ui_widget_fixture::ListEntryFixtureWidget;
+using ui_widget_fixture::ViewModelFixtureItem;
 
 namespace {
 
@@ -629,6 +631,141 @@ TEST(UiWidget_TreeEntryWidgetsChildrenAndExpansion) {
           treeOf()->EntryWidgetFromItem(children[1]).IsNull());
     CHECK(warnings.UiWarnings() == 1);
     treeOf()->ReleaseElements();
+    bench.app.SetRoot({});
+}
+
+// 트리 childrenField(53.7.4절 6항 e): delegate가 없으면 항목 클래스의 객체 배열 필드로 자식을
+// 읽는다. 필드가 없는 항목은 자식 없음과 Warning 한 번이다. 자식 배열 통지는 따르지 않고
+// RefreshItems·SetListItems 때 다시 읽는다. 객체 배열이 아닌 필드도 자식 없음과 Warning이다.
+// delegate를 함께 주면 delegate가 이기고 Warning은 트리마다 한 번이다.
+TEST(UiWidget_TreeEntryWidgetsChildrenField) {
+    constexpr uint32 FieldTreeChildren = 2;
+    EntryListBench bench;
+    REQUIRE(bench.Build(4219));
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    const ObjectHandle treeId = bench.MakeList<TreeViewWidget>(FixtureEntryClass());
+    REQUIRE(!treeId.IsNull());
+    // 참조 쓰기(SetListItems)는 목록이 쓰기 borrow 중이어야 한다 — 시험 내내 쥔다.
+    auto treeBorrow = bench.objects->ResolveForWrite<TreeViewWidget>(access, treeId);
+    REQUIRE(treeBorrow);
+    TreeViewWidget& tree = *treeBorrow.Value().Get().Value();
+    const auto newObject = [&](TypeId type) noexcept -> ObjectHandle {
+        auto made = bench.objects->NewObject<Object>(access, type);
+        if (!made) {
+            return {};
+        }
+
+        const ObjectHandle handle = made.Value().Handle();
+        return bench.roots.TryPushBack(Move(made.Value())) ? handle : ObjectHandle{};
+    };
+
+    // 뿌리 둘(항목 클래스)과 필드 없는 뿌리 하나(SpacerWidget), 첫 뿌리의 자식 둘이다.
+    const TypeId itemType = GeneratedType<ViewModelFixtureItem>::Id();
+    const ObjectHandle parent = newObject(itemType);
+    const ObjectHandle leaf = newObject(itemType);
+    const ObjectHandle plain = newObject(GeneratedType<SpacerWidget>::Id());
+    Array<ObjectHandle> children(bench.allocator);
+    for (uint32 i = 0; i < FieldTreeChildren; ++i) {
+        const ObjectHandle child = newObject(itemType);
+        REQUIRE(!child.IsNull());
+        REQUIRE(children.TryPushBack(child));
+    }
+
+    REQUIRE(!parent.IsNull() && !leaf.IsNull() && !plain.IsNull());
+    const auto assignChildren = [&](Span<const ObjectHandle> next) noexcept -> bool {
+        auto owner = bench.objects->ResolveForWrite<ViewModelFixtureItem>(access, parent);
+        return owner && bench.objects->AssignReferences(
+                            access, parent, owner.Value().Get().Value()->children, next);
+    };
+    REQUIRE(assignChildren(children.View()));
+    Guid childrenField{};
+    Guid ownedField{};
+    auto itemLease = bench.types.Acquire(itemType);
+    REQUIRE(itemLease);
+    for (const auto& field : itemLease.Value().Schema().fields) {
+        const StringView name(field.name.Data(), field.name.Size());
+        if (name == "children") {
+            childrenField = field.id;
+        } else if (name == "owned") {
+            ownedField = field.id;
+        }
+    }
+
+    REQUIRE(childrenField != Guid{} && ownedField != Guid{});
+    const ObjectHandle roots[] = {parent, leaf, plain};
+    REQUIRE(tree.SetListItems(*bench.objects, roots));
+    tree.SetChildrenField(childrenField);
+    CHECK(tree.ChildrenField() == childrenField);
+    REQUIRE(bench.Attach(treeId));
+    Array<ObjectHandle> shown(bench.allocator);
+    REQUIRE(tree.DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == 3);
+    // SpacerWidget에는 children 필드가 없다 — Warning 한 번, 자식 없음.
+    CHECK(warnings.UiWarnings() == 1);
+
+    // 펼치면 필드의 자식이 엔트리가 된다.
+    REQUIRE(tree.SetItemExpansion(parent, true));
+    REQUIRE(bench.Update());
+    shown.Clear();
+    REQUIRE(tree.DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == 3 + FieldTreeChildren);
+    for (const ObjectHandle child : children) {
+        const ObjectHandle entry = tree.EntryWidgetFromItem(child);
+        REQUIRE(!entry.IsNull());
+        CHECK(bench.Entry(entry)->item == child);
+    }
+
+    // 자식 배열을 줄이고 RefreshItems로 다시 묻는다.
+    const ObjectHandle fewer[] = {children[0]};
+    REQUIRE(assignChildren(fewer));
+    tree.RefreshItems();
+    REQUIRE(bench.Update());
+    shown.Clear();
+    REQUIRE(tree.DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == 3 + 1);
+    CHECK(tree.EntryWidgetFromItem(children[1]).IsNull());
+    CHECK(warnings.UiWarnings() == 1);
+
+    // SetListItems(같은 뿌리)도 다시 묻는다: 자식 둘이 돌아온다.
+    REQUIRE(assignChildren(children.View()));
+    REQUIRE(tree.SetListItems(*bench.objects, roots));
+    REQUIRE(bench.Update());
+    shown.Clear();
+    REQUIRE(tree.DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == 3 + FieldTreeChildren);
+    CHECK(warnings.UiWarnings() == 1);
+
+    // 객체 배열이 아닌 필드(owned)는 읽기 실패(TypeMismatch)라 자식 없음이다. 필드를 바꾸면
+    // Warning 표시가 다시 켜져 한 번 더 난다.
+    tree.SetChildrenField(ownedField);
+    REQUIRE(bench.Update());
+    shown.Clear();
+    REQUIRE(tree.DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == 3);
+    CHECK(warnings.UiWarnings() == 2);
+
+    // delegate를 함께 주면 delegate가 이긴다(자식 없음) — Warning은 트리마다 한 번이다.
+    tree.SetOnGetItemChildren(TreeViewWidget::GetItemChildren::CreateLambda(
+        [](ObjectRegistry&, ObjectHandle, Array<ObjectHandle>&) noexcept {
+            return Result<void>::Success();
+        }));
+    REQUIRE(bench.Update());
+    shown.Clear();
+    REQUIRE(tree.DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == 3);
+    CHECK(warnings.UiWarnings() == 3);
+    tree.RefreshItems();
+    REQUIRE(bench.Update());
+    CHECK(warnings.UiWarnings() == 3);
+
+    // 빈 Guid는 필드를 끈다(delegate만 남아 Warning이 더 나지 않는다).
+    tree.SetChildrenField(Guid{});
+    REQUIRE(bench.Update());
+    CHECK(warnings.UiWarnings() == 3);
+    tree.ReleaseElements();
     bench.app.SetRoot({});
 }
 

@@ -2028,6 +2028,17 @@ void BytecodeEncoder::EncodeCall(const IrInstruction& i) noexcept {
         op = Opcode::CallW;
     }
 
+    // 떼어 낸 실행 요청(ScriptRuntime 50장 dl-D5): 같은 창 규칙의 CALLD(결과 없음). 대상은 검사기가
+    // 이 클래스의 비가상 메서드로 좁혔다 — 다른 호출 모양이면 동기 호출로 내지 않고 내부 오류다.
+    if (i.sub == IrCallDetached) {
+        if (op != Opcode::Call || language) {
+            Fail(ErrorCode::InvalidArgument);
+            return;
+        }
+
+        op = Opcode::CallD;
+    }
+
     if (language) {
         op = Opcode::CallL;
         // 언어 함수: 피연산자(수신자 먼저)와 결과의 서술자를 리터럴 인자 자리에 싣는다(SparksVm

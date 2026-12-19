@@ -144,6 +144,7 @@ bytecode 형식(opcode 번호·명령 모양·함수 표·상수 표)은 새 모
 | 대기 | `AWAIT` A B + EXTRA(결과 bank << 8·slot 수, bit 16 = 대기가 요청을 쥔다) | 대기 handle B(표지 없으면 로드 요청 — SparksRuntime 2.6절)로 정지, 재개하면 결과를 A에. 블록 끝 명령이며 재개는 다음 명령 |
 | | `WAITEV` A B + EXTRA(이벤트 참조) | 발행자 B의 이벤트 대기 handle을 A에(`await X.E`는 `WAITEV` + `AWAIT`, SparksRuntime 2.5절 — 이전 `AWAITEV` 대체) |
 | | `CALLW` Bx | `CALL`과 같되 하위 실행 경계: 반환·정지하면 하위 대기 handle을 Ref 창 0번에(void async 함수의 `All`·`Race` 인자 — SparksRuntime 2.5절) |
+| | `CALLD` Bx | `CALL`과 같은 창·참조 규칙의 떼어 낸 실행 요청: 창의 인자(this는 Ref 0번)를 session 큐에 복사하고 결과 없이 다음 명령으로 간다. 대상은 결과 없고 this가 있는 함수다(형식 24 — ScriptRuntime 50장 dl-D5) |
 | Result | `TRY.S` A B C(slot 수) `TRY.B` A B C(값 bank << 5 \| slot 수) + EXTRA(부호 있는 24비트 거리) | 성공이면 값을 A에 두고 다음 명령, 오류면 EXTRA 거리(EXTRA 다음 단어 기준)의 실패 블록으로 |
 | | `RETERR.S` A B(slot 수) `RETERR.B` A | Result의 오류를 이 함수의 Result로 반환(함수 표의 반환 모양 — Result 함수에만) |
 | | `ENDEXEC.S` A B(slot 수) `ENDEXEC.B` A | Result가 아닌 함수·handler의 `try` 실패: 현재 실행을 끝내고 오류를 기록(끝 명령) |

@@ -366,6 +366,11 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
 
         reference.object = object.Value();
         return Result<void>::Success();
+    case MaterialAssetReferenceRole::SparseVolumeTexture:
+        // TODO(MPQ-SparseVolumeTexture): 에셋 클래스가 생기면(MS12a2 — 6.14절 1항) 클래스를
+        // 검사하고 referencedSparseVolumeTextures 표에 넣는다. 그때까지 노드는
+        // PrerequisiteMissing이다.
+        return Result<void>::Success();
     }
 
     return Result<void>::Success();
