@@ -620,6 +620,10 @@ void InspectorSource::WarnReadFailure(const InspectorNode& node, ErrorCode error
                  rows, node.persistId.View(), ErrorCodeName(error));
 }
 
+bool InspectorSource::CanEdit() const noexcept {
+    return commands_ != nullptr && (document_ == nullptr || !document_->IsReadOnly());
+}
+
 bool InspectorSource::HasBaseType() const noexcept {
     return base_.IsValid();
 }
@@ -702,8 +706,8 @@ void InspectorSource::ReadOne(InspectorNode& node) noexcept {
 
 bool InspectorSource::CanWrite(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
-    return node != nullptr && IsValueNode(*node) && commands_ != nullptr &&
-           !IsReadOnlyNode(*node) && !node->unreadable;
+    return node != nullptr && IsValueNode(*node) && CanEdit() && !IsReadOnlyNode(*node) &&
+           !node->unreadable;
 }
 
 Result<InspectorNode*> InspectorSource::WritableNode(uint64 key) noexcept {
@@ -716,7 +720,7 @@ Result<InspectorNode*> InspectorSource::WritableNode(uint64 key) noexcept {
         return Result<InspectorNode*>::Failure(ErrorCode::Unsupported);
     }
 
-    if (commands_ == nullptr || IsReadOnlyNode(*node) || node->unreadable) {
+    if (!CanEdit() || IsReadOnlyNode(*node) || node->unreadable) {
         return Result<InspectorNode*>::Failure(ErrorCode::PermissionDenied);
     }
 
@@ -1033,7 +1037,7 @@ Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
         return Result<CommandResult>::Failure(ErrorCode::Unsupported);
     }
 
-    if (commands_ == nullptr || IsReadOnlyNode(*parent)) {
+    if (!CanEdit() || IsReadOnlyNode(*parent)) {
         return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
     }
 
@@ -1313,7 +1317,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
 
     // 읽지 못한 대상이 있는 행과 편집 명령이 없는 원본의 행은 읽기 전용이다(29.4절 3). Set 원소
     // 값 칸은 키 글자뿐이라(키 바꾸기는 29.7절 후속) 원소 메뉴(Delete)만 이 상태를 따른다.
-    out.readOnly = IsReadOnlyNode(*node) || node->unreadable || commands_ == nullptr;
+    out.readOnly = IsReadOnlyNode(*node) || node->unreadable || !CanEdit();
     out.valueWidth =
         ValueWidthOf(*node, editors_ != nullptr && editors_->Find(node->value) != nullptr);
     DescribeCustom(*node, out);
@@ -1393,6 +1397,17 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
                      "The Inspector cannot show {Field} as a scale row ({Error}); the row uses "
                      "its value editor without the ratio lock",
                      node->persistId.View(), ErrorCodeName(cell.Error()));
+    }
+
+    // 후보 함수가 있는 String·Name 행은 후보 콤보다(Localization 8.4절 LZ5e3 — 읽기 전용 행은
+    // 꺼진 콤보, 다른 콤보 칸과 같다).
+    if (HasValueOptions(*node)) {
+        auto cell = MakeOptionsValue(args);
+        if (!cell) {
+            return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
+        }
+
+        return KeepCell(item.key, Move(cell.Value()));
     }
 
     if (factory == nullptr) {

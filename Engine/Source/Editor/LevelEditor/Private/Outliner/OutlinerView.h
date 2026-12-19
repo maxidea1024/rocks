@@ -41,6 +41,7 @@ class EditDocument;
 class EditorAssetSession;
 class EditorCommands;
 class EditorLevelSession;
+class LevelViewportTracker;
 class MenuRegistry;
 class OutlinerDragOperation;
 class OutlinerRow;
@@ -138,6 +139,12 @@ public:
     // 그 동작이 Warning 뒤 아무것도 하지 않는다(셸 밖 시험).
     void SetExtensions(ShellExtensions* extensions) noexcept {
         extensions_ = extensions;
+    }
+
+    // 레벨 viewport들이다(Actor 줄 더블클릭이 모두 선택에 맞춘다 — 37.15절 3, LevelEditor 모듈
+    // 수명). null이면 더블클릭이 카메라를 움직이지 않는다(셸 밖 시험 — viewport가 없는 것과 같다).
+    void SetViewports(LevelViewportTracker* viewports) noexcept {
+        viewports_ = viewports;
     }
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
@@ -386,6 +393,7 @@ private:
     MenuRegistry* menus_ = nullptr;
     EditorCommands* shellCommands_ = nullptr;
     ShellExtensions* extensions_ = nullptr;
+    LevelViewportTracker* viewports_ = nullptr;
     // TypeId별 클래스 아이콘 이름이다(PlacementCatalog 표의 정적 글 — ClassIcon).
     HashMap<TypeId, StringView> classIcons_;
     // 클래스 아이콘을 찾지 못한 Warning을 남겼다(행마다 되풀이하지 않는다).

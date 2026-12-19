@@ -141,6 +141,20 @@ public:
     // 성공까지 유효하다.
     StringView Culture() const noexcept;
 
+    // 번역이 있는 언어 목록이다(Docs/Design/Localization 8.4절 LZ5e1 — UE
+    // FTextLocalizationManager::GetLocalizedCultureNames). 개발 방식은 루트들의 언어 폴더, 쿠킹
+    // 방식은 `<cookedFolder>/<태그>.textcat` 파일의 언어다. 원문 언어(en — 변형 아님)는 넣지 않고,
+    // 바이트 순으로 정렬하며 여러 루트의 같은 언어는 한 번이다. out을 먼저 비운다. 태그가 아닌
+    // 폴더·파일은 SetCulture처럼 Warning 뒤 뺀다. 게임 스레드에서 부른다(SetCulture와 같다).
+    //
+    // 사용 예(미리보기 언어 후보):
+    //   Array<CultureTag> cultures(allocator);
+    //   if (auto listed = preview.LocalizedCultures(cultures); !listed) { ... }
+    //
+    // 오류(실패하면 out은 비어 있다): 대소문자만 다른 폴더 InvalidArgument, 루트 하나 바로 아래
+    // 폴더나 쿠킹 catalog 파일이 상한을 넘음 CapacityExceeded, IO 오류, 할당 실패.
+    Result<void> LocalizedCultures(Array<CultureTag>& out) const noexcept;
+
     // 지금 게시한 문맥이다(늘 유효하다). 어느 스레드에서 불러도 된다. 받은 문맥은 서비스와 다음
     // 게시보다 오래 살아도 유효하다.
     TextContextSnapshot Acquire() const noexcept override;

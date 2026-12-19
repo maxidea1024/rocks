@@ -106,6 +106,11 @@ public:
         return document_;
     }
 
+    // 값을 바꿀 수 있는지다: 편집 명령 목록이 있고 대상 문서가 읽기 전용이 아니다(쓸 수 없는
+    // 콘텐츠의 에셋 창 — Docs/Design/RocksStrata 29장 29.4절 4, MaterialEditor 5.7절 ME1b4 세부 4).
+    // 거짓이면 모든 행이 읽기 전용이다. 문서 읽기 전용은 부를 때마다 본다.
+    bool CanEdit() const noexcept;
+
     // 기준 타입이다(대상이 없으면 빈 lease — HasBaseType 거짓).
     bool HasBaseType() const noexcept;
     TypeId BaseType() const noexcept;
@@ -138,6 +143,9 @@ public:
     Result<CommandResult> SetInstancedType(uint64 key, TypeId type) noexcept;
     Result<void> StructChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
     Result<void> ClassChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
+    Result<void> ValueOptions(uint64 key, Array<String>& out) const noexcept;
+    // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있음 — LZ5e3).
+    static bool HasValueOptions(const InspectorNode& node) noexcept;
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;

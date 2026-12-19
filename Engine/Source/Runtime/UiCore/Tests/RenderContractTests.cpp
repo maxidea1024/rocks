@@ -542,6 +542,38 @@ TEST(UiCore_NullRendererTracksInitialUploads) {
     CHECK(!renderer.IsDeviceLost());
 }
 
+// 텍스처 내용 revision 계약이다(41.18절 1항): 화소 갱신·렌더 타깃 크기 변경·알림이 그 텍스처에
+// 렌더러 전체 revision을 새로 매기고, 모르는 id 알림은 무시하며, 해제한 id는 0이다.
+TEST(UiCore_NullRendererCountsTextureContentRevisions) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    const uint8 pixels[2 * 2 * 4]{};
+    auto image =
+        renderer.CreateTexture({.width = 2, .height = 2, .usage = UiTextureUsage::Dynamic}, pixels);
+    auto target = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+    REQUIRE(image && target);
+    // 만들기만 한 텍스처는 내용 바뀜이 없다.
+    CHECK(renderer.TextureContentRevision() == 0);
+    CHECK(renderer.TextureContentRevision(image.Value()) == 0);
+    REQUIRE(renderer.UpdateTexture(image.Value(), pixels));
+    CHECK(renderer.TextureContentRevision() == 1);
+    CHECK(renderer.TextureContentRevision(image.Value()) == 1);
+    CHECK(renderer.TextureContentRevision(target.Value()) == 0);
+    REQUIRE(renderer.ResizeRenderTarget(target.Value(), 8, 8));
+    CHECK(renderer.TextureContentRevision(target.Value()) == 2);
+    renderer.NoteTextureContentChanged(image.Value());
+    CHECK(renderer.TextureContentRevision(image.Value()) == 3);
+    CHECK(renderer.TextureContentRevision() == 3);
+    // 모르는 id 알림은 revision을 올리지 않는다.
+    renderer.NoteTextureContentChanged(UiTextureId{});
+    CHECK(renderer.TextureContentRevision() == 3);
+    renderer.ReleaseTexture(image.Value());
+    CHECK(renderer.TextureContentRevision(image.Value()) == 0);
+    renderer.NoteTextureContentChanged(image.Value());
+    CHECK(renderer.TextureContentRevision() == 3);
+    renderer.ReleaseTexture(target.Value());
+}
+
 // 흐림 pass 계약이다(45.6절 5항): 원본은 이 묶음에 앞서 쌓인 같은 크기 Retained pass 타깃이고,
 // 빈 id·같은 id·크기 0·음수·NaN sigma는 InvalidArgument다. Null 렌더러는 흐림 pass를 센다.
 TEST(UiCore_DrawBufferValidatesBlurPasses) {

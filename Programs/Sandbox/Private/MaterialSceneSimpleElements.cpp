@@ -415,12 +415,21 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
             for (const double t : SampleParameters) {
                 const rocks::Vec3d point = line.start + (line.end - line.start) * t;
                 const rocks::IntVec2 pixel = PixelOf(view, point);
-                const bool hidden = !foreground && OccludedByCube(view.cameraLocation, point);
+                // UE와 같다(렌더러 개정 485): 가려진 World는 두 수집 모두 버리고, 장면 뒤
+                // Foreground는 편집 수집만 어둡게 dither하고 디버그 수집은 그대로 그린다.
+                const bool behind = OccludedByCube(view.cameraLocation, point);
+                const bool hidden = !foreground && behind;
+                const bool dimmed = foreground && behind && editor;
                 const bool drawn = DisplayNeighborhoodHas(display, composite.size, pixel, color,
                                                           DisplayExactTolerance);
                 bool ok = false;
                 if (gameView) {
                     ok = !drawn;
+                } else if (dimmed) {
+                    const bool dark = DisplayNeighborhoodHas(
+                        display, composite.size, pixel, DarkOf(line.color), DisplayDarkTolerance);
+                    ok = dark && !drawn;
+                    dithered += ok ? 1u : 0u;
                 } else if (!hidden) {
                     ok = drawn;
                     exact += drawn ? 1u : 0u;
@@ -429,11 +438,6 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
                                                           DisplayExactTolerance)
                                       ? 1u
                                       : 0u;
-                } else if (editor) {
-                    const bool dark = DisplayNeighborhoodHas(
-                        display, composite.size, pixel, DarkOf(line.color), DisplayDarkTolerance);
-                    ok = dark && !drawn;
-                    dithered += ok ? 1u : 0u;
                 } else {
                     ok = !drawn;
                 }
@@ -502,7 +506,7 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
         }
 
         if (editor) {
-            check(dithered >= 3, "scene X editor composite dithers occluded lines");
+            check(dithered >= 3, "scene X editor composite dithers occluded foreground lines");
         }
     }
 }

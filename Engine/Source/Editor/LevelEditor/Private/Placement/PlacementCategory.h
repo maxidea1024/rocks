@@ -11,7 +11,7 @@ enum class PlacementCategory : uint8 {
     Recent,
     Basic,
     Lights,
-    // 기본 도형(지금은 비어 있다 — 하위 메뉴가 없다).
+    // 기본 도형 다섯(StaticMeshActor + `/Engine/BasicShapes` 메시 — 36.3절 24).
     Shapes,
     VisualEffects,
     // `Volume` 파생.

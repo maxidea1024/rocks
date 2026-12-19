@@ -20,8 +20,8 @@
 //
 // 호스트가 World Subsystem 목록에 넣는다:
 //   config.worldSubsystems.TryPushBack(ComponentAssetLoader::Type());
-// 엔진 목록에 EngineAssetsSubsystemType()이 있으면 그 AssetManager에 묶인다. 없으면 BindManager로
-// 묶는다(도구·시험).
+// 엔진 목록에 EngineAssetsSubsystemType()이 있으면 그 AssetManager에 묶인다. 없으면 바깥 계약 키
+// AssetManager(에디터 셸)나 BindManager(도구·시험)로 묶는다.
 //
 // 사용 예(컴포넌트 등록):
 //   if (auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>()) {
@@ -103,7 +103,9 @@ public:
     // World Subsystem 목록에 넣을 생성 정보다(이름 "ComponentAssetLoader", 모든 World 종류).
     static WorldSubsystemType Type() noexcept;
 
-    // 엔진 Subsystem EngineAssetsSubsystem이 있으면 그 AssetManager에 묶는다. 없어도 성공이다.
+    // 엔진 Subsystem EngineAssetsSubsystem이 있으면 그 AssetManager에 묶는다. 없으면 World 바깥
+    // 조회 창의 계약 키 SubsystemKeyOf<AssetManager>()(값은 AssetManager* — 에디터 셸이 viewport
+    // AssetManager를 넣는다)에 묶는다. 둘 다 없어도 성공이다(묶이지 않음).
     Result<void> Initialize(World& world) noexcept override;
     // 남은 항목을 모두 놓고 통지 창을 닫는다(뒤에 온 callback은 lease를 놓기만 한다 — 33.3절 5).
     void Deinitialize(World& world) noexcept override;

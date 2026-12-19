@@ -1,4 +1,4 @@
-#include "ShellMenuToolBar.h"
+#include <EditorFramework/Menus/ShellMenuToolBar.h>
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -74,6 +74,10 @@ Result<void> ShellMenuToolBar::Build(ui::Application& app, StringView menuName,
 }
 
 void ShellMenuToolBar::OnMenusChanged(MenuRegistry&, uint64) noexcept {
+    RequestRebuild();
+}
+
+void ShellMenuToolBar::RequestRebuild() noexcept {
     if (!host_ || rebuild_) {
         return;
     }

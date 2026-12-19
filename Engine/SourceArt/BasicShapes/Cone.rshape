@@ -1,0 +1,7 @@
+// Engine basic shape /Engine/BasicShapes/Cone (Docs/Design/RocksStrata 36.3 item 24 STD227): geometry built
+// by the basic_shape importer, one material slot left empty (engine default surface).
+{
+  format: "rocks.basic-shape",
+  formatVersion: 1,
+  shape: "Cone",
+}

@@ -55,6 +55,15 @@
     "AssetEditor.Menu.Window": {
       "source": "Window"
     },
+    "AssetEditor.ReadOnly": {
+      "source": "Read Only"
+    },
+    "AssetEditor.ReadOnlyContentTip": {
+      "source": "This asset is in a folder that does not allow edits. Copy it into /Game to change it."
+    },
+    "AssetEditor.ReadOnlyPackageTip": {
+      "source": "This asset was opened read-only and cannot be saved."
+    },
     "AssetEditor.ToolBar.Browse": {
       "source": "Browse"
     },
@@ -594,12 +603,6 @@
     },
     "Shell.Panel.ToolParts.PageFailed": {
       "source": "The page could not be built."
-    },
-    "Shell.Panel.Viewport.Hint": {
-      "source": "The level viewport will appear here."
-    },
-    "Shell.Panel.Viewport.Name": {
-      "source": "Viewport 1"
     },
     "Shell.Progress.Dismiss": {
       "source": "Dismiss"

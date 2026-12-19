@@ -74,7 +74,8 @@ struct EditorLevelSessionConfig {
     TypeRegistry* types = nullptr;
     // 편집 World 문맥이다(살아 있는 다른 World와 겹치지 않는다).
     ContextId worldContext = EditorLevelWorldContext;
-    // 편집 World의 시간 단계다(기본값 — 편집 World는 viewport가 Tick한다, ST9b).
+    // 편집 World의 시간 단계다(기본값 — 편집 World 시계는 흐르지 않는다, viewport 전용 Tick은 뒤 —
+    // Docs/Design/RocksStrata 37.7절 2).
     TimeStepPolicy timeStep{};
     // 선택 — 편집 World 객체 Registry의 이름 pool이다(에셋 세션과 같은 pool — 셸은 타입 세션
     // pool, Docs/Design/RocksStrata 40.5절 3). 없으면 pool 없는 Registry라 이름으로 찾는
@@ -202,6 +203,17 @@ public:
         return generation_;
     }
 
+    // 편집 World의 프레임 끝 갱신이다(Docs/Design/RocksStrata 37.14절 4b STD232 — 미룬 편집 효과·
+    // 시스템 상태 다시 보내기, World::UpdateEditorFrame). 셸이 장면을 그리기 직전 프레임마다
+    // 부른다. 열린 레벨이 없으면 아무것도 하지 않는다. 실패는 같은 오류가 이어지면 처음 한 번만
+    // Error로 남긴다(다음 프레임이 다시 해 본다).
+    void UpdateWorldFrame() noexcept;
+
+    // UpdateWorldFrame이 할 일이 남았는지다(셸 유휴 대기 판정 — 열린 레벨이 없으면 거짓).
+    bool HasPendingWorldFrame() const noexcept {
+        return world_ && world_->HasPendingFrameUpdates();
+    }
+
     // 자동 저장 서비스를 건다(null이면 뗀다 — Docs/Design/RocksStrata 32장 개정 2). 열린 레벨
     // 문서가 있으면 그 참여자(WorldDocument::Autosave)를 바로 옮겨 걸고, 그 뒤로는 문서를
     // 시작·등록한 뒤 걸고 문서를 부수기 전에 뗀다. 레벨 저장 성공 뒤와 패키지를 닫은 뒤(Close·
@@ -268,6 +280,8 @@ private:
     bool catalogMissingReported_ = false;
     // 끝 hook을 부르는 중인지다(CheckNotInWorldEndHook).
     bool inWorldEndHook_ = false;
+    // 마지막 프레임 끝 갱신의 오류다(같은 오류가 이어지면 Error를 다시 남기지 않는다).
+    ErrorCode lastWorldFrameError_ = ErrorCode::None;
 };
 
 } // namespace rocks::editor

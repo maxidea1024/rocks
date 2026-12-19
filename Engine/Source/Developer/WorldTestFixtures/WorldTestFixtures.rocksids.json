@@ -913,6 +913,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorOptionsProbeComponent::channel",
+      "id": "5c31d5133f2f44e4ae89b3055ca16615",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorOptionsProbeComponent::extended",
+      "id": "7000d0f26d614b9592be70f8cec23abc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorOptionsProbeComponent::plain",
+      "id": "e84119fc11dd401eaae9559868bc4edc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorOptionsProbeComponent::quality",
+      "id": "8a02f1a8e91a40a7854e2db567dcf8a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorOptionsProbeComponent::shownOnly",
+      "id": "903270b84f1a471790c3f265f8405690",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorOptionsProbeComponent::tags",
+      "id": "31ffd533810845d9bd3f2e3da8c7e4e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorProbeChildComponent::extra",
       "id": "f21c4305c7754671946eb0553d8b7ff4",
       "aliases": [],
@@ -1972,6 +2014,20 @@
     },
     {
       "kind": "function",
+      "name": "rocks::world_fixture::InspectorOptionsProbeComponent::ChannelOptions",
+      "id": "6ef811a9ecb14d10b619ffe3c8591e80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::InspectorOptionsProbeComponent::QualityOptions",
+      "id": "1be247920fa94350930cdaa9cdfaa07f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::world_fixture::PrefabEventComponent::Add",
       "id": "48c27324244a4a65a6fb8aa70099f95d",
       "aliases": [],
@@ -2485,6 +2541,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::InspectorMathProbeComponent",
       "id": "6243d6e8fb554da18fde425b532350bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorOptionsProbeComponent",
+      "id": "e5f299b1f6ca41bcbad7cb568db0ee6b",
       "aliases": [],
       "retired": false
     },

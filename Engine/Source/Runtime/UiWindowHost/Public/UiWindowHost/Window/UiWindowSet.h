@@ -102,6 +102,18 @@ public:
     //       [&progress]() noexcept { progress.SyncWindow(); }));
     void SetFrameUpdate(Delegate<void()>&& update) noexcept;
 
+    // 그리기 앞 갱신이다(Docs/Design/UiToolkit 33.22절): 창마다 갱신(입력·배치·그리기 목록)이 끝난
+    // 뒤, 그 프레임 제출 바로 앞에서 한 번 부른다. Step과 바로 그리기(live resize·OS 파일 끌기)에서
+    // 둘 다 부르고, 모달 프레임(PumpModalFrame)과 창 캡처(CaptureWindow)에서는 부르지 않는다.
+    // 그린 창이 없어도 부른다. 이번 프레임 배치 크기로 장면을 렌더 lane에 먼저 내는 일(Strata 레벨
+    // viewport)에 쓴다. 안에서 창을 더하거나 빼지 않는다(그 일은 SetFrameUpdate). 안에서 바꾼 요소
+    // 상태는 다음 프레임에 그려진다. 잡은 대상은 집합보다 오래 산다. 비우면 부르지 않는다.
+    //
+    // 사용 예:
+    //   windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda(
+    //       [&scenes]() noexcept { scenes.Frame(); }));
+    void SetPreDrawUpdate(Delegate<void()>&& update) noexcept;
+
     // 모달 프레임 갱신이다(33.17절): PumpModalFrame 맨 앞에서만 부른다 — 막는 작업 중 진행 창 같은
     // 창을 여닫는 일만 둔다. 프레임 갱신(SetFrameUpdate)은 모달 프레임에서 부르지 않는다(막는 작업
     // 안에서 Tick·자동 저장 같은 프레임 일이 재진입하지 않게). 비우면 부르지 않는다.
@@ -400,6 +412,13 @@ private:
     // 펌프 없이 크기 반영·배치·표면 기록을 하고, 다시 그려야 하면 창 대상을 buffer에 쌓는다(true).
     // 크기 조절 콜백(UiToolkit 9.1절 UW7a)도 쓴다.
     Result<bool> Render(UiWindow& window, bool refreshCursor, UiDrawBuffer& buffer) noexcept;
+    // DrawFrame이 그리기 자원(글리프·SVG atlas)을 올리기 전 전체 내용 revision이 beforeUpload였다.
+    // 그 값 이상을 본 창의 본 값을 올린 뒤 값으로 넘긴다(41.18절 2 개정 36 — UI 안 올리기는 UI 밖
+    // 변경이 아니다).
+    void AdvanceTextureContentSeen(uint64 beforeUpload) noexcept;
+    // 창이 본 뒤 UI 밖에서 내용이 바뀐 텍스처를 이 창의 그리기 묶음이 그리는지다(Docs/Design/
+    // UiToolkit 41.18절). 그리지 않으면 본 값을 지금 값으로 올린다(그리면 제출 뒤 Render가 올린다).
+    bool DrawsChangedTexture(UiWindow& window) noexcept;
     // 글꼴 언어를 공급자 문맥 언어로 맞춘다(Docs/Design/Localization 9.3절 LZ3f1). 글꼴이나
     // 공급자가 없으면 아무것도 하지 않는다. 실패는 Error 로그(문맥 revision마다 한 번)이고 이전
     // 언어를 쓴다.
@@ -499,6 +518,8 @@ private:
     Delegate<text::FontRasterPolicy()> fontRasterPolicy_;
     // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).
     Delegate<void()> frameUpdate_;
+    // 제출 바로 앞 갱신이다(SetPreDrawUpdate — 모달 프레임·창 캡처에서는 부르지 않는다).
+    Delegate<void()> preDrawUpdate_;
     // 모달 프레임 맨 앞 창 여닫기다(SetModalFrameUpdate).
     Delegate<void()> modalFrameUpdate_;
     // 주 창 닫기 guard다(SetCloseGuard — 비면 묻지 않는다).

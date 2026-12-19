@@ -1,12 +1,14 @@
 #pragma once
 
 #include <UiWidget/Core/UserWidget.h>
+#include <UiWidget/Core/WidgetAsset.h>
 #include <UiWidget/Lists/ListViewBaseWidget.h>
 #include <UiWidget/Lists/WidgetListRowHeightMode.h>
 #include <Core/Containers/HashMap.h>
 #include <Object/ClassRef.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
 
 namespace rocks::ui {
 
@@ -76,7 +78,7 @@ public:
     // UserWidget 엔트리를 행으로 쓴다(스크롤하면 다른 항목에 다시 쓴다). 엔트리가
     // IUserListEntry를 구현했으면 선택·펼침·반납을, IUserObjectListEntry까지 구현했으면 항목도
     // 알린다. 빈 ClassRef는 엔트리 클래스를 끈다. 화면에 붙은 뒤에는 Busy, UseObjectItems를 이미
-    // 불렀으면 InvalidArgument다.
+    // 불렀거나 엔트리 template·엔트리 에셋이 있으면 InvalidArgument다.
     //
     // 사용 예:
     //   (void)list->SetEntryWidgetClass(
@@ -85,8 +87,21 @@ public:
     Result<void> SetEntryWidgetClass(ClassRef<UserWidget> type) noexcept;
     ClassRef<UserWidget> EntryWidgetClass() const noexcept;
     // 에셋에서 Compile한 엔트리 template이다(엔트리 클래스 대신 — 53.7.3절). 클래스와 함께 주면
-    // InvalidArgument, 붙은 뒤에는 Busy다. null은 template을 끈다.
+    // InvalidArgument, 붙은 뒤에는 Busy다. null은 template을 끈다. 에셋 트리의 목록은
+    // WidgetTemplate::Instantiate가 엔트리 에셋의 template을 여기로 준다.
     Result<void> SetEntryTemplate(SharedPtr<const WidgetTemplate> entry) noexcept;
+    // 엔트리 위젯 에셋이다(UE 위젯 블루프린트 엔트리 클래스 — 53.7.3절 1항). 에셋 트리에 두면
+    // WidgetTemplateLibrary가 그 에셋을 Compile해 인스턴스의 목록에 엔트리 template으로 싣는다.
+    // 코드로 만든 목록에는 실리지 않는다(SetEntryTemplate을 쓴다 — 에셋만 있고 template이 없으면
+    // 붙을 때 Warning이다). 빈 ID는 끈다. 붙은 뒤 Busy, 엔트리 클래스가 있으면 InvalidArgument,
+    // 할당 실패 OutOfMemory다.
+    //
+    // 사용 예(에디터 트리):
+    //   (void)list->SetEntryWidgetAsset(inventoryEntryAsset);
+    Result<void> SetEntryWidgetAsset(AssetId asset) noexcept;
+    AssetId EntryWidgetAsset() const noexcept;
+    // 엔트리 에셋 참조 그대로다(Compile이 대표 객체 경로까지 본다).
+    const SoftObjectRef<WidgetAsset>& EntryWidgetAssetRef() const noexcept;
     // 엔트리가 항목을 받아 붙었다·떨어졌다(UE OnEntryWidgetGenerated·OnEntryWidgetReleased —
     // 인자는 엔트리 Widget — UE UUserWidget&). 붙을 때마다 생성, 떨어질 때마다 해제가 짝이다.
     // 생성은 항목 통지 (OnListItemObjectSet) 뒤, 선택 통지 앞이다.
@@ -135,6 +150,10 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "entryWidgetClass", Edit, Category = "List Entries",
                    DisplayName = "Entry Widget Class")
     ClassRef<UserWidget> entryWidgetClass_;
+    ROCKS_PROPERTY(ReadOnly, Name = "entryWidgetAsset", Edit, Category = "List Entries",
+                   DisplayName = "Entry Widget Asset",
+                   Help = "Widget asset used for each entry; its controller is the entry class.")
+    SoftObjectRef<WidgetAsset> entryWidgetAsset_;
     // 엔트리 객체를 쥔다(GC root가 아니다 — 엔트리 → 항목 → 화면 순환도 거둔다, 53.7.1절 4항).
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "entryWidgets")
     ObjectRefArray<UserWidget> entryWidgets_;
@@ -148,6 +167,8 @@ private:
     // 항목 → 번호 색인이다(항목 배열을 바꾸는 쪽이 무효로 하고 찾기가 다시 만든다).
     ROCKS_NATIVE() mutable HashMap<ObjectHandle, uint32> itemIndex_;
     ROCKS_NATIVE() mutable bool itemIndexValid_ = false;
+    // "엔트리 template 없음" 경고를 이 목록에서 이미 냈는지다(한 번만 낸다).
+    ROCKS_NATIVE() bool missingTemplateWarned_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "rowHeight", Edit, Category = "List Entries",
                    DisplayName = "Entry Height", Min = 0, ExclusiveMin)
     float rowHeight_ = 24;

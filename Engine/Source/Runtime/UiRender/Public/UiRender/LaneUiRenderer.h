@@ -89,6 +89,9 @@ public:
     void ReleaseMaterial(UiMaterialId material) noexcept override;
     Result<void> SetDefaultMaterial(UiMaterialId material) noexcept override;
     bool HasPendingMaterialUpdates() const noexcept override;
+    void NoteTextureContentChanged(UiTextureId texture) noexcept override;
+    uint64 TextureContentRevision() const noexcept override;
+    uint64 TextureContentRevision(UiTextureId texture) const noexcept override;
     WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept override;
 
     // 보류한 머티리얼 갱신을 id마다 렌더 lane 작업 하나로 보낸다(41.12절 4항). 텍스처 칸은 이때
@@ -144,6 +147,8 @@ private:
         render::RenderHandle handle{};
         UiTextureDesc desc{};
         SharedPtr<detail::UiUploadFence> initialUpload;
+        // 내용이 마지막으로 바뀐 때의 전체 내용 revision이다(41.18절 — 0은 만든 뒤 바뀐 적 없음).
+        uint64 contentRevision = 0;
     };
 
     struct WindowEntry {
@@ -213,6 +218,8 @@ private:
     Array<uint64> captures_;
     uint64 nextCapture_ = 0;
     uint64 framesSubmitted_ = 0;
+    // 텍스처 내용 바뀜 수다(41.18절 — 창이 마지막으로 본 값과 비교한다).
+    uint64 textureContentRevision_ = 0;
     // 마지막 DrawWindows의 slot 대기(ms)다(대상이 없어 그리지 않았으면 0).
     double lastDrawWaitMilliseconds_ = 0;
     uint64 lastFrameNumber_ = 0;

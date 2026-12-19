@@ -25,10 +25,26 @@ struct ClipPoint {
     double w = 0.0;
 };
 
-ClipPoint Project(const RenderView& view, const Vec3d& world) noexcept {
-    const Vec3d relative = world - view.cameraLocation;
-    const Vec4d clip =
-        view.translatedWorldToClip.TransformVector4(Vec4d(relative.x, relative.y, relative.z, 1.0));
+// 정점을 만드는 view 행렬(Jittered·NoJitter 중 하나)과 카메라 위치다.
+struct SimpleClipProjector {
+    const Mat4d& translatedWorldToClip;
+    const Mat4d& clipToTranslatedWorld;
+    Vec3d cameraLocation;
+};
+
+SimpleClipProjector ProjectorOf(const RenderView& view,
+                                SimpleElementProjection projection) noexcept {
+    return projection == SimpleElementProjection::NoJitter
+               ? SimpleClipProjector{view.translatedWorldToClipNoJitter,
+                                     view.clipToTranslatedWorldNoJitter, view.cameraLocation}
+               : SimpleClipProjector{view.translatedWorldToClip, view.clipToTranslatedWorld,
+                                     view.cameraLocation};
+}
+
+ClipPoint Project(const SimpleClipProjector& projector, const Vec3d& world) noexcept {
+    const Vec3d relative = world - projector.cameraLocation;
+    const Vec4d clip = projector.translatedWorldToClip.TransformVector4(
+        Vec4d(relative.x, relative.y, relative.z, 1.0));
     return ClipPoint{clip.x, clip.y, clip.z, clip.w};
 }
 
@@ -180,15 +196,17 @@ bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
 }
 
 uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpleElementSet> sets,
-                                  IntVec2 pixelSize, uint32 collectionMask, uint32 maxVertices,
+                                  IntVec2 pixelSize, uint32 collectionMask,
+                                  SimpleElementProjection projection, uint32 maxVertices,
                                   SimpleElementViewVertices& out) noexcept {
     const double halfWidth = pixelSize.x * 0.5;
     const double halfHeight = pixelSize.y * 0.5;
+    const SimpleClipProjector projector = ProjectorOf(view, projection);
     // 카메라 축(UE ClipToWorld.TransformVector((1, 0, 0)·(0, 1, 0)).GetSafeNormal())이다.
     const Vec3d cameraRight =
-        view.clipToTranslatedWorld.TransformVector(Vec3d(1.0, 0.0, 0.0)).NormalizedOr(Vec3d());
+        projector.clipToTranslatedWorld.TransformVector(Vec3d(1.0, 0.0, 0.0)).NormalizedOr(Vec3d());
     const Vec3d cameraUp =
-        view.clipToTranslatedWorld.TransformVector(Vec3d(0.0, 1.0, 0.0)).NormalizedOr(Vec3d());
+        projector.clipToTranslatedWorld.TransformVector(Vec3d(0.0, 1.0, 0.0)).NormalizedOr(Vec3d());
     uint32 total = out.VertexCount();
     uint32 dropped = 0;
     for (const RenderSimpleElementSet& set : sets) {
@@ -202,8 +220,8 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
 
         SimpleElementBatch& batch = out.At(set.collection, set.group);
         for (const RenderSimpleLine& line : set.lines) {
-            ClipPoint a = Project(view, line.start);
-            ClipPoint b = Project(view, line.end);
+            ClipPoint a = Project(projector, line.start);
+            ClipPoint b = Project(projector, line.end);
             if (line.thickness <= 0.0f) {
                 if (total + SimpleLineVertices > maxVertices ||
                     !batch.lines.TryEnsureCapacity(batch.lines.Size() + SimpleLineVertices)) {
@@ -252,7 +270,7 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
         }
 
         for (const RenderSimplePoint& point : set.points) {
-            const ClipPoint center = Project(view, point.position);
+            const ClipPoint center = Project(projector, point.position);
             if (center.w < SimpleElementMinClipW) {
                 continue;
             }
@@ -274,8 +292,9 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
         // 삼각형(39.5d절 RS13d1): 근평면으로 자른 다각형을 부채꼴 삼각형으로 붙인다(전부 뒤면
         // 없음).
         for (const RenderSimpleTriangle& triangle : set.triangles) {
-            const ClipPoint corners[SimpleTriangleVertices] = {
-                Project(view, triangle.a), Project(view, triangle.b), Project(view, triangle.c)};
+            const ClipPoint corners[SimpleTriangleVertices] = {Project(projector, triangle.a),
+                                                               Project(projector, triangle.b),
+                                                               Project(projector, triangle.c)};
             ClipPoint polygon[SimpleClippedPolygonMax];
             const uint32 count = ClipTriangleToNear(corners, polygon);
             if (count < SimpleTriangleVertices) {
@@ -304,10 +323,10 @@ uint32 BuildSimpleElementVertices(const RenderView& view, Span<const RenderSimpl
         for (const RenderSimpleSprite& sprite : set.sprites) {
             const Vec3d right = cameraRight * static_cast<double>(sprite.sizeX);
             const Vec3d up = cameraUp * static_cast<double>(sprite.sizeY);
-            const ClipPoint corners[4] = {Project(view, sprite.position - right - up),
-                                          Project(view, sprite.position + right - up),
-                                          Project(view, sprite.position + right + up),
-                                          Project(view, sprite.position - right + up)};
+            const ClipPoint corners[4] = {Project(projector, sprite.position - right - up),
+                                          Project(projector, sprite.position + right - up),
+                                          Project(projector, sprite.position + right + up),
+                                          Project(projector, sprite.position - right + up)};
             const float uvs[4][2] = {{sprite.u0, sprite.v1},
                                      {sprite.u1, sprite.v1},
                                      {sprite.u1, sprite.v0},

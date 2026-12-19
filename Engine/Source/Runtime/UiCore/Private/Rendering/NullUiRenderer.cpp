@@ -19,7 +19,7 @@ bool PixelsMatch(const UiTextureDesc& desc, Span<const uint8> pixels) noexcept {
 
 NullUiRenderer::NullUiRenderer(Allocator& allocator) noexcept
     : UiRenderer(allocator), allocator_(allocator), textures_(allocator), windows_(allocator),
-      materials_(allocator), captures_(allocator) {
+      materials_(allocator), captures_(allocator), contentMarks_(allocator) {
 }
 
 Result<UiWindowSurfaceId>
@@ -80,6 +80,7 @@ Result<void> NullUiRenderer::UpdateTexture(UiTextureId texture, Span<const uint8
     }
 
     ++stats_.textureUpdates;
+    NoteTextureContentChanged(texture);
     return Result<void>::Success();
 }
 
@@ -96,11 +97,50 @@ Result<void> NullUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
 
     found->width = width;
     found->height = height;
+    NoteTextureContentChanged(texture);
     return Result<void>::Success();
 }
 
 void NullUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
     (void)textures_.TryRemove(texture);
+    for (usize index = 0; index < contentMarks_.Size(); ++index) {
+        if (contentMarks_[index].texture == texture) {
+            (void)contentMarks_.TryRemoveAtSwap(index);
+            break;
+        }
+    }
+}
+
+void NullUiRenderer::NoteTextureContentChanged(UiTextureId texture) noexcept {
+    if (!textures_.IsValid(texture)) {
+        return;
+    }
+
+    ++textureContentRevision_;
+    for (ContentMark& mark : contentMarks_) {
+        if (mark.texture == texture) {
+            mark.revision = textureContentRevision_;
+            return;
+        }
+    }
+
+    // 시험 렌더러다 — 목록을 늘리지 못하면 그 텍스처의 revision은 0으로 남는다(창은 다시 제출하지
+    // 않는다).
+    (void)contentMarks_.TryPushBack({texture, textureContentRevision_});
+}
+
+uint64 NullUiRenderer::TextureContentRevision() const noexcept {
+    return textureContentRevision_;
+}
+
+uint64 NullUiRenderer::TextureContentRevision(UiTextureId texture) const noexcept {
+    for (const ContentMark& mark : contentMarks_) {
+        if (mark.texture == texture) {
+            return mark.revision;
+        }
+    }
+
+    return 0;
 }
 
 Result<UiMaterialId> NullUiRenderer::CreateMaterial(const UiMaterialDesc& desc) noexcept {
