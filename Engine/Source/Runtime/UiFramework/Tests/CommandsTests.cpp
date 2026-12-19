@@ -139,6 +139,66 @@ TEST(UiFramework_CommandsHandledKeyBlocksGlobal) {
     app.SetRoot({});
 }
 
+// 입력 상자는 글자를 만드는 누름을 삼킨다(Docs/Design/RocksStrata 37.17절 3 — UE
+// FSlateEditableTextLayout::HandleKeyDown 끝 "Absorb this event so it is not bubbled"). 초점 받은
+// EditableText에 W·Shift+W·Space 누름은 처리됨이고 W에 묶인 전역 명령은 돌지 않는다. Ctrl+W는
+// 상자가 쓰지 않으므로 위로 가 전역 명령이 된다. 초점이 Button이면 W가 전역 명령이다.
+TEST(UiFramework_EditableTextAbsorbsTypingKeys) {
+    SystemAllocator allocator;
+    CommandSet set(allocator);
+    BindingManager bindings(allocator);
+    constexpr Guid plainId{3, 5};
+    constexpr Guid controlId{3, 6};
+    REQUIRE(set.Add(plainId, Invariant("W"), {}, {{input::Key::W}, {}}));
+    REQUIRE(
+        set.Add(controlId, Invariant("Ctrl+W"), {}, {{.key = input::Key::W, .control = true}, {}}));
+    auto global = SharedPtr<CommandList>::TryMake(allocator, allocator, set, bindings);
+    auto root = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(global && root && shaper);
+    auto editor =
+        SharedPtr<EditableText>::TryMake(allocator, allocator, shaper.Value(), Platform{}, false);
+    auto button = SharedPtr<Button>::TryMake(allocator, allocator);
+    REQUIRE(editor && button);
+    int plainCalls = 0;
+    int controlCalls = 0;
+    REQUIRE(global.Value()->Map(
+        plainId, {.execute = Delegate<void()>::CreateLambda([&]() noexcept { ++plainCalls; })}));
+    REQUIRE(global.Value()->Map(controlId, {.execute = Delegate<void()>::CreateLambda(
+                                                [&]() noexcept { ++controlCalls; })}));
+    REQUIRE(root.Value()->TryAddChild(editor.Value()));
+    REQUIRE(root.Value()->TryAddChild(button.Value()));
+    REQUIRE(editor.Value()->Initialize("ab", CommandEditFontSize));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    REQUIRE(app.SetCommands({}, global.Value()));
+    REQUIRE(app.SetFocus(0, editor.Value()));
+    auto routed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::W));
+    REQUIRE(routed);
+    CHECK(routed.Value());
+    CHECK(plainCalls == 0);
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    routed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::W));
+    REQUIRE(routed);
+    CHECK(routed.Value() && plainCalls == 0);
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    routed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Space));
+    REQUIRE(routed);
+    CHECK(routed.Value());
+    // 누름만으로 글자가 들어가지 않는다(글자는 Text 사건 몫이다).
+    CHECK(editor.Value()->GetText() == "ab");
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)));
+    routed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::W));
+    REQUIRE(routed);
+    CHECK(routed.Value() && controlCalls == 1 && plainCalls == 0);
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)));
+    REQUIRE(app.SetFocus(0, button.Value()));
+    routed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::W));
+    REQUIRE(routed);
+    CHECK(routed.Value() && plainCalls == 1);
+    app.SetRoot({});
+}
+
 // 명령 동작이 읽는 마지막 입력 사용자다(Docs/Design/RocksStrata 26장 STD88): 처음엔 0, 키 누름·
 // 포인터 누름을 보낸 사용자로 바뀌고, 키 뗌·포인터 이동은 바꾸지 않는다. 키 명령 실행 중에도 그
 // 키의 사용자다.

@@ -33,6 +33,8 @@ Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {
     auto content = MakeToolBarContent(allocator_, shaper_, style,
                                       {.kind = args.kind,
                                        .icon = args.block->icon,
+                                       .overlayIcon = args.block->overlayIcon,
+                                       .overlayColor = args.block->overlayColor,
                                        .label = args.block->label.Clone(),
                                        .showLabel = args.showLabel,
                                        .iconSize = args.iconSize});
@@ -88,6 +90,17 @@ Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {
 
     SetFocusable(args.focusable);
     block_ = Move(args.block);
+    // 켜짐은 블록의 canExecute다(Docs/Design/RocksStrata 44.4.1 1 — Play Options는 Tryout 중 꺼짐,
+    // UE 콤보 블록의 FUIAction CanExecute).
+    ToolBarBlock* block = block_.Get();
+    if (block->canExecute.IsBound()) {
+        auto bound = BindEnabled(Delegate<bool()>::CreateLambda(
+            [block]() noexcept { return block->canExecute.Execute(); }));
+        if (!bound) {
+            return bound;
+        }
+    }
+
     // 설명이 없으면 툴팁이 없다(UE와 같다 — 라벨로 대체하지 않는다).
     if (block_->toolTip.IsEmpty()) {
         return Result<void>::Success();
