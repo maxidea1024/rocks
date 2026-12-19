@@ -66,3 +66,5 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [40. 다른 세션 요청(편집 World subsystem·native 부가 byte)](40-PeerRequests.ko.md)
 - [41. World Settings 패널·아웃라이너 World 줄(WSP1 상세 설계)](41-WorldSettingsPanel.ko.md)
 - [42. 레벨 viewport 편집(ST9c 상세 설계)](42-LevelViewportEditing.ko.md)
+- [43. 홈 패널(ST7f 상세 설계)](43-HomePanel.ko.md)
+- [44. 툴바·아웃라이너·상태바 마감(UD 상세 설계)](44-ToolBarOutlinerFinish.ko.md)
