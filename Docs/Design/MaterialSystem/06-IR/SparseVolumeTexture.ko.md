@@ -1,0 +1,201 @@
+# 머티리얼 시스템(MaterialSystem) 설계 — 6.14 MS12 구현 세부(sparse volume texture)
+
+[목차](../README.ko.md) · [6장](README.ko.md)
+
+### 6.14 MS12 구현 세부(sparse volume texture — `MPQ-SparseVolumeTexture` 해소, 개정 152)
+
+UE 근거:
+- lowering은 HT:15906–16167(`SparseVolumeTexture`·`…Parameter`·`…SamplePageTable`·`…SamplePhysicalTileData`·`…Sample`)이다.
+- 노드는 ME:21935–22370(Object·ObjectParameter·Sample·SampleParameter)이다.
+- 인스턴스 값은 MI:1171(`SparseVolumeTextureParameterValues`), 함수 인스턴스 값은 ME:14993이다.
+- 첫 SVT 파라미터는 `HeterogeneousVolumeComponent.cpp:428–458`이다. `GetSparseVolumeTexture`는 `GetAllSparseVolumeTextureParameterInfo` 뒤 `[0]`의 값을 쓴다.
+
+렌더 몫(Renderer 48.10절 — 렌더가 정의하고 push한다):
+- `MaterialTextureKind::SparseVolumeTexture` = 7과 검증의 종류 7 받기
+- binding 이름 함수 `MaterialTextureName(k, suffix, out)`
+- include `SparseVolumeTextureCommon.rsh`
+- `RenderMaterialDesc`·`RenderMaterialUpdate`의 `sparseVolumeTextures`, 렌더러 묶기와 없음 binding
+
+에셋 클래스는 Texture 모듈 `SparseVolumeTexture`(추상)·`StaticSparseVolumeTexture`·`AnimatedSparseVolumeTexture`다(48.7절 3). 참조는 추상 기반으로 한다.
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| MS12a1 | 참조 역할 `SparseVolumeTexture`(8)와 SVT 노드 넷의 참조 선언(1항) | 없음 |
+| MS12a2 | 다음 작업(1–3항, 10항 a2 몫): `Material::referencedSparseVolumeTextures`, 레이어 표, 인스턴스 override 형, 동기화와 대조, 파라미터 표 번호, 인스턴스 해석, 첫 SVT 파라미터 함수 | 렌더 SVT1 push(에셋 클래스) |
+| MS12b | 다음 작업(4–6항, 10항 b 몫): IR 종류 7, IR 연산 넷, 노드 넷 lowering, SVT 사실과 번역 키, 선행 해제 | MS12a2, 렌더 SVT4a push(종류 7·include) |
+| MS12c | 다음 작업(7–9항): HLSL 생성, artifact slot, 쿠킹 검증 수, 머티리얼 render cache 다리, DynamicMaterialInstance | MS12b |
+
+렌더 SVT1–SVT4·HV8a는 아직 렌더 작업 트리에만 있다(2026-12-20). 그래서 지금 할 수 있는 단계는 MS12a1뿐이다. 나머지는 렌더가 push hash를 알리면 시작한다.
+
+#### 1. 참조(MS12a1·a2)
+
+- **역할.** `MaterialAssetReferenceRole::SparseVolumeTexture` = 8을 더하고 `LastMaterialAssetReferenceRole`을 옮긴다. SVT 노드 넷(Object·ObjectParameter·Sample·SampleParameter)의 `sparseVolumeTexture` 속성을 이 역할로 선언한다(19.4.3절 `AssetReferences`). 이 선언 하나로 Build 의존 hook·쿠킹 참조 동기화·번역 입력 모으기가 노드 이름 없이 SVT를 본다.
+- **머티리얼 표.** `Material::referencedSparseVolumeTextures : ObjectRefArray<SparseVolumeTexture>`(Hard)를 둔다. UE `ReferencedTextures`의 SVT 몫이다. UE는 한 배열이지만, Rocks는 slot `texture` 번호 공간이 종류마다 따로라 표를 나눈다(48.10절 2). 채우는 규칙은 `referencedTextures`(12.8절 MS3c)와 같다.
+  - 그래프와 함수·레이어 닫힘의 역할 SparseVolumeTexture 참조, 함수 인스턴스 SVT override 대상(3항)을 모은다.
+  - AssetId 순이고 중복이 없다. `SyncMaterialReferences`가 채운다.
+  - SparseVolumeTexture 파생이 아닌 에셋은 넣지 않는다(Texture 역할의 클래스 규칙과 같다 — 번역이 6항 진단을 낸다).
+- **쿠킹 대조.** 번역 결과의 SVT slot 에셋(Asset 출처의 id, Parameter 출처의 기본 에셋)이 주인 번호 공간 표에 없으면 `MaterialReferencesOutOfSync`다(텍스처와 같다).
+- **레이어 표.** 레이어 스택 override 인스턴스는 `MaterialInstance::layerSparseVolumeTextures : ObjectRefArray<SparseVolumeTexture>`(Hard)를 둔다. `layerTextures`·`layerSubsurfaceProfiles`와 같은 규칙으로 `SyncMaterialInstanceReferences`가 채운다. `ResolveMaterialReferenceTables`에 `MaterialReferenceTables::sparseVolumeTextures`를 더한다. 이 표는 루트 표 ++ 사슬 레이어 표이고, **SVT 번호 공간은 늘 이 표다**: artifact slot·파라미터 번호·SVT 사실·render desc(8항) 모두 이 표를 쓴다(12.10절 MS7a 5항).
+- **stable ID.** 새 `ROCKS_PROPERTY`(Material·MaterialInstance 필드)는 `ids add --field`로, 새 struct `SparseVolumeTextureParameterOverride`는 `ids add --type`으로 등록한다.
+
+#### 2. 파라미터 표(MS12a2)
+
+- `MaterialParameterInfo`의 기본 텍스처 번호는 종류가 정한다. SparseVolumeTexture면 SVT 번호 공간(1항)이고 Texture면 텍스처 번호 공간이다.
+- 이름 있는 SVT 파라미터 노드는 표에 든다. 메타데이터는 이미 `SparseVolumeTextureParameterValue`가 낸다. 기본값이 null이면 번호는 `NoMaterialReference`다(Texture 파라미터와 같다 — MaterialCookParameterTable). UE도 null 기본 SVT 파라미터를 목록에 넣는다. 그래서 MI override 키와 첫 SVT 파라미터(3항)가 UE와 같다. 그 노드가 번역에 닿으면 6항 오류다(UE도 Compile에서만 오류).
+- `ValidateMaterialParameterTable`·`ValidateCookedMaterial`이 SVT 표 크기를 받는다. SVT 파라미터 번호가 `NoMaterialReference`도 아니고 크기 이상이면 CorruptData다.
+
+#### 3. 인스턴스 값(MS12a2)
+
+- **override 형.** `MaterialInstance::sparseVolumeTextureOverrides`를 `StructRefArray<SparseVolumeTextureParameterOverride>`로 바꾼다. 항목은 `key : ParameterKey`, `value : ObjectRef<SparseVolumeTexture>`(Hard)이고 `TextureParameterOverride`와 같은 결이다. 지금의 `AssetParameterOverride`는 값이 AssetId뿐이라 쿠킹 Hard 간선이 없다. `MaterialFunctionInstance`의 같은 필드도 같은 형으로 바꾼다(EditorOnly는 그대로). 하위 호환은 두지 않는다(클래스가 없어 저장된 SVT override가 없다).
+- **선행 검사.** `CollectUsedPrerequisites`(MaterialPrerequisiteCheck.cpp)의 `sparseVolumeTextureOverrides` 두 줄을 지운다. 그 시험(MaterialAssetTests)도 고친다.
+- **해석.** `ResolveMaterialInstanceParameters`의 `textures`는 SVT 파라미터면 다음 값이다. 렌더 표는 8항이 만든다.
+  - 잎에 가장 가까운 null 아닌 override(UE `IsValidParameterValue`)
+  - 그것이 없으면 주인 SVT 표의 [번호](`NoMaterialReference`면 null)
+  - "아직 적용하지 않는 종류" Warning 목록에서 SparseVolumeTexture를 뺀다.
+- **함수 인스턴스 override.** 12.9절 MS6c 1항의 모으기는 지금 SVT override를 "not applied yet" Warning으로 버린다. 이것을 Texture처럼 합친다(null 아닌 값). 대상은 `pending`에 SparseVolumeTexture 역할 참조로 열어 머티리얼 표에 넣는다. 한계는 Texture 6항과 같다(FI를 고치면 머티리얼을 다시 저장해야 한다). 번역의 함수 기본값 덮기(UE `GetParameterOverrideValueForCurrentFunction`)는 이 표를 쓴다.
+- **첫 SVT 파라미터(HV8b — Renderer 47.5g절 6).** Material 모듈 `Material/MaterialSparseVolumeTextureParameter.h`에 `FindFirstSparseVolumeTextureParameter(registry, access, material) → Result<ObjectHandle>`를 둔다.
+  - material은 Material 또는 MaterialInstance다.
+  - 주인 파라미터 표(`ResolveMaterialInstanceParameters`와 같은 주인)를 `ParameterKey` 순으로 보고, 처음 SparseVolumeTexture 종류 항목의 유효 값(위 해석)을 돌려준다.
+  - SVT 파라미터가 없거나 첫 항목의 유효 값이 null이면 null handle이다. 파라미터가 아닌 SVT 노드는 보지 않는다(UE도 파라미터 정보만 본다).
+  - handle을 돌려주는 까닭: HV가 해상도·프레임·변환을 에셋에서 읽는다. AssetId는 handle의 에셋에서 얻는다.
+  - 오류는 `ResolveMaterialInstanceParameters`와 같다. 표 사본을 만들지 않고 사슬만 걷는다(HV는 머티리얼이 바뀔 때 부른다).
+  - **편차.** UE의 "첫째"는 `ParameterInfoSet` 삽입 순(MaterialCachedData.cpp:188)이고, Rocks는 `ParameterKey` 순이다(결정적). SVT 파라미터가 둘 이상일 때만 다를 수 있다.
+
+#### 4. IR(MS12b)
+
+- **종류.** `IrTextureKind::SparseVolumeTexture` = 7이다. `MaterialTextureKind`와 값이 같음을 static_assert로 고정한다(쿠킹 변환 규칙). 핀 형 `SparseVolumeTexture`(28)가 이 IR 텍스처 형이다. 다른 텍스처 형과는 잇지 않는다(5.2절 표 — 같은 타입끼리만).
+- **slot.** SVT slot은 샘플러 출처가 늘 None이다(tile 샘플러는 렌더가 고정한 bilinear·clamp — 48.10절 2). 한 SVT는 slot 하나다.
+- **연산 넷.** UE 코드 조각과 1:1이다. 생성 원문은 7항이다.
+
+| 연산 | 피연산자 → 결과 | 즉시값 | UE |
+|---|---|---|---|
+| `SparseVolumeMipLevel` | (SVT, ddx Float3, ddy Float3, extra Float4) → Float1. extra = (mip bias, SvPosition.x, SvPosition.y, float(StateFrameIndexMod8)) | 없음 | HT:16134–16141 `SparseVolumeTextureCalculateMipLevel` — 피연산자 상한이 4라 넷째부터 Float4 하나로 묶는다(0–7은 float로 정확하다) |
+| `SparseVolumePageTable` | (SVT, uvw Float3, mip Float1) → Float3(tile uvw) | [0] 주소 모드 X·Y·Z(2 bit씩 — Clamp 0·Wrap 1·Mirror 2), [1] 두 번째 mip이면 1 | HT:15960–16040 |
+| `SparseVolumeTileData` | (SVT, tile uvw Float3) → Float4 | [0] 속성 0(A)·1(B), [1] 두 번째 mip이면 1 | HT:16042–16085 |
+| `SparseVolumeCombine` | (아래 mip Float4, 위 mip Float4, 비율 Float1) → Float4 | 없음 | HT:16163–16166 |
+
+- **SvPosition·프레임 번호.** 기본 `SPARSE_VOLUME_TEXTURE_SOFTWARE_LINEAR_MIP_FILTERING` 1에서는 include가 이 두 값을 쓰지 않는다(확률 mip 경로에서만 쓴다). 그래도 UE처럼 늘 넘기므로 문맥 값 사용과 V4가 UE와 같다. 정점 셰이더에는 SvPosition이 없어 UE도 실패한다.
+- **빈도와 단계.** 넷 모두 텍스처 읽기 규칙(6.10절)을 따른다. `SparseVolumeCombine`은 피연산자 빈도를 따른다. 상수로 접지 않는다.
+- **다른 IR 소비자.** CPU 굽기·ray profile 등(6.7절)은 이 연산을 그 소비자의 텍스처 읽기 규칙으로 다룬다.
+
+#### 5. 노드 lowering(MS12b)
+
+| 노드 | lowering | UE |
+|---|---|---|
+| SparseVolumeTextureObject | `sparseVolumeTexture` 속성이 null이면 "Requires valid SparseVolumeTexture"(노드 위치 오류). 값은 SVT 값(Asset 출처) | ME:21972–21981 |
+| SparseVolumeTextureObjectParameter | 기본값이 null이면 같은 오류. 값은 SVT 값(Parameter 출처 — parameterId). 기본 에셋은 함수 override(3항)가 있으면 그것, 없으면 속성 | ME:22021–22030, HT:15915–15934 |
+| SparseVolumeTextureSample·SampleParameter | 아래 순서. 출력 "Attributes A"(0)·"Attributes B"(1)는 속성 번호만 다르다 | ME:22212–22296, HT:16087–16167 |
+
+Sample 순서(UE 그대로):
+1. **텍스처.**
+   - TextureObject가 연결되어 있으면 그 값이다(SVT 형이 아니면 V1).
+   - 아니면 속성이다. SampleParameter이고 parameterName이 비지 않으면 파라미터, 아니면 Asset이다(UE `bIsParameter`).
+   - 연결도 속성도 없으면 "Missing input texture"다.
+2. **좌표.** Coordinates가 연결되어 있으면 Rocks 강제 변환(6.9절 — 스칼라 splat, 모자라면 0 채움, 넘치면 자름)으로 Float3를 만든다. UE `ForceCast(MCT_Float3)`와 같다. 연결이 없으면 기본 좌표다.
+   - 기본 좌표는 (로컬 위치 − ObjectLocalBounds Min) ÷ ObjectLocalBounds Full이다.
+   - 로컬 위치는 WorldPosition(Default)을 TransformPosition(World → Local)으로 옮기고 Float3로 낮춘 값이다(UE `ValidCast` — Double을 낮춘다).
+   - 그 길에서 진단(예: 영역 밖 ObjectLocalBounds — V6)이 나면 노드 위치에 "Failed to generate fallback UVW input for sparse volume texture"를 함께 낸다.
+3. **mip 값.**
+   - None: MipValue를 보지 않는다(UE HT:16110–16113 — 형 검사도 없다).
+   - Derivative:
+     - CoordinatesDX·DY 연결이 없으면 "Missing DDX(UVs) parameter"·"Missing DDY(UVs) parameter"다.
+     - float 수가 아니면 "Invalid DDX(UVs) parameter"·"Invalid DDY(UVs) parameter"다.
+     - Float3 맞추기는 HLSL 암묵 변환과 같다: 스칼라는 splat, Float4는 자른다. Float2는 UE에서 HLSL 컴파일 실패라 같은 "Invalid …" 오류다(조용히 0을 채우지 않는다).
+   - MipBias·MipLevel:
+     - MipValue가 연결되어 있으면 그 값이다. float 수가 아니면 "Invalid mip map parameter"다.
+     - 연결이 없으면 `constMipValue` 상수다.
+     - Float1 맞추기는 첫 성분이다(UE `ForceCast(MCT_Float1)`·HLSL 자름과 같다).
+4. **mip 수준.**
+   - None·MipBias: `SparseVolumeMipLevel(SVT, Ddx(uvw), Ddy(uvw), extra)`다. bias는 None이면 0, MipBias면 3의 값이다.
+   - Derivative: ddx·ddy는 3의 값이고 bias는 0이다.
+   - MipLevel: 3의 값이다.
+   - Ddx·Ddy와 SvPosition의 단계 규칙(V4)은 기존 그대로다. 정점 진입점에서는 MipLevel 모드만 쓸 수 있다.
+5. **표본.**
+   - 아래 mip은 `Floor(mip)`, 위 mip은 `Ceil(mip)`이다. 각각 PageTable → TileData(속성 = 출력 번호)다. 위 mip에는 두 번째 mip 표시를 단다.
+   - 결과는 `SparseVolumeCombine(아래, 위, Frac(mip))`이다.
+   - 두 출력은 PageTable·mip 값을 같은 IR 값으로 공유한다(값 해시).
+
+#### 6. 주소 모드·번역 키·선행 해제(MS12b)
+
+- **주소 모드.** `samplerSource`가 정한다(UE HT:15995–16024):
+  - FromTextureAsset: SVT 사실의 addressX·Y·Z
+  - Wrap_WorldGroupSettings: Wrap
+  - Clamp_WorldGroupSettings·TerrainWeightmapGroupSettings: Clamp
+  - Parameter 출처는 기본 에셋의 사실을 쓴다. 인스턴스가 SVT를 바꿔도 주소 모드는 기본 에셋 값이다(UE 주석의 한계 그대로).
+  - 사실에 Border가 오면 "sparse volume texture '<id>' has an unsupported address mode" 오류다(빌더가 Border를 거부하므로 손상이다).
+- **SVT 사실.** SVT 번호 공간 표(1항 — 레이어 표 포함)마다 `MaterialSparseVolumeTextureFacts`(addressX·Y·Z)를 모은다(12.8절 MS3c 텍스처 사실과 같은 자리). 사실은 번역 키에 든다(주소 모드가 생성 상수를 바꾼다). AssetId는 텍스처와 같은 규칙으로 키에 든다(파라미터 기본값 필드가 아니면 — 12.8절 번역 키 정정).
+- **에셋을 찾지 못함.** 속성 AssetId의 에셋이 SVT가 아니거나 열리지 않으면 "Requires valid SparseVolumeTexture"다(null과 같은 진단 — UE는 형이 같은 객체만 속성에 담는다).
+- **TextureProperty.** SVT에 대한 TextureProperty는 지금처럼 V1 오류다. UE 문구는 SVT를 허용한다고 적지만 UE 텍스처 속성 uniform은 SVT 값을 정의하지 않는다(편차로 둔다).
+- **선행 해제.** 이전 MPQ 해소(개정 88·94·95)와 같은 정리를 한다.
+  - 노드 넷의 `.Missing(MaterialPrerequisite::SparseVolumeTexture)`를 지우고 `LoweringVersion(2)`로 올린다. 캐시된 PrerequisiteMissing 결과를 버리기 위해서다.
+  - 노드 카탈로그(`MaterialNodeCatalog.json`·19.6절 표)의 네 행을 "구현"으로 바꾼다.
+  - 19.4.1절에서 `MPQ-SparseVolumeTexture` 행을 지운다. `MaterialPrerequisite` 값이 하나씩 당겨지고 수가 14 → 13이 된다(하위 호환 없음 — Pending 즉시값만 바뀐다). 시험(MaterialSchemaTests)도 고친다.
+  - 남은 `MPQ-SparseVolumeTexture` 표기를 정리한다. `MaterialParameterInfo.h`의 표기는 지운다. `MaterialConstantOp.h`의 UE 전용 `SparseVolumeTextureUniform` 표기는 "Rocks는 packed 값을 slot 상수 블록으로 둔다(48.10절 2)"로 바꾼다. 노드 속성 주석의 TODO는 MS12a2에서 지운다. policy material-todo가 남은 ID를 잡는다.
+
+#### 7. HLSL 생성(MS12c)
+
+- SVT slot k마다 다음을 선언한다:
+  - `Texture3D<uint> MaterialTexture<k>`
+  - `Texture3D<float4> MaterialTexture<k>TileA`·`…TileB`
+  - `SamplerState MaterialTexture<k>Sampler`
+  - `cbuffer MaterialTexture<k>Uniforms { uint4 MaterialTexture<k>Packed0; uint4 MaterialTexture<k>Packed1; }`
+- 이름은 렌더 `MaterialTextureName(k, suffix, out)`을 쓴다(원문에 문자열을 따로 쓰지 않는다).
+- SVT slot이 하나라도 있으면 `/Engine/Private/SparseVolumeTexture/SparseVolumeTextureCommon.rsh`를 include한다. 없으면 include하지 않는다.
+- 연산 원문:
+  - `SparseVolumeMipLevel`: `SparseVolumeTextureCalculateMipLevel(SparseVolumeTextureUnpackUniforms(P0, P1), ddx, ddy, e.x, e.yz, uint(e.w))`
+  - `SparseVolumePageTable`: `SparseVolumeTextureSamplePageTable[SecondMipWrapper](MaterialTexture<k>, U, uvw, ax, ay, az, mip)`(U = 같은 unpack, 주소 모드는 정수 리터럴)
+  - `SparseVolumeTileData`: `SparseVolumeTextureSamplePhysicalTileData[SecondMipWrapper](TileA, TileB, Sampler, tileUvw, 속성)`
+  - `SparseVolumeCombine`: `SparseVolumeTextureCombineMipSamples(a, b, t)`
+- **slot 상한.** 셰이더 시스템 binding 상한 검사는 SVT slot 하나를 실제 binding 수대로 센다: 텍스처 셋(page table·tile 둘), 샘플러 하나, 상수 블록 하나.
+
+#### 8. 쿠킹·렌더 다리(MS12c)
+
+- **artifact.** SVT slot은 `MaterialTextureSlot.kind` = 7이고 `texture`는 SVT 번호 공간(1항) 번호다. 파라미터면 `parameter` 번호를 가진다. `logicalSize`·`wholeResident`는 쓰지 않는다(0·거짓).
+- **변환.** `MakeMaterialArtifact`가 IR 종류 7을 그대로 옮긴다. `ValidateCookedMaterial`·`MaterialArtifactTables`는 SVT 표 크기를 받고, 종류 7 slot의 번호를 이 크기로 대조한다(범위 밖 CorruptData).
+- **SVT 표(render cache).** WorldIntegration `BuildMaterialSparseVolumeTextureTable`(`MaterialTextureTable.h`, `BuildMaterialTextureTable`과 같은 규칙 — UE `FMaterialRenderProxy::GetTextureValue`)을 둔다.
+  - 표 = 주인 SVT 번호 공간(`MaterialReferenceTables::sparseVolumeTextures`) 순 handle이고, 그 뒤에 override SVT를 하나씩 덧붙인다.
+  - override된 SVT 파라미터(유효 값이 기본과 다름)만 `parameters[i].texture`를 덧붙인 번호로 고친다. 루트 자리를 바꾸지 않는 까닭: 쿠킹이 같은 에셋을 한 자리로 합치므로 다른 파라미터·Asset slot까지 바뀐다.
+  - 그래서 인스턴스마다 자기 desc 표를 가진다(머티리얼 render cache는 에셋마다 desc 하나다). 렌더 계약 "갱신의 수는 추가 때와 같다"는 그대로 지킨다.
+- **render desc.** 머티리얼 render cache가 이 표로 `RenderMaterialDesc::sparseVolumeTextures`·`referencedSparseVolumeTextureCount`를 채운다. 렌더에 추가되지 않은 SVT는 null이다.
+  - SVT마다 `RenderSceneConnection::UseSparseVolumeTexture`로 사용자 수명을 쥐고, 머티리얼을 놓을 때 놓는다(48.10절 3).
+  - 표의 SVT가 모두 렌더 id를 갖거나 끝난 상태가 되어야 Ready다(텍스처와 같은 규칙).
+
+#### 9. DynamicMaterialInstance(MS12c)
+
+- `TryCreate`가 SVT 표 크기를 받는다.
+- `SetSparseVolumeTexture(slot, reference)`(UE `SetSparseVolumeTextureParameterValue`)는 8항 표의 번호 또는 `NoMaterialReference`(없음 — 렌더의 없음 binding, 0 표본)를 넣는다. 지금의 Unsupported를 푼다.
+- 오류는 `SetTexture`와 같다: slot 범위 밖 InvalidArgument, 종류가 다르면 TypeMismatch, 번호가 표 크기 이상이면 InvalidArgument다.
+- `ParentTexture`는 종류의 표 번호를 돌려준다.
+- **편차.** UE는 아무 SVT나 받지만 Rocks는 표 안의 SVT만 고를 수 있다(렌더 갱신의 수가 고정이다 — `SetTexture`와 같은 한계).
+
+#### 10. 시험
+
+- MS12a1:
+  - 등록 검사(역할 범위·필드 이름)
+  - SVT 노드 Build 의존 hook이 역할 8 참조를 낸다.
+- MS12a2:
+  - 동기화: 그래프·함수·FI override SVT가 표에 들고 AssetId 순이다. 클래스가 다른 에셋은 빠진다.
+  - 대조: 표에서 빠지면 OutOfSync다.
+  - 레이어 표 번호 공간
+  - 해석: override, null override 건너뜀, 기본값, Warning 없음
+  - 첫 SVT 파라미터: 없으면 null, 여럿이면 키 순 첫째, 인스턴스 override, null 기본값 항목, 사슬 끝 루트
+  - 파라미터 표: null 기본값은 `NoMaterialReference`, 범위 밖은 CorruptData
+  - 선행 검사가 SVT override를 더는 잡지 않는다.
+- MS12b:
+  - 노드 넷 오류 문구 일곱과 V1, Derivative Float2 오류
+  - 모드 넷의 IR 모양(mip 연산 유무·bias 값·Floor/Ceil/Frac·None은 MipValue를 보지 않음)
+  - 기본 좌표 IR
+  - 주소 모드 넷(에셋 Wrap·Clamp·Mirror, 강제 Wrap·Clamp·Terrain)
+  - 두 출력의 값 공유
+  - 정점 진입점: None은 V4, MipLevel은 허용
+  - 번역 키가 주소 모드·AssetId로 바뀐다.
+  - 선행 수 13과 카탈로그 대조(MS-T12)
+- MS12c:
+  - 생성 원문 golden(선언·include 유무·호출 모양)
+  - 7.8절 손 모음 셰이더 컴파일(SVT 하나를 표본하는 머티리얼 — 렌더 include와 함께)
+  - binding 상한 셈
+  - artifact 변환·검증 범위
+  - SVT 표: override 덧붙임, 같은 SVT를 쓰는 다른 slot은 그대로, 레이어 번호 공간
+  - render cache가 Use·Unuse를 짝짓는다.
+  - DynamicMaterialInstance SVT 설정·오류·없음
+- **값 대조.** 그린 값이 SVT voxel과 같은지는 렌더 SVT4b·HV8 Sandbox GPU 시험이 본다(48.10절 6). 그 뒤 머티리얼 쪽은 이 lowering으로 SVT 하나를 그리는 Sandbox 머티리얼 장면 self-test를 더한다.
