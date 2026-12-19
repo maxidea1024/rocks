@@ -63,6 +63,7 @@ internal static partial class MetaTests
                 "ROCKS_PROPERTY(ScriptReadOnly, ScriptName = \"Title\") rocks::String label_;\n" +
                 "ROCKS_PROPERTY(ScriptReadOnly) Mood mood = Mood::Calm;\n" +
                 "ROCKS_PROPERTY(ScriptReadOnly) rocks::ObjectRef<Thing> next;\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::ObjectRef<rocks::Object> anything;\n" +
                 "ROCKS_PROPERTY(ScriptReadOnly) rocks::WeakObjectRef<Thing> owner;\n" +
                 "ROCKS_PROPERTY(ScriptReadOnly) rocks::SoftObjectRef<Sound> sound;\n" +
                 "ROCKS_PROPERTY(ScriptReadOnly) rocks::ObjectRefArray<Thing> others;\n" +
@@ -103,7 +104,7 @@ internal static partial class MetaTests
             Verify.That(!thing.TryGetProperty("base", out _), "rocks::Object is not a Sparks base");
             Verify.That(thing.GetProperty("scriptExtensible").GetBoolean(), "extensible");
             Verify.That(BindingFields(thing).SequenceEqual([("Alive", "bool", ""), ("Score", "int64", "readWrite"), ("Title", "string", ""),
-                ("Mood", "Mood", ""), ("Next", "Thing?", ""), ("Owner", "Thing?", ""), ("Sound", "Soft<Sound>?", ""), ("Others", "Array<Thing>", ""),
+                ("Mood", "Mood", ""), ("Next", "Thing?", ""), ("Anything", "Object?", ""), ("Owner", "Thing?", ""), ("Sound", "Soft<Sound>?", ""), ("Others", "Array<Thing>", ""),
                 ("Names", "Array<string>", ""), ("Scores", "Map<string, int32>", ""), ("Tags", "Set<int32>", ""), ("Limit", "int32?", ""),
                 ("Leaf", "Leaf", ""), ("Ratio", "float64", ""), ("Tiny", "int8", ""), ("Small", "int16", ""), ("Wide", "uint16", ""),
                 ("Big", "uint32", ""), ("Huge", "uint64", ""), ("ByMood", "Map<Mood, string>", ""), ("Sounds", "Array<Soft<Sound>>", ""),
@@ -283,11 +284,11 @@ internal static partial class MetaTests
             BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::Guid key;"),
             BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::int32 grid[3] = {};")],
             "RMC2601", "cannot be shown to Sparks");
-        // RMC2602: 노출하지 않은 대상 타입(클래스·enum·rocks::Object)과 asset이 아닌 Soft 대상이다.
+        // RMC2602: 노출하지 않은 대상 타입(클래스·enum)과 asset이 아닌 Soft 대상이다(rocks::Object 대상은 개정 16부터 `Object?` —
+        // ScriptRuntime 49장 ob-D2, 위 Anything).
         AddRejectGroup(context, "Meta.SparksBindingRejectsHiddenTargets", [
             BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::ObjectRef<Plain> plain;"),
             BindingThing("ROCKS_PROPERTY(ScriptReadOnly) Secret secret = Secret::A;"),
-            BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::ObjectRef<rocks::Object> any;"),
             BindingThing("explicit Thing(rocks::Allocator& a) noexcept : self(a) {}\nROCKS_PROPERTY(ScriptReadOnly) rocks::SoftObjectRef<Thing> self;")],
             "RMC2602", "not");
         // RMC2603: 함께 쓸 수 없는 노출 지정자다.
