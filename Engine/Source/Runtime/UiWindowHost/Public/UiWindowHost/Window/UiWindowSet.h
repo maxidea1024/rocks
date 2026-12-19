@@ -412,6 +412,10 @@ private:
     // 펌프 없이 크기 반영·배치·표면 기록을 하고, 다시 그려야 하면 창 대상을 buffer에 쌓는다(true).
     // 크기 조절 콜백(UiToolkit 9.1절 UW7a)도 쓴다.
     Result<bool> Render(UiWindow& window, bool refreshCursor, UiDrawBuffer& buffer) noexcept;
+    // DrawFrame이 그리기 자원(글리프·SVG atlas)을 올리기 전 전체 내용 revision이 beforeUpload였다.
+    // 그 값 이상을 본 창의 본 값을 올린 뒤 값으로 넘긴다(41.18절 2 개정 36 — UI 안 올리기는 UI 밖
+    // 변경이 아니다).
+    void AdvanceTextureContentSeen(uint64 beforeUpload) noexcept;
     // 창이 본 뒤 UI 밖에서 내용이 바뀐 텍스처를 이 창의 그리기 묶음이 그리는지다(Docs/Design/
     // UiToolkit 41.18절). 그리지 않으면 본 값을 지금 값으로 올린다(그리면 제출 뒤 Render가 올린다).
     bool DrawsChangedTexture(UiWindow& window) noexcept;

@@ -55,6 +55,11 @@ public:
         return false;
     }
 
+    // OS 다시 그리기 요청은 없다(기본값은 참 — 매 Step 다시 제출하게 된다).
+    bool ConsumeRepaint() noexcept override {
+        return false;
+    }
+
     platform::NativeWindowHandle NativeHandle() const noexcept override {
         return {};
     }
