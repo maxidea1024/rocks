@@ -258,6 +258,32 @@ bool OutlinerView::CheckWorldRow(ObjectHandle parent, ObjectHandle child,
         expect(AttachParentActor(*world, child) == parent, "undo attaches the dropped actor again");
     }
 
+    // 고르지 않은 행을 끌기 시작하면 그 행을 고른다(UE 누름 선택). 접힌 부모에 놓아 부착하면 새
+    // 부모가 펼쳐지고 옮긴 항목이 보이며 선택이 남는다(UE SSceneOutliner Moved 처리).
+    SelectOnlyRow(OutlinerWorldItemKey);
+    const ui::PointerReply begun = BeginActorDrag(childKey, ui::PointerEvent{});
+    expect(begun.handled && begun.beginDrag && tree_->IsSelected(childKey) &&
+               tree_->SelectedKeys().Size() == 1 && document->Selection().Count() == 1 &&
+               document->Selection().Contains(child),
+           "dragging an unselected row selects it");
+    if (begun.beginDrag) {
+        ui::DragEvent event{.pointer = {}, .modifiers = {}, .operation = begun.beginDrag};
+        expect(DropOnRow(OutlinerWorldItemKey, event), "the World row takes the selected drag");
+        FlushRebuild();
+        WarnOutlinerFailure(tree_->SetExpanded(parentKey, false), "collapse the self-test parent");
+        expect(AttachParentActor(*world, child).IsNull() && !tree_->IsExpanded(parentKey),
+               "the dragged actor is at the root and the old parent is collapsed");
+        expect(DragOverRow(parentKey, event) == ui::DragOverReply::Accept &&
+                   DropOnRow(parentKey, event),
+               "the collapsed parent takes the drop");
+        FlushRebuild();
+        expect(AttachParentActor(*world, child) == parent && tree_->IsExpanded(parentKey) &&
+                   tree_->FindIndex(childKey).IsOk() && tree_->IsSelected(childKey) &&
+                   document->Selection().Contains(child),
+               "attaching by drop expands the new parent and keeps the moved actor selected");
+        LeaveDropTarget(event);
+    }
+
     return passed;
 }
 
