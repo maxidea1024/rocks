@@ -65,7 +65,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    | 칸 | UE | Rocks |
    |---|---|---|
    | 이름 칸 | "Element {ElementIndex}"(ML 133행) + 사용자 정의 이름 위젯(Highlight·Isolate — MX5) | "Element {0}"(Loc) |
-   | 값 칸 위 | `SObjectPropertyEntryBox`(머티리얼, `AllowClear(false)`, `DisplayCompactSize(true)`, 썸네일 — ML 182–200행) | MXR8 에셋 칸(8.9절 — 허용 타입 `MaterialBase`, 비우기 없음, 썸네일 없음 — 8.8절 1) |
+   | 값 칸 위 | `SObjectPropertyEntryBox`(머티리얼, `AllowClear(false)`, `DisplayCompactSize(true)`, 썸네일 — ML 182–202행) | MXR8 에셋 칸(8.9절 — 허용 타입 `MaterialBase`, 비우기 없음, 썸네일 없음 — 8.8절 1) |
    | 값 칸 가운데 | 에셋 칸 `CustomContentSlot`: 텍스처 메뉴(MX2b4) + `SMaterialSlotWidget`(PCH 2039행) | 에셋 칸 아래 줄: 슬롯 줄(아래 4) |
    | 값 칸 아래 | 덧씌움 줄(P 5303행, S 3040행) | 같음(아래 5) |
    | 되돌리기 | 두 종류 모두 늘 보인다(ML 264행 `GetResetToBaseVisibility` — `OnMaterialChanged`가 묶였고 `bCanBeReplaced` 참, P 5048행·S 2957행). 누르면 머티리얼이 있을 때 `ReplaceMaterial(nullptr)`(ML 271행)이다. 스킨 메시는 null을 쓰고(P 5065행), 정적 메시는 null을 쓴 뒤 기본 머티리얼로 보인다(S 3205행·2953행) | 사용자 정의 행 되돌리기(`reset`·`resetVisible` — 29장 ST6d5), 늘 보임. 누르면 머티리얼이 있을 때만 null을 쓴다(Rocks null = 엔진 기본 머티리얼). 없으면 아무것도 하지 않는다(같은 값) |
