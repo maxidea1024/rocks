@@ -1,14 +1,16 @@
 #include "../Private/Shell/ShellPreviewText.h"
 #include "ShellLocalizationTestSupport.h"
 
-#include <Config/CVarAccess.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
+#include <EditorBackend/EditorBackend.module.generated.h>
+#include <EditorBackend/Localization/PreviewCultureOptions.h>
 #include <Localization/TextContext.h>
+#include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
@@ -21,7 +23,8 @@
 // Warning 뒤 원문. TryoutTextProvider는 게임용 서비스가 있으면 그것을 범위로 설치하고 닫히면 앞
 // 공급자로 돌아가며, 없으면 지금 기본 공급자 그대로다. 설정 등록은 콘솔 영역 순서와 무관하고 기본은
 // 빈 값이다. 셸 Tryout이 세션 시작·Step을 그 범위로 감싸는 것은 Strata self-test Tryout 경로가
-// 지난다(Step 안쪽의 기본 공급자는 ST10e 게임 UI 때 본다).
+// 지난다(Step 안쪽의 기본 공급자는 ST10e 게임 UI 때 본다). 설정은 RegionAndLanguageSettings
+// 필드이고(LZ5e2) 설정 화면 후보는 PreviewCultureOptions가 출처로 채운다.
 
 namespace shell_preview_text_tests_file {
 
@@ -44,16 +47,19 @@ constexpr StringView PreviewClashTwoFile = "{\n  format: 1,\n  culture: \"en\",\
 constexpr StringView PreviewWarningPrefix = "The preview culture";
 constexpr StringView PreviewChosenPrefix = "Tryout previews the culture";
 constexpr StringView PreviewSourceFailedPrefix = "The game preview text could not use";
+constexpr StringView PreviewListFailedPrefix = "The preview game languages could not be listed";
 
 // Registry 문맥 ID다(시험 전용 고정 값).
 constexpr ContextId PreviewSettingContext{0x5052455649455743, 1};
 
-// 초기화한 설정 문맥 하나다. 소멸 순서: 문맥 → Registry → pool → 형식.
+// 초기화한 설정 문맥 하나다(EditorBackend 형식 등록 — RegionAndLanguageSettings). 소멸 순서: 문맥 →
+// Registry → 등록 → pool → 형식.
 struct PreviewSettingScene {
     PreviewSettingScene() noexcept
-        : types(allocator), names(allocator),
+        : types(allocator), registration(types, allocator), names(allocator),
           objects(allocator, types, PreviewSettingContext, MakeOptions(names)) {
         REQUIRE(names.Initialize());
+        REQUIRE(generated::EditorBackend::RegisterModuleTypes(registration));
         auto made = UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects,
                                                               config::ConfigContextOptions{});
         REQUIRE(made);
@@ -64,6 +70,7 @@ struct PreviewSettingScene {
     ~PreviewSettingScene() noexcept {
         config = nullptr;
         CHECK(objects.Shutdown(objects.OwnerAccess()));
+        CHECK(registration.Unregister());
         CHECK(names.Shutdown());
         CHECK(types.Shutdown());
     }
@@ -76,6 +83,7 @@ struct PreviewSettingScene {
 
     SystemAllocator allocator;
     TypeRegistry types;
+    ModuleRegistration registration;
     NamePool names;
     ObjectRegistry objects;
     UniquePtr<config::ConfigContext> config;
@@ -92,6 +100,10 @@ public:
         if (event.level == LogLevel::Warning &&
             event.message.StartsWith(PreviewWarningPrefix, StringComparison::CaseSensitive)) {
             ++warnings;
+        } else if (event.level == LogLevel::Warning &&
+                   event.message.StartsWith(PreviewListFailedPrefix,
+                                            StringComparison::CaseSensitive)) {
+            ++listWarnings;
         } else if (event.level == LogLevel::Info &&
                    event.message.StartsWith(PreviewChosenPrefix, StringComparison::CaseSensitive)) {
             ++chosen;
@@ -107,6 +119,7 @@ public:
     uint32 warnings = 0;
     uint32 chosen = 0;
     uint32 errors = 0;
+    uint32 listWarnings = 0;
 };
 
 // 미리보기 로그를 받는 수동 로그 시스템이다.
@@ -246,8 +259,7 @@ TEST(ShellPreviewText_SettingRegistersInEitherOrder) {
         REQUIRE(scene.config->RegisterConsoleRegion(CultureSettingRegion));
         REQUIRE(RegisterPreviewCultureSetting(*scene.config));
         REQUIRE(scene.config->Sync());
-        const cvar::SnapshotBinding bound{scene.config->Acquire()};
-        CHECK(ReadPreviewCultureSetting().IsEmpty());
+        CHECK(ReadPreviewCultureSetting(*scene.config).IsEmpty());
     }
 
     PreviewSettingScene scene;
@@ -258,8 +270,66 @@ TEST(ShellPreviewText_SettingRegistersInEitherOrder) {
     REQUIRE(scene.config->AddAssignment(config::ConfigLayer::Console, "preview",
                                         PreviewCultureSettingName, "ko"));
     REQUIRE(scene.config->Sync());
-    const cvar::SnapshotBinding bound{scene.config->Acquire()};
-    CHECK(ReadPreviewCultureSetting() == "ko");
+    CHECK(ReadPreviewCultureSetting(*scene.config) == "ko");
+}
+
+// 설정 struct를 등록하지 않은 문맥(Tryout 문맥 등)은 빈 값이다(LZ5e2).
+TEST(ShellPreviewText_UnregisteredContextReadsEmpty) {
+    PreviewSettingScene scene;
+    REQUIRE(scene.config->Sync());
+    CHECK(ReadPreviewCultureSetting(*scene.config).IsEmpty());
+}
+
+// 설정 화면 후보(8.4절 LZ5e2): 출처가 없으면 원문 언어 하나, 셸 출처를 걸면 원문 뒤 번역이 있는
+// 언어들(원문 폴더는 한 번만), 출처가 실패하면 Warning 뒤 원문 하나다. 두 번 걸기는
+// AlreadyExists, null list는 InvalidArgument, 미리보기 서비스가 없는 셸은 걸지 않는다.
+TEST(RegionAndLanguage_PreviewOptions) {
+    PreviewLogs logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    const auto expectOptions = [](Span<const StringView> expected) noexcept {
+        const Array<String> options = PreviewCultureOptions::PreviewGameLanguages();
+        REQUIRE(options.Size() == expected.Size());
+        for (usize index = 0; index < expected.Size(); ++index) {
+            CHECK(options[index].View() == expected[index]);
+        }
+    };
+
+    const StringView sourceOnly[] = {SourceTextCulture};
+    expectOptions(Span<const StringView>(sourceOnly));
+
+    ShellLocalizationRoot folder;
+    REQUIRE(folder.created);
+    REQUIRE(folder.MakeFolder("en"));
+    REQUIRE(folder.MakeFolder("ko"));
+    REQUIRE(folder.MakeFolder("de"));
+    UniquePtr<TextService> preview = MakePreviewService(folder.View());
+    {
+        const ShellPreviewCultureSource source(preview.Get());
+        REQUIRE(source.Attached());
+        const StringView listed[] = {SourceTextCulture, "de", "ko"};
+        expectOptions(Span<const StringView>(listed));
+
+        // 셸은 하나다 — 두 번째 출처는 걸지 못한다.
+        CHECK(
+            PreviewCultureOptions::SetSource({.list = &ListPreviewCultures, .state = preview.Get()})
+                .Error() == ErrorCode::AlreadyExists);
+        const ShellPreviewCultureSource second(preview.Get());
+        CHECK(!second.Attached());
+
+        // 목록 실패(대소문자만 다른 폴더)는 Warning 뒤 원문 하나다.
+        REQUIRE(folder.MakeFolder("FR"));
+        expectOptions(Span<const StringView>(sourceOnly));
+        logs.Pump();
+        CHECK(logs.sink.listWarnings == 1);
+    }
+
+    // 출처를 풀면 다시 원문 하나다.
+    expectOptions(Span<const StringView>(sourceOnly));
+    CHECK(PreviewCultureOptions::SetSource({}).Error() == ErrorCode::InvalidArgument);
+    const ShellPreviewCultureSource absent(nullptr);
+    CHECK(!absent.Attached());
+    expectOptions(Span<const StringView>(sourceOnly));
 }
 
 } // namespace shell_preview_text_tests_file

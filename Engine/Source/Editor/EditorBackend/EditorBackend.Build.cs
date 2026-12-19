@@ -26,5 +26,7 @@ public sealed class EditorBackend : EngineModuleRules
     // 6.4 "LZ5c1 implementation rules").
     // ScriptLevelHooks: a Tryout session binds the Sparks classes of its level through the engine's Sparks program host (Docs/Design/
     // ScriptRuntime/38-EI6f3b.ko.md section 32.129 b2-D8).
-    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptLevelHooks"];
+    // Localization: the preview game language options start with the source culture tag (Docs/Design/Localization section 8.4 "LZ5e
+    // implementation rules").
+    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptLevelHooks", "Localization"];
 }

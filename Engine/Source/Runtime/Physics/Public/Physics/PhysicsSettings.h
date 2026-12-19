@@ -86,7 +86,7 @@ struct PhysicsSettings {
     // 시뮬레이션 접촉 hit 문턱(cm/s — UE MinDeltaVelocityForHitEvents,
     // PhysicsModule 6.4절·7.1.12절) 이다. 0보다 크면 두 body의 선속도 변화가 성분마다 모두 이 값
     // 이하인 접촉은 hit를 내지 않는다. 0이면 모두 낸다.
-    ROCKS_PROPERTY(Edit, Category = "Chaos Physics", Min = 0, Units = "CentimetersPerSecond")
+    ROCKS_PROPERTY(Edit, Category = "Physics Solver", Min = 0, Units = "CentimetersPerSecond")
     float minDeltaVelocityForHitEvents = 0.0f;
     // body 각속도 상한(도/s — UE MaxAngularVelocity)이다. body가 덮어쓰지 않으면 이 값이다.
     ROCKS_PROPERTY(Edit, Category = "Simulation", Min = 0, ExclusiveMin, Units = "DegreesPerSecond")
@@ -109,9 +109,9 @@ struct PhysicsSettings {
     CombineMode restitutionCombineMode = CombineMode::Average;
     // 상자 충돌 margin(둥근 모서리) 비율과 상한(cm)이다(UE SolverOptions.CollisionMarginFraction·
     // CollisionMarginMax).
-    ROCKS_PROPERTY(Edit, Category = "Chaos Physics|Solver Options", Min = 0)
+    ROCKS_PROPERTY(Edit, Category = "Physics Solver|Solver Options", Min = 0)
     float collisionMarginFraction = DefaultPhysicsCollisionMarginFraction;
-    ROCKS_PROPERTY(Edit, Category = "Chaos Physics|Solver Options", Min = 0, Units = "Centimeters")
+    ROCKS_PROPERTY(Edit, Category = "Physics Solver|Solver Options", Min = 0, Units = "Centimeters")
     float collisionMarginMax = DefaultPhysicsCollisionMarginMax;
     // body dofMode Default의 자유도다(UE DefaultDegreesOfFreedom — 기본 Full3D).
     ROCKS_PROPERTY(Edit, Category = "Simulation")

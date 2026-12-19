@@ -109,7 +109,19 @@ enum class FieldFlags : uint32 {
     // 갖는다).
     ScriptReadOnly = 2048,
     ScriptWritable = 4096,
-    ScriptAssignable = 8192
+    ScriptAssignable = 8192,
+    // property binding 용도 마커다(ROCKS_PROPERTY(BindInput)·BindOutput·BindContext·BindOptional —
+    // Docs/Design/StateTree/07-PropertyBinding.ko.md 7.3절 SRD49, UE instance data 속성의
+    // Category="Input"·"Output"·"Context"와 meta=(Optional)). 앞의 셋 중 하나까지이고,
+    // BindOptional은 BindInput과 함께만, EditorOnly 필드에는 올 수 없다(MetaCompiler·등록
+    // InvalidArgument). 뜻은 binding 소비자가 정한다 — BindInput은 binding이 있어야
+    // 하고(BindOptional이면 없어도 된다), BindOutput은 노드가 쓰는 값(대상 → 소스로 복사),
+    // BindContext는 binding이 없으면 형식·이름이 맞는 문맥 data에 자동으로 묶는다. 안쪽으로
+    // 전파하지 않는다.
+    BindInput = 16384,
+    BindOutput = 32768,
+    BindContext = 65536,
+    BindOptional = 131072
 };
 
 constexpr bool HasFlag(uint32 flags, TypeFlags flag) noexcept {
@@ -118,6 +130,31 @@ constexpr bool HasFlag(uint32 flags, TypeFlags flag) noexcept {
 
 constexpr bool HasFlag(uint32 flags, FieldFlags flag) noexcept {
     return (flags & static_cast<uint32>(flag)) != 0;
+}
+
+// binding 용도 비트(BindInput·BindOutput·BindContext — 하나까지)다.
+inline constexpr uint32 BindingUsageFieldFlags = static_cast<uint32>(FieldFlags::BindInput) |
+                                                 static_cast<uint32>(FieldFlags::BindOutput) |
+                                                 static_cast<uint32>(FieldFlags::BindContext);
+
+// 필드 플래그의 binding 용도 조합이 맞는지다(TypeRegistry 등록과 MetaCompiler가 같은 규칙):
+// 용도 비트는 하나까지, BindOptional은 BindInput과 함께만, EditorOnly와 함께 쓰지 않는다.
+//
+// 사용 예:
+//   if (!ValidBindingFieldFlags(field.flags)) { return InvalidArgument; }
+constexpr bool ValidBindingFieldFlags(uint32 flags) noexcept {
+    const uint32 usage = flags & BindingUsageFieldFlags;
+    if ((usage & (usage - 1)) != 0) {
+        return false;
+    }
+
+    const bool optional = HasFlag(flags, FieldFlags::BindOptional);
+    if (optional && !HasFlag(flags, FieldFlags::BindInput)) {
+        return false;
+    }
+
+    const bool binding = usage != 0 || optional;
+    return !(binding && HasFlag(flags, FieldFlags::EditorOnly));
 }
 
 // 바깥 필드(struct 필드·배열 필드)의 플래그 중 안쪽으로 전파되는
