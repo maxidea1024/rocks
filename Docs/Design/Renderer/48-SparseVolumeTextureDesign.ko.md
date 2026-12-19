@@ -121,3 +121,31 @@ SVT5가 늦어도 SVT1 빌더로 만든 시험 SVT로 SVT2–SVT4·HV8을 진행
 - MaterialSystem 19.4.1절 `MPQ-SparseVolumeTexture`: SVT4가 자원 종류·binding을 정한다(머티리얼 세션이 고친다).
 - TextureStreaming: SVT는 그 문서의 대상 종류 밖이고 D5 규칙만 공유한다.
 - Plume: SVT data interface 요청(D9).
+
+### 48.7 SVT1 세부(개정 497)
+
+1. **상수·voxel 함수**(Texture 모듈 `Texture/SparseVolumeTextureData.h`).
+   - `SparseVolumeTileSize` 16, `SparseVolumeTileBorder` 1, `SparseVolumeTilePaddedSize` 18, `SparseVolumeVoxelsPerPaddedTile` 5832, `SparseVolumeOccupancyWordsPerPaddedTile` 183(⌈5832/32⌉), `SparseVolumeMaxPageTableDim` 2048, `SparseVolumeMaxResourceBytes` 2 GiB(UE SparseVolumeTextureUtility.h:14–19).
+   - 형식 대응(UE → Rocks): R8·G8 → `R8Unorm`, R8G8 → `RG8Unorm`, R8G8B8A8 → `RGBA8Unorm`, B8G8R8A8 → `BGRA8Unorm`, R16F → `R16Float`, G16R16F → `RG16Float`, FloatRGBA → `RGBA16Float`, R32_FLOAT → `R32Float`, G32R32F → `RG32Float`, A32B32G32R32F → `RGBA32Float`, A2B10G10R10 → `RGB10A2Unorm`, FloatR11G11B10 → `RG11B10Ufloat`. `IsSparseVolumeTextureFormat`는 이것과 `Unknown`(속성 없음)만 참이다.
+   - `ReadSparseVolumeVoxel`·`WriteSparseVolumeVoxel`(성분 하나 또는 전부): UE 양자화 그대로다(unorm은 clamp 뒤 × 최대값 버림, half는 `Float16::FromFloat`, RG11B10은 half bit를 잘라 넣음). **정정**: 묶음 형식(RGB10A2·RG11B10)은 쓰기 전에 그 성분 bit를 지운다(UE는 OR만 해서 fallback으로 채운 voxel을 덮어쓸 때 bit가 섞인다 — Utility.cpp:150–166).
+   - `PackSparseVolumePageCoord`(11|11|10)·`PackSparseVolumeTileCoord`(8|8|8)와 풀기.
+2. **쿠킹 데이터**(같은 헤더, 리플렉션 struct — 저장 형식).
+   - `SparseVolumeTextureHeader`: `virtualResolution`·`virtualAabbMin`·`virtualAabbMax`·`pageTableResolution`·`pageTableAabbMin`·`pageTableAabbMax`(IntVec3), `formatA`·`formatB`(PixelFormat 번호 uint8 — TexturePlatformData와 같다), `fallbackA`·`fallbackB`(Vec4).
+     - `MakeSparseVolumeTextureHeader`(UE FHeader 생성자 — page AABB는 voxel AABB ÷ 16 올림, 해상도는 축마다 2의 거듭제곱으로 올림), `AlignSparseVolumeTextureHeader(header, globalMipCount)`(UE UpdatePageTableFromGlobalNumMipLevels — 최소를 2^(mip 수 − 1) 배수로 내림), `ValidateSparseVolumeTextureHeader`(형식·page table 축 ≤ 2048·크기 ≤ 2 GiB, 아니면 InvalidArgument), `SparseVolumeTextureMipCount(aabbMin, aabbMax)`.
+   - `SparseVolumeTextureMipPages`(pageOffset·pageCount), `SparseVolumeTexturePageTopology`(mips·pageCoords·tileIndices·parentIndices — root의 부모는 `SparseVolumeNoParent` 0xFFFFFFFF).
+   - `SparseVolumeTextureTileStreaming`(tileDataOffsets N+1·voxelCountsA·firstStreamingTile)와 `SparseVolumeTextureTileLayout(streaming, tile, bytesA, bytesB)`(UE GetTileInfo — occupancy A·B, voxel A·B의 offset·크기·수, streaming tile의 offset은 root 크기를 뺀 값).
+   - `SparseVolumeTextureFrameData`: header·mipCount·topology·streaming·`rootData`(Array<uint8>)·`streamableMips`(BulkDataRef)·`streamableBytes`(uint64)·`transform`(Transform3d — UE 프레임 FTransform). `ValidateSparseVolumeTextureFrame`이 배열 길이·offset 단조·root page 규칙(맨 위 mip page ≤ 1, offset 0, tile 0)·page tile index 범위를 보고, 어긋나면 CorruptData다.
+3. **에셋 클래스**(`Texture/SparseVolumeTexture.h`).
+   - `SparseVolumeTexture`(추상, Asset 파생): `volumeResolution`·`mipCount`·`formatA`·`formatB`·`fallbackA`·`fallbackB`·`addressX`·`addressY`·`addressZ`(TextureAddress, 기본 Wrap — Border는 빌드가 InvalidArgument)·`streamingPoolSizeFactor` 3·`prefetchFrameCount` 3·`prefetchPercentageStepSize` 20·`prefetchPercentageBias` 20·`frames`(Array<SparseVolumeTextureFrameData>). UE 기본값 그대로다.
+   - `StaticSparseVolumeTexture`(프레임 1)·`AnimatedSparseVolumeTexture`(EditorOnly `previewFrameIndex`) — 구체 클래스.
+   - **UE와 다른 점**: 프레임 객체(`USparseVolumeTextureFrame`)를 두지 않고 프레임은 에셋 안의 struct 배열이다. 머티리얼 파라미터는 SVT 에셋을 가리키고, 소비자가 (에셋, 프레임 index)를 렌더러에 준다(HV8·SVT6). 48.2절 대응표의 프레임 행은 "`SparseVolumeTextureFrameData`(에셋 안 struct)"로 읽는다. 에디터 원본(가져온 voxel)·`bLocalDDCOnly`·가져오기 데이터는 SVT5가 더한다.
+4. **빌더**(TextureTools `TextureTools/SparseVolumeTextureBuild.h`).
+   - `SparseVolumeTextureSource`(UE FTextureData — header·양자화 fallback 둘·mip별 dense page table·덧댄 tile 데이터 A·B·tile 수)와 `SparseVolumeTextureCreateInfo`(voxel AABB·형식 둘·fallback 둘).
+   - `CreateSparseVolumeTextureSource(createInfo, provider)`: provider는 (좌표, 속성, 성분, 값)을 두 번 방문한다(UE IteratePhysicalSource). 값이 fallback 성분과 다르면 그 page를 할당하고(선형 필터용 3×3 확장은 UE 기본 0이라 하지 않는다), tile을 fallback으로 채운 뒤 voxel을 쓴다.
+   - `CreateSparseVolumeTextureSourceFromDense(createInfo, a, b)`: voxel AABB 크기의 dense 배열(x가 가장 빠름, 형식 바이트)에서 fallback과 바이트가 다른 page를 할당한다(UE CreateFromDense).
+   - `LoadSparseVolumeTextureVoxel(source, coord, mip, attribute, addressing)`(UE Load — 주소 모드를 mip 해상도로 적용, 없는 page는 양자화 fallback).
+   - `BuildSparseVolumeTextureFrame(source, addressing, globalMipCount, out frame, out streamable)`: page AABB 맞춤 → mip 0 테두리 → mip(위 2×2×2 page 중 할당된 것이 있으면 할당, voxel = 아래 mip 8개 평균, 테두리) → 파생(위 mip부터 page를 한 줄로, 같은 tile 바이트는 하나로 합침 — UE CityHash 대신 SipHash 후 바이트 비교로 충돌까지 거른다) → topology → tile 압축(root 0번 tile은 `rootData`, 나머지는 streamable 바이트).
+   - `DecompressSparseVolumeTextureTile(frame, root, streamable, tile, attribute, out padded)`: 압축 tile 하나를 덧댄 18³ voxel 바이트로 푼다(올리기 CS의 CPU 거울 — SVT2 대조 기준).
+5. **시험.**
+   - Texture: 형식 표·voxel 읽기/쓰기 왕복(형식 13개, 묶음 형식 덮어쓰기)·좌표 묶음·header 식(AABB 올림·맞춤·mip 수·검증 오류)·tile layout·frame 검증(CorruptData 경우별)·등록 형태와 기본값.
+   - TextureTools: 48.5절 (a) 전부(dense·provider 같은 결과, mip 0 바이트 같음, fallback page 미할당, mip 평균, 테두리 주소 모드 셋, 같은 tile 합침과 충돌 아님, 압축·풀기 왕복, root·streamable 나눔).
