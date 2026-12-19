@@ -2010,6 +2010,25 @@ bool LoweringContext::ConstantFloat(IrValueId value, float& out) const noexcept 
     return true;
 }
 
+bool LoweringContext::IsFloatConstant(IrValueId value, Span<const float> expected) const noexcept {
+    if (value == NoIrValue || expected.Size() == 0 || expected.Size() > MaxIrComponents) {
+        return false;
+    }
+
+    const IrValue& item = translator_.Builder().Value(value);
+    if (item.op != IrOp::Constant || item.type != IrFloat(static_cast<uint8>(expected.Size()))) {
+        return false;
+    }
+
+    for (usize index = 0; index < expected.Size(); ++index) {
+        if (LoweringFloatBits(item.immediate[index]) != expected[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool LoweringContext::ConstantBool(IrValueId value, bool& out) const noexcept {
     if (value == NoIrValue) {
         return false;
