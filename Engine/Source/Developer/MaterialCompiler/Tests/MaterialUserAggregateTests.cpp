@@ -516,7 +516,7 @@ TEST(MaterialUserAggregate_Select) {
     REQUIRE(TranslateWith(surfaces, sources, surfaceOut));
     CHECK(!surfaceOut.succeeded);
     CHECK(HasErrorAt(surfaceOut, MaterialDiagnosticCode::TypeMismatch, surfacePass));
-    CHECK(HasMessage(surfaceOut, "Cannot select values of type 'Substrate'"));
+    CHECK(HasMessage(surfaceOut, "Cannot select values of type 'Surface'"));
 }
 
 // Blend는 칸마다 pixel 방식이다(Blend는 lerp, UseA·UseB는 한쪽). 형이 다르면 UE 문구다.

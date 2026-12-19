@@ -207,7 +207,7 @@ lowering(펼치기·layout 결합·커브 구간식)은 이 interface 위에서 
 - UE 접두 `MaterialExpression`은 뗀다. UE 좌표 접미 `WS`도 뗀다. Rocks 노드의 world 공간은 기본이고, 공간을 고를 수 있는 노드는 속성으로 고른다(`CameraPositionWS` → `CameraPosition`).
 - UE 제품·기능 상표는 기능 이름으로 바꾼다.
   - Substrate → `Surface…`
-  - Nanite → `VirtualizedGeometry…`
+  - Nanite → 식별자 `VirtualizedGeometry…`(노드 id·문맥 값·번역 대상 칸). 화면 이름은 사용자 결정 Rocks 이름 Polyte다(2026-12-10 — 메뉴 "Polyte Pass Switch"·범주 "Polyte"·핀 표시 이름 "Polyte"). 식별자는 저장 이름이라 Polyte 구현 단계에서 `Polyte…`로 바꾼다(메시 `VirtualGeometrySettings`와 같은 때 — 개정 145)
   - Lightmass → `LightBake…`
   - Lumen card → `SurfaceCache…`
   - Paper2D → `Sprite2D`
@@ -224,6 +224,13 @@ lowering(펼치기·layout 결합·커브 구간식)은 이 interface 위에서 
   - 프로필 기능이면 `…FeatureSwitch`: `DistanceFieldsRenderingSwitch` → `DistanceFieldFeatureSwitch`
   - 실행 중 값이면 `…Switch`: `MeshPaintTextureSwitch`
 - 표시 이름(메뉴)은 영어다. 핀 키(`PinKey`)는 UE 입력 이름을 기본으로 쓴다. UE 에셋 변환(UnrealExchange)이 핀을 이름으로 잇기 때문이다. 예외는 노드 정의 주석에 적는다.
+- **화면 문구에는 UE 제품 이름을 쓰지 않는다(개정 145).** 메뉴·범주·핀 표시 이름·enum 표시 이름·번역 진단 문구가 대상이다. UE 문구를 옮긴 진단도 제품 이름만 바꾼다.
+  - Substrate → 노드 이름 그대로 Surface: "Surface To Decal node …", "Surface Single Layer Water node …", "Surface error: Operator …", 진단 형 이름 'Surface'(6.12절).
+  - Nanite → Polyte: 핀 표시 이름 "Polyte", "Missing input Polyte".
+  - Lightmass → 기능 이름 Light Bake(EditorMetadata 5.19절과 같다): 핀 표시 이름 "Light Bake", "Missing input Light Bake".
+  - 필드 표시 이름도 같다: `virtualizedGeometryOverride`는 "Polyte Override Material"(UE "Nanite Override Material")이다.
+  - 화면에 나오지 않는 대응은 그대로 둔다: 핀 키(UE 입력 이름 `Nanite`·`Lightmass` — UE 에셋 변환이 잇는 이름), 메뉴 검색 keywords의 UE 클래스 이름(`NaniteReplace` — UE 사용자가 옛 이름으로 노드를 찾는 길), 근거 주석.
+  - 지형 노드 `Landscape.*`의 id·범주는 지형 스펙이 `Terrain.*`로 등록할 때(지형 01장·TN5) 바뀐다. 그 전에는 등록되지 않는 Plugin 행이라 화면에 나오지 않는다.
 - UE 클래스 이름은 19.6절 표, 19.9–19.12절 대응표, 근거에만 쓴다.
 
 ### 19.6 노드 표
