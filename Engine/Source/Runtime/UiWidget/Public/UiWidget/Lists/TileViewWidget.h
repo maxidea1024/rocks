@@ -13,6 +13,15 @@ public:
     // 타일 폭과 남는 폭 나누기다(TileView::SetTileWidth — stretchToFill 거짓이면 폭 고정, 오른쪽에
     // 여백). 폭이 양의 유한수가 아니면 InvalidArgument이고 그대로다.
     Result<void> SetTileWidth(float width, bool stretchToFill = true) noexcept;
+    // 줄 끝의 좌우 패드·방향키 이동이 앞뒤 줄로 넘어가는지다(UE UTileView
+    // bWrapHorizontalNavigation — 기본 거짓이면 줄 끝 좌우는 초점을 목록 밖으로 보낸다).
+    //
+    // 사용 예: tiles.SetWrapHorizontalNavigation(true);
+    void SetWrapHorizontalNavigation(bool enabled) noexcept;
+    // 줄 끝 좌우 이동이 앞뒤 줄로 넘어가는지다(SetWrapHorizontalNavigation 값 — 기본 거짓).
+    bool WrapHorizontalNavigation() const noexcept {
+        return wrapHorizontalNavigation_;
+    }
 
 protected:
     Result<SharedPtr<Element>>
@@ -28,6 +37,10 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "stretchToFill", Edit, Category = "List Entries",
                    Help = "Shares the width left over in a row among its tiles.")
     bool stretchToFill_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "wrapHorizontalNavigation", Edit, Category = "Navigation",
+                   DisplayName = "Wrap Horizontal Navigation",
+                   Help = "Lets left and right navigation wrap to the tile on the opposite edge.")
+    bool wrapHorizontalNavigation_ = false;
 };
 
 } // namespace rocks::ui

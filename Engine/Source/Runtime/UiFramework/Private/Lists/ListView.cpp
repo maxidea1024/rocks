@@ -143,6 +143,10 @@ void ListView::SetPointerScrolling(bool enabled) noexcept {
     pointerScrolling_ = enabled;
 }
 
+void ListView::SetWrapHorizontalNavigation(bool enabled) noexcept {
+    wrapHorizontalNavigation_ = enabled;
+}
+
 void ListView::SetSelectOnNavigation(bool enabled) noexcept {
     selectOnNavigation_ = enabled;
 }
@@ -1781,15 +1785,31 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     }
 
     const uint32 anchor = rangeAnchor_.ValueOr(static_cast<uint32>(index));
+    const int64 count = static_cast<int64>(ItemCount());
+    // 목표가 범위 밖이면 처리하지 않아 초점이 목록 밖으로 나간다(UE SListView·STileView
+    // OnNavigation의 경계 탈출 — 끝에 붙잡지 않는다).
     switch (pressed) {
     case input::Key::Up:
         if (hasAnchor) {
             index -= columns;
+            if (index < 0) {
+                return {};
+            }
         }
         break;
     case input::Key::Down:
         if (hasAnchor) {
+            const int64 line = index / columns;
             index += columns;
+            if (index >= count) {
+                // 들쭉날쭉한 마지막 줄: 지금 줄이 마지막 줄이 아니면 마지막 항목으로 간다(UE).
+                const int64 lines = (count + columns - 1) / columns;
+                if (line + 1 >= lines) {
+                    return {};
+                }
+
+                index = count - 1;
+            }
         }
         break;
     case input::Key::Left:
@@ -1799,7 +1819,19 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
         }
 
         if (hasAnchor) {
-            index += pressed == input::Key::Right ? 1 : -1;
+            const bool right = pressed == input::Key::Right;
+            const int64 column = index % columns;
+            // 타일 좌우는 같은 줄 안에서만 움직인다(UE UTileView bWrapHorizontalNavigation 기본
+            // 거짓). wrap이면 앞뒤 줄로 넘어간다.
+            const bool edge = right ? column == static_cast<int64>(columns) - 1 : column == 0;
+            if (edge && !wrapHorizontalNavigation_) {
+                return {};
+            }
+
+            index += right ? 1 : -1;
+            if (index < 0 || index >= count) {
+                return {};
+            }
         }
         break;
     case input::Key::Home:
@@ -1831,6 +1863,13 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     }
 
     const uint32 target = *selectable;
+    // 건너뛰기가 타일 좌우를 다른 줄로 데려가면 wrap이 아닐 때 처리하지 않는다(줄 안 규칙 유지).
+    const bool horizontal = pressed == input::Key::Left || pressed == input::Key::Right;
+    if (horizontal && columns > 1 && !wrapHorizontalNavigation_ &&
+        static_cast<int64>(target) / columns != current / columns) {
+        return {};
+    }
+
     if (multi && selectOnNavigation_ && IsShiftDown(user)) {
         SetRangeAnchor(anchor, ItemAt(anchor).key);
         auto range = SelectRange(anchor, target, SelectionCause::Navigation);

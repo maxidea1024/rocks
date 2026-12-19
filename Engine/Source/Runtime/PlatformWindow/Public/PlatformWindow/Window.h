@@ -105,6 +105,11 @@ struct WindowDesc {
     // 영역으로 줄여 그 안으로 밀어 넣는다. owner가 최소화돼 있으면 그 모니터 가운데).
     // useDesktopPosition이 우선한다.
     bool centerOnOwner = false;
+    // 처음 보일 때 최대화한다(UE FWindow InitiallyMaximized — Docs/Design/RocksStrata 43.4.1절
+    // 2, 홈 창). Windows는 생성 때 visible이면 그때, 숨긴 채 만들었으면 첫 ShowAndActivate에서
+    // 최대화해 보인다. 복원 크기는 width·height다. resizable·maximizable이 모두 참일 때만이고, 다른
+    // 플랫폼은 무시한다.
+    bool initiallyMaximized = false;
 };
 
 // 창 계층의 로그 카테고리다(Docs/Design/LoggingSystem.ko.md 13절). 창 생성 실패는 창을 여는
