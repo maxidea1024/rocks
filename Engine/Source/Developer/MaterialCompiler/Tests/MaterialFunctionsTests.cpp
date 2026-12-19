@@ -21,6 +21,8 @@ constexpr Guid FunctionAssetG{FunctionAssetHigh, 2};
 constexpr Guid SampleAssetM{FunctionAssetHigh, 3};
 // 파라미터를 가진 MaterialSample 참조 머티리얼이다.
 constexpr Guid SampleAssetN{FunctionAssetHigh, 4};
+// 고전 핀만 이은 MaterialSample 참조 머티리얼이다(Surface 연결 없음).
+constexpr Guid SampleAssetClassic{FunctionAssetHigh, 5};
 constexpr Guid FunctionInputIdIn{0x4d41464e494e5054ull, 1};
 constexpr Guid FunctionOutputIdOut{0x4d41464e4f555450ull, 1};
 constexpr Guid FunctionOutputIdSecond{0x4d41464e4f555450ull, 2};
@@ -758,6 +760,27 @@ TEST(MaterialFunctions_MoreCallErrors) {
         REQUIRE(TranslateWithSources(main, &sources, out));
         CHECK(!out.succeeded);
         CHECK(HasMessageAt(out, sample, item.message));
+    }
+
+    {
+        // 고전 핀만 이은 머티리얼도 Surface 연결이 없다(UE MaterialSample은 FrontMaterial 식만
+        // 컴파일한다 — 숨은 변환을 펼치지 않는다, 5.6.1절 MS11d).
+        GraphFixture classic(env);
+        classic.Connect(AddConstant(classic, 0.5f), "Result", OutputNodeId, "EmissiveColor");
+        MaterialGraphSnapshot classicSnapshot;
+        classicSnapshot.asset = SampleAssetClassic;
+        classicSnapshot.name = "Classic";
+        classicSnapshot.document = &classic.document;
+        REQUIRE(sources.AddMaterial(classicSnapshot));
+        GraphFixture main(env);
+        MaterialSampleProperties properties;
+        properties.materialReference.assetId = AssetId{SampleAssetClassic};
+        const Guid sample = main.Add("Material.MaterialSample", env.Save(properties));
+        main.Connect(sample, "Front Material", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateWithSources(main, &sources, out));
+        CHECK(!out.succeeded);
+        CHECK(HasMessageAt(out, sample, "Referenced material has no Surface connection"));
     }
 
     {

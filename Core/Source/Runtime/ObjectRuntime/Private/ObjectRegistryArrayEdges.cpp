@@ -3,8 +3,9 @@
 #include <Object/ObjectRegistry.h>
 
 // ObjectRegistry의 ObjectRefArray 간선 편집이다. live 변경(InsertArrayEdge·ReplaceArrayEdge·
-// RemoveArrayEdge·ClearArrayEdges)과 생성 트랜잭션의 staged 지정(AssignArrayEdges)을 둔다. owner·
-// 대상 검증은 ObjectRegistryEdges.cpp, 버퍼 용량·반환 도우미는 ObjectRegistryInternal.h다.
+// RemoveArrayEdge·ClearArrayEdges·AssignLiveArrayEdges)과 생성 트랜잭션의 staged 지정
+// (AssignArrayEdges)을 둔다. owner·대상 검증은 ObjectRegistryEdges.cpp, 버퍼 용량·반환
+// 도우미는 ObjectRegistryInternal.h다.
 namespace rocks {
 
 using namespace registry_detail;
@@ -428,6 +429,190 @@ Result<void> ObjectRegistry::ClearArrayEdges(const ObjectAccessContext& access, 
     storage.size = 0;
     ApplyTallyLocked(tally, ReferenceChangeCause::Edit, 0);
     return Result<void>::Success();
+}
+
+Result<void> ObjectRegistry::AssignLiveArrayEdges(const ObjectAccessContext& access,
+                                                  ObjectHandle owner,
+                                                  detail::ObjectRefArrayStorage& storage,
+                                                  Span<const ObjectHandle> targets,
+                                                  const void* nativeType) noexcept {
+    auto valid = CheckAccess(access);
+    if (!valid) {
+        return valid;
+    }
+
+    if (targets.Size() > NumericLimits<uint32>::Max()) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    const auto count = static_cast<uint32>(targets.Size());
+    Allocator& allocator = *storage.allocator;
+    // owner와 모든 대상을 검증한다(잠금 보유). 하나라도 틀리면 불변이다.
+    auto validateLocked = [&]() noexcept -> Result<void> {
+        if (processing_ || closed_) {
+            return Result<void>::Failure(closed_ ? ErrorCode::ShuttingDown : ErrorCode::Busy);
+        }
+
+        auto checked = CheckContainerOwnerLocked(owner, &storage, sizeof(storage), 0, false);
+        if (!checked) {
+            return checked;
+        }
+
+        const Slot& source = *FindSlot(owner);
+        for (uint32 index = 0; index < count; ++index) {
+            if (targets[index].IsNull()) {
+                continue;
+            }
+
+            checked = CheckTargetLocked(targets[index], 0, nativeType);
+            if (!checked) {
+                return checked;
+            }
+
+            checked = CheckPermanentEdgeLocked(source, targets[index]);
+            if (!checked) {
+                return checked;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    // 대상을 모두 shade한 뒤(실패면 불변) 옛 원소를 장부에서 빼고 buffer에 정규화해 복사·게시하며
+    // 새 원소를 장부에 더한다. 옛 값은 복사 전에 읽으므로 targets가 같은 배열이어도 된다. 새
+    // 버퍼로 바꾸면 잠금 밖에서 반환할 옛 버퍼를 돌려준다.
+    auto publishLocked = [&](ObjectHandle* buffer,
+                             uint32 capacity) noexcept -> Result<ObjectHandle*> {
+        for (uint32 index = 0; index < count; ++index) {
+            if (!targets[index].IsNull()) {
+                const ErrorCode shaded = ShadeLocked(targets[index]);
+                if (shaded != ErrorCode::None) {
+                    return Result<ObjectHandle*>::Failure(shaded);
+                }
+            }
+        }
+
+        const Slot& source = *FindSlot(owner);
+        LedgerClearLocked(source, storage.data, storage.size);
+        for (uint32 index = 0; index < count; ++index) {
+            buffer[index] = targets[index].IsNull() ? ObjectHandle{} : targets[index];
+            LedgerEditLocked(source, ObjectHandle{}, buffer[index]);
+        }
+
+        ObjectHandle* previous = buffer != storage.data ? storage.data : nullptr;
+        storage.data = buffer;
+        storage.capacity = capacity;
+        storage.size = count;
+        return Result<ObjectHandle*>::Success(previous);
+    };
+
+    bool observed = false;
+    ObjectHandle package;
+    {
+        platform::LockGuard lock(gate_);
+        auto checked = validateLocked();
+        if (!checked) {
+            return checked;
+        }
+
+        const Slot& source = *FindSlot(owner);
+        observed = ObservesOwnerLocked(source);
+        if (!observed && count <= storage.capacity) {
+            auto published = publishLocked(storage.data, storage.capacity);
+            return published ? Result<void>::Success() : Result<void>::Failure(published.Error());
+        }
+
+        // 다중 간선 지점(Docs/Design/ObjectFoundations.ko.md 3절): 처리 표시 아래 잠금 밖에서 쌍을
+        // 합치고 예약·할당한다. 그동안 다른 변경·Collect는 Busy라 배열 내용은 그대로이고, 대상의
+        // 파괴 요청은 다시 잠근 뒤 재검증이 잡는다.
+        if (observed) {
+            package = HandleOf(*ColdOf(source).outermost);
+        }
+
+        processing_ = true;
+    }
+
+    // 옛 원소 −1과 새 원소 +1을 쌍별로 합치고, 합이 0인 쌍(같은 패키지 대상을 남기거나 맞바꾼
+    // 것)은 기록·예약하지 않는다.
+    EdgeTally net(allocator_);
+    if (observed) {
+        EdgeTally tally(allocator_);
+        MarkState state{this, nullptr};
+        state.tally = &tally;
+        state.ownerPackage = package;
+        state.delta = -1;
+        for (uint32 position = 0; position < storage.size && state.error == ErrorCode::None;
+             ++position) {
+            TallyEdge(&state, storage.data[position]);
+        }
+
+        state.delta = 1;
+        for (uint32 index = 0; index < count && state.error == ErrorCode::None; ++index) {
+            TallyEdge(&state, targets[index]);
+        }
+
+        if (state.error != ErrorCode::None) {
+            return EndProcessing(Result<void>::Failure(state.error));
+        }
+
+        for (const EdgeTally::Pair& pair : tally.pairs) {
+            if (pair.delta == 0) {
+                continue;
+            }
+
+            if (auto added = net.Add(pair.owner, pair.target, pair.delta); !added) {
+                return EndProcessing(Move(added));
+            }
+        }
+
+        if (auto reserved = ReserveTally(net, ReferenceChangeCause::Edit, 0); !reserved) {
+            return EndProcessing(Move(reserved));
+        }
+    }
+
+    // allocator 콜백의 Registry 재진입은 처리 표시라 Busy다.
+    ObjectHandle* fresh = nullptr;
+    if (count > storage.capacity) {
+        auto memory = allocator.Allocate(sizeof(ObjectHandle) * count, alignof(ObjectHandle),
+                                         ObjectRefArrayTag);
+        if (!memory) {
+            return EndProcessing(Result<void>::Failure(memory.Error()));
+        }
+
+        fresh = static_cast<ObjectHandle*>(memory.Value());
+    }
+
+    ObjectHandle* release = fresh;
+    Result<void> result = Result<void>::Success();
+    {
+        platform::LockGuard lock(gate_);
+        processing_ = false;
+        result = validateLocked();
+        if (result && observed &&
+            MissingKeysLocked(net, ReferenceChangeCause::Edit, 0) > ObserverFreeLocked()) {
+            result = Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        if (result && fresh == nullptr && count > storage.capacity) {
+            result = Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        if (result) {
+            auto published = fresh != nullptr ? publishLocked(fresh, count)
+                                              : publishLocked(storage.data, storage.capacity);
+            if (published) {
+                release = published.Value();
+                if (observed) {
+                    ApplyTallyLocked(net, ReferenceChangeCause::Edit, 0);
+                }
+            } else {
+                result = Result<void>::Failure(published.Error());
+            }
+        }
+    }
+
+    // 옛(또는 쓰이지 않은) 버퍼는 잠금 밖에서 반환한다.
+    ReleaseContainerMemory(allocator, release);
+    return result;
 }
 
 Result<void> ObjectRegistry::AssignArrayEdges(const ObjectAccessContext& access, ObjectHandle owner,

@@ -96,6 +96,19 @@ public:
     // 바뀐 프레임도 호스트가 이것을 보고 다시 그린다). 게시가 실패해 재시도를 기다리는 갱신은 세지
     // 않는다(다른 이유로 그리는 프레임에 다시 보낸다 — 41.12절 4항). 기본 거짓이다.
     virtual bool HasPendingMaterialUpdates() const noexcept;
+    // UI 그리기 밖에서 텍스처 내용이 바뀌었다고 알린다(Docs/Design/UiToolkit 41.18절 — 장면
+    // viewport가 렌더 타깃을 그린 프레임 등). 창은 그리기 목록이 바뀐 프레임만 제출하므로, 이
+    // 텍스처를 그리는 창은 목록이 같아도 다음 프레임에 다시 제출한다.
+    // UpdateTexture·ResizeRenderTarget은 구현이 스스로 올린다. 모르는 id는 무시한다. 기본은 아무
+    // 일도 하지 않는다.
+    //
+    // 사용 예(장면 프레임이 타깃을 그린 뒤):
+    //   renderer.NoteTextureContentChanged(viewportTarget);
+    virtual void NoteTextureContentChanged(UiTextureId texture) noexcept;
+    // 텍스처 내용 revision이다(41.18절). 인자 없는 것은 모든 텍스처의 바뀜을 세고, 텍스처별 것은 그
+    // 텍스처가 마지막으로 바뀐 때의 전체 값이다. 둘 다 늘기만 한다. 모르는 id·기본은 0이다.
+    virtual uint64 TextureContentRevision() const noexcept;
+    virtual uint64 TextureContentRevision(UiTextureId texture) const noexcept;
     // 렌더러 생존 표지다(41.12절 6항). 머티리얼을 그리는 렌더러는 첫 CreateMaterial 때 만들어
     // 소멸할 때까지 쥔다. 표지가 없으면 빈 WeakPtr다(기본).
     virtual WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept;

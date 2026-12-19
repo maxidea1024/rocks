@@ -52,4 +52,19 @@ ActionButtonStyle MakeActionButtonStyle(const StyleMetrics& metrics, ActionButto
 ToolBarStyle MakeToolBarStyle(const StyleMetrics& metrics) noexcept;
 ToolBarStyle MakeSlimToolBarStyle(const StyleMetrics& metrics) noexcept;
 
+// backplate 칸 종류다(UE BackplateLeft·LeftPlay·Center·CenterStop·Right·RightCombo).
+enum class BackplateToolBarKind : uint8 {
+    Left,
+    LeftPlay,
+    Center,
+    CenterStop,
+    Right,
+    RightCombo
+};
+
+// 플레이 묶음 backplate 칸 스타일이다(Docs/Design/RocksStrata 44.4.1 3 — UE StarshipStyle.cpp
+// 6173–6282행, 바탕은 라벨을 끈 SlimToolBar = UE AssetEditorToolbar).
+ToolBarStyle MakeBackplateToolBarStyle(const StyleMetrics& metrics,
+                                       BackplateToolBarKind kind) noexcept;
+
 } // namespace rocks::ui::detail

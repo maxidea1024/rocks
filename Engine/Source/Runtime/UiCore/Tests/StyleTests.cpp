@@ -1,10 +1,15 @@
+#include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/GameWidgetStyles.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiCore/Styles/Typeface.h>
 
 using namespace rocks;
@@ -78,6 +83,130 @@ TEST(UiCore_StyleBrushResolvesThemeColors) {
     const StyleColorContext context{{0.25f, 0.5f, 0.75f, 1.0f}, {1, 1, 1, 1}};
     CHECK(inherited.Resolve(theme, context).tint == context.foreground);
     CHECK(StyleBrush::Color(ThemeSlot::Panel).Resolve(theme, {}).mode == BrushMode::Box);
+}
+
+// 파생 테마 색(Docs/Design/RocksStrata 44.4.1 2 — UE backplate 올림 채도 x0.5·눌림 명도 x0.5):
+// 배율 1은 테마 색 그대로, 채도 0은 회색(명도 유지), 명도 0.5는 RGB 절반, 알파 그대로, 0..1로
+// 자름, 유한하지 않거나 음수 배율은 InvalidArgument다.
+TEST(UiCore_ColorRefThemeScaled) {
+    const ThemeColors& theme = DefaultThemeColors();
+    const StyleColorContext context;
+    const LinearColor green = theme.Get(ThemeSlot::AccentGreen);
+    auto same = ColorRef::FromThemeScaled(ThemeSlot::AccentGreen, 1.0f, 1.0f);
+    REQUIRE(same);
+    CHECK(same.Value().IsValid());
+    CHECK(same.Value().Resolve(theme, context) == green);
+
+    auto gray = ColorRef::FromThemeScaled(ThemeSlot::AccentGreen, 0.0f, 1.0f);
+    REQUIRE(gray);
+    const LinearColor grayColor = gray.Value().Resolve(theme, context);
+    const float top = math::Max(green.r, math::Max(green.g, green.b));
+    CHECK(math::Abs(grayColor.r - top) < 1.0e-5f);
+    CHECK(math::Abs(grayColor.g - top) < 1.0e-5f);
+    CHECK(math::Abs(grayColor.b - top) < 1.0e-5f);
+    CHECK(grayColor.a == green.a);
+
+    auto dark = ColorRef::FromThemeScaled(ThemeSlot::AccentGreen, 1.0f, 0.5f);
+    REQUIRE(dark);
+    const LinearColor darkColor = dark.Value().Resolve(theme, context);
+    CHECK(math::Abs(darkColor.r - green.r * 0.5f) < 1.0e-5f);
+    CHECK(math::Abs(darkColor.g - green.g * 0.5f) < 1.0e-5f);
+    CHECK(math::Abs(darkColor.b - green.b * 0.5f) < 1.0e-5f);
+
+    // 명도를 키워도 1을 넘지 않는다.
+    auto bright = ColorRef::FromThemeScaled(ThemeSlot::AccentGreen, 1.0f, 100.0f);
+    REQUIRE(bright);
+    const LinearColor brightColor = bright.Value().Resolve(theme, context);
+    CHECK(math::Max(brightColor.r, math::Max(brightColor.g, brightColor.b)) <= 1.0f + 1.0e-5f);
+
+    CHECK(ColorRef::FromThemeScaled(ThemeSlot::AccentGreen, -0.1f, 1.0f).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(ColorRef::FromThemeScaled(ThemeSlot::AccentGreen, 1.0f,
+                                    platform::PlatformMath::QuietNaN<float>())
+              .Error() == ErrorCode::InvalidArgument);
+    // 다른 배율은 다른 색 참조다(스타일 비교가 바뀜을 본다).
+    CHECK(!(dark.Value() == ColorRef::FromTheme(ThemeSlot::AccentGreen)));
+}
+
+// 플레이 묶음 backplate 칸 스타일 여섯(Docs/Design/RocksStrata 44.4.1 3 — UE StarshipStyle.cpp
+// 6173–6282행): 에디터 집합에 있고, Dropdown 둥근 바탕 모서리·단추 여백·칸 여백·구분선 여백이 UE
+// 값이며, Play·Stop 전경은 초록·빨강과 그 올림·눌림 파생색, RightCombo는 세로 말줄임 화살표다.
+TEST(UiCore_BackplateToolBarStylesMatchUe) {
+    SystemAllocator allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor);
+    struct Expected {
+        StringView name;
+        Vec4 corners;
+        Vec4 buttonPadding;
+        Vec4 slotPadding;
+        Vec4 separatorPadding;
+    };
+    constexpr Expected expected[] = {
+        {BackplateLeftToolBarStyleName, {4, 0, 0, 4}, {8, 2, 6, 2}, {10, 0, 0, 0}, {0, 0, 8, 0}},
+        {BackplateLeftPlayToolBarStyleName,
+         {4, 0, 0, 4},
+         {8, 2, 6, 2},
+         {10, 0, 0, 0},
+         {0, 0, 8, 0}},
+        {BackplateCenterToolBarStyleName, {0, 0, 0, 0}, {2, 2, 6, 2}, {0, 0, 0, 0}, {0, 0, 8, 0}},
+        {BackplateCenterStopToolBarStyleName,
+         {0, 0, 0, 0},
+         {2, 2, 6, 2},
+         {0, 0, 0, 0},
+         {0, 0, 8, 0}},
+        {BackplateRightToolBarStyleName, {0, 4, 4, 0}, {2, 2, 8, 2}, {0, 0, 4, 0}, {4, -5, 8, -5}},
+        {BackplateRightComboToolBarStyleName,
+         {0, 4, 4, 0},
+         {7, 2, 6, 2},
+         {10, 0, 0, 0},
+         {8, 0, 8, 0}}};
+    const ColorRef dropdown = ColorRef::FromTheme(ThemeSlot::Dropdown);
+    for (const Expected& entry : expected) {
+        const ToolBarStyle* style = editor->Find<ToolBarStyle>(entry.name);
+        REQUIRE(style);
+        CHECK(!style->showLabels);
+        const ButtonStyle& button = style->button;
+        for (const StyleBrush* brush :
+             {&button.normal, &button.hovered, &button.pressed, &button.disabled}) {
+            CHECK(brush->mode == BrushMode::RoundedBox);
+            CHECK(brush->fill == dropdown);
+            CHECK(brush->cornerRadii == entry.corners);
+            CHECK(brush->outlineWidth == 0.0f);
+        }
+
+        CHECK(button.normalPadding == entry.buttonPadding);
+        CHECK(button.pressedPadding == entry.buttonPadding);
+        CHECK(style->buttonPadding == entry.slotPadding);
+        CHECK(style->separatorPadding == entry.separatorPadding);
+    }
+
+    const ToolBarStyle* play = editor->Find<ToolBarStyle>(BackplateLeftPlayToolBarStyleName);
+    const ToolBarStyle* stop = editor->Find<ToolBarStyle>(BackplateCenterStopToolBarStyleName);
+    const ToolBarStyle* left = editor->Find<ToolBarStyle>(BackplateLeftToolBarStyleName);
+    REQUIRE(play && stop && left);
+    CHECK(play->button.normalForeground == ColorRef::FromTheme(ThemeSlot::AccentGreen));
+    CHECK(play->button.hoveredForeground ==
+          ColorRef::FromThemeScaled(ThemeSlot::AccentGreen, 0.5f, 1.0f).Value());
+    CHECK(play->button.pressedForeground ==
+          ColorRef::FromThemeScaled(ThemeSlot::AccentGreen, 1.0f, 0.5f).Value());
+    CHECK(stop->button.normalForeground == ColorRef::FromTheme(ThemeSlot::AccentRed));
+    CHECK(stop->button.hoveredForeground ==
+          ColorRef::FromThemeScaled(ThemeSlot::AccentRed, 0.5f, 1.0f).Value());
+    CHECK(stop->button.pressedForeground ==
+          ColorRef::FromThemeScaled(ThemeSlot::AccentRed, 1.0f, 0.5f).Value());
+    // 다른 칸은 SlimToolBar 전경 그대로다.
+    CHECK(left->button.normalForeground == ColorRef::FromTheme(ThemeSlot::Foreground));
+
+    const ToolBarStyle* combo = editor->Find<ToolBarStyle>(BackplateRightComboToolBarStyleName);
+    REQUIRE(combo);
+    CHECK(combo->comboButtonPadding == Vec4(1, 0, 8, 0));
+    CHECK(combo->comboButton.button == combo->button);
+    CHECK(combo->comboButton.downArrowPadding == Vec4(1, 0, 2, 0));
+    CHECK(combo->comboButton.downArrow.vectorImage == icons::EllipsisVerticalNarrow);
+    CHECK(combo->comboButton.downArrow.imageSize == Vec2(6, 24));
 }
 
 TEST(UiCore_TextStylesMatchUe) {

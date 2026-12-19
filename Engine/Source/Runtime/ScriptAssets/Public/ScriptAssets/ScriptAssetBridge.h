@@ -113,15 +113,18 @@ public:
         return queue_.Size();
     }
 
-    // 에셋 값(host 값 `Asset`)의 AssetId다. 에셋 값이 아니거나 놓인 칸이면 null id다.
+    // 에셋 값(host 값 `Asset`)의 AssetId다. 언어별 판이 있는 에셋은 원본(논리) id다(25장 29.38절
+    // c6-D1 — 칸 lease의 Asset()은 지금 언어의 판 id일 수 있어 LeaseOf(v)->Asset()과 다를 수 있다).
+    // 에셋 값이 아니거나 놓인 칸이면 null id다.
     AssetId AssetOf(uint64 value) const noexcept;
 
     // 에셋 값(host 값 `Asset`)의 칸이 쥔 lease다(25장 29.21절 b3-D2 — 에셋을 엔진 API에 넘기는 host
     // 정의 함수가 쓴다, 예 `World.Spawn(prefab, at)`). 하드 리터럴의 미해석 칸이면 여기서 해석한다
     // (29.32절 c4-D4 — 상주 에셋의 lease를 얻는다). 에셋 값이 아니거나 놓인 칸이면 null, 해석에
     // 실패하면 원인 Error 로그 뒤 null이다(AssetOf는 그때도 id를 준다 — 부른 쪽이 둘을 가른다).
-    // 포인터는 다음 표시 회수(Collect)·runtime 닫힘 전까지 유효하다 — 부름 안에서만 쓴다(스크립트가
-    // 그 값을 쥔 동안은 회수가 칸을 놓지 않는다).
+    // 포인터는 다음 표시 회수(Collect)·로드 완료(언어를 바꾼 뒤 새 판이 칸의 lease를 바꾼다 —
+    // c6-D2)·runtime 닫힘 전까지 유효하다 — 부름 안에서만 쓴다(스크립트가 그 값을 쥔 동안은 회수가
+    // 칸을 놓지 않는다).
     //
     // 사용 예(host 정의 함수 call 안):
     //   const AssetLease* lease = assets.LeaseOf(call.Refs()[1]);
@@ -147,7 +150,7 @@ private:
         ScriptAssetBridge* bridge = nullptr;
     };
 
-    // 에셋 표 칸이다(같은 AssetId는 칸 하나 — a1-D3).
+    // 에셋 표 칸이다(같은 원본 id는 칸 하나 — a1-D3·c6-D1, id는 원본 id다).
     // lease가 없으면 미해석 칸이다(하드 리터럴 make — 29.32절 c4-D3). marked는 회수 때
     // session·요청이 쥔 칸, pinned는 캡처한 클래스 초기값이 가리키는 칸이다(c4-D6).
     struct AssetSlot {
@@ -287,8 +290,10 @@ private:
     // 원소 element의 오류로 요청을 끝낸다(남은 원소의 요청을 놓는다 — Warning).
     void FailRequest(uint32 slot, uint32 element, ErrorCode error,
                      const AssetDiagnostic& diagnostic) noexcept;
-    // lease를 에셋 표 칸에 넣고(같은 AssetId면 그 칸 — 칸이 미해석이면 새 lease를 넣고, 아니면 새
-    // lease는 놓는다) 값을 준다. 할당 실패는 OutOfMemory다.
+    // lease를 에셋 표 칸에 넣고 값을 준다. 칸 키는 lease의 원본 id다(c6-D1 — 판 lease도 원본 칸).
+    // 칸이 미해석이면 새 lease를 넣고, 칸이 옛 언어의 판을 쥐고 새 lease가 지금 언어의 판이면 바꾸고
+    // (c6-D2), 아니면 새 lease는 놓는다. 실패: 할당 OutOfMemory, SourceAssetOf·ResolveLocalizedAsset의
+    // 오류(InvalidArgument·WrongThread).
     Result<uint64> AdoptAsset(AssetLease&& lease) noexcept;
     // 칸을 비우고 세대를 올린다.
     void FreeAsset(uint32 slot) noexcept;

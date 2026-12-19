@@ -15,6 +15,7 @@
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -135,26 +136,39 @@ Result<void> ShellToolBar::RegisterEntries() noexcept {
 
     // Play: Tryout Play·Resume·Pause·Skip·Stop이다(35.14절 4 — 글·툴팁·켜짐·보임·단축키는
     // Strata.PlayWorld 명령, UE FPlayWorldCommands 툴바 순서). 보임은 명령이 정한다: 세션이
-    // 없으면 Play·Skip·Stop, 돌면 Pause·Skip·Stop, pause면 Resume·Skip·Stop이다.
+    // 없으면 Play·Skip·Stop, 돌면 Pause·Skip·Stop, pause면 Resume·Skip·Stop이다. 칸 스타일은
+    // backplate 묶음이다(44.4.1 4 — UE BuildToolbar StyleNameOverride: Play LeftPlay, Resume·Pause
+    // Left, Skip Center, Stop CenterStop, 끝의 Play Options RightCombo).
     struct PlayEntry {
         StringView name;
         ui::VectorImageKey icon;
         Guid command;
+        StringView style;
     };
 
     for (const PlayEntry& entry :
-         {PlayEntry{ToolBarPlayEntry, ui::icons::Play, PlayWorldPlayCommand},
-          PlayEntry{ToolBarResumeEntry, ui::icons::Play, PlayWorldResumeCommand},
-          PlayEntry{ToolBarPauseEntry, ui::icons::Pause, PlayWorldPauseCommand},
-          PlayEntry{ToolBarSkipEntry, ui::icons::Skip, PlayWorldSkipCommand},
-          PlayEntry{ToolBarStopEntry, ui::icons::Stop, PlayWorldStopCommand}}) {
+         {PlayEntry{ToolBarPlayEntry, ui::icons::Play, PlayWorldPlayCommand,
+                    ui::BackplateLeftPlayToolBarStyleName},
+          PlayEntry{ToolBarResumeEntry, ui::icons::Play, PlayWorldResumeCommand,
+                    ui::BackplateLeftToolBarStyleName},
+          PlayEntry{ToolBarPauseEntry, ui::icons::Pause, PlayWorldPauseCommand,
+                    ui::BackplateLeftToolBarStyleName},
+          PlayEntry{ToolBarSkipEntry, ui::icons::Skip, PlayWorldSkipCommand,
+                    ui::BackplateCenterToolBarStyleName},
+          PlayEntry{ToolBarStopEntry, ui::icons::Stop, PlayWorldStopCommand,
+                    ui::BackplateCenterStopToolBarStyleName}}) {
         if (added) {
             added = registry_.AddEntry(owner_, ShellMainToolBarName, ShellToolBarPlaySection,
                                        {.kind = MenuEntryKind::Command,
                                         .name = entry.name,
                                         .action = {.icon = entry.icon},
-                                        .command = entry.command});
+                                        .command = entry.command,
+                                        .styleName = entry.style});
         }
+    }
+
+    if (added) {
+        added = RegisterPlayOptionsEntries();
     }
 
     // Content: Add 콤보와 그 메뉴다(36장 36.3절 16).

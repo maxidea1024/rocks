@@ -49,6 +49,9 @@ Result<void> ShellAssets::Open(StringView projectDirectory,
     // 새 레벨의 WorldSettings 클래스다(41.3절 4 — 게임 모듈 타입이 등록된 타입 세션으로 푼다).
     worldSettingsClass_.Resolve(types_.Types(), settings);
     config.worldSettingsType = worldSettingsClass_.Type();
+    // 편집기는 엔진 콘텐츠를 쓰지 않는다 — 어느 길로 연 `/Engine` 패키지든 저장을 거부한다(UE
+    // 엔진 콘텐츠 View 모드 — MaterialEditor 5.7절 ME1b4 세부 1).
+    config.protectEngineContent = true;
     // 원인(배치·색인·휴지통)은 세션이 Error로 남긴다.
     if (auto opened = session_.Open(config); !opened) {
         Log::Error(LogEditorFramework, "The asset session could not be opened ({Error})",

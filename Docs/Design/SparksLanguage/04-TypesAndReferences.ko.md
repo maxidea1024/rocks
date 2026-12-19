@@ -50,6 +50,7 @@
 - **파괴 묶음:** 한 번의 적용에서 같은 Actor graph(Actor와 그 component·부착 자식)의 파괴는 한 묶음으로 처리한다. 프레임 끝 정리는 묶음 단위로 Disable 전부(graph 역순) → Destroy 전부(graph 역순) → Detach 전부 순서이며 엔진 정리 순서(Component OnDisable → Actor OnDisable → Component OnDestroy → Actor OnDestroy → OnUnregister)와 같다. 같은 묶음 안의 `?` 없는 `@edit` 참조 대상 제거는 격리 사유가 아니다.
 - **컨테이너 정리는 값 변경이 아니다.** 파괴로 인한 null 읽기와 Set·Map 항목 제거는 Changed·복제·저장을 일으키지 않으며 `let`에도 적용된다. Array의 죽은 자리는 대입·제거로만 없어지고, 증가는 장시간 soak Gate(§9.3 G2)가 검출한다.
 - downcast는 `as?`만 제공한다. class 타입의 하향 변환과 interface 조회(full)에만 쓰고 입력이 null이면 결과도 null이다. 강제 unwrap은 없다.[R24]
+- **루트 객체 타입 `Object`(2026-12-19):** 모든 엔진 객체의 루트(UE `UObject`)다. 객체 참조 타입(엔진 object·interface 타입, 에셋 사슬이 아닌 Sparks class, Sparks interface)은 `Object`로 암묵 올림 변환된다(제네릭은 무공변 그대로 — `Array<Actor>`는 `Array<Object>`가 아니다). 에셋 값·`Soft<T>`·`Class<T>`는 `Object`가 아니다. `Object`에는 멤버가 없고 `as?`로 내린다(대상은 에셋이 아닌 class·interface). class 기반·`Class<Object>`·`Soft<Object>`로는 쓸 수 없다. 엔진의 `ObjectHandle`·`WeakObjectRef<Object>`가 `Object?`로 보인다(ScriptRuntime 49장 36절).
 
 ### 4.4 대입 규칙
 

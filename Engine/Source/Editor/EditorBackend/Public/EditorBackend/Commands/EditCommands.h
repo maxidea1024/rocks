@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Commands/CommandTypes.h>
@@ -147,6 +148,41 @@ public:
     CommandResult ResetToDefault(const CommandHeader& header, Span<const ObjectHandle> targets,
                                  PropertyPath path, StringView title = {}) noexcept;
 
+    // 함수 편집이다(18.6절 명령 표 — MeshEditor MXR7, UE FScopedTransaction + UObject::Modify +
+    // 직접 쓰기). 경로 값 하나로 나타낼 수 없는 고치기(정렬된 테이블에 항목 넣기, 여러 필드를 함께
+    // 고치는 함수)를 undo 하나로 한다. fields는 apply가 고칠 최상위 필드
+    // ID다(1–MaxPropertyPathSteps개). 1–6단계의 필드 몫(필드마다)과 8단계를 본 뒤 범위를 열고
+    // EditObjects 한 번으로 대상마다 apply(object, targetIndex)를 부른다(항목은 필드마다 Committed
+    // — 타입 hook BeforeEdit·AfterEdit와 기록이 그 필드로 불린다). apply는 바뀌었는지를
+    // 돌려준다(거짓이면 그 대상은 기록하지 않고 outcome.unchanged에 센다 — 모든 대상이 그렇다면
+    // 기록 없이 Success. 참이면 명령이 fields 통지를 낸다 — 경로 쓰기와 같다).
+    //
+    // apply 계약: fields 밖을 바꾸지 않는다(undo 기록은 fields 값만 잡는다). 실패는 그 대상만의
+    // 실패이고(Failed — outcome.partial), 일부를 쓴 뒤의 실패도 기록에 남아 undo가 돌린다. apply
+    // 안의 명령은 Busy다(편집 관찰자 Before·After 사이). apply는 호출 동안만 빌린다(약한 바인딩의
+    // 대상이 사라지면 그 뒤 대상은 Destroyed). 모든 대상이 편집에 들어가므로 바뀌지 않은 대상의
+    // 패키지도 중첩 묶음에서는 dirty로 남을 수 있다(UE Modify와 같다).
+    //
+    // 거부: 빈 fields·상한 초과·영 ID·같은 필드 둘·묶이지 않은 apply InvalidValue(InvalidArgument),
+    // 풀리지 않는 필드 UnknownField, 노출이 Edit가 아님·ReadOnly·setter 필드(apply는 setter를
+    // 지나지 않는다 — 같은 값 생략·Apply·통지가 setter에 있다)·canEdit 거부 NotEditable, EnableIf
+    // 거짓 Disabled. 7단계 CheckEdit는 값 검사라 보지 않는다.
+    // title은 자기 범위 제목이다(비면 "Edit Fields" — UE 글이 있으면 그것을 준다).
+    //
+    // 사용 예(섹션 정보 테이블에 항목 넣기 — MeshEditor 7.3절):
+    //   const Guid fields[] = {SectionInfoFieldId};
+    //   auto result = commands.EditFields(
+    //       header, Span<const ObjectHandle>(&mesh, 1), fields,
+    //       Delegate<Result<bool>(ObjectHandle, uint32)>::CreateLambda(
+    //           [&](ObjectHandle object, uint32) noexcept -> Result<bool> {
+    //               return SetSectionCastShadow(registry, object, lod, section, true);
+    //           }),
+    //       "Persona editor: Set Shadow Casting For Section");
+    CommandResult EditFields(const CommandHeader& header, Span<const ObjectHandle> targets,
+                             Span<const Guid> fields,
+                             const Delegate<Result<bool>(ObjectHandle, uint32)>& apply,
+                             StringView title = {}) noexcept;
+
     // 기록부 Undo·Redo다(revision을 검사한다). 되돌릴 것이 없거나 적용이 실패하면 Failed(그
     // 오류)다. 첫 단계를 쓴 뒤의 실패(구조 단계를 되쓰지 못함 — 그 오류, 대상별 실패 — 첫 오류)도
     // Failed이고 outcome이 객체별 수를 알린다(18.9절 "쓴 뒤 실패").
@@ -155,8 +191,11 @@ public:
 
     // 문서 선택을 바꾼다(SelectionSet::Apply, 자기 범위 "Select" — UE "Clicking on Elements").
     // 선택은 내용이 아니므로 revision을 검사하지 않고 읽기 전용 문서에서도 된다. 바뀐 것이 없으면
-    // 기록이 남지 않는다. 선택 거부(Busy 등)는 Rejected다.
-    CommandResult Select(const CommandHeader& header, const SelectionEdit& edit) noexcept;
+    // 기록이 남지 않는다. 선택 거부(Busy 등)는 Rejected다. title은 자기 범위 제목이다(비면
+    // "Select" — UE 기록 제목은 부르는 쪽이 준다: viewport 클릭 "Clicking on Elements"·빈 곳
+    // "Clicking Background"·사각형 "Marquee Select", 18.6절 개정 23).
+    CommandResult Select(const CommandHeader& header, const SelectionEdit& edit,
+                         StringView title = {}) noexcept;
 
     // 끌기를 시작한다(18.6절 명령 표 — 기록부 토큰을 열고 InteractiveEdit::Begin). 결과의
     // transactionId가 끌기 번호다(뒤 Update·Commit·Cancel의 header.transactionId). 끝날 때까지 그

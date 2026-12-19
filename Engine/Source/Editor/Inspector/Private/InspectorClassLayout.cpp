@@ -3,6 +3,7 @@
 #include "InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <Object/TypeRegistry.h>
 
 namespace rocks::editor {
@@ -47,9 +48,10 @@ usize InspectorClassLayouts::UnregisterOwner(StringView owner) noexcept {
     return removed;
 }
 
-Result<void> InspectorClassLayouts::Apply(InspectorLayoutBuilder& layout,
-                                          TypeRegistry& types) const noexcept {
-    if (entries_.IsEmpty()) {
+Result<void>
+InspectorClassLayouts::Apply(InspectorLayoutBuilder& layout, TypeRegistry& types,
+                             Span<const InspectorInstanceLayout> instances) const noexcept {
+    if (entries_.IsEmpty() && instances.IsEmpty()) {
         return Result<void>::Success();
     }
 
@@ -73,6 +75,24 @@ Result<void> InspectorClassLayouts::Apply(InspectorLayoutBuilder& layout,
     }
 
     auto applyType = [&](const TypeLease& type) noexcept {
+        // 인스턴스 배치가 있으면 그 타입의 등록 함수 대신 쓴다(UE와 같다 — 29장 ST6d4).
+        for (const InspectorInstanceLayout& instance : instances) {
+            if (instance.type != type.Id() || !instance.customize.IsBound()) {
+                continue;
+            }
+
+            const InspectorLayoutBuilder::Marker mark = layout.Mark();
+            if (auto applied = instance.customize.Execute(layout); !applied) {
+                layout.Rollback(mark);
+                Log::Warning(LogInspector,
+                             "The Inspector instance layout for {Type} failed ({Error}); its "
+                             "changes are discarded",
+                             type.Name(), ErrorCodeName(applied.Error()));
+            }
+
+            return;
+        }
+
         for (const Entry& entry : entries_) {
             if (entry.type != type.Id()) {
                 continue;

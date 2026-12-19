@@ -645,6 +645,10 @@ public:
             return refuse(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported, asset);
         }
 
+        if (info != nullptr && info->writeProtected) {
+            return refuse(AssetDiagnosticCode::None, ErrorCode::PermissionDenied, asset);
+        }
+
         if (info != nullptr && !info->unresolved.IsEmpty()) {
             return refuse(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
                           info->unresolved[0].target);
@@ -1210,6 +1214,11 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
                     diagnostic.error = ErrorCode::Unsupported;
                     diagnostic.asset = referencer->id;
                     step = Result<void>::Failure(ErrorCode::Unsupported);
+                } else if (step && info != nullptr && info->writeProtected) {
+                    diagnostic = AssetDiagnostic{};
+                    diagnostic.error = ErrorCode::PermissionDenied;
+                    diagnostic.asset = referencer->id;
+                    step = Result<void>::Failure(ErrorCode::PermissionDenied);
                 } else if (step && info != nullptr && !info->unresolved.IsEmpty()) {
                     diagnostic = AssetDiagnostic{};
                     diagnostic.code = AssetDiagnosticCode::MissingDependency;
@@ -1788,6 +1797,12 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
                                 parsed.Error());
     }
 
+    // 쓰기 보호 마운트(편집기의 `/Engine`)에는 새 출력을 만들 수 없다(EditorPackageSet::Create가
+    // 거부한다 — 원본을 읽기 전에 본다, MaterialEditor 5.7절 ME1b4).
+    if (set_.ProtectsMount(parsed.Value().GetMount())) {
+        return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+    }
+
     auto aliases = Aliases(parsed.Value().GetMount(), failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
@@ -2320,6 +2335,12 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
 
     if (main.readOnly) {
         return FailImport<void>(failure, AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported,
+                                mainId);
+    }
+
+    // 쓰기 보호 마운트(편집기의 `/Engine`)의 출력은 저장할 수 없다(MaterialEditor 5.7절 ME1b4).
+    if (set_.ProtectsMount(parsed.Value().GetMount())) {
+        return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::PermissionDenied,
                                 mainId);
     }
 

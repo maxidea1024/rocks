@@ -246,7 +246,7 @@ void InspectorSource::OnEditConditionChanged(uint64 key, bool enabled) noexcept 
         return;
     }
 
-    if (commands_ == nullptr || IsReadOnlyNode(*node)) {
+    if (!CanEdit() || IsReadOnlyNode(*node)) {
         Log::Warning(LogInspector,
                      "The Inspector could not toggle the edit condition of {Field} (read-only)",
                      node->persistId.View());
@@ -348,6 +348,13 @@ void InspectorSource::OnExpansionChanged(const ui::PropertyGridItem& item, bool 
 
 bool InspectorSource::InitialExpansion(const ui::PropertyGridItem& item, bool advanced,
                                        bool defaultExpanded) const noexcept {
+    // 사용자 정의 묶음은 처음 펼친다(initiallyCollapsed면 접는다 — 29장 ST6d4, 격자 기본은 묶음
+    // 접힘). 펼침 기억이 있으면 그것이다.
+    if (const InspectorLayoutBuilder::Custom* custom = CustomOf(item.key);
+        custom != nullptr && custom->group && !advanced) {
+        defaultExpanded = !custom->initiallyCollapsed;
+    }
+
     if (state_ == nullptr || item.persistId.IsEmpty()) {
         return defaultExpanded;
     }

@@ -1,6 +1,6 @@
 # Rocks StateTree 상세 설계
 
-기준일: 2026-12-18, 개정 15(SR1c 구현 리뷰 반영 — 5장 SRD40. 개정 14 SR1c 구현 정정 — 5장. 개정 13 SR1c 시작 인자·나눠 부르는 Tick·요청 API 설계 — 5장 SRD35–SRD39. 개정 12 SR1b 리뷰 반영 — 4장 SRD34, 평가 범위 버퍼 겹침·빈 활성·처리기 넘침 Fatal, fixture·시험 목록 정정. 개정 11 SR1b 구현 정정 — 4장 SRD32·SRD33. 개정 10 SR1b 실행기 핵심 설계 — 4장. 개정 9 SR1a 구현 결정 — 3.12절. 개정 8 SR1a 에셋·노드·컴파일·instance data 배치 설계 — 3장. 개정 7 SR0a2 컨테이너 설계 — 2.13절. 개정 6 SR0a1 리뷰 반영. 개정 5 2장 재확인 반영. 개정 4 2장 리뷰 반영. 개정 3 1장 리뷰 반영. 개정 2 SR0 매개변수 묶음 설계 — 2장. 개정 1 CR46 착수 — 범위·모듈·단계·결정, 1장).
+기준일: 2026-12-19, 개정 20(SR2b2 binding 컴파일 구현 — 7.4–7.7절, 1·3장 반영. 개정 19 SR2b1 Core 값 자리·용도 플래그 구현 결정 — 7.2·7.3절. 개정 18 SR2b property binding 설계 — 7장 SRD47–SRD55. 개정 17 SR2a 구현 결정 — 6장. 개정 16 SR2a 스키마·문맥 data·외부 data 설계 — 6장 SRD41–SRD46. 개정 15 SR1c 구현 리뷰 반영 — 5장 SRD40. 개정 14 SR1c 구현 정정 — 5장. 개정 13 SR1c 시작 인자·나눠 부르는 Tick·요청 API 설계 — 5장 SRD35–SRD39. 개정 12 SR1b 리뷰 반영 — 4장 SRD34, 평가 범위 버퍼 겹침·빈 활성·처리기 넘침 Fatal, fixture·시험 목록 정정. 개정 11 SR1b 구현 정정 — 4장 SRD32·SRD33. 개정 10 SR1b 실행기 핵심 설계 — 4장. 개정 9 SR1a 구현 결정 — 3.12절. 개정 8 SR1a 에셋·노드·컴파일·instance data 배치 설계 — 3장. 개정 7 SR0a2 컨테이너 설계 — 2.13절. 개정 6 SR0a1 리뷰 반영. 개정 5 2장 재확인 반영. 개정 4 2장 리뷰 반영. 개정 3 1장 리뷰 반영. 개정 2 SR0 매개변수 묶음 설계 — 2장. 개정 1 CR46 착수 — 범위·모듈·단계·결정, 1장).
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9절 선행 CR46(StateTree 런타임)의 상세 설계다. CR46은 묶음 CM26(StateTree·Smart Object 컴포넌트)의 선행이고, [전체 구현 계획](../EngineImplementationPlan.ko.md) 24.1절 테이블 "StateTree / EQS / Smart Objects — P2 · M6–M7"에 해당한다. 구조와 기본값은 UE 5.8 `StateTree` 플러그인(`StateTreeModule`)과 `GameplayStateTree` 플러그인(`GameplayStateTreeModule`)을 따른다.
 
@@ -11,7 +11,7 @@
 - [AI 런타임](../AiRuntime/README.ko.md)(`BrainComponent`·gameplay task·EQS·behavior tree — StateTree 컴포넌트와 AI task가 그 위에 선다).
 - [엔진 런타임](../EngineRuntime/README.ko.md) 33장(컴포넌트 에셋 로드·공유 값), 39장(AI 컨트롤러).
 - [외부 필드 저장소](../ExternalFieldStorage.ko.md) 21절(XF10 런타임 struct — 매개변수 묶음의 바탕).
-- UE 5.8 원본(로컬 클론). 경로 약어: `ST/` = `Engine/Plugins/Runtime/StateTree/Source/StateTreeModule/`, `STE/` = `Engine/Plugins/Runtime/StateTree/Source/StateTreeEditorModule/`, `GST/` = `Engine/Plugins/Runtime/GameplayStateTree/Source/GameplayStateTreeModule/`.
+- UE 5.8 원본(로컬 클론). 경로 약어: `ST/` = `Engine/Plugins/Runtime/StateTree/Source/StateTreeModule/`, `STE/` = `Engine/Plugins/Runtime/StateTree/Source/StateTreeEditorModule/`, `GST/` = `Engine/Plugins/Runtime/GameplayStateTree/Source/GameplayStateTreeModule/`, `PBU/` = `Engine/Plugins/Runtime/PropertyBindingUtils/Source/PropertyBindingUtils/`.
 
 | 장 | 내용 |
 |---|---|
@@ -20,3 +20,5 @@
 | [3. 에셋·노드·컴파일·instance data 배치](03-AssetCompile.ko.md) | SR1a — SR1 나눔(SR1a·SR1b·SR1c), 모듈 골격, enum·handle, 에셋·상태·전환, 에셋 노드와 실행 노드, 컴파일 순서와 진단, 완료 mask, template·instance 기본값·자리 종류, 패키지, 시험, 결정 SRD16–SRD21, SR1a 구현 결정 |
 | [4. 실행기 핵심](04-Executor.ko.md) | SR1b — 범위, 실행 문맥 API·노드 함수 모양, 실행 상태와 자리, 완료 칸, Start·Stop(미룬 Stop)·Tick, 상태 선택(규칙·fallback·TryFollowTransitions·새 뿌리), 들어가기·나가기·상태 완료, 전역 노드와 task tick, 전환 판정, condition 평가, 실행 마커, 시험, 결정 SRD22–SRD34 |
 | [5. 시작 인자·나눠 부르는 Tick·요청 API](05-StartRequests.ko.md) | SR1c — 범위, 태그 시작 상태와 태그 사전, TickUpdateTasks·TickTriggerTransitions, RequestTransition(바로 처리·대기열·소비), FinishTask, 지금 상태 마커, 시험, 앞 장 변경, 결정 SRD35–SRD39 |
+| [6. 스키마·문맥 data·외부 data](06-SchemaContextData.ko.md) | SR2a — SR2 나눔(SR2a·SR2b·SR2c), 스키마(노드 형식·상태 종류·선택 방식 제한·완료 방식·연결), 문맥 data 서술과 번호, 외부 data와 linker, data view와 실행 문맥 API·수집기, 수집과 검사 시점, 시험, 결정 SRD41–SRD46 |
+| [7. property binding](07-PropertyBinding.ko.md) | SR2b — SR2b 나눔(SR2b1·SR2b2·SR2b3)과 범위, Core 값 자리(멤버 주소 thunk·`ValueLocation`), binding 용도 필드 플래그, 편집 데이터, 소스·대상 struct와 접근 규칙, 경로 풀기·호환·용도 검사, 복사 종류와 승격·묶음, 실행 복사 시점, 소스 view와 실패, 시험, 결정 SRD47–SRD55 |

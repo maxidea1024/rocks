@@ -60,8 +60,12 @@ Result<void> ComponentAssetLoader::Initialize(World& world) noexcept {
     world_ = &world;
     if (auto* assets = GetEngineSubsystem<EngineAssetsSubsystem>(world)) {
         manager_ = &assets->Manager();
+        return Result<void>::Success();
     }
 
+    // EngineAssets 없는 World(에디터 편집 World)는 바깥 계약 키의 AssetManager에 묶는다(33장 —
+    // RocksStrata 37.13절 3).
+    manager_ = static_cast<AssetManager*>(world.FindOuterSubsystem(SubsystemKeyOf<AssetManager>()));
     return Result<void>::Success();
 }
 

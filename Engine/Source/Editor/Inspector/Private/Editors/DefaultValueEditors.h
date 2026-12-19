@@ -79,6 +79,13 @@ Result<InspectorValueCell> MakeAssetObjectValue(const InspectorValueArgs& args) 
 // 값이 섞이면 상자는 읽기 전용이다. 서식 오류는 상자 오류 표시다.
 Result<InspectorValueCell> MakeTextValue(const InspectorValueArgs& args) noexcept;
 
+// String·Name 후보 콤보(Docs/Design/EditorMetadata 2.5절 Options — UE GetOptions,
+// Localization 8.4절 LZ5e3): 검색 콤보다. 후보는 FieldHandle::ValueOptions이고 칸을 만들 때와 펼칠
+// 때마다 다시 읽는다. 지금 값이 후보에 없으면 맨 앞에 더한다(빈 값은 더하지 않고 고름 없음). 대상
+// 값이 다르면 고름 없음이다. 후보 함수 실패는 칸마다 Warning 한 번 뒤 지금 값만 있는 목록이다. 읽기
+// 전용 행은 꺼진 콤보다.
+Result<InspectorValueCell> MakeOptionsValue(const InspectorValueArgs& args) noexcept;
+
 // Guid·Digest256: 읽기 전용 글자.
 Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept;
 

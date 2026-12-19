@@ -686,7 +686,7 @@ internal static partial class SchemaValidator
                 string? rejected = spec.ReadOnly ? "ReadOnly" : spec.Required ? "Required" : spec.TextExportTransient ? "TextExportTransient"
                     : spec.TextMapMergeByKey ? "TextMapMergeByKey" : spec.MaxElements != 0 ? "MaxElements" : spec.AssetBundles.Length != 0 ? "AssetBundles"
                     : spec.HasSettings ? "settings specifiers" : spec.ScriptVisible ? "ScriptReadOnly/ScriptWritable"
-                    : null;
+                    : spec.HasBinding ? "binding specifiers" : null;
                 if (rejected is not null)
                 {
                     throw new MetadataException($"{symbol}: {rejected} cannot apply to an Event field", "RMC2805",
@@ -819,6 +819,10 @@ internal static partial class SchemaValidator
                         "Notify marks class fields whose changes are announced at run time; a struct value is announced through the class field " +
                         "that holds it, events are not values, and editor-only fields are not in game builds.").At(field.Site);
                 }
+
+                // binding 용도 마커(Docs/Design/StateTree/07-PropertyBinding.ko.md 7.3절)는 하나까지, BindOptional은 BindInput과 함께만, EditorOnly
+                // 필드에는 쓰지 않는다(등록 ValidBindingFieldFlags와 같은 규칙). 클래스 필드·struct 멤버 모두 받는다 — 뜻은 binding 소비자가 정한다.
+                CheckBindingUsage(field);
 
                 // Getter는 클래스 필드만이다(Docs/Design/ChangeNotification.ko.md CN-D25 — struct 값은 담은 필드의 getter로 읽는다).
                 if (field.Spec.Getter.Length != 0 && model.IsStruct)
@@ -2135,6 +2139,31 @@ internal static partial class SchemaValidator
             }
 
             names.Add(toolName, model);
+        }
+    }
+
+    // binding 용도 지정자 조합을 본다(RMC2214).
+    private static void CheckBindingUsage(FieldModel field)
+    {
+        PropertySpec spec = field.Spec;
+        int usages = (spec.BindInput ? 1 : 0) + (spec.BindOutput ? 1 : 0) + (spec.BindContext ? 1 : 0);
+        if (usages > 1)
+        {
+            throw new MetadataException($"{field.Owner}::{field.Name}: BindInput, BindOutput and BindContext cannot be combined", "RMC2214",
+                "Choose one binding usage: BindInput (a binding is required), BindOutput (the node writes the value) or BindContext (bound to matching " +
+                "context data when there is no binding).").At(field.Site);
+        }
+
+        if (spec.BindOptional && !spec.BindInput)
+        {
+            throw new MetadataException($"{field.Owner}::{field.Name}: BindOptional needs BindInput", "RMC2214",
+                "BindOptional lets a BindInput field stay unbound; add BindInput or remove BindOptional.").At(field.Site);
+        }
+
+        if (spec.HasBinding && spec.EditorOnly)
+        {
+            throw new MetadataException($"{field.Owner}::{field.Name}: a binding specifier cannot apply to an EditorOnly field", "RMC2214",
+                "Bindings are compiled into game data and EditorOnly fields are not in game builds; remove EditorOnly or the binding specifier.").At(field.Site);
         }
     }
 }

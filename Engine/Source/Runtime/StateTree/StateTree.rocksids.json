@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::StateTree::bindings",
+      "id": "cd2d6f7e8cd643cfb7e009b69e32e028",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTree::evaluators",
       "id": "b01c532d50fe4a9a8f25282e0033ab45",
       "aliases": [],
@@ -24,8 +31,50 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTree::schema",
+      "id": "ce8583e6d70a4513b043d7d9394cb06f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTree::subTrees",
       "id": "b187e67393bf4533a4beadda4204e1c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBindingPath::segments",
+      "id": "8fde457d1dc6445f8a7414725da9e9dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBindingPath::structId",
+      "id": "3f07a3b61cec4215b145789326846c86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBindingSegment::arrayIndex",
+      "id": "ffc2a82c815a4979bba4413cbc97cb45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBindingSegment::field",
+      "id": "63afb0a0f8d54bde994437c5f2e0f37c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeBindingSegment::instancedType",
+      "id": "8d956c7209b64bdebb110318a1f6ccd6",
       "aliases": [],
       "retired": false
     },
@@ -68,6 +117,20 @@
       "kind": "field",
       "name": "rocks::StateTreeNode::name",
       "id": "73a594bf86564a9eb62b9a4835dd6a01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreePropertyBinding::source",
+      "id": "225774cd89cd47078a0473db88ce33a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreePropertyBinding::target",
+      "id": "2a9c1f8b4d6044ca9a8906968036b621",
       "aliases": [],
       "retired": false
     },
@@ -269,6 +332,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreeBindingPath",
+      "id": "872a7eca525047c3bde16efcbdf6818c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeBindingSegment",
+      "id": "808980a80df941eaa65f1ed6a2f63f04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreeCompactParameters",
       "id": "622a5ce984c54e858e09d9c901c10acc",
       "aliases": [],
@@ -318,8 +395,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreePropertyBinding",
+      "id": "62abda7838914f7f860d9bfe3416a90f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreeRunStatus",
       "id": "e9e80a6a65104af9ad3659aeb4a7a731",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeSchema",
+      "id": "dd5153b3f1274ccfbecd87747adb1912",
       "aliases": [],
       "retired": false
     },

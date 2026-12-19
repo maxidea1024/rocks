@@ -46,6 +46,9 @@ struct MenuEntryDesc {
     Guid command{};
     // SubMenu가 채울 메뉴 이름이다(비면 InvalidArgument).
     StringView subMenu{};
+    // 툴바 칸 스타일 이름이다(Docs/Design/RocksStrata 44.4.1 1 — UE FToolMenuEntry::
+    // StyleNameOverride). 비면 툴바 스타일이고 메뉴 채우기는 무시한다. 등록부가 복제해 쥔다.
+    StringView styleName{};
     MenuInsert insert{};
 };
 

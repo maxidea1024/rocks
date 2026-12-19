@@ -1,0 +1,5953 @@
+// SolveForcesAndVelocity: particle update module, converted from the UE graph (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3d).
+// Asset id a11fd3f3-9eb1-4cb8-90b6-71edcc3430e1.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "501d0d4b-7449-41c4-a12c-74b732a4b32b",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Forces",
+      "keywords": "Force Solve",
+      "description": "Takes the values accumulated into Transient.PhysicsForce, multiplies by Engine.DeltaTime and adds to the current Velocity. Outputs the updated Particles.Velocity and Particles.Position.\r\n\r\nIf the forces have been converted to Velocity (Write to Intrinsic Properties is checked in the advanced tab which means the force was applied to velocity), then zero out Transient.PhysicsForce and Transient.PhysicsDrag.",
+      "moduleUsageMask": 160,
+      "numericOutputTypeSelection": "Largest",
+      "providedDependencies": "SolveForcesAndVelocity,SolveForcesAndVelocityUpdate"
+    },
+    "variables": [
+      {
+        "name": "Local.Module.DragIgnoreMass",
+        "type": "bool",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Local.Module.AdvectionVelocity",
+        "type": "vec3",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Module.Mesh Orientation",
+        "type": "quat",
+        "defaultMode": "Binding",
+        "defaultBinding": "Particles.MeshOrientation"
+      },
+      {
+        "name": "Module.Rotational Velocity",
+        "type": "vec3",
+        "defaultMode": "Binding",
+        "defaultBinding": "Particles.RotationalVelocity"
+      },
+      {
+        "name": "Transient.HasAppliedRotationalSolver",
+        "type": "bool",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Module.Rotational Force",
+        "type": "vec3",
+        "defaultMode": "Binding",
+        "defaultBinding": "Transient.PhysicsRotationalForce"
+      },
+      {
+        "name": "Module.Rotational Inertia",
+        "type": "float",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Particles.RotationalInertia",
+        "type": "float",
+        "defaultMode": "Binding",
+        "defaultBinding": "Particles.Mass"
+      },
+      {
+        "name": "Particles.Position",
+        "type": "position",
+        "defaultMode": "Binding",
+        "defaultBinding": "Engine.Emitter.SimulationPosition"
+      },
+      {
+        "name": "Particles.Mass",
+        "type": "float",
+        "defaultMode": "Binding"
+      },
+      {
+        "name": "Local.Module.InverseMass",
+        "type": "float",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Local.Module.PhysicsDrag",
+        "type": "float",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Engine.Emitter.SimulationPosition",
+        "type": "position",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Transient.PhysicsDeltaTime",
+        "type": "float",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Module.DeltaTime",
+        "type": "float",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Local.Module.InverseDeltaTime",
+        "type": "float",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Module.Force",
+        "type": "vec3",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Module.Velocity",
+        "type": "vec3",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Module.Mass",
+        "type": "float",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Module.Position",
+        "type": "position",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Local.Module.DragVelocity",
+        "type": "vec3",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Module.PreviousVelocity",
+        "type": "vec3",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Particles.Presolve.Position",
+        "type": "position",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Local.Module.RotationalForce",
+        "type": "vec3",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Local.Module.RotationalInertia",
+        "type": "float",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "c8828ff9-53f9-5104-b424-2c74b0fc842f",
+    "graphs": [
+      {
+        "id": "c8828ff9-53f9-5104-b424-2c74b0fc842f",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "cdb89fbd-39bf-5f13-be37-11deab195dcb",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 27744.0,
+              "y": -496.0
+            }
+          },
+          {
+            "id": "15e96d39-d9f9-580b-ab7f-804c27613c12",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -15920.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "6b4045f3-61b4-5315-a36c-72c8da59bab9",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.Mass",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.PhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.Mass Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Local.Module.PhysicsForce Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": -9744.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "df6ff228-2396-5f5b-90ee-9d9277cac388",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Rcp"
+              }
+            },
+            "layout": {
+              "x": -9104.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "9b7b7db4-ed86-5a85-9054-d87711bd21eb",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -8912.0,
+              "y": -384.0
+            }
+          },
+          {
+            "id": "0d1e5ece-59e1-5119-ba19-b0ced7f67117",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Max",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "vTeGNQ=="
+                }
+              }
+            },
+            "layout": {
+              "x": -9328.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "cd232851-68e9-5cd9-8c28-154592fa241f",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.PhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.InverseMass",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -8688.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "d220b98f-8a8f-516c-b421-eda77c7b55b7",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.AdvectionVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.InverseMass",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.PhysicsDrag",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.DragIgnoreMass",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Output.Module.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Local.Module.AdvectionVelocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Local.Module.InverseMass Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Local.Module.PhysicsDrag Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Local.Module.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Local.Module.DragIgnoreMass Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -4288.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "e10c2b4f-fa4b-5791-a59f-1818b662b59e",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.DragVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.IncomingPhysicsDrag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -2608.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "505b4c41-84ca-5725-b699-c8acdd7d7bc4",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.PreviousVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Acceleration Limit",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Output.Module.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Module.Acceleration Limit Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "ADwcRg=="
+                }
+              }
+            },
+            "layout": {
+              "x": 656.0,
+              "y": -400.0
+            }
+          },
+          {
+            "id": "14a97cb1-620d-5c2e-b3df-eebb8c275b73",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 1120.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "911b4d5f-4c40-53f5-b9d5-a40cd1eb36ae",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DirectionAndLengthSafe001",
+                "script": "5b3c1e15-8e30-4d50-98c8-18f975b5dd57",
+                "scriptVersion": "fc250ee1-6d9f-469a-aee0-4d8ef4a55c1d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Fallback Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Threshold",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Direction",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Length",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Below Threshold",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Fallback Vector": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Threshold": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "rMUnNw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 1328.0,
+              "y": -464.0
+            }
+          },
+          {
+            "id": "3faf82e7-8aa5-55ad-b418-3c27160c06be",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 3360.0,
+              "y": -576.0
+            }
+          },
+          {
+            "id": "4894b1a5-178b-568b-bbea-fd1bf019d801",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Clamp",
+                "pinTypes": [
+                  {
+                    "name": "Min",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Min": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 1728.0,
+              "y": -336.0
+            }
+          },
+          {
+            "id": "8400ce5f-a31e-5147-a9d8-374ae6e024ae",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 1952.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "25aa619f-9971-55d5-b79a-9773d9bc34d1",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": 2832.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "e428ae7e-5979-5362-9d90-41da6c8cae81",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.PreviousVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 2448.0,
+              "y": -352.0
+            }
+          },
+          {
+            "id": "df03bedb-d848-55b3-9ffe-9363ff53a24b",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Output.Module.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Local.Module.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Output.Module.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 4832.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "5d2d732f-de63-5d69-9fb7-ec3f0dcb8cb4",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Output.Module.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 5696.0,
+              "y": -560.0
+            }
+          },
+          {
+            "id": "a2d121d7-d038-50f8-915d-d255270d58bc",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Write to Intrinsic Properties",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Write to Intrinsic Properties Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              },
+              "Output.Module.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Output.Module.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 6208.0,
+              "y": -496.0
+            }
+          },
+          {
+            "id": "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Force",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Mass",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -12144.0,
+              "y": -464.0
+            }
+          },
+          {
+            "id": "5e7d8f40-0eeb-5b7b-905e-988d216bc60b",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.PhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.IncomingPhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.Mass",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -11808.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "a3a43868-3384-54c0-b210-a430c9105b90",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -14992.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "24c81f5e-7b75-5179-bc5e-0fb945b6012a",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Transient.PhysicsDeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -15280.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "1a8e69cf-4870-5e5b-bd74-5a6163effc19",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Engine.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Engine.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -15504.0,
+              "y": -352.0
+            }
+          },
+          {
+            "id": "ee4132b8-a5fd-552b-a75d-0acdb0b325ff",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -15696.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "2eae1fb8-968c-5efe-9fb0-820e05992e00",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -14736.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "d20d1057-03a3-57e4-a30f-b6f9b44c023d",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -12848.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "e2a35ae0-4e07-5ccc-b03e-c87fffca22d6",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Transient.PhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Mass",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Transient.PhysicsForce Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.Mass Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -12592.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "d8de2ab9-c889-5573-908a-4ac56d3619d8",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -96.0,
+              "y": -320.0
+            }
+          },
+          {
+            "id": "5cb86a42-3a93-5298-9509-fd1ca12d0ff6",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 7168.0,
+              "y": -560.0
+            }
+          },
+          {
+            "id": "26d7457a-d6d0-5f8f-aaba-f61b16119d3a",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 6752.0,
+              "y": -464.0
+            }
+          },
+          {
+            "id": "57cbe9e0-0adc-5f95-8991-35e3f9b98ded",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Limit Acceleration",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 3808.0,
+              "y": -576.0
+            }
+          },
+          {
+            "id": "1112dca4-d57f-5e22-9c9c-ecb2f7267bcc",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.PreviousVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Acceleration Limit",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Output.Module.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Module.Acceleration Limit Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "ADwcRg=="
+                }
+              }
+            },
+            "layout": {
+              "x": 864.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "1cfbc8e1-7e9f-552e-b6ea-10f6773b1572",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -16.0,
+              "y": 368.0
+            }
+          },
+          {
+            "id": "e1ba54c4-c590-53a2-8022-07521570ebb7",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Speed Limit",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Output.Module.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Module.Speed Limit Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAB6RA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1920.0,
+              "y": -480.0
+            }
+          },
+          {
+            "id": "8d747916-e395-588f-a466-3d9a9ca9964d",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DirectionAndLengthSafe",
+                "script": "5b3c1e15-8e30-4d50-98c8-18f975b5dd57",
+                "scriptVersion": "fc250ee1-6d9f-469a-aee0-4d8ef4a55c1d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Fallback Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Threshold",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Direction",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Length",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Below Threshold",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Fallback Vector": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Threshold": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "rMUnNw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1440.0,
+              "y": -384.0
+            }
+          },
+          {
+            "id": "8272d233-3d6d-5852-a798-0d6e8075a120",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Clamp",
+                "pinTypes": [
+                  {
+                    "name": "Min",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Min": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1072.0,
+              "y": -272.0
+            }
+          },
+          {
+            "id": "ac144762-5b75-50de-b70f-81369aa3b760",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -864.0,
+              "y": -384.0
+            }
+          },
+          {
+            "id": "e46b0954-716c-5060-879d-3e82b5a20aad",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -480.0,
+              "y": -576.0
+            }
+          },
+          {
+            "id": "d716cd5a-2f5a-5fe1-ac34-7d79fd9f69e5",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Clamp Velocity",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -752.0,
+              "y": -528.0
+            }
+          },
+          {
+            "id": "b8e81095-4c0a-5874-8873-a29b8505e6c6",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 3344.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "31e10b4b-1876-59e0-bb28-3c30bc99f331",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Write to Intrinsic Properties",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsDrag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Write to Intrinsic Properties Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              },
+              "Transient.PhysicsForce Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Transient.PhysicsDrag Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 7648.0,
+              "y": -480.0
+            }
+          },
+          {
+            "id": "4f3725b7-3468-5c28-b6cc-d33efceddc0b",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Transient.PhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsDrag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 8464.0,
+              "y": -560.0
+            }
+          },
+          {
+            "id": "3e7b04c1-bf2b-54ab-9111-a37f153a8d0c",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "ForceVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Drag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "ForceVector if True": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Drag if True": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 8096.0,
+              "y": -464.0
+            }
+          },
+          {
+            "id": "5f3fc3d7-dea3-5da8-ad9b-201671f7e403",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Previous.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Previous.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 144.0,
+              "y": -336.0
+            }
+          },
+          {
+            "id": "43e9fa5a-0ee9-5135-b9c2-22d69efc8061",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Previous.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Previous.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 352.0,
+              "y": 368.0
+            }
+          },
+          {
+            "id": "cdc0ae14-04da-5846-a26c-37ded3fab923",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": 1632.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "cf02c1c7-3c49-52df-a412-a2deafd070a5",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Previous.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Previous.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 1872.0,
+              "y": -128.0
+            }
+          },
+          {
+            "id": "2ed86cad-136a-52d6-8b96-65e6b05e8e0f",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Presolve.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Presolve.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Presolve.PhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -10688.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "f1241643-f918-5642-b783-42f892d5ccab",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -12688.0,
+              "y": -192.0
+            }
+          },
+          {
+            "id": "c596a1cb-5f88-533b-9b8e-88c62e464a03",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": -12448.0,
+              "y": -192.0
+            }
+          },
+          {
+            "id": "7f76f74f-d28c-5282-9759-9c8a8da46377",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.IncomingPhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Output.Module.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Output.Module.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Output.Module.IncomingPhysicsForce Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": -11216.0,
+              "y": -480.0
+            }
+          },
+          {
+            "id": "10091fb2-d86a-5348-a9df-16ee7d2c423a",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Write to Presolve Properties",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -10272.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "4db1b606-de6a-533e-8265-d4793005ff50",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Previous.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.DistanceTraveled",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.Previous.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.DistanceTraveled Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 9024.0,
+              "y": -480.0
+            }
+          },
+          {
+            "id": "e88c6141-b15b-570b-a91a-316a374f983c",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": 10272.0,
+              "y": -384.0
+            }
+          },
+          {
+            "id": "9ac7928b-1e3b-53cd-87e0-f8570eefa776",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::FModFast",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "ILy+TA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 9648.0,
+              "y": -256.0
+            }
+          },
+          {
+            "id": "405274f9-262e-57a9-b33d-be4a442efcbd",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.DistanceTraveled",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 10464.0,
+              "y": -560.0
+            }
+          },
+          {
+            "id": "e6625579-6df4-512c-b48a-49d6f20889a5",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "RotationalVelEnabled",
+                "exposeAsPin": true,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 27056.0,
+              "y": -496.0
+            }
+          },
+          {
+            "id": "85f3bfee-9a27-5f40-a7ef-26e0ac2938c0",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.RotationalVelocityEnabled",
+                    "type": "bool",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Module.Manually Enable Rotational Solver",
+                    "type": "bool",
+                    "isStatic": true
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.RotationalVelocityEnabled Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Module.Manually Enable Rotational Solver Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 11328.0,
+              "y": -1120.0
+            }
+          },
+          {
+            "id": "2e733eab-9597-56c5-80da-893f391f2198",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.RotationalForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.RotationalInertia",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Local.Module.RotationalForce Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Local.Module.RotationalInertia Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 15888.0,
+              "y": -400.0
+            }
+          },
+          {
+            "id": "8ae25fb3-21b5-535d-8e23-a6d49c1cf6e4",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Write to Intrinsic Properties",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.MeshOrientation",
+                    "type": "quat",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.RotationalVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Mesh Orientation",
+                    "type": "quat",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Rotational Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Write to Intrinsic Properties Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              },
+              "Output.Module.MeshOrientation Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAAAACAPw=="
+                }
+              },
+              "Output.Module.RotationalVelocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Module.Mesh Orientation Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAAAACAPw=="
+                }
+              },
+              "Module.Rotational Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 23664.0,
+              "y": -480.0
+            }
+          },
+          {
+            "id": "dd32fde3-6d23-55fd-a315-28bc12a762dd",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Transient.HasAppliedRotationalSolver",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.MeshOrientation",
+                    "type": "quat",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.RotationalVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 24624.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "b97d1b79-c48c-5206-bf9e-da9f939a187b",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Max",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "rMUnNw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 16384.0,
+              "y": -288.0
+            }
+          },
+          {
+            "id": "2a4af8fb-3c3c-5c71-a524-4bf12d159202",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Div"
+              }
+            },
+            "layout": {
+              "x": 16640.0,
+              "y": -336.0
+            }
+          },
+          {
+            "id": "c3481dd6-6778-5512-9c52-77f737522c94",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 16864.0,
+              "y": -400.0
+            }
+          },
+          {
+            "id": "70908fa0-f5ec-5329-8a1c-1736a97afd90",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.ForceRotationsInRadians",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.IncomingPhysicsRotationalForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 17104.0,
+              "y": -576.0
+            }
+          },
+          {
+            "id": "13738f9b-7b80-5754-ada3-7ff9552462e9",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Rotational Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.ForceRotationsInRadians",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Rotational Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Local.Module.ForceRotationsInRadians Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 18304.0,
+              "y": -528.0
+            }
+          },
+          {
+            "id": "8f9ec576-b98d-5ef2-a0de-ab8e1850f62b",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": 18800.0,
+              "y": -496.0
+            }
+          },
+          {
+            "id": "354578ea-88f0-5172-8972-5d82d56b6d0c",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Output.Module.MeshOrientation",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 22992.0,
+              "y": -576.0
+            }
+          },
+          {
+            "id": "e79ea16f-ecc4-5537-bf3a-ee41bfc01ca9",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "MeshOrientation",
+                    "type": "quat",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Angular Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 24208.0,
+              "y": -384.0
+            }
+          },
+          {
+            "id": "e600c8a3-77df-5780-b3d6-8ea5738464f0",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "ApplyRotationVector",
+                "script": "73393663-f2c4-4b3d-ab84-18131e01219c",
+                "scriptVersion": "c3502547-5943-4560-83e6-897de9d0736c",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Rotational Velocity Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Existing Orientation Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normalize Rotations",
+                    "type": "bool",
+                    "isStatic": true
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "New Orientation Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Normalize Rotations": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 22416.0,
+              "y": -480.0
+            }
+          },
+          {
+            "id": "ffbd558d-a9f2-555b-a574-8ec280e45110",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Output.Module.RotationalVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsRotationalDrag",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Output.Module.RotationalVelocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Transient.PhysicsRotationalDrag Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Local.Module.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 19856.0,
+              "y": -528.0
+            }
+          },
+          {
+            "id": "3664b84d-5d8a-5bb0-864a-65a2267025ba",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 20624.0,
+              "y": -400.0
+            }
+          },
+          {
+            "id": "f5847f32-99c0-5dcb-951c-3a2ba89bec93",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Output.Module.RotationalVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 19088.0,
+              "y": -576.0
+            }
+          },
+          {
+            "id": "c7fb7983-3e87-5154-9b6e-392178c3a1b9",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Output.Module.RotationalVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.IncomingPhysicsRotationalDrag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 21152.0,
+              "y": -592.0
+            }
+          },
+          {
+            "id": "39a3f50a-411b-5911-ba49-6269d0c6891e",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Rotational Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Mesh Orientation",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Rotational Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Local.Module.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Module.Mesh Orientation Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAAAACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 22096.0,
+              "y": -528.0
+            }
+          },
+          {
+            "id": "502d7a7c-98b5-52fa-8264-7c468049dfaa",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Max",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 20432.0,
+              "y": -480.0
+            }
+          },
+          {
+            "id": "6ccaa851-d937-5e01-809c-7f5bba691e04",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 20800.0,
+              "y": -400.0
+            }
+          },
+          {
+            "id": "2475926a-53d5-57bf-a28d-b8e199ebfb6d",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Div"
+              }
+            },
+            "layout": {
+              "x": 20976.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "25810ec4-490c-5051-bcad-51054616bfc3",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Write to Intrinsic Properties",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsRotationalForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsRotationalDrag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Write to Intrinsic Properties Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              },
+              "Transient.PhysicsRotationalForce Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Transient.PhysicsRotationalDrag Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 25072.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "b7fab995-cdc7-58b7-b5f7-fc028b5880e4",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Transient.PhysicsRotationalForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsRotationalDrag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 25968.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "295c9956-810b-55ec-ac6f-947d94f90273",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "ForceVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Drag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "ForceVector if True": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Drag if True": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 25568.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "b01f7211-a3e5-5540-afb6-5c2dfb39c252",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Boolean::LogicOr"
+              }
+            },
+            "layout": {
+              "x": 11696.0,
+              "y": -1088.0
+            }
+          },
+          {
+            "id": "2507c620-857e-5960-a2d1-e2e7f53d9b87",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Rotational Solver Is Enabled",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 26576.0,
+              "y": -576.0
+            }
+          },
+          {
+            "id": "31b0ece0-ccf2-509c-a009-b2bd703a81bb",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 5328.0,
+              "y": -400.0
+            }
+          },
+          {
+            "id": "34661df3-6041-57c6-a038-8395f45cb736",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": 5520.0,
+              "y": -288.0
+            }
+          },
+          {
+            "id": "0ec7654a-0ca6-549d-85d2-719e564be54d",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Length"
+              }
+            },
+            "layout": {
+              "x": 9744.0,
+              "y": -464.0
+            }
+          },
+          {
+            "id": "3fab1823-bd34-5a6e-9ea6-2dd0f4b87b0a",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 9568.0,
+              "y": -464.0
+            }
+          },
+          {
+            "id": "adcaa6d9-445e-5f29-96a4-29a858234e0d",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "TKaqPg=="
+                }
+              }
+            },
+            "layout": {
+              "x": 9920.0,
+              "y": -464.0
+            }
+          },
+          {
+            "id": "bb370ab4-d0cd-584d-a37f-a619d6e742e5",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.PhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.PhysicsForce Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Local.Module.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Output.Module.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": -8144.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "db931e0a-0adb-54ca-9811-eec2836d183e",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Madd"
+              }
+            },
+            "layout": {
+              "x": -7632.0,
+              "y": -400.0
+            }
+          },
+          {
+            "id": "e57df892-d142-524e-85f1-57b362e8e7ba",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Output.Module.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -7312.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "4bb9991d-fcb4-5760-aa97-4b23b71f88a8",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": -3072.0,
+              "y": -240.0
+            }
+          },
+          {
+            "id": "5e2492f8-e4d5-53f3-baab-0e9a7bfd3523",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Rotational Force",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Rotational Inertia",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Rotational Force Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 11776.0,
+              "y": -496.0
+            }
+          },
+          {
+            "id": "0ea4b608-e246-5e07-8360-0df06957ccf7",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": 11296.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "131537ff-efd0-5a66-aa45-f8fecfc50e5d",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.RotationalInertia",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.RotationalInertia Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 11520.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "6af7d695-4085-59c1-851c-95a013daafc3",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.RotationalForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.RotationalInertia",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 12240.0,
+              "y": -576.0
+            }
+          },
+          {
+            "id": "c59ec7a4-5ea6-5e5f-8b53-847168b125f4",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -14112.0,
+              "y": -400.0
+            }
+          },
+          {
+            "id": "b8a7a9af-a4cc-5c33-8c0c-528190c4b89f",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Rcp"
+              }
+            },
+            "layout": {
+              "x": -13600.0,
+              "y": -352.0
+            }
+          },
+          {
+            "id": "528a58a6-1e01-5e74-a514-0c9fd31f642e",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Max",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "rMUnNw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -13824.0,
+              "y": -352.0
+            }
+          },
+          {
+            "id": "f29e76fa-15d8-5415-9592-21c8a3be93a4",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.InverseDeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -13408.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "0f9cef5f-3f73-5163-9cdb-5db9f8832a9e",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.RotationalForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.DragLocalOffset",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Mesh Orientation",
+                    "type": "quat",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.DragVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.InverseDeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.RotationalForce Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Transient.DragLocalOffset Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Module.Mesh Orientation Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAAAACAPw=="
+                }
+              },
+              "Local.Module.DragVelocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Local.Module.InverseDeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 13120.0,
+              "y": -416.0
+            }
+          },
+          {
+            "id": "8dc8c8a5-b06c-512c-9059-09925192c6bd",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 13824.0,
+              "y": -336.0
+            }
+          },
+          {
+            "id": "2e35e189-cae2-5fe3-92d6-6d8de986586f",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Vector3::Cross"
+              }
+            },
+            "layout": {
+              "x": 14112.0,
+              "y": -336.0
+            }
+          },
+          {
+            "id": "d881e34c-ba37-5c3d-b044-8fa03ad3a519",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": 14304.0,
+              "y": -384.0
+            }
+          },
+          {
+            "id": "058db752-96ef-5c80-a9f2-958f1804f46f",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.RotationalForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 14528.0,
+              "y": -576.0
+            }
+          },
+          {
+            "id": "95dfe2c2-1680-576b-9900-34861607c69a",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 13904.0,
+              "y": -256.0
+            }
+          },
+          {
+            "id": "9a9172d2-af60-5829-989a-018c65475f38",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "CentimeterMeterConversion",
+                "script": "a2d7f905-f798-4837-878c-ad65c3f8efc2",
+                "scriptVersion": "f5bb64e9-2485-4e99-a453-0574b88a090c",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Input",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Centimeters to Meters",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Meters to Centimeters",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 13568.0,
+              "y": -240.0
+            }
+          },
+          {
+            "id": "3b49880e-5270-5742-af4a-865d06980199",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": true,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 15072.0,
+              "y": -608.0
+            }
+          },
+          {
+            "id": "3513885f-955c-57b5-b0a6-707a6d77931b",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.DragLocalOffsetEnabled",
+                    "type": "bool",
+                    "isStatic": true
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.DragLocalOffsetEnabled Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 12880.0,
+              "y": -832.0
+            }
+          },
+          {
+            "id": "abd51750-b6f6-56e8-9dd7-c7d736bd8549",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Transient.AdvectionVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsDrag",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.DragIgnoreMass",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Transient.AdvectionVelocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Transient.PhysicsDrag Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Transient.DragIgnoreMass Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              }
+            },
+            "layout": {
+              "x": -6752.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "c37a41ca-c17c-5815-9d0e-3dffc92eb515",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.AdvectionVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.PhysicsDrag",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.DragIgnoreMass",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -6256.0,
+              "y": -544.0
+            }
+          },
+          {
+            "id": "7a4ca2f6-fa7a-52b3-bc0e-ea662cbd2eb8",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "Drag",
+                "script": "c6d8a704-e23b-452f-94b7-64939c1777ba",
+                "scriptVersion": "a9dbbf25-3827-4111-a25a-24d194302cc5",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "AdvectionVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "InverseMass",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Drag",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "IgnoreMass",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Output",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -3456.0,
+              "y": -384.0
+            }
+          },
+          {
+            "id": "f1227a8b-9f85-51ac-a45c-b8dc76717782",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Rotational Solver Is Enabled",
+                "type": "bool",
+                "defaultValue": "/////w==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "551abe35-e88f-5f10-9b3b-03bc1cb6fbec",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Limit Acceleration",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 120.0
+            }
+          },
+          {
+            "id": "6aa66876-217f-52ca-8c60-69587483e2df",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Clamp Velocity",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 2,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "33dddd05-3824-51ed-a08c-af7ee1bd6754",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Write to Presolve Properties",
+                "type": "bool",
+                "defaultValue": "/////w==",
+                "callSortPriority": -4,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 360.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "e6625579-6df4-512c-b48a-49d6f20889a5",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "cdb89fbd-39bf-5f13-be37-11deab195dcb",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "10091fb2-d86a-5348-a9df-16ee7d2c423a",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "6b4045f3-61b4-5315-a36c-72c8da59bab9",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "0d1e5ece-59e1-5119-ba19-b0ced7f67117",
+              "Result"
+            ],
+            "to": [
+              "df6ff228-2396-5f5b-90ee-9d9277cac388",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "df6ff228-2396-5f5b-90ee-9d9277cac388",
+              "Result"
+            ],
+            "to": [
+              "9b7b7db4-ed86-5a85-9054-d87711bd21eb",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "6b4045f3-61b4-5315-a36c-72c8da59bab9",
+              "Local.Module.PhysicsForce"
+            ],
+            "to": [
+              "9b7b7db4-ed86-5a85-9054-d87711bd21eb",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "6b4045f3-61b4-5315-a36c-72c8da59bab9",
+              "Local.Module.Mass"
+            ],
+            "to": [
+              "0d1e5ece-59e1-5119-ba19-b0ced7f67117",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "10091fb2-d86a-5348-a9df-16ee7d2c423a",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "cd232851-68e9-5cd9-8c28-154592fa241f",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "9b7b7db4-ed86-5a85-9054-d87711bd21eb",
+              "Result"
+            ],
+            "to": [
+              "cd232851-68e9-5cd9-8c28-154592fa241f",
+              "Local.Module.PhysicsForce"
+            ]
+          },
+          {
+            "from": [
+              "df6ff228-2396-5f5b-90ee-9d9277cac388",
+              "Result"
+            ],
+            "to": [
+              "cd232851-68e9-5cd9-8c28-154592fa241f",
+              "Local.Module.InverseMass"
+            ]
+          },
+          {
+            "from": [
+              "c37a41ca-c17c-5815-9d0e-3dffc92eb515",
+              "Dest"
+            ],
+            "to": [
+              "d220b98f-8a8f-516c-b421-eda77c7b55b7",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c37a41ca-c17c-5815-9d0e-3dffc92eb515",
+              "Dest"
+            ],
+            "to": [
+              "e10c2b4f-fa4b-5791-a59f-1818b662b59e",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "7a4ca2f6-fa7a-52b3-bc0e-ea662cbd2eb8",
+              "Output"
+            ],
+            "to": [
+              "e10c2b4f-fa4b-5791-a59f-1818b662b59e",
+              "Output.Module.Velocity"
+            ]
+          },
+          {
+            "from": [
+              "4bb9991d-fcb4-5760-aa97-4b23b71f88a8",
+              "Result"
+            ],
+            "to": [
+              "e10c2b4f-fa4b-5791-a59f-1818b662b59e",
+              "Local.Module.DragVelocity"
+            ]
+          },
+          {
+            "from": [
+              "d220b98f-8a8f-516c-b421-eda77c7b55b7",
+              "Local.Module.PhysicsDrag"
+            ],
+            "to": [
+              "e10c2b4f-fa4b-5791-a59f-1818b662b59e",
+              "Output.Module.IncomingPhysicsDrag"
+            ]
+          },
+          {
+            "from": [
+              "5f3fc3d7-dea3-5da8-ad9b-201671f7e403",
+              "Particles.Previous.Velocity"
+            ],
+            "to": [
+              "505b4c41-84ca-5725-b699-c8acdd7d7bc4",
+              "Module.PreviousVelocity Default"
+            ]
+          },
+          {
+            "from": [
+              "e46b0954-716c-5060-879d-3e82b5a20aad",
+              "Dest"
+            ],
+            "to": [
+              "505b4c41-84ca-5725-b699-c8acdd7d7bc4",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "505b4c41-84ca-5725-b699-c8acdd7d7bc4",
+              "Output.Module.Velocity"
+            ],
+            "to": [
+              "14a97cb1-620d-5c2e-b3df-eebb8c275b73",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "505b4c41-84ca-5725-b699-c8acdd7d7bc4",
+              "Module.PreviousVelocity"
+            ],
+            "to": [
+              "14a97cb1-620d-5c2e-b3df-eebb8c275b73",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "14a97cb1-620d-5c2e-b3df-eebb8c275b73",
+              "Result"
+            ],
+            "to": [
+              "911b4d5f-4c40-53f5-b9d5-a40cd1eb36ae",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "e46b0954-716c-5060-879d-3e82b5a20aad",
+              "Dest"
+            ],
+            "to": [
+              "3faf82e7-8aa5-55ad-b418-3c27160c06be",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "25aa619f-9971-55d5-b79a-9773d9bc34d1",
+              "Result"
+            ],
+            "to": [
+              "3faf82e7-8aa5-55ad-b418-3c27160c06be",
+              "Output.Module.Velocity"
+            ]
+          },
+          {
+            "from": [
+              "911b4d5f-4c40-53f5-b9d5-a40cd1eb36ae",
+              "Length"
+            ],
+            "to": [
+              "4894b1a5-178b-568b-bbea-fd1bf019d801",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "505b4c41-84ca-5725-b699-c8acdd7d7bc4",
+              "Module.Acceleration Limit"
+            ],
+            "to": [
+              "4894b1a5-178b-568b-bbea-fd1bf019d801",
+              "Max"
+            ]
+          },
+          {
+            "from": [
+              "911b4d5f-4c40-53f5-b9d5-a40cd1eb36ae",
+              "Direction"
+            ],
+            "to": [
+              "8400ce5f-a31e-5147-a9d8-374ae6e024ae",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "4894b1a5-178b-568b-bbea-fd1bf019d801",
+              "Result"
+            ],
+            "to": [
+              "8400ce5f-a31e-5147-a9d8-374ae6e024ae",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "8400ce5f-a31e-5147-a9d8-374ae6e024ae",
+              "Result"
+            ],
+            "to": [
+              "25aa619f-9971-55d5-b79a-9773d9bc34d1",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "e428ae7e-5979-5362-9d90-41da6c8cae81",
+              "Module.PreviousVelocity"
+            ],
+            "to": [
+              "25aa619f-9971-55d5-b79a-9773d9bc34d1",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "cf02c1c7-3c49-52df-a412-a2deafd070a5",
+              "Particles.Previous.Velocity"
+            ],
+            "to": [
+              "e428ae7e-5979-5362-9d90-41da6c8cae81",
+              "Module.PreviousVelocity Default"
+            ]
+          },
+          {
+            "from": [
+              "e46b0954-716c-5060-879d-3e82b5a20aad",
+              "Dest"
+            ],
+            "to": [
+              "e428ae7e-5979-5362-9d90-41da6c8cae81",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "57cbe9e0-0adc-5f95-8991-35e3f9b98ded",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "df03bedb-d848-55b3-9ffe-9363ff53a24b",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "57cbe9e0-0adc-5f95-8991-35e3f9b98ded",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "5d2d732f-de63-5d69-9fb7-ec3f0dcb8cb4",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "34661df3-6041-57c6-a038-8395f45cb736",
+              "Result"
+            ],
+            "to": [
+              "5d2d732f-de63-5d69-9fb7-ec3f0dcb8cb4",
+              "Output.Module.Position"
+            ]
+          },
+          {
+            "from": [
+              "5d2d732f-de63-5d69-9fb7-ec3f0dcb8cb4",
+              "Dest"
+            ],
+            "to": [
+              "a2d121d7-d038-50f8-915d-d255270d58bc",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e2a35ae0-4e07-5ccc-b03e-c87fffca22d6",
+              "Transient.PhysicsForce"
+            ],
+            "to": [
+              "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+              "Module.Force Default"
+            ]
+          },
+          {
+            "from": [
+              "e2a35ae0-4e07-5ccc-b03e-c87fffca22d6",
+              "Particles.Velocity"
+            ],
+            "to": [
+              "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+              "Module.Velocity Default"
+            ]
+          },
+          {
+            "from": [
+              "e2a35ae0-4e07-5ccc-b03e-c87fffca22d6",
+              "Particles.Mass"
+            ],
+            "to": [
+              "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+              "Module.Mass Default"
+            ]
+          },
+          {
+            "from": [
+              "c596a1cb-5f88-533b-9b8e-88c62e464a03",
+              "Particles.Position"
+            ],
+            "to": [
+              "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+              "Module.Position Default"
+            ]
+          },
+          {
+            "from": [
+              "f29e76fa-15d8-5415-9592-21c8a3be93a4",
+              "Dest"
+            ],
+            "to": [
+              "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "f29e76fa-15d8-5415-9592-21c8a3be93a4",
+              "Dest"
+            ],
+            "to": [
+              "5e7d8f40-0eeb-5b7b-905e-988d216bc60b",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+              "Module.Force"
+            ],
+            "to": [
+              "5e7d8f40-0eeb-5b7b-905e-988d216bc60b",
+              "Local.Module.PhysicsForce"
+            ]
+          },
+          {
+            "from": [
+              "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+              "Module.Force"
+            ],
+            "to": [
+              "5e7d8f40-0eeb-5b7b-905e-988d216bc60b",
+              "Output.Module.IncomingPhysicsForce"
+            ]
+          },
+          {
+            "from": [
+              "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+              "Module.Velocity"
+            ],
+            "to": [
+              "5e7d8f40-0eeb-5b7b-905e-988d216bc60b",
+              "Output.Module.Velocity"
+            ]
+          },
+          {
+            "from": [
+              "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+              "Module.Mass"
+            ],
+            "to": [
+              "5e7d8f40-0eeb-5b7b-905e-988d216bc60b",
+              "Local.Module.Mass"
+            ]
+          },
+          {
+            "from": [
+              "9f0cf9c7-5bbf-5ba8-906b-4a81ffcc236a",
+              "Module.Position"
+            ],
+            "to": [
+              "5e7d8f40-0eeb-5b7b-905e-988d216bc60b",
+              "Output.Module.Position"
+            ]
+          },
+          {
+            "from": [
+              "24c81f5e-7b75-5179-bc5e-0fb945b6012a",
+              "Transient.PhysicsDeltaTime"
+            ],
+            "to": [
+              "a3a43868-3384-54c0-b210-a430c9105b90",
+              "Module.DeltaTime Default"
+            ]
+          },
+          {
+            "from": [
+              "15e96d39-d9f9-580b-ab7f-804c27613c12",
+              "Output"
+            ],
+            "to": [
+              "a3a43868-3384-54c0-b210-a430c9105b90",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "1a8e69cf-4870-5e5b-bd74-5a6163effc19",
+              "Engine.DeltaTime"
+            ],
+            "to": [
+              "24c81f5e-7b75-5179-bc5e-0fb945b6012a",
+              "Transient.PhysicsDeltaTime Default"
+            ]
+          },
+          {
+            "from": [
+              "ee4132b8-a5fd-552b-a75d-0acdb0b325ff",
+              "Output"
+            ],
+            "to": [
+              "24c81f5e-7b75-5179-bc5e-0fb945b6012a",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "ee4132b8-a5fd-552b-a75d-0acdb0b325ff",
+              "Output"
+            ],
+            "to": [
+              "1a8e69cf-4870-5e5b-bd74-5a6163effc19",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "15e96d39-d9f9-580b-ab7f-804c27613c12",
+              "Output"
+            ],
+            "to": [
+              "2eae1fb8-968c-5efe-9fb0-820e05992e00",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "a3a43868-3384-54c0-b210-a430c9105b90",
+              "Module.DeltaTime"
+            ],
+            "to": [
+              "2eae1fb8-968c-5efe-9fb0-820e05992e00",
+              "Local.Module.DeltaTime"
+            ]
+          },
+          {
+            "from": [
+              "d20d1057-03a3-57e4-a30f-b6f9b44c023d",
+              "Output"
+            ],
+            "to": [
+              "e2a35ae0-4e07-5ccc-b03e-c87fffca22d6",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "5d2d732f-de63-5d69-9fb7-ec3f0dcb8cb4",
+              "Dest"
+            ],
+            "to": [
+              "5cb86a42-3a93-5298-9509-fd1ca12d0ff6",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "26d7457a-d6d0-5f8f-aaba-f61b16119d3a",
+              "Position"
+            ],
+            "to": [
+              "5cb86a42-3a93-5298-9509-fd1ca12d0ff6",
+              "Particles.Position"
+            ]
+          },
+          {
+            "from": [
+              "26d7457a-d6d0-5f8f-aaba-f61b16119d3a",
+              "Velocity"
+            ],
+            "to": [
+              "5cb86a42-3a93-5298-9509-fd1ca12d0ff6",
+              "Particles.Velocity"
+            ]
+          },
+          {
+            "from": [
+              "a2d121d7-d038-50f8-915d-d255270d58bc",
+              "Module.Write to Intrinsic Properties"
+            ],
+            "to": [
+              "26d7457a-d6d0-5f8f-aaba-f61b16119d3a",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "a2d121d7-d038-50f8-915d-d255270d58bc",
+              "Output.Module.Position"
+            ],
+            "to": [
+              "26d7457a-d6d0-5f8f-aaba-f61b16119d3a",
+              "Position if True"
+            ]
+          },
+          {
+            "from": [
+              "a2d121d7-d038-50f8-915d-d255270d58bc",
+              "Output.Module.Velocity"
+            ],
+            "to": [
+              "26d7457a-d6d0-5f8f-aaba-f61b16119d3a",
+              "Velocity if True"
+            ]
+          },
+          {
+            "from": [
+              "a2d121d7-d038-50f8-915d-d255270d58bc",
+              "Particles.Position"
+            ],
+            "to": [
+              "26d7457a-d6d0-5f8f-aaba-f61b16119d3a",
+              "Position if False"
+            ]
+          },
+          {
+            "from": [
+              "a2d121d7-d038-50f8-915d-d255270d58bc",
+              "Particles.Velocity"
+            ],
+            "to": [
+              "26d7457a-d6d0-5f8f-aaba-f61b16119d3a",
+              "Velocity if False"
+            ]
+          },
+          {
+            "from": [
+              "3faf82e7-8aa5-55ad-b418-3c27160c06be",
+              "Dest"
+            ],
+            "to": [
+              "57cbe9e0-0adc-5f95-8991-35e3f9b98ded",
+              "NiagaraParameterMap if true"
+            ]
+          },
+          {
+            "from": [
+              "b8e81095-4c0a-5874-8873-a29b8505e6c6",
+              "Dest"
+            ],
+            "to": [
+              "57cbe9e0-0adc-5f95-8991-35e3f9b98ded",
+              "NiagaraParameterMap if false"
+            ]
+          },
+          {
+            "from": [
+              "43e9fa5a-0ee9-5135-b9c2-22d69efc8061",
+              "Particles.Previous.Velocity"
+            ],
+            "to": [
+              "1112dca4-d57f-5e22-9c9c-ecb2f7267bcc",
+              "Module.PreviousVelocity Default"
+            ]
+          },
+          {
+            "from": [
+              "e46b0954-716c-5060-879d-3e82b5a20aad",
+              "Dest"
+            ],
+            "to": [
+              "1112dca4-d57f-5e22-9c9c-ecb2f7267bcc",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e10c2b4f-fa4b-5791-a59f-1818b662b59e",
+              "Dest"
+            ],
+            "to": [
+              "e1ba54c4-c590-53a2-8022-07521570ebb7",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e1ba54c4-c590-53a2-8022-07521570ebb7",
+              "Output.Module.Velocity"
+            ],
+            "to": [
+              "8d747916-e395-588f-a466-3d9a9ca9964d",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "8d747916-e395-588f-a466-3d9a9ca9964d",
+              "Length"
+            ],
+            "to": [
+              "8272d233-3d6d-5852-a798-0d6e8075a120",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "e1ba54c4-c590-53a2-8022-07521570ebb7",
+              "Module.Speed Limit"
+            ],
+            "to": [
+              "8272d233-3d6d-5852-a798-0d6e8075a120",
+              "Max"
+            ]
+          },
+          {
+            "from": [
+              "8d747916-e395-588f-a466-3d9a9ca9964d",
+              "Direction"
+            ],
+            "to": [
+              "ac144762-5b75-50de-b70f-81369aa3b760",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "8272d233-3d6d-5852-a798-0d6e8075a120",
+              "Result"
+            ],
+            "to": [
+              "ac144762-5b75-50de-b70f-81369aa3b760",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "e10c2b4f-fa4b-5791-a59f-1818b662b59e",
+              "Dest"
+            ],
+            "to": [
+              "e46b0954-716c-5060-879d-3e82b5a20aad",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "d716cd5a-2f5a-5fe1-ac34-7d79fd9f69e5",
+              "Velocity"
+            ],
+            "to": [
+              "e46b0954-716c-5060-879d-3e82b5a20aad",
+              "Output.Module.Velocity"
+            ]
+          },
+          {
+            "from": [
+              "ac144762-5b75-50de-b70f-81369aa3b760",
+              "Result"
+            ],
+            "to": [
+              "d716cd5a-2f5a-5fe1-ac34-7d79fd9f69e5",
+              "Velocity if true"
+            ]
+          },
+          {
+            "from": [
+              "e1ba54c4-c590-53a2-8022-07521570ebb7",
+              "Output.Module.Velocity"
+            ],
+            "to": [
+              "d716cd5a-2f5a-5fe1-ac34-7d79fd9f69e5",
+              "Velocity if false"
+            ]
+          },
+          {
+            "from": [
+              "e46b0954-716c-5060-879d-3e82b5a20aad",
+              "Dest"
+            ],
+            "to": [
+              "b8e81095-4c0a-5874-8873-a29b8505e6c6",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "1112dca4-d57f-5e22-9c9c-ecb2f7267bcc",
+              "Output.Module.Velocity"
+            ],
+            "to": [
+              "b8e81095-4c0a-5874-8873-a29b8505e6c6",
+              "Output.Module.Velocity"
+            ]
+          },
+          {
+            "from": [
+              "5cb86a42-3a93-5298-9509-fd1ca12d0ff6",
+              "Dest"
+            ],
+            "to": [
+              "31e10b4b-1876-59e0-bb28-3c30bc99f331",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "5cb86a42-3a93-5298-9509-fd1ca12d0ff6",
+              "Dest"
+            ],
+            "to": [
+              "4f3725b7-3468-5c28-b6cc-d33efceddc0b",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "3e7b04c1-bf2b-54ab-9111-a37f153a8d0c",
+              "ForceVector"
+            ],
+            "to": [
+              "4f3725b7-3468-5c28-b6cc-d33efceddc0b",
+              "Transient.PhysicsForce"
+            ]
+          },
+          {
+            "from": [
+              "3e7b04c1-bf2b-54ab-9111-a37f153a8d0c",
+              "Drag"
+            ],
+            "to": [
+              "4f3725b7-3468-5c28-b6cc-d33efceddc0b",
+              "Transient.PhysicsDrag"
+            ]
+          },
+          {
+            "from": [
+              "31e10b4b-1876-59e0-bb28-3c30bc99f331",
+              "Module.Write to Intrinsic Properties"
+            ],
+            "to": [
+              "3e7b04c1-bf2b-54ab-9111-a37f153a8d0c",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "31e10b4b-1876-59e0-bb28-3c30bc99f331",
+              "Transient.PhysicsForce"
+            ],
+            "to": [
+              "3e7b04c1-bf2b-54ab-9111-a37f153a8d0c",
+              "ForceVector if False"
+            ]
+          },
+          {
+            "from": [
+              "31e10b4b-1876-59e0-bb28-3c30bc99f331",
+              "Transient.PhysicsDrag"
+            ],
+            "to": [
+              "3e7b04c1-bf2b-54ab-9111-a37f153a8d0c",
+              "Drag if False"
+            ]
+          },
+          {
+            "from": [
+              "d8de2ab9-c889-5573-908a-4ac56d3619d8",
+              "Output"
+            ],
+            "to": [
+              "5f3fc3d7-dea3-5da8-ad9b-201671f7e403",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "1cfbc8e1-7e9f-552e-b6ea-10f6773b1572",
+              "Output"
+            ],
+            "to": [
+              "43e9fa5a-0ee9-5135-b9c2-22d69efc8061",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "cdc0ae14-04da-5846-a26c-37ded3fab923",
+              "Output"
+            ],
+            "to": [
+              "cf02c1c7-3c49-52df-a412-a2deafd070a5",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "5e7d8f40-0eeb-5b7b-905e-988d216bc60b",
+              "Dest"
+            ],
+            "to": [
+              "2ed86cad-136a-52d6-8b96-65e6b05e8e0f",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "7f76f74f-d28c-5282-9759-9c8a8da46377",
+              "Output.Module.Velocity"
+            ],
+            "to": [
+              "2ed86cad-136a-52d6-8b96-65e6b05e8e0f",
+              "Particles.Presolve.Velocity"
+            ]
+          },
+          {
+            "from": [
+              "7f76f74f-d28c-5282-9759-9c8a8da46377",
+              "Output.Module.Position"
+            ],
+            "to": [
+              "2ed86cad-136a-52d6-8b96-65e6b05e8e0f",
+              "Particles.Presolve.Position"
+            ]
+          },
+          {
+            "from": [
+              "7f76f74f-d28c-5282-9759-9c8a8da46377",
+              "Output.Module.IncomingPhysicsForce"
+            ],
+            "to": [
+              "2ed86cad-136a-52d6-8b96-65e6b05e8e0f",
+              "Particles.Presolve.PhysicsForce"
+            ]
+          },
+          {
+            "from": [
+              "f1241643-f918-5642-b783-42f892d5ccab",
+              "Output"
+            ],
+            "to": [
+              "c596a1cb-5f88-533b-9b8e-88c62e464a03",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "5e7d8f40-0eeb-5b7b-905e-988d216bc60b",
+              "Dest"
+            ],
+            "to": [
+              "7f76f74f-d28c-5282-9759-9c8a8da46377",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "2ed86cad-136a-52d6-8b96-65e6b05e8e0f",
+              "Dest"
+            ],
+            "to": [
+              "10091fb2-d86a-5348-a9df-16ee7d2c423a",
+              "NiagaraParameterMap if true"
+            ]
+          },
+          {
+            "from": [
+              "5e7d8f40-0eeb-5b7b-905e-988d216bc60b",
+              "Dest"
+            ],
+            "to": [
+              "10091fb2-d86a-5348-a9df-16ee7d2c423a",
+              "NiagaraParameterMap if false"
+            ]
+          },
+          {
+            "from": [
+              "4f3725b7-3468-5c28-b6cc-d33efceddc0b",
+              "Dest"
+            ],
+            "to": [
+              "4db1b606-de6a-533e-8265-d4793005ff50",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "adcaa6d9-445e-5f29-96a4-29a858234e0d",
+              "Result"
+            ],
+            "to": [
+              "e88c6141-b15b-570b-a91a-316a374f983c",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "9ac7928b-1e3b-53cd-87e0-f8570eefa776",
+              "Result"
+            ],
+            "to": [
+              "e88c6141-b15b-570b-a91a-316a374f983c",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "4db1b606-de6a-533e-8265-d4793005ff50",
+              "Particles.DistanceTraveled"
+            ],
+            "to": [
+              "9ac7928b-1e3b-53cd-87e0-f8570eefa776",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "4f3725b7-3468-5c28-b6cc-d33efceddc0b",
+              "Dest"
+            ],
+            "to": [
+              "405274f9-262e-57a9-b33d-be4a442efcbd",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e88c6141-b15b-570b-a91a-316a374f983c",
+              "Result"
+            ],
+            "to": [
+              "405274f9-262e-57a9-b33d-be4a442efcbd",
+              "Particles.DistanceTraveled"
+            ]
+          },
+          {
+            "from": [
+              "2507c620-857e-5960-a2d1-e2e7f53d9b87",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "e6625579-6df4-512c-b48a-49d6f20889a5",
+              "NiagaraParameterMap if true"
+            ]
+          },
+          {
+            "from": [
+              "405274f9-262e-57a9-b33d-be4a442efcbd",
+              "Dest"
+            ],
+            "to": [
+              "e6625579-6df4-512c-b48a-49d6f20889a5",
+              "NiagaraParameterMap if false"
+            ]
+          },
+          {
+            "from": [
+              "b01f7211-a3e5-5540-afb6-5c2dfb39c252",
+              "Result"
+            ],
+            "to": [
+              "e6625579-6df4-512c-b48a-49d6f20889a5",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "405274f9-262e-57a9-b33d-be4a442efcbd",
+              "Dest"
+            ],
+            "to": [
+              "85f3bfee-9a27-5f40-a7ef-26e0ac2938c0",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "3b49880e-5270-5742-af4a-865d06980199",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "2e733eab-9597-56c5-80da-893f391f2198",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "354578ea-88f0-5172-8972-5d82d56b6d0c",
+              "Dest"
+            ],
+            "to": [
+              "8ae25fb3-21b5-535d-8e23-a6d49c1cf6e4",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "354578ea-88f0-5172-8972-5d82d56b6d0c",
+              "Dest"
+            ],
+            "to": [
+              "dd32fde3-6d23-55fd-a315-28bc12a762dd",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "8ae25fb3-21b5-535d-8e23-a6d49c1cf6e4",
+              "Module.Write to Intrinsic Properties"
+            ],
+            "to": [
+              "dd32fde3-6d23-55fd-a315-28bc12a762dd",
+              "Transient.HasAppliedRotationalSolver"
+            ]
+          },
+          {
+            "from": [
+              "e79ea16f-ecc4-5537-bf3a-ee41bfc01ca9",
+              "MeshOrientation"
+            ],
+            "to": [
+              "dd32fde3-6d23-55fd-a315-28bc12a762dd",
+              "Particles.MeshOrientation"
+            ]
+          },
+          {
+            "from": [
+              "e79ea16f-ecc4-5537-bf3a-ee41bfc01ca9",
+              "Angular Velocity"
+            ],
+            "to": [
+              "dd32fde3-6d23-55fd-a315-28bc12a762dd",
+              "Particles.RotationalVelocity"
+            ]
+          },
+          {
+            "from": [
+              "2e733eab-9597-56c5-80da-893f391f2198",
+              "Local.Module.RotationalInertia"
+            ],
+            "to": [
+              "b97d1b79-c48c-5206-bf9e-da9f939a187b",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "2e733eab-9597-56c5-80da-893f391f2198",
+              "Local.Module.RotationalForce"
+            ],
+            "to": [
+              "2a4af8fb-3c3c-5c71-a524-4bf12d159202",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "b97d1b79-c48c-5206-bf9e-da9f939a187b",
+              "Result"
+            ],
+            "to": [
+              "2a4af8fb-3c3c-5c71-a524-4bf12d159202",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "2a4af8fb-3c3c-5c71-a524-4bf12d159202",
+              "Result"
+            ],
+            "to": [
+              "c3481dd6-6778-5512-9c52-77f737522c94",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "2e733eab-9597-56c5-80da-893f391f2198",
+              "Local.Module.DeltaTime"
+            ],
+            "to": [
+              "c3481dd6-6778-5512-9c52-77f737522c94",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "3b49880e-5270-5742-af4a-865d06980199",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "70908fa0-f5ec-5329-8a1c-1736a97afd90",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c3481dd6-6778-5512-9c52-77f737522c94",
+              "Result"
+            ],
+            "to": [
+              "70908fa0-f5ec-5329-8a1c-1736a97afd90",
+              "Local.Module.ForceRotationsInRadians"
+            ]
+          },
+          {
+            "from": [
+              "2e733eab-9597-56c5-80da-893f391f2198",
+              "Local.Module.RotationalForce"
+            ],
+            "to": [
+              "70908fa0-f5ec-5329-8a1c-1736a97afd90",
+              "Output.Module.IncomingPhysicsRotationalForce"
+            ]
+          },
+          {
+            "from": [
+              "70908fa0-f5ec-5329-8a1c-1736a97afd90",
+              "Dest"
+            ],
+            "to": [
+              "13738f9b-7b80-5754-ada3-7ff9552462e9",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "13738f9b-7b80-5754-ada3-7ff9552462e9",
+              "Module.Rotational Velocity"
+            ],
+            "to": [
+              "8f9ec576-b98d-5ef2-a0de-ab8e1850f62b",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "13738f9b-7b80-5754-ada3-7ff9552462e9",
+              "Local.Module.ForceRotationsInRadians"
+            ],
+            "to": [
+              "8f9ec576-b98d-5ef2-a0de-ab8e1850f62b",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "c7fb7983-3e87-5154-9b6e-392178c3a1b9",
+              "Dest"
+            ],
+            "to": [
+              "354578ea-88f0-5172-8972-5d82d56b6d0c",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e600c8a3-77df-5780-b3d6-8ea5738464f0",
+              "New Orientation Quat"
+            ],
+            "to": [
+              "354578ea-88f0-5172-8972-5d82d56b6d0c",
+              "Output.Module.MeshOrientation"
+            ]
+          },
+          {
+            "from": [
+              "8ae25fb3-21b5-535d-8e23-a6d49c1cf6e4",
+              "Module.Write to Intrinsic Properties"
+            ],
+            "to": [
+              "e79ea16f-ecc4-5537-bf3a-ee41bfc01ca9",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "8ae25fb3-21b5-535d-8e23-a6d49c1cf6e4",
+              "Output.Module.MeshOrientation"
+            ],
+            "to": [
+              "e79ea16f-ecc4-5537-bf3a-ee41bfc01ca9",
+              "MeshOrientation if True"
+            ]
+          },
+          {
+            "from": [
+              "8ae25fb3-21b5-535d-8e23-a6d49c1cf6e4",
+              "Output.Module.RotationalVelocity"
+            ],
+            "to": [
+              "e79ea16f-ecc4-5537-bf3a-ee41bfc01ca9",
+              "Angular Velocity if True"
+            ]
+          },
+          {
+            "from": [
+              "8ae25fb3-21b5-535d-8e23-a6d49c1cf6e4",
+              "Module.Mesh Orientation"
+            ],
+            "to": [
+              "e79ea16f-ecc4-5537-bf3a-ee41bfc01ca9",
+              "MeshOrientation if False"
+            ]
+          },
+          {
+            "from": [
+              "8ae25fb3-21b5-535d-8e23-a6d49c1cf6e4",
+              "Module.Rotational Velocity"
+            ],
+            "to": [
+              "e79ea16f-ecc4-5537-bf3a-ee41bfc01ca9",
+              "Angular Velocity if False"
+            ]
+          },
+          {
+            "from": [
+              "39a3f50a-411b-5911-ba49-6269d0c6891e",
+              "Module.Rotational Velocity"
+            ],
+            "to": [
+              "e600c8a3-77df-5780-b3d6-8ea5738464f0",
+              "Rotational Velocity Vector"
+            ]
+          },
+          {
+            "from": [
+              "39a3f50a-411b-5911-ba49-6269d0c6891e",
+              "Local.Module.DeltaTime"
+            ],
+            "to": [
+              "e600c8a3-77df-5780-b3d6-8ea5738464f0",
+              "DeltaTime"
+            ]
+          },
+          {
+            "from": [
+              "39a3f50a-411b-5911-ba49-6269d0c6891e",
+              "Module.Mesh Orientation"
+            ],
+            "to": [
+              "e600c8a3-77df-5780-b3d6-8ea5738464f0",
+              "Existing Orientation Quat"
+            ]
+          },
+          {
+            "from": [
+              "f5847f32-99c0-5dcb-951c-3a2ba89bec93",
+              "Dest"
+            ],
+            "to": [
+              "ffbd558d-a9f2-555b-a574-8ec280e45110",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "502d7a7c-98b5-52fa-8264-7c468049dfaa",
+              "Result"
+            ],
+            "to": [
+              "3664b84d-5d8a-5bb0-864a-65a2267025ba",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "ffbd558d-a9f2-555b-a574-8ec280e45110",
+              "Local.Module.DeltaTime"
+            ],
+            "to": [
+              "3664b84d-5d8a-5bb0-864a-65a2267025ba",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "70908fa0-f5ec-5329-8a1c-1736a97afd90",
+              "Dest"
+            ],
+            "to": [
+              "f5847f32-99c0-5dcb-951c-3a2ba89bec93",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "8f9ec576-b98d-5ef2-a0de-ab8e1850f62b",
+              "Result"
+            ],
+            "to": [
+              "f5847f32-99c0-5dcb-951c-3a2ba89bec93",
+              "Output.Module.RotationalVelocity"
+            ]
+          },
+          {
+            "from": [
+              "f5847f32-99c0-5dcb-951c-3a2ba89bec93",
+              "Dest"
+            ],
+            "to": [
+              "c7fb7983-3e87-5154-9b6e-392178c3a1b9",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "2475926a-53d5-57bf-a28d-b8e199ebfb6d",
+              "Result"
+            ],
+            "to": [
+              "c7fb7983-3e87-5154-9b6e-392178c3a1b9",
+              "Output.Module.RotationalVelocity"
+            ]
+          },
+          {
+            "from": [
+              "ffbd558d-a9f2-555b-a574-8ec280e45110",
+              "Transient.PhysicsRotationalDrag"
+            ],
+            "to": [
+              "c7fb7983-3e87-5154-9b6e-392178c3a1b9",
+              "Output.Module.IncomingPhysicsRotationalDrag"
+            ]
+          },
+          {
+            "from": [
+              "c7fb7983-3e87-5154-9b6e-392178c3a1b9",
+              "Dest"
+            ],
+            "to": [
+              "39a3f50a-411b-5911-ba49-6269d0c6891e",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "ffbd558d-a9f2-555b-a574-8ec280e45110",
+              "Transient.PhysicsRotationalDrag"
+            ],
+            "to": [
+              "502d7a7c-98b5-52fa-8264-7c468049dfaa",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "3664b84d-5d8a-5bb0-864a-65a2267025ba",
+              "Result"
+            ],
+            "to": [
+              "6ccaa851-d937-5e01-809c-7f5bba691e04",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "ffbd558d-a9f2-555b-a574-8ec280e45110",
+              "Output.Module.RotationalVelocity"
+            ],
+            "to": [
+              "2475926a-53d5-57bf-a28d-b8e199ebfb6d",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "6ccaa851-d937-5e01-809c-7f5bba691e04",
+              "Result"
+            ],
+            "to": [
+              "2475926a-53d5-57bf-a28d-b8e199ebfb6d",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "dd32fde3-6d23-55fd-a315-28bc12a762dd",
+              "Dest"
+            ],
+            "to": [
+              "25810ec4-490c-5051-bcad-51054616bfc3",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "dd32fde3-6d23-55fd-a315-28bc12a762dd",
+              "Dest"
+            ],
+            "to": [
+              "b7fab995-cdc7-58b7-b5f7-fc028b5880e4",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "295c9956-810b-55ec-ac6f-947d94f90273",
+              "ForceVector"
+            ],
+            "to": [
+              "b7fab995-cdc7-58b7-b5f7-fc028b5880e4",
+              "Transient.PhysicsRotationalForce"
+            ]
+          },
+          {
+            "from": [
+              "295c9956-810b-55ec-ac6f-947d94f90273",
+              "Drag"
+            ],
+            "to": [
+              "b7fab995-cdc7-58b7-b5f7-fc028b5880e4",
+              "Transient.PhysicsRotationalDrag"
+            ]
+          },
+          {
+            "from": [
+              "25810ec4-490c-5051-bcad-51054616bfc3",
+              "Module.Write to Intrinsic Properties"
+            ],
+            "to": [
+              "295c9956-810b-55ec-ac6f-947d94f90273",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "25810ec4-490c-5051-bcad-51054616bfc3",
+              "Transient.PhysicsRotationalForce"
+            ],
+            "to": [
+              "295c9956-810b-55ec-ac6f-947d94f90273",
+              "ForceVector if False"
+            ]
+          },
+          {
+            "from": [
+              "25810ec4-490c-5051-bcad-51054616bfc3",
+              "Transient.PhysicsRotationalDrag"
+            ],
+            "to": [
+              "295c9956-810b-55ec-ac6f-947d94f90273",
+              "Drag if False"
+            ]
+          },
+          {
+            "from": [
+              "85f3bfee-9a27-5f40-a7ef-26e0ac2938c0",
+              "Particles.RotationalVelocityEnabled"
+            ],
+            "to": [
+              "b01f7211-a3e5-5540-afb6-5c2dfb39c252",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "85f3bfee-9a27-5f40-a7ef-26e0ac2938c0",
+              "Module.Manually Enable Rotational Solver"
+            ],
+            "to": [
+              "b01f7211-a3e5-5540-afb6-5c2dfb39c252",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "b7fab995-cdc7-58b7-b5f7-fc028b5880e4",
+              "Dest"
+            ],
+            "to": [
+              "2507c620-857e-5960-a2d1-e2e7f53d9b87",
+              "NiagaraParameterMap if true"
+            ]
+          },
+          {
+            "from": [
+              "b7fab995-cdc7-58b7-b5f7-fc028b5880e4",
+              "Dest"
+            ],
+            "to": [
+              "2507c620-857e-5960-a2d1-e2e7f53d9b87",
+              "NiagaraParameterMap if false"
+            ]
+          },
+          {
+            "from": [
+              "df03bedb-d848-55b3-9ffe-9363ff53a24b",
+              "Output.Module.Velocity"
+            ],
+            "to": [
+              "31b0ece0-ccf2-509c-a009-b2bd703a81bb",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "df03bedb-d848-55b3-9ffe-9363ff53a24b",
+              "Local.Module.DeltaTime"
+            ],
+            "to": [
+              "31b0ece0-ccf2-509c-a009-b2bd703a81bb",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "31b0ece0-ccf2-509c-a009-b2bd703a81bb",
+              "Result"
+            ],
+            "to": [
+              "34661df3-6041-57c6-a038-8395f45cb736",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "df03bedb-d848-55b3-9ffe-9363ff53a24b",
+              "Output.Module.Position"
+            ],
+            "to": [
+              "34661df3-6041-57c6-a038-8395f45cb736",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "3fab1823-bd34-5a6e-9ea6-2dd0f4b87b0a",
+              "Result"
+            ],
+            "to": [
+              "0ec7654a-0ca6-549d-85d2-719e564be54d",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "4db1b606-de6a-533e-8265-d4793005ff50",
+              "Particles.Position"
+            ],
+            "to": [
+              "3fab1823-bd34-5a6e-9ea6-2dd0f4b87b0a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "4db1b606-de6a-533e-8265-d4793005ff50",
+              "Particles.Previous.Position"
+            ],
+            "to": [
+              "3fab1823-bd34-5a6e-9ea6-2dd0f4b87b0a",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "0ec7654a-0ca6-549d-85d2-719e564be54d",
+              "Result"
+            ],
+            "to": [
+              "adcaa6d9-445e-5f29-96a4-29a858234e0d",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "cd232851-68e9-5cd9-8c28-154592fa241f",
+              "Dest"
+            ],
+            "to": [
+              "bb370ab4-d0cd-584d-a37f-a619d6e742e5",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "bb370ab4-d0cd-584d-a37f-a619d6e742e5",
+              "Local.Module.PhysicsForce"
+            ],
+            "to": [
+              "db931e0a-0adb-54ca-9811-eec2836d183e",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "bb370ab4-d0cd-584d-a37f-a619d6e742e5",
+              "Local.Module.DeltaTime"
+            ],
+            "to": [
+              "db931e0a-0adb-54ca-9811-eec2836d183e",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "bb370ab4-d0cd-584d-a37f-a619d6e742e5",
+              "Output.Module.Velocity"
+            ],
+            "to": [
+              "db931e0a-0adb-54ca-9811-eec2836d183e",
+              "C"
+            ]
+          },
+          {
+            "from": [
+              "cd232851-68e9-5cd9-8c28-154592fa241f",
+              "Dest"
+            ],
+            "to": [
+              "e57df892-d142-524e-85f1-57b362e8e7ba",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "db931e0a-0adb-54ca-9811-eec2836d183e",
+              "Result"
+            ],
+            "to": [
+              "e57df892-d142-524e-85f1-57b362e8e7ba",
+              "Output.Module.Velocity"
+            ]
+          },
+          {
+            "from": [
+              "7a4ca2f6-fa7a-52b3-bc0e-ea662cbd2eb8",
+              "Output"
+            ],
+            "to": [
+              "4bb9991d-fcb4-5760-aa97-4b23b71f88a8",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "d220b98f-8a8f-516c-b421-eda77c7b55b7",
+              "Output.Module.Velocity"
+            ],
+            "to": [
+              "4bb9991d-fcb4-5760-aa97-4b23b71f88a8",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "131537ff-efd0-5a66-aa45-f8fecfc50e5d",
+              "Particles.RotationalInertia"
+            ],
+            "to": [
+              "5e2492f8-e4d5-53f3-baab-0e9a7bfd3523",
+              "Module.Rotational Inertia Default"
+            ]
+          },
+          {
+            "from": [
+              "405274f9-262e-57a9-b33d-be4a442efcbd",
+              "Dest"
+            ],
+            "to": [
+              "5e2492f8-e4d5-53f3-baab-0e9a7bfd3523",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "0ea4b608-e246-5e07-8360-0df06957ccf7",
+              "Output"
+            ],
+            "to": [
+              "131537ff-efd0-5a66-aa45-f8fecfc50e5d",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "405274f9-262e-57a9-b33d-be4a442efcbd",
+              "Dest"
+            ],
+            "to": [
+              "6af7d695-4085-59c1-851c-95a013daafc3",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "5e2492f8-e4d5-53f3-baab-0e9a7bfd3523",
+              "Module.Rotational Force"
+            ],
+            "to": [
+              "6af7d695-4085-59c1-851c-95a013daafc3",
+              "Local.Module.RotationalForce"
+            ]
+          },
+          {
+            "from": [
+              "5e2492f8-e4d5-53f3-baab-0e9a7bfd3523",
+              "Module.Rotational Inertia"
+            ],
+            "to": [
+              "6af7d695-4085-59c1-851c-95a013daafc3",
+              "Local.Module.RotationalInertia"
+            ]
+          },
+          {
+            "from": [
+              "2eae1fb8-968c-5efe-9fb0-820e05992e00",
+              "Dest"
+            ],
+            "to": [
+              "c59ec7a4-5ea6-5e5f-8b53-847168b125f4",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "528a58a6-1e01-5e74-a514-0c9fd31f642e",
+              "Result"
+            ],
+            "to": [
+              "b8a7a9af-a4cc-5c33-8c0c-528190c4b89f",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "c59ec7a4-5ea6-5e5f-8b53-847168b125f4",
+              "Local.Module.DeltaTime"
+            ],
+            "to": [
+              "528a58a6-1e01-5e74-a514-0c9fd31f642e",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "2eae1fb8-968c-5efe-9fb0-820e05992e00",
+              "Dest"
+            ],
+            "to": [
+              "f29e76fa-15d8-5415-9592-21c8a3be93a4",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "b8a7a9af-a4cc-5c33-8c0c-528190c4b89f",
+              "Result"
+            ],
+            "to": [
+              "f29e76fa-15d8-5415-9592-21c8a3be93a4",
+              "Local.Module.InverseDeltaTime"
+            ]
+          },
+          {
+            "from": [
+              "6af7d695-4085-59c1-851c-95a013daafc3",
+              "Dest"
+            ],
+            "to": [
+              "0f9cef5f-3f73-5163-9cdb-5db9f8832a9e",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "0f9cef5f-3f73-5163-9cdb-5db9f8832a9e",
+              "Transient.DragLocalOffset"
+            ],
+            "to": [
+              "8dc8c8a5-b06c-512c-9059-09925192c6bd",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "0f9cef5f-3f73-5163-9cdb-5db9f8832a9e",
+              "Module.Mesh Orientation"
+            ],
+            "to": [
+              "8dc8c8a5-b06c-512c-9059-09925192c6bd",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "8dc8c8a5-b06c-512c-9059-09925192c6bd",
+              "Vector#Out"
+            ],
+            "to": [
+              "2e35e189-cae2-5fe3-92d6-6d8de986586f",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "95dfe2c2-1680-576b-9900-34861607c69a",
+              "Result"
+            ],
+            "to": [
+              "2e35e189-cae2-5fe3-92d6-6d8de986586f",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "0f9cef5f-3f73-5163-9cdb-5db9f8832a9e",
+              "Local.Module.RotationalForce"
+            ],
+            "to": [
+              "d881e34c-ba37-5c3d-b044-8fa03ad3a519",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "2e35e189-cae2-5fe3-92d6-6d8de986586f",
+              "Result"
+            ],
+            "to": [
+              "d881e34c-ba37-5c3d-b044-8fa03ad3a519",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "6af7d695-4085-59c1-851c-95a013daafc3",
+              "Dest"
+            ],
+            "to": [
+              "058db752-96ef-5c80-a9f2-958f1804f46f",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "d881e34c-ba37-5c3d-b044-8fa03ad3a519",
+              "Result"
+            ],
+            "to": [
+              "058db752-96ef-5c80-a9f2-958f1804f46f",
+              "Local.Module.RotationalForce"
+            ]
+          },
+          {
+            "from": [
+              "9a9172d2-af60-5829-989a-018c65475f38",
+              "Centimeters to Meters"
+            ],
+            "to": [
+              "95dfe2c2-1680-576b-9900-34861607c69a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "0f9cef5f-3f73-5163-9cdb-5db9f8832a9e",
+              "Local.Module.InverseDeltaTime"
+            ],
+            "to": [
+              "95dfe2c2-1680-576b-9900-34861607c69a",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "0f9cef5f-3f73-5163-9cdb-5db9f8832a9e",
+              "Local.Module.DragVelocity"
+            ],
+            "to": [
+              "9a9172d2-af60-5829-989a-018c65475f38",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "058db752-96ef-5c80-a9f2-958f1804f46f",
+              "Dest"
+            ],
+            "to": [
+              "3b49880e-5270-5742-af4a-865d06980199",
+              "NiagaraParameterMap if true"
+            ]
+          },
+          {
+            "from": [
+              "6af7d695-4085-59c1-851c-95a013daafc3",
+              "Dest"
+            ],
+            "to": [
+              "3b49880e-5270-5742-af4a-865d06980199",
+              "NiagaraParameterMap if false"
+            ]
+          },
+          {
+            "from": [
+              "3513885f-955c-57b5-b0a6-707a6d77931b",
+              "Particles.DragLocalOffsetEnabled"
+            ],
+            "to": [
+              "3b49880e-5270-5742-af4a-865d06980199",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "6af7d695-4085-59c1-851c-95a013daafc3",
+              "Dest"
+            ],
+            "to": [
+              "3513885f-955c-57b5-b0a6-707a6d77931b",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e57df892-d142-524e-85f1-57b362e8e7ba",
+              "Dest"
+            ],
+            "to": [
+              "abd51750-b6f6-56e8-9dd7-c7d736bd8549",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e57df892-d142-524e-85f1-57b362e8e7ba",
+              "Dest"
+            ],
+            "to": [
+              "c37a41ca-c17c-5815-9d0e-3dffc92eb515",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "abd51750-b6f6-56e8-9dd7-c7d736bd8549",
+              "Transient.AdvectionVelocity"
+            ],
+            "to": [
+              "c37a41ca-c17c-5815-9d0e-3dffc92eb515",
+              "Local.Module.AdvectionVelocity"
+            ]
+          },
+          {
+            "from": [
+              "abd51750-b6f6-56e8-9dd7-c7d736bd8549",
+              "Transient.PhysicsDrag"
+            ],
+            "to": [
+              "c37a41ca-c17c-5815-9d0e-3dffc92eb515",
+              "Local.Module.PhysicsDrag"
+            ]
+          },
+          {
+            "from": [
+              "abd51750-b6f6-56e8-9dd7-c7d736bd8549",
+              "Transient.DragIgnoreMass"
+            ],
+            "to": [
+              "c37a41ca-c17c-5815-9d0e-3dffc92eb515",
+              "Local.Module.DragIgnoreMass"
+            ]
+          },
+          {
+            "from": [
+              "d220b98f-8a8f-516c-b421-eda77c7b55b7",
+              "Output.Module.Velocity"
+            ],
+            "to": [
+              "7a4ca2f6-fa7a-52b3-bc0e-ea662cbd2eb8",
+              "Velocity"
+            ]
+          },
+          {
+            "from": [
+              "d220b98f-8a8f-516c-b421-eda77c7b55b7",
+              "Local.Module.AdvectionVelocity"
+            ],
+            "to": [
+              "7a4ca2f6-fa7a-52b3-bc0e-ea662cbd2eb8",
+              "AdvectionVelocity"
+            ]
+          },
+          {
+            "from": [
+              "d220b98f-8a8f-516c-b421-eda77c7b55b7",
+              "Local.Module.InverseMass"
+            ],
+            "to": [
+              "7a4ca2f6-fa7a-52b3-bc0e-ea662cbd2eb8",
+              "InverseMass"
+            ]
+          },
+          {
+            "from": [
+              "d220b98f-8a8f-516c-b421-eda77c7b55b7",
+              "Local.Module.PhysicsDrag"
+            ],
+            "to": [
+              "7a4ca2f6-fa7a-52b3-bc0e-ea662cbd2eb8",
+              "Drag"
+            ]
+          },
+          {
+            "from": [
+              "d220b98f-8a8f-516c-b421-eda77c7b55b7",
+              "Local.Module.DeltaTime"
+            ],
+            "to": [
+              "7a4ca2f6-fa7a-52b3-bc0e-ea662cbd2eb8",
+              "DeltaTime"
+            ]
+          },
+          {
+            "from": [
+              "d220b98f-8a8f-516c-b421-eda77c7b55b7",
+              "Local.Module.DragIgnoreMass"
+            ],
+            "to": [
+              "7a4ca2f6-fa7a-52b3-bc0e-ea662cbd2eb8",
+              "IgnoreMass"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

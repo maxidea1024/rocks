@@ -1,0 +1,151 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Transform.h>
+#include <Core/Optional.h>
+#include <EditorBackend/Selection/SelectionListener.h>
+#include <EditorViewport/EditorViewportGizmo.h>
+#include <EditorViewport/EditorViewportGizmoDrag.h>
+#include <EditorViewport/EditorViewportInteraction.h>
+#include <EditorViewport/EditorViewportProjection.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks::editor {
+
+class EditDocument;
+class EditorLevelSession;
+class EditorViewportView;
+class SceneViewElements;
+
+// gizmo 끌기 대상 하나의 시작 상태다(Docs/Design/RocksStrata 42.8절 4 — 루트 컴포넌트 기준).
+struct LevelViewportGizmoTarget {
+    ObjectHandle root{};
+    // 시작 상대 변환이다(크기 곱의 바탕).
+    Transform startRelative{};
+    Vec3d startWorldLocation{};
+    Quatd startWorldRotation = Quatd::Identity();
+    // 이번 끌기에서 위치를 쓴 적이 있는지다(회전·크기 끌기는 위치가 바뀌는 대상만 위치를 쓴다 —
+    // 바꾸지 않은 성분을 상대 변환 되풀이로 흔들지 않는다).
+    bool locationWritten = false;
+};
+
+// 레벨 viewport의 변환 gizmo다(Docs/Design/RocksStrata 42.8절 2 — UE 레벨 편집기 TRS gizmo와
+// FActorElementEditorViewportInteractionCustomization의 쓰기 몫). viewport 입력 hook으로 걸려
+// 선택한 actor의 gizmo를 그리고(Append), 왼쪽 끌기를 루트 컴포넌트 상대 변환 쓰기로 바꾼다(끌기
+// 하나 = Transaction 하나 — STD245).
+//
+// 틀: 자리는 마지막으로 고른 끌 수 있는 actor의 루트 world 위치다. 축은 World면 world 축, Local이면
+// 그 루트의 world 회전 축이고, Scale 모드는 늘 Local이다(UE TRS gizmo 크기 축은 local).
+//
+// 대상: 선택에서 파괴 대기·루트 없음·조상 actor가 함께 선택된 actor는 뺀다(42.8절 4).
+//
+// 사용 예(레벨 viewport 패널):
+//   gizmo_ = UniquePtr<LevelViewportGizmo>::TryMake(allocator, allocator, session, *viewport_);
+//   viewport_->SetInteraction(gizmo_.Get());
+//   (void)gizmo_->Connect();      // 레벨이 바뀔 때마다
+//   gizmo_->Append(out);          // DrawSceneViewElements 안 — 격자 뒤
+//
+// 수명: 세션·viewport 요소는 이 객체보다 오래 산다. 부수기 전에 viewport의 hook을 null로 풀어야
+// 한다(소멸자는 진행 중 끌기를 지금 값으로 닫고 선택 구독을 놓는다). 셸 UI 스레드 전용이다.
+class LevelViewportGizmo final : public EditorViewportInteraction, private SelectionListener {
+public:
+    LevelViewportGizmo(Allocator& allocator, EditorLevelSession& session,
+                       EditorViewportView& viewport) noexcept;
+    ~LevelViewportGizmo() noexcept override;
+
+    LevelViewportGizmo(const LevelViewportGizmo&) = delete;
+    LevelViewportGizmo& operator=(const LevelViewportGizmo&) = delete;
+
+    // 지금 레벨 문서의 선택을 구독한다(앞 구독은 놓고 진행 중 끌기는 지금 값으로 닫는다). 열린
+    // 레벨이 없으면 구독 없이 성공이다. 오류: 구독 할당 실패.
+    Result<void> Connect() noexcept;
+    // 선택 구독을 놓는다(진행 중 끌기는 지금 값으로 닫는다).
+    void Disconnect() noexcept;
+
+    EditorViewportGizmoMode Mode() const noexcept {
+        return mode_;
+    }
+
+    // 모드를 바꾼다(끄는 중이면 무시 — UE도 끄는 동안 모드 키를 받지 않는다).
+    void SetMode(EditorViewportGizmoMode mode) noexcept;
+    // Translate → Rotate → Scale → Translate다(UE CycleTransformGizmos). Select면 그대로다(gizmo가
+    // 없다 — UE OnCycleWidgetMode).
+    void CycleMode() noexcept;
+
+    EditorViewportGizmoSpace Space() const noexcept {
+        return space_;
+    }
+
+    // 좌표계를 바꾼다(끄는 중이면 무시).
+    void SetSpace(EditorViewportGizmoSpace space) noexcept;
+    // World ↔ Local이다(UE CycleTransformGizmoCoordSystem).
+    void CycleSpace() noexcept;
+
+    // 지금 viewport 카메라로 gizmo를 out에 더한다(선택이 없으면 아무것도 없다). 오류는
+    // AppendEditorViewportGizmo의 것이다.
+    Result<void> Append(SceneViewElements& out) noexcept;
+
+    // hover 부위다(시험).
+    EditorViewportGizmoPart Hovered() const noexcept {
+        return hovered_;
+    }
+
+    // 끄는 중인지다(시험).
+    bool IsDragging() const noexcept {
+        return drag_.IsActive();
+    }
+
+    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override;
+    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
+    void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
+    void OnLeftLost() noexcept override;
+    void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
+
+private:
+    void OnSelectionChanged(const SelectionSet& selection,
+                            const SelectionEvent& event) noexcept override;
+
+    // 지금 카메라·물리 크기의 투영이다(크기가 0이면 없다).
+    Optional<EditorViewportProjection> Projection() const noexcept;
+    // 지금 선택의 gizmo 틀이다(끌 수 있는 actor가 없으면 없다).
+    Optional<EditorViewportGizmoFrame> Frame() const noexcept;
+    // 선택의 루트 컴포넌트가 끌 수 있으면 그것이다(아니면 null).
+    ObjectHandle ManipulableRoot(ObjectHandle actor) const noexcept;
+    // actor의 조상 actor가 선택에 있는지다(부모를 따라 올라간다).
+    bool HasSelectedAncestor(ObjectHandle actor) const noexcept;
+    // 끌기 대상의 시작 상태를 모은다(없으면 거짓 — 할당 실패는 Warning 뒤 거짓).
+    bool CollectTargets() noexcept;
+    // 시작 대비 변화를 대상마다 쓴다(열린 Transaction 안 — 실패는 Warning 뒤 거짓).
+    bool ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept;
+    // pixel까지 끈 변화를 쓴다(앞 걸음이 실패했으면 버린다).
+    void StepDrag(const Vec2d& pixel) noexcept;
+    // 루트 root의 relativeTransform 성분 path에 value를 쓴다(실패는 Warning 뒤 거짓).
+    bool WriteComponent(ObjectHandle root, StringView path, double value) noexcept;
+    // 끌기를 닫는다(바뀐 것이 있으면 EndTransaction, 없거나 쓰기가 실패했으면 CancelTransaction).
+    void FinishDrag() noexcept;
+    void SetHovered(EditorViewportGizmoPart part) noexcept;
+    // hover를 pointer 자리로 다시 정한다.
+    void UpdateHover(const EditorViewportPointer& pointer) noexcept;
+
+    Allocator& allocator_;
+    EditorLevelSession& session_;
+    EditorViewportView& viewport_;
+    // 선택을 구독한 문서다(null이면 구독 없음).
+    EditDocument* listened_ = nullptr;
+    EditorViewportGizmoMode mode_ = EditorViewportGizmoMode::Translate;
+    EditorViewportGizmoSpace space_ = EditorViewportGizmoSpace::World;
+    EditorViewportGizmoPart hovered_ = EditorViewportGizmoPart::None;
+    EditorViewportGizmoDrag drag_;
+    // 끌기의 pivot(시작 틀 원점)이다.
+    Vec3d pivot_{};
+    Array<LevelViewportGizmoTarget> targets_;
+    // 열린 Transaction이다(0이면 없음).
+    uint64 transaction_ = 0;
+    // 이번 끌기에서 쓴 것이 있는지다.
+    bool written_ = false;
+    // 이번 끌기에서 쓰기가 실패했는지다(놓을 때 모두 되돌린다).
+    bool failed_ = false;
+};
+
+} // namespace rocks::editor

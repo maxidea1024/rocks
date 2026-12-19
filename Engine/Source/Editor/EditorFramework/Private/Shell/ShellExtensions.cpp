@@ -401,6 +401,7 @@ void ShellExtensions::Detach() noexcept {
     drawerHosts_.Clear();
     restart_ = RestartAction{};
     graphs_ = nullptr;
+    assetSession_ = nullptr;
 }
 
 bool ShellExtensions::RunSelfChecks(ui::DockManager& area,

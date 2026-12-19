@@ -415,6 +415,7 @@ private:
                         : i.sub == IrCallChild     ? "CALL.CHILD "
                         : i.sub == IrCallBase      ? "CALL.BASE "
                         : i.sub == IrCallBaseChild ? "CALL.BASE.CHILD "
+                        : i.sub == IrCallDetached  ? "CALL.DETACHED "
                                                    : "CALL ");
             SymbolName(i.extra);
             if (i.types != NoIrRegister) {

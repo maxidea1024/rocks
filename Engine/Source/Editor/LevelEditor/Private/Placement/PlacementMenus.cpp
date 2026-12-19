@@ -3,10 +3,16 @@
 #include "../LevelEditorLog.h"
 #include "../Outliner/OutlinerLevelTarget.h"
 #include "../Outliner/OutlinerMenus.h"
+#include "../Viewport/LevelViewportFocus.h"
+#include "../Viewport/LevelViewportTracker.h"
 #include "PlacementCatalog.h"
 #include "PlacementRecent.h"
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
@@ -92,6 +98,40 @@ Text PlacementItemToolTip(const LevelEditorMenuContext& context,
     return item.help.IsEmpty() ? item.displayName.Clone() : item.help.Clone();
 }
 
+// 배치가 쓰는 편집 대상·지금 revision·Tryout 상태다.
+struct PlacementEditTarget {
+    OutlinerEditTarget target{};
+    uint64 revision = 0;
+    bool tryout = false;
+};
+
+PlacementEditTarget MakePlacementEditTarget(Allocator& allocator,
+                                            const LevelEditorMenuContext& context) noexcept {
+    PlacementEditTarget edit;
+    if (context.levels != nullptr) {
+        edit.target = MakeOutlinerLevelTarget(allocator, *context.levels);
+        if (const WorldDocument* document = context.levels->Document()) {
+            edit.revision = document->Revision();
+        }
+    }
+
+    edit.tryout = context.tryout != nullptr && context.tryout->IsTryoutInProgress();
+    return edit;
+}
+
+// 논리 경로의 마지막 이름이다(`/Engine/BasicShapes/Cube` → `Cube` — 놓은 Actor label 바탕, UE
+// UActorFactoryBasicShape의 메시 이름).
+StringView PlacementAssetName(StringView path) noexcept {
+    usize start = 0;
+    for (usize index = 0; index < path.ByteCount(); ++index) {
+        if (path.Data()[index] == '/') {
+            start = index + 1;
+        }
+    }
+
+    return path.SliceBytes(start, path.ByteCount() - start);
+}
+
 } // namespace
 
 PlacementMenus::PlacementMenus(Allocator& allocator) noexcept
@@ -138,15 +178,25 @@ bool PlacementMenus::CanPlace(const LevelEditorMenuContext& context) noexcept {
 }
 
 CommandResult PlacementMenus::PlaceActor(Allocator& allocator,
-                                         const LevelEditorMenuContext& context,
-                                         TypeId type) noexcept {
+                                         const LevelEditorMenuContext& context, TypeId type,
+                                         const Vec3d& location) noexcept {
     String typeName(allocator);
-    return PlaceNamed(allocator, context, type, typeName);
+    return PlaceNamed(allocator, context, type, location, typeName);
+}
+
+Vec3d PlacementMenus::PlacementLocation() const noexcept {
+    if (viewports_ == nullptr) {
+        return Vec3d::Zero();
+    }
+
+    // 지금 viewport가 없으면(패널이 닫혔다) 원점이다(37.7절 10·11 — viewport 전과 같다).
+    const Optional<EditorViewportCamera> camera = viewports_->CurrentCamera();
+    return camera.HasValue() ? LevelViewportPlacementLocation(camera.Value()) : Vec3d::Zero();
 }
 
 CommandResult PlacementMenus::PlaceNamed(Allocator& allocator,
                                          const LevelEditorMenuContext& context, TypeId type,
-                                         String& typeName) noexcept {
+                                         const Vec3d& location, String& typeName) noexcept {
     typeName.Clear();
     if (context.types == nullptr) {
         Log::Warning(LogLevelEditor, "Placing an actor needs the type registry");
@@ -156,17 +206,35 @@ CommandResult PlacementMenus::PlaceNamed(Allocator& allocator,
         typeName.Clear();
     }
 
-    OutlinerEditTarget target{};
-    uint64 revision = 0;
-    if (context.levels != nullptr) {
-        target = MakeOutlinerLevelTarget(allocator, *context.levels);
-        if (const WorldDocument* document = context.levels->Document()) {
-            revision = document->Revision();
-        }
+    const PlacementEditTarget edit = MakePlacementEditTarget(allocator, context);
+    return OutlinerActions::PlaceActor(edit.target, edit.revision, type, typeName.View(), location,
+                                       edit.tryout);
+}
+
+CommandResult PlacementMenus::PlaceAsset(Allocator& allocator,
+                                         const LevelEditorMenuContext& context, TypeId type,
+                                         StringView assetPath, const Vec3d& location) noexcept {
+    AssetId mesh{};
+    if (context.assets == nullptr || !context.assets->IsOpen()) {
+        Log::Warning(LogLevelEditor,
+                     "Placing '{Path}' needs the open asset session; nothing is placed", assetPath);
+    } else if (auto parsed = ParseLogicalPath(allocator, assetPath); !parsed) {
+        Log::Warning(LogLevelEditor,
+                     "'{Path}' is not a logical asset path ({Error}); nothing is placed", assetPath,
+                     ErrorCodeName(parsed.Error()));
+    } else if (auto entry = context.assets->Service().Index().FindByPath(parsed.Value()); !entry) {
+        // 엔진 콘텐츠가 없다(빈 StaticMeshActor로 조용히 바꾸지 않는다 — 36.3절 24).
+        Log::Warning(LogLevelEditor,
+                     "The asset '{Path}' is not in the asset index ({Error}); nothing is placed",
+                     assetPath, ErrorCodeName(entry.Error()));
+    } else {
+        mesh = entry.Value()->id;
     }
 
-    const bool tryout = context.tryout != nullptr && context.tryout->IsTryoutInProgress();
-    return OutlinerActions::PlaceActor(target, revision, type, typeName.View(), tryout);
+    const PlacementEditTarget edit = MakePlacementEditTarget(allocator, context);
+    return OutlinerActions::PlaceMeshActor(edit.target, edit.revision, type,
+                                           PlacementAssetName(assetPath), mesh, location,
+                                           edit.tryout);
 }
 
 Result<void> PlacementMenus::FillPlaceActors(ui::MenuBuilder& menu,
@@ -282,9 +350,13 @@ Result<void> PlacementMenus::AddItems(ui::MenuBuilder& menu, const LevelEditorMe
     for (const PlacementItem& item : items) {
         const LevelEditorMenuContext captured = context;
         const TypeId type = item.type;
+        // 도형 경로는 배치 목록 표의 정적 문자열이다(늘 산다).
+        const StringView asset = item.asset;
         // 모듈 객체·문맥 값·타입 id는 inline 한도를 넘는다 — allocator에 만든다.
-        auto execute = Delegate<void()>::TryCreateLambda(
-            allocator_, [self, captured, type]() noexcept { self->PlaceFromMenu(captured, type); });
+        auto execute =
+            Delegate<void()>::TryCreateLambda(allocator_, [self, captured, type, asset]() noexcept {
+                self->PlaceFromMenu(captured, type, asset);
+            });
         if (!execute) {
             return Result<void>::Failure(execute.Error());
         }
@@ -305,14 +377,23 @@ Result<void> PlacementMenus::AddItems(ui::MenuBuilder& menu, const LevelEditorMe
     return Result<void>::Success();
 }
 
-void PlacementMenus::PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type) noexcept {
+void PlacementMenus::PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type,
+                                   StringView asset) noexcept {
     String typeName(allocator_);
-    const CommandResult placed = PlaceNamed(allocator_, context, type, typeName);
+    const CommandResult placed =
+        asset.IsEmpty() ? PlaceNamed(allocator_, context, type, PlacementLocation(), typeName)
+                        : PlaceAsset(allocator_, context, type, asset, PlacementLocation());
     if (!placed.IsSuccess()) {
         // UE도 배치 실패는 로그만 남긴다(대화상자 없음 — 36.3절 17).
         Log::Warning(LogLevelEditor, "The actor could not be placed ({Status}, {Issue}, {Error})",
                      CommandStatusName(placed.status), CommandIssueName(placed.issue),
                      ErrorCodeName(placed.error));
+        return;
+    }
+
+    // 에셋 항목은 경로를 적는다(36.3절 24 — `/`로 시작해 타입 이름과 겹치지 않는다).
+    if (!asset.IsEmpty()) {
+        RememberPlaced(context, asset);
         return;
     }
 

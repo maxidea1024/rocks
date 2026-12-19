@@ -1,6 +1,7 @@
 #include "MeshBuildInternal.h"
 
 #include <Core/Text/Name.h>
+#include <MeshTools/MeshSectionEditing.h>
 #include <Platform/Memory.h>
 
 // 정적·스킨 메시 LOD 빌드의 공용 단계다(Docs/Design/MeshAnimationAssets 5.2·5.4·6.5절, UE
@@ -207,21 +208,6 @@ void ScaleVertex(PendingVertex& vertex, const Vec3& scale) noexcept {
     vertex.tangentZ = RenderNormal(vertex.tangentZ, scale);
     vertex.tangentX = FiniteOrZero(vertex.tangentX);
     vertex.tangentY = FiniteOrZero(vertex.tangentY);
-}
-
-// 묶음 group의 MaterialSlotName과 맞는 슬롯 번호다(없으면 MeshNoIndex — UE
-// GetMaterialIndexFromImportedMaterialSlotName과 같이 첫 일치, Name 비교 규칙).
-uint32 MatchSlot(const MeshSource& source, uint32 slotAttribute, uint32 group,
-                 Span<const StringView> slotNames) noexcept {
-    const StringView name =
-        slotAttribute == MeshNoAttribute ? NoSlotName : source.NameValue(slotAttribute, 0, group);
-    for (uint32 slot = 0; slot < slotNames.Size(); ++slot) {
-        if (NameTextEquals(slotNames[slot], name)) {
-            return slot;
-        }
-    }
-
-    return MeshNoIndex;
 }
 
 // values를 새 번호 순서 order(새 번호 → 옛 번호)로 다시 놓는다(6.5절 18). 새 배열은 values와 같은
@@ -537,7 +523,10 @@ Result<void> BuildSections(const MeshSource& source, Span<const StringView> slot
         section.firstIndex = section.triangleCount == 0 ? 0 : next;
         cursor[group] = next;
         next += 3 * section.triangleCount;
-        uint32 material = MatchSlot(source, slotAttribute, group, slotNames);
+        const StringView groupSlotName = slotAttribute == MeshNoAttribute
+                                             ? NoSlotName
+                                             : source.NameValue(slotAttribute, 0, group);
+        uint32 material = MatchMaterialSlot(groupSlotName, slotNames);
         const bool overridden =
             group < sectionInfo.Size() && sectionInfo[group].materialIndex != MeshNoIndex;
         if (overridden) {

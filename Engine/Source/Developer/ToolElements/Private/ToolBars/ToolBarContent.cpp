@@ -89,6 +89,24 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,
             padded = holder.Value()->TryAddChild(icon.Value());
         }
 
+        // 겹침 아이콘은 아이콘 Frame 안에 같은 크기로 하나 더 둔다(아이콘 Frame이 바탕 brush를
+        // 그린 뒤 자식을 그린다 — UE SLayeredImage).
+        if (padded && !(args.overlayIcon == VectorImageKey{})) {
+            auto overlay = SharedPtr<Frame>::TryMake(allocator, allocator);
+            if (!overlay) {
+                return Result<SharedPtr<Element>>::Failure(overlay.Error());
+            }
+
+            StyleBrush overlayBrush = StyleBrush::SvgForeground(args.overlayIcon, size);
+            overlayBrush.fill = args.overlayColor;
+            padded = overlay.Value()->SetStyleBrush(overlayBrush);
+            if (padded) {
+                overlay.Value()->SetDesiredSize(size);
+                overlay.Value()->SetVisibility(Visibility::HitTestInvisible);
+                padded = icon.Value()->TryAddChild(overlay.Value());
+            }
+        }
+
         if (!padded) {
             return Result<SharedPtr<Element>>::Failure(padded.Error());
         }

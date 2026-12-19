@@ -46,7 +46,6 @@ using editor::AssetEditing;
 using editor::AutosaveEntry;
 using editor::AutosaveRestoreOutcome;
 using editor::AutosaveService;
-using editor::LoadingSavingSettings;
 using editor::AutosaveTickResult;
 using editor::AutosaveTickState;
 using editor::CommandHeader;
@@ -54,6 +53,7 @@ using editor::CommandResult;
 using editor::CommandStatus;
 using editor::EditCommands;
 using editor::EditDocuments;
+using editor::LoadingSavingSettings;
 using editor::TransactionScope;
 
 namespace {
@@ -330,6 +330,24 @@ TEST(AutosaveService_WritesDirtyCopies) {
     CHECK(scene.autosave->EntryAt(0).savedAt == scene.At(3 * TestIntervalSeconds));
     CHECK(scene.autosave->LastFailure().code == AssetDiagnosticCode::None &&
           scene.autosave->LastFailure().error == ErrorCode::None);
+}
+
+// 쓰기 보호 패키지(MaterialEditor 5.7절 ME1b4 — `/Engine` 콘텐츠)는 dirty여도 사본을 쓰지 않는다
+// (까닭 Info, 실패 아님 — 항목·사본 없음).
+TEST(AutosaveService_SkipsWriteProtected) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    AssetDocument* hero = scene.Open(HeroAutosaveId);
+    REQUIRE(hero != nullptr);
+    REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 4));
+    REQUIRE(scene.set->MarkWriteProtected(FixedId(HeroAutosaveId)));
+    CHECK(scene.set->Find(FixedId(HeroAutosaveId))->dirty);
+
+    const AutosaveTickResult ran = scene.Tick(TestIntervalSeconds);
+    CHECK(ran.state == AutosaveTickState::Ran && ran.written == 0 && ran.failed == 0);
+    CHECK(scene.autosave->EntryCount() == 0 && !scene.Exists(scene.heroCopy.View()));
 }
 
 // 미룸: 셸 표시·열린 Transaction·문서 끌기는 DeferredBusy, 최근 조작은 DeferredInteraction(경고를

@@ -1,4 +1,5 @@
 #include <UiWidget/Core/WidgetAsset.h>
+#include <UiWidget/Lists/ListViewWidget.generated.h>
 #include "../Animation/WidgetAnimationEventFunctions.h"
 #include "../Animation/WidgetAnimationProperties.h"
 #include <Core/Text/NamePool.h>
@@ -153,6 +154,7 @@ Result<WidgetTemplate> CompileFail(WidgetCompileDiagnostic* diagnostic,
         diagnostic->widget = widget;
         diagnostic->field = field;
         diagnostic->slot.Clear();
+        diagnostic->entryCode = WidgetCompileDiagnosticCode::None;
         (void)diagnostic->slot.TryAssign(slot);
     }
 
@@ -290,6 +292,10 @@ StringView WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode code) noexcep
         return "AnimationPropertyInvalid";
     case WidgetCompileDiagnosticCode::AnimationEventInvalid:
         return "AnimationEventInvalid";
+    case WidgetCompileDiagnosticCode::ListEntryInvalid:
+        return "ListEntryInvalid";
+    case WidgetCompileDiagnosticCode::ListEntryViewModelInvalid:
+        return "ListEntryViewModelInvalid";
     }
 
     return "Unknown";
@@ -823,6 +829,7 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
 
     WidgetTemplate result(allocator);
     result.controller_ = parts.controller;
+    result.eventCatalog_ = events;
     ObjectGraphSaveOptions options;
     options.externals = GraphExternalPolicy::Include;
     options.writeNodeTable = true;
@@ -938,6 +945,34 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
             }
 
             const Widget& value = *widget.Value().Get().Value();
+            // 목록 노드의 엔트리 에셋은 기록만 하고 WidgetTemplateLibrary가 푼다(53.7.3절 2항).
+            if (auto list = objects.Resolve<ListViewWidget>(treeAccess, nodes[i])) {
+                const ListViewWidget& view = *list.Value().Get().Value();
+                const SoftObjectRef<WidgetAsset>& entry = view.EntryWidgetAssetRef();
+                if (!entry.IsNull()) {
+                    // 클래스와 에셋을 둘 다 주었거나 대표 객체가 아닌 객체를 가리킴(RUI1020).
+                    if (!view.EntryWidgetClass().IsNull() || entry.objectPath.ByteCount() != 0) {
+                        return CompileFail(diagnostic,
+                                           WidgetCompileDiagnosticCode::ListEntryInvalid,
+                                           ErrorCode::InvalidArgument, value.StableId());
+                    }
+
+                    WidgetTemplate::EntryAsset record(allocator);
+                    record.nodeIndex = i;
+                    record.asset = entry.asset;
+                    record.widget = value.StableId();
+                    if (auto named = record.viewModel.TryAssign(view.EntryViewModel()); !named) {
+                        return Result<WidgetTemplate>::Failure(named.Error());
+                    }
+
+                    if (auto kept = result.entryAssets_.TryPushBack(Move(record)); !kept) {
+                        return Result<WidgetTemplate>::Failure(kept.Error());
+                    }
+                }
+            } else if (list.Error() != ErrorCode::TypeMismatch) {
+                return Result<WidgetTemplate>::Failure(list.Error());
+            }
+
             for (uint8 direction = 0; direction <= static_cast<uint8>(FocusDirection::Previous);
                  ++direction) {
                 const NavigationBoundary rule =

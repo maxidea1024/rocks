@@ -234,12 +234,24 @@ TEST(SettingsSession_UserFieldWritesAndUndoRestores) {
     CHECK(scene.session.LastWrite().writes == 2);
     static_cast<void>(ReadText(scene.fixture.allocator, userConfig.View(), "Editor.json", existed));
     CHECK(!existed);
+    // 아래 층 값으로 돌아온 필드는 층에 쓰지 않고 지운다 — 되돌리기 화살표가 사라진다(STD132
+    // 개정 23).
+    CHECK(scene.session.LastWrite().cleared);
+    CHECK(!scene.session.Differs(opened.Value(), grid.View()));
 
     // redo: 다시 쓴다.
     REQUIRE(scene.session.Commands().Redo(scene.Header()).IsSuccess());
     CHECK(scene.Editor().gridSize == 16);
     CHECK(scene.session.LastWrite().writes == 3);
+    CHECK(!scene.session.LastWrite().cleared);
+    CHECK(scene.session.Differs(opened.Value(), grid.View()));
     CHECK(!scene.session.HasPending());
+
+    // 값을 직접 기본값으로 되돌려 확정해도 같다(체크 상자를 다시 끄는 경우).
+    REQUIRE(scene.Set(opened.Value(), grid, Int32Value(scene.fixture.allocator, 10)).IsSuccess());
+    CHECK(scene.Editor().gridSize == 10);
+    CHECK(scene.session.LastWrite().cleared);
+    CHECK(!scene.session.Differs(opened.Value(), grid.View()));
 }
 
 TEST(SettingsSession_DragWritesOnlyOnCommit) {

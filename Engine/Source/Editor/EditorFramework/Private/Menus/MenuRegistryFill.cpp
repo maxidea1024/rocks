@@ -48,6 +48,8 @@ ui::MenuAction ForwardAction(const SharedPtr<detail::MenuEntryRecord>& entry) no
     action.check = entry->action.check;
     action.icon = entry->action.icon;
     action.toolTip = entry->action.toolTip.Clone();
+    action.overlayIcon = entry->action.overlayIcon;
+    action.overlayColor = entry->action.overlayColor;
     return action;
 }
 
@@ -271,6 +273,13 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
                 continue;
             }
 
+            // 칸 스타일·겹침 아이콘은 이 항목이 만드는 블록 하나에 준다(44.4.1 1·5 — 뺀 항목이면
+            // 빌더가 다음 블록에 넘기지 않도록 Add 바로 앞에서 준다).
+            const auto applyBlockLook = [&builder, &entry]() noexcept {
+                builder.SetNextBlockStyle(entry->styleName.View());
+                builder.SetNextBlockOverlay(entry->action.overlayIcon, entry->action.overlayColor);
+            };
+
             if (entry->kind == MenuEntryKind::Command) {
                 // 매핑된 목록이 먼저다(UE GetActionForCommand): 채우기 문맥에서 매핑된 것 → 툴바
                 // 빌더 자기 목록에 매핑된 것 → 정의만 있는 것(문맥 먼저, 항목은 꺼진 채 보인다).
@@ -294,6 +303,7 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
                     continue;
                 }
 
+                applyBlockLook();
                 builder.AddCommand(entry->command, *commands, entry->action.check,
                                    entry->action.icon, entry->label);
                 continue;
@@ -301,6 +311,7 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
 
             // 툴바는 Text를 묶어 언어가 바뀌면 다시 푼다(25.5절 5).
             if (entry->kind == MenuEntryKind::Action) {
+                applyBlockLook();
                 builder.AddButton(entry->label, entry->action.icon, ForwardAction(entry),
                                   entry->action.toolTip);
                 continue;
@@ -321,8 +332,16 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
                 return Result<void>::Failure(fill.Error());
             }
 
+            // SubMenu 항목의 canExecute는 콤보 켜짐이다(44.4.1 1 — Play Options는 Tryout 중 꺼짐).
+            Delegate<bool()> canExecute;
+            if (entry->action.canExecute.IsBound()) {
+                canExecute =
+                    Delegate<bool()>::CreateWeak(entry, &detail::MenuEntryRecord::CanExecute);
+            }
+
+            applyBlockLook();
             builder.AddComboButton(entry->label, entry->action.icon, Move(fill.Value()),
-                                   entry->action.toolTip);
+                                   entry->action.toolTip, Move(canExecute));
         }
     }
 

@@ -1,14 +1,15 @@
 #pragma once
 
 #include "ShellDrawers.h"
+#include "ShellReadOnlyBadge.h"
 #include "ShellMenuBar.h"
-#include "ShellMenuToolBar.h"
 #include "ShellResources.h"
 #include "ShellStatusBar.h"
 
 #include <EditorFramework/Layouts/LayoutFile.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
+#include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
@@ -22,6 +23,7 @@
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetEditingListener.h>
 #include <Object/AssetId.h>
@@ -176,6 +178,10 @@ public:
     ui::UiWindow* FindWindow(AssetId id) const noexcept;
     ui::Element* FindContent(AssetId id) const noexcept;
     AssetDocument* FindDocument(AssetId id) const noexcept;
+    // 셸 에셋 편집 기반이다(self-test — 그래프 명령·패키지 닫기, MaterialEditor 5.8절 ME1d 세부 6).
+    ShellAssetEditing& Editing() noexcept {
+        return editing_;
+    }
     // id 창에 마지막으로 건 제목이다(없으면 빈 값 — self-test).
     StringView FindTitle(AssetId id) const noexcept;
     // id 창의 편집기 이름·메뉴 막대 메뉴 이름이다(없으면 빈 값 — 시험·self-test).
@@ -189,6 +195,12 @@ public:
     ShellMenuToolBar* FindStatusToolBar(AssetId id) const noexcept;
     // id 창의 서랍이다(없거나 서랍 재료가 없으면 null — 시험·self-test).
     ShellDrawers* FindDrawers(AssetId id) const noexcept;
+    // id 창 문서가 읽기 전용인지다(쓸 수 없는 콘텐츠·패키지 판정 — MaterialEditor 5.7절 ME1b4).
+    bool IsReadOnly(AssetId id) const noexcept;
+    // id 창의 Read Only 표시다(읽기 전용이 아니거나 창이 없으면 null — 시험·self-test).
+    ui::Element* FindReadOnlyBadge(AssetId id) const noexcept;
+    // id 창이 읽기 전용인 이유다(표시 툴팁을 고른다 — 읽기 전용이 아니거나 창이 없으면 빈 값).
+    Optional<ReadOnlyBadgeReason> FindReadOnlyReason(AssetId id) const noexcept;
     // 메뉴를 등록해 둔 편집기 수다(시험 — 기본 공장 포함).
     usize EditorMenuCount() const noexcept {
         return editorMenus_.Size();
@@ -235,6 +247,8 @@ private:
         UniquePtr<ShellMenuBar> menuBar;
         // 창 틀의 툴바 줄 자리·상태 표시줄 부품이다(MaterialEditor 5.7절 ME1b2b 세부 6).
         SharedPtr<ui::Overlay> toolBarHost;
+        // 읽기 전용 창의 Read Only 표시다(아니면 null — ME1b4 세부 3).
+        SharedPtr<ui::Element> readOnlyBadge;
         ShellStatusBar status{};
         // 툴바 줄과 상태 표시줄 도구 막대다(메뉴 막대처럼 창보다 먼저 부순다).
         UniquePtr<ShellMenuToolBar> toolBarRow;
@@ -302,6 +316,15 @@ private:
     void ReleaseDocument(Entry& entry) noexcept;
     // 창 틀(툴바 자리·내용·상태 표시줄)을 짓는다(창을 더하기 전 — ME1b2b 세부 6).
     Result<SharedPtr<ui::Element>> MakeWindowFrame(Entry& entry) noexcept;
+    // 읽기 전용 창의 툴바 줄 행(툴바 줄 자리 + 오른쪽 끝 Read Only 표시 — ME1b4 세부 3)이다.
+    struct ReadOnlyRow {
+        SharedPtr<ui::Element> row;
+        SharedPtr<ui::Element> badge;
+    };
+    Result<ReadOnlyRow> MakeReadOnlyRow(const Entry& entry,
+                                        const SharedPtr<ui::Overlay>& host) noexcept;
+    // 열린 패키지 id가 읽기 전용인 이유다(쓸 수 없는 콘텐츠 마운트면 Content, 그 밖은 Package).
+    ReadOnlyBadgeReason ReadOnlyReasonOf(AssetId id) const noexcept;
     // 창을 더한 뒤 그 창 Application으로 툴바 둘을 짓고 진행 영역을 진행 소비자에 단다.
     Result<void> BuildWindowBars(Entry& entry) noexcept;
     // 진행 소비자에서 창 진행 영역을 떼고 확장 서랍 자리를 뗀다(창 빠짐·Detach·되돌림 — entry를

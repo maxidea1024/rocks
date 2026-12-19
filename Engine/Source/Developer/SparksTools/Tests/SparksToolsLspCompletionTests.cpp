@@ -507,6 +507,7 @@ Delay 3 4Delay | async fn Delay(float, Clock)
 Format 9 4Format | Format
 Input 6 4Input | Input: InputSystem
 InputAction 7 4InputAction | type InputAction
+Launch 3 4Launch | fn Launch()
 LoadRequest 7 4LoadRequest | type LoadRequest<T>
 Loc 9 4Loc | Loc
 Log 9 4Log | Log
@@ -514,6 +515,7 @@ Map 7 4Map | type Map<K, V>
 Math 9 4Math | Math
 NextFixedTick 3 4NextFixedTick | async fn NextFixedTick()
 NextTick 3 4NextTick | async fn NextTick()
+Object 7 4Object | type Object
 Parse 9 4Parse | Parse
 Race 3 4Race | async fn Race()
 Random 9 4Random | Random
@@ -890,6 +892,7 @@ World 6 1World | World: World
 == core: keyword o
 Opened 23 1Opened | event Door.Opened(by: Actor)
 Owner 5 1Owner | let Rocks.Component.Owner: Actor
+Object 7 4Object | type Object
 on 14 6on | keyword
 override 14 6override | keyword
 == core: prelude Cl
