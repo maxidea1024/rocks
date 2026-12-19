@@ -26,8 +26,8 @@ Result<Transform> ToLevelSpace(World& world, ObjectHandle level,
         return Result<Transform>::Success(transform);
     }
 
-    return Result<Transform>::Success(ApplyLevelTransformTo(
-        InverseLevelTransform(levelTransform.Value()), transform, LevelTransformParts::All()));
+    return Result<Transform>::Success(
+        RemoveLevelTransformFrom(levelTransform.Value(), transform, LevelTransformParts::All()));
 }
 
 } // namespace prefab_placement_sync

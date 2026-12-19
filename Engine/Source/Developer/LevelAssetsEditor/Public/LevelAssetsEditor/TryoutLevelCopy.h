@@ -57,6 +57,9 @@ struct TryoutLevelBody {
     // 편집 World Level의 레벨 Transform이다(World::GetLevelTransform — 본문은 레벨 좌표로 쓰이므로
     // Tryout 편입에 그대로 넘겨 같은 자리에 놓는다, Docs/Design/Prefab 16.42.2절 T5a).
     Transform levelTransform{};
+    // 편집 World Level의 레벨 인스턴스 Guid다(World::GetLevelInstanceGuid — 단독 편입이면 빈 값).
+    // Tryout 편입에 그대로 넘겨 World 안 Entity ID가 편집 World와 같다(WE-D15, 16.42.2절 T5a).
+    Guid levelInstanceGuid{};
     // 편집 구성 graph v2 본문이다(LevelPackage 3.1절 — 저장 본문과 같은 형식).
     Array<uint8> bytes;
     // 본문 타입 표다(DescribeLevelBody 결과 — 편집 구성 지문).

@@ -239,6 +239,7 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     out.level = AssetId{};
     out.lightingData = AssetId{};
     out.levelTransform = Transform{};
+    out.levelInstanceGuid = Guid{};
     out.bytes.Clear();
     out.types.Clear();
     out.subobjects.Clear();
@@ -272,6 +273,15 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     }
 
     out.levelTransform = levelTransform.Value();
+    auto instanceGuid = edit.GetLevelInstanceGuid(level);
+    if (!instanceGuid) {
+        Log::Error(LogTryoutLevelCopy,
+                   "Tryout level copy could not read the level instance GUID: {Error}",
+                   ErrorCodeName(instanceGuid.Error()));
+        return Result<void>::Failure(instanceGuid.Error());
+    }
+
+    out.levelInstanceGuid = instanceGuid.Value();
     out.main = edit.MainLevel() == level;
     // 저장 길과 같은 안전 지점이다(06-World 6.3절) — 정리는 SyncLevelsForTryout이 한다.
     if (!edit.IsSettled()) {
@@ -409,6 +419,7 @@ Result<PreparedLevel> PrepareTryoutLevel(Allocator& allocator, World& tryout,
     adopt.levelAsset = body.level;
     adopt.lightingData = body.lightingData;
     adopt.levelTransform = body.levelTransform;
+    adopt.levelInstanceGuid = body.levelInstanceGuid;
     adopt.main = body.main;
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;

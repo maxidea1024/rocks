@@ -417,8 +417,7 @@ TEST(LevelTransform_RotationWithNonUniformScaleAndMirror) {
         CHECK(
             SameTransform(s1, ApplyLevelTransformTo(level, original, LevelTransformParts::All())));
         // 역변환을 다시 적용하면 원래 값이다(부동소수점 허용 오차).
-        const Transform back =
-            ApplyLevelTransformTo(InverseLevelTransform(level), s1, LevelTransformParts::All());
+        const Transform back = RemoveLevelTransformFrom(level, s1, LevelTransformParts::All());
         CHECK(NearVector(back.translation, 100.0, 0.0, 0.0));
         CHECK(NearRotation(back.rotation, Quatd::Identity()));
         CHECK(NearVector(back.scale, 1.0, 1.0, 1.0));

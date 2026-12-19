@@ -30,8 +30,23 @@ Transform ApplyLevelTransformTo(const Transform& level, const Transform& relativ
     return out;
 }
 
-Transform InverseLevelTransform(const Transform& level) noexcept {
-    return level.ToTransform3d().InverseDiscardShear().ToTransform();
+Transform RemoveLevelTransformFrom(const Transform& level, const Transform& moved,
+                                   LevelTransformParts parts) noexcept {
+    Transform out = moved;
+    if (parts.location) {
+        out.translation =
+            level.rotation.UnrotateVector(moved.translation - level.translation) / level.scale;
+    }
+
+    if (parts.rotation) {
+        out.rotation = level.rotation.Conjugate() * moved.rotation;
+    }
+
+    if (parts.scale) {
+        out.scale = moved.scale / level.scale;
+    }
+
+    return out;
 }
 
 bool IsIdentityLevelTransform(const Transform& level) noexcept {

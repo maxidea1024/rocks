@@ -257,7 +257,7 @@ enum class TickEdgeSource : uint8 {
 // 사용자 Fixed hook 앞)·PhysicsSimulate(Fixed hook 뒤) → Physics 단계 끝(프레임에 한 번)
 // PhysicsResults → SkeletalPhysicsFinalize → ScriptResume(PostPhysics 단계 시작) → LateUpdate 단계
 // 시작 Timers → TickableSubsystems → CameraUpdate → ScriptFrameEnd(PreRender 끝 파괴 정리 뒤, GC
-// 앞). 열거 값은 등록 번호다(실행 순서와 다르다).
+// 앞) → LevelStreaming(ScriptFrameEnd 뒤, GC 앞). 열거 값은 등록 번호다(실행 순서와 다르다).
 enum class EngineStage : uint8 {
     // 물리 장면을 고정 스텝 하나만큼 진행한다(UE FStartPhysicsTickFunction). 문맥은 그 고정 스텝의
     // 것이다(deltaSeconds = 고정 스텝 길이, fixedStepIndex = 스텝 번호).
@@ -284,6 +284,11 @@ enum class EngineStage : uint8 {
     // 앞에 도는 것). PrePhysics 단계 시작, 시작 처리 뒤·PrePhysics Tick 항목 앞이다. pause 중에도
     // 부르고 진행 여부는 콜백이 context.paused로 정한다.
     CrowdUpdate,
+    // 레벨 편입 자리다(15.4절 ERD169 — UE가 World Tick 밖에서 UpdateLevelStreaming으로 편입하는
+    // 자리). PreRender 끝, ScriptFrameEnd 뒤·GC 조각 앞이다. 이 자리 콜백 안에서만 Tick 중
+    // World::AdoptLevel을 받는다(다른 hook 안은 Busy). 문맥 phase는 PreRender이고 pause 중에도
+    // 돈다.
+    LevelStreaming,
     Count
 };
 

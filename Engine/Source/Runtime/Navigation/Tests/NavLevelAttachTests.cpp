@@ -575,6 +575,7 @@ TEST(NavigationLevel_MovedLevelSkipsTiles) {
     {
         CapturedWarnings warnings("was adopted with a level transform");
         REQUIRE(warnings.ready);
+        LogInstallScope installed(warnings.logs);
         fixture.levelTransform.translation = Vec3d(5000.0, 0.0, 0.0);
         REQUIRE(!fixture.AdoptLevel(wide.View()).IsNull());
         CHECK(warnings.Count() == 1u);

@@ -31,6 +31,10 @@
 //
 // 진행: tickable Subsystem의 OnTick(LateUpdate 시작)이 단계를 넘긴다 — 에셋 준비 → 본문 읽기 →
 // 해석 시작(Cooked) → 검증(World::GcScheduler()가 있으면 그 worker, 없으면 OnTick 안) → 편입.
+// 편입은 World Tick 안이면 엔진 단계 EngineStage::LevelStreaming(PreRender 끝 — Docs/Design/
+// EngineRuntime 15.4절 ERD169, UE가 World Tick 뒤 UpdateLevelStreaming으로 편입하는 자리)에서
+// 한다: Initialize가 그 자리를 등록하고, OnTick에서 검증까지 끝난 요청은 그 자리의 Advance가
+// 편입한다(callback도 거기서 온다).
 // 쿠킹 componentData 행(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.6절)은 본문과 같은
 // 단계에서 읽고, 검증 자리에서 풀고, 편입 전(등록 전)에 그 노드의 ReadCookedLevelData hook에 넘긴다
 // — 적용이 실패하면 편입하지 않는다. 틱 없는 도구는 Advance를 부른다.
@@ -197,6 +201,9 @@ struct LevelLoaderStats {
     uint64 failedPlacements = 0;
     // RequestLevel로 편입한 레벨에서 되살리지 못한 펼친 노드 참조 행 누적 수다(Prefab 14.8절).
     uint64 orphanedReferences = 0;
+    // World Tick 안에서 검증까지 끝나 편입을 LevelStreaming 자리로 미룬 요청의 누적 수다(3.3절 —
+    // 요청마다 한 번 센다, Docs/Design/EngineRuntime 15.4절 ERD169).
+    uint64 deferredAdoptions = 0;
     // 아직 끝나지 않은 요청 수(취소했지만 비동기 일이 남은 것 포함)다.
     uint32 live = 0;
 };
@@ -269,7 +276,9 @@ public:
     // 값 InvalidArgument, DestroyLevel의 오류.
     Result<void> UnloadLevel(LoadedLevel&& level) noexcept;
 
-    // 끝난 단계를 다음으로 넘긴다(OnTick과 같다 — 틱 없는 도구·시험).
+    // 끝난 단계를 다음으로 넘긴다(OnTick과 같다 — 틱 없는 도구·시험). World Tick 밖이면 편입까지
+    // 하고, Tick 안의 LevelStreaming 자리가 아닌 곳이면 편입은 그 자리로 미룬다(World::
+    // CanAdoptLevelNow — 3.3절).
     void Advance() noexcept;
 
     AssetManager* Manager() const noexcept {
@@ -291,6 +300,10 @@ private:
     };
 
     static ValidationResult ValidationEnded(const Request& request) noexcept;
+
+    // 엔진 단계 LevelStreaming 콜백이다(user = 이 loader — 편입 대기 요청을 편입한다).
+    static Result<void> RunLevelStreamingStage(World& world, const TickContext& context,
+                                               void* user) noexcept;
 
     // 준비 callback(AssetManager Pump — Game)이다.
     void OnAssetReady(uint64 serial, Result<AssetLease> lease) noexcept;

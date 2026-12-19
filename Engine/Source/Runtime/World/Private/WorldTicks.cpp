@@ -738,9 +738,19 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     // 그 프레임의 수명 hook은 여기까지다. 이 자리에서 요청한 파괴는 다음 프레임 정리 몫이다.
     frameEndHookDepth_ = hookDepth_;
     auto ended = RunEngineStage(EngineStage::ScriptFrameEnd, TickPhase::PreRender, frame);
-    frameEndHookDepth_ = NoFrameEndStage;
+    frameEndHookDepth_ = NoEngineStageDepth;
     if (!ended && outcome) {
         outcome = Move(ended);
+    }
+
+    // 레벨 편입 자리(15.4절 ERD169 — UE가 World Tick 뒤 UpdateLevelStreaming으로 편입하는 자리):
+    // 그 프레임의 수명 hook·파괴 정리 뒤라 이 콜백 안에서만 AdoptLevel을 받는다. 편입한 Actor의
+    // 시작은 다음 프레임 시작 처리다.
+    levelStreamingHookDepth_ = hookDepth_;
+    auto streamed = RunEngineStage(EngineStage::LevelStreaming, TickPhase::PreRender, frame);
+    levelStreamingHookDepth_ = NoEngineStageDepth;
+    if (!streamed && outcome) {
+        outcome = Move(streamed);
     }
 
     StepGarbageCollection();

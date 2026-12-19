@@ -43,7 +43,8 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
     }
 
-    if (hookDepth_ != 0) {
+    // hook 안은 Busy다. Tick의 레벨 편입 엔진 단계 콜백 안만 받는다(15.4절 ERD169).
+    if (!CanAdoptLevelNow()) {
         return Result<LevelAdoption>::Failure(ErrorCode::Busy);
     }
 

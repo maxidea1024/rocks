@@ -128,19 +128,37 @@ struct InstanceLogs {
     bool started = false;
 };
 
+// 준비 실패를 단계 이름과 함께 알린다(조용한 실패 진단).
+bool SetupFailed(const char* step, uint64 id = 0, ErrorCode error = ErrorCode::None) noexcept {
+    printf("  level instance setup failed: %s (package %llu, %s)\n", step,
+           static_cast<unsigned long long>(id), ErrorCodeName(error));
+    return false;
+}
+
 // 편집 World에서 id 레벨을 열어 author로 채운 뒤 저장한다.
 template <class Author>
 bool SaveInstanceLevel(PlacementScene& scene, uint64 id, uint64 salt, Author&& author) noexcept {
     UniquePtr<World> world = scene.MakeWorld("LevelInstanceEditor", salt);
     if (world.Get() == nullptr) {
-        return false;
+        return SetupFailed("editor world", id);
     }
 
+    bool saved = false;
     auto opened = OpenLevel(scene.env.allocator, *scene.set, *world, FixedId(id));
-    const bool saved = opened && author(*world, opened.Value().level) && world->Settle() &&
-                       SaveLevel(scene.env.allocator, *scene.set, scene.lock, *world,
-                                 opened.Value().level, FixedId(id))
-                           .IsOk();
+    if (!opened) {
+        SetupFailed("open level", id, opened.Error());
+    } else if (!author(*world, opened.Value().level)) {
+        SetupFailed("author level", id);
+    } else if (auto settled = world->Settle(); !settled) {
+        SetupFailed("settle", id, settled.Error());
+    } else if (auto written = SaveLevel(scene.env.allocator, *scene.set, scene.lock, *world,
+                                        opened.Value().level, FixedId(id));
+               !written) {
+        SetupFailed("save level", id, written.Error());
+    } else {
+        saved = true;
+    }
+
     CHECK(world->Shutdown());
     return saved;
 }
@@ -159,36 +177,55 @@ bool AuthorLevels(PlacementScene& scene) noexcept {
     const char* const paths[] = {InnerPath, OuterPath, SelfPath, LoopAPath, LoopBPath};
     for (usize index = 0; index < sizeof(CookedIds) / sizeof(CookedIds[0]); ++index) {
         auto logical = ParseLogicalPath(scene.env.allocator, paths[index]);
-        if (!logical || !NewLevelAsset(scene.env.allocator, *scene.set, scene.env.types,
-                                       logical.Value(), FixedId(CookedIds[index]))) {
-            return false;
+        if (!logical) {
+            return SetupFailed("level path", CookedIds[index], logical.Error());
+        }
+
+        if (auto made = NewLevelAsset(scene.env.allocator, *scene.set, scene.env.types,
+                                      logical.Value(), FixedId(CookedIds[index]));
+            !made) {
+            return SetupFailed("new level asset", CookedIds[index], made.Error());
         }
     }
 
     const Transform origin;
-    return SaveInstanceLevel(scene, InnerId, 101,
-                             [](World& world, ObjectHandle level) noexcept {
-                                 return world
-                                     .SpawnActor<SubobjectActor>(
-                                         SpawnParams::At(At(InnerActorX, 0.0, 0.0), level))
-                                     .IsOk();
-                             }) &&
-           SaveInstanceLevel(scene, OuterId, 102,
-                             [](World& world, ObjectHandle level) noexcept {
-                                 return PlaceInstance(world, level, InnerId,
-                                                      OuterInstanceTransform());
-                             }) &&
-           SaveInstanceLevel(scene, SelfId, 103,
-                             [&](World& world, ObjectHandle level) noexcept {
-                                 return PlaceInstance(world, level, SelfId, origin);
-                             }) &&
-           SaveInstanceLevel(scene, LoopAId, 104,
-                             [&](World& world, ObjectHandle level) noexcept {
-                                 return PlaceInstance(world, level, LoopBId, origin);
-                             }) &&
-           SaveInstanceLevel(scene, LoopBId, 105, [&](World& world, ObjectHandle level) noexcept {
-               return PlaceInstance(world, level, LoopAId, origin);
-           });
+    const bool authored =
+        SaveInstanceLevel(scene, InnerId, 101,
+                          [](World& world, ObjectHandle level) noexcept {
+                              return world
+                                  .SpawnActor<SubobjectActor>(
+                                      SpawnParams::At(At(InnerActorX, 0.0, 0.0), level))
+                                  .IsOk();
+                          }) &&
+        SaveInstanceLevel(scene, OuterId, 102,
+                          [](World& world, ObjectHandle level) noexcept {
+                              return PlaceInstance(world, level, InnerId, OuterInstanceTransform());
+                          }) &&
+        SaveInstanceLevel(scene, SelfId, 103,
+                          [&](World& world, ObjectHandle level) noexcept {
+                              return PlaceInstance(world, level, SelfId, origin);
+                          }) &&
+        SaveInstanceLevel(scene, LoopAId, 104,
+                          [&](World& world, ObjectHandle level) noexcept {
+                              return PlaceInstance(world, level, LoopBId, origin);
+                          }) &&
+        SaveInstanceLevel(scene, LoopBId, 105, [&](World& world, ObjectHandle level) noexcept {
+            return PlaceInstance(world, level, LoopAId, origin);
+        });
+    if (!authored) {
+        return false;
+    }
+
+    // 색인 항목은 첫 저장이 만든다. 첫 저장 때 색인에 없던 대상(뒤에 저장한 레벨 — LoopA → LoopB)은
+    // Warning 뒤 의존 목록에서 빠지므로(쿠킹이 다시 저장하라고 거부한다), 모두 한 번 더 저장한다.
+    const auto keep = [](World&, ObjectHandle) noexcept { return true; };
+    for (usize index = 0; index < sizeof(CookedIds) / sizeof(CookedIds[0]); ++index) {
+        if (!SaveInstanceLevel(scene, CookedIds[index], 111 + index, keep)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // 쿠킹 레벨을 올린 AssetManager와 LevelLoader·LevelInstanceSubsystem을 가진 World다.
@@ -208,15 +245,22 @@ struct InstanceScene {
         CookRig cook(allocator, scene.env.types);
         constexpr usize count = sizeof(CookedIds) / sizeof(CookedIds[0]);
         // 노드 view가 가리키므로 먼저 칸을 다 만든다(뒤에 다시 잡지 않는다).
-        if (!cook.ready || !AuthorLevels(scene) || !packages.TryReserve(count) ||
-            !sidecars.TryReserve(count)) {
+        if (!cook.ready) {
+            return SetupFailed("cook processors");
+        }
+
+        if (!AuthorLevels(scene) || !packages.TryReserve(count) || !sidecars.TryReserve(count)) {
             return false;
         }
 
         for (const uint64 id : CookedIds) {
             CookOutput out(allocator);
-            if (!CookAsset(scene, cook.level, id, out) || !packages.TryEmplaceBack(allocator) ||
-                !sidecars.TryEmplaceBack(allocator) ||
+            if (auto cooked = CookAsset(scene, cook.level, id, out); !cooked) {
+                printf("  cook diagnostic %s\n", AssetDiagnosticName(out.failure.code));
+                return SetupFailed("cook level", id, cooked.Error());
+            }
+
+            if (!packages.TryEmplaceBack(allocator) || !sidecars.TryEmplaceBack(allocator) ||
                 !packages[packages.Size() - 1].TryAppend(out.sink.Bytes()) ||
                 !sidecars[sidecars.Size() - 1].TryAppend(out.sidecar.Bytes())) {
                 return false;
@@ -230,7 +274,7 @@ struct InstanceScene {
         }
 
         if (!rig.Cook()) {
-            return false;
+            return SetupFailed("manager cook");
         }
 
         for (usize index = 0; index < rig.scene.FileCount(); ++index) {
@@ -241,7 +285,7 @@ struct InstanceScene {
         }
 
         rig.config.streamedIo = &io;
-        return rig.Start();
+        return rig.Start() || SetupFailed("manager start");
     }
 
     // World를 띄운다. withInstances가 거짓이면 LevelInstanceSubsystem을 넣지 않는다.
@@ -694,6 +738,8 @@ TEST(LevelInstance_RejectsSelfLoop) {
     CHECK(game.instances->GetOwner(direct.Level()).IsNull());
     CHECK(game.loader->Stats().requests == 2);
     CHECK(logs.Count() == 2);
+    // 자기 레벨 값은 의존 목록 밖 Soft 값으로 세지 않는다(LevelPackage 2.4절 자기 에셋).
+    CHECK(game.loader->Stats().outsideSoftReferences == 0);
 }
 
 // 편입 안 등록으로 생기는 두 단계 고리 A → B → A: A·B는 읽히고 B 안 인스턴스는 Error 한 줄과

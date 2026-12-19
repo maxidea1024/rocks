@@ -315,6 +315,8 @@ struct LevelLoader::Request {
     ErrorCode validateError = ErrorCode::None;
     // PrepareLevelNow의 요청이다(검증은 inline, 결과는 반환값 — callback 없음, 목록 밖).
     bool synchronous = false;
+    // 편입을 LevelStreaming 자리로 미룬 적이 있다(Stats::deferredAdoptions를 한 번 센다).
+    bool adoptionDeferred = false;
     // Fail이 받은 오류다(동기 요청의 반환값).
     ErrorCode failure = ErrorCode::None;
 };
@@ -391,11 +393,32 @@ Result<void> LevelLoader::Initialize(World& world) noexcept {
         manager_ = &assets->Manager();
     }
 
+    // 편입 자리(엔진 런타임 15.4절 ERD169 — World Tick 안의 편입은 이 자리에서만 받는다).
+    if (auto staged =
+            world.SetEngineStage(EngineStage::LevelStreaming, &RunLevelStreamingStage, this);
+        !staged) {
+        Log::Error(LogLevelLoader, "Level loader needs the LevelStreaming engine stage: {Error}",
+                   ErrorCodeName(staged.Error()));
+        link_->owner = nullptr;
+        link_.Reset();
+        world_ = nullptr;
+        manager_ = nullptr;
+        return staged;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> LevelLoader::RunLevelStreamingStage(World& world, const TickContext& context,
+                                                 void* user) noexcept {
+    (void)world;
+    (void)context;
+    static_cast<LevelLoader*>(user)->Advance();
     return Result<void>::Success();
 }
 
 void LevelLoader::Deinitialize(World& world) noexcept {
-    (void)world;
+    world.ClearEngineStage(EngineStage::LevelStreaming);
     closed_ = true;
     if (link_) {
         link_->owner = nullptr;
@@ -857,6 +880,15 @@ bool LevelLoader::Step(Request& request) noexcept {
             } else if (request.lightingWaiting) {
                 // 레벨 조명 자료 준비를 기다린다(Docs/Design/Ignis 14.6.7절 — 편입 전).
                 return false;
+            } else if (!world_->CanAdoptLevelNow()) {
+                // World Tick 안이면 편입은 LevelStreaming 자리에서 한다(3.3절 — 엔진 런타임
+                // 15.4절 ERD169).
+                if (!request.adoptionDeferred) {
+                    request.adoptionDeferred = true;
+                    ++stats_.deferredAdoptions;
+                }
+
+                return false;
             } else {
                 FinishAdopt(request);
             }
@@ -951,8 +983,14 @@ void LevelLoader::StartRead(Request& request) noexcept {
             return;
         }
 
-        // 의존 목록(02 2.4절): Soft 값과 Hard 대상의 패키지 AssetId다.
+        // 의존 목록(02 2.4절): Soft 값과 Hard 대상의 패키지 AssetId, 그리고 자기 에셋(자기를
+        // 가리키는 값은 의존을 남기지 않는다 — 2.4절 자기 에셋)이다.
         Array<AssetId>& known = request.softCounter.known;
+        if (!known.TryPushBack(request.asset)) {
+            error = ErrorCode::OutOfMemory;
+            return;
+        }
+
         for (const SoftObjectRef<>& soft : level.softReferences) {
             if (!known.TryPushBack(soft.asset)) {
                 error = ErrorCode::OutOfMemory;

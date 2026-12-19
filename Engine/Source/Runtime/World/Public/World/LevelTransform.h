@@ -12,8 +12,7 @@
 //   const LevelTransformParts parts = LevelTransformPartsFor(hasParent, absLocation, absRotation,
 //                                                            absScale);
 //   const Transform moved = ApplyLevelTransformTo(levelTransform, relative, parts);
-//   const Transform back = ApplyLevelTransformTo(InverseLevelTransform(levelTransform), moved,
-//                                                parts);
+//   const Transform back = RemoveLevelTransformFrom(levelTransform, moved, parts);
 namespace rocks {
 
 // 옮길 성분이다. 부모 없는 Component는 셋 모두, 부모 있는 Component는 absolute 성분만이다.
@@ -45,9 +44,13 @@ ROCKS_WORLD_API LevelTransformParts LevelTransformPartsFor(bool hasParent, bool 
 ROCKS_WORLD_API Transform ApplyLevelTransformTo(const Transform& level, const Transform& relative,
                                                 LevelTransformParts parts) noexcept;
 
-// 저장 역변환에 쓰는 역 Transform이다(UE FTransform::Inverse — Transform3d::InverseDiscardShear,
-// 비균등 scale과 회전이 함께 있으면 shear를 버린 근사).
-ROCKS_WORLD_API Transform InverseLevelTransform(const Transform& level) noexcept;
+// ApplyLevelTransformTo의 정확한 역이다(저장 역변환·배치 Capture): 위치 level.rotation⁻¹(위치 −
+// level.translation) / level.scale, 회전 level.rotation⁻¹ * 회전, scale 성분별 나눗셈. 고르지 않은
+// 성분은 그대로다. **UE와 다르다** — UE는 FTransform::Inverse로 만든 역 Transform을 같은 규칙에
+// 넣어 회전과 비균등 scale이 함께 있으면 원래 값으로 돌아오지 않는다. level은
+// IsAcceptableLevelTransform이어야 한다(0 scale은 역이 없다).
+ROCKS_WORLD_API Transform RemoveLevelTransformFrom(const Transform& level, const Transform& moved,
+                                                   LevelTransformParts parts) noexcept;
 
 // UE FTransform::Equals(Identity)와 같은 판정이다(회전은 q·−q를 같게 본다, 허용 오차
 // LevelTransformIdentityTolerance).

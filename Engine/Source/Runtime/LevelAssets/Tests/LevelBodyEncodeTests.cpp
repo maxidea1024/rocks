@@ -18,6 +18,7 @@
 #include <WorldTestFixtures/DuplicateTextFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+#include <math.h>
 
 // 레벨 본문 인코딩 시험이다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.1절 LP2c): World Level에서
 // graph Include로 본문을 만들고(노드 1 = Level), 표·Actor 수·Soft 쓰임 합치기(같은 (asset, 경로)는
@@ -626,6 +627,14 @@ Transform MovedRelative(World& world, ObjectHandle component) noexcept {
     return out;
 }
 
+// 회전 왕복 허용 오차다(cm·비율 — 정확한 역이라 double 반올림만 남는다).
+constexpr double RoundTripTolerance = 1.0e-9;
+
+bool NearLevelVector(const Vec3d& value, double x, double y, double z) noexcept {
+    return fabs(value.x - x) <= RoundTripTolerance && fabs(value.y - y) <= RoundTripTolerance &&
+           fabs(value.z - z) <= RoundTripTolerance;
+}
+
 bool SameMovedTransform(const Transform& left, const Transform& right) noexcept {
     return left.translation.x == right.translation.x && left.translation.y == right.translation.y &&
            left.translation.z == right.translation.z && left.rotation.x == right.rotation.x &&
@@ -715,10 +724,22 @@ TEST(LevelTransform_SaveWritesLevelCoordinates) {
     REQUIRE(EncodeLevelBody(source.allocator, turned.world->Objects(), source.types,
                             turned.world->Access(), turned.level, LevelSaveConfig::Editor,
                             turnedBody));
-    CHECK(turnedBody.bytes.Size() == plainBody.bytes.Size());
+    // 회전 왕복은 부동소수점 오차를 지녀 byte가 다를 수 있다(16.42.2절 T5). 쓴 본문을 항등으로
+    // 다시 읽으면 레벨 좌표(root (100, 0, 0)·자식 (0, 50, 0))가 오차 안에서 돌아오고, 편입 World의
+    // 값은 그대로다.
     CHECK(SameMovedTransform(MovedRelative(*turned.world, turnedRoot), turnedBefore));
+    MovedTarget reread;
+    REQUIRE(AdoptMoved(source, turnedBody, Transform{}, reread));
+    ObjectHandle rereadRoot;
+    ObjectHandle rereadChild;
+    REQUIRE(MovedComponents(*reread.world, reread.level, rereadRoot, rereadChild));
+    const Transform rereadRootValue = MovedRelative(*reread.world, rereadRoot);
+    CHECK(NearLevelVector(rereadRootValue.translation, 100.0, 0.0, 0.0));
+    CHECK(rereadRootValue.rotation.Equals(Quatd::Identity(), RoundTripTolerance));
+    CHECK(NearLevelVector(rereadRootValue.scale, 1.0, 1.0, 1.0));
+    CHECK(NearLevelVector(MovedRelative(*reread.world, rereadChild).translation, 0.0, 50.0, 0.0));
 
-    for (MovedTarget* target : {&plain, &moved, &turned}) {
+    for (MovedTarget* target : {&plain, &moved, &turned, &reread}) {
         REQUIRE(target->world->Shutdown());
         target->world.Reset();
     }

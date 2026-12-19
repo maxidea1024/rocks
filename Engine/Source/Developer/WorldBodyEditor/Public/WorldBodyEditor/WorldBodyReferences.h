@@ -93,7 +93,7 @@ struct WorldBodyDependencies {
 // 사용 예(편집기 저장 5단계):
 //   WorldBodyDependencies dependencies(allocator);
 //   auto done = ClassifyWorldBodyDependencies(allocator, set, asset, encoded.softUses.View(),
-//                                             LevelReferenceRules(), dependencies, failure);
+//                                             LevelReferenceRules(asset), dependencies, failure);
 //   if (!done) { return done; }   // 뒤 칸 쓰기가 dependencies.hard·editorOnly·soft를 쓴다
 //
 // 오류(failure 진단 — 분류 오류는 ClassifyWorldBodyReferences처럼 덮어쓰고, 이 함수 자신의 오류는

@@ -1014,6 +1014,182 @@ TEST(LevelLoader_CountsOutsideSoftReferences) {
     CHECK(scene.loader->UnloadLevel(Move(record.level)));
 }
 
+namespace {
+
+constexpr double TickSeconds = 1.0 / 60.0;
+constexpr uint32 MaxTickFrames = 32;
+constexpr Guid NestedRequestInstance{0x4c4c5354ull, 2};
+
+// 에셋을 상주시키고 World Tick 한 번을 돈다(OnTick·LevelStreaming 엔진 단계 경로).
+bool TickFrame(LevelLoadScene& scene) noexcept {
+    return scene.rig.Settle() && scene.world->Tick(TickSeconds).IsOk();
+}
+
+template <typename Done>
+bool TickUntil(LevelLoadScene& scene, Done done) noexcept {
+    for (uint32 frame = 0; frame < MaxTickFrames; ++frame) {
+        if (!TickFrame(scene)) {
+            return false;
+        }
+
+        if (done()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 편입 대기 탐침이다(TickableSubsystems 엔진 단계 — loader OnTick 뒤, LevelStreaming 앞). 요청이
+// 처음 편입을 미룬 프레임에 한 번 동작한다: 티켓을 놓거나 LevelStreaming 자리를 비운다.
+struct DeferProbe {
+    static Result<void> Run(World& world, const TickContext& context, void* user) noexcept {
+        (void)context;
+        auto* probe = static_cast<DeferProbe*>(user);
+        if (probe->acted || probe->loader->Stats().deferredAdoptions == 0) {
+            return Result<void>::Success();
+        }
+
+        probe->acted = true;
+        probe->callsAtDeferral = probe->record->calls;
+        if (probe->ticket != nullptr) {
+            probe->ticket->Release();
+        }
+
+        if (probe->clearStreaming) {
+            world.ClearEngineStage(EngineStage::LevelStreaming);
+        }
+
+        return Result<void>::Success();
+    }
+
+    LevelLoader* loader = nullptr;
+    LoadRecord* record = nullptr;
+    LevelLoadTicket* ticket = nullptr;
+    bool clearStreaming = false;
+    bool acted = false;
+    uint32 callsAtDeferral = 0;
+};
+
+} // namespace
+
+// LevelPackage 3.3절(엔진 런타임 15.4절 ERD169): World Tick으로만 진행하면 OnTick이 검증까지 하고
+// 편입을 LevelStreaming 자리로 미룬다 — 미룬 프레임의 탐침 때는 callback이 아직 없고, 같은 프레임
+// LevelStreaming 자리에서 편입해 callback이 한 번 온다. 편입한 Actor는 다음 프레임에 시작한다.
+TEST(LevelLoader_TickAdoptsAtLevelStreamingStage) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}));
+    DeferProbe probe;
+    probe.loader = scene.loader;
+    probe.record = &record;
+    REQUIRE(scene.world->SetEngineStage(EngineStage::TickableSubsystems, &DeferProbe::Run, &probe));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(TickUntil(scene, [&]() noexcept { return record.calls != 0; }));
+    CHECK(probe.acted && probe.callsAtDeferral == 0);
+    CHECK(record.calls == 1 && record.error == ErrorCode::None);
+    CHECK(record.level.Actors() == LoadedActors);
+    CHECK(scene.loader->Stats().deferredAdoptions == 1 && scene.loader->Stats().loaded == 1);
+    REQUIRE(TickFrame(scene));
+    CHECK(record.calls == 1 && scene.loader->Stats().live == 0);
+    scene.world->ClearEngineStage(EngineStage::TickableSubsystems);
+    CHECK(scene.loader->UnloadLevel(Move(record.level)));
+}
+
+// 편입을 미룬 사이(탐침)에 티켓을 놓으면 취소다: LevelStreaming 자리가 callback 없이 끝내고
+// live가 0이 된다.
+TEST(LevelLoader_ReleaseWhileAdoptionDeferred) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    DeferProbe probe;
+    probe.loader = scene.loader;
+    probe.record = &record;
+    probe.ticket = &ticket.Value();
+    REQUIRE(scene.world->SetEngineStage(EngineStage::TickableSubsystems, &DeferProbe::Run, &probe));
+    REQUIRE(TickUntil(scene, [&]() noexcept { return probe.acted; }));
+    REQUIRE(TickFrame(scene));
+    CHECK(record.calls == 0);
+    CHECK(scene.loader->Stats().cancelled == 1 && scene.loader->Stats().loaded == 0);
+    CHECK(scene.loader->Stats().live == 0);
+    scene.world->ClearEngineStage(EngineStage::TickableSubsystems);
+}
+
+// LevelStreaming 자리가 비어 편입하지 못한 채 World가 끝나면 그 요청은 ShuttingDown callback을
+// 정확히 한 번 받는다(Deinitialize).
+TEST(LevelLoader_ShutdownWhileAdoptionDeferred) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    DeferProbe probe;
+    probe.loader = scene.loader;
+    probe.record = &record;
+    probe.clearStreaming = true;
+    REQUIRE(scene.world->SetEngineStage(EngineStage::TickableSubsystems, &DeferProbe::Run, &probe));
+    REQUIRE(TickUntil(scene, [&]() noexcept { return probe.acted; }));
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(TickFrame(scene));
+    }
+
+    CHECK(record.calls == 0 && scene.loader->Stats().live == 1);
+    CHECK(scene.loader->Stats().deferredAdoptions == 1);
+    REQUIRE(scene.world->Shutdown());
+    CHECK(record.calls == 1 && record.error == ErrorCode::ShuttingDown);
+    scene.world.Reset();
+}
+
+// LevelStreaming 자리의 callback이 새 요청을 넣으면 그 요청도 Tick으로 진행해 자기 편입 자리에서
+// callback을 한 번 받는다(첫 callback은 한 번 — 재진입 없음).
+TEST(LevelLoader_RequestFromAdoptionCallback) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}));
+    LoadRecord first;
+    LoadRecord second;
+    LevelLoadTicket secondTicket;
+    bool requestedInside = false;
+    auto callback =
+        LevelLoadCallback::TryCreate(env.allocator, [&](Result<LoadedLevel> loaded) noexcept {
+            ++first.calls;
+            first.error = loaded ? ErrorCode::None : loaded.Error();
+            if (loaded) {
+                first.level = Move(loaded.Value());
+            }
+
+            auto made = scene.Request(second, NestedRequestInstance);
+            requestedInside = made.IsOk();
+            if (made) {
+                secondTicket = Move(made.Value());
+            }
+        });
+    REQUIRE(callback);
+    SoftObjectRef<LevelAsset> level(env.allocator);
+    REQUIRE(level.TryAssign(FixedId(LevelId), ""));
+    auto ticket = scene.loader->RequestLevel(level, {}, Move(callback.Value()));
+    REQUIRE(ticket);
+    REQUIRE(TickUntil(scene, [&]() noexcept { return second.calls != 0; }));
+    CHECK(first.calls == 1 && first.error == ErrorCode::None && requestedInside);
+    CHECK(second.calls == 1 && second.error == ErrorCode::None);
+    CHECK(second.level.Actors() == LoadedActors);
+    CHECK(scene.loader->Stats().deferredAdoptions == 2 && scene.loader->Stats().loaded == 2);
+    REQUIRE(TickFrame(scene));
+    CHECK(first.calls == 1 && second.calls == 1);
+    CHECK(scene.loader->UnloadLevel(Move(second.level)));
+    CHECK(scene.loader->UnloadLevel(Move(first.level)));
+}
+
 // 검증 task가 body 없이 끝나면(scheduler 취소) callback은 Cancelled다. worker 하나를 취소 요청까지
 // 붙잡는 앞선 task가 검증 task를 대기열에 남긴다(순서로 정해진다 — 시간에 기대지 않는다).
 TEST(LevelLoader_CancelledValidationFails) {

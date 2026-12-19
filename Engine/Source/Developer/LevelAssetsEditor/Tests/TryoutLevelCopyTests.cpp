@@ -573,6 +573,7 @@ TEST(TryoutLevelCopy_KeepsLevelTransform) {
     TryoutLevelBody body(env.allocator);
     REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
     CHECK(body.levelTransform.translation == Vec3d(500.0, 0.0, 0.0));
+    CHECK(body.levelInstanceGuid == (Guid{0x54524d56ull, 1}));
 
     UniquePtr<World> tryout =
         MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 4);

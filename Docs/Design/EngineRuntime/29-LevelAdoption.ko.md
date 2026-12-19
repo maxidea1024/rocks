@@ -23,7 +23,7 @@
 ### 29.2 순서(4절 (1)–(6))
 
 1. **전제:**
-   - World가 바꿀 수 있는 상태다(`CanMutate` — Created면 `InvalidArgument`, 종료 중이면 `ShuttingDown`). hook 안이면 `Busy`다(Spawn과 같다).
+   - World가 바꿀 수 있는 상태다(`CanMutate` — Created면 `InvalidArgument`, 종료 중이면 `ShuttingDown`). hook 안이면 `Busy`다(Spawn과 같다). 다만 Tick의 `LevelStreaming` 엔진 단계 콜백 안은 받는다(15.4절 ERD169 — UE가 World Tick 밖에서 편입하는 자리).
    - 루트가 이 registry의 `Level`이 아니면 `TypeMismatch`다.
    - 이미 장부에 있는 Level(`world_` 설정·레코드 있음)이면 `AlreadyExists`다.
 2. **검증(바꾸지 않는다).** 하나라도 어기면 `InvalidArgument`이고 아무것도 바꾸지 않는다.

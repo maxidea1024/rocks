@@ -1,6 +1,7 @@
 #include "PrefabPlacementTestScene.h"
 
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Prefab/PrefabSpawn.h>
 #include <World/WorldCreationPermit.h>
 #include <math.h>
 #include <stdio.h>
@@ -139,7 +140,9 @@ TEST(LevelTransform_PlacementsSpawnInWorldCoordinates) {
     auto spawned = side.world->SpawnLevelPlacements(side.level);
     REQUIRE(spawned);
     CHECK(spawned.Value() == 0);
-    const PrefabInstanceId second = side.prefabs->FindInstanceByGuid(SecondInstance);
+    // 레벨 인스턴스로 편입한 Level의 배치는 World 안 열쇠로 찾는다(14.7절).
+    const PrefabInstanceId second =
+        side.prefabs->FindInstanceByGuid(PrefabInstanceKey(MovedLevelInstance, SecondInstance));
     REQUIRE(second.IsValid());
     CHECK(NearVector(RootLocation(side, second), MovedX - SecondY, 0.0, 0.0));
     // 배치 기록은 레벨 좌표 그대로다.

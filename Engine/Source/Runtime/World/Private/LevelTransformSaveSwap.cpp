@@ -64,7 +64,7 @@ Result<void> LevelTransformSaveSwap::Begin(ObjectRegistry& registry,
         return Result<void>::Success();
     }
 
-    const Transform inverse = InverseLevelTransform(levelTransform.Value());
+    const Transform moved = levelTransform.Value();
     registry_ = &registry;
     access_ = access;
     active_ = true;
@@ -134,7 +134,7 @@ Result<void> LevelTransformSaveSwap::Begin(ObjectRegistry& registry,
 
             (void)components_.TryPushBack(component);
             (void)relatives_.TryPushBack(scene.relative_);
-            scene.relative_ = ApplyLevelTransformTo(inverse, scene.relative_, parts);
+            scene.relative_ = RemoveLevelTransformFrom(moved, scene.relative_, parts);
         }
     }
 
