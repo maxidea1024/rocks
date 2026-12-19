@@ -172,7 +172,10 @@ Sample 순서(UE 그대로):
 
 - MS12a1:
   - 등록 검사(역할 범위·필드 이름)
-  - SVT 노드 Build 의존 hook이 역할 8 참조를 낸다.
+  - 그래프 참조 수집(`CollectMaterialGraphReferences`)이 역할 8 참조를 낸다.
+  - Build 의존 hook은 이 참조를 내지 않는다(Hard — Texture와 같다).
+  - 번역 키는 역할 이름 "SparseVolumeTexture"와 AssetId를 쓴다(사실은 MS12b에서 더한다).
+  - 쿠킹 모으기는 클래스가 생기기 전까지 이 참조를 표에 넣지 않는다(노드는 아직 PrerequisiteMissing이다).
 - MS12a2:
   - 동기화: 그래프·함수·FI override SVT가 표에 들고 AssetId 순이다. 클래스가 다른 에셋은 빠진다.
   - 대조: 표에서 빠지면 OutOfSync다.

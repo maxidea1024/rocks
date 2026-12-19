@@ -22,11 +22,14 @@ enum class MaterialAssetReferenceRole : uint8 {
     // 사용자 aggregate(MaterialAggregate — Build 의존, 번역이 칸 배치를 읽는다, 6.12절 개정 88).
     Aggregate = 6,
     // subsurface profile(SubsurfaceProfile — Hard, 렌더러 profile 표 행 — Renderer 32.6.5절).
-    SubsurfaceProfile = 7
+    SubsurfaceProfile = 7,
+    // sparse volume texture(SparseVolumeTexture 파생 — Hard, referencedSparseVolumeTextures,
+    // 6.14절 MS12).
+    SparseVolumeTexture = 8
 };
 
 // 마지막 역할이다(등록 검사의 범위).
 inline constexpr MaterialAssetReferenceRole LastMaterialAssetReferenceRole =
-    MaterialAssetReferenceRole::SubsurfaceProfile;
+    MaterialAssetReferenceRole::SparseVolumeTexture;
 
 } // namespace rocks::material
