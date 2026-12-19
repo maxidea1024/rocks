@@ -36,6 +36,7 @@ namespace {
 TraceScopeName SparseVolumeTextureClearPassName("Renderer.SparseVolumeTextureClear");
 TraceScopeName SparseVolumeTextureUploadPassName("Renderer.SparseVolumeTextureUpload");
 TraceScopeName SparseVolumeTexturePageTablePassName("Renderer.SparseVolumeTexturePageTable");
+TraceScopeName SparseVolumeTextureSamplePassName("Renderer.SparseVolumeTextureSample");
 
 // 올리기 CS의 이름 표다(버퍼 view slot 0–3 대상 좌표·occupancy·시작 voxel·voxel 바이트, 쓰기
 // 텍스처 slot 0 tile 텍스처 — 원문 선언).
@@ -54,6 +55,14 @@ graphics::PipelineBindingNames SparseVolumeTexturePageTableBindingNames() noexce
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = SparseVolumePageTableUpdatesName;
     names.writableTextures[0] = SparseVolumePageTableName;
+    return names;
+}
+
+// 표본 대조 CS의 이름 표다(버퍼 view slot 0 표본 입력, 쓰기 버퍼 slot 0 결과).
+graphics::PipelineBindingNames SparseVolumeTextureSampleBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = SparseVolumeSampleInputsName;
+    names.writableBuffers[0] = SparseVolumeSampleResultsName;
     return names;
 }
 
@@ -301,6 +310,21 @@ Result<void> OpenSparseVolumeTextureShaders(Allocator& allocator, ShaderSet& sha
     }
 
     opened.pageTableEntry = pageTable.Value();
+    // 표본 대조 CS는 시험·디버그용이다(없으면 지도가 null — 기록이 NotFound).
+    if (auto sample =
+            shaders.FindEntry(SparseVolumeTextureSampleComputeType.hash, shader::NoVertexInputType);
+        sample) {
+        if (auto built =
+                build(sample.Value(),
+                      shader::ShaderParameterLayoutOf<SparseVolumeTextureSampleParameters>(),
+                      SparseVolumeTextureSampleBindingNames(), opened.sampleMap);
+            !built) {
+            return built;
+        }
+
+        opened.sampleEntry = sample.Value();
+    }
+
     // 올리기 퍼뮤테이션은 형식마다다(GLES는 넷만 — 없으면 그 형식 SVT를 만들지 않는다).
     for (uint32 format = 0; format < SparseVolumeTextureUploadFormatCount; ++format) {
         auto found = shaders.FindEntry(SparseVolumeTextureUploadTilesComputeType.hash,
@@ -1061,6 +1085,51 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
     }
 
     return Result<void>::Success();
+}
+
+Result<void> RendererGpu::RecordSparseVolumeTextureSample(RenderGraph& graph, PipelineCache& cache,
+                                                          const SparseVolumeTextureBinding& binding,
+                                                          const uint32 (&addressModes)[3],
+                                                          GraphBufferView samples, uint32 count,
+                                                          GraphBufferView output) noexcept {
+    if (!sparseVolumeTextureShaders_.sampleMap || shaders_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 주소 모드는 include 상수 Clamp 0·Wrap 1·Mirror 2다.
+    constexpr uint32 AddressModeCount = 3;
+    if (count == 0 || addressModes[0] >= AddressModeCount || addressModes[1] >= AddressModeCount ||
+        addressModes[2] >= AddressModeCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto* parameters = graph.AllocateParameters<SparseVolumeTextureSampleParameters>();
+    if (parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const SamplerOverride tileSampler = SamplerOverride::Of(SparseVolumeTileSamplerDesc());
+    parameters->sparseVolumeSamplePageTable.texture = binding.pageTable;
+    parameters->sparseVolumeSampleTileA.texture = binding.tileA;
+    parameters->sparseVolumeSampleTileA.sampler = tileSampler;
+    parameters->sparseVolumeSampleTileB.texture = binding.tileB;
+    parameters->sparseVolumeSampleTileB.sampler = tileSampler;
+    parameters->sparseVolumeSampleInputs.view = samples;
+    parameters->sparseVolumeSampleResults.view = output;
+    const SparseVolumeTexturePackedUniforms& packed = binding.packed;
+    SparseVolumeTextureSampleConstants constants{};
+    constants.samplePacked0 = shader::ShaderUint4{packed.packed0[0], packed.packed0[1],
+                                                  packed.packed0[2], packed.packed0[3]};
+    constants.samplePacked1 = shader::ShaderUint4{packed.packed1[0], packed.packed1[1],
+                                                  packed.packed1[2], packed.packed1[3]};
+    constants.sampleControl =
+        shader::ShaderUint4{addressModes[0], addressModes[1], addressModes[2], count};
+    return AddSparseVolumeDispatch(
+        graph, cache, *shaders_, sparseVolumeTextureShaders_.sampleEntry,
+        *sparseVolumeTextureShaders_.sampleMap, SparseVolumeTextureSampleBindingNames(), parameters,
+        constants, GraphTextureView{},
+        WrapGroupCount(GroupsFor(count, SparseVolumeTextureUploadGroupSize)),
+        SparseVolumeTextureSamplePassName);
 }
 
 } // namespace rocks::render

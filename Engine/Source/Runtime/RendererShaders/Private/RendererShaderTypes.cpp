@@ -81,6 +81,8 @@ constexpr char HeterogeneousVolumeVoxelGridDebugSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGridDebug.rsf";
 constexpr char UpdateSparseVolumeTextureSource[] =
     "/Engine/Private/SparseVolumeTexture/UpdateSparseVolumeTexture.rsf";
+constexpr char SparseVolumeTextureSampleSource[] =
+    "/Engine/Private/SparseVolumeTexture/SparseVolumeTextureSample.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1692,6 +1694,24 @@ constexpr shader::ShaderTypeDesc MakeSparseVolumeTexturePageTableUpdateCompute()
 constexpr shader::ShaderTypeDesc SparseVolumeTexturePageTableUpdateComputeDesc =
     MakeSparseVolumeTexturePageTableUpdateCompute();
 
+// SVT 표본 대조 CS(48.10절 5)다.
+constexpr shader::ShaderParameterLayout SparseVolumeTextureSampleLayouts[] = {
+    shader::ShaderParameterLayoutOf<SparseVolumeTextureSampleParameters>(),
+    shader::ShaderParameterLayoutOf<SparseVolumeTextureSampleConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeSparseVolumeTextureSampleCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SparseVolumeTextureSampleComputeType, SparseVolumeTextureSampleSource,
+        "SparseVolumeTextureSampleCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.parameterLayouts = SparseVolumeTextureSampleLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SparseVolumeTextureSampleComputeDesc =
+    MakeSparseVolumeTextureSampleCompute();
+
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudShadowLayouts[] = {
@@ -2307,6 +2327,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &HeterogeneousVolumeVoxelGridDebugComputeDesc,
     &SparseVolumeTextureUploadTilesComputeDesc,
     &SparseVolumeTexturePageTableUpdateComputeDesc,
+    &SparseVolumeTextureSampleComputeDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,

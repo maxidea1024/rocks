@@ -33,6 +33,9 @@ struct SparseVolumeTextureShaders {
     UniquePtr<ShaderResourceMap> uploadMaps[SparseVolumeTextureUploadFormatCount];
     uint32 pageTableEntry = NoShaderSetEntry;
     UniquePtr<ShaderResourceMap> pageTableMap;
+    // 표본 대조 CS(48.10절 5 — 시험·디버그용, 없으면 null이고 기록이 NotFound)다.
+    uint32 sampleEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> sampleMap;
 
     bool IsOpen() const noexcept {
         return pageTableMap != nullptr;

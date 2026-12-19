@@ -108,8 +108,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // preshaded 조명 캐시·단일 산란 CS(47.5f절 HV7a)가 더해졌다. 이종 볼륨 격자 래스터
     // CS(머티리얼)· 격자 만들기 엔진 CS 넷·격자 그림자 맵 엔진 CS(47.5f절 HV7b1)가 더해졌다.
     // majorant 격자 엔진 CS 셋·격자 디버그 보기 엔진 CS(47.5f절 HV7b2)가 더해졌다. sparse volume
-    // texture tile 올리기·page table 갱신 엔진 CS(48.8절 SVT2)가 더해졌다.
-    REQUIRE(types.Size() == 194);
+    // texture tile 올리기·page table 갱신 엔진 CS(48.8절 SVT2)가 더해졌다. SVT 표본 대조 엔진
+    // CS(48.10절 SVT4b)가 더해졌다.
+    REQUIRE(types.Size() == 195);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");

@@ -1,0 +1,41 @@
+// sparse volume texture 표본 대조 CS다(엔진 셰이더 타입 SparseVolumeTextureSampleCompute — Docs/Design/Renderer 48.10절 5).
+// include SparseVolumeTextureCommon.rsh의 SparseVolumeTextureSample(두 mip 보간 포함)을 머티리얼 lowering과 같은 인자로
+// 부른다: Sandbox GPU 시험(48.5 (c) — CPU LoadSparseVolumeTextureVoxel과 비교)과 SVT6 보기·디버그가 쓴다. C++ 기록은
+// RendererGpu::RecordSparseVolumeTextureSample이다.
+//
+// 버퍼는 모두 raw(ByteAddressBuffer)다:
+//   - sparseVolumeSampleInputs: 표본마다 (uvw, mip) float4(16 byte),
+//   - sparseVolumeSampleResults: 표본마다 속성 A float4 뒤 속성 B float4(32 byte)다.
+// root 상수 SparseVolumeTextureSampleRoot(C++ SparseVolumeTextureSampleConstants): samplePacked0·samplePacked1 = SVT
+// packed uniform 두 값(48.8절 9), sampleControl = (주소 U·V·W — Clamp 0·Wrap 1·Mirror 2, 표본 수)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/SparseVolumeTexture/SparseVolumeTextureCommon.rsh"
+#include "/Engine/Generated/RendererShaders/SparseVolumeTextureSampleParameters.rsh"
+#include "/Engine/Generated/RendererShaders/SparseVolumeTextureSampleConstants.rsh"
+
+static const uint SparseVolumeSampleGroupSize = 64u;
+
+// 표본 하나에 스레드 하나다. 묶음 수는 감싸 낸다(WrapGroupCount).
+[numthreads(64, 1, 1)]
+void SparseVolumeTextureSampleCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, SparseVolumeSampleGroupSize);
+    const uint4 control = SparseVolumeTextureSampleRoot.sampleControl;
+    if (index >= control.w) {
+        return;
+    }
+
+    const SparseVolumeTextureUniforms uniforms = SparseVolumeTextureUnpackUniforms(
+        SparseVolumeTextureSampleRoot.samplePacked0, SparseVolumeTextureSampleRoot.samplePacked1);
+    const float4 input = asfloat(sparseVolumeSampleInputs.Load4(index << 4u));
+    const float4 a =
+        SparseVolumeTextureSample(sparseVolumeSamplePageTable, sparseVolumeSampleTileA, sparseVolumeSampleTileB,
+                                  sparseVolumeSampleTileASampler, uniforms, input.xyz, control.x, control.y, control.z,
+                                  input.w, 0);
+    const float4 b =
+        SparseVolumeTextureSample(sparseVolumeSamplePageTable, sparseVolumeSampleTileA, sparseVolumeSampleTileB,
+                                  sparseVolumeSampleTileASampler, uniforms, input.xyz, control.x, control.y, control.z,
+                                  input.w, 1);
+    sparseVolumeSampleResults.Store4(index << 5u, asuint(a));
+    sparseVolumeSampleResults.Store4((index << 5u) + 16u, asuint(b));
+}

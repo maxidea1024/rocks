@@ -664,6 +664,26 @@ public:
     Result<void> SparseVolumeTextureFallback(RenderGraph& graph, SparseVolumeTextureBinding& out,
                                              GraphConstantBuffer& uniforms) noexcept;
 
+    // SVT 표본 대조 pass를 넣는다(48.10절 5 — Sandbox GPU 시험·SVT6 디버그). binding의 page
+    // table·tile A·B를 include SparseVolumeTextureSample(두 mip 보간 포함)로 읽는다. samples는
+    // 표본마다 (uvw, mip) float4인 raw 읽기 view, output은 표본마다 A·B float4 둘(32 byte)을 쓰는
+    // raw 쓰기 view, addressModes는 U·V·W 주소 모드(Clamp 0·Wrap 1·Mirror 2)다.
+    //
+    // 사용 예:
+    //   SparseVolumeTextureBinding binding;
+    //   if (gpu.FindSparseVolumeTextureBinding(id, 0, binding)) {
+    //       const uint32 modes[3] = {0, 1, 2};
+    //       gpu.RecordSparseVolumeTextureSample(graph, cache, binding, modes, in, n, out);
+    //   }
+    //
+    // 오류: CS가 셰이더 집합에 없음 → NotFound, count 0·주소 모드 범위 밖 → InvalidArgument,
+    // 파이프라인·pass 만들기 실패 → 그 오류(Log Error).
+    Result<void> RecordSparseVolumeTextureSample(RenderGraph& graph, PipelineCache& cache,
+                                                 const SparseVolumeTextureBinding& binding,
+                                                 const uint32 (&addressModes)[3],
+                                                 GraphBufferView samples, uint32 count,
+                                                 GraphBufferView output) noexcept;
+
     // 마지막 Renderer::ApplyFrame의 장면(scene)의 GPU Scene 버퍼를 보장하고(처음이면 만들어 handle
     // 테이블에 잇는다) 이번 업로드 구간을 올린 뒤 Scene 상수를 commit한다. ApplyFrame이 성공한 뒤
     // 그 장면마다 늘 부른다(장면 pass를 그리지 않는 프레임도 — 올리지 않은 구간은 다음

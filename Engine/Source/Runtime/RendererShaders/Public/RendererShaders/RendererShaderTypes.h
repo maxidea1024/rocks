@@ -442,6 +442,10 @@ ROCKS_SHADER_TYPE_NAME(SparseVolumeTextureUploadTilesComputeType,
                        "SparseVolumeTextureUploadTilesCompute");
 ROCKS_SHADER_TYPE_NAME(SparseVolumeTexturePageTableUpdateComputeType,
                        "SparseVolumeTexturePageTableUpdateCompute");
+// SVT 표본 대조 CS(48.10절 5)다. 원문 SparseVolumeTexture/SparseVolumeTextureSample.rsf, 64
+// 스레드, 파라미터 SparseVolumeTextureSample(버퍼 view slot 0 = 표본 입력, 쓰기 버퍼 slot 0 =
+// 결과)와 root 상수 SparseVolumeTextureSampleRoot다.
+ROCKS_SHADER_TYPE_NAME(SparseVolumeTextureSampleComputeType, "SparseVolumeTextureSampleCompute");
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
 inline constexpr char SparseVolumeUploadOccupancyName[] = "sparseVolumeUploadOccupancy";
 inline constexpr char SparseVolumeUploadVoxelStartsName[] = "sparseVolumeUploadVoxelStarts";
@@ -449,6 +453,8 @@ inline constexpr char SparseVolumeUploadVoxelsName[] = "sparseVolumeUploadVoxels
 inline constexpr char SparseVolumeTextureUploadTargetName[] = "SparseVolumeTextureUploadTarget";
 inline constexpr char SparseVolumePageTableUpdatesName[] = "sparseVolumePageTableUpdates";
 inline constexpr char SparseVolumePageTableName[] = "sparseVolumePageTable";
+inline constexpr char SparseVolumeSampleInputsName[] = "sparseVolumeSampleInputs";
+inline constexpr char SparseVolumeSampleResultsName[] = "sparseVolumeSampleResults";
 // 올리기·page table CS 묶음 스레드 수다.
 inline constexpr uint32 SparseVolumeTextureUploadGroupSize = 64;
 // 격자 래스터 머티리얼 CS(47.5f절 HV7b1 — UE RasterizeBottomLevelOrthoGridCS, 단일 산란 원문)다.

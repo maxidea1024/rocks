@@ -1419,6 +1419,29 @@ struct alignas(16) SparseVolumeTexturePageTableUpdateConstants {
     shader::ShaderUint4 pageTableUpdates;
 };
 
+// sparse volume texture 표본 대조 CS의 자원이다(Renderer 48.10절 5 — 엔진 타입
+// SparseVolumeTextureSampleCompute). page table(R32Uint 3D — 정수라 짝 샘플러 없음, Load)·tile
+// 텍스처 A·B(짝 샘플러 bilinear clamp), 표본 입력 raw 버퍼(표본마다 (uvw, mip) float4)와 결과
+// 쓰기 raw 버퍼(표본마다 A·B float4 둘 — 32 byte)다.
+ROCKS_SHADER_PARAMETERS(Name = "SparseVolumeTextureSample")
+struct alignas(16) SparseVolumeTextureSampleParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> sparseVolumeSamplePageTable;
+    GraphTextureParameter<shader::ShaderTexture3D<>> sparseVolumeSampleTileA;
+    GraphTextureParameter<shader::ShaderTexture3D<>> sparseVolumeSampleTileB;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> sparseVolumeSampleInputs;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> sparseVolumeSampleResults;
+};
+
+// 표본 대조 CS의 dispatch별 상수다(48 byte — 셰이더는 SparseVolumeTextureSampleRoot.<멤버>).
+// samplePacked0·samplePacked1 = SVT packed uniform 두 값(48.8절 9), sampleControl = (주소 U·V·W
+// — Clamp 0·Wrap 1·Mirror 2, 표본 수)다.
+ROCKS_SHADER_PARAMETERS(Name = "SparseVolumeTextureSampleRoot", RootConstants)
+struct alignas(16) SparseVolumeTextureSampleConstants {
+    shader::ShaderUint4 samplePacked0;
+    shader::ShaderUint4 samplePacked1;
+    shader::ShaderUint4 sampleControl;
+};
+
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입
 // VolumetricCloudComposeMsaaPixel). HLSL 이름은 1표본 판과 같고 장면 깊이만 MSAA다(표본 번호로
 // Load).
