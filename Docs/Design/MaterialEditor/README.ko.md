@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-20, 개정 23. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-20, 개정 24. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -64,3 +64,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 21 | 2026-12-18 | ME1c2c 세부(5.8절 ME1c2c, 5.10절): 결과 노드 없음 Warning·Viewport Info(창 Build), 결과 노드 지우기는 정의 능력(`CanDelete` 없음)으로 이미 막힘(hook 없음 — self-test 사본 Delete 뒤 결과 노드 하나), Home 원점 시험, 열기 실패 시험 `MaterialEditor_OpenFailures`, Details 분류 순서는 Rocks 기반 우선 규칙을 두고 `Material` `PrioritizeCategories`로 UE 순서(UE는 Material이 첫 분류 — 세부 12의 "Physical Material이 앞" 정정). |
 | 22 | 2026-12-18 | ME1d 세부(5.8절 ME1d, 5.10절, 2.1절 MED13): 셸 에셋 세션 걸기(`ShellExtensions::AttachAssetSession`), 머티리얼 종류 `create`(`MaterialEditorRegistration::Create` — 실패는 Error와 셸 알림), init `FillNewMaterial`·`FillNewMaterialGraph`(결과 노드 하나 — schema `CreateDefaultNodes`를 mutator로). 만든 뒤 편집기를 열지 않음(UE `OnFinalizeCreateAsset` — 정정). `/Engine/Editor/Tests` 시험 텍스처·머티리얼은 고정 id로 임포트하고 `EngineContent.json5`에 넣지 않음(requiredAssets가 `/Engine/Editor` 거부 — 정정). self-test `CheckEngineTestMaterial`·`CheckNewMaterial`(저장 왕복). |
 | 23 | 2026-12-20 | ME1e 세부(5.8절 ME1e, 5.2절, 5.10절 — 사용자 지적: 메뉴에서 Constant를 골라도 아무 일이 없고 문맥 메뉴도 안 되는 듯): 원인은 NodeGraph GD-V48의 빈 속성(mutator `PropertiesSchema` 거부). NodeGraph 개정 40 `GraphSchema::WriteNewNodeProperties`, `MaterialGraphSchema` 구현(UE `CreateMaterialExpressionEx` — textDefaults, 파라미터 Guid·이름 `_N`, 함수 입출력 id, ComponentMask·StaticComponentMaskParameter 초기값), 남는 것(TransformPosition enum·DynamicParameter·자동 에셋 넣기·E15), 캔버스 Warning에 mutator 사유 |
+| 24 | 2026-12-20 | ME1e 정정(5.8절 ME1e 세부 3 — 렌더 세션이 알린 policy material-todo 실패): TransformPosition 후속을 `TODO(ME1e-…)` 대신 산문 주석으로 둔다. 머티리얼 층 `TODO(` 표기는 19.4.1절 선행 `TODO(MPQ-<이름>)` 전용(머티리얼 19.2.1절)이고, 이 후속은 머티리얼 선행이 아니라 NodeGraph `NodePropertyWriter` enum 쓰기 몫이다 |
