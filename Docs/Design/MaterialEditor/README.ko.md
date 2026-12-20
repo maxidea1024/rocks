@@ -1,12 +1,12 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-18, 개정 22. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-20, 개정 23. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
 UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [NodeGraph](../NodeGraph/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **ME0·ME1a·ME1b 완료, ME1c1 완료(개정 11 — 5.8절), ME1c2a 완료(개정 13 — 5.10절), ME1c2b1 완료(개정 14·15 — 5.8절), ME1c2b1b 완료(개정 15·16 — 5.8절), ME1c2b2 완료(개정 17 — 5.8절 세부 6·7: 창 조각 문맥, 결과 노드는 복제 금지 능력으로 빠짐)**. 결정은 모두 권장안이다. ME1b4a·ME1b4b 구현(개정 18–20 — 쓸 수 없는 콘텐츠의 에셋 창·레벨, 사용자 지적, 빌드·push는 ST9b 묶음 끝). ME1c2c 구현(개정 21 — 5.8절). ME1d 구현(개정 22 — 5.8절 ME1d 세부: 새 머티리얼은 만든 뒤 열지 않음(UE), `/Engine` 시험 콘텐츠는 EngineContent에 넣지 않음, 임포트는 묶음 끝). 다음은 ST9b1–4다.
+상태: **ME0·ME1a·ME1b 완료, ME1c1 완료(개정 11 — 5.8절), ME1c2a 완료(개정 13 — 5.10절), ME1c2b1 완료(개정 14·15 — 5.8절), ME1c2b1b 완료(개정 15·16 — 5.8절), ME1c2b2 완료(개정 17 — 5.8절 세부 6·7: 창 조각 문맥, 결과 노드는 복제 금지 능력으로 빠짐)**. 결정은 모두 권장안이다. ME1b4a·ME1b4b 구현(개정 18–20 — 쓸 수 없는 콘텐츠의 에셋 창·레벨, 사용자 지적, 빌드·push는 ST9b 묶음 끝). ME1c2c 구현(개정 21 — 5.8절). ME1d 구현(개정 22 — 5.8절 ME1d 세부: 새 머티리얼은 만든 뒤 열지 않음(UE), `/Engine` 시험 콘텐츠는 EngineContent에 넣지 않음, 임포트는 묶음 끝). ME1e 구현(개정 23 — 5.8절 ME1e 세부: 사용자 지적, 메뉴로 속성 있는 노드를 만들 수 없었다).
 
 ## 장
 
@@ -63,3 +63,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 20 | 2026-12-18 | ME1b4 리뷰 반영(5.7절 세부 8, 5.10절): 집합 단위 `/Engine` 보호 `EditorPackageSetConfig::protectEngineContent`(열 때 쓰기 보호·`/Engine` Create 거부, `ProtectsMount`) — 의존·자동 저장 복원·다시 열기로 열린 엔진 패키지도 보호, 셸 `ShellAssets`가 켬. 임포트·재임포트가 쓰기 보호 대상을 PermissionDenied로 거부. Save Content·나가기 물음이 저장할 수 없는 패키지를 뺌(self-test 물음 검사는 `/Game` 사본으로). 에셋 창·레벨 열기 실패는 `CloseOpened`로 의존까지 닫음. 표시는 툴바 줄 옆에 나란히(겹침 아님 — 정정), 툴팁 고르기 `ReadOnlyBadgeTip`. |
 | 21 | 2026-12-18 | ME1c2c 세부(5.8절 ME1c2c, 5.10절): 결과 노드 없음 Warning·Viewport Info(창 Build), 결과 노드 지우기는 정의 능력(`CanDelete` 없음)으로 이미 막힘(hook 없음 — self-test 사본 Delete 뒤 결과 노드 하나), Home 원점 시험, 열기 실패 시험 `MaterialEditor_OpenFailures`, Details 분류 순서는 Rocks 기반 우선 규칙을 두고 `Material` `PrioritizeCategories`로 UE 순서(UE는 Material이 첫 분류 — 세부 12의 "Physical Material이 앞" 정정). |
 | 22 | 2026-12-18 | ME1d 세부(5.8절 ME1d, 5.10절, 2.1절 MED13): 셸 에셋 세션 걸기(`ShellExtensions::AttachAssetSession`), 머티리얼 종류 `create`(`MaterialEditorRegistration::Create` — 실패는 Error와 셸 알림), init `FillNewMaterial`·`FillNewMaterialGraph`(결과 노드 하나 — schema `CreateDefaultNodes`를 mutator로). 만든 뒤 편집기를 열지 않음(UE `OnFinalizeCreateAsset` — 정정). `/Engine/Editor/Tests` 시험 텍스처·머티리얼은 고정 id로 임포트하고 `EngineContent.json5`에 넣지 않음(requiredAssets가 `/Engine/Editor` 거부 — 정정). self-test `CheckEngineTestMaterial`·`CheckNewMaterial`(저장 왕복). |
+| 23 | 2026-12-20 | ME1e 세부(5.8절 ME1e, 5.2절, 5.10절 — 사용자 지적: 메뉴에서 Constant를 골라도 아무 일이 없고 문맥 메뉴도 안 되는 듯): 원인은 NodeGraph GD-V48의 빈 속성(mutator `PropertiesSchema` 거부). NodeGraph 개정 40 `GraphSchema::WriteNewNodeProperties`, `MaterialGraphSchema` 구현(UE `CreateMaterialExpressionEx` — textDefaults, 파라미터 Guid·이름 `_N`, 함수 입출력 id, ComponentMask·StaticComponentMaskParameter 초기값), 남는 것(TransformPosition enum·DynamicParameter·자동 에셋 넣기·E15), 캔버스 Warning에 mutator 사유 |

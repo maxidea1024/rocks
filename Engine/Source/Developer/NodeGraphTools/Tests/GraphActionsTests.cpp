@@ -4,6 +4,8 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
 #include <NodeGraph/GraphValidation.h>
+#include <NodeGraph/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraphTools/GraphActionSearch.h>
 #include <NodeGraphTools/GraphActions.h>
 
@@ -107,6 +109,41 @@ public:
         return reasonCode == 1 ? StringView("Flow pins only connect to flow pins") : StringView();
     }
 
+    // 새 노드 속성(NodeGraph 개정 40): pointProperties면 Point 종류에 InstancedPoint Record(x는
+    // 문서 노드 7·시험 노드 3, label "new")를 쓰고, wrongRecord면 다른 schema(InstancedScale)
+    // Record를 쓴다. 꺼져 있으면 기본 구현(속성 있음 → Unsupported)이다. 부른 수와 마지막 ids를
+    // 남긴다.
+    Result<void> WriteNewNodeProperties(const GraphReadView& view, const NodeTypeDescriptor& type,
+                                        GraphIdSource* ids, Allocator& scratch,
+                                        Array<uint8>& out) const noexcept override {
+        ++propertyCalls;
+        lastIdsNull = ids == nullptr;
+        if (!pointProperties || type.type != pointType) {
+            return GraphSchema::WriteNewNodeProperties(view, type, ids, scratch, out);
+        }
+
+        const TypeSchema& schema = wrongRecord ? GeneratedType<InstancedScale>::Schema()
+                                               : GeneratedType<InstancedPoint>::Schema();
+        NodePropertyWriter writer(scratch, schema);
+        if (!wrongRecord) {
+            if (auto x = writer.WriteInteger("x", ids != nullptr ? 7 : 3); !x) {
+                return x;
+            }
+
+            if (auto label = writer.WriteText("label", "new"); !label) {
+                return label;
+            }
+        }
+
+        auto bytes = writer.Finish();
+        if (!bytes) {
+            return Result<void>::Failure(bytes.Error());
+        }
+
+        out = Move(bytes.Value());
+        return Result<void>::Success();
+    }
+
     // replaceFlowOutputs: 이미 이은 흐름 출력은 출력 쪽을 바꾼다(K2 exec식 — 끈 출력 핀 끼우기
     // 시험). convertAll: 모든 연결을 변환 노드 판정으로 낸다(자동 잇기가 받지 않는다).
     ConnectVerdict CanConnect(const GraphReadView& view,
@@ -132,6 +169,11 @@ public:
     Name domain;
     Name constantType;
     Name addType;
+    Name pointType;
+    bool pointProperties = false;
+    bool wrongRecord = false;
+    mutable uint32 propertyCalls = 0;
+    mutable bool lastIdsNull = false;
     bool failCollect = false;
     bool addEmptyName = false;
     bool replaceFlowOutputs = false;
@@ -915,4 +957,101 @@ TEST(GraphActions_ConversionNotAutowired) {
                                      menu.env.allocator, commands));
     CHECK(commands.Size() == 1u);
     CHECK(logs.Count(LogLevel::Info, UnwiredInfoTemplate) == 1);
+}
+
+// 새 노드 속성(NodeGraph 개정 40 — GD-V45a·GD-V48): 속성 struct가 있는 종류는 schema hook Record로
+// AddNode를 만들고 mutator가 받는다. 기본 hook이면 Unsupported로 명령을 만들지 않고, 끈 핀 거르기는
+// 그 종류를 빼고 Warning 하나로 남긴다. 다른 schema의 Record는 InvalidArgument다. 시험 노드는
+// ids null로 hook을 부른다.
+TEST(GraphActions_NewNodeProperties) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    const TypeSchema& pointSchema = GeneratedType<InstancedPoint>::Schema();
+    const PinDescriptor pointPins[] = {OutputPin(menu.pinValue, TestFloatType, "Value")};
+    NodeTypeDescriptor point;
+    point.type = menu.Intern("Menu.Point");
+    point.propertiesStruct = pointSchema.id;
+    point.staticPins = pointPins;
+    point.menu.displayName = "Point";
+    point.menu.category = "Math|Constants";
+    menu.schema.pointType = point.type;
+    REQUIRE(menu.env.registry.RegisterNodeType(menu.schema.domain, point, ModuleLease()));
+    MenuDocument doc(menu);
+    SeededGraphIdSource ids(ActionSeed, ActionAsset);
+    GraphActionEntry entry = Entry("Point", "Math|Constants", "");
+    entry.nodeType = point.type;
+
+    // 기본 hook: 명령을 만들지 않는다(조용히 빈 속성을 넣지 않는다).
+    GraphCommandList refused(menu.env.allocator);
+    CHECK(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}), entry, ids, menu.env.allocator, refused)
+              .Error() == ErrorCode::Unsupported);
+    CHECK(refused.Size() == 0u);
+
+    // 끈 핀 거르기: hook이 실패한 종류는 빼고 Warning 하나다.
+    const GraphMenuPin fromInput[] = {Pin(AddNode, menu.pinB, PinDirection::Input)};
+    Array<GraphActionEntry> actions(menu.env.allocator);
+    {
+        ToolsLogs logs;
+        REQUIRE(logs.ready);
+        LogInstallScope installed(logs.logs);
+        REQUIRE(
+            CollectGraphActions(doc.Query({0.0f, 0.0f}, fromInput), menu.env.allocator, actions));
+        CHECK(EntryNamed(actions, "Point").displayName.IsEmpty());
+        CHECK(EntryNamed(actions, "Constant").displayName == "Constant");
+        CHECK(logs.Count(LogLevel::Warning, ProbeWarningTemplate) == 1);
+    }
+
+    // schema hook: 시험 노드는 ids null로 불리고 항목이 보인다.
+    menu.schema.pointProperties = true;
+    menu.schema.propertyCalls = 0;
+    REQUIRE(CollectGraphActions(doc.Query({0.0f, 0.0f}, fromInput), menu.env.allocator, actions));
+    CHECK(EntryNamed(actions, "Point").displayName == "Point");
+    CHECK(menu.schema.propertyCalls == 1u);
+    CHECK(menu.schema.lastIdsNull);
+
+    // 고른 항목: AddNode 속성이 hook Record(ids 있음 — x 7)이고 mutator가 받는다.
+    GraphCommandList commands(menu.env.allocator);
+    REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, fromInput), entry, ids,
+                                     menu.env.allocator, commands));
+    CHECK(!menu.schema.lastIdsNull);
+    REQUIRE(commands.Size() == 2u);
+    const GraphCommand& added = commands.View()[0];
+    REQUIRE(added.kind == GraphCommandKind::AddNode);
+    auto header = ReadRecordHeader(added.nodeData.properties.bytes.View());
+    REQUIRE(header);
+    CHECK(header.Value().schema == pointSchema.id);
+    auto reader = NodePropertyReader::Open(menu.env.allocator,
+                                           added.nodeData.properties.bytes.View(), pointSchema);
+    REQUIRE(reader);
+    auto x = reader.Value().ReadInteger("x", 0);
+    auto label = reader.Value().ReadText("label");
+    REQUIRE(x);
+    REQUIRE(label);
+    CHECK(x.Value() == 7);
+    CHECK(label.Value() == "new");
+    CHECK(IsConnect(commands.View()[1], added.nodeData.id, menu.pinValue, AddNode, menu.pinB));
+
+    SeededGraphIdSource mutatorIds(ActionSeed + 1, ActionAsset);
+    GraphMutator mutator(doc.document, doc.layout, menu.env.registry, mutatorIds);
+    REQUIRE(mutator.Initialize());
+    GraphCommandFailure failure;
+    CHECK(mutator.Execute(TestSource, mutator.Revision(), commands, &failure));
+    CHECK(failure.reason == GraphCommandReason::None);
+
+    // 다른 schema의 Record는 InvalidArgument다(명령 없음).
+    menu.schema.wrongRecord = true;
+    GraphCommandList wrong(menu.env.allocator);
+    CHECK(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}), entry, ids, menu.env.allocator, wrong)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(wrong.Size() == 0u);
+
+    // 속성 없는 종류는 hook을 부르지 않고 빈 속성이다.
+    menu.schema.propertyCalls = 0;
+    GraphActionEntry constant = Entry("Constant", "", "");
+    constant.nodeType = menu.constant;
+    GraphCommandList plain(menu.env.allocator);
+    REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}), constant, ids, menu.env.allocator,
+                                     plain));
+    CHECK(plain.View()[0].nodeData.properties.bytes.IsEmpty());
+    CHECK(menu.schema.propertyCalls == 0u);
 }

@@ -206,11 +206,13 @@ void GraphCanvas::ChooseAction(const nodegraph::GraphActionEntry& entry) noexcep
                            : Text(Loc("GraphView.AddNode", "Add Node"));
     const GraphEditResult result = model->Execute(list, title);
     if (!result.IsSuccess()) {
+        // 원인을 알 수 있게 거부 종류와 mutator 사유·실패 명령 번호를 남긴다(NodeGraph 개정 40).
         Log::Warning(LogGraphView,
-                     "A graph canvas could not run node menu entry '{Name}' (issue {Issue}, "
-                     "{Error}); the graph is unchanged",
-                     entry.displayName, static_cast<uint32>(result.issue),
-                     ErrorCodeName(result.error));
+                     "A graph canvas could not run node menu entry '{Name}' ({Issue}, reason "
+                     "{Reason} at command {Command}, {Error}); the graph is unchanged",
+                     entry.displayName, CommandIssueName(result.issue),
+                     StringView(nodegraph::GraphCommandReasonName(result.failure.reason)),
+                     result.failure.command, ErrorCodeName(result.error));
         return;
     }
 

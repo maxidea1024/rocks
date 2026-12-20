@@ -7,7 +7,9 @@
 #include <Core/Math/MathUtility.h>
 #include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphReadView.h>
+#include <NodeGraph/GraphSchema.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <Serialization/Record.h>
 
 // 노드 생성 메뉴 항목이다(Docs/Design/NodeGraph 11.4절 NG5e 세부 GD-V45·GD-V46·GD-V48).
 namespace rocks::nodegraph {
@@ -120,6 +122,37 @@ struct GraphActionProbeFailures {
     }
 };
 
+// 새 노드 속성을 out에 채운다(Docs/Design/NodeGraph 7장 개정 40 — schema WriteNewNodeProperties).
+// 속성 struct가 없는 종류는 빈 바이트다. ids가 null이면 시험 노드다. 오류: schema 없음 NotFound,
+// schema 오류, 쓴 Record의 schema가 서술과 다르면 InvalidArgument.
+Result<void> WriteGraphNewNodeProperties(const GraphReadView& view,
+                                         const NodeTypeDescriptor& descriptor, GraphIdSource* ids,
+                                         Allocator& scratch, PropertyRecord& out) noexcept {
+    out.bytes.Clear();
+    if (descriptor.propertiesStruct.high == 0 && descriptor.propertiesStruct.low == 0) {
+        return Result<void>::Success();
+    }
+
+    const GraphSchema* schema = view.Registry().FindSchema(view.Document().domain);
+    if (schema == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto written = schema->WriteNewNodeProperties(view, descriptor, ids, scratch, out.bytes);
+        !written) {
+        out.bytes.Clear();
+        return written;
+    }
+
+    auto header = ReadRecordHeader(out.bytes.View());
+    if (!header || header.Value().schema != descriptor.propertiesStruct) {
+        out.bytes.Clear();
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
 // 시험 노드(문서에 없음)의 핀 가운데 끈 핀과 자동 잇기로 이을 수 있는 것이 있는지다. 할당 밖 판정
 // 실패는 failures에 적고 "잇지 못함"으로 본다.
 Result<bool> ProbeNodeConnects(const GraphReadView& view, const Graph& graph,
@@ -129,6 +162,18 @@ Result<bool> ProbeNodeConnects(const GraphReadView& view, const Graph& graph,
     probe.id = GraphActionProbeNodeId;
     probe.type = type.descriptor.type;
     probe.typeSchemaVersion = type.descriptor.schemaVersion;
+    // 동적 핀이 속성을 읽는 종류도 새 노드와 같은 핀을 내게 속성을 채운다(GD-V45a).
+    if (auto filled =
+            WriteGraphNewNodeProperties(view, type.descriptor, nullptr, scratch, probe.properties);
+        !filled) {
+        if (GraphActionIsResourceError(filled.Error())) {
+            return Result<bool>::Failure(filled.Error());
+        }
+
+        failures.Note(type.descriptor.menu.displayName, filled.Error());
+        return Result<bool>::Success(false);
+    }
+
     PinList pins(scratch);
     if (auto collected = view.CollectPins(graph, probe, pins); !collected) {
         if (GraphActionIsResourceError(collected.Error())) {
@@ -471,6 +516,12 @@ Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphAc
     node.id = id.Value();
     node.type = type->descriptor.type;
     node.typeSchemaVersion = type->descriptor.schemaVersion;
+    if (auto filled =
+            WriteGraphNewNodeProperties(view, type->descriptor, &ids, scratch, node.properties);
+        !filled) {
+        return filled;
+    }
+
     NodeLayout layout(scratch);
     layout.node = node.id;
     layout.position = NewNodePosition(query);
