@@ -480,12 +480,17 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 엔진 열거에는 엔진 메시 타입 셋 × StaticMesh, HZB CS의 퍼뮤테이션(D3D12 둘, GLES는 R32f
     // 하나), light grid CS 넷, 인스턴스 culling CS 넷, height fog PS 하나가 나온다(머티리얼 타입은
     // 묶음마다 — SSD88). FSR CS 열(50.6절 UP2b — accumulate는 선명화 퍼뮤테이션 둘)은 GLES에서
-    // 빠진다.
+    // 빠진다. 이종 볼륨 엔진 타입(47.5절 — 합성 PS 둘·업샘플·필터·majorant 셋·디버그 CS는 모든
+    // 형식, preshaded 둘·AVSM 셋·격자 만들기 넷·격자 그림자 맵은 typed UAV load라 GLES에서
+    // 빠진다)과 SVT CS(48.8절 — tile 올리기는 형식 퍼뮤테이션 열하나, GLES는 3.2 core image 형식
+    // 넷, page table·표본 대조 CS 하나씩)는 형식마다 수가 다르다.
     const struct {
         const char* format;
         usize hzbPermutations;
         usize fsrCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11}, {"GLES31_PC", 1, 0}};
+        usize heterogeneousVolumeCombinations;
+        usize sparseVolumeTextureCombinations;
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 13}, {"GLES31_PC", 1, 0, 8, 6}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -530,8 +535,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 위치 전용 depth 하나 + 그림자 엔진 메시 타입 둘 + Wireframe 엔진 타입 둘(42.5c절 RN6c) ×
         // 그리는 정점 입력 다섯(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
         // RS12c, SkinnedMeshCloth — 38.5e절 RS12e, Terrain — 45.2.8절 TNR1b2)과 velocity 엔진 타입
-        // 둘 × 메시 정점 입력 넷(지형은 velocity pass에 없다 — 45.2.6절)이다.
-        constexpr usize DrawnEngineMeshTypeCount = 5;
+        // 둘 × 메시 정점 입력 넷(지형은 velocity pass에 없다 — 45.2.6절)이다. hit proxy VS·PS와
+        // 선택 깊이 PS(49장 SP-RN2)도 그리는 정점 입력마다다.
+        constexpr usize DrawnEngineMeshTypeCount = 8;
         constexpr usize DrawnVertexInputCount = 5;
         constexpr usize VelocityTypeCount = 2;
         constexpr usize MeshVertexInputCount = 4;
@@ -552,8 +558,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 볼륨 구름 1/2 깊이·합성 PS 둘(44.5b절 VC2 — 추적 PS는 머티리얼 타입), 재구성 PS(44.5c절
         // VC3)와 그림자 맵 CS 둘(44.5d절 VC4 — 그림자 추적 PS는 머티리얼 타입), sky AO 원뿔 필터
         // CS(44.5e절 VC5b), 구름 위 고품질 공중 원근·안개 PS 둘(44.5f절 VC6h1), 재구성 PS 안개
-        // 판(44.5f절 VC6h3)이다.
-        constexpr usize VolumetricCloudTypeCount = 9;
+        // 판(44.5f절 VC6h3)이다. min·max 깊이 PS 둘·MinMax 합성·재구성 셋, Nearest·Holdout 합성
+        // 둘과 전체 해상도 재구성 둘(44.5g절 VC7·VC8)을 더한다.
+        constexpr usize VolumetricCloudTypeCount = 18;
+        // 하늘 capture 구름 합성 PS 하나(44.5f절 VC6d1 — 모든 경로)다.
+        constexpr usize SkyCloudComposeTypeCount = 1;
+        // 편집 picking 모음 CS 단계 일곱과 선택 외곽선 PS 하나(49장 SP-RN2)다.
+        constexpr usize EditorPickTypeCount = 8;
         const usize expectedCount =
             DrawnEngineMeshTypeCount * DrawnVertexInputCount +
             VelocityTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
@@ -564,7 +575,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             SceneColorCopyTypeCount + TranslucencyComposeTypeCount + TranslucentHoldoutTypeCount +
             MsaaPassCombinationCount + RectLightAtlasTypeCount + LightProfileAtlasTypeCount +
             VoxelizeTypeCount + LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
-            VolumetricCloudTypeCount + expected.fsrCombinations;
+            VolumetricCloudTypeCount + expected.fsrCombinations + SkyCloudComposeTypeCount +
+            EditorPickTypeCount + expected.heterogeneousVolumeCombinations +
+            expected.sparseVolumeTextureCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }

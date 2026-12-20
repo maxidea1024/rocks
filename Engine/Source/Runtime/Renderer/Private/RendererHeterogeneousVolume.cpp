@@ -2286,7 +2286,7 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         desc.arraySize = layers;
         desc.format =
             precision32 ? HeterogeneousVolumeShadowMapFormat32 : HeterogeneousVolumeShadowMapFormat;
-        desc.usage = graphics::TextureUsage::Storage | graphics::TextureUsage::Sampled;
+        desc.usage = graphics::TextureUsage::Storage;
         auto maps = graph.CreateTexture(desc, "HeterogeneousVolumeShadowMaps");
         if (!maps) {
             return ResultType::Failure(maps.Error());

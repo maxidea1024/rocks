@@ -76,7 +76,7 @@ Result<GraphTexture> CreateSkyCloudFarDepth(RenderGraph& graph, uint32 size) noe
     desc.width = size;
     desc.height = size;
     desc.format = graphics::PixelFormat::R32Float;
-    desc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Sampled;
+    desc.usage = graphics::TextureUsage::RenderTarget;
     auto depth = graph.CreateTexture(desc, "SkyCloudCaptureFarDepth");
     if (!depth) {
         return depth;

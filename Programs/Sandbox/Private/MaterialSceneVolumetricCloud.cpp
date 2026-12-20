@@ -1425,8 +1425,8 @@ void CheckVolumetricCloudScene(
         return;
     }
 
-    // min/max 갈래(44.5g절 VC8c)는 CS 추적 backend(OpenGL 아님)의 Mode 0이고, closest 색·깊이 넷이
-    // history에 있다.
+    // min/max 갈래(44.5g절 VC8c)는 CS 추적 backend(typed UAV load 형식 — D3D12)의 Mode 0이고,
+    // closest 색·깊이 넷이 history에 있다.
     const rocks::usize minMaxBytes = temporal.minMax ? halfTexels * 8 : 0;
     check(temporal.minMax == temporal.minMaxExpected &&
               temporal.reconstructSecondary.Size() == minMaxBytes &&

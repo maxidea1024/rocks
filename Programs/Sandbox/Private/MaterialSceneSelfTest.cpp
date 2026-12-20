@@ -7605,10 +7605,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         }
 
         out.minMax = history.minMax;
-        out.minMaxExpected =
-            reconstructed && target.mode == 0 && device.Info().backend != graphics::Backend::OpenGL;
-        out.traceComputeExpected =
-            device.Info().backend != graphics::Backend::OpenGL && !out.cloudSettings.disableCompute;
+        // 구름 추적 CS는 typed UAV load 형식(D3D12_SM6)만 쿠킹한다(44.5g절 VC8 3 — D3D11_SM5·
+        // VULKAN_SM5·GLES는 PS 추적이다).
+        const bool computeFormat = device.Info().backend == graphics::Backend::D3D12;
+        out.minMaxExpected = reconstructed && target.mode == 0 && computeFormat;
+        out.traceComputeExpected = computeFormat && !out.cloudSettings.disableCompute;
         const usize depthBytes = out.minMax ? 8 : 4;
         if (cloudExported) {
             out.present =
