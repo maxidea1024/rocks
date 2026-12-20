@@ -36,6 +36,9 @@ struct RenderPrimitiveId {
     }
 };
 
+// 편집 요소 picking 고리 칸 수다(49.8절 SP-RN2c — 결과는 보통 2–3 프레임 뒤에 온다).
+inline constexpr uint32 VisualizerPickFrameCount = 8;
+
 // 편집 선택 표시다(Docs/Design/Renderer 49.5절 SP-RN2b — UE 선택 외곽선의 선택·하위 선택).
 // Subdued는 UE IsParentSelected처럼 하위 선택색(ViewDesc::editorSubduedSelectionColor)이다.
 enum class EditorSelectionMark : uint8 {
@@ -120,6 +123,25 @@ public:
     //       if (auto component = scene->FindComponent(instance)) { ... }
     //   }
     Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const noexcept;
+    // 편집 요소 picking(Docs/Design/Renderer 49.8절 SP-RN2c — UE PDI SetHitProxy(HActor)): 시각화
+    // 컴포넌트(화살표·frustum·shape·billboard)의 단순 요소는 hitProxy = 시각화 칸 + 1이다
+    // (BuildSimpleElements — 칸 + 1이 EditorPickMaxElementProxies를 넘는 칸은 0, Warning 한 번).
+    // 호스트가 picking 요청을 실은 packet의 프레임 번호(FrameTicket::FrameNumber)로 이 함수를
+    // 부르면 칸 → 컴포넌트 표를 고리(VisualizerPickFrameCount칸 — 차면 가장 오래된 것을 버린다)에
+    // 남긴다. BuildFrame과 같은 프레임(다음 BuildFrame 전)에 부른다. 오류: 프레임 0
+    // InvalidArgument, 표 할당 실패(그 프레임 결과의 요소는 찾지 못한다 — 호출자가 Warning).
+    //
+    // 사용 예(Strata 클릭 — BuildFrame 뒤 packet.editorPicks를 실은 프레임):
+    //   scene->NoteEditorPickFrame(frame.FrameNumber());
+    //   ... 결과(DecodeEditorPickResult)를 받으면
+    //   for (const uint32 element : result.elements) {
+    //       if (auto component = scene->FindVisualizerComponent(result.frame, element)) { ... }
+    //   }
+    Result<void> NoteEditorPickFrame(uint64 frame) noexcept;
+    // frame 결과의 요소 id(1부터 — EditorPickResult::elements) 컴포넌트다. 고리에 그 프레임이
+    // 없거나(늦은 결과·NoteEditorPickFrame 없음) 칸이 비었으면(요소 0 포함) 비어 있다. 그 뒤 지워진
+    // 컴포넌트는 호출자의 World 조회가 handle generation으로 거른다.
+    Optional<ObjectHandle> FindVisualizerComponent(uint64 frame, uint32 element) const noexcept;
 
     // --- sparse volume texture 스트리밍 요청(Renderer 48.9절 2·10 — UE Request_GameThread) ---
     // 이번 프레임 packet에 svt 요청 하나를 더한다(소비자 — HV8·SVT6 컨트롤러가 프레임마다 부른다).
@@ -503,6 +525,19 @@ private:
     Array<render::RenderSimpleLine> visualizerLines_;
     Array<render::RenderSimpleTriangle> visualizerTriangles_;
     Array<render::RenderSimpleSprite> visualizerSprites_;
+    // 편집 요소 picking 고리(49.8절 SP-RN2c)다: 프레임 번호와 칸 → 컴포넌트(칸 + 1이 요소 id, 빈
+    // 칸은 null)다. 다음에 덮어쓸 칸과 칸 상한 Warning을 알렸는가다.
+    struct VisualizerPickFrame {
+        explicit VisualizerPickFrame(Allocator& allocator) noexcept : components(allocator) {
+        }
+
+        uint64 frame = 0;
+        Array<ObjectHandle> components;
+    };
+
+    Array<VisualizerPickFrame> visualizerPickFrames_;
+    uint32 visualizerPickNext_ = 0;
+    bool visualizerIdLimitReported_ = false;
     // Billboard sprite 텍스처 사용을 원하는 asset에 맞춘다(연결 UseTexture·UnuseTexture — 실패는
     // Warning 한 번).
     void UpdateVisualizerTexture(Visualizer& visualizer, AssetId wanted) noexcept;

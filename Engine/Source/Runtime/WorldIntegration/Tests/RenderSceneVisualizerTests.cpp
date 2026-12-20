@@ -243,6 +243,80 @@ TEST(WorldIntegration_RenderSceneSendsShapes) {
     CHECK(ShapeLines<CapsuleComponent>(rig, capsule.Value()) == 2 * 16 + 4 * 8 + 4);
 }
 
+// 편집 요소 picking(Renderer 49.8절 SP-RN2c): 시각화 요소의 hitProxy는 칸 + 1이고,
+// NoteEditorPickFrame이 칸 → 컴포넌트 표를 고리에 남긴다. 없는 프레임·빈 칸·요소 0은 없음이고,
+// 고리가 차면 가장 오래된 프레임을 버린다.
+bool FoundVisualizer(RenderSceneSubsystem& scene, uint64 frame, uint32 element,
+                     ObjectHandle expected) noexcept {
+    const Optional<ObjectHandle> found = scene.FindVisualizerComponent(frame, element);
+    return found.HasValue() && found.Value() == expected;
+}
+
+TEST(WorldIntegration_RenderSceneVisualizerPickIds) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    World& world = *rig.world;
+    auto actor = world.SpawnActor<SceneActor>();
+    REQUIRE(actor);
+    auto arrow = world.AddComponent<ArrowComponent>(actor.Value());
+    auto frustum = world.AddComponent<DrawFrustumComponent>(actor.Value());
+    auto box = world.AddComponent<BoxComponent>(actor.Value());
+    REQUIRE(arrow && frustum && box);
+    REQUIRE(world.With<ArrowComponent>(
+        arrow.Value(), [](ArrowComponent& value) noexcept { value.SetHiddenInGame(false); }));
+    REQUIRE(
+        world.With<DrawFrustumComponent>(frustum.Value(), [](DrawFrustumComponent& value) noexcept {
+            value.SetHiddenInGame(false);
+        }));
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    const render::RenderSimpleElementSet& set = frame.packets[0].simpleElements[0];
+    REQUIRE(set.triangles.Size() == ArrowTriangles && set.lines.Size() == FrustumLines);
+    for (const render::RenderSimpleTriangle& triangle : set.triangles) {
+        CHECK(triangle.hitProxy == 1);
+    }
+
+    for (const render::RenderSimpleLine& line : set.lines) {
+        CHECK(line.hitProxy == 2);
+    }
+
+    RenderSceneSubsystem& scene = *rig.scene;
+    CHECK(scene.NoteEditorPickFrame(0).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(scene.NoteEditorPickFrame(10));
+    rig.connection->Commit(true);
+    CHECK(FoundVisualizer(scene, 10, 1, arrow.Value()));
+    CHECK(FoundVisualizer(scene, 10, 2, frustum.Value()));
+    // 숨은 칸도 표에는 있다(그 칸 요소가 없어 결과에 오지 않는다).
+    CHECK(FoundVisualizer(scene, 10, 3, box.Value()));
+    CHECK(!scene.FindVisualizerComponent(10, 0).HasValue());
+    CHECK(!scene.FindVisualizerComponent(10, 4).HasValue());
+    CHECK(!scene.FindVisualizerComponent(11, 1).HasValue());
+    CHECK(!scene.FindVisualizerComponent(0, 1).HasValue());
+
+    // 지운 칸은 다음 표에서 비고, 앞 프레임 표는 그대로다.
+    REQUIRE(world.DestroyComponent(arrow.Value()));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    CHECK(frame.packets[0].simpleElements[0].triangles.IsEmpty());
+    CHECK(frame.packets[0].simpleElements[0].lines[0].hitProxy == 2);
+    REQUIRE(scene.NoteEditorPickFrame(11));
+    rig.connection->Commit(true);
+    CHECK(!scene.FindVisualizerComponent(11, 1).HasValue());
+    CHECK(FoundVisualizer(scene, 11, 2, frustum.Value()));
+    CHECK(FoundVisualizer(scene, 10, 1, arrow.Value()));
+
+    // 고리(VisualizerPickFrameCount칸): 12–18을 더하면 10이 빠지고 11은 남는다.
+    for (uint64 next = 12; next < 12 + VisualizerPickFrameCount - 1; ++next) {
+        REQUIRE(scene.NoteEditorPickFrame(next));
+    }
+
+    CHECK(!scene.FindVisualizerComponent(10, 2).HasValue());
+    CHECK(FoundVisualizer(scene, 11, 2, frustum.Value()));
+    CHECK(FoundVisualizer(scene, 12 + VisualizerPickFrameCount - 2, 2, frustum.Value()));
+}
+
 // 편집 World는 hiddenInGame이어도 보이고 편집 수집(PC9a)이다.
 TEST(WorldIntegration_RenderSceneEditorVisualizers) {
     SceneRig rig;
