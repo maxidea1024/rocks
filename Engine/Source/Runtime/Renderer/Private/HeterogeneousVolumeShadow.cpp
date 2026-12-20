@@ -47,7 +47,7 @@ HeterogeneousVolumeBounds BoundsOfPoints(const Vec3d* points, usize count) noexc
 }
 
 Vec3d TransformPoint(const Mat4d& matrix, const Vec3d& point) noexcept {
-    return matrix.TransformPosition(point);
+    return matrix.TransformPoint(point);
 }
 
 // UE GetFrustumVertices(ClipToWorld) — clip (±1, ±1, ±1)을 동차 나눗셈으로 보낸다.

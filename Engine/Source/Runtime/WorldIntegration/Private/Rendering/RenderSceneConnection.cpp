@@ -24,7 +24,7 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
                                              render::RenderLane& lane) noexcept
     : allocator_(allocator), resources_(resources), lane_(lane), worlds_(allocator),
       meshes_(allocator), materials_(allocator), textures_(allocator), profiles_(allocator),
-      materialProfiles_(allocator), sparseVolumeTextures_(allocator), meshSlots_(allocator),
+      sparseVolumeTextures_(allocator), materialProfiles_(allocator), meshSlots_(allocator),
       materialSlots_(allocator), profileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
       releases_(allocator), removedScenes_(allocator) {
 }
