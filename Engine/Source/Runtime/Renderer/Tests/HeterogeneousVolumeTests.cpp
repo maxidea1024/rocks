@@ -387,6 +387,9 @@ TEST(Renderer_HeterogeneousVolumeViewGathersAndSorts) {
     render::RenderLightDesc rect = PointAt(Vec3d(1000.0, 0.0, 200.0), 500.0);
     rect.kind = render::RenderLightKind::Rect;
     rect.lightingChannels = 2;
+    // rect 반 크기는 0.5 이상이어야 광원 테이블이 받는다(UE FRectLightSceneProxy 범위).
+    rect.sourceRadius = 50.0f;
+    rect.sourceLength = 50.0f;
     const render::RenderLightAdd lightAdds[] = {
         {LightId(0), directional},
         {LightId(1), PointAt(Vec3d(1000.0, 0.0, 200.0), 500.0)},

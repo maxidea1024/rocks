@@ -841,6 +841,7 @@ TEST(RenderLane_ReadbackNoticeCarriesTag) {
     REQUIRE(result.Value().Size() == 16);
     CHECK(result.Value().View()[0] == 0x3c);
     REQUIRE(lane.Retire(textures[0]));
+    CHECK(lane.Shutdown());
 }
 
 // CPU 결과 게시(개정 92): 복사 없이 바로 ReadbackReady(value = tag)가 오고 TakeReadback이 그 byte를

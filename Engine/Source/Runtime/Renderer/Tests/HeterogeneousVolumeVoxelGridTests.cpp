@@ -490,7 +490,8 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridShadow) {
     CHECK(GridNear(atCenter.x, 0.5, 1.0e-6) && GridNear(atCenter.y, 0.5, 1.0e-6) &&
           GridNear(atCenter.z, 0.5, 1.0e-6));
 
-    // point: near 1(설정 5가 아니다) — 면 방향 거리 1 점이 깊이 1, 면 0만 평면이다.
+    // point: near 1(설정 5가 아니다) — 면 방향 거리 1 점은 near 평면이라 표준 깊이 0이 UE
+    // ScreenMatrix(깊이 × −0.5 + 0.5) 뒤 0.5다(near 5면 2.5). 면 0만 평면이다.
     render::RenderLightDesc point;
     point.kind = render::RenderLightKind::Point;
     point.position = Vec3d(300.0, -200.0, 100.0);
@@ -501,7 +502,7 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridShadow) {
     REQUIRE(pointSetup.Value().faceCount == 6);
     const Vec3d lightTranslated = point.position - camera;
     CHECK(GridNear(Project(pointSetup.Value().faces[0], lightTranslated + Vec3d(-1.0, 0.0, 0.0)).z,
-                   1.0, 1.0e-6));
+                   0.5, 1.0e-6));
     const Vector4<double>& face0 = pointSetup.Value().faces[0].plane;
     CHECK(face0.x != 0.0 || face0.y != 0.0 || face0.z != 0.0);
     for (uint32 face = 1; face < 6; ++face) {

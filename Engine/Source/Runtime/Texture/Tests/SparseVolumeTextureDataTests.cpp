@@ -173,7 +173,9 @@ TEST(SparseVolumeTexture_RegistrationAndDefaults) {
         auto base = types.Acquire(TypeIdOf<SparseVolumeTexture>());
         auto staticSvt = types.Acquire(TypeIdOf<StaticSparseVolumeTexture>());
         auto animated = types.Acquire(TypeIdOf<AnimatedSparseVolumeTexture>());
-        auto frame = types.Acquire(TypeIdOf<SparseVolumeTextureFrameData>());
+        // 프레임 데이터는 struct라 값 타입으로 연다(Acquire는 클래스만).
+        auto frame =
+            types.AcquireValueType(TypeIdOf<SparseVolumeTextureFrameData>(), TypeKind::Struct);
         REQUIRE(base);
         REQUIRE(staticSvt);
         REQUIRE(animated);

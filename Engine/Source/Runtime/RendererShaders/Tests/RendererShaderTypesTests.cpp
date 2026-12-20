@@ -51,6 +51,30 @@ using material::MaterialShaderTraits;
 
 namespace {
 
+// 열거 조합 수가 기대와 다를 때 타입별 조합 수를 찍는다(어느 타입이 늘거나 줄었는지 보인다).
+void PrintRendererShaderCombinationCounts(
+    const char* label, const Array<shader::ShaderLibraryCombination>& combinations) noexcept {
+    for (usize index = 0; index < combinations.Size(); ++index) {
+        const shader::ShaderTypeDesc* type = combinations[index].type;
+        bool first = true;
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            first = first && combinations[earlier].type != type;
+        }
+
+        if (!first) {
+            continue;
+        }
+
+        usize count = 0;
+        for (const shader::ShaderLibraryCombination& combination : combinations) {
+            count += combination.type == type ? 1 : 0;
+        }
+
+        fprintf(stderr, "%s %.*s %zu\n", label, static_cast<int>(type->name.ByteCount()),
+                type->name.Data(), count);
+    }
+}
+
 // 실제 형식 정의(Engine/Config/ShaderFormats)의 사실이다.
 shader::ShaderFormatFacts FormatFacts(StringView id) noexcept {
     shader::ShaderFormatDefinition definition;
@@ -348,7 +372,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                type->name == StringView("TranslucencyComposePassthroughMsaaPixel") ||
                type->name == StringView("TranslucentHoldoutInitMsaaPixel") ||
                type->name == StringView("TranslucentHoldoutComposeMsaaPixel") ||
-               type->name == StringView("VolumetricCloudComposeMsaaPixel");
+               type->name == StringView("VolumetricCloudComposeMsaaPixel") ||
+               type->name == StringView("VolumetricCloudComposeMinMaxMsaaPixel") ||
+               type->name == StringView("VolumetricCloudComposeNearestMsaaPixel") ||
+               type->name == StringView("VolumetricCloudComposeHoldoutMsaaPixel");
     };
     // 장면 색 복사 PS(28.7절 RS5f): 파라미터 하나(자원), 1표본은 퍼뮤테이션 없음, MSAA 판은
     // MSAA_SAMPLE_COUNT 하나이고 픽셀 빈도라 요구 기능이 없다.
@@ -490,10 +517,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 반투명 holdout 초기화·합성 PS 둘(46.7절 HO4)이다.
         constexpr usize TranslucentHoldoutTypeCount = 2;
         // 하늘·안개·굴절 적용 표본별 PS 셋, 장면 색 복사 MSAA 판 하나, 분리 반투명 합성 MSAA 판
-        // 둘(alpha 통과 — HO5), 볼륨 구름 합성 MSAA 판 하나와 반투명 holdout MSAA 판 둘(HO4) × 표본
-        // 수 퍼뮤테이션 둘(31.9절 RS8b1·28.7절 RS5f·28.4.2절 RS5c3·44.5f절 VC6g·46장 — 기본 경로
-        // Forward+)이다.
-        constexpr usize MsaaPassCombinationCount = 9 * 2;
+        // 둘(alpha 통과 — HO5), 볼륨 구름 합성 MSAA 판 넷(기본·MinMax·Nearest·Holdout)과 반투명
+        // holdout MSAA 판 둘(HO4) × 표본 수 퍼뮤테이션 둘(31.9절 RS8b1·28.7절 RS5f·28.4.2절
+        // RS5c3·44.5f절 VC6g·46장 — 기본 경로 Forward+)이다.
+        constexpr usize MsaaPassCombinationCount = 12 * 2;
         // rect light 텍스처 atlas 채움·축소 PS 둘(32.14절 RS9e2c)이다.
         constexpr usize RectLightAtlasTypeCount = 2;
         constexpr usize LightProfileAtlasTypeCount = 1;
@@ -527,66 +554,29 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // CS(44.5e절 VC5b), 구름 위 고품질 공중 원근·안개 PS 둘(44.5f절 VC6h1), 재구성 PS 안개
         // 판(44.5f절 VC6h3)이다.
         constexpr usize VolumetricCloudTypeCount = 9;
-        REQUIRE(combinations.Size() ==
-                DrawnEngineMeshTypeCount * DrawnVertexInputCount +
-                    VelocityTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
-                    VolumetricFogTypeCount + SimpleElementTypeCount + ShadowCacheCopyTypeCount +
-                    expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
-                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
-                    SceneColorCopyTypeCount + TranslucencyComposeTypeCount +
-                    TranslucentHoldoutTypeCount + MsaaPassCombinationCount +
-                    RectLightAtlasTypeCount + LightProfileAtlasTypeCount + VoxelizeTypeCount +
-                    LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
-                    VolumetricCloudTypeCount + expected.fsrCombinations);
+        const usize expectedCount =
+            DrawnEngineMeshTypeCount * DrawnVertexInputCount +
+            VelocityTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
+            VolumetricFogTypeCount + SimpleElementTypeCount + ShadowCacheCopyTypeCount +
+            expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
+            HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+            PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
+            SceneColorCopyTypeCount + TranslucencyComposeTypeCount + TranslucentHoldoutTypeCount +
+            MsaaPassCombinationCount + RectLightAtlasTypeCount + LightProfileAtlasTypeCount +
+            VoxelizeTypeCount + LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
+            VolumetricCloudTypeCount + expected.fsrCombinations;
+        if (combinations.Size() != expectedCount) {
+            PrintRendererShaderCombinationCounts(expected.format, combinations);
+        }
+
+        REQUIRE(combinations.Size() == expectedCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
             if (combination.type == hzb) {
                 ++hzbCombinations;
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
-            } else if (combination.type->stage == shader::ShaderStageCompute ||
-                       combination.type == FindType("HeightFogPixel") ||
-                       combination.type == FindType("DistortionApplyPixel") ||
-                       combination.type == FindType("DistortionApplyCompositePixel") ||
-                       combination.type == FindType("DeferredDecalVertex") ||
-                       combination.type == FindType("SkyAtmospherePixel") ||
-                       combination.type == FindType("HeightFogMsaaPixel") ||
-                       combination.type == FindType("SkyAtmosphereMsaaPixel") ||
-                       combination.type == FindType("DistortionApplyMsaaPixel") ||
-                       combination.type == FindType("SceneColorCopyPixel") ||
-                       combination.type == FindType("SceneColorCopyMsaaPixel") ||
-                       combination.type == FindType("TranslucencyComposePixel") ||
-                       combination.type == FindType("TranslucencyComposeMsaaPixel") ||
-                       combination.type == FindType("TranslucencyComposePassthroughPixel") ||
-                       combination.type == FindType("TranslucencyComposePassthroughMsaaPixel") ||
-                       combination.type == FindType("TranslucentHoldoutInitPixel") ||
-                       combination.type == FindType("TranslucentHoldoutInitMsaaPixel") ||
-                       combination.type == FindType("TranslucentHoldoutComposePixel") ||
-                       combination.type == FindType("TranslucentHoldoutComposeMsaaPixel") ||
-                       combination.type == FindType("PostTonemapPixel") ||
-                       combination.type == FindType("PostFxaaPixel") ||
-                       combination.type == FindType("PostUpscalePixel") ||
-                       combination.type == FindType("RectLightAtlasFillPixel") ||
-                       combination.type == FindType("RectLightAtlasFilterPixel") ||
-                       combination.type == FindType("LightProfileAtlasFillPixel") ||
-                       combination.type == FindType("SimpleElementVertex") ||
-                       combination.type == FindType("SimpleElementPixel") ||
-                       combination.type == FindType("SimpleElementCompositePixel") ||
-                       combination.type == FindType("ShadowCacheCopyPixel") ||
-                       combination.type == FindType("LightShaftDownsampleOcclusionPixel") ||
-                       combination.type == FindType("LightShaftDownsampleBloomPixel") ||
-                       combination.type == FindType("LightShaftBlurPixel") ||
-                       combination.type == FindType("LightShaftFinishOcclusionPixel") ||
-                       combination.type == FindType("LightShaftApplyPixel") ||
-                       combination.type == FindType("VolumetricFogVoxelizeVertex") ||
-                       combination.type == FindType("VolumetricCloudDepthDownsamplePixel") ||
-                       combination.type == FindType("VolumetricCloudComposePixel") ||
-                       combination.type == FindType("VolumetricCloudComposeMsaaPixel") ||
-                       combination.type == FindType("VolumetricCloudReconstructPixel") ||
-                       combination.type == FindType("VolumetricCloudReconstructFogPixel") ||
-                       combination.type == FindType("VolumetricCloudAerialPerspectivePixel") ||
-                       combination.type == FindType("VolumetricCloudFogPixel")) {
+            } else if ((combination.type->flags & shader::ShaderTypeVertexInputAxis) == 0) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash ||
@@ -615,6 +605,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
         constexpr usize DeferredOnlyTypeCount = 35;
+        if (withDeferred.Size() != combinations.Size() + DeferredOnlyTypeCount) {
+            PrintRendererShaderCombinationCounts("both paths", withDeferred);
+        }
+
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 
@@ -709,12 +703,13 @@ TEST(RendererShaders_SampleRatePassTypes) {
     REQUIRE(shader::EnumerateShaderLibraryCombinations(
         registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
         false, without));
-    // 하늘·안개·굴절 적용·분리 반투명 합성 둘·볼륨 구름 합성·반투명 holdout 둘이다(장면 색 복사
-    // MSAA 판은 요구 기능이 없어 남는다).
-    constexpr usize MsaaPassCombinationCount = 8 * 2;
+    // 하늘·안개·굴절 적용·분리 반투명 합성 둘·볼륨 구름 합성 넷(기본·MinMax·Nearest·Holdout)·반투명
+    // holdout 둘이다(장면 색 복사 MSAA 판은 요구 기능이 없어 남는다). 다른 기능(compute·typed UAV
+    // load)을 요구하는 타입은 그대로 남는다.
+    constexpr usize MsaaPassCombinationCount = 11 * 2;
     CHECK(with.Size() == without.Size() + MsaaPassCombinationCount);
     for (const shader::ShaderLibraryCombination& combination : without) {
-        CHECK(combination.type->requiredFeatures == 0);
+        CHECK((combination.type->requiredFeatures & shader::ShaderFeatureSampleRateShading) == 0);
     }
 
     // Deferred 경로만 쿠킹하면 기능이 있어도 표본별 PS가 빠진다.
@@ -725,7 +720,7 @@ TEST(RendererShaders_SampleRatePassTypes) {
         registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
         false, deferred));
     for (const shader::ShaderLibraryCombination& combination : deferred) {
-        CHECK(combination.type->requiredFeatures == 0);
+        CHECK((combination.type->requiredFeatures & shader::ShaderFeatureSampleRateShading) == 0);
     }
 }
 
@@ -985,7 +980,8 @@ TEST(RendererShaders_MaterialFilterTable) {
 // 쿠킹 렌더 경로 집합(형식 사실 renderPaths — 25.2절)이 base pass 타입을 고른다: ForwardPlus면
 // ForwardOpaque 둘, Deferred면 GBuffer 둘, 둘 다면 넷이고 depth pass는 경로와 무관하게 traits가
 // 정한다. 경로와 무관한 voxel 재질 둘(36.4b절 VC4a — 불투명·마스크)이 더해진다. 엔진 기본
-// 머티리얼은 집합 안 경로의 타입 전부(투명 둘·Wireframe 머티리얼 둘 포함 — 28.3절, 42.5c절)다.
+// 머티리얼은 집합 안 경로의 타입 전부(투명 둘·Wireframe 머티리얼 둘·hit proxy 머티리얼 셋 포함 —
+// 28.3절, 42.5c절, 49장 SP-RN2)다.
 // ShaderTypeAvailableInFormat이 같은 판정이다.
 TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     MaterialShaderTraits unlit(manager_test::TestAllocator());
@@ -1005,16 +1001,16 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         {shader::ShaderRenderPathForwardPlus,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         14},
+         17},
         {shader::ShaderRenderPathDeferred,
          {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         14},
+         17},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "VoxelMaterialVertex", "VoxelMaterialPixel"},
          6,
-         16}};
+         19}};
     // 메시 정점 입력 둘(StaticMesh·SkinnedMesh — 38.5a절 RS12a)마다 같은 조합이다.
     const usize meshInputs = render::RendererVertexInputTypes().Size();
     constexpr uint64 Bundle = 7;
@@ -1427,10 +1423,17 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
         REQUIRE(formatBegins.TryPushBack(jobs.Size()));
         const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
         for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
+            // 쿠킹과 같이 형식에 없는 기능을 요구하는 타입은 job을 만들지 않는다(typed UAV load —
+            // 구름 추적·이종 볼륨 CS는 D3D12만).
+            if ((type->requiredFeatures & ~facts.features) != 0) {
+                continue;
+            }
+
             const bool materialType = (type->flags & shader::ShaderTypeMaterialShader) != 0;
             const usize materialCount = materialType ? sources.Size() : 1;
-            // 퍼뮤테이션이 있는 엔진 타입은 형식의 거르기(shouldCompile)를 지난 퍼뮤테이션마다
-            // job이다(쿠킹과 같다 — GLES의 HZB는 R32f만).
+            // 퍼뮤테이션이 있는 타입은 형식의 거르기(shouldCompile)를 지난 퍼뮤테이션마다 job이다
+            // (쿠킹과 같다 — GLES의 HZB는 R32f만). 머티리얼 타입이면 머티리얼마다다(구름 추적 CS의
+            // local 광원 퍼뮤테이션).
             const auto permutationCount =
                 shader::ValidateShaderPermutationDomain(type->permutation);
             REQUIRE(permutationCount);
@@ -1452,20 +1455,37 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
                                    value.Value());
                     made.Value()->define =
                         shader::ShaderDefine{dimension.defineName, StringView(made.Value()->value)};
-                    shader::ShaderCompileJob job;
-                    job.format = snapshot.Get();
-                    job.entryPath = type->sourcePath;
-                    job.entryPoint = type->entryPoint;
-                    job.stage = type->stage;
-                    job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
-                    job.parameterLayouts = type->parameterLayouts;
-                    job.requiredFeatures = type->requiredFeatures;
-                    job.defines = Span<const shader::ShaderDefine>(&made.Value()->define, 1);
+                    for (usize index = 0; index < materialCount; ++index) {
+                        shader::ShaderCompileJob job;
+                        job.format = snapshot.Get();
+                        job.entryPath = type->sourcePath;
+                        job.entryPoint = type->entryPoint;
+                        job.stage = type->stage;
+                        job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
+                        job.parameterLayouts = type->parameterLayouts;
+                        job.requiredFeatures = type->requiredFeatures;
+                        job.defines = Span<const shader::ShaderDefine>(&made.Value()->define, 1);
+                        if (materialType) {
+                            job.materialSource = sources[index]->View();
+                            job.options.warningsAsErrors = false;
+                        }
+
+                        REQUIRE(jobs.TryPushBack(job));
+                        REQUIRE(infos.TryPushBack(
+                            JobInfo{materialType ? sourceNames[index] : "", type}));
+                    }
+
                     REQUIRE(defines.TryPushBack(Move(made.Value())));
-                    REQUIRE(jobs.TryPushBack(job));
-                    REQUIRE(infos.TryPushBack(JobInfo{"", type}));
                 }
 
+                continue;
+            }
+
+            const bool vertexInputAxis = (type->flags & shader::ShaderTypeVertexInputAxis) != 0;
+            const shader::VertexInputTypeId mainInput =
+                vertexInputAxis ? render::RendererVertexInputTypes()[0].id
+                                : shader::NoVertexInputType;
+            if (type->shouldCompile != nullptr && !type->shouldCompile(mainInput, 0, facts)) {
                 continue;
             }
 
@@ -1487,10 +1507,12 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
 
                 REQUIRE(jobs.TryPushBack(job));
                 REQUIRE(infos.TryPushBack(JobInfo{materialType ? sourceNames[index] : "", type}));
-                const bool vertexInputAxis = (type->flags & shader::ShaderTypeVertexInputAxis) != 0;
                 const bool terrainEngineType = !materialType && type->shouldCompile != nullptr &&
                                                type->shouldCompile(terrainInput.id, 0, facts);
-                if (vertexInputAxis && (materialType || terrainEngineType)) {
+                const bool terrainMaterialType =
+                    materialType && (type->shouldCompile == nullptr ||
+                                     type->shouldCompile(terrainInput.id, 0, facts));
+                if (vertexInputAxis && (terrainMaterialType || terrainEngineType)) {
                     job.vertexInputSource = terrainInput.sourcePath;
                     REQUIRE(jobs.TryPushBack(job));
                     REQUIRE(infos.TryPushBack(
