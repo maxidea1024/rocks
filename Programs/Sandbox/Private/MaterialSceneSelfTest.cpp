@@ -7068,6 +7068,45 @@ void RunHeterogeneousVolumeScene(
 
             out.shadowSetupFailures = result.heterogeneousVolumeShadows.setupFailures;
             out.shadowAvsmTooLarge = result.heterogeneousVolumeShadows.avsmTooLarge;
+            if (!result.heterogeneousVolumeShadows.maps.IsEmpty()) {
+                const render::HeterogeneousVolumeShadowView& shadows =
+                    result.heterogeneousVolumeShadows;
+                const render::HeterogeneousVolumeShadowMap& map = shadows.maps[0];
+                const Vec3d under(
+                    HeterogeneousVolumeSceneCenter.x, HeterogeneousVolumeSceneCenter.y,
+                    HeterogeneousVolumeSceneFloorCenter.z + HeterogeneousVolumeSceneFloorHalf.z);
+                const Vec3d translated = under - result.view.cameraLocation;
+                const render::HeterogeneousVolumeShadowFaceChoice choice =
+                    render::ChooseHeterogeneousVolumeShadowFaces(map.setup, translated);
+                const render::HeterogeneousVolumeShadowFace& face =
+                    map.setup.faces[choice.faces[0]];
+                const Mat4d& toShadow = face.translatedWorldToShadow;
+                double shadow[4] = {};
+                for (int column = 0; column < 4; ++column) {
+                    shadow[column] = translated.x * toShadow.At(0, column) +
+                                     translated.y * toShadow.At(1, column) +
+                                     translated.z * toShadow.At(2, column) + toShadow.At(3, column);
+                }
+
+                const double w = shadow[3] != 0.0 ? shadow[3] : 1.0;
+                const double planeDistance = translated.x * face.plane.x +
+                                             translated.y * face.plane.y +
+                                             translated.z * face.plane.z + face.plane.w;
+                const double lod =
+                    map.casterCount > 0 && map.casterOffset < shadows.casters.Size()
+                        ? static_cast<double>(shadows.casters[map.casterOffset].lodFactor)
+                        : -1.0;
+                snprintf(out.shadowDetail, sizeof(out.shadowDetail),
+                         "casters %u faces %u cascaded %d grid %d trace %.0f lod %.3f, under "
+                         "face %u/%u alpha %.2f shadow (%.3f, %.3f, %.3f) plane %.0f split "
+                         "(%.0f, %.0f)",
+                         map.casterCount, map.setup.faceCount, map.setup.cascaded ? 1 : 0,
+                         shadows.voxelGrid ? 1 : 0, map.setup.maxTraceDistance, lod,
+                         choice.faces[0], choice.faces[1], choice.alpha, shadow[0] / w,
+                         shadow[1] / w, shadow[2] / w, planeDistance, face.splitDepths.x,
+                         face.splitDepths.y);
+            }
+
             constexpr usize ShadowSlot = 6;
             out.lightShadowViews = result.lightGrid.forwardLightData.Size() > ShadowSlot
                                        ? result.lightGrid.forwardLightData[ShadowSlot].y

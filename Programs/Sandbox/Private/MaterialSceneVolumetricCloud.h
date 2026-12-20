@@ -589,6 +589,11 @@ struct VolumetricCloudSceneGridResult {
     rocks::uint32 boundary = 0;
     double lowest = 1.0e30;
     double highest = 0.0;
+    // 구름이 있는(투과 a < 0.9) 첫 대조 텍셀과 그 실제·기대 값이다(실패 문구용).
+    bool sampled = false;
+    rocks::IntVec2 sample;
+    rocks::Vec4d sampleActual;
+    rocks::Vec4d sampleExpected;
 };
 
 // 재구성 없는 run(Mode 1·3 — 추적 배율은 장면 크기 ÷ 추적 크기, 44.5g절 VC8e1)의 격자 추적

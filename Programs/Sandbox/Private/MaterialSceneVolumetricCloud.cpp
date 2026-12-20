@@ -612,7 +612,8 @@ bool VolumetricCloudSceneFog(VolumetricCloudSceneMode mode) noexcept {
            (SceneClReconstructed(mode) && mode != VolumetricCloudSceneMode::CloudTemporal) ||
            (VolumetricCloudSceneWithoutCloud(mode) && mode != VolumetricCloudSceneMode::NoCloud &&
             mode != VolumetricCloudSceneMode::NoCloudSkyLightCapture &&
-            mode != VolumetricCloudSceneMode::NoCloudSkyRealTime) ||
+            mode != VolumetricCloudSceneMode::NoCloudSkyRealTime &&
+            mode != VolumetricCloudSceneMode::NoCloudAboveWater) ||
            mode == VolumetricCloudSceneMode::CloudCaptureFogHidden ||
            mode == VolumetricCloudSceneMode::CloudTranslucentFog ||
            mode == VolumetricCloudSceneMode::CloudTranslucentFogHidden ||
@@ -1041,6 +1042,14 @@ VolumetricCloudSceneGridResult SceneClCompareGrid(const VolumetricCloudSceneRead
                        expected.depthKm.x);
             }
 
+            if (!result.sampled && actual.w < 0.9) {
+                result.sampled = true;
+                result.sample = rocks::IntVec2(x, y);
+                result.sampleActual = actual;
+                result.sampleExpected = rocks::Vec4d(expected.color.x, expected.color.y,
+                                                     expected.color.z, expected.color.w);
+            }
+
             result.matches = result.matches && matches;
             ++result.compared;
             result.lowest = rocks::math::Min(result.lowest, actual.x);
@@ -1142,6 +1151,20 @@ void CheckVolumetricCloudPerSampleScene(const VolumetricCloudSceneReadback& run,
         SceneClCompareGrid(run, onGround, "scene CL per-sample (ground transmittance reference)");
     printf("    scene CL per-sample ground transmittance reference: %u compared, %s\n",
            groundResult.compared, groundResult.matches ? "all match" : "differs");
+    if (result.sampled && groundResult.sampled) {
+        printf("    scene CL per-sample cloud texel (%d, %d): (%.5f, %.5f, %.5f, %.5f) per-sample "
+               "(%.5f, %.5f, %.5f, %.5f) ground (%.5f, %.5f, %.5f, %.5f), ground light (%.5f, "
+               "%.5f, %.5f)\n",
+               result.sample.x, result.sample.y, result.sampleActual.x, result.sampleActual.y,
+               result.sampleActual.z, result.sampleActual.w, result.sampleExpected.x,
+               result.sampleExpected.y, result.sampleExpected.z, result.sampleExpected.w,
+               groundResult.sampleExpected.x, groundResult.sampleExpected.y,
+               groundResult.sampleExpected.z, groundResult.sampleExpected.w, onGround.lightScale.x,
+               onGround.lightScale.y, onGround.lightScale.z);
+    } else {
+        printf("    scene CL per-sample: no cloud texel among the compared texels\n");
+    }
+
     check(groundResult.compared >= SceneClGridMinCompared && !groundResult.matches,
           "scene CL per-sample clouds differ from the ground transmittance reference");
 }

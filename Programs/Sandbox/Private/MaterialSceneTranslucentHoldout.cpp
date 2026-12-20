@@ -129,9 +129,9 @@ struct Mismatches {
     }
 };
 
-const rocks::Array<rocks::uint8>& ColorsOf(
-    const TranslucentHoldoutSceneReadback (&runs)[TranslucentHoldoutSceneRunCount],
-    TranslucentHoldoutSceneMode mode, rocks::uint32 view) noexcept {
+const rocks::Array<rocks::uint8>&
+ColorsOf(const TranslucentHoldoutSceneReadback (&runs)[TranslucentHoldoutSceneRunCount],
+         TranslucentHoldoutSceneMode mode, rocks::uint32 view) noexcept {
     return runs[TranslucentHoldoutSceneModeIndex(mode)].colors[view];
 }
 
@@ -152,6 +152,28 @@ void CheckView(const char* label,
     const rocks::Array<rocks::uint8>& t6 = ColorsOf(runs, Mode::AfterDofHoldout, view);
     const rocks::Array<rocks::uint8>& w0 = ColorsOf(runs, Mode::WaterHoldout, view);
     const bool holdoutNeedsSupport = memcmp(t4.Data(), t0.Data(), t0.Size()) == 0;
+    // T4가 T0과 다르면 다른 픽셀 수와 첫 픽셀 값을 남긴다(실패 문구용).
+    if (!holdoutNeedsSupport && t4.Size() == t0.Size()) {
+        rocks::uint32 differs = 0;
+        rocks::usize first = 0;
+        const rocks::usize pixelCount = t0.Size() / TranslucentHoldoutPixelBytes;
+        for (rocks::usize pixel = 0; pixel < pixelCount; ++pixel) {
+            const rocks::usize at = pixel * TranslucentHoldoutPixelBytes;
+            if (memcmp(t4.Data() + at, t0.Data() + at, TranslucentHoldoutPixelBytes) != 0 &&
+                differs++ == 0) {
+                first = pixel;
+            }
+        }
+
+        printf("    scene TH %s: T4 differs from T0 at %u pixels, first (%d, %d) T4 (%.5f, %.5f, "
+               "%.5f, %.5f) T0 (%.5f, %.5f, %.5f, %.5f)\n",
+               name, differs, static_cast<int>(first % static_cast<rocks::usize>(size.x)),
+               static_cast<int>(first / static_cast<rocks::usize>(size.x)), HalfAt(t4, first, 0),
+               HalfAt(t4, first, 1), HalfAt(t4, first, 2), HalfAt(t4, first, 3),
+               HalfAt(t0, first, 0), HalfAt(t0, first, 1), HalfAt(t0, first, 2),
+               HalfAt(t0, first, 3));
+    }
+
     const double opacity = TranslucentHoldoutSceneOpacity;
     rocks::uint32 counts[PixelClassCount] = {};
     Mismatches t0Wrong;
@@ -204,12 +226,12 @@ void CheckView(const char* label,
                 t3Wrong.Add(label, name, "AlphaHoldout blend without support", x, y);
             }
 
-            // T5: IOR 굴절 holdout은 덮은 픽셀을 다 뚫는다(RGB 0·a 1 — IOR 덮개 1, 굴절 합성이 alpha를
-            // 둔다). 덮지 않은 픽셀은 R0이다.
+            // T5: IOR 굴절 holdout은 덮은 픽셀을 다 뚫는다(RGB 0·a 1 — IOR 덮개 1, 굴절 합성이
+            // alpha를 둔다). 덮지 않은 픽셀은 R0이다.
             const bool covered = kind == PixelClass::CoveredCube || kind == PixelClass::CoveredSky;
-            const bool t5Good = covered ? NearColor(t5, r0, pixel, 0.0) &&
-                                              NearValue(HalfAt(t5, pixel, 3), 1.0)
-                                        : NearPixel(t5, r0, pixel);
+            const bool t5Good =
+                covered ? NearColor(t5, r0, pixel, 0.0) && NearValue(HalfAt(t5, pixel, 3), 1.0)
+                        : NearPixel(t5, r0, pixel);
             if (!t5Good) {
                 t5Wrong.Add(label, name, "refraction holdout", x, y);
             }
@@ -221,9 +243,9 @@ void CheckView(const char* label,
 
             // W0: 물 holdout은 큐브 픽셀이 RGB 0·a 1이고 하늘 픽셀은 R0이다.
             const bool cube = kind == PixelClass::Cube || kind == PixelClass::CoveredCube;
-            const bool w0Good = cube ? NearColor(w0, r0, pixel, 0.0) &&
-                                           NearValue(HalfAt(w0, pixel, 3), 1.0)
-                                     : NearPixel(w0, r0, pixel);
+            const bool w0Good =
+                cube ? NearColor(w0, r0, pixel, 0.0) && NearValue(HalfAt(w0, pixel, 3), 1.0)
+                     : NearPixel(w0, r0, pixel);
             if (!w0Good) {
                 w0Wrong.Add(label, name, "water holdout", x, y);
             }
@@ -266,8 +288,8 @@ void CheckTranslucentHoldoutScene(
     TranslucentHoldoutSceneCheck check) noexcept {
     bool present = true;
     for (const TranslucentHoldoutSceneReadback& run : runs) {
-        const rocks::usize bytes = static_cast<rocks::usize>(run.size.x) * run.size.y *
-                                   TranslucentHoldoutPixelBytes;
+        const rocks::usize bytes =
+            static_cast<rocks::usize>(run.size.x) * run.size.y * TranslucentHoldoutPixelBytes;
         present = present && run.present && run.size == runs[0].size;
         for (const rocks::Array<rocks::uint8>& colors : run.colors) {
             present = present && colors.Size() == bytes;

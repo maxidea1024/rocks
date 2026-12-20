@@ -100,6 +100,8 @@ struct HeterogeneousVolumeSceneReadback {
     rocks::uint32 shadowSetupFailures = 0;
     rocks::uint32 shadowAvsmTooLarge = 0;
     float lightShadowViews = 0.0f;
+    // 첫 맵의 시전 볼륨 수·면 수·추적 거리와 바닥 밑 점이 고른 면·그림자 좌표다(실패 문구용).
+    char shadowDetail[256] = {};
 };
 
 using HeterogeneousVolumeSceneCheck = void (*)(bool, const char*) noexcept;

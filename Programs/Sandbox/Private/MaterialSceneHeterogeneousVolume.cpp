@@ -381,11 +381,12 @@ void CheckHeterogeneousVolumeScene(
               entry.beside);
         printf("    scene HV shadow (mode %u): under (%d, %d) ratio %.5f CPU %.5f, beside "
                "(%d, %d) ratio %.5f, maps %u recorded %u setup failures %u AVSM too large %u, "
-               "light shadow views %.0f\n",
+               "light shadow views %.0f, %s\n",
                static_cast<unsigned>(entry.run->mode), underPixel.x, underPixel.y, underRatio,
                transmittance, besidePixel.x, besidePixel.y, besideRatio, entry.run->shadowMaps,
                entry.run->shadowRecorded, entry.run->shadowSetupFailures,
-               entry.run->shadowAvsmTooLarge, static_cast<double>(entry.run->lightShadowViews));
+               entry.run->shadowAvsmTooLarge, static_cast<double>(entry.run->lightShadowViews),
+               entry.run->shadowDetail);
     }
 
     // (5) AVSM 자기 그림자(47.5e절 HV6b — 조명 캐시가 행진 대신 해의 AVSM 맵을 표본)다: 가운데
