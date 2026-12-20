@@ -132,7 +132,7 @@ UE 근거: BasePassPixelShader.usf:1004–1009(판정 `bIsHoldout` = primitive �
   - ForwardOpaquePass.rsf: 마지막에 장면 색 (0, 0, 0, 1)로 덮는다.
   - `subsurfaceViewFlags` → `viewFlags`(DeferredLighting.rsf·DirectLighting.rsh·SubsurfaceProfileLayout.h 주석).
 - C++:
-  - BootCVar `render.deferred.support_primitive_alpha_holdout`·`SupportPrimitiveAlphaHoldoutSetting()` → `RendererDesc::supportPrimitiveAlphaHoldout`(Sandbox ScreenRenderer `MakeRendererDesc`).
+  - BootCVar `render.deferred.support_primitive_alpha_holdout`·`SupportPrimitiveAlphaHoldoutSetting()` → `RendererDesc::supportPrimitiveAlphaHoldout`. Sandbox ScreenRenderer는 기본값(끔)을 쓴다 — 렌더러를 만드는 스레드에 CVar 스냅샷 바인딩이 없어 읽으면 Fatal이다(개정 517, graphics self-test에서 확인). 호스트 연결은 24.4절 RS-T6 목록이다.
   - `ViewDesc`·`RenderView::allowPrimitiveAlphaHoldout`.
   - Renderer/AlphaHoldout.h `PrimitiveAlphaHoldoutEnabled`(constexpr), `Renderer::AddViewResult`가 `FillViewConstants` 뒤 `ViewFlagPrimitiveAlphaHoldout`을 더한다(capture view는 인자 `reflectionCapture`로 끈다).
   - `RenderInstanceAlphaHoldout`(1 << 5) ← RenderSceneSubsystem `PrimitiveComponent::IsHoldout()`.
