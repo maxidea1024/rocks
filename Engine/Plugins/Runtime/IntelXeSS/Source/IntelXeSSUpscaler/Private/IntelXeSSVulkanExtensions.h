@@ -26,11 +26,14 @@ public:
     IntelXeSSVulkanExtensions& operator=(const IntelXeSSVulkanExtensions&) = delete;
 
     // XeSS 질의가 실패하면 0개와 Info다(XeSS가 그 장치에서 쓸 수 없음으로 판정된다). 요구 API
-    // 판이 Rocks 요청 판(1.1)보다 높으면 Warning이다.
+    // 판이 Rocks 요청 판(1.1)보다 높으면 Warning이고 instance·device 확장 모두 0개다(그 판의 기능
+    // 구조를 1.1 장치 사슬에 붙일 수 없다 — 50.8절 UP4e).
     uint32 InstanceExtensions(Span<const char*> out) noexcept override;
     uint32 DeviceExtensions(void* instance, void* physicalDevice,
                             Span<const char*> out) noexcept override;
-    // XeSS가 기능 사슬을 고친다(지원되는 것만 — XeSS 계약). 실패는 Info이고 사슬은 그대로다.
+    // XeSS가 기능 사슬을 고친다(지원되는 것만 — XeSS 계약). 직전 device 확장 질의가 성공했을 때만
+    // 고친다(질의가 실패한 장치에 XeSS 기능을 켜면 vkCreateDevice가 실패한다). 실패는 Info이고
+    // 사슬은 그대로다.
     void PatchDeviceFeatures(void* instance, void* physicalDevice,
                              void** features) noexcept override;
 
@@ -52,6 +55,10 @@ private:
     IntelXeSSFunctions functions_;
     Names instance_;
     Names device_;
+    // XeSS 요구 API 판이 Rocks 판 이하인가(InstanceExtensions가 정한다)다.
+    bool apiSupported_ = true;
+    // 직전 DeviceExtensions 질의가 성공했는가다.
+    bool deviceListed_ = false;
 };
 
 } // namespace rocks::xess

@@ -60,11 +60,13 @@ uint32 IntelXeSSVulkanExtensions::InstanceExtensions(Span<const char*> out) noex
         return 0;
     }
 
-    if (minApiVersion > RocksVulkanApiVersion) {
+    apiSupported_ = minApiVersion <= RocksVulkanApiVersion;
+    if (!apiSupported_) {
         Log::Warning(LogIntelXeSS,
                      "Intel XeSS asks for Vulkan {Major}.{Minor} but Rocks creates Vulkan 1.1 "
-                     "devices; XeSS may be unsupported on Vulkan",
+                     "devices; XeSS is unsupported on Vulkan",
                      VK_API_VERSION_MAJOR(minApiVersion), VK_API_VERSION_MINOR(minApiVersion));
+        return 0;
     }
 
     return Store(instance_, count, names, out, "instance");
@@ -73,8 +75,9 @@ uint32 IntelXeSSVulkanExtensions::InstanceExtensions(Span<const char*> out) noex
 uint32 IntelXeSSVulkanExtensions::DeviceExtensions(void* instance, void* physicalDevice,
                                                    Span<const char*> out) noexcept {
     device_.count = 0;
+    deviceListed_ = false;
     const IntelXeSSFunctions* functions = Functions();
-    if (functions == nullptr) {
+    if (functions == nullptr || !apiSupported_) {
         return 0;
     }
 
@@ -91,13 +94,14 @@ uint32 IntelXeSSVulkanExtensions::DeviceExtensions(void* instance, void* physica
         return 0;
     }
 
+    deviceListed_ = true;
     return Store(device_, count, names, out, "device");
 }
 
 void IntelXeSSVulkanExtensions::PatchDeviceFeatures(void* instance, void* physicalDevice,
                                                     void** features) noexcept {
     const IntelXeSSFunctions* functions = Functions();
-    if (functions == nullptr || features == nullptr) {
+    if (functions == nullptr || features == nullptr || !deviceListed_) {
         return;
     }
 
