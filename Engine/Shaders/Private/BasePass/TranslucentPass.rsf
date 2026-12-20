@@ -37,8 +37,11 @@
 #define CONTACT_SHADOW_ORTHOGRAPHIC() MaterialPassIsOrthographicView()
 #endif
 #define DIRECT_LIGHTING_CLOUD_SHADOW 2
+// 이종 볼륨은 그 CS가 요구하는 typed UAV load 형식(지금 D3D12_SM6)에서만 그려지므로 다른 형식의 반투명 pass는 HV
+// 그림자·합성 자원을 읽지 않는다(16장 형식 D3D11·GLES의 렌더러 텍스처 예산 — 결정 RN13, 47.5e절 개정 514).
+#define TRANSLUCENT_HETEROGENEOUS_VOLUMES ROCKS_FEATURE_TYPED_UAV_LOAD
 // 이종 볼륨 Beer 그림자(47.5e절 HV6a — UE 반투명 조명 볼륨 주입 대응, 픽셀마다)다.
-#define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1
+#define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW TRANSLUCENT_HETEROGENEOUS_VOLUMES
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
@@ -125,6 +128,7 @@ VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instance
 // 반투명 HeterogeneousVolumes 합성, CPU 참조 Renderer/HeterogeneousVolumeAvsm.h HeterogeneousVolumeTranslucentFog).
 // T는 카메라 맵의 이 점 투과율, 휘도 (L, a)는 픽셀 위치 × UV 배율(Fog 칸 yz)에서 읽는다: 가중 w = saturate((1 − T)·
 // SafeRcp(1 − a)), 결과 = (L·w + 안개 rgb·T, 안개 a·T)다.
+#if TRANSLUCENT_HETEROGENEOUS_VOLUMES
 float4 HeterogeneousVolumeOverTranslucentFog(float4 fog, float2 svPosition, float3 translatedWorldPosition) {
     float4 radiance = heterogeneousVolumeOnTranslucentRadiance.SampleLevel(
         heterogeneousVolumeOnTranslucentRadianceSampler, svPosition * heterogeneousVolumeOnTranslucent.yz, 0.0);
@@ -135,6 +139,7 @@ float4 HeterogeneousVolumeOverTranslucentFog(float4 fog, float2 svPosition, floa
     const float weight = saturate((1.0 - transmittance) * (opacity != 0.0 ? 1.0 / opacity : 0.0));
     return float4(radiance.rgb * weight + fog.rgb * transmittance, fog.a * transmittance);
 }
+#endif
 
 #if MATERIAL_CLOUD_FOGGING
 // 안개(rgb 노출 배율 곱하기 전, a 투과율) 위에 자기 앞 구름을 덮는다(44.5f절 VC6h2 — UE
@@ -185,9 +190,11 @@ float4 TranslucentFog(MaterialInputs inputs) {
     fog = CombineVolumetricFog(fog, inputs.svPosition.xy - viewRectMin, dot(inputs.translatedWorldPosition, viewForward),
                                length(inputs.translatedWorldPosition));
     // 반투명 위 이종 볼륨(47.5e절 HV6c1)은 카메라 맵을 만든 view만이다(UV 배율 칸 — 볼륨 안개 뒤·구름 앞).
+#if TRANSLUCENT_HETEROGENEOUS_VOLUMES
     if (heterogeneousVolumeOnTranslucent.y > 0.0) {
         fog = HeterogeneousVolumeOverTranslucentFog(fog, inputs.svPosition.xy, inputs.translatedWorldPosition);
     }
+#endif
 #if MATERIAL_CLOUD_FOGGING
     // 반투명 위 구름(44.5f절 VC6h2)은 볼륨 렌더 타깃으로 구름을 그린 view만이다(적용 칸).
     if (cloudOnTranslucent.x > 0.0) {
