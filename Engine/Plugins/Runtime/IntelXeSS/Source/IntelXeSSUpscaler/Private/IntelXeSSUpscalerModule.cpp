@@ -18,10 +18,12 @@ namespace {
 // 포인터(TemporalUpscalerFactory)라 모듈 안 상태로 넘긴다(모듈은 내려가지 않고 Shutdown이 공장을
 // 먼저 뺀다).
 IntelXeSSLibrary* ActiveLibrary = nullptr;
+// Vulkan 확장 요청 등록부에 넣은 provider다(넣지 못했으면 null — Vulkan XeSS는 Unsupported).
+const IntelXeSSVulkanExtensions* ActiveVulkanProvider = nullptr;
 
 Result<UniquePtr<render::TemporalUpscalerAdapter>>
 CreateXeSSUpscaler(Allocator& allocator, graphics::Device& device) noexcept {
-    return IntelXeSSUpscaler::Create(allocator, device, ActiveLibrary);
+    return IntelXeSSUpscaler::Create(allocator, device, ActiveLibrary, ActiveVulkanProvider);
 }
 
 // IntelXeSSUpscaler 모듈의 진입점이다(Docs/Design/Renderer 50.8절 UP4d, ModuleLoader 3.2절). 시작
@@ -50,6 +52,8 @@ public:
                              "XeSS may be unsupported on Vulkan",
                              ErrorCodeName(added.Error()));
                 extensions_ = nullptr;
+            } else {
+                ActiveVulkanProvider = &provider_;
             }
         }
 
@@ -67,6 +71,7 @@ public:
             extensions_ = nullptr;
         }
 
+        ActiveVulkanProvider = nullptr;
         ActiveLibrary = nullptr;
     }
 

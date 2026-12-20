@@ -76,6 +76,7 @@ uint32 IntelXeSSVulkanExtensions::DeviceExtensions(void* instance, void* physica
                                                    Span<const char*> out) noexcept {
     device_.count = 0;
     deviceListed_ = false;
+    featuresPatched_ = false;
     const IntelXeSSFunctions* functions = Functions();
     if (functions == nullptr || !apiSupported_) {
         return 0;
@@ -116,7 +117,10 @@ void IntelXeSSVulkanExtensions::PatchDeviceFeatures(void* instance, void* physic
                   "Intel XeSS could not add its Vulkan device features (XeSS result {Result}); "
                   "XeSS is unsupported on this Vulkan device",
                   XeSSResultCode(result));
+        return;
     }
+
+    featuresPatched_ = true;
 }
 
 uint32 IntelXeSSVulkanExtensions::Store(Names& names, uint32 count, const char* const* list,

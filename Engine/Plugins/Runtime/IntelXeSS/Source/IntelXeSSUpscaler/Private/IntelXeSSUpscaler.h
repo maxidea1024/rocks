@@ -22,20 +22,24 @@
 // 넣어 출력 크기 RGBA16Float 장면 색을 돌려준다(알파는 1).
 //
 // 사용 예(플러그인 공장 — TemporalUpscalerRegistry):
-//   return IntelXeSSUpscaler::Create(allocator, device, library);
+//   return IntelXeSSUpscaler::Create(allocator, device, library, &provider);
 //
 // 수명: context는 (장면, view)마다 하나다. 놓을 context는 GPU가 끝낸 뒤(그 프레임 fence) 지우고,
 // ReleaseAll(장치 idle)이 모두 지운다. XeSS는 스레드 안전하지 않다: 객체는 렌더 lane 스레드
 // 하나에서 쓴다(공장·AddPasses·NeverParallel pass 실행·해제). 장치는 어댑터보다 오래 산다.
 namespace rocks::xess {
 
+class IntelXeSSVulkanExtensions;
+
 class IntelXeSSUpscaler final : public render::TemporalUpscalerAdapter {
 public:
     // 어댑터를 만들고 지원을 판정한다. library가 null이거나 열 수 없거나 장치가 D3D12·Vulkan이
-    // 아니거나 XeSS context를 만들 수 없으면 caps supported 거짓인 어댑터다(사유는 Info 로그).
-    // 실패는 할당 실패뿐이다.
+    // 아니거나, Vulkan인데 vulkan provider가 null이거나 장치 생성에 XeSS 확장·기능을 켜지
+    // 못했거나(VulkanDeviceReady — 50.8절 개정 517), XeSS context를 만들 수 없으면 caps supported
+    // 거짓인 어댑터다(사유는 Info 로그). 실패는 할당 실패뿐이다.
     static Result<UniquePtr<render::TemporalUpscalerAdapter>>
-    Create(Allocator& allocator, graphics::Device& device, IntelXeSSLibrary* library) noexcept;
+    Create(Allocator& allocator, graphics::Device& device, IntelXeSSLibrary* library,
+           const IntelXeSSVulkanExtensions* vulkan) noexcept;
 
     IntelXeSSUpscaler(Allocator& allocator, graphics::Device& device) noexcept;
     ~IntelXeSSUpscaler() override;
@@ -97,7 +101,7 @@ private:
 
     struct Evaluation;
 
-    void Initialize(IntelXeSSLibrary* library) noexcept;
+    void Initialize(IntelXeSSLibrary* library, const IntelXeSSVulkanExtensions* vulkan) noexcept;
     xess_result_t CreateHandle(xess_context_handle_t& handle) noexcept;
     void OpenContext(Context& context, IntVec2 renderSize) noexcept;
     usize FindContext(render::RenderSceneId scene, render::ViewId view) const noexcept;

@@ -51,9 +51,10 @@ Result<NativeTexture> D3D11Device::GetNativeTexture(TextureHandle texture) noexc
 
 Result<NativeCommands> D3D11Device::BeginNativeCommands() noexcept {
     platform::LockGuard lock(gate_);
-    const bool renderPass =
-        target_.resource != nullptr || target_.colorCount != 0 || target_.dsv != nullptr;
-    if (!recording_ || nativeOpen_ || renderPass) {
+    // attachment가 묶인 기록에서도 연다(그래프는 compute pass를 앞 raster 기록에 이어 쓴다 —
+    // Renderer 50.7절 개정 517). FinishCommandList가 deferred 상태를 비우고, ExecuteCommandList
+    // (FALSE)가 immediate 상태를 비워 외부 코드는 묶인 attachment 없이 시작한다.
+    if (!recording_ || nativeOpen_) {
         return Result<NativeCommands>::Failure(ErrorCode::WrongContext);
     }
 
@@ -126,7 +127,8 @@ void D3D11Device::EndNativeCommands() noexcept {
     }
 
     inputsDirty_ = false;
-    targetsUnbound_ = false;
+    // FinishCommandList가 OM attachment도 풀었다. 다음 그리기가 다시 묶는다.
+    targetsUnbound_ = target_.colorCount != 0 || !target_.depth.IsNull();
     // 그리기별 상수 버퍼(b13)와 그 내용도 다시 건다(동적 버퍼 내용은 새 기록에서 DISCARD 전까지
     // 정해지지 않는다 — 값은 SetDrawConstants가 준 그대로).
     ID3D11DeviceContext* context = deferred_.Get();

@@ -9,6 +9,7 @@
 #include <Renderer/ViewResolution.h>
 
 #include "IntelXeSSLog.h"
+#include "IntelXeSSVulkanExtensions.h"
 
 // XeSS Super Resolution 어댑터다(Docs/Design/Renderer 50.8절 UP4d).
 namespace rocks::xess {
@@ -140,15 +141,15 @@ struct IntelXeSSUpscaler::Evaluation {
 };
 
 Result<UniquePtr<render::TemporalUpscalerAdapter>>
-IntelXeSSUpscaler::Create(Allocator& allocator, graphics::Device& device,
-                          IntelXeSSLibrary* library) noexcept {
+IntelXeSSUpscaler::Create(Allocator& allocator, graphics::Device& device, IntelXeSSLibrary* library,
+                          const IntelXeSSVulkanExtensions* vulkan) noexcept {
     using ResultType = Result<UniquePtr<render::TemporalUpscalerAdapter>>;
     auto made = UniquePtr<IntelXeSSUpscaler>::TryMake(allocator, allocator, device);
     if (!made) {
         return ResultType::Failure(made.Error());
     }
 
-    made.Value()->Initialize(library);
+    made.Value()->Initialize(library, vulkan);
     return ResultType::Success(Move(made.Value()));
 }
 
@@ -197,7 +198,8 @@ xess_result_t IntelXeSSUpscaler::CreateHandle(xess_context_handle_t& handle) noe
     return XESS_RESULT_ERROR_UNSUPPORTED;
 }
 
-void IntelXeSSUpscaler::Initialize(IntelXeSSLibrary* library) noexcept {
+void IntelXeSSUpscaler::Initialize(IntelXeSSLibrary* library,
+                                   const IntelXeSSVulkanExtensions* vulkan) noexcept {
     if (library == nullptr) {
         Log::Info(LogIntelXeSS, "Intel XeSS is unsupported: the plugin has no XeSS library");
         return;
@@ -221,6 +223,15 @@ void IntelXeSSUpscaler::Initialize(IntelXeSSLibrary* library) noexcept {
         // D3D11 XeSS는 Intel Arc 전용 따로 된 라이브러리다(50.2절 D7).
         Log::Info(LogIntelXeSS, "Intel XeSS is unsupported on {Api}: only D3D12 and Vulkan",
                   NativeApiName(native_.api));
+        return;
+    }
+
+    // Vulkan XeSS는 장치 생성 때 XeSS 확장·기능을 켜야 한다(50.8절 개정 517 — 켜지 않은 장치에서도
+    // 시험 context는 만들어진다).
+    if (native_.api == graphics::NativeApi::Vulkan &&
+        (vulkan == nullptr || !vulkan->VulkanDeviceReady())) {
+        Log::Info(LogIntelXeSS, "Intel XeSS is unsupported on Vulkan: the Vulkan device was "
+                                "created without the XeSS extensions and features");
         return;
     }
 

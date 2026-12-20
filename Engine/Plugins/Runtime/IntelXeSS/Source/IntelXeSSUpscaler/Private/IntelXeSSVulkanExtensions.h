@@ -37,6 +37,13 @@ public:
     void PatchDeviceFeatures(void* instance, void* physicalDevice,
                              void** features) noexcept override;
 
+    // 마지막 Vulkan 장치 생성이 XeSS 확장·기능을 켰는가(기능 사슬 고치기가 성공했다 — 확장이 모두
+    // 켜진 provider만 고친다)다. 거짓이면 그 Vulkan 장치에서 XeSS는 Unsupported다(50.8절 개정
+    // 517).
+    bool VulkanDeviceReady() const noexcept {
+        return featuresPatched_;
+    }
+
 private:
     // 한 질의의 이름 칸 수와 이름 byte(VK_MAX_EXTENSION_NAME_SIZE)다.
     static constexpr uint32 MaxNames = 16;
@@ -59,6 +66,8 @@ private:
     bool apiSupported_ = true;
     // 직전 DeviceExtensions 질의가 성공했는가다.
     bool deviceListed_ = false;
+    // 직전 장치 생성의 기능 사슬을 XeSS가 고쳤는가다(DeviceExtensions가 지운다).
+    bool featuresPatched_ = false;
 };
 
 } // namespace rocks::xess

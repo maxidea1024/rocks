@@ -61,10 +61,9 @@ Result<NativeTexture> D3D12Device::GetNativeTexture(TextureHandle texture) noexc
 
 Result<NativeCommands> D3D12Device::BeginNativeCommands() noexcept {
     platform::LockGuard lock(gate_);
-    // render pass(attachment·스왑체인 대상) 안에서는 열지 않는다(compute pass 전용).
-    const bool renderPass =
-        target_.resource != nullptr || target_.colorCount != 0 || !target_.depth.IsNull();
-    if (!recording_ || nativeOpen_ || renderPass) {
+    // D3D12에는 render pass 객체가 없어 attachment가 묶인 기록에서도 연다(그래프는 compute pass를
+    // 앞 raster 기록에 이어 쓴다 — Renderer 50.7절 개정 517). OM은 닫을 때 다시 묶는다.
+    if (!recording_ || nativeOpen_) {
         return Result<NativeCommands>::Failure(ErrorCode::WrongContext);
     }
 
@@ -95,6 +94,14 @@ void D3D12Device::EndNativeCommands() noexcept {
         if (!pipeline->compute) {
             list_->IASetPrimitiveTopology(pipeline->topology);
         }
+    }
+
+    // 외부 코드가 OM을 바꿨을 수 있다. 이 기록의 attachment를 다시 묶는다(clear 없이).
+    const bool depth = textures_.Find(target_.depth.slot) != nullptr;
+    if (target_.colorCount != 0 || depth) {
+        list_->OMSetRenderTargets(target_.colorCount,
+                                  target_.colorCount != 0 ? target_.rtvs : nullptr, FALSE,
+                                  depth ? &target_.dsv : nullptr);
     }
 }
 

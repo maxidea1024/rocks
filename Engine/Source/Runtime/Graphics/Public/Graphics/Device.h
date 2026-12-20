@@ -381,8 +381,10 @@ public:
     // 외부 기록을 연다: 쌓인 전이를 내보내고 native 명령 목록을 준다(D3D11은 지금까지의 기록을
     // 실행하고 immediate context를 준다 — SDK가 deferred context를 받지 않는다). 외부 코드는
     // EndNativeCommands 전까지 자원 상태를 기록 전 상태로 돌려놓는다. 이 사이에 다른
-    // CommandContext 호출을 하지 않는다. 오류: attachment가 있는 pass(render pass) 안·이미 열림·
-    // 기록 중이 아님 WrongContext, nativeInterop이 없는 장치·기록 목록 Unsupported.
+    // CommandContext 호출을 하지 않는다. attachment가 묶인 기록에서도 연다(렌더 그래프는 compute
+    // pass를 앞 raster 기록에 이어 쓴다 — Vulkan은 열린 render pass를 닫고 다음 그리기가 다시 연다,
+    // Renderer 50.7절 개정 517). 오류: 이미 열림·기록 중이 아님 WrongContext, nativeInterop이 없는
+    // 장치·기록 목록 Unsupported.
     virtual Result<NativeCommands> BeginNativeCommands() noexcept {
         return Result<NativeCommands>::Failure(ErrorCode::Unsupported);
     }

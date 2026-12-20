@@ -131,7 +131,8 @@ void RunSupported(Device& device, Allocator& allocator, NativeApi api) noexcept 
 
     Check(copied, "the copy after the native recording carries the bytes");
 
-    // render pass(attachment 있는 pass) 안에서는 열지 않는다.
+    // attachment가 묶인 pass 안에서도 열고 닫을 수 있고 pass가 끝난다(Renderer 50.7절 개정 517 —
+    // 그래프는 compute pass를 앞 raster 기록에 이어 쓴다).
     TextureDesc targetDesc = desc;
     targetDesc.usage = TextureUsage::RenderTarget;
     auto target = device.CreateTexture(targetDesc, {});
@@ -140,8 +141,12 @@ void RunSupported(Device& device, Allocator& allocator, NativeApi api) noexcept 
         auto pass = device.BeginOffscreen(target.Value(), {});
         Check(pass.IsOk(), "an offscreen pass begins");
         if (pass) {
-            Check(pass.Value()->BeginNativeCommands().Error() == ErrorCode::WrongContext,
-                  "BeginNativeCommands inside a render pass is WrongContext");
+            CommandContext& commands = *pass.Value();
+            auto opened = commands.BeginNativeCommands();
+            Check(opened.IsOk(), "BeginNativeCommands opens inside an attachment pass");
+            if (opened) {
+                commands.EndNativeCommands();
+            }
         }
 
         Check(pass && device.EndFrame(), "the offscreen pass ends");

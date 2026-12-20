@@ -57,12 +57,14 @@ Result<NativeTexture> VulkanDevice::GetNativeTexture(TextureHandle texture) noex
 
 Result<NativeCommands> VulkanDevice::BeginNativeCommands() noexcept {
     platform::LockGuard lock(gate_);
-    // render pass(attachment·창 대상) 안에서는 열지 않는다(compute pass 전용).
-    const bool renderPass = insideRenderPass_ || target_.image != VK_NULL_HANDLE ||
-                            target_.colorCount != 0 || !target_.depth.IsNull();
-    if (!recording_ || nativeOpen_ || renderPass) {
+    if (!recording_ || nativeOpen_) {
         return Result<NativeCommands>::Failure(ErrorCode::WrongContext);
     }
+
+    // 외부 기록은 render pass 밖이어야 한다. dispatch처럼 열린 render pass를 닫고 다음 그리기가
+    // LOAD로 다시 연다(그래프는 compute pass를 앞 raster 기록에 이어 쓴다 — Renderer 50.7절 개정
+    // 517).
+    SuspendRenderPass();
 
     // 전이는 Transition이 바로 명령 버퍼에 기록하므로 내보낼 쌓인 barrier가 없다.
     nativeOpen_ = true;
