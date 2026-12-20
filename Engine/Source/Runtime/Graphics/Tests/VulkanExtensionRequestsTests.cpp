@@ -42,6 +42,41 @@ private:
     }
 };
 
+// 기능 사슬 마디 흉내다(sType·pNext 자리 — 시험은 Vulkan 헤더를 들이지 않는다).
+struct FakeFeature {
+    uint32 tag = 0;
+    void* next = nullptr;
+};
+
+// 자기 마디를 사슬 머리 앞에 붙이는 provider다(XeSS xessVKGetRequiredDeviceFeatures 꼴).
+class ChainProvider final : public VulkanExtensionProvider {
+public:
+    FakeFeature node;
+    void* seenInstance = nullptr;
+    void* seenPhysical = nullptr;
+
+    uint32 InstanceExtensions(Span<const char*> out) noexcept override {
+        (void)out;
+        return 0;
+    }
+
+    uint32 DeviceExtensions(void* instance, void* physicalDevice,
+                            Span<const char*> out) noexcept override {
+        (void)instance;
+        (void)physicalDevice;
+        (void)out;
+        return 0;
+    }
+
+    void PatchDeviceFeatures(void* instance, void* physicalDevice,
+                             void** features) noexcept override {
+        seenInstance = instance;
+        seenPhysical = physicalDevice;
+        node.next = *features;
+        *features = &node;
+    }
+};
+
 bool Same(const char* left, const char* right) noexcept {
     return StringView(left) == StringView(right);
 }
@@ -128,5 +163,36 @@ TEST(VulkanExtensionRequests_CollectTruncatesToOutput) {
     const char* narrow[1] = {};
     CHECK(requests.CollectInstance(Span<const char*>(narrow)) == 1);
     CHECK(requests.CollectInstance(Span<const char*>()) == 0);
+}
+
+// 사슬 고치기는 넣은 순서대로 handle을 넘기고, 기본 provider는 사슬을 바꾸지 않는다(Renderer
+// 50.8절 UP4a).
+TEST(VulkanExtensionRequests_PatchDeviceFeaturesKeepsOrder) {
+    VulkanExtensionRequests requests;
+    FixedProvider plain;
+    ChainProvider first;
+    first.node.tag = 1;
+    ChainProvider second;
+    second.node.tag = 2;
+    FakeFeature head;
+    void* chain = &head;
+    int instanceToken = 0;
+    int physicalToken = 0;
+    requests.PatchDeviceFeatures(&instanceToken, &physicalToken, &chain);
+    CHECK(chain == &head);
+
+    CHECK(requests.Add(plain));
+    requests.PatchDeviceFeatures(&instanceToken, &physicalToken, &chain);
+    CHECK(chain == &head);
+
+    CHECK(requests.Add(first));
+    CHECK(requests.Add(second));
+    requests.PatchDeviceFeatures(&instanceToken, &physicalToken, &chain);
+    // second가 나중에 붙어 머리다: second → first → head.
+    CHECK(chain == &second.node);
+    CHECK(second.node.next == &first.node);
+    CHECK(first.node.next == &head);
+    CHECK(first.seenInstance == &instanceToken && first.seenPhysical == &physicalToken);
+    CHECK(second.seenInstance == &instanceToken && second.seenPhysical == &physicalToken);
 }
 } // namespace vulkan_extension_requests_tests_file

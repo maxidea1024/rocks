@@ -1,0 +1,18 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "Intel XeSS",
+  "description": "Intel XeSS Super Resolution as the XeSS temporal upscaler (D3D12 and Vulkan). Needs the Intel XeSS SDK from ThirdPartyBootstrap; libxess.dll is opened from the executable folder on first use.",
+  "category": "Rendering",
+  "enabledByDefault": false,
+  "modules": [
+    {
+      "name": "IntelXeSSUpscaler",
+      "type": "Runtime",
+      "loadingPhase": "PostConfigInit",
+      "platforms": ["Windows"]
+    }
+  ],
+  "platforms": ["Windows"]
+}

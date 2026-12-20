@@ -19,6 +19,17 @@ public:
     virtual uint32 DeviceExtensions(void* instance, void* physicalDevice,
                                     Span<const char*> out) noexcept = 0;
 
+    // 켜 달라는 device 기능을 장치 생성의 기능 사슬에 더한다(Renderer 50.8절 UP4a — XeSS
+    // xessVKGetRequiredDeviceFeatures). *features는 사슬 머리(VkPhysicalDeviceFeatures2*)이고,
+    // provider는 사슬 안 구조의 칸을 켜거나 구조를 붙인 뒤 새 머리를 *features에 둔다. 붙인 구조는
+    // 장치 생성 동안 살아 있어야 한다. 기본은 아무것도 하지 않는다(확장 이름만 필요한 provider).
+    virtual void PatchDeviceFeatures(void* instance, void* physicalDevice,
+                                     void** features) noexcept {
+        (void)instance;
+        (void)physicalDevice;
+        (void)features;
+    }
+
 protected:
     ~VulkanExtensionProvider() = default;
 };
@@ -101,6 +112,13 @@ public:
         }
 
         return written;
+    }
+
+    // 넣은 순서대로 provider들이 기능 사슬(features — 머리 포인터의 주소)을 고치게 한다.
+    void PatchDeviceFeatures(void* instance, void* physicalDevice, void** features) const noexcept {
+        for (uint32 index = 0; index < count_; ++index) {
+            providers_[index]->PatchDeviceFeatures(instance, physicalDevice, features);
+        }
     }
 
 private:

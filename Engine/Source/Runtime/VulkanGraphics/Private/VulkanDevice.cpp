@@ -748,8 +748,8 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
     ycbcrEnabled.pNext = astcHdr_    ? static_cast<void*>(&astcHdrEnabled)
                          : atomic64_ ? static_cast<void*>(&atomicEnabled)
                                      : nullptr;
-    // 외부 SDK 요청(NGX 등)은 엔진 확장 뒤에 붙인다. 켜기만 하고 그 확장의 기능 구조(pNext)는 넣지
-    // 않는다(NGX GetFeatureDeviceExtensionRequirements는 확장 이름만 요구한다).
+    // 외부 SDK 요청(NGX·XeSS)은 엔진 확장 뒤에 붙인다. 기능 구조는 아래 사슬 고치기가 더한다
+    // (NGX는 확장 이름만, XeSS는 기능도 요구한다 — UP4a).
     if (desc.vulkanExtensions != nullptr) {
         const char* requested[MaxEnabledExtensions] = {};
         const uint32 requestedCount = desc.vulkanExtensions->CollectDevice(
@@ -798,20 +798,32 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
     info.pQueueCreateInfos = &queue;
     info.enabledExtensionCount = enabledCount;
     info.ppEnabledExtensionNames = enabled;
-    info.pEnabledFeatures = &features;
     VkPhysicalDeviceSynchronization2FeaturesKHR sync2Enabled = {};
     sync2Enabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
     sync2Enabled.synchronization2 = VK_TRUE;
     sync2Enabled.pNext = &ycbcrEnabled;
-    info.pNext = sync2Feature ? static_cast<const void*>(&sync2Enabled)
-                              : static_cast<const void*>(&ycbcrEnabled);
+    // core 기능은 pEnabledFeatures 대신 사슬 머리 VkPhysicalDeviceFeatures2에 둔다(1.1 core —
+    // 외부 SDK가 사슬을 고칠 수 있게, Renderer 50.8절 UP4a. XeSS는 pEnabledFeatures를 금한다).
+    VkPhysicalDeviceFeatures2 enabled2 = {};
+    enabled2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    enabled2.features = features;
+    enabled2.pNext =
+        sync2Feature ? static_cast<void*>(&sync2Enabled) : static_cast<void*>(&ycbcrEnabled);
+    void* chain = &enabled2;
+    if (desc.vulkanExtensions != nullptr) {
+        desc.vulkanExtensions->PatchDeviceFeatures(instance_, physical_, &chain);
+    }
+
+    info.pNext = chain;
+    info.pEnabledFeatures = nullptr;
     result = functions_.vkCreateDevice(physical_, &info, nullptr, &device_);
     if (result != VK_SUCCESS) {
         device_ = VK_NULL_HANDLE;
         return Fail("vkCreateDevice", result);
     }
 
-    enabledFeatures_ = features;
+    // 외부 요청이 켠 core 기능까지 기록한다.
+    enabledFeatures_ = enabled2.features;
 
     const char* missingFunction = LoadDeviceFunctions(device_, functions_);
     if (missingFunction != nullptr) {

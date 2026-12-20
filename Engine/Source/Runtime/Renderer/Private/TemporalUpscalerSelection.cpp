@@ -15,6 +15,10 @@ constexpr float FsrQualityRatios[UpscalerQualityModeCount] = {0.0f, 1.0f, 1.5f, 
 constexpr float DlssQualityRatios[UpscalerQualityModeCount] = {0.0f,   1.0f, 1.5f,
                                                                1.724f, 2.0f, 3.0f};
 
+// XeSS 품질 모드 비율이다(XeSS SR 개발 안내 1.3+ 고정 표 — NativeAA 1, Quality 1.7, Balanced 2,
+// Performance 2.3, UltraPerformance 3).
+constexpr float XeSSQualityRatios[UpscalerQualityModeCount] = {0.0f, 1.0f, 1.7f, 2.0f, 2.3f, 3.0f};
+
 } // namespace
 
 bool UsesTemporalUpsampling(const PostSettings& post) noexcept {
@@ -71,6 +75,11 @@ float DlssUpscaleRatio(UpscalerQualityMode mode) noexcept {
     return index < UpscalerQualityModeCount ? DlssQualityRatios[index] : 0.0f;
 }
 
+float XeSSUpscaleRatio(UpscalerQualityMode mode) noexcept {
+    const uint32 index = static_cast<uint32>(mode);
+    return index < UpscalerQualityModeCount ? XeSSQualityRatios[index] : 0.0f;
+}
+
 Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,
                                               UpscalerQualityMode mode) noexcept {
     if (static_cast<uint32>(method) >= TemporalUpscalerMethodCount ||
@@ -87,7 +96,7 @@ Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,
     case TemporalUpscalerMethod::Dlss:
         return Result<float>::Success(1.0f / DlssUpscaleRatio(mode));
     case TemporalUpscalerMethod::XeSS:
-        return Result<float>::Failure(ErrorCode::NotFound);
+        return Result<float>::Success(1.0f / XeSSUpscaleRatio(mode));
     }
 
     return Result<float>::Failure(ErrorCode::InvalidArgument);

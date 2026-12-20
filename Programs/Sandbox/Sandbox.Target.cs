@@ -10,11 +10,12 @@ public sealed class SandboxTarget : TargetRules
 
     public override bool CheckPublicHeaders => true;
 
-    // NVIDIA DLSS temporal upscaler plugin (Docs/Design/Renderer section 50.7 UP3d — disabled by default, Windows only). Its SDK comes from
-    // ThirdPartyBootstrap; without it only builds that reach the plugin fail, with the bootstrap hint.
+    // NVIDIA DLSS and Intel XeSS temporal upscaler plugins (Docs/Design/Renderer sections 50.7 UP3d and 50.8 UP4d — disabled by default,
+    // Windows only). Their SDKs come from ThirdPartyBootstrap; without them only builds that reach the plugins fail, with the bootstrap hint.
     public override IReadOnlyList<PluginReference> Plugins =>
     [
-        new("NvidiaDlss", true) { Platforms = [NativePlatform.Windows] }
+        new("NvidiaDlss", true) { Platforms = [NativePlatform.Windows] },
+        new("IntelXeSS", true) { Platforms = [NativePlatform.Windows] }
     ];
 
     // The development shader provider starts ShaderCompileWorker (Docs/Design/ShaderSystem section 16.1 SSD19). Sandbox is a Game target, so the

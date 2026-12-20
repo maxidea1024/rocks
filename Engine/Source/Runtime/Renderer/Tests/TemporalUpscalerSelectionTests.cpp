@@ -280,8 +280,8 @@ TEST(TemporalUpscaler_ResolveAlphaAndProjection) {
           StringView("ProjectionUnsupported"));
 }
 
-// 품질 모드 비율: FSR 1, 1/1.5, 1/1.7, 1/2, 1/3, DLSS 1, 1/1.5, 1/1.724, 1/2, 1/3(손 계산
-// 다섯). Custom·Builtin 거부, XeSS는 SDK 질의 전.
+// 품질 모드 비율: FSR 1, 1/1.5, 1/1.7, 1/2, 1/3, DLSS 1, 1/1.5, 1/1.724, 1/2, 1/3, XeSS 1,
+// 1/1.7, 1/2, 1/2.3, 1/3(손 계산 다섯). Custom·Builtin 거부.
 TEST(TemporalUpscaler_QualityFraction) {
     const struct {
         UpscalerQualityMode mode;
@@ -313,6 +313,24 @@ TEST(TemporalUpscaler_QualityFraction) {
         CHECK(fraction.Value() == row.fraction);
     }
 
+    const struct {
+        UpscalerQualityMode mode;
+        float fraction;
+    } xess[] = {{UpscalerQualityMode::NativeAA, 1.0f},
+                {UpscalerQualityMode::Quality, 1.0f / 1.7f},
+                {UpscalerQualityMode::Balanced, 0.5f},
+                {UpscalerQualityMode::Performance, 1.0f / 2.3f},
+                {UpscalerQualityMode::UltraPerformance, 1.0f / 3.0f}};
+    for (const auto& row : xess) {
+        auto fraction =
+            render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::XeSS, row.mode);
+        REQUIRE(fraction);
+        CHECK(fraction.Value() == row.fraction);
+    }
+
+    CHECK(render::XeSSUpscaleRatio(UpscalerQualityMode::Performance) == 2.3f);
+    CHECK(render::XeSSUpscaleRatio(UpscalerQualityMode::Custom) == 0.0f);
+    CHECK(render::XeSSUpscaleRatio(static_cast<UpscalerQualityMode>(6)) == 0.0f);
     CHECK(render::DlssUpscaleRatio(UpscalerQualityMode::Balanced) == 1.724f);
     CHECK(render::DlssUpscaleRatio(UpscalerQualityMode::Custom) == 0.0f);
     CHECK(render::DlssUpscaleRatio(static_cast<UpscalerQualityMode>(6)) == 0.0f);
@@ -324,9 +342,6 @@ TEST(TemporalUpscaler_QualityFraction) {
     CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Builtin,
                                                   UpscalerQualityMode::Quality)
               .Error() == ErrorCode::Unsupported);
-    CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::XeSS,
-                                                  UpscalerQualityMode::Performance)
-              .Error() == ErrorCode::NotFound);
     CHECK(render::TemporalUpscalerQualityFraction(static_cast<TemporalUpscalerMethod>(7),
                                                   UpscalerQualityMode::Quality)
               .Error() == ErrorCode::InvalidArgument);
@@ -336,7 +351,9 @@ TEST(TemporalUpscaler_QualityFraction) {
 }
 
 // 가장 가까운 품질 모드(50.7절 UP3d 8): DLSS 0.6 → Balanced(|0.58 − 0.6| < |0.667 − 0.6|),
-// 0.9 → NativeAA, 0.5 → Performance, 0.34 → UltraPerformance, FSR 0.6 → Balanced(1/1.7).
+// 0.9 → NativeAA, 0.5 → Performance, 0.34 → UltraPerformance, FSR 0.6 → Balanced(1/1.7), XeSS
+// 0.6 → Quality(1/1.7 ≈ 0.588), 0.45 → Performance(1/2.3 ≈ 0.435), 0.38 → UltraPerformance
+// (|0.333 − 0.38| < |0.435 − 0.38|).
 // fraction이 (0, 1] 밖·NaN이면 InvalidArgument, 비율 표가 없는 방식은 그 오류다.
 TEST(TemporalUpscaler_NearestQualityMode) {
     const struct {
@@ -352,6 +369,10 @@ TEST(TemporalUpscaler_NearestQualityMode) {
         {TemporalUpscalerMethod::Dlss, 0.34f, UpscalerQualityMode::UltraPerformance},
         {TemporalUpscalerMethod::Dlss, 0.1f, UpscalerQualityMode::UltraPerformance},
         {TemporalUpscalerMethod::Fsr, 0.6f, UpscalerQualityMode::Balanced},
+        {TemporalUpscalerMethod::XeSS, 0.6f, UpscalerQualityMode::Quality},
+        {TemporalUpscalerMethod::XeSS, 0.45f, UpscalerQualityMode::Performance},
+        {TemporalUpscalerMethod::XeSS, 0.38f, UpscalerQualityMode::UltraPerformance},
+        {TemporalUpscalerMethod::XeSS, 1.0f, UpscalerQualityMode::NativeAA},
     };
     for (const auto& row : rows) {
         auto mode = render::NearestUpscalerQualityMode(row.method, row.fraction);
@@ -367,8 +388,6 @@ TEST(TemporalUpscaler_NearestQualityMode) {
 
     CHECK(render::NearestUpscalerQualityMode(TemporalUpscalerMethod::Builtin, 0.5f).Error() ==
           ErrorCode::Unsupported);
-    CHECK(render::NearestUpscalerQualityMode(TemporalUpscalerMethod::XeSS, 0.5f).Error() ==
-          ErrorCode::NotFound);
 }
 
 // view 상태: 같은 (방식, 이유)는 한 번, 이유가 사라졌다 다시 생기면 또 한 번, 다른 이유면 다시.

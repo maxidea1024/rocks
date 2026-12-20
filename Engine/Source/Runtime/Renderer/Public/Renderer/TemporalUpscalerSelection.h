@@ -78,9 +78,14 @@ ROCKS_RENDERER_API float FsrUpscaleRatio(UpscalerQualityMode mode) noexcept;
 // 수 없는 값은 0이다.
 ROCKS_RENDERER_API float DlssUpscaleRatio(UpscalerQualityMode mode) noexcept;
 
+// XeSS 품질 모드의 출력 ÷ render 비율이다(50.8절 UP4c — XeSS SR 개발 안내 1.3+ 고정 표: NativeAA
+// 1, Quality 1.7, Balanced 2, Performance 2.3, UltraPerformance 3). Custom·알 수 없는 값은 0이다.
+// 실제 입력 범위는 어댑터가 xessGetOptimalInputResolution으로 확인한다.
+ROCKS_RENDERER_API float XeSSUpscaleRatio(UpscalerQualityMode mode) noexcept;
+
 // 품질 모드의 화면 비율(render ÷ 출력)이다(50.5절 4). 오류: Custom InvalidArgument(호출자가 화면
-// 비율을 쓴다), Builtin에 Custom 아닌 모드 Unsupported, XeSS NotFound(UP4가 SDK 질의 값을
-// 준다), 알 수 없는 방식·모드 InvalidArgument. DLSS는 DlssUpscaleRatio 표다.
+// 비율을 쓴다), Builtin에 Custom 아닌 모드 Unsupported, 알 수 없는 방식·모드 InvalidArgument.
+// DLSS는 DlssUpscaleRatio, XeSS는 XeSSUpscaleRatio 표다.
 //   TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Fsr, UpscalerQualityMode::Performance)
 //       → 0.5
 ROCKS_RENDERER_API Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,

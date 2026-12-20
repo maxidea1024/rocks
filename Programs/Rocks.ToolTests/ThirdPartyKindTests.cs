@@ -88,6 +88,21 @@ internal static class ThirdPartyKindTests
             Verify.That(PolicyChecks.ThirdParty(fixture.Root).Count != 0, "download library without a module rule accepted");
         }
 
+        // link 파일이 없는 download(헤더·재배포·고지만 — 실행 때 DLL을 여는 SDK, Docs/Design/Renderer 50.8절 UP4b XeSS).
+        using (TemporaryDirectory fixture = new())
+        {
+            JsonObject manifest = DownloadManifest();
+            JsonArray files = Host(manifest)["files"]!.AsArray();
+            files.RemoveAt(2);
+            files.RemoveAt(1);
+            WriteDownloadFixture(fixture, manifest);
+            NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+            ThirdPartyHost host = ThirdPartyManifest.Read(fixture.FilePath(DownloadLibrary)).Binary!.Host("windows-x64");
+            Verify.That(host.Files.Select(file => file.Role)
+                            .SequenceEqual([ThirdPartyFileRole.Header, ThirdPartyFileRole.Redist, ThirdPartyFileRole.Notice]),
+                "download without link files was not read");
+        }
+
         foreach ((string label, Action<JsonObject> change) in new (string, Action<JsonObject>)[]
                  {
                      ("url without the pinned commit", manifest => HostFile(manifest)["url"] = "https://example.invalid/sdk/raw/main/include/fake_dl.h"),
