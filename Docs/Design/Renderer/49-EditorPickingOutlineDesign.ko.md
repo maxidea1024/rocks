@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494)
+## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy)
 
 Strata 레벨 viewport의 클릭 선택·사각형 선택·선택 외곽선(Strata 42장 42.4절 계약 — SP-RN2a·SP-RN2b)을 렌더러에 들인다. UE 5.8의 hit proxy pass와 `PostProcessSelectionOutline`을 따른다. 클릭 결과가 다음 프레임에 오는 것(UE는 동기 렌더)만 다르다.
 
@@ -43,6 +43,7 @@ Strata 레벨 viewport의 클릭 선택·사각형 선택·선택 외곽선(Stra
 |---|---|---|
 | SP-RN2a | picking: 요청·결과 형식, RenderBase readback tag, hit proxy pass, 점·사각형 모음 CS, 결과 해석 | — |
 | SP-RN2b | 선택 외곽선: 인스턴스 flag, 선택 깊이 pass, 외곽선 합성 | SP-RN2a(hit proxy 셰이더) |
+| SP-RN2c | 편집 요소 hit proxy: 단순 요소 id, hit proxy 요소 pass, 결과 형식 2, WorldIntegration visualizer id·찾기(49.8절) | SP-RN2a, RS13d2 |
 
 두 단계를 한 묶음으로 구현한다(Strata ST9c1이 둘을 같이 쓴다).
 
@@ -172,8 +173,22 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 4. 클릭 결과는 다음 프레임 이후 readback이다(UE 동기 렌더 — Strata 42.7절 2).
 5. 사각형은 GPU에서 집합으로 모은다(UE는 지도 전체를 CPU로 읽는다 — 결과는 같다).
 
-### 49.8 개정 이력
+### 49.8 SP-RN2c 편집 요소 hit proxy 세부(개정 512)
+
+근거: UE는 컴포넌트 proxy가 편집 선·sprite를 PDI로 그릴 때 `PDI->SetHitProxy(new HActor(owner, component))`를 걸고(예: `Components/BoxComponent.cpp` `FDrawBoxSceneProxy::GetDynamicMeshElements` → `DrawOrientedWireBox`, `ShapeComponent`·`DrawFrustumComponent`·`ArrowComponent`·`BillboardComponent`), hit proxy pass가 `View.SimpleElementCollector`·`BatchedViewElements`를 그 hit proxy id 색으로 다시 그린다(`SceneHitProxyRendering.cpp` `DrawHitProxies` — `FBatchedElements::Draw(bHitTesting = true)`가 요소마다 `HitProxyId.GetColor()`를 쓴다). 그래서 TriggerBox·Volume의 wire 상자, 화살표, billboard를 viewport에서 고를 수 있다. 줄 판정은 hit proxy 지도의 같은 영역 규칙(±`HitProxySize`)이다. Rocks SP-RN2a는 렌더 인스턴스만 그리므로 WorldIntegration 시각화 요소(39.5e절 RS13d2 — `RenderSceneSubsystem::BuildVisualizerElements`의 선·삼각형·sprite)는 고를 수 없다(Strata ST9c1 보고).
+
+1. **요소 id**(RenderData `RenderSimpleElements.h`). `RenderSimpleLine`·`RenderSimplePoint`·`RenderSimpleTriangle`·`RenderSimpleSprite`에 `uint32 hitProxy = 0`을 더한다. 0은 없음(hit proxy pass에 그리지 않는다 — UE 기본 hit proxy 없음과 같다, line batcher 디버그 선). 0이 아니면 그 packet 안에서 호스트가 정한 id이고 `[1, EditorPickMaxElementProxies]`(2^20)다. 범위 밖이면 그 요소를 hit proxy에서 빼고 packet마다 Warning 한 번이다.
+2. **hit proxy 색.** 인스턴스는 지금처럼 GPU Scene 행 + 1(행 < 2^31)이고, 요소는 `id | 0x8000'0000`(bit 31 = 요소 표지)이다. 같은 `EditorHitProxy`·`EditorHitProxyDepth` 대상에 인스턴스 다음으로 그린다: World 그룹은 깊이 시험·쓰기(인스턴스와 서로 가린다), Foreground 그룹은 깊이 시험 없이 그 위다(39장 깊이 그룹 규칙). 수집은 셋 다(Normal·Debug·Editor — view가 그리는 집합만)이고 `hitProxy != 0`인 요소만 그린다.
+3. **그리기.** 단순 요소 정점 생성(`SimpleElementVertices` — view마다 clip 좌표)을 그대로 쓰고 색 칸에 id byte(R = 하위)를 넣는다. 셰이더는 `SimpleElement.rsf`의 새 permutation `SIMPLE_ELEMENT_HIT_PROXY`다: 색을 바꾸지 않고 그대로 쓴다(RGBA8Unorm 대상 → byte 그대로), sprite는 masked 판정(텍스처 알파 × 색 알파 대신 텍스처 알파 < 기준이면 버림 — id 바이트의 알파는 판정에 쓰지 않는다)만 하고 id를 쓴다. 선 두께·점 크기는 화면 그림과 같다(UE도 같은 굵기 — 클릭 영역 ±5가 가는 선을 잡는다). jitter 없는 편집 view 상수(49.4절)다.
+4. **모음 CS.** 점: 픽셀 값의 bit 31이 서면 항목 (index = 값 & 0x7FFF'FFFF, generation = `EditorPickElementGeneration` 0xFFFF'FFFF), 아니면 지금 규칙(행 + 1 → 인스턴스 id). 깊이 유효·장면 깊이는 요소 픽셀에도 같다. 사각형: 단계 다섯을 가상 행 범위 `[0, 행 high water + 요소 id 최대)`로 넓힌다 — 요소 id k는 가상 행 `행 high water + k − 1`이고, `RectWrite`가 그 행에 (k, `EditorPickElementGeneration`)을 쓴다. 용량 = min(사각형 픽셀 수, 행 high water + 요소 id 최대). 요소 id 최대는 그 view에 그린 요소의 최대 id다(렌더러가 센다).
+5. **결과 형식 2.** `EditorPickFormatVersion` 2. 머리 texel 14·15 = 판정 packet 프레임 번호 하위·상위(요소 id는 그 packet 기준이라 호스트가 표를 찾는다). `EditorPickResult`에 `uint64 frame`과 `Array<uint32> elements`(점: 폭 × 높이 행 순 — 0 = 빈 칸이거나 인스턴스 칸, 사각형: 중복 없는 집합)를 더한다. `instances`는 지금과 같다(점: 요소 칸은 null id). 해석은 generation `EditorPickElementGeneration` 항목을 `elements`로 보낸다. `EncodeEditorPickResult`도 같이 바꾼다. 형식 1 blob은 CorruptData(호환 없음 — 렌더러와 호스트는 같은 빌드다).
+6. **WorldIntegration.** `BuildVisualizerElements`가 visualizer 칸 index + 1을 그 칸 요소들의 `hitProxy`로 단다(화살표 삼각형·frustum·shape 선·billboard sprite 모두 — 그 칸의 컴포넌트). 칸 수가 상한을 넘으면 넘는 칸은 0(Warning 한 번). packet마다 (프레임 번호, 칸 → 컴포넌트 handle 표)를 고리 8칸에 남긴다(editor pick 요청이 실린 packet만). 찾기 API: `Optional<ObjectHandle> FindVisualizerComponent(uint64 frame, uint32 element) const` — 고리에 그 프레임이 없거나(늦은 결과) 칸이 비었으면 없음. handle이 지워진 컴포넌트면 호출자의 `World` 조회가 거른다(handle generation). 선택 외곽선(49.5절)은 인스턴스만이다 — 요소 선택 강조는 UE처럼 그 컴포넌트가 선택 색으로 다시 그린다(Strata가 `ShapeColor` 대신 선택색을 싣는 일 — 후속).
+7. **시험.** RenderData: 형식 2 왕복(점 — 인스턴스·요소 섞임, 사각형 — 요소 집합, frame 64 bit), 형식 1 blob CorruptData, 요소 generation 항목 해석. Renderer: 요소 id 범위 밖 Warning·제외, 요소 id 최대 계산, hit proxy 요소 묶음(0 제외, 그룹별). WorldIntegration: visualizer id 부여(칸 + 1·상한), 고리(8칸 넘으면 가장 오래된 것 버림·없는 프레임 없음·빈 칸 없음). Sandbox GPU self-test(형식 넷): 두 Cube 장면에 wire 상자(선)·sprite 하나 — 점 picking이 선 위 픽셀에서 요소 id, Cube 뒤 World 선은 가려짐, Foreground 선은 위, 사각형이 인스턴스 둘과 요소 둘을 모음, sprite masked 구멍은 뒤 물체.
+8. **나눔.** SP-RN2c1 RenderData·결과 형식 2·해석(시험), SP-RN2c2 렌더러 hit proxy 요소 pass·셰이더 permutation·모음 CS 넓히기, SP-RN2c3 WorldIntegration id·고리·찾기 API, SP-RN2c4 GPU self-test. Strata는 c3 API로 ST9c1에 shape·billboard 선택을 잇는다.
+
+### 49.9 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 512 | 2026-12-20 | SP-RN2c 편집 요소 hit proxy(49.8절 — Strata ST9c1 요청: TriggerBox·Volume wire·화살표·billboard 고르기): 단순 요소 `hitProxy` id, 요소 색 bit 31, `SIMPLE_ELEMENT_HIT_PROXY` permutation, 모음 CS 가상 행, 결과 형식 2(packet 프레임·elements), WorldIntegration visualizer id·고리·`FindVisualizerComponent` |
 | 494 | 2026-12-19 | 장 신설: UE hit proxy·선택 외곽선 확인, SP-RN2a(요청·결과·hit proxy pass·모음 CS·readback tag)·SP-RN2b(flag·선택 깊이·외곽선 합성) 세부. 구현에서 정정: 깊이는 장면 깊이 형식·1표본, 사각형 모음은 원자 연산 없는 단계 다섯(`EditorPickCompute` permutation), 선택 깊이는 따로 된 셰이더 타입·hit proxy 항목 재묶음, 반투명은 `HitProxyTranslucent` pass, 게시 API에 executed, 결과 쓰기(`EncodeEditorPickResult`), 게임 쪽 선택·찾기 API |
