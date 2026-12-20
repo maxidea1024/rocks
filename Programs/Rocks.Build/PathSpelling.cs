@@ -101,6 +101,7 @@ public sealed class PathSpelling
                 PublicIncludeDirectories = FixAll(module.PublicIncludeDirectories),
                 PrivateIncludeDirectories = FixAll(module.PrivateIncludeDirectories),
                 PrebuiltLibraries = FixAll(module.PrebuiltLibraries),
+                RedistributableFiles = FixAll(module.RedistributableFiles),
                 AdditionalInputs = FixAll(module.AdditionalInputs),
                 UnityExclude = FixAll(module.UnityExclude),
                 PrivatePchHeader = module.PrivatePchHeader is null ? null : Fix(module.PrivatePchHeader)

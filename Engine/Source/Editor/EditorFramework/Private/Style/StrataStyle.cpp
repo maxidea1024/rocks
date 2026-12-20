@@ -1,5 +1,7 @@
 #include <EditorFramework/Style/StrataStyle.h>
 
+#include "../Home/HomeStyle.h"
+
 #include <UiCore/StyleRegistry.h>
 
 namespace rocks::editor {
@@ -82,7 +84,11 @@ Result<void> AddStrataStyles(ui::StyleSet& styles) noexcept {
         return set;
     }
 
-    return styles.Set(StrataStyleKeys::PanelHintPadding, PanelHintPaddingValue);
+    if (auto set = styles.Set(StrataStyleKeys::PanelHintPadding, PanelHintPaddingValue); !set) {
+        return set;
+    }
+
+    return AddHomeScreenStyles(styles);
 }
 
 } // namespace rocks::editor

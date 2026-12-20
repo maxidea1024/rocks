@@ -433,6 +433,8 @@ TEST(UnrealExchange_MaterialSettingsEnumValues) {
             {"BlendMode", "BLEND_Modulate", static_cast<uint32>(BlendMode::Modulate), blend},
             {"BlendMode", "BLEND_AlphaComposite", static_cast<uint32>(BlendMode::AlphaComposite),
              blend},
+            {"BlendMode", "BLEND_AlphaHoldout", static_cast<uint32>(BlendMode::AlphaHoldout),
+             blend},
             {"BlendMode", "BLEND_TranslucentColoredTransmittance",
              static_cast<uint32>(BlendMode::Translucent), blend},
             {"BlendMode", "BLEND_TranslucentGreyTransmittance",
@@ -592,8 +594,8 @@ TEST(UnrealExchange_MaterialSettingsEnumTables) {
 }
 
 // 경고: 필드 + TODO 칸(테셀레이션·물리 재질·조명 굽기·미리보기 메시)과 TODO 사용 플래그의 기본값
-// 아닌 값, 모르는 키, Flatten의 모르는 멤버, Rocks에 없는 값(BLEND_AlphaHoldout — 기본 Opaque가
-// 남는다), ColoredTransmittance는 Substrate 프로젝트에서만 경고하고 둘 다 Translucent다.
+// 아닌 값, 모르는 키, Flatten의 모르는 멤버, Rocks에 없는 값(MD_RuntimeVirtualTexture — 기본
+// Surface가 남는다), ColoredTransmittance는 Substrate 프로젝트에서만 경고하고 둘 다 Translucent다.
 TEST(UnrealExchange_MaterialSettingsWarnings) {
     SystemAllocator allocator;
     {
@@ -609,7 +611,7 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
                 {"settings.bEnableTessellation", "true"},
                 {"settings.bUsedWithNanite", "true"},
                 {"settings.LightmassSettings.EmissiveBoost", "2"},
-                {"settings.BlendMode", R"("BLEND_AlphaHoldout")"},
+                {"settings.MaterialDomain", R"("MD_RuntimeVirtualTexture")"},
                 {"settings.UserTextureDivisor.Z", "4"},
                 {"settings.PreviewMesh", R"({"objectPath": "/Game/P/SM.SM"})"},
                 {"settings.bFutureFlag", "true"},
@@ -619,16 +621,19 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
             REQUIRE(attempt.prepared);
             REQUIRE(attempt.error == ErrorCode::None);
             // 최상위 경고(설정 순서) 뒤에 묶음 행(postProcess의 UserTextureDivisor)의 경고가 온다.
-            const uint64 expected[] = {RowOf("BlendMode"),           RowOf("bEnableTessellation"),
-                                       RowOf("bUsedWithNanite"),     RowOf("LightmassSettings"),
-                                       ExchangeUnknownSettingDetail, RowOf("UserTextureDivisor")};
+            const uint64 expected[] = {
+                RowOf("MaterialDomain"),
+                RowOf("bEnableTessellation"),
+                RowOf("bUsedWithNanite"),
+                RowOf("LightmassSettings"),   ExchangeUnknownSettingDetail,
+                RowOf("UserTextureDivisor")};
             REQUIRE(attempt.warnings.Size() == sizeof(expected) / sizeof(expected[0]));
             for (usize index = 0; index < attempt.warnings.Size(); ++index) {
                 CHECK(attempt.warnings[index].code == AssetDiagnosticCode::UnsupportedSetting);
                 CHECK(attempt.warnings[index].detail == expected[index]);
             }
 
-            CHECK(attempt.traits.blendMode == BlendMode::Opaque);
+            CHECK(attempt.traits.domain == MaterialDomain::Surface);
         }
 
         for (const bool substrate : {false, true}) {

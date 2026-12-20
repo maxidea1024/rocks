@@ -61,8 +61,11 @@ bool HasMessage(const MaterialTranslation& out, StringView message) noexcept {
     return false;
 }
 
+// PostProcess는 알파 출력일 때만 Opacity를 쓴다(UE IsPropertyActive_Internal — 5.6.1절 MS11).
 MaterialTraitsDesc Translucent(MaterialDomain domain = MaterialDomain::Surface) noexcept {
-    return Traits(BlendMode::AlphaComposite, domain);
+    MaterialTraitsDesc traits = Traits(BlendMode::AlphaComposite, domain);
+    traits.postProcess.outputAlpha = domain == MaterialDomain::PostProcess;
+    return traits;
 }
 
 // node.pin의 첫 성분을 Opacity(opacity — AlphaComposite)나 AO(불투명)에 잇는다.

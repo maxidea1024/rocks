@@ -131,6 +131,7 @@ Result<void> EditorAssetSession::Open(const EditorAssetSessionConfig& config) no
     service.packages.read = read_;
     service.packages.registryContext = EditorAssetContext;
     service.packages.registryOptions.names = config.names;
+    service.packages.protectEngineContent = config.protectEngineContent;
     service.scheduler = config.scheduler;
     service.clock = clock_;
     // 임포터 표는 서비스가, 번역기는 세션이 쥔다(23장 STD51 — 번역은 세션이 직접 부른다).

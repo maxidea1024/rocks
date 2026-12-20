@@ -610,4 +610,34 @@ TEST(GpuScene_UnuploadedRangesAreRecovered) {
     CHECK(bench.gpu.UploadRanges().IsEmpty());
 }
 
+// SP-RN2b(Docs/Design/Renderer 49.5절): 편집 선택·하위 선택 인스턴스 플래그가 항목 플래그 비트
+// 2·3(정수값 float — 선택 깊이 pass가 선택 코드를 만든다)으로 올라가고, 플래그 갱신이 그 행을
+// 다시 올린다.
+TEST(GpuScene_EditorSelectionFlagBits) {
+    Bench bench;
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceAt(Mat4d::Identity())}};
+    adds[0].desc.flags |= render::RenderInstanceEditorSelected;
+    REQUIRE(bench.Add(adds));
+    REQUIRE(bench.gpu.UploadRanges().Size() == 1);
+    CHECK(bench.gpu.UploadData()[render::GpuSceneCurrentPositionFloat4].w ==
+          static_cast<float>(render::GpuSceneInstanceFlagEditorSelected));
+
+    const render::RenderInstanceFlagsUpdate subdued[] = {
+        {Instance(0), adds[0].desc.flags | render::RenderInstanceEditorSubdued}};
+    SceneChangeList changes;
+    changes.flagUpdates = subdued;
+    REQUIRE(bench.Apply(changes));
+    REQUIRE(bench.gpu.UploadRanges().Size() == 1);
+    CHECK(bench.gpu.UploadData()[render::GpuSceneCurrentPositionFloat4].w ==
+          static_cast<float>(render::GpuSceneInstanceFlagEditorSelected |
+                             render::GpuSceneInstanceFlagEditorSubdued));
+
+    const render::RenderInstanceFlagsUpdate cleared[] = {
+        {Instance(0), render::RenderInstanceVisible}};
+    changes.flagUpdates = cleared;
+    REQUIRE(bench.Apply(changes));
+    REQUIRE(bench.gpu.UploadRanges().Size() == 1);
+    CHECK(bench.gpu.UploadData()[render::GpuSceneCurrentPositionFloat4].w == 0.0f);
+}
+
 } // namespace gpu_scene_tests_file

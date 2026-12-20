@@ -9,6 +9,26 @@ namespace rocks::ui {
 namespace {
 
 constexpr LinearColor TransparentColor{0.0f, 0.0f, 0.0f, 0.0f};
+// backplate 모서리 반경·Play/Stop 전경 올림 채도·눌림 명도 배율이다(UE StarshipStyle.cpp
+// 6179·6195–6196·6229–6230행).
+constexpr float BackplateCornerRadius = 4.0f;
+constexpr float BackplateHoverSaturationScale = 0.5f;
+constexpr float BackplatePressedValueScale = 0.5f;
+// backplate 여백이다(UE 고정값 — 밀도 단계가 아니다, StarshipStyle.cpp 6179–6280행). 단추 여백
+// (왼쪽·위·오른쪽·아래)·칸 여백·구분선 여백을 칸 종류마다 둔다.
+constexpr Vec4 BackplateLeftButtonPadding{8.0f, 2.0f, 6.0f, 2.0f};
+constexpr Vec4 BackplateLeftSlotPadding{10.0f, 0.0f, 0.0f, 0.0f};
+constexpr Vec4 BackplateLeftSeparatorPadding{0.0f, 0.0f, 8.0f, 0.0f};
+constexpr Vec4 BackplateCenterButtonPadding{2.0f, 2.0f, 6.0f, 2.0f};
+constexpr Vec4 BackplateRightButtonPadding{2.0f, 2.0f, 8.0f, 2.0f};
+constexpr Vec4 BackplateRightSlotPadding{0.0f, 0.0f, 4.0f, 0.0f};
+constexpr Vec4 BackplateRightSeparatorPadding{4.0f, SlimToolBarSeparatorPaddingY, 8.0f,
+                                              SlimToolBarSeparatorPaddingY};
+constexpr Vec4 BackplateRightComboButtonPadding{7.0f, 2.0f, 6.0f, 2.0f};
+constexpr Vec4 BackplateRightComboSeparatorPadding{8.0f, 0.0f, 8.0f, 0.0f};
+// RightCombo 화살표 여백·콤보 칸 여백이다(6273·6280행).
+constexpr Vec4 BackplateComboArrowPadding{1.0f, 0.0f, 2.0f, 0.0f};
+constexpr Vec4 BackplateComboSlotPadding{1.0f, 0.0f, 8.0f, 0.0f};
 
 LinearColor SelectionColor() noexcept {
     return LinearColor::FromSRGB(Color::FromPackedRGBA(ToolBarSelectionRgba));
@@ -144,6 +164,83 @@ ToolBarStyle MakeSlimToolBarStyle(const StyleMetrics& metrics) noexcept {
     wrapCombo.button = wrapButton;
     bar.wrapButton.comboButton = wrapCombo;
     bar.wrapButton.expandBrush = ExpandBrush();
+    return bar;
+}
+
+ToolBarStyle MakeBackplateToolBarStyle(const StyleMetrics& metrics,
+                                       BackplateToolBarKind kind) noexcept {
+    // UE "AssetEditorToolbar"(2443–2465행)를 바탕으로 칸 종류마다 단추 바탕·여백·칸 여백을 바꾼다.
+    // 여백은 UE 고정값이다(밀도 단계가 아니다 — StarshipStyle.cpp 6179–6280행).
+    ToolBarStyle bar = MakeSlimToolBarStyle(metrics);
+    bar.showLabels = false;
+    const bool left = kind == BackplateToolBarKind::Left || kind == BackplateToolBarKind::LeftPlay;
+    const bool center =
+        kind == BackplateToolBarKind::Center || kind == BackplateToolBarKind::CenterStop;
+    // 모서리(왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래): Left (4, 0, 0, 4), Center 0, Right (0, 4, 4,
+    // 0).
+    const Vec4 corners = left     ? Vec4{BackplateCornerRadius, 0.0f, 0.0f, BackplateCornerRadius}
+                         : center ? Vec4{}
+                                  : Vec4{0.0f, BackplateCornerRadius, BackplateCornerRadius, 0.0f};
+    StyleBrush plate = StyleBrush::RoundedBox(ThemeSlot::Dropdown, 0.0f);
+    plate.cornerRadii = corners;
+    ButtonStyle& button = bar.button;
+    button.normal = plate;
+    button.hovered = plate;
+    button.pressed = plate;
+    button.disabled = plate;
+    switch (kind) {
+    case BackplateToolBarKind::Left:
+    case BackplateToolBarKind::LeftPlay:
+        button.normalPadding = BackplateLeftButtonPadding;
+        bar.buttonPadding = BackplateLeftSlotPadding;
+        bar.separatorPadding = BackplateLeftSeparatorPadding;
+        break;
+    case BackplateToolBarKind::Center:
+    case BackplateToolBarKind::CenterStop:
+        // Center는 Left의 구분선 여백을 물려받는다(UE 6210·6220행 — 칸 여백만 0).
+        button.normalPadding = BackplateCenterButtonPadding;
+        bar.buttonPadding = {};
+        bar.separatorPadding = BackplateLeftSeparatorPadding;
+        break;
+    case BackplateToolBarKind::Right:
+        button.normalPadding = BackplateRightButtonPadding;
+        bar.buttonPadding = BackplateRightSlotPadding;
+        bar.separatorPadding = BackplateRightSeparatorPadding;
+        break;
+    case BackplateToolBarKind::RightCombo:
+        // RightCombo는 Left를 복사하므로 칸 여백이 Left와 같다(UE 6261행).
+        button.normalPadding = BackplateRightComboButtonPadding;
+        bar.buttonPadding = BackplateLeftSlotPadding;
+        bar.separatorPadding = BackplateRightComboSeparatorPadding;
+        break;
+    }
+
+    button.pressedPadding = button.normalPadding;
+    // Play 초록·Stop 빨강, 올림 채도 x0.5·눌림 명도 x0.5(UE 6194–6203·6227–6237행 — 테마를 따른다).
+    if (kind == BackplateToolBarKind::LeftPlay || kind == BackplateToolBarKind::CenterStop) {
+        const ThemeSlot accent =
+            kind == BackplateToolBarKind::LeftPlay ? ThemeSlot::AccentGreen : ThemeSlot::AccentRed;
+        button.normalForeground = ColorRef::FromTheme(accent);
+        // 배율은 유효한 상수라 FromThemeScaled의 검사를 거치지 않고 필드에 바로 둔다.
+        ColorRef hovered = ColorRef::FromTheme(accent);
+        hovered.saturationScale = BackplateHoverSaturationScale;
+        ColorRef pressed = ColorRef::FromTheme(accent);
+        pressed.valueScale = BackplatePressedValueScale;
+        button.hoveredForeground = hovered;
+        button.pressedForeground = pressed;
+    }
+
+    // RightCombo는 UE "ComboButton"에 이 단추 바탕·세로 말줄임 화살표다(6271–6280행).
+    if (kind == BackplateToolBarKind::RightCombo) {
+        ComboButtonStyle combo = MakeComboButtonStyle(metrics);
+        combo.downArrowPadding = BackplateComboArrowPadding;
+        combo.downArrow = StyleBrush::Svg(icons::EllipsisVerticalNarrow,
+                                          icons::EllipsisVerticalNarrowSize, ThemeSlot::White);
+        combo.button = button;
+        bar.comboButton = combo;
+        bar.comboButtonPadding = BackplateComboSlotPadding;
+    }
+
     return bar;
 }
 

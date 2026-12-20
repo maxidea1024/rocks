@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -67,7 +68,9 @@ using InspectorValueFactory =
 
 // 값 칸 공장 등록부다(Docs/Design/RocksStrata 29장 STD112 — UE FPropertyEditorModule의
 // RegisterCustomPropertyTypeLayout과 기본 값 위젯 고르기). 값 종류(ValueKind)마다 기본 공장 하나,
-// struct TypeId마다 사용자 정의 공장 하나다. 찾기는 struct 필드면 그 TypeId 공장, 아니면 값 종류
+// struct TypeId마다 사용자 정의 공장 하나, 필드 ID마다 필드 공장 하나다(Localization 8.4절
+// "LZ5e5b 구현 규칙" LZ5e5b3 — UE IDetailCustomization이 속성 하나의 값 칸을 바꾸는 몫). Inspector
+// 원본의 찾기 순서는 필드 공장(그 필드 자신의 행 — 원소 행은 아니다) → struct TypeId 공장 → 값 종류
 // 공장이다. 같은 열쇠를 두 번 등록하면 AlreadyRegistered다(UE는 덮어쓴다 — Rocks는 조용히
 // 바꾸지 않는다). 소유 스레드(편집기 스레드) 전용이다.
 //
@@ -75,6 +78,7 @@ using InspectorValueFactory =
 //   InspectorValueEditors editors(allocator);
 //   (void)RegisterDefaultValueEditors(editors);
 //   (void)editors.RegisterStruct(TypeIdOf<Vector3>(), "MyModule", &MakeVectorRow);
+//   (void)editors.RegisterField(languageFieldId, "MyModule", &MakeLanguageRow);
 //   ...
 //   editors.UnregisterOwner("MyModule");   // 모듈을 내릴 때
 class ROCKS_INSPECTOR_API InspectorValueEditors {
@@ -94,12 +98,22 @@ public:
     Result<void> RegisterStruct(TypeId type, StringView owner,
                                 InspectorValueFactory factory) noexcept;
 
+    // 필드 공장을 등록한다. field는 필드의 안정 ID(FieldSchema::id — 상속 필드도 같은 ID라 파생
+    // 타입의 행에도 쓴다)다. 공장은 그 필드 자신의 행(값·struct·Optional의 안쪽 칸)을 만들고 후보
+    // 함수(Options) 콤보보다 앞선다. 오류: field가 빈 ID거나 owner가 비었거나 factory가 null
+    // InvalidArgument, 나머지는 RegisterKind와 같다.
+    Result<void> RegisterField(const Guid& field, StringView owner,
+                               InspectorValueFactory factory) noexcept;
+
     // owner가 등록한 공장을 모두 지우고 지운 수를 돌려준다.
     usize UnregisterOwner(StringView owner) noexcept;
 
     // 값 형식 type의 공장이다(struct는 그 TypeId, 그 밖은 종류 — 행 값 형식은 FieldHandle::Type,
-    // 없으면 null).
+    // 없으면 null). 필드 공장은 돌려주지 않는다(FindField).
     InspectorValueFactory Find(ValueType type) const noexcept;
+
+    // 필드 field의 필드 공장이다(없거나 빈 ID면 null).
+    InspectorValueFactory FindField(const Guid& field) const noexcept;
 
     usize Size() const noexcept {
         return entries_.Size();
@@ -109,16 +123,63 @@ private:
     struct Entry {
         ValueKind kind = ValueKind::Opaque;
         TypeId type{};
+        // 필드 공장의 필드 ID다(값 종류·struct 공장은 빈 ID).
+        Guid field{};
         String owner;
         InspectorValueFactory factory = nullptr;
     };
 
-    Result<void> Add(ValueKind kind, TypeId type, StringView owner,
+    Result<void> Add(ValueKind kind, TypeId type, const Guid& field, StringView owner,
                      InspectorValueFactory factory) noexcept;
 
     Allocator& allocator_;
     Array<Entry> entries_;
+    // 필드 공장 수다(0이면 FindField가 항목을 보지 않는다 — 행마다 부른다).
+    usize fieldEntries_ = 0;
 };
+
+// 후보 값 value의 보이는 글자를 out에 둔다(MakeLabeledOptionsCell — out은 빈 문자열로 온다).
+// value 뷰는 호출 동안만 유효하다. 편집기 스레드에서 항목을 지을 때마다(칸 만들기·펼침·다시 보이기)
+// 후보 수만큼 불린다. 실패는 그 오류다.
+using InspectorOptionLabeler = Delegate<Result<void>(StringView value, String& out)>;
+
+// 글자 붙은 후보 콤보에 빈 값 항목을 둘지다(Docs/Design/Localization 8.4절 "LZ5e5c 구현 규칙" —
+// UE SCulturePicker CanSelectNone).
+enum class InspectorEmptyOption : uint8 {
+    // 빈 값 항목이 없다. 지금 값이 비면 고름 없음이다.
+    Hidden,
+    // 맨 앞에 빈 값 항목(글자 "None" — Inspector.Combo.None을 지금 UI 언어로 푼 것)을 둔다.
+    // 지금 값이 비면 그 항목을 고르고, 그 항목을 고르면 빈 값(String 행은 빈 문자열, Name 행은
+    // None)을 쓴다. 빈 값이 "고르지 않음"이 아닌 뜻(예: 원문 언어)을 가질 때 쓴다.
+    Offered,
+};
+
+// 후보 함수(Options)가 있는 String·Name 행의 후보 콤보 칸을 항목 글자만 labeler로 바꿔 만든다
+// (Docs/Design/Localization 8.4절 "LZ5e5b 구현 규칙" LZ5e5b3 — UE SCulturePicker가 culture 이름을
+// 보이는 것). 칸은 기본 후보 콤보와 같다: 검색 콤보, 후보는 펼칠 때마다 다시 읽음, 지금 값이 후보
+// 밖이면 후보 앞에 더함, 읽기 전용 행은 꺼짐, 대상 값이 다르면 고름 없음. 저장 값은 값이고 글자는
+// 항목을 지을 때마다(펼침·다시 보이기) labeler로 다시 짓는다. 검색은 보이는 글자만 본다.
+//
+// empty가 Offered면 항목 순서는 빈 값 항목, 후보 밖의 지금 값, 후보다(후보 속 빈 값은 빈 값 항목
+// 하나로 친다). 빈 값 항목 글자는 Inspector가 기본 텍스트 공급자(DefaultTextContextProvider,
+// 없으면 원문 언어)로 "None"을 풀어 짓고 labeler는 부르지 않는다(풀지 못하면 칸마다 Warning 한
+// 번 뒤 원문 "None"). Hidden이면 빈 값 항목이 없다. 필드 공장
+// (InspectorValueEditors::RegisterField)이 부른다. labeler는 칸이 복사해 칸이 사는 동안 쥔다 —
+// 붙잡은 대상은 칸(Inspector 보기)보다 오래 살아야 한다.
+//
+// labeler가 실패하거나 대상이 사라지면 그 값은 값 글자 그대로이고 칸마다 Warning 한 번이다
+// (OutOfMemory는 칸 만들기 실패, 다시 보이기·펼침에서는 그 오류·Warning). 오류: labeler가
+// 비었음 InvalidArgument, 행이 String·Name이 아님 TypeMismatch, 할당 실패.
+//
+// 사용 예(필드 공장 안):
+//   return MakeLabeledOptionsCell(
+//       args, InspectorOptionLabeler::CreateLambda([](StringView value, String& out) noexcept {
+//           return out.TryAssign(LanguageLabel(value));
+//       }),
+//       InspectorEmptyOption::Offered);
+ROCKS_INSPECTOR_API Result<InspectorValueCell>
+MakeLabeledOptionsCell(const InspectorValueArgs& args, InspectorOptionLabeler labeler,
+                       InspectorEmptyOption empty) noexcept;
 
 // 기본 공장을 InspectorDefaultEditorsOwner 이름으로 등록한다(29장 STD112 — bool 체크 상자,
 // 정수·실수 숫자 칸, 문자열·Name 글자 상자, enum 콤보, Text·Guid·AssetId·Digest256 읽기 전용 글자,

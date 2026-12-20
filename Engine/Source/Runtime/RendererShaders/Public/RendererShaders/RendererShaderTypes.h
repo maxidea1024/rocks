@@ -226,12 +226,327 @@ ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizePixelType, "VolumetricFogVoxelizePix
 // 엔진 1/2 깊이 PS(R32Float — checkerboard min/max)와 엔진 합성 PS(장면 색에 One·SrcAlpha)다. VS는
 // FullscreenTriangleVertex다.
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudTracePixelType, "VolumetricCloudTracePixel");
+// 볼륨 구름 추적 CS(44.5g절 VC8a — UE MainCS): PS와 같은 원문·거르기·파라미터의 머티리얼 타입이고
+// compute·typed UAV load 형식만 컴파일한다. 출력은 쓰기 slot 0·1
+// (VolumetricCloudTraceColorOutputName·VolumetricCloudTraceDepthOutputName — PS의 RT0·RT1과 같은
+// 값), 묶음은 VolumetricCloudTraceGroupSize² 스레드다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudTraceComputeType, "VolumetricCloudTraceCompute");
+inline constexpr char VolumetricCloudTraceColorOutputName[] = "VolumetricCloudTraceColorOutput";
+inline constexpr char VolumetricCloudTraceDepthOutputName[] = "VolumetricCloudTraceDepthOutput";
+inline constexpr uint32 VolumetricCloudTraceGroupSize = 8;
+// min/max 깊이 추적 CS(44.5g절 VC8c — UE FCloudMinAndMaxDepth 퍼뮤테이션): 추적 CS와 같은 원문·
+// 거르기·요구 기능이고 진입점만 다르다. 쓰기 slot 0 색, 1 깊이 RGBA16Float
+// (VolumetricCloudTraceMinMaxDepthOutputName — 앞, 추적, closest, furthest), 2 closest 색
+// (VolumetricCloudTraceSecondaryOutputName)이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudTraceMinMaxComputeType, "VolumetricCloudTraceMinMaxCompute");
+inline constexpr char VolumetricCloudTraceMinMaxDepthOutputName[] =
+    "VolumetricCloudTraceMinMaxDepthOutput";
+inline constexpr char VolumetricCloudTraceSecondaryOutputName[] =
+    "VolumetricCloudTraceSecondaryOutput";
+// 일반 추적 CS의 쓰기 slot 2(44.5g절 VC8e2 — UE OutCloudAlphaHoldout, R16Float holdout 덮개)다.
+inline constexpr char VolumetricCloudTraceHoldoutOutputName[] = "VolumetricCloudTraceHoldoutOutput";
+// 빈 공간 건너뛰기 CS(44.5h절 VC7a — UE FRenderVolumetricCloudEmptySpaceSkippingCS): 추적 CS와 같은
+// 원문·거르기·요구 기능·파라미터이고 진입점만 다르다. 쓰기 slot 0이 앞 깊이
+// (VolumetricCloudEmptySpaceSkippingOutputName — R16Float km)이고 묶음은 1 × 1 × 64(Renderer
+// VolumetricCloudEmptySpaceSkippingSliceCount) 스레드다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudEmptySpaceSkippingComputeType,
+                       "VolumetricCloudEmptySpaceSkippingCompute");
+inline constexpr char VolumetricCloudEmptySpaceSkippingOutputName[] =
+    "VolumetricCloudEmptySpaceSkippingOutput";
+// 추적 CS 두 타입(VolumetricCloudTraceCompute·VolumetricCloudTraceMinMaxCompute)의 Bool 차원
+// VOLUMETRIC_CLOUD_LOCAL_LIGHTS(44.5h절 VC7b — UE FCloudSampleLocalLights)다. 퍼뮤테이션 1이
+// 표본마다 광원 격자의 local 광원을 더하는 판이다.
+inline constexpr char VolumetricCloudTraceLocalLightsDefine[] = "VOLUMETRIC_CLOUD_LOCAL_LIGHTS";
+inline constexpr uint32 VolumetricCloudTraceLocalLightsPermutation = 1;
+// 추적 CS 둘이 읽는 지역 안개 볼륨 버퍼(44.5g절 VC8d — MeshPassParameters 멤버, 버퍼 view slot
+// 4·5)의 이름이다.
+inline constexpr char VolumetricCloudTraceLocalFogVolumeDataName[] = "cloudLocalFogVolumeData";
+inline constexpr char VolumetricCloudTraceLocalFogVolumeTilesName[] = "cloudLocalFogVolumeTiles";
+// 이종 볼륨 단일 산란 CS(47.5b절 HV2 — UE RenderSingleScatteringWithLiveShadingCS): Volume 영역
+// 머티리얼 타입(정점 입력 축 없음, ShaderTypeDomainSpecific — 구름 추적 CS와 같은 거르기·요구
+// 기능)이다. 파라미터는 메시 pass 넷·HeterogeneousVolume(PerDraw)이고 쓰기 slot 0이 휘도 타깃
+// (HeterogeneousVolumeRadianceOutputName — RGBA16Float 읽고 쓰기), 버퍼 view slot 4가 광원 번호
+// 목록(HeterogeneousVolumeLightsName)이다. 묶음은 HeterogeneousVolumeGroupSize² 스레드다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeSingleScatteringComputeType,
+                       "HeterogeneousVolumeSingleScatteringCompute");
+inline constexpr char HeterogeneousVolumeRadianceOutputName[] = "HeterogeneousVolumeRadianceOutput";
+// 쓰기 slot 1은 holdout 타깃(R32Float 읽고 쓰기), slot 2는 장면 velocity(RG16Float 쓰기)다(47.5d절
+// HV5 — 쓰지 않는 dispatch는 1×1을 묶는다).
+inline constexpr char HeterogeneousVolumeHoldoutOutputName[] = "HeterogeneousVolumeHoldoutOutput";
+inline constexpr char HeterogeneousVolumeVelocityOutputName[] = "HeterogeneousVolumeVelocityOutput";
+// 쓰기 slot 3은 Beer 카메라 텍스처(47.5e절 HV6c1 — RGBA16Float 읽고 쓰기, HeterogeneousVolume 상수
+// hvLights.z가 0이면 쓰지 않는다 — 그때 1×1)다.
+inline constexpr char HeterogeneousVolumeBeerCameraOutputName[] =
+    "HeterogeneousVolumeBeerCameraOutput";
+inline constexpr char HeterogeneousVolumeLightsName[] = "heterogeneousVolumeLights";
+inline constexpr uint32 HeterogeneousVolumeGroupSize = 8;
+// 이종 볼륨 조명 캐시 머티리얼 CS(47.5c절 HV3 — UE FRenderLightingCacheWithLiveShadingCS, 같은
+// 원문)다. 파라미터는 단일 산란 CS와 같고 쓰기 slot 0이 캐시 3D 텍스처
+// (HeterogeneousVolumeLightingCacheOutputName — RGBA16Float 읽고 쓰기)다. 묶음은 4³ 스레드다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeLightingCacheComputeType,
+                       "HeterogeneousVolumeLightingCacheCompute");
+inline constexpr char HeterogeneousVolumeLightingCacheOutputName[] =
+    "HeterogeneousVolumeLightingCacheOutput";
+// 이종 볼륨 Beer 그림자 맵 머티리얼 CS(47.5e절 HV6a — UE
+// RenderVolumetricShadowMapForLightWithLiveShadingCS, 같은 원문)다. 파라미터는 단일 산란 CS와 같고
+// (HeterogeneousVolume 상수 hvShadow = (추적 거리, 기록 위치, 배열 층, 32-bit 0/1)) 쓰기 slot 0이
+// RGBA16Float, slot 1이 RGBA32Float 2D 배열 읽고 쓰기다. 묶음은 HeterogeneousVolumeGroupSize²
+// 스레드, z가 면이다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeShadowMapComputeType,
+                       "HeterogeneousVolumeShadowMapCompute");
+inline constexpr char HeterogeneousVolumeShadowMapOutputName[] =
+    "HeterogeneousVolumeShadowMapOutput";
+inline constexpr char HeterogeneousVolumeShadowMapOutput32Name[] =
+    "HeterogeneousVolumeShadowMapOutput32";
+// 이종 볼륨 AVSM 그림자 맵 머티리얼 CS(47.5e절 HV6b — UE
+// RenderVolumetricShadowMapForLightWithLiveShadingCS SHADOW_MAP_TYPE_AVSM, 같은 원문)다. 파라미터는
+// 단일 산란 CS와 같고(hvShadow = (추적 거리, 기록 위치, 절대·상대 오차 문턱), hvFeatures.z = 압축)
+// 쓰기 버퍼 slot 0이 linked list(R32Uint — 원소 2·r²·n·M)다. 묶음은 Beer CS와 같다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeAvsmShadowMapComputeType,
+                       "HeterogeneousVolumeAvsmShadowMapCompute");
+inline constexpr char HeterogeneousVolumeAvsmLinkedListOutputName[] =
+    "HeterogeneousVolumeAvsmLinkedListOutput";
+// 반투명 pass·이종 볼륨 CS가 버퍼 view slot 7로, Deferred 직접광이 slot 2로 읽는 AVSM 버퍼
+// (MeshPassParameters·DeferredLightingParameters 멤버 — 47.5e절 HV6b)의 이름이다.
+inline constexpr char HeterogeneousVolumeShadowAvsmName[] = "heterogeneousVolumeShadowAvsm";
+// 이종 볼륨 preshading 머티리얼 굽기 CS(47.5f절 HV7a — UE FHeterogeneousVolumesBakeMaterialCS)다.
+// 원문·파라미터·거르기는 단일 산란 CS와 같고 퍼뮤테이션 HETEROGENEOUS_VOLUME_BAKE_FORMAT
+// (HeterogeneousVolumeBakeFormat 번호)이 쓰기 형식이다. 쓰기 slot 0·1·2가 소멸·발광·albedo 3D
+// 텍스처이고 묶음은 HeterogeneousVolumeBakeGroupSize³ 스레드다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeBakeMaterialComputeType,
+                       "HeterogeneousVolumeBakeMaterialCompute");
+inline constexpr char HeterogeneousVolumeBakeExtinctionOutputName[] =
+    "HeterogeneousVolumeBakeExtinctionOutput";
+inline constexpr char HeterogeneousVolumeBakeEmissionOutputName[] =
+    "HeterogeneousVolumeBakeEmissionOutput";
+inline constexpr char HeterogeneousVolumeBakeAlbedoOutputName[] =
+    "HeterogeneousVolumeBakeAlbedoOutput";
+inline constexpr uint32 HeterogeneousVolumeBakeGroupSize = 4;
+// 굽기 쓰기 형식이다(퍼뮤테이션 번호 — 47.5f절 HV7a): R16Float, R11G11B10Float(RG11B10Ufloat),
+// RGBA16Float.
+enum class HeterogeneousVolumeBakeFormat : uint32 {
+    R16Float = 0,
+    R11G11B10Float = 1,
+    Rgba16Float = 2
+};
+inline constexpr uint32 HeterogeneousVolumeBakeFormatCount = 3;
+// preshaded 조명 캐시·단일 산란 엔진 CS(47.5f절 HV7a — UE RenderLightingCacheWithPreshadingCS·
+// RenderSingleScatteringWithPreshadingCS)다. 원문 HeterogeneousVolumePreshaded.rsf가 단일 산란
+// 원문을 구운 텍스처 판으로 include한다. 엔트리·파라미터·이름 표·묶음 크기는 머티리얼 판
+// (HeterogeneousVolumeLightingCacheCompute·HeterogeneousVolumeSingleScatteringCompute)과 같다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumePreshadedLightingCacheComputeType,
+                       "HeterogeneousVolumePreshadedLightingCacheCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumePreshadedSingleScatteringComputeType,
+                       "HeterogeneousVolumePreshadedSingleScatteringCompute");
+// AVSM 합치기·압축 엔진 CS(47.5e절 HV6b — UE CombineVolumetricShadowMapsCS·
+// CompressVolumetricShadowMapCS)와 Beer 카메라 변환 CS(47.5e절 HV6c1 — UE
+// ConvertBeerLawShadowMapToVolumetricShadowMapCS)다. 파라미터는 HeterogeneousVolumeAvsm(버퍼 view
+// slot 0·1 = list 입력, 쓰기 버퍼 slot 0 = 출력, Beer 카메라 텍스처)과 root 상수
+// HeterogeneousVolumeAvsmRoot, 묶음은 HeterogeneousVolumeGroupSize² 스레드, z가 면이다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeAvsmCombineComputeType,
+                       "HeterogeneousVolumeAvsmCombineCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeAvsmCompressComputeType,
+                       "HeterogeneousVolumeAvsmCompressCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeBeerToAvsmComputeType,
+                       "HeterogeneousVolumeBeerToAvsmCompute");
+inline constexpr char HeterogeneousVolumeAvsmListInput0Name[] = "heterogeneousVolumeAvsmListInput0";
+inline constexpr char HeterogeneousVolumeAvsmListInput1Name[] = "heterogeneousVolumeAvsmListInput1";
+inline constexpr char HeterogeneousVolumeAvsmOutputName[] = "heterogeneousVolumeAvsmOutput";
+// voxel 격자 만들기 엔진 CS(47.5f절 HV7b1 — UE TopLevelGridCalculateVoxelSize·
+// AllocateBottomLevelGrid·GenerateRasterTiles·SetRasterizeBottomLevelGridIndirectArgs)다. 원문
+// HeterogeneousVolumeVoxelGrid.rsf, 파라미터 HeterogeneousVolumeVoxelGrid(버퍼 view slot 0 =
+// 테이블, 쓰기 버퍼 slot 0–5 = top·indirection·indirection 할당자·raster tile·tile 할당자·간접
+// 인자)와 root 상수 HeterogeneousVolumeVoxelGridRoot, 묶음은 4³ 스레드(간접 인자는 1)다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridVoxelSizeComputeType,
+                       "HeterogeneousVolumeVoxelGridVoxelSizeCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridAllocateComputeType,
+                       "HeterogeneousVolumeVoxelGridAllocateCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridRasterTilesComputeType,
+                       "HeterogeneousVolumeVoxelGridRasterTilesCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridIndirectArgsComputeType,
+                       "HeterogeneousVolumeVoxelGridIndirectArgsCompute");
+inline constexpr char HeterogeneousVolumeGridTableName[] = "heterogeneousVolumeGridTable";
+inline constexpr char HeterogeneousVolumeGridTopName[] = "heterogeneousVolumeGridTop";
+inline constexpr char HeterogeneousVolumeGridIndirectionName[] =
+    "heterogeneousVolumeGridIndirection";
+inline constexpr char HeterogeneousVolumeGridIndirectionAllocatorName[] =
+    "heterogeneousVolumeGridIndirectionAllocator";
+inline constexpr char HeterogeneousVolumeGridRasterTilesName[] =
+    "heterogeneousVolumeGridRasterTiles";
+inline constexpr char HeterogeneousVolumeGridRasterTileAllocatorName[] =
+    "heterogeneousVolumeGridRasterTileAllocator";
+inline constexpr char HeterogeneousVolumeGridIndirectArgsName[] =
+    "heterogeneousVolumeGridIndirectArgs";
+// 격자 광원·카메라 맵 엔진 CS(47.5f절 HV7b1 — UE
+// RenderVolumetricShadowMapForLightWithVoxelGridCS)다. 원문 같음, 파라미터
+// HeterogeneousVolumeVoxelGridShadow(버퍼 view slot 0 = 광원 데이터, 1–3 = top·indirection·소멸,
+// 파란 잡음 텍스처, 쓰기 버퍼 slot 0 = list)와 root 상수 HeterogeneousVolumeVoxelGridShadowRoot,
+// 묶음은 HeterogeneousVolumeGroupSize² 스레드, z가 면이다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridShadowMapComputeType,
+                       "HeterogeneousVolumeVoxelGridShadowMapCompute");
+inline constexpr char HeterogeneousVolumeGridShadowDataName[] = "heterogeneousVolumeGridShadowData";
+inline constexpr char HeterogeneousVolumeGridTopInputName[] = "heterogeneousVolumeGridTopInput";
+inline constexpr char HeterogeneousVolumeGridIndirectionInputName[] =
+    "heterogeneousVolumeGridIndirectionInput";
+inline constexpr char HeterogeneousVolumeGridExtinctionInputName[] =
+    "heterogeneousVolumeGridExtinctionInput";
+inline constexpr char HeterogeneousVolumeGridShadowListName[] = "heterogeneousVolumeGridShadowList";
+// majorant 격자 엔진 CS(47.5f절 HV7b2 — UE BuildMajorantVoxelGrid의 셋)다. 원문
+// HeterogeneousVolumeVoxelGrid.rsf, 파라미터 HeterogeneousVolumeVoxelGridMajorant(버퍼 view slot
+// 0–3 = top·indirection·소멸·입력, 쓰기 버퍼 slot 0 = 출력)와 root 상수
+// HeterogeneousVolumeVoxelGridMajorantRoot, 묶음은 4³ 스레드(복사는 1)다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridMajorantComputeType,
+                       "HeterogeneousVolumeVoxelGridMajorantCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridMajorantDownsampleComputeType,
+                       "HeterogeneousVolumeVoxelGridMajorantDownsampleCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridMajorantCopyComputeType,
+                       "HeterogeneousVolumeVoxelGridMajorantCopyCompute");
+inline constexpr char HeterogeneousVolumeMajorantTopName[] = "heterogeneousVolumeMajorantTop";
+inline constexpr char HeterogeneousVolumeMajorantIndirectionName[] =
+    "heterogeneousVolumeMajorantIndirection";
+inline constexpr char HeterogeneousVolumeMajorantExtinctionName[] =
+    "heterogeneousVolumeMajorantExtinction";
+inline constexpr char HeterogeneousVolumeMajorantInputName[] = "heterogeneousVolumeMajorantInput";
+inline constexpr char HeterogeneousVolumeMajorantOutputName[] = "heterogeneousVolumeMajorantOutput";
+// 격자 디버그 보기 엔진 CS(47.5f절 HV7b2 — UE RenderTransmittanceWithVoxelGridCS)다. 원문
+// HeterogeneousVolumeVoxelGridDebug.rsf, 파라미터 ViewConstants·HeterogeneousVolumeVoxelGridDebug
+// (장면 깊이 텍스처, 버퍼 view slot 0–5 = top·indirection·소멸·발광·산란·majorant, 쓰기 텍스처
+// slot 0 = 출력)와 root 상수 HeterogeneousVolumeVoxelGridDebugRoot, 묶음은
+// HeterogeneousVolumeGroupSize² 스레드다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridDebugComputeType,
+                       "HeterogeneousVolumeVoxelGridDebugCompute");
+inline constexpr char HeterogeneousVolumeGridDebugDepthName[] = "heterogeneousVolumeGridDebugDepth";
+inline constexpr char HeterogeneousVolumeGridDebugTopName[] = "heterogeneousVolumeGridDebugTop";
+inline constexpr char HeterogeneousVolumeGridDebugIndirectionName[] =
+    "heterogeneousVolumeGridDebugIndirection";
+inline constexpr char HeterogeneousVolumeGridDebugExtinctionName[] =
+    "heterogeneousVolumeGridDebugExtinction";
+inline constexpr char HeterogeneousVolumeGridDebugEmissionName[] =
+    "heterogeneousVolumeGridDebugEmission";
+inline constexpr char HeterogeneousVolumeGridDebugScatteringName[] =
+    "heterogeneousVolumeGridDebugScattering";
+inline constexpr char HeterogeneousVolumeGridDebugMajorantName[] =
+    "heterogeneousVolumeGridDebugMajorant";
+inline constexpr char HeterogeneousVolumeGridDebugOutputName[] =
+    "heterogeneousVolumeGridDebugOutput";
+// sparse volume texture 엔진 CS(48.8절 8 — UE UpdateSparseVolumeTexture.usf)다. 원문
+// SparseVolumeTexture/UpdateSparseVolumeTexture.rsf, 묶음은 64 스레드다.
+// - tile 올리기: 파라미터 SparseVolumeTextureUpload(버퍼 view slot 0–3 = 대상 좌표·occupancy·시작
+//   voxel·voxel 바이트)와 root 상수 SparseVolumeTextureUploadRoot, 쓰기 텍스처 slot 0 = tile 텍스처
+//   (원문 선언 SparseVolumeTextureUploadTarget), 퍼뮤테이션 SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT
+//   (SparseVolumeTextureUploadFormat — GLES는 core image 형식 넷만).
+// - page table 갱신: 파라미터 SparseVolumeTexturePageTableUpdate(버퍼 view slot 0 = 갱신, 쓰기
+// 텍스처
+//   slot 0 = page table mip)와 root 상수 SparseVolumeTexturePageTableUpdateRoot.
+ROCKS_SHADER_TYPE_NAME(SparseVolumeTextureUploadTilesComputeType,
+                       "SparseVolumeTextureUploadTilesCompute");
+ROCKS_SHADER_TYPE_NAME(SparseVolumeTexturePageTableUpdateComputeType,
+                       "SparseVolumeTexturePageTableUpdateCompute");
+// SVT 표본 대조 CS(48.10절 5)다. 원문 SparseVolumeTexture/SparseVolumeTextureSample.rsf, 64
+// 스레드, 파라미터 SparseVolumeTextureSample(버퍼 view slot 0 = 표본 입력, 쓰기 버퍼 slot 0 =
+// 결과)와 root 상수 SparseVolumeTextureSampleRoot다.
+ROCKS_SHADER_TYPE_NAME(SparseVolumeTextureSampleComputeType, "SparseVolumeTextureSampleCompute");
+inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
+inline constexpr char SparseVolumeUploadOccupancyName[] = "sparseVolumeUploadOccupancy";
+inline constexpr char SparseVolumeUploadVoxelStartsName[] = "sparseVolumeUploadVoxelStarts";
+inline constexpr char SparseVolumeUploadVoxelsName[] = "sparseVolumeUploadVoxels";
+inline constexpr char SparseVolumeTextureUploadTargetName[] = "SparseVolumeTextureUploadTarget";
+inline constexpr char SparseVolumePageTableUpdatesName[] = "sparseVolumePageTableUpdates";
+inline constexpr char SparseVolumePageTableName[] = "sparseVolumePageTable";
+inline constexpr char SparseVolumeSampleInputsName[] = "sparseVolumeSampleInputs";
+inline constexpr char SparseVolumeSampleResultsName[] = "sparseVolumeSampleResults";
+// 올리기·page table CS 묶음 스레드 수다.
+inline constexpr uint32 SparseVolumeTextureUploadGroupSize = 64;
+// 격자 래스터 머티리얼 CS(47.5f절 HV7b1 — UE RasterizeBottomLevelOrthoGridCS, 단일 산란 원문)다.
+// 거르기·파라미터는 단일 산란 CS와 같고(격자 값은 HeterogeneousVolume 상수 hvGrid*), 쓰기 버퍼
+// slot 0–7이 top·indirection·bottom 할당자·소멸·발광·산란·raster tile·tile 할당자다(R32Uint 읽고
+// 쓰기·atomics — 읽기만 하는 tile 둘도 쓰기 slot이다). 묶음은 4³ 스레드이고 간접 dispatch다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeVoxelGridRasterizeComputeType,
+                       "HeterogeneousVolumeVoxelGridRasterizeCompute");
+inline constexpr char HeterogeneousVolumeGridTopOutputName[] = "HeterogeneousVolumeGridTopOutput";
+inline constexpr char HeterogeneousVolumeGridIndirectionOutputName[] =
+    "HeterogeneousVolumeGridIndirectionOutput";
+inline constexpr char HeterogeneousVolumeGridBottomAllocatorOutputName[] =
+    "HeterogeneousVolumeGridBottomAllocatorOutput";
+inline constexpr char HeterogeneousVolumeGridExtinctionOutputName[] =
+    "HeterogeneousVolumeGridExtinctionOutput";
+inline constexpr char HeterogeneousVolumeGridEmissionOutputName[] =
+    "HeterogeneousVolumeGridEmissionOutput";
+inline constexpr char HeterogeneousVolumeGridScatteringOutputName[] =
+    "HeterogeneousVolumeGridScatteringOutput";
+inline constexpr char HeterogeneousVolumeGridRasterTilesOutputName[] =
+    "HeterogeneousVolumeGridRasterTilesOutput";
+inline constexpr char HeterogeneousVolumeGridRasterTileAllocatorOutputName[] =
+    "HeterogeneousVolumeGridRasterTileAllocatorOutput";
+// 이종 볼륨 합성 엔진 PS(47.5b절 HV2 — UE HeterogeneousVolumesComposite.usf,
+// FullscreenTriangleVertex와 짝): 휘도 타깃을 (휘도, 투과율)로 내고 블렌드가 장면 색에 합성한다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeComposePixelType, "HeterogeneousVolumeComposePixel");
+// 합성 PS가 버퍼 view slot 0으로 읽는 광원 데이터(카메라 기록 — 47.5e절 HV6c1)의 이름이다(slot 1은
+// HeterogeneousVolumeShadowAvsmName).
+inline constexpr char HeterogeneousVolumeComposeLightDataName[] =
+    "heterogeneousVolumeComposeLightData";
+// holdout alpha 합성 PS(47.5d절 HV5 — UE HeterogeneousVolumesCompositeCS의 VolumeOpacity 몫, 같은
+// 원문)다. 색 쓰기 mask A, One·One으로 alpha에 holdout을 더한다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeHoldoutComposePixelType,
+                       "HeterogeneousVolumeHoldoutComposePixel");
+// 업샘플·필터 엔진 CS(47.5d절 HV5 — UE HeterogeneousVolumesUpsampleCS·FilterCS)다. 파라미터는
+// HeterogeneousVolumeUpsample(쓰기 slot 0 = heterogeneousVolumeUpsampleTarget)과 root 상수
+// HeterogeneousVolumeUpsampleRoot, 묶음은 HeterogeneousVolumeGroupSize² 스레드다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeUpsampleComputeType,
+                       "HeterogeneousVolumeUpsampleCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeFilterComputeType, "HeterogeneousVolumeFilterCompute");
+inline constexpr char HeterogeneousVolumeUpsampleTargetName[] = "heterogeneousVolumeUpsampleTarget";
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthDownsamplePixelType,
                        "VolumetricCloudDepthDownsamplePixel");
+// 1/4 장면 깊이 min/max 엔진 PS 둘(44.5g절 VC8c — UE MinAndMaxDepth·
+// MinAndMaxDepthFromMinAndMaxDepth, 출력 RG16Float): 전체 → 1/2와 1/2 → 1/4다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthMinMaxPixelType, "VolumetricCloudDepthMinMaxPixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthMinMaxReducePixelType,
+                       "VolumetricCloudDepthMinMaxReducePixel");
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposePixelType, "VolumetricCloudComposePixel");
+// 볼륨 구름 합성의 표본별 판(44.5f절 VC6g — MSAA Forward+ view, 31.9절 RS8b1과 같은 퍼뮤테이션·요구
+// 기능)이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeMsaaPixelType, "VolumetricCloudComposeMsaaPixel");
+// min/max 합성(44.5g절 VC8c — UE FMinMaxDepthAvailable, MSAA와 독립)의 1표본 판과 표본별 판이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeMinMaxPixelType, "VolumetricCloudComposeMinMaxPixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeMinMaxMsaaPixelType,
+                       "VolumetricCloudComposeMinMaxMsaaPixel");
+// 한 표본 합성(44.5g절 VC8e1 — UE UpsamplingMode 2, Mode 2·3)의 1표본 판과 표본별 판이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeNearestPixelType,
+                       "VolumetricCloudComposeNearestPixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeNearestMsaaPixelType,
+                       "VolumetricCloudComposeNearestMsaaPixel");
+// 덮개 합성(44.5g절 VC8e2 — UE OutputAlphaHoldout, Mode 3)의 1표본 판과 표본별 판이다. 합성과 같은
+// 파라미터 구조체이고 cloudColor 자리에 R16Float 덮개를 읽어 (0, 0, 0, 덮개)를 낸다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeHoldoutPixelType,
+                       "VolumetricCloudComposeHoldoutPixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeHoldoutMsaaPixelType,
+                       "VolumetricCloudComposeHoldoutMsaaPixel");
 // 볼륨 구름 재구성 엔진 PS(44.5c절 VC3 — Mode 0, 1/4 추적 + history → 1/2, 출력 RGBA16Float·
 // RG16Float)다.
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructPixelType, "VolumetricCloudReconstructPixel");
+// 재구성 PS의 안개 판(44.5f절 VC6h3 — 늦은 안개 ∧ CVar
+// render.volumetric_cloud.apply_fog_late.cloud_on_translucent, 출력에 반투명용 안개 든 RGBA16Float
+// 하나를 더한다)이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructFogPixelType,
+                       "VolumetricCloudReconstructFogPixel");
+// min/max 재구성(44.5g절 VC8c — UE PERMUTATION_CLOUD_MIN_AND_MAX_DEPTH): RT0 색, RT1 깊이
+// RGBA16Float, RT2 closest 색이고 안개 판은 RT3에 안개 든 색이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructMinMaxPixelType,
+                       "VolumetricCloudReconstructMinMaxPixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructMinMaxFogPixelType,
+                       "VolumetricCloudReconstructMinMaxFogPixel");
+// Mode 2 재구성(44.5g절 VC8e1 — 추적이 재구성의 1/4, 4 × 4 순환)과 그 안개 판이다. 출력은 기본 판과
+// 같다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructFullPixelType,
+                       "VolumetricCloudReconstructFullPixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructFullFogPixelType,
+                       "VolumetricCloudReconstructFullFogPixel");
+// 구름 위 고품질 공중 원근 PS와 구름 위 안개 PS(44.5f절 VC6h1 — 엔진 타입, 두 렌더 경로,
+// FullscreenTriangleVertex와 짝, 출력 RGBA16Float 추적 크기 또는 장면 색에 One·SrcAlpha)다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudAerialPerspectivePixelType,
+                       "VolumetricCloudAerialPerspectivePixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudFogPixelType, "VolumetricCloudFogPixel");
 // 볼륨 구름 그림자 맵(44.5d절 VC4): Volume 영역 전용 머티리얼 추적 PS(추적 PS와 같은 거르기·공급 —
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow, 출력 RGBA16Float (앞 깊이 km,
 // 평균 소멸, 최대 광학 깊이))와 엔진 CS 둘(2×2 축소·1/2 추적 복제 — VolumetricCloudShadowFilter
@@ -289,6 +604,22 @@ inline constexpr char PostComposeTargetName[] = "ComposeTarget";
 // 기능 sampleRateShading(표본별), Forward+만, 파라미터 TranslucencyComposeMsaa다.
 ROCKS_SHADER_TYPE_NAME(TranslucencyComposePixelType, "TranslucencyComposePixel");
 ROCKS_SHADER_TYPE_NAME(TranslucencyComposeMsaaPixelType, "TranslucencyComposeMsaaPixel");
+// 분리 반투명 합성 PS의 alpha 통과 판(46.8절 HO5 — primitive alpha holdout view, UE
+// bPassthroughAlpha: 출력 a = 장면 색 a)이다. 원문·파라미터·MSAA 판 규칙은 위와 같다.
+ROCKS_SHADER_TYPE_NAME(TranslucencyComposePassthroughPixelType,
+                       "TranslucencyComposePassthroughPixel");
+ROCKS_SHADER_TYPE_NAME(TranslucencyComposePassthroughMsaaPixelType,
+                       "TranslucencyComposePassthroughMsaaPixel");
+// 반투명 holdout 초기화·합성 PS(46.7절 HO4, 원문
+// /Engine/Private/Translucency/TranslucentHoldout.rsf — 엔진 타입, 두 렌더 경로)다. VS는
+// FullscreenTriangleVertex, 파라미터는 TranslucentHoldoutInput이다. 표본별 판 *MsaaPixel은
+// 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}, 요구 기능 sampleRateShading, Forward+만, 파라미터
+// TranslucentHoldoutInputMsaa다.
+ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutInitPixelType, "TranslucentHoldoutInitPixel");
+ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutInitMsaaPixelType, "TranslucentHoldoutInitMsaaPixel");
+ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutComposePixelType, "TranslucentHoldoutComposePixel");
+ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutComposeMsaaPixelType,
+                       "TranslucentHoldoutComposeMsaaPixel");
 // TAA MainUpsampling CS(29.9절 RS6d1 — PostTemporalAAConstants, 읽기 SceneColor·SceneDepth·
 // SceneVelocity·History·Exposure, 쓰기 slot 0 TemporalTarget RGBA16Float)와 group 한 변(UE
 // GTemporalAATileSize 8)이다.
@@ -351,6 +682,39 @@ ROCKS_SHADER_TYPE_NAME(WireframePixelType, "WireframePixel");
 // 타입, WireframeMaterialNeeded일 때만)이다.
 ROCKS_SHADER_TYPE_NAME(WireframeMaterialVertexType, "WireframeMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(WireframeMaterialPixelType, "WireframeMaterialPixel");
+// 편집 hit proxy·선택 깊이(Renderer 49.4·49.5절 SP-RN2, 원문
+// /Engine/Private/Editor/HitProxyPass.rsf — 엔진 타입, 정점 입력 축)다. 위치만 그린다:
+// HitProxyPixel은 GPU Scene 행 + 1을 RGBA8 byte로, EditorSelectionPixel은 선택 코드를 R8로
+// 쓴다(VS는 둘 다 HitProxyVertex).
+ROCKS_SHADER_TYPE_NAME(HitProxyVertexType, "HitProxyVertex");
+ROCKS_SHADER_TYPE_NAME(HitProxyPixelType, "HitProxyPixel");
+ROCKS_SHADER_TYPE_NAME(EditorSelectionPixelType, "EditorSelectionPixel");
+// 마스크·양면·WPO·PDO 머티리얼의 hit proxy·선택 깊이(원문
+// /Engine/Private/Editor/HitProxyMaterialPass.rsf — 머티리얼 타입, HitProxyMaterialNeeded일
+// 때만)다.
+ROCKS_SHADER_TYPE_NAME(HitProxyMaterialVertexType, "HitProxyMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(HitProxyMaterialPixelType, "HitProxyMaterialPixel");
+ROCKS_SHADER_TYPE_NAME(EditorSelectionMaterialPixelType, "EditorSelectionMaterialPixel");
+// 편집 picking 모음 CS(49.4절, 원문 /Engine/Private/Editor/EditorPick.rsf — 엔진 타입)다.
+// 퍼뮤테이션 EDITOR_PICK_STEP(EditorPickStep 값 — 0 점, 1–5 사각형 지우기·표시·세기·scan·쓰기, 6
+// 거부), 파라미터 EditorPickConstants(루트 상수)·EditorPickParameters, 1차원 64 스레드(감싼
+// dispatch)다.
+ROCKS_SHADER_TYPE_NAME(EditorPickComputeType, "EditorPickCompute");
+// 선택 외곽선 합성 PS(49.5절 SP-RN2b, 원문 /Engine/Private/Editor/SelectionOutline.rsf — 엔진
+// 타입): FullscreenTriangleVertex와 짝, 파라미터 SelectionOutlineConstants(루트 상수)·
+// SelectionOutlineParameters, 출력은 표시 형식이다.
+ROCKS_SHADER_TYPE_NAME(SelectionOutlinePixelType, "SelectionOutlinePixel");
+// EditorPickCompute 퍼뮤테이션 값(EDITOR_PICK_STEP)이다.
+enum class EditorPickStep : uint32 {
+    Point = 0,
+    RectClear = 1,
+    RectMark = 2,
+    RectCount = 3,
+    RectScan = 4,
+    RectWrite = 5,
+    Reject = 6
+};
+inline constexpr uint32 EditorPickStepCount = 7;
 // HZB 생성 CS다(22.9.1절 개정 30, 원문 /Engine/Private/Scene/BuildHzb.rsf). 퍼뮤테이션
 // HZB_FORMAT(HzbFormat — GLES는 R32f만). 자원은 원문 선언 + 아래 이름(쓰기 slot 0 furthest, 1
 // closest), dispatch별 상수는 HzbBuildConstants다.
@@ -369,6 +733,10 @@ ROCKS_SHADER_TYPE_NAME(ReflectionCaptureCopyComputeType, "ReflectionCaptureCopyC
 // 지정 cube 복사 CS(30.3절 RS7b5b — 같은 원문): 원본 cube를 Z축으로 돌려 capture cube mip 0에
 // 쓴다(captureTarget).
 ROCKS_SHADER_TYPE_NAME(SkyCubemapCopyComputeType, "SkyCubemapCopyCompute");
+// 실시간 sky light capture 구름 합성 PS(44.5f절 VC6d1 — SkyCloudCompose.rsf,
+// FullscreenTriangleVertex와 짝): capture cube face mip 0에 저해상도 구름과 아래 반구 단색을
+// One·SrcAlpha로 섞는다.
+ROCKS_SHADER_TYPE_NAME(SkyCloudComposePixelType, "SkyCloudComposePixel");
 inline constexpr char SkyCaptureTargetName[] = "captureTarget";
 inline constexpr char SkyCubeTargetName[] = "cubeTarget";
 inline constexpr char SkyIrradianceTargetName[] = "irradianceTarget";
@@ -498,6 +866,25 @@ enum class HzbFormat : uint8 {
 
 inline constexpr uint32 HzbFormatCount = 2;
 
+// sparse volume texture tile 올리기 형식 퍼뮤테이션 값이다(SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT —
+// 48.8절 4, tile 텍스처 형식 순서: R8Unorm·RG8Unorm·RGBA8Unorm(BGRA8Unorm 포함)·R16Float·RG16Float·
+// RGBA16Float·R32Float·RG32Float·RGBA32Float·RGB10A2Unorm·RG11B10Ufloat).
+enum class SparseVolumeTextureUploadFormat : uint8 {
+    R8,
+    Rg8,
+    Rgba8,
+    R16f,
+    Rg16f,
+    Rgba16f,
+    R32f,
+    Rg32f,
+    Rgba32f,
+    Rgb10a2,
+    R11g11b10f
+};
+
+inline constexpr uint32 SparseVolumeTextureUploadFormatCount = 11;
+
 // 정적 메시 정점 입력 타입이다(21.5절). 이름은 머티리얼 사용 대상 이름(MaterialSchema
 // VertexInputUsage "StaticMesh")과 같아 이름 해시가 곧 정점 입력 id다.
 ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
@@ -565,8 +952,8 @@ RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 // DepthPassVertex: WPO·PDO·마스크 가운데 하나라도 쓴다(아니면 DepthPositionOnlyVertex가 그린다).
 ROCKS_RENDERERSHADERS_API bool
 DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
-// 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절)인가다. 투명 머티리얼은 투명
-// pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
+// 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절, AlphaHoldout — 46.7절
+// HO4)인가다. 투명 머티리얼은 투명 pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
 ROCKS_RENDERERSHADERS_API bool
 TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
@@ -582,6 +969,11 @@ SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) no
 // 블렌드와 무관하다(투명·물 section도 Wireframe 항목을 갖는다).
 ROCKS_RENDERERSHADERS_API bool
 WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// HitProxyMaterial*·EditorSelectionMaterialPixel: Surface 영역이고 마스크·양면·WPO·PDO 가운데
+// 하나다(Renderer 49.4절 SP-RN2a — UE TryAddMeshBatch: 모든 픽셀을 쓰고 양면이 아니고 위치를 바꾸지
+// 않는 머티리얼은 기본 머티리얼로 그린다, SceneHitProxyRendering.cpp:840–884). 블렌드와 무관하다.
+ROCKS_RENDERERSHADERS_API bool
+HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
@@ -612,6 +1004,11 @@ VolumetricFogVoxelizePassNeeded(const material::MaterialShaderTraitsFixed& trait
 // bUsedWithVolumetricCloud로 더 거른다 — Rocks 사용 대상에 pass 사용 대상이 없다).
 ROCKS_RENDERERSHADERS_API bool
 VolumetricCloudTracePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// 이종 볼륨 단일 산란 CS를 컴파일하는가다(47.5b절 HV2 — Volume 영역. 주의: UE는 사용 플래그
+// bUsedWithHeterogeneousVolumes로 더 거른다 — Rocks 머티리얼에는 사용 체계가 아직 없다, 47.2절).
+ROCKS_RENDERERSHADERS_API bool
+HeterogeneousVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 그림자 depth를 머티리얼 셰이더로 그려야 하는가(Renderer 26.5절 — UE ShadowDepthRendering.cpp:
 // 2190–2193: 위치를 바꾸는 머티리얼(MaterialModifiesMeshPosition — WPO·PDO,

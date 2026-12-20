@@ -70,6 +70,7 @@ rocks::Vec3d TrianglePoint(double weight) noexcept {
     const double other = (1.0 - weight) * 0.5;
     return triangle.a * weight + triangle.b * other + triangle.c * other;
 }
+
 constexpr rocks::uint32 TexelChannels = 4;
 
 // 선 위 표본 매개변수다(가림 경계 |y| = 80에서 6 픽셀 넘게 떨어진다).
@@ -415,12 +416,21 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
             for (const double t : SampleParameters) {
                 const rocks::Vec3d point = line.start + (line.end - line.start) * t;
                 const rocks::IntVec2 pixel = PixelOf(view, point);
-                const bool hidden = !foreground && OccludedByCube(view.cameraLocation, point);
+                // UE와 같다(렌더러 개정 485): 가려진 World는 두 수집 모두 버리고, 장면 뒤
+                // Foreground는 편집 수집만 어둡게 dither하고 디버그 수집은 그대로 그린다.
+                const bool behind = OccludedByCube(view.cameraLocation, point);
+                const bool hidden = !foreground && behind;
+                const bool dimmed = foreground && behind && editor;
                 const bool drawn = DisplayNeighborhoodHas(display, composite.size, pixel, color,
                                                           DisplayExactTolerance);
                 bool ok = false;
                 if (gameView) {
                     ok = !drawn;
+                } else if (dimmed) {
+                    const bool dark = DisplayNeighborhoodHas(
+                        display, composite.size, pixel, DarkOf(line.color), DisplayDarkTolerance);
+                    ok = dark && !drawn;
+                    dithered += ok ? 1u : 0u;
                 } else if (!hidden) {
                     ok = drawn;
                     exact += drawn ? 1u : 0u;
@@ -429,11 +439,6 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
                                                           DisplayExactTolerance)
                                       ? 1u
                                       : 0u;
-                } else if (editor) {
-                    const bool dark = DisplayNeighborhoodHas(
-                        display, composite.size, pixel, DarkOf(line.color), DisplayDarkTolerance);
-                    ok = dark && !drawn;
-                    dithered += ok ? 1u : 0u;
                 } else {
                     ok = !drawn;
                 }
@@ -496,13 +501,15 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
                                         : "scene X composite matches the scene depth occlusion");
         if (!gameView) {
             // 합성은 모든 보이는 표본이 입력 그대로다. 일반 경로는 tone map이 거의 항등인 색(밝은
-            // 채도 색 일부)을 빼면 다르다 — 절반 이상 달라야 합성이 tone map을 우회한 것이다.
-            check(exact >= 15 && toneMapped * 2 >= exact,
+            // 채도 색 일부)을 빼면 다르다 — 절반 이상 달라야 합성이 tone map을 우회한 것이다. 편집
+            // 수집은 장면 뒤 Foreground 표본을 dither하므로(렌더러 개정 485) 그만큼 정확 표본이
+            // 준다.
+            check(exact + dithered >= 15 && toneMapped * 2 >= exact,
                   "scene X composite colors bypass tone mapping");
         }
 
         if (editor) {
-            check(dithered >= 3, "scene X editor composite dithers occluded lines");
+            check(dithered >= 3, "scene X editor composite dithers occluded foreground lines");
         }
     }
 }

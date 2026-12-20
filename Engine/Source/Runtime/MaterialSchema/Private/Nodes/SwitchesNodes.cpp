@@ -146,7 +146,7 @@ constexpr MaterialPinDefinition GlobalIlluminationPassSwitchPins[] = {
 constexpr MaterialPinDefinition LightBakePassSwitchPins[] = {
     MaterialInput("Realtime", MaterialPinType::Numeric, "Realtime", {},
                   MaterialPinFlags::Required | MaterialPinFlags::HideValue),
-    MaterialInput("Lightmass", MaterialPinType::Numeric, "LightBake", {},
+    MaterialInput("Lightmass", MaterialPinType::Numeric, "Light Bake", {},
                   MaterialPinFlags::Required | MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Any, ""),
 };
@@ -162,7 +162,7 @@ constexpr MaterialPinDefinition ProxyBakePassSwitchPins[] = {
 constexpr MaterialPinDefinition VirtualizedGeometryPassSwitchPins[] = {
     MaterialInput("Default", MaterialPinType::Numeric, "Default", {},
                   MaterialPinFlags::Required | MaterialPinFlags::HideValue),
-    MaterialInput("Nanite", MaterialPinType::Numeric, "VirtualizedGeometry", {},
+    MaterialInput("Nanite", MaterialPinType::Numeric, "Polyte", {},
                   MaterialPinFlags::Required | MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Any, ""),
 };
@@ -266,8 +266,7 @@ constexpr MaterialNodeDefinition SwitchesDefinitions[] = {
               "Proxy Bake Pass Switch."),
     MaterialNode("Material.VirtualizedGeometryPassSwitch")
         .Pins(VirtualizedGeometryPassSwitchPins)
-        .Menu("Virtualized Geometry Pass Switch", "Switches", "Utility NaniteReplace",
-              "Virtualized Geometry Pass Switch."),
+        .Menu("Polyte Pass Switch", "Switches", "Utility NaniteReplace", "Polyte Pass Switch."),
     MaterialNode("Material.DistanceFieldFeatureSwitch")
         .Pins(DistanceFieldFeatureSwitchPins)
         .Menu("Distance Field Feature Switch", "Switches",

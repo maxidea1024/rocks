@@ -55,6 +55,15 @@
     "AssetEditor.Menu.Window": {
       "source": "Window"
     },
+    "AssetEditor.ReadOnly": {
+      "source": "Read Only"
+    },
+    "AssetEditor.ReadOnlyContentTip": {
+      "source": "This asset is in a folder that does not allow edits. Copy it into /Game to change it."
+    },
+    "AssetEditor.ReadOnlyPackageTip": {
+      "source": "This asset was opened read-only and cannot be saved."
+    },
     "AssetEditor.ToolBar.Browse": {
       "source": "Browse"
     },
@@ -463,6 +472,60 @@
     "Shell.Error.ImportTitle": {
       "source": "Import Content"
     },
+    "Shell.Home.CurrentVersion": {
+      "source": "Current"
+    },
+    "Shell.Home.MyProjects": {
+      "source": "My Projects"
+    },
+    "Shell.Home.MyProjectsToolTip": {
+      "source": "Opens the Project Browser to choose a project"
+    },
+    "Shell.Home.NewProject": {
+      "source": "New Project"
+    },
+    "Shell.Home.NewProjectOff": {
+      "source": "Creating a project is not available yet"
+    },
+    "Shell.Home.NewerProject": {
+      "source": "Unable to open this project, as it was made with a newer version of Rocks"
+    },
+    "Shell.Home.NoProjects": {
+      "source": "You don't have any projects yet :("
+    },
+    "Shell.Home.RecentProjects": {
+      "source": "Recent Projects"
+    },
+    "Shell.Home.RemoveFromList": {
+      "source": "Remove from List"
+    },
+    "Shell.Home.RemoveFromListToolTip": {
+      "source": "Removes this project from the recent project list"
+    },
+    "Shell.Home.SeeAllProjects": {
+      "source": "See all projects"
+    },
+    "Shell.Home.ShowInExplorer": {
+      "source": "Show in Explorer"
+    },
+    "Shell.Home.ShowInFileManagerToolTip": {
+      "source": "Finds this project on disk"
+    },
+    "Shell.Home.Title": {
+      "source": "Rocks Strata {Version}"
+    },
+    "Shell.Home.ToolTipDetails": {
+      "source": "Description: {Description}\nPath: {Path}\nEngine: {Engine}"
+    },
+    "Shell.Home.ToolTipMissing": {
+      "source": "{Details}\nStatus: The project file no longer exists"
+    },
+    "Shell.Home.ToolTipNoDescription": {
+      "source": "Path: {Path}\nEngine: {Engine}"
+    },
+    "Shell.Home.UnknownEngine": {
+      "source": "Unknown"
+    },
     "Shell.Menu.Edit": {
       "source": "Edit"
     },
@@ -594,12 +657,6 @@
     },
     "Shell.Panel.ToolParts.PageFailed": {
       "source": "The page could not be built."
-    },
-    "Shell.Panel.Viewport.Hint": {
-      "source": "The level viewport will appear here."
-    },
-    "Shell.Panel.Viewport.Name": {
-      "source": "Viewport 1"
     },
     "Shell.Progress.Dismiss": {
       "source": "Dismiss"
@@ -893,6 +950,24 @@
     },
     "Shell.ToolBar.BrowseLevelToolTip": {
       "source": "Shows the open level in the Asset Browser."
+    },
+    "Shell.ToolBar.PlayModes": {
+      "source": "Modes"
+    },
+    "Shell.ToolBar.PlayOptions": {
+      "source": "Play Options"
+    },
+    "Shell.ToolBar.PlayOptionsToolTip": {
+      "source": "Change Play Mode and Play Settings"
+    },
+    "Shell.ToolBar.PlaySelectedViewport": {
+      "source": "Selected Viewport"
+    },
+    "Shell.ToolBar.PlaySelectedViewportToolTip": {
+      "source": "Play this level in the active level editor viewport"
+    },
+    "Shell.ToolBar.PlayTip": {
+      "source": "Launching a game (preview or on device) with a different mode will change your default 'Play' mode in the toolbar"
     },
     "Shell.ToolBar.Settings": {
       "source": "Settings"

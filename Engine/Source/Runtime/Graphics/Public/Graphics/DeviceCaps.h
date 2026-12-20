@@ -193,6 +193,10 @@ struct DeviceFeatures {
     // 전체·하나는 모든 장치에서 그 범위다. 일부(둘 이상 — cube 배열의 cube 하나 등)는 이 값이
     // 참이면 그 범위, 거짓이면 level의 모든 층이 묶이고 셰이더가 TextureViewBaseSlice를 더한다.
     bool textureViewRanges = false;
+    // native 접근(Device::GetNativeDevice·CommandContext::GetNativeTexture·Begin/EndNativeCommands
+    // — Docs/Design/Renderer 50.7절 UP3a1)이다. D3D11·D3D12·Vulkan은 참, OpenGL ES·Metal은
+    // 거짓이다.
+    bool nativeInterop = false;
     // 이방성 + 최근접 mip 필터(Filter::AnisotropicPoint)다. D3D12는 OPTIONS19
     // AnisoFilterWithPointMipSupported(D3D12_FILTER_MIN_MAG_ANISOTROPIC_MIP_POINT)일 때다. Vulkan·
     // OpenGL ES는 늘 참이다(mipmapMode NEAREST·LINEAR_MIPMAP_NEAREST에 이방성 배율을 더하며, 배율은
@@ -208,6 +212,16 @@ struct DeviceFeatures {
     // storage 한도가 0보다 클 때). 형식 정의는 UAV를 CS만 쓰므로 판단용으로만 공개한다.
     bool vertexStores = false;
     bool pixelStores = false;
+    // 셰이더가 확장 storage image 형식(rg16f·r16f·r8·rg8·r16 등 — Vulkan
+    // shaderStorageImageExtendedFormats 목록)을 선언해 쓸 수 있다(Docs/Design/RenderBase 개정 88).
+    // Vulkan은 기능을 지원하면 켠다. D3D11·D3D12는 참이다(FL 11.0 typed UAV 저장 필수 형식). OpenGL
+    // ES는 거짓이다(ES image 형식은 r32f·r32i·r32ui·rgba 묶음뿐).
+    bool storageImageExtendedFormats = false;
+    // R32 밖 형식(RG16Float·RGBA32Float·R16Float 등)의 typed UAV 읽기가 된다(RenderBase 개정 88).
+    // D3D12는 OPTIONS TypedUAVLoadAdditionalFormats(D3D12_SM6 형식의 장치 요구라 늘 참), D3D11은
+    // OPTIONS2 TypedUAVLoadAdditionalFormats, Vulkan은 참(형식을 선언한 storage image 읽기는 core),
+    // OpenGL ES는 거짓이다(읽기·쓰기 image는 r32 형식만).
+    bool typedUavLoadAdditionalFormats = false;
     // PS 진단 버퍼(ShaderSystem 7.2절 12항 RocksDebugBuffer)를 쓰는 파이프라인을 받는다(RenderBase
     // 9.11절 6항 — D3D12는 root UAV에 장치 내부 버퍼를 묶는다. Vulkan·Metal 자리는 엔진 셰이더 SL2,
     // D3D11·GLES 형식에는 진단 퍼뮤테이션이 없다).

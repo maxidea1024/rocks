@@ -158,9 +158,11 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // 접촉 쌍 시작·끝 포함). SkinnedMeshComponent가 32(physicsAssetOverride 포함 —
     // PhysicsModule 9.5절, 에디터 데이터 빌드는 displayBones 하나 더), SkeletalMeshComponent가
     // 41(38.9절, constraintBroken 이벤트 포함 — PhysicsModule 9.5절, 천 칸 11 — ClothSimulation
-    // 4.1절)을 더한다.
+    // 4.1절)을 더한다. Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a)는 lightmapType
+    // 하나와 에디터 데이터 빌드의 EditorOnly lightBakeSettings다(StaticMeshComponentTests와 같다).
     constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
-    constexpr usize SkinnedFields = 76 + 32 + SkinnedEditorFields;
+    constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
+    constexpr usize SkinnedFields = 76 + PrimitiveBakeFields + 32 + SkinnedEditorFields;
     constexpr usize SkeletalFields = SkinnedFields + 41;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),

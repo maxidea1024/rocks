@@ -7,8 +7,11 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <GraphView/GraphHit.h>
+#include <Object/AssetId.h>
 
 namespace rocks::nodegraph {
 class NodeTypeRegistry;
@@ -71,7 +74,8 @@ public:
     // 없음 NotReady, 재료가 모자람 InvalidArgument, 세부 공장·그래프 세션·모델·캔버스·독 영역의
     // 오류(지은 내용·모델은 놓는다 — 그래프 세션은 남는다: 세션은 창보다 오래 살고 패키지 닫기나
     // 모듈 Shutdown이 닫는다, 5.1절). 에셋 세션(editor->details.assets)이 없으면 InvalidArgument,
-    // 그 Registry에 Name pool이 없으면 NotReady다(클립보드 문맥 — ME1c2b 세부 6).
+    // 그 Registry에 Name pool이 없으면 NotReady다(클립보드 문맥 — ME1c2b 세부 6). 결과 노드가 없는
+    // 그래프는 열고 Warning 한 줄이다(MED12). Viewport 자리 글은 Info 한 줄이다(창마다 한 번).
     Result<void> Build(const MaterialEditorWindowArgs& args) noexcept;
 
     // 캔버스 클립보드 문맥을 떼고 캔버스 모델과 세부 내용을 놓는다(한 번 — 두 번째는 아무것도
@@ -103,7 +107,8 @@ public:
     // 배율을 지키는지, Line·Curve 명령이 연결선 모양과 체크를 바꾸는지, 툴바 Auto Arrange(캔버스
     // GraphEditor 목록)가 배치를 바꾸고 undo 하나로 되돌아가는지, 클립보드(ME1c2b2 — 메모리
     // 대역으로 바꿔 OS 클립보드를 건드리지 않는다)가 노드 하나를 복사·붙여넣고 결과 노드는 빼는지
-    // 본다. 실패는 Error 로그와 거짓이다.
+    // 본다. 읽기 전용 문서(ME1b4a — /Engine 에셋)면 Home·연결선 모양 뒤 편집 대신 읽기 전용 검사를
+    // 한다. 실패는 Error 로그와 거짓이다.
     bool SelfCheck() noexcept;
 
 private:
@@ -112,6 +117,19 @@ private:
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
     // 클립보드 self-check다(ME1c2b2 — 5.10절). 실패는 Error 로그와 거짓이다.
     bool SelfCheckClipboard() noexcept;
+    // 읽기 전용 self-check다(MaterialEditor 5.7절 ME1b4 세부 6): 그래프 모델이 읽기 전용이고,
+    // 전체를 골라도 Copy만 켜져 복사되며 Cut·Paste·Delete·Duplicate·Auto Arrange는 꺼지고 노드 수는
+    // 그대로다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckReadOnly() noexcept;
+    // 노드 메뉴 self-check다(MaterialEditor 5.8절 ME1e 세부 5): 빈 곳 메뉴로 Constant를 더하면
+    // 노드가 하나 늘고 그 노드가 골라지며 undo 하나로 되돌아가고, 결과 노드 첫 입력(Base Color)에서
+    // 연 메뉴로 Constant3을 더하면 새 노드가 그 입력에 이어지고 undo 하나로 되돌아간다. 실패는
+    // Error 로그와 거짓이다.
+    bool SelfCheckNodeMenu() noexcept;
+    // 결과 노드의 첫 입력 핀이다(없거나 읽지 못하면 빈 Optional).
+    Optional<GraphPinRef> ResultFirstInput() const noexcept;
+    // 지금 그래프에 from 노드 → to 핀 간선이 있는지다.
+    bool HasEdge(Guid from, const GraphPinRef& to) const noexcept;
     // 지금 문서의 노드 수와 결과 노드 수다(모델이 없거나 읽지 못하면 false).
     bool CountNodes(usize& nodes, usize& results) const noexcept;
     // 결과 노드가 아닌 첫 노드다(문서 순서 — 없으면 0 Guid).
@@ -132,7 +150,9 @@ private:
     SharedPtr<ui::CommandList> commands_;
     // 캔버스 클립보드의 조각 JSON 문맥이다(ME1c2b 세부 6 — Release가 캔버스에서 뗀 뒤 놓는다).
     SharedPtr<nodegraph::GraphTextContext> clipboardText_;
-    // 클립보드 출처 에셋 id다(그래프 세션의 에셋 — self-check가 본다).
+    // 그래프 세션의 에셋이다(결과 노드 없음 Warning의 경로를 찾는다).
+    AssetId asset_{};
+    // 클립보드 출처 에셋 id다(asset_의 값 — self-check가 본다).
     Guid clipboardAsset_{};
     // 결과 노드 종류 이름이다(BuildCommands가 찾는다).
     Name outputType_{};

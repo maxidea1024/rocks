@@ -769,6 +769,7 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     rig.connection->Commit(true);
 
     // 주 pass·반사 capture·실시간 capture 표시(Renderer 44.5f절 VC6c1·개정 451)는 하나씩 끈다.
+    // holdout(Renderer 46.6절 HO3)은 셋째 판에서 켠다.
     for (uint32 hidden = 0; hidden < 3; ++hidden) {
         REQUIRE(
             rig.world->With<HeightFogComponent>(fog, [hidden](HeightFogComponent& value) noexcept {
@@ -776,6 +777,7 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
                 settings.renderInMainPass = hidden != 0;
                 settings.visibleInReflectionCaptures = hidden != 1;
                 settings.visibleInRealTimeSkyCaptures = hidden != 2;
+                settings.holdout = hidden == 2;
                 return value.SetSettings(settings).IsOk();
             }));
         REQUIRE(rig.Frame(frame));
@@ -784,6 +786,7 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
         CHECK(marked.renderInMainPass == (hidden != 0));
         CHECK(marked.visibleInReflectionCaptures == (hidden != 1));
         CHECK(marked.visibleInRealTimeSkyCaptures == (hidden != 2));
+        CHECK(marked.holdout == (hidden == 2));
         rig.connection->Commit(true);
     }
 

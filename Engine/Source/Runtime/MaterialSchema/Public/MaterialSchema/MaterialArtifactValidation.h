@@ -15,7 +15,8 @@
 //   const MaterialArtifactTables tables{material.parameters.Size(),
 //                                       material.referencedTextures.Size(),
 //                                       material.parameterCollections.Size(),
-//                                       material.subsurfaceProfiles.Size()};
+//                                       material.subsurfaceProfiles.Size(),
+//                                       material.referencedSparseVolumeTextures.Size()};
 //   if (auto valid = ValidateMaterialArtifact(artifact, tables); !valid) { return valid; }
 namespace rocks::material {
 
@@ -26,13 +27,17 @@ struct MaterialArtifactTables {
     usize collections = 0;
     // artifact 주인의 subsurface profile 표 크기다(Renderer 32.6.5절).
     usize subsurfaceProfiles = 0;
+    // Material::referencedSparseVolumeTextures 크기다(SparseVolumeTexture slot의 texture 번호 —
+    // Renderer 48.10절 2).
+    usize sparseVolumeTextures = 0;
 };
 
 // artifact를 검증한다: 명령의 피연산자 수·번호(앞 명령)·연산·형, Parameter·Texture 즉시값 번호,
 // TextureSize의 피연산자(Texture 명령), SubsurfaceProfile 번호(profile 표 크기 안 또는
 // DefaultSubsurfaceProfileReference — Float 성분 1), 칸의 명령 번호·float4 번호·성분 범위·형(Double
 // 명령은 DoubleTile·DoubleOffset), 파라미터·텍스처·컬렉션 번호(표 크기 안 — 텍스처 slot의
-// parameter는 파라미터 slot일 때만). 오류: 위반 CorruptData.
+// parameter는 파라미터 slot일 때만, SparseVolumeTexture slot의 texture는 sparseVolumeTextures 안).
+// 오류: 위반 CorruptData.
 ROCKS_MATERIALSCHEMA_API Result<void>
 ValidateMaterialArtifact(const MaterialArtifact& artifact,
                          const MaterialArtifactTables& tables) noexcept;
@@ -53,11 +58,12 @@ ValidateMaterialParameterTable(Span<const MaterialParameterInfo> parameters) noe
 //                               material.formatArtifacts.View(),
 //                               material.referencedTextures.Size(),
 //                               material.parameterCollections.Size(),
-//                               material.subsurfaceProfiles.Size())) { /* 기본 머티리얼 */ }
-ROCKS_MATERIALSCHEMA_API Result<void>
-ValidateCookedMaterial(Span<const MaterialParameterInfo> parameters,
-                       Span<const MaterialArtifact> artifacts,
-                       Span<const MaterialFormatArtifact> formatArtifacts, usize textures,
-                       usize collections, usize subsurfaceProfiles) noexcept;
+//                               material.subsurfaceProfiles.Size(),
+//                               material.referencedSparseVolumeTextures.Size())) { /* 기본 */ }
+// sparseVolumeTextures는 SparseVolumeTexture slot의 번호 공간 크기다(Renderer 48.10절 2).
+ROCKS_MATERIALSCHEMA_API Result<void> ValidateCookedMaterial(
+    Span<const MaterialParameterInfo> parameters, Span<const MaterialArtifact> artifacts,
+    Span<const MaterialFormatArtifact> formatArtifacts, usize textures, usize collections,
+    usize subsurfaceProfiles, usize sparseVolumeTextures = 0) noexcept;
 
 } // namespace rocks::material

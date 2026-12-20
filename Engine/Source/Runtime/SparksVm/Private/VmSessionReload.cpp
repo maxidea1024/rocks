@@ -491,6 +491,12 @@ bool VmSession::Uses(const VmLinkedModule* link) const noexcept {
         }
     }
 
+    for (const Launch& launch : launches_) {
+        if (launch.live && launch.module == link) {
+            return true;
+        }
+    }
+
     // 큐 항목의 key 글자는 발행한 모듈의 bytecode를 가리킨다.
     for (usize at = queueHead_; at < queue_.Size(); ++at) {
         if (queue_[at].module == link || queue_[at].targetModule == link) {
@@ -1849,6 +1855,12 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
         }
 
         report.previous += previous ? 1 : 0;
+    }
+
+    // 옛 revision을 시작할 떼어 낸 실행 요청은 버린다(50장 dl-D3 — reload 취소). 남은 요청이 옛
+    // 모듈을 retired로 붙잡지 않게 PruneRetired 앞이다.
+    for (const VmReloadPlan::Entry& entry : plan.entries_) {
+        DropModuleLaunches(entry.old);
     }
 
     PruneRetired();

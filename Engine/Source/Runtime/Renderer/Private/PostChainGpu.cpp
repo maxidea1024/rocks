@@ -12,6 +12,8 @@
 #include <Renderer/PostUpscale.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/TemporalUpscalerAdapter.h>
+#include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/Upscaler.h>
 #include <Renderer/ViewResolution.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -673,9 +675,15 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 크기라 render ≠ 출력이면 tone map·FXAA 뒤 spatial upscale이 붙는다.
     PostChainInputs chain = inputs;
     if (settings.antiAliasing == AntiAliasingMethod::TemporalAA) {
-        const bool upsampling = settings.temporalUpsampling;
+        // 외부 어댑터는 늘 출력 크기다(50.5절 UP1 — 고른 뒤 내장으로 돌아가도 jitter와 판이 맞게
+        // UsesTemporalUpsampling).
+        const bool upsampling =
+            inputs.temporalAdapter != nullptr || UsesTemporalUpsampling(settings);
         const IntVec2 temporalSize = upsampling ? outputSize : inputs.renderSize;
-        TemporalUpscaler upscaler(upsampling ? opened.temporal : opened.temporalMain, upsampling);
+        TemporalUpscaler builtin(upsampling ? opened.temporal : opened.temporalMain, upsampling);
+        Upscaler& upscaler = inputs.temporalAdapter != nullptr
+                                 ? static_cast<Upscaler&>(*inputs.temporalAdapter)
+                                 : static_cast<Upscaler&>(builtin);
         UpscaleInputs temporal;
         temporal.color = inputs.sceneColor;
         temporal.colorRectMin = inputs.viewRectMin;
@@ -693,6 +701,20 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         temporal.jitter = inputs.temporal.jitter;
         temporal.resetHistory = inputs.temporal.reset;
         temporal.frameIndex = inputs.frameIndex;
+        temporal.propagateAlpha = settings.propagateAlpha;
+        temporal.scene = inputs.scene;
+        temporal.deltaTime = inputs.deltaTime;
+        temporal.engineShaders = inputs.engineShaders;
+        temporal.nearPlane = inputs.nearPlane;
+        temporal.tanHalfFov = inputs.tanHalfFov;
+        temporal.sharpness = inputs.upscalerSharpness;
+        temporal.preTranslucencyColor = inputs.preTranslucencyColor;
+        if (inputs.temporalAdapter != nullptr) {
+            // 어댑터 history는 어댑터 소유다(50.2절 D8).
+            temporal.history = GraphTexture{};
+            temporal.historySize = IntVec2(0, 0);
+        }
+
         auto history = upscaler.AddPasses(graph, cache, temporal);
         if (!history) {
             return Result<PostChainOutputs>::Failure(history.Error());
@@ -738,6 +760,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                           static_cast<float>(inputs.sceneColorExtent.y),
                                           static_cast<float>(temporalSize.x),
                                           static_cast<float>(temporalSize.y)};
+            dispatch.constants.alpha = {inputs.passthroughTranslucencyAlpha ? 1 : 0, 0, 0, 0};
             GraphPassAccesses accesses(graph);
             accesses.Texture(dispatch.reads[0], graphics::ResourceAccess::SrvCompute)
                 .Texture(dispatch.reads[1], graphics::ResourceAccess::SrvCompute)
@@ -960,6 +983,10 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 사각형에 쓰고 앞 pass는 render 크기 LDR 중간(원점 사각형, 부호화 값)에 쓴다.
     const bool fxaa = settings.antiAliasing == AntiAliasingMethod::Fxaa;
     const bool upscale = outputSize.x != chain.renderSize.x || outputSize.y != chain.renderSize.y;
+    // 알파 전파와 반전(46.4절 HO1): 반전은 마지막 단만 한다.
+    const bool propagateAlpha = settings.propagateAlpha;
+    const PostChainStage lastStage = PostChainLastStage(fxaa, upscale);
+    const bool invertAlpha = propagateAlpha && chain.alphaInvert;
     PostStageTarget display;
     display.display = true;
     display.min = chain.outputRectMin;
@@ -1005,6 +1032,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                         static_cast<float>(grainX), static_cast<float>(grainY)};
     constants.grain = {1.0f / static_cast<float>(chain.sceneColorExtent.x),
                        1.0f / static_cast<float>(chain.sceneColorExtent.y), width, height};
+    constants.alpha = {propagateAlpha ? 1.0f : 0.0f,
+                       invertAlpha && lastStage == PostChainStage::Tonemap ? 1.0f : 0.0f, 0.0f,
+                       0.0f};
     GraphPassAccesses accesses(graph);
     accesses.Texture(chain.sceneColor, graphics::ResourceAccess::SrvGraphics)
         .Texture(outputs.exposure, graphics::ResourceAccess::SrvGraphics)
@@ -1055,7 +1085,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         PostFxaaConstants fxaaConstants;
-        fxaaConstants.area = {fxaaTarget.min.x, fxaaTarget.min.y, 0, 0};
+        fxaaConstants.area = {fxaaTarget.min.x, fxaaTarget.min.y, propagateAlpha ? 1 : 0,
+                              invertAlpha && lastStage == PostChainStage::Fxaa ? 1 : 0};
         fxaaConstants.extents = {width, height, 0.0f, 0.0f};
         fxaaConstants.quality = {PostFxaaSubpix, PostFxaaEdgeThreshold, PostFxaaEdgeThresholdMin,
                                  fxaaTarget.display ? 1.0f : 0.0f};
@@ -1082,6 +1113,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         upscaleInputs.outputSize = outputSize;
         upscaleInputs.clearOutput = chain.clearOutput;
         upscaleInputs.clear = chain.clear;
+        upscaleInputs.propagateAlpha = propagateAlpha;
+        upscaleInputs.invertAlpha = invertAlpha;
         auto pass = upscaler.AddPasses(graph, cache, upscaleInputs);
         if (!pass) {
             return Result<PostChainOutputs>::Failure(pass.Error());

@@ -101,9 +101,9 @@ constexpr shader::ShaderTypeDesc TextureInspectorVolumeIntDesc =
 // --- SL1 유틸리티(Docs/Design/EngineShaders 14.4절, RenderBase/UtilityShaderTypes.h) ---
 
 // storage image 형식 퍼뮤테이션 이름이다(StorageImageFormat 순서).
-constexpr StringView StorageImageFormatNames[] = {"Rgba8", "Rgba8Snorm", "Rgba16f", "Rgba32f",
-                                                  "R32f",  "R32ui",      "R32i",    "Rgba32ui",
-                                                  "Rg16f", "R16f",       "Rg32f",   "R11g11b10f"};
+constexpr StringView StorageImageFormatNames[] = {
+    "Rgba8",    "Rgba8Snorm", "Rgba16f", "Rgba32f", "R32f",       "R32ui", "R32i",
+    "Rgba32ui", "Rg16f",      "R16f",    "Rg32f",   "R11g11b10f", "R8"};
 static_assert(sizeof(StorageImageFormatNames) / sizeof(StorageImageFormatNames[0]) ==
                   StorageImageFormatCount,
               "StorageImageFormatNames must list every StorageImageFormat");

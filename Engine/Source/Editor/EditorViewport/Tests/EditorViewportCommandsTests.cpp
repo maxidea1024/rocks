@@ -1,0 +1,93 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <EditorViewport/EditorViewportCommands.h>
+#include <TestSupport/Test.h>
+#include <UiFramework/Application/Commands.h>
+
+// 편집 viewport 명령 셋 시험이다(Docs/Design/RocksStrata 37.12절 3·10): 열여섯 명령의 정의 순서·
+// 기본 단축키(UE FEditorViewportCommands), 다시 정의해도 그대로, 보기 종류·보기 모드 찾기.
+
+using namespace rocks;
+
+namespace editor_viewport_commands_tests_file {
+
+using editor::DefineEditorViewportCommands;
+using editor::EditorViewportCommandCount;
+using editor::EditorViewportType;
+
+namespace {
+
+ui::KeyChord ChordOf(const ui::CommandSet& set, Guid id) noexcept {
+    const ui::CommandInfo* info = set.Find(id);
+    return info != nullptr ? info->defaults.primary : ui::KeyChord{};
+}
+
+} // namespace
+
+TEST(EditorViewport_CommandsDefine) {
+    SystemAllocator allocator;
+    ui::CommandSet set(allocator);
+    REQUIRE(DefineEditorViewportCommands(set));
+    CHECK(set.Commands().Size() == EditorViewportCommandCount);
+
+    // 보기 종류(UE Alt+G·H·J·K, 반대쪽은 Shift).
+    CHECK((ChordOf(set, editor::EditorViewportPerspectiveCommand) ==
+           ui::KeyChord{.key = input::Key::G, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportFrontCommand) ==
+           ui::KeyChord{.key = input::Key::H, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportBackCommand) ==
+           ui::KeyChord{.key = input::Key::H, .shift = true, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportTopCommand) ==
+           ui::KeyChord{.key = input::Key::J, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportBottomCommand) ==
+           ui::KeyChord{.key = input::Key::J, .shift = true, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportLeftCommand) ==
+           ui::KeyChord{.key = input::Key::K, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportRightCommand) ==
+           ui::KeyChord{.key = input::Key::K, .shift = true, .alt = true}));
+
+    // 보기 모드(UE Alt+2–6, Reflections는 없음).
+    CHECK((ChordOf(set, editor::EditorViewportWireframeModeCommand) ==
+           ui::KeyChord{.key = input::Key::Digit2, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportUnlitModeCommand) ==
+           ui::KeyChord{.key = input::Key::Digit3, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportLitModeCommand) ==
+           ui::KeyChord{.key = input::Key::Digit4, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportDetailLightingModeCommand) ==
+           ui::KeyChord{.key = input::Key::Digit5, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportLightingOnlyModeCommand) ==
+           ui::KeyChord{.key = input::Key::Digit6, .alt = true}));
+    REQUIRE(set.Find(editor::EditorViewportReflectionsModeCommand) != nullptr);
+    CHECK(ChordOf(set, editor::EditorViewportReflectionsModeCommand) == ui::KeyChord{});
+
+    // Realtime Ctrl+R, Frame Selected F.
+    CHECK((ChordOf(set, editor::EditorViewportToggleRealtimeCommand) ==
+           ui::KeyChord{.key = input::Key::R, .control = true}));
+    CHECK((ChordOf(set, editor::EditorViewportFrameSelectedCommand) ==
+           ui::KeyChord{.key = input::Key::F}));
+    // Grid는 단축키가 없다(UE show flag 명령).
+    CHECK(ChordOf(set, editor::EditorViewportToggleGridCommand) == ui::KeyChord{});
+
+    // 정의 순서는 보기 종류 일곱 → 보기 모드 여섯 → Realtime → Frame Selected → Grid다.
+    CHECK(set.Commands()[0].id == editor::EditorViewportPerspectiveCommand);
+    CHECK(set.Commands()[7].id == editor::EditorViewportLitModeCommand);
+    CHECK(set.Commands()[13].id == editor::EditorViewportToggleRealtimeCommand);
+    CHECK(set.Commands()[14].id == editor::EditorViewportFrameSelectedCommand);
+    CHECK(set.Commands()[15].id == editor::EditorViewportToggleGridCommand);
+
+    // 다시 정의해도 그대로다(모듈 다시 시작).
+    REQUIRE(DefineEditorViewportCommands(set));
+    CHECK(set.Commands().Size() == EditorViewportCommandCount);
+}
+
+TEST(EditorViewport_CommandsLookup) {
+    CHECK(editor::EditorViewportTypeCommandOf(EditorViewportType::Top).id ==
+          editor::EditorViewportTopCommand);
+    CHECK(editor::EditorViewportTypeCommandOf(EditorViewportType::Perspective).id ==
+          editor::EditorViewportPerspectiveCommand);
+    CHECK(editor::EditorViewportViewModeCommandOf(render::RenderViewMode::Reflections).id ==
+          editor::EditorViewportReflectionsModeCommand);
+    CHECK(editor::EditorViewportViewModeCommandOf(render::RenderViewMode::Wireframe).id ==
+          editor::EditorViewportWireframeModeCommand);
+}
+
+} // namespace editor_viewport_commands_tests_file

@@ -269,6 +269,40 @@ TEST(MaterialSurface_TranslucentContactShadowsDefine) {
     }
 }
 
+// 반투명 위 구름(Renderer 44.5f절 VC6h2 — UE MATERIAL_ENABLE_TRANSLUCENCY_CLOUD_FOGGING): traits
+// applyCloudFogging인 반투명 blend(Translucent·Additive·Modulate·AlphaComposite)만 정의
+// MATERIAL_CLOUD_FOGGING 1을 내고, 불투명·masked나 끈 반투명은 정의하지 않는다(원문이 전과 같다).
+// 셰이더 traits는 바뀌지 않는다(렌더러가 늘 묶는다).
+TEST(MaterialSurface_TranslucentCloudFoggingDefine) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        BlendMode blend;
+        bool cloudFogging;
+        bool defined;
+    } cases[] = {{BlendMode::Translucent, true, true},    {BlendMode::Additive, true, true},
+                 {BlendMode::Modulate, true, true},       {BlendMode::AlphaComposite, true, true},
+                 {BlendMode::Translucent, false, false},  {BlendMode::Opaque, true, false},
+                 {BlendMode::Masked, true, false}};
+    for (const auto& entry : cases) {
+        MaterialTraitsDesc traits = Traits(entry.blend);
+        traits.applyCloudFogging = entry.cloudFogging;
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out, MaterialTranslationTarget{}));
+        REQUIRE(out.succeeded);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, traits, TestAssetId, MainGraphId,
+                                    source));
+        CHECK(HasText(source.text.View(), "#define MATERIAL_CLOUD_FOGGING 1\n") == entry.defined);
+        CHECK(entry.defined || !HasText(source.text.View(), "MATERIAL_CLOUD_FOGGING"));
+        CHECK(out.cloudFogging == entry.defined);
+        CHECK(!out.contactShadows);
+    }
+}
+
 // ThinTranslucent 머티리얼 설정(Translucent·Surface ForwardShading — UE 규칙을 지킨다)이다.
 MaterialTraitsDesc ThinTranslucentTraits() noexcept {
     MaterialTraitsDesc traits = Traits(BlendMode::Translucent);
@@ -370,6 +404,44 @@ TEST(MaterialSurface_SingleLayerWaterRules) {
     for (BlendMode blend : {BlendMode::Translucent, BlendMode::Additive}) {
         MaterialTranslation out(env.allocator);
         REQUIRE(translate(blend, out));
+        CHECK(!out.succeeded);
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::ShadingModelRule, OutputNodeId));
+    }
+}
+
+// AlphaHoldout 규칙(Renderer 46.7절 HO4 — UE MaterialShared.cpp:6378–6396): Unlit·BeforeDOF는
+// 통과하고, DefaultLit이나 AfterDOF·AfterMotionBlur pass는 출력 노드 위치의 오류 하나다.
+TEST(MaterialSurface_AlphaHoldoutRules) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto translate = [&](ShadingModelPreset preset, TranslucencyPass pass,
+                               MaterialTranslation& out) noexcept {
+        GraphFixture fixture(env);
+        const Guid node = AddPreset(fixture, preset);
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        MaterialTraitsDesc traits = Traits(BlendMode::AlphaHoldout);
+        traits.translucency.pass = pass;
+        return Translate(fixture, traits, out).IsOk();
+    };
+
+    {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(ShadingModelPreset::Unlit, TranslucencyPass::BeforeDepthOfField, out));
+        CHECK(out.succeeded && CountErrors(out) == 0);
+    }
+
+    struct BrokenCase {
+        ShadingModelPreset preset;
+        TranslucencyPass pass;
+    };
+    const BrokenCase broken[] = {
+        {ShadingModelPreset::DefaultLit, TranslucencyPass::BeforeDepthOfField},
+        {ShadingModelPreset::Unlit, TranslucencyPass::AfterDepthOfField},
+        {ShadingModelPreset::Unlit, TranslucencyPass::AfterMotionBlur},
+    };
+    for (const BrokenCase& testCase : broken) {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(testCase.preset, testCase.pass, out));
         CHECK(!out.succeeded);
         CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::ShadingModelRule, OutputNodeId));
     }
@@ -519,6 +591,8 @@ TEST(MaterialSurface_ToDecal) {
     REQUIRE(
         Translate(unlit, Traits(BlendMode::Translucent, MaterialDomain::DeferredDecal), rejected));
     CHECK(HasOnlyErrorAt(rejected, MaterialDiagnosticCode::UnsupportedCapability, wrapper));
+    CHECK(HasMessage(rejected,
+                     "Surface To Decal node must receive a parameter blended surface sub tree."));
 }
 
 // VolumetricFogCloud: Volume 영역에서 albedo·extinction 칸과 표면 AO가 출력 노드 AO를 대신한다.

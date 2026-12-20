@@ -48,7 +48,8 @@ constexpr uint32 KnownFieldFlags =
     static_cast<uint32>(FieldFlags::LazyLoad) | static_cast<uint32>(FieldFlags::TextMapMergeByKey) |
     static_cast<uint32>(FieldFlags::Notify) | static_cast<uint32>(FieldFlags::ScriptReadOnly) |
     static_cast<uint32>(FieldFlags::ScriptWritable) |
-    static_cast<uint32>(FieldFlags::ScriptAssignable);
+    static_cast<uint32>(FieldFlags::ScriptAssignable) | BindingUsageFieldFlags |
+    static_cast<uint32>(FieldFlags::BindOptional);
 
 // Sparks 노출 표지 셋이다(하나까지 — Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
 constexpr uint32 ScriptFieldExposureFlags = static_cast<uint32>(FieldFlags::ScriptReadOnly) |
@@ -234,6 +235,13 @@ Result<void> ValidateFieldList(Span<const FieldSchema> fields, bool structMember
         if ((exposure & (exposure - 1)) != 0 ||
             (exposure != 0 &&
              (exposure == static_cast<uint32>(FieldFlags::ScriptAssignable)) != event)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // binding 용도 마커는 하나까지, BindOptional은 BindInput과 함께만, EditorOnly 필드에는 오지
+        // 않는다(Docs/Design/StateTree/07-PropertyBinding.ko.md 7.3절 — MetaCompiler와 같은 규칙,
+        // MetaCompiler를 거치지 않는 런타임 struct 등록도 같은 불변식).
+        if (!ValidBindingFieldFlags(field.flags)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

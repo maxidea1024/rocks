@@ -13,10 +13,11 @@ public sealed class UiAssetTools : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // Core: the commandlet output types. AssetCooker: the cook processor interface in the public header.
-    protected override string[] PublicDependencies => ["Core", "AssetCooker"];
+    // Core: the commandlet output types. AssetCooker: the cook processor interface in the public header. UiWidget: the widget asset
+    // source base class of EditorPackageWidgetAssetSource (the template library source over the editor package set).
+    protected override string[] PublicDependencies => ["Core", "AssetCooker", "UiWidget"];
 
-    // UiWidget: WidgetAsset::Compile and its diagnostics. AssetCommandlets and AssetDatabase: the read-only asset session, the index and
+    // AssetCommandlets and AssetDatabase: the read-only asset session, the index and
     // the package set the command opens widget assets with.
-    protected override string[] PrivateDependencies => ["UiWidget", "AssetCommandlets", "AssetDatabase"];
+    protected override string[] PrivateDependencies => ["AssetCommandlets", "AssetDatabase"];
 }

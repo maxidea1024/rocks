@@ -11,6 +11,7 @@
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/SkyAtmosphereLutParameters.rsh"
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
 #define CLOUD_SHADOW_SAMPLING_BUFFER cloudShadowSamplingData
 #define CLOUD_SKY_AO_MAP 1
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
@@ -111,7 +112,10 @@ void SkyAerialPerspectiveVolumeCompute(uint3 id : SV_DispatchThreadID) {
     const float sliceLengthKm = SkyAerialPerspectiveDepthKm / depthResolution;
     const float startDepthKm = atmosphereSampleCounts.w;
     const float2 uv = (float2(id.xy) + 0.5) / float2(SkyAerialPerspectiveLutSize.xy);
-    float3 direction = SkyScreenDirection(float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0));
+    // 360 방식(44.5f절 VC6d2 — 실시간 sky light capture 구름)은 위도·경도 셀 방향이다.
+    float3 direction = SkyAerialPerspective360()
+                           ? SkyAerialPerspective360Direction(uv)
+                           : SkyScreenDirection(float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0));
     float3 camera = atmosphereCameraPlanetKm.xyz;
     float slice = (float(id.z) + 0.5) / depthResolution;
     slice *= slice;
@@ -171,7 +175,15 @@ void SkyAerialPerspectiveVolumeCompute(uint3 id : SV_DispatchThreadID) {
     input.maxTraceKm = tMaxMax;
     input.cloudShadow = true;
     input.separateMieRayleigh = SkyAerialPerspectiveSeparated();
-    const SkyIntegrationResult result = SkyIntegrate(rayStart, direction, input);
+    SkyIntegrationResult result = SkyIntegrate(rayStart, direction, input);
+    // 대기 holdout(46.6절 HO3 — UE RenderCameraAerialPerspectiveVolumeCS, SkyAtmosphere.usf:1693–1699)은
+    // 360 방식이 아니면 내산란을 버린다(투과 그대로, 전파·view holdout 조건 없음 — UE와 같다).
+    if (SkyAtmosphereHoldoutFlag() && !SkyAerialPerspective360()) {
+        result.luminance = float3(0.0, 0.0, 0.0);
+        result.luminanceMie = float3(0.0, 0.0, 0.0);
+        result.luminanceRay = float3(0.0, 0.0, 0.0);
+    }
+
     volumeTarget[id] = float4(result.luminance, SkyGreyScale(result.transmittance));
     SkyAerialPerspectiveWriteSeparated(id, float4(result.luminanceMie, SkyGreyScale(result.transmittanceMie)),
                                        float4(result.luminanceRay, SkyGreyScale(result.transmittanceRay)));

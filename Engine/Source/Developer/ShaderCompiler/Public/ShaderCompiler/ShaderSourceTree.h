@@ -11,8 +11,10 @@
 
 // 셰이더 소스 트리와 가상 경로다(Docs/Design/ShaderSystem 3절, 11.1절 SC2).
 //
-// 셰이더 원문은 가상 경로로만 가리킨다. 가상 루트는 세 종류다.
+// 셰이더 원문은 가상 경로로만 가리킨다. 가상 루트는 네 종류다.
 // - /Engine: 엔진 Engine/Shaders(그 아래 Public·Private·Shared).
+// - /ThirdParty/<이름>: 엔진이 들인 외부 셰이더 원문(include 대상만 —
+//   EngineThirdPartyShaderDirectories, ShaderSystem 개정 84).
 // - /Plugin/<이름>: 플러그인의 셰이더 디렉터리. 시험은 임시 fixture 디렉터리를 이렇게 mount한다.
 // - /Project: 프로젝트의 셰이더 디렉터리.
 // mount 규칙은 UE AddShaderSourceDirectoryMapping과 같다: 가상 디렉터리는 '/'로 시작하고 '/'로
@@ -21,9 +23,10 @@
 // 원문 — 생성 HLSL, SH3 — 전용 자리다).
 //
 // 가상 경로 규칙(UE CheckVirtualShaderFilePath 대응, ShaderCore CheckShaderVirtualPath):
-// - mount된 루트 아래 파일이다: /Engine/…, /Project/…, /Plugin/<이름>/….
+// - mount된 루트 아래 파일이다: /Engine/…, /Project/…, /Plugin/<이름>/…, /ThirdParty/<이름>/….
 // - 성분은 비지 않은 ASCII [A-Za-z0-9_.-]이고 "."·".."이 아니다('\\'·빈 성분 거부).
 // - 확장자: <루트>/Shared/ 아래는 .h(C++·HLSL 공용 헤더)만, 그 밖은 .rsf(엔트리)·.rsh(include).
+//   /ThirdParty/<이름>/ 아래는 .h·.rsh만이다.
 // - 전체 길이는 MaxShaderVirtualPathBytes 미만이다.
 //
 // 사용 예(메인 프로세스):
@@ -141,8 +144,9 @@ struct [[nodiscard]] ShaderSourceStatus {
 // InvalidExtension이다.
 ROCKS_SHADERCOMPILER_API ShaderSourceStatus ValidateShaderVirtualPath(StringView path) noexcept;
 
-// 가상 디렉터리(mount 이름)를 검사한다: "/Engine", "/Project", "/Plugin/<이름>"(이름은 비지 않은
-// ASCII [A-Za-z0-9_-], MaxShaderPluginNameBytes 이하). 오류는 InvalidMount다.
+// 가상 디렉터리(mount 이름)를 검사한다: "/Engine", "/Project", "/Plugin/<이름>",
+// "/ThirdParty/<이름>"(이름은 비지 않은 ASCII [A-Za-z0-9_-], MaxShaderPluginNameBytes 이하). 오류는
+// InvalidMount다.
 ROCKS_SHADERCOMPILER_API ShaderSourceStatus
 ValidateShaderVirtualDirectory(StringView directory) noexcept;
 
@@ -218,5 +222,28 @@ private:
     platform::FileSystem* files_;
     Array<MountEntry> mounts_;
 };
+
+// 엔진 소속 외부 셰이더 원문의 mount 표다(Docs/Design/ShaderSystem 3절·11.1절 SC2, 개정 84).
+// directory는 엔진 디렉터리(<저장소>/Engine) 기준 상대 경로이고, 그 아래에는 include
+// 대상(.h·.rsh)만 있다(엔트리는 /Engine에 둔다).
+struct EngineThirdPartyShaderDirectory {
+    const char* virtualRoot;
+    const char* directory;
+};
+
+inline constexpr EngineThirdPartyShaderDirectory EngineThirdPartyShaderDirectories[] = {
+    // FidelityFX SDK v2.4.0의 FSR 3.1 GPU 헤더(Docs/Design/Renderer 50.6절 UP2a).
+    {"/ThirdParty/FidelityFX",
+     "Source/ThirdParty/FidelityFX/fidelityfx-sdk-v2.4.0/Kits/FidelityFX"}};
+
+// 엔진 셰이더 원문을 mount한다: /Engine(engineDirectory/Shaders)과
+// EngineThirdPartyShaderDirectories의 모든 루트. 엔진 셰이더를 컴파일하는 곳(Development
+// 공급자·shader-compile·셰이더 라이브러리 쿠킹)은 모두 이것을 부른다(한 곳만 빠지면 그곳에서만
+// include가 실패한다).
+//   engineDirectory: 엔진 디렉터리 절대 경로(UTF-8, 끝 구분자 없이).
+// 오류는 Mount와 같고 path가 실패한 가상 디렉터리다. 할당 실패는 OutOfMemory다. 실패하면 앞서
+// mount한 루트는 표에 남는다(호출자는 그 트리를 버린다).
+ROCKS_SHADERCOMPILER_API ShaderSourceStatus
+MountEngineShaderSources(ShaderSourceTree& tree, StringView engineDirectory) noexcept;
 
 } // namespace rocks::shader

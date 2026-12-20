@@ -23,6 +23,8 @@
 //   desc.textures = textureRefs;   // referencedTextures 순
 //   desc.subsurfaceProfiles = profileIds;   // ResolveMaterialReferenceTables 순
 //   desc.subsurfaceProfileCount = static_cast<uint32>(tables.subsurfaceProfiles.Size());
+//   desc.sparseVolumeTextures = svtIds;   // referencedSparseVolumeTextures 순(없으면 null)
+//   desc.referencedSparseVolumeTextureCount = static_cast<uint32>(svtIds.Size());
 namespace rocks::material {
 
 struct MaterialArtifact;
@@ -54,6 +56,12 @@ struct RenderMaterialDesc {
     // 인스턴스 profile override다(ResolveMaterialSubsurfaceProfileOverride — null이면 없음). 있으면
     // 머티리얼의 모든 profile 칸과 기본 칸이 이 profile 행이다(UE MaterialInstance.cpp:301–337).
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
+    // Material::referencedSparseVolumeTextures 순 SVT다(48.10절 3 — SparseVolumeTexture slot의
+    // texture 번호 공간). 수가 referencedSparseVolumeTextureCount와 같아야 하고, null이 아닌 id는
+    // 같은 packet까지 추가된 SVT여야 한다(아니면 그 머티리얼 추가 실패). null은 0 표본(없음
+    // binding)이다. packet arena이고 렌더러가 복사한다.
+    Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;
+    uint32 referencedSparseVolumeTextureCount = 0;
 };
 
 struct RenderMaterialAdd {
@@ -71,6 +79,9 @@ struct RenderMaterialUpdate {
     // subsurfaceProfileCount와 같아야 한다).
     Span<const RenderSubsurfaceProfileId> subsurfaceProfiles;
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
+    // SVT 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
+    // referencedSparseVolumeTextureCount와 같아야 한다).
+    Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;
 };
 
 // 인스턴스 section의 머티리얼 배정이다(null이면 머티리얼 없음 — section 판정 Skip).

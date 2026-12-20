@@ -1004,6 +1004,118 @@
     },
     {
       "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::endFrame_",
+      "id": "c6f6ff4c7dc9434aa2b6cb9cc0264ec1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::frameRate_",
+      "id": "709fbb6a01c540548967fb7ba6e37c38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::frameTransform_",
+      "id": "08c2e425a2454c8ba1c5f68689ea9dff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::frame_",
+      "id": "d3b94b4d20624da8ae350068acba4482",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::issueBlockingRequests_",
+      "id": "4e5a7c892c964fa8810acb8f44c8bdda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::lightingDownsampleFactor_",
+      "id": "af19331b122c43faa0aad20828f24b07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::looping_",
+      "id": "a2d96a22fb0f4f2294adadea780de22d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::material_",
+      "id": "beefc52066374af1abfaef7984f187cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::pivotAtCentroid_",
+      "id": "a7909839fc6a4915844d3e70c3465917",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::playing_",
+      "id": "de64a453c5ac4dce8ca8b3d36c321c88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::shadowBiasFactor_",
+      "id": "2c222d6e6eba479e90c4c9ed570cbfdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::shadowStepFactor_",
+      "id": "a605c57bb07a4eb389b56896f20142d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::startFrame_",
+      "id": "7b60f9ad4107411b80631a60acee42f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::stepFactor_",
+      "id": "d30a58d8fde64c09859d8a4a735e0245",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::streamingMipBias_",
+      "id": "e8303eebd6a9442fb2350da64113da05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HeterogeneousVolumeComponent::volumeResolution_",
+      "id": "bc9d337136904f0795def81261db861c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::HitResult::blockingHit",
       "id": "120617bdabf04c71ab61818a91b97b82",
       "aliases": [],
@@ -4889,6 +5001,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::HeterogeneousVolume::heterogeneousVolumeComponent",
+      "id": "140b9634eb1344fe9ea96b9b06f3e651",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::LightBakeImportanceVolume::bounds",
       "id": "ba9526a7c65a447c8679c5ddbb271945",
       "aliases": [],
@@ -5227,6 +5346,20 @@
       "kind": "type",
       "name": "rocks::HeightFogSettings",
       "id": "a97022e6200b40b9877e5ee5694502f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HeterogeneousVolume",
+      "id": "1f072698195840a0816622bd473e08d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HeterogeneousVolumeComponent",
+      "id": "85b0cd3226b24ba089a5f037e442092c",
       "aliases": [],
       "retired": false
     },

@@ -61,8 +61,8 @@ void EvaluateMaterialVertexPrevious(in MaterialVertexInputs c, inout MaterialVer
 }
 
 float3 EvaluateMaterialNormalUnsigned(in MaterialInputs c) {
-    const float3 m6 = MaterialContextVertexNormal(c);
-    return m6;
+    const float3 m9 = MaterialContextVertexNormal(c);
+    return m9;
 }
 
 float3 EvaluateMaterialNormal(in MaterialInputs c) {
@@ -73,12 +73,22 @@ SurfaceAttributes EvaluateMaterialSurface(in MaterialInputs c) {
     SurfaceAttributes s = DefaultSurfaceAttributes();
     const float4 m4 = MaterialContextVertexColor(c);
     const float m5 = m4.y;
-    const float3 m6 = MaterialContextVertexNormal(c);
-    const float3 m7 = MaterialContextVertexTangent(c);
-    s.normal = m6;
-    s.tangent = m7;
+    const float3 m9 = MaterialContextVertexNormal(c);
+    const float3 m10 = MaterialContextVertexTangent(c);
+    s.baseColor = float3(0.0, 0.0, 0.0);
+    s.metallic = 0.0;
+    s.specular = 0.5;
+    s.roughness = 0.5;
+    s.anisotropy = 0.0;
+    s.emissive = float3(0.0, 0.0, 0.0);
+    s.normal = m9;
+    s.tangent = m10;
+    s.subsurfaceColor = float3(1.0, 1.0, 1.0);
+    s.customData0 = 1.0;
+    s.customData1 = 0.1;
     s.shadingModel = 1u;
     s.ambientOcclusion = m5;
+    s.opacity = 1.0;
     return s;
 }
 
@@ -91,9 +101,9 @@ float EvaluateMaterialOpacityMask(in MaterialInputs c) {
 }
 
 float EvaluateMaterialPixelDepthOffset(in MaterialInputs c) {
-    const float m9 = MaterialContextPixelDepth(c);
-    const float m10 = ddx(m9);
-    return m10;
+    const float m15 = MaterialContextPixelDepth(c);
+    const float m16 = ddx(m15);
+    return m16;
 }
 
 float4 EvaluateMaterialPreview(in MaterialInputs c) {

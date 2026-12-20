@@ -21,8 +21,9 @@ TEST(MaterialTranslator_OutputDefaults) {
     REQUIRE(Translate(fixture, Traits(), out));
     REQUIRE(out.succeeded);
     CHECK(out.diagnostics.items.IsEmpty());
-    // 표면이 없어도 표면 칸 셋(정점 노멀·tangent·DefaultLit)과 대표 노멀이 나간다(6.11절 MS2d1).
-    REQUIRE(out.module.Results().Size() == 8);
+    // Surface가 연결되지 않으면 결과 노드 고전 핀의 숨은 변환 고전 표면(칸 13개)과 대표 노멀이
+    // 나간다(5.6.1절 MS11).
+    REQUIRE(out.module.Results().Size() == 18);
     const float zero3[] = {0.0f, 0.0f, 0.0f};
     const float one[] = {1.0f};
     const float zero[] = {0.0f};
@@ -39,8 +40,8 @@ TEST(MaterialTranslator_OutputDefaults) {
         normals += result.entry == IrEntry::Normal ? 1 : 0;
     }
 
-    // AO와 표면 기본 칸 셋(Normal·Tangent·ShadingModel), 대표 노멀 하나다.
-    CHECK(surfaceFields == 4);
+    // AO와 고전 표면 칸 13개, 대표 노멀 하나다.
+    CHECK(surfaceFields == 14);
     CHECK(normals == 1);
 
     // Masked면 OpacityMask(기본 1)가, AlphaComposite면 Opacity가 더해진다. 반투명은 PDO가 빠진다.
@@ -57,7 +58,8 @@ TEST(MaterialTranslator_OutputDefaults) {
     REQUIRE(Translate(fixture, velocity, withVelocity));
     CHECK(FindResult(withVelocity, "PixelDepthOffset") != nullptr);
 
-    // 굴절은 반투명 ∧ 왜곡 ∧ IOR-from-F0 아님, 두께는 thinSurface일 때만이다.
+    // 굴절은 반투명 ∧ 왜곡 ∧ IOR-from-F0 아님이다. 두께는 Surface 연결 ∧ thinSurface일 때만이라
+    // 고전 핀 그래프에서는 비활성이다(UE 고전 갈래 — 5.6.1절 MS11).
     MaterialTraitsDesc refractive = Traits(BlendMode::Translucent);
     refractive.usesDistortion = true;
     refractive.refractionMethod = RefractionMethod::IndexOfRefraction;
@@ -65,15 +67,15 @@ TEST(MaterialTranslator_OutputDefaults) {
     MaterialTranslation refraction(env.allocator);
     REQUIRE(Translate(fixture, refractive, refraction));
     const float refractionDefault[] = {1.0f, 0.0f, 0.0f};
-    const float thickness[] = {0.01f};
     CHECK(IsFloatResult(refraction, "Refraction", refractionDefault));
-    CHECK(IsFloatResult(refraction, "SurfaceThickness", thickness));
+    CHECK(FindResult(refraction, "SurfaceThickness") == nullptr);
     refractive.refractionMethod = RefractionMethod::IndexOfRefractionFromF0;
     MaterialTranslation fromF0(env.allocator);
     REQUIRE(Translate(fixture, refractive, fromF0));
     CHECK(FindResult(fromF0, "Refraction") == nullptr);
 
-    // PostProcess·LightFunction 영역은 MS2a 핀을 쓰지 않는다(Opacity는 AlphaComposite만). 표면 기본
+    // PostProcess·LightFunction 영역은 MS2a 핀을 쓰지 않는다(PostProcess Opacity는 알파 출력일 때만
+    // — 5.6.1절). 표면 기본
     // 칸과 대표 노멀만 나간다(6.11절 MS2d1).
     MaterialTranslation light(env.allocator);
     REQUIRE(Translate(fixture, Traits(BlendMode::Opaque, MaterialDomain::LightFunction), light));
@@ -131,14 +133,18 @@ TEST(MaterialTranslator_PinValues) {
     const float sum[] = {4.5f};
     CHECK(IsFloatResult(out, "AmbientOcclusion", sum));
 
-    // 출력 노드 핀 값(WPO float3 = (2,2,2)).
+    // 출력 노드 핀 값: Emissive float3 = (2,2,2)는 쓰고, WPO는 값 상자가 없어(UE-219232 —
+    // 5.6.1절) 남은 값을 무시하고 기본값이다.
     GraphFixture output(env);
+    output.SetValue(OutputNodeId, "EmissiveColor", PinValue(2.0f, 3));
     output.SetValue(OutputNodeId, "WorldPositionOffset", PinValue(2.0f, 3));
     REQUIRE(output.ready);
     MaterialTranslation offset(env.allocator);
     REQUIRE(Translate(output, Traits(), offset));
     const float twos[] = {2.0f, 2.0f, 2.0f};
-    CHECK(IsFloatResult(offset, "WorldPositionOffset", twos));
+    const float zeros[] = {0.0f, 0.0f, 0.0f};
+    CHECK(IsFloatResult(offset, "Emissive", twos));
+    CHECK(IsFloatResult(offset, "WorldPositionOffset", zeros));
 
     // 성분 수 0·5와 Float1 핀에 2성분은 InvalidPinValue, Inf는 V11이다.
     const MaterialPinValue invalid[] = {PinValue(1.0f, 0), PinValue(1.0f, 5), PinValue(1.0f, 2)};

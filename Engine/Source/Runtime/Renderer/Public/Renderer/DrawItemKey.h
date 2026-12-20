@@ -42,10 +42,19 @@ enum class MeshPass : uint8 {
     Wireframe = 10,
     // 볼륨 머티리얼 voxel화(40.5i절 VF5 — Volume 영역 section만, 메시 정점 없이 slice 사각형으로
     // VolumetricFogVoxelizeVertex·VolumetricFogVoxelizePixel)다. 볼륨 안개를 그리는 view만 묶는다.
-    VolumetricFogVoxelize = 11
+    VolumetricFogVoxelize = 11,
+    // 편집 hit proxy(49.4절 SP-RN2a — 불투명·마스크·물 Draw section)다. HitProxyMaterialNeeded
+    // section은 section 머티리얼(HitProxyMaterialVertex·HitProxyMaterialPixel), 나머지는 머티리얼
+    // 없이 엔진 셰이더(HitProxyVertex·HitProxyPixel)로 그린다(UE 기본 머티리얼 대체).
+    HitProxy = 12,
+    // 반투명 section의 편집 hit proxy(49.4절 — view가 반투명 선택을 허용할 때만 묶는다)다.
+    HitProxyTranslucent = 13,
+    // 편집 선택 깊이(49.5절 SP-RN2b — 항목이 없는 그리기 전용 pass: 선택·하위 선택 행의 HitProxy·
+    // HitProxyTranslucent 항목을 컬 없이 EditorSelectionPixel·EditorSelectionMaterialPixel로 그린다)다.
+    EditorSelection = 14
 };
 
-inline constexpr uint32 MeshPassCount = 12;
+inline constexpr uint32 MeshPassCount = 15;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

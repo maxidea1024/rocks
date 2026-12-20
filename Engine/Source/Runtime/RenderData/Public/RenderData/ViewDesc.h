@@ -160,6 +160,13 @@ struct ViewDesc {
     // 산란 후처리를 하는가(UE show flag SubsurfaceScattering)다. 거짓이면 산란 켬 view도 setup·
     // 합성곱 없이 재합성만 한다(Bypass — 에디터 보기 메뉴·시험).
     bool subsurfaceScatteringPass = true;
+    // 이종 볼륨을 그리는가(UE show flag HeterogeneousVolumes — Renderer 47.5a절 HV1)다. 거짓이면
+    // 그 view에 이종 볼륨이 없다(에디터 보기 메뉴·시험).
+    bool heterogeneousVolumes = true;
+    // 오프라인 렌더(동영상 출력처럼 프레임을 쌓아 만드는 렌더 — UE View.bIsOfflineRender, Movie
+    // Render Queue)인가다. 켜면 이종 볼륨이 stochastic filtering·파란 잡음 화면 jitter를 쓴다(Renderer
+    // 47.5d절 HV5).
+    bool offlineRender = false;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;
@@ -186,6 +193,25 @@ struct ViewDesc {
     // r.SeparateTranslucency, 기본 켬). 거짓이면 모든 반투명을 한 묶음으로 장면색에 그린다(28.4.1절
     // 분리도 하지 않는다). 호스트가 설정 render.translucency.separate를 준다.
     bool translucencySeparate = true;
+    // 출력 알파를 뒤집는가다(Docs/Design/Renderer 46.4절 HO1 — UE show flag AlphaInvert, 기본 끔).
+    // 알파 전파(PostSettings::propagateAlpha)가 켜졌을 때만 뜻이 있고, 후처리 사슬의 마지막 단이
+    // a = 1 − a를 쓴다.
+    bool alphaInvert = false;
+    // primitive alpha holdout을 허용하는가다(Docs/Design/Renderer 46.5절 HO2 — UE show flag
+    // AllowPrimitiveAlphaHoldout, 기본 켬). 렌더러 지원(RendererDesc::supportPrimitiveAlphaHoldout)과
+    // 알파 전파(PostSettings::propagateAlpha)가 켜졌을 때 holdout 인스턴스(RenderInstanceAlphaHoldout)가
+    // 장면 색 (0, 0, 0, 1)로 그려져 출력 알파에서 배경처럼 투명하다.
+    bool allowPrimitiveAlphaHoldout = true;
+    // 편집 선택 외곽선 색(선형 — Renderer 49.5절 SP-RN2b, UE 기본 선택색 EditorStyleClasses.cpp:39)과
+    // 하위 선택색(UE GetSubduedSelectionColor — 선택색 HSV의 채도 × 0.55·명도 × 0.8)이다. 에디터
+    // view만 쓴다. r·g·b는 유한하고 음수가 아니어야 한다(ValidateViewDesc).
+    LinearColor editorSelectionColor{0.828f, 0.364f, 0.003f, 1.0f};
+    LinearColor editorSubduedSelectionColor{0.6624f, 0.4582f, 0.2994f, 1.0f};
+    // 선택 물체 안쪽 강조(UE SelectionHighlightIntensity — 기본 0, 유한, 렌더러가 [0, 1]로 자른다)다.
+    float editorSelectionHighlightIntensity = 0.0f;
+    // 반투명 인스턴스를 picking하는가다(Renderer 49.4절 — UE bAllowSelectTranslucent 기본 참, 에디터
+    // T 키). 직교 view는 늘 참이다(UE와 같다).
+    bool editorAllowSelectTranslucent = true;
 };
 
 } // namespace rocks::render

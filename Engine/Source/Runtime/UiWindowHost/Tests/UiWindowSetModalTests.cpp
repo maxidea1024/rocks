@@ -928,7 +928,11 @@ TEST(UiWindowHost_ModalFrameOpensFromFrameUpdateInsideStep) {
     ModalWindowId opened = 0;
     int frameCalls = 0;
     int modalFrameCalls = 0;
+    // 그리기 앞 갱신은 Step 제출 앞에서만 불리고 모달 프레임에서는 불리지 않는다(33.22절).
+    int preDrawCalls = 0;
     bench.windows.SetFrameUpdate(Delegate<void()>::CreateLambda([&]() noexcept { ++frameCalls; }));
+    bench.windows.SetPreDrawUpdate(
+        Delegate<void()>::CreateLambda([&]() noexcept { ++preDrawCalls; }));
     bench.windows.SetModalFrameUpdate(Delegate<void()>::CreateLambda([&]() noexcept {
         ++modalFrameCalls;
         if (wantOpen && opened == 0) {
@@ -948,12 +952,14 @@ TEST(UiWindowHost_ModalFrameOpensFromFrameUpdateInsideStep) {
     });
     REQUIRE(bench.primaryFake->Click(10, 10));
     const int before = frameCalls;
+    const int preDrawBefore = preDrawCalls;
     REQUIRE(bench.Step());
     CHECK(bench.primaryContent.clicks == 1);
     REQUIRE(opened != 0);
     CHECK(pumpsWithModal == 3);
-    // 프레임 갱신은 Step 한 번뿐이고, 모달 프레임 갱신은 모달 프레임 세 번이다.
+    // 프레임 갱신·그리기 앞 갱신은 Step 한 번뿐이고, 모달 프레임 갱신은 모달 프레임 세 번이다.
     CHECK(frameCalls == before + 1);
+    CHECK(preDrawCalls == preDrawBefore + 1);
     CHECK(modalFrameCalls == 3);
     REQUIRE(bench.made.Size() == 1);
     CHECK(bench.made[0]->visible);
@@ -961,6 +967,7 @@ TEST(UiWindowHost_ModalFrameOpensFromFrameUpdateInsideStep) {
     REQUIRE(bench.windows.CloseModalWindow(opened));
     REQUIRE(bench.Step());
     bench.windows.SetFrameUpdate({});
+    bench.windows.SetPreDrawUpdate({});
     bench.windows.SetModalFrameUpdate({});
 }
 

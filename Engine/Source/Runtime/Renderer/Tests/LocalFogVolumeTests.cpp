@@ -89,7 +89,7 @@ void Apply(RenderLocalFogVolumeTable& table, const SceneChangeList& changes) noe
     table.Apply(changes);
 }
 
-RenderView MakeView(int32 width = TestViewSize, int32 height = TestViewSize) noexcept {
+RenderView MakeFogView(int32 width = TestViewSize, int32 height = TestViewSize) noexcept {
     render::ViewDesc desc;
     desc.id = render::ViewId{SlotHandle{0, 1}};
     desc.horizontalFov = math::HalfPi<double>;
@@ -212,7 +212,7 @@ TEST(Renderer_LocalFogVolumeViewSorts) {
     changes.localFogVolumeAdds = adds;
     Apply(table, changes);
 
-    const RenderView view = MakeView();
+    const RenderView view = MakeFogView();
     LocalFogVolumeSettings settings;
     LocalFogVolumeView built(allocator);
     REQUIRE(render::BuildLocalFogVolumeView(table, settings, view, built));
@@ -351,7 +351,7 @@ TEST(Renderer_LocalFogVolumeEvaluates) {
 // 화면 왼쪽 위 볼륨은 그 tile에 있다.
 TEST(Renderer_LocalFogVolumeTilesCull) {
     SystemAllocator allocator;
-    const RenderView view = MakeView();
+    const RenderView view = MakeFogView();
     LocalFogVolumeView built(allocator);
     built.tilePixelSize = TestTileSize;
     built.tileStride = 4;

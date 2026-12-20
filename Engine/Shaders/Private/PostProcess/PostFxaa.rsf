@@ -2,7 +2,8 @@
 // FXAA_PC 품질 경로, r.FXAA.Quality 4 = preset 29). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다 tone map
 // 결과(LdrColor — 원점 사각형, 장치 부호화 값)의 같은 texel에서 FXAA를 돈다. 휘도는 UE가 바꾼 FxaaLuma(부호화 rgb ·
 // (0.299, 0.587, 0.114))이고 표본은 텍스처 안쪽 bilinear 경계로 자른 bilinear(Load 넷)다. 출력은 부호화 값이고, 표시 대상(sRGB
-// view)에 쓰면 선형으로 되돌린다. 알파는 1이다.
+// view)에 쓰면 선형으로 되돌린다. 알파는 1이고, 알파 전파(Renderer 46.4절 HO1 — UE DIM_ALPHA_CHANNEL, area.z)면 결과
+// 표본의 a(마지막 단이고 반전 — area.w — 이면 1 − a)다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PostFxaaConstants.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
@@ -175,5 +176,10 @@ float4 PostFxaaPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_
     }
 
     const float3 color = PostFxaa.quality.w > 0.5 ? SrgbToLinear(saturate(result.rgb)) : result.rgb;
-    return float4(color, 1.0);
+    float alpha = 1.0;
+    if (PostFxaa.area.z != 0) {
+        alpha = PostFxaa.area.w != 0 ? 1.0 - result.a : result.a;
+    }
+
+    return float4(color, alpha);
 }

@@ -2,7 +2,9 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Time/GameClock.h>
 #include <Engine/Engine.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
@@ -55,13 +57,15 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), primitives_(allocator), clothScratch_(allocator),
-      freePrimitives_(allocator), instanceGenerations_(allocator), freeInstances_(allocator),
-      removes_(allocator), lights_(allocator), freeLights_(allocator),
-      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
-      captureRemoves_(allocator), localFogVolumeRemoves_(allocator), visualizers_(allocator),
-      freeVisualizers_(allocator), visualizerLines_(allocator), visualizerTriangles_(allocator),
-      visualizerSprites_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
-      terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator) {
+      freePrimitives_(allocator), instanceGenerations_(allocator), instancePrimitives_(allocator),
+      freeInstances_(allocator), removes_(allocator), sparseVolumeTextureRequests_(allocator),
+      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
+      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
+      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
+      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
+      visualizerTriangles_(allocator), visualizerSprites_(allocator), editorSelections_(allocator),
+      terrainTextures_(allocator), terrainTextureRetires_(allocator), terrains_(allocator),
+      freeTerrains_(allocator), terrainRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -263,6 +267,68 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
     (void)freePrimitives_.TryPushBack(id.slot.index);
 }
 
+void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
+                                              EditorSelectionMark mark) noexcept {
+    if (component.IsNull()) {
+        return;
+    }
+
+    const EditorSelectionMark* found = editorSelections_.Find(component);
+    const EditorSelectionMark current = found != nullptr ? *found : EditorSelectionMark::None;
+    if (current == mark) {
+        return;
+    }
+
+    if (mark == EditorSelectionMark::None) {
+        (void)editorSelections_.Erase(component);
+    } else if (auto stored = editorSelections_.InsertOrAssign(component, mark); !stored) {
+        if (!selectionAllocationReported_) {
+            selectionAllocationReported_ = true;
+            Log::Error(LogRenderScene,
+                       "Render scene could not store an editor selection mark: {Error}; the "
+                       "component is not outlined",
+                       ErrorCodeName(stored.Error()));
+        }
+
+        return;
+    }
+
+    ++selectionSerial_;
+}
+
+EditorSelectionMark
+RenderSceneSubsystem::GetEditorSelection(ObjectHandle component) const noexcept {
+    return EditorSelectionOf(component);
+}
+
+EditorSelectionMark RenderSceneSubsystem::EditorSelectionOf(ObjectHandle component) const noexcept {
+    if (editorSelections_.IsEmpty()) {
+        return EditorSelectionMark::None;
+    }
+
+    const EditorSelectionMark* found = editorSelections_.Find(component);
+    return found != nullptr ? *found : EditorSelectionMark::None;
+}
+
+Optional<ObjectHandle>
+RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance) const noexcept {
+    const uint32 index = instance.slot.index;
+    if (instance.slot.IsNull() || index >= instanceGenerations_.Size() ||
+        instanceGenerations_[index] != instance.slot.generation ||
+        instancePrimitives_[index] >= primitives_.Size()) {
+        return NullOpt;
+    }
+
+    const Primitive& primitive = primitives_[instancePrimitives_[index]];
+    if (primitive.state != PrimitiveState::Live || !primitive.addSent ||
+        primitive.instance.slot.index != index ||
+        primitive.instance.slot.generation != instance.slot.generation) {
+        return NullOpt;
+    }
+
+    return Optional<ObjectHandle>(primitive.component);
+}
+
 void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->transformDirty = true;
@@ -324,6 +390,11 @@ Result<render::RenderInstanceId> RenderSceneSubsystem::AllocateInstance() noexce
             return Result<render::RenderInstanceId>::Failure(pushed.Error());
         }
 
+        if (auto pushed = instancePrimitives_.TryPushBack(0); !pushed) {
+            (void)instanceGenerations_.TryPopBack();
+            return Result<render::RenderInstanceId>::Failure(pushed.Error());
+        }
+
         index = static_cast<uint32>(instanceGenerations_.Size() - 1);
     }
 
@@ -335,6 +406,16 @@ Result<render::RenderInstanceId> RenderSceneSubsystem::AllocateInstance() noexce
 Result<void> RenderSceneSubsystem::Prepare() noexcept {
     if (connection_ == nullptr || world_ == nullptr) {
         return Result<void>::Success();
+    }
+
+    // 사라진 컴포넌트의 선택 표시를 지운다(49.5절 SP-RN2b — handle generation이 달라 새 객체와
+    // 섞이지 않지만 표가 자라지 않게).
+    if (!editorSelections_.IsEmpty()) {
+        World& world = *world_;
+        (void)editorSelections_.EraseIf(
+            [&world](const ObjectHandle& component, const EditorSelectionMark&) noexcept {
+                return !world.With<Component>(component, [](Component&) noexcept {});
+            });
     }
 
     for (Primitive& primitive : primitives_) {
@@ -493,6 +574,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     }
 
     primitive.instance = instance.Value();
+    instancePrimitives_[instance.Value().slot.index] =
+        static_cast<uint32>(&primitive - primitives_.Data());
     primitive.state = PrimitiveState::Live;
     primitive.addSent = false;
     primitive.transformDirty = false;
@@ -521,6 +604,24 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     if (!adds || !moves) {
         return Result<void>::Failure(!adds ? adds.Error() : moves.Error());
     }
+
+    // 선택 표시가 바뀌었으면(49.5절 SP-RN2b) 보낸 인스턴스마다 표시를 다시 보고 다른 것만 플래그
+    // 갱신으로 싣는다(상한은 보낸 인스턴스 수).
+    const bool selectionScan = selectionSerial_ != selectionSerialSent_;
+    usize flagCapacity = 0;
+    if (selectionScan) {
+        for (const Primitive& primitive : primitives_) {
+            flagCapacity += primitive.state == PrimitiveState::Live && primitive.addSent ? 1u : 0u;
+        }
+    }
+
+    auto flagUpdates = arena.TryNewArray<render::RenderInstanceFlagsUpdate>(flagCapacity);
+    if (!flagUpdates) {
+        return Result<void>::Failure(flagUpdates.Error());
+    }
+
+    usize flagCount = 0;
+    selectionSerialInFlight_ = selectionSerial_;
 
     usize add = 0;
     usize move = 0;
@@ -554,6 +655,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         const bool needsAdd = !primitive.addSent && sendable;
         const bool needsMove = primitive.addSent && primitive.transformDirty;
+        const EditorSelectionMark mark = needsAdd || (selectionScan && primitive.addSent)
+                                             ? EditorSelectionOf(primitive.component)
+                                             : primitive.markSent;
+        const bool needsFlags = primitive.addSent && mark != primitive.markSent;
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
         if (primitive.kind == RenderMeshKind::Skinned && (primitive.addSent || needsAdd)) {
@@ -572,7 +677,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             }
         }
 
-        if (!needsAdd && !needsMove) {
+        if (!needsAdd && !needsMove && !needsFlags) {
             continue;
         }
 
@@ -613,7 +718,22 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (!component.CastsContactShadow()) {
                     flags |= render::RenderInstanceNoContactShadow;
                 }
+
+                // holdout(Renderer 46.5절 HO2 — UE bHoldout, 기본 끔)이다.
+                if (component.IsHoldout()) {
+                    flags |= render::RenderInstanceAlphaHoldout;
+                }
             });
+        // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.
+        if (mark != EditorSelectionMark::None) {
+            flags |= render::RenderInstanceEditorSelected;
+        }
+
+        if (mark == EditorSelectionMark::Subdued) {
+            flags |= render::RenderInstanceEditorSubdued;
+        }
+
+        primitive.markInFlight = mark;
         if (needsAdd) {
             auto materials =
                 CopyToArena<render::RenderMaterialId>(arena, primitive.materialIds.View());
@@ -634,11 +754,20 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.sectionMaterials = materials.Value();
             primitive.addInFlight = true;
         } else {
-            render::RenderInstanceTransform& entry = moves.Value()[move++];
-            entry.id = primitive.instance;
-            entry.localToWorld = matrix;
-            entry.actorWorldPosition = location;
-            primitive.transformInFlight = true;
+            if (needsMove) {
+                render::RenderInstanceTransform& entry = moves.Value()[move++];
+                entry.id = primitive.instance;
+                entry.localToWorld = matrix;
+                entry.actorWorldPosition = location;
+                primitive.transformInFlight = true;
+            }
+
+            if (needsFlags) {
+                render::RenderInstanceFlagsUpdate& entry = flagUpdates.Value()[flagCount++];
+                entry.id = primitive.instance;
+                entry.flags = flags;
+                primitive.markUpdateInFlight = true;
+            }
         }
     }
 
@@ -650,9 +779,31 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     removesInFlight_ = removes_.Size();
     out.adds = Span<const render::RenderInstanceAdd>(adds.Value().Data(), add);
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), moveCount);
+    out.flagUpdates =
+        Span<const render::RenderInstanceFlagsUpdate>(flagUpdates.Value().Data(), flagCount);
     out.removes = removes.Value();
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
+    // SVT 요청(48.9절 2)은 추가가 렌더러에 갔거나 이번 packet에 실린 것만 싣는다.
+    auto requests = arena.TryNewArray<render::RenderSparseVolumeTextureRequest>(
+        sparseVolumeTextureRequests_.Size());
+    if (!requests) {
+        return Result<void>::Failure(requests.Error());
+    }
+
+    usize request = 0;
+    for (const SparseVolumeTextureRequest& pending : sparseVolumeTextureRequests_) {
+        render::RenderSparseVolumeTextureId id;
+        if (connection_ != nullptr &&
+            connection_->FindSendableSparseVolumeTexture(pending.svt, id)) {
+            requests.Value()[request] = pending.request;
+            requests.Value()[request].id = id;
+            ++request;
+        }
+    }
+
+    out.sparseVolumeTextureRequests =
+        Span<const render::RenderSparseVolumeTextureRequest>(requests.Value().Data(), request);
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     out.pendingLoads = PendingPrimitives();
@@ -786,6 +937,11 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.clothTeleportPending = false;
         }
 
+        if (accepted && (primitive.addInFlight || primitive.markUpdateInFlight)) {
+            primitive.markSent = primitive.markInFlight;
+        }
+
+        primitive.markUpdateInFlight = false;
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
         primitive.poseInFlight = false;
@@ -801,12 +957,38 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
 
         removes_ = Move(kept);
         defaultSent_ = defaultSent_ || defaultInFlight_;
+        selectionSerialSent_ = selectionSerialInFlight_;
     }
 
     removesInFlight_ = 0;
     defaultInFlight_ = false;
+    // 요청은 프레임마다 새로 받는다(거부된 packet의 요청도 다시 싣지 않는다 — 48.9절 2).
+    sparseVolumeTextureRequests_.Clear();
     CommitTerrain(accepted);
     CommitLights(accepted);
+}
+
+Result<void> RenderSceneSubsystem::RequestSparseVolumeTexture(AssetId svt, uint32 instanceKey,
+                                                              float frameRate, float frame,
+                                                              float mip, uint8 flags) noexcept {
+    if (svt.IsNull() || !math::IsFinite(frameRate) || !math::IsFinite(frame) ||
+        !math::IsFinite(mip)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (connection_ == nullptr || world_ == nullptr || !connection_->UsesSparseVolumeTexture(svt)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    SparseVolumeTextureRequest pending;
+    pending.svt = svt;
+    pending.request.instanceKey = instanceKey;
+    pending.request.frameRate = frameRate;
+    pending.request.frame = frame;
+    pending.request.mip = mip;
+    pending.request.time = world_->Clock().GameTimeSeconds();
+    pending.request.flags = flags;
+    return sparseVolumeTextureRequests_.TryPushBack(pending);
 }
 
 uint32 RenderSceneSubsystem::LivePrimitives() const noexcept {
@@ -891,6 +1073,14 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
         if (!localFogVolumeRemoves_.TryPushBack(render::RenderLocalFogVolumeId{light->id.slot})) {
             // 제거를 잃으면 렌더러에 볼륨이 남는다 — 계약을 지킬 수 없다.
             Log::Fatal(LogRenderScene, "Render scene could not queue a local fog volume removal");
+        }
+    } else if (light->addSent &&
+               light->role == static_cast<uint8>(RenderLightRole::HeterogeneousVolume)) {
+        if (!heterogeneousVolumeRemoves_.TryPushBack(
+                render::RenderHeterogeneousVolumeId{light->id.slot})) {
+            // 제거를 잃으면 렌더러에 볼륨이 남는다 — 계약을 지킬 수 없다.
+            Log::Fatal(LogRenderScene,
+                       "Render scene could not queue a heterogeneous volume removal");
         }
     } else if (light->addSent && !lightRemoves_.TryPushBack(light->id)) {
         // 제거를 잃으면 렌더러에 광원이 남는다 — 계약을 지킬 수 없다.
@@ -1063,9 +1253,10 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
         // rect light의 source texture(32.14.5절 RS9e2c)와 local 광원의 IES profile(32.14.6절
         // RS9e3)도 같은 길로 잡는다.
         const bool local = light.role == static_cast<uint8>(RenderLightRole::Light);
-        // 볼륨 구름은 머티리얼만 잡는다(44.5a절 VC1).
+        // 볼륨 구름(44.5a절 VC1)과 이종 볼륨(47.5a절 HV1)은 머티리얼만 잡는다.
         const bool cloud = light.role == static_cast<uint8>(RenderLightRole::VolumetricCloud);
-        if (!light.live || (!sky && !capture && !local && !cloud) ||
+        const bool volume = light.role == static_cast<uint8>(RenderLightRole::HeterogeneousVolume);
+        if (!light.live || (!sky && !capture && !local && !cloud && !volume) ||
             (light.texturePrepared && !light.valuesDirty)) {
             continue;
         }
@@ -1118,7 +1309,7 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
 
         // 광원 함수 머티리얼(32.14.7절 RS9e4)과 구름 머티리얼(44.5a절 VC1)도 같은 규칙으로 잡는다.
         LightMaterialUse& function = light.material;
-        const AssetId wantedMaterial = local || cloud ? read.material : AssetId{};
+        const AssetId wantedMaterial = local || cloud || volume ? read.material : AssetId{};
         if (wantedMaterial == function.material) {
             continue;
         }
@@ -1141,8 +1332,10 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
             Log::Warning(LogRenderScene,
                          "{Kind} material {Asset} could not be requested ({Error}); it is sent "
                          "without that material",
-                         cloud ? "Volumetric cloud" : "Light function", wantedMaterial,
-                         ErrorCodeName(used.Error()));
+                         cloud    ? "Volumetric cloud"
+                         : volume ? "Heterogeneous volume"
+                                  : "Light function",
+                         wantedMaterial, ErrorCodeName(used.Error()));
             continue;
         }
 
@@ -1178,7 +1371,9 @@ RenderSceneSubsystem::ResolveLightMaterial(Light& light, const RenderLightRead& 
                          "{Kind} material {Asset} could not be used ({Error}); it is drawn "
                          "without that material",
                          read.role == RenderLightRole::VolumetricCloud ? "Volumetric cloud"
-                                                                       : "Light function",
+                         : read.role == RenderLightRole::HeterogeneousVolume
+                             ? "Heterogeneous volume"
+                             : "Light function",
                          use.material, ErrorCodeName(info.error));
         }
 
@@ -1504,6 +1699,90 @@ RenderSceneSubsystem::BuildLocalFogVolumeChanges(FrameArena& arena,
     return Result<void>::Success();
 }
 
+Result<void>
+RenderSceneSubsystem::BuildHeterogeneousVolumeChanges(FrameArena& arena,
+                                                      render::SceneChangeList& out) noexcept {
+    constexpr uint8 VolumeRole = static_cast<uint8>(RenderLightRole::HeterogeneousVolume);
+    usize addCount = 0;
+    usize updateCount = 0;
+    for (const Light& light : lights_) {
+        if (!light.live || light.role != VolumeRole) {
+            continue;
+        }
+
+        addCount += light.addSent ? 0u : 1u;
+        updateCount += light.addSent && (light.valuesDirty || light.transformDirty) ? 1u : 0u;
+    }
+
+    auto adds = arena.TryNewArray<render::RenderHeterogeneousVolumeAdd>(addCount);
+    auto updates = arena.TryNewArray<render::RenderHeterogeneousVolumeUpdate>(updateCount);
+    auto removes =
+        CopyToArena<render::RenderHeterogeneousVolumeId>(arena, heterogeneousVolumeRemoves_.View());
+    if (!adds || !updates || !removes) {
+        return Result<void>::Failure(!adds      ? adds.Error()
+                                     : !updates ? updates.Error()
+                                                : removes.Error());
+    }
+
+    usize add = 0;
+    usize update = 0;
+    for (Light& light : lights_) {
+        if (!light.live || light.role != VolumeRole) {
+            continue;
+        }
+
+        const bool needsAdd = !light.addSent;
+        const bool needsUpdate = light.addSent && (light.valuesDirty || light.transformDirty);
+        if (!needsAdd && !needsUpdate) {
+            continue;
+        }
+
+        const RenderLightRead read = ReadRenderLight(*world_, light.component);
+        if (read.role != RenderLightRole::HeterogeneousVolume) {
+            if (!light.readReported) {
+                light.readReported = true;
+                Log::Warning(LogRenderScene, "A heterogeneous volume component could not be read; "
+                                             "the volume is not sent");
+            }
+
+            continue;
+        }
+
+        // 머티리얼이 올라오는 중이면 값을 아직 보내지 않는다(광원 함수 머티리얼과 같다 — 표지를
+        // 그대로 둔다).
+        render::RenderHeterogeneousVolumeDesc desc = read.heterogeneousVolume;
+        const LightTextureState material = ResolveLightMaterial(light, read, desc.material);
+        if (material == LightTextureState::Loading) {
+            ++pendingTextures_;
+            continue;
+        }
+
+        light.material.inFlight =
+            material == LightTextureState::Ready ? light.material.material : AssetId{};
+        light.material.hasInFlight = true;
+        const render::RenderHeterogeneousVolumeId id{light.id.slot};
+        if (needsAdd) {
+            adds.Value()[add++] = render::RenderHeterogeneousVolumeAdd{id, desc};
+            light.addInFlight = true;
+        } else {
+            updates.Value()[update++] = render::RenderHeterogeneousVolumeUpdate{id, desc};
+            light.valuesInFlight = light.valuesDirty;
+            light.transformInFlight = light.transformDirty;
+        }
+
+        light.valuesDirty = false;
+        light.transformDirty = false;
+    }
+
+    heterogeneousVolumeRemovesInFlight_ = heterogeneousVolumeRemoves_.Size();
+    out.heterogeneousVolumeAdds =
+        Span<const render::RenderHeterogeneousVolumeAdd>(adds.Value().Data(), add);
+    out.heterogeneousVolumeUpdates =
+        Span<const render::RenderHeterogeneousVolumeUpdate>(updates.Value().Data(), update);
+    out.heterogeneousVolumeRemoves = removes.Value();
+    return Result<void>::Success();
+}
+
 Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                                                      render::SceneChangeList& out) noexcept {
     ResolveLights();
@@ -1640,6 +1919,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
 
     if (auto fogVolumes = BuildLocalFogVolumeChanges(arena, out); !fogVolumes) {
         return fogVolumes;
+    }
+
+    if (auto volumes = BuildHeterogeneousVolumeChanges(arena, out); !volumes) {
+        return volumes;
     }
 
     lightRemovesInFlight_ = lightRemoves_.Size();
@@ -1835,11 +2118,19 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         }
 
         localFogVolumeRemoves_ = Move(keptFogVolumes);
+        Array<render::RenderHeterogeneousVolumeId> keptVolumes(allocator_);
+        for (usize index = heterogeneousVolumeRemovesInFlight_;
+             index < heterogeneousVolumeRemoves_.Size(); ++index) {
+            (void)keptVolumes.TryPushBack(heterogeneousVolumeRemoves_[index]);
+        }
+
+        heterogeneousVolumeRemoves_ = Move(keptVolumes);
     }
 
     lightRemovesInFlight_ = 0;
     captureRemovesInFlight_ = 0;
     localFogVolumeRemovesInFlight_ = 0;
+    heterogeneousVolumeRemovesInFlight_ = 0;
     skyInFlight_ = false;
     fogInFlight_ = false;
     atmosphereInFlight_ = false;
@@ -1871,6 +2162,8 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     captureRemovesInFlight_ = 0;
     localFogVolumeRemoves_.Clear();
     localFogVolumeRemovesInFlight_ = 0;
+    heterogeneousVolumeRemoves_.Clear();
+    heterogeneousVolumeRemovesInFlight_ = 0;
     skyDirty_ = false;
     skyInFlight_ = false;
     fogDirty_ = false;

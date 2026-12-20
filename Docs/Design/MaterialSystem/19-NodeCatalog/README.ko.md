@@ -163,7 +163,7 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | ID | 없는 것 | 막는 것 | 생기는 곳 |
 |---|---|---|---|
 | `MPQ-TextureCollection` | 텍스처 컬렉션 에셋과 자원 바인딩 종류 | `TextureCollection`·`TextureCollectionParameter`·`TextureObjectFromCollection` | AssetSystem 12절 텍스처 후속 |
-| `MPQ-SparseVolumeTexture` | sparse volume texture 에셋·자원 종류 | `SparseVolumeTexture*` 4개 | 텍스처 후속 |
+| `MPQ-SparseVolumeTexture` | sparse volume texture 에셋·자원 종류 | `SparseVolumeTexture*` 4개 | MS12(6.14절 — MS12b에서 이 행을 지운다) |
 | `MPQ-VirtualTexture` | 가상 텍스처 page table 바인딩(RVT·메시 페인트·머티리얼 캐시 공용) | `RuntimeVirtualTextureSample`·`…SampleParameter`, `MeshPaintTextureObject`, `MaterialCacheOutput`, 속성 `relaxVirtualTextureRestrictions` | 가상 텍스처 단계(TextureStreaming 후속) |
 | `MPQ-ExternalTexture` | 외부(영상) 텍스처 자원 종류 | 핀 타입 `TextureExternal`(UE `MCT_TextureExternal`) | 미디어 단계 |
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
@@ -173,7 +173,6 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-PhysicalMaterial` | 물리 재질·마스크 에셋(PhysicsModule) | 머티리얼 속성 `physicalMaterialMask`·`renderTracePhysicalMaterials`·인스턴스 `physicalMaterialMap`(텍셀 재질 — `physicalMaterial`·인스턴스 override는 개정 66에서 구현, 물리 PH7b1a) | [물리 모듈](../../PhysicsModule/README.ko.md) |
 | `MPQ-VirtualizedGeometry` | 가상화 geometry·테셀레이션 pass | 속성 displacement·tessellation·override 머티리얼(19.9절) | 후속(스펙 없음) |
 | `MPQ-ColoredTransmittance` | dual-source blending 반투명 경로 | 블렌드 모드 `TranslucentColoredTransmittance` | Renderer RS5 뒤 |
-| `MPQ-AlphaHoldout` | holdout pass | 블렌드 모드 `AlphaHoldout`(10.3절) | Renderer 후속 값(14.2절) |
 | `MPQ-LightBake` | 정적 조명 굽기 도구 | 머티리얼 속성 `lightBakeSettings`·인스턴스 `lightBakeOverrides`(19.11·19.12절) | 조명 굽기 단계(스펙 없음) |
 
 #### 19.4.2 원본 공급 interface(`src:`)
@@ -207,7 +206,7 @@ lowering(펼치기·layout 결합·커브 구간식)은 이 interface 위에서 
 - UE 접두 `MaterialExpression`은 뗀다. UE 좌표 접미 `WS`도 뗀다. Rocks 노드의 world 공간은 기본이고, 공간을 고를 수 있는 노드는 속성으로 고른다(`CameraPositionWS` → `CameraPosition`).
 - UE 제품·기능 상표는 기능 이름으로 바꾼다.
   - Substrate → `Surface…`
-  - Nanite → `VirtualizedGeometry…`
+  - Nanite → 식별자 `VirtualizedGeometry…`(노드 id·문맥 값·번역 대상 칸). 화면 이름은 사용자 결정 Rocks 이름 Polyte다(2026-12-10 — 메뉴 "Polyte Pass Switch"·범주 "Polyte"·핀 표시 이름 "Polyte"). 식별자는 저장 이름이라 Polyte 구현 단계에서 `Polyte…`로 바꾼다(메시 `VirtualGeometrySettings`와 같은 때 — 개정 145)
   - Lightmass → `LightBake…`
   - Lumen card → `SurfaceCache…`
   - Paper2D → `Sprite2D`
@@ -224,6 +223,13 @@ lowering(펼치기·layout 결합·커브 구간식)은 이 interface 위에서 
   - 프로필 기능이면 `…FeatureSwitch`: `DistanceFieldsRenderingSwitch` → `DistanceFieldFeatureSwitch`
   - 실행 중 값이면 `…Switch`: `MeshPaintTextureSwitch`
 - 표시 이름(메뉴)은 영어다. 핀 키(`PinKey`)는 UE 입력 이름을 기본으로 쓴다. UE 에셋 변환(UnrealExchange)이 핀을 이름으로 잇기 때문이다. 예외는 노드 정의 주석에 적는다.
+- **화면 문구에는 UE 제품 이름을 쓰지 않는다(개정 145).** 메뉴·범주·핀 표시 이름·enum 표시 이름·번역 진단 문구가 대상이다. UE 문구를 옮긴 진단도 제품 이름만 바꾼다.
+  - Substrate → 노드 이름 그대로 Surface: "Surface To Decal node …", "Surface Single Layer Water node …", "Surface error: Operator …", 진단 형 이름 'Surface'(6.12절).
+  - Nanite → Polyte: 핀 표시 이름 "Polyte", "Missing input Polyte".
+  - Lightmass → 기능 이름 Light Bake(EditorMetadata 5.19절과 같다): 핀 표시 이름 "Light Bake", "Missing input Light Bake".
+  - 필드 표시 이름도 같다: `virtualizedGeometryOverride`는 "Polyte Override Material"(UE "Nanite Override Material")이다.
+  - 화면에 나오지 않는 대응은 그대로 둔다: 핀 키(UE 입력 이름 `Nanite`·`Lightmass` — UE 에셋 변환이 잇는 이름), 메뉴 검색 keywords의 UE 클래스 이름(`NaniteReplace` — UE 사용자가 옛 이름으로 노드를 찾는 길), 근거 주석.
+  - 지형 노드 `Landscape.*`의 id·범주는 지형 스펙이 `Terrain.*`로 등록할 때(지형 01장·TN5) 바뀐다. 그 전에는 등록되지 않는 Plugin 행이라 화면에 나오지 않는다.
 - UE 클래스 이름은 19.6절 표, 19.9–19.12절 대응표, 근거에만 쓴다.
 
 ### 19.6 노드 표
@@ -253,8 +259,8 @@ UE도 Landscape·MaterialX·Paper2D 노드는 엔진 머티리얼 모듈 밖에 
 ### 19.8 출력 속성 대응
 
 5.6절 출력 노드의 Surface 영역 핀과 UE `EMaterialProperty`의 대응이다.
-- 표면 속성 값(BaseColor·Metallic·Specular·Roughness·Anisotropy·Normal·Tangent·Subsurface·ClearCoat 두 값·Emissive)은 출력 노드에 고전 입력으로 두지 않는다. `Surface` 입력의 BSDF 노드 핀이다(결정 MD1, 10절).
-- 고전 입력 그래프는 `SurfaceFromShadingModel`·`SurfaceFromAttributes`가 받는다.
+- 표면 속성 값(BaseColor·Metallic·Specular·Roughness·Anisotropy·Normal·Tangent·Subsurface·ClearCoat 두 값·Emissive)은 UE처럼 결과 노드 고전 핀이다(개정 146 — 5.6.1절). `Surface`가 연결되지 않으면 그 핀들이 고전 preset이다(UE 숨은 변환). `Surface`가 연결되면 BSDF 노드 핀이 정한다(결정 MD1, 10절).
+- 그래프 안의 고전 입력은 `SurfaceFromShadingModel`·`SurfaceFromAttributes`가 받는다(UE `SubstrateShadingModels`·`SubstrateConvertMaterialAttributes`).
 
 | UE `EMaterialProperty` | Rocks 출력 노드 핀 | 상태 |
 |---|---|---|
@@ -267,10 +273,10 @@ UE도 Landscape·MaterialX·Paper2D 노드는 엔진 머티리얼 모듈 밖에 
 | `MP_Refraction` | `Refraction` | 구현(MS2d). 공급은 `scene`(반투명 RS5) |
 | `MP_SurfaceThickness` | `SurfaceThickness` | 구현(MS2d) |
 | `MP_Displacement` | `Displacement` | 구현(MS2d). 쓰는 pass(가상화 geometry·테셀레이션 — `MPQ-VirtualizedGeometry`)가 생기기 전에는 정보 진단 |
-| `MP_ShadingModel` | `ShadingModel` 노드 → `SurfaceFromShadingModel` | 구현(MS2d) |
+| `MP_ShadingModel` | `ShadingModel`(결과 노드 핀 — MS11) 또는 `ShadingModel` 노드 → `SurfaceFromShadingModel` | 구현(MS2d), 결과 노드 핀은 MS11 |
 | `MP_MaterialAttributes` | `Attributes`(속성 `useMaterialAttributes`일 때) | 구현(MS2e) |
 | `MP_CustomOutput` | 추가 출력 노드(19.6절 "추가 출력") | 구현(MS2d) |
-| 고전 표면 값 11개 | `Surface` 아래 BSDF 핀 | 구현(MS2d) |
+| 고전 표면 값(`MP_BaseColor`·`MP_Metallic`·`MP_Specular`·`MP_Roughness`·`MP_Anisotropy`·`MP_EmissiveColor`·`MP_Normal`·`MP_Tangent`·`MP_SubsurfaceColor`·`MP_CustomData0`·`MP_CustomData1`) | 같은 이름의 결과 노드 핀(`SubsurfaceColor`·`CustomData0`·`CustomData1` — 5.6.1절), `Surface` 연결 때는 BSDF 핀 | MS11 |
 | `MP_DiffuseColor`·`MP_SpecularColor` | 없음(조명 굽기 도구가 IR에서 유도) | UE 내부 값 |
 | `MP_WorldDisplacement_DEPRECATED`·`MP_TessellationMultiplier_DEPRECATED` | 없음 | 제외(deprecated) |
 

@@ -425,13 +425,13 @@ private:
     }
 
     Result<int32> Mount(ShaderSourceTree& tree) noexcept {
-        char shaders[MaxCommandPathBytes];
-        snprintf(shaders, sizeof(shaders), "%s/Shaders", engine_);
-        if (const ShaderSourceStatus mounted = tree.Mount("/Engine", StringView(shaders));
+        if (const ShaderSourceStatus mounted = MountEngineShaderSources(tree, StringView(engine_));
             !mounted) {
-            return Fail(output_, ExitFailed, "shader-compile: cannot mount /Engine: %s\n",
+            return Fail(output_, ExitFailed, "shader-compile: cannot mount %s: %s\n", mounted.path,
                         mounted.message);
         }
+
+        char shaders[MaxCommandPathBytes];
 
         if (arguments_.project.IsEmpty()) {
             return Result<int32>::Success(ExitSucceeded);

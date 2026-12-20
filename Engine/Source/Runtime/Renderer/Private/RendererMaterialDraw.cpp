@@ -4,6 +4,7 @@
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <RenderBase/ShaderSet.h>
 #include <Renderer/RendererSettings.h>
+#include <RendererShaders/RendererShaderTypes.h>
 
 // 머티리얼 메시 pass의 그리기 묶기 도구다(RendererMaterialDraw.h).
 namespace rocks::render {
@@ -17,6 +18,8 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[SkinDataSlot] = "sceneResources_skinData";
     names.bufferViews[MorphDeltasSlot] = "sceneResources_morphDeltas";
     names.bufferViews[ClothVerticesSlot] = "sceneResources_clothVertices";
+    names.bufferViews[HeterogeneousVolumeShadowAvsmSlot] = HeterogeneousVolumeShadowAvsmName;
+    names.bufferViews[TerrainDataSlot] = "sceneResources_terrainData";
     return names;
 }
 
@@ -30,8 +33,35 @@ bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept 
            name == material::SharedClampSamplerName;
 }
 
+bool IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) noexcept {
+    const StringView name = resource.name;
+    return name == TerrainHeightmapName || name == TerrainHeightmapSamplerName;
+}
+
+bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
+    return IsMaterialResource(resource) || IsTerrainHeightmapResource(resource);
+}
+
 uint32 SlotOrNone(Result<uint32> slot) noexcept {
     return slot ? slot.Value() : NoMaterialBindingSlot;
+}
+
+TerrainBindingSlots FindTerrainBindingSlots(const shader::ShaderBindingLayout& vertex,
+                                            const shader::ShaderBindingLayout& pixel) noexcept {
+    static_assert(NoTerrainBindingSlot == NoMaterialBindingSlot,
+                  "terrain and material binding slots share the none marker");
+    static_assert(TerrainBindingStageCount == MaterialStageCount,
+                  "terrain binding stages follow the material stages");
+    const shader::ShaderBindingLayout* stages[TerrainBindingStageCount] = {&vertex, &pixel};
+    TerrainBindingSlots slots;
+    for (uint32 stage = 0; stage < TerrainBindingStageCount; ++stage) {
+        slots.textures[stage] =
+            SlotOrNone(graphics::FindTextureSlot(*stages[stage], TerrainHeightmapName));
+        slots.samplers[stage] =
+            SlotOrNone(graphics::FindSamplerSlot(*stages[stage], TerrainHeightmapSamplerName));
+    }
+
+    return slots;
 }
 
 // 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는
@@ -43,18 +73,19 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
     const graphics::SamplerDesc wrap = MaterialSharedSamplerDesc(WrapAddress);
     const graphics::SamplerDesc clamp = MaterialSharedSamplerDesc(ClampAddress);
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+        const graphics::ShaderStage bindStage = MaterialBindStage(material.compute, stage);
         if (material.constantSlots[stage] != NoMaterialBindingSlot) {
-            commands.SetConstantBuffer(MaterialStages[stage], material.constantSlots[stage],
+            commands.SetConstantBuffer(bindStage, material.constantSlots[stage],
                                        material.constants);
         }
 
         if (material.sharedWrapSlots[stage] != NoMaterialBindingSlot &&
-            !commands.SetSampler(MaterialStages[stage], material.sharedWrapSlots[stage], &wrap)) {
+            !commands.SetSampler(bindStage, material.sharedWrapSlots[stage], &wrap)) {
             return false;
         }
 
         if (material.sharedClampSlots[stage] != NoMaterialBindingSlot &&
-            !commands.SetSampler(MaterialStages[stage], material.sharedClampSlots[stage], &clamp)) {
+            !commands.SetSampler(bindStage, material.sharedClampSlots[stage], &clamp)) {
             return false;
         }
     }
@@ -64,7 +95,43 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
         commands.SetTexture(binding.stage, binding.slot, pass.Texture(binding.texture));
     }
 
+    const graphics::SamplerDesc tile = SparseVolumeTileSamplerDesc();
+    for (uint32 index = 0; index < material.sparseVolumeCount; ++index) {
+        const MaterialSparseVolumeBinding& binding = material.sparseVolumes[index];
+        if (binding.samplerSlot != NoMaterialBindingSlot &&
+            !commands.SetSampler(binding.stage, binding.samplerSlot, &tile)) {
+            return false;
+        }
+
+        if (binding.uniformsSlot != NoMaterialBindingSlot) {
+            commands.SetConstantBuffer(binding.stage, binding.uniformsSlot,
+                                       pass.Constants(binding.uniforms));
+        }
+    }
+
     return true;
+}
+
+void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
+                                   uint32* out) noexcept {
+    char name[material::MaterialTextureNameBytes];
+    out[MaterialSparseVolumeTileASlot] = SlotOrNone(graphics::FindTextureSlot(
+        layout, material::MaterialTextureName(slot, material::SparseVolumeTileASuffix, name)));
+    out[MaterialSparseVolumeTileBSlot] = SlotOrNone(graphics::FindTextureSlot(
+        layout, material::MaterialTextureName(slot, material::SparseVolumeTileBSuffix, name)));
+    out[MaterialSparseVolumeSamplerSlot] = SlotOrNone(graphics::FindSamplerSlot(
+        layout, material::MaterialTextureName(slot, material::MaterialSamplerSuffix, name)));
+    out[MaterialSparseVolumeUniformsSlot] = SlotOrNone(graphics::FindConstantBufferSlot(
+        layout, material::MaterialTextureName(slot, material::SparseVolumeUniformsSuffix, name)));
+}
+
+graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept {
+    graphics::SamplerDesc desc;
+    desc.filter = graphics::Filter::Bilinear;
+    desc.addressU = graphics::AddressMode::Clamp;
+    desc.addressV = graphics::AddressMode::Clamp;
+    desc.addressW = graphics::AddressMode::Clamp;
+    return desc;
 }
 
 Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& imported,

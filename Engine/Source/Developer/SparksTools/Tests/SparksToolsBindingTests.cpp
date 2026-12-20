@@ -464,4 +464,68 @@ TEST(SparksBinding_WidgetEventsCompile) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 목록 엔트리 계약은 스크립트에 보인다(UiToolkit 53.7.5절 6항 a — Sparks 루트 타입 `Object?`):
+// Sparks 클래스가 IUserObjectListEntry를 구현하고(항목 인자 `Object?`와 기반 IUserListEntry의 네
+// 함수 — 엔진 interface는 C++ 기본 본문이 있어도 모든 함수를 구현한다, S0324) 스크립트가 엔트리에
+// 항목을 넘길 수 있다. 함수가 빠지거나 인자 타입이 다르면 S0324다.
+TEST(SparksBinding_ObjectListEntryCompiles) {
+    SystemAllocator allocator;
+    {
+        const EventCheck accepted = CheckWithWidgets(
+            allocator, "class RowProbe : Actor, IUserObjectListEntry {\n"
+                       "    var Seen: int32 = 0;\n"
+                       "\n"
+                       "    fn OnListItemObjectSet(item: Object?) {\n"
+                       "        _ = item;\n"
+                       "        Seen = Seen + 1;\n"
+                       "    }\n"
+                       "\n"
+                       "    fn OnItemSelectionChanged(selected: bool) {\n"
+                       "        if (selected) { Seen = Seen + 10; }\n"
+                       "    }\n"
+                       "\n"
+                       "    fn OnItemExpansionChanged(expanded: bool) { _ = expanded; }\n"
+                       "\n"
+                       "    fn OnEntryReleased() { Seen = 0; }\n"
+                       "\n"
+                       "    fn IsListItemSelectable(): bool { return Seen >= 0; }\n"
+                       "}\n"
+                       "\n"
+                       "class Feeder : Actor {\n"
+                       "    fn Feed(entry: IUserObjectListEntry, item: Object?) {\n"
+                       "        entry.OnListItemObjectSet(item);\n"
+                       "    }\n"
+                       "}\n");
+        CHECK(accepted.exit == ExitSuccess);
+        CHECK(accepted.output.View() == "0 errors in 1 modules\n");
+
+        // 기반 interface 함수가 빠졌다.
+        const EventCheck missing =
+            CheckWithWidgets(allocator, "class RowProbe : Actor, IUserObjectListEntry {\n"
+                                        "    fn OnListItemObjectSet(item: Object?) { _ = item; }\n"
+                                        "}\n");
+        CHECK(missing.exit == ExitFailure);
+        CHECK(missing.output.View().Contains("S0324", StringComparison::CaseSensitive));
+        CHECK(missing.output.View().Contains("IUserListEntry.OnEntryReleased",
+                                             StringComparison::CaseSensitive));
+        CHECK(!missing.output.View().Contains("IUserObjectListEntry.OnListItemObjectSet",
+                                              StringComparison::CaseSensitive));
+
+        // 항목 인자 타입이 다르다.
+        const EventCheck mismatched = CheckWithWidgets(
+            allocator, "class RowProbe : Actor, IUserObjectListEntry {\n"
+                       "    fn OnListItemObjectSet(item: int32) { _ = item; }\n"
+                       "    fn OnItemSelectionChanged(selected: bool) { _ = selected; }\n"
+                       "    fn OnItemExpansionChanged(expanded: bool) { _ = expanded; }\n"
+                       "    fn OnEntryReleased() { }\n"
+                       "    fn IsListItemSelectable(): bool { return true; }\n"
+                       "}\n");
+        CHECK(mismatched.exit == ExitFailure);
+        CHECK(mismatched.output.View().Contains("S0324", StringComparison::CaseSensitive));
+        CHECK(mismatched.output.View().Contains("OnListItemObjectSet",
+                                                StringComparison::CaseSensitive));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace sparks_tools_binding_tests_file

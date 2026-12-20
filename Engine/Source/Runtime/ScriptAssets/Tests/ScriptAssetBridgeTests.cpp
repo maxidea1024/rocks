@@ -10,6 +10,7 @@
 #include <Core/Error.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/CultureTag.h>
 #include <Object/ClassDefaults.h>
 #include <Object/PathKey.h>
 #include <Object/PropertyPath.h>
@@ -502,6 +503,39 @@ constexpr TypeId HardType{0, 0xe05};
 constexpr Guid HardFixedId{0, 0xe51};
 constexpr Guid HardSameId{0, 0xe52};
 
+// 언어별 판의 같은 값이다(25장 29.38절 c6-D1): hard 리터럴(원본 id 칸)과 같은 에셋의 Load 결과(판
+// lease)가 한 칸이다. Start가 Load 결과를 Fixed에 두고 Loaded를 1로 둔다.
+constexpr StringView VariantProgram = R"(class Swap : ScriptableComponent {
+    var Fixed: ScriptPack? = Asset("/Game/P1");
+    var Loaded: int = 0;
+
+    on Start() {
+        let soft: Soft<ScriptPack> = Asset("/Game/P1");
+        let result = await soft.Load();
+        if (let pack = result.Value) {
+            Fixed = pack;
+            Loaded = 1;
+        }
+    }
+}
+)";
+
+constexpr StringView VariantManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Swap", "id": "00000000000000000000000000000e06", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Swap.Fixed", "id": "00000000000000000000000000000e61", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Swap.Loaded", "id": "00000000000000000000000000000e62", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId SwapType{0, 0xe06};
+constexpr Guid SwapFixedId{0, 0xe61};
+constexpr Guid SwapLoadedId{0, 0xe62};
+// PackPackage의 ko 판이다(SparePackage — 같은 ScriptPack).
+constexpr StringView VariantCulture = "ko";
+// 원문 언어다(판이 없어 원본 — Localization 6.5절 LZ5d3b).
+constexpr StringView SourceCulture = "en";
+// Fixture의 localized 인자다(PackPackage에 ko 판 짝을 더한다).
+constexpr bool WithVariant = true;
+
 constexpr StringView LiteralManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Pointer", "id": "00000000000000000000000000000d0a", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Pointer.Fixed", "id": "00000000000000000000000000000da1", "aliases": [], "retired": false },
@@ -766,10 +800,13 @@ private:
 // AssetManager → 타입 순이다.
 struct Fixture {
     explicit Fixture(StringView program = Program, StringView manifest = Manifest,
-                     bool withManager = true, StringView schemaText = SchemaText) noexcept
+                     bool withManager = true, StringView schemaText = SchemaText,
+                     bool localized = false) noexcept
         : scene(env), schema(env.allocator), compiled(env.allocator), session(env.allocator),
           reason(env.allocator) {
-        prepared = Prepare(program, manifest, withManager, schemaText);
+        // localized면 PackPackage에 ko 판 SparePackage를 둔다(29.38절 c6-D1 시험).
+        prepared = (!localized || scene.AddVariant(PackPackage, VariantCulture, SparePackage)) &&
+                   Prepare(program, manifest, withManager, schemaText);
     }
 
     ~Fixture() {
@@ -2072,6 +2109,71 @@ TEST(ScriptAssets_HardLiteralSlots) {
     CHECK(fixture.bridge->AssetCount() == 1);
     REQUIRE(fixture.Pump());
     CHECK(fixture.scene.Leases(PackPackage) == base);
+}
+
+// 언어별 판(29.38절 c6-D1): SetAssetCulture(ko) 뒤 P1의 Load 결과 lease는 판(P3)이지만 칸 키는
+// 원본이라, hard 리터럴 칸(원본 P1)과 한 칸이다. 판 단위만 상주하고 원본은 로드되지 않는다.
+TEST(ScriptAssets_LocalizedVariantKeepsSourceSlot) {
+    Logs logs;
+    Fixture fixture(VariantProgram, VariantManifest, true, SchemaText, WithVariant);
+    REQUIRE(fixture.prepared);
+    auto culture = CultureTag::Parse(VariantCulture);
+    REQUIRE(culture);
+    REQUIRE(fixture.scene.manager->SetAssetCulture(culture.Value()));
+    REQUIRE(fixture.Start());
+    CHECK(fixture.bridge->AssetCount() == 1);
+
+    auto actor = fixture.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto swap = fixture.world->AddComponent(actor.Value(), SwapType);
+    REQUIRE(swap);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(swap.Value(), SwapLoadedId, 1));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(fixture.scene.Leases(SparePackage) >= 1);
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    // 엔진이 읽는 값은 원본 id다(저장 값이 언어와 무관하다).
+    const PathStep fixed[] = {PathStep{SwapFixedId}};
+    CHECK(fixture.StepsHold(swap.Value(), fixed, PackPackage));
+    // 엔진이 판 id를 써도 같은 칸이다.
+    REQUIRE(fixture.StepsWriteSoft(swap.Value(), fixed, SparePackage));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(fixture.StepsHold(swap.Value(), fixed, PackPackage));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 언어를 바꾼 뒤의 Load(29.38절 c6-D2): ko 판을 쥔 칸이 있어도 원문 언어로 바꾼 뒤의 Load는 원본을
+// 받고 칸의 lease가 원본으로 바뀐다(옛 판 lease는 놓인다 — 칸은 하나 그대로).
+TEST(ScriptAssets_LocalizedVariantFollowsCultureChange) {
+    Logs logs;
+    Fixture fixture(VariantProgram, VariantManifest, true, SchemaText, WithVariant);
+    REQUIRE(fixture.prepared);
+    auto culture = CultureTag::Parse(VariantCulture);
+    REQUIRE(culture);
+    REQUIRE(fixture.scene.manager->SetAssetCulture(culture.Value()));
+    REQUIRE(fixture.Start());
+
+    auto actor = fixture.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto first = fixture.world->AddComponent(actor.Value(), SwapType);
+    REQUIRE(first);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(first.Value(), SwapLoadedId, 1));
+    REQUIRE(fixture.scene.Leases(PackPackage) == 0);
+
+    auto source = CultureTag::Parse(SourceCulture);
+    REQUIRE(source);
+    REQUIRE(fixture.scene.manager->SetAssetCulture(source.Value()));
+    auto second = fixture.world->AddComponent(actor.Value(), SwapType);
+    REQUIRE(second);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(second.Value(), SwapLoadedId, 1));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(fixture.scene.Leases(PackPackage) >= 1);
+    const PathStep fixed[] = {PathStep{SwapFixedId}};
+    CHECK(fixture.StepsHold(first.Value(), fixed, PackPackage));
+    CHECK(fixture.StepsHold(second.Value(), fixed, PackPackage));
+    CHECK(logs.Warnings() == 0);
 }
 
 } // namespace script_asset_bridge_tests_file

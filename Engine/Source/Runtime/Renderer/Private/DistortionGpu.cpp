@@ -128,6 +128,7 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
     pipeline.state.sampleCount = inputs.sampleCount;
+    pipeline.state.blend[0].writeMask = DistortionApplyWriteMask(inputs.preserveAlpha);
     // 파이프라인은 이 자리(소유 스레드)에서 얻는다(기록 함수는 worker에서 돌 수 있다 — RG3).
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {

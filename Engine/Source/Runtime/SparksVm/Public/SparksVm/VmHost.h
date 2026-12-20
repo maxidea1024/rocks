@@ -102,6 +102,27 @@ struct VmVirtualTarget {
 // 레지스터 묶음, SETF는 값 레지스터 묶음(읽기만), GETCTX는 결과 Ref 하나다.
 class VmSession;
 
+// `Log.*` 기록의 수준이다(SparksVm 6a절 — 엔진 로그 연결은 ScriptRuntime 48장 35절).
+enum class VmLogLevel : uint8 {
+    Info,
+    Warning,
+    Error,
+    Debug
+};
+
+ROCKS_SPARKSVM_API const char* VmLogLevelName(VmLogLevel level) noexcept;
+
+// `Log.*`·`Assert` 메시지 하나의 위치다(ScriptRuntime 48장 35.2절 lg-D2): `CALLL` 명령의 모듈·함수·
+// 주소·원문 위치와 실행 조각의 instance handle(session 밖·instance 없는 호출은 0). frame이 없거나
+// 위치 표 밖이면 그 칸은 기본값이다. module은 빌린 포인터다(OnScriptLog 안에서만 쓴다).
+struct VmLogSite {
+    const VmLinkedModule* module = nullptr;
+    uint32 function = NoBytecodeIndex; // 그 모듈의 함수 번호
+    uint32 address = NoBytecodeIndex;  // 함수 첫 단어부터의 주소
+    BytecodeLocation location;
+    uint64 instance = 0;
+};
+
 // 무시한 요청의 위치별 기록이다(ScriptRuntime 42장 34.3절 ls3-D1): host가 VmHostCall::Ignore로 알린
 // 요청의 (모듈과 그 링크 세대, 함수, 주소, reason)마다 첫 상세(원문 위치·instance handle)와 횟수다.
 // fault가 아니다(격리 집계·결과에 들지 않는다 — SL 8.3절). 다시 링크한 새 revision은 새 위치다.
@@ -328,6 +349,13 @@ public:
     // 요청은 VmSession::IgnoredSites의 count만 는다). session 없는 실행 문맥은 테이블이 없어
     // 요청마다 부른다(count 1). host는 여기서 위치를 붙여 한 번 알린다. VM을 다시 부르지 않는다.
     virtual void OnIgnored(const VmIgnoredSite& site) noexcept;
+
+    // ---- ScriptRuntime 48장 35.2절 lg-D1 ----
+    // 스크립트가 `Log.*`(또는 실패한 `Assert`의 메시지)를 남겼다. true면 host가 받았다 — VM은 실행
+    // 기록(VmExecution::LogCount)에 남기지 않는다. false면 실행 기록에 남긴다(기본 구현 — 단독
+    // VM·시험 host). message는 스크립트 문자열 그대로이고 이 호출 동안만 유효하다. VM을 다시 부르지
+    // 않는다.
+    virtual bool OnScriptLog(const VmLogSite& site, VmLogLevel level, StringView message) noexcept;
 };
 
 // 링크된 모듈이다: 모듈과 host, 참조 번호별 묶음. 모듈과 host는 이 객체보다 오래 살아야 한다.

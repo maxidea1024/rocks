@@ -61,6 +61,18 @@ Result<void> OpenTranslucencyCompose(Allocator& allocator, ShaderSet& shaders,
         return pixels;
     }
 
+    // alpha 통과 판(46.8절 HO5)은 같은 파라미터 구조체다.
+    const FullscreenPixelType passthroughSingle{TranslucencyComposePassthroughPixelType,
+                                                single.layout};
+    const FullscreenPixelType passthroughMsaa{TranslucencyComposePassthroughMsaaPixelType,
+                                              msaa.layout};
+    if (auto pixels = OpenSampledFullscreenPixelShaders(
+            allocator, shaders, slots, opened.vertexEntry, passthroughSingle, passthroughMsaa,
+            "translucency composition (alpha passthrough)", opened.passthrough);
+        !pixels) {
+        return pixels;
+    }
+
     out = Move(opened);
     return Result<void>::Success();
 }
@@ -69,7 +81,8 @@ Result<GraphTexture> AddTranslucencyComposePass(RenderGraph& graph, PipelineCach
                                                 ShaderSet& shaders,
                                                 const TranslucencyComposeShaders& opened,
                                                 const TranslucencyComposeInputs& inputs) noexcept {
-    if (!opened.pixel.single.IsOpen() || inputs.sceneColor.IsNull() ||
+    if (!opened.pixel.single.IsOpen() || !opened.passthrough.single.IsOpen() ||
+        inputs.sceneColor.IsNull() ||
         inputs.translucentColor.IsNull() || inputs.translucentTransmittance.IsNull()) {
         Log::Error(LogRenderer,
                    "Renderer translucency composition got unopened shaders or a null input "
@@ -80,7 +93,8 @@ Result<GraphTexture> AddTranslucencyComposePass(RenderGraph& graph, PipelineCach
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const FullscreenPixelShader* pixel = opened.pixel.For(inputs.sampleCount);
+    const FullscreenPixelShader* pixel =
+        (inputs.passthroughAlpha ? opened.passthrough : opened.pixel).For(inputs.sampleCount);
     // 렌더러는 표본 수 판정에서 sampleRateShading과 열린 표본별 판을 요구하므로(31.9절 RS8b2) 이
     // Error는 호출 계약 위반에서만 난다.
     if (pixel == nullptr) {

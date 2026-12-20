@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 45(2026-12-17 — 배치 `RestrictFieldClass`, 41.6절 2 WSP1d2). 개정 44(2026-12-12 — ST6b3d1–ST6b3d4 끝(ST6b3d), ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2 끝(ST6d2), ST6d3a·ST6d3b·ST6d3c 끝(ST6d3), ST6e1·ST6e2·ST6e3 끝(ST6e), ST6b3b4 끝(ST6b3b), ST6 교차검증 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 49(2026-12-19 — ST6d5 구현 기록). 개정 48(2026-12-19 — ST6d5 리뷰 반영: 사용자 정의 행 되돌리기·복사 조건). 개정 47(2026-12-19 — ST6d5 공개 에셋 칸 설계, MeshEditor MXR8). 개정 46(2026-12-19 — ST6d4 사용자 정의 행·인스턴스 배치 설계, MeshEditor MXR1). 개정 45(2026-12-17 — 배치 `RestrictFieldClass`, 41.6절 2 WSP1d2). 개정 44(2026-12-12 — ST6b3d1–ST6b3d4 끝(ST6b3d), ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2 끝(ST6d2), ST6d3a·ST6d3b·ST6d3c 끝(ST6d3), ST6e1·ST6e2·ST6e3 끝(ST6e), ST6b3b4 끝(ST6b3b), ST6 교차검증 반영).
 
 ### 29.1 확인한 사실
 
@@ -49,7 +49,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 1. **대상.** `InspectorTargets`: 문서(`EditDocument*` — 명령 header용), Registry, handle 목록(중복 제거·선택 순서), 편집 문맥. 대상 handle이 풀리지 않으면(삭제) 그 대상을 빼고 다시 짓는다(모두 빠지면 빈 문구). 대상 수 상한 `InspectorMaxTargets`(1024 — 넘으면 앞 1024개만, Warning 한 번).
 2. **마디 표.** 마디 키는 원본 안 번호가 아니라 경로 해시(기준 타입 TypeId + 경로 단계 + 원소 번호 — 다시 지어도 같은 자리는 같은 키, 펼침이 이어진다). `persistId`는 "타입 도구 이름/범주/필드/멤버" 글자(펼침 저장 — 35.10.7). 마디 수 상한 `InspectorMaxNodes`(100000 — 넘으면 자르고 Warning, 배열 원소가 많으면 `InspectorMaxElementRows`(1000)개만 보이고 마지막 행 "{Count} more elements"(읽기 전용)).
 3. **읽기.** 마디마다 대상 수만큼 `PathRead`해 같음을 `FieldValueSame`로 본다. 다르면 `undetermined`(값 칸은 Multiple 모양 — 숫자·글자 칸 빈 글자 + 힌트 "Multiple Values", 체크 상자 미정, 콤보 "Multiple Values"). 컨테이너 머리는 원소 수가 다르면 "Multiple Values"이고 원소 행은 보이지 않는다(UE와 같다). 읽기 실패한 대상이 있으면 그 행은 읽기 전용이고 값 칸은 빈 칸이다(따로 값 글자를 두지 않는다 — 알림은 11항 Warning 하나로 모은다, 복사·붙여넣기·되돌리기도 꺼진다).
-4. **값 칸.** 공장은 `(FieldHandle, PropertyGridItem, Allocator)`를 받는다. 공장이 만든 칸은 값 바꿈을 handle로만 보낸다. 숫자 칸 끌기 시작·끝은 `BeginDrag`·`CommitDrag`, 글자 확정(Enter·초점 잃음)은 `Set`. 읽기 전용·편집 조건 꺼짐은 격자가 흐리고 칸은 입력을 받지 않는다.
+4. **값 칸.** 공장은 `(FieldHandle, PropertyGridItem, Allocator)`를 받는다. 공장이 만든 칸은 값 바꿈을 handle로만 보낸다. 숫자 칸 끌기 시작·끝은 `BeginDrag`·`CommitDrag`, 글자 확정(Enter·초점 잃음)은 `Set`. 읽기 전용·편집 조건 꺼짐은 격자가 흐리고 칸은 입력을 받지 않는다. 대상 문서가 읽기 전용이면(`EditDocument::IsReadOnly` — 쓸 수 없는 콘텐츠의 에셋 창, MaterialEditor 5.7절 ME1b4) 편집 명령 목록이 없을 때처럼 모든 행이 읽기 전용이다.
 5. **명령 header.** `requestId`는 원본이 늘리는 번호, `document`는 대상 문서, `expectedRevision`은 마지막 다시 읽기의 revision, `origin` User. 결과가 `Conflict`면 다시 읽고(Refresh) Warning "The value changed while editing; the Inspector shows the current value", `Rejected`·`Failed`는 Warning(이유 이름)이다. `clamped`면 다시 읽어 잘린 값을 보인다.
 6. **편집 조건.** `EnableIf`는 `EvaluateEditCondition`(모든 대상)으로 False면 `enabled = false`, Indeterminate는 켜짐(35.12). `InlineToggle` 필드는 그 bool 필드를 `editConditionToggle`로 보이고 누름은 그 bool 필드 `SetProperty`(Indeterminate → true — 35.12)다. `ShowIf` False인 행은 마디를 만들지 않는다(revision 변화 때 다시 판정 — 결과가 바뀌면 Refresh).
 7. **범위·단위.** 숫자 칸은 `EffectiveSliderRange`의 끌기 범위·`Min`·`Max`·`Step`·`SliderExponent`를 받고, `Units`가 있으면 표시 단위로 환산해 보이고 입력 식을 파싱한다(DisplayUnit). 쓰기 전 자르기는 명령이 한다(29.4.5).
@@ -129,6 +129,8 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | ST6d3a | 보기 이름 줄(선택 이름·잠금 버튼)과 패널 잠금(아래 ST6d 세부 4) | EditorTests, self-test |
 | ST6d3b | Inspector 2–4 탭(셸 확장 `openOnRegister`, 탭마다 보기 기억·잠금) | self-test |
 | ST6d3c | 단일 속성 보기 `InspectorSinglePropertyView` | EditorTests |
+| ST6d4 | 사용자 정의 행·묶음·새 범주·범주 순서·인스턴스 배치·다시 짓기 요청, 셸 `AssetDetailsArgs::instanceLayouts`(아래 ST6d 세부 6 — MeshEditor MXR1) | EditorTests |
+| ST6d5 | 공개 에셋 칸 `InspectorObjectEntryBox`, 에셋 메뉴 값 연결 분리, 배치 UI 재료 `RowUi`, 사용자 정의 행 되돌리기·복사 조건(아래 ST6d 세부 7 — MeshEditor MXR8) | EditorTests |
 | ST6e1 | 셸 부품 갤러리 쪽 등록(`RegisterGalleryPage`)과 ToolParts 패널 쪽 고르기(아래 ST6d 세부 5) | EditorTests, self-test |
 | ST6e2 | 갤러리 객체(Developer `InspectorGallery`)와 갤러리 장면(자기 World·문서) | EditorTests |
 | ST6e3 | Inspector 갤러리 쪽(보기·대상 하나·둘·단일 속성 줄) | self-test, 캡처 |
@@ -301,6 +303,114 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
      - 구현 기록(ST6e2): `Engine/Source/Developer/InspectorGallery`(공개 헤더는 타입마다 한 파일 — `InspectorGalleryMode`(Idle·Run "Running"·Secret 숨김)·`InspectorGalleryEntry`(amount·weight)·`InspectorGalleryPulse`·`InspectorGalleryBeam`(InstancedStruct 후보)·`InspectorGalleryActor`·`InspectorGalleryComponent`, 의존 World, stable ID 타입 6·필드 41). bool 필드 이름은 `active`다(`enabled`는 Component `enabled_`의 도구 이름과 겹친다 — RMC2203). 엔진 모듈의 노출 필드는 struct 멤버도 Category가 있어야 해(RMC3403) 보조 struct 멤버에 자기 이름 범주를 단다. 참조는 `ObjectRef<Actor>`(비어 있음)·`ClassRef<Component>`, Basic 끝에 고급 `tuning`·ReadOnly `lockedCount`·DisplayOnly `shownCount`. Inspector Private `InspectorGalleryScene`(`Start` 한 번 — 이름 pool → World 형식·갤러리 형식 등록 → World(Editor, 문맥 ID "GALL") → 문서 시작·문서 표 등록 → Actor·컴포넌트 둘, 소멸은 거꾸로): 글자·이름·배열 셋·struct 배열 하나·Set 둘·Map 하나·Optional 반지름·InstancedStruct Pulse를 장면이 채우고, 둘째는 count·speed·location.x·label을 달리한다. Inspector 사적 의존에 InspectorGallery를 더했다. 시험 `InspectorGallery_SceneStandsAndBuildsRows`(범주 일곱·접근 행 셋·배열 원소·두 대상 Multiple)·`_WriteIsTransactionOnSceneDocument`("Edit Count"·Undo)(EditorTests).
    - **ST6e3 — Inspector 쪽.** Inspector 모듈이 `RegisterGalleryPage({.id = "Inspector", .displayName = Loc("Inspector.Gallery.Inspector", "Inspector")})`. 내용(`InspectorGalleryPage` — 장면을 쥔다): 위 줄 대상 고르기 `TextComboBox`(`Loc("Inspector.Gallery.OneObject", "One object")`·`Loc("Inspector.Gallery.TwoObjects", "Two objects")`), 왼쪽 `InspectorView`(lockable 아님·보기 기억 없음·사용자 설정은 모듈 것, viewId "InspectorGallery"), 오른쪽 고정 폭 열에 `InspectorSinglePropertyView` 셋(Vec3 — 이름 왼쪽, LinearColor — 이름 덮어쓰기 `Loc("Inspector.Gallery.GlowName", "Glow")`, float — 이름 오른쪽·되돌리기 끔)이 첫 Actor를 보인다. 한계: Edit 메뉴·Ctrl+Z Undo는 레벨 문서 것이라 갤러리 편집을 되돌리지 않는다(갤러리 쪽은 자기 문서 — 되돌리기 화살표는 쓴다). self-test: 셸 갤러리 검사가 Inspector 쪽을 만들고 selfCheck가 행(Basic 범주 행)·단일 속성 셋의 `HasValidProperty`를 보고, 두 객체로 바꾸면 달리 둔 행이 Multiple Values이며, 캡처(`GalleryInspector.ppm` — 갤러리 패널을 앞으로)를 남긴다. 캡처로 볼 것: 종류별 값 칸 모양(Optional·Instanced·컨테이너·색·Transform — ST6b3c·ST6b3d 화면 확인 몫), 다름 칸 끌기 시작 값(ST6d2b 남은 것), 단일 속성 줄 셋.
      - 구현 기록(ST6e3): `Private/InspectorGalleryPage`(Element — 세로 쌓기: 고르기 줄 Frame(여백 4)·아래 가로 쌓기(보기 Fill, 단일 속성 열 `SizeBox` 폭 320·줄 간격 4)). 쪽이 장면(`InspectorGalleryScene`)을 값으로 쥐고 `Initialize`에서 세운다(고를 때 만들므로 장면도 그때 선다). 대상은 컴포넌트다(Actor 배치·이름 줄 없이 갤러리 범주만 — 위에 Component 기본 범주 Activation·Tags가 먼저 온다). 고르기 선택지는 고정 ID "One"·"Two"이고 글은 `labelFor`로 지역화 문구다. `ShowObjects(count)`(1·2, 밖은 InvalidArgument, 초기화 전 NotReady)가 보기 대상을 바꾸고 고르기를 맞춘다(고름 사건이 되돌아오면 같은 수라 끝난다). 단일 속성 셋은 `location`(Left)·`glow`(이름 "Glow")·`speed`(Right, 되돌리기 끔)이고 첫 컴포넌트다. 소멸은 보기 `SetTargets({})`·단일 속성 `SetObject({})`로 문서 구독을 먼저 풀고 장면을 내린다(쪽 멤버 장면은 Element 자식보다 먼저 부서진다). 모듈은 탭 넷 뒤에 쪽을 등록하고(토큰 `galleryToken_`, 내릴 때 먼저 놓음) selfCheck는 `InspectorGalleryPage::SelfCheck`다. self-test: Basic 행(count)·단일 속성 셋 → 고르기로 두 객체(count Multiple·level 한 값) → 캡처 `GalleryInspector.ppm` → 한 객체로 돌아가 `HighlightItem`으로 아래 행까지 내려 `GalleryInspectorMiddle.ppm`(Containers/scores)·`GalleryInspectorEnd.ppm`(Units/duration)을 더 찍는다(창 높이에 Basic 아래가 들지 않는다 — 강조 테두리가 찍힌다). 시험 `InspectorGallery_PageSwitchesTargets`(EditorTests). 화면 확인(캡처 셋): 두 객체 Multiple Values·되돌리기 화살표, enum 표시 이름 "Running", ReadOnly·DisplayOnly 흐린 칸, 벡터·Rotator·Quat 축 색 칸, 색 칸, Transform 머리 칸 없음, 배열·Set·Map 머리(원소 수·더하기·지우기), Optional 값·× 와 "Set to Value", InstancedStruct 형 콤보, 객체 참조(None·고르기·찾아가기 아이콘)·클래스 콤보, 인라인 토글 이름 칸 체크·꺼진 값, ShowIf 숨김, 단위 "50.0 cm"·"2.0 s"와 범위 채움, 단일 속성 줄 셋(Right 자리 포함) — 모두 의도대로다. Quat 칸이 Rotator보다 넓은 것은 UE 수학 struct 폭 규칙(성분 수 × 125 — Quat 성분 넷)과 같다. 남은 화면 확인: 다름 칸 끌기 시작 값(ST6d2b)은 끌기 입력이 있어야 해 캡처로 볼 수 없다(사람 확인 묶음으로).
+6. **ST6d4 — 사용자 정의 행·인스턴스 배치(MeshEditor MXR1 — 물리 세션이 개정·구현, Strata 확인).** 메시 편집기 Details(MeshEditor 7장 MX2)가 LOD 범주·섹션 행을 짓는 데 쓴다.
+   - 확인한 UE 5.8 사실:
+     - `IDetailCategoryBuilder::AddCustomRow(FilterString, bForAdvanced)`는 `FDetailWidgetRow`를 준다. 이름 칸(`NameContent`)·값 칸(`ValueContent` — `MinDesiredWidth`·`MaxDesiredWidth`)이나 한 행 전체(`WholeRowContent`)를 넣는다. `RowTag`(행 이름), `Visibility`·`IsEnabled` 속성, `CopyAction`·`PasteAction`도 받는다(`DetailWidgetRow.h`).
+     - `AddCustomBuilder(IDetailCustomNodeBuilder)`는 머리 행(`GenerateHeaderRowContent` — 없으면 자식이 범주 바로 아래)과 자식 행(`GenerateChildContent`), 자식 다시 짓기 요청(`SetOnRebuildChildren`), 처음 접힘(`InitiallyCollapsed`), 펼침 저장 이름(`GetName`)을 가진다. Persona 섹션 목록(`FSectionList`)·머티리얼 목록(`FMaterialList`)이 이것이다(`PersonaMeshDetails.cpp` 2986·3080행 근처).
+     - `EditCategory(name, displayName, priority)`는 없는 범주를 만든다. 기본 순서 값은 우선순위 × 1000 + 만든 순서다(`DetailLayoutBuilderImpl.cpp` 62·74·334행). `SortCategories(함수)`가 순서 값을 바꾼다. Persona는 나열한 범주에 0, 1, 2…를 준다(`PersonaMeshDetails.cpp` `CustomizeDetails` 끝 — "Material Slots", "LODCustomMode", "LOD0"…, "LodSettings", "Clothing", …). 그래서 나열한 범주가 나머지보다 앞에 온다.
+     - 인스턴스 배치 `IDetailsView::RegisterInstancedCustomPropertyLayout(class, delegate)`는 보기 하나에만 걸린다. 같은 클래스에 인스턴스 배치가 있으면 전역 배치 대신 그것을 쓴다(`DetailLayoutHelpers.cpp` 287–294행). Persona는 이것으로 창 상태를 쥔 `FPersonaMeshDetails::MakeInstance(PersonaToolkit)`를 건다.
+     - `IDetailLayoutBuilder::ForceRefreshDetails()`는 보기를 다시 짓는다(Persona `ForceLayoutRebuild` 3848행 — LOD 수가 바뀐 뒤 등).
+   - **인스턴스 배치.** 함수 포인터 배치(ST6d1)는 상태가 없어 창 상태(고른 섹션·미리보기 LOD)를 볼 수 없다. 그래서 상태를 쥔 배치를 보기 하나에 건다.
+     - 형식은 `InspectorInstanceLayout{type(TypeId), customize(Delegate<Result<void>(InspectorLayoutBuilder&)>)}`다. 셸 `AssetDetailsArgs`도 이 형식을 넘기므로 EditorFramework 공개 헤더 `EditorFramework/Shell/AssetDetailsLayout.h`에 둔다(`InspectorLayoutBuilder`는 앞 선언 — Inspector가 정의한다).
+     - `InspectorViewArgs::instanceLayouts`(Span — 보기가 빌린다, delegate가 이동 전용이라 배열은 보기를 놓을 때까지 산다)와 `AssetDetailsArgs::instanceLayouts`(Inspector 세부 공장이 보기에 넘긴다 — 33.10절 3)가 받는다. 한 보기에 같은 타입이 둘이면 InvalidArgument다. 상한은 `InspectorMaxInstanceLayouts`(16)이고 넘으면 CapacityExceeded다(둘 다 `Initialize`가 다른 준비 전에 검사한다).
+     - 적용 순서: 조상부터 자신까지 타입마다 인스턴스 배치가 있으면 그것을, 없으면 등록부 배치를 부른다(UE와 같다 — 같은 타입이면 대신 쓴다). 오류는 ST6d1과 같다(그 배치만 버리고 Warning).
+     - delegate가 잡은 상태는 보기가 놓일 때까지 살아야 한다. 셸 세부 내용의 `release`가 그 끝이다.
+   - **새 범주.** 리플렉션 필드가 없는 범주(LOD0 등)도 사용자 정의 행이 있으면 만든다.
+     - `EditCategory`의 "그 범주 행이 없으면 아무 일도 없다"는 사용자 정의 행·묶음이 없을 때만이다.
+     - 새 범주의 행 이름은 `EditCategory`의 displayName이다. 비었으면 name 그대로 보이고 Warning이다(범주 이름 Text가 수집되지 않는다 — 조용히 넘기지 않는다).
+   - **범주 순서.** `SortCategories(Span<const StringView> names)`: 나열한 맨 위 범주를 그 순서로 맨 앞에 두고, 나머지는 지금 규칙(우선순위 → 처음 나온 순서)대로 뒤에 둔다. 없는 이름은 무시한다. 여러 번이면 마지막 기록이 이긴다(UE 순서 함수 결과와 같다).
+   - **사용자 정의 행.** `AddCustomRow(StringView category, InspectorCustomRow&&)`(이동 — delegate를 쥔다).
+     - `InspectorCustomRow` 필드:
+       - `tag`: 범주 안에서 유일한 행 이름이다(UE RowTag — 펼침·persistId). persistId 구분자 '/'는 못 쓴다. 같은 범주 필드 행 persistId와 겹치면 짓기가 Warning이다(찾기·펼침 기억이 앞의 사용자 정의 행으로 간다).
+       - `name`: 표시·검색·접근성 이름(Text)이다. 필수다(한 행 전체 행도 — 이름 없는 마디는 짓기 전체를 실패시킨다).
+       - `filterText`: 검색 글자(Text — `name`처럼 Loc로 수집된다)다(UE FilterString도 FText다).
+       - `advanced`(기본 거짓), `valueWidth`(Optional — 격자 35.16절).
+       - 칸 공장 `makeName`·`makeValue`·`makeWholeRow`(`Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>`). `makeWholeRow`가 있으면 이름·값 대신이다. 없으면 `makeValue`가 필수다. `makeName`이 비면 기본 이름 칸(`name`)이다.
+       - 상태 `visible`·`enabled`(`Delegate<bool()>` — 비면 참).
+       - 복사·붙여넣기 `copy`(`Delegate<void()>`)·`paste`(`Delegate<void()>`)·`canPaste`(`Delegate<bool()>` — 비면 paste가 있으면 참).
+     - category는 맨 위 범주 이름이다('|' 경로는 InvalidArgument — 짓기가 새 맨 위 범주로 만든다).
+     - 오류: 빈 category·tag·name, category의 '|'·tag의 '/', 공장 없음은 InvalidArgument이다. 같은 범주 같은 tag는 AlreadyExists다. 상한 `InspectorMaxCustomRows`(1024 — LOD 8 × 섹션 64를 넘는다)를 넘으면 CapacityExceeded다.
+   - **사용자 정의 묶음.** `AddCustomGroup(StringView category, InspectorCustomGroup&&)` — UE 사용자 정의 빌더다.
+     - `InspectorCustomGroup` 필드: `tag`·`name`·`filterText`·`advanced`(머리 행 — 격자 Group 항목), `makeWholeRow`(선택 — 머리 행 한 행 전체. 격자 Group 행에는 값 칸이 없다 — UiToolkit 35장), `rows`(자식 `InspectorCustomRow`의 Span — 성공하면 기록이 원소의 delegate·Text를 옮긴다), `initiallyCollapsed`(기본 거짓 — 묶음은 처음 펼쳐 있다. 격자 기본은 묶음 접힘이라 원본이 정한다).
+     - 머리와 자식 모두 사용자 정의 행 규칙을 따른다(머리 `name` 필수, 머리는 칸 공장이 없어도 된다). 검사는 옮기기 전에 모두 하므로 실패하면 아무것도 기록하지 않는다.
+     - 묶음 안 묶음은 없다(UE 섹션·머티리얼 목록도 한 단계).
+     - 묶음 상한은 `InspectorMaxCustomGroups`(64)이고, 자식 행도 `InspectorMaxCustomRows`에 센다.
+   - **범주 안 순서.** 객체 구획 → 사용자 정의 행·묶음(기록 순서) → 필드 행이다(UE도 배치가 더한 행이 기본 속성 행보다 앞이다).
+   - **다시 짓기 요청.** `InspectorLayoutBuilder::RefreshRequest()`는 `InspectorRefreshRequest`(값 — 보기 원본의 약한 참조)를 준다.
+     - `Request()`는 다음 프레임에 같은 대상으로 다시 짓는다(UE ForceRefreshDetails). 보기가 없어졌으면 아무 일도 없다. 콜백 안에서 불러도 된다(짓기를 미룬다 — 행 안 콜백에서 표를 바꾸지 않는다). 사용자 정의 delegate(공장·`visible`·`enabled`·copy·paste·canPaste) 안에서 부르면 보기는 바로 다시 읽지 않고 미뤄 두기만 한다(다음 revision·프레임 일이 다시 읽는다). 요청은 실제로 다시 지을 때까지 남는다(다시 짓지 않는 읽기가 끼어도 사라지지 않는다).
+     - UE `SetOnRebuildChildren`(묶음 하나만 다시 짓기)도 이 전체 다시 짓기로 한다. 펼침·스크롤은 persistId로 남는다.
+   - **짓기·격자 연결.**
+     - 마디 종류에 `Custom`(행 — 격자 Property 항목)·`CustomGroup`(격자 Group 항목)을 더한다.
+     - persistId는 "{기준 타입}/{범주}/{tag}"이고, 묶음 자식은 "{…}/{묶음 tag}/{tag}"다.
+     - Describe는 이름·검색 글자·고급·활성(`enabled`)·값 폭을 채운다. 사용자 정의 행에는 되돌리기·편집 조건이 없다. 검색 글자는 `filterText`의 원문(`SourcePattern`)이다 — 격자 `filterText`는 문자열이고 원본에는 언어 문맥이 없다. 번역한 이름은 격자가 행 label 언어로 찾으므로 번역 화면에서는 이름(번역)과 검색 글자(영어 원문)로 찾는다(내부 이름과 같은 규칙).
+     - 격자 공장(`MakeNameElement`·`MakeValueElement`·`MakeWholeRowElement`)은 행을 묶을 때마다 그 delegate를 부른다(가상화로 여러 번 — 공장은 지금 상태로 새 요소를 만든다).
+     - `CanCopy`는 copy가 있음, `CanPaste`는 paste·canPaste, `OnCopy`·`OnPaste`는 그 delegate다.
+     - `visible`·`enabled`는 짓기와 다시 읽기(revision 통지 — STD113)마다 묻는다. 보임이 바뀌면 `Refresh`, 활성만 바뀌면 `UpdateItemStates`다.
+     - 사용자 정의 행의 값은 Inspector가 모른다. 요소 안 값 갱신은 배치 주인(인스턴스 배치를 건 쪽)이 자기 문서 구독으로 한다.
+   - 시험(EditorTests):
+     - 인스턴스 배치가 같은 타입 등록부 배치 대신 쓰이고 조상 등록부 배치는 그대로 쓰임.
+     - 필드 없는 새 범주에 사용자 정의 행이 보임(이름·persistId). displayName이 비면 Warning.
+     - `SortCategories` 순서와 없는 이름 무시.
+     - 범주 안 순서(구획 → 사용자 정의 → 필드).
+     - 묶음 머리·자식 행·처음 펼침과 `initiallyCollapsed` 접힘.
+     - 공장이 행 묶기마다 불림.
+     - `visible` 바뀜이 다시 읽기 뒤 행을 숨김.
+     - copy·paste delegate 연결.
+     - tag 중복 AlreadyExists, 상한 CapacityExceeded, 공장 없음·tag의 '/'·category의 '|'·name 없음(행·묶음) InvalidArgument.
+     - `RefreshRequest` 뒤 다음 프레임 다시 짓기, 보기 소멸 뒤 요청 무시.
+     - 셸 `AssetDetailsArgs::instanceLayouts`가 세부 공장의 보기에 닿음 — 첫 사용 모듈(MeshEditor MX2b `EditorMesh`) 시험·self-test가 본다(Inspector 모듈 세부 공장은 셸이 있어야 한다).
+   - 구현 기록(ST6d4): 형식은 `EditorFramework/Shell/AssetDetailsLayout.h`(`InspectorInstanceLayout`), Inspector 공개 헤더는 앞 선언과 `Span`만 쓴다(EditorFramework는 Inspector의 사적 의존 그대로). 작성기는 사용자 정의 기록을 `Custom{category, tag, parent, group, initiallyCollapsed, row}` 배열 하나로 쥐고(묶음 바로 뒤에 자식 — parent가 묶음 기록 번호), `SortCategories`는 편집 기록(`SortStart`·`SortedCategory`)이라 `Mark`·`Rollback`이 함께 자른다. 원본은 짓기 전에 기록을 자기 `customs_`로 옮기고(칸 공장이 보기 수명 동안 불린다) 보임을 `customShown_`에 둔다. 다시 읽기(`ReadCustoms`)는 보임이 다르거나 다시 짓기 요청이 있으면 구조 바뀜이다. 다시 짓기 신호는 원본이 쥔 `SharedPtr<InspectorRefreshSignal>`이고 요청은 약한 참조다. 보기는 `ScheduleReread`(revision 통지와 같은 길)로 깨운다. 원본 소멸이 신호 delegate를 푼다. 사용자 정의 delegate 호출은 깊이(`CustomCall`)를 센다 — 그 안에서 기록을 지워야 하면(재진입 다시 짓기) `retiredCustoms_`로 옮겨 실행 중인 delegate를 지우지 않고, 깨우기는 `ScheduleReread(false)`(미루기만)다. 표시 이름 없는 새 범주 Warning은 원본이 기억해 다시 짓기마다 되풀이하지 않는다. 등록부 없이 인스턴스 배치만 있으면 빈 등록부로 `Apply`를 부른다. 공장은 `Private/InspectorSourceCustom.cpp`다. 시험 `InspectorCustomRow_InstanceLayoutReplacesRegistry`·`_CategoriesGroupsAndOrder`·`_FactoriesActionsAndVisibility`·`_BuilderRules`·`_ViewRefreshRequest`(EditorTests).
+
+7. **ST6d5 — 공개 에셋 칸(MeshEditor MXR8 — 물리 세션이 개정·구현, Strata 확인).** 메시 편집기 Material Slots(MeshEditor 8.3절)가 머티리얼·덧씌움 머티리얼 칸에 쓴다. 쓰기는 배치 주인이 한다(머티리얼을 바꾸면 슬롯 이름도 채우는 쓰기 — 필드 행 `SetProperty`로는 못 한다).
+   - 확인한 UE 5.8 사실:
+     - `SObjectPropertyEntryBox`(`PropertyCustomizationHelpers.h` 공개 위젯)는 필드 handle 없이도 쓴다. 인자는 지금 값 getter `ObjectPath`, 바뀜 콜백 `OnObjectChanged`, `AllowedClass`, `AllowClear`, `DisplayThumbnail`·`ThumbnailPool`, `CustomContentSlot`(칸 아래 내용)이다. 모양은 handle 있는 에셋 칸(`SPropertyEditorAsset`)과 같다(메뉴 콤보·Use Selected·Browse).
+     - `FMaterialItemView`(PropertyEditor `MaterialList.cpp` 182–202행 — 스킨·정적 메시 Details가 같이 쓰는 머티리얼 목록)가 `ObjectPath`·`OnObjectChanged`·`AllowClear(false)`·`DisplayCompactSize(true)`·`CustomContentSlot`(텍스처 메뉴·슬롯 줄)으로 쓴다.
+     - 같은 목록 행은 `FDetailWidgetRow::OverrideResetToDefault(FResetToDefaultOverride::Create(보임, 누름))`로 되돌리기 화살표를 직접 정하고(MaterialList.cpp 788–793행 — 보임은 `GetResetToBaseVisibility`, 누르면 null로 바꿈), `CopyAction`에 CanExecute를 준다(행: MaterialList.cpp 795행 `OnCanCopyMaterialItem(SlotIndex)`. 범주 머리 행의 목록 복사도 같은 모양이다 — PersonaMeshDetails.cpp 2600행 `OnCanCopyMaterialList`, 슬롯이 없으면 꺼짐).
+     - UE `ObjectPath`는 경로 글이다. Rocks 문서 객체 참조는 열린 객체 handle이라 getter도 handle이다(필드 행 객체 참조 칸 — 33.13절 5와 같은 값 모양·같은 글 규칙).
+     - 배치 함수는 `IDetailLayoutBuilder::GetDetailFont`·`GetThumbnailPool`로 보기와 같은 글꼴·썸네일을 얻는다.
+   - **`InspectorObjectEntryBox`**(Inspector Public, Element): 에셋 문서 객체 참조 하나를 보이고 고르는 칸이다. 메뉴·글·단추는 지금 에셋 값 칸(33.13절 5)과 같다.
+     - 인자 `InspectorObjectEntryArgs`:
+       - `allowedType`: 고를 수 있는 대표 객체 타입(파생 포함 — UE `AllowedClass`)이다.
+       - `current`: 지금 값 getter(`Delegate<ObjectHandle()>` — null 값 = None)다. 글은 필드 행 객체 참조 칸과 같다: handle의 에셋이 색인에 없으면 "Missing Asset", 대표 객체가 아닌 하위 객체면 고름 없음(`InspectorAssetMenu::Current`의 `pickable` 거짓).
+       - `onChanged`: 새 값 콜백(`Delegate<void(ObjectHandle)>`)이다. 고른 에셋은 열어서 대표 객체 handle로 넘긴다(에셋 값 칸의 객체 참조와 같다). 지금 값과 같으면 부르지 않는다. 에셋 열기가 실패하면 지금 에셋 값 칸과 같이 Warning만 남기고 콜백을 부르지 않는다(값 그대로).
+       - `allowClear`: 거짓이면 Clear 항목과 "None" 고르기가 없다(UE `AllowClear`).
+       - `enabled`: 켜짐 getter다(비면 참). 꺼지면 콤보·Use Selected를 끄고 Browse는 둔다(에셋 값 칸 읽기 전용과 같다).
+       - 에셋 문맥(`InspectorAssetContext` — 후보·선택기·Edit 종류 등록부)은 인자가 아니라 `Make`가 받는 `InspectorRowUi::assets`다(보기와 같은 문맥 — 구현 기록 참고).
+       - `customContent`: 칸 아래 줄 요소다(UE `CustomContentSlot` — 없으면 줄 없음).
+     - `Refresh()`: getter로 글·Browse 켜짐을 다시 맞춘다. 배치 주인이 자기 문서 구독에서 부른다(사용자 정의 행의 값은 Inspector가 모른다 — 세부 6).
+     - 썸네일은 셸 썸네일(ST8b) 뒤에 더한다. 그때까지 칸은 지금 에셋 값 칸처럼 이름 글이다.
+   - **에셋 메뉴 값 연결 분리.** `InspectorAssetMenu`는 값 연결 인터페이스로 값을 다룬다.
+     - 연결이 하는 일: 읽기(같음·고를 수 있음·에셋), 고르기 쓰기, 받는 에셋인지, 읽기 전용, 비우기 가능, 에셋 문맥이다.
+     - 필드 행은 `FieldHandle` 연결을, 에셋 칸은 delegate 연결을 쓴다. 메뉴 동작·글·Warning은 하나다.
+     - 에셋 문맥 함수(표시 이름, 참조 글 만들기·풀기, 에셋 열기, 찾아가기, 받음 검사)는 `InspectorSource` 밖 Private 공용 함수로 옮겨 둘이 같이 쓴다(동작 그대로 — 기존 에셋 값 칸 시험이 그대로 통과). 옮기기는 Localization LZ5e(`FieldHandle::ValueOptions`·`InspectorSource::ValueOptions` — Inspector 변경) 병합 뒤에 한다(충돌 줄이기 — Strata 2026-12-19).
+   - **사용자 정의 행 되돌리기·복사 조건(ST6d4 보강 — 개정 48).** `InspectorCustomRow`에 셋을 더한다.
+     - `canCopy`(`Delegate<bool()>` — 비면 copy가 있으면 참): 행 메뉴 Copy·Shift 누름 복사의 켜짐이다(UE `CopyAction`의 CanExecute — MaterialList.cpp 795행).
+     - `reset`(`Delegate<void()>`)·`resetVisible`(`Delegate<bool()>` — 비면 참): reset이 있으면 행에 되돌리기 화살표가 생기고 resetVisible이 보임이다(UE `OverrideResetToDefault`). 누르면 reset을 부른다. 쓰기와 Transaction 제목은 배치 주인 몫이다(원본은 명령을 내지 않는다). 보임은 짓기와 다시 읽기마다 묻는다(`visible`·`enabled`와 같은 때 — 바뀌면 행 상태만 고친다). 행이 꺼져(`enabled` 거짓) 있으면 화살표도 꺼진다.
+     - Describe는 되돌림 가능을 reset·resetVisible로 채운다. ST6d4의 "사용자 정의 행에는 되돌리기가 없다"는 "reset이 없으면 되돌리기가 없다"로 바뀐다. `Request()` 미루기 규칙의 사용자 정의 delegate에 셋이 들어간다.
+   - **배치 UI 재료.** `InspectorLayoutBuilder::RowUi()`는 `InspectorRowUi{shaper, platform, fontSize, assets}`를 준다(UE `GetDetailFont`·`GetThumbnailPool`). 사용자 정의 행 공장이 보기와 같은 셰이퍼·글자 크기로 위젯을 만든다. 값은 짓기 동안 원본이 채운다. 셰이퍼는 SharedPtr 사본이라 행 위젯이 보기보다 오래 살아도 안전하다. 보기가 다시 지어지면 행 공장이 다시 불려 새 `RowUi` 값으로 위젯을 만든다(배치 함수는 짓기마다 `RowUi()`를 다시 읽는다 — 지난 짓기의 값을 쥐지 않는다).
+   - 시험(EditorTests `InspectorObjectEntry_*`):
+     - 글: None, 에셋 이름, 색인에 없는 에셋은 "Missing Asset"이다.
+     - 고르기 → 콜백 한 번(대표 객체 handle), 같은 값이면 콜백 없음, 에셋 열기 실패면 Warning과 콜백 없음.
+     - `allowClear` 거짓이면 Clear 항목이 없다.
+     - `allowedType` 거르기: 다른 타입 에셋은 선택기 후보에 없고 붙여넣기도 꺼진다.
+     - `enabled` 거짓이면 콤보가 꺼진다.
+     - `Refresh`가 getter의 새 값을 보인다.
+     - `RowUi`가 보기 셰이퍼를 준다.
+     - 사용자 정의 행(`InspectorCustomRow_ResetAndCanCopy`): canCopy 거짓이면 Copy 꺼짐, reset 있는 행의 화살표 보임(resetVisible 참·거짓 바뀜이 다시 짓지 않고 행 상태만 고침), 누르면 reset 한 번, reset 없는 행은 화살표 없음, 행이 꺼지면 화살표 꺼짐.
+     - 기존 에셋 값 칸 시험이 그대로 통과한다.
+   - 구현 기록(ST6d5):
+     - 칸은 `Inspector/InspectorObjectEntryBox.h`(공개 — `Make(allocator, rowUi, args)`·`Refresh()`·`Menu()`)다. 세로 `StackPanel`이고 위가 에셋 칸 줄, 아래가 `customContent`(사이 여백 `InspectorValueButtonGap`)다. 에셋 문맥은 `args`가 아니라 `InspectorRowUi::assets`에서 받는다(배치 함수가 `RowUi()`를 그대로 넘기면 보기와 같은 문맥 — 인자 두 곳에 같은 값을 두지 않는다). 인자 오류(current·onChanged·shaper 없음)는 InvalidArgument다.
+     - 값 연결은 `Private/Editors/InspectorAssetMenu.h`의 `InspectorAssetValue`(Read·IsReadOnly·IsClearable·Write·Accepts·DisplayName·ReferenceText·Parse·Selected·BrowseTo·CanEditAsset·EditAsset·Browsing·Warn)다. 필드 행은 `InspectorAssetMenu::ForField(allocator, handle, platform, readOnly)`(익명 `FieldAssetValue`), 공개 칸은 익명 `EntryAssetValue`(getter·콜백)다. 메뉴 동작·글·Warning 모양은 하나다(공개 칸 Warning의 칸 이름은 "an asset entry box").
+     - 에셋 문맥 함수는 `Private/InspectorAssetLookup.h/.cpp`(`InspectorAssetTarget`·`InspectorAssetTypeGate`, `PackageAssetOf`·`OpenAssetRepresentative`·`AcceptsAssetFor`·`ParseAssetFor`·`SelectedAssetFor`·`AppendAssetDisplayName`·`AppendAssetReferenceText`·`ShowAssetInBrowser`·`CanOpenAssetEditor`·`OpenAssetEditor`)다. `InspectorSourceAssets.cpp`는 같은 검사 순서의 얇은 감싸기다(기존 시험 그대로 통과).
+     - 칸 줄(콤보·Use Selected·Browse)은 `Private/Editors/InspectorAssetLine.h`의 `MakeInspectorAssetLine`·`SyncInspectorAssetLine`이고 필드 행 에셋 칸(`AssetValueEditor.cpp`)과 공개 칸이 같이 쓴다. 단추 공장은 셰이퍼만 받는 `MakeValueIconButton` overload를 더했다(값 칸 인자 없이).
+     - `RowUi()`는 `InspectorSource`가 짓기마다 `SetRowUi`로 채운다(보기 셰이퍼·플랫폼·글자 크기·에셋 문맥).
+     - 사용자 정의 행: Describe의 `customResetVisible`(reset 있음·resetVisible), `InspectorSource::ResetCustom`(숨음·꺼짐이면 Warning — `OnResetToDefault`가 먼저 부른다), `CanCopy`의 canCopy, 복사 거부 Warning은 행 tag다.
+     - 리뷰 반영:
+       - "Missing Asset"은 값이 있는데 에셋을 모를 때다(`InspectorAssetMenu::Current::missing`). 편집 패키지 밖 객체·세션이 닫힘·패키지는 알지만 색인에 없음이 모두 여기다. 필드 행도 같다(전에는 None으로 보였다). 이름표는 missing을 None보다 먼저 본다.
+       - 공개 칸 쓰기는 그 순간의 `enabled`를 다시 본다(Refresh 전에 꺼져도 PermissionDenied Warning, 콜백 없음).
+       - `Make`는 `allowedType`이 0이 아니고 세션이 열려 있으면 타입을 Acquire해 보고 실패를 그대로 돌려준다(등록 안 된 타입을 조용히 아무 에셋이나 받는 칸으로 만들지 않는다).
+       - `InspectorAssetTarget::expected`는 `const Result<TypeLease>&`다. 기대 타입 오류를 각 함수의 원래 자리(Accepts는 처음, Open은 FindById 뒤, Selected는 탐색 중 검사 뒤, Parse는 FindByPath 뒤)에서 보므로 `InspectorSourceAssets.cpp` 감싸기의 오류 순서가 ST6d5 전과 같다. `AssetChoices`는 전처럼 먼저 본다.
+     - 시험 `InspectorObjectEntry_LabelAndPick`(대표 파일을 지운 패키지 열기 실패 Warning·닫힌 패키지의 남은 객체 → Missing Asset 포함)·`_ClearTypeAndEnabled`(Refresh 전 꺼짐에서 Pick → 콜백 없음 포함)·`_RefreshAndContent`(등록 안 된 allowedType → Make 실패 포함)·`_RowUiFromView`, `InspectorCustomRow_ResetAndCanCopy`(EditorTests 3386개 통과). "Missing Asset"은 저장하지 않은 새 패키지의 대표 객체로도 본다(패키지는 알지만 색인에 없음). 화면 확인은 첫 사용처인 메시 편집기 Material Slots(MeshEditor MX2b1) 때 한다.
 
 ### 29.9 개정 이력
 
@@ -351,3 +461,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 43 | 2026-12-12 | ST6b3b4 끝: Core `PathDuplicateElement`·`PathElementDuplicable`(리플렉션 27절)로 struct·InstancedStruct 원소 Duplicate, 거부는 정적 배열·StructRefArray·복사 함수 없는 struct 원소(ObjectRefArray는 같은 대상을 한 번 더 — 리뷰 반영), UE `DuplicateArrayEntry` 대조, 시험 목록 |
 | 44 | 2026-12-12 | ST6 교차검증 반영: 끌기 확정·끝 실패 시 끌기를 버리고 다시 읽음(`DropFailedDrag` — 끌기가 갇히지 않는다), 레벨 닫힘에 `InspectorSource::ForgetDocument`(끌기 버림·대상 비움 — 닫힌 문서에 명령을 보내지 않는다), Quat 칸 축별 같음(`FieldHandle::ReadRotationAxes`·`InspectorRotationAxisCount`, `ReadInspectorQuatEuler` 지움), AssetId 행 붙여넣기 형식 검사(`AcceptsAsset`), Class·InstancedStruct·Optional 콤보 글자 Loc, 익명 helper 이름 고유화, STD112 등록 해제 문구를 코드(`UnregisterOwner`)에 맞춤, 29.4절 3항(읽기 실패 값 글자 없음)·8항(조상 배치 모두 적용)·9항 정정, 29.5절 시험 더함·빠진 시험, 29.7절 UE와 같은 주의 다섯 |
 | 45 | 2026-12-17 | ST6d 세부 2 배치 작성기 `RestrictFieldClass(toolName, base)`(UE SetInstanceMetaData MetaClass — 최상위 필드와 그 아래 ClassReference 행 후보를 base 파생으로 좁힘, 마지막 기록이 이김). 소비는 41.6절 2(WorldSettings Director Override) |
+| 46 | 2026-12-19 | ST6d 세부 6 ST6d4(MeshEditor MXR1 — 물리 세션 개정): UE 사용자 정의 행·빌더·새 범주·SortCategories·인스턴스 배치·ForceRefreshDetails 확인 사실, `InspectorInstanceLayout`(EditorFramework `AssetDetailsLayout.h` — 보기·셸 세부 공장), 새 범주, `SortCategories`, `AddCustomRow`·`AddCustomGroup`, 범주 안 순서, `RefreshRequest`, 마디 `Custom`·`CustomGroup`, 시험 |
+| 49 | 2026-12-19 | ST6d5 구현 기록: 에셋 문맥은 `InspectorRowUi::assets`(인자 `assets` 대신), `Menu()`, `InspectorAssetValue`·`ForField`, `InspectorAssetLookup`, `InspectorAssetLine`, `MakeValueIconButton` overload, `ResetCustom`, 시험 이름. 리뷰 반영: `Current::missing`(모르는 객체는 필드 행도 Missing Asset), 쓰기 때 enabled 다시 보기, Make의 allowedType 확인, `Result<TypeLease>` 대상으로 감싸기 오류 순서 유지 |
+| 48 | 2026-12-19 | ST6d5 리뷰 반영(MeshEditor 8장 리뷰): 사용자 정의 행 `canCopy`·`reset`·`resetVisible`(UE `CopyAction` CanExecute·`OverrideResetToDefault` — MaterialList.cpp 788행), `FMaterialItemView` 위치 정정(PropertyEditor MaterialList.cpp 182–202행 — `DisplayCompactSize`), 행 canCopy 근거 795행(Strata 확인), getter가 handle인 까닭과 Missing Asset 규칙(필드 행 객체 참조 칸과 같음), 시험 |
+| 47 | 2026-12-19 | ST6d 세부 7 ST6d5(MeshEditor MXR8 — 물리 세션 개정): UE `SObjectPropertyEntryBox` 확인 사실, 공개 에셋 칸 `InspectorObjectEntryBox`(객체 handle getter·바뀜 콜백·허용 타입·비우기·켜짐·아래 줄), 에셋 메뉴 값 연결 분리(`FieldHandle`·delegate — 에셋 문맥 함수 공용화, LZ5e 병합 뒤), 배치 UI 재료 `RowUi`(수명), 열기 실패 규칙, 시험. Strata 확인 |

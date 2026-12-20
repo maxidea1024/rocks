@@ -20,7 +20,10 @@
 #include "MaterialSceneViewportTarget.h"
 #include "SceneLaneSelfTest.h"
 #include "MaterialSceneVolumetricFog.h"
+#include "MaterialSceneEnvironmentHoldout.h"
+#include "MaterialSceneTranslucentHoldout.h"
 #include "MaterialSceneLocalFogVolume.h"
+#include "MaterialSceneHeterogeneousVolume.h"
 #include "MaterialSceneLightShaft.h"
 #include "MaterialSceneVolumeMaterial.h"
 #include "MaterialSceneVolumetricCloud.h"
@@ -237,6 +240,19 @@ enum class TestMaterial : uint8 {
     // Volume 상수 + 기본값 고급 출력 노드(44.5d절 VC4b — 광원 그림자 ray march, 매질은
     // M_VolumeConstant와 같다, 장면 CL과 맵 없는 CS run).
     VolumeConstantRayMarch,
+    // Volume 지면 기여(44.5f절 VC6f — M_VolumeConstantRayMarch + groundContribution, 장면 CL 지면
+    // run만 쓴다).
+    VolumeGroundContribution,
+    // 반투명 위 구름 판(44.5f절 VC6h2 — Unlit Translucent, 발광 (0.2, 0.3, 0.4), opacity 0.5,
+    // applyCloudFogging, 장면 CL 반투명 위 구름 run만 쓴다).
+    TranslucentCloudFogging,
+    // 반투명 holdout 블렌드(46.7절 HO4 — Unlit AlphaHoldout, 발광 (0.9, 0.2, 0.1), opacity 0.35,
+    // 장면 TH만 쓴다).
+    AlphaHoldout,
+    // Volume 빈 공간 건너뛰기(44.5h절 VC7a — M_VolumeConstantRayMarch + 출력 노드 ContainsMatter
+    // 1·0, 장면 CL 빈 공간 run만 쓴다).
+    VolumeEmptySpaceFull,
+    VolumeEmptySpaceNone,
     Count
 };
 
@@ -322,7 +338,12 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_TranslucentContactOff",
                                          "/Game/Materials/M_VolumeConstant",
                                          "/Game/Materials/M_VolumeHalfSpace",
-                                         "/Game/Materials/M_VolumeConstantRayMarch"};
+                                         "/Game/Materials/M_VolumeConstantRayMarch",
+                                         "/Game/Materials/M_VolumeGroundContribution",
+                                         "/Game/Materials/M_TranslucentCloudFogging",
+                                         "/Game/Materials/M_AlphaHoldout",
+                                         "/Game/Materials/M_VolumeEmptySpaceFull",
+                                         "/Game/Materials/M_VolumeEmptySpaceNone"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -345,7 +366,9 @@ constexpr float ConstantEmissive[][3] = {
     {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},   {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f}, {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -379,9 +402,11 @@ constexpr double MaskQuadrants[4] = {40.0 / 255.0, 100.0 / 255.0, 170.0 / 255.0,
 // 장면 색 대조 허용 오차(선형 채널 — RGBA16Float와 래스터 보간 여유)다.
 constexpr float ColorTolerance = 0.01f;
 // 엔진 기본 머티리얼(M_DefaultSurface)의 격자다: 칸 parity(floor(x/100)+floor(y/100)+floor(z/100))
-// 짝수 0.2, 홀수 0.5(선형 emissive — Engine/SourceArt/Materials/M_DefaultSurface.rmaterial).
+// 짝수 0.2, 홀수 0.5의 diffuse albedo다(DefaultLit — Engine/SourceArt/Materials/
+// M_DefaultSurface.rmaterial). 장면 D에는 광원·sky light가 없어 두 칸 모두 검정이다(emissive
+// 없음 — 격자 parity는 경계 판정의 id로만 쓴다).
 constexpr double DefaultGridCell = 100.0;
-constexpr float DefaultGridColors[2] = {0.2f, 0.5f};
+constexpr float DefaultGridColors[2] = {0.0f, 0.0f};
 // 격자선에서 이 거리(cm — 300~550 cm 앞에서 한두 픽셀) 안은 경계로 본다.
 constexpr double DefaultGridMargin = 4.0;
 // 장면 크기(정사각 — 원근 90°)다.
@@ -412,6 +437,8 @@ struct SceneInstance {
     // 그림자 맵에 그리지 않는가(RenderInstanceCastShadow 끔 — 34.2절 RS10e2 장면 T, contact shadow
     // 시전 비트도 0이다, 장면 G류 실행만 읽는다)다.
     bool noCastShadow = false;
+    // holdout인가(46.5절 HO2 — RenderInstanceAlphaHoldout, 장면 G류 실행만 읽는다)다.
+    bool holdout = false;
 };
 
 Mat4d Place(const Vec3d& scale, const Rotator<double>& rotation, const Vec3d& offset) noexcept {
@@ -1422,9 +1449,14 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 72, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 77, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -2456,6 +2488,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         updated.parameters.View(),
         Span<const render::RenderTextureRef>(&content.swapTexture, 1),
         {},
+        {},
         {}};
     render::RenderHandle exportedDepth;
     render::RenderHandle exportedColor;
@@ -2617,6 +2650,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         readdsSkyLight[index].id =
             render::RenderInstanceId{SlotHandle{SceneECount + index, SceneERemovedGeneration + 2}};
     }
+
     const render::RenderSkyLightDesc sceneESkyLight = SceneESkyLight();
     const render::RenderReflectionCaptureAdd sceneECaptureAdds[] = {
         {render::RenderReflectionCaptureId{SlotHandle{0, 1}}, SceneESphereCapture()},
@@ -2893,6 +2927,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     outputs.IsEmpty() || outputs[0].sceneColor.IsNull() ? "null" : "set",
                     static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
             }
+
             Check(ok, "scene D applies, uploads and adds the scene passes with a scene color");
             if (ok) {
                 out.view = renderer.Views()[0].view;
@@ -2964,6 +2999,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 exportedGBufferA = gbufferA ? gbufferA.Value() : render::RenderHandle{};
                 exportedDeferred = deferredD ? deferredD.Value() : render::RenderHandle{};
             }
+
             if (ok && frame == fogFrame) {
                 // 안개 프레임(28.2절): 같은 카메라·장면이라 둘째 프레임 색이 안개 전 색이다.
                 out.fogViews = PacketViewCount(renderer) == 2 && renderer.Views()[0].fog &&
@@ -3097,6 +3133,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     out.sceneECaptures[index] = captures.shadingDescs[index];
                     out.sceneECaptureSlots[index] = captures.shadingSlots[index];
                 }
+
                 // sky light 프레임(30.2절 RS7a2): 둘째 프레임 색이 sky 전 색이다.
                 out.skyLightViews = PacketViewCount(renderer) == 2 && renderer.SkyLight().present;
                 for (uint32 path = 0; path < 2 && out.skyLightViews; ++path) {
@@ -4924,6 +4961,36 @@ void ReferenceNoiseUv(const render::RenderView& view, Array<double>& out) noexce
 bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
                   render::RenderHandle handle, usize bytes, Array<uint8>& out) noexcept;
 
+// 볼륨 구름 깊이 넷(RGBA16Float — min/max 갈래, 44.5g절 VC8c)의 (x, y)만 RG16Float로 제자리에서
+// 다시 묶는다. keep이 있으면 묶기 전 값을 거기에 복사한다. 실패: 크기가 texel 8 byte의 배수가
+// 아니거나 복사 자리를 잡지 못함.
+bool RepackCloudDepthMinMax(Array<uint8>& depth, Array<uint8>* keep) noexcept {
+    constexpr usize SourceBytes = 8;
+    constexpr usize TargetBytes = 4;
+    if (depth.Size() % SourceBytes != 0) {
+        return false;
+    }
+
+    if (keep != nullptr) {
+        if (!keep->TryResize(depth.Size())) {
+            return false;
+        }
+
+        for (usize index = 0; index < depth.Size(); ++index) {
+            (*keep)[index] = depth[index];
+        }
+    }
+
+    const usize texels = depth.Size() / SourceBytes;
+    for (usize texel = 0; texel < texels; ++texel) {
+        for (usize byte = 0; byte < TargetBytes; ++byte) {
+            depth[texel * TargetBytes + byte] = depth[texel * SourceBytes + byte];
+        }
+    }
+
+    return depth.TryResize(texels * TargetBytes).IsOk();
+}
+
 // 세 프레임이다(velocity run의 pose 유지는 가운데 프레임에 결정 pose를 보낸다 — 38.5b절).
 constexpr uint64 SkinnedSceneExportFrame = FirstFrame + 2;
 constexpr render::RenderSceneId SkinnedSceneId{12, 1, 0};
@@ -6163,6 +6230,335 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 EH(환경 holdout — 46.6절 HO3)다: Unlit 상수 큐브 하나와 판마다 장면 E 안개·대기를 Forward+·
+// Deferred view로 그리고 두 장면 색을 읽는다(MaterialSceneEnvironmentHoldout.h).
+constexpr render::RenderSceneId EnvironmentHoldoutSceneId{28, 1, 0};
+constexpr double EnvironmentHoldoutSceneBoxHalf = 60.0;
+const Vec3d EnvironmentHoldoutSceneBoxCenter(500.0, 0.0, 0.0);
+
+void RunEnvironmentHoldoutScene(graphics::Device& device, Allocator& allocator,
+                                render::RenderHandleTable& handles,
+                                render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                                const render::SharedConstantSlotTable& slots,
+                                LoadedContent& content, const MaterialMesh& cube,
+                                EnvironmentHoldoutSceneMode mode,
+                                Array<render::RenderHandle>& removals,
+                                EnvironmentHoldoutSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.mode = mode;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.supportPrimitiveAlphaHoldout = EnvironmentHoldoutSceneSupport(mode);
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene EH renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId boxMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
+    const double boxScale = EnvironmentHoldoutSceneBoxHalf / SimpleSceneCubeHalf;
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Scale(Vec3d(boxScale, boxScale, boxScale)) *
+                                 Mat4d::Translation(EnvironmentHoldoutSceneBoxCenter);
+    instance.desc.actorWorldPosition = EnvironmentHoldoutSceneBoxCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
+    const render::RenderLightAdd lights[render::RenderAtmosphereLightCount] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, SceneEAtmosphereLight()},
+        {render::RenderLightId{SlotHandle{1, 1}}, SceneESecondAtmosphereLight()}};
+    render::ViewDesc views[EnvironmentHoldoutSceneViewCount];
+    views[0].id = render::ViewId{SlotHandle{0, 1}};
+    views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[0].renderSize = out.size;
+    views[0].bufferSize = out.size;
+    views[0].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[0].post.ambientOcclusionIntensity = 0.0f;
+    views[0].post.screenSpaceReflectionIntensity = 0.0f;
+    views[0].post.propagateAlpha = EnvironmentHoldoutScenePropagate(mode);
+    views[1] = views[0];
+    views[1].id = render::ViewId{SlotHandle{1, 1}};
+    views[1].renderPath = render::RenderPath::Deferred;
+    render::RendererFramePacket packet;
+    packet.scene = EnvironmentHoldoutSceneId;
+    packet.views = Span<const render::ViewDesc>(views, EnvironmentHoldoutSceneViewCount);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+    if (EnvironmentHoldoutSceneFog(mode)) {
+        packet.changes.fogChanged = true;
+        packet.changes.fog = SceneEFog();
+        packet.changes.fog.holdout = EnvironmentHoldoutSceneHoldout(mode);
+    }
+
+    if (EnvironmentHoldoutSceneAtmosphere(mode)) {
+        packet.changes.lightAdds =
+            Span<const render::RenderLightAdd>(lights, render::RenderAtmosphereLightCount);
+        packet.changes.skyAtmosphereChanged = true;
+        packet.changes.skyAtmosphere = SceneEAtmosphere();
+        packet.changes.skyAtmosphere.holdout = EnvironmentHoldoutSceneHoldout(mode);
+    }
+
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = FirstFrame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle exported[EnvironmentHoldoutSceneViewCount] = {};
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
+             gpu.UploadScene(device, handles, EnvironmentHoldoutSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, EnvironmentHoldoutSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == EnvironmentHoldoutSceneViewCount;
+        Check(ok, "scene EH applies, uploads and adds the scene passes of two views");
+        for (uint32 index = 0; ok && index < EnvironmentHoldoutSceneViewCount; ++index) {
+            const render::GraphTexture texture = outputs[index].sceneColor;
+            auto handle = texture.IsNull()
+                              ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                              : graph.ExportTexture(texture);
+            ok = handle.IsOk();
+            exported[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        Check(ok, "scene EH outputs export");
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene EH graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene EH frame");
+    if (ok) {
+        const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+        out.present = ReadExported(device, handles, exported[0], bytes, out.colors[0]) &&
+                      ReadExported(device, handles, exported[1], bytes, out.colors[1]);
+        Check(out.present, "scene EH outputs read back");
+    }
+
+    for (const render::RenderHandle handle : exported) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// 장면 TH(반투명 holdout — 46.7절 HO4, 소비자 판 46.8절 HO5)다: Unlit 상수 큐브(물 판은 M_Water)와
+// 그 앞 반투명 큐브(판마다 머티리얼·holdout 플래그·렌더러 지원·분리가 다르다)를 전파 켠
+// Forward+·Deferred view로 그리고 두 장면 색을 읽는다(MaterialSceneTranslucentHoldout.h).
+constexpr render::RenderSceneId TranslucentHoldoutSceneId{29, 1, 0};
+constexpr double TranslucentHoldoutSceneBoxHalf = 60.0;
+const Vec3d TranslucentHoldoutSceneBoxCenter(600.0, 0.0, 0.0);
+constexpr double TranslucentHoldoutScenePlateHalf = 40.0;
+const Vec3d TranslucentHoldoutScenePlateCenter(400.0, 0.0, 40.0);
+
+void RunTranslucentHoldoutScene(graphics::Device& device, Allocator& allocator,
+                                render::RenderHandleTable& handles,
+                                render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                                const render::SharedConstantSlotTable& slots,
+                                LoadedContent& content, const MaterialMesh& cube,
+                                TranslucentHoldoutSceneMode mode,
+                                Array<render::RenderHandle>& removals,
+                                TranslucentHoldoutSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.mode = mode;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.supportPrimitiveAlphaHoldout = TranslucentHoldoutSceneSupport(mode);
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TH renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const bool water = TranslucentHoldoutSceneWater(mode);
+    const render::RenderMaterialId boxMaterial =
+        MaterialIdOf(water ? TestMaterial::Water : TestMaterial::UnlitConstant);
+    TestMaterial plateTestMaterial = TestMaterial::Translucent;
+    if (TranslucentHoldoutSceneAlphaHoldoutBlend(mode)) {
+        plateTestMaterial = TestMaterial::AlphaHoldout;
+    } else if (mode == TranslucentHoldoutSceneMode::RefractionHoldout) {
+        plateTestMaterial = TestMaterial::RefractionIor;
+    } else if (mode == TranslucentHoldoutSceneMode::AfterDofHoldout) {
+        plateTestMaterial = TestMaterial::TranslucentAfterDof;
+    }
+
+    const render::RenderMaterialId plateMaterial = MaterialIdOf(plateTestMaterial);
+    const double boxScale = TranslucentHoldoutSceneBoxHalf / SimpleSceneCubeHalf;
+    const double plateScale = TranslucentHoldoutScenePlateHalf / SimpleSceneCubeHalf;
+    render::RenderInstanceAdd instances[2];
+    instances[0].id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instances[0].desc.mesh = meshAdds[0].id;
+    instances[0].desc.localToWorld = Mat4d::Scale(Vec3d(boxScale, boxScale, boxScale)) *
+                                     Mat4d::Translation(TranslucentHoldoutSceneBoxCenter);
+    instances[0].desc.actorWorldPosition = TranslucentHoldoutSceneBoxCenter;
+    instances[0].desc.flags =
+        render::RenderInstanceVisible | (water ? render::RenderInstanceAlphaHoldout : 0u);
+    instances[0].desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
+    instances[1].id = render::RenderInstanceId{SlotHandle{1, 1}};
+    instances[1].desc.mesh = meshAdds[0].id;
+    instances[1].desc.localToWorld = Mat4d::Scale(Vec3d(plateScale, plateScale, plateScale)) *
+                                     Mat4d::Translation(TranslucentHoldoutScenePlateCenter);
+    instances[1].desc.actorWorldPosition = TranslucentHoldoutScenePlateCenter;
+    instances[1].desc.flags =
+        render::RenderInstanceVisible |
+        (TranslucentHoldoutSceneInstanceHoldout(mode) ? render::RenderInstanceAlphaHoldout : 0u);
+    instances[1].desc.sectionMaterials = Span<const render::RenderMaterialId>(&plateMaterial, 1);
+    const uint32 instanceCount = TranslucentHoldoutSceneHasTranslucent(mode) ? 2u : 1u;
+    render::ViewDesc views[TranslucentHoldoutSceneViewCount];
+    views[0].id = render::ViewId{SlotHandle{0, 1}};
+    views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[0].renderSize = out.size;
+    views[0].bufferSize = out.size;
+    views[0].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[0].post.ambientOcclusionIntensity = 0.0f;
+    views[0].post.screenSpaceReflectionIntensity = 0.0f;
+    views[0].post.propagateAlpha = true;
+    views[0].translucencyStandardSeparated = TranslucentHoldoutSceneSeparated(mode);
+    views[1] = views[0];
+    views[1].id = render::ViewId{SlotHandle{1, 1}};
+    views[1].renderPath = render::RenderPath::Deferred;
+    render::RendererFramePacket packet;
+    packet.scene = TranslucentHoldoutSceneId;
+    packet.views = Span<const render::ViewDesc>(views, TranslucentHoldoutSceneViewCount);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = FirstFrame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle exported[TranslucentHoldoutSceneViewCount] = {};
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
+             gpu.UploadScene(device, handles, TranslucentHoldoutSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, TranslucentHoldoutSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == TranslucentHoldoutSceneViewCount;
+        Check(ok, "scene TH applies, uploads and adds the scene passes of two views");
+        for (uint32 index = 0; ok && index < TranslucentHoldoutSceneViewCount; ++index) {
+            const render::GraphTexture texture = outputs[index].sceneColor;
+            auto handle = texture.IsNull()
+                              ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                              : graph.ExportTexture(texture);
+            ok = handle.IsOk();
+            exported[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        Check(ok, "scene TH outputs export");
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene TH graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene TH frame");
+    if (ok) {
+        const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+        out.present = ReadExported(device, handles, exported[0], bytes, out.colors[0]) &&
+                      ReadExported(device, handles, exported[1], bytes, out.colors[1]);
+        Check(out.present, "scene TH outputs read back");
+    }
+
+    for (const render::RenderHandle handle : exported) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
 // 장면 LS(광선 축 — 40.5g절 LS1b)다: 해를 가리는 상자 하나와 균일 안개를 Forward+ view 하나로
 // 그리고 장면 색과 렌더러의 광선 축 값을 읽는다. mode가 가림·bloom·덮어쓰기·설정·보기 모드를
 // 정한다.
@@ -6476,6 +6872,276 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 HV(이종 볼륨 — 47.5b절 HV2)다: Volume 상수 머티리얼 이종 볼륨 하나를 view 하나로 그리고 장면
+// 색을 읽는다. mode가 볼륨 유무·show flag·경로·숨김을 정한다.
+constexpr render::RenderSceneId HeterogeneousVolumeSceneId{30, 1, 0};
+
+void RunHeterogeneousVolumeScene(
+    graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+    const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& cube,
+    HeterogeneousVolumeSceneMode mode, Array<render::RenderHandle>& removals,
+    HeterogeneousVolumeSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.mode = mode;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    // AVSM·카메라 맵 버퍼 상한은 장치 typed buffer다(Renderer 47.5e절 HV6b — 장면 lane과 같다).
+    desc.maxLightGridEntries = device.Caps().limits.texelBufferElements;
+    // 조명 캐시 방식(47.5c절 HV3 — Cinematic에서 run마다)이다. jitter·CLOD는 끈다(47.5d절 HV5 —
+    // CPU 참조와 같은 step), 축소 run은 배율 2(업샘플 bilinear·필터 Gaussian 3×3 — 기본값)다.
+    desc.heterogeneousVolume.lightingCacheMode = HeterogeneousVolumeSceneCacheMode(mode);
+    desc.heterogeneousVolume.jitter = false;
+    desc.heterogeneousVolume.continuousLod = false;
+    if (mode == HeterogeneousVolumeSceneMode::Downsampled) {
+        desc.heterogeneousVolume.downsampleFactor = 2.0f;
+        desc.heterogeneousVolume.upsampleMode = 2;
+        desc.heterogeneousVolume.filterMode = 2;
+    }
+
+    // 그림자 run(47.5e절 HV6a)은 Beer 그림자 맵을 켠다(끔 run은 같은 장면의 기준). AVSM run
+    // 둘(47.5e절 HV6b)은 방식 0이고, 자기 그림자 run은 조명 캐시가 AVSM 맵을 표본한다.
+    desc.heterogeneousVolume.shadows = mode == HeterogeneousVolumeSceneMode::Shadow ||
+                                       mode == HeterogeneousVolumeSceneMode::ShadowAvsm ||
+                                       mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm ||
+                                       mode == HeterogeneousVolumeSceneMode::VoxelGridShadow;
+    if (mode == HeterogeneousVolumeSceneMode::ShadowAvsm ||
+        mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm) {
+        desc.heterogeneousVolume.shadowType = 0;
+    }
+
+    desc.heterogeneousVolume.lightingCacheUseAvsm =
+        mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm;
+    // 반투명 합성(47.5e절 HV6c1 — Beer 카메라 맵, composition 0이라 반투명 앞 합성)과 AVSM 카메라
+    // 맵·겹친 볼륨(HV6c2 — 종류 0)이다.
+    const bool avsmCamera = mode == HeterogeneousVolumeSceneMode::TranslucentFrontAvsm ||
+                            mode == HeterogeneousVolumeSceneMode::OverlappingVolumes ||
+                            mode == HeterogeneousVolumeSceneMode::VoxelGridCameraMap;
+    desc.heterogeneousVolume.translucencyComposite =
+        mode == HeterogeneousVolumeSceneMode::TranslucentFrontComposite || avsmCamera;
+    desc.heterogeneousVolume.translucencyType = avsmCamera ? 0 : 1;
+    desc.heterogeneousVolume.supportOverlappingVolumes =
+        mode == HeterogeneousVolumeSceneMode::OverlappingVolumes;
+    // preshading run(47.5f절 HV7a — 기본 형식과 R16Float)이다. CLOD를 껐으니 굽기 해상도는 볼륨
+    // 해상도다.
+    desc.heterogeneousVolume.preshading = mode == HeterogeneousVolumeSceneMode::Preshading ||
+                                          mode == HeterogeneousVolumeSceneMode::PreshadingR16;
+    if (mode == HeterogeneousVolumeSceneMode::PreshadingR16) {
+        desc.heterogeneousVolume.preshadingPixelFormat = 0;
+    }
+
+    // voxel 격자 run(47.5f절 HV7b1)은 격자 pipeline이다(그림자 run은 종류 1 그대로 — 격자 맵은
+    // 늘 AVSM). 격자 디버그 보기 run(HV7b2)은 debug 2(표본 행진)다.
+    if (mode == HeterogeneousVolumeSceneMode::VoxelGridShadow ||
+        mode == HeterogeneousVolumeSceneMode::VoxelGridCameraMap ||
+        mode == HeterogeneousVolumeSceneMode::VoxelGridDebug) {
+        desc.heterogeneousVolume.shadowPipeline = 1;
+    }
+
+    if (mode == HeterogeneousVolumeSceneMode::VoxelGridDebug) {
+        desc.heterogeneousVolume.debug = 2;
+    }
+
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene HV renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderHeterogeneousVolumeAdd volume{
+        render::RenderHeterogeneousVolumeId{SlotHandle{0, 1}},
+        HeterogeneousVolumeSceneVolume(MaterialIdOf(TestMaterial::VolumeConstant),
+                                       mode != HeterogeneousVolumeSceneMode::Hidden, mode)};
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       HeterogeneousVolumeSceneSun(mode)};
+    // 그림자 run의 바닥(DefaultLit 상자 — 그림자를 드리우지 않는다)이다.
+    const render::RenderMeshAdd floorMesh{render::RenderMeshId{SlotHandle{0, 1}},
+                                          MeshDescOf(cube, false)};
+    const render::RenderMaterialId floorMaterial = MaterialIdOf(TestMaterial::LitOccluded);
+    render::RenderInstanceAdd floor;
+    floor.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    floor.desc.mesh = floorMesh.id;
+    floor.desc.localToWorld =
+        Mat4d::Scale(HeterogeneousVolumeSceneFloorHalf * (1.0 / SimpleSceneCubeHalf)) *
+        Mat4d::Translation(HeterogeneousVolumeSceneFloorCenter);
+    floor.desc.actorWorldPosition = HeterogeneousVolumeSceneFloorCenter;
+    floor.desc.flags = render::RenderInstanceVisible;
+    floor.desc.sectionMaterials = Span<const render::RenderMaterialId>(&floorMaterial, 1);
+    // 반투명 run의 볼륨 앞 판(Unlit 반투명 상자)이다.
+    const render::RenderMaterialId planeMaterial =
+        MaterialIdOf(TestMaterial::TranslucentCloudFogging);
+    render::RenderInstanceAdd plane;
+    plane.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    plane.desc.mesh = floorMesh.id;
+    plane.desc.localToWorld =
+        Mat4d::Scale(HeterogeneousVolumeScenePlaneHalf * (1.0 / SimpleSceneCubeHalf)) *
+        Mat4d::Translation(HeterogeneousVolumeScenePlaneCenter);
+    plane.desc.actorWorldPosition = HeterogeneousVolumeScenePlaneCenter;
+    plane.desc.flags = render::RenderInstanceVisible;
+    plane.desc.sectionMaterials = Span<const render::RenderMaterialId>(&planeMaterial, 1);
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = out.size;
+    view.bufferSize = out.size;
+    view.renderPath = mode == HeterogeneousVolumeSceneMode::ForwardPlus
+                          ? render::RenderPath::ForwardPlus
+                          : render::RenderPath::Deferred;
+    view.heterogeneousVolumes = mode != HeterogeneousVolumeSceneMode::ShowFlagOff;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.screenSpaceReflectionIntensity = 0.0f;
+    render::RendererFramePacket packet;
+    packet.scene = HeterogeneousVolumeSceneId;
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    if (mode != HeterogeneousVolumeSceneMode::NoVolume) {
+        packet.changes.heterogeneousVolumeAdds =
+            Span<const render::RenderHeterogeneousVolumeAdd>(&volume, 1);
+    }
+
+    if (HeterogeneousVolumeSceneShadowRun(mode)) {
+        packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&floorMesh, 1);
+        packet.changes.adds = Span<const render::RenderInstanceAdd>(&floor, 1);
+    } else if (HeterogeneousVolumeSceneTranslucentRun(mode)) {
+        packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&floorMesh, 1);
+        packet.changes.adds = Span<const render::RenderInstanceAdd>(&plane, 1);
+    }
+
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = FirstFrame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle exported;
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
+             gpu.UploadScene(device, handles, HeterogeneousVolumeSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, HeterogeneousVolumeSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
+        Check(ok, "scene HV applies, uploads and adds the scene passes");
+        if (ok) {
+            const render::RenderViewResult& result = renderer.Views()[0];
+            out.view = result.view;
+            out.shadowMaps = static_cast<uint32>(result.heterogeneousVolumeShadows.maps.Size());
+            for (const render::HeterogeneousVolumeShadowMap& map :
+                 result.heterogeneousVolumeShadows.maps) {
+                out.shadowRecorded += map.recorded ? 1u : 0u;
+            }
+
+            out.shadowSetupFailures = result.heterogeneousVolumeShadows.setupFailures;
+            out.shadowAvsmTooLarge = result.heterogeneousVolumeShadows.avsmTooLarge;
+            if (!result.heterogeneousVolumeShadows.maps.IsEmpty()) {
+                const render::HeterogeneousVolumeShadowView& shadows =
+                    result.heterogeneousVolumeShadows;
+                const render::HeterogeneousVolumeShadowMap& map = shadows.maps[0];
+                const Vec3d under(
+                    HeterogeneousVolumeSceneCenter.x, HeterogeneousVolumeSceneCenter.y,
+                    HeterogeneousVolumeSceneFloorCenter.z + HeterogeneousVolumeSceneFloorHalf.z);
+                const Vec3d translated = under - result.view.cameraLocation;
+                const render::HeterogeneousVolumeShadowFaceChoice choice =
+                    render::ChooseHeterogeneousVolumeShadowFaces(map.setup, translated);
+                const render::HeterogeneousVolumeShadowFace& face =
+                    map.setup.faces[choice.faces[0]];
+                const Mat4d& toShadow = face.translatedWorldToShadow;
+                double shadow[4] = {};
+                for (int column = 0; column < 4; ++column) {
+                    shadow[column] = translated.x * toShadow.At(0, column) +
+                                     translated.y * toShadow.At(1, column) +
+                                     translated.z * toShadow.At(2, column) + toShadow.At(3, column);
+                }
+
+                const double w = shadow[3] != 0.0 ? shadow[3] : 1.0;
+                const double planeDistance = translated.x * face.plane.x +
+                                             translated.y * face.plane.y +
+                                             translated.z * face.plane.z + face.plane.w;
+                const double lod =
+                    map.casterCount > 0 && map.casterOffset < shadows.casters.Size()
+                        ? static_cast<double>(shadows.casters[map.casterOffset].lodFactor)
+                        : -1.0;
+                snprintf(out.shadowDetail, sizeof(out.shadowDetail),
+                         "casters %u faces %u cascaded %d grid %d trace %.0f lod %.3f, under "
+                         "face %u/%u alpha %.2f shadow (%.3f, %.3f, %.3f) plane %.0f split "
+                         "(%.0f, %.0f)",
+                         map.casterCount, map.setup.faceCount, map.setup.cascaded ? 1 : 0,
+                         shadows.voxelGrid ? 1 : 0, map.setup.maxTraceDistance, lod,
+                         choice.faces[0], choice.faces[1], choice.alpha, shadow[0] / w,
+                         shadow[1] / w, shadow[2] / w, planeDistance, face.splitDepths.x,
+                         face.splitDepths.y);
+            }
+
+            constexpr usize ShadowSlot = 6;
+            out.lightShadowViews = result.lightGrid.forwardLightData.Size() > ShadowSlot
+                                       ? result.lightGrid.forwardLightData[ShadowSlot].y
+                                       : -1.0f;
+            auto handle = graph.ExportTexture(outputs[0].sceneColor);
+            ok = handle.IsOk();
+            exported = handle ? handle.Value() : render::RenderHandle{};
+            Check(ok, "scene HV output exports");
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene HV graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene HV frame");
+    if (ok) {
+        const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+        out.present = ReadExported(device, handles, exported, bytes, out.color);
+        Check(out.present, "scene HV output reads back");
+    }
+
+    RetireHandle(device, handles, exported, removals);
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
 // 장면 CL(볼륨 구름 — 44.5b절 VC2)이다: 위를 보는 카메라로 구름 층과 가림 상자를 Forward+ view
 // 하나로 그리고 장면 색과 추적 결과 둘을 읽는다. mode가 구름 유무를 정한다.
 constexpr render::RenderSceneId VolumetricCloudSceneId{27, 1, 0};
@@ -6489,7 +7155,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                              VolumetricCloudSceneReadback& out) noexcept {
     out.size = IntVec2(SceneSize, SceneSize);
     const render::VolumetricCloudRenderTarget target = render::VolumetricCloudRenderTargetOf(
-        out.size, VolumetricCloudSceneRenderTargetMode(mode), 0u);
+        IntVec2(), out.size, VolumetricCloudSceneRenderTargetMode(mode), 0u,
+        render::VolumetricRenderTargetDefaultScale);
     out.traceSize = target.traceSize;
     out.reconstructSize = target.reconstructSize;
     out.firstFrame = FirstFrame;
@@ -6508,10 +7175,44 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // 공중 원근 끔 run은 CVar render.volumetric_cloud.enable_aerial_perspective_sampling을
     // 끈다(44.5f절 VC6a).
     desc.volumetricCloud.aerialPerspectiveSampling = !VolumetricCloudSceneAerialDisabled(mode);
+    // 고품질 공중 원근 run(44.5f절 VC6h1)은 CVar
+    // render.volumetric_cloud.high_quality_aerial_perspective를 켠다.
+    desc.volumetricCloud.highQualityAerialPerspective = VolumetricCloudSceneHighQuality(mode);
+    // 빈 공간 run(44.5h절 VC7a)은 CVar render.volumetric_cloud.empty_space_skipping을 켠다.
+    desc.volumetricCloud.emptySpaceSkipping = VolumetricCloudSceneEmptySpace(mode);
+    // local 광원 켬 run(44.5h절 VC7b)은 CVar render.volumetric_cloud.enable_local_lights_sampling을
+    // 켠다.
+    desc.volumetricCloud.localLightsSampling = mode == VolumetricCloudSceneMode::CloudLocalLight;
+    // PS 강제 run(44.5g절 VC8a)은 CVar render.volumetric_cloud.disable_compute를 켠다.
+    desc.volumetricCloud.disableCompute = mode == VolumetricCloudSceneMode::CloudPixelShader ||
+                                          mode == VolumetricCloudSceneMode::CloudOrthoPixelShader;
+    // 반투명 위 구름 soft run(44.5f절 VC6h2)은 CVar
+    // render.volumetric_cloud.soft_blending_distance_on_translucent를 1e5 km로 둔다.
+    if (mode == VolumetricCloudSceneMode::CloudOnTranslucentSoft) {
+        desc.volumetricCloud.softBlendingDistanceOnTranslucentKm =
+            VolumetricCloudOnTranslucentSoftKm;
+    }
+
+    // 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3)은 CVar
+    // render.volumetric_cloud.apply_fog_late.cloud_on_translucent를 켠다.
+    const bool cloudOnTranslucentFog = mode == VolumetricCloudSceneMode::CloudOnTranslucentFogLate;
+    desc.volumetricCloud.applyFogLateCloudOnTranslucent = cloudOnTranslucentFog;
+    // 구름 holdout run(44.5f절 VC6i)은 holdout run만 렌더러 primitive alpha holdout 지원을 켠다.
+    desc.supportPrimitiveAlphaHoldout = VolumetricCloudSceneHoldout(mode);
     // 안개 run(44.5f절 VC6b)은 CVar render.volumetric_cloud.apply_fog_late·apply_fog_on_all_pixel을
     // run마다 고른다.
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
     desc.volumetricCloud.applyFogOnAllPixel = mode == VolumetricCloudSceneMode::CloudFogAllPixel;
+    // 실시간 capture run(44.5f절 VC6d1)은 먼 sky light 표본을 끈다(구름이 직전 capture SH를 읽지
+    // 않아 CPU 층 참조·프레임 사이 대조가 그대로 맞는다).
+    const bool realTimeCapture = VolumetricCloudSceneRealTimeCapture(mode);
+    // 표본마다 대기 투과율 run(44.5f절 VC6f)도 끈다(대기 하늘빛을 빼 CPU 참조가 해 몫만 본다).
+    desc.volumetricCloud.distantSkyLightSampling =
+        !realTimeCapture && mode != VolumetricCloudSceneMode::CloudPerSample;
+    // 실시간 capture 불투명 그림자 run(44.5f절 VC6d3)은 CVar
+    // render.sky_light.real_time_capture.shadow_from_opaque를 켠다.
+    desc.volumetricCloud.skyCaptureShadowFromOpaque =
+        mode == VolumetricCloudSceneMode::CloudOpaqueShadowRealTime;
     // 볼륨 안개는 CPU 열 참조가 그대로 맞게 jitter·history·장면 깊이 컬링 없이 그린다.
     desc.volumetricFog.temporalReprojection = false;
     desc.volumetricFog.conservativeDepth = false;
@@ -6539,6 +7240,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    // MSAA run(44.5f절 VC6g)은 MSAA 4×다(Forward+ — 장면 CL은 Deferred가 아니다).
+    gpuDesc.msaaSampleCount = VolumetricCloudSceneSampleCount(mode);
     // capture run(44.5f절 VC6c2)은 필터 전 face 장면 색 cube를 시험 readback으로 받는다(개정 453
     // — 시험 호스트만 켠다).
     gpuDesc.exportCaptureFaces = true;
@@ -6546,6 +7249,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     const bool skyCapture = VolumetricCloudSceneSkyCapture(mode);
     if (skyCapture) {
         gpuDesc.skyLightTimeSlice.enabled = false;
+    }
+
+    // 실시간 capture run(44.5f절 VC6d1)은 시간 분할 run만 시간 분할한다.
+    if (realTimeCapture) {
+        gpuDesc.skyLightTimeSlice.enabled =
+            mode == VolumetricCloudSceneMode::CloudSkyRealTimeSliced;
     }
 
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -6574,14 +7283,27 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     const bool vertex = VolumetricCloudSceneVertex(mode);
     // 대기 run(44.5d절 VC4b5)은 물체 없이 장면 E 대기만 그린다(모든 픽셀이 하늘).
     const bool sky = VolumetricCloudSceneSky(mode);
-    // 대기를 두는 run이다: 대기 run과 공중 원근 run(44.5f절 VC6a — 구름은 주 pass에 그린다).
-    const bool atmosphere = sky || VolumetricCloudSceneAerial(mode);
+    // 대기를 두는 run이다: 대기 run과 공중 원근 run(44.5f절 VC6a — 구름은 주 pass에 그린다), 실시간
+    // capture 대기 run(44.5f절 VC6d2)이다.
+    const bool atmosphere =
+        sky || VolumetricCloudSceneAerial(mode) || VolumetricCloudSceneRealTimeAtmosphere(mode);
     TestMaterial boxTestMaterial =
         surface ? TestMaterial::LitOccluded : TestMaterial::UnlitConstant;
     if (vertex) {
         boxTestMaterial = VolumetricCloudSceneVertexWater(mode)
                               ? TestMaterial::Water
                               : TestMaterial::TranslucentContactOff;
+    }
+
+    // 물 위 구름 run(44.5f절 VC6j)은 가림 상자가 물 상자다.
+    if (VolumetricCloudSceneWater(mode)) {
+        boxTestMaterial = TestMaterial::Water;
+    }
+
+    // 반투명 위 구름 run(44.5f절 VC6h2)은 가림 상자 대신 구름 층 위 반투명 판이다.
+    const bool cloudOnTranslucent = VolumetricCloudSceneOnTranslucent(mode);
+    if (cloudOnTranslucent) {
+        boxTestMaterial = TestMaterial::TranslucentCloudFogging;
     }
 
     const render::RenderMaterialId boxMaterial = MaterialIdOf(boxTestMaterial);
@@ -6599,6 +7321,13 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         instance.desc.actorWorldPosition = VolumetricCloudSceneFloorCenter;
     }
 
+    if (cloudOnTranslucent) {
+        instance.desc.localToWorld =
+            Mat4d::Scale(VolumetricCloudSceneCloudPlateHalf * (1.0 / SimpleSceneCubeHalf)) *
+            Mat4d::Translation(VolumetricCloudSceneCloudPlateCenter);
+        instance.desc.actorWorldPosition = VolumetricCloudSceneCloudPlateCenter;
+    }
+
     instance.desc.flags = render::RenderInstanceVisible;
     instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
     // 불투명 그림자 run(44.5d절 VC4b2)은 층 위에 그림자를 드리우는 상자를 더 둔다.
@@ -6611,8 +7340,20 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     instances[1].desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
     usize instanceCount = VolumetricCloudSceneOpaqueCaster(mode) ? 2 : 1;
     instanceCount = atmosphere ? 0 : instanceCount;
-    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
-                                       VolumetricCloudSceneSun(mode)};
+    // local 광원 run(44.5h절 VC7b)은 층 아래 point light를 더한다.
+    render::RenderLightDesc localLight;
+    localLight.kind = render::RenderLightKind::Point;
+    localLight.position = VolumetricCloudLocalLightPosition;
+    localLight.color = Vec3d(VolumetricCloudLocalLightLevel, VolumetricCloudLocalLightLevel,
+                             VolumetricCloudLocalLightLevel);
+    localLight.attenuationRadius = VolumetricCloudLocalLightRadius;
+    localLight.cosOuterCone = render::RenderPointLightCosOuterCone;
+    localLight.invCosConeDifference = render::RenderPointLightInvCosConeDifference;
+    localLight.volumetricScatteringIntensity = 1.0f;
+    const render::RenderLightAdd lights[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, VolumetricCloudSceneSun(mode)},
+        {render::RenderLightId{SlotHandle{1, 1}}, localLight}};
+    const usize lightCount = VolumetricCloudSceneLocalLight(mode) ? 2 : 1;
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.cameraLocation = VolumetricCloudSceneCamera(mode);
@@ -6624,6 +7365,15 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     view.post.antiAliasing = render::AntiAliasingMethod::None;
     view.post.ambientOcclusionIntensity = 0.0f;
     view.post.screenSpaceReflectionIntensity = 0.0f;
+    // 구름 holdout run(44.5f절 VC6i)은 출력 알파 전파를 run마다 고른다.
+    view.post.propagateAlpha = VolumetricCloudScenePropagate(mode);
+    // 직교 run(44.5f절 VC6e — MSAA 판 VC6g 포함)이다.
+    const bool orthographic = VolumetricCloudSceneOrtho(mode);
+    if (orthographic) {
+        view.projection = render::ViewProjection::Orthographic;
+        view.orthoWidth = VolumetricCloudOrthoWidth;
+    }
+
     render::RendererFramePacket packet;
     packet.scene = VolumetricCloudSceneId;
     packet.views = Span<const render::ViewDesc>(&view, 1);
@@ -6633,7 +7383,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
     packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
     packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
-    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, lightCount);
     const bool withCloud = !VolumetricCloudSceneWithoutCloud(mode);
     // 안개 run(44.5f절 VC6b)이다.
     if (VolumetricCloudSceneFog(mode)) {
@@ -6653,12 +7403,17 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     render::RenderReflectionCaptureAdd captureAdd;
     captureAdd.id = render::RenderReflectionCaptureId{SlotHandle{0, 1}};
     captureAdd.desc.influenceRadius = VolumetricCloudCaptureInfluenceRadius;
+    // capture 표면 run(44.5f절 VC6d1)은 표면 카메라 위치에서 바닥을 찍는다.
+    if (VolumetricCloudSceneSurface(mode)) {
+        captureAdd.desc.position = VolumetricCloudSceneSurfaceCamera;
+    }
+
     if (VolumetricCloudSceneCapture(mode)) {
         packet.changes.reflectionCaptureAdds =
             Span<const render::RenderReflectionCaptureAdd>(&captureAdd, 1);
     }
 
-    if (VolumetricCloudSceneCapturedSky(mode)) {
+    if (VolumetricCloudSceneCapturedSky(mode) || realTimeCapture) {
         packet.changes.skyLightChanged = true;
         packet.changes.skyLight = VolumetricCloudSceneSkyLight(mode);
     }
@@ -6670,20 +7425,39 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (mode == VolumetricCloudSceneMode::CloudAerialSeparated) {
             ApplyVolumetricCloudAerialSeparated(packet.changes.volumetricCloud);
         }
+
         // 장면 CL·맵 없는 CS run은 ray march 머티리얼, 맵을 만들거나 읽는 CS run은 노드 없는
         // 머티리얼(경계 run은 반공간)이다(44.5d절 VC4b).
         TestMaterial cloudMaterial = TestMaterial::VolumeConstant;
-        if (VolumetricCloudSceneRayMarchShadow(mode)) {
+        if (mode == VolumetricCloudSceneMode::CloudEmptySpaceFull) {
+            // 빈 공간 run(44.5h절 VC7a)은 출력 노드 머티리얼이다(매질은 ray march 머티리얼과 같다).
+            cloudMaterial = TestMaterial::VolumeEmptySpaceFull;
+        } else if (mode == VolumetricCloudSceneMode::CloudEmptySpaceNone) {
+            cloudMaterial = TestMaterial::VolumeEmptySpaceNone;
+        } else if (mode == VolumetricCloudSceneMode::CloudGround) {
+            // 지면 run(44.5f절 VC6f)은 지면 기여 머티리얼이다.
+            cloudMaterial = TestMaterial::VolumeGroundContribution;
+        } else if (VolumetricCloudSceneRayMarchShadow(mode)) {
             cloudMaterial = TestMaterial::VolumeConstantRayMarch;
         } else if (mode == VolumetricCloudSceneMode::CloudShadowBoundary || surface || sky) {
             cloudMaterial = TestMaterial::VolumeHalfSpace;
         }
 
         packet.changes.volumetricCloud.material = MaterialIdOf(cloudMaterial);
+        // 실시간 capture 표시 끔 run(44.5f절 VC6d1)이다. 장면 CS 대기 run(44.5d절 VC4c·VC5)은
+        // capture의 대기가 구름 그림자·sky AO로 어두워지는 것만 CPU 대기 참조와 견주므로 구름
+        // 자체를 capture에 그리지 않는다(개정 515 — VC6d1 뒤 capture가 구름을 합성한다).
+        packet.changes.volumetricCloud.visibleInRealTimeSkyCaptures =
+            mode != VolumetricCloudSceneMode::CloudSkyRealTimeHidden && !sky;
         // 대기 run은 구름을 그리지 않고 맵만 만든다(Renderer.cpp volumetricCloudShadowWanted는 주
         // pass 그리기와 따로 본다).
         packet.changes.volumetricCloud.renderInMainPass =
             !sky && mode != VolumetricCloudSceneMode::CloudCaptureHidden;
+        // 표본마다 대기 투과율 run(44.5f절 VC6f)이다.
+        packet.changes.volumetricCloud.usePerSampleAtmosphericLightTransmittance =
+            mode == VolumetricCloudSceneMode::CloudPerSample;
+        // 구름 holdout run(44.5f절 VC6i)이다.
+        packet.changes.volumetricCloud.holdout = VolumetricCloudSceneHoldout(mode);
     }
 
     if (atmosphere) {
@@ -6737,7 +7511,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     const uint32 frames = VolumetricCloudSceneFrames(mode);
     Array<render::RenderHandle> frameRetired(allocator);
     // 장면 색, 구름 추적 둘, 대기 run의 sky view LUT·AP 볼륨, 분리 run의 분리 AP 볼륨이다.
-    render::RenderHandle exported[6] = {};
+    render::RenderHandle exported[7] = {};
     const bool separatedAerial = mode == VolumetricCloudSceneMode::CloudAerialSeparated;
     bool ok = true;
     bool cloudExported = false;
@@ -6771,16 +7545,19 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (ok) {
             cloudExported = !outputs[0].volumetricCloudColor.IsNull() &&
                             !outputs[0].volumetricCloudDepth.IsNull();
-            Check(cloudExported ==
-                      (withCloud && !sky && mode != VolumetricCloudSceneMode::CloudCaptureHidden),
+            // 직교 view(44.5f절 VC6e)는 직접 배치라 추적 텍스처가 없다.
+            Check(cloudExported == (withCloud && !sky && !orthographic &&
+                                    mode != VolumetricCloudSceneMode::CloudCaptureHidden),
                   "scene CL traces the volumetric cloud exactly when the main pass draws one");
         }
 
         if (ok && last) {
+            out.sampleCount = outputs[0].sampleCount;
             out.view = renderer.Views()[0].view;
             out.skyView = renderer.Views()[0].skyAtmosphereView;
             out.cloudSettings = renderer.Views()[0].volumetricCloudSettings;
             out.volumetricFog = renderer.Views()[0].volumetricFog;
+            out.fogConstants = renderer.Views()[0].fogConstants;
             const render::LocalFogVolumeView& localFogVolumes = renderer.Views()[0].localFogVolumes;
             out.localFogVolumes.globalStartDistance = localFogVolumes.globalStartDistance;
             out.localFogVolumes.intoVolumetricFog = localFogVolumes.intoVolumetricFog;
@@ -6802,6 +7579,18 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 exported[1] = color ? color.Value() : render::RenderHandle{};
                 exported[2] = depth ? depth.Value() : render::RenderHandle{};
                 Check(ok, "scene CL cloud tracing textures export");
+            }
+
+            // 안개 든 재구성 색(44.5f절 VC6h3)은 렌더러가 history로 export한 재구성 결과와 다른
+            // 텍셀이라 따로 export한다(같은 텍스처를 묶었다면 export가 실패한다).
+            if (ok && cloudOnTranslucentFog) {
+                ok = !outputs[0].volumetricCloudOnTranslucentColor.IsNull();
+                auto onTranslucent =
+                    ok ? graph.ExportTexture(outputs[0].volumetricCloudOnTranslucentColor)
+                       : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+                ok = onTranslucent.IsOk();
+                exported[6] = onTranslucent ? onTranslucent.Value() : render::RenderHandle{};
+                Check(ok, "scene CL exports the fogged clouds bound to translucency");
             }
 
             if (ok && atmosphere) {
@@ -6862,24 +7651,55 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
         out.present = ReadExported(device, handles, exported[0], bytes, out.color);
         const usize texels = static_cast<usize>(out.traceSize.x) * out.traceSize.y;
+        // 재구성 run(Mode 0·2 — 44.5g절 VC8e1)은 렌더러 history를 읽고, 그 표지로 min/max
+        // 갈래(44.5g절 VC8c — Mode 0만, 깊이 넷)를 안다.
+        const bool reconstructed =
+            render::VolumetricCloudRenderTargetReconstructs(target.mode) && withCloud && !sky;
+        render::RendererGpu::VolumetricCloudHistoryHandles history;
+        if (reconstructed) {
+            history = gpu.LatestVolumetricCloudHistory(VolumetricCloudSceneId, view.id);
+        }
+
+        out.minMax = history.minMax;
+        // 구름 추적 CS는 typed UAV load 형식(D3D12_SM6)만 쿠킹한다(44.5g절 VC8 3 — D3D11_SM5·
+        // VULKAN_SM5·GLES는 PS 추적이다).
+        const bool computeFormat = device.Info().backend == graphics::Backend::D3D12;
+        out.minMaxExpected = reconstructed && target.mode == 0 && computeFormat;
+        out.traceComputeExpected = computeFormat && !out.cloudSettings.disableCompute;
+        const usize depthBytes = out.minMax ? 8 : 4;
         if (cloudExported) {
-            out.present = out.present &&
-                          ReadExported(device, handles, exported[1], texels * 8, out.cloudColor) &&
-                          ReadExported(device, handles, exported[2], texels * 4, out.cloudDepth);
+            out.present =
+                out.present &&
+                ReadExported(device, handles, exported[1], texels * 8, out.cloudColor) &&
+                ReadExported(device, handles, exported[2], texels * depthBytes, out.cloudDepth) &&
+                (!out.minMax || RepackCloudDepthMinMax(out.cloudDepth, nullptr));
         }
 
         // 시간 run: 렌더러가 history로 export한 마지막 재구성 결과를 읽는다(렌더러 소유 handle).
-        if (target.mode == 0 && withCloud && !sky) {
-            const render::RendererGpu::VolumetricCloudHistoryHandles history =
-                gpu.LatestVolumetricCloudHistory(VolumetricCloudSceneId, view.id);
+        if (reconstructed) {
             const usize halfTexels =
                 static_cast<usize>(out.reconstructSize.x) * out.reconstructSize.y;
             out.reconstructFrameId = history.frameId;
-            out.present =
-                out.present && !history.color.IsNull() && history.size == out.reconstructSize &&
-                ReadExported(device, handles, history.color, halfTexels * 8,
-                             out.reconstructColor) &&
-                ReadExported(device, handles, history.depth, halfTexels * 4, out.reconstructDepth);
+            out.present = out.present && !history.color.IsNull() &&
+                          history.size == out.reconstructSize &&
+                          ReadExported(device, handles, history.color, halfTexels * 8,
+                                       out.reconstructColor) &&
+                          ReadExported(device, handles, history.depth, halfTexels * depthBytes,
+                                       out.reconstructDepth);
+            if (out.minMax) {
+                out.present =
+                    out.present && !history.secondary.IsNull() &&
+                    ReadExported(device, handles, history.secondary, halfTexels * 8,
+                                 out.reconstructSecondary) &&
+                    RepackCloudDepthMinMax(out.reconstructDepth, &out.reconstructDepthMinMax);
+            }
+        }
+
+        if (cloudOnTranslucentFog) {
+            const usize halfTexels =
+                static_cast<usize>(out.reconstructSize.x) * out.reconstructSize.y;
+            out.present = out.present && ReadExported(device, handles, exported[6], halfTexels * 8,
+                                                      out.cloudOnTranslucentColor);
         }
 
         Check(out.present, "scene CL output reads back");
@@ -7005,6 +7825,56 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
 
             Check(faceViews == VolumetricCloudCaptureFaceCount,
                   "scene CL sky light capture run renders the six sky face views");
+        }
+
+        // 실시간 capture run(44.5f절 VC6d1)은 렌더러가 시험 readback으로 export한 필터 전 capture
+        // cube(시간 분할이면 이어 쓰는 cube)와 Renderer의 저해상도 구름 face view·capture 노출을
+        // 읽는다.
+        if (realTimeCapture) {
+            const render::RendererGpu::SkyLightHandles skyHandles =
+                gpu.LatestSkyLight(VolumetricCloudSceneId);
+            auto skyFaces = handles.Texture(skyHandles.captureFaces);
+            const usize bytes = usize{render::CubeFaceCount} * skyHandles.size * skyHandles.size *
+                                4 * sizeof(uint16);
+            const bool read =
+                skyFaces && skyHandles.size == VolumetricCloudCaptureResolution &&
+                out.captureFaces.TryResize(bytes) &&
+                device.ReadTexture(skyFaces.Value(), 0, 0, out.captureFaces.View()).IsOk();
+            Check(read, "scene CL real-time capture run reads back its sky light capture cube");
+            out.captureSize = read ? skyHandles.size : 0u;
+            const render::SkyLightFrame& skyFrame = renderer.SkyLight();
+            out.captureExposure = skyFrame.exposure;
+            const bool viewsMade =
+                out.captureViews.TryResize(VolumetricCloudCaptureFaceCount).IsOk();
+            Check(viewsMade, "scene CL real-time capture run allocates its cloud face views");
+            if (viewsMade && skyFrame.cloud) {
+                for (uint32 face = 0; face < VolumetricCloudCaptureFaceCount; ++face) {
+                    out.captureViews[face] = skyFrame.cloudFaces[face].view;
+                }
+            }
+
+            // 대기 run(44.5f절 VC6d2)은 렌더러가 export한 capture 위치 360 AP 볼륨·export face 구름
+            // 추적 결과와 capture 대기 view 값을 읽는다.
+            if (VolumetricCloudSceneRealTimeAtmosphere(mode)) {
+                out.captureSkyView = skyFrame.atmosphereView;
+                const usize aerialBytes = static_cast<usize>(render::SkyAerialPerspectiveLutSize) *
+                                          render::SkyAerialPerspectiveLutSize *
+                                          render::SkyAerialPerspectiveLutDepth * 8;
+                const render::RenderView& exportView =
+                    skyFrame.cloudFaces[render::SkyCloudCaptureExportFace].view;
+                const usize faceSize =
+                    skyFrame.cloud ? static_cast<usize>(exportView.renderSize.x) : 0u;
+                const bool cloudRead =
+                    skyFrame.cloud && skyFrame.atmosphere &&
+                    ReadExported(device, handles, skyHandles.cloudAerialPerspective, aerialBytes,
+                                 out.captureAerialPerspective) &&
+                    ReadExported(device, handles, skyHandles.cloudTraceColor,
+                                 faceSize * faceSize * 8, out.captureCloudColor) &&
+                    ReadExported(device, handles, skyHandles.cloudTraceDepth,
+                                 faceSize * faceSize * 4, out.captureCloudDepth);
+                Check(cloudRead, "scene CL real-time capture atmosphere run reads back its 360 "
+                                 "aerial perspective volume and cloud face trace");
+            }
         }
     }
 
@@ -9022,6 +9892,7 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
                     update.brick >= render::VoxelDynamicFirstBrick(settings) ? 1u : 0u;
             }
         }
+
         const bool drained = ok && step > VoxelRelightSceneMoveFrame && info.relightPending == 0;
         if (drained) {
             // 대기가 비었다: 이 프레임의 voxel 자원을 읽는다(장면 V와 같은 readback).
@@ -10220,6 +11091,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.atlasMaxSize = TestShadowAtlasSize;
     desc.shadows.csmResolution = TestShadowCsmResolution;
     desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.supportPrimitiveAlphaHoldout = out.alphaHoldoutSupport;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     out.shadowSettings = desc.shadows;
     render::Renderer renderer(allocator, desc);
@@ -10240,6 +11112,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     if (voxelScene) {
         gpuDesc.voxelConeTracing = out.voxelSettings;
     }
+
     if (ssrScene) {
         gpuDesc.screenSpaceReflectionQuality = out.ssrCvarQuality;
     }
@@ -10253,6 +11126,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
         renderer.SetWireframeFill(device.Caps().features.wireframeFill);
     }
+
     // 머티리얼 noise 시스템 텍스처(Renderer 21.13절): 문맥이 팩 텍스처에 이은 handle을 갖고, 팩이
     // 없는 렌더러는 문맥 설치가 실패한다(음성 — 장면 G 실행에서 한 번).
     if (opened) {
@@ -10281,6 +11155,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             RetireHandle(device, handles, handle, removals);
         }
     }
+
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -10310,7 +11185,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         instanceDesc.flags =
             render::RenderInstanceVisible |
             (instance.noCastShadow ? 0u : render::RenderInstanceCastShadow) |
-            (instance.noContactShadow ? render::RenderInstanceNoContactShadow : 0u);
+            (instance.noContactShadow ? render::RenderInstanceNoContactShadow : 0u) |
+            (instance.holdout ? render::RenderInstanceAlphaHoldout : 0u);
         instanceDesc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
     }
 
@@ -10354,6 +11230,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                                   transmission.plate.GetTranslation().x - CameraX,
                                                   render::ViewDesc{}.nearPlane, desc.shadows);
             }
+
             plateMoves[transmissionCase] = render::RenderInstanceTransform{
                 plateId, transmission.plate, transmission.plate.GetTranslation(), true};
             transmissionLightIds[transmissionCase] =
@@ -10398,6 +11275,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     forward.bufferSize = out.size;
     forward.post.antiAliasing = render::AntiAliasingMethod::None;
     forward.post.ambientOcclusionIntensity = 0.0f;
+    // 장면 G holdout 판(46.5절 HO2)은 알파 전파를 판마다 준다(나머지 장면은 끔).
+    forward.post.propagateAlpha = out.alphaHoldoutPropagate;
     // 장면 V(36.4a절 VC3b)는 두 view의 GI가 VoxelConeTracing이다(SSAO 끔 — 화면 AO = voxel 가시도).
     if (out.kind == ShadingModelSceneKind::VoxelConeTracing) {
         forward.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
@@ -10427,6 +11306,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                          : render::AntiAliasingMethod::None;
         }
     }
+
     // 장면 U 요청이 이 장치에서 결정된 방식이다(36.4a절 — CheckIndirectLightingRequest의 기대).
     out.indirectGiResolved =
         render::ResolveIndirectLightingMethods(forward.post, renderer.GetIndirectLightingCaps()).gi;
@@ -10537,6 +11417,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 deferred.subsurfaceSubpixelThreshold = BurleyExtentFrameThreshold;
             }
         }
+
         // 장면 V 시간 필터 run(36.4e절 VC7b)은 직접광 프레임부터 두 view 카메라를 옮긴다.
         if (voxelScene && out.voxelSettings.temporalFilter) {
             const Vec3d location = frame >= ShadingModelDirectFrame
@@ -10681,6 +11562,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             if (ok && frame == ShadingModelPassOrderFrame) {
                 ReadRecombinePassOrder(graph, out);
             }
+
             Check(ok, "scene G applies, uploads and adds the scene passes of every view");
             if (!ok) {
                 printf("    scene G frame %llu: graph '%.*s'\n",
@@ -10929,6 +11811,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     ok = ok && copied;
                     Check(ok, "scene T shadowed frame depth, light data and view constants export");
                 }
+
                 // GBuffer D를 받지 못하는 형식은 Deferred view가 profile을 그리지 않아 타일이 없다.
                 if (ok && tileSlot < SubsurfaceTileFrameCount && out.deferredCustomData) {
                     const render::GraphBuffer tileBuffers[SubsurfaceTileBufferCount] = {
@@ -11156,6 +12039,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     Check(read, "scene V temporal second frame output reads back");
                 }
             }
+
             VoxelSceneViewReadback& voxel = out.voxel[VoxelSceneDeferredPath];
             if (!voxelTranslucencyExport.IsNull()) {
                 voxel.translucencyGrid = IntVec2(0, 0);
@@ -11217,6 +12101,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
                 Check(directionalRead, "scene V directional textures read back");
             }
+
             // voxel 전용 태양 그림자(36.6e절 BW5e): Deferred view의 VoxelSun 자료(world)와 그 광원
             // 행이다.
             voxel.sunShadowMap = false;
@@ -12457,6 +13342,7 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
                label, shadowed[0], shadowed[1], shadowed[2], shadowed[3],
                shadowed[SceneELightCount]);
     }
+
     Check(mismatches == 0, "DefaultLit scene color matches the CPU lighting reference");
     if (mismatches != 0) {
         printf("    %s lit: %u of %u pixels differ\n", label, mismatches, compared);
@@ -15676,6 +16562,7 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                                        SkyLightAbsoluteTolerance +
                                            SkyLightRelativeTolerance * math::Abs(expected[channel]);
                 }
+
                 const Vec3d actual{channels[0], channels[1], channels[2]};
 
                 ++compared[path][cube];
@@ -15876,8 +16763,9 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     CheckCaptureDecalFrames(label, run.captureDecalBaseline, run.captureDecals, run.dbufferDecals,
                             &Check);
 
-    // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
-    // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
+    // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함 — 와 광원 없는 DefaultLit 엔진 기본
+    // 머티리얼)는 Deferred로도 같은 색이다(GBuffer pass가 emissive를 쓰고 조명 pass가 B = Unlit·
+    // 깊이 0 픽셀을 건너뛰며, 광원 없는 DefaultLit은 두 경로 모두 검정이다 — 25.5절 RS2c).
     Check(run.color.Size() == run.deferredColor.Size() &&
               memcmp(run.color.Data(), run.deferredColor.Data(), run.color.Size()) == 0,
           "deferred scene D (unlit materials) matches Forward+ bit for bit");
@@ -16026,6 +16914,132 @@ void RunVolumetricCloudSceneModes(const VolumetricCloudSceneTarget& target,
     }
 }
 
+// 장면 CL 고품질 공중 원근 run 둘(44.5f절 VC6h1)이다. 공중 원근 끔 run(off)과 견준다.
+ROCKS_NOINLINE void
+RunVolumetricCloudHighQualityScenes(const VolumetricCloudSceneTarget& target,
+                                    const VolumetricCloudSceneReadback& off) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudHighQualityAerial,
+                                              VolumetricCloudSceneMode::CloudHighQualityFog};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudHighQualitySceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudHighQualityScene(runs, off, target.allocator, &Check);
+}
+
+// 장면 CL 반투명 위 구름 run 둘(44.5f절 VC6h2)이다.
+ROCKS_NOINLINE void
+RunVolumetricCloudOnTranslucentScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudOnTranslucent,
+                                              VolumetricCloudSceneMode::CloudOnTranslucentSoft};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudOnTranslucentSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudOnTranslucentScene(runs, &Check);
+}
+
+// 장면 CL 물 위 구름 run 둘(44.5f절 VC6j)이다. cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudWaterScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudAboveWater,
+                                              VolumetricCloudSceneMode::NoCloudAboveWater};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudWaterSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudWaterScene(runs, cloudRuns, &Check);
+}
+
+// 장면 CL PS 강제 run(44.5g절 VC8a)이다. cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudComputeScene(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudPixelShader};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudComputeSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudComputeScene(runs[0], cloudRuns, &Check);
+}
+
+// 장면 CL 빈 공간 건너뛰기 run 둘(44.5h절 VC7a)이다. cloudRuns는 구름 없음·구름 run이 든 기본
+// 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudEmptySpaceScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudEmptySpaceFull,
+                                              VolumetricCloudSceneMode::CloudEmptySpaceNone};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudEmptySpaceSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudEmptySpaceScene(runs, cloudRuns, &Check);
+}
+
+// 장면 CL local 광원 run 둘(44.5h절 VC7b)이다. cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudLocalLightScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudLocalLight,
+                                              VolumetricCloudSceneMode::CloudLocalLightOff};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudLocalLightSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudLocalLightScene(runs, cloudRuns, &Check);
+}
+
+// 장면 CL 볼륨 렌더 타깃 Mode 3·2 run 둘(44.5g절 VC8e1)과 Mode 3 holdout run(VC8e2)이다.
+// cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudRenderTargetScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudFullTrace,
+                                              VolumetricCloudSceneMode::CloudTemporalFull,
+                                              VolumetricCloudSceneMode::CloudFullTraceHoldout};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudRenderTargetSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudRenderTargetScene(runs, cloudRuns, &Check);
+}
+
+// 장면 CL 구름 holdout run 셋(44.5f절 VC6i)이다. cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudHoldoutScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudPropagate,
+                                              VolumetricCloudSceneMode::CloudPropagateHoldout,
+                                              VolumetricCloudSceneMode::CloudHoldoutNoPropagate};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudHoldoutSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudHoldoutScene(runs, cloudRuns, &Check);
+}
+
+// 장면 CL 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3)이다. late는 안개 늦게 run이다.
+ROCKS_NOINLINE void
+RunVolumetricCloudOnTranslucentFogScene(const VolumetricCloudSceneTarget& target,
+                                        const VolumetricCloudSceneReadback& late) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudOnTranslucentFogLate};
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudOnTranslucentFogScene(runs[0], late, &Check);
+}
+
 // 아래 묶음 함수는 readback 배열(view·대기 값을 담아 크다)을 제 frame에만 둔다. debug 빌드는
 // 블록 지역을 겹치지 않아 묶음을 한 함수에 두면 주 스레드 스택이 넘친다(0xC00000FD — 44.5f절
 // VC6b에서 안개 run이 열셋이 되며 드러남). 그래서 묶음마다 ROCKS_NOINLINE 함수로 나눠 frame이
@@ -16050,6 +17064,7 @@ ROCKS_NOINLINE void RunVolumetricCloudAerialScenes(
     RunVolumetricCloudSceneModes(target, aerialModes, aerialRuns);
 
     CheckVolumetricCloudAerialScene(aerialRuns, cloudRuns[2], allocator, &Check);
+    RunVolumetricCloudHighQualityScenes(target, aerialRuns[1]);
 }
 
 ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
@@ -16083,6 +17098,7 @@ ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
     RunVolumetricCloudSceneModes(target, fogModes, fogRuns);
 
     CheckVolumetricCloudFogScene(fogRuns, cloudRuns[2], cloudRuns[3], &Check);
+    RunVolumetricCloudOnTranslucentFogScene(target, fogRuns[2]);
 }
 
 ROCKS_NOINLINE void RunVolumetricCloudShadowScenes(
@@ -16232,6 +17248,100 @@ ROCKS_NOINLINE void RunVolumetricCloudCaptureScenes(
     CheckVolumetricCloudCaptureScene(captureRuns, cloudRuns[1], cloudRuns[0], &Check);
 }
 
+// 장면 CL 실시간 capture 대기(44.5f절 VC6d2 — 공중 원근 켬·끔)와 장면 CS 실시간 capture 불투명
+// 그림자(VC6d3 — CVar 켬·끔)다(readback 배열은 이 함수 frame에만 있다).
+ROCKS_NOINLINE void
+RunVolumetricCloudRealTimeAerialScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    Allocator& allocator = target.allocator;
+    VolumetricCloudSceneReadback aerialRuns[] = {VolumetricCloudSceneReadback(allocator),
+                                                 VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode aerialModes[] = {
+        VolumetricCloudSceneMode::CloudSkyRealTimeAtmosphere,
+        VolumetricCloudSceneMode::CloudSkyRealTimeAtmosphereAerialOff};
+    RunVolumetricCloudSceneModes(target, aerialModes, aerialRuns);
+
+    CheckVolumetricCloudRealTimeAerialScene(aerialRuns[0], aerialRuns[1], allocator, &Check);
+
+    // 장면 CS 실시간 capture 불투명 그림자(44.5f절 VC6d3): CVar 켬·끔이다.
+    VolumetricCloudSceneReadback opaqueRuns[] = {VolumetricCloudSceneReadback(allocator),
+                                                 VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode opaqueModes[] = {
+        VolumetricCloudSceneMode::CloudOpaqueShadowRealTime,
+        VolumetricCloudSceneMode::CloudOpaqueShadowRealTimeOff};
+    RunVolumetricCloudSceneModes(target, opaqueModes, opaqueRuns);
+
+    CheckVolumetricCloudRealTimeOpaqueScene(opaqueRuns[0], opaqueRuns[1], &Check);
+}
+
+// 장면 CL 직교 run(44.5f절 VC6e)과 그 MSAA 판(VC6g)이다(readback 배열은 이 함수 frame에만 있다).
+ROCKS_NOINLINE void
+RunVolumetricCloudOrthoScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    VolumetricCloudSceneReadback orthoRuns[] = {VolumetricCloudSceneReadback(target.allocator),
+                                                VolumetricCloudSceneReadback(target.allocator),
+                                                VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode orthoModes[] = {VolumetricCloudSceneMode::CloudOrtho,
+                                                   VolumetricCloudSceneMode::CloudOrthoMsaa,
+                                                   VolumetricCloudSceneMode::CloudOrthoPixelShader};
+    RunVolumetricCloudSceneModes(target, orthoModes, orthoRuns);
+
+    CheckVolumetricCloudOrthoScene(orthoRuns[0], &Check);
+    CheckVolumetricCloudMsaaScene(orthoRuns[1], orthoRuns[0], false, &Check);
+    // 직접 배치 CS(44.5g절 VC8b)는 PS 강제 run과 rgb가 같다.
+    CheckVolumetricCloudOrthoScene(orthoRuns[2], &Check);
+    CheckVolumetricCloudOrthoComputeScene(orthoRuns[2], orthoRuns[0], &Check);
+}
+
+// 장면 CL MSAA run(44.5f절 VC6g)이다. 장면 CL 구름 run(cloud — 1표본)과 견준다.
+ROCKS_NOINLINE void
+RunVolumetricCloudMsaaScenes(const VolumetricCloudSceneTarget& target,
+                             const VolumetricCloudSceneReadback& cloud) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudMsaa};
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudMsaaScene(runs[0], cloud, true, &Check);
+}
+
+// 장면 CL 지면 기여·표본마다 대기 투과율 run(44.5f절 VC6f)이다(readback 배열은 이 함수 frame에만
+// 있다). 지면 run은 장면 CL 구름 run(cloud)과 견준다.
+ROCKS_NOINLINE void
+RunVolumetricCloudAtmosphereLightScenes(const VolumetricCloudSceneTarget& target,
+                                        const VolumetricCloudSceneReadback& cloud) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudGround,
+                                              VolumetricCloudSceneMode::CloudPerSample};
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudGroundScene(runs[0], cloud, &Check);
+    CheckVolumetricCloudPerSampleScene(runs[1], target.allocator, &Check);
+}
+
+ROCKS_NOINLINE void
+RunVolumetricCloudRealTimeCaptureScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    Allocator& allocator = target.allocator;
+    // 장면 CL 실시간 capture(44.5f절 VC6d1): 구름·표시 끔·구름 없음·아래 반구·시간 분할과 capture
+    // 표면 강도 1·0이다.
+    VolumetricCloudSceneReadback realTimeRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode realTimeModes[] = {
+        VolumetricCloudSceneMode::CloudSkyRealTime,
+        VolumetricCloudSceneMode::CloudSkyRealTimeHidden,
+        VolumetricCloudSceneMode::NoCloudSkyRealTime,
+        VolumetricCloudSceneMode::CloudSkyRealTimeLowerHemisphere,
+        VolumetricCloudSceneMode::CloudSkyRealTimeSliced,
+        VolumetricCloudSceneMode::CloudCaptureSurface,
+        VolumetricCloudSceneMode::CloudCaptureSurfaceNone};
+    static_assert(sizeof(realTimeModes) / sizeof(realTimeModes[0]) ==
+                  VolumetricCloudRealTimeCaptureSceneRunCount);
+    RunVolumetricCloudSceneModes(target, realTimeModes, realTimeRuns);
+
+    CheckVolumetricCloudRealTimeCaptureScene(realTimeRuns, &Check);
+}
+
 // 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3)과 장면 CS(구름 그림자 — 44.5d절 VC4)를 그려
 // 대조한다: 구름 run 넷, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 반투명 안개 run 셋, 대기 run
 // 셋이다.
@@ -16265,6 +17375,18 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudSkyScenes(target);
     RunVolumetricCloudSkyAoScenes(target);
     RunVolumetricCloudCaptureScenes(target, cloudRuns);
+    RunVolumetricCloudRealTimeCaptureScenes(target);
+    RunVolumetricCloudRealTimeAerialScenes(target);
+    RunVolumetricCloudOrthoScenes(target);
+    RunVolumetricCloudAtmosphereLightScenes(target, cloudRuns[1]);
+    RunVolumetricCloudMsaaScenes(target, cloudRuns[1]);
+    RunVolumetricCloudOnTranslucentScenes(target);
+    RunVolumetricCloudHoldoutScenes(target, cloudRuns);
+    RunVolumetricCloudWaterScenes(target, cloudRuns);
+    RunVolumetricCloudComputeScene(target, cloudRuns);
+    RunVolumetricCloudRenderTargetScenes(target, cloudRuns);
+    RunVolumetricCloudEmptySpaceScenes(target, cloudRuns);
+    RunVolumetricCloudLocalLightScenes(target, cloudRuns);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈
@@ -16516,6 +17638,89 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
                                                    ContactShadowTranslucentBackgroundCount),
                          false, false, removals, *temporal);
     CheckVoxelTemporalScene(name, *temporal, &Check);
+}
+
+// 장면 G holdout 판(46.5절 HO2)을 그려 대조한다: DefaultLit 큐브에 holdout 플래그를 달고 (a) 지원
+// 켬·전파 끔, (b) 지원 켬·전파 켬, (c) 지원 끔·전파 켬을 그린다. readback 셋이 커서 heap에 두고
+// RunContentChecks의 스택 프레임에 얹지 않는다(RunContactShadowScenes와 같다).
+ROCKS_NOINLINE void RunAlphaHoldoutScenes(const char* name, graphics::Device& device,
+                                          Allocator& allocator, render::RenderHandleTable& handles,
+                                          render::ShaderSet& engineShaders,
+                                          render::ShaderSet& projectShaders,
+                                          const render::SharedConstantSlotTable& slots,
+                                          LoadedContent& content, const MaterialMesh& cube,
+                                          Array<render::RenderHandle>& removals) noexcept {
+    SceneInstance cubes[ShadingModelCubeCount];
+    for (uint32 index = 0; index < ShadingModelCubeCount; ++index) {
+        cubes[index] = ShadingModelCubes[index];
+    }
+
+    cubes[ShadingModelCubeDefaultLit].holdout = true;
+    const auto run = [&](bool support, bool propagate) noexcept {
+        UniquePtr<ShadingModelSceneReadback> readback = NewSceneReadback(allocator);
+        readback->alphaHoldoutSupport = support;
+        readback->alphaHoldoutPropagate = propagate;
+        RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                             content, cube, Span<const SceneInstance>(cubes, ShadingModelCubeCount),
+                             false, true, removals, *readback);
+        return readback;
+    };
+    const UniquePtr<ShadingModelSceneReadback> propagateOff = run(true, false);
+    const UniquePtr<ShadingModelSceneReadback> holdout = run(true, true);
+    const UniquePtr<ShadingModelSceneReadback> supportOff = run(false, true);
+    CheckAlphaHoldoutScene(name, *holdout, *propagateOff, *supportOff, &Check);
+}
+
+// 장면 EH(46.6절 HO3 — 환경 holdout)를 판 열로 그려 대조한다. readback 배열은 이 함수 frame에만
+// 있다(RunContentChecks frame이 크다 — ROCKS_NOINLINE).
+ROCKS_NOINLINE void RunEnvironmentHoldoutScenes(const char* name, graphics::Device& device,
+                                                Allocator& allocator,
+                                                render::RenderHandleTable& handles,
+                                                render::ShaderSet& engineShaders,
+                                                render::ShaderSet& projectShaders,
+                                                const render::SharedConstantSlotTable& slots,
+                                                LoadedContent& content, const MaterialMesh& cube,
+                                                Array<render::RenderHandle>& removals) noexcept {
+    EnvironmentHoldoutSceneReadback runs[] = {
+        EnvironmentHoldoutSceneReadback(allocator), EnvironmentHoldoutSceneReadback(allocator),
+        EnvironmentHoldoutSceneReadback(allocator), EnvironmentHoldoutSceneReadback(allocator),
+        EnvironmentHoldoutSceneReadback(allocator), EnvironmentHoldoutSceneReadback(allocator),
+        EnvironmentHoldoutSceneReadback(allocator), EnvironmentHoldoutSceneReadback(allocator),
+        EnvironmentHoldoutSceneReadback(allocator), EnvironmentHoldoutSceneReadback(allocator)};
+    static_assert(sizeof(runs) / sizeof(runs[0]) == EnvironmentHoldoutSceneRunCount);
+    for (uint32 index = 0; index < EnvironmentHoldoutSceneRunCount; ++index) {
+        RunEnvironmentHoldoutScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                   content, cube, static_cast<EnvironmentHoldoutSceneMode>(index),
+                                   removals, runs[index]);
+    }
+
+    CheckEnvironmentHoldoutScene(name, runs, &Check);
+}
+
+// 장면 TH(46.7절 HO4 — 반투명 holdout, 46.8절 HO5 — 소비자)를 판 열로 그려 대조한다. readback
+// 배열은 이 함수 frame에만 있다(RunContentChecks frame이 크다 — ROCKS_NOINLINE).
+ROCKS_NOINLINE void RunTranslucentHoldoutScenes(const char* name, graphics::Device& device,
+                                                Allocator& allocator,
+                                                render::RenderHandleTable& handles,
+                                                render::ShaderSet& engineShaders,
+                                                render::ShaderSet& projectShaders,
+                                                const render::SharedConstantSlotTable& slots,
+                                                LoadedContent& content, const MaterialMesh& cube,
+                                                Array<render::RenderHandle>& removals) noexcept {
+    TranslucentHoldoutSceneReadback runs[] = {
+        TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator),
+        TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator),
+        TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator),
+        TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator),
+        TranslucentHoldoutSceneReadback(allocator)};
+    static_assert(sizeof(runs) / sizeof(runs[0]) == TranslucentHoldoutSceneRunCount);
+    for (uint32 index = 0; index < TranslucentHoldoutSceneRunCount; ++index) {
+        RunTranslucentHoldoutScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                   content, cube, static_cast<TranslucentHoldoutSceneMode>(index),
+                                   removals, runs[index]);
+    }
+
+    CheckTranslucentHoldoutScene(name, runs, &Check);
 }
 
 // 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면
@@ -17262,6 +18467,76 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumeMaterialScene(volumeRuns, &Check);
             }
 
+            // 장면 HV(이종 볼륨 — 47.5b–47.5f절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시
+            // 끔·투과율 캐시·축소 2·그림자 켬·끔(바닥 cube)·AVSM 둘·반투명 판 앞 합성 끔·켬·
+            // AVSM 카메라 맵·겹친 볼륨·preshading 둘·격자 그림자·격자 카메라 맵·격자 디버그 보기.
+            // HV 머티리얼 CS는 typed UAV load 형식(D3D12_SM6)만 있다(47.5b절 — 다른 형식은 볼륨을
+            // 그리지 않고 Warning을 남긴다).
+            const bool heterogeneousFormat = device.Info().backend == graphics::Backend::D3D12;
+            if (meshes && testContent && !heterogeneousFormat) {
+                printf("    scene HV: not run (the shader format has no typed UAV load for the "
+                       "heterogeneous volume compute shaders)\n");
+            }
+
+            if (meshes && testContent && heterogeneousFormat) {
+                HeterogeneousVolumeSceneReadback heterogeneousRuns[] = {
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator)};
+                static_assert(sizeof(heterogeneousRuns) / sizeof(heterogeneousRuns[0]) ==
+                              HeterogeneousVolumeSceneRunCount);
+                const HeterogeneousVolumeSceneMode heterogeneousModes[] = {
+                    HeterogeneousVolumeSceneMode::NoVolume,
+                    HeterogeneousVolumeSceneMode::Volume,
+                    HeterogeneousVolumeSceneMode::ShowFlagOff,
+                    HeterogeneousVolumeSceneMode::ForwardPlus,
+                    HeterogeneousVolumeSceneMode::Hidden,
+                    HeterogeneousVolumeSceneMode::LightingCacheOff,
+                    HeterogeneousVolumeSceneMode::TransmittanceCache,
+                    HeterogeneousVolumeSceneMode::Downsampled,
+                    HeterogeneousVolumeSceneMode::Shadow,
+                    HeterogeneousVolumeSceneMode::ShadowOff,
+                    HeterogeneousVolumeSceneMode::ShadowAvsm,
+                    HeterogeneousVolumeSceneMode::SelfShadowAvsm,
+                    HeterogeneousVolumeSceneMode::TranslucentFront,
+                    HeterogeneousVolumeSceneMode::TranslucentFrontComposite,
+                    HeterogeneousVolumeSceneMode::TranslucentFrontAvsm,
+                    HeterogeneousVolumeSceneMode::OverlappingVolumes,
+                    HeterogeneousVolumeSceneMode::Preshading,
+                    HeterogeneousVolumeSceneMode::PreshadingR16,
+                    HeterogeneousVolumeSceneMode::VoxelGridShadow,
+                    HeterogeneousVolumeSceneMode::VoxelGridCameraMap,
+                    HeterogeneousVolumeSceneMode::VoxelGridDebug};
+                static_assert(sizeof(heterogeneousModes) / sizeof(heterogeneousModes[0]) ==
+                              HeterogeneousVolumeSceneRunCount);
+                for (uint32 index = 0; index < HeterogeneousVolumeSceneRunCount; ++index) {
+                    RunHeterogeneousVolumeScene(
+                        device, allocator, handles, *resources.Shaders(),
+                        *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
+                        cube, heterogeneousModes[index], removals, heterogeneousRuns[index]);
+                }
+
+                CheckHeterogeneousVolumeScene(heterogeneousRuns, &Check);
+            }
+
             // 장면 CL·CS(볼륨 구름 — 44.5b–44.5d절): readback 배열이 커서 따로 부른다(이 함수의
             // stack frame에 남으면 뒤 장면의 깊은 호출 — lavapipe shader JIT — 에서 stack이
             // 넘친다).
@@ -17386,6 +18661,20 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals, overlapRun);
                 CheckShadingModelOverlap(name, overlapRun, &Check);
+                // 장면 G holdout 판(46.5절 HO2 — primitive alpha holdout)이다.
+                RunAlphaHoldoutScenes(name, device, allocator, handles, *resources.Shaders(),
+                                      *resources.ProjectShaders(),
+                                      cooked.Host().SharedConstantSlots(), content, cube, removals);
+                // 장면 EH(46.6절 HO3 — 하늘 대기·height fog holdout)다.
+                RunEnvironmentHoldoutScenes(name, device, allocator, handles, *resources.Shaders(),
+                                            *resources.ProjectShaders(),
+                                            cooked.Host().SharedConstantSlots(), content, cube,
+                                            removals);
+                // 장면 TH(46.7절 HO4 — 반투명 holdout)다.
+                RunTranslucentHoldoutScenes(name, device, allocator, handles, *resources.Shaders(),
+                                            *resources.ProjectShaders(),
+                                            cooked.Host().SharedConstantSlots(), content, cube,
+                                            removals);
                 // 장면 N(장면 G 큐브, point 광원이 캡슐 — 32.14절 RS9e1)이다. 그림자 프레임은
                 // 대조하지 않는다.
                 const UniquePtr<ShadingModelSceneReadback> capsuleRunOwned =

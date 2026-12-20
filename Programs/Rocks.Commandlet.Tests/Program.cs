@@ -2508,12 +2508,13 @@ static DirectoryInfo FindRepositoryRoot(string executable)
     return root ?? throw new InvalidOperationException("The repository root (Rocks.proj) is not above the executable.");
 }
 
-// 엔진 전용 쿠킹 배치다: 저장소 Engine/Config·Engine/Shaders를 root/Engine 아래로, 실행 파일과 그 옆 ShaderCompileWorker를 root/bin으로
-// 복사해 복사한 실행 파일 경로를 돌려준다(FindEngineDirectory가 실행 파일 위쪽의 Engine/Config로 root/Engine을 찾는다).
+// 엔진 전용 쿠킹 배치다: 저장소 Engine/Config·Engine/Shaders·서드파티 셰이더 디렉터리(EngineThirdPartyShaderSources)를 root/Engine
+// 아래로, 실행 파일과 그 옆 ShaderCompileWorker를 root/bin으로 복사해 복사한 실행 파일 경로를 돌려준다
+// (FindEngineDirectory가 실행 파일 위쪽의 Engine/Config로 root/Engine을 찾는다).
 static string EngineCookLayout(string executable, string root)
 {
     DirectoryInfo repository = FindRepositoryRoot(executable);
-    foreach (string folder in new[] { "Config", "Shaders" })
+    foreach (string folder in new[] { "Config", "Shaders" }.Concat(EngineThirdPartyShaderSources.Directories))
     {
         string source = Path.Combine(repository.FullName, "Engine", folder);
         foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))

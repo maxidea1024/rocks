@@ -20,6 +20,9 @@
 #error "a material pass cannot use the position-only vertex input"
 #endif
 
+// 지형 정점 입력 표지다(pass가 형식 예산 때문에 지형만 가를 때 읽는다 — ForwardOpaquePass.rsf).
+#define VERTEX_INPUT_TERRAIN 1
+
 #include "/Engine/Private/VertexInput/TerrainVertexFetch.rsh"
 #include "/Engine/Private/Common/ViewModeIds.rsh"
 

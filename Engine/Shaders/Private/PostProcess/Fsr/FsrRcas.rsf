@@ -1,0 +1,23 @@
+// FSR RCAS CS다(엔진 셰이더 타입 FsrRcasCompute — Docs/Design/Renderer 50.6절 UP2b, FidelityFX
+// ffx_fsr3upscaler_rcas_pass.hlsl). accumulate가 쓴 internal upscaled를 대비 적응 sharpen해 출력에 쓴다(CVar
+// render.fsr.sharpness가 양수일 때만). 64 thread가 16×16 영역을 맡는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FsrUpscalerConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FsrRcasConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FsrRcasParameters.rsh"
+
+#define FSR3UPSCALER_BIND_SRV_INPUT_EXPOSURE
+#define FSR3UPSCALER_BIND_SRV_RCAS_INPUT
+#define FSR3UPSCALER_BIND_UAV_UPSCALED_OUTPUT
+#define FSR3UPSCALER_BIND_CB_FSR3UPSCALER
+#define FSR3UPSCALER_BIND_CB_RCAS
+
+#include "/Engine/Private/PostProcess/Fsr/FsrUpscalerCallbacks.rsh"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_common.h"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_rcas.h"
+
+[numthreads(64, 1, 1)]
+void FsrRcasCompute(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_GroupID,
+                    uint3 dispatchThreadId : SV_DispatchThreadID) {
+    RCAS(groupThreadId, groupId, dispatchThreadId);
+}

@@ -2,6 +2,7 @@
 
 #include "ShellAssetEditing.h"
 #include "ShellProgress.h"
+#include "ShellReadOnlyBadge.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -19,6 +20,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -30,6 +32,7 @@
 #include <ToolElements/Drawers/DrawerStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiWindowHost/Window/UiWindow.h>
@@ -615,8 +618,19 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
         added = drawerBar->Attach(cell.Value(), ShellDrawerCellDrawerLayer);
     }
 
-    // 위에서 아래로 툴바 줄·내용·상태 표시줄이다(세부 6 — UE 에셋 편집기 창).
-    if (added) {
+    // 읽기 전용 문서면 툴바 줄 끝에 Read Only 표시를 둔다(ME1b4 세부 3 — 툴바 줄 묶음 수는
+    // 그대로다).
+    SharedPtr<ui::Element> badge;
+    if (added && entry.document != nullptr && entry.document->IsReadOnly()) {
+        auto made = MakeReadOnlyRow(entry, host.Value());
+        if (made) {
+            badge = Move(made.Value().badge);
+            added = stack.Value()->TryAddSlot(made.Value().row, ui::Auto);
+        } else {
+            added = Result<void>::Failure(made.Error());
+        }
+    } else if (added) {
+        // 위에서 아래로 툴바 줄·내용·상태 표시줄이다(세부 6 — UE 에셋 편집기 창).
         added = stack.Value()->TryAddSlot(host.Value(), ui::Auto);
     }
 
@@ -633,10 +647,63 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
     }
 
     entry.toolBarHost = Move(host.Value());
+    entry.readOnlyBadge = Move(badge);
     entry.status = Move(status.Value());
     entry.drawerBar = Move(drawerBar);
     entry.drawers = Move(drawers);
     return Result<SharedPtr<ui::Element>>::Success(Move(stack.Value()));
+}
+
+Result<ShellAssetEditors::ReadOnlyRow>
+ShellAssetEditors::MakeReadOnlyRow(const Entry& entry,
+                                   const SharedPtr<ui::Overlay>& host) noexcept {
+    auto badge = BuildReadOnlyBadge(allocator_, makeLabel_, shaper_, ReadOnlyReasonOf(entry.id));
+    if (!badge) {
+        return Result<ReadOnlyRow>::Failure(badge.Error());
+    }
+
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    if (!row) {
+        return Result<ReadOnlyRow>::Failure(row.Error());
+    }
+
+    // 툴바 줄이 남은 너비를 채우고 표시는 오른쪽 끝이다(UE 툴바 HorizontalBox 오른쪽 AutoWidth 칸).
+    Result<void> added = row.Value()->TryAddSlot(host, ui::Fill(1));
+    if (added) {
+        added = row.Value()->TryAddSlot(badge.Value(), ui::Auto);
+    }
+
+    if (!added) {
+        return Result<ReadOnlyRow>::Failure(added.Error());
+    }
+
+    return Result<ReadOnlyRow>::Success(
+        ReadOnlyRow{.row = Move(row.Value()), .badge = Move(badge.Value())});
+}
+
+bool ShellAssetEditors::IsReadOnly(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr && entry->document != nullptr && entry->document->IsReadOnly();
+}
+
+ui::Element* ShellAssetEditors::FindReadOnlyBadge(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->readOnlyBadge.Get() : nullptr;
+}
+
+Optional<ReadOnlyBadgeReason> ShellAssetEditors::FindReadOnlyReason(AssetId id) const noexcept {
+    if (!IsReadOnly(id)) {
+        return {};
+    }
+
+    return ReadOnlyReasonOf(id);
+}
+
+ReadOnlyBadgeReason ShellAssetEditors::ReadOnlyReasonOf(AssetId id) const noexcept {
+    // 쓸 수 없는 콘텐츠의 마운트면 Content, 그 밖(패키지 판정)이면 Package다.
+    const EditorPackageInfo* info = editing_.Assets().Packages().Find(id);
+    return info != nullptr && !IsEditableContentMount(info->mount) ? ReadOnlyBadgeReason::Content
+                                                                   : ReadOnlyBadgeReason::Package;
 }
 
 Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {

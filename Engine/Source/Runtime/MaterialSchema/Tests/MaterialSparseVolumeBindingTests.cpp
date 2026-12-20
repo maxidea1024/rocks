@@ -1,0 +1,69 @@
+#include <Core/Error.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <MaterialSchema/MaterialArtifact.h>
+#include <MaterialSchema/MaterialArtifactValidation.h>
+#include <MaterialSchema/MaterialBindingNames.h>
+#include <MaterialSchema/MaterialTextureKind.h>
+#include <MaterialSchema/MaterialTextureSlot.h>
+#include <TestSupport/Test.h>
+
+// SVT4a 시험이다(Docs/Design/Renderer 48.10절 2): SVT slot 자원 이름(접미 넷·번호 자리수·접미 없는
+// 판), SparseVolumeTexture 종류(7) 검증 — texture 번호는 sparseVolumeTextures 표 안, 종류 8 거부.
+using namespace rocks;
+using namespace rocks::material;
+
+namespace rocks::material_sparse_volume_binding_tests_file {
+
+// SVT slot 하나(texture 번호 reference)만 가진 artifact다.
+bool ValidateOneSlot(Allocator& allocator, MaterialTextureKind kind, uint32 reference,
+                     const MaterialArtifactTables& tables) noexcept {
+    MaterialArtifact artifact(allocator);
+    MaterialTextureSlot slot;
+    slot.kind = kind;
+    slot.texture = reference;
+    if (!artifact.textures.TryPushBack(slot)) {
+        return false;
+    }
+
+    return ValidateMaterialArtifact(artifact, tables).IsOk();
+}
+
+} // namespace rocks::material_sparse_volume_binding_tests_file
+
+using namespace rocks::material_sparse_volume_binding_tests_file;
+
+TEST(MaterialSparseVolumeBinding_Names) {
+    char name[MaterialTextureNameBytes];
+    CHECK(MaterialTextureName(0, name) == StringView("MaterialTexture0"));
+    CHECK(MaterialTextureName(12, SparseVolumeTileASuffix, name) ==
+          StringView("MaterialTexture12TileA"));
+    CHECK(MaterialTextureName(3, SparseVolumeTileBSuffix, name) ==
+          StringView("MaterialTexture3TileB"));
+    CHECK(MaterialTextureName(7, MaterialSamplerSuffix, name) ==
+          StringView("MaterialTexture7Sampler"));
+    CHECK(MaterialTextureName(4294967295u, SparseVolumeUniformsSuffix, name) ==
+          StringView("MaterialTexture4294967295Uniforms"));
+    // 이름은 NUL로 끝난다(장치 binding 조회가 C 문자열로 읽는 자리가 있다).
+    CHECK(name[MaterialTextureName(5, SparseVolumePacked1Suffix, name).ByteCount()] == '\0');
+    CHECK(MaterialTextureName(5, SparseVolumePacked0Suffix, name) ==
+          StringView("MaterialTexture5Packed0"));
+}
+
+TEST(MaterialSparseVolumeBinding_SlotValidation) {
+    SystemAllocator allocator;
+    MaterialArtifactTables tables;
+    tables.textures = 0;
+    tables.sparseVolumeTextures = 2;
+    // SVT slot은 sparseVolumeTextures 번호 공간이다(텍스처 표가 비어도 된다).
+    CHECK(ValidateOneSlot(allocator, MaterialTextureKind::SparseVolumeTexture, 1, tables));
+    CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::SparseVolumeTexture, 2, tables));
+    // 일반 텍스처 slot은 텍스처 표를 본다.
+    CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::Texture3D, 0, tables));
+    tables.textures = 1;
+    tables.sparseVolumeTextures = 0;
+    CHECK(ValidateOneSlot(allocator, MaterialTextureKind::Texture3D, 0, tables));
+    CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::SparseVolumeTexture, 0, tables));
+    // 종류 범위 밖(8)은 손상이다.
+    tables.sparseVolumeTextures = 1;
+    CHECK(!ValidateOneSlot(allocator, static_cast<MaterialTextureKind>(8), 0, tables));
+}

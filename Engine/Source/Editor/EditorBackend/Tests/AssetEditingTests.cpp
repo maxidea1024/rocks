@@ -12,6 +12,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
@@ -992,6 +993,15 @@ TEST(AssetEditing_PreSaveHookIsUnrecorded) {
     CHECK(ErrorOf(scene.editing->Save(FixedId(HeroEditId), scene.lock)) == ErrorCode::Busy);
     CHECK(!probe.wrote);
     REQUIRE(scene.commands.CancelInteractive(scene.Header(*hero, begun.transactionId)).IsSuccess());
+}
+
+// 편집 가능 콘텐츠 판정(Docs/Design/MaterialEditor 5.7절 ME1b4 세부 1): `/Game`만 쓸 수 있고
+// `/Engine`은 읽기 전용으로 연다.
+TEST(EditableContent_Mounts) {
+    static_assert(editor::IsEditableContentMount(AssetMount::Game));
+    static_assert(!editor::IsEditableContentMount(AssetMount::Engine));
+    CHECK(editor::IsEditableContentMount(AssetMount::Game));
+    CHECK(!editor::IsEditableContentMount(AssetMount::Engine));
 }
 
 } // namespace asset_editing_tests_file

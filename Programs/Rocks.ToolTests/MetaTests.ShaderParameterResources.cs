@@ -33,7 +33,9 @@ internal static partial class MetaTests
                 "DeviceTextureParameter<ShaderTexture2D<float, ShaderComparisonSampler>> shadow;\nDeviceTextureParameter<ShaderTexture2DMS<>> coverage;\n" +
                 "DeviceBufferParameter<ShaderBuffer<ShaderFloat4>> lights;\nGraphTextureUavParameter<ShaderRWTexture2D<float, ShaderImageR32f>> target;\n" +
                 "GraphBufferSrvParameter<ShaderStructuredBuffer<ShaderFloat4x4>> bones;\nGraphBufferUavParameter<ShaderRWByteAddressBuffer> words;\n" +
-                "GraphBufferUavParameter<ShaderRWBuffer<rocks::uint32, ShaderImageR32ui>> histogram;\nGraphTextureAccessParameter history;\n" +
+                "GraphBufferUavParameter<ShaderRWBuffer<rocks::uint32, ShaderImageR32ui>> histogram;\n" +
+                "GraphTextureUavParameter<ShaderGloballyCoherentRWTexture2D<ShaderFloat2, ShaderImageRg16f>> mip;\n" +
+                "GraphTextureUavParameter<ShaderRWTexture2D<float, ShaderImageR8>> locks;\nGraphTextureAccessParameter history;\n" +
                 "GraphRenderTargetParameter targets;\nSceneTextures scene;\n};\n", ShaderResourcePreamble);
             Verify.Equal(0, exit, probe.LastStdErr);
             string header = probe.Header;
@@ -53,7 +55,9 @@ internal static partial class MetaTests
             Verify.Contains("cbuffer Pass {\n    float4 tint;\n    float scale;\n};\n\nTexture2D<float4> albedo;\nSamplerState albedoSampler;\n" +
                 "Texture2DArray<uint4> codes;\nTexture2D<float> shadow;\nSamplerComparisonState shadowSampler;\nTexture2DMS<float4> coverage;\n" +
                 "Buffer<float4> lights;\nROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> target;\nStructuredBuffer<float4x4> bones;\n" +
-                "RWByteAddressBuffer words;\nROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> histogram;\nTexture2D<float> scene_depth;\n" +
+                "RWByteAddressBuffer words;\nROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> histogram;\n" +
+                "ROCKS_IMAGE_FORMAT(rg16f) globallycoherent RWTexture2D<float2> mip;\nROCKS_IMAGE_FORMAT(r8) RWTexture2D<float> locks;\n" +
+                "Texture2D<float> scene_depth;\n" +
                 "SamplerState scene_depthSampler;\nTexture2D<float4> scene_color;\nSamplerState scene_colorSampler;\n", pass, "global resource declarations");
             Verify.That(!pass.Contains("history", StringComparison.Ordinal) && !pass.Contains("targets", StringComparison.Ordinal),
                 "access-only and render target members are not in the shader source");

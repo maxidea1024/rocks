@@ -656,6 +656,12 @@ TEST(ShaderBindingRules_MetalIndicesAndImageFormats) {
         "[[vk::binding(0, 0)]] [[vk::ext_decorate_string(5635, \"RocksTextureCube\")]] "
         "RWTexture2DArray<float> Sky;",
         errors));
+    // 형식 지정 뒤 globallycoherent 한정자(개정 85)는 건너뛰고, 형식 지정이 없으면 여전히 오류다.
+    CHECK(CheckStorageImageFormats(
+        "[[vk::image_format(\"rg16f\")]] globallycoherent RWTexture2D<float2> Mip;", errors));
+    CHECK(!CheckStorageImageFormats("globallycoherent RWTexture2D<float2> Mip;", errors));
+    CHECK(!CheckStorageImageFormats(
+        "[[vk::image_format(\"r32ui\")]] notgloballycoherent RWTexture2D<uint> Counter;", errors));
 }
 
 } // namespace shader_reflection_rules_tests_file

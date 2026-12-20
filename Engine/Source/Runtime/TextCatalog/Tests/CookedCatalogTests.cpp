@@ -217,6 +217,23 @@ TEST(CookedCatalog_SetCultureReadsTheChain) {
     CHECK(logs.Count(LogLevel::Warning, NoFolderTemplate) == 1);
 }
 
+// 쿠킹 방식의 번역 언어 목록은 catalog 파일의 언어다(8.4절 LZ5e1 — 원문 en.textcat과 catalog가
+// 아닌 파일은 빠진다).
+TEST(CookedCatalog_LocalizedCultures) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteFrench(folder));
+    REQUIRE(folder.Write("Cooked/de.json5", "{}"));
+    const String cooked = CatalogRootPath(folder, "Cooked");
+    UniquePtr<TextService> service = MakeCookedService(cooked.View());
+
+    Array<CultureTag> cultures(TextAllocator());
+    REQUIRE(service->LocalizedCultures(cultures));
+    REQUIRE(cultures.Size() == 2);
+    CHECK(cultures[0].View() == "fr");
+    CHECK(cultures[1].View() == "fr-CA");
+}
+
 // 손상·판·culture 불일치 파일은 SetCulture 실패이고 언어·문맥은 그대로다(이전 내용이나 원문으로
 // 대신하지 않는다).
 TEST(CookedCatalog_DamagedFilesFailTheCultureChange) {

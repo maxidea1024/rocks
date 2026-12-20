@@ -153,8 +153,6 @@ TEST(EngineShaders_CompileMatrix) {
         return;
     }
 
-    char engine[ManagerPathBytes];
-    REQUIRE(RepositoryShaderDirectory(engine, sizeof(engine)));
     char tests[ManagerPathBytes];
     {
         char working[ManagerPathBytes];
@@ -165,7 +163,7 @@ TEST(EngineShaders_CompileMatrix) {
     }
 
     ShaderSourceTree tree(TestAllocator());
-    REQUIRE(tree.Mount("/Engine", StringView(engine)));
+    REQUIRE(MountRepositoryEngineShaders(tree));
     REQUIRE(tree.Mount(TestShaderRoot, StringView(tests)));
     KeyEnv env;
     REQUIRE(env.registered);

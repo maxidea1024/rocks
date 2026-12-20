@@ -1,10 +1,10 @@
 // 볼륨 구름 공용 식이다(Docs/Design/Renderer 44.5a·44.5b절 — UE VolumetricCloud.usf). CPU 짝은 Renderer/VolumetricCloud.h
 // (ComputeVolumetricCloudTraceRange·VolumetricCloudSampleCount·VolumetricCloudPhase·ComputeVolumetricCloudOctaves)다.
-// 상수 VolumetricCloud(Generated/RendererShaders/VolumetricCloudConstants.rsh)를 먼저 include한다. 거리는 카메라 기준이다(광선
-// 시작 = 원점).
+// 상수 VolumetricCloud(Generated/RendererShaders/VolumetricCloudConstants.rsh)를 먼저 include한다. 거리는 광선 원점 기준이다(원근은
+// 카메라 = translated 원점, 직교는 픽셀 근평면 점 — 44.5f절 VC6e).
 //
 // 사용 예:
-//   VolumetricCloudRange range = VolumetricCloudTraceRange(direction, true, depthCm);
+//   VolumetricCloudRange range = VolumetricCloudTraceRange(origin, direction, true, depthCm);
 //   if (range.trace) { const uint count = VolumetricCloudSampleCountOf(range.tMaxCm - range.tMinCm); }
 #pragma once
 
@@ -47,15 +47,17 @@ bool VolumetricCloudSphereSolutions(float3 direction, float3 centerKm, float rad
     return hit;
 }
 
-// 추적 구간이다(UE VolumetricCloud.usf:529–705 — CPU ComputeVolumetricCloudTraceRange). direction은 단위 광선 방향, depthCm은
-// 깊이 버퍼 거리다(depthTest가 거짓이면 보지 않는다).
-VolumetricCloudRange VolumetricCloudTraceRange(float3 direction, bool depthTest, float depthCm) {
+// 추적 구간이다(UE VolumetricCloud.usf:529–705 — CPU ComputeVolumetricCloudTraceRange). origin은 광선 원점(translated cm), direction은
+// 단위 광선 방향, depthCm은 원점에서 깊이 버퍼까지 거리다(depthTest가 거짓이면 보지 않는다). 직교 view(cloudProjection.x)는 원점이
+// 꼭대기 구 안이면 그리지 않고, 깊이 시험은 tMax < 먼 평면일 때만이다(44.5f절 VC6e — UE :563–569·:626).
+VolumetricCloudRange VolumetricCloudTraceRange(float3 origin, float3 direction, bool depthTest, float depthCm) {
     VolumetricCloudRange range;
     range.trace = false;
     range.reachedDepth = false;
     range.tMinCm = 0.0;
     range.tMaxCm = 0.0;
-    const float3 centerKm = cloudLayerCenterKm.xyz;
+    // 원점 기준 층 중심(km)이다.
+    const float3 centerKm = cloudLayerCenterKm.xyz - origin * VolumetricCloudCentimetersToKilometers;
     float2 top;
     float2 bottom = float2(VolumetricCloudNoSolution, VolumetricCloudNoSolution);
     if (VolumetricCloudSphereSolutions(direction, centerKm, cloudLayerRadiiKm.y, top)) {
@@ -79,9 +81,12 @@ VolumetricCloudRange VolumetricCloudTraceRange(float3 direction, bool depthTest,
 
         tMin = max(0.0, tMin) * VolumetricCloudKilometersToCentimeters;
         tMax = max(0.0, tMax) * VolumetricCloudKilometersToCentimeters;
-        bool valid = !(tMax <= tMin || tMin > cloudLayerRadiiKm.z);
+        // 직교 view는 먼 평면까지 그리므로 꼭대기 구 안의 원점은 앞을 모두 자른다(깊이 버퍼를 읽기 전 — UE :563–569).
+        const bool orthographic = cloudProjection.x > 0.0;
+        const bool orthoInside = orthographic && depthTest && length(centerKm) < cloudLayerRadiiKm.y;
+        bool valid = !orthoInside && !(tMax <= tMin || tMin > cloudLayerRadiiKm.z);
         range.reachedDepth = valid;
-        if (valid && depthTest) {
+        if (valid && depthTest && (!orthographic || tMax < cloudProjection.y)) {
             valid = !(depthCm < tMin);
             tMax = min(tMax, depthCm);
         }

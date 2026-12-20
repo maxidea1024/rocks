@@ -234,6 +234,7 @@ Result<void> D3D12Device::BeginRecording() noexcept {
 
 void D3D12Device::ResetBindings() noexcept {
     markerDepth_ = 0;
+    nativeOpen_ = false;
     boundPipeline_ = {};
     for (BoundVertexBuffer& bound : boundVertex_) {
         bound = {};
@@ -758,6 +759,7 @@ void D3D12Device::TransitionLocked(Span<const ResourceTransition> transitions) n
                     }
                 }
             }
+
             if (!matched) {
                 ++validationErrors_;
                 auto failed = Fail("transition before-state differs from the tracked state");
@@ -891,9 +893,11 @@ void D3D12Device::TrackTransition(TextureRecord& record, SlotHandle slot,
                     if (before == after) {
                         continue;
                     }
+
                     if (used == BatchCapacity) {
                         flush();
                     }
+
                     barriers[used++] = TransitionSubresource(
                         record.resource.Get(),
                         d3d12::SubresourceIndex(mip, slice, plane, record.mipLevels, record.slices),

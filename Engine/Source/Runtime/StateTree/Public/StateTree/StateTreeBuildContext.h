@@ -11,6 +11,7 @@ namespace rocks {
 
 struct ObjectAccessContext;
 class ObjectRegistry;
+class StateTreeLinker;
 class TypeRegistry;
 
 // 에셋 노드가 실행 노드를 만들 때 받는 값이다(Docs/Design/StateTree 3.6절). 컴파일이 노드마다
@@ -64,6 +65,18 @@ public:
         return nodeName_;
     }
 
+    // 지금 만드는 노드가 외부 data를 거는 linker다(6.4절). 핸들은 실행 노드에 보관한다.
+    // 실패를 무시하고 실행 노드를 돌려주면 컴파일 Error다(6.4절).
+    //
+    // 사용 예:
+    //   auto linked = context.Linker().LinkExternalData<MyComponent>(
+    //       StateTreeExternalDataRequirement::Required);
+    //   if (!linked) { return Result<UniquePtr<StateTreeRuntimeNode>>::Failure(linked.Error()); }
+    //   return context.MakeNode<MyRuntime>(linked.Value());
+    StateTreeLinker& Linker() const noexcept {
+        return *linker_;
+    }
+
 private:
     friend class StateTreeCompiler;
 
@@ -77,6 +90,7 @@ private:
     Allocator& allocator_;
     StringView treeName_;
     StringView nodeName_;
+    StateTreeLinker* linker_ = nullptr;
 };
 
 } // namespace rocks

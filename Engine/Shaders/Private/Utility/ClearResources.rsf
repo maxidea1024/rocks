@@ -75,10 +75,16 @@
 #define CLEAR_IMAGE_FORMAT rg32f
 #define CLEAR_ELEMENT float2
 #define CLEAR_VALUE asfloat(ClearWritable.value.xy)
-#else
+#elif CLEAR_FORMAT == 11
 #define CLEAR_IMAGE_FORMAT r11g11b10f
 #define CLEAR_ELEMENT float3
 #define CLEAR_VALUE asfloat(ClearWritable.value.xyz)
+#elif CLEAR_FORMAT == 12
+#define CLEAR_IMAGE_FORMAT r8
+#define CLEAR_ELEMENT float
+#define CLEAR_VALUE asfloat(ClearWritable.value.x)
+#else
+#error "ClearWritableCompute: unknown CLEAR_FORMAT"
 #endif
 
 #if CLEAR_DIMENSION == CLEAR_DIMENSION_BUFFER

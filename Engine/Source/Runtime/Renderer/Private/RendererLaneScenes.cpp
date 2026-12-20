@@ -1,22 +1,47 @@
 #include <Renderer/RendererLaneScenes.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Graphics/Device.h>
+#include <Renderer/FsrUpscaler.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/TemporalUpscalerRegistry.h>
 
 namespace rocks::render {
 
 RendererLaneScenes::RendererLaneScenes(Allocator& allocator, const RendererDesc& desc,
                                        const RendererGpuDesc& gpuDesc) noexcept
-    : renderer_(allocator, desc), gpu_(allocator, renderer_, gpuDesc) {
+    : allocator_(allocator), temporalUpscalers_(gpuDesc.temporalUpscalers),
+      renderer_(allocator, desc), gpu_(allocator, renderer_, gpuDesc) {
 }
 
-Result<void> RendererLaneScenes::Open(RenderHandleTable& handles, ShaderSet& shaders,
-                                      ShaderSet* projectShaders,
+Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTable& handles,
+                                      ShaderSet& shaders, ShaderSet* projectShaders,
                                       const SharedConstantSlotTable& slots,
                                       const RendererGpuMaterialHooks& hooks) noexcept {
     if (auto opened = gpu_.Open(shaders, projectShaders, slots); !opened) {
         return opened;
     }
+
+    // 엔진이 싣는 외부 업스케일러다(Docs/Design/Renderer 50.6절 5 등록). 지원 안 함도 등록되고
+    // 고르기가 Unsupported로 알린다. Close가 놓으므로 다시 열면 다시 등록된다.
+    auto fsr = UniquePtr<FsrUpscaler>::TryMake(allocator_, allocator_, &shaders);
+    if (!fsr) {
+        Log::Error(LogRenderer, "The FSR upscaler could not be created: {Error}",
+                   ErrorCodeName(fsr.Error()));
+        return Result<void>::Failure(fsr.Error());
+    }
+
+    if (auto registered = gpu_.SetTemporalUpscalerAdapter(
+            device.Caps(), UniquePtr<TemporalUpscalerAdapter>(Move(fsr.Value())));
+        !registered) {
+        Log::Error(LogRenderer, "The FSR upscaler could not be registered: {Error}",
+                   ErrorCodeName(registered.Error()));
+        return registered;
+    }
+
+    RegisterPluginUpscalers(device);
 
     if (projectShaders != nullptr) {
         if (auto installed = gpu_.InstallMaterialContext(handles, hooks); !installed) {
@@ -71,6 +96,8 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 아래 루프는 packet마다 ApplyFrame을 부른다(소스 수명은 ApplyFrame이 맡는다 — 48.9절 1).
+    packetsApplied_ = true;
     // 공급자 묶음 상태가 바뀌었으면 다시 판정한다(MaterialSystem 11.6절 MDS-3 세부).
     gpu_.RefreshBundleProvision();
     for (const RenderSceneId scene : removedScenes) {
@@ -115,6 +142,58 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
     }
 
     return first;
+}
+
+void RendererLaneScenes::FinishFrame(RenderLane& lane, bool executed,
+                                     Span<const RendererFramePacket> packets,
+                                     Array<RenderHandle>& retired) noexcept {
+    if (!packetsApplied_) {
+        for (const RendererFramePacket& packet : packets) {
+            ReleaseUnappliedSparseVolumeTextureSources(packet);
+        }
+    }
+
+    packetsApplied_ = false;
+    gpu_.PostEditorPickReadbacks(lane, executed, packets, retired);
+}
+
+void RendererLaneScenes::RegisterPluginUpscalers(graphics::Device& device) noexcept {
+    if (temporalUpscalers_ == nullptr) {
+        return;
+    }
+
+    for (uint32 index = 0; index < TemporalUpscalerMethodCount; ++index) {
+        const auto method = static_cast<TemporalUpscalerMethod>(index);
+        const TemporalUpscalerFactory factory = temporalUpscalers_->Factory(method);
+        if (factory == nullptr) {
+            continue;
+        }
+
+        auto made = factory(allocator_, device);
+        if (!made) {
+            Log::Error(LogRenderer,
+                       "The temporal upscaler plugin for method {Method} could not be created: "
+                       "{Error}; the method stays unregistered",
+                       index, ErrorCodeName(made.Error()));
+            continue;
+        }
+
+        if (made.Value()->Method() != method) {
+            Log::Error(LogRenderer,
+                       "The temporal upscaler plugin for method {Method} made an adapter for "
+                       "method {Adapter}; the method stays unregistered",
+                       index, static_cast<uint32>(made.Value()->Method()));
+            continue;
+        }
+
+        if (auto registered = gpu_.SetTemporalUpscalerAdapter(device.Caps(), Move(made.Value()));
+            !registered) {
+            Log::Error(LogRenderer,
+                       "The temporal upscaler plugin for method {Method} could not be registered: "
+                       "{Error}; the method stays unregistered",
+                       index, ErrorCodeName(registered.Error()));
+        }
+    }
 }
 
 void RendererLaneScenes::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {

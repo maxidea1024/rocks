@@ -350,6 +350,18 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
 
     borrow = Borrow<SettingsSectionObject>{};
 
+    // 대상 층 아래 값이다. 확정 값이 이 값과 같아진 필드는 쓰지 않고 대상 층에서 지운다(31장
+    // STD132 개정 23 — 되돌리기 화살표가 값 비교와 맞는다, UE도 아래 설정과 같은 키는 남기지
+    // 않는다).
+    String lowerText(allocator_);
+    JsonDocument lower(allocator_);
+    if (auto exported = config_.ExportBelowLayer(SettingsLayerOf(proxy.container), proxy.branch,
+                                                 proxy.section, lowerText);
+        !exported || !lower.Parse(lowerText.View()).Succeeded()) {
+        compareFailed(exported ? ErrorCode::CorruptData : exported.Error());
+        return;
+    }
+
     // 다른 맨 위 멤버의 값 글자를 values 한 곳에 모으고 범위를 적어 둔다(글자 view가 흔들리지
     // 않게 다 모은 뒤 SettingsFieldText를 만든다).
     struct Changed {
@@ -360,6 +372,7 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
 
     StringBuilder<SettingsExportTextBytes> values(allocator_);
     Array<Changed> changed(allocator_);
+    Array<StringView> restored(allocator_);
     for (const FieldSchema& field : proxy.lease.Schema().fields) {
         if (!SettingsWritesMember(proxy, field.id)) {
             continue;
@@ -369,6 +382,19 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
         const JsonValue now = after.Root().Find(tool);
         const JsonValue old = before.Root().Find(tool);
         if (!now.IsValid() || (old.IsValid() && JsonEquals(old, now))) {
+            continue;
+        }
+
+        const JsonValue base = lower.Root().Find(tool);
+        if (base.IsValid() && JsonEquals(base, now)) {
+            if (!restored.TryPushBack(tool)) {
+                Log::Error(LogSettingsEditor,
+                           "Settings {Branch}.{Section} could not be written ({Error})",
+                           proxy.branch, proxy.section, ErrorCodeName(ErrorCode::OutOfMemory));
+                AbandonWrite(proxy, ErrorCode::OutOfMemory);
+                return;
+            }
+
             continue;
         }
 
@@ -387,43 +413,63 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
         }
     }
 
-    if (changed.IsEmpty()) {
-        return;
+    // 바뀐 필드를 쓰고, 아래 층 값으로 돌아온 필드를 지운다(둘 다면 쓰기 다음 지우기 — 알림도 둘).
+    if (!changed.IsEmpty()) {
+        Array<SettingsFieldText> fields(allocator_);
+        Array<StringView> names(allocator_);
+        if (!fields.TryReserve(changed.Size()) || !names.TryReserve(changed.Size())) {
+            Log::Error(LogSettingsEditor,
+                       "Settings {Branch}.{Section} could not be written ({Error})", proxy.branch,
+                       proxy.section, ErrorCodeName(ErrorCode::OutOfMemory));
+            AbandonWrite(proxy, ErrorCode::OutOfMemory);
+            return;
+        }
+
+        for (const Changed& item : changed) {
+            (void)fields.TryPushBack(SettingsFieldText{
+                .field = item.field,
+                .value = values.View().SliceBytes(item.begin, item.end - item.begin)});
+            (void)names.TryPushBack(item.field);
+        }
+
+        const uint32 restartsBefore = CountPendingRestarts();
+        writing_ = true;
+        writingType_ = proxy.type;
+        auto written = target_.Write(proxy.container, proxy.branch, proxy.section, fields.View());
+        writing_ = false;
+        writingType_ = TypeId{};
+        if (!written) {
+            // 층 입력 거부·파일 쓰기 실패: config 값은 그대로다 — 대리 값을 되돌린다
+            // (SettingsTarget이 원인을 기록했다).
+            QueueReload(proxy.type);
+            FinishWrite(proxy, written.Error(), {}, names.View(), restartsBefore, false);
+            return;
+        }
+
+        SetBaseline(proxy.type, after);
+        CheckOutsideChanges(proxy, configBefore, names.View());
+        FinishWrite(proxy, ErrorCode::None, written.Value(), names.View(), restartsBefore, false);
     }
 
-    Array<SettingsFieldText> fields(allocator_);
-    Array<StringView> names(allocator_);
-    if (!fields.TryReserve(changed.Size()) || !names.TryReserve(changed.Size())) {
-        Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be written ({Error})",
-                   proxy.branch, proxy.section, ErrorCodeName(ErrorCode::OutOfMemory));
-        AbandonWrite(proxy, ErrorCode::OutOfMemory);
+    if (restored.IsEmpty()) {
         return;
-    }
-
-    for (const Changed& item : changed) {
-        (void)fields.TryPushBack(SettingsFieldText{
-            .field = item.field,
-            .value = values.View().SliceBytes(item.begin, item.end - item.begin)});
-        (void)names.TryPushBack(item.field);
     }
 
     const uint32 restartsBefore = CountPendingRestarts();
     writing_ = true;
     writingType_ = proxy.type;
-    auto written = target_.Write(proxy.container, proxy.branch, proxy.section, fields.View());
+    auto cleared = target_.Clear(proxy.container, proxy.branch, proxy.section, restored.View());
     writing_ = false;
     writingType_ = TypeId{};
-    if (!written) {
-        // 층 입력 거부·파일 쓰기 실패: config 값은 그대로다 — 대리 값을 되돌린다(SettingsTarget이
-        // 원인을 기록했다).
+    if (!cleared) {
         QueueReload(proxy.type);
-        FinishWrite(proxy, written.Error(), {}, names.View(), restartsBefore, false);
+        FinishWrite(proxy, cleared.Error(), {}, restored.View(), restartsBefore, true);
         return;
     }
 
     SetBaseline(proxy.type, after);
-    CheckOutsideChanges(proxy, configBefore, names.View());
-    FinishWrite(proxy, ErrorCode::None, written.Value(), names.View(), restartsBefore, false);
+    CheckOutsideChanges(proxy, configBefore, restored.View());
+    FinishWrite(proxy, ErrorCode::None, {}, restored.View(), restartsBefore, true);
 }
 
 void SettingsSession::AbandonWrite(const SettingsDocument::Proxy& proxy, ErrorCode error) noexcept {

@@ -9,6 +9,7 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderData/PostSettings.h>
+#include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/Upscaler.h>
 
@@ -108,6 +109,8 @@ struct PostTemporalInputs {
 };
 
 // view 하나의 사슬 입력이다(그래프 자원은 같은 그래프의 것).
+class TemporalUpscalerAdapter;
+
 struct PostChainInputs {
     GraphTexture sceneColor;
     // SceneColor 텍스처 폭·높이(bloom 축소의 UV)다.
@@ -137,14 +140,50 @@ struct PostChainInputs {
     // tone map을 gamma만 하는가(Renderer 42.5a절 RN6a — UE bGammaOnly: pow(색 / 노출 전 배율,
     // 1/2.2), LUT·vignette·bloom·grain·dither·sharpen 없음)다.
     bool gammaOnly = false;
+    // 출력 알파를 뒤집는가(46.4절 HO1 — RenderView::alphaInvert)다. settings->propagateAlpha가
+    // 켜졌을 때만 마지막 단(PostChainLastStage)이 a = 1 − a를 쓴다.
+    bool alphaInvert = false;
     graphics::ClearColor clear{0.0f, 0.0f, 0.0f, 1.0f};
     PostTemporalInputs temporal;
+    // TemporalAA 자리의 외부 어댑터다(50.5절 UP1 — null이면 내장 TAA). 어댑터면 history·
+    // historySize·historyPreExposure·clipToPrevClip은 읽지 않고 그 AddPasses 출력(출력 크기 HDR
+    // 장면 색, 원점 사각형)이 뒤 사슬의 장면 색과 outputs.temporalHistory다. scene은 그 history
+    // 키다.
+    TemporalUpscalerAdapter* temporalAdapter = nullptr;
+    RenderSceneId scene{};
+    // 외부 어댑터 입력이다(50.6절 UP2c·UP2d — UpscaleInputs 같은 이름 칸): 엔진 셰이더 집합, 원근
+    // near(cm), 수평·수직 tan(화각 / 2), RCAS 세기, 반투명 앞 장면 색(sceneColor와 같은 extent·view
+    // 사각형 — 없으면 null).
+    ShaderSet* engineShaders = nullptr;
+    float nearPlane = 0.0f;
+    Vec2 tanHalfFov;
+    float upscalerSharpness = 0.0f;
+    GraphTexture preTranslucencyColor{};
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
     // null이면 없음이다. TAA view만 받는다(TAA 뒤 새 텍스처에 합성 — history는 그대로). TAA가 아닌
     // view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다). MainUpsampling·원점 아닌
     // view 사각형의 UV 변환은 아직 GPU 시험이 없다(28.4.2절 RS-T26).
     GraphTexture afterMotionBlurTranslucency{};
+    // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
+    // view, UE bPassthroughAlpha).
+    bool passthroughTranslucencyAlpha = false;
 };
+
+// 표시 대상에 쓰는 사슬 단이다(29.8절 — tone map → FXAA → spatial upscale).
+enum class PostChainStage : uint8 {
+    Tonemap,
+    Fxaa,
+    Upscale,
+};
+
+// 사슬의 마지막 단(표시 대상에 쓰는 pass)이다: upscale이 있으면 upscale, 아니면 FXAA가 있으면
+// FXAA, 아니면 tone map이다. 알파 반전(46.4절 HO1)은 이 단 하나만 한다(UE는 upscale이 늘
+// 마지막이다).
+//   PostChainLastStage(true, false) == PostChainStage::Fxaa
+constexpr PostChainStage PostChainLastStage(bool fxaa, bool upscale) noexcept {
+    return upscale ? PostChainStage::Upscale
+                   : (fxaa ? PostChainStage::Fxaa : PostChainStage::Tonemap);
+}
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
 struct PostChainOutputs {

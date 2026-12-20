@@ -9,6 +9,7 @@
 - [MS2d 구현 세부 — 표면·대표 노멀·추가 출력](Surface.ko.md)(6.11절)
 - [MS2e 구현 세부 — 속성 집합·함수·레이어](FunctionsAttributes.ko.md)(6.12절)
 - [MS2f 구현 세부 — 고급·보조 노드](AdvancedNodes.ko.md)(6.13절)
+- [MS12 구현 세부 — sparse volume texture](SparseVolumeTexture.ko.md)(6.14절)
 
 ### 6.1 UE 5.8 방식
 

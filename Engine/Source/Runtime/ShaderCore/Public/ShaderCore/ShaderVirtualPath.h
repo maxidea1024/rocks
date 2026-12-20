@@ -8,12 +8,14 @@
 // 규칙 하나를 쓴다.
 //
 // 가상 경로 규칙:
-// - 루트 아래 파일이다: /Engine/…, /Project/…, /Plugin/<이름>/….
+// - 루트 아래 파일이다: /Engine/…, /Project/…, /Plugin/<이름>/…, /ThirdParty/<이름>/….
 // - 성분은 비지 않은 ASCII [A-Za-z0-9_.-]이고 "."·".."이 아니다('\\'·빈 성분 거부).
 // - 확장자: <루트>/Shared/ 아래는 .h(C++·HLSL 공용 헤더)만, 그 밖은 .rsf(엔트리)·.rsh(include).
+//   /ThirdParty/<이름>/ 아래는 include 대상(.h·.rsh)만이다 — 엔진이 들인 외부 셰이더 원문
+//   (Engine/Source/ThirdParty/<라이브러리>, ShaderSystem 개정 84)이고 엔트리는 /Engine에 둔다.
 // - 전체 길이는 MaxShaderVirtualPathBytes 미만이다.
-// 가상 디렉터리(mount 이름)는 "/Engine", "/Project", "/Plugin/<이름>"이다(이름은 비지 않은 ASCII
-// [A-Za-z0-9_-], MaxShaderPluginNameBytes 이하).
+// 가상 디렉터리(mount 이름)는 "/Engine", "/Project", "/Plugin/<이름>", "/ThirdParty/<이름>"이다
+// (이름은 비지 않은 ASCII [A-Za-z0-9_-], MaxShaderPluginNameBytes 이하).
 //
 // 사용 예:
 //   ShaderVirtualPathInfo info;
@@ -31,6 +33,7 @@ inline constexpr usize MaxShaderPluginNameBytes = 64;
 inline constexpr char EngineShaderVirtualRoot[] = "/Engine";
 inline constexpr char ProjectShaderVirtualRoot[] = "/Project";
 inline constexpr char PluginShaderVirtualPrefix[] = "/Plugin/";
+inline constexpr char ThirdPartyShaderVirtualPrefix[] = "/ThirdParty/";
 inline constexpr char GeneratedShaderDirectoryName[] = "Generated";
 inline constexpr char SharedShaderDirectoryName[] = "Shared";
 
@@ -38,7 +41,9 @@ inline constexpr char SharedShaderDirectoryName[] = "Shared";
 enum class ShaderVirtualRoot : uint8 {
     Engine,
     Project,
-    Plugin
+    Plugin,
+    // 엔진이 들인 외부 셰이더 원문(include 대상만)이다.
+    ThirdParty
 };
 
 enum class ShaderVirtualPathError : uint8 {
@@ -66,7 +71,7 @@ struct [[nodiscard]] ShaderVirtualPathCheck {
 // 가상 경로를 나눈 결과다. view는 검사한 경로를 가리킨다.
 struct ShaderVirtualPathInfo {
     ShaderVirtualRoot root = ShaderVirtualRoot::Engine;
-    // root가 Plugin이면 플러그인 이름이다.
+    // root가 Plugin이면 플러그인 이름, ThirdParty면 라이브러리 이름이다.
     StringView pluginName;
     // 마지막 성분의 확장자("rsf"·"rsh"·"h")다.
     StringView extension;

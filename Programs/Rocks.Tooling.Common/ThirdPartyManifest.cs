@@ -735,10 +735,11 @@ public sealed partial record ThirdPartyManifest(
             throw new FormatException("modifications and patch must be declared together");
         }
 
-        if (data && (compileArguments.Count != 0 || modifications.Count != 0 || !linkTimeOptimization || !sanitizerInstrumentation))
+        // 데이터도 원본 수정(modifications·patch)은 둘 수 있다 — 예: 셰이더 원문 조건식(Docs/Design/Renderer 50.6절 UP2a).
+        if (data && (compileArguments.Count != 0 || !linkTimeOptimization || !sanitizerInstrumentation))
         {
             throw new FormatException(
-                "compileArguments, linkTimeOptimization, sanitizerInstrumentation and modifications are not allowed for a data library");
+                "compileArguments, linkTimeOptimization and sanitizerInstrumentation are not allowed for a data library");
         }
 
         if (headers && (compileArguments.Count != 0 || !linkTimeOptimization || !sanitizerInstrumentation))

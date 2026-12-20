@@ -352,9 +352,10 @@ bool ScriptAssetBridge::AssetOfId(void* context, const Guid& id, TypeId target,
         return false;
     }
 
-    // 이미 에셋 표에 있으면 그 칸이다(같은 에셋은 같은 값 — a1-D3). 미해석 칸(하드 리터럴)은 아래
-    // 상주 확인을 거쳐 그 칸에 lease를 넣는다(29.32절 c4-D4).
-    if (const uint32* existing = bridge.assetIndex_.Find(asset);
+    // 이미 에셋 표에 있으면 그 칸이다(같은 에셋은 같은 값 — a1-D3, 칸 키는 원본 id — c6-D1).
+    // 미해석 칸(하드 리터럴)은 아래 상주 확인을 거쳐 그 칸에 lease를 넣는다(29.32절 c4-D4).
+    auto source = bridge.assets_->SourceAssetOf(asset);
+    if (const uint32* existing = source ? bridge.assetIndex_.Find(source.Value()) : nullptr;
         existing != nullptr && bridge.assetSlots_[*existing].lease.IsValid()) {
         const AssetSlot& slot = bridge.assetSlots_[*existing];
         if (!bridge.IsAssetOf(slot.lease, target)) {
@@ -399,7 +400,7 @@ bool ScriptAssetBridge::AssetOfId(void* context, const Guid& id, TypeId target,
     if (!adopted) {
         Log::Warning(LogScriptAssets,
                      "Engine write of asset {Asset} to a Sparks asset value was refused: the "
-                     "asset table could not grow ({Error})",
+                     "asset table could not take it ({Error})",
                      asset.value, ErrorCodeName(adopted.Error()));
         return false;
     }
@@ -1234,15 +1235,37 @@ bool ScriptAssetBridge::ResolveAsset(AssetSlot& slot) noexcept {
 }
 
 Result<uint64> ScriptAssetBridge::AdoptAsset(AssetLease&& lease) noexcept {
-    auto index = SlotFor(lease.Asset());
+    // 칸 키는 원본(논리) id다: 언어별 판의 lease(Asset()이 판 id)도 원본 칸에 든다. 그래서 hard
+    // 리터럴 칸(원본 id)과 Load 결과가 같은 값이다(25장 29.38절 c6-D1 — Localization 6.5절 LZ5d4).
+    AssetId key = lease.Asset();
+    AssetId current = key;
+    if (assets_ != nullptr) {
+        auto source = assets_->SourceAssetOf(key);
+        if (!source) {
+            return Result<uint64>::Failure(source.Error());
+        }
+
+        key = source.Value();
+        // 지금 언어의 판이다(새 lease가 그 판이면 칸의 옛 판을 바꾼다 — c6-D2).
+        auto resolved = assets_->ResolveLocalizedAsset(key);
+        if (!resolved) {
+            return Result<uint64>::Failure(resolved.Error());
+        }
+
+        current = resolved.Value();
+    }
+
+    auto index = SlotFor(key);
     if (!index) {
         return Result<uint64>::Failure(index.Error());
     }
 
     // 같은 에셋은 칸 하나다 — 칸에 lease가 있으면 새 lease는 여기서 놓인다(칸의 lease가 상주를
-    // 쥔다), 미해석 칸이면 새 lease가 그 칸을 해석한다(29.32절 c4-D4).
+    // 쥔다), 미해석 칸이면 새 lease가 그 칸을 해석한다(29.32절 c4-D4). 언어를 바꾼 뒤 칸이 옛 판을
+    // 쥐고 새 lease가 지금 언어의 판이면 새 lease로 바꾼다(c6-D2 — 그 칸의 모든 값이 새 판이다).
     AssetSlot& slot = assetSlots_[index.Value()];
-    if (!slot.lease.IsValid()) {
+    if (!slot.lease.IsValid() ||
+        (slot.lease.Asset() != current && lease.Asset() == current)) {
         slot.lease = Move(lease);
     }
 

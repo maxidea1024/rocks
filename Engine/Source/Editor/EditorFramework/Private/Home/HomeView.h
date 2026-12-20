@@ -1,0 +1,94 @@
+#pragma once
+
+#include <Core/Delegate.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Localization/Text.h>
+#include <UiCore/Element.h>
+#include <UiCore/VectorImageKey.h>
+
+namespace rocks::ui {
+
+class Button;
+class NotificationList;
+class Overlay;
+class TextLabel;
+class TextShaper;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class EditorNotifications;
+class HomeTiles;
+class RecentProjects;
+class ShellProjectSwitch;
+
+// 홈 창 본체다(Docs/Design/RocksStrata 43.4.1절 3 — UE SHomeScreen에서 웹 구획을 뺀 것). 왼쪽 열은
+// 로고·New Project(ST7f3까지 꺼짐)·My Projects, 오른쪽은 "Recent Projects" 머리 줄(See all
+// projects)과 타일 판(HomeTiles)이다. 맨 위 층은 홈 창 알림 목록이다.
+//
+// My Projects·See all projects는 onBrowse를 부른다(셸이 Project Browser 창을 연다).
+//
+// 수명: recent·projects·notifications는 본체보다 오래 산다(RunHome 수명). UI 스레드 전용이다.
+class HomeView final : public ui::Element {
+    ROCKS_UI_ELEMENT(HomeView, ui::Element)
+
+public:
+    HomeView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, RecentProjects& recent,
+             ShellProjectSwitch& projects, EditorNotifications& notifications) noexcept;
+    ~HomeView() noexcept override;
+
+    // 화면을 짓는다. 오류: 두 번 부르면 AlreadyExists, 빈 shaper InvalidArgument, 할당·셰이핑 오류.
+    Result<void> Initialize(Delegate<void()>&& onBrowse) noexcept;
+
+    // 저장소 세대가 바뀌었으면 타일을 다시 읽는다(프레임마다 부른다).
+    void Update() noexcept;
+    // 처음 키 초점 대상이다(타일 줄, 목록이 비면 My Projects — 43.4.1절 7).
+    ui::Element* InitialFocus() const noexcept;
+
+    HomeTiles* Tiles() const noexcept {
+        return tiles_.Get();
+    }
+
+    ui::Button* NewProjectButton() const noexcept {
+        return newProject_.Get();
+    }
+
+    ui::Button* MyProjectsButton() const noexcept {
+        return myProjects_.Get();
+    }
+
+    ui::Button* SeeAllProjectsButton() const noexcept {
+        return seeAll_.Get();
+    }
+
+    const SharedPtr<ui::NotificationList>& Notifications() const noexcept {
+        return notifications_;
+    }
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+
+private:
+    Result<SharedPtr<ui::Element>> BuildLeftColumn() noexcept;
+    Result<SharedPtr<ui::Element>> BuildRecentSection() noexcept;
+    // 아이콘 + 글 단추 내용이다(가운데 정렬 — 아이콘은 단추 전경색을 따른다).
+    Result<SharedPtr<ui::Element>> MakeIconLabel(const ui::VectorImageKey& icon,
+                                                 const Text& text) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    RecentProjects& recent_;
+    ShellProjectSwitch& projects_;
+    EditorNotifications& editorNotifications_;
+    Delegate<void()> onBrowse_;
+    SharedPtr<ui::Overlay> root_;
+    SharedPtr<HomeTiles> tiles_;
+    SharedPtr<ui::Button> newProject_;
+    SharedPtr<ui::Button> myProjects_;
+    SharedPtr<ui::Button> seeAll_;
+    SharedPtr<ui::NotificationList> notifications_;
+    bool initialized_ = false;
+};
+
+} // namespace rocks::editor

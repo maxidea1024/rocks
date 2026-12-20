@@ -83,8 +83,10 @@ public:
     void Redo() noexcept;
 
     // 셸 self-test 검사다(Docs/Design/RocksStrata 31장 세부 15): Edit › Configuration 항목(menus),
-    // 절 행 값이 config 값과 같고(Project Settings Physics, Editor Preferences Inspector), 쓸 층이
-    // 없으면 읽기 전용으로 보이는지 보고 캡처한다. 실패한 검사마다 Error 로그를 남기고 거짓이다.
+    // 절 행 값이 config 값과 같고(Project Settings Physics, Editor Preferences Inspector·Region &
+    // Language), 쓸 층이 없으면 읽기 전용으로 보이는지 보고 캡처한다. Region & Language는 미리보기
+    // 게임 언어 행이 후보 콤보이고 첫 후보가 원문 언어인지도 본다(Docs/Design/Localization 8.4절
+    // LZ5e4). 실패한 검사마다 Error 로그를 남기고 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context, MenuRegistry& menus) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -98,6 +100,7 @@ private:
     void ReleaseSession() noexcept;
     bool CheckProjectSettings(const PanelSelfCheckContext& context) noexcept;
     bool CheckEditorPreferences(const PanelSelfCheckContext& context) noexcept;
+    bool CheckRegionAndLanguage(const PanelSelfCheckContext& context) noexcept;
     // type 절을 고르고 row 행 값(shown)과 그 절 config 값(config)을 읽는다. 쓸 수 있는 층이 없으면
     // 읽기 전용 안내·꺼진 편집도 본다. 실패한 검사마다 Error이고 거짓이다.
     bool CheckShownSection(TypeId type, StringView row, FieldValue& shown,

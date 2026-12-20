@@ -50,12 +50,12 @@
 | 〃 | `Hair` | P3(계획 11.1절) | 같다 |
 | `BlendMode` | `Opaque`·`Masked` | RS0 | `EN/Classes/Engine/EngineTypes.h:245–248` |
 | 〃 | `Translucent`·`Additive`·`Modulate`·`AlphaComposite`(premultiplied) | RS5 | 같다 |
-| 〃 | `AlphaHoldout` | 후속(Holdout pass와 함께), 그 전에는 `Unsupported` | `EN/Classes/Engine/EngineTypes.h:253`. UE는 Unlit 전용으로 검사하고(`EN/Private/Materials/MaterialShared.cpp:6378–6382`) source alpha 모양으로 뒤를 가리는 블렌드와 전용 Holdout pass를 쓴다(`R/TranslucentRendering.cpp:2361–2364, 2482–2490`, `R/BasePassRendering.cpp:2539`) |
+| 〃 | `AlphaHoldout` | 46.7절 HO4(Holdout pass와 함께 — Unlit·BeforeDOF 전용) | `EN/Classes/Engine/EngineTypes.h:253`. UE는 Unlit 전용으로 검사하고(`EN/Private/Materials/MaterialShared.cpp:6378–6382`) source alpha 모양으로 뒤를 가리는 블렌드와 전용 Holdout pass를 쓴다(`R/TranslucentRendering.cpp:2361–2364, 2482–2490`, `R/BasePassRendering.cpp:2539`) |
 | `MaterialDomain` | `Surface` | RS0 | `EN/Public/MaterialDomain.h:12–30` |
 | 〃 | `DeferredDecal`·`LightFunction`·`PostProcess`·`Volume`·`UserInterface` | 각 기능 단계, 그 전에는 `Unsupported`(계획 14.7절) | 같다(`MD_RuntimeVirtualTexture`는 deprecated라 제외) |
 
 - **번호표(결정 RN5).** shading model 번호는 GBuffer 4 bit이므로 이 문서가 번호표(`ShadingModel`·`BlendMode`·`MaterialDomain`)의 정의 권한을 갖고 머티리얼 스키마가 참조한다. 코드 위치는 C++ `RenderData`, HLSL `/Engine/Shared/` 공용 헤더다(3.2절). 이름 표시·UI·검증은 머티리얼 쪽이다.
-- **`AlphaHoldout`(머티리얼 시스템 10.4절 D4).** UE 5.8의 활성 값이라 목록에 남기되 후속이다. 들일 때 UE처럼 `Unlit` 전용 검사, Holdout 투명 pass(10.2절), 알파를 전하는 후처리를 함께 정한다. 그 전에는 머티리얼 쪽이 `Unsupported`로 진단하고 다른 블렌드 모드로 바꾸지 않는다. UE의 Substrate 전용 값(`TranslucentColoredTransmittance`, dual source blend 요구)과 숨은 별칭은 넣지 않는다(`EN/Classes/Engine/EngineTypes.h:254–258`).
+- **`AlphaHoldout`(머티리얼 시스템 10.4절 D4).** UE 5.8의 활성 값이다. 46장(HO1 알파 전파·HO4 Holdout 투명 pass)이 들였고, 번역기가 UE처럼 `Unlit` 전용·BeforeDOF pass를 검사한다. UE의 Substrate 전용 값(`TranslucentColoredTransmittance`, dual source blend 요구)과 숨은 별칭은 넣지 않는다(`EN/Classes/Engine/EngineTypes.h:254–258`).
 - 모든 shading model은 Forward 평가와 Deferred 인코딩을 둘 다 가져야 한다(계획 14.4절). 한쪽만 있으면 그 모델은 지원표에 "경로 제한"으로 표시하고 그 경로 쿠킹이 오류다.
 
 ### 14.3 pass별 셰이더 퍼뮤테이션 요구

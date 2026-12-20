@@ -190,6 +190,11 @@ void InspectorSource::ReadDefaults() noexcept {
 }
 
 void InspectorSource::OnResetToDefault(uint64 key) noexcept {
+    // 사용자 정의 행은 배치의 되돌리기다(29장 ST6d5).
+    if (ResetCustom(key)) {
+        return;
+    }
+
     const InspectorNode* node = table_.Find(key);
     if (node == nullptr || !node->resettable) {
         Log::Warning(LogInspector, "The Inspector row {Key} cannot be reset to its default", key);
@@ -211,7 +216,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (commands_ == nullptr || IsReadOnlyNode(*node) || node->unreadable || dragKey_ != 0) {
+    if (!CanEdit() || IsReadOnlyNode(*node) || node->unreadable || dragKey_ != 0) {
         Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
                      node->persistId.View(),
                      ErrorCodeName(dragKey_ != 0 ? ErrorCode::Busy : ErrorCode::PermissionDenied));
@@ -287,6 +292,21 @@ void InspectorSource::WarnPasteText(const InspectorNode& node, StringView text,
 }
 
 bool InspectorSource::CanCopy(uint64 key) const noexcept {
+    // 사용자 정의 행은 배치의 복사 동작이다(29장 ST6d4 — 클립보드도 배치 몫).
+    if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key); custom != nullptr) {
+        if (!custom->row.copy.IsBound()) {
+            return false;
+        }
+
+        // canCopy가 비면 copy가 있음이다(29장 ST6d5 — UE CopyAction CanExecute).
+        if (!custom->row.canCopy.IsBound()) {
+            return true;
+        }
+
+        const CustomCall call(*this);
+        return custom->row.canCopy.Execute();
+    }
+
     if (platform_.writeClipboardText == nullptr) {
         return false;
     }
@@ -302,6 +322,19 @@ bool InspectorSource::CanCopy(uint64 key) const noexcept {
 }
 
 bool InspectorSource::CanPaste(uint64 key) const noexcept {
+    if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key); custom != nullptr) {
+        if (!custom->row.paste.IsBound()) {
+            return false;
+        }
+
+        if (!custom->row.canPaste.IsBound()) {
+            return true;
+        }
+
+        const CustomCall call(*this);
+        return custom->row.canPaste.Execute();
+    }
+
     if (platform_.readClipboardText == nullptr) {
         return false;
     }
@@ -355,6 +388,18 @@ Result<void> InspectorSource::CopyText(uint64 key, String& out) const noexcept {
 }
 
 void InspectorSource::OnCopy(uint64 key) noexcept {
+    if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key); custom != nullptr) {
+        if (!CanCopy(key)) {
+            Log::Warning(LogInspector, "The Inspector row {Tag} cannot be copied",
+                         custom->tag.View());
+            return;
+        }
+
+        const CustomCall call(*this);
+        custom->row.copy.Execute();
+        return;
+    }
+
     if (!CanCopy(key)) {
         Log::Warning(LogInspector, "The Inspector row {Key} cannot be copied", key);
         return;
@@ -375,6 +420,13 @@ void InspectorSource::OnCopy(uint64 key) noexcept {
 }
 
 void InspectorSource::OnPaste(uint64 key) noexcept {
+    if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
+        custom != nullptr && CanPaste(key)) {
+        const CustomCall call(*this);
+        custom->row.paste.Execute();
+        return;
+    }
+
     if (!CanPaste(key)) {
         Log::Warning(LogInspector, "The Inspector row {Key} cannot be pasted into", key);
         return;
