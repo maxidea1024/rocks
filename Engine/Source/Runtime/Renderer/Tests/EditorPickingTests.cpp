@@ -171,6 +171,9 @@ TEST(EditorPick_ResultHeightAndCapacity) {
     plan.region.size = IntVec2(100, 100);
     CHECK(render::EditorPickCapacity(plan, 50) == 50);
     CHECK(render::EditorPickCapacity(plan, 20000) == 10000);
+    // 편집 요소 id(49.8절 SP-RN2c)는 가상 행으로 용량을 늘린다(픽셀 수 상한은 그대로).
+    CHECK(render::EditorPickCapacity(plan, 50, 30) == 80);
+    CHECK(render::EditorPickCapacity(plan, 9990, 30) == 10000);
     plan.status = EditorPickStatus::Rejected;
     CHECK(render::EditorPickCapacity(plan, 50) == 0);
 }
@@ -425,7 +428,8 @@ TEST(EditorSelection_ViewDescValidation) {
 
 // 49.4절 판정: 에디터 view 안의 점은 Ok(그 view 결과 번호·자른 영역, view가 hit proxy를 그린다),
 // 출력 밖 점·에디터가 아닌 view·packet에 없는 view는 거부다(요청마다 Warning·거부 수). 요청이 없는
-// 에디터 view는 hit proxy를 그리지 않는다.
+// 에디터 view는 hit proxy를 그리지 않는다. hit proxy view만 편집 요소 정점(hitProxy 0·범위 밖
+// 제외)과 그 최대 id를 만든다(49.8절 SP-RN2c).
 TEST(Renderer_EditorPickPlansResolveAndReject) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
@@ -436,12 +440,28 @@ TEST(Renderer_EditorPickPlansResolveAndReject) {
                                        PointPick(2, views[0].id, IntVec2(64, 4)),
                                        PointPick(3, views[1].id, IntVec2(3, 4)),
                                        PointPick(4, ViewId{SlotHandle{9, 1}}, IntVec2(3, 4))};
+    render::RenderSimpleLine lines[3] = {{Vec3d(100.0, 0.0, 0.0), Vec3d(100.0, 10.0, 0.0),
+                                          render::RenderSimpleColor(255, 0, 0), 0.0f},
+                                         {Vec3d(100.0, 0.0, 0.0), Vec3d(100.0, 10.0, 0.0),
+                                          render::RenderSimpleColor(255, 0, 0), 0.0f},
+                                         {Vec3d(100.0, 0.0, 0.0), Vec3d(100.0, 10.0, 0.0),
+                                          render::RenderSimpleColor(255, 0, 0), 0.0f}};
+    lines[1].hitProxy = 4;
+    lines[2].hitProxy = render::EditorPickMaxElementProxies + 1;
+    render::RenderSimpleElementSet elements;
+    elements.collection = render::RenderSimpleElementCollection::Editor;
+    elements.lines = lines;
     RendererFramePacket packet;
     packet.scene = Scene;
     packet.views = Span<const ViewDesc>(views, 3);
     packet.editorPicks = picks;
+    packet.simpleElements = Span<const render::RenderSimpleElementSet>(&elements, 1);
     REQUIRE(renderer.ApplyFrame(packet, 1));
     REQUIRE(renderer.Views().Size() == 3);
+    CHECK(renderer.Views()[0].hitProxyElementMax == 4);
+    CHECK(renderer.Views()[0].hitProxyElements.VertexCount() == 2);
+    CHECK(renderer.Views()[1].hitProxyElements.IsEmpty() &&
+          renderer.Views()[1].hitProxyElementMax == 0);
     const Span<const EditorPickPlan> plans = renderer.EditorPicks();
     REQUIRE(plans.Size() == 4);
     CHECK(plans[0].status == EditorPickStatus::Ok && plans[0].viewResult == 0);
@@ -458,6 +478,8 @@ TEST(Renderer_EditorPickPlansResolveAndReject) {
     REQUIRE(renderer.ApplyFrame(packet, 2));
     CHECK(renderer.EditorPicks().IsEmpty());
     CHECK(!renderer.Views()[0].editorHitProxy);
+    CHECK(renderer.Views()[0].hitProxyElements.IsEmpty() &&
+          renderer.Views()[0].hitProxyElementMax == 0);
     CHECK(renderer.EditorPickRejections() == 3);
 }
 

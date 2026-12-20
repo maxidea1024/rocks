@@ -611,11 +611,19 @@ constexpr shader::ShaderTypeDesc VolumetricFogLightScatteringComputeDesc =
 constexpr shader::ShaderTypeDesc VolumetricFogFinalIntegrationComputeDesc =
     MakeVolumetricFogCompute(VolumetricFogFinalIntegrationComputeType);
 
-// 단순 요소 VS·PS다(39.5a절 RS13a — 모든 경로, PS는 출력 부호화·sprite 텍스처 Bool 차원 — 39.5c절
-// RS13c).
+// 단순 요소 VS·PS다(39.5a절 RS13a — 모든 경로, PS는 출력 부호화·sprite 텍스처·hit proxy Bool 차원 —
+// 39.5c절 RS13c·49.8절 SP-RN2c).
 constexpr shader::ShaderPermutationDimension SimpleElementDimensions[] = {
     shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_LINEAR_OUTPUT"),
-    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED")};
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED"),
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_HIT_PROXY")};
+
+// hit proxy 그림은 id byte를 그대로 쓰므로 선형 출력과 겹치지 않는다.
+bool SimpleElementPixelShouldCompile(shader::VertexInputTypeId, uint32 permutation,
+                                     const shader::ShaderFormatFacts&) noexcept {
+    return (permutation & SimpleElementHitProxyPermutationBit) == 0 ||
+           (permutation & SimpleElementLinearOutputPermutation) == 0;
+}
 
 constexpr shader::ShaderTypeDesc SimpleElementVertexDesc =
     shader::MakeShaderTypeDesc(SimpleElementVertexType, SimpleElementSource, "SimpleElementVertex",
@@ -626,6 +634,7 @@ constexpr shader::ShaderTypeDesc MakeSimpleElementPixel() noexcept {
         SimpleElementPixelType, SimpleElementSource, "SimpleElementPixel", shader::ShaderStagePixel,
         shader::ShaderTypeOwner::Engine);
     desc.permutation.dimensions = SimpleElementDimensions;
+    desc.shouldCompile = &SimpleElementPixelShouldCompile;
     return desc;
 }
 

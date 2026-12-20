@@ -7022,7 +7022,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         EditorPickPassInputs effective = inputs;
         const uint32 maxHeight = device.Caps().limits.textureSize2D;
         if (inputs.plan != nullptr && maxHeight != 0 &&
-            EditorPickResultHeight(EditorPickCapacity(*inputs.plan, inputs.gpuRows)) > maxHeight) {
+            EditorPickResultHeight(
+                EditorPickCapacity(*inputs.plan, inputs.gpuRows, inputs.elementIds)) > maxHeight) {
             if (!editorPickCapacityReported_) {
                 editorPickCapacityReported_ = true;
                 Log::Warning(LogRenderer,
@@ -7035,6 +7036,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             rejected.status = EditorPickStatus::Rejected;
             effective = EditorPickPassInputs{};
             effective.plan = &rejected;
+            effective.frame = inputs.frame;
         }
 
         auto result = AddEditorPickPasses(graph, cache, *shaders_, editorPick_, effective);
@@ -11692,6 +11694,37 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     !added) {
                     return added;
                 }
+
+                // 편집 요소(49.8절 SP-RN2c — UE DrawHitProxies의 BatchedViewElements)는 인스턴스
+                // 다음 같은 대상에 id | 요소 표지로 그린다(World는 깊이 시험·쓰기, Foreground는
+                // 위).
+                if (!view.hitProxyElements.IsEmpty()) {
+                    SimpleElementPassInputs elementInputs;
+                    elementInputs.vertices = &view.hitProxyElements;
+                    elementInputs.sceneColor = hitProxyIds;
+                    elementInputs.depth = hitProxyDepth;
+                    elementInputs.depthFormat = sceneDepthFormat_;
+                    elementInputs.sampleCount = 1;
+                    elementInputs.viewRectMin = IntVec2(0, 0);
+                    elementInputs.renderSize = editorSize;
+                    elementInputs.textures = SimpleElementTextureSource{
+                        &device, &handles, &importedTextures, &simpleSpriteFailedReports_};
+                    elementInputs.collectionMask = (1u << RenderSimpleElementCollectionCount) - 1u;
+                    elementInputs.hitProxy = true;
+                    if (auto drawn = AddSimpleElementPass(graph, cache, *shaders_, elementInputs);
+                        !drawn) {
+                        if (drawn.Error() != ErrorCode::NotFound) {
+                            return drawn;
+                        }
+
+                        if (!simpleElementShadersMissingReported_) {
+                            simpleElementShadersMissingReported_ = true;
+                            Log::Error(LogRenderer, "The engine shader set has no SimpleElement "
+                                                    "hit proxy shaders (an old cook); simple "
+                                                    "elements cannot be picked");
+                        }
+                    }
+                }
             }
 
             if (view.editorSelection) {
@@ -11738,6 +11771,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     static_cast<uint32>(renderer_->EditorPickInstanceIds().Size() / 2u);
                 pickInputs.depthTransform =
                     ComputeInvDeviceZToWorldZTransform(view.view.viewToClipNoJitter);
+                pickInputs.elementIds = view.hitProxyElementMax;
+                pickInputs.frame = renderer_->FrameNumber();
                 if (auto added = addEditorPickResult(pickInputs); !added) {
                     return added;
                 }
@@ -12213,6 +12248,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         EditorPickPassInputs pickInputs;
         pickInputs.plan = &rejected;
+        pickInputs.frame = renderer_->FrameNumber();
         if (auto added = addEditorPickResult(pickInputs); !added) {
             return added;
         }

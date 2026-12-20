@@ -1805,6 +1805,9 @@ struct alignas(16) EditorPickConstants {
     shader::ShaderUint4 clickPoint;
     // hit proxy 깊이 → view 거리 변환(View invDeviceZToWorldZTransform과 같은 식)이다.
     shader::ShaderFloat4 depthTransform;
+    // (판정 packet 프레임 번호 하위·상위 32 bit, 편집 요소 id 최대, 사각형 가상 행 수 = GPU Scene
+    // 행 수 + 요소 id 최대)다(49.8절 SP-RN2c).
+    shader::ShaderUint4 frameElements;
 };
 
 // 편집 picking 모음 CS 자원이다(49.4절 SP-RN2a). 단계마다 쓰는 멤버만 묶는다.

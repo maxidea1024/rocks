@@ -974,8 +974,11 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
         }
     }
 
+    uint32 outOfRange = 0;
     for (uint32 index = 0; index < viewCount_; ++index) {
         RenderViewResult& result = views_[index];
+        result.hitProxyElements.Clear();
+        result.hitProxyElementMax = 0;
         if (result.reflectionCapture) {
             result.simpleElements.Clear();
             continue;
@@ -1000,13 +1003,23 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
         result.simpleElements.Clear();
         // 장면 안 수집은 jitter 행렬로 TAA가 함께 거르고, PostChain 뒤 합성 수집은 jitter를 뺀
         // 행렬로 그린다(39.5b절 — 아니면 멈춘 카메라에서도 편집 선이 프레임마다 흔들린다).
-        const uint32 dropped =
+        uint32 dropped =
             BuildSimpleElementVertices(result.view, packet.simpleElements, result.view.renderSize,
                                        normalMask, SimpleElementProjection::Jittered,
                                        maxSimpleElementVertices_, result.simpleElements) +
             BuildSimpleElementVertices(result.view, packet.simpleElements, outputSize,
                                        compositeMask, SimpleElementProjection::NoJitter,
                                        maxSimpleElementVertices_, result.simpleElements);
+        // 편집 hit proxy 요소(49.8절 SP-RN2c — view가 그리는 수집 전부, hit proxy 대상 크기)다.
+        if (result.editorHitProxy) {
+            const SimpleElementHitProxyBuild built = BuildSimpleElementHitProxyVertices(
+                result.view, packet.simpleElements, EditorPickOutputSize(result.view),
+                normalMask | compositeMask, maxSimpleElementVertices_, result.hitProxyElements);
+            result.hitProxyElementMax = built.maxElementId;
+            dropped += built.dropped;
+            outOfRange += built.outOfRange;
+        }
+
         if (dropped != 0 && !simpleElementDroppedReported_) {
             simpleElementDroppedReported_ = true;
             Log::Warning(LogRenderer,
@@ -1014,6 +1027,14 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
                          "elements are not drawn (reported once)",
                          maxSimpleElementVertices_, dropped);
         }
+    }
+
+    // 범위 밖 요소 id는 picking 요청이 실린 packet마다 한 번이다(49.8절 SP-RN2c 1).
+    if (outOfRange != 0) {
+        Log::Warning(LogRenderer,
+                     "{Count} simple elements have a hit proxy id above the limit {Limit}; they "
+                     "cannot be picked this frame",
+                     outOfRange, EditorPickMaxElementProxies);
     }
 }
 

@@ -183,7 +183,13 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const uint32 capacity = EditorPickCapacity(*plan, inputs.gpuRows);
+    if (inputs.elementIds > EditorPickMaxElementProxies) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 사각형 가상 행(49.8절 SP-RN2c)이다: GPU Scene 행 다음에 요소 id k가 행 gpuRows + k − 1이다.
+    const uint32 rows = inputs.gpuRows + inputs.elementIds;
+    const uint32 capacity = EditorPickCapacity(*plan, inputs.gpuRows, inputs.elementIds);
     graphics::TextureDesc resultDesc;
     resultDesc.width = EditorPickResultWidth;
     resultDesc.height = EditorPickResultHeight(capacity);
@@ -202,12 +208,12 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
     }
 
     // 사각형만 쓰는 버퍼다(행마다 본 표시, 행 group마다 수).
-    const uint32 rowGroups = GroupsFor(inputs.gpuRows, EditorPickThreads);
+    const uint32 rowGroups = GroupsFor(rows, EditorPickThreads);
     const bool rect = accepted && plan->request.kind == EditorPickKind::Rect;
     GraphBufferView seen{};
     GraphBufferView groupCounts{};
     if (rect) {
-        auto seenBuffer = CreateEditorPickUintBuffer(graph, inputs.gpuRows, "EditorPickSeen");
+        auto seenBuffer = CreateEditorPickUintBuffer(graph, rows, "EditorPickSeen");
         auto countsBuffer = CreateEditorPickUintBuffer(graph, rowGroups, "EditorPickGroupCounts");
         if (!seenBuffer || !countsBuffer) {
             return Result<GraphTexture>::Failure(!seenBuffer ? seenBuffer.Error()
@@ -252,6 +258,8 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
                             static_cast<uint32>(plan->request.point.y), 0u, 0u};
     constants.depthTransform = {inputs.depthTransform.x, inputs.depthTransform.y,
                                 inputs.depthTransform.z, inputs.depthTransform.w};
+    constants.frameElements = {static_cast<uint32>(inputs.frame & 0xFFFF'FFFFu),
+                               static_cast<uint32>(inputs.frame >> 32), inputs.elementIds, rows};
 
     const uint32 pixels = static_cast<uint32>(region.size.x) * static_cast<uint32>(region.size.y);
     EditorPickStep steps[5] = {};
@@ -302,7 +310,7 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
                 .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
             break;
         case EditorPickStep::RectClear:
-            record.groups = EditorPickGroups(inputs.gpuRows);
+            record.groups = EditorPickGroups(rows);
             accesses.BufferView(seen, graphics::ResourceAccess::UavCompute);
             break;
         case EditorPickStep::RectMark:
@@ -311,7 +319,7 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
                 .BufferView(seen, graphics::ResourceAccess::UavCompute);
             break;
         case EditorPickStep::RectCount:
-            record.groups = EditorPickGroups(inputs.gpuRows);
+            record.groups = EditorPickGroups(rows);
             accesses.BufferView(inputs.instanceIds, graphics::ResourceAccess::SrvCompute)
                 .BufferView(seen, graphics::ResourceAccess::UavCompute)
                 .BufferView(groupCounts, graphics::ResourceAccess::UavCompute);
@@ -322,7 +330,7 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
                 .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
             break;
         case EditorPickStep::RectWrite:
-            record.groups = EditorPickGroups(inputs.gpuRows);
+            record.groups = EditorPickGroups(rows);
             accesses.BufferView(inputs.instanceIds, graphics::ResourceAccess::SrvCompute)
                 .BufferView(seen, graphics::ResourceAccess::UavCompute)
                 .BufferView(groupCounts, graphics::ResourceAccess::UavCompute)

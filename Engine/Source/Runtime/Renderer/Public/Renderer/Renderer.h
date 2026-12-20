@@ -281,8 +281,8 @@ struct RenderViewResult {
           distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
           volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
           selectionBatches(allocator), lights(allocator), lightGrid(allocator),
-          simpleElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
-          terrainDraws(allocator) {
+          simpleElements(allocator), hitProxyElements(allocator), visibleTerrain(allocator),
+          terrainLods(allocator), terrainDraws(allocator) {
     }
 
     RenderView view;
@@ -404,6 +404,10 @@ struct RenderViewResult {
     ViewLightGrid lightGrid;
     // 이 view의 단순 요소 정점([수집][깊이 그룹] — 39.5a절 RS13a, capture view는 비었다)이다.
     SimpleElementViewVertices simpleElements;
+    // 편집 hit proxy 요소 정점과 그 요소 id 최대다(49.8절 SP-RN2c — editorHitProxy view만, hitProxy
+    // 0이 아닌 요소, 출력 크기·jitter 없음).
+    SimpleElementViewVertices hitProxyElements;
+    uint32 hitProxyElementMax = 0;
     // 지형(45.2.9절 TNR1b3): 보이는 지형 행(오름차순), LOD 블록(테이블 LodCellCount 칸 — 장면에
     // 지형이 없으면 비었다), 그리기 항목(보이는 행 순서로 depth·base, Wireframe view는
     // Wireframe만)과 머티리얼 Wait로 뺀 행 수(capture view는 다시 찍는다)다.

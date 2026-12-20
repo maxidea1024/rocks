@@ -46,12 +46,16 @@ struct EditorPickShaders {
 struct EditorPickPassInputs {
     const EditorPickPlan* plan = nullptr;
     // Ok 요청만: hit proxy 색(RGBA8Unorm)·깊이(출력 크기), GPU Scene 행 → (장면 행, generation)
-    // 버퍼의 R32Uint 읽기 view, GPU Scene 행 수, hit proxy 깊이 → view 거리 변환이다.
+    // 버퍼의 R32Uint 읽기 view, GPU Scene 행 수, hit proxy 깊이 → view 거리 변환, 그 view에 그린
+    // 편집 요소 id 최대(49.8절 SP-RN2c — 0이면 요소 없음)다.
     GraphTexture hitProxyIds;
     GraphTexture hitProxyDepth;
     GraphBufferView instanceIds;
     uint32 gpuRows = 0;
     Vec4 depthTransform;
+    uint32 elementIds = 0;
+    // 판정 packet의 프레임 번호(결과 머리 — 거부 결과도 쓴다)다.
+    uint64 frame = 0;
 };
 
 // 결과를 만들지 못한 요청(장면 기록·그래프 실행·readback 게시 실패, lane이 아직 열리지 않음)에
