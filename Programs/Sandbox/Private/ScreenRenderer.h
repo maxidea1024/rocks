@@ -79,8 +79,9 @@ inline constexpr uint32 InspectorViewCount = 7;
 // HDR 표시 텍스처의 값이다(장면 가운데 cube와 같은 색 — self-test가 같은 CPU 기준을 쓴다).
 inline constexpr float InspectorHdrColor[3] = {2.0f, 1.0f, 0.5f};
 
-// lane이 남길 수 있는 capture 자리 수다(self-test가 프레임마다 다른 표시를 읽는다).
-inline constexpr uint32 MaxCaptureSlots = 64;
+// lane이 남길 수 있는 capture 자리 수다(self-test가 프레임마다 다른 표시를 읽는다 — 쿠킹
+// 텍스처 시험이 텍스처마다 두 자리를 쓰므로 TestContent 텍스처가 늘면 함께 늘린다).
+inline constexpr uint32 MaxCaptureSlots = 128;
 
 // 표시하는 텍스처의 셰이더 성분 계열이다(PixelFormatInfo::shaderType — 정수 형식은 Load 엔트리).
 enum class InspectorComponent : uint8 {
