@@ -339,6 +339,105 @@ TEST(UiFramework_ListRefreshItemsKeepsRowsOfSurvivingKeys) {
     app.SetRoot({});
 }
 
+namespace {
+
+// 키 배열을 그대로 내놓는 원본이다(순서를 바꿔 RefreshItems의 행 이동을 본다).
+class ReorderedKeySource final : public TableRowSource {
+public:
+    uint32 RootCount() const noexcept override {
+        return count;
+    }
+
+    uint64 RootKey(uint32 index) const noexcept override {
+        return keys[index];
+    }
+
+    Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override {
+        auto row = SharedPtr<ListTestRow>::TryMake(allocator, allocator);
+        if (!row) {
+            return Result<SharedPtr<Element>>::Failure(row.Error());
+        }
+
+        return Result<SharedPtr<Element>>::Success(Move(row.Value()));
+    }
+
+    Result<void> BindRow(Element&, TableItem) noexcept override {
+        ++bound;
+        return Result<void>::Success();
+    }
+
+    Result<void> UpdateRow(Element&, TableItem, TableItem) noexcept override {
+        ++updated;
+        return Result<void>::Success();
+    }
+
+    uint64 keys[4] = {1, 2, 3, 4};
+    uint32 count = 4;
+    uint32 bound = 0;
+    uint32 updated = 0;
+};
+
+} // namespace
+
+// RefreshItems는 순서가 바뀐 키의 행도 남긴다(Docs/Design/UiToolkit 53.7.2절 3항 — UE
+// ReGenerateItems의 항목 → 행 map): 행을 떼지 않고 자식 자리만 옮기며(rowsMoved) 다시 묶지
+// 않는다. 초점을 가진 행은 옮긴 뒤에도 초점을 쥔다. 빠진 키의 행만 반납하고 새 키만 묶는다.
+TEST(UiFramework_ListRefreshItemsMovesReorderedRows) {
+    constexpr float ReorderRowHeight = 20;
+    constexpr usize ReorderRows = 4;
+    SystemAllocator allocator;
+    ReorderedKeySource source;
+    Application app(allocator);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    ListView& view = *made.Value();
+    REQUIRE(view.SetRowHeight(ReorderRowHeight));
+    app.SetRoot(made.Value());
+    const auto viewport = Geometry::Root({100, ReorderRowHeight * ReorderRows}, {});
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(view.RowCount() == ReorderRows);
+    SharedPtr<Element> rows[ReorderRows];
+    for (usize row = 0; row < ReorderRows; ++row) {
+        rows[row] = view.ChildRefAt(row);
+    }
+
+    REQUIRE(app.SetFocus(0, rows[0]));
+
+    // 역순: 네 행 모두 남고 셋을 옮긴다(맨 끝 행은 나머지가 앞으로 옮겨져 자리를 잡는다).
+    view.ResetStats();
+    const uint32 bound = source.bound;
+    source.keys[0] = 4;
+    source.keys[1] = 3;
+    source.keys[2] = 2;
+    source.keys[3] = 1;
+    view.RefreshItems();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(view.RowCount() == ReorderRows);
+    for (usize row = 0; row < ReorderRows; ++row) {
+        CHECK(view.ChildAt(row) == rows[ReorderRows - 1 - row].Get());
+        CHECK(view.ItemAtRow(row).key == ReorderRows - row);
+    }
+
+    CHECK(view.Stats().rowsKept == ReorderRows && view.Stats().rowsMoved == 3);
+    CHECK(source.bound == bound && view.Stats().rowsCreated == 0);
+    CHECK(app.GetFocus(0) == rows[0]);
+
+    // 하나를 빼고 새 키를 넣으며 순서도 바꾼다: 빠진 키(3)의 행만 반납하고 새 키(9)만 묶는다.
+    view.ResetStats();
+    source.keys[0] = 1;
+    source.keys[1] = 9;
+    source.keys[2] = 4;
+    source.keys[3] = 2;
+    view.RefreshItems();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(view.ChildAt(0) == rows[0].Get() && view.ChildAt(2) == rows[3].Get() &&
+          view.ChildAt(3) == rows[1].Get());
+    CHECK(view.ItemAtRow(1).key == 9);
+    CHECK(source.bound == bound + 1 && view.Stats().rowsKept == 3);
+    CHECK(app.GetFocus(0) == rows[0]);
+    app.SetRoot({});
+}
+
 // RefreshItems는 번호로 쥔 상태를 키로 이어 간다(Docs/Design/UiToolkit 50.6절 — UE는 항목을
 // 쥔다): 앞 항목이 빠져도 범위 기준·키보드 자리는 같은 항목이고, 누르고 있던 행의 클릭은 놓을 때
 // 그대로 알린다. 보던 맨 위 항목은 같은 자리에 남는다(글이 밀리지 않는다).

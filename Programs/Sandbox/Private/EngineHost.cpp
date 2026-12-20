@@ -323,8 +323,8 @@ public:
         EnginePadInjection padInjections[MaxEnginePadInjections] = {};
         usize padInjectionCount = 0;
 #if SANDBOX_EDITOR_SOURCE
-        // 에디터 에셋 원천 호스트(선택 — `--editor-source`, Docs/Design/RocksStrata 39.3절 3)다.
-        // PumpEvents 끝에서 Tick한다. 원천 모드가 아니면 null이다. hook보다 오래 산다.
+        // 에디터 에셋 소스 호스트(선택 — `--editor-source`, Docs/Design/RocksStrata 39.3절 3)다.
+        // PumpEvents 끝에서 Tick한다. 소스 모드가 아니면 null이다. hook보다 오래 산다.
         SandboxEditorSource* editorSource = nullptr;
         // 공급 판정 캡처의 K다(`--capture-after-supply` — MaterialSystem 11.6절 MDS-4). 0이면
         // 쓰지 않는다. 쓰면 captureAtFrame은 0으로 시작하고 가라앉은 프레임에 정해진다.
@@ -336,7 +336,7 @@ public:
         : queue_(queue), options_(options), toGame_(allocator) {
     }
 
-    // 엔진 LocalPlayer가 읽는 입력 원천이다(GameInstance::SetLocalPlayerInput).
+    // 엔진 LocalPlayer가 읽는 입력 소스다(GameInstance::SetLocalPlayerInput).
     const input::InputState& Input() const noexcept {
         return input_;
     }
@@ -511,7 +511,7 @@ public:
         droppedSeen_ = dropped;
         queue_.Clear();
 #if SANDBOX_EDITOR_SOURCE
-        // 원천 준비를 거둔다(39.3절 3 — Engine 하위 시스템 단계보다 앞이라 이번 프레임에 끝난
+        // 소스 준비를 거둔다(39.3절 3 — Engine 하위 시스템 단계보다 앞이라 이번 프레임에 끝난
         // 준비를 같은 프레임에 쓴다).
         if (options_.editorSource != nullptr) {
             options_.editorSource->Tick();
@@ -676,8 +676,8 @@ private:
     // HUD 표시줄 준비를 판정한다(UG3c4c 명시 gate). 처음 준비된 프레임 R에 Info를 쓰고 capture
     // 프레임을 R + K, 종료 프레임을 R + K + 1로 정한다. 준비는 entry 수가 기대 수이고, CVar
     // `ui.input.show_keys`가 참이면 모든 아이콘이 보이고 해석기가 읽는 키가 없으며 한 번 이상
-    // 상태를 바꿨을 때, 거짓이면 보이는 아이콘이 없을 때다. 상한 프레임까지 준비되지 않으면
-    // Error다.
+    // 상태를 바꿨을 때, 거짓이면 보이는 아이콘이 없고 아이콘 자료 로드가 끝났을 때다(로드 전
+    // NotReady로 접힌 것과 구분). 상한 프레임까지 준비되지 않으면 Error다.
     void UpdateHudReadyCapture(Engine& engine) noexcept {
         if (options_.captureAfterHudReady == 0 || hudReadyExitRequested_) {
             return;
@@ -689,7 +689,7 @@ private:
                                state.Value().iconsShown == state.Value().entries &&
                                brushes_ != nullptr && !brushesLoading_ && brushes_->Revision() != 0;
             const bool hidden = state && state.Value().entries == SandboxGameHudActionCount &&
-                                state.Value().iconsShown == 0;
+                                state.Value().iconsShown == 0 && state.Value().pendingIconSets == 0;
             if (state && (state.Value().showKeys ? shown : hidden)) {
                 hudReadyFrame_ = pumped_;
                 options_.captureAtFrame = pumped_ + options_.captureAfterHudReady;
@@ -987,7 +987,7 @@ bool HasEngineCook(Allocator& allocator, StringView engineDirectory,
            exists;
 }
 
-// 엔진 셰이더 호스트에 붙인 쿠킹 라이브러리 원천이다(SSD48). 파괴하면 떼고 놓는다 — 렌더 장치·
+// 엔진 셰이더 호스트에 붙인 쿠킹 라이브러리 소스다(SSD48). 파괴하면 떼고 놓는다 — 렌더 장치·
 // lane(ScreenHost)보다 먼저 선언해 그 뒤에 파괴한다.
 class CookedShaderAttachment {
 public:
@@ -1003,7 +1003,7 @@ public:
     CookedShaderAttachment(const CookedShaderAttachment&) = delete;
     CookedShaderAttachment& operator=(const CookedShaderAttachment&) = delete;
 
-    // 엔진 에셋 Subsystem의 매니페스트(backend·셰이더 라이브러리 행 사본)로 원천을 만들어 붙인다.
+    // 엔진 에셋 Subsystem의 매니페스트(backend·셰이더 라이브러리 행 사본)로 소스를 만들어 붙인다.
     void Attach(Allocator& allocator, const EngineAssetsSubsystem& assets) noexcept {
         auto created = render::CookedManifestShaderLibraries::TryCreate(
             allocator, platform::PhysicalFileSystem(), assets.Manifest(), assets.CookedRoot());
@@ -1064,7 +1064,7 @@ private:
 // 엔진을 GameInstance(기본 맵 "Main" — PlayerStart, 첫 LocalPlayer의 SandboxPawn)로 돌린다
 // (Docs/Design/EngineRuntime 21.5절). 헤드리스는 고정 delta로 options.frames만큼, 창 모드는 실제
 // 시간으로 창이 닫히거나 frames(0이면 상한 없음)까지 돈다. 프레임 입력 상태를 첫 LocalPlayer의 입력
-// 원천으로 건다. 엔진 실패 원인은 엔진이 한 번 기록한다(호스트는 다시 기록하지 않는다).
+// 소스로 건다. 엔진 실패 원인은 엔진이 한 번 기록한다(호스트는 다시 기록하지 않는다).
 // 마지막 화면 capture를 RGBA8 PNG로 쓴다(`--capture` — Docs/Design/Renderer 23.7절 RS0b4e). lane이
 // 멈춘 뒤 부른다. 실패는 Error 로그 후 false다.
 bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
@@ -1109,15 +1109,15 @@ bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
 }
 
 #if SANDBOX_EDITOR_SOURCE
-// 원천 모드의 장치 backend다(화면 장치 선택과 원천 형식의 graphics backend 한 쌍).
+// 소스 모드의 장치 backend다(화면 장치 선택과 소스 형식의 graphics backend 한 쌍).
 struct SandboxSourceBackend {
     screen::ScreenBackend screen = screen::ScreenBackend::Auto;
     graphics::Backend graphics = graphics::Backend::D3D12;
 };
 
-// 원천 모드의 장치 backend를 정한다(Docs/Design/RocksStrata 39.3절 3 — 원천은 Engine 전에 형식이
+// 소스 모드의 장치 backend를 정한다(Docs/Design/RocksStrata 39.3절 3 — 소스는 Engine 전에 형식이
 // 정해져야 한다). `--graphics`가 고르면 그것이고 auto면 플랫폼 기본(Windows D3D12, macOS Metal,
-// 그 밖 Vulkan)이다. 창 장치도 이 backend 하나로 만든다(원천 형식과 장치 형식이 같아야 머티리얼
+// 그 밖 Vulkan)이다. 창 장치도 이 backend 하나로 만든다(소스 형식과 장치 형식이 같아야 머티리얼
 // 묶음을 쓴다).
 SandboxSourceBackend ResolveSandboxSourceBackend(screen::ScreenBackend requested) noexcept {
     switch (requested) {
@@ -1159,9 +1159,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 개발 트리는 쿠킹 없이 공급자로 돈다).
     EngineAssetsSubsystem::SetEngineOnlyDirectory(engineDirectory);
     const bool engineCook = HasEngineCook(allocator, engineDirectory, settings);
-    // 에디터 에셋 원천 모드(`--editor-source` — Docs/Design/RocksStrata 39.3절 3)다. 원천 모드면
-    // 쿠킹과 상관없이 EngineAssets를 넣고(준비 서비스가 있어 원천 모드가 된다) 쿠킹 셰이더
-    // 라이브러리를 붙이지 않는다(엔진·머티리얼 셰이더는 개발 공급자). 창 장치는 원천 backend로
+    // 에디터 에셋 소스 모드(`--editor-source` — Docs/Design/RocksStrata 39.3절 3)다. 소스 모드면
+    // 쿠킹과 상관없이 EngineAssets를 넣고(준비 서비스가 있어 소스 모드가 된다) 쿠킹 셰이더
+    // 라이브러리를 붙이지 않는다(엔진·머티리얼 셰이더는 개발 공급자). 창 장치는 소스 backend로
     // 만든다.
     const bool sourceMode = options.editorSourceProject != nullptr;
     screen::ScreenBackend deviceBackend = options.graphics;
@@ -1276,7 +1276,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 #endif
 
 #if SANDBOX_EDITOR_SOURCE
-    // 프로젝트 세션·원천 호스트다(39.3절 3). bridge보다 먼저 선언해 Engine·bridge 뒤, 장치·창보다
+    // 프로젝트 세션·소스 호스트다(39.3절 3). bridge보다 먼저 선언해 Engine·bridge 뒤, 장치·창보다
     // 먼저 부서진다(호스트 소멸이 Stop, 세션 소멸이 Close — Engine이 준비자를 먼저 놓는다).
     SandboxEditorSource editorSource;
     if (sourceMode) {
@@ -1318,7 +1318,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     const EngineAssetsSubsystem* engineAssets = engine.GetSubsystem<EngineAssetsSubsystem>();
-    // 원천 모드를 골랐는데 EngineAssets가 원천을 쓰지 않으면(asset.editor_source를 끈 설정 등)
+    // 소스 모드를 골랐는데 EngineAssets가 소스를 쓰지 않으면(asset.editor_source를 끈 설정 등)
     // 매니페스트 모드로 조용히 돌지 않고 끝낸다(39.3절 3).
     if (sourceMode && (engineAssets == nullptr || !engineAssets->Stats().editorSource)) {
         Log::Error(LogSandboxHost,
@@ -1346,7 +1346,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         return exported && stopped ? 0 : 1;
     }
 
-    // 창 모드면 장치와 렌더 lane을 시작한다. 엔진 셰이더를 열 원천이 없거나(Release·Android)
+    // 창 모드면 장치와 렌더 lane을 시작한다. 엔진 셰이더를 열 소스가 없거나(Release·Android)
     // 장치·lane을 만들지 못하면 렌더 없이 계속한다(빈 프레임 경로, 18.5절 1항). 그 구간이 시작 화면
     // Shaders 단계다(첫 프레임까지 — SplashScreen 8.3절).
     if (shaderStepDeclared) {
@@ -1354,9 +1354,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     if (window && options.render) {
-        // 쿠킹 원천이 있으면 그 backend 순서로 장치를 고르고(auto), 셰이더 없는 쿠킹이면 장치를
-        // 만들지 않는다(SSD48 — UE 전용 서버의 NullDrv 자리). 원천 모드는 원천 backend 하나로
-        // 만든다(deviceBackend — 쿠킹 원천을 붙이지 않는다).
+        // 쿠킹 소스가 있으면 그 backend 순서로 장치를 고르고(auto), 셰이더 없는 쿠킹이면 장치를
+        // 만들지 않는다(SSD48 — UE 전용 서버의 NullDrv 자리). 소스 모드는 소스 backend 하나로
+        // 만든다(deviceBackend — 쿠킹 소스를 붙이지 않는다).
         const render::CookedShaderLibrarySource* source = cooked.Source();
         const bool shaderless = source != nullptr && source->Backends().IsEmpty();
         // 플러그인이 올린 Vulkan 확장 요청·업스케일러 공장(Renderer 50.7절 UP3a2·UP3c — 호스트
@@ -1424,7 +1424,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                     if (connection && connection.Value()->Start()) {
                         sceneCaches = Move(caches.Value());
                         sceneConnection = Move(connection.Value());
-                        // 원천 실행이면 기본 머티리얼 셰이더 묶음 게시를 기다린다(MDS-3c).
+                        // 소스 실행이면 기본 머티리얼 셰이더 묶음 게시를 기다린다(MDS-3c).
                         sceneConnection->AttachShaderHost(
                             modules.Services().Find<render::EngineShaderHost>());
                         bridge.AttachSceneCaches(sceneCaches.Get());
@@ -1518,7 +1518,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         bridge.ForgetShaderStep();
     }
 
-    // 첫 LocalPlayer(DedicatedServer면 없다)의 입력 원천이다. bridge는 엔진 Shutdown 뒤까지 산다.
+    // 첫 LocalPlayer(DedicatedServer면 없다)의 입력 소스다. bridge는 엔진 Shutdown 뒤까지 산다.
     auto attached = client.WithInstance([&](GameInstance& instance) noexcept -> Result<void> {
         if (instance.LocalPlayerCount() == 0) {
             return Result<void>::Success();
@@ -1845,7 +1845,7 @@ bool CheckTerminationRequestBridge() noexcept {
 }
 
 // 입력 경로: 자식을 4 프레임 돌리며 2번째 PumpEvents에서 큐에 KeyDown(W)를 넣게 한다. 큐 →
-// InputState → LocalPlayer 입력 원천 → PlayerController 스냅숏 → SandboxPawn 로그로 이어져야 한다
+// InputState → LocalPlayer 입력 소스 → PlayerController 스냅숏 → SandboxPawn 로그로 이어져야 한다
 // (창 펌프가 넣는 이벤트와 같은 자리, 순서는 프레임 번호로 정해진다).
 bool CheckInjectedInputReachesPawn() noexcept {
     const platform::ProcessArgument arguments[] = {
@@ -1975,7 +1975,7 @@ Result<UniquePtr<TextService>> StartSandboxTextService(LogHost& host,
     HostTextServiceDesc desc;
     desc.engineDir = engineDirectory;
     desc.arguments = options.arguments;
-    desc.setting = ReadCultureSetting();
+    desc.cultureSettingName = CultureSettingName;
     desc.useOsLanguages = options.window && options.frames == 0 && options.capturePath == nullptr &&
                           !options.ignoreInput;
     desc.config = &config;
@@ -1986,7 +1986,7 @@ Result<UniquePtr<TextService>> StartSandboxTextService(LogHost& host,
 // 창 모드의 시작 화면을 띄운다(Docs/Design/SplashScreen 4·7·10절). 띄우지 않기로 했거나 띄우지
 // 못했으면 빈 값이다(못 띄웠으면 Warning, 안 띄우는 사유는 Debug 로그). 설정은 부팅 값
 // (ui.splash.*)이고, 제목이 비면 "Rocks Sandbox"다. 시작 진행(시작 작업·단계 구간)을 열어 그 상태
-// 원천을 스플래시에 준다 — ProgressHub가 켜져 있지 않으면 진행 없이(막대 불확정) 띄운다. 진행
+// 소스를 스플래시에 준다 — ProgressHub가 켜져 있지 않으면 진행 없이(막대 불확정) 띄운다. 진행
 // 문구는 textContext(엔진 부트의 TextService — Docs/Design/Localization 8.3절)로 푼다.
 SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& options,
                                 StringView engineDirectory,
@@ -3391,7 +3391,7 @@ bool CheckSandboxHudHiddenKeys(StringView root) noexcept {
         {"--capture", 9},
         {capture.CStr(), capture.View().ByteCount()},
         {"--capture-after-hud-ready", 25},
-        {SandboxHudCaptureAfter, 1},
+        {SandboxHudCaptureAfter, sizeof(SandboxHudCaptureAfter) - 1},
         {"--set=ui.input.show_keys=false", 30},
         {assignment.CStr(), assignment.View().ByteCount()}};
     static char errorText[SelfTestOutputBytes];
@@ -3446,7 +3446,7 @@ uint32 CheckSandboxHud() noexcept {
         {"--capture", 9},
         {capture.CStr(), capture.View().ByteCount()},
         {"--capture-after-hud-ready", 25},
-        {SandboxHudCaptureAfter, 1},
+        {SandboxHudCaptureAfter, sizeof(SandboxHudCaptureAfter) - 1},
         {assignment.CStr(), assignment.View().ByteCount()}};
     static char errorText[SelfTestOutputBytes];
     const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
@@ -3802,7 +3802,7 @@ uint32 CheckSandboxHudPixels() noexcept {
         {"--capture", 9},
         {capture.CStr(), capture.View().ByteCount()},
         {"--capture-after-hud-ready", 25},
-        {SandboxHudCaptureAfter, 1},
+        {SandboxHudCaptureAfter, sizeof(SandboxHudCaptureAfter) - 1},
         {assignment.CStr(), assignment.View().ByteCount()}};
     static char errorText[SelfTestOutputBytes];
     const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));

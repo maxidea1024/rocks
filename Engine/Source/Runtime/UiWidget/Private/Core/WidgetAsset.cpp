@@ -1,4 +1,8 @@
 #include <UiWidget/Core/WidgetAsset.h>
+#include <UiWidget/Lists/ListViewWidget.generated.h>
+#include "../Animation/WidgetAnimationEventFunctions.h"
+#include "../Animation/WidgetAnimationProperties.h"
+#include <Core/Text/NamePool.h>
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
 #include <UiWidget/Binding/WidgetEventCatalog.h>
 
@@ -18,7 +22,8 @@ namespace rocks::ui {
 
 WidgetAsset::WidgetAsset(Allocator& allocator) noexcept
     : animations_(allocator), controller_(ClassRef<UserWidget>::Of<UserWidget>()),
-      bindings_(allocator), eventBindings_(allocator), extensions_(allocator) {
+      bindings_(allocator), eventBindings_(allocator), animationEventBindings_(allocator),
+      extensions_(allocator) {
 }
 
 Result<void> WidgetAsset::Initialize(ObjectRegistry& objects) noexcept {
@@ -86,7 +91,57 @@ Result<void> WidgetAsset::AddEventBinding(WidgetEventBinding binding) noexcept {
     return eventBindings_.TryPushBack(binding);
 }
 
+Result<void> WidgetAsset::AddAnimationEventBinding(WidgetAnimationEventBinding binding) noexcept {
+    if (binding.animation == Guid{} || binding.function == Guid{} ||
+        binding.event > WidgetAnimationEvent::Finished) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return animationEventBindings_.TryPushBack(binding);
+}
+
+Span<const WidgetAnimationEventBinding> WidgetAsset::AnimationEventBindings() const noexcept {
+    return animationEventBindings_.View();
+}
+
 namespace {
+
+// 속성 트랙(여백·색)의 속성이 값 객체 형식 owner(slot 트랙이면 대상의 slot 형식 — 없으면 빈 ID)의
+// 테이블에 있고 종류가 맞는지 본다(53.6.2절 4항 — RUI1018). 오류: 없음 NotFound, 종류 다름
+// TypeMismatch, 이름을 읽지 못함은 그 오류.
+Result<void> CheckAnimationProperty(ObjectRegistry& source, const WidgetAnimationTrack& track,
+                                    TypeId owner) noexcept {
+    if (owner == TypeId{}) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    NamePool* names = source.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto name = names->Acquire(track.parameter);
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    auto type = source.Types().Acquire(owner);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    auto found = FindWidgetAnimationProperty(type.Value(), track.slot, name.Value().View());
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    const bool margin = found.Value().kind == WidgetAnimationPropertyKind::Margin;
+    if (margin != IsMarginChannel(static_cast<WidgetAnimationChannel>(track.channel))) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return Result<void>::Success();
+}
 
 // 실패 원인을 diagnostic에 쓰고 error로 실패한다.
 Result<WidgetTemplate> CompileFail(WidgetCompileDiagnostic* diagnostic,
@@ -99,6 +154,7 @@ Result<WidgetTemplate> CompileFail(WidgetCompileDiagnostic* diagnostic,
         diagnostic->widget = widget;
         diagnostic->field = field;
         diagnostic->slot.Clear();
+        diagnostic->entryCode = WidgetCompileDiagnosticCode::None;
         (void)diagnostic->slot.TryAssign(slot);
     }
 
@@ -111,8 +167,8 @@ constexpr ContextId WidgetMergeContext{0x5747543452474d31ull, 1};
 // 사슬 에셋 하나에서 읽어 둔 값이다(두 Registry를 오가므로 빌림 없이 값으로 옮긴다).
 struct ChainAsset {
     explicit ChainAsset(Allocator& allocator) noexcept
-        : animations(allocator), bindings(allocator), events(allocator), extensions(allocator),
-          slots(allocator), slotNames(allocator) {
+        : animations(allocator), bindings(allocator), events(allocator), animationEvents(allocator),
+          extensions(allocator), slots(allocator), slotNames(allocator) {
     }
 
     ChainAsset(ChainAsset&&) noexcept = default;
@@ -125,6 +181,8 @@ struct ChainAsset {
     Array<ObjectHandle> animations;
     Array<WidgetBinding> bindings;
     Array<WidgetEventBinding> events;
+    // 애니메이션 사건 결합이다(53.6.3절 3항 — 사슬 위에서 아래 순서).
+    Array<WidgetAnimationEventBinding> animationEvents;
     // 확장 자료다(에셋 Registry의 handle — 53.5.1절 1항).
     Array<ObjectHandle> extensions;
     // 이름 있는 slot 내용(저장 순서)과 그 이름이다.
@@ -164,7 +222,8 @@ Result<void> RestoreGraph(ObjectGraphStage& stage, ConstructionContext& transact
 
 struct WidgetCompileSource {
     explicit WidgetCompileSource(Allocator& allocator) noexcept
-        : animations(allocator), bindings(allocator), events(allocator), extensions(allocator) {
+        : animations(allocator), bindings(allocator), events(allocator), animationEvents(allocator),
+          extensions(allocator) {
     }
 
     struct Clip {
@@ -185,6 +244,8 @@ struct WidgetCompileSource {
     Array<Clip> animations;
     Array<Field> bindings;
     Array<WidgetEventBinding> events;
+    // 애니메이션 사건 결합이다(53.6.3절 3항 — 사슬 위에서 아래 순서).
+    Array<WidgetAnimationEventBinding> animationEvents;
     // 사슬 위(부모)에서 아래 순서의 확장 자료 handle이다(source Registry — 53.5.1절 1항).
     Array<ObjectHandle> extensions;
 };
@@ -227,6 +288,14 @@ StringView WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode code) noexcep
         return "ViewModelBindingModeInvalid";
     case WidgetCompileDiagnosticCode::ViewModelConversionInvalid:
         return "ViewModelConversionInvalid";
+    case WidgetCompileDiagnosticCode::AnimationPropertyInvalid:
+        return "AnimationPropertyInvalid";
+    case WidgetCompileDiagnosticCode::AnimationEventInvalid:
+        return "AnimationEventInvalid";
+    case WidgetCompileDiagnosticCode::ListEntryInvalid:
+        return "ListEntryInvalid";
+    case WidgetCompileDiagnosticCode::ListEntryViewModelInvalid:
+        return "ListEntryViewModelInvalid";
     }
 
     return "Unknown";
@@ -260,6 +329,10 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
         if (auto added = parts.events.TryPushBack(binding); !added) {
             return Result<WidgetTemplate>::Failure(added.Error());
         }
+    }
+
+    if (auto added = parts.animationEvents.TryAppend(animationEventBindings_.View()); !added) {
+        return Result<WidgetTemplate>::Failure(added.Error());
     }
 
     if (auto added = parts.extensions.TryAppend(extensions_.View()); !added) {
@@ -315,6 +388,10 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
 
         for (usize index = 0; copied && index < asset.eventBindings_.Size(); ++index) {
             copied = entry.events.TryPushBack(asset.eventBindings_[index]);
+        }
+
+        if (copied) {
+            copied = entry.animationEvents.TryAppend(asset.animationEventBindings_.View());
         }
 
         if (!copied) {
@@ -710,6 +787,10 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
         }
 
         if (added) {
+            added = parts.animationEvents.TryAppend(entry.animationEvents.View());
+        }
+
+        if (added) {
             added = parts.extensions.TryAppend(entry.extensions.View());
         }
 
@@ -748,6 +829,7 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
 
     WidgetTemplate result(allocator);
     result.controller_ = parts.controller;
+    result.eventCatalog_ = events;
     ObjectGraphSaveOptions options;
     options.externals = GraphExternalPolicy::Include;
     options.writeNodeTable = true;
@@ -755,6 +837,8 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
     Array<ObjectHandle> nodes(allocator);
     // 트리 노드 형식이다(결합 검사 — 트리 Registry 범위 밖에서 쓴다).
     Array<TypeId> nodeTypes(allocator);
+    // 트리 노드 위젯의 slot 형식이다(slot이 없거나 위젯이 아니면 빈 ID — 속성 트랙 검사 RUI1018).
+    Array<TypeId> slotTypes(allocator);
     {
         ObjectAccessScope scope(treeAccess);
         const auto tree = parts.tree;
@@ -797,6 +881,10 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
             }
         }
 
+        if (auto sized = slotTypes.TryResize(nodes.Size()); !sized) {
+            return Result<WidgetTemplate>::Failure(sized.Error());
+        }
+
         for (usize i = 1; i < nodes.Size(); ++i) {
             auto parent = objects.GetOuter(treeAccess, nodes[i]);
             if (!parent) {
@@ -831,6 +919,18 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
             if (!inserted) {
                 return Result<WidgetTemplate>::Failure(inserted.Error());
             }
+
+            const ObjectHandle slot = widget.Value().Get().Value()->Slot();
+            if (slot.IsNull()) {
+                continue;
+            }
+
+            auto slotType = objects.AcquireType(treeAccess, slot);
+            if (!slotType) {
+                return Result<WidgetTemplate>::Failure(slotType.Error());
+            }
+
+            slotTypes[i] = slotType.Value().Schema().id;
         }
 
         // Explicit navigation 대상은 이 트리의 Widget이어야 한다(51.9절 RUI1009).
@@ -845,6 +945,34 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
             }
 
             const Widget& value = *widget.Value().Get().Value();
+            // 목록 노드의 엔트리 에셋은 기록만 하고 WidgetTemplateLibrary가 푼다(53.7.3절 2항).
+            if (auto list = objects.Resolve<ListViewWidget>(treeAccess, nodes[i])) {
+                const ListViewWidget& view = *list.Value().Get().Value();
+                const SoftObjectRef<WidgetAsset>& entry = view.EntryWidgetAssetRef();
+                if (!entry.IsNull()) {
+                    // 클래스와 에셋을 둘 다 주었거나 대표 객체가 아닌 객체를 가리킴(RUI1020).
+                    if (!view.EntryWidgetClass().IsNull() || entry.objectPath.ByteCount() != 0) {
+                        return CompileFail(diagnostic,
+                                           WidgetCompileDiagnosticCode::ListEntryInvalid,
+                                           ErrorCode::InvalidArgument, value.StableId());
+                    }
+
+                    WidgetTemplate::EntryAsset record(allocator);
+                    record.nodeIndex = i;
+                    record.asset = entry.asset;
+                    record.widget = value.StableId();
+                    if (auto named = record.viewModel.TryAssign(view.EntryViewModel()); !named) {
+                        return Result<WidgetTemplate>::Failure(named.Error());
+                    }
+
+                    if (auto kept = result.entryAssets_.TryPushBack(Move(record)); !kept) {
+                        return Result<WidgetTemplate>::Failure(kept.Error());
+                    }
+                }
+            } else if (list.Error() != ErrorCode::TypeMismatch) {
+                return Result<WidgetTemplate>::Failure(list.Error());
+            }
+
             for (uint8 direction = 0; direction <= static_cast<uint8>(FocusDirection::Previous);
                  ++direction) {
                 const NavigationBoundary rule =
@@ -878,7 +1006,8 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
             }
 
             const auto* clip = borrowed.Value().Get().Value();
-            if (clip->StableId() == Guid{} || clip->Tracks().IsEmpty() ||
+            if (clip->StableId() == Guid{} ||
+                (clip->Tracks().IsEmpty() && clip->EventKeys().IsEmpty()) ||
                 !math::IsFinite(clip->Duration()) || clip->Duration() <= 0) {
                 return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
             }
@@ -906,6 +1035,43 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
                                        WidgetCompileDiagnosticCode::AnimationTargetMissing,
                                        ErrorCode::NotFound, track.target);
                 }
+
+                if (!IsPropertyChannel(static_cast<WidgetAnimationChannel>(track.channel))) {
+                    continue;
+                }
+
+                // 값 객체 형식이다: 빈 대상은 UserWidget 자신(slot이 없다), 그 밖은 트리 노드나 그
+                // slot이다.
+                TypeId owner{};
+                if (track.target == Guid{}) {
+                    owner = track.slot ? TypeId{} : controller.Value().Schema().id;
+                } else {
+                    const usize node = *targets.Find(track.target);
+                    owner = track.slot ? slotTypes[node] : nodeTypes[node];
+                }
+
+                if (auto checked = CheckAnimationProperty(source, track, owner); !checked) {
+                    return CompileFail(diagnostic,
+                                       WidgetCompileDiagnosticCode::AnimationPropertyInvalid,
+                                       checked.Error(), clip->StableId());
+                }
+            }
+
+            // 이벤트 키: 시각 규칙과 controller 함수 규칙이다(53.6.3절 1항 — RUI1019).
+            if (auto keys = ValidateWidgetAnimationEventKeys(clip->EventKeys(), clip->Duration());
+                !keys) {
+                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::AnimationEventInvalid,
+                                   keys.Error(), clip->StableId());
+            }
+
+            for (const auto& key : clip->EventKeys()) {
+                auto function = FindWidgetAnimationEventFunction(
+                    source.Types(), controller.Value().Schema().id, key.function);
+                if (!function) {
+                    return CompileFail(diagnostic,
+                                       WidgetCompileDiagnosticCode::AnimationEventInvalid,
+                                       function.Error(), clip->StableId());
+                }
             }
 
             auto type = source.AcquireType(access, entry.clip);
@@ -927,6 +1093,26 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
                 return Result<WidgetTemplate>::Failure(stored.Error());
             }
         }
+    }
+
+    // 애니메이션 사건 결합: 사슬의 애니메이션이고 controller 함수 규칙을 지킨다(53.6.3절 3항 —
+    // RUI1019, 대상 칸은 결합의 애니메이션 ID).
+    for (const auto& binding : parts.animationEvents) {
+        if (!clipIds.Contains(binding.animation)) {
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::AnimationEventInvalid,
+                               ErrorCode::NotFound, binding.animation);
+        }
+
+        auto function = FindWidgetAnimationEventFunction(
+            source.Types(), controller.Value().Schema().id, binding.function);
+        if (!function) {
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::AnimationEventInvalid,
+                               function.Error(), binding.animation);
+        }
+    }
+
+    if (auto copied = result.animationEvents_.TryAppend(parts.animationEvents.View()); !copied) {
+        return Result<WidgetTemplate>::Failure(copied.Error());
     }
 
     // 노드·클립 형식이 type의 파생인지다(형식 테이블로 본다 — Registry 범위가 필요 없다).

@@ -14,7 +14,7 @@ struct WireframeVaryings {
 };
 
 WireframeVaryings WireframeVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    const uint instanceIndex = GpuSceneInstanceIndex(instanceId);
+    const uint instanceIndex = GetVertexInputInstanceIndex(instanceId);
     const GpuSceneInstance instance = LoadGpuSceneInstance(instanceIndex);
     WireframeVaryings varyings;
     varyings.position =

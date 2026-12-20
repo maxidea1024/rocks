@@ -17,14 +17,15 @@
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
+#include <RenderData/RenderTerrainDesc.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: subsurface
 // profile 추가 → profile 갱신 → 머티리얼 추가 → 머티리얼 갱신 → 메시 추가 → 인스턴스 제거 →
 // 인스턴스 추가 → 변환 갱신 → 플래그 갱신 → 머티리얼 배정 → 메시 제거 → 머티리얼 제거 → profile
-// 제거(23.4절 표·32.6.5절 — 같은 packet에서 인스턴스를 지우거나 다른 머티리얼로 다시 묶은 뒤 옛
+// 제거(23.4절 테이블·32.6.5절 — 같은 packet에서 인스턴스를 지우거나 다른 머티리얼로 다시 묶은 뒤 옛
 // 머티리얼을 지우고, 그 머티리얼이 놓은 profile을 지울 수 있다). 같은 목록 안 같은 id 명령은 목록
-// 순서다. 머티리얼·메시는 장면이 아니라 렌더러 전역 표다(장면 여럿이 같이 쓴다).
+// 순서다. 머티리얼·메시는 장면이 아니라 렌더러 전역 테이블이다(장면 여럿이 같이 쓴다).
 //
 // 변환은 행 벡터 p·M(cm)이다(UE와 같다 — Renderer 1절).
 namespace rocks::render {
@@ -118,8 +119,8 @@ struct RenderInstanceFlagsUpdate {
 };
 
 struct SceneChangeList {
-    // subsurface profile 추가·갱신(렌더러 전역 표 — Docs/Design/Renderer 32.6.5절)이다. 머티리얼
-    // 추가·갱신 앞이라 머티리얼이 같은 packet의 새 profile을 가리킬 수 있다.
+    // subsurface profile 추가·갱신(렌더러 전역 테이블 — Docs/Design/Renderer 32.6.5절)이다.
+    // 머티리얼 추가·갱신 앞이라 머티리얼이 같은 packet의 새 profile을 가리킬 수 있다.
     Span<const RenderSubsurfaceProfileAdd> subsurfaceProfileAdds;
     Span<const RenderSubsurfaceProfileUpdate> subsurfaceProfileUpdates;
     // sparse volume texture 추가(렌더러 전역 표 — Docs/Design/Renderer 48.8절 2)다. 머티리얼
@@ -172,6 +173,11 @@ struct SceneChangeList {
     Span<const RenderHeterogeneousVolumeId> heterogeneousVolumeRemoves;
     Span<const RenderHeterogeneousVolumeAdd> heterogeneousVolumeAdds;
     Span<const RenderHeterogeneousVolumeUpdate> heterogeneousVolumeUpdates;
+    // 지형 component(Docs/Design/Renderer 45.2.2절 TNR1 — 지역 안개 볼륨 다음, 머티리얼 제거 앞에
+    // 제거 → 추가 → 값 교체 순으로 적용 — 같은 packet의 머티리얼 추가를 가리킬 수 있다)다.
+    Span<const RenderTerrainId> terrainRemoves;
+    Span<const RenderTerrainAdd> terrainAdds;
+    Span<const RenderTerrainUpdate> terrainUpdates;
     // 참이면 skyLight로 장면 sky light 값을 바꾼다(present 거짓이면 없앰).
     bool skyLightChanged = false;
     RenderSkyLightDesc skyLight;
@@ -193,5 +199,41 @@ struct SceneChangeList {
     // 않는다. 게임 lane은 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 보낸다.
     RenderMaterialId engineDefaultMaterial;
 };
+
+// 변경 목록에 렌더러가 장면을 바꿀 항목이 있는가다. 렌더러 PathTracing 장면 무효화(Docs/Design/
+// Renderer 35.2절 RS11b — UE InvalidatePathTracedOutput을 부르는 변경들)와 Realtime이 꺼진 에디터
+// viewport의 다시 그리기 판정(Docs/Design/RocksStrata 37.13절 4)이 같이 쓴다. 목록·바뀜 표시·기본
+// 머티리얼을 본다. pendingLoads는 packet마다 싣는 지금 값이라 보지 않는다. 천 갱신(clothUpdates)은
+// 매 packet 오므로 목록 유무로 보지 않는다(값이 바뀐 갱신은 렌더러가
+// RenderScene::ClothChangeFrame으로 따로 본다 — 38.5e절 RS12e). sparse volume texture 스트리밍
+// 요청(sparseVolumeTextureRequests)도 소비자가 프레임마다 다시 싣는 지금 값이라 보지 않는다(48.9절
+// 2 — 재생 프레임 바뀜은 이종 볼륨 값 교체로 온다). SceneChangeList에 칸을 더하면 여기에도
+// 더한다.
+//
+// 사용 예(받아들여진 packet마다):
+//   if (HasSceneChanges(packet.changes)) { views.NotifySceneChanged(packet.scene); }
+inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
+    const bool lists =
+        !changes.subsurfaceProfileAdds.IsEmpty() || !changes.subsurfaceProfileUpdates.IsEmpty() ||
+        !changes.materialAdds.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
+        !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
+        !changes.transforms.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
+        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.decalRemoves.IsEmpty() || !changes.decalAdds.IsEmpty() ||
+        !changes.decalUpdates.IsEmpty() || !changes.localFogVolumeRemoves.IsEmpty() ||
+        !changes.localFogVolumeAdds.IsEmpty() || !changes.localFogVolumeUpdates.IsEmpty() ||
+        !changes.heterogeneousVolumeRemoves.IsEmpty() ||
+        !changes.heterogeneousVolumeAdds.IsEmpty() ||
+        !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
+        !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
+        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
+    return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
+           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
+}
 
 } // namespace rocks::render

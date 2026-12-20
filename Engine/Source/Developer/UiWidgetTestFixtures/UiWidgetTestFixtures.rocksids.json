@@ -3,6 +3,69 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::trace",
+      "id": "8d7f81889e534bb0aa127c7304f99c1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureInventory::anyItems",
+      "id": "c025060d174a4d949033507e3a7ac28e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureInventory::items",
+      "id": "8e0d69c6fe704c758123c4170848f670",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureInventory::nested",
+      "id": "5f5f228284924021a34126ffa5ecff99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureInventory::quietItems",
+      "id": "232543eea6b24ad9bf8091899645b381",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureInventory::rareItems",
+      "id": "4ffc45c43eae408da44a3386ea1ed7f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureInventory::weight",
+      "id": "04b9338035664aab89d4a34b5bd506f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureItem::children",
+      "id": "5b840466d3db4dc49f42eca3c76d2d18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureItem::owned",
+      "id": "9861726762c049c0be5e33941c74f79a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui_widget_fixture::ViewModelFixturePlayer::quietStats",
       "id": "c658e54204214779a5a0f56b678406a2",
       "aliases": [],
@@ -24,6 +87,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureRareItem::rarity",
+      "id": "6086071eb3f54755abf4e30ffd9d963f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui_widget_fixture::ViewModelFixtureScreen::player",
       "id": "35d4b20eff2548f8b86af092cbd09922",
       "aliases": [],
@@ -40,6 +110,76 @@
       "kind": "field",
       "name": "rocks::ui_widget_fixture::ViewModelFixtureStats::quiet",
       "id": "3e44d42f5e434d2e9dd58299ac996e82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Count",
+      "id": "b7d35259883f42608d16171824f4b10c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Global",
+      "id": "ece2b652e2b24f41bc49d4fd0747845b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Halt",
+      "id": "e532b506f9074e0fa2bb1f258b40bf80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Hold",
+      "id": "5bfcff91148f4998999c83873f6d47fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::MarkA",
+      "id": "0ca8bb4b42d94323b4cdcc9927bba717",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::MarkB",
+      "id": "47d1e2a397bb4b1ab4beebf4b557f485",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::MarkC",
+      "id": "ee4d693ff9734e2a8a48410af9ce94dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Refuse",
+      "id": "55f43efd8dfa4937ad0abad46e4b0a31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Rewind",
+      "id": "8ca3593bad6540d29422cd6f4999d3ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Take",
+      "id": "9280f7e51e8c41b68f06393dac7ec20a",
       "aliases": [],
       "retired": false
     },
@@ -87,6 +227,34 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen",
+      "id": "cfe6eeb75804445fbc2da57a012d4283",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui_widget_fixture::ListEntryFixtureWidget",
+      "id": "4d04789f069249c7986f339937dec388",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureInventory",
+      "id": "c2eea5a7d99547c487c76df421073a59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureItem",
+      "id": "0702b4a6b8f44b68bee8d1dfb632e1fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui_widget_fixture::ViewModelFixtureMath",
       "id": "2d4ecbed423e4eb08b90cffe21dc92be",
       "aliases": [],
@@ -96,6 +264,13 @@
       "kind": "type",
       "name": "rocks::ui_widget_fixture::ViewModelFixturePlayer",
       "id": "1da037622154432dbebf8c6c49e3f921",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureRareItem",
+      "id": "bb26f7591000472dbdb4f6f5feb14dbd",
       "aliases": [],
       "retired": false
     },

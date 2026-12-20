@@ -474,17 +474,20 @@ public:
     // 22 A2g — AssetImportIds, 기본은 모두 새 id).
     //
     // 오류(failure 진단): Initialize 전·잠금 아님·원본 없음 InvalidArgument, 경로 규칙 InvalidPath,
-    // 별칭·점유(색인 밖 디스크 파일 포함 — 원본을 읽기 전) DuplicatePath / AlreadyExists, 지정
-    // 출력 항목 규칙(키·0 id·같은 키·상한 MaxImportOutputs - 1) InvalidImportOption /
-    // InvalidArgument(detail = 항목 번호), 지정 id 점유 DuplicateAssetId / AlreadyExists(related =
-    // 그 id), 지정 출력 키를 임포터가 만들지 않음 InvalidImportOption / InvalidArgument(detail =
-    // 항목 번호), 임포터 없음(이름·확장자·표 없음)·원본 확장자의 기본이 다름
-    // UnsupportedSourceFormat / NotFound·Unsupported, 역할이 임포터 roles와 다름·옵션 대입 오류
-    // InvalidImportOption / InvalidArgument, 원본 루트 표·원본 위치(상대 경로 등)·읽기 오류
-    // InvalidSource / 그 오류, 원본 없음 MissingSource / NotFound, 원본 합 상한 InvalidSource /
-    // CapacityExceeded, 옵션도 설정도 아닌 이름 UnknownProperty / InvalidArgument(detail = 대입
-    // 번호), 임포터 실패(Fail로 남긴 진단 또는 None), 주 출력을 만들지 않음 InvalidArgument, 설정
-    // 대입 오류 InvalidArgument(진단 None — diagnostics), 기록 쓰기·저장의 오류, 할당 실패.
+    // 집합이 쓰기 보호하는 마운트(EditorPackageSet::ProtectsMount — 편집기의 `/Engine`)
+    // PermissionDenied(진단 None — 원본을 읽기 전), OpenAsset 대상·전파 대상이 쓰기 보호
+    // PermissionDenied(진단 None, asset = 그 대상), 별칭·점유(색인 밖 디스크 파일 포함 — 원본을
+    // 읽기 전) DuplicatePath / AlreadyExists, 지정 출력 항목 규칙(키·0 id·같은 키·상한
+    // MaxImportOutputs - 1) InvalidImportOption / InvalidArgument(detail = 항목 번호), 지정 id 점유
+    // DuplicateAssetId / AlreadyExists(related = 그 id), 지정 출력 키를 임포터가 만들지 않음
+    // InvalidImportOption / InvalidArgument(detail = 항목 번호), 임포터 없음(이름·확장자·표
+    // 없음)·원본 확장자의 기본이 다름 UnsupportedSourceFormat / NotFound·Unsupported, 역할이 임포터
+    // roles와 다름·옵션 대입 오류 InvalidImportOption / InvalidArgument, 원본 루트 표·원본
+    // 위치(상대 경로 등)·읽기 오류 InvalidSource / 그 오류, 원본 없음 MissingSource / NotFound,
+    // 원본 합 상한 InvalidSource / CapacityExceeded, 옵션도 설정도 아닌 이름 UnknownProperty /
+    // InvalidArgument(detail = 대입 번호), 임포터 실패(Fail로 남긴 진단 또는 None), 주 출력을
+    // 만들지 않음 InvalidArgument, 설정 대입 오류 InvalidArgument(진단 None — diagnostics), 기록
+    // 쓰기·저장의 오류, 할당 실패.
     //
     // 사용 예:
     //   const AssetImportSourceInput sources[] = {{DefaultImportSourceRole, "C:/Art/Rock.png"}};
@@ -509,7 +512,8 @@ public:
     //
     // 오류(failure 진단): Initialize 전·잠금 아님 InvalidArgument, 경로 규칙 InvalidPath, 없음
     // NotFound(진단 None), 같은 경로 키 둘 DuplicatePath, 같은 id 둘 DuplicateAssetId(주 출력·출력
-    // — asset), 읽기 전용 NewerVersion / Unsupported, 기록 없음·참조 기록(related = owner)·출력의
+    // — asset), 읽기 전용 NewerVersion / Unsupported, 집합이 쓰기 보호하는 마운트
+    // PermissionDenied(진단 None, asset = 주 출력), 기록 없음·참조 기록(related = owner)·출력의
     // 기록이 이 owner의 참조 기록이 아님(asset·related) InvalidArgument, 주 출력·출력이 열려 있음
     // Busy(asset), 임포터 없음 UnsupportedSourceFormat / Unsupported, 기록 임포터 버전이 더 새
     // NewerVersion / Unsupported, 기록 역할이 임포터 roles와 다름·모르는 바꾸기 역할·`--source=`의
@@ -600,6 +604,30 @@ public:
     Result<void> FixDuplicateId(const AssetDatabaseLock& lock, StringView path,
                                 AssetFixIdResult& result, Array<EditorWarning>* warnings = nullptr,
                                 AssetDiagnostic* failure = nullptr) noexcept;
+
+    // text-fix-ids `--apply`의 에셋 하나다(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙"
+    // e2b1c — Strata의 TextSyncAssetWriter가 부른다): path(지금 이름 — 별칭으로 풀지 않는다)의 색인
+    // 항목을 찾아 그 AssetId가 expected인지 보고, 에셋 문구 가운데 id가 chosen에 든 것만
+    // DeriveDuplicatedTextId(expected, 옛 id)로 바꿔 같은 경로에 쓴다(EditorPackageSet::
+    // ReissueTextIds). 경로로 찾아 expected와 대조하는 것은 모은 뒤 그 경로가 여전히 같은 에셋인지
+    // 보기 위해서다(다른 에셋에 쓰지 않는다). `/Engine` 경로도 받는다(AssetId가 그대로다 —
+    // 엔진 쓰기 잠금이 필요하다).
+    //
+    // 사용 예(호스트 writer):
+    //   auto reissued = service.ReissueTextIds(lock, entry.path.View(), entry.id, oldIds,
+    //                                          &warnings, &failure);
+    //
+    // 인자: chosen은 비지 않은 GuidLess 엄격 오름차순·null 없는 목록이고 호출 동안만 쓴다.
+    // warnings·failure는 null일 수 있다.
+    //
+    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·잠금 아님
+    // InvalidArgument, 경로 규칙 InvalidPath / InvalidArgument, 없음 NotFound(진단 None), 같은 경로
+    // 키 둘 DuplicatePath / AlreadyExists, 찾은 AssetId가 expected와 다름 WrongContext(진단 None,
+    // asset = 찾은 id, related = expected), EditorPackageSet::ReissueTextIds의 오류(같은 id 파일이
+    // 둘이면 열기의 DuplicateAssetId — 어느 파일인지 가리지 않고 쓰지 않는다), 할당 실패.
+    Result<void> ReissueTextIds(const AssetDatabaseLock& lock, StringView path, AssetId expected,
+                                Span<const Guid> chosen, Array<EditorWarning>* warnings,
+                                AssetDiagnostic* failure) noexcept;
 
     // asset-duplicate <path|AssetId> <새 path>: 원본을 열고(열기와 같다 — 별칭을 따른다) 그 메모리
     // 상태를 새 id로 새 경로에 쓴다(7.1절 17 A2e3b — EditorPackageSet::Duplicate). 대상 경로가

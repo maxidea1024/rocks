@@ -921,7 +921,7 @@ TEST(MaterialTexture_AntialiasedTextureMask) {
     empty.Connect(lonely, "Result", OutputNodeId, "AmbientOcclusion");
     MaterialTranslation missing(env.allocator);
     REQUIRE(TranslateTextures(empty, missing));
-    CHECK(HasMessage(missing, "UMaterialExpressionAntialiasedTextureMask> Missing input texture"));
+    CHECK(HasMessage(missing, "AntialiasedTextureMask> Missing input texture"));
 }
 
 // 가상 샘플 종류: 가상 텍스처를 끈 형식은 비가상 처리 함수로 샘플하고(UE ApplyMaterialSamplerType),
@@ -1037,8 +1037,10 @@ TEST(MaterialTexture_ViewMipBiasConditions) {
     CHECK(FindSample(small)->immediate[1] == static_cast<uint64>(IrTextureMipMode::Implicit));
 
     MaterialTranslation post(env.allocator);
-    REQUIRE(TranslateTextures(fixture, post,
-                              Traits(BlendMode::AlphaComposite, MaterialDomain::PostProcess)));
+    // PostProcess는 알파 출력일 때만 Opacity를 쓴다(5.6.1절 MS11).
+    MaterialTraitsDesc postTraits = Traits(BlendMode::AlphaComposite, MaterialDomain::PostProcess);
+    postTraits.postProcess.outputAlpha = true;
+    REQUIRE(TranslateTextures(fixture, post, postTraits));
     REQUIRE(post.succeeded);
     REQUIRE(FindSample(post) != nullptr);
     CHECK(FindSample(post)->immediate[1] == static_cast<uint64>(IrTextureMipMode::Implicit));

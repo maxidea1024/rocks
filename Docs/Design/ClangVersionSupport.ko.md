@@ -1,6 +1,6 @@
 # Clang 버전 지원 설계
 
-기준일: 2026-11-21, 개정 12. Clang 22가 JSON AST에서 `ElaboratedType`을 없애, MetaCompiler가 읽던 타입 철자가 바뀌었다. 이 문서는 두 가지를 정한다.
+기준일: 2026-12-18, 개정 13. Clang 22가 JSON AST에서 `ElaboratedType`을 없애, MetaCompiler가 읽던 타입 철자가 바뀌었다. 이 문서는 두 가지를 정한다.
 - **정규 형식 탐침**: MetaCompiler가 타입 철자를 첫 실행 JSON의 `qualType`·`desugaredQualType`에서 읽지 않고, Clang이 출력한 정규 형식(완전 한정 철자)으로 읽게 한다. 그러면 Clang 21과 22의 AST 모양 차이가 철자에 닿지 않는다.
 - **도구 모음 버전 정책**: 검증한 LLVM 버전, `ROCKS_MSVC_TOOLSET`, `Build/InstallLlvm.ps1`, CI, 그리고 MSVC 14.44 고정을 언제 푸는지.
 
@@ -229,6 +229,13 @@ NATIVE 멤버의 강한 참조(RMC2205)·WorldOnly 소유자 형질(RMC2206) 재
 - 정수 인자의 `value`는 덤퍼가 64비트 2의 보수로 낸다(`bool` true와 `unsigned long long` 최댓값이 -1, 실측). 그래서 패턴의 매개변수 형식(`NonTypeTemplateParmDecl`, pack 원소 포함)으로 쓴다(개정 4): `bool`이면 `true`·`false`, 그 밖은 `static_cast<P>(값LL)`이다. P는 builtin이면 그대로, 템플릿의 형식 매개변수면 그 인자의 정규 철자(`IntegerSequence<T, T...>`), enum·typedef면 템플릿을 둘러싼 이름공간에 같은 줄로 연 별칭(`namespace probe { using rocksCanonParam_N_0 = Kind; }`)이다. 클래스 안 템플릿은 둘러싼 클래스로 한정한 철자(`::probe::Outer::E`)로도 묻고 답한 쪽을 쓴다. 틀린 쪽은 변환 실패로 거부되므로 두 답이 갈리지 않는다.
 - 부를 수 없는 특수화: 템플릿 템플릿 인자, 주소·`nullptr`·class 값 인자, 다른 매개변수에 기대는 매개변수 형식(`typename T::X`, `auto`). 이런 레코드와 열쇠 질문이 실패한 레코드는 열쇠가 없다. 걷기가 같은 식별자의 형식에 닿아 열쇠로 찾지 못하면 그 이유를 붙여 cannot verify다(4.5절).
 - 열쇠를 얻은 특수화(와 그 안의 레코드)의 필드·base·사실 질문은 열쇠 답(정규 철자, `::`를 붙인다)으로 부른다.
+- **명시적 특수화는 쓴 인자 그대로 출력된다**(개정 13). Clang 22는 명시적 특수화(`template <> struct Hash<Name>`)를 가리키는 형식을 정의에 쓴 인자 그대로(`rocks::Hash<Name>`) 낸다. 그래서 `HashMap<Name, int>`의 형식 인자 `qualType`도, 탐침 답도 `rocks::HashMap<rocks::Name, int, rocks::Hash<Name>, rocks::Equal<rocks::Name>>`가 되어 전역 범위에서 `Name`을 찾지 못한다(`unknown type name`, Clang 22.1.8 `-ast-dump=json` 실측). 처리는 이렇다.
+  - 첫 실행 색인이 두 테이블을 모은다. 하나는 형식 인자의 형식 트리(포인터·참조·const 안 포함)에서 `RecordType`의 `decl`이 특수화인 노드마다 그 출력 → 특수화 노드 id들이다. 다른 하나는 특수화 노드 id → 노드의 정규 형식 인자다. 클래스 템플릿 노드 안의 명시적 특수화·명시적 인스턴스화는 인자 없는 참조로만 나오므로 인자가 있는 노드에서만 정한다. 값 인자가 있는 특수화는 넣지 않는다.
+  - 정규 철자의 이름 부분(마지막 템플릿 인자 목록 앞)은 **쓴 철자의 것**을 그대로 쓴다. 첫 실행 노드의 선언 경로는 어휘적 위치라서, 이름공간 밖 명시적 특수화·전역의 명시적 인스턴스화(노드가 전역에 있다)·클래스 템플릿 특수화 안 멤버 템플릿(`Outer<int>::In<Key>` — 경로에 `Outer`의 인자가 없다)에서 틀린다(리뷰 실측). 인자는 노드의 정규 인자 가운데 쓴 철자의 인자 수만큼 앞에서 쓴다. Clang은 끝의 기본 인자를 생략하므로, 이렇게 해야 암시적 인스턴스화가 같은 철자가 되어 버려진다(기본 인자를 펼치거나 inline 이름공간을 넣지 않는다).
+  - 같은 쓴 철자가 서로 다른 정규 철자로 갈리면 바꾸지 않는다(열쇠 질문이 실패해 cannot verify로 드러난다).
+  - 색인이 끝나면 레코드 철자(Spelling·Query)는 익명 이름공간 칸을 뺀 쌍으로(SpellArgument가 그 칸을 뺀다), base 철자와 탐침 답은 Clang 출력 그대로의 쌍으로 다시 쓴다. 정규 인자 안의 다른 명시적 특수화도 바꾸도록 더 바뀌지 않을 때까지(많아야 쌍 수 + 1번) 되풀이한다. 앞이 식별자이거나 다른 이름공간 한정(`outer::rocks::…`)이면 같은 철자로 보지 않는다. 그래서 열쇠·걷기·생성 철자가 같은 정규 철자를 쓴다.
+  - 남은 한계: 전역의 명시적 인스턴스화(`extern template struct ns::T<…>;`) 노드는 템플릿 매개변수를 찾지 못해 원래대로 부를 수 없는 레코드다(값으로 닿으면 cannot verify, 엔진 헤더에는 없다).
+  - 시험: `Meta.CanonicalClosureNamesExplicitSpecializationArguments`(기본 인자·겹침·포인터 인자·익명 이름공간·명시적 특수화 안의 명시적 특수화·특수화 안 멤버 템플릿·전역 명시적 인스턴스화를 받고, 생성 철자에 기본 인자가 펼쳐지지 않음), `Meta.CanonicalClosureJudgesExplicitSpecializationFields`(명시적 특수화 필드의 Object 포인터를 직접·겹친 경우 모두 거부).
 
 **걷기.** 1단계 탐침이 NATIVE 멤버의 정규 철자를 준 뒤, C#이 그 철자를 걸으며 값으로 닿는 형식을 모은다: 배열 원소, 템플릿 인자, 색인 레코드의 필드와 base.
 - **템플릿 인자 걷기는 하한으로 남긴다**(비소유 템플릿 `WeakObjectRef`·`SoftObjectRef` 제외, 지금 `ClangAstParser.Traits.cs:66–76`). `Optional`·`Result`·`Variant`·`InlineArray`·`SharedPtr`는 T를 `alignas(T) unsigned char storage_[]`에 숨기므로(`Optional.h:209`, `Result.h:108`, `Variant.h:325`, `InlineArray.h:267`, `SharedPtr.h:93`) 필드로는 T가 보이지 않는다. `Optional<ObjectRef<X>>`는 인자 걷기만 잡는다. 지우는 것은 **패턴 필드 근사**(특수화를 패턴 필드로 대신 걷던 것)뿐이다.
@@ -488,3 +495,4 @@ UE와 다르게 정한 점:
 | 10(완료) | 2026-11-21 | CLG4 완료 기준 확인: Foundation CI 실행 44828601118(3ba331ad)이 Windows(LLVM 22.1.8·이미지 기본 MSVC)·macOS 전 단계 성공. 상태를 "구현 완료"로. |
 | 11(구현 기록) | 2026-11-21 | 로컬 설치 위치: `InstallLlvm.ps1`·`InstallFormatter.ps1`에 `-ToolchainRoot`(기본 `<저장소>/out/toolchains`)를 더했다. 개발 PC는 저장소 밖 고정 위치(Windows `%LOCALAPPDATA%\Rocks\toolchains`)에 받아 사용자 PATH·`ROCKS_CLANG_FORMAT`에 남긴다. `out`을 지워도 PATH가 깨지지 않게 하려는 것이다. 버린 대안: 설치 스크립트가 사용자 PATH를 직접 고치는 옵션(레지스트리 `REG_EXPAND_SZ` 보존·변경 알림 broadcast까지 맞춰야 하고 이 PC의 PATH를 바꾸지 않고는 시험할 수 없다) — 대신 [빌드 환경 설정](../Guides/BuildEnvironment.ko.md)이 화면 단계로 안내한다. CI는 그대로 기본 위치를 쓴다 |
 | 12(리뷰 반영) | 2026-11-21 | 설치 마법사 리뷰 반영. (가) STL1000 조건은 `#error STL1000`과 `_EMIT_STL_ERROR(STL1000, …)` 두 형식을 받는다(14.44·14.52 실제 헤더는 뒤 형식이라 지금까지 조건을 못 찾았다, 6.2절). (나) Visual Studio 17.8·MSVC 14.38.33130 하한을 `Build/Toolchain.json` `visualStudio`에 두고 Rocks.Build(vswhere `-version`·`VCToolsVersion` 확인)와 설치 마법사가 함께 읽는다(UE 5.8 `Windows_SDK.json`과 같은 값, 6.2절). (다) clang-format wheel(플랫폼별 URL·SHA-256)과 macOS·Linux .NET SDK 압축 파일(URL·SHA-512)을 `Build/Toolchain.json`으로 옮겨 `InstallFormatter.ps1`과 `Setup.sh`가 같은 출처를 쓴다(6.1절 표 밖의 설치 원본) |
+| 13(수정) | 2026-12-18 | shadow 메타에서 `SkeletalMeshComponent::bodyOverrideSource_`(`HashMap<Name, int32>`)가 RMC2205 cannot verify로 거부됐다. 원인은 Clang 22가 명시적 특수화 `Hash<Name>`·`Hash<Guid>`를 쓴 인자 그대로 내는 것이다. 4.4절에 명시적 특수화 철자 다시 쓰기를 더했다(첫 실행 색인의 두 테이블, 이름 부분은 쓴 철자에서·인자는 쓴 인자 수만큼, 레코드 철자·base·탐침 답). 리뷰(명시적 인스턴스화·특수화 안 멤버 템플릿의 이름, 기본 인자 펼침, 익명 이름공간, 포인터 안 특수화, 갈리는 철자)를 반영했다 |

@@ -786,6 +786,75 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             reload();
             break;
         }
+        case Opcode::CallD: {
+            // 떼어 낸 실행 요청(ScriptRuntime 50장 dl-D5): 창의 인자를 session 큐에 복사하고 다음
+            // 명령으로 간다(결과 없음). 시작은 가장 바깥 진입 끝이다(dl-D2). 큐만 쓰므로 중첩
+            // 진입에서도 된다. 초기값 캡처 중에는 host 호출처럼 막힌다(dl-D1).
+            if (session_ == nullptr || HostCallsBlocked()) {
+                return MakeFault(VmFaultKind::ContractViolation, at, steps);
+            }
+
+            const uint32 refIndex = DecodeBx(word);
+            const BytecodeRef& ref = module.refs[refIndex];
+            const VmLinkedModule* target = link_;
+            uint32 callee = ref.detail;
+            if (ref.kind == BytecodeRefKind::ImportedFunction) {
+                const VmLinkedModule::Import& import = link_->imports_[refIndex];
+                if (import.module == nullptr || !import.module->Linked() ||
+                    !import.module->ImportsLinked() ||
+                    import.generation != import.module->generation_ ||
+                    import.function >= import.module->Module().functions.Size()) {
+                    return MakeFault(VmFaultKind::ContractViolation, at, steps);
+                }
+
+                target = import.module;
+                callee = import.function;
+            } else if (ref.kind != BytecodeRefKind::Function) {
+                return MakeFault(VmFaultKind::ContractViolation, at, steps);
+            }
+
+            const Frame& caller = frames_[frames_.Size() - 1];
+            const BytecodeFunction& current = module.functions[caller.function];
+            const BytecodeFunction& called = target->Module().functions[callee];
+            constexpr uint32 scalarBank = static_cast<uint32>(BytecodeBank::Scalar);
+            constexpr uint32 refBank = static_cast<uint32>(BytecodeBank::Ref);
+            constexpr uint32 bufBank = static_cast<uint32>(BytecodeBank::Buf);
+            // 다른 모듈 함수는 여기서 대상 모양을 본다(같은 모듈은 verifier가 본다).
+            if (called.returnSlots != 0 || called.parameters[refBank] == 0) {
+                return MakeFault(VmFaultKind::ContractViolation, at, steps);
+            }
+
+            for (uint32 bank = 0; bank < BytecodeBankCount; ++bank) {
+                if (called.parameters[bank] >
+                    uint32(current.frame[bank]) - current.registers[bank]) {
+                    return MakeFault(VmFaultKind::ContractViolation, at, steps);
+                }
+            }
+
+            const uint64* scalarWindow = s + current.registers[scalarBank];
+            const uint64* refWindow = r + current.registers[refBank];
+            VmBuffer* const* bufferWindow = b + current.registers[bufBank];
+            const uint32 instance = session_->Find(refWindow[0]);
+            if (instance == NoBytecodeIndex) {
+                return MakeFault(VmFaultKind::ContractViolation, at, steps);
+            }
+
+            ErrorCode error = ErrorCode::None;
+            fault = session_->QueueLaunch(
+                *target, callee, instance,
+                Span<const uint64>(scalarWindow, called.parameters[scalarBank]),
+                Span<const uint64>(refWindow + 1, called.parameters[refBank] - 1u),
+                Span<VmBuffer* const>(bufferWindow, called.parameters[bufBank]), error);
+            if (error != ErrorCode::None) {
+                return failed(error);
+            }
+
+            if (fault != VmFaultKind::None) {
+                return MakeFault(fault, at, steps);
+            }
+
+            break;
+        }
         case Opcode::CallV: {
             // 가상 호출(6.5절): host가 대상을 정한다 — native는 그 자리에서, Sparks 함수는 frame을
             // 만든다(같은 창 규칙).
@@ -1002,7 +1071,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
                 fault = CallHost(op, word, 0, banks, error);
                 settle();
             } else {
-                fault = CallLanguage(DecodeBx(word), window, limits.memoryBytes, error);
+                fault = CallLanguage(DecodeBx(word), window, limits.memoryBytes, at, error);
             }
             if (error != ErrorCode::None) {
                 return failed(error);

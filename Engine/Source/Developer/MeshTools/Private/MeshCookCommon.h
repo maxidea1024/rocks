@@ -18,6 +18,7 @@
 #include <MeshSource/MeshSourceData.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <MeshTools/MeshCookWarning.h>
+#include <MeshTools/MeshSectionEditing.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <Object/StructRefArray.h>
 #include <Platform/Memory.h>
@@ -31,7 +32,7 @@ inline constexpr usize HeaderStreamBytes = 4 + 8 + 8;
 // 머리 bounds(상자 6 double·반지름)·경고 항목·섹션 항목 byte다.
 inline constexpr usize HeaderBoundsBytes = 8 * 7;
 inline constexpr usize HeaderWarningBytes = 4 + 4;
-inline constexpr usize HeaderSectionBytes = 4 * 5 + 5;
+inline constexpr usize HeaderSectionBytes = 4 * 5 + 6;
 // LOD 하나의 앞 고정부(정점 수·data byte·위치·tangent 기저·UV 수·색)와 뒤 고정부(index 형식·
 // index·섹션 수)다.
 inline constexpr usize HeaderLodStreamBytes = 4 + 8 + HeaderStreamBytes * 2 + 4 + HeaderStreamBytes;
@@ -167,7 +168,7 @@ Result<void> ReadHeaderLodStreams(ByteReader& reader, Lod& lod) noexcept {
     return Result<void>::Success();
 }
 
-// LOD 뒷부분(index 형식·index·섹션 수와 섹션 다섯 정수·다섯 bool)을 쓴다.
+// LOD 뒷부분(index 형식·index·섹션 수와 섹션 다섯 정수·여섯 bool)을 쓴다.
 template <class Lod>
 void PutHeaderLodIndices(ByteWriter& writer, const Lod& lod) noexcept {
     writer.WriteU32LE(lod.indexFormat);
@@ -184,6 +185,7 @@ void PutHeaderLodIndices(ByteWriter& writer, const Lod& lod) noexcept {
         writer.WriteU8(section.visibleInRayTracing ? 1 : 0);
         writer.WriteU8(section.affectDistanceFieldLighting ? 1 : 0);
         writer.WriteU8(section.forceOpaque ? 1 : 0);
+        writer.WriteU8(section.disabled ? 1 : 0);
     }
 }
 
@@ -211,7 +213,7 @@ Result<void> ReadHeaderLodIndices(ByteReader& reader, Lod& lod) noexcept {
         value.triangleCount = reader.ReadU32LE();
         value.minVertex = reader.ReadU32LE();
         value.maxVertex = reader.ReadU32LE();
-        uint8 flags[5] = {};
+        uint8 flags[6] = {};
         for (uint8& flag : flags) {
             flag = reader.ReadU8();
             if (flag > 1) {
@@ -224,6 +226,7 @@ Result<void> ReadHeaderLodIndices(ByteReader& reader, Lod& lod) noexcept {
         value.visibleInRayTracing = flags[2] != 0;
         value.affectDistanceFieldLighting = flags[3] != 0;
         value.forceOpaque = flags[4] != 0;
+        value.disabled = flags[5] != 0;
         (void)lod.sections.TryPushBack(value);
     }
 
@@ -326,41 +329,6 @@ inline Result<void> AcquireSlotNames(NamePool& names,
     return Result<void>::Success();
 }
 
-// 섹션 하나의 유효 섹션 정보다(found면 표 항목, 아니면 슬롯 대응 — 5.5.2절 6).
-struct SectionChoice {
-    bool found = false;
-    MeshSectionInfo info;
-};
-
-inline const MeshSectionInfoEntry* FindSection(Span<const MeshSectionInfoEntry> table, int32 lod,
-                                               int32 section) noexcept {
-    for (const MeshSectionInfoEntry& entry : table) {
-        if (entry.lod == lod && entry.section == section) {
-            return &entry;
-        }
-    }
-
-    return nullptr;
-}
-
-// 원본 LOD lod의 섹션 section 정보다(그 LOD → LOD 0 → 없음 — UE FMeshSectionInfoMap::Get).
-inline SectionChoice ChooseSection(Span<const MeshSectionInfoEntry> table, uint32 lod,
-                                   uint32 section) noexcept {
-    SectionChoice choice;
-    const MeshSectionInfoEntry* entry =
-        FindSection(table, static_cast<int32>(lod), static_cast<int32>(section));
-    if (entry == nullptr) {
-        entry = FindSection(table, 0, static_cast<int32>(section));
-    }
-
-    if (entry != nullptr) {
-        choice.found = true;
-        choice.info = entry->info;
-    }
-
-    return choice;
-}
-
 // 원본 LOD lod의 섹션 groups개 정보를 빌드 입력(표에 없으면 슬롯 대응)과 패킹 플래그(표에 없으면
 // 기본값)로 고른다.
 inline Result<void> ChooseSections(Span<const MeshSectionInfoEntry> table, uint32 lod,
@@ -371,7 +339,7 @@ inline Result<void> ChooseSections(Span<const MeshSectionInfoEntry> table, uint3
     }
 
     for (uint32 section = 0; section < groups; ++section) {
-        const SectionChoice choice = ChooseSection(table, lod, section);
+        const MeshSectionChoice choice = ChooseSectionInfo(table, lod, section);
         MeshBuildSectionInfo info;
         info.castShadow = choice.info.castShadow;
         if (choice.found && choice.info.materialIndex >= 0) {
@@ -420,7 +388,7 @@ inline void WriteSectionKey(NuggetKeyWriter& writer, Span<const MeshSectionInfoE
                             uint32 lod, uint32 groups) noexcept {
     writer.WriteList(groups);
     for (uint32 section = 0; section < groups; ++section) {
-        const SectionChoice choice = ChooseSection(table, lod, section);
+        const MeshSectionChoice choice = ChooseSectionInfo(table, lod, section);
         writer.WriteBool(choice.found);
         writer.WriteI64(choice.info.materialIndex);
         writer.WriteBool(choice.info.enableCollision);
@@ -428,6 +396,7 @@ inline void WriteSectionKey(NuggetKeyWriter& writer, Span<const MeshSectionInfoE
         writer.WriteBool(choice.info.visibleInRayTracing);
         writer.WriteBool(choice.info.affectDistanceFieldLighting);
         writer.WriteBool(choice.info.forceOpaque);
+        writer.WriteBool(choice.info.disabled);
     }
 }
 

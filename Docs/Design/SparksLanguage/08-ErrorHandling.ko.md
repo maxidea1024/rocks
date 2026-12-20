@@ -178,6 +178,7 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S0431 | `loc-arguments` | `Loc`의 이름 지정 인자가 원문 인자와 다르다(빠짐·남음), 값의 형식이 자리와 맞지 않는다(숫자 자리에 `string`, 문자열 리터럴, `T?`·`bool` 등) | 원문 인자에 맞춘다, 보간 문자열 `"${x}"` |
 | S0432 | `loc-key-conflict` | 한 컴파일 안에서 같은 키가 다른 원문을 가진다 | 다른 키를 쓰거나 원문을 맞춘다 |
 | S0433 | `unknown-literal-name` | `Tag`·`Action`·`CVar` 리터럴의 이름이나 `Asset` 리터럴의 경로가 그 종류의 리터럴 사전 절에 없다(절이 있는 종류만 — [ScriptRuntime](../ScriptRuntime/24-EI5h.ko.md) 28.2절 h-D3, [25장](../ScriptRuntime/25-EI4-Plan.ko.md) 29.34절 c5-D4. 경로는 대소문자 무시로 찾는다). 가까운 이름(대소문자만 다른 이름, 편집 거리 2 이하)이 있으면 메시지에 제시한다 | 사전의 이름을 쓴다, 엔진에 이름을 더하거나 에셋을 쿠킹하고 사전을 다시 내보낸다 |
+| S0435 | `invalid-launch` | `Launch`의 모양이 틀렸다: 인자가 `this`의 비가상 `void` `async fn` 호출 하나가 아니다(다른 객체의 메서드, 최상위 함수, 값을 돌려주는 async, 기본 대기·`All`·`Race`, 동기 함수, `open`·`override` 메서드), 또는 `this`가 있는 class 본문 밖이다(§6.1) | `this`의 `async fn` 하나를 넘긴다, class 메서드로 옮긴다 |
 | S0434 | `literal-type-mismatch` | `CVar` 리터럴의 기대 `CVarRef<T>`가 사전(또는 같은 컴파일의 `@cvar`)의 타입과 다르다. `Asset` 리터럴 경로의 대표 에셋 타입이 기대 타입 `T`(`Soft<T>`의 T)의 파생이 아니다(binding schema base 사슬) | 변수의 타입에 맞춘다, 기대 타입의 에셋 경로를 쓴다 |
 | S0501 | `integer-division` | 정수(상수 포함)끼리의 `/`, 정수 변수의 `/=` | `Math.Div(a, b)`, `float(a) / float(b)` |
 | S0502 | `float-to-int-conversion` | 실수 → 정수 타입 변환 호출 | `Math.FloorToInt` 등 |

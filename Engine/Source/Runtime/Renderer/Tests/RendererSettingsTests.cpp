@@ -486,4 +486,45 @@ TEST(RendererSettings_MaterialSharedSamplerUsesWorldGroupFilter) {
     }
 }
 
+// 지형 설정(45.2.9절 TNR1b3 — 지형 3.8절 테이블): 강제 LOD −1·그림자 켬·나눔 켬이 기본이고(Renderer
+// 시작 값과 같다), 준 값을 따르며, 강제 LOD는 −1…7 밖을 받지 않는다.
+TEST(RendererSettings_TerrainDefaultsAndAssignment) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::TerrainRenderSettings terrain = render::TerrainRenderSettingsFromCVars();
+        const render::TerrainRenderSettings start;
+        CHECK(terrain.forcedLod == -1 && terrain.allowShadows && terrain.asyncLodComputation);
+        CHECK(start.forcedLod == terrain.forcedLod && start.allowShadows == terrain.allowShadows &&
+              start.asyncLodComputation == terrain.asyncLodComputation);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(
+            context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.forced_lod", "7"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.allow_shadows",
+                                      "0"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "terrain.async_lod_computation", "0"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::TerrainRenderSettings terrain = render::TerrainRenderSettingsFromCVars();
+        CHECK(terrain.forcedLod == 7 && !terrain.allowShadows && !terrain.asyncLodComputation);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.forced_lod", "8"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.forced_lod", "-2"));
+    CHECK(
+        !context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.allow_shadows", "2"));
+}
+
 } // namespace renderer_settings_tests_file

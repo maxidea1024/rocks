@@ -80,7 +80,7 @@ struct NavCrowdSettings {
     // 대기열 경로가 잘렸거나 막히면 다시 찾는다.
     ROCKS_PROPERTY(Edit, Category = "Crowd")
     bool allowPathReplan = true;
-    // crowd가 agent끼리 겹침을 풀어 위치를 돌려준다(NavCrowdAgent::ApplyCrowdPosition).
+    // crowd가 agent끼리 겹침을 풀어 위치를 돌려준다(INavCrowdAgent::ApplyCrowdPosition).
     ROCKS_PROPERTY(Edit, Category = "Crowd")
     bool resolveCollisions = false;
     // 회피 설정이다(칸 i = 설정 번호 i, 8개 이하 — 없는 번호는 번호의 기본).

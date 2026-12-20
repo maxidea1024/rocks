@@ -42,6 +42,8 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
         return "Aggregate";
     case MaterialAssetReferenceRole::SubsurfaceProfile:
         return "SubsurfaceProfile";
+    case MaterialAssetReferenceRole::SparseVolumeTexture:
+        return "SparseVolumeTexture";
     }
 
     return "Unknown";
@@ -650,6 +652,8 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         case MaterialAssetReferenceRole::Texture:
         // profile은 역할·AssetId만이다(번역은 asset id만 쓴다 — Renderer 32.6.5절).
         case MaterialAssetReferenceRole::SubsurfaceProfile:
+        // SVT 사실(주소 모드)은 MS12b에서 더한다(6.14절 6항).
+        case MaterialAssetReferenceRole::SparseVolumeTexture:
             break;
         }
     }

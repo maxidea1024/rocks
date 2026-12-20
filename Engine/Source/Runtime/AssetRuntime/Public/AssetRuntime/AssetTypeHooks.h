@@ -157,7 +157,8 @@ public:
 // 복제 hook이 원본 bulk를 읽고 사본에 쓸 bulk byte·대표 칸 값을 주는 곳이다(Docs/Design/
 // LevelPackage/04-CookDuplicateReferences.ko.md 4.2절 — 레벨 복제가 본문을 다시 인코딩한다).
 // EditorPackageSet 복제가 구현한다. hook 호출 동안만 유효하다. 원본 패키지는 바뀌지 않고, 메모리
-// 객체는 쓰기 동안만 ReplaceFields 값을 지닌다.
+// 객체는 쓰기 동안만 ReplaceFields 값을 지닌다. 제자리 문구 재발급(AssetTextReissueHook)도 같은
+// sink를 쓴다 — 그때 "사본"은 다시 쓰는 같은 패키지다.
 class AssetDuplicateSink {
 public:
     // 원본 패키지(context.object의 패키지)의 bulk raw byte다. span은 sink가 살아 있는 동안
@@ -249,6 +250,18 @@ using AssetDuplicateHook = Result<void> (*)(const AssetTypeHookContext& context,
 // NotFound, 객체 접근·계산 오류.
 using AssetDuplicateRecordHook = Result<UniquePtr<AssetDuplicateRecord>> (*)(
     const AssetTypeHookContext& context, Guid kind) noexcept;
+// 제자리 문구 재발급 hook이다(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙" —
+// text-fix-ids `--apply`, 에디터 집합의 ReissueTextIds가 writer reissueTextIds로 쓰기 직전에
+// 부른다). context.object는 대표 에셋, context.asset은 그 패키지의 지금 id다(복제가 아니다).
+// 값 그래프 본문(레벨·prefab)이 본문 bulk 안의 chosen(GuidLess 엄격 오름차순·null 없음,
+// 하나 이상) 에셋 문구 id만 DeriveChosenTextId(context.asset, chosen, 옛 id)로 바꾼 byte를
+// sink.ReplaceBulk로 준다(Entity·instance Guid·참조·다른 문구는 그대로). 대표 칸에 값으로 담은
+// 문구(prefab override 등)는 sink.ReplaceFields로 준다. 바꿀 값이 없으면 주지 않는다. 메모리 객체
+// 값은 바꾸지 않는다. 같은 입력이면 같은 결과여야 한다. 오류: sink·객체 접근·본문
+// 인코딩 오류(실패하면 재발급이 실패하고 파일은 그대로다).
+using AssetTextReissueHook = Result<void> (*)(const AssetTypeHookContext& context,
+                                              Span<const Guid> chosen,
+                                              AssetDuplicateSink& sink) noexcept;
 
 // 타입 하나의 hook이다(모두 null일 수 있다 — null이면 그 종류는 base 사슬 위로 찾는다).
 struct AssetTypeHooks {
@@ -258,6 +271,7 @@ struct AssetTypeHooks {
     AssetSourceRebuildHook rebuildSource = nullptr;
     AssetDuplicateHook duplicate = nullptr;
     AssetDuplicateRecordHook duplicateRecord = nullptr;
+    AssetTextReissueHook reissueTexts = nullptr;
     // 이 타입(과 파생)이 World 데이터를 값(graph 본문)으로 담는 대표 에셋인지다 — 레벨·prefab
     // (Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.3절). 그런 패키지의 export는
     // 대표 에셋뿐이라 객체 경로가 있는 Soft 참조는 풀리지 않으므로 저장이
@@ -357,6 +371,22 @@ public:
                         ObjectHandle object, TypeId type, AssetId asset, AssetDuplicateGroup& group,
                         Guid kind) const noexcept;
 
+    // object(대표 에셋 — 타입 type)의 제자리 문구 재발급 hook을 부른다(가장 가까운 hook 하나).
+    // hook이 없으면 리플렉션 그래프 타입은 아무것도 하지 않고 성공한다(그 Text는 writer
+    // reissueTextIds가 바꾼다). 값 그래프 대표(valueGraphRepresentative)는 본문 bulk를 바꿀 곳이
+    // 없으므로 Error 로그와 함께 Unsupported다. asset은 그 패키지의 지금 id, chosen은 고른 id
+    // 목록이다(Localization 7.3절 LZ5c3e2b1). 인자는 호출 동안만 쓴다. 오류: chosen이 비었거나
+    // 목록 꼴이 아님 InvalidArgument, hook 없는 값 그래프 대표 Unsupported, hook의 오류, 타입 조회
+    // 오류.
+    //
+    // 사용 예(에디터 집합 — writer 전에):
+    //   auto prepared = hooks.PrepareTextReissue(registry, access, representative, type, id,
+    //                                            chosen, bulk);
+    Result<void> PrepareTextReissue(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle object, TypeId type, AssetId asset,
+                                    Span<const Guid> chosen,
+                                    AssetDuplicateSink& sink) const noexcept;
+
     // type(또는 그 base 사슬)이 valueGraphRepresentative로 등록됐는지다. 오류: 사슬의 타입 조회
     // 오류(미등록 타입은 그 오류).
     Result<bool> IsValueGraphRepresentative(TypeId type) const noexcept;
@@ -383,6 +413,7 @@ private:
         ValueGraph,
         Duplicate,
         DuplicateRecord,
+        TextReissue,
     };
 
     static bool HasHook(const AssetTypeHooks& hooks, HookKind kind) noexcept;

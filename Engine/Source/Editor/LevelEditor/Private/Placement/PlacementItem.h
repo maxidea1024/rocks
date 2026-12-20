@@ -8,7 +8,7 @@
 namespace rocks::editor {
 
 // 배치 목록 항목 하나다(Docs/Design/RocksStrata 36.3절 14). 메뉴·Place
-// Actors 패널이 같은 항목을 그린다. iconName은 클래스 아이콘 표의 정적 문자열이라 늘 산다. 이름·
+// Actors 패널이 같은 항목을 그린다. iconName·asset은 배치 목록 표의 정적 문자열이라 늘 산다. 이름·
 // 도움말은 메타데이터 Text라 그리는 창의 언어로 풀린다(Docs/Design/Localization 6.2절 LZ5a3c).
 // 이동만 된다(Text).
 struct PlacementItem {
@@ -25,6 +25,9 @@ struct PlacementItem {
     // 클래스 아이콘 이름(`Editor/Icons/ClassIcons/<이름>.svg`)과 그 그림 키다.
     StringView iconName{};
     ui::VectorImageKey icon{};
+    // 놓을 에셋의 논리 경로다(36.3절 24 STD230 — 기본 도형 `/Engine/BasicShapes/Cube`, 비면 타입
+    // 항목). 있으면 type(StaticMeshActor)의 루트 메시로 쓰고, label 바탕·Recent 이름은 이 경로다.
+    StringView asset{};
 };
 
 } // namespace rocks::editor

@@ -13,7 +13,8 @@ class NamePool;
 // 세부, PUD100). UE 함수는 입력과 출력이 같은 이름일 수 있는데(TransformPosition 2.0 `Position`)
 // NodeGraph 핀 키는 노드 안에서 유일하므로, 입력 목록에 같은 이름이 있는 출력의 키는
 // "<이름>#Out"이고 아니면 이름 그대로다. 표시 이름은 늘 목록 이름이다. 동적 핀 함수·시험·도구가
-// 이 한 규칙을 쓴다(간선을 만들 때 출력 이름으로 키를 짐작하지 않는다).
+// 이 한 규칙을 쓴다(간선을 만들 때 출력 이름으로 키를 짐작하지 않는다). `Plume.Convert`도 같은
+// 규칙이다(UE Convert `Vector3f` → `Vector3f` — PUD115).
 //
 // 사용 예:
 //   auto key = PlumeCallOutputPinKey(names, call.inputs.View(), output.name);

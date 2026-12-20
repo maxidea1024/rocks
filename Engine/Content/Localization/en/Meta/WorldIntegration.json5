@@ -33,7 +33,7 @@
       "context": "rocks::TimelineComponent::colorTrackUpdated DisplayName"
     },
     "03ac44c1-3cc6-87a0-8986-ecf85d937d20": {
-      "source": "Nanite Pixel Programmable Distance",
+      "source": "Polyte Pixel Programmable Distance",
       "context": "rocks::SkinnedMeshComponent::nanitePixelProgrammableDistance_ DisplayName"
     },
     "047f5750-3df6-8da2-c19a-28754f725752": {
@@ -77,8 +77,12 @@
       "context": "rocks::PhysicsTransformUpdateMode::ComponentTransformIsKinematic DisplayName"
     },
     "090b3a25-5efe-5b88-1685-d2caa6ebf8cb": {
-      "source": "Nanite Pixel Programmable Distance",
+      "source": "Polyte Pixel Programmable Distance",
       "context": "rocks::StaticMeshComponent::nanitePixelProgrammableDistance_ DisplayName"
+    },
+    "0a982313-3795-6ec4-6d37-284b065ac857": {
+      "source": "Disable Collision",
+      "context": "rocks::InstancedStaticMeshComponent::disableCollision_ DisplayName"
     },
     "0b22002d-b86d-9778-8f2a-4ce4c4a7c353": {
       "source": "Teleport Rotation Threshold",
@@ -87,6 +91,10 @@
     "1150282e-522a-cb17-1c8d-f6684320c686": {
       "source": "Overridden Light Map Res",
       "context": "rocks::StaticMeshComponent::overriddenLightMapRes_ DisplayName"
+    },
+    "128d647a-8908-07fc-60eb-dee7071e8483": {
+      "source": "Instancing Random Seed",
+      "context": "rocks::InstancedStaticMeshComponent::instancingRandomSeed_ DisplayName"
     },
     "131c2ea4-8bb6-9673-a3cf-b30ea8f7c8c9": {
       "source": "Keeps the cloth at its skinned pose without simulating.",
@@ -109,7 +117,7 @@
       "context": "rocks::MeshComponent::overlayMaterialMaxDrawDistance_ Help"
     },
     "16d3cd92-6bb6-3b2a-b546-1c722a3e83cc": {
-      "source": "Disallow Nanite",
+      "source": "Disallow Polyte",
       "context": "rocks::SkinnedMeshComponent::disallowNanite_ DisplayName"
     },
     "1744d3c2-0afe-2419-4cd1-a5d027c4f418": {
@@ -141,7 +149,7 @@
       "context": "rocks::DrawFrustumComponent::frustumColor_ DisplayName"
     },
     "1a6eadcf-de81-028a-231d-ffd1fd9c1f9a": {
-      "source": "Animation Blueprint",
+      "source": "Animation Graph",
       "context": "rocks::AnimationMode::AnimationBlueprint DisplayName"
     },
     "1ba5396a-e24e-a62f-f517-032413f52e67": {
@@ -216,6 +224,10 @@
       "source": "DrawFrustumComponent",
       "context": "Category DrawFrustumComponent"
     },
+    "284104aa-5595-bc89-bfb6-ccd50c234b13": {
+      "source": "Distance below which instances are not drawn. Zero means off.",
+      "context": "rocks::InstancedStaticMeshComponent::instanceMinDrawDistance_ Help"
+    },
     "2ac7e86f-c2e9-0b87-0963-912e0e7fd5db": {
       "source": "Scale of the texture streaming resolution for UV 0. Higher values stream more detail.",
       "context": "rocks::StaticMeshComponent::streamingDistanceMultiplier_ Help"
@@ -251,6 +263,10 @@
     "34d760f5-2317-7301-63cf-0d0df5515ef4": {
       "source": "Use Bounds from Leader Pose Component",
       "context": "rocks::SkinnedMeshComponent::useBoundsFromLeaderPoseComponent_ DisplayName"
+    },
+    "350afb0a-6a15-62fe-f0cd-aa8741cb4bb0": {
+      "source": "Instanced Static Mesh Component",
+      "context": "rocks::InstancedStaticMeshComponent DisplayName"
     },
     "35aaca1a-0d42-3de9-2da3-65f51b8891b5": {
       "source": "Physics Asset Override",
@@ -308,6 +324,10 @@
       "source": "Sort Triangles",
       "context": "rocks::SkinnedMeshComponent::sortTriangles_ DisplayName"
     },
+    "3f2b228b-641b-23fa-29c3-f2039617da29": {
+      "source": "Distance where instances are fully faded out. Zero means off.",
+      "context": "rocks::InstancedStaticMeshComponent::instanceEndCullDistance_ Help"
+    },
     "3f3f450e-db82-7757-0675-7035de1d4802": {
       "source": "Curve Asset",
       "context": "rocks::TimelineVectorTrack::curveAsset DisplayName"
@@ -315,6 +335,10 @@
     "400e7d8e-f583-5345-e2a8-d3669e5f6902": {
       "source": "Enabled",
       "context": "rocks::SkinCacheUsage::Enabled DisplayName"
+    },
+    "416e8668-c92e-392d-8b36-869ef04ed35a": {
+      "source": "Instances",
+      "context": "Category Instances"
     },
     "41ba27cf-6739-768d-ae48-cb5a017db13c": {
       "source": "Reached End",
@@ -356,6 +380,10 @@
       "source": "Scale of the texture streaming distance. Higher values stream more detail.",
       "context": "rocks::SkinnedMeshComponent::streamingDistanceMultiplier_ Help"
     },
+    "4bea9579-5dc9-1b60-dd56-d7d99d3e8753": {
+      "source": "Transform",
+      "context": "rocks::InstancedStaticMeshInstanceData::transform DisplayName"
+    },
     "4c3341d6-257f-504e-3e90-0fb144e03ba8": {
       "source": "Event Keys",
       "context": "rocks::TimelineComponent::eventKeys_ DisplayName"
@@ -372,6 +400,10 @@
       "source": "Runs the built-in animation when the component ticks. Off means another system poses the mesh.",
       "context": "rocks::SkeletalMeshComponent::enableAnimation_ Help"
     },
+    "4fd3faab-ead9-8ad6-e830-ef2e084bc144": {
+      "source": "Num Custom Data Floats",
+      "context": "rocks::InstancedStaticMeshComponent::numCustomDataFloats_ DisplayName"
+    },
     "508e3485-da5e-22ed-def1-14242d59b55d": {
       "source": "Width divided by height.",
       "context": "rocks::DrawFrustumComponent::frustumAspectRatio_ Help"
@@ -379,6 +411,10 @@
     "53daa8c6-f2ca-054e-2792-e37878964551": {
       "source": "Animation Single Node",
       "context": "rocks::AnimationMode::AnimationSingleNode DisplayName"
+    },
+    "54eb23cd-9d2a-bd7f-33ba-31bf84f5097e": {
+      "source": "Distance where instances start to fade out. Zero means off.",
+      "context": "rocks::InstancedStaticMeshComponent::instanceStartCullDistance_ Help"
     },
     "55840930-650e-b55c-3065-ae59add63446": {
       "source": "Track Name",
@@ -395,6 +431,10 @@
     "587a4ae9-c0ec-6463-0372-f16fd0f00fd7": {
       "source": "Skip Simulating Bones",
       "context": "rocks::KinematicBonesUpdateToPhysics::SkipSimulatingBones DisplayName"
+    },
+    "599c728e-70df-eeaa-60a8-47c8a5f54789": {
+      "source": "Culling",
+      "context": "Category Culling"
     },
     "5c0c02ab-7fdb-1a4d-ed44-e213612936d5": {
       "source": "Ignore Leader Pose Component LOD",
@@ -496,6 +536,10 @@
       "source": "Passive",
       "context": "rocks::LodSyncOption::Passive DisplayName"
     },
+    "6c765ffb-8712-b66e-8d4b-cb5c095360e7": {
+      "source": "Seed of the per instance random value.",
+      "context": "rocks::InstancedStaticMeshComponent::instancingRandomSeed_ Help"
+    },
     "6ca2eada-45b7-52dd-2e77-e178a849c74c": {
       "source": "Update Joints from Animation",
       "context": "rocks::SkeletalMeshComponent::updateJointsFromAnimation_ DisplayName"
@@ -540,6 +584,10 @@
       "source": "Initial Looping",
       "context": "rocks::SkeletalMeshComponent::initialLooping_ DisplayName"
     },
+    "765f2f29-9f87-3e44-5505-d987ed7e0b8e": {
+      "source": "Use GPU LOD Selection",
+      "context": "rocks::InstancedStaticMeshComponent::useGpuLodSelection_ DisplayName"
+    },
     "76e74162-eac0-0524-d7a9-859aa5f1658d": {
       "source": "GPU skin cache use per LOD. Missing entries mean Auto.",
       "context": "rocks::SkinnedMeshComponent::skinCacheUsage_ Help"
@@ -547,6 +595,10 @@
     "780e1706-16db-a1ff-5172-d2c3bc9b6d76": {
       "source": "V",
       "context": "rocks::BillboardComponent::v_ DisplayName"
+    },
+    "78106a9d-74d9-2f00-510b-535c32e9b978": {
+      "source": "Custom values of all instances, one block per instance.",
+      "context": "rocks::InstancedStaticMeshComponent::perInstanceSmCustomData_ Help"
     },
     "78fbdce8-b06e-8ceb-2403-7ee2c02176b2": {
       "source": "Kinematic Bones Update to Physics",
@@ -559,6 +611,10 @@
     "79b0940c-2cae-1c25-0b13-2cb61624576c": {
       "source": "Float Track Updated",
       "context": "rocks::TimelineComponent::floatTrackUpdated DisplayName"
+    },
+    "79fcf091-58b5-e3a1-41b1-76058ee45333": {
+      "source": "Instance Min Draw Distance",
+      "context": "rocks::InstancedStaticMeshComponent::instanceMinDrawDistance_ DisplayName"
     },
     "7a0e6c98-0ac8-da73-b6cb-2f6f9f45fb90": {
       "source": "Static Mesh Component",
@@ -652,6 +708,10 @@
       "source": "Arrow Component",
       "context": "rocks::ArrowComponent DisplayName"
     },
+    "9157b10b-9fa3-850e-ee42-9298d2d1a28b": {
+      "source": "Scale of the distance used to pick the LOD of instances.",
+      "context": "rocks::InstancedStaticMeshComponent::instanceLodDistanceScale_ Help"
+    },
     "92f14439-a950-9591-6b77-8f80cc0b7a4b": {
       "source": "Evaluate World Position Offset",
       "context": "rocks::SkinnedMeshComponent::evaluateWorldPositionOffset_ DisplayName"
@@ -732,6 +792,10 @@
       "source": "Render blend between simulated (1) and skinned (0) cloth.",
       "context": "rocks::SkeletalMeshComponent::clothBlendWeight_ Help"
     },
+    "a1be66be-2f31-efbe-c9f1-6a33dee64315": {
+      "source": "Instanced Static Mesh Instance Data",
+      "context": "rocks::InstancedStaticMeshInstanceData DisplayName"
+    },
     "a1e3271b-05f6-0d16-af6e-fa2b101079de": {
       "source": "Duration",
       "context": "rocks::SkeletalMeshClipEvent::duration DisplayName"
@@ -768,6 +832,10 @@
       "source": "Auto",
       "context": "rocks::SkinCacheUsage::Auto DisplayName"
     },
+    "b03cdfc8-ea52-3a15-da86-15d8c25cf096": {
+      "source": "Do not create collision for the instances.",
+      "context": "rocks::InstancedStaticMeshComponent::disableCollision_ Help"
+    },
     "b07f2a84-1c82-40fe-a89c-c2fcc0d1c633": {
       "source": "Distance Field Indirect Shadow Min Visibility",
       "context": "rocks::StaticMeshComponent::distanceFieldIndirectShadowMinVisibility_ DisplayName"
@@ -785,8 +853,12 @@
       "context": "rocks::StaticMeshComponent::overriddenLightMapRes_ Help"
     },
     "b1600d9e-2f36-fe25-73c2-6f14323714f0": {
-      "source": "Force Disable Nanite",
+      "source": "Force Disable Polyte",
       "context": "rocks::SkinnedMeshComponent::forceDisableNanite_ DisplayName"
+    },
+    "b1ceb9b5-b38b-782e-7ed7-de2ac77dc8dc": {
+      "source": "Instances",
+      "context": "rocks::InstancedStaticMeshComponent::perInstanceSmData_ DisplayName"
     },
     "b33fd275-fc1d-676f-7673-fd5663383f7d": {
       "source": "Shrink the sprite with distance from the camera.",
@@ -813,8 +885,12 @@
       "context": "rocks::LodSyncOption::Disabled DisplayName"
     },
     "b92be5d1-8361-e636-db6d-2a58a211be07": {
-      "source": "Force Nanite for Masked",
+      "source": "Force Polyte for Masked",
       "context": "rocks::StaticMeshComponent::forceNaniteForMasked_ DisplayName"
+    },
+    "b936110f-6455-5ff0-db47-90b643725ce3": {
+      "source": "Instance End Cull Distance",
+      "context": "rocks::InstancedStaticMeshComponent::instanceEndCullDistance_ DisplayName"
     },
     "ba68221c-9f55-530e-e4e0-4aee3128f3da": {
       "source": "Timeline Event Key",
@@ -872,6 +948,10 @@
       "source": "Skeletal Mesh Component",
       "context": "rocks::SkeletalMeshActor::skeletalMeshComponent DisplayName"
     },
+    "c2ed57ad-bedb-eb27-e30c-8c6a1799908c": {
+      "source": "Custom Data",
+      "context": "rocks::InstancedStaticMeshComponent::perInstanceSmCustomData_ DisplayName"
+    },
     "c461440a-31bb-7029-8127-13628398c929": {
       "source": "Min LOD",
       "context": "rocks::StaticMeshComponent::minLod_ DisplayName"
@@ -920,6 +1000,10 @@
       "source": "Enable Update Rate Optimizations",
       "context": "rocks::SkinnedMeshComponent::enableUpdateRateOptimizations_ DisplayName"
     },
+    "cc7901f6-2e34-ebb6-cfc6-92a975833db6": {
+      "source": "Instance",
+      "context": "Category Instance"
+    },
     "ccc5fe6f-82e7-bd3c-3738-1afac144bd04": {
       "source": "Ended",
       "context": "rocks::ClipEventPhase::Ended DisplayName"
@@ -929,7 +1013,7 @@
       "context": "rocks::LodSyncMapping::component DisplayName"
     },
     "cd433c92-9409-616c-108b-824787f6a79d": {
-      "source": "Force Disable Nanite",
+      "source": "Force Disable Polyte",
       "context": "rocks::StaticMeshComponent::forceDisableNanite_ DisplayName"
     },
     "cd9deb99-fd4e-d606-97de-c3e1aa50eb75": {
@@ -960,6 +1044,10 @@
       "source": "Enable Physics on Dedicated Server",
       "context": "rocks::SkeletalMeshComponent::enablePhysicsOnDedicatedServer_ DisplayName"
     },
+    "d303e1df-9a83-91ae-e7fd-9fca5f91d7a4": {
+      "source": "Instance LOD Distance Scale",
+      "context": "rocks::InstancedStaticMeshComponent::instanceLodDistanceScale_ DisplayName"
+    },
     "d54dda7f-2689-dbd6-ba78-292a99f2e660": {
       "source": "Override Min LOD",
       "context": "rocks::StaticMeshComponent::overrideMinLod_ DisplayName"
@@ -987,6 +1075,10 @@
     "da6428e7-9d61-99e8-6a9a-f6ec4ccebb4b": {
       "source": "Texture drawn as a camera facing sprite.",
       "context": "rocks::BillboardComponent::sprite_ Help"
+    },
+    "db2f2ba1-c638-1a14-2398-85a0cd0269d5": {
+      "source": "Instance Start Cull Distance",
+      "context": "rocks::InstancedStaticMeshComponent::instanceStartCullDistance_ DisplayName"
     },
     "dd82c2fc-9371-522d-2db0-c5076111604e": {
       "source": "Animation to Play",
@@ -1020,6 +1112,10 @@
       "source": "Skips ticking and bone refresh.",
       "context": "rocks::SkeletalMeshComponent::noSkeletonUpdate_ Help"
     },
+    "e602ffb3-e729-9c3a-e580-97e5d20402af": {
+      "source": "Instances of the mesh, in component space.",
+      "context": "rocks::InstancedStaticMeshComponent::perInstanceSmData_ Help"
+    },
     "e7fa6d0e-d204-b898-dce4-c70bb9bb945d": {
       "source": "Display Debug Update Rate Optimizations",
       "context": "rocks::SkinnedMeshComponent::displayDebugUpdateRateOptimizations_ DisplayName"
@@ -1029,7 +1125,7 @@
       "context": "Category Optimization"
     },
     "e9227470-78d9-5f5b-420a-30ca6d1bc103": {
-      "source": "Disallow Nanite",
+      "source": "Disallow Polyte",
       "context": "rocks::StaticMeshComponent::disallowNanite_ DisplayName"
     },
     "e998e188-311f-4505-b649-46575b3271a5": {
@@ -1043,6 +1139,10 @@
     "ea8183f4-2bc2-bc07-f741-34edd29446b0": {
       "source": "Skinned Asset",
       "context": "rocks::SkinnedMeshComponent::skinnedAsset_ DisplayName"
+    },
+    "ebbb5125-c3bc-a706-7377-ba1c2543c51d": {
+      "source": "Number of custom float values per instance.",
+      "context": "rocks::InstancedStaticMeshComponent::numCustomDataFloats_ Help"
     },
     "ed71ec61-c7cf-0bd6-1840-bf87c5548bb2": {
       "source": "Last Key Frame",

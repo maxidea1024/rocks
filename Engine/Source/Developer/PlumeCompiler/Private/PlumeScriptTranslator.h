@@ -46,6 +46,7 @@
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeTypeId.h>
 #include <PlumeCompiler/PlumeCompileMessage.h>
+#include <PlumeCompiler/PlumeCompileTag.h>
 #include <PlumeCompiler/PlumeCompiledUniform.h>
 #include <PlumeCompiler/PlumeIrBuilder.h>
 #include <PlumeCompiler/PlumeScriptCompileRequest.h>
@@ -99,6 +100,20 @@ public:
         return missing_;
     }
 
+    // 입자 생성 단계가 맵 사슬 쓰기로 커밋한 속성이다(중복 없음, 순서 없음 — 06.12.20절 PUD116).
+    Span<const Name> ChainWritten() const noexcept {
+        return chainWritten_.View();
+    }
+
+    // 컴파일 태그다(OutputTag 노드 — 06.12.20절 PUD118). editorOnly 노드의 태그는 따로다.
+    Array<PlumeCompileTag>& CompileTags() noexcept {
+        return compileTags_;
+    }
+
+    Array<PlumeCompileTag>& CompileTagsEditorOnly() noexcept {
+        return compileTagsEditorOnly_;
+    }
+
     // 그래프가 다룬 맵 이름·타입·저장 기본값이다(6.12.9절 PU4d4c1 — 모은 표). 다음 번역에 넘긴다.
     const FrontGatheredTable& Gathered() const noexcept {
         return gathered_;
@@ -133,6 +148,10 @@ public:
                 Guid emitter = Guid()) noexcept;
     void ReportAt(PlumeCompileMessageCode code, Guid node, Name pin, StringView subject,
                   uint32 line, uint32 column, Guid emitter = Guid()) noexcept;
+    // 테이블 수준 대신 severity로 남긴다(노드가 수준을 고르는 메시지 — OutputTagNotConstant).
+    void ReportSeverityAt(PlumeCompileMessageCode code, PlumeCompileSeverity severity, Guid node,
+                          Name pin, StringView subject, uint32 line, uint32 column,
+                          Guid emitter = Guid()) noexcept;
     // node Guid가 있는 메시지 틀이다: 지금 낮추는 노드의 틀 → 그 노드가 연 틀 → 조상 틀 순으로
     // 찾고, 없으면 지금 틀이다(틀이 없으면 FrontNone). 같은 모듈을 두 곳에서 부르면 Guid가 겹쳐
     // Guid만으로는 틀을 모른다(06.12.11 PU4e5).
@@ -217,7 +236,11 @@ private:
     FrontSource ResolveSource(uint32 node, Name pin, bool throughDisabled = true) noexcept;
     // 노드가 비활성인가.
     bool NodeDisabled(uint32 node) const noexcept;
+    // 입력 핀 값이다. 막힌 포트 마커는 이 핀이 소비하는 자리라 UnsupportedFeature(subject 마커
+    // 이름)를 내고 오류 값이 된다(06.12.19절 PUD112). 값을 그대로 넘기는 자리는 ForwardValue다.
     uint32 InputValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
+    // InputValue와 같되 막힌 포트 마커를 그대로 넘긴다(StaticSwitch·사용 선택이 고른 경우).
+    uint32 ForwardValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
     uint32 SourceValue(const FrontSource& source, PlumePinTypeRef type) noexcept;
     // 입력 핀의 저장 값을 찾는다(있으면 true). 값을 읽지 못하면 InvalidPinValue를 남기고 valid가
     // false다.
@@ -251,6 +274,10 @@ private:
     uint32 MakeValue(PlumeTypeId type, Span<const PlumeIrValue> components) noexcept;
     uint32 MakeStatic(PlumeTypeId type, int32 value) noexcept;
     uint32 MakeMap(uint32 head) noexcept;
+    // PU8 전 dataPort 값이다(막힌 포트 마커 — subject는 변수·입력 이름, 06.12.19절 PUD112).
+    uint32 MakeBlockedPort(PlumeTypeId type, Name subject) noexcept;
+    // 데이터 포트 타입인가(포트 읽기·포트 함수는 PU7·PU8이다).
+    static bool IsDataPort(PlumeTypeId type) noexcept;
     uint32 ZeroValue(PlumePinTypeRef type, Guid node, Name pin) noexcept;
     uint32 BytesValue(PlumePinTypeRef type, Span<const uint8> bytes, Guid node, Name pin) noexcept;
     uint32 Retype(uint32 value, PlumePinTypeRef type, Guid node, Name pin) noexcept;
@@ -342,12 +369,32 @@ private:
     // readDefaultNode_·readDefaultPin_이다.
     bool RecordMissing(Name name, StringView text, PlumeTypeId type, uint32 defaultValue, Guid node,
                        Name pin) noexcept;
-    // node의 입력 pin(맵 읽기 기본값 핀)부터 연결된 맵 읽기를 따라 missing의 bindings를 채우고,
-    // 바인딩이 외부 상수에서 멈추지 않았으면 안쪽 핀부터 타입이 type과 같은 첫 저장 값을
-    // defaultValue에 둔다. 할당 실패·깊이가 노드 수를 넘음(GraphCycle — 검증이 막는 계약 위반)이면
-    // false다.
-    bool MissingDefaultFrom(uint32 node, Name pin, PlumeTypeId pinType, PlumeTypeId type,
-                            uint32 depth, PlumeMissingAttribute& missing) noexcept;
+    // 맵 읽기 node의 출력 output의 기본값 핀 pin부터 핀마다 그 그래프의 변수 모드로 missing의
+    // bindings를 채우고(Binding은 binding 이름에서 멈추고, Custom은 연결된 맵 읽기를 따라
+    // 되풀이한다 — 06.12.20절 PUD116 규칙 4), 외부 상수에서 멈추지 않았으면 안쪽 핀부터 타입이
+    // type과 같은 첫 저장 값을 defaultValue에 둔다. 할당 실패·깊이가 노드 수를 넘음(GraphCycle —
+    // 검증이 막는 계약 위반)이면 false다.
+    bool MissingDefaultFrom(uint32 node, Name output, Name pin, PlumeTypeId pinType,
+                            PlumeTypeId type, uint32 depth,
+                            PlumeMissingAttribute& missing) noexcept;
+    // 맵 읽기 node의 출력 output이 있는 그래프 테이블의 원래 모드다(변수가 없으면 Value —
+    // MapGetMode의 빈 binding·static 바꾸기 전, UE GetGraphDefaultMode). variable은 찾은
+    // 변수다(없으면 null).
+    PlumeDefaultMode GraphModeOf(uint32 node, Name output, PlumePinTypeRef type,
+                                 const PlumeCompileVariable*& variable) noexcept;
+    // 입자 생성 단계가 속성 name에 처음 닿은 읽기를 남긴다(deferred는 UE 미룸 묶음 — PUD116 규칙
+    // 5). 앞선 쓰기·떨어진 값 기록·남긴 닿음이 있으면 그대로다. 할당 실패면 false다.
+    bool NoteSpawnTouch(Name name, uint32 head, bool deferred) noexcept;
+    // 입자 생성 커밋에서 미룬 속성 binding 이름 bound를 즉시 묶음 속성으로 푼다(PUD116 규칙 5 —
+    // 생성 쓰기 → 떨어진 값 기록 → 즉시 원소 값 → 속성 기본값). 즉시 묶음 속성이 아니면 false다.
+    bool ImmediateValue(Name bound, uint32 head, Guid node, uint32& value) noexcept;
+    // 미룬 원소의 마지막 기본값이다: 저장 byte, 비면 hasPin이면 읽기 규칙 5 기본값, 아니면 UE 타입
+    // 기본값(PUD116 규칙 6).
+    uint32 MissingFallback(const PlumeMissingAttribute& missing, StringView text,
+                           Guid node) noexcept;
+    // UE 타입 기본값이다(GetConstant → GetHlslDefaultForType — 색 (1,1,1,1), quat (0,0,0,1), 그
+    // 밖 0(행렬·enum 포함)).
+    uint32 TypeDefaultValue(PlumeTypeId type, Guid node, Name pin) noexcept;
     // 맵 읽기 노드 node의 출력 output에 짝인 기본값 입력 핀이다(Source 밖 입력의 같은 차례 —
     // 6.11.3절). 없으면 None.
     Name MapGetDefaultPin(uint32 node, Name output) noexcept;
@@ -355,8 +402,9 @@ private:
     // 값(속성 타입으로), 없으면 읽기 규칙 5 기본값이다.
     uint32 ReadMissing(Name name, StringView text, PlumeTypeId type, uint32 defaultValue, Guid node,
                        Name pin) noexcept;
-    // 입자 생성 커밋의 요청 missingDefaults 값이다: bindings 차례로 떨어진 값 기록(생성의 첫 읽기
-    // 기본값)·외부 상수, 그다음 저장 byte. 풀리지 않거나 없는 이름이면 false다. head는 커밋 맵이다.
+    // 입자 생성 커밋의 요청 missingDefaults 값이다: bindings 차례로 즉시 묶음 속성의 생성 커밋
+    // 값·외부 상수, 그다음 MissingFallback(06.12.20절 PUD116 규칙 5·6). 원소가 없으면 false다.
+    // head는 커밋 맵이다.
     bool MissingDefault(const FrontAttribute& attribute, StringView text, uint32 head, Guid node,
                         uint32& value) noexcept;
     // 입자 단계 읽기 규칙 4의 외부 상수 이름(Engine.·User.·NPC.·Array., 입자 단계의 바깥 값
@@ -529,6 +577,14 @@ private:
     bool IsSystemStage() const noexcept;
     bool ReadEmitterRef(const nodegraph::GraphNode& node, Guid& emitterId, int64& role) noexcept;
     bool LowerEmitterRef(uint32 node) noexcept;
+    // 컴파일 태그 노드다(PlumeScriptTranslatorOutputTag.cpp — 06.12.20절 PUD118). 맵을 넘기고 맵
+    // 밖 입력마다 태그를 남긴다. 값이 상수·uniform이 아니면 emitMessage일 때 OutputTagNotConstant
+    // (severity)를 낸다. false는 할당 실패뿐이다.
+    bool LowerOutputTag(uint32 node) noexcept;
+    bool WriteCompileTag(uint32 node, Name pin, uint32 value, bool editorOnly, bool emitMessage,
+                         PlumeCompileSeverity severity) noexcept;
+    // 값의 태그 값(상수 byte 또는 uniform 이름)이다. 상수·uniform이 아니면 found 거짓이다.
+    bool CompileTagValue(uint32 value, PlumeCompileTag& tag, bool& found) noexcept;
     // 이미터 slot의 이미터 틀을 연다(열지 못하면 메시지를 남기고 FrontNone).
     uint32 OpenEmitterFrame(uint32 node, uint32 slot, PlumeScriptRole emitterRole) noexcept;
     // 낮추지 않은 활성 이미터마다 EmitterRefMissing이다(PUD82).
@@ -843,10 +899,21 @@ private:
     Array<PlumeMissingAttribute> missing_;
     // 핀 저장 값으로 만든 값의 byte다(FrontValue::stored — 6.12.13절 PU4f1b).
     Array<uint8> storedBytes_;
-    // 지금 낮추는 맵 읽기 출력의 기본값 핀이다(LowerMapGet이 ReadParameter 동안 둔다 — 없으면
-    // readDefaultNode_가 FrontNone, 6.12.13절 PU4f1b).
+    // 지금 낮추는 맵 읽기 출력과 그 기본값 핀이다(LowerMapGet이 ReadParameter 동안 둔다 — 없으면
+    // readDefaultNode_가 FrontNone, 6.12.13절 PU4f1b·06.12.20절 PUD116).
     uint32 readDefaultNode_ = FrontNone;
+    Name readDefaultOutput_;
     Name readDefaultPin_;
+    // 입자 생성 단계가 맵 사슬 쓰기로 커밋한 속성 이름이다(attributesChainWritten — PUD116 규칙 7).
+    Array<Name> chainWritten_;
+    // 컴파일 태그(같은 이름·타입은 마지막 값 — PUD118)다.
+    Array<PlumeCompileTag> compileTags_;
+    Array<PlumeCompileTag> compileTagsEditorOnly_;
+    // 입자 생성 단계가 처음 닿은 속성 이름(처음 닿음이 쓰기·binding 안쪽 읽기·떨어진 값 기록이
+    // 있는 읽기면 남기지 않는다)과 그중 첫 읽기가 UE 미룸 묶음인 것이다(PUD116 규칙 5 — 연결된
+    // 기본값 핀, 그래프 모드 Binding·FailIfPreviouslyNotSet).
+    Array<Name> spawnTouched_;
+    Array<Name> spawnDeferred_;
     // 참이면 지금 읽기가 숨은 기본값 핀 읽기다: RecordImplicit이 남기는 기록이 숨은 기록이고
     // ReadWritten이 기록 표지를 내리지 않는다(FrontMapEntry::hidden — LowerMapGet이
     // DefaultPinHidden으로 둔다, 06.12.16 PU4f2c1).

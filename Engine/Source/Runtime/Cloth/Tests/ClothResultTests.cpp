@@ -336,7 +336,7 @@ TEST(ClothResult_TetherDirtyConfirm) {
     ClothingData data(allocator);
     REQUIRE(ResultTestCloth(data, allocator, 1));
     ClothSolverCloth cloth(allocator);
-    cloth.data = &data;
+    cloth.data = data;
     // tetherScale은 실행 중 설정 값이다(13.6.1절 — interactor가 바꾼다).
     cloth.config = data.config;
     ClothSolverFrame frame;
@@ -474,9 +474,17 @@ TEST(ClothResult_Output) {
     REQUIRE(solver.Step(frame));
     REQUIRE(solver.GetResult(0, input, result).Value());
     CHECK(result.lod == 1);
-    data.lodMap.Clear();
-    REQUIRE(solver.GetResult(0, input, result).Value());
-    CHECK(result.lod == 0);
+    {
+        // 원본은 더한 뒤 바꾸지 않는다(solver가 view를 든다 — 9.2절). lodMap 없는 천은 따로 더한다.
+        ClothingData unmapped(allocator);
+        REQUIRE(ResultTestCloth(unmapped, allocator, 2));
+        ClothSolver other(allocator);
+        REQUIRE(other.AddCloth(unmapped, frame));
+        REQUIRE(other.SetActiveLod(0, 1));
+        REQUIRE(other.Step(frame));
+        REQUIRE(other.GetResult(0, input, result).Value());
+        CHECK(result.lod == 0);
+    }
 
     // 활성 LOD를 없앴는데 진행하지 않았으면 NotReady, 진행하면 거짓이다.
     REQUIRE(solver.SetActiveLod(0, ClothNoLod));
@@ -599,9 +607,19 @@ TEST(ClothResult_LeaderAndErrors) {
     CHECK(outsidePose.Error() == ErrorCode::InvalidArgument);
     CHECK(ResultTestEmpty(result));
 
-    data.referenceBoneIndex = 1;
-    CHECK(!solver.GetResult(0, input, result));
-    data.referenceBoneIndex = 0;
+    {
+        // 기준 본 1은 길이 1 leader map 밖이다(원본은 더한 뒤 바꾸지 않는다 — 9.2절).
+        ClothingData outsideBone(allocator);
+        REQUIRE(ResultTestCloth(outsideBone, allocator, 1));
+        outsideBone.referenceBoneIndex = 1;
+        ClothSolver other(allocator);
+        REQUIRE(other.AddCloth(outsideBone, frame));
+        REQUIRE(other.SetActiveLod(0, 0));
+        REQUIRE(other.Step(frame));
+        const auto outsideLeader = other.GetResult(0, input, result);
+        REQUIRE(!outsideLeader);
+        CHECK(outsideLeader.Error() == ErrorCode::InvalidArgument);
+    }
     bad = input;
     bad.leaderBoneMap = Span<const int32>();
     bad.componentSpaceTransforms = Span<const Transform3f>();

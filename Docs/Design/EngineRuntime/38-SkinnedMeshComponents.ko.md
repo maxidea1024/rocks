@@ -185,7 +185,7 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 
 | 필드 | 타입 | 기본 | 뜻·범위 |
 |---|---|---|---|
-| `animationMode` | `AnimationMode` | `AnimationBlueprint` | UE `EAnimationMode` 세 값 그대로(`AnimationBlueprint` 0·`AnimationSingleNode` 1·`AnimationCustomMode` 2). 애니메이션 그래프(`AnimationBlueprint`)는 뒤 단계라 그때까지 pose를 평가하지 않는다 |
+| `animationMode` | `AnimationMode` | `AnimationBlueprint` | UE `EAnimationMode` 세 값 그대로(`AnimationBlueprint` 0·`AnimationSingleNode` 1·`AnimationCustomMode` 2). 애니메이션 그래프(`AnimationBlueprint`)는 뒤 단계라 그때까지 pose를 평가하지 않는다. 표시 이름은 Rocks식 "Animation Graph"다(UE 이름 Animation Blueprint를 Inspector에 보이지 않게 — 2026-12-19 Strata 요청). 열거자·직렬화 이름 `AnimationBlueprint`는 애니메이션 그래프 단계에서 바꾼다(Polyte 필드와 같은 방식) |
 | `animationToPlay` | `SoftObjectRef<AnimationAsset>` | null | UE `AnimationData.AnimToPlay`(`FSingleAnimationPlayData` — 편집기는 `ShowOnlyInnerProperties`로 펼쳐 보인다. Rocks는 구조체 없이 펼친 필드로 둔다) |
 | `initialLooping`·`initialPlaying` | bool | 참 | UE `bSavedLooping`·`bSavedPlaying`(시작 값 — 지금 상태가 아니다. 지금 상태는 38.10절 실행 API) |
 | `initialPosition` | float | 0 (초) | UE `SavedPosition`. 비유한 거부(길이로 자르기는 재생 시작 — UE `ValidatePosition`) |

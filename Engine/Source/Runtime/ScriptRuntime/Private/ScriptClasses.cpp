@@ -245,6 +245,10 @@ struct HostValueSlot {
     bool required = false;
 };
 
+// 루트 객체 타입 `Object`의 필드·원소 표기다(49장 ob-D3 — 대상 TypeId 없이 표기로 구별한다).
+constexpr StringView ObjectRootNotation = "Object";
+constexpr StringView OptionalObjectRootNotation = "Object?";
+
 // Sparks 타입 표기가 `T?`(없음이 있는 자리)인지다.
 bool IsOptionalNotation(StringView type) noexcept {
     return type.EndsWith("?");
@@ -4044,6 +4048,97 @@ struct ScriptClassOps {
         return record->runtime->RunLifecycle(handle, call);
     }
 
+    // reload 확정 뒤 재정의 표를 지금 모듈로 다시 잇는다(d-D10 — RelinkScriptOverrides). 기록은
+    // 기반이 파생보다 앞이라(classes_ 순서) 물려받은 항목은 기반의 이미 고친 항목을 복사한다.
+    // Interface 항목(45장 e-D4)은 (a) 본문이면 지금 모듈의 같은 항목, (b) NoIndex면 기반 사슬
+    // 재조회(할당 없음 — FindScriptMethod)다. (b) 재조회 실패는 Fatal이다(기반 메서드를 지우면 기반
+    // interface hash가 바뀌어 R2이고 파생도 묶음으로 다시 등록되므로 commit 뒤에는 일어날 수 없다 —
+    // 계약 위반).
+    static void RelinkOverrides(ScriptRuntime& runtime) noexcept {
+        for (usize index = 0; index < runtime.classes_.Size(); ++index) {
+            ScriptClassRecord& record = *runtime.classes_[index];
+            // 기반이 앞에 없으면 물려받은 항목이 옛 모듈을 가리킨 채 남는다(ReleaseRetired 뒤
+            // 해제된 메모리) — 순서 불변식 위반은 조용히 넘기지 않는다.
+            if (record.base != nullptr) {
+                bool earlier = false;
+                for (usize at = 0; at < index && !earlier; ++at) {
+                    earlier = runtime.classes_[at].Get() == record.base;
+                }
+
+                if (!earlier) {
+                    platform::Fatal("A Sparks class record precedes its Sparks base record");
+                }
+            }
+
+            const sparks::BytecodeModule& bytecode = record.module->Module();
+            const sparks::BytecodeClass& entry = bytecode.classes[record.classIndex];
+            for (ScriptOverrideEntry& item : record.overrides) {
+                bool own = false;
+                for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount;
+                     ++at) {
+                    const sparks::BytecodeClassNative& native = bytecode.classNatives[at];
+                    if (native.kind != item.kind || GuidOf(native.function) != item.function) {
+                        continue;
+                    }
+
+                    own = true;
+                    item.module = record.module;
+                    item.body = native.body;
+                    if (native.body != sparks::NoBytecodeIndex) {
+                        continue;
+                    }
+
+                    ScriptClassRecord* found =
+                        record.base != nullptr
+                            ? FindScriptMethod(*record.base, bytecode.String(native.member),
+                                               item.body)
+                            : nullptr;
+                    if (found == nullptr) {
+                        platform::Fatal("A Sparks interface implementation inherited from a "
+                                        "Sparks base was not found after a reload");
+                    }
+
+                    item.module = found->module;
+                }
+
+                if (own || record.base == nullptr) {
+                    continue;
+                }
+
+                for (const ScriptOverrideEntry& inherited : record.base->overrides) {
+                    if (inherited.function == item.function) {
+                        item = inherited;
+                    }
+                }
+            }
+        }
+    }
+
+    // 재정의 표시(44장 33.10절 d-D6 — EI10a 대리가 묻는다): 등록 문맥 기록의 표에 그 함수가
+    // 있는지다(합류 runtime의 기록도 같은 모듈의 같은 표다). 할당 없음.
+    static bool Overrides(const RuntimeExternalInstanceOps& self, const Guid& function) noexcept {
+        const ScriptClassRecord& context = *static_cast<const ScriptClassRecord*>(self.context);
+        for (const ScriptOverrideEntry& entry : context.overrides) {
+            if (entry.function == function) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 재정의 호출(d-D6 1행 — 그 handle의 Registry를 묶은 runtime이 없으면 NotReady).
+    static ExternalInvokeOutcome Invoke(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
+                                        const Guid& function, void* frame) noexcept {
+        const ScriptClassRecord& context = *static_cast<const ScriptClassRecord*>(self.context);
+        ScriptClassRecord* record = ClassForHandle(context, handle);
+        if (record == nullptr) {
+            return ExternalInvokeOutcome{false, ErrorCode::NotReady};
+        }
+
+        return record->runtime->InvokeOverride(*record, handle, function, frame);
+    }
+
     // 클래스 Tick 기본값이다(14절 EI3b1d): hook 종류(Tick·FixedTick·LateTick)마다 기반 사슬부터
     // 값마다 파생 지정이 이기고, Phase는 on Tick의 것이다. 엔진 Tick 설정은 객체 하나에 하나라
     // Interval· Priority를 준 hook들은 같은 값이어야 한다(다르면 reason과 InvalidArgument — 같은
@@ -4148,6 +4243,79 @@ struct ScriptClassOps {
 
         record.tickDefaults = defaults;
         return Result<void>::Success();
+    }
+
+    // 엔진 재정의 표(44장 33.10절 d-D1·d-D3)다: 기반 Sparks 기록의 표를 물려받고 자기
+    // classNatives의 Override 항목마다 링크 대조와 변환 계획을 만들어 더한다(같은 함수면 자기 것이
+    // 이긴다 — SL 3.2 재정의의 재정의). 그 뒤 Interface 항목(45장 33.11 e-D4 —
+    // BuildInterfaceItems)을 같은 표에 싣는다. 대조 실패는 reason과 그 오류(어긋남
+    // InvalidArgument, 변환 없음 Unsupported)로 클래스 등록 거부다.
+    static Result<void> BuildOverrides(ScriptRuntime& runtime, ScriptClassRecord& record,
+                                       const sparks::BytecodeModule& bytecode,
+                                       const sparks::BytecodeClass& entry, StringView className,
+                                       StringBuilderBase& reason) noexcept {
+        if (record.base != nullptr && !record.overrides.TryAppend(record.base->overrides.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount; ++at) {
+            const sparks::BytecodeClassNative& native = bytecode.classNatives[at];
+            if (native.kind != sparks::BytecodeClassNativeKind::Override) {
+                continue;
+            }
+
+            // verifier가 body를 이 class의 메서드로 묶었다(e10-D7).
+            const sparks::BytecodeFunction& body = bytecode.functions[native.body];
+            // 메서드의 짧은 이름이다(엔진 함수 이름과 같다 — 본문 이름은 `<클래스>.<메서드>`).
+            const StringView qualified = bytecode.String(body.name);
+            const usize prefix = className.ByteCount() + 1;
+            const StringView method = qualified.SliceBytes(prefix, qualified.ByteCount() - prefix);
+            auto plan =
+                UniquePtr<ScriptOverridePlan>::TryMake(*runtime.allocator_, *runtime.allocator_);
+            if (!plan) {
+                return Result<void>::Failure(plan.Error());
+            }
+
+            StringBuilder<256> why(*runtime.allocator_);
+            const Guid function = GuidOf(native.function);
+            auto planned =
+                runtime.host_.PlanOverride(record.engineBase, GuidOf(native.owner), function, body,
+                                           bytecode.String(native.descriptor), *plan.Value(), why);
+            if (!planned) {
+                if (planned.Error() == ErrorCode::Unsupported) {
+                    reason.AppendFormat("Sparks class '{}' overrides {}, whose {}", className,
+                                        method, why.View());
+                } else if (planned.Error() != ErrorCode::OutOfMemory) {
+                    reason.AppendFormat("Sparks class '{}' overrides {}, which is no longer "
+                                        "overridable or has a different signature; recompile "
+                                        "the script ({})",
+                                        className, method, why.View());
+                }
+
+                return planned;
+            }
+
+            const ScriptOverrideEntry made{function, record.module, native.body,
+                                           plan.Value().Get()};
+            if (!record.overridePlans.TryPushBack(Move(plan.Value()))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            bool replaced = false;
+            for (ScriptOverrideEntry& inherited : record.overrides) {
+                if (inherited.function == function) {
+                    inherited = made;
+                    replaced = true;
+                }
+            }
+
+            if (!replaced && !record.overrides.TryPushBack(made)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return BuildInterfaceItems(runtime, *runtime.types_, record, bytecode, entry, className,
+                                   reason);
     }
 
     // 클래스의 수명 hook 비트다: 기반 Sparks 사슬의 비트(엔진 기반이면 늘 싣는 Awake·Enable·
@@ -4345,8 +4513,9 @@ struct ScriptClassOps {
                 return Refuse(ErrorCode::Unsupported, AssetValueKey);
             }
 
-            if (target != TypeId{}) {
-                // 객체 키는 엔진 형식이 weak 키라 죽은 대상의 null 키가 겹친다(12절 EI2f8d2).
+            if (target != TypeId{} || inner == ObjectRootNotation) {
+                // 객체 키는 엔진 형식이 weak 키라 죽은 대상의 null 키가 겹친다(12절 EI2f8d2 —
+                // `Object` 키도 같다, 49장 ob-D4).
                 return Refuse(ErrorCode::Unsupported,
                               "object set elements and map keys wait for destruction "
                               "notifications (EI3) to remove dead keys");
@@ -4447,6 +4616,10 @@ struct ScriptClassOps {
                 return Refuse(ErrorCode::NotFound, UnregisteredSparksEnum);
             } else if (IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Struct)) {
                 return RefuseStruct(inner);
+            } else if (inner == ObjectRootNotation || inner == OptionalObjectRootNotation) {
+                // 원소·값·struct 멤버 `Object`(`Object?`)는 대상 TypeId가 없는 약한 참조다(49장
+                // ob-D4).
+                out = ValueType{ValueKind::WeakObjectReference, TypeId{}};
             } else if (target == TypeId{}) {
                 return Refuse(ErrorCode::InvalidArgument,
                               "a container element has no target TypeId (the manifest entry is "
@@ -5949,9 +6122,11 @@ struct ScriptClassOps {
         const TypeSchema& baseSchema =
             stagedBase != nullptr ? stagedBase->schema : baseLease.Schema();
         const RuntimeTypeOps& baseOps = stagedBase != nullptr ? stagedBase->ops : baseLease.Ops();
-        if (baseOps.construct == nullptr) {
+        // 추상 C++ 기반은 대리(재정의 가능 함수가 있는 기반의 ScriptProxy)로 만든다(44장 33.10절
+        // d-D4 — 구체 Sparks class가 모든 abstract 함수를 구현했는지는 컴파일러 S0328이 본다).
+        if (baseOps.construct == nullptr && baseOps.scriptProxy.construct == nullptr) {
             return refuse(ErrorCode::Unsupported,
-                          "the C++ base class is abstract (a proxy class arrives with FR3)");
+                          "the C++ base class is abstract and has no script overridable functions");
         }
 
         uint32 baseFields = 0;
@@ -6346,6 +6521,11 @@ struct ScriptClassOps {
                        (type == "Text" || type == "Text?")) {
                 // `Text`·`Text?`는 엔진 Text 필드다(19장 b-D9 — 빈 Text와 없음이 같은 null).
                 value.kind = ValueKind::Text;
+            } else if (field.slots == 1 && field.bank == RefBank &&
+                       (type == ObjectRootNotation || type == OptionalObjectRootNotation)) {
+                // 루트 `Object` 필드는 대상 TypeId가 없는 약한 참조다(49장 ob-D4 — 엔진
+                // WeakObjectRef<Object> 칸과 같다, 아무 객체나 받는다).
+                value = ValueType{ValueKind::WeakObjectReference, TypeId{}};
             } else if (field.slots == 1 && field.bank == RefBank && !field.targetId.IsZero()) {
                 // 객체 필드는 대상 TypeId의 약한 참조다(XF-D5) — 엔진 경로가 다른 타입을 넣지
                 // 못한다.
@@ -6576,6 +6756,20 @@ struct ScriptClassOps {
             return events;
         }
 
+        // 엔진 재정의 표와 링크 대조(44장 33.10절 d-D1·d-D3).
+        record.engineBase = sparksBase != nullptr ? sparksBase->engineBase : GuidOf(entry.baseId);
+        if (auto built = BuildOverrides(runtime, record, bytecode, entry, className, reason);
+            !built) {
+            return built;
+        }
+
+        // 타입 구현 표(45장 33.11 e-D5 — 기반 표 뒤 자기 ScriptImplemented 항목).
+        if (auto built = BuildInterfaceTable(types, record, bytecode, entry, baseSchema.interfaces,
+                                             className, reason);
+            !built) {
+            return built;
+        }
+
         // 초기값 캡처(SR-D10 — NeedsInit이면 attach는 0 값, raw load는 Unsupported). 준비 모드는
         // 캡처하지 않는다(새 revision이 아직 VM session 모듈이 아니다 — 적용 뒤 캡처하고 소유
         // component 초안을 대조한다, b-D5 4·32.31절 c1-D2).
@@ -6604,8 +6798,9 @@ struct ScriptClassOps {
             }
         }
 
-        // TypeSchema(SR-D8): 기반의 subobject·interface·Within·EditorOnly 목록을 그대로, 함수 표는
-        // 비운다(FD10), Abstract는 물려받지 않는다.
+        // TypeSchema(SR-D8): 기반의 subobject·Within·EditorOnly 목록을 그대로(interface 표는 자기
+        // 항목이 있으면 기반 표 + 자기 항목 — e-D5), 함수 표는 비운다(FD10), Abstract는 물려받지
+        // 않는다.
         TypeSchema schema;
         schema.id = record.id;
         schema.version = 1;
@@ -6622,7 +6817,8 @@ struct ScriptClassOps {
         schema.subobjectListField = baseSchema.subobjectListField;
         schema.subobjectRootField = baseSchema.subobjectRootField;
         schema.subobjectAttachField = baseSchema.subobjectAttachField;
-        schema.interfaces = baseSchema.interfaces;
+        schema.interfaces =
+            entry.interfaceCount == 0 ? baseSchema.interfaces : record.interfaces.View();
 #if ROCKS_WITH_EDITOR_DATA
         // 타입 블록(35장 32.109절 f3b2-D3): 선언 이름과 자기 블록 필드의 선언 순서.
         record.typeEditor.displayName = schema.name;
@@ -6640,6 +6836,14 @@ struct ScriptClassOps {
         ops.nativeType = baseOps.nativeType;
         ops.construct = baseOps.construct;
         ops.destroy = baseOps.destroy;
+        // 재정의 대리(44장 33.10절 d-D4): 기반의 대리를 물려받고, 있으면 객체를 대리로
+        // 만든다(vtable만 다르다 — 크기·배치는 기반과 같다, e10-D2).
+        ops.scriptProxy = baseOps.scriptProxy;
+        if (baseOps.scriptProxy.construct != nullptr) {
+            ops.construct = baseOps.scriptProxy.construct;
+            ops.destroy = baseOps.scriptProxy.destroy;
+        }
+
         ops.trace = baseOps.trace;
         ops.fields = record.fieldOps.View();
         ops.nativeBaseType = baseOps.nativeType;
@@ -6668,6 +6872,8 @@ struct ScriptClassOps {
         record.lifecycleHooks = LifecycleHooks(record, bytecode, entry);
         ops.externalInstance.lifecycleHooks = record.lifecycleHooks;
         ops.externalInstance.lifecycle = &Lifecycle;
+        ops.externalInstance.overrides = &Overrides;
+        ops.externalInstance.invoke = &Invoke;
         if (auto ticks = ResolveTickDefaults(record, bytecode, entry, className, reason); !ticks) {
             runtime.session_.ReleaseInitialValues(record.initial);
             return ticks;
@@ -6872,6 +7078,10 @@ Result<void> StageScriptClass(ScriptRuntime& runtime, const sparks::VmLinkedModu
 
 void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept {
     ScriptClassOps::DiscardStaged(runtime, staged);
+}
+
+void RelinkScriptOverrides(ScriptRuntime& runtime) noexcept {
+    ScriptClassOps::RelinkOverrides(runtime);
 }
 
 Result<void> MatchScriptComponentDrafts(ScriptRuntime& runtime, ScriptClassRecord& record,

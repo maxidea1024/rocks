@@ -6,12 +6,14 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Graphics/PipelineState.h>
 #include <Graphics/ShaderBindings.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/TerrainBindingSlots.h>
 
 namespace rocks::render {
 
@@ -29,10 +31,16 @@ inline constexpr uint32 MorphDeltasSlot = 5;
 inline constexpr uint32 ClothVerticesSlot = 6;
 // 이종 볼륨 AVSM 버퍼(MeshPassParameters::heterogeneousVolumeShadowAvsm — 47.5e절 HV6b)다.
 inline constexpr uint32 HeterogeneousVolumeShadowAvsmSlot = 7;
+// 지형 자료(SceneResources::terrainData — LOD 블록 + 레코드, 45.2.9·45.2.10절 TNR1b3b1)다. slot 7은
+// 이질 볼륨 그림자 몫이다(렌더 HV6b).
+inline constexpr uint32 TerrainDataSlot = 8;
+// 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
+inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
+inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
 // 공유 — MaterialSystem 7.4절 9항).
-// 머티리얼 자원 자리의 "없음" 표지다.
+// 머티리얼 자원 자리의 "없음" 마커다.
 inline constexpr uint32 NoMaterialBindingSlot = 0xFFFF'FFFFu;
 // 머티리얼 자원을 묶는 단계 수(정점·픽셀)다.
 inline constexpr uint32 MaterialStageCount = 2;
@@ -116,7 +124,20 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
 // 머티리얼 pass에서 따로 묶는 자원인가(ShaderResourceMap 밖 — 23.5절 개정 33).
 bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept;
 
+// 지형 heightmap 텍스처·샘플러(TerrainHeightmap·TerrainHeightmapSampler — 그리기마다 다르다)인가다
+// (45.2.10절 TNR1b3b1). 엔진 메시 pass(OpenPass)의 바깥 자원 판정이다.
+bool IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) noexcept;
+
+// 머티리얼 메시 pass에서 장면 자원 지도 밖으로 따로 묶는 자원인가다(45.2.10절 TNR1b3b1):
+// 머티리얼 자원과 지형 heightmap.
+bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
+
 uint32 SlotOrNone(Result<uint32> slot) noexcept;
+
+// pass 셰이더(단계 0 정점, 1 픽셀)의 지형 heightmap 텍스처·샘플러 자리다(45.2.10절 TNR1b3b1).
+// 셰이더가 그 이름을 선언하지 않은 단계는 NoTerrainBindingSlot이다.
+TerrainBindingSlots FindTerrainBindingSlots(const shader::ShaderBindingLayout& vertex,
+                                            const shader::ShaderBindingLayout& pixel) noexcept;
 
 // 머티리얼 상수·텍스처·공유 샘플러·SVT 샘플러와 상수 블록을 묶는다. 샘플러 값 묶기가 실패하면
 // 거짓이다(그 그리기는 건너뛴다).

@@ -203,7 +203,7 @@ struct UploadOp {
     enum class Kind : uint8 {
         // buffer[bufferOffset, + size) → target[targetOffset]
         BufferToBuffer,
-        // buffer(bufferOffset, bytesPerRow, bytesPerImage) → texture(slice, level, extent)
+        // buffer(bufferOffset, bytesPerRow, bytesPerImage) → texture(slice, level, origin, extent)
         BufferToTexture,
         // texture(slice, level, extent) → buffer(bufferOffset, bytesPerRow, bytesPerImage)
         TextureToBuffer
@@ -221,6 +221,9 @@ struct UploadOp {
     uint32 slice = 0;
     uint32 level = 0;
     MTLSize extent = {1, 1, 1};
+    // BufferToTexture의 대상 원점이다(mip 전체 업로드는 0 — 사각형 갱신 UpdateTextureRegion만
+    // 쓴다).
+    MTLOrigin origin = {0, 0, 0};
     MTLBlitOption options = MTLBlitOptionNone;
 };
 
@@ -310,6 +313,9 @@ public:
                               Span<const uint8> data) noexcept override;
     Result<void> UpdateTexture(TextureHandle texture, uint32 mipLevel,
                                Span<const uint8> pixels) noexcept override;
+    Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
+                                     const TextureRegion2D& region, uint64 sourceRowPitch,
+                                     Span<const uint8> pixels) noexcept override;
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;

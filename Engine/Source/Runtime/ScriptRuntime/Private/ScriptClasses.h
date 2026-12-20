@@ -200,12 +200,27 @@ struct ScriptMethodEntry {
     uint32 function = sparks::NoBytecodeIndex;
 };
 
+// 클래스 기록의 엔진 재정의 하나다(Docs/Design/ScriptRuntime/44-EI10d.ko.md 33.10절 d-D1): 재정의한
+// 엔진 함수 ID(IR-D14면 interface 함수 ID), 그 Sparks 구현(모듈과 함수 번호), 변환 계획(그 항목을
+// 낸 기록의 overridePlans가 쥔다 — 기반에서 물려받은 항목은 기반 기록의 것), 항목 종류다. Interface
+// 항목(45장 33.11 e-D4)은 Sparks 클래스가 구현한 엔진 interface 함수다(function은 interface 함수
+// ID, 계획은 interface 함수 frame — 생성 interface thunk가 부른다). 한 클래스 안에서 두 종류의
+// function은 겹치지 않는다(S0329·verifier).
+struct ScriptOverrideEntry {
+    Guid function{};
+    const sparks::VmLinkedModule* module = nullptr;
+    uint32 body = sparks::NoBytecodeIndex;
+    const ScriptOverridePlan* plan = nullptr;
+    sparks::BytecodeClassNativeKind kind = sparks::BytecodeClassNativeKind::Override;
+};
+
 struct ScriptClassRecord {
     explicit ScriptClassRecord(Allocator& allocator) noexcept
-        : name(allocator), toolName(allocator), methods(allocator), fields(allocator),
-          fieldOps(allocator), scriptFields(allocator), owned(allocator), subobjects(allocator),
-          subobjectOps(allocator), events(allocator), chainEvents(allocator), eventOps(allocator),
-          initial(allocator)
+        : name(allocator), toolName(allocator), methods(allocator), overrides(allocator),
+          overridePlans(allocator), reportedNesting(allocator), reportedMissing(allocator),
+          interfaces(allocator), interfaceSlots(allocator), fields(allocator), fieldOps(allocator),
+          scriptFields(allocator), owned(allocator), subobjects(allocator), subobjectOps(allocator),
+          events(allocator), chainEvents(allocator), eventOps(allocator), initial(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           fieldEditors(allocator), editorOrder(allocator)
@@ -249,6 +264,19 @@ struct ScriptClassRecord {
     // 만든 모듈이다. 처음 쓸 때 만들고, 본문 reload가 module을 바꾸면 다시 만든다.
     Array<ScriptMethodEntry> methods;
     const sparks::VmLinkedModule* methodsModule = nullptr;
+    // 엔진 기반(사슬에서 가장 가까운 엔진 클래스)과 엔진 재정의 표(d-D1 — 기반 Sparks 기록의 항목
+    // 뒤 자기 항목, 같은 함수면 자기 것), 자기 항목의 변환 계획이다.
+    TypeId engineBase{};
+    Array<ScriptOverrideEntry> overrides;
+    Array<UniquePtr<ScriptOverridePlan>> overridePlans;
+    // 동기 진입 깊이 상한(d-D6 2행 — Error)과 표에 없는 함수(6행 — Warning)를 이미 알린 재정의
+    // 함수 ID다(기록·함수마다 한 번).
+    Array<Guid> reportedNesting;
+    Array<Guid> reportedMissing;
+    // 타입 구현 표(45장 33.11 e-D5 — 기반 schema 표 + 자기 classInterfaces의 ScriptImplemented
+    // 항목, 자기 항목이 있을 때만 쓴다)와 그 항목들의 slot(interface 사슬의 펼친 함수 ID)이다.
+    Array<InterfaceImplSchema> interfaces;
+    Array<Guid> interfaceSlots;
     Array<FieldSchema> fields;
     Array<RuntimeFieldOps> fieldOps;
     Array<UniquePtr<ScriptFieldRecord>> scriptFields;
@@ -293,6 +321,34 @@ sparks::VmFaultKind EmitScriptEvent(void* context, sparks::VmHostCall& call, uin
 sparks::VmFaultKind ResolveScriptVirtual(void* context, sparks::VmHostCall& call, uint64 receiver,
                                          StringView name, StringView member,
                                          sparks::VmVirtualTarget& target) noexcept;
+
+// start부터 Sparks 기반 쪽으로 기록마다 자기 모듈의 `<Class>.<member>` 함수를 찾는다(가상 호출
+// 대상 고르기와 같은 결과 — 33.8.14, 파생이 이긴다). 찾으면 그 기록이고 function이 그 모듈의 함수
+// 번호, 사슬에 없으면 null이다. 할당하지 않는다(reload 확정 뒤 relink도 부른다 —
+// ScriptVirtualCalls.cpp).
+ScriptClassRecord* FindScriptMethod(ScriptClassRecord& start, StringView member,
+                                    uint32& function) noexcept;
+
+// classNatives의 Interface 항목마다(45장 33.11 e-D4) 구현 함수를 정하고(body가 NoIndex면 Sparks
+// 기반 사슬에서 member — FindScriptMethod) host 계획(ScriptHost::PlanInterface)으로 대조해
+// record.overrides에 kind Interface로 싣는다(같은 함수면 물려받은 항목을 덮는다). 실패는 reason과
+// 그 오류(어긋남·기반 메서드 없음 InvalidArgument, 변환 없음 Unsupported, 할당 실패)로 클래스 등록
+// 거부다 (ScriptClassInterfaces.cpp).
+Result<void> BuildInterfaceItems(ScriptRuntime& runtime, TypeRegistry& types,
+                                 ScriptClassRecord& record, const sparks::BytecodeModule& bytecode,
+                                 const sparks::BytecodeClass& entry, StringView className,
+                                 StringBuilderBase& reason) noexcept;
+
+// 클래스 타입의 구현 표(45장 33.11 e-D5)를 record.interfaces에 만든다: baseInterfaces(기반 schema
+// 표) 뒤 entry의 classInterfaces마다 {interface, 0, 펼친 함수 ID, ScriptImplemented}. 자기 목록이
+// 없으면 표는 비고 schema는 기반 표를 그대로 쓴다. 목록의 interface가 선언한 함수마다
+// record.overrides에 Interface 항목이 있어야 한다(BuildInterfaceItems 뒤에 부른다). 실패: 등록되지
+// 않은 interface NotFound, 구현 없는 함수 InvalidArgument(reason에 원인), 할당 실패.
+Result<void> BuildInterfaceTable(TypeRegistry& types, ScriptClassRecord& record,
+                                 const sparks::BytecodeModule& bytecode,
+                                 const sparks::BytecodeClass& entry,
+                                 Span<const InterfaceImplSchema> baseInterfaces,
+                                 StringView className, StringBuilderBase& reason) noexcept;
 
 Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::BytecodeModule& bytecode,
                                const sparks::BytecodeClass& entry,
@@ -577,6 +633,11 @@ Result<void> StageScriptClass(ScriptRuntime& runtime, const sparks::VmLinkedModu
 
 // 준비한 새 클래스의 공유 번호를 놓는다(지금 기록을 바꾸는 준비는 할 일이 없다).
 void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept;
+
+// reload 확정 뒤 모든 클래스 기록의 엔진 재정의 표를 지금 모듈로 다시 잇는다(44장 33.10절 d-D10):
+// 자기 항목은 기록 모듈의 Override 항목 body로, 물려받은 항목은 기반 기록의 지금 항목으로 바꾼다.
+// 표의 함수 집합은 그대로다(집합·서술자가 바뀌면 등록 서명이 달라 새 기록이다). 할당 없음.
+void RelinkScriptOverrides(ScriptRuntime& runtime) noexcept;
 
 // reload 적용 뒤 다시 캡처한 record 초기값의 component 초안을 자기 소유 component 필드에 대조한다
 // (32.31절 c1-D2 — 등록의 대조와 같다). 실패: 캡처하지 못한 소유 component(Unsupported)·초안

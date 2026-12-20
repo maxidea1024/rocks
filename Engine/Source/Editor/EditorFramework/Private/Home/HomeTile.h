@@ -1,0 +1,89 @@
+#pragma once
+
+#include <Core/Memory/SharedPtr.h>
+#include <Localization/Text.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Lists/TableRowSource.h>
+
+namespace rocks::ui {
+
+class TextLabel;
+class TextShaper;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+// 타일 칸 크기다(UE SProjectBrowser ThumbnailSize 102 + 내용 여백 — TileView 항목 111×162).
+inline constexpr float HomeTileWidth = 111.0f;
+inline constexpr float HomeTileHeight = 162.0f;
+
+// 홈 창 최근 프로젝트 타일이다(Docs/Design/RocksStrata 43.4.1절 6 — UE SProjectBrowser
+// MakeProjectViewWidget). 위는 그림 칸(102×102, 기본 그림 Rocks 로고), 아래는 이름(줄바꿈)과 엔진
+// 버전 칸이다. 이름 칸 바탕과 전체 테두리가 올림·선택을 보인다. 없는 경로의 타일은 흐리다. 목록이
+// 타일을 다시 쓰므로 Bind가 글을 바꾼다. UI 스레드에서만 쓴다.
+class HomeTile final : public ui::Element {
+    ROCKS_UI_ELEMENT(HomeTile, ui::Element)
+
+public:
+    // 타일 하나에 보일 값이다.
+    struct Content {
+        Text name;
+        Text version;
+        bool missing = false;
+    };
+
+    HomeTile(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
+    ~HomeTile() noexcept override;
+
+    // 글 칸을 만든다. 오류: 할당 실패, 두 번 부르면 AlreadyExists.
+    Result<void> Initialize() noexcept;
+    // item의 글로 바꾼다. 오류: Initialize 전 NotReady, 셰이핑 오류.
+    Result<void> Bind(ui::TableItem item, const Content& content) noexcept;
+    void SetSelected(bool selected) noexcept;
+
+    uint64 Key() const noexcept {
+        return item_.key;
+    }
+
+    bool IsMissing() const noexcept {
+        return missing_;
+    }
+
+    bool IsSelected() const noexcept {
+        return selected_;
+    }
+
+    // 이름 글이다(self-test).
+    ui::TextLabel* NameLabel() const noexcept {
+        return name_.Get();
+    }
+
+    ui::TextLabel* VersionLabel() const noexcept {
+        return version_.Get();
+    }
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
+    void OnMouseEnter(uint32 user) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
+
+private:
+    void ApplyTextColors() noexcept;
+    bool IsHovered() const noexcept {
+        return hoverCount_ != 0;
+    }
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    SharedPtr<ui::TextLabel> name_;
+    SharedPtr<ui::TextLabel> version_;
+    ui::TableItem item_{};
+    uint32 hoverCount_ = 0;
+    bool selected_ = false;
+    bool missing_ = false;
+    bool initialized_ = false;
+};
+
+} // namespace rocks::editor

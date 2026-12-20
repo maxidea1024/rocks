@@ -101,6 +101,9 @@ inline constexpr uint8 IrCallChild = 3;
 // 값으로 쓰면(하위 실행) IrCallBaseChild다.
 inline constexpr uint8 IrCallBase = 4;
 inline constexpr uint8 IrCallBaseChild = 5;
+// `Launch(F(...))`: this의 void async 메서드를 떼어 낸 실행 요청으로 넣는다(CALLD — 결과 없음,
+// ScriptRuntime 50장 dl-D5).
+inline constexpr uint8 IrCallDetached = 6;
 inline constexpr uint8 IrNewStruct = 0;
 inline constexpr uint8 IrNewLiteral = 1;
 inline constexpr uint8 IrNewCollection = 2;

@@ -12,6 +12,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <World/EntityRemap.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
@@ -77,6 +78,20 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
         }
 
         if (auto added = sink.Add(LevelBodyTypeTagKey, text.View()); !added) {
+            return added;
+        }
+    }
+
+    // 조명 자료 대상이다(Docs/Design/Ignis 14.6.9절 IG1c2 — 레벨 쿠킹 처리기가 Follow로 판정).
+    const AssetId lighting = value.Value()->lightingData.asset;
+    if (!lighting.IsNull()) {
+        char storage[GuidTextBytes];
+        FixedStringBuilder text{Span<char>(storage)};
+        if (auto formatted = text.TryAppendFormat("{}", lighting); !formatted) {
+            return formatted;
+        }
+
+        if (auto added = sink.Add(LevelLightingDataTagKey, text.View()); !added) {
             return added;
         }
     }
@@ -353,6 +368,111 @@ Result<void> ReadLevelCopySource(const AssetTypeHookContext& context, bool withR
     return level_detail::CopyLevelComponentRows(level.componentData.View(), out.componentData);
 }
 
+// 임시 Registry에 올린 레벨 본문 사본에 하는 일이다(user는 부르는 쪽 문맥). stage는 해석한 본문,
+// root는 Commit한 Level이다. 오류는 WithLevelCopy가 그대로 돌려준다.
+using LevelCopyWork = Result<void> (*)(void* user, ObjectRegistry& temporary,
+                                       const ObjectAccessContext& access, WorldBodyStage& stage,
+                                       ObjectHandle root) noexcept;
+
+// 본문 bytes를 정책 없는 새 임시 Registry에 올리고(Sparks runtime 묶기 → BeginLevelBody →
+// ValidateWorldBody → CommitLevelBody — Editor 구성) work를 부른 뒤 닫는다(Shutdown → runtime
+// 풀기, 그 사이에 return이 없다 — 03-SaveLoad.ko.md 3.7절 LP8a). 복제·기록·제자리 문구 재발급이
+// 같이 쓴다. use는 로그에 쓰는 이름이다. 오류: 묶기·본문 해석·work·닫기의 첫 오류.
+Result<void> WithLevelCopy(const AssetTypeHookContext& context, const LevelCopySource& source,
+                           Span<const uint8> bytes, StringView use, LevelCopyWork work,
+                           void* user) noexcept {
+    Allocator& allocator = context.registry.ObjectAllocator();
+    ErrorCode error = ErrorCode::None;
+    RegistryOptions options;
+    options.names = context.registry.Names();
+    ObjectRegistry temporary(allocator, context.types, NewLevelRegistryContext, options);
+    const ObjectAccessContext access = temporary.OwnerAccess();
+    // Sparks 클래스 객체를 만들 수 있게 runtime을 묶는다(03-SaveLoad.ko.md 3.7절 LP8a).
+    const LevelScriptRegistryBinder* binder = FindLevelScriptRegistryBinder(&context.table);
+    bool bound = false;
+    if (auto bindResult =
+            level_detail::BindLevelScriptRegistry(binder, temporary, source.original, use, bound);
+        !bindResult) {
+        error = bindResult.Error();
+    }
+
+    if (error == ErrorCode::None) {
+        WorldBodyLoadOptions load;
+        load.configuration = ClassDefaultsConfiguration::Editor;
+        load.keepUnresolvedEventBindings = true;
+        auto stage =
+            BeginLevelBody(allocator, temporary, context.types, access, bytes,
+                           WorldBodyTables{source.types.View(), source.subobjects.View()}, load);
+        if (!stage) {
+            error = stage.Error();
+        } else if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
+            error = valid.Error();
+        } else {
+            ConstructionContext transaction(temporary, access);
+            auto root = CommitLevelBody(*stage.Value(), transaction, {});
+            if (!root) {
+                error = root.Error();
+            } else if (auto done =
+                           work(user, temporary, access, *stage.Value(), root.Value().Handle());
+                       !done) {
+                error = done.Error();
+            }
+        }
+    }
+
+    auto closed = temporary.Shutdown(access);
+    if (!closed && error == ErrorCode::None) {
+        error = closed.Error();
+    }
+
+    level_detail::ReleaseLevelScriptRegistry(binder, temporary, bound, closed.IsOk(),
+                                             source.original, use);
+
+    if (error != ErrorCode::None) {
+        return Result<void>::Failure(error);
+    }
+
+    return Result<void>::Success();
+}
+
+// RemapLevelCopy가 임시 Registry에서 하는 일의 문맥이다.
+struct LevelCopyRemapWork {
+    const AssetTypeHookContext* context = nullptr;
+    DuplicateRemap* remap = nullptr;
+    EntityRemapAssets* assets = nullptr;
+    Span<const EntityRemap> crossLevel{};
+    LevelBodyEncodeResult* encoded = nullptr;
+    Array<EntityRemap>* issued = nullptr;
+};
+
+// Entity ID를 다시 매기고 encoded가 있으면 다시 인코딩한다(RemapLevelCopy — LevelCopyWork).
+Result<void> RemapLevelCopyWork(void* user, ObjectRegistry& temporary,
+                                const ObjectAccessContext& access, WorldBodyStage& stage,
+                                ObjectHandle root) noexcept {
+    auto* work = static_cast<LevelCopyRemapWork*>(user);
+    const AssetTypeHookContext& context = *work->context;
+    EntityRemapCallbacks callbacks;
+    callbacks.issue = &IssueDuplicatedEntity;
+    callbacks.issueInstance = &IssueDuplicatedPlacement;
+    callbacks.placement = &FindPlacementRemap;
+    callbacks.deriveExpanded = work->crossLevel.IsEmpty() ? nullptr : &AddCrossLevelRemaps;
+    callbacks.assets = work->assets;
+    callbacks.user = work->remap;
+    if (auto remapped = RemapEntities(temporary, context.types, access, stage.Nodes(), callbacks,
+                                      *work->issued);
+        !remapped) {
+        return remapped;
+    }
+
+    if (work->encoded == nullptr) {
+        return Result<void>::Success();
+    }
+
+    return EncodeLevelBody(context.registry.ObjectAllocator(), temporary, context.types, access,
+                           root, LevelSaveConfig::Editor, *work->encoded,
+                           WorldBodyRewrite{work->remap->soft, context.asset});
+}
+
 // 원본 본문 bytes를 정책 없는 임시 Registry로 해석해 Entity ID를 다시 매긴다(World RemapEntities —
 // 같은 Level SoftEntityId 값도, 쓰기 없음 — 복제·기록 hook이 같이 쓴다). crossLevel(from 정렬)은
 // 더할 다른 레벨 값 대응이다. encoded가 null이 아니면 다시 매긴 본문을 Editor 구성으로 다시
@@ -414,72 +534,8 @@ Result<void> RemapLevelCopy(const AssetTypeHookContext& context, const LevelCopy
     // 묶음 복제면 배치 hook이 묶음 prefab 사본의 기록을 따른다(Prefab 16.39.2절 G9 PA1f3c1).
     assets.group = context.group;
 
-    ErrorCode error = ErrorCode::None;
-    RegistryOptions options;
-    options.names = registry.Names();
-    ObjectRegistry temporary(allocator, context.types, NewLevelRegistryContext, options);
-    const ObjectAccessContext access = temporary.OwnerAccess();
-    // Sparks 클래스 객체를 만들 수 있게 runtime을 묶는다(03-SaveLoad.ko.md 3.7절 LP8a).
-    const LevelScriptRegistryBinder* binder = FindLevelScriptRegistryBinder(&context.table);
-    bool bound = false;
-    if (auto bindResult = level_detail::BindLevelScriptRegistry(binder, temporary, source.original,
-                                                                "duplication", bound);
-        !bindResult) {
-        error = bindResult.Error();
-    }
-
-    if (error == ErrorCode::None) {
-        WorldBodyLoadOptions load;
-        load.configuration = ClassDefaultsConfiguration::Editor;
-        load.keepUnresolvedEventBindings = true;
-        auto stage =
-            BeginLevelBody(allocator, temporary, context.types, access, bytes,
-                           WorldBodyTables{source.types.View(), source.subobjects.View()}, load);
-        if (!stage) {
-            error = stage.Error();
-        } else if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
-            error = valid.Error();
-        } else {
-            ConstructionContext transaction(temporary, access);
-            auto root = CommitLevelBody(*stage.Value(), transaction, {});
-            EntityRemapCallbacks callbacks;
-            callbacks.issue = &IssueDuplicatedEntity;
-            callbacks.issueInstance = &IssueDuplicatedPlacement;
-            callbacks.placement = &FindPlacementRemap;
-            callbacks.deriveExpanded = crossLevel.IsEmpty() ? nullptr : &AddCrossLevelRemaps;
-            callbacks.assets = &assets;
-            callbacks.user = &remap;
-            if (!root) {
-                error = root.Error();
-            } else if (auto remapped = RemapEntities(temporary, context.types, access,
-                                                     stage.Value()->Nodes(), callbacks, issued);
-                       !remapped) {
-                error = remapped.Error();
-            } else if (encoded != nullptr) {
-                if (auto made =
-                        EncodeLevelBody(allocator, temporary, context.types, access,
-                                        root.Value().Handle(), LevelSaveConfig::Editor, *encoded,
-                                        WorldBodyRewrite{remap.soft, context.asset});
-                    !made) {
-                    error = made.Error();
-                }
-            }
-        }
-    }
-
-    auto closed = temporary.Shutdown(access);
-    if (!closed && error == ErrorCode::None) {
-        error = closed.Error();
-    }
-
-    level_detail::ReleaseLevelScriptRegistry(binder, temporary, bound, closed.IsOk(),
-                                             source.original, "duplication");
-
-    if (error != ErrorCode::None) {
-        return Result<void>::Failure(error);
-    }
-
-    return Result<void>::Success();
+    LevelCopyRemapWork work{&context, &remap, &assets, crossLevel, encoded, &issued};
+    return WithLevelCopy(context, source, bytes, "duplication", &RemapLevelCopyWork, &work);
 }
 
 // 대응표(from (high, low) 정렬)에서 value의 대응이다(없으면 null).
@@ -783,6 +839,83 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     return sink.Warn(AssetDiagnosticCode::UnresolvedEntityReference, unresolved);
 }
 
+// ReissueLevelTexts가 임시 Registry에서 하는 일의 문맥이다.
+struct LevelTextReissueWork {
+    const AssetTypeHookContext* context = nullptr;
+    Span<const Guid> chosen{};
+    LevelBodyEncodeResult* encoded = nullptr;
+};
+
+// 배치 원소 타입의 hook이다(제자리 문구 재발급 — user는 LevelTextReissueWork, 없으면 null).
+const EntityRemapPlacementHook* FindPlacementTextHook(void* user, TypeId type) noexcept {
+    const auto* work = static_cast<const LevelTextReissueWork*>(user);
+    return static_cast<const EntityRemapPlacementHook*>(
+        work->context->table.FindExtension(type, LevelPlacementRemapExtension));
+}
+
+// 배치 payload와 본문의 고른 문구 id를 바꿔 다시 인코딩한다(ReissueLevelTexts — LevelCopyWork).
+Result<void> ReissueLevelTextsWork(void* user, ObjectRegistry& temporary,
+                                   const ObjectAccessContext& access, WorldBodyStage&,
+                                   ObjectHandle root) noexcept {
+    auto* work = static_cast<LevelTextReissueWork*>(user);
+    const AssetTypeHookContext& context = *work->context;
+    if (auto texts = RewriteLevelPlacementTextIds(temporary, access, root, &FindPlacementTextHook,
+                                                  work, context.asset, work->chosen);
+        !texts) {
+        return Result<void>::Failure(texts.Error());
+    }
+
+    return EncodeLevelBody(context.registry.ObjectAllocator(), temporary, context.types, access,
+                           root, LevelSaveConfig::Editor, *work->encoded,
+                           WorldBodyRewrite{{}, context.asset, work->chosen});
+}
+
+// LevelAsset 제자리 문구 재발급 hook이다(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙" —
+// text-fix-ids `--apply`). 본문을 임시 Registry에 올려 배치 override payload의 고른 id를 바꾸고
+// (RewriteLevelPlacementTextIds), 본문을 자기 id와 고른 id로 다시 인코딩해(WorldBodyRewrite
+// textIds) 본문 bulk를 바꾼다. Entity·instance Guid·Soft 값·행은 그대로다. 다시 인코딩한 byte가
+// 원본과 같으면(고른 id가 본문에 없음) 바꾸지 않는다. 오류: 본문 읽기·해석·인코딩 오류, 클래스
+// 배치가 저장 뒤 바뀜 Unsupported(Error 로그 — 먼저 다시 저장), 할당 실패.
+Result<void> ReissueLevelTexts(const AssetTypeHookContext& context, Span<const Guid> chosen,
+                               AssetDuplicateSink& sink) noexcept {
+    Allocator& allocator = context.registry.ObjectAllocator();
+    LevelCopySource source(allocator);
+    if (auto read = ReadLevelCopySource(context, false, source); !read) {
+        return read;
+    }
+
+    auto bytes = sink.ReadBulk(source.body);
+    if (!bytes) {
+        return Result<void>::Failure(bytes.Error());
+    }
+
+    LevelBodyEncodeResult encoded(allocator);
+    LevelTextReissueWork work{&context, chosen, &encoded};
+    if (auto done = WithLevelCopy(context, source, bytes.Value(), "text reissue",
+                                  &ReissueLevelTextsWork, &work);
+        !done) {
+        return done;
+    }
+
+    if (!SameTables(encoded.description, source.types.View(), source.subobjects.View(),
+                    source.objectCount)) {
+        Log::Error(LogLevelDuplicate,
+                   "Level {Level} was saved with class layouts or defaults that changed since; "
+                   "save it again before giving its asset texts new ids",
+                   source.original.value);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 다시 인코딩한 byte가 같으면 고른 id가 본문에 없다(파일을 다시 쓰지 않는다).
+    const Span<const uint8> fresh = encoded.bytes.View();
+    if (fresh.Size() == bytes.Value().Size() &&
+        platform::MemoryEquals(fresh.Data(), bytes.Value().Data(), fresh.Size())) {
+        return Result<void>::Success();
+    }
+
+    return sink.ReplaceBulk(source.body, Move(encoded.bytes));
+}
+
 // LevelAsset 묶음 복제 기록 hook이다(Prefab 16.39.2절 G9 PA1f3c2): 복제 hook과 같은 다시 매기기로
 // Entity 대응을 센다(다시 인코딩·쓰기 없음, 다른 레벨 값 대응 없음 — 레벨 기록끼리 서로 찾지
 // 않는다). 본문은 묶음의 원본 bulk 읽기로 읽는다. 오류: 모르는 kind NotFound, 묶음 없음
@@ -851,6 +984,7 @@ Result<AssetTypeHookRegistration> RegisterLevelAssetHooks(AssetTypeHookTable& ta
     hooks.tags = &LevelTags;
     hooks.duplicate = &DuplicateLevel;
     hooks.duplicateRecord = &MakeLevelDuplicateRecord;
+    hooks.reissueTexts = &ReissueLevelTexts;
     hooks.valueGraphRepresentative = true;
     return table.Register(GeneratedType<LevelAsset>::Id(), hooks);
 }

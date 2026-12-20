@@ -1563,9 +1563,9 @@ Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
         rewrite = merged.View();
     }
 
-    if (auto made =
-            EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized, failure,
-                             WorldBodyRewrite{rewrite, duplicate.textCopy}, nested);
+    if (auto made = EncodePrefabBody(
+            allocator, objects, types, access, roots, guids, normalized, failure,
+            WorldBodyRewrite{rewrite, duplicate.textCopy, duplicate.textIds}, nested);
         !made) {
         return Result<Out>::Failure(made.Error());
     }

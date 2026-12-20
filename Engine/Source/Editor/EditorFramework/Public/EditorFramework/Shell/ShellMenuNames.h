@@ -69,6 +69,13 @@ inline constexpr StringView ShellToolBarSettingsMenuSection = "ProjectSettingsSe
 // LevelEditor가 Add 뒤에 단다(Docs/Design/RocksStrata 41장 41.6절 1 — 셸 self-test가 이 이름으로
 // 찾는다).
 inline constexpr StringView ShellToolBarAddContentEntry = "AddContent";
+// Play 묶음 끝 Play Options 콤보와 그 메뉴·묶음·항목 이름이다(Docs/Design/RocksStrata 44.4.1 4 —
+// UE "PIECombo"·"LevelEditorPlayModes"·"LevelEditorPlayTip"). 기능 모듈은 이 메뉴에 묶음을 더한다.
+inline constexpr StringView ShellToolBarPlayOptionsEntry = "PlayOptions";
+inline constexpr StringView ShellPlayOptionsMenuName = "Shell.MainToolBar.PlayOptions";
+inline constexpr StringView ShellPlayOptionsModesSection = "Modes";
+inline constexpr StringView ShellPlayOptionsTipSection = "Tip";
+inline constexpr StringView ShellPlayOptionsSelectedViewportEntry = "SelectedViewport";
 inline constexpr StringView ShellToolBarSparksEntry = "OpenSparks";
 
 // 주 툴바 Add 콤보가 여는 메뉴와 셸 묶음·항목 이름이다(Docs/Design/RocksStrata 36장 36.3절 16 — UE

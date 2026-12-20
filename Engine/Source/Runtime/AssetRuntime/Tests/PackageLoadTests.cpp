@@ -426,8 +426,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 레벨 저장 검증의 레벨 스크립트 충돌체 규칙이다(Docs/Design/LevelScript 11.8절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::LevelScriptCollider);
+    // 마지막 값은 라이트맵 설정 제약 경고다(Docs/Design/Ignis 14.7.3절 IG2b).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::LightmapSettingAdjusted);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -441,5 +441,9 @@ TEST(AssetPackage_DiagnosticNames) {
           StringView("Unknown"));
     CHECK(StringView(AssetDiagnosticName(AssetDiagnosticCode::CorruptPackage)) ==
           StringView("CorruptPackage"));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StaleIndexTags));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::LocalizedVariantTypeNotSupported));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
 }
 } // namespace package_load_tests_file

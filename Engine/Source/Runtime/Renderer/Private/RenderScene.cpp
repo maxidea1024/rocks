@@ -117,7 +117,7 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
       removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
       lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator) {
+      heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -138,6 +138,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto reserved = heterogeneousVolumes_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = terrains_.Reserve(changes); !reserved) {
         return reserved;
     }
 
@@ -411,6 +415,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             (void)sections.states.TryPushBack(
                 SectionState{RenderMaterialVerdict::Draw, RenderMaterialReason::None});
         }
+
         for (const RenderMaterialId material : desc.sectionMaterials) {
             if (!material.IsNull()) {
                 materials.AddUser(material);
@@ -662,6 +667,9 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
         }
     }
 
+    // 지형 component도 머티리얼 사용자를 잡았다(45.2.3절 TNR1 — 같은 장면 제거의 머티리얼 제거가
+    // Busy가 되지 않게 놓는다).
+    terrains_.Clear(materials);
     dirtyRows_.Clear();
     movedThisFrame_.Clear();
     movedLastFrame_.Clear();
@@ -1052,8 +1060,8 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                     : DrawItemKey{MeshPass::ShadowDepth, mesh_[row], cull, {}, section});
             (void)sections.items.TryPushBack(
                 WireframeItem(material->traits, mesh_[row], cull, id, section));
-            (void)sections.items.TryPushBack(HitProxyItem(MeshPass::HitProxy, material->traits,
-                                                          mesh_[row], cull, id, section));
+            (void)sections.items.TryPushBack(
+                HitProxyItem(MeshPass::HitProxy, material->traits, mesh_[row], cull, id, section));
             continue;
         }
 

@@ -82,6 +82,17 @@ TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
     CHECK((bench.canvas->View().Center(editor::test::CanvasViewport) - bounds->Center()).Length() <
           1.0f);
 
+    // 결과 노드가 없는 그래프(ME1c2c): Home은 보기 가운데를 원점으로 옮기고(배율 그대로) 고름은
+    // 그대로다(UE SetViewLocation(Zero, CurrZoomLevel)). 표본에 없는 종류 이름을 결과 노드로
+    // 준다(typeUnknown은 표본 SampleUnknown 노드의 종류라 쓰지 않는다).
+    const Name absentType = bench.env.Intern("Test.NoResultNode");
+    REQUIRE(!absentType.IsNone());
+    REQUIRE(editor::GoMaterialEditorHome(*bench.canvas, absentType));
+    REQUIRE(bench.Paint());
+    CHECK(bench.canvas->View().Center(editor::test::CanvasViewport).Length() < 1.0f);
+    CHECK(bench.canvas->View().zoomLevel == zoom);
+    CHECK(bench.canvas->Selection().Count() == 1);
+
     REQUIRE(list->Execute(editor::MaterialEditorLineWiresCommand));
     CHECK(bench.canvas->WireShape() == GraphWireShape::Line);
     CHECK(list->IsChecked(editor::MaterialEditorLineWiresCommand));

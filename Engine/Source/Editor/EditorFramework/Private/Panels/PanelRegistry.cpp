@@ -178,6 +178,7 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .modules = services_.modules,
                                .sourceCode = services_.sourceCode,
                                .messageLogs = services_.messageLogs,
+                               .scenes = services_.scenes,
                                .host = host,
                                .panel = panel};
     auto content = entry.makeContent.Execute(context);

@@ -6,18 +6,23 @@
 #include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/MaterialBase.generated.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingData.generated.h>
+#include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <MeshTools/SkeletalMeshImport.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
+#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
+#include <PhysicsAssets/PhysicsAssetsTypes.h>
 #include <TestSupport/Test.h>
 
 // 스킨 메시 임포트 서비스 시험이다(Docs/Design/MeshAnimationAssets 6.7.3절): 필드 채우기(원본
 // bulk가 출력 bulk로, 메시 본·슬롯·소켓·가중치 프로필·LOD 설정·플랫폼 값, renderData 비움),
 // 스켈레톤 세 경우(보조 출력 — 메시 본으로 만듦, 기존 스켈레톤 — 본이 다 있으면 참조만·모자라면
 // EditAsset으로 더함, 묶음 구성원 — 모자라면 MissingSkeletonBones), 병합 충돌, 검증 실패의
-// 코드·detail(저장 전 — bulk를 넘기지 않음), 재임포트 보존과 replaceSettingsOnReimport.
+// 코드·detail(저장 전 — bulk를 넘기지 않음), 재임포트 보존과 replaceSettingsOnReimport, 천(6.7.3절
+// 6 — 쓰기·검증·재임포트 보존).
 using namespace rocks;
 namespace skeletal_mesh_import_tests_file {
 
@@ -27,6 +32,9 @@ namespace {
 
 constexpr AssetId MaterialAsset{Guid{0x4d41540000000000ull, 11}};
 constexpr AssetId SkeletonAsset{Guid{0x534b454c00000000ull, 12}};
+constexpr AssetId PhysicsAssetId{Guid{0x5048590000000000ull, 13}};
+// 표에 없는 physics asset id다(OpenAsset이 MissingDependency로 실패한다).
+constexpr AssetId MissingPhysicsAsset{Guid{0x5048590000000000ull, 14}};
 // 표에 있는 머티리얼 id를 스켈레톤으로 잘못 준다(TypeMismatch).
 constexpr AssetId WrongSkeleton = MaterialAsset;
 // 시험 메시 본 수다(사슬 ba → bb, 정점은 모두 bb).
@@ -84,7 +92,11 @@ public:
         return bulk.Add(Move(raw));
     }
 
-    Result<void> Warn(AssetDiagnosticCode, uint64) noexcept override {
+    // 마지막 경고를 남긴다.
+    Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept override {
+        ++warnCount;
+        warnCode = code;
+        warnDetail = detail;
         return Result<void>::Success();
     }
 
@@ -150,6 +162,9 @@ public:
     AssetId lastEdited{};
     AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
     uint64 failDetail = 0;
+    uint32 warnCount = 0;
+    AssetDiagnosticCode warnCode = AssetDiagnosticCode::None;
+    uint64 warnDetail = 0;
     AssetId ids[4];
     ObjectHandle handles[4];
     usize count = 0;
@@ -167,7 +182,8 @@ private:
 
 struct ImportScene {
     ImportScene() noexcept : types(allocator), registration(types, allocator), names(allocator) {
-        ready = RegisterMeshTypes(registration).IsOk() && names.Initialize().IsOk();
+        ready = RegisterMeshTypes(registration).IsOk() &&
+                RegisterPhysicsAssetsTypes(registration).IsOk() && names.Initialize().IsOk();
         RegistryOptions options;
         options.names = &names;
         auto made = UniquePtr<ObjectRegistry>::TryMake(allocator, allocator, types,
@@ -178,7 +194,8 @@ struct ImportScene {
 
         ready = ready && registry.Get() != nullptr && Make<SkeletalMesh>(mesh, meshRoot) &&
                 Make<Skeleton>(auxiliary, auxiliaryRoot) &&
-                Make<Skeleton>(existing, existingRoot) && Make<Material>(material, materialRoot);
+                Make<Skeleton>(existing, existingRoot) && Make<Material>(material, materialRoot) &&
+                Make<PhysicsAsset>(physics, physicsRoot);
         ready = ready && mesh_source_test::BuildQuad(source) &&
                 RigidWeights(source, 1) != MeshNoAttribute;
     }
@@ -188,6 +205,7 @@ struct ImportScene {
         auxiliaryRoot.Reset();
         existingRoot.Reset();
         materialRoot.Reset();
+        physicsRoot.Reset();
         registry.Reset();
         CHECK(registration.Unregister());
     }
@@ -250,6 +268,7 @@ struct ImportScene {
     void AddReferences(FakeContext& context) noexcept {
         context.Add(MaterialAsset, material);
         context.Add(SkeletonAsset, existing);
+        context.Add(PhysicsAssetId, physics);
     }
 
     Name Intern(StringView text) noexcept {
@@ -267,10 +286,12 @@ struct ImportScene {
     ObjectHandle auxiliary{};
     ObjectHandle existing{};
     ObjectHandle material{};
+    ObjectHandle physics{};
     RootRef<SkeletalMesh> meshRoot;
     RootRef<Skeleton> auxiliaryRoot;
     RootRef<Skeleton> existingRoot;
     RootRef<Material> materialRoot;
+    RootRef<PhysicsAsset> physicsRoot;
     bool ready = false;
 };
 
@@ -292,6 +313,47 @@ SkeletalMeshImportSpec Basic(const SkeletalMeshImportLod& lod, const TestBoneLis
     spec.lods = Span<const SkeletalMeshImportLod>(&lod, 1);
     spec.bones = Span<const SkeletonImportBone>(list.bones);
     return spec;
+}
+
+// 시험 천의 칠한 MaxDistance 값이다(정점 0은 고정).
+constexpr float ImportClothMaxDistance = 5.0f;
+
+// 삼각형 하나(본 0에 영향 하나) LOD를 clothLods개 가진 천이다. lodMap은 메시 LOD meshLods개에
+// 천 LOD 0, 1, …을 차례로 두고 남는 칸은 ClothNoLod다. LOD마다 MaxDistance map을 칠한다.
+bool MakeImportCloth(ClothingData& cloth, ImportScene& scene, StringView name, usize clothLods,
+                     usize meshLods) noexcept {
+    cloth.name = scene.Intern(name);
+    cloth.config.density = 2.0f;
+    bool ready = cloth.usedBoneNames.TryPushBack(scene.Intern("ba")).IsOk() &&
+                 cloth.usedBoneIndices.TryPushBack(0).IsOk();
+    for (usize index = 0; ready && index < clothLods; ++index) {
+        ClothingLod lod(scene.allocator);
+        ClothWeightMap map(scene.allocator);
+        map.target = ClothWeightTarget::MaxDistance;
+        map.enabled = true;
+        for (uint32 vertex = 0; ready && vertex < 3; ++vertex) {
+            ClothVertexBones bones;
+            bones.influenceCount = 1;
+            bones.boneIndices[0] = 0;
+            bones.boneWeights[0] = 1.0f;
+            ready = lod.simMesh.positions.TryPushBack(Vec3(vertex * 10.0f, 0.0f, 0.0f)).IsOk() &&
+                    lod.simMesh.normals.TryPushBack(Vec3(0.0f, 0.0f, 1.0f)).IsOk() &&
+                    lod.simMesh.boneData.TryPushBack(bones).IsOk() &&
+                    lod.simMesh.indices.TryPushBack(vertex).IsOk() &&
+                    map.values.TryPushBack(vertex == 0 ? 0.0f : ImportClothMaxDistance).IsOk();
+        }
+
+        lod.simMesh.maxBoneWeights = 1;
+        ready = ready && lod.weightMaps.TryPushBack(Move(map)).IsOk() &&
+                cloth.lods.TryPushBack(Move(lod)).IsOk();
+    }
+
+    for (usize lod = 0; ready && lod < meshLods; ++lod) {
+        ready =
+            cloth.lodMap.TryPushBack(lod < clothLods ? static_cast<int32>(lod) : ClothNoLod).IsOk();
+    }
+
+    return ready;
 }
 
 } // namespace
@@ -814,6 +876,246 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
           !mesh->skinWeightProfiles[0].defaultProfile.defaultValue &&
           mesh->positiveBoundsExtension.z == 0.0 && mesh->sockets.Size() == 2 &&
           mesh->sockets[0].relativeLocation.x == 0.0);
+}
+
+// 천 쓰기(6.7.3절 6): 천 둘의 이름·설정·LOD·칠한 map(EditorOnly도 복사), physics asset 참조(둘째는
+// 비움), LOD 바인딩이 메시에 옮겨지고 로드 검증을 지난다.
+TEST(SkeletalMeshImport_ClothFills) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    ClothingData cape(scene.allocator);
+    ClothingData skirt(scene.allocator);
+    REQUIRE(MakeImportCloth(cape, scene, "Cape", 1, 1));
+    REQUIRE(MakeImportCloth(skirt, scene, "Skirt", 1, 1));
+    skirt.config.density = 3.0f;
+    const SkeletalMeshImportCloth cloths[] = {{&cape, PhysicsAssetId}, {&skirt, {}}};
+    const SkeletalMeshClothBinding bindings[] = {{0, 1, 0}, {2, 0, 0}};
+    SkeletalMeshImportLod lod;
+    lod.source = &scene.source;
+    lod.clothBindings = bindings;
+    SkeletalMeshImportSpec spec = Basic(lod, list);
+    spec.clothing = cloths;
+    FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+    scene.AddReferences(context);
+    REQUIRE(ImportSkeletalMesh(context, scene.mesh, spec));
+    CHECK(context.failCount == 0 && context.warnCount == 0);
+    const SkeletalMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr);
+    REQUIRE(mesh->clothing.Size() == 2);
+    const ClothingData& first = mesh->clothing[0];
+    const ClothingData& second = mesh->clothing[1];
+    CHECK(first.name == scene.Intern("Cape") && second.name == scene.Intern("Skirt") &&
+          first.config.density == 2.0f && second.config.density == 3.0f);
+    CHECK(first.physicsAsset.Handle() == scene.physics && second.physicsAsset.Handle().IsNull());
+    REQUIRE(first.lods.Size() == 1 && first.lods[0].weightMaps.Size() == 1);
+    const ClothWeightMap& map = first.lods[0].weightMaps[0];
+    CHECK(map.enabled && map.target == ClothWeightTarget::MaxDistance && map.values.Size() == 3 &&
+          map.values[0] == 0.0f && map.values[2] == ImportClothMaxDistance);
+    CHECK(first.lods[0].simMesh.positions.Size() == 3 && first.lodMap.Size() == 1 &&
+          first.lodMap[0] == 0 && first.usedBoneNames.Size() == 1);
+    REQUIRE(mesh->sourceLods.Size() == 1);
+    const Array<SkeletalMeshClothBinding>& stored = mesh->sourceLods[0].clothBindings;
+    REQUIRE(stored.Size() == 2);
+    CHECK(stored[0].section == 0 && stored[0].dataIndex == 1 && stored[1].section == 2 &&
+          stored[1].dataIndex == 0 && stored[1].clothLod == 0);
+    CHECK(ValidateSkeletalMeshClothing(*mesh));
+}
+
+// 천 검증 실패(저장 전 — 메시 천·bulk 그대로): null data(InvalidSetting, detail = 천 번호), 이름
+// 겹침(InvalidMeshData, ClothName, detail = 천 번호), lodMap 길이 ≠ LOD 수(ClothLodMap), 바인딩
+// clothLod 어긋남·천 없는 바인딩(ClothSourceBinding, detail = 원본 LOD), 없는 physics asset id
+// (OpenAsset의 MissingDependency 그대로).
+TEST(SkeletalMeshImport_ClothRejects) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    ClothingData cape(scene.allocator);
+    ClothingData twin(scene.allocator);
+    ClothingData longMap(scene.allocator);
+    REQUIRE(MakeImportCloth(cape, scene, "Cape", 1, 1));
+    REQUIRE(MakeImportCloth(twin, scene, "Cape", 1, 1));
+    REQUIRE(MakeImportCloth(longMap, scene, "Long", 1, 2));
+    SkeletalMeshImportLod lod;
+    lod.source = &scene.source;
+    const auto rejects = [&](Span<const SkeletalMeshImportCloth> cloths,
+                             Span<const SkeletalMeshClothBinding> bindings,
+                             AssetDiagnosticCode code, uint64 detail, MeshIssue issue) noexcept {
+        SkeletalMeshImportLod bound = lod;
+        bound.clothBindings = bindings;
+        SkeletalMeshImportSpec spec = Basic(bound, list);
+        spec.clothing = cloths;
+        FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+        scene.AddReferences(context);
+        MeshDiagnostic failure;
+        failure.issue = MeshIssue::None;
+        const bool failed = !ImportSkeletalMesh(context, scene.mesh, spec, &failure);
+        const SkeletalMesh* mesh = scene.Mesh();
+        return failed && context.failCode == code && context.failDetail == detail &&
+               context.failCount == 1 && context.addedBulks == 0 && failure.issue == issue &&
+               mesh != nullptr && mesh->clothing.IsEmpty() && mesh->sourceLods.IsEmpty();
+    };
+
+    const SkeletalMeshImportCloth nullData[] = {{&cape, {}}, {nullptr, {}}};
+    CHECK(rejects(nullData, {}, AssetDiagnosticCode::InvalidSetting, 1, MeshIssue::None));
+    const SkeletalMeshImportCloth sameName[] = {{&cape, {}}, {&twin, {}}};
+    CHECK(rejects(sameName, {}, AssetDiagnosticCode::InvalidMeshData, 1, MeshIssue::ClothName));
+    const SkeletalMeshImportCloth wrongLength[] = {{&longMap, {}}};
+    CHECK(
+        rejects(wrongLength, {}, AssetDiagnosticCode::InvalidMeshData, 0, MeshIssue::ClothLodMap));
+    const SkeletalMeshImportCloth one[] = {{&cape, {}}};
+    const SkeletalMeshClothBinding wrongLod[] = {{0, 0, 1}};
+    CHECK(rejects(one, wrongLod, AssetDiagnosticCode::InvalidMeshData, 0,
+                  MeshIssue::ClothSourceBinding));
+    const SkeletalMeshClothBinding orphan[] = {{0, 0, 0}};
+    CHECK(rejects({}, orphan, AssetDiagnosticCode::InvalidMeshData, 0,
+                  MeshIssue::ClothSourceBinding));
+    const SkeletalMeshImportCloth missing[] = {{&cape, MissingPhysicsAsset}};
+    CHECK(rejects(missing, {}, AssetDiagnosticCode::MissingDependency, 0, MeshIssue::None));
+}
+
+// 천 재임포트(6.7.3절 6): 보존이면 명세 천을 버리고 옛 천·바인딩을 둔다 — LOD가 줄면 lodMap을
+// 자르고(쓰던 칸이면 Warning ClothLodMapTrimmed, detail = 천 번호), 늘면 ClothNoLod를 붙인다.
+// replaceSettingsOnReimport면 명세 값(천 없는 명세면 천·바인딩이 빈다).
+TEST(SkeletalMeshImport_ClothReimport) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    ClothingData cape(scene.allocator);
+    ClothingData other(scene.allocator);
+    REQUIRE(MakeImportCloth(cape, scene, "Cape", 2, 2));
+    REQUIRE(MakeImportCloth(other, scene, "Other", 1, 1));
+    const SkeletalMeshImportCloth cloths[] = {{&cape, PhysicsAssetId}};
+    const SkeletalMeshImportCloth replacement[] = {{&other, {}}};
+    const SkeletalMeshClothBinding first[] = {{0, 0, 0}};
+    const SkeletalMeshClothBinding second[] = {{0, 0, 1}};
+    SkeletalMeshImportLod lods[3];
+    for (SkeletalMeshImportLod& lod : lods) {
+        lod.source = &scene.source;
+    }
+
+    lods[0].clothBindings = first;
+    lods[1].clothBindings = second;
+    // 한 번의 임포트 결과다(문맥은 그 안에서 만들고 버린다).
+    struct ImportRun {
+        bool ok = false;
+        uint32 warnCount = 0;
+        AssetDiagnosticCode warnCode = AssetDiagnosticCode::None;
+        uint64 warnDetail = 0;
+    };
+
+    const auto import = [&](usize lodCount, Span<const SkeletalMeshImportCloth> clothing,
+                            bool reimport, bool replace) noexcept {
+        SkeletalMeshImportSpec spec = Basic(lods[0], list);
+        spec.lods = Span<const SkeletalMeshImportLod>(lods, lodCount);
+        spec.clothing = clothing;
+        spec.replaceSettingsOnReimport = replace;
+        FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator,
+                            reimport);
+        scene.AddReferences(context);
+        ImportRun run;
+        run.ok = ImportSkeletalMesh(context, scene.mesh, spec).IsOk();
+        run.warnCount = context.warnCount;
+        run.warnCode = context.warnCode;
+        run.warnDetail = context.warnDetail;
+        return run;
+    };
+
+    REQUIRE(import(2, cloths, false, false).ok);
+
+    // 보존 재임포트, LOD 하나 — 명세의 다른 천은 버리고 lodMap [0, 1] → [0](경고 하나).
+    const ImportRun trimmed = import(1, replacement, true, false);
+    REQUIRE(trimmed.ok);
+    CHECK(trimmed.warnCount == 1 && trimmed.warnCode == AssetDiagnosticCode::ClothLodMapTrimmed &&
+          trimmed.warnDetail == 0);
+    {
+        const SkeletalMesh* mesh = scene.Mesh();
+        REQUIRE(mesh != nullptr);
+        REQUIRE(mesh->clothing.Size() == 1 && mesh->sourceLods.Size() == 1);
+        CHECK(mesh->clothing[0].name == scene.Intern("Cape") &&
+              mesh->clothing[0].physicsAsset.Handle() == scene.physics &&
+              mesh->clothing[0].lodMap.Size() == 1 && mesh->clothing[0].lodMap[0] == 0 &&
+              mesh->sourceLods[0].clothBindings.Size() == 1);
+        CHECK(ValidateSkeletalMeshClothing(*mesh));
+    }
+
+    // 보존 재임포트, LOD 셋 — lodMap [0] → [0, NoLod, NoLod](경고 없음), LOD 0 바인딩만 남는다.
+    const ImportRun extended = import(3, {}, true, false);
+    REQUIRE(extended.ok);
+    CHECK(extended.warnCount == 0);
+    {
+        const SkeletalMesh* mesh = scene.Mesh();
+        REQUIRE(mesh != nullptr);
+        REQUIRE(mesh->clothing.Size() == 1 && mesh->sourceLods.Size() == 3);
+        const Array<int32>& lodMap = mesh->clothing[0].lodMap;
+        CHECK(lodMap.Size() == 3 && lodMap[0] == 0 && lodMap[1] == ClothNoLod &&
+              lodMap[2] == ClothNoLod);
+        CHECK(mesh->sourceLods[0].clothBindings.Size() == 1 &&
+              mesh->sourceLods[1].clothBindings.IsEmpty() &&
+              mesh->sourceLods[2].clothBindings.IsEmpty());
+        CHECK(ValidateSkeletalMeshClothing(*mesh));
+    }
+
+    // 교체 재임포트 — 명세 천(Other, 바인딩 없음)으로 바뀐다.
+    lods[0].clothBindings = {};
+    REQUIRE(import(1, replacement, true, true).ok);
+    {
+        const SkeletalMesh* mesh = scene.Mesh();
+        REQUIRE(mesh != nullptr);
+        REQUIRE(mesh->clothing.Size() == 1);
+        CHECK(mesh->clothing[0].name == scene.Intern("Other") &&
+              mesh->clothing[0].physicsAsset.Handle().IsNull() &&
+              mesh->sourceLods[0].clothBindings.IsEmpty());
+    }
+
+    // 천 없는 교체 재임포트 — 천이 빈다.
+    REQUIRE(import(1, {}, true, true).ok);
+    const SkeletalMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr);
+    CHECK(mesh->clothing.IsEmpty() && mesh->sourceLods[0].clothBindings.IsEmpty());
+}
+
+// 보존 재임포트는 옛 천의 본 번호를 새 본 이름으로 다시 찾는다(UE RefreshBoneMapping — 없는
+// 이름은 루트 0, 6.7.3절 6). 기준 본은 옛 본 이름으로 다시 찾는다.
+TEST(SkeletalMeshImport_ClothBoneRemap) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    ClothingData cape(scene.allocator);
+    REQUIRE(MakeImportCloth(cape, scene, "Cape", 1, 1));
+    // 번호가 이름과 어긋난 천(bb → 0, 없는 zz → 1)과 기준 본 1(bb)이다.
+    cape.usedBoneIndices[0] = 0;
+    cape.usedBoneNames[0] = scene.Intern("bb");
+    REQUIRE(cape.usedBoneNames.TryPushBack(scene.Intern("zz")).IsOk() &&
+            cape.usedBoneIndices.TryPushBack(1).IsOk());
+    cape.referenceBoneIndex = 1;
+    const SkeletalMeshImportCloth cloths[] = {{&cape, PhysicsAssetId}};
+    SkeletalMeshImportLod lod;
+    lod.source = &scene.source;
+    const auto import = [&](bool reimport) noexcept {
+        SkeletalMeshImportSpec spec = Basic(lod, list);
+        spec.clothing = cloths;
+        FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator,
+                            reimport);
+        scene.AddReferences(context);
+        return ImportSkeletalMesh(context, scene.mesh, spec).IsOk();
+    };
+
+    REQUIRE(import(false));
+    {
+        const SkeletalMesh* mesh = scene.Mesh();
+        REQUIRE(mesh != nullptr && mesh->clothing.Size() == 1);
+        const Array<int32>& used = mesh->clothing[0].usedBoneIndices;
+        CHECK(used.Size() == 2 && used[0] == 0 && used[1] == 1);
+    }
+
+    REQUIRE(import(true));
+    const SkeletalMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr && mesh->clothing.Size() == 1);
+    const ClothingData& kept = mesh->clothing[0];
+    CHECK(kept.usedBoneIndices.Size() == 2 && kept.usedBoneIndices[0] == 1 &&
+          kept.usedBoneIndices[1] == 0 && kept.referenceBoneIndex == 1);
+    CHECK(ValidateSkeletalMeshClothing(*mesh));
 }
 
 } // namespace skeletal_mesh_import_tests_file

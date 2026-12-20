@@ -27,8 +27,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
 
     StateTreeTasksCompletionStatus globalStatus = GlobalTasksStatus();
     if (!globalStatus.HasAnyFailed() && templ_.HasGlobalTickTasks()) {
-        TickTaskRange(templ_.GlobalTasksBegin(), templ_.GlobalTasksNum(), globalStatus, true,
-                      deltaTime, 0);
+        TickTaskRange(StateTreeStateHandle::Invalid(), templ_.GlobalTasksBegin(),
+                      templ_.GlobalTasksNum(), globalStatus, true, deltaTime, 0);
     }
 
     const StateTreeTaskStatus globalTicked = globalStatus.CompletionStatus();
@@ -47,7 +47,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
             enabledTasks += state.enabledTasksNum;
             if (state.hasTickTasks) {
                 StateTreeTasksCompletionStatus status = StateTasksStatus(handle);
-                const bool ticked = TickTaskRange(state.tasksBegin, state.tasksNum, status,
+                const bool ticked = TickTaskRange(handle, state.tasksBegin, state.tasksNum, status,
                                                   shouldTick, deltaTime, index + 1);
                 shouldTick = ticked && !status.HasAnyFailed();
                 if (!ticked) {
@@ -86,7 +86,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
     return stateResult;
 }
 
-bool StateTreeExecutionCore::TickTaskRange(uint32 begin, uint32 count,
+bool StateTreeExecutionCore::TickTaskRange(StateTreeStateHandle owner, uint32 begin, uint32 count,
                                            StateTreeTasksCompletionStatus& status, bool shouldTick,
                                            float deltaTime, uint32 depth) noexcept {
     for (uint32 offset = 0; offset < count; ++offset) {
@@ -110,7 +110,7 @@ bool StateTreeExecutionCore::TickTaskRange(uint32 begin, uint32 count,
         if (callTick) {
             Log::Trace(LogStateTree, "{Indent}  Tick: '{Node}'", Indent(depth), task.NodeName());
             const StateTreeRunStatus ticked =
-                CallNode(task, [&]() noexcept { return task.Tick(context_, deltaTime); });
+                CallNode(owner, task, [&]() noexcept { return task.Tick(context_, deltaTime); });
             const StateTreeTaskStatus kept =
                 status.SetStatusWithPriority(offset, StateTreeToTaskStatus(ticked));
             if (status.IsConsideredForCompletion(offset) && kept == StateTreeTaskStatus::Failed) {

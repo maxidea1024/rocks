@@ -2,6 +2,7 @@
 #include <ReflectionTestFixtures/ClassDefaultsFixture.h>
 #include <ReflectionTestFixtures/ClassMigrateFixture.h>
 #include <ReflectionTestFixtures/ReflectionFixture.h>
+#include <ReflectionTestFixtures/ScriptOverrideFixture.h>
 #include <ReflectionTestFixtures/StructFixture.h>
 #include <ReflectionTestFixtures/ValidateFixture.h>
 
@@ -34,6 +35,10 @@ uint32 MigrateNode::migrations = 0;
 TypeId MigrateNode::lastType{};
 
 uint32 StructOwner::constructed = 0;
+
+ScriptObjectProbe::Hook ScriptObjectProbe::signal = nullptr;
+
+void* ScriptObjectProbe::signalContext = nullptr;
 
 ValidateLog& CurrentValidateLog() noexcept {
     static thread_local ValidateLog log;

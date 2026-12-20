@@ -1,6 +1,7 @@
 #include "GameWidgetBudgetScene.h"
 
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <Object/PropertyPath.h>
 #include <UiBudgetModels/BudgetCellModel.generated.h>
 #include <UiCore/Brush.h>
@@ -124,8 +125,9 @@ Result<WidgetTemplate> GameWidgetBudgetScene::CompileCell(ObjectRegistry& object
     auto button =
         tree.ConstructWidget(objects, GeneratedType<ButtonWidget>::Id(), GameWidgetButtonName);
     auto icon = tree.ConstructWidget(objects, GeneratedType<ImageWidget>::Id(), GameWidgetIconName);
-    if (!box || !title || !value || !bar || !button || !icon) {
-        return Result<WidgetTemplate>::Failure(ErrorCode::OutOfMemory);
+    if (const ErrorCode error = FirstBudgetFailure(box, title, value, bar, button, icon);
+        error != ErrorCode::None) {
+        return Result<WidgetTemplate>::Failure(error);
     }
 
     Result<void> built = tree.SetRoot(objects, box.Value().Handle());
@@ -324,7 +326,7 @@ Result<SharedPtr<Element>> GameWidgetBudgetScene::Build(BudgetSceneContext& cont
 
         Result<void> set = cell.Value().Get().Value()->SetTitle(Text::FromValue(title.View()));
         if (set) {
-            set = cell.Value().Get().Value()->SetValue(Text::FromValue("0"));
+            set = cell.Value().Get().Value()->SetValue(Invariant("0"));
         }
 
         if (!set) {

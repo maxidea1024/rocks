@@ -140,6 +140,9 @@ struct ScreenPacket {
     bool sparseVolumeTextures = true;
     // 스트리밍 설정이다(Renderer 48.9절 9 — render.sparse_volume_texture.streaming.*).
     render::SparseVolumeTextureStreamingSettings sparseVolumeTextureStreaming;
+    // 지형 렌더 설정이다(Renderer 45.2.9절 TNR1b3 — 게임 lane이 TerrainRenderSettingsFromCVars()로
+    // 싣는다).
+    render::TerrainRenderSettings terrain;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8UnormSrgb RenderTarget,
@@ -215,8 +218,8 @@ public:
     ScreenRenderer(const ScreenRenderer&) = delete;
     ScreenRenderer& operator=(const ScreenRenderer&) = delete;
 
-    // lane 쪽 UI 렌더러다(창 표면 표 — 게임 lane LaneUiRenderer의 짝). lane 객체 주소라 게임 lane이
-    // LaneUiRenderer에 넘겨도 된다. 장치는 렌더 lane에서만 만진다.
+    // lane 쪽 UI 렌더러다(창 표면 테이블 — 게임 lane LaneUiRenderer의 짝). lane 객체 주소라 게임
+    // lane이 LaneUiRenderer에 넘겨도 된다. 장치는 렌더 lane에서만 만진다.
     ui::UiLaneRenderer& Ui() noexcept {
         return ui_;
     }

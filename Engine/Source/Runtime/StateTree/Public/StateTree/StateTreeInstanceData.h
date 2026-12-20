@@ -68,9 +68,9 @@ private:
 
     const StateTreeInstanceValue* Slot(StateTreeDataHandle handle) const noexcept;
 
-    // frame을 만든다(전역 자리 기본값 복사·평가 범위 버퍼 — 4.5절 4). 실패하면 만든 것을 소멸하고
-    // frame이 없는 채로 남는다.
-    Result<void> CreateFrame() noexcept;
+    // root를 뿌리로 frame을 만든다(전역 자리 기본값 복사·평가 범위 버퍼 — 4.5절 4b). 실패하면 만든
+    // 것을 소멸하고 frame이 없는 채로 남는다.
+    Result<void> CreateFrame(StateTreeStateHandle root) noexcept;
 
     // 활성·전역 자리와 평가 범위 버퍼를 소멸하고 frame을 없앤다(실행 상태의 다른 칸은 둔다).
     void DestroyFrame() noexcept;
@@ -88,6 +88,9 @@ private:
     void* evaluationScope_ = nullptr;
     // 평가 범위 버퍼를 목록 하나가 쓰는 중이다(겹쳐 쓰면 Fatal — 4.3절).
     bool evaluationScopeInUse_ = false;
+    // 외부 data 수집기를 부르는 중이다(그 안에서 이 data로 Start·Stop·Tick을 부르면 Error —
+    // Docs/Design/StateTree 6.6절 5).
+    bool collectingExternalData_ = false;
 };
 
 } // namespace rocks

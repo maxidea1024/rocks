@@ -222,15 +222,25 @@ void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) 
 // module이 path 모듈의 함수나 Sparks 클래스 필드를 import하는지다(`<import 경로>:Owner.Name`
 // ImportedFunction·Field 참조 — VM LinkImports가 푸는 참조, 34장 32.92절 EI6e4 e4-D6).
 bool ReloadImportsPath(const sparks::BytecodeModule& module, StringView path) noexcept {
+    const auto fromPath = [path](StringView name) noexcept {
+        return name.ByteCount() > path.ByteCount() && name.StartsWith(path) &&
+               name.Data()[path.ByteCount()] == ':';
+    };
     for (const sparks::BytecodeRef& ref : module.refs) {
         if (ref.kind != sparks::BytecodeRefKind::ImportedFunction &&
             ref.kind != sparks::BytecodeRefKind::Field) {
             continue;
         }
 
-        const StringView name = module.String(ref.name);
-        if (name.ByteCount() > path.ByteCount() && name.StartsWith(path) &&
-            name.Data()[path.ByteCount()] == ':') {
+        if (fromPath(module.String(ref.name))) {
+            return true;
+        }
+    }
+
+    // 다른 모듈 Sparks 기반(`<경로>:Class`)만 쓰는 클래스도 그 모듈을 import한다(44장 d-D10 —
+    // 참조 표에 없어 기반 R2가 파생 모듈을 묶지 않던 공백).
+    for (const sparks::BytecodeClass& entry : module.classes) {
+        if (entry.baseName != sparks::NoBytecodeIndex && fromPath(module.String(entry.baseName))) {
             return true;
         }
     }
@@ -309,6 +319,62 @@ Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
 
         if (auto body = ReloadAppendBody(out, module, entry.initializer); !body) {
             return body;
+        }
+
+        // 엔진 재정의·interface 구현 항목(44장 d-D10, 45장 e-D7): 집합·owner·서술자·구현 이름이
+        // 바뀌면 R2다(표와 변환 계획은 새 기록이 만든다 — R1은 body 번호만 다시 잇는다).
+        for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount; ++at) {
+            const sparks::BytecodeClassNative& native = module.classNatives[at];
+            const uint8 kind = static_cast<uint8>(native.kind);
+            if (auto added = ReloadAppendBytes(out, &kind, sizeof(kind)); !added) {
+                return added;
+            }
+
+            if (auto owner = ReloadAppendId(out, native.owner); !owner) {
+                return owner;
+            }
+
+            if (auto function = ReloadAppendId(out, native.function); !function) {
+                return function;
+            }
+
+            const StringView descriptor = native.descriptor < module.stringOffsets.Size()
+                                              ? module.String(native.descriptor)
+                                              : StringView();
+            const uint32 length = static_cast<uint32>(descriptor.ByteCount());
+            if (auto counted = ReloadAppendBytes(out, &length, sizeof(length)); !counted) {
+                return counted;
+            }
+
+            if (auto added = ReloadAppendBytes(out, descriptor.Data(), length); !added) {
+                return added;
+            }
+
+            const StringView member = native.member < module.stringOffsets.Size()
+                                          ? module.String(native.member)
+                                          : StringView();
+            const uint32 memberLength = static_cast<uint32>(member.ByteCount());
+            if (auto counted = ReloadAppendBytes(out, &memberLength, sizeof(memberLength));
+                !counted) {
+                return counted;
+            }
+
+            if (auto added = ReloadAppendBytes(out, member.Data(), memberLength); !added) {
+                return added;
+            }
+        }
+
+        // 클래스 interface 목록(45장 e-D7 — 타입 구현 표에 들어간다).
+        const uint32 interfaces = entry.interfaceCount;
+        if (auto counted = ReloadAppendBytes(out, &interfaces, sizeof(interfaces)); !counted) {
+            return counted;
+        }
+
+        for (uint32 at = entry.firstInterface; at < entry.firstInterface + entry.interfaceCount;
+             ++at) {
+            if (auto added = ReloadAppendId(out, module.classInterfaces[at]); !added) {
+                return added;
+            }
         }
     }
 
@@ -811,6 +877,10 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         static_cast<void>(retired_.TryPushBack(Move(modules_[at]))); // 예약했다
         modules_[at] = Move(fresh[made - 1]);
     }
+
+    // 엔진 재정의 표가 옛 모듈의 함수를 가리키지 않게 다시 잇는다(44장 d-D10 — 옛 모듈은
+    // ReleaseRetired가 놓는다).
+    detail::RelinkScriptOverrides(*this);
 
     // 지운 모듈(b6-D3): ReloadClasses가 그 클래스·선언 값 타입을 빼서 등록 범위가 비었다. 등록
     // 항목과 공유 모듈 제공을 놓고(마지막 제공이면 공유 모듈을 지운다) linked는 retired로 옮긴다

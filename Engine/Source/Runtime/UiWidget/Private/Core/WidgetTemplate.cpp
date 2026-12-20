@@ -1,4 +1,5 @@
 #include <UiWidget/Core/WidgetTemplate.h>
+#include "../Animation/WidgetAnimationEventFunctions.h"
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
 #include <UiWidget/Binding/WidgetEventCatalog.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -6,19 +7,86 @@
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Extensions/UserWidgetExtension.generated.h>
+#include <UiWidget/Lists/ListViewWidget.generated.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 
 namespace rocks::ui {
 
+namespace {
+
+constexpr LogCategory LogWidgetTemplate{"UiWidget.Template"};
+
+} // namespace
+
 WidgetTemplate::WidgetTemplate(Allocator& allocator) noexcept
     : animations_(allocator), graph_(allocator), bindings_(allocator), events_(allocator),
-      extensions_(allocator) {
+      animationEvents_(allocator), extensions_(allocator), entryAssets_(allocator) {
+}
+
+bool WidgetTemplate::HasUnresolvedEntries() const noexcept {
+    for (const auto& entry : entryAssets_) {
+        if (!entry.resolved) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+const WidgetEventCatalog* WidgetTemplate::CompiledEventCatalog() const noexcept {
+    return eventCatalog_;
+}
+
+Result<ViewModelCreation> WidgetTemplate::FindViewModelCreation(StringView name) const noexcept {
+    for (const auto& extension : extensions_) {
+        // NotFound만 다음 확장으로 넘기고 다른 오류는 그대로 돌려준다(조용한 대체 금지).
+        if (auto found = extension->FindViewModelCreation(name);
+            found || found.Error() != ErrorCode::NotFound) {
+            return found;
+        }
+    }
+
+    return Result<ViewModelCreation>::Failure(ErrorCode::NotFound);
+}
+
+Result<TypeId> WidgetTemplate::FindViewModelType(StringView name) const noexcept {
+    for (const auto& extension : extensions_) {
+        // NotFound만 다음 확장으로 넘기고 다른 오류는 그대로 돌려준다(조용한 대체 금지).
+        if (auto found = extension->FindViewModelType(name);
+            found || found.Error() != ErrorCode::NotFound) {
+            return found;
+        }
+    }
+
+    return Result<TypeId>::Failure(ErrorCode::NotFound);
+}
+
+Result<Span<const TypeId>> WidgetTemplate::FindListItemTypes(usize node) const noexcept {
+    for (const auto& extension : extensions_) {
+        // NotFound만 다음 확장으로 넘기고 다른 오류는 그대로 돌려준다(조용한 대체 금지).
+        if (auto found = extension->FindListItemTypes(node);
+            found || found.Error() != ErrorCode::NotFound) {
+            return found;
+        }
+    }
+
+    return Result<Span<const TypeId>>::Failure(ErrorCode::NotFound);
 }
 
 Result<RootRef<UserWidget>>
 WidgetTemplate::Instantiate(ObjectRegistry& objects, ObjectHandle outer, StringView name,
                             const WidgetEventCatalog* events) const noexcept {
+    // 엔트리 에셋은 라이브러리가 푼다 — 엔트리 없는 목록을 조용히 만들지 않는다(53.7.3절 2항).
+    if (HasUnresolvedEntries()) {
+        Log::Error(LogWidgetTemplate,
+                   "The widget template has list entry assets that are not resolved; compile it "
+                   "through WidgetTemplateLibrary ({Count} entries)",
+                   entryAssets_.Size());
+        return Result<RootRef<UserWidget>>::Failure(ErrorCode::NotReady);
+    }
+
     const auto access = objects.OwnerAccess();
     auto& allocator = objects.ObjectAllocator();
     ObjectGraphStage graph(allocator, objects, objects.Types(), access);
@@ -182,6 +250,18 @@ WidgetTemplate::Instantiate(ObjectRegistry& objects, ObjectHandle outer, StringV
         }
     }
 
+    // 엔트리 template은 목록 Widget을 공개하기 전에 싣는다(같은 트랜잭션).
+    for (const auto& entry : entryAssets_) {
+        auto list = transaction.GetForWrite<ListViewWidget>(graph.Nodes()[entry.nodeIndex]);
+        if (!list) {
+            return Result<RootRef<UserWidget>>::Failure(list.Error());
+        }
+
+        if (auto set = list.Value()->SetEntryTemplate(entry.resolved); !set) {
+            return Result<RootRef<UserWidget>>::Failure(set.Error());
+        }
+    }
+
     auto root = transaction.Commit();
     if (!root) {
         return Result<RootRef<UserWidget>>::Failure(root.Error());
@@ -194,7 +274,38 @@ WidgetTemplate::Instantiate(ObjectRegistry& objects, ObjectHandle outer, StringV
         (void)clip->BindEvents();
     }
 
-    return objects.TryPin<UserWidget>(access, root.Value().Handle());
+    auto pinned = objects.TryPin<UserWidget>(access, root.Value().Handle());
+    if (!pinned || animationEvents_.IsEmpty()) {
+        return pinned;
+    }
+
+    // 애니메이션 사건 결합은 controller 함수를 부르는 UserWidget 결합으로 등록한다(53.6.3절 3항 —
+    // 등록 실패는 인스턴스 생성 실패이고, 반쯤 결합된 인스턴스는 남기지 않고 파괴를 요청한다).
+    ErrorCode failure = ErrorCode::None;
+    {
+        auto screen = objects.ResolveForWrite<UserWidget>(access, root.Value().Handle());
+        if (!screen) {
+            failure = screen.Error();
+        } else {
+            for (const auto& binding : animationEvents_) {
+                auto callback = MakeWidgetAnimationEventCallback(objects, root.Value().Handle(),
+                                                                 binding.function);
+                auto bound = screen.Value().Get().Value()->BindToAnimationEvent(
+                    objects, binding.animation, binding.event, Move(callback), binding.userTag);
+                if (!bound) {
+                    failure = bound.Error();
+                    break;
+                }
+            }
+        }
+    }
+
+    if (failure != ErrorCode::None) {
+        (void)objects.RequestDestroy(access, root.Value().Handle());
+        return Result<RootRef<UserWidget>>::Failure(failure);
+    }
+
+    return pinned;
 }
 
 } // namespace rocks::ui

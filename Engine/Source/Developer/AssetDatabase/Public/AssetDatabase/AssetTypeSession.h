@@ -32,11 +32,13 @@ class ModuleLoader;
 // 에셋, UiScreens는 입력 아이콘 자료(InputIconSet)와 화면 Widget, UiWorld는 게임 화면 Widget(동작
 // 표시줄·동작 아이콘)이다(Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md "UG3c 구현
 // 세부" 8항 UG3c4a — 빠지면 그 형식의 패키지 열기·asset-new·asset-cook이 모르는 타입으로 실패한다.
-// 목록 호스트는 ProductAssetHooks를 거쳐 링크한다).
+// 목록 호스트는 ProductAssetHooks를 거쳐 링크한다). StaticLighting은 레벨 조명 자료
+// (LevelLightingData — Docs/Design/Ignis 14.6.9절, 빠지면 그 패키지 열기·asset-cook이 모르는
+// 타입으로 실패한다. 목록 호스트는 ProductAssetHooks → StaticLightingCook으로 링크한다)다.
 inline constexpr StringView AssetTypeModules[] = {
-    "Animation",   "Mesh",       "Texture",      "AudioAssets", "SoundGraph",
-    "CurveAssets", "CurveAtlas", "LevelAssets",  "Prefab",      "Terrain",
-    "PlumeSchema", "UiWidget",   "InputActions", "UiScreens",   "UiWorld"};
+    "Animation",    "Mesh",        "Texture", "AudioAssets",   "SoundGraph",  "CurveAssets",
+    "CurveAtlas",   "LevelAssets", "Prefab",  "Terrain",       "PlumeSchema", "UiWidget",
+    "InputActions", "UiScreens",   "UiWorld", "StaticLighting"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고

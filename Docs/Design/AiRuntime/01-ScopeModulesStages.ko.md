@@ -93,7 +93,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI4 | 표준 노드(1.1절 목록)와 값 또는 key. AI4a(값 또는 key·blackboard·흐름 노드), AI4b(이동·공간 노드·task owner·AI 설정), AI4c(태그·매체 노드)로 나눈다(8장, AID36) | AI2, AI3 |
 | AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결. hearing이 World 소음 처리기를 건다(8.20절). AI5a(team·시야 검사·World 관찰자·AiController 연결·설정), AI5b(시스템·컴포넌트 둘·사건 감각 5종), AI5c(sight)로 나눈다(9장, AID49) | AI1, AI4c1(소음 보고), 물리 trace(CR16) |
 | AI6 | smart link(`NavLinkCustomComponent`), RVO 회피(`AvoidanceManager`) | NV6, CM13 |
-| AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`). **함수 리플렉션 FR3을 기다린다**(AID63 — FR3·IF3은 Sparks 연동 EI10으로 배정됨: EI6 다음, EI7 앞 — SparksEngineIntegration 개정 15). 착수 전 결정: decorator 조건 재정의는 `Result<bool>`(FD13 반환 제약), 노드 instance(에셋 범위 노드와 World 범위 Sparks instance의 경계) | AI4, Sparks 엔진 연동(EI), 함수 리플렉션 FR3(스크립트 재정의) |
+| AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`). FR3은 EI10d로 끝났다(5fc0f8ccf). 상세 설계 [14장](14-ScriptNodes.ko.md) — AI7a 기반·task, AI7b decorator·service, AI7c 노드별 값·blackboard key·함수 모음, AI7d EQS·smart link 스크립트 진입. **Sparks 세션 선행 S1–S3을 기다린다**(14.2절 — 재정의 판정 공개판, World 범위 스크립트 객체 만들기·파괴, 대기 중 비동기 취소) | AI4, Sparks 엔진 연동(EI10d), 14.2절 S1–S3 |
 | AI8 | EQS(질의 에셋·관리자·생성기·시험·문맥, `BtServiceRunEqs`·`BtTaskRunEqsQuery`). AI8a(핵심·내비 없는 노드), AI8b(내비·물리, 12장), AI8c(behavior tree·AI task 연결, 13장 — AI8c1·AI8c2)로 나눈다(11장, AID72) | AI4 |
 | AI9 | gameplay debugger·디버그 표시(`GameplayDebugDrawComponent`·`EqsDrawComponent`), behavior tree 실행 기록 | CR23(렌더 RS13) |
 
@@ -186,6 +186,17 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID79 | behavior tree 노드의 질의 template은 묶음을 만들 때 함께 만들어 실행 노드가 쥔다(13.4절) | 묶음은 World 밖에서 만들고 실행 중 에셋 접근이 없다 |
 | AID80 | 질의 완료 delegate는 owner component handle과 실행 노드를 담는다(13.7절) | 공유 실행 노드는 component를 모른다. 주인 Pawn에서 찾으면 Controller가 바뀔 때 틀린다 |
 | AID81 | 질의 id를 AI 요청 id로 바꿀 때 1을 더한다(13.6절) | 질의 id 0이 와일드카드 요청 id와 겹친다 |
+| AID82 | 에셋 노드는 Sparks 클래스 참조·노드별 설정만, Sparks 객체는 BT instance마다 World에 만든다(14장) | Sparks 클래스 객체는 runtime이 묶은 Registry에만 있다(EI10d) |
+| AID83 | decorator 조건 재정의는 `Result<bool>`, 실패는 Error(다음 성공까지 한 번) 뒤 거짓(14.7절) | FD13 반환 제약, 실패를 보이게 |
+| AID84 | 동기 호출 밖에서 실행·중단 중이 아닐 때 Finish는 Warning 뒤 무시(14.3절) | UE는 조용히 무시 — 스크립트 실수를 보이게 |
+| AID85 | 구현 판정은 호출마다 공개 `QueryScriptOverride`(S1) + 빈 본문 표지(14.5절) | R2가 재정의를 바꾸면 다음 호출부터. 대리가 C++로 돌아온 호출이 task를 멈추지 않게 |
+| AID86 | 스크립트 실행 노드는 알림 표지를 모두 켜고 처리기가 거른다(14.4절) | 공유 실행 노드의 표지는 instance마다 다를 수 없다 |
+| AID87 | 노드 instance는 `CleanupMemory(Destroy)`에서 명시 파괴, 보관은 유지(14.4절) | Rocks 명시 수명(UE와 다른 점으로 기록) |
+| AID88 | Sparks 객체 만들기·파괴는 World 추상 S2(ScriptWorld가 채움 — 수명 hook·`@cvar` 거울·노드별 값)(14.2절) | instance가 붙어야 재정의가 돈다. Ai는 ScriptWorld에 의존하지 않는다 |
+| AID89 | 대기 중 비동기 취소 S3를 UE `AbortLatentActions` 자리에서(14.2절) | 같은 객체의 다음 실행을 늦은 Finish가 끝내지 않게 |
+| AID90 | template은 클래스 TypeId만, instance 만들기 때 World TypeRegistry로 해석(14.4절) | template은 World 밖·공유, Sparks 등록은 session 묶기 때 |
+| AID91 | instance 만들기 실패는 Error 뒤 task Failed·decorator 거짓·service 무동작(14.4절) | 실패를 보이게, BT는 계속 돈다 |
+| AID92 | AI 버전만 구현 + owner가 AiController 아님은 UE 결과 그대로, Warning 한 번(14.5절) | UE는 조용히 아무것도 부르지 않는다 |
 
 ### 1.7 개정 이력
 
@@ -195,6 +206,10 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 61(2026-12-16): AI8c 시험 더함(13.16절) — service relevant가 질의 중 끝나면 질의 중단·key 그대로, 다시 relevant면 새 질의가 key에 씀.
 - 개정 62(2026-12-16): AI8c 시험 더함(13.16절) — 재귀 하위 트리의 둘째 instance service 질의 끝이 제 memory를 찾음(차이 10).
 - 개정 63(2026-12-16): AI8c 남은 시험 끝(13.16절) — 재귀 시험에 두 질의 동시 진행 확인, 질의 중 World 끝내기 Error 없음. manager 정리 때 살아 있는 component는 World 끝에서 생기지 않음(Actor 정리가 앞).
+- 개정 64(2026-12-18): AI7 상세 설계(14장) — 단계 AI7a–AI7d, Sparks 세션 선행 S1–S3(재정의 판정 공개판·World 범위 스크립트 객체·비동기 취소), 스크립트 기반 셋, 노드 instance 수명, 호출 규칙(호출마다 판정·빈 본문 표지·AI 버전), task·decorator·service 실행, 노드별 값·함수 모음, 결정 AID82–AID92. 설계 리뷰 반영(같은 날).
+- 개정 65(2026-12-18): AI7a 구현 세부(14.12절) — 받은 Sparks 기반 S1–S3·EI10f와 요청의 차이, 파일, 호출 상태·주인·목록 넣기·두 번 정리·자기 instance 상태(AID93–AID97), 로그 문구, 시험 장면, 비동기 취소 시험 미룸.
+- 개정 67(2026-12-19): 4.2절 `BtSearchData`를 값 `BtSearchState`(component 저장)와 stack 전용 view `BtSearchData`(owner·state 참조)로 나눔 — ROCKS_NATIVE 멤버의 owner 날 포인터가 RMC2205(Clang 22 정규 형식 수정 뒤 드러남)였다. 콜백 시그니처는 그대로다.
+- 개정 66(2026-12-19): AI7a 리뷰 반영(14.12절 AID98–AID100) — 구현 없음 판정을 생성 호출 helper 결과로(`base.` 호출 오판 수정), 처리기 Borrow 유지, `IsTaskAborting`·tick Reset 순서·메시지 id int32·`customDescription` EditorOnly를 UE 그대로, 시험 장면을 트리 완료와 판정 분리 꼴로 바꾸고 11개로 늘림.
 - 개정 57(2026-12-15): AI8c 리뷰 반영(13.15절) — service 완료는 id를 먼저 비움, 바깥 Aborted도 비움, 수집 원자성, 실행 중 할당은 manager 할당기(`GetAllocator`), 묶음 못 찾음 Error, 저장 중 component 끝남, 시험 더함.
 - 개정 56(2026-12-15): AI8c 구현 반영(13.14절) — AI8c1·AI8c2 한 커밋, 파일, 묶음 질의 캐시, 수집 경로 읽기·struct base 사슬, delegate 묶음 보유·메시지는 component 놓은 뒤, AI task Pawn 없음 경로, 시험 10개와 남은 시험.
 - 개정 55(2026-12-15): AI8c 설계 리뷰 반영(13장) — AI task 파괴 순서, 저장되지 않는 key filter는 준비가 넣음, 재귀 하위 트리의 service memory(차이 10), delegate가 묶음을 쥠, 수집 null·생성기 null·상속 필드·형식 기준, 질의 id uint32·0으로 돎, 조용한 제거 주의, 시험 보강.

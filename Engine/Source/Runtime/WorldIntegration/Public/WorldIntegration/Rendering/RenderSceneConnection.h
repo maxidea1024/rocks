@@ -50,8 +50,8 @@ using RenderSceneViewSource = uint32 (*)(void* user, World& world,
                                          Span<render::ViewDesc> out) noexcept;
 
 // 게임 lane과 렌더러 사이의 장면 연결이다(Docs/Design/Renderer 23.7절 RS0b4b). 렌더러 전역 메시·
-// 머티리얼·subsurface profile id 표(모든 월드의 사용자 수)를 갖고, 월드마다 RenderSceneSubsystem의
-// 변경을 모아 프레임 packet을 만든다.
+// 머티리얼·subsurface profile id 테이블(모든 월드의 사용자 수)를 갖고, 월드마다
+// RenderSceneSubsystem의 변경을 모아 프레임 packet을 만든다.
 //
 // - subsurface profile(Renderer 32.6.12절)의 사용자는 머티리얼이다. 머티리얼 추가를 처음 실을 때
 //   그 머티리얼의 profile 칸마다·override에 하나씩 사용자를 잡고 그 목록을 기록하며, 머티리얼
@@ -60,7 +60,7 @@ using RenderSceneViewSource = uint32 (*)(void* user, World& world,
 //   packet이거나(렌더러는 머티리얼 제거를 먼저 적용한다) 그보다 뒤의 packet이다.
 //
 // - 변경은 Commit(true)가 올 때까지 쌓인다(제출 실패·건너뛴 프레임은 다음 packet에 다시 싣는다).
-// - 전역 제거(메시·머티리얼)를 실은 packet이 받아들여지면 그 뒤 lane 표지를 달고, 표지가 도달한
+// - 전역 제거(메시·머티리얼)를 실은 packet이 받아들여지면 그 뒤 lane 마커를 달고, 마커가 도달한
 //   뒤(Update) 자원을 놓는다(UE FScene::RemovePrimitive 뒤 fence). id index는 제거가 받아들여진 뒤
 //   다시 쓴다.
 // - lane 처리기는 RenderSceneFrame::removedScenes를 packet보다 먼저 적용한다(사라진 장면의
@@ -70,7 +70,7 @@ using RenderSceneViewSource = uint32 (*)(void* user, World& world,
 // - 엔진 기본 머티리얼(EngineDefaultSurfaceMaterialId)을 Start에서 요청하고 Ready 전에는 packet을
 //   만들지 않는다(엔진 시작 gate 대용). Failed면 Log::Fatal이다(쿠킹 필수 항목 — 계약 위반). 각
 //   월드의 첫 packet에 engineDefaultMaterial을 싣는다.
-// - 셰이더 호스트(AttachShaderHost)가 있고 원천 실행(공급자 Project 집합 — MaterialSystem 11.6절
+// - 셰이더 호스트(AttachShaderHost)가 있고 소스 실행(공급자 Project 집합 — MaterialSystem 11.6절
 //   MDS-3c)이면 기본 머티리얼의 셰이더 묶음이 렌더 lane 게시에 들어올 때까지도 packet을 만들지
 //   않는다. 공급자가 그 묶음을 Failed·Unknown으로 답하거나 게시 형식 artifact가 없으면 Fatal이다.
 //
@@ -95,7 +95,7 @@ public:
     // 엔진 기본 머티리얼을 요청한다. 오류: 자원 요청 오류.
     Result<void> Start() noexcept;
 
-    // 엔진 셰이더 호스트(호스트 서비스 EngineShaderHost)를 붙인다 — 원천 실행의 기본 묶음 게시를
+    // 엔진 셰이더 호스트(호스트 서비스 EngineShaderHost)를 붙인다 — 소스 실행의 기본 묶음 게시를
     // 읽는다. null이면 뗀다(지금 규칙만 본다). host는 이 객체보다 오래 살거나 떼어진 뒤 파괴된다.
     //
     // 사용 예(호스트):
@@ -134,7 +134,7 @@ public:
 
     // --- 텍스처(지정 cube가 쓴다 — 사용자 수, Renderer 30.3절 RS7b5a) ---
     // texture 사용자를 하나 더한다(첫 사용자면 자원을 요청한다). 렌더러 id는 없다(desc가 lane
-    // handle을 바로 싣는다). 사용자가 0이 되면 다음 Commit(true)의 lane 표지가 도달한 뒤 놓는다 —
+    // handle을 바로 싣는다). 사용자가 0이 되면 다음 Commit(true)의 lane 마커가 도달한 뒤 놓는다 —
     // 쓰는 쪽은 옛 handle을 실은 desc를 바꾼 packet이 받아들여진 뒤 Unuse한다. 오류: 자원 요청
     // 오류, 할당 실패.
     Result<void> UseTexture(AssetId texture) noexcept;
@@ -144,7 +144,7 @@ public:
     // --- sparse volume texture(Renderer 48.9절 10 — SVT3b, 소비자가 쓴다 — 사용자 수) ---
     // svt 사용자를 하나 더하고 렌더러 id를 준다(첫 사용자면 자원을 요청하고 id를 잡는다). 자원이
     // Ready가 되면 다음 BuildFrame이 추가를 첫 packet에 싣는다. 사용자가 0이 되면 제거를 마지막
-    // packet에 싣고, 받아들여진 뒤 lane 표지가 도달하면 자원을 놓는다(메시와 같다). 오류: null id
+    // packet에 싣고, 받아들여진 뒤 lane 마커가 도달하면 자원을 놓는다(메시와 같다). 오류: null id
     // InvalidArgument, 자원 요청 오류, id 한도 CapacityExceeded, 할당 실패.
     Result<render::RenderSparseVolumeTextureId> UseSparseVolumeTexture(AssetId svt) noexcept;
     void UnuseSparseVolumeTexture(AssetId svt) noexcept;
@@ -155,12 +155,26 @@ public:
     // 실을 수 있다).
     bool FindSendableSparseVolumeTexture(AssetId svt,
                                          render::RenderSparseVolumeTextureId& out) const noexcept;
+    // --- 삽입 텍스처(지형 heightmap·weightmap — Renderer 45.2.1절 TNR1, 에셋이 아니다) ---
+    // 렌더 lane에 텍스처를 만든다(pixels는 TextureDesc 초기 픽셀 배치 — 복사한다). 돌려준 handle은
+    // 생성 전에도 쓸 수 있다(렌더러가 Pending 동안 대체 텍스처로 그린다). 오류: 픽셀 byte 수가
+    // TextureDataBytes와 다름 InvalidArgument, 할당·lane 오류.
+    Result<render::RenderHandle> CreateLaneTexture(const graphics::TextureDesc& desc,
+                                                   Span<const uint8> pixels) noexcept;
+    // 사각형 하나를 올린다(RenderLane::UpdateTextureRegion — 꽉 찬 행 pixels를 복사한다). 오류:
+    // 할당·lane 오류(사각형 검사는 장치가 한다 — 잘못된 사각형은 lane이 버린다).
+    Result<void> UpdateLaneTextureRegion(render::RenderHandle texture, uint32 mipLevel,
+                                         const graphics::TextureRegion2D& region,
+                                         uint64 sourceRowPitch, Span<const uint8> pixels) noexcept;
+    // 텍스처를 회수한다(lane Retire — 쓰는 쪽은 그 텍스처를 가리키던 값을 바꾼 packet이 받아들여진
+    // 뒤 부른다). 실패는 Warning이다.
+    void RetireLaneTexture(render::RenderHandle texture) noexcept;
 
     // --- 프레임 ---
-    // 표지가 도달한 Release 대기 자원을 놓는다. 기본 머티리얼이 Failed거나 셰이더 묶음 판정이 Fatal
+    // 마커가 도달한 Release 대기 자원을 놓는다. 기본 머티리얼이 Failed거나 셰이더 묶음 판정이 Fatal
     // 갈래(IsRenderSceneShaderFatal)면 Fatal이다.
     void Update() noexcept;
-    // 기본 머티리얼이 Ready이고 원천 실행이면 그 셰이더 묶음도 게시됐는가다(아니면 BuildFrame은 빈
+    // 기본 머티리얼이 Ready이고 소스 실행이면 그 셰이더 묶음도 게시됐는가다(아니면 BuildFrame은 빈
     // 프레임).
     bool IsReady() const noexcept;
     // 모든 월드의 packet을 arena에 만든다(쌓인 변경을 싣는다 — Commit 전까지 지우지 않는다).
@@ -168,7 +182,7 @@ public:
     Result<void> BuildFrame(FrameArena& arena, RenderSceneViewSource views, void* user,
                             RenderSceneFrame& out) noexcept;
     // 마지막 BuildFrame의 packet이 받아들여졌는지다. 참이면 실은 변경을 지우고 Release 대기 항목에
-    // lane 표지를 단다.
+    // lane 마커를 단다.
     void Commit(bool accepted) noexcept;
 
     uint32 WorldCount() const noexcept {
@@ -198,7 +212,7 @@ public:
     // profile 사용자 수다(머티리얼 칸·override 수의 합 — 없으면 0).
     uint32 SubsurfaceProfileUsers(AssetId profile) const noexcept;
 
-    // Release를 기다리는 자원 수다(표지 대기).
+    // Release를 기다리는 자원 수다(마커 대기).
     uint32 PendingReleases() const noexcept {
         return static_cast<uint32>(releases_.Size());
     }
@@ -242,7 +256,7 @@ private:
     enum class RetiringKind : uint8 {
         Mesh,
         Material,
-        // 렌더러 제거 없음 — 다음 Commit(true)의 표지 뒤 놓는다.
+        // 렌더러 제거 없음 — 다음 Commit(true)의 마커 뒤 놓는다.
         Texture,
         // 놓을 자원 없음 — 렌더러 제거와 id index 재사용만이다.
         SubsurfaceProfile,
@@ -261,7 +275,7 @@ private:
         bool removeNeeded = false;
         // 이번 BuildFrame에 제거를 실었다.
         bool removeInFlight = false;
-        // 제거가 받아들여진 뒤의 lane 표지다(markerSet이 거짓이면 아직).
+        // 제거가 받아들여진 뒤의 lane 마커다(markerSet이 거짓이면 아직).
         render::LaneMarker marker;
         bool markerSet = false;
         // 자원을 이미 놓았다(목록에서 지울 항목 — lane이 멈춘 종료 경로).
@@ -307,7 +321,7 @@ private:
                                 render::RenderMaterialDesc& desc) const noexcept;
     // 이번 BuildFrame에 실은 SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
     void NoteSparseVolumeTextureAddsSent() noexcept;
-    // 이번 BuildFrame의 추가 표지를 지운다(추가를 실은 월드 packet이 없는 프레임 — Commit(true)가
+    // 이번 BuildFrame의 추가 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 — Commit(true)가
     // 보내지 않은 추가를 added로 만들지 않게).
     void ClearAddsInFlight() noexcept;
 

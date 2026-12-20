@@ -11,9 +11,11 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <RenderData/ViewDesc.h>
+#include <RenderBase/RenderHandle.h>
 #include <RenderData/SceneChangeList.h>
 #include <World/Lights/RenderLightScene.h>
 #include <World/Primitives/RenderVisualizerScene.h>
+#include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
@@ -49,7 +51,7 @@ enum class EditorSelectionMark : uint8 {
 // - 프리미티브는 메시 기술이 있고 모든 section 머티리얼이 정해지면(Ready 또는 null — 실패는 null로
 //   바꾸고 Warning) 인스턴스로 추가한다. 그 전에는 대기다(UE와 달리 머티리얼 로딩 중에는 그리지
 //   않는다 — 23.7절 결정). 대기가 RenderSceneLongWaitFrames를 넘으면 한 번 Info다.
-// - 변환은 표지만 세우고 packet을 만들 때 컴포넌트의 최종 월드 행렬을 읽는다(한 프레임 여러 이동은
+// - 변환은 마커만 세우고 packet을 만들 때 컴포넌트의 최종 월드 행렬을 읽는다(한 프레임 여러 이동은
 //   항목 하나).
 // - 연결이 없으면(엔진에 RenderSceneEngineSubsystem 연결이 없음) 모든 호출이 무동작이다.
 //
@@ -72,7 +74,8 @@ enum class EditorSelectionMark : uint8 {
 // 스레드: 게임 lane 전용이다.
 class ROCKS_WORLDINTEGRATION_API RenderSceneSubsystem final : public WorldSubsystem,
                                                               public RenderLightScene,
-                                                              public RenderVisualizerScene {
+                                                              public RenderVisualizerScene,
+                                                              public RenderTerrainScene {
 public:
     explicit RenderSceneSubsystem(Allocator& allocator) noexcept;
     ~RenderSceneSubsystem() noexcept override;
@@ -92,7 +95,7 @@ public:
     Result<RenderPrimitiveId> AddPrimitive(ObjectHandle component) noexcept;
     // 프리미티브를 뺀다(추가를 보냈으면 인스턴스 제거를 쌓는다). 모르는 id는 무동작이다.
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
-    // 변환 표지를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
+    // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
 
     // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
@@ -138,6 +141,30 @@ public:
     void RemoveLight(SlotHandle light) noexcept override;
     void MarkLightTransformDirty(SlotHandle light) noexcept override;
     void MarkLightValuesDirty(SlotHandle light) noexcept override;
+
+    // --- 지형(RenderTerrainScene — 지형 component가 부른다, Renderer 45.2.1절 TNR1) ---
+    // 머티리얼은 에셋만 받는다(렌더 머티리얼 캐시 키 — 하위 객체·동적 instance는 TNR1c). 머티리얼이
+    // 모두 정해진 프레임(Ready, 실패는 null로 바꾸고 Warning)에 추가·교체를 싣는다. 값 교체 전에
+    // 렌더러가 가진 옛 머티리얼은 교체 packet이 받아들여진 뒤 놓고, 놓은 텍스처는 다음에 받아들여진
+    // packet 뒤 lane에서 회수한다(그 텍스처를 가리키던 값의 제거·교체가 먼저 렌더러에 간다).
+    Result<SlotHandle> AddTexture(const render::TerrainTextureDesc& desc,
+                                  Span<const uint8> pixels) noexcept override;
+    void RemoveTexture(SlotHandle texture) noexcept override;
+    Result<void> UpdateTextureRegion(SlotHandle texture, uint32 mipLevel, uint32 x, uint32 y,
+                                     uint32 width, uint32 height,
+                                     Span<const uint8> pixels) noexcept override;
+    Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
+                                    Span<const AssetId> materials,
+                                    AssetId holeMaterial) noexcept override;
+    Result<void> UpdateComponent(SlotHandle component, const render::TerrainRenderDesc& desc,
+                                 Span<const AssetId> materials,
+                                 AssetId holeMaterial) noexcept override;
+    void RemoveComponent(SlotHandle component) noexcept override;
+    // 장면에 들어온 지형 component 수(보내기 전 포함)와 살아 있는 삽입 텍스처 수다.
+    uint32 LiveTerrainComponents() const noexcept;
+    uint32 LiveTerrainTextures() const noexcept {
+        return static_cast<uint32>(terrainTextures_.Count());
+    }
 
     // --- 연결(RenderSceneConnection이 부른다) ---
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
@@ -362,6 +389,70 @@ private:
     // component의 지금 선택 표시다(표가 비면 찾지 않는다).
     EditorSelectionMark EditorSelectionOf(ObjectHandle component) const noexcept;
 
+    // 지형 삽입 텍스처 하나다(키는 handle slot — RenderTextureRef 값과 같다).
+    struct TerrainTexture {
+        render::RenderHandle handle;
+        uint32 width = 0;
+        uint32 height = 0;
+        uint32 mipCount = 0;
+        // 내용 revision이다(사각형 갱신마다 오른다 — 지형 값 heightmapRevision, Renderer 45.2.9절).
+        uint32 revision = 0;
+    };
+
+    // 지형 component 하나다(렌더러 id는 자리 번호 + generation — 추가마다 generation을 올린다).
+    struct TerrainEntry {
+        explicit TerrainEntry(Allocator& allocator) noexcept
+            : lodToMaterial(allocator), mipToMipMaxDeltas(allocator), materials(allocator),
+              materialIds(allocator), sentMaterials(allocator), staleMaterials(allocator) {
+        }
+
+        bool live = false;
+        uint32 generation = 0;
+        // 마지막으로 받은 값(Span은 비운다 — 아래 배열이 사본)이다.
+        render::TerrainRenderDesc desc;
+        Array<uint8> lodToMaterial;
+        Array<float> mipToMipMaxDeltas;
+        // 보낼 머티리얼(에셋)과 렌더 id다. materialsUsed면 연결 사용자를 따로 잡았다.
+        Array<AssetId> materials;
+        AssetId holeMaterial{};
+        Array<render::RenderMaterialId> materialIds;
+        render::RenderMaterialId holeMaterialId;
+        bool materialsUsed = false;
+        // 렌더러가 가진 값의 머티리얼(사용자를 잡았다 — 교체가 받아들여지면 놓는다)이다.
+        Array<AssetId> sentMaterials;
+        AssetId sentHoleMaterial{};
+        bool sentUsed = false;
+        // 렌더러가 가진 값의 heightmap이다(텍스처 회수가 본다).
+        render::RenderTextureRef sentHeightmap;
+        // 값 교체로 밀려난, 아직 보내지 않은 머티리얼이다(새 머티리얼을 잡은 뒤 놓는다).
+        Array<AssetId> staleMaterials;
+        AssetId staleHoleMaterial{};
+        bool staleUsed = false;
+        // 추가가 렌더러에 갔다·보낼 값이 있다(추가 또는 교체)·이번 packet에 실었다.
+        bool addSent = false;
+        bool dirty = false;
+        bool inFlight = false;
+        uint32 waitFrames = 0;
+        bool waitReported = false;
+    };
+
+    // 지형 항목을 찾는다(모르는 handle은 null).
+    TerrainEntry* FindTerrain(SlotHandle component) noexcept;
+    // 머티리얼 인자를 검사하고 항목의 보낼 값으로 둔다(옛 보낼 머티리얼 사용자는 놓는다). 오류:
+    // InvalidArgument, 할당 실패(항목 그대로).
+    Result<void> SetTerrainValues(TerrainEntry& entry, const render::TerrainRenderDesc& desc,
+                                  Span<const AssetId> materials, AssetId holeMaterial) noexcept;
+    // 보낼 머티리얼의 사용자를 잡고 준비됐는지 본다(실패는 null로 바꾼다).
+    bool PrepareTerrain(TerrainEntry& entry) noexcept;
+    void ReleaseStaleTerrainMaterials(TerrainEntry& entry) noexcept;
+    void ReleaseTerrainMaterials(TerrainEntry& entry) noexcept;
+    // 렌더러에 간 산 값이 그 텍스처를 가리키는가다.
+    bool IsTerrainTextureSent(SlotHandle texture) const noexcept;
+    Result<void> BuildTerrainChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    void CommitTerrain(bool accepted) noexcept;
+    // 연결을 뗄 때 모든 지형 항목·텍스처를 놓는다(텍스처는 바로 회수한다).
+    void ClearTerrain() noexcept;
+
     Allocator& allocator_;
     World* world_ = nullptr;
     RenderSceneConnection* connection_ = nullptr;
@@ -390,7 +481,8 @@ private:
     Array<uint32> freeLightIds_;
     Array<render::RenderLightId> lightRemoves_;
     usize lightRemovesInFlight_ = 0;
-    // 반사 capture 제거다(Renderer 30.3절 RS7b — id는 광원 id 공간에서 받는다, 렌더러 표는 따로).
+    // 반사 capture 제거다(Renderer 30.3절 RS7b — id는 광원 id 공간에서 받는다, 렌더러 테이블은
+    // 따로).
     Array<render::RenderReflectionCaptureId> captureRemoves_;
     Array<render::RenderLocalFogVolumeId> localFogVolumeRemoves_;
     Array<render::RenderHeterogeneousVolumeId> heterogeneousVolumeRemoves_;
@@ -400,7 +492,7 @@ private:
         RenderVisualizerKind kind = RenderVisualizerKind::Arrow;
         uint32 generation = 0;
         bool live = false;
-        // Billboard sprite 텍스처 사용(연결 사용자 — 39.5e절 RS13d2b)과 실패 보고 표지다.
+        // Billboard sprite 텍스처 사용(연결 사용자 — 39.5e절 RS13d2b)과 실패 보고 마커다.
         AssetId texture{};
         bool textureUsed = false;
         bool textureReported = false;
@@ -444,6 +536,16 @@ private:
     // 장면 볼륨 구름 다시 보내기(Renderer 44.5a절 VC1 — 대기와 같은 규칙)다.
     bool cloudDirty_ = false;
     bool cloudInFlight_ = false;
+    // 지형(Renderer 45.2.1절 TNR1): 삽입 텍스처(키 = handle slot index << 32 | generation), 회수할
+    // 텍스처(다음 받아들여진 packet 뒤 — 앞 inFlight개가 이번 packet 전에 놓인 것), component
+    // 항목과 렌더러 제거다.
+    HashMap<uint64, TerrainTexture> terrainTextures_;
+    Array<render::RenderHandle> terrainTextureRetires_;
+    usize terrainTextureRetiresInFlight_ = 0;
+    Array<TerrainEntry> terrains_;
+    Array<uint32> freeTerrains_;
+    Array<render::RenderTerrainId> terrainRemoves_;
+    usize terrainRemovesInFlight_ = 0;
     bool planeCaptureReported_ = false;
     bool multipleSkyReported_ = false;
     bool multipleCloudReported_ = false;

@@ -172,6 +172,9 @@ constexpr PreludeMember Members[] = {
     // All·Race는 대기 1개 이상을 받는다(타입 검사가 따로 본다 — 3.10절, 6.1절).
     {"", "All", F::Function, "(...): await void"},
     {"", "Race", F::Function, "(...): await void"},
+    // Launch는 this의 void async 메서드 호출 하나를 떼어 내 시작한다(타입 검사가 따로 본다 —
+    // ScriptRuntime 50장 dl-D1).
+    {"", "Launch", F::Function, "(...)"},
 
     {"Assets", "LoadAll", F::Function, "<T>(assets: Array<Soft<T>>): LoadRequest<Array<T>>"},
     {"Assets", "Find", F::Function, "<T>(path: string): Soft<T>?"},

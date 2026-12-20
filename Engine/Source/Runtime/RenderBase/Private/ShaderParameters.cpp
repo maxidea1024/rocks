@@ -32,6 +32,19 @@ const shader::ShaderParameterMember* FindLayoutMember(const shader::ShaderParame
     return nullptr;
 }
 
+// 블록과 지도가 같은 표인가다(9.11절 7항 개정 87). 생성 표는 헤더의 static constexpr라 모듈 DLL마다
+// 따로 있으므로 구조체 identity·크기·루트 여부로 보고, 손으로 쓴 표·동적 layout(identity 0)은
+// 주소로 본다.
+bool SameConstantLayout(const shader::ShaderParameterLayout& block,
+                        const shader::ShaderParameterLayout& map) noexcept {
+    if (&block == &map) {
+        return true;
+    }
+
+    return block.structId != 0 && block.structId == map.structId &&
+           block.totalBytes == map.totalBytes && block.rootConstants == map.rootConstants;
+}
+
 } // namespace shader_parameters_detail
 
 using namespace shader_parameters_detail;
@@ -232,7 +245,8 @@ void ConstantBlock::Release(graphics::Device& device) noexcept {
 
 Result<void> ApplyConstantBlock(graphics::CommandContext& commands, const ShaderBindingMap& map,
                                 const ConstantBlock& block) noexcept {
-    if (map.Layout().rootConstants || &block.Layout() != &map.Layout() || !block.IsCommitted()) {
+    if (map.Layout().rootConstants || !SameConstantLayout(block.Layout(), map.Layout()) ||
+        !block.IsCommitted()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -266,7 +280,7 @@ Result<void> ApplyConstantBuffer(graphics::CommandContext& commands, const Shade
 
 Result<void> ApplyDrawConstants(graphics::CommandContext& commands, const ShaderBindingMap& map,
                                 const ConstantBlock& block) noexcept {
-    if (!map.Layout().rootConstants || &block.Layout() != &map.Layout()) {
+    if (!map.Layout().rootConstants || !SameConstantLayout(block.Layout(), map.Layout())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

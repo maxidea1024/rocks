@@ -169,6 +169,11 @@ StandaloneShaderHost::~StandaloneShaderHost() noexcept {
     }
 }
 
+void StandaloneShaderHost::SetPreparationProgress(
+    const render::ShaderPreparationProgress& progress) noexcept {
+    Host().SetPreparationProgress(progress);
+}
+
 Result<void> StandaloneShaderHost::OpenShaders(render::EngineRenderResources& resources,
                                                graphics::Device& device) noexcept {
     if (!resources.Open(device, Host()) || resources.Shaders() == nullptr) {

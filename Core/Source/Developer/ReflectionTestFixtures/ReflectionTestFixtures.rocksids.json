@@ -3331,6 +3331,181 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::LocationBoostedLeaf::boost",
+      "id": "05c14cd9977a4a6abe653f5dbb303a38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationLeaf::amount",
+      "id": "2a5c16b5385a43dfa5d393dd86302171",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationLeaf::ready",
+      "id": "bda4c522cc6f4b6e9422f2504136eb28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationLeaf::speed",
+      "id": "62e2c3bc0bff424aa121802d398e9a57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationLinked::count",
+      "id": "5b454f2af15643b788215d131b9d446a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationLinked::target",
+      "id": "1e794aa922f94d7bb9459837798311cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationOther::other",
+      "id": "9b382e73333246aa93039af4dbbaf665",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::context",
+      "id": "f04f778cb5d54d909d060e0129f2a33b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::counts",
+      "id": "348995cbdd114566951fd2e37963755f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::fixed",
+      "id": "d4e227ff920d49d3a90d5c4d19ea2e32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::flag",
+      "id": "3a0123b8c0d44144a8b5782a2f762437",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::input",
+      "id": "21aa5654622c4837919556015783c8e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::leaves",
+      "id": "e3e565ce0a6845d59c21d38330b3453f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::linked",
+      "id": "9153411e2e5f4546a605182b59c3a1c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::links",
+      "id": "bbf1390ddd7448c2bcb1f49ebbdbfd33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::marks",
+      "id": "83bf8242eaaf4b938247ead1d7b9d68b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::maybe",
+      "id": "e6f236b5b9e3468fb577b9a3bb56d4e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::nested",
+      "id": "6c6a1e0dc84e4806b7adf634ae417d7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::optionalInput",
+      "id": "c3baf01cbc1a45eb8a538946932b30b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::output",
+      "id": "7a51fc2cc244486dbeb338dce7e50fae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::payload",
+      "id": "814c5cafbf40411c959ca2e81bdfd2be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::payloads",
+      "id": "b07d577bf6f347d094079989677c0962",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::table",
+      "id": "07160fb153bd483297b0298b5494ef08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationRoot::watcher",
+      "id": "9aa9db0398ff49bdbb0a9b14efc8d5e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LocationShiftedLeaf::shift",
+      "id": "10f02f887a754728be98d41a769af040",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::MapBag::points",
       "id": "9d7ad406e976494f999c968a9011a534",
       "aliases": [],
@@ -5025,6 +5200,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptNodeSpec::node",
+      "id": "b62aa0bf7bbe4046b0a2e920ae6423a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptNodeSpec::values",
+      "id": "2b1b797031d84883ae704ed06e4aff5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptObjectProbe::calls",
+      "id": "e378334c53b44826b822a10ec021532f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ScriptOverrideBase::calls",
       "id": "7e70d0ef07284552ab778376a32c2d1e",
       "aliases": [],
@@ -5104,6 +5300,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ScriptPoint::weight",
       "id": "e40fb250da8f481d92c2ca4bed17d19a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptScoreHolder::score",
+      "id": "9d1ec098171549d199dd5004da889a4c",
       "aliases": [],
       "retired": false
     },
@@ -6390,6 +6593,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::IFixtureItemTaker::Take",
+      "id": "5531b29ac90644fcbd94784a31fbea48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::IFixtureRanked::Rank",
       "id": "5aa03c1c1f2b4f86af638be10f5b6f15",
       "aliases": [],
@@ -6413,6 +6623,13 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::IFixtureScored::Spend",
       "id": "e94d49f6adc1413d9be11a2e18bd6741",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::IFixtureSignaled::Signal",
+      "id": "7d9623234aee4e978b9dbf2e15846789",
       "aliases": [],
       "retired": false
     },
@@ -6593,6 +6810,34 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptItemShelf::Show",
+      "id": "ccc4e2996953412d83e06c6e3e54d021",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptObjectProbe::Call",
+      "id": "d07c9f347d0e4fd594fb54b4d4c3d4ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptObjectProbe::Ping",
+      "id": "38628e77a78547848749cbc63347f278",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptObjectProbe::Signal",
+      "id": "80b422ea87524d7599c203b53861e8e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ScriptOverrideAbstract::Evaluate",
       "id": "5603a44324bf4666adf32d49a72a1330",
       "aliases": [],
@@ -6607,6 +6852,20 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Aim",
+      "id": "85bd83c5ef2c42e9b763958be15b14fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Apply",
+      "id": "7381dbf2d15c489ca2d0a8f0d2431509",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ScriptOverrideBase::Check",
       "id": "19f2080d59684135a67b9d1c5a6ed08d",
       "aliases": [],
@@ -6614,8 +6873,43 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Deepen",
+      "id": "34b4a262931e48319d9ce84e2922fb8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Find",
+      "id": "afcfbf3d32934f3a98c12cc2b29aa717",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Label",
+      "id": "231743adaeb14bb6a8dd1e06fe7a9647",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ScriptOverrideBase::Measure",
       "id": "567dfbe13c514d2498b6c5ad83a8ae1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Mode",
+      "id": "656eb7c9b16541548fa427ad674c96aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Partner",
+      "id": "e460dccdae7540f9bc493f684a34cf09",
       "aliases": [],
       "retired": false
     },
@@ -6649,6 +6943,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Scale",
+      "id": "a9fc3b255bd6424b9588880f9c0d4b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ScriptOverrideBase::Score",
       "id": "e87b0f7c30d0466c92c139b2b3e6ab7e",
       "aliases": [],
@@ -6665,6 +6966,20 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ScriptOverrideQuiet::Whisper",
       "id": "868bc8b0adff482dbbca568c80bc2f59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideShapes::List",
+      "id": "4b4c3132ffe146e4ba240ffd758c1aa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideShapes::Spare",
+      "id": "30cb65ef6e4047b5bd0f7258265d45cc",
       "aliases": [],
       "retired": false
     },
@@ -7596,6 +7911,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::IFixtureItemTaker",
+      "id": "72d550683cb94eb1aa2af29d3262eae4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::IFixtureMarked",
       "id": "d03730171c9f4d03839765d3d4452d6c",
       "aliases": [],
@@ -7619,6 +7941,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::IFixtureScored",
       "id": "031ac118e39a462c8ff4d4b3190256c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::IFixtureSignaled",
+      "id": "b5de51dab8a6426cb5a5a3232d18d07b",
       "aliases": [],
       "retired": false
     },
@@ -8018,6 +8347,48 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::LinkTarget",
       "id": "c9a6f5c366734f18952d67a75fe8192c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationBoostedLeaf",
+      "id": "ae35e3d58fc84192a9a2f55ad6468a2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationLeaf",
+      "id": "6906585fa0d2447286d71ebf392333c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationLinked",
+      "id": "f860e5748e61415b89687625b9c46e70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationOther",
+      "id": "d6a892ff94a946bfa8478d87e97a5f6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationRoot",
+      "id": "8b63f8b6c60b4c7aae2e5b1b47d50c24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LocationShiftedLeaf",
+      "id": "8c1e6c0b817e415eb177f26af8977374",
       "aliases": [],
       "retired": false
     },
@@ -8534,6 +8905,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptItemShelf",
+      "id": "281c0f99228241d9ad88447f4a6abc6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::ScriptLink",
       "id": "8bd770e09cdc4b5ab0f9f30636e6a86a",
       "aliases": [],
@@ -8543,6 +8921,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ScriptMarker",
       "id": "d29c8d139bfe459b8c51698a2e54957f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptNodeSpec",
+      "id": "8fe2a28ff0ad41bbb1005318161f8d73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptObjectProbe",
+      "id": "2685ab6e98c34b7e9f626f14e212c3ba",
       "aliases": [],
       "retired": false
     },
@@ -8569,6 +8961,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptOverrideMute",
+      "id": "f19ab7c5aa5b45529260859ddb3b2a2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::ScriptOverrideQuiet",
       "id": "1cbce664be604b55b9f03a96be02c996",
       "aliases": [],
@@ -8576,8 +8975,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptOverrideShapes",
+      "id": "f8e7eef7b18845f9a629a67025bd01b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::ScriptPoint",
       "id": "f5ec9f59565a4d86b2fe353538f8d172",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptScoreHolder",
+      "id": "4c3c47c0801c473c9f02ef870bd63048",
       "aliases": [],
       "retired": false
     },

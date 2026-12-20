@@ -81,6 +81,10 @@ bool EditorNotifications::AddShowLogLink(ui::NotificationInfo& info) noexcept {
     return true;
 }
 
+bool EditorNotifications::HasShowLog() const noexcept {
+    return showLog_.IsBound();
+}
+
 bool EditorNotifications::ShowLog() noexcept {
     if (!showLog_.IsBound()) {
         Log::Warning(LogEditorFramework,

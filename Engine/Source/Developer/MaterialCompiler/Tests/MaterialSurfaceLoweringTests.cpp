@@ -591,6 +591,8 @@ TEST(MaterialSurface_ToDecal) {
     REQUIRE(
         Translate(unlit, Traits(BlendMode::Translucent, MaterialDomain::DeferredDecal), rejected));
     CHECK(HasOnlyErrorAt(rejected, MaterialDiagnosticCode::UnsupportedCapability, wrapper));
+    CHECK(HasMessage(rejected,
+                     "Surface To Decal node must receive a parameter blended surface sub tree."));
 }
 
 // VolumetricFogCloud: Volume 영역에서 albedo·extinction 칸과 표면 AO가 출력 노드 AO를 대신한다.

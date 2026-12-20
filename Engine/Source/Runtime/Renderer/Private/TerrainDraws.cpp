@@ -1,0 +1,132 @@
+#include <Renderer/TerrainDraws.h>
+
+#include <Renderer/RenderMaterialTable.h>
+#include <Renderer/RenderTerrainTable.h>
+#include <Renderer/TerrainLod.h>
+#include <RendererShaders/RendererShaderTypes.h>
+
+namespace rocks::render {
+
+namespace {
+
+// 그림자 캐시 shapeFrame 칸 배치다(shapeFrame = revision << 40 | heightmap revision << 8 | LOD).
+constexpr uint32 TerrainShapeRevisionShift = 40;
+constexpr uint32 TerrainShapeHeightmapShift = 8;
+constexpr uint64 TerrainShapeLodMask = 0xFFu;
+
+// 고른 머티리얼의 cull이다(양면 None, 행렬식 음수 Front, 아니면 Back — 메시와 같다).
+graphics::CullMode TerrainCull(const RenderTerrainTable& table, uint32 row,
+                               const RenderMaterial& material) noexcept {
+    if (material.state.twoSided) {
+        return graphics::CullMode::None;
+    }
+
+    return table.NegativeDeterminant(row) ? graphics::CullMode::Front : graphics::CullMode::Back;
+}
+
+} // namespace
+
+// revision은 위 24 bit에만 들어간다(넘는 bit는 잘린다 — 2^24번 값 교체 뒤 같은 서명이 날 수 있으나
+// 같은 행·같은 LOD·같은 heightmap revision까지 겹쳐야 해 실질 충돌은 없다).
+uint64 TerrainShadowShapeFrame(uint64 revision, uint32 heightmapRevision, uint32 lod) noexcept {
+    return (revision << TerrainShapeRevisionShift) |
+           (static_cast<uint64>(heightmapRevision) << TerrainShapeHeightmapShift) |
+           (static_cast<uint64>(lod) & TerrainShapeLodMask);
+}
+
+Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
+                                      const RenderMaterialTable& materials,
+                                      Span<const uint32> visibleRows, Span<const float> lodBlock,
+                                      bool wireframe, Array<TerrainDrawItem>& out) noexcept {
+    const usize perRow = wireframe ? 1 : 2;
+    if (auto reserved = out.TryEnsureCapacity(out.Size() + visibleRows.Size() * perRow);
+        !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    uint32 waiting = 0;
+    for (const uint32 row : visibleRows) {
+        const uint32 cell = table.LodCell(row);
+        if (cell == NoTerrainLodCell || cell >= lodBlock.Size()) {
+            continue;
+        }
+
+        const uint32 lod = TerrainDrawLod(table.Desc(row), lodBlock[cell]);
+        const TerrainMaterialPick pick = table.ChooseMaterial(row, lod, materials);
+        if (pick.outcome == TerrainMaterialOutcome::Wait) {
+            ++waiting;
+            continue;
+        }
+
+        if (pick.outcome != TerrainMaterialOutcome::Draw) {
+            continue;
+        }
+
+        const material::MaterialShaderTraitsFixed& traits = pick.material->traits;
+        const graphics::CullMode cull = TerrainCull(table, row, *pick.material);
+        if (wireframe) {
+            // 메시 WireframeItem과 같다: WPO 머티리얼은 머티리얼·cull, 나머지는 머티리얼 없음·cull
+            // 없음(UE WireframeMaterial)이다.
+            (void)out.TryPushBack(
+                WireframeMaterialNeeded(traits)
+                    ? TerrainDrawItem{row, lod, pick.id, MeshPass::Wireframe, cull}
+                    : TerrainDrawItem{row, lod, {}, MeshPass::Wireframe, graphics::CullMode::None});
+            continue;
+        }
+
+        (void)out.TryPushBack(
+            DepthPassVertexNeeded(traits)
+                ? TerrainDrawItem{row, lod, pick.id, MeshPass::MaterialDepth, cull}
+                : TerrainDrawItem{row, lod, {}, MeshPass::PositionDepth, cull});
+        (void)out.TryPushBack(TerrainDrawItem{row, lod, pick.id, MeshPass::BasePass, cull});
+    }
+
+    return Result<uint32>::Success(waiting);
+}
+
+Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
+                                      const RenderMaterialTable& materials,
+                                      const ShadowViewSetup& setup, Span<const float> lodBlock,
+                                      bool split, Array<TerrainDrawItem>& out,
+                                      Array<ShadowStaticCaster>& staticCasters) noexcept {
+    for (uint32 row = 0; row < table.RowCount(); ++row) {
+        if (!table.IsRowAlive(row) || table.GpuRow(row) == NoTerrainGpuRow) {
+            continue;
+        }
+
+        const uint32 cell = table.LodCell(row);
+        const TerrainRenderDesc& desc = table.Desc(row);
+        if (cell == NoTerrainLodCell || cell >= lodBlock.Size() || !desc.castShadow ||
+            !ShadowCasterOverlaps(setup, desc.bounds.origin, desc.bounds.sphereRadius)) {
+            continue;
+        }
+
+        const uint32 lod = TerrainDrawLod(desc, lodBlock[cell]);
+        const TerrainMaterialPick pick = table.ChooseMaterial(row, lod, materials);
+        if (pick.outcome != TerrainMaterialOutcome::Draw) {
+            continue;
+        }
+
+        const graphics::CullMode cull = TerrainCull(table, row, *pick.material);
+        const TerrainDrawItem item =
+            ShadowDepthMaterialNeeded(pick.material->traits)
+                ? TerrainDrawItem{row, lod, pick.id, MeshPass::ShadowMaterial, cull}
+                : TerrainDrawItem{row, lod, {}, MeshPass::ShadowDepth, cull};
+        if (auto pushed = out.TryPushBack(item); !pushed) {
+            return pushed;
+        }
+
+        if (split) {
+            const ShadowStaticCaster caster{
+                TerrainShadowCasterRowBit | row,
+                TerrainShadowShapeFrame(table.Revision(row), desc.heightmapRevision, lod)};
+            if (auto pushed = staticCasters.TryPushBack(caster); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::render

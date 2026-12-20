@@ -98,6 +98,21 @@ public:
                                  const AssetIndex& index) const noexcept override;
 
     Result<void> Cook(CookContext& context) const noexcept override;
+
+    // 레벨은 언어별 에셋 판을 가질 수 없다(Docs/Design/Localization 6.5절 LZ5d2c — 배치·스크립트가
+    // 레벨 id로 맞물린다).
+    bool AcceptsLocalizedVariants() const noexcept override {
+        return false;
+    }
+
+    // 조명 자료 간선(태그 LevelLightingDataTagKey가 가리키는 Soft 간선)은 Follow다 — 조명 자료를
+    // cookSoftReferences와 무관하게 레벨과 늘 함께 쿠킹한다(Docs/Design/Ignis 14.6.9절 IG1c2, UE
+    // ULevel::MapBuildData). 쿠킹 패키지의 참조는 Soft 그대로다(자료 실패가 레벨 실패가 되지
+    // 않는다 — IGD25). 그 밖은 Default다. 할당하지 않고 상태를 보지 않는다.
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override;
+
     // elementType 배치 원소의 쿠커를 건다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B1 —
     // PrefabEditor RegisterPrefabPlacementCooker가 부른다). 쿠커는 처리기보다 오래 산다. 오류: 0
     // 타입 InvalidArgument, 이미 건 타입 AlreadyExists, 할당 실패.

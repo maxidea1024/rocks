@@ -135,6 +135,10 @@ struct ViewDesc {
     // Wireframe 보기 모드의 배경색(선형 — 42.5c절 RN6c, UE C_WireBackground 검정)이다. r·g·b는
     // 유한하고 음수가 아니어야 한다(ValidateViewDesc).
     LinearColor wireframeBackground{0.0f, 0.0f, 0.0f, 1.0f};
+    // 지형 강제 LOD다(Renderer 45.2.9절 TNR1b3 — UE GetViewLodOverride, −1 = 없음, 0 이상이면 그
+    // LOD를 지형 마지막 LOD로 자른 값). WorldIntegration이 설정 render.force_lod로 채운다(공급
+    // 함수가 덮어쓸 수 있다). −1 미만은 렌더러가 거부한다(ValidateViewDesc).
+    int32 forcedLod = -1;
     // 후처리 설정이다(29.2절 RS6a — 기본은 UE 기본값).
     PostSettings post;
     // Subsurface 모델의 subsurface 색을 투과율로 보는 거리(m — 32.3절 RS9a1)다. 호스트가 설정

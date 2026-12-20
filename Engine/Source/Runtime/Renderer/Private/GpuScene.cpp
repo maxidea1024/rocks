@@ -1,6 +1,7 @@
 #include <Renderer/GpuScene.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Graphics/Device.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
@@ -43,6 +44,39 @@ void MatrixColumns(const Mat4d& localToWorld, const Vec3d& high,
                        static_cast<float>(localToWorld.At(2, column)),
                        static_cast<float>(localToWorld.At(3, column) - highComponent[column])};
     }
+}
+
+// 바깥 행 값이 유한하고 bounds 크기가 음수가 아닌가다.
+bool IsValidExternalEntry(const GpuSceneExternalEntry& entry) noexcept {
+    const RenderLocalBounds& bounds = entry.localBounds;
+    return entry.localToWorld.IsFinite() && entry.actorWorldPosition.IsFinite() &&
+           bounds.center.IsFinite() && bounds.extent.IsFinite() &&
+           math::IsFinite(bounds.sphereRadius) && bounds.extent.x >= 0.0 &&
+           bounds.extent.y >= 0.0 && bounds.extent.z >= 0.0 && bounds.sphereRadius >= 0.0;
+}
+
+// 바깥 행 항목이다(PackGpuSceneEntry와 같은 배치 — 이전 변환은 현재, Wireframe 색은 흰색).
+void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
+                               shader::ShaderFloat4* out) noexcept {
+    const Vec3d high = HighPart(entry.localToWorld.GetTranslation());
+    const uint32 flags =
+        entry.localToWorld.Determinant() < 0.0 ? GpuSceneInstanceFlagNegativeDeterminant : 0u;
+    out[GpuSceneCurrentPositionFloat4] = PositionFloat4(high, static_cast<float>(flags));
+    MatrixColumns(entry.localToWorld, high, out + GpuSceneCurrentMatrixFloat4);
+    out[GpuScenePreviousPositionFloat4] =
+        PositionFloat4(high, static_cast<float>(entry.localBounds.sphereRadius));
+    MatrixColumns(entry.localToWorld, high, out + GpuScenePreviousMatrixFloat4);
+    out[GpuSceneBoundsCenterFloat4] = {static_cast<float>(entry.localBounds.center.x),
+                                       static_cast<float>(entry.localBounds.center.y),
+                                       static_cast<float>(entry.localBounds.center.z), 0.0f};
+    out[GpuSceneBoundsExtentFloat4] = {static_cast<float>(entry.localBounds.extent.x),
+                                       static_cast<float>(entry.localBounds.extent.y),
+                                       static_cast<float>(entry.localBounds.extent.z), 0.0f};
+    const Vec3d actor = entry.actorWorldPosition - high;
+    const uint32 white =
+        255u + 255u * GpuSceneWireframeGreenScale + 255u * GpuSceneWireframeBlueScale;
+    out[GpuSceneActorFloat4] = {static_cast<float>(actor.x), static_cast<float>(actor.y),
+                                static_cast<float>(actor.z), static_cast<float>(white)};
 }
 
 } // namespace
@@ -90,7 +124,8 @@ GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept
     : capacity_(desc.capacity), frameSlots_(desc.frameSlots), gpuRowOf_(allocator),
       sceneRowOf_(allocator), free_(allocator), released_(allocator), quarantine_(allocator),
       waiting_(allocator), pending_(allocator), uploadRows_(allocator), ranges_(allocator),
-      data_(allocator) {
+      data_(allocator), externals_(allocator), freeExternals_(allocator), externalDirty_(allocator),
+      externalReleases_(allocator) {
     if (desc.capacity == 0 || desc.frameSlots < MinFrameSlots || desc.frameSlots > MaxFrameSlots) {
         platform::Fatal(
             "GpuSceneDesc needs a capacity and frameSlots in MinFrameSlots..MaxFrameSlots");
@@ -166,6 +201,100 @@ void GpuScene::Quarantine(uint32 gpuRow, uint64 frame) noexcept {
     PushReservedGpuRow(uploadRows_, gpuRow);
 }
 
+uint32 GpuScene::ExternalIndexOf(uint32 gpuRow) const noexcept {
+    if (gpuRow >= sceneRowOf_.Size()) {
+        return NoGpuSceneRow;
+    }
+
+    const uint32 value = sceneRowOf_[gpuRow];
+    if (value == NoGpuSceneRow || (value & ExternalGpuSceneRowBit) == 0) {
+        return NoGpuSceneRow;
+    }
+
+    return value & ~ExternalGpuSceneRowBit;
+}
+
+bool GpuScene::IsLiveExternal(uint32 gpuRow, uint32 index) const noexcept {
+    // 놓은 번호는 바로 다시 쓰므로 격리 전 옛 GPU 행도 그 번호를 가리킬 수 있다 — 번호의 GPU 행이
+    // 같아야 한다.
+    return index != NoGpuSceneRow && externals_[index].live && externals_[index].gpuRow == gpuRow;
+}
+
+Result<uint32> GpuScene::AcquireExternalRow(const GpuSceneExternalEntry& entry) noexcept {
+    if (!IsValidExternalEntry(entry)) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 자리를 먼저 모두 확보한다(놓기는 할당 없이 externalReleases_에 넣는다).
+    const usize slots = externals_.Size() + (freeExternals_.IsEmpty() ? 1u : 0u);
+    Result<void> reserved = Result<void>::Success();
+    const auto ensure = [&reserved](auto& values, usize capacity) noexcept {
+        if (reserved) {
+            reserved = values.TryEnsureCapacity(capacity);
+        }
+    };
+    ensure(externals_, slots);
+    ensure(sceneRowOf_, nextUnused_ + usize{1});
+    ensure(externalDirty_, externalDirty_.Size() + 1);
+    ensure(externalReleases_, externalReleases_.Size() + externalLive_ + usize{1});
+    ensure(freeExternals_, slots);
+    if (!reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    const uint32 gpuRow = TakeFreeRow();
+    if (gpuRow == NoGpuSceneRow) {
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    uint32 index = 0;
+    if (!freeExternals_.IsEmpty()) {
+        index = freeExternals_.TryPopBack().Value();
+    } else {
+        (void)externals_.TryPushBack(ExternalRow{});
+        index = static_cast<uint32>(externals_.Size() - 1);
+    }
+
+    externals_[index] = ExternalRow{entry, gpuRow, true};
+    sceneRowOf_[gpuRow] = ExternalGpuSceneRowBit | index;
+    if (gpuRow + 1 > highWater_) {
+        highWater_ = gpuRow + 1;
+    }
+
+    ++externalLive_;
+    PushReservedGpuRow(externalDirty_, gpuRow);
+    return Result<uint32>::Success(gpuRow);
+}
+
+Result<void> GpuScene::UpdateExternalRow(uint32 row, const GpuSceneExternalEntry& entry) noexcept {
+    const uint32 index = ExternalIndexOf(row);
+    if (!IsLiveExternal(row, index) || !IsValidExternalEntry(entry)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto reserved = externalDirty_.TryEnsureCapacity(externalDirty_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    externals_[index].entry = entry;
+    PushReservedGpuRow(externalDirty_, row);
+    return Result<void>::Success();
+}
+
+void GpuScene::ReleaseExternalRow(uint32 row) noexcept {
+    const uint32 index = ExternalIndexOf(row);
+    if (!IsLiveExternal(row, index)) {
+        return;
+    }
+
+    // 번호는 바로 다시 쓰고, GPU 행은 다음 Update가 격리한다(그때까지 sceneRowOf_ 값이 남아 다른
+    // 잡기가 그 행을 받지 않는다 — 놓은 번호를 가리키지만 live가 거짓이다).
+    externals_[index].live = false;
+    --externalLive_;
+    PushReservedGpuRow(externalReleases_, row);
+    (void)freeExternals_.TryPushBack(index);
+}
+
 Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& meshes,
                               uint64 frame) noexcept {
     if (frame <= lastFrame_) {
@@ -181,9 +310,12 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
         resync_ = true;
     }
 
-    const usize releaseBound = resync_ ? nextUnused_ : removed.Size();
+    // 놓은 바깥 행은 이번에 격리하고, 바꾼 바깥 행은 이번에 올린다(재동기화는 모든 GPU 행을 본다).
+    const usize externalReleases = externalReleases_.Size();
+    const usize releaseBound = resync_ ? nextUnused_ : removed.Size() + externalReleases;
     const usize candidates = resync_ ? rows : waiting_.Size() + dirty.Size();
-    const usize uploadBound = releaseBound + candidates + (resync_ ? nextUnused_ : dirty.Size());
+    const usize uploadBound =
+        releaseBound + candidates + (resync_ ? nextUnused_ : dirty.Size() + externalDirty_.Size());
     const usize uniqueBound = uploadBound < capacity_ ? uploadBound : capacity_;
     const usize unusedRows = capacity_ - nextUnused_;
     const usize newRows = candidates < unusedRows ? candidates : unusedRows;
@@ -220,12 +352,28 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
     ReleaseQuarantine(frame);
     uploadRows_.Clear();
     pending_.Clear();
+    // 놓은 바깥 행을 격리한다(해제 표시를 올린다 — 장면 행 제거와 같다).
+    for (const uint32 gpuRow : externalReleases_) {
+        if (ExternalIndexOf(gpuRow) != NoGpuSceneRow) {
+            Quarantine(gpuRow, frame);
+        }
+    }
+
+    externalReleases_.Clear();
     if (resync_) {
         // 살아 있지 않거나 다른 장면 행을 가리키게 된 GPU 행을 해제하고, 남은 행은 모두 다시
-        // 올린다.
+        // 올린다(바깥 행은 잡힌 것만 남는다 — 놓은 것은 위에서 격리했다).
         for (uint32 gpuRow = 0; gpuRow < nextUnused_; ++gpuRow) {
             const uint32 sceneRow = sceneRowOf_[gpuRow];
             if (sceneRow == NoGpuSceneRow) {
+                continue;
+            }
+
+            if (const uint32 external = ExternalIndexOf(gpuRow); external != NoGpuSceneRow) {
+                if (IsLiveExternal(gpuRow, external)) {
+                    PushReservedGpuRow(uploadRows_, gpuRow);
+                }
+
                 continue;
             }
 
@@ -277,8 +425,16 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
                 PushReservedGpuRow(uploadRows_, gpuRowOf_[row]);
             }
         }
+
+        // 잡거나 바꾼 바깥 행이다(그 뒤 놓은 행은 위에서 격리했다).
+        for (const uint32 gpuRow : externalDirty_) {
+            if (IsLiveExternal(gpuRow, ExternalIndexOf(gpuRow))) {
+                PushReservedGpuRow(uploadRows_, gpuRow);
+            }
+        }
     }
 
+    externalDirty_.Clear();
     waiting_.Clear();
     for (const uint32 row : pending_) {
         const uint32 gpuRow = TakeFreeRow();
@@ -335,6 +491,8 @@ void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& mesh
             }
 
             entry[GpuSceneCurrentPositionFloat4].w = static_cast<float>(GpuSceneInstanceFlagFree);
+        } else if (const uint32 external = ExternalIndexOf(gpuRow); external != NoGpuSceneRow) {
+            PackExternalGpuSceneEntry(externals_[external].entry, entry);
         } else {
             PackGpuSceneEntry(scene, sceneRow, meshes, entry);
         }

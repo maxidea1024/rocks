@@ -16,6 +16,7 @@
 #include <MaterialCompiler/MaterialTargetField.h>
 #include <MaterialCompiler/MaterialTranslationInput.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
+#include <MaterialSchema/MaterialOutputPins.h>
 
 #include "AggregateLayout.h"
 #include "AttributeEntry.h"
@@ -390,8 +391,31 @@ private:
     // 지금 문맥의 진입점 결과를 출력 노드 핀에서 만든다(대기 핀·비활성 핀 진단은 문맥마다 같고
     // 한 번만 남는다).
     Result<void> TranslateOutputs(const nodegraph::GraphNode& output) noexcept;
-    // 지금 문맥의 활성 출력 핀이다.
-    Result<void> ContextRoots(Array<Name>& roots) const noexcept;
+    // 출력 노드 뿌리 단계다(5.6.1절 MS11 — 픽셀 문맥은 shading model 집합을 정한 뒤 그 집합에서
+    // 활성인 핀만 번역한다, UE는 활성 속성만 컴파일한다).
+    enum class RootPhase : uint8 {
+        // 정점 문맥은 활성 핀 전부, 픽셀 문맥은 집합을 정하는
+        // 핀(Surface·ShadingModel·Attributes)이다.
+        Context,
+        // 픽셀 문맥 고전 핀 모드: 고전 집합에서 활성인 고전 핀과 고전 기록이 읽는 Opacity다.
+        Classic,
+        // 픽셀 문맥: 표면 번역이 정한 집합에서 활성인 출력 슬롯이다(속성 집합이면 없다).
+        Slots
+    };
+
+    // 지금 문맥·단계의 활성 출력 핀이다.
+    Result<void> ContextRoots(RootPhase phase, Array<Name>& roots) const noexcept;
+    // 지금 문맥·단계의 뿌리에서 닿는 노드를 의존 후위 순서로 번역한다.
+    Result<void> LowerOutputRoots(const nodegraph::GraphNode& output, RootPhase phase) noexcept;
+    // 고전 핀 모드의 shading model 집합을 정한다(ShadingModel 핀이 닿는 상수 — 5.6.1절 MS11).
+    // 핀 값이 위쪽 오류면 집합을 정하지 않는다(관대한 판정이 남는다).
+    Result<void> ResolveClassicModels(LoweringContext& context) noexcept;
+    // 결과 노드 핀 key가 활성인가다(5.6.1절 MS11 — V5 판정은 IsMaterialOutputPinActive 하나).
+    // exact가 있으면 그 집합, 없으면 지금 문맥에서 정한 집합(modelsKnown_)이다. 아직 모르면
+    // 그래프가 정할 수 있는 집합(lit 전부 또는 Unlit) 가운데 하나라도 활성이면 활성이다.
+    bool OutputPinActive(StringView key, const MaterialShadingModelSet* exact) const noexcept;
+    // 표면 번역이 정한 shading model 집합이다(UE GetShadingModels — 영역 고정 포함).
+    MaterialShadingModelSet ExactShadingModels() const noexcept;
     // V4(단계 — 미분·문맥 값 단계 집합)·V6(문맥 값 영역) 검사다(6.9절).
     Result<void> CheckContextValues() noexcept;
     // 출력 노드 Attributes 핀의 칸이다(연결이 없으면 비어 있다 — 6.12절 MS2e1).
@@ -401,8 +425,12 @@ private:
     Result<void> TranslateCustomizedUvs(const nodegraph::GraphNode& output) noexcept;
     // 보간 성분 수 V9 검사다(모듈을 만든 뒤).
     Result<void> CheckInterpolantBudget() noexcept;
-    // 출력 노드 Surface 핀의 표면을 접어 Surface·Normal 결과로 내보낸다(6.11절 MS2d1 — 픽셀 문맥).
+    // 출력 노드 Surface 핀(또는 숨은 변환)의 표면을 접고 shading model 집합을 정한다(6.11절
+    // MS2d1 — 픽셀 문맥). 결과는 FinishSurface가 출력 슬롯 결과 뒤에 낸다.
     Result<void> TranslateSurface(LoweringContext& context) noexcept;
+    // 접은 표면을 Surface·Normal·Opacity 결과로 내보낸다(출력 슬롯 결과 뒤 — 표면 AO가 출력 노드
+    // AO 결과를 대신한다). 표면 번역이 위쪽 오류로 멈췄으면 아무것도 하지 않는다.
+    Result<void> FinishSurface(LoweringContext& context) noexcept;
     // custom 출력 노드와 표면이 주는 custom 출력의 결과·정의다(6.11절 MS2d3 — 출력 노드 번역 뒤).
     Result<void> TranslateCustomOutputs() noexcept;
     // 노드 하나의 custom 출력 결과다(빈도의 문맥마다 그 입력을 번역한다).
@@ -649,10 +677,18 @@ private:
     uint32 shadingModels_ = 0;
     // 내보낸 뿌리 표면이다(추가 칸 — 표면이 주는 custom 출력, 6.11절 MS2d3).
     SurfaceRecord exportedSurface_;
+    // FinishSurface가 낼 표면 칸이다(TranslateSurface가 끝까지 갔을 때만 surfacePending_).
+    SurfaceRecord pendingSurface_;
+    bool surfacePending_ = false;
+    // 지금 문맥에서 정한 shading model 집합이다(5.6.1절 MS11 — 문맥마다 다시 시작).
+    MaterialShadingModelSet knownModels_;
+    bool modelsKnown_ = false;
     // 노드 속성이 정하는 생성 원문 정의다.
     Array<IrDefine> defines_;
     // 출력 노드다(Run 동안).
     const nodegraph::GraphNode* outputNode_ = nullptr;
+    // 출력 노드 Surface 핀이 연결됐는가다(UE FrontMaterial 연결 — 5.6.1절).
+    bool surfaceConnected_ = false;
     Name rerouteType_;
     Name rerouteIn_;
     Name rerouteOut_;

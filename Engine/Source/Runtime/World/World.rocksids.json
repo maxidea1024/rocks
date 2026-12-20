@@ -1340,6 +1340,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightBakeLightSettings::indirectLightingSaturation",
+      "id": "ec8b301650f24e7b9ce67e6750062d25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeLightSettings::useAreaShadowsForStationaryLight",
+      "id": "2099b17d72324a0e811d1ff34a1f9d7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakePrimitiveSettings::diffuseBoost",
+      "id": "4fb152aa95684e438e0971204c7ebf59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakePrimitiveSettings::emissiveBoost",
+      "id": "e822e42272b34e12bdca833fa7b71796",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakePrimitiveSettings::shadowIndirectOnly",
+      "id": "54bb4718ca0c4a8c90320a3ee657fb4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakePrimitiveSettings::useEmissiveForStaticLighting",
+      "id": "8e55156c5c1b455cb3ab2ed62255849d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakePrimitiveSettings::useTwoSidedLighting",
+      "id": "8e326f9f6011430d89c58f3ccc2fa20e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::bloomMaxBrightness_",
       "id": "59d3dbc36aa44ddd9c7f8025e82e0d95",
       "aliases": [],
@@ -1433,6 +1482,13 @@
       "kind": "field",
       "name": "rocks::LightComponent::iesTexture_",
       "id": "c5bdc75406134635bf08156d5288bd87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::lightBakeSettings_",
+      "id": "4a0cf43ed48341d0953e6f7504ce20d6",
       "aliases": [],
       "retired": false
     },
@@ -3335,8 +3391,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::lightBakeSettings_",
+      "id": "2101203c6018405f9fcb05026f8f90f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::lightingChannels_",
       "id": "165915b85233497d8d7b9083a5f6a59c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::lightmapType_",
+      "id": "688b991b3d8c4581836ab001d5211870",
       "aliases": [],
       "retired": false
     },
@@ -4539,6 +4609,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::VolumeLightmapDensityVolumeComponent::allowedMipLevelMax_",
+      "id": "3640404d8aa64c078883bbd47ecb1c26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapDensityVolumeComponent::allowedMipLevelMin_",
+      "id": "641dc0e8fd8e4c939d04c6d9093ac9b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::VolumetricCloudComponent::aerialPerspectiveMieScatteringFadeDistance_",
       "id": "3b5b0acfa7aa481fb0c5a581500c4c20",
       "aliases": [],
@@ -4728,6 +4812,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldSettings::forceNoPrecomputedLighting",
+      "id": "a1b8db4cd72440bda88c170bcc4fb99f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::forceVolumeLightmapsOnly",
+      "id": "b6b1887ed0714d7f99dd71a77bb4b5c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldSettings::globalGravityZ",
       "id": "96e4204a8c2446d386740acf60eca97f",
       "aliases": [],
@@ -4737,6 +4835,13 @@
       "kind": "field",
       "name": "rocks::WorldSettings::killZ",
       "id": "0e89b9ed4354498a9a754d5bb2743f5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::lightBakeSettings",
+      "id": "c287310efe2846e5a4a142e930826956",
       "aliases": [],
       "retired": false
     },
@@ -4903,6 +5008,27 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::LightBakeImportanceVolume::bounds",
+      "id": "ba9526a7c65a447c8679c5ddbb271945",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::LightBakeImportanceVolume::importanceVolume",
+      "id": "cf31ca61621041679e63dc0d6b15ff48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::LightBakePortal::portal",
+      "id": "abd38db0470a4e4e96da4ce847248563",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::LocalFogVolume::localFogVolumeComponent",
       "id": "0b46f6b477ba40c79f0ffd3c354a76c9",
       "aliases": [],
@@ -4982,6 +5108,20 @@
       "kind": "subobject",
       "name": "rocks::TriggerSphere::collisionComponent",
       "id": "b334ebda89564b92870d60ea92b4dde1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::VolumeLightmapDensityVolume::bounds",
+      "id": "106c5ae8e1b94e4388ef81d5b1c95ed5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::VolumeLightmapDensityVolume::densityVolume",
+      "id": "15d61cda9f3b42d8ac74778988b37abd",
       "aliases": [],
       "retired": false
     },
@@ -5232,6 +5372,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::INavCrowdAgent",
+      "id": "b5a40d14a9904a2ab935c426129d57ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::INavEdgeProvider",
       "id": "f6e2550c5903480aaf799c1f4b2c0d5a",
       "aliases": [],
@@ -5288,6 +5435,48 @@
     },
     {
       "kind": "type",
+      "name": "rocks::LightBakeImportanceVolume",
+      "id": "98e9d9f7563c4069a2ae43177490702d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakeImportanceVolumeComponent",
+      "id": "32512c10a5714561b48f04a119d9c8fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakeLightSettings",
+      "id": "7b2d968796ba4e3cb2a53111422c6b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakePortal",
+      "id": "716bd5f177524c6ab32f2e83b07bfcfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakePortalComponent",
+      "id": "9982440f9b7a4338b9f8a868f2bfd978",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakePrimitiveSettings",
+      "id": "7752c03b076b4f08bff8a39c6b68daa7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::LightComponent",
       "id": "93a5fa5557e848b091a8c3c1f05f17b6",
       "aliases": [],
@@ -5311,6 +5500,13 @@
       "kind": "type",
       "name": "rocks::LightingChannels",
       "id": "0138ba673eb140a59e23cdd8dfb1c7bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightmapType",
+      "id": "90471734ad174e96a6446b8575677d8a",
       "aliases": [],
       "retired": false
     },
@@ -5822,6 +6018,20 @@
       "kind": "type",
       "name": "rocks::Volume",
       "id": "31d00a092a0a4d08a20eda2e254b0c48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VolumeLightmapDensityVolume",
+      "id": "68998afcabf24e30a85c6a7f06109fe1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VolumeLightmapDensityVolumeComponent",
+      "id": "f40b64d925b6414f9bf89b5ec0c05418",
       "aliases": [],
       "retired": false
     },

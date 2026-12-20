@@ -296,9 +296,9 @@ ROCKS_GRAPHICS_API Result<void> CheckBufferViewLimits(const DeviceLimits& limits
                                                       const ResolvedBufferView& resolved) noexcept;
 
 // 그리기에 묶는 버퍼 view slot 수다(GX6 파라미터 바인딩 전의 개발 경로 고정 slot, PipelineDesc
-// 주석). slot과 셰이더 자원은 이름 표(PipelineBindingNames)로 잇고 backend 위치는 셰이더 layout이
+// 주석). slot과 셰이더 자원은 이름 테이블(PipelineBindingNames)로 잇고 backend 위치는 셰이더 layout이
 // 정한다.
-inline constexpr uint32 MaxDrawBufferViews = 8;
+inline constexpr uint32 MaxDrawBufferViews = 16;
 static_assert(MaxDrawBufferViews == MaxPipelineNamedSlots,
               "named pipeline slots must cover every draw buffer view slot");
 
@@ -495,6 +495,54 @@ ROCKS_GRAPHICS_API uint64 TextureMipPlaneBytes(const TextureDesc& desc, uint32 l
 // 초기 픽셀 전체 byte다(mip 0부터 mipLevels개의 TextureMipBytes 합). 잘못된 desc와 uint64 넘침은
 // 0이다.
 ROCKS_GRAPHICS_API uint64 TextureDataBytes(const TextureDesc& desc) noexcept;
+
+// 텍스처 mip 하나 안의 사각형이다(texel — Device::UpdateTextureRegion, UE FUpdateTextureRegion2D의
+// 대상 쪽 DestX·DestY·Width·Height). 원본 시작점은 두지 않는다 — 원본은 사각형 왼쪽 위에서
+// 시작한다.
+struct TextureRegion2D {
+    uint32 x = 0;
+    uint32 y = 0;
+    uint32 width = 0;
+    uint32 height = 0;
+
+    bool operator==(const TextureRegion2D&) const noexcept = default;
+};
+
+// CheckTextureRegion이 확인한 사각형 업로드의 배치다(블록 압축 형식은 블록 단위, 비압축은 texel).
+struct TextureRegionLayout {
+    // 사각형 왼쪽 위 블록 좌표다(x / blockWidth, y / blockHeight).
+    uint32 blockX = 0;
+    uint32 blockY = 0;
+    // 사각형을 덮는 블록 열·행 수다.
+    uint32 blockColumns = 0;
+    uint32 blockRows = 0;
+    // 블록 하나의 byte와 블록 행 하나(blockColumns개)의 byte다.
+    uint32 blockBytes = 0;
+    uint64 rowBytes = 0;
+};
+
+// 사각형 업로드 규칙이다(RenderBase 6.2절 개정 85 — 모든 backend가 같은 검사를 쓴다). desc는 대상
+// 텍스처, sourceRowPitch는 원본 블록 행 사이 byte, pixelBytes는 원본 크기다.
+// 실패는 모두 InvalidArgument다:
+// - 2D 텍스처 하나가 아님(차원 Texture2D, arraySize 1, depth 1, sampleCount 1, 색·블록 압축 형식)
+// - mip 범위 밖, 빈 사각형, mip 크기를 넘는 사각형
+// - 블록 압축 형식인데 x·y가 블록 크기의 배수가 아니거나, width·height가 블록 크기의 배수도 아니고
+//   mip 끝에 닿지도 않음(D3D12·Vulkan 복사 규칙)
+// - sourceRowPitch < 행 byte, pixelBytes < sourceRowPitch × (행 수 − 1) + 행 byte
+// 사용 예:
+//   auto layout = CheckTextureRegion(record.desc, mip, region, pitch, pixels.Size());
+//   if (!layout) { return Result<void>::Failure(layout.Error()); }
+ROCKS_GRAPHICS_API Result<TextureRegionLayout>
+CheckTextureRegion(const TextureDesc& desc, uint32 mipLevel, const TextureRegion2D& region,
+                   uint64 sourceRowPitch, uint64 pixelBytes) noexcept;
+
+// 검사한 사각형의 블록 행 layout.blockRows개를 source(행 간격 sourceRowPitch)에서
+// destination(행 간격 destinationRowPitch ≥ layout.rowBytes)으로 옮긴다. 행 사이 padding은 쓰지
+// 않는다. backend가 ring·임시 버퍼에 꽉 찬 행이나 정렬 행으로 다시 담을 때 쓴다.
+ROCKS_GRAPHICS_API void CopyTextureRegionRows(const TextureRegionLayout& layout,
+                                              const uint8* source, uint64 sourceRowPitch,
+                                              uint8* destination,
+                                              uint64 destinationRowPitch) noexcept;
 
 // 장치와 무관한 텍스처 설정 규칙이다(backend가 생성 전에 부른다).
 // InvalidArgument:
@@ -738,7 +786,7 @@ Span<const uint8> DrawConstantBytes(const T& constants) noexcept {
 // 받는다). 셰이더는 Device::CreateShader로 만든 VS·PS이고 단계 사이 연결(ShaderCore
 // CheckShaderStageLink)이 맞아야 한다. 자원은 셰이더 layout의 backend 위치에 묶인다. 상수 버퍼·
 // 텍스처·샘플러는 그 위치(값 1 slot)로 묶고(SetConstantBuffer·SetTexture·SetSampler), 버퍼 view는
-// bindings 이름 표로 고정 slot에 잇는다(ShaderCode.h PipelineBindingNames):
+// bindings 이름 테이블로 고정 slot에 잇는다(ShaderCode.h PipelineBindingNames):
 // - 그리기별 상수 drawConstantBytes byte(셰이더의 ROCKS_ROOT_CONSTANTS, ShaderSystem 7.2절 2항).
 //   단계마다 읽는 루트 상수 크기가 drawConstantBytes 이하여야 하고(작아도 된다), 넘으면
 //   InvalidArgument다. 값은 CommandContext::SetDrawConstants로 올린다.
@@ -751,7 +799,7 @@ Span<const uint8> DrawConstantBytes(const T& constants) noexcept {
 //   MaxStageSamplers를 넘으면 InvalidArgument다.
 // - VS·PS가 읽는 버퍼 view slot 0–3(bindings.bufferViews, SetBufferView): Buffer<T>·
 //   StructuredBuffer<T>·ByteAddressBuffer. 같은 이름을 두 단계가 읽으면 같은 view를 본다.
-// 이름 표에 없는 버퍼 view, 짝 텍스처가 없는 샘플러, VS·PS의 UAV를 선언한 셰이더는
+// 이름 테이블에 없는 버퍼 view, 짝 텍스처가 없는 샘플러, VS·PS의 UAV를 선언한 셰이더는
 // InvalidArgument다(LastError에 단계·자원 이름). OpenGL ES의 VS·PS storage block은 형식 상한(0)으로
 // 쿠킹 때 거부된다.
 //
@@ -780,7 +828,7 @@ struct PipelineDesc {
     // 장치 셰이더(CreateShader)다. 단계는 Vertex·Pixel이어야 한다.
     ShaderHandle vertexShader;
     ShaderHandle pixelShader;
-    // 고정 slot과 셰이더 자원 이름의 표다(ShaderCode.h PipelineBindingNames).
+    // 고정 slot과 셰이더 자원 이름의 테이블이다(ShaderCode.h PipelineBindingNames).
     PipelineBindingNames bindings;
     VertexLayout layout;
     PrimitiveTopology topology = PrimitiveTopology::TriangleList;
@@ -820,18 +868,18 @@ ROCKS_GRAPHICS_API Result<void> CheckPipelineFeatures(const DeviceCaps& caps,
 ROCKS_GRAPHICS_API bool PipelineWritesDepthStencil(const PipelineDesc& desc) noexcept;
 
 // compute 파이프라인 설정이다. 셰이더는 단계 Compute의 장치 셰이더(CreateShader)다. 자원은
-// PipelineDesc와 같이 bindings 이름 표로 고정 slot에 잇는다:
+// PipelineDesc와 같이 bindings 이름 테이블로 고정 slot에 잇는다:
 // - 그리기별 상수 drawConstantBytes byte(규칙은 PipelineDesc와 같다).
 // - 읽기 버퍼 view slot 0–3(bindings.bufferViews, SetBufferView)과 텍스처·샘플러(값 1 slot,
 //   SetTexture·SetSampler — 규칙은 PipelineDesc와 같다).
 // - 쓰기 slot 0–3(SetWritableBufferView·SetWritableTexture, 같은 번호 공간):
 //   bindings.writableBuffers(RWBuffer<T>·RWStructuredBuffer<T>·RWByteAddressBuffer)와
 //   bindings.writableTextures(RWTexture2D·RWTexture2DArray·RWTexture3D, 형식은 ROCKS_IMAGE_FORMAT).
-// 이름 표에 없는 버퍼 view·쓰기 자원은 InvalidArgument다.
+// 이름 테이블에 없는 버퍼 view·쓰기 자원은 InvalidArgument다.
 struct ComputePipelineDesc {
     // 장치 셰이더(CreateShader, 단계 Compute)다.
     ShaderHandle computeShader;
-    // 고정 slot과 셰이더 자원 이름의 표다(ShaderCode.h PipelineBindingNames).
+    // 고정 slot과 셰이더 자원 이름의 테이블이다(ShaderCode.h PipelineBindingNames).
     PipelineBindingNames bindings;
     // 그리기별 상수 byte 수다(0 = 없음, IsValidDrawConstantBytes).
     uint32 drawConstantBytes = 0;

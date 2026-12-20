@@ -3,19 +3,23 @@
 #include <AssetRuntime/CookedManifest.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
+
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AssetManager)
 
 // AssetManager 공개 API와 handle 클래스다(Docs/Design/AssetSystem 11.7절).
 namespace rocks {
 
 AssetManager::Impl::Impl(AssetManager& owner, const AssetManagerConfig& config) noexcept
     : owner(owner), config(config), allocator(*config.loader.allocator),
-      loaderConfig(config.loader), discardedAssets(allocator), discardedUnitEnds(allocator),
-      tickets(allocator), deferred(allocator), scopes(allocator), primaries(allocator),
-      packages(allocator), entryPackage(allocator), packageOf(allocator), units(allocator),
-      edges(allocator), edgeNodeOf(allocator), edgeNodes(allocator), freeEdgeNodes(allocator),
+      loaderConfig(config.loader), redirects(allocator), variantSources(allocator),
+      discardedAssets(allocator), discardedUnitEnds(allocator), tickets(allocator),
+      deferred(allocator), scopes(allocator), primaries(allocator), packages(allocator),
+      entryPackage(allocator), packageOf(allocator), units(allocator), edges(allocator),
+      edgeNodeOf(allocator), edgeNodes(allocator), freeEdgeNodes(allocator),
       emptiedEdgeNodes(allocator), published(allocator), changes(allocator), workStack(allocator),
       mergeSet(allocator), cycleOwners(allocator), cycleTargets(allocator),
       scratchAssets(allocator), scratchSlots(allocator), deliver(allocator) {
@@ -131,6 +135,24 @@ Result<void> AssetManager::Initialize(AssetDiagnostic* failure) noexcept {
         discard();
         return initialized;
     }
+
+    impl.loader->SetLocalizedRedirects(&impl.redirects);
+    // 판 → 원본 색인이다(검증한 매니페스트 — 판 하나는 행 하나).
+    const Span<const CookedManifestLocalizedVariant> rows =
+        loader.manifest->localizedVariants.View();
+    if (auto reserved = impl.variantSources.TryReserve(rows.Size()); !reserved) {
+        discard();
+        return fail(reserved.Error());
+    }
+
+    for (const CookedManifestLocalizedVariant& row : rows) {
+        (void)impl.variantSources.TryPushBack(LocalizedAssetRedirect{row.source, row.variant});
+    }
+
+    impl.variantSources.Sort(
+        [](const LocalizedAssetRedirect& left, const LocalizedAssetRedirect& right) noexcept {
+            return GuidLess(left.variant.value, right.variant.value);
+        });
 
     const usize entries = impl.loader->EntryCount();
     if (auto sized = impl.entryPackage.TryResize(entries); !sized) {
@@ -425,6 +447,8 @@ Result<DeferredCommand> AssetManager::RunWhenReady(AssetId asset, NotReadyPolicy
     }
 
     impl.RequireEntryTableInSync();
+    // 언어별 판으로 바꾼다(LZ5d3b — StartTicket도 바꾸지만 판은 다시 바뀌지 않는다).
+    asset = impl.redirects.Resolve(asset);
     // 준비자가 있으면 로더 표에 아직 없는 id도 받는다(색인에 없으면 NotFound — AS 22.4절 2).
     const uint32 entryIndex = impl.loader->FindEntryIndex(asset);
     if (entryIndex == AssetLoaderNoEntry) {
@@ -687,7 +711,72 @@ Result<void> AssetManager::AddEntries(Span<const CookedManifestEntry> add,
         return refuse(ErrorCode::ShuttingDown);
     }
 
-    return impl.ChangeEntries(add, remove, failure);
+    if (!impl.redirects.Entries().IsEmpty()) {
+        return refuse(ErrorCode::Unsupported);
+    }
+
+    auto changed = impl.ChangeEntries(add, remove, failure);
+    if (changed) {
+        impl.entriesChanged = true;
+    }
+
+    return changed;
+}
+
+Result<AssetId> AssetManager::SourceAssetOf(AssetId asset) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!impl_->OnOwnerThread()) {
+        return Result<AssetId>::Failure(ErrorCode::WrongThread);
+    }
+
+    const Span<const LocalizedAssetRedirect> rows = impl_->variantSources.View();
+    const usize at = algo::LowerBound(
+        rows, asset, [](const LocalizedAssetRedirect& row, AssetId variant) noexcept {
+            return GuidLess(row.variant.value, variant.value);
+        });
+    const bool found = at < rows.Size() && rows[at].variant == asset;
+    return Result<AssetId>::Success(found ? rows[at].source : asset);
+}
+
+Result<AssetId> AssetManager::ResolveLocalizedAsset(AssetId asset) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!impl_->OnOwnerThread()) {
+        return Result<AssetId>::Failure(ErrorCode::WrongThread);
+    }
+
+    return Result<AssetId>::Success(impl_->redirects.Resolve(asset));
+}
+
+Result<void> AssetManager::SetAssetCulture(const CultureTag& culture) noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.inCallback) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (impl.shutDown) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    // 에디터 원천 모드는 판 짝을 모르고(LZ5d5), 항목 표를 바꾼 뒤에는 짝 테이블이 표와 어긋난다.
+    if (impl.preparer != nullptr || impl.entriesChanged) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return impl.redirects.Build(config_.loader.manifest->localizedVariants.View(), culture);
 }
 
 Result<void> AssetManager::Shutdown() noexcept {
@@ -881,7 +970,8 @@ Result<AssetLease> AssetManager::AcquireResidentLease(AssetId asset) noexcept {
     }
 
     impl.RequireEntryTableInSync();
-    const uint32 index = impl.loader->FindEntryIndex(asset);
+    // 언어별 판으로 바꾼다(LZ5d3b — 그 판이 상주가 아니면 NotReady).
+    const uint32 index = impl.loader->FindEntryIndex(impl.redirects.Resolve(asset));
     if (index == AssetLoaderNoEntry) {
         return Result<AssetLease>::Failure(ErrorCode::NotFound);
     }

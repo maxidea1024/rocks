@@ -111,6 +111,7 @@ constexpr DiagnosticCodeInfo CodeTable[] = {
     {DiagnosticCode::LocKeyConflict, "loc-key-conflict"},
     {DiagnosticCode::UnknownLiteralName, "unknown-literal-name"},
     {DiagnosticCode::LiteralTypeMismatch, "literal-type-mismatch"},
+    {DiagnosticCode::InvalidLaunch, "invalid-launch"},
     {DiagnosticCode::IntegerDivision, "integer-division"},
     {DiagnosticCode::FloatToIntConversion, "float-to-int-conversion"},
     {DiagnosticCode::ConstantOverflow, "constant-overflow"},

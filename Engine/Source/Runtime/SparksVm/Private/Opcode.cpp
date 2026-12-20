@@ -298,6 +298,8 @@ constexpr OpcodeInfo OpcodeInfos[] = {
      OperandBank::None},
     {Opcode::CallW, "CALLW", OperandForm::Bx, false, OperandBank::None, OperandBank::None,
      OperandBank::None},
+    {Opcode::CallD, "CALLD", OperandForm::Bx, false, OperandBank::None, OperandBank::None,
+     OperandBank::None},
 };
 
 static_assert(sizeof(OpcodeInfos) / sizeof(OpcodeInfos[0]) == static_cast<usize>(Opcode::Count),

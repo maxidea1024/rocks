@@ -681,6 +681,8 @@ public:
         // 적용 루프·프레임 끝 정리가 부른 수명 hook(SparksRuntime 2.6절 — function은 없다).
         bool hook = false;
         BytecodeHookKind hookKind = BytecodeHookKind::Enable;
+        // StartLaunches가 시작한 떼어 낸 실행(ScriptRuntime 50장 dl-D2 — 결과는 첫 조각).
+        bool launched = false;
     };
 
     Span<const Delivery> Deliveries() const noexcept {
@@ -721,6 +723,39 @@ public:
     Result<void> FixedStep() noexcept;
     // 정지해 있는 실행 수다.
     uint32 SuspendedCount() const noexcept;
+    // instance가 시작했거나 instance를 this로 쓰는 frame이 있는 정지 실행을 취소한다(ScriptRuntime
+    // 46장 33.12절 so-D9 — 엔진이 그 객체의 대기 중 비동기를 버린다, UE AbortLatentActions). 대기를
+    // 돌려받고 frame의 Buf를 놓으며, 하위 실행(All·Race 인자)이면 부모 묶음에 알린다(Race는 남은
+    // 인자를 기다리고 All·단독은 부모도 끝난다). 실행 중에도 부를 수 있다: 지금 도는 조각과 그
+    // 조각이 아직 기다리지 않은 하위 실행(All·Race 인자를 시작하는 중 — 대기 묶음의 맨 위를
+    // 기다리는 정지 실행이 없다)은 취소하지 않는다(취소는 await 지점에서만 — SL 6.1절, 46장 so-D9).
+    // 그 instance의 시작 전 떼어 낸 실행 요청(`Launch` — 50장 dl-D3)도 지운다. 결과는 줄어든 정지
+    // 실행 수(번진 취소 포함)와 지운 요청 수의 합이다. 범위 밖·붙지 않은 번호는 0이다. 사용 예:
+    //   const uint32 cancelled = session.CancelWaitingCalls(instance);
+    uint32 CancelWaitingCalls(uint32 instance) noexcept;
+    // 떼어 낸 실행 요청(`Launch` — CALLD, ScriptRuntime 50장 37.2절 dl-D2)을 넣은 순서대로
+    // 시작한다. 요청 하나는 Call과 같은 새 진입이다(this는 요청의 instance — 첫 정지나 끝까지
+    // 돈다). 부른 때 있던 요청만 시작한다: 시작한 조각이 다시 Launch한 요청은 남아 다음 부름이
+    // 시작한다(host는 LaunchCount가 0이 될 때까지 진입 끝 순회 상한 안에서 다시 부른다 — 자기를
+    // 다시 Launch하는 함수도 한 부름을 끝없이 늘리지 않는다). 시작할 때 instance가 떼어졌거나(번호
+    // 재사용 포함) 파괴 대기면 요청을 버리고, 동시 실행 상한이면 Call처럼
+    // 건너뛴다(SkippedExecutions에 센다 — dl-D4). 시작 전 요청은 그 instance의
+    // 취소(CancelWaitingCalls, Disable·Detach·격리)와 reload·모듈 제거·닫기가 지운다(dl-D3). host는
+    // 가장 바깥 진입이 끝날 때 부른다(ScriptRuntime은 EndLifecycleEntry). 결과는 시작한 실행
+    // 수다(건너뛴 것·버린 것 제외). 한 부름이 한 진입 기록이다: 앞 진입의 Deliveries·로그를 지우고,
+    // 시작한 요청마다 launched 기록(첫 조각의 결과)을 남기며 로그를 이어 모은다(요청이 없어도
+    // 부르면 기록이 지워진다 — host는 LaunchCount를 먼저 본다). 사용 예(진입 끝):
+    //   while (session.LaunchCount() != 0 && rounds++ < limit) {
+    //       if (auto started = session.StartLaunches(); !started) { break; }
+    //   }
+    // 실패: 실행 중이거나 비우는 중(안쪽 부름)이면 WrongContext다(요청은 남는다). 인자 복사·
+    // 시작의 할당 실패는 첫 오류(OutOfMemory 등)다 — 그 요청은 버리고 나머지는 시작한다.
+    Result<uint32> StartLaunches() noexcept;
+    // 시작 전 떼어 낸 실행 요청 수다(시험·진단).
+    uint32 LaunchCount() const noexcept {
+        return pendingLaunches_;
+    }
+
     // 대기 테이블의 살아 있는 항목 수다(재개·취소된 대기는 돌려받는다 — 장시간 반복에도 일정).
     uint32 WaitCount() const noexcept;
     // ---- 지연 적용·종료(SparksRuntime 2.6절 — LC6d2) ----
@@ -1374,6 +1409,35 @@ private:
     // 전달한 뒤(ScriptRuntime 13장 d1-D3·리뷰 M1).
     void Disconnect(uint32 instance) noexcept;
     void ReleaseItem(Item& item) noexcept;
+
+    // 떼어 낸 실행 요청이다(dl-D2). 인자는 launchValues_(Scalar 뒤 this를 뺀 Ref)와
+    // launchBuffers_(참조를 쥔다)에 있다. 시작하거나 버리면 live가 거짓이다.
+    struct Launch {
+        const VmLinkedModule* module = nullptr;
+        uint32 function = NoBytecodeIndex;
+        uint32 instance = NoBytecodeIndex;
+        uint64 serial = 0;
+        uint32 firstValue = 0;
+        uint32 scalarCount = 0;
+        uint32 refCount = 0;
+        uint32 firstBuffer = 0;
+        uint32 bufferCount = 0;
+        bool live = false;
+    };
+
+    // CALLD가 요청을 넣는다(Buf 인자는 참조를 더 쥔다). 상한이면 BudgetExceeded, 할당 실패는
+    // error(OutOfMemory)다.
+    VmFaultKind QueueLaunch(const VmLinkedModule& module, uint32 function, uint32 instance,
+                            Span<const uint64> scalars, Span<const uint64> refs,
+                            Span<VmBuffer* const> buffers, ErrorCode& error) noexcept;
+    // instance의 시작 전 요청을 버린다(NoBytecodeIndex면 모두). 결과는 버린 수다.
+    uint32 DropLaunches(uint32 instance) noexcept;
+    // link 모듈의 함수를 시작할 요청을 버린다(reload·모듈 제거).
+    void DropModuleLaunches(const VmLinkedModule* link) noexcept;
+    // 남은 요청과 그 값·버퍼를 배열 앞으로 당긴다(StartLaunches 끝 — 할당 없음).
+    void CompactLaunches() noexcept;
+    // 요청의 Buf 참조를 놓고 live를 내린다.
+    void ReleaseLaunch(Launch& launch) noexcept;
     // 진입 하나(RunHook·Call·Emit·OpenPhase)의 앞뒤: 기록 모음·전달.
     void BeginEntry() noexcept;
     // Call·CallFunction의 공통 진입이다(인자 모양은 호출자가 본다 — refs는 this 포함).
@@ -1446,6 +1510,15 @@ private:
     bool listenersExact_ = true;
     Array<Item> queue_;
     usize queueHead_ = 0;
+    // 떼어 낸 실행 요청(dl-D2)과 그 인자, StartLaunches의 인자 scratch다.
+    Array<Launch> launches_;
+    Array<uint64> launchValues_;
+    Array<VmBuffer*> launchBuffers_;
+    Array<uint64> launchScalars_;
+    Array<uint64> launchRefs_;
+    Array<VmBuffer*> launchArguments_;
+    uint32 pendingLaunches_ = 0;
+    bool launching_ = false;
     Array<uint64> itemValues_;
     Array<VmBuffer*> itemBuffers_;
     Array<Write> writes_;

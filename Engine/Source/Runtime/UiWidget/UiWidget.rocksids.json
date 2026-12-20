@@ -841,6 +841,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryGenerated_",
+      "id": "4d0647f236d141eca6a6ad5f7703a2dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryReleased_",
+      "id": "ea986e2c9915449d8aa5df2934b7e71a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryViewModel_",
+      "id": "b542db781c724d85b84f6ff8fd6662ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryWidgetAsset_",
+      "id": "0887e038e3604f05bc3b023b70e8ac35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryWidgetClass_",
+      "id": "e6306ff1c8464377a371566f9abb8310",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryWidgets_",
+      "id": "e33e4f99d5514d17bf37ca5ecc21ed0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ListViewWidget::items_",
       "id": "80d37d327ddd4ac88abc5287700062ba",
       "aliases": [],
@@ -2403,6 +2445,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::TileViewWidget::wrapHorizontalNavigation_",
+      "id": "7031fc45bd934c63856f54600ce02563",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TreeViewWidget::childrenField_",
+      "id": "7b2f5f0ddf0e47a2a5714f0eb60db075",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TreeViewWidget::treeChildren_",
+      "id": "3c50c04b996a46f4be07bf5a4a37f3e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::UniformGridPanelWidget::cellPadding_",
       "id": "6733b75aa01840faa9ebb73660a92638",
       "aliases": [],
@@ -2809,6 +2872,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ViewModelDefinition::followCollection",
+      "id": "e2f6b1c9f9fb4e92845e5fa6f6dacc19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ViewModelDefinition::id",
       "id": "a44894e284884d4c91a4c07d7c9ca7df",
       "aliases": [],
@@ -3075,8 +3145,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetAnimation::clock_",
+      "id": "9c5c9846e7ee43fa99454b813b577805",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetAnimation::duration_",
       "id": "306a2d76efdc4a29a0bc6b5282a42268",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimation::eventsBackward_",
+      "id": "e50db9cd3db64d51a0fc09c171921719",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimation::eventsForward_",
+      "id": "41082038cad744c9ac11c1d1e15d4b72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimation::events_",
+      "id": "e7ac5a7063dd4a0982463c68468e494e",
       "aliases": [],
       "retired": false
     },
@@ -3091,6 +3189,48 @@
       "kind": "field",
       "name": "rocks::ui::WidgetAnimation::tracks_",
       "id": "544a942968f640fd9ff2cbd2212721f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventBinding::animation",
+      "id": "4ab51f2c764d403792e52ed97839be75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventBinding::event",
+      "id": "7bacb529a6af42078242dcb43f7c496f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventBinding::function",
+      "id": "277eefbb08e24c2caec89f930186ea0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventBinding::userTag",
+      "id": "8fd33c48f3864bae90b3ae48f8f26db0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventKey::function",
+      "id": "f1aded33eade47d0bfd2d090ecef8fb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventKey::time",
+      "id": "d07b4698a64f4906b691c5cced1323ee",
       "aliases": [],
       "retired": false
     },
@@ -3117,8 +3257,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetAnimationTrack::slot",
+      "id": "9614bbf047a840718e26fe3a146d912d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetAnimationTrack::target",
       "id": "4c4de03178514541940e9512b5ef9e07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAsset::animationEventBindings_",
+      "id": "bd404ed89e0d4321b4f8013ae3af8dc9",
       "aliases": [],
       "retired": false
     },
@@ -3489,6 +3643,41 @@
     },
     {
       "kind": "function",
+      "name": "rocks::ui::IUserListEntry::IsListItemSelectable",
+      "id": "65f267eb055d4964b0c335f142a80a4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::IUserListEntry::OnEntryReleased",
+      "id": "5e60d8a803794d3a954217d4d0e584f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::IUserListEntry::OnItemExpansionChanged",
+      "id": "ce5167e450af47f8af7a4f6b394c23dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::IUserListEntry::OnItemSelectionChanged",
+      "id": "c2435b3bf81a418984d81e9707a46c9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::IUserObjectListEntry::OnListItemObjectSet",
+      "id": "465ac7d6b54d474dacaf0405f37ca718",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::ui::ViewModelConversions::BoolToVisibility",
       "id": "a4227a4dea8d4609aa607b669bacb084",
       "aliases": [],
@@ -3756,6 +3945,20 @@
       "kind": "type",
       "name": "rocks::ui::HorizontalBoxWidgetSlot",
       "id": "a739da89b45f461cadd6256570bbd858",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::IUserListEntry",
+      "id": "26c8e87065df452282eb5e2277348856",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::IUserObjectListEntry",
+      "id": "cd86f2a7b88842f782fc606f4d19c528",
       "aliases": [],
       "retired": false
     },
@@ -4273,6 +4476,34 @@
       "kind": "type",
       "name": "rocks::ui::WidgetAnimationChannel",
       "id": "8af0d947e5d242578340816e35e2c34a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationClock",
+      "id": "373609c02e534792a9e239948bcde4e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationEvent",
+      "id": "f857543469b4406ab8fe882aef73f8b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationEventBinding",
+      "id": "dbe6a8a05a0f45ebacbd3a84b8cf2001",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationEventKey",
+      "id": "a08870f97fce44da8cd9a1c35f6a0503",
       "aliases": [],
       "retired": false
     },

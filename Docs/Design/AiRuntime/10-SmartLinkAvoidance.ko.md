@@ -144,7 +144,7 @@ Gameplay `PathFollowingComponent`(39장)에 UE 몫을 더한다.
 - **주의 — 사용자 이동 중 속도**: UE 경로 추종은 사용자 이동 중에도 속도를 따로 멈추지 않는다(interface 주석과 달리 코드는 알림만 한다). Rocks도 같다 — 멈추려면 link 처리기가 `PauseMove`를 부른다.
 - **crowd**(UE `CrowdManager::UpdateAgentPaths`): link 애니메이션이 막 시작했으면(`t == 0`) 그 다각형의 `CustomLinkIdOf`로 smart link를 찾는다.
   - 있으면 `setAgentWaiting`·`resetAgentVelocity`(Rocks Detour는 `Rocks.patch`로 이미 있다 — `DetourCrowd.h`, `PauseAgent`가 쓴다) 뒤 crowd 경로 추종 agent의 `StartUsingCustomLink(link, 끝 점)`을 부른다.
-  - World `NavCrowdAgent`에 `OnCrowdCustomLinkStarted(ObjectHandle link, const Vec3d& end) → bool` hook을 더한다(기본 거짓 — 맡지 않으면 crowd가 기다리지 않는다, Navigation 6.11.4절 58). crowd 경로 추종(CM16)이 덮어 사용자 이동이면 참을 돌려준다.
+  - World `INavCrowdAgent`에 `OnCrowdCustomLinkStarted(ObjectHandle link, const Vec3d& end) → bool` hook을 더한다(기본 거짓 — 맡지 않으면 crowd가 기다리지 않는다, Navigation 6.11.4절 58). crowd 경로 추종(CM16)이 덮어 사용자 이동이면 참을 돌려준다.
 - **link 끝**: 사용자 이동을 끝낸 쪽이 `FinishUsingCustomLink`를 부른다(`NavLinkProxy::ResumePathFollowing` 등).
   - crowd: World `NavCrowd::OnAgentFinishedCustomLink(NavCrowdAgentId)`(→ `setAgentBackOnLink`, OFFMESH 상태로 되돌림 — UE `CrowdManager::OnAgentFinishedCustomLink`)를 더한다. crowd 경로 추종의 `FinishUsingCustomLink`는 이전 link가 있다가 없어지면 그것을 부른다(UE `UCrowdFollowingComponent::FinishUsingCustomLink`의 `bPrevCustomLink && !bCurrentCustomLink`).
   - 주의(UE와 같음): 알림만 하는 link(`OnLinkMoveStarted` 거짓)에서는 crowd agent가 WAITING에 남는다 — 처리기가 `FinishUsingCustomLink`를 불러야 한다.

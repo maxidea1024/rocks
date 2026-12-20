@@ -15,7 +15,7 @@ internal static class MetaProbeIdentity
     // Sparks binding 시험의 필드다.
     private static readonly string[] SparksBindingFields =
         ["probe::Base::count", "probe::Base::hidden", "probe::Cut::extra", "probe::Sound::variant", "probe::Thing::alive_",
-            "probe::Thing::score", "probe::Thing::label_", "probe::Thing::mood", "probe::Thing::next", "probe::Thing::owner", "probe::Thing::sound",
+            "probe::Thing::score", "probe::Thing::label_", "probe::Thing::mood", "probe::Thing::next", "probe::Thing::anything", "probe::Thing::owner", "probe::Thing::sound",
             "probe::Thing::others", "probe::Thing::names", "probe::Thing::scores", "probe::Thing::tags", "probe::Thing::limit", "probe::Thing::leaf",
             "probe::Thing::ratio", "probe::Thing::secret", "probe::Thing::label", "probe::Thing::kind", "probe::Thing::plain", "probe::Thing::any",
             "probe::Thing::self", "probe::Thing::count", "probe::Thing::max_count", "probe::Thing::total", "probe::Thing::sum", "probe::Thing::tick",
@@ -38,9 +38,11 @@ internal static class MetaProbeIdentity
             "probe::Thing::Service", "probe::Thing::Find", "probe::Thing::Count", "probe::Thing::Owner", "probe::Thing::Swap",
             // Array 반환(ScriptRuntime 27장 31.4절 i3-D2)의 함수다.
             "probe::Thing::Near",
+            // 루트 Object(ScriptRuntime 49장 — ObjectHandle 인자·Object 원소 Array 반환)의 함수다.
+            "probe::Thing::Show", "probe::Thing::Items",
             // interface 함수 시험(MetaTests.Interfaces — IF1c)의 함수다.
             "probe::IScore::Score", "probe::IScore::Peek", "probe::IScore2::Score", "probe::IScore2::Rank", "probe::IMark::Ping", "probe::IPong::Ping",
-            "probe::Impl::Score", "probe::Impl::Peek", "probe::Impl::Other", "probe::Impl2::Rank", "probe::IRank::Rank"];
+            "probe::Impl::Score", "probe::Impl::Peek", "probe::Impl::Other", "probe::Impl2::Rank", "probe::IRank::Rank", "probe::IPick::Pick"];
 
     // 재정의 가능 함수 시험(MetaTests.ScriptOverrides — ScriptRuntime 40장 a-D1)의 타입·함수다.
     private static readonly string[] OverrideTypes = ["probe::Shape", "probe::Bare", "probe::Square", "probe::Grandchild"];
@@ -54,12 +56,19 @@ internal static class MetaProbeIdentity
 
     private static readonly string[] FunctionFields = ["probe::Root::a", "probe::Mixed::b", "probe::Mixed::c", "probe::Thing::time"];
 
+    // binding 용도 지정자 시험(MetaTests.BindUsage)의 타입·필드다.
+    private static readonly string[] BindUsageTypes = ["probe::Slots"];
+
+    private static readonly string[] BindUsageFields =
+        ["probe::Slots::input", "probe::Slots::output", "probe::Slots::context", "probe::Slots::optional", "probe::Slots::value",
+            "probe::Holder::result", "probe::Holder::value"];
+
     // 이벤트 필드 시험(MetaTests.Events)의 필드다.
     private static readonly string[] EventFields =
         ["probe::Value::changed", "probe::Value::named", "probe::Value::pinged", "probe::Value::placed", "probe::Value::edited",
             "probe::Value::secret", "probe::Value::many", "probe::Holder::changed", "probe::Root::changed",
             // Sparks 이벤트 시험(MetaTests.SparksEvents)의 이벤트·필드다.
-            "probe::Thing::scored", "probe::Thing::pinged", "probe::Thing::place_it", "probe::Thing::hidden", "probe::Thing::quiet",
+            "probe::Thing::scored", "probe::Thing::pinged", "probe::Thing::place_it", "probe::Thing::picked", "probe::Thing::hidden", "probe::Thing::quiet",
             "probe::Thing::value", "probe::Thing::was_hit", "probe::Thing::struck", "probe::Thing::changed",
             "probe::Thing::edited", "probe::Bell::rang", "probe::Quiet::rang", "probe::Thing::opened", "probe::Thing::pinged2",
             "probe::Note::rang"];
@@ -82,7 +91,7 @@ internal static class MetaProbeIdentity
 
     // 선언 subobject 시험(MetaTests.Subobjects)의 타입·필드·subobject다. legacy는 field로 등록해 kind 변경 거부를 본다.
     // interface 시험(MetaTests.Interfaces — Docs/Design/InterfaceReflection.ko.md IF1a)의 타입이다.
-    private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2", "probe::Impl2", "probe::ITag", "probe::Partial", "probe::IEd", "probe::IScore", "probe::IScore2", "probe::IPong", "probe::IRank", "probe::INative", "probe::Concealed", "probe::Shown"];
+    private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2", "probe::Impl2", "probe::ITag", "probe::Partial", "probe::IEd", "probe::IScore", "probe::IScore2", "probe::IPong", "probe::IRank", "probe::INative", "probe::IPick", "probe::Concealed", "probe::Shown"];
 
     // native 편집 데이터 hook 짝 시험(MetaTests.EditHooks — CN-D30)과 쿠킹 레벨 데이터 hook 시험(MetaTests.CookedLevelData — TNR13b1)의 기반 타입이다.
     private static readonly string[] EditHookTypes = ["probe::NativeBase", "probe::CookedBase"];
@@ -136,7 +145,7 @@ internal static class MetaProbeIdentity
                 "probe::AtomicLeaf", "probe::A", "probe::B", "probe::RefBase", "probe::Range", "probe::Hidden", "probe::Child",
                 "probe::Range::Inner", "probe::ModeBinding", "probe::KeeperBinding", "probe::Tone", "probe::Hollow", "probe::Cell",
                 "probe::ViaAliasTemplate", "probe::ViaMemberTypedef", "probe::ViaDecltype", "probe::TwoTags", "probe::Tool" }
-                .Concat(Enumerable.Range(1, 17).Select(level => $"probe::Chain{level}")).Concat(SparksBindingTypes).Concat(FunctionTypes).Concat(SubobjectTypes).Concat(SetterTypes).Concat(InterfaceTypes).Concat(EditHookTypes).Concat(OverrideTypes).Concat(CheatTypes))
+                .Concat(Enumerable.Range(1, 17).Select(level => $"probe::Chain{level}")).Concat(SparksBindingTypes).Concat(FunctionTypes).Concat(SubobjectTypes).Concat(SetterTypes).Concat(InterfaceTypes).Concat(EditHookTypes).Concat(OverrideTypes).Concat(CheatTypes).Concat(BindUsageTypes))
             {
                 manifest.Register("type", name);
             }
@@ -197,7 +206,7 @@ internal static class MetaProbeIdentity
                 "probe::Holder::range", "probe::Holder::plain", "probe::Value::range", "probe::Value::child",
                 "probe::Holder::cell", "probe::Holder::array", "probe::Holder::fixed", "probe::Holder::mapKey", "probe::Holder::mapValue",
                 "probe::Holder::set", "probe::Holder::maybe", "probe::Cell::cell" }
-                .Concat(Enumerable.Range(2, 16).Select(level => $"probe::Chain{level}::inner")).Concat(SparksBindingFields).Concat(FunctionFields).Concat(EventFields).Concat(SubobjectFields).Concat(SetterFields).Concat(CheatFields).Append("probe::Holder2::target"))
+                .Concat(Enumerable.Range(2, 16).Select(level => $"probe::Chain{level}::inner")).Concat(SparksBindingFields).Concat(FunctionFields).Concat(EventFields).Concat(SubobjectFields).Concat(SetterFields).Concat(CheatFields).Concat(BindUsageFields).Append("probe::Holder2::target"))
             {
                 manifest.Register("field", name);
             }

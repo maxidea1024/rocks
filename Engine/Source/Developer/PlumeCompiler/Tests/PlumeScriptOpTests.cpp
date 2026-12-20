@@ -1,3 +1,4 @@
+#include "../Private/PlumeNumericOutput.h"
 #include "../Private/PlumeOpLowering.h"
 #include <PlumeTestFixtures/PlumeScriptOpTestEnv.h>
 
@@ -43,6 +44,8 @@ constexpr StringView OpMathFoldEnum = "PlumeCompilerTestOpEnum";
 // pinTypes 시험의 저장 리터럴·입력 값이다.
 constexpr int32 OpPinTypesLiteral = 3;
 constexpr int32 OpPinTypesInput = 5;
+// enum 수치 입력 시험의 enum이다(06.12.20 PUD119).
+constexpr StringView OpEnumStateName = "PlumeCompilerTestOpState";
 
 float OpMathAbs(float value) noexcept {
     return value < 0.0f ? -value : value;
@@ -944,6 +947,62 @@ TEST(PlumeCompiler_OpStaticFoldingEdges) {
         OpTestRun run(compiled, {});
         CHECK(run.Float() == OpMathFoldBase + 2.0f);
     }
+}
+
+TEST(PlumeCompiler_OpEnumNumericInput) {
+    // 일반 수치 핀은 enum으로 풀린다(UE IsValidNumericInput — 06.12.20 PUD119): Particle State의
+    // ExecutionState != Active 모양이다. A는 잇고 B는 저장 리터럴(Active = 0)이며 비교는 int
+    // 꼴이다. 두 꼴을 본다: 변환기가 내는 꼴(A는 pinTypes 없이 일반 수치로 남아 연결 값 enum을 받고
+    // B만 pinTypes enum — UE ResolveNumericPins)과, 편집기에서 A도 pinTypes로 enum을 단 꼴이다.
+    // ScriptDoc::Connect는 스키마 연결 판정 없이 edge만 넣으므로 가져온 그래프와 같다.
+    const PlumeEnumValue values[] = {{"Active", 0}, {"Inactive", 1}, {"Complete", 3}};
+    auto registered = PlumeTypeRegistry::RegisterEnum(OpEnumStateName, values);
+    REQUIRE(static_cast<bool>(registered));
+    const PlumeTypeId state = registered.Value();
+    ScriptEnv env;
+    const int32 inputs[] = {0, 1, 3};
+    const bool typedA[] = {false, true};
+    for (const bool typeA : typedA) {
+        for (const int32 input : inputs) {
+            ScriptDoc doc(env);
+            PlumeOpNodeProperties properties(env.allocator);
+            properties.op = env.Intern("Numeric::CmpNEQ");
+            if (typeA) {
+                REQUIRE(properties.pinTypes.TryPushBack(env.Pin({"A", OpEnumStateName})));
+            }
+
+            REQUIRE(properties.pinTypes.TryPushBack(env.Pin({"B", OpEnumStateName})));
+            const Guid op = doc.Add(PlumeNodeKind::Op, properties);
+            doc.SetValue(op, "B", IntBytes({0}));
+            const Guid source =
+                doc.Input(OpTestInputNames[0], OpEnumStateName, PlumeInputUsage::Parameter);
+            doc.Connect(source, "Output", op, "A");
+            const Guid output = OpTestWriteResult(doc, op, "Result", "bool");
+            const PlumeCompiledScript compiled =
+                doc.Compile(output, PlumeScriptRole::ParticleUpdate);
+            REQUIRE(compiled.succeeded && compiled.messages.IsEmpty());
+            const OpTestArg args[] = {OpTestInts(OpEnumStateName, {input})};
+            OpTestRun run(compiled, args);
+            CHECK(run.Int() == (input != 0 ? OpTestTrue : 0));
+        }
+    }
+
+    // 수치 출력 타입: enum은 UE OrderedNumericTypes에 없어 차례 -1이고(Largest에서 int가 이긴다),
+    // Scalar 규칙에서는 IntStructs 쪽이다(enum의 GetStruct = IntStruct).
+    using plume_compiler_detail::PlumeNumericOutputType;
+    const PlumeTypeId enumInt[] = {state, PlumeTypes::Int};
+    const PlumeTypeId intEnum[] = {PlumeTypes::Int, state};
+    const PlumeTypeId enumOnly[] = {state, state};
+    const PlumeTypeId enumBool[] = {state, PlumeTypes::Bool};
+    CHECK(PlumeNumericOutputType(enumInt, PlumeNumericOutputTypeSelection::Largest) ==
+          PlumeTypes::Int);
+    CHECK(PlumeNumericOutputType(intEnum, PlumeNumericOutputTypeSelection::Largest) ==
+          PlumeTypes::Int);
+    CHECK(PlumeNumericOutputType(enumOnly, PlumeNumericOutputTypeSelection::Largest) == state);
+    CHECK(PlumeNumericOutputType(enumOnly, PlumeNumericOutputTypeSelection::Scalar) ==
+          PlumeTypes::Int);
+    CHECK(PlumeNumericOutputType(enumBool, PlumeNumericOutputTypeSelection::Scalar) ==
+          PlumeTypes::Int);
 }
 
 } // namespace rocks::plume_compiler_test

@@ -27,12 +27,31 @@ constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 // Velocity 11 — Transform Vector·Calculate Random Unit Vector·Distance Based Falloff·Direction And
 // Length Safe·Saturate Float 넷·Calculate Random Range Float·원뿔·Transform Stack Rotation 각 1 +
 // Initialize Particle 23 — 스크립트 호출 21, 포트 호출 GetNumMeshes 2 + Random Point In Box 4 —
-// 무작위 셋·Isolate Longest Vector Component 하나).
-constexpr usize EngineScriptCallNodes = 101;
-// 그중 데이터 포트 함수 호출(스크립트 없이 함수 이름·포트 타입 — 06.12.17절 PU4f2d3)이다.
-constexpr usize EngineScriptPortCallNodes = 2;
-constexpr StringView EngineScriptPortFunction = "GetNumMeshes";
-constexpr StringView EngineScriptPortType = "MeshRendererInfo";
+// 무작위 셋·Isolate Longest Vector Component 하나 + Shape Location 58 — 스크립트 호출 56, 포트 호출
+// SampleCurve 2, NormalizedExecutionIndex 1.0은 펼쳐 호출이 아니다 — 06.12.19절 + Apply Rotation
+// Vector 3 — Direction And Length Safe·Multiply Quaternion·Axis Angle To Quaternion 각 1,
+// 06.12.20절 PU4f3b + Particle State 1 — Saturate Float, PU4f3c + Solve Forces and Velocity 6 —
+// Drag Velocity·Direction And Length Safe 둘·Multiply Vector With Quaternion·Centimeter Meter
+// Conversion·Apply Rotation Vector, PU4f3d + Scale Color 1 — 포트 호출 SampleColorCurve, Scale
+// Sprite Size 2 — 포트 호출 SampleCurve·SampleVector2DCurve, 06.12.21절 PU4f4a + SubUV Animation 9
+// — 스크립트 호출 Set Bool By Timer·Calculate Random Range Float·Integer 각 1, 포트 호출
+// SampleCurve 2·GetSubUVDetails 4, 06.12.22절 PU4f4b).
+constexpr usize EngineScriptCallNodes = 181;
+// 데이터 포트 함수 호출(스크립트 없이 함수 이름·포트 타입 — 06.12.17절 PU4f2d3·06.12.19절)의
+// 함수·포트 타입 쌍과 쌍마다의 호출 수다(Initialize Particle 메시 수 2, Shape Location Lathe 곡선
+// 2와 Scale Sprite Size Uniform Curve 1과 SubUV Animation Curve·재생 배율 커브 2, Scale Color 커브
+// 1, Scale Sprite Size Non-Uniform Curve 1, SubUV Animation 렌더러 정보 — Sprite·Mesh 각 2).
+struct EngineScriptPort {
+    StringView function;
+    StringView portType;
+    usize calls;
+};
+
+constexpr EngineScriptPort EngineScriptPorts[] = {
+    {"GetNumMeshes", "MeshRendererInfo", 2},      {"SampleCurve", "Curve", 5},
+    {"SampleColorCurve", "ColorCurve", 1},        {"SampleVector2DCurve", "Vector2DCurve", 1},
+    {"GetSubUVDetails", "SpriteRendererInfo", 2}, {"GetSubUVDetails", "MeshRendererInfo", 2}};
+constexpr usize EngineScriptPortCount = sizeof(EngineScriptPorts) / sizeof(EngineScriptPorts[0]);
 
 // ids에 id가 이미 있는가(없으면 더한다).
 bool EngineScriptSeen(Array<Guid>& ids, Guid id) noexcept {
@@ -110,7 +129,7 @@ TEST(PlumeCook_EngineScriptSources) {
     REQUIRE(static_cast<bool>(lease));
     const Name call = bench.env.Intern(PlumeNodeTypeName(PlumeNodeKind::Call));
     usize calls = 0;
-    usize portCalls = 0;
+    usize portCalls[EngineScriptPortCount] = {};
     for (usize index = 0; index < bench.Count(); ++index) {
         for (const nodegraph::Graph& graph : bench.Graph(index).graphs) {
             CHECK(!EngineScriptSeen(graphs, graph.id));
@@ -125,13 +144,22 @@ TEST(PlumeCook_EngineScriptSources) {
                     bench.env.allocator, bench.env.objects, bench.env.objects.OwnerAccess(),
                     node.properties.bytes.View(), lease.Value(), &properties)));
                 ++calls;
-                // 포트 호출은 대상 스크립트가 없고 Initialize Particle의 메시 수 함수뿐이다.
+                // 포트 호출은 대상 스크립트가 없고, 함수·포트 타입이 아는 쌍 하나다.
                 if (!properties.portType.IsNone()) {
                     CHECK(properties.script == AssetId{});
                     CHECK(properties.scriptVersion == Guid{});
-                    CHECK(properties.function == bench.env.Intern(EngineScriptPortFunction));
-                    CHECK(properties.portType == bench.env.Intern(EngineScriptPortType));
-                    ++portCalls;
+                    bool known = false;
+                    for (usize port = 0; port < EngineScriptPortCount; ++port) {
+                        if (properties.function ==
+                                bench.env.Intern(EngineScriptPorts[port].function) &&
+                            properties.portType ==
+                                bench.env.Intern(EngineScriptPorts[port].portType)) {
+                            ++portCalls[port];
+                            known = true;
+                        }
+                    }
+
+                    CHECK(known);
                     continue;
                 }
 
@@ -150,9 +178,15 @@ TEST(PlumeCook_EngineScriptSources) {
     // Transform Vector 넷, Axis Angle 여덟, 벡터 넷 × 사원수 모드 셋의 Multiply Vector With
     // Quaternion 열둘, Yaw / Pitch / Roll 일곱, Quaternion 여섯 — PU4f2b2), Random Point In Box의
     // 넷(무작위 셋·Isolate 하나 — PU4f2e), Initialize Particle의
-    // 스물셋(포트 호출 둘 — PU4f2d3)이다. 부르는 스크립트가 들어오면 이 수가 는다.
+    // 스물셋(포트 호출 둘 — PU4f2d3), Shape Location의 쉰여덟(포트 호출 둘 — PU4f2f1), Apply
+    // Rotation Vector의 셋(PU4f3b), Particle State의 SaturateFloat 하나(PU4f3c), Solve Forces and
+    // Velocity의 여섯(PU4f3d), Scale Color의 하나와 Scale Sprite Size의 둘(포트 호출 — PU4f4a),
+    // SubUV Animation의 아홉(스크립트 셋·포트 여섯 — PU4f4b)이다. 부르는 스크립트가 들어오면 이
+    // 수가 는다.
     CHECK(calls == EngineScriptCallNodes);
-    CHECK(portCalls == EngineScriptPortCallNodes);
+    for (usize port = 0; port < EngineScriptPortCount; ++port) {
+        CHECK(portCalls[port] == EngineScriptPorts[port].calls);
+    }
 }
 
 // 원본을 읽지 못하거나 테이블의 버전 id가 원본과 다르면 가져오기 틀이 실패한다(건너뛰지 않는다).

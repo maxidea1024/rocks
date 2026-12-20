@@ -27,7 +27,9 @@ const StateTreeTemplate::IdEntry* FindStateTreeIdEntry(Span<const StateTreeTempl
 StateTreeTemplate::StateTreeTemplate(Allocator& allocator) noexcept
     : states_(allocator), transitions_(allocator), frames_(allocator), nodes_(allocator),
       instanceTemplates_(allocator), stateIds_(allocator), nodeIds_(allocator),
-      transitionIds_(allocator), stateNames_(allocator), text_(allocator), assetName_(allocator) {
+      transitionIds_(allocator), contextDataDescs_(allocator), externalDataDescs_(allocator),
+      copies_(allocator), copyBatches_(allocator), copySteps_(allocator), bindingTypes_(allocator),
+      stateNames_(allocator), text_(allocator), assetName_(allocator) {
 }
 
 StateTreeTemplate::~StateTreeTemplate() noexcept = default;
@@ -57,6 +59,17 @@ StateTreeStateHandle StateTreeTemplate::FindState(const Guid& id) const noexcept
 StateTreeIndex16 StateTreeTemplate::FindNode(const Guid& id) const noexcept {
     const IdEntry* entry = FindStateTreeIdEntry(nodeIds_.View(), id);
     return entry != nullptr ? StateTreeIndex16{entry->index} : StateTreeIndex16{};
+}
+
+StateTreeIndex16 StateTreeTemplate::FindContextData(StringView name) const noexcept {
+    // 문맥 data는 StateTreeMaxDataViews개 이하라 차례로 본다.
+    for (usize index = 0; index < contextDataDescs_.Size(); ++index) {
+        if (contextDataDescs_[index].name == name) {
+            return StateTreeIndex16{static_cast<uint16>(index)};
+        }
+    }
+
+    return StateTreeIndex16{};
 }
 
 StateTreeIndex16 StateTreeTemplate::FindTransition(const Guid& id) const noexcept {

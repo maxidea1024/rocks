@@ -14,6 +14,7 @@
 
 #include "CustomOutputTable.h"
 #include "LoweringContext.h"
+#include "SurfaceShadingModels.h"
 
 // 그래프 → IR 번역기 본체다(Docs/Design/MaterialSystem 6.8절).
 namespace rocks::material::detail {
@@ -92,52 +93,122 @@ bool IsTranslucent(BlendMode mode) noexcept {
     return mode != BlendMode::Opaque && mode != BlendMode::Masked;
 }
 
-// UE Substrate 경로 IsPropertyActive_Internal(RE/Private/Materials/Material.cpp)의 MS2a 핀
-// 부분이다.
-bool IsOutputActive(StringView pin, const MaterialTraitsDesc& traits) noexcept {
-    const MaterialDomain domain = traits.domain;
-    const BlendMode blend = traits.blendMode;
-    const bool surface = domain == MaterialDomain::Surface;
-    if (pin == StringView("WorldPositionOffset")) {
-        return surface || domain == MaterialDomain::DeferredDecal ||
-               domain == MaterialDomain::UserInterface;
+// Surface 미연결 고전 핀이다(5.6.1절 MS11 — 픽셀 문맥 뿌리, 숨은 변환 고전 표면의 입력).
+constexpr StringView ClassicOutputPins[] = {
+    "BaseColor", "Metallic", "Specular",        "Roughness",   "Anisotropy",  "EmissiveColor",
+    "Normal",    "Tangent",  "SubsurfaceColor", "CustomData0", "CustomData1", "ShadingModel"};
+
+} // namespace
+
+bool Translator::OutputPinActive(StringView key,
+                                 const MaterialShadingModelSet* exact) const noexcept {
+    const Optional<MaterialOutputPin> pin = FindMaterialOutputPin(key);
+    if (!pin) {
+        return false;
     }
 
-    if (pin == StringView("Opacity")) {
-        return blend == BlendMode::AlphaComposite &&
-               (surface || domain == MaterialDomain::DeferredDecal ||
-                domain == MaterialDomain::PostProcess || domain == MaterialDomain::UserInterface);
+    const MaterialTraitsDesc& traits = input_.traits;
+    if (exact != nullptr || modelsKnown_) {
+        const MaterialShadingModelSet models = exact != nullptr ? *exact : knownModels_;
+        return IsMaterialOutputPinActive(pin.Value(),
+                                         MaterialOutputPinState{traits, surfaceConnected_, models});
     }
 
-    if (pin == StringView("OpacityMask")) {
-        return blend == BlendMode::Masked && (surface || domain == MaterialDomain::UserInterface);
+    // traits가 shading model을 정하면(고전 preset, Surface 미연결) 그 집합이 곧 정확하다.
+    if (!surfaceConnected_ && !traits.useMaterialAttributes &&
+        traits.shadingModel != ShadingModelPreset::FromMaterialExpression) {
+        const MaterialShadingModelSet models =
+            MaterialShadingModelsForDomain(traits, MaterialShadingModelSet());
+        return IsMaterialOutputPinActive(pin.Value(),
+                                         MaterialOutputPinState{traits, surfaceConnected_, models});
     }
 
-    if (pin == StringView("PixelDepthOffset")) {
-        return surface && (!IsTranslucent(blend) || traits.outputTranslucentVelocity);
+    // 그래프가 정한다: lit 모델 전부 또는 Unlit 하나(UE IsLit은 Unlit이 섞이면 거짓이다).
+    MaterialTraitsDesc fromGraph = traits;
+    fromGraph.shadingModel = ShadingModelPreset::FromMaterialExpression;
+    MaterialShadingModelSet lit;
+    for (uint32 model = static_cast<uint32>(ShadingModelPreset::DefaultLit);
+         model <= static_cast<uint32>(ShadingModelPreset::ThinTranslucent); ++model) {
+        lit.Add(static_cast<ShadingModelPreset>(model));
     }
 
-    if (pin == StringView("AmbientOcclusion")) {
-        return surface || domain == MaterialDomain::DeferredDecal;
-    }
-
-    if (pin == StringView("Refraction")) {
-        // 물(SingleLayerWater)은 블렌드와 무관하게 활성이다(UE Material.cpp:7979 — Renderer 32.13절
-        // RS9d3b).
-        return (surface && IsTranslucent(blend) && blend != BlendMode::AlphaHoldout &&
-                blend != BlendMode::Modulate && traits.usesDistortion &&
-                traits.refractionMethod != RefractionMethod::IndexOfRefractionFromF0) ||
-               IsSingleLayerWaterMaterial(traits);
-    }
-
-    if (pin == StringView("SurfaceThickness")) {
-        return surface && traits.thinSurface;
+    const MaterialShadingModelSet candidates[] = {
+        MaterialShadingModelsForDomain(fromGraph, lit),
+        MaterialShadingModelsForDomain(fromGraph,
+                                       MaterialShadingModelSet::Of(ShadingModelPreset::Unlit))};
+    for (const MaterialShadingModelSet& models : candidates) {
+        if (IsMaterialOutputPinActive(pin.Value(),
+                                      MaterialOutputPinState{traits, surfaceConnected_, models})) {
+            return true;
+        }
     }
 
     return false;
 }
 
-} // namespace
+MaterialShadingModelSet Translator::ExactShadingModels() const noexcept {
+    // 번역이 낸 집합은 Renderer 14.2절 번호 = ShadingModelPreset 값 비트다.
+    MaterialTraitsDesc fromGraph = input_.traits;
+    fromGraph.shadingModel = ShadingModelPreset::FromMaterialExpression;
+    MaterialShadingModelSet reached;
+    reached.bits = static_cast<uint16>(shadingModels_);
+    return MaterialShadingModelsForDomain(fromGraph, reached);
+}
+
+Result<void> Translator::ResolveClassicModels(LoweringContext& context) noexcept {
+    // ShadingModel 핀은 FromMaterialExpression일 때만 활성이다. 아니면 traits·영역이 정한다.
+    MaterialShadingModelSet graph;
+    if (OutputPinActive("ShadingModel", nullptr)) {
+        auto connected = context.IsConnected("ShadingModel");
+        if (!connected) {
+            return Result<void>::Failure(connected.Error());
+        }
+
+        if (connected.Value()) {
+            auto value = context.Input("ShadingModel");
+            if (!value) {
+                return Result<void>::Failure(value.Error());
+            }
+
+            if (value.Value() == NoIrValue) {
+                // 위쪽 오류가 이미 진단했다.
+                return Result<void>::Success();
+            }
+
+            auto reached = ReachableShadingModels(builder_, value.Value());
+            if (!reached) {
+                return Result<void>::Failure(reached.Error());
+            }
+
+            graph.bits = static_cast<uint16>(reached.Value());
+        }
+    }
+
+    knownModels_ = MaterialShadingModelsForDomain(input_.traits, graph);
+    modelsKnown_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> Translator::LowerOutputRoots(const nodegraph::GraphNode& output,
+                                          RootPhase phase) noexcept {
+    SystemAllocator scratch;
+    Array<Name> roots(scratch);
+    Array<usize> starts(scratch);
+    Array<usize> order(scratch);
+    if (auto rooted = ContextRoots(phase, roots); !rooted) {
+        return rooted;
+    }
+
+    if (auto rooted = RootStarts(output, roots.View(), starts); !rooted) {
+        return rooted;
+    }
+
+    if (auto planned = PlanOrder(starts.View(), order); !planned) {
+        return planned;
+    }
+
+    return LowerPlanned(order.View());
+}
 
 Translator::Translator(Allocator& allocator, const MaterialTranslationInput& input,
                        MaterialTranslation& out) noexcept
@@ -1204,12 +1275,18 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
     }
 
     if (attributes && context_ == EvaluationContext::Pixel) {
-        const StringView ignored[] = {
-            "Surface",       "Opacity",          "OpacityMask",      "AmbientOcclusion",
-            "Refraction",    "SurfaceThickness", "PixelDepthOffset", "WorldPositionOffset",
-            "Displacement",  "CustomizedUv0",    "CustomizedUv1",    "CustomizedUv2",
-            "CustomizedUv3", "CustomizedUv4",    "CustomizedUv5",    "CustomizedUv6",
-            "CustomizedUv7"};
+        // Surface 핀은 속성 집합이어도 쓴다(UE CompilePropertyEx — 5.6.1절). 나머지 개별 핀은
+        // 숨김이다.
+        Array<StringView> ignored(scratch);
+        for (const MaterialOutputPinInfo& info : MaterialOutputPins()) {
+            if (info.pin != MaterialOutputPin::Attributes &&
+                info.pin != MaterialOutputPin::Surface) {
+                if (auto added = ignored.TryPushBack(info.key); !added) {
+                    return added;
+                }
+            }
+        }
+
         for (StringView pin : ignored) {
             auto connected = context.IsConnected(pin);
             if (!connected) {
@@ -1228,9 +1305,43 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
         }
     }
 
+    // 픽셀 문맥은 표면을 먼저 번역해 shading model 집합을 정하고, 그 집합에서 활성인 핀만
+    // 번역한다(5.6.1절 MS11 — UE는 활성 속성만 컴파일하므로 비활성 핀 아래 노드는 진단도 없다).
+    if (context_ == EvaluationContext::Pixel) {
+        if (attributes) {
+            attributeOutputs_.Clear();
+            for (const AttributeEntry& entry : entries) {
+                if (auto copied = attributeOutputs_.TryPushBack(entry); !copied) {
+                    return copied;
+                }
+            }
+        } else if (!surfaceConnected_) {
+            if (auto resolved = ResolveClassicModels(context); !resolved) {
+                return resolved;
+            }
+
+            if (auto lowered = LowerOutputRoots(output, RootPhase::Classic); !lowered) {
+                return lowered;
+            }
+        }
+
+        if (auto surface = TranslateSurface(context); !surface) {
+            return surface;
+        }
+
+        if (surfacePending_) {
+            knownModels_ = ExactShadingModels();
+            modelsKnown_ = true;
+        }
+
+        if (auto lowered = LowerOutputRoots(output, RootPhase::Slots); !lowered) {
+            return lowered;
+        }
+    }
+
     for (const OutputSlot& slot : OutputSlots) {
         if (attributes) {
-            if (!SlotInContext(slot.entry, context_) || !IsOutputActive(slot.pin, input_.traits)) {
+            if (!SlotInContext(slot.entry, context_) || !OutputPinActive(slot.pin, nullptr)) {
                 continue;
             }
 
@@ -1273,11 +1384,12 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
             continue;
         }
 
-        if (!IsOutputActive(slot.pin, input_.traits)) {
+        if (!OutputPinActive(slot.pin, nullptr)) {
             if (connected.Value()) {
                 if (auto reported = context.Warning(
                         MaterialDiagnosticCode::InactiveOutput, slot.pin,
-                        "Output pin is not used by this domain and blend mode; it is ignored");
+                        "Output pin is not used by this domain, blend mode and shading model; it "
+                        "is ignored");
                     !reported) {
                     return reported;
                 }
@@ -1308,17 +1420,8 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
     }
 
     if (context_ == EvaluationContext::Pixel) {
-        if (attributes) {
-            attributeOutputs_.Clear();
-            for (const AttributeEntry& entry : entries) {
-                if (auto copied = attributeOutputs_.TryPushBack(entry); !copied) {
-                    return copied;
-                }
-            }
-        }
-
-        if (auto surface = TranslateSurface(context); !surface) {
-            return surface;
+        if (auto finished = FinishSurface(context); !finished) {
+            return finished;
         }
     }
 
@@ -1329,48 +1432,83 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
     return Result<void>::Success();
 }
 
-Result<void> Translator::ContextRoots(Array<Name>& roots) const noexcept {
+Result<void> Translator::ContextRoots(RootPhase phase, Array<Name>& roots) const noexcept {
     roots.Clear();
-    // 속성 집합 출력은 모든 문맥의 뿌리다(6.12절 MS2e1 — 칸마다 그 진입점 문맥에서 읽는다).
-    if (input_.traits.useMaterialAttributes) {
-        auto attributes = input_.names.TryFind("Attributes");
-        if (attributes) {
-            return roots.TryPushBack(attributes.Value());
-        }
-
-        return attributes.Error() == ErrorCode::NotFound
-                   ? Result<void>::Success()
-                   : Result<void>::Failure(attributes.Error());
-    }
-
-    // Surface 핀(픽셀 문맥)은 표면 트리의 뿌리다(6.11절 MS2d1).
-    if (context_ == EvaluationContext::Pixel) {
-        auto surface = input_.names.TryFind("Surface");
-        if (surface) {
-            if (auto added = roots.TryPushBack(surface.Value()); !added) {
-                return added;
-            }
-        } else if (surface.Error() != ErrorCode::NotFound) {
-            return Result<void>::Failure(surface.Error());
-        }
-    }
-
-    for (const OutputSlot& slot : OutputSlots) {
-        if (!SlotInContext(slot.entry, context_) || !IsOutputActive(slot.pin, input_.traits)) {
-            continue;
-        }
-
-        auto pin = input_.names.TryFind(slot.pin);
+    // 이름이 문서에 있으면 뿌리로 넣는다(없으면 그 핀에 연결도 없다).
+    const auto addRoot = [this, &roots](StringView key) noexcept -> Result<void> {
+        auto pin = input_.names.TryFind(key);
         if (!pin) {
-            if (pin.Error() == ErrorCode::NotFound) {
-                // 문서에 없는 핀 이름이면 그 핀에 연결도 없다.
+            return pin.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                      : Result<void>::Failure(pin.Error());
+        }
+
+        return roots.TryPushBack(pin.Value());
+    };
+
+    const bool attributes = input_.traits.useMaterialAttributes;
+    const bool pixel = context_ == EvaluationContext::Pixel;
+    if (phase == RootPhase::Classic) {
+        // 숨은 변환 고전 표면의 입력이다(5.6.1절 MS11 — 고전 기록은 Opacity 핀도 읽는다).
+        if (!pixel || attributes || surfaceConnected_) {
+            return Result<void>::Success();
+        }
+
+        for (StringView key : ClassicOutputPins) {
+            if (key == StringView("ShadingModel") || !OutputPinActive(key, nullptr)) {
                 continue;
             }
 
-            return Result<void>::Failure(pin.Error());
+            if (auto added = addRoot(key); !added) {
+                return added;
+            }
         }
 
-        if (auto added = roots.TryPushBack(pin.Value()); !added) {
+        // Volume 숨은 변환(VolumetricFogCloud 기록)은 AO 핀도 읽는다.
+        if (input_.traits.domain == MaterialDomain::Volume &&
+            OutputPinActive("AmbientOcclusion", nullptr)) {
+            if (auto added = addRoot("AmbientOcclusion"); !added) {
+                return added;
+            }
+        }
+
+        return OutputPinActive("Opacity", nullptr) ? addRoot("Opacity") : Result<void>::Success();
+    }
+
+    if (phase == RootPhase::Context) {
+        // 속성 집합 출력은 모든 문맥의 뿌리다(6.12절 MS2e1 — 칸마다 그 진입점 문맥에서 읽는다).
+        // Surface 핀은 속성 집합이어도 픽셀 문맥 뿌리다(5.6.1절 MS11).
+        if (attributes) {
+            if (auto added = addRoot("Attributes"); !added) {
+                return added;
+            }
+
+            return pixel ? addRoot("Surface") : Result<void>::Success();
+        }
+
+        // 픽셀 문맥은 shading model 집합을 정하는 핀부터다: Surface 핀(표면 트리의 뿌리 — 6.11절
+        // MS2d1), 연결이 없으면 ShadingModel 핀이다. 나머지는 집합을 정한 뒤(Classic·Slots)다.
+        if (pixel) {
+            if (auto added = addRoot("Surface"); !added) {
+                return added;
+            }
+
+            if (!surfaceConnected_ && OutputPinActive("ShadingModel", nullptr)) {
+                return addRoot("ShadingModel");
+            }
+
+            return Result<void>::Success();
+        }
+    } else if (attributes) {
+        // 속성 집합의 칸은 Context 단계에서 이미 번역했다.
+        return Result<void>::Success();
+    }
+
+    for (const OutputSlot& slot : OutputSlots) {
+        if (!SlotInContext(slot.entry, context_) || !OutputPinActive(slot.pin, nullptr)) {
+            continue;
+        }
+
+        if (auto added = addRoot(slot.pin); !added) {
             return added;
         }
     }
@@ -2052,6 +2190,12 @@ Result<void> Translator::Run() noexcept {
     }
 
     outputNode_ = output;
+    auto surfacePin = input_.names.TryFind("Surface");
+    if (!surfacePin && surfacePin.Error() != ErrorCode::NotFound) {
+        return Result<void>::Failure(surfacePin.Error());
+    }
+
+    surfaceConnected_ = surfacePin && HasConnection(*output, surfacePin.Value());
     if (auto checked = CheckParameterNames(); !checked) {
         return checked;
     }
@@ -2059,10 +2203,6 @@ Result<void> Translator::Run() noexcept {
     // 평가 문맥마다(정점 → 이전 정점 → 픽셀 — 6.9절) 의존 후위 순서로 번역한다(입력이 늘 먼저 —
     // 재귀 없음). 비활성 노드는 번역하지 않는다(받는 쪽이 통과 쌍을 따른다). 이전 정점 문맥은 정점
     // 문맥이 WPO 결과를 냈을 때만 번역한다(UE HLSLMaterialTranslator.cpp:1663–1667).
-    SystemAllocator scratch;
-    Array<Name> roots(scratch);
-    Array<usize> starts(scratch);
-    Array<usize> order(scratch);
     const EvaluationContext contexts[] = {
         EvaluationContext::Vertex, EvaluationContext::VertexPrevious, EvaluationContext::Pixel};
     for (EvaluationContext context : contexts) {
@@ -2078,20 +2218,8 @@ Result<void> Translator::Run() noexcept {
         }
 
         context_ = context;
-        if (auto rooted = ContextRoots(roots); !rooted) {
-            return rooted;
-        }
-
-        if (auto rooted = RootStarts(*output, roots.View(), starts); !rooted) {
-            return rooted;
-        }
-
-        order.Clear();
-        if (auto planned = PlanOrder(starts.View(), order); !planned) {
-            return planned;
-        }
-
-        if (auto lowered = LowerPlanned(order.View()); !lowered) {
+        modelsKnown_ = false;
+        if (auto lowered = LowerOutputRoots(*output, RootPhase::Context); !lowered) {
             return lowered;
         }
 

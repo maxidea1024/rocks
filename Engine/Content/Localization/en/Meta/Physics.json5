@@ -52,13 +52,9 @@
       "source": "Max Angular Velocity",
       "context": "rocks::PhysicsSettings::maxAngularVelocity DisplayName"
     },
-    "4b7e6efd-8d0d-d746-96c8-b235a3cc9ad3": {
-      "source": "Solver Options",
-      "context": "Category Chaos Physics|Solver Options"
-    },
-    "5d88d416-3375-2c6d-98f1-e398702b1698": {
-      "source": "Chaos Physics",
-      "context": "Category Chaos Physics"
+    "4f568caf-be1f-dfb1-d634-6d603403e91b": {
+      "source": "Physics Solver",
+      "context": "Category Physics Solver"
     },
     "5eb689bc-3cdc-c4b0-06b0-ed300ef453a4": {
       "source": "Max delta time in seconds that the physics simulation is allowed to take in a single frame.",
@@ -71,6 +67,10 @@
     "7e3161a0-8e8d-e4ed-6722-c69ae9e1c512": {
       "source": "Contacts closing slower than this value times the step time do not bounce.",
       "context": "rocks::PhysicsSettings::restitutionThreshold Help"
+    },
+    "8b794216-ca59-3e3d-a2c2-219484ae4c38": {
+      "source": "Solver Options",
+      "context": "Category Physics Solver|Solver Options"
     },
     "8dc6d5ff-2a69-2755-6530-8d0c0a28fc06": {
       "source": "Framerate",

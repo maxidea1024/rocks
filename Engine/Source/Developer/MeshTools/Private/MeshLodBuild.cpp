@@ -1,6 +1,7 @@
 #include "MeshBuildInternal.h"
 
 #include <Core/Text/Name.h>
+#include <MeshTools/MeshSectionEditing.h>
 #include <Platform/Memory.h>
 
 // 정적·스킨 메시 LOD 빌드의 공용 단계다(Docs/Design/MeshAnimationAssets 5.2·5.4·6.5절, UE
@@ -209,21 +210,6 @@ void ScaleVertex(PendingVertex& vertex, const Vec3& scale) noexcept {
     vertex.tangentY = FiniteOrZero(vertex.tangentY);
 }
 
-// 묶음 group의 MaterialSlotName과 맞는 슬롯 번호다(없으면 MeshNoIndex — UE
-// GetMaterialIndexFromImportedMaterialSlotName과 같이 첫 일치, Name 비교 규칙).
-uint32 MatchSlot(const MeshSource& source, uint32 slotAttribute, uint32 group,
-                 Span<const StringView> slotNames) noexcept {
-    const StringView name =
-        slotAttribute == MeshNoAttribute ? NoSlotName : source.NameValue(slotAttribute, 0, group);
-    for (uint32 slot = 0; slot < slotNames.Size(); ++slot) {
-        if (NameTextEquals(slotNames[slot], name)) {
-            return slot;
-        }
-    }
-
-    return MeshNoIndex;
-}
-
 // values를 새 번호 순서 order(새 번호 → 옛 번호)로 다시 놓는다(6.5절 18). 새 배열은 values와 같은
 // 할당기다.
 template <typename T>
@@ -377,10 +363,13 @@ Vec3 RenderNormal(const Vec3& normal, const Vec3& scale) noexcept {
 Result<void> BuildRenderVertices(const MeshSource& work, const CornerBasis& basis,
                                  const WorkAttributes& attributes,
                                  const OverlappingWedges& overlaps, const Vec3& scale,
-                                 const WeldOptions& weld, StaticMeshBuildResult& result,
-                                 VertexBuffers& buffers) noexcept {
+                                 const WeldOptions& weld, const GeneratedTexCoords& generated,
+                                 StaticMeshBuildResult& result, VertexBuffers& buffers) noexcept {
     const uint32 triangles = work.Count(MeshElement::Triangle);
     const uint32 channels = result.texCoordChannels;
+    const uint32 uvAttribute = attributes.work[TexCoordSlot];
+    const uint32 sourceChannels =
+        uvAttribute == MeshNoAttribute ? 0 : work.AttributeInfo(uvAttribute).channels;
     const bool hasColors = attributes.work[ColorSlot] != MeshNoAttribute;
     if (auto resized = buffers.wedgeVertices.TryResize(static_cast<usize>(triangles) * 3);
         !resized) {
@@ -434,10 +423,13 @@ Result<void> BuildRenderVertices(const MeshSource& work, const CornerBasis& basi
             }
 
             for (uint32 channel = 0; channel < channels; ++channel) {
-                const Span<const float> uv =
-                    work.FloatValues(attributes.work[TexCoordSlot], channel);
-                pending.uvs[channel] = Vec2(uv[2 * static_cast<usize>(corner)],
-                                            uv[2 * static_cast<usize>(corner) + 1]);
+                if (channel == generated.channel) {
+                    pending.uvs[channel] = generated.corners[corner];
+                } else if (channel < sourceChannels) {
+                    const Span<const float> uv = work.FloatValues(uvAttribute, channel);
+                    pending.uvs[channel] = Vec2(uv[2 * static_cast<usize>(corner)],
+                                                uv[2 * static_cast<usize>(corner) + 1]);
+                }
             }
 
             // 겹치는 앞 wedge의 렌더 정점 가운데 같은 것을 찾는다(UE와 같이 wedge 번호 순 첫 일치).
@@ -531,7 +523,10 @@ Result<void> BuildSections(const MeshSource& source, Span<const StringView> slot
         section.firstIndex = section.triangleCount == 0 ? 0 : next;
         cursor[group] = next;
         next += 3 * section.triangleCount;
-        uint32 material = MatchSlot(source, slotAttribute, group, slotNames);
+        const StringView groupSlotName = slotAttribute == MeshNoAttribute
+                                             ? NoSlotName
+                                             : source.NameValue(slotAttribute, 0, group);
+        uint32 material = MatchMaterialSlot(groupSlotName, slotNames);
         const bool overridden =
             group < sectionInfo.Size() && sectionInfo[group].materialIndex != MeshNoIndex;
         if (overridden) {

@@ -3,7 +3,7 @@
 #include <TestSupport/MathTestSupport.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // AR4d 시험이다(Docs/Design/AnimationRuntime 7.8.1절): 가중 root motion 누적·채우기·꺼내기.
 namespace rocks::test {

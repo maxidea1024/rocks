@@ -1,0 +1,369 @@
+{
+  "main": {
+    "ca": {
+      "identity": {
+        "language": "ca"
+      },
+      "localeDisplayNames": {
+        "localeDisplayPattern": {
+          "localePattern": "{0} ({1})",
+          "localeSeparator": "{0}, {1}",
+          "localeKeyTypePattern": "{0}: {1}"
+        },
+        "subdivisions": {
+          "gbeng": "Anglaterra",
+          "gbsct": "Escòcia",
+          "gbwls": "Gal·les"
+        },
+        "keys": {
+          "calendar": "calendari",
+          "cf": "format de moneda",
+          "colAlternate": "ordre sense tenir en compte els símbols",
+          "colBackwards": "ordre per accents invertit",
+          "colCaseFirst": "ordre per majúscules i minúscules",
+          "colCaseLevel": "ordre per detecció de majúscules",
+          "collation": "ordre",
+          "colNormalization": "ordre normalitzat",
+          "colNumeric": "ordre numèric",
+          "colReorder": "reordenació d’escriptures/blocs",
+          "colStrength": "força de l’ordre",
+          "currency": "moneda",
+          "d0": "destinació de transformació",
+          "dx": "exclusions de particions del diccionari",
+          "em": "presentació de l’emoji",
+          "fw": "primer dia de la setmana",
+          "h0": "mixt",
+          "hc": "sistema horari (12 h o 24 h)",
+          "i0": "mètode d’entrada",
+          "k0": "teclat",
+          "kv": "màxim ignorat",
+          "lb": "estil de salt de línia",
+          "lw": "salt de línia entre paraules",
+          "m0": "regles de transformació",
+          "ms": "sistema de mesures",
+          "mu": "unitat de mesura",
+          "numbers": "xifres",
+          "rg": "regió per a dades suplementàries",
+          "s0": "origen de transformació",
+          "sd": "subdivisió de regió",
+          "ss": "pausa després de les abreviatures",
+          "t": "transformació",
+          "t0": "traducció automàtica",
+          "timezone": "zona horària",
+          "va": "variant local",
+          "x": "ús privat",
+          "x0": "transformació d’ús privat"
+        },
+        "types": {
+          "calendar": {
+            "buddhist": "calendari budista",
+            "_core": {
+              "buddhist": "budista",
+              "chinese": "xinès",
+              "coptic": "copte",
+              "dangi": "dangi",
+              "ethiopic": "etíop",
+              "ethiopic-amete-alem": "etíop amete-alem",
+              "gregorian": "gregorià",
+              "hebrew": "hebreu",
+              "indian": "nacional hindú",
+              "islamic": "civil islàmic",
+              "islamic-civil": "civil islàmic",
+              "islamic-rgsa": "calendari islàmic, observació de la lluna a Aràbia Saudí",
+              "islamic-tbla": "calendari islàmic (tabular, època astronòmica)",
+              "islamic-umalqura": "islàmic (Umm al-Qura)",
+              "iso8601": "gregorià",
+              "japanese": "japonès",
+              "persian": "persa",
+              "roc": "de la República de Xina"
+            },
+            "chinese": "calendari xinès",
+            "coptic": "calendari copte",
+            "dangi": "calendari dangi",
+            "ethiopic": "calendari etíop",
+            "ethiopic-amete-alem": "calendari etíop amete-alem",
+            "gregorian": "calendari gregorià",
+            "hebrew": "calendari hebreu",
+            "indian": "calendari hindú",
+            "islamic": "calendari islàmic",
+            "islamic-civil": "calendari civil islàmic",
+            "islamic-umalqura": "calendari islàmic (Umm al-Qura)",
+            "iso8601": "calendari gregorià (setmanes ISO 8601)",
+            "japanese": "calendari japonès",
+            "persian": "calendari persa",
+            "roc": "calendari de la República de Xina"
+          },
+          "cf": {
+            "account": "format de moneda comptable",
+            "_core": {
+              "account": "comptable",
+              "standard": "estàndard"
+            },
+            "standard": "format de moneda estàndard"
+          },
+          "colAlternate": {
+            "non-ignorable": "Ordena els símbols",
+            "shifted": "Ordena sense tenir en compte els símbols"
+          },
+          "colBackwards": {
+            "no": "Ordena els accents de manera normal",
+            "yes": "Ordena amb ordre invers dels accents"
+          },
+          "colCaseFirst": {
+            "lower": "Mostra primer les minúscules",
+            "_core": {
+              "lower": "minúscules",
+              "no": "minúscules",
+              "upper": "majúscules"
+            },
+            "no": "Ordena per tipus de lletra normal",
+            "upper": "Ordena amb majúscules primer"
+          },
+          "colCaseLevel": {
+            "no": "Ordena sense distingir majúscules i minúscules",
+            "yes": "Ordena amb detecció de majúscules i minúscules"
+          },
+          "collation": {
+            "compat": "ordre anterior, per a compatibilitat",
+            "_core": {
+              "compat": "compatibilitat",
+              "dictionary": "diccionari",
+              "ducet": "unicode predeterminat",
+              "emoji": "emoji",
+              "eor": "normes europees",
+              "phonebook": "guia telefònica",
+              "phonetic": "fonètic",
+              "pinyin": "pinyin",
+              "search": "cerca",
+              "searchjl": "consonant inicial coreana",
+              "standard": "estàndard",
+              "stroke": "traços",
+              "traditional": "tradicional",
+              "unihan": "traços radicals",
+              "zhuyin": "zhuyin"
+            },
+            "dictionary": "ordre de diccionari",
+            "ducet": "ordre Unicode predeterminat",
+            "eor": "normes europees d’ordenació",
+            "phonebook": "ordre de la guia telefònica",
+            "phonetic": "ordre fonètic",
+            "pinyin": "ordre pinyin",
+            "search": "cerca de propòsit general",
+            "searchjl": "cerca per consonant inicial del hangul",
+            "standard": "ordre estàndard",
+            "stroke": "ordre dels traços",
+            "traditional": "ordre tradicional",
+            "unihan": "ordre de traços radicals",
+            "zhuyin": "ordre zhuyin"
+          },
+          "colNormalization": {
+            "no": "Ordena sense normalització",
+            "yes": "Ordena per caràcters Unicode normalitzats"
+          },
+          "colNumeric": {
+            "no": "Ordena els dígits individualment",
+            "yes": "Ordena els dígits numèricament"
+          },
+          "colReorder": {
+            "_core": {
+              "currency": "moneda",
+              "digit": "dígits",
+              "punct": "puntuació",
+              "space": "espai en blanc",
+              "symbol": "símbol"
+            }
+          },
+          "colStrength": {
+            "identical": "Ordena-ho tot",
+            "_core": {
+              "identical": "tot",
+              "primary": "només lletres de base",
+              "quaternary": "base, accents, cas, variants, kana",
+              "secondary": "base, accents",
+              "tertiary": "base, accents, cas, variants"
+            },
+            "primary": "Ordena només les lletres de base",
+            "quaternary": "Ordena per accents/majúscules/amplada/kana",
+            "secondary": "Ordena els accents",
+            "tertiary": "Ordena per accent/majúscules/amplada"
+          },
+          "d0": {
+            "fwidth": "amplada completa",
+            "hwidth": "amplada mitjana",
+            "npinyin": "Numèric"
+          },
+          "em": {
+            "_core": {
+              "default": "predeterminada",
+              "emoji": "emoji",
+              "text": "text"
+            }
+          },
+          "hc": {
+            "c12": "sistema de 12 hores",
+            "_core": {
+              "c12": "12",
+              "c24": "24",
+              "h11": "12 (0–11)",
+              "h12": "12 (1–12)",
+              "h23": "24 (0–23)",
+              "h24": "24 (1–24)"
+            },
+            "c24": "sistema de 24 hores",
+            "h11": "sistema de 12 hores (0–11)",
+            "h12": "sistema de 12 hores (1–12)",
+            "h23": "sistema de 24 hores (0–23)",
+            "h24": "sistema de 24 hores (1–24)"
+          },
+          "kv": {
+            "_core": {
+              "currency": "espais de desplaçament, puntuació, tots els símbols",
+              "punct": "espais de desplaçament, puntuació",
+              "space": "espais de desplaçament, puntuació",
+              "symbol": "espais de desplaçament, puntuació, símbols no monetaris"
+            }
+          },
+          "lb": {
+            "loose": "salt de línia flexible",
+            "_core": {
+              "loose": "flexible",
+              "normal": "normal",
+              "strict": "estricte"
+            },
+            "normal": "salt de línia normal",
+            "strict": "salt de línia estricte"
+          },
+          "lw": {
+            "_core": {
+              "breakall": "divideix-ho tot",
+              "keepall": "conserva-ho tot",
+              "normal": "normal",
+              "phrase": "conserva en sintagmes"
+            }
+          },
+          "m0": {
+            "bgn": "sistema de transliteració BGN",
+            "ungegn": "sistema de transliteració UNGEGN"
+          },
+          "ms": {
+            "metric": "sistema mètric",
+            "_core": {
+              "metric": "mètric",
+              "uksystem": "imperial",
+              "ussystem": "EUA"
+            },
+            "uksystem": "sistema imperial d’unitats",
+            "ussystem": "sistema d’unitats dels EUA"
+          },
+          "numbers": {
+            "arab": "xifres indoaràbigues",
+            "arabext": "xifres indoaràbigues ampliades",
+            "_core": {
+              "arabext": "indoaràbigues ampliades",
+              "armnlow": "armenis en minúscula",
+              "finance": "financers",
+              "fullwide": "amplada completa",
+              "greklow": "grecs en minúscula",
+              "hanidays": "numeració del dia del mes en caràcters Han per als calendaris tradicionals",
+              "hanidec": "sistema decimal posicional que utilitza ideogrames numèrics xinesos com a dígits",
+              "hansfin": "financers xinesos simplificats",
+              "hantfin": "financers xinesos tradicionals",
+              "jpanfin": "financers japonesos",
+              "jpanyear": "numeració Gannen del primer any de la nova era imperial del Japó",
+              "lanatham": "Tai Tham Tham (eclesiàstic)",
+              "mathbold": "dígits matemàtics en negreta",
+              "mathdbl": "dígits matemàtics amb ratlla doble",
+              "mathmono": "dígits matemàtics de pal sec monoespaiats",
+              "mathsanb": "dígits matemàtics de pal sec en negreta",
+              "mathsans": "dígits matemàtics de pal sec",
+              "mymrepka": "pwo de l’Est de Myanmar",
+              "mymrpao": "pao de Myanmar",
+              "mymrshan": "shan de Myanmar",
+              "mymrtlng": "tai laing de Myanmar",
+              "native": "dígits natius",
+              "outlined": "delineats",
+              "roman": "nombres romans en majúscula",
+              "romanlow": "nombres romans en minúscula",
+              "segment": "segmentats",
+              "tamldec": "nombres tamils moderns",
+              "traditional": "nombres tradicionals"
+            },
+            "armn": "nombres armenis",
+            "armnlow": "nombres armenis en minúscula",
+            "bali": "dígits balinesos",
+            "beng": "dígits bengalins",
+            "cakm": "dígits chakma",
+            "cham": "dígits txams",
+            "deva": "dígits devanagaris",
+            "ethi": "nombres etiòpics",
+            "finance": "Numerals financers",
+            "fullwide": "dígits d’amplada completa",
+            "geor": "nombres georgians",
+            "grek": "nombres grecs",
+            "greklow": "nombres grecs en minúscula",
+            "gujr": "dígits gujarati",
+            "guru": "dígits gurmukhi",
+            "hanidec": "nombres decimals xinesos",
+            "hans": "nombres xinesos simplificats",
+            "hansfin": "nombres financers xinesos simplificats",
+            "hant": "nombres xinesos tradicionals",
+            "hantfin": "nombres financers xinesos tradicionals",
+            "hebr": "nombres hebreus",
+            "java": "dígits javanesos",
+            "jpan": "nombres japonesos",
+            "jpanfin": "nombres financers japonesos",
+            "kali": "dígits kayah",
+            "khmr": "dígits khmer",
+            "knda": "dígits kannada",
+            "lana": "dígits tai tham hora",
+            "lanatham": "dígits tai tham tham",
+            "laoo": "dígits lao",
+            "latn": "dígits aràbics",
+            "lepc": "dígits lepcha",
+            "limb": "dígits limbu",
+            "mlym": "dígits malaiàlam",
+            "mong": "dígits mongols",
+            "mtei": "dígits meitei mayek",
+            "mymr": "dígits de Myanmar",
+            "mymrshan": "dígits shan de Myanmar",
+            "native": "dígits natius",
+            "nkoo": "dígits n’ko",
+            "olck": "dígits ol chiki",
+            "orya": "dígits oriya",
+            "roman": "nombres romans",
+            "romanlow": "nombres romans en minúscula",
+            "saur": "dígits saurashtra",
+            "sund": "dígits sudanesos",
+            "talu": "dígits tai lue nous",
+            "taml": "nombres tamils tradicionals",
+            "tamldec": "dígits tamils",
+            "telu": "dígits telugu",
+            "thai": "dígits tai",
+            "tibt": "dígits tibetans",
+            "traditional": "Numerals tradicionals",
+            "vaii": "dígits vai"
+          },
+          "ss": {
+            "_core": {
+              "none": "desactivada",
+              "standard": "activada"
+            }
+          },
+          "t0": {
+            "und": "traducció automàtica no especificada"
+          },
+          "va": {
+            "_core": {
+              "posix": "variant POSIX"
+            }
+          }
+        },
+        "codePatterns": {
+          "language": "Llengua: {0}",
+          "script": "Escriptura: {0}",
+          "territory": "Regió: {0}"
+        }
+      }
+    }
+  }
+}

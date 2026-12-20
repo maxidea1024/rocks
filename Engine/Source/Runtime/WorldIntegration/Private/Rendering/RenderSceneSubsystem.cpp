@@ -58,12 +58,14 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), primitives_(allocator), clothScratch_(allocator),
       freePrimitives_(allocator), instanceGenerations_(allocator), instancePrimitives_(allocator),
-      freeInstances_(allocator), removes_(allocator), lights_(allocator), freeLights_(allocator),
-      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
-      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
-      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
-      visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
-      editorSelections_(allocator), sparseVolumeTextureRequests_(allocator) {
+      freeInstances_(allocator), removes_(allocator), sparseVolumeTextureRequests_(allocator),
+      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
+      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
+      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
+      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
+      visualizerTriangles_(allocator), visualizerSprites_(allocator), editorSelections_(allocator),
+      terrainTextures_(allocator), terrainTextureRetires_(allocator), terrains_(allocator),
+      freeTerrains_(allocator), terrainRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -99,11 +101,20 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
         return set;
     }
 
+    // 지형의 접점이다(Renderer 45.2.1절 TNR1 — 연결이 없으면 추가가 null handle).
+    if (auto set = world.SetRenderTerrainScene(this); !set) {
+        (void)world.SetRenderLightScene(nullptr);
+        (void)world.SetRenderVisualizerScene(nullptr);
+        world_ = nullptr;
+        return set;
+    }
+
     // 엔진 연결은 Initialize에서만 찾을 수 있다(조회 창 — Deinitialize에서는 닫혀 있다).
     if (auto* engine = GetEngineSubsystem<RenderSceneEngineSubsystem>(world)) {
         if (auto attached = AttachConnection(engine->Connection()); !attached) {
             (void)world.SetRenderLightScene(nullptr);
             (void)world.SetRenderVisualizerScene(nullptr);
+            (void)world.SetRenderTerrainScene(nullptr);
             world_ = nullptr;
             return attached;
         }
@@ -116,6 +127,7 @@ void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
     (void)AttachConnection(nullptr);
     (void)world.SetRenderLightScene(nullptr);
     (void)world.SetRenderVisualizerScene(nullptr);
+    (void)world.SetRenderTerrainScene(nullptr);
     world_ = nullptr;
 }
 
@@ -135,6 +147,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
 
         removes_.Clear();
         removesInFlight_ = 0;
+        ClearTerrain();
         ClearLights();
         ReleaseVisualizers();
         connection_->RemoveWorld(*this);
@@ -424,6 +437,13 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
 
         if (primitive.state == PrimitiveState::Pending) {
             PreparePrimitive(primitive);
+        }
+    }
+
+    // 지형 component 머티리얼(Renderer 45.2.1절 TNR1 — 정적 메시와 같은 Ready 대기)이다.
+    for (TerrainEntry& entry : terrains_) {
+        if (entry.live && entry.dirty) {
+            (void)PrepareTerrain(entry);
         }
     }
 
@@ -787,6 +807,11 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     out.pendingLoads = PendingPrimitives();
+    // 지형 component(Renderer 45.2.1절 TNR1 — 머티리얼을 기다리는 것은 pendingLoads에 더한다)다.
+    if (auto built = BuildTerrainChanges(arena, out); !built) {
+        return built;
+    }
+
     return BuildLightChanges(arena, out);
 }
 
@@ -939,6 +964,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
     defaultInFlight_ = false;
     // 요청은 프레임마다 새로 받는다(거부된 packet의 요청도 다시 싣지 않는다 — 48.9절 2).
     sparseVolumeTextureRequests_.Clear();
+    CommitTerrain(accepted);
     CommitLights(accepted);
 }
 
@@ -1235,7 +1261,7 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
             continue;
         }
 
-        // 값이 바뀌었을 때만 다시 읽는다(sky의 valuesDirty는 이 표지로만 쓴다 — 장면 sky는
+        // 값이 바뀌었을 때만 다시 읽는다(sky의 valuesDirty는 이 마커로만 쓴다 — 장면 sky는
         // skyDirty_로 다시 보낸다).
         const RenderLightRead read = ReadRenderLight(*world_, light.component);
         if (read.role != static_cast<RenderLightRole>(light.role)) {
@@ -1567,7 +1593,7 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
             continue;
         }
 
-        // 지정 cube가 올라오는 중이면 아직 보내지 않는다(30.3절 RS7b5a — 표지를 그대로 둔다).
+        // 지정 cube가 올라오는 중이면 아직 보내지 않는다(30.3절 RS7b5a — 마커를 그대로 둔다).
         render::RenderReflectionCaptureDesc desc = read.capture;
         const LightTextureState cubemap = ResolveLightTexture(light, LightTextureSlot::Primary,
                                                               read, desc.cubemap, desc.cubemapMips);
@@ -1811,7 +1837,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
             continue;
         }
 
-        // rect source texture(32.14.5절 RS9e2c)가 올라오는 중이면 값을 아직 보내지 않는다(표지를
+        // rect source texture(32.14.5절 RS9e2c)가 올라오는 중이면 값을 아직 보내지 않는다(마커를
         // 그대로 둔다). IES profile(32.14.6절 RS9e3)도 같다. 변환만 보낼 때는 texture를 다시 풀지
         // 않는다.
         render::RenderLightDesc desc = read.light;
@@ -1860,7 +1886,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
             light.material.hasInFlight = true;
         }
 
-        // dirty 표지는 실을 때 지우고 거부되면 되돌린다(BuildFrame~Commit 사이의 변경을 잃지
+        // dirty 마커는 실을 때 지우고 거부되면 되돌린다(BuildFrame~Commit 사이의 변경을 잃지
         // 않는다).
         if (needsAdd) {
             adds.Value()[add++] = render::RenderLightAdd{light.id, desc};
@@ -1992,7 +2018,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
     if (cloudDirty_) {
         // 가장 최근에 들어온 볼륨 구름이다(UE VolumetricCloudStack.Last() — Renderer 44.5a절 VC1).
         // 없으면 끈다. 머티리얼이 아직 올라오지 않았으면 머티리얼 없이(그리지 않음) 값을 먼저
-        // 보내고 다시 보낼 표지를 남긴다 — 앞 구름의 머티리얼 사용자를 이미 놓았을 수 있어 렌더러가
+        // 보내고 다시 보낼 마커를 남긴다 — 앞 구름의 머티리얼 사용자를 이미 놓았을 수 있어 렌더러가
         // 옛 id를 쥐고 있으면 안 된다(개정 419).
         Light* active = nullptr;
         for (Light& light : lights_) {
@@ -2033,7 +2059,7 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
             light.addSent = true;
         }
 
-        // 렌더러가 쥔 capture cube·rect source·IES를 바꾼다(옛 것은 이 packet 뒤 표지에서 놓인다 —
+        // 렌더러가 쥔 capture cube·rect source·IES를 바꾼다(옛 것은 이 packet 뒤 마커에서 놓인다 —
         // 30.3절 RS7b5a).
         for (LightTextureUse& use : light.textures) {
             if (accepted && light.live && use.hasInFlight) {

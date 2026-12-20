@@ -863,4 +863,170 @@ TEST(ToolElements_ToolBarRestyleClosesOverflowMenuNextFrame) {
     CHECK(toolbar.IsOverflowing());
 }
 
+// 칸 스타일 이름은 그 블록 칸만 바꾸고(구분선은 툴바 스타일), 못 찾은 이름은 툴바 스타일로 짓고,
+// 스타일 집합의 그 이름이 바뀌면 다음 프레임에 칸을 다시 짓는다(Docs/Design/RocksStrata 44.4.1 1).
+TEST(ToolElements_ToolBarBlockStyleAppliesToItsCell) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    Allocator& allocator = fixture.bench.allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<ToolBarStyle>(SlimToolBarStyleName));
+    constexpr StringView blockStyleName = "Test.BlockStyle";
+    ToolBarStyle blockStyle = *core->Find<ToolBarStyle>(SlimToolBarStyleName);
+    blockStyle.buttonPadding = {9, 0, 9, 0};
+    REQUIRE(core->Set<ToolBarStyle>(blockStyleName, blockStyle));
+    fixture.bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(fixture.bench.app.SetAppStyle(CoreStyleName));
+    const auto frame = [&fixture]() noexcept {
+        fixture.bench.app.BeginFrame();
+        return static_cast<bool>(
+            fixture.bench.app.UpdatePaintCache(Geometry::Root({600.0f, 200.0f}, {}), 1));
+    };
+    ToolBarBuilder builder(allocator, fixture.bench.shaper, fixture.commands, ToolBarKind::Slim);
+    builder.SetLabelVisibility(false);
+    builder.SetNextBlockStyle(blockStyleName);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    // 구분선은 이름을 받지 않고 다음 블록으로 넘긴다.
+    builder.SetNextBlockStyle("Missing.BlockStyle");
+    builder.AddSeparator();
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Recent);
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Search);
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    REQUIRE(frame());
+    REQUIRE(frame());
+    REQUIRE(frame());
+    ToolBar& toolbar = *fixture.toolbar;
+    REQUIRE(toolbar.BlockCount() == 4);
+    CHECK(toolbar.BlockStyleName(0) == blockStyleName);
+    CHECK(toolbar.BlockStyleName(1).IsEmpty());
+    CHECK(toolbar.BlockStyleName(2) == "Missing.BlockStyle");
+    CHECK(toolbar.BlockStyleName(3).IsEmpty());
+    CHECK(toolbar.BlockStyleName(9).IsEmpty());
+    CHECK(toolbar.BlockStyle(0) == blockStyle);
+    CHECK(toolbar.BlockStyle(1) == toolbar.Style());
+    CHECK(toolbar.BlockStyle(2) == toolbar.Style());
+    CHECK(toolbar.BlockStyle(3) == toolbar.Style());
+    REQUIRE(toolbar.BlockElement(0) && toolbar.BlockElement(0)->GetSlotPlacement());
+    REQUIRE(toolbar.BlockElement(3) && toolbar.BlockElement(3)->GetSlotPlacement());
+    CHECK(toolbar.BlockElement(0)->GetSlotPlacement()->padding == Vec4(9, 0, 9, 0));
+    const Vec4 toolbarPadding = toolbar.BlockElement(3)->GetSlotPlacement()->padding;
+    CHECK(toolbarPadding ==
+          Vec4(toolbar.Style().buttonPadding.x, 0, toolbar.Style().buttonPadding.z, 0));
+    REQUIRE(toolbar.BlockElement(2) && toolbar.BlockElement(2)->GetSlotPlacement());
+    CHECK(toolbar.BlockElement(2)->GetSlotPlacement()->padding == toolbarPadding);
+
+    // 이름의 스타일이 바뀌면 그 칸만 다시 짓는다.
+    blockStyle.buttonPadding = {4, 0, 4, 0};
+    REQUIRE(core->Set<ToolBarStyle>(blockStyleName, blockStyle));
+    REQUIRE(frame());
+    REQUIRE(frame());
+    REQUIRE(frame());
+    CHECK(toolbar.BlockStyle(0) == blockStyle);
+    REQUIRE(toolbar.BlockElement(0) && toolbar.BlockElement(0)->GetSlotPlacement());
+    CHECK(toolbar.BlockElement(0)->GetSlotPlacement()->padding == Vec4(4, 0, 4, 0));
+    REQUIRE(toolbar.BlockElement(3) && toolbar.BlockElement(3)->GetSlotPlacement());
+    CHECK(toolbar.BlockElement(3)->GetSlotPlacement()->padding == toolbarPadding);
+}
+
+// 겹침 아이콘은 블록과 넘침 메뉴 항목에 실리고, 콤보 canExecute가 거짓이면 콤보와 넘침 하위 메뉴가
+// 꺼진다(44.4.1 1·5).
+TEST(ToolElements_ToolBarOverlayAndComboEnabled) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    bool comboEnabled = false;
+    const ColorRef green = ColorRef::FromTheme(ThemeSlot::AccentGreen);
+    const auto comboFill = []() noexcept {
+        return MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
+            menu.AddEntry(Text::FromValue("Inner"), {});
+            return Result<void>::Success();
+        });
+    };
+    const auto comboCanExecute = [&comboEnabled]() noexcept {
+        return Delegate<bool()>::CreateLambda([&comboEnabled]() noexcept { return comboEnabled; });
+    };
+    // 넘침 툴바는 블록이 모두 잘리게 좁히고(넘침 메뉴 확인), 콤보 하나짜리 툴바는 넘치지 않게
+    // 둔다(보이는 콤보의 켜짐 확인).
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.SetLabelVisibility(false);
+    builder.AddComboButton(Invariant("Options"), icons::Ellipsis, comboFill(),
+                           Invariant("Options tip"), comboCanExecute());
+    builder.SetNextBlockOverlay(icons::Plus, green);
+    builder.AddButton(Invariant("Add"), icons::Copy,
+                      {.execute = Delegate<void()>::CreateLambda([]() noexcept {})});
+    // 액션의 겹침도 블록으로 옮겨진다.
+    builder.AddButton(Invariant("Badge"), icons::Copy,
+                      {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                       .icon = icons::Copy,
+                       .overlayIcon = icons::Check,
+                       .overlayColor = green});
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddComboButton(Invariant("More"), icons::Ellipsis, comboFill(), Invariant("More tip"),
+                           comboCanExecute());
+    ToolBarBuilder solo(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                        ToolBarKind::Slim);
+    solo.SetLabelVisibility(false);
+    solo.AddComboButton(Invariant("Solo"), icons::Ellipsis, comboFill(), Invariant("Solo tip"),
+                        comboCanExecute());
+    auto made = builder.MakeToolBar();
+    auto soloBar = solo.MakeToolBar();
+    auto box = SharedPtr<SizeBox>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
+    auto column =
+        SharedPtr<VerticalStack>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
+    REQUIRE(made && soloBar && box && column);
+    fixture.toolbar = made.Value();
+    // 열이 폭 상자를 늘리지 않게 왼쪽에 둔다.
+    REQUIRE(box.Value()->SetSlotPlacement({.horizontal = StackAlignment::Start}));
+    REQUIRE(box.Value()->TryAddChild(fixture.toolbar));
+    REQUIRE(column.Value()->TryAddChild(box.Value()));
+    REQUIRE(column.Value()->TryAddChild(soloBar.Value()));
+    REQUIRE(fixture.bench.Make(column.Value()));
+    ToolBar& toolbar = *fixture.toolbar;
+    REQUIRE(toolbar.BlockCount() == 5);
+    REQUIRE(toolbar.BlockElement(0) && toolbar.OverflowButton());
+    // 넘침 버튼과 첫 블록 절반만 들어가는 폭이라 첫 블록부터 모두 잘린다(블록 폭은 테마에 따라
+    // 달라 재서 정한다).
+    const float clippedWidth = toolbar.OverflowButton()->SlotDesiredSize().x +
+                               toolbar.BlockElement(0)->SlotDesiredSize().x * 0.5f;
+    REQUIRE(box.Value()->SetWidthOverride(clippedWidth));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(toolbar.IsBlockClipped(0) && toolbar.IsBlockClipped(4));
+    CHECK(toolbar.BlockAt(0)->overlayIcon == VectorImageKey{});
+    CHECK(toolbar.BlockAt(1)->overlayIcon == icons::Plus &&
+          toolbar.BlockAt(1)->overlayColor == green);
+    // 겹침은 그 블록 하나만이다.
+    CHECK(toolbar.BlockAt(2)->overlayIcon == icons::Check);
+    CHECK(toolbar.BlockAt(3)->overlayIcon == VectorImageKey{});
+    CHECK(toolbar.BlockAt(4)->overlayIcon == VectorImageKey{});
+    REQUIRE(soloBar.Value()->BlockCount() == 1 && !soloBar.Value()->IsOverflowing());
+    auto* combo = ElementCast<ToolBarComboButton>(soloBar.Value()->BlockElement(0));
+    REQUIRE(combo);
+    CHECK(!combo->IsEnabled());
+    comboEnabled = true;
+    REQUIRE(fixture.bench.Frame());
+    CHECK(combo->IsEnabled());
+    comboEnabled = false;
+    REQUIRE(fixture.bench.Frame());
+    CHECK(!combo->IsEnabled());
+
+    ToolBarComboButton* overflow = toolbar.OverflowButton();
+    REQUIRE(overflow && fixture.Click(*overflow));
+    REQUIRE(fixture.bench.Frame());
+    auto* panel = StaticElementCast<MenuPanel>(overflow->MenuContent());
+    REQUIRE(panel && panel->ChildCount() == 5);
+    auto* options = panel->FindRow(panel->ChildAt(0));
+    auto* add = panel->FindRow(panel->ChildAt(1));
+    auto* more = panel->FindRow(panel->ChildAt(4));
+    REQUIRE(options && add && more);
+    CHECK(options->LabelText() == "Options" && options->HasSubMenu() && !options->IsEnabled());
+    CHECK(add->LabelText() == "Add");
+    CHECK(add->OverlayIcon() == icons::Plus && add->OverlayColor() == green);
+    CHECK(more->LabelText() == "More" && more->HasSubMenu() && !more->IsEnabled());
+}
+
 } // namespace rocks::ui

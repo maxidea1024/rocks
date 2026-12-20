@@ -13,6 +13,11 @@ Result<void> WidgetModelConnections::Add(ObjectHandle source, Guid field, Object
     return pending_.TryPushBack({source, field, target, Move(setter)});
 }
 
+Result<void> WidgetModelConnections::AddChange(ObjectHandle source, Guid field, ObjectHandle target,
+                                               WidgetFieldBindings::Setter setter) noexcept {
+    return pending_.TryPushBack({source, field, target, Move(setter), true});
+}
+
 Result<void> WidgetModelConnections::AddToSource(ObjectHandle target, Guid targetField,
                                                  ObjectHandle source,
                                                  WidgetFieldBindings::Setter writer) noexcept {
@@ -28,6 +33,10 @@ WidgetFieldBindings::Setter WidgetModelConnections::FieldWriter(Guid field) noex
         });
 }
 
+void WidgetModelConnections::AllowReentrantSetters() noexcept {
+    bindings_.AllowReentrantSetters();
+}
+
 usize WidgetModelConnections::BindingCount() const noexcept {
     return bindings_.BindingCount();
 }
@@ -38,8 +47,10 @@ Result<void> WidgetModelConnections::Activate() noexcept {
     Result<void> activated = added.TryEnsureCapacity(pending_.Size());
     for (usize i = 0; activated && i < pending_.Size(); ++i) {
         Pending& entry = pending_[i];
-        auto subscribed =
-            bindings_.SubscribeField(entry.source, entry.field, entry.target, Move(entry.setter));
+        auto subscribed = entry.change ? bindings_.SubscribeChange(entry.source, entry.field,
+                                                                   entry.target, Move(entry.setter))
+                                       : bindings_.SubscribeField(entry.source, entry.field,
+                                                                  entry.target, Move(entry.setter));
         if (!subscribed) {
             activated = Result<void>::Failure(subscribed.Error());
             break;

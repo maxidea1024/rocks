@@ -389,6 +389,59 @@ TEST(ReferenceObserver_ArrayEditsMergePerPackagePair) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// AssignReferences: 옛 원소 −1과 새 원소 +1을 쌍별로 합쳐 기록한다(옛 원소 순서로 처음 만난 쌍이
+// 먼저). 순서만 바꾸거나 같은 패키지 대상으로 바꾸면 차이가 0이라 기록·예약하지 않는다.
+TEST(ReferenceObserver_AssignReferencesRecordsNetPackagePairs) {
+    SystemAllocator system;
+    test::NFailAllocator counting(system);
+    {
+        Fixture fixture(system, 7, ReferenceObserver::DefaultMaxKeys, &counting);
+        const auto access = fixture.Access();
+        const ObjectHandle p = fixture.Package();
+        const ObjectHandle q = fixture.Package();
+        const ObjectHandle r = fixture.Package();
+        const ObjectHandle a = fixture.Node(p);
+        const ObjectHandle same = fixture.Node(a, "Same");
+        const ObjectHandle b1 = fixture.Node(q);
+        const ObjectHandle b2 = fixture.Node(b1, "Two");
+        const ObjectHandle c = fixture.Node(r);
+        Borrow<ObservedNode> borrow;
+        ObservedNode* node = fixture.Pin(a, borrow);
+        ObjectRefArray<Object>& items = node->items;
+        const ObjectHandle first[] = {b1, c, same, ObjectHandle{}};
+        REQUIRE(fixture.registry.AssignReferences(access, a, items, first));
+        auto changes = fixture.Take();
+        REQUIRE(changes.Size() == 2);
+        CHECK(Is(changes[0], p, q, 1));
+        CHECK(Is(changes[1], p, r, 1));
+
+        // 순서를 바꾸고 Q 안의 다른 대상으로 바꾸면 차이가 0이다(꺼낸 뒤라 관찰자 공간이 없으므로
+        // 예약하면 할당이 보인다).
+        const uint64 before = counting.Attempts();
+        const ObjectHandle reordered[] = {c, b2, same};
+        REQUIRE(fixture.registry.AssignReferences(access, a, items, reordered));
+        CHECK(fixture.observer.PendingCount() == 0);
+        CHECK(counting.Attempts() == before);
+
+        // c를 빼고 Q 대상을 하나 더: (P, R) −1, (P, Q) +1.
+        const ObjectHandle replaced[] = {b1, b2, same};
+        REQUIRE(fixture.registry.AssignReferences(access, a, items, replaced));
+        changes = fixture.Take();
+        REQUIRE(changes.Size() == 2);
+        CHECK(Is(changes[0], p, r, -1));
+        CHECK(Is(changes[1], p, q, 1));
+
+        // 빈 배열로 바꾸면 비우기와 같다.
+        REQUIRE(fixture.registry.AssignReferences(access, a, items, Span<const ObjectHandle>()));
+        changes = fixture.Take();
+        REQUIRE(changes.Size() == 1);
+        CHECK(Is(changes[0], p, q, -2));
+        CHECK(items.IsEmpty());
+    }
+
+    CHECK(system.Stats().liveAllocations == 0);
+}
+
 // RemoveReferenceAtSwap은 지운 간선 하나만 기록한다(옮긴 끝 원소는 같은 소유자의 간선이라 패키지
 // 쌍 계수가 바뀌지 않는다).
 TEST(ReferenceObserver_SwapRemoveRecordsOnlyTheRemovedEdge) {

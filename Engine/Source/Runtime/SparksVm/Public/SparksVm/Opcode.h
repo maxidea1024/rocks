@@ -20,8 +20,11 @@ namespace rocks::sparks {
 // 항목의 `@tick` 표지·값(EI3b1d), 15: CLASS 이벤트의 FieldId(EI3d2), 16: CLASS 이벤트의 매개변수
 // 이름(EI3d2c1), 17: CLASS 클래스 표지(service — EI3f2a), 18: 물리 hook의 재진입 정책(EI3f3b),
 // 19: `@cvar` 표(EI5d4), 20: `@edit` 범위 표(EI6f3a3b1 — ScriptRuntime 35장 32.107절), 21: 엔진
-// 재정의·interface 구현 표와 NativeBaseFunction 참조(EI10b1 — ScriptRuntime 41장 33.8.2).
-inline constexpr uint32 BytecodeFormatVersion = 21;
+// 재정의·interface 구현 표와 NativeBaseFunction 참조(EI10b1 — ScriptRuntime 41장 33.8.2), 22:
+// 재정의 항목의 엔진 서술자(EI10d1 — ScriptRuntime 44장 33.10.2 d-D3a), 23: interface 구현
+// 항목의 엔진 서술자·구현 이름과 클래스 interface 표(EI10e1 — ScriptRuntime 45장 33.11 e-D1), 24:
+// 떼어 낸 실행 요청 CALLD(ScriptRuntime 50장 dl-D5).
+inline constexpr uint32 BytecodeFormatVersion = 24;
 
 // bank 하나의 레지스터 수 상한이다(8비트 피연산자 — D3).
 inline constexpr uint32 MaxBankRegisters = 256;
@@ -200,6 +203,9 @@ enum class Opcode : uint8 {
     // 하위 실행 호출(CALL과 같은 창 — 반환·정지하면 하위 대기 handle을 Ref 창 0번에, SparksRuntime
     // 2.5절). 번호를 앞 명령들 뒤에 두어 기존 번호를 바꾸지 않는다.
     CallW,
+    // 떼어 낸 실행 요청(CALL과 같은 창 — 인자를 session 큐에 복사하고 결과 없음, ScriptRuntime 50장
+    // dl-D5, 형식 24). 대상은 결과 없는 함수이고 this가 Ref 창 0번이다.
+    CallD,
     Count
 };
 

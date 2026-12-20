@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
 #include <MeshTools/SkeletalMeshImportSpec.h>
@@ -42,17 +43,21 @@ public:
 
     // input으로 명세를 만든다(6.4절 2–6번): 설정 번역(ExchangeSkeletalMeshSettings.h 표)과
     // data.materials 번역 → 본 → LOD마다 원본·생성 LOD 기록 적재와 LOD 설정 → 슬롯·소켓·가중치
-    // 프로필 → 에셋 설정. replaceSettingsOnReimport는 참이다. 한 객체에 한 번만 부른다.
+    // 프로필 → 에셋 설정 → 천(20.2절 — MeshClothingAssets·data.lods[i].clothBindings).
+    // replaceSettingsOnReimport는 참이다. 한 객체에 한 번만 부른다.
     //
     // 경고: 번역의 UnsupportedSetting(detail = 표 행 번호, 모르는 키 ExchangeUnknownSettingDetail,
     // data.materials 슬롯 멤버·data.materials 없음(UX7a2 전 묶음 — 슬롯 없이 들인다)
     // ExchangeSkeletalMeshMaterialsDetail), PerPlatform 프로필 값(detail =
-    // SkinWeightProfiles 행), 이름 정규화 UnrealNameNormalized(끝에 하나).
+    // SkinWeightProfiles 행), 천 설정의 UnsupportedSetting(detail = MeshClothingAssets 행, 모르는
+    // 설정 클래스·Rocks에 없는 칸), ClothPhysicsAssetMissing·ClothLodMapTrimmed(detail = 천 번호),
+    // 이름 정규화 UnrealNameNormalized(끝에 하나).
     //
     // 오류(failure.code·detail): 호출 계약(asset·registry 없음, 스킨 메시가 아님, blobs 수, 두 번
     // 부름) InvalidSource / InvalidArgument, 덤프 형식(SourceModels 수와 data.lods 수가 다름 —
     // detail 0, 원본이 있다는 LOD의 기록 없음·LOD 설정 값 종류 — detail = LOD, 본 — detail = 본, 그
-    // 밖 — 행 번호) CorruptBundle / CorruptData, 기록 적재 실패는 LoadExchangeMeshSource의
+    // 밖 — 행 번호, 천 본문 — detail = 천 번호, 천 바인딩 — detail = LOD) CorruptBundle /
+    // CorruptData, 기록 적재 실패는 LoadExchangeMeshSource의
     // 코드(detail = LOD), 번역 값 종류 위반·ImportJson 진단 거부 InvalidSource / CorruptData, 코드
     // 결함·할당 오류는 그 오류(코드 None).
     Result<void> Build(const ExchangeSkeletalMeshInput& input,
@@ -81,9 +86,12 @@ private:
         usize removeCount = 0;
         usize prioritizeStart = 0;
         usize prioritizeCount = 0;
+        usize bindingStart = 0;
+        usize bindingCount = 0;
     };
 
     friend struct ExchangeSkeletalMeshBuilder;
+    friend struct ExchangeSkeletalMeshClothReader;
 
     Allocator* allocator_;
     bool started_ = false;
@@ -98,6 +106,10 @@ private:
     Array<StaticMeshImportSlot> slots_;
     Array<SkeletonImportSocket> sockets_;
     Array<SkeletalMeshImportProfile> profiles_;
+    // 천 값(ObjectRef가 이동하지 않아 원소마다 따로 둔다)·명세 항목·LOD 바인딩(lodParts_ 범위)이다.
+    Array<UniquePtr<ClothingData>> cloths_;
+    Array<SkeletalMeshImportCloth> clothSpecs_;
+    Array<SkeletalMeshClothBinding> clothBindings_;
     Array<ExchangeSettingWarning> warnings_;
     SkeletalMeshImportSpec spec_;
 };

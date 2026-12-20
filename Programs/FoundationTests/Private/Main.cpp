@@ -5,6 +5,7 @@
 #include <Launch/EntryPoint.h>
 #include <Localization/TextContext.h>
 #include <Localization/TextMemory.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Path.h>
@@ -170,6 +171,37 @@ static constexpr rocks::usize CrashProbePrefixBytes = sizeof(CrashProbePrefix) -
 static void RequireNegativeControl() {
     REQUIRE(false);
     requireReturned = true;
+}
+
+// 시험 하나(--repeat면 반복 하나)의 본문 전에 프로세스 로더의 호스트 묶음을 연다(Docs/Design/
+// ModuleLoader 3.11절 시험 격리). 시험이 Load로 시작한 모듈은 이 묶음에 들어가 CloseTestHostGroup이
+// 내린다. 시험 사이에는 프로세스 묶음만 남는다. 열지 못하면 실패를 적고 false다(본문을 건너뛴다).
+static bool OpenTestHostGroup(rocks::ModuleLoader& modules) {
+    const rocks::ModuleLoadReport opened = modules.StartPhase(rocks::LoadingPhase::PostConfigInit);
+    if (!opened.IsOk()) {
+        fprintf(stderr, "The test host module group could not open: %s\n", opened.message);
+        rocks::test::RecordFailure("the test host module group opens", __FILE__, __LINE__);
+        return false;
+    }
+
+    return true;
+}
+
+// 시험 본문 뒤 호스트 묶음을 닫는다. 본문이 놓지 않은 엔진 묶음 사용자(StartEngineGroup·Engine)는
+// 그 시험의 실패로 적고 남은 수만큼 놓는다. 그래서 다음 시험은 깨끗한 로더에서 시작한다.
+static void CloseTestHostGroup(rocks::ModuleLoader& modules) {
+    const rocks::usize leftUsers = modules.EngineGroupUsers();
+    if (leftUsers != 0) {
+        fprintf(stderr, "The test left %llu engine module group users; the runner releases them\n",
+                static_cast<unsigned long long>(leftUsers));
+        rocks::test::RecordFailure("the test releases every engine module group user", __FILE__,
+                                   __LINE__);
+        for (rocks::usize user = 0; user < leftUsers; ++user) {
+            modules.ShutdownEngineGroup();
+        }
+    }
+
+    modules.ShutdownGroup(rocks::ModuleGroup::Host);
 }
 
 // 시험 실행기 본문이다. argv 모양(0번은 실행 파일)은 Launch가 캡처한 UTF-8 인자를 가리킨다.
@@ -463,7 +495,7 @@ static int RunTestRunner(int argc, const char* const* argv) {
 
     // 한 번에 고를 수 있는 시험 수의 상한이다. 시험 본문이 이 스레드 스택을 쓰므로 표는 정적
     // 저장소에 둔다.
-    constexpr usize MaxRunnableTests = 16384;
+    constexpr usize MaxRunnableTests = 32768;
     static test::TestCase* cases[MaxRunnableTests]{};
     usize count = 0;
     for (test::TestCase* test = test::first; test != nullptr; test = test->next) {
@@ -523,7 +555,11 @@ static int RunTestRunner(int argc, const char* const* argv) {
         const uint64 before = test::failures;
         const uint64 start = platform::MonotonicNanoseconds();
         for (uint64 iteration = 0; iteration < repeat; ++iteration) {
-            cases[i]->function();
+            if (OpenTestHostGroup(*test::processModules)) {
+                cases[i]->function();
+            }
+
+            CloseTestHostGroup(*test::processModules);
         }
 
         const uint64 elapsed = platform::MonotonicNanoseconds() - start;

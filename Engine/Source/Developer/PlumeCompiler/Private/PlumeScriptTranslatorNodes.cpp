@@ -37,12 +37,6 @@ constexpr StringView NodeColorComponents[] = {"R", "G", "B", "A"};
 constexpr StringView NodeIdComponents[] = {"Index", "AcquireTag"};
 constexpr StringView NodeScalarComponent = "Value";
 
-// 데이터 포트 타입인가(포트 읽기·포트 함수는 PU7·PU8이다 — 06.12.17 PU4f2d3 Mesh 분기 자리).
-bool NodeIsDataPort(PlumeTypeId type) noexcept {
-    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
-    return layout != nullptr && layout->typeClass == PlumeTypeClass::DataPort;
-}
-
 bool NodeFindIn(Span<const StringView> names, StringView name, usize count, uint32& out) noexcept {
     for (usize index = 0; index < count && index < names.Size(); ++index) {
         if (names[index] == name) {
@@ -150,6 +144,8 @@ bool PlumeScriptTranslator::LowerNode(uint32 node) noexcept {
         return LowerAssignment(node);
     case PlumeNodeKind::EmitterRef:
         return LowerEmitterRef(node);
+    case PlumeNodeKind::OutputTag:
+        return LowerOutputTag(node);
     default:
         break;
     }
@@ -177,7 +173,8 @@ bool PlumeScriptTranslator::LowerReroute(uint32 node) noexcept {
         return false;
     }
 
-    AddOutput(node, outPin_, InputValue(node, inPin_, PlumePinTypeRef{}));
+    // Reroute는 값을 넘기는 자리다(막힌 포트 마커도 그대로 — 06.12.19절 PUD112).
+    AddOutput(node, outPin_, ForwardValue(node, inPin_, PlumePinTypeRef{}));
     return true;
 }
 
@@ -260,6 +257,14 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
                   parameter ? InputValue(caller, sourcePin_,
                                          PlumePinTypeRef{PlumeTypes::ParameterMap, false})
                             : MakeMap(FrontNone));
+        return true;
+    }
+
+    // 맨 위(호출 틀 밖) dataPort Input은 PU8 전 막힌 포트 마커다(06.12.19절 PUD112). 컴파일
+    // 상수·모은 이름 기록보다 먼저다. 피호출 매개변수(모듈의 숨은 노출 LatheCurve 등)는 호출 핀
+    // 값이라(LowerFunctionInput) 메시지는 피호출이 그 매개변수를 읽을 때 호출 자리 하나다.
+    if (!parameter && IsDataPort(type.type)) {
+        AddOutput(node, output->key, MakeBlockedPort(type.type, name.Value()));
         return true;
     }
 
@@ -407,6 +412,15 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
                                                 bool entry) noexcept {
     const Guid id = GraphNodeOf(node).id;
     const bool mapFailed = values_[map].IsError();
+    // 데이터 포트 맵 읽기는 PU8 전에는 메시지 없는 막힌 포트 마커다(subject 별칭 전 변수 이름 —
+    // 06.12.19절 PUD112). 기본값·사슬 읽기보다 먼저다: 포트 class가 없어 값을 만들 수 없고(조용히
+    // 0을 쓰지 않는다), 소비 자리가 막는다. 기본값 연결 결함(Failed)은 이미 보고했다. 별칭·기본값
+    // 모드 진단은 포트 값이 생기는 PU8 몫이다(지금 마커는 소비 자리에서 늘 메시지가 난다).
+    if (IsDataPort(type.type)) {
+        return mapFailed || use == FrontDefaultUse::Failed ? ErrorValue()
+                                                           : MakeBlockedPort(type.type, key);
+    }
+
     const uint32 head = mapFailed ? FrontNone : values_[map].map;
     uint32 defaultValue = FrontNone;
     Span<const uint8> stored;
@@ -482,17 +496,51 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
     // 생성 단계 속성의 Binding·연결 값은 속성 읽기 길(ReadAttribute)을 지나지 않으므로 읽은 속성에
     // 직접 넣는다(PUD108 — 06.12.17 PU4f2d1b).
     const bool attribute = !name.IsNone() && ReadsAttribute(aliasedText);
+    // 입자 갱신 단계 속성 읽기는 모드를 보지 않는다(데이터셋 입력·미룬 속성 — 06.12.20절 PUD116
+    // 규칙 1). 노드 틀 테이블의 원래 모드(variable 없으면 Value)가 미룸 묶음을 정한다. static
+    // 읽기는 속성 이름이어도 static 길이 먼저다(UE bIsStaticConstant 7558–7562가 기본값 무시
+    // 7675보다 앞). 생성 코드 노드 맵 읽기(codeRead_)는 첫 접촉을 남기지 않는다(경계 — 06.12.20절
+    // 미룸).
+    const bool updateAttribute = attribute && !type.isStatic && !spawn_ && !instance_;
+    const PlumeDefaultMode graphMode =
+        ownVariable != nullptr ? ownVariable->mode : PlumeDefaultMode::Value;
+    if (spawn_ && !instance_ && attribute && !type.isStatic && !mapFailed && !codeRead_ &&
+        !NoteSpawnTouch(name, head,
+                        defaultLinked || graphMode == PlumeDefaultMode::Binding ||
+                            graphMode == PlumeDefaultMode::FailIfPreviouslyNotSet)) {
+        return FrontNone;
+    }
+
     uint32 value = FrontNone;
     // 숨은 기본값 핀 읽기의 기록은 숨은 기록이다(FrontMapEntry::hidden — 노드 틀 테이블의 원래
     // 모드).
     recordHidden_ = DefaultPinHidden(key, ownVariable);
     if (mapFailed || name.IsNone() || use == FrontDefaultUse::Failed) {
         value = ErrorValue();
-    } else if (NodeIsDataPort(type.type)) {
-        // 데이터 포트 맵 읽기는 PU8 전에는 막는다(subject 별칭 전 변수 이름 — 입구 평가와 읽는
-        // 자리가 같은 메시지라 하나로 합쳐진다).
-        ReportName(PlumeCompileMessageCode::UnsupportedFeature, id, key, key);
-        value = ErrorValue();
+    } else if (updateAttribute) {
+        // FailIfPreviouslyNotSet은 앞선 쓰기(이 단계 사슬 쓰기·입자 생성 사슬 쓰기 — 합성이 넘긴
+        // 이름)가 있어야 한다(규칙 7 — 진단은 PU17). 입구가 푸는 읽기는 진단하지 않는다(UE
+        // bIgnoreDefaultSetFirst).
+        uint32 written = FrontNone;
+        bool set = entry || graphMode != PlumeDefaultMode::FailIfPreviouslyNotSet ||
+                   LatestWrite(head, name, written);
+        for (const Name spawned : request_.spawnWrittenAttributes) {
+            set = set || spawned == name;
+        }
+
+        if (!set) {
+            NameLease keyLease;
+            Report(PlumeCompileMessageCode::UnsupportedFeature, id, key, NameText(key, keyLease));
+            value = ErrorValue();
+        } else {
+            readDefaultNode_ = defaultPin.IsNone() ? FrontNone : node;
+            readDefaultOutput_ = key;
+            readDefaultPin_ = defaultPin;
+            value = ReadParameter(name, type.type, head, defaultValue, id, key);
+            readDefaultNode_ = FrontNone;
+            readDefaultOutput_ = Name();
+            readDefaultPin_ = Name();
+        }
     } else if (!ModeSupported(node, defaultsFrame, mode, ownMode, key, name, aliasedText, type,
                               rapidPath, head, id)) {
         value = ErrorValue();
@@ -529,12 +577,7 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
                     : ReadRapidParameter(node, name, type.type, head,
                                          storedValid ? stored : Span<const uint8>(), id, key);
     } else {
-        // 갱신만 읽는 속성의 생성 기본값은 이 출력의 기본값 핀부터 찾는다(6.12.13절 PU4f1b).
-        readDefaultNode_ = defaultPin.IsNone() ? FrontNone : node;
-        readDefaultPin_ = defaultPin;
         value = ReadParameter(name, type.type, head, defaultValue, id, key);
-        readDefaultNode_ = FrontNone;
-        readDefaultPin_ = Name();
     }
 
     recordHidden_ = false;
@@ -738,7 +781,8 @@ bool PlumeScriptTranslator::PassCase(uint32 node, uint32 chosenCase, bool resolv
         const PlumePinTypeRef declared =
             output != nullptr ? PlumePinTypeOf(output->type) : PlumePinTypeRef{};
         if (declared.type != PlumeTypes::GenericNumeric) {
-            AddOutput(node, outputs[index], InputValue(node, caseInputs[base + index], declared));
+            // 고른 경우 값을 그대로 넘긴다(막힌 포트 마커도 — 소비 자리가 막는다, PUD112).
+            AddOutput(node, outputs[index], ForwardValue(node, caseInputs[base + index], declared));
             continue;
         }
 
@@ -1163,6 +1207,31 @@ bool PlumeScriptTranslator::LowerConvert(uint32 node) noexcept {
         return FailOutputs(node);
     }
 
+    // 연결마다 toPin이 출력 목록 이름 중 하나여야 한다. 맞는 출력이 없는 연결을 건너뛰면 그
+    // 성분이 조용히 0이 된다(PUD115 뒤 키 "<이름>#Out"을 적은 연결 등).
+    for (usize index = 0; index < connections.Value().Count(); ++index) {
+        auto connection = connections.Value().Element(index);
+        auto toPin = connection ? connection.Value().ReadText("toPin")
+                                : Result<StringView>::Failure(connection.Error());
+        if (!toPin) {
+            outOfMemory_ = outOfMemory_ || toPin.Error() == ErrorCode::OutOfMemory;
+            Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, Name(),
+                   StringView());
+            return FailOutputs(node);
+        }
+
+        bool matched = false;
+        for (const nodegraph::PinDescriptor& output : Pins(node)) {
+            matched = matched || (output.direction == nodegraph::PinDirection::Output &&
+                                  output.displayName == toPin.Value());
+        }
+
+        if (!matched) {
+            Report(PlumeCompileMessageCode::InvalidComponent, graphNode.id, Name(), toPin.Value());
+            return FailOutputs(node);
+        }
+    }
+
     for (const nodegraph::PinDescriptor& output : Pins(node)) {
         if (output.direction != nodegraph::PinDirection::Output) {
             continue;
@@ -1186,8 +1255,9 @@ bool PlumeScriptTranslator::LowerConvert(uint32 node) noexcept {
             }
         }
 
-        NameLease outputLease;
-        const StringView outputText = NameText(output.key, outputLease);
+        // 연결의 toPin은 출력 목록 이름(표시 이름)이다. 입력과 같은 이름인 출력은 키가
+        // "<이름>#Out"이라 키와 다르다(PUD115).
+        const StringView outputText = output.displayName;
         bool failed = false;
         for (usize index = 0; index < connections.Value().Count() && !failed; ++index) {
             auto connection = connections.Value().Element(index);

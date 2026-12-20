@@ -53,6 +53,9 @@ public:
     // 객체 참조 타입(asset이 아닌 참조)인지다.
     bool IsObjectType(uint32 type) const noexcept;
 
+    // 루트 객체 타입 `Object`인지다(`?` 여부는 보지 않는다 — ScriptRuntime 49장 ob-D1).
+    bool IsObjectRoot(uint32 type) const noexcept;
+
     // `==`를 쓸 수 있는 타입인지다(3.3절).
     bool IsEquatable(uint32 type) const noexcept;
 
@@ -75,6 +78,13 @@ public:
 private:
     // 심볼 at이 심볼 target의 파생인지다(IsDerived의 심볼 판정).
     bool SymbolDerives(uint32 at, uint32 target) const noexcept;
+
+    // 심볼 at이 에셋 사슬(엔진 asset 타입 또는 그것을 기반으로 둔 class)인지다.
+    bool SymbolIsAsset(uint32 at) const noexcept;
+
+    // 심볼 at이 루트 `Object`로 올림 변환되는 객체 참조 심볼인지다(ob-D1 — 엔진 object·interface
+    // 타입, 에셋 사슬이 아닌 Sparks class, Sparks interface, 엔진 타입 매개변수, `Object` 자신).
+    bool SymbolIsObject(uint32 at) const noexcept;
 
     const Compilation& compilation_;
 };

@@ -8,6 +8,7 @@
 #include "ProjectsWindow.h"
 #include "../Projects/RecentProjects.h"
 #include "ShellAssetSource.h"
+#include "ShellAssetEditing.h"
 #include "ShellAssetEditors.h"
 #include "ShellCommandSets.h"
 #include "ShellDrawers.h"
@@ -19,6 +20,7 @@
 #include "ShellMenus.h"
 #include "AutosaveRestoreWindow.h"
 #include "ProjectRebuildWindow.h"
+#include "ShellCapture.h"
 #include "ShellPixelChecks.h"
 #include "ShellProgress.h"
 #include "ShellProjectSwitch.h"
@@ -29,6 +31,7 @@
 #include "ShellSparksDictionary.h"
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestTryout.h"
+#include "ShellSelfTestScenes.h"
 #include "ShellSparksMessageLog.h"
 #include "ShellSparksRetire.h"
 #include "ShellSparksSave.h"
@@ -45,16 +48,22 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <EditorBackend/GraphEditing/GraphCommands.h>
 #include <EditorBackend/GraphEditing/GraphEditSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <Engine/PendingWorkRegistry.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphDocument.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
@@ -89,6 +98,7 @@
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
@@ -102,26 +112,21 @@
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::editor {
 
 namespace {
 
-// 셸을 그리는 프레임 수다(배치·표면 기록이 자리 잡을 만큼).
-constexpr uint32 ShellCheckFrames = 3;
 // Sparks 사전 검사 글자의 처음 크기다(넘으면 늘어난다).
 constexpr usize SparksSelfTestTextBytes = 4096;
 // Sparks 사전 검사가 찾는 CVar 이름(따옴표 포함) 글자의 처음 크기다.
 constexpr usize SparksSelfTestCVarNameBytes = 128;
 // UI 펌프 검사가 진행 창을 열어 크기를 맞추고 보이기까지 펌프를 부르는 수다(모달 프레임 두 번).
 constexpr uint32 UiPumpSettleCount = 2;
-// 캡처가 NotReady(아이콘 atlas가 비워졌거나 크기 조절이 아직 반영되지 않음)면 한 프레임 더 그리고
-// 다시 찍는 횟수다.
-constexpr uint32 MaxCaptureAttempts = 3;
 // 배치 오차를 받아 주는 거리(창 픽셀)다.
 constexpr float LayoutTolerance = 0.5f;
-// 스냅샷 자리다(현재 폴더 기준 — UiDemo Saved/UiDemo와 같은 자리).
-constexpr StringView SnapshotDirectory = "Saved/RocksStrata";
+// 스냅샷 파일 이름이다(ShellSnapshotDirectory 안).
 constexpr StringView SnapshotFileName = "Shell.ppm";
 // Output Log 검사가 남기는 표지 로그다(21.4절).
 constexpr StringView OutputLogMarker = "Shell self-test log marker";
@@ -174,10 +179,10 @@ constexpr usize SparksRetirePromptCancelButton = 1;
 constexpr StringView MessageLogSelfTestId = "SelfTest";
 constexpr TextLiteral MessageLogSelfTestName = Invariant("Self Test");
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
-// 16)·구분선·Play·Resume·Pause·Skip·Stop). LevelEditor가 Sparks 콤보를 Add 뒤에 달면 하나 늘고
-// 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1).
+// 16)·구분선·Play·Resume·Pause·Skip·Stop·Play Options 콤보 — 44장 44.4.1). LevelEditor가 Sparks
+// 콤보를 Add 뒤에 달면 하나 늘고 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
-constexpr usize ToolBarSelfTestBlockCount = 10;
+constexpr usize ToolBarSelfTestBlockCount = 11;
 // Add 콤보 블록 번호와 Sparks 콤보 블록 번호(있을 때)다.
 constexpr usize ToolBarAddBlock = 3;
 constexpr usize ToolBarSparksBlock = 4;
@@ -200,6 +205,32 @@ constexpr StringView AssetWindowSelfTestName = "HoleLayer";
 constexpr StringView MaterialWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView MaterialWindowEditorName = "MaterialEditor";
 constexpr StringView MaterialWindowFileName = "MaterialWindow.ppm";
+// 머티리얼 편집기 시험 머티리얼이다(MaterialEditor 5.8절 ME1d 세부 5·6 — `/Engine/Editor` 편집기
+// 전용 콘텐츠, 결과 노드·SurfaceUnlit·TextureCoordinate·TextureSample·Constant3·Multiply).
+constexpr StringView EngineTestMaterialPath = "/Engine/Editor/Tests/M_MaterialEditorTest";
+constexpr usize EngineTestMaterialNodeCount = 6;
+constexpr StringView EngineTestMaterialFileName = "MaterialEditor.ppm";
+// 새 머티리얼 저장 왕복 검사다(ME1d 세부 6 — self-test 프로젝트만): 만들 경로와 결과 노드를 옮길
+// 자리(그래프 좌표).
+constexpr StringView NewMaterialSelfTestPath = "/Game/Materials/M_NewMaterial";
+constexpr float NewMaterialMovedX = 256.0f;
+constexpr float NewMaterialMovedY = -128.0f;
+// 편집 검사용 머티리얼 사본을 둘 폴더다(MaterialEditor 5.7절 ME1b4 세부 5 — self-test 프로젝트만).
+constexpr StringView MaterialWindowCopyDirectory = "/Game/Materials";
+// 메시 창 검사 대상이다(EditorMesh 편집기 둘 — MeshEditor 6.9절). self-test 프로젝트의 /Game에 빈
+// 메시를 만들어 연다(엔진 콘텐츠에 메시가 없다). 도구 이름으로 타입을 찾는다(EditorFramework는 Mesh
+// 모듈에 의존하지 않는다).
+struct MeshWindowSelfTestRow {
+    StringView toolName;
+    StringView path;
+    StringView editorName;
+    StringView fileName;
+};
+constexpr MeshWindowSelfTestRow MeshWindowSelfTestRows[] = {
+    {"StaticMesh", "/Game/SelfTest/SM_SelfTestMesh", "StaticMeshEditor", "StaticMeshWindow.ppm"},
+    {"SkeletalMesh", "/Game/SelfTest/SK_SelfTestMesh", "SkeletalMeshEditor",
+     "SkeletalMeshWindow.ppm"},
+};
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
 constexpr float MaterialWindowCanvasClickX = 0.92f;
@@ -221,13 +252,6 @@ constexpr usize AutosaveRestoreSelfTestRows = 2;
 // 보기 시험 행의 자동 저장 시각(Unix 초 — 2026-12-11T00:00:00Z)과 두 번째 행까지의 간격(초)이다.
 constexpr int64 AutosaveRestoreSelfTestUnixSeconds = 1796947200;
 constexpr int64 AutosaveRestoreSelfTestGapSeconds = 90;
-// Projects 검사의 최근 목록 폴더(self-test 프로젝트 안 — 실행마다 지워진다)와 없는 프로젝트
-// 이름이다.
-constexpr StringView ProjectsSelfTestRecentDirectory = "Saved/RocksStrata/SelfTestProject/Recent";
-constexpr StringView ProjectsSelfTestMissingDirectory =
-    "Saved/RocksStrata/SelfTestProject/MissingProject";
-constexpr StringView ProjectsSelfTestMissingName = "MissingProject";
-constexpr StringView ProjectsSelfTestName = "SelfTestProject";
 // 설정 문맥 검사가 출처를 보는 엔진 설정(TraceControl `TracePresets.default` — 엔진 Engine.json5가
 // 늘 정한다)이다.
 constexpr StringView SettingsSelfTestBranch = "Engine";
@@ -247,36 +271,6 @@ constexpr TextLiteral NotificationSelfTestText = Invariant("Shell self-test noti
 // Save Current Level 주 칸을 덮어쓸 chord다(셸 셋 기본과 겹치지 않는 Ctrl+Alt+S).
 constexpr ui::KeyChord ShortcutsOverrideChord{.key = input::Key::S, .control = true, .alt = true};
 
-// 캡처한 주 창이다.
-struct ShellImage {
-    explicit ShellImage(Allocator& allocator) noexcept : rgba(allocator) {
-    }
-
-    ShellImageView View() const noexcept {
-        return {rgba.View(), width, height};
-    }
-
-    Array<uint8> rgba;
-    uint32 width = 0;
-    uint32 height = 0;
-};
-
-// 셸 프레임을 ShellCheckFrames번 돌려 미룬 일(창 빼기·다시 짓기·레이아웃)을 반영한다. 프레임이
-// 실패하면 Error 로그와 거짓이다. 바뀐 것이 없어 다시 그린 창이 없어도 참이다 — 한 번도 그리지
-// 않은 창은 Capture가 잡고, 조작 뒤 내용이 그려졌는지는 캡처의 픽셀 표본이 본다(16.14절).
-bool DrawShellFrames(ui::UiWindowSet& windows) noexcept {
-    for (uint32 frame = 0; frame < ShellCheckFrames; ++frame) {
-        auto stepped = windows.Step();
-        if (!stepped) {
-            Log::Error(LogEditorFramework, "The shell frame failed ({Error})",
-                       ErrorCodeName(stepped.Error()));
-            return false;
-        }
-    }
-
-    return true;
-}
-
 // subject 요소가 든 창이다(새 창에 열린 패널 — 20.12절 STD167). subject가 없거나 창을 찾지
 // 못하면 주 창이다.
 ui::UiWindow& WindowOfSubject(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -294,59 +288,6 @@ ui::UiWindow& WindowOfSubject(Allocator& allocator, ui::UiWindowSet& windows, ui
     }
 
     return primary;
-}
-
-// window를 캡처한다. NotReady면 한 프레임 더 그리고 다시 찍는다(MaxCaptureAttempts까지).
-bool Capture(ui::UiWindowSet& windows, ui::UiWindow& window, ShellImage& image) noexcept {
-    for (uint32 attempt = 1;; ++attempt) {
-        auto captured = windows.CaptureWindow(window, image.rgba, image.width, image.height);
-        if (captured) {
-            return true;
-        }
-
-        if (captured.Error() != ErrorCode::NotReady || attempt == MaxCaptureAttempts) {
-            Log::Error(LogEditorFramework,
-                       "The window could not be captured ({Error}, attempt {Attempt})",
-                       ErrorCodeName(captured.Error()), attempt);
-            return false;
-        }
-
-        if (auto stepped = windows.Step(); !stepped) {
-            Log::Error(LogEditorFramework, "The shell frame failed before capture ({Error})",
-                       ErrorCodeName(stepped.Error()));
-            return false;
-        }
-    }
-}
-
-// 캡처를 Saved/RocksStrata/fileName에 PPM으로 쓴다(원자 교체 — 실패해도 이전 파일이 반쯤 잘린 채
-// 남지 않는다). 실패는 Error 로그와 거짓이다.
-bool WriteCapture(Allocator& allocator, const ShellImage& image, StringView fileName) noexcept {
-    Array<uint8> ppm(allocator);
-    if (auto encoded = ui::EncodePpm(image.rgba.View(), image.width, image.height, ppm); !encoded) {
-        Log::Error(LogEditorFramework, "The capture {File} could not be encoded ({Error})",
-                   fileName, ErrorCodeName(encoded.Error()));
-        return false;
-    }
-
-    auto written = WriteFileAtomically(platform::PhysicalFileSystem(), allocator, SnapshotDirectory,
-                                       fileName, ppm.View());
-    if (!written) {
-        Log::Error(LogEditorFramework,
-                   "The capture could not be written to {Directory}/{File} ({Error})",
-                   SnapshotDirectory, fileName, ErrorCodeName(written.Error()));
-        return false;
-    }
-
-    if (written.Value().notDurable) {
-        Log::Warning(LogEditorFramework,
-                     "The capture {File} was written but the directory sync was not confirmed",
-                     fileName);
-    }
-
-    Log::Info(LogEditorFramework, "Capture written to {Directory}/{File} ({Width}x{Height})",
-              SnapshotDirectory, fileName, image.width, image.height);
-    return true;
 }
 
 // 구조 검사다(16.6절·20.10절 STD163): 메뉴 막대, 기본 배치는 레벨 뷰포트 자리만 열고 탭 머리가
@@ -536,8 +477,8 @@ void CheckMessageLog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindo
                view->VisibleCount() == 3,
            "the Message Log shows the requested listing's three messages");
     ShellImage image(allocator);
-    if (Capture(windows, primary, image)) {
-        expect(WriteCapture(allocator, image, MessageLogFileName),
+    if (CaptureShellWindow(windows, primary, image)) {
+        expect(WriteShellCapture(allocator, image, MessageLogFileName),
                "the Message Log capture is written");
     } else {
         expect(false, "the main window is captured with the Message Log panel");
@@ -561,7 +502,8 @@ void CheckMessageLog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindo
     expect(retire.IsPrompting() && modal != nullptr && windows.ActiveModalWindow() == modal,
            "the Retire Stable IDs prompt is the active modal window");
     ShellImage promptImage(allocator);
-    if (modal != nullptr && DrawShellFrames(windows) && Capture(windows, *modal, promptImage)) {
+    if (modal != nullptr && DrawShellFrames(windows) &&
+        CaptureShellWindow(windows, *modal, promptImage)) {
         const PixelRect body{.left = 0,
                              .top =
                                  promptImage.height < TitleBarSampleRows ? 0 : TitleBarSampleRows,
@@ -569,7 +511,7 @@ void CheckMessageLog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindo
                              .bottom = promptImage.height};
         expect(HasMarksOnOwnBackground(promptImage.View(), body),
                "the Retire Stable IDs prompt is drawn");
-        expect(WriteCapture(allocator, promptImage, SparksRetirePromptFileName),
+        expect(WriteShellCapture(allocator, promptImage, SparksRetirePromptFileName),
                "the Retire Stable IDs capture is written");
     } else {
         expect(false, "the Retire Stable IDs prompt is captured");
@@ -631,8 +573,8 @@ void CheckPanelPlaces(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
            "the new panel window has the default 1000x600 content size");
     {
         ShellImage image(allocator);
-        expect(Capture(windows, window, image) &&
-                   WriteCapture(allocator, image, PanelWindowFileName),
+        expect(CaptureShellWindow(windows, window, image) &&
+                   WriteShellCapture(allocator, image, PanelWindowFileName),
                "the new panel window is captured");
     }
 
@@ -674,12 +616,12 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         ui::MenuBarButton* button = bar.Button(index);
         ui::Element* menu = opened && button != nullptr ? button->MenuContent() : nullptr;
         ShellImage image(allocator);
-        if (named && menu != nullptr && Capture(windows, primary, image)) {
+        if (named && menu != nullptr && CaptureShellWindow(windows, primary, image)) {
             auto bounds = menu->GetGeometry().WindowBounds();
             const PixelRect rect =
                 bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
             expect(HasMarksOnOwnBackground(image.View(), rect), "a module main menu is drawn");
-            expect(WriteCapture(allocator, image, fileName.View()),
+            expect(WriteShellCapture(allocator, image, fileName.View()),
                    "a module main menu capture is written");
         } else {
             expect(false, "a module main menu opens and is captured");
@@ -919,13 +861,14 @@ void CheckKeyboardShortcuts(Allocator& allocator, ui::UiWindowSet& windows, ui::
 
     // 배치에 자리가 없어 새 창에 열렸다(20.12절 STD167) — 그 창을 찍는다.
     ShellImage image(allocator);
-    if (Capture(windows, WindowOfSubject(allocator, windows, primary, view.Get()), image)) {
+    if (CaptureShellWindow(windows, WindowOfSubject(allocator, windows, primary, view.Get()),
+                           image)) {
         auto bounds = view->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect),
                "the Keyboard Shortcuts panel text is drawn");
-        expect(WriteCapture(allocator, image, KeyboardShortcutsFileName),
+        expect(WriteShellCapture(allocator, image, KeyboardShortcutsFileName),
                "the Keyboard Shortcuts capture is written");
     } else {
         expect(false, "the main window is captured with the Keyboard Shortcuts panel");
@@ -1057,12 +1000,12 @@ void CheckElementTree(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
     expect(selected && !view->DetailsText().IsEmpty(),
            "choosing the status bar label row shows its details");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, viewWindow, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, viewWindow, image)) {
         auto bounds = view->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the Element Tree rows are drawn");
-        expect(WriteCapture(allocator, image, ElementTreeFileName),
+        expect(WriteShellCapture(allocator, image, ElementTreeFileName),
                "the Element Tree capture is written");
     } else {
         expect(false, "the main window is captured with the Element Tree panel");
@@ -1119,8 +1062,8 @@ void CheckElementTreePick(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
            "the release after a pick is consumed and the picker is unhooked");
     expect(app.DebugHighlightTarget().Get() == hit, "the picked element stays highlighted");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
-        expect(WriteCapture(allocator, image, ElementTreePickFileName),
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image)) {
+        expect(WriteShellCapture(allocator, image, ElementTreePickFileName),
                "the Element Tree pick capture is written");
     } else {
         expect(false, "the main window is captured with the picked element");
@@ -1286,10 +1229,10 @@ void CheckDrawers(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     expect(focused && browser && focused->IsWithin(*browser),
            "the Content Drawer gives focus to the Asset Browser");
     ShellImage image(allocator);
-    if (Capture(windows, primary, image)) {
+    if (CaptureShellWindow(windows, primary, image)) {
         const PixelRect rect = ToPixelRect(bodyRect, image.width, image.height);
         expect(HasMarksOnOwnBackground(image.View(), rect), "the Content Drawer body is drawn");
-        expect(WriteCapture(allocator, image, ContentDrawerFileName),
+        expect(WriteShellCapture(allocator, image, ContentDrawerFileName),
                "the Content Drawer capture is written");
     } else {
         expect(false, "the main window is captured with the Content Drawer");
@@ -1312,8 +1255,8 @@ void CheckDrawers(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     expect(logSettled && logOverlay != nullptr && logOverlay->Openness() == 1.0f && dock &&
                drawers.PanelContent(OutputLogDrawerId),
            "the Output Log drawer opens with its Dock in Layout button");
-    if (Capture(windows, primary, image)) {
-        expect(WriteCapture(allocator, image, OutputLogDrawerFileName),
+    if (CaptureShellWindow(windows, primary, image)) {
+        expect(WriteShellCapture(allocator, image, OutputLogDrawerFileName),
                "the Output Log drawer capture is written");
     } else {
         expect(false, "the main window is captured with the Output Log drawer");
@@ -1352,6 +1295,21 @@ void CheckFileNotices(const ShellContent& content, ShellFileNotices& fileNotices
            "the user file failure notification has Show Log and its expire time (STD95)");
     fileNotices.ReportKeyBindings(ErrorCode::None);
     fileNotices.ReportLayout(ErrorCode::None);
+}
+
+// 엔진 대기 작업(셰이더 묶음 다시 만들기 등 — 자기 Background 진행 작업을 연다)을 끝내고 hub 사건을
+// 거둔다. 진행 검사는 다른 작업이 없는 hub를 전제한다. FinishAll은 일 구간이 닫힐 때까지 막고,
+// 공급자는 진행 작업을 일 구간 안에서 닫으므로 돌아오면 그 작업도 끝났다(시간 대기 없음).
+void FinishEnginePendingWork(ModuleLoader& modules, ShellProgress& progress,
+                             const auto& expect) noexcept {
+    if (PendingWorkRegistry* registry = modules.Services().Find<PendingWorkRegistry>()) {
+        expect(registry->FinishAll().IsOk(),
+               "the engine pending work finishes before the progress checks");
+    }
+
+    (void)progress.Pull();
+    expect(progress.Model().TrackedCount() == 0,
+           "no progress task is live before the progress checks");
 }
 
 // 진행 표시 검사다(28장 28.6절 ST5f1). 진짜 hub에 Background 작업을 열어 Pull이 그 작업을 보고
@@ -1403,13 +1361,13 @@ void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(content.progress->ShownText() == "Cooking packages (+2 more)",
            "the status bar progress text counts the other tasks");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image)) {
         auto bounds = content.progress->Root()->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect),
                "the status bar progress area is drawn");
-        expect(WriteCapture(allocator, image, StatusBarProgressFileName),
+        expect(WriteShellCapture(allocator, image, StatusBarProgressFileName),
                "the status bar progress capture is written");
     } else {
         expect(false, "the main window is captured with the status bar progress area");
@@ -1478,12 +1436,12 @@ void CheckProgressList(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
 
     expect(opened->CanCancel(row), "the progress list task can be cancelled");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image)) {
         auto bounds = opened->Root()->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the progress list is drawn");
-        expect(WriteCapture(allocator, image, StatusBarProgressListFileName),
+        expect(WriteShellCapture(allocator, image, StatusBarProgressListFileName),
                "the progress list capture is written");
     } else {
         expect(false, "the main window is captured with the progress list");
@@ -1549,10 +1507,10 @@ void CheckProgressWindow(Allocator& allocator, ui::UiWindowSet& windows,
     expect(window != nullptr && windows.ActiveModalWindow() == window,
            "the progress window is the active modal window");
     ShellImage image(allocator);
-    if (window != nullptr && Capture(windows, *window, image)) {
+    if (window != nullptr && CaptureShellWindow(windows, *window, image)) {
         const PixelRect rect{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the progress window is drawn");
-        expect(WriteCapture(allocator, image, ProgressWindowFileName),
+        expect(WriteShellCapture(allocator, image, ProgressWindowFileName),
                "the progress window capture is written");
     } else {
         expect(false, "the progress window is captured");
@@ -1625,7 +1583,7 @@ void CheckProjectRebuildWindow(Allocator& allocator, ui::UiWindowSet& windows,
     }
 
     ShellImage image(allocator);
-    if (modal != nullptr && Capture(windows, *modal, image)) {
+    if (modal != nullptr && CaptureShellWindow(windows, *modal, image)) {
         const PixelRect title{.left = 0,
                               .top = 0,
                               .right = image.width,
@@ -1637,7 +1595,7 @@ void CheckProjectRebuildWindow(Allocator& allocator, ui::UiWindowSet& windows,
             .left = 0, .top = title.bottom, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body),
                "the project rebuild window body is drawn");
-        expect(WriteCapture(allocator, image, ProjectRebuildWindowFileName),
+        expect(WriteShellCapture(allocator, image, ProjectRebuildWindowFileName),
                "the project rebuild window capture is written");
     } else {
         expect(false, "the project rebuild window is captured");
@@ -1707,7 +1665,8 @@ void CheckAutosaveRestoreWindow(Allocator& allocator, ui::UiWindowSet& windows,
     }
 
     ShellImage image(allocator);
-    if (modal != nullptr && DrawShellFrames(windows) && Capture(windows, *modal, image)) {
+    if (modal != nullptr && DrawShellFrames(windows) &&
+        CaptureShellWindow(windows, *modal, image)) {
         const PixelRect title{.left = 0,
                               .top = 0,
                               .right = image.width,
@@ -1719,7 +1678,7 @@ void CheckAutosaveRestoreWindow(Allocator& allocator, ui::UiWindowSet& windows,
             .left = 0, .top = title.bottom, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body),
                "the autosave restore window body is drawn");
-        expect(WriteCapture(allocator, image, AutosaveRestoreFileName),
+        expect(WriteShellCapture(allocator, image, AutosaveRestoreFileName),
                "the autosave restore window capture is written");
     } else {
         expect(false, "the autosave restore window is captured");
@@ -1805,12 +1764,12 @@ void CheckAssetFieldMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     ui::Element* menu = opened ? combo->MenuContent() : nullptr;
     expect(menu != nullptr, "the asset field menu opens");
     ShellImage image(allocator);
-    if (menu != nullptr && Capture(windows, window, image)) {
+    if (menu != nullptr && CaptureShellWindow(windows, window, image)) {
         auto bounds = menu->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the asset field menu is drawn");
-        expect(WriteCapture(allocator, image, AssetFieldMenuFileName),
+        expect(WriteShellCapture(allocator, image, AssetFieldMenuFileName),
                "the asset field menu capture is written");
     } else {
         expect(false, "the asset field menu is captured");
@@ -1914,6 +1873,11 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                row->BlockAt(1)->command == AssetEditorFindInAssetBrowserCommand &&
                row->BlockAt(1)->label.SourcePattern() == "Browse",
            "the asset window tool bar has Save and Browse");
+    // 엔진 콘텐츠라 읽기 전용이고 툴바 줄 끝에 Read Only 표시가 붙는다(MaterialEditor 5.7절 ME1b4
+    // 세부 5 — 묶음 수는 그대로다).
+    ui::Element* badge = assetEditors->FindReadOnlyBadge(entry.id);
+    expect(assetEditors->IsReadOnly(entry.id) && badge != nullptr && badge->Parent() != nullptr,
+           "the engine asset window is read-only with the Read Only badge");
     const ShellStatusBar* status = assetEditors->FindStatusBar(entry.id);
     const ShellMenuToolBar* statusToolBar = assetEditors->FindStatusToolBar(entry.id);
     expect(status != nullptr && status->statusText != nullptr &&
@@ -1925,12 +1889,12 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                assetEditors->FindWindow(entry.id) == window && assetEditors->Count() == before + 1,
            "opening the asset again brings back its window");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
         auto bounds = details->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the asset window rows are drawn");
-        expect(WriteCapture(allocator, image, AssetPropertiesFileName),
+        expect(WriteShellCapture(allocator, image, AssetPropertiesFileName),
                "the asset window capture is written");
     } else {
         expect(false, "the asset window is captured");
@@ -1976,6 +1940,29 @@ Optional<usize> MaterialWindowNodeCount(GraphEditing* graphs, ShellAssets& asset
     return count;
 }
 
+// 머티리얼 창 캔버스 지우기 몸짓 결과다(경로가 모두 처리되었는지, Delete를 받은 쪽이 있는지).
+struct MaterialCanvasDelete {
+    bool routed = false;
+    bool handled = false;
+};
+
+// 머티리얼 창 빈 캔버스를 눌러 초점을 주고 Ctrl+A·Delete를 보낸다(area는 창 내용 칸 — 셸 명령 셋 →
+// 캔버스 경로).
+MaterialCanvasDelete RouteMaterialCanvasDelete(ui::UiWindow& window,
+                                               const Box2<float>& area) noexcept {
+    ui::Application& app = window.App();
+    const Vec2 point{area.min.x + (area.max.x - area.min.x) * MaterialWindowCanvasClickX,
+                     area.min.y + (area.max.y - area.min.y) * MaterialWindowCanvasClickY};
+    auto down = app.RoutePointer({.type = ui::PointerEventType::Down, .position = point});
+    auto up = app.RoutePointer({.type = ui::PointerEventType::Up, .position = point});
+    const bool selected =
+        down && up && RouteSelfTestChord(app, input::Key::LeftControl, input::Key::A);
+    auto deleted = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete));
+    auto released = app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Delete));
+    return {.routed = selected && deleted.IsOk() && released.IsOk(),
+            .handled = deleted.IsOk() && deleted.Value()};
+}
+
 // 머티리얼 창 그래프 편집 검사다(MaterialEditor 5.2절 ME1c1 완료 기준 — 그래프 편집·undo 하나):
 // 빈 캔버스를 눌러 초점을 주고 Ctrl+A·Delete로 노드를 지우면 노드가 줄고 패키지가 dirty다. Ctrl+Z
 // 한 번이 지우기 전 노드 수로 되돌린다(셸 명령 셋 → 캔버스 → 그래프 세션 기록부 경로).
@@ -1990,36 +1977,162 @@ void CheckMaterialGraphEdit(ui::UiWindow& window, ui::Element& content, ShellAss
         return;
     }
 
-    ui::Application& app = window.App();
-    const Box2<float> area = bounds.Value();
-    const Vec2 point{area.min.x + (area.max.x - area.min.x) * MaterialWindowCanvasClickX,
-                     area.min.y + (area.max.y - area.min.y) * MaterialWindowCanvasClickY};
-    auto down = app.RoutePointer({.type = ui::PointerEventType::Down, .position = point});
-    auto up = app.RoutePointer({.type = ui::PointerEventType::Up, .position = point});
-    const bool selected =
-        down && up && RouteSelfTestChord(app, input::Key::LeftControl, input::Key::A);
-    auto deleted = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete));
-    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Delete));
+    const MaterialCanvasDelete deleted = RouteMaterialCanvasDelete(window, bounds.Value());
     const Optional<usize> edited = MaterialWindowNodeCount(graphs, assets, assetEditors, asset);
     const EditorPackageInfo* package = assets.Session().Packages().Find(asset);
-    expect(selected && deleted && deleted.Value() && edited.HasValue() &&
+    expect(deleted.routed && deleted.handled && edited.HasValue() &&
                edited.Value() < before.Value() && package != nullptr && package->dirty,
            "Ctrl+A and Delete in the material graph remove nodes and dirty the package");
-    const bool undone = RouteSelfTestChord(app, input::Key::LeftControl, input::Key::Z);
+    const bool undone = RouteSelfTestChord(window.App(), input::Key::LeftControl, input::Key::Z);
     const Optional<usize> restored = MaterialWindowNodeCount(graphs, assets, assetEditors, asset);
     expect(undone && restored.HasValue() && restored.Value() == before.Value(),
            "one Ctrl+Z in the material window restores the deleted nodes");
 }
 
-// 머티리얼 창 검사다(MaterialEditor 5.8절 ME1c1·5.10절): 엔진 머티리얼을 종류 등록부로 열면
-// EditorMaterial 편집기 창(독 영역 — Viewport·Details·Graph)이 열린다. 그려졌는지 보고 캡처를
-// MaterialWindow.ppm에 쓴 뒤, Details 탭에서 에셋 칸 메뉴 검사를 하고(같은 머티리얼 객체 — Preview
-// Mesh), 그래프 편집·undo 하나를 보고 닫는다. 패키지는 열린 채다(Save Content 검사가 쓴다).
-void CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
-                         AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
-                         const ShellExtensions& extensions, const auto& expect) noexcept {
+// 에셋 창 Save 명령 목록이다(창 메뉴 막대 채우기 문맥 — 툴바 Save 단추와 같은 목록, 없으면 null).
+const ui::CommandList* AssetWindowSaveCommands(ShellAssetEditors& assetEditors,
+                                               AssetId asset) noexcept {
+    const ShellMenuBar* bar = assetEditors.FindMenuBar(asset);
+    return bar != nullptr ? bar->FillContext().FindCommands(AssetEditorSaveCommand) : nullptr;
+}
+
+// element와 그 조상이 모두 켜져 있는지다(꺼진 조상 아래 요소는 입력을 받지 않는다).
+bool SelfTestEnabledInTree(const ui::Element& element) noexcept {
+    for (const ui::Element* at = &element; at != nullptr; at = at->Parent()) {
+        if (!at->IsEnabled()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 머티리얼 창 읽기 전용 검사다(MaterialEditor 5.7절 ME1b4 세부 6 — 엔진 머티리얼 창): 창이
+// 읽기 전용이고 Read Only 표시(이유 Content)가 툴바 줄에 붙었으며 Save 명령이 꺼졌다. 캔버스
+// Ctrl+A·Delete는 노드를 지우지 않고 패키지도 dirty가 아니다. Details의 에셋 칸 메뉴는 꺼진 행
+// 안이다. 캔버스 명령(Copy 켜짐, Paste·Delete·Auto Arrange 꺼짐)은 편집기 내용 검사가 본다.
+void CheckMaterialReadOnly(ui::UiWindowSet& windows, ui::UiWindow& window, ui::Element& content,
+                           ShellAssets& assets, ShellAssetEditors& assetEditors,
+                           GraphEditing* graphs, AssetId asset, const auto& expect) noexcept {
+    ui::Element* badge = assetEditors.FindReadOnlyBadge(asset);
+    const Optional<ReadOnlyBadgeReason> reason = assetEditors.FindReadOnlyReason(asset);
+    expect(assetEditors.IsReadOnly(asset) && badge != nullptr && badge->Parent() != nullptr &&
+               reason.HasValue() && *reason == ReadOnlyBadgeReason::Content,
+           "the engine material window is read-only with the Read Only badge");
+    const ui::CommandList* save = AssetWindowSaveCommands(assetEditors, asset);
+    expect(save != nullptr && !save->IsEnabled(AssetEditorSaveCommand),
+           "Save is off in the read-only material window");
+
+    const Optional<usize> before = MaterialWindowNodeCount(graphs, assets, assetEditors, asset);
+    auto bounds = content.GetGeometry().WindowBounds();
+    expect(before.HasValue() && before.Value() > 0 && bounds.IsOk(),
+           "the read-only material window has a graph session with nodes");
+    if (before && bounds) {
+        const MaterialCanvasDelete deleted = RouteMaterialCanvasDelete(window, bounds.Value());
+        const Optional<usize> after = MaterialWindowNodeCount(graphs, assets, assetEditors, asset);
+        const EditorPackageInfo* package = assets.Session().Packages().Find(asset);
+        expect(deleted.routed && after.HasValue() && after.Value() == before.Value() &&
+                   package != nullptr && !package->dirty,
+               "Ctrl+A and Delete leave the read-only material graph unchanged");
+    }
+
+    auto* grid =
+        FindSelfTestElement<ui::PropertyGrid>(content, [](ui::PropertyGrid&) { return true; });
+    const bool filtered = grid != nullptr && grid->SetSearchText(AssetFieldMenuSearch).IsOk() &&
+                          grid->ExpandAll().IsOk() && DrawShellFrames(windows);
+    auto* combo = filtered ? FindSelfTestElement<ui::ComboButton>(
+                                 content,
+                                 [](ui::ComboButton& candidate) {
+                                     return ui::ElementCast<ui::ComboBox>(&candidate) == nullptr;
+                                 })
+                           : nullptr;
+    expect(combo != nullptr && !SelfTestEnabledInTree(*combo),
+           "the read-only material Details rows are off");
+}
+
+// 머티리얼 사본 편집 검사다(MaterialEditor 5.7절 ME1b4 세부 5 — self-test 프로젝트만): 엔진
+// 머티리얼을 `/Game/Materials`로 복사해 열면 읽기 전용이 아니고 표시도 없다. 그 창에서 에셋 칸 메뉴
+// 검사(AssetFieldMenu.ppm), 그래프 편집·undo, 편집기 내용 검사(Home·연결선·Auto Arrange·클립보드)를
+// 한다. 끝으로 Ctrl+A·Delete로 고치면 창 Save 명령이 켜지고, 실행하면 저장되어 dirty가 풀린다(Save
+// Content 검사가 dirty 없음에서 시작한다). 창을 닫는다(패키지는 열린 채 — Save Content 검사가
+// 쓴다). 반환은 사본 id다(만들지 못했으면 null).
+AssetId CheckMaterialCopy(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                          AssetKindRegistry& kinds, ShellAssetEditors& assetEditors,
+                          const ShellExtensions& extensions, TypeId type,
+                          const auto& expect) noexcept {
+    AssetOperationReport report(allocator);
+    auto made =
+        assets.Session().Copy(MaterialWindowSelfTestPath, MaterialWindowCopyDirectory, report);
+    if (!made) {
+        // 원인을 남긴다(조용한 실패 금지 — 엔진 콘텐츠 쓰기 보호와 복제의 관계를 본다).
+        Log::Error(LogEditorFramework, "The engine material copy failed ({Error}, {Diagnostic})",
+                   ErrorCodeName(made.Error()), AssetDiagnosticName(report.diagnostic.code));
+    }
+
+    const bool copied = made && !(report.id == AssetId{});
+    expect(copied, "the engine material copies into /Game for the material edit checks");
+    if (!copied) {
+        return AssetId{};
+    }
+
+    const AssetId copy = report.id;
+    const bool opened = kinds.Open(type, copy).IsOk();
+    ui::UiWindow* window = assetEditors.FindWindow(copy);
+    ui::Element* content = assetEditors.FindContent(copy);
+    expect(opened && window != nullptr && content != nullptr && !assetEditors.IsReadOnly(copy) &&
+               assetEditors.FindReadOnlyBadge(copy) == nullptr,
+           "the /Game material copy opens editable without the Read Only badge");
+    if (!opened || window == nullptr || content == nullptr || !DrawShellFrames(windows)) {
+        (void)assetEditors.Close(copy);
+        (void)DrawShellFrames(windows);
+        return AssetId{};
+    }
+
+    CheckAssetFieldMenu(allocator, windows, *window, *content, expect);
+    expect(DrawShellFrames(windows), "the material window draws after the asset field menu");
+    CheckMaterialGraphEdit(*window, *content, assets, assetEditors, extensions.Graphs(), copy,
+                           expect);
+    // 내용 안 동작(Home·연결선 모양·툴바 Auto Arrange)은 편집기 모듈의 검사가 본다(ME1c2 세부 9).
+    expect(extensions.RunAssetEditorSelfCheck(type, *content, {}),
+           "the material editor checks its window content");
+    expect(DrawShellFrames(windows), "the material window draws after its content check");
+
+    auto bounds = content->GetGeometry().WindowBounds();
+    const MaterialCanvasDelete deleted =
+        bounds ? RouteMaterialCanvasDelete(*window, bounds.Value()) : MaterialCanvasDelete{};
+    // 결과 노드는 지워지지 않는다(정의에 CanDelete 없음 — UE CanUserDeleteNode 거짓, 5.8절 ME1c2c).
+    const Optional<usize> remaining =
+        MaterialWindowNodeCount(extensions.Graphs(), assets, assetEditors, copy);
+    expect(deleted.handled && remaining.HasValue() && remaining.Value() == 1,
+           "Ctrl+A and Delete keep only the result node of the /Game material copy");
+    const EditorPackageInfo* package = assets.Session().Packages().Find(copy);
+    const ui::CommandList* save = AssetWindowSaveCommands(assetEditors, copy);
+    const bool canSave = deleted.handled && package != nullptr && package->dirty &&
+                         save != nullptr && save->IsEnabled(AssetEditorSaveCommand);
+    expect(canSave, "editing the /Game material copy turns Save on");
+    const bool saved = canSave && save->Execute(AssetEditorSaveCommand);
+    package = assets.Session().Packages().Find(copy);
+    expect(saved && package != nullptr && !package->dirty,
+           "Save writes the edited /Game material copy");
+    expect(assetEditors.Close(copy).IsOk() && DrawShellFrames(windows) &&
+               assetEditors.FindWindow(copy) == nullptr &&
+               assets.Session().Packages().Find(copy) != nullptr,
+           "the /Game material copy window closes and keeps the package");
+    return copy;
+}
+
+// 머티리얼 창 검사다(MaterialEditor 5.8절 ME1c1·5.10절, 5.7절 ME1b4 세부 5): 엔진 머티리얼을 종류
+// 등록부로 열면 EditorMaterial 편집기 창(독 영역 — Viewport·Details·Graph)이 읽기 전용으로 열린다.
+// 내용과 Read Only 표시가 그려졌는지 보고 캡처를 MaterialWindow.ppm에 쓴 뒤, 읽기 전용 검사와
+// 편집기 내용 검사(읽기 전용 갈래)를 하고 닫는다. 패키지는 열린 채다(Save Content 검사가 쓴다).
+// self-test 프로젝트면 이어서 `/Game` 사본으로 편집 검사를 한다(사용자 프로젝트는 쓰지 않는다 —
+// STD58). 반환은 열린 채 남은 `/Game` 사본 id다(없으면 null — Save Content 검사 대상).
+AssetId CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                            AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                            const ShellExtensions& extensions, bool scratchProject,
+                            const auto& expect) noexcept {
     if (assetEditors == nullptr) {
-        return;
+        return AssetId{};
     }
 
     auto path = ParseLogicalPath(allocator, MaterialWindowSelfTestPath);
@@ -2027,7 +2140,7 @@ void CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
                       : Result<const AssetIndexEntry*>::Failure(path.Error());
     if (!found) {
         expect(false, "the engine material for the material window is in the index");
-        return;
+        return AssetId{};
     }
 
     const AssetIndexEntry& entry = *found.Value();
@@ -2042,34 +2155,331 @@ void CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
         expect(false, "the material editor window is shown");
         (void)assetEditors->Close(entry.id);
         (void)DrawShellFrames(windows);
-        return;
+        return AssetId{};
     }
 
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
         auto bounds = content->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect),
                "the material editor window content is drawn");
-        expect(WriteCapture(allocator, image, MaterialWindowFileName),
+        ui::Element* badge = assetEditors->FindReadOnlyBadge(entry.id);
+        auto badgeBounds = badge != nullptr ? badge->GetGeometry().WindowBounds()
+                                            : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+        const PixelRect badgeRect =
+            badgeBounds ? ToPixelRect(badgeBounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), badgeRect),
+               "the material editor window draws the Read Only badge");
+        expect(WriteShellCapture(allocator, image, MaterialWindowFileName),
                "the material editor window capture is written");
     } else {
         expect(false, "the material editor window is captured");
     }
 
-    CheckAssetFieldMenu(allocator, windows, *window, *content, expect);
-    expect(DrawShellFrames(windows), "the material window draws after the asset field menu");
-    CheckMaterialGraphEdit(*window, *content, assets, *assetEditors, extensions.Graphs(), entry.id,
-                           expect);
-    // 내용 안 동작(Home·연결선 모양·툴바 Auto Arrange)은 편집기 모듈의 검사가 본다(ME1c2 세부 9).
+    // 캡처한 그대로(검색·펼침 전)의 Details 값 칸도 꺼져 있어야 흐리게 그려진다(5.7절 ME1b4 세부
+    // 6 — 캡처에서 읽기 전용 값 칸이 흐려지지 않은 것을 본 뒤 더한 검사).
+    auto* grid =
+        FindSelfTestElement<ui::PropertyGrid>(*content, [](ui::PropertyGrid&) { return true; });
+    auto* valueCheck =
+        grid != nullptr
+            ? FindSelfTestElement<ui::CheckBox>(*grid, [](ui::CheckBox&) { return true; })
+            : nullptr;
+    expect(valueCheck != nullptr && !SelfTestEnabledInTree(*valueCheck),
+           "the read-only material Details value cells are off as captured");
+    CheckMaterialReadOnly(windows, *window, *content, assets, *assetEditors, extensions.Graphs(),
+                          entry.id, expect);
+    expect(DrawShellFrames(windows), "the material window draws after its read-only checks");
     expect(extensions.RunAssetEditorSelfCheck(entry.type, *content, {}),
-           "the material editor checks its window content");
+           "the material editor checks its read-only window content");
     expect(DrawShellFrames(windows), "the material window draws after its content check");
     expect(assetEditors->Close(entry.id).IsOk() && DrawShellFrames(windows) &&
                assetEditors->FindWindow(entry.id) == nullptr &&
                assets.Session().Packages().Find(entry.id) != nullptr,
            "the material editor window closes and keeps the package");
+    if (!scratchProject) {
+        return AssetId{};
+    }
+
+    return CheckMaterialCopy(allocator, windows, assets, kinds, *assetEditors, extensions,
+                             entry.type, expect);
+}
+
+// 머티리얼 창 그래프의 단 하나뿐인 노드와 그 자리다(새 머티리얼 저장 왕복 — ME1d 세부 6).
+struct MaterialWindowNode {
+    ObjectHandle object{};
+    DocumentId document{};
+    Guid graph{};
+    Guid node{};
+    Vec2 position{};
+};
+
+// 머티리얼 창 그래프가 그래프 하나·노드 하나면 그 노드다(아니거나 세션이 없거나 읽지 못하면
+// 비었다).
+Optional<MaterialWindowNode> FindMaterialWindowSingleNode(GraphEditing* graphs, ShellAssets& assets,
+                                                          ShellAssetEditors& assetEditors,
+                                                          AssetId asset) noexcept {
+    AssetDocument* document = assetEditors.FindDocument(asset);
+    if (graphs == nullptr || document == nullptr) {
+        return {};
+    }
+
+    EditorPackageSet& set = assets.Session().Packages();
+    auto object = set.Registry().FindChild(set.Access(), document->Package(), "");
+    GraphEditSession* session = object ? graphs->Find(asset, object.Value()) : nullptr;
+    if (session == nullptr) {
+        return {};
+    }
+
+    auto read = session->Read();
+    if (!read) {
+        return {};
+    }
+
+    const nodegraph::GraphDocument& graph = read.Value().Document();
+    const nodegraph::GraphDocumentLayout& layout = read.Value().Layout();
+    if (graph.graphs.Size() != 1 || graph.graphs[0].nodes.Size() != 1 ||
+        layout.graphs.Size() != 1 || layout.graphs[0].nodes.Size() != 1) {
+        return {};
+    }
+
+    return MaterialWindowNode{.object = object.Value(),
+                              .document = document->Id(),
+                              .graph = graph.graphs[0].id,
+                              .node = graph.graphs[0].nodes[0].id,
+                              .position = layout.graphs[0].nodes[0].position};
+}
+
+// 머티리얼 창 노드 하나를 셸 그래프 명령(SetLayout)으로 position에 옮긴다(기록 한 단계). 성공이면
+// 참이다. 배치를 새로 만들어 position 말고는 기본값이 된다 — 기본 배치뿐인 새 머티리얼 결과 노드
+// 전용이다(다른 노드에 쓰려면 지금 배치를 복사해 position만 바꾼다).
+bool MoveMaterialWindowNode(Allocator& allocator, ShellAssetEditors& assetEditors,
+                            const MaterialWindowNode& node, Vec2 position) noexcept {
+    GraphCommands* commands = assetEditors.Editing().GraphCommandsOf();
+    if (commands == nullptr) {
+        return false;
+    }
+
+    nodegraph::NodeLayout layout(allocator);
+    layout.node = node.node;
+    layout.position = position;
+    nodegraph::GraphCommandList list(allocator);
+    if (!list.SetLayout(node.graph, node.node, layout)) {
+        return false;
+    }
+
+    CommandHeader header;
+    header.document = node.document;
+    const CommandResult done = commands->Execute(header, node.object, list, "Move Node");
+    return done.status == CommandStatus::Success;
+}
+
+// 머티리얼 편집기 시험 머티리얼 검사다(MaterialEditor 5.8절 ME1d 세부 6): `/Engine/Editor` 시험
+// 머티리얼(텍스처 샘플 포함)을 종류 등록부로 열면 읽기 전용 머티리얼 창이고 노드 6개다. 그린 창을
+// MaterialEditor.ppm에 쓰고 닫는다(패키지는 열린 채).
+void CheckEngineTestMaterial(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                             AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                             GraphEditing* graphs, const auto& expect) noexcept {
+    if (assetEditors == nullptr) {
+        return;
+    }
+
+    auto path = ParseLogicalPath(allocator, EngineTestMaterialPath);
+    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
+                      : Result<const AssetIndexEntry*>::Failure(path.Error());
+    if (!found) {
+        expect(false, "the material editor test material is in the /Engine index");
+        return;
+    }
+
+    const AssetIndexEntry& entry = *found.Value();
+    const bool opened = kinds.Open(entry.type, entry.id).IsOk();
+    ui::UiWindow* window = assetEditors->FindWindow(entry.id);
+    ui::Element* content = assetEditors->FindContent(entry.id);
+    expect(opened && window != nullptr && content != nullptr &&
+               assetEditors->FindEditorName(entry.id) == MaterialWindowEditorName &&
+               assetEditors->IsReadOnly(entry.id) &&
+               assetEditors->FindReadOnlyBadge(entry.id) != nullptr,
+           "the material editor test material opens read-only in the material editor");
+    if (!opened || window == nullptr || content == nullptr || !DrawShellFrames(windows)) {
+        (void)assetEditors->Close(entry.id);
+        (void)DrawShellFrames(windows);
+        return;
+    }
+
+    const Optional<usize> nodes = MaterialWindowNodeCount(graphs, assets, *assetEditors, entry.id);
+    expect(nodes.HasValue() && nodes.Value() == EngineTestMaterialNodeCount,
+           "the material editor test material shows its six nodes");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
+        auto bounds = content->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect),
+               "the material editor test material window content is drawn");
+        expect(WriteShellCapture(allocator, image, EngineTestMaterialFileName),
+               "the material editor test material capture is written");
+    } else {
+        expect(false, "the material editor test material window is captured");
+    }
+
+    expect(assetEditors->Close(entry.id).IsOk() && DrawShellFrames(windows) &&
+               assetEditors->FindWindow(entry.id) == nullptr,
+           "the material editor test material window closes");
+}
+
+// 새 머티리얼 저장 왕복 검사다(MaterialEditor 5.8절 ME1d 세부 6 — MED13, self-test 프로젝트만):
+// Material 종류의 만드는 함수가 `/Game` 머티리얼을 만들고(색인에 있고 저장·닫힌 채, 편집기는 열리지
+// 않는다 — UE), 열면 편집할 수 있는 창에 결과 노드 하나가 (0, 0)에 있다. 셸 그래프 명령으로 결과
+// 노드를 옮기면 dirty이고 창 Save 명령이 저장한다. 창과 패키지를 닫고 다시 열면(디스크에서) 같은
+// 노드가 옮긴 자리에 있다. 끝에 창을 닫는다.
+void CheckNewMaterial(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                      AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                      GraphEditing* graphs, const auto& expect) noexcept {
+    if (assetEditors == nullptr) {
+        return;
+    }
+
+    // Material 타입은 엔진 기본 머티리얼의 색인 항목에서 얻는다(셸은 머티리얼 모듈을 모른다).
+    auto enginePath = ParseLogicalPath(allocator, MaterialWindowSelfTestPath);
+    auto engine = enginePath ? assets.Session().Service().Index().FindByPath(enginePath.Value())
+                             : Result<const AssetIndexEntry*>::Failure(enginePath.Error());
+    if (!engine) {
+        expect(false, "the engine material gives the Material type for the new material check");
+        return;
+    }
+
+    const TypeId type = engine.Value()->type;
+    expect(kinds.CanCreate(type), "the Material kind can create new materials");
+    auto made = kinds.Create({.path = NewMaterialSelfTestPath, .type = type});
+    const bool created = made && !made.Value().IsNull();
+    expect(created, "the Material kind creates a new /Game material");
+    if (!created) {
+        return;
+    }
+
+    const AssetId id = made.Value();
+    auto indexed = assets.Session().Service().Index().FindById(id);
+    expect(indexed && indexed.Value()->type == type &&
+               assets.Session().Packages().Find(id) == nullptr &&
+               assetEditors->FindWindow(id) == nullptr,
+           "the new material is indexed, saved and closed without opening an editor");
+    const bool opened = kinds.Open(type, id).IsOk() && DrawShellFrames(windows);
+    expect(opened && assetEditors->FindWindow(id) != nullptr && !assetEditors->IsReadOnly(id),
+           "the new material opens editable in the material editor");
+    if (!opened) {
+        (void)assetEditors->Close(id);
+        (void)DrawShellFrames(windows);
+        return;
+    }
+
+    const Optional<MaterialWindowNode> result =
+        FindMaterialWindowSingleNode(graphs, assets, *assetEditors, id);
+    expect(result.HasValue() && result.Value().position.x == 0.0f &&
+               result.Value().position.y == 0.0f,
+           "the new material has one result node at the origin");
+    const Vec2 target{NewMaterialMovedX, NewMaterialMovedY};
+    const bool moved = result.HasValue() &&
+                       MoveMaterialWindowNode(allocator, *assetEditors, result.Value(), target);
+    const EditorPackageInfo* package = assets.Session().Packages().Find(id);
+    expect(moved && package != nullptr && package->dirty,
+           "moving the result node dirties the new material");
+    const ui::CommandList* save = AssetWindowSaveCommands(*assetEditors, id);
+    const bool saved = moved && save != nullptr && save->IsEnabled(AssetEditorSaveCommand) &&
+                       save->Execute(AssetEditorSaveCommand);
+    package = assets.Session().Packages().Find(id);
+    expect(saved && package != nullptr && !package->dirty, "Save writes the new material");
+
+    AssetDiagnostic failure;
+    const bool closed =
+        assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&
+        assetEditors->FindWindow(id) == nullptr &&
+        assetEditors->Editing().Editing().ClosePackage(id, false, &failure).IsOk() &&
+        assets.Session().Packages().Find(id) == nullptr;
+    expect(closed, "the new material window and package close");
+    const bool reopened = closed && kinds.Open(type, id).IsOk() && DrawShellFrames(windows);
+    const Optional<MaterialWindowNode> loaded =
+        reopened ? FindMaterialWindowSingleNode(graphs, assets, *assetEditors, id)
+                 : Optional<MaterialWindowNode>{};
+    expect(loaded.HasValue() && result.HasValue() && loaded.Value().node == result.Value().node &&
+               loaded.Value().position.x == NewMaterialMovedX &&
+               loaded.Value().position.y == NewMaterialMovedY,
+           "the reopened new material keeps the moved result node");
+    if (assetEditors->FindWindow(id) != nullptr) {
+        expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows),
+               "the reopened new material window closes");
+    }
+}
+
+// 메시 창 검사다(MeshEditor 6.9절 MX1): self-test 프로젝트 /Game에 빈 StaticMesh·SkeletalMesh를
+// 만들어(CreateAsset — 타입 기본값) 종류 등록부로 열면 EditorMesh 편집기 창(독 영역 — Viewport 자리
+// 글·세부 탭)이 열린다. 그려졌는지 보고 캡처한 뒤 편집기 모듈 검사를 돌리고, 같은 에셋을 다시 열면
+// 같은 창인지 보고 닫는다(패키지는 열린 채다). /Game에 쓰므로 self-test 프로젝트에서만 부른다.
+void CheckMeshWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                      AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                      const ShellExtensions& extensions, const auto& expect) noexcept {
+    if (assetEditors == nullptr) {
+        return;
+    }
+
+    for (const MeshWindowSelfTestRow& row : MeshWindowSelfTestRows) {
+        auto lease = assets.Types().AcquireByToolName(
+            Span<const char>(row.toolName.Data(), row.toolName.ByteCount()));
+        if (!lease) {
+            expect(false, "the shell type session has the mesh type");
+            continue;
+        }
+
+        const TypeId type = lease.Value().Schema().id;
+        AssetOperationReport report(allocator);
+        const bool created =
+            assets.Session().CreateAsset(row.path, type, AssetCreateInitializer{}, report).IsOk();
+        expect(created, "an empty mesh asset is made in the self-test project");
+        if (!created) {
+            continue;
+        }
+
+        const AssetId id = report.id;
+        const bool opened = kinds.Open(type, id).IsOk();
+        ui::UiWindow* window = assetEditors->FindWindow(id);
+        ui::Element* content = assetEditors->FindContent(id);
+        expect(opened && window != nullptr && content != nullptr &&
+                   assetEditors->FindEditorName(id) == row.editorName &&
+                   ui::ElementCast<ui::DockManager>(content) != nullptr,
+               "the mesh opens in its mesh editor window");
+        if (!opened || window == nullptr || content == nullptr || !DrawShellFrames(windows)) {
+            expect(false, "the mesh editor window is shown");
+            (void)assetEditors->Close(id);
+            (void)DrawShellFrames(windows);
+            continue;
+        }
+
+        ShellImage image(allocator);
+        if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
+            auto bounds = content->GetGeometry().WindowBounds();
+            const PixelRect rect =
+                bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+            expect(HasMarksOnOwnBackground(image.View(), rect),
+                   "the mesh editor window content is drawn");
+            expect(WriteShellCapture(allocator, image, row.fileName),
+                   "the mesh editor window capture is written");
+        } else {
+            expect(false, "the mesh editor window is captured");
+        }
+
+        expect(extensions.RunAssetEditorSelfCheck(type, *content, {}),
+               "the mesh editor checks its window content");
+        // 다시 열면 열린 창을 앞으로 가져온다(UE 열린 편집기 — 새 창 없음).
+        expect(kinds.Open(type, id).IsOk() && assetEditors->FindWindow(id) == window &&
+                   assetEditors->FindContent(id) == content,
+               "opening the mesh again keeps its window");
+        expect(DrawShellFrames(windows), "the mesh window draws after its content check");
+        expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&
+                   assetEditors->FindWindow(id) == nullptr &&
+                   assets.Session().Packages().Find(id) != nullptr,
+               "the mesh editor window closes and keeps the package");
+    }
 }
 
 // Open Level 대화상자 검사다(33.13절 4 ST8d5b): 명령이 켜져 있고, 열면 활성 모달 창에 선택기가
@@ -2096,10 +2506,10 @@ void CheckOpenLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     }
 
     ShellImage image(allocator);
-    if (Capture(windows, *modal, image)) {
+    if (CaptureShellWindow(windows, *modal, image)) {
         const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body), "the Open Level dialog is drawn");
-        expect(WriteCapture(allocator, image, OpenLevelFileName),
+        expect(WriteShellCapture(allocator, image, OpenLevelFileName),
                "the Open Level dialog capture is written");
     } else {
         expect(false, "the Open Level dialog is captured");
@@ -2138,10 +2548,10 @@ void CheckNewLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     }
 
     ShellImage image(allocator);
-    if (Capture(windows, *modal, image)) {
+    if (CaptureShellWindow(windows, *modal, image)) {
         const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body), "the New Level dialog is drawn");
-        expect(WriteCapture(allocator, image, NewLevelDialogFileName),
+        expect(WriteShellCapture(allocator, image, NewLevelDialogFileName),
                "the New Level dialog capture is written");
     } else {
         expect(false, "the New Level dialog is captured");
@@ -2206,12 +2616,12 @@ void CheckSettingsMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     ui::Element* menu = opened ? combo->MenuContent() : nullptr;
     expect(menu != nullptr, "the Settings menu opens");
     ShellImage image(allocator);
-    if (menu != nullptr && Capture(windows, primary, image)) {
+    if (menu != nullptr && CaptureShellWindow(windows, primary, image)) {
         auto bounds = menu->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the Settings menu is drawn");
-        expect(WriteCapture(allocator, image, ToolBarSettingsMenuFileName),
+        expect(WriteShellCapture(allocator, image, ToolBarSettingsMenuFileName),
                "the Settings menu capture is written");
     } else {
         expect(false, "the Settings menu is captured");
@@ -2280,12 +2690,12 @@ void CheckAddMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     ui::Element* menu = opened ? combo->MenuContent() : nullptr;
     expect(menu != nullptr, "the Add menu opens");
     ShellImage image(allocator);
-    if (menu != nullptr && Capture(windows, primary, image)) {
+    if (menu != nullptr && CaptureShellWindow(windows, primary, image)) {
         auto bounds = menu->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the Add menu is drawn");
-        expect(WriteCapture(allocator, image, ToolBarAddMenuFileName),
+        expect(WriteShellCapture(allocator, image, ToolBarAddMenuFileName),
                "the Add menu capture is written");
     } else {
         expect(false, "the Add menu is captured");
@@ -2302,6 +2712,9 @@ void CheckAddMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                context->types != nullptr && context->tryout == state &&
                !state->IsTryoutInProgress(),
            "the tool bar fill context has the level editor menu context");
+    expect(context != nullptr && context->assets != nullptr && context->browsing != nullptr &&
+               context->kinds != nullptr,
+           "the tool bar fill context has the asset session, browsing and kinds");
     expect(panels.Services().tryout == state, "panels receive the shell Tryout state");
 }
 
@@ -2469,12 +2882,12 @@ TypeId PickSparksDirector(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
 
     expect(target != nullptr && !root.IsEmpty(), "the Director class list has a target class");
     ShellImage image(allocator);
-    if (list != nullptr && Capture(windows, primary, image)) {
+    if (list != nullptr && CaptureShellWindow(windows, primary, image)) {
         auto bounds = list->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the Director class list is drawn");
-        expect(WriteCapture(allocator, image, ToolBarSparksMenuFileName),
+        expect(WriteShellCapture(allocator, image, ToolBarSparksMenuFileName),
                "the Sparks menu capture is written");
     } else {
         expect(false, "the Sparks menu is captured");
@@ -2542,10 +2955,10 @@ void CheckImportContentDialog(Allocator& allocator, ui::UiWindowSet& windows, ui
     }
 
     ShellImage image(allocator);
-    if (Capture(windows, *modal, image)) {
+    if (CaptureShellWindow(windows, *modal, image)) {
         const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body), "the Import Content dialog is drawn");
-        expect(WriteCapture(allocator, image, ImportContentDialogFileName),
+        expect(WriteShellCapture(allocator, image, ImportContentDialogFileName),
                "the Import Content dialog capture is written");
     } else {
         expect(false, "the Import Content dialog is captured");
@@ -2561,11 +2974,10 @@ void CheckImportContentDialog(Allocator& allocator, ui::UiWindowSet& windows, ui
 }
 
 // 편집 World subsystem 검사다(40장 40.5절 6 — WS1): 셸 편집 World가 catalog의 Navigation·
-// Physics(World 연결점이 섰다)와 ComponentAssetLoader(판정 없음 — 편집 World 컴포넌트도 에셋을
-// 읽는다)를 만들고 게임 전용 LevelLoader·Prefab은 생략하며, 설정 문맥이 셸 settings, 객체
-// Registry 이름 pool이 셸 에셋 pool이다. RenderScene·AiSystem·BodyMaterialResolver는 그
-// 모듈(WorldIntegration·Ai)이 호스트 폐포 밖이라 아직 보지 않는다(40.2절 10 — RenderScene은
-// ST9b가 WorldIntegration을 적재할 때).
+// Physics(World 연결점이 섰다)·ComponentAssetLoader(판정 없음 — 편집 World 컴포넌트도 에셋을
+// 읽는다)·RenderScene(셸이 WorldIntegration을 싣는다 — 37.13절 7)을 만들고 게임 전용
+// LevelLoader·Prefab은 생략하며, 설정 문맥이 셸 settings, 객체 Registry 이름 pool이 셸 에셋
+// pool이다. AiSystem은 그 모듈(Ai)이 호스트 폐포 밖이라 보지 않는다(40.2절 10).
 void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* settings,
                                 const NamePool& names, const auto& expect) noexcept {
     expect(world.Kind() == WorldKind::Editor && world.GetNavigationSystem() != nullptr &&
@@ -2573,6 +2985,8 @@ void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* setti
            "the editor World has the Navigation and Physics subsystems");
     expect(world.GetSubsystem<ComponentAssetLoader>() != nullptr,
            "the editor World has the component asset loader");
+    expect(world.GetSubsystem<RenderSceneSubsystem>() != nullptr,
+           "the editor World has the render scene subsystem");
     const auto skipped = [&world](StringView name) noexcept {
         for (const SkippedSubsystem& item : world.SkippedSubsystems()) {
             if (StringView(item.name) == name && item.reason == SubsystemSkipReason::NotWanted) {
@@ -2598,9 +3012,11 @@ void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* setti
 
 // New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨
 // 없이 대화상자를 열고 이름 상자(처음 초점, 비운 NewLevel)에서 Enter를 누르면 OK로 닫히고 그 경로에
-// 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 본다(CheckEditorWorldSubsystems). 확인 뒤
+// 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 보고(CheckEditorWorldSubsystems) 레벨
+// viewport 장면을 본다(RunViewportSceneSelfTest — 37.13절 8, 끝에 레벨을 닫는다). 남아 있으면
 // 닫는다(끝 검사는 열린 레벨이 없음을 본다).
 void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLevels& levels,
+                         PanelRegistry& panels, ShellSceneRendering& scenes,
                          const config::ConfigContext* settings, const NamePool& names,
                          const auto& expect) noexcept {
     const bool opened =
@@ -2622,6 +3038,8 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLe
     expect(windows.ActiveModalWindow() == nullptr, "the New Level dialog is closed after OK");
     if (World* world = levels.Session().GetWorld(); world != nullptr) {
         CheckEditorWorldSubsystems(*world, settings, names, expect);
+        expect(RunViewportSceneSelfTest(allocator, windows, panels, levels.Session(), scenes),
+               "the level viewport scene checks pass");
     } else {
         expect(false, "the new self-test level has an editor World");
     }
@@ -2634,12 +3052,14 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLe
 }
 
 // Save Content 물음 검사다(33.10절 10 ST8d2c). 머티리얼 창 검사가 열어 둔 엔진 머티리얼 패키지를
-// dirty로 표시하고(저장하지 않는다 — 엔진 콘텐츠) 나가기 사슬을 부른다. 물음이 활성 모달이고 행
-// 하나(고름 켬)를 보이는지 보고 캡처를 SaveContent.ppm에 쓴다. Cancel은 다음 할 일을 부르지 않고,
-// 고름을 끈 Save Selected는 아무것도 저장하지 않고 부르며, Don't Save도 부른다. 패키지는 dirty
-// 그대로임을 본 뒤 깨끗한 표시로 되돌린다.
+// dirty로 표시해도 물음에 들지 않음을 본다(쓰기 보호 — MaterialEditor 5.7절 ME1b4 세부 8). 이어서
+// 머티리얼 창 검사가 열어 둔 `/Game` 사본(copy — self-test 프로젝트만)을 dirty로 표시하고(저장하지
+// 않는다) 나가기 사슬을 부른다. 물음이 활성 모달이고 행 하나(고름 켬)를 보이는지 보고 캡처를
+// SaveContent.ppm에 쓴다. Cancel은 다음 할 일을 부르지 않고, 고름을 끈 Save Selected는 아무것도
+// 저장하지 않고 부르며, Don't Save도 부른다. 패키지는 dirty 그대로임을 본 뒤 깨끗한 표시로
+// 되돌린다. 사본이 없으면(사용자 프로젝트) 물음 검사는 하지 않는다(Info — STD58).
 void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
-                      ShellExitPrompts& exits, ShellSaveContent& saveContent,
+                      ShellExitPrompts& exits, ShellSaveContent& saveContent, AssetId copy,
                       const auto& expect) noexcept {
     auto path = ParseLogicalPath(allocator, MaterialWindowSelfTestPath);
     auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
@@ -2650,9 +3070,22 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
         return;
     }
 
-    const AssetId id = found.Value()->id;
-    expect(!saveContent.HasDirty() && packages.SetDirty(id, true).IsOk() && saveContent.HasDirty(),
-           "marking the engine material dirty makes Save Content dirty");
+    const AssetId engine = found.Value()->id;
+    expect(!saveContent.HasDirty() && packages.SetDirty(engine, true).IsOk() &&
+               !saveContent.HasDirty(),
+           "a dirty engine material stays out of Save Content (write-protected)");
+    (void)packages.SetDirty(engine, false);
+    if (copy.IsNull()) {
+        Log::Info(LogEditorFramework,
+                  "The Save Content prompt checks need the /Game material copy and run only in "
+                  "the self-test project");
+        return;
+    }
+
+    const AssetId id = copy;
+    expect(packages.Find(id) != nullptr && packages.SetDirty(id, true).IsOk() &&
+               saveContent.HasDirty(),
+           "marking the /Game material copy dirty makes Save Content dirty");
     ROCKS_ON_SCOPE_EXIT {
         (void)packages.SetDirty(id, false);
     };
@@ -2677,13 +3110,14 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
                check->GetState() == ui::CheckState::Checked,
            "the Save Content prompt lists the dirty package, selected");
     ShellImage image(allocator);
-    if (modal != nullptr && DrawShellFrames(windows) && Capture(windows, *modal, image)) {
+    if (modal != nullptr && DrawShellFrames(windows) &&
+        CaptureShellWindow(windows, *modal, image)) {
         const PixelRect body{.left = 0,
                              .top = image.height < TitleBarSampleRows ? 0 : TitleBarSampleRows,
                              .right = image.width,
                              .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body), "the Save Content prompt is drawn");
-        expect(WriteCapture(allocator, image, SaveContentFileName),
+        expect(WriteShellCapture(allocator, image, SaveContentFileName),
                "the Save Content capture is written");
     } else {
         expect(false, "the Save Content prompt is captured");
@@ -2734,16 +3168,16 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     }
 
     expect(recentOutlined && dynamic, "Recent Projects is filled from the recent list");
-    auto loaded = recent.Load(ProjectsSelfTestRecentDirectory);
+    auto loaded = recent.Load(SelfTestRecentDirectory);
     expect(loaded && loaded.Value() == RecentProjectsLoadState::Missing,
            "the self-test recent list starts empty");
     String existing(allocator);
     String missing(allocator);
     const bool made =
         ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectDirectory,
-                                               ProjectsSelfTestName, existing) &&
-        ShellProjectSwitch::MakeDescriptorPath(allocator, ProjectsSelfTestMissingDirectory,
-                                               ProjectsSelfTestMissingName, missing);
+                                               SelfTestProjectName, existing) &&
+        ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestMissingProjectDirectory,
+                                               SelfTestMissingProjectName, missing);
     const DateTime now = DateTime::UtcNow();
     const bool added = made && recent.Add(missing.View(), now) && recent.Add(existing.View(), now);
     expect(added && recent.Count() == 2, "the self-test recent list holds two projects");
@@ -2785,13 +3219,13 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(view.CancelButton() != nullptr && view.CancelButton()->IsEnabled(),
            "the Open Project window offers Cancel");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
         auto bounds = view.GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect),
                "the Open Project window rows are drawn");
-        expect(WriteCapture(allocator, image, ProjectsWindowFileName),
+        expect(WriteShellCapture(allocator, image, ProjectsWindowFileName),
                "the Open Project window capture is written");
     } else {
         expect(false, "the Open Project window is captured");
@@ -2799,7 +3233,7 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
 
     view.RemoveSelected();
     RecentProjects saved(allocator);
-    auto reloaded = saved.Load(ProjectsSelfTestRecentDirectory);
+    auto reloaded = saved.Load(SelfTestRecentDirectory);
     expect(view.Count() == 1 && recent.Count() == 1 && reloaded &&
                reloaded.Value() == RecentProjectsLoadState::Loaded && saved.Count() == 1 &&
                RecentProjects::IsSamePath(saved.At(0).path.View(), existing.View()),
@@ -2884,7 +3318,8 @@ void CheckStatusBarToolBar(const ShellStatusBarToolBar& statusToolBar, MenuRegis
 
 // 주 툴바 검사다(20.11절 STD164–STD166): 툴바 줄이 독 영역 위에 있고, 왼쪽 툴바 블록이 Save
 // Current Level 명령·Browse Level·구분선·Play·Resume·Pause·Skip·Stop 명령(레벨이 없어 모두 꺼지고
-// Play·Skip·Stop만 보임 — 35.14절 4) 순이며, 오른쪽 툴바에 Settings 콤보가 있다.
+// Play·Skip·Stop만 보임 — 35.14절 4)·Play Options 콤보(44.4.1 4) 순이며, 오른쪽 툴바에 Settings
+// 콤보가 있다.
 // 시험 소유자가 File 묶음에 항목을 더하면 다음 프레임 툴바가 다시 지어져 블록이 늘고, 토큰을
 // 놓으면 줄어든다. 툴바를 그렸고 캡처 ToolBar.ppm을 쓴다.
 void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -2931,9 +3366,32 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                blockIs(6 + shift, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
                blockIs(7 + shift, ui::ToolBarBlockKind::Button, ui::icons::Pause) &&
                blockIs(8 + shift, ui::ToolBarBlockKind::Button, ui::icons::Skip) &&
-               blockIs(9 + shift, ui::ToolBarBlockKind::Button, ui::icons::Stop),
-           "the main tool bar has Save, Browse Level, Add, Play, Resume, Pause, Skip and Stop in "
-           "order");
+               blockIs(9 + shift, ui::ToolBarBlockKind::Button, ui::icons::Stop) &&
+               blockIs(10 + shift, ui::ToolBarBlockKind::ComboButton, {}),
+           "the main tool bar has Save, Browse Level, Add, Play, Resume, Pause, Skip, Stop and "
+           "Play Options in order");
+    // Add 콤보는 초록 + 배지를 겹치고(44.4.1 5), Play 묶음은 backplate 칸 스타일이며 Play Options는
+    // 세션이 없어 켜진다(44.4.1 4).
+    const ui::ToolBarBlock* addBlock = main->BlockAt(ToolBarAddBlock);
+    expect(addBlock != nullptr && addBlock->overlayIcon == ShellAddContentBadgeIcon &&
+               addBlock->overlayColor == ui::ColorRef::FromTheme(ui::ThemeSlot::AccentGreen),
+           "the Add combo overlays the green plus badge");
+    constexpr StringView playStyles[] = {
+        ui::BackplateLeftPlayToolBarStyleName,   ui::BackplateLeftToolBarStyleName,
+        ui::BackplateLeftToolBarStyleName,       ui::BackplateCenterToolBarStyleName,
+        ui::BackplateCenterStopToolBarStyleName, ui::BackplateRightComboToolBarStyleName};
+    bool playStyled = main->BlockStyleName(0).IsEmpty();
+    for (usize i = 0; i < sizeof(playStyles) / sizeof(playStyles[0]); ++i) {
+        const usize index = 5 + shift + i;
+        playStyled = playStyled && main->BlockStyleName(index) == playStyles[i] &&
+                     !(main->BlockStyle(index) == main->Style());
+    }
+
+    expect(playStyled, "the Play group blocks use the backplate block styles");
+    const ui::ToolBarBlock* playOptions = main->BlockAt(10 + shift);
+    expect(playOptions != nullptr && playOptions->canExecute.IsBound() &&
+               playOptions->canExecute.Execute(),
+           "the Play Options combo is enabled without a session");
     // Play 묶음은 PlayWorld 명령이고 레벨이 없으면 모두 꺼지며 Play·Skip·Stop만 보인다(35.14절 4).
     struct PlayBlockExpectation {
         Guid command;
@@ -2974,11 +3432,11 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
            "the settings tool bar has the Settings combo");
 
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image)) {
         const PixelRect rect =
             row ? ToPixelRect(row.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the main tool bar is drawn");
-        expect(WriteCapture(allocator, image, ToolBarFileName),
+        expect(WriteShellCapture(allocator, image, ToolBarFileName),
                "the main tool bar capture is written");
     } else {
         expect(false, "the main window is captured with the main tool bar");
@@ -3084,8 +3542,9 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
 
         const bool captured =
             DrawShellFrames(windows) &&
-            Capture(windows, WindowOfSubject(allocator, windows, primary, subject), image) &&
-            WriteCapture(allocator, image, fileName);
+            CaptureShellWindow(windows, WindowOfSubject(allocator, windows, primary, subject),
+                               image) &&
+            WriteShellCapture(allocator, image, fileName);
         if (toasts != nullptr) {
             toasts->SetVisibility(shown);
         }
@@ -3106,7 +3565,8 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
         }
 
         ShellImage image(allocator);
-        return Capture(windows, *modal, image) && WriteCapture(allocator, image, fileName);
+        return CaptureShellWindow(windows, *modal, image) &&
+               WriteShellCapture(allocator, image, fileName);
     };
     // 패널 검사가 연 에셋 창은 그 검사가 닫는다(36장 36.3절 20 — 뒤 CheckAssetWindows가 새로 연다).
     const auto editorOpen = [assetEditors](AssetId asset) noexcept {
@@ -3231,7 +3691,8 @@ int32 RunShellSelfTest(
     ShellAssetEditors* assetEditors, ShellDrawers& drawers, ShellToolBar& toolBar,
     const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
-    const ShellAssetSource& assetSource, ModuleLoader& modules) noexcept {
+    const ShellAssetSource& assetSource, ModuleLoader& modules,
+    ShellSceneRendering& scenes) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -3249,13 +3710,16 @@ int32 RunShellSelfTest(
     }
 
     ShellImage image(allocator);
-    if (!Capture(windows, primary, image)) {
+    if (!CaptureShellWindow(windows, primary, image)) {
         return ExitCode(ShellExit::SelfTestFailed);
     }
 
     // 캡처 타깃은 sRGB라 테마 바탕(선형)을 sRGB로 바꿔 비교한다.
     const Color background = primary.App().Theme().Get(ui::ThemeSlot::Background).ToSRGB();
     CheckPixels(image.View(), background, content, *menu, expect);
+    // 장면 렌더(37장 ST9b1): 그리기 앞 갱신이 보낸 시험 장면 프레임을 같은 Step 뒤 캡처로 본다.
+    expect(RunSceneRenderingSelfTest(allocator, windows, scenes),
+           "the scene rendering checks pass");
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, panels, outputLog, logs, expect);
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
@@ -3276,6 +3740,7 @@ int32 RunShellSelfTest(
     CheckElementTreePick(allocator, windows, primary, content, panels, elementTree, expect);
     CheckNotifications(allocator, windows, primary, content, panels, layout, notifications, expect);
     CheckFileNotices(content, fileNotices, expect);
+    FinishEnginePendingWork(modules, progress, expect);
     CheckProgress(allocator, windows, primary, content, progress, expect);
     CheckProgressList(allocator, windows, primary, content, progress, expect);
     CheckProgressWindow(allocator, windows, content, progress, expect);
@@ -3286,12 +3751,21 @@ int32 RunShellSelfTest(
     CheckAssetWindows(
         allocator, windows, primary, assets, kinds, assetEditors,
         {.progress = progress, .extensions = extensions, .mainDrawers = *content.drawers}, expect);
-    CheckMaterialWindow(allocator, windows, assets, kinds, assetEditors, extensions, expect);
+    const AssetId materialCopy = CheckMaterialWindow(
+        allocator, windows, assets, kinds, assetEditors, extensions, scratchProject, expect);
+    CheckEngineTestMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
+                            expect);
+    if (scratchProject) {
+        CheckNewMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
+                         expect);
+        CheckMeshWindows(allocator, windows, assets, kinds, assetEditors, extensions, expect);
+    }
+
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
     CheckNewLevelDialog(allocator, windows, primary, levels, expect);
     CheckImportContentDialog(allocator, windows, primary, toolBar, expect);
     if (saveContent != nullptr) {
-        CheckSaveContent(allocator, windows, assets, exits, *saveContent, expect);
+        CheckSaveContent(allocator, windows, assets, exits, *saveContent, materialCopy, expect);
     } else {
         expect(false, "the Save Content prompt exists (asset editing started)");
     }
@@ -3317,7 +3791,8 @@ int32 RunShellSelfTest(
         expect(
             RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, settings, pick),
             "the Tryout checks pass");
-        CheckNewLevelCreate(allocator, windows, levels, settings, assets.Names(), expect);
+        CheckNewLevelCreate(allocator, windows, levels, panels, scenes, settings, assets.Names(),
+                            expect);
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");
@@ -3339,8 +3814,8 @@ int32 RunShellSelfTest(
 int32 WriteShellSnapshot(Allocator& allocator, ui::UiWindowSet& windows,
                          ui::UiWindow& primary) noexcept {
     ShellImage image(allocator);
-    if (!DrawShellFrames(windows) || !Capture(windows, primary, image) ||
-        !WriteCapture(allocator, image, SnapshotFileName)) {
+    if (!DrawShellFrames(windows) || !CaptureShellWindow(windows, primary, image) ||
+        !WriteShellCapture(allocator, image, SnapshotFileName)) {
         return ExitCode(ShellExit::SnapshotFailed);
     }
 

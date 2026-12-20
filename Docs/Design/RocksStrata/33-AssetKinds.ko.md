@@ -64,7 +64,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 ### 33.4 세부
 
 1. **표시 이름과 정렬.** 형식 칸·Filters 메뉴·선택기 형식 목록은 표시 이름(현재 언어)을 보이고 그 순서로 줄 세운다. 형식 검색어(`type:`)는 도구 이름과 표시 이름 둘 다 맞춘다.
-2. **기본 종류 표.** 지금 아이콘 표 30개를 옮기고 범주를 붙인다: 머티리얼 무리 Material, 텍스처 무리 Texture, 메시 Basic(StaticMesh)·Animation(SkeletalMesh·Skeleton·AnimationClip), 사운드 Audio, 곡선·곡선 표 Misc, InputAction·InputContext Input, PhysicalMaterial Physics, WidgetAsset UI, PrefabAsset Basic, LevelAsset Basic(ShellLevels). 형식이 TypeRegistry에 없으면 Info 로그와 그 형식만 빠진다(그 모듈이 없는 구성). 조회 오류·등록 실패는 Error 로그와 그 형식만 빠진다(나머지 종류는 그대로 — 셸은 계속).
+2. **기본 종류 표.** 지금 아이콘 표 30개를 옮기고 범주를 붙인다(편집기 모듈이 생긴 형식은 그 모듈이 같은 값으로 등록하고 표에서 빠진다 — Material은 EditorMaterial, StaticMesh·SkeletalMesh는 EditorMesh, STD148): 머티리얼 무리 Material, 텍스처 무리 Texture, 메시 Basic(StaticMesh)·Animation(SkeletalMesh·Skeleton·AnimationClip), 사운드 Audio, 곡선·곡선 표 Misc, InputAction·InputContext Input, PhysicalMaterial Physics, WidgetAsset UI, PrefabAsset Basic, LevelAsset Basic(ShellLevels). 형식이 TypeRegistry에 없으면 Info 로그와 그 형식만 빠진다(그 모듈이 없는 구성). 조회 오류·등록 실패는 Error 로그와 그 형식만 빠진다(나머지 종류는 그대로 — 셸은 계속).
 3. **일반 에셋 창.** 열기 = `ShellAssetEditing`으로 패키지를 열고 대표 객체를 Inspector 대상으로 둔다. 창 제목은 에셋 이름, dirty면 "*" 붙임. 닫을 때 묻지 않는다 — 패키지는 dirty 그대로 남고 나가기·레벨 닫기의 저장 묻기(32장)가 다룬다(UE 단순 에셋 편집기 창도 닫을 때 묻지 않는다). 닫는 중이지만 문서가 아직 있는 창을 다시 열면 새로 만들지 않고 그 창을 되살린다. 패키지가 지워지거나 이름이 바뀌면 창이 따라간다(지우면 닫음). 크기 기본 480×640, 사용자 크기는 기억하지 않는다(UE도 창마다 레이아웃을 쓰지만 단순 창은 기본 크기 — 후속).
 4. **문맥 메뉴 채우기.** 고른 에셋 모두의 공통 조상 종류를 구한다(첫 에셋의 사슬에서 나머지 모두가 그 타입의 파생인 가장 가까운 것). 그 종류 메뉴가 등록되어 있으면 그것, 아니면 "AssetBrowser.ItemContextMenu"를 채운다. 문맥 객체는 지금처럼 `AssetBrowserView`이고, 형식 모듈 동적 묶음은 선택을 `SelectedAssets`로 읽는다.
 5. **Copy Reference.** 고른 에셋마다 `<도구 이름>'<논리 경로>'` 한 줄(여럿이면 줄바꿈). Inspector Paste는 이 형식과 논리 경로만 있는 글 둘 다 받는다. 형식이 허용 타입이 아니면 Warning 알림과 쓰지 않음.
@@ -161,7 +161,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 창 명령: Undo·Redo(Generic — 레벨 세션 `EditCommands::Undo`·`Redo`에 그 에셋 문서 header, 가능 여부는 문서 기록부), Save(새 셸 명령 셋 `Strata.AssetEditor` — 그 에셋 저장). 저장 실패는 오류 대화상자다. 창마다 명령 목록을 만들어 그 창의 Application에 건다.
    - 창 닫기: 문서를 닫고(`CloseDocument`) 패키지는 둔다. 패키지가 닫히거나 지워지면(`AssetEditingListener::OnDocumentClosing`) 창을 닫는다.
 5. **나가기 물음**: 주 창 close guard가 레벨 물음 다음에 dirty 에셋 패키지를 묻는다. 대화상자 "Save Content"(행마다 고르기 칸·경로, 기본 켬, Save Selected·Don't Save·Cancel). Save Selected 실패는 오류 대화상자와 나가기 취소다. 프로젝트 바꾸기(ShellProjectSwitch)도 같은 물음을 거친다.
-6. **self-test**: 엔진 머티리얼(종류는 있고 여는 함수 없음)을 대체 여는 쪽으로 열어 창·제목·Inspector 행을 보고 캡처한다(`AssetProperties.ppm` — ME1b2부터 메뉴 막대·툴바·상태 표시줄도 본다, ME1c에서 머티리얼은 머티리얼 창으로 옮긴다). 같은 에셋을 다시 열면 같은 창이다. 창을 닫으면 문서가 닫히고 패키지는 남는다. 나가기 물음은 시험 프로젝트의 새 에셋으로 보기 행을 만들어 캡처한다(`SaveContent.ppm`).
+6. **self-test**: 엔진 머티리얼(종류는 있고 여는 함수 없음)을 대체 여는 쪽으로 열어 창·제목·Inspector 행을 보고 캡처한다(`AssetProperties.ppm` — ME1b2부터 메뉴 막대·툴바·상태 표시줄도 본다, ME1c에서 머티리얼은 머티리얼 창으로 옮긴다). 같은 에셋을 다시 열면 같은 창이다. 창을 닫으면 문서가 닫히고 패키지는 남는다. 나가기 물음은 시험 프로젝트의 새 에셋으로 보기 행을 만들어 캡처한다(`SaveContent.ppm`). `/Game` 밖 에셋 창은 읽기 전용이고 툴바 끝에 Read Only 표시가 붙는다(MaterialEditor 5.7절 ME1b4 — 개정 18, Asset Browser와 같은 편집 가능 판정).
 7. **단계**:
 
 | 단계 | 내용 | 확인 |

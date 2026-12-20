@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 175(2026-12-18): 3.17.1절 — Sparks `LoopHandle.Pause()`·`Resume()`·`IsPaused()`를 ScriptAudio가 `SetPlaybackPaused`·`IsPlaybackPaused`로 묶었다(ScriptRuntime 30.5절 EI5f3). 오디오 코드는 바뀌지 않았다.
 - 개정 174(2026-12-18): AU7e3 리뷰 반영 — 컴포넌트 `SetPaused`는 재생 중이면 같은 값도 다시 보냄(실패 뒤 재시도), 재생 상태·알림 없음을 3.58.1·3.58.3절과 7장에, 분리 voice가 UE와 같음을 3.58.2절에, 비교 실행·경계 시험을 3.58.4절에.
 - 개정 173(2026-12-18): 3.58.5절 AU7e3 구현 반영 — `audio.playback`은 요청 값 `paused=`, 실효·수동 수는 `audio.stats` 줄, `AudioComponent::SetPaused`는 `Result<void>`.
 - 개정 172(2026-12-18): 3.58절 AU7e3 재생별 일시정지 설계 — UE `UAudioComponent::SetPaused`·`PauseActiveSound`, `SetPlaybackPaused`·`IsPlaybackPaused`·`PlayOptions::startPaused`·`AudioComponent::SetPaused`, 기록의 원인 둘(`scenePaused`·`manualPaused`)과 실효값, 수동 pause는 UI 재생도 멈춤, 분리 voice는 따르지 않음, 7장 차이 셋.

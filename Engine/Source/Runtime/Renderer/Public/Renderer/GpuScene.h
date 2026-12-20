@@ -5,7 +5,10 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
 #include <Graphics/DeviceTypes.h>
+#include <RenderData/RenderMeshDesc.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // GPU Scene의 CPU 부분이다(Docs/Design/Renderer 22.7절, 21.7절 항목). 장면마다 하나이고 렌더러가
@@ -33,8 +36,11 @@ namespace rocks::render {
 class RenderMeshTable;
 class RenderScene;
 
-// GPU 행이 없다는 표지다.
+// GPU 행이 없다는 마커다.
 inline constexpr uint32 NoGpuSceneRow = 0xFFFF'FFFFu;
+// GPU 행 → 장면 행 값에서 바깥 행(장면 밖 테이블 — 45.2.3절 TNR1)을 가리키는 bit다(장면 행 번호는
+// RenderIdIndexLimit 미만이라 겹치지 않는다).
+inline constexpr uint32 ExternalGpuSceneRowBit = 0x8000'0000u;
 // 설정 render.gpu_scene.max_instances의 기본값이다(46 MB — 22.7절 결정 RA4).
 inline constexpr uint32 DefaultGpuSceneMaxInstances = 262144;
 
@@ -43,6 +49,17 @@ struct GpuSceneDesc {
     uint32 capacity = DefaultGpuSceneMaxInstances;
     // 렌더 lane 프레임 slot 수(격리 길이)다. MinFrameSlots–MaxFrameSlots(밖이면 Fatal).
     uint32 frameSlots = 0;
+};
+
+// 장면 행이 아닌 GPU 행(바깥 행 — 45.2.3절 TNR1 지형)의 값이다. 이전 변환은 현재와 같다(정적 —
+// 바꾼 프레임은 teleport).
+struct GpuSceneExternalEntry {
+    // local → world 행렬(행 벡터 p · M, cm)이다.
+    Mat4d localToWorld = Mat4d::Identity();
+    // actor world 위치(cm)다.
+    Vec3d actorWorldPosition;
+    // local bounds(머티리얼 object bounds 공급 — 21.6.1절)다.
+    RenderLocalBounds localBounds;
 };
 
 // 이어진 GPU 행 구간 하나다. 자료는 UploadData()의 [firstFloat4, firstFloat4 + rowCount × 11)이다.
@@ -66,6 +83,30 @@ public:
     // 재동기화).
     Result<void> Update(const RenderScene& scene, const RenderMeshTable& meshes,
                         uint64 frame) noexcept;
+
+    // 장면 밖 테이블(지형 — 45.2.3절 TNR1)의 GPU 행을 잡는다. 같은 GPU 배열·같은 항목 모양이고 다음
+    // Update가 올린다. 장면 행처럼 놓은 행은 격리 뒤에만 다시 준다. 오류: 값이 유한하지 않음
+    // InvalidArgument, GPU 행이 모자람 CapacityExceeded(호출자가 다음 프레임에 다시 잡는다), 할당
+    // 실패(모두 그대로).
+    //
+    // 사용 예(렌더 lane — 지형 테이블 적용):
+    //   auto row = gpuScene.AcquireExternalRow(entry);           // 추가
+    //   gpuScene.UpdateExternalRow(row.Value(), changed);        // 값 교체
+    //   gpuScene.ReleaseExternalRow(row.Value());                // 제거(다음 Update가 격리)
+    Result<uint32> AcquireExternalRow(const GpuSceneExternalEntry& entry) noexcept;
+
+    // 바깥 행 값을 바꾼다(다음 Update가 올린다). 오류: 잡은 바깥 행이 아님 InvalidArgument(놓은 행
+    // 포함), 값이 유한하지 않음 InvalidArgument, 할당 실패(그대로).
+    Result<void> UpdateExternalRow(uint32 row, const GpuSceneExternalEntry& entry) noexcept;
+
+    // 바깥 행을 놓는다(다음 Update가 해제 표시를 올리고 격리한다). 잡은 바깥 행이 아니면
+    // 무동작이다. 할당이 필요 없다(Acquire가 자리를 확보했다).
+    void ReleaseExternalRow(uint32 row) noexcept;
+
+    // 잡은 바깥 행 수다(시험·진단).
+    uint32 ExternalRowCount() const noexcept {
+        return externalLive_;
+    }
 
     // 장면 행의 GPU 행이다(없으면 NoGpuSceneRow).
     uint32 GpuRowOf(uint32 sceneRow) const noexcept {
@@ -124,6 +165,18 @@ private:
     void Quarantine(uint32 gpuRow, uint64 frame) noexcept;
     void BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes) noexcept;
 
+    // 바깥 행 하나다(sceneRowOf_ 값 ExternalGpuSceneRowBit | 번호가 가리킨다).
+    struct ExternalRow {
+        GpuSceneExternalEntry entry;
+        uint32 gpuRow = NoGpuSceneRow;
+        bool live = false;
+    };
+
+    // sceneRowOf_ 값이 바깥 행이면 그 번호, 아니면 NoGpuSceneRow다.
+    uint32 ExternalIndexOf(uint32 gpuRow) const noexcept;
+    // gpuRow가 번호 index의 잡힌 바깥 행인가다.
+    bool IsLiveExternal(uint32 gpuRow, uint32 index) const noexcept;
+
     uint32 capacity_;
     uint32 frameSlots_;
     // 장면 행 → GPU 행이다.
@@ -146,6 +199,12 @@ private:
     Array<uint32> uploadRows_;
     Array<GpuSceneUploadRange> ranges_;
     Array<shader::ShaderFloat4> data_;
+    // 바깥 행(45.2.3절 TNR1)과 다시 쓸 번호, 다음 Update가 올릴 GPU 행·격리할 GPU 행이다.
+    Array<ExternalRow> externals_;
+    Array<uint32> freeExternals_;
+    Array<uint32> externalDirty_;
+    Array<uint32> externalReleases_;
+    uint32 externalLive_ = 0;
     uint64 lastFrame_ = 0;
     bool resync_ = false;
     // 마지막 Update의 업로드 구간을 올렸는가(처음은 올릴 것이 없다).
@@ -158,7 +217,7 @@ ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 scene
                                           shader::ShaderFloat4* out) noexcept;
 
 // 업로드 구간마다 buffer에 Device::UpdateBuffer를 부르고 성공하면 scene.MarkUploaded()다(offset =
-// 첫 행 × 11 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 표지를 세우지 않아 다음 Update가
+// 첫 행 × 11 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 마커를 세우지 않아 다음 Update가
 // 전체를 다시 올린다).
 ROCKS_RENDERER_API Result<void>
 UploadGpuScene(graphics::Device& device, graphics::BufferHandle buffer, GpuScene& scene) noexcept;

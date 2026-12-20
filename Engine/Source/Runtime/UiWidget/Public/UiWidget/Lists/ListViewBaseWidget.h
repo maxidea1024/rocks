@@ -20,7 +20,11 @@ public:
     // 화면 트리에서 분리하고 ReleaseElements를 호출한 뒤 소스를 교체할 수 있다. 초점·수식자는
     // 목록이 붙은 트리의 Application에 묻는다(Docs/Design/UiToolkit 26.3절).
     Result<void> SetSource(const SharedRef<TableRowSource>& source) noexcept;
+    // 항목을 모두 다시 묶는다(UE RebuildList — 붙지 않았으면 아무것도 하지 않는다).
     void Refresh() noexcept;
+    // 항목 목록이 바뀌었다(UE RequestRefresh — 남는 항목의 행은 다시 묶지 않고, 순서가 바뀌면
+    // 자리만 옮긴다. 붙지 않았으면 아무것도 하지 않는다).
+    void RefreshItems() noexcept;
     Result<void> SetScrollOffset(double offset) noexcept;
     double ScrollOffset() const noexcept;
     Result<void> ScrollToStart() noexcept;
@@ -65,6 +69,10 @@ public:
 
 protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
+    // 원본을 놓는다(붙기 전에만 — 붙은 뒤에는 Busy). 엔트리 클래스를 바꿀 때 하위 클래스가 부른다.
+    Result<void> ResetSource() noexcept;
+    // 지금 원본이다(없으면 nullptr).
+    const TableRowSource* Source() const noexcept;
     void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
     virtual Result<SharedPtr<Element>>
     CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept = 0;

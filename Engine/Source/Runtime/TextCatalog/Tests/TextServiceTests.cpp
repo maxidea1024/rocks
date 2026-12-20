@@ -381,6 +381,44 @@ TEST(TextService_SkipsBadFoldersAndMergesRoots) {
     CHECK(logs.Count(LogLevel::Warning, OutsideTablesTemplate) == 1);
 }
 
+// 번역이 있는 언어 목록이다(8.4절 LZ5e1 — UE GetLocalizedCultureNames). 원문 폴더(en)는 빼고 원문
+// 변형(en-GB)은 넣으며, 두 루트의 같은 언어는 한 번, 바이트 순이다. 태그가 아닌 폴더는 Warning
+// 뒤 뺀다. 대소문자만 다른 폴더는 InvalidArgument이고 out은 비어 있다.
+TEST(TextService_LocalizedCultures) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    REQUIRE(folder.MakeFolders("Game/ko"));
+    REQUIRE(folder.MakeFolders("Game/de"));
+    REQUIRE(folder.MakeFolders("Game/en-GB"));
+    REQUIRE(folder.MakeFolders("Game/_old"));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const String game = CatalogRootPath(folder, "Game");
+    const StringView roots[] = {engine.View(), game.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+
+    Array<CultureTag> cultures(allocator);
+    REQUIRE(service->LocalizedCultures(cultures));
+    REQUIRE(cultures.Size() == 3);
+    CHECK(cultures[0].View() == "de");
+    CHECK(cultures[1].View() == "en-GB");
+    CHECK(cultures[2].View() == "ko");
+    CHECK(logs.Count(LogLevel::Warning, NotTagTemplate) == 1);
+
+    // 다시 부르면 out을 비우고 다시 채운다.
+    REQUIRE(service->LocalizedCultures(cultures));
+    CHECK(cultures.Size() == 3);
+
+    // 대소문자만 다른 폴더(fr 자리의 FR)는 건너뛸 수 없다.
+    REQUIRE(folder.MakeFolders("Game/FR"));
+    CHECK(service->LocalizedCultures(cultures).Error() == ErrorCode::InvalidArgument);
+    CHECK(cultures.IsEmpty());
+    CHECK(logs.Count(LogLevel::Error, CaseOnlyTemplate) == 1);
+}
+
 // CLDR 숫자 데이터가 없는 언어(mt — 넣은 modern 범위 밖)는 번역은 게시하고 숫자만 root 표기이며,
 // 그 culture 태그를 처음 게시할 때 Warning 한 번이다(5.6절 "LZ4b 구현 규칙"). 원문 언어의 다른
 // 문자 체계(en-Dsrt)도 알린다.

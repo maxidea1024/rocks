@@ -1,16 +1,16 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 53(2026-12-18) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a를 구현했고(개정 34) 리뷰를 반영했다(개정 35). UG3b1을 구현했다(개정 36). UG3b2를 구현하고 UG3b1 리뷰를 반영했다(개정 37). UG3b3을 구현하고 UG3b2 리뷰를 반영해 UG3b를 마쳤다(개정 38). UG3b3 리뷰를 반영했다(개정 39). UG3c를 넷으로 나누고 UG3c1을 구현했다(개정 40). UG3c2를 구현하고 UG3c1 리뷰를 반영했다(개정 41). UG3c3을 구현하고 UG3c2 리뷰를 반영했다(개정 42). UG3c3 리뷰를 반영하고 UG3c4를 조사로 다시 썼다(개정 43). UG3c4a를 구현했다(개정 44). UG3c4b를 구현했다(개정 45). UG3c4c를 구현해 UG3c를 마쳤다(개정 46). UG4 세부 설계(51.8절)를 적고 UG4a를 구현했다(개정 47). UG4b 시험으로 UG4를 마쳤다(개정 48). UG5 세부 설계(51.9절)를 적고 UG5a(Compile 진단 코드)를 구현했다(개정 49). UG5b(`validate --ui`·쿠킹 처리기)로 UG5를 마쳤다(개정 50). UG6 세부 설계(51.10절)를 적고 UG6a(Sandbox 일시 정지 메뉴·패드 설정 화면)를 구현했다(개정 51). UG6b(같은 쿠킹 HUD의 Sandbox·UiDemo 픽셀 대조)를 구현했다(개정 52). UG6c(50장 세 장면의 Widget 판)를 구현했다 — 측정은 다음 전체 빌드 멈춤 때 UE 기준값과 함께 한다(개정 53).
+- 상태: 개정 55(2026-12-18) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a를 구현했고(개정 34) 리뷰를 반영했다(개정 35). UG3b1을 구현했다(개정 36). UG3b2를 구현하고 UG3b1 리뷰를 반영했다(개정 37). UG3b3을 구현하고 UG3b2 리뷰를 반영해 UG3b를 마쳤다(개정 38). UG3b3 리뷰를 반영했다(개정 39). UG3c를 넷으로 나누고 UG3c1을 구현했다(개정 40). UG3c2를 구현하고 UG3c1 리뷰를 반영했다(개정 41). UG3c3을 구현하고 UG3c2 리뷰를 반영했다(개정 42). UG3c3 리뷰를 반영하고 UG3c4를 조사로 다시 썼다(개정 43). UG3c4a를 구현했다(개정 44). UG3c4b를 구현했다(개정 45). UG3c4c를 구현해 UG3c를 마쳤다(개정 46). UG4 세부 설계(51.8절)를 적고 UG4a를 구현했다(개정 47). UG4b 시험으로 UG4를 마쳤다(개정 48). UG5 세부 설계(51.9절)를 적고 UG5a(Compile 진단 코드)를 구현했다(개정 49). UG5b(`validate --ui`·쿠킹 처리기)로 UG5를 마쳤다(개정 50). UG6 세부 설계(51.10절)를 적고 UG6a(Sandbox 일시 정지 메뉴·패드 설정 화면)를 구현했다(개정 51). UG6b(같은 쿠킹 HUD의 Sandbox·UiDemo 픽셀 대조)를 구현했다(개정 52). UG6c(50장 세 장면의 Widget 판)를 구현했다 — 측정은 다음 전체 빌드 멈춤 때 UE 기준값과 함께 한다(개정 53). UG3c4–UG6c 리뷰를 반영했다(개정 54).
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
     - 소유 LocalPlayer 문맥 전파를 UG1에, Widget navigation 규칙의 Widget 층 시험과 파생 사슬 명시 대상을 UG4에 넣었다. 확장 객체는 UT6이다(51.4절).
-    - UV7에 구독 없는 통지 비용·결합 표 오류를, UV9에 입력 모드를 더했다. UG2는 이미 있는 차단 계산을 게임 입력에 잇는 일로 좁혔다.
+    - UV7에 구독 없는 통지 비용·결합 테이블 오류를, UV9에 입력 모드를 더했다. UG2는 이미 있는 차단 계산을 게임 입력에 잇는 일로 좁혔다.
     - 쿠킹된 WidgetAsset을 게임에서 읽고 픽셀을 비교하는 일을 UG1·UG6 완료 판정에 넣었다.
     - 다른 세션에 낼 선행 요청을 UG1·UG2 행에 적었다. UE 인용 범위를 바로잡았다.
   - 개정 3(UG1 세부 설계 — 51.5절): 게임 viewport UI는 호스트가 가진 `GameViewportUi`와 엔진 Subsystem `GameViewportUiSubsystem`(UE `UGameViewportSubsystem`), LocalPlayer Subsystem `PlayerScreenUi`로 나눈다. World 제거 통지는 이미 있는 `EngineSubsystem::OnWorldDestroyed`이고, 그리기는 Sandbox 상태 패널과 같은 draw buffer 경로라 UG1의 선행 요청은 없다. Sandbox 입력 연결은 UG2로 둔다.
   - 개정 4(ecb7ed19e 리뷰 반영 — 51.5절을 다시 씀):
-    - `RemoveFromParent`로 직접 떼도 Subsystem 표가 맞도록 UiWidget에 viewport 소유자 interface를 둔다(UE `bIsManagedByGameViewportSubsystem`).
+    - `RemoveFromParent`로 직접 떼도 Subsystem 테이블이 맞도록 UiWidget에 viewport 소유자 interface를 둔다(UE `bIsManagedByGameViewportSubsystem`).
     - 입력 무시·마우스 잠금·capture는 UE처럼 viewport 하나의 상태이고 마지막 `SetInputMode`가 이긴다. focus만 플레이어별이다.
     - capture·잠금은 모드가 바뀔 때 한 번이 아니라 누름·놓음 사건의 상태 기계다(UE capture 모드 다섯·잠금 모드 넷). 창 기능은 호스트 interface `GameViewportHost`로 받는다.
     - 쿠킹 모듈 묶음(Commandlet)·컨트롤러 없는 HUD·견본 생성 명령(Developer `UiSampleContent`)을 적었다. Commandlet·Sandbox 공용 파일은 알림이다.
@@ -20,7 +20,7 @@
     - 엔진 Subsystem catalog는 없다. `GameViewportUiSubsystem`은 호스트가 `EngineConfig::subsystems`에, `PlayerScreenUi`는 `GameInstanceConfig::localPlayerSubsystems`에 넣는다. Sandbox 등록은 공용 파일 알림이다.
     - `GameViewportHost`는 `platform::Window`에 실제로 있는 넷만 둔다. capture는 `GameViewportUi`의 논리 상태다.
     - `GameOnly`는 그 플레이어의 UI focus를 비운다(개정 6에서 바로잡음). capture 중 포인터는 UI를 거치지 않는다.
-    - viewport 소유자 통지 길은 `RemoveFromParent`·`ReleaseElements` 둘이다. layer는 그 위 Widget을 뗀 뒤에만 지운다. 표를 돌며 뗄 때는 대상을 먼저 모은다. Subsystem `Deinitialize`가 모두 뗀다.
+    - viewport 소유자 통지 길은 `RemoveFromParent`·`ReleaseElements` 둘이다. layer는 그 위 Widget을 뗀 뒤에만 지운다. 테이블을 돌며 뗄 때는 대상을 먼저 모은다. Subsystem `Deinitialize`가 모두 뗀다.
     - 하위 UserWidget은 자기 Element를 만들 때 소유 플레이어가 없으면 가장 가까운 조상 값을 받는다.
     - UG2의 `ScreenInputHost`는 `PlayerScreenUi`가 구현하고 viewport 부분만 `GameViewportUi`로 넘긴다.
   - 개정 6(11112d24e 리뷰 반영 — 51.5절):
@@ -111,7 +111,7 @@
     - 라우팅 중인 플레이어 자신의 제거를 받아들인다(개정 20의 Fatal을 뺀다). `PlayerScreenUi`의 상태(라우터 포함)를 공유 소유로 두고 `RouteInput`이 라우팅 동안 사본을 쥔다. 그 동안의 `Deinitialize`는 라우터의 입력 호스트만 떼고, 라우터는 사본을 놓을 때 지운다. UE에서 분할 화면 "나가기" 버튼처럼 UI 처리기가 자기 LocalPlayer를 지우는 흐름이 평범하기 때문이다.
     - Sandbox는 거르기가 실패한 프레임을 버릴 때 손실 복구(`InputState::BeginFrame`의 `eventsLost` — 눌린 것을 모두 놓음)를 켜고 누름 주인 기록을 비운다. 버린 프레임의 놓음 때문에 게임 키가 눌린 채 남지 않게 한다.
     - 화면 컨테이너의 활성 화면 읽기 실패 Warning은 같은 화면에 한 번이다(사건마다 불린다).
-    - UG2c를 UG2c1·UG2c2로 나눈다(9항 표·"UG2c 세부"). 화면 동작 맞춤은 UI가 처리하지 않은 누름에만 한다. 단독 입구 `Route`도 UI 라우팅 뒤에 맞춘다(UE `CommonGameViewportClient::InputKey` 133행 — Slate가 처리하지 않은 키만 viewport로 온다).
+    - UG2c를 UG2c1·UG2c2로 나눈다(9항 테이블·"UG2c 세부"). 화면 동작 맞춤은 UI가 처리하지 않은 누름에만 한다. 단독 입구 `Route`도 UI 라우팅 뒤에 맞춘다(UE `CommonGameViewportClient::InputKey` 133행 — Slate가 처리하지 않은 키만 viewport로 온다).
   - 개정 22(727a45f2a 리뷰 반영·UG2c1 구현 — 51.6절 "UG2b 세부"·"UG2c 세부"):
     - UI 처리기가 사건의 플레이어를 지웠으면 그 사건은 처리했다는 답과 상관없이 UI 몫이다. viewport는 UI 라우팅 뒤 그 플레이어가 없으면 capture·라우터·게임 몫을 하지 않고, `PlayerScreenUi::RouteInput`도 지워진 플레이어의 ToGame을 ToUi로 바꾼다. 지우는 플레이어의 누름이 다음 첫 플레이어의 게임 입력이 되지 않는다(UE는 그 사건이 지우는 LocalPlayer의 `InputKey` 경로에서 끝난다).
     - `RouteInput`은 라우터 고르기(설정 적용이 focus 잃음 처리기를 부를 수 있다)부터 상태 사본을 쥔다. `Sync`도 사본을 쥐고 그 동안의 제거를 라우팅 중 제거와 같이 다룬다.
@@ -119,10 +119,10 @@
   - 개정 23(UG2c2 세부 — 51.6절 "UG2c 세부" 화면 mapping context):
     - `inputMapping`은 Soft 필드와 런타임 lease다(Screen은 엔진 Registry 객체라 Hard `ObjectRef`를 걸 수 없다 — AssetSystem 6장). 함께 읽힘은 화면을 만드는 쪽이 상주시켜 보장하고, `PlayerScreenUi`는 `AcquireResidentLease`로만 쥔다(상주가 아니면 Warning·다음 Sync 재시도).
     - AssetManager는 `GameViewportUiSubsystem::InputAssets()`(호스트 지정, 없으면 `EngineAssetsSubsystem`)다.
-    - 원하는 집합(컨테이너마다 활성 화면의 context)으로 PC 적용 표를 맞춘다.
+    - 원하는 집합(컨테이너마다 활성 화면의 context)으로 PC 적용 테이블을 맞춘다.
   - 개정 24(f8ba8e0d6 리뷰 반영 — 51.6절 "UG2c 세부"):
     - 화면 동작 처리기(라우터 `Dispatch` 안)가 자기 플레이어를 지우면 도는 라우터를 버린다(`ScreenInputRouter::Abandon`). 버린 라우터는 남은 단계(뒤로·focus 복구·패드 navigation·처리 기록)를 하지 않고 처리한 것으로 끝난다. viewport도 `RouteUnhandled` 뒤 그 플레이어가 없으면 누름 capture를 시작하지 않는다.
-    - 키 표: PC handle이 같은데 이 프레임에 PC를 풀지 못했으면 앞 표를 둔다(PC 교체가 아니다). handle이 없거나 바뀌었는데 풀지 못했으면 비운다.
+    - 키 테이블: PC handle이 같은데 이 프레임에 PC를 풀지 못했으면 앞 테이블을 둔다(PC 교체가 아니다). handle이 없거나 바뀌었는데 풀지 못했으면 비운다.
     - `RemoveScreens`·`Add/RemoveActionMapping`·창 떨어짐의 라우터 지우기는 RouteInput뿐 아니라 `Sync` 안에서도 미루거나 Busy다(`Sync`의 설정 적용도 UI 처리기를 부른다). `Sync`는 시작할 때 창 떨어짐을 먼저 처리한다.
     - 거르기 3단계는 둘째 플레이어부터 플레이어를 다시 모은다. 앞 플레이어 `Sync`의 처리기가 뒤 플레이어를 지울 수 있다.
     - 키가 없는 동작의 Debug 로그에 action을 적는다. "UE와 다른 점"에 처리기 답과 동작의 입력 모드 두 줄을 더한다.
@@ -130,9 +130,9 @@
     - 라우터는 사건 첫 설정 적용 뒤와 화면 동작 맞춤 시작에서도 버려졌는지 본다(설정 적용의 focus 잃음 처리기가 플레이어를 지울 수 있다). 버린 뒤에는 패드 상태를 UI에 맞추지 않는다.
     - 화면 context 우선순위 바꿈은 빼고 다시 넣는다. 같은 에셋을 다시 넣으면 등록 횟수를 세는 context는 횟수만 늘고 우선순위는 그대로라, 화면을 다 닫아도 context가 남는다(InputActions 4.1절 — UE `EnhancedInputSubsystemInterface.cpp` 273–285행도 같다).
     - 필드는 `SoftObjectRef<InputContext>`다(저장 때 형식 검사).
-    - 실패: 상주 아님(NotReady)과 할당 실패만 Warning 한 번 뒤 다음 `Sync`에 다시 한다. 고정된 실패(매니페스트에 없음·형식·다른 원천의 같은 id)는 Error 한 번 뒤 그 에셋이 원하는 집합에서 빠질 때까지 다시 하지 않는다. 빼기 실패(NotFound 밖)는 Error 뒤 표에서 지운다.
+    - 실패: 상주 아님(NotReady)과 할당 실패만 Warning 한 번 뒤 다음 `Sync`에 다시 한다. 고정된 실패(매니페스트에 없음·형식·다른 소스의 같은 id)는 Error 한 번 뒤 그 에셋이 원하는 집합에서 빠질 때까지 다시 하지 않는다. 빼기 실패(NotFound 밖)는 Error 뒤 테이블에서 지운다.
     - UE 비교를 Untracked로 좁히고, 같은 layer는 나중에 더한 컨테이너, 창 떨어짐은 context도 뺌, PC 교체 때 다시 넣음(UE와 다른 점), 기본 `ContextOptions`를 적는다.
-  - 개정 26(1d4b2e82e 리뷰 반영): 화면 context 실패 기록은 PC마다다(PC가 바뀌면 지운다). 다른 원천이 뺀 Untracked context는 화면이 활성인 동안 다시 넣지 않는다(UE와 같다)고 적는다. 게임 viewport는 UI focus가 없어 UI가 받지 않은 패드 상태를 라우터 뒤에 UI에 맞춘다(맞추지 않으면 놓은 단추를 UI가 눌린 것으로 기억해 focus를 얻은 뒤 첫 누름을 놓친다 — 리뷰가 요청한 "UI가 처리한 South" 시험에서 찾음).
+  - 개정 26(1d4b2e82e 리뷰 반영): 화면 context 실패 기록은 PC마다다(PC가 바뀌면 지운다). 다른 소스가 뺀 Untracked context는 화면이 활성인 동안 다시 넣지 않는다(UE와 같다)고 적는다. 게임 viewport는 UI focus가 없어 UI가 받지 않은 패드 상태를 라우터 뒤에 UI에 맞춘다(맞추지 않으면 놓은 단추를 UI가 눌린 것으로 기억해 focus를 얻은 뒤 첫 누름을 놓친다 — 리뷰가 요청한 "UI가 처리한 South" 시험에서 찾음).
   - 개정 27(4d85f76b5 리뷰 반영): 어느 플레이어에게도 가지 않은 패드 상태(그 ControllerId의 플레이어가 없음, 처리기가 플레이어를 지움)도 UI 패드 상태에 맞춘다 — 패드 번호마다 앱 상태가 하나라, 맞추지 않으면 나갔다 같은 ControllerId로 다시 들어온 플레이어의 첫 누름을 놓친다. 맞출 때 쓰는 사용자는 focus가 없는 번호(`GameViewportUi::NoteUnroutedGamepad`)라 어느 사용자의 키도 취소하지 않는다.
   - 개정 28(6a32846d6 리뷰 반영): 패드 상태 맞춤을 경우별이 아닌 규칙 하나로 닫는다 — `GameInputFilter`는 패드 상태 사건마다 라우팅 결과와 상관없이 `GameViewportUi::NoteGamepadState`(개정 27의 `NoteUnroutedGamepad`를 대신함)를 부른다(라우팅 실패, 라우터 고르기 중 플레이어 제거도 맞춘다). 플레이어가 남아 있으면 그 사용자로 맞추므로 라우팅이 이미 맞춘 상태와 navigation 설정이 같아 아무것도 바꾸지 않는다(스틱 반복 시각을 건드리지 않는다). 플레이어가 없으면 focus 없는 별도 사용자와 기본 navigation 설정이다. 대상 플레이어나 layer가 없는 창 사건도 `NoteUnroutedWindowEvent`로 viewport·UI에 알린다(HUD를 뗀 동안 창 focus 잃음에 capture를 푼다). 거르기가 실패해 호스트가 프레임을 버리거나 HUD를 뗀 동안의 사건은 UI가 보지 못하지만 패드 기억을 지우지 않는다 — 다음 패드 상태가 마지막으로 본 상태와 비교되어 긴 폴링 간격과 같고, 지우면 쥔 단추가 새 누름이 되어 두 번 처리된다.
   - 개정 29(848331c2e 리뷰 반영): 창 사건도 패드와 같은 규칙이다 — `GameInputFilter`는 사건마다 라우팅 결과와 상관없이 `GameViewportUi::NoteWindowEvent(player, event)`(개정 28의 `NoteUnroutedWindowEvent`를 대신함)를 부른다. 라우팅 실패나 라우터 고르기 중 플레이어 제거로 viewport에 닿지 않은 PointerCaptureLost·MouseLeave·NonClientPressed도 capture·hover·팝업을 남기지 않는다. 플레이어가 남아 있으면 그 사용자로(MouseLeave의 hover 지우기는 사용자별), 없으면 focus 없는 별도 사용자로 알리고, 두 번 알려도 결과가 같다. 거르기가 실패해 호스트가 프레임을 버릴 때도 그 프레임의 창 사건만은 알린다(할당 없는 반복). 패드 기억은 개정 28대로 지우지 않는다(FocusLost는 호스트의 `SetWindowFocused`도 덮는다).
@@ -149,13 +149,13 @@
   - 개정 33(ff2159028 UG3 설계 재리뷰 반영 — 51.7절):
     - 아이콘 자료: key 항목은 `ObjectRef`를 담은 참조 struct라 `StructRefArray`로 두고, key는 InputActions 바인딩처럼 UE key 이름 문자열이다(읽지 못하는 이름은 진단). 패드 이름은 `String`이다(`Name`은 pool 발급이라 설정 기본값을 둘 수 없다 — 비교는 ASCII 대소문자 무시). `InputIconSettings`는 읽는 쪽이 UiWorld뿐이라 UiWorld로 옮겼다. 처음 쓰는 그림은 GPU 업로드 동안 Loading이다(개정 32의 "바로 Ready"를 바로잡음).
     - 장치 상태: `SetSupportedDevices`가 fallback 장치를 받는다. 지원 밖 장치로 바꾸기는 오류가 아니라 Debug 로그와 무시다(개정 32 항목의 "지원 밖 장치 Unsupported"를 바로잡음 — Unsupported는 `canChangeGamepadType`이 거짓일 때의 패드 이름 바꾸기다).
-    - subsystem: 시작 지점은 `OnFrameBegin`, 설정 바뀜은 `ConfigContext::OnSynced`다. snapshot은 PC 평가기 표의 모든 action을 찍어 mapping에 없는 action의 아이콘도 그린다. 지문에 CVar `ui.action_bar.ignore_opt_out`을 넣었다.
+    - subsystem: 시작 지점은 `OnFrameBegin`, 설정 바뀜은 `ConfigContext::OnSynced`다. snapshot은 PC 평가기 테이블의 모든 action을 찍어 mapping에 없는 action의 아이콘도 그린다. 지문에 CVar `ui.action_bar.ignore_opt_out`을 넣었다.
     - 주입 hook은 받으면 참을 돌려주고, 입력 호스트가 받지 않으면 Warning 한 번과 바인딩 콜백이다. 단추 이름 칸은 `TextLabelWidget`이다. 견본 그림은 `UiRender/VectorImageRaster.h`로 rasterize한 PNG를 텍스처 파이프라인이 쿠킹한다. 완료 시험을 더했다. UE 행 번호(`CommonActivatableWidget.h` 188–197)를 고쳤다.
   - 개정 34(UG3a 구현): `InputIconSet` 에셋과 항목 struct(UiScreens), `InputIconSettings`·`InputIconSubsystem`·CVar `ui.input.show_keys`(UiWorld)를 구현했다. `PlayerScreenUi`는 설정에서 시작 장치·지원 장치·패드 이름을 받는다. 패드 하드웨어 정체 항목은 UE `FInputDeviceIdentifierPair`처럼 `{String deviceName, String hardwareId}`다.
   - 개정 35(d8eadf8c0 리뷰 반영 — 51.7절 UG3a): lease·티켓·설정 구독은 `BeginShutdown`에서 놓고(목록 순서와 상관없이 `EngineAssetsSubsystem` 정리 전) `InputIconSubsystemType()`이 EngineAssets·GameViewportUi를 선택 의존으로 둔다. 그림 없는 항목은 단일 key도 건너뛰고(같은 key의 뒤 항목이 쓰인다), 중복 진단은 그림 있는 앞 항목과만 비교하며 같은 key 묶음 반복도 알린다. 앞 자료가 준비 전이면 뒤 자료의 답 대신 NotReady다. 다시 읽는 동안은 옛 목록이 답한다. AssetManager가 늦게 생기면 그때 읽는다. `InputIconSettings`가 등록되지 않은 문맥은 기본값과 Warning이다. 다시 읽기는 지금 장치·패드 이름을 바꾸지 않는다(UE `PostReloadConfig`와 같다 — 개정 33 문구 바로잡음). 엔진 allocator 수명 계약을 `SetInputAssets`에 적었다. 없는 key 진단은 값으로 비교한다.
   - 개정 36(UG3b1 — 51.7절): UG3b를 UG3b1(표시 값·metadata·snapshot·뒤로 key)·UG3b2(활성 동작·바뀜 알림)·UG3b3(generic 아닌 동작 주입)으로 나눴다. UG3b1을 구현했다 — `ScreenActionDisplay`·`Screen::SetActionDisplay`·`FindActionDisplay`·뒤로 표시 속성·`BindingRevision`(API 변경만 센다), `ScreenActionMetadata`(InputActions IA11 `PlayerMappingSettings::metadata`), `ScreenActionKeys::InfoFor`(PlayerActionInputKeys와 PlayerScreenUi snapshot — PC나 평가기 `BindingRevision`이 바뀔 때만 다시 복사), 라우터 뒤로 key에 `Key::Back`. 0d35b1cb7 재리뷰 반영: 연달아 온 다시 읽기는 답하던 옛 목록을 두고 준비 전 목록만 버린다, 다시 읽는 동안 AddIconSet 자료도 답한다, 로그 문구 정리.
-  - 개정 37(UG3b2 — 51.7절 "UG3b2 구현 세부"): UG3b1 snapshot을 공개 `PlayerScreenInfo`(UiWorld)로 옮겼다. 라우터들의 키 원천이고, 활성 화면 표시 동작 목록(`BoundScreenAction`)·revision·`OnChanged`·viewport 사용자 번호를 담는다. 장치 key 규칙 `ScreenDeviceKeys.h`(UE `IsKeyValidForInputType`·`GetFirstKeyForInputType`·뒤로 key)를 더했다. CVar `ui.action_bar.ignore_opt_out`을 UG3c에서 UG3b2로 옮겼다(`RegisterInputIconSettings`가 함께 등록한다). 지문에는 장치 알림 수·뒤로 표시 값·액션 표시 자료 세대가 든다. 지울 때 목록을 비우고 한 번 알린다. 3abe2574c 리뷰 반영:
-    - snapshot은 평가기 표의 action id 열이 바뀌어도 다시 복사한다(주입 전용 항목 — M1). PC가 바뀐 프레임에 복사가 실패하면 옛 PC 자료를 비운다(L4).
+  - 개정 37(UG3b2 — 51.7절 "UG3b2 구현 세부"): UG3b1 snapshot을 공개 `PlayerScreenInfo`(UiWorld)로 옮겼다. 라우터들의 키 소스이고, 활성 화면 표시 동작 목록(`BoundScreenAction`)·revision·`OnChanged`·viewport 사용자 번호를 담는다. 장치 key 규칙 `ScreenDeviceKeys.h`(UE `IsKeyValidForInputType`·`GetFirstKeyForInputType`·뒤로 key)를 더했다. CVar `ui.action_bar.ignore_opt_out`을 UG3c에서 UG3b2로 옮겼다(`RegisterInputIconSettings`가 함께 등록한다). 지문에는 장치 알림 수·뒤로 표시 값·액션 표시 자료 세대가 든다. 지울 때 목록을 비우고 한 번 알린다. 3abe2574c 리뷰 반영:
+    - snapshot은 평가기 테이블의 action id 열이 바뀌어도 다시 복사한다(주입 전용 항목 — M1). PC가 바뀐 프레임에 복사가 실패하면 옛 PC 자료를 비운다(L4).
     - 모바일 뒤로(`Key::Back`)는 장치를 Touch로 본다(UE `IsMobileGamepadKey` — M2, 5항에 적음).
     - `Screen` setter는 같은 값이면 revision을 올리지 않는다(UE와 같다 — M3). 장치 bit 밖 `exemptDevices`는 InvalidArgument다(L5).
     - 표시 자료 채우기는 `ReadScreenActionInfo` 하나로 모았다. 공개 주석을 고쳤다(UG3b3·UG3c 시점, `ScreenActionKeys`, `UnbindAction`, `InputIconSubsystem` 다시 읽기). 시험 공백 A–G를 채웠다.
@@ -187,6 +187,8 @@
   - 개정 51(UG6a — 51.10절): Sandbox native 화면 `SandboxPauseScreen`·`SandboxPadSettingsScreen`(코드 트리, 엔진 호스트 등록), 패드 Start 일시 정지 동작(`IA_SandboxPause`, Start 아이콘 — 견본 에셋 11개, 키보드 표시줄에서는 면제 장치를 비워 뺌), 패드 설정 `SandboxPadSettings::invertLook`(pawn 오른쪽 스틱 상하 — 처음 설계의 CVar는 등록 자리가 없어 버림), 시험 인자 `--inject-pad-after-hud-ready N:<단추>`, `--hud-self-test` 메뉴 흐름·캡처 판정.
   - 개정 52(UG6b — 51.10절): UiDemo `--pixel-check` 장면 `SandboxHud`(TestContent 쿠킹 HUD를 엔진 없는 단독 AssetManager로 로드, 1280×720·배율 0.666·검정 바탕, 기준 `SandboxHud.png`), Sandbox `--hud-only`(월드 없이 HUD만)와 `--hud-self-test` HUD 화소 대조(표시줄 자리 제외, D3D12 최대 차이 1). 기존 `Rotation15` 불일치는 UG6b 밖 회귀로 보고.
   - 개정 53(UG6c — 51.10절): 새 Developer 모듈 `UiBudgetModels`(`BudgetCellModel`·`BudgetStatusModel` — Notify 필드), `ListViewWidget` 속성 `rowHeightMode`(`WidgetListRowHeightMode`, 타일 보기는 Measured 거절·직접 편집 값은 Fixed로 바로잡음), UiDemo `--budget=` 장면 `GameWidget`(WidgetAsset 칸 100개·모델 결합)·`EditorWidget`(`TreeViewWidget`·`NativeWidgetHost`·상태 결합, 부품은 Element 판과 `EditorBudgetParts`로 공유)·`VirtualListWidget`, 실행기 세는 allocator 수명 수정. 측정은 미룸(부하 거절).
+  - 개정 54(UG3c4–UG6c 리뷰 반영): Sandbox HUD 숨김 gate에 아이콘 자료 로드 끝 조건(51.7절), `validate --ui` 편집 경고 출력, Sandbox HUD Hide의 화면 동작 mapping 떼기, 쿠킹 처리기 구조 오류 진단 코드 None, UiDemo 낡은 쿠킹은 SandboxHud 장면만 실패(51.10절), 패드 주입 상한 사용법 오류, 예산 모델 Element 글 시험, 예산 장면 생성 실패 원인 전파, Sandbox 메뉴 화면 파일 나누기.
+  - 개정 55(Rotation15 결론 — 51.10절): 기준 불일치 원인은 PS1 꼭짓점 픽셀 맞춤(342952dd5)이고 UE와 같은 의도한 변화라 기준 PNG를 다시 썼다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../../SparksLanguage/18-Phases.ko.md) EI5.
 
 ## 절 목차

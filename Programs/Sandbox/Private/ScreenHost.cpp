@@ -673,6 +673,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         // sparse volume texture 설정(render.sparse_volume_texture — Renderer 48.8절 4)도 싣는다.
         packet.sparseVolumeTextures = render::SparseVolumeTextureSetting();
         packet.sparseVolumeTextureStreaming = render::SparseVolumeTextureStreamingSetting();
+        // 지형 렌더 설정(terrain.* — Renderer 45.2.9절)도 같이 싣는다.
+        packet.terrain = render::TerrainRenderSettingsFromCVars();
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;
@@ -791,7 +793,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
         rect.min = IntVec2(0, 0);
         rect.size = output;
     } else {
-        // 받아들인 값이면 표지를 지운다 — 같은 범위 밖 값으로 돌아오면 다시 알린다.
+        // 받아들인 값이면 마커를 지운다 — 같은 범위 밖 값으로 돌아오면 다시 알린다.
         host.screenPercentageWarned_ = 0.0f;
     }
 

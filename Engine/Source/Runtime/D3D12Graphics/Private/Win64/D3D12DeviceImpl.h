@@ -722,6 +722,9 @@ public:
 
     Result<void> UpdateTexture(TextureHandle handle, uint32 mipLevel,
                                Span<const uint8> pixels) noexcept override;
+    Result<void> UpdateTextureRegion(TextureHandle handle, uint32 mipLevel,
+                                     const TextureRegion2D& region, uint64 sourceRowPitch,
+                                     Span<const uint8> pixels) noexcept override;
 
     Result<GpuFencePoint> SubmitUploads() noexcept override;
 
@@ -1175,8 +1178,8 @@ private:
     // 그것을 추적 상태로 삼는다. 상태는 mip 단위로 추적하고 그 mip의 plane들이 함께 따른다.
     void CopyTextureFrom(TextureRecord& record, uint32 mipLevel, uint32 slice, uint32 subresource,
                          ID3D12Resource* source,
-                         const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint,
-                         bool restore) noexcept;
+                         const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint, bool restore,
+                         uint32 destinationX = 0, uint32 destinationY = 0) noexcept;
 
     // 빈틈 없는 행의 픽셀(mip firstMip부터 count개, mip 안은 slice·깊이 면 순서, 이미지 안은 plane
     // 순서 — TextureDesc 초기 픽셀 배치)을 장치 행 정렬로 ring에

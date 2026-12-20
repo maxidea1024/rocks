@@ -3,6 +3,188 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingBadContextData::number",
+      "id": "fa88eb27721e479bba08419008b136d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingContextData::object",
+      "id": "dfcd7cd2821b429f87e302845431b148",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingContextData::value",
+      "id": "8d47b9f8f1424a628dde6e66d312c208",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingUsageData::optional",
+      "id": "4694f8f44510408d91968baa065add72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingUsageData::plain",
+      "id": "6e68ce09421743f9b3b78d65d4ed724b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingUsageData::required",
+      "id": "e9d8cccd256147fcab0928e96ce04d7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingUsageData::result",
+      "id": "84ef9b92155a44e39f68e566073b3da3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::amount",
+      "id": "76d26e34ca13448db0e2187b520a3e7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::count",
+      "id": "66973a4b64cf40cc85cba8871459ff3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::counts",
+      "id": "cc0cf095e88a4e1e8eaed7b20344ac4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::derived",
+      "id": "b31830ec75204dfe90c84564eacfdc7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::derivedOwner",
+      "id": "93877215ce394a6888fa0cfd992f1fe2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::fixed",
+      "id": "402e22a8dae1470eaceb128f5a8604b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::flag",
+      "id": "25158d5d589640d2bf7c75b36d534182",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::inner",
+      "id": "ddcc6c4aefd44fecadd47d81cea0ad5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::labels",
+      "id": "f551bc9089254950beef6473924d4880",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::mode",
+      "id": "e7670480d0894342aef2ecd5b1dd76f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::other",
+      "id": "1ee9a64b744841eea743ab944db2236e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::owner",
+      "id": "bf2d9638640f4dd7a22081c195d23250",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::payload",
+      "id": "0b97f149688a4a2e882571418d83baf2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::precise",
+      "id": "3526f80fadd34a2cb05018fbb9c39327",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::ratios",
+      "id": "c20b80e0fe3746999a2aee8f4071ca1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::ready",
+      "id": "3340551a2153426bb1d03343600ce990",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::small",
+      "id": "91064b1aae524458b2cea74c5be27cc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::softOwner",
+      "id": "37f1d5e1811d4e2aacd365fd6813701c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::BindingValues::wide",
+      "id": "2117935768cf46eeb21d2c8bbbc2cc64",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeAllocatingInstanceData::payload",
       "id": "4a6c414359f84b57b9117f75bb7f891b",
       "aliases": [],
@@ -33,6 +215,20 @@
       "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeCondition::instance",
       "id": "9b40895c54c44c1fa0fecd5a8d345ecf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeCondition::requestFresh",
+      "id": "ce2f6e7f324d4a08bd94088178d8d2c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeCondition::requestInTest",
+      "id": "ff6506f2334842d59d355a9f8edf2fec",
       "aliases": [],
       "retired": false
     },
@@ -73,6 +269,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::finishIn",
+      "id": "fefcf9ccd7c945a2a31452f9ba40ba09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::finishSecondType",
+      "id": "1a24bbf047664f4291dbb064d70e7c15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::finishTwice",
+      "id": "c578ab992b7a4156a55f45e9ea1631f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::finishType",
+      "id": "9f383a0c007141f2a6923a8357e06c7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::freshContext",
+      "id": "14ccacd3041f46488ae661da5156440d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeTask::instance",
       "id": "c1159f85e7724c11802305ab6f1cdc1b",
       "aliases": [],
@@ -80,8 +311,43 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::requestCount",
+      "id": "a894f6a4dac244d2aebde1d6c8f34250",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::requestFallback",
+      "id": "fe7bcf324dd144c59e40e65b11169ca4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::requestIn",
+      "id": "ab59d05e366446ac818abb6908a244c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::requestPriority",
+      "id": "fc9ba0970f314aabb623493a87fbc0d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeTask::restartIn",
       "id": "19a3af8f5cbe4032b6b639e8597e1c4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::restartSplit",
+      "id": "aa1735f52bcb4bdbb786df698fc244d7",
       "aliases": [],
       "retired": false
     },
@@ -178,6 +444,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::TestContextObject::value",
+      "id": "cf46e87da77147678e37947e3958ee1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestContextValue::value",
+      "id": "936702ef925f40b4ae69a40a7aa2444e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestDerivedContextValue::extra",
+      "id": "290d78987fa443f9b836e96fea03cb8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::TestEvaluator::failCreate",
       "id": "e5fbad8c12044dfb8a5d642a5f4a3c31",
       "aliases": [],
@@ -222,6 +509,20 @@
       "kind": "field",
       "name": "rocks::state_tree_fixture::TestEvaluatorNoInstance::wrongKind",
       "id": "4609fdf7bac54d8e974c52d826c43d1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestInterfaceObject::value",
+      "id": "89fc43c58107452c81f7ab8b38269348",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::TestOtherValue::other",
+      "id": "e2583ee18f59457baf42c9e6133f5974",
       "aliases": [],
       "retired": false
     },
@@ -318,6 +619,62 @@
     },
     {
       "kind": "type",
+      "name": "rocks::state_tree_fixture::BindingBadContextData",
+      "id": "2c28eed1ede54e7e9ab594e045ebeec0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::BindingCondition",
+      "id": "df7a6d10df224c2e9579e6aba632df5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::BindingContextData",
+      "id": "7b27e08d781747f28477bf9855c267c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::BindingEvaluator",
+      "id": "0a79ea48565d405fb38880767451613f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::BindingTask",
+      "id": "8e168130e1cc480fa70dd037e4515ec1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::BindingUsageData",
+      "id": "294b482c0982438d84221b2340cfe029",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::BindingValues",
+      "id": "c4240c6f388c494680ad7be526df15ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::ITestContextInterface",
+      "id": "05e77ec3c3b24de4bb1f1e75e54218eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::state_tree_fixture::ProbeAllocatingInstanceData",
       "id": "3ce9c942c1df434ba0857411ec6ddb1b",
       "aliases": [],
@@ -360,6 +717,41 @@
     },
     {
       "kind": "type",
+      "name": "rocks::state_tree_fixture::TestContextEnum",
+      "id": "7f73cb09f315437d874e6fe77155ff86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestContextObject",
+      "id": "97e5147c2432448c81dddc84a442430e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestContextValue",
+      "id": "58d0abaf21fd44da90c97d4daa88d256",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestDerivedContextObject",
+      "id": "5b05ebd9478e449b81f564d49d4d6491",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestDerivedContextValue",
+      "id": "b1af2c3705b845bfa49741d650cf8e24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::state_tree_fixture::TestEvaluator",
       "id": "f6f8e64186d9467c9abea7008809dd76",
       "aliases": [],
@@ -369,6 +761,41 @@
       "kind": "type",
       "name": "rocks::state_tree_fixture::TestEvaluatorNoInstance",
       "id": "46c44ca777744f05b4fd7d921d970766",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestExternalDataTask",
+      "id": "a36440df32144cf8a191ca7f0a7a60c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestInterfaceObject",
+      "id": "009bd8643691451c91be8194fbf3a427",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestOtherSchema",
+      "id": "2f7c204aaebf4ed584d3b76af99b86bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestOtherValue",
+      "id": "b295f1830be6404f97f37ed46faf08cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::TestSchema",
+      "id": "ed56311af358407e907a965bec46ab2f",
       "aliases": [],
       "retired": false
     },

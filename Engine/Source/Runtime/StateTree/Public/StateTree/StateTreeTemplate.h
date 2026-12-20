@@ -8,11 +8,16 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
+#include <Object/TypeLease.h>
+#include <Object/ValueLocation.h>
 #include <StateTree/Runtime/StateTreeRuntimeNode.h>
 #include <StateTree/StateTreeCompactFrame.h>
 #include <StateTree/StateTreeCompactState.h>
 #include <StateTree/StateTreeCompactTransition.h>
+#include <StateTree/StateTreeCopyBatch.h>
+#include <StateTree/StateTreeDataDesc.h>
 #include <StateTree/StateTreeInstanceValue.h>
+#include <StateTree/StateTreePropertyCopy.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
@@ -137,6 +142,45 @@ public:
         return asset_;
     }
 
+    // 컴파일한 스키마 클래스다(Docs/Design/StateTree 6.2절 — 부모 문맥 생성자가 같은 스키마인지
+    // 본다).
+    TypeId SchemaType() const noexcept {
+        return schemaType_;
+    }
+
+    // 문맥 data 서술이다(번호 순 — 6.3절).
+    Span<const StateTreeDataDesc> ContextDataDescs() const noexcept {
+        return contextDataDescs_.View();
+    }
+
+    // 외부 data 서술이다(linker 연결 순 — 6.4절).
+    Span<const StateTreeDataDesc> ExternalDataDescs() const noexcept {
+        return externalDataDescs_.View();
+    }
+
+    // 이름으로 문맥 data 번호를 찾는다(없으면 무효).
+    StateTreeIndex16 FindContextData(StringView name) const noexcept;
+
+    // property binding 복사 표·묶음·공용 값 자리 단계 pool이다(Docs/Design/StateTree 7.7절).
+    // 실행 노드 BindingsBatch()·OutputBindingsBatch()가 묶음 번호를 가리킨다.
+    Span<const StateTreePropertyCopy> Copies() const noexcept {
+        return copies_.View();
+    }
+
+    Span<const StateTreeCopyBatch> CopyBatches() const noexcept {
+        return copyBatches_.View();
+    }
+
+    Span<const ValueLocationStep> CopySteps() const noexcept {
+        return copySteps_.View();
+    }
+
+    // binding이 쓰는 형식 lease다(소스·대상 root와 InstancedStruct 단계의 담긴 형식 — 단계의
+    // thunk와 값 연산 표가 가리키는 등록을 template이 사는 동안 붙잡는다, 7.2절 수명).
+    Span<const TypeLease> BindingTypes() const noexcept {
+        return bindingTypes_.View();
+    }
+
     // 실행에 태그 사전이 필요한지다(SRD6 — SR1c 태그 시작 상태가 켠다).
     bool NeedsTagDictionary() const noexcept {
         return needsTagDictionary_;
@@ -144,6 +188,7 @@ public:
 
 private:
     friend class StateTreeCompiler;
+    friend class StateTreeBindingCompiler;
 
     // text_ 안 글자 범위다.
     struct TextRange {
@@ -159,12 +204,19 @@ private:
     Array<IdEntry> stateIds_;
     Array<IdEntry> nodeIds_;
     Array<IdEntry> transitionIds_;
+    Array<StateTreeDataDesc> contextDataDescs_;
+    Array<StateTreeDataDesc> externalDataDescs_;
+    Array<StateTreePropertyCopy> copies_;
+    Array<StateTreeCopyBatch> copyBatches_;
+    Array<ValueLocationStep> copySteps_;
+    Array<TypeLease> bindingTypes_;
     // 상태 이름 범위다(states_와 같은 번호).
     Array<TextRange> stateNames_;
     // 노드 이름 글자다(노드 NodeName이 가리킨다).
     String text_;
     String assetName_;
     ObjectHandle asset_;
+    TypeId schemaType_;
     uint32 completionGlobalTasksMask_ = 0;
     uint32 maxEvaluationScopeSize_ = 0;
     uint32 maxEvaluationScopeAlignment_ = 1;

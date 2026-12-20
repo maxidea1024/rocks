@@ -1,14 +1,28 @@
 #pragma once
 
+#include <Core/Containers/InlineArray.h>
+#include <Core/Text/StringView.h>
 #include <Meta/GeneratedType.h>
 #include <Meta/TypeSchema.h>
+#include <Object/ObjectHandle.h>
 #include <StateTree/Execution/StateTreeActiveStates.h>
+#include <StateTree/Execution/StateTreeDataView.h>
+#include <StateTree/Execution/StateTreeStartParameters.h>
+#include <StateTree/Execution/StateTreeTransitionRequest.h>
+#include <StateTree/StateTreeExternalDataHandle.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
 
+namespace tags {
+class TagDictionary;
+} // namespace tags
+
+class StateTreeExecutionCore;
+class StateTreeExternalDataCollector;
 class StateTreeInstanceData;
 class StateTreeRuntimeNode;
+class StateTreeRuntimeTask;
 class StateTreeTemplate;
 
 // StateTree 실행 문맥이다(UE FStateTreeExecutionContext — Docs/Design/StateTree 4.2절). 실행
@@ -34,16 +48,33 @@ class StateTreeTemplate;
 // 스레드: data를 가진 쪽 스레드 전용이다.
 class ROCKS_STATETREE_API StateTreeExecutionContext {
 public:
-    // data가 Initialize된 뒤 쓴다(template이 없으면 Start·Stop·Tick이 Warning 뒤 Failed).
-    explicit StateTreeExecutionContext(StateTreeInstanceData& data) noexcept : data_(data) {
+    // data가 Initialize된 뒤 쓴다(template이 없으면 Start·Stop·Tick이 Warning 뒤 Failed). tags는
+    // 태그 계층 판정에 쓰는 사전이다(SRD6·SRD36 — 컴포넌트는 World::Tags()를 넘긴다). 사전이
+    // 필요한 판정(Includes 시작 태그 등)을 사전 없이 부르면 그 호출이 Error 뒤 실패한다. 사전은
+    // 문맥보다 오래 살아야 한다.
+    explicit StateTreeExecutionContext(StateTreeInstanceData& data,
+                                       const tags::TagDictionary* tags = nullptr) noexcept
+        : data_(data), tags_(tags) {
     }
+
+    // 부모 문맥에서 만드는 문맥이다(UE 복사 생성자 — Docs/Design/StateTree 6.5절, SRD46). 노드
+    // 콜백 안에서 다른 instance data를 돌릴 때(RunParallel 등) 쓴다. 태그 사전·수집기를 넘기고, 두
+    // template의 스키마가 같으면 문맥 data view를 복사한다. 다르면 Error 뒤 문맥 data는 빈 채다.
+    // 외부 data 수집 결과는 넘기지 않는다(이 문맥이 자기 template으로 수집한다).
+    StateTreeExecutionContext(const StateTreeExecutionContext& parent,
+                              StateTreeInstanceData& data) noexcept;
 
     StateTreeExecutionContext(const StateTreeExecutionContext&) = delete;
     StateTreeExecutionContext& operator=(const StateTreeExecutionContext&) = delete;
 
-    // 실행을 시작한다(4.5절 — Running이면 먼저 Stop한다). 결과: Running·Succeeded·Failed·Stopped.
-    // 갱신 중(노드 콜백 안)이면 Error 뒤 Failed.
+    // 실행을 Root에서 시작한다(4.5절 — Running이면 먼저 Stop한다). 결과: Running·Succeeded·
+    // Failed·Stopped. 갱신 중(노드 콜백 안)이면 Error 뒤 Failed.
     StateTreeRunStatus Start() noexcept;
+
+    // 인자로 시작한다(5.2절). startState가 있으면 그 태그로 찾은 상태에서 시작하고 frame 뿌리는
+    // 그 상태의 맨 위 조상이다. 찾지 못하면 Warning, Includes인데 사전이 없으면 Error 뒤 Failed다.
+    // 실패해도 실행 상태는 시작 전(RunStatus Unset)으로 남는다.
+    StateTreeRunStatus Start(const StateTreeStartParameters& parameters) noexcept;
 
     // 실행을 멈춘다(4.6절). completion이 Unset·Running이면 Stopped. 갱신 중이면 미루고 Running을
     // 돌려준다. 멈춘 뒤 실행 상태는 시작 전으로 돌아간다(RunStatus Unset).
@@ -52,6 +83,32 @@ public:
     // task tick과 전환을 한 번 처리한다(4.7절). deltaTime은 초(음수는 0). Running이 아니면 그
     // 실행 상태를 그대로 돌려준다.
     StateTreeRunStatus Tick(float deltaTime) noexcept;
+
+    // Tick의 앞 절반이다(5.3절 — task tick과 완료만, 전환은 TickTriggerTransitions가 한다). 끝에서
+    // 미룬 Stop을 처리한다. 다른 tree 안에서 이 tree를 나눠 돌릴 때 쓴다(UE RunParallel task).
+    StateTreeRunStatus TickUpdateTasks(float deltaTime) noexcept;
+
+    // Tick의 뒤 절반이다(5.3절 — 전환 판정과 적용). 앞 갱신의 결과로 판정한다.
+    StateTreeRunStatus TickTriggerTransitions() noexcept;
+
+    // 상태 전환을 요청한다(5.4절). 전환 판정 중(task TriggerTransitions 콜백 안)이면 바로 판정에
+    // 넣고 — 선택이 실패하면 요청은 없다 — 그 밖이면 대기열에 넣어 다음 판정 처음에 처리한다.
+    // 대기열 요청의 소스는 지금 콜백 중인 상태(없으면 뿌리)이고, 소비 전에 그 상태가 빠지면
+    // 무시된다.
+    // 오류(로그 뒤 무시): frame 없음·활성 상태 없음 Warning, 대기열 32개 넘침 Error, condition
+    // 콜백 안 바로 처리 Error(SRD37).
+    void RequestTransition(const StateTreeTransitionRequest& request) noexcept;
+
+    void RequestTransition(
+        StateTreeStateHandle target,
+        StateTreeTransitionPriority priority = StateTreeTransitionPriority::Normal,
+        StateTreeSelectionFallback fallback = StateTreeSelectionFallback::None) noexcept;
+
+    // task를 끝낸다(5.5절). task 콜백(EnterState·ExitState·StateCompleted·Tick·TriggerTransitions)
+    // 안에서 그 task로만 부른다 — 아니면 Error 뒤 무시한다(SRD39). 완료 칸은 높은 결과만
+    // 덮어쓰므로 콜백이 뒤이어 Running을 돌려줘도 끝낸 결과가 남는다. Tick 안이면 같은 Tick에,
+    // 그 밖이면 다음 판정에서 상태가 끝난 것으로 처리된다.
+    void FinishTask(const StateTreeRuntimeTask& task, StateTreeFinishTaskType type) noexcept;
 
     // tree 실행 상태다(UE GetStateTreeRunStatus — 시작 전·Stop 뒤 Unset).
     StateTreeRunStatus RunStatus() const noexcept;
@@ -63,6 +120,12 @@ public:
     const StateTreeActiveStates& ActiveStates() const noexcept;
 
     const StateTreeTemplate* Template() const noexcept;
+
+    // 이 문맥이 빌린 실행 상태다(UE GetMutableInstanceData). 노드 콜백이 같은 상태로 다른 문맥을
+    // 만들 때 쓴다 — 새 문맥은 지금 노드·지금 상태 마커가 없다(5.6절).
+    StateTreeInstanceData& InstanceData() const noexcept {
+        return data_;
+    }
 
     // 노드 콜백 안에서 그 노드의 instance 자리다(전역·활성·평가 범위 — handle 종류로). instance가
     // 없는 노드는 nullptr. node가 지금 콜백 중인 노드가 아니면 Fatal이다(UE GetInstanceData의
@@ -76,14 +139,76 @@ public:
         return static_cast<T*>(InstanceDataOfType(node, TypeIdOf<T>()));
     }
 
+    // ---- 문맥 data(6.5절). 스키마가 정한 이름으로 설정한다. view의 lease·값은 이 문맥보다
+    // 오래 살아야 한다. 필수 data가 없거나 형식이 맞지 않으면 Start·Stop·Tick이 Error 뒤
+    // Failed다(6.6절).
+
+    // 이름의 문맥 data를 설정한다(빈 view로 지운다). 없는 이름이면 거짓이다.
+    bool SetContextDataByName(StringView name, StateTreeDataView view) noexcept;
+
+    // 이름의 문맥 data다(없는 이름·설정 안 함은 빈 view).
+    StateTreeDataView ContextDataByName(StringView name) const noexcept;
+
+    // 필수 문맥 data가 모두 설정·호환이고 선택은 설정됐으면 호환인지다(UE
+    // AreContextDataViewsValid).
+    bool AreContextDataViewsValid() const noexcept;
+
+    // 외부 data 수집기다(UE SetCollectExternalDataCallback). 갱신 중(노드 콜백 안)이면 Error 뒤
+    // 무시한다. 수집기는 이 문맥보다 오래 살아야 한다.
+    void SetExternalDataCollector(StateTreeExternalDataCollector* collector) noexcept;
+
+    // ---- 노드 콜백이 읽는 외부 data(6.5절). 무효 handle(연결하지 않은 칸)은 빈 값이다. 지금
+    // 콜백 중인 노드가 없거나 이 문맥의 수집이 성공하지 않았거나 handle이 이 template의 서술과
+    // 맞지 않으면 Fatal이다.
+
+    // 수집한 view다(선택 data가 없으면 빈 view).
+    StateTreeDataView ExternalData(const StateTreeExternalDataHandle& handle) const noexcept;
+
+    // struct 외부 data를 T로 본다(선택 data가 없으면 nullptr). 서술이 struct가 아니거나 handle
+    // 형식이 T가 아니면 Fatal이다. T의 MetaCompiler 생성 헤더가 먼저 포함돼야 한다.
+    template <class T>
+    T* ExternalDataAs(const StateTreeExternalDataHandle& handle) const noexcept {
+        return static_cast<T*>(ExternalStructOfType(handle, TypeIdOf<T>()));
+    }
+
+    // 객체(클래스·interface 서술) 외부 data의 handle이다(선택 data가 없으면 빈 handle). 서술이
+    // struct면 Fatal이다. 노드는 handle로 Registry에서 빌린다.
+    ObjectHandle ExternalObject(const StateTreeExternalDataHandle& handle) const noexcept;
+
 private:
     friend class StateTreeExecutionCore;
 
+    // 외부 data 수집 결과다(문맥마다 한 번 — UE CollectedExternalCache, 6.6절 2).
+    enum class ExternalCollection : uint8 {
+        NotCollected,
+        Succeeded,
+        Failed
+    };
+
     void* InstanceDataOfType(const StateTreeRuntimeNode& node, TypeId type) noexcept;
+    void* ExternalStructOfType(const StateTreeExternalDataHandle& handle,
+                               TypeId type) const noexcept;
+    // handle의 template 서술 번호다(무효 handle은 거짓 — 계약 위반은 Fatal).
+    bool ExternalDescIndex(const StateTreeExternalDataHandle& handle, usize& index) const noexcept;
+    // view 칸을 지금 template의 문맥 + 외부 수로 연다(template이 바뀌었으면 비우고 다시 연다).
+    void OpenDataViews() noexcept;
+    // 번호의 문맥 data view다(칸을 아직 열지 않았으면 빈 view).
+    StateTreeDataView ContextView(usize index) const noexcept;
 
     StateTreeInstanceData& data_;
+    const tags::TagDictionary* tags_ = nullptr;
+    StateTreeExternalDataCollector* collector_ = nullptr;
+    // 문맥 data(앞, template 수) + 외부 data(뒤)다(UE ContextAndExternalDataViews — SRD44).
+    InlineArray<StateTreeDataView, StateTreeMaxDataViews> dataViews_;
+    // dataViews_를 연 template이다(null이면 아직 열지 않았다).
+    const StateTreeTemplate* dataViewsTemplate_ = nullptr;
+    ExternalCollection externalCollection_ = ExternalCollection::NotCollected;
+    // 이 문맥으로 호출 중인 실행 핵심이다(Start·Stop·Tick 동안만 — 바로 처리 요청이 쓴다).
+    StateTreeExecutionCore* core_ = nullptr;
     // 지금 콜백 중인 노드다(UE FNodeInstanceDataScope — 없으면 nullptr).
     const StateTreeRuntimeNode* currentNode_ = nullptr;
+    // 지금 콜백 중인 노드가 속한 상태다(UE CurrentlyProcessedState — 전역 노드는 무효, 5.6절).
+    StateTreeStateHandle currentState_;
 };
 
 } // namespace rocks

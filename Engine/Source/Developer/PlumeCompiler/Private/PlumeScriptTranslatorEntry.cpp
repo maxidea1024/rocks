@@ -80,6 +80,12 @@ bool PlumeScriptTranslator::EntryNeedsValue(const FrontEntryVariable& variable, 
         return false;
     }
 
+    // dataPort 변수는 값을 만들지 않는다(UE 입구의 데이터 인터페이스 읽기는 binding 등록 — PU8이
+    // 더한다, 06.12.19절 PUD112). 읽는 자리가 막힌 포트 마커를 만든다.
+    if (IsDataPort(variable.type)) {
+        return false;
+    }
+
     if (variable.name != variable.original) {
         const Name resolved = AliasNameIn(child, variable.original, Guid(), Name());
         if (resolved.IsNone() || resolved != variable.name) {
@@ -206,6 +212,18 @@ void PlumeScriptTranslator::EntryReadWithoutNode(uint32 node, uint32 child,
     const PlumePinTypeRef type{variable.type, false};
     const PlumeCompileVariable* table = FindVariable(child, variable.original, variable.type);
     const PlumeDefaultMode mode = MapGetMode(table, type, variable.name, text);
+    // 생성 단계 속성의 첫 접촉은 기록보다 먼저 남긴다(06.12.20 PUD116 규칙 3 — 핀이 있고 원래
+    // 모드가 Binding·FailIfPreviouslyNotSet이면 미룸, 빈 binding도 Binding). 핀 없는 접촉(코드
+    // 낱말·bound 이름)은 즉시다. MapGet 노드가 있는 입구는 MapGetOutputValue가 남긴다.
+    const PlumeDefaultMode original = table != nullptr ? table->mode : PlumeDefaultMode::Value;
+    if (spawn_ && !instance_ && ReadsAttribute(text) &&
+        !NoteSpawnTouch(variable.name, head,
+                        variable.hasPin &&
+                            (original == PlumeDefaultMode::Binding ||
+                             original == PlumeDefaultMode::FailIfPreviouslyNotSet))) {
+        return;
+    }
+
     recordHidden_ = !variable.hasPin || variable.hidden;
     if (mode == PlumeDefaultMode::Binding) {
         static_cast<void>(

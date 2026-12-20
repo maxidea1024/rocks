@@ -19,7 +19,7 @@ StaticMesh : StreamableRenderAsset
     sockets            : Array<MeshSocket>
     simpleCollision, complexity, lodForCollision int32, doubleSidedGeometry bool
     defaultCollision   : BodyCollisionDefaults                    // 기본 충돌 값(PhysicsModule 7.1.28절 — PH6c4)
-    lightMapResolution int32(4), lightMapCoordinateIndex int32(0)   // 보존(라이트맵 단계)
+    lightMapResolution int32(4), lightMapCoordinateIndex int32(0)   // 제약은 Ignis 14.7.3절(임포트·쿠킹·굽기 추출)
     positiveBoundsExtension, negativeBoundsExtension : Vec3d       // 확장 bounds는 소비자가 계산(5.5.1절 9)
     minLod PerPlatformInt32(0), numStreamedLods PerPlatformInt32(−1) // 쿠킹은 대상 프로파일 값(5.5.2절 9)
   쿠킹 데이터:
@@ -38,7 +38,7 @@ LOD마다 원본 사본에 다음 순서로 적용한다. UE `FStaticMeshBuilder
 3. 삼각형 법선·tangent 계산. 삼각형을 지우지 않는다(UE `ComputeTriangleTangentsAndNormals`도 지우지 않는다 — StaticMeshOperations.cpp:137-235).
 4. 겹치는 코너 찾기(UE와 같은 위치 임계값).
 5. 코너 법선·tangent 계산. 플래그는 겹친 코너 법선 섞기 + (가중 법선) + (법선 재계산) + (MikkTSpace) + (퇴화 무시) + (tangent 재계산)이다. 재계산 플래그가 꺼져 있어도 0 벡터인 코너는 계산한다.
-6. (보존 설정) lightmap UV 생성 — 후속.
+6. lightmap UV 생성(`generateLightmapUVs` — [Ignis](../Ignis/README.ko.md) 14.7.2절, UE FLayoutUV 판 10). 코너 법선·겹치는 코너 뒤, 렌더 정점 앞(buildScale 전 위치). 설정 범위 밖은 `InvalidSetting`, 배치 실패는 `LightmapUvPackFailed` 경고로 빌드를 계속한다.
 7. (보존 설정) 축소 — 후속.
 8. `buildScale` 적용: 위치에 곱하고, tangent는 크기를 곱한 뒤 정규화, 법선은 역전치로 변환한 뒤 정규화한다(UE `ScaleStaticMeshVertex`와 같은 식 — StaticMeshBuilder.cpp:1596, 1693). 성분이 음수여도 winding을 뒤집지 않는다(UE와 같다). 음수 성분이 홀수 개면 `NegativeBuildScale` 경고(계획 13.1절 winding 진단).
 9. 정점 버퍼 구성: 삼각형 순서로 코너를 렌더 정점으로 옮긴다. `removeDegenerates`면 두 꼭짓점 위치가 `MeshPointsSameThreshold`(UE `THRESH_POINTS_ARE_SAME`) 안에서 같은 삼각형을 뺀다(UE 판정과 같다 — StaticMeshBuilder.cpp:1644-1674. 면적 0 판정이 아니다). 렌더 정점 용접은 위치·법선·tangent·UV·색을 UE와 같은 임계값으로 비교한다(:1724). 임계값 상수 값은 UE 원본으로 확정했다(5.4절 4).
@@ -68,7 +68,7 @@ StaticMeshRenderLod {
   indices         : MeshRenderStream { format = 0 } // index 구간(형식은 indexFormat)
   sections        : Array<MeshRenderSection { materialIndex, firstIndex, triangleCount, minVertex, maxVertex,
                                               enableCollision, castShadow, visibleInRayTracing,
-                                              affectDistanceFieldLighting, forceOpaque }>
+                                              affectDistanceFieldLighting, forceOpaque, disabled }>
 }
 MeshRenderStream { uint32 vertexFormat;  // GraphicsTypes VertexFormat 번호, 0 = 없음. 로드 때 범위 검증
                    uint64 offset, byteSize }      // data 안 구간(offset은 16 byte 배수)
@@ -131,7 +131,7 @@ MA2b를 셋으로 나눈다. MA2b1 = 타입과 로드 검증, MA2b2 = 쿠킹 패
 3. **장치 없는 프로파일.** `graphicsBackends`가 비면(전용 서버 등) 빌드는 하되 LOD마다 `data`·stream을 비우고 bounds·화면 크기·정점 수·섹션은 남긴다. UE가 서버 쿠킹에서 정점·index 버퍼만 빼고 섹션·bounds를 남기는 것과 같다(StaticMesh.cpp 889–891·2691). 단순 충돌 등 저장 필드는 남는다.
 4. **처리기.** `StaticMeshCookProcessor`(TypeIdOf<StaticMesh>()에 등록)가 텍스처 처리기(AssetSystem 12.14절)와 같은 흐름을 따른다: 객체 값 읽기 → LOD별 입력 고르기 → 너겟 조회 → 미적중·verify면 원본 로드·빌드·패킹(적중이면 원본 bulk를 읽지 않는다) → `renderData`·플랫폼 값 채우기(정점 0개 LOD도 0 byte bulk entry를 둔다 — `data`가 비어 있는 것은 서버 쿠킹뿐이다) → 쓰기(bulk 정렬 4 KiB 하한 — `WriteCookedPackage`) → 에디터 객체 되돌리기(성공·실패 모두) → 미적중이면 Put. 원본 로드는 `registry.Resolve<Package>(access, context.package)`의 Package와 `registry.Names()` NamePool로 `MeshSource::Load`를 부른다. 쿠킹이 만든 bulk를 앞에 두고 나머지는 에디터 bulk로 보내는 연쇄 원본은 텍스처 처리기의 사본을 만들지 않고 AssetCooker 공용 타입 `CookChainedBulkSource`(`AssetCooker/CookBulkSource.h`)로 옮겨 함께 쓴다(동작 불변 이동, 에셋 세션에 알린다).
 5. **LOD 입력.** 원본 LOD 수가 `StaticMeshMaxLods`를 넘으면 `InvalidSetting` 실패다. LOD i마다: 생성 LOD(5.5.1절 6)이고 `hasBakedSource`면 `bakedSource`를 쓰되 빌드 설정은 그 LOD 값에서 `buildScale` = (1, 1, 1), `recomputeNormals`·`recomputeTangents` = 거짓으로 바꾼다(교환 경로의 baked는 UE 렌더 데이터에서 만들어 크기·법선·tangent가 이미 들어 있다 — UnrealExchange 5.4절 5). 생성 LOD이고 baked가 없고 `hasSource`면 원본을 축소 없이 빌드하고 `UnsupportedSetting` 경고를 낸다(LOD 0의 축소 설정만 바꾼 메시가 렌더 데이터 없이 끝나지 않게). 원본도 baked도 없으면 그 LOD를 빼고 `UnsupportedSetting` 경고다. 남은 LOD가 없으면 `InvalidSource` 실패다. 뺀 LOD 뒤의 LOD는 앞으로 당긴다(쿠킹 LOD 번호는 연속이다 — 9번이 LOD 번호 필드를 옮긴다).
-6. **빌드 입력.** 슬롯 이름은 `materialSlots[*].importedSlotName`이다. 섹션 정보는 (원본 LOD, 섹션) 항목 → 없으면 (0, 섹션) 항목(UE `FMeshSectionInfoMap::Get`의 LOD 0 대체 — StaticMesh.cpp 6519~) → 없으면 슬롯 대응(materialIndex는 MA2a 5.4절 11, 나머지 다섯은 기본값)이다. UE의 마지막 대체는 `FMeshSectionInfo(섹션 번호)`라 materialIndex = 섹션 번호인데, Rocks는 이름 대응 결과를 쓴다(MA2a에서 정한 차이 — 이름이 맞으면 같다). bounds 확장은 넘기지 않는다(0 — 확장은 쿠킹 데이터 밖, 5.5.1절 9).
+6. **빌드 입력.** 슬롯 이름은 `materialSlots[*].importedSlotName`이다. 섹션 정보는 (원본 LOD, 섹션) 항목 → 없으면 (0, 섹션) 항목(UE `FMeshSectionInfoMap::Get`의 LOD 0 대체 — StaticMesh.cpp 6519~) → 없으면 슬롯 대응(materialIndex는 MA2a 5.4절 11, 나머지는 기본값)이다. LOD 0 항목을 대신 쓸 때 `disabled`는 거짓이다(4.4절 — 물려받지 않는다). UE의 마지막 대체는 `FMeshSectionInfo(섹션 번호)`라 materialIndex = 섹션 번호인데, Rocks는 이름 대응 결과를 쓴다(MA2a에서 정한 차이 — 이름이 맞으면 같다). bounds 확장은 넘기지 않는다(0 — 확장은 쿠킹 데이터 밖, 5.5.1절 9).
 7. **bounds.** `renderData` bounds는 쿠킹 LOD 0 빌드 결과(확장 없음)다(UE `RenderData->Bounds` — 확장은 `ExtendedBounds`에만, StaticMesh.cpp 7287–7310).
 8. **화면 크기.** `autoComputeLodScreenSize`면 UE `ResolveSectionInfo`(StaticMesh.cpp 3105~)의 식이다: 쿠킹 LOD 0은 2.0(`LOD0ScreenSize`), 그 밖은 축소기가 없어 MaxDeviation이 0이므로 0.75^i이고, 앞 LOD보다 크면 앞 값의 절반이다. 아니면 그 LOD의 원본 LOD `screenSize`를 대상 프로파일로 푼 값이다. i는 쿠킹 LOD 번호다. UE는 축소 LOD(교환 경로 baked)를 MaxDeviation 투영식으로 계산하므로 교환 임포터(UX3b)는 UE가 푼 화면 크기를 값으로 가져오고 `autoComputeLodScreenSize`를 끈다. 화면 크기는 너겟 밖에서 계산한다(프로파일이 달라도 너겟을 함께 쓴다).
 9. **플랫폼 값과 LOD 번호 필드.** 쿠킹 패키지의 `minLod`·`numStreamedLods`의 `defaultValue`는 대상 프로파일로 푼 값이다(맵은 EditorOnly라 빠진다 — UE `FPerPlatformProperty` 쿠킹과 같다). `minLod`·`lodForCollision`은 원본 LOD 번호를 쿠킹 LOD 번호로 옮긴다(뺀 LOD면 그 다음 쿠킹 LOD, 없으면 마지막) 뒤 [0, 쿠킹 LOD 수 − 1]로 자른다(UE Clamp). `numStreamedLods`(개수, −1 = 그룹 기본)는 그대로다. 되돌리기가 원래 값을 복원한다.

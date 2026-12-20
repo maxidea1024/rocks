@@ -725,6 +725,10 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
         // 않는 import를 null로 두고 미해결 목록에 적는다(그 참조는 ApplyFields가 null로 쓴다 — AS
         // 7.1절 15). 에셋 전체가 풀리지 않으면 그 에셋의 import를 모두 null로 둔다.
         ObjectHandle package{};
+        // 실제로 찾을 에셋이다(resolver가 언어별 판으로 바꾼다 — PackageImportResolver::
+        // RedirectImport). 이어진 import를 에셋 하나로 묶는 판정은 import 표의 id 그대로 한다
+        // (hardTypes_가 그 묶음의 첫 import에 있다).
+        AssetId importAsset{};
         bool assetUnresolved = false;
         for (usize position = 0; position < imports.Size(); ++position) {
             const PackageImportEntry& entry = imports[position];
@@ -734,12 +738,12 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
                                   uint32 diagnosticSection) noexcept -> Result<void> {
                 if (!nullMissing) {
                     return FailAsset<void>(failure, code, error, state.Id(), diagnosticSection,
-                                           position, entry.asset);
+                                           position, importAsset);
                 }
 
                 PackageUnresolvedImport record;
                 record.package = state.Id();
-                record.target = entry.asset;
+                record.target = importAsset;
                 record.import = static_cast<uint32>(position);
                 record.code = code;
                 record.error = error;
@@ -754,19 +758,21 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
             if (position == 0 || !(imports[position - 1].asset == entry.asset)) {
                 package = ObjectHandle{};
                 assetUnresolved = false;
+                importAsset =
+                    resolver != nullptr ? resolver->RedirectImport(entry.asset) : entry.asset;
                 for (usize other = 0; other < packages.Size(); ++other) {
-                    if (packages[other]->Id() == entry.asset) {
+                    if (packages[other]->Id() == importAsset) {
                         package = outPackages[other];
                     }
                 }
 
                 if (package.IsNull()) {
                     auto found = resolver != nullptr
-                                     ? resolver->FindPackage(entry.asset)
+                                     ? resolver->FindPackage(importAsset)
                                      : Result<ObjectHandle>::Failure(ErrorCode::NotFound);
                     if (!found && found.Error() != ErrorCode::NotFound) {
                         return FailAsset<void>(failure, AssetDiagnosticCode::None, found.Error(),
-                                               state.Id(), section, position, entry.asset);
+                                               state.Id(), section, position, importAsset);
                     }
 
                     if (!found) {
@@ -781,11 +787,11 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
                         // resolver가 준 handle은 이 에셋의 Package여야 한다(다른 에셋·Package가
                         // 아닌 객체·회수된 handle을 조용히 잇지 않는다 — AS 5.7절 16).
                         if (auto checked =
-                                CheckResolvedPackage(transaction, found.Value(), entry.asset);
+                                CheckResolvedPackage(transaction, found.Value(), importAsset);
                             !checked) {
                             return FailAsset<void>(failure, AssetDiagnosticCode::None,
                                                    checked.Error(), state.Id(), section, position,
-                                                   entry.asset);
+                                                   importAsset);
                         }
 
                         package = found.Value();
@@ -813,7 +819,7 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
                         auto type = transaction.AcquireType(representative.Value());
                         if (!type) {
                             return FailAsset<void>(failure, AssetDiagnosticCode::None, type.Error(),
-                                                   state.Id(), section, position, entry.asset);
+                                                   state.Id(), section, position, importAsset);
                         }
 
                         if (!type.Value().IsA(expected)) {
@@ -853,7 +859,7 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
                     : transaction.FindChild(targets[entry.outerImportIndex - 1], entry.name);
             if (!target && target.Error() != ErrorCode::NotFound) {
                 return FailAsset<void>(failure, AssetDiagnosticCode::None, target.Error(),
-                                       state.Id(), section, position, entry.asset);
+                                       state.Id(), section, position, importAsset);
             }
 
             if (!target) {
@@ -871,7 +877,7 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
             auto type = transaction.AcquireType(target.Value());
             if (!type) {
                 return FailAsset<void>(failure, AssetDiagnosticCode::None, type.Error(), state.Id(),
-                                       section, position, entry.asset);
+                                       section, position, importAsset);
             }
 
             if (!type.Value().IsA(entry.type)) {

@@ -31,7 +31,8 @@ StateTreeExecutionCore::EvaluationScopeLease::~EvaluationScopeLease() noexcept {
     data_.evaluationScopeInUse_ = false;
 }
 
-bool StateTreeExecutionCore::TestConditions(uint32 begin, uint32 count) noexcept {
+bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 begin,
+                                            uint32 count) noexcept {
     if (count == 0) {
         return true;
     }
@@ -58,8 +59,8 @@ bool StateTreeExecutionCore::TestConditions(uint32 begin, uint32 count) noexcept
         bool value = false;
         switch (condition.EvaluationMode()) {
         case StateTreeConditionEvaluationMode::Evaluated:
-            value =
-                CallNode(condition, [&]() noexcept { return condition.TestCondition(context_); });
+            value = CallNode(owner, condition,
+                             [&]() noexcept { return condition.TestCondition(context_); });
             break;
         case StateTreeConditionEvaluationMode::ForcedTrue:
             value = true;
@@ -179,7 +180,7 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
         }
 
         if (event == ConditionEvent::StateCompleted) {
-            CallNode(condition, [&]() noexcept {
+            CallNode(handle, condition, [&]() noexcept {
                 condition.StateCompleted(context_, completionStatus, state_.frame.activeStates);
             });
             continue;
@@ -193,9 +194,11 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
         }
 
         if (event == ConditionEvent::EnterState) {
-            CallNode(condition, [&]() noexcept { condition.EnterState(context_, transition); });
+            CallNode(handle, condition,
+                     [&]() noexcept { condition.EnterState(context_, transition); });
         } else {
-            CallNode(condition, [&]() noexcept { condition.ExitState(context_, transition); });
+            CallNode(handle, condition,
+                     [&]() noexcept { condition.ExitState(context_, transition); });
         }
     }
 

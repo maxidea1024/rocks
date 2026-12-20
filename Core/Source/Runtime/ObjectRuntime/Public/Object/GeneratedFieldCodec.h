@@ -2,6 +2,7 @@
 
 #include <Base/TypeTraits.h>
 #include <Object/StaticArrayFieldCodec.h>
+#include <Object/ValueCopy.h>
 
 // 필드 codec이다(Docs/Design/ReflectionFoundations.ko.md 4.6·5.6·6.4절). 생성 헤더와 직렬화기는
 // 이 헤더 하나만 include한다. codec은 앞 조각을 include하는 사슬로 나뉜다: 단일 값 wire 쓰기
@@ -187,11 +188,57 @@ Result<void> DecodeStructMember(const RuntimeStructFieldOps&, ConstructionContex
     }
 }
 
+// struct 값 안 멤버의 주소다(RuntimeStructFieldOps::address — 값 자리 풀기, Docs/Design/StateTree/
+// 07-PropertyBinding.ko.md 7.2절).
+template <class Owner, auto MemberPointer>
+void* StructMemberAddress(void* structValue) noexcept {
+    return &(static_cast<Owner*>(structValue)->*MemberPointer);
+}
+
+// Array<E>·정적 배열 값의 index 원소 주소다(범위 밖은 nullptr — RuntimeStructFieldOps::element).
+template <class Container>
+void* ContainerElementAddress(void* arrayValue, usize index) noexcept {
+    Container& container = *static_cast<Container*>(arrayValue);
+    if constexpr (StaticArrayField<Container>::Supported) {
+        return index < StaticArrayField<Container>::Count ? &container[index] : nullptr;
+    } else {
+        return index < container.Size() ? &container[index] : nullptr;
+    }
+}
+
+// Array<E> 값의 원소 수를 바꾼다(RuntimeStructFieldOps::resize — 원소가 예외 없이 기본 생성되는
+// 배열만 채운다).
+template <class Container>
+Result<void> ArrayResizeValue(void* arrayValue, usize count) noexcept {
+    return static_cast<Container*>(arrayValue)->TryResize(count);
+}
+
+// InstancedStruct 값의 담긴 struct 값 주소와 형식이다(비어 있으면 nullptr —
+// RuntimeStructFieldOps::instancedContent).
+template <class Instanced>
+void* InstancedContentAddress(void* instancedValue, const TypeLease*& type) noexcept {
+    Instanced& instanced = *static_cast<Instanced*>(instancedValue);
+    type = &instanced.Type();
+    return InstancedStructAccess::Value(instanced);
+}
+
+// 값 연산 표다 — 깊은 복사와 무할당 교환이 모두 되는 형식만(아니면 nullptr — 경로 Detach와 같은
+// 조건, Object/GeneratedDetachedPathAccess.h).
+template <class T>
+const RuntimeValueOps* CopyableValueOps() noexcept {
+    if constexpr (ValueCopy<T>::Supported && ValueSwap<T>::Supported) {
+        return &ValueOpsOf<T>();
+    } else {
+        return nullptr;
+    }
+}
+
 // struct 멤버 하나의 함수표다(생성 코드·수동 시험 공용). valueNativeType은 Enum·Struct 멤버와
 // Enum·Struct 원소 배열 멤버의 원소(Optional 내부, Map 값·Set 원소) native 키이고, keyNativeType은
 // 키가 Enum인 Map 멤버의 키 native 키다(리플렉션 B9f2). path는 경로 접근 thunk(B6 — 생성 코드는
 // &detail::PathStructMember<S, &S::m, ValueKind::Target>, Object/GeneratedPathAccess.h)이며 주지
-// 않으면 이 멤버로 들어가는 경로 연산은 Unsupported다.
+// 않으면 이 멤버로 들어가는 경로 연산은 Unsupported다. 값 자리 칸(address·value·element·
+// elementValue·instancedContent — RuntimeStructFieldOps 주석)도 여기서 채운다.
 //
 // 사용 예:
 //   const RuntimeStructFieldOps fields[] = {detail::StructFieldOps<BulkDataRef,
@@ -206,14 +253,39 @@ RuntimeStructFieldOps StructFieldOps(Guid fieldId,
     ops.encode = &EncodeStructMember<Owner, MemberPointer>;
     ops.decode = &DecodeStructMember<Owner, MemberPointer>;
     ops.path = path;
+    ops.address = &StructMemberAddress<Owner, MemberPointer>;
+    ops.value = CopyableValueOps<Member>();
+    if constexpr (InstancedStructField<Member>::Supported) {
+        ops.instancedContent = &InstancedContentAddress<Member>;
+    }
+
     if constexpr (StaticArrayField<Member>::Supported) {
         using Element = typename StaticArrayField<Member>::Element;
+        ops.element = &ContainerElementAddress<Member>;
+        ops.elementValue = CopyableValueOps<Element>();
+        if constexpr (InstancedStructField<Element>::Supported) {
+            ops.instancedContent = &InstancedContentAddress<Element>;
+        }
+
         if constexpr (ReflectedEnumField<Element>::Supported ||
                       ReflectedStructField<Element>::Supported) {
             ops.valueNativeType = NativeTypeKey<Element>();
         }
     } else if constexpr (ArrayField<Member>::Supported) {
         using Element = typename ArrayField<Member>::Element;
+        // Registry 컨테이너(ObjectRefArray·StructRefArray)는 원소 자리를 주지 않는다.
+        if constexpr (!ArrayField<Member>::Registry) {
+            ops.element = &ContainerElementAddress<Member>;
+            ops.elementValue = CopyableValueOps<Element>();
+            if constexpr (IsNothrowConstructibleV<Element>) {
+                ops.resize = &ArrayResizeValue<Member>;
+            }
+
+            if constexpr (InstancedStructField<Element>::Supported) {
+                ops.instancedContent = &InstancedContentAddress<Element>;
+            }
+        }
+
         if constexpr (ReflectedEnumField<Element>::Supported ||
                       ReflectedStructField<Element>::Supported) {
             ops.valueNativeType = NativeTypeKey<Element>();

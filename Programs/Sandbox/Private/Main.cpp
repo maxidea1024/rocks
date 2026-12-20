@@ -81,14 +81,14 @@
 //                                  프레임 전에 Sparks 리터럴 사전(태그·액션·CVar 이름)을 path에
 //                                  쓰고 끝낸다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절
 //                                  h2-D4 — 종료 코드 0, 실패 1, Release는 실패)
-//                                  --editor-source=<project>는 그 프로젝트의 에디터 에셋 원천에서
+//                                  --editor-source=<project>는 그 프로젝트의 에디터 에셋 소스에서
 //                                  에셋을 읽는다(
 //                                  Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md
 //                                  39.3절 3 — 쿠킹 루트·TestContent
 //                                  쿠킹을 찾지 않는다, --graphics=auto면 플랫폼 기본 장치, 시작
 //                                  실패는 종료 1, SandboxSource 타깃 비출시 빌드만 — 그 밖은 종료
 //                                  2)
-//                                  --capture-after-supply K는 원천 모드 쇼케이스 캡처를 머티리얼
+//                                  --capture-after-supply K는 소스 모드 쇼케이스 캡처를 머티리얼
 //                                  셰이더 공급이 가라앉은 프레임 S의 K 프레임 뒤(S + K)에 찍고
 //                                  S + K + 1에서 끝낸다(Docs/Design/MaterialSystem 11.6절 MDS-4 —
 //                                  --editor-source·--showcase materials·--capture·--window·
@@ -167,7 +167,7 @@ int Usage() noexcept {
 
 // 쿠킹 루트 설정 인자의 앞부분이다(EngineAssets asset.cooked_root).
 constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
-// 에디터 에셋 원천 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
+// 에디터 에셋 소스 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
 // --inject-key-at-frame을 받는 횟수다(EngineHostOptions::injectKeyAtFrames).
 constexpr rocks::usize InjectKeyFrameCount = 2;
@@ -487,8 +487,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         options.frames = 0;
     }
 
-    // 원천 모드는 엔진 실행에서만 쓴다. 엔진을 돌리지 않는 실행과 첫 프레임 전에 끝나는 사전
-    // 내보내기와는 같이 줄 수 없다(39.3절 3 — 원천 옵션을 조용히 버리거나 헛되이 시작하지 않는다).
+    // 소스 모드는 엔진 실행에서만 쓴다. 엔진을 돌리지 않는 실행과 첫 프레임 전에 끝나는 사전
+    // 내보내기와는 같이 줄 수 없다(39.3절 3 — 소스 옵션을 조용히 버리거나 헛되이 시작하지 않는다).
     if (options.editorSourceProject != nullptr &&
         (!engine || splashSelfTest || showcaseSelfTest || hudSelfTest || audioTone || microphone ||
          engineShaders || cookedShaders || textures || shaderReload || rendererPasses ||
@@ -496,7 +496,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    // 공급 판정 캡처는 원천 모드 쇼케이스의 창 캡처에서만 쓰고 프레임 상한이 있어야 하며(창
+    // 공급 판정 캡처는 소스 모드 쇼케이스의 창 캡처에서만 쓰고 프레임 상한이 있어야 하며(창
     // 모드는 --frames가 없으면 끝이 없다) 캡처 프레임을 따로 줄 수 없다(MaterialSystem 11.6절
     // MDS-4).
     if (options.captureAfterSupply != 0 &&
@@ -519,6 +519,14 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
     // 패드 주입은 HUD 표시줄 준비 프레임 기준이다(UiToolkit 51.10절 UG6a 3항).
     if (options.padInjectionCount != 0 && options.captureAfterHudReady == 0) {
+        return Usage();
+    }
+
+    // 마지막 주입의 놓음(R+N+1)이 capture 프레임(R+K) 뒤면 보내지 못하고 끝난다 — 조용히 버리지
+    // 않고 사용법 오류다(개정 54).
+    if (options.padInjectionCount != 0 &&
+        options.padInjections[options.padInjectionCount - 1].frame + 1 >
+            options.captureAfterHudReady) {
         return Usage();
     }
 
@@ -595,7 +603,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                                                             rocks::StringComparison::CaseSensitive);
         }
 
-        // 원천 모드는 TestContent 쿠킹을 찾지 않는다(원천이 프로젝트에서 쿠킹한다 — 39.3절 3).
+        // 소스 모드는 TestContent 쿠킹을 찾지 않는다(소스가 프로젝트에서 쿠킹한다 — 39.3절 3).
         if (!rootGiven && options.editorSourceProject == nullptr) {
             rocks::String root(showcaseAllocator);
             if (!sandbox::FindTestContentCook(root)) {

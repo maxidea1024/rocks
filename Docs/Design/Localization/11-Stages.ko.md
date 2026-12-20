@@ -149,11 +149,42 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c3d2e | Strata 등록(Strata 세션): `RunStrataTextSync`의 `context.assets`·Build.cs 의존 |
 | LZ5c3e1 | `text-check` 에셋 행(공용 에셋 모으기, 에셋 범위 비교 — 에셋 간 같은 id, CodeLiteral 키 없음) |
 | LZ5c3e2a | `text-fix-ids` 계획·미리보기(남길 에셋 — 경로 순 첫 것·`--keep=`, 메타데이터 id 겹침은 모두 바꿈, 새 id `DeriveDuplicatedTextId`, 메타데이터 모으기 공용으로 옮김) |
-| LZ5c3e2b1 | 고른 에셋 문구 id 재발급 기반: writer hook·`WorldBodyRewrite`·Prefab override 재발급의 id 목록 거르개(비면 모두 — 복제 길 그대로), `EditorPackageSet` 제자리 다시 쓰기와 서비스 진입점(이 세션 구현 — 엔진 런타임 세션 합의, 그 세션 소유 두 곳은 push 전 확인) |
+| LZ5c3e2b1a | 고른 id 판정 `DeriveChosenTextId`·`IsChosenTextIdList`와 필터: writer `reissueTextIds`(제자리)·`WorldBodyRewrite.textIds`·`RewritePrefabOverrideTextIds` 목록(비면 모두 — 복제 길 그대로, 엔진 런타임 세션 소유 두 곳은 push 전 diff 범위 확인) |
+| LZ5c3e2b1b1 | type hook `reissueTexts`와 테이블 `PrepareTextReissue`(hook 없는 값 그래프 대표 Unsupported), World `RewriteLevelPlacementTextIds`·배치 hook `reissueTexts`, 레벨 hook `ReissueLevelTexts`(본문·배치 override의 고른 id만 다시 인코딩) |
+| LZ5c3e2b1b2 | prefab hook `ReissuePrefabTexts`: 본문·자기 override·중첩 배치 집합의 고른 id, 칸 `ReplaceFields`, contentRevision 다시 세기(낡음 Unsupported, `ComputePrefabNormalizedRevision`이 textIds를 넘김, 복제와 같이 쓰는 부품은 `PrefabBodyRecode.h`) |
+| LZ5c3e2b1c | writer `reissuedTexts`·목록과 함께 `bulkReplacement`, `EditorPackageSet::ReissueTextIds`(저장 판정·쓰기 길, 열린 패키지 Busy, 바뀐 것 없음 NotFound, 교체 직전에 연 패키지 닫기, `/Engine` 받음)와 `AssetService::ReissueTextIds`(경로·expected — WrongContext) |
 | LZ5c3e2b2 | `text-fix-ids --apply`: `TextSyncAssetWriter` interface, context `writer`, 에셋별 쓰기·출력·끝줄(가짜 writer 시험) |
 | LZ5c3e2b3 | Strata 명령 모드가 세션 서비스로 writer를 구현하고 DB 잠금을 쥔다(Strata 몫) |
-| LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |
-| LZ5e | 에디터 미리보기 언어 메뉴(8.4절): 게임 미리보기 언어 고르기 UI, Tryout 창 subtree 연결(ST10e) |
+| LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) — 나눔은 6.5절 "LZ5d 나눔" |
+| LZ5d1 | 판 경로 규칙 AssetDatabase `LocalizedAssetPath.h`(가르기·원본 경로·언어 폴더 검사)와 `text-check --assets`(판 경로 오류·언어별 빠진 판 목록 — 6.5절 "LZ5d1 구현 규칙") |
+| LZ5d2 | 쿠킹 매니페스트 짝 테이블·지정 언어 판만 쿠킹·대표 타입 불일치와 판 경로 오류는 쿠킹 오류(에셋·쿠킹 세션과 맞춤) |
+| LZ5d2a | 매니페스트 형식 9: 짝 테이블 모델·byte 배치·검증 칸 여섯·시험(6.5절 "LZ5d2a 구현 규칙", 렌더 세션 알림·재쿠킹 공지) |
+| LZ5d2b | 쿠커: 판을 원본과 짝지어 테이블 채우기, `CookSettings.cultures`의 판만 쿠킹, 타입 불일치·판 경로 오류는 쿠킹 오류 |
+| LZ5d2c | Prefab·레벨 판 거부: `CookProcessor::AcceptsLocalizedVariants`(Prefab·레벨 처리기 거짓), 쿠킹 오류 `LocalizedVariantTypeNotSupported`(6.5절 "LZ5d2b 구현 규칙") |
+| LZ5d3 | AssetRuntime 해석기와 `AssetManager` 요청·의존 로드의 AssetId 바꾸기, 언어를 바꾸면 표만 다시(엔진 런타임 세션과 맞춤) |
+| LZ5d3a | 해석 표 AssetRuntime `LocalizedAssetRedirects`(짝 테이블과 요청 언어 → 원본 → 판, pseudo 빈 표 — 6.5절 "LZ5d3 구현 규칙") |
+| LZ5d3b | `AssetManager::SetAssetCulture`, 요청 들머리·로더 Hard 의존·import 해석의 AssetId 바꾸기(단위마다 쌍 고정), `PackageImportResolver::RedirectImport` |
+| LZ5d3c | AssetId를 키로 쥐는 쓰는 쪽 점검(Discard 관찰자·프리팹 원형 캐시 — 엔진 런타임 세션과 맞춤) |
+| LZ5d4 | TextService 언어 → AssetManager 해석기 연결 |
+| LZ5d5 | 에디터 Engine은 판으로 바꾸지 않음(6.5절 "LZ5d5 구현 규칙" — `EngineConfig::editor`·UE `GIsEditor`, Tryout이 참). 처음 계획(에디터 원천 짝 테이블로 Tryout 판 고르기)은 하지 않음 |
+| LZ5d6 | Sandbox 원천 모드(게임 호스트)의 판 짝 테이블 — 준비자가 색인에서 짝을 지음(후속, 쓰는 곳이 생기면) |
+| LZ5e | 에디터 미리보기 언어 고르기(8.4절 "LZ5e 구현 규칙" — UE Editor Preferences Region & Language). 처음 계획의 툴바 메뉴는 UE 5.8에 없어 설정 절로 바꿈 |
+| LZ5e1 | `TextService::LocalizedCultures`(UE `GetLocalizedCultureNames` — 번역 폴더·쿠킹 catalog 언어, 원문 제외, 정렬) |
+| LZ5e2 | EditorBackend `RegionAndLanguageSettings`(`previewGameLanguage` — `ConsoleName`·`Options`), 후보 함수·출처 `PreviewCultureOptions`(`PreviewGameLanguages`·`SetSource` — 셸이 미리보기 서비스로 건다), EditorFramework CVar를 설정 struct로, `ReadPreviewCultureSetting(문맥)` |
+| LZ5e3 | Inspector `Options` 후보 콤보(String·Name 행 — `CallEditOptions`, 펼칠 때 다시, 지금 값이 없으면 맨 앞에) — EditorMetadata 2.5절 소비 |
+| LZ5e4 | 설정 패널 selfCheck: Region & Language 절 콤보·첫 후보, 캡처 `RegionAndLanguage.ppm` |
+| LZ5e5a | 에디터 UI 언어 "Editor Language"(8.4절 "LZ5e5a 구현 규칙" — UE처럼 게임 언어 설정과 따로 저장) |
+| LZ5e5a1 | TextCatalog 이름으로 따르기: `HostTextServiceDesc::cultureSettingName`(처음 값도 그 설정 — `setting`은 설정 문맥 없는 호스트만), `FollowCultureSetting(config, name, useOs)`(마지막 값과 비교), `ReadCultureSetting(config, name)` |
+| LZ5e5a2 | `RegionAndLanguageSettings::editorLanguage`(`internationalization.editor_culture`)·`EditorCultureOptions`·`CultureOptionsSource`, EditorShellApi `EditorCultureSettingName` |
+| LZ5e5a3 | Strata Main 에디터 UI 서비스가 에디터 설정을 읽고 따름, 셸 `ShellCultureOptionSources`(두 후보 출처) |
+| LZ5e5a4 | 설정 패널 selfCheck: Editor Language 행 콤보·첫 후보 원문, 캡처 확인 |
+| LZ5e5b | 언어 표시 이름(8.4절 "LZ5e5b 구현 규칙" — UE `ActiveAndNativeCultureDisplayName`) |
+| LZ5e5b1 | CLDR localenames vendoring(지역 없는 modern 표시 로캘 119과 상속 사슬·root — 566 파일), 생성기 `CldrNames.generated.h`(TextCatalog, 약 1.29 MB — 언어 254·문자 체계 39·지역 295·변형 3), 크기 기록 |
+| LZ5e5b2 | `TextCatalog/CultureNames.h`: `CultureDisplayName`·`CultureNativeName`(ICU 표준 이름 조합) |
+| LZ5e5b3 | Inspector 필드 값 칸 공장(`RegisterField` — UE details customization), `MakeLabeledOptionsCell` |
+| LZ5e5b4 | SettingsEditor 언어 칸 공장: 글자 "{이름} [{자기 이름}]", 설정 패널 selfCheck |
+| LZ5e5c | 빈 값 "None" 언어 고르기 칸(8.4절 "LZ5e5c 구현 규칙" — UE `SCulturePicker` `CanSelectNone`): `InspectorEmptyOption`, 미리보기 게임 언어만 `Offered` |
+| LZ5e5 | 후속: Tryout 창 하위 트리(ST10e), Standalone `--culture=`(Strata Standalone 실행이 생기면) |
 
 ### 11.2 순서와 선행
 

@@ -1,0 +1,220 @@
+## 44. 툴바·아웃라이너·상태바 마감(UD 상세 설계)
+
+상태: 개정 4(2026-12-19 — UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
+
+사용자 보고(2026-12-19, UE 5.8 스크린샷과 함께)가 범위를 정했다.
+
+- "툴바 단추를 이렇게 깔끔하게. 아래쪽 화살표도 별로이고 단추 간격도 별로다. 디테일 차이다."
+- "플레이 관련된 것은 묶음처럼 마감 처리를 해 주면 좋다."
+- "자물쇠 아이콘: 안 잠기면 우리는 고리를 살짝 끊는데, 다른 프로그램은 고리 자체를 옆으로 튼다. 지금은 구분이 안 된다."
+- "아웃라이너에 액터별로 표시 여부 등 부가 설정 단추가 있어야 한다."
+- "하단 상태바가 두껍고 정리가 안 되어 있다. 머티리얼 에디터 서랍에서 출력 로그 도킹을 켜면 주 뷰의 출력 로그가 도킹되고 흐름이 이상하다."
+
+### 44.1 확인한 사실
+
+UE 5.8(로컬 클론 `C:\github\UnrealEngine`, 경로는 `Engine/Source/` 아래):
+
+- **주 툴바 스타일은 "AssetEditorToolbar"다.** "SlimToolBar"에 라벨을 끈 것이다(`Runtime/SlateCore/Private/Styling/StarshipCoreStyle.cpp` 2364–2465행).
+  - 아이콘 20, 바탕 Panel·여백 (4, 6), 단추 SimpleButton 여백 (8, 4, 8, 4), 단추 칸 여백 (4, 0), 구분선 Recessed·여백 (4, -5)
+  - 콤보는 SimpleComboButton이다. 아래 화살표는 `Starship/CoreWidgets/ComboBox/wide-chevron-down` 16×16, 화살표 여백 (1, 0, 2, 0)이다(1603–1611·2376–2377행).
+  - Rocks `DefaultSlimToolBarStyle`(`UiCore/Private/Styles/ToolBarStyle.cpp`)은 이 값과 같다. 화살표 SVG(`Engine/Content/Ui/Icons/CoreWidgets/ComboBox/WideChevronDown.svg`)는 UI 세션이 만든 것이다(UE Slate 콘텐츠 SVG는 클론에 없다).
+- **툴바 블록이 덮어쓰기 스타일에서 읽는 칸**(`Developer/ToolMenus` 아래 `SToolBarButtonBlock.cpp` 401·508행, `SToolBarComboButtonBlock.cpp` 253–384행): ButtonStyle(바탕·여백·전경색), ButtonPadding, ComboButtonStyle, ComboButtonPadding, IconSize, LabelPadding·IconPadding, bShowLabels, ToggleButton이다.
+  - 구분선은 따로 된 블록이고 툴바 스타일을 쓴다(`SToolBarSeparatorBlock.cpp` 54행). 그래서 backplate 스타일의 구분선 여백은 항목 덮어쓰기로는 적용되지 않는다.
+  - 테마·밀도가 바뀌면 블록이 스타일을 이름으로 다시 찾는다(`ToolBar::ApplyStyles`).
+- **플레이 묶음은 backplate 스타일이다**(`Editor/EditorStyle/Private/StarshipStyle.cpp` 6173–6290행).
+  - 항목마다 `FToolMenuEntry::StyleNameOverride`로 고른다(`Editor/UnrealEd/Private/Kismet2/DebuggerCommands.cpp` 575–690행 `FPlayWorldCommands::BuildToolbar`):
+
+    | 항목 | 스타일 |
+    |---|---|
+    | Play(RepeatLastPlay) | `Toolbar.BackplateLeftPlay` |
+    | Resume·Pause(한 칸, 하나만 보임) | `Toolbar.BackplateLeft` |
+    | SingleFrameAdvance | `Toolbar.BackplateCenter` |
+    | Stop | `Toolbar.BackplateCenterStop` |
+    | LateJoin | `Toolbar.BackplateCenter` |
+    | PlaySimulate·PossessEject(한 칸) | `Toolbar.BackplateCenter` |
+    | PIECombo "Play Options"(툴팁 "Change Play Mode and Play Settings") | `Toolbar.BackplateRightCombo` |
+
+  - 바탕은 모두 `FSlateRoundedBoxBrush(Dropdown)`이다. 모서리는 Left (4, 0, 0, 4), Center 0, Right (0, 4, 4, 0)이고 normal·hovered·pressed·disabled가 같은 바탕이다. 올림은 전경색으로만 보인다.
+  - 여백:
+    - Left: 단추 여백 (8, 2, 6, 2), 칸 여백 (10, 0, 0, 0), 구분선 여백 (0, 0, 8, 0)
+    - Center: 단추 여백 (2, 2, 6, 2), 칸 여백 0
+    - Right: 단추 여백 (2, 2, 8, 2), 칸 여백 (0, 0, 4, 0), 구분선 여백 (4, -5, 8, -5)
+    - RightCombo: 단추 여백 (7, 2, 6, 2), 콤보 칸 여백 (1, 0, 8, 0), 구분선 여백 (8, 0, 8, 0)
+  - RightCombo의 아래 화살표는 `Starship/Common/ellipsis-vertical-narrow` 6×24, 화살표 여백 (1, 0, 2, 0)이다.
+  - 색:
+    - Play 전경은 `AccentGreen`이다. 올림은 HSV 채도 ×0.5, 눌림은 명도 ×0.5다.
+    - Stop 전경은 `AccentRed`이고 같은 규칙이다.
+- **Play Options 메뉴**(`DebuggerCommands.cpp` 815–900행 `GeneratePlayMenuContent`):
+  - 모드 묶음: Selected Viewport·Mobile Preview·New Editor Window·Standalone 등이다. 누르면 그 모드로 **바로 Play를 시작**하고 마지막 모드로 기억한다(`PlayInViewport_Clicked` 401행). 체크는 마지막 모드 표시다.
+  - 안내 글 묶음 "LevelEditorPlayTip"(822행): 구분선 + "Launching a game (preview or on device) with a different mode will change your default 'Play' mode in the toolbar".
+  - "Spawn player at..."(839행): Current Camera Location·Default Player Start.
+  - "Multiplayer Options": Number of Players·Net Mode 등.
+  - 설정 묶음 "LevelEditorPlaySettings"(888행)는 머리글이 없고 "Advanced Settings..."(`PlayInSettings`) 하나다. Editor Preferences의 Level Editor › Play 절을 연다.
+  - 콤보는 play 중에 꺼진다(`CanShowNonPlayWorldOnlyActions`).
+- **Add 콤보 아이콘은 두 겹이다**(`LevelEditorToolBar.cpp` 1480행, `StarshipStyle.cpp` 5238–5239행): 바탕 `MainToolbar/PlaceActorsBase` 20과 겹침 `MainToolbar/ToolBadgePlus` 20(`AccentGreen`)이다. 두 SVG는 클론에 있다(`Engine/Content/Editor/Slate/Starship/MainToolbar/`). 바탕 그림은 오른쪽 아래(9–20)를 비워 두고 배지가 그 자리를 채운다.
+- **숨기기 명령**(`Editor/LevelEditor/Private/LevelEditorActions.cpp` 4578–4590행):
+  - Toggle Selected Hierarchy Visibility = H, Show Selected Hierarchy = Shift+H, Show All = Ctrl+H(Mac Cmd+H).
+  - 키 없는 명령: Show Only Selected, Show Selected, Hide Selected, Toggle Selected Visibility, Hide Selected Hierarchy.
+- **아웃라이너 열**(`Editor/SceneOutliner/Private/`):
+  - Actor 브라우저 기본 열은 Gutter "Visibility"(늘 보임, 순서 0), Item Label, Type이다(`SceneOutlinerModule.cpp` 228–242행).
+  - "Unsaved"(순서 1)는 파티션 World에서만 기본으로 보인다. "Revision Control"은 버전 관리가 켜지고 외부 Actor 레벨일 때만 보인다. "Pinned"는 월드 파티션 Actor 고정 열이다(`SceneOutlinerPinnedColumn.cpp`). 사용자 스크린샷의 눈·★·핀 세 열은 파티션 레벨(Lvl_FirstPerson)의 모습이다.
+  - Gutter(`SceneOutlinerGutter.cpp`):
+    - 열 머리는 고정 폭 24, 머리 안쪽 여백 (4, 0, 0, 0), 아이콘 `Level.VisibleIcon16x`, 툴팁 "Visibility"다(320–335행).
+    - 칸 툴팁은 "Toggles the visibility of this object in the level editor."다(347행).
+    - 아이콘은 보임·숨김 × 올림·아님의 넷이다(`Level.VisibleIcon16x`·`VisibleHighlightIcon16x`·`NotVisibleIcon16x`·`NotVisibleHighlightIcon16x`).
+    - 색(`GetForegroundColor` 236–254행):
+      - 보이고, 행에 마우스가 없고, 선택되지 않았으면 투명이다. 숨긴 것만 늘 보인다.
+      - 눈 위에 마우스가 있고 선택되지 않았으면 ForegroundHover다.
+      - 그 밖에는 전경이다.
+    - 누르기(`HandleClick` 155–188행)는 기록 "Set Item Visibility"를 연다. 누른 행이 선택에 들어 있으면 선택된 항목 모두에 적용하고, 아니면 그 항목에만 적용한다. 두 번 누르기도 같다.
+    - 누른 채 끌면 지나가는 행에 같은 값을 칠한다(`FVisibilityDragDropOp`). 놓거나 캡처를 잃으면 기록을 닫는다.
+    - 자식에게도 같은 값을 준다(`OnSetItemVisibility` 285–300행). 자식은 **Outliner 트리 자식**, 곧 부착 Actor다. Actor 쪽 `IsTemporarilyHiddenInEditor(true)`는 ChildActorComponent 부모만 본다.
+    - 폴더·레벨 행은 자식 중 하나라도 보이면 보임으로 친다(28행).
+    - 열 정렬은 종류 우선, 다음 보임이다.
+  - Actor 항목(`ActorTreeItem.cpp` 370–385행):
+    - 바꾸기는 `SaveToTransactionBuffer(Actor, false)` 뒤 `SetIsTemporarilyHiddenInEditor`다. `Modify`를 부르지 않으므로 패키지가 dirty가 되지 않는다(임시·transient 값). 되돌리기는 된다.
+    - 지운 Actor는 보이는 것으로 친다.
+- **숨긴 Actor는 그리지 않는다.** `USceneComponent::ShouldRender`(`Runtime/Engine/Private/Components/SceneComponent.cpp` 3509–3518행)가 에디터 World에서 `!bHiddenEdTemporary && !Owner->IsHiddenEd()`를 직접 본다(`IsVisibleInEditor`는 bVisible만 본다). 숨기면 `MarkComponentsRenderStateDirty`로 proxy를 다시 만들고, 숨긴 컴포넌트는 proxy가 아예 없으므로 picking에서도 빠진다. 게임 World는 `UsesGameHiddenFlags`라 PIE에서는 보인다.
+- **상태바**(`Editor/StatusBar/Private/SStatusBar.cpp` 571–640행, 스타일 `StarshipCoreStyle.cpp` 1957–1976행):
+  - 높이는 `StatusBar.Height` 32다(`SBox` HeightOverride).
+  - 가로로 구획이 놓이고 구획마다 Panel 바탕(`Brushes.Panel`)이다. 구획마다 좌우 여백 1을 두므로 이웃 구획 사이 틈은 **2픽셀**이고(바깥 끝만 1) 그 틈으로 바탕(Background)이 보인다.
+    - 서랍 단추: **단추마다 따로 된 구획**이다(Content Drawer·Output Log — `SWidgetDrawer.cpp` 443행 단추 여백 (2, 0), 587행 슬롯 여백 (1, 0)).
+    - 콘솔 입력: Output Log 서랍의 CustomWidget인 `FOutputLogModule::MakeConsoleInputBox` → `SConsoleInputBox`("Cmd" 콤보 + 입력 상자)이고, 따로 된 구획이다(`StatusBarSubsystem.cpp` 568행 안쪽 여백 (6, 0)).
+    - 메시지 구획(채움, 안쪽 여백 (6, 0), 가운데 맞춤)
+    - 오른쪽 툴바 구획(`MakeStatusBarToolBarWidget`)
+    - 진행 막대 구획(안쪽 여백 (6, 0))
+    - 패널 서랍 소환 단추
+  - 단추 스타일 `StatusBar.StatusBarButton`은 NoBorder, 전경 Foreground, 여백 (2, 2, 2, 2)·눌림 (2, 3, 2, 1)이다. 콤보는 SimpleComboButton이다.
+  - 콘솔 입력은 PIE가 돌면 PIE World로, 아니면 에디터로 명령을 보낸다.
+  - 에셋 에디터 창도 같은 상태바를 단다(`SStandaloneAssetEditorToolkitHost.cpp` 228–240행 — `GetStatusBarCreationOptions` 기본 `Default`). 사용자도 UE 머티리얼 에디터에서 확인했다(2026-12-19).
+- **Output Log "Dock in Layout"**(`Developer/OutputLog/Private/SOutputLog.cpp` 2461·2495–2520행):
+  - 서랍의 필터 설정을 내보낸 뒤 활성 탭의 탭 관리자로 `OutputLog` 탭을 연다.
+  - Output Log는 **전역 nomad 탭 하나**다(`OutputLogModule.cpp` 172행). `FTabManager::InvokeTab_Internal`(`Runtime/Slate/Private/Framework/Docking/TabManager.cpp` 1705–1781행)은 살아 있는 탭이 있으면 그 탭을 앞으로 가져온다(그 창을 앞으로 올리고 탭을 깜빡인다). 자기 배치에 그 탭 자리가 없으면 nomad 탭이라 전역 탭 관리자, 곧 주 창에 연다. 머티리얼 에디터 배치에는 OutputLog 자리가 없으므로 **머티리얼 에디터 서랍에서 눌러도 주 창에 붙고 주 창이 앞으로 온다.**
+  - 탭이 어디든 이미 있으면 단추 글이 "Focus On Docked"로 바뀐다(2461행).
+
+Rocks 코드(`feature/rocks-strata` 2026-12-19):
+
+- 주 툴바(`EditorFramework/Private/Shell/ShellToolBar.cpp`)의 Play 묶음은 Play·Resume·Pause·Skip·Stop 명령 항목이다(35.14절 4). Play Options 콤보는 없다.
+- 메뉴 항목 기술(`MenuEntryDesc`)에 스타일 덮어쓰기 칸이 없다. 툴바(`ToolElements/ToolBars/ToolBarBuilder`)는 툴바 하나에 스타일 하나다.
+- `ColorRef`(`UiCore/ColorRef.h`)는 테마 슬롯이나 고정값만 가진다. "테마 색의 채도 ×0.5"처럼 테마를 따라가는 파생 색을 나타낼 수 없다. 스타일 등록 자리는 `UiCore/Private/StyleSet.cpp` `AddEditorStyles`다.
+- 잠금 해제 아이콘 `Engine/Content/Ui/Icons/Common/Unlock.svg`(커밋된 판)는 잠금(`Lock.svg`)과 몸통이 같고 고리 오른쪽 다리만 없다. worktree에는 STD271 모양으로 바꾼 판이 커밋 전으로 있다.
+- Actor에 에디터 임시 숨김 상태가 없다. 아웃라이너 열은 Item Label·Type이다(24장 STD63 — "보이기 눈은 viewport 뒤"). 열 머리(`HeaderRow`)는 글자만 받는다. 정렬(STD64 `ApplySort`)은 Label·Type만이다.
+- 편집 기록부는 Transaction마다 패키지를 dirty로 만든다(15장, 19.3절). UE `SaveToTransactionBuffer(bMarkDirty=false)`에 해당하는 "dirty 없는 기록"이 EditorBackend에 없다. transient·EditorOnly 필드가 기록되는지도 확인되지 않았다.
+- 렌더 장면의 에디터 표시는 SP-RN2(렌더러 49장 개정 494 — `SetEditorSelection`, 이 worktree에는 아직 없음)가 선택 표시만 다룬다.
+- 콘솔 실행 경로는 `ConfigContext::ExecuteConsoleLine`이 있으나 Strata 어디에도 `OutputLog` `onCommand`가 이어져 있지 않다(21장 STD39 "콘솔 입력 줄은 두지 않는다").
+- Output Log 서랍의 Dock in Layout은 20장 STD161("공통 머리 줄, 설정 복사 안 함 — 한계")대로 주 창 패널을 열기만 하고 주 창을 앞으로 올리지 않는다. 그래서 에셋 에디터 창에서 누르면 보이는 변화가 없다(사용자 보고의 "흐름이 이상하다").
+- Tryout에는 플레이어 시작 위치(카메라 위치·Player Start)와 여러 인스턴스가 없다(35장). Editor 쪽 Tryout 설정 절이 없고, 설정 화면을 특정 절로 여는 공개 API도 없다(`SettingsView::ShowSection`은 private).
+
+### 44.2 결정
+
+| 결정 | 내용 | 버린 안 | 상태 |
+|---|---|---|---|
+| STD267 | **메뉴 항목 스타일 덮어쓰기(UE `StyleNameOverride`).** `MenuEntryDesc`에 `styleName`을 더한다. 툴바 채우기는 그 이름의 `ToolBarStyle`을 활성 스타일 집합에서 찾아 그 칸만 그 스타일로 짓는다. 읽는 칸은 UE 블록과 같다: 단추 스타일(바탕·여백·전경색), 단추 여백, 콤보 단추 스타일, 콤보 여백, 아이콘 크기, 라벨·아이콘 여백, 라벨 보임, 토글 단추. 구분선은 UE처럼 툴바 스타일을 쓴다(구분선 여백 덮어쓰기는 하지 않는다). 테마·밀도가 바뀌면 이름으로 다시 찾는다. 이름이 없으면 Warning 한 번 뒤 툴바 스타일이다. `ToolBarBuilder`에 칸별 스타일 이름을 받는 추가 함수를 둔다(UI 툴킷 — UE `FMultiBlock::StyleNameOverride`, 동적 채우기 `fill.toolBar`도 같은 함수를 쓴다, UI 세션에 알림) | 셸이 그 칸만 따로 그린 위젯을 끼우기 — 명령·켜짐·툴팁 연결을 다시 만든다 | 권장안 |
+| STD268 | **backplate 스타일 여섯을 UE 값으로 등록한다.** `Toolbar.BackplateLeft`·`LeftPlay`·`Center`·`CenterStop`·`Right`·`RightCombo`(44.1 값 그대로, Play 초록·Stop 빨강)다. 에디터 스타일 집합에 둔다(UE `StarshipStyle` — 에디터 몫). 올림·눌림 색은 테마를 따르는 파생 색으로 둔다: `ColorRef`에 테마 슬롯 + HSV 배율(채도·명도)을 더한다(`ColorRef::FromThemeScaled` — UI 툴킷, UI 세션에 알림) | 스타일을 지을 때 색을 굳히기(UE) — 테마를 바꾸면 Play 초록이 옛 테마 값으로 남는다. 테마 바뀔 때 스타일 다시 짓기 — 스타일 집합 전체를 다시 지어야 한다 | 권장안 |
+| STD269 | **플레이 묶음은 UE 순서·스타일이다.** Play(LeftPlay) · Resume/Pause(Left — 세션이 돌 때 Play 자리) · Skip(Center — UE SingleFrameAdvance) · Stop(CenterStop) · "Play Options" 콤보(RightCombo, ⋮, 툴팁 "Change Play Mode and Play Settings")다. 콤보는 Tryout이 돌 때 꺼진다. 메뉴는 Tryout이 가진 것만 UE 순서로 둔다: 모드 묶음 "Selected Viewport"(누르면 바로 Tryout 시작, 마지막 모드 체크 표시), 안내 글 묶음(구분선 + UE 문구). "Spawn player at..."·"Multiplayer Options"·"Advanced Settings..."는 Tryout에 플레이어 시작 위치·여러 인스턴스·Tryout 설정 절이 없어 두지 않는다. 없는 모드(Mobile Preview·New Editor Window·Standalone·Simulate·VR)도 넣지 않는다(11장 차이표 — Tryout이 갖추면 같은 자리에 더한다. "Advanced Settings..."는 Editor Tryout 설정 절과 설정 화면을 절로 여는 공개 API가 생길 때다) | 콤보 없이 — UE 묶음의 오른쪽 마감이 없다. 빈 설정 절을 여는 "Advanced Settings..." — 열 것이 없다 | 권장안 |
+| STD270 | **Add 콤보 아이콘은 바탕 + 초록 겹침이다(UE `FSlateIcon` overlay).** 툴바 단추 아이콘에 겹침 아이콘 칸(`MenuAction::overlayIcon`, 색 `AccentGreen`)을 더하고 Add 콤보가 쓴다. 넘침 메뉴(툴바 폭이 모자랄 때의 메뉴)에서도 같이 그린다. SVG는 직접 만든다: UE `PlaceActorsBase`·`ToolBadgePlus`는 치수 기준(바탕은 오른쪽 아래 9–20을 비움)으로만 쓰고 복사하지 않는다 | 한 장 SVG에 초록을 박기 — 테마 색을 따르지 않는다 | 권장안 |
+| STD271 | **잠금 해제 아이콘은 고리를 옆으로 연 모양이다.** 몸통은 왼쪽으로 1.5 옮기고, 고리는 오른쪽으로 비켜 왼쪽 다리만 몸통 안에 꽂힌다(흔한 "열린 자물쇠" 모양 — 사용자 보고). 잠금 아이콘과 같은 선 굵기 1.5·모서리 1이다. UI 세션의 자체 제작 아이콘(UW4s)이므로 바꾼 뒤 알린다 | 고리 다리만 끊기(지금) — 16픽셀에서 잠금과 구분되지 않는다 | 사용자 요청 |
+| STD272 | **아웃라이너 눈(Visibility) 열을 UE Gutter 그대로 둔다(24장 STD63의 "viewport 뒤" 해소).** 열 머리 고정 폭 24·머리 아이콘 눈·열 메뉴 이름 "Visibility", 칸 아이콘 넷·색 규칙·누르기(선택 전체 또는 그 항목)·끌어 칠하기·자식(부착 Actor) 전파·폴더 행 규칙·기록 "Set Item Visibility"·정렬(종류 다음 보임)을 44.1대로 한다. 상태는 Actor의 에디터 전용 임시 숨김(`temporarilyHiddenInEditor` — transient, 저장하지 않음)이다. 기록은 되나 패키지를 dirty로 만들지 않는다(EditorBackend "dirty 없는 기록" 선행). Outliner는 이 바뀜을 보고 다시 그린다. 레벨을 다시 열면 모두 보임으로 돌아간다. Tryout 복제에서는 숨김이 빠진다(EditorOnly 빼기, 35장 STD176 — UE PIE와 같다). 숨긴 Actor의 컴포넌트는 에디터 viewport에 그리지 않고 picking·사각형 선택에서 뺀다(렌더 요청 SP-RN3). "Unsaved"·"Pinned"·"Revision Control" 열은 Rocks에 파티션 World·외부 Actor·버전 관리 연결이 없어 두지 않는다(11장 차이표 — 생기면 같은 조건으로 더한다) | 컴포넌트 `visible` 값 바꾸기 — 저장 값을 dirty로 만들고 게임에도 남는다. 셋 다 지금 두기 — 누를 일이 없는 열이다 | 권장안 |
+| STD275 | **숨기기 명령을 UE 이름·키로 둔다.** Toggle Selected Hierarchy Visibility(H), Show Selected Hierarchy(Shift+H), Show All(Ctrl+H), Show Only Selected, Show Selected, Hide Selected, Toggle Selected Visibility, Hide Selected Hierarchy다. 레벨 편집 명령 문맥(viewport·Outliner)에 등록하고, UE처럼 viewport·Outliner 문맥 메뉴의 Visibility 묶음에서 부른다. 모두 STD272와 같은 기록·같은 상태를 쓴다 | 눈 열만 — 기본 조작 키가 빠진다 | 권장안 |
+| STD273 | **상태바는 UE 구성·치수다.** 높이 32, 구획(서랍 단추마다 · 콘솔 입력 · 메시지 채움 · 오른쪽 툴바 · 진행)마다 Panel 바탕, 구획 좌우 여백 1(이웃 틈 2픽셀), 단추 스타일 `StatusBar.StatusBarButton`이다. 콘솔 입력("Cmd" 콤보 + 입력 상자 — UE `SConsoleInputBox`)은 Output Log 서랍의 덧붙임 위젯이고 Rocks 콘솔 명령 실행(`ConfigContext::ExecuteConsoleLine` — CVar 콘솔)에 잇는다. Tryout이 돌면 Tryout 세션 문맥으로, 아니면 셸 문맥으로 보낸다(UE PIE 규칙). 21장 STD39("콘솔 입력 줄은 두지 않는다")를 고친다. 주 창과 에셋 에디터 창이 같은 상태바를 쓴다(지금처럼, UE와 같음) | 지금(46픽셀, 한 덩어리 바탕) — 사용자 보고 "두껍고 정리가 안 되어 있다" | 사용자 요청 |
+| STD274 | **"Dock in Layout"은 UE 흐름 그대로 한 Output Log 탭을 앞으로 가져온다(UE `OnDockInLayoutClicked` + nomad 탭).** 서랍 필터 설정을 넘긴 뒤 주 창의 Output Log 패널을 연다. 이미 열려 있으면 그 패널을 앞으로 가져온다. 어느 경우든 **주 창을 앞으로 올리고 패널 탭을 깜빡인다**(UE `DrawAttention`). 서랍은 닫는다. 패널이 이미 있으면 단추 글은 "Focus On Docked"다. 에셋 에디터 창은 자기 Output Log 패널을 두지 않는다(UE 한 인스턴스 규칙). 20장 STD161(설정 복사 안 함)을 고친다 | 서랍을 단 창의 배치에 붙이기 — UE와 다르고 Output Log가 창마다 여럿 생긴다. 지금(주 창 패널만 열고 창은 그대로) — 에셋 에디터에서 누르면 보이는 변화가 없다(사용자 보고) | 권장안(UE) |
+
+### 44.3 구조
+
+```text
+ShellToolBar (EditorFramework)
+  Play 묶음: MenuEntryDesc.styleName = Toolbar.Backplate*  (STD267·STD269)
+  Play Options 콤보: Selected Viewport · 안내 글  (STD269)
+  Add 콤보: MenuAction.overlayIcon = ToolBadgePlus(AccentGreen)  (STD270)
+MenuRegistryFill → ToolBarBuilder: 칸별 ToolBarStyle(이름 — 테마 바뀌면 다시 찾음)  (UI 툴킷)
+에디터 스타일 집합: Toolbar.Backplate* 여섯, ColorRef 파생 색  (STD268)
+
+OutlinerView (LevelEditor)
+  열: Visibility(24) · Item Label · Type
+  눈 누르기·끌기, 숨기기 명령(H·Shift+H·Ctrl+H …)
+    → EditCommands dirty 없는 기록 "Set Item Visibility" → Actor temporarilyHiddenInEditor
+    → RenderSceneSubsystem 에디터 숨김(SP-RN3) · picking·사각형 선택 제외
+
+StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
+  [Content Drawer] [Output Log] [Cmd ▾ 입력] [메시지 ……] [툴바] [진행]
+  Cmd 입력 → ExecuteConsoleLine(Tryout 문맥 또는 셸 문맥)
+  Output Log 서랍 Dock in Layout → 주 창 Output Log 패널 + 주 창 앞으로·탭 깜빡임
+```
+
+### 44.4 세부
+
+단계마다 구현 전에 덧붙인다(UD1부터). UD2 세부에는 숨긴 Actor를 Outliner에서 고를 때의 gizmo·선택 표시를 UE 동작으로 확인해 적는다.
+
+#### 44.4.1 UD1 세부(개정 4)
+
+**1. 칸별 스타일(UI 툴킷 — STD267).**
+- 블록마다 칸 스타일 이름(복제해 쥔 문자열, 비면 툴바 스타일)을 둔다. 들여쓰기 표지(`noIndent`)처럼 빌더·툴바가 블록과 같은 길이의 목록으로 쥔다(`ToolBar::InitArgs::styleNames`). `ToolBarBuilder::SetNextBlockStyle(StringView)`는 다음에 더하는 블록 하나에 이름을 준다(버튼·토글·콤보·위젯 — 구분선은 받지 않고 이름을 그대로 다음 블록에 넘긴다, UE 구분선은 툴바 스타일).
+- `ToolBar`는 칸마다 쓰는 스타일을 칸 정보(`BlockCell`)에 쥔다. 이름이 있으면 활성 스타일 집합에서 `ToolBarStyle`을 찾는다. 못 찾으면 블록 번호·이름을 적은 Warning 한 번(같은 이름은 다음 스타일 바뀜까지 다시 남기지 않는다) 뒤 툴바 스타일로 짓는다.
+- 칸 스타일에서 읽는 것: 단추 스타일·토글 스타일·콤보 스타일, 칸 여백(버튼 `buttonPadding` 좌우, 콤보 `comboButtonPadding`), 아이콘 크기·여백, 라벨 스타일·여백, 라벨 보임(`showLabels` — 툴바의 라벨 보임 덮어쓰기가 있으면 그것이 먼저다, UE `bShowLabels`·`LabelVisibility` 순서). 넘침 메뉴 항목은 칸 스타일을 쓰지 않는다(UE 메뉴 항목과 같다).
+- `ApplyStyles`는 툴바 스타일과 함께 칸 이름도 다시 찾고, 어느 하나라도 바뀌면 다음 프레임에 그 블록들을 다시 짓는다(테마·밀도 바뀜 — 명시 스타일 툴바도 칸 이름은 다시 찾는다).
+- 메뉴 등록부: `MenuEntryDesc::styleName`(Action·Command·SubMenu, 비면 없음)을 툴바 채우기가 `SetNextBlockStyle`로 넘긴다. 메뉴 채우기는 무시한다.
+- SubMenu 항목의 `action.canExecute`를 툴바 콤보 켜짐에 쓴다(Play Options가 Tryout 중에 꺼진다 — UE `CanShowNonPlayWorldOnlyActions`). 지금은 SubMenu가 icon·toolTip만 쓴다.
+
+**2. 파생 테마 색(UI 툴킷 — STD268).** `ColorRef`에 `saturationScale`·`valueScale`(기본 1)을 더하고 `static Result<ColorRef> FromThemeScaled(ThemeSlot, float saturationScale, float valueScale)`를 둔다. 배율이 유한하지 않거나 음수면 InvalidArgument다. `Resolve`는 테마 색(선형)을 HSV로 바꿔 채도·명도에 배율을 곱하고 0..1로 자른 뒤 되돌린다(UE `LinearRGBToHSV` → `HSVToLinearRGB`, 알파 그대로). 배율이 둘 다 1이면 지금과 같은 값이다.
+
+**3. backplate 스타일 여섯(에디터 스타일 집합 — STD268).** `AddEditorStyles`에 `Toolbar.BackplateLeft`·`LeftPlay`·`Center`·`CenterStop`·`Right`·`RightCombo`를 `ToolBarStyle`로 등록한다. 바탕은 `SlimToolBar`를 복사해 아래만 바꾼다(44.1 값):
+- 단추 네 상태 바탕: `Dropdown` 둥근 상자, 모서리(왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래) Left (4, 0, 0, 4) · Center 0 · Right (0, 4, 4, 0).
+- 단추 여백: Left (8, 2, 6, 2), Center (2, 2, 6, 2), Right (2, 2, 8, 2), RightCombo (7, 2, 6, 2). 칸 여백(`buttonPadding`): Left (10, 0, 0, 0), Center·Right 0(Right의 칸 오른쪽 4는 UE 값 (0, 0, 4, 0)).
+- LeftPlay·CenterStop 전경: normal `AccentGreen`·`AccentRed`, hovered `FromThemeScaled(·, 0.5, 1)`, pressed `FromThemeScaled(·, 1, 0.5)`. disabled는 SlimToolBar 값.
+- RightCombo: 콤보 단추 바탕은 Right 모서리, 콤보 칸 여백 (1, 0, 8, 0), 아래 화살표는 새 SVG `Common/EllipsisVerticalNarrow`(6×24, 자체 제작 — 세로 점 셋), 화살표 여백 (1, 0, 2, 0).
+- 구분선 여백 값은 스타일에 적어 두되 쓰이지 않는다(1 — UE와 같다).
+
+**4. 플레이 묶음(EditorFramework `ShellToolBar` — STD269).**
+- 항목 스타일: Play → `LeftPlay`, Resume·Pause → `Left`, Skip → `Center`, Stop → `CenterStop`, 새 SubMenu "PlayOptions"(라벨 "Play Options", 툴팁 "Change Play Mode and Play Settings", 아이콘 없음 — 라벨은 툴바가 숨기므로 화살표만 보인다) → `RightCombo`.
+- Play Options 메뉴(새 메뉴 `Shell.MainToolBar.PlayOptions` — 셸 메뉴 이름 규칙): 묶음 "Modes"(머리글 "Modes")의 "Selected Viewport"(툴팁 "Play this level in the active level editor viewport", 아이콘 Play, 누르면 Tryout 시작 요청 — 켜짐은 Play와 같은 `CanPlay`, 체크 항목 — UE `PlayInViewport`가 `EUserInterfaceActionType::Check`이고 지금은 모드가 하나라 늘 체크), 묶음 "Tip"(동적 묶음 — 구분선 + 흐린 안내 글 위젯, UE `WrapTextAt(250)`·여백 `(16, 3)`). 콤보 켜짐은 Tryout 세션이 없을 때다(`!HasSession`).
+- 문구는 셸 툴바 Loc 키 `Shell.ToolBar.*`로 둔다(같은 파일의 기존 키와 같은 접두). 이름 상수는 `ShellMenuNames.h`(`ShellToolBarPlayOptionsEntry`·`ShellPlayOptionsMenuName`·묶음 둘·항목 하나)에 둔다.
+- 셸 self-test는 Play 묶음 끝의 콤보, 칸 스타일 이름(`ToolBar::BlockStyleName`)과 실제 칸 스타일(`BlockStyle` — 툴바 스타일과 다름), Add 겹침, 콤보 켜짐을 본다.
+
+**5. 겹침 아이콘(UI 툴킷 — STD270).** `MenuAction`에 `overlayIcon`(VectorImageKey)과 `overlayColor`(ColorRef, 기본 전경)를 더한다. 툴바 단추·콤보와 메뉴 항목(넘침 메뉴 포함)이 아이콘 위에 같은 크기·같은 자리로 겹쳐 그린다. Add 콤보는 바탕 `Toolbar/AddContent`(기존 파일을 바꾼다 — 20×20 정육면체, 왼쪽 면 흰색·윗면과 오른쪽 위 반투명, 오른쪽 아래 비움, UE `PlaceActorsBase` 치수 기준)와 겹침 `Toolbar/AddContentBadge`(새 파일 — 오른쪽 아래 둥근 끝 더하기, `AccentGreen`, UE `ToolBadgePlus` 치수 기준)를 쓴다. 두 SVG는 직접 그린다(UE 파일을 복사하지 않는다). 시험용 접근자 `MenuRow::OverlayIcon`·`OverlayColor`를 둔다.
+
+**6. 확인.** snapshot 주 툴바를 4배로 잘라 UE 5.8 스크린샷과 나란히 본다: 바탕판 모서리·높이, Play 초록·Stop 빨강, 칸 사이 틈(Left 앞 10), ⋮ 화살표, Add 겹침, 잠금·잠금 해제 16픽셀 구분.
+
+### 44.5 시험
+
+- EditorTests:
+  - 메뉴 채우기가 `styleName`의 스타일을 그 칸에만 쓰는지, 구분선은 툴바 스타일인지, 없는 이름이면 Warning과 툴바 스타일인지 본다.
+  - 테마를 바꾼 뒤 backplate 칸이 새 테마의 스타일·파생 색으로 다시 지어지는지 본다.
+  - 겹침 아이콘이 툴바와 넘침 메뉴에 그려지는지 본다.
+  - Play Options 콤보가 Tryout 중에 꺼지는지, "Selected Viewport"가 Tryout을 시작하는지 본다.
+  - 툴팁(Play Options·눈 열 머리·눈 칸)과 키보드 초점 이동을 본다.
+- Outliner 시험:
+  - 눈 누르기가 그 항목만, 선택 안 항목이면 선택 모두를 바꾸는지 본다.
+  - 자식에 전파되는지, 기록 하나·되돌리기·패키지 깨끗을 본다.
+  - 끌어 칠하기가 기록 하나인지 본다.
+  - 폴더 행 규칙, 정렬, 숨기기 명령 여덟(키 셋 포함)을 본다.
+  - 레벨을 다시 열면 모두 보이는지, Tryout 복제에 숨김이 빠지는지 본다.
+- 상태바 시험: 구획 수·높이 32·틈 2, Cmd 입력이 Tryout 중이면 Tryout 문맥으로 가는지, Dock in Layout이 주 창 패널을 열고 주 창을 앞으로 올리는지, 패널이 있으면 단추 글이 "Focus On Docked"인지 본다.
+- 화면: snapshot과 실제 실행에서 주 툴바·아웃라이너·상태바를 캡처해 UE 5.8 스크린샷과 나란히 비교한다(바탕판 모서리·간격·화살표·눈 색 규칙·상태바 틈).
+
+### 44.6 선행·다른 문서
+
+- UI 툴킷(UI 세션에 알리고 Strata가 구현한다 — 작은 변경):
+  - `ToolBarBuilder` 칸별 스타일 이름(테마 바뀌면 다시 찾기), `MenuAction` 겹침 아이콘(툴바·넘침 메뉴).
+  - `ColorRef::FromThemeScaled`(테마 슬롯 + 채도·명도 배율).
+  - `HeaderRow` 아이콘 열 머리와 열 메뉴 이름.
+- EditorBackend: dirty 없는 기록(UE `SaveToTransactionBuffer(bMarkDirty=false)`)과 transient·EditorOnly 필드 기록 확인. 문서 revision이 오르지 않는 바뀜도 Outliner가 다시 그리도록 알림을 정한다(24장 STD64).
+- 렌더 SP-RN3: 에디터 숨김 표시(`SetEditorHidden(ObjectHandle, bool)` — SP-RN2 선택 표시와 같은 자리, 에디터 view만, 게임·Tryout view는 무시). picking 결과에서도 뺀다. SP-RN2가 push된 뒤 요청한다.
+- Actor(`Engine/Source/Runtime` World·Components): `temporarilyHiddenInEditor`는 `#if ROCKS_WITH_EDITOR_DATA` 안의 transient 필드다(Components 세션에 알림).
+- 고칠 문서: 24장 STD63(눈 열)·STD64(정렬에 보임)·STD69(견본 눈은 이 장으로), 21장 STD39(콘솔 입력), 20장 STD161(설정 넘김·주 창 앞으로), 11장 차이표(빠진 열·Play 모드·Spawn player at·Multiplayer Options·Advanced Settings), 35장(Play Options 메뉴), 26장(숨기기 명령).
+
+### 44.7 단계
+
+| 단계 | 내용 | 완료 조건 |
+|---|---|---|
+| UD1 | 툴바 마감(STD267–STD271): 칸별 스타일, backplate 여섯·파생 색, 플레이 묶음·Play Options, Add 겹침 아이콘, 잠금 해제 아이콘 | snapshot 주 툴바가 UE와 같은 바탕판·간격·색이다. 직접 캡처해 비교한다 |
+| UD2 | 아웃라이너 눈 열·숨기기 명령(STD272·STD275): dirty 없는 기록, Actor 임시 숨김, Gutter 열, SP-RN3 연결 | 눈·H 키로 숨기면 viewport에서 사라지고 picking되지 않으며 되돌리기가 된다. 레벨은 깨끗하다 |
+| UD3 | 상태바(STD273·STD274): 32 높이·구획·콘솔 입력, Dock in Layout 주 창 앞으로 | 주 창·머티리얼 에디터 창 상태바가 UE와 같은 높이·구획이다. 머티리얼 에디터 서랍의 Dock in Layout이 주 창을 앞으로 올리고 Output Log 탭을 보인다 |
+
+### 44.8 개정 이력
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2026-12-19 | 초안: 사용자 보고 여섯(툴바 디테일, 플레이 묶음, 잠금 해제 아이콘, 아웃라이너 부가 열, 상태바 두께, 에셋 에디터 Dock in Layout), UE 5.8 확인 사실(AssetEditorToolbar·backplate·StyleNameOverride·PIECombo·Add overlay·Gutter·Unsaved·Pinned), 상태바·Dock in Layout, 결정 STD267–STD274, 단계 UD1–UD3, 렌더 요청 SP-RN3 |
+| 2 | 2026-12-19 | 리뷰 반영: Dock in Layout은 UE nomad 탭 규칙(주 창에 붙고 주 창이 앞으로 — STD274를 UE 흐름으로 바꿈), 숨김 렌더 경로(`ShouldRender`), 상태바 구획 틈 2픽셀·단추마다 구획·`SConsoleInputBox`, Play Options 실제 메뉴(바로 시작·안내 글·Spawn player at·Multiplayer·play 중 꺼짐), 화살표 경로, 자식 = 부착 Actor·폴더 행 규칙, Add SVG는 치수 기준만, STD267 읽는 칸·구분선 제외·테마 다시 찾기, `ColorRef` 파생 색, dirty 없는 기록 선행, 숨김 수명·Tryout 제외, 숨기기 명령 STD275, Cmd 입력 문맥·STD39 개정, `HeaderRow` 아이콘 머리, 고칠 문서·시험 보강 |
+| 3 | 2026-12-19 | 44.4.1 UD1 세부: `ToolBarBlock::styleName`·`SetNextBlockStyle`·칸 스타일 찾기(Warning·테마 바뀜 다시 찾기), SubMenu 켜짐, `ColorRef::FromThemeScaled`(InvalidArgument·0..1 자름 — UI 세션 의견), backplate 여섯 값, Play Options 메뉴(Selected Viewport·안내 글), `MenuAction::overlayIcon`·`overlayColor`, 확인 방법 |
+| 4 | 2026-12-19 | UD1 구현 중 정정: 메뉴·Loc 이름은 셸 규칙(`Shell.MainToolBar.PlayOptions`·`Shell.ToolBar.*`), Selected Viewport는 UE대로 체크 항목·아이콘 Play·켜짐 `CanPlay`, 안내 글 UE 값(줄바꿈 250·여백 (16, 3)), Add 아이콘은 기존 `Toolbar/AddContent`를 바탕으로 바꾸고 배지 `Toolbar/AddContentBadge`를 더함, 시험 접근자(`ToolBar::BlockStyleName`·`BlockStyle`, `MenuRow::OverlayIcon`·`OverlayColor`). 칸 스타일 이름은 `ToolBarBlock::styleName` 대신 블록별 이름 목록(`ToolBar::InitArgs::styleNames`)이다. 리뷰 반영: 칸 대기는 예약이 걸렸을 때만 비교·다시 붙으면 버림, 안내 글 여백 Frame 바탕 없음, backplate 여백 이름 상수 |

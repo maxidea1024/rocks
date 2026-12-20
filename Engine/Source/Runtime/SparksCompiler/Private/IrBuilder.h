@@ -112,6 +112,8 @@ private:
     uint32 ReadMember(uint32 object, uint32 objectType, uint32 member, uint32 type,
                       uint32 node) noexcept;
     uint32 LowerCall(uint32 node, uint32 expected) noexcept;
+    // `Launch(F(...))`를 내린다(this 수신자 CALLD — 결과 없음, ScriptRuntime 50장 dl-D5).
+    void LowerLaunch(Span<const uint32> arguments) noexcept;
     // 함수 callee를 수신자(없으면 NoIrRegister)와 인자로 부른다. 결과는 type의 값 또는 대기 handle.
     uint32 EmitCall(uint32 node, uint32 callee, uint32 receiver, Span<const uint32> arguments,
                     uint32 type, uint8 sub) noexcept;

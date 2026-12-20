@@ -2,10 +2,15 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Config/ConfigSnapshot.h>
 #include <Core/Time/GameClock.h>
 #include <Material/EngineMaterialIds.h>
+#include <Platform/Memory.h>
+#include <RenderBase/CookedTexture.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+
+#include "../RenderLodSettings.h"
 
 namespace rocks {
 
@@ -127,7 +132,7 @@ RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind
     case RetiringKind::SparseVolumeTexture:
         return sparseVolumeTextureSlots_;
     case RetiringKind::Texture:
-        // 텍스처 Retiring은 연결 id가 없다 — 여기 오면 다른 표의 index를 더럽힌다.
+        // 텍스처 Retiring은 연결 id가 없다 — 여기 오면 다른 테이블의 index를 더럽힌다.
         Log::Fatal(LogRenderSceneConnection,
                    "Render scene texture retirement has no id slot to free");
         break;
@@ -298,7 +303,7 @@ void RenderSceneConnection::UnuseTexture(AssetId texture) noexcept {
     }
 
     (void)textures_.Erase(texture);
-    // 렌더러가 아직 handle을 쓸 수 있다 — 다음 받아들여진 packet 뒤 표지가 도달하면 놓는다.
+    // 렌더러가 아직 handle을 쓸 수 있다 — 다음 받아들여진 packet 뒤 마커가 도달하면 놓는다.
     Retiring entry;
     entry.asset = texture;
     entry.kind = RetiringKind::Texture;
@@ -309,6 +314,59 @@ void RenderSceneConnection::UnuseTexture(AssetId texture) noexcept {
 
 bool RenderSceneConnection::FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept {
     return resources_.FindTexture(texture, out);
+}
+
+Result<render::RenderHandle>
+RenderSceneConnection::CreateLaneTexture(const graphics::TextureDesc& desc,
+                                         Span<const uint8> pixels) noexcept {
+    if (pixels.Size() != graphics::TextureDataBytes(desc)) {
+        return Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto blob = render::RenderBlob::TryAllocate(allocator_, pixels.Size());
+    if (!blob) {
+        return Result<render::RenderHandle>::Failure(blob.Error());
+    }
+
+    platform::MemoryCopy(blob.Value().MutableView().Data(), pixels.Data(), pixels.Size());
+    auto handle = lane_.ReserveHandle(render::RenderResourceKind::Texture);
+    if (!handle) {
+        return Result<render::RenderHandle>::Failure(handle.Error());
+    }
+
+    // 쿠킹 텍스처와 같은 lane 작업으로 만든다(생성 실패는 handle Failed — 렌더러가 대체로 그린다).
+    render::CookedTextureUpload upload;
+    upload.handle = handle.Value();
+    upload.desc = desc;
+    upload.pixels = Move(blob.Value());
+    if (auto posted = lane_.PostResource(Move(upload), &render::CreateCookedTextureOnLane);
+        !posted) {
+        (void)lane_.Retire(handle.Value());
+        return Result<render::RenderHandle>::Failure(posted.Error());
+    }
+
+    return Result<render::RenderHandle>::Success(handle.Value());
+}
+
+Result<void> RenderSceneConnection::UpdateLaneTextureRegion(render::RenderHandle texture,
+                                                            uint32 mipLevel,
+                                                            const graphics::TextureRegion2D& region,
+                                                            uint64 sourceRowPitch,
+                                                            Span<const uint8> pixels) noexcept {
+    auto blob = render::RenderBlob::TryAllocate(allocator_, pixels.Size());
+    if (!blob) {
+        return Result<void>::Failure(blob.Error());
+    }
+
+    platform::MemoryCopy(blob.Value().MutableView().Data(), pixels.Data(), pixels.Size());
+    return lane_.UpdateTextureRegion(texture, mipLevel, region, sourceRowPitch, Move(blob.Value()));
+}
+
+void RenderSceneConnection::RetireLaneTexture(render::RenderHandle texture) noexcept {
+    if (auto retired = lane_.Retire(texture); !retired) {
+        Log::Warning(LogRenderSceneConnection, "Lane texture could not be retired: {Error}",
+                     ErrorCodeName(retired.Error()));
+    }
 }
 
 bool RenderSceneConnection::FindMesh(const RenderMeshKey& mesh,
@@ -561,7 +619,7 @@ RenderSceneConnection::FillProfileIds(FrameArena& arena, AssetId material,
         return Result<void>::Failure(ids.Error());
     }
 
-    // 기록한 profile은 사용자가 있어 표에 있다(없으면 null id — 렌더러가 계약 위반으로 알린다).
+    // 기록한 profile은 사용자가 있어 테이블에 있다(없으면 null id — 렌더러가 계약 위반으로 알린다).
     const auto idOf = [this](AssetId profile) noexcept {
         const ProfileShared* entry = profiles_.Find(profile);
         return entry != nullptr ? render::RenderSubsurfaceProfileId{entry->shared.slot}
@@ -756,7 +814,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     const bool housekeeping =
         worlds_.IsEmpty() && (meshRemoves + materialRemoves + profileRemoves + svtRemoves) != 0;
     if (worlds_.IsEmpty() && !housekeeping) {
-        // 추가를 실은 packet이 없다 — 추가 표지를 지운다(Commit(true)가 added로 만들지 않게).
+        // 추가를 실은 packet이 없다 — 추가 마커를 지운다(Commit(true)가 added로 만들지 않게).
         ClearAddsInFlight();
         buildOpen_ = true;
         return Result<void>::Success();
@@ -923,7 +981,17 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             }
 
             const GameClock& clock = host->Clock();
+            // 지형 view 강제 LOD(Renderer 45.2.9절 — UE GetViewLodOverride가 r.ForceLOD를 읽는다)는
+            // render.force_lod다. UE처럼 음수는 모두 끔(−1)이다. CVar는 설정 문맥이 묶인
+            // 스레드에서만 읽는다. 설정 문맥 없이 장면을 만드는 호스트(시험·도구)는 기본값(−1)이다.
+            int32 forcedLod = render_lod_settings::DefaultForceLod;
+            if (config::detail::CurrentBinding().snapshot != nullptr) {
+                const int32 value = render_lod_settings::ForceLodVar.Get();
+                forcedLod = value < 0 ? render_lod_settings::DefaultForceLod : value;
+            }
+
             for (render::ViewDesc& slot : slots.Value()) {
+                slot.forcedLod = forcedLod;
                 slot.time = static_cast<float>(clock.GameTimeSeconds());
                 slot.realTime = static_cast<float>(clock.UnscaledTimeSeconds());
                 // 프레임 시간 범위로 자른 값이다(UE DeltaTimeSeconds는 FixupDeltaSeconds를 거친다 —
@@ -1014,8 +1082,8 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         return;
     }
 
-    // 제거가 받아들여졌다 — id index를 다시 쓰고, 자원은 lane 표지가 도달한 뒤 놓는다. 표지가 없는
-    // 텍스처도 이 packet 뒤 표지를 단다(그 handle을 실은 desc는 이 packet까지 바뀌었다). 빈
+    // 제거가 받아들여졌다 — id index를 다시 쓰고, 자원은 lane 마커가 도달한 뒤 놓는다. 마커가 없는
+    // 텍스처도 이 packet 뒤 마커를 단다(그 handle을 실은 desc는 이 packet까지 바뀌었다). 빈
     // BuildFrame(기본 머티리얼 Ready 전) 뒤의 Commit(true)도 여기 오지만, 그때는 아직 장면 packet을
     // 보낸 적이 없어 렌더러가 쥔 텍스처 handle이 없다(Ready는 되돌아가지 않는다 — Failed는 Fatal).
     bool anyRemoved = false;

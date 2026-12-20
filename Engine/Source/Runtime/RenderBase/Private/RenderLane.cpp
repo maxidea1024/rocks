@@ -41,6 +41,10 @@ struct ContentUpdate {
     uint64 offset = 0;
     uint32 mipLevel = 0;
     bool texture = false;
+    // 사각형 갱신(UpdateTextureRegion)이면 참이고 rect가 대상 사각형, rowPitch가 원본 행 간격이다.
+    bool region = false;
+    graphics::TextureRegion2D rect;
+    uint64 rowPitch = 0;
     RenderBlob data;
 };
 
@@ -58,8 +62,12 @@ void ApplyContentUpdate(RenderLaneContext& context, ContentUpdate& update) noexc
     if (update.texture) {
         auto texture = context.Handles().Texture(update.handle);
         if (texture) {
-            auto updated = context.Device().UpdateTexture(texture.Value(), update.mipLevel,
-                                                          update.data.View());
+            auto updated = update.region
+                               ? context.Device().UpdateTextureRegion(
+                                     texture.Value(), update.mipLevel, update.rect, update.rowPitch,
+                                     update.data.View())
+                               : context.Device().UpdateTexture(texture.Value(), update.mipLevel,
+                                                                update.data.View());
             if (!updated && updated.Error() != ErrorCode::InvalidArgument) {
                 context.ReportFailure(updated.Error());
             }
@@ -771,6 +779,25 @@ Result<void> RenderLane::UpdateTexture(RenderHandle texture, uint32 mipLevel,
     update.handle = texture;
     update.mipLevel = mipLevel;
     update.texture = true;
+    update.data = Move(pixels);
+    return PostResource(Move(update), &ApplyContentUpdate);
+}
+
+Result<void> RenderLane::UpdateTextureRegion(RenderHandle texture, uint32 mipLevel,
+                                             const graphics::TextureRegion2D& region,
+                                             uint64 sourceRowPitch, RenderBlob&& pixels) noexcept {
+    auto state = handles_.State(texture);
+    if (!state) {
+        return Result<void>::Failure(state.Error());
+    }
+
+    ContentUpdate update;
+    update.handle = texture;
+    update.mipLevel = mipLevel;
+    update.texture = true;
+    update.region = true;
+    update.rect = region;
+    update.rowPitch = sourceRowPitch;
     update.data = Move(pixels);
     return PostResource(Move(update), &ApplyContentUpdate);
 }

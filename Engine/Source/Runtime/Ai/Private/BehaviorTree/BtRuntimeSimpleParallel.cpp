@@ -61,11 +61,11 @@ int32 BtRuntimeSimpleParallel::NextChild(BtSearchData& search, int32 previousChi
     }
 
     // 같은 탐색에서 같은 가지를 다시 고르면 무한 반복일 수 있다 — 다음 Tick으로 미룬다.
-    if (previousChild == nextChild && memory.lastSearchId == search.searchId) {
-        search.postponeSearch = true;
+    if (previousChild == nextChild && memory.lastSearchId == search.state.searchId) {
+        search.state.postponeSearch = true;
     }
 
-    memory.lastSearchId = search.searchId;
+    memory.lastSearchId = search.state.searchId;
     return nextChild;
 }
 

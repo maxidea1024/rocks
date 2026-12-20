@@ -117,6 +117,13 @@ public:
         renderer_.SetSparseVolumeTextureStreamingSettings(settings);
     }
 
+    // 지형 렌더 설정을 준다(45.2.9절 TNR1b3 — 렌더 lane은 설정을 읽지 않는다: 호스트가 게임
+    // lane에서 TerrainRenderSettingsFromCVars()로 만들어 lane packet에 싣고 Record 전에 이것을
+    // 부른다). 다음 Record의 장면 적용이 쓴다.
+    void SetTerrainSettings(const TerrainRenderSettings& settings) noexcept {
+        renderer_.SetTerrainSettings(settings);
+    }
+
     const Renderer& GetRenderer() const noexcept {
         return renderer_;
     }
@@ -129,7 +136,7 @@ private:
     const TemporalUpscalerRegistry* temporalUpscalers_ = nullptr;
     Renderer renderer_;
     RendererGpu gpu_;
-    // Open의 handle 표와 hook이다(나중에 생긴 Project 집합의 판정 문맥 설치 — MDS-3 세부).
+    // Open의 handle 테이블과 hook이다(나중에 생긴 Project 집합의 판정 문맥 설치 — MDS-3 세부).
     RenderHandleTable* handles_ = nullptr;
     RendererGpuMaterialHooks hooks_;
     bool open_ = false;

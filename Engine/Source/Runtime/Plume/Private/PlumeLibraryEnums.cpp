@@ -165,6 +165,37 @@ constexpr PlumeEnumValue HsvToRgbInputValues[] = {
     {"HueSaturationValueAlpha", 1},
 };
 
+constexpr PlumeEnumValue ScaleSpriteSizeValues[] = {
+    {"Uniform", 0},
+    {"UniformCurve", 1},
+    {"NonUniform", 2},
+    {"NonUniformCurve", 3},
+};
+
+constexpr PlumeEnumValue SubUvLookupModeV2Values[] = {
+    {"Linear", 0}, {"Curve", 1}, {"Random", 2}, {"InfiniteLoop", 3}, {"DirectIndex", 4},
+};
+
+constexpr PlumeEnumValue AutomaticManualValues[] = {
+    {"Automatic", 0},
+    {"Manual", 1},
+};
+
+constexpr PlumeEnumValue MeshOrSpriteValues[] = {
+    {"Sprite", 0},
+    {"Mesh", 1},
+};
+
+constexpr PlumeEnumValue FpsPlayrateValues[] = {
+    {"LoopsPerSecond", 0},
+    {"FramesPerSecond", 1},
+};
+
+constexpr PlumeEnumValue WrapClampValues[] = {
+    {"Clamp", 0},
+    {"Wrap", 1},
+};
+
 const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeCoordinateSpaceTypeName, Span<const PlumeEnumValue>(CoordinateSpaceValues)},
     {PlumeRandomnessModeTypeName, Span<const PlumeEnumValue>(RandomnessModeValues)},
@@ -200,6 +231,12 @@ const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeAttributeSamplingApplyOutputTypeName,
      Span<const PlumeEnumValue>(AttributeSamplingApplyOutputValues)},
     {PlumeHsvToRgbInputTypeName, Span<const PlumeEnumValue>(HsvToRgbInputValues)},
+    {PlumeScaleSpriteSizeTypeName, Span<const PlumeEnumValue>(ScaleSpriteSizeValues)},
+    {PlumeSubUvLookupModeV2TypeName, Span<const PlumeEnumValue>(SubUvLookupModeV2Values)},
+    {PlumeAutomaticManualTypeName, Span<const PlumeEnumValue>(AutomaticManualValues)},
+    {PlumeMeshOrSpriteTypeName, Span<const PlumeEnumValue>(MeshOrSpriteValues)},
+    {PlumeFpsPlayrateTypeName, Span<const PlumeEnumValue>(FpsPlayrateValues)},
+    {PlumeWrapClampTypeName, Span<const PlumeEnumValue>(WrapClampValues)},
 };
 
 } // namespace

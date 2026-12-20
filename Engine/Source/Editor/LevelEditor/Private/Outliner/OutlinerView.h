@@ -41,6 +41,7 @@ class EditDocument;
 class EditorAssetSession;
 class EditorCommands;
 class EditorLevelSession;
+class LevelViewportTracker;
 class MenuRegistry;
 class OutlinerDragOperation;
 class OutlinerRow;
@@ -138,6 +139,12 @@ public:
     // 그 동작이 Warning 뒤 아무것도 하지 않는다(셸 밖 시험).
     void SetExtensions(ShellExtensions* extensions) noexcept {
         extensions_ = extensions;
+    }
+
+    // 레벨 viewport들이다(Actor 줄 더블클릭이 모두 선택에 맞춘다 — 37.15절 3, LevelEditor 모듈
+    // 수명). null이면 더블클릭이 카메라를 움직이지 않는다(셸 밖 시험 — viewport가 없는 것과 같다).
+    void SetViewports(LevelViewportTracker* viewports) noexcept {
+        viewports_ = viewports;
     }
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
@@ -261,6 +268,9 @@ private:
     void RevealLastSelected() noexcept;
     // 밖에서 바뀐 선택 보이기 일이 걸려 있으면 한다(프레임 일·FlushRebuild).
     void RunSelectionReveal() noexcept;
+    // 끌어 놓기 부착 뒤 새 부모 펼치기·옮긴 항목 보이기가 걸려 있으면 한다(다시 만든 뒤 — 프레임
+    // 일·FlushRebuild, UE SSceneOutliner Moved 처리 SetItemExpansion).
+    void RunPendingExpand() noexcept;
     // self-check: Add 메뉴 Recent에 놓은 Point Light 행이 있는지다(36장 36.4절).
     bool CheckRecentPlaced() noexcept;
     OutlinerRow* RowFor(uint64 key) const noexcept;
@@ -386,6 +396,7 @@ private:
     MenuRegistry* menus_ = nullptr;
     EditorCommands* shellCommands_ = nullptr;
     ShellExtensions* extensions_ = nullptr;
+    LevelViewportTracker* viewports_ = nullptr;
     // TypeId별 클래스 아이콘 이름이다(PlacementCatalog 표의 정적 글 — ClassIcon).
     HashMap<TypeId, StringView> classIcons_;
     // 클래스 아이콘을 찾지 못한 Warning을 남겼다(행마다 되풀이하지 않는다).
@@ -403,6 +414,8 @@ private:
     SharedPtr<ui::UiTimer> frameTimer_;
     // 다음 프레임에 보이게 할 항목·이름 편집을 열 항목이다.
     Optional<uint64> pendingReveal_;
+    // 다음 다시 만들기 뒤 펼칠 새 부모 항목이다(끌어 놓기 부착 — 24.5절 세부 11).
+    Optional<uint64> pendingExpand_;
     Optional<uint64> pendingRename_;
     uint32 pendingRenameUser_ = 0;
     uint32 pendingRenameFrames_ = 0;

@@ -47,7 +47,8 @@ struct ClothSimMesh {
     // 원천 렌더 섹션의 정점당 영향 상한이다(UE MaxBoneWeights = 섹션 MaxBoneInfluences —
     // ClothingAssetFactory.cpp:469).
     ROCKS_PROPERTY() int32 maxBoneWeights = 0;
-    // 최대 거리 map 값이 고정 문턱(0.1) 이하인 정점 수다. UE NumFixedVerts는 Chaos 경로에서 다시
+    // 최대 거리 map 값이 고정 문턱(1e-8 — MeshTools ClothFixedVertexThreshold, UE SMALL_NUMBER)보다
+    // 작은 정점 수다. UE NumFixedVerts는 Chaos 경로에서 다시
     // 계산되지 않아 낡을 수 있으므로 Rocks 쿠킹이 늘 다시 센다.
     ROCKS_PROPERTY() int32 fixedVertexCount = 0;
 };

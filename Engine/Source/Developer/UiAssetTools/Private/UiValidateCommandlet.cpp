@@ -4,8 +4,10 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <UiAssetTools/EditorPackageWidgetAssetSource.h>
 #include <UiAssetTools/UiValidateCommandlet.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
+#include <UiWidget/Core/WidgetTemplateLibrary.h>
 
 // validate --ui 구현이다(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md "검증 명령").
 namespace rocks::commandlet_host {
@@ -17,12 +19,13 @@ constexpr StringView ValidateName = "validate";
 constexpr StringView ValidateUsage =
     "usage: validate --ui [--project=<dir>] [--wait=<seconds>] [<path>...]\n"
     "  Open the project for reading and compile every widget asset (or the given\n"
-    "  packages) with the WidgetAsset::Compile rules. Each failure prints\n"
+    "  packages) with the WidgetAsset::Compile rules, resolving list entry widget\n"
+    "  assets the way the game does. Each failure prints\n"
     "  'validate: RUI<code>: <path>: <name>[: slot <name>][: widget <guid>][: field\n"
     "  <guid>]' to standard error; the summary 'validate: <n> widget assets, <m>\n"
-    "  failed[, <k> skipped]' goes to standard output. Assets with event bindings are\n"
-    "  skipped (the game event catalog is not loaded). Exit code 1 when an asset\n"
-    "  fails.\n";
+    "  failed[, <k> skipped]' goes to standard output. Assets with event bindings (or\n"
+    "  list entries with event bindings) are skipped (the game event catalog is not\n"
+    "  loaded). Exit code 1 when an asset fails.\n";
 
 struct ValidateArgs {
     StringView project;
@@ -152,7 +155,8 @@ Result<int32> RunUiValidateCommand(void* context, Span<const StringView> args,
     }
 
     EditorPackageSet& set = session.service->Packages();
-    ObjectRegistry& objects = set.Registry();
+    ui_asset_tools::EditorPackageWidgetAssetSource source(set, &session.warnings);
+    ui::WidgetTemplateLibrary library(source, allocator);
     usize failed = 0;
     usize skipped = 0;
     for (const ValidateTarget& target : targets) {
@@ -169,34 +173,32 @@ Result<int32> RunUiValidateCommand(void* context, Span<const StringView> args,
             continue;
         }
 
+        // 라이브러리로 만든다 — 목록 엔트리 에셋을 런타임과 같은 규칙으로 푼다(RUI1020·RUI1021).
         ui::WidgetCompileDiagnostic diagnostic(allocator);
         ErrorCode error = ErrorCode::None;
-        {
-            const ObjectAccessContext access = objects.OwnerAccess();
-            ObjectAccessScope scope(access);
-            auto asset = objects.FindChild(access, package.Value(), StringView());
-            auto widgetAsset = asset ? objects.Resolve<ui::WidgetAsset>(access, asset.Value())
-                                     : Result<Borrow<ui::WidgetAsset>>::Failure(asset.Error());
-            if (!widgetAsset) {
-                error = widgetAsset.Error();
-            } else if (auto compiled = widgetAsset.Value().Get().Value()->Compile(
-                           objects, allocator, nullptr, &diagnostic);
-                       !compiled) {
-                error = compiled.Error();
-            }
+        if (auto made = library.FindOrCompile(target.id, &diagnostic); !made) {
+            error = made.Error();
         }
 
         if (error == ErrorCode::OutOfMemory) {
             return Result<int32>::Failure(error);
         }
 
-        // 이벤트 결합은 게임 모듈의 이벤트 카탈로그가 있어야 검사된다.
-        if (error == ErrorCode::NotReady &&
-            diagnostic.code == ui::WidgetCompileDiagnosticCode::None) {
+        // 이벤트 결합은 게임 모듈의 이벤트 카탈로그가 있어야 검사된다. 엔트리 에셋의 결합이면
+        // 화면의 RUI1020 NotReady이고 원인 코드가 없다(엔트리의 다른 NotReady 실패는 원인 코드가
+        // 있어 실패로 쓴다). 건너뛴 화면은 남은 엔트리를 검사하지 않는다(한 에셋에 첫 실패 하나).
+        const bool waitsForEvents = diagnostic.code == ui::WidgetCompileDiagnosticCode::None;
+        const bool entryWaitsForEvents =
+            diagnostic.code == ui::WidgetCompileDiagnosticCode::ListEntryInvalid &&
+            diagnostic.entryCode == ui::WidgetCompileDiagnosticCode::None;
+        if (error == ErrorCode::NotReady && (waitsForEvents || entryWaitsForEvents)) {
             ++skipped;
+            const StringView why = waitsForEvents
+                                       ? StringView("event bindings need the game event catalog")
+                                       : StringView("a list entry's event bindings need the game "
+                                                    "event catalog");
             if (auto line =
-                    Fail(output, allocator, ValidateName, 0,
-                         "{}: skipped (event bindings need the game event catalog)", target.path);
+                    Fail(output, allocator, ValidateName, 0, "{}: skipped ({})", target.path, why);
                 !line) {
                 return line;
             }
@@ -221,6 +223,12 @@ Result<int32> RunUiValidateCommand(void* context, Span<const StringView> args,
                 return written;
             }
         }
+    }
+
+    // 패키지를 열며 모은 편집 경고(제외된 의존 등)를 쓴다 — 진단 코드 없는 Compile 실패의 원인일
+    // 수 있다(asset-info와 같은 꼴).
+    if (auto warned = WriteWarnings(output, allocator, ValidateName, session.warnings); !warned) {
+        return warned;
     }
 
     session.warnings.Clear();

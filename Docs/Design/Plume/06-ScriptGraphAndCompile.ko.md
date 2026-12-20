@@ -154,7 +154,7 @@ PU3b는 NodeGraph 도메인 `Plume`의 정책 층만 만든다: 핀 타입 테�
 
 `Plume.Output`을 뺀 모든 종류는 기본 capability(복제·삭제)에 `AllowDisable`을 더한다(UE 노드 비활성). `Plume.Output`은 capability가 없다(복제·삭제 불가).
 
-핀 세부: 매개변수 맵 핀은 값 편집이 없다(`Hidden` — `Plume.Call`·`Plume.Convert` 같은 목록 핀의 parameterMap도 같다). 목록 핀 타입에 `wildcard`는 쓸 수 없다(`InvalidArgument` — wildcard는 고정 핀만). 핀 키가 겹치면 `InvalidArgument`다: MapGet 출력 `A`와 `A Default`처럼 합친 이름이 다른 핀 이름과 같아도 막는다(UE는 표시 이름만 겹치고 핀 GUID로 구별한다 — 키가 이름인 NodeGraph에서는 거부한다, PUD52). 예외는 `Plume.Call`의 같은 이름 입력·출력이다(UE 함수는 입력과 출력이 같은 이름일 수 있다 — TransformPosition 2.0 `Position`, UE는 방향과 이름으로 핀을 찾는다): `inputs`에 같은 이름이 있는 출력의 핀 키는 `<이름>#Out`이고 표시 이름은 목록 이름 그대로다(PUD100). 그 키가 다시 다른 핀과 겹치면 `InvalidArgument`다. 호출 출력과 피호출 출력의 짝은 키가 아니라 목록 이름으로 짓는다(6.12.7절). 키 규칙은 공개 함수 `PlumeCallOutputPinKey`(PlumeSchema — 입력 목록·출력 이름 → 키) 하나이고 동적 핀 함수·도구·시험이 같이 쓴다. 키가 입력 목록에 따라 바뀌므로(입력 `Value`를 지우면 출력 키 `Value#Out` → `Value`) 호출 핀을 대상 interface로 새로 고칠 때(편집기 갱신 — PU16, UE `RefreshFromExternalChanges`) 간선·저장 값은 키가 아니라 (방향, 목록 이름)으로 옮긴다(UE도 방향과 이름으로 핀을 찾아 연결이 남는다). 이 불변식은 새로 고침을 구현하는 단계의 시험이 본다. 이름을 합친 핀(분기 경우 `<출력> if <경우>`·MapGet `<이름> Default`)은 표시 이름을 비워 화면이 키 원문을 보인다(NodeGraph 10장 경계 핀과 같은 규칙 — 표시 이름은 핀 목록보다 오래 사는 data만 가리킨다). 목록 핀의 표시 이름은 노드 속성 byte 안 이름이다. 정수 경우 이름 `0`…`31`은 정적 테이블이라 상한이 32다(UE는 상한이 없지만 32개 넘는 분기는 쓰지 않는다 — 넘으면 `InvalidArgument`).
+핀 세부: 매개변수 맵 핀은 값 편집이 없다(`Hidden` — `Plume.Call`·`Plume.Convert` 같은 목록 핀의 parameterMap도 같다). 목록 핀 타입에 `wildcard`는 쓸 수 없다(`InvalidArgument` — wildcard는 고정 핀만). 핀 키가 겹치면 `InvalidArgument`다: MapGet 출력 `A`와 `A Default`처럼 합친 이름이 다른 핀 이름과 같아도 막는다(UE는 표시 이름만 겹치고 핀 GUID로 구별한다 — 키가 이름인 NodeGraph에서는 거부한다, PUD52). 예외는 `Plume.Call`·`Plume.Convert`의 같은 이름 입력·출력이다(UE 함수와 Convert는 입력과 출력이 같은 이름일 수 있다 — TransformPosition 2.0 `Position`, Convert `Vector3f` → `Vector3f`, UE는 방향과 이름으로 핀을 찾는다): `inputs`에 같은 이름이 있는 출력의 핀 키는 `<이름>#Out`이고 표시 이름은 목록 이름 그대로다(PUD100, Convert는 PUD115). Convert `connections`의 핀은 목록 이름이다. 그 키가 다시 다른 핀과 겹치면 `InvalidArgument`다. 호출 출력과 피호출 출력의 짝은 키가 아니라 목록 이름으로 짓는다(6.12.7절). 키 규칙은 공개 함수 `PlumeCallOutputPinKey`(PlumeSchema — 입력 목록·출력 이름 → 키) 하나이고 동적 핀 함수·도구·시험이 같이 쓴다. 키가 입력 목록에 따라 바뀌므로(입력 `Value`를 지우면 출력 키 `Value#Out` → `Value`) 호출 핀을 대상 interface로 새로 고칠 때(편집기 갱신 — PU16, UE `RefreshFromExternalChanges`) 간선·저장 값은 키가 아니라 (방향, 목록 이름)으로 옮긴다(UE도 방향과 이름으로 핀을 찾아 연결이 남는다). 이 불변식은 새로 고침을 구현하는 단계의 시험이 본다. 이름을 합친 핀(분기 경우 `<출력> if <경우>`·MapGet `<이름> Default`)은 표시 이름을 비워 화면이 키 원문을 보인다(NodeGraph 10장 경계 핀과 같은 규칙 — 표시 이름은 핀 목록보다 오래 사는 data만 가리킨다). 목록 핀의 표시 이름은 노드 속성 byte 안 이름이다. 정수 경우 이름 `0`…`31`은 정적 테이블이라 상한이 32다(UE는 상한이 없지만 32개 넘는 분기는 쓰지 않는다 — 넘으면 `InvalidArgument`).
 
 ### 6.11.4 연산 테이블 `PlumeOpTable`
 
@@ -184,7 +184,7 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 | PU4d3 | Plume 코드 구문(6.6·6.12.9): 어휘·구문 분석·구문 나무·위치 있는 메시지 | 구문 양성·음성 |
 | PU4d4 | Plume 코드 의미·낮추기(6.12.9): 이름·타입, 핀·맵 접근, 내장 함수, `if`·`for`, 식 꼴, GPU 전용 | 그래프 노드와 실행 값 같음, 의미 오류 |
 | PU4e | 합성·결과 형식·캐시·메시지(6.12.11): PU4e1 시스템·이미터 단계 번역(인스턴스 데이터셋·`Plume.EmitterRef`·`Emitter` 별칭), PU4e2 시스템 합성(속성 모으기·영속 ID·다듬기 PUD70·압축·uniform 근원), PU4e3 `PlumeCompiledFormat` 구역 내용(4.6절), PU4e4 컴파일 키·캐시, PU4e5 메시지 위치·`Text`(6.9절) | 시스템 하나 컴파일 → 형식 왕복, 같은 입력 같은 byte |
-| PU4f | 기본 모듈 첫 묶음(20장 PU4 줄의 14개) 자산과 golden(6.12.13절 — PU4f1a 원본 형식·가져오기, PU4f1b 갱신만 읽는 속성, PU4f1c 고정 id·golden 틀·Gravity Force, PU4f2 입자 생성(6.12.15절 — a–f), PU4f3 힘·적분, PU4f4 외형, PU4f5 이미터·`PlumeSpawnInfo`) | 모듈마다 golden(19.1절) |
+| PU4f | 기본 모듈 첫 묶음(20장 PU4 줄의 14개) 자산과 golden(6.12.13절 — PU4f1a 원본 형식·가져오기, PU4f1b 갱신만 읽는 속성, PU4f1c 고정 id·golden 틀·Gravity Force, PU4f2 입자 생성(6.12.15절 — a–f), PU4f3 힘·적분(6.12.20절), PU4f4 외형(6.12.21절), PU4f5 이미터·`PlumeSpawnInfo`) | 모듈마다 golden(19.1절) |
 
 6.12의 세부 절은 장 폴더의 절 파일이다(문서가 500줄을 넘어 나눔 — 절 번호는 그대로):
 
@@ -207,3 +207,6 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 - [6.12.17 Initialize Particle(PU4f2d)](06-ScriptGraphAndCompile/06.12.17-InitializeParticle.ko.md)
 - [6.12.18 Shape Location(PU4f2e·PU4f2f)](06-ScriptGraphAndCompile/06.12.18-ShapeLocation.ko.md)
 - [6.12.19 Shape Location 모듈(PU4f2f)](06-ScriptGraphAndCompile/06.12.19-ShapeLocationModule.ko.md)
+- [6.12.20 입자 갱신 힘·적분 모듈(PU4f3)](06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md)
+- [6.12.21 입자 갱신 외형 모듈(PU4f4)](06-ScriptGraphAndCompile/06.12.21-UpdateAppearanceModules.ko.md)
+- [6.12.22 SubUV Animation(PU4f4b)](06-ScriptGraphAndCompile/06.12.22-SubUvAnimation.ko.md)

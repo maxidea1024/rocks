@@ -190,8 +190,9 @@ struct PackageWriteOptions {
     // bulk raw byte를 얻는 곳이다. 저장 그래프에 빈 값이 아닌 BulkDataRef가 있는데 null이면
     // InvalidArgument다.
     PackageBulkSource* bulkSource = nullptr;
-    // 복제 쓰기의 bulk 대체 표다(duplicateId가 있을 때만 — 아니면 InvalidArgument, 위
-    // PackageBulkReplacement).
+    // 복제 쓰기의 bulk 대체 테이블이다(duplicateId가 있거나 reissueTextIds가 비지 않을 때만 —
+    // 아니면 InvalidArgument, 위 PackageBulkReplacement. 제자리 문구 재발급은 값 그래프 본문을 type
+    // hook이 바꾼 byte로 쓴다 — Docs/Design/Localization 7.3절 LZ5c3e2b1c).
     const PackageBulkReplacement* bulkReplacement = nullptr;
     // Soft 참조 값 검사다(null이면 하지 않는다 — 위 PackageSoftReferenceCheck).
     PackageSoftReferenceCheck* softReferenceCheck = nullptr;
@@ -227,6 +228,17 @@ struct PackageWriteOptions {
     //   options.duplicateId = materialCopy;
     //   options.referenceRemap = remap;
     Span<const PackageAssetRemap> referenceRemap{};
+    // 제자리 재발급할 에셋 문구 id 목록이다(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙" —
+    // text-fix-ids `--apply`). 비면 바꾸지 않는다. 주면 그 목록에 든 에셋 문구(Text Localized)
+    // id만 DeriveDuplicatedTextId(패키지 지금 id, 옛 id)로 쓰고 나머지는 그대로다(AssetId·원문·
+    // DuplicateTransient 필드도 그대로 — 복제가 아니다). 복제 쓰기는 모든 id를 사본 id로 바꾸므로
+    // 이 목록과 함께 줄 수 없다. 에디터 패키지에서만, GuidLess 엄격 오름차순·null 없음으로
+    // 준다(IsChosenTextIdList). 어기면 InvalidArgument다. 쓰는 동안 살아 있어야 한다.
+    //
+    // 사용 예:
+    //   const Guid chosen[] = {sharedId};   // GuidLess 정렬
+    //   options.reissueTextIds = chosen;
+    Span<const Guid> reissueTextIds{};
     // 에디터 패키지의 override 집합 조회다(Docs/Design/RuntimeClassMetadata.ko.md 'A5b' — 기준과
     // 같아도 집합 단위 값은 쓴다, null이면 집합 없음). 패키지는 늘 차이 형식이다: 에디터는 Editor,
     // 쿠킹은 Cooked 기준 레코드와 같은 값을 쓰지 않는다. 쿠킹 패키지는 집합을 쓰지 않는다(무시한다
@@ -251,6 +263,10 @@ struct PackageWriteResult {
     // 쓴 선택 sidecar 파일의 크기·SHA-256이다(Optional bulk가 없으면 0 — AS 21.1 4).
     uint64 optionalSidecarBytes = 0;
     ContentHash optionalSidecarHash{};
+    // 제자리 재발급 쓰기(PackageWriteOptions::reissueTextIds)가 리플렉션 그래프의 에셋 문구 id를
+    // 하나라도 바꿨는지다(값 그래프 본문 bulk 안 문구는 세지 않는다 — type hook이 바꾼다).
+    // 다른 쓰기는 false다.
+    bool reissuedTexts = false;
 };
 
 // package(패키지 정책 Registry의 Package)와 소속 객체를 패키지 포맷 v1로 sink에

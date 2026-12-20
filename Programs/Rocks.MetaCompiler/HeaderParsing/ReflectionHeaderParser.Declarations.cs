@@ -221,6 +221,9 @@ internal sealed partial class ReflectionHeaderParser
     // 데이터 멤버 선언 토큰을 형식·선언자로 나눈다. 초기화식('=' 또는 깊이 0 '{}')은 버리고, 쉼표 선언자(allowMany)는 이름만 모은다.
     private Declarator SplitDeclarator(int line, List<CppToken> declaration, bool allowMany = false)
     {
+        // 마커 뒤 [[속성]](예: ROCKS_NATIVE() [[maybe_unused]] T name)은 형식 철자가 아니다 — clang 앞단처럼 버린다.
+        declaration = WithoutAttributes(declaration);
+
         // 깊이 0·꺾쇠 0의 쉼표로 선언자를 나눈다. 첫 덩어리에 형식이 있다.
         var pieces = new List<List<CppToken>> { new() };
         int depth = 0;
@@ -329,5 +332,36 @@ internal sealed partial class ReflectionHeaderParser
         }
 
         return (specifiers, piece[end - 1], extents, width);
+    }
+
+    // [[…]] 속성 묶음(짝 맞는 대괄호 전체)을 뺀 토큰 목록이다. 속성이 없으면 받은 목록을 그대로 돌려준다.
+    private static List<CppToken> WithoutAttributes(List<CppToken> tokens)
+    {
+        if (!tokens.Where((token, at) => token.IsPunctuator("[") && at + 1 < tokens.Count && tokens[at + 1].IsPunctuator("[")).Any())
+        {
+            return tokens;
+        }
+
+        var kept = new List<CppToken>(tokens.Count);
+        int at = 0;
+        while (at < tokens.Count)
+        {
+            if (!(tokens[at].IsPunctuator("[") && at + 1 < tokens.Count && tokens[at + 1].IsPunctuator("[")))
+            {
+                kept.Add(tokens[at]);
+                ++at;
+                continue;
+            }
+
+            int depth = 0;
+            do
+            {
+                depth += tokens[at].IsPunctuator("[") ? 1 : tokens[at].IsPunctuator("]") ? -1 : 0;
+                ++at;
+            }
+            while (at < tokens.Count && depth > 0);
+        }
+
+        return kept;
     }
 }

@@ -95,7 +95,7 @@ public:
                    ElementTitle = "LOD {lod} Section {section}")
     Array<MeshSectionInfoEntry> sectionInfo;
     // 가상 기하 설정이다(UE NaniteSettings — 보존).
-    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Nanite Settings", FlattenStruct)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte Settings", FlattenStruct)
     VirtualGeometrySettings virtualGeometry;
 #endif
 
@@ -120,8 +120,8 @@ public:
 private:
     // 편집 전 공통값이다(편집 빌드의 BeforeEdit가 두고 AfterEdit가 읽는다 — 저장하지 않는다.
     // native 멤버는 조건부 블록에 둘 수 없어 모든 빌드에 있다 — BuildTargets 3.4절).
-    ROCKS_NATIVE() [[maybe_unused]] ClothSharedConfig editSharedBaseline_ {};
-    ROCKS_NATIVE() [[maybe_unused]] bool hasEditSharedBaseline_ = false;
+    [[maybe_unused]] ROCKS_NATIVE() ClothSharedConfig editSharedBaseline_ {};
+    [[maybe_unused]] ROCKS_NATIVE() bool hasEditSharedBaseline_ = false;
 };
 
 } // namespace rocks

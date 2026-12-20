@@ -1,0 +1,56 @@
+interface Usable {
+    fn Use();
+}
+
+class Mover : ScriptableComponent, Usable {
+    fn Use() {
+    }
+}
+
+class Record : DataAsset {
+}
+
+fn Pass(value: Object?): Object? {
+    return value;
+}
+
+fn Valid(a: Actor, p: Pawn?, m: Mover, u: Usable, thing: Interactable, any: Object, maybe: Object?) {
+    let fromActor: Object = a;
+    let fromPawn: Object? = p;
+    let fromClass: Object = m;
+    let fromUsable: Object = u;
+    let fromEngineFace: Object = thing;
+    _ = Pass(a);
+    _ = Pass(null);
+    _ = any as? Actor;
+    _ = maybe as? Mover;
+    _ = any as? Usable;
+    _ = any as? Interactable;
+    _ = any == a;
+    _ = a == any;
+    let list: Array<Object> = [a, m];
+    if (let held = maybe) {
+        _ = held;
+    }
+    let fallback: Object = maybe ?? any;
+    _ = fromActor; _ = fromPawn; _ = fromClass; _ = fromUsable; _ = fromEngineFace; _ = list; _ = fallback;
+}
+
+fn Errors(any: Object, maybe: Object?, data: DataAsset, record: Record, actors: Array<Actor>, a: Actor) {
+    let fromAsset: Object = data;
+    let fromRecord: Object = record;
+    let strict: Object = maybe;
+    let list: Array<Object> = actors;
+    _ = a as? Object;
+    _ = any as? Object;
+    _ = any as? DataAsset;
+    _ = any.Name;
+    _ = fromAsset; _ = fromRecord; _ = strict; _ = list;
+}
+
+class Rooted : Object {
+}
+
+fn Wrapped(soft: Soft<Object>?, kind: Class<Object>?) {
+    _ = soft; _ = kind;
+}

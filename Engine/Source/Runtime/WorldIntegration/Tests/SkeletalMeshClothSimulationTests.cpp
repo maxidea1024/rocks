@@ -6,9 +6,15 @@
 #include <Cloth/ClothEnvironmentSettings.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Platform/Fatal.h>
 #include <Task/WorkerScheduler.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshLoadInfo.h>
+#include <WorldIntegration/Physics/ClothEnvironmentGeometry.h>
 #include <World/Physics/MoveOptions.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Physics/QueryFilter.h>
@@ -25,8 +31,9 @@
 // 뒤 결과, 진행 막기(disableClothSimulation·보이지 않음), 돌지 않는 프레임(정지·CVar·천 없는 LOD),
 // teleport 문턱 거리, GetCurrentClothingData 기다림 칸, hitch 식, bounds·HardReset(CX7b1b2b),
 // worker 작업·합류 자리·합류 항목 등록·물리 섞기 시작·진행 중 지우기(CX7b2 — 13.3.12절), 충돌
-// 원천·다시 모으기 표지·transform teleport·pose 확정 알림(CX7c1 — 13.4절), 환경 충돌(CX7c2a·b —
-// 13.4.7–13.4.9절), leader pose 묶기·렌더 값·합류·되돌림(CX7d — 13.5절).
+// 원천·다시 모으기 표지·transform teleport·pose 확정 알림(CX7c1 — 13.4절), 환경 충돌(CX7c2a·b,
+// ISM 인스턴스 body CX7c2b3 — 13.4.7–13.4.9절), leader pose 묶기·렌더 값·합류·되돌림(CX7d —
+// 13.5절).
 namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file {
 
 // 천 결과 관찰 항목이 부르는 동작과 기록이다(13.3.12절 시험).
@@ -1994,6 +2001,203 @@ TEST(SkeletalMeshClothSim_EnvironmentSkeletalWeldedChild) {
         REQUIRE(bone >= 0);
         CHECK(child == bone + 1);
     });
+}
+
+// --- CX7c2b3 환경 충돌: ISM 인스턴스 body(13.4.9절 ISM 갈래) ---
+
+namespace {
+
+constexpr AssetId ClothEnvInstancedAsset{Guid{0x434c4f5448495300ull, 1}};
+// ISM 자리(cm)다. 환경 구 시험 자리라 천 질의 상자 안이다(윗면 z 0 — 상자 아래면 −2 위).
+const Vec3d ClothEnvInstancedCenter = ClothEnvSphereCenter;
+// 메시는 반경 2 cm 구 하나다(장면 원소와 천 몫이 같다).
+constexpr float ClothEnvInstanceRadius = 2.0f;
+// 인스턴스 1의 scale이다(천 구 반경이 따른다 — 2 × 1.5 = 3, float로 정확).
+constexpr double ClothEnvInstanceScale = 1.5;
+constexpr float ClothEnvInstanceScaledRadius = 3.0f;
+// 인스턴스는 넷이다: 0은 ISM 자리, 1은 arm 자리(scale 1.5), 2는 scale 0(빈 자리 — body 없음), 3은
+// padding 밖(아래 100 cm — body는 있지만 겹치지 않는다).
+const Vec3d ClothEnvInstanceFarOffset(0.0, 0.0, -100.0);
+constexpr int32 ClothEnvInstanceCount = 4;
+// 번호 다시 매기기 시험이 끝에 더하는 인스턴스 자리(scale 1)다.
+const Vec3d ClothEnvInstanceTailOffset(0.0, 6.0, 0.0);
+
+struct ClothEnvInstancedSetup {
+    CollisionChannel objectType = CollisionChannel::WorldStatic;
+    Quatd rotation;
+    // 컴포넌트 scale이다(인스턴스 월드 scale은 인스턴스 scale과 곱).
+    double componentScale = 1.0;
+    // 거짓이면 메시 로드 사본에 천 몫이 없다.
+    bool clothEnvironment = true;
+};
+
+// 천 없는 ISM(응답 모두 Ignore, 시뮬레이션 안 함)을 ClothEnvInstancedCenter에 두고 인스턴스 넷을
+// 더한다. body가 0·1·3에만 있지 않거나 0의 handle이 1보다 높으면(겹침 결과 차례 전제) 거짓이다.
+bool ClothEnvAddInstanced(ClothSimRig& rig, const ClothEnvInstancedSetup& setup,
+                          ObjectHandle& out) noexcept {
+    World& world = *rig.fixture.world;
+    Allocator& allocator = rig.fixture.allocator;
+    auto actor = world.SpawnActor<EmptyActor>(SpawnParams{});
+    if (!actor) {
+        return false;
+    }
+
+    auto added = world.AddComponent<InstancedStaticMeshComponent>(actor.Value());
+    if (!added) {
+        return false;
+    }
+
+    out = added.Value();
+    const double radius = static_cast<double>(ClothEnvInstanceRadius);
+    StaticMeshLoadInfo info(allocator);
+    info.bounds.boxExtent = Vec3d(radius, radius, radius);
+    info.bounds.sphereRadius = radius;
+    if (!info.collisionElements.TryPushBack(BodyShapeElement::Sphere(radius))) {
+        return false;
+    }
+
+    if (setup.clothEnvironment) {
+        auto environment = SharedPtr<ClothEnvironmentGeometry>::TryMake(allocator, allocator);
+        CollisionSphere sphere;
+        sphere.radius = ClothEnvInstanceRadius;
+        if (!environment || !environment.Value()->geometry.spheres.TryPushBack(sphere)) {
+            return false;
+        }
+
+        info.clothEnvironment =
+            SharedPtr<const ClothEnvironmentGeometry>(Move(environment.Value()));
+    }
+
+    const double scale = setup.componentScale;
+    const Vec3d scaled(ClothEnvInstanceScale, ClothEnvInstanceScale, ClothEnvInstanceScale);
+    const Transform instances[ClothEnvInstanceCount] = {
+        Transform(Quatd(), Vec3d::Zero(), Vec3d::One()),
+        Transform(Quatd(), ClothEnvSkeletalArmOffset, scaled),
+        Transform(Quatd(), Vec3d::Zero(), Vec3d::Zero()),
+        Transform(Quatd(), ClothEnvInstanceFarOffset, Vec3d::One()),
+    };
+    bool configured = false;
+    (void)world.With<InstancedStaticMeshComponent>(out, [&](InstancedStaticMeshComponent&
+                                                                instanced) noexcept {
+        SoftObjectRef<StaticMesh> mesh(allocator);
+        configured =
+            mesh.TryAssign(ClothEnvInstancedAsset, {}).IsOk() &&
+            instanced.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics).IsOk() &&
+            instanced.SetCollisionObjectType(setup.objectType).IsOk() &&
+            instanced.SetCollisionResponseToAllChannels(CollisionResponse::Ignore).IsOk() &&
+            instanced.SetRelativeScale(Vec3d(scale, scale, scale)).IsOk() &&
+            instanced.SetWorldLocationAndRotation(ClothEnvInstancedCenter, setup.rotation).IsOk() &&
+            instanced.SetStaticMesh(mesh).IsOk() &&
+            instanced.ApplyLoadedMeshInfo(ClothEnvInstancedAsset, info).IsOk();
+        for (const Transform& instance : instances) {
+            configured = configured && instanced.AddInstance(instance).IsOk();
+        }
+
+        const PhysicsBodyHandle first = instanced.GetInstanceBodyHandle(0);
+        const PhysicsBodyHandle second = instanced.GetInstanceBodyHandle(1);
+        configured = configured && !first.IsNull() && !second.IsNull() &&
+                     first.index < second.index && instanced.GetInstanceBodyHandle(2).IsNull() &&
+                     !instanced.GetInstanceBodyHandle(3).IsNull();
+    });
+    return configured;
+}
+
+// 겹친 인스턴스 body마다 body handle 차례로 붙는다(빈 자리·padding 밖은 없음). 값은 인스턴스
+// 월드 자리이고 반경은 인스턴스 월드 scale(컴포넌트 × 인스턴스)을 따른다. rotation이 있으면
+// 인스턴스 자리가 함께 돈다.
+void ClothEnvCheckInstances(const Quatd& rotation, double componentScale) noexcept {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle cloth = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!cloth.IsNull());
+    ClothEnvInstancedSetup setup;
+    setup.rotation = rotation;
+    setup.componentScale = componentScale;
+    ObjectHandle instanced;
+    REQUIRE(ClothEnvAddInstanced(rig, setup, instanced));
+    const float scale = static_cast<float>(componentScale);
+    ClothEnvInspectExternal(rig, cloth, [&](const ClothCollisionData& external) noexcept {
+        REQUIRE(external.spheres.Size() == 2);
+        CHECK(external.boxes.IsEmpty() && external.connections.IsEmpty());
+        CHECK(ClothEnvFindSphere(external, ClothEnvInstancedCenter,
+                                 ClothEnvInstanceRadius * scale) == 0);
+        const Vec3d arm = ClothEnvInstancedCenter +
+                          rotation.RotateVector(ClothEnvSkeletalArmOffset * componentScale);
+        CHECK(ClothEnvFindSphere(external, arm, ClothEnvInstanceScaledRadius * scale) == 1);
+    });
+}
+
+// 인스턴스 0을 지운 뒤 모아도 장면 번호와 ISM 칸이 맞는다(PhysicsModule 13.3절 3 — RemoveAtSwap은
+// 끝 인스턴스를 0으로 옮기고 SetBodyIndex로 고친다, RemoveAt은 모두 당긴다). 끝에 더한 인스턴스와
+// arm 인스턴스가 자기 자리·반경으로 붙고 지운 인스턴스는 없다.
+void ClothEnvCheckRenumbered(bool removeAtSwap) noexcept {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle cloth = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!cloth.IsNull());
+    ObjectHandle instanced;
+    REQUIRE(ClothEnvAddInstanced(rig, ClothEnvInstancedSetup{}, instanced));
+    CHECK(rig.fixture.world->With<InstancedStaticMeshComponent>(
+        instanced, [&](InstancedStaticMeshComponent& component) noexcept {
+            component.SetSupportRemoveAtSwap(removeAtSwap);
+            const Result<int32> tail =
+                component.AddInstance(Transform(Quatd(), ClothEnvInstanceTailOffset, Vec3d::One()));
+            REQUIRE(tail && tail.Value() == ClothEnvInstanceCount);
+            REQUIRE(component.RemoveInstance(0));
+            // RemoveAtSwap이면 끝 인스턴스가 0에, 아니면 arm 인스턴스가 0에 온다.
+            CHECK(!component.GetInstanceBodyHandle(0).IsNull());
+        }));
+    ClothEnvInspectExternal(rig, cloth, [](const ClothCollisionData& external) noexcept {
+        REQUIRE(external.spheres.Size() == 2);
+        CHECK(ClothEnvFindSphere(external, ClothEnvInstancedCenter, ClothEnvInstanceRadius) < 0);
+        CHECK(ClothEnvFindSphere(external, ClothEnvInstancedCenter + ClothEnvInstanceTailOffset,
+                                 ClothEnvInstanceRadius) >= 0);
+        CHECK(ClothEnvFindSphere(external, ClothEnvInstancedCenter + ClothEnvSkeletalArmOffset,
+                                 ClothEnvInstanceScaledRadius) >= 0);
+    });
+}
+
+// setup의 ISM에서 아무것도 붙지 않는다.
+void ClothEnvCheckInstancesSkipped(const ClothEnvInstancedSetup& setup) noexcept {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle cloth = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!cloth.IsNull());
+    ObjectHandle instanced;
+    REQUIRE(ClothEnvAddInstanced(rig, setup, instanced));
+    ClothEnvInspectExternal(rig, cloth, [](const ClothCollisionData& external) noexcept {
+        CHECK(external.spheres.IsEmpty() && external.boxes.IsEmpty());
+    });
+}
+
+} // namespace
+
+TEST(SkeletalMeshClothSim_EnvironmentInstancedEachBody) {
+    ClothEnvCheckInstances(Quatd(), 1.0);
+}
+
+TEST(SkeletalMeshClothSim_EnvironmentInstancedTurned) {
+    ClothEnvCheckInstances(Quatd::FromUnitAxisAngle(ClothEnvTurnAxis, ClothEnvTurnAngle), 1.0);
+}
+
+TEST(SkeletalMeshClothSim_EnvironmentInstancedComponentScale) {
+    ClothEnvCheckInstances(Quatd(), 0.5);
+}
+
+TEST(SkeletalMeshClothSim_EnvironmentInstancedRenumbered) {
+    ClothEnvCheckRenumbered(true);
+    ClothEnvCheckRenumbered(false);
+}
+
+// 메시 로드 사본에 천 몫이 없으면 인스턴스 body가 겹쳐도 붙지 않는다(지원하지 않는 종류).
+// WorldDynamic ISM은 질의 object type 밖이다(질의 거르기 — 인스턴스 갈래 앞).
+TEST(SkeletalMeshClothSim_EnvironmentInstancedSkipped) {
+    ClothEnvInstancedSetup noEnvironment;
+    noEnvironment.clothEnvironment = false;
+    ClothEnvCheckInstancesSkipped(noEnvironment);
+    ClothEnvInstancedSetup dynamic;
+    dynamic.objectType = CollisionChannel::WorldDynamic;
+    ClothEnvCheckInstancesSkipped(dynamic);
 }
 
 // --- CX7d leader pose·렌더 값(13.5절) ---

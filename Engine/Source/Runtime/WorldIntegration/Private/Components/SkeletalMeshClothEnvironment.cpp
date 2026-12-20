@@ -5,6 +5,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
+#include <World/Physics/BodyKinematics.h>
+#include <World/Physics/PhysicsScene.h>
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -19,6 +21,8 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/AnimationMode.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.generated.h>
@@ -36,8 +40,9 @@
 #include "SkeletalMeshClothSettings.h"
 
 // 천 환경 충돌 모으기다(Docs/Design/ClothSimulation 13.4.7절, 13.4.8절 weld, 13.4.9절 skeletal
-// body — UE SkeletalMeshComponentPhysics.cpp:3301–3316, EnvironmentalCollisions.cpp:19–110). body
-// 하나를 외부 목록에 붙이는 일은 Cloth AppendClothEnvironmentCollision(11.7.7절)이 한다.
+// body·ISM 인스턴스 body — UE SkeletalMeshComponentPhysics.cpp:3301–3316,
+// EnvironmentalCollisions.cpp:19–110). body 하나를 외부 목록에 붙이는 일은 Cloth
+// AppendClothEnvironmentCollision(11.7.7절)이 한다.
 namespace rocks {
 
 namespace {
@@ -154,6 +159,60 @@ Result<bool> AppendClothEnvironmentPart(World& world, ObjectHandle component,
     return Result<bool>::Success(true);
 }
 
+// component가 ISM이고 body가 그 인스턴스 body면 메시 천 몫과 인스턴스 body 자세를 parts 끝에
+// 더하고 참이다(13.4.9절 ISM 갈래 — UE proxy body). 번호는 장면 BodyIndex이고 ISM 칸과 대조한다.
+// 기준은 장면 자세(회전·위치)와 인스턴스 월드 scale이다(UE 인스턴스 body transform·Scale3D). ISM이
+// 아니거나 그 인스턴스 body가 아니거나 메시 사본이 없으면 거짓이다. 오류: 할당 실패.
+Result<bool> AppendClothEnvironmentInstancePart(World& world, ObjectHandle component,
+                                                PhysicsBodyHandle body,
+                                                Array<ClothEnvironmentBody>& parts) noexcept {
+    const PhysicsScene* scene = world.GetPhysicsScene();
+    if (scene == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    ClothEnvironmentBody part;
+    bool found = false;
+    (void)world.With<InstancedStaticMeshComponent>(
+        component, [&](InstancedStaticMeshComponent& instanced) noexcept {
+            const Result<int32> index = scene->BodyIndex(body);
+            if (!index || instanced.GetInstanceBodyHandle(index.Value()) != body ||
+                !instanced.HasLoadedMeshInfo() || !instanced.LoadedMeshInfo().clothEnvironment) {
+                return;
+            }
+
+            const Result<Transform> instance = instanced.GetInstanceTransform(index.Value(), true);
+            if (!instance) {
+                return;
+            }
+
+            // 사본은 컴포넌트가 들고 모든 인스턴스가 나눈다(이 모으기 동안 바뀌지 않는다).
+            const StaticMeshLoadInfo& info = instanced.LoadedMeshInfo();
+            const ClothEnvironmentGeometry& environment = *info.clothEnvironment;
+            part.geometry = &environment.geometry;
+            part.convexes = environment.convexes.View();
+            part.triangleMeshCount = environment.triangleMeshCount;
+            part.complexity = info.complexity;
+            // 장면 읽기 실패는 지운 handle뿐이다(같은 모으기 안에서는 생기지 않는다).
+            part.componentToWorld = instance.Value();
+            if (const Result<BodyKinematics> read = scene->ReadKinematics(body); read) {
+                part.componentToWorld =
+                    Transform(read.Value().rotation, read.Value().location, instance.Value().scale);
+            }
+
+            found = true;
+        });
+    if (!found) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto pushed = parts.TryPushBack(part); !pushed) {
+        return Result<bool>::Failure(pushed.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
 } // namespace
 
 Result<bool> SkeletalMeshComponent::AppendClothEnvironmentBonePart(
@@ -260,9 +319,9 @@ void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
             continue;
         }
 
-        // 뿌리 object type이 WorldStatic(UE 뿌리 값 — skeletal은 컴포넌트 값)이어야 한다. 부분은
-        // 뿌리 → weld 부분 트리 차례다. 뿌리 부분은 뿌리 자기 body면 컴포넌트 종류, 아니면 뿌리
-        // skeletal의 뼈 body다(아래).
+        // 뿌리 object type이 WorldStatic(UE 뿌리 값 — skeletal·ISM은 컴포넌트 값)이어야 한다.
+        // 부분은 뿌리 → weld 부분 트리 차례다. 뿌리 부분은 뿌리 자기 body면 컴포넌트 종류, 아니면
+        // 뿌리 skeletal의 뼈 body 또는 뿌리 ISM의 인스턴스 body다(아래).
         bool eligible = false;
         bool rootOwnBody = false;
         Result<void> collected = Result<void>::Success();
@@ -306,13 +365,16 @@ void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
             const ObjectHandle component = partComponents[index];
             if (index == 0 && !rootOwnBody) {
                 // 뼈 부분(13.4.9절): 뿌리 skeletal의 physics asset 천 몫과 뼈 body 자세다. 같은
-                // 클래스라 다른 컴포넌트의 값을 읽는다. skeletal이 아니거나 그 뼈 body가 아니면
-                // 지원하지 않는다.
+                // 클래스라 다른 컴포넌트의 값을 읽는다. skeletal이 아니면 ISM 인스턴스 부분이다
+                // (13.4.9절 ISM 갈래). 그 뼈·인스턴스 body가 아니면 지원하지 않는다.
                 Result<bool> bone = Result<bool>::Success(false);
-                (void)world.With<SkeletalMeshComponent>(
-                    component, [&](SkeletalMeshComponent& skeletal) noexcept {
-                        bone = skeletal.AppendClothEnvironmentBonePart(body, parts);
-                    });
+                if (!world.With<SkeletalMeshComponent>(
+                        component, [&](SkeletalMeshComponent& skeletal) noexcept {
+                            bone = skeletal.AppendClothEnvironmentBonePart(body, parts);
+                        })) {
+                    bone = AppendClothEnvironmentInstancePart(world, component, body, parts);
+                }
+
                 if (!bone) {
                     warn(overlap.component, bone.Error());
                 }

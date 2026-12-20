@@ -6,11 +6,13 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Localization/Loc.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -32,7 +34,8 @@ constexpr uint32 InspectorFocusUser = 0;
 
 InspectorView::InspectorView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
                              ui::Platform platform) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform) {
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
+      textCulture_(allocator) {
 }
 
 InspectorView::~InspectorView() noexcept {
@@ -63,6 +66,19 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 인스턴스 배치는 같은 타입이 둘이면 안 된다(어느 것을 쓸지 정할 수 없다 — 29장 ST6d4).
+    if (args.instanceLayouts.Size() > InspectorMaxInstanceLayouts) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (usize index = 0; index < args.instanceLayouts.Size(); ++index) {
+        for (usize other = 0; other < index; ++other) {
+            if (args.instanceLayouts[other].type == args.instanceLayouts[index].type) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
     auto source = UniquePtr<InspectorSource>::TryMake(allocator_, allocator_);
     auto grid = SharedPtr<ui::PropertyGrid>::TryMake(allocator_, allocator_, shaper_, platform_);
     auto message =
@@ -84,6 +100,13 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     source_->SetViewState(state);
     source_->SetPlatform(platform_);
     source_->SetClassLayouts(args.layouts);
+    source_->SetInstanceLayouts(args.instanceLayouts);
+    if (auto woken = source_->SetRefreshWake(Delegate<void(bool)>::CreateLambda(
+            [this](bool canRunNow) noexcept { ScheduleReread(canRunNow); }));
+        !woken) {
+        return woken;
+    }
+
     source_->SetPreferences(args.preferences);
     source_->SetDefaultsProvider(args.defaults);
     source_->SetEditGate(args.editGate);
@@ -281,6 +304,33 @@ void InspectorView::Watch(EditDocument* document) noexcept {
 }
 
 void InspectorView::OnRevisionChanged(const EditDocument&, uint64) noexcept {
+    ScheduleReread(true);
+}
+
+void InspectorView::ApplyTextContext(const ui::UiHostServices& host) noexcept {
+    Element::ApplyTextContext(host);
+    const StringView culture = host.TextContext().Culture();
+    if (textCulture_.View() == culture) {
+        return;
+    }
+
+    const bool first = textCulture_.IsEmpty();
+    if (auto kept = textCulture_.TryAssign(culture); !kept) {
+        textCulture_.Clear();
+        Log::Warning(LogInspector,
+                     "The Inspector could not keep the interface language ({Error}); value cells "
+                     "named in that language update with the next edit",
+                     ErrorCodeName(kept.Error()));
+        return;
+    }
+
+    // 측정 중이라 바로 다시 읽지 않는다(다음 프레임).
+    if (!first) {
+        ScheduleReread(false);
+    }
+}
+
+void InspectorView::ScheduleReread(bool canRunNow) noexcept {
     if (!initialized_) {
         return;
     }
@@ -288,6 +338,12 @@ void InspectorView::OnRevisionChanged(const EditDocument&, uint64) noexcept {
     rereadPending_ = true;
     auto started = StartFrameWork();
     if (started) {
+        return;
+    }
+
+    // 바로 다시 읽으면 안 되는 자리(사용자 정의 delegate 안 — 29장 ST6d4)면 미뤄 둔다(다음
+    // revision·FlushPending이 다시 읽는다).
+    if (!canRunNow) {
         return;
     }
 

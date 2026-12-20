@@ -108,6 +108,7 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
     scenes_.SetMaxAnisotropy(packet.settings.maxAnisotropy);
     scenes_.SetSparseVolumeTexturesEnabled(packet.settings.sparseVolumeTextures);
     scenes_.SetSparseVolumeTextureStreamingSettings(packet.settings.sparseVolumeTextureStreaming);
+    scenes_.SetTerrainSettings(packet.settings.terrain);
     outputs_.Clear();
     {
         RenderGraph graph(MakeRenderGraphDesc(context, *pool_));

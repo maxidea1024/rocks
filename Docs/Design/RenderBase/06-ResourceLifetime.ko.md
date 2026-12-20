@@ -16,6 +16,19 @@
 - **장치 재생성.** 장치 손실 뒤 새 device epoch에서 소유자 목록을 다시 초기화한다. 구 장치 handle은 stale이다(계획 11.2절 device epoch, 9.6절 BR04). 장치 능력이 바뀌는 경우(장치 교체)도 같은 경로다.
 - **갱신.** 버퍼·텍스처 내용 갱신은 GX8 업로드 ring을 쓰는 lane 작업이다. 같은 프레임 안 갱신 순서는 lane FIFO가 보장한다.
   - **앞 제출과의 순서(개정 72 — Renderer 22.7절).** `Device::UpdateBuffer`의 복사는 다음 제출 앞에서 같은 queue로 실행되고, **앞 제출의 같은 버퍼 읽기·쓰기가 끝난 뒤** 실행된다(WAR·WAW). Vulkan backend는 업로드 복사 앞에 barrier를 건다(`VulkanUpload.cpp`). D3D12는 같은 queue에 연이은 `ExecuteCommandLists`의 앞 일이 끝난 뒤 다음 일이 실행된다(Microsoft "Executing and synchronizing command lists"). D3D11·GL은 드라이버가 같은 자원의 순서를 지킨다. 그래서 GPU가 직전 프레임에 읽는 영역도 다음 프레임 값을 `UpdateBuffer`로 바로 덮어쓸 수 있다(GPU Scene 변환 갱신). 다른 queue(async compute — RS4)가 읽는 버퍼는 이 보장 밖이라 queue 사이 fence가 필요하다.
+  - **사각형 갱신(개정 85 — 지형 TNR2, UE `RHIUpdateTexture2D`·`FUpdateTextureRegion2D`).** 편집 붓이 바꾼 heightmap·weightmap texel 사각형만 올린다(UE 지형 편집 `LandscapeEditInterface.cpp:4125` `UpdateTextureRegions` → `RHIUpdateTexture2D`, 경계 보정 `LandscapeEdgeFixup.cpp:1175`). 계약은 다음과 같다.
+    - **장치.** `Device::UpdateTextureRegion(TextureHandle texture, uint32 mipLevel, const TextureRegion2D& region, uint64 sourceRowPitch, Span<const uint8> pixels)`. `TextureRegion2D`는 Graphics `DeviceTypes.h`의 값 `{x, y, width, height}`(texel)다. 검사는 모든 backend가 공용 `CheckTextureRegion`(같은 헤더 — 결과 `TextureRegionLayout`: 시작 블록·블록 열·행 수·행 byte)으로 하고, 다시 담기는 `CopyTextureRegionRows`다. UE의 원본 시작점(`SrcX`·`SrcY`)은 두지 않는다 — 호출자가 `pixels`를 사각형 왼쪽 위에서 시작하게 자른다. `sourceRowPitch`는 원본 행(블록 압축이면 블록 행) 사이 byte 수이고 행 byte 이상이어야 한다(UE `SourcePitch`). 필요한 크기는 `sourceRowPitch × (행 수 − 1) + 행 byte`이고 `pixels`가 이보다 작으면 거부, 크면 남는 byte를 읽지 않는다.
+    - **대상.** 2D 텍스처 하나(차원 2D, 배열 길이 1, sample 1, 깊이 1, 색·블록 압축 형식 — 깊이 형식은 깊이 타깃이고 비디오는 다중 plane이다)만 받는다 — UE도 2D 함수와 3D 함수가 따로이고 지형은 2D만 쓴다. 기존 `UpdateTexture`와 같이 view·렌더 타깃·깊이 타깃은 거부한다. 블록 압축 형식은 x·y가 블록 크기의 배수이고 width·height가 블록 크기의 배수이거나 mip 끝에 닿아야 한다(D3D12·Vulkan 복사 규칙).
+    - **오류.** 모르는 handle `StaleHandle`. mip 범위 밖, 빈 사각형(width 또는 height 0), mip 크기를 넘는 사각형(`x + width > mip 너비` — UE `checkf`는 개발 중 assert, Rocks는 오류), 위 대상·블록 규칙 위반, 행 간격·크기 부족은 `InvalidArgument`. ring·staging을 잡지 못하면 그 오류다.
+    - **실행.** `UpdateTexture`와 같은 업로드 기록이다 — 다음 제출 앞에서 같은 queue로 실행되고 앞 제출과의 순서 규칙(위)을 그대로 따른다. backend:
+      - **D3D11** `UpdateSubresource`(`D3D11_BOX`). 미룬 업로드 기록(`UploadOp`)은 원본 포인터만 가지므로(`D3D11Upload.cpp` `UploadOp`) 사각형 갱신은 `pixels`를 upload ring(크면 전용 버퍼)에 꽉 찬 행으로 복사한다(호출 뒤 호출자 버퍼가 사라져도 된다).
+      - **D3D12** footprint를 직접 만든다: Width·Height = 사각형을 블록 단위로 올린 값, Format = 텍스처 형식, RowPitch = 행 byte를 256 byte(`D3D12_TEXTURE_DATA_PITCH_ALIGNMENT`)로 올린 값, placement offset = 512 byte 정렬(기존 `TexturePlacementAlignment` — `D3D12Upload.cpp:265`). mip 전체로 `GetCopyableFootprints`를 쓰지 않는다. upload ring에 그 행 간격으로 다시 담고 `CopyTextureRegion`(대상 x·y, 원본은 placed footprint)이다.
+      - **Vulkan** ring에 꽉 찬 행으로 다시 담고 `vkCmdCopyBufferToImage`(`bufferRowLength` = 0(꽉 찬 행), `bufferOffset`은 texel 블록 byte의 배수이자 4의 배수, `imageOffset`·`imageExtent`, 앞 barrier는 기존 텍스처 업로드와 같다).
+      - **GL ES**에는 ring이 없다 — `UpdateTexture`가 바로 `glTexSubImage2D`를 부르고 `UploadStats`가 비어 있다(`GlesDeviceTransfer.cpp:70–109`). 사각형 갱신도 바로 부른다: 비압축은 `GL_UNPACK_ROW_LENGTH` = 행 간격 ÷ texel byte(나누어떨어지지 않으면 임시 버퍼에 꽉 찬 행으로 담는다), 부른 뒤 `GL_UNPACK_ROW_LENGTH`를 0으로 되돌린다. 블록 압축은 `glCompressedTexSubImage2D`이고 행 간격이 꽉 찬 값이 아니면 임시 버퍼에 꽉 찬 행으로 담는다.
+      - **Metal** blit `copyFromBuffer:...toTexture:destinationOrigin:`(Mac 빌드 확인은 Mac 차례).
+    - **lane.** `RenderLane::UpdateTextureRegion(RenderHandle texture, uint32 mipLevel, const TextureRegion2D& region, uint64 sourceRowPitch, RenderBlob&& pixels)`. 행 간격을 따로 받는다(lane은 텍스처 형식을 모르므로 blob 크기에서 행 byte를 되짚을 수 없다 — 꽉 찬 행이면 행 byte를 준다). 검증·Ready 아닌 handle 처리·FIFO 순서는 `UpdateTexture`와 같다(5.2절 갱신 작업 — 장치의 `InvalidArgument`는 그 갱신만 버린다). `RecordingDevice`(RenderBase 시험)도 기록한다(`Op::UpdateTextureRegion`, `LastTextureRegion`).
+    - **시험.** 장치별(D3D11·D3D12·Vulkan(lavapipe)·GL ES): mip 0·mip 1의 가운데 사각형을 바꾼 뒤 readback이 사각형 안은 새 값, 밖은 옛 값; 행 간격이 행 byte보다 큰 원본; 같은 프레임에 전체 갱신 → 사각형 갱신 순서; 거부 묶음(빈 사각형, 범위 밖, 배열·3D·렌더 타깃, 블록 정렬 위반, 크기 부족 — 거부 뒤 내용 그대로). lane: 시험 장치 기록 순서와 Ready 전 handle 버림.
+    - **구현(개정 86 — 지형 TNR2, 2026-12-18).** 공용 검사 `CheckTextureRegion`·`CopyTextureRegionRows`(Graphics `DeviceTypes.cpp`, 단위 시험 `TextureRegion_*` 6). backend: D3D11은 ring에 꽉 찬 행으로 옮겨 `UploadOp`(box = 블록 끝까지 올린 texel 좌표), D3D12는 직접 만든 footprint(행 간격 256 정렬, 시작 512 정렬)와 `CopyTextureFrom`의 대상 x·y, Vulkan은 꽉 찬 행·`CopyOffsetAlignment` 시작·`MipLayerBarriers`, GL ES는 바로 `TexSubImage2D`(`GL_UNPACK_ROW_LENGTH` 뒤 0으로 복원, 나누어떨어지지 않거나 압축이면 임시 버퍼), Metal은 `UploadOp::origin`(Mac 빌드 확인은 Mac 차례). D3D11 staging 텍스처(staging 업로드·`ReadTexture`)는 블록 압축 mip 끝의 부분 블록을 블록 끝까지 올려 만든다(BC1 2×2 mip readback에서 드러난 기존 결함 — debug layer 101). lane `ContentUpdate`에 사각형·행 간격, `RecordingDevice` `Op::UpdateTextureRegion`. 장치 시험은 Sandbox `--self-test` 업로드 검사 `RunTextureRegion`(전체 갱신 뒤 사각형, 넓은 행 간격, mip 1, 배열·3D·렌더 타깃 거부 — `ReadTexture`로 texel 확인)와 `RunTextureRegionCompressed`(BC1 블록 하나, 2×2 mip의 부분 블록, 블록 정렬 위반 거부 — 블록 byte 확인, GL ES는 압축 텍스처를 읽지 못해 성공만), lane 시험 `RenderLane_TextureRegionUpdateReachesDeviceInOrder`.
 
 ### 6.3 내장 자원 팩 초기화
 
@@ -68,7 +81,7 @@ AssetSystem A5가 쿠킹하는 텍스처 플랫폼 데이터를 렌더(GPU 업�
 
 **swizzle의 뜻과 적용(2026-11-25 에셋 세션 합의, 개정 48).** 메타의 swizzle은 UE sampler type 계약 데이터다(단일 채널 복제, 노멀 채널 배치 — AssetSystem 12.4.3·12.16.4절). 렌더는 이것을 view swizzle로 적용하지 않는다.
 - 텍스처 view swizzle은 늘 항등이다(`TextureDesc::swizzle` 기본값). 셰이더가 sampler type에 따라 복제한다. UE도 같다: 머티리얼 셰이더가 sampler type별 함수로 단일 채널을 복제한다(`Engine/Shaders/Private/MaterialTexture.ush:168–204`, sampler type은 `MaterialExpressionUtils.cpp` `GetSamplerTypeForTexture`).
-- 값(개정 63 — AssetSystem 12.4.3절 표, TC2): swizzle은 CompressionSettings만으로 정해지고 출력 형식과 무관하다.
+- 값(개정 63 — AssetSystem 12.4.3절 테이블, TC2): swizzle은 CompressionSettings만으로 정해지고 출력 형식과 무관하다.
   - Grayscale·LinearGrayscale·Alpha·DistanceFieldFont는 `.rrrr`이다.
   - Displacementmap은 `r001`이다. Color sampler라 복제하지 않는다(형식 규칙대로 읽은 값 그대로 — 단일 채널 형식은 장치가 이미 (r, 0, 0, 1)로 읽는다).
   - Normalmap은 `rg01`이다(BC5와 비압축 대체 BGRA8·RGBA8 모두). Normal sampler다: 셰이더가 x·y를 [-1, 1]로 펴고 z = sqrt(saturate(1 − x² − y²))로 복원한다. UE `UnpackNormalMap`(`Engine/Shaders/Private/Common.ush:1698–1711`)과 같은 뜻이고, 머티리얼은 sampler type `SAMPLERTYPE_Normal`에서 그것을 부른다(`MaterialTexture.ush:227`, `HLSLMaterialTranslator.cpp:6953–6955`). BGRA8 대체의 B 채널(쿠킹이 남긴 z)은 읽지 않는다.
@@ -100,11 +113,11 @@ AssetSystem A5가 쿠킹하는 텍스처 플랫폼 데이터를 렌더(GPU 업�
 - 패키지 게시에서 시작한다: 쿠킹 텍스처에는 PostLoad hook이 없고(AssetSystem 12.15절 A5k), 샘플러도 쿠킹 때 정해진다. 그래서 업로드는 AssetManager 준비 callback(패키지 공개) 뒤 게임 lane이 낸다(`TextureRenderCache::Update`). 상주 수명은 그 lease가 정한다(lease를 놓기 전에 handle을 `Retire`한다).
 - CPU Availability 텍스처(AssetSystem 12.4.1절)는 쿠킹 mip을 올리지 않는다. 그리는 쪽이 내장 검정 2D(`BuiltinTexture::Black2D`)로 대체한다(UE는 쿠킹 때 작은 검정 placeholder를 GPU에 둔다 — `Engine/Private/Texture.cpp:4477–4481`). Availability는 에셋 칸이라 변환 층이 본다.
 
-**후속.** optional mip(선택 다운로드), 가상 텍스처(AssetSystem 12.4절), 플랫폼 tiling 배치. 블록 압축 형식 표(BC1–7·ASTC·ETC2와 GLES·Android 가용성)는 에셋 세션 압축 단계(AssetSystem 12.17절 TC1–TC5)가 정한다 — BC1·BC3·BC4·BC5는 TC2, BC6H·BC7은 TC3에서 들어왔고(위 "블록 압축 형식과 비압축 대체"), Android ASTC(TC4)가 남았다. 형식 정의·블록 크기·고정 번호표·backend 가용성은 [픽셀 형식](../PixelFormat/05-FormatList.ko.md) 5·6·8·12절이 정하고, 프로필별 형식 선택과 인코더가 에셋 세션 몫으로 남는다. 메타의 "sRGB" 항목은 픽셀 형식 결정 PX1에 따라 형식에 포함되거나 따로 남는다.
+**후속.** optional mip(선택 다운로드), 가상 텍스처(AssetSystem 12.4절), 플랫폼 tiling 배치. 블록 압축 형식 테이블(BC1–7·ASTC·ETC2와 GLES·Android 가용성)는 에셋 세션 압축 단계(AssetSystem 12.17절 TC1–TC5)가 정한다 — BC1·BC3·BC4·BC5는 TC2, BC6H·BC7은 TC3에서 들어왔고(위 "블록 압축 형식과 비압축 대체"), Android ASTC(TC4)가 남았다. 형식 정의·블록 크기·고정 번호표·backend 가용성은 [픽셀 형식](../PixelFormat/05-FormatList.ko.md) 5·6·8·12절이 정하고, 프로필별 형식 선택과 인코더가 에셋 세션 몫으로 남는다. 메타의 "sRGB" 항목은 픽셀 형식 결정 PX1에 따라 형식에 포함되거나 따로 남는다.
 
 ### 6.6 손상 데이터 오류(`CorruptData`, 개정 58)
 
-Core `ErrorCode::CorruptData`가 생기며 에셋 계열이 읽기 손상을 `InvalidArgument`에서 옮겼다([AssetSystem 19장](../AssetSystem/19-CorruptData.ko.md), origin 420f68b8). 렌더가 소유한 읽기 경로도 같은 규칙을 따른다(19.1절 표 그대로).
+Core `ErrorCode::CorruptData`가 생기며 에셋 계열이 읽기 손상을 `InvalidArgument`에서 옮겼다([AssetSystem 19장](../AssetSystem/19-CorruptData.ko.md), origin 420f68b8). 렌더가 소유한 읽기 경로도 같은 규칙을 따른다(19.1절 테이블 그대로).
 - 읽은 byte(쿠킹 텍스처 메타·bulk·꼬리, 쿠킹 셰이더 라이브러리 파일, 매니페스트 사본)가 구조·크기·SHA-256·형식 규칙을 어기면 `CorruptData`다.
 - 호출자 인자 오용(빈 경로·null·범위 밖 값 등 desc 입력)은 `InvalidArgument` 그대로다. 장치가 못 함은 `UnsupportedCapability`, 한도는 `CapacityExceeded`, 지원하지 않는 판은 `Unsupported`다.
 - 진단(`CookedTextureIssue`·`ShaderSetProblem`·`Problem()` 문장의 `CorruptPackage (...)`)은 그대로이고 오류 값만 바뀐다. 하부의 `CorruptData`는 위층이 그대로 전달한다.
@@ -117,9 +130,9 @@ Core `ErrorCode::CorruptData`가 생기며 에셋 계열이 읽기 손상을 `In
 | `PackCookedTexturePixels` | 상주 꼬리 수 > mip 수, 스트리밍 bulk 크기 ≠ byte 수, 꼬리 범위 밖 | `InvalidArgument` → `CorruptData` |
 | `CookedManifestShaderLibraries::TryCreate` | 매니페스트 backend 이름을 읽지 못함(검증된 매니페스트에는 없다) | `InvalidArgument` → `CorruptData`(빈 `cookedRoot`는 `InvalidArgument` 그대로) |
 | `CookedManifestShaderLibraries::ReadLibrary` | 파일 없음·크기·SHA-256 불일치(`CorruptPackage`) | `InvalidArgument` → `CorruptData` |
-| `SelectCookedShaderFormat`(`CookedShaderFormat.h`) | 라이브러리 머리를 읽지 못함 | `InvalidArgument` → `CorruptData` |
-| `ShaderSet::OpenCooked`·`OpenFromProvider`(9.2절) | `CorruptLibrary`·`CorruptEntry` 문제 | `DependencyFailed` → `CorruptData`(그 밖 검사 실패는 `DependencyFailed` 그대로, 항목 표 할당 실패는 `OutOfMemory`로 바로잡음) |
+| `SelectCookedShaderFormat`(`CookedShaderFormat.h`) | 라이브러리 헤더를 읽지 못함 | `InvalidArgument` → `CorruptData` |
+| `ShaderSet::OpenCooked`·`OpenFromProvider`(9.2절) | `CorruptLibrary`·`CorruptEntry` 문제 | `DependencyFailed` → `CorruptData`(그 밖 검사 실패는 `DependencyFailed` 그대로, 항목 테이블 할당 실패는 `OutOfMemory`로 바로잡음) |
 | `EngineRenderResources::Open`(9.12절) | 위의 손상을 그대로 전달 | `InvalidArgument` → `CorruptData` |
 | `MakePlatformTextureSource`(WorldIntegration, 18.5절 8항) | 모르는 차원·PixelFormat 번호·샘플러 enum·swizzle, mip 배열 수 ≠ numMips, 빈 bulk ref | `InvalidArgument` → `CorruptData`. `TextureRenderCache`의 `TextureRenderInfo::error`도 그대로 이 값이다 |
 
-바꾸지 않은 것: 장치 `CreateShader`의 바인딩 layout·GLES 머리 decode 실패는 장치 계약상 desc 입력 오류라 `InvalidArgument` 그대로다(장치는 파일을 읽지 않는다 — 쿠킹 byte의 손상은 그 전에 `ShaderSet`이 `CorruptEntry`로 거른다). ShaderCore decode 함수는 `ShaderReadStatus`(`CorruptPackage`·`UnsupportedVersion`)를 돌려주며 `ErrorCode`가 없다.
+바꾸지 않은 것: 장치 `CreateShader`의 바인딩 layout·GLES 헤더 decode 실패는 장치 계약상 desc 입력 오류라 `InvalidArgument` 그대로다(장치는 파일을 읽지 않는다 — 쿠킹 byte의 손상은 그 전에 `ShaderSet`이 `CorruptEntry`로 거른다). ShaderCore decode 함수는 `ShaderReadStatus`(`CorruptPackage`·`UnsupportedVersion`)를 돌려주며 `ErrorCode`가 없다.

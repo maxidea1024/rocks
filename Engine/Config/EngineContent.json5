@@ -4,6 +4,31 @@
       "path": "/Engine/Materials/M_DefaultSurface",
       "id": "740a1bef-3301-4c55-bd57-1e11ac78a5f3",
       "type": "Material"
+    },
+    {
+      "path": "/Engine/BasicShapes/Cube",
+      "id": "c195dd6c-2e09-400c-83b1-218178b627d1",
+      "type": "StaticMesh"
+    },
+    {
+      "path": "/Engine/BasicShapes/Sphere",
+      "id": "9f2daab6-5b0c-4e2e-8fcb-8653934fec46",
+      "type": "StaticMesh"
+    },
+    {
+      "path": "/Engine/BasicShapes/Cylinder",
+      "id": "d8c54f30-a1c7-4c2e-b702-a0ecaf89275a",
+      "type": "StaticMesh"
+    },
+    {
+      "path": "/Engine/BasicShapes/Cone",
+      "id": "e00efc39-ada5-4d80-977a-f1ba0a01c50b",
+      "type": "StaticMesh"
+    },
+    {
+      "path": "/Engine/BasicShapes/Plane",
+      "id": "b60e37cb-c006-4d22-b0b1-3d53ff2ca547",
+      "type": "StaticMesh"
     }
   ]
 }

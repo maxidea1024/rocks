@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 22(2026-12-17 — 세부 16 공개 프로젝트 설정 쓰기, 41.6절 3). 개정 21(2026-12-16 — 절 이름·설명은 타입 메타데이터 Text, 섹션 이름 낱말 나눔 없앰, 세부 1 — Localization LZ5a3c). 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 23(2026-12-19 — 아래 층 값으로 돌아온 필드는 층에서 지움, STD132·세부 3·31.6, Strata STD238). 개정 22(2026-12-17 — 세부 16 공개 프로젝트 설정 쓰기, 41.6절 3). 개정 21(2026-12-16 — 절 이름·설명은 타입 메타데이터 Text, 섹션 이름 낱말 나눔 없앰, 세부 1 — Localization LZ5a3c). 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
 
 ### 31.1 확인한 사실
 
@@ -117,7 +117,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
    - 사용자 층: `AddLayerText(User, UserChangeTag, …)` → `Sync` → `SaveUserConfig`.
    - 프로젝트 층: 파일을 `Json5Edit`로 고친다 → 원자 교체 → `ReplaceLayerText(Project, "<Branch>.json5", …)` → `Sync`.
    - 쓰기나 저장에 실패하면 Fail 알림(Show Log)을 띄우고 대리 값을 config 값으로 되돌린다. 되돌리기는 기록 없이 하고 편집 기록을 비운다(조용한 대체 금지). 비교 단계 실패(값 내보내기·기준 읽기·할당)도 같다 — Error를 남기고 대리 값을 다시 읽기 대기에 두며 Fail 알림을 띄운다(개정 19).
-   - undo·redo도 값 쓰기다: 아래 층에서 온 값으로 돌아가도 그 값을 대상 층에 명시해 쓴다. 프로젝트 층은 파일에 그 값이 남는다(UE 같음 — `HandleObjectTransacted`가 undo 뒤 다시 저장한다). 사용자 층은 `SaveUserConfig`가 아래 층과 같은 값을 파일에서 빼지만 메모리 사용자 층 입력은 남아, 재시작 전까지 행이 다름(되돌리기 화살표)으로 보인다(31.6절).
+   - undo·redo도 값 쓰기다. **확정 값이 대상 층 아래 값(`ConfigContext::ExportBelowLayer` — 대상 층보다 약한 층만 합친 값)과 같아진 필드는 쓰지 않고 대상 층에서 지운다**(개정 23 — 2026-12-19 사용자 보고 "Preferences 값을 되돌려도 되돌리기 화살표가 남는다"). 체크를 다시 끄거나 undo로 처음 값에 돌아오면 행의 다름(대상 층에 값이 있음)도 함께 사라져, 화살표가 값 비교와 맞는다(UE Inspector·Preferences 화살표는 기본값과 값을 견준다). 사용자 층은 메모리 입력과 파일 모두에서 빠지고, 프로젝트 층은 그 멤버를 파일에서 뺀다(`Json5Edit` — 주석 보존 규칙은 되돌리기와 같다). 한 확정에 쓰는 필드와 지우는 필드가 함께 있으면 쓰기 다음 지우기이고 알림도 둘이다(지우기 알림은 `cleared`). 지우기는 더 강한 층의 가림(WeakWrite) 알림을 내지 않는다 — 대상 층에 값이 남지 않으므로 가릴 것이 없다.
    - 새 입력이 더 강한 층에 가려졌으면(진단 `WeakWrite`) Warning 알림 "<field> is overridden by <층> (<출처>)"를 띄운다.
 4. **되돌리기(STD132).**
    - `ClearPath(layer, target)`는 그 층의 모든 입력에서 target 경로를 빼는 큐 연산이다. 다음 Sync에 적용된다. 빈 섹션은 입력에서 지운다.
@@ -251,7 +251,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 - 쓰기·다름·되돌리기는 맨 위 멤버 단위다. struct 멤버 안 필드 하나를 바꿔도 그 멤버 전체를 층에 쓴다(UE도 `UpdateSinglePropertyInConfigFile`이 최상위 속성 단위다). 손으로 쓴 안쪽 경로 값(`Inner.x`)은 그 멤버의 다름으로 보이지 않는다.
 - 엔진 설정 struct 중 편집 메타(`Edit`·`Category`)가 없는 것(`CollisionSettings` 등)은 행이 없다. 각 모듈이 메타를 붙이면 보인다(EditorMetadata 이전 작업).
 - 재시작 대기 멤버는 config 값이 시작 때 값으로 남는다. 바깥 변경·실패로 절을 다시 읽으면 대리 값(행)이 쓴 값이 아니라 지금 적용된 값으로 돌아간다(파일에는 쓴 값이 있다). UE도 재시작 필요 속성은 CDO 값을 바로 바꾸고 다시 읽기가 없어 같은 상황이 없다 — 대기 값을 보일 길은 후속이다.
-- 사용자 층 undo로 아래 층 값에 돌아가면 메모리 사용자 층 입력이 남아 재시작 전까지 행이 다름으로 보인다(파일은 맞다 — 세부 3). 대상 층에 처음 값이 없던 멤버를 기억해 `ClearPath`로 바꾸는 것은 후속이다. 프로젝트 층은 UE 같음(파일에 값이 남는다).
+- 아래 층 값으로 돌아온 필드는 대상 층에서 지운다(세부 3, 개정 23). UE 프로젝트 설정은 기본 ini에 값을 다시 쓰므로 프로젝트 층은 UE와 다르다 — 화살표가 값 비교와 맞는 쪽을 골랐다. 아래 층 값이 나중에 바뀌어 대상 층 값과 같아져도 그 값은 남는다(다음 확정 때 정리된다).
 - 두 패널(Editor Preferences·Project Settings)이 편집 기록 하나를 함께 쓴다: 한 패널에서 Ctrl+Z를 누르면 보이지 않는 다른 패널의 편집이 되돌려질 수 있다(UE 같음 — 전역 transaction 버퍼).
 - hot reload가 꺼진 실행에서 디스크 값이 이미 편집 값과 같으면 프로젝트 층 쓰기는 파일·층 입력을 건드리지 않아 config 값이 옛 값으로 남는다(에디터는 hot reload를 켠다 — 후속으로 층 입력과 견줄 수 있다).
 - 가려짐 알림·행 안내의 `{Field}`는 도구 이름, `{Layer}`는 층 식별자(`Session` 등)다(번역 주석에 적었다). 표시 이름·번역 층 이름은 후속이다. 같은 `GetSources` 실패 Warning은 읽기마다 되풀이될 수 있다.
@@ -300,3 +300,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 20 | 2026-12-14 | 세부 1: 노출 필드 없는 설정 struct는 절을 만들지 않음(36장 PA2b 리뷰 — `PlacementUserSettings`가 빈 절로 보였다), 시험 하나 |
 | 21 | 2026-12-16 | 세부 1: 절 이름·설명은 타입 메타데이터 Text(`TypeDisplayName`·`TypeHelp`), `SettingsSectionDesc` 이름·설명은 Text, 섹션 이름 낱말 나눔 없앰(표시 이름 없던 엔진 설정 struct 8개에 `DisplayName`) — Localization 6.2절 LZ5a3c |
 | 22 | 2026-12-17 | 세부 16: 공개 프로젝트 설정 쓰기 `CanWriteProjectSettings`·`WriteProjectSetting`(UE SetGlobalDefaultGameMode + Section Save — 41.6절 3 WSP1d3), 31.5 `SettingsProjectWrite_*` |
+| 23 | 2026-12-19 | 세부 3·31.6: 확정 값이 대상 층 아래 값과 같아진 필드는 쓰지 않고 층에서 지움(Config `ExportBelowLayer` 더함) — 되돌리기 화살표가 값을 되돌리면 사라짐(Strata STD238 — 사용자 보고), 시험 `SettingsSession_UserFieldWritesAndUndoRestores` 늘림 |

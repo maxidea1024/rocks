@@ -25,6 +25,19 @@ Result<void> ListViewBaseWidget::SetSource(const SharedRef<TableRowSource>& sour
     return Result<void>::Success();
 }
 
+Result<void> ListViewBaseWidget::ResetSource() noexcept {
+    if (CachedElement()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    source_.Reset();
+    return Result<void>::Success();
+}
+
+const TableRowSource* ListViewBaseWidget::Source() const noexcept {
+    return source_.Get();
+}
+
 Result<SharedPtr<Element>> ListViewBaseWidget::BuildElement(ObjectRegistry& objects) noexcept {
     if (!source_) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
@@ -147,6 +160,12 @@ Vec4 ListViewBaseWidget::GetScrollbarPadding() const noexcept {
 void ListViewBaseWidget::Refresh() noexcept {
     if (auto live = CachedElement()) {
         StaticElementCast<ListView>(*live).Refresh();
+    }
+}
+
+void ListViewBaseWidget::RefreshItems() noexcept {
+    if (auto live = CachedElement()) {
+        StaticElementCast<ListView>(*live).RefreshItems();
     }
 }
 

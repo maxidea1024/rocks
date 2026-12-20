@@ -24,6 +24,8 @@ struct CompiledViewModelDefinition {
     ViewModelCreation creation = ViewModelCreation::Manual;
     bool optional = false;
     bool settable = false;
+    // GlobalCollection 모음 바뀜을 따른다(53.5.4절 2항).
+    bool followCollection = false;
     String collectionName;
     Array<Guid> path;
     TypeId resolver{};
@@ -53,6 +55,21 @@ struct CompiledViewModelBinding {
     // 변환 번호다(ViewModelViewData::conversions — 변환이 없으면 IndexNone, 53.5.3절 7항). 변환이
     // 있으면 소스 칸(kind·source·경로·sourceField)은 쓰지 않는다.
     usize conversion = IndexNone;
+    // 목록 items 대상 객체 배열 결합이다(53.7.4절 6항 b·c — forward는 비고, 실행은 소스 배열을
+    // 읽어 SetListItems를 부른다).
+    bool collection = false;
+};
+
+// 목록 노드 하나의 items 결합 원소 클래스다(53.7.4절 6항 b·d). node는 template 노드 번호, types는
+// 원소 클래스부터 기반 클래스 사슬(리플렉션 base가 없는 곳까지)이다 — 라이브러리가 엔트리 ViewModel
+// 정의 클래스와 대조한다(RUI1021). 빈 사슬은 원소가 Object(ObjectRefArray<Object> — 스키마 원소
+// 형식이 빈 값)라는 뜻이다(정보 없음이 아니다 — 구체 클래스 정의와는 맞지 않는다).
+struct CompiledViewModelListItems {
+    explicit CompiledViewModelListItems(Allocator& allocator) noexcept : types(allocator) {
+    }
+
+    usize node = 0;
+    Array<TypeId> types;
 };
 
 // Compile한 변환 인자 하나다(53.5.3절 7항). constant가 참이면 constantValue(매개변수 형식으로
@@ -87,13 +104,15 @@ struct CompiledViewModelConversion {
 // 함께 가진다. nodes는 노드 칸 번호 → 템플릿 노드 번호다(결합이 쓰는 위젯만).
 struct ViewModelViewData {
     explicit ViewModelViewData(Allocator& allocator) noexcept
-        : definitions(allocator), bindings(allocator), conversions(allocator), nodes(allocator) {
+        : definitions(allocator), bindings(allocator), conversions(allocator), nodes(allocator),
+          listItems(allocator) {
     }
 
     Array<CompiledViewModelDefinition> definitions;
     Array<CompiledViewModelBinding> bindings;
     Array<CompiledViewModelConversion> conversions;
     Array<usize> nodes;
+    Array<CompiledViewModelListItems> listItems;
 };
 
 } // namespace rocks::ui

@@ -251,7 +251,7 @@ Result<void> ClothSolver::RebuildCloths(const ClothSolverFrame& frame,
     rebuildFrame.solverOrigin = previous.solverOrigin;
     rebuildFrame.solverScale = previous.solverScale;
     for (const ClothSolverCloth& cloth : previous.cloths) {
-        if (auto valid = cloth_solver::ValidateClothAdd(*cloth.data, rebuildFrame); !valid) {
+        if (auto valid = cloth_solver::ValidateClothAdd(cloth.data, rebuildFrame); !valid) {
             return valid;
         }
     }
@@ -265,7 +265,7 @@ Result<void> ClothSolver::RebuildCloths(const ClothSolverFrame& frame,
     ClothSolverState& next = *created.Value();
     for (usize index = 0; index < count; ++index) {
         const ClothSolverCloth& cloth = previous.cloths[index];
-        if (auto added = cloth_solver::AddClothToState(next, *allocator_, *cloth.data, rebuildFrame,
+        if (auto added = cloth_solver::AddClothToState(next, *allocator_, cloth.data, rebuildFrame,
                                                        collisions[index], &cloth);
             !added) {
             return Result<void>::Failure(added.Error());

@@ -19,6 +19,7 @@
 
 #include "MeshCookCommon.h"
 #include "SkeletalMeshClothCook.h"
+#include "SkeletalMeshLodChoice.h"
 
 // 스킨 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 6.7.2절 — MA5b2). 흐름은 정적 처리기
 // (StaticMeshCook.cpp)와 같고 같은 단계는 MeshCookCommon.h다.
@@ -42,14 +43,16 @@ constexpr uint32 PartFirstLod = 3;
 
 constexpr LogCategory LogSkeletalMeshCook{"SkeletalMeshCook"};
 
-// 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, baked를 쓰는지, 유효 빌드 설정, 너겟 밖 값, 머티리얼 맵,
-// 원본 LOD의 천 바인딩 — 빌드는 읽기 Borrow 밖이라 복사해 둔다).
+// 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, 고른 원본, baked를 쓰는지, 유효 빌드 설정, 너겟 밖 값,
+// 머티리얼 맵, 원본 LOD의 천 바인딩 — 빌드는 읽기 Borrow 밖이라 복사해 둔다). data는 메시의 원본
+// 칸을 가리킨다(쿠킹 중 메시가 바뀌지 않는다).
 struct LodInput {
     explicit LodInput(Allocator& allocator) noexcept
         : materialMap(allocator), clothBindings(allocator) {
     }
 
     uint32 sourceLod = 0;
+    const MeshSourceData* data = nullptr;
     bool baked = false;
     SkinnedMeshBuildSettings build;
     float screenSize = 0.0f;
@@ -57,11 +60,6 @@ struct LodInput {
     Array<int32> materialMap;
     Array<SkeletalMeshClothBinding> clothBindings;
 };
-
-const MeshSourceData& InputData(const SkeletalMesh& mesh, const LodInput& input) noexcept {
-    const SkeletalMeshSourceLod& lod = mesh.sourceLods[input.sourceLod];
-    return input.baked ? lod.bakedSource : lod.source;
-}
 
 // 빌드가 쓰는 본 계층 사본이다(이름·부모·기준 pose — 읽기 Borrow 밖에서 빌드한다).
 Result<void> CopyBones(const BoneHierarchy& source, BoneHierarchy& out) noexcept {
@@ -132,7 +130,7 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
 
     writer.WriteList(inputs.Size());
     for (const LodInput& input : inputs) {
-        const MeshSourceData& data = InputData(mesh, input);
+        const MeshSourceData& data = *input.data;
         writer.WriteBool(input.baked);
         if (auto written = mesh_cook::WriteSourceKey(writer, names, data); !written) {
             return Result<ContentHash>::Failure(written.Error());
@@ -570,7 +568,6 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             const SkeletalMeshSourceLod& lod = mesh.sourceLods[index];
             LodInput input(allocator);
             input.sourceLod = index;
-            input.build = lod.build;
             input.screenSize = lod.screenSize.Resolve(profileName);
             input.lodHysteresis = lod.lodHysteresis;
             if (auto copied = input.materialMap.TryAppend(lod.lodMaterialMap.View()); !copied) {
@@ -581,14 +578,11 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                 return CookFail(context, AssetDiagnosticCode::None, copied.Error());
             }
 
-            const bool generated = IsSkeletalMeshLodGenerated(lod, static_cast<int32>(index));
-            if (generated && lod.hasBakedSource) {
-                // 교환 경로의 baked는 법선·tangent가 이미 들어 있다(5.5.2절 5와 같다).
-                input.baked = true;
-                input.build.buildScale = Vec3d(1.0, 1.0, 1.0);
-                input.build.recomputeNormals = false;
-                input.build.recomputeTangents = false;
-            } else if (!lod.hasSource || generated) {
+            const SkeletalLodBuildChoice choice = ChooseSkeletalLodBuild(mesh, index);
+            input.data = choice.data;
+            input.baked = choice.baked;
+            input.build = choice.settings;
+            if (!choice.hasInput || choice.unreducedGenerated) {
                 // 뺀 LOD·축소 없이 빌드한 LOD의 경고다(쿠킹 LOD 번호 — 뺀 LOD는 다음 쿠킹 LOD).
                 const MeshCookWarning warning{AssetDiagnosticCode::UnsupportedSetting,
                                               static_cast<uint32>(inputs.Size())};
@@ -596,7 +590,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                     return CookFail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
                 }
 
-                if (!lod.hasSource) {
+                if (!choice.hasInput) {
                     continue;
                 }
             }
@@ -643,8 +637,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             Array<MeshBuildSectionInfo> build(allocator);
             Array<MeshSectionInfo> pack(allocator);
             if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sourceLod,
-                                                        InputData(mesh, input).polygonGroupCount,
-                                                        build, pack);
+                                                        input.data->polygonGroupCount, build, pack);
                 !chosen) {
                 return CookFail(context, AssetDiagnosticCode::None, chosen.Error());
             }
@@ -701,8 +694,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             for (const LodInput& input : inputs) {
                 MeshSource source(allocator);
                 MeshDiagnostic failure;
-                if (auto loaded =
-                        source.Load(InputData(mesh, input), *context.bulkSource, *names, &failure);
+                if (auto loaded = source.Load(*input.data, *context.bulkSource, *names, &failure);
                     !loaded) {
                     return CookFail(context, AssetDiagnosticCode::InvalidSource, loaded.Error(),
                                     input.sourceLod);

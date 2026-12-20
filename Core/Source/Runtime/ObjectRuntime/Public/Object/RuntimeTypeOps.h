@@ -35,6 +35,8 @@ class FieldDecodeContext;
 struct RuntimeFieldOps;
 struct RuntimeExternalFieldOps;
 struct RuntimeStructFieldOps;
+struct RuntimeValueOps;
+class TypeLease;
 struct EditChange;
 struct EditQuery;
 struct UndoEvent;
@@ -603,6 +605,33 @@ struct RuntimeStructFieldOps {
     // thunk 문맥이다(Docs/Design/ExternalFieldStorage.ko.md XF-D25 — 런타임 struct 멤버는 배치
     // 주소: 값이 없는 검증 decode가 멤버를 찾는다). 생성 코드는 null이다.
     const void* context = nullptr;
+    // 값 자리 thunk다(Docs/Design/StateTree/07-PropertyBinding.ko.md 7.2절 — 값 자리 풀기
+    // Object/ValueLocation.h가 쓴다). 생성 코드와 수동 시험은 detail::StructFieldOps가 채우고, 수동
+    // 함수표·런타임 struct 멤버(배치 문맥)는 비워도 된다 — 그 멤버로 들어가는 값 자리 풀기가
+    // Unsupported(NoPathAccess)다.
+    //   - address: struct 값 안 이 멤버의 주소다. bit 멤버는 null이다(readBit·writeBit).
+    //   - value: 멤버 형식의 값 연산 표(detail::ValueOpsOf — 정적 수명)다. 깊은 복사와 무할당
+    //   교환이
+    //     모두 되는 형식만 채운다(강한 참조·Registry 컨테이너·복사 의미가 없는 NATIVE 멤버를 담은
+    //     형식은 null — 경로 Detach와 같은 조건).
+    //   - element: Array<E>·정적 배열 멤버의 원소 주소다(index가 범위 밖이면 nullptr). Registry
+    //     컨테이너(ObjectRefArray·StructRefArray)는 null이다. elementValue는 그 원소 형식의 값 연산
+    //     표다(value와 같은 조건).
+    //   - instancedContent: InstancedStruct 멤버(또는 원소가 InstancedStruct인 배열 멤버의 원소)
+    //     값에서 담긴 struct 값 주소와 형식 lease를 준다(비어 있으면 nullptr이고 type은 빈 lease를
+    //     가리킨다).
+    //   - readBit·writeBit: bit 멤버(uint8 x : 1)의 읽기·쓰기다(struct 값 주소를 받는다).
+    //   - resize: Array<E> 멤버 값의 원소 수를 바꾼다(늘어난 원소는 기본값, 줄면 뒤 원소 소멸,
+    //     실패하면 값 그대로 — 배열의 allocator). 원소가 예외 없이 기본 생성되는 Array<E>만이고
+    //     정적 배열·Registry 컨테이너는 null이다(binding 배열 승격 — 같은 문서 7.7절).
+    void* (*address)(void* structValue) noexcept = nullptr;
+    const RuntimeValueOps* value = nullptr;
+    void* (*element)(void* arrayValue, usize index) noexcept = nullptr;
+    const RuntimeValueOps* elementValue = nullptr;
+    void* (*instancedContent)(void* instancedValue, const TypeLease*& type) noexcept = nullptr;
+    bool (*readBit)(const void* structValue) noexcept = nullptr;
+    void (*writeBit)(void* structValue, bool bit) noexcept = nullptr;
+    Result<void> (*resize)(void* arrayValue, usize count) noexcept = nullptr;
 };
 
 // struct·클래스의 옛 버전 Record를 현재 버전으로 올린다(RuntimeStructOps::migrate·
@@ -756,6 +785,14 @@ struct RuntimeStructOps {
     // 생성 코드는 비워 둔다.
     Result<void> (*constructWith)(void*, Allocator&, const void* context) noexcept = nullptr;
     const void* constructContext = nullptr;
+    // S 값 안의 리플렉션 base(사슬의 어느 단계든) 하위 객체 주소다: target이 S 자신이면 value, S의
+    // 리플렉션 base 사슬에 있으면 그 하위 객체 주소(C++ 형 변환 — 빈 비리플렉션 base 때문에
+    // offset이 0이 아닐 수 있다), 아니면 nullptr. 파생 struct를 담은 InstancedStruct에서 base
+    // 형식의 멤버 값 자리를 쓸 때 쓴다(Object/ValueLocation.h —
+    // Docs/Design/StateTree/07-PropertyBinding.ko.md 7.2절). 생성 코드가
+    // 채운다(GeneratedType<S>::ReflectedBaseValue). 수동 함수표는 null이어도 된다 — 그 형식을 파생
+    // 값으로 담은 InstancedStruct의 base 값 자리 풀기가 실행 중 miss다.
+    void* (*reflectedBase)(void* value, TypeId target) noexcept = nullptr;
 };
 
 // 필드·멤버 값 하나의 타입 무관 연산 표다(리플렉션 B9i3c0 — Docs/Design/ReflectionExtensions.ko.md
@@ -948,7 +985,9 @@ ROCKS_OBJECTRUNTIME_API const void* ErasedOptionalStructNativeType() noexcept;
 // 엔진 수명 dispatch가 C++ 가상 함수와 함께 부른다). 비트 합(1 << 값)이 선언한 hook이다.
 // Construct는 게임 hook을 돌리지 않는 엔진 계층(World 편집 모드)이 값을 decode하지 않은 새 객체에
 // 등록 뒤 한 번 부르는 생성 초기화다(UE 생성자·construction script 대응 — ScriptRuntime 35장
-// 32.110절 f3c-D2). 게임 hook을 돌리는 계층은 부르지 않는다(Awake fresh가 생성 초기화를 겸한다).
+// 32.110절 f3c-D2). 게임 hook을 돌리는 계층은 Actor·Component·WorldService에 부르지 않는다(Awake
+// fresh가 생성 초기화를 겸한다). 예외는 스크립트 객체 host다(46장 33.12절 so-D4): prepare가 쓴
+// 값을 `$init`이 덮지 않게 prepare 앞에서 fresh로 부르고 Awake는 fresh 없이 부른다.
 enum class ExternalLifecycleHook : uint8 {
     Awake,
     Enable,
