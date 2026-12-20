@@ -32,6 +32,8 @@
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #define SKY_CLOUD_SHADOW 1
 #include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"
+// capture view는 holdout이 없다(UE ReflectionEnvironmentRealTimeCapture.cpp:572 — HeightFog.rsh 참고).
+#define HEIGHT_FOG_HOLDOUT 0
 #include "/Engine/Private/Fog/HeightFog.rsh"
 #include "/Engine/Private/Sky/SkyCubeFace.rsh"
 
