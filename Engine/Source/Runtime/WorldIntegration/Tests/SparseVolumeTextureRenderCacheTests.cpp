@@ -29,7 +29,7 @@
 using namespace rocks;
 using namespace rocks::asset_test;
 
-namespace sparse_volume_texture_render_cache_tests_file {
+namespace rocks::sparse_volume_texture_render_cache_tests_file {
 
 // tile 하나의 byte 수다(R8 voxel 3개 — occupancy + voxel).
 constexpr uint32 TileBytes = graphics::SparseVolumeOccupancyBytesPerPaddedTile + 3;
@@ -330,9 +330,9 @@ bool SameCacheBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     return left.Size() == right.Size() && memcmp(left.Data(), right.Data(), left.Size()) == 0;
 }
 
-} // namespace sparse_volume_texture_render_cache_tests_file
+} // namespace rocks::sparse_volume_texture_render_cache_tests_file
 
-using namespace sparse_volume_texture_render_cache_tests_file;
+using namespace rocks::sparse_volume_texture_render_cache_tests_file;
 
 // 양성: Acquire → Update가 RootOnly desc(배열은 캐시 사본)와 StreamedBulk 소스를 만든다. 같은 id
 // 두 번 Acquire는 사용자 둘·요청 하나. 소스 읽기는 sidecar byte를 주고(그 자리 완료·worker 완료),

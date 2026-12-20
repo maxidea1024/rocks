@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -34,7 +35,7 @@ namespace rocks::render {
 // 작은 것 먼저다. slot 0(null tile)은 늘 잠김이다.
 class ROCKS_RENDERER_API SparseVolumeTileAllocator {
 public:
-    static constexpr uint32 NoSlot = 0xFFFFFFFFu;
+    static constexpr uint32 NoSlot = NumericLimits<uint32>::Max();
 
     struct Allocation {
         uint32 frame = 0;

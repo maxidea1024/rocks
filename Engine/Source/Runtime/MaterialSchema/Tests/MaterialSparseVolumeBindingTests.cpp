@@ -12,7 +12,7 @@
 using namespace rocks;
 using namespace rocks::material;
 
-namespace material_sparse_volume_binding_tests_file {
+namespace rocks::material_sparse_volume_binding_tests_file {
 
 // SVT slot 하나(texture 번호 reference)만 가진 artifact다.
 bool ValidateOneSlot(Allocator& allocator, MaterialTextureKind kind, uint32 reference,
@@ -28,9 +28,9 @@ bool ValidateOneSlot(Allocator& allocator, MaterialTextureKind kind, uint32 refe
     return ValidateMaterialArtifact(artifact, tables).IsOk();
 }
 
-} // namespace material_sparse_volume_binding_tests_file
+} // namespace rocks::material_sparse_volume_binding_tests_file
 
-using namespace material_sparse_volume_binding_tests_file;
+using namespace rocks::material_sparse_volume_binding_tests_file;
 
 TEST(MaterialSparseVolumeBinding_Names) {
     char name[MaterialTextureNameBytes];

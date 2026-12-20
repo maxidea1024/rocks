@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Renderer/SparseVolumeTexturePool.h>
 
 #include <Core/Math/MathUtility.h>
@@ -72,7 +73,8 @@ uint32 SparseVolumeTileCapacity(uint32 rootTiles, uint32 maxFrameTiles, uint32 f
         return 1;
     }
 
-    return capacity > 0xFFFFFFFFull ? 0xFFFFFFFFu : uint32(capacity);
+    return capacity > uint64(NumericLimits<uint32>::Max()) ? NumericLimits<uint32>::Max()
+                                                           : uint32(capacity);
 }
 
 SparseVolumeTileTextureSize SparseVolumeTileTextureResolution(uint32 capacity,
@@ -288,7 +290,7 @@ Result<void> SparseVolumeTileUploadBatch::AddTileAt(
         }
 
         const uint64 total = uint64(voxelCounts_[attribute]) + layout.voxelCounts[attribute];
-        if (total > 0xFFFFFFFFull) {
+        if (total > uint64(NumericLimits<uint32>::Max())) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
 

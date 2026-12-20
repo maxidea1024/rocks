@@ -39,7 +39,8 @@ internal static class ShaderToolPolicyTests
             new() { Name = "Engine", PublicDependencies = ["Core"] },
             new() { Name = "Core" },
             new() { Name = "Renderer", Type = Rocks.Build.Descriptors.ModuleType.ClientOnly, PublicDependencies = ["Engine"] },
-            new() { Name = "Importer", PublicDependencies = ["Engine"] },
+            new() { Name = "Importer", PublicDependencies = ["Engine", "VendorSdk"] },
+            new() { Name = "VendorSdk" },
             new() { Name = "Tools", Type = Rocks.Build.Descriptors.ModuleType.Developer, PublicDependencies = ["Engine"] },
             new() { Name = "Cooker", Kind = NativeModuleKind.Executable, PublicDependencies = ["Engine", "Tools"] },
             new() { Name = "FullCooker", Kind = NativeModuleKind.Executable, PublicDependencies = ["Engine", "Renderer", "Tools"] }
@@ -52,9 +53,11 @@ internal static class ShaderToolPolicyTests
         Verify.That(missing.Count == 1 && missing[0].ToString().Contains("module Renderer is not linked into the Commandlet", StringComparison.Ordinal),
             "a shipping ClientOnly module the cooker does not link must fail: " + string.Join('\n', missing));
 
-        // 플러그인 표시가 없으면 Importer도 엔진 모듈이라 실패다.
+        // 플러그인 표시가 없으면 Importer와 그 의존 VendorSdk도 엔진 모듈이라 실패다(표시가 있으면 플러그인을 거쳐서만 닿는 VendorSdk는
+        // 플러그인 몫이다).
         IReadOnlyList<CheckFailure> unmarked = CookerModuleSet.Analyze(modules, ["FullCooker"], [("Game", ["Game"], none)], NativePlatform.Windows);
-        Verify.That(unmarked.Count == 1 && unmarked[0].ToString().Contains("module Importer", StringComparison.Ordinal),
+        Verify.That(unmarked.Count == 2 && unmarked.Any(failure => failure.ToString().Contains("module Importer", StringComparison.Ordinal)) &&
+                    unmarked.Any(failure => failure.ToString().Contains("module VendorSdk", StringComparison.Ordinal)),
             "an engine Runtime module the cooker does not link must fail: " + string.Join('\n', unmarked));
 
         // 쿠커가 출시 폐포를 모두 링크하면 통과한다(쿠커에만 있는 Developer 모듈 Tools는 허용).

@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Renderer/RendererGpu.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -835,9 +836,11 @@ Result<void> RendererGpu::CreateSparseVolumeTextureGpu(
 
     const uint64 needed = 1 + (allMips ? allTiles : rootTiles);
     const uint32 capacity =
-        allMips ? (allTiles + 1 > 0xFFFFFFFFull ? 0xFFFFFFFFu : uint32(allTiles + 1))
-                : SparseVolumeTileCapacity(rootTiles, maxFrameTiles, uint32(svt.frames.Size()),
-                                           svt.streamingPoolSizeFactor);
+        allMips
+            ? (allTiles + 1 > uint64(NumericLimits<uint32>::Max()) ? NumericLimits<uint32>::Max()
+                                                                   : uint32(allTiles + 1))
+            : SparseVolumeTileCapacity(rootTiles, maxFrameTiles, uint32(svt.frames.Size()),
+                                       svt.streamingPoolSizeFactor);
     const SparseVolumeTileTextureSize size =
         SparseVolumeTileTextureResolution(capacity, maxVoxelBytes);
     if (size.clamped) {

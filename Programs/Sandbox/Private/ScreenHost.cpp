@@ -2,6 +2,7 @@
 
 #include "MemoryPlatformTexture.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/FrameArena.h>
@@ -762,7 +763,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     if (quality != render::UpscalerQualityMode::Custom) {
         if (auto qualityFraction = render::TemporalUpscalerQualityFraction(upscaler, quality)) {
             fraction = qualityFraction.Value();
-            host.upscalerQualityWarned_ = 0xFFFFFFFFu;
+            host.upscalerQualityWarned_ = NumericLimits<uint32>::Max();
         } else {
             const uint32 key = (static_cast<uint32>(upscaler) << 8) | static_cast<uint32>(quality);
             if (host.upscalerQualityWarned_ != key) {
@@ -777,7 +778,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
             }
         }
     } else {
-        host.upscalerQualityWarned_ = 0xFFFFFFFFu;
+        host.upscalerQualityWarned_ = NumericLimits<uint32>::Max();
     }
 
     render::ScaledViewRect rect;

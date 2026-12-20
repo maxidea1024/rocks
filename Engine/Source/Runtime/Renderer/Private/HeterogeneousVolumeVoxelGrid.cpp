@@ -25,7 +25,7 @@ constexpr uint32 GroupVoxels = HeterogeneousVolumeVoxelGridGroupSize *
                                HeterogeneousVolumeVoxelGridGroupSize *
                                HeterogeneousVolumeVoxelGridGroupSize;
 
-float Luminance(const Vec3& value) noexcept {
+float VoxelLuminance(const Vec3& value) noexcept {
     return value.x * LuminanceR + value.y * LuminanceG + value.z * LuminanceB;
 }
 
@@ -42,7 +42,7 @@ bool AnyAbove(const Vec3& value, float threshold) noexcept {
     return value.x > threshold || value.y > threshold || value.z > threshold;
 }
 
-int32 Component(const IntVec3& value, int axis) noexcept {
+int32 AxisComponent(const IntVec3& value, int axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
 }
 
@@ -217,7 +217,7 @@ bool GridVoxel(const HeterogeneousVolumeVoxelGrid& grid,
     IntVec3 cell;
     Vec3d fraction;
     for (int axis = 0; axis < 3; ++axis) {
-        const int32 resolution = Component(grid.topResolution, axis);
+        const int32 resolution = AxisComponent(grid.topResolution, axis);
         const double scaled = (axis == 0 ? u.x : (axis == 1 ? u.y : u.z)) * resolution;
         const double whole = PlatformMath::Floor(scaled);
         const int32 index = math::Min(static_cast<int32>(whole), resolution - 1);
@@ -646,7 +646,7 @@ BuildHeterogeneousVolumeGridReference(const HeterogeneousVolumeVoxelGrid& grid, 
             int32 indirection = 0;
             for (int axis = 0; axis < 3; ++axis) {
                 const int32 cells =
-                    math::Clamp(Component(resolution, axis) / options.bottomLevelResolution, 1,
+                    math::Clamp(AxisComponent(resolution, axis) / options.bottomLevelResolution, 1,
                                 HeterogeneousVolumeVoxelGridMaxCellResolution);
                 indirection = math::Max(indirection, cells);
             }
@@ -665,7 +665,7 @@ BuildHeterogeneousVolumeGridReference(const HeterogeneousVolumeVoxelGrid& grid, 
         } else {
             int32 bottom = 0;
             for (int axis = 0; axis < 3; ++axis) {
-                bottom = math::Max(bottom, math::Clamp(Component(resolution, axis), 1,
+                bottom = math::Max(bottom, math::Clamp(AxisComponent(resolution, axis), 1,
                                                        options.bottomLevelResolution));
             }
 
@@ -788,7 +788,7 @@ BuildHeterogeneousVolumeGridReference(const HeterogeneousVolumeVoxelGrid& grid, 
                 const float variance =
                     voxelCount > 1 ? varianceSum / static_cast<float>(voxelCount - 1) : 0.0f;
                 const float relativeError =
-                    PlatformMath::Sqrt(variance * inverseCount) / Luminance(extinctionMean);
+                    PlatformMath::Sqrt(variance * inverseCount) / VoxelLuminance(extinctionMean);
                 if (relativeError < options.homogeneousThreshold &&
                     zeroCrossings <
                         static_cast<float>(HeterogeneousVolumeVoxelGridMaxEmptyVoxels)) {
@@ -1292,7 +1292,7 @@ float HeterogeneousVolumeVoxelGridDebugStepSize(const HeterogeneousVolumeVoxelGr
         const double along =
             math::Abs(axis == 0 ? direction.x : (axis == 1 ? direction.y : direction.z));
         const double extent = axis == 0 ? size.x : (axis == 1 ? size.y : size.z);
-        const double cells = static_cast<double>(Component(grid.topResolution, axis)) *
+        const double cells = static_cast<double>(AxisComponent(grid.topResolution, axis)) *
                              HeterogeneousVolumeVoxelGridDebugStepDivisions;
         if (along > 0.0 && cells > 0.0) {
             step = math::Min(step, static_cast<float>(extent / cells / along));

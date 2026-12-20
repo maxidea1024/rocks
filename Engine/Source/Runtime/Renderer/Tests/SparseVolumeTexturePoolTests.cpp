@@ -26,7 +26,7 @@ using graphics::SparseVolumeOccupancyBytesPerPaddedTile;
 using graphics::SparseVolumeOccupancyWordsPerPaddedTile;
 using graphics::SparseVolumeTextureFrameView;
 
-namespace sparse_volume_texture_pool_tests_file {
+namespace rocks::sparse_volume_texture_pool_tests_file {
 
 constexpr uint32 OccupancyBytes = SparseVolumeOccupancyBytesPerPaddedTile;
 constexpr uint32 OccupancyWords = uint32(SparseVolumeOccupancyWordsPerPaddedTile);
@@ -136,9 +136,9 @@ RenderSparseVolumeTextureId Svt(uint32 index, uint32 generation = 1) noexcept {
     return RenderSparseVolumeTextureId{SlotHandle{index, generation}};
 }
 
-} // namespace sparse_volume_texture_pool_tests_file
+} // namespace rocks::sparse_volume_texture_pool_tests_file
 
-using namespace sparse_volume_texture_pool_tests_file;
+using namespace rocks::sparse_volume_texture_pool_tests_file;
 
 // 용량 = max(1, root + ⌈f × 프레임 최대 tile⌉), f는 프레임 하나면 1, 아니면 clamp(계수, 1, 프레임
 // 수).

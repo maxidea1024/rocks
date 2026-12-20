@@ -8,7 +8,10 @@
 // SDK 헤더는 Rocks 경고 규칙(-Werror)에 맞지 않는 곳이 있어(helpers의 부호 비교, helpers_vk의
 // 중괄호 생략 초기화) 이 자리에서만 그 경고를 끈다(UE THIRD_PARTY_INCLUDES_START·END 대응 — SDK
 // 파일은 고치지 않는다, 재배포 금지 원본). SDK 매크로 NVSDK_NGX_FAILED는 Rocks 코드에서 쓰지 않고
-// NgxFailed를 쓴다(같은 경고가 우리 번역 단위에 나므로).
+// NgxFailed를 쓴다(같은 경고가 우리 번역 단위에 나므로). SDK 헤더는 Windows 헤더 쌍 안에 둔다
+// (nvsdk_ngx.h가 Windows 타입을 쓴다 — windows-macro-leak 정책).
+#include <Platform/Win64/WindowsHeadersBegin.h>
+
 #include <vulkan/vulkan_core.h>
 
 #pragma clang diagnostic push
@@ -20,6 +23,8 @@
 #include <nvsdk_ngx_vk.h>
 #include <nvsdk_ngx_helpers_vk.h>
 #pragma clang diagnostic pop
+
+#include <Platform/Win64/WindowsHeadersEnd.h>
 
 #include <Base/Types.h>
 

@@ -5,10 +5,10 @@
 #include <ModuleLoader/ModuleStartContext.h>
 #include <Renderer/TemporalUpscalerRegistry.h>
 
-#include "IntelXeSSLibrary.h"
-#include "IntelXeSSLog.h"
-#include "IntelXeSSUpscaler.h"
-#include "IntelXeSSVulkanExtensions.h"
+#include "Win64/IntelXeSSLibrary.h"
+#include "Win64/IntelXeSSLog.h"
+#include "Win64/IntelXeSSUpscaler.h"
+#include "Win64/IntelXeSSVulkanExtensions.h"
 
 namespace rocks::xess {
 

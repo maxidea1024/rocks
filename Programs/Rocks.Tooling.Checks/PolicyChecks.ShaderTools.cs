@@ -36,11 +36,14 @@ public static partial class PolicyChecks
     // DynamicLibrary::Open(절대 경로 열기)을 불러도 되는 곳이다: 도구 로드 허용 위치와 API 구현·시험(PlatformBase·TestSupport), 모듈
     // 로더의 Modular manifest 적재(Docs/Design/ModuleLoader 3.13절 — 엔진 모듈 공유 라이브러리를 manifest 폴더의 절대 경로로 연다).
     // 텍스처 압축 품질 대조 도구(Docs/Design/AssetSystem 12.17.6 10 — UE 클론의 ispc_texcomp.dll을 절대 경로로 여는 개발 프로그램)도
-    // 파일 하나만 허용한다. 그 밖(Runtime 모듈)은 OS 공급 라이브러리를 이름으로 여는 OpenSystem만 쓴다(Vulkan 로더·XInput).
+    // 파일 하나만 허용한다. Intel XeSS 플러그인은 실행 파일 폴더에 재배포한 libxess.dll을 절대 경로로 연다(Docs/Design/Renderer 50.8절 —
+    // OpenSystem은 시스템 폴더만 찾는다, UE도 플러그인 Binaries 폴더의 절대 경로로 연다). 그 밖(Runtime 모듈)은 OS 공급 라이브러리를
+    // 이름으로 여는 OpenSystem만 쓴다(Vulkan 로더·XInput).
     private static readonly string[] DynamicLibraryOpenUsers =
     [
         .. ShaderToolLoadUsers, "Core/Source/Runtime/PlatformBase/", "Core/Source/Developer/TestSupport/",
-        "Core/Source/Runtime/ModuleLoader/Private/ModuleManifest.cpp", "Programs/TextureCodecCompare/Private/Main.cpp"
+        "Core/Source/Runtime/ModuleLoader/Private/ModuleManifest.cpp", "Programs/TextureCodecCompare/Private/Main.cpp",
+        "Engine/Plugins/Runtime/IntelXeSS/Source/IntelXeSSUpscaler/Private/Win64/IntelXeSSLibrary."
     ];
 
     private const string ShaderFormatPrefix = "Engine/Source/Developer/ShaderFormat";
@@ -53,6 +56,12 @@ public static partial class PolicyChecks
 
     // OpenSystem이 아닌 Open 호출이다(DynamicLibrary::Open(absolutePath)). DynamicLibrary를 쓰는 파일에서만 본다.
     private static readonly Regex AbsoluteOpenCall = Pattern("\\bOpen\\s*\\(");
+
+    // 셰이더 도구 binary인가다: 워커가 여는 runtime·tool 파일이 있는 binary 라이브러리다. 실행 파일 옆에 복사만 하는 redist와 헤더·import
+    // 라이브러리만 가진 vendor 런타임 SDK(NvidiaDlss·IntelXeSS — Docs/Design/Renderer 50.7·50.8절)는 셰이더 도구가 아니다.
+    private static bool IsShaderToolBinary(ThirdPartyManifest manifest) =>
+        manifest.Binary is null || manifest.Binary.Hosts.Values.Any(host =>
+            host.Files.Any(file => file.Role is ThirdPartyFileRole.Runtime or ThirdPartyFileRole.Tool));
 
     private static bool UnderAny(string relative, IEnumerable<string> prefixes) =>
         prefixes.Any(prefix => relative.StartsWith(prefix, StringComparison.Ordinal));
@@ -88,7 +97,8 @@ public static partial class PolicyChecks
                 continue; // manifest 오류는 ThirdParty 검사가 보고한다.
             }
 
-            if (manifest.Kind != ThirdPartyKind.Binary)
+            // 셰이더 도구 binary만 본다(IsShaderToolBinary).
+            if (manifest.Kind != ThirdPartyKind.Binary || !IsShaderToolBinary(manifest))
             {
                 continue;
             }

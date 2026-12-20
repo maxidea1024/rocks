@@ -6,10 +6,10 @@
 #include <ModuleLoader/ModuleStartContext.h>
 #include <Renderer/TemporalUpscalerRegistry.h>
 
-#include "NvidiaDlssLog.h"
-#include "NvidiaDlssSettings.h"
-#include "NvidiaDlssUpscaler.h"
-#include "NvidiaDlssVulkanExtensions.h"
+#include "Win64/NvidiaDlssLog.h"
+#include "Win64/NvidiaDlssSettings.h"
+#include "Win64/NvidiaDlssUpscaler.h"
+#include "Win64/NvidiaDlssVulkanExtensions.h"
 
 namespace rocks::dlss {
 

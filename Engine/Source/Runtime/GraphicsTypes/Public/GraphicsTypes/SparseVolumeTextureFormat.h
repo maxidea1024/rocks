@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector4.h>
@@ -40,7 +41,7 @@ inline constexpr int64 SparseVolumeMaxResourceBytes = 2048LL * 1024LL * 1024LL;
 inline constexpr int32 SparseVolumeMaxMipCount = 12;
 // 속성 수(A·B)와 root page의 부모 index다.
 inline constexpr int32 SparseVolumeAttributeCount = 2;
-inline constexpr uint32 SparseVolumeNoParent = 0xFFFFFFFFu;
+inline constexpr uint32 SparseVolumeNoParent = NumericLimits<uint32>::Max();
 
 // SVT 속성 형식인지다. Unknown(속성 없음)과 R8Unorm·RG8Unorm·RGBA8Unorm·BGRA8Unorm·R16Float·
 // RG16Float·RGBA16Float·R32Float·RG32Float·RGBA32Float·RGB10A2Unorm·RG11B10Ufloat만 참이다(UE

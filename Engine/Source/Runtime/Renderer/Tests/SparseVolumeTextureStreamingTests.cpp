@@ -22,7 +22,7 @@ using graphics::PixelFormat;
 using graphics::SparseVolumeNoParent;
 using graphics::SparseVolumeOccupancyBytesPerPaddedTile;
 
-namespace sparse_volume_texture_streaming_tests_file {
+namespace rocks::sparse_volume_texture_streaming_tests_file {
 
 constexpr uint32 StreamingOccupancyBytes = SparseVolumeOccupancyBytesPerPaddedTile;
 
@@ -212,9 +212,9 @@ SparseVolumeTextureStreamingInstanceRequest InstanceRequest(uint32 update, doubl
     return request;
 }
 
-} // namespace sparse_volume_texture_streaming_tests_file
+} // namespace rocks::sparse_volume_texture_streaming_tests_file
 
-using namespace sparse_volume_texture_streaming_tests_file;
+using namespace rocks::sparse_volume_texture_streaming_tests_file;
 
 // 초기 순서는 slot 번호 순이고 slot 0은 잠긴 null이다. 같은 갱신에 쓴 slot은 다시 주지 않고,
 // 오래된 갱신 먼저·같은 갱신이면 우선순위가 낮은(아래 mip) 것 먼저 쫓아낸다. Free는 맨 앞이다.

@@ -409,7 +409,7 @@ private:
     float screenPercentageWarned_ = 0.0f;
     // 품질 모드 비율을 못 얻어 화면 비율로 그렸다고 알린 (방식 << 8 | 모드)다(0xFFFFFFFF은 알림
     // 없음, 50.5절 4).
-    uint32 upscalerQualityWarned_ = 0xFFFFFFFFu;
+    uint32 upscalerQualityWarned_ = NumericLimits<uint32>::Max();
     // 후처리 볼륨 혼합 실패(오류 코드 — 없으면 None)와 렌더러에 대응이 없어 옮기지 못한
     // override 수·첫 이름이다. 값이 바뀔 때만 다시 알린다(Docs/Design/EngineRuntime 28.4.1절).
     ErrorCode postVolumeError_ = ErrorCode::None;

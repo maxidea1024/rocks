@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <TextureTools/SparseVolumeTextureBuild.h>
 
 #include <Core/Containers/HashMap.h>
@@ -18,7 +19,7 @@ constexpr int32 SvtbTile = graphics::SparseVolumeTileSize;
 constexpr int32 SvtbBorder = graphics::SparseVolumeTileBorder;
 constexpr int32 SvtbPadded = graphics::SparseVolumeTilePaddedSize;
 constexpr int64 SvtbPaddedVoxels = graphics::SparseVolumeVoxelsPerPaddedTile;
-constexpr uint32 SvtbNone = 0xFFFFFFFFu;
+constexpr uint32 SvtbNone = NumericLimits<uint32>::Max();
 
 // 속성 둘의 형식·voxel byte·양자화 fallback 바이트다.
 struct SvtbFormats {
@@ -35,6 +36,7 @@ SvtbFormats SvtbFormatsOf(const SparseVolumeTextureHeader& header) noexcept {
         graphics::WriteSparseVolumeVoxel(formats.nullValue[attribute], 0, formats.format[attribute],
                                          SparseVolumeAttributeFallback(header, attribute));
     }
+
     return formats;
 }
 
@@ -165,6 +167,7 @@ Result<void> SvtbAllocateTiles(SparseVolumeTextureSourceMip& level, uint32 tileC
             memcpy(data.Data() + voxel * bytes, formats.nullValue[attribute], bytes);
         }
     }
+
     return Result<void>::Success();
 }
 
@@ -176,6 +179,7 @@ uint32 SvtbNumberPages(Array<uint32>& table) noexcept {
             entry = ++next;
         }
     }
+
     return next;
 }
 
@@ -299,6 +303,7 @@ Result<void> SvtbCollectPages(const SparseVolumeTextureSource& source, int32 mip
                 if (table[usize(SvtbLinear(page, box.resolution))] == 0) {
                     continue;
                 }
+
                 auto pushed = pages.TryPushBack(page);
                 if (!pushed) {
                     return pushed;
@@ -306,6 +311,7 @@ Result<void> SvtbCollectPages(const SparseVolumeTextureSource& source, int32 mip
             }
         }
     }
+
     return Result<void>::Success();
 }
 
@@ -325,6 +331,7 @@ void SvtbWriteBorders(SparseVolumeTextureSource& source, int32 mip, Span<const I
                     if (SvtbInBounds(local, IntVec3(), inner)) {
                         continue;
                     }
+
                     for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount;
                          ++attribute) {
                         const Vec4 value = LoadSparseVolumeTextureVoxel(source, base + local, mip,
@@ -366,6 +373,7 @@ Result<void> SvtbGenerateMips(SparseVolumeTextureSource& source, int32 mipCount,
                             SvtbReadPageTable(source, (box.minimum + page) * 2 + child, mip - 1);
                         hasData = entry != SvtbNone && entry != 0;
                     }
+
                     if (hasData) {
                         table[usize(SvtbLinear(page, box.resolution))] = 1;
                     }
@@ -392,6 +400,7 @@ Result<void> SvtbGenerateMips(SparseVolumeTextureSource& source, int32 mipCount,
                 if (formats.bytes[attribute] == 0) {
                     continue;
                 }
+
                 for (int32 z = 0; z < SvtbTile; ++z) {
                     for (int32 y = 0; y < SvtbTile; ++y) {
                         for (int32 x = 0; x < SvtbTile; ++x) {
@@ -405,6 +414,7 @@ Result<void> SvtbGenerateMips(SparseVolumeTextureSource& source, int32 mipCount,
                                 sum = Vec4(sum.x + value.x, sum.y + value.y, sum.z + value.z,
                                            sum.w + value.w);
                             }
+
                             const Vec4 average(sum.x / 8.0f, sum.y / 8.0f, sum.z / 8.0f,
                                                sum.w / 8.0f);
                             SvtbWriteTileVoxel(source, tile, IntVec3(x, y, z), mip, attribute,
@@ -417,6 +427,7 @@ Result<void> SvtbGenerateMips(SparseVolumeTextureSource& source, int32 mipCount,
 
         SvtbWriteBorders(source, mip, pages.View(), addressing);
     }
+
     return Result<void>::Success();
 }
 
@@ -428,12 +439,14 @@ bool SvtbSameTile(const SparseVolumeTextureSource& source, int32 mipA, uint32 ti
         if (bytes == 0) {
             continue;
         }
+
         const uint8* left = source.mips[usize(mipA)].tileData[attribute].Data() + tileA * bytes;
         const uint8* right = derived[attribute].Data() + tileB * bytes;
         if (memcmp(left, right, bytes) != 0) {
             return false;
         }
     }
+
     return true;
 }
 
@@ -504,6 +517,7 @@ Result<void> CreateSparseVolumeTextureSourceFromDense(const SparseVolumeTextureC
                         differs || (bytes > 0 && memcmp(inputs[attribute].Data() + source * bytes,
                                                         formats.nullValue[attribute], bytes) != 0);
                 }
+
                 if (differs) {
                     const IntVec3 coord = header.virtualAabbMin + IntVec3(x, y, z);
                     level.pageTable[usize(SvtbPageOf(header, coord))] = 1;
@@ -527,6 +541,7 @@ Result<void> CreateSparseVolumeTextureSourceFromDense(const SparseVolumeTextureC
                 if (entry == 0) {
                     continue;
                 }
+
                 const usize source = usize(SvtbLinear(IntVec3(x, y, z), resolution));
                 const int64 destination = SvtbPaddedIndex(entry - 1, SvtbModTile(coord));
                 for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount;
@@ -589,6 +604,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
     if (!aligned) {
         return aligned;
     }
+
     auto valid = ValidateSparseVolumeTextureHeader(mipped.header);
     if (!valid) {
         return valid;
@@ -598,6 +614,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
     if (!level) {
         return Result<void>::Failure(level.Error());
     }
+
     SparseVolumeTextureSourceMip& mip0 = mipped.mips[0];
     mip0.tileCount = sourceMip0.tileCount;
     for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
@@ -606,11 +623,13 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
             return copied;
         }
     }
+
     auto tableSized =
         mip0.pageTable.TryResize(usize(SvtbVolume(mipped.header.pageTableResolution)));
     if (!tableSized) {
         return tableSized;
     }
+
     const SparseVolumeTextureHeader& oldHeader = source.header;
     const SparseVolumeTextureHeader& newHeader = mipped.header;
     for (int32 z = newHeader.pageTableAabbMin.z; z < newHeader.pageTableAabbMax.z; ++z) {
@@ -620,6 +639,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
                 if (!SvtbInBounds(page, oldHeader.pageTableAabbMin, oldHeader.pageTableAabbMax)) {
                     continue;
                 }
+
                 const int64 from =
                     SvtbLinear(page - oldHeader.pageTableAabbMin, oldHeader.pageTableResolution);
                 const int64 to =
@@ -636,6 +656,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
     if (!collected) {
         return collected;
     }
+
     SvtbWriteBorders(mipped, 0, pages.View(), addressing);
 
     int32 mipCount = 1;
@@ -643,6 +664,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
          resolution.x > 1 || resolution.y > 1 || resolution.z > 1; resolution = resolution / 2) {
         ++mipCount;
     }
+
     auto generated = SvtbGenerateMips(mipped, mipCount, addressing, formats, pages);
     if (!generated) {
         return generated;
@@ -724,6 +746,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
                             if (bytes == 0) {
                                 continue;
                             }
+
                             const uint8* data =
                                 sourceLevel.tileData[attribute].Data() + sourceTile * bytes;
                             auto appended =
@@ -732,14 +755,17 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
                                 return appended;
                             }
                         }
+
                         uint32 previous = SvtbNone;
                         if (const uint32* first = firstByHash.Find(hash)) {
                             previous = *first;
                         }
+
                         auto chained = nextSameHash.TryPushBack(previous);
                         if (!chained) {
                             return chained;
                         }
+
                         auto inserted = firstByHash.InsertOrAssign(hash, tile);
                         if (!inserted) {
                             return Result<void>::Failure(inserted.Error());
@@ -761,6 +787,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
                         if (found == nullptr) {
                             return Result<void>::Failure(ErrorCode::CorruptData);
                         }
+
                         parent = *found;
                     }
 
@@ -773,6 +800,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
                 }
             }
         }
+
         range.pageCount = uint32(out.topology.pageCoords.Size()) - range.pageOffset;
     }
 
@@ -788,15 +816,18 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
         if (!counted) {
             return counted;
         }
+
         const uint32 bytes = formats.bytes[attribute];
         if (bytes == 0) {
             continue;
         }
+
         auto words = occupancy[attribute].TryResize(
             usize(tileCount) * graphics::SparseVolumeOccupancyWordsPerPaddedTile);
         if (!words) {
             return words;
         }
+
         for (uint32 tile = 0; tile < tileCount; ++tile) {
             uint32* bits = occupancy[attribute].Data() +
                            usize(tile) * graphics::SparseVolumeOccupancyWordsPerPaddedTile;
@@ -818,6 +849,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
     if (!offsetsSized) {
         return offsetsSized;
     }
+
     auto countsCopied = streaming.voxelCountsA.TryAppend(voxelCounts[0].View());
     if (!countsCopied) {
         return countsCopied;
@@ -830,10 +862,12 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
         for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
             offset += uint64(voxelCounts[attribute][tile]) * formats.bytes[attribute];
         }
-        if (offset > 0xFFFFFFFFull) {
+
+        if (offset > uint64(NumericLimits<uint32>::Max())) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
     }
+
     streaming.tileDataOffsets[tileCount] = uint32(offset);
 
     const SparseVolumeTextureMipPages& top = out.topology.mips[usize(mipCount - 1)];
@@ -855,22 +889,26 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
             if (formats.bytes[attribute] == 0) {
                 continue;
             }
+
             const uint32* bits = occupancy[attribute].Data() +
                                  usize(tile) * graphics::SparseVolumeOccupancyWordsPerPaddedTile;
             memcpy(write, bits, graphics::SparseVolumeOccupancyBytesPerPaddedTile);
             write += graphics::SparseVolumeOccupancyBytesPerPaddedTile;
         }
+
         for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
             const uint32 bytes = formats.bytes[attribute];
             if (bytes == 0) {
                 continue;
             }
+
             const uint32* bits = occupancy[attribute].Data() +
                                  usize(tile) * graphics::SparseVolumeOccupancyWordsPerPaddedTile;
             for (int64 voxel = 0; voxel < SvtbPaddedVoxels; ++voxel) {
                 if ((bits[voxel / 32] & (1u << uint32(voxel % 32))) == 0) {
                     continue;
                 }
+
                 memcpy(write,
                        derived[attribute].Data() +
                            (usize(tile) * SvtbPaddedVoxels + usize(voxel)) * bytes,
@@ -920,9 +958,11 @@ Result<void> DecompressSparseVolumeTextureTile(const SparseVolumeTextureFrameDat
             memcpy(write, formats.nullValue[attribute], voxelBytes);
             continue;
         }
+
         if (read >= layout.voxelCounts[attribute]) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
+
         memcpy(write, voxels + usize(read) * voxelBytes, voxelBytes);
         ++read;
     }

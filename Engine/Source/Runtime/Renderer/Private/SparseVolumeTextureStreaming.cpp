@@ -15,8 +15,8 @@ namespace rocks::render {
 
 namespace {
 
-constexpr uint32 NoPending = 0xFFFFFFFFu;
-constexpr uint32 NotInHeap = 0xFFFFFFFFu;
+constexpr uint32 NoPending = NumericLimits<uint32>::Max();
+constexpr uint32 NotInHeap = NumericLimits<uint32>::Max();
 constexpr uint32 MaxReadAttempts = 3;
 constexpr uint8 BlockingPriority = 0xFFu;
 constexpr float SmallNumber = 1.0e-8f;
@@ -27,7 +27,7 @@ float UeClamp(float value, float minimum, float maximum) noexcept {
     return value < minimum ? minimum : (value < maximum ? value : maximum);
 }
 
-float Frac(float value) noexcept {
+float FractionalPart(float value) noexcept {
     return value - math::Floor(value);
 }
 
@@ -470,7 +470,7 @@ int64 SparseVolumeTextureStreamingInstance::StreamingSize(float mip) const noexc
     const int32 upper = math::Min(math::CeilToInt32(clamped), last);
     const double a = double(mipStreamingSizes_[usize(lower)]);
     const double b = double(mipStreamingSizes_[usize(upper)]);
-    return int64(a + (b - a) * double(Frac(clamped)));
+    return int64(a + (b - a) * double(FractionalPart(clamped)));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -971,7 +971,7 @@ void SparseVolumeTextureStreaming::Request(
             UeClamp((1.0f - float(distance) * stepSize) + (offset != 0 ? bias : 0.0f), 0.0f, 1.0f);
         const float mip = instance->PrefetchMipLevel(instanceRequest.mip, percentage);
         const int32 mipIndex = math::FloorToInt32(mip);
-        const float lowestFraction = 1.0f - Frac(mip);
+        const float lowestFraction = 1.0f - FractionalPart(mip);
         const uint8 priority =
             blocking ? BlockingPriority : uint8(math::Max(0, magnitude - distance));
         const uint16 mask = mipIndex < 16 ? uint16(0xFFFFu << uint32(mipIndex)) : uint16(0);
@@ -1153,8 +1153,10 @@ Result<void> SparseVolumeTextureStreaming::FilterRequests() noexcept {
     });
     const uint32 targetRequestSize =
         settings_.requestSizeKiB <= 0
-            ? 0xFFFFFFFFu
-            : uint32(math::Clamp(settings_.requestSizeKiB, 1, int32(0xFFFFFFFFu / 1024u))) * 1024u;
+            ? NumericLimits<uint32>::Max()
+            : uint32(math::Clamp(settings_.requestSizeKiB, 1,
+                                 int32(NumericLimits<uint32>::Max() / 1024u))) *
+                  1024u;
     Array<uint8> requested(*allocator_);
     Array<uint8> inPriority(*allocator_);
     for (const MergedRequest& request : requests_) {
@@ -1232,7 +1234,7 @@ Result<void> SparseVolumeTextureStreaming::FilterRequests() noexcept {
             return Result<void>::Success();
         };
 
-        uint32 previousPriority = 0xFFFFFFFFu;
+        uint32 previousPriority = NumericLimits<uint32>::Max();
         for (int32 mip = firstStreamingMip; mip >= lowestRequestedMip; --mip) {
             if ((request.mipMask & (1u << uint32(mip))) == 0) {
                 continue;
@@ -1256,7 +1258,7 @@ Result<void> SparseVolumeTextureStreaming::FilterRequests() noexcept {
 
             previousPriority = priority;
             const auto fractionalCount = [](uint32 count, float fractionalMip) noexcept {
-                const float fraction = 1.0f - Frac(fractionalMip);
+                const float fraction = 1.0f - FractionalPart(fractionalMip);
                 return math::Min(uint32(math::CeilToInt32(float(count) * fraction)), count);
             };
             const uint32 pageFirst = frame.mipPageOffsets[usize(mip)];
