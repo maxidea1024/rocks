@@ -7,6 +7,8 @@ public sealed class NvidiaDlssUpscaler : PluginModuleRules
 {
     protected override string ModuleName => "NvidiaDlssUpscaler";
 
+    protected override string[] PublicDependencies => [];
+
     protected override string[] PrivateDependencies =>
         ["Renderer", "RenderGraph", "RenderBase", "Graphics", "ModuleLoader", "Config", "Core", "NvidiaDlss", "VulkanHeaders"];
 }

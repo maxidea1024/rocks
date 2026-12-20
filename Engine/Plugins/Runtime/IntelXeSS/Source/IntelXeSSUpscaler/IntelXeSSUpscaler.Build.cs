@@ -7,6 +7,8 @@ public sealed class IntelXeSSUpscaler : PluginModuleRules
 {
     protected override string ModuleName => "IntelXeSSUpscaler";
 
+    protected override string[] PublicDependencies => [];
+
     protected override string[] PrivateDependencies =>
         ["Renderer", "RenderGraph", "RenderBase", "Graphics", "ModuleLoader", "Core", "IntelXeSS", "VulkanHeaders"];
 }
