@@ -6,6 +6,7 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <Plume/PlumeControlColumns.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeTypeLayout.h>
@@ -19,11 +20,6 @@ constexpr StringView BindEnginePrefix = "Engine.";
 constexpr StringView BindEngineEmitterPrefix = "Engine.Emitter.";
 constexpr StringView BindEmitterPrefix = "Emitter.";
 constexpr StringView BindUserPrefix = "User.";
-constexpr StringView BindSystemStateName = "System.ExecutionState";
-constexpr StringView BindExecutionStateSuffix = ".ExecutionState";
-constexpr StringView BindNameSeparator = ".";
-// 생성 정보 타입 이름이다(8.5절 — PU5가 등록한다. 그 전에는 찾지 못해 spawnInfos가 빈다).
-constexpr StringView BindSpawnInfoTypeName = "PlumeSpawnInfo";
 constexpr int32 BindNoEmitter = -1;
 // BindUser 결과다(0 이상은 userParameters 번호).
 constexpr int32 BindUserMissing = -1;
@@ -241,7 +237,7 @@ Result<PlumeUniformSource> BindUniform(const PlumeSystemCompileRequest& request,
     using Out = Result<PlumeUniformSource>;
     const int32 context = at.emitter;
     const StringView text = uniform.name.View();
-    // 즉시 상수 표지(기본값 byte)가 있으면 즉시 상수다(외부 상수는 기본값이 없다).
+    // 즉시 상수 마커(기본값 byte)가 있으면 즉시 상수다(외부 상수는 기본값이 없다).
     if (!uniform.defaultValue.IsEmpty()) {
         auto index = BindLiveConstant(request, uniform, at, result);
         if (!index) {
@@ -306,17 +302,6 @@ Result<PlumeUniformSource> BindUniform(const PlumeSystemCompileRequest& request,
     return Out::Success(PlumeUniformSource{});
 }
 
-// 인스턴스 layout에서 이름·타입이 맞는 변수 번호다. 없거나 타입이 다르면 -1이다.
-int32 BindStateColumn(const PlumeDataSetLayout& layout, StringView name,
-                      const Result<PlumeTypeId>& type) noexcept {
-    auto variable = layout.FindVariable(name);
-    if (!variable || !type || layout.Variable(variable.Value()).type != type.Value()) {
-        return -1;
-    }
-
-    return variable.Value();
-}
-
 // 이미터 제어 결합이다(UE SystemExecutionStateAccessor·EmitterExecutionStateAccessors·
 // EmitterSpawnInfoAccessors).
 // 메시지 자리는 role SystemSpawn(시스템 스크립트가 쓰는 열)이고, 이미터 상태는 그 이미터다.
@@ -326,11 +311,21 @@ Result<void> BindControls(const PlumeSystemCompileRequest& request,
     BindScript at;
     at.firstMessage = result.messages.Size();
     const Result<PlumeTypeId> stateType = PlumeTypeRegistry::Find(PlumeExecutionStateTypeName);
-    const Result<PlumeTypeId> spawnInfoType = PlumeTypeRegistry::Find(BindSpawnInfoTypeName);
-    result.systemExecutionState = BindStateColumn(layout, BindSystemStateName, stateType);
-    if (result.systemExecutionState < 0 &&
-        !BindAddMessage(result, PlumeCompileMessageCode::SystemStateNotWritten, BindSystemStateName,
-                        at)) {
+    const Result<PlumeTypeId> spawnInfoType = PlumeTypeRegistry::Find(PlumeSpawnInfoTypeName);
+    // 엔진 타입이라 찾기 실패는 등록 실패(OutOfMemory 등)뿐이다 — 결합을 비우지 않고 알린다.
+    if (!stateType) {
+        return Result<void>::Failure(stateType.Error());
+    }
+
+    if (!spawnInfoType) {
+        return Result<void>::Failure(spawnInfoType.Error());
+    }
+
+    // 열 규칙은 결과 읽기와 같은 PlumeControlColumns다(읽기가 다시 만들어 비교한다).
+    result.systemExecutionState = PlumeFindSystemStateColumn(layout, stateType.Value());
+    if (result.systemExecutionState == PlumeNoControlColumn &&
+        !BindAddMessage(result, PlumeCompileMessageCode::SystemStateNotWritten,
+                        PlumeSystemExecutionStateName, at)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -341,34 +336,18 @@ Result<void> BindControls(const PlumeSystemCompileRequest& request,
         }
 
         PlumeCompiledEmitter& slot = result.emitters[index];
-        StringBuilder<> state(detail::PlumeCompilerAllocator());
-        if (!state.TryAppend(emitter.name) || !state.TryAppend(BindExecutionStateSuffix)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        slot.executionState = BindStateColumn(layout, state.View(), stateType);
+        slot.executionState = PlumeFindEmitterStateColumn(layout, emitter.name, stateType.Value());
         at.emitterId = emitter.id;
-        if (slot.executionState < 0 &&
+        if (slot.executionState == PlumeNoControlColumn &&
             !BindAddMessage(result, PlumeCompileMessageCode::EmitterStateNotWritten, emitter.name,
                             at)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        if (!spawnInfoType) {
-            continue;
-        }
-
-        StringBuilder<> prefix(detail::PlumeCompilerAllocator());
-        if (!prefix.TryAppend(emitter.name) || !prefix.TryAppend(BindNameSeparator)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        for (int32 variable = 0; variable < layout.VariableCount(); ++variable) {
-            const PlumeDataSetVariable entry = layout.Variable(variable);
-            if (entry.type == spawnInfoType.Value() && entry.name.StartsWith(prefix.View()) &&
-                !slot.spawnInfos.TryPushBack(variable)) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
+        if (auto spawnInfos = PlumeCollectSpawnInfoColumns(layout, emitter.name,
+                                                           spawnInfoType.Value(), slot.spawnInfos);
+            !spawnInfos) {
+            return spawnInfos;
         }
     }
 

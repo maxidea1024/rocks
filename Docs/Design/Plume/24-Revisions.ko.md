@@ -89,6 +89,7 @@
 | 86 | 2026-12-19 | PU4f4b 구현 리뷰 반영(24.67절): 공용 `RandomExpectedInteger`와 겹친 지역 정의 제거(빌드 깨짐), `SlFloor`·`SlCeil` 제거, W 범위 주석·시험 의도 주석 |
 | 87 | 2026-12-19 | PU4f3–PU4f4b 묶음 첫 시험 실행 정정(24.68절): 모듈 기본값은 static 핀을 두고 값을 비움, `#Out` 키, 생성 없는 Scale Sprite Size는 음성 시험(`AttributeNotWritten`·`CannotFindBinding`), Solve manual은 static 맵 쓰기, Suggested 목록, 엔진 패키지 다섯 폴더 |
 | 88 | 2026-12-19 | PU4f5 설계(6.12.23절 새 파일): 셋으로 나눔(PUD123), 구조체 `PlumeSpawnInfo`·`PlumeRandInfo`·`clearEachFrame` 읽기 규칙(PUD124), `spawnInfo` 열 검사·판(형식 3·컴파일러 14), 시스템 여러 프레임 bench, Get Random Info·Random Range Float·Spawn Rate 1.0·Spawn Burst Instantaneous 1.1 판독·시험 |
+| 89 | 2026-12-20 | PU4f5 설계 리뷰 반영(24.69절)·PU4f5a 구현: Burst 창 [Age − dt, Age), 컴파일 키 타입 정의에 `clearEachFrame` 마커, 제어 열 결합 공용 함수와 읽기의 다시 만들어 비교(PUD125 — 세 제어 열), PUD124 적용 단계 넓힘, seed 경로(Rate·Burst·seed 호출 번호), 첫 프레임 나머지·다듬기, 음수 비율·Burst 수 시험, `BenchSystemFrames`는 PU4f5b로, 06.12.13·06.12.14 나눔 반영 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -162,3 +163,4 @@
 - [24.66 PU4f4b SubUV Animation 설계 리뷰](24-Revisions/24.66-Pu4f4bDesignReview.ko.md)
 - [24.67 PU4f4b SubUV Animation 구현 리뷰](24-Revisions/24.67-Pu4f4bImplementationReview.ko.md)
 - [24.68 PU4f3–PU4f4b 묶음 첫 시험 실행 정정](24-Revisions/24.68-Pu4fBatchTestRun.ko.md)
+- [24.69 PU4f5 이미터 생성 모듈 설계 리뷰](24-Revisions/24.69-Pu4f5DesignReview.ko.md)

@@ -500,6 +500,12 @@ uint32 PlumeScriptTranslator::SpawnIdentity(Name name, StringView text, PlumeTyp
 }
 
 uint32 PlumeScriptTranslator::AttributeInput(const FrontAttribute& attribute) noexcept {
+    // clearEachFrame 구조체(SpawnInfo)는 입력을 읽지 않고 성분마다 0이다 — 갱신 읽기·Initial·
+    // Previous·쓰지 않은 커밋의 통과 값 모두(06.12.23절 PUD124, UE NiagaraClearEachFrame).
+    if (PlumeTypeRegistry::ClearsEachFrame(attribute.type)) {
+        return ZeroValue(PlumePinTypeRef{attribute.type, false}, Guid{}, Name());
+    }
+
     const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.storage);
     Array<PlumeIrType> types(allocator_);
     if (layout == nullptr || !ComponentTypes(attribute.type, types)) {
