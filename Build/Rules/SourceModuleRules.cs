@@ -164,12 +164,23 @@ public abstract class SourceModuleRules : ModuleRules
     /// </summary>
     protected virtual string[] RuntimeDependencies => [];
 
+    /// <summary>
+    /// The module's Public folder when it exists. A module without public headers may have no Public folder (git keeps no empty folders —
+    /// for example a plugin module that only registers host services); it then has no public include directory (Docs/Design/BuildTargets
+    /// section 3.5, revision 46).
+    /// </summary>
+    private string[] PublicIncludeDirectories(BuildContext context)
+    {
+        string directory = context.PathInRoot($"{ModuleDirectory}/Public");
+        return Directory.Exists(directory) ? [directory] : [];
+    }
+
     public override NativeModuleInput Configure(BuildContext context) => HasSources
         ? new()
         {
             Name = ModuleName,
             Sources = context.Sources($"{ModuleDirectory}/Private"),
-            PublicIncludeDirectories = [context.PathInRoot($"{ModuleDirectory}/Public")],
+            PublicIncludeDirectories = PublicIncludeDirectories(context),
             PrivateIncludeDirectories = PrivateIncludeDirectories(context),
             PrivateDefines = PrivateDefines(context),
             PublicDependencies = PublicDependencies,
@@ -188,7 +199,7 @@ public abstract class SourceModuleRules : ModuleRules
         : new()
         {
             Name = ModuleName,
-            PublicIncludeDirectories = [context.PathInRoot($"{ModuleDirectory}/Public")],
+            PublicIncludeDirectories = PublicIncludeDirectories(context),
             PublicDependencies = PublicDependencies,
             PrivateDependencies = PrivateDependencies,
             DynamicModules = DynamicModules,
