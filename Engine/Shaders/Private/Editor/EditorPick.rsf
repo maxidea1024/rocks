@@ -97,7 +97,7 @@ void EditorPickCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInd
     }
 
     if (index == 0u) {
-        const uint2 clicked = EditorPick.point.xy;
+        const uint2 clicked = EditorPick.clickPoint.xy;
         const bool hit = EditorPickHitProxyValue(clicked) != 0u;
         float sceneDepth = 0.0;
         if (hit) {

@@ -53,7 +53,7 @@ void HeterogeneousVolumeUpsampleCompute(uint3 dispatchThread : SV_DispatchThread
                                    HeterogeneousVolumeUpsampleLoad(texel + int2(1, 1)), weight.x);
         result = lerp(top, bottom, weight.y);
     } else {
-        result = HeterogeneousVolumeUpsampleLoad(pixel / factor);
+        result = HeterogeneousVolumeUpsampleLoad(int2(uint2(pixel) / uint(factor)));
     }
 
     heterogeneousVolumeUpsampleTarget[uint2(pixel)] = result;
@@ -81,7 +81,7 @@ void HeterogeneousVolumeFilterCompute(uint3 dispatchThread : SV_DispatchThreadID
         // UE bilateral: 무게 = max(반경² − |o|², 0) × saturate(1 − |Δrgb|²) × (1 − Δa²), 반경² = max(2w², 1)이다. 폭 0은
         // 1과 같다(47.5d절 결정 — UE는 무게 합 0으로 나눈다).
         const int width = max(HeterogeneousVolumeUpsampleRoot.controls.z, 1);
-        const int halfWidth = width / 2;
+        const int halfWidth = int(uint(width) >> 1u);
         const float radius2 = max(2.0 * float(width * width), 1.0);
         float4 sum = float4(0.0, 0.0, 0.0, 0.0);
         float weightSum = 0.0;

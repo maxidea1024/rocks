@@ -16,10 +16,14 @@
 // 바이트 풀기를 정한다. BGRA8Unorm 속성은 rgba8 퍼뮤테이션에 BGRA 순서 1이다(tile 텍스처는 RGBA8Unorm).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
+// 타입마다 자기 파라미터 묶음만 공급되므로 올리기(퍼뮤테이션 있음)와 page table 갱신의 생성 선언을 가른다.
+#if defined(SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT)
 #include "/Engine/Generated/RendererShaders/SparseVolumeTextureUploadParameters.rsh"
 #include "/Engine/Generated/RendererShaders/SparseVolumeTextureUploadConstants.rsh"
+#else
 #include "/Engine/Generated/RendererShaders/SparseVolumeTexturePageTableUpdateParameters.rsh"
 #include "/Engine/Generated/RendererShaders/SparseVolumeTexturePageTableUpdateConstants.rsh"
+#endif
 
 // 테두리를 더한 tile 한 축 voxel 수·tile voxel 수·tile occupancy word 수다(C++ GraphicsTypes
 // SparseVolumeTilePaddedSize·SparseVolumeVoxelsPerPaddedTile·SparseVolumeOccupancyWordsPerPaddedTile).
@@ -198,7 +202,7 @@ void SparseVolumeTextureUploadTilesCompute(uint3 groupId : SV_GroupID, uint grou
         }
     }
 }
-#endif
+#else
 
 // page table 갱신 CS다(48.8절 8 — UE SparseVolumeTextureUpdatePageTableCS). 갱신마다 (page table 좌표 11|11|10, 항목) uint
 // 둘이고, root 상수 SparseVolumeTexturePageTableUpdateRoot(C++ SparseVolumeTexturePageTableUpdateConstants)
@@ -217,3 +221,4 @@ void SparseVolumeTexturePageTableUpdateCompute(uint3 groupId : SV_GroupID, uint 
     const uint3 coord = uint3(update.x & 0x7FFu, (update.x >> 11u) & 0x7FFu, update.x >> 22u);
     sparseVolumePageTable[coord] = update.y;
 }
+#endif

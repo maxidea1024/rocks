@@ -46,8 +46,8 @@ uint HeterogeneousVolumeGridLinearIndex(uint3 cell, uint3 resolution) {
     return cell.x + resolution.x * (cell.y + resolution.y * cell.z);
 }
 
-uint3 HeterogeneousVolumeGridCellOf(uint linear, uint3 resolution) {
-    return uint3(linear % resolution.x, (linear / resolution.x) % resolution.y, linear / (resolution.x * resolution.y));
+uint3 HeterogeneousVolumeGridCellOf(uint linearIndex, uint3 resolution) {
+    return uint3(linearIndex % resolution.x, (linearIndex / resolution.x) % resolution.y, linearIndex / (resolution.x * resolution.y));
 }
 
 // top 칸 box다(UE CalcVoxelBounds — min + 크기 × (번호 ÷ 해상도)).

@@ -272,9 +272,11 @@ uint32 FsrHalf(int32 size) noexcept {
 
 } // namespace
 
-FsrUpscaler::FsrUpscaler(Allocator& allocator) noexcept
+FsrUpscaler::FsrUpscaler(Allocator& allocator, const ShaderSet* engineShaders) noexcept
     : allocator_(&allocator), contexts_(allocator), pendingRetire_(allocator),
-      inputPasses_(allocator) {
+      inputPasses_(allocator),
+      engineShadersPresent_(engineShaders == nullptr || static_cast<bool>(engineShaders->FindEntry(
+                                                            FsrAccumulateComputeType.hash))) {
 }
 
 FsrUpscaler::~FsrUpscaler() = default;
@@ -287,7 +289,8 @@ UpscalerCaps FsrUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const noex
     const graphics::DeviceFeatures& features = caps.features;
     UpscalerCaps out;
     out.supported = features.computeShaders && features.storageImageExtendedFormats &&
-                    features.typedUavLoadAdditionalFormats && features.textureViewRanges;
+                    features.typedUavLoadAdditionalFormats && features.textureViewRanges &&
+                    engineShadersPresent_;
     out.kind = UpscalerKind::Temporal;
     out.needsDepth = true;
     out.needsMotion = true;

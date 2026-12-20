@@ -248,8 +248,8 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
                         static_cast<uint32>(region.size.x), static_cast<uint32>(region.size.y)};
     constants.info = {static_cast<uint32>(plan->request.kind) | (static_cast<uint32>(status) << 8),
                       capacity, inputs.gpuRows, rowGroups};
-    constants.point = {static_cast<uint32>(plan->request.point.x),
-                       static_cast<uint32>(plan->request.point.y), 0u, 0u};
+    constants.clickPoint = {static_cast<uint32>(plan->request.point.x),
+                            static_cast<uint32>(plan->request.point.y), 0u, 0u};
     constants.depthTransform = {inputs.depthTransform.x, inputs.depthTransform.y,
                                 inputs.depthTransform.z, inputs.depthTransform.w};
 

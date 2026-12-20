@@ -6,7 +6,7 @@
 //   const SparseVolumeTextureUniforms svt = SparseVolumeTextureUnpackUniforms(packed0, packed1);
 //   const float mip = SparseVolumeTextureCalculateMipLevel(svt, ddx(uvw), ddy(uvw), 0.0, svPosition.xy,
 //                                                          frameIndexMod8);
-//   const float4 a = SparseVolumeTextureSample(pageTable, tileA, tileB, tileSampler, svt, uvw,
+//   const float4 a = SparseVolumeTextureSample(pageTable, tileA, tileB, tileASampler, tileBSampler, svt, uvw,
 //                                              SparseVolumeTextureAddressWrap, SparseVolumeTextureAddressWrap,
 //                                              SparseVolumeTextureAddressWrap, mip, 0);
 #pragma once
@@ -133,15 +133,17 @@ int3 SparseVolumeTextureLoadPageTable(Texture3D<uint> pageTable, SparseVolumeTex
     return int3(SparseVolumeTextureGetVoxelCoord(pageTable, uniforms, pageTableCoord, mipLevel));
 }
 
-// tile 텍스처 표본이다(mip 0 — tile 텍스처는 mip이 없다). 속성 0 = A, 1 = B, 그 밖은 0이다.
+// tile 텍스처 표본이다(mip 0 — tile 텍스처는 mip이 없다). 속성 0 = A, 1 = B, 그 밖은 0이다. UE는 두 tile이 sampler
+// 하나를 함께 쓰고 Rocks는 텍스처마다 자기 sampler다(ShaderSystem 7.2절 9항 — 호출자가 같은 desc를 묶는다).
 float4 SparseVolumeTextureSamplePhysicalTileData(Texture3D<float4> tileA, Texture3D<float4> tileB,
-                                                 SamplerState tileSampler, float3 voxelUvw, int attribute) {
+                                                 SamplerState tileASampler, SamplerState tileBSampler, float3 voxelUvw,
+                                                 int attribute) {
     if (attribute == 0) {
-        return tileA.SampleLevel(tileSampler, voxelUvw, 0.0);
+        return tileA.SampleLevel(tileASampler, voxelUvw, 0.0);
     }
 
     if (attribute == 1) {
-        return tileB.SampleLevel(tileSampler, voxelUvw, 0.0);
+        return tileB.SampleLevel(tileBSampler, voxelUvw, 0.0);
     }
 
     return float4(0.0, 0.0, 0.0, 0.0);
@@ -160,10 +162,11 @@ float3 SparseVolumeTextureSamplePageTableSecondMipWrapper(Texture3D<uint> pageTa
 }
 
 float4 SparseVolumeTextureSamplePhysicalTileDataSecondMipWrapper(Texture3D<float4> tileA, Texture3D<float4> tileB,
-                                                                 SamplerState tileSampler, float3 voxelUvw,
+                                                                 SamplerState tileASampler,
+                                                                 SamplerState tileBSampler, float3 voxelUvw,
                                                                  int attribute) {
 #if SPARSE_VOLUME_TEXTURE_SOFTWARE_LINEAR_MIP_FILTERING
-    return SparseVolumeTextureSamplePhysicalTileData(tileA, tileB, tileSampler, voxelUvw, attribute);
+    return SparseVolumeTextureSamplePhysicalTileData(tileA, tileB, tileASampler, tileBSampler, voxelUvw, attribute);
 #else
     return float4(0.0, 0.0, 0.0, 0.0);
 #endif
@@ -179,15 +182,17 @@ float4 SparseVolumeTextureCombineMipSamples(float4 lowerMipSample, float4 upperM
 
 // floor·ceil 두 mip 표본과 frac 보간이다(UE lowering HLSLMaterialTranslator.cpp:16155–16167이 펼치는 순서).
 float4 SparseVolumeTextureSample(Texture3D<uint> pageTable, Texture3D<float4> tileA, Texture3D<float4> tileB,
-                                 SamplerState tileSampler, SparseVolumeTextureUniforms uniforms, float3 uvw,
+                                 SamplerState tileASampler, SamplerState tileBSampler,
+                                 SparseVolumeTextureUniforms uniforms, float3 uvw,
                                  uint addressU, uint addressV, uint addressW, float mipLevel, int attribute) {
     const float3 lowerUvw = SparseVolumeTextureSamplePageTable(pageTable, uniforms, uvw, addressU, addressV, addressW,
                                                                int(floor(mipLevel)));
     const float4 lowerSample =
-        SparseVolumeTextureSamplePhysicalTileData(tileA, tileB, tileSampler, lowerUvw, attribute);
+        SparseVolumeTextureSamplePhysicalTileData(tileA, tileB, tileASampler, tileBSampler, lowerUvw, attribute);
     const float3 upperUvw = SparseVolumeTextureSamplePageTableSecondMipWrapper(pageTable, uniforms, uvw, addressU,
                                                                                addressV, addressW, int(ceil(mipLevel)));
     const float4 upperSample =
-        SparseVolumeTextureSamplePhysicalTileDataSecondMipWrapper(tileA, tileB, tileSampler, upperUvw, attribute);
+        SparseVolumeTextureSamplePhysicalTileDataSecondMipWrapper(tileA, tileB, tileASampler, tileBSampler, upperUvw,
+                                                                  attribute);
     return SparseVolumeTextureCombineMipSamples(lowerSample, upperSample, frac(mipLevel));
 }

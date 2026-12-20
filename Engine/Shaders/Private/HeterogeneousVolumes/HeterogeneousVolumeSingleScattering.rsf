@@ -1161,18 +1161,18 @@ void HeterogeneousVolumeVoxelGridRasterizeCompute(uint3 groupId : SV_GroupID, ui
         return;
     }
 
-    const uint linear = HeterogeneousVolumeGridRasterTilesOutput[2u * tile];
+    const uint linearIndex = HeterogeneousVolumeGridRasterTilesOutput[2u * tile];
     const uint offset = HeterogeneousVolumeGridRasterTilesOutput[2u * tile + 1u];
     const uint3 gridResolution = hvGridTop.xyz;
     float3 low;
     float3 high;
-    HeterogeneousVolumeGridCellBounds(HeterogeneousVolumeGridCellOf(linear, gridResolution), hvGridMin.xyz, hvGridSize.xyz,
+    HeterogeneousVolumeGridCellBounds(HeterogeneousVolumeGridCellOf(linearIndex, gridResolution), hvGridMin.xyz, hvGridSize.xyz,
                                       gridResolution, low, high);
     if (any(hvGridVolumeMin.xyz > high) || any(low > hvGridVolumeMax.xyz)) {
         return;
     }
 
-    const uint top = HeterogeneousVolumeGridTopOutput[linear];
+    const uint top = HeterogeneousVolumeGridTopOutput[linearIndex];
     const bool indirection = hvGridControl.y != 0u;
     const uint bottomResolution = hvGridControl.x;
     uint resolution = HeterogeneousVolumeGridCellResolution(top);
@@ -1241,7 +1241,7 @@ void HeterogeneousVolumeVoxelGridRasterizeCompute(uint3 groupId : SV_GroupID, ui
         }
     }
 
-    const uint slotIndex = indirection ? HeterogeneousVolumeGridCellIndex(top) + offset : linear;
+    const uint slotIndex = indirection ? HeterogeneousVolumeGridCellIndex(top) + offset : linearIndex;
     if (thread == 0u) {
         uint slot = indirection ? HeterogeneousVolumeGridIndirectionOutput[slotIndex] : top;
         const bool wasAllocated = HeterogeneousVolumeGridCellAllocated(slot);

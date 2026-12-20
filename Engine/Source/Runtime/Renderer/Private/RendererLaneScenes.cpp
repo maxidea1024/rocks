@@ -26,7 +26,7 @@ Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTabl
 
     // 엔진이 싣는 외부 업스케일러다(Docs/Design/Renderer 50.6절 5 등록). 지원 안 함도 등록되고
     // 고르기가 Unsupported로 알린다. Close가 놓으므로 다시 열면 다시 등록된다.
-    auto fsr = UniquePtr<FsrUpscaler>::TryMake(allocator_, allocator_);
+    auto fsr = UniquePtr<FsrUpscaler>::TryMake(allocator_, allocator_, &shaders);
     if (!fsr) {
         Log::Error(LogRenderer, "The FSR upscaler could not be created: {Error}",
                    ErrorCodeName(fsr.Error()));

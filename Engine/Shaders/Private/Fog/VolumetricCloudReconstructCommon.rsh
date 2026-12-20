@@ -240,6 +240,9 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
 // 없으면 화면 UV의 추적 bilinear다. 이웃 찾기·상자 제약·유한 검사·깊이 Fixup은 없고 1/2 깊이를 읽지 않는다(UE와
 // 같다).
 void VolumetricCloudReconstructShadeFull(float4 svPosition, out float4 outColor, out float2 outDepth) {
+    // FXC는 이른 return 경로의 out 인자를 미초기화로 보므로(X4000) 먼저 채운다.
+    outColor = float4(0.0, 0.0, 0.0, 0.0);
+    outDepth = float2(0.0, 0.0);
     const float2 screenUv = svPosition.xy * cloudReconstructSize.zw;
     float2 traceUv = screenUv;
     if (cloudReconstructControl.z != 0u) {

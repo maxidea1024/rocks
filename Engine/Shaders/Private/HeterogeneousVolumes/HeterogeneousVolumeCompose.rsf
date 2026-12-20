@@ -25,7 +25,7 @@ static const float HeterogeneousVolumeComposeMinDeviceZ = 0.000000000001;
 
 float4 HeterogeneousVolumeComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
     const int factor = max(HeterogeneousVolumeComposeRoot.factors.x, 1);
-    float4 radiance = heterogeneousVolumeRadiance.Load(int3(int2(svPosition.xy) / factor, 0));
+    float4 radiance = heterogeneousVolumeRadiance.Load(int3(int2(uint2(svPosition.xy) / uint(factor)), 0));
     const int record = HeterogeneousVolumeComposeRoot.factors.z;
     if (HeterogeneousVolumeComposeRoot.factors.w != 0) {
         radiance.a = 1.0;
@@ -46,5 +46,5 @@ float4 HeterogeneousVolumeComposePixel(float4 svPosition : SV_Position) : SV_Tar
 
 float4 HeterogeneousVolumeHoldoutComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
     const int factor = max(HeterogeneousVolumeComposeRoot.factors.y, 1);
-    return float4(0.0, 0.0, 0.0, heterogeneousVolumeHoldout.Load(int3(int2(svPosition.xy) / factor, 0)));
+    return float4(0.0, 0.0, 0.0, heterogeneousVolumeHoldout.Load(int3(int2(uint2(svPosition.xy) / uint(factor)), 0)));
 }

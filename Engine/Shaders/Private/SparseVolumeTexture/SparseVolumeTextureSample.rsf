@@ -30,12 +30,12 @@ void SparseVolumeTextureSampleCompute(uint3 groupId : SV_GroupID, uint groupInde
     const float4 input = asfloat(sparseVolumeSampleInputs.Load4(index << 4u));
     const float4 a =
         SparseVolumeTextureSample(sparseVolumeSamplePageTable, sparseVolumeSampleTileA, sparseVolumeSampleTileB,
-                                  sparseVolumeSampleTileASampler, uniforms, input.xyz, control.x, control.y, control.z,
-                                  input.w, 0);
+                                  sparseVolumeSampleTileASampler, sparseVolumeSampleTileBSampler, uniforms, input.xyz,
+                                  control.x, control.y, control.z, input.w, 0);
     const float4 b =
         SparseVolumeTextureSample(sparseVolumeSamplePageTable, sparseVolumeSampleTileA, sparseVolumeSampleTileB,
-                                  sparseVolumeSampleTileASampler, uniforms, input.xyz, control.x, control.y, control.z,
-                                  input.w, 1);
+                                  sparseVolumeSampleTileASampler, sparseVolumeSampleTileBSampler, uniforms, input.xyz,
+                                  control.x, control.y, control.z, input.w, 1);
     sparseVolumeSampleResults.Store4(index << 5u, asuint(a));
     sparseVolumeSampleResults.Store4((index << 5u) + 16u, asuint(b));
 }

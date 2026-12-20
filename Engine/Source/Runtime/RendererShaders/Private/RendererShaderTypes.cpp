@@ -79,6 +79,10 @@ constexpr char HeterogeneousVolumePreshadedSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumePreshaded.rsf";
 constexpr char HeterogeneousVolumeVoxelGridSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGrid.rsf";
+constexpr char HeterogeneousVolumeVoxelGridShadowSource[] =
+    "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGridShadow.rsf";
+constexpr char HeterogeneousVolumeVoxelGridMajorantSource[] =
+    "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGridMajorant.rsf";
 constexpr char HeterogeneousVolumeVoxelGridDebugSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGridDebug.rsf";
 constexpr char UpdateSparseVolumeTextureSource[] =
@@ -1593,7 +1597,7 @@ constexpr shader::ShaderParameterLayout HeterogeneousVolumeVoxelGridShadowLayout
 
 constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeVoxelGridShadowMapCompute() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
-        HeterogeneousVolumeVoxelGridShadowMapComputeType, HeterogeneousVolumeVoxelGridSource,
+        HeterogeneousVolumeVoxelGridShadowMapComputeType, HeterogeneousVolumeVoxelGridShadowSource,
         "HeterogeneousVolumeVoxelGridShadowMapCompute", shader::ShaderStageCompute,
         shader::ShaderTypeOwner::Engine);
     desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
@@ -1613,7 +1617,7 @@ constexpr shader::ShaderTypeDesc
 MakeHeterogeneousVolumeVoxelGridMajorantType(const shader::ShaderTypeName& type,
                                              const char* entry) noexcept {
     shader::ShaderTypeDesc desc =
-        shader::MakeShaderTypeDesc(type, HeterogeneousVolumeVoxelGridSource, entry,
+        shader::MakeShaderTypeDesc(type, HeterogeneousVolumeVoxelGridMajorantSource, entry,
                                    shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
     desc.requiredFeatures = shader::ShaderFeatureCompute;
     desc.parameterLayouts = HeterogeneousVolumeVoxelGridMajorantLayouts;

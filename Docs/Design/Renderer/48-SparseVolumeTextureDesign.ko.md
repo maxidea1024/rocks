@@ -77,7 +77,7 @@ UE sparse volume texture(SVT)를 들인다. 47.2절(HV 결정)이 "SVT는 별도
   - 에셋 객체와 쿠킹 데이터 타입: Texture 모듈(`Texture/SparseVolumeTexture.h`). Texture 계층 밖의 에셋 객체다(UE와 같다).
   - 빌더(provider·dense → page·mip·테두리·파생·tile 압축): Developer/TextureTools. 쿠커와 시험이 함께 쓴다.
   - GPU 자원·스트리밍·올리기 CS·page table 고치기: Renderer. UE는 RHI 때문에 Engine에 두지만 Rocks는 GPU 자원을 렌더러가 가진다.
-  - 셰이더 include: `Engine/Shaders/Private/SparseVolumeTexture/SparseVolumeTextureCommon.rsh`.
+  - 셰이더 include: `Engine/Shaders/Private/SparseVolumeTexture/SparseVolumeTextureCommon.rsh`. UE는 tile A·B가 sampler 하나를 함께 쓰고 Rocks는 텍스처마다 자기 sampler라(ShaderSystem 7.2절 9항) 표본 함수가 sampler 둘을 받는다(개정 514 — 호출자는 같은 desc를 묶는다).
 - **D3 세션 몫.**
   - 이 세션(렌더): SVT1 데이터 모델·빌더, SVT2 GPU 자원, SVT3 스트리밍, SVT4 셰이더 표본·머티리얼 binding, SVT6 컨트롤러·보기·시각화, HV8.
   - 에셋 빌드 세션: SVT5 쿠킹 단계(빌더 호출·bulk 기록·파생 캐시)와 OpenVDB 가져오기(외부 lib OpenVDB를 ThirdParty에 — 에디터·쿠커 전용, 런타임에 들어가지 않음)·가져오기 창. 빌더 자체는 이 세션이 SVT1에서 먼저 만들어 시험이 쿠킹을 기다리지 않게 한다.
@@ -178,7 +178,7 @@ UE 대응: StreamingManager.cpp:618–835(추가·root 올리기)·:1680–1825(
    - tile마다 대상 slot 좌표(8|8|8). 속성마다 occupancy word(tile당 183, 묶음 끝에 0 word 하나 — CS가 마지막 64 voxel에서 word 183을 읽는다, UE는 다음 tile·버퍼 밖을 읽는다), tile 데이터 시작 voxel index, voxel 바이트(속성 형식 그대로 이어 붙이고 끝을 4 byte로 채움).
    - null tile은 occupancy 0·voxel 0개 tile로 첫 묶음 맨 앞에 넣는다(UE와 같다).
    - 버퍼는 모두 raw(ByteAddressBuffer)다. UE는 voxel을 typed buffer(`Buffer<float4>`)로 읽지만 GLES·Vulkan의 texel buffer 형식이 RGB10A2·RG11B10·BGRA8 등을 보장하지 않으므로 CS가 속성 형식 번호로 바이트를 푼다(1·2 byte voxel은 담은 word를 읽어 자른다). 푼 값은 `ReadSparseVolumeVoxel`과 같다.
-8. **CS**(`Engine/Shaders/Private/SparseVolumeTexture/UpdateSparseVolumeTexture.rsf`, 엔진 CS).
+8. **CS**(`Engine/Shaders/Private/SparseVolumeTexture/UpdateSparseVolumeTexture.rsf`, 엔진 CS). 개정 514: 두 타입은 자기 파라미터 묶음만 공급받으므로 생성 선언 include를 올리기 퍼뮤테이션 define(`SPARSE_VOLUME_TEXTURE_UPLOAD_FORMAT`)으로 가른다(SkyAtmospherePass의 MSAA와 같은 방식).
    - `SparseVolumeTextureUploadTilesCompute`(64 thread, group당 tile 하나, group 수 = min(tile 수, 65535)이고 넘으면 group이 tile을 건너 돈다): UE `CopyToTileDataTexture`와 같은 occupancy prefix sum. 속성마다 dispatch 하나(UE는 A·B 마스크 퍼뮤테이션으로 한 번 — 형식 퍼뮤테이션 곱을 피한다). 빈 voxel은 **양자화한 fallback**을 쓴다(정정 — UE는 양자화 전 값을 unorm 텍스처에 써서 하드웨어 반올림이 CPU `Load`의 버림과 다르다).
    - `SparseVolumeTexturePageTableUpdateCompute`(64 thread): (좌표, 항목) 목록을 page table mip 하나의 RWTexture3D<uint>에 쓴다(mip마다 dispatch 하나).
 9. **표와 실행.**

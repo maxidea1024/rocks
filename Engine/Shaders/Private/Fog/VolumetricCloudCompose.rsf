@@ -199,15 +199,19 @@ float4 VolumetricCloudComposeShadeMinMax(float2 pixelCenter, float sceneDeviceZ)
     const float disableKm = cloudReconstructHistory.z;
     const bool allFront = all(frontKm <= closestKm);
     const bool allFar = all(sceneKm >= disableKm) && all(closestKm >= disableKm) && all(furthestKm >= disableKm);
+    // FXC는 discard 뒤 이른 return을 미초기화로 보므로(X4000) 값 하나로 한 번 돌려준다.
+    float4 composed;
     if (allFront && (rangeKm < VolumetricCloudComposeBilinearRangeKm || allFar)) {
-        return VolumetricCloudComposeBilinear(coord0, offset);
+        composed = VolumetricCloudComposeBilinear(coord0, offset);
+    } else {
+        // 경계: 고른 텍셀의 closest 또는 furthest 결과다. 늦은 안개는 그 텍셀의 전체 해상도 픽셀과 고른 깊이로
+        // 덮는다(UE ApplyFogToCloudFromUVsAndDepth :762–769).
+        const float4 result = selectedClosest ? cloudSecondary.Load(int3(coord, 0)) : cloudColor.Load(int3(coord, 0));
+        const float2 fogPixel = float2(coord) * VolumetricCloudComposeFullResolutionScale + viewRectMin;
+        composed = VolumetricCloudLateFog(fogPixel, selectedKm, result);
     }
 
-    // 경계: 고른 텍셀의 closest 또는 furthest 결과다. 늦은 안개는 그 텍셀의 전체 해상도 픽셀과 고른 깊이로 덮는다
-    // (UE ApplyFogToCloudFromUVsAndDepth :762–769).
-    const float4 result = selectedClosest ? cloudSecondary.Load(int3(coord, 0)) : cloudColor.Load(int3(coord, 0));
-    const float2 fogPixel = float2(coord) * VolumetricCloudComposeFullResolutionScale + viewRectMin;
-    return VolumetricCloudLateFog(fogPixel, selectedKm, result);
+    return composed;
 }
 
 #if defined(MSAA_SAMPLE_COUNT)

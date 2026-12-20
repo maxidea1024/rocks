@@ -174,7 +174,7 @@ float HeterogeneousVolumeAvsmSampleBinary(uint indirectionAt, uint mapBase, floa
         int low = -1;
         int high = count - 1;
         [loop] while (high - low > 1) {
-            const int middle = (low + high + 1) / 2;
+            const int middle = int(uint(low + high + 1) >> 1u);
             const float2 sample = HeterogeneousVolumeAvsmLoadSample(bottom + uint(middle), indirection);
             if (shadowZ < sample.x) {
                 high = middle;
@@ -238,12 +238,15 @@ float HeterogeneousVolumeAvsmSampleVectorized(uint indirectionAt, uint mapBase, 
 
 // 면 그림자 거리다: directional은 평면 거리 L·P + 평면.w, 아니면 |P − O_f|다.
 float HeterogeneousVolumeShadowDepth(float4 header, uint base, float3 P) {
+    float depth;
     if (HeterogeneousVolumeShadowDirectional(header)) {
         const float4 plane = HETEROGENEOUS_VOLUME_SHADOW_DATA[base + 9u];
-        return dot(plane.xyz, P) + plane.w;
+        depth = dot(plane.xyz, P) + plane.w;
+    } else {
+        depth = length(P - HETEROGENEOUS_VOLUME_SHADOW_DATA[base + 8u].xyz);
     }
 
-    return length(P - HETEROGENEOUS_VOLUME_SHADOW_DATA[base + 8u].xyz);
+    return depth;
 }
 
 // AVSM 면 하나의 투과율이다(UE AVSM_SampleTransmittance의 면 몫 — w ≤ 0이거나 (all(s > 0) ∨ all(s.xy < 1))가

@@ -451,7 +451,7 @@ TEST(ShaderFormat_DefinitionDigestFollowsFileBytes) {
     CHECK(first.hash == ContentHasher::Hash(original.View()));
 
     const char* const changes[][2] = {
-        {"\"storageImages\": 4,", "\"storageImages\": 3,"},
+        {"\"storageImages\": 8,", "\"storageImages\": 7,"},
         {"\"hlsl2021\": true", "\"hlsl2021\": false"},
         {"\"version\": 7 }", "\"version\": 8 }"},
         {"\"bindingConvention\": 1,", "\"bindingConvention\":  1,"},

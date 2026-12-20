@@ -1797,7 +1797,7 @@ struct alignas(16) EditorPickConstants {
     // (kind | status << 8, 결과 항목 용량, GPU Scene 행 수, 사각형 행 group 수)다.
     shader::ShaderUint4 info;
     // 점 요청의 클릭 픽셀(x, y)과 0, 0이다.
-    shader::ShaderUint4 point;
+    shader::ShaderUint4 clickPoint;
     // hit proxy 깊이 → view 거리 변환(View invDeviceZToWorldZTransform과 같은 식)이다.
     shader::ShaderFloat4 depthTransform;
 };

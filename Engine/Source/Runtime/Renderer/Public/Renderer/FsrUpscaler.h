@@ -66,8 +66,10 @@ inline constexpr uint32 FsrPersistentTextureCount =
 
 class ROCKS_RENDERER_API FsrUpscaler final : public TemporalUpscalerAdapter {
 public:
-    // allocator는 context·자원 지도·반납 목록이 쓴다(어댑터보다 오래 산다).
-    explicit FsrUpscaler(Allocator& allocator) noexcept;
+    // allocator는 context·자원 지도·반납 목록이 쓴다(어댑터보다 오래 산다). engineShaders는 장치
+    // 형식의 Ready 엔진 셰이더 집합이고 생성 때만 읽는다: FSR 항목이 없으면(형식 거르기 —
+    // D3D11_SM5·GLES, 50.6절 2) 지원 안 함이다. null이면 장치 능력만 본다(시험).
+    explicit FsrUpscaler(Allocator& allocator, const ShaderSet* engineShaders = nullptr) noexcept;
     ~FsrUpscaler() override;
 
     FsrUpscaler(const FsrUpscaler&) = delete;
@@ -75,8 +77,8 @@ public:
 
     TemporalUpscalerMethod Method() const noexcept override;
 
-    // compute·확장 storage image 형식·typed UAV 확장 읽기·범위 view가 모두 있어야 지원이다(50.6절
-    // UP2c — OpenGL ES는 거짓).
+    // compute·확장 storage image 형식·typed UAV 확장 읽기·범위 view가 모두 있고 엔진 집합에 FSR
+    // 항목이 있어야 지원이다(50.6절 UP2c — OpenGL ES·D3D11은 거짓).
     UpscalerCaps QueryCaps(const graphics::DeviceCaps& caps) const noexcept override;
 
     // fraction [1/3, 1]의 render 크기다(FFX 품질 모드 범위 — 밖이면 InvalidArgument).
@@ -132,6 +134,7 @@ private:
     Array<RenderHandle> pendingRetire_;
     Shaders shaders_;
     UpscalerInputPasses inputPasses_;
+    bool engineShadersPresent_ = true;
     bool retireFailureLogged_ = false;
     bool missingShadersLogged_ = false;
 };

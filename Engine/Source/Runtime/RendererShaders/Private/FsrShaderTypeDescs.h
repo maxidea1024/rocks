@@ -32,11 +32,13 @@ inline constexpr char RcasSource[] = "/Engine/Private/PostProcess/Fsr/FsrRcas.rs
 inline constexpr char GenerateReactiveSource[] =
     "/Engine/Private/PostProcess/Fsr/FsrGenerateReactive.rsf";
 
-// GLES는 FSR 내부 storage image 형식(R16Float·RG16Float·R8Unorm)이 ES image 형식에 없어 컴파일하지
-// 않는다(50.6절 2 — QueryCaps 거짓).
+// GLES는 FSR 내부 storage image 형식(R16Float·RG16Float·R8Unorm)이 ES image 형식에 없고, D3D11은
+// FXC가 FFX 원문을 컴파일하지 못해(지역 배열 l-value X3550·out 인자 X3508 — 개정 514) 컴파일하지
+// 않는다(50.6절 2 — 엔진 집합에 항목이 없어 QueryCaps 거짓).
 inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
                           const shader::ShaderFormatFacts& format) noexcept {
-    return format.backend != shader::ShaderBackend::OpenGL;
+    return format.backend != shader::ShaderBackend::OpenGL &&
+           format.backend != shader::ShaderBackend::D3D11;
 }
 
 inline constexpr shader::ShaderParameterLayout PrepareMotionLayouts[] = {

@@ -94,13 +94,13 @@ float3 HeterogeneousVolumeGridDebugScattering(uint voxel, bool hit) {
                                                     heterogeneousVolumeGridDebugScattering[2u * voxel + 1u]));
 }
 
-// top 칸 linear의 majorant다(UE GetMajorantData — 칸 수 밖이면 0, 47.5f절).
-float HeterogeneousVolumeGridDebugMajorantAt(HeterogeneousVolumeGridDebugGrid grid, uint linear) {
-    if (linear >= grid.majorantCount) {
+// top 칸 linearIndex의 majorant다(UE GetMajorantData — 칸 수 밖이면 0, 47.5f절).
+float HeterogeneousVolumeGridDebugMajorantAt(HeterogeneousVolumeGridDebugGrid grid, uint linearIndex) {
+    if (linearIndex >= grid.majorantCount) {
         return 0.0;
     }
 
-    return asfloat(heterogeneousVolumeGridDebugMajorant[2u * linear + 1u]);
+    return asfloat(heterogeneousVolumeGridDebugMajorant[2u * linearIndex + 1u]);
 }
 
 // 점 P가 든 top 칸의 majorant다(UE EvalMajorant — u = 1은 마지막 칸, 47.5f절 결정).
