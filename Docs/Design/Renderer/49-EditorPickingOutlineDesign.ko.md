@@ -192,7 +192,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 514 | 2026-12-20 | 묶음 끝 쿠킹: 셰이더 상수 `point`(HLSL 예약어)를 `clickPoint`로. 같은 개정에 47.5f절 voxel 격자 원문 나누기·48.8절 include 가르기·sampler 둘, 50.6절 D3D11 FSR 거르기. |
+| 514 | 2026-12-20 | 묶음 끝 쿠킹: 셰이더 상수 `point`(HLSL 예약어)를 `clickPoint`로. 같은 개정에 47.5f절 voxel 격자 원문 나누기·48.8절 include 가르기·sampler 둘, 50.6절 D3D11 FSR 거르기, 34.2절 D3D11 지형 PS forward SSR 제외·7.4절 표 밖 자원, sky light capture CS 안개 holdout 제외(GLES uniform 상한). |
 | 513 | 2026-12-20 | 묶음 리뷰 반영: 모든 실패 길에서 요청마다 거부 결과(`FinishFrame`·`PostRejectedEditorPick`·RenderBase `PostReadbackResult`), 결과 텍스처가 장치 2D 상한을 넘으면 거부(49.4절). |
 | 512 | 2026-12-20 | SP-RN2c 편집 요소 hit proxy(49.8절 — Strata ST9c1 요청: TriggerBox·Volume wire·화살표·billboard 고르기): 단순 요소 `hitProxy` id, 요소 색 bit 31, `SIMPLE_ELEMENT_HIT_PROXY` permutation, 모음 CS 가상 행, 결과 형식 2(packet 프레임·elements), WorldIntegration visualizer id·고리·`FindVisualizerComponent` |
 | 494 | 2026-12-19 | 장 신설: UE hit proxy·선택 외곽선 확인, SP-RN2a(요청·결과·hit proxy pass·모음 CS·readback tag)·SP-RN2b(flag·선택 깊이·외곽선 합성) 세부. 구현에서 정정: 깊이는 장면 깊이 형식·1표본, 사각형 모음은 원자 연산 없는 단계 다섯(`EditorPickCompute` permutation), 선택 깊이는 따로 된 셰이더 타입·hit proxy 항목 재묶음, 반투명은 `HitProxyTranslucent` pass, 게시 API에 executed, 결과 쓰기(`EncodeEditorPickResult`), 게임 쪽 선택·찾기 API |

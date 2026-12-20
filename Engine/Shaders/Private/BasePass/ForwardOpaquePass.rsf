@@ -22,6 +22,13 @@
 #ifndef FORWARD_SCREEN_SPACE_REFLECTIONS
 #define FORWARD_SCREEN_SPACE_REFLECTIONS 0
 #endif
+// D3D11 형식의 지형 정점 입력은 forward SSR을 컴파일하지 않는다(34.2절 RS10d, 개정 514): typed buffer도 SRV로 세는
+// D3D11에서 Forward+ 조명 11·DBuffer 3·heightmap 1에 SSR 2장을 더하면 17장으로 결정 RN13의 16장을 넘는다. 지형은
+// 대개 SSR 거칠기 컷(r ≤ 0.5 × MaxRoughness) 밖이다.
+#if FORWARD_SCREEN_SPACE_REFLECTIONS && defined(ROCKS_BACKEND_D3D11) && defined(VERTEX_INPUT_TERRAIN)
+#undef FORWARD_SCREEN_SPACE_REFLECTIONS
+#define FORWARD_SCREEN_SPACE_REFLECTIONS 0
+#endif
 #if FORWARD_SCREEN_SPACE_REFLECTIONS
 #include "/Engine/Private/BasePass/ForwardScreenSpaceReflections.rsh"
 #endif
