@@ -1,6 +1,7 @@
 #include "NvidiaDlssSettings.h"
 
 #include <Config/CVar.h>
+#include <Config/CVarAccess.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Memory.h>
@@ -36,8 +37,18 @@ Result<void> RegisterNvidiaDlssSettings(config::ConfigContext& context) noexcept
     return context.Register(ProjectIdVar);
 }
 
-Result<void> ReadNvidiaDlssIdentity(NvidiaDlssIdentity& out) noexcept {
+Result<void> ReadNvidiaDlssIdentity(const config::ConfigContext* config,
+                                    NvidiaDlssIdentity& out) noexcept {
     out = NvidiaDlssIdentity{};
+    if (config == nullptr) {
+        Log::Info(LogNvidiaDlss, "NVIDIA DLSS found no host settings; the Dlss temporal upscaler "
+                                 "is unsupported");
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 모듈 Startup 스레드가 설정에 묶여 있다고 가정하지 않는다(부팅 값은 봉인 뒤 snapshot마다
+    // 같다).
+    const cvar::SnapshotBinding binding{config->Acquire()};
     const StringView projectId = ProjectIdVar.Get();
     if (projectId.IsEmpty()) {
         Log::Warning(LogNvidiaDlss, "NVIDIA DLSS needs render.dlss.project_id; the Dlss temporal "

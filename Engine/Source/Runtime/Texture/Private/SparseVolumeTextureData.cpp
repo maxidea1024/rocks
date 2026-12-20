@@ -13,6 +13,7 @@ int32 SvtRoundUpToPowerOfTwo(int32 value) noexcept {
     while (result < value) {
         result <<= 1;
     }
+
     return result;
 }
 
@@ -76,7 +77,12 @@ Result<void> AlignSparseVolumeTextureHeader(SparseVolumeTextureHeader& header,
 
 Result<void> ValidateSparseVolumeTextureHeader(const SparseVolumeTextureHeader& header) noexcept {
     for (int32 attribute = 0; attribute < graphics::SparseVolumeAttributeCount; ++attribute) {
+        // 0은 Unknown(속성 없음 — UE PF_Unknown)이다. PixelFormatFromNumber는 0을 받지 않는다.
         const uint8 number = attribute == 0 ? header.formatA : header.formatB;
+        if (number == 0) {
+            continue;
+        }
+
         auto format = graphics::PixelFormatFromNumber(number);
         if (!format || !graphics::IsSparseVolumeTextureFormat(format.Value())) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -107,6 +113,7 @@ int32 SparseVolumeTextureMipCount(const IntVec3& aabbMin, const IntVec3& aabbMax
         resolution = resolution / 2;
         ++levels;
     }
+
     return levels;
 }
 

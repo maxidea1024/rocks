@@ -38,7 +38,8 @@ public:
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        const bool identified = static_cast<bool>(ReadNvidiaDlssIdentity(identity_));
+        const bool identified = static_cast<bool>(
+            ReadNvidiaDlssIdentity(context.Services().Find<config::ConfigContext>(), identity_));
         ActiveIdentity = &identity_;
         upscalers_ = context.Services().Find<render::TemporalUpscalerRegistry>();
         if (upscalers_ != nullptr &&

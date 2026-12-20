@@ -368,7 +368,8 @@ void SparseVolumeTextureStreamingInstance::ComputeLowestMipLevelInBandwidthBudge
     int64 previousBandwidth = 0;
     for (int32 mip = mipCount - 1; mip >= 0; --mip) {
         const double size = double(mipStreamingSizes_[usize(mip)]);
-        const int64 bandwidth = CeilToInt64(size * double(math::Max(1.0f, estimatedFrameRate_)));
+        const int64 bandwidth =
+            CeilToInt64(double(float(size) * math::Max(1.0f, estimatedFrameRate_)));
         if (bandwidth > budget) {
             const int64 fromPrevious = bandwidth - previousBandwidth;
             const int64 toLimit = budget - previousBandwidth;
@@ -388,7 +389,7 @@ int64 SparseVolumeTextureStreamingInstance::RequestedBandwidth(bool zeroIfBlocki
     }
 
     const int64 size = StreamingSize(lowestRequestedMip_);
-    return Discretize(CeilToInt64(double(size) * double(math::Max(1.0f, estimatedFrameRate_))));
+    return Discretize(CeilToInt64(double(float(size) * math::Max(1.0f, estimatedFrameRate_))));
 }
 
 bool SparseVolumeTextureStreamingInstance::IsFrameInWindow(float frame) const noexcept {
@@ -404,8 +405,9 @@ bool SparseVolumeTextureStreamingInstance::IsFrameInWindow(float frame) const no
 float SparseVolumeTextureStreamingInstance::PrefetchMipLevel(float requestedMip,
                                                              float percentage) const noexcept {
     const int64 requestedSize = StreamingSize(requestedMip);
+    // UE는 int64 × float를 float로 곱한다(대역 식도 같다 — 1000 × 0.4f는 400, double이면 401).
     const int64 prefetchSize =
-        Discretize(CeilToInt64(double(requestedSize) * double(UeClamp(percentage, 0.0f, 1.0f))));
+        Discretize(CeilToInt64(double(float(requestedSize) * UeClamp(percentage, 0.0f, 1.0f))));
     // 위 mip부터 내려가며 크기가 prefetchSize에 닿는 실수 mip을 찾는다.
     int64 previousSize = 0;
     for (int32 mip = int32(mipStreamingSizes_.Size()) - 1; mip >= 0; --mip) {

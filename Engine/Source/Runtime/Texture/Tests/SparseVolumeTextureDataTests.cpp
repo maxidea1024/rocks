@@ -174,7 +174,10 @@ TEST(SparseVolumeTexture_RegistrationAndDefaults) {
         auto staticSvt = types.Acquire(TypeIdOf<StaticSparseVolumeTexture>());
         auto animated = types.Acquire(TypeIdOf<AnimatedSparseVolumeTexture>());
         auto frame = types.Acquire(TypeIdOf<SparseVolumeTextureFrameData>());
-        REQUIRE(base && staticSvt && animated && frame);
+        REQUIRE(base);
+        REQUIRE(staticSvt);
+        REQUIRE(animated);
+        REQUIRE(frame);
         CHECK(HasFlag(base.Value().Schema().flags, TypeFlags::Abstract));
         CHECK(!HasFlag(staticSvt.Value().Schema().flags, TypeFlags::Abstract));
         CHECK(base.Value().Schema().baseType == TypeIdOf<Asset>());

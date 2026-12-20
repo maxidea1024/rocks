@@ -851,27 +851,33 @@ TEST(RenderLane_PostReadbackResultNotifiesWithTag) {
     TestProcessor processor;
     RenderLane lane(allocator, device);
     REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+    // 시작한 lane은 어느 길로 끝나든 Shutdown한다(돌고 있는 lane을 없애면 Fatal) — 단언은 CHECK로
+    // 잇는다.
     constexpr uint64 Tag = 0x4B434950u;
     const uint8 bytes[3] = {7, 8, 9};
     auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(bytes, sizeof(bytes)));
-    REQUIRE(blob);
-    auto posted = lane.PostReadbackResult(Move(blob.Value()), Tag);
-    REQUIRE(posted);
-    Array<RenderNotice> notices(allocator);
-    REQUIRE(lane.Notices().TakeAll(notices));
-    bool seen = false;
-    for (const RenderNotice& notice : notices) {
-        seen = seen ||
-               (notice.kind == RenderNoticeKind::ReadbackReady && notice.error == ErrorCode::None &&
-                notice.frame == posted.Value() && notice.value == Tag);
+    CHECK(blob);
+    if (blob) {
+        auto posted = lane.PostReadbackResult(Move(blob.Value()), Tag);
+        CHECK(posted);
+        Array<RenderNotice> notices(allocator);
+        CHECK(lane.Notices().TakeAll(notices));
+        bool seen = false;
+        for (const RenderNotice& notice : notices) {
+            seen = seen || (notice.kind == RenderNoticeKind::ReadbackReady &&
+                            notice.error == ErrorCode::None && posted &&
+                            notice.frame == posted.Value() && notice.value == Tag);
+        }
+
+        CHECK(seen);
+        if (posted) {
+            auto result = lane.TakeReadback(posted.Value());
+            CHECK(result && result.Value().Size() == 3 && result.Value().View()[2] == 9);
+            CHECK(lane.TakeReadback(posted.Value()).Error() == ErrorCode::NotFound);
+        }
     }
 
-    CHECK(seen);
-    auto result = lane.TakeReadback(posted.Value());
-    REQUIRE(result);
-    REQUIRE(result.Value().Size() == 3);
-    CHECK(result.Value().View()[2] == 9);
-    CHECK(lane.TakeReadback(posted.Value()).Error() == ErrorCode::NotFound);
+    CHECK(lane.Shutdown());
 }
 
 // 사각형 갱신(6.2절 개정 85)은 lane FIFO에서 전체 갱신 뒤에 장치 UpdateTextureRegion이 되고 사각형·
