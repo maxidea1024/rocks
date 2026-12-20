@@ -285,10 +285,10 @@ constexpr bool VolumetricCloudSceneEmptySpace(VolumetricCloudSceneMode mode) noe
 }
 
 // 장면 CL local 광원 run 수, 광원을 두는 run인가, 그 광원(cm·선형 색·반경 — 바닥 1 km 층 아래 50 m,
-// 산란 배율 1, 그림자 없음)이다(44.5h절 VC7b).
+// 산란 배율 1, 그림자 없음 — 색은 개정 515에서 10⁹, 10⁸은 밝아진 텍셀이 7%였다)이다(44.5h절 VC7b).
 inline constexpr rocks::uint32 VolumetricCloudLocalLightSceneRunCount = 2;
 inline const rocks::Vec3d VolumetricCloudLocalLightPosition(0.0, 0.0, 95000.0);
-inline constexpr double VolumetricCloudLocalLightLevel = 1.0e8;
+inline constexpr double VolumetricCloudLocalLightLevel = 1.0e9;
 inline constexpr double VolumetricCloudLocalLightRadius = 200000.0;
 
 constexpr bool VolumetricCloudSceneLocalLight(VolumetricCloudSceneMode mode) noexcept {
@@ -342,8 +342,6 @@ inline constexpr rocks::uint32 VolumetricCloudRealTimeCaptureSceneRunCount = 7;
 inline constexpr rocks::uint32 VolumetricCloudRealTimeSlicedFrames = 17;
 inline const rocks::Vec3d VolumetricCloudRealTimeLowerHemisphere(8.0, 4.0, 2.0);
 inline constexpr double VolumetricCloudRealTimeLowerHemisphereCoverage = 0.75;
-// capture 표면 run의 아래 face 평균이 표면 강도 0 run보다 이만큼(비율) 어두워야 한다.
-inline constexpr double VolumetricCloudCaptureSurfaceDarkening = 0.05;
 // 반사 capture 영향 반경(cm)과 맵 공간 run의 주 카메라(cm — capture(원점)에서 옆으로 30 km)다.
 inline constexpr double VolumetricCloudCaptureInfluenceRadius = 100000.0;
 inline const rocks::Vec3d VolumetricCloudCaptureShadowCamera(3000000.0, 0.0, 0.0);

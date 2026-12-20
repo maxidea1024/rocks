@@ -127,14 +127,17 @@ graphics::PipelineBindingNames VolumetricCloudComposeBindingNames() noexcept {
 template <typename Parameters>
 const Parameters*
 FillVolumetricCloudComposeParameters(Parameters* parameters, GraphTexture sceneDepth,
-                                     GraphTexture cloudColor, GraphTexture cloudDepth,
-                                     GraphTexture cloudSecondary,
+                                     GraphTexture gbufferB, GraphTexture cloudColor,
+                                     GraphTexture cloudDepth, GraphTexture cloudSecondary,
                                      const VolumetricCloudComposeFogInputs& fog) noexcept {
     if (parameters == nullptr) {
         return nullptr;
     }
 
     parameters->sceneDepth.texture = sceneDepth;
+    // GBuffer가 없는 view는 셰이더가 읽지 않으므로(물 판정 1 — 모든 픽셀) 구름 색을 그 자리에
+    // 묶는다.
+    parameters->gbufferB.texture = gbufferB.IsNull() ? cloudColor : gbufferB;
     parameters->cloudColor.texture = cloudColor;
     parameters->cloudColor.sampler = SamplerOverride::Of(VolumetricCloudSampler());
     parameters->cloudDepth.texture = cloudDepth;
@@ -1184,11 +1187,11 @@ Result<void> AddVolumetricCloudComposeShaded(RenderGraph& graph, PipelineCache& 
     if (msaa) {
         parameters = FillVolumetricCloudComposeParameters(
             graph.AllocateParameters<VolumetricCloudComposeMsaaParameters>(), composeDepth,
-            cloudColor, cloudDepth, cloudSecondary, fog);
+            inputs.gbufferB, cloudColor, cloudDepth, cloudSecondary, fog);
     } else {
         parameters = FillVolumetricCloudComposeParameters(
-            graph.AllocateParameters<VolumetricCloudComposeParameters>(), composeDepth, cloudColor,
-            cloudDepth, cloudSecondary, fog);
+            graph.AllocateParameters<VolumetricCloudComposeParameters>(), composeDepth,
+            inputs.gbufferB, cloudColor, cloudDepth, cloudSecondary, fog);
     }
 
     auto failures = graph.Arena().TryNew<uint32>(0u);
@@ -1211,6 +1214,10 @@ Result<void> AddVolumetricCloudComposeShaded(RenderGraph& graph, PipelineCache& 
         .BufferView(fog.localFogVolumeTiles, graphics::ResourceAccess::SrvGraphics);
     if (minMax) {
         accesses.Texture(cloudSecondary, graphics::ResourceAccess::SrvGraphics);
+    }
+
+    if (!inputs.gbufferB.IsNull()) {
+        accesses.Texture(inputs.gbufferB, graphics::ResourceAccess::SrvGraphics);
     }
 
     VolumetricCloudEngineRecord record(*inputs.bindings);

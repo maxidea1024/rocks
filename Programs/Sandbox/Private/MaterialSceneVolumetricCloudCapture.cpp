@@ -266,8 +266,8 @@ rocks::Vec4d RealTimeReference(const VolumetricCloudSceneReadback& run,
 // 합성 PS의 bilinear(clamp)처럼 저해상도 참조 넷을 섞는다(cube 텍셀 (x, y) — uv = (x + 0.5) ÷
 // cube 크기, 저해상도 좌표 uv × 저해상도 크기 − 0.5).
 rocks::Vec4d RealTimeBilinear(const VolumetricCloudSceneReadback& run,
-                              const rocks::render::RenderView& view, rocks::int32 x,
-                              rocks::int32 y, double jitter) noexcept {
+                              const rocks::render::RenderView& view, rocks::int32 x, rocks::int32 y,
+                              double jitter) noexcept {
     const rocks::int32 low = view.renderSize.x;
     const double scale = static_cast<double>(low) / static_cast<double>(run.captureSize);
     const double u = (x + 0.5) * scale - 0.5;
@@ -302,13 +302,13 @@ CaptureFaceResult RealTimeCompareUpFace(const char* label,
         result.mismatches = 1;
         printf("    scene CL %s: capture cube or cloud face views were not read back (cube %u, "
                "face view %d, exposure %g)\n",
-               label, run.captureSize, view.renderSize.x,
-               static_cast<double>(run.captureExposure));
+               label, run.captureSize, view.renderSize.x, static_cast<double>(run.captureExposure));
         return result;
     }
 
     const double absolute = CaptureAbsolute * static_cast<double>(run.captureExposure);
-    const auto near = [absolute](const rocks::Vec3d& actual, const rocks::Vec4d& expected) noexcept {
+    const auto near = [absolute](const rocks::Vec3d& actual,
+                                 const rocks::Vec4d& expected) noexcept {
         const double a[3] = {actual.x, actual.y, actual.z};
         const double e[3] = {expected.x, expected.y, expected.z};
         for (rocks::uint32 channel = 0; channel < 3; ++channel) {
@@ -335,9 +335,8 @@ CaptureFaceResult RealTimeCompareUpFace(const char* label,
                 }
 
                 matched = near(actual, candidate);
-                boundary = boundary ||
-                           rocks::math::Abs(candidate.w - expected.w) >
-                               CaptureRelative * rocks::math::Abs(expected.w);
+                boundary = boundary || rocks::math::Abs(candidate.w - expected.w) >
+                                           CaptureRelative * rocks::math::Abs(expected.w);
             }
 
             if (matched) {
@@ -496,8 +495,8 @@ void CheckVolumetricCloudRealTimeCaptureScene(
     rocks::uint32 lowerMismatches = 0;
     const bool lowerRead = CaptureFacesRead(lower) && lower.captureExposure > 0.0f;
     const rocks::Vec3d lowerExpected =
-        VolumetricCloudRealTimeLowerHemisphere *
-        (static_cast<double>(lower.captureExposure) * VolumetricCloudRealTimeLowerHemisphereCoverage);
+        VolumetricCloudRealTimeLowerHemisphere * (static_cast<double>(lower.captureExposure) *
+                                                  VolumetricCloudRealTimeLowerHemisphereCoverage);
     const rocks::int32 lowerSize = static_cast<rocks::int32>(lower.captureSize);
     for (rocks::int32 y = 0; lowerRead && y < lowerSize; ++y) {
         for (rocks::int32 x = 0; x < lowerSize; ++x) {
@@ -533,7 +532,9 @@ void CheckVolumetricCloudRealTimeCaptureScene(
           "scene CL time sliced real-time sky light capture matches the full capture after one "
           "cycle");
 
-    // (5) capture view의 표면은 capture job 구름 그림자 맵을 받는다(표면 강도 0 run보다 어둡다).
+    // (5) capture job은 구름 그림자 맵을 만들지만 capture face view는 Forward+라(30장 RS7b) 불투명
+    // 표면이 구름 그림자를 받지 않는다(UE forward base pass와 같다 — 반투명·물·구름 추적만 맵을
+    // 읽는다). 표면 강도 0 run과 아래 face가 byte 같다(개정 515).
     const VolumetricCloudSceneReadback& surface = runs[5];
     const VolumetricCloudSceneReadback& surfaceNone = runs[6];
     const bool surfaceRead = CaptureFacesRead(surface) && CaptureFacesRead(surfaceNone);
@@ -545,9 +546,9 @@ void CheckVolumetricCloudRealTimeCaptureScene(
            "capture map %s\n",
            shadowed, unshadowed, surface.captureShadowPresent ? "present" : "missing");
     check(surfaceRead && surface.captureShadowPresent && unshadowed > 0.0 &&
-              shadowed <= unshadowed * (1.0 - VolumetricCloudCaptureSurfaceDarkening),
-          "scene CS capture face views shadow their lit surfaces with the capture cloud shadow "
-          "map");
+              RealTimeSameFace(surface, surfaceNone, VolumetricCloudCaptureDownFace),
+          "scene CS capture face views (Forward+) leave opaque surfaces without cloud shadows "
+          "while the capture job builds its cloud shadow map");
 }
 
 } // namespace sandbox

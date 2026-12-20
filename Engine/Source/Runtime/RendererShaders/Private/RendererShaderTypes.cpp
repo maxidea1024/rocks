@@ -2515,7 +2515,9 @@ bool HeterogeneousVolumePassNeeded(const material::MaterialShaderTraitsFixed& tr
 
 bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.blendMode == BlendMode::Translucent || traits.blendMode == BlendMode::Additive ||
-           traits.blendMode == BlendMode::Modulate || traits.blendMode == BlendMode::AlphaComposite;
+           traits.blendMode == BlendMode::Modulate ||
+           traits.blendMode == BlendMode::AlphaComposite ||
+           traits.blendMode == BlendMode::AlphaHoldout;
 }
 
 namespace {

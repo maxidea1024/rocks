@@ -233,6 +233,7 @@ UE 근거: BasePassPixelShader.usf:1004–1009(판정 `bIsHoldout` = primitive �
 - 굴절 IOR 머티리얼의 Opacity 1(:2575–2591)은 굴절 소비자라 HO5다. OIT·Substrate·물은 Rocks에 없거나 HO5다.
 
 **Rocks.**
+- **반투명 pass 조건(개정 515).** `TranslucentPassNeeded`(RendererShaderTypes)에 AlphaHoldout 블렌드를 더한다. 빠지면 `RendererSupportsMaterial`이 AlphaHoldout 머티리얼을 Unsupported로 거절해 엔진 기본 머티리얼로 그린다(묶음 512 self-test 장면 TH).
 - **반투명 묶음 holdout.** `AppendTranslucentBatches`가 인스턴스 `RenderInstanceAlphaHoldout`을 `InstanceBatch::alphaHoldout`에 싣는다(반투명은 인스턴스마다 묶음 하나라 묶음 키가 없다). 그리기 flag `MeshDrawFlagAlphaHoldout`이 반투명에도 붙는다.
 - **holdout pass 마커.** 그리기 flag bit 3 `MeshDrawFlagTranslucentHoldoutPass`(Shared/AlphaHoldoutDefinitions.h `MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS` 8)다. `TranslucentBlendPass::Holdout`으로 기록한 그리기에 붙는다(UE `TranslucentBasePass.TranslucencyPass` — 퍼뮤테이션이 아니라 값).
 - **블렌드.** `TranslucentBlendFor`에 둘을 더한다:

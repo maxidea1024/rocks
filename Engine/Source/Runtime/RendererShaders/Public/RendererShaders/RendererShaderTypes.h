@@ -952,8 +952,8 @@ RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 // DepthPassVertex: WPO·PDO·마스크 가운데 하나라도 쓴다(아니면 DepthPositionOnlyVertex가 그린다).
 ROCKS_RENDERERSHADERS_API bool
 DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
-// 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절)인가다. 투명 머티리얼은 투명
-// pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
+// 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절, AlphaHoldout — 46.7절
+// HO4)인가다. 투명 머티리얼은 투명 pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
 ROCKS_RENDERERSHADERS_API bool
 TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).

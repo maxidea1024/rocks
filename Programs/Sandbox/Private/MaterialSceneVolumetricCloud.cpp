@@ -17,6 +17,9 @@ namespace {
 // 해(광원 쪽 — 위를 보는 run은 바로 위, 기운 run은 비스듬히)와 밝기다.
 const rocks::Vec3d SceneClToLight(0.0, 0.0, 1.0);
 const rocks::Vec3d SceneClTiltedToLight = rocks::Vec3d(0.6, -0.3, 0.74).TryNormalize().Value();
+// 표본마다 대기 투과율 run(44.5f절 VC6f 개정 515)의 낮은 해(고도 약 9°)다. 지면과 구름 높이의 대기
+// 투과율이 분명히 달라 지면 조도 참조와 갈린다(기운 해 48°는 차가 허용 안이었다).
+const rocks::Vec3d SceneClPerSampleToLight = rocks::Vec3d(0.95, -0.2, 0.15).TryNormalize().Value();
 // 카메라 회전(도 — pitch, yaw)이다.
 constexpr double SceneClUpPitch = 90.0;
 // 표면 run(44.5d절 VC4b3)의 카메라 pitch(곧장 아래)와 표면 강도 0.5 run의 강도다.
@@ -543,6 +546,10 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
         light.cloudShadowExtent = SceneClSurfaceShadowExtentKm;
     }
 
+    if (mode == VolumetricCloudSceneMode::CloudPerSample) {
+        light.direction = SceneClPerSampleToLight;
+    }
+
     light.tangent =
         tilted ? rocks::Cross(light.direction, rocks::Vec3d(0.0, 0.0, 1.0)).TryNormalize().Value()
                : rocks::Vec3d(1.0, 0.0, 0.0);
@@ -723,10 +730,13 @@ VolumetricCloudSceneSkyLight(VolumetricCloudSceneMode mode) noexcept {
     sky.capturePosition = SceneClSkyCamera;
     sky.cubemapResolution = SceneClSkyCaptureResolution;
     sky.lowerHemisphereIsBlack = false;
-    // 비실시간 sky light capture run(44.5f절 VC6c2)은 원점에서 장면을 찍는다.
+    // 비실시간 sky light capture run(44.5f절 VC6c2)은 원점에서 장면을 찍는다. cube는 capture face
+    // 대조 격자(16 × 16)가 드는 128이다(개정 515 — 32면 격자가 16 텍셀이라 최소 대조 수에 못
+    // 미친다).
     if (VolumetricCloudSceneCapturedSky(mode)) {
         sky.realTimeCapture = false;
         sky.capturePosition = rocks::Vec3d();
+        sky.cubemapResolution = VolumetricCloudCaptureResolution;
     }
 
     // 실시간 capture run(44.5f절 VC6d1)은 원점에서 128 cube로 찍는다(구름 face 64).
@@ -1130,6 +1140,8 @@ void CheckVolumetricCloudPerSampleScene(const VolumetricCloudSceneReadback& run,
         rocks::render::ComputeSkyTransmittanceAtGround(run.skyAtmosphere, sun.direction);
     const VolumetricCloudSceneGridResult groundResult =
         SceneClCompareGrid(run, onGround, "scene CL per-sample (ground transmittance reference)");
+    printf("    scene CL per-sample ground transmittance reference: %u compared, %s\n",
+           groundResult.compared, groundResult.matches ? "all match" : "differs");
     check(groundResult.compared >= SceneClGridMinCompared && !groundResult.matches,
           "scene CL per-sample clouds differ from the ground transmittance reference");
 }

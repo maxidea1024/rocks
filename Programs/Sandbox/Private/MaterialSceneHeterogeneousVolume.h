@@ -93,6 +93,13 @@ struct HeterogeneousVolumeSceneReadback {
     rocks::IntVec2 size;
     rocks::Array<rocks::uint8> color;
     rocks::render::RenderView view;
+    // 그림자 진단(실패 문구용)이다: view의 HV 그림자 맵 수·광원 칸에 기록된 맵 수·맵을 못 만든
+    // 수·AVSM 상한 초과 수, 첫 광원의 동적 그림자 view 수(광원 칸 6.y)다.
+    rocks::uint32 shadowMaps = 0;
+    rocks::uint32 shadowRecorded = 0;
+    rocks::uint32 shadowSetupFailures = 0;
+    rocks::uint32 shadowAvsmTooLarge = 0;
+    float lightShadowViews = 0.0f;
 };
 
 using HeterogeneousVolumeSceneCheck = void (*)(bool, const char*) noexcept;

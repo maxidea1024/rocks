@@ -337,8 +337,10 @@ struct alignas(16) VolumetricCloudConstants {
     shader::ShaderFloat4 cloudTraceMap;
     // (1/2 깊이 좌표 배율 Z, 1/2 깊이 오프셋 x, y, 파란 잡음 jitter 켬 1·0)이다.
     shader::ShaderUint4 cloudTraceDepthMap;
-    // (추적 깊이 끝 x, 끝 y — 포함, 재구성 → 추적 배수 — Mode 0은 2·Mode 2는 4·그 밖 1, 0)이다
-    // (44.5g절 VC8e1).
+    // (추적 깊이 끝 x, 끝 y — 포함, 재구성 → 추적 배수 — Mode 0은 2·Mode 2는 4·그 밖 1, 합성의 물
+    // 픽셀 판정)이다(44.5g절 VC8e1). 물 픽셀 판정(44.5f절 VC6j 개정 515 — UE bIsWaterPixel)은 0이면
+    // GBuffer B shading model이 SingleLayerWater인 픽셀(Deferred), 1이면 모든 픽셀(Forward+ — UE
+    // ForwardShadingEnable)이다.
     shader::ShaderUint4 cloudTraceLayout;
     // 재구성 (픽셀 오프셋 x, y, history 있음 1·0, 상자 제약 1·0)이다.
     shader::ShaderUint4 cloudReconstructControl;
@@ -1181,10 +1183,12 @@ struct alignas(16) VolumetricCloudDepthDownsampleParameters {
 // 늦은 안개의 bilinear 갈래는 짝 샘플러)다. 늦은 안개(44.5f절 VC6b — 공유 slot Fog와 짝)는 height
 // fog pass와 같은 먼 하늘빛 LUT·볼륨 안개 적분 볼륨·지역 안개 볼륨 셋을 읽는다(늦은 안개 마커가
 // 꺼지면 읽지 않는다). cloudSecondary는 min/max 합성(44.5g절 VC8c — closest 휘도·투과율, 정수
-// Load)만 읽고, 깊이는 그때 (앞, 장면, closest, furthest)다.
+// Load)만 읽고, 깊이는 그때 (앞, 장면, closest, furthest)다. gbufferB(정수 Load)는 Deferred view의
+// 물 픽셀 판정(44.5f절 VC6j 개정 515 — 구름 상수 cloudTraceLayout.w 0)만 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudCompose")
 struct alignas(16) VolumetricCloudComposeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSecondary;
@@ -1462,6 +1466,7 @@ struct alignas(16) SparseVolumeTextureSampleConstants {
 ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudComposeMsaa")
 struct alignas(16) VolumetricCloudComposeMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture2DMS<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSecondary;

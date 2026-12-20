@@ -10231,6 +10231,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // VolumetricCloud.usf:797–805). 직교 view는 직접 배치라도 파란 잡음이다(44.5f절
                 // VC6e).
                 reconstructInputs.jitter = !view.reflectionCapture;
+                // GBuffer B가 없는 view는 합성이 모든 픽셀을 물 픽셀로 본다(44.5f절 VC6j 개정 515 —
+                // UE ForwardShadingEnable).
+                reconstructInputs.forwardShading = !deferred || output.gbufferB.IsNull();
                 reconstructInputs.clipToPrevClip = view.clipToPrevClip;
                 reconstructInputs.clipToTranslatedWorld = view.view.clipToTranslatedWorldNoJitter;
                 VolumetricCloudConstants cloudConstants = view.volumetricCloudConstants;
@@ -10310,6 +10313,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 cloudInputs.renderTargetMode = cloudTarget.mode;
                 cloudInputs.bindings = cloudBindings.Value();
                 cloudInputs.viewFlags = view.constants.viewFlags;
+                // 합성의 물 픽셀 판정(44.5f절 VC6j 개정 515)이 읽는 GBuffer B다.
+                if (deferred) {
+                    cloudInputs.gbufferB = output.gbufferB;
+                }
+
                 // 추적이 읽는 깊이다: Mode 0·1은 1/2 깊이, Mode 2·3과 직접 배치는 장면 깊이(UE
                 // SceneDepthZ — 전체 해상도, 44.5g절 VC8e1). 물 view의 Mode 2·3은 물 없는
                 // 깊이다(44.5f절 VC6j).

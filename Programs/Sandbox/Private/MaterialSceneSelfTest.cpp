@@ -6892,6 +6892,8 @@ void RunHeterogeneousVolumeScene(
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
+    // AVSM·카메라 맵 버퍼 상한은 장치 typed buffer다(Renderer 47.5e절 HV6b — 장면 lane과 같다).
+    desc.maxLightGridEntries = device.Caps().limits.texelBufferElements;
     // 조명 캐시 방식(47.5c절 HV3 — Cinematic에서 run마다)이다. jitter·CLOD는 끈다(47.5d절 HV5 —
     // CPU 참조와 같은 step), 축소 run은 배율 2(업샘플 bilinear·필터 Gaussian 3×3 — 기본값)다.
     desc.heterogeneousVolume.lightingCacheMode = HeterogeneousVolumeSceneCacheMode(mode);
@@ -7056,7 +7058,20 @@ void RunHeterogeneousVolumeScene(
              outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
         Check(ok, "scene HV applies, uploads and adds the scene passes");
         if (ok) {
-            out.view = renderer.Views()[0].view;
+            const render::RenderViewResult& result = renderer.Views()[0];
+            out.view = result.view;
+            out.shadowMaps = static_cast<uint32>(result.heterogeneousVolumeShadows.maps.Size());
+            for (const render::HeterogeneousVolumeShadowMap& map :
+                 result.heterogeneousVolumeShadows.maps) {
+                out.shadowRecorded += map.recorded ? 1u : 0u;
+            }
+
+            out.shadowSetupFailures = result.heterogeneousVolumeShadows.setupFailures;
+            out.shadowAvsmTooLarge = result.heterogeneousVolumeShadows.avsmTooLarge;
+            constexpr usize ShadowSlot = 6;
+            out.lightShadowViews = result.lightGrid.forwardLightData.Size() > ShadowSlot
+                                       ? result.lightGrid.forwardLightData[ShadowSlot].y
+                                       : -1.0f;
             auto handle = graph.ExportTexture(outputs[0].sceneColor);
             ok = handle.IsOk();
             exported = handle ? handle.Value() : render::RenderHandle{};
@@ -7390,9 +7405,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         }
 
         packet.changes.volumetricCloud.material = MaterialIdOf(cloudMaterial);
-        // 실시간 capture 표시 끔 run(44.5f절 VC6d1)이다.
+        // 실시간 capture 표시 끔 run(44.5f절 VC6d1)이다. 장면 CS 대기 run(44.5d절 VC4c·VC5)은
+        // capture의 대기가 구름 그림자·sky AO로 어두워지는 것만 CPU 대기 참조와 견주므로 구름
+        // 자체를 capture에 그리지 않는다(개정 515 — VC6d1 뒤 capture가 구름을 합성한다).
         packet.changes.volumetricCloud.visibleInRealTimeSkyCaptures =
-            mode != VolumetricCloudSceneMode::CloudSkyRealTimeHidden;
+            mode != VolumetricCloudSceneMode::CloudSkyRealTimeHidden && !sky;
         // 대기 run은 구름을 그리지 않고 맵만 만든다(Renderer.cpp volumetricCloudShadowWanted는 주
         // pass 그리기와 따로 본다).
         packet.changes.volumetricCloud.renderInMainPass =
@@ -18414,7 +18431,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 장면 HV(이종 볼륨 — 47.5b–47.5f절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시
             // 끔·투과율 캐시·축소 2·그림자 켬·끔(바닥 cube)·AVSM 둘·반투명 판 앞 합성 끔·켬·
             // AVSM 카메라 맵·겹친 볼륨·preshading 둘·격자 그림자·격자 카메라 맵·격자 디버그 보기.
-            if (meshes && testContent) {
+            // HV 머티리얼 CS는 typed UAV load 형식(D3D12_SM6)만 있다(47.5b절 — 다른 형식은 볼륨을
+            // 그리지 않고 Warning을 남긴다).
+            const bool heterogeneousFormat = device.Info().backend == graphics::Backend::D3D12;
+            if (meshes && testContent && !heterogeneousFormat) {
+                printf("    scene HV: not run (the shader format has no typed UAV load for the "
+                       "heterogeneous volume compute shaders)\n");
+            }
+
+            if (meshes && testContent && heterogeneousFormat) {
                 HeterogeneousVolumeSceneReadback heterogeneousRuns[] = {
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),

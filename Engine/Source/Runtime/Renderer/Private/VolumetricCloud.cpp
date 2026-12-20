@@ -69,7 +69,7 @@ constexpr double CloudCentimetersToKilometers = 0.00001;
 constexpr int32 CloudMainDownsample[VolumetricRenderTargetMaxMode + 1] = {2, 1, 1, 1};
 constexpr int32 CloudTraceDownsample[VolumetricRenderTargetMaxMode + 1] = {2, 2, 4, 1};
 constexpr uint32 CloudPixelOffsetOrder2x2[4] = {0u, 2u, 3u, 1u};
-constexpr uint32 CloudPixelOffsetOrder4x4[16] = {0u, 8u, 2u,  10u, 12u, 4u, 14u, 6u,
+constexpr uint32 CloudPixelOffsetOrder4x4[16] = {0u, 8u,  2u, 10u, 12u, 4u, 14u, 6u,
                                                  3u, 11u, 1u, 9u,  15u, 7u, 13u, 5u};
 // 직접 배치(44.5f절 VC6c2)의 방식(재구성 없음 — 안개는 추적 안)과 추적 픽셀 → 장면 픽셀 중심
 // 치우침이다.
@@ -108,13 +108,10 @@ VolumetricCloudLayer VolumetricCloudLayerOf(const RenderVolumetricCloudDesc& clo
     return layer;
 }
 
-VolumetricCloudTraceRange ComputeVolumetricCloudTraceRange(const VolumetricCloudLayer& layer,
-                                                           const Vec3d& rayOriginKm,
-                                                           const Vec3d& rayDirection,
-                                                           bool depthTest,
-                                                           double depthDistanceCm,
-                                                           bool orthographic,
-                                                           double orthoFarPlaneCm) noexcept {
+VolumetricCloudTraceRange
+ComputeVolumetricCloudTraceRange(const VolumetricCloudLayer& layer, const Vec3d& rayOriginKm,
+                                 const Vec3d& rayDirection, bool depthTest, double depthDistanceCm,
+                                 bool orthographic, double orthoFarPlaneCm) noexcept {
     VolumetricCloudTraceRange range;
     // 층 꼭대기·바닥 구와의 해다(UE tTop2·tBottom2 — 바닥과 만나지 않으면 −1).
     double topNear = -1.0;
@@ -152,8 +149,7 @@ VolumetricCloudTraceRange ComputeVolumetricCloudTraceRange(const VolumetricCloud
     tMin = math::Max(0.0, tMin) * VolumetricCloudKilometersToCentimeters;
     tMax = math::Max(0.0, tMax) * VolumetricCloudKilometersToCentimeters;
     // 직교 view는 먼 평면까지 그리므로 꼭대기 구 안의 원점은 앞을 모두 자른다(UE :563–569).
-    if (orthographic && depthTest &&
-        (rayOriginKm - layer.centerKm).Length() < layer.topRadiusKm) {
+    if (orthographic && depthTest && (rayOriginKm - layer.centerKm).Length() < layer.topRadiusKm) {
         return range;
     }
 
@@ -326,12 +322,11 @@ VolumetricCloudRenderTarget VolumetricCloudRenderTargetOf(const IntVec2& viewRec
         };
         target.traceSize =
             IntVec2(traced(target.reconstructSize.x), traced(target.reconstructSize.y));
-        downsample = Vec2d(target.reconstructSize.x > 0
-                               ? static_cast<double>(view.x) / target.reconstructSize.x
-                               : 1.0,
-                           target.reconstructSize.y > 0
-                               ? static_cast<double>(view.y) / target.reconstructSize.y
-                               : 1.0);
+        downsample = Vec2d(
+            target.reconstructSize.x > 0 ? static_cast<double>(view.x) / target.reconstructSize.x
+                                         : 1.0,
+            target.reconstructSize.y > 0 ? static_cast<double>(view.y) / target.reconstructSize.y
+                                         : 1.0);
         break;
     }
     default:
@@ -353,10 +348,9 @@ VolumetricCloudRenderTarget VolumetricCloudRenderTargetOf(const IntVec2& viewRec
 
     // 추적 광선은 재구성 픽셀 중심이다(재구성이 없으면 추적 픽셀이 덮는 장면 블록 중심).
     target.traceScale = Vec2d(traceDownsample * downsample.x, traceDownsample * downsample.y);
-    target.traceBias =
-        reconstruct ? Vec2d((target.pixelOffset.x + 0.5) * downsample.x,
-                            (target.pixelOffset.y + 0.5) * downsample.y)
-                    : Vec2d(0.5 * target.traceScale.x, 0.5 * target.traceScale.y);
+    target.traceBias = reconstruct ? Vec2d((target.pixelOffset.x + 0.5) * downsample.x,
+                                           (target.pixelOffset.y + 0.5) * downsample.y)
+                                   : Vec2d(0.5 * target.traceScale.x, 0.5 * target.traceScale.y);
     if (target.mode <= 1) {
         // 1/2 깊이(view 기준 — UE HalfResolutionDepthCheckerboardMinMaxTexture)다.
         target.depthScale =
@@ -413,7 +407,7 @@ void ApplyVolumetricCloudRenderTarget(VolumetricCloudConstants& constants,
                                     inputs.jitter ? 1u : 0u};
     constants.cloudTraceLayout = {static_cast<uint32>(target.depthLast.x),
                                   static_cast<uint32>(target.depthLast.y),
-                                  target.reconstructDownsample, 0u};
+                                  target.reconstructDownsample, inputs.forwardShading ? 1u : 0u};
     constants.cloudReconstructControl = {
         static_cast<uint32>(target.pixelOffset.x), static_cast<uint32>(target.pixelOffset.y),
         inputs.historyValid ? 1u : 0u, settings.reprojectionBoxConstraint ? 1u : 0u};
@@ -453,8 +447,8 @@ void ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& 
     constants.cloudHighQuality = CloudFloat4(1.0, skyInMainPass ? 1.0 : 0.0, 0.0, 0.0);
 }
 
-float
-VolumetricCloudLocalLightsShadowSampleCount(const VolumetricCloudSettings& settings) noexcept {
+float VolumetricCloudLocalLightsShadowSampleCount(
+    const VolumetricCloudSettings& settings) noexcept {
     return math::Clamp(settings.localLightsShadowSampleCount, 0.0f,
                        VolumetricCloudMaxLocalLightsShadowSampleCount);
 }
@@ -471,10 +465,9 @@ VolumetricCloudEmptySpaceSkippingSliceDepthCm(const VolumetricCloudSettings& set
 void ApplyVolumetricCloudTraceOutput(VolumetricCloudConstants& constants, bool blendSceneColor,
                                      bool localFogVolumes, bool accumulateHoldout) noexcept {
     // w는 local 광원 그림자 표본 수(44.5h절 VC7b — ComputeVolumetricCloudConstants)라 둔다.
-    constants.cloudTraceOutput =
-        CloudFloat4(blendSceneColor ? 1.0 : 0.0, localFogVolumes ? 1.0 : 0.0,
-                    accumulateHoldout ? 1.0 : 0.0,
-                    static_cast<double>(constants.cloudTraceOutput.w));
+    constants.cloudTraceOutput = CloudFloat4(
+        blendSceneColor ? 1.0 : 0.0, localFogVolumes ? 1.0 : 0.0, accumulateHoldout ? 1.0 : 0.0,
+        static_cast<double>(constants.cloudTraceOutput.w));
 }
 
 bool VolumetricCloudFogsCloudOnTranslucent(const VolumetricCloudSettings& settings,
@@ -556,8 +549,8 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     constants.cloudControl = {static_cast<uint32>(cloud.tracingMaxDistanceMode),
                               settings.sampleMinCount, settings.sampleClampCount,
                               math::Max(settings.stepSizeOnZeroConservativeDensity, 1u)};
-    // 빈 공간 건너뛰기(44.5h절 VC7a)의 slice 깊이·시작 bias·모서리 표본이다. 켬과 무관하게 싣는다(추적
-    // 주 행진의 머티리얼 구 반지름 — UE도 늘 싣는다).
+    // 빈 공간 건너뛰기(44.5h절 VC7a)의 slice 깊이·시작 bias·모서리 표본이다. 켬과 무관하게
+    // 싣는다(추적 주 행진의 머티리얼 구 반지름 — UE도 늘 싣는다).
     constants.cloudEmptySpaceSkipping =
         CloudFloat4(VolumetricCloudEmptySpaceSkippingSliceDepthCm(settings),
                     static_cast<double>(settings.emptySpaceSkippingStartTracingSliceBias),
@@ -773,8 +766,8 @@ EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& 
 
         Vec3d sky = input.distantSkyLuminance *
                     CloudSaturate(input.skyLightBottomVisibility + CloudSaturate(inLayer));
-        // 지면 기여(44.5f절 VC6f — UE :967–1036): 지면 쪽 x² 다섯 표본의 광학 깊이(균일 매질)로 줄인
-        // 광원 raw 조도의 Lambert 지면 반사다.
+        // 지면 기여(44.5f절 VC6f — UE :967–1036): 지면 쪽 x² 다섯 표본의 광학 깊이(균일 매질)로
+        // 줄인 광원 raw 조도의 Lambert 지면 반사다.
         const double maxTransmittance =
             math::Max(transmittance.x, math::Max(transmittance.y, transmittance.z));
         if (input.groundContribution && scatters &&

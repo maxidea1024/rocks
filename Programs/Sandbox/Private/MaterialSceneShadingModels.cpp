@@ -2052,7 +2052,10 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
             const usize pixelIndex = static_cast<usize>(y) * run.size.x + x;
             const bool alphaChecked =
                 !NearCube(run.pixels, run.size, x, y, SubsurfaceProfileCubeTranslucent);
-            const bool cubeInterior = run.pixels[pixelIndex].id != ShadingModelSceneMiss;
+            // GBuffer D가 없는 형식(GLES)은 Deferred view가 profile 큐브를 그리지 않아 그 픽셀이
+            // 배경(0 또는 clear 1)이다.
+            const bool cubeInterior =
+                run.pixels[pixelIndex].id != ShadingModelSceneMiss && run.deferredCustomData;
             if (alphaChecked) {
                 offAlphaPixels +=
                     SceneAlphaUnexpected(HalfAt(run.directDeferred, pixelIndex, 3), cubeInterior) ||
@@ -2532,15 +2535,18 @@ void CheckShadingModelScene(const char* label, const ShadingModelSceneReadback& 
 
     // profile 머티리얼이 없는 장면은 재합성 pass가 없고, Deferred 장면 색 알파(GBuffer pass
     // emissive — M_LitConstant 큐브 emissive 0.01 — 와 조명 pass 가산)는 큐브 픽셀이 0, 배경은
-    // clear 1이다(32.6.13절 RS9b2b, 46.4절 HO1).
+    // clear 1이다(32.6.13절 RS9b2b, 46.4절 HO1). GBuffer D가 없는 형식(GLES)은 Deferred view가 D
+    // 모델 큐브를 그리지 않아 그 픽셀이 배경이다.
     uint32 alphaPixels = 0;
     for (usize pixel = 0; pixel < pixelCount; ++pixel) {
-        const bool cubeInterior = run.pixels[pixel].id != ShadingModelSceneMiss;
-        alphaPixels += SceneAlphaUnexpected(HalfAt(run.directDeferred, pixel, 3), cubeInterior) ||
-                               SceneAlphaUnexpected(HalfAt(run.shadowedDeferred, pixel, 3),
-                                                    cubeInterior)
-                           ? 1u
-                           : 0u;
+        const uint32 id = run.pixels[pixel].id;
+        const bool cubeInterior = id != ShadingModelSceneMiss &&
+                                  (run.deferredCustomData || id / 8 >= ShadingModelDModelCount);
+        alphaPixels +=
+            SceneAlphaUnexpected(HalfAt(run.directDeferred, pixel, 3), cubeInterior) ||
+                    SceneAlphaUnexpected(HalfAt(run.shadowedDeferred, pixel, 3), cubeInterior)
+                ? 1u
+                : 0u;
     }
 
     printf("    %s scene G recombine pass Deferred %u Forward+ %u, Deferred alpha pixels %u\n",
