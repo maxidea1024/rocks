@@ -402,9 +402,11 @@ constexpr double MaskQuadrants[4] = {40.0 / 255.0, 100.0 / 255.0, 170.0 / 255.0,
 // 장면 색 대조 허용 오차(선형 채널 — RGBA16Float와 래스터 보간 여유)다.
 constexpr float ColorTolerance = 0.01f;
 // 엔진 기본 머티리얼(M_DefaultSurface)의 격자다: 칸 parity(floor(x/100)+floor(y/100)+floor(z/100))
-// 짝수 0.2, 홀수 0.5(선형 emissive — Engine/SourceArt/Materials/M_DefaultSurface.rmaterial).
+// 짝수 0.2, 홀수 0.5의 diffuse albedo다(DefaultLit — Engine/SourceArt/Materials/
+// M_DefaultSurface.rmaterial). 장면 D에는 광원·sky light가 없어 두 칸 모두 검정이다(emissive
+// 없음 — 격자 parity는 경계 판정의 id로만 쓴다).
 constexpr double DefaultGridCell = 100.0;
-constexpr float DefaultGridColors[2] = {0.2f, 0.5f};
+constexpr float DefaultGridColors[2] = {0.0f, 0.0f};
 // 격자선에서 이 거리(cm — 300~550 cm 앞에서 한두 픽셀) 안은 경계로 본다.
 constexpr double DefaultGridMargin = 4.0;
 // 장면 크기(정사각 — 원근 90°)다.
@@ -16683,8 +16685,9 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     CheckCaptureDecalFrames(label, run.captureDecalBaseline, run.captureDecals, run.dbufferDecals,
                             &Check);
 
-    // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
-    // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
+    // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함 — 와 광원 없는 DefaultLit 엔진 기본
+    // 머티리얼)는 Deferred로도 같은 색이다(GBuffer pass가 emissive를 쓰고 조명 pass가 B = Unlit·
+    // 깊이 0 픽셀을 건너뛰며, 광원 없는 DefaultLit은 두 경로 모두 검정이다 — 25.5절 RS2c).
     Check(run.color.Size() == run.deferredColor.Size() &&
               memcmp(run.color.Data(), run.deferredColor.Data(), run.color.Size()) == 0,
           "deferred scene D (unlit materials) matches Forward+ bit for bit");

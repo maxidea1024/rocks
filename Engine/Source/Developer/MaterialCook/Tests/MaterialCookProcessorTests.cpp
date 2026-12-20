@@ -2754,7 +2754,7 @@ bool ReadEngineFile(StringView relative, Allocator& allocator, Array<uint8>& out
            existed;
 }
 
-// EC4b(11.3절): 저장소 원본 M_DefaultSurface.rmaterial이 임포트되고(Unlit 격자·one-sided·
+// EC4b(11.3절): 저장소 원본 M_DefaultSurface.rmaterial이 임포트되고(DefaultLit 격자·one-sided·
 // Opaque·engineDefaultMaterial) 실제 형식(D3D12_SM6)·렌더러 pass 타입으로 쿠킹해 EC3 완결 검사를
 // 지난다. 고정 id 상수가 EngineContent.json5의 첫 항목(path·id·type)과 같다.
 TEST(MaterialCook_EngineDefaultMaterialAsset) {
