@@ -1359,12 +1359,19 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         // 만든다(deviceBackend — 쿠킹 소스를 붙이지 않는다).
         const render::CookedShaderLibrarySource* source = cooked.Source();
         const bool shaderless = source != nullptr && source->Backends().IsEmpty();
+        // 플러그인이 올린 Vulkan 확장 요청·업스케일러 공장(Renderer 50.7절 UP3a2·UP3c — 호스트
+        // 서비스, 없으면 null)이다.
+        const graphics::VulkanExtensionRequests* vulkanExtensions =
+            modules.Services().Find<graphics::VulkanExtensionRequests>();
+        const render::TemporalUpscalerRegistry* upscalers =
+            modules.Services().Find<render::TemporalUpscalerRegistry>();
         auto create = [&]() noexcept {
             return source != nullptr && deviceBackend == screen::ScreenBackend::Auto
                        ? screen::CreateScreenDeviceInOrder(allocator, source->Backends(),
-                                                           options.graphicsValidation)
+                                                           options.graphicsValidation,
+                                                           vulkanExtensions)
                        : screen::CreateScreenDevice(allocator, deviceBackend,
-                                                    options.graphicsValidation);
+                                                    options.graphicsValidation, vulkanExtensions);
         };
         if (shaderless) {
             Log::Warning(LogSandboxHost, "Screen rendering is not available (Unsupported): this "
@@ -1375,7 +1382,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         } else if (auto created = create()) {
             device = Move(created.Value());
             auto host = UniquePtr<screen::ScreenHost>::TryMake(allocator, allocator, *device,
-                                                               shaders::Host());
+                                                               shaders::Host(), upscalers);
             // 창 화면에는 상태 패널(UI overlay)을 켠다(Docs/Design/RenderBase 18.5절 9항 — F1).
             if (host && !capturing) {
                 host.Value()->EnableOverlay();
@@ -2217,6 +2224,14 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
                 RegisterHostService(services, trace);
             }
 
+            // 외부 SDK 플러그인(NvidiaDlssUpscaler 등 — Renderer 50.7절 UP3a2·UP3c)이 Startup에서
+            // Vulkan 확장 요청과 업스케일러 공장을 넣는 등록부다. 장치·렌더러가 RunEngine에서
+            // 찾는다.
+            graphics::VulkanExtensionRequests vulkanExtensions;
+            render::TemporalUpscalerRegistry temporalUpscalers;
+            RegisterHostService(services, vulkanExtensions);
+            RegisterHostService(services, temporalUpscalers);
+
             // 엔진 셰이더 호스트(Docs/Design/RenderBase 9.12절): Sandbox 타입·원문 디렉터리를 넣고
             // 등록부와 함께 서비스로 올린다. 모듈이 Startup에서 엔진 셰이더 타입·공급자를 넣는다.
             // 실패하면 Error를 남기고 모듈은 등록부 없이 시작한다.
@@ -2247,6 +2262,8 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
             }
 
             modules.ShutdownGroup(ModuleGroup::Host);
+            (void)services.Unregister(temporalUpscalers);
+            (void)services.Unregister(vulkanExtensions);
             shaders::DetachHost(modules);
             (void)services.Unregister(trace);
             (void)services.Unregister(settings.Context());

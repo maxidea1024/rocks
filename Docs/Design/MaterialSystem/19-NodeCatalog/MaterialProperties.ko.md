@@ -24,7 +24,7 @@
 | `PhysicalMaterialMap` | 470 | `physicalMaterialMap : MaterialAssetReference[8]` | 필드 + TODO | MPQ-PhysicalMaterial |
 | `RenderTracePhysicalMaterialOutputs` | 474 | `renderTracePhysicalMaterials` | 필드 + TODO | MPQ-PhysicalMaterial, RenderTrace 플러그인 출력 노드와 짝 |
 | `MaterialDomain` | 481 | `traits.domain` | 필드 | Renderer 14.2 영역 번호표 |
-| `BlendMode` | 485 | `traits.blendMode` | 필드 | TranslucentColoredTransmittance·AlphaHoldout은 TODO(19.4.1 MPQ-ColoredTransmittance·MPQ-AlphaHoldout) |
+| `BlendMode` | 485 | `traits.blendMode` | 필드 | TranslucentColoredTransmittance는 TODO(19.4.1 MPQ-ColoredTransmittance), AlphaHoldout은 Renderer 46.7절 HO4 |
 | `DecalBlendMode` | 488 | — | 제외 | deprecated |
 | `MaterialDecalResponse` | 495 | `traits.decalResponse` | 필드(효과는 Renderer) | Renderer RS7 |
 | `NaniteOverrideMaterial` | 499 | `virtualizedGeometryOverride` | 필드 + TODO | MPQ-VirtualizedGeometry |

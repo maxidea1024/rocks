@@ -15,6 +15,8 @@
 // AfterMotionBlur 분리 색을 장면 색에 합성한다: 엔진 셰이더 FullscreenTriangleVertex·
 // TranslucencyComposePixel(MSAA view는 표본별 TranslucencyComposeMsaaPixel)이 새 장면 색 텍스처의
 // view 사각형에 rgb = S·a·T + C, α = S.a·a·평균(T)를 쓴다(사각형 밖은 장면 색 clear 값).
+// primitive alpha holdout view는 alpha 통과 판(TranslucencyComposePassthrough*Pixel — 46.8절 HO5,
+// α = S.a)을 쓴다.
 //
 // 사용 예(엔진 집합을 열 때 한 번, 분리 묶음이 있는 view마다):
 //   render::TranslucencyComposeShaders shaders;
@@ -24,10 +26,11 @@
 //   sceneColor = composed.Value();
 namespace rocks::render {
 
-// 열린 합성 셰이더다(1표본 PS와 MSAA 판).
+// 열린 합성 셰이더다(1표본 PS와 MSAA 판, alpha 통과 판 둘).
 struct TranslucencyComposeShaders {
     uint32 vertexEntry = NoShaderSetEntry;
     SampledFullscreenPixelShaders pixel;
+    SampledFullscreenPixelShaders passthrough;
 };
 
 // view 하나의 합성 입력이다(같은 그래프의 자원, 모두 sampleCount 표본).
@@ -46,11 +49,15 @@ struct TranslucencyComposeInputs {
     IntVec2 renderSize;
     // 새 장면 색 이름(그래프 진단)이다.
     const char* name = "SceneColor";
+    // 출력 alpha를 장면 색 alpha 그대로 두는가다(46.8절 HO5 — primitive alpha holdout view, UE
+    // bPassthroughAlpha). 아니면 α = S.a·a·평균(T)다.
+    bool passthroughAlpha = false;
 };
 
 // 엔진 집합에서 합성 셰이더를 연다(MSAA 판은 형식이 쓰지 않으면 비워 둔다 —
-// OpenSampledFullscreenPixelShaders). 실패: TranslucencyComposePixel·FullscreenTriangleVertex가
-// 없음(엔진 셰이더 쿠킹이 오래됨) NotFound, 지도를 만들 수 없음 — 모두 Log Error와 그 오류다.
+// OpenSampledFullscreenPixelShaders). 실패: TranslucencyComposePixel·
+// TranslucencyComposePassthroughPixel·FullscreenTriangleVertex가 없음(엔진 셰이더 쿠킹이 오래됨)
+// NotFound, 지도를 만들 수 없음 — 모두 Log Error와 그 오류다.
 ROCKS_RENDERER_API Result<void> OpenTranslucencyCompose(Allocator& allocator, ShaderSet& shaders,
                                                         const SharedConstantSlotTable& slots,
                                                         TranslucencyComposeShaders& out) noexcept;

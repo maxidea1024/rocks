@@ -1,0 +1,26 @@
+// FSR luma pyramid CS다(엔진 셰이더 타입 FsrLumaPyramidCompute — Docs/Design/Renderer 50.6절 UP2b, FidelityFX
+// ffx_fsr3upscaler_luma_pyramid_pass.hlsl). 단일 pass 하향 사슬(SPD, wave 연산 없음)로 현재 luma·farthest depth의
+// mip을 만들고 마지막 group이 장면 평균 luma·노출을 frame info에 쓴다. 256 thread 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FsrUpscalerConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FsrSpdConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FsrLumaPyramidParameters.rsh"
+
+#define FSR3UPSCALER_BIND_SRV_CURRENT_LUMA
+#define FSR3UPSCALER_BIND_SRV_FARTHEST_DEPTH
+#define FSR3UPSCALER_BIND_UAV_SPD_GLOBAL_ATOMIC
+#define FSR3UPSCALER_BIND_UAV_FRAME_INFO
+// FFX luma pyramid는 SPD mip 5만 읽고 쓴다(SpdLoad·SpdStore — 50.6절 UP2c).
+#define FSR3UPSCALER_BIND_UAV_SPD_MIPS_LEVEL_5
+#define FSR3UPSCALER_BIND_UAV_FARTHEST_DEPTH_MIP1
+#define FSR3UPSCALER_BIND_CB_FSR3UPSCALER
+#define FSR3UPSCALER_BIND_CB_SPD
+
+#include "/Engine/Private/PostProcess/Fsr/FsrUpscalerCallbacks.rsh"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_common.h"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_luma_pyramid.h"
+
+[numthreads(256, 1, 1)]
+void FsrLumaPyramidCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    ComputeAutoExposure(groupId, groupIndex);
+}

@@ -793,6 +793,94 @@ TEST(RenderLane_ReadbackNoticeArrivesOnlyAfterGpuCompletion) {
     CHECK(lane.Shutdown());
 }
 
+// readback tag(Docs/Design/Renderer 49.4절 SP-RN2a): ReadbackReady 통지의 value가 요청의 tag다(기본
+// 0). 요청 바로 뒤 Retire해도 lane FIFO라 복사가 먼저 실행되어 결과가 온다(렌더러가 picking 결과를
+// 게시하고 곧바로 회수하는 순서).
+TEST(RenderLane_ReadbackNoticeCarriesTag) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    device.SetReadbackFill(0x3c);
+    TestProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+    RenderHandle textures[2];
+    for (RenderHandle& texture : textures) {
+        auto reserved = lane.ReserveHandle(RenderResourceKind::Texture);
+        REQUIRE(reserved);
+        texture = reserved.Value();
+        const uint8 pixels[16] = {};
+        auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+        REQUIRE(blob);
+        REQUIRE(
+            lane.PostResource(TextureUpload{texture, 2, Move(blob.Value())}, &CreateTextureOnLane));
+    }
+
+    constexpr uint64 Tag = 0x4B434950u;
+    auto plain = lane.RequestReadback(textures[0]);
+    auto tagged = lane.RequestReadback(textures[1], Tag);
+    REQUIRE(plain && tagged);
+    CHECK(plain.Value() != tagged.Value());
+    REQUIRE(lane.Retire(textures[1]));
+    REQUIRE(lane.Drain(RenderDrainReason::Test));
+    Array<RenderNotice> notices(allocator);
+    REQUIRE(lane.Notices().TakeAll(notices));
+    bool plainSeen = false;
+    bool taggedSeen = false;
+    for (const RenderNotice& notice : notices) {
+        if (notice.kind != RenderNoticeKind::ReadbackReady || notice.error != ErrorCode::None) {
+            continue;
+        }
+
+        plainSeen = plainSeen || (notice.frame == plain.Value() && notice.value == 0);
+        taggedSeen = taggedSeen || (notice.frame == tagged.Value() && notice.value == Tag);
+    }
+
+    CHECK(plainSeen && taggedSeen);
+    auto result = lane.TakeReadback(tagged.Value());
+    REQUIRE(result);
+    REQUIRE(result.Value().Size() == 16);
+    CHECK(result.Value().View()[0] == 0x3c);
+    REQUIRE(lane.Retire(textures[0]));
+    CHECK(lane.Shutdown());
+}
+
+// CPU 결과 게시(개정 92): 복사 없이 바로 ReadbackReady(value = tag)가 오고 TakeReadback이 그 byte를
+// 한 번 준다. 번호는 GPU readback과 같은 순서 공간이다.
+TEST(RenderLane_PostReadbackResultNotifiesWithTag) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    TestProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+    // 시작한 lane은 어느 길로 끝나든 Shutdown한다(돌고 있는 lane을 없애면 Fatal) — 단언은 CHECK로
+    // 잇는다.
+    constexpr uint64 Tag = 0x4B434950u;
+    const uint8 bytes[3] = {7, 8, 9};
+    auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(bytes, sizeof(bytes)));
+    CHECK(blob);
+    if (blob) {
+        auto posted = lane.PostReadbackResult(Move(blob.Value()), Tag);
+        CHECK(posted);
+        Array<RenderNotice> notices(allocator);
+        CHECK(lane.Notices().TakeAll(notices));
+        bool seen = false;
+        for (const RenderNotice& notice : notices) {
+            seen = seen || (notice.kind == RenderNoticeKind::ReadbackReady &&
+                            notice.error == ErrorCode::None && posted &&
+                            notice.frame == posted.Value() && notice.value == Tag);
+        }
+
+        CHECK(seen);
+        if (posted) {
+            auto result = lane.TakeReadback(posted.Value());
+            CHECK(result && result.Value().Size() == 3 && result.Value().View()[2] == 9);
+            CHECK(lane.TakeReadback(posted.Value()).Error() == ErrorCode::NotFound);
+        }
+    }
+
+    CHECK(lane.Shutdown());
+}
+
 // 사각형 갱신(6.2절 개정 85)은 lane FIFO에서 전체 갱신 뒤에 장치 UpdateTextureRegion이 되고 사각형·
 // 행 간격·mip·byte 수를 그대로 넘긴다. Ready 전 handle(생성 작업 전)의 갱신은 버린다.
 TEST(RenderLane_TextureRegionUpdateReachesDeviceInOrder) {

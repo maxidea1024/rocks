@@ -4,7 +4,9 @@
 #include <Meta/Annotations.h>
 
 // 머티리얼 텍스처 slot의 텍스처 종류다(Docs/Design/MaterialSystem 12.8절 MS3d2 — 번역 IR 텍스처
-// 종류와 같은 값, 실행 시 로드가 읽는 런타임 형).
+// 종류와 같은 값, 실행 시 로드가 읽는 런타임 형). SparseVolumeTexture slot은 page table·tile A·B·
+// 샘플러·packed uniform 블록을 묶고 texture 번호가 Material::referencedSparseVolumeTextures 번호다
+// (Docs/Design/Renderer 48.10절 2).
 namespace rocks::material {
 
 ROCKS_ENUM()
@@ -15,7 +17,8 @@ enum class MaterialTextureKind : uint8 {
     Texture2DArray = 3,
     TextureCubeArray = 4,
     Texture3D = 5,
-    External = 6
+    External = 6,
+    SparseVolumeTexture = 7
 };
 
 } // namespace rocks::material

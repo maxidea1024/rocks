@@ -6,6 +6,8 @@
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
 #include <World/Environment/HeightFogSettings.generated.h>
+#include <World/Environment/HeterogeneousVolumeComponent.generated.h>
+#include <World/Environment/HeterogeneousVolumeComponent.h>
 #include <World/Environment/LocalFogVolumeComponent.generated.h>
 #include <World/Environment/LocalFogVolumeComponent.h>
 #include <World/Environment/BoxReflectionCaptureComponent.generated.h>
@@ -36,6 +38,7 @@
 #include <World/Lights/SkyLightComponent.h>
 #include <World/Lights/SpotLightComponent.generated.h>
 #include <World/Lights/SpotLightComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -178,6 +181,7 @@ void FillAtmosphere(const SkyAtmosphereComponent& atmosphere,
     desc.traceSampleCountScale = settings.traceSampleCountScale;
     desc.transmittanceMinLightElevationAngle = settings.transmittanceMinLightElevationAngle;
     desc.renderInMainPass = settings.renderInMainPass;
+    desc.holdout = settings.holdout;
 }
 
 template <class T, class Function>
@@ -243,6 +247,46 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
         return read;
     }
 
+    // 이종 볼륨(Renderer 47.5a절 HV1 — UE FHeterogeneousVolumeSceneProxy: local bounds = 해상도 ÷
+    // 2, 최소 voxel = 2 × world bounds 반 크기 ÷ 해상도의 최소, 계수는 속성 그대로).
+    if (TryRead<HeterogeneousVolumeComponent>(
+            world, component, [&](HeterogeneousVolumeComponent& volume) noexcept {
+                read.role = RenderLightRole::HeterogeneousVolume;
+                render::RenderHeterogeneousVolumeDesc& desc = read.heterogeneousVolume;
+                const IntVec3& resolution = volume.VolumeResolution();
+                const Vec3 extent(static_cast<float>(resolution.x) * 0.5f,
+                                  static_cast<float>(resolution.y) * 0.5f,
+                                  static_cast<float>(resolution.z) * 0.5f);
+                desc.localToWorld = volume.WorldMatrix();
+                desc.instanceToLocal = volume.FrameTransform().ToMatrix();
+                desc.localBoundsExtent = extent;
+                desc.localBoundsOrigin =
+                    volume.IsPivotAtCentroid() ? Vec3(0.0f, 0.0f, 0.0f) : extent;
+                desc.voxelResolution = resolution;
+                const Vec3d& worldExtent = volume.Bounds().boxExtent;
+                const double voxel = math::Min(2.0 * worldExtent.x / resolution.x,
+                                               math::Min(2.0 * worldExtent.y / resolution.y,
+                                                         2.0 * worldExtent.z / resolution.z));
+                desc.minimumVoxelSize = static_cast<float>(math::Max(voxel, 0.001));
+                desc.stepFactor = volume.StepFactor();
+                desc.shadowStepFactor = volume.ShadowStepFactor();
+                desc.shadowBiasFactor = volume.ShadowBiasFactor();
+                desc.lightingDownsampleFactor = volume.LightingDownsampleFactor();
+                desc.mipBias = volume.StreamingMipBias();
+                // SVT 프레임은 0 쪽 버림이다(47.5g절 2).
+                desc.sparseVolumeTextureFrame =
+                    HeterogeneousVolumeComponent::SparseVolumeTextureFrameIndex(volume.Frame());
+                desc.pivotAtCentroid = volume.IsPivotAtCentroid();
+                desc.holdout = volume.IsHoldout();
+                desc.castShadow = volume.CastsShadow();
+                desc.lightingChannels = ChannelBits(volume.LightingChannels());
+                desc.visible = volume.IsVisible();
+                // 머티리얼 handle은 장면 연결이 채운다.
+                read.material = volume.Material().asset;
+            })) {
+        return read;
+    }
+
     // height fog(Renderer 28.2절 — UE FExponentialHeightFogSceneInfo 변환, SceneCore.cpp:399–407).
     if (TryRead<HeightFogComponent>(world, component, [&](HeightFogComponent& fog) noexcept {
             const HeightFogSettings& settings = fog.Settings();
@@ -293,6 +337,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             desc.renderInMainPass = settings.renderInMainPass;
             desc.visibleInReflectionCaptures = settings.visibleInReflectionCaptures;
             desc.visibleInRealTimeSkyCaptures = settings.visibleInRealTimeSkyCaptures;
+            desc.holdout = settings.holdout;
         })) {
         return read;
     }

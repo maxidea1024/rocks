@@ -121,7 +121,11 @@ enum class GraphPassFlags : uint8 {
     None = 0,
     // 결과를 그래프 밖에서 관찰하는 pass다(readback·present·디버그 출력, UE NeverCull). 미사용 제거
     // 대상이 아니며 그 pass가 읽는 자원의 생산자도 살린다.
-    HasSideEffects = 1u << 0
+    HasSideEffects = 1u << 0,
+    // 병렬 기록 목록이 아니라 소유 스레드가 장치 기록에 직접 기록하는 pass다(UE
+    // ERDGPassFlags::NeverParallel). 외부 기록(CommandContext::BeginNativeCommands —
+    // Docs/Design/Renderer 50.7절 UP3a1)·값을 돌려받아 다음 명령을 고르는 pass가 쓴다.
+    NeverParallel = 1u << 1
 };
 
 constexpr GraphPassFlags operator|(GraphPassFlags left, GraphPassFlags right) noexcept {

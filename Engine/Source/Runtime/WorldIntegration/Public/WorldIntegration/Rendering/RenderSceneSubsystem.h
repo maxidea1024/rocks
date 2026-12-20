@@ -4,6 +4,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -33,6 +34,14 @@ struct RenderPrimitiveId {
     bool IsNull() const noexcept {
         return slot.IsNull();
     }
+};
+
+// 편집 선택 표시다(Docs/Design/Renderer 49.5절 SP-RN2b — UE 선택 외곽선의 선택·하위 선택).
+// Subdued는 UE IsParentSelected처럼 하위 선택색(ViewDesc::editorSubduedSelectionColor)이다.
+enum class EditorSelectionMark : uint8 {
+    None,
+    Selected,
+    Subdued
 };
 
 // 월드의 렌더 장면이다(Docs/Design/Renderer 23.7절 RS0b4b — UE FScene의 게임 쪽 짝). Render 상태를
@@ -88,6 +97,44 @@ public:
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
     // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
+
+    // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
+    // component의 선택 표시를 정한다(선택 깊이·외곽선). 표시는 컴포넌트 handle 표에 남아
+    // 프리미티브 재시작·빼고 다시 넣기에도 이어진다: 인스턴스 추가 때 플래그에 넣고, 이미 보낸
+    // 인스턴스는 다음 packet의 플래그 갱신으로 보낸다. 프리미티브가 아닌 컴포넌트(광원 등)는 표에만
+    // 남고 그리기는 없다. None은 표에서 뺀다. 사라진 컴포넌트의 항목은 Prepare가 지운다. 연결이
+    // 없어도 표는 남는다(붙으면 쓴다). 표 할당 실패는 Error 한 번과 함께 그 표시를 잃는다.
+    //
+    // 사용 예(Strata 선택 변경):
+    //   scene->SetEditorSelection(component, EditorSelectionMark::Selected);
+    //   scene->SetEditorSelection(previous, EditorSelectionMark::None);
+    void SetEditorSelection(ObjectHandle component, EditorSelectionMark mark) noexcept;
+    // component의 선택 표시다(표에 없으면 None).
+    EditorSelectionMark GetEditorSelection(ObjectHandle component) const noexcept;
+    // 렌더 인스턴스 id(편집 picking 결과 — 49.4절 SP-RN2a)의 컴포넌트다. index·generation이 맞는
+    // 살아 있는 인스턴스이고 추가가 렌더러에 받아들여진 것만이다(아니면 비어 있다 — 결과를 받기 전
+    // 그 인스턴스가 빠졌거나 다시 만들어졌다).
+    //
+    // 사용 예(picking 결과 처리):
+    //   for (const render::RenderInstanceId instance : result.instances) {
+    //       if (auto component = scene->FindComponent(instance)) { ... }
+    //   }
+    Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const noexcept;
+
+    // --- sparse volume texture 스트리밍 요청(Renderer 48.9절 2·10 — UE Request_GameThread) ---
+    // 이번 프레임 packet에 svt 요청 하나를 더한다(소비자 — HV8·SVT6 컨트롤러가 프레임마다 부른다).
+    // frame·mip은 실수(내림이 프레임 index, mip 소수부는 그 mip page의 일부), frameRate는
+    // flags에 RenderSparseVolumeTextureRequestHasFrameRate가 있을 때 쓰인다. 시각은 이 World의
+    // 게임 시계다. svt의 추가가 아직 렌더러에 가지 않았으면(자원 준비 전) 그 프레임 요청은
+    // 버려진다(UE와 같다 — 다음 프레임 요청이 대신한다). 요청은 받아들여졌든 아니든 Commit에서
+    // 지운다. 오류: null id·유한하지 않은 값 InvalidArgument, 연결 없음·연결에 사용자 없는 svt
+    // NotFound, 할당 실패.
+    //
+    // 사용 예(소비자 — 연결의 UseSparseVolumeTexture로 사용자를 잡은 뒤):
+    //   scene->RequestSparseVolumeTexture(svt, componentKey, 30.0f, frame, 0.0f,
+    //                                     render::RenderSparseVolumeTextureRequestHasFrameRate);
+    Result<void> RequestSparseVolumeTexture(AssetId svt, uint32 instanceKey, float frameRate,
+                                            float frame, float mip, uint8 flags) noexcept;
 
     // --- 광원(RenderLightScene — 광원 컴포넌트가 부른다) ---
     Result<SlotHandle> AddLight(ObjectHandle component) noexcept override;
@@ -217,6 +264,11 @@ private:
         bool clothTeleportInFlight = false;
         bool clothInFlight = false;
         bool clothInvalidReported = false;
+        // 편집 선택 표시(49.5절 SP-RN2b): 렌더러가 받아들인 것, 이번 packet에 실은 것, 이번
+        // packet에 플래그 갱신을 실었는가다.
+        EditorSelectionMark markSent = EditorSelectionMark::None;
+        EditorSelectionMark markInFlight = EditorSelectionMark::None;
+        bool markUpdateInFlight = false;
     };
 
     // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source
@@ -299,6 +351,10 @@ private:
     // 지역 안개 볼륨 추가·교체·제거다(Renderer 40.5e절 LFV1 — capture와 같은 규칙, 텍스처 없음).
     Result<void> BuildLocalFogVolumeChanges(FrameArena& arena,
                                             render::SceneChangeList& out) noexcept;
+    // 이종 볼륨 추가·교체·제거다(Renderer 47.5a절 HV1 — 지역 안개 볼륨과 같은 규칙, 머티리얼이
+    // 적재 중이면 광원 함수처럼 미룬다).
+    Result<void> BuildHeterogeneousVolumeChanges(FrameArena& arena,
+                                                 render::SceneChangeList& out) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareLightTextures() noexcept;
     // 광원 texture 자리 하나를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처
@@ -330,6 +386,8 @@ private:
     Result<bool> BuildClothUpdate(FrameArena& arena, Primitive& primitive,
                                   render::RenderClothUpdate& out) noexcept;
     Result<render::RenderInstanceId> AllocateInstance() noexcept;
+    // component의 지금 선택 표시다(표가 비면 찾지 않는다).
+    EditorSelectionMark EditorSelectionOf(ObjectHandle component) const noexcept;
 
     // 지형 삽입 텍스처 하나다(키는 handle slot — RenderTextureRef 값과 같다).
     struct TerrainTexture {
@@ -404,9 +462,17 @@ private:
     ClothSimulationUpdate clothScratch_;
     Array<uint32> freePrimitives_;
     Array<uint32> instanceGenerations_;
+    // 인스턴스 index → 프리미티브 index다(FindComponent — 할당 때 정한다).
+    Array<uint32> instancePrimitives_;
     Array<uint32> freeInstances_;
     Array<render::RenderInstanceId> removes_;
     usize removesInFlight_ = 0;
+    // 이번 프레임 SVT 요청이다(id는 BuildChanges가 연결에서 찾는다).
+    struct SparseVolumeTextureRequest {
+        AssetId svt;
+        render::RenderSparseVolumeTextureRequest request;
+    };
+    Array<SparseVolumeTextureRequest> sparseVolumeTextureRequests_;
     bool defaultSent_ = false;
     bool defaultInFlight_ = false;
     Array<Light> lights_;
@@ -419,6 +485,7 @@ private:
     // 따로).
     Array<render::RenderReflectionCaptureId> captureRemoves_;
     Array<render::RenderLocalFogVolumeId> localFogVolumeRemoves_;
+    Array<render::RenderHeterogeneousVolumeId> heterogeneousVolumeRemoves_;
     // 시각화 컴포넌트 목록(39.5e절 RS13d2)과 프레임 작업 목록이다.
     struct Visualizer {
         ObjectHandle component;
@@ -443,6 +510,14 @@ private:
     void ReleaseVisualizers() noexcept;
     usize captureRemovesInFlight_ = 0;
     usize localFogVolumeRemovesInFlight_ = 0;
+    usize heterogeneousVolumeRemovesInFlight_ = 0;
+    // 편집 선택 표시 표(49.5절 SP-RN2b — None이 아닌 것만)와 바뀐 번호다. 받아들여진 packet이 본
+    // 번호와 다르면 BuildChanges가 보낸 인스턴스의 표시를 다시 본다.
+    HashMap<ObjectHandle, EditorSelectionMark> editorSelections_;
+    uint64 selectionSerial_ = 0;
+    uint64 selectionSerialInFlight_ = 0;
+    uint64 selectionSerialSent_ = 0;
+    bool selectionAllocationReported_ = false;
     uint64 nextLightOrder_ = 0;
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).
     bool skyDirty_ = false;

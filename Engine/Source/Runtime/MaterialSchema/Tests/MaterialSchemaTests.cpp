@@ -630,7 +630,6 @@ TEST(MaterialSchema_PrerequisiteIdsMatchTable) {
         "MPQ-PhysicalMaterial",
         "MPQ-VirtualizedGeometry",
         "MPQ-ColoredTransmittance",
-        "MPQ-AlphaHoldout",
         "MPQ-LightBake",
     };
     static_assert(sizeof(table) / sizeof(table[0]) + 1 == MaterialPrerequisiteCount,

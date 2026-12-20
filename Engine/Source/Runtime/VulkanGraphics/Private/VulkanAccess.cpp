@@ -862,4 +862,8 @@ void VulkanDevice::CloseSplitTransitions() noexcept {
     splitMemoryBarriers_.Clear();
 }
 
+VkImageLayout ImageLayoutOf(ResourceAccess access, VkImageAspectFlags aspect) noexcept {
+    return LayoutFor(access, aspect);
+}
+
 } // namespace rocks::graphics::vulkan

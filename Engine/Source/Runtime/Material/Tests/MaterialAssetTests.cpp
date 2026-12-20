@@ -1265,8 +1265,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     };
 
     const MaterialCase materialCases[] = {
-        {[](Material& m) noexcept { m.traits.blendMode = BlendMode::AlphaHoldout; },
-         MaterialPrerequisite::AlphaHoldout, "traits.blendMode"},
         {[](Material& m) noexcept {
              m.traits.blendMode = BlendMode::TranslucentColoredTransmittance;
          },
@@ -1367,10 +1365,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              i.lightBakeOverrides.emissiveBoost = 3.0f;
          },
          MaterialPrerequisite::LightBake, "lightBakeOverrides"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.traitOverrides.blendMode = BlendMode::AlphaHoldout;
-         },
-         MaterialPrerequisite::AlphaHoldout, "traitOverrides.blendMode"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1381,13 +1375,20 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
         CHECK(ExactlyOne(uses, testCase.prerequisite, testCase.field));
     }
 
-    // 상태가 TODO가 아닌 override(블렌드 모드 Translucent)는 쓰여도 진단이 없다.
-    {
+    // 상태가 TODO가 아닌 override(블렌드 모드 Translucent·AlphaHoldout — 렌더러가 그린다, Renderer
+    // 46.7절 HO4)는 쓰여도 진단이 없다.
+    const BlendMode drawnBlends[] = {BlendMode::Translucent, BlendMode::AlphaHoldout};
+    for (const BlendMode blend : drawnBlends) {
         MaterialInstance instance(allocator);
-        instance.traitOverrides.blendMode = BlendMode::Translucent;
+        instance.traitOverrides.blendMode = blend;
         Array<MaterialPrerequisiteUse> uses(allocator);
         REQUIRE(CollectUsedPrerequisites(instance, uses));
         CHECK(uses.IsEmpty());
+        Material material(allocator);
+        material.traits.blendMode = blend;
+        Array<MaterialPrerequisiteUse> materialUses(allocator);
+        REQUIRE(CollectUsedPrerequisites(material, materialUses));
+        CHECK(materialUses.IsEmpty());
     }
 
     {

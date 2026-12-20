@@ -57,17 +57,35 @@ inline constexpr double VolumetricCloudMaxPhaseG = 0.999;
 inline constexpr uint32 VolumetricCloudMaxOctaveCount = 3;
 // 안전 소멸 계수(1/m — UE SafeExtinctionThreshold)다.
 inline constexpr double VolumetricCloudSafeExtinction = 0.000001;
+// 지면 기여(44.5f절 VC6f — UE VolumetricCloud.usf:971–1029)의 광선 투과율 최대 하한, 지면 쪽 길이
+// 상한(cm — 5 km), 표본 수(x² 분포), 지면 반구 등방 휘도 배율(2π × 1/(4π))이다.
+inline constexpr double VolumetricCloudGroundMinTransmittance = 0.01;
+inline constexpr double VolumetricCloudGroundMaxDistanceCm = 500000.0;
+inline constexpr uint32 VolumetricCloudGroundSampleCount = 5;
+inline constexpr double VolumetricCloudGroundHemisphereIsotropic = 0.5;
 // 머티리얼 소멸·발광 상한(UE SampleExtinctionCoefficients·SampleEmissive — [0, 65000]로
 // 자른다)이다.
 inline constexpr double VolumetricCloudMaxCoefficient = 65000.0;
+// 반투명 위 구름(44.5f절 VC6h2)의 soft blending 거리 기본값(km — UE
+// r.VolumetricCloud.SoftBlendingDistanceOnTranslucent)과 아래 끝(UE FMath::Max(0.0001f, …)), 구름
+// 버퍼 UV 상한의 texel 여유(UE (n − 0.51) / n)다.
+inline constexpr float VolumetricCloudDefaultSoftBlendingDistanceOnTranslucentKm = 0.5f;
+inline constexpr float VolumetricCloudMinSoftBlendingDistanceOnTranslucentKm = 0.0001f;
+inline constexpr double VolumetricCloudOnTranslucentUvMargin = 0.51;
 // 구름 없음 깊이(km — UE MaxHalfFloat, 추적 RT1과 CPU 참조의 "층 없음" 값)다.
 inline constexpr double VolumetricCloudNoDepthKm = 65504.0;
-// 볼륨 렌더 타깃 방식 기본값(UE r.VolumetricRenderTarget.Mode 0)과 지원하는 가장 큰 값(1 — 2·3은
-// 후속), 픽셀 오프셋 주기(2 × 2), 재투영 최소 거리 기본값(km — UE 0)이다(44.5c절 VC3).
+// 볼륨 렌더 타깃 방식 기본값(UE r.VolumetricRenderTarget.Mode 0)과 가장 큰 값(3 — 큰 값은 UE처럼
+// 자른다), 재투영 최소 거리 기본값(km — UE 0)이다(44.5c절 VC3·44.5g절 VC8e1).
 inline constexpr uint32 VolumetricRenderTargetDefaultMode = 0;
-inline constexpr uint32 VolumetricRenderTargetMaxSupportedMode = 1;
-inline constexpr uint32 VolumetricRenderTargetFrameCycle = 4;
+inline constexpr uint32 VolumetricRenderTargetMaxMode = 3;
+// Mode 2 재구성 크기 배율의 기본값·아래 끝(44.5g절 VC8e1 — UE r.VolumetricRenderTarget.Scale 1,
+// [0.1, 1])이다.
+inline constexpr float VolumetricRenderTargetDefaultScale = 1.0f;
+inline constexpr float VolumetricRenderTargetMinScale = 0.1f;
 inline constexpr float VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection = 0.0f;
+// min/max 재구성·합성이 disocclusion·업샘플을 끄는 거리 기본값(km — 44.5g절 VC8c, UE
+// r.VolumetricRenderTarget.MinimumDistanceKmToDisableDisoclusion 5)이다.
+inline constexpr float VolumetricRenderTargetDefaultMinDistanceKmToDisableDisocclusion = 5.0f;
 // 구름 그림자 맵 설정 기본값이다(44.5d절 VC4 — UE r.VolumetricCloud.ShadowMap.* :168–218):
 // snap 길이(km), 추적 표본 최대, 광원 거리 덮어쓰기(km — 0이면 쓰지 않음), 지평 표본 배수, 최대
 // 해상도, 공간 필터 반복 수(최대 4), 시간 필터 새 프레임 가중(1이면 끔)이다. 범위 상한은 CVar
@@ -86,6 +104,23 @@ inline constexpr float VolumetricCloudSkyAoDefaultSnapLength = 20.0f;
 inline constexpr uint32 VolumetricCloudSkyAoDefaultMaxResolution = 2048;
 inline constexpr uint32 VolumetricCloudSkyAoDefaultTraceSampleCount = 10;
 inline constexpr uint32 VolumetricCloudSkyAoMaxTraceSampleCount = 65536;
+// 실시간 sky light capture 구름의 해상도 나눔(44.5f절 VC6d1 — UE
+// r.SkyLight.RealTimeReflectionCapture.VolumetricCloudResolutionDivider 2, [1, 8])과 그 구름의
+// 머티리얼 발광 상한(UE MaterialMaxEmissiveValue — 10 bit float 최대)이다.
+inline constexpr uint32 VolumetricCloudSkyCaptureDefaultResolutionDivider = 2;
+inline constexpr uint32 VolumetricCloudSkyCaptureMaxResolutionDivider = 8;
+// 빈 공간 건너뛰기(44.5h절 VC7a — UE r.VolumetricCloud.EmptySpaceSkipping.*)의 부피 깊이 기본값과
+// 아래 끝(km — UE FMath::Max(1, CVar)), slice 수(UE ThreadGroupSizeZ 64 — CS 묶음 z), 앞 깊이
+// 텍스처 한 변(UE 32)이다.
+inline constexpr float VolumetricCloudDefaultEmptySpaceSkippingVolumeDepthKm = 40.0f;
+inline constexpr float VolumetricCloudMinEmptySpaceSkippingVolumeDepthKm = 1.0f;
+inline constexpr uint32 VolumetricCloudEmptySpaceSkippingSliceCount = 64;
+inline constexpr uint32 VolumetricCloudEmptySpaceSkippingResolution = 32;
+// local 광원 그림자 표본 수 기본값과 상한이다(44.5h절 VC7b — UE
+// r.VolumetricCloud.LocalLights.ShadowSampleCount 12, clamp 0–128).
+inline constexpr float VolumetricCloudDefaultLocalLightsShadowSampleCount = 12.0f;
+inline constexpr float VolumetricCloudMaxLocalLightsShadowSampleCount = 128.0f;
+inline constexpr double VolumetricCloudSkyCaptureMaxEmissive = 64512.0;
 
 // 설정(render.volumetric_cloud.*)이다.
 struct VolumetricCloudSettings {
@@ -113,18 +148,58 @@ struct VolumetricCloudSettings {
     // r.VolumetricCloud.EnableAerialPerspectiveSampling, 기본 켬). 대기가 없는 view는 켜도 적용하지
     // 않는다.
     bool aerialPerspectiveSampling = true;
+    // 고품질 공중 원근(44.5f절 VC6h1 — UE r.VolumetricCloud.HighQualityAerialPerspective, 기본
+    // 끔)이다. 켜면 추적은 AP·추적 안 안개를 빼고, 추적 해상도 AP ray march pass와 구름 위 안개
+    // pass가 구름 버퍼를 덮는다(VolumetricCloudUsesHighQualityAerialPerspective가 view마다 정한다).
+    bool highQualityAerialPerspective = false;
+    // CS 추적을 끄는가다(44.5g절 VC8a — UE r.VolumetricCloud.DisableCompute, 기본 0). 끄면 모든
+    // 추적이 PS다.
+    bool disableCompute = false;
+    // 빈 공간 건너뛰기(44.5h절 VC7a — UE r.VolumetricCloud.EmptySpaceSkipping, 기본 끔)다. 켜면
+    // 추적 CS 앞에서 머티리얼 출력 노드(VolumetricCloudEmptySpaceSkippingOutput)로 view 32 × 32
+    // 칸마다 매질이 시작하는 깊이를 구하고 추적이 그 앞을 건너뛴다(반사·하늘빛 capture view는 하지
+    // 않는다). 부피 깊이(km — 쓸 때 1 이상, UE .VolumeDepth 40), 시작 slice bias(UE
+    // .StartTracingSliceBias 0), 모서리 표본(UE .SampleCorners 1 — 켜면 slice마다 중심과 모서리
+    // 여덟)이다.
+    bool emptySpaceSkipping = false;
+    float emptySpaceSkippingVolumeDepthKm = VolumetricCloudDefaultEmptySpaceSkippingVolumeDepthKm;
+    float emptySpaceSkippingStartTracingSliceBias = 0.0f;
+    bool emptySpaceSkippingSampleCorners = true;
+    // local 광원 표본(44.5h절 VC7b — UE r.VolumetricCloud.EnableLocalLightsSampling, 기본 끔)이다.
+    // 켜면 추적 CS가 표본마다 광원 격자의 local 광원(산란 배율 > 0)을 광원까지 그림자 행진해 더한다
+    // (PS 추적은 하지 않는다 — UE도 CS 전용). 그림자 표본 수(UE .LocalLights.ShadowSampleCount
+    // 12 — 쓸 때 0–128)다.
+    bool localLightsSampling = false;
+    float localLightsShadowSampleCount = VolumetricCloudDefaultLocalLightsShadowSampleCount;
     // 구름 안개(44.5f절 VC6b): 늦게 적용(합성 PS — UE r.VolumetricCloud.ApplyFogLate, 기본 켬, VRT
     // Mode 0일 때만)과 모든 추적 픽셀에 적용(UE r.VolumetricCloud.ApplyFogOnAllPixel, 기본 끔)이다.
     bool applyFogLate = true;
     bool applyFogOnAllPixel = false;
-    // 볼륨 렌더 타깃 방식(44.5c절 VC3 — 0 = 1/4 추적 + 1/2 재구성 + 업샘플, 1 = 1/2 추적 + 업샘플,
-    // 2·3은 후속이라 렌더러가 Warning 한 번 뒤 0으로 그린다 — UE r.VolumetricRenderTarget.Mode)다.
+    // 반투명 위 구름(44.5f절 VC6h2 — UE r.VolumetricCloud.SoftBlendingDistanceOnTranslucent, km)의
+    // soft blending 거리다: 반투명 표면이 구름 앞 깊이보다 이만큼 뒤에서 구름을 다 덮는다.
+    float softBlendingDistanceOnTranslucentKm =
+        VolumetricCloudDefaultSoftBlendingDistanceOnTranslucentKm;
+    // 늦은 안개의 반투명 위 구름(44.5f절 VC6h3 — UE
+    // r.VolumetricCloud.ApplyFogLate.CloudOnTranslucent, 기본 끔)이다. 켜고 늦은 안개(Mode 0)면
+    // 재구성이 안개 든 버퍼를 하나 더 내고 반투명이 그것을
+    // 읽는다(VolumetricCloudFogsCloudOnTranslucent).
+    bool applyFogLateCloudOnTranslucent = false;
+    // 볼륨 렌더 타깃 방식(44.5c절 VC3·44.5g절 VC8e1 — 0 = 1/4 추적 + 1/2 재구성 + 업샘플, 1 = 1/2
+    // 추적 + 업샘플, 2 = 재구성의 1/4 추적 + 전체 해상도 재구성, 3 = 전체 해상도 추적 — UE
+    // r.VolumetricRenderTarget.Mode, 3보다 크면 3)이다.
     uint32 renderTargetMode = VolumetricRenderTargetDefaultMode;
+    // Mode 2 재구성 크기 배율(44.5g절 VC8e1 — UE r.VolumetricRenderTarget.Scale, [0.1, 1]로
+    // 자름)이다.
+    float renderTargetScale = VolumetricRenderTargetDefaultScale;
     // 재구성이 history를 재투영하는 최소 앞 깊이(km — UE MinimumDistanceKmToEnableReprojection)와
     // history 상자 제약(UE ReprojectionBoxConstraint)이다.
     float minDistanceKmToEnableReprojection =
         VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection;
     bool reprojectionBoxConstraint = false;
+    // min/max 재구성·합성(44.5g절 VC8c)이 깊이가 모두 이 거리(km) 이상이면 disocclusion을 보지 않고
+    // bilinear로 업샘플한다(UE MinimumDistanceKmToDisableDisoclusion — 0 아래는 0으로 본다).
+    float minDistanceKmToDisableDisocclusion =
+        VolumetricRenderTargetDefaultMinDistanceKmToDisableDisocclusion;
     // 구름 그림자 맵(44.5d절 VC4 — UE r.VolumetricCloud.ShadowMap.*)이다. 시간 필터 가중이 1보다
     // 작으면 1/2 해상도로 추적하고 프레임마다 오프셋을 돌린다(UE 실제 동작 — history 없음).
     bool shadowMap = true;
@@ -153,6 +228,12 @@ struct VolumetricCloudSettings {
     uint32 skyAoMaxResolution = VolumetricCloudSkyAoDefaultMaxResolution;
     uint32 skyAoTraceSampleCount = VolumetricCloudSkyAoDefaultTraceSampleCount;
     bool skyAoFiltering = true;
+    // 실시간 sky light capture 구름 face의 해상도 나눔(44.5f절 VC6d1 — face 크기 = max(1, cube 크기
+    // ÷ 나눔), [1, 8]로 자른다)이다.
+    uint32 skyCaptureResolutionDivider = VolumetricCloudSkyCaptureDefaultResolutionDivider;
+    // 실시간 sky light capture 구름이 주 view의 대기 광원 0 불투명 그림자를 읽는가(44.5f절 VC6d3 —
+    // CVar render.sky_light.real_time_capture.shadow_from_opaque, UE 기본 0)다.
+    bool skyCaptureShadowFromOpaque = false;
 };
 
 // 층 기하와 추적 거리다(UE FVolumetricCloudCommonShaderParameters 몫 — VolumetricCloudRendering.cpp
@@ -184,9 +265,13 @@ struct VolumetricCloudTraceRange {
 // 추적 구간이다(UE VolumetricCloud.usf:529–705). rayOriginKm은 world km(층 중심과 같은 공간),
 // rayDirection은 단위 벡터다. depthTest가 참이면(UE OpaqueIntersectionMode ≥ 2) 깊이 버퍼 거리
 // depthDistanceCm이 층 진입보다 앞이면 그리지 않고 뒤면 그 거리에서 자른다.
-ROCKS_RENDERER_API VolumetricCloudTraceRange ComputeVolumetricCloudTraceRange(
-    const VolumetricCloudLayer& layer, const Vec3d& rayOriginKm, const Vec3d& rayDirection,
-    bool depthTest, double depthDistanceCm) noexcept;
+// orthographic이면(44.5f절 VC6e — 광선 원점은 픽셀 근평면 점) 깊이 시험일 때 원점이 층 꼭대기 구
+// 안이면 그리지 않고(UE :566), 깊이 시험은 tMax < orthoFarPlaneCm(카메라 기준 먼 평면)일 때만
+// 한다(UE :626). 최대 거리 방식의 재진입 자르기는 깊이 시험이면 늘 한다(UE :683).
+ROCKS_RENDERER_API VolumetricCloudTraceRange
+ComputeVolumetricCloudTraceRange(const VolumetricCloudLayer& layer, const Vec3d& rayOriginKm,
+                                 const Vec3d& rayDirection, bool depthTest, double depthDistanceCm,
+                                 bool orthographic = false, double orthoFarPlaneCm = 0.0) noexcept;
 
 // 표본 수 최대다: max(2, min(96 × view 배율, view 최대)). reflection이면 반사 배율·반사 최대다(UE
 // VolumetricCloudRendering.cpp:1773·2356–2358).
@@ -245,7 +330,11 @@ ROCKS_RENDERER_API double VolumetricCloudShadowSampleCount(const VolumetricCloud
 // 배율(대기 광원 표본을 끄면 0), 있음이다.
 struct VolumetricCloudLight {
     Vec3d toLight;
+    // 구름 조도(UE Light0IlluminanceFinal — raw × 구름 산란 배율, 대기 광원 표본을 끄면 0)다.
     Vec3d illuminance;
+    // raw 조도(44.5f절 VC6f — UE Light0Illuminance: 표본마다 대기 투과율이면 대기 밖 조도, 아니면
+    // 지면 투과율 뒤 조도)다. 지면 기여만 쓴다.
+    Vec3d rawIlluminance;
     bool enabled = false;
 };
 
@@ -258,72 +347,252 @@ struct VolumetricCloudViewInputs {
     IntVec2 traceSize;
     // 반사 view인가다(표본 수 최대가 반사 값).
     bool reflection = false;
+    // 직교 view인가와 그 먼 평면(cm — 카메라 기준, 44.5f절 VC6e)이다.
+    bool orthographic = false;
+    double orthoFarPlaneCm = 0.0;
+    // 표본마다 대기 투과율인가다(44.5f절 VC6f — 구름 usePerSampleAtmosphericLightTransmittance ∧
+    // 대기 있음, UE ShouldUsePerSampleAtmosphereTransmittance).
+    bool perSampleAtmosphereTransmittance = false;
 };
 
 // 추적 텍스처 크기(Mode 1 — ceil(view / 2))다.
 ROCKS_RENDERER_API IntVec2 VolumetricCloudTraceSize(const IntVec2& viewSize) noexcept;
 
-// view 하나의 볼륨 렌더 타깃 배치다(44.5c절 VC3 — UE FVolumetricRenderTargetViewStateData). 크기는
-// 텍스처 크기, 오프셋은 재구성 픽셀 2 × 2 안의 이번 추적 자리다.
+// view 하나의 볼륨 렌더 타깃 배치다(44.5c절 VC3·44.5g절 VC8e1 — UE
+// FVolumetricRenderTargetViewStateData). 크기는 텍스처 크기, 오프셋은 재구성 픽셀 배수 × 배수 안의
+// 이번 추적 자리다.
 struct VolumetricCloudRenderTarget {
     uint32 mode = VolumetricRenderTargetDefaultMode;
-    // 합성이 읽는 크기(ceil(view / 2) — Mode 0 재구성, Mode 1 추적)와 추적 크기다.
+    // 합성이 읽는 크기(Mode 0 재구성 ceil(view / 2), Mode 1 추적 ceil(view / 2), Mode 2 재구성
+    // round(view × 배율), Mode 3 추적 view)와 추적 크기다.
     IntVec2 reconstructSize;
     IntVec2 traceSize;
-    // 이번 프레임 번호(0–3)와 픽셀 오프셋(Mode 1은 늘 (0, 0))이다.
+    // 재구성 → 추적 배수(Mode 0은 2, Mode 2는 4 — 재구성이 없으면 1)다.
+    uint32 reconstructDownsample = 1;
+    // 이번 프레임 번호(0 — 배수² − 1)와 픽셀 오프셋(재구성이 없으면 늘 (0, 0))이다.
     uint32 frameId = 0;
     IntVec2 pixelOffset;
-    // 추적 픽셀 t → 장면 픽셀 위치 t·S + B다.
+    // 추적 픽셀 t → 장면 픽셀 위치 t·S + B(view 기준)다.
     Vec2d traceScale;
     Vec2d traceBias;
-    // 1/2 깊이 좌표 t·Z + 오프셋이다.
+    // 추적이 읽는 깊이 좌표 t·Z + 바이어스와 끝 자리(포함)다. 1/2 깊이(Mode 0·1)는 view 기준,
+    // 장면 깊이(Mode 2·3·직접 배치 — fullResolutionDepth)는 view 원점을 더한 텍스처 좌표다.
     uint32 depthScale = 1;
     IntVec2 depthBias;
+    IntVec2 depthLast;
+    bool fullResolutionDepth = false;
     // 장면 색에 바로 추적하는 배치인가다(44.5f절 VC6c2 — 반사·sky capture view, UE VRT 없음).
     bool direct = false;
 };
 
-// 지원하는 방식이다: 0·1은 그대로, 그 밖(2·3 — 후속)은 0이다.
+// 그리는 방식이다: 3보다 크면 3이다(UE FMath::Clamp(Mode, 0, 3)). 예:
+// VolumetricCloudRenderTargetMode(7)은 3이다.
 ROCKS_RENDERER_API uint32 VolumetricCloudRenderTargetMode(uint32 requested) noexcept;
 
-// 배치를 정한다(UE Initialise·GetTracingCoordTo*ScaleBias·추적 view jitter). previousFrameId는 직전
-// 프레임 번호(history가 없으면 0)이고 이번 번호는 (직전 + 1) mod 4, 오프셋은 순서 {0, 2, 3, 1}이다.
-// mode는 VolumetricCloudRenderTargetMode를 거친 값이다.
+// 방식이 history로 재구성하는가다(44.5g절 VC8e1 — Mode 0·2, UE GetCompositionCloudTextures). 예:
+// VolumetricCloudRenderTargetReconstructs(2)는 참이다.
+constexpr bool VolumetricCloudRenderTargetReconstructs(uint32 mode) noexcept {
+    return mode == 0 || mode == 2;
+}
+
+// 구름 안개를 합성에서 늦게 덮는가다(44.5g절 VC8e1 — UE
+// ShouldVolumetricCloudsApplyFogDuringUpsampling :387): applyFogLate ∧ Mode 0·2다. 예:
+// VolumetricCloudAppliesFogLate(true, 1)은 거짓이다.
+constexpr bool VolumetricCloudAppliesFogLate(bool applyFogLate, uint32 mode) noexcept {
+    return applyFogLate && VolumetricCloudRenderTargetReconstructs(mode);
+}
+
+// 배치를 정한다(UE Initialise·GetTracingCoordTo*ScaleBias·추적 view jitter — 44.5g절 VC8e1 표).
+// viewRectMin·viewSize는 장면 텍스처 안 view 사각형, previousFrameId는 직전 프레임 번호(history가
+// 없으면 0)이고 이번 번호는 (직전 + 1) mod 배수², 오프셋은 UE 순서(2 × 2 {0, 2, 3, 1}, 4 × 4)다.
+// scale은 Mode 2 재구성 크기 배율([0.1, 1]로 자른다 — 다른 방식은 읽지 않는다)이다. mode는
+// VolumetricCloudRenderTargetMode를 거친다.
+//
+// 사용 예:
+//   const VolumetricCloudRenderTarget target = VolumetricCloudRenderTargetOf(
+//       view.viewRectMin, view.renderSize, mode, history ? history->frameId : 0u, scale);
+ROCKS_RENDERER_API VolumetricCloudRenderTarget
+VolumetricCloudRenderTargetOf(const IntVec2& viewRectMin, const IntVec2& viewSize, uint32 mode,
+                              uint32 previousFrameId, float scale) noexcept;
+
+// 반사·sky capture·직교 view의 직접 배치다(44.5f절 VC6c2 — UE :2903–2950): 추적 크기 = view 크기,
+// 추적 픽셀 → 장면 픽셀 배율 1·치우침 0.5, 깊이는 장면 깊이 버퍼(배율 1, 바이어스 view 원점 —
+// 44.5g절 VC8e1), 재구성 없음(방식 1 — 안개는 추적 안)이다.
 //
 // 사용 예:
 //   const VolumetricCloudRenderTarget target =
-//       VolumetricCloudRenderTargetOf(view.renderSize, mode, history ? history->frameId : 0u);
-ROCKS_RENDERER_API VolumetricCloudRenderTarget VolumetricCloudRenderTargetOf(
-    const IntVec2& viewSize, uint32 mode, uint32 previousFrameId) noexcept;
-
-// 반사·sky capture view의 직접 배치다(44.5f절 VC6c2 — UE :2903–2950): 추적 크기 = view 크기, 추적
-// 픽셀 → 장면 픽셀 배율 1·치우침 0.5, 깊이는 장면 깊이 버퍼를 같은 좌표로(배율 1·오프셋 0 — view
-// 사각형 원점이 0인 capture view), 재구성 없음(방식 1 — 안개는 추적 안)이다.
-//
-// 사용 예:
-//   const VolumetricCloudRenderTarget target = VolumetricCloudDirectTargetOf(view.renderSize);
+//       VolumetricCloudDirectTargetOf(view.viewRectMin, view.renderSize);
 ROCKS_RENDERER_API VolumetricCloudRenderTarget
-VolumetricCloudDirectTargetOf(const IntVec2& viewSize) noexcept;
+VolumetricCloudDirectTargetOf(const IntVec2& viewRectMin, const IntVec2& viewSize) noexcept;
 
 // 재구성 입력이다: history가 있는가, 노출 전 배율 보정(이번 ÷ 직전), 파란 잡음 jitter를 쓰는가(주
 // view — 반사·capture는 0.5), 현재 clip → 직전 clip, TAA jitter를 뺀 clip → translated
-// world(RenderView clipToTranslatedWorldNoJitter)다.
+// world(RenderView clipToTranslatedWorldNoJitter)다. forwardShading은 합성이 모든 픽셀을 물
+// 픽셀로 보는가다(44.5f절 VC6j 개정 515 — GBuffer B가 없는 view, UE ForwardShadingEnable).
 struct VolumetricCloudReconstructInputs {
     bool historyValid = false;
     float preExposureCorrection = 1.0f;
     bool jitter = true;
+    bool forwardShading = false;
     Mat4d clipToPrevClip = Mat4d::Identity();
     Mat4d clipToTranslatedWorld = Mat4d::Identity();
 };
 
 // 구름 안개 칸 cloudFog(44.5f절 VC6b — UE :742–752·:2365·:2377–2388)를 싣는다. heightFog는 view가
 // 장면 height fog를 그리는가, fog는 view가 안개 pass를 그리는가(height fog ∨ 지역 안개 볼륨),
-// volumetricFog는 view가 볼륨 안개를 그리는가, mode는 실제로 그리는 VRT 방식(0·1)이다. 늦게 적용 =
-// applyFogLate ∧ mode 0이면 추적 안 안개 둘을 끄고 합성 마커를 켠다(fog일 때 — UE FApplyFog).
+// volumetricFog는 view가 볼륨 안개를 그리는가, mode는 실제로 그리는 VRT 방식(0–3)이다. 늦게 적용
+// (VolumetricCloudAppliesFogLate — applyFogLate ∧ Mode 0·2)이면 추적 안 안개 둘을 끄고 합성
+// 마커를 켠다(fog일 때 — UE FApplyFog).
 ROCKS_RENDERER_API void ApplyVolumetricCloudFog(VolumetricCloudConstants& constants,
                                                 const VolumetricCloudSettings& settings,
                                                 bool heightFog, bool fog, bool volumetricFog,
                                                 uint32 mode) noexcept;
+
+// 고품질 공중 원근(44.5f절 VC6h1 — UE :2765–2770)을 view에 쓰는가다: 공중 원근 표본 켬 ∧
+// atmospherePresent(view가 장면 대기를 그린다) ∧ 설정 켬 ∧ 반사·sky capture view 아님
+// (reflectionCapture 거짓). 예: VolumetricCloudUsesHighQualityAerialPerspective(settings, true,
+// false).
+ROCKS_RENDERER_API bool
+VolumetricCloudUsesHighQualityAerialPerspective(const VolumetricCloudSettings& settings,
+                                                bool atmospherePresent,
+                                                bool reflectionCapture) noexcept;
+
+// 추적 CS 선택 입력이다(44.5g절 VC8a — UE ShouldUseComputeForCloudTracing).
+struct VolumetricCloudComputeSupport {
+    // VolumetricCloudSettings::disableCompute다.
+    bool disableCompute = false;
+    // 장치 형식 능력에서 RGBA16Float(휘도·투과율)·RG16Float(깊이)가 StorageRead·StorageWrite를
+    // 모두 갖는가다(UE PF_FloatRGBA·PF_G16R16F typed UAV load).
+    bool colorStorage = false;
+    bool depthStorage = false;
+    // 머티리얼에 추적 CS 항목이 있는가다(형식이 compute·typed UAV load를 컴파일했다).
+    bool computeShader = false;
+    // 출력 대상이 여러 표본인가다(직접 배치 MSAA 직교 view — UE도 MSAA는 PS다).
+    bool multisample = false;
+    // 출력 색 대상을 storage로 쓸 수 있는가다(44.5g절 VC8b): 추적 텍스처는 늘 참이고, 직접 배치는
+    // 장면 색이 Storage 용도일 때(VolumetricCloudSceneColorStorage)다.
+    bool targetStorage = false;
+    // R16Float가 StorageWrite를 갖는가다(44.5g절 VC8e2 — 일반 추적 CS는 holdout 덮개 쓰기 slot 2를
+    // 늘 묶는다, UE PF_R16F UAV).
+    bool holdoutStorage = false;
+};
+
+// 볼륨 구름 추적을 CS로 하는가다(44.5g절 VC8a·VC8b·VC8e2): CVar가 끄지 않음 ∧ 두 형식 storage
+// 읽기·쓰기 ∧ CS 항목 있음 ∧ 1표본 ∧ 출력 대상 storage ∧ R16Float storage 쓰기. 아니면 PS다(UE 정식
+// 갈래). 예: 기본 장치에서 VolumetricCloudTraceUsesCompute({false, true, true, true, false, true,
+// true})는 참이다.
+constexpr bool
+VolumetricCloudTraceUsesCompute(const VolumetricCloudComputeSupport& support) noexcept {
+    return !support.disableCompute && support.colorStorage && support.depthStorage &&
+           support.computeShader && !support.multisample && support.targetStorage &&
+           support.holdoutStorage;
+}
+
+// 볼륨 구름 추적이 min/max 깊이 갈래인가다(44.5g절 VC8c — UE
+// ShouldVolumetricCloudTraceWithMinMaxDepth ∧ FCloudMinAndMaxDepth): VRT Mode 0 ∧ 직접
+// 배치(반사·capture·직교 view) 아님 ∧ CS 갈래 (VolumetricCloudTraceUsesCompute) ∧ 머티리얼에
+// min/max CS 항목 있음. 참이면 1/4 min/max 깊이· closest 결과·min/max 재구성·합성을 쓴다. 예:
+// VolumetricCloudTraceUsesMinMaxDepth(0, false, true, true)는 참이고 Mode 1이면 거짓이다.
+constexpr bool VolumetricCloudTraceUsesMinMaxDepth(uint32 mode, bool direct, bool compute,
+                                                   bool minMaxShader) noexcept {
+    return mode == 0 && !direct && compute && minMaxShader;
+}
+
+// 볼륨 구름 추적 CS가 추적 안 안개에 지역 안개 볼륨을 덮는가다(44.5g절 VC8d — UE
+// FCloudLocalFogVolume, VolumetricCloudRendering.cpp:2631): view에 지역 안개 볼륨이 있음 ∧ 늦은
+// 안개 아님(VolumetricCloudAppliesFogLate — ApplyVolumetricCloudFog와 같은 식) ∧ 실시간 sky
+// capture face 아님이다. 고품질 공중 원근과 무관하다(UE와 같다 — 그 안개 pass는 지역 안개가
+// 없다). PS 갈래는 참이어도 읽지 않는다. 예: VolumetricCloudTraceAppliesLocalFogVolumes(true,
+// true, 1, false)는 참이고 Mode 0이면 거짓이다.
+constexpr bool VolumetricCloudTraceAppliesLocalFogVolumes(bool hasVolumes, bool applyFogLate,
+                                                          uint32 mode,
+                                                          bool realTimeCapture) noexcept {
+    return hasVolumes && !VolumetricCloudAppliesFogLate(applyFogLate, mode) && !realTimeCapture;
+}
+
+// 직접 배치 view의 1표본 장면 색에 Storage 용도를 더하는가다(44.5g절 VC8b — UE SceneColor UAV):
+// 추적이 장면 색에 바로 섞음(직접 배치 ∧ 고품질 공중 원근 아님) ∧ 1표본 ∧ CVar가 CS를 끄지 않음 ∧
+// RGBA16Float storage 읽기·쓰기. 머티리얼에 CS가 없으면 그 용도는 쓰이지 않는다(PS 갈래).
+// 예: VolumetricCloudSceneColorStorage(true, 1, false, true)는 참이다.
+constexpr bool VolumetricCloudSceneColorStorage(bool directBlend, uint32 sampleCount,
+                                                bool disableCompute, bool colorStorage) noexcept {
+    return directBlend && sampleCount == 1 && !disableCompute && colorStorage;
+}
+
+// 빈 공간 건너뛰기 slice 깊이(cm — 44.5h절 VC7a, UE GetEmptySpaceSkippingSliceDepth)다: max(1, 부피
+// 깊이) km ÷ slice 수(VolumetricCloudEmptySpaceSkippingSliceCount). 예: 기본 40 km면 62500 cm다.
+ROCKS_RENDERER_API double
+VolumetricCloudEmptySpaceSkippingSliceDepthCm(const VolumetricCloudSettings& settings) noexcept;
+
+// local 광원 그림자 표본 수다(44.5h절 VC7b — UE clamp(CVar, 0, 128)). 예: 기본 12, 200이면 128이다.
+ROCKS_RENDERER_API float
+VolumetricCloudLocalLightsShadowSampleCount(const VolumetricCloudSettings& settings) noexcept;
+
+// 빈 공간 건너뛰기를 하는가다(44.5h절 VC7a — UE ShouldUseComputeCloudEmptySpaceSkipping ∧ 반사
+// 아님): 요청(설정 켬 ∧ 반사·하늘빛 capture view 아님 —
+// VolumetricCloudTraceInputs::emptySpaceSkipping) ∧ 추적 CS 갈래(VolumetricCloudTraceUsesCompute) ∧
+// 머티리얼에 빈 공간 건너뛰기 CS 있음. 예: VolumetricCloudUsesEmptySpaceSkipping(true, true,
+// true)는 참이고 PS 갈래면 거짓이다.
+constexpr bool VolumetricCloudUsesEmptySpaceSkipping(bool requested, bool compute,
+                                                     bool shader) noexcept {
+    return requested && compute && shader;
+}
+
+// 추적 CS 퍼뮤테이션이다(44.5h절 VC7b — UE FCloudSampleLocalLights): local 광원 요청 ∧ CS 갈래면
+// 1(RendererShaders VolumetricCloudTraceLocalLightsPermutation), 아니면 0이다. PS 갈래는
+// 퍼뮤테이션이 없다(렌더러가 Warning 한 번). 예: VolumetricCloudTraceLocalLightsPermutationId(true,
+// false)는 0이다.
+constexpr uint32 VolumetricCloudTraceLocalLightsPermutationId(bool requested,
+                                                              bool compute) noexcept {
+    return requested && compute ? 1u : 0u;
+}
+
+// 추적 출력 칸(44.5g절 VC8b — cloudTraceOutput)을 싣는다. blendSceneColor는 추적이 장면 색에 바로
+// 섞는가(직접 배치 ∧ 고품질 공중 원근 아님)다. localFogVolumes는 추적 CS가 지역 안개 볼륨을
+// 덮는가(VC8d — VolumetricCloudTraceAppliesLocalFogVolumes)다. accumulateHoldout은 추적 CS가
+// holdout 덮개를 쓰는가(VC8e2 — VolumetricCloudAccumulatesHoldout ∧ 직접 배치 아님)다. 예:
+// ApplyVolumetricCloudTraceOutput(constants, true, false, false)면 (1, 0, 0, 0)이다.
+ROCKS_RENDERER_API void ApplyVolumetricCloudTraceOutput(VolumetricCloudConstants& constants,
+                                                        bool blendSceneColor, bool localFogVolumes,
+                                                        bool accumulateHoldout) noexcept;
+
+// 고품질 공중 원근 view의 구름 상수를 고친다(44.5f절 VC6h1 — UE bSkipAerialPerspective·
+// bSkipHeightFog): 추적 AP 칸(cloudAerialPerspective.x)과 추적 안 안개 칸(cloudFog.x·.y)을 0으로,
+// cloudHighQuality를 (1, skyInMainPass, 0, 0)으로 둔다. 늦은 안개 칸(cloudFog.z)은 그대로다.
+// skyInMainPass는 대기를 주 pass에 그리는가다(아니면 AP pass 휘도가 0 — UE 주 pass 숨김).
+// ApplyVolumetricCloudFog 뒤에 부른다.
+ROCKS_RENDERER_API void
+ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& constants,
+                                                 bool skyInMainPass) noexcept;
+
+// 반투명 위 구름 칸(44.5f절 VC6h2 — HeightFogConstants::cloudOnTranslucent)을 싣는다. vrt는 view가
+// 구름을 볼륨 렌더 타깃으로 그리는가(구름 pass를 그림 ∧ 반사·sky capture·직교 view 아님 — 직접
+// 배치는 버퍼가 없다)다. 켜면 (1, max(1e-4, soft km), UV 상한)이고 UV 상한은 구름 버퍼(합성 원본 —
+// VolumetricCloudRenderTarget::reconstructSize, 44.5g절 VC8e1) 크기 n의 (n − 0.51) / n이다. 끄면
+// (0, soft, 1, 1)이다. 예: ApplyVolumetricCloudOnTranslucent(fog, settings, target.reconstructSize,
+// true).
+ROCKS_RENDERER_API void ApplyVolumetricCloudOnTranslucent(HeightFogConstants& constants,
+                                                          const VolumetricCloudSettings& settings,
+                                                          const IntVec2& cloudSize,
+                                                          bool vrt) noexcept;
+
+// 재구성이 반투명용 안개 든 버퍼를 내는가다(44.5f절 VC6h3 — UE
+// ShouldVolumetricCloudsApplyFogDuringUpsamplingForCloudOnTranslucent): CVar
+// applyFogLateCloudOnTranslucent ∧ 늦은 안개 표지(constants.cloudFog.z > 0 — 늦은 안개 ∧ Mode 0 ∧
+// view 안개, ApplyVolumetricCloudFog 뒤의 상수)다. 예:
+// VolumetricCloudFogsCloudOnTranslucent(settings, cloudConstants).
+ROCKS_RENDERER_API bool
+VolumetricCloudFogsCloudOnTranslucent(const VolumetricCloudSettings& settings,
+                                      const VolumetricCloudConstants& constants) noexcept;
+
+// 반투명 안개 위에 구름을 덮는다(44.5f절 VC6h2 — UE GetCloudLuminanceTransmittanceOverFog, 셰이더
+// TranslucentFog와 같은 식). fog는 (rgb 노출 전, 투과율), cloud는 구름 버퍼 bilinear 표본(rgb는
+// 노출 배율을 나눈 값), cloudFrontKm는 앞 깊이 Gather 넷의 최소, distanceKm는 카메라 → 표면
+// 거리, softKm는 soft blending 거리(> 0)다. 안쪽 거리 = distanceKm − cloudFrontKm가 0 이하면
+// fog 그대로다. 예: VolumetricCloudOverTranslucentFog(Vec4d(0, 0, 0, 1), cloud, 1.2, 5.0, 0.5).
+ROCKS_RENDERER_API Vec4d VolumetricCloudOverTranslucentFog(const Vec4d& fog, const Vec4d& cloud,
+                                                           double cloudFrontKm, double distanceKm,
+                                                           double softKm) noexcept;
 
 // 배치·재구성 값을 구름 상수에 싣는다(추적 크기·합성 크기·추적 좌표·1/2 깊이 좌표·재구성 칸).
 ROCKS_RENDERER_API void
@@ -361,6 +630,13 @@ using VolumetricCloudShadowOpticalDepthFunction = double (*)(uint32 light,
 using VolumetricCloudOpaqueShadowFunction = double (*)(const Vec3d& translatedCm,
                                                        const void* context) noexcept;
 
+// 대기 투과율 콜백이다(44.5f절 VC6f — UE GetAtmosphereTransmittance): 대기 광원 번호(0·1)와 표본의
+// 행성 중심 기준 위치(km)를 받아 광원 쪽 투과율을 돌려준다. context는 입력의
+// atmosphereTransmittanceContext다.
+using VolumetricCloudAtmosphereTransmittanceFunction = Vec3d (*)(uint32 light,
+                                                                 const Vec3d& planetPositionKm,
+                                                                 const void* context) noexcept;
+
 // 분리 공중 원근 fade 거리 하한(km — UE One centimeter minimum, :2370·:2372)이다.
 inline constexpr double VolumetricCloudMinAerialPerspectiveFadeKm = 0.00001;
 
@@ -389,11 +665,16 @@ ROCKS_RENDERER_API double VolumetricCloudShadowMapOctaveTransmittance(double opt
 // 구 층 CPU 참조 입력이다(44.5b절 — 추적 PS와 같은 식, 층 안 상수 매질).
 struct VolumetricCloudLayerReferenceInput {
     VolumetricCloudLayer layer;
-    // 카메라 위치(world km — 층 중심과 같은 공간)와 단위 광선 방향이다.
+    // 광선 원점(world km — 층 중심과 같은 공간, 원근은 카메라·직교는 픽셀 근평면 점)과 단위 광선
+    // 방향이다.
     Vec3d cameraKm;
     Vec3d direction;
-    // 깊이 버퍼 거리(cm — 깊이 시험은 늘 켬, 하늘은 큰 값)다.
+    // 깊이 버퍼 거리(cm — 원점에서, 깊이 시험은 늘 켬, 하늘은 큰 값)다.
     double depthCm = 0.0;
+    // 직교 view인가와 먼 평면(cm — 카메라 기준)이다(44.5f절 VC6e — ComputeVolumetricCloudTraceRange
+    // 같은 인자).
+    bool orthographic = false;
+    double orthoFarPlaneCm = 0.0;
     VolumetricCloudSettings settings;
     double sampleCountMax = 0.0;
     double shadowSampleCount = 0.0;
@@ -427,6 +708,14 @@ struct VolumetricCloudLayerReferenceInput {
     // 모두에 곱한다(UE PMC.TransmittanceToLight0 *= OpaqueShadow). 없으면 곱하지 않는다.
     VolumetricCloudOpaqueShadowFunction opaqueShadow = nullptr;
     const void* opaqueShadowContext = nullptr;
+    // 표본마다 대기 투과율 콜백·문맥이다(44.5f절 VC6f). 있으면 켜진 광원마다 층 안 표본의 그 값을
+    // 그 광원의 모든 항 투과율에 곱한다(UE PMC.TransmittanceToLight 시작 값). 없으면 1이다.
+    VolumetricCloudAtmosphereTransmittanceFunction atmosphereTransmittance = nullptr;
+    const void* atmosphereTransmittanceContext = nullptr;
+    // 지면 기여(44.5f절 VC6f — UE MATERIAL_VOLUMETRIC_ADVANCED_GROUND_CONTRIBUTION)와 구름 지면
+    // albedo다. 산란 있는 표본의 먼 sky 휘도에 광원 raw 조도의 지면 반사를 더한다.
+    bool groundContribution = false;
+    Vec3d groundAlbedo;
     // 공중 원근 콜백·문맥이다(44.5f절 VC6a). 있으면 소멸 있는 표본이 하나라도 있는 광선(tAP 가중 합
     // > 0 — UE bApplyFogOnCloud)의 휘도를 L = AP.rgb × (1 − T̄) + AP.a × L로 덮는다(T̄ = 평균
     // 투과율 — 멈춤 문턱으로 0을 만들기 전 값, 출력 투과율은 바꾸지 않는다). 없으면 덮지 않는다.

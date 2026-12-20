@@ -35,6 +35,16 @@ graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode, ThinTranslucentBl
     using graphics::BlendFactor;
     graphics::ColorTargetBlend blend;
     blend.enable = true;
+    if (pass == TranslucentBlendPass::Holdout) {
+        // UE TranslucentRendering.cpp:2358–2367·:2450–2489(TPT_TranslucencyHoldout) — 뒤 → 앞
+        // bv = 출력 + bv × ptMul, pt = pt × ptMul(46.7절 HO4).
+        blend.sourceColor = BlendFactor::One;
+        blend.destinationColor = BlendFactor::SourceAlpha;
+        blend.sourceAlpha = BlendFactor::Zero;
+        blend.destinationAlpha = BlendFactor::SourceAlpha;
+        return blend;
+    }
+
     if (thin == ThinTranslucentBlend::DualSource) {
         // UE TranslucentRendering.cpp:2385–2417(ThinTranslucent 갈래).
         blend.sourceColor =
@@ -72,6 +82,12 @@ graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode, ThinTranslucentBl
     case BlendMode::AlphaComposite:
         blend.sourceColor = BlendFactor::One;
         blend.destinationColor = BlendFactor::InverseSourceAlpha;
+        break;
+    case BlendMode::AlphaHoldout:
+        // UE :2482–2486 — 원본 α 모양으로 배경을 뚫는다(색 배경 × (1 − α), α = α + a × (1 − α)).
+        blend.sourceColor = BlendFactor::Zero;
+        blend.destinationColor = BlendFactor::InverseSourceAlpha;
+        blend.sourceAlpha = BlendFactor::One;
         break;
     default:
         blend.sourceColor = BlendFactor::SourceAlpha;

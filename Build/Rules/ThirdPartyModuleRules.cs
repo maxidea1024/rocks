@@ -27,6 +27,11 @@ using Rocks.Tooling.Common;
 /// builds. CRT, configuration macros and NDEBUG follow the configuration. A manifest with <c>linkTimeOptimization: false</c> is
 /// excluded from ThinLTO even in Release, and one with <c>sanitizerInstrumentation: false</c> is not instrumented even in Asan.</item>
 /// <item>The rule loader runs Configure of every rule on each build, so a manifest error becomes a build error immediately.</item>
+/// <item>A binary with a <c>download</c> origin (SDK files that may not be committed, e.g. the NVIDIA DLSS SDK — Docs/Design/BuildTargets
+/// section 3.5, revision 45) reads its files from the user store: <c>download.includeDirectories</c> under the store directory become public
+/// includes, <c>link</c> files are prebuilt libraries and <c>redist</c> files are copied next to linked executables. Only the build host's
+/// files are used. If the store directory or a file is missing, the module is unavailable: a build that reaches it fails with the bootstrap
+/// hint, and other builds are unaffected. A host the manifest does not list gets an empty module (consumers are platform-specific).</item>
 /// </list>
 /// Usage example (Core/Source/ThirdParty/Zstd/Zstd.Build.cs):
 /// <code>
@@ -51,6 +56,11 @@ public abstract class ThirdPartyModuleRules : ModuleRules
     {
         string library = LibraryDirectory(context, ModuleName);
         ThirdPartyManifest manifest = ThirdPartyManifest.Read(context.PathInRoot(library));
+        if (manifest.Binary?.Download is ThirdPartyDownload download)
+        {
+            return ConfigureDownload(context, library, manifest, download);
+        }
+
         if (manifest.Kind == ThirdPartyKind.Data || manifest.Kind != ThirdPartyKind.Code && manifest.IncludeDirectories.Count == 0)
         {
             throw new FormatException($"{library}: only a code library or a header-only or binary library with include directories has a module rule " +
@@ -88,6 +98,43 @@ public abstract class ThirdPartyModuleRules : ModuleRules
             RuntimeTypeInformation = manifest.RuntimeTypeInformation,
             // Third-party code has no module lifetime object, so it stays out of the module table (Docs/Design/ModuleLoader section 3.1).
             ThirdParty = true
+        };
+    }
+
+    private NativeModuleInput ConfigureDownload(BuildContext context, string library, ThirdPartyManifest manifest, ThirdPartyDownload download)
+    {
+        NativeModuleInput empty = new() { Name = ModuleName, ModuleDirectory = library, ThirdParty = true };
+        // The files are the build host's (an SDK for the desktop it runs on); a target of another platform gets nothing.
+        string hostKey = ThirdPartyManifest.CurrentHostKey();
+        bool sameFamily = context.Platform == NativePlatform.Windows ? hostKey.StartsWith("windows-", StringComparison.Ordinal)
+            : context.Platform == NativePlatform.MacOS && hostKey.StartsWith("macos-", StringComparison.Ordinal);
+        if (!sameFamily || !manifest.Binary!.Hosts.TryGetValue(hostKey, out ThirdPartyHost? host))
+        {
+            return empty;
+        }
+
+        string directory = ThirdPartyStore.DirectoryOf(ThirdPartyStore.DefaultRoot(), host);
+        // Existence only: hashing runs in bootstrap (and costs every build here). A changed file fails the bootstrap check, not this one.
+        string? missing = host.Files.Select(file => Path.Combine(directory, file.Path)).FirstOrDefault(path => !File.Exists(path));
+        if (missing is not null)
+        {
+            return empty with
+            {
+                UnavailableReason = $"{manifest.Name}: {missing} is missing from the third-party store " +
+                    "(run the bootstrap command: Rocks.Build.Cli bootstrap --root <repository>)"
+            };
+        }
+
+        return empty with
+        {
+            PublicIncludeDirectories = download.IncludeDirectories.Select(include => Path.Combine(directory, include)).ToArray(),
+            // A link file pinned to a C runtime (runtimeLibrary) is linked only by the matching configuration (Debug uses /MDd).
+            PrebuiltLibraries = host.Files.Where(file => file.Role == ThirdPartyFileRole.Link &&
+                    (file.DebugRuntime is null || file.DebugRuntime == (context.Configuration == NativeConfiguration.Debug)))
+                .Select(file => Path.Combine(directory, file.Path)).ToArray(),
+            RedistributableFiles = host.Files.Where(file => file.Role == ThirdPartyFileRole.Redist)
+                .Select(file => Path.Combine(directory, file.Path)).ToArray(),
+            Optimization = CodeOptimization.Always
         };
     }
 }

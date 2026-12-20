@@ -29,6 +29,10 @@
 //   #define DIRECT_LIGHTING_CLOUD_SHADOW 2    // 반투명·물만(44.5d절 VC4b3b — directional 번호 0 광원에
 //                                             // DirectLightingSurface::directionalCloudShadow(정점 보간
 //                                             // 값)를 곱한다)
+//   #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1 // Deferred 조명·반투명만(47.5e절 HV6a·HV6b — 광원 칸
+//                                             // 10.y ≥ 0인 광원 기여에 이종 볼륨 그림자 맵 표본을 곱한다,
+//                                             // Beer 텍스처 heterogeneousVolumeShadowMaps·짝 샘플러와 AVSM
+//                                             // 버퍼 heterogeneousVolumeShadowAvsm)
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
 //
 // 사용 예(Deferred 조명 pass — 해독한 GBuffer 표면):
@@ -68,6 +72,20 @@
 // (Deferred 조명 PS).
 #ifndef DIRECT_LIGHTING_CLOUD_SHADOW
 #define DIRECT_LIGHTING_CLOUD_SHADOW 0
+#endif
+
+// 이종 볼륨 그림자(47.5e절 HV6a — UE RenderVolumetricShadowMaskForLight·반투명 조명 볼륨 주입)다: 0 없음, 1 광원 칸
+// 10.y의 기록으로 Beer·AVSM 그림자 맵을 표본해 기여에 곱한다(Deferred 조명 PS·반투명 pass).
+#ifndef DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW
+#define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 0
+#endif
+
+#if DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW
+#define HETEROGENEOUS_VOLUME_SHADOW_DATA DIRECT_LIGHTING_LIGHT_DATA
+#define HETEROGENEOUS_VOLUME_SHADOW_MAPS heterogeneousVolumeShadowMaps
+#define HETEROGENEOUS_VOLUME_SHADOW_SAMPLER heterogeneousVolumeShadowMapsSampler
+#define HETEROGENEOUS_VOLUME_SHADOW_AVSM heterogeneousVolumeShadowAvsm
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeShadowSampling.rsh"
 #endif
 
 // 볼륨 안개 광원 칸(10 — Renderer 40.5b절 VF2)을 읽는가다(볼륨 안개 산란 CS만 켠다).
@@ -728,14 +746,14 @@ ForwardDirectLightingTerms ForwardSubsurfaceBxDF(ShadingParameters shading, floa
     return terms;
 }
 
-// 표면의 profile 반사 lobe다(UE GetProfileDualSpecular — View subsurfaceViewFlags SubsurfaceViewDualSpecular면 atlas
+// 표면의 profile 반사 lobe다(UE GetProfileDualSpecular — View viewFlags SubsurfaceViewDualSpecular면 atlas
 // 이중 lobe(Deferred view), 아니면 단일 lobe(UE FORWARD_SHADING)). 광원과 무관하므로 EvaluateDirectLighting이 픽셀마다
 // 한 번 구한다(atlas 크기 질의·Load를 광원마다 하지 않는다). profile 모델이 아니면 단일 lobe다(쓰지 않는다).
 SubsurfaceProfileLobes ForwardSubsurfaceProfileLobes(ShadingParameters shading) {
     // 한 변수로 돌려준다(FXC는 갈래마다 struct를 return하면 초기화되지 않은 값으로 본다 — X4000).
     SubsurfaceProfileLobes lobes = SubsurfaceProfileSingleLobe(shading.roughness);
     if (shading.shadingModel == ShadingModelSubsurfaceProfile &&
-        (subsurfaceViewFlags & SubsurfaceViewDualSpecular) != 0u) {
+        (viewFlags & SubsurfaceViewDualSpecular) != 0u) {
         lobes = SubsurfaceProfileDualSpecular(SubsurfaceProfileRow(shading.subsurfaceProfile), shading.roughness,
                                               shading.opacity);
     }
@@ -1567,6 +1585,17 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
         if (item == 0u && directionalCount > 0u) {
             contribution.diffuse *= surface.directionalCloudShadow;
             contribution.specular *= surface.directionalCloudShadow;
+        }
+#endif
+#if DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW
+        // 이종 볼륨 그림자는 광원 기여 전체(확산·투과·반사)에 곱한다(47.5e절 — UE 화면 mask sqrt(T)의 제곱).
+        {
+            const float record = DIRECT_LIGHTING_LIGHT_DATA[lightIndex * ForwardLightFloat4Count + 10u].y;
+            if (record >= 0.0) {
+                const float volumeShadow = SampleHeterogeneousVolumeShadow(uint(record), P);
+                contribution.diffuse *= volumeShadow;
+                contribution.specular *= volumeShadow;
+            }
         }
 #endif
         AccumulateLightingSplit(lighting, contribution);

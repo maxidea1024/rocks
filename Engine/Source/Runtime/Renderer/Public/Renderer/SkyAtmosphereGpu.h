@@ -12,6 +12,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/AlphaHoldout.h>
 #include <Renderer/FullscreenPixelShader.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/VolumetricCloudShadow.h>
@@ -105,6 +106,8 @@ struct SkyAtmospherePassInputs {
     // View·SkyAtmosphere·CloudShadowSampling·CloudSkyAoSampling 상수가 묶인 공유 상수
     // 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
+    // 합성 blend다(46.6절 HO3 — view viewFlags로 SkyAtmosphereAlphaBlendFor가 고른다).
+    EnvironmentAlphaBlend alphaBlend = EnvironmentAlphaBlend::Rgb;
 };
 
 // 엔진 집합에서 sky atmosphere 셰이더를 연다(파이프라인 binding 이름은 쓰기 대상 하나 — LUT CS는
@@ -135,6 +138,17 @@ ROCKS_RENDERER_API Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
     const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,
     const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow,
     bool separateMieRayleigh = false) noexcept;
+
+// 360 방식 AP 볼륨 하나를 compute pass로 넣는다(44.5f절 VC6d2 — 실시간 sky light capture 구름, UE
+// RealTimeReflection360Mode): 카메라 AP 볼륨 CS가 위도·경도 셀 방향으로 쓴다. bindings는 capture
+// 위치의 View·SkyAtmosphere 묶음이고 그 SkyAtmosphere 상수에 SkyAtmosphereFlag360AerialPerspective가
+// 켜져 있어야 한다(분리 표지는 꺼져 있어야 한다 — 분리 볼륨 없음). cloudShadow는
+// AddSkyAtmosphereViewLutPasses와 같다(capture 위치 표본 값). 반환은 볼륨(카메라 AP 볼륨과 같은
+// 크기·형식)이다. 실패: 맵·buffer가 빔 InvalidArgument(Log Error), 그래프 arena·파이프라인 오류.
+ROCKS_RENDERER_API Result<GraphTexture> AddSkyAtmosphereAerialPerspective360Pass(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,
+    const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow) noexcept;
 
 // 대기가 없는 view의 투명 pass가 묶는 빈 AP 볼륨을 만든다(28.5절 RS5d3 — 1×1×1 RGBA16Float, 빈
 // compute pass가 쓰기 상태로 연다). 셰이더는 SkyAtmosphere 상수가 0이면 읽지 않는다(UE 검은 볼륨

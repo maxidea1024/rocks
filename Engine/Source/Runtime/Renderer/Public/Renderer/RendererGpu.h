@@ -17,6 +17,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
@@ -31,6 +32,7 @@
 #include <Renderer/SubsurfaceSeparableGpu.h>
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
+#include <Renderer/EditorPickGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/VolumetricCloudGpu.h>
 #include <Renderer/VolumetricCloudShadow.h>
@@ -44,8 +46,14 @@
 #include <Renderer/TerrainGeometryCache.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SkyLightTimeSlice.h>
+#include <Renderer/SparseVolumeTextureGpu.h>
+#include <Renderer/SparseVolumeTextureStreaming.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
+#include <Renderer/TemporalUpscalerAdapter.h>
+#include <Renderer/TemporalUpscalerSelection.h>
+#include <Renderer/TemporalUpscalerViewStates.h>
 #include <Renderer/TranslucencyComposeGpu.h>
+#include <Renderer/TranslucentHoldoutGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
@@ -54,6 +62,7 @@
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <ShaderCore/ShaderType.h>
 
 // 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d, 23.5절 RS0b3). Renderer(CPU
@@ -83,13 +92,18 @@ class Device;
 namespace rocks::render {
 
 struct MaterialVertexLayout;
+struct MaterialTextureBinding;
+struct MaterialSparseVolumeBinding;
+class GraphPassAccesses;
 
 class BuiltinResources;
 class Renderer;
+class TemporalUpscalerRegistry;
 struct RenderViewResult;
 struct ShadowFrame;
 class RenderGraph;
 class RenderHandleTable;
+class RenderLane;
 struct ImportedTexture;
 struct ImportedBuffer;
 struct MorphFrameData;
@@ -117,15 +131,20 @@ inline constexpr graphics::PixelFormat RendererSceneVelocityFormat =
 // y = 0이고(소비자는 x ≥ 마커면 카메라 이동분만 쓴다), 쓴 표본은 (이전 − 현재) viewport UV를
 // 성분마다 [−MaxMagnitude, MaxMagnitude]로 자른 값이며 clip w는 MinClipW 아래로 내리지 않는다.
 inline constexpr float RendererVelocityNotWrittenMarker = 65504.0f;
+// 시험 호스트(RendererGpuDesc::exportCaptureFaces)가 받는 실시간 sky light capture 구름 추적 face다
+// (44.5f절 VC6d2 — ReflectionCaptureFaceRotation 순 +X, 수평을 보는 face: 지평선 쪽 먼 구름이
+// 공중 원근을 분명히 받는다).
+inline constexpr uint32 SkyCloudCaptureExportFace = 0;
 inline constexpr float RendererVelocityMaxMagnitude = 2.0f;
 inline constexpr float RendererVelocityMinClipW = 1.0e-6f;
 
-// 장면 색 형식이다(23.5절 RB5 — clear (0, 0, 0, 0), base pass가 emissive × preExposure를 쓴다).
+// 장면 색 형식이다(23.5절 RB5 — clear (0, 0, 0, 1), base pass가 emissive × preExposure를 쓴다).
 inline constexpr graphics::PixelFormat RendererSceneColorFormat =
     graphics::PixelFormat::RGBA16Float;
 // 장면 색 clear 값이다(base pass와 MSAA 색 resolve 대상 — view 사각형 밖이 두 경로에서 같다,
-// 31.9절 RS8b2).
-inline constexpr graphics::ClearColor RendererSceneColorClear{0.0f, 0.0f, 0.0f, 0.0f};
+// 31.9절 RS8b2). 알파는 배경 보임 1이다(46.4절 HO1 — UE FClearValueBinding::Black: 불투명 pass가
+// 0을 쓰고 반투명이 덮은 만큼 줄인다).
+inline constexpr graphics::ClearColor RendererSceneColorClear{0.0f, 0.0f, 0.0f, 1.0f};
 // 굴절 누적 텍스처 형식이다(28.4절 RS5c — UE PF_FloatRGBA, offset 양수부·음수부).
 inline constexpr graphics::PixelFormat RendererDistortionFormat =
     graphics::PixelFormat::RGBA16Float;
@@ -323,13 +342,22 @@ struct RendererSceneOutput {
     GraphTexture skyAerialPerspectiveSeparated{};
     // 볼륨 구름 추적 결과(44.5b절 VC2 — 시험·진단이 export해 읽는다, 구름을 그린 view만): (휘도 ×
     // 노출 전 배율, 회색 투과율) RGBA16Float와 (앞 깊이 km, 추적 깊이 km) RG16Float, 크기는 view의
-    // 1/2 올림이다.
+    // 1/2 올림이다. 고품질 공중 원근 view(44.5f절 VC6h1)의 색은 구름 위 AP·안개 pass를 덮은 결과다.
     GraphTexture volumetricCloudColor{};
     GraphTexture volumetricCloudDepth{};
+    // 반투명 위 구름(44.5f절 VC6h2·VC6h3 — 시험·진단이 export해 읽는다)이 묶은 구름 색이다: Mode
+    // 1은 추적 결과, Mode 0은 재구성 결과(늦은 안개 ∧ CVar
+    // render.volumetric_cloud.apply_fog_late.cloud_on_translucent면 안개 든 재구성 결과)다. 구름을
+    // 볼륨 렌더 타깃으로 그린 view만 있다.
+    GraphTexture volumetricCloudOnTranslucentColor{};
     // 반투명 scene 공급의 장면 색 복사본(28.7절 RS5f — 시험·진단이 export해 읽는다,
     // SceneColorCopyFormat 장면 extent)이다. 복사 pass가 있는 view(픽셀 문맥 Scene 투명
     // 머티리얼을 그리는 view)만 있고 나머지는 비어 있다.
     GraphTexture sceneColorCopy{};
+    // 외부 업스케일러의 반투명 앞 장면 색(50.6절 UP2d — 시험·진단이 export해 읽는다,
+    // SceneColorCopyFormat 장면 extent)이다. 고른 어댑터가 읽고(caps needsPreTranslucencyColor)
+    // 반투명을 그린 view만 있다. scene 공급 복사본이 있으면 같은 텍스처다.
+    GraphTexture preTranslucencyColor{};
     // 분리 반투명(28.4.2절 RS5c3 — 시험·진단이 export해 읽는다, 그 묶음이 없는 view는 비어
     // 있다): AfterDOF 분리 색·Modulate 투과(Modulate batch가 없으면 비어 있다), AfterMotionBlur
     // 분리 색(view 표본 수 — MSAA view는 AddMsaaUnpackPass로 읽는다), AfterMotionBlur를 장면 색
@@ -419,6 +447,9 @@ struct RendererGpuDesc {
     // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
     // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).
     const BuiltinResources* builtinResources = nullptr;
+    // 플러그인 업스케일러 공장 등록부다(50.7절 UP3c — 호스트 서비스, null이면 엔진이 싣는 FSR만).
+    // RendererLaneScenes::Open이 칸마다 어댑터를 만든다. 렌더러보다 오래 산다.
+    const TemporalUpscalerRegistry* temporalUpscalers = nullptr;
 };
 
 // 판정 문맥의 텍스처 크기 hook이다(MaterialTextureExtent — 머티리얼 상수 TextureSize 입력). handle
@@ -442,6 +473,135 @@ struct RendererHzbHandles {
         return furthest.IsNull();
     }
 };
+
+// 이종 볼륨 업샘플·필터 CS 항목과 자원 지도다(47.5d절 HV5). 옛 쿠킹이거나 형식이 compute를 쿠킹하지
+// 않았으면 열리지 않는다(IsOpen 거짓 — 축소 view가 Error 한 번 알리고 남은 배율을 합성이 최근접으로
+// 읽는다).
+struct HeterogeneousVolumeUpsampleShaders {
+    uint32 upsampleEntry = NoShaderSetEntry;
+    uint32 filterEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> upsampleMap;
+    UniquePtr<ShaderResourceMap> filterMap;
+
+    bool IsOpen() const noexcept {
+        return upsampleMap != nullptr && filterMap != nullptr;
+    }
+};
+
+// 업샘플·필터 CS를 연다(47.5d절 HV5). 둘 중 하나가 집합에 없으면 비워 두고 NotFound다. 지도를
+// 만들지 못하면 Log Error와 그 오류다.
+ROCKS_RENDERER_API Result<void>
+OpenHeterogeneousVolumeUpsample(Allocator& allocator, ShaderSet& shaders,
+                                HeterogeneousVolumeUpsampleShaders& out) noexcept;
+
+// 이종 볼륨 AVSM 합치기·압축·Beer 카메라 변환 CS 항목과 자원 지도다(47.5e절 HV6b·HV6c1). 옛
+// 쿠킹이거나 형식이 compute를 쿠킹하지 않았으면 열리지 않는다(IsOpen 거짓 — AVSM view가 Warning
+// 한 번 알리고 HV 그림자를 그리지 않으며, 반투명 합성 카메라 맵을 만들지 않는다).
+struct HeterogeneousVolumeAvsmShaders {
+    uint32 combineEntry = NoShaderSetEntry;
+    uint32 compressEntry = NoShaderSetEntry;
+    uint32 beerToAvsmEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> combineMap;
+    UniquePtr<ShaderResourceMap> compressMap;
+    UniquePtr<ShaderResourceMap> beerToAvsmMap;
+
+    bool IsOpen() const noexcept {
+        return combineMap != nullptr && compressMap != nullptr && beerToAvsmMap != nullptr;
+    }
+};
+
+// AVSM 합치기·압축·Beer 변환 CS를 연다(47.5e절 HV6b·HV6c1). 하나라도 집합에 없으면 비워 두고
+// NotFound다. 지도를 만들지 못하면 Log Error와 그 오류다.
+ROCKS_RENDERER_API Result<void>
+OpenHeterogeneousVolumeAvsm(Allocator& allocator, ShaderSet& shaders,
+                            HeterogeneousVolumeAvsmShaders& out) noexcept;
+
+// view의 이종 볼륨 그림자 자원이다(47.5e절 HV6a·HV6b): Beer 맵 배열(없으면 1×1×1 clear 값)과 AVSM
+// 버퍼 읽기 view(없으면 원소 넷 0)다. 둘 다 늘 있다. avsmWrite는 view AVSM 버퍼(광원 AVSM 맵이나
+// 반투명 합성 카메라 기록이 있을 때 — 47.5e절 HV6c1)의 쓰기 view이고 없으면 null이다(카메라
+// 구역은 이종 볼륨 pass의 Beer 변환이 쓴다).
+struct HeterogeneousVolumeShadowResources {
+    GraphTexture maps;
+    GraphBufferView avsm;
+    GraphBufferView avsmWrite;
+};
+
+// 장면 렌더 하나의 voxel 격자 GPU 자원이다(47.5f절 HV7b1 — 격자 맵이나 디버그 보기를 처음 그리는
+// view가 만들고 뒤 view가 읽는다). built가 거짓이면 아직 만들지 않았고, top이 null이면 만들지
+// 않았다(빈 격자·엔진 CS 없음·장치 상한 — 격자 맵·디버그 보기를 그리지 않는다). 모두 R32Uint 읽기
+// view다. majorant는 majorant 격자(47.5f절 HV7b2 — 원소 2·majorantCount, 꺼지면 0인 칸 하나)다.
+struct HeterogeneousVolumeVoxelGridResources {
+    bool built = false;
+    GraphBufferView top;
+    GraphBufferView indirection;
+    GraphBufferView extinction;
+    GraphBufferView emission;
+    GraphBufferView scattering;
+    GraphBufferView majorant;
+    uint32 majorantCount = 1;
+};
+
+// voxel 격자 엔진 CS 항목과 자원 지도다(47.5f절 HV7b1·HV7b2): 만들기 넷(voxel 크기·할당·raster
+// tile·간접 인자 순서), 격자 광원·카메라 맵, majorant 셋(칸·줄이기·복사 순서), 디버그 보기(View
+// 상수 지도 포함)다. 옛 쿠킹이면 열리지 않는다(IsOpen 거짓 — 격자 pipeline view와 디버그 view가
+// 각각 Warning 한 번 알리고 격자 맵·디버그 보기를 그리지 않는다).
+struct HeterogeneousVolumeVoxelGridShaders {
+    static constexpr uint32 BuildCount = 4;
+    static constexpr uint32 MajorantCount = 3;
+    uint32 buildEntries[BuildCount] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
+                                       NoShaderSetEntry};
+    UniquePtr<ShaderResourceMap> buildMaps[BuildCount];
+    uint32 shadowEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> shadowMap;
+    uint32 majorantEntries[MajorantCount] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
+    UniquePtr<ShaderResourceMap> majorantMaps[MajorantCount];
+    uint32 debugEntry = NoShaderSetEntry;
+    SharedConstantSlotMap debugSlotMap;
+    UniquePtr<ShaderResourceMap> debugMap;
+
+    bool IsOpen() const noexcept {
+        for (const UniquePtr<ShaderResourceMap>& map : buildMaps) {
+            if (map == nullptr) {
+                return false;
+            }
+        }
+
+        for (const UniquePtr<ShaderResourceMap>& map : majorantMaps) {
+            if (map == nullptr) {
+                return false;
+            }
+        }
+
+        return shadowMap != nullptr && debugMap != nullptr;
+    }
+};
+
+// voxel 격자 엔진 CS를 연다(47.5f절 HV7b1·HV7b2 — slots는 디버그 보기의 View 상수 표). 하나라도
+// 집합에 없으면 비워 두고 NotFound다. 지도를 만들지 못하면 Log Error와 그 오류다.
+ROCKS_RENDERER_API Result<void>
+OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& shaders,
+                                 const SharedConstantSlotTable& slots,
+                                 HeterogeneousVolumeVoxelGridShaders& out) noexcept;
+
+// 이종 볼륨 pass 결과다(47.5d절 HV5): 합성이 읽는 휘도(업샘플·필터 뒤)와 그 배율(남은 배율),
+// holdout 타깃(holdout 볼륨이 없으면 null)과 그 배율(처음 축소 배율)이다. 반투명 합성(47.5e절
+// HV6c1)이 켜져 있으면 cameraComposite가 참이고, 카메라 맵을 채웠으면 cameraRecord가 그 기록
+// 위치(아니면 −1 — 투과율 1)이며 합성 PS가 장면 깊이·광원 데이터·AVSM 버퍼(휘도가 있으면 늘
+// 있다)에서 투과율을 읽는다.
+struct HeterogeneousVolumeOutputs {
+    GraphTexture radiance;
+    int32 radianceFactor = 1;
+    GraphTexture holdout;
+    int32 holdoutFactor = 1;
+    bool cameraComposite = false;
+    int32 cameraRecord = -1;
+    GraphTexture sceneDepth;
+    GraphBufferView lightData;
+    GraphBufferView avsm;
+};
+
+// 이종 볼륨 합성 PS의 이름 표다(47.5e절 HV6c1 — 버퍼 view slot 0 광원 데이터, 1 AVSM 버퍼).
+ROCKS_RENDERER_API graphics::PipelineBindingNames HeterogeneousVolumeComposeBindingNames() noexcept;
 
 class ROCKS_RENDERER_API RendererGpu {
 public:
@@ -504,6 +664,40 @@ public:
     // 뗀다. 그 뒤 Open 전 상태다.
     void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
 
+    // sparse volume texture binding이다(48.8절 9 — 이 렌더 lane의 마지막 AddScenePasses 그래프
+    // 자원, 그 그래프의 pass를 넣는 동안만 쓴다). 행이 없거나 만들지 않았거나(장치 능력·크기·셰이더
+    // 없음·설정 꺼짐) frame이 범위 밖이면 거짓이다.
+    bool FindSparseVolumeTextureBinding(RenderSparseVolumeTextureId id, uint32 frame,
+                                        SparseVolumeTextureBinding& out) const noexcept;
+
+    // slot index의 SVT GPU 자원이다(시험 readback — 없으면 null).
+    const SparseVolumeTextureGpuEntry* SparseVolumeTextureGpuAt(uint32 index) const noexcept;
+
+    // 이 그래프의 SVT 없음 binding이다(48.10절 4 — 1×1×1 R32Uint 0 page table·검정 3D tile·packed 0
+    // 상수, 그래프마다 처음 부를 때 만든다). 오류: 그래프 자원 만들기 실패.
+    Result<void> SparseVolumeTextureFallback(RenderGraph& graph, SparseVolumeTextureBinding& out,
+                                             GraphConstantBuffer& uniforms) noexcept;
+
+    // SVT 표본 대조 pass를 넣는다(48.10절 5 — Sandbox GPU 시험·SVT6 디버그). binding의 page
+    // table·tile A·B를 include SparseVolumeTextureSample(두 mip 보간 포함)로 읽는다. samples는
+    // 표본마다 (uvw, mip) float4인 raw 읽기 view, output은 표본마다 A·B float4 둘(32 byte)을 쓰는
+    // raw 쓰기 view, addressModes는 U·V·W 주소 모드(Clamp 0·Wrap 1·Mirror 2)다.
+    //
+    // 사용 예:
+    //   SparseVolumeTextureBinding binding;
+    //   if (gpu.FindSparseVolumeTextureBinding(id, 0, binding)) {
+    //       const uint32 modes[3] = {0, 1, 2};
+    //       gpu.RecordSparseVolumeTextureSample(graph, cache, binding, modes, in, n, out);
+    //   }
+    //
+    // 오류: CS가 셰이더 집합에 없음 → NotFound, count 0·주소 모드 범위 밖 → InvalidArgument,
+    // 파이프라인·pass 만들기 실패 → 그 오류(Log Error).
+    Result<void> RecordSparseVolumeTextureSample(RenderGraph& graph, PipelineCache& cache,
+                                                 const SparseVolumeTextureBinding& binding,
+                                                 const uint32 (&addressModes)[3],
+                                                 GraphBufferView samples, uint32 count,
+                                                 GraphBufferView output) noexcept;
+
     // 마지막 Renderer::ApplyFrame의 장면(scene)의 GPU Scene 버퍼를 보장하고(처음이면 만들어 handle
     // 테이블에 잇는다) 이번 업로드 구간을 올린 뒤 Scene 상수를 commit한다. ApplyFrame이 성공한 뒤
     // 그 장면마다 늘 부른다(장면 pass를 그리지 않는 프레임도 — 올리지 않은 구간은 다음
@@ -536,6 +730,20 @@ public:
                                 Array<RendererSceneOutput>& outputs, Array<RenderHandle>& retired,
                                 RendererDisplayTarget* display = nullptr) noexcept;
 
+    // 이번 프레임 AddScenePasses가 export한 편집 picking 결과(49.4절 SP-RN2a — 요청마다 하나)의
+    // readback을 lane에 게시하고(tag EditorPickReadbackTag, ReadbackReady 통지 frame = readback
+    // 번호) handle을 retired에 붙인다(복사가 회수보다 먼저다 — lane FIFO). 그래프를 실행한 뒤
+    // 부른다(executed = 실행 성공 — 실패면 GPU 결과를 게시하지 않고 Error 한 번). 그 뒤 packets의
+    // 요청 가운데 게시한 결과가 없는 것(장면 기록 실패·그래프 실패·게시 실패·장면을 기록하지 않은
+    // 프레임)은 CPU 거부 결과를 받는다(PostRejectedEditorPick — 요청마다 결과 하나).
+    //
+    // 사용 예(렌더 lane 처리기):
+    //   auto executed = graph.Execute();
+    //   gpu.PostEditorPickReadbacks(context.Lane(), executed.IsOk(), packet.scenes, retired);
+    void PostEditorPickReadbacks(RenderLane& lane, bool executed,
+                                 Span<const RendererFramePacket> packets,
+                                 Array<RenderHandle>& retired) noexcept;
+
     // 마지막 AddScenePasses가 export한 view의 노출 텍스처(29.3절 — PostExposureFormat 1×1, 다음
     // 프레임의 이력, 시험 readback)다. 없으면 null이다.
     RenderHandle LatestExposure(RenderSceneId scene, ViewId view) const noexcept;
@@ -548,8 +756,16 @@ public:
         uint32 size = 0;
         // 마지막 AddScenePasses가 찍은 비실시간 sky light capture의 face 장면 색 cube(필터 전 mip
         // 0, 크기 size — RendererGpuDesc::exportCaptureFaces일 때만, 44.5f절 VC6c2 리뷰 반영)다.
-        // 그 프레임에 찍지 않았으면 null이다.
+        // 실시간 capture는 한 프레임 전부 찍은 capture cube(하늘·구름·아래 반구 합성 뒤 — 44.5f절
+        // VC6d1), 시간 분할이면 이어 쓰는 capture cube다. 그 프레임에 찍지 않았으면 null이다.
         RenderHandle captureFaces;
+        // 마지막 AddScenePasses의 실시간 capture 구름 시험 export다(exportCaptureFaces일 때만 —
+        // 44.5f절 VC6d2): capture 위치 360 AP 볼륨(대기가 있을 때 — 크기·형식은 카메라 AP 볼륨과
+        // 같다)과 SkyCloudCaptureExportFace의 추적 결과(휘도·투과율 RGBA16F, 앞 깊이·추적 깊이 —
+        // face 크기)다. 그 프레임에 만들지 않았으면 null이다.
+        RenderHandle cloudAerialPerspective;
+        RenderHandle cloudTraceColor;
+        RenderHandle cloudTraceDepth;
     };
     SkyLightHandles LatestSkyLight(RenderSceneId scene) const noexcept;
 
@@ -578,12 +794,18 @@ public:
 
     // 마지막 AddScenePasses가 view 하나에 export한 볼륨 구름 재구성 결과(44.5c절 VC3 — Mode 0
     // history, 시험 readback: (휘도, 투과율) RGBA16Float·(앞 깊이 km, 깊이 버퍼 거리 km)
-    // RG16Float)와 그 크기· 프레임 번호다. 다음 AddScenePasses까지 유효하다. 없으면 null이다.
+    // RG16Float)와 그 크기· 프레임 번호다. min/max 갈래(44.5g절 VC8c)면 minMax가 참이고 깊이는
+    // RGBA16Float (앞, 장면, closest, furthest) km, secondary는 closest (휘도, 투과율)다. mode는
+    // 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2)이다. 다음 AddScenePasses까지 유효하다. 없으면
+    // null이다.
     struct VolumetricCloudHistoryHandles {
         RenderHandle color;
         RenderHandle depth;
         IntVec2 size;
         uint32 frameId = 0;
+        RenderHandle secondary;
+        bool minMax = false;
+        uint32 mode = 0;
     };
     VolumetricCloudHistoryHandles LatestVolumetricCloudHistory(RenderSceneId scene,
                                                                ViewId view) const noexcept;
@@ -706,8 +928,25 @@ public:
         IntVec2 rectMin;
         IntVec2 rectSize;
         bool temporalAA = true;
+        // 이 history를 만든 TemporalAA 자리 방식이다(50.5절 UP1 — 외부 어댑터면 그 출력).
+        TemporalUpscalerMethod method = TemporalUpscalerMethod::Builtin;
     };
     TemporalHistoryInfo LatestTemporalHistory(RenderSceneId scene, ViewId view) const noexcept;
+
+    // TemporalAA 자리의 외부 업스케일러를 등록한다(Docs/Design/Renderer 50.5절 UP1 — UP2·UP3·UP4가
+    // Open 뒤 부른다). 등록 때 QueryCaps(caps)로 그 방식의 쓸 수 있음(지원·비율 범위)을 적는다.
+    // 오류: null·Builtin·알 수 없는 방식 InvalidArgument, 그 방식이 이미 있으면 AlreadyRegistered,
+    // Kind가 Temporal이 아니면 InvalidArgument. Close가 ReleaseAll 뒤 놓는다.
+    Result<void> SetTemporalUpscalerAdapter(const graphics::DeviceCaps& caps,
+                                            UniquePtr<TemporalUpscalerAdapter> adapter) noexcept;
+
+    // 방식마다의 쓸 수 있음이다(등록 전이면 모두 등록 안 됨).
+    const TemporalUpscalerAvailability& TemporalUpscalerAvailabilityInfo() const noexcept {
+        return temporalUpscalerAvailability_;
+    }
+
+    // 마지막 AddScenePasses가 view에 고른 TemporalAA 자리 방식이다(없는 장면·view는 Builtin).
+    TemporalUpscalerMethod LatestTemporalUpscaler(RenderSceneId scene, ViewId view) const noexcept;
 
     // 마지막 AddScenePasses가 export한 view의 SSR 시간 필터 출력(다음 프레임 history — 34.2절
     // RS10c)과 그 extent·사각형·preExposure다. 그 pass를 돌리지 않은 view는 handle이 null이다.
@@ -745,6 +984,18 @@ public:
                      Array<RenderHandle>& retired) noexcept;
 
 private:
+    struct SceneBuffers;
+
+    // 이번 프레임 view마다 TemporalAA 자리 방식을 정하고 Warning·어댑터 history 놓기를 한다(50.5절
+    // UP1 3·6 — AddScenePasses가 history 잇기 앞에서 부른다).
+    void UpdateTemporalUpscalerViews(SceneBuffers& buffers,
+                                     Span<const RenderViewResult> frameViews) noexcept;
+    // 어댑터 방식의 (scene, view) history를 놓는다(Builtin·등록 안 됨은 아무것도 하지 않는다).
+    void RetireTemporalUpscalerView(RenderSceneId scene, ViewId view,
+                                    TemporalUpscalerMethod method) noexcept;
+    // 등록한 어댑터마다 놓은 렌더 handle을 retired에 붙인다(50.6절 UP2c — AddScenePasses·장면
+    // 제거·Close).
+    void TakeTemporalUpscalerHandles(Array<RenderHandle>& retired) noexcept;
     // view 하나의 export한 HZB다.
     struct HzbEntry {
         ViewId view;
@@ -770,6 +1021,8 @@ private:
         IntVec2 rectMin;
         IntVec2 rectSize;
         bool temporalAA = true;
+        // 이 history를 만든 방식이다(50.5절 UP1 5 — 다음 프레임은 같은 방식일 때만 잇는다).
+        TemporalUpscalerMethod method = TemporalUpscalerMethod::Builtin;
     };
 
     // view 하나의 export한 GTAO 시간 필터 출력이다(30.4절 RS7c3b — TAA history와 같은 수명, 크기가
@@ -806,8 +1059,9 @@ private:
     };
 
     // view 하나의 export한 볼륨 구름 재구성 결과다(44.5c절 VC3 — UE VolumetricReconstructRT
-    // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율. historyReset이면 버리고, 크기가 바뀌면
-    // 쓰지 않는다.
+    // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율, min/max 갈래(44.5g절 VC8c)면 closest
+    // 색, 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2). historyReset이면 버리고, 방식·크기나
+    // min/max 갈래가 바뀌면 쓰지 않는다(깊이 형식·순환이 다르다).
     struct VolumetricCloudHistoryEntry {
         ViewId view;
         RenderHandle color;
@@ -815,6 +1069,9 @@ private:
         IntVec2 size;
         uint32 frameId = 0;
         float preExposure = 1.0f;
+        RenderHandle secondary;
+        bool minMax = false;
+        uint32 mode = 0;
     };
 
     // view·맵 칸 하나(대기 광원 0·1, VolumetricCloudSkyAoSlot은 sky AO)의 export한 구름 맵이다
@@ -864,14 +1121,15 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), shadowConstants(allocator), shadowCache(allocator),
-              voxelMaterialConstants(allocator), fogConstants(allocator),
+            : viewConstants(allocator), editorViewConstants(allocator), shadowConstants(allocator),
+              shadowCache(allocator), voxelMaterialConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
               cloudSkyAoSamplingConstants(allocator), latestHzb(allocator), previousHzb(allocator),
               latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
-              latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
+              latestTemporal(allocator), previousTemporal(allocator),
+              temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
@@ -890,6 +1148,8 @@ private:
         // view 순번마다 View 상수 블록이다(장면마다 따로 — 같은 그래프에 장면이 여럿이어도 섞이지
         // 않는다).
         Array<UniquePtr<ConstantBlock>> viewConstants;
+        // view 순번마다 편집 pass(hit proxy·선택 깊이 — 49.4·49.5절 SP-RN2)의 View 상수 블록이다.
+        Array<UniquePtr<ConstantBlock>> editorViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
         // whole-scene 그림자 캐시 항목이다(43.5c절 BW3a).
@@ -924,6 +1184,8 @@ private:
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
+        // view마다 지난 프레임 TemporalAA 자리 방식과 알린 Warning이다(50.5절 UP1 3·6).
+        TemporalUpscalerViewStates temporalUpscalerViews;
         // 마지막 AddScenePasses가 export한 GTAO 이력과 이어 쓸 직전 이력이다(30.4절 RS7c3b).
         Array<GtaoHistoryEntry> latestGtaoHistory;
         Array<GtaoHistoryEntry> previousGtaoHistory;
@@ -950,6 +1212,13 @@ private:
         UniquePtr<ConstantBlock> skyCaptureView;
         UniquePtr<ConstantBlock> skyCaptureAtmosphere;
         UniquePtr<ConstantBlock> skyCaptureFog;
+        // 실시간 capture 구름(44.5f절 VC6d1): face마다 View·VolumetricCloud 상수, 추적 안 Fog
+        // 상수와 구름 그림자·sky AO 표본 상수(capture 위치 값)다.
+        UniquePtr<ConstantBlock> skyCloudView[CubeFaceCount];
+        UniquePtr<ConstantBlock> skyCloudConstants[CubeFaceCount];
+        UniquePtr<ConstantBlock> skyCloudFog;
+        UniquePtr<ConstantBlock> skyCloudShadowSampling;
+        UniquePtr<ConstantBlock> skyCloudSkyAoSampling;
         RenderHandle skyCube;
         RenderHandle skyIrradiance;
         uint32 skyCubeSize = 0;
@@ -969,6 +1238,11 @@ private:
         // 마지막으로 찍은 비실시간 sky light capture의 face 장면 색 cube export다(개정 453 — 시험
         // readback, 다음 AddScenePasses가 놓는다).
         RenderHandle latestSkyLightCaptureFaces;
+        // 실시간 capture 구름의 시험 export(44.5f절 VC6d2 — SkyLightHandles 같은 이름 칸, 다음
+        // AddScenePasses가 놓는다)다.
+        RenderHandle latestSkyCloudAerialPerspective;
+        RenderHandle latestSkyCloudTraceColor;
+        RenderHandle latestSkyCloudTraceDepth;
         RenderSkyLightDesc skyCaptured;
         // subsurface profile atlas(32.6.10절 RS9b1b2b — export handle, 그 높이, 올린 값의 cache
         // revision)다. 값은 렌더러 전역이고 장면마다 텍스처 하나다(한 그래프에 장면 여럿 — 장면마다
@@ -1146,6 +1420,36 @@ private:
     Result<void> PrepareLightProfileAtlas(const RenderHandleTable& handles, RenderGraph& graph,
                                           PipelineCache& cache, SceneBuffers& buffers,
                                           Array<RenderHandle>& retired, GraphTexture& out) noexcept;
+
+    // 렌더러 전역 SVT 테이블을 따라 GPU 자원을 이 그래프에 둔다(48.8절 9 — 장면 그래프 맨 앞):
+    // 지운· 바뀐 행의 자원은 retired로 넘기고, 있는 자원은 들이고, 새 행은 만든다(page table 지우기
+    // → tile 올리기 → page table 갱신). 없는 속성이 있으면 내장 검정 3D 텍스처를 만든다.
+    Result<void> PrepareSparseVolumeTextures(graphics::Device& device,
+                                             const RenderHandleTable& handles, RenderGraph& graph,
+                                             PipelineCache& cache,
+                                             Array<RenderHandle>& retired) noexcept;
+    // 장치 자원이 Ready가 아니면 NotFound다(호출자가 놓고 다시 만든다).
+    Result<void> ImportSparseVolumeTextureGpu(const RenderHandleTable& handles, RenderGraph& graph,
+                                              const RenderSparseVolumeTexture& svt,
+                                              SparseVolumeTextureGpuEntry& entry) noexcept;
+    // 만들 수 없으면(형식·능력·크기·셰이더) entry.unavailable과 Warning 한 번이고 성공이다.
+    Result<void> CreateSparseVolumeTextureGpu(graphics::Device& device, RenderGraph& graph,
+                                              PipelineCache& cache,
+                                              const RenderSparseVolumeTexture& svt,
+                                              SparseVolumeTextureGpuEntry& entry) noexcept;
+    // 자원을 retired로 넘기고 스트리밍 관리자를 Deactivate한다.
+    void ReleaseSparseVolumeTextureGpu(SparseVolumeTextureGpuEntry& entry,
+                                       Array<RenderHandle>& retired) noexcept;
+    // 스트리밍 GPU 기록 거리(올리기 묶음·page table 갱신)를 SVT2 CS로 넣는다(48.9절 7).
+    Result<void>
+    RecordSparseVolumeTextureGpuUpdate(RenderGraph& graph, PipelineCache& cache,
+                                       const RenderSparseVolumeTexture& svt,
+                                       const SparseVolumeTextureGpuEntry& entry,
+                                       const SparseVolumeTextureGpuUpdate& update) noexcept;
+    // 렌더러 프레임마다 한 번 스트리밍 관리자를 갱신하고 출력을 기록한다(48.9절 7).
+    Result<void>
+    UpdateSparseVolumeTextureStreaming(RenderGraph& graph, PipelineCache& cache,
+                                       const RenderSparseVolumeTextureTable& table) noexcept;
     Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
                                                const RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -1162,6 +1466,12 @@ private:
         // 주인 view의 구름 sky AO 맵과 그 공간(44.5e절 VC5b — 없으면 null)이다.
         GraphTexture skyAo;
         const VolumetricCloudShadowMap* skyAoSpace = nullptr;
+        // 실시간 capture 구름(44.5f절 VC6d1)이 추적에 쓰는 장면 파라미터·import 목록과 표본할
+        // 그림자 atlas(capture 구름 상수가 불투명 그림자를 끄면 읽지 않는 자리)다. 하나라도 없으면
+        // 구름 없이 아래 반구만 합성한다(Warning 한 번).
+        Array<ImportedTexture>* importedTextures = nullptr;
+        const MeshPassParameters* sceneParameters = nullptr;
+        GraphTexture shadowAtlas;
     };
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
@@ -1172,13 +1482,23 @@ private:
     // 시간 분할 실시간 capture의 이번 프레임 일(Full 말고)을 넣고 셰이딩이 읽을 ready cube·
     // irradiance를 준다(43.5e절 BW4 — RendererSkyLightTimeSlice.cpp). 한 바퀴가 끝났으면 먼저
     // ready·work cube를 바꾼다.
-    Result<void> AddSkyLightTimeSlicePasses(RenderGraph& graph, PipelineCache& cache,
-                                            SceneBuffers& buffers,
-                                            const SkyLightTimeSliceWork& work,
-                                            const SkyLightCaptureInputs& inputs,
-                                            const SharedConstantBindings& bindings, uint32 size,
-                                            Array<RenderHandle>& retired, GraphTexture& cube,
-                                            GraphTexture& irradiance) noexcept;
+    Result<void> AddSkyLightTimeSlicePasses(
+        graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, SceneBuffers& buffers, const SkyLightTimeSliceWork& work,
+        const SkyLightCaptureInputs& inputs, const SkyCaptureCloudShadowSource& cloudSource,
+        const SharedConstantBindings& bindings, uint32 size, Array<RenderHandle>& retired,
+        GraphTexture& cube, GraphTexture& irradiance) noexcept;
+    // 실시간 sky light capture 구름(44.5f절 VC6d1 — RendererSkyCloudCapture.cpp)이다. capture
+    // cube 면 [firstFace, firstFace + faceCount)마다 SkyLightFrame에 구름이 있으면 저해상도 face
+    // view로 추적하고, 합성 PS가 그 결과와 아래 반구 색을 capture cube mip 0에 섞는다(구름이
+    // 없어도 아래 반구 때문에 합성은 돈다 — capture CS는 하늘·안개만 쓴다). 실패: 범위 밖
+    // InvalidArgument, 블록 OutOfMemory, 그래프·파이프라인 오류.
+    Result<void> AddSkyCloudCapturePasses(graphics::Device& device, RenderHandleTable& handles,
+                                          RenderGraph& graph, PipelineCache& cache,
+                                          SceneBuffers& buffers,
+                                          const SkyCaptureCloudShadowSource& source,
+                                          const SkyLightCaptureInputs& inputs, GraphTexture capture,
+                                          uint32 firstFace, uint32 faceCount) noexcept;
     // 장면 capture sky의 face view 장면 색을 sky capture cube로 옮기고, 마지막 face 뒤 필터·SH
     // 결과를 export해 sky의 셰이딩 자원으로 바꾼다(30.3절 RS7b5c2 — 뒤에 기록하는 view가 읽는다).
     Result<void> AddSkyLightCaptureFace(RenderGraph& graph, PipelineCache& cache,
@@ -1228,13 +1548,19 @@ private:
     // 머티리얼 pass 하나(base 또는 머티리얼 depth)의 셰이더 항목·지도·머티리얼 자원 자리다. 자리
     // 배열은 단계(0 정점, 1 픽셀)마다이고 없으면 NoMaterialBindingSlot이다.
     struct MaterialPassShaders {
-        explicit MaterialPassShaders(Allocator& allocator) noexcept : textureSlots(allocator) {
+        explicit MaterialPassShaders(Allocator& allocator) noexcept
+            : textureSlots(allocator), sparseVolumeSlots(allocator) {
         }
 
         ShaderSet* vertexSet = nullptr;
         uint32 vertexEntry = 0;
         ShaderSet* pixelSet = nullptr;
         uint32 pixelEntry = 0;
+        // compute pass(44.5g절 VC8a — OpenMaterialComputePass)면 참이고 정점·픽셀 칸 대신
+        // computeSet·computeEntry를 쓴다. 자원 자리 0이 compute 단계, 자리 1은 늘 없음이다.
+        bool compute = false;
+        ShaderSet* computeSet = nullptr;
+        uint32 computeEntry = 0;
         // VS가 읽는 정점 location 비트다(binding layout attributeMask).
         uint32 attributeMask = 0;
         // PS가 쓰는 색 타깃 비트다(binding layout renderTargetMask — GBuffer PS bit 4가 GBuffer D,
@@ -1247,9 +1573,33 @@ private:
         uint32 sharedClampSlots[2] = {};
         // 텍스처 slot k의 단계 s 자리는 [k × 2 + s]다.
         Array<uint32> textureSlots;
+        // SVT slot k의 단계 s 자리 j(MaterialSparseVolume*Slot — tile A·B·샘플러·상수 블록)는
+        // [(k × 2 + s) × 4 + j]다(48.10절 4 — SVT slot이 아니면 모두 없음).
+        Array<uint32> sparseVolumeSlots;
         // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — Terrain 정점 입력 pass만).
         TerrainBindingSlots terrainSlots;
         bool ready = false;
+    };
+
+    // 머티리얼 SVT slot 하나다(텍스처 slot 번호와 SVT — null이면 없음 binding, 48.10절 4).
+    struct MaterialSparseVolumeSlot {
+        uint32 slot = 0;
+        RenderSparseVolumeTextureId id;
+    };
+
+    // preshaded 조명 캐시·단일 산란 엔진 CS(47.5f절 HV7a)와 HeterogeneousVolume 상수 지도다.
+    // set·epoch가 지금 엔진 집합과 다르면 다시 연다(OpenHeterogeneousVolumePreshaded).
+    struct HeterogeneousVolumePreshadedShaders {
+        explicit HeterogeneousVolumePreshadedShaders(Allocator& allocator) noexcept
+            : cache(allocator), scatter(allocator) {
+        }
+
+        MaterialPassShaders cache;
+        ShaderBindingMap cacheConstants;
+        MaterialPassShaders scatter;
+        ShaderBindingMap scatterConstants;
+        const ShaderSet* set = nullptr;
+        uint64 epoch = 0;
     };
 
     // decal stage 수(GBuffer·DBuffer·Emissive·AO — 30.5절 RS7d2)다.
@@ -1259,11 +1609,20 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              wireframe(allocator), voxel(allocator), translucent(allocator), distortion(allocator),
-              water(allocator), waterGBuffer(allocator), decalGBuffer(allocator),
-              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
-              lightFunction(allocator), volumetricFogVoxelize(allocator),
-              volumetricCloud(allocator), volumetricCloudShadow(allocator), textures(allocator) {
+              wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
+              voxel(allocator), translucent(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
+              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
+              volumetricFogVoxelize(allocator), volumetricCloud(allocator),
+              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
+              volumetricCloudComputeLocalLights(allocator),
+              volumetricCloudMinMaxComputeLocalLights(allocator),
+              volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
+              heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
+              heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
+              heterogeneousVolumeGridRasterize(allocator), heterogeneousVolumeBakeR16(allocator),
+              heterogeneousVolumeBakeR11G11B10(allocator), heterogeneousVolumeBakeRgba16(allocator),
+              textures(allocator), sparseVolumeSlots(allocator) {
         }
 
         RenderMaterialId id;
@@ -1286,6 +1645,11 @@ private:
         // WPO 머티리얼의 편집 Wireframe(42.5c절 RN6c)이다.
         MaterialPassShaders wireframe;
         bool hasWireframe = false;
+        // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2 — 마스크·양면·WPO·PDO 머티리얼, 묶음 필수
+        // pass, 둘은 같이 있다)다.
+        MaterialPassShaders hitProxy;
+        MaterialPassShaders editorSelection;
+        bool hasHitProxy = false;
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크, 묶음 필수 pass 아님)다.
         MaterialPassShaders voxel;
         bool hasVoxel = false;
@@ -1323,11 +1687,61 @@ private:
         MaterialPassShaders volumetricCloud;
         bool hasVolumetricCloud = false;
         bool volumetricCloudFailureReported = false;
+        // 볼륨 구름 추적 CS(44.5g절 VC8a — 형식이 compute·typed UAV load를 컴파일했을 때만)다.
+        MaterialPassShaders volumetricCloudCompute;
+        bool hasVolumetricCloudCompute = false;
+        // min/max 깊이 추적 CS(44.5g절 VC8c — 같은 형식 조건)다.
+        MaterialPassShaders volumetricCloudMinMaxCompute;
+        bool hasVolumetricCloudMinMaxCompute = false;
+        // 두 추적 CS의 local 광원 퍼뮤테이션(44.5h절 VC7b — 그 CS가 있으면 늘 있다)이다.
+        MaterialPassShaders volumetricCloudComputeLocalLights;
+        MaterialPassShaders volumetricCloudMinMaxComputeLocalLights;
+        // 빈 공간 건너뛰기 CS(44.5h절 VC7a — 같은 형식 조건)다.
+        MaterialPassShaders volumetricCloudEmptySpaceSkipping;
+        bool hasVolumetricCloudEmptySpaceSkipping = false;
         // 볼륨 구름 그림자 맵 추적 PS(44.5d절 VC4 — Volume 영역만)다.
         MaterialPassShaders volumetricCloudShadow;
         bool hasVolumetricCloudShadow = false;
-        // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
+        // 이종 볼륨 단일 산란 CS(47.5b절 HV2 — Volume 영역, 형식이 compute·typed UAV load를
+        // 컴파일했을 때만)와 HeterogeneousVolume 상수 지도, 없다고 알렸는가(revision마다 한 번)다.
+        MaterialPassShaders heterogeneousVolume;
+        ShaderBindingMap heterogeneousVolumeConstants;
+        // 조명 캐시 CS와 그 상수 지도(47.5c절 HV3 — 단일 산란 CS와 같은 형식 조건, 둘이 함께 있어야
+        // hasHeterogeneousVolume이다)다.
+        MaterialPassShaders heterogeneousVolumeCache;
+        ShaderBindingMap heterogeneousVolumeCacheConstants;
+        bool hasHeterogeneousVolume = false;
+        bool heterogeneousVolumeFailureReported = false;
+        // Beer 그림자 맵 CS와 그 상수 지도(47.5e절 HV6a — 같은 형식 조건, 옛 쿠킹이면 없다), 없다고
+        // 알렸는가(revision마다 한 번)다.
+        MaterialPassShaders heterogeneousVolumeShadow;
+        ShaderBindingMap heterogeneousVolumeShadowConstants;
+        bool hasHeterogeneousVolumeShadow = false;
+        // AVSM 그림자 맵 CS와 그 상수 지도(47.5e절 HV6b — 같은 형식 조건, 옛 쿠킹이면 없다)다. 두
+        // 종류의 CS 없음은 위 표지 하나로 알린다.
+        MaterialPassShaders heterogeneousVolumeAvsmShadow;
+        ShaderBindingMap heterogeneousVolumeAvsmShadowConstants;
+        bool hasHeterogeneousVolumeAvsmShadow = false;
+        bool heterogeneousVolumeShadowFailureReported = false;
+        // voxel 격자 래스터 CS와 그 상수 지도(47.5f절 HV7b1 — 같은 형식 조건, 옛 쿠킹이면 없다),
+        // 없다고 알렸는가(revision마다 한 번)다.
+        MaterialPassShaders heterogeneousVolumeGridRasterize;
+        ShaderBindingMap heterogeneousVolumeGridRasterizeConstants;
+        bool hasHeterogeneousVolumeGridRasterize = false;
+        bool heterogeneousVolumeGridFailureReported = false;
+        // preshading 굽기 CS(47.5f절 HV7a — 형식 퍼뮤테이션마다, HeterogeneousVolumeBakeFormat
+        // 순서, 같은 형식 조건)와 상수 지도, 연 형식 bit(옛 쿠킹이면 0), preshading으로 그리지
+        // 못한다고 알렸는가(revision마다 한 번)다.
+        MaterialPassShaders heterogeneousVolumeBakeR16;
+        MaterialPassShaders heterogeneousVolumeBakeR11G11B10;
+        MaterialPassShaders heterogeneousVolumeBakeRgba16;
+        ShaderBindingMap heterogeneousVolumeBakeConstants[3];
+        uint32 heterogeneousVolumeBakeMask = 0;
+        bool heterogeneousVolumePreshadingReported = false;
+        // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef). SVT
+        // slot은 null이고 sparseVolumeSlots에 있다(48.10절 4).
         Array<RenderHandle> textures;
+        Array<MaterialSparseVolumeSlot> sparseVolumeSlots;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
         bool recordFailureReported = false;
         // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 revision마다 한 번,
@@ -1357,6 +1771,20 @@ private:
         UniquePtr<MaterialGpu> terrain;
         bool terrainFallbackReported = false;
     };
+
+    // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
+    // frame)의 page table·tile A·B를 textures에(단계마다 자리가 있는 것만), packed 두 값의 그래프
+    // 상수와 tile 샘플러·상수 블록 자리를 sparseVolumes에 더하고 텍스처 접근(access)을 선언한다.
+    // binding이 없으면 없음 binding이다(SparseVolumeTextureFallback). declared가 있으면 그 목록으로
+    // 접근 선언을 한 번만 하고(여러 그리기 pass), 없으면 이 호출 안에서만 거른다. textures·
+    // sparseVolumes는 slot 수 × MaterialStageCount × MaterialTextureBindingsPerSlot·slot 수 ×
+    // MaterialStageCount 크기여야 한다. 오류: 그래프 상수·자원 만들기 실패.
+    Result<void> AppendMaterialSparseVolumeBindings(
+        RenderGraph& graph, GraphPassAccesses& accesses, graphics::ResourceAccess access,
+        const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
+        MaterialTextureBinding* textures, uint32& textureCount,
+        MaterialSparseVolumeBinding* sparseVolumes, uint32& sparseVolumeCount,
+        Array<GraphTexture>* declared) noexcept;
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
     static constexpr uint8 DecalDrawFailureNoShader = 1u << 0;
@@ -1425,6 +1853,12 @@ private:
     Result<void> OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
                                   uint32 pixelEntry, uint32 textureCount,
                                   MaterialPassShaders& out) noexcept;
+    // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
+    // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 표다(쓰기 텍스처는
+    // 구조체 멤버가 아니라 이 표로 자리를 정한다).
+    Result<void> OpenMaterialComputePass(ShaderSet& set, uint32 entry,
+                                         const graphics::PipelineBindingNames& names,
+                                         uint32 textureCount, MaterialPassShaders& out) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
     // DeferredDecal 머티리얼의 decal PS를 연다(30.5절 RS7d2 — RendererDecals.cpp). 실패면 영어
@@ -1443,6 +1877,117 @@ private:
     // 영어 이유다.
     const char* PrepareVolumetricCloudPass(const RenderMaterial& material, uint32 textureCount,
                                            MaterialGpu& entry) noexcept;
+    // Volume 머티리얼의 이종 볼륨 CS와 상수 지도를 연다(47.5b절 HV2 —
+    // RendererHeterogeneousVolume.cpp). 형식에 CS가 없으면 열지 않고 성공이다. 실패면 영어 이유다.
+    const char* PrepareHeterogeneousVolumePass(const RenderMaterial& material, uint32 textureCount,
+                                               MaterialGpu& entry) noexcept;
+    // preshaded 엔진 CS를 연다(47.5f절 HV7a — 엔진 집합에서 처음 쓸 때). 집합에 없거나 지도를
+    // 만들지 못하면 null이다(그리려는 view가 알린다).
+    const HeterogeneousVolumePreshadedShaders* OpenHeterogeneousVolumePreshaded() noexcept;
+    // 이종 볼륨 pass 입력이다(장면 깊이(1표본), view 광원 데이터, 그림자 atlas).
+    struct HeterogeneousVolumeInputs {
+        GraphTexture sceneDepth;
+        GraphBufferView lightData;
+        GraphTexture shadowAtlas;
+        // 먼 하늘빛 LUT와 볼륨 안개 적분 볼륨이다(47.5d절 HV5 — 안개 평가, 없는 view는 검정 LUT·빈
+        // 볼륨).
+        GraphTexture distantSkyLightLut;
+        GraphTexture volumetricFogIntegrated;
+        // 장면 velocity다(storage 포함 — HeterogeneousVolumeVelocityStorage가 참일 때만, 아니면
+        // null).
+        GraphTexture velocity;
+        // 이 view의 그림자 자원이다(47.5e절 HV6b — 자기 그림자 표본, 둘 다 null이 아니어야 한다).
+        HeterogeneousVolumeShadowResources shadows;
+        // 장면 렌더의 voxel 격자다(47.5f절 HV7b2 — 디버그 보기가 읽고, 아직 만들지 않았으면
+        // 만든다). 디버그 보기가 켜졌으면 null이 아니어야 한다.
+        HeterogeneousVolumeVoxelGridResources* voxelGrid = nullptr;
+    };
+    // view의 이종 볼륨을 휘도 타깃((render 크기 + view min) ÷ 축소 배율, RGBA16Float, (0, 0, 0,
+    // 1)에서 시작)에 가까운 것부터 그리고 업샘플·필터한 결과를 돌려준다(47.5b절·47.5d절 HV5 —
+    // bindings는 View·Scene·SkyLight·Fog). 조명 캐시 방식(47.5c절 HV3)이 켜져 있으면 볼륨마다 캐시
+    // 3D 텍스처를 지우고 광원마다 캐시 CS를 돌린다. holdout 볼륨이 있고 view가 primitive alpha
+    // holdout이면 holdout 타깃(R32Float, 0에서 시작)도 돌려준다. 볼륨이 없거나 장치가 타깃을 읽고
+    // 쓰지 못하면(Warning 한 번) 휘도가 null이다. 머티리얼에 CS가 없으면 그 볼륨을
+    // 건너뛴다(머티리얼마다 Warning 한 번).
+    Result<HeterogeneousVolumeOutputs> AddHeterogeneousVolumePasses(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
+        const SharedConstantBindings& bindings, const HeterogeneousVolumeInputs& inputs) noexcept;
+    // 격자 디버그 보기(47.5f절 HV7b2 — UE RenderTransmittanceWithVoxelGridCS)를 휘도 타깃 쓰기
+    // view output(지운 타깃)에 쓴다: 방식 mode(0–8), 축소 배율 downsampleFactor, sceneDepth는 장면
+    // 깊이(1표본)다. 격자를 아직 만들지 않았으면 만든다(blueNoise·sceneParameters — 만들기 몫).
+    // 빈 격자·장치 상한이면 dispatch하지 않고 성공이다(지운 타깃이 빈 격자 결과와 같다). CS가
+    // 없으면(옛 쿠킹) Warning 한 번 뒤 성공이다. 오류: 파이프라인 실패·할당 실패.
+    Result<void> AddHeterogeneousVolumeVoxelGridDebug(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
+        const SharedConstantBindings& bindings, GraphTexture blueNoise, GraphTexture sceneDepth,
+        GraphTextureView output, int32 mode, int32 downsampleFactor,
+        HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept;
+    // 휘도를 장면 색에 섞고(색 One·SrcAlpha, 알파 Zero·SrcAlpha — 47.5b절 합성, view 픽셀 ÷ 남은
+    // 배율에서 읽는다) holdout 타깃이 있으면 alpha에 더한다(47.5d절 HV5 — mask A, One·One).
+    Result<void> AddHeterogeneousVolumeComposePass(RenderGraph& graph, PipelineCache& cache,
+                                                   GraphTexture sceneColor,
+                                                   const HeterogeneousVolumeOutputs& volumes,
+                                                   const RenderView& view,
+                                                   const SharedConstantBindings& bindings) noexcept;
+    // view의 이종 볼륨 그림자 맵(47.5e절 HV6a·HV6b — RenderViewResult::heterogeneousVolumeShadows의
+    // 기록된 맵)을 그린다(bindings는 View·Scene·SkyLight, lightData는 기록이 붙은 광원 데이터).
+    //   - Beer: 배열을 clear 값(무효 — 투과율 1)으로 지우고 맵마다 시전 볼륨마다 머티리얼 그림자 맵
+    //     CS를 (⌈r/8⌉, ⌈r/8⌉, 면 수)로 dispatch한다. 장치가 형식을 storage 읽고 쓰기·선형 필터하지
+    //     못하면(Warning 한 번) 1×1×1이다. 32-bit 형식만 안 되면 Warning 한 번 뒤 RGBA16Float다.
+    //   - AVSM: view 버퍼를 0(노드 0개 — 투과율 1)으로 지우고 맵마다 시전 볼륨마다 AVSM CS가 list를
+    //     만들어 앞 list와 합친 뒤 압축 CS가 view 버퍼에 쓴다. 합치기·압축 CS가 없으면 Warning 한
+    //     번, 빈 버퍼다.
+    //   - AVSM 카메라 맵(47.5e절 HV6c2): 광원 맵 뒤에 view 목록 볼륨마다 같은 AVSM CS가 카메라
+    //     기록으로 list를 만들고 합쳐 카메라 구역에 압축한다(sceneDepth — base pass 깊이, 장면
+    //     깊이 자르기에 쓴다).
+    //   - 격자 pipeline(47.5f절 HV7b1 — 그림자 view의 voxelGrid·cameraGrid): 광원 맵·카메라 맵을
+    //     머티리얼 CS 대신 격자 그림자 CS 하나로 만들어(합치기 없음) 압축한다. 격자 GPU 자원은
+    //     voxelGrid가 아직 만들어지지 않았으면 이 view가 만든다(장면 렌더마다 한 번).
+    // 머티리얼에 CS가 없으면 그 볼륨을 건너뛴다(머티리얼마다 Warning 한 번). 쓰지 않는 쪽은 빈
+    // 자원이다. 오류: 광원 데이터가 없음·카메라 맵인데 장면 깊이가 없음(InvalidArgument), 할당
+    // 실패.
+    Result<HeterogeneousVolumeShadowResources> AddHeterogeneousVolumeShadowPasses(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
+        const SharedConstantBindings& bindings, GraphBufferView lightData, GraphTexture sceneDepth,
+        HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept;
+    // 장면 렌더의 voxel 격자(Renderer::GetHeterogeneousVolumeVoxelGrid)를 GPU에 만든다(47.5f절
+    // HV7b1 — RendererHeterogeneousVolumeVoxelGrid.cpp): 만들기 테이블을 올리고 top·indirection을
+    // 빈 값, 할당자를 0으로 지운 뒤 voxel 크기·할당·raster tile·간접 인자 CS와 볼륨마다 머티리얼
+    // 래스터 CS 간접 dispatch를 넣고 majorant 격자(47.5f절 HV7b2 — 칸 CS, 켜졌으면 줄이기·복사)를
+    // 만든다(이 view의 bindings·파라미터 — hvGrid*는 이 view translated). out.built는 늘 참이
+    // 된다. 빈 격자·엔진 CS 없음(Warning 한 번)·top·indirection·raster tile이
+    // 장치 typed buffer 상한을 넘음(Warning — 바뀔 때)이면 자원 없이 성공이다. bottom voxel 수가
+    // 상한을 넘으면 줄이고 Warning 한 번이다. 머티리얼에 래스터 CS가 없으면 그 볼륨을 뺀다(머티리얼
+    // 마다 Warning 한 번). 오류: 할당 실패.
+    Result<void> AddHeterogeneousVolumeVoxelGridPasses(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
+        const SharedConstantBindings& bindings, GraphTexture blueNoise,
+        HeterogeneousVolumeVoxelGridResources& out) noexcept;
+    // 격자 광원·카메라 맵 하나의 list를 만든다(47.5f절 HV7b1 — 격자 그림자 CS를 (⌈w/8⌉, ⌈h/8⌉,
+    // 면 수)로 dispatch한다, 기록 recordOffset, list 원소 listElements, cameraTraceDistance는
+    // 카메라 기록의 광선 길이). list 읽기 view를 돌려준다. 오류: 파이프라인 실패·할당 실패.
+    Result<GraphBufferView> AddHeterogeneousVolumeVoxelGridShadowMap(
+        RenderGraph& graph, PipelineCache& cache, const RenderViewResult& view,
+        const HeterogeneousVolumeVoxelGridResources& grid, GraphBufferView lightData,
+        GraphTexture blueNoise, uint32 recordOffset, uint32 width, uint32 height, uint32 faces,
+        uint64 listElements, float cameraTraceDistance) noexcept;
+    // 이종 볼륨이 장면 velocity를 쓰는 view인가다(47.5d절 HV5 — HeterogeneousVolumeWritesVelocity ∧
+    // 볼륨 있음 ∧ 장치가 RG16Float storage 쓰기를 함). 참이면 장면 velocity를 storage로도 만든다.
+    bool HeterogeneousVolumeVelocityStorage(graphics::Device& device,
+                                            const RenderViewResult& view) const noexcept;
+    // view의 구름 추적이 min/max 깊이 갈래인가다(44.5g절 VC8c — 깊이 축소 전에 정한다). 추적 pass와
+    // 같은 머티리얼 준비·CS 판정(VolumetricCloudTraceUsesCompute)에 Mode·직접 배치·min/max CS
+    // 항목을 더한다(VolumetricCloudTraceUsesMinMaxDepth). 머티리얼을 준비하지 못하면 거짓이다.
+    bool VolumetricCloudTraceMinMax(graphics::Device& device, RenderMaterialId cloudMaterial,
+                                    uint32 mode, bool direct, bool disableCompute) noexcept;
     // 구름 머티리얼 추적 pass를 넣는다(44.5b절 VC2 — bindings는 View·Scene·SkyLight·
     // VolumetricCloud). 머티리얼에 PS가 없거나 기록하지 못하면 빈 결과(Warning·Error 한 번)다.
     Result<VolumetricCloudTraceTargets> AddVolumetricCloudTracePass(
@@ -1450,6 +1995,14 @@ private:
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
         const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
         RenderMaterialId cloudMaterial, const VolumetricCloudTraceInputs& inputs) noexcept;
+    // 빈 공간 건너뛰기 pass를 넣고 앞 깊이(32 × 32 VolumetricCloudEmptySpaceSkippingFormat)를
+    // 돌려준다 (44.5h절 VC7a — 추적 pass가 CS 갈래에서 부른다). 기록하지 못하면 null(Error 한 번 —
+    // 추적은 검정을 읽어 건너뛰지 않는다)이다.
+    Result<GraphTexture> AddVolumetricCloudEmptySpaceSkippingPass(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
+        RenderMaterialId cloudMaterial, MaterialGpu& material) noexcept;
     // view 하나의 구름 그림자 맵을 대기 광원마다 만든다(44.5d절 VC4 — 추적 PS → 1/2 추적이면
     // 복제 CS → 공간 필터 CS 반복, 최종·추적 결과를 export). 맵을 원하지 않는 광원은 null이다.
     // skyAoSpace가 있고 view가 원하면 구름 sky AO 맵도 만든다(44.5e절 VC5b — 같은 추적 PS → 설정이
@@ -1561,6 +2114,19 @@ private:
     // 메시 상태 항목이다(없으면 만든다 — 할당 실패면 null).
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> EditorViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 편집 pass(HitProxy·HitProxyTranslucent·EditorSelection)의 정점 입력 input 엔진 셰이더와
+    // 열렸는가다.
+    const PassShaders& EditorPassShaders(MeshPass pass, uint32 input) const noexcept {
+        return pass == MeshPass::EditorSelection ? editorSelectionShaders_[input]
+                                                 : hitProxyShaders_[input];
+    }
+
+    bool EditorPassOpen(MeshPass pass, uint32 input) const noexcept {
+        return pass == MeshPass::EditorSelection ? editorSelectionOpen_[input]
+                                                 : hitProxyOpen_[input];
+    }
+
     // 장면의 SkyLight 상수 블록(30.2절 RS7a2 — 없으면 만든다)이다. 값은 PrepareSkyLight가 채운다.
     Result<ConstantBlock*> SkyLightConstantBlock(SceneBuffers& scene) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
@@ -1644,6 +2210,15 @@ private:
     bool wireframeClothOpen_ = false;
     bool wireframeTerrainOpen_ = false;
     bool wireframeMissingReported_ = false;
+    // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2 — 엔진 HitProxyVertex와 HitProxyPixel·
+    // EditorSelectionPixel)의 정점 입력마다(Static 0, Skinned 1, Morph 2, Cloth 3) 셰이더와
+    // 열렸는가, 없다고 알렸는가(한 번)다.
+    static constexpr uint32 EditorMeshInputCount = 4;
+    PassShaders hitProxyShaders_[EditorMeshInputCount];
+    PassShaders editorSelectionShaders_[EditorMeshInputCount];
+    bool hitProxyOpen_[EditorMeshInputCount] = {};
+    bool editorSelectionOpen_[EditorMeshInputCount] = {};
+    bool hitProxyMissingReported_ = false;
     // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
     bool morphGatherFailureReported_ = false;
     // 천 변형을 못 했다고 알렸는가(파이프라인 없음 — 한 번)와 천 자료가 장치 상한을 넘었다고
@@ -1747,6 +2322,15 @@ private:
     SubsurfaceTileShaders subsurfaceTiles_;
     bool subsurfaceTilesOpen_ = false;
     bool subsurfaceTilesMissingReported_ = false;
+    // 편집 picking 모음 CS·선택 외곽선 PS(49.4·49.5절 SP-RN2)와 없다고 알렸는가(한 번)다.
+    EditorPickShaders editorPick_;
+    bool editorPickOpen_ = false;
+    bool editorPickMissingReported_ = false;
+    // 결과 텍스처가 장치 2D 크기 상한을 넘어 거부한 사각형 요청을 Warning으로 알렸는가다(한 번).
+    bool editorPickCapacityReported_ = false;
+    SelectionOutlineShaders selectionOutline_;
+    bool selectionOutlineOpen_ = false;
+    bool selectionOutlineMissingReported_ = false;
     uint32 subsurfaceTileBindFailures_ = 0;
     // 화면 공간 산란 setup·분리형 CS(32.8.4절 RS9b3b — Deferred와 같이 쿠킹)와 없음을 알렸는가(한
     // 번), 묶기 실패 수다.
@@ -1795,11 +2379,65 @@ private:
     LightShaftShaders lightShafts_;
     bool volumetricFogMissingReported_ = false;
     // 볼륨 구름 엔진 PS 둘(44.5b절 VC2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)과
-    // MSAA·직교 view에서 그리지 않음을 알렸는가(각각 한 번)다.
+    // MSAA view에서 그리지 않음을 알렸는가(한 번)다.
     VolumetricCloudShaders volumetricCloud_;
     bool volumetricCloudMissingReported_ = false;
-    bool volumetricCloudMsaaReported_ = false;
-    bool volumetricCloudOrthoReported_ = false;
+    // 실시간 sky light capture가 구름을 추적할 문맥이 없음을 알렸는가(44.5f절 VC6d1 — 한 번)다.
+    bool skyCloudCaptureReported_ = false;
+    // 마지막으로 알린 볼륨 구름 추적 갈래다(44.5g절 VC8a — 0 없음, 1 PS, 2 CS). 바뀔 때마다 Info
+    // 한 번이다.
+    uint8 volumetricCloudTracePath_ = 0;
+    // Mode 3 holdout 덮개를 PS 추적 갈래가 쓰지 못함을 알렸는가(44.5g절 VC8e2 — 한 번)다.
+    bool volumetricCloudHoldoutReported_ = false;
+    // local 광원 표본을 PS 추적 갈래가 하지 못함을 알렸는가(44.5h절 VC7b — 한 번)다.
+    bool volumetricCloudLocalLightsReported_ = false;
+    // 이종 볼륨 합성 PS와 짝 VS 항목(47.5b절 HV2 — 옛 쿠킹이면 열리지 않는다), 합성 PS가
+    // 없음·장치가 휘도 타깃을 읽고 쓰지 못함을 알렸는가(각 한 번)다.
+    FullscreenPixelShader heterogeneousVolumeCompose_;
+    uint32 heterogeneousVolumeVertexEntry_ = NoShaderSetEntry;
+    bool heterogeneousVolumeComposeMissingReported_ = false;
+    bool heterogeneousVolumeUnsupportedReported_ = false;
+    // 이종 볼륨 holdout 합성 PS·업샘플·필터 CS(47.5d절 HV5 — 옛 쿠킹이면 열리지 않는다)와 없음을
+    // 알렸는가(각 한 번)다.
+    FullscreenPixelShader heterogeneousVolumeHoldoutCompose_;
+    HeterogeneousVolumeUpsampleShaders heterogeneousVolumeUpsample_;
+    // AVSM 합치기·압축 CS(47.5e절 HV6b — 옛 쿠킹이면 열리지 않는다)와 없음을 알렸는가다.
+    HeterogeneousVolumeAvsmShaders heterogeneousVolumeAvsm_;
+    bool heterogeneousVolumeAvsmMissingReported_ = false;
+    // voxel 격자 엔진 CS(47.5f절 HV7b1 — 옛 쿠킹이면 열리지 않는다)와 없음을 알렸는가, 장치 상한을
+    // 넘어 만들지 않은 top 칸 수(바뀔 때 알린다 — 0은 맞음), bottom voxel 수를 줄였다고 알렸는가다.
+    HeterogeneousVolumeVoxelGridShaders heterogeneousVolumeVoxelGrid_;
+    bool heterogeneousVolumeVoxelGridMissingReported_ = false;
+    // 격자 디버그 보기(47.5f절 HV7b2)가 격자 CS 없음을 알렸는가다(한 번).
+    bool heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
+    // sparse volume texture 엔진 CS·행마다 GPU 자원(slot index)·이 그래프의 내장 검정 3D 텍스처와
+    // CS 없음을 알렸는가다(48.8절 8·9).
+    SparseVolumeTextureShaders sparseVolumeTextureShaders_;
+    Array<UniquePtr<SparseVolumeTextureGpuEntry>> sparseVolumeTextureGpu_;
+    GraphTexture sparseVolumeTextureBlack_;
+    // 이 그래프의 없음 binding page table·packed 0 상수다(48.10절 4 — PrepareSparseVolumeTextures가
+    // 지우고 처음 쓸 때 만든다).
+    GraphTexture sparseVolumeTextureBlackUint_;
+    GraphConstantBuffer sparseVolumeTextureZeroUniforms_;
+    bool sparseVolumeTextureShadersMissingReported_ = false;
+    // 스트리밍을 마지막으로 갱신한 렌더러 프레임 번호와 그 출력이다(48.9절 7).
+    uint64 sparseVolumeTextureStreamingFrame_ = 0;
+    Array<UniquePtr<SparseVolumeTextureGpuUpdate>> sparseVolumeTextureUpdates_;
+    uint64 lastHeterogeneousVolumeVoxelGridTooLarge_ = 0;
+    // AVSM list가 장치 typed buffer 상한을 넘어 맵을 건너뛴 것을 Warning으로 알렸는가다(한 번 —
+    // 47.5e절).
+    bool heterogeneousVolumeAvsmListTooLargeReported_ = false;
+    bool heterogeneousVolumeVoxelGridBottomClampReported_ = false;
+    bool heterogeneousVolumeHoldoutMissingReported_ = false;
+    bool heterogeneousVolumeUpsampleMissingReported_ = false;
+    // 이종 볼륨 그림자 맵(47.5e절 HV6a): 32-bit 형식이 안 돼 16-bit로 그림·형식이 전혀 안 돼 그리지
+    // 않음을 알렸는가(각 한 번)다.
+    bool heterogeneousVolumeShadow32Reported_ = false;
+    bool heterogeneousVolumeShadowUnsupportedReported_ = false;
+    // preshaded 엔진 CS(47.5f절 HV7a — 처음 쓰는 view가 연다)와 조명 캐시 방식 0이라 직접광 없이
+    // 그림을 알렸는가(한 번)다.
+    UniquePtr<HeterogeneousVolumePreshadedShaders> heterogeneousVolumePreshaded_;
+    bool heterogeneousVolumePreshadingCacheReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
     // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)
     // 대상마다 한 번만 들이고 재사용하며, 처음 들인 view가 지운다. 쌍이 바뀌면 비운다.
@@ -1809,6 +2447,23 @@ private:
     };
     Array<OutputTargetImport> outputTargetsWritten_;
     uint64 outputTargetsFrame_ = 0;
+    // TemporalAA 자리 외부 어댑터(방식 index — Builtin 칸은 비어 있다)와 그 쓸 수 있음, EndFrame이
+    // 지운 view 목록(재사용)이다(50.5절 UP1).
+    UniquePtr<TemporalUpscalerAdapter> temporalUpscalers_[TemporalUpscalerMethodCount];
+    TemporalUpscalerAvailability temporalUpscalerAvailability_;
+    Array<TemporalUpscalerViewRetire> temporalUpscalerRetired_;
+    // 이번 프레임 AddScenePasses가 export한 편집 picking 결과(요청마다 하나 — 49.4절 SP-RN2a)와 그
+    // Renderer 프레임 번호다. PostEditorPickReadbacks가 게시하고 비운다(게시 없이 다음 프레임이
+    // 오면 Error 한 번과 함께 버린다).
+    struct EditorPickExport {
+        RenderHandle handle;
+        // 결과의 호스트 요청 번호다(EditorPickRequest::request).
+        uint64 request = 0;
+    };
+    Array<EditorPickExport> editorPickResults_;
+    // PostEditorPickReadbacks가 게시한 요청 번호다(재사용 — 거부 결과 고르기).
+    Array<uint64> editorPickAnswered_;
+    uint64 editorPickResultsFrame_ = 0;
     const RenderGraph* outputTargetsGraph_ = nullptr;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.
     SkyAtmosphereShaders skyAtmosphere_;
@@ -1846,6 +2501,8 @@ private:
     SceneColorCopyShaders sceneColorCopy_;
     // 분리 반투명 합성(28.4.2절 RS5c3)이다.
     TranslucencyComposeShaders translucencyCompose_;
+    // 반투명 holdout 초기화·합성(46.7절 HO4)이다.
+    TranslucentHoldoutShaders translucentHoldout_;
     // scene을 읽는 decal 머티리얼을 알렸는가(28.7절 RS5f — decal은 scene 공급 밖, Warning 한 번)다.
     bool decalSceneReadsReported_ = false;
     // OpenGL backend에서 투명 pass가 깊이 attachment와 같은 텍스처를 표본함을 알렸는가(28.7절 RS5f

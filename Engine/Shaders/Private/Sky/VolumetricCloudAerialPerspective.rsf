@@ -1,0 +1,73 @@
+// 구름 위 고품질 공중 원근 PS다(엔진 셰이더 타입 VolumetricCloudAerialPerspectivePixel — Docs/Design/Renderer 44.5f절 VC6h1, UE
+// SkyAtmosphere.usf RenderSkyAtmosphereRayMarchingPS의 SAMPLE_ATMOSPHERE_ON_CLOUDS 경로 :530–538·:946–958·:1067–1135).
+// FullscreenTriangleVertex와 짝이다. 추적 픽셀마다 구름 (휘도, 투과율)과 앞 깊이(km)를 읽어 앞 깊이까지 대기를 직접 ray
+// march하고 구름 위에 덮는다: rgb = 구름 rgb × 회색(대기 투과율) + (1 − T) × L, a = T다. 투과율이 0.999보다 크거나 광선이
+// 대기를 지나지 않으면 (0, 0, 0, 1)이다(UE 이른 반환 그대로). 출력은 추적 크기 중간 대상(VRT 경로) 또는 장면 색(직접 배치 —
+// 블렌드 One·SrcAlpha, viewport는 직접 배치 추적과 같다)이다. CPU 참조는 Renderer/SkyAtmosphere.h
+// EvaluateSkyAtmosphereRayMarch의 선택 인자다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudAerialPerspectiveParameters.rsh"
+// 대기 광원의 구름 그림자(44.5d절 VC4b5 — 공유 slot CloudShadowSampling)와 광원 0 다중 산란의 구름 sky AO(44.5e절 VC5b —
+// 공유 slot CloudSkyAoSampling)를 하늘 pass 직접 ray march처럼 곱한다.
+#include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
+#include "/Engine/Generated/RendererShaders/CloudSkyAoSamplingConstants.rsh"
+#define CLOUD_SKY_AO_MAP 1
+#include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
+#define SKY_CLOUD_SHADOW 1
+#include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"
+
+// 구름으로 보는 투과율 상한(UE 0.999), reversed-Z 근평면 장치 깊이, cm → km다.
+static const float VolumetricCloudAerialPerspectiveOpaque = 0.999;
+static const float VolumetricCloudAerialPerspectiveNearDeviceDepth = 1.0;
+static const float VolumetricCloudAerialPerspectiveCentimetersToKilometers = 0.00001;
+
+// 추적 픽셀 하나의 결과다. 반환은 하나다(FXC — 이른 반환 뒤 [loop] 든 적분이 오면 X4000으로 본다).
+float4 VolumetricCloudAerialPerspectiveShade(int2 tracePixel) {
+    const float4 cloud = cloudColor.Load(int3(tracePixel, 0));
+    float4 result = float4(0.0, 0.0, 0.0, 1.0);
+    if (cloud.a <= VolumetricCloudAerialPerspectiveOpaque) {
+        // 광선은 추적과 같다(추적 픽셀 t의 장면 픽셀 t·S + B, TAA jitter를 뺀 행렬, 직교는 픽셀 근평면 점에서 view forward).
+        const float2 scenePixel = float2(tracePixel) * cloudTraceMap.xy + cloudTraceMap.zw;
+        const float2 viewUv = scenePixel * invRenderSize;
+        const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+        const float4 nearPoint =
+            mul(float4(ndc, VolumetricCloudAerialPerspectiveNearDeviceDepth, 1.0), cloudClipToTranslatedWorld);
+        const float3 nearTranslated = nearPoint.xyz / nearPoint.w;
+        const bool orthographic = cloudProjection.x > 0.0;
+        const float3 forward =
+            normalize(float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z));
+        const float3 direction = orthographic ? forward : normalize(nearTranslated);
+        float3 position = atmosphereCameraPlanetKm.xyz;
+        if (orthographic) {
+            position += nearTranslated * VolumetricCloudAerialPerspectiveCentimetersToKilometers;
+        }
+
+        if (SkyMoveToTopAtmosphere(position, direction)) {
+            // 시작 깊이는 대기 꼭대기로 옮긴 뒤 더하고, 최대 거리(앞 깊이 km)는 옮긴 시작점부터 잰다(UE :1094·:953–958).
+            position += direction * atmosphereSampleCounts.w;
+            SkyIntegration input =
+                SkyLightIntegration(atmosphereLight0Direction.xyz, atmosphereLight1Direction.xyz);
+            input.variableSampling = true;
+            input.minSampleCount = SkySampleCountMin;
+            input.maxSampleCount = atmosphereSampleCounts.x;
+            input.distanceToMaxInv = SkyDistanceToSampleCountMaxInvKm;
+            input.viewDistanceScale = atmosphereMieExtinction.w;
+            input.maxTraceKm = cloudDepth.Load(int3(tracePixel, 0)).x;
+            input.cloudShadow = true;
+            const SkyIntegrationResult integrated = SkyIntegrate(position, direction, input);
+            // 휘도 배율은 곱하지 않는다(UE LuminanceScale 1). 대기를 주 pass에 그리지 않으면 휘도 0이다(UE :1122–1125).
+            const float3 luminance =
+                cloudHighQuality.y > 0.0 ? integrated.luminance * preExposure : float3(0.0, 0.0, 0.0);
+            const float3 lit = cloud.rgb * SkyGreyScale(integrated.transmittance) + (1.0 - cloud.a) * luminance;
+            result = float4(min(lit, SkyMaxOutputLuminance), cloud.a);
+        }
+    }
+
+    return result;
+}
+
+float4 VolumetricCloudAerialPerspectivePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    return VolumetricCloudAerialPerspectiveShade(int2(svPosition.xy));
+}

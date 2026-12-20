@@ -72,6 +72,12 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     // capsule 그림자가 없어 bit 1은 0)이다. RGB10A2 A.a(2 bit)에 정확히 담긴다.
     data.perObjectData = (MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u ? 1.0 / 3.0 : 0.0;
     data.customData = EncodeGBufferCustomData(surface, inputs.pixelNormal);
+    // holdout(46.5절 HO2 — UE BasePassPixelShader.usf:2598–2630 MRT0 (0, 0, 0, 1)·MRT1–3 0)이다. GBuffer는
+    // Unlit 부호화(A·C·D 0, B = (0, 0, 0, Unlit))라 Deferred 조명·SSS·반사가 더하지 않는다.
+    if (MeshPassPrimitiveAlphaHoldout()) {
+        sceneColor = float4(0.0, 0.0, 0.0, 1.0);
+        data.shadingModel = ShadingModelUnlit;
+    }
     const GBufferTargets targets = EncodeGBuffer(data);
     gbufferA = targets.a;
     gbufferB = targets.b;

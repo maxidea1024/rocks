@@ -1,9 +1,10 @@
 // sky light capture CS 넷이다(Docs/Design/Renderer 30.2절 RS7a1 — UE 5.8 ReflectionEnvironmentRealTimeCapture.cpp
 // AllocateAndCaptureFrameSkyEnvMap, ReflectionEnvironmentShaders.usf). 장면마다 view 그리기 전에 돈다:
 // - SkyCaptureCompute(엔진 타입 같은 이름): cube face 6면 mip 0. 픽셀마다 capture 위치에서 대기 ray march(sky view LUT
-//   없음, 광원 원반 없음, 잡음 없음 — UE bFastSky 거짓·RenderingReflectionCaptureMask), 무한 거리 높이 안개
-//   (dst = rgb + dst × a), 아래 반구 단색(dst = 색 × 비율 + dst × (1 − 비율))을 capture 노출로 쓴다. UE의 하늘 PS·안개
-//   PS·아래 반구 PS(블렌드 One·SrcAlpha)를 한 CS로 합쳤다(같은 식, 중간 half 반올림만 없다). 대기 ray march는 맵 공간 주인
+//   없음, 광원 원반 없음, 잡음 없음 — UE bFastSky 거짓·RenderingReflectionCaptureMask)와 무한 거리 높이 안개
+//   (dst = rgb + dst × a)를 capture 노출로 쓴다. UE의 하늘 PS·안개 PS(블렌드 One·SrcAlpha)를 한 CS로 합쳤다(같은 식, 중간
+//   half 반올림만 없다). 구름과 아래 반구 단색은 뒤의 합성 PS(SkyCloudCompose.rsf — Renderer 44.5f절 VC6d1, UE 순서
+//   하늘 → 안개 → 구름 → 아래 반구)가 섞는다. 대기 ray march는 맵 공간 주인
 //   view의 구름 그림자를 곱한다(Renderer 44.5d절 VC4b5b — UE 실시간 capture 하늘 PS SAMPLE_CLOUD_SHADOW, 표본 값은
 //   GLES compute uniform 상한 때문에 buffer cloudShadowSamplingData — capture 위치 기준)와 광원 0 다중 산란의 구름 sky AO
 //   (44.5e절 VC5b — UE SAMPLE_CLOUD_SKYAO, 같은 buffer 11–15칸)를 곱한다.
@@ -31,7 +32,10 @@
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #define SKY_CLOUD_SHADOW 1
 #include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"
+// capture view는 holdout이 없다(UE ReflectionEnvironmentRealTimeCapture.cpp:572 — HeightFog.rsh 참고).
+#define HEIGHT_FOG_HOLDOUT 0
 #include "/Engine/Private/Fog/HeightFog.rsh"
+#include "/Engine/Private/Sky/SkyCubeFace.rsh"
 
 static const float SkyLightPi = 3.14159265358979323846;
 // 무한 거리 안개의 광선 길이(UE capture view 근평면 5 cm ÷ device 깊이 하한 1e-10 — RenderRealTimeReflectionHeightFogPS)다.
@@ -59,31 +63,6 @@ static const float SkyHammersleyScale = 2.3283064365386963e-10;
 // SH L0 기저(UE SHBasisFunction3 V0.x)와 채널 평균 가중(UE dot(·, 0.3333))이다.
 static const float SkyShBand0Basis = 0.282095;
 static const float SkyChannelAverage = 0.3333;
-
-// UE GetCubemapVector다(face 0–5 = +X·−X·+Y·−Y·+Z·−Z).
-float3 SkyCubemapVector(float2 scaledUv, uint face) {
-    if (face == 0u) {
-        return float3(1.0, -scaledUv.y, -scaledUv.x);
-    }
-
-    if (face == 1u) {
-        return float3(-1.0, -scaledUv.y, scaledUv.x);
-    }
-
-    if (face == 2u) {
-        return float3(scaledUv.x, 1.0, scaledUv.y);
-    }
-
-    if (face == 3u) {
-        return float3(scaledUv.x, -1.0, -scaledUv.y);
-    }
-
-    if (face == 4u) {
-        return float3(scaledUv.x, -scaledUv.y, 1.0);
-    }
-
-    return float3(-scaledUv.x, -scaledUv.y, -1.0);
-}
 
 // D3D −min(−x, 0)(NaN·음수 → 0)이다.
 float4 SkyLightPositive(float4 value) {
@@ -136,12 +115,6 @@ void SkyCaptureCompute(uint3 id : SV_DispatchThreadID) {
         // 무한 거리 안개(capture 위치의 관측 높이 — 이 pass용 Fog 상수)다.
         const float4 fog = EvaluateHeightFog(direction * SkyCaptureFogDistance);
         color = fog.rgb * exposure + color * fog.a;
-    }
-
-    const float coverage = SkyLightPass.lowerHemisphere.w;
-    if (coverage >= 0.0 && direction.z < 0.0) {
-        const float amount = saturate(coverage);
-        color = SkyLightPass.lowerHemisphere.rgb * exposure * amount + color * (1.0 - amount);
     }
 
     captureTarget[uint3(id.xy, face)] = SkyLightPositive(float4(color, 1.0));

@@ -1,5 +1,6 @@
-// 볼륨 구름 추적 PS다(머티리얼 셰이더 타입 VolumetricCloudTracePixel — Docs/Design/Renderer 44.5b절 VC2, UE VolumetricCloud.usf
-// MainCommon·MainPS). FullscreenTriangleVertex와 짝이고 추적 텍스처(Mode 0은 view의 1/4, Mode 1은 1/2 — 44.5c절)에 쓴다: RT0 RGBA16Float (휘도 × 노출 전
+// 볼륨 구름 추적이다(머티리얼 셰이더 타입 PS VolumetricCloudTracePixel — Docs/Design/Renderer 44.5b절 VC2, CS
+// VolumetricCloudTraceCompute — 44.5g절 VC8a, UE VolumetricCloud.usf MainCommon·MainPS·MainCS). 두 진입점이 본문
+// VolumetricCloudTraceEvaluate를 공유한다. FullscreenTriangleVertex와 짝이고 추적 텍스처(Mode 0은 view의 1/4, Mode 1은 1/2 — 44.5c절)에 쓴다: RT0 RGBA16Float (휘도 × 노출 전
 // 배율, 회색 투과율), RT1 RG16Float (앞 깊이 km, 추적에 쓴 깊이 버퍼 거리 km). 1/2 깊이는 sceneDepth(메시 pass 파라미터)로
 // 받는다. 픽셀마다:
 //   1. 추적 픽셀 t의 장면 픽셀 위치 t·S + B(cloudTraceMap)로 광선을 만들고 1/2 깊이(t·Z + 오프셋)로 깊이 버퍼 거리를 구한다.
@@ -8,6 +9,14 @@
 //      맵에서 읽고(44.5d절 VC4b — 그 밖, UE와 같다), 광원 0에는 whole-scene directional 그림자(44.5d절 VC4b2)를 곱해 다중 산란
 //      항마다 에너지 보존 적분을 더한다.
 //   4. 소멸 있는 표본이 있으면 tAP 한 점의 카메라 AP 볼륨을 휘도 위에 덮는다(44.5f절 VC6a — 대기가 있을 때만).
+// min/max 깊이 갈래(44.5g절 VC8c — UE CLOUD_MIN_AND_MAX_DEPTH)는 CS 진입점 VolumetricCloudTraceMinMaxCompute다:
+// 1/4 min/max 깊이(cloudSceneDepthMinMax)의 furthest까지 추적하고, closest 깊이 앞 표본만 모은 closest 휘도·
+// 투과율을 셋째 출력에 쓴다. 깊이 출력은 (앞, furthest, closest, furthest)다.
+// 빈 공간 건너뛰기(44.5h절 VC7a — UE FRenderVolumetricCloudEmptySpaceSkippingCS)는 CS 진입점
+// VolumetricCloudEmptySpaceSkippingCompute다: view 32 × 32 칸마다 깊이 slice 64개에서 머티리얼 출력(ContainsMatter)을 보고
+// 매질이 시작하는 깊이(km)를 쓴다. 추적 CS는 머티리얼에 그 출력이 있으면 그 깊이 앞을 건너뛴다.
+// local 광원(44.5h절 VC7b — UE CLOUD_SAMPLE_LOCAL_LIGHTS)은 추적 CS 두 진입점의 퍼뮤테이션 VOLUMETRIC_CLOUD_LOCAL_LIGHTS다:
+// 산란이 있는 표본마다 광원 격자 셀의 local 광원을 광원까지 그림자 행진해 항마다 광원 합에 더한다.
 // CPU 참조는 Renderer/VolumetricCloud.h EvaluateVolumetricCloudLayerReference다. 표본 위치는 TMin + (i + jitter)·step이고 주
 // view의 jitter는 파란 잡음(UE :796–805 — 44.5c절), 그 밖은 0.5다.
 
@@ -31,6 +40,26 @@
 
 #include "/Engine/Private/Material/MaterialContext.rsh"
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
+
+// local 광원 퍼뮤테이션(44.5h절 VC7b — 추적 CS 두 타입의 Bool 차원, 나머지 진입점은 정의하지 않는다)이다.
+#ifndef VOLUMETRIC_CLOUD_LOCAL_LIGHTS
+#define VOLUMETRIC_CLOUD_LOCAL_LIGHTS 0
+#endif
+
+#if VOLUMETRIC_CLOUD_LOCAL_LIGHTS
+// 광원 데이터·격자(UE LightGridCommon·DeferredLightingCommon — VolumetricCloud.usf:194–199)다. 볼륨 산란 배율을 읽는다.
+#define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
+#define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
+#define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
+#define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
+#define DIRECT_LIGHTING_VOLUMETRIC 1
+#include "/Engine/Private/Lighting/DirectLighting.rsh"
+#endif
 #include "/Engine/Generated/RendererShaders/SkyLightConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
@@ -43,6 +72,7 @@ static float VolumetricCloudPassNormAltitude;
 static float VolumetricCloudPassShadowDistance;
 static float4 VolumetricCloudPassConservativeDensity;
 static float3 VolumetricCloudPassWorldPosition;
+static float VolumetricCloudPassSkippingRadius;
 
 #define MaterialPassCloudSampleAltitude(c) VolumetricCloudPassAltitude
 #define MaterialPassCloudSampleAltitudeInLayer(c) VolumetricCloudPassAltitudeInLayer
@@ -50,7 +80,7 @@ static float3 VolumetricCloudPassWorldPosition;
 #define MaterialPassCloudSampleShadowSampleDistance(c) VolumetricCloudPassShadowDistance
 #define MaterialPassVolumeSampleConservativeDensity(c) VolumetricCloudPassConservativeDensity
 #define MaterialPassCloudEmptySpaceSkippingSphereCenterWorldPosition(c) VolumetricCloudPassWorldPosition
-#define MaterialPassCloudEmptySpaceSkippingSphereRadius(c) (0.0)
+#define MaterialPassCloudEmptySpaceSkippingSphereRadius(c) VolumetricCloudPassSkippingRadius
 
 #include "/Engine/Private/Material/MaterialCommon.rsh"
 #define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
@@ -59,10 +89,15 @@ static float3 VolumetricCloudPassWorldPosition;
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"
 // 구름 안개(44.5f절 VC6b): height fog(공유 slot Fog — 먼 하늘빛 LUT skyDistantLightLut는 mesh pass 파라미터)와 볼륨
-// 안개(적분 볼륨 volumetricFogIntegrated — UE처럼 삼선형)다. 지역 안개 볼륨은 추적 PS에 없다(UE CS 전용 — VC8).
+// 안개(적분 볼륨 volumetricFogIntegrated — UE처럼 삼선형)다. 지역 안개 볼륨은 추적 CS만 읽는다(44.5g절 VC8d —
+// UE FCloudLocalFogVolume은 CS 전용 퍼뮤테이션, sky 항은 위 SKY_LIGHTING_IRRADIANCE).
 #include "/Engine/Private/Fog/HeightFog.rsh"
 #define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
 #include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+#define LOCAL_FOG_VOLUME_DATA cloudLocalFogVolumeData
+#define LOCAL_FOG_VOLUME_TILES cloudLocalFogVolumeTiles
+#include "/Engine/Private/Fog/LocalFogVolumeCommon.rsh"
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
 
 #if defined(MATERIAL_VOLUMETRIC_ADVANCED) && MATERIAL_VOLUMETRIC_ADVANCED
 #define VOLUMETRIC_CLOUD_ADVANCED 1
@@ -90,6 +125,13 @@ static float3 VolumetricCloudPassWorldPosition;
 #define VOLUMETRIC_CLOUD_OVERRIDE_AMBIENT_OCCLUSION 0
 #endif
 
+// 지면 기여(44.5f절 VC6f — UE MATERIAL_VOLUMETRIC_ADVANCED_GROUND_CONTRIBUTION)다.
+#if defined(MATERIAL_VOLUMETRIC_ADVANCED_GROUND_CONTRIBUTION) && MATERIAL_VOLUMETRIC_ADVANCED_GROUND_CONTRIBUTION
+#define VOLUMETRIC_CLOUD_GROUND_CONTRIBUTION 1
+#else
+#define VOLUMETRIC_CLOUD_GROUND_CONTRIBUTION 0
+#endif
+
 // 광원 쪽 volume 그림자를 ray march하면 1, 구름 그림자 맵에서 읽으면 0이다(44.5d절 VC4b — UE :288–289, 매크로가 없으면 0).
 #if defined(MATERIAL_VOLUMETRIC_ADVANCED_RAYMARCH_VOLUME_SHADOW) && MATERIAL_VOLUMETRIC_ADVANCED_RAYMARCH_VOLUME_SHADOW
 #define VOLUMETRIC_CLOUD_RAYMARCH_SHADOW 1
@@ -103,9 +145,17 @@ static const float VolumetricCloudShadowEnd = 1.00001;
 static const float VolumetricCloudMaxCoefficient = 65000.0;
 static const float VolumetricCloudShadowJitter = 0.5;
 static const float VolumetricCloudNoCloudTransmittance = 0.99;
+// 지면 기여(44.5f절 VC6f — UE :971–1029)의 광선 투과율 최대 하한, 지면 쪽 길이 상한(cm — 5 km), 표본 수(x² 분포)다.
+static const float VolumetricCloudGroundMinTransmittance = 0.01;
+static const float VolumetricCloudGroundMaxDistanceCm = 500000.0;
+static const float VolumetricCloudGroundSampleCount = 5.0;
 // reversed-Z 근평면 장치 깊이와 jitter가 없을 때의 표본 위치(UE 반사 view 0.5)다.
 static const float VolumetricCloudNearDeviceDepth = 1.0;
 static const float VolumetricCloudFixedJitter = 0.5;
+// 빈 공간 건너뛰기(44.5h절 VC7a): 구 반지름 배율(UE 0.5 × 1.73 — 정육면체 대각 절반)과 앞 깊이 텍스처 한 변(UE 32 — C++
+// VolumetricCloudEmptySpaceSkippingResolution)이다.
+static const float VolumetricCloudSkippingRadiusScale = 0.5 * 1.73;
+static const float VolumetricCloudSkippingResolution = 32.0;
 // 그림자 view 데이터의 칸 번호다(Renderer/ShadowSetup.h ShadowViewFloat4Count 머리 주석 — 26.7절): 0–3 translated world →
 // 타일 clip 행, 4 atlas uv 사상, 5 안쪽 영역, 6 (directional, near, 1/깊이 범위, 전이 배율 — 배치되지 않으면 w 0), 8
 // (atlas 한 변, 역수, 수신자 bias 하한, 저장 깊이 bias)다.
@@ -148,8 +198,16 @@ float VolumetricCloudOpaqueShadow(float3 translated) {
 
 static MaterialInputs VolumetricCloudInputs;
 
+// view forward(translated world 단위 벡터)다.
+float3 VolumetricCloudViewForward() {
+    return normalize(float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z));
+}
+
 // 표본 위치(translated world cm)의 공급 값과 머티리얼 위치 칸을 갱신하고 보수 밀도를 돌려준다(UE UpdateMaterialCloudParam).
-float VolumetricCloudUpdate(float3 translated, float shadowDistance) {
+// skippingSliceCm은 빈 공간 건너뛰기 slice 깊이다(44.5h절 VC7a — 주 행진·빈 공간 건너뛰기 표본은 cloudEmptySpaceSkipping.x,
+// 그림자·지면 표본은 0 — UE SPACE_SKIPPING_SLICE_DEPTH_OFF). 머티리얼 구 반지름은 그 0.865배다.
+float VolumetricCloudUpdate(float3 translated, float shadowDistance, float skippingSliceCm) {
+    VolumetricCloudPassSkippingRadius = VolumetricCloudSkippingRadiusScale * skippingSliceCm;
     const float radiusKm = length(translated * VolumetricCloudCentimetersToKilometers - cloudLayerCenterKm.xyz);
     VolumetricCloudPassAltitude = (radiusKm - cloudLayerCenterKm.w) * VolumetricCloudKilometersToCentimeters;
     VolumetricCloudPassAltitudeInLayer = (radiusKm - cloudLayerRadiiKm.x) * VolumetricCloudKilometersToCentimeters;
@@ -166,7 +224,8 @@ float VolumetricCloudUpdate(float3 translated, float shadowDistance) {
     VolumetricCloudInputs.localPositionNoShaderOffsets = VolumetricCloudPassWorldPosition;
     VolumetricCloudInputs.primitivePosition = VolumetricCloudPassWorldPosition;
     VolumetricCloudInputs.primitivePositionNoShaderOffsets = VolumetricCloudPassWorldPosition;
-    VolumetricCloudInputs.cameraVector = normalize(-translated);
+    // 직교 view는 view forward다(44.5f절 VC6e — UE VolumetricCloudMaterialPixelCommon.ush:56 그대로, 원근의 카메라 쪽과 부호가 반대).
+    VolumetricCloudInputs.cameraVector = cloudProjection.x > 0.0 ? VolumetricCloudViewForward() : normalize(-translated);
     VolumetricCloudInputs.reflectionVector = -VolumetricCloudInputs.cameraVector;
     // 사용자가 주지 않으면 매질이 있을 수 있다(1)이다.
     VolumetricCloudPassConservativeDensity = float4(1.0, 1.0, 1.0, 1.0);
@@ -218,7 +277,7 @@ float3 VolumetricCloudShadowExtinction(float3 translated, float3 toLight, float 
         const float delta = current - previous;
         const float distanceCm = lengthCm * (previous + delta * VolumetricCloudShadowJitter);
         previous = current;
-        const float density = VolumetricCloudUpdate(translated + toLight * distanceCm, distanceCm);
+        const float density = VolumetricCloudUpdate(translated + toLight * distanceCm, distanceCm, 0.0);
         if (density > 0.0) {
             if (VolumetricCloudPassNormAltitude <= 0.0 || VolumetricCloudPassNormAltitude >= 1.0) {
                 inside = false;
@@ -235,27 +294,142 @@ float3 VolumetricCloudShadowExtinction(float3 translated, float3 toLight, float 
     return octave0;
 }
 
-void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outColor : SV_Target0, out float2 outDepth : SV_Target1) {
-    outColor = float4(0.0, 0.0, 0.0, 1.0);
-    outDepth = float2(VolumetricCloudMaxHalfFloat, VolumetricCloudMaxHalfFloat);
+// 행성 중심 기준 위치(km)에서 광원 쪽(단위 벡터) 대기 투과율이다(44.5f절 VC6f — UE GetAtmosphereTransmittance,
+// SkyAtmosphereCommon.ush:246–267): 행성 구와 만나면(근 하나라도 양) 0, 아니면 투과율 LUT 해독 값이다. CPU
+// ComputeSkyAtmosphereTransmittance와 같다.
+float3 VolumetricCloudAtmosphereTransmittance(float3 planetPositionKm, float3 toLight) {
+    const float2 hit = SkyRayIntersectSphere(planetPositionKm, toLight, float3(0.0, 0.0, 0.0), SkyBottomRadiusKm());
+    if (hit.x > 0.0 || hit.y > 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
 
-    // 추적 픽셀 t의 장면 픽셀 위치는 t·S + B다(44.5c절 — UE 추적 view jitter와 TracingCoordToFullResPixelCoordScaleBias).
-    const uint2 tracePixel = uint2(svPosition.xy);
-    const float2 scenePixel = float2(tracePixel) * cloudTraceMap.xy + cloudTraceMap.zw;
-    const float2 viewUv = scenePixel * invRenderSize;
-    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
-    // reversed-Z 근평면(장치 깊이 1) 점이다 — 먼 평면(0)은 무한 원평면에서 w가 0이다. 카메라가 translated 원점이다.
-    // TAA jitter를 뺀 행렬이다(UE 추적 view — 44.5c절).
+    const float height = length(planetPositionKm);
+    const float2 uv = SkyTransmittanceLutUv(height, dot(toLight, planetPositionKm / height));
+    const float3 encoded = SkySampleLut2D(skyTransmittanceLut, SkyTransmittanceLutSize, uv).rgb;
+    return encoded * encoded;
+}
+
+// 픽셀 NDC와 device Z의 깊이 버퍼 거리(km — 광선 원점에서, 65504에서 자름 — UE :597–617)다.
+float VolumetricCloudDepthBufferKm(float2 ndc, float deviceZ, float3 origin) {
+    const float4 depthPoint = mul(float4(ndc, deviceZ, 1.0), cloudClipToTranslatedWorld);
+    return min(length(depthPoint.xyz / depthPoint.w - origin) * VolumetricCloudCentimetersToKilometers,
+               VolumetricCloudMaxHalfFloat);
+}
+
+// tAP 한 점의 공중 원근과 추적 안 안개를 휘도 위에 덮는다(44.5f절 VC6a·VC6b — UE :1516–1614, closest는
+// 44.5g절 VC8c — UE :1619–1695). apply는 UE bApplyFogOnCloud(모든 추적 픽셀 표지 2이거나 tAP 가중 합 > 0)다.
+// localFogPixel은 지역 안개 볼륨 tile을 찾는 view 픽셀이다(44.5g절 VC8d — CS만 읽는다). holdout은 (구름 덮개, 위
+// 덮개)다(44.5g절 VC8e2 — UE CloudCoverage·AboveCloudCoverage): view holdout 켬이면 덮을 때 구름 덮개가 그 투과율만큼
+// 남고, 대기·height fog holdout이면 덮은 것이 가린 구름 몫을 위 덮개에 더한다.
+float3 VolumetricCloudTraceAerialAndFog(float3 origin, float3 direction, float tAp, float meanTransmittance,
+                                        bool apply, uint2 localFogPixel, float3 luminance, inout float2 holdout) {
+    // 공중 원근: tAP 한 점의 AP(근거리 fade 1 cm)를 휘도 위에 덮는다. 대기가 없으면 빈 볼륨은 값을 쓰지 않은
+    // 자원이라 읽지 않고, 대기를 주 pass에 그리지 않는 view(반사 capture 아님)는 AP가 (0, 1)이다(UE
+    // SkyAtmosphereCommon.ush:54). clip은 UE(:1501 PrimaryView.TranslatedWorldToClip)·AP 볼륨 CS
+    // (SkyScreenDirection)와 같은 jitter 든 행렬이다. AP 함수에 주는 위치는 원점 기준 d·tAP, clip은 o + d·tAP다
+    // (44.5f절 VC6e — UE :1500–1501, 직교 AP 보정은 RS-T13).
+    const float3 apPosition = direction * tAp;
+    if (cloudAerialPerspective.x > 0.0 && apply && SkyAerialPerspectiveOnSurfaces()) {
+        const float4 apClip = mul(float4(origin + apPosition, 1.0), translatedWorldToClip);
+        const float2 apNdc = apClip.xy / apClip.w;
+        float4 ap = float4(0.0, 0.0, 0.0, 1.0);
+        if (SkyAerialPerspectiveSeparated()) {
+            // Mie·Rayleigh 분리(44.5f절 VC6a2 — UE :1520–1528): 각자 시작(view 시작과 max)·fade로 읽어 휘도는
+            // 더하고 투과율은 곱한다. Mie는 slice 0–15, Rayleigh는 16–31이다.
+            const float4 distances = cloudAerialPerspectiveDistances;
+            const float4 mie = SkyAerialPerspectiveSlices(aerialPerspectiveSeparated, apPosition, apNdc,
+                                                          max(atmosphereSampleCounts.w, distances.z), distances.w, 0u);
+            const float4 ray = SkyAerialPerspectiveSlices(aerialPerspectiveSeparated, apPosition, apNdc,
+                                                          max(atmosphereSampleCounts.w, distances.x), distances.y,
+                                                          SkyAerialPerspectiveLutSize.z);
+            ap = float4(mie.rgb + ray.rgb, mie.a * ray.a);
+        } else {
+            ap = SkyAerialPerspectiveWithStart(aerialPerspectiveVolume, apPosition, apNdc, atmosphereSampleCounts.w,
+                                               SkyAerialPerspectiveNearFadeInvKm);
+        }
+
+        luminance = ap.rgb * (1.0 - meanTransmittance) + ap.a * luminance;
+        // holdout 덮개(44.5g절 VC8e2 — UE :1543–1557)다.
+        if (ViewPrimitiveAlphaHoldout()) {
+            holdout.x *= ap.a;
+            if (SkyAtmosphereHoldoutActive()) {
+                holdout.y = holdout.y * ap.a + (1.0 - meanTransmittance) * saturate(1.0 - ap.a);
+            }
+        }
+    }
+
+    // 추적 안 안개(늦게 적용이면 표지가 모두 0): tAP 점에서 height fog(볼륨 안개 구간을 뺀다 — UE CalculateHeightFog
+    // ExcludeDistance) 위에 볼륨 안개(그 점의 clip — UE ComputeVolumeUVFromNDC)를 얹고 AP처럼 덮는다. CS는 지역
+    // 안개 볼륨도 UE 순서(:1572–1593)로 얹는다: 볼륨 안개 주입(머리 4.x)이면 볼륨 안개 앞, 아니면 뒤다.
+    if (apply) {
+        const float3 fogPosition = direction * tAp;
+        const float3 viewForward =
+            float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+        const float excludeDistance = VolumetricFogExcludeDistance(fogPosition, viewForward);
+        float4 fog = float4(0.0, 0.0, 0.0, 1.0);
+        if (cloudFog.x > 0.0) {
+            fog = EvaluateHeightFogExcluding(fogPosition, excludeDistance);
+        }
+
+#if defined(ROCKS_COMPUTE_SHADER)
+        // 표지가 꺼지면 버퍼를 읽지 않는다(capture face는 1원소 버퍼다).
+        const bool localFog = cloudTraceOutput.y > 0.0;
+        bool localFogIntoVolumetricFog = false;
+        float4 localFogValue = float4(0.0, 0.0, 0.0, 1.0);
+        if (localFog) {
+            localFogIntoVolumetricFog = cloudLocalFogVolumeData[4u].x > 0.5;
+            localFogValue = LocalFogVolumeContribution(localFogPixel, direction, length(fogPosition), excludeDistance);
+            if (localFogIntoVolumetricFog) {
+                fog = float4(localFogValue.rgb + fog.rgb * localFogValue.a, localFogValue.a * fog.a);
+            }
+        }
+#endif
+
+        if (cloudFog.y > 0.0) {
+            const float4 fogClip = mul(float4(origin + fogPosition, 1.0), translatedWorldToClip);
+            const float2 fogUv = float2(fogClip.x / fogClip.w * 0.5 + 0.5, 0.5 - fogClip.y / fogClip.w * 0.5);
+            fog = CombineVolumetricFog(fog, fogUv / invRenderSize, fogClip.w, length(fogPosition));
+        }
+
+#if defined(ROCKS_COMPUTE_SHADER)
+        if (localFog && !localFogIntoVolumetricFog) {
+            fog = float4(localFogValue.rgb + fog.rgb * localFogValue.a, localFogValue.a * fog.a);
+        }
+#endif
+
+        luminance = fog.rgb * (1.0 - meanTransmittance) + fog.a * luminance;
+        // holdout 덮개(44.5g절 VC8e2 — UE :1563–1614, height fog·지역 안개·볼륨 안개를 합친 투과율)다.
+        if (ViewPrimitiveAlphaHoldout()) {
+            holdout.x *= fog.a;
+            if (HeightFogHoldoutActive()) {
+                holdout.y = holdout.y * fog.a + (1.0 - meanTransmittance) * saturate(1.0 - fog.a);
+            }
+        }
+    }
+
+    return luminance;
+}
+
+// ndc 점의 광선이다(translated world — 카메라가 원점). reversed-Z 근평면(장치 깊이 1) 점이다 — 먼 평면(0)은 무한 원평면에서
+// w가 0이다. TAA jitter를 뺀 행렬이다(UE 추적 view — 44.5c절). 직교 view는 픽셀 근평면 점에서 view forward로 나간다(44.5f절
+// VC6e — UE GetTranslatedWorldCameraPosFromView, −CameraVector).
+void VolumetricCloudViewRay(float2 ndc, out float3 origin, out float3 direction) {
     const float4 nearPoint = mul(float4(ndc, VolumetricCloudNearDeviceDepth, 1.0), cloudClipToTranslatedWorld);
-    const float3 direction = normalize(nearPoint.xyz / nearPoint.w);
+    const float3 nearTranslated = nearPoint.xyz / nearPoint.w;
+    const bool orthographic = cloudProjection.x > 0.0;
+    origin = orthographic ? nearTranslated : float3(0.0, 0.0, 0.0);
+    direction = orthographic ? VolumetricCloudViewForward() : normalize(nearTranslated);
+}
 
+// 광선 하나의 머티리얼 입력을 시작한다(svPosition은 장면 픽셀 위치 xy·PS 보간 zw다).
+void VolumetricCloudBeginInputs(float4 svPosition, float3 origin, float3 direction) {
     VolumetricCloudInputs = (MaterialInputs)0;
     MATERIAL_PASS_FILL_VIEW_FIELDS(VolumetricCloudInputs);
     [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
         MaterialPassTexCoords[channel] = float2(0.0, 0.0);
     }
 
-    VolumetricCloudInputs.svPosition = float4(scenePixel + viewRectMin, svPosition.zw);
+    VolumetricCloudInputs.svPosition = svPosition;
     VolumetricCloudInputs.twoSidedSign = 1.0;
     VolumetricCloudInputs.vertexColor = float4(1.0, 1.0, 1.0, 1.0);
     VolumetricCloudInputs.vertexNormal = float3(0.0, 0.0, 1.0);
@@ -263,23 +437,153 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
     VolumetricCloudInputs.tangentToWorld = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
     VolumetricCloudInputs.unMirrored = 1.0;
     VolumetricCloudInputs.pixelNormal = float3(0.0, 0.0, 1.0);
-    VolumetricCloudInputs.screenPosition = mul(float4(direction, 1.0), translatedWorldToClip);
+    VolumetricCloudInputs.screenPosition = mul(float4(origin + direction, 1.0), translatedWorldToClip);
+}
+
+#if VOLUMETRIC_CLOUD_LOCAL_LIGHTS
+// 표본 하나의 local 광원 산란 휘도(항 0·1·2 — 위상 포함, 산란 계수 전)다(44.5h절 VC7b — UE VolumetricCloud.usf:1236–1352).
+// translated는 표본 위치, scenePixel은 추적 픽셀의 장면 픽셀(view 원점 기준), extinctionFactor1·2는 주 행진의 항 1·2 소멸
+// 배율이다. 광원 격자 셀의 local 광원 가운데 볼륨 산란 배율 > 0만 보고, 감쇠는 UE GetLocalLightAttenuation × IntegrateLight
+// (capsule DistBiasSqr 1·rect)이며, 광원까지 cloudTraceOutput.w개 그림자 표본(s = 0.5, 1.5, … — UE 식 그대로 선형)의 소멸로
+// 항마다 투과율을 낸다. 머티리얼 공급 값을 덮어쓴다(호출 뒤에는 공급 값을 읽지 않는다).
+void VolumetricCloudLocalLights(float3 translated, float2 scenePixel, float extinctionFactor1, float extinctionFactor2,
+                                out float3 octave0, out float3 octave1, out float3 octave2) {
+    octave0 = float3(0.0, 0.0, 0.0);
+    octave1 = float3(0.0, 0.0, 0.0);
+    octave2 = float3(0.0, 0.0, 0.0);
+    const uint localCount = forwardLightCounts.y;
+    if (localCount == 0u) {
+        return;
+    }
+
+    // 격자 셀은 장면 픽셀과 표본의 view 깊이다(UE ComputeLightGridCellIndex(PixelPos, SceneDepth) — 넘침이면 전부).
+    const uint directionalCount = forwardLightCounts.x;
+    const float viewDepth = mul(float4(translated, 1.0), translatedWorldToView).z;
+    const uint gridCell = ForwardLightGridCell(float4(scenePixel + viewRectMin, 0.0, 1.0), viewDepth);
+    const uint cellCount = lightGridSize.x * lightGridSize.y * lightGridSize.z;
+    const uint start = DIRECT_LIGHTING_LIGHT_GRID[gridCell * ForwardLightGridHeaderUints];
+    const uint packed = DIRECT_LIGHTING_LIGHT_GRID[gridCell * ForwardLightGridHeaderUints + 1u];
+    const bool overflow = (packed & ForwardLightGridOverflowBit) != 0u;
+    const uint iterations = overflow ? localCount : packed;
+    const uint headerCells = cellCount * (reflectionCaptureParameters.y > 0u ? 2u : 1u);
+    const uint listBase = headerCells * ForwardLightGridHeaderUints + start;
+    const float shadowSteps = cloudTraceOutput.w;
+    [loop] for (uint entry = 0u; entry < iterations; ++entry) {
+        const uint lightIndex = directionalCount + (overflow ? entry : DIRECT_LIGHTING_LIGHT_GRID[listBase + entry]);
+        const ForwardLight light = LoadForwardLight(lightIndex);
+        if (!(light.volumetricScatteringIntensity > 0.0)) {
+            continue;
+        }
+
+        // UE GetLocalLightAttenuation(반경·spot·rect 면 뒤)이다.
+        const float3 toLight = light.position - translated;
+        const float distSqr = dot(toLight, toLight);
+        const float3 L = toLight * rsqrt(max(distSqr, 1.0e-8));
+        const bool inverseSquared = light.falloffExponent == 0.0;
+        float mask = inverseSquared ? Pow2(saturate(1.0 - Pow2(distSqr * Pow2(light.invRadius))))
+                                    : pow(1.0 - saturate(distSqr * Pow2(light.invRadius)), light.falloffExponent);
+        if (light.kind == ForwardLightKindSpot) {
+            mask *= Pow2(saturate((dot(L, light.direction) - light.cosOuterCone) * light.invCosConeDifference));
+        }
+
+        if (light.kind == ForwardLightKindRect && dot(light.direction, L) < 0.0) {
+            mask = 0.0;
+        }
+
+        // UE IntegrateLight: rect는 보이는 사각형의 Lambert 조도(barn door가 다 가리면 0), capsule은 선·점 falloff
+        // (DistBiasSqr 1 — CapsuleDistanceBiasSqr, 역제곱이 아니면 1)다.
+        float lighting = 0.0;
+        if (light.kind == ForwardLightKindRect) {
+            const RectLightRect rect = MakeRectLightRect(toLight, light.direction, light.tangent, light.sourceRadius,
+                                                         light.sourceLength, light.rectBarnCosAngle, light.rectBarnLength,
+                                                         light.rectAtlasUv, light.rectAtlasMaxMip);
+            if (RectLightVisible(rect)) {
+                float NoL = 0.0;
+                RectIrradianceLambert(L, rect, lighting, NoL);
+            }
+        } else {
+            lighting = MakeForwardAreaLight(toLight, light, L, L, 1.0, inverseSquared).falloff;
+        }
+
+        const float attenuation = lighting * mask;
+        if (!(attenuation > 0.0)) {
+            continue;
+        }
+
+        const float3 combined = light.color * (attenuation * light.volumetricScatteringIntensity * VolumetricCloudIsotropicPhase);
+        // 광원까지 그림자 행진(UE :1286–1325 — 층 밖 표본은 소멸 0)이다. 표본 수 0이면 투과율 1이다(UE는 0 × ∞).
+        float3 depth = float3(0.0, 0.0, 0.0);
+        float dtMeters = 0.0;
+        if (shadowSteps > 0.0) {
+            const float lengthCm = sqrt(distSqr);
+            const float3 toLightDirection = toLight / max(1.0e-5, lengthCm);
+            dtMeters = lengthCm * VolumetricCloudCentimetersToMeters / shadowSteps;
+            for (float shadowT = 0.5; shadowT < shadowSteps; shadowT += 1.0) {
+                const float3 shadowPosition = translated + toLightDirection * (lengthCm * (shadowT / shadowSteps));
+                if (VolumetricCloudUpdate(shadowPosition, 0.0, 0.0) > 0.0 && VolumetricCloudPassNormAltitude > 0.0 &&
+                    VolumetricCloudPassNormAltitude < 1.0) {
+                    const SurfaceAttributes shadowSurface = EvaluateMaterialSurface(VolumetricCloudInputs);
+                    depth += clamp(shadowSurface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
+                }
+            }
+        }
+
+        octave0 += combined * exp(-depth * dtMeters);
+        octave1 += combined * exp(-depth * (extinctionFactor1 * dtMeters));
+        octave2 += combined * exp(-depth * (extinctionFactor2 * dtMeters));
+    }
+}
+#endif
+
+// 추적 픽셀 하나의 본문이다(UE MainCommon). svPosition.xy는 추적 픽셀 중심, zw는 PS 보간 값(CS는 (0, 1))이다.
+// minMax는 진입점마다 상수다(44.5g절 VC8c — 거짓이면 closest 갈래를 컴파일러가 지운다). outDepth는 (앞 깊이, 추적
+// 깊이, closest, furthest) km — min/max가 아니면 zw는 추적 깊이다 —, outClosest는 min/max의 closest 결과다. outHoldout은 holdout 덮개
+// (44.5g절 VC8e2 — 구름 덮개 + 위 덮개, CS가 Mode 3 누적일 때만 쓴다)다.
+void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 outColor, out float4 outDepth,
+                                  out float4 outClosest, out float outHoldout) {
+    outColor = float4(0.0, 0.0, 0.0, 1.0);
+    outHoldout = 0.0;
+    outDepth = float4(VolumetricCloudMaxHalfFloat, VolumetricCloudMaxHalfFloat, VolumetricCloudMaxHalfFloat,
+                      VolumetricCloudMaxHalfFloat);
+    outClosest = float4(0.0, 0.0, 0.0, 1.0);
+
+    // 추적 픽셀 t의 장면 픽셀 위치는 t·S + B다(44.5c절 — UE 추적 view jitter와 TracingCoordToFullResPixelCoordScaleBias).
+    const uint2 tracePixel = uint2(svPosition.xy);
+    const float2 scenePixel = float2(tracePixel) * cloudTraceMap.xy + cloudTraceMap.zw;
+    const float2 viewUv = scenePixel * invRenderSize;
+    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+    float3 origin;
+    float3 direction;
+    VolumetricCloudViewRay(ndc, origin, direction);
+    VolumetricCloudBeginInputs(float4(scenePixel + viewRectMin, svPosition.zw), origin, direction);
     // 픽셀마다 한 번 평가하는 값(위상·다중 산란 배율)은 광선 1 cm 앞 위치로 공급 값을 채운 뒤 본다.
-    VolumetricCloudUpdate(direction, 0.0);
+    VolumetricCloudUpdate(origin + direction, 0.0, cloudEmptySpaceSkipping.x);
 
     // 1/2 깊이의 깊이 버퍼 거리(UE :612–617 — device Z ≥ 1e-12, km는 65504에서 자름)다.
-    // 1/2 깊이 크기 안으로 자른다(UE SceneDepthTextureMinMaxCoord — 1/2 크기가 홀수면 마지막 texel의 오프셋 1 자리가 밖이다).
+    // 깊이 텍스처의 끝 자리(cloudTraceLayout.xy — 1/2 깊이 또는 view 원점 + view 크기 − 1, 44.5g절 VC8e1) 안으로
+    // 자른다(UE SceneDepthTextureMinMaxCoord — 크기가 배수가 아니면 마지막 texel의 오프셋 자리가 밖이다).
     const int2 depthPixel = min(int2(tracePixel * cloudTraceDepthMap.x + cloudTraceDepthMap.yz),
-                                int2(cloudReconstructSize.xy) - int2(1, 1));
-    const float deviceZ = max(sceneDepth.Load(int3(depthPixel, 0)), 0.000000000001);
-    const float4 depthPoint = mul(float4(ndc, deviceZ, 1.0), cloudClipToTranslatedWorld);
-    const float depthKm = min(length(depthPoint.xyz / depthPoint.w) * VolumetricCloudCentimetersToKilometers, VolumetricCloudMaxHalfFloat);
-    const float depthCm = depthKm * VolumetricCloudKilometersToCentimeters;
+                                int2(cloudTraceLayout.xy));
+    float depthKm = 0.0;
+    float closestKm = 0.0;
+    if (minMax) {
+        // 1/4 min/max(44.5g절 VC8c — UE :592–606, 1/2 깊이 좌표 ÷ 2): x = closest(max device Z), y = furthest(min
+        // device Z)이고 furthest까지 추적한다.
+        const float2 minMaxDeviceZ = max(cloudSceneDepthMinMax.Load(int3(depthPixel / 2, 0)).yx, 0.000000000001);
+        depthKm = VolumetricCloudDepthBufferKm(ndc, minMaxDeviceZ.y, origin);
+        closestKm = VolumetricCloudDepthBufferKm(ndc, minMaxDeviceZ.x, origin);
+    } else {
+        depthKm = VolumetricCloudDepthBufferKm(ndc, max(sceneDepth.Load(int3(depthPixel, 0)), 0.000000000001), origin);
+        closestKm = depthKm;
+    }
 
-    const VolumetricCloudRange range = VolumetricCloudTraceRange(direction, true, depthCm);
-    // 깊이 버퍼를 읽는 단계에 이르렀으면 깊이 출력은 깊이 버퍼 거리다(깊이가 층 앞이라 끝나도 그렇다 — UE :616).
+    const float depthCm = depthKm * VolumetricCloudKilometersToCentimeters;
+    const float closestCm = closestKm * VolumetricCloudKilometersToCentimeters;
+
+    const VolumetricCloudRange range = VolumetricCloudTraceRange(origin, direction, true, depthCm);
+    // 깊이 버퍼를 읽는 단계에 이르렀으면 깊이 출력은 깊이 버퍼 거리다(깊이가 층 앞이라 끝나도 그렇다 — UE :606·:616).
     if (range.reachedDepth) {
-        outDepth = float2(depthKm, depthKm);
+        outDepth = float4(depthKm, depthKm, closestKm, depthKm);
     }
 
     if (range.trace) {
@@ -318,36 +622,75 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         float3 transmittance = float3(1.0, 1.0, 1.0);
         float weightedT = 0.0;
         float weights = 0.0;
+        // closest 합(44.5g절 VC8c — UE :501–507·:1232–1234)이다.
+        float3 closestLuminance = float3(0.0, 0.0, 0.0);
+        float3 closestTransmittance = float3(1.0, 1.0, 1.0);
+        float closestWeightedT = 0.0;
+        float closestWeights = 0.0;
         // 첫 표본 위치다(UE :796–805 — 주 view는 장면 픽셀 좌표·frame mod 8의 파란 잡음).
         const uint2 noisePixel = uint2(svPosition.xy * cloudTraceMap.xy);
         const float jitter = cloudTraceDepthMap.w != 0u ? BlueNoiseScalar(systemTextures_blueNoise, noisePixel, frameIndexMod8)
                                                         : VolumetricCloudFixedJitter;
         float t = tMin + jitter * stepCm;
+        // 보수 밀도 0 건너뛰기 수(UE StepSizeOnZeroConservativeDensity)와 첫 표본 번호다.
+        uint skipSamples = cloudControl.w;
+        uint firstSample = 0u;
+#if defined(ROCKS_COMPUTE_SHADER) && defined(MATERIAL_HAS_CUSTOM_OUTPUT_VOLUMETRICCLOUDEMPTYSPACESKIPPINGOUTPUT0)
+        // 빈 공간 건너뛰기(44.5h절 VC7a — UE SHADER_RENDERVIEW_CS_WITH_EMPTY_SPACE_SKIPPING :808–831): 표본이 slice에 맞도록
+        // 건너뛰기 수가 1이고, 앞 깊이(끄면 검정 0) 앞의 표본을 n = uint(앞 깊이 ÷ step)개 건너뛴다(UE 식 그대로).
+        skipSamples = 1u;
+        const int2 skippingTexel = min(int2(viewUv * VolumetricCloudSkippingResolution),
+                                       int2(VolumetricCloudSkippingResolution - 1.0, VolumetricCloudSkippingResolution - 1.0));
+        const float startCm = cloudStartTracingDistance.Load(int3(skippingTexel, 0)) * VolumetricCloudKilometersToCentimeters;
+        if (t < startCm) {
+            firstSample = uint(startCm / stepCm);
+            t += float(firstSample) * stepCm;
+        }
+#endif
         bool tracing = true;
-        for (uint sampleIndex = 0u; sampleIndex < traced && tracing; ++sampleIndex) {
-            const float3 translated = direction * t;
-            const float density = VolumetricCloudUpdate(translated, 0.0);
+        for (uint sampleIndex = firstSample; sampleIndex < traced && tracing; ++sampleIndex) {
+            const float3 translated = origin + direction * t;
+            const float density = VolumetricCloudUpdate(translated, 0.0, cloudEmptySpaceSkipping.x);
             const bool inLayer = VolumetricCloudPassNormAltitude > 0.0 && VolumetricCloudPassNormAltitude < 1.0;
             // 보수 밀도 0이면 설정 수만큼 건너뛴다(UE :858–866 — i += 수 − 1, t += 수 × step).
             float advance = stepCm;
             if (!(density > 0.0)) {
-                sampleIndex += cloudControl.w - 1u;
-                advance = float(cloudControl.w) * stepCm;
+                sampleIndex += skipSamples - 1u;
+                advance = float(skipSamples) * stepCm;
             } else if (inLayer) {
                 const SurfaceAttributes surface = EvaluateMaterialSurface(VolumetricCloudInputs);
                 const float3 extinction = clamp(surface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
                 const float3 albedo = saturate(surface.baseColor);
-                const float3 emissive = clamp(surface.emissive, 0.0, VolumetricCloudMaxCoefficient);
+                // 실시간 sky light capture는 발광을 64512로 자른다(44.5f절 VC6d1 — UE MaterialMaxEmissiveValue, cloudFog.w).
+                const float3 emissive =
+                    clamp(surface.emissive, 0.0, cloudFog.w > 0.0 ? cloudFog.w : VolumetricCloudMaxCoefficient);
 #if VOLUMETRIC_CLOUD_PHASE_PER_SAMPLE
                 const float basePhase0 = VolumetricCloudLightPhase(phaseCos0);
                 const float basePhase1 = VolumetricCloudLightPhase(phaseCos1);
 #endif
                 const float normAltitude = VolumetricCloudPassNormAltitude;
+                // closest 깊이 앞 표본이다(UE :838–839).
+                const bool closestSample = minMax && t <= closestCm;
+                const float altitudeInLayerCm = VolumetricCloudPassAltitudeInLayer;
 #if VOLUMETRIC_CLOUD_OVERRIDE_AMBIENT_OCCLUSION
-                const float3 skyHere = distantSky * surface.ambientOcclusion;
+                float3 skyHere = distantSky * surface.ambientOcclusion;
 #else
-                const float3 skyHere = distantSky * saturate(cloudShadow.z + normAltitude);
+                float3 skyHere = distantSky * saturate(cloudShadow.z + normAltitude);
 #endif
+                // 표본마다 대기 투과율(44.5f절 VC6f — UE :922–944): 행성 중심 기준 위치(km — 대기가 있으면 층 중심이
+                // 행성 중심)에서 켜진 광원 쪽 투과율이다. 꺼져 있으면 1이다.
+                const float3 planetPositionKm = translated * VolumetricCloudCentimetersToKilometers - cloudLayerCenterKm.xyz;
+                float3 atmosphereToLight0 = float3(1.0, 1.0, 1.0);
+                float3 atmosphereToLight1 = float3(1.0, 1.0, 1.0);
+                if (cloudLight0RawIlluminance.w > 0.0) {
+                    if (cloudLight0Direction.w > 0.0) {
+                        atmosphereToLight0 = VolumetricCloudAtmosphereTransmittance(planetPositionKm, toLight0);
+                    }
+
+                    if (cloudLight1Direction.w > 0.0) {
+                        atmosphereToLight1 = VolumetricCloudAtmosphereTransmittance(planetPositionKm, toLight1);
+                    }
+                }
                 // 항별 산란·소멸(UE SetupParticipatingMediaContext — 배율은 항마다 제곱)이다.
                 const float3 scattering0 = albedo * extinction;
                 const float scatteringFactor1 = factors.x;
@@ -363,6 +706,36 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                 float3 shadow1Light1 = float3(1.0, 1.0, 1.0);
                 float3 shadow2Light1 = float3(1.0, 1.0, 1.0);
                 if (any(scattering0 > 0.0)) {
+#if VOLUMETRIC_CLOUD_GROUND_CONTRIBUTION
+                    // 지면 기여(44.5f절 VC6f — UE :967–1036): 지면 쪽 x² 다섯 표본의 광학 깊이로 줄인 raw 조도의
+                    // Lambert 지면 반사를 먼 sky 휘도에 더한다. 법선은 행성 중심 기준이다. 머티리얼 공급 값을 덮어쓴다.
+                    if (max(transmittance.x, max(transmittance.y, transmittance.z)) > VolumetricCloudGroundMinTransmittance) {
+                        const float groundLengthCm = min(VolumetricCloudGroundMaxDistanceCm, altitudeInLayerCm);
+                        const float3 groundNormal = normalize(planetPositionKm);
+                        const float invGroundCount = 1.0 / VolumetricCloudGroundSampleCount;
+                        float3 groundDepth = float3(0.0, 0.0, 0.0);
+                        float previousGround = 0.0;
+                        for (float groundT = invGroundCount; groundT <= VolumetricCloudShadowEnd; groundT += invGroundCount) {
+                            const float currentGround = groundT * groundT;
+                            const float deltaGround = currentGround - previousGround;
+                            const float groundDistanceCm = groundLengthCm * (currentGround - 0.5 * deltaGround);
+                            previousGround = currentGround;
+                            if (VolumetricCloudUpdate(translated - groundNormal * groundDistanceCm, groundDistanceCm, 0.0) >
+                                0.0) {
+                                const SurfaceAttributes groundSurface = EvaluateMaterialSurface(VolumetricCloudInputs);
+                                groundDepth += clamp(groundSurface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient) *
+                                               (groundLengthCm * VolumetricCloudCentimetersToMeters * deltaGround);
+                            }
+                        }
+
+                        const float3 groundBrdf = saturate(dot(toLight0, groundNormal)) * (cloudGroundAlbedo.rgb / Pi);
+                        const float3 groundTransfer = groundBrdf * (TwoPi * VolumetricCloudIsotropicPhase);
+                        const float3 groundScattered = (atmosphereToLight0 * cloudLight0RawIlluminance.rgb +
+                                                        atmosphereToLight1 * cloudLight1RawIlluminance.rgb) *
+                                                       groundTransfer;
+                        skyHere += groundScattered * exp(-groundDepth);
+                    }
+#endif
 #if VOLUMETRIC_CLOUD_RAYMARCH_SHADOW
                     const float shadowMeters = cloudShadow.x * VolumetricCloudCentimetersToMeters;
                     float3 depth1;
@@ -405,6 +778,25 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                     shadow2Light0 *= opaque;
                 }
 
+                // 표본마다 대기 투과율을 광원마다 모든 항에 곱한다(UE PMC.TransmittanceToLight 시작 값).
+                shadow0Light0 *= atmosphereToLight0;
+                shadow1Light0 *= atmosphereToLight0;
+                shadow2Light0 *= atmosphereToLight0;
+                shadow0Light1 *= atmosphereToLight1;
+                shadow1Light1 *= atmosphereToLight1;
+                shadow2Light1 *= atmosphereToLight1;
+
+#if VOLUMETRIC_CLOUD_LOCAL_LIGHTS
+                // local 광원(44.5h절 VC7b — UE :1236–1352)이다. 산란이 없으면 더할 것이 없다.
+                float3 localLight0 = float3(0.0, 0.0, 0.0);
+                float3 localLight1 = float3(0.0, 0.0, 0.0);
+                float3 localLight2 = float3(0.0, 0.0, 0.0);
+                if (any(scattering0 > 0.0)) {
+                    VolumetricCloudLocalLights(translated, scenePixel, extinctionFactor1, extinctionFactor2, localLight0,
+                                               localLight1, localLight2);
+                }
+#endif
+
                 // 높은 항부터 0으로 내려온다(UE :1356–1440 — 항 0에서 광선 투과율을 갱신한다).
                 float3 segment0 = float3(1.0, 1.0, 1.0);
                 [unroll] for (int octave = int(VolumetricCloudMaxOctaveCount) - 1; octave >= 0; --octave) {
@@ -420,11 +812,20 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                         if (octave == 0) {
                             sunSky += skyHere;
                         }
+#if VOLUMETRIC_CLOUD_LOCAL_LIGHTS
+                        // 항마다 local 광원을 더한다(UE :1377–1379).
+                        sunSky += octave == 0 ? localLight0 : (octave == 1 ? localLight1 : localLight2);
+#endif
 
                         const float3 scattered = sunSky * scattering0 * scatteringFactor + emissive;
                         const float3 safe = max(extinction * extinctionFactor, VolumetricCloudSafeExtinction);
                         const float3 segment = exp(-safe * stepMeters);
-                        luminance += transmittance * (scattered - scattered * segment) / safe;
+                        const float3 contribution = transmittance * (scattered - scattered * segment) / safe;
+                        luminance += contribution;
+                        if (closestSample) {
+                            closestLuminance += contribution;
+                        }
+
                         segment0 = segment;
                     }
                 }
@@ -434,9 +835,17 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                     const float weight = min(transmittance.x, min(transmittance.y, transmittance.z));
                     weightedT += t * weight;
                     weights += weight;
+                    if (closestSample) {
+                        closestWeightedT += t * weight;
+                        closestWeights += weight;
+                    }
                 }
 
                 transmittance *= segment0;
+                // closest 투과율은 closest 깊이가 t보다 멀 때만 줄인다(UE :1436–1438).
+                if (minMax && closestCm > t) {
+                    closestTransmittance *= segment0;
+                }
                 tracing = !all(transmittance < cloudTracing.w);
             }
 
@@ -446,58 +855,176 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         const float meanTransmittance = dot(transmittance, float3(1.0, 1.0, 1.0) / 3.0);
         const float grayTransmittance = meanTransmittance < cloudTracing.w ? 0.0 : meanTransmittance;
         const float tAp = weights == 0.0 ? tMax : weightedT / max(0.0000000001, weights);
-        // 공중 원근(44.5f절 VC6a — UE :1516–1541): tAP 한 점의 AP(근거리 fade 1 cm)를 휘도 위에 덮는다. 대기가 없으면
-        // 빈 볼륨은 값을 쓰지 않은 자원이라 읽지 않고, 대기를 주 pass에 그리지 않는 view(반사 capture 아님)는 AP가
-        // (0, 1)이다(UE SkyAtmosphereCommon.ush:54). clip은 UE(:1501 PrimaryView.TranslatedWorldToClip)·AP 볼륨 CS
-        // (SkyScreenDirection)와 같은 jitter 든 행렬이다.
-        // AP·안개 적용 조건(UE bApplyFogOnCloud :1510 — 모든 추적 픽셀 표지 2이거나 tAP 가중 합 > 0)이다.
-        const bool applyFogOnCloud = cloudFog.x >= 2.0 || weights > 0.0;
-        if (cloudAerialPerspective.x > 0.0 && applyFogOnCloud && SkyAerialPerspectiveOnSurfaces()) {
-            const float3 apPosition = direction * tAp;
-            const float4 apClip = mul(float4(apPosition, 1.0), translatedWorldToClip);
-            const float2 apNdc = apClip.xy / apClip.w;
-            float4 ap = float4(0.0, 0.0, 0.0, 1.0);
-            if (SkyAerialPerspectiveSeparated()) {
-                // Mie·Rayleigh 분리(44.5f절 VC6a2 — UE :1520–1528): 각자 시작(view 시작과 max)·fade로 읽어 휘도는
-                // 더하고 투과율은 곱한다. Mie는 slice 0–15, Rayleigh는 16–31이다.
-                const float4 distances = cloudAerialPerspectiveDistances;
-                const float4 mie = SkyAerialPerspectiveSlices(aerialPerspectiveSeparated, apPosition, apNdc,
-                                                              max(atmosphereSampleCounts.w, distances.z), distances.w, 0u);
-                const float4 ray = SkyAerialPerspectiveSlices(aerialPerspectiveSeparated, apPosition, apNdc,
-                                                              max(atmosphereSampleCounts.w, distances.x), distances.y,
-                                                              SkyAerialPerspectiveLutSize.z);
-                ap = float4(mie.rgb + ray.rgb, mie.a * ray.a);
-            } else {
-                ap = SkyAerialPerspectiveWithStart(aerialPerspectiveVolume, apPosition, apNdc, atmosphereSampleCounts.w,
-                                                   SkyAerialPerspectiveNearFadeInvKm);
-            }
-
-            luminance = ap.rgb * (1.0 - meanTransmittance) + ap.a * luminance;
+        // 구름 alpha holdout(44.5f절 VC6i — UE :1473–1483): 구름 holdout ∧ view holdout 켬이면 휘도가 0이고
+        // 투과율은 그대로다(합성이 배경을 T로 가린다). 덮개 출력(Mode 3 — 44.5g절 VC8e2)은 구름 덮개
+        // saturate(1 − 평균 투과율)에서 시작하고 위 덮개는 0이다.
+        float2 holdout = float2(0.0, 0.0);
+        if (VolumetricCloudHoldoutActive()) {
+            luminance = float3(0.0, 0.0, 0.0);
+            closestLuminance = float3(0.0, 0.0, 0.0);
+            holdout.x = saturate(1.0 - meanTransmittance);
         }
 
-        // 추적 안 안개(44.5f절 VC6b — UE :1563–1614, 늦게 적용이면 두 표지가 0): tAP 점에서 height fog(볼륨 안개
-        // 구간을 뺀다 — UE CalculateHeightFog ExcludeDistance) 위에 볼륨 안개(그 점의 clip — UE ComputeVolumeUVFromNDC)를
-        // 얹고 AP처럼 덮는다.
-        if (applyFogOnCloud) {
-            const float3 fogPosition = direction * tAp;
-            const float3 viewForward =
-                float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
-            float4 fog = float4(0.0, 0.0, 0.0, 1.0);
-            if (cloudFog.x > 0.0) {
-                fog = EvaluateHeightFogExcluding(fogPosition, VolumetricFogExcludeDistance(fogPosition, viewForward));
-            }
-
-            if (cloudFog.y > 0.0) {
-                const float4 fogClip = mul(float4(fogPosition, 1.0), translatedWorldToClip);
-                const float2 fogUv = float2(fogClip.x / fogClip.w * 0.5 + 0.5, 0.5 - fogClip.y / fogClip.w * 0.5);
-                fog = CombineVolumetricFog(fog, fogUv / invRenderSize, fogClip.w, length(fogPosition));
-            }
-
-            luminance = fog.rgb * (1.0 - meanTransmittance) + fog.a * luminance;
+        // AP·안개 적용 조건(UE bApplyFogOnCloud :1510 — 모든 추적 픽셀 표지 2이거나 tAP 가중 합 > 0)이다.
+        const bool applyFogOnCloud = cloudFog.x >= 2.0 || weights > 0.0;
+        // 지역 안개 볼륨 tile 픽셀(44.5g절 VC8d — UE SvPosition.xy × TracingCoordToFullResPixelCoordScaleBias.xy)이다.
+        // 추적 좌표가 view 기준이라 UE의 − ViewRectMin은 없다.
+        const uint2 localFogPixel = uint2(svPosition.xy * cloudTraceMap.xy);
+        luminance = VolumetricCloudTraceAerialAndFog(origin, direction, tAp, meanTransmittance, applyFogOnCloud,
+                                                     localFogPixel, luminance, holdout);
+        outHoldout = holdout.x + holdout.y;
+        if (minMax) {
+            // closest 결과(44.5g절 VC8c — UE :1495–1512·:1619–1695·:1723–1724): closest tAP·평균 투과율로 같은 AP·안개를
+            // 덮는다.
+            const float closestTAp = closestWeights == 0.0 ? tMax : closestWeightedT / max(0.0000000001, closestWeights);
+            const float closestMean = dot(closestTransmittance, float3(1.0, 1.0, 1.0) / 3.0);
+            const bool applyFogOnClosest = cloudFog.x >= 2.0 || closestWeights > 0.0;
+            // closest 갈래(Mode 0)는 덮개를 쓰지 않는다(누적이 Mode 3뿐이다).
+            float2 closestHoldout = float2(0.0, 0.0);
+            closestLuminance = VolumetricCloudTraceAerialAndFog(origin, direction, closestTAp, closestMean,
+                                                                applyFogOnClosest, localFogPixel, closestLuminance,
+                                                                closestHoldout);
+            outClosest = float4(closestLuminance * preExposure, closestMean < cloudTracing.w ? 0.0 : closestMean);
         }
 
         outColor = float4(luminance * preExposure, grayTransmittance);
-        outDepth = float2((grayTransmittance > VolumetricCloudNoCloudTransmittance ? tMax : tAp) * VolumetricCloudCentimetersToKilometers,
-                          depthKm);
+        outDepth.x = (grayTransmittance > VolumetricCloudNoCloudTransmittance ? tMax : tAp) * VolumetricCloudCentimetersToKilometers;
+        outDepth.y = depthKm;
     }
 }
+
+// PS 진입점이다(UE MainPS — MSAA·capture·직접 배치·typed UAV load 없는 형식, 44.5g절 VC8a 경로 선택).
+void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outColor : SV_Target0, out float2 outDepth : SV_Target1) {
+    float4 depth;
+    float4 closest;
+    float holdout;
+    VolumetricCloudTraceEvaluate(svPosition, false, outColor, depth, closest, holdout);
+    outDepth = depth.xy;
+}
+
+#if defined(ROCKS_COMPUTE_SHADER)
+// CS 출력이다(쓰기 slot 0·1 — 파이프라인 이름 표 writableTextures, PS의 RT0·RT1과 같은 값).
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> VolumetricCloudTraceColorOutput;
+ROCKS_IMAGE_FORMAT(rg16f) RWTexture2D<float2> VolumetricCloudTraceDepthOutput;
+// min/max CS 출력이다(44.5g절 VC8c — 쓰기 slot 1 깊이 넷, 2 closest 결과).
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> VolumetricCloudTraceMinMaxDepthOutput;
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> VolumetricCloudTraceSecondaryOutput;
+// 일반 CS의 holdout 덮개 출력이다(44.5g절 VC8e2 — 쓰기 slot 2, UE OutCloudAlphaHoldout). 늘 묶이고(누적이 아니면
+// 1 × 1 dummy) cloudTraceOutput.z가 켜졌을 때만 쓴다.
+ROCKS_IMAGE_FORMAT(r16f) RWTexture2D<float> VolumetricCloudTraceHoldoutOutput;
+
+// CS 묶음 한 변이다(UE FRenderVolumetricCloudRenderViewCS ThreadGroupSizeX·Y 8 — C++
+// VolumetricCloudTraceGroupSize와 같다).
+#define VOLUMETRIC_CLOUD_TRACE_GROUP_SIZE 8
+
+// CS 진입점이다(UE MainCS). 추적 크기 밖 스레드는 쓰지 않는다.
+[numthreads(VOLUMETRIC_CLOUD_TRACE_GROUP_SIZE, VOLUMETRIC_CLOUD_TRACE_GROUP_SIZE, 1)]
+void VolumetricCloudTraceCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    if (any(dispatchThread.xy >= uint2(cloudTraceSize.xy))) {
+        return;
+    }
+
+    float4 color;
+    float4 depth;
+    float4 closest;
+    float holdout;
+    VolumetricCloudTraceEvaluate(float4(float2(dispatchThread.xy) + 0.5, 0.0, 1.0), false, color, depth, closest,
+                                 holdout);
+    // 직접 배치(44.5g절 VC8b — UE bBlendCloudColor)는 장면 색을 읽어 섞고 알파는 그대로 둔다(UE MainCS
+    // "No alpha holdout supported with blending").
+    if (cloudTraceOutput.x > 0.0) {
+        const float4 current = VolumetricCloudTraceColorOutput[dispatchThread.xy];
+        color = float4(current.rgb * color.a + color.rgb, current.a);
+    }
+
+    VolumetricCloudTraceColorOutput[dispatchThread.xy] = color;
+    VolumetricCloudTraceDepthOutput[dispatchThread.xy] = depth.xy;
+    // holdout 덮개(44.5g절 VC8e2 — UE :1817–1834)는 Mode 3 누적만이고 섞기 갈래는 쓰지 않는다(UE "No alpha
+    // holdout supported with blending").
+    if (cloudTraceOutput.z > 0.0 && cloudTraceOutput.x <= 0.0) {
+        VolumetricCloudTraceHoldoutOutput[dispatchThread.xy] = holdout;
+    }
+}
+
+// min/max 깊이 CS 진입점이다(44.5g절 VC8c — UE MainCS의 CLOUD_MIN_AND_MAX_DEPTH, OutCloudColor1). 추적 텍스처
+// 갈래(Mode 0 주 view)만이라 장면 색 섞기가 없다.
+[numthreads(VOLUMETRIC_CLOUD_TRACE_GROUP_SIZE, VOLUMETRIC_CLOUD_TRACE_GROUP_SIZE, 1)]
+void VolumetricCloudTraceMinMaxCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    if (any(dispatchThread.xy >= uint2(cloudTraceSize.xy))) {
+        return;
+    }
+
+    float4 color;
+    float4 depth;
+    float4 closest;
+    float holdout;
+    VolumetricCloudTraceEvaluate(float4(float2(dispatchThread.xy) + 0.5, 0.0, 1.0), true, color, depth, closest,
+                                 holdout);
+    VolumetricCloudTraceColorOutput[dispatchThread.xy] = color;
+    VolumetricCloudTraceMinMaxDepthOutput[dispatchThread.xy] = depth;
+    VolumetricCloudTraceSecondaryOutput[dispatchThread.xy] = closest;
+}
+
+// 빈 공간 건너뛰기 출력이다(44.5h절 VC7a — 쓰기 slot 0, UE OutStartTracingDistanceTexture): R16Float 32 × 32, 칸마다 매질이
+// 시작하는 깊이 km다.
+ROCKS_IMAGE_FORMAT(r16f) RWTexture2D<float> VolumetricCloudEmptySpaceSkippingOutput;
+
+// slice 수다(UE ThreadGroupSizeZ 64 — C++ VolumetricCloudEmptySpaceSkippingSliceCount와 같다). 묶음 하나가 칸 하나의 slice
+// 전부다.
+#define VOLUMETRIC_CLOUD_SKIPPING_SLICES 64
+groupshared float VolumetricCloudSkippingFrontKm[VOLUMETRIC_CLOUD_SKIPPING_SLICES];
+
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VOLUMETRICCLOUDEMPTYSPACESKIPPINGOUTPUT0)
+// 칸 texel의 slice 표본 하나(오프셋 offset — 칸·slice 안 0–1)에서 머티리얼 출력 ContainsMatter를 본다(UE
+// GetSvPositionEmptySpaceSkippingValue): 추적과 같은 광선의 거리 (slice + offset.z) × slice 깊이 점이다.
+float VolumetricCloudSkippingContainsMatter(uint2 texel, uint slice, float3 offset) {
+    const float2 viewUv = (float2(texel) + offset.xy) / VolumetricCloudSkippingResolution;
+    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+    float3 origin;
+    float3 direction;
+    VolumetricCloudViewRay(ndc, origin, direction);
+    VolumetricCloudBeginInputs(float4(viewUv / invRenderSize + viewRectMin, 0.0, 1.0), origin, direction);
+    const float sliceCm = cloudEmptySpaceSkipping.x;
+    VolumetricCloudUpdate(origin + direction * ((float(slice) + offset.z) * sliceCm), 0.0, sliceCm);
+    return EvaluateMaterialCustomOutput_VolumetricCloudEmptySpaceSkippingOutput0(VolumetricCloudInputs).x;
+}
+#endif
+
+// 빈 공간 건너뛰기 CS 진입점이다(UE MainCS — SHADER_EMPTY_SPACE_SKIPPING_CS). 묶음 (칸 x, 칸 y)의 스레드 z가 slice z다:
+// 중심 표본(모서리 표본이 켜지면 모서리 여덟도 — max)이 매질을 가지면 그 slice의 앞 깊이 max(0, (z + bias) × slice), 아니면
+// 부피 깊이(slice × 64)이고, z 축 min이 칸의 앞 깊이다. 머티리얼에 출력이 없으면 0(건너뛰지 않음)이다.
+[numthreads(1, 1, VOLUMETRIC_CLOUD_SKIPPING_SLICES)]
+void VolumetricCloudEmptySpaceSkippingCompute(uint3 dispatchThread : SV_DispatchThreadID,
+                                              uint3 groupThread : SV_GroupThreadID) {
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VOLUMETRICCLOUDEMPTYSPACESKIPPINGOUTPUT0)
+    const uint slice = groupThread.z;
+    float matter = VolumetricCloudSkippingContainsMatter(dispatchThread.xy, slice, float3(0.5, 0.5, 0.5));
+    if (cloudEmptySpaceSkipping.z > 0.0) {
+        [unroll] for (uint corner = 0u; corner < 8u; ++corner) {
+            const float3 offset = float3(float(corner & 1u), float((corner >> 1u) & 1u), float((corner >> 2u) & 1u));
+            matter = max(matter, VolumetricCloudSkippingContainsMatter(dispatchThread.xy, slice, offset));
+        }
+    }
+
+    const float sliceKm = cloudEmptySpaceSkipping.x * VolumetricCloudCentimetersToKilometers;
+    const float volumeKm = sliceKm * float(VOLUMETRIC_CLOUD_SKIPPING_SLICES);
+    VolumetricCloudSkippingFrontKm[slice] =
+        max(0.0, matter > 0.0 ? (float(slice) + cloudEmptySpaceSkipping.y) * sliceKm : volumeKm);
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for (uint width = VOLUMETRIC_CLOUD_SKIPPING_SLICES / 2u; width > 0u; width /= 2u) {
+        if (slice < width) {
+            VolumetricCloudSkippingFrontKm[slice] =
+                min(VolumetricCloudSkippingFrontKm[slice], VolumetricCloudSkippingFrontKm[slice + width]);
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (slice == 0u) {
+        VolumetricCloudEmptySpaceSkippingOutput[dispatchThread.xy] = VolumetricCloudSkippingFrontKm[0];
+    }
+#else
+    VolumetricCloudEmptySpaceSkippingOutput[dispatchThread.xy] = 0.0;
+#endif
+}
+#endif

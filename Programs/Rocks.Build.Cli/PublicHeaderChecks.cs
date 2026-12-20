@@ -34,6 +34,13 @@ internal static class PublicHeaderChecks
             var sources = new List<string>();
             foreach (string includeDirectory in checkedModule.PublicIncludeDirectories.Distinct())
             {
+                // 공개 헤더가 없는 모듈은 Public 폴더가 없을 수 있다(git은 빈 폴더를 두지 않는다 — 예: 호스트 서비스로만 등록하는
+                // 플러그인 모듈). 헤더가 없으므로 검사할 것도 없다.
+                if (!Directory.Exists(includeDirectory))
+                {
+                    continue;
+                }
+
                 foreach (string header in Directory.GetFiles(includeDirectory, "*.h", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                 {
                     string include = Path.GetRelativePath(includeDirectory, header).Replace('\\', '/');

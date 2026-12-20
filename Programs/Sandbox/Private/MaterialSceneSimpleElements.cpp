@@ -70,6 +70,7 @@ rocks::Vec3d TrianglePoint(double weight) noexcept {
     const double other = (1.0 - weight) * 0.5;
     return triangle.a * weight + triangle.b * other + triangle.c * other;
 }
+
 constexpr rocks::uint32 TexelChannels = 4;
 
 // 선 위 표본 매개변수다(가림 경계 |y| = 80에서 6 픽셀 넘게 떨어진다).
@@ -500,8 +501,10 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
                                         : "scene X composite matches the scene depth occlusion");
         if (!gameView) {
             // 합성은 모든 보이는 표본이 입력 그대로다. 일반 경로는 tone map이 거의 항등인 색(밝은
-            // 채도 색 일부)을 빼면 다르다 — 절반 이상 달라야 합성이 tone map을 우회한 것이다.
-            check(exact >= 15 && toneMapped * 2 >= exact,
+            // 채도 색 일부)을 빼면 다르다 — 절반 이상 달라야 합성이 tone map을 우회한 것이다. 편집
+            // 수집은 장면 뒤 Foreground 표본을 dither하므로(렌더러 개정 485) 그만큼 정확 표본이
+            // 준다.
+            check(exact + dithered >= 15 && toneMapped * 2 >= exact,
                   "scene X composite colors bypass tone mapping");
         }
 
