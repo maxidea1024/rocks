@@ -7,8 +7,10 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <GraphView/GraphHit.h>
 #include <Object/AssetId.h>
 
 namespace rocks::nodegraph {
@@ -119,6 +121,15 @@ private:
     // 전체를 골라도 Copy만 켜져 복사되며 Cut·Paste·Delete·Duplicate·Auto Arrange는 꺼지고 노드 수는
     // 그대로다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckReadOnly() noexcept;
+    // 노드 메뉴 self-check다(MaterialEditor 5.8절 ME1e 세부 5): 빈 곳 메뉴로 Constant를 더하면
+    // 노드가 하나 늘고 그 노드가 골라지며 undo 하나로 되돌아가고, 결과 노드 첫 입력(Base Color)에서
+    // 연 메뉴로 Constant3을 더하면 새 노드가 그 입력에 이어지고 undo 하나로 되돌아간다. 실패는
+    // Error 로그와 거짓이다.
+    bool SelfCheckNodeMenu() noexcept;
+    // 결과 노드의 첫 입력 핀이다(없거나 읽지 못하면 빈 Optional).
+    Optional<GraphPinRef> ResultFirstInput() const noexcept;
+    // 지금 그래프에 from 노드 → to 핀 간선이 있는지다.
+    bool HasEdge(Guid from, const GraphPinRef& to) const noexcept;
     // 지금 문서의 노드 수와 결과 노드 수다(모델이 없거나 읽지 못하면 false).
     bool CountNodes(usize& nodes, usize& results) const noexcept;
     // 결과 노드가 아닌 첫 노드다(문서 순서 — 없으면 0 Guid).
