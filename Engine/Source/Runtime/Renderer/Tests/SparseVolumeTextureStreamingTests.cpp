@@ -24,7 +24,7 @@ using graphics::SparseVolumeOccupancyBytesPerPaddedTile;
 
 namespace sparse_volume_texture_streaming_tests_file {
 
-constexpr uint32 OccupancyBytes = SparseVolumeOccupancyBytesPerPaddedTile;
+constexpr uint32 StreamingOccupancyBytes = SparseVolumeOccupancyBytesPerPaddedTile;
 
 // 2 mip 프레임이다. mip 1은 root page 0(tile 0), mip 0은 page 1·2(tile 1·2, 부모 0)다. R8 tile은
 // occupancy 뒤에 voxel을 둔다(tile 0: 3개, tile 1: 2개, tile 2: 0개).
@@ -34,13 +34,13 @@ struct FrameArrays {
                             PackSparseVolumePageCoord(IntVec3(1, 0, 0))};
     uint32 tileIndices[3] = {0, 1, 2};
     uint32 parentIndices[3] = {SparseVolumeNoParent, 0, 0};
-    uint32 tileDataOffsets[4] = {0, OccupancyBytes + 3, 2 * OccupancyBytes + 5,
-                                 3 * OccupancyBytes + 5};
+    uint32 tileDataOffsets[4] = {0, StreamingOccupancyBytes + 3, 2 * StreamingOccupancyBytes + 5,
+                                 3 * StreamingOccupancyBytes + 5};
     uint16 voxelCountsA[3] = {3, 2, 0};
 };
 
-constexpr uint32 RootBytes = OccupancyBytes + 3;
-constexpr uint32 StreamableBytes = 2 * OccupancyBytes + 2;
+constexpr uint32 RootBytes = StreamingOccupancyBytes + 3;
+constexpr uint32 StreamableBytes = 2 * StreamingOccupancyBytes + 2;
 
 void FillPattern(uint8* bytes, usize size, uint32 seed) noexcept {
     for (usize index = 0; index < size; ++index) {
@@ -386,7 +386,8 @@ TEST(SparseVolumeTextureStreaming_RequestInstall) {
     const SparseVolumeTextureGpuUpdate& update = *fixture.out[0];
     CHECK(update.batch.TileCount() == 2);
     CHECK(update.batch.DstCoords()[0] == Slot(2) && update.batch.DstCoords()[1] == Slot(3));
-    CHECK(memcmp(update.batch.Occupancy(0).Data(), fixture.streamable, OccupancyBytes) == 0);
+    CHECK(memcmp(update.batch.Occupancy(0).Data(), fixture.streamable, StreamingOccupancyBytes) ==
+          0);
     REQUIRE(update.dispatches.Size() == 1);
     CHECK(update.dispatches[0].frame == 0 && update.dispatches[0].mip == 0 &&
           update.dispatches[0].first == 0 && update.dispatches[0].count == 2);

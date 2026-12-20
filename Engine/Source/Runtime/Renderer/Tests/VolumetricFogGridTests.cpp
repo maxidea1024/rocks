@@ -66,7 +66,7 @@ TEST(VolumetricFog_LightDataSlot) {
     CHECK(render::ForwardLightFloat4Count == 11);
     CHECK(packed[10].x == 2.5f);
     // HV 그림자 기록 위치는 없음(−1)이 기본이다(47.5e절 HV6a).
-    CHECK(packed[10].y == ForwardLightNoHeterogeneousVolumeShadow);
+    CHECK(packed[10].y == render::ForwardLightNoHeterogeneousVolumeShadow);
     const uint32 flags = static_cast<uint32>(packed[5].z);
     CHECK((flags & render::ForwardLightFlagVolumetricShadow) != 0);
     CHECK((flags & render::ForwardLightFlagShadows) == 0);

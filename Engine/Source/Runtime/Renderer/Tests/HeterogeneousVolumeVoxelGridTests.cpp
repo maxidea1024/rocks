@@ -68,7 +68,7 @@ HeterogeneousVolumeVoxelGrid& Setup(HeterogeneousVolumeVoxelGrid& grid,
                                     const render::RenderView& view,
                                     const render::HeterogeneousVolumeView& volumes) noexcept {
     const HeterogeneousVolumeVoxelGridSource sources[] = {{&view, &volumes}};
-    REQUIRE(render::SetupHeterogeneousVolumeVoxelGrid(
+    CHECK(render::SetupHeterogeneousVolumeVoxelGrid(
         settings, Span<const HeterogeneousVolumeVoxelGridSource>(sources, 1), grid));
     return grid;
 }

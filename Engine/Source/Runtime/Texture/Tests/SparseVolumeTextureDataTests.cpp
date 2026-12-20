@@ -1,3 +1,4 @@
+#include <AssetRuntime/Package.generated.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTextureData.generated.h>
 #include <Texture/Texture.module.generated.h>
@@ -7,6 +8,7 @@
 #include <TestSupport/Test.h>
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/SparseVolumeTextureData.h>
+#include <Texture/Texture.h>
 
 #include <string.h>
 
@@ -179,6 +181,7 @@ TEST(SparseVolumeTexture_RegistrationAndDefaults) {
         CHECK(staticSvt.Value().Schema().baseType == TypeIdOf<SparseVolumeTexture>());
         CHECK(animated.Value().Schema().baseType == TypeIdOf<SparseVolumeTexture>());
     }
+
     CHECK(registration.Unregister());
     CHECK(types.Shutdown());
 

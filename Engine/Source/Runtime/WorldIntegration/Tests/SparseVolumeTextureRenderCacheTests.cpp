@@ -326,7 +326,7 @@ bool StartScene(CacheRig& rig) noexcept {
            rig.Start();
 }
 
-bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
+bool SameCacheBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     return left.Size() == right.Size() && memcmp(left.Data(), right.Data(), left.Size()) == 0;
 }
 
@@ -373,7 +373,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     REQUIRE(frame.tileIndices.Size() == 2 && frame.tileDataOffsets.Size() == 3);
     CHECK(frame.tileIndices[1] == 1 && frame.tileDataOffsets[2] == TileBytes * 2);
     CHECK(frame.voxelCountsA.Size() == 2 && frame.firstStreamingTile == 1);
-    CHECK(SameBytes(frame.rootData, rig.root.View()));
+    CHECK(SameCacheBytes(frame.rootData, rig.root.View()));
     CHECK(frame.streamableBytes == TileBytes && frame.streamable.IsEmpty());
     REQUIRE(desc.streamSource != nullptr);
     const StreamedBulkSparseVolumeTextureStreamSource* owned =
@@ -393,7 +393,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     read.owner = &record;
     REQUIRE(desc.streamSource->Read(read, false));
     CHECK(record.calls == 1 && record.error == ErrorCode::None);
-    CHECK(SameBytes(buffer.View(), rig.streamable.View()));
+    CHECK(SameCacheBytes(buffer.View(), rig.streamable.View()));
     CHECK(owned->PendingReads() == 0);
     // complete 뒤 Cancel은 무동작이다.
     desc.streamSource->Cancel(read);
@@ -410,7 +410,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     CHECK(held.calls == 0 && owned->PendingReads() == 1);
     rig.Drain();
     CHECK(held.calls == 1 && held.error == ErrorCode::None);
-    CHECK(SameBytes(buffer.View().Slice(0, 20), rig.streamable.View().Slice(10, 20)));
+    CHECK(SameCacheBytes(buffer.View().Slice(0, 20), rig.streamable.View().Slice(10, 20)));
     CHECK(owned->PendingReads() == 0);
     rig.worker.hold = false;
 

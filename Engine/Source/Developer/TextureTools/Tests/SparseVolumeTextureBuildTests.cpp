@@ -28,6 +28,7 @@ float PatternValue(const IntVec3& coord, const IntVec3& center, int32 radius) no
     if (dx * dx + dy * dy + dz * dz > radius * radius) {
         return 0.0f;
     }
+
     return float((coord.x * 7 + coord.y * 3 + coord.z * 5) % 10 + 1) / 10.0f;
 }
 
@@ -99,10 +100,12 @@ public:
                     if (value == 0.0f) {
                         continue;
                     }
+
                     visitor.OnVoxel(coord, 0, 0, value);
                     if (info_.formatB == PixelFormat::Unknown) {
                         continue;
                     }
+
                     const Vec4 b = PatternB(value);
                     visitor.OnVoxel(coord, 1, 0, b.x);
                     visitor.OnVoxel(coord, 1, 1, b.y);
@@ -111,6 +114,7 @@ public:
                 }
             }
         }
+
         if (outside) {
             visitor.OnVoxel(info_.aabbMax, 0, 0, 1.0f);
         }
@@ -134,14 +138,21 @@ Vec4 FrameVoxel(Allocator& allocator, const SparseVolumeTextureFrameData& frame,
         if (!(graphics::UnpackSparseVolumePageCoord(frame.topology.pageCoords[index]) == page)) {
             continue;
         }
+
         Array<uint8> padded(allocator);
-        REQUIRE(DecompressSparseVolumeTextureTile(frame, frame.rootData.View(), streamable.View(),
-                                                  frame.topology.tileIndices[index], attribute,
-                                                  padded));
+        const bool decompressed = static_cast<bool>(DecompressSparseVolumeTextureTile(
+            frame, frame.rootData.View(), streamable.View(), frame.topology.tileIndices[index],
+            attribute, padded));
+        CHECK(decompressed);
+        if (!decompressed) {
+            return Vec4();
+        }
+
         const int32 side = graphics::SparseVolumeTilePaddedSize;
         const int64 voxel = (int64(local.z + 1) * side + (local.y + 1)) * side + (local.x + 1);
         return graphics::ReadSparseVolumeVoxel(padded.Data(), voxel, format);
     }
+
     return Quantize(format, SparseVolumeAttributeFallback(frame.header, attribute));
 }
 
@@ -267,6 +278,7 @@ TEST(SparseVolumeTextureBuild_FrameMipsBordersAndCompression) {
                             LoadSparseVolumeTextureVoxel(source, local, 0, attribute, addressing)));
             }
         }
+
         const IntVec3 borders[] = {IntVec3(-1, 4, 5), IntVec3(16, 7, 3),   IntVec3(5, -1, 2),
                                    IntVec3(5, 16, 2), IntVec3(-1, -1, -1), IntVec3(16, 16, 16)};
         for (const IntVec3& local : borders) {
@@ -288,6 +300,7 @@ TEST(SparseVolumeTextureBuild_FrameMipsBordersAndCompression) {
                                                                     attribute, addressing);
                     sum = Vec4(sum.x + value.x, sum.y + value.y, sum.z + value.z, sum.w + value.w);
                 }
+
                 const PixelFormat format = attribute == 0 ? FormatA : FormatB;
                 const Vec4 expected =
                     Quantize(format, Vec4(sum.x / 8.0f, sum.y / 8.0f, sum.z / 8.0f, sum.w / 8.0f));
@@ -341,6 +354,7 @@ TEST(SparseVolumeTextureBuild_TileDeduplication) {
         for (uint32 tile : frame.topology.tileIndices) {
             CHECK(tile == 0);
         }
+
         CHECK(streamable.IsEmpty());
         CHECK(frame.streamableBytes == 0);
     }
@@ -378,6 +392,7 @@ TEST(SparseVolumeTextureBuild_EmptyVolume) {
     for (uint8& voxel : dense) {
         voxel = uint8(0.25f * 255.0f);
     }
+
     SparseVolumeTextureSource source(allocator);
     REQUIRE(CreateSparseVolumeTextureSourceFromDense(info, dense.View(), {}, source));
     CHECK(source.mips[0].tileCount == 0);

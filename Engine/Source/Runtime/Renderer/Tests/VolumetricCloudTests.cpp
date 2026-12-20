@@ -135,16 +135,14 @@ TEST(Renderer_VolumetricCloudConstantsRawIlluminance) {
     view.lights[1].rawIlluminance = Vec3d(4.0, 5.0, 6.0);
     view.perSampleAtmosphereTransmittance = true;
     const render::VolumetricCloudConstants on = render::ComputeVolumetricCloudConstants(
-        DefaultCloud(), render::RenderSkyAtmosphereDesc{}, render::VolumetricCloudSettings{},
-        view);
+        DefaultCloud(), render::RenderSkyAtmosphereDesc{}, render::VolumetricCloudSettings{}, view);
     CHECK(on.cloudLight0RawIlluminance.x == 1.0f && on.cloudLight0RawIlluminance.y == 2.0f &&
           on.cloudLight0RawIlluminance.z == 3.0f && on.cloudLight0RawIlluminance.w == 1.0f);
     CHECK(on.cloudLight1RawIlluminance.x == 4.0f && on.cloudLight1RawIlluminance.z == 6.0f &&
           on.cloudLight1RawIlluminance.w == 0.0f);
     view.perSampleAtmosphereTransmittance = false;
     const render::VolumetricCloudConstants off = render::ComputeVolumetricCloudConstants(
-        DefaultCloud(), render::RenderSkyAtmosphereDesc{}, render::VolumetricCloudSettings{},
-        view);
+        DefaultCloud(), render::RenderSkyAtmosphereDesc{}, render::VolumetricCloudSettings{}, view);
     CHECK(off.cloudLight0RawIlluminance.x == 1.0f && off.cloudLight0RawIlluminance.w == 0.0f);
 }
 
@@ -340,8 +338,8 @@ TEST(Renderer_VolumetricCloudTraceRangeOrthographic) {
     const double nearFar = 10.0 * CloudKm;
     // 층 안(10 km) 원점이다.
     const Vec3d inside(0.0, 0.0, 10.0);
-    CHECK(!render::ComputeVolumetricCloudTraceRange(layer, inside, down, true, sky, true, far)
-               .trace);
+    CHECK(
+        !render::ComputeVolumetricCloudTraceRange(layer, inside, down, true, sky, true, far).trace);
     render::VolumetricCloudTraceRange range =
         render::ComputeVolumetricCloudTraceRange(layer, inside, down, false, sky, true, far);
     CHECK(range.trace && CloudNear(range.tMinCm, 0.0) &&
@@ -349,8 +347,8 @@ TEST(Renderer_VolumetricCloudTraceRangeOrthographic) {
     range = render::ComputeVolumetricCloudTraceRange(layer, inside, down, true, sky);
     CHECK(range.trace && CloudNear(range.tMaxCm, 5.0 * CloudKm, 1.0e-3));
 
-    // 층 위(20 km) 원점: 꼭대기 5 km·바닥 15 km다. tMax 15 km < 먼 평면 21 km면 깊이 8 km에서 자르고
-    // 깊이 3 km(층 앞)면 그리지 않는다. 먼 평면 10 km면 깊이를 보지 않는다.
+    // 층 위(20 km) 원점: 꼭대기 5 km·바닥 15 km다. tMax 15 km < 먼 평면 21 km면 깊이 8 km에서
+    // 자르고 깊이 3 km(층 앞)면 그리지 않는다. 먼 평면 10 km면 깊이를 보지 않는다.
     const Vec3d above(0.0, 0.0, 20.0);
     range = render::ComputeVolumetricCloudTraceRange(layer, above, down, true, 8.0 * CloudKm, true,
                                                      far);
@@ -616,9 +614,9 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
         "render.volumetric_cloud.enable_aerial_perspective_sampling", "0"));
     REQUIRE(noAerialContext.AddAssignment(config::ConfigLayer::Session, "test",
                                           "render.volumetric_cloud.apply_fog_late", "0"));
-    REQUIRE(noAerialContext.AddAssignment(
-        config::ConfigLayer::Session, "test",
-        "render.volumetric_cloud.high_quality_aerial_perspective", "1"));
+    REQUIRE(noAerialContext.AddAssignment(config::ConfigLayer::Session, "test",
+                                          "render.volumetric_cloud.high_quality_aerial_perspective",
+                                          "1"));
     REQUIRE(noAerialContext.AddAssignment(config::ConfigLayer::Session, "test",
                                           "render.volumetric_cloud.apply_fog_on_all_pixel", "1"));
     REQUIRE(noAerialContext.AddAssignment(
@@ -630,9 +628,9 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     REQUIRE(noAerialContext.AddAssignment(
         config::ConfigLayer::Session, "test",
         "render.sky_light.real_time_capture.volumetric_cloud_resolution_divider", "4"));
-    REQUIRE(noAerialContext.AddAssignment(
-        config::ConfigLayer::Session, "test",
-        "render.sky_light.real_time_capture.shadow_from_opaque", "1"));
+    REQUIRE(noAerialContext.AddAssignment(config::ConfigLayer::Session, "test",
+                                          "render.sky_light.real_time_capture.shadow_from_opaque",
+                                          "1"));
     REQUIRE(noAerialContext.Sync());
     REQUIRE(noAerialContext.CompleteStartup());
     const render::VolumetricCloudSettings overridden = render::VolumetricCloudSettingsFromCVars();
@@ -720,8 +718,8 @@ TEST(Renderer_VolumetricCloudRenderTarget) {
     CHECK(full.fullResolutionDepth && full.depthScale == 1u && full.depthBias == origin &&
           full.depthLast == IntVec2(208, 119) && full.reconstructDownsample == 1u);
 
-    // Mode 2 Scale 1: 재구성 = view, 추적 ⌈재구성 / 4⌉, S 4·B 오프셋 + 0.5, 장면 깊이 배율 4·바이어스
-    // 오프셋 + view 원점, 순환 16(UE 4 × 4 순서)이다.
+    // Mode 2 Scale 1: 재구성 = view, 추적 ⌈재구성 / 4⌉, S 4·B 오프셋 + 0.5, 장면 깊이 배율
+    // 4·바이어스 오프셋 + view 원점, 순환 16(UE 4 × 4 순서)이다.
     const uint32 order[] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
     previous = 15;
     for (const uint32 expected : order) {
@@ -740,8 +738,8 @@ TEST(Renderer_VolumetricCloudRenderTarget) {
     }
 
     CHECK(previous == 15u);
-    // Scale 0.5: 재구성 round(view × 0.5) = 100 × 50, 추적 25 × 13, 배율 rd = view ÷ 재구성(1.99, 2),
-    // 깊이 배율 round(1 ÷ 0.5) × 4 = 8이다. 직전 0이면 오프셋 (0, 2)다.
+    // Scale 0.5: 재구성 round(view × 0.5) = 100 × 50, 추적 25 × 13, 배율 rd = view ÷ 재구성(1.99,
+    // 2), 깊이 배율 round(1 ÷ 0.5) × 4 = 8이다. 직전 0이면 오프셋 (0, 2)다.
     const render::VolumetricCloudRenderTarget scaled =
         render::VolumetricCloudRenderTargetOf(IntVec2(), viewSize, 2, 0, 0.5f);
     CHECK(scaled.reconstructSize == IntVec2(100, 50) && scaled.traceSize == IntVec2(25, 13) &&
@@ -811,7 +809,8 @@ TEST(Renderer_VolumetricCloudConstants) {
     render::VolumetricCloudSettings settings;
     render::VolumetricCloudViewInputs view;
     view.cameraLocationCm = Vec3d(0.0, 0.0, 1.0 * CloudKm);
-    view.lights[0] = render::VolumetricCloudLight{Vec3d(0.0, 0.0, 1.0), Vec3d(2.0, 3.0, 4.0), true};
+    view.lights[0] = render::VolumetricCloudLight{Vec3d(0.0, 0.0, 1.0), Vec3d(2.0, 3.0, 4.0),
+                                                  Vec3d(2.0, 3.0, 4.0), true};
     view.traceSize = render::VolumetricCloudTraceSize(IntVec2(199, 100));
     CHECK(view.traceSize.x == 100 && view.traceSize.y == 50);
     // 원근 view는 투영 칸이 0이다(44.5f절 VC6e). 직교 view는 (1, 먼 평면 cm)이다.
@@ -1252,8 +1251,8 @@ TEST(Renderer_VolumetricCloudLayerReferenceAerialPerspective) {
 }
 
 // 반투명 위 구름 칸(44.5f절 VC6h2 — UE TranslucentRendering.cpp:1238–1288): VRT view는 (1, soft,
-// UV 상한)이고 UV 상한은 구름 버퍼(합성 원본 — 44.5g절 VC8e1) 크기 n의 (n − 0.51) / n이다. soft는 1e-4 아래로
-// 내려가지 않는다. VRT가 아니면 적용 0, UV 상한 1이다.
+// UV 상한)이고 UV 상한은 구름 버퍼(합성 원본 — 44.5g절 VC8e1) 크기 n의 (n − 0.51) / n이다. soft는
+// 1e-4 아래로 내려가지 않는다. VRT가 아니면 적용 0, UV 상한 1이다.
 TEST(Renderer_VolumetricCloudOnTranslucentConstants) {
     render::VolumetricCloudSettings settings;
     render::HeightFogConstants constants{};
@@ -1299,8 +1298,8 @@ TEST(Renderer_VolumetricCloudOverTranslucentFog) {
 }
 
 // 늦은 안개의 반투명 위 구름 조건(44.5f절 VC6h3 — UE
-// ShouldVolumetricCloudsApplyFogDuringUpsamplingForCloudOnTranslucent): CVar와 늦은 안개 표지(Mode 0 ∧
-// 늦게 ∧ view 안개 — ApplyVolumetricCloudFog)가 모두 켜져야 한다.
+// ShouldVolumetricCloudsApplyFogDuringUpsamplingForCloudOnTranslucent): CVar와 늦은 안개 표지(Mode
+// 0 ∧ 늦게 ∧ view 안개 — ApplyVolumetricCloudFog)가 모두 켜져야 한다.
 TEST(Renderer_VolumetricCloudFogsCloudOnTranslucent) {
     render::VolumetricCloudSettings settings;
     render::VolumetricCloudConstants constants{};
