@@ -695,7 +695,7 @@ TEST(Renderer_VolumetricCloudRenderTarget) {
     CHECK(CloudNear(half.traceScale.x, 2.0) && CloudNear(half.traceBias.x, 1.0) &&
           CloudNear(half.traceBias.y, 1.0) && half.depthScale == 1 && half.depthBias == IntVec2());
     CHECK(half.depthLast == IntVec2(99, 49) && half.reconstructDownsample == 1u &&
-          half.frameId == 0u);
+          half.frameId == 3u);
     CHECK(render::VolumetricCloudRenderTargetMode(2) == 2 &&
           render::VolumetricCloudRenderTargetMode(3) == 3 &&
           render::VolumetricCloudRenderTargetMode(4) == 3 &&

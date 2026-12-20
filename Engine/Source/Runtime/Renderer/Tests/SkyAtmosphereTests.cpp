@@ -925,34 +925,30 @@ TEST(SkyAtmosphere_RayMarchOptions) {
 
     render::SkyAtmosphereRayMarchOptions shortRay;
     shortRay.maxDistanceKm = 20.0;
-    const render::SkyAtmospherePixel near =
-        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, nullptr,
-                                              shortRay);
+    const render::SkyAtmospherePixel near = render::EvaluateSkyAtmosphereRayMarch(
+        earth, view, lights, luts, direction, nullptr, shortRay);
     CHECK(near.luminance.x > 0.0 && near.luminance.x < plain.luminance.x);
     CHECK(near.transmittance > plain.transmittance);
 
     render::SkyAtmosphereRayMarchOptions unscaled = shortRay;
     unscaled.applyLuminanceFactor = false;
-    const render::SkyAtmospherePixel raw =
-        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, nullptr,
-                                              unscaled);
+    const render::SkyAtmospherePixel raw = render::EvaluateSkyAtmosphereRayMarch(
+        earth, view, lights, luts, direction, nullptr, unscaled);
     CHECK(math::Abs(raw.luminance.x * 2.0 - near.luminance.x) <= 1.0e-12 * near.luminance.x);
     CHECK(raw.transmittance == near.transmittance);
 
     // 거리 배율 2는 같은 구간의 광학 깊이를 두 배로 한다(투과율이 작다).
     render::SkyAtmosphereRayMarchOptions denser = unscaled;
     denser.viewDistanceScale = 2.0;
-    const render::SkyAtmospherePixel dense =
-        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, nullptr,
-                                              denser);
+    const render::SkyAtmospherePixel dense = render::EvaluateSkyAtmosphereRayMarch(
+        earth, view, lights, luts, direction, nullptr, denser);
     CHECK(dense.transmittance < raw.transmittance);
 
     // 시작 5 km는 위로 기운 광선의 5–25 km 구간이다(같은 길이, 더 높아 옅다).
     render::SkyAtmosphereRayMarchOptions started = unscaled;
     started.startKm = 5.0;
-    const render::SkyAtmospherePixel later =
-        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, nullptr,
-                                              started);
+    const render::SkyAtmospherePixel later = render::EvaluateSkyAtmosphereRayMarch(
+        earth, view, lights, luts, direction, nullptr, started);
     CHECK(later.luminance.x > 0.0);
     CHECK(later.transmittance > raw.transmittance);
 }
@@ -1101,12 +1097,12 @@ TEST(SkyAtmosphere_AerialPerspectiveSeparated) {
     CHECK(product < combined[far * 4 + 3] - 1.0e-4);
 }
 
-// 360 방식 AP 볼륨(44.5f절 VC6d2 — UE RealTimeReflection360Mode): (1) 셀 중심 방향의 역사상 uv는 같은
-// 셀이다(극 행과 θ = 2π 끝 열 제외 — 끝 열은 θ 0 방향과 같아 반올림에 따라 첫 열이나 끝 열이다),
-// (2) v가 크면 위(sin φ = 2v − 1), u 1/4 단위는 +Y다, (3) 해가 행성 축 위에 있으면 볼륨이 방위각에
-// 대칭이다(같은 v·slice의 열이 같다), 수평 행과 위 행은 다르다, (4) SampleSkyAerialPerspective360은 셀 중심 방향·slice 중심 깊이에서
-// 역사상 uv의 trilinear 표본이고 그 texel에 가깝다(UE 역사상은 셀 중심을 정확히 돌려주지 않는다 —
-// 이웃 셀이 1% 안쪽으로 섞인다).
+// 360 방식 AP 볼륨(44.5f절 VC6d2 — UE RealTimeReflection360Mode): (1) 셀 중심 방향의 역사상 uv는
+// 같은 셀이다(극 행과 θ = 2π 끝 열 제외 — 끝 열은 θ 0 방향과 같아 반올림에 따라 첫 열이나 끝
+// 열이다), (2) v가 크면 위(sin φ = 2v − 1), u 1/4 단위는 +Y다, (3) 해가 행성 축 위에 있으면 볼륨이
+// 방위각에 대칭이다(같은 v·slice의 열이 같다), 수평 행과 위 행은 다르다, (4)
+// SampleSkyAerialPerspective360은 셀 중심 방향·slice 중심 깊이에서 역사상 uv의 trilinear 표본이고
+// 그 texel에 가깝다(UE 역사상은 셀 중심을 정확히 돌려주지 않는다 — 이웃 셀이 1% 안쪽으로 섞인다).
 TEST(SkyAtmosphere_AerialPerspective360) {
     const uint32 size = render::SkyAerialPerspectiveLutSize;
     bool sameCell = true;
@@ -1157,8 +1153,8 @@ TEST(SkyAtmosphere_AerialPerspective360) {
             for (uint32 x = 1; x < size; ++x) {
                 for (uint32 channel = 0; channel < render::SkyLutChannels; ++channel) {
                     const double first = at(0, y, z, channel);
-                    symmetric = symmetric &&
-                                Near(at(x, y, z, channel), first, 1.0e-5 * (1.0 + first));
+                    symmetric =
+                        symmetric && Near(at(x, y, z, channel), first, 1.0e-5 * (1.0 + first));
                 }
             }
         }
@@ -1181,8 +1177,8 @@ TEST(SkyAtmosphere_AerialPerspective360) {
     const Vec4d sampled = render::SampleSkyAerialPerspective360(
         view, volume.View(), position, startKm, render::SkyAerialPerspectiveNearFadeInvKm);
     const Vec2d uv = render::SkyAerialPerspective360Uv(direction);
-    const Vec4d direct = render::SampleSkyLut3D(volume.View(), size, size,
-                                                render::SkyAerialPerspectiveLutDepth, uv.x, uv.y, w);
+    const Vec4d direct = render::SampleSkyLut3D(
+        volume.View(), size, size, render::SkyAerialPerspectiveLutDepth, uv.x, uv.y, w);
     CHECK(Near(sampled.x, direct.x, 1.0e-12) && Near(sampled.w, direct.w, 1.0e-12));
     const double texel = at(cellX, cellY, cellZ, 0);
     CHECK(texel > 0.0);
@@ -1190,8 +1186,9 @@ TEST(SkyAtmosphere_AerialPerspective360) {
     CHECK(Near(sampled.w, at(cellX, cellY, cellZ, 3), 0.02));
 }
 
-// 행성 기준 위치의 대기 투과율(44.5f절 VC6f — UE GetAtmosphereTransmittance): 균일 대기에서 곧장 위는
-// exp(−σ × (꼭대기 − 높이))이고, 행성 구와 만나는 방향은 0이다.
+// 행성 기준 위치의 대기 투과율(44.5f절 VC6f — UE GetAtmosphereTransmittance): 균일 대기에서 곧장
+// 위는 exp(−σ × 경로)이고, 행성 구와 만나는 방향은 0이다. 투과율 LUT는 UE처럼 sub-UV가 없어 천정(u
+// 0)이 첫 텍셀 중심(u 0.5 ÷ 폭)으로 잘린다 — 경로는 꼭대기까지 거리가 아니라 그 텍셀의 거리다.
 TEST(SkyAtmosphere_AtmosphereTransmittanceAtPosition) {
     const render::RenderSkyAtmosphereDesc atmosphere = UniformAtmosphere();
     Array<float> lut(TestAllocator());
@@ -1199,8 +1196,14 @@ TEST(SkyAtmosphere_AtmosphereTransmittanceAtPosition) {
     const double height = atmosphere.bottomRadiusKm + 30.0;
     const Vec3d up = render::ComputeSkyAtmosphereTransmittance(
         atmosphere, lut.View(), Vec3d(0.0, 0.0, height), Vec3d(0.0, 0.0, 1.0));
-    const double expected =
-        platform::PlatformMath::Exp(-UniformScattering * (atmosphere.topRadiusKm - height));
+    const double bottom = atmosphere.bottomRadiusKm;
+    const double top = atmosphere.topRadiusKm;
+    const double h = math::Sqrt(top * top - bottom * bottom);
+    const double rho = math::Sqrt(height * height - bottom * bottom);
+    const double nearest = top - height;
+    const double firstTexel =
+        nearest + 0.5 / render::SkyTransmittanceLutWidth * (rho + h - nearest);
+    const double expected = platform::PlatformMath::Exp(-UniformScattering * firstTexel);
     CHECK(Near(up.x, expected, 0.01 * expected) && up.x == up.z);
     const Vec3d down = render::ComputeSkyAtmosphereTransmittance(
         atmosphere, lut.View(), Vec3d(0.0, 0.0, height), Vec3d(0.0, 0.0, -1.0));
