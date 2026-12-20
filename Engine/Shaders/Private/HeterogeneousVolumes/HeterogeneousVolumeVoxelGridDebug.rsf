@@ -358,6 +358,24 @@ struct HeterogeneousVolumeGridDda {
     float length;
 };
 
+// 한 축의 (칸 하나 t 폭, 첫 경계 t)다. 방향 성분이 0이면 (0, 무한)이다. FXC는 struct 멤버 벡터의 동적 index를
+// l-value로 쓰지 못해(X3500) 축마다 스칼라로 구한다.
+float2 HeterogeneousVolumeGridDebugDdaAxis(float along, float at) {
+    float2 axis = float2(0.0, HeterogeneousVolumeGridDebugInfinity);
+    if (along != 0.0) {
+        const float inverse = 1.0 / along;
+        const float bound = along > 0.0 ? floor(at) + 1.0 : ceil(at) - 1.0;
+        float hit = (bound - at) * inverse;
+        if (hit <= HeterogeneousVolumeGridDebugDdaEpsilon) {
+            hit += abs(inverse);
+        }
+
+        axis = float2(abs(inverse), hit);
+    }
+
+    return axis;
+}
+
 // begin → end(같은 칸 단위)의 DDA를 시작한다(길이 0이면 걷지 않는다).
 HeterogeneousVolumeGridDda HeterogeneousVolumeGridDebugStartDda(float3 begin, float3 end) {
     HeterogeneousVolumeGridDda dda;
@@ -366,42 +384,27 @@ HeterogeneousVolumeGridDda HeterogeneousVolumeGridDebugStartDda(float3 begin, fl
     dda.length = length(delta);
     dda.direction = dda.length > 0.0 ? delta / dda.length : float3(0.0, 0.0, 0.0);
     dda.t = 0.0;
-    dda.step = float3(0.0, 0.0, 0.0);
-    dda.boundsT = float3(0.0, 0.0, 0.0);
-    [unroll] for (uint axis = 0u; axis < 3u; ++axis) {
-        const float along = dda.direction[axis];
-        const float at = begin[axis];
-        if (along == 0.0) {
-            dda.step[axis] = 0.0;
-            dda.boundsT[axis] = HeterogeneousVolumeGridDebugInfinity;
-            continue;
-        }
-
-        const float inverse = 1.0 / along;
-        const float bound = along > 0.0 ? floor(at) + 1.0 : ceil(at) - 1.0;
-        float hit = (bound - at) * inverse;
-        if (hit <= HeterogeneousVolumeGridDebugDdaEpsilon) {
-            hit += abs(inverse);
-        }
-
-        dda.step[axis] = abs(inverse);
-        dda.boundsT[axis] = hit;
-    }
-
+    const float2 x = HeterogeneousVolumeGridDebugDdaAxis(dda.direction.x, begin.x);
+    const float2 y = HeterogeneousVolumeGridDebugDdaAxis(dda.direction.y, begin.y);
+    const float2 z = HeterogeneousVolumeGridDebugDdaAxis(dda.direction.z, begin.z);
+    dda.step = float3(x.x, y.x, z.x);
+    dda.boundsT = float3(x.y, y.y, z.y);
     return dda;
 }
 
 // 다음 구간 길이(전체 길이로 자름)다(UE 축 고르기 순서 — x < y면 x·z 비교, 아니면 y·z 비교).
 float HeterogeneousVolumeGridDebugNextDelta(inout HeterogeneousVolumeGridDda dda) {
-    uint axis = 2u;
+    // 고른 축 마스크다(벡터 동적 index 쓰기는 FXC X3500이라 마스크로 더한다).
+    float3 pick = float3(0.0, 0.0, 1.0);
     if (dda.boundsT.x < dda.boundsT.y) {
-        axis = dda.boundsT.x < dda.boundsT.z ? 0u : 2u;
+        pick = dda.boundsT.x < dda.boundsT.z ? float3(1.0, 0.0, 0.0) : float3(0.0, 0.0, 1.0);
     } else {
-        axis = dda.boundsT.y < dda.boundsT.z ? 1u : 2u;
+        pick = dda.boundsT.y < dda.boundsT.z ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0);
     }
 
-    float delta = dda.boundsT[axis] - dda.t;
-    dda.boundsT[axis] += dda.step[axis];
+    // 축 경계는 무한일 수 있어(방향 성분 0) dot 대신 고른다(무한 × 0은 NaN).
+    float delta = (pick.x > 0.0 ? dda.boundsT.x : (pick.y > 0.0 ? dda.boundsT.y : dda.boundsT.z)) - dda.t;
+    dda.boundsT += dda.step * pick;
     if (dda.t + delta > dda.length) {
         delta = dda.length - dda.t;
     }

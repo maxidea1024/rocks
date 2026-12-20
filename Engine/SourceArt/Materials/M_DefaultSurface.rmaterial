@@ -19,7 +19,10 @@
         "role": "Main",
         "nodes": [
           {"id": "00000000-0000-0ec4-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
-          {"id": "00000000-0000-0ec4-0001-000000000002", "type": "Material.SurfaceSlab", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
+          {
+            "id": "00000000-0000-0ec4-0001-000000000002", "type": "Material.SurfaceSlab", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0},
+            "properties": {"type": "SurfaceSlabProperties", "value": {}}
+          },
           {
             "id": "00000000-0000-0ec4-0001-000000000003", "type": "Material.WorldPosition", "typeVersion": 1, "layout": {"x": -2200.0, "y": 40.0},
             "properties": {"type": "WorldPositionProperties", "value": {"worldPositionShaderOffset": "Default"}}
