@@ -2488,6 +2488,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         updated.parameters.View(),
         Span<const render::RenderTextureRef>(&content.swapTexture, 1),
         {},
+        {},
         {}};
     render::RenderHandle exportedDepth;
     render::RenderHandle exportedColor;
@@ -2649,6 +2650,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         readdsSkyLight[index].id =
             render::RenderInstanceId{SlotHandle{SceneECount + index, SceneERemovedGeneration + 2}};
     }
+
     const render::RenderSkyLightDesc sceneESkyLight = SceneESkyLight();
     const render::RenderReflectionCaptureAdd sceneECaptureAdds[] = {
         {render::RenderReflectionCaptureId{SlotHandle{0, 1}}, SceneESphereCapture()},
@@ -2925,6 +2927,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     outputs.IsEmpty() || outputs[0].sceneColor.IsNull() ? "null" : "set",
                     static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
             }
+
             Check(ok, "scene D applies, uploads and adds the scene passes with a scene color");
             if (ok) {
                 out.view = renderer.Views()[0].view;
@@ -2996,6 +2999,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 exportedGBufferA = gbufferA ? gbufferA.Value() : render::RenderHandle{};
                 exportedDeferred = deferredD ? deferredD.Value() : render::RenderHandle{};
             }
+
             if (ok && frame == fogFrame) {
                 // 안개 프레임(28.2절): 같은 카메라·장면이라 둘째 프레임 색이 안개 전 색이다.
                 out.fogViews = PacketViewCount(renderer) == 2 && renderer.Views()[0].fog &&
@@ -3129,6 +3133,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     out.sceneECaptures[index] = captures.shadingDescs[index];
                     out.sceneECaptureSlots[index] = captures.shadingSlots[index];
                 }
+
                 // sky light 프레임(30.2절 RS7a2): 둘째 프레임 색이 sky 전 색이다.
                 out.skyLightViews = PacketViewCount(renderer) == 2 && renderer.SkyLight().present;
                 for (uint32 path = 0; path < 2 && out.skyLightViews; ++path) {
@@ -7133,6 +7138,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         desc.volumetricCloud.softBlendingDistanceOnTranslucentKm =
             VolumetricCloudOnTranslucentSoftKm;
     }
+
     // 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3)은 CVar
     // render.volumetric_cloud.apply_fog_late.cloud_on_translucent를 켠다.
     const bool cloudOnTranslucentFog = mode == VolumetricCloudSceneMode::CloudOnTranslucentFogLate;
@@ -7347,6 +7353,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     if (VolumetricCloudSceneSurface(mode)) {
         captureAdd.desc.position = VolumetricCloudSceneSurfaceCamera;
     }
+
     if (VolumetricCloudSceneCapture(mode)) {
         packet.changes.reflectionCaptureAdds =
             Span<const render::RenderReflectionCaptureAdd>(&captureAdd, 1);
@@ -7364,6 +7371,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (mode == VolumetricCloudSceneMode::CloudAerialSeparated) {
             ApplyVolumetricCloudAerialSeparated(packet.changes.volumetricCloud);
         }
+
         // 장면 CL·맵 없는 CS run은 ray march 머티리얼, 맵을 만들거나 읽는 CS run은 노드 없는
         // 머티리얼(경계 run은 반공간)이다(44.5d절 VC4b).
         TestMaterial cloudMaterial = TestMaterial::VolumeConstant;
@@ -9827,6 +9835,7 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
                     update.brick >= render::VoxelDynamicFirstBrick(settings) ? 1u : 0u;
             }
         }
+
         const bool drained = ok && step > VoxelRelightSceneMoveFrame && info.relightPending == 0;
         if (drained) {
             // 대기가 비었다: 이 프레임의 voxel 자원을 읽는다(장면 V와 같은 readback).
@@ -11046,6 +11055,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     if (voxelScene) {
         gpuDesc.voxelConeTracing = out.voxelSettings;
     }
+
     if (ssrScene) {
         gpuDesc.screenSpaceReflectionQuality = out.ssrCvarQuality;
     }
@@ -11059,6 +11069,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
         renderer.SetWireframeFill(device.Caps().features.wireframeFill);
     }
+
     // 머티리얼 noise 시스템 텍스처(Renderer 21.13절): 문맥이 팩 텍스처에 이은 handle을 갖고, 팩이
     // 없는 렌더러는 문맥 설치가 실패한다(음성 — 장면 G 실행에서 한 번).
     if (opened) {
@@ -11087,6 +11098,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             RetireHandle(device, handles, handle, removals);
         }
     }
+
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -11161,6 +11173,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                                   transmission.plate.GetTranslation().x - CameraX,
                                                   render::ViewDesc{}.nearPlane, desc.shadows);
             }
+
             plateMoves[transmissionCase] = render::RenderInstanceTransform{
                 plateId, transmission.plate, transmission.plate.GetTranslation(), true};
             transmissionLightIds[transmissionCase] =
@@ -11236,6 +11249,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                          : render::AntiAliasingMethod::None;
         }
     }
+
     // 장면 U 요청이 이 장치에서 결정된 방식이다(36.4a절 — CheckIndirectLightingRequest의 기대).
     out.indirectGiResolved =
         render::ResolveIndirectLightingMethods(forward.post, renderer.GetIndirectLightingCaps()).gi;
@@ -11346,6 +11360,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 deferred.subsurfaceSubpixelThreshold = BurleyExtentFrameThreshold;
             }
         }
+
         // 장면 V 시간 필터 run(36.4e절 VC7b)은 직접광 프레임부터 두 view 카메라를 옮긴다.
         if (voxelScene && out.voxelSettings.temporalFilter) {
             const Vec3d location = frame >= ShadingModelDirectFrame
@@ -11490,6 +11505,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             if (ok && frame == ShadingModelPassOrderFrame) {
                 ReadRecombinePassOrder(graph, out);
             }
+
             Check(ok, "scene G applies, uploads and adds the scene passes of every view");
             if (!ok) {
                 printf("    scene G frame %llu: graph '%.*s'\n",
@@ -11738,6 +11754,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     ok = ok && copied;
                     Check(ok, "scene T shadowed frame depth, light data and view constants export");
                 }
+
                 // GBuffer D를 받지 못하는 형식은 Deferred view가 profile을 그리지 않아 타일이 없다.
                 if (ok && tileSlot < SubsurfaceTileFrameCount && out.deferredCustomData) {
                     const render::GraphBuffer tileBuffers[SubsurfaceTileBufferCount] = {
@@ -11965,6 +11982,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     Check(read, "scene V temporal second frame output reads back");
                 }
             }
+
             VoxelSceneViewReadback& voxel = out.voxel[VoxelSceneDeferredPath];
             if (!voxelTranslucencyExport.IsNull()) {
                 voxel.translucencyGrid = IntVec2(0, 0);
@@ -12026,6 +12044,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
                 Check(directionalRead, "scene V directional textures read back");
             }
+
             // voxel 전용 태양 그림자(36.6e절 BW5e): Deferred view의 VoxelSun 자료(world)와 그 광원
             // 행이다.
             voxel.sunShadowMap = false;
@@ -13266,6 +13285,7 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
                label, shadowed[0], shadowed[1], shadowed[2], shadowed[3],
                shadowed[SceneELightCount]);
     }
+
     Check(mismatches == 0, "DefaultLit scene color matches the CPU lighting reference");
     if (mismatches != 0) {
         printf("    %s lit: %u of %u pixels differ\n", label, mismatches, compared);
@@ -16485,6 +16505,7 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                                        SkyLightAbsoluteTolerance +
                                            SkyLightRelativeTolerance * math::Abs(expected[channel]);
                 }
+
                 const Vec3d actual{channels[0], channels[1], channels[2]};
 
                 ++compared[path][cube];
@@ -16869,8 +16890,8 @@ ROCKS_NOINLINE void RunVolumetricCloudWaterScenes(
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
     VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
                                            VolumetricCloudSceneReadback(target.allocator)};
-    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudWater,
-                                              VolumetricCloudSceneMode::NoCloudWater};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudAboveWater,
+                                              VolumetricCloudSceneMode::NoCloudAboveWater};
     static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudWaterSceneRunCount);
     RunVolumetricCloudSceneModes(target, modes, runs);
 

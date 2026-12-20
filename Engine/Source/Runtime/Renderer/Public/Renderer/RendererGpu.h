@@ -984,6 +984,8 @@ public:
                      Array<RenderHandle>& retired) noexcept;
 
 private:
+    struct SceneBuffers;
+
     // 이번 프레임 view마다 TemporalAA 자리 방식을 정하고 Warning·어댑터 history 놓기를 한다(50.5절
     // UP1 3·6 — AddScenePasses가 history 잇기 앞에서 부른다).
     void UpdateTemporalUpscalerViews(SceneBuffers& buffers,
@@ -1618,9 +1620,9 @@ private:
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
               heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
-              heterogeneousVolumeBakeR16(allocator), heterogeneousVolumeBakeR11G11B10(allocator),
-              heterogeneousVolumeBakeRgba16(allocator), textures(allocator),
-              sparseVolumeSlots(allocator) {
+              heterogeneousVolumeGridRasterize(allocator), heterogeneousVolumeBakeR16(allocator),
+              heterogeneousVolumeBakeR11G11B10(allocator), heterogeneousVolumeBakeRgba16(allocator),
+              textures(allocator), sparseVolumeSlots(allocator) {
         }
 
         RenderMaterialId id;

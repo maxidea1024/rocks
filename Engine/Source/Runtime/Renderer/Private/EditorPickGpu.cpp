@@ -102,7 +102,8 @@ Result<GraphBufferView> CreateUintView(RenderGraph& graph, GraphBuffer buffer,
     return graph.CreateBufferView(buffer, desc);
 }
 
-Result<GraphBuffer> CreateUintBuffer(RenderGraph& graph, uint32 count, const char* name) noexcept {
+Result<GraphBuffer> CreateEditorPickUintBuffer(RenderGraph& graph, uint32 count,
+                                               const char* name) noexcept {
     graphics::BufferDesc desc;
     desc.size = static_cast<uint64>(count > 0 ? count : 1u) * sizeof(uint32);
     desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite;
@@ -206,8 +207,8 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
     GraphBufferView seen{};
     GraphBufferView groupCounts{};
     if (rect) {
-        auto seenBuffer = CreateUintBuffer(graph, inputs.gpuRows, "EditorPickSeen");
-        auto countsBuffer = CreateUintBuffer(graph, rowGroups, "EditorPickGroupCounts");
+        auto seenBuffer = CreateEditorPickUintBuffer(graph, inputs.gpuRows, "EditorPickSeen");
+        auto countsBuffer = CreateEditorPickUintBuffer(graph, rowGroups, "EditorPickGroupCounts");
         if (!seenBuffer || !countsBuffer) {
             return Result<GraphTexture>::Failure(!seenBuffer ? seenBuffer.Error()
                                                              : countsBuffer.Error());

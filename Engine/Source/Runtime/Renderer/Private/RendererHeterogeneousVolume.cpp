@@ -705,7 +705,7 @@ Result<void> AddHeterogeneousVolumeTextureClear(RenderGraph& graph, graphics::De
         return Result<void>::Failure(added.Error());
     }
 
-    return {};
+    return Result<void>::Success();
 }
 
 // 캐시 CS 묶음 수다(올림 — UE DivideAndRoundUp(·, 4)).
@@ -1489,7 +1489,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             auto pipeline = cache.FindOrCreate(request);
             if (!pipeline) {
                 recorded = false;
-                return {};
+                return Result<void>::Success();
             }
 
             auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
@@ -1645,7 +1645,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                 return Result<void>::Failure(added.Error());
             }
 
-            return {};
+            return Result<void>::Success();
         };
 
         // holdout 볼륨(47.5d절 HV5)이다 — view가 primitive alpha holdout일 때만 휘도 대신 holdout에
@@ -1673,7 +1673,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
         const auto addCachePass = [&](uint32 slot) noexcept -> Result<void> {
             const HeterogeneousVolumeVoxelRange& range = volumes.lightRanges[slot];
             if (!HeterogeneousVolumeLightingCacheDispatches(range)) {
-                return {};
+                return Result<void>::Success();
             }
 
             HeterogeneousVolumeConstants constants = withCache(base, shadowBias);
@@ -1741,7 +1741,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                                      : "shaders are missing (recook the shaders)");
                 }
 
-                return {};
+                return Result<void>::Success();
             }
 
             if (mode == HeterogeneousVolumeLightingCache::Off &&
@@ -1833,7 +1833,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             }
 
             if (!recorded) {
-                return {};
+                return Result<void>::Success();
             }
 
             // 단일 산란(UE RenderSingleScatteringWithPreshadingCS)이다: 광원 목록 없이 한 번,
@@ -2248,7 +2248,7 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         const graphics::PixelFormatCaps needed =
             graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Filterable |
             graphics::PixelFormatCaps::StorageRead | graphics::PixelFormatCaps::StorageWrite;
-        const auto supports = [&device, needed](graphics::PixelFormat format) noexcept {
+        const auto supports = [&device](graphics::PixelFormat format) noexcept {
             return graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(format), needed);
         };
         precision32 = shadows.precision32;

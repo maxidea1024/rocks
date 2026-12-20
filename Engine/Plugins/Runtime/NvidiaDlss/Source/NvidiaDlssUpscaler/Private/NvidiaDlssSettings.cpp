@@ -73,8 +73,9 @@ Result<void> ReadNvidiaDlssIdentity(NvidiaDlssIdentity& out) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (const platform::TextConversion converted = platform::ConvertUtf8ToWide(
-            path, directoryBytes, out.dataPath, MaxDataPathUnits, platform::TextFit::Exact);
+    if (const platform::windows::TextConversion converted = platform::windows::ConvertUtf8ToWide(
+            path, directoryBytes, out.dataPath, MaxDataPathUnits,
+            platform::windows::TextFit::Exact);
         !converted) {
         Log::Warning(LogNvidiaDlss, "NVIDIA DLSS could not convert the executable folder to "
                                     "UTF-16; the Dlss temporal upscaler is unsupported");

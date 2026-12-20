@@ -17,6 +17,7 @@
 #include <Platform/Atomics.h>
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/ComputeDispatch.h>
+#include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/ShaderSet.h>
@@ -11562,10 +11563,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         "engine-shaded meshes");
             }
 
-            const auto addEditorMeshPass =
-                [&](MeshPass pass, Span<const InstanceBatch> batches, const char* colorName,
-                    const char* depthName, const TraceScopeName& passName, GraphTexture& colorOut,
-                    GraphTexture& depthOut) noexcept -> Result<void> {
+            const auto addEditorMeshPass = [&](MeshPass pass, Span<const InstanceBatch> batches,
+                                               const char* colorName, const char* depthName,
+                                               TraceScopeName& passName, GraphTexture& colorOut,
+                                               GraphTexture& depthOut) noexcept -> Result<void> {
                 GraphPassAccesses editorAccesses(graph);
                 Array<InstanceBatch> engineBatches(*allocator_);
                 Array<InstanceBatch> materialBatches(*allocator_);
@@ -11794,14 +11795,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (view.view.temporalAA && temporalMethod != TemporalUpscalerMethod::Builtin) {
                 post.temporalAdapter =
                     temporalUpscalers_[static_cast<uint32>(temporalMethod)].Get();
-                // 어댑터 입력(50.6절 UP2c): 수평 화각과 render 크기 비로 수직 tan을 얻는다(고르기가
-                // 직교 view를 원근만 받는 어댑터에서 뺐다).
-                const double tanX = math::Tan(view.view.horizontalFov * 0.5);
-                const double aspect = static_cast<double>(view.view.renderSize.x) /
-                                      static_cast<double>(view.view.renderSize.y);
+                // 어댑터 입력(50.6절 UP2c): 화각 반의 tan(x, y — 고르기가 직교 view를 원근만 받는
+                // 어댑터에서 뺐다)이다.
                 post.engineShaders = shaders_;
                 post.nearPlane = static_cast<float>(view.view.nearPlane);
-                post.tanHalfFov = Vec2(static_cast<float>(tanX), static_cast<float>(tanX / aspect));
+                post.tanHalfFov = Vec2(static_cast<float>(view.view.tanHalfFov[0]),
+                                       static_cast<float>(view.view.tanHalfFov[1]));
                 // RCAS 세기와 반투명 앞 장면 색(50.6절 UP2d)이다.
                 post.upscalerSharpness = math::Clamp(view.view.post.upscalerSharpness, 0.0f, 1.0f);
                 post.preTranslucencyColor = output.preTranslucencyColor;

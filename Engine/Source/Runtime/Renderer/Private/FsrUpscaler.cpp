@@ -265,6 +265,11 @@ Result<void> AddFsrClearPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
+// 절반 크기(최소 1)다 — FFX SPD mip 1 자원 크기.
+uint32 FsrHalf(int32 size) noexcept {
+    return math::Max(static_cast<uint32>(size) / 2, 1u);
+}
+
 } // namespace
 
 FsrUpscaler::FsrUpscaler(Allocator& allocator) noexcept

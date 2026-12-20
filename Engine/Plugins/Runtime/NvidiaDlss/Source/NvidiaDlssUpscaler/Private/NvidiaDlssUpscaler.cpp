@@ -216,7 +216,7 @@ void NvidiaDlssUpscaler::Initialize(const NvidiaDlssIdentity* identity) noexcept
         return;
     }
 
-    if (NVSDK_NGX_FAILED(result)) {
+    if (NgxFailed(result)) {
         Log::Info(LogNvidiaDlss,
                   "NVIDIA DLSS is unsupported: NGX initialization failed on {Api} "
                   "(NGX result {Result})",
@@ -239,7 +239,7 @@ void NvidiaDlssUpscaler::Initialize(const NvidiaDlssIdentity* identity) noexcept
         break;
     }
 
-    if (NVSDK_NGX_FAILED(result) || parameters_ == nullptr) {
+    if (NgxFailed(result) || parameters_ == nullptr) {
         Log::Info(LogNvidiaDlss,
                   "NVIDIA DLSS is unsupported: NGX capability parameters failed (NGX result "
                   "{Result})",
@@ -423,7 +423,7 @@ void NvidiaDlssUpscaler::ReleaseFeature(NVSDK_NGX_Handle* handle) noexcept {
         break;
     }
 
-    if (NVSDK_NGX_FAILED(result)) {
+    if (NgxFailed(result)) {
         Log::Warning(LogNvidiaDlss,
                      "Renderer DLSS could not release a feature (NGX result "
                      "{Result})",
@@ -480,7 +480,7 @@ void NvidiaDlssUpscaler::WarnOptimalSize(Context& context, IntVec2 renderSize) n
         parameters_, static_cast<unsigned int>(context.outputSize.x),
         static_cast<unsigned int>(context.outputSize.y), context.quality, &optimalWidth,
         &optimalHeight, &maxWidth, &maxHeight, &minWidth, &minHeight, &sharpness);
-    if (NVSDK_NGX_FAILED(result)) {
+    if (NgxFailed(result)) {
         return;
     }
 
@@ -742,7 +742,7 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
             break;
         }
 
-        if (NVSDK_NGX_FAILED(result)) {
+        if (NgxFailed(result)) {
             context.handle = nullptr;
             context.createFailed = true;
         } else {
@@ -821,7 +821,7 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
         context.lastUse = pass.Device().LastSubmittedFence(graphics::QueueKind::Graphics);
     }
 
-    if (NVSDK_NGX_FAILED(result)) {
+    if (NgxFailed(result)) {
         fail(stage, NgxResultCode(result));
         return;
     }

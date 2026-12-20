@@ -82,7 +82,7 @@ TemporalUpscalerViewStates::EndFrame(Array<TemporalUpscalerViewRetire>& retired)
 
         if (entry.method != TemporalUpscalerMethod::Builtin && result) {
             if (auto pushed = retired.TryPushBack({entry.view, entry.method}); !pushed) {
-                result = pushed;
+                result = Move(pushed);
             }
         }
 

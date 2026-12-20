@@ -5,6 +5,7 @@
 #include <GraphicsTypes/TextureDimension.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>

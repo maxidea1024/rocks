@@ -89,7 +89,7 @@ Result<void> AddLightIfAffects(const RenderLightTable& table, uint32 row, uint32
     if (!LightKindEnabled(settings, light.kind) ||
         (light.lightingChannels & volume.lightingChannels) == 0 ||
         !HeterogeneousVolumeLightAffectsBounds(light, worldBounds)) {
-        return {};
+        return Result<void>::Success();
     }
 
     return out.TryPushBack(index);
@@ -783,7 +783,7 @@ Result<void> GatherHeterogeneousVolumeLights(const RenderLightTable& table,
         }
     }
 
-    return {};
+    return Result<void>::Success();
 }
 
 Result<void> BuildHeterogeneousVolumeView(const RenderHeterogeneousVolumeTable& table,
@@ -797,7 +797,7 @@ Result<void> BuildHeterogeneousVolumeView(const RenderHeterogeneousVolumeTable& 
     out.lightRanges.Clear();
     out.lightVolumetricShadows.Clear();
     if (!wanted) {
-        return {};
+        return Result<void>::Success();
     }
 
     for (uint32 row = 0; row < table.RowCount(); ++row) {
@@ -884,7 +884,7 @@ Result<void> BuildHeterogeneousVolumeView(const RenderHeterogeneousVolumeTable& 
         }
     }
 
-    return {};
+    return Result<void>::Success();
 }
 
 } // namespace rocks::render

@@ -29,7 +29,7 @@ float Luminance(const Vec3& value) noexcept {
     return value.x * LuminanceR + value.y * LuminanceG + value.z * LuminanceB;
 }
 
-Vec3 ExpNegative(const Vec3& opticalDepth) noexcept {
+Vec3 VoxelExpNegative(const Vec3& opticalDepth) noexcept {
     return Vec3(PlatformMath::Exp(-opticalDepth.x), PlatformMath::Exp(-opticalDepth.y),
                 PlatformMath::Exp(-opticalDepth.z));
 }
@@ -141,7 +141,7 @@ Result<void> ResizeFilled(Array<uint32>& out, uint64 count, uint32 value) noexce
         element = value;
     }
 
-    return {};
+    return Result<void>::Success();
 }
 
 // 묶음 64칸 나무 합이다(셰이더와 같은 순서 — 간격 32, 16, …, 1).
@@ -386,7 +386,7 @@ SetupHeterogeneousVolumeVoxelGrid(const HeterogeneousVolumeSettings& settings,
     out.topResolution = IntVec3(0, 0, 0);
     out.options = HeterogeneousVolumeVoxelGridOptionsOf(settings);
     if (!out.options.orthoGrid) {
-        return {};
+        return Result<void>::Success();
     }
 
     // 격자 볼륨: view 순서·목록 순서의 첫 등장 castShadow 볼륨(UE
@@ -415,7 +415,7 @@ SetupHeterogeneousVolumeVoxelGrid(const HeterogeneousVolumeSettings& settings,
     }
 
     if (out.volumes.IsEmpty()) {
-        return {};
+        return Result<void>::Success();
     }
 
     // bounds·최소 voxel(UE CalcGlobalBoundsAndMinimumVoxelSize — view마다 모든 격자 볼륨).
@@ -487,7 +487,7 @@ SetupHeterogeneousVolumeVoxelGrid(const HeterogeneousVolumeSettings& settings,
     if (!anyView) {
         out.volumes.Clear();
         out.views.Clear();
-        return {};
+        return Result<void>::Success();
     }
 
     // top 해상도(UE CalculateTopLevelGridResolution).
@@ -506,7 +506,7 @@ SetupHeterogeneousVolumeVoxelGrid(const HeterogeneousVolumeSettings& settings,
     out.topResolution = IntVec3(axisResolution(size.x, HeterogeneousVolumeVoxelGridMaxTopXY),
                                 axisResolution(size.y, HeterogeneousVolumeVoxelGridMaxTopXY),
                                 axisResolution(size.z, HeterogeneousVolumeVoxelGridMaxTopZ));
-    return {};
+    return Result<void>::Success();
 }
 
 uint32 HeterogeneousVolumeMortonEncode3(const IntVec3& voxel) noexcept {
@@ -846,7 +846,7 @@ BuildHeterogeneousVolumeGridReference(const HeterogeneousVolumeVoxelGrid& grid, 
         }
     }
 
-    return {};
+    return Result<void>::Success();
 }
 
 Vec3 SampleHeterogeneousVolumeGridReference(const HeterogeneousVolumeVoxelGrid& grid,
@@ -909,14 +909,15 @@ MarchHeterogeneousVolumeGridReference(const HeterogeneousVolumeVoxelGrid& grid,
                       static_cast<float>(t1));
         const Vec3 extinction = SampleHeterogeneousVolumeGridReference(
             grid, reference, start + direction * static_cast<double>(t));
-        transmittance = transmittance * ExpNegative(extinction * step);
+        transmittance = transmittance * VoxelExpNegative(extinction * step);
         ++march.steps;
         if (index == 0) {
             HeterogeneousVolumeAvsmAddSample(march.list, {t, transmittance.x}, prev, index);
             expectedExtinction = extinction;
             expectedTransmittance = transmittance;
         } else {
-            expectedTransmittance = expectedTransmittance * ExpNegative(expectedExtinction * step);
+            expectedTransmittance =
+                expectedTransmittance * VoxelExpNegative(expectedExtinction * step);
             const Vec3 error = transmittance - expectedTransmittance;
             const float absoluteError = error.Length();
             const float relativeError = (error / expectedTransmittance).Length();
@@ -954,7 +955,7 @@ BuildHeterogeneousVolumeGridMajorantReference(const HeterogeneousVolumeVoxelGrid
     }
 
     if (!grid.options.majorant || grid.IsEmpty()) {
-        return {};
+        return Result<void>::Success();
     }
 
     // 칸 max(UE BuildMajorantVoxelGridCS — UpdateMajorantData: max축의 max)다.
@@ -994,7 +995,7 @@ BuildHeterogeneousVolumeGridMajorantReference(const HeterogeneousVolumeVoxelGrid
     }
 
     if (!grid.options.majorantMax) {
-        return {};
+        return Result<void>::Success();
     }
 
     // 4³ 묶음 max 줄이기(UE DownsampleMajorantVoxelGridCS — 축 하나라도 > 1인 동안, 47.5f절
@@ -1056,7 +1057,7 @@ BuildHeterogeneousVolumeGridMajorantReference(const HeterogeneousVolumeVoxelGrid
         out[0] = input[0];
     }
 
-    return {};
+    return Result<void>::Success();
 }
 
 namespace {
@@ -1181,7 +1182,7 @@ void MarchGridCell(const HeterogeneousVolumeGridReference& reference, const Vec3
             const Vec3 extinction = LoadHalf3(reference.extinction, at);
             const float world =
                 math::Max((delta / dda.length) * segment * worldSpan / outerLength, 0.0f);
-            const Vec3 factor = ExpNegative(extinction * world);
+            const Vec3 factor = VoxelExpNegative(extinction * world);
             transmittance = transmittance * Vec3(math::Clamp(factor.x, 0.0f, 1.0f),
                                                  math::Clamp(factor.y, 0.0f, 1.0f),
                                                  math::Clamp(factor.z, 0.0f, 1.0f));
@@ -1269,7 +1270,7 @@ Vec3 TraceHeterogeneousVolumeGridReference(const HeterogeneousVolumeVoxelGrid& g
                 const Vec3 extinction =
                     LoadHalf3(reference.extinction, HeterogeneousVolumeGridCellIndex(top));
                 const float world = math::Max(delta * worldLength / topLength, 0.0f);
-                const Vec3 factor = ExpNegative(extinction * world);
+                const Vec3 factor = VoxelExpNegative(extinction * world);
                 transmittance = transmittance * Vec3(math::Clamp(factor.x, 0.0f, 1.0f),
                                                      math::Clamp(factor.y, 0.0f, 1.0f),
                                                      math::Clamp(factor.z, 0.0f, 1.0f));
@@ -1315,7 +1316,7 @@ Vec3 MarchHeterogeneousVolumeGridSamplesReference(const HeterogeneousVolumeVoxel
     while (t < end && AnyAbove(transmittance, HeterogeneousVolumeVoxelGridDdaEpsilon)) {
         const Vec3 extinction = SampleHeterogeneousVolumeGridReference(
             grid, reference, start + direction * static_cast<double>(t));
-        transmittance = transmittance * ExpNegative(extinction * step);
+        transmittance = transmittance * VoxelExpNegative(extinction * step);
         t += step;
     }
 

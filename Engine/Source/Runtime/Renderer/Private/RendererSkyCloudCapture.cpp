@@ -22,6 +22,9 @@ namespace rocks::render {
 
 namespace {
 
+// 구름 capture의 먼 깊이 지우기 pass 이름이다(trace 범위).
+TraceScopeName SkyCloudCaptureFarDepthPassName("Renderer.SkyCloudCaptureFarDepth");
+
 // 시험 호스트가 받을 그래프 텍스처를 export한다(44.5f절 VC6d2). 이번 프레임에 이미 export했으면
 // 그대로 둔다(프레임 시작에 놓으므로 한 프레임 한 번이다).
 Result<void> ExportSkyCloudTexture(RenderGraph& graph, GraphTexture texture,
@@ -46,8 +49,8 @@ bool EnsureSkyCloudBlock(Allocator& allocator, UniquePtr<ConstantBlock>& block,
         return true;
     }
 
-    auto made =
-        UniquePtr<ConstantBlock>::TryMake(allocator, allocator, layout, ConstantBlockLifetime::PerFrame);
+    auto made = UniquePtr<ConstantBlock>::TryMake(allocator, allocator, layout,
+                                                  ConstantBlockLifetime::PerFrame);
     if (!made || !made.Value()->Initialize()) {
         return false;
     }
@@ -85,8 +88,9 @@ Result<GraphTexture> CreateSkyCloudFarDepth(RenderGraph& graph, uint32 size) noe
     target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
     GraphPassAccesses accesses(graph);
     accesses.ColorTarget(target);
-    if (auto added = graph.AddPass("SkyCloudCaptureFarDepth", GraphPassKind::Raster,
-                                   GraphPassFlags::None, accesses, [](GraphPassContext&) noexcept {});
+    if (auto added =
+            graph.AddPass(SkyCloudCaptureFarDepthPassName, GraphPassKind::Raster,
+                          GraphPassFlags::None, accesses, [](GraphPassContext&) noexcept {});
         !added) {
         return Result<GraphTexture>::Failure(added.Error());
     }
@@ -108,7 +112,8 @@ Result<GraphTexture> CreateSkyCloudZeroIrradiance(RenderGraph& graph) noexcept {
 
     const shader::ShaderFloat4 zeros[SkyIrradianceElementCount] = {};
     if (auto uploaded = graph.UploadTexture(
-            zero.Value(), 0, Span<const uint8>(reinterpret_cast<const uint8*>(zeros), sizeof(zeros)));
+            zero.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(zeros), sizeof(zeros)));
         !uploaded) {
         return Result<GraphTexture>::Failure(uploaded.Error());
     }
@@ -165,8 +170,16 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
         const RenderLightDesc noLights[VolumetricCloudShadowMaxLights] = {};
         const int32 noDirectional[VolumetricCloudShadowMaxLights] = {-1, -1};
         const RenderViewResult* owner = source.owner;
+        // 맵이 있는 광원만 공간을 준다(RendererGpu 대기 capture CS와 같은 규칙 — 없으면 null).
+        const VolumetricCloudShadowMap* spaces[VolumetricCloudShadowMaxLights] = {};
+        for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+            if (source.spaces != nullptr && !source.maps[light].IsNull()) {
+                spaces[light] = &source.spaces[light];
+            }
+        }
+
         const CloudShadowSamplingConstants shadowSampling = ComputeCloudShadowSamplingConstants(
-            source.spaces, owner != nullptr ? owner->volumetricCloudShadowLights : noLights,
+            spaces, owner != nullptr ? owner->volumetricCloudShadowLights : noLights,
             owner != nullptr ? owner->volumetricCloudShadowDirectional : noDirectional,
             owner != nullptr ? CloudShadowVertexPasses(owner->volumetricCloudSettings) : 0u,
             frame.desc.capturePosition);
@@ -195,10 +208,10 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
             return Result<void>::Failure(skyLightBlock.Error());
         }
 
-        // face들이 함께 읽는 자원이다: 먼 깊이, 먼 하늘빛 LUT(대기가 없으면 검정), 직전 sky 조도(없으면
-        // 0), 파란 잡음, AP 볼륨(대기가 있으면 capture 위치 360 방식 — 44.5f절 VC6d2, 없으면 빈 볼륨),
-        // 빈 분리 AP·볼륨 안개 볼륨(capture는 읽지 않는다 — 44장 VC6d 세부), 불투명 그림자 광원
-        // 데이터(VC6d3 — 끄면 읽지 않는 빈 한 행)다.
+        // face들이 함께 읽는 자원이다: 먼 깊이, 먼 하늘빛 LUT(대기가 없으면 검정), 직전 sky
+        // 조도(없으면 0), 파란 잡음, AP 볼륨(대기가 있으면 capture 위치 360 방식 — 44.5f절 VC6d2,
+        // 없으면 빈 볼륨), 빈 분리 AP·볼륨 안개 볼륨(capture는 읽지 않는다 — 44장 VC6d 세부),
+        // 불투명 그림자 광원 데이터(VC6d3 — 끄면 읽지 않는 빈 한 행)다.
         auto farDepth = CreateSkyCloudFarDepth(graph, size);
         if (!farDepth) {
             return Result<void>::Failure(farDepth.Error());
@@ -246,14 +259,13 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
             return Result<void>::Failure(emptyVolume.Error());
         }
 
-        // 360 방식 AP 볼륨(UE :613–622 — capture view의 AP는 capture 위치 위도·경도 볼륨)이다. capture
-        // 묶음(View·SkyAtmosphere — Renderer가 360 마커를 켠 capture 상수)과 capture CS의 구름 그림자
-        // 입력(capture 위치 표본 값)을 쓴다.
+        // 360 방식 AP 볼륨(UE :613–622 — capture view의 AP는 capture 위치 위도·경도 볼륨)이다.
+        // capture 묶음(View·SkyAtmosphere — Renderer가 360 마커를 켠 capture 상수)과 capture CS의
+        // 구름 그림자 입력(capture 위치 표본 값)을 쓴다.
         GraphTexture aerialPerspective = emptyVolume.Value();
         if (inputs.atmosphere) {
-            const SkyAtmosphereSceneLuts sceneLuts{inputs.transmittanceLut,
-                                                   inputs.multiScatteringLut,
-                                                   inputs.distantSkyLightLut};
+            const SkyAtmosphereSceneLuts sceneLuts{
+                inputs.transmittanceLut, inputs.multiScatteringLut, inputs.distantSkyLightLut};
             auto volume = AddSkyAtmosphereAerialPerspective360Pass(
                 graph, cache, *shaders_, skyAtmosphere_, sceneLuts, *inputs.bindings,
                 inputs.cloudShadow);
@@ -282,12 +294,12 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
             transmittanceLut = black.Value();
         }
 
-        // 불투명 그림자(44.5f절 VC6d3)를 읽으면 capture 위치 기준 cascade 데이터, 아니면 빈 한 행이다.
+        // 불투명 그림자(44.5f절 VC6d3)를 읽으면 capture 위치 기준 cascade 데이터, 아니면 빈 한
+        // 행이다.
         const shader::ShaderFloat4 noLightData[1] = {};
         const Span<const shader::ShaderFloat4> lightRows =
-            frame.cloudOpaqueShadow
-                ? Span<const shader::ShaderFloat4>(frame.cloudOpaqueShadowData)
-                : Span<const shader::ShaderFloat4>(noLightData);
+            frame.cloudOpaqueShadow ? Span<const shader::ShaderFloat4>(frame.cloudOpaqueShadowData)
+                                    : Span<const shader::ShaderFloat4>(noLightData);
         auto lightData = UploadFloat4Buffer(graph, lightRows, "SkyCloudCaptureLightData");
         if (!lightData) {
             return Result<void>::Failure(lightData.Error());
@@ -361,10 +373,9 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
             // CS 추적(44.5g절 VC8a)은 주인 view의 설정을 따른다(주인이 없으면 CVar 기본값).
             trace.disableCompute =
                 owner != nullptr && owner->volumetricCloudSettings.disableCompute;
-            auto traced = AddVolumetricCloudTracePass(device, handles, graph, cache,
-                                                      *source.importedTextures,
-                                                      *source.sceneParameters, bindings,
-                                                      frame.cloudMaterial, trace);
+            auto traced = AddVolumetricCloudTracePass(
+                device, handles, graph, cache, *source.importedTextures, *source.sceneParameters,
+                bindings, frame.cloudMaterial, trace);
             if (!traced) {
                 return Result<void>::Failure(traced.Error());
             }

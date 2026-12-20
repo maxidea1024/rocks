@@ -1568,7 +1568,7 @@ Result<SparseVolumeTextureGpuUpdate*> SparseVolumeTextureStreaming::UpdateFor(
     uint32 index, Array<UniquePtr<SparseVolumeTextureGpuUpdate>>& out) noexcept {
     for (UniquePtr<SparseVolumeTextureGpuUpdate>& update : out) {
         if (update->index == index) {
-            return update.Get();
+            return Result<SparseVolumeTextureGpuUpdate*>::Success(update.Get());
         }
     }
 
@@ -1583,7 +1583,7 @@ Result<SparseVolumeTextureGpuUpdate*> SparseVolumeTextureStreaming::UpdateFor(
         return Result<SparseVolumeTextureGpuUpdate*>::Failure(pushed.Error());
     }
 
-    return out.Last().Get();
+    return Result<SparseVolumeTextureGpuUpdate*>::Success(out.Last().Get());
 }
 
 Result<void> SparseVolumeTextureStreaming::InstallReadyRequests(

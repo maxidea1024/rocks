@@ -237,7 +237,7 @@ SetupHeterogeneousVolumeShadowMap(const HeterogeneousVolumeSettings& settings,
                 return SetupResult::Failure(finished.Error());
             }
 
-            return setup;
+            return Result<HeterogeneousVolumeShadowMapSetup>::Success(Move(setup));
         }
 
         const usize cascadeCount = math::Min(input.lightViews.Size(),
@@ -326,7 +326,7 @@ SetupHeterogeneousVolumeShadowMap(const HeterogeneousVolumeSettings& settings,
             setup.maxTraceDistance = maxTraceDistance;
         }
 
-        return setup;
+        return Result<HeterogeneousVolumeShadowMapSetup>::Success(Move(setup));
     }
 
     const Vec3d lightTranslated = light.position - camera;
@@ -342,7 +342,7 @@ SetupHeterogeneousVolumeShadowMap(const HeterogeneousVolumeSettings& settings,
             return SetupResult::Failure(finished.Error());
         }
 
-        return setup;
+        return Result<HeterogeneousVolumeShadowMapSetup>::Success(Move(setup));
     }
 
     // point·rect 6면(UE :2800–2832 — 회전 보정은 47.5e절 결정으로 생략).
@@ -380,7 +380,7 @@ SetupHeterogeneousVolumeShadowMap(const HeterogeneousVolumeSettings& settings,
         }
     }
 
-    return setup;
+    return Result<HeterogeneousVolumeShadowMapSetup>::Success(Move(setup));
 }
 
 float HeterogeneousVolumeShadowLodFactor(const HeterogeneousVolumeSettings& settings,
@@ -502,7 +502,7 @@ SetupHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
     camera.face.translatedOrigin = Vec3d();
     camera.face.plane = Vector4<double>(0.0, 0.0, 0.0, 0.0);
     camera.face.splitDepths = Vector4<double>(0.0, 0.0, 0.0, 0.0);
-    return camera;
+    return Result<HeterogeneousVolumeCameraMapSetup>::Success(Move(camera));
 }
 
 float HeterogeneousVolumeCameraLodFactor(const HeterogeneousVolumeSettings& settings,

@@ -23,7 +23,7 @@ uint32 NvidiaDlssVulkanExtensions::InstanceExtensions(Span<const char*> out) noe
     VkExtensionProperties* properties = nullptr;
     const NVSDK_NGX_Result result =
         NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(&discovery, &count, &properties);
-    if (NVSDK_NGX_FAILED(result)) {
+    if (NgxFailed(result)) {
         Log::Warning(LogNvidiaDlss,
                      "NVIDIA DLSS could not list its Vulkan instance extensions (NGX result "
                      "{Result}); DLSS may be unsupported on Vulkan",
@@ -44,7 +44,7 @@ uint32 NvidiaDlssVulkanExtensions::DeviceExtensions(void* instance, void* physic
     const NVSDK_NGX_Result result = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(
         static_cast<VkInstance>(instance), static_cast<VkPhysicalDevice>(physicalDevice),
         &discovery, &count, &properties);
-    if (NVSDK_NGX_FAILED(result)) {
+    if (NgxFailed(result)) {
         Log::Warning(LogNvidiaDlss,
                      "NVIDIA DLSS could not list its Vulkan device extensions (NGX result "
                      "{Result}); DLSS may be unsupported on Vulkan",
