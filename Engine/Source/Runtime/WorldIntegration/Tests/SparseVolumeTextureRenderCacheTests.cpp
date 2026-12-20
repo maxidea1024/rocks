@@ -62,8 +62,8 @@ void RecordComplete(render::RenderSparseVolumeTextureStreamRead& read, ErrorCode
 
 // 쿠킹 SVT 장면·로더·AssetManager·캐시다. 파괴 순서: 캐시 Shutdown → AssetManager Shutdown → 캐시
 // → AssetManager.
-struct CacheRig {
-    CacheRig() noexcept
+struct SvtCacheRig {
+    SvtCacheRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
           files(allocator), paths(allocator), root(allocator), streamable(allocator), io(allocator),
           streamed(allocator), worker(allocator) {
@@ -87,7 +87,7 @@ struct CacheRig {
         ready = ready && source.Get() != nullptr;
     }
 
-    ~CacheRig() noexcept {
+    ~SvtCacheRig() noexcept {
         Close();
         source.Reset();
         CHECK(modules.Unregister());
@@ -320,7 +320,7 @@ struct CacheRig {
 };
 
 // rig에 세 SVT를 쿠킹하고 시작한다.
-bool StartScene(CacheRig& rig) noexcept {
+bool StartScene(SvtCacheRig& rig) noexcept {
     return rig.ready && rig.AddSvt({StreamingSvt, true, false}) &&
            rig.AddSvt({RootOnlySvt, false, false}) && rig.AddSvt({MismatchedSvt, true, true}) &&
            rig.Start();
@@ -339,7 +339,7 @@ using namespace sparse_volume_texture_render_cache_tests_file;
 // 없는 프레임은 InvalidArgument다. streamable이 없는 SVT는 소스가 없고, 프레임과 다른 mip 수는
 // Failed(CorruptData)다.
 TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
-    CacheRig rig;
+    SvtCacheRig rig;
     REQUIRE(StartScene(rig));
     REQUIRE(rig.cache->Acquire(FixedId(StreamingSvt)));
     REQUIRE(rig.cache->Acquire(FixedId(StreamingSvt)));
@@ -444,7 +444,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
 // 뒤에도 살아 Read가 ShuttingDown이고, 렌더러가 놓으면 사라진다. 제출 전·IO 뒤 Cancel은 Cancelled
 // complete 한 번이다. sidecar 블록의 byte 하나를 바꾸면 그 읽기는 CorruptData다.
 TEST(WorldIntegration_SparseVolumeTextureRenderCacheSourceLifetime) {
-    CacheRig rig;
+    SvtCacheRig rig;
     REQUIRE(StartScene(rig));
     REQUIRE(rig.cache->Acquire(FixedId(StreamingSvt)));
     REQUIRE(rig.Settle());

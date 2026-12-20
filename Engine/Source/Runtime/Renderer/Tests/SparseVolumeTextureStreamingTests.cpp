@@ -42,7 +42,7 @@ struct FrameArrays {
 constexpr uint32 RootBytes = StreamingOccupancyBytes + 3;
 constexpr uint32 StreamableBytes = 2 * StreamingOccupancyBytes + 2;
 
-void FillPattern(uint8* bytes, usize size, uint32 seed) noexcept {
+void StreamingFillPattern(uint8* bytes, usize size, uint32 seed) noexcept {
     for (usize index = 0; index < size; ++index) {
         bytes[index] = uint8((index * 7u + seed) & 0xFFu);
     }
@@ -110,8 +110,8 @@ public:
 struct Fixture {
     explicit Fixture(uint32 frameCount = 1, uint32 tilesX = 5) noexcept
         : source(allocator), table(allocator), streaming(allocator), tiles(int32(tilesX), 1, 1) {
-        FillPattern(root, sizeof(root), 1);
-        FillPattern(streamable, sizeof(streamable), 2);
+        StreamingFillPattern(root, sizeof(root), 1);
+        StreamingFillPattern(streamable, sizeof(streamable), 2);
         source.frames[0] = Span<const uint8>(streamable, StreamableBytes);
         source.frames[1] = Span<const uint8>(streamable, StreamableBytes);
         for (uint32 frame = 0; frame < 2; ++frame) {

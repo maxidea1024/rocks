@@ -34,12 +34,12 @@ using render::HeterogeneousVolumeViewItem;
 using render::HeterogeneousVolumeVoxelGrid;
 using render::HeterogeneousVolumeVoxelGridSource;
 
-bool Near(double actual, double expected, double tolerance) noexcept {
+bool GridNear(double actual, double expected, double tolerance) noexcept {
     return math::Abs(actual - expected) <= tolerance;
 }
 
 // 시험 view(원점, +X를 본다, 90°, 1280 × 720 — 픽셀 폭 p = 1 ÷ 640)다.
-render::RenderView MakeView() noexcept {
+render::RenderView MakeGridView() noexcept {
     render::ViewDesc desc;
     desc.id = render::ViewId{SlotHandle{0, 1}};
     desc.horizontalFov = math::HalfPi<double>;
@@ -275,7 +275,7 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridSettings) {
 // clamp 128·256), 원점·만들기 view 값이다.
 TEST(Renderer_HeterogeneousVolumeVoxelGridSetup) {
     SystemAllocator allocator;
-    const render::RenderView view = MakeView();
+    const render::RenderView view = MakeGridView();
     HeterogeneousVolumeSettings settings;
     settings.shadowPipeline = 1;
     render::HeterogeneousVolumeView volumes(allocator);
@@ -288,15 +288,15 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridSetup) {
     REQUIRE(volumes.volumes.TryPushBack(MakeItem(5, Vec3d(0.0, 3000.0, 0.0), extent, 1.0f, false)));
     Setup(grid, settings, view, volumes);
     REQUIRE(!grid.IsEmpty() && grid.volumes.Size() == 1 && grid.volumes[0].row == 4);
-    CHECK(Near(grid.boundsMin.x, 900.0, 1.0e-9) && Near(grid.boundsMax.y, 100.0, 1.0e-9));
+    CHECK(GridNear(grid.boundsMin.x, 900.0, 1.0e-9) && GridNear(grid.boundsMax.y, 100.0, 1.0e-9));
     // g = (1000 − 173.205) ÷ 640(rate 1)이고 R = ceil(200 ÷ (16 g)) = 10이다.
     const double distance = 1000.0 - extent.Length();
-    CHECK(Near(grid.minimumVoxelSize, distance / 640.0, 1.0e-4));
+    CHECK(GridNear(grid.minimumVoxelSize, distance / 640.0, 1.0e-4));
     CHECK(grid.topResolution == IntVec3(10, 10, 10));
     REQUIRE(grid.views.Size() == 1);
     CHECK(grid.origin == view.cameraLocation);
-    CHECK(Near(grid.views[0].pixelWidth, 1.0 / 640.0, 1.0e-12));
-    CHECK(Near(grid.views[0].forward.x, 1.0, 1.0e-9));
+    CHECK(GridNear(grid.views[0].pixelWidth, 1.0 / 640.0, 1.0e-12));
+    CHECK(GridNear(grid.views[0].forward.x, 1.0, 1.0e-9));
 
     // indirection 끔이면 c = 4다(R = ceil(200 ÷ (4 g)) = 39).
     settings.gridIndirection = false;
@@ -311,13 +311,13 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridSetup) {
     // 뒤(frustum 밖)면 rate 2이고 안 최소 하한이 없다(R = ceil(200 ÷ (16·2g)) = 5).
     volumes.volumes[0] = MakeItem(4, Vec3d(-1000.0, 0.0, 0.0), extent, 1.0f);
     Setup(grid, settings, view, volumes);
-    CHECK(Near(grid.minimumVoxelSize, 2.0 * distance / 640.0, 1.0e-4));
+    CHECK(GridNear(grid.minimumVoxelSize, 2.0 * distance / 640.0, 1.0e-4));
     CHECK(grid.topResolution == IntVec3(5, 5, 5));
 
     // 가까우면 안 최소(0.1) 하한이다(R = ceil(20 ÷ 1.6) = 13).
     volumes.volumes[0] = MakeItem(4, Vec3d(50.0, 0.0, 0.0), Vec3d(10.0, 10.0, 10.0), 0.01f);
     Setup(grid, settings, view, volumes);
-    CHECK(Near(grid.minimumVoxelSize, 0.1, 1.0e-7));
+    CHECK(GridNear(grid.minimumVoxelSize, 0.1, 1.0e-7));
     CHECK(grid.topResolution == IntVec3(13, 13, 13));
 
     // 큰 격자는 (128, 128, 256)으로 자른다.
@@ -386,8 +386,8 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridBuild) {
     const HeterogeneousVolumeGridReferenceVolume gradient[] = {{&item, &Gradient, nullptr}};
     Build(grid, Span<const HeterogeneousVolumeGridReferenceVolume>(gradient, 1), reference);
     CHECK(reference.bottomAllocated == 64);
-    CHECK(Near(SampleX(grid, reference, Vec3d(0.5, 0.5, 0.5)), 0.225, 1.0e-3));
-    CHECK(Near(SampleX(grid, reference, Vec3d(3.5, 2.5, 1.5)), 0.975, 1.0e-3));
+    CHECK(GridNear(SampleX(grid, reference, Vec3d(0.5, 0.5, 0.5)), 0.225, 1.0e-3));
+    CHECK(GridNear(SampleX(grid, reference, Vec3d(3.5, 2.5, 1.5)), 0.975, 1.0e-3));
 
     // 빈 voxel: 문턱을 크게 두면 3개는 합치고 4개는 합치지 않는다.
     MakeBuildGrid(grid, true, 1.0f, 4096);
@@ -412,13 +412,13 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridBuild) {
                                                                    {&item, &Constant, nullptr}};
     Build(grid, Span<const HeterogeneousVolumeGridReferenceVolume>(fineThenFlat, 2), reference);
     CHECK(reference.bottomAllocated == 64);
-    CHECK(Near(SampleX(grid, reference, Vec3d(0.5, 0.5, 0.5)), 0.725, 2.0e-3));
+    CHECK(GridNear(SampleX(grid, reference, Vec3d(0.5, 0.5, 0.5)), 0.725, 2.0e-3));
     // 1칸 뒤 경사 볼륨은 평균(0.6)을 더한다(0.5 + 0.6).
     const HeterogeneousVolumeGridReferenceVolume flatThenFine[] = {{&item, &Constant, nullptr},
                                                                    {&item, &Gradient, nullptr}};
     Build(grid, Span<const HeterogeneousVolumeGridReferenceVolume>(flatThenFine, 2), reference);
     CHECK(reference.bottomAllocated == 1);
-    CHECK(Near(SampleX(grid, reference, Vec3d(3.5, 0.5, 0.5)), 1.1, 2.0e-3));
+    CHECK(GridNear(SampleX(grid, reference, Vec3d(3.5, 0.5, 0.5)), 1.1, 2.0e-3));
 
     // bottom 넘침: 64칸이 32 voxel에 들지 않으면 할당자 = 상한·빈 칸(표본 0)이다.
     MakeBuildGrid(grid, true, 1.0e-3f, 32);
@@ -465,7 +465,7 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridBuild) {
 // 행진 list(첫 표본·끝 노드 τ = T.x·교차 없음 (0, 1)·step 재계산)다.
 TEST(Renderer_HeterogeneousVolumeVoxelGridShadow) {
     SystemAllocator allocator;
-    const render::RenderView view = MakeView();
+    const render::RenderView view = MakeGridView();
     const Vec3d camera = view.cameraLocation;
     HeterogeneousVolumeSettings settings;
     settings.shadowCascades = 3;
@@ -487,8 +487,8 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridShadow) {
     REQUIRE(sunSetup.Value().faceCount == 1);
     CHECK(sunSetup.Value().directional && !sunSetup.Value().cascaded);
     const Vec3d atCenter = Project(sunSetup.Value().faces[0], input.globalBounds.origin - camera);
-    CHECK(Near(atCenter.x, 0.5, 1.0e-6) && Near(atCenter.y, 0.5, 1.0e-6) &&
-          Near(atCenter.z, 0.5, 1.0e-6));
+    CHECK(GridNear(atCenter.x, 0.5, 1.0e-6) && GridNear(atCenter.y, 0.5, 1.0e-6) &&
+          GridNear(atCenter.z, 0.5, 1.0e-6));
 
     // point: near 1(설정 5가 아니다) — 면 방향 거리 1 점이 깊이 1, 면 0만 평면이다.
     render::RenderLightDesc point;
@@ -500,8 +500,8 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridShadow) {
     REQUIRE(pointSetup);
     REQUIRE(pointSetup.Value().faceCount == 6);
     const Vec3d lightTranslated = point.position - camera;
-    CHECK(Near(Project(pointSetup.Value().faces[0], lightTranslated + Vec3d(-1.0, 0.0, 0.0)).z, 1.0,
-               1.0e-6));
+    CHECK(GridNear(Project(pointSetup.Value().faces[0], lightTranslated + Vec3d(-1.0, 0.0, 0.0)).z,
+                   1.0, 1.0e-6));
     const Vector4<double>& face0 = pointSetup.Value().faces[0].plane;
     CHECK(face0.x != 0.0 || face0.y != 0.0 || face0.z != 0.0);
     for (uint32 face = 1; face < 6; ++face) {
@@ -528,14 +528,14 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridShadow) {
         render::MarchHeterogeneousVolumeGridReference(grid, reference, Vec3d(-10.0, 1.0, 1.0),
                                                       Vec3d(1.0, 0.0, 0.0), 100.0, options);
     CHECK(march.steps == 4);
-    CHECK(Near(march.transmittance.x, PlatformMath::Exp(-4.0), 1.0e-5));
+    CHECK(GridNear(march.transmittance.x, PlatformMath::Exp(-4.0), 1.0e-5));
     REQUIRE(NodeCount(march.list) == 2);
     const render::HeterogeneousVolumeAvsmSample first =
         render::HeterogeneousVolumeAvsmNodeSample(march.list, 0);
     const render::HeterogeneousVolumeAvsmSample last =
         render::HeterogeneousVolumeAvsmNodeSample(march.list, 1);
-    CHECK(Near(first.x, 10.0, 1.0e-5) && Near(first.tau, PlatformMath::Exp(-1.0), 1.0e-3));
-    CHECK(Near(last.x, 16.0, 1.0e-5) && Near(last.tau, PlatformMath::Exp(-4.0), 1.0e-3));
+    CHECK(GridNear(first.x, 10.0, 1.0e-5) && GridNear(first.tau, PlatformMath::Exp(-1.0), 1.0e-3));
+    CHECK(GridNear(last.x, 16.0, 1.0e-5) && GridNear(last.tau, PlatformMath::Exp(-4.0), 1.0e-3));
 
     // 격자를 지나지 않으면 노드 하나 (0, 1)이다.
     const render::HeterogeneousVolumeGridMarch miss = render::MarchHeterogeneousVolumeGridReference(
@@ -552,7 +552,7 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridShadow) {
                                                       Vec3d(1.0, 0.0, 0.0), 100.0, options);
     CHECK(coarse.steps == 2);
     const double coarseStep = 8.0 * PlatformMath::Sqrt(3.0) / 2.0;
-    CHECK(Near(coarse.transmittance.x, PlatformMath::Exp(-0.5 * coarseStep * 2.0), 1.0e-4));
+    CHECK(GridNear(coarse.transmittance.x, PlatformMath::Exp(-0.5 * coarseStep * 2.0), 1.0e-4));
 }
 
 // HV7b2 majorant(47.5f절): CVar 기본값(UE 같은 값)·대입, 칸 max(indirection 켬·끔 — 할당되지 않은
@@ -611,7 +611,7 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridMajorant) {
         Build(grid, Span<const HeterogeneousVolumeGridReferenceVolume>(gradient, 1), reference);
         REQUIRE(render::BuildHeterogeneousVolumeGridMajorantReference(grid, reference, majorant));
         REQUIRE(majorant.Size() == 8);
-        CHECK(Near(majorant[0], 0.975, 1.0e-3));
+        CHECK(GridNear(majorant[0], 0.975, 1.0e-3));
         for (usize index = 1; index < majorant.Size(); ++index) {
             CHECK(majorant[index] == 0.0f);
         }
@@ -676,8 +676,8 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridDebug) {
                 const double expected =
                     PlatformMath::Exp(-0.5 * BoxLength(starts[ray], directions[ray],
                                                        Vec3d(0.0, 0.0, 0.0), Vec3d(4.0, 4.0, 4.0)));
-                CHECK(Near(transmittance.x, expected, 1.0e-5));
-                CHECK(Near(transmittance.z, expected, 1.0e-5));
+                CHECK(GridNear(transmittance.x, expected, 1.0e-5));
+                CHECK(GridNear(transmittance.z, expected, 1.0e-5));
             }
         }
     }
@@ -694,21 +694,22 @@ TEST(Renderer_HeterogeneousVolumeVoxelGridDebug) {
     // 표본 step = min축((8 ÷ (2·16)) ÷ |방향|)이다(축 평행 0.25, (1, 1, 1) 방향 0.25√3).
     const float step = render::HeterogeneousVolumeVoxelGridDebugStepSize(grid, axis);
     CHECK(step == 0.25f);
-    CHECK(Near(render::HeterogeneousVolumeVoxelGridDebugStepSize(grid, Unit(Vec3d(1.0, 1.0, 1.0))),
-               0.25 * PlatformMath::Sqrt(3.0), 1.0e-6));
+    CHECK(GridNear(
+        render::HeterogeneousVolumeVoxelGridDebugStepSize(grid, Unit(Vec3d(1.0, 1.0, 1.0))),
+        0.25 * PlatformMath::Sqrt(3.0), 1.0e-6));
 
     // 표본 행진: box [1, 9]에서 표본 x = 0, 0.25, …, 3.75(16개)가 σ = 0.5라 exp(−2)이고, 시작을
     // 반 step 옮겨도(x = 0.125, …, 3.875) 같다. step 0이면 걷지 않는다(1).
     const Vec3d start(-1.0, 1.0, 1.0);
     const double expected = PlatformMath::Exp(-2.0);
-    CHECK(Near(render::MarchHeterogeneousVolumeGridSamplesReference(grid, reference, start, axis,
-                                                                    1.0, 9.0, step)
-                   .x,
-               expected, 1.0e-5));
-    CHECK(Near(render::MarchHeterogeneousVolumeGridSamplesReference(grid, reference, start, axis,
-                                                                    1.0 + 0.5 * step, 9.0, step)
-                   .x,
-               expected, 1.0e-5));
+    CHECK(GridNear(render::MarchHeterogeneousVolumeGridSamplesReference(grid, reference, start,
+                                                                        axis, 1.0, 9.0, step)
+                       .x,
+                   expected, 1.0e-5));
+    CHECK(GridNear(render::MarchHeterogeneousVolumeGridSamplesReference(
+                       grid, reference, start, axis, 1.0 + 0.5 * step, 9.0, step)
+                       .x,
+                   expected, 1.0e-5));
     CHECK(render::MarchHeterogeneousVolumeGridSamplesReference(
               grid, reference, start, axis, 1.0, 9.0, 0.0f) == Vec3(1.0f, 1.0f, 1.0f));
 }

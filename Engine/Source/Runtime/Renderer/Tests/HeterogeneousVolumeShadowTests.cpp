@@ -39,14 +39,14 @@ using render::RenderHeterogeneousVolumeTable;
 using render::SceneChangeList;
 using render::ShadowViewSetup;
 
-constexpr double Tolerance = 1.0e-6;
+constexpr double ShadowTolerance = 1.0e-6;
 
-bool ShadowNear(double actual, double expected, double tolerance = Tolerance) noexcept {
+bool HvShadowNear(double actual, double expected, double tolerance = ShadowTolerance) noexcept {
     return math::Abs(actual - expected) <= tolerance;
 }
 
 // 시험 view(원점, +X를 본다, 90°)다.
-render::RenderView MakeView() noexcept {
+render::RenderView MakeShadowView() noexcept {
     render::ViewDesc desc;
     desc.id = render::ViewId{SlotHandle{0, 1}};
     desc.horizontalFov = math::HalfPi<double>;
@@ -183,7 +183,7 @@ TEST(Renderer_HeterogeneousVolumeShadowSettings) {
 // 머티리얼·castShadow·그림자 view와 겹침, 행 순서)이다.
 TEST(Renderer_HeterogeneousVolumeShadowLights) {
     SystemAllocator allocator;
-    const render::RenderView view = MakeView();
+    const render::RenderView view = MakeShadowView();
     render::RenderLightTable lights(allocator);
     const render::RenderLightAdd lightAdds[] = {
         {render::RenderLightId{SlotHandle{0, 1}}, DirectionalDown()}};
@@ -284,7 +284,7 @@ TEST(Renderer_HeterogeneousVolumeShadowLights) {
 // autofit 빈 단 = global, spot(축 위 점 → uv 중앙, 광원 쪽 깊이 1), point 6면(각 면 방향 점이 그 면
 // 중앙), LOD 계수(cascade 1, CLOD 끔 1)다.
 TEST(Renderer_HeterogeneousVolumeShadowSetup) {
-    const render::RenderView view = MakeView();
+    const render::RenderView view = MakeShadowView();
     const Vec3d camera = view.cameraLocation;
     const render::RenderLightDesc sun = DirectionalDown();
     HeterogeneousVolumeSettings settings;
@@ -299,23 +299,24 @@ TEST(Renderer_HeterogeneousVolumeShadowSetup) {
     const HeterogeneousVolumeShadowMapSetup& sunSetup = disabled.Value();
     REQUIRE(sunSetup.faceCount == 1);
     CHECK(sunSetup.directional && !sunSetup.cascaded && sunSetup.resolution == 512);
-    CHECK(ShadowNear(sunSetup.maxTraceDistance, settings.maxShadowTraceDistance));
+    CHECK(HvShadowNear(sunSetup.maxTraceDistance, settings.maxShadowTraceDistance));
     const Vec3d center = input.globalBounds.origin - camera;
     const Vec3d atCenter = Project(sunSetup.faces[0], center);
-    CHECK(ShadowNear(atCenter.x, 0.5) && ShadowNear(atCenter.y, 0.5) &&
-          ShadowNear(atCenter.z, 0.5));
+    CHECK(HvShadowNear(atCenter.x, 0.5) && HvShadowNear(atCenter.y, 0.5) &&
+          HvShadowNear(atCenter.z, 0.5));
     // 광원 쪽(빛이 오는 +Z) 구 끝이 깊이 1, 반대쪽 끝이 0이다.
-    CHECK(ShadowNear(Project(sunSetup.faces[0], center + Vec3d(0.0, 0.0, 80.0)).z, 1.0));
-    CHECK(ShadowNear(Project(sunSetup.faces[0], center - Vec3d(0.0, 0.0, 80.0)).z, 0.0));
-    CHECK(ShadowNear(sunSetup.faces[0].translatedOrigin.z, center.z + 80.0));
+    CHECK(HvShadowNear(Project(sunSetup.faces[0], center + Vec3d(0.0, 0.0, 80.0)).z, 1.0));
+    CHECK(HvShadowNear(Project(sunSetup.faces[0], center - Vec3d(0.0, 0.0, 80.0)).z, 0.0));
+    CHECK(HvShadowNear(sunSetup.faces[0].translatedOrigin.z, center.z + 80.0));
     // 평면 거리는 원점에서 빛 방향으로 잰다(중심은 반경 거리).
     const Vector4<double>& plane = sunSetup.faces[0].plane;
-    CHECK(ShadowNear(plane.x * center.x + plane.y * center.y + plane.z * center.z + plane.w, 80.0));
+    CHECK(
+        HvShadowNear(plane.x * center.x + plane.y * center.y + plane.z * center.z + plane.w, 80.0));
     // 역행렬이 shadow → translated다.
     const Vec4d back =
         sunSetup.faces[0].shadowToTranslatedWorld.TransformVector4(Vec4d(0.5, 0.5, 0.5, 1.0));
-    CHECK(ShadowNear(back.x / back.w, center.x, 1.0e-6) &&
-          ShadowNear(back.z / back.w, center.z, 1.0e-6));
+    CHECK(HvShadowNear(back.x / back.w, center.x, 1.0e-6) &&
+          HvShadowNear(back.z / back.w, center.z, 1.0e-6));
 
     // autofit: 겹치는 볼륨이 없던 단(호출자가 global로 채운다)은 방식 0과 같은 행렬이다.
     settings.shadowCascades = 3;
@@ -338,16 +339,16 @@ TEST(Renderer_HeterogeneousVolumeShadowSetup) {
     REQUIRE(autofit);
     REQUIRE(autofit.Value().faceCount == 2 && autofit.Value().cascaded);
     const Vec3d face1 = Project(autofit.Value().faces[1], center);
-    CHECK(ShadowNear(face1.x, 0.5) && ShadowNear(face1.y, 0.5) && ShadowNear(face1.z, 0.5));
+    CHECK(HvShadowNear(face1.x, 0.5) && HvShadowNear(face1.y, 0.5) && HvShadowNear(face1.z, 0.5));
     const Vec3d face0 = Project(autofit.Value().faces[0], Vec3d(900.0, 0.0, 0.0) - camera);
-    CHECK(ShadowNear(face0.x, 0.5) && ShadowNear(face0.y, 0.5));
+    CHECK(HvShadowNear(face0.x, 0.5) && HvShadowNear(face0.y, 0.5));
     // 분할은 (near, far, 앞 단 fade, 이 단 fade)다. autofit 추적 거리는 설정 값 그대로다.
-    CHECK(ShadowNear(autofit.Value().faces[0].splitDepths.z, 0.0) &&
-          ShadowNear(autofit.Value().faces[0].splitDepths.w, 100.0) &&
-          ShadowNear(autofit.Value().faces[1].splitDepths.x, 1000.0) &&
-          ShadowNear(autofit.Value().faces[1].splitDepths.z, 100.0) &&
-          ShadowNear(autofit.Value().faces[1].splitDepths.w, 400.0));
-    CHECK(ShadowNear(autofit.Value().maxTraceDistance, settings.maxShadowTraceDistance));
+    CHECK(HvShadowNear(autofit.Value().faces[0].splitDepths.z, 0.0) &&
+          HvShadowNear(autofit.Value().faces[0].splitDepths.w, 100.0) &&
+          HvShadowNear(autofit.Value().faces[1].splitDepths.x, 1000.0) &&
+          HvShadowNear(autofit.Value().faces[1].splitDepths.z, 100.0) &&
+          HvShadowNear(autofit.Value().faces[1].splitDepths.w, 400.0));
+    CHECK(HvShadowNear(autofit.Value().maxTraceDistance, settings.maxShadowTraceDistance));
     RenderHeterogeneousVolumeDesc volume;
     volume.voxelResolution = IntVec3(64, 64, 64);
     CHECK(render::HeterogeneousVolumeShadowLodFactor(settings, autofit.Value(), sun, nullptr,
@@ -381,11 +382,12 @@ TEST(Renderer_HeterogeneousVolumeShadowSetup) {
     const Vec3d lightTranslated = spot.position - camera;
     const Vec3d onAxis =
         Project(spotSetup.Value().faces[0], lightTranslated + Vec3d(700.0, 0.0, 0.0));
-    CHECK(ShadowNear(onAxis.x, 0.5) && ShadowNear(onAxis.y, 0.5) && onAxis.z > 0.0 &&
+    CHECK(HvShadowNear(onAxis.x, 0.5) && HvShadowNear(onAxis.y, 0.5) && onAxis.z > 0.0 &&
           onAxis.z < 1.0);
-    CHECK(ShadowNear(Project(spotSetup.Value().faces[0], lightTranslated + Vec3d(10.0, 0.0, 0.0)).z,
+    CHECK(
+        HvShadowNear(Project(spotSetup.Value().faces[0], lightTranslated + Vec3d(10.0, 0.0, 0.0)).z,
                      1.0, 1.0e-9));
-    CHECK(ShadowNear(spotSetup.Value().faces[0].translatedOrigin.x, lightTranslated.x));
+    CHECK(HvShadowNear(spotSetup.Value().faces[0].translatedOrigin.x, lightTranslated.x));
     input.lightViews = {};
     CHECK(!render::SetupHeterogeneousVolumeShadowMap(settings, input));
 
@@ -405,7 +407,7 @@ TEST(Renderer_HeterogeneousVolumeShadowSetup) {
     for (uint32 face = 0; face < 6; ++face) {
         const Vec3d projected =
             Project(pointSetup.Value().faces[face], pointTranslated + directions[face] * 100.0);
-        CHECK(ShadowNear(projected.x, 0.5) && ShadowNear(projected.y, 0.5));
+        CHECK(HvShadowNear(projected.x, 0.5) && HvShadowNear(projected.y, 0.5));
     }
 
     // CLOD를 끄면 계수 1이다.
@@ -516,9 +518,9 @@ TEST(Renderer_HeterogeneousVolumeBeer) {
     CHECK(render::HeterogeneousVolumeBeerInterpolate(fit, 0.1f) == 1.0f);
     CHECK(render::HeterogeneousVolumeBeerInterpolate(fit, 0.2f) == 1.0f);
     const double expected = 0.9 * PlatformMath::Exp(-0.5 * PlatformMath::Log(3.0));
-    CHECK(ShadowNear(render::HeterogeneousVolumeBeerInterpolate(fit, 0.7f), expected, 1.0e-5));
+    CHECK(HvShadowNear(render::HeterogeneousVolumeBeerInterpolate(fit, 0.7f), expected, 1.0e-5));
     // T₁ 뒤는 τ₁이다.
-    CHECK(ShadowNear(render::HeterogeneousVolumeBeerInterpolate(fit, 5.0f), 0.3, 1.0e-5));
+    CHECK(HvShadowNear(render::HeterogeneousVolumeBeerInterpolate(fit, 5.0f), 0.3, 1.0e-5));
     CHECK(render::HeterogeneousVolumeBeerInterpolate({0.2f, 0.2f, 0.6f, 0.1f}, 1.0f) == 0.6f);
     CHECK(render::HeterogeneousVolumeBeerInterpolate({0.2f, 1.2f, 0.0f, 0.0f}, 1.0f) == 0.0f);
     CHECK(render::HeterogeneousVolumeBeerInterpolate({0.2f, 1.2f, 0.5f, 0.0f}, 1.0f) == 0.0f);
@@ -550,7 +552,7 @@ TEST(Renderer_HeterogeneousVolumeBeer) {
 
     const Span<const HeterogeneousVolumeBeerTexel> fitTexels(texels.Data(), texels.Size());
     const Vec3d inside(0.5, 0.5, 0.0);
-    CHECK(ShadowNear(
+    CHECK(HvShadowNear(
         render::SampleHeterogeneousVolumeShadowReference(single, fitTexels, 2, inside),
         render::HeterogeneousVolumeBeerInterpolate(fit, static_cast<float>(inside.Length())),
         1.0e-6));
@@ -558,7 +560,7 @@ TEST(Renderer_HeterogeneousVolumeBeer) {
                                                            Vec3d(1.5, 0.5, 0.0)) == 1.0f);
 
     // point 6면: 면마다 다른 투과율, 각 면 방향의 점이 자기 면을 읽는다.
-    render::RenderView view = MakeView();
+    render::RenderView view = MakeShadowView();
     render::RenderLightDesc point;
     point.kind = render::RenderLightKind::Point;
     point.position = view.cameraLocation + Vec3d(100.0, 0.0, 0.0);
@@ -578,9 +580,9 @@ TEST(Renderer_HeterogeneousVolumeBeer) {
                                  Vec3d(0.0, 0.0, -1.0), Vec3d(0.0, 0.0, 1.0)};
     for (uint32 face = 0; face < 6; ++face) {
         const Vec3d at = Vec3d(100.0, 0.0, 0.0) + directions[face] * 200.0;
-        CHECK(ShadowNear(render::SampleHeterogeneousVolumeShadowReference(pointSetup.Value(),
-                                                                          faceTexels, 24, at),
-                         faceValues[face], 1.0e-6));
+        CHECK(HvShadowNear(render::SampleHeterogeneousVolumeShadowReference(pointSetup.Value(),
+                                                                            faceTexels, 24, at),
+                           faceValues[face], 1.0e-6));
     }
 
     // directional 두 단(면 행렬은 모든 점을 영역 중앙으로): 단 고르기는 UE 루프 그대로다.
@@ -603,12 +605,12 @@ TEST(Renderer_HeterogeneousVolumeBeer) {
                                                                 Vec3d(depth, 0.0, 0.0));
     };
     // 마지막 단 far 안이면 마지막 단이다(앞 단으로 내려가지 않는다 — UE 그대로).
-    CHECK(ShadowNear(sampleAt(3000.0), 0.6, 1.0e-6));
-    CHECK(ShadowNear(sampleAt(500.0), 0.6, 1.0e-6));
+    CHECK(HvShadowNear(sampleAt(3000.0), 0.6, 1.0e-6));
+    CHECK(HvShadowNear(sampleAt(500.0), 0.6, 1.0e-6));
     // far fade(5000 − 4800 = 200 < 500): α = 0.4, 앞 단과 섞는다.
-    CHECK(ShadowNear(sampleAt(4800.0), 0.6 * 0.2 + 0.4 * 0.6, 1.0e-6));
+    CHECK(HvShadowNear(sampleAt(4800.0), 0.6 * 0.2 + 0.4 * 0.6, 1.0e-6));
     // 마지막 far 밖이면 0단이다.
-    CHECK(ShadowNear(sampleAt(6000.0), 0.2, 1.0e-6));
+    CHECK(HvShadowNear(sampleAt(6000.0), 0.2, 1.0e-6));
 }
 
 // 반투명 합성(47.5e절 HV6c1·HV6c2)이다: CVar 기본값·대입, 합성 자리·Beer·AVSM 카메라 맵·겹친 볼륨
@@ -700,7 +702,7 @@ TEST(Renderer_HeterogeneousVolumeCameraMap) {
     // 카메라 맵 설정: 크기는 ceil(render ÷ f), 앞 중앙이 (0.5, 0.5), 오른쪽(+Y)은 u가 크고 위(+Z)는
     // v가 작다. 원점은 카메라(translated 0)다.
     settings.downsampleFactor = 2.0f;
-    const render::RenderView view = MakeView();
+    const render::RenderView view = MakeShadowView();
     auto camera = render::SetupHeterogeneousVolumeCameraMap(settings, view);
     REQUIRE(camera);
     CHECK(camera.Value().width == 640 && camera.Value().height == 360);
@@ -708,13 +710,13 @@ TEST(Renderer_HeterogeneousVolumeCameraMap) {
           camera.Value().maxSampleCount == render::HeterogeneousVolumeBeerCameraSampleCount);
     const render::HeterogeneousVolumeShadowFace& face = camera.Value().face;
     const Vec3d center = Project(face, Vec3d(1000.0, 0.0, 0.0));
-    CHECK(ShadowNear(center.x, 0.5, 1.0e-9) && ShadowNear(center.y, 0.5, 1.0e-9));
+    CHECK(HvShadowNear(center.x, 0.5, 1.0e-9) && HvShadowNear(center.y, 0.5, 1.0e-9));
     CHECK(Project(face, Vec3d(1000.0, 300.0, 0.0)).x > 0.5);
     CHECK(Project(face, Vec3d(1000.0, 0.0, 300.0)).y < 0.5);
     CHECK(face.translatedOrigin.x == 0.0 && face.translatedOrigin.y == 0.0 &&
           face.translatedOrigin.z == 0.0);
     // 90° 수평 시야의 오른쪽 끝은 u = 1이다.
-    CHECK(ShadowNear(Project(face, Vec3d(1000.0, 1000.0, 0.0)).x, 1.0, 1.0e-9));
+    CHECK(HvShadowNear(Project(face, Vec3d(1000.0, 1000.0, 0.0)).x, 1.0, 1.0e-9));
 
     // 직교 view는 만들지 않는다(47.5e절 결정).
     render::ViewDesc orthoDesc;
@@ -772,11 +774,11 @@ TEST(Renderer_HeterogeneousVolumeCameraMap) {
     shader::ShaderFloat4 onTranslucent =
         render::HeterogeneousVolumeOnTranslucentConstants(settings, view, maps);
     CHECK(onTranslucent.x == static_cast<float>(render::ForwardLightFloat4Count));
-    CHECK(ShadowNear(onTranslucent.y, 1.0 / 1280.0, 1.0e-9) &&
-          ShadowNear(onTranslucent.z, 1.0 / 720.0, 1.0e-9) && onTranslucent.w == 0.9f);
+    CHECK(HvShadowNear(onTranslucent.y, 1.0 / 1280.0, 1.0e-9) &&
+          HvShadowNear(onTranslucent.z, 1.0 / 720.0, 1.0e-9) && onTranslucent.w == 0.9f);
     // 픽셀 중앙(640, 360)은 UV (0.5, 0.5)다.
-    CHECK(ShadowNear(640.0 * onTranslucent.y, 0.5, 1.0e-6) &&
-          ShadowNear(360.0 * onTranslucent.z, 0.5, 1.0e-6));
+    CHECK(HvShadowNear(640.0 * onTranslucent.y, 0.5, 1.0e-6) &&
+          HvShadowNear(360.0 * onTranslucent.z, 0.5, 1.0e-6));
     settings.refractionUseAvsm = false;
     CHECK(render::HeterogeneousVolumeOnTranslucentConstants(settings, view, maps).w == 0.0f);
     settings.refractionUseAvsm = true;
@@ -823,7 +825,7 @@ TEST(Renderer_HeterogeneousVolumeCameraMap) {
     CHECK(avsmCamera.Value().avsm && avsmCamera.Value().width == 320 &&
           avsmCamera.Value().height == 180 && avsmCamera.Value().downsampleFactor == 4 &&
           avsmCamera.Value().maxSampleCount == 16);
-    CHECK(ShadowNear(Project(avsmCamera.Value().face, Vec3d(1000.0, 0.0, 0.0)).x, 0.5, 1.0e-9));
+    CHECK(HvShadowNear(Project(avsmCamera.Value().face, Vec3d(1000.0, 0.0, 0.0)).x, 0.5, 1.0e-9));
 
     // 시전 볼륨은 view 목록 전체(castShadow 끔 포함)를 목록 순서로 광원 시전 볼륨 뒤에 붙인다.
     render::HeterogeneousVolumeView volumes(allocator);
@@ -849,12 +851,13 @@ TEST(Renderer_HeterogeneousVolumeCameraMap) {
     // tan(atan(1 ÷ P₀₀) ÷ 2) ÷ (w·0.5 ÷ f)이다.
     const double pixelWidth = PlatformMath::Tan(math::Pi<double> / 8.0) / (320.0 * 0.5 / 4.0);
     const double nearDistance = 1000.0 - PlatformMath::Sqrt(3.0) * 100.0;
-    CHECK(ShadowNear(maps.casters[1].lodFactor, 64.0 * nearDistance * pixelWidth / 200.0, 1.0e-4));
+    CHECK(
+        HvShadowNear(maps.casters[1].lodFactor, 64.0 * nearDistance * pixelWidth / 200.0, 1.0e-4));
     // 먼 볼륨은 MaxLOD(6)에서 자른다.
-    CHECK(ShadowNear(maps.casters[2].lodFactor, 64.0, 1.0e-4));
-    CHECK(ShadowNear(render::HeterogeneousVolumeCameraLodFactor(
-                         settings, maps.camera, view, nearItem.desc, nearItem.worldBounds),
-                     maps.casters[1].lodFactor, 1.0e-6));
+    CHECK(HvShadowNear(maps.casters[2].lodFactor, 64.0, 1.0e-4));
+    CHECK(HvShadowNear(render::HeterogeneousVolumeCameraLodFactor(
+                           settings, maps.camera, view, nearItem.desc, nearItem.worldBounds),
+                       maps.casters[1].lodFactor, 1.0e-6));
     settings.continuousLod = false;
     CHECK(render::HeterogeneousVolumeCameraLodFactor(settings, maps.camera, view, nearItem.desc,
                                                      nearItem.worldBounds) == 1.0f);

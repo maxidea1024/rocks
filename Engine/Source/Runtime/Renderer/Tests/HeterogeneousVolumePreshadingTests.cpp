@@ -20,14 +20,14 @@ using render::HeterogeneousVolumeReferenceMedium;
 using render::HeterogeneousVolumeSettings;
 using render::RenderHeterogeneousVolumeDesc;
 
-bool Near(double actual, double expected, double tolerance) noexcept {
+bool PreshadingNear(double actual, double expected, double tolerance) noexcept {
     return math::Abs(actual - expected) <= tolerance;
 }
 
 bool SameVec3(const Vec3& a, const Vec3& b) noexcept {
-    return Near(a.x, b.x, 1.0e-6 * (1.0 + math::Abs(b.x))) &&
-           Near(a.y, b.y, 1.0e-6 * (1.0 + math::Abs(b.y))) &&
-           Near(a.z, b.z, 1.0e-6 * (1.0 + math::Abs(b.z)));
+    return PreshadingNear(a.x, b.x, 1.0e-6 * (1.0 + math::Abs(b.x))) &&
+           PreshadingNear(a.y, b.y, 1.0e-6 * (1.0 + math::Abs(b.y))) &&
+           PreshadingNear(a.z, b.z, 1.0e-6 * (1.0 + math::Abs(b.z)));
 }
 
 // 반 크기 extent인 box를 −z 쪽에서 +z로 가로지르는 광선의 CPU 참조 적분이다(jitter 0, 자기

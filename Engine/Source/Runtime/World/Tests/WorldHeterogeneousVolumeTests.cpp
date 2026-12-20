@@ -22,8 +22,8 @@ namespace rocks::test {
 
 namespace world_heterogeneous_volume_tests_file {
 
-struct VolumeFixture {
-    VolumeFixture() noexcept : types(allocator), modules(types, allocator) {
+struct HvVolumeFixture {
+    HvVolumeFixture() noexcept : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk();
         WorldDesc desc;
         desc.name = "HeterogeneousVolume";
@@ -35,7 +35,7 @@ struct VolumeFixture {
         }
     }
 
-    ~VolumeFixture() {
+    ~HvVolumeFixture() {
         world.Reset();
         CHECK(modules.Unregister().IsOk());
     }
@@ -69,7 +69,7 @@ AssetId VolumeSvtId(const char* text) noexcept {
 using namespace world_heterogeneous_volume_tests_file;
 
 TEST(World_HeterogeneousVolumeComponent) {
-    VolumeFixture fixture;
+    HvVolumeFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
@@ -130,7 +130,7 @@ TEST(World_HeterogeneousVolumeComponent) {
 }
 
 TEST(World_HeterogeneousVolumeSparseVolumeTexture) {
-    VolumeFixture fixture;
+    HvVolumeFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
     World& world = *fixture.world;
     REQUIRE(world.Initialize());

@@ -22,7 +22,7 @@ using render::HeterogeneousVolumeAvsmSample;
 // half τ·16 bit 고정 소수 X 양자화를 덮는 허용치다.
 constexpr double QuantizedTolerance = 2.0e-3;
 
-bool Near(double actual, double expected, double tolerance) noexcept {
+bool AvsmNear(double actual, double expected, double tolerance) noexcept {
     return math::Abs(actual - expected) <= tolerance;
 }
 
@@ -70,8 +70,8 @@ TEST(Renderer_HeterogeneousVolumeAvsmList) {
     REQUIRE(WalkX(plain, xs, 16) == 6);
     for (uint32 i = 0; i < 6; ++i) {
         CHECK(xs[i] == static_cast<float>(i));
-        CHECK(Near(render::HeterogeneousVolumeAvsmNodeSample(plain, i).tau,
-                   PlatformMath::Exp(-0.1 * i), QuantizedTolerance));
+        CHECK(AvsmNear(render::HeterogeneousVolumeAvsmNodeSample(plain, i).tau,
+                       PlatformMath::Exp(-0.1 * i), QuantizedTolerance));
     }
 
     CHECK(render::HeterogeneousVolumeAvsmNodePrev(plain, 0) == HeterogeneousVolumeAvsmNull);
@@ -112,8 +112,8 @@ TEST(Renderer_HeterogeneousVolumeAvsmList) {
     REQUIRE(WalkX(compressed, xs, 16) == 4);
     CHECK(xs[0] == 0.0f && xs[1] == 2.0f && xs[2] == 3.0f && xs[3] == 4.0f);
     CHECK(render::HeterogeneousVolumeAvsmNodeNext(compressed, 2) == 1);
-    CHECK(Near(render::HeterogeneousVolumeAvsmNodeSample(compressed, 1).tau, 0.2,
-               QuantizedTolerance));
+    CHECK(AvsmNear(render::HeterogeneousVolumeAvsmNodeSample(compressed, 1).tau, 0.2,
+                   QuantizedTolerance));
 
     // j == prev: (2, 0.45)가 (1, 0.5)–(3, 0.4) 직선 위라 prev 자리를 새 표본으로 덮는다.
     const HeterogeneousVolumeAvsmSample bend[4] = {
@@ -156,8 +156,8 @@ TEST(Renderer_HeterogeneousVolumeAvsmCombine) {
     const double expected[4] = {1.0, 1.0, 0.5, 0.3};
     uint32 at = 0;
     for (uint32 i = 0; i < 4; ++i) {
-        CHECK(Near(render::HeterogeneousVolumeAvsmNodeSample(out, at).tau, expected[i],
-                   QuantizedTolerance));
+        CHECK(AvsmNear(render::HeterogeneousVolumeAvsmNodeSample(out, at).tau, expected[i],
+                       QuantizedTolerance));
         at = render::HeterogeneousVolumeAvsmNodeNext(out, at);
     }
 }
@@ -183,7 +183,7 @@ TEST(Renderer_HeterogeneousVolumeAvsmPacking) {
     const uint32 sample = render::PackHeterogeneousVolumeAvsmSample({1.0f, 0.5f}, back);
     const HeterogeneousVolumeAvsmSample unpacked =
         render::UnpackHeterogeneousVolumeAvsmSample(sample, back);
-    CHECK(Near(unpacked.x, 1.0, 12.75 / 65504.0) && unpacked.tau == 0.5f);
+    CHECK(AvsmNear(unpacked.x, 1.0, 12.75 / 65504.0) && unpacked.tau == 0.5f);
     CHECK(render::UnpackHeterogeneousVolumeAvsmSample(
               render::PackHeterogeneousVolumeAvsmSample({-9.0f, 1.0f}, back), back)
               .x == -5.5f);
@@ -210,11 +210,11 @@ TEST(Renderer_HeterogeneousVolumeAvsmInterpolate) {
     CHECK(render::HeterogeneousVolumeAvsmInterpolate({1.0f, 0.7f}, {1.0f, 0.5f}, 2.0f) == 0.7f);
     CHECK(render::HeterogeneousVolumeAvsmInterpolate({1.0f, 0.7f}, {2.0f, 0.0f}, 1.5f) == 0.0f);
     CHECK(render::HeterogeneousVolumeAvsmInterpolate({1.0f, 0.7f}, {2.0f, 0.0f}, 1.0f) == 0.7f);
-    CHECK(Near(render::HeterogeneousVolumeAvsmInterpolate({1.0f, 0.8f}, {3.0f, 0.2f}, 2.0f),
-               0.8 * PlatformMath::Sqrt(0.25), 1.0e-5));
+    CHECK(AvsmNear(render::HeterogeneousVolumeAvsmInterpolate({1.0f, 0.8f}, {3.0f, 0.2f}, 2.0f),
+                   0.8 * PlatformMath::Sqrt(0.25), 1.0e-5));
     // 구간 밖은 끝값이다.
-    CHECK(Near(render::HeterogeneousVolumeAvsmInterpolate({1.0f, 0.8f}, {3.0f, 0.2f}, 5.0f), 0.2,
-               1.0e-5));
+    CHECK(AvsmNear(render::HeterogeneousVolumeAvsmInterpolate({1.0f, 0.8f}, {3.0f, 0.2f}, 5.0f),
+                   0.2, 1.0e-5));
 }
 
 // 압축 배치와 표본이다: 위 단 = 노드 0·4·8…, 아래 단 k = 노드 k + 1(UE 1 밀림), 남은 칸은 마지막
@@ -234,25 +234,25 @@ TEST(Renderer_HeterogeneousVolumeAvsmCompress) {
         return render::UnpackHeterogeneousVolumeAvsmSample(samples[at], unpacked).x;
     };
     const double xTolerance = 10.0 / 65504.0;
-    CHECK(Near(xAt(12), 10.0, xTolerance) && Near(xAt(13), 18.0, xTolerance) &&
-          Near(xAt(14), 20.0, xTolerance) && Near(xAt(15), 20.0, xTolerance));
+    CHECK(AvsmNear(xAt(12), 10.0, xTolerance) && AvsmNear(xAt(13), 18.0, xTolerance) &&
+          AvsmNear(xAt(14), 20.0, xTolerance) && AvsmNear(xAt(15), 20.0, xTolerance));
     for (usize k = 0; k < 8; ++k) {
         const double expected = k < 5 ? 12.0 + 2.0 * static_cast<double>(k) : 20.0;
-        CHECK(Near(xAt(16 + k), expected, xTolerance));
+        CHECK(AvsmNear(xAt(16 + k), expected, xTolerance));
     }
 
     const Span<const uint32> view(samples, 24);
     CHECK(render::HeterogeneousVolumeAvsmSampleBinary(indirection, view, 9.0f) == 1.0f);
     CHECK(render::HeterogeneousVolumeAvsmSampleVectorized(indirection, view, 9.0f) == 1.0f);
-    CHECK(Near(render::HeterogeneousVolumeAvsmSampleBinary(indirection, view, 25.0f),
-               PlatformMath::Exp(-0.15 * 10.0), QuantizedTolerance));
+    CHECK(AvsmNear(render::HeterogeneousVolumeAvsmSampleBinary(indirection, view, 25.0f),
+                   PlatformMath::Exp(-0.15 * 10.0), QuantizedTolerance));
     // 지수 τ라 구간 안 보간이 해석값과 같다.
     for (float z = 10.25f; z < 20.0f; z += 0.5f) {
         const double expected = PlatformMath::Exp(-0.15 * (z - 10.0));
         const float binary = render::HeterogeneousVolumeAvsmSampleBinary(indirection, view, z);
-        CHECK(Near(binary, expected, QuantizedTolerance));
-        CHECK(Near(render::HeterogeneousVolumeAvsmSampleVectorized(indirection, view, z), binary,
-                   1.0e-6));
+        CHECK(AvsmNear(binary, expected, QuantizedTolerance));
+        CHECK(AvsmNear(render::HeterogeneousVolumeAvsmSampleVectorized(indirection, view, z),
+                       binary, 1.0e-6));
     }
 
     // 위 단 셋(노드 11개, M 16)에서도 binary와 vectorized가 같다.
@@ -265,9 +265,10 @@ TEST(Renderer_HeterogeneousVolumeAvsmCompress) {
     for (float z = 0.0f; z < 10.5f; z += 0.3f) {
         const float binary =
             render::HeterogeneousVolumeAvsmSampleBinary(longIndirection, longView, z);
-        CHECK(Near(binary, PlatformMath::Exp(-0.2 * math::Min(z, 10.0f)), QuantizedTolerance));
-        CHECK(Near(render::HeterogeneousVolumeAvsmSampleVectorized(longIndirection, longView, z),
-                   binary, 1.0e-6));
+        CHECK(AvsmNear(binary, PlatformMath::Exp(-0.2 * math::Min(z, 10.0f)), QuantizedTolerance));
+        CHECK(
+            AvsmNear(render::HeterogeneousVolumeAvsmSampleVectorized(longIndirection, longView, z),
+                     binary, 1.0e-6));
     }
 
     // 노드 하나(빈 list)는 개수 0이고 어디서나 1이다(UE 그대로).
@@ -316,15 +317,15 @@ TEST(Renderer_HeterogeneousVolumeAvsmReference) {
 
     const Span<const uint32> indirectionView(indirection, 16);
     const Span<const uint32> samplesView(samples, 48);
-    CHECK(Near(render::SampleHeterogeneousVolumeAvsmReference(spot, indirectionView, samplesView,
-                                                              Vec3d(200.0, 0.0, 0.0)),
-               0.625, 1.0e-6));
+    CHECK(AvsmNear(render::SampleHeterogeneousVolumeAvsmReference(
+                       spot, indirectionView, samplesView, Vec3d(200.0, 0.0, 0.0)),
+                   0.625, 1.0e-6));
     // 원점에서 50이면 픽셀마다 지수 보간(√v)이다.
     const double half =
         (PlatformMath::Sqrt(0.25) + PlatformMath::Sqrt(0.5) + PlatformMath::Sqrt(0.75) + 1.0) / 4.0;
-    CHECK(Near(render::SampleHeterogeneousVolumeAvsmReference(spot, indirectionView, samplesView,
-                                                              Vec3d(0.0, 50.0, 0.0)),
-               half, QuantizedTolerance));
+    CHECK(AvsmNear(render::SampleHeterogeneousVolumeAvsmReference(
+                       spot, indirectionView, samplesView, Vec3d(0.0, 50.0, 0.0)),
+                   half, QuantizedTolerance));
 }
 
 // 반투명 합성 카메라 맵(47.5e절 HV6c1)이다: Beer 텍셀 → AVSM 픽셀 변환(수 2, 시작·끝 X, 위 t[0] =
@@ -349,20 +350,20 @@ TEST(Renderer_HeterogeneousVolumeAvsmCameraMap) {
     const double xTolerance = 200.0 / 65504.0;
     const HeterogeneousVolumeAvsmSample first =
         render::UnpackHeterogeneousVolumeAvsmSample(samples[8], unpacked);
-    CHECK(Near(first.x, 100.0, xTolerance) && Near(first.tau, 0.8, QuantizedTolerance));
+    CHECK(AvsmNear(first.x, 100.0, xTolerance) && AvsmNear(first.tau, 0.8, QuantizedTolerance));
     for (usize at = 9; at < 16; ++at) {
         const HeterogeneousVolumeAvsmSample rest =
             render::UnpackHeterogeneousVolumeAvsmSample(samples[at], unpacked);
-        CHECK(Near(rest.x, 300.0, xTolerance) && Near(rest.tau, 0.2, QuantizedTolerance));
+        CHECK(AvsmNear(rest.x, 300.0, xTolerance) && AvsmNear(rest.tau, 0.2, QuantizedTolerance));
     }
 
     const Span<const uint32> view(samples, 16);
     const auto both = [&](const uint32(&packed)[4], Span<const uint32> data, float z,
                           double expected) noexcept {
-        CHECK(Near(render::HeterogeneousVolumeAvsmSampleBinary(packed, data, z), expected,
-                   QuantizedTolerance));
-        CHECK(Near(render::HeterogeneousVolumeAvsmSampleVectorized(packed, data, z), expected,
-                   QuantizedTolerance));
+        CHECK(AvsmNear(render::HeterogeneousVolumeAvsmSampleBinary(packed, data, z), expected,
+                       QuantizedTolerance));
+        CHECK(AvsmNear(render::HeterogeneousVolumeAvsmSampleVectorized(packed, data, z), expected,
+                       QuantizedTolerance));
     };
     both(indirection, view, 50.0f, 1.0);
     both(indirection, view, 400.0f, 0.2);
@@ -385,19 +386,20 @@ TEST(Renderer_HeterogeneousVolumeAvsmCameraMap) {
     const Vector4<double> fog(0.1, 0.2, 0.3, 0.5);
     const Vec3d radiance(2.0, 4.0, 6.0);
     const Vector4<double> none = render::HeterogeneousVolumeTranslucentFog(fog, radiance, 0.2, 1.0);
-    CHECK(Near(none.x, 0.1, 1.0e-12) && Near(none.z, 0.3, 1.0e-12) && Near(none.w, 0.5, 1.0e-12));
+    CHECK(AvsmNear(none.x, 0.1, 1.0e-12) && AvsmNear(none.z, 0.3, 1.0e-12) &&
+          AvsmNear(none.w, 0.5, 1.0e-12));
     const Vector4<double> full = render::HeterogeneousVolumeTranslucentFog(fog, radiance, 0.2, 0.2);
-    CHECK(Near(full.x, 2.0 + 0.02, 1.0e-12) && Near(full.y, 4.0 + 0.04, 1.0e-12) &&
-          Near(full.w, 0.1, 1.0e-12));
+    CHECK(AvsmNear(full.x, 2.0 + 0.02, 1.0e-12) && AvsmNear(full.y, 4.0 + 0.04, 1.0e-12) &&
+          AvsmNear(full.w, 0.1, 1.0e-12));
     const Vector4<double> empty =
         render::HeterogeneousVolumeTranslucentFog(fog, radiance, 1.0, 0.5);
-    CHECK(Near(empty.x, 0.05, 1.0e-12) && Near(empty.w, 0.25, 1.0e-12));
+    CHECK(AvsmNear(empty.x, 0.05, 1.0e-12) && AvsmNear(empty.w, 0.25, 1.0e-12));
     const Vector4<double> over = render::HeterogeneousVolumeTranslucentFog(fog, radiance, 0.6, 0.2);
-    CHECK(Near(over.x, 2.0 + 0.02, 1.0e-12));
+    CHECK(AvsmNear(over.x, 2.0 + 0.02, 1.0e-12));
     const Vector4<double> partial =
         render::HeterogeneousVolumeTranslucentFog(fog, radiance, 0.2, 0.6);
-    CHECK(Near(partial.x, 1.0 + 0.06, 1.0e-12) && Near(partial.z, 3.0 + 0.18, 1.0e-12) &&
-          Near(partial.w, 0.3, 1.0e-12));
+    CHECK(AvsmNear(partial.x, 1.0 + 0.06, 1.0e-12) && AvsmNear(partial.z, 3.0 + 0.18, 1.0e-12) &&
+          AvsmNear(partial.w, 0.3, 1.0e-12));
 }
 
 } // namespace rocks::test
