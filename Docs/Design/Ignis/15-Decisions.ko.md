@@ -60,6 +60,8 @@
 | IGD50 | 해석기는 비정규 수를 IEEE 그대로 보존하고, WARP 대조는 비정규 수와 ±0을 같은 분류로 본다 | FTZ로 평가: DXC에 `-denorm`을 주지 않아 GPU 처리가 정해지지 않으므로 기준이 없고, CPU 결정성은 보존으로도 같다. 비정규 수를 대조에서 뺌: 곱하기·`Convert` 경계 시험이 없어진다 |
 | IGD51 | 조건 가지에 남은 `Pending`은 형별 0으로 평가하고, 굽기 조건 값이 그 가지를 고른 담는 칸(helper·다른 삼각형 칸 제외 — 개정 36)이 있으면 IGN033 detail 3이다 | 계약 위반으로 늘 거부: 번역이 Warning으로 통과시킨 머티리얼을 쓰지 않는 가지 때문에 굽지 못한다. 조용히 0: 진단이 가리키는 미완성 값을 구워 결과가 틀린 줄 모른다 |
 | IGD52 | WARP 대조 시험은 EngineTests(Ignis 시험)에 두고 D3D12 WARP 장치로 그린다. EngineTests의 "GPU 시험 제외" 규칙은 하드웨어 GPU 시험에 대한 것이고, WARP는 CPU 소프트웨어 장치라 예외다. 장치를 못 만드는 호스트(Windows 밖 포함)는 WARP 부분만 SKIP이다(14.9.2절 IG4a2c) | Sandbox self-test로 옮김: Sandbox는 Game 타깃이라 Release에서 Developer 모듈에 닿지 못하는데 대조에는 Developer 모듈 Ignis의 평가기와 ShaderCompiler가 필요하고, 실패가 엔진 시험 결과에 모이지 않는다. CPU 부분만 EngineTests에 두고 그리기는 따로: 한 경우의 IR·CPU 값·GPU 값을 한 곳에서 대조하지 못한다 |
+| IGD53 | profile 에셋이 있는 머티리얼의 `SubsurfaceProfile` 값은 행 0(기본 profile)으로 굽고 근사(IGN021)다. profile 없는 머티리얼은 행 0 정확이다 | 런타임 행을 흉내 내기: 렌더러 profile 표 행은 등록 순서가 정해 굽기 때 알 수 없다. UE 내보내기도 그때 에디터 장면 표의 행을 읽어 결정적이지 않다 |
+| IGD54 | 컬렉션 기본값 펼치기(base 사슬·override·UE 배치)는 Material 모듈 공용 함수 `FlattenParameterCollection` 하나이고 쿠킹 layout 계산도 이 함수를 쓴다 | 굽기에 따로 두기: 같은 배치를 두 곳에서 계산한다(공용 유틸리티 중복 금지). 런타임 렌더러가 컬렉션 버퍼를 채울 때도 같은 함수다 |
 
 ### 15.2 UE와 다른 점
 
@@ -115,6 +117,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 41(2026-12-20): IG4a3 세부 — 하위 단계 IG4a3a(공급 뼈대·문맥 값 굽기 값)·IG4a3b(파라미터·컬렉션·profile·Uniform 대조·WARP 경우 셋), `BakeMaterialSupply`와 빌린 자료 넷, 칸 값 보간, 값 출처 테이블(247칸), 정본은 런타임 pass 공급 식(`MaterialPassSupply.rsh`), 격자 값, 컬렉션 펼치기 공용 함수(IGD54), profile 행 0 근사(IGD53)
 - 개정 40(2026-12-20): IG4a2c 구현(9878de170)과 리뷰 반영 — 더한 파일(입력·오차·IR 조립 도우미·덮기·분류 차이), unity용 파일별 namespace 이름, 행렬은 문맥 값으로만, 분류 차이 목록(처음 빈 목록), Noise `UnusedRepeat` 64, Double 채우기 둘, Double 담기 A는 결과에 가장 가까운 tile 배수(비교·`Select`로 고름), Double 오차는 `Multiply`·`Divide`만 (b)·나머지 0, `Reciprocal`은 나누기 줄, Noise LUT 3D 절대 오차 줄, 원문 생성 실패 진단, 덮기 테이블 위치 `BakeMaterialWarpCoverage.cpp`·정수 덮기 범위
 - 개정 39(2026-12-20): IG4a2c 세부 리뷰 반영 — WARP 시험은 EngineTests에 두고 `EngineTestDependencies`에 `D3D12Graphics`(IGD52 — target 주석은 하드웨어 GPU로 좁힘), 행렬 × 벡터 삭제(IR에 없음), 그리기 확인(덮기 타깃·`IgnoredDraws`·NotFound slot은 묶지 않음), Double 연산 전부를 (b) 묶음으로 대조·덮기는 (연산, 스칼라 종류) 쌍, `MaterialVertexResult` 0 초기화, 단계 사이 struct·w = 1·깊이 없음, Double3·4는 둘씩, 14.9.7절 문장 맞춤, stub 함수는 공용 시험 헤더 `MaterialSupplyStubs.h`, traits `tangentSpaceNormal` 거짓, 하네스 공급 `BakeMaterialWarpSupply`, 규모·캐시 없음·실패 원문 폴더, Noise 범위 밖 6·VectorNoise 0–4와 5
 - 개정 38(2026-12-20): IG4a2c 세부 — 범위 86개(IG4a3·IG4a4 셋씩 뺌), 시험 파일·모듈 의존(EngineTests Ignis 행에 D3D12Graphics·Graphics·ShaderCompiler), 피연산자는 실행 값(빌더·DXC 상수 접기), pass 셰이더 자원(픽셀 일곱 칸 버퍼·행렬 cbuffer·noise 텍스처)·캔버스 그리기·정점 셰이더 꼭짓점 값, CPU 쪽 삼각형마다 격자 묶음과 시험 공급, Preview 담기(Double은 `Convert`와 기준 상수 뺀 `Convert`), 한 번 컴파일·경우마다 그리기, 시험 목록
