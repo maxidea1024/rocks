@@ -69,10 +69,10 @@ internal static class ThirdPartyKindTests
                             ("LICENSE.txt", ThirdPartyFileRole.Notice, null)]) &&
                         host.Files[0].Url == $"https://example.invalid/sdk/raw/{Commit}/include/fake_dl.h",
                 "download host files were not read");
-            // 지문은 파일 순서와 무관하고 크기·SHA-256 하나만 바뀌어도 바뀐다.
+            // 지문은 파일 순서와 무관하고 크기·SHA-256 하나만 바뀌어도 바뀐다(fixture 파일은 모두 HashB라 다른 값 HashA로 바꾼다).
             Verify.That(ThirdPartyHost.ListDigest(host.Files.Reverse()) == host.StoreKey &&
                         ThirdPartyHost.ListDigest(host.Files.Select((file, index) => index == 0 ? file with { Size = file.Size + 1 } : file)) != host.StoreKey &&
-                        ThirdPartyHost.ListDigest(host.Files.Select((file, index) => index == 0 ? file with { Sha256 = HashB } : file)) != host.StoreKey,
+                        ThirdPartyHost.ListDigest(host.Files.Select((file, index) => index == 0 ? file with { Sha256 = HashA } : file)) != host.StoreKey,
                 "file list digest");
             Verify.That(!ShaderToolTableSource.Generate(fixture.Root, "windows-x64").Contains("FakeDownload", StringComparison.Ordinal),
                 "a download binary is not a shader tool");
