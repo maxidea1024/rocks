@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Module/HostServiceKey.h>
 #include <Core/Result.h>
+#include <Graphics/Device.h>
 #include <RenderData/PostSettings.h>
 #include <Renderer/TemporalUpscalerAdapter.h>
 #include <Renderer/TemporalUpscalerSelection.h>
@@ -11,16 +12,18 @@
 namespace rocks::render {
 
 // 외부 업스케일러 어댑터 하나를 만드는 함수다(플러그인이 준다). allocator는 렌더러의 것이고
-// 어댑터가 자기 할당에 쓴다.
-using TemporalUpscalerFactory =
-    Result<UniquePtr<TemporalUpscalerAdapter>> (*)(Allocator& allocator) noexcept;
+// 어댑터가 자기 할당에 쓴다. device는 렌더러 장치이고 어댑터가 SDK를 열 때 쓴다(어댑터보다 오래
+// 산다 — 렌더러가 장치 idle 뒤 어댑터를 놓는다). SDK를 쓸 수 없는 장치여도 어댑터를 내고 caps
+// supported 거짓으로 알린다(실패는 만들 수 없을 때만 — 50.7절 개정 510).
+using TemporalUpscalerFactory = Result<UniquePtr<TemporalUpscalerAdapter>> (*)(
+    Allocator& allocator, graphics::Device& device) noexcept;
 
 // 호스트가 HostServices에 올리는 외부 업스케일러 공장 등록부다(Docs/Design/Renderer 50.7절 UP3c —
 // UE ITemporalUpscaler를 내는 plugin 자리, GraphicsBackendRegistry와 같은 꼴). SDK를 링크하는
-// 플러그인 모듈(NvidiaDlssUpscaler 등)의 Startup이 자기 방식 칸에 공장을 넣고 Shutdown이 뺀다. 렌더러는
-// RendererGpuDesc::temporalUpscalers로 받아 RendererLaneScenes::Open이 FSR 뒤 칸마다 어댑터를
-// 만든다. 엔진이 싣는 방식(Builtin·Fsr)은 받지 않는다. 등록·조회는 로더 스레드, 읽기는 그 뒤 렌더
-// lane이 Open에서 한다(동시에 바꾸지 않는다 — HostServices 계약).
+// 플러그인 모듈(NvidiaDlssUpscaler 등)의 Startup이 자기 방식 칸에 공장을 넣고 Shutdown이 뺀다.
+// 렌더러는 RendererGpuDesc::temporalUpscalers로 받아 RendererLaneScenes::Open이 FSR 뒤 칸마다
+// 어댑터를 만든다. 엔진이 싣는 방식(Builtin·Fsr)은 받지 않는다. 등록·조회는 로더 스레드, 읽기는 그
+// 뒤 렌더 lane이 Open에서 한다(동시에 바꾸지 않는다 — HostServices 계약).
 //
 // 사용 예:
 //   // 호스트:

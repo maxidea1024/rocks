@@ -280,7 +280,8 @@ TEST(TemporalUpscaler_ResolveAlphaAndProjection) {
           StringView("ProjectionUnsupported"));
 }
 
-// 품질 모드 비율: FSR 1, 1/1.5, 1/1.7, 1/2, 1/3. Custom·Builtin 거부, DLSS·XeSS는 SDK 질의 전.
+// 품질 모드 비율: FSR 1, 1/1.5, 1/1.7, 1/2, 1/3, DLSS 1, 1/1.5, 1/1.724, 1/2, 1/3(손 계산
+// 다섯). Custom·Builtin 거부, XeSS는 SDK 질의 전.
 TEST(TemporalUpscaler_QualityFraction) {
     const struct {
         UpscalerQualityMode mode;
@@ -297,6 +298,24 @@ TEST(TemporalUpscaler_QualityFraction) {
         CHECK(fraction.Value() == row.fraction);
     }
 
+    const struct {
+        UpscalerQualityMode mode;
+        float fraction;
+    } dlss[] = {{UpscalerQualityMode::NativeAA, 1.0f},
+                {UpscalerQualityMode::Quality, 1.0f / 1.5f},
+                {UpscalerQualityMode::Balanced, 1.0f / 1.724f},
+                {UpscalerQualityMode::Performance, 0.5f},
+                {UpscalerQualityMode::UltraPerformance, 1.0f / 3.0f}};
+    for (const auto& row : dlss) {
+        auto fraction =
+            render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Dlss, row.mode);
+        REQUIRE(fraction);
+        CHECK(fraction.Value() == row.fraction);
+    }
+
+    CHECK(render::DlssUpscaleRatio(UpscalerQualityMode::Balanced) == 1.724f);
+    CHECK(render::DlssUpscaleRatio(UpscalerQualityMode::Custom) == 0.0f);
+    CHECK(render::DlssUpscaleRatio(static_cast<UpscalerQualityMode>(6)) == 0.0f);
     CHECK(render::FsrUpscaleRatio(UpscalerQualityMode::Balanced) == 1.7f);
     CHECK(render::FsrUpscaleRatio(UpscalerQualityMode::Custom) == 0.0f);
     CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Fsr,
@@ -305,9 +324,6 @@ TEST(TemporalUpscaler_QualityFraction) {
     CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Builtin,
                                                   UpscalerQualityMode::Quality)
               .Error() == ErrorCode::Unsupported);
-    CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Dlss,
-                                                  UpscalerQualityMode::Quality)
-              .Error() == ErrorCode::NotFound);
     CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::XeSS,
                                                   UpscalerQualityMode::Performance)
               .Error() == ErrorCode::NotFound);
@@ -317,6 +333,42 @@ TEST(TemporalUpscaler_QualityFraction) {
     CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Fsr,
                                                   static_cast<UpscalerQualityMode>(6))
               .Error() == ErrorCode::InvalidArgument);
+}
+
+// 가장 가까운 품질 모드(50.7절 UP3d 8): DLSS 0.6 → Balanced(|0.58 − 0.6| < |0.667 − 0.6|),
+// 0.9 → NativeAA, 0.5 → Performance, 0.34 → UltraPerformance, FSR 0.6 → Balanced(1/1.7).
+// fraction이 (0, 1] 밖·NaN이면 InvalidArgument, 비율 표가 없는 방식은 그 오류다.
+TEST(TemporalUpscaler_NearestQualityMode) {
+    const struct {
+        TemporalUpscalerMethod method;
+        float fraction;
+        UpscalerQualityMode mode;
+    } rows[] = {
+        {TemporalUpscalerMethod::Dlss, 0.6f, UpscalerQualityMode::Balanced},
+        {TemporalUpscalerMethod::Dlss, 1.0f, UpscalerQualityMode::NativeAA},
+        {TemporalUpscalerMethod::Dlss, 0.9f, UpscalerQualityMode::NativeAA},
+        {TemporalUpscalerMethod::Dlss, 0.65f, UpscalerQualityMode::Quality},
+        {TemporalUpscalerMethod::Dlss, 0.5f, UpscalerQualityMode::Performance},
+        {TemporalUpscalerMethod::Dlss, 0.34f, UpscalerQualityMode::UltraPerformance},
+        {TemporalUpscalerMethod::Dlss, 0.1f, UpscalerQualityMode::UltraPerformance},
+        {TemporalUpscalerMethod::Fsr, 0.6f, UpscalerQualityMode::Balanced},
+    };
+    for (const auto& row : rows) {
+        auto mode = render::NearestUpscalerQualityMode(row.method, row.fraction);
+        REQUIRE(mode);
+        CHECK(mode.Value() == row.mode);
+    }
+
+    const float nan = platform::PlatformMath::QuietNaN<float>();
+    for (float fraction : {0.0f, -0.5f, 1.01f, nan}) {
+        CHECK(render::NearestUpscalerQualityMode(TemporalUpscalerMethod::Dlss, fraction).Error() ==
+              ErrorCode::InvalidArgument);
+    }
+
+    CHECK(render::NearestUpscalerQualityMode(TemporalUpscalerMethod::Builtin, 0.5f).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(render::NearestUpscalerQualityMode(TemporalUpscalerMethod::XeSS, 0.5f).Error() ==
+          ErrorCode::NotFound);
 }
 
 // view 상태: 같은 (방식, 이유)는 한 번, 이유가 사라졌다 다시 생기면 또 한 번, 다른 이유면 다시.

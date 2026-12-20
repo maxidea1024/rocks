@@ -4,14 +4,13 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
-#include <Platform/Memory.h>
 #include <RenderBase/ClearResources.h>
 #include <RenderBase/ComputeDispatch.h>
-#include <RenderGraph/GraphParameterCollector.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/UpscalerComputePass.h>
 #include <Renderer/ViewResolution.h>
 #include <RendererShaders/FsrShaderParameters.h>
 #include <RendererShaders/FsrShaderParameters.shaderparams.h>
@@ -23,7 +22,6 @@ namespace rocks::render {
 
 namespace {
 
-TraceScopeName FsrPrepareMotionPassName("Renderer.FsrPrepareMotion");
 TraceScopeName FsrPrepareInputsPassName("Renderer.FsrPrepareInputs");
 TraceScopeName FsrLumaPyramidPassName("Renderer.FsrLumaPyramid");
 TraceScopeName FsrShadingChangePyramidPassName("Renderer.FsrShadingChangePyramid");
@@ -32,7 +30,6 @@ TraceScopeName FsrPrepareReactivityPassName("Renderer.FsrPrepareReactivity");
 TraceScopeName FsrLumaInstabilityPassName("Renderer.FsrLumaInstability");
 TraceScopeName FsrAccumulatePassName("Renderer.FsrAccumulate");
 TraceScopeName FsrRcasPassName("Renderer.FsrRcas");
-TraceScopeName FsrGenerateReactivePassName("Renderer.FsrGenerateReactive");
 TraceScopeName FsrClearPassName("Renderer.FsrClear");
 
 // FFX 품질 모드 범위다(Ultra Performance 1/3 — Native AA 1). render 크기는 비율을 반올림한 값이라
@@ -64,18 +61,6 @@ constexpr uint32 FsrSpdStoredMips = 6;
 constexpr uint32 FsrSpdLumaMip = 5;
 // 한 지우기 pass가 지우는 view의 최대 수다(오래 사는 아홉, 매 프레임 넷, spd mip 사슬 최대 열둘).
 constexpr uint32 FsrMaxClears = 32;
-// 루트 상수 byte의 최대다(motion 준비 — 가장 큰 루트 구조체).
-constexpr uint32 FsrMaxRootBytes = sizeof(FsrPrepareMotionConstants);
-// reactive 생성 값이다(FFX 예제 기본 — scale 1, threshold 0.2, binary 0.9, tonemap·threshold·
-// 성분 max 표지, ffx_fsr3upscaler_resources.h FFX_FSR3UPSCALER_AUTOREACTIVEFLAGS_*).
-constexpr float FsrAutoReactiveScale = 1.0f;
-constexpr float FsrAutoReactiveThreshold = 0.2f;
-constexpr float FsrAutoReactiveBinaryValue = 0.9f;
-constexpr uint32 FsrAutoReactiveApplyTonemap = 1;
-constexpr uint32 FsrAutoReactiveApplyThreshold = 4;
-constexpr uint32 FsrAutoReactiveUseComponentsMax = 8;
-constexpr uint32 FsrAutoReactiveFlags =
-    FsrAutoReactiveApplyTonemap | FsrAutoReactiveApplyThreshold | FsrAutoReactiveUseComponentsMax;
 // frame info 초기값(FFX — 노출 −1, 직전 노출 1)이다.
 constexpr float FsrFrameInfoInitialExposure = -1.0f;
 constexpr float FsrFrameInfoInitialPreviousExposure = 1.0f;
@@ -93,107 +78,71 @@ const char* const FsrPersistentNames[FsrPersistentTextureCount] = {
     "FsrFrameInfo",
 };
 
-// pass 하나의 고정 정보다.
-struct FsrPassInfo {
-    const shader::ShaderTypeName* type = nullptr;
-    uint32 permutation = 0;
-    const shader::ShaderParameterLayout* layout = nullptr;
-    // 루트 상수 구조체 byte(없으면 0)다.
-    uint32 rootBytes = 0;
-    TraceScopeName* name = nullptr;
-    const char* what = "";
-};
+UpscalerComputePassInfo MakeFsrPassInfo(const shader::ShaderTypeName* type, uint32 permutation,
+                                        const shader::ShaderParameterLayout* layout,
+                                        uint32 rootBytes, TraceScopeName* name,
+                                        const char* what) noexcept {
+    UpscalerComputePassInfo info;
+    info.type = type;
+    info.permutation = permutation;
+    info.layout = layout;
+    info.rootBytes = rootBytes;
+    info.name = name;
+    info.what = what;
+    return info;
+}
 
-FsrPassInfo FsrPassInfoOf(FsrPass pass) noexcept {
-    FsrPassInfo info;
+// pass 하나의 고정 정보다(쓰기 이름은 FsrBindingNames).
+UpscalerComputePassInfo FsrPassInfoOf(FsrPass pass) noexcept {
+    UpscalerComputePassInfo info;
     switch (pass) {
-    case FsrPass::PrepareMotion:
-        info = {&FsrPrepareMotionComputeType,
-                0,
-                &shader::ShaderParameterLayoutOf<FsrPrepareMotionParameters>(),
-                sizeof(FsrPrepareMotionConstants),
-                &FsrPrepareMotionPassName,
-                "prepare motion"};
-        break;
     case FsrPass::PrepareInputs:
-        info = {&FsrPrepareInputsComputeType,
-                0,
-                &shader::ShaderParameterLayoutOf<FsrPrepareInputsParameters>(),
-                0,
-                &FsrPrepareInputsPassName,
-                "prepare inputs"};
+        info = MakeFsrPassInfo(&FsrPrepareInputsComputeType, 0,
+                               &shader::ShaderParameterLayoutOf<FsrPrepareInputsParameters>(), 0,
+                               &FsrPrepareInputsPassName, "FSR prepare inputs");
         break;
     case FsrPass::LumaPyramid:
-        info = {&FsrLumaPyramidComputeType,
-                0,
-                &shader::ShaderParameterLayoutOf<FsrLumaPyramidParameters>(),
-                sizeof(FsrSpdConstants),
-                &FsrLumaPyramidPassName,
-                "luma pyramid"};
+        info =
+            MakeFsrPassInfo(&FsrLumaPyramidComputeType, 0,
+                            &shader::ShaderParameterLayoutOf<FsrLumaPyramidParameters>(),
+                            sizeof(FsrSpdConstants), &FsrLumaPyramidPassName, "FSR luma pyramid");
         break;
     case FsrPass::ShadingChangePyramid:
-        info = {&FsrShadingChangePyramidComputeType,
-                0,
-                &shader::ShaderParameterLayoutOf<FsrShadingChangePyramidParameters>(),
-                sizeof(FsrSpdConstants),
-                &FsrShadingChangePyramidPassName,
-                "shading change pyramid"};
+        info =
+            MakeFsrPassInfo(&FsrShadingChangePyramidComputeType, 0,
+                            &shader::ShaderParameterLayoutOf<FsrShadingChangePyramidParameters>(),
+                            sizeof(FsrSpdConstants), &FsrShadingChangePyramidPassName,
+                            "FSR shading change pyramid");
         break;
     case FsrPass::ShadingChange:
-        info = {&FsrShadingChangeComputeType,
-                0,
-                &shader::ShaderParameterLayoutOf<FsrShadingChangeParameters>(),
-                0,
-                &FsrShadingChangePassName,
-                "shading change"};
+        info = MakeFsrPassInfo(&FsrShadingChangeComputeType, 0,
+                               &shader::ShaderParameterLayoutOf<FsrShadingChangeParameters>(), 0,
+                               &FsrShadingChangePassName, "FSR shading change");
         break;
     case FsrPass::PrepareReactivity:
-        info = {&FsrPrepareReactivityComputeType,
-                0,
-                &shader::ShaderParameterLayoutOf<FsrPrepareReactivityParameters>(),
-                0,
-                &FsrPrepareReactivityPassName,
-                "prepare reactivity"};
+        info = MakeFsrPassInfo(&FsrPrepareReactivityComputeType, 0,
+                               &shader::ShaderParameterLayoutOf<FsrPrepareReactivityParameters>(),
+                               0, &FsrPrepareReactivityPassName, "FSR prepare reactivity");
         break;
     case FsrPass::LumaInstability:
-        info = {&FsrLumaInstabilityComputeType,
-                0,
-                &shader::ShaderParameterLayoutOf<FsrLumaInstabilityParameters>(),
-                0,
-                &FsrLumaInstabilityPassName,
-                "luma instability"};
+        info = MakeFsrPassInfo(&FsrLumaInstabilityComputeType, 0,
+                               &shader::ShaderParameterLayoutOf<FsrLumaInstabilityParameters>(), 0,
+                               &FsrLumaInstabilityPassName, "FSR luma instability");
         break;
     case FsrPass::Accumulate:
-        info = {&FsrAccumulateComputeType,
-                0,
-                &shader::ShaderParameterLayoutOf<FsrAccumulateParameters>(),
-                0,
-                &FsrAccumulatePassName,
-                "accumulate"};
+        info = MakeFsrPassInfo(&FsrAccumulateComputeType, 0,
+                               &shader::ShaderParameterLayoutOf<FsrAccumulateParameters>(), 0,
+                               &FsrAccumulatePassName, "FSR accumulate");
         break;
     case FsrPass::AccumulateSharpen:
-        info = {&FsrAccumulateComputeType,
-                FsrApplySharpeningPermutation,
-                &shader::ShaderParameterLayoutOf<FsrAccumulateParameters>(),
-                0,
-                &FsrAccumulatePassName,
-                "accumulate (sharpen)"};
+        info = MakeFsrPassInfo(&FsrAccumulateComputeType, FsrApplySharpeningPermutation,
+                               &shader::ShaderParameterLayoutOf<FsrAccumulateParameters>(), 0,
+                               &FsrAccumulatePassName, "FSR accumulate (sharpen)");
         break;
     case FsrPass::Rcas:
-        info = {&FsrRcasComputeType,
-                0,
-                &shader::ShaderParameterLayoutOf<FsrRcasParameters>(),
-                sizeof(FsrRcasConstants),
-                &FsrRcasPassName,
-                "RCAS"};
-        break;
-    case FsrPass::GenerateReactive:
-        info = {&FsrGenerateReactiveComputeType,
-                0,
-                &shader::ShaderParameterLayoutOf<FsrGenerateReactiveParameters>(),
-                sizeof(FsrGenerateReactiveConstants),
-                &FsrGenerateReactivePassName,
-                "generate reactive"};
+        info = MakeFsrPassInfo(&FsrRcasComputeType, 0,
+                               &shader::ShaderParameterLayoutOf<FsrRcasParameters>(),
+                               sizeof(FsrRcasConstants), &FsrRcasPassName, "FSR RCAS");
         break;
     }
 
@@ -204,9 +153,6 @@ FsrPassInfo FsrPassInfoOf(FsrPass pass) noexcept {
 graphics::PipelineBindingNames FsrBindingNames(FsrPass pass) noexcept {
     graphics::PipelineBindingNames names;
     switch (pass) {
-    case FsrPass::PrepareMotion:
-        names.writableTextures[0] = "fsrMotionTarget";
-        break;
     case FsrPass::PrepareInputs:
         names.writableTextures[0] = "fsrDilatedMotionVectorsTarget";
         names.writableTextures[1] = "fsrDilatedDepthTarget";
@@ -253,89 +199,9 @@ graphics::PipelineBindingNames FsrBindingNames(FsrPass pass) noexcept {
     case FsrPass::Rcas:
         names.writableTextures[0] = "fsrUpscaledOutputTarget";
         break;
-    case FsrPass::GenerateReactive:
-        names.writableTextures[0] = "fsrAutoReactiveTarget";
-        break;
     }
 
     return names;
-}
-
-// 단계 layout이 FSR 공통 cbuffer를 선언했는가다(쓰지 않는 cbuffer는 컴파일러가 지운다 — RCAS 등).
-bool FsrDeclaresUpscalerConstants(const shader::ShaderBindingLayout& layout) noexcept {
-    const uint64 id = shader::ShaderParameterLayoutOf<FsrUpscalerConstants>().structId;
-    for (const shader::ShaderBindingResource& resource : layout.resources) {
-        if (resource.kind == shader::ShaderResourceKind::ConstantBuffer &&
-            resource.structId == id) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// FFX 셰이더의 bilinear clamp 표본(s_LinearClamp 자리)이다.
-graphics::SamplerDesc FsrLinearClampSampler() noexcept {
-    graphics::SamplerDesc sampler;
-    sampler.filter = graphics::Filter::Bilinear;
-    sampler.addressU = graphics::AddressMode::Clamp;
-    sampler.addressV = graphics::AddressMode::Clamp;
-    sampler.addressW = graphics::AddressMode::Clamp;
-    return sampler;
-}
-
-template <typename Descriptor>
-void FsrRead(GraphTextureParameter<Descriptor>& out, GraphTexture texture) noexcept {
-    out.texture = texture;
-    out.sampler = SamplerOverride::Of(FsrLinearClampSampler());
-}
-
-uint32 FsrHalf(int32 size) noexcept {
-    return math::Max(static_cast<uint32>(size) / 2, 1u);
-}
-
-Result<GraphTexture> CreateFsrTexture(RenderGraph& graph, uint32 width, uint32 height,
-                                      graphics::PixelFormat format, const char* name,
-                                      uint32 mipLevels = 1) noexcept {
-    graphics::TextureDesc desc;
-    desc.width = width;
-    desc.height = height;
-    desc.format = format;
-    desc.usage = graphics::TextureUsage::Storage;
-    desc.mipLevels = mipLevels;
-    desc.sampler = FsrLinearClampSampler();
-    return graph.CreateTexture(desc, name);
-}
-
-// CPU 값으로 채운 1 mip 샘플 텍스처다(LUT·기본 노출).
-Result<GraphTexture> CreateFsrConstantTexture(RenderGraph& graph, uint32 width,
-                                              graphics::PixelFormat format,
-                                              Span<const uint8> pixels, const char* name) noexcept {
-    graphics::TextureDesc desc;
-    desc.width = width;
-    desc.height = 1;
-    desc.format = format;
-    desc.usage = graphics::TextureUsage::Sampled;
-    desc.sampler = FsrLinearClampSampler();
-    auto texture = graph.CreateTexture(desc, name);
-    if (!texture) {
-        return texture;
-    }
-
-    if (auto uploaded = graph.UploadTexture(texture.Value(), 0, pixels); !uploaded) {
-        return Result<GraphTexture>::Failure(uploaded.Error());
-    }
-
-    return texture;
-}
-
-Result<GraphTextureView> FsrWriteView(RenderGraph& graph, GraphTexture texture,
-                                      uint32 mip = 0) noexcept {
-    graphics::TextureViewDesc desc;
-    desc.access = graphics::ViewAccess::ReadWrite;
-    desc.firstMip = mip;
-    desc.mipCount = 1;
-    return graph.CreateTextureView(texture, desc);
 }
 
 // 지우기 하나다.
@@ -358,7 +224,7 @@ Result<void> AddFsrClear(RenderGraph& graph, FsrClearList& list, GraphTexture te
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto view = FsrWriteView(graph, texture, mip);
+    auto view = UpscalerWriteView(graph, texture, mip);
     if (!view) {
         return Result<void>::Failure(view.Error());
     }
@@ -399,24 +265,11 @@ Result<void> AddFsrClearPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-// pass 람다가 값으로 잡는 기록이다.
-struct FsrPassRecord {
-    const ShaderResourceMap* resourceMap = nullptr;
-    const void* parameters = nullptr;
-    const ShaderBindingMap* constantMap = nullptr;
-    GraphConstantBuffer constants;
-    graphics::PipelineHandle pipeline;
-    uint8 root[FsrMaxRootBytes] = {};
-    uint32 rootBytes = 0;
-    ComputeGroupCount groups;
-    const char* what = "";
-    uint32* failures = nullptr;
-};
-
 } // namespace
 
 FsrUpscaler::FsrUpscaler(Allocator& allocator) noexcept
-    : allocator_(&allocator), contexts_(allocator), pendingRetire_(allocator) {
+    : allocator_(&allocator), contexts_(allocator), pendingRetire_(allocator),
+      inputPasses_(allocator) {
 }
 
 FsrUpscaler::~FsrUpscaler() = default;
@@ -469,67 +322,17 @@ Result<void> FsrUpscaler::OpenShaders(ShaderSet& set) noexcept {
     Shaders opened;
     opened.set = &set;
     opened.epoch = set.Epoch();
+    const shader::ShaderParameterLayout* constants =
+        &shader::ShaderParameterLayoutOf<FsrUpscalerConstants>();
     for (uint32 index = 0; index < FsrPassCount; ++index) {
         const FsrPass pass = static_cast<FsrPass>(index);
-        const FsrPassInfo info = FsrPassInfoOf(pass);
-        auto entry = set.FindEntry(info.type->hash, shader::NoVertexInputType, info.permutation);
-        if (!entry) {
-            if (!missingShadersLogged_) {
-                missingShadersLogged_ = true;
-                Log::Error(LogRenderer,
-                           "Renderer FSR shader {Type} (permutation {Permutation}) is not in the "
-                           "engine shader library ({Error}); cook the engine shaders for this "
-                           "format",
-                           info.type->name, info.permutation, ErrorCodeName(entry.Error()));
-            }
-
-            return Result<void>::Failure(entry.Error());
+        UpscalerComputePassInfo info = FsrPassInfoOf(pass);
+        info.bindings = FsrBindingNames(pass);
+        if (auto added =
+                opened.passes[index].Open(*allocator_, set, info, constants, missingShadersLogged_);
+            !added) {
+            return added;
         }
-
-        const shader::ShaderBindingLayout* layout = set.BindingLayout(entry.Value());
-        if (layout == nullptr) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        if (layout->rootConstantBytes > info.rootBytes) {
-            Log::Error(LogRenderer,
-                       "Renderer FSR {Pass} root constants are {Bytes} bytes but the host has "
-                       "{Expected}",
-                       info.what, layout->rootConstantBytes, info.rootBytes);
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        const shader::ShaderBindingLayout* stages[] = {layout};
-        const char* reason = nullptr;
-        opened.entries[index] = entry.Value();
-        opened.rootConstantBytes[index] = layout->rootConstantBytes != 0 ? info.rootBytes : 0;
-        opened.hasConstants[index] = FsrDeclaresUpscalerConstants(*layout);
-        if (opened.hasConstants[index]) {
-            auto map = ShaderBindingMap::Build(
-                shader::ShaderParameterLayoutOf<FsrUpscalerConstants>(), stages, &reason);
-            if (!map) {
-                Log::Error(LogRenderer, "Renderer FSR {Pass} constant map failed: {Reason}",
-                           info.what, reason != nullptr ? reason : "no reason");
-                return Result<void>::Failure(map.Error());
-            }
-
-            opened.constantMaps[index] = map.Value();
-        }
-
-        auto resourceMap = ShaderResourceMap::Build(*allocator_, *info.layout, stages,
-                                                    FsrBindingNames(pass), &reason);
-        if (!resourceMap) {
-            Log::Error(LogRenderer, "Renderer FSR {Pass} resource map failed: {Reason}", info.what,
-                       reason != nullptr ? reason : "no reason");
-            return Result<void>::Failure(resourceMap.Error());
-        }
-
-        auto owned = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
-        if (!owned) {
-            return Result<void>::Failure(owned.Error());
-        }
-
-        opened.resourceMaps[index] = Move(owned.Value());
     }
 
     shaders_ = Move(opened);
@@ -537,90 +340,6 @@ Result<void> FsrUpscaler::OpenShaders(ShaderSet& set) noexcept {
 }
 
 namespace {
-
-// pass 하나를 넣는다. parameters는 그래프 arena 값이고 root는 루트 상수 byte(없으면 빈 Span)다.
-template <typename Parameters>
-Result<void> AddFsrPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& set, uint32 entry,
-                        const ShaderResourceMap& resourceMap, const ShaderBindingMap* constantMap,
-                        GraphConstantBuffer constants, FsrPass pass, uint32 rootBytes,
-                        Span<const uint8> root, const Parameters* parameters,
-                        ComputeGroupCount groups) noexcept {
-    const FsrPassInfo info = FsrPassInfoOf(pass);
-    ComputePipelineRequest request;
-    request.set = &set;
-    request.computeEntry = entry;
-    request.state.drawConstantBytes = rootBytes;
-    request.state.bindings = FsrBindingNames(pass);
-    auto pipeline = cache.FindOrCreate(request);
-    if (!pipeline) {
-        Log::Error(LogRenderer, "Renderer FSR {Pass} pipeline could not be created: {Error}",
-                   info.what, ErrorCodeName(pipeline.Error()));
-        return Result<void>::Failure(pipeline.Error());
-    }
-
-    auto failures = graph.Arena().TryNew<uint32>(0u);
-    if (!failures) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    GraphPassAccesses accesses(graph);
-    if (auto collected = CollectGraphPassAccesses(accesses, GraphPassKind::Compute, *info.layout,
-                                                  parameters, &resourceMap);
-        !collected) {
-        return collected;
-    }
-
-    FsrPassRecord record;
-    record.resourceMap = &resourceMap;
-    record.parameters = parameters;
-    record.constantMap = constantMap;
-    record.constants = constants;
-    record.pipeline = pipeline.Value();
-    record.rootBytes = rootBytes;
-    if (rootBytes != 0) {
-        if (root.Size() != rootBytes) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        platform::MemoryCopy(record.root, root.Data(), rootBytes);
-    }
-
-    record.groups = groups;
-    record.what = info.what;
-    record.failures = failures.Value();
-    auto added = graph.AddPass(
-        *info.name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
-        [record](GraphPassContext& context) noexcept {
-            graphics::CommandContext& commands = context.Commands();
-            commands.SetPipeline(record.pipeline);
-            const char* failed = nullptr;
-            if (!context.SetParameters(*record.resourceMap,
-                                       static_cast<const Parameters*>(record.parameters))) {
-                failed = "resources";
-            } else if (record.constantMap != nullptr &&
-                       !context.SetConstants(*record.constantMap, record.constants)) {
-                failed = "constants";
-            } else if (record.rootBytes != 0 && !commands.SetDrawConstants(Span<const uint8>(
-                                                    record.root, record.rootBytes))) {
-                failed = "root constants";
-            }
-
-            if (failed != nullptr) {
-                // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 출력은 정의되지 않는다).
-                if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
-                    Log::Error(LogRenderer,
-                               "Renderer FSR {Pass} could not bind its {What}; the pass does "
-                               "nothing",
-                               record.what, failed);
-                }
-
-                return;
-            }
-
-            commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
-        });
-    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
-}
 
 template <typename Constants>
 Span<const uint8> FsrRootBytes(const Constants& constants) noexcept {
@@ -768,9 +487,9 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
                                   kind == FsrPersistentTexture::InternalUpscaled1;
             const bool single = kind == FsrPersistentTexture::FrameInfo;
             auto created =
-                CreateFsrTexture(graph, single ? 1u : (upscaled ? upscaleWidth : maxWidth),
-                                 single ? 1u : (upscaled ? upscaleHeight : maxHeight),
-                                 formats[index], FsrPersistentNames[index]);
+                CreateUpscalerTexture(graph, single ? 1u : (upscaled ? upscaleWidth : maxWidth),
+                                      single ? 1u : (upscaled ? upscaleHeight : maxHeight),
+                                      formats[index], FsrPersistentNames[index]);
             if (!created) {
                 return ResultType::Failure(created.Error());
             }
@@ -801,33 +520,33 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
     spdDesc.width = halfWidth;
     spdDesc.height = halfHeight;
     const uint32 spdMipCount = graphics::TextureFullMipCount(spdDesc);
-    auto motion = CreateFsrTexture(graph, maxWidth, maxHeight, FsrMotionFormat, "FsrMotion");
     auto dilatedMotion =
-        CreateFsrTexture(graph, maxWidth, maxHeight, FsrMotionFormat, "FsrDilatedMotion");
+        CreateUpscalerTexture(graph, maxWidth, maxHeight, FsrMotionFormat, "FsrDilatedMotion");
     auto dilatedDepth =
-        CreateFsrTexture(graph, maxWidth, maxHeight, FsrDilatedDepthFormat, "FsrDilatedDepth");
-    auto reconstructed = CreateFsrTexture(graph, maxWidth, maxHeight, FsrReconstructedDepthFormat,
-                                          "FsrReconstructedPreviousNearestDepth");
+        CreateUpscalerTexture(graph, maxWidth, maxHeight, FsrDilatedDepthFormat, "FsrDilatedDepth");
+    auto reconstructed =
+        CreateUpscalerTexture(graph, maxWidth, maxHeight, FsrReconstructedDepthFormat,
+                              "FsrReconstructedPreviousNearestDepth");
     auto farthestDepth =
-        CreateFsrTexture(graph, maxWidth, maxHeight, FsrHalfFormat, "FsrFarthestDepth");
+        CreateUpscalerTexture(graph, maxWidth, maxHeight, FsrHalfFormat, "FsrFarthestDepth");
     auto farthestDepthMip1 =
-        CreateFsrTexture(graph, halfWidth, halfHeight, FsrHalfFormat, "FsrFarthestDepthMip1");
+        CreateUpscalerTexture(graph, halfWidth, halfHeight, FsrHalfFormat, "FsrFarthestDepthMip1");
     auto lumaInstability =
-        CreateFsrTexture(graph, maxWidth, maxHeight, FsrHalfFormat, "FsrLumaInstability");
-    auto spdMips =
-        CreateFsrTexture(graph, halfWidth, halfHeight, FsrSpdMipsFormat, "FsrSpdMips", spdMipCount);
-    auto spdAtomic = CreateFsrTexture(graph, 1, 1, FsrAtomicFormat, "FsrSpdAtomic");
+        CreateUpscalerTexture(graph, maxWidth, maxHeight, FsrHalfFormat, "FsrLumaInstability");
+    auto spdMips = CreateUpscalerTexture(graph, halfWidth, halfHeight, FsrSpdMipsFormat,
+                                         "FsrSpdMips", spdMipCount);
+    auto spdAtomic = CreateUpscalerTexture(graph, 1, 1, FsrAtomicFormat, "FsrSpdAtomic");
     auto shadingChange =
-        CreateFsrTexture(graph, halfWidth, halfHeight, FsrMaskFormat, "FsrShadingChange");
+        CreateUpscalerTexture(graph, halfWidth, halfHeight, FsrMaskFormat, "FsrShadingChange");
     auto newLocks =
-        CreateFsrTexture(graph, upscaleWidth, upscaleHeight, FsrMaskFormat, "FsrNewLocks");
-    auto reactiveMasks = CreateFsrTexture(graph, maxWidth, maxHeight, FsrReactiveMasksFormat,
-                                          "FsrDilatedReactiveMasks");
-    auto output = CreateFsrTexture(graph, upscaleWidth, upscaleHeight, FsrUpscaledFormat,
-                                   "FsrUpscaledOutput");
-    if (!motion || !dilatedMotion || !dilatedDepth || !reconstructed || !farthestDepth ||
-        !farthestDepthMip1 || !lumaInstability || !spdMips || !spdAtomic || !shadingChange ||
-        !newLocks || !reactiveMasks || !output) {
+        CreateUpscalerTexture(graph, upscaleWidth, upscaleHeight, FsrMaskFormat, "FsrNewLocks");
+    auto reactiveMasks = CreateUpscalerTexture(graph, maxWidth, maxHeight, FsrReactiveMasksFormat,
+                                               "FsrDilatedReactiveMasks");
+    auto output = CreateUpscalerTexture(graph, upscaleWidth, upscaleHeight, FsrUpscaledFormat,
+                                        "FsrUpscaledOutput");
+    if (!dilatedMotion || !dilatedDepth || !reconstructed || !farthestDepth || !farthestDepthMip1 ||
+        !lumaInstability || !spdMips || !spdAtomic || !shadingChange || !newLocks ||
+        !reactiveMasks || !output) {
         return ResultType::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -839,7 +558,7 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
     }
 
     const float zeroExposure[4] = {};
-    auto lanczosLut = CreateFsrConstantTexture(
+    auto lanczosLut = CreateUpscalerConstantTexture(
         graph, FsrLanczosLutWidth, FsrLanczosLutFormat,
         Span<const uint8>(reinterpret_cast<const uint8*>(lutPixels), sizeof(lutPixels)),
         "FsrLanczosLut");
@@ -853,22 +572,27 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
     const uint32 extentHeight = static_cast<uint32>(inputs.colorExtent.y);
     GraphTexture reactive = inputs.reactiveMask;
     GraphTexture transparency = inputs.transparencyMask;
-    GraphTexture autoReactive{};
     GraphTexture defaultMask{};
     if (reactive.IsNull() && !inputs.preTranslucencyColor.IsNull()) {
-        auto made =
-            CreateFsrTexture(graph, extentWidth, extentHeight, FsrMaskFormat, "FsrAutoReactive");
+        // reactive 생성(FFX ffxFsr3UpscalerContextGenerateReactiveMask — dispatch 앞, 공용 입력
+        // pass)이다.
+        UpscalerInputPasses::ReactiveInputs reactiveInputs;
+        reactiveInputs.preTranslucencyColor = inputs.preTranslucencyColor;
+        reactiveInputs.color = inputs.color;
+        reactiveInputs.rectMin = inputs.colorRectMin;
+        reactiveInputs.renderSize = inputs.renderSize;
+        reactiveInputs.extent = inputs.colorExtent;
+        auto made = inputPasses_.AddReactiveMask(graph, cache, set, reactiveInputs);
         if (!made) {
             return ResultType::Failure(made.Error());
         }
 
-        autoReactive = made.Value();
-        reactive = autoReactive;
+        reactive = made.Value();
     }
 
     if (reactive.IsNull() || transparency.IsNull()) {
-        auto made =
-            CreateFsrTexture(graph, extentWidth, extentHeight, FsrMaskFormat, "FsrDefaultMask");
+        auto made = CreateUpscalerTexture(graph, extentWidth, extentHeight, FsrMaskFormat,
+                                          "FsrDefaultMask");
         if (!made) {
             return ResultType::Failure(made.Error());
         }
@@ -878,12 +602,10 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
         transparency = transparency.IsNull() ? defaultMask : transparency;
     }
 
-    // 노출이 없으면 1×1 값 0(FFX 기본 — 셰이더가 1로 읽는다)이다. velocity가 없는 view의 자리도
-    // 같은 텍스처다(motion 준비는 flags로 읽지 않는다).
+    // 노출이 없으면 1×1 값 0(FFX 기본 — 셰이더가 1로 읽는다)이다.
     GraphTexture exposure = inputs.exposure;
-    GraphTexture velocity = inputs.motion;
-    if (exposure.IsNull() || velocity.IsNull()) {
-        auto defaultExposure = CreateFsrConstantTexture(
+    if (exposure.IsNull()) {
+        auto defaultExposure = CreateUpscalerConstantTexture(
             graph, 1, PostExposureFormat,
             Span<const uint8>(reinterpret_cast<const uint8*>(zeroExposure), sizeof(zeroExposure)),
             "FsrDefaultExposure");
@@ -891,8 +613,20 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
             return ResultType::Failure(defaultExposure.Error());
         }
 
-        exposure = exposure.IsNull() ? defaultExposure.Value() : exposure;
-        velocity = velocity.IsNull() ? defaultExposure.Value() : velocity;
+        exposure = defaultExposure.Value();
+    }
+
+    // motion 준비(공용 입력 pass — context 최대 render 크기 텍스처)다.
+    UpscalerInputPasses::MotionInputs motionInputs;
+    motionInputs.depth = inputs.depth;
+    motionInputs.velocity = inputs.motion;
+    motionInputs.rectMin = inputs.colorRectMin;
+    motionInputs.renderSize = inputs.renderSize;
+    motionInputs.textureSize = context->maxRenderSize;
+    motionInputs.clipToPrevClip = inputs.clipToPrevClip;
+    auto motion = inputPasses_.AddMotion(graph, cache, set, motionInputs);
+    if (!motion) {
+        return ResultType::Failure(motion.Error());
     }
 
     // 상수(FFX fsr3upscalerDispatch 식 — 성공한 뒤 context에 넣는다).
@@ -977,35 +711,34 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
     }
 
     // 쓰기 view다.
-    auto motionWrite = FsrWriteView(graph, motion.Value());
-    auto dilatedMotionWrite = FsrWriteView(graph, dilatedMotion.Value());
-    auto dilatedDepthWrite = FsrWriteView(graph, dilatedDepth.Value());
-    auto reconstructedWrite = FsrWriteView(graph, reconstructed.Value());
-    auto farthestDepthWrite = FsrWriteView(graph, farthestDepth.Value());
-    auto lumaWrite = FsrWriteView(graph, lumaCurrent);
-    auto atomicWrite = FsrWriteView(graph, spdAtomic.Value());
-    auto frameInfoWrite = FsrWriteView(graph, frameInfo);
-    auto farthestMip1Write = FsrWriteView(graph, farthestDepthMip1.Value());
-    auto shadingChangeWrite = FsrWriteView(graph, shadingChange.Value());
-    auto reactiveMasksWrite = FsrWriteView(graph, reactiveMasks.Value());
-    auto newLocksWrite = FsrWriteView(graph, newLocks.Value());
-    auto accumulationWriteView = FsrWriteView(graph, accumulationWrite);
-    auto lumaHistoryWriteView = FsrWriteView(graph, lumaHistoryWrite);
-    auto lumaInstabilityWrite = FsrWriteView(graph, lumaInstability.Value());
-    auto upscaledWriteView = FsrWriteView(graph, upscaledWrite);
-    auto outputWrite = FsrWriteView(graph, output.Value());
+    auto dilatedMotionWrite = UpscalerWriteView(graph, dilatedMotion.Value());
+    auto dilatedDepthWrite = UpscalerWriteView(graph, dilatedDepth.Value());
+    auto reconstructedWrite = UpscalerWriteView(graph, reconstructed.Value());
+    auto farthestDepthWrite = UpscalerWriteView(graph, farthestDepth.Value());
+    auto lumaWrite = UpscalerWriteView(graph, lumaCurrent);
+    auto atomicWrite = UpscalerWriteView(graph, spdAtomic.Value());
+    auto frameInfoWrite = UpscalerWriteView(graph, frameInfo);
+    auto farthestMip1Write = UpscalerWriteView(graph, farthestDepthMip1.Value());
+    auto shadingChangeWrite = UpscalerWriteView(graph, shadingChange.Value());
+    auto reactiveMasksWrite = UpscalerWriteView(graph, reactiveMasks.Value());
+    auto newLocksWrite = UpscalerWriteView(graph, newLocks.Value());
+    auto accumulationWriteView = UpscalerWriteView(graph, accumulationWrite);
+    auto lumaHistoryWriteView = UpscalerWriteView(graph, lumaHistoryWrite);
+    auto lumaInstabilityWrite = UpscalerWriteView(graph, lumaInstability.Value());
+    auto upscaledWriteView = UpscalerWriteView(graph, upscaledWrite);
+    auto outputWrite = UpscalerWriteView(graph, output.Value());
     Result<GraphTextureView> spdMipWrites[FsrSpdStoredMips] = {
-        FsrWriteView(graph, spdMips.Value(), 0), FsrWriteView(graph, spdMips.Value(), 1),
-        FsrWriteView(graph, spdMips.Value(), 2), FsrWriteView(graph, spdMips.Value(), 3),
-        FsrWriteView(graph, spdMips.Value(), 4), FsrWriteView(graph, spdMips.Value(), 5),
+        UpscalerWriteView(graph, spdMips.Value(), 0), UpscalerWriteView(graph, spdMips.Value(), 1),
+        UpscalerWriteView(graph, spdMips.Value(), 2), UpscalerWriteView(graph, spdMips.Value(), 3),
+        UpscalerWriteView(graph, spdMips.Value(), 4), UpscalerWriteView(graph, spdMips.Value(), 5),
     };
     graphics::TextureViewDesc spdReadDesc;
     auto spdRead = graph.CreateTextureView(spdMips.Value(), spdReadDesc);
-    if (!motionWrite || !dilatedMotionWrite || !dilatedDepthWrite || !reconstructedWrite ||
-        !farthestDepthWrite || !lumaWrite || !atomicWrite || !frameInfoWrite ||
-        !farthestMip1Write || !shadingChangeWrite || !reactiveMasksWrite || !newLocksWrite ||
-        !accumulationWriteView || !lumaHistoryWriteView || !lumaInstabilityWrite ||
-        !upscaledWriteView || !outputWrite || !spdRead) {
+    if (!dilatedMotionWrite || !dilatedDepthWrite || !reconstructedWrite || !farthestDepthWrite ||
+        !lumaWrite || !atomicWrite || !frameInfoWrite || !farthestMip1Write ||
+        !shadingChangeWrite || !reactiveMasksWrite || !newLocksWrite || !accumulationWriteView ||
+        !lumaHistoryWriteView || !lumaInstabilityWrite || !upscaledWriteView || !outputWrite ||
+        !spdRead) {
         return ResultType::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -1015,7 +748,6 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
         }
     }
 
-    auto* prepareMotion = graph.AllocateParameters<FsrPrepareMotionParameters>();
     auto* prepareInputs = graph.AllocateParameters<FsrPrepareInputsParameters>();
     auto* lumaPyramid = graph.AllocateParameters<FsrLumaPyramidParameters>();
     auto* shadingPyramid = graph.AllocateParameters<FsrShadingChangePyramidParameters>();
@@ -1024,9 +756,9 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
     auto* instability = graph.AllocateParameters<FsrLumaInstabilityParameters>();
     auto* accumulate = graph.AllocateParameters<FsrAccumulateParameters>();
     auto* rcas = graph.AllocateParameters<FsrRcasParameters>();
-    if (prepareMotion == nullptr || prepareInputs == nullptr || lumaPyramid == nullptr ||
-        shadingPyramid == nullptr || shading == nullptr || reactivity == nullptr ||
-        instability == nullptr || accumulate == nullptr || rcas == nullptr) {
+    if (prepareInputs == nullptr || lumaPyramid == nullptr || shadingPyramid == nullptr ||
+        shading == nullptr || reactivity == nullptr || instability == nullptr ||
+        accumulate == nullptr || rcas == nullptr) {
         return ResultType::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -1049,37 +781,27 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
     spdConstants.size = {static_cast<uint32>(inputs.renderSize.x),
                          static_cast<uint32>(inputs.renderSize.y), 0u, 0u};
 
-    FsrPrepareMotionConstants motionConstants;
-    motionConstants.rect = {inputs.colorRectMin.x, inputs.colorRectMin.y, inputs.renderSize.x,
-                            inputs.renderSize.y};
-    motionConstants.flags = {inputs.motion.IsNull() ? 0u : 1u, 0u, 0u, 0u};
-    motionConstants.clipToPrevClip = ToShaderMatrix(inputs.clipToPrevClip);
-
     // 파라미터다(읽기는 bilinear clamp 짝 샘플러 — FFX s_LinearClamp).
-    FsrRead(prepareMotion->sceneDepth, inputs.depth);
-    FsrRead(prepareMotion->sceneVelocity, velocity);
-    prepareMotion->fsrMotionTarget.view = motionWrite.Value();
-
-    FsrRead(prepareInputs->fsrInputMotionVectors, motion.Value());
-    FsrRead(prepareInputs->fsrInputDepth, inputs.depth);
-    FsrRead(prepareInputs->fsrInputColor, inputs.color);
+    UpscalerRead(prepareInputs->fsrInputMotionVectors, motion.Value());
+    UpscalerRead(prepareInputs->fsrInputDepth, inputs.depth);
+    UpscalerRead(prepareInputs->fsrInputColor, inputs.color);
     prepareInputs->fsrDilatedMotionVectorsTarget.view = dilatedMotionWrite.Value();
     prepareInputs->fsrDilatedDepthTarget.view = dilatedDepthWrite.Value();
     prepareInputs->fsrReconstructedPreviousNearestDepthTarget.view = reconstructedWrite.Value();
     prepareInputs->fsrFarthestDepthTarget.view = farthestDepthWrite.Value();
     prepareInputs->fsrCurrentLumaTarget.view = lumaWrite.Value();
 
-    FsrRead(lumaPyramid->fsrCurrentLuma, lumaCurrent);
-    FsrRead(lumaPyramid->fsrFarthestDepth, farthestDepth.Value());
+    UpscalerRead(lumaPyramid->fsrCurrentLuma, lumaCurrent);
+    UpscalerRead(lumaPyramid->fsrFarthestDepth, farthestDepth.Value());
     lumaPyramid->fsrSpdGlobalAtomicTarget.view = atomicWrite.Value();
     lumaPyramid->fsrFrameInfoTarget.view = frameInfoWrite.Value();
     lumaPyramid->fsrSpdMip5Target.view = spdMipWrites[FsrSpdLumaMip].Value();
     lumaPyramid->fsrFarthestDepthMip1Target.view = farthestMip1Write.Value();
 
-    FsrRead(shadingPyramid->fsrCurrentLuma, lumaCurrent);
-    FsrRead(shadingPyramid->fsrPreviousLuma, lumaPrevious);
-    FsrRead(shadingPyramid->fsrDilatedMotionVectors, dilatedMotion.Value());
-    FsrRead(shadingPyramid->fsrInputExposure, exposure);
+    UpscalerRead(shadingPyramid->fsrCurrentLuma, lumaCurrent);
+    UpscalerRead(shadingPyramid->fsrPreviousLuma, lumaPrevious);
+    UpscalerRead(shadingPyramid->fsrDilatedMotionVectors, dilatedMotion.Value());
+    UpscalerRead(shadingPyramid->fsrInputExposure, exposure);
     shadingPyramid->fsrSpdGlobalAtomicTarget.view = atomicWrite.Value();
     shadingPyramid->fsrSpdMip0Target.view = spdMipWrites[0].Value();
     shadingPyramid->fsrSpdMip1Target.view = spdMipWrites[1].Value();
@@ -1089,96 +811,61 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
     shadingPyramid->fsrSpdMip5Target.view = spdMipWrites[5].Value();
 
     shading->fsrSpdMips.view = spdRead.Value();
-    shading->fsrSpdMips.sampler = SamplerOverride::Of(FsrLinearClampSampler());
+    shading->fsrSpdMips.sampler = SamplerOverride::Of(UpscalerLinearClampSampler());
     shading->fsrShadingChangeTarget.view = shadingChangeWrite.Value();
 
-    FsrRead(reactivity->fsrReconstructedPreviousNearestDepth, reconstructed.Value());
-    FsrRead(reactivity->fsrDilatedMotionVectors, dilatedMotion.Value());
-    FsrRead(reactivity->fsrDilatedDepth, dilatedDepth.Value());
-    FsrRead(reactivity->fsrReactiveMask, reactive);
-    FsrRead(reactivity->fsrTransparencyAndCompositionMask, transparency);
-    FsrRead(reactivity->fsrAccumulation, accumulationRead);
-    FsrRead(reactivity->fsrShadingChange, shadingChange.Value());
-    FsrRead(reactivity->fsrCurrentLuma, lumaCurrent);
-    FsrRead(reactivity->fsrInputExposure, exposure);
+    UpscalerRead(reactivity->fsrReconstructedPreviousNearestDepth, reconstructed.Value());
+    UpscalerRead(reactivity->fsrDilatedMotionVectors, dilatedMotion.Value());
+    UpscalerRead(reactivity->fsrDilatedDepth, dilatedDepth.Value());
+    UpscalerRead(reactivity->fsrReactiveMask, reactive);
+    UpscalerRead(reactivity->fsrTransparencyAndCompositionMask, transparency);
+    UpscalerRead(reactivity->fsrAccumulation, accumulationRead);
+    UpscalerRead(reactivity->fsrShadingChange, shadingChange.Value());
+    UpscalerRead(reactivity->fsrCurrentLuma, lumaCurrent);
+    UpscalerRead(reactivity->fsrInputExposure, exposure);
     reactivity->fsrDilatedReactiveMasksTarget.view = reactiveMasksWrite.Value();
     reactivity->fsrNewLocksTarget.view = newLocksWrite.Value();
     reactivity->fsrAccumulationTarget.view = accumulationWriteView.Value();
 
-    FsrRead(instability->fsrInputExposure, exposure);
-    FsrRead(instability->fsrDilatedReactiveMasks, reactiveMasks.Value());
-    FsrRead(instability->fsrDilatedMotionVectors, dilatedMotion.Value());
-    FsrRead(instability->fsrFrameInfo, frameInfo);
-    FsrRead(instability->fsrLumaHistory, lumaHistoryRead);
-    FsrRead(instability->fsrFarthestDepthMip1, farthestDepthMip1.Value());
-    FsrRead(instability->fsrCurrentLuma, lumaCurrent);
+    UpscalerRead(instability->fsrInputExposure, exposure);
+    UpscalerRead(instability->fsrDilatedReactiveMasks, reactiveMasks.Value());
+    UpscalerRead(instability->fsrDilatedMotionVectors, dilatedMotion.Value());
+    UpscalerRead(instability->fsrFrameInfo, frameInfo);
+    UpscalerRead(instability->fsrLumaHistory, lumaHistoryRead);
+    UpscalerRead(instability->fsrFarthestDepthMip1, farthestDepthMip1.Value());
+    UpscalerRead(instability->fsrCurrentLuma, lumaCurrent);
     instability->fsrLumaHistoryTarget.view = lumaHistoryWriteView.Value();
     instability->fsrLumaInstabilityTarget.view = lumaInstabilityWrite.Value();
 
-    FsrRead(accumulate->fsrInputExposure, exposure);
-    FsrRead(accumulate->fsrDilatedReactiveMasks, reactiveMasks.Value());
-    FsrRead(accumulate->fsrDilatedMotionVectors, dilatedMotion.Value());
-    FsrRead(accumulate->fsrInternalUpscaled, upscaledRead);
-    FsrRead(accumulate->fsrLanczosLut, lanczosLut.Value());
-    FsrRead(accumulate->fsrFarthestDepthMip1, farthestDepthMip1.Value());
-    FsrRead(accumulate->fsrCurrentLuma, lumaCurrent);
-    FsrRead(accumulate->fsrLumaInstability, lumaInstability.Value());
-    FsrRead(accumulate->fsrInputColor, inputs.color);
+    UpscalerRead(accumulate->fsrInputExposure, exposure);
+    UpscalerRead(accumulate->fsrDilatedReactiveMasks, reactiveMasks.Value());
+    UpscalerRead(accumulate->fsrDilatedMotionVectors, dilatedMotion.Value());
+    UpscalerRead(accumulate->fsrInternalUpscaled, upscaledRead);
+    UpscalerRead(accumulate->fsrLanczosLut, lanczosLut.Value());
+    UpscalerRead(accumulate->fsrFarthestDepthMip1, farthestDepthMip1.Value());
+    UpscalerRead(accumulate->fsrCurrentLuma, lumaCurrent);
+    UpscalerRead(accumulate->fsrLumaInstability, lumaInstability.Value());
+    UpscalerRead(accumulate->fsrInputColor, inputs.color);
     accumulate->fsrInternalUpscaledTarget.view = upscaledWriteView.Value();
     accumulate->fsrNewLocksTarget.view = newLocksWrite.Value();
     if (!sharpen) {
         accumulate->fsrUpscaledOutputTarget.view = outputWrite.Value();
     }
 
-    FsrRead(rcas->fsrInputExposure, exposure);
-    FsrRead(rcas->fsrRcasInput, upscaledWrite);
+    UpscalerRead(rcas->fsrInputExposure, exposure);
+    UpscalerRead(rcas->fsrRcasInput, upscaledWrite);
     rcas->fsrUpscaledOutputTarget.view = outputWrite.Value();
     FsrRcasConstants rcasConstants;
     rcasConstants.config = FsrRcasConfig(inputs.sharpness);
 
-    // reactive 생성(FFX ffxFsr3UpscalerContextGenerateReactiveMask — dispatch 앞)이다.
-    FsrGenerateReactiveConstants reactiveConstants;
-    reactiveConstants.factors = {FsrAutoReactiveScale, FsrAutoReactiveThreshold,
-                                 FsrAutoReactiveBinaryValue, 0.0f};
-    reactiveConstants.flags = {FsrAutoReactiveFlags, 0u, 0u, 0u};
-    FsrGenerateReactiveParameters* generate = nullptr;
-    if (!autoReactive.IsNull()) {
-        auto reactiveWrite = FsrWriteView(graph, autoReactive);
-        generate = graph.AllocateParameters<FsrGenerateReactiveParameters>();
-        if (!reactiveWrite || generate == nullptr) {
-            return ResultType::Failure(ErrorCode::OutOfMemory);
-        }
-
-        FsrRead(generate->fsrOpaqueOnly, inputs.preTranslucencyColor);
-        FsrRead(generate->fsrInputColor, inputs.color);
-        generate->fsrAutoReactiveTarget.view = reactiveWrite.Value();
-    }
-
-    // dispatch(FFX 순서 — reactive 생성·motion 준비가 앞에 선다).
-    const auto add = [&](FsrPass pass, Span<const uint8> root, const auto* parameters,
+    // dispatch(FFX 순서 — reactive 생성·motion 준비는 위 공용 입력 pass가 앞에 넣었다).
+    const auto add = [&](FsrPass pass, Span<const uint8> root, const void* parameters,
                          ComputeGroupCount groups) noexcept {
-        const uint32 index = static_cast<uint32>(pass);
-        return AddFsrPass(graph, cache, set, shaders_.entries[index], *shaders_.resourceMaps[index],
-                          shaders_.hasConstants[index] ? &shaders_.constantMaps[index] : nullptr,
-                          constants.Value(), pass, shaders_.rootConstantBytes[index], root,
-                          parameters, groups);
+        return shaders_.passes[static_cast<uint32>(pass)].Add(graph, cache, constants.Value(), root,
+                                                              parameters, groups);
     };
     const Span<const uint8> noRoot;
-    Result<void> added = Result<void>::Success();
-    if (generate != nullptr) {
-        added =
-            add(FsrPass::GenerateReactive, FsrRootBytes(reactiveConstants), generate, renderGroups);
-    }
-
-    if (added) {
-        added =
-            add(FsrPass::PrepareMotion, FsrRootBytes(motionConstants), prepareMotion, renderGroups);
-    }
-
-    if (added) {
-        added = add(FsrPass::PrepareInputs, noRoot, prepareInputs, renderGroups);
-    }
-
+    Result<void> added = add(FsrPass::PrepareInputs, noRoot, prepareInputs, renderGroups);
     if (added) {
         added = add(FsrPass::LumaPyramid, FsrRootBytes(spdConstants), lumaPyramid, spdGroups);
     }
@@ -1265,6 +952,7 @@ void FsrUpscaler::ReleaseAll() noexcept {
     }
 
     shaders_ = Shaders{};
+    inputPasses_.Reset();
 }
 
 void FsrUpscaler::TakeRetiredHandles(Array<RenderHandle>& retired) noexcept {

@@ -152,7 +152,7 @@ void RendererLaneScenes::RegisterPluginUpscalers(graphics::Device& device) noexc
             continue;
         }
 
-        auto made = factory(allocator_);
+        auto made = factory(allocator_, device);
         if (!made) {
             Log::Error(LogRenderer,
                        "The temporal upscaler plugin for method {Method} could not be created: "

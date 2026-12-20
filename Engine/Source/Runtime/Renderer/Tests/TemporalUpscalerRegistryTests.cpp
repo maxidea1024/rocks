@@ -1,6 +1,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Graphics/Device.h>
 #include <RenderData/PostSettings.h>
 #include <Renderer/TemporalUpscalerAdapter.h>
 #include <Renderer/TemporalUpscalerRegistry.h>
@@ -16,11 +17,11 @@ using namespace rocks::render;
 
 namespace {
 
-Result<UniquePtr<TemporalUpscalerAdapter>> FirstFactory(Allocator&) noexcept {
+Result<UniquePtr<TemporalUpscalerAdapter>> FirstFactory(Allocator&, graphics::Device&) noexcept {
     return Result<UniquePtr<TemporalUpscalerAdapter>>::Failure(ErrorCode::Unsupported);
 }
 
-Result<UniquePtr<TemporalUpscalerAdapter>> SecondFactory(Allocator&) noexcept {
+Result<UniquePtr<TemporalUpscalerAdapter>> SecondFactory(Allocator&, graphics::Device&) noexcept {
     return Result<UniquePtr<TemporalUpscalerAdapter>>::Failure(ErrorCode::NotFound);
 }
 

@@ -73,13 +73,25 @@ ResolveTemporalUpscaler(const PostSettings& post, const TemporalUpscalerAvailabi
 // 값은 0이다.
 ROCKS_RENDERER_API float FsrUpscaleRatio(UpscalerQualityMode mode) noexcept;
 
+// DLSS 품질 모드의 출력 ÷ render 비율이다(50.7절 UP3d — DLSS Programming Guide 3.7.2 고정 표:
+// NativeAA(DLAA) 1, Quality 1.5, Balanced 1.724, Performance 2, UltraPerformance 3). Custom·알
+// 수 없는 값은 0이다.
+ROCKS_RENDERER_API float DlssUpscaleRatio(UpscalerQualityMode mode) noexcept;
+
 // 품질 모드의 화면 비율(render ÷ 출력)이다(50.5절 4). 오류: Custom InvalidArgument(호출자가 화면
-// 비율을 쓴다), Builtin에 Custom 아닌 모드 Unsupported, DLSS·XeSS NotFound(UP3·UP4가 SDK 질의
-// 값을 준다), 알 수 없는 방식·모드 InvalidArgument.
+// 비율을 쓴다), Builtin에 Custom 아닌 모드 Unsupported, XeSS NotFound(UP4가 SDK 질의 값을
+// 준다), 알 수 없는 방식·모드 InvalidArgument. DLSS는 DlssUpscaleRatio 표다.
 //   TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Fsr, UpscalerQualityMode::Performance)
 //       → 0.5
 ROCKS_RENDERER_API Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,
                                                                  UpscalerQualityMode mode) noexcept;
+
+// fraction(render ÷ 출력)에 가장 가까운 품질 모드다(50.7절 UP3d — 어댑터가 SDK 품질 값을 고른다).
+// 거리가 같으면 품질이 높은(비율이 작은) 모드다. 오류: fraction이 (0, 1] 밖·NaN
+// InvalidArgument, 그 밖은 TemporalUpscalerQualityFraction의 오류(Builtin Unsupported 등).
+//   NearestUpscalerQualityMode(TemporalUpscalerMethod::Dlss, 0.6f) → Balanced(1/1.724 ≈ 0.58)
+ROCKS_RENDERER_API Result<UpscalerQualityMode>
+NearestUpscalerQualityMode(TemporalUpscalerMethod method, float fraction) noexcept;
 
 // 방식·이유의 로그 이름이다("Builtin"·"Fsr"·"Dlss"·"XeSS", "NotRegistered" 등).
 ROCKS_RENDERER_API const char* TemporalUpscalerMethodName(TemporalUpscalerMethod method) noexcept;

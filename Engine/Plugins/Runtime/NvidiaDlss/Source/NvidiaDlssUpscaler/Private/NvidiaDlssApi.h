@@ -1,0 +1,58 @@
+#pragma once
+
+// NVIDIA NGX SDK 헤더를 들이는 한 자리다(Docs/Design/Renderer 50.7절 UP3d — SDK는 ThirdParty 모듈
+// NvidiaDlss가 사용자 저장소에서 준다). nvsdk_ngx_defs_vk.h가 Vulkan 타입을 쓰므로 vulkan_core.h가
+// 먼저다(순서를 바꾸지 않는다). D3D 타입은 nvsdk_ngx.h가 앞선 선언만 하므로 D3D 헤더는 들이지
+// 않는다(이 모듈은 native 포인터를 넘기기만 한다).
+#include <vulkan/vulkan_core.h>
+
+#include <nvsdk_ngx.h>
+#include <nvsdk_ngx_helpers.h>
+#include <nvsdk_ngx_vk.h>
+#include <nvsdk_ngx_helpers_vk.h>
+
+#include <Base/Types.h>
+
+#include "NvidiaDlssSettings.h"
+
+namespace rocks::dlss {
+
+// NGX 기능 공통 정보다(feature DLL 검색 경로 = 자료 경로). NGX 초기화와 Vulkan 확장 질의가 같이
+// 쓴다. 자기 칸을 가리키므로 복사하지 않고, identity보다 오래 살지 않는다.
+struct NvidiaDlssCommonInfo {
+    explicit NvidiaDlssCommonInfo(const NvidiaDlssIdentity& identity) noexcept
+        : path(identity.dataPath) {
+        info.PathListInfo.Path = &path;
+        info.PathListInfo.Length = 1;
+    }
+
+    NvidiaDlssCommonInfo(const NvidiaDlssCommonInfo&) = delete;
+    NvidiaDlssCommonInfo& operator=(const NvidiaDlssCommonInfo&) = delete;
+
+    const wchar_t* path = nullptr;
+    NVSDK_NGX_FeatureCommonInfo info{};
+};
+
+// DLSS Super Resolution 기능 질의 정보다(project id 신원 —
+// NGX_VULKAN_GetFeature*ExtensionRequirements).
+inline NVSDK_NGX_FeatureDiscoveryInfo
+MakeNvidiaDlssDiscovery(const NvidiaDlssIdentity& identity,
+                        const NvidiaDlssCommonInfo& common) noexcept {
+    NVSDK_NGX_FeatureDiscoveryInfo discovery{};
+    discovery.SDKVersion = NVSDK_NGX_Version_API;
+    discovery.FeatureID = NVSDK_NGX_Feature_SuperSampling;
+    discovery.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id;
+    discovery.Identifier.v.ProjectDesc.ProjectId = identity.projectId;
+    discovery.Identifier.v.ProjectDesc.EngineType = NVSDK_NGX_ENGINE_TYPE_CUSTOM;
+    discovery.Identifier.v.ProjectDesc.EngineVersion = identity.engineVersion;
+    discovery.ApplicationDataPath = identity.dataPath;
+    discovery.FeatureInfo = &common.info;
+    return discovery;
+}
+
+// NGX 결과 코드의 로그 값이다.
+inline uint32 NgxResultCode(NVSDK_NGX_Result result) noexcept {
+    return static_cast<uint32>(result);
+}
+
+} // namespace rocks::dlss

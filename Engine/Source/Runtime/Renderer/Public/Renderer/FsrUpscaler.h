@@ -11,6 +11,8 @@
 #include <RenderBase/ShaderResourceMap.h>
 #include <Renderer/FsrUpscalerMath.h>
 #include <Renderer/TemporalUpscalerAdapter.h>
+#include <Renderer/UpscalerComputePass.h>
+#include <Renderer/UpscalerInputPasses.h>
 
 // AMD FidelityFX Super Resolution 3.1 업스케일러 어댑터다(Docs/Design/Renderer 50.6절 UP2c — UE FSR
 // plugin의 ITemporalUpscaler 자리). FFX host(fsr3upscalerDispatch)를 Rocks 렌더 그래프로 다시 쓴
@@ -28,9 +30,9 @@
 // 놓은 handle은 TakeRetiredHandles로 넘긴다. 객체는 렌더러 스레드 하나에서 쓴다.
 namespace rocks::render {
 
-// FSR CS 열의 순서다(motion 준비·FFX 일곱·accumulate 두 판·RCAS·reactive 생성).
+// FSR CS 열의 순서다(FFX 일곱·accumulate 두 판·RCAS). motion 준비·reactive 생성은 공용 입력
+// pass(UpscalerInputPasses — 50.7절 UP3d)다.
 enum class FsrPass : uint32 {
-    PrepareMotion,
     PrepareInputs,
     LumaPyramid,
     ShadingChangePyramid,
@@ -39,11 +41,10 @@ enum class FsrPass : uint32 {
     LumaInstability,
     Accumulate,
     AccumulateSharpen,
-    Rcas,
-    GenerateReactive
+    Rcas
 };
 
-inline constexpr uint32 FsrPassCount = static_cast<uint32>(FsrPass::GenerateReactive) + 1;
+inline constexpr uint32 FsrPassCount = static_cast<uint32>(FsrPass::Rcas) + 1;
 
 // 짝(ping-pong) 자원 수와 오래 사는 자원의 순서다.
 inline constexpr uint32 FsrPairCount = 2;
@@ -118,11 +119,7 @@ private:
     struct Shaders {
         ShaderSet* set = nullptr;
         uint64 epoch = 0;
-        uint32 entries[FsrPassCount] = {};
-        uint32 rootConstantBytes[FsrPassCount] = {};
-        bool hasConstants[FsrPassCount] = {};
-        ShaderBindingMap constantMaps[FsrPassCount];
-        UniquePtr<ShaderResourceMap> resourceMaps[FsrPassCount];
+        UpscalerComputePass passes[FsrPassCount];
     };
 
     Result<void> OpenShaders(ShaderSet& set) noexcept;
@@ -134,6 +131,7 @@ private:
     Array<Context> contexts_;
     Array<RenderHandle> pendingRetire_;
     Shaders shaders_;
+    UpscalerInputPasses inputPasses_;
     bool retireFailureLogged_ = false;
     bool missingShadersLogged_ = false;
 };

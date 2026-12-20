@@ -1,5 +1,7 @@
 #include <Renderer/TemporalUpscalerSelection.h>
 
+#include <Core/Math/MathUtility.h>
+
 // 외부 temporal 업스케일러 고르기다(Docs/Design/Renderer 50.5절 UP1).
 namespace rocks::render {
 
@@ -7,6 +9,11 @@ namespace {
 
 // FSR 품질 모드 비율이다(FFX ffxFsr3UpscalerGetUpscaleRatioFromQualityMode — 모드 1–5).
 constexpr float FsrQualityRatios[UpscalerQualityModeCount] = {0.0f, 1.0f, 1.5f, 1.7f, 2.0f, 3.0f};
+
+// DLSS 품질 모드 비율이다(DLSS Programming Guide 3.7.2 — DLAA 1, Quality 1.5, Balanced 1.724,
+// Performance 2, UltraPerformance 3).
+constexpr float DlssQualityRatios[UpscalerQualityModeCount] = {0.0f,   1.0f, 1.5f,
+                                                               1.724f, 2.0f, 3.0f};
 
 } // namespace
 
@@ -59,6 +66,11 @@ float FsrUpscaleRatio(UpscalerQualityMode mode) noexcept {
     return index < UpscalerQualityModeCount ? FsrQualityRatios[index] : 0.0f;
 }
 
+float DlssUpscaleRatio(UpscalerQualityMode mode) noexcept {
+    const uint32 index = static_cast<uint32>(mode);
+    return index < UpscalerQualityModeCount ? DlssQualityRatios[index] : 0.0f;
+}
+
 Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,
                                               UpscalerQualityMode mode) noexcept {
     if (static_cast<uint32>(method) >= TemporalUpscalerMethodCount ||
@@ -73,11 +85,37 @@ Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,
     case TemporalUpscalerMethod::Fsr:
         return Result<float>::Success(1.0f / FsrUpscaleRatio(mode));
     case TemporalUpscalerMethod::Dlss:
+        return Result<float>::Success(1.0f / DlssUpscaleRatio(mode));
     case TemporalUpscalerMethod::XeSS:
         return Result<float>::Failure(ErrorCode::NotFound);
     }
 
     return Result<float>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<UpscalerQualityMode> NearestUpscalerQualityMode(TemporalUpscalerMethod method,
+                                                       float fraction) noexcept {
+    if (!(fraction > 0.0f) || !(fraction <= 1.0f)) {
+        return Result<UpscalerQualityMode>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    UpscalerQualityMode nearest = UpscalerQualityMode::Custom;
+    float nearestDistance = 0.0f;
+    for (uint32 index = 1; index < UpscalerQualityModeCount; ++index) {
+        const auto mode = static_cast<UpscalerQualityMode>(index);
+        auto modeFraction = TemporalUpscalerQualityFraction(method, mode);
+        if (!modeFraction) {
+            return Result<UpscalerQualityMode>::Failure(modeFraction.Error());
+        }
+
+        const float distance = math::Abs(modeFraction.Value() - fraction);
+        if (nearest == UpscalerQualityMode::Custom || distance < nearestDistance) {
+            nearest = mode;
+            nearestDistance = distance;
+        }
+    }
+
+    return Result<UpscalerQualityMode>::Success(nearest);
 }
 
 const char* TemporalUpscalerMethodName(TemporalUpscalerMethod method) noexcept {
