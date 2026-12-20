@@ -63,7 +63,7 @@
 | PF6 | (중첩·variant) 기준 사슬·중첩 해석, 주소 경로, 순환·점진 한도 검사, 우선순위, 해석 입력 복사(Game)·해석(worker) | L | PF4 |
 | PF7 | (전파) resolvedRevision 비교, 제자리 갱신·재생성, override 마이그레이션, 충돌 분류·고아 보존, Apply to source·Make variant·Unpack API | L | PF6, CU5(제자리 갱신), Actor 영속 Entity Guid(Unpack) |
 | PF8 | (쿠킹) 평탄화(부분 그래프 분할), EditorOnly 제외, 고아 거부, 하드 의존 예산, cooked resolvedRevision 검증, cookKey 전이 | M | PF6, A4 |
-| PF9 | (후속, D1·D9에 따라) 별도 Level 로드 묶음(UE LevelStreaming), 쿡 때 레벨에 굽기(UE Partitioned), 렌더 instancing으로 굽기(UE Packed) | L | 레벨 스트리밍, 렌더 instancing |
+| PF9 | (후속, D1·D9에 따라 — [16.42절](34-Pf9LevelInstance.ko.md)) PF9a 레벨 Transform, PF9b 별도 Level 로드 Actor(UE LevelStreaming), PF9c 렌더 instancing으로 굽기(UE Packed), PF9d 쿡 때 레벨에 굽기(UE Partitioned) | L | PF9a·PF9b 없음, PF9c ISM 렌더(CM6a2–a4), PF9d World Partition(CR22) |
 
 PF1은 A5와 RCM 개정 뒤 언제든 할 수 있고, PF2 이후는 World 단계와 레벨 패키지 단계에 묶인다. 단계마다 Debug·format·policy·바뀐 부분 시험으로 검증한다.
 

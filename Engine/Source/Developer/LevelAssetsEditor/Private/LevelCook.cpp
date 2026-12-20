@@ -513,9 +513,9 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     Array<WorldBodyReferenceRow> rows(allocator);
     {
         AssetDiagnostic classified;
-        if (auto done =
-                ClassifyWorldBodyReferences(allocator, *context.index, cooked.softUses.View(),
-                                            LevelReferenceRules(), rows, &classified);
+        if (auto done = ClassifyWorldBodyReferences(
+                allocator, *context.index, cooked.softUses.View(),
+                LevelReferenceRules(context.entry->id), rows, &classified);
             !done) {
             return LevelCookFail(context, classified.code, done.Error(), classified.related);
         }

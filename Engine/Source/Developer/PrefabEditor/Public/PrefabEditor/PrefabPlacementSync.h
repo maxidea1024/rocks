@@ -39,7 +39,8 @@ struct PrefabPlacementCaptureInput {
 // 추적 인스턴스 instance를 배치 기록 out으로 만든다(sync의 한 인스턴스 몫, 편집 undo의 삭제 전
 // 기록). out에 {지역 instanceGuid, 원형 에셋(경로 빈 Soft 값 — 대표 객체), resolvedRevision,
 // transform}과 CollectPrefabOverrides 집합을 채운다(out의 앞 값은 버린다 — 실패하면 out은 정해지지
-// 않는다). issues·failure는 CollectPrefabOverrides와 같다.
+// 않는다). transform은 레벨 좌표다(옮긴 Level이면 인스턴스의 World 값에 레벨 Transform 역변환 —
+// Docs/Design/Prefab 16.42절 T4). issues·failure는 CollectPrefabOverrides와 같다.
 //
 // 사용 예(편집 undo — 배치 인스턴스 삭제):
 //   PrefabPlacement captured(allocator);
@@ -156,7 +157,8 @@ private:
 // — 추가 노드 포함)를 그대로 옮긴다. 다른 Level로는 복사하지 않는다(override의 레벨 Actor 값은 그
 // Level 값이다 — 다른 Level 복사는 Entity 값 다시 매기기와 함께 ST). 복사본을 가리키는 referrer는
 // 없다. 복사본의 명시 override 표지와 인스턴스 단위 undo는 편집 세션 몫(ST)이다. 새 Guid는 호출자가
-// 준다(붙여넣기는 무작위 — TryNewGuid).
+// 준다(붙여넣기는 무작위 — TryNewGuid). transform은 World 좌표다(옮긴 Level이면 레벨 좌표로 바꿔
+// 기록하고 다시 곱해 펼친다 — 16.42절 T4).
 //
 // 사용 예(편집기 복제 명령):
 //   auto guid = TryNewGuid();

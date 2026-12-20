@@ -5,6 +5,7 @@
 #include <Prefab/PrefabResolve.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
+#include <World/LevelTransform.h>
 #include <World/World.h>
 
 // 레벨 배치 기록의 Prefab 몫이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2).
@@ -548,9 +549,20 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
                      placement.prefab.asset.value, placement.instanceGuid);
     }
 
+    // 배치 기록은 레벨 좌표다 — 옮긴 Level이면 레벨 Transform을 곱해 World 좌표에
+    // 펼친다(Docs/Design/ Prefab 16.42절 T4 — 펼친 root는 부모가 없어 모든 성분). 인스턴스 기록은
+    // 이 World 값이다.
+    auto levelTransform = placements.Prefabs().GetWorld().GetLevelTransform(level);
+    if (!levelTransform) {
+        return fail(levelTransform.Error());
+    }
+
     SpawnPrefabParams params;
     params.level = level;
-    params.transform = placement.transform;
+    params.transform = IsIdentityLevelTransform(levelTransform.Value())
+                           ? placement.transform
+                           : ApplyLevelTransformTo(levelTransform.Value(), placement.transform,
+                                                   LevelTransformParts::All());
     params.instanceGuid = placement.instanceGuid;
     params.entityFrame = placement.entityFrame.View();
     params.tracked = true;
