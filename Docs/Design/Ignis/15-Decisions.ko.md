@@ -115,6 +115,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 40(2026-12-20): IG4a2c 구현(9878de170)과 리뷰 반영 — 더한 파일(입력·오차·IR 조립 도우미·덮기·분류 차이), unity용 파일별 namespace 이름, 행렬은 문맥 값으로만, 분류 차이 목록(처음 빈 목록), Noise `UnusedRepeat` 64, Double 채우기 둘, Double 담기 A는 결과에 가장 가까운 tile 배수(비교·`Select`로 고름), Double 오차는 `Multiply`·`Divide`만 (b)·나머지 0, `Reciprocal`은 나누기 줄, Noise LUT 3D 절대 오차 줄, 원문 생성 실패 진단, 덮기 테이블 위치 `BakeMaterialWarpCoverage.cpp`·정수 덮기 범위
 - 개정 39(2026-12-20): IG4a2c 세부 리뷰 반영 — WARP 시험은 EngineTests에 두고 `EngineTestDependencies`에 `D3D12Graphics`(IGD52 — target 주석은 하드웨어 GPU로 좁힘), 행렬 × 벡터 삭제(IR에 없음), 그리기 확인(덮기 타깃·`IgnoredDraws`·NotFound slot은 묶지 않음), Double 연산 전부를 (b) 묶음으로 대조·덮기는 (연산, 스칼라 종류) 쌍, `MaterialVertexResult` 0 초기화, 단계 사이 struct·w = 1·깊이 없음, Double3·4는 둘씩, 14.9.7절 문장 맞춤, stub 함수는 공용 시험 헤더 `MaterialSupplyStubs.h`, traits `tangentSpaceNormal` 거짓, 하네스 공급 `BakeMaterialWarpSupply`, 규모·캐시 없음·실패 원문 폴더, Noise 범위 밖 6·VectorNoise 0–4와 5
 - 개정 38(2026-12-20): IG4a2c 세부 — 범위 86개(IG4a3·IG4a4 셋씩 뺌), 시험 파일·모듈 의존(EngineTests Ignis 행에 D3D12Graphics·Graphics·ShaderCompiler), 피연산자는 실행 값(빌더·DXC 상수 접기), pass 셰이더 자원(픽셀 일곱 칸 버퍼·행렬 cbuffer·noise 텍스처)·캔버스 그리기·정점 셰이더 꼭짓점 값, CPU 쪽 삼각형마다 격자 묶음과 시험 공급, Preview 담기(Double은 `Convert`와 기준 상수 뺀 `Convert`), 한 번 컴파일·경우마다 그리기, 시험 목록
 - 개정 37(2026-12-20): IG4a2b 구현 — 단계 경계 `BakeMaterialStageReach`(평가기·상태 검사 훑기 공용), `Supply`면 `CustomizedUv` 결과는 정점 루트 아님, 픽셀 닿음도 `Interpolate` 피연산자 검사, 결과 형 계약(`CustomizedUv` Float2·Normal Float3), `TwoSidedSign` IR 값 빈도 Pixel·실패 값 `PixelNormal`, profile 행 255 초과는 `InvalidArgument`, 보간 같은 값 문장 정정(부호 있는 0), 시험 고정 장치 나눔
