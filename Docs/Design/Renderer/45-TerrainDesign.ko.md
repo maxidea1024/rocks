@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491)
+## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·518)
 
 [지형](../Terrain/README.ko.md) 10.3절이 보낸 요청 TNR1(17.3절)과 머티리얼 사용 대상 요청 TNR4의 사용 대상 몫을 접수한 설계다. 설계 근거는 [지형 3장](../Terrain/03-Rendering.ko.md)이다(UE 식·배치 확인 — 3.1절). 구현은 지형 세션이 한다(사용자 결정 2026-12-17 — 막힌 요청은 지형 세션이 직접 구현한다). 렌더 세션 소관 파일(Renderer·RendererShaders·RenderData·WorldIntegration)을 고치므로, 바꾸는 곳은 이 장에 모두 적고 렌더 세션에 알린다. 개정 번호 454–459는 렌더 세션의 볼륨 구름 단계(44장 VC6d)가 쓰므로 이 장은 460부터 쓴다.
 
@@ -244,6 +244,18 @@
   - capture view는 머티리얼 Wait(`terrainWaiting`)·heightmap Pending·`overLimit`이면 `captureDrawsPending`을 세운다.
   - 진단: `RendererGpu::LastFrameTerrainDraws()`가 마지막 프레임에 기록한 지형 그리기 목록(`TerrainDrawRecord{pass, row, record, blockStart, firstIndex, indexCount, fallbackHeightmap}` — pass는 depth·base·그림자 atlas·그림자 캐시 정적·Wireframe)을 준다(`LastFrameShadowCacheModes()`와 같은 진단 접근자).
   - 시험: Sandbox 지형 장면(TNR1b4와 같은 장면)에서 진단 목록으로 pass마다 지형 그리기 수·record·블록 시작·LOD index 범위를 본다. heightmap Pending은 시험이 heightmap handle을 예약만 하고 N 프레임 뒤에 잇는 gate로 만든다(시간에 기대지 않는다): Pending 프레임은 fallback 표시와 캐시 다음 프레임 Refresh(`LastFrameShadowCacheModes()`), capture 다시 찍기, 잇은 뒤 프레임은 fallback 없음·Reuse다. 나누는 view의 Uncached 프레임(예산 0)에 지형이 atlas pass에 들어가는지, 지형 다음 머티리얼 그리기의 샘플러(지형 뒤 정적 머티리얼 메시가 같은 화면 해시)를 본다. `overLimit`(`SetMaxTerrainDataElements`를 작게) 뒤 상한을 풀면 캐시가 회복되는지 본다. 형식 넷의 이미지 해시는 TNR1b4다.
+  - **구현 세부(2026-12-20, 개정 518 — 위 줄을 고치거나 채운다).**
+    - 파일: `DrawBatch`와 상태 도우미(`WithReceiveDecalStencil`·`ShadowDepthState`·`RasterFor`)를 `RendererGpu.cpp` 익명 namespace에서 비공개 헤더 `RendererMeshDraw.h`로 옮긴다(지형 기록 파일이 같은 그리기 묶음을 만든다 — 큰 소스 나누기). 지형 그리기 기록·묶기는 새 파일 `RendererTerrainGpu.cpp`다. `DrawBatch`에 `terrainSlots`(`const TerrainBindingSlots*`, 없으면 null)와 `terrainHeightmap`(그래프 텍스처)을 더한다.
+    - 머티리얼 묶기 공유: 메시 머티리얼 그리기의 머티리얼 묶기 몫(텍스처·샘플러·상수·파이프라인 상태)을 `RendererGpu::BuildMaterialDraw` 멤버로 꺼내 메시와 지형이 같이 쓴다(같은 규칙을 두 벌 두지 않는다).
+    - 묶기 풀기: 지형 그리기 뒤 단계마다 `ClearTexture`와 `SetSampler(…, nullptr)`를 둘 다 한다(샘플러만 풀면 다음 그리기가 같은 자리 텍스처를 다시 묶지 않을 때 지형 heightmap이 남는다).
+    - 진단 기록: `TerrainDrawRecord{pass, shadowCache, row, record, blockStart, firstIndex, indexCount, fallbackHeightmap}`(공개 `TerrainDrawRecord.h`)이고 pass는 따로 enum을 두지 않고 `MeshPass`(depth·base·그림자·Wireframe)와 `shadowCache`(그림자 캐시 정적 pass면 참)로 나타낸다.
+    - pass 묶음: `TerrainPassGroup{Depth, Base, Shadow, Wireframe}`과 `TerrainDrawRequest`(묶음·항목·블록 시작·sample 수·GBuffer 여부·P1 여부·그림자 캐시 여부), 결과 `TerrainDrawOutcome{incomplete, pending}`이다. `incomplete`는 캐시 완전성, `pending`은 capture 다시 찍기에 쓴다.
+    - 캐시 완전성: `ShadowCacheQuery::entryComplete`(새 칸)를 둔다. `PrepareShadowCache`가 항목의 `complete`를 넘기고 `ChooseShadowCacheMode`는 `entryComplete`가 거짓이면 Reuse 대신 Refresh다. 새 Refresh 항목의 `complete`는 `ExportShadowCacheEntry(…, view, complete)`가 정한다(인자를 더한다).
+    - GBuffer 판정: `ViewNeedsGBufferD`·`ViewShadingModelMask`가 지형 base 항목도 본다(인자 `Span<const TerrainDrawItem>` 더함 — 지형만 Subsurface 등을 쓰면 GBuffer D를 빠뜨리지 않게).
+    - 머티리얼 대체: 지형 머티리얼이 `Terrain` pass를 갖지 않으면 엔진 기본 머티리얼(`M_DefaultSurface` — 모든 정점 입력으로 쿠킹된다)로 그리고 Warning 한 번이다. 엔진 기본 머티리얼도 `Terrain` pass가 없으면(옛 쿠킹) Error 한 번·그리지 않는다.
+    - heightmap 상태 보고: 행마다 마지막 상태를 `SceneBuffers::terrainHeightmapReports`(장면 자원 수명 — 행 번호 재사용은 상태가 바뀐 것으로 본다)에 두고 Ready가 아닌 상태로 바뀔 때 Warning 한 번이다.
+    - 기록 실패: 공유 기하·파이프라인·MSAA 불일치 등 기록 실패는 원인마다 Error 한 번이고, 성공한 그리기 뒤에 다시 낼 수 있다.
+    - Sandbox 장면: 지형 머티리얼 없이 엔진 기본 머티리얼로 그린다(쿠킹된 TestContent를 다시 만들지 않는다). heightmap은 절차 BGRA8(mip 포함)을 `handles.Reserve`·`BindTexture`로 올린다.
 
 ### 45.3 나눔
 
