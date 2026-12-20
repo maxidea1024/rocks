@@ -47,6 +47,9 @@ enum class EditorPickStatus : uint8 {
 inline constexpr int32 EditorPickRadius = 5;
 // picking 결과 readback의 tag("PICK")다.
 inline constexpr uint64 EditorPickReadbackTag = 0x4B434950u;
+// 편집 요소 hit proxy id(RenderSimpleElements의 hitProxy — 49.8절 SP-RN2c)의 상한이다. 0은 없음이고
+// 1부터 이 값까지가 packet 안에서 호스트가 정한 id다.
+inline constexpr uint32 EditorPickMaxElementProxies = 1u << 20;
 
 struct EditorPickRequest {
     // 같은 packet의 에디터 view(ViewDesc::editorView)다.
@@ -77,19 +80,26 @@ ROCKS_RENDERDATA_API bool ClipEditorPickRequest(const EditorPickRequest& request
 ROCKS_RENDERDATA_API uint32 EditorPickResultHeight(uint32 capacity) noexcept;
 
 struct EditorPickResult {
-    explicit EditorPickResult(Allocator& allocator) noexcept : instances(allocator) {
+    explicit EditorPickResult(Allocator& allocator) noexcept
+        : instances(allocator), elements(allocator) {
     }
 
     uint64 request = 0;
     ViewId view;
     EditorPickKind kind = EditorPickKind::Point;
     EditorPickStatus status = EditorPickStatus::Ok;
+    // 판정한 packet의 프레임 번호다(RendererFramePacket::frame — 요소 id는 그 packet 기준이다).
+    uint64 frame = 0;
     // 자른 영역의 왼쪽 위와 크기다(출력 사각형 기준).
     IntVec2 origin;
     IntVec2 size;
     // Point: 폭 × 높이 지도(행 순서, 빈 칸은 null id), Rect: 중복 없는 집합이다. 판정 프레임의
-    // 인스턴스라 그 뒤 지워졌으면 호스트 id 표와 generation이 맞지 않는다(호스트가 버린다).
+    // 인스턴스라 그 뒤 지워졌으면 호스트 id 표와 generation이 맞지 않는다(호스트가 버린다). 점의
+    // 요소 칸은 null id다.
     Array<RenderInstanceId> instances;
+    // 편집 요소 hit proxy id(1–EditorPickMaxElementProxies — 49.8절)다. Point: instances와 같은 칸
+    // 수의 지도(0 = 빈 칸이거나 인스턴스 칸, 비면 요소 없음), Rect: 중복 없는 집합이다.
+    Array<uint32> elements;
     // Point: 점 픽셀에 인스턴스가 있었는가와 그 장면 깊이(view 거리 cm — UE SceneDepth)다.
     bool depthValid = false;
     float sceneDepth = 0.0f;
@@ -97,8 +107,10 @@ struct EditorPickResult {
 
 // 결과를 readback blob 배치(결과 텍스처 RGBA8 전체 — 높이 EditorPickResultHeight(항목 수))로
 // 쓴다. DecodeEditorPickResult의 역이다(시험·도구가 렌더러 없이 결과 blob을 만든다). out은 비우고
-// 다시 채운다. 실패: 항목 수가 형식 상한(uint32 texel)을 넘으면 InvalidArgument, 할당 실패는 그
-// 오류다.
+// 다시 채운다. Point는 칸마다 elements가 0이 아니면 요소, 아니면 인스턴스 항목이고, Rect는
+// instances 뒤에 elements를 잇는다. 실패: 항목 수가 형식 상한(uint32 texel)을 넘거나, Point의
+// elements가 비지 않았는데 instances와 칸 수가 다르거나, Rect 요소 id가 0·상한 밖이면
+// InvalidArgument, 할당 실패는 그 오류다.
 //
 // 사용 예(호스트 시험 — 가짜 picking 결과):
 //   EditorPickResult fake(allocator);
@@ -109,9 +121,10 @@ struct EditorPickResult {
 ROCKS_RENDERDATA_API Result<void> EncodeEditorPickResult(const EditorPickResult& result,
                                                          Array<uint8>& out) noexcept;
 
-// readback blob(결과 텍스처 RGBA8 전체 — Docs/Design/Renderer 49.4절)을 푼다. 실패: magic·형식
-// 번호·종류·상태·크기·항목 수가 맞지 않으면 CorruptData, 할당 실패는 그 오류다. 실패하면 out은
-// 바뀌었을 수 있다.
+// readback blob(결과 텍스처 RGBA8 전체 — Docs/Design/Renderer 49.4·49.8절, 형식 2)을 푼다. 요소
+// generation 항목은 elements로 간다(Point는 두 지도를 칸마다 채운다). 실패: magic·형식 번호(형식 1
+// 포함)·종류·상태·크기·항목 수·요소 id 범위가 맞지 않으면 CorruptData, 할당 실패는 그 오류다.
+// 실패하면 out은 바뀌었을 수 있다.
 ROCKS_RENDERDATA_API Result<void> DecodeEditorPickResult(Span<const uint8> bytes,
                                                          EditorPickResult& out) noexcept;
 

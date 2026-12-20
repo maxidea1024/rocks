@@ -40,6 +40,9 @@ static_assert(static_cast<uint32>(EditorPickKind::Point) == EditorPickKindPointV
               "EditorPickKind and EditorPickStatus must match Shared/EditorPickLayout.h");
 static_assert(EditorPickReadbackTag == EditorPickMagic,
               "The editor pick readback tag is the result magic");
+static_assert(EditorPickMaxElementProxies == EditorPickMaxElementProxiesValue &&
+                  EditorPickMaxElementProxies <= EditorPickElementIdMask,
+              "The element proxy limit must match Shared/EditorPickLayout.h");
 
 bool ClipEditorPickRequest(const EditorPickRequest& request, IntVec2 outputSize,
                            EditorPickRegion& out) noexcept {
@@ -93,11 +96,21 @@ uint32 EditorPickResultHeight(uint32 capacity) noexcept {
 Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>& out) noexcept {
     const uint64 maxEntries =
         (static_cast<uint64>(0xFFFF'FFFFu) - EditorPickHeaderTexels) / EditorPickEntryTexels;
-    if (result.instances.Size() > maxEntries) {
+    const bool point = result.kind == EditorPickKind::Point;
+    const usize entries =
+        point ? result.instances.Size() : result.instances.Size() + result.elements.Size();
+    if (entries > maxEntries || (point && !result.elements.IsEmpty() &&
+                                 result.elements.Size() != result.instances.Size())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const uint32 count = static_cast<uint32>(result.instances.Size());
+    for (const uint32 element : result.elements) {
+        if (element > EditorPickMaxElementProxies || (!point && element == 0)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const uint32 count = static_cast<uint32>(entries);
     const usize bytes =
         static_cast<usize>(EditorPickResultHeight(count)) * EditorPickResultWidth * 4;
     out.Clear();
@@ -122,9 +135,22 @@ Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>
     WriteTexel(texels, EditorPickHeaderCount, count);
     WriteTexel(texels, EditorPickHeaderDepthValid, result.depthValid ? 1u : 0u);
     WriteTexel(texels, EditorPickHeaderSceneDepth, platform::BitCast<uint32>(result.sceneDepth));
+    WriteTexel(texels, EditorPickHeaderFrameLow, static_cast<uint32>(result.frame & 0xFFFF'FFFFu));
+    WriteTexel(texels, EditorPickHeaderFrameHigh, static_cast<uint32>(result.frame >> 32));
+    const usize instanceCount = result.instances.Size();
     for (uint32 entry = 0; entry < count; ++entry) {
         const usize texel =
             EditorPickHeaderTexels + static_cast<usize>(entry) * EditorPickEntryTexels;
+        // Point는 칸마다 요소가 있으면 요소, Rect는 인스턴스 뒤에 요소다.
+        const uint32 element =
+            point ? (result.elements.IsEmpty() ? 0u : result.elements[entry])
+                  : (entry < instanceCount ? 0u : result.elements[entry - instanceCount]);
+        if (element != 0) {
+            WriteTexel(texels, texel, element);
+            WriteTexel(texels, texel + 1, EditorPickElementGenerationValue);
+            continue;
+        }
+
         WriteTexel(texels, texel, result.instances[entry].slot.index);
         WriteTexel(texels, texel + 1, result.instances[entry].slot.generation);
     }
@@ -175,18 +201,50 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
     out.size = IntVec2(sizeX, sizeY);
     out.depthValid = ReadTexel(bytes, EditorPickHeaderDepthValid) != 0;
     out.sceneDepth = platform::BitCast<float>(ReadTexel(bytes, EditorPickHeaderSceneDepth));
+    out.frame = static_cast<uint64>(ReadTexel(bytes, EditorPickHeaderFrameLow)) |
+                (static_cast<uint64>(ReadTexel(bytes, EditorPickHeaderFrameHigh)) << 32);
     out.instances.Clear();
+    out.elements.Clear();
+    const bool point = kind == EditorPickKindPointValue;
     if (auto reserved = out.instances.TryReserve(count); !reserved) {
         return reserved;
+    }
+
+    if (point) {
+        if (auto reserved = out.elements.TryReserve(count); !reserved) {
+            return reserved;
+        }
     }
 
     for (uint32 entry = 0; entry < count; ++entry) {
         const usize texel =
             EditorPickHeaderTexels + static_cast<usize>(entry) * EditorPickEntryTexels;
+        const uint32 index = ReadTexel(bytes, texel);
+        const uint32 generation = ReadTexel(bytes, texel + 1);
+        if (generation == EditorPickElementGenerationValue) {
+            // 요소 항목이다(id 1–상한).
+            if (index == 0 || index > EditorPickMaxElementProxies) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            if (point) {
+                (void)out.instances.TryPushBack(RenderInstanceId{});
+            }
+
+            if (auto pushed = out.elements.TryPushBack(index); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
         RenderInstanceId id;
-        id.slot.index = ReadTexel(bytes, texel);
-        id.slot.generation = ReadTexel(bytes, texel + 1);
+        id.slot.index = index;
+        id.slot.generation = generation;
         (void)out.instances.TryPushBack(id);
+        if (point) {
+            (void)out.elements.TryPushBack(0u);
+        }
     }
 
     return Result<void>::Success();
