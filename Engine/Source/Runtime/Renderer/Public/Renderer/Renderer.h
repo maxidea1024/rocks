@@ -413,6 +413,13 @@ struct RenderViewResult {
     uint32 terrainWaiting = 0;
 };
 
+// 렌더러에 적용하지 못한 packet(lane이 열리지 않음·장면 기록 전 실패 — ApplyFrame을 부르지 않은
+// packet)의 SVT 스트리밍 소스를 놓는다(48.9절 1 수명 — 소스마다 OnRendererReleased 정확히 한 번.
+// ApplyFrame을 부른 packet은 ApplyFrame이 놓는다). 그 packet의 다른 추가처럼 SVT 추가도 렌더러에
+// 닿지 않는다(호스트 장면과 렌더러 장면이 어긋난다 — 그 프레임 실패는 처리기가 Error로 남긴다).
+ROCKS_RENDERER_API void
+ReleaseUnappliedSparseVolumeTextureSources(const RendererFramePacket& packet) noexcept;
+
 class ROCKS_RENDERER_API Renderer {
 public:
     // allocator는 테이블·결과와 가시성 ParallelFor 작업 본문을 할당한다 — 여러 스레드의 할당·해제를

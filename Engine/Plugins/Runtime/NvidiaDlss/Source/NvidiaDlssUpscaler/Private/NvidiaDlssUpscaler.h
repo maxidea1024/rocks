@@ -78,10 +78,16 @@ private:
         // 마지막으로 feature를 기록한 pass 때의 마지막 제출 지점이다(그 프레임 제출이 이보다 크다).
         graphics::GpuFencePoint lastUse;
         bool used = false;
-        // 기록을 기다리는 pass가 있다(그동안 놓지 않는다).
+        // 기록을 기다리는 pass가 있다(그동안 놓지 않는다). queuedGeneration이 지금 세대와 다르면
+        // 그 그래프는 이미 끝났거나 버려졌다(pass가 돌지 않았어도 기다리지 않는다).
         bool queued = false;
+        uint64 queuedGeneration = 0;
         // 다음 평가가 이력을 버린다(새 feature).
         bool reset = true;
+        // 이 key(최대 render 크기·출력·품질·flag)로 feature 만들기가 실패했다(key가 바뀔 때까지
+        // 다시 만들지 않는다 — 50.7절 실패 규칙).
+        bool createFailed = false;
+        // 이 key의 실패 Error를 냈다(key가 바뀌면 다시 낸다).
         bool failureLogged = false;
         // 최적 render 크기 Warning을 낸 품질 값 비트다.
         uint32 warnedQualities = 0;
@@ -111,6 +117,8 @@ private:
     render::UpscalerCaps caps_;
     bool initialized_ = false;
     bool unsupportedLogged_ = false;
+    // 그래프 세대다(TakeRetiredHandles마다 1 — 지난 그래프는 그 앞에 끝났다).
+    uint64 generation_ = 0;
     Array<UniquePtr<Context>> contexts_;
     Array<UniquePtr<Context>> pending_;
     render::UpscalerInputPasses inputPasses_;

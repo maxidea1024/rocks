@@ -52,6 +52,8 @@ struct FakeFeature {
 class ChainProvider final : public VulkanExtensionProvider {
 public:
     FakeFeature node;
+    // 이 provider가 내는 device 확장 이름이다(null이면 없음).
+    const char* extension = nullptr;
     void* seenInstance = nullptr;
     void* seenPhysical = nullptr;
 
@@ -64,8 +66,12 @@ public:
                             Span<const char*> out) noexcept override {
         (void)instance;
         (void)physicalDevice;
-        (void)out;
-        return 0;
+        if (extension == nullptr || out.IsEmpty()) {
+            return 0;
+        }
+
+        out[0] = extension;
+        return 1;
     }
 
     void PatchDeviceFeatures(void* instance, void* physicalDevice,
@@ -178,21 +184,44 @@ TEST(VulkanExtensionRequests_PatchDeviceFeaturesKeepsOrder) {
     void* chain = &head;
     int instanceToken = 0;
     int physicalToken = 0;
-    requests.PatchDeviceFeatures(&instanceToken, &physicalToken, &chain);
+    CHECK(requests.PatchDeviceFeatures(&instanceToken, &physicalToken, {}, &chain) == 0);
     CHECK(chain == &head);
 
     CHECK(requests.Add(plain));
-    requests.PatchDeviceFeatures(&instanceToken, &physicalToken, &chain);
+    CHECK(requests.PatchDeviceFeatures(&instanceToken, &physicalToken, {}, &chain) == 0);
     CHECK(chain == &head);
 
     CHECK(requests.Add(first));
     CHECK(requests.Add(second));
-    requests.PatchDeviceFeatures(&instanceToken, &physicalToken, &chain);
+    CHECK(requests.PatchDeviceFeatures(&instanceToken, &physicalToken, {}, &chain) == 0);
     // second가 나중에 붙어 머리다: second → first → head.
     CHECK(chain == &second.node);
     CHECK(second.node.next == &first.node);
     CHECK(first.node.next == &head);
     CHECK(first.seenInstance == &instanceToken && first.seenPhysical == &physicalToken);
     CHECK(second.seenInstance == &instanceToken && second.seenPhysical == &physicalToken);
+}
+
+// 자기 device 확장이 켜지지 않은 provider는 사슬을 고치지 않고 건너뛴 수로 센다(RenderBase 개정
+// 92 — 켜지 않은 확장의 기능 구조 금지).
+TEST(VulkanExtensionRequests_PatchDeviceFeaturesSkipsProviderWithoutExtensions) {
+    VulkanExtensionRequests requests;
+    ChainProvider enabledProvider;
+    enabledProvider.node.tag = 1;
+    enabledProvider.extension = "VK_TEST_enabled";
+    ChainProvider missingProvider;
+    missingProvider.node.tag = 2;
+    missingProvider.extension = "VK_TEST_missing";
+    CHECK(requests.Add(enabledProvider));
+    CHECK(requests.Add(missingProvider));
+    FakeFeature head;
+    void* chain = &head;
+    const char* enabled[2] = {"VK_KHR_swapchain", "VK_TEST_enabled"};
+    const uint32 skipped =
+        requests.PatchDeviceFeatures(nullptr, nullptr, Span<const char* const>(enabled, 2), &chain);
+    CHECK(skipped == 1);
+    CHECK(chain == &enabledProvider.node);
+    CHECK(enabledProvider.node.next == &head);
+    CHECK(missingProvider.node.next == nullptr);
 }
 } // namespace vulkan_extension_requests_tests_file

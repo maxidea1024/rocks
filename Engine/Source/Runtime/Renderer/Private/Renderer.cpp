@@ -87,6 +87,14 @@ Renderer::~Renderer() {
     }
 }
 
+void ReleaseUnappliedSparseVolumeTextureSources(const RendererFramePacket& packet) noexcept {
+    for (const RenderSparseVolumeTextureAdd& add : packet.changes.sparseVolumeTextureAdds) {
+        if (add.desc.streamSource != nullptr) {
+            add.desc.streamSource->OnRendererReleased();
+        }
+    }
+}
+
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
     // 넘겨받은 SVT 스트리밍 소스는 추가를 거쳐 관리자가 갖거나 그 자리에서 놓는다. 추가 전에 실패해
     // 돌아가면 남은 추가의 소스를 놓는다(48.9절 1 수명 — 어느 길에서도 정확히 한 번).

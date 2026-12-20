@@ -95,6 +95,9 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
         Log::Error(LogRenderer,
                    "A scene frame arrived before the scene lane renderer was opened; it is not "
                    "drawn");
+        // 적용하지 못한 packet의 SVT 소스를 놓고 picking 요청에 거부 결과를 준다.
+        scenes_.FinishFrame(context.Lane(), false, packet.scenes, retired_);
+        RetireHandles(context);
         return;
     }
 
@@ -127,8 +130,8 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
             stats_.lastOutputViews = static_cast<uint32>(outputs_.Size());
         }
 
-        // 편집 picking 결과 readback(49.4절 SP-RN2a)은 그래프 실행 뒤, 회수 전에 게시한다.
-        scenes_.PostEditorPickReadbacks(context.Lane(), executed.IsOk(), retired_);
+        // 프레임 닫기(SVT 소스·편집 picking 결과 — 49.4절 SP-RN2a)는 그래프 실행 뒤, 회수 전이다.
+        scenes_.FinishFrame(context.Lane(), executed.IsOk(), packet.scenes, retired_);
     }
 
     // 장면 도우미의 handle(직전 HZB 등)은 그래프가 실행된 뒤 회수한다.

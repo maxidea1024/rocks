@@ -2581,6 +2581,24 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
                             const HeterogeneousVolumeAvsmConstants& avsmConstants, bool camera,
                             bool grid) noexcept -> Result<void> {
         const uint64 listElements = 2ull * width * height * faces * sampleCount;
+        // list는 typed buffer다(47.5e절 — 장치 상한). 넘으면 이 맵은 그리지 않는다(압축 버퍼가 0
+        // 그대로라 그림자 없음 — Warning 한 번, 맵 해상도·표본 수를 낮추면 맞는다).
+        const uint64 elementLimit = device.Caps().limits.texelBufferElements;
+        if ((avsmMap || grid) && listElements > elementLimit) {
+            if (!heterogeneousVolumeAvsmListTooLargeReported_) {
+                heterogeneousVolumeAvsmListTooLargeReported_ = true;
+                Log::Warning(LogRenderer,
+                             "Renderer heterogeneous volume adaptive shadow map of {Width}x"
+                             "{Height}x{Faces} with {Samples} samples needs a list of "
+                             "{Elements} elements, more than the device typed buffer of "
+                             "{Limit}; that map casts no shadows (lower the shadow "
+                             "resolution or the sample count)",
+                             width, height, faces, sampleCount, listElements, elementLimit);
+            }
+
+            return Result<void>::Success();
+        }
+
         GraphBufferView merged;
         if (grid) {
             auto list = AddHeterogeneousVolumeVoxelGridShadowMap(

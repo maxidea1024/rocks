@@ -843,6 +843,37 @@ TEST(RenderLane_ReadbackNoticeCarriesTag) {
     REQUIRE(lane.Retire(textures[0]));
 }
 
+// CPU 결과 게시(개정 92): 복사 없이 바로 ReadbackReady(value = tag)가 오고 TakeReadback이 그 byte를
+// 한 번 준다. 번호는 GPU readback과 같은 순서 공간이다.
+TEST(RenderLane_PostReadbackResultNotifiesWithTag) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    TestProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+    constexpr uint64 Tag = 0x4B434950u;
+    const uint8 bytes[3] = {7, 8, 9};
+    auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(bytes, sizeof(bytes)));
+    REQUIRE(blob);
+    auto posted = lane.PostReadbackResult(Move(blob.Value()), Tag);
+    REQUIRE(posted);
+    Array<RenderNotice> notices(allocator);
+    REQUIRE(lane.Notices().TakeAll(notices));
+    bool seen = false;
+    for (const RenderNotice& notice : notices) {
+        seen = seen ||
+               (notice.kind == RenderNoticeKind::ReadbackReady && notice.error == ErrorCode::None &&
+                notice.frame == posted.Value() && notice.value == Tag);
+    }
+
+    CHECK(seen);
+    auto result = lane.TakeReadback(posted.Value());
+    REQUIRE(result);
+    REQUIRE(result.Value().Size() == 3);
+    CHECK(result.Value().View()[2] == 9);
+    CHECK(lane.TakeReadback(posted.Value()).Error() == ErrorCode::NotFound);
+}
+
 // 사각형 갱신(6.2절 개정 85)은 lane FIFO에서 전체 갱신 뒤에 장치 UpdateTextureRegion이 되고 사각형·
 // 행 간격·mip·byte 수를 그대로 넘긴다. Ready 전 handle(생성 작업 전)의 갱신은 버린다.
 TEST(RenderLane_TextureRegionUpdateReachesDeviceInOrder) {

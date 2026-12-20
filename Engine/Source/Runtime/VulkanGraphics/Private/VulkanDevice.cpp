@@ -811,7 +811,37 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
         sync2Feature ? static_cast<void*>(&sync2Enabled) : static_cast<void*>(&ycbcrEnabled);
     void* chain = &enabled2;
     if (desc.vulkanExtensions != nullptr) {
-        desc.vulkanExtensions->PatchDeviceFeatures(instance_, physical_, &chain);
+        // 자기 확장을 모두 켠 provider만 사슬을 고친다(RenderBase 개정 92).
+        const uint32 skipped = desc.vulkanExtensions->PatchDeviceFeatures(
+            instance_, physical_, Span<const char* const>(enabled, enabledCount), &chain);
+        if (skipped != 0) {
+            Log::Warning(LogGraphicsVulkan,
+                         "{Count} Vulkan extension providers did not get all their device "
+                         "extensions; their device features are not enabled",
+                         skipped);
+        }
+
+        // 고친 사슬 확인: 같은 sType이 두 번(provider가 이미 있는 구조를 또 붙임) 나오거나 끝나지
+        // 않으면(순환) 장치를 만들지 않는다(vkCreateDevice의 잘못된 사용).
+        constexpr uint32 MaxChainLength = 64;
+        VkStructureType seen[MaxChainLength] = {};
+        uint32 length = 0;
+        const auto* node = static_cast<const VkBaseInStructure*>(chain);
+        for (; node != nullptr && length < MaxChainLength; node = node->pNext) {
+            for (uint32 index = 0; index < length; ++index) {
+                if (seen[index] == node->sType) {
+                    return FailCode("vkCreateDevice feature chain", ErrorCode::InvalidArgument,
+                                    "an extension provider added a duplicate structure");
+                }
+            }
+
+            seen[length++] = node->sType;
+        }
+
+        if (node != nullptr) {
+            return FailCode("vkCreateDevice feature chain", ErrorCode::InvalidArgument,
+                            "the feature chain does not end (more than 64 structures)");
+        }
     }
 
     info.pNext = chain;

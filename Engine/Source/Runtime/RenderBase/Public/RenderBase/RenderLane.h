@@ -376,6 +376,16 @@ public:
     //   auto readback = context.Lane().RequestReadback(texture, EditorPickReadbackTag);
     Result<uint64> RequestReadback(RenderHandle texture, uint64 tag) noexcept;
 
+    // GPU 복사 없이 이미 만든 결과를 readback으로 게시한다(RenderBase 개정 92 — 렌더 lane이 결과를
+    // CPU에서 만들 때: Docs/Design/Renderer 49.4절 SP-RN2a 거부 결과). 번호를 잡고 결과를 보관한 뒤
+    // 바로 ReadbackReady 통지(frame = 번호, value = tag, 오류 없음)를 보낸다. 게임 lane은
+    // RequestReadback 결과와 똑같이 TakeReadback으로 가져간다. 실패: 할당 실패(결과는 버린다).
+    //
+    // 사용 예(렌더 lane 처리기):
+    //   auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(bytes.Data(), bytes.Size()));
+    //   auto posted = context.Lane().PostReadbackResult(Move(blob.Value()), EditorPickReadbackTag);
+    Result<uint64> PostReadbackResult(RenderBlob&& result, uint64 tag) noexcept;
+
     // 끝난 readback 결과를 가져간다(한 번). 실패: 아직 없거나 모르는 번호 NotFound.
     Result<RenderBlob> TakeReadback(uint64 readback) noexcept;
 

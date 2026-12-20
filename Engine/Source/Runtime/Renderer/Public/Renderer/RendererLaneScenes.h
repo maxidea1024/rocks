@@ -28,7 +28,8 @@ class SharedConstantSlotTable;
 //     render::RendererDisplayTarget display{swapChain};
 //     scenes.Record(device, handles, graph, cache, context.FrameNumber(), packet.scenes,
 //                   packet.removedScenes, outputs, retired, &display);
-//     // display.written이면 UI(Load) → 그래프 실행 → retired를 lane Retire
+//     // display.written이면 UI(Load) → 그래프 실행 → FinishFrame → retired를 lane Retire
+//     scenes.FinishFrame(context.Lane(), executed.IsOk(), packet.scenes, retired);
 //   OnLaneStop: scenes.Close(device, retired);
 //
 // 스레드: 렌더 lane(장치 소유 스레드) 전용이다.
@@ -75,12 +76,18 @@ public:
     // 오류(Error 로그 — 지금 집합 유지).
     Result<void> SetEngineShaders(PipelineCache& cache, ShaderSet& shaders) noexcept;
 
-    // 마지막 Record가 export한 편집 picking 결과의 readback을 게시한다(49.4절 SP-RN2a —
-    // RendererGpu::PostEditorPickReadbacks). 그래프 실행 뒤, retired 회수 전에 부른다.
-    void PostEditorPickReadbacks(RenderLane& lane, bool executed,
-                                 Array<RenderHandle>& retired) noexcept {
-        gpu_.PostEditorPickReadbacks(lane, executed, retired);
-    }
+    // 프레임을 닫는다 — 그래프 실행 뒤(실행하지 않은 프레임이면 executed 거짓), retired 회수 전에
+    // 프레임마다 한 번 부른다(Record를 부르지 않았거나 실패한 프레임도). (1) 이번 프레임 Record가
+    // 렌더러에 넘기지 못한 packet의 SVT 스트리밍 소스를 놓는다(48.9절 1 —
+    // ReleaseUnappliedSparseVolumeTextureSources), (2) 편집 picking 결과의 readback을 게시하고
+    // 결과가 없는 요청은 거부 결과를 받는다(49.4절 SP-RN2a — RendererGpu::PostEditorPickReadbacks).
+    //
+    // 사용 예(렌더 lane 처리기):
+    //   (void)scenes.Record(..., packet.scenes, ...);
+    //   auto executed = graph.Execute();
+    //   scenes.FinishFrame(context.Lane(), executed.IsOk(), packet.scenes, retired);
+    void FinishFrame(RenderLane& lane, bool executed, Span<const RendererFramePacket> packets,
+                     Array<RenderHandle>& retired) noexcept;
 
     // 모든 장면 GPU 자원을 놓는다(handle은 retired). 그 뒤 Open 전 상태다.
     void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
@@ -140,6 +147,8 @@ private:
     RenderHandleTable* handles_ = nullptr;
     RendererGpuMaterialHooks hooks_;
     bool open_ = false;
+    // 이번 프레임 Record가 packet마다 ApplyFrame을 불렀다(FinishFrame이 지운다).
+    bool packetsApplied_ = false;
 };
 
 } // namespace rocks::render

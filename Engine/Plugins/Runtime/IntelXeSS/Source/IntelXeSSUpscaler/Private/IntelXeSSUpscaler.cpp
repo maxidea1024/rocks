@@ -173,8 +173,8 @@ IntelXeSSUpscaler::IntelXeSSUpscaler(Allocator& allocator, graphics::Device& dev
 }
 
 IntelXeSSUpscaler::~IntelXeSSUpscaler() {
-    // 렌더러는 Close에서 ReleaseAll을 부른다. 부르지 않고 지우면 여기서 지운다(장치 idle 계약은
-    // 호출자 몫이다).
+    // 렌더러는 Close에서 ReleaseAll을 부른다. 부르지 않고 지우면 여기서 지운다(ReleaseAll이 먼저
+    // 장치 idle을 기다린다).
     if (!contexts_.IsEmpty() || !pending_.IsEmpty()) {
         ReleaseAll();
     }
@@ -470,15 +470,16 @@ void IntelXeSSUpscaler::ReleaseFinished() noexcept {
         return;
     }
 
-    // DLSS와 같은 규칙이다(50.7절 6항 구현 메모): 평가 pass 기록 때의 마지막 제출(lastUse)보다 큰
-    // 제출은 그 프레임 것이고, 지금 마지막 제출이 끝났으면 그 앞은 모두 끝났다.
+    // DLSS와 같은 규칙이다(50.7절 6항 구현 메모 — 개정 513): 이 검사는 평가한 프레임을 제출한
+    // 뒤에만 돌고 큐는 순서대로 끝나므로, lastUse보다 큰 지금 마지막 제출이 끝났으면 그 프레임도
+    // 끝났다.
     const graphics::GpuFencePoint current =
         device_->LastSubmittedFence(graphics::QueueKind::Graphics);
     auto complete = device_->IsFenceComplete(current);
     const bool currentDone = complete && complete.Value();
     for (usize index = pending_.Size(); index > 0; --index) {
         Context& context = *pending_[index - 1];
-        if (context.queued) {
+        if (context.queued && context.queuedGeneration == generation_) {
             continue;
         }
 
@@ -572,6 +573,7 @@ IntelXeSSUpscaler::AddPasses(render::RenderGraph& graph, render::PipelineCache& 
         context.outputSize = inputs.outputSize;
         context.flags = flags;
         context.openFailed = false;
+        context.failureLogged = false;
     }
 
     if (context.handle == nullptr && !context.openFailed) {
@@ -656,6 +658,7 @@ IntelXeSSUpscaler::AddPasses(render::RenderGraph& graph, render::PipelineCache& 
     }
 
     context.queued = true;
+    context.queuedGeneration = generation_;
     return ResultType::Success(record.output);
 }
 
@@ -740,7 +743,8 @@ void IntelXeSSUpscaler::Evaluate(render::GraphPassContext& pass,
     }
 
     commands.EndNativeCommands();
-    // 이 프레임 제출은 이보다 크다(기록 중에는 제출하지 않는다 — ReleaseFinished).
+    // 평가한 프레임의 제출은 이보다 크다(그 프레임 EndFrame이 이 pass 뒤에 제출한다 — 해제 검사는
+    // 그 제출 뒤 프레임에서 한다, ReleaseFinished).
     context.lastUse = pass.Device().LastSubmittedFence(graphics::QueueKind::Graphics);
     if (XeSSFailed(result)) {
         Fail(context, "record its upscale", XeSSResultCode(result));
@@ -766,7 +770,17 @@ void IntelXeSSUpscaler::RetireSceneView(render::RenderSceneId scene, render::Vie
 }
 
 void IntelXeSSUpscaler::ReleaseAll() noexcept {
-    // 장치 idle 뒤다(RendererGpu::Close) — 기다리지 않고 모두 지운다.
+    // 렌더러 Close는 lane 장치 idle 앞이다(RenderLane::CloseResources) — 마지막 프레임이 아직
+    // context를 쓸 수 있어 먼저 기다린다(XeSS는 GPU 작업이 끝난 뒤에만 지운다).
+    if (!contexts_.IsEmpty() || !pending_.IsEmpty()) {
+        if (auto idle = device_->WaitIdle(); !idle) {
+            Log::Warning(LogIntelXeSS,
+                         "Renderer XeSS could not wait for the device before destroying its "
+                         "contexts: {Error}",
+                         ErrorCodeName(idle.Error()));
+        }
+    }
+
     for (UniquePtr<Context>& context : contexts_) {
         if (context->handle != nullptr) {
             DestroyHandle(context->handle);
@@ -786,6 +800,8 @@ void IntelXeSSUpscaler::ReleaseAll() noexcept {
 
 void IntelXeSSUpscaler::TakeRetiredHandles(Array<render::RenderHandle>& retired) noexcept {
     (void)retired;
+    // 렌더러는 그래프를 기록하기 전에 부른다 — 지난 그래프는 끝났다(세대를 넘긴다).
+    ++generation_;
     ReleaseFinished();
 }
 

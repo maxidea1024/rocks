@@ -6,6 +6,7 @@
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
+#include <RenderBase/RenderNotices.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -115,6 +116,26 @@ ComputeGroupCount EditorPickGroups(uint32 count) noexcept {
 }
 
 } // namespace
+
+Result<uint64> PostRejectedEditorPick(RenderLane& lane, Allocator& allocator,
+                                      const EditorPickRequest& request) noexcept {
+    EditorPickResult result(allocator);
+    result.request = request.request;
+    result.view = request.view;
+    result.kind = request.kind;
+    result.status = EditorPickStatus::Rejected;
+    Array<uint8> bytes(allocator);
+    if (auto encoded = EncodeEditorPickResult(result, bytes); !encoded) {
+        return Result<uint64>::Failure(encoded.Error());
+    }
+
+    auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(bytes.Data(), bytes.Size()));
+    if (!blob) {
+        return Result<uint64>::Failure(blob.Error());
+    }
+
+    return lane.PostReadbackResult(Move(blob.Value()), EditorPickReadbackTag);
+}
 
 Result<void> OpenEditorPick(Allocator& allocator, ShaderSet& shaders,
                             EditorPickShaders& out) noexcept {

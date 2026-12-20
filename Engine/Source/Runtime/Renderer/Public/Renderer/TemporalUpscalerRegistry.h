@@ -13,7 +13,8 @@ namespace rocks::render {
 
 // 외부 업스케일러 어댑터 하나를 만드는 함수다(플러그인이 준다). allocator는 렌더러의 것이고
 // 어댑터가 자기 할당에 쓴다. device는 렌더러 장치이고 어댑터가 SDK를 열 때 쓴다(어댑터보다 오래
-// 산다 — 렌더러가 장치 idle 뒤 어댑터를 놓는다). SDK를 쓸 수 없는 장치여도 어댑터를 내고 caps
+// 산다 — 렌더러가 Close에서 ReleaseAll을 부른 뒤 어댑터를 놓고, ReleaseAll은 SDK 자원을 놓기 전에
+// 장치 idle을 스스로 기다린다). SDK를 쓸 수 없는 장치여도 어댑터를 내고 caps
 // supported 거짓으로 알린다(실패는 만들 수 없을 때만 — 50.7절 개정 510).
 using TemporalUpscalerFactory = Result<UniquePtr<TemporalUpscalerAdapter>> (*)(
     Allocator& allocator, graphics::Device& device) noexcept;

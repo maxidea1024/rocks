@@ -163,8 +163,8 @@ NvidiaDlssUpscaler::NvidiaDlssUpscaler(Allocator& allocator, graphics::Device& d
 }
 
 NvidiaDlssUpscaler::~NvidiaDlssUpscaler() {
-    // 렌더러는 Close에서 ReleaseAll을 부른다. 부르지 않고 지우면 여기서 닫는다(장치 idle 계약은
-    // 호출자 몫이다).
+    // 렌더러는 Close에서 ReleaseAll을 부른다. 부르지 않고 지우면 여기서 닫는다(ReleaseAll이 먼저
+    // 장치 idle을 기다린다).
     if (initialized_) {
         ReleaseAll();
     }
@@ -436,15 +436,17 @@ void NvidiaDlssUpscaler::ReleaseFinished() noexcept {
         return;
     }
 
-    // 평가 pass 기록 때의 마지막 제출(lastUse)보다 큰 제출은 그 프레임 것이다(프레임 기록 중에는
-    // 제출하지 않는다 — 50.7절 개정 510). 지금 마지막 제출이 끝났으면 그 앞은 모두 끝났다.
+    // 평가한 프레임의 제출은 lastUse(평가 pass 실행 때의 마지막 제출)보다 크다. 이 검사는 그
+    // 프레임을 제출한 뒤(다음 프레임 기록 — AddPasses·TakeRetiredHandles는 그래프 실행 전)에만
+    // 돌고 큐는 순서대로 끝나므로, lastUse보다 큰 지금 마지막 제출이 끝났으면 그 프레임도 끝났다
+    // (50.7절 6항 구현 메모 — 개정 513).
     const graphics::GpuFencePoint current =
         device_->LastSubmittedFence(graphics::QueueKind::Graphics);
     auto complete = device_->IsFenceComplete(current);
     const bool currentDone = complete && complete.Value();
     for (usize index = pending_.Size(); index > 0; --index) {
         Context& context = *pending_[index - 1];
-        if (context.queued) {
+        if (context.queued && context.queuedGeneration == generation_) {
             continue;
         }
 
@@ -558,14 +560,21 @@ NvidiaDlssUpscaler::AddPasses(render::RenderGraph& graph, render::PipelineCache&
     }
 
     Context& context = *contexts_[index];
-    if (context.handle != nullptr &&
-        (inputs.renderSize.x > context.maxRenderSize.x ||
-         inputs.renderSize.y > context.maxRenderSize.y || inputs.outputSize != context.outputSize ||
-         quality != context.quality || DlssFeatureFlags != context.flags)) {
-        RetireFeature(context);
+    const bool keyChanged = inputs.renderSize.x > context.maxRenderSize.x ||
+                            inputs.renderSize.y > context.maxRenderSize.y ||
+                            inputs.outputSize != context.outputSize || quality != context.quality ||
+                            DlssFeatureFlags != context.flags;
+    if (keyChanged) {
+        if (context.handle != nullptr) {
+            RetireFeature(context);
+        }
+
+        // 새 key는 만들기를 다시 시도하고 실패하면 다시 알린다(50.7절 실패 규칙).
+        context.createFailed = false;
+        context.failureLogged = false;
     }
 
-    if (context.handle == nullptr) {
+    if (context.handle == nullptr && !context.createFailed) {
         context.maxRenderSize = inputs.renderSize;
         context.outputSize = inputs.outputSize;
         context.quality = quality;
@@ -653,6 +662,7 @@ NvidiaDlssUpscaler::AddPasses(render::RenderGraph& graph, render::PipelineCache&
     }
 
     context.queued = true;
+    context.queuedGeneration = generation_;
     return ResultType::Success(record.output);
 }
 
@@ -660,6 +670,11 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
                                   const Evaluation& evaluation) noexcept {
     Context& context = *evaluation.context;
     context.queued = false;
+    if (context.handle == nullptr && context.createFailed) {
+        // 이 key로 만들기가 실패했다(Error는 냈다 — 출력은 정의되지 않는다).
+        return;
+    }
+
     graphics::CommandContext& commands = pass.Commands();
     const auto nativeOf = [&](render::GraphTexture texture) noexcept {
         return texture.IsNull()
@@ -729,6 +744,7 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
 
         if (NVSDK_NGX_FAILED(result)) {
             context.handle = nullptr;
+            context.createFailed = true;
         } else {
             stage = "evaluate the feature";
         }
@@ -800,7 +816,8 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
 
     commands.EndNativeCommands();
     if (context.handle != nullptr) {
-        // 이 프레임 제출은 이보다 크다(기록 중에는 제출하지 않는다 — ReleaseFinished).
+        // 평가한 프레임의 제출은 이보다 크다(그 프레임 EndFrame이 이 pass 뒤에 제출한다 — 해제
+        // 검사는 그 제출 뒤 프레임에서 한다, ReleaseFinished).
         context.lastUse = pass.Device().LastSubmittedFence(graphics::QueueKind::Graphics);
     }
 
@@ -829,7 +846,17 @@ void NvidiaDlssUpscaler::RetireSceneView(render::RenderSceneId scene,
 }
 
 void NvidiaDlssUpscaler::ReleaseAll() noexcept {
-    // 장치 idle 뒤다(RendererGpu::Close) — 기다리지 않고 모두 놓는다.
+    // 렌더러 Close는 lane 장치 idle 앞이다(RenderLane::CloseResources) — 마지막 프레임이 아직
+    // feature를 쓸 수 있어 먼저 기다린다(50.7절 6항).
+    if (!contexts_.IsEmpty() || !pending_.IsEmpty()) {
+        if (auto idle = device_->WaitIdle(); !idle) {
+            Log::Warning(LogNvidiaDlss,
+                         "Renderer DLSS could not wait for the device before releasing its "
+                         "features: {Error}",
+                         ErrorCodeName(idle.Error()));
+        }
+    }
+
     for (UniquePtr<Context>& context : contexts_) {
         if (context->handle != nullptr) {
             ReleaseFeature(context->handle);
@@ -850,6 +877,8 @@ void NvidiaDlssUpscaler::ReleaseAll() noexcept {
 
 void NvidiaDlssUpscaler::TakeRetiredHandles(Array<render::RenderHandle>& retired) noexcept {
     (void)retired;
+    // 렌더러는 그래프를 기록하기 전에 부른다 — 지난 그래프는 끝났다(세대를 넘긴다).
+    ++generation_;
     ReleaseFinished();
 }
 

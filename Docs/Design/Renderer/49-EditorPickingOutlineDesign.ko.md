@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy)
+## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy, 개정 513 — 모든 길 결과·결과 텍스처 상한)
 
 Strata 레벨 viewport의 클릭 선택·사각형 선택·선택 외곽선(Strata 42장 42.4절 계약 — SP-RN2a·SP-RN2b)을 렌더러에 들인다. UE 5.8의 hit proxy pass와 `PostProcessSelectionOutline`을 따른다. 클릭 결과가 다음 프레임에 오는 것(UE는 동기 렌더)만 다르다.
 
@@ -70,6 +70,8 @@ inline constexpr uint64 EditorPickReadbackTag = 0x4B434950u; // "PICK"
 - 좌표는 view **출력 사각형** 기준이다(`outputSize`가 0이면 render 사각형). UE처럼 hit proxy는 화면 비율 없이 출력 크기로 그린다 — 업스케일 view도 사용자가 보는 픽셀이 곧 좌표다.
 - 점: 영역은 `point ± EditorPickRadius`를 출력 사각형 안으로 자른 것이다. 사각형: `rectMin`·`rectMax`(min > max인 축은 바꿔 쓴다)를 출력 사각형 안으로 자른다. 크기 제한은 없다.
 - **거부**(결과는 보내되 `status = Rejected` — 호스트가 결과를 영영 기다리지 않게): view가 packet에 없음, 에디터 view 아님, 그 view를 그리지 않음(PathTracing Unsupported 등), 점이 출력 사각형 밖, 자른 사각형이 빔. 거부마다 Warning 한 번(요청 번호·이유)과 계수 `EditorPickRejections`를 남긴다.
+- **모든 길에서 결과 하나(개정 513).** 결과 텍스처를 게시하지 못한 요청도 거부 결과를 받는다: 장면 기록 실패·그래프 실행 실패·readback 게시 실패·lane이 열리지 않음·그래프 없는 프레임(창 없음·셰이더 교체 실패·크기 변경 실패). 처리기는 프레임마다 그래프 실행 뒤 `RendererLaneScenes::FinishFrame(lane, executed, packet.scenes, retired)`를 부르고(기록하지 않은 프레임도 executed 거짓으로), `RendererGpu::PostEditorPickReadbacks`가 GPU 결과를 게시한 요청을 뺀 packet 요청마다 `PostRejectedEditorPick`(머리만 — request·view·kind, `Rejected`)을 RenderBase `RenderLane::PostReadbackResult`(RenderBase 개정 92 — GPU 복사 없는 결과 게시, 같은 `ReadbackReady` 통지·tag)로 보낸다.
+- **결과 텍스처 상한(개정 513).** 결과 높이 `EditorPickResultHeight(용량)`이 장치 `textureSize2D`를 넘는 요청(GPU Scene 행이 아주 많은 장면의 넓은 사각형)은 머리만 쓴 거부 결과다(Warning 한 번 — 장면 실패가 아니라 요청 하나의 거부).
 - 유효한 요청이 없는 view에는 hit proxy pass가 frame graph에 없다(비용 0). 에디터 view가 아니면 요청이 있어도 없다(거부).
 
 **hit proxy pass**(view마다, 그 view에 유효 요청이 있을 때 한 번).
@@ -190,5 +192,6 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 513 | 2026-12-20 | 묶음 리뷰 반영: 모든 실패 길에서 요청마다 거부 결과(`FinishFrame`·`PostRejectedEditorPick`·RenderBase `PostReadbackResult`), 결과 텍스처가 장치 2D 상한을 넘으면 거부(49.4절). |
 | 512 | 2026-12-20 | SP-RN2c 편집 요소 hit proxy(49.8절 — Strata ST9c1 요청: TriggerBox·Volume wire·화살표·billboard 고르기): 단순 요소 `hitProxy` id, 요소 색 bit 31, `SIMPLE_ELEMENT_HIT_PROXY` permutation, 모음 CS 가상 행, 결과 형식 2(packet 프레임·elements), WorldIntegration visualizer id·고리·`FindVisualizerComponent` |
 | 494 | 2026-12-19 | 장 신설: UE hit proxy·선택 외곽선 확인, SP-RN2a(요청·결과·hit proxy pass·모음 CS·readback tag)·SP-RN2b(flag·선택 깊이·외곽선 합성) 세부. 구현에서 정정: 깊이는 장면 깊이 형식·1표본, 사각형 모음은 원자 연산 없는 단계 다섯(`EditorPickCompute` permutation), 선택 깊이는 따로 된 셰이더 타입·hit proxy 항목 재묶음, 반투명은 `HitProxyTranslucent` pass, 게시 API에 executed, 결과 쓰기(`EncodeEditorPickResult`), 게임 쪽 선택·찾기 API |

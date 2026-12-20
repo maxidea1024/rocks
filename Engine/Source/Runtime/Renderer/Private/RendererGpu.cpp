@@ -536,8 +536,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       lastFrameShadowCacheModes_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
       sparseVolumeTextureGpu_(allocator), sparseVolumeTextureUpdates_(allocator),
       outputTargetsWritten_(allocator), temporalUpscalerRetired_(allocator),
-      editorPickResults_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
-      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      editorPickResults_(allocator), editorPickAnswered_(allocator), preintegratedGf_(allocator),
+      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
@@ -2670,27 +2670,58 @@ Result<ConstantBlock*> RendererGpu::EditorViewConstantBlock(SceneBuffers& scene,
 }
 
 void RendererGpu::PostEditorPickReadbacks(RenderLane& lane, bool executed,
+                                          Span<const RendererFramePacket> packets,
                                           Array<RenderHandle>& retired) noexcept {
     if (!executed && !editorPickResults_.IsEmpty()) {
         Log::Error(LogRenderer,
-                   "The scene frame graph failed; {Count} editor pick requests get no result",
+                   "The scene frame graph failed; {Count} editor pick requests get a rejected "
+                   "result",
                    static_cast<uint64>(editorPickResults_.Size()));
     }
 
-    for (const RenderHandle handle : editorPickResults_) {
+    editorPickAnswered_.Clear();
+    for (const EditorPickExport& result : editorPickResults_) {
         if (executed) {
-            if (auto posted = lane.RequestReadback(handle, EditorPickReadbackTag); !posted) {
+            auto posted = lane.RequestReadback(result.handle, EditorPickReadbackTag);
+            if (!posted) {
                 Log::Error(LogRenderer,
-                           "An editor pick result readback could not be posted: {Error}; the "
-                           "request gets no result",
-                           ErrorCodeName(posted.Error()));
+                           "The editor pick result readback of request {Request} could not be "
+                           "posted: {Error}; it gets a rejected result",
+                           result.request, ErrorCodeName(posted.Error()));
+            } else if (auto noted = editorPickAnswered_.TryPushBack(result.request); !noted) {
+                // 게시한 결과를 기억하지 못하면 거부 결과가 하나 더 간다(호스트는 첫 결과를 쓴다).
+                Log::Error(LogRenderer,
+                           "Editor pick request {Request} could not be noted as answered: {Error}",
+                           result.request, ErrorCodeName(noted.Error()));
             }
         }
 
-        (void)retired.TryPushBack(handle);
+        (void)retired.TryPushBack(result.handle);
     }
 
     editorPickResults_.Clear();
+    // 결과가 없는 요청은 CPU 거부 결과다(49.4절 — 요청마다 결과 하나, 호스트가 기다리지 않게).
+    for (const RendererFramePacket& packet : packets) {
+        for (const EditorPickRequest& request : packet.editorPicks) {
+            bool answered = false;
+            for (const uint64 done : editorPickAnswered_) {
+                answered = answered || done == request.request;
+            }
+
+            if (answered) {
+                continue;
+            }
+
+            if (auto posted = PostRejectedEditorPick(lane, *allocator_, request); !posted) {
+                Log::Error(LogRenderer,
+                           "Editor pick request {Request} could not get a rejected result: "
+                           "{Error}",
+                           request.request, ErrorCodeName(posted.Error()));
+            }
+        }
+    }
+
+    editorPickAnswered_.Clear();
 }
 
 Result<ConstantBlock*> RendererGpu::SkyLightConstantBlock(SceneBuffers& scene) noexcept {
@@ -4698,15 +4729,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     lastFrameVolumetricFogHistoryViews_ = 0;
     lastFrameLightShaftHistories_ = 0;
     lastFrameShadowCacheModes_.Clear();
-    // 앞 프레임 picking 결과를 게시하지 않았다(처리기가 PostEditorPickReadbacks를 부르지 않았다 —
-    // 49.4절 SP-RN2a): 그 요청은 결과를 받지 못한다.
+    // 앞 프레임 picking 결과를 게시하지 않았다(처리기가 RendererLaneScenes::FinishFrame을 부르지
+    // 않았다 — 49.4절 SP-RN2a): 그 요청은 결과를 받지 못한다.
     if (!editorPickResults_.IsEmpty() && editorPickResultsFrame_ != renderer_->FrameNumber()) {
         Log::Error(LogRenderer,
                    "{Count} editor pick results were not posted for readback "
-                   "(PostEditorPickReadbacks was not called after the graph); they are dropped",
+                   "(FinishFrame was not called after the graph); they are dropped",
                    static_cast<uint64>(editorPickResults_.Size()));
-        for (const RenderHandle handle : editorPickResults_) {
-            (void)retired.TryPushBack(handle);
+        for (const EditorPickExport& result : editorPickResults_) {
+            (void)retired.TryPushBack(result.handle);
         }
 
         editorPickResults_.Clear();
@@ -6984,7 +7015,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     GraphBufferView editorPickIds{};
     const auto addEditorPickResult =
         [&](const EditorPickPassInputs& inputs) noexcept -> Result<void> {
-        auto result = AddEditorPickPasses(graph, cache, *shaders_, editorPick_, inputs);
+        // 결과 텍스처 높이가 장치 2D 상한을 넘는 요청(GPU Scene 행이 아주 많은 장면의 넓은
+        // 사각형)은 머리만 쓴 거부 결과다(49.4절 — 장면 실패가 아니라 요청 하나의 거부).
+        EditorPickPlan rejected;
+        EditorPickPassInputs effective = inputs;
+        const uint32 maxHeight = device.Caps().limits.textureSize2D;
+        if (inputs.plan != nullptr && maxHeight != 0 &&
+            EditorPickResultHeight(EditorPickCapacity(*inputs.plan, inputs.gpuRows)) > maxHeight) {
+            if (!editorPickCapacityReported_) {
+                editorPickCapacityReported_ = true;
+                Log::Warning(LogRenderer,
+                             "Editor pick request {Request} needs a result texture taller than "
+                             "the device limit {Limit}; it gets a rejected result",
+                             inputs.plan->request.request, static_cast<uint64>(maxHeight));
+            }
+
+            rejected = *inputs.plan;
+            rejected.status = EditorPickStatus::Rejected;
+            effective = EditorPickPassInputs{};
+            effective.plan = &rejected;
+        }
+
+        auto result = AddEditorPickPasses(graph, cache, *shaders_, editorPick_, effective);
         if (!result) {
             return Result<void>::Failure(result.Error());
         }
@@ -6994,7 +7046,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(exported.Error());
         }
 
-        if (auto pushed = editorPickResults_.TryPushBack(exported.Value()); !pushed) {
+        if (auto pushed = editorPickResults_.TryPushBack(
+                EditorPickExport{exported.Value(), inputs.plan->request.request});
+            !pushed) {
             (void)retired.TryPushBack(exported.Value());
             return pushed;
         }

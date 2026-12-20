@@ -281,6 +281,9 @@ private:
                         graphics::SwapChainHandle swapChain, const ScreenPacket& packet) noexcept;
     // 그래프 실행 뒤 장면 도우미가 넘긴 handle을 lane Retire한다.
     void RetireSceneHandles(render::RenderLaneContext& context) noexcept;
+    // 그래프 없이 끝나는 프레임의 장면 프레임을 닫는다(SVT 소스 놓기·picking 거부 결과 —
+    // RendererLaneScenes::FinishFrame) 뒤 장면 handle을 회수한다.
+    void DropSceneFrame(render::RenderLaneContext& context, const ScreenPacket& packet) noexcept;
     // 장면 pass(BasePass·Tonemap)를 더한다. 실패하면 false다(통계를 올렸다).
     bool AddScenePasses(render::RenderFrameContext& context, render::RenderGraph& graph,
                         graphics::SwapChainHandle swapChain, const ScreenPacket& packet) noexcept;
@@ -298,7 +301,8 @@ private:
                                            const ScreenPacket& packet) noexcept;
     // 그래프를 실행하고 capture를 slot 자리에 읽는다. 그래프가 실패하면 false다.
     bool FinishFrame(render::RenderFrameContext& context, render::RenderGraph& graph,
-                     graphics::TextureHandle capture, uint32 slot) noexcept;
+                     graphics::TextureHandle capture, uint32 slot,
+                     Span<const render::RendererFramePacket> scenes) noexcept;
 
     Allocator& allocator_;
     const render::EngineShaderHost& host_;

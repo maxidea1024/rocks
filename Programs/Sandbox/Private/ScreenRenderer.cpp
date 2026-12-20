@@ -417,14 +417,14 @@ void ScreenRenderer::RetireSceneHandles(render::RenderLaneContext& context) noex
 }
 
 bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::RenderGraph& graph,
-                                 graphics::TextureHandle capture, uint32 slot) noexcept {
+                                 graphics::TextureHandle capture, uint32 slot,
+                                 Span<const render::RendererFramePacket> scenes) noexcept {
     graphics::Device& device = context.Device();
     const uint64 presentsBefore = device.PresentCount();
     auto executed = graph.Execute();
-    // 편집 picking 결과 readback(Renderer 49.4절 SP-RN2a)은 그래프 실행 뒤, 회수 전에 게시한다.
-    if (scenes_.IsOpen()) {
-        scenes_.PostEditorPickReadbacks(context.Lane(), executed.IsOk(), sceneRetired_);
-    }
+    // 장면 프레임 닫기(SVT 소스·편집 picking 결과 — Renderer 49.4절 SP-RN2a)는 그래프 실행 뒤,
+    // 회수 전이다(장면이 열리지 않았어도 — 요청마다 결과 하나).
+    scenes_.FinishFrame(context.Lane(), executed.IsOk(), scenes, sceneRetired_);
 
     if (!executed) {
         ++stats_.graphFailures;
@@ -666,16 +666,24 @@ graphics::TextureHandle ScreenRenderer::AddCapturePass(render::RenderFrameContex
     return added ? capture : graphics::TextureHandle{};
 }
 
+void ScreenRenderer::DropSceneFrame(render::RenderLaneContext& context,
+                                    const ScreenPacket& packet) noexcept {
+    scenes_.FinishFrame(context.Lane(), false, packet.scenes, sceneRetired_);
+    RetireSceneHandles(context);
+}
+
 void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noexcept {
     auto& renderer = *static_cast<ScreenRenderer*>(context.Processor());
     const graphics::SwapChainHandle swapChain = renderer.ui_.WindowSwapChain(packet.window);
     if (swapChain.IsNull() || !renderer.resources_.IsReady() || packet.width == 0 ||
         packet.height == 0) {
         ++renderer.stats_.framesSkipped;
+        renderer.DropSceneFrame(context, packet);
         return;
     }
 
     if (!renderer.ApplyShaderSwap(context)) {
+        renderer.DropSceneFrame(context, packet);
         return;
     }
 
@@ -689,6 +697,7 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
                    "The swap chain could not be resized to {Width}x{Height}: {Error}", packet.width,
                    packet.height, ErrorCodeName(resized.Error()));
         context.ReportFailure(resized.Error());
+        renderer.DropSceneFrame(context, packet);
         return;
     }
 
@@ -704,14 +713,16 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
     }
 
     if (!added) {
-        renderer.RetireSceneHandles(context);
+        // 그래프 없이 끝나는 프레임도 장면 프레임을 닫는다(SVT 소스·picking 거부 결과).
+        renderer.DropSceneFrame(context, packet);
         return;
     }
 
     renderer.AddUiPasses(context, graph, packet);
     const graphics::TextureHandle capture =
         renderer.AddCapturePass(context, graph, swapChain, packet);
-    const bool finished = renderer.FinishFrame(context, graph, capture, packet.captureSlot);
+    const bool finished =
+        renderer.FinishFrame(context, graph, capture, packet.captureSlot, packet.scenes);
     // 장면 도우미의 handle(직전 HZB 등)은 이 그래프가 실행된 뒤 회수한다.
     renderer.RetireSceneHandles(context);
     if (finished && packet.inspecting) {

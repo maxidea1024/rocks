@@ -966,6 +966,32 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
     notices_.Push(notice);
 }
 
+Result<uint64> RenderLane::PostReadbackResult(RenderBlob&& result, uint64 tag) noexcept {
+    uint64 id = 0;
+    {
+        platform::LockGuard lock(readbackGate_);
+        ReadbackEntry entry;
+        entry.id = nextReadback_++;
+        entry.tag = tag;
+        entry.result = Move(result);
+        entry.ready = true;
+        auto pushed = readbacks_.TryPushBack(Move(entry));
+        if (!pushed) {
+            return Result<uint64>::Failure(pushed.Error());
+        }
+
+        id = readbacks_[readbacks_.Size() - 1].id;
+    }
+
+    RenderNotice notice;
+    notice.kind = RenderNoticeKind::ReadbackReady;
+    notice.error = ErrorCode::None;
+    notice.frame = id;
+    notice.value = tag;
+    notices_.Push(notice);
+    return Result<uint64>::Success(id);
+}
+
 Result<RenderBlob> RenderLane::TakeReadback(uint64 readback) noexcept {
     platform::LockGuard lock(readbackGate_);
     for (usize index = 0; index < readbacks_.Size(); ++index) {

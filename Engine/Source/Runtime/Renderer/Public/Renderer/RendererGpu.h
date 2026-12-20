@@ -17,6 +17,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
@@ -732,13 +733,15 @@ public:
     // 이번 프레임 AddScenePasses가 export한 편집 picking 결과(49.4절 SP-RN2a — 요청마다 하나)의
     // readback을 lane에 게시하고(tag EditorPickReadbackTag, ReadbackReady 통지 frame = readback
     // 번호) handle을 retired에 붙인다(복사가 회수보다 먼저다 — lane FIFO). 그래프를 실행한 뒤
-    // 부른다(executed = 실행 성공 — 실패면 게시하지 않고 Error 한 번). 게시 실패는 요청마다 Error
-    // 한 번이다(호스트는 그 요청의 결과를 받지 못한다).
+    // 부른다(executed = 실행 성공 — 실패면 GPU 결과를 게시하지 않고 Error 한 번). 그 뒤 packets의
+    // 요청 가운데 게시한 결과가 없는 것(장면 기록 실패·그래프 실패·게시 실패·장면을 기록하지 않은
+    // 프레임)은 CPU 거부 결과를 받는다(PostRejectedEditorPick — 요청마다 결과 하나).
     //
     // 사용 예(렌더 lane 처리기):
     //   auto executed = graph.Execute();
-    //   gpu.PostEditorPickReadbacks(context.Lane(), executed.IsOk(), retired);
+    //   gpu.PostEditorPickReadbacks(context.Lane(), executed.IsOk(), packet.scenes, retired);
     void PostEditorPickReadbacks(RenderLane& lane, bool executed,
+                                 Span<const RendererFramePacket> packets,
                                  Array<RenderHandle>& retired) noexcept;
 
     // 마지막 AddScenePasses가 export한 view의 노출 텍스처(29.3절 — PostExposureFormat 1×1, 다음
@@ -2321,6 +2324,8 @@ private:
     EditorPickShaders editorPick_;
     bool editorPickOpen_ = false;
     bool editorPickMissingReported_ = false;
+    // 결과 텍스처가 장치 2D 크기 상한을 넘어 거부한 사각형 요청을 Warning으로 알렸는가다(한 번).
+    bool editorPickCapacityReported_ = false;
     SelectionOutlineShaders selectionOutline_;
     bool selectionOutlineOpen_ = false;
     bool selectionOutlineMissingReported_ = false;
@@ -2417,6 +2422,9 @@ private:
     uint64 sparseVolumeTextureStreamingFrame_ = 0;
     Array<UniquePtr<SparseVolumeTextureGpuUpdate>> sparseVolumeTextureUpdates_;
     uint64 lastHeterogeneousVolumeVoxelGridTooLarge_ = 0;
+    // AVSM list가 장치 typed buffer 상한을 넘어 맵을 건너뛴 것을 Warning으로 알렸는가다(한 번 —
+    // 47.5e절).
+    bool heterogeneousVolumeAvsmListTooLargeReported_ = false;
     bool heterogeneousVolumeVoxelGridBottomClampReported_ = false;
     bool heterogeneousVolumeHoldoutMissingReported_ = false;
     bool heterogeneousVolumeUpsampleMissingReported_ = false;
@@ -2445,7 +2453,14 @@ private:
     // 이번 프레임 AddScenePasses가 export한 편집 picking 결과(요청마다 하나 — 49.4절 SP-RN2a)와 그
     // Renderer 프레임 번호다. PostEditorPickReadbacks가 게시하고 비운다(게시 없이 다음 프레임이
     // 오면 Error 한 번과 함께 버린다).
-    Array<RenderHandle> editorPickResults_;
+    struct EditorPickExport {
+        RenderHandle handle;
+        // 결과의 호스트 요청 번호다(EditorPickRequest::request).
+        uint64 request = 0;
+    };
+    Array<EditorPickExport> editorPickResults_;
+    // PostEditorPickReadbacks가 게시한 요청 번호다(재사용 — 거부 결과 고르기).
+    Array<uint64> editorPickAnswered_;
     uint64 editorPickResultsFrame_ = 0;
     const RenderGraph* outputTargetsGraph_ = nullptr;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.

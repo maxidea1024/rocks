@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Module/HostServiceKey.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 
 namespace rocks::graphics {
 
@@ -23,6 +24,8 @@ public:
     // xessVKGetRequiredDeviceFeatures). *features는 사슬 머리(VkPhysicalDeviceFeatures2*)이고,
     // provider는 사슬 안 구조의 칸을 켜거나 구조를 붙인 뒤 새 머리를 *features에 둔다. 붙인 구조는
     // 장치 생성 동안 살아 있어야 한다. 기본은 아무것도 하지 않는다(확장 이름만 필요한 provider).
+    // 이 provider가 낸 device 확장이 하나라도 켜지지 않았으면 부르지 않는다(RenderBase 개정 92 —
+    // 켜지 않은 확장의 기능 구조를 사슬에 붙이면 vkCreateDevice가 잘못된 사용이다).
     virtual void PatchDeviceFeatures(void* instance, void* physicalDevice,
                                      void** features) noexcept {
         (void)instance;
@@ -36,6 +39,9 @@ protected:
 
 // 등록부가 갖는 provider 수의 상한이다.
 inline constexpr uint32 MaxVulkanExtensionProviders = 8;
+// 기능 사슬 고치기 전 확인에서 provider 하나가 내는 device 확장 이름의 상한이다(넘는 이름은 보지
+// 않는다 — 장치 생성의 모음 상한과 같은 자른 규칙).
+inline constexpr uint32 MaxVulkanProviderDeviceExtensions = 32;
 
 // 호스트가 HostServices에 올리는 Vulkan 확장 요청 등록부다(UE IVulkanDynamicRHI 정적
 // AddEnabledInstanceExtensionsAndLayers·AddEnabledDeviceExtensionsAndLayers 대응 — Rocks는 전역
@@ -114,16 +120,52 @@ public:
         return written;
     }
 
-    // 넣은 순서대로 provider들이 기능 사슬(features — 머리 포인터의 주소)을 고치게 한다.
-    void PatchDeviceFeatures(void* instance, void* physicalDevice, void** features) const noexcept {
+    // 넣은 순서대로 provider들이 기능 사슬(features — 머리 포인터의 주소)을 고치게 한다. 자기
+    // device 확장(DeviceExtensions를 다시 묻는다)이 모두 enabled 안에 있는 provider만 부르고,
+    // 건너뛴 provider 수를 돌려준다(호출자가 Warning — RenderBase 개정 92). enabled는 장치 생성에
+    // 켠 확장 이름이다.
+    //
+    // 사용 예(Vulkan 장치 생성):
+    //   void* chain = &enabled2;
+    //   const uint32 skipped = requests.PatchDeviceFeatures(
+    //       instance, physical, Span<const char* const>(enabled, enabledCount), &chain);
+    uint32 PatchDeviceFeatures(void* instance, void* physicalDevice,
+                               Span<const char* const> enabled, void** features) const noexcept {
+        uint32 skipped = 0;
         for (uint32 index = 0; index < count_; ++index) {
+            const char* names[MaxVulkanProviderDeviceExtensions] = {};
+            const uint32 count = Clamp(providers_[index]->DeviceExtensions(
+                                           instance, physicalDevice, Span<const char*>(names)),
+                                       MaxVulkanProviderDeviceExtensions);
+            bool all = true;
+            for (uint32 name = 0; name < count && all; ++name) {
+                all = names[name] == nullptr || Contains(enabled, names[name]);
+            }
+
+            if (!all) {
+                ++skipped;
+                continue;
+            }
+
             providers_[index]->PatchDeviceFeatures(instance, physicalDevice, features);
         }
+
+        return skipped;
     }
 
 private:
     static uint32 Clamp(uint32 count, usize limit) noexcept {
         return count < limit ? count : static_cast<uint32>(limit);
+    }
+
+    static bool Contains(Span<const char* const> enabled, const char* name) noexcept {
+        for (const char* candidate : enabled) {
+            if (candidate != nullptr && StringView(candidate) == StringView(name)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     VulkanExtensionProvider* providers_[MaxVulkanExtensionProviders] = {};

@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/RenderLane.h>
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantSlotTable.h>
@@ -52,6 +53,13 @@ struct EditorPickPassInputs {
     uint32 gpuRows = 0;
     Vec4 depthTransform;
 };
+
+// 결과를 만들지 못한 요청(장면 기록·그래프 실행·readback 게시 실패, lane이 아직 열리지 않음)에
+// CPU로 만든 거부 결과(머리만 — request·view·kind, 상태 Rejected)를 readback으로 게시한다(49.4절
+// 요청마다 결과 하나 — RenderLane::PostReadbackResult, tag EditorPickReadbackTag). 실패: 인코딩·
+// 할당 실패(호스트는 그 요청의 결과를 받지 못한다 — 호출자가 Error 로그).
+ROCKS_RENDERER_API Result<uint64> PostRejectedEditorPick(RenderLane& lane, Allocator& allocator,
+                                                         const EditorPickRequest& request) noexcept;
 
 // 모음 CS 일곱 단계를 연다. 실패: 엔진 집합에 없음(옛 쿠킹 — NotFound 그대로), 자원 표 실패.
 ROCKS_RENDERER_API Result<void> OpenEditorPick(Allocator& allocator, ShaderSet& shaders,

@@ -96,6 +96,8 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 아래 루프는 packet마다 ApplyFrame을 부른다(소스 수명은 ApplyFrame이 맡는다 — 48.9절 1).
+    packetsApplied_ = true;
     // 공급자 묶음 상태가 바뀌었으면 다시 판정한다(MaterialSystem 11.6절 MDS-3 세부).
     gpu_.RefreshBundleProvision();
     for (const RenderSceneId scene : removedScenes) {
@@ -140,6 +142,19 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
     }
 
     return first;
+}
+
+void RendererLaneScenes::FinishFrame(RenderLane& lane, bool executed,
+                                     Span<const RendererFramePacket> packets,
+                                     Array<RenderHandle>& retired) noexcept {
+    if (!packetsApplied_) {
+        for (const RendererFramePacket& packet : packets) {
+            ReleaseUnappliedSparseVolumeTextureSources(packet);
+        }
+    }
+
+    packetsApplied_ = false;
+    gpu_.PostEditorPickReadbacks(lane, executed, packets, retired);
 }
 
 void RendererLaneScenes::RegisterPluginUpscalers(graphics::Device& device) noexcept {
