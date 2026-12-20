@@ -151,20 +151,19 @@ void CheckView(const char* label,
     const rocks::Array<rocks::uint8>& t5 = ColorsOf(runs, Mode::RefractionHoldout, view);
     const rocks::Array<rocks::uint8>& t6 = ColorsOf(runs, Mode::AfterDofHoldout, view);
     const rocks::Array<rocks::uint8>& w0 = ColorsOf(runs, Mode::WaterHoldout, view);
-    const bool holdoutNeedsSupport = memcmp(t4.Data(), t0.Data(), t0.Size()) == 0;
-    // T4가 T0과 다르면 다른 픽셀 수와 첫 픽셀 값을 남긴다(실패 문구용).
-    if (!holdoutNeedsSupport && t4.Size() == t0.Size()) {
-        rocks::uint32 differs = 0;
-        rocks::usize first = 0;
-        const rocks::usize pixelCount = t0.Size() / TranslucentHoldoutPixelBytes;
-        for (rocks::usize pixel = 0; pixel < pixelCount; ++pixel) {
-            const rocks::usize at = pixel * TranslucentHoldoutPixelBytes;
-            if (memcmp(t4.Data() + at, t0.Data() + at, TranslucentHoldoutPixelBytes) != 0 &&
-                differs++ == 0) {
-                first = pixel;
-            }
+    // T4는 T0과 허용 안에서 같다(46.7절 개정 516 — T0은 holdout 누적 pass가 alpha를 만들어 half
+    // 반올림이 다를 수 있다). 다르면 다른 픽셀 수와 첫 픽셀 값을 남긴다.
+    rocks::uint32 differs = t4.Size() == t0.Size() ? 0u : 1u;
+    rocks::usize first = 0;
+    const rocks::usize pixelCount = differs == 0 ? t0.Size() / TranslucentHoldoutPixelBytes : 0;
+    for (rocks::usize pixel = 0; pixel < pixelCount; ++pixel) {
+        if (!NearPixel(t4, t0, pixel) && differs++ == 0) {
+            first = pixel;
         }
+    }
 
+    const bool holdoutNeedsSupport = differs == 0;
+    if (!holdoutNeedsSupport && pixelCount > 0) {
         printf("    scene TH %s: T4 differs from T0 at %u pixels, first (%d, %d) T4 (%.5f, %.5f, "
                "%.5f, %.5f) T0 (%.5f, %.5f, %.5f, %.5f)\n",
                name, differs, static_cast<int>(first % static_cast<rocks::usize>(size.x)),

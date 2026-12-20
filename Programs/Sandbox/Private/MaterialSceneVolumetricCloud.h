@@ -589,6 +589,10 @@ struct VolumetricCloudSceneGridResult {
     rocks::uint32 boundary = 0;
     double lowest = 1.0e30;
     double highest = 0.0;
+    // 구름 텍셀(투과 a < 0.9, 기대 R·B > 0) 수와 B/R 비 상대 오차 합이다(44.5f절 개정 516 —
+    // 해 조도 색 판별).
+    rocks::uint32 cloudy = 0;
+    double blueRatioError = 0.0;
     // 구름이 있는(투과 a < 0.9) 첫 대조 텍셀과 그 실제·기대 값이다(실패 문구용).
     bool sampled = false;
     rocks::IntVec2 sample;

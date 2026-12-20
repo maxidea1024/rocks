@@ -146,10 +146,10 @@ struct HeterogeneousVolumeShadowMapSetup {
 };
 
 // 맵 설정 입력이다. lightViews는 이 view에서 그 광원의 그림자 view(directional은 이 view의
-// cascade를 단 순서로, local은 그 광원 view)다. cascadeBounds는 autofit 방식에서 단마다 그 단과
-// 겹치는 시전 볼륨 bounds의 합(없으면 globalBounds)이다. voxelGrid는 격자 맵(47.5f절 HV7b1 — UE
-// :3990–4093)이다: directional은 cascade 없이 globalBounds(격자 box — 구 반경 |반 크기|) 면
-// 하나, point·rect는 near 1과 면 0만 평면, spot은 같다.
+// cascade를 먼 단부터 — UE ShadowsToProject, local은 그 광원 view)다. cascadeBounds는 autofit
+// 방식에서 단마다 그 단과 겹치는 시전 볼륨 bounds의 합(없으면 globalBounds)이다. voxelGrid는 격자
+// 맵(47.5f절 HV7b1 — UE :3990–4093)이다: directional은 cascade 없이 globalBounds(격자 box — 구 반경
+// |반 크기|) 면 하나, point·rect는 near 1과 면 0만 평면, spot은 같다.
 struct HeterogeneousVolumeShadowSetupInput {
     const RenderView* view = nullptr;
     const RenderLightDesc* light = nullptr;

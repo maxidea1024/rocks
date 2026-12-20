@@ -263,7 +263,7 @@ UE 근거: BasePassPixelShader.usf:1004–1009(판정 `bIsHoldout` = primitive �
     - T0: 하늘 덮음 a = 1 − 0.35, 큐브 덮음 a = 0이다(공허한 통과 방지 — 반투명이 a를 바꾼다).
     - T1: 하늘 덮음 RGB 0·a 1, 큐브 덮음 RGB = R0 × 0.65·a 0.35, 덮지 않은 픽셀은 R0과 허용 안이다.
     - T2·T3: T1과 허용 안이다(AlphaHoldout 블렌드는 지원과 무관).
-    - T4: T0과 byte 같다(holdout 인스턴스는 지원이 필요).
+    - T4: T0과 허용 안에서 같다(holdout 인스턴스는 지원이 필요). 개정 516: T0은 지원이 켜져 장면 alpha를 holdout 누적 pass로, T4는 반투명 블렌드로 만들어 half 반올림이 1 ulp 다를 수 있다(묶음 512 self-test — alpha 0.65039 대 0.64990). 다른 판 대조와 같은 허용(절대 2e−3 + 상대 4e−3)으로 본다.
 
 **HO4 구현 기록(개정 466).**
 - 셰이더:

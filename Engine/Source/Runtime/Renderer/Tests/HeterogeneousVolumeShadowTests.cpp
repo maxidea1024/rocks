@@ -329,25 +329,26 @@ TEST(Renderer_HeterogeneousVolumeShadowSetup) {
     cascades[1].cascade.splitNear = 1000.0;
     cascades[1].cascade.splitFar = 5000.0;
     cascades[1].cascade.fadeLength = 400.0;
-    const ShadowViewSetup* const lightViews[] = {&cascades[0], &cascades[1]};
+    // 면은 먼 단부터다(UE ShadowsToProject — 47.5e절 개정 516).
+    const ShadowViewSetup* const lightViews[] = {&cascades[1], &cascades[0]};
     const HeterogeneousVolumeBounds cascadeBounds[] = {
-        HeterogeneousVolumeBounds{Vec3d(900.0, 0.0, 0.0), Vec3d(10.0, 10.0, 10.0), 17.0},
-        input.globalBounds};
+        input.globalBounds,
+        HeterogeneousVolumeBounds{Vec3d(900.0, 0.0, 0.0), Vec3d(10.0, 10.0, 10.0), 17.0}};
     input.lightViews = Span<const ShadowViewSetup* const>(lightViews, 2);
     input.cascadeBounds = Span<const HeterogeneousVolumeBounds>(cascadeBounds, 2);
     auto autofit = render::SetupHeterogeneousVolumeShadowMap(settings, input);
     REQUIRE(autofit);
     REQUIRE(autofit.Value().faceCount == 2 && autofit.Value().cascaded);
-    const Vec3d face1 = Project(autofit.Value().faces[1], center);
-    CHECK(HvShadowNear(face1.x, 0.5) && HvShadowNear(face1.y, 0.5) && HvShadowNear(face1.z, 0.5));
-    const Vec3d face0 = Project(autofit.Value().faces[0], Vec3d(900.0, 0.0, 0.0) - camera);
-    CHECK(HvShadowNear(face0.x, 0.5) && HvShadowNear(face0.y, 0.5));
-    // 분할은 (near, far, 앞 단 fade, 이 단 fade)다. autofit 추적 거리는 설정 값 그대로다.
-    CHECK(HvShadowNear(autofit.Value().faces[0].splitDepths.z, 0.0) &&
-          HvShadowNear(autofit.Value().faces[0].splitDepths.w, 100.0) &&
-          HvShadowNear(autofit.Value().faces[1].splitDepths.x, 1000.0) &&
-          HvShadowNear(autofit.Value().faces[1].splitDepths.z, 100.0) &&
-          HvShadowNear(autofit.Value().faces[1].splitDepths.w, 400.0));
+    const Vec3d face0 = Project(autofit.Value().faces[0], center);
+    CHECK(HvShadowNear(face0.x, 0.5) && HvShadowNear(face0.y, 0.5) && HvShadowNear(face0.z, 0.5));
+    const Vec3d face1 = Project(autofit.Value().faces[1], Vec3d(900.0, 0.0, 0.0) - camera);
+    CHECK(HvShadowNear(face1.x, 0.5) && HvShadowNear(face1.y, 0.5));
+    // 분할은 (near, far, 더 가까운 단 fade, 이 단 fade)다. autofit 추적 거리는 설정 값 그대로다.
+    CHECK(HvShadowNear(autofit.Value().faces[1].splitDepths.z, 0.0) &&
+          HvShadowNear(autofit.Value().faces[1].splitDepths.w, 100.0) &&
+          HvShadowNear(autofit.Value().faces[0].splitDepths.x, 1000.0) &&
+          HvShadowNear(autofit.Value().faces[0].splitDepths.z, 100.0) &&
+          HvShadowNear(autofit.Value().faces[0].splitDepths.w, 400.0));
     CHECK(HvShadowNear(autofit.Value().maxTraceDistance, settings.maxShadowTraceDistance));
     RenderHeterogeneousVolumeDesc volume;
     volume.voxelResolution = IntVec3(64, 64, 64);
@@ -585,7 +586,8 @@ TEST(Renderer_HeterogeneousVolumeBeer) {
                            faceValues[face], 1.0e-6));
     }
 
-    // directional 두 단(면 행렬은 모든 점을 영역 중앙으로): 단 고르기는 UE 루프 그대로다.
+    // directional 두 단(면 행렬은 모든 점을 영역 중앙으로, 먼 단부터 — 47.5e절 개정 516): 단
+    // 고르기는 UE 루프 그대로다.
     HeterogeneousVolumeShadowMapSetup sun;
     sun.faceCount = 2;
     sun.directional = true;
@@ -595,8 +597,8 @@ TEST(Renderer_HeterogeneousVolumeBeer) {
         sun.faces[face].plane = Vector4<double>(0.0, 0.0, 0.0, 10.0);
     }
 
-    sun.faces[0].splitDepths = Vector4<double>(0.0, 1000.0, 0.0, 100.0);
-    sun.faces[1].splitDepths = Vector4<double>(1000.0, 5000.0, 100.0, 500.0);
+    sun.faces[0].splitDepths = Vector4<double>(1000.0, 5000.0, 100.0, 500.0);
+    sun.faces[1].splitDepths = Vector4<double>(0.0, 1000.0, 0.0, 100.0);
     const float sunValues[2] = {0.2f, 0.6f};
     FillFaces(texels, 4, 2, sunValues);
     const Span<const HeterogeneousVolumeBeerTexel> sunTexels(texels.Data(), texels.Size());
@@ -604,12 +606,14 @@ TEST(Renderer_HeterogeneousVolumeBeer) {
         return render::SampleHeterogeneousVolumeShadowReference(sun, sunTexels, 8,
                                                                 Vec3d(depth, 0.0, 0.0));
     };
-    // 마지막 단 far 안이면 마지막 단이다(앞 단으로 내려가지 않는다 — UE 그대로).
-    CHECK(HvShadowNear(sampleAt(3000.0), 0.6, 1.0e-6));
+    // 점을 담는 가장 가까운 단이다(마지막 면부터 내려온다).
     CHECK(HvShadowNear(sampleAt(500.0), 0.6, 1.0e-6));
-    // far fade(5000 − 4800 = 200 < 500): α = 0.4, 앞 단과 섞는다.
-    CHECK(HvShadowNear(sampleAt(4800.0), 0.6 * 0.2 + 0.4 * 0.6, 1.0e-6));
-    // 마지막 far 밖이면 0단이다.
+    CHECK(HvShadowNear(sampleAt(3000.0), 0.2, 1.0e-6));
+    // 가까운 단 far fade(1000 − 950 = 50 < 100): α = 0.5, 먼 단과 섞는다.
+    CHECK(HvShadowNear(sampleAt(950.0), 0.5 * 0.2 + 0.5 * 0.6, 1.0e-6));
+    // 먼 단 near fade(1050 − 1000 = 50 < 100): α = 0.5, 가까운 단과 섞는다.
+    CHECK(HvShadowNear(sampleAt(1050.0), 0.5 * 0.6 + 0.5 * 0.2, 1.0e-6));
+    // 모든 far 밖이면 0면(가장 먼 단)이다.
     CHECK(HvShadowNear(sampleAt(6000.0), 0.2, 1.0e-6));
 }
 

@@ -252,7 +252,6 @@ SetupHeterogeneousVolumeShadowMap(const HeterogeneousVolumeSettings& settings,
             cascadeCount == 1 ? HeterogeneousVolumeCascadeMode::Disabled : mode;
         const int32 snapping = HeterogeneousVolumeShadowPixelSnapping(settings);
         double maxTraceDistance = setup.maxTraceDistance;
-        double previousFade = 0.0;
         for (usize index = 0; index < cascadeCount; ++index) {
             const ShadowViewSetup& cascadeView = *input.lightViews[index];
             const CsmCascade& cascade = cascadeView.cascade;
@@ -316,9 +315,11 @@ SetupHeterogeneousVolumeShadowMap(const HeterogeneousVolumeSettings& settings,
                 return SetupResult::Failure(finished.Error());
             }
 
-            out.splitDepths = Vector4<double>(cascade.splitNear, cascade.splitFar, previousFade,
-                                              cascade.fadeLength);
-            previousFade = cascade.fadeLength;
+            // near fade는 더 가까운 단(면 i + 1 — 먼 단부터 놓는다)의 fade다(47.5e절 개정 516).
+            const double nearFade =
+                index + 1 < cascadeCount ? input.lightViews[index + 1]->cascade.fadeLength : 0.0;
+            out.splitDepths =
+                Vector4<double>(cascade.splitNear, cascade.splitFar, nearFade, cascade.fadeLength);
         }
 
         if (cascadeMode == HeterogeneousVolumeCascadeMode::Frustums ||
@@ -754,7 +755,8 @@ Result<void> BuildHeterogeneousVolumeShadowView(
             continue;
         }
 
-        // 이 view의 그 광원 그림자 view다(cascade는 단 번호 순서로 놓는다).
+        // 이 view의 그 광원 그림자 view다. cascade는 먼 단부터(UE ShadowsToProject —
+        // ShadowSplitIndex 내림차순, 47.5e절 개정 516), 나머지는 view 번호 순서로 놓는다.
         const ShadowViewSetup* lightViews[HeterogeneousVolumeShadowMaxFaces] = {};
         usize lightViewCount = 0;
         for (const ShadowViewSetup& setup : shadowViews) {
@@ -765,8 +767,14 @@ Result<void> BuildHeterogeneousVolumeShadowView(
                 continue;
             }
 
+            const auto before = [&setup](const ShadowViewSetup& placed) noexcept {
+                return setup.kind == ShadowViewKind::Cascade &&
+                               placed.kind == ShadowViewKind::Cascade
+                           ? placed.cascade.splitNear < setup.cascade.splitNear
+                           : placed.index > setup.index;
+            };
             usize position = lightViewCount++;
-            while (position > 0 && lightViews[position - 1]->index > setup.index) {
+            while (position > 0 && before(*lightViews[position - 1])) {
                 lightViews[position] = lightViews[position - 1];
                 --position;
             }

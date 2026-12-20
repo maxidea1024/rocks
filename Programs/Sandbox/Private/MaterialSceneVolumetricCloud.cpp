@@ -126,6 +126,11 @@ constexpr double SceneClBoxDepthRelativeTolerance = 0.02;
 // 대조 허용 오차(RGBA16Float — 상대 2%, 절대 2e-3), 깊이(km — RG16Float), 같음 허용 오차,
 // 합성(bilinear 업샘플 — 상대 5%)이다.
 constexpr double SceneClRelativeTolerance = 0.02;
+// 표본마다 run 판별(44.5f절 개정 516): 구름 텍셀 수 하한과 B/R 비 평균 상대 오차의 맞음·갈림
+// 문턱이다.
+constexpr rocks::uint32 SceneClPerSampleMinCloudy = 8;
+constexpr double SceneClPerSampleRatioMatch = 0.1;
+constexpr double SceneClPerSampleRatioDiffer = 0.25;
 constexpr double SceneClAbsoluteTolerance = 2.0e-3;
 constexpr double SceneClDepthToleranceKm = 0.01;
 constexpr double SceneClSameTolerance = 1.0e-3;
@@ -1042,6 +1047,14 @@ VolumetricCloudSceneGridResult SceneClCompareGrid(const VolumetricCloudSceneRead
                        expected.depthKm.x);
             }
 
+            if (actual.w < 0.9 && expected.color.x > 0.0 && expected.color.z > 0.0 &&
+                actual.x > 0.0) {
+                const double expectedRatio = expected.color.z / expected.color.x;
+                ++result.cloudy;
+                result.blueRatioError +=
+                    rocks::math::Abs(actual.z / actual.x - expectedRatio) / expectedRatio;
+            }
+
             if (!result.sampled && actual.w < 0.9) {
                 result.sampled = true;
                 result.sample = rocks::IntVec2(x, y);
@@ -1165,7 +1178,18 @@ void CheckVolumetricCloudPerSampleScene(const VolumetricCloudSceneReadback& run,
         printf("    scene CL per-sample: no cloud texel among the compared texels\n");
     }
 
-    check(groundResult.compared >= SceneClGridMinCompared && !groundResult.matches,
+    // 판별은 구름 텍셀의 B/R 비다(44.5f절 개정 516 — G·B는 10⁻³이라 층 허용에 묻힌다).
+    const double perSampleRatio =
+        result.cloudy > 0 ? result.blueRatioError / result.cloudy : 1.0e30;
+    const double groundRatio =
+        groundResult.cloudy > 0 ? groundResult.blueRatioError / groundResult.cloudy : 0.0;
+    printf("    scene CL per-sample B/R ratio error: per-sample %.4f (%u texels), ground %.4f (%u "
+           "texels)\n",
+           perSampleRatio, result.cloudy, groundRatio, groundResult.cloudy);
+    check(result.cloudy >= SceneClPerSampleMinCloudy &&
+              groundResult.cloudy >= SceneClPerSampleMinCloudy &&
+              perSampleRatio <= SceneClPerSampleRatioMatch &&
+              groundRatio >= SceneClPerSampleRatioDiffer,
           "scene CL per-sample clouds differ from the ground transmittance reference");
 }
 
