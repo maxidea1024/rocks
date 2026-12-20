@@ -1,6 +1,6 @@
-// Engine default surface material (Docs/Design/MaterialSystem 11.3 EC4b): Unlit, opaque,
-// one-sided, emissive = two grays chosen by a 100 cm world grid (checker over floor(world / 100)).
-// It switches to DefaultLit once lit passes exist (Renderer RS2).
+// Engine default surface material (Docs/Design/MaterialSystem 11.3 EC4b): DefaultLit slab, opaque,
+// one-sided, diffuse albedo = two grays chosen by a 100 cm world grid (checker over
+// floor(world / 100)), like the UE WorldGridMaterial.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -19,7 +19,10 @@
         "role": "Main",
         "nodes": [
           {"id": "00000000-0000-0ec4-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
-          {"id": "00000000-0000-0ec4-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
+          {
+            "id": "00000000-0000-0ec4-0001-000000000002", "type": "Material.SurfaceSlab", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0},
+            "properties": {"type": "SurfaceSlabProperties", "value": {}}
+          },
           {
             "id": "00000000-0000-0ec4-0001-000000000003", "type": "Material.WorldPosition", "typeVersion": 1, "layout": {"x": -2200.0, "y": 40.0},
             "properties": {"type": "WorldPositionProperties", "value": {"worldPositionShaderOffset": "Default"}}
@@ -71,7 +74,7 @@
           {"from": ["00000000-0000-0ec4-0001-00000000000e", "Result"], "to": ["00000000-0000-0ec4-0001-000000000010", "A"]},
           {"from": ["00000000-0000-0ec4-0001-00000000000f", "Result"], "to": ["00000000-0000-0ec4-0001-000000000010", "B"]},
           {"from": ["00000000-0000-0ec4-0001-00000000000d", "Result"], "to": ["00000000-0000-0ec4-0001-000000000010", "Alpha"]},
-          {"from": ["00000000-0000-0ec4-0001-000000000010", "Result"], "to": ["00000000-0000-0ec4-0001-000000000002", "EmissiveColor"]}
+          {"from": ["00000000-0000-0ec4-0001-000000000010", "Result"], "to": ["00000000-0000-0ec4-0001-000000000002", "DiffuseAlbedo"]}
         ],
         "comments": [],
         "bookmarks": []

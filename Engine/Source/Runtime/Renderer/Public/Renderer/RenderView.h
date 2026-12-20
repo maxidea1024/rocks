@@ -38,6 +38,12 @@ struct RenderView {
     ViewId id;
     // 에디터 view(ViewDesc::editorView — 39.5b절 RS13b)다.
     bool editorView = false;
+    // 편집 선택 외곽선 색·하위 선택색·안쪽 강조([0, 1]로 자름)와 반투명 picking(직교는 늘 참 —
+    // 49.4·49.5절 SP-RN2)이다.
+    LinearColor editorSelectionColor{0.828f, 0.364f, 0.003f, 1.0f};
+    LinearColor editorSubduedSelectionColor{0.6624f, 0.4582f, 0.2994f, 1.0f};
+    float editorSelectionHighlightIntensity = 0.0f;
+    bool editorAllowSelectTranslucent = true;
     ViewProjection projection = ViewProjection::Perspective;
     Vec3d cameraLocation;
     Mat4d translatedWorldToView;
@@ -62,6 +68,8 @@ struct RenderView {
     ConvexVolume<double> frustum;
     // 가까운 평면(cm — 원근 nearPlane, 직교 orthoNearPlane)이다.
     double nearPlane = 0.0;
+    // 직교 먼 평면(cm — ViewDesc::orthoFarPlane, 원근은 0 — UE View.OrthoFarPlane)이다.
+    double orthoFarPlane = 0.0;
     IntVec2 renderSize;
     IntVec2 bufferSize;
     IntVec2 viewRectMin;
@@ -102,6 +110,10 @@ struct RenderView {
     // GetSubsurfaceRadiusScale max(0, ·)).
     bool subsurfaceScattering = false;
     float subsurfaceScale = DefaultSubsurfaceScale;
+    // 이종 볼륨을 그리는가(ViewDesc::heterogeneousVolumes — UE show flag, 47.5b절 HV2)다.
+    bool heterogeneousVolumes = true;
+    // 오프라인 렌더인가(ViewDesc::offlineRender — UE View.bIsOfflineRender, 47.5d절 HV5)다.
+    bool offlineRender = false;
     // 산란 모드(UE GetSubsurfaceModeForView — 32.8.3절 RS9b3a)와 음수를 0으로 자른 passthrough
     // 문턱이다. 산란 켬 view만 의미가 있다.
     SubsurfaceMode subsurfaceMode = SubsurfaceMode::Bypass;
@@ -122,6 +134,10 @@ struct RenderView {
     // AfterDOF·AfterMotionBlur 분리 반투명 설정이다(28.4.2절 RS5c3 — 실제 사용은 capture face
     // view를 뺀 판정, 기본 켬 — UE와 같다).
     bool translucencySeparate = true;
+    // 출력 알파 반전이다(46.4절 HO1 — ViewDesc::alphaInvert).
+    bool alphaInvert = false;
+    // primitive alpha holdout 허용이다(46.5절 HO2 — ViewDesc::allowPrimitiveAlphaHoldout).
+    bool allowPrimitiveAlphaHoldout = true;
     // TAA(29.9절 RS6d): TAA view인가, MainUpsampling인가, jitter(render 픽셀 — x 오른쪽·y 아래),
     // 표본 번호와 수열 길이다. TAA가 아니면 거짓·(0, 0)·0·1이다.
     bool temporalAA = false;
@@ -150,6 +166,12 @@ ROCKS_RENDERER_API Result<RenderView> MakeRenderView(const ViewDesc& desc,
 // 프레임이면 current와 같은 값), frame은 렌더러 프레임 번호다.
 ROCKS_RENDERER_API void FillViewConstants(const RenderView& current, const RenderView& previous,
                                           uint64 frame, ViewConstants& out) noexcept;
+
+// 편집 pass(hit proxy·선택 깊이 — 49.4·49.5절 SP-RN2)의 View 상수를 만든다: scene(그 view의 View
+// 상수)에서 jitter 없는 투영(UE hit proxy는 jitter가 없다), 출력 크기 대상(원점 0 — render
+// 크기·view 사각형·버퍼 크기가 출력 크기), 1표본으로 바꾼 값이다.
+ROCKS_RENDERER_API void MakeEditorViewConstants(const RenderView& view, const ViewConstants& scene,
+                                                ViewConstants& out) noexcept;
 
 // double 행렬을 셰이더 float 행렬로 옮긴다(같은 행·열 — 행 벡터 p·M 규약 그대로). 예:
 // constants.clipToPrevClip = render::ToShaderMatrix(result.clipToPrevClip).

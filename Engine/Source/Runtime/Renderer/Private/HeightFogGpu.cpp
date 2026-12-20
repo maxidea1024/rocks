@@ -32,19 +32,6 @@ graphics::PipelineBindingNames HeightFogBindingNames() noexcept {
     return names;
 }
 
-// UE 안개 블렌드다(TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_SourceAlpha>).
-constexpr graphics::ColorTargetBlend HeightFogBlend() noexcept {
-    graphics::ColorTargetBlend blend;
-    blend.enable = true;
-    blend.sourceColor = graphics::BlendFactor::One;
-    blend.destinationColor = graphics::BlendFactor::SourceAlpha;
-    blend.sourceAlpha = graphics::BlendFactor::Zero;
-    blend.destinationAlpha = graphics::BlendFactor::One;
-    blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
-                      graphics::ColorWriteMask::Blue;
-    return blend;
-}
-
 // pass 람다가 값으로 잡는 기록이다. parameters는 표본 수에 맞는 파라미터 구조체(HeightFogParameters
 // 또는 HeightFogMsaaParameters)다.
 struct HeightFogRecord {
@@ -143,7 +130,8 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
     pipeline.state.sampleCount = inputs.sampleCount;
-    SetBlend(pipeline.state, HeightFogBlend());
+    // UE 안개 blend(FogRendering.cpp:551–570 — 전파·holdout에 따라 셋, 46.6절 HO3)다.
+    SetBlend(pipeline.state, EnvironmentAlphaBlendState(inputs.alphaBlend));
     pipeline.state.bindings = HeightFogBindingNames();
     // 파이프라인은 이 자리(소유 스레드)에서 얻는다(기록 함수는 worker에서 돌 수 있다 — RG3).
     auto handle = cache.FindOrCreate(pipeline);

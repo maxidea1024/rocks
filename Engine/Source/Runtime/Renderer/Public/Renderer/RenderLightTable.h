@@ -107,6 +107,10 @@ public:
     // 0이다.
     Vec3d AtmosphereLightIlluminanceOnGround(uint32 index) const noexcept;
 
+    // 대기 광원 번호(0·1)의 대기 밖 조도다(44.5f절 VC6f — UE GetOuterSpaceIlluminance, 광원 색
+    // 그대로). 광원이 없으면 0이다.
+    Vec3d AtmosphereLightIlluminanceOuterSpace(uint32 index) const noexcept;
+
     uint64 ContractViolations() const noexcept {
         return contractViolations_;
     }

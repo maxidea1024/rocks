@@ -20,6 +20,7 @@
 #include "ShellMenus.h"
 #include "AutosaveRestoreWindow.h"
 #include "ProjectRebuildWindow.h"
+#include "ShellCapture.h"
 #include "ShellPixelChecks.h"
 #include "ShellProgress.h"
 #include "ShellProjectSwitch.h"
@@ -117,21 +118,15 @@ namespace rocks::editor {
 
 namespace {
 
-// 셸을 그리는 프레임 수다(배치·표면 기록이 자리 잡을 만큼).
-constexpr uint32 ShellCheckFrames = 3;
 // Sparks 사전 검사 글자의 처음 크기다(넘으면 늘어난다).
 constexpr usize SparksSelfTestTextBytes = 4096;
 // Sparks 사전 검사가 찾는 CVar 이름(따옴표 포함) 글자의 처음 크기다.
 constexpr usize SparksSelfTestCVarNameBytes = 128;
 // UI 펌프 검사가 진행 창을 열어 크기를 맞추고 보이기까지 펌프를 부르는 수다(모달 프레임 두 번).
 constexpr uint32 UiPumpSettleCount = 2;
-// 캡처가 NotReady(아이콘 atlas가 비워졌거나 크기 조절이 아직 반영되지 않음)면 한 프레임 더 그리고
-// 다시 찍는 횟수다.
-constexpr uint32 MaxCaptureAttempts = 3;
 // 배치 오차를 받아 주는 거리(창 픽셀)다.
 constexpr float LayoutTolerance = 0.5f;
-// 스냅샷 자리다(현재 폴더 기준 — UiDemo Saved/UiDemo와 같은 자리).
-constexpr StringView SnapshotDirectory = "Saved/RocksStrata";
+// 스냅샷 파일 이름이다(ShellSnapshotDirectory 안).
 constexpr StringView SnapshotFileName = "Shell.ppm";
 // Output Log 검사가 남기는 표지 로그다(21.4절).
 constexpr StringView OutputLogMarker = "Shell self-test log marker";
@@ -257,13 +252,6 @@ constexpr usize AutosaveRestoreSelfTestRows = 2;
 // 보기 시험 행의 자동 저장 시각(Unix 초 — 2026-12-11T00:00:00Z)과 두 번째 행까지의 간격(초)이다.
 constexpr int64 AutosaveRestoreSelfTestUnixSeconds = 1796947200;
 constexpr int64 AutosaveRestoreSelfTestGapSeconds = 90;
-// Projects 검사의 최근 목록 폴더(self-test 프로젝트 안 — 실행마다 지워진다)와 없는 프로젝트
-// 이름이다.
-constexpr StringView ProjectsSelfTestRecentDirectory = "Saved/RocksStrata/SelfTestProject/Recent";
-constexpr StringView ProjectsSelfTestMissingDirectory =
-    "Saved/RocksStrata/SelfTestProject/MissingProject";
-constexpr StringView ProjectsSelfTestMissingName = "MissingProject";
-constexpr StringView ProjectsSelfTestName = "SelfTestProject";
 // 설정 문맥 검사가 출처를 보는 엔진 설정(TraceControl `TracePresets.default` — 엔진 Engine.json5가
 // 늘 정한다)이다.
 constexpr StringView SettingsSelfTestBranch = "Engine";
@@ -283,36 +271,6 @@ constexpr TextLiteral NotificationSelfTestText = Invariant("Shell self-test noti
 // Save Current Level 주 칸을 덮어쓸 chord다(셸 셋 기본과 겹치지 않는 Ctrl+Alt+S).
 constexpr ui::KeyChord ShortcutsOverrideChord{.key = input::Key::S, .control = true, .alt = true};
 
-// 캡처한 주 창이다.
-struct ShellImage {
-    explicit ShellImage(Allocator& allocator) noexcept : rgba(allocator) {
-    }
-
-    ShellImageView View() const noexcept {
-        return {rgba.View(), width, height};
-    }
-
-    Array<uint8> rgba;
-    uint32 width = 0;
-    uint32 height = 0;
-};
-
-// 셸 프레임을 ShellCheckFrames번 돌려 미룬 일(창 빼기·다시 짓기·레이아웃)을 반영한다. 프레임이
-// 실패하면 Error 로그와 거짓이다. 바뀐 것이 없어 다시 그린 창이 없어도 참이다 — 한 번도 그리지
-// 않은 창은 Capture가 잡고, 조작 뒤 내용이 그려졌는지는 캡처의 픽셀 표본이 본다(16.14절).
-bool DrawShellFrames(ui::UiWindowSet& windows) noexcept {
-    for (uint32 frame = 0; frame < ShellCheckFrames; ++frame) {
-        auto stepped = windows.Step();
-        if (!stepped) {
-            Log::Error(LogEditorFramework, "The shell frame failed ({Error})",
-                       ErrorCodeName(stepped.Error()));
-            return false;
-        }
-    }
-
-    return true;
-}
-
 // subject 요소가 든 창이다(새 창에 열린 패널 — 20.12절 STD167). subject가 없거나 창을 찾지
 // 못하면 주 창이다.
 ui::UiWindow& WindowOfSubject(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -330,59 +288,6 @@ ui::UiWindow& WindowOfSubject(Allocator& allocator, ui::UiWindowSet& windows, ui
     }
 
     return primary;
-}
-
-// window를 캡처한다. NotReady면 한 프레임 더 그리고 다시 찍는다(MaxCaptureAttempts까지).
-bool Capture(ui::UiWindowSet& windows, ui::UiWindow& window, ShellImage& image) noexcept {
-    for (uint32 attempt = 1;; ++attempt) {
-        auto captured = windows.CaptureWindow(window, image.rgba, image.width, image.height);
-        if (captured) {
-            return true;
-        }
-
-        if (captured.Error() != ErrorCode::NotReady || attempt == MaxCaptureAttempts) {
-            Log::Error(LogEditorFramework,
-                       "The window could not be captured ({Error}, attempt {Attempt})",
-                       ErrorCodeName(captured.Error()), attempt);
-            return false;
-        }
-
-        if (auto stepped = windows.Step(); !stepped) {
-            Log::Error(LogEditorFramework, "The shell frame failed before capture ({Error})",
-                       ErrorCodeName(stepped.Error()));
-            return false;
-        }
-    }
-}
-
-// 캡처를 Saved/RocksStrata/fileName에 PPM으로 쓴다(원자 교체 — 실패해도 이전 파일이 반쯤 잘린 채
-// 남지 않는다). 실패는 Error 로그와 거짓이다.
-bool WriteCapture(Allocator& allocator, const ShellImage& image, StringView fileName) noexcept {
-    Array<uint8> ppm(allocator);
-    if (auto encoded = ui::EncodePpm(image.rgba.View(), image.width, image.height, ppm); !encoded) {
-        Log::Error(LogEditorFramework, "The capture {File} could not be encoded ({Error})",
-                   fileName, ErrorCodeName(encoded.Error()));
-        return false;
-    }
-
-    auto written = WriteFileAtomically(platform::PhysicalFileSystem(), allocator, SnapshotDirectory,
-                                       fileName, ppm.View());
-    if (!written) {
-        Log::Error(LogEditorFramework,
-                   "The capture could not be written to {Directory}/{File} ({Error})",
-                   SnapshotDirectory, fileName, ErrorCodeName(written.Error()));
-        return false;
-    }
-
-    if (written.Value().notDurable) {
-        Log::Warning(LogEditorFramework,
-                     "The capture {File} was written but the directory sync was not confirmed",
-                     fileName);
-    }
-
-    Log::Info(LogEditorFramework, "Capture written to {Directory}/{File} ({Width}x{Height})",
-              SnapshotDirectory, fileName, image.width, image.height);
-    return true;
 }
 
 // 구조 검사다(16.6절·20.10절 STD163): 메뉴 막대, 기본 배치는 레벨 뷰포트 자리만 열고 탭 머리가
@@ -572,8 +477,8 @@ void CheckMessageLog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindo
                view->VisibleCount() == 3,
            "the Message Log shows the requested listing's three messages");
     ShellImage image(allocator);
-    if (Capture(windows, primary, image)) {
-        expect(WriteCapture(allocator, image, MessageLogFileName),
+    if (CaptureShellWindow(windows, primary, image)) {
+        expect(WriteShellCapture(allocator, image, MessageLogFileName),
                "the Message Log capture is written");
     } else {
         expect(false, "the main window is captured with the Message Log panel");
@@ -597,7 +502,8 @@ void CheckMessageLog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindo
     expect(retire.IsPrompting() && modal != nullptr && windows.ActiveModalWindow() == modal,
            "the Retire Stable IDs prompt is the active modal window");
     ShellImage promptImage(allocator);
-    if (modal != nullptr && DrawShellFrames(windows) && Capture(windows, *modal, promptImage)) {
+    if (modal != nullptr && DrawShellFrames(windows) &&
+        CaptureShellWindow(windows, *modal, promptImage)) {
         const PixelRect body{.left = 0,
                              .top =
                                  promptImage.height < TitleBarSampleRows ? 0 : TitleBarSampleRows,
@@ -605,7 +511,7 @@ void CheckMessageLog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindo
                              .bottom = promptImage.height};
         expect(HasMarksOnOwnBackground(promptImage.View(), body),
                "the Retire Stable IDs prompt is drawn");
-        expect(WriteCapture(allocator, promptImage, SparksRetirePromptFileName),
+        expect(WriteShellCapture(allocator, promptImage, SparksRetirePromptFileName),
                "the Retire Stable IDs capture is written");
     } else {
         expect(false, "the Retire Stable IDs prompt is captured");
@@ -667,8 +573,8 @@ void CheckPanelPlaces(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
            "the new panel window has the default 1000x600 content size");
     {
         ShellImage image(allocator);
-        expect(Capture(windows, window, image) &&
-                   WriteCapture(allocator, image, PanelWindowFileName),
+        expect(CaptureShellWindow(windows, window, image) &&
+                   WriteShellCapture(allocator, image, PanelWindowFileName),
                "the new panel window is captured");
     }
 
@@ -710,12 +616,12 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         ui::MenuBarButton* button = bar.Button(index);
         ui::Element* menu = opened && button != nullptr ? button->MenuContent() : nullptr;
         ShellImage image(allocator);
-        if (named && menu != nullptr && Capture(windows, primary, image)) {
+        if (named && menu != nullptr && CaptureShellWindow(windows, primary, image)) {
             auto bounds = menu->GetGeometry().WindowBounds();
             const PixelRect rect =
                 bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
             expect(HasMarksOnOwnBackground(image.View(), rect), "a module main menu is drawn");
-            expect(WriteCapture(allocator, image, fileName.View()),
+            expect(WriteShellCapture(allocator, image, fileName.View()),
                    "a module main menu capture is written");
         } else {
             expect(false, "a module main menu opens and is captured");
@@ -955,13 +861,14 @@ void CheckKeyboardShortcuts(Allocator& allocator, ui::UiWindowSet& windows, ui::
 
     // 배치에 자리가 없어 새 창에 열렸다(20.12절 STD167) — 그 창을 찍는다.
     ShellImage image(allocator);
-    if (Capture(windows, WindowOfSubject(allocator, windows, primary, view.Get()), image)) {
+    if (CaptureShellWindow(windows, WindowOfSubject(allocator, windows, primary, view.Get()),
+                           image)) {
         auto bounds = view->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect),
                "the Keyboard Shortcuts panel text is drawn");
-        expect(WriteCapture(allocator, image, KeyboardShortcutsFileName),
+        expect(WriteShellCapture(allocator, image, KeyboardShortcutsFileName),
                "the Keyboard Shortcuts capture is written");
     } else {
         expect(false, "the main window is captured with the Keyboard Shortcuts panel");
@@ -1093,12 +1000,12 @@ void CheckElementTree(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
     expect(selected && !view->DetailsText().IsEmpty(),
            "choosing the status bar label row shows its details");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, viewWindow, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, viewWindow, image)) {
         auto bounds = view->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the Element Tree rows are drawn");
-        expect(WriteCapture(allocator, image, ElementTreeFileName),
+        expect(WriteShellCapture(allocator, image, ElementTreeFileName),
                "the Element Tree capture is written");
     } else {
         expect(false, "the main window is captured with the Element Tree panel");
@@ -1155,8 +1062,8 @@ void CheckElementTreePick(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
            "the release after a pick is consumed and the picker is unhooked");
     expect(app.DebugHighlightTarget().Get() == hit, "the picked element stays highlighted");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
-        expect(WriteCapture(allocator, image, ElementTreePickFileName),
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image)) {
+        expect(WriteShellCapture(allocator, image, ElementTreePickFileName),
                "the Element Tree pick capture is written");
     } else {
         expect(false, "the main window is captured with the picked element");
@@ -1322,10 +1229,10 @@ void CheckDrawers(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     expect(focused && browser && focused->IsWithin(*browser),
            "the Content Drawer gives focus to the Asset Browser");
     ShellImage image(allocator);
-    if (Capture(windows, primary, image)) {
+    if (CaptureShellWindow(windows, primary, image)) {
         const PixelRect rect = ToPixelRect(bodyRect, image.width, image.height);
         expect(HasMarksOnOwnBackground(image.View(), rect), "the Content Drawer body is drawn");
-        expect(WriteCapture(allocator, image, ContentDrawerFileName),
+        expect(WriteShellCapture(allocator, image, ContentDrawerFileName),
                "the Content Drawer capture is written");
     } else {
         expect(false, "the main window is captured with the Content Drawer");
@@ -1348,8 +1255,8 @@ void CheckDrawers(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     expect(logSettled && logOverlay != nullptr && logOverlay->Openness() == 1.0f && dock &&
                drawers.PanelContent(OutputLogDrawerId),
            "the Output Log drawer opens with its Dock in Layout button");
-    if (Capture(windows, primary, image)) {
-        expect(WriteCapture(allocator, image, OutputLogDrawerFileName),
+    if (CaptureShellWindow(windows, primary, image)) {
+        expect(WriteShellCapture(allocator, image, OutputLogDrawerFileName),
                "the Output Log drawer capture is written");
     } else {
         expect(false, "the main window is captured with the Output Log drawer");
@@ -1454,13 +1361,13 @@ void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(content.progress->ShownText() == "Cooking packages (+2 more)",
            "the status bar progress text counts the other tasks");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image)) {
         auto bounds = content.progress->Root()->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect),
                "the status bar progress area is drawn");
-        expect(WriteCapture(allocator, image, StatusBarProgressFileName),
+        expect(WriteShellCapture(allocator, image, StatusBarProgressFileName),
                "the status bar progress capture is written");
     } else {
         expect(false, "the main window is captured with the status bar progress area");
@@ -1529,12 +1436,12 @@ void CheckProgressList(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
 
     expect(opened->CanCancel(row), "the progress list task can be cancelled");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image)) {
         auto bounds = opened->Root()->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the progress list is drawn");
-        expect(WriteCapture(allocator, image, StatusBarProgressListFileName),
+        expect(WriteShellCapture(allocator, image, StatusBarProgressListFileName),
                "the progress list capture is written");
     } else {
         expect(false, "the main window is captured with the progress list");
@@ -1600,10 +1507,10 @@ void CheckProgressWindow(Allocator& allocator, ui::UiWindowSet& windows,
     expect(window != nullptr && windows.ActiveModalWindow() == window,
            "the progress window is the active modal window");
     ShellImage image(allocator);
-    if (window != nullptr && Capture(windows, *window, image)) {
+    if (window != nullptr && CaptureShellWindow(windows, *window, image)) {
         const PixelRect rect{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the progress window is drawn");
-        expect(WriteCapture(allocator, image, ProgressWindowFileName),
+        expect(WriteShellCapture(allocator, image, ProgressWindowFileName),
                "the progress window capture is written");
     } else {
         expect(false, "the progress window is captured");
@@ -1676,7 +1583,7 @@ void CheckProjectRebuildWindow(Allocator& allocator, ui::UiWindowSet& windows,
     }
 
     ShellImage image(allocator);
-    if (modal != nullptr && Capture(windows, *modal, image)) {
+    if (modal != nullptr && CaptureShellWindow(windows, *modal, image)) {
         const PixelRect title{.left = 0,
                               .top = 0,
                               .right = image.width,
@@ -1688,7 +1595,7 @@ void CheckProjectRebuildWindow(Allocator& allocator, ui::UiWindowSet& windows,
             .left = 0, .top = title.bottom, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body),
                "the project rebuild window body is drawn");
-        expect(WriteCapture(allocator, image, ProjectRebuildWindowFileName),
+        expect(WriteShellCapture(allocator, image, ProjectRebuildWindowFileName),
                "the project rebuild window capture is written");
     } else {
         expect(false, "the project rebuild window is captured");
@@ -1758,7 +1665,8 @@ void CheckAutosaveRestoreWindow(Allocator& allocator, ui::UiWindowSet& windows,
     }
 
     ShellImage image(allocator);
-    if (modal != nullptr && DrawShellFrames(windows) && Capture(windows, *modal, image)) {
+    if (modal != nullptr && DrawShellFrames(windows) &&
+        CaptureShellWindow(windows, *modal, image)) {
         const PixelRect title{.left = 0,
                               .top = 0,
                               .right = image.width,
@@ -1770,7 +1678,7 @@ void CheckAutosaveRestoreWindow(Allocator& allocator, ui::UiWindowSet& windows,
             .left = 0, .top = title.bottom, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body),
                "the autosave restore window body is drawn");
-        expect(WriteCapture(allocator, image, AutosaveRestoreFileName),
+        expect(WriteShellCapture(allocator, image, AutosaveRestoreFileName),
                "the autosave restore window capture is written");
     } else {
         expect(false, "the autosave restore window is captured");
@@ -1856,12 +1764,12 @@ void CheckAssetFieldMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     ui::Element* menu = opened ? combo->MenuContent() : nullptr;
     expect(menu != nullptr, "the asset field menu opens");
     ShellImage image(allocator);
-    if (menu != nullptr && Capture(windows, window, image)) {
+    if (menu != nullptr && CaptureShellWindow(windows, window, image)) {
         auto bounds = menu->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the asset field menu is drawn");
-        expect(WriteCapture(allocator, image, AssetFieldMenuFileName),
+        expect(WriteShellCapture(allocator, image, AssetFieldMenuFileName),
                "the asset field menu capture is written");
     } else {
         expect(false, "the asset field menu is captured");
@@ -1981,12 +1889,12 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                assetEditors->FindWindow(entry.id) == window && assetEditors->Count() == before + 1,
            "opening the asset again brings back its window");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
         auto bounds = details->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the asset window rows are drawn");
-        expect(WriteCapture(allocator, image, AssetPropertiesFileName),
+        expect(WriteShellCapture(allocator, image, AssetPropertiesFileName),
                "the asset window capture is written");
     } else {
         expect(false, "the asset window is captured");
@@ -2251,7 +2159,7 @@ AssetId CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, Shel
     }
 
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
         auto bounds = content->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
@@ -2264,7 +2172,7 @@ AssetId CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, Shel
             badgeBounds ? ToPixelRect(badgeBounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), badgeRect),
                "the material editor window draws the Read Only badge");
-        expect(WriteCapture(allocator, image, MaterialWindowFileName),
+        expect(WriteShellCapture(allocator, image, MaterialWindowFileName),
                "the material editor window capture is written");
     } else {
         expect(false, "the material editor window is captured");
@@ -2404,13 +2312,13 @@ void CheckEngineTestMaterial(Allocator& allocator, ui::UiWindowSet& windows, She
     expect(nodes.HasValue() && nodes.Value() == EngineTestMaterialNodeCount,
            "the material editor test material shows its six nodes");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
         auto bounds = content->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect),
                "the material editor test material window content is drawn");
-        expect(WriteCapture(allocator, image, EngineTestMaterialFileName),
+        expect(WriteShellCapture(allocator, image, EngineTestMaterialFileName),
                "the material editor test material capture is written");
     } else {
         expect(false, "the material editor test material window is captured");
@@ -2548,13 +2456,13 @@ void CheckMeshWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
         }
 
         ShellImage image(allocator);
-        if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+        if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
             auto bounds = content->GetGeometry().WindowBounds();
             const PixelRect rect =
                 bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
             expect(HasMarksOnOwnBackground(image.View(), rect),
                    "the mesh editor window content is drawn");
-            expect(WriteCapture(allocator, image, row.fileName),
+            expect(WriteShellCapture(allocator, image, row.fileName),
                    "the mesh editor window capture is written");
         } else {
             expect(false, "the mesh editor window is captured");
@@ -2598,10 +2506,10 @@ void CheckOpenLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     }
 
     ShellImage image(allocator);
-    if (Capture(windows, *modal, image)) {
+    if (CaptureShellWindow(windows, *modal, image)) {
         const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body), "the Open Level dialog is drawn");
-        expect(WriteCapture(allocator, image, OpenLevelFileName),
+        expect(WriteShellCapture(allocator, image, OpenLevelFileName),
                "the Open Level dialog capture is written");
     } else {
         expect(false, "the Open Level dialog is captured");
@@ -2640,10 +2548,10 @@ void CheckNewLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     }
 
     ShellImage image(allocator);
-    if (Capture(windows, *modal, image)) {
+    if (CaptureShellWindow(windows, *modal, image)) {
         const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body), "the New Level dialog is drawn");
-        expect(WriteCapture(allocator, image, NewLevelDialogFileName),
+        expect(WriteShellCapture(allocator, image, NewLevelDialogFileName),
                "the New Level dialog capture is written");
     } else {
         expect(false, "the New Level dialog is captured");
@@ -2708,12 +2616,12 @@ void CheckSettingsMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     ui::Element* menu = opened ? combo->MenuContent() : nullptr;
     expect(menu != nullptr, "the Settings menu opens");
     ShellImage image(allocator);
-    if (menu != nullptr && Capture(windows, primary, image)) {
+    if (menu != nullptr && CaptureShellWindow(windows, primary, image)) {
         auto bounds = menu->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the Settings menu is drawn");
-        expect(WriteCapture(allocator, image, ToolBarSettingsMenuFileName),
+        expect(WriteShellCapture(allocator, image, ToolBarSettingsMenuFileName),
                "the Settings menu capture is written");
     } else {
         expect(false, "the Settings menu is captured");
@@ -2782,12 +2690,12 @@ void CheckAddMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     ui::Element* menu = opened ? combo->MenuContent() : nullptr;
     expect(menu != nullptr, "the Add menu opens");
     ShellImage image(allocator);
-    if (menu != nullptr && Capture(windows, primary, image)) {
+    if (menu != nullptr && CaptureShellWindow(windows, primary, image)) {
         auto bounds = menu->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the Add menu is drawn");
-        expect(WriteCapture(allocator, image, ToolBarAddMenuFileName),
+        expect(WriteShellCapture(allocator, image, ToolBarAddMenuFileName),
                "the Add menu capture is written");
     } else {
         expect(false, "the Add menu is captured");
@@ -2974,12 +2882,12 @@ TypeId PickSparksDirector(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
 
     expect(target != nullptr && !root.IsEmpty(), "the Director class list has a target class");
     ShellImage image(allocator);
-    if (list != nullptr && Capture(windows, primary, image)) {
+    if (list != nullptr && CaptureShellWindow(windows, primary, image)) {
         auto bounds = list->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the Director class list is drawn");
-        expect(WriteCapture(allocator, image, ToolBarSparksMenuFileName),
+        expect(WriteShellCapture(allocator, image, ToolBarSparksMenuFileName),
                "the Sparks menu capture is written");
     } else {
         expect(false, "the Sparks menu is captured");
@@ -3047,10 +2955,10 @@ void CheckImportContentDialog(Allocator& allocator, ui::UiWindowSet& windows, ui
     }
 
     ShellImage image(allocator);
-    if (Capture(windows, *modal, image)) {
+    if (CaptureShellWindow(windows, *modal, image)) {
         const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body), "the Import Content dialog is drawn");
-        expect(WriteCapture(allocator, image, ImportContentDialogFileName),
+        expect(WriteShellCapture(allocator, image, ImportContentDialogFileName),
                "the Import Content dialog capture is written");
     } else {
         expect(false, "the Import Content dialog is captured");
@@ -3202,13 +3110,14 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
                check->GetState() == ui::CheckState::Checked,
            "the Save Content prompt lists the dirty package, selected");
     ShellImage image(allocator);
-    if (modal != nullptr && DrawShellFrames(windows) && Capture(windows, *modal, image)) {
+    if (modal != nullptr && DrawShellFrames(windows) &&
+        CaptureShellWindow(windows, *modal, image)) {
         const PixelRect body{.left = 0,
                              .top = image.height < TitleBarSampleRows ? 0 : TitleBarSampleRows,
                              .right = image.width,
                              .bottom = image.height};
         expect(HasMarksOnOwnBackground(image.View(), body), "the Save Content prompt is drawn");
-        expect(WriteCapture(allocator, image, SaveContentFileName),
+        expect(WriteShellCapture(allocator, image, SaveContentFileName),
                "the Save Content capture is written");
     } else {
         expect(false, "the Save Content prompt is captured");
@@ -3259,16 +3168,16 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     }
 
     expect(recentOutlined && dynamic, "Recent Projects is filled from the recent list");
-    auto loaded = recent.Load(ProjectsSelfTestRecentDirectory);
+    auto loaded = recent.Load(SelfTestRecentDirectory);
     expect(loaded && loaded.Value() == RecentProjectsLoadState::Missing,
            "the self-test recent list starts empty");
     String existing(allocator);
     String missing(allocator);
     const bool made =
         ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectDirectory,
-                                               ProjectsSelfTestName, existing) &&
-        ShellProjectSwitch::MakeDescriptorPath(allocator, ProjectsSelfTestMissingDirectory,
-                                               ProjectsSelfTestMissingName, missing);
+                                               SelfTestProjectName, existing) &&
+        ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestMissingProjectDirectory,
+                                               SelfTestMissingProjectName, missing);
     const DateTime now = DateTime::UtcNow();
     const bool added = made && recent.Add(missing.View(), now) && recent.Add(existing.View(), now);
     expect(added && recent.Count() == 2, "the self-test recent list holds two projects");
@@ -3310,13 +3219,13 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(view.CancelButton() != nullptr && view.CancelButton()->IsEnabled(),
            "the Open Project window offers Cancel");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
         auto bounds = view.GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect),
                "the Open Project window rows are drawn");
-        expect(WriteCapture(allocator, image, ProjectsWindowFileName),
+        expect(WriteShellCapture(allocator, image, ProjectsWindowFileName),
                "the Open Project window capture is written");
     } else {
         expect(false, "the Open Project window is captured");
@@ -3324,7 +3233,7 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
 
     view.RemoveSelected();
     RecentProjects saved(allocator);
-    auto reloaded = saved.Load(ProjectsSelfTestRecentDirectory);
+    auto reloaded = saved.Load(SelfTestRecentDirectory);
     expect(view.Count() == 1 && recent.Count() == 1 && reloaded &&
                reloaded.Value() == RecentProjectsLoadState::Loaded && saved.Count() == 1 &&
                RecentProjects::IsSamePath(saved.At(0).path.View(), existing.View()),
@@ -3523,11 +3432,11 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
            "the settings tool bar has the Settings combo");
 
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+    if (DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image)) {
         const PixelRect rect =
             row ? ToPixelRect(row.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the main tool bar is drawn");
-        expect(WriteCapture(allocator, image, ToolBarFileName),
+        expect(WriteShellCapture(allocator, image, ToolBarFileName),
                "the main tool bar capture is written");
     } else {
         expect(false, "the main window is captured with the main tool bar");
@@ -3633,8 +3542,9 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
 
         const bool captured =
             DrawShellFrames(windows) &&
-            Capture(windows, WindowOfSubject(allocator, windows, primary, subject), image) &&
-            WriteCapture(allocator, image, fileName);
+            CaptureShellWindow(windows, WindowOfSubject(allocator, windows, primary, subject),
+                               image) &&
+            WriteShellCapture(allocator, image, fileName);
         if (toasts != nullptr) {
             toasts->SetVisibility(shown);
         }
@@ -3655,7 +3565,8 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
         }
 
         ShellImage image(allocator);
-        return Capture(windows, *modal, image) && WriteCapture(allocator, image, fileName);
+        return CaptureShellWindow(windows, *modal, image) &&
+               WriteShellCapture(allocator, image, fileName);
     };
     // 패널 검사가 연 에셋 창은 그 검사가 닫는다(36장 36.3절 20 — 뒤 CheckAssetWindows가 새로 연다).
     const auto editorOpen = [assetEditors](AssetId asset) noexcept {
@@ -3799,7 +3710,7 @@ int32 RunShellSelfTest(
     }
 
     ShellImage image(allocator);
-    if (!Capture(windows, primary, image)) {
+    if (!CaptureShellWindow(windows, primary, image)) {
         return ExitCode(ShellExit::SelfTestFailed);
     }
 
@@ -3903,8 +3814,8 @@ int32 RunShellSelfTest(
 int32 WriteShellSnapshot(Allocator& allocator, ui::UiWindowSet& windows,
                          ui::UiWindow& primary) noexcept {
     ShellImage image(allocator);
-    if (!DrawShellFrames(windows) || !Capture(windows, primary, image) ||
-        !WriteCapture(allocator, image, SnapshotFileName)) {
+    if (!DrawShellFrames(windows) || !CaptureShellWindow(windows, primary, image) ||
+        !WriteShellCapture(allocator, image, SnapshotFileName)) {
         return ExitCode(ShellExit::SnapshotFailed);
     }
 

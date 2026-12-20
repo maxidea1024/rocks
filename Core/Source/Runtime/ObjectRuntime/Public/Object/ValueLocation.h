@@ -22,6 +22,15 @@ namespace rocks {
 using ValueBitRead = bool (*)(const void* structValue) noexcept;
 using ValueBitWrite = void (*)(void* structValue, bool bit) noexcept;
 
+// InstancedStruct 값의 담긴 struct 값 주소와 형식이다(RuntimeStructFieldOps::instancedContent).
+using ValueInstancedContent = void* (*)(void* instancedValue, const TypeLease*& type) noexcept;
+
+// Array<E>·정적 배열 값의 index 원소 주소다(범위 밖은 nullptr — RuntimeStructFieldOps::element).
+using ValueElementAddress = void* (*)(void* arrayValue, usize index) noexcept;
+
+// Array<E> 값의 원소 수를 바꾼다(RuntimeStructFieldOps::resize).
+using ValueArrayResize = Result<void> (*)(void* arrayValue, usize count) noexcept;
+
 // 값 자리 단계의 종류다.
 enum class ValueLocationStepKind : uint8 {
     // struct 값 → 멤버 값(member).
@@ -93,13 +102,49 @@ public:
         return targetType_;
     }
 
-    // 끝 값이 Array·정적 배열 통째일 때 원소의 종류와 대상 형식이다(그 밖은 Opaque·빈 값).
+    // 끝 값이 컨테이너 통째일 때 내부 값의 종류와 대상 형식이다: Array·정적 배열은 원소, Map은
+    // 값, Set은 원소, Optional은 내부 값(그 밖은 Opaque·빈 값).
     ValueKind ElementKind() const noexcept {
         return elementKind_;
     }
 
     TypeId ElementTargetType() const noexcept {
         return elementTargetType_;
+    }
+
+    // 끝 값이 Map 통째일 때 키의 종류와 대상 형식이다(그 밖은 Opaque·빈 값).
+    ValueKind KeyKind() const noexcept {
+        return keyKind_;
+    }
+
+    TypeId KeyTargetType() const noexcept {
+        return keyTargetType_;
+    }
+
+    // 끝 값이 정적 배열 통째일 때 원소 수 N이다(그 밖은 0).
+    uint32 ElementCount() const noexcept {
+        return elementCount_;
+    }
+
+    // 끝 값이 InstancedStruct(멤버 또는 원소)일 때 담긴 값·형식 함수다(그 밖은 null).
+    ValueInstancedContent InstancedContent() const noexcept {
+        return instancedContent_;
+    }
+
+    // 끝 값이 Array<E> 통째일 때 원소 수를 바꾸는 함수다(원소가 예외 없이 기본 생성되는 배열만 —
+    // 그 밖은 null).
+    ValueArrayResize ArrayResize() const noexcept {
+        return arrayResize_;
+    }
+
+    // 끝 값이 Array<E>·정적 배열 통째일 때 원소 주소 함수와 원소 값 연산 표다(Registry 컨테이너·
+    // 그 밖은 null — 원소 값 연산 표는 Ops()와 같은 조건).
+    ValueElementAddress ElementAddress() const noexcept {
+        return elementAddress_;
+    }
+
+    const RuntimeValueOps* ElementOps() const noexcept {
+        return elementOps_;
     }
 
     // 끝 값 형식의 값 연산 표다(정적 수명 — detail::ValueOpsOf). 통째 값·bit 멤버와 깊은
@@ -170,6 +215,13 @@ private:
     ValueBitWrite writeBit_ = nullptr;
     uint32 flags_ = 0;
     uint32 rootFieldFlags_ = 0;
+    ValueKind keyKind_ = ValueKind::Opaque;
+    TypeId keyTargetType_{};
+    uint32 elementCount_ = 0;
+    ValueInstancedContent instancedContent_ = nullptr;
+    ValueArrayResize arrayResize_ = nullptr;
+    ValueElementAddress elementAddress_ = nullptr;
+    const RuntimeValueOps* elementOps_ = nullptr;
 };
 
 // root struct 형식의 path를 값 자리로 푼다. instancedTypes는 경로 단계마다 하나(빈 Span 또는 단계

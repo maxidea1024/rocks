@@ -31,6 +31,9 @@ internal static class WindowsSubsystemTests
             var windowed = Link(gui).Arguments;
             Check(Count(windowed, "/SUBSYSTEM:") == 1 && windowed.Contains("/SUBSYSTEM:WINDOWS"), "Windows subsystem must link /SUBSYSTEM:WINDOWS");
             Check(LinkKey(request) != LinkKey(gui), "subsystem change must change the link action key");
+            Check(defaults.Count(argument => argument == "/STACK:12000000") == 1 && Count(defaults, "/STACK:") == 1,
+                "executable link must reserve the UE main thread stack (/STACK:12000000)");
+            Check(windowed.Count(argument => argument == "/STACK:12000000") == 1, "Windows subsystem executable must reserve the same stack");
             foreach (NativeConfiguration configuration in Enum.GetValues<NativeConfiguration>())
             {
                 var arguments = Link(request with { Configuration = configuration }).Arguments;
@@ -43,7 +46,8 @@ internal static class WindowsSubsystemTests
         {
             // 다른 플랫폼은 subsystem을 쓰지 않는다(같은 규칙이 모든 플랫폼에서 돈다).
             Check(Link(gui).Arguments.SequenceEqual(Link(request).Arguments), "WindowsSubsystem must not change a non-Windows link");
-            Check(Count(Link(request).Arguments, "/SUBSYSTEM:") == 0 && Count(Link(request).Arguments, "/PDBALTPATH:") == 0,
+            Check(Count(Link(request).Arguments, "/SUBSYSTEM:") == 0 && Count(Link(request).Arguments, "/PDBALTPATH:") == 0 &&
+                  Count(Link(request).Arguments, "/STACK:") == 0,
                 "non-Windows link must not receive Windows linker options");
         }
 

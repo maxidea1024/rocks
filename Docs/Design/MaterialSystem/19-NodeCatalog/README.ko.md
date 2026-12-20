@@ -163,7 +163,7 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | ID | 없는 것 | 막는 것 | 생기는 곳 |
 |---|---|---|---|
 | `MPQ-TextureCollection` | 텍스처 컬렉션 에셋과 자원 바인딩 종류 | `TextureCollection`·`TextureCollectionParameter`·`TextureObjectFromCollection` | AssetSystem 12절 텍스처 후속 |
-| `MPQ-SparseVolumeTexture` | sparse volume texture 에셋·자원 종류 | `SparseVolumeTexture*` 4개 | 텍스처 후속 |
+| `MPQ-SparseVolumeTexture` | sparse volume texture 에셋·자원 종류 | `SparseVolumeTexture*` 4개 | MS12(6.14절 — MS12b에서 이 행을 지운다) |
 | `MPQ-VirtualTexture` | 가상 텍스처 page table 바인딩(RVT·메시 페인트·머티리얼 캐시 공용) | `RuntimeVirtualTextureSample`·`…SampleParameter`, `MeshPaintTextureObject`, `MaterialCacheOutput`, 속성 `relaxVirtualTextureRestrictions` | 가상 텍스처 단계(TextureStreaming 후속) |
 | `MPQ-ExternalTexture` | 외부(영상) 텍스처 자원 종류 | 핀 타입 `TextureExternal`(UE `MCT_TextureExternal`) | 미디어 단계 |
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
@@ -173,7 +173,6 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-PhysicalMaterial` | 물리 재질·마스크 에셋(PhysicsModule) | 머티리얼 속성 `physicalMaterialMask`·`renderTracePhysicalMaterials`·인스턴스 `physicalMaterialMap`(텍셀 재질 — `physicalMaterial`·인스턴스 override는 개정 66에서 구현, 물리 PH7b1a) | [물리 모듈](../../PhysicsModule/README.ko.md) |
 | `MPQ-VirtualizedGeometry` | 가상화 geometry·테셀레이션 pass | 속성 displacement·tessellation·override 머티리얼(19.9절) | 후속(스펙 없음) |
 | `MPQ-ColoredTransmittance` | dual-source blending 반투명 경로 | 블렌드 모드 `TranslucentColoredTransmittance` | Renderer RS5 뒤 |
-| `MPQ-AlphaHoldout` | holdout pass | 블렌드 모드 `AlphaHoldout`(10.3절) | Renderer 후속 값(14.2절) |
 | `MPQ-LightBake` | 정적 조명 굽기 도구 | 머티리얼 속성 `lightBakeSettings`·인스턴스 `lightBakeOverrides`(19.11·19.12절) | 조명 굽기 단계(스펙 없음) |
 
 #### 19.4.2 원본 공급 interface(`src:`)

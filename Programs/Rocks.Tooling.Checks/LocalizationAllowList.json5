@@ -191,6 +191,7 @@
     {symbol: "InspectorObjectSection", name: "field", reason: "identifier (field or member tool name), not shown as text"},
     {symbol: "InspectorSectionRow", name: "member", reason: "identifier (field or member tool name), not shown as text"},
     {symbol: "InspectorSinglePropertyTarget", name: "field", reason: "identifier (field or member tool name), not shown as text"},
+    {symbol: "InspectorValueEditors::RegisterField", name: "owner", reason: "identifier (owner module name for unregistering), not shown as text"},
     {symbol: "InspectorValueEditors::RegisterKind", name: "owner", reason: "identifier (owner module name for unregistering), not shown as text"},
     {symbol: "InspectorValueEditors::RegisterStruct", name: "owner", reason: "identifier (owner module name for unregistering), not shown as text"},
     {symbol: "InspectorValueEditors::UnregisterOwner", name: "owner", reason: "identifier (owner module name for unregistering), not shown as text"},

@@ -2,6 +2,7 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
@@ -312,6 +313,113 @@ TEST(RendererSettings_TranslucencySeparateRegisteredAndDefaultsOn) {
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     CHECK(render::TranslucencySeparateSetting());
+}
+
+// 출력 알파 전파(46.4절 HO1 — UE r.PostProcessing.PropagateAlpha)는 기본 끔이고 1로 켜며, 범위 밖
+// 값은 받지 않는다.
+TEST(RendererSettings_PropagateAlphaRegisteredAndDefaultsOff) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::PropagateAlphaSetting());
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.post_processing.propagate_alpha", "1"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PropagateAlphaSetting());
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.propagate_alpha", "2"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(!render::PropagateAlphaSetting());
+}
+
+// primitive alpha holdout 지원(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout)은 기본 끔인
+// boot 값이고 1로 켠다. RendererDesc 기본도 끔이다.
+TEST(RendererSettings_SupportPrimitiveAlphaHoldoutDefaultsOffAndCanBeTurnedOn) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::SupportPrimitiveAlphaHoldoutSetting());
+        CHECK(!render::RendererDesc{}.supportPrimitiveAlphaHoldout);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.deferred.support_primitive_alpha_holdout", "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::SupportPrimitiveAlphaHoldoutSetting());
+}
+
+// sparse volume texture 설정(48.8절 4·48.9절 9)은 등록되어 UE 기본값이고, 준 값을 읽으며 범위 밖
+// 값은 받지 않는다.
+TEST(RendererSettings_SparseVolumeTextureStreamingDefaultsAndAssignment) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::SparseVolumeTextureSetting());
+        const render::SparseVolumeTextureStreamingSettings streaming =
+            render::SparseVolumeTextureStreamingSetting();
+        CHECK(!streaming.forceBlockingRequests);
+        CHECK(!streaming.emptyPhysicalTileTextures);
+        CHECK(streaming.maxPendingRequests == 8192);
+        CHECK(streaming.requestSizeKiB == -1);
+        CHECK(streaming.bandwidthLimitMiB == 512);
+        CHECK(streaming.instanceCleanupThreshold == 5);
+        CHECK(streaming.instanceWindowSize == 5.0f);
+        CHECK(!streaming.forceEstimateFrameRate);
+        CHECK(streaming.requestSizeGranularity == 131072);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.sparse_volume_texture", "0"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.sparse_volume_texture.streaming.max_pending_requests",
+                                  "16"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.sparse_volume_texture.streaming.bandwidth_limit", "0"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.sparse_volume_texture.streaming.empty_physical_tile_"
+                                  "textures",
+                                  "1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.sparse_volume_texture.streaming.request_size_granularity",
+                                 "0"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(!render::SparseVolumeTextureSetting());
+    const render::SparseVolumeTextureStreamingSettings streaming =
+        render::SparseVolumeTextureStreamingSetting();
+    CHECK(streaming.maxPendingRequests == 16);
+    CHECK(streaming.bandwidthLimitMiB == 0);
+    CHECK(streaming.emptyPhysicalTileTextures);
+    CHECK(streaming.requestSizeGranularity == 131072);
 }
 
 // 텍스처 품질 묶음(33.2절): 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼치고, 기본 등급 3의

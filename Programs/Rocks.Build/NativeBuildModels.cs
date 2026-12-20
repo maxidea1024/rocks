@@ -401,6 +401,15 @@ public sealed record NativeModuleInput
     // 변형이 그 폴더를 SDK의 같은 상대 경로로 나른다(SDK 루트의 Engine이 엔진 폴더다 — Docs/Design/RocksStrata 30.4절 1).
     public IReadOnlyList<string> RuntimeDependencies { get; init; } = [];
 
+    // 링크 출력 폴더(<out>/bin)에 복사할 재배포 파일이다(절대 경로 — ThirdParty.json download 출처의 redist 역할, 예: NGX가 실행 파일
+    // 폴더에서 여는 nvngx_dlss.dll — Docs/Design/BuildTargets 3.5절 개정 45). 이 모듈이 빌드에 들고 링크 action이 있을 때만 복사한다.
+    // 서드파티 모듈만 가질 수 있고 상대 경로·겹치는 파일 이름은 입력 오류다.
+    public IReadOnlyList<string> RedistributableFiles { get; init; } = [];
+
+    // null이 아니면 이 모듈을 빌드할 수 없는 이유다(예: download 출처 저장소 디렉터리가 없다 — bootstrap 안내). 빌드 대상에서 닿으면 입력
+    // 오류이고 닿지 않으면 영향이 없다(규칙 Configure는 모든 빌드에서 돌므로 거기서 던지면 상관없는 빌드까지 막는다).
+    public string? UnavailableReason { get; init; }
+
     // 이 모듈 소스에만 적용하는 최적화 재정의다. dependency로 전파하지 않는다.
     public CodeOptimization Optimization { get; init; } = CodeOptimization.Default;
 

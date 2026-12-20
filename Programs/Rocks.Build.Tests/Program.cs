@@ -114,6 +114,7 @@ try
             case "dependency":
                 await DependencyTests.RunAsync(request, root, Pass);
                 DependencyScopeTests.Run(request, root, Pass);
+                RedistributableFilesTests.Run(request, root, Pass);
                 break;
             case "step-records":
                 StepRecordTests.Run(root, Pass);
@@ -400,6 +401,7 @@ try
     // 정밀 헤더 의존(UB0): depfile 파서, 2단 key, 의존 기록, compile identity, 출력 검증 memo. 하위 묶음마다 PASS를 센다.
     await DependencyTests.RunAsync(request, root, Pass);
     DependencyScopeTests.Run(request, root, Pass);
+    RedistributableFilesTests.Run(request, root, Pass);
     StepRecordTests.Run(root, Pass);
     await ModularLinkTests.RunAsync(request, root, Pass);
     await ModularManifestTests.RunAsync(request, root, Pass);

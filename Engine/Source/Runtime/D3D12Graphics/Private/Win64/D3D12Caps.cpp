@@ -105,6 +105,7 @@ DeviceCaps QueryDeviceCaps(ID3D12Device* device, IDXGIAdapter1* adapter,
     if (featureLevel < D3D_FEATURE_LEVEL_11_1) {
         limits.vertex.storageImages = 0;
     }
+
     // 그래픽 파이프라인은 VS·PS가 각자 slot을 가지므로 단계 값의 두 배이고, heap 크기를 넘지
     // 않는다.
     limits.pipelineSampledTextures = Capped(uint64{limits.pixel.sampledTextures} * 2,
@@ -174,10 +175,14 @@ DeviceCaps QueryDeviceCaps(ID3D12Device* device, IDXGIAdapter1* adapter,
     features.anisotropicPointFilter = options19Known && options19.AnisoFilterWithPointMipSupported;
     features.textureViewSwizzle = true;
     features.textureViewRanges = true;
+    features.nativeInterop = true;
     features.srgbPairView = true;
     // VS UAV는 FL 11.1 이상이다(FL 11.0은 PS·CS만).
     features.vertexStores = featureLevel >= D3D_FEATURE_LEVEL_11_1;
     features.pixelStores = true;
+    // FL 11.0 typed UAV 저장 필수 형식이다. 읽기는 OPTIONS다(D3D12_SM6 형식의 장치 요구).
+    features.storageImageExtendedFormats = true;
+    features.typedUavLoadAdditionalFormats = optionsKnown && options.TypedUAVLoadAdditionalFormats;
     // PS 진단 버퍼 자리(root UAV u0 space999, RenderBase 9.11절 6항)다.
     features.pixelDebugBuffer = true;
     // transient heap·placed 자원(GX12)은 D3D12 core 기능이다(CreateHeap·CreatePlacedResource,
@@ -198,6 +203,7 @@ DeviceCaps QueryDeviceCaps(ID3D12Device* device, IDXGIAdapter1* adapter,
             (adapterDesc.VendorId == NvidiaVendorId && options6Known &&
              options6.PerPrimitiveShadingRateSupportedWithViewportIndexing);
     }
+
     features.resourceBindingTier = static_cast<uint8>(tier);
     // D3D12_RAYTRACING_TIER는 1.0 = 10, 1.1 = 11이다(major × 10 + minor와 같다).
     const D3D12_RAYTRACING_TIER rayTracing =

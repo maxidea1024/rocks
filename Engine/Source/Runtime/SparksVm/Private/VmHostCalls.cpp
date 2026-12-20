@@ -464,6 +464,10 @@ bool VmHost::IsPendingDestroy(uint64) noexcept {
 void VmHost::OnIgnored(const VmIgnoredSite&) noexcept {
 }
 
+bool VmHost::OnScriptLog(const VmLogSite&, VmLogLevel, StringView) noexcept {
+    return false;
+}
+
 void VmExecution::NoteIgnored(uint32 word) noexcept {
     const uint32 reason = ignored_;
     ignored_ = 0;

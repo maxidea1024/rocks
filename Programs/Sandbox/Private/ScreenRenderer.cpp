@@ -114,26 +114,31 @@ Span<const uint8> Bytes(const void* data, usize size) noexcept {
     return Span<const uint8>(static_cast<const uint8*>(data), size);
 }
 
-// 렌더러 기술이다. light grid는 기본값이다(UE 기본과 같다 — 설정 CVar는 생성 스레드에 스냅샷
-// 바인딩이 없어 읽지 않는다, 호스트 연결은 render.depth_prepass와 함께 RS-T6 — 24.4절).
+// 렌더러 기술이다. light grid·primitive alpha holdout 지원은 기본값이다(UE 기본과 같다 — 설정
+// CVar는 생성 스레드에 스냅샷 바인딩이 없어 읽지 않는다, 호스트 연결은 render.depth_prepass와
+// 함께 RS-T6 — 24.4절).
 render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler) noexcept {
     return render::RendererDesc{&scheduler, render::DefaultFrameSlots};
 }
 
 // 렌더러 GPU desc다: 머티리얼 noise 시스템 텍스처는 내장 팩에서 온다(Renderer 21.13절 — 팩은
 // resources가 갖고 렌더러보다 먼저 생기고 늦게 사라진다).
-render::RendererGpuDesc MakeRendererGpuDesc(render::EngineRenderResources& resources) noexcept {
+render::RendererGpuDesc
+MakeRendererGpuDesc(render::EngineRenderResources& resources,
+                    const render::TemporalUpscalerRegistry* upscalers) noexcept {
     render::RendererGpuDesc desc;
     desc.builtinResources = &resources.Builtins();
+    desc.temporalUpscalers = upscalers;
     return desc;
 }
 
 } // namespace
 
-ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host) noexcept
+ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
+                               const render::TemporalUpscalerRegistry* upscalers) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
       captured_(allocator), scheduler_(allocator),
-      scenes_(allocator, MakeRendererDesc(scheduler_), MakeRendererGpuDesc(resources_)),
+      scenes_(allocator, MakeRendererDesc(scheduler_), MakeRendererGpuDesc(resources_, upscalers)),
       sceneRetired_(allocator), sceneOutputs_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
     if (captured_.TryReserve(MaxCaptureSlots)) {
@@ -253,7 +258,7 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
     // 머티리얼 묶음 공급 상태는 호스트 공급자에 묻는다(MaterialSystem 11.6절 MDS-3 세부).
     render::RendererGpuMaterialHooks hooks;
     hooks.provider = resources_.Provider();
-    if (auto scenes = scenes_.Open(context.Handles(), *resources_.Shaders(),
+    if (auto scenes = scenes_.Open(device, context.Handles(), *resources_.Shaders(),
                                    resources_.ProjectShaders(), host_.SharedConstantSlots(), hooks);
         !scenes) {
         Log::Warning(LogSandboxScreen,
@@ -357,6 +362,8 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     display.clear = packet.clear;
     scenes_.SetSubsurfaceSamplingChannel(packet.subsurfaceSamplingChannel);
     scenes_.SetMaxAnisotropy(packet.maxAnisotropy);
+    scenes_.SetSparseVolumeTexturesEnabled(packet.sparseVolumeTextures);
+    scenes_.SetSparseVolumeTextureStreamingSettings(packet.sparseVolumeTextureStreaming);
     scenes_.SetTerrainSettings(packet.terrain);
     if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
                                        context.FrameNumber(), packet.scenes, packet.removedScenes,
@@ -408,10 +415,16 @@ void ScreenRenderer::RetireSceneHandles(render::RenderLaneContext& context) noex
 }
 
 bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::RenderGraph& graph,
-                                 graphics::TextureHandle capture, uint32 slot) noexcept {
+                                 graphics::TextureHandle capture, uint32 slot,
+                                 Span<const render::RendererFramePacket> scenes) noexcept {
     graphics::Device& device = context.Device();
     const uint64 presentsBefore = device.PresentCount();
-    if (auto executed = graph.Execute(); !executed) {
+    auto executed = graph.Execute();
+    // 장면 프레임 닫기(SVT 소스·편집 picking 결과 — Renderer 49.4절 SP-RN2a)는 그래프 실행 뒤,
+    // 회수 전이다(장면이 열리지 않았어도 — 요청마다 결과 하나).
+    scenes_.FinishFrame(context.Lane(), executed.IsOk(), scenes, sceneRetired_);
+
+    if (!executed) {
         ++stats_.graphFailures;
         Log::Error(LogSandboxScreen, "The screen frame graph failed: {Error} ({Detail})",
                    ErrorCodeName(executed.Error()), graph.LastError());
@@ -651,16 +664,24 @@ graphics::TextureHandle ScreenRenderer::AddCapturePass(render::RenderFrameContex
     return added ? capture : graphics::TextureHandle{};
 }
 
+void ScreenRenderer::DropSceneFrame(render::RenderLaneContext& context,
+                                    const ScreenPacket& packet) noexcept {
+    scenes_.FinishFrame(context.Lane(), false, packet.scenes, sceneRetired_);
+    RetireSceneHandles(context);
+}
+
 void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noexcept {
     auto& renderer = *static_cast<ScreenRenderer*>(context.Processor());
     const graphics::SwapChainHandle swapChain = renderer.ui_.WindowSwapChain(packet.window);
     if (swapChain.IsNull() || !renderer.resources_.IsReady() || packet.width == 0 ||
         packet.height == 0) {
         ++renderer.stats_.framesSkipped;
+        renderer.DropSceneFrame(context, packet);
         return;
     }
 
     if (!renderer.ApplyShaderSwap(context)) {
+        renderer.DropSceneFrame(context, packet);
         return;
     }
 
@@ -674,6 +695,7 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
                    "The swap chain could not be resized to {Width}x{Height}: {Error}", packet.width,
                    packet.height, ErrorCodeName(resized.Error()));
         context.ReportFailure(resized.Error());
+        renderer.DropSceneFrame(context, packet);
         return;
     }
 
@@ -689,14 +711,16 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
     }
 
     if (!added) {
-        renderer.RetireSceneHandles(context);
+        // 그래프 없이 끝나는 프레임도 장면 프레임을 닫는다(SVT 소스·picking 거부 결과).
+        renderer.DropSceneFrame(context, packet);
         return;
     }
 
     renderer.AddUiPasses(context, graph, packet);
     const graphics::TextureHandle capture =
         renderer.AddCapturePass(context, graph, swapChain, packet);
-    const bool finished = renderer.FinishFrame(context, graph, capture, packet.captureSlot);
+    const bool finished =
+        renderer.FinishFrame(context, graph, capture, packet.captureSlot, packet.scenes);
     // 장면 도우미의 handle(직전 HZB 등)은 이 그래프가 실행된 뒤 회수한다.
     renderer.RetireSceneHandles(context);
     if (finished && packet.inspecting) {

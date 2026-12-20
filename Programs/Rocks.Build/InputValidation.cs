@@ -207,6 +207,17 @@ internal static class InputValidation
                 }
             }
 
+            if (module.RedistributableFiles.Count != 0 && !module.ThirdParty)
+            {
+                throw new ArgumentException($"Module {module.Name}: only a third-party module declares RedistributableFiles " +
+                    "(ThirdParty.json redist files, Docs/Design/BuildTargets section 3.5).");
+            }
+
+            if (module.RedistributableFiles.FirstOrDefault(file => !Path.IsPathFullyQualified(file)) is string relativeRedist)
+            {
+                throw new ArgumentException($"Module {module.Name}: RedistributableFiles must be absolute paths: {relativeRedist}");
+            }
+
             if (module.Frameworks.Count != 0 && !NativePlatforms.IsApple(request.Toolchain.Platform))
             {
                 throw new ArgumentException($"Module {module.Name}: Frameworks are Apple-only, but the toolchain targets " +

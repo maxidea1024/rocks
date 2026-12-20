@@ -458,6 +458,12 @@ public static class InstalledSdk
             CopyTree(Path.Combine(root, "Engine", directory), Path.Combine(stage, "Engine", directory));
         }
 
+        // /ThirdParty/<이름> 셰이더 mount도 엔진 폴더 기준 같은 경로로 싣는다(ShaderSourceTree.h EngineThirdPartyShaderDirectories).
+        foreach (string directory in EngineThirdPartyShaderSources.Directories)
+        {
+            CopyTree(Path.Combine(root, "Engine", directory), Path.Combine(stage, "Engine", directory));
+        }
+
         string plugins = Path.Combine(root, "Engine", "Plugins");
         foreach (string descriptor in Directory.EnumerateFiles(plugins, "*.rocksplugin", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
         {

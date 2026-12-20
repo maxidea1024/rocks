@@ -41,6 +41,7 @@ public:
 
 private:
     friend class StateTreeLinker;
+    friend class StateTreeBindingCompiler;
 
     // 편집 부모가 없는 상태(맨 위)의 editorParent 값이다.
     static constexpr uint16 NoEditorParent = StateTreeStateHandle::InvalidIndex;
@@ -84,6 +85,22 @@ private:
     struct DiagnosticPlace {
         uint16 state = NoEditorParent;
         ObjectHandle transition;
+    };
+
+    // 노드가 놓인 자리 종류다(binding 소스 접근 규칙 — Docs/Design/StateTree 7.5절).
+    enum class NodeRole : uint8 {
+        Evaluator,
+        GlobalTask,
+        StateTask,
+        EnterCondition,
+        TransitionCondition
+    };
+
+    // 노드 하나의 자리다(template nodes_와 같은 번호). state는 상태 노드의 상태 번호(전역 노드는
+    // NoEditorParent)다.
+    struct NodeBuild {
+        NodeRole role = NodeRole::Evaluator;
+        uint16 state = NoEditorParent;
     };
 
     // 완료 묶음의 task들이다(bit i = i번째 task).
@@ -258,6 +275,10 @@ private:
     HashSet<ObjectHandle> usedObjects_;
     Array<NodeText> nodeTexts_;
     Array<ObjectHandle> transitionHandles_;
+    // 노드 자리 종류다(nodes_와 같은 번호 — CreateNode가 nodeRole_·nodeState_로 채운다).
+    Array<NodeBuild> nodeBuilds_;
+    NodeRole nodeRole_ = NodeRole::Evaluator;
+    uint16 nodeState_ = NoEditorParent;
     ErrorCode error_ = ErrorCode::None;
     uint32 globalCompletionEndBit_ = 0;
     uint16 evaluationSlotCount_ = 0;

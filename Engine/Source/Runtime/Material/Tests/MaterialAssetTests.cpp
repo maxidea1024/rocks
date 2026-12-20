@@ -14,6 +14,7 @@
 #include <Material/MaterialFunctionBase.generated.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionInstance.h>
+#include <Material/MaterialGraphReferences.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialModule.h>
@@ -36,6 +37,8 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
@@ -753,12 +756,36 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
             material::CurveAtlasRowParameterProperties row;
             row.curve.assetId = asset_test::FixedId(0x6a8);
             row.atlas.assetId = asset_test::FixedId(0x6a7);
+            material::SparseVolumeTextureObjectProperties volume;
+            volume.sparseVolumeTexture.assetId = asset_test::FixedId(0x6a9);
             value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
             return AddGraphNode(env, value.graph, Guid{0x30, 1}, "Material.FunctionCall", call) &&
                    AddGraphNode(env, value.graph, Guid{0x30, 2}, "Material.ColorRamp", ramp) &&
                    AddGraphNode(env, value.graph, Guid{0x30, 3}, "Material.CurveAtlasRowParameter",
-                                row);
+                                row) &&
+                   AddGraphNode(env, value.graph, Guid{0x30, 4},
+                                "Material.SparseVolumeTextureObject", volume);
         }));
+
+    // SVT 참조는 역할 8로 수집되지만 Hard라 Build 의존에는 들지 않는다(6.14절 1항).
+    {
+        SystemAllocator scratch;
+        Array<MaterialGraphReference> references(scratch);
+        REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+            source, function, [&](MaterialFunction& value) noexcept {
+                return CollectMaterialGraphReferences(*source.Names(), value.graph, references)
+                    .IsOk();
+            }));
+        usize volumes = 0;
+        for (const MaterialGraphReference& reference : references) {
+            if (reference.role == material::MaterialAssetReferenceRole::SparseVolumeTexture) {
+                ++volumes;
+                CHECK(reference.asset == asset_test::FixedId(0x6a9));
+            }
+        }
+
+        CHECK(volumes == 1);
+    }
 
     AssetTypeHookTable table(env.allocator, env.types);
     Array<AssetTypeHookRegistration> registrations(env.allocator);
@@ -1238,8 +1265,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     };
 
     const MaterialCase materialCases[] = {
-        {[](Material& m) noexcept { m.traits.blendMode = BlendMode::AlphaHoldout; },
-         MaterialPrerequisite::AlphaHoldout, "traits.blendMode"},
         {[](Material& m) noexcept {
              m.traits.blendMode = BlendMode::TranslucentColoredTransmittance;
          },
@@ -1340,10 +1365,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              i.lightBakeOverrides.emissiveBoost = 3.0f;
          },
          MaterialPrerequisite::LightBake, "lightBakeOverrides"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.traitOverrides.blendMode = BlendMode::AlphaHoldout;
-         },
-         MaterialPrerequisite::AlphaHoldout, "traitOverrides.blendMode"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1354,13 +1375,20 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
         CHECK(ExactlyOne(uses, testCase.prerequisite, testCase.field));
     }
 
-    // 상태가 TODO가 아닌 override(블렌드 모드 Translucent)는 쓰여도 진단이 없다.
-    {
+    // 상태가 TODO가 아닌 override(블렌드 모드 Translucent·AlphaHoldout — 렌더러가 그린다, Renderer
+    // 46.7절 HO4)는 쓰여도 진단이 없다.
+    const BlendMode drawnBlends[] = {BlendMode::Translucent, BlendMode::AlphaHoldout};
+    for (const BlendMode blend : drawnBlends) {
         MaterialInstance instance(allocator);
-        instance.traitOverrides.blendMode = BlendMode::Translucent;
+        instance.traitOverrides.blendMode = blend;
         Array<MaterialPrerequisiteUse> uses(allocator);
         REQUIRE(CollectUsedPrerequisites(instance, uses));
         CHECK(uses.IsEmpty());
+        Material material(allocator);
+        material.traits.blendMode = blend;
+        Array<MaterialPrerequisiteUse> materialUses(allocator);
+        REQUIRE(CollectUsedPrerequisites(material, materialUses));
+        CHECK(materialUses.IsEmpty());
     }
 
     {

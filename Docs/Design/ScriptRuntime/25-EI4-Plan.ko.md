@@ -905,3 +905,26 @@ c-D7을 구현 기준으로 정한다.
   - `SparksLsp_LiteralCompletionGolden`의 옛 `Asset` 자리(빈 후보)를 여섯 자리로 바꿨다: `Soft<SoundAsset>`, `DataAsset`과 대소문자 다른 접두, `DataAsset?`, 기대 타입 없음, 스크립트 파생 클래스(조상 에셋은 맞지 않음), 에셋 아닌 기대 타입.
   - `SparksLsp_LiteralCompletionWithoutSection`에 사전 `assets` 절이 없는 Asset 자리를 더했다.
 - **확인:** SparksLsp 29, Sparks 417 — 통과.
+
+### 29.38 언어별 판의 칸 키(개정 412)
+
+Localization LZ5d3c 점검(2026-12-18)에서 나온 문제다. `SetAssetCulture` 뒤 AssetManager는 원본 요청을 그 언어의 판으로 바꿔 로드하고, lease의 `Asset()`은 판 id다. bridge는 에셋 값 칸을 `lease.Asset()`으로 잡았다(`AdoptAsset`). 그래서 같은 논리 에셋이 hard 리터럴(원본 id 칸 — 29.32절 c4-D3)과 Load 결과(판 id 칸)로 두 칸이 되었다.
+
+- **c6-D1 칸 키는 원본 id다.** `AdoptAsset`은 `AssetManager::SourceAssetOf(lease.Asset())`(LZ5d4 — 판이면 원본, 아니면 그대로, 로드하지 않는다)로 칸을 찾는다. 칸의 lease는 받은 판 lease 그대로다. 그래서 hard 리터럴과 Load 결과가 한 값이다. `SourceAssetOf` 실패(시작 전·스레드)는 Load 실패로 그대로 올린다.
+  - 언어를 바꾼 뒤에도 칸은 원본 키라 값은 같다.
+  - 엔진 쓰기(`AssetOfId`)도 받은 id를 `SourceAssetOf`로 바꿔 칸을 찾는다. 그래서 엔진이 판 id를 써도 같은 칸이다. 엔진이 읽는 값(`AssetIdOf`)은 원본 id다. 그래서 저장 값이 언어와 무관하다.
+- **c6-D2 언어를 바꾼 뒤의 새 판.** 칸이 옛 언어의 판 lease를 쥐고 있을 때 새 lease가 지금 언어의 판(`ResolveLocalizedAsset(원본)`)이면, `AdoptAsset`이 칸의 lease를 새 lease로 바꾼다. 옛 lease는 놓인다.
+  - 그 칸의 모든 값(이미 쥔 값 포함)이 새 판을 가리킨다. 칸은 하나라 값마다 판을 따로 둘 수 없다.
+  - 근거: AssetManager 규칙은 "새 요청은 새 판"이다(LZ5d3). 바꾸지 않으면 언어를 바꾼 뒤의 `Load`가 옛 판을 돌려준다. 그때 새로 로드한 판은 바로 놓여 IO만 버린다.
+  - 새 lease가 지금 언어의 판이 아니면(언어를 바꾸기 전에 시작한 요청이 늦게 끝남) 칸은 그대로다.
+  - `LeaseOf` 포인터는 이 교체(로드 완료) 전까지 유효하다. 부름 안에서만 쓴다.
+- **시험:**
+  - `ScriptAssets_LocalizedVariantKeepsSourceSlot`
+    - 장면: P1의 ko 판이 P3다. 장면은 `AssetScene::AddVariant`로 매니페스트에 판 짝을 더한다.
+    - `SetAssetCulture(ko)` 뒤 hard 리터럴 `Asset("/Game/P1")` 칸과 `Load` 결과가 한 칸이다(`AssetCount` 1).
+    - 판 P3만 상주하고, 원본 P1은 로드되지 않는다.
+    - 엔진이 읽는 필드 값은 P1이다. 엔진이 판 P3을 써도 칸 수는 1이다.
+  - `ScriptAssets_LocalizedVariantFollowsCultureChange`
+    - ko에서 Load한 칸(P3)이 있는 채로 원문 언어 `en`으로 바꾼다.
+    - 그 뒤 다른 component의 Load가 원본 P1을 상주시킨다. 칸은 하나 그대로다.
+

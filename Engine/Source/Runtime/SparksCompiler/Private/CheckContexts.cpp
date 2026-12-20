@@ -46,10 +46,13 @@ struct EffectBits {
     // 호출 자리 표지: `base.F(...)`다(기반 구현만 — 재정의 dispatch 본문의 효과는 오지 않는다,
     // ScriptRuntime 41장 33.8.3).
     static constexpr uint32 NonVirtual = 1u << 19;
+    // 떼어 낸 async 실행 시작 `Launch`(ScriptRuntime 50장 dl-D1 — await를 막는 hook·문맥이 막는다,
+    // on Start·Tick·Changed는 허용한다).
+    static constexpr uint32 Launch = 1u << 20;
     static constexpr uint32 Markers = ForeignReceiver | InAuthority | NonVirtual;
     // const 엔진 함수 재정의 문맥이 막는 효과다(33.8.6).
     static constexpr uint32 ConstOverrideForbidden =
-        Write | EditWrite | ObjectWrite | EngineCall | Spawn | Acquire | Load | Emit | Rpc;
+        Write | EditWrite | ObjectWrite | EngineCall | Spawn | Acquire | Load | Emit | Rpc | Launch;
 };
 
 // 진단 문장의 효과 설명(비트 순서 — 표 순서로 처음 걸린 효과를 알린다)이다.
@@ -62,6 +65,7 @@ constexpr EffectText EffectTexts[] = {
     {EffectBits::AwaitOther, "wait"},
     {EffectBits::AwaitFixed, "wait"},
     {EffectBits::AwaitReady, "wait"},
+    {EffectBits::Launch, "launch async calls"},
     {EffectBits::Spawn, "spawn actors"},
     {EffectBits::Acquire, "acquire held resources"},
     {EffectBits::Load, "load assets"},
@@ -1309,6 +1313,8 @@ void TypeChecker::CollectBodyEffects(uint32 bodyIndex) noexcept {
         }
     }
 
+    // `Launch(F())`의 F 호출 노드다(그 효과는 떼어 낸 실행의 것이라 이 본문에 오지 않는다).
+    Array<uint32> launched(allocator_);
     bool zone = false;
     auto site = [&](uint32 bits, uint32 node, uint32 callee) noexcept {
         if (zone) {
@@ -1359,6 +1365,39 @@ void TypeChecker::CollectBodyEffects(uint32 bodyIndex) noexcept {
             const uint32 symbol = callee == NoNode ? NoSymbol : c.NodeSymbol(module, callee);
             if (symbol == NoSymbol) {
                 break;
+            }
+
+            // `Launch(F())`(50장 dl-D1): 이 자리의 효과는 시작 요청 하나다.
+            if (IsLaunch(symbol)) {
+                site(EffectBits::Launch, node, NoSymbol);
+                const uint32 list = tree.Child(node, 1);
+                for (const uint32 argument :
+                     list == NoNode ? Span<const uint32>() : tree.Children(list)) {
+                    uint32 value = tree.Node(argument).kind == SyntaxKind::Argument
+                                       ? tree.Child(argument, 1)
+                                       : NoNode;
+                    while (value != NoNode && tree.Node(value).kind == SyntaxKind::Parenthesized) {
+                        value = tree.Child(value, 0);
+                    }
+
+                    if (value != NoNode && tree.Node(value).kind == SyntaxKind::Call) {
+                        if (auto pushed = launched.TryPushBack(value); !pushed) {
+                            binder_.error_ = pushed.Error();
+                            return;
+                        }
+                    }
+                }
+
+                break;
+            }
+
+            bool detached = false;
+            for (const uint32 at : launched) {
+                detached = detached || at == node;
+            }
+
+            if (detached) {
+                break; // 인자 식의 효과는 아래에서 자식으로 모은다
             }
 
             const Symbol& target = c.symbols_[symbol];
@@ -1929,22 +1968,23 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
                                     : TokenText(body.module, last);
         if (count == 1) {
             if (name == "Awake") {
-                forbidden = Await | EffectBits::Spawn | EffectBits::Acquire | EffectBits::Load;
+                forbidden = Await | EffectBits::Launch | EffectBits::Spawn | EffectBits::Acquire |
+                            EffectBits::Load;
             } else if (name == "Enable") {
-                forbidden = Await;
+                forbidden = Await | EffectBits::Launch;
             } else if (name == "Disable") {
-                forbidden = Await | EffectBits::Acquire | EffectBits::Emit;
+                forbidden = Await | EffectBits::Launch | EffectBits::Acquire | EffectBits::Emit;
             } else if (name == "Start") {
                 forbidden = EffectBits::AwaitOther | EffectBits::AwaitFixed;
             } else if (name == "Tick" || name == "FixedTick" || name == "LateTick") {
                 forbidden = Await | EffectBits::Spawn | EffectBits::Acquire | EffectBits::Load;
             } else if (name == "Destroy") {
-                forbidden = Await | EffectBits::Spawn | EffectBits::Acquire | EffectBits::Emit |
-                            EffectBits::ObjectWrite | EffectBits::EngineCall |
+                forbidden = Await | EffectBits::Launch | EffectBits::Spawn | EffectBits::Acquire |
+                            EffectBits::Emit | EffectBits::ObjectWrite | EffectBits::EngineCall |
                             EffectBits::ConstEngineCall;
             } else if (name == "Validate") {
-                forbidden = Await | EffectBits::Spawn | EffectBits::Io | EffectBits::EditWrite |
-                            EffectBits::Rpc;
+                forbidden = Await | EffectBits::Launch | EffectBits::Spawn | EffectBits::Io |
+                            EffectBits::EditWrite | EffectBits::Rpc;
             }
 
             where.AppendFormat("'on {}()'", name);
@@ -1956,18 +1996,19 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
         const StringView context = ContextAttribute(bodyIndex);
         if (context == "pure") {
             forbidden = EffectBits::Write | EffectBits::ObjectWrite | EffectBits::EditWrite |
-                        EffectBits::Emit | Await | EffectBits::Spawn | EffectBits::Acquire |
-                        EffectBits::Load | EffectBits::EngineCall | EffectBits::ConstEngineCall |
-                        EffectBits::OneShotCall | EffectBits::Rpc;
+                        EffectBits::Emit | Await | EffectBits::Launch | EffectBits::Spawn |
+                        EffectBits::Acquire | EffectBits::Load | EffectBits::EngineCall |
+                        EffectBits::ConstEngineCall | EffectBits::OneShotCall | EffectBits::Rpc;
         } else if (context == "worker") {
             // 엔진 호출은 수신자 없는 것(`Time.SetDilation`)도 World 상태를 바꾼다 — worker
             // 스레드에서 부를 수 없다(SL 3.13절, ScriptRuntime 22장 26.6절 w6-D3).
             forbidden = EffectBits::ObjectRef | EffectBits::Acquire | EffectBits::Load | Await |
-                        EffectBits::Emit | EffectBits::EngineCall | EffectBits::Rpc;
+                        EffectBits::Launch | EffectBits::Emit | EffectBits::EngineCall |
+                        EffectBits::Rpc;
         } else if (context == "deterministic") {
             // RPC는 네트워크 송신이라 재생하면 다시 나간다.
-            forbidden =
-                EffectBits::Io | EffectBits::AwaitOther | EffectBits::AwaitReady | EffectBits::Rpc;
+            forbidden = EffectBits::Io | EffectBits::AwaitOther | EffectBits::AwaitReady |
+                        EffectBits::Launch | EffectBits::Rpc;
         }
 
         // 최상위 fn은 순수 계산 함수다(3.1절): 대기·발행·엔진 변경 API·객체 쓰기를 쓸 수 없다.
@@ -1982,9 +2023,10 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
         }
 
         if (topLevel) {
-            forbidden |= Await | EffectBits::Emit | EffectBits::Spawn | EffectBits::Acquire |
-                         EffectBits::Load | EffectBits::EngineCall | EffectBits::ConstEngineCall |
-                         EffectBits::OneShotCall | EffectBits::ObjectWrite;
+            forbidden |= Await | EffectBits::Launch | EffectBits::Emit | EffectBits::Spawn |
+                         EffectBits::Acquire | EffectBits::Load | EffectBits::EngineCall |
+                         EffectBits::ConstEngineCall | EffectBits::OneShotCall |
+                         EffectBits::ObjectWrite;
         }
 
         if (!context.IsEmpty()) {

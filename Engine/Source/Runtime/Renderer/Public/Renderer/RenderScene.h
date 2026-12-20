@@ -15,6 +15,7 @@
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderDecalTable.h>
+#include <Renderer/RenderHeterogeneousVolumeTable.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/RenderMaterialTable.h>
@@ -110,6 +111,11 @@ public:
 
     bool IsRowAlive(uint32 row) const noexcept {
         return row < alive_.Size() && alive_[row];
+    }
+
+    // 행의 지금 인스턴스 id generation이다(row < RowCount() — 편집 picking 결과 id, 49.4절).
+    uint32 Generation(uint32 row) const noexcept {
+        return generation_[row];
     }
 
     // 행 칸이다(row < RowCount() 전제 — 죽은 행은 마지막 값이 남는다).
@@ -338,6 +344,15 @@ public:
         return localFogVolumes_;
     }
 
+    // 장면 이종 볼륨 표다(47.5a절 HV1 — 렌더러가 지역 안개 볼륨 뒤에 Apply한다).
+    RenderHeterogeneousVolumeTable& HeterogeneousVolumes() noexcept {
+        return heterogeneousVolumes_;
+    }
+
+    const RenderHeterogeneousVolumeTable& HeterogeneousVolumes() const noexcept {
+        return heterogeneousVolumes_;
+    }
+
     // 장면 지형 테이블이다(45.2.3절 TNR1 — 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
     // Apply한다).
     RenderTerrainTable& Terrains() noexcept {
@@ -478,6 +493,7 @@ private:
     ReflectionCaptureTable captures_;
     RenderDecalTable decals_;
     RenderLocalFogVolumeTable localFogVolumes_;
+    RenderHeterogeneousVolumeTable heterogeneousVolumes_;
     RenderTerrainTable terrains_;
     SkySceneCaptureState skySceneCapture_;
     uint32 liveCount_ = 0;

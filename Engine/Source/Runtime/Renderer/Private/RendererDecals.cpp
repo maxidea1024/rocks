@@ -463,10 +463,18 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
             auto pipeline = cache.FindOrCreate(request);
             auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
             auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-                material->textures.Size() * MaterialStageCount + 1);
-            bool recorded = pipeline && drawMaterial && bindings;
+                material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot +
+                1);
+            auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
+                material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
+            bool recorded = pipeline && drawMaterial && bindings && sparseBindings;
             uint32 textureBindings = 0;
             for (usize slot = 0; recorded && slot < material->textures.Size(); ++slot) {
+                // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+                if (material->textures[slot].IsNull()) {
+                    continue;
+                }
+
                 auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
                                                  material->textures[slot]);
                 recorded = texture.IsOk();
@@ -493,6 +501,14 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
                 }
             }
 
+            // decal은 SVT 프레임 0이다(48.10절 4).
+            uint32 sparseVolumeBindings = 0;
+            recorded =
+                recorded && AppendMaterialSparseVolumeBindings(
+                                graph, accesses, graphics::ResourceAccess::SrvGraphics, *material,
+                                shaders, 0, bindings.Value().Data(), textureBindings,
+                                sparseBindings.Value().Data(), sparseVolumeBindings, &declared)
+                                .IsOk();
             if (!recorded) {
                 if (!material->recordFailureReported) {
                     Log::Error(LogRenderer,
@@ -518,6 +534,8 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
 
             bound.textures = bindings.Value().Data();
             bound.textureCount = textureBindings;
+            bound.sparseVolumes = sparseBindings.Value().Data();
+            bound.sparseVolumeCount = sparseVolumeBindings;
             DecalDraw& draw = draws.Value()[drawCount++];
             draw.pipeline = pipeline.Value();
             draw.material = drawMaterial.Value();

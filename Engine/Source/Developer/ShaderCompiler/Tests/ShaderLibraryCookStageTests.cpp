@@ -308,6 +308,21 @@ struct StageCase {
         char shaders[ManagerPathBytes];
         SHADER_MANAGER_TEST_REQUIRE(RepositoryShaderDirectory(shaders, sizeof(shaders)));
         SHADER_MANAGER_TEST_REQUIRE(CopyTree(fixture, shaders, "Engine/Shaders"));
+        // 엔진 소속 외부 셰이더 루트(/ThirdParty — FSR pass가 FidelityFX를 include한다)도
+        // 쿠킹이 mount하므로 같은 상대 경로로 복사한다.
+        for (const shader::EngineThirdPartyShaderDirectory& entry :
+             shader::EngineThirdPartyShaderDirectories) {
+            char source[ManagerPathBytes];
+            char target[ManagerPathBytes];
+            const int sourceBytes =
+                snprintf(source, sizeof(source), "%s/../%s", shaders, entry.directory);
+            const int targetBytes = snprintf(target, sizeof(target), "Engine/%s", entry.directory);
+            SHADER_MANAGER_TEST_REQUIRE(
+                sourceBytes > 0 && static_cast<usize>(sourceBytes) < sizeof(source) &&
+                targetBytes > 0 && static_cast<usize>(targetBytes) < sizeof(target));
+            SHADER_MANAGER_TEST_REQUIRE(CopyTree(fixture, source, target));
+        }
+
         SHADER_MANAGER_TEST_REQUIRE(fixture.MakeDirectory("Staging"));
         SHADER_MANAGER_TEST_REQUIRE(fixture.MakeDirectory("Project"));
         SHADER_MANAGER_TEST_REQUIRE(fixture.Write("Plugin/Stage.rsf", StageSource));

@@ -1003,7 +1003,7 @@ Result<void> LinkImports(Span<VmLinkedModule* const> modules,
                     }
                 }
 
-                if ((op == Opcode::Call || op == Opcode::CallW) &&
+                if ((op == Opcode::Call || op == Opcode::CallW || op == Opcode::CallD) &&
                     module.refs[DecodeBx(word)].kind == BytecodeRefKind::ImportedFunction) {
                     const VmLinkedModule::Import& import = linked->imports_[DecodeBx(word)];
                     const BytecodeFunction& called =

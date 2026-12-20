@@ -8,6 +8,7 @@
 #include "ShaderParameterSelfTest.h"
 #include "ShaderResourceSelfTest.h"
 #include "MultiTextureSelfTest.h"
+#include "NativeInteropSelfTest.h"
 #include "CullingSelfTest.h"
 #include "EngineShaderSelfTest.h"
 #include "RenderGraphSelfTest.h"
@@ -98,6 +99,7 @@ bool Dominant(Pixel pixel, int channel) noexcept {
             return false;
         }
     }
+
     return true;
 }
 
@@ -149,10 +151,12 @@ bool GraphicsSelfTestDeviceTokenMatches(const char* name, StringView token) noex
         } else if (expected >= 'A' && expected <= 'Z') {
             expected = static_cast<char>(expected - 'A' + 'a');
         }
+
         if (token.Data()[index] != expected) {
             return false;
         }
     }
+
     return index == token.ByteCount();
 }
 
@@ -167,6 +171,7 @@ bool GraphicsSelfTestDeviceSelected(const char* name) noexcept {
             return false;
         }
     }
+
     return true;
 }
 
@@ -206,6 +211,7 @@ void RunSwapChainChecks(const char* name, graphics::Device& device, sample::Rend
         printf("  [NOT RUN] %s: swap chain checks (window unavailable)\n", name);
         return;
     }
+
     const platform::NativeWindowHandle native = window.Value()->NativeHandle();
     graphics::SwapChainDesc desc;
     desc.surface.window = native.window;
@@ -220,6 +226,7 @@ void RunSwapChainChecks(const char* name, graphics::Device& device, sample::Rend
                device.LastError().Data());
         return;
     }
+
     sample::RenderView view;
     view.viewProjection = FillScreen();
     view.clear = {0.1f, 0.1f, 0.1f, 1.0f};
@@ -231,6 +238,7 @@ void RunSwapChainChecks(const char* name, graphics::Device& device, sample::Rend
         if (!frame) {
             return false;
         }
+
         renderer.Draw(*frame.Value(), view, Span<const sample::RenderItem>(&item, 1));
         return device.EndFrame().IsOk();
     };
@@ -238,6 +246,7 @@ void RunSwapChainChecks(const char* name, graphics::Device& device, sample::Rend
     for (int index = 0; index < 4; ++index) {
         frames = frameOnce() && frames;
     }
+
     Check(frames, name, "swap chain frames present");
     Check(device.ResizeSwapChain(swapChain.Value(), 128, 80).IsOk() && frameOnce() && frameOnce(),
           name, "swap chain resize and present");
@@ -250,6 +259,7 @@ void RunSwapChainChecks(const char* name, graphics::Device& device, sample::Rend
         device.Retire(swapChain.Value());
         destroyed = device.EndFrame().IsOk();
     }
+
     Check(destroyed && device.WaitIdle().IsOk(), name, "swap chain destroyed while recording");
     Check(device.BeginFrame(swapChain.Value(), view.clear).Error() == ErrorCode::StaleHandle, name,
           "destroyed swap chain handle is stale");
@@ -281,6 +291,7 @@ void RunFenceChecks(const char* name, graphics::Device& device, sample::Renderer
     if (!frame) {
         return;
     }
+
     renderer.Draw(*frame.Value(), view, Span<const sample::RenderItem>(&item, 1));
     auto submitted = device.EndFrame();
     Check(submitted.IsOk() && !submitted.Value().IsNull() &&
@@ -290,6 +301,7 @@ void RunFenceChecks(const char* name, graphics::Device& device, sample::Renderer
     if (!submitted) {
         return;
     }
+
     const graphics::GpuFencePoint point = submitted.Value();
 
     FenceWaiter waiter;
@@ -355,8 +367,10 @@ void RunFenceChecks(const char* name, graphics::Device& device, sample::Renderer
                 eventOk = waited && status && status.Value().state == WorkerTaskState::Succeeded;
             }
         }
+
         eventOk = scheduler.Shutdown().IsOk() && eventOk;
     }
+
     Check(eventOk && ran, name, "fence completion triggers a worker task event");
 
     // fence 뒤 회수: Retire는 즉시 지우지 않고 회수 대기에 두며, 끝난 fence 뒤 ReclaimCompleted가
@@ -411,6 +425,7 @@ struct OwnerThreadRun {
                              self->device->ReadPixels(self->target, self->pixels->View()).IsOk();
             }
         }
+
         self->released = self->device->ReleaseOwnership().IsOk();
     }
 };
@@ -455,6 +470,7 @@ void RunOwnershipChecks(const char* name, graphics::Device& device, sample::Rend
         run.proceed.Signal();
         Check(thread.Join() == platform::ThreadStatus::Success, name, "owner thread joins");
     }
+
     Check(started && run.owned && run.drew && run.released, name,
           "another thread takes the device, draws and releases it");
     if (!(run.owned && run.drew && run.released)) {
@@ -462,6 +478,7 @@ void RunOwnershipChecks(const char* name, graphics::Device& device, sample::Rend
                run.released ? 1 : 0, static_cast<int>(device.LastError().ByteCount()),
                device.LastError().Data());
     }
+
     Check(pixels.Size() == static_cast<usize>(Size) * Size * 4 && Dominant(At(pixels, 32, 4), 0),
           name, "frame drawn on the new owner thread is correct");
     Check(device.AcquireOwnership().IsOk() && device.IsOwnerThread(), name,
@@ -540,6 +557,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
 
         return;
     }
+
     result.ran = true;
     const uint32 before = failures;
     graphics::Device& device = *created.Value();
@@ -661,10 +679,12 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         if (!frame) {
             return false;
         }
+
         renderer.Draw(*frame.Value(), view, Span<const sample::RenderItem>(&item, 1));
         if (!device.EndFrame() || !out.TryResize(static_cast<usize>(Size) * Size * 4)) {
             return false;
         }
+
         return device.ReadPixels(into, out.View()).IsOk();
     };
     auto draw = [&](sample::MeshKind mesh, graphics::TextureHandle bound, Array<uint8>& out) {
@@ -684,6 +704,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         Check(Dominant(At(result.copy, 4, 59), 2), name,
               "sampled render target keeps bottom-left blue");
     }
+
     if (copyTarget) {
         device.Retire(copyTarget.Value());
     }
@@ -700,6 +721,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         if (!doomed) {
             return false;
         }
+
         sample::RenderItem item;
         item.mesh = sample::MeshKind::Quad;
         item.texture = doomed.Value();
@@ -708,12 +730,14 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
             device.Retire(doomed.Value());
             return false;
         }
+
         renderer.Draw(*frame.Value(), view, Span<const sample::RenderItem>(&item, 1));
         device.Retire(doomed.Value());
         bool ok = true;
         if (waitIdle) {
             ok = device.WaitIdle().IsOk();
         }
+
         auto replacement = device.CreateTexture(oneDesc, Span<const uint8>(green, 4));
         ok = device.EndFrame().IsOk() && ok && replacement.IsOk();
         Array<uint8> pixels(result.triangle.GetAllocator());
@@ -723,6 +747,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         if (replacement) {
             device.Retire(replacement.Value());
         }
+
         return ok;
     };
     // 텍스처별 샘플러: 최근접은 경계 직전까지 순색, Wrap은 가장자리에서 반대편과 섞이고 Clamp는
@@ -739,9 +764,11 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         if (probe) {
             device.Retire(probe.Value());
         }
+
         if (ok) {
             out = At(pixels, x, y);
         }
+
         return ok;
     };
     Pixel probe = {};
@@ -776,8 +803,10 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
             for (uint32 index = 0; index < extent * extent; ++index) {
                 platform::MemoryCopy(chain.Data() + offset + index * 4u, color, 4);
             }
+
             offset += static_cast<usize>(extent) * extent * 4u;
         }
+
         graphics::TextureDesc mipDesc;
         mipDesc.width = MipSize;
         mipDesc.height = MipSize;
@@ -803,8 +832,10 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
                         pixels.TryResize(static_cast<usize>(Size) * Size * 4).IsOk() &&
                         device.ReadPixels(target.Value(), pixels.View()).IsOk();
             }
+
             device.Retire(mipped.Value());
         }
+
         Check(mipped.IsOk() && drawn && Dominant(At(pixels, 31, 31), 2), name,
               "minified texture samples the matching mip level");
     }
@@ -819,6 +850,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         const Pixel corner = At(result.triangle, 1, 1);
         Check(corner.r < 8 && corner.g < 8 && corner.b < 8, name, "triangle corner is background");
     }
+
     if (result.quad.Size() == static_cast<usize>(Size) * Size * 4) {
         // UV (0,0)이 좌상단: 좌상 빨강, 우상 초록, 좌하 파랑, 우하 흰색.
         Check(Dominant(At(result.quad, 4, 4), 0), name, "quad top-left samples red");
@@ -828,6 +860,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         Check(white.r > 200 && white.g > 200 && white.b > 200, name,
               "quad bottom-right samples white");
     }
+
     RunFenceChecks(name, device, renderer, target.Value(), result.triangle.GetAllocator());
     RunOwnershipChecks(name, device, renderer, target.Value(), result.triangle.GetAllocator());
     RunSwapChainChecks(name, device, renderer, result.triangle.GetAllocator());
@@ -860,6 +893,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunBufferChecks(name, device, result.triangle.GetAllocator());
     // 파이프라인 완성·명령 기록 확장(GX3·GX4): compute·간접·MRT·깊이·스텐실·복사·UAV clear.
     failures += RunCommandChecks(name, device, result.triangle.GetAllocator());
+    // native 접근(Renderer 50.7절 UP3a1): 장치·텍스처 native 객체, 외부 기록 짝과 그 뒤 기록.
+    failures += RunNativeInteropChecks(name, device, result.triangle.GetAllocator());
     // 렌더 그래프(RG1): 그래프 텍스처·명시 전이·culling·history export/import.
     failures += RunRenderGraphChecks(name, device, renderer, result.triangle.GetAllocator());
     // 스왑체인 공유: 한 그래프의 스왑체인 pass 둘이 백버퍼 하나에 그리고 present는 하나다.
@@ -910,8 +945,10 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
                 auto ended = device.EndFrame();
                 (void)ended;
             }
+
             mismatched.Shutdown();
         }
+
         fflush(stderr);
         printf("    -- end intentional validation messages --\n");
         Check(device.ValidationErrorCount() > before, name,
@@ -927,6 +964,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         printf("    %.*s\n", static_cast<int>(device.LastError().ByteCount()),
                device.LastError().Data());
     }
+
     // 렌더 lane(RB1): 장치를 lane으로 넘겨 엔진 루프 프레임을 그리고 되돌려 받는다.
     failures += RunRenderLaneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
     // 엔진 창 렌더 경로(RenderBase 18.5절 SM1–SM5): 엔진 장면 → tone map → 스왑체인, CPU 기준 대조.
@@ -1020,6 +1058,7 @@ void Compare(const BackendResult& left, const BackendResult& right, const char* 
         left.quad.Size() != right.quad.Size()) {
         return;
     }
+
     uint32 different = 0;
     for (usize index = 0; index < left.quad.Size(); ++index) {
         const int delta = static_cast<int>(left.quad[index]) - static_cast<int>(right.quad[index]);
@@ -1029,11 +1068,13 @@ void Compare(const BackendResult& left, const BackendResult& right, const char* 
         if (left.copy.Size() == left.quad.Size() && right.copy.Size() == right.quad.Size()) {
             copyDelta = static_cast<int>(left.copy[index]) - static_cast<int>(right.copy[index]);
         }
+
         if (delta > 8 || delta < -8 || triangleDelta > 8 || triangleDelta < -8 || copyDelta > 8 ||
             copyDelta < -8) {
             ++different;
         }
     }
+
     // 가장자리 픽셀의 커버리지 판정 차이만 허용한다(전체의 2% 미만).
     const bool same = different * 50 < static_cast<uint32>(left.quad.Size());
     Check(same, name, "backends produce the same image");
@@ -1067,6 +1108,7 @@ bool SelectGraphicsSelfTestDevice(StringView token) noexcept {
             return true;
         }
     }
+
     return false;
 }
 
@@ -1095,6 +1137,7 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
         printf("  [NOT RUN] Sandbox: engine shader host (no Sandbox shader sources next to the "
                "engine folder — app bundle)\n");
     }
+
     graphics::DeviceDesc desc;
     desc.enableValidation = true;
     // D3D12만 쓰고 다른 backend는 무시한다.
@@ -1203,6 +1246,7 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
             "No graphics backend could create a device (D3D12, D3D11, OpenGL ES, Vulkan, Metal and "
             "their software fallbacks all failed); see the warnings above for each stage");
     }
+
     printf("Graphics self-test: %s (%u failure%s)\n",
            failures == 0 && anyRan ? "PASS" : (anyRan ? "FAIL" : "NOT RUN"), failures,
            failures == 1 ? "" : "s");

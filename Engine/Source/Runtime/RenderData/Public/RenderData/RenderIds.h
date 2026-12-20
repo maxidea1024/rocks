@@ -93,6 +93,18 @@ struct RenderLocalFogVolumeId {
     bool operator==(const RenderLocalFogVolumeId&) const noexcept = default;
 };
 
+// 장면 이종 볼륨 id다(slot + generation — Docs/Design/Renderer 47.5a절 HV1, 지역 안개 볼륨과 같은
+// 규칙).
+struct RenderHeterogeneousVolumeId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderHeterogeneousVolumeId&) const noexcept = default;
+};
+
 // 장면 지형 component id다(slot + generation — Docs/Design/Renderer 45.2.2절 TNR1, 광원과 같은
 // 규칙).
 struct RenderTerrainId {
@@ -125,6 +137,17 @@ struct RenderSubsurfaceProfileId {
     }
 
     bool operator==(const RenderSubsurfaceProfileId&) const noexcept = default;
+};
+
+// sparse volume texture id다(렌더러의 SVT 표 — 머티리얼처럼 장면들이 같이 쓴다, 48.8절 2).
+struct RenderSparseVolumeTextureId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderSparseVolumeTextureId&) const noexcept = default;
 };
 
 // view id다(ViewHistory 키 — 장면 id와 함께).

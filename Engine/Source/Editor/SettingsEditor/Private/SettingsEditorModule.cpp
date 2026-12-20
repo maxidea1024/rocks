@@ -1,3 +1,4 @@
+#include "LanguageOptionCells.h"
 #include "SettingsEditorLog.h"
 #include "SettingsPanel.h"
 #include "SettingsProjectWrite.h"
@@ -74,6 +75,11 @@ public:
         // 쓰기·재시작 알림이 셸 알림 목록과 재시작 요청을 쓴다(31장 세부 14 c3).
         sessions_.SetShellServices(&shell_->Notifications(), &shell_->Extensions());
 
+        // 언어 칸은 언어 이름 후보 콤보다(Localization 8.4절 LZ5e5b4). 등록하지 못한 필드는 이미
+        // Warning을 남겼고 그 칸만 태그 후보 콤보다. 칸은 아래 패널(모듈 lease)의 Inspector
+        // 보기에만 생긴다.
+        (void)RegisterLanguageCells(inspector_->ValueEditors());
+
         for (usize index = 0; index < SettingsPanelCount; ++index) {
             const SettingsPanelInfo& info = SettingsPanelInfos[index];
             auto token = shell_->Extensions().RegisterPanel(
@@ -129,6 +135,10 @@ public:
 
         sessions_.Shutdown();
         sessions_.SetShellServices(nullptr, nullptr);
+        // 필드 공장은 이 모듈 코드다 — 패널(Inspector 보기)을 놓은 뒤 지운다.
+        if (inspector_ != nullptr) {
+            (void)inspector_->ValueEditors().UnregisterOwner(LanguageCellsOwner);
+        }
     }
 
     SettingsSections& Sections() noexcept override {

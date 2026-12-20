@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
+#include <Core/Containers/OrderedSet.h>
 #include <Core/Optional.h>
 #include <Meta/Annotations.h>
 #include <Object/InstancedStruct.h>
@@ -65,7 +66,7 @@ struct LocationRoot {
 
     explicit LocationRoot(Allocator& allocator) noexcept
         : leaves(allocator), counts(allocator), payloads(allocator), table(allocator),
-          links(allocator) {
+          marks(allocator), links(allocator) {
     }
 
     ROCKS_PROPERTY(BindInput) int32 input = 0;
@@ -80,6 +81,7 @@ struct LocationRoot {
     ROCKS_PROPERTY() Array<InstancedStruct<>> payloads;
     ROCKS_PROPERTY() Optional<LocationLeaf> maybe;
     ROCKS_PROPERTY() OrderedMap<int32, int32> table;
+    ROCKS_PROPERTY() OrderedSet<int32> marks;
     ROCKS_PROPERTY() LocationLinked linked;
     ROCKS_PROPERTY() WeakObjectRef<Object> watcher;
     ROCKS_PROPERTY() ObjectRefArray<Object> links;

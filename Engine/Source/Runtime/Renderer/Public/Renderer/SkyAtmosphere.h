@@ -65,6 +65,19 @@ inline constexpr double SkyPlanetRadiusRatioSafeEdge = 1.00000155763;
 inline constexpr double SkySampleOffset = 0.3;
 // 기본 ray 끝 상한(km — UE IntegrateSingleScatteredLuminance tMaxMax 기본)이다.
 inline constexpr double SkyDefaultMaxTraceKm = 9000000.0;
+
+// 직접 ray march(EvaluateSkyAtmosphereRayMarch)의 선택 인자다(44.5f절 VC6h1 — 구름 위 고품질 공중
+// 원근, UE SAMPLE_ATMOSPHERE_ON_CLOUDS). 기본은 하늘 픽셀 ray march와 같다.
+struct SkyAtmosphereRayMarchOptions {
+    // 대기 꼭대기로 옮긴 뒤 방향으로 더하는 시작 거리(km — 보통 view AP 시작 거리)다.
+    double startKm = 0.0;
+    // 옮긴 시작점부터 잰 적분 끝 상한(km — 구름 앞 깊이)이다.
+    double maxDistanceKm = SkyDefaultMaxTraceKm;
+    // 광학 깊이·산란 구간 배율(대기 aerialPerspectiveViewDistanceScale)이다.
+    double viewDistanceScale = 1.0;
+    // 휘도에 skyLuminanceFactor를 곱하는가다(UE 구름 위 AP는 LuminanceScale 1 — 거짓).
+    bool applyLuminanceFactor = true;
+};
 // 태양 원반 휘도 상한(UE MaxLightLuminance)과 하늘 pass 출력 상한(UE Max10BitsFloat × 0.5)이다.
 inline constexpr double SkyMaxLightDiskLuminance = 64000.0;
 inline constexpr double SkyMaxOutputLuminance = 64512.0 * 0.5;
@@ -196,6 +209,15 @@ ROCKS_RENDERER_API SkyAtmosphereLight MakeSkyAtmosphereLight(const RenderLightDe
 ROCKS_RENDERER_API Vec3d ComputeSkyTransmittanceAtGround(const RenderSkyAtmosphereDesc& atmosphere,
                                                          const Vec3d& lightDirection) noexcept;
 
+// 행성 중심 기준 위치(km)에서 방향(단위 벡터) 쪽 대기 투과율이다(44.5f절 VC6f — UE
+// GetAtmosphereTransmittance: 행성 구와 만나면 0, 아니면 투과율 LUT(BuildSkyTransmittanceLut 결과)
+// bilinear 해독 값). 셰이더 VolumetricCloudAtmosphereTransmittance와 같다.
+//
+// 예: 구름 CPU 참조의 표본마다 해 쪽 투과율.
+ROCKS_RENDERER_API Vec3d ComputeSkyAtmosphereTransmittance(
+    const RenderSkyAtmosphereDesc& atmosphere, Span<const float> transmittanceLut,
+    const Vec3d& planetPositionKm, const Vec3d& direction) noexcept;
+
 // 표본 수를 trace 배율로 정한다.
 ROCKS_RENDERER_API SkySampleCounts
 ResolveSkySampleCounts(const RenderSkyAtmosphereDesc& atmosphere) noexcept;
@@ -251,6 +273,20 @@ ROCKS_RENDERER_API Result<void> BuildSkyAerialPerspectiveVolume(
     const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts, Array<float>& out,
     const SkyCloudShadowSampler* cloudShadow = nullptr, Array<float>* mieOnly = nullptr,
     Array<float>* rayOnly = nullptr) noexcept;
+// 360 방식 AP 볼륨이다(44.5f절 VC6d2 — 실시간 sky light capture 구름, UE RealTimeReflection360Mode):
+// 셀 방향이 위도·경도(SkyAerialPerspective360Direction)이고 나머지는 카메라 AP 볼륨과 같다(크기·
+// 형식·slice, Mie·Rayleigh 분리 없음). view는 capture 위치의 view 값이다. 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void> BuildSkyAerialPerspectiveVolume360(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    Array<float>& out, const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+
+// 360 AP 볼륨 셀 uv(텍셀 중심 (i + 0.5) ÷ 크기)의 world 단위 방향이다(UE SkyAtmosphere.usf:1559–1571 —
+// 셀 0과 끝 셀이 θ 0·2π, sin φ −1·1). 셰이더 SkyAerialPerspective360Direction과 같은 식이다.
+ROCKS_RENDERER_API Vec3d SkyAerialPerspective360Direction(double u, double v) noexcept;
+// world 단위 방향의 360 AP 볼륨 uv다(UE SkyAtmosphereCommon.ush:84–99 — 위 사상의 역에
+// FromUnitToSubUvs, 셀 방향은 그 셀 안으로 돌아온다). 셰이더 SkyAerialPerspective360Uv와 같다.
+ROCKS_RENDERER_API Vec2d SkyAerialPerspective360Uv(const Vec3d& direction) noexcept;
 
 // 먼 하늘빛 LUT 값(1×1의 rgb — 노출 전)이다(28.8절 RS5g): (0, 0, 바닥 + 6 km)에서 방향 64개의
 // 단일 산란 휘도(균일 위상, 지면 끔, 표본 10, 다중 산란 LUT 포함 — UE
@@ -272,11 +308,15 @@ ROCKS_RENDERER_API Vec4d SampleSkyLut3D(Span<const float> lut, uint32 width, uin
 // 하늘 픽셀과 sky light capture CS 공용: 대기 꼭대기로 옮긴 뒤 가변 표본 수, 원반 없음). 결과는
 // 휘도 × skyLuminanceFactor(노출·출력 상한 전)와 회색 transmittance이고, 광선이 대기를 지나지
 // 않으면 휘도 0·transmittance 1이다. cloudShadow는 선택 구름 그림자 표본이다(null이면 곱하지
-// 않는다). 예(capture texel): min(EvaluateSkyAtmosphereRayMarch(…).luminance × 노출, half 최대).
+// 않는다). options는 시작·끝 거리·거리 배율·휘도 배율 곱함이다(44.5f절 VC6h1 — 기본은 하늘 픽셀).
+// 예(capture texel): min(EvaluateSkyAtmosphereRayMarch(…).luminance × 노출, half 최대).
+// 예(구름 위 AP — 앞 깊이 tKm): options = {view.aerialPerspectiveStartDepthKm, tKm,
+//    atmosphere.aerialPerspectiveViewDistanceScale, false}.
 ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
-    const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+    const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow = nullptr,
+    const SkyAtmosphereRayMarchOptions& options = {}) noexcept;
 
 // 카메라 AP 볼륨 조회다(UE GetAerialPerspectiveLuminanceTransmittance — 셰이더
 // SkyAerialPerspectiveWithStart와 같은 식, 출력 상한 없음). volume은 AP 볼륨 texel(RGBA float —
@@ -291,6 +331,14 @@ ROCKS_RENDERER_API Vec4d SampleSkyAerialPerspective(const SkyAtmosphereViewData&
                                                     const Vec3d& translatedPosition, double ndcX,
                                                     double ndcY, double startDepthKm,
                                                     double nearFadeInvKm) noexcept;
+// 360 방식 AP 볼륨 조회다(44.5f절 VC6d2 — 셰이더 SkyAerialPerspectiveSlices의 360 갈래): uv를 ndc
+// 대신 view의 sky 카메라에서 translatedPosition으로 가는 방향의 SkyAerialPerspective360Uv로 구한다.
+// 나머지(깊이 slice·근거리 fade)는 SampleSkyAerialPerspective와 같다.
+ROCKS_RENDERER_API Vec4d SampleSkyAerialPerspective360(const SkyAtmosphereViewData& view,
+                                                       Span<const float> volume,
+                                                       const Vec3d& translatedPosition,
+                                                       double startDepthKm,
+                                                       double nearFadeInvKm) noexcept;
 
 // 하늘 pass 한 픽셀이다. direction은 world 단위 시선 방향, deviceDepth가 0이면 하늘(원반·sky view
 // LUT), 아니면 translatedPosition(cm)의 AP 볼륨 조회다. ndc는 그 픽셀의 (x, y)다. lights는 대기

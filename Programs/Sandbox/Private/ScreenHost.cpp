@@ -2,6 +2,7 @@
 
 #include "MemoryPlatformTexture.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/FrameArena.h>
@@ -18,6 +19,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <MetalGraphics/MetalDevice.h>
 #include <Renderer/RendererSettings.h>
+#include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/ViewResolution.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
@@ -270,11 +272,13 @@ const char* ScreenBackendName(ScreenBackend backend) noexcept {
 // Unsupported를 경고하지 않는다(Windows Auto가 Metal을 먼저 시도해도 경고가 남지 않는다).
 namespace {
 
-Result<UniquePtr<graphics::Device>> CreateOneScreenDevice(Allocator& allocator,
-                                                          ScreenBackend backend, bool validation,
-                                                          bool quietUnsupported) noexcept {
+Result<UniquePtr<graphics::Device>>
+CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+                      bool quietUnsupported,
+                      const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     graphics::DeviceDesc desc;
     desc.enableValidation = validation;
+    desc.vulkanExtensions = vulkanExtensions;
     graphics::DeviceCreateReport report;
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
@@ -312,10 +316,11 @@ Result<UniquePtr<graphics::Device>> CreateOneScreenDevice(Allocator& allocator,
 
 } // namespace
 
-Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, ScreenBackend backend,
-                                                       bool validation) noexcept {
+Result<UniquePtr<graphics::Device>>
+CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+                   const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     if (backend != ScreenBackend::Auto) {
-        return CreateOneScreenDevice(allocator, backend, validation, false);
+        return CreateOneScreenDevice(allocator, backend, validation, false, vulkanExtensions);
     }
 
     // macOS는 Metal이 먼저다(다른 플랫폼은 Metal이 Unsupported로 조용히 넘어간다).
@@ -324,7 +329,7 @@ Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, Scr
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
     for (ScreenBackend candidate : Order) {
-        created = CreateOneScreenDevice(allocator, candidate, validation, true);
+        created = CreateOneScreenDevice(allocator, candidate, validation, true, vulkanExtensions);
         if (created) {
             break;
         }
@@ -333,9 +338,10 @@ Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, Scr
     return created;
 }
 
-Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(Allocator& allocator,
-                                                              Span<const graphics::Backend> order,
-                                                              bool validation) noexcept {
+Result<UniquePtr<graphics::Device>>
+CreateScreenDeviceInOrder(Allocator& allocator, Span<const graphics::Backend> order,
+                          bool validation,
+                          const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
     for (const graphics::Backend backend : order) {
@@ -362,7 +368,7 @@ Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(Allocator& allocat
             continue;
         }
 
-        created = CreateOneScreenDevice(allocator, screen, validation, true);
+        created = CreateOneScreenDevice(allocator, screen, validation, true, vulkanExtensions);
         if (created) {
             break;
         }
@@ -465,7 +471,6 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
         out.integerScale = static_cast<float>(1.0 / maximum);
         return;
     }
-
     default:
         out.component = InspectorComponent::Float;
         if (IsNormalMapSwizzle(swizzle)) {
@@ -481,8 +486,9 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
 }
 
 ScreenHost::ScreenHost(Allocator& allocator, graphics::Device& device,
-                       const render::EngineShaderHost& host) noexcept
-    : device_(device), renderer_(allocator, host), lane_(allocator, device),
+                       const render::EngineShaderHost& host,
+                       const render::TemporalUpscalerRegistry* upscalers) noexcept
+    : device_(device), renderer_(allocator, host, upscalers), lane_(allocator, device),
       ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), inspectors_(allocator),
       notices_(allocator) {
     for (uint32& entry : engineEntries_) {
@@ -665,6 +671,9 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.subsurfaceSamplingChannel = render::SubsurfaceSamplingChannelSetting();
         // 장치 기본 이방성(render.max_anisotropy — Renderer 33.2절)도 같이 싣는다.
         packet.maxAnisotropy = render::MaxAnisotropySetting();
+        // sparse volume texture 설정(render.sparse_volume_texture — Renderer 48.8절 4)도 싣는다.
+        packet.sparseVolumeTextures = render::SparseVolumeTextureSetting();
+        packet.sparseVolumeTextureStreaming = render::SparseVolumeTextureStreamingSetting();
         // 지형 렌더 설정(terrain.* — Renderer 45.2.9절)도 같이 싣는다.
         packet.terrain = render::TerrainRenderSettingsFromCVars();
         RenderSceneFrame frame;
@@ -744,9 +753,34 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // render.screen_percentage(0이면 표시 픽셀 수의 자동 비율)로 줄이거나 늘린다.
     const IntVec2 output(static_cast<int32>(host.width_), static_cast<int32>(host.height_));
     const float percentage = render::ScreenPercentageSetting();
-    const float fraction = percentage > 0.0f
-                               ? percentage / 100.0f
-                               : render::AutoResolutionFraction(int64{output.x} * output.y);
+    float fraction = percentage > 0.0f ? percentage / 100.0f
+                                       : render::AutoResolutionFraction(int64{output.x} * output.y);
+    // 외부 업스케일러 품질 모드(Docs/Design/Renderer 50.5절 4): Custom이 아니면 그 모드 비율이고,
+    // 못 얻으면 (방식, 모드)마다 Warning 한 번과 화면 비율이다.
+    const render::TemporalUpscalerMethod upscaler = render::TemporalUpscalerSetting();
+    const render::UpscalerQualityMode quality = render::UpscalerQualitySetting();
+    const float upscalerSharpness = render::FsrSharpnessSetting();
+    if (quality != render::UpscalerQualityMode::Custom) {
+        if (auto qualityFraction = render::TemporalUpscalerQualityFraction(upscaler, quality)) {
+            fraction = qualityFraction.Value();
+            host.upscalerQualityWarned_ = NumericLimits<uint32>::Max();
+        } else {
+            const uint32 key = (static_cast<uint32>(upscaler) << 8) | static_cast<uint32>(quality);
+            if (host.upscalerQualityWarned_ != key) {
+                host.upscalerQualityWarned_ = key;
+                Log::Warning(LogSandboxScreen,
+                             "render.upscaler_quality {Quality} has no render fraction for the "
+                             "{Upscaler} temporal upscaler ({Error}); the scene uses "
+                             "render.screen_percentage",
+                             static_cast<int32>(quality),
+                             render::TemporalUpscalerMethodName(upscaler),
+                             ErrorCodeName(qualityFraction.Error()));
+            }
+        }
+    } else {
+        host.upscalerQualityWarned_ = NumericLimits<uint32>::Max();
+    }
+
     render::ScaledViewRect rect;
     if (!render::ScaleViewRect(IntVec2(0, 0), output, fraction, rect)) {
         if (host.screenPercentageWarned_ != percentage) {
@@ -784,8 +818,16 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     if (out.cut) {
         Log::Info(LogSandboxScreen, "Camera path cut applied at frame {Frame}", host.submitted_);
     }
+
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
+    // TemporalAA 자리 업스케일러·품질 모드는 설정
+    // render.temporal_upscaler·upscaler_quality다(50.5절 UP1).
+    out.post.temporalUpscaler = upscaler;
+    out.post.upscalerQuality = quality;
+    out.post.upscalerSharpness = upscalerSharpness;
+    // 출력 알파 전파는 설정 render.post_processing.propagate_alpha다(46.4절 HO1).
+    out.post.propagateAlpha = render::PropagateAlphaSetting();
     // Subsurface 투과 기준 거리는 설정
     // render.subsurface.transmittance_distance다(Docs/Design/Renderer 32.3절 RS9a1).
     out.subsurfaceTransmittanceDistance = render::SubsurfaceTransmittanceDistanceSetting();

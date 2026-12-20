@@ -8,6 +8,7 @@
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderData/MaterialEnums.h>
+#include <Renderer/HeterogeneousVolumeShadowGpu.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyLightGpu.h>
@@ -29,11 +30,15 @@ TraceScopeName ReflectionEnvironmentPassName("Renderer.ReflectionEnvironment");
 // 광원 자원의 버퍼 view 이름 자리다(Forward+ base pass와 같은 HLSL 이름 — 24.5절).
 constexpr uint32 DeferredLightDataSlot = 0;
 constexpr uint32 DeferredLightGridSlot = 1;
+// 이종 볼륨 AVSM 버퍼 자리다(47.5e절 HV6b — 직접광 PS).
+constexpr uint32 DeferredHeterogeneousVolumeShadowAvsmSlot = 2;
 
 graphics::PipelineBindingNames DeferredLightingBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[DeferredLightDataSlot] = "forwardLight_lightData";
     names.bufferViews[DeferredLightGridSlot] = "forwardLight_lightGrid";
+    names.bufferViews[DeferredHeterogeneousVolumeShadowAvsmSlot] =
+        HeterogeneousVolumeShadowAvsmName;
     return names;
 }
 
@@ -137,6 +142,15 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 이종 볼륨 그림자 맵은 직접광 pass만 읽는다(47.5e절 HV6a — 맵이 없는 view도 1×1×1).
+    if (!reflection && (inputs.heterogeneousVolumeShadowMaps.IsNull() ||
+                        inputs.heterogeneousVolumeShadowAvsm.IsNull())) {
+        Log::Error(LogRenderer,
+                   "Renderer deferred lighting pass needs the heterogeneous volume shadow maps "
+                   "and adaptive shadow map buffer (empty ones when absent)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // SSR 결과는 반사 합성 pass만 읽는다(직접 조명 pass는 SSR보다 먼저 돈다 — 34.2절 RS10b).
     if (reflection && inputs.screenSpaceReflections.IsNull()) {
         Log::Error(
@@ -201,6 +215,10 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         parameters->cloudShadowMaps.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
         parameters->cloudShadowMaps.map1.texture = inputs.cloudShadowMaps[1];
         parameters->cloudShadowMaps.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+        parameters->heterogeneousVolumeShadowMaps.texture = inputs.heterogeneousVolumeShadowMaps;
+        parameters->heterogeneousVolumeShadowMaps.sampler =
+            SamplerOverride::Of(HeterogeneousVolumeShadowMapSampler());
+        parameters->heterogeneousVolumeShadowAvsm.view = inputs.heterogeneousVolumeShadowAvsm;
     }
 
     GraphColorTarget color;
@@ -233,6 +251,11 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         if (inputs.cloudShadowMaps[1] != inputs.cloudShadowMaps[0]) {
             accesses.Texture(inputs.cloudShadowMaps[1], graphics::ResourceAccess::SrvGraphics);
         }
+
+        accesses
+            .Texture(inputs.heterogeneousVolumeShadowMaps, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(inputs.heterogeneousVolumeShadowAvsm,
+                        graphics::ResourceAccess::SrvGraphics);
     }
 
     DeferredLightingRecord record{

@@ -1,6 +1,7 @@
 #include "VulkanDeviceImpl.h"
 
 #include <Core/Assert.h>
+#include <Graphics/VulkanExtensionRequests.h>
 #include <GraphicsTypes/CookSampling.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
@@ -16,7 +17,8 @@ constexpr char ValidationLayerName[] = "VK_LAYER_KHRONOS_validation";
 constexpr uint32 MaxEnumerated = 512;
 constexpr uint32 MaxPhysicalDevices = 16;
 constexpr uint32 MaxQueueFamilies = 32;
-constexpr uint32 MaxEnabledExtensions = 8;
+// 켜는 확장 수의 상한이다(엔진 것 + 외부 SDK 요청 — Renderer 50.7절 UP3a2).
+constexpr uint32 MaxEnabledExtensions = 32;
 
 // 정수를 10진 문자열로 붙인다.
 void AppendInteger(String& text, int64 value) noexcept {
@@ -83,6 +85,47 @@ bool HasExtension(const VkExtensionProperties* extensions, uint32 count,
     }
 
     return false;
+}
+
+// 외부 SDK가 요청한 확장(DeviceDesc::vulkanExtensions)을 enabled 뒤에 붙인다(Renderer 50.7절
+// UP3a2 — UE IVulkanDynamicRHI AddEnabled*ExtensionsAndLayers 대응). 이미 켠 이름은 건너뛴다.
+// 열거에 없는 이름과 칸을 넘는 이름은 Warning을 남기고 뺀다(조용히 버리지 않는다 — 그 SDK의 기능
+// 확인이 실패를 낸다). scope는 로그 문구("instance"·"device")다.
+void AppendRequested(Span<const char*> requested, const VkExtensionProperties* extensions,
+                     uint32 extensionCount, const char** enabled, uint32& enabledCount,
+                     const char* scope) noexcept {
+    for (const char* name : requested) {
+        if (name == nullptr) {
+            continue;
+        }
+
+        bool already = false;
+        for (uint32 index = 0; index < enabledCount && !already; ++index) {
+            already = StringView(enabled[index]) == StringView(name);
+        }
+
+        if (already) {
+            continue;
+        }
+
+        if (!HasExtension(extensions, extensionCount, name)) {
+            Log::Warning(LogGraphicsVulkan,
+                         "Requested Vulkan {Scope} extension {Extension} is not available; "
+                         "continuing without it",
+                         scope, name);
+            continue;
+        }
+
+        if (enabledCount == MaxEnabledExtensions) {
+            Log::Warning(LogGraphicsVulkan,
+                         "Requested Vulkan {Scope} extension {Extension} exceeds the limit of "
+                         "{Limit} enabled extensions; continuing without it",
+                         scope, name, MaxEnabledExtensions);
+            continue;
+        }
+
+        enabled[enabledCount++] = name;
+    }
 }
 
 // 물리 장치 종류의 선택 순위다(작을수록 먼저). 외장 → 내장 → 가상 → 그 밖 → CPU.
@@ -370,7 +413,7 @@ Result<void> VulkanDevice::Initialize(const DeviceDesc& desc, DeviceCreateReport
         return picked;
     }
 
-    auto device = CreateLogicalDevice();
+    auto device = CreateLogicalDevice(desc);
     if (!device) {
         return device;
     }
@@ -429,6 +472,14 @@ Result<void> VulkanDevice::CreateInstance(const DeviceDesc& desc) noexcept {
     debugUtils_ = HasExtension(extensions, extensionCount, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (debugUtils_) {
         enabled[enabledCount++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    }
+
+    if (desc.vulkanExtensions != nullptr) {
+        const char* requested[MaxEnabledExtensions] = {};
+        const uint32 requestedCount =
+            desc.vulkanExtensions->CollectInstance(Span<const char*>(requested));
+        AppendRequested(Span<const char*>(requested, requestedCount), extensions, extensionCount,
+                        enabled, enabledCount, "instance");
     }
 
     const char* layers[1] = {};
@@ -550,7 +601,7 @@ Result<void> VulkanDevice::PickPhysicalDevice(const DeviceDesc& desc) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> VulkanDevice::CreateLogicalDevice() noexcept {
+Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept {
     VkExtensionProperties extensions[MaxEnumerated];
     uint32 extensionCount = MaxEnumerated;
     VkResult result = functions_.vkEnumerateDeviceExtensionProperties(physical_, nullptr,
@@ -697,6 +748,16 @@ Result<void> VulkanDevice::CreateLogicalDevice() noexcept {
     ycbcrEnabled.pNext = astcHdr_    ? static_cast<void*>(&astcHdrEnabled)
                          : atomic64_ ? static_cast<void*>(&atomicEnabled)
                                      : nullptr;
+    // 외부 SDK 요청(NGX·XeSS)은 엔진 확장 뒤에 붙인다. 기능 구조는 아래 사슬 고치기가 더한다
+    // (NGX는 확장 이름만, XeSS는 기능도 요구한다 — UP4a).
+    if (desc.vulkanExtensions != nullptr) {
+        const char* requested[MaxEnabledExtensions] = {};
+        const uint32 requestedCount = desc.vulkanExtensions->CollectDevice(
+            instance_, physical_, Span<const char*>(requested));
+        AppendRequested(Span<const char*>(requested, requestedCount), extensions, extensionCount,
+                        enabled, enabledCount, "device");
+    }
+
     VkPhysicalDeviceFeatures features = {};
     anisotropy_ = supported.samplerAnisotropy == VK_TRUE;
     gather_ = supported.shaderImageGatherExtended == VK_TRUE;
@@ -722,6 +783,8 @@ Result<void> VulkanDevice::CreateLogicalDevice() noexcept {
     features.imageCubeArray = supported.imageCubeArray;
     features.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;
     features.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
+    // 확장 storage image 형식(rg16f·r16f·r8 등 — Renderer 50.6절 FSR)이다.
+    features.shaderStorageImageExtendedFormats = supported.shaderStorageImageExtendedFormats;
     features.shaderInt64 = atomic64_ ? supported.shaderInt64 : VK_FALSE;
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue = {};
@@ -735,20 +798,62 @@ Result<void> VulkanDevice::CreateLogicalDevice() noexcept {
     info.pQueueCreateInfos = &queue;
     info.enabledExtensionCount = enabledCount;
     info.ppEnabledExtensionNames = enabled;
-    info.pEnabledFeatures = &features;
     VkPhysicalDeviceSynchronization2FeaturesKHR sync2Enabled = {};
     sync2Enabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
     sync2Enabled.synchronization2 = VK_TRUE;
     sync2Enabled.pNext = &ycbcrEnabled;
-    info.pNext = sync2Feature ? static_cast<const void*>(&sync2Enabled)
-                              : static_cast<const void*>(&ycbcrEnabled);
+    // core 기능은 pEnabledFeatures 대신 사슬 머리 VkPhysicalDeviceFeatures2에 둔다(1.1 core —
+    // 외부 SDK가 사슬을 고칠 수 있게, Renderer 50.8절 UP4a. XeSS는 pEnabledFeatures를 금한다).
+    VkPhysicalDeviceFeatures2 enabled2 = {};
+    enabled2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    enabled2.features = features;
+    enabled2.pNext =
+        sync2Feature ? static_cast<void*>(&sync2Enabled) : static_cast<void*>(&ycbcrEnabled);
+    void* chain = &enabled2;
+    if (desc.vulkanExtensions != nullptr) {
+        // 자기 확장을 모두 켠 provider만 사슬을 고친다(RenderBase 개정 92).
+        const uint32 skipped = desc.vulkanExtensions->PatchDeviceFeatures(
+            instance_, physical_, Span<const char* const>(enabled, enabledCount), &chain);
+        if (skipped != 0) {
+            Log::Warning(LogGraphicsVulkan,
+                         "{Count} Vulkan extension providers did not get all their device "
+                         "extensions; their device features are not enabled",
+                         skipped);
+        }
+
+        // 고친 사슬 확인: 같은 sType이 두 번(provider가 이미 있는 구조를 또 붙임) 나오거나 끝나지
+        // 않으면(순환) 장치를 만들지 않는다(vkCreateDevice의 잘못된 사용).
+        constexpr uint32 MaxChainLength = 64;
+        VkStructureType seen[MaxChainLength] = {};
+        uint32 length = 0;
+        const auto* node = static_cast<const VkBaseInStructure*>(chain);
+        for (; node != nullptr && length < MaxChainLength; node = node->pNext) {
+            for (uint32 index = 0; index < length; ++index) {
+                if (seen[index] == node->sType) {
+                    return FailCode("vkCreateDevice feature chain", ErrorCode::InvalidArgument,
+                                    "an extension provider added a duplicate structure");
+                }
+            }
+
+            seen[length++] = node->sType;
+        }
+
+        if (node != nullptr) {
+            return FailCode("vkCreateDevice feature chain", ErrorCode::InvalidArgument,
+                            "the feature chain does not end (more than 64 structures)");
+        }
+    }
+
+    info.pNext = chain;
+    info.pEnabledFeatures = nullptr;
     result = functions_.vkCreateDevice(physical_, &info, nullptr, &device_);
     if (result != VK_SUCCESS) {
         device_ = VK_NULL_HANDLE;
         return Fail("vkCreateDevice", result);
     }
 
-    enabledFeatures_ = features;
+    // 외부 요청이 켠 core 기능까지 기록한다.
+    enabledFeatures_ = enabled2.features;
 
     const char* missingFunction = LoadDeviceFunctions(device_, functions_);
     if (missingFunction != nullptr) {

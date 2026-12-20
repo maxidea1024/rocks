@@ -57,7 +57,7 @@ Result<void> ResolveSwitchText(const TextLiteral& literal, const TextContextSnap
 
 } // namespace
 
-ShellProjectSwitch::ShellProjectSwitch(Allocator& allocator, ShellExitPrompts& exits,
+ShellProjectSwitch::ShellProjectSwitch(Allocator& allocator, ShellExitPrompts* exits,
                                        EditorNotifications& notifications,
                                        StringView executablePath,
                                        Span<const StringView> launchArguments,
@@ -159,8 +159,16 @@ void ShellProjectSwitch::SwitchTo(StringView path) noexcept {
     // 바뀐 레벨·에셋을 묻는다(ShellExitPrompts 사슬). 답 뒤에 띄운다. 취소하면 아무것도 띄우지
     // 않는다.
     ShellProjectSwitch* self = this;
-    exits_.ConfirmDiscard(
-        ShellExitPrompts::Continuation::CreateLambda([self]() noexcept { self->Launch(); }));
+    ConfirmThen(Delegate<void()>::CreateLambda([self]() noexcept { self->Launch(); }));
+}
+
+void ShellProjectSwitch::ConfirmThen(Delegate<void()>&& next) noexcept {
+    if (exits_ == nullptr) {
+        next.ExecuteIfBound();
+        return;
+    }
+
+    exits_->ConfirmDiscard(Move(next));
 }
 
 void ShellProjectSwitch::Browse() noexcept {
@@ -265,8 +273,7 @@ Result<void> ShellProjectSwitch::Restart() noexcept {
     // 바뀐 레벨·에셋을 묻는다(ShellExitPrompts 사슬). 답 뒤에 띄운다. 취소하면 아무것도 띄우지
     // 않는다.
     ShellProjectSwitch* self = this;
-    exits_.ConfirmDiscard(
-        ShellExitPrompts::Continuation::CreateLambda([self]() noexcept { self->LaunchRestart(); }));
+    ConfirmThen(Delegate<void()>::CreateLambda([self]() noexcept { self->LaunchRestart(); }));
     return Result<void>::Success();
 }
 
@@ -284,8 +291,12 @@ void ShellProjectSwitch::LaunchRestart() noexcept {
 }
 
 void ShellProjectSwitch::CloseForRelaunch() noexcept {
-    // 묻기는 끝났다. 닫기 guard가 다시 묻지 않게 확인 표지를 켠다.
-    exits_.ConfirmExit();
+    // 묻기는 끝났다. 닫기 guard가 다시 묻지 않게 확인 표지를 켠다(사슬이 없는 홈 창은 guard도
+    // 없다).
+    if (exits_ != nullptr) {
+        exits_->ConfirmExit();
+    }
+
     if (primary_ == nullptr) {
         Log::Error(LogEditorFramework, "The shell cannot close: no main window is attached");
         return;
@@ -303,7 +314,11 @@ void ShellProjectSwitch::Notify(const TextLiteral& text, StringView path) noexce
 
     info.defaultState = ui::NotificationCompletionState::Fail;
     info.expireDuration = ProjectSwitchFailureExpire;
-    (void)notifications_.AddShowLogLink(info);
+    // 홈 창은 Output Log가 없어 링크 없이 띄운다(43.4.1절 2).
+    if (notifications_.HasShowLog()) {
+        (void)notifications_.AddShowLogLink(info);
+    }
+
     // 띄우지 못하면 Add가 원인 Warning을 남긴다(STD93).
     (void)notifications_.Add(Move(info));
 }

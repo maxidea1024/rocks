@@ -13,6 +13,17 @@
 #include "/Engine/Generated/RendererShaders/HeightFogConstants.rsh"
 #include "/Engine/Private/Fog/HeightFogInscattering.rsh"
 
+// 안개 holdout 판정(46.6절 HO3)을 넣는가다. 실시간 sky light capture CS는 0이다: UE가 capture view의
+// bPrimitiveAlphaHoldoutEnabled를 0으로 두어(ReflectionEnvironmentRealTimeCapture.cpp:572) 늘 꺼져 있고,
+// View viewFlags를 읽지 않아야 GLES 컴퓨트 uniform 상한(128 vec4)에 든다(개정 514).
+#ifndef HEIGHT_FOG_HOLDOUT
+#define HEIGHT_FOG_HOLDOUT 1
+#endif
+
+#if HEIGHT_FOG_HOLDOUT
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
+#endif
+
 // UE FLT_EPSILON2(line integral Taylor 분기 경계)다.
 #define HEIGHT_FOG_LINE_INTEGRAL_EPSILON 0.01
 // exp2 지수 하한(UE max(−127, ·))이다.
@@ -110,6 +121,14 @@ float4 EvaluateHeightFogExcluding(float3 cameraToReceiver, float excludeDistance
     [branch] if (fogDistances.w <= 0.0) {
         fog = EvaluateHeightFogVisible(cameraToReceiver, excludeDistanceIn);
     }
+
+    // 안개 holdout(46.6절 HO3 — UE GetExponentialHeightFog FogColor × 0, HeightFogCommon.ush:410–415)은
+    // 색만 버린다(투과 그대로).
+#if HEIGHT_FOG_HOLDOUT
+    if (HeightFogHoldoutActive()) {
+        fog.rgb = float3(0.0, 0.0, 0.0);
+    }
+#endif
 
     return fog;
 }

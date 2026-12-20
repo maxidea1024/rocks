@@ -146,6 +146,11 @@ public:
     Result<void> ValueOptions(uint64 key, Array<String>& out) const noexcept;
     // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있음 — LZ5e3).
     static bool HasValueOptions(const InspectorNode& node) noexcept;
+    // 마디의 필드 공장이다(Localization 8.4절 LZ5e5b3 — 그 필드 자신의 값·struct·Optional 행만,
+    // 원소 행은 아니다. 등록부가 없거나 공장이 없으면 null).
+    InspectorValueFactory FieldFactoryOf(const InspectorNode& node) const noexcept;
+    // 마디의 값 칸 공장이다(필드 공장, 없으면 등록부의 값 형식 공장 — 없으면 null).
+    InspectorValueFactory FactoryOf(const InspectorNode& node) const noexcept;
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;
@@ -330,6 +335,9 @@ private:
     void ReadCustoms() noexcept;
     // 사용자 정의 마디의 기록이다(아니면 null).
     const InspectorLayoutBuilder::Custom* CustomOf(uint64 key) const noexcept;
+    // key가 사용자 정의 행이면 그 되돌리기를 부르고 참이다(reset이 없거나 숨었거나 꺼졌으면
+    // Warning). 다른 행이면 거짓이다(29장 ST6d5).
+    bool ResetCustom(uint64 key) noexcept;
     // 사용자 정의 행 항목 서술이다(Describe 뒤 — 이름·검색 글자·활성·값 폭).
     void DescribeCustom(const InspectorNode& node, ui::PropertyGridItem& out) const noexcept;
     // 공장을 불러 요소를 만든다(required면 빈 결과가 InvalidArgument).

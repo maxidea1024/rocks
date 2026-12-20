@@ -186,6 +186,24 @@ class Juggler : WorldService {
         Mark = Mark + 100;
     }
 }
+
+// 재정의가 떼어 낸 실행을 시작한다(ScriptRuntime 50장 — Launch): Ping은 기다리지 않고 돌아오고,
+// Later의 첫 조각은 진입 끝에, 나머지는 다음 프레임에 돈다. Call은 hook 코드를 넘긴다(취소 시험).
+class Launcher : Probe {
+    var Mark: int = 0;
+
+    async fn Later(value: int32) {
+        Mark = Mark + 1;
+        await NextTick();
+        Mark = Mark + int(value);
+        Probe.Signal(5);
+    }
+
+    override fn Ping(value: int32) {
+        Launch(Later(value));
+        Call(value);
+    }
+}
 )";
 
 constexpr TypeId NodeType{0, 0xa01};
@@ -197,6 +215,7 @@ constexpr TypeId TickerType{0, 0xa06};
 constexpr TypeId StarterType{0, 0xa07};
 constexpr TypeId BrokenType{0, 0xa08};
 constexpr TypeId JugglerType{0, 0xa09};
+constexpr TypeId LauncherType{0, 0xa0a};
 constexpr Guid NodeSeedId{0, 0xa11};
 constexpr Guid NodeMarkId{0, 0xa12};
 constexpr Guid NodeCodeId{0, 0xa13};
@@ -207,6 +226,7 @@ constexpr Guid KeeperSeedId{0, 0xa52};
 constexpr Guid KeeperSeenId{0, 0xa53};
 constexpr Guid KeeperMarkId{0, 0xa54};
 constexpr Guid JugglerMarkId{0, 0xa91};
+constexpr Guid LauncherMarkId{0, 0xaa1};
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Node", "id": "00000000000000000000000000000a01", "aliases": [], "retired": false },
@@ -218,6 +238,7 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Starter", "id": "00000000000000000000000000000a07", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Broken", "id": "00000000000000000000000000000a08", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Juggler", "id": "00000000000000000000000000000a09", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Launcher", "id": "00000000000000000000000000000a0a", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Node.Seed", "id": "00000000000000000000000000000a11", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Node.Mark", "id": "00000000000000000000000000000a12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Node.Code", "id": "00000000000000000000000000000a13", "aliases": [], "retired": false },
@@ -233,17 +254,19 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Ticker.Ticks", "id": "00000000000000000000000000000a61", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Starter.Ticks", "id": "00000000000000000000000000000a71", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Broken.Ticks", "id": "00000000000000000000000000000a81", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Juggler.Mark", "id": "00000000000000000000000000000a91", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Juggler.Mark", "id": "00000000000000000000000000000a91", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Launcher.Mark", "id": "00000000000000000000000000000aa1", "aliases": [], "retired": false }
 ] })json";
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
-// hook 코드다(Node.Ping이 Call로, Juggler.Stop이 Signal로 넘긴다).
+// hook 코드다(Node.Ping·Launcher.Ping이 Call로, Juggler.Stop·Launcher.Later가 Signal로 넘긴다).
 enum class HookCode : int32 {
     CreateNode = 1,
     DestroyTarget = 2,
     CancelTarget = 3,
-    CreateSeeded = 4
+    CreateSeeded = 4,
+    Count = 5
 };
 
 constexpr int32 CodeOf(HookCode code) noexcept {
@@ -459,8 +482,13 @@ struct Fixture {
             break;
         case HookCode::CancelTarget:
             fixture.suspendedBefore = fixture.Vm().SuspendedCount();
+            fixture.launchesBefore = fixture.Vm().LaunchCount();
             world.CancelPendingScriptCalls(subject);
             fixture.suspendedAfter = fixture.Vm().SuspendedCount();
+            fixture.launchesAfter = fixture.Vm().LaunchCount();
+            break;
+        case HookCode::Count:
+            ++fixture.counted;
             break;
         }
     }
@@ -486,6 +514,9 @@ struct Fixture {
     bool aliveInCall = false;
     uint32 suspendedBefore = 0;
     uint32 suspendedAfter = 0;
+    uint32 launchesBefore = 0;
+    uint32 launchesAfter = 0;
+    uint32 counted = 0;
 };
 
 // prepare: Keeper의 Seed를 7로 쓴다(Awake가 Seen으로 옮긴다 — `$init` 뒤·Awake 전이다).
@@ -840,6 +871,57 @@ TEST(ScriptObjects_CancelPendingCalls) {
     CHECK(fixture.IntIs(quieted, KeeperMarkId, 0));
     CHECK(fixture.Vm().SuspendedCount() == 0);
     CHECK(!logs.Contains("script object"));
+    CHECK(!logs.Contains("pending script calls"));
+}
+
+// 50장 dl-D2·dl-D3: C++가 부른 재정의의 `Launch`는 그 진입 끝에 시작해 첫 조각(Mark 1)이 돌고,
+// 다음 프레임에 재개돼 엔진 함수(Signal)까지 닿는다. 진입 안의 취소(시작 전)는 요청을 지우고, 시작
+// 뒤의 취소는 대기 중 실행을 끊는다 — 둘 다 그 뒤 프레임에 아무것도 닿지 않는다.
+TEST(ScriptObjects_LaunchFromOverride) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle launcher = fixture.Create(LauncherType);
+    REQUIRE(!launcher.IsNull());
+    REQUIRE(fixture.Hook(launcher));
+    REQUIRE(world.BeginPlay());
+    REQUIRE(fixture.Tick());
+    ScriptObjectProbe* probe = fixture.Probe(launcher);
+    REQUIRE(probe != nullptr);
+
+    probe->Ping(7);
+    CHECK(fixture.IntIs(launcher, LauncherMarkId, 1));
+    CHECK(fixture.Vm().LaunchCount() == 0);
+    CHECK(fixture.Vm().SuspendedCount() == 1);
+    CHECK(fixture.counted == 0);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(launcher, LauncherMarkId, 8));
+    CHECK(fixture.Vm().SuspendedCount() == 0);
+    CHECK(fixture.counted == 1);
+
+    // 시작 전 취소: Ping 안의 Call(3)이 자기 취소를 낸다(요청은 아직 큐에 있다).
+    probe->Ping(CodeOf(HookCode::CancelTarget));
+    CHECK(fixture.running);
+    CHECK(fixture.launchesBefore == 1);
+    CHECK(fixture.launchesAfter == 0);
+    CHECK(fixture.IntIs(launcher, LauncherMarkId, 8));
+    CHECK(fixture.Vm().SuspendedCount() == 0);
+
+    // 시작 뒤 취소: 첫 조각은 돌았고 대기 중 실행만 끊긴다.
+    probe->Ping(7);
+    CHECK(fixture.IntIs(launcher, LauncherMarkId, 9));
+    REQUIRE(fixture.Vm().SuspendedCount() == 1);
+    world.CancelPendingScriptCalls(launcher);
+    CHECK(fixture.Vm().SuspendedCount() == 0);
+
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(launcher, LauncherMarkId, 9));
+    CHECK(fixture.counted == 1);
+    CHECK(fixture.FaultsAt("Launcher.Later") == 0);
+    CHECK(!logs.Contains("launched calls"));
     CHECK(!logs.Contains("pending script calls"));
 }
 

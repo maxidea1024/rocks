@@ -563,6 +563,12 @@ private:
                               const ExpressionValue& callee) noexcept;
     ExpressionValue CallFunction(const CheckContext& context, uint32 node,
                                  const ExpressionValue& callee, uint32 typeArguments) noexcept;
+    // prelude `Launch`인지다(ScriptRuntime 50장 dl-D1).
+    bool IsLaunch(uint32 symbol) const noexcept;
+    // `Launch(F(...))`를 검사한다(S0435 — this의 비가상 void async 메서드 호출 하나, this가 있는
+    // class 본문). 결과는 void다.
+    ExpressionValue CheckLaunch(const CheckContext& context, uint32 node,
+                                Span<const uint32> arguments) noexcept;
     ExpressionValue Construct(const CheckContext& context, uint32 node, uint32 typeSymbol) noexcept;
     ExpressionValue Convert(const CheckContext& context, uint32 node, uint32 typeSymbol) noexcept;
     ExpressionValue CheckLiteral(const CheckContext& context, uint32 node, uint32 literal,

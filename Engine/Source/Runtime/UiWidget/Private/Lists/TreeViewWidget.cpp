@@ -1,4 +1,5 @@
 #include "../Core/MakeWidgetElement.h"
+#include "../Core/ObjectArrayField.h"
 #include "ObjectListRowSource.h"
 #include <Core/Diagnostics/Log.h>
 #include <UiWidget/Lists/TreeViewWidget.h>
@@ -48,8 +49,20 @@ bool TreeViewWidget::IsExpanded(uint64 key) const noexcept {
 void TreeViewWidget::SetOnGetItemChildren(GetItemChildren&& children) noexcept {
     getChildren_ = Move(children);
     childrenWarned_ = false;
+    childrenSourceWarned_ = false;
     // 캐시는 다음 계층 다시 만들기(BeginHierarchy)가 비운다.
     Refresh();
+}
+
+void TreeViewWidget::SetChildrenField(Guid field) noexcept {
+    childrenField_ = field;
+    childrenWarned_ = false;
+    childrenSourceWarned_ = false;
+    Refresh();
+}
+
+Guid TreeViewWidget::ChildrenField() const noexcept {
+    return childrenField_;
 }
 
 bool TreeViewWidget::IsItemExpanded(ObjectHandle item) const noexcept {
@@ -65,7 +78,7 @@ Result<void> TreeViewWidget::SetItemExpansion(ObjectHandle item, bool expanded) 
 }
 
 Span<const uint64> TreeViewWidget::ItemChildKeys(ObjectRegistry& objects, uint64 parent) noexcept {
-    if (!getChildren_.IsBound()) {
+    if (!getChildren_.IsBound() && childrenField_ == Guid{}) {
         return {};
     }
 
@@ -73,10 +86,10 @@ Span<const uint64> TreeViewWidget::ItemChildKeys(ObjectRegistry& objects, uint64
         return Span<const uint64>(childKeys_.Data() + known->start, known->count);
     }
 
-    // 처음 묻는 부모다: delegate에 묻고 자식을 캐시에 쥔다.
+    // 처음 묻는 부모다: delegate(없으면 childrenField)에 묻고 자식을 캐시에 쥔다.
     const ObjectHandle item = ObjectListRowItem(Handle().registry, parent);
     Array<ObjectHandle> children(objects.ObjectAllocator());
-    if (auto asked = getChildren_.Execute(objects, item, children); !asked) {
+    if (auto asked = QueryItemChildren(objects, item, children); !asked) {
         if (TakeChildrenWarning()) {
             Log::Warning(LogTreeViewWidget,
                          "A tree item children query failed ({Error}); the item has no children "
@@ -182,6 +195,23 @@ void TreeViewWidget::EndItemChildren(ObjectRegistry& objects, bool succeeded) no
     for (const ObjectHandle child : childHandles_) {
         (void)shownHandles_.TryPushBack(child); // 자리는 위에서 잡았다.
     }
+}
+
+Result<void> TreeViewWidget::QueryItemChildren(ObjectRegistry& objects, ObjectHandle item,
+                                               Array<ObjectHandle>& children) noexcept {
+    if (getChildren_.IsBound()) {
+        // 코드 delegate가 이긴다 — 에셋의 childrenField는 쓰지 않는다(53.7.4절 6항 e).
+        if (childrenField_ != Guid{} && !childrenSourceWarned_) {
+            childrenSourceWarned_ = true;
+            Log::Warning(LogTreeViewWidget,
+                         "A tree has both a children delegate and a children field; the "
+                         "delegate is used");
+        }
+
+        return getChildren_.Execute(objects, item, children);
+    }
+
+    return ReadObjectArrayField(objects, item, childrenField_, children);
 }
 
 bool TreeViewWidget::TakeChildrenWarning() noexcept {

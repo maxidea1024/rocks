@@ -849,6 +849,21 @@ private:
         return Fail(" (ShaderSystem 7.2 item 4)");
     }
 
+    // Over 뒤에 그 종류의 바인딩 이름을 붙인다(어느 자원이 상한을 넘겼는지 쿠킹 로그에서 바로
+    // 본다).
+    bool OverNamed(StringView what, ShaderResourceKind kind, uint64 value, uint32 limit) noexcept {
+        (void)Over(what, value, limit);
+        Text(":");
+        for (const ShaderBindingResource& binding : pending_) {
+            if (binding.kind == kind && !(debugBuffer_ && binding.name == DebugBufferName)) {
+                Text(" ");
+                Text(binding.name);
+            }
+        }
+
+        return false;
+    }
+
     bool CheckLimits() noexcept {
         const ShaderFormatLimits& limits = format_.limits;
         uint32 counts[ShaderResourceKindCount] = {};
@@ -896,8 +911,8 @@ private:
         }
 
         if (count(ShaderResourceKind::SampledTexture) > limits.sampledTextures) {
-            return Over("sampled texture count", count(ShaderResourceKind::SampledTexture),
-                        limits.sampledTextures);
+            return OverNamed("sampled texture count", ShaderResourceKind::SampledTexture,
+                             count(ShaderResourceKind::SampledTexture), limits.sampledTextures);
         }
 
         if (storage > limits.storageBuffers) {
@@ -910,7 +925,8 @@ private:
         }
 
         if (count(ShaderResourceKind::Sampler) > limits.samplers) {
-            return Over("sampler count", count(ShaderResourceKind::Sampler), limits.samplers);
+            return OverNamed("sampler count", ShaderResourceKind::Sampler,
+                             count(ShaderResourceKind::Sampler), limits.samplers);
         }
 
         if (unordered > 0 && (reflection_.stage & limits.uavStages) == 0) {

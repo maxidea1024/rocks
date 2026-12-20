@@ -31,6 +31,13 @@ constinit cvar::BootCVar<int32> DBufferDecalsVar =
               "those decals out of Forward+ views (UE r.DBuffer).")
         .Range(0, 1);
 
+constinit cvar::BootCVar<int32> SupportPrimitiveAlphaHoldoutVar =
+    cvar::Boot("render.deferred.support_primitive_alpha_holdout", 0)
+        .Help("Let primitives marked as holdout cut out the scene (1): in views that propagate "
+              "alpha their pixels write black with the background alpha, so the output alpha "
+              "shows them as transparent (UE r.Deferred.SupportPrimitiveAlphaHoldout).")
+        .Range(0, 1);
+
 constinit cvar::BootCVar<int32> MsaaCountVar =
     cvar::Boot("render.msaa_count", 1)
         .Help("MSAA samples of Forward+ main views: 1, 2 or 4. The device can lower it; Deferred "
@@ -58,6 +65,32 @@ constinit CVar<int32> TemporalUpsamplingVar =
     cvar::Var("render.temporal_aa.upsampling", 1)
         .Help("Temporal AA of the host scene views: upsample to the output size (1) or filter at "
               "the render size and spatially upscale after tone mapping (0).")
+        .Range(0, 1);
+
+constinit CVar<int32> TemporalUpscalerVar =
+    cvar::Var("render.temporal_upscaler", 0)
+        .Help("Temporal upscaler of the host scene views when anti-aliasing is temporal AA: "
+              "built-in (0), FSR (1), DLSS (2) or XeSS (3). An unavailable upscaler falls back to "
+              "the built-in temporal AA with one warning per view.")
+        .Range(0, 3);
+
+constinit CVar<int32> UpscalerQualityVar =
+    cvar::Var("render.upscaler_quality", 0)
+        .Help("Quality mode of the selected temporal upscaler: custom screen percentage (0), "
+              "native AA (1), quality (2), balanced (3), performance (4) or ultra performance (5).")
+        .Range(0, 5);
+
+constinit CVar<float> FsrSharpnessVar =
+    cvar::Var("render.fsr.sharpness", 0.0f)
+        .Help("FSR sharpening (RCAS) strength from 0 to 1; 0 turns it off and leaves only the tone "
+              "map sharpen (UE r.FidelityFX.FSR3.Sharpness).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<int32> PropagateAlphaVar =
+    cvar::Var("render.post_processing.propagate_alpha", 0)
+        .Help("Carry the scene color alpha (background visibility: 0 where opaque geometry "
+              "covers the pixel, 1 where it is empty) through temporal AA, tone mapping, FXAA "
+              "and upscaling into the output alpha (1); the output alpha is 1 otherwise (0).")
         .Range(0, 1);
 
 constinit CVar<float> SubsurfaceTransmittanceDistanceVar =
@@ -171,6 +204,71 @@ constinit CVar<int32> MaxAnisotropyVar =
               "r.MaxAnisotropy).")
         .Range(static_cast<int32>(graphics::MinMaxAnisotropy),
                static_cast<int32>(graphics::MaxMaxAnisotropy));
+
+constinit CVar<int32> SparseVolumeTextureVar =
+    cvar::Var("render.sparse_volume_texture", 1)
+        .Help("Creates the GPU tile pools and page tables of sparse volume textures; 0 keeps the "
+              "textures without GPU resources so they have no binding (UE r.SparseVolumeTexture).")
+        .Range(0, 1);
+
+// sparse volume texture 스트리밍(48.9절 9 — UE r.SparseVolumeTexture.Streaming.*)이다.
+constinit CVar<int32> SvtStreamingForceBlockingRequestsVar =
+    cvar::Var("render.sparse_volume_texture.streaming.force_blocking_requests", 0)
+        .Help("Makes every sparse volume texture streaming request blocking: the renderer waits "
+              "for the reads in the same update (UE "
+              "r.SparseVolumeTexture.Streaming.ForceBlockingRequests).")
+        .Range(0, 1);
+
+constinit CVar<int32> SvtStreamingEmptyPhysicalTileTexturesVar =
+    cvar::Var("render.sparse_volume_texture.streaming.empty_physical_tile_textures", 0)
+        .Help("Debug: when it changes from 0 to 1, the next streaming update evicts every "
+              "streamed sparse volume texture tile and cancels the pending reads; set it back to "
+              "0 to repeat (UE r.SparseVolumeTexture.Streaming.EmptyPhysicalTileTextures).")
+        .Range(0, 1);
+
+constinit cvar::BootCVar<int32> SvtStreamingMaxPendingRequestsVar =
+    cvar::Boot("render.sparse_volume_texture.streaming.max_pending_requests", 8192)
+        .Help("Maximum number of sparse volume texture streaming reads in flight (UE "
+              "r.SparseVolumeTexture.Streaming.MaxPendingRequests).")
+        .Range(1, 1 << 20);
+
+constinit CVar<int32> SvtStreamingRequestSizeVar =
+    cvar::Var("render.sparse_volume_texture.streaming.request_size", -1)
+        .Help("Target size in KiB of one sparse volume texture streaming read; contiguous tiles "
+              "are split at this size, -1 or 0 does not split (UE "
+              "r.SparseVolumeTexture.Streaming.RequestSize).")
+        .Range(-1, 1 << 20);
+
+constinit CVar<int32> SvtStreamingBandwidthLimitVar =
+    cvar::Var("render.sparse_volume_texture.streaming.bandwidth_limit", 512)
+        .Help("Sparse volume texture streaming bandwidth limit in MiB/s; instances lower their "
+              "mip until the sum fits, 0 disables the limit (UE "
+              "r.SparseVolumeTexture.Streaming.BandwidthLimit).")
+        .Range(0, 1 << 20);
+
+constinit CVar<int32> SvtStreamingInstanceCleanupThresholdVar =
+    cvar::Var("render.sparse_volume_texture.streaming.instance_cleanup_threshold", 5)
+        .Help("Streaming updates without a request after which a sparse volume texture playback "
+              "instance is removed (UE r.SparseVolumeTexture.Streaming.InstanceCleanupThreshold).")
+        .Range(1, 1 << 20);
+
+constinit CVar<float> SvtStreamingInstanceWindowSizeVar =
+    cvar::Var("render.sparse_volume_texture.streaming.instance_window_size", 5.0f)
+        .Help("Frame distance within which requests with the same key join one sparse volume "
+              "texture playback instance (UE r.SparseVolumeTexture.Streaming.InstanceWindowSize).")
+        .Range(0.0f, 1000000.0f);
+
+constinit CVar<int32> SvtStreamingForceEstimateFrameRateVar =
+    cvar::Var("render.sparse_volume_texture.streaming.force_estimate_frame_rate", 0)
+        .Help("Estimates the playback frame rate from the request frames and times even when the "
+              "request carries one (UE r.SparseVolumeTexture.Streaming.ForceEstimateFrameRate).")
+        .Range(0, 1);
+
+constinit CVar<int32> SvtStreamingRequestSizeGranularityVar =
+    cvar::Var("render.sparse_volume_texture.streaming.request_size_granularity", 128 * 1024)
+        .Help("Byte granularity the streaming bandwidth and prefetch sizes are rounded up to (UE "
+              "r.SparseVolumeTexture.Streaming.RequestSizeGranularity).")
+        .Range(1, 1 << 30);
 
 // 텍스처 품질 묶음이다(UE BaseScalability.ini [TextureQuality@0..Cine]의 r.MaxAnisotropy).
 constinit cvar::CVarGroup TextureQualityGroup =
@@ -455,12 +553,550 @@ constinit CVar<int32> VolumetricCloudAerialPerspectiveSamplingVar =
               "r.VolumetricCloud.EnableAerialPerspectiveSampling).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumetricCloudHighQualityAerialPerspectiveVar =
+    cvar::Var("render.volumetric_cloud.high_quality_aerial_perspective", 0)
+        .Help("Ray march the aerial perspective over clouds at the tracing resolution instead of "
+              "reading the aerial perspective volume, then apply the height fog and volumetric "
+              "fog over the clouds in a separate pass (UE "
+              "r.VolumetricCloud.HighQualityAerialPerspective).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricCloudDisableComputeVar =
+    cvar::Var("render.volumetric_cloud.disable_compute", 0)
+        .Help("Trace volumetric clouds with the pixel shader even where the compute shader path "
+              "is available (UE r.VolumetricCloud.DisableCompute).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricCloudEmptySpaceSkippingVar =
+    cvar::Var("render.volumetric_cloud.empty_space_skipping", 0)
+        .Help("Before tracing volumetric clouds with the compute shader, evaluate the material's "
+              "empty space skipping output on a 32 x 32 view grid of depth slices and start each "
+              "ray at the first slice that may contain matter (not for reflection captures — UE "
+              "r.VolumetricCloud.EmptySpaceSkipping).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricCloudEmptySpaceSkippingVolumeDepthVar =
+    cvar::Var("render.volumetric_cloud.empty_space_skipping.volume_depth",
+              VolumetricCloudDefaultEmptySpaceSkippingVolumeDepthKm)
+        .Help("Depth in kilometers covered by the empty space skipping slices; values below 1 "
+              "are used as 1 (UE r.VolumetricCloud.EmptySpaceSkipping.VolumeDepth).")
+        .Range(0.0f, 65504.0f);
+
+constinit CVar<float> VolumetricCloudEmptySpaceSkippingStartTracingSliceBiasVar =
+    cvar::Var("render.volumetric_cloud.empty_space_skipping.start_tracing_slice_bias", 0.0f)
+        .Help("Slices added to the first empty space skipping slice that may contain matter "
+              "before it becomes the tracing start depth (UE "
+              "r.VolumetricCloud.EmptySpaceSkipping.StartTracingSliceBias).")
+        .Range(-64.0f, 64.0f);
+
+constinit CVar<int32> VolumetricCloudEmptySpaceSkippingSampleCornersVar =
+    cvar::Var("render.volumetric_cloud.empty_space_skipping.sample_corners", 1)
+        .Help("Also evaluate the eight corners of each empty space skipping slice cell, not only "
+              "its center (UE r.VolumetricCloud.EmptySpaceSkipping.SampleCorners).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricCloudEnableLocalLightsSamplingVar =
+    cvar::Var("render.volumetric_cloud.enable_local_lights_sampling", 0)
+        .Help("Light volumetric clouds with the local lights of the light grid while tracing "
+              "with the compute shader (expensive, for cinematics — UE "
+              "r.VolumetricCloud.EnableLocalLightsSampling).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricCloudLocalLightsShadowSampleCountVar =
+    cvar::Var("render.volumetric_cloud.local_lights.shadow_sample_count",
+              VolumetricCloudDefaultLocalLightsShadowSampleCount)
+        .Help("Volumetric shadow samples marched toward each local light lighting a cloud sample "
+              "(used between 0 and 128 — UE r.VolumetricCloud.LocalLights.ShadowSampleCount).")
+        .Range(0.0f, 65504.0f);
+
+// 이종 볼륨(Renderer 47.5a절 HV1 — UE r.HeterogeneousVolumes.*, 기본값 같음)이다.
+constinit CVar<int32> HeterogeneousVolumesVar =
+    cvar::Var("render.heterogeneous_volumes", 1)
+        .Help("Heterogeneous volume components are rendered when this is not 0 (UE "
+              "r.HeterogeneousVolumes).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesAllowedVar =
+    cvar::Var("render.heterogeneous_volumes.allowed", 1)
+        .Help("Heterogeneous volumes are allowed on this platform or scalability level; 0 turns "
+              "them off whatever render.heterogeneous_volumes is (UE "
+              "r.HeterogeneousVolumes.Allowed).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesMaxStepCountVar =
+    cvar::Var("render.heterogeneous_volumes.max_step_count", HeterogeneousVolumeDefaultMaxStepCount)
+        .Help("Largest number of ray march steps per heterogeneous volume ray; the step grows "
+              "when the bounds diagonal needs more (UE r.HeterogeneousVolumes.MaxStepCount).")
+        .Range(1, 65536);
+
+constinit CVar<float> HeterogeneousVolumesStepSizeVar =
+    cvar::Var("render.heterogeneous_volumes.step_size", -1.0f)
+        .Help("Ray march step size in local units; 0 or less derives it from the voxel size (UE "
+              "r.HeterogeneousVolumes.StepSize).")
+        .Range(-1.0f, 1.0e6f);
+
+constinit CVar<float> HeterogeneousVolumesShadowStepSizeVar =
+    cvar::Var("render.heterogeneous_volumes.shadow_step_size", -1.0f)
+        .Help("Shadow ray march step size in local units; 0 or less derives it from the voxel "
+              "size (UE r.HeterogeneousVolumes.ShadowStepSize).")
+        .Range(-1.0f, 1.0e6f);
+
+constinit CVar<float> HeterogeneousVolumesMaxTraceDistanceVar =
+    cvar::Var("render.heterogeneous_volumes.max_trace_distance",
+              HeterogeneousVolumeDefaultMaxTraceDistance)
+        .Help("Largest view ray distance in centimeters through heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.MaxTraceDistance).")
+        .Range(0.0f, 1.0e9f);
+
+constinit CVar<float> HeterogeneousVolumesMaxShadowTraceDistanceVar =
+    cvar::Var("render.heterogeneous_volumes.max_shadow_trace_distance",
+              HeterogeneousVolumeDefaultMaxTraceDistance)
+        .Help("Largest shadow ray distance in centimeters through heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.MaxShadowTraceDistance).")
+        .Range(0.0f, 1.0e9f);
+
+constinit CVar<int32> HeterogeneousVolumesJitterVar =
+    cvar::Var("render.heterogeneous_volumes.jitter", 1)
+        .Help("Jitter the first ray march sample with blue noise (UE "
+              "r.HeterogeneousVolumes.Jitter).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesLightTypeDirectionalVar =
+    cvar::Var("render.heterogeneous_volumes.light_type.directional", 1)
+        .Help("Directional lights light heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.LightType.Directional).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesLightTypePointVar =
+    cvar::Var("render.heterogeneous_volumes.light_type.point", 1)
+        .Help("Point lights light heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.LightType.Point).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesLightTypeSpotVar =
+    cvar::Var("render.heterogeneous_volumes.light_type.spot", 1)
+        .Help("Spot lights light heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.LightType.Spot).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesLightTypeRectVar =
+    cvar::Var("render.heterogeneous_volumes.light_type.rect", 1)
+        .Help("Rect lights light heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.LightType.Rect).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesScalabilityVar =
+    cvar::Var("render.heterogeneous_volumes.scalability", HeterogeneousVolumeScalabilityCinematic)
+        .Help("Heterogeneous volume scalability: 0 Low, 1 High, 2 Epic, 3 Cinematic; below "
+              "Cinematic the lighting cache always stores in-scattering (UE "
+              "r.HeterogeneousVolumes.Scalability).")
+        .Range(0, 3);
+
+constinit CVar<int32> HeterogeneousVolumesLightingCacheVar =
+    cvar::Var("render.heterogeneous_volumes.lighting_cache", 2)
+        .Help("Heterogeneous volume lighting cache: 0 off, 1 light transmittance (deprecated in "
+              "UE), 2 in-scattering; honoured at Cinematic scalability only (UE "
+              "r.HeterogeneousVolumes.LightingCache).")
+        .Range(0, 2);
+
+constinit CVar<float> HeterogeneousVolumesLightingCacheDownsampleFactorVar =
+    cvar::Var("render.heterogeneous_volumes.lighting_cache.downsample_factor", 0.0f)
+        .Help("Overrides the per-volume lighting cache downsample factor when above 0 (UE "
+              "r.HeterogeneousVolumes.LightingCache.DownsampleFactor).")
+        .Range(0.0f, 1024.0f);
+
+constinit CVar<int32> HeterogeneousVolumesLightingCacheBoundsCullingVar =
+    cvar::Var("render.heterogeneous_volumes.lighting_cache.bounds_culling", 1)
+        .Help("Limit each local light's lighting cache pass to the voxels inside its bounding "
+              "sphere (UE r.HeterogeneousVolumes.LightingCache.BoundsCulling).")
+        .Range(0, 1);
+
+// 이종 볼륨 화면 기능(Renderer 47.5d절 HV5 — UE r.HeterogeneousVolumes.*, 기본값 같음)이다.
+constinit CVar<int32> HeterogeneousVolumesHeightFogVar =
+    cvar::Var("render.heterogeneous_volumes.height_fog", 1)
+        .Help("Apply height fog to heterogeneous volumes (UE r.HeterogeneousVolumes.HeightFog).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesVolumetricFogVar =
+    cvar::Var("render.heterogeneous_volumes.volumetric_fog", 1)
+        .Help("Apply volumetric fog to heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.VolumetricFog).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesApplyFogInscatteringVar =
+    cvar::Var("render.heterogeneous_volumes.apply_fog_inscattering", 2)
+        .Help("Fog in-scattering on heterogeneous volumes: 0 off, 1 reference, 2 linear "
+              "approximation; honoured at Cinematic scalability only (UE "
+              "r.HeterogeneousVolumes.ApplyFogInscattering).")
+        .Range(0, 2);
+
+constinit CVar<int32> HeterogeneousVolumesDepthSortVar =
+    cvar::Var("render.heterogeneous_volumes.depth_sort", 1)
+        .Help("Draw heterogeneous volumes nearest first by bounds centre (UE "
+              "r.HeterogeneousVolumes.DepthSort).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesClodVar =
+    cvar::Var("render.heterogeneous_volumes.clod", 1)
+        .Help("Scale heterogeneous volume ray-march steps by continuous level of detail (UE "
+              "r.HeterogeneousVolumes.CLOD).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesClodBiasVar =
+    cvar::Var("render.heterogeneous_volumes.clod.bias", 0.0f)
+        .Help("Bias added to the heterogeneous volume level of detail; above 0 is coarser (UE "
+              "r.HeterogeneousVolumes.CLOD.Bias).")
+        .Range(-64.0f, 64.0f);
+
+constinit CVar<float> HeterogeneousVolumesDownsampleFactorVar =
+    cvar::Var("render.heterogeneous_volumes.downsample_factor", 1.0f)
+        .Help("Render heterogeneous volumes at the view size divided by this factor, truncated "
+              "to 1-8 (UE r.HeterogeneousVolumes.DownsampleFactor).")
+        .Range(0.0f, 64.0f);
+
+constinit CVar<int32> HeterogeneousVolumesUpsampleVar =
+    cvar::Var("render.heterogeneous_volumes.upsample", 2)
+        .Help("Heterogeneous volume iterative upsampling: 0 off, 1 nearest, 2 bilinear (UE "
+              "r.HeterogeneousVolumes.Upsample).")
+        .Range(0, 2);
+
+constinit CVar<int32> HeterogeneousVolumesFilterVar =
+    cvar::Var("render.heterogeneous_volumes.filter", 2)
+        .Help("Heterogeneous volume upsampling filter: 0 off, 1 bilateral, 2 Gaussian 3x3, 3 "
+              "Gaussian 5x5 (UE r.HeterogeneousVolumes.Filter).")
+        .Range(0, 3);
+
+constinit CVar<int32> HeterogeneousVolumesFilterWidthVar =
+    cvar::Var("render.heterogeneous_volumes.filter.width", 3)
+        .Help("Bilateral filter width for heterogeneous volume upsampling, clamped to 0-11 (UE "
+              "r.HeterogeneousVolumes.Filter.Width).")
+        .Range(0, 64);
+
+constinit CVar<int32> HeterogeneousVolumesVelocityVar =
+    cvar::Var("render.heterogeneous_volumes.velocity", 0)
+        .Help("Write heterogeneous volume velocity into the scene velocity target at Cinematic "
+              "scalability (UE r.HeterogeneousVolumes.Velocity).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesStochasticFilteringVar =
+    cvar::Var("render.heterogeneous_volumes.stochastic_filtering", 3)
+        .Help("Stochastic filtering kernel for offline renders: 0 off, 1 constant, 2 linear, 3 "
+              "cubic (UE r.HeterogeneousVolumes.StochasticFiltering).")
+        .Range(0, 3);
+
+// 이종 볼륨 그림자(Renderer 47.5e절 HV6a — UE r.HeterogeneousVolumes.Shadows.*, 기본값 같음)다.
+constinit CVar<int32> HeterogeneousVolumesShadowsVar =
+    cvar::Var("render.heterogeneous_volumes.shadows", 0)
+        .Help("Heterogeneous volumes cast shadows onto opaque surfaces and translucency (UE "
+              "r.HeterogeneousVolumes.Shadows).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsTypeVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.type", 1)
+        .Help("Heterogeneous volume shadow map type: 0 adaptive volumetric shadow map, 1 Beer "
+              "shadow map (UE r.HeterogeneousVolumes.Shadows.Type).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsResolutionVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.resolution", 512)
+        .Help("Heterogeneous volume shadow map resolution, clamped to 1-2048 (UE "
+              "r.HeterogeneousVolumes.Shadows.Resolution).")
+        .Range(1, 4096);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsPrecisionVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.precision", 0)
+        .Help("Heterogeneous volume shadow map precision: 0 16-bit, 1 32-bit (UE "
+              "r.HeterogeneousVolumes.Shadows.Precision).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesShadowsNearClippingDistanceVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.near_clipping_distance", 1.0f)
+        .Help("Near plane distance (cm) of point, rect and spot heterogeneous volume shadow "
+              "projections (UE r.HeterogeneousVolumes.Shadows.NearClippingDistance).")
+        .Range(0.001f, 100000.0f);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsCascadesVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.cascades", 1)
+        .Help("Directional light heterogeneous volume shadow cascades: 0 off, 1 view frustums, 2 "
+              "clipmaps about the camera, 3 auto-fit to the volumes (UE "
+              "r.HeterogeneousVolumes.Shadows.Cascades).")
+        .Range(0, 3);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsCascadesPixelSnappingVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.cascades.pixel_snapping", 16)
+        .Help("Cascade quantization unit in shadow map pixels (UE "
+              "r.HeterogeneousVolumes.Shadows.Cascades.PixelSnapping).")
+        .Range(0, 4096);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsLightTypeDirectionalVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.light_type.directional", 1)
+        .Help("Directional lights get heterogeneous volume shadows (UE "
+              "r.HeterogeneousVolumes.Shadows.LightType.Directional).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsLightTypePointVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.light_type.point", 1)
+        .Help("Point lights get heterogeneous volume shadows (UE "
+              "r.HeterogeneousVolumes.Shadows.LightType.Point).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsLightTypeSpotVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.light_type.spot", 1)
+        .Help("Spot lights get heterogeneous volume shadows (UE "
+              "r.HeterogeneousVolumes.Shadows.LightType.Spot).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsLightTypeRectVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.light_type.rect", 1)
+        .Help("Rect lights get heterogeneous volume shadows (UE "
+              "r.HeterogeneousVolumes.Shadows.LightType.Rect).")
+        .Range(0, 1);
+
+// AVSM(Renderer 47.5e절 HV6b — UE 같은 이름·기본값)이다.
+constinit CVar<int32> HeterogeneousVolumesShadowsMaxSampleCountVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.max_sample_count", 8)
+        .Help("Maximum samples per pixel of an adaptive volumetric shadow map, clamped to 2-64 "
+              "(UE r.HeterogeneousVolumes.Shadows.MaxSampleCount).")
+        .Range(1, 1024);
+
+constinit CVar<float> HeterogeneousVolumesShadowsAbsoluteErrorThresholdVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.absolute_error_threshold", 0.0f)
+        .Help("Absolute transmittance error above which an adaptive volumetric shadow map adds a "
+              "sample (UE r.HeterogeneousVolumes.Shadows.AbsoluteErrorThreshold).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> HeterogeneousVolumesShadowsRelativeErrorThresholdVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.relative_error_threshold", 0.05f)
+        .Help("Relative transmittance error above which an adaptive volumetric shadow map adds a "
+              "sample (UE r.HeterogeneousVolumes.Shadows.RelativeErrorThreshold).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsUseAvsmCompressionVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.use_avsm_compression", 1)
+        .Help("A full adaptive volumetric shadow map pixel replaces its lowest-error sample "
+              "instead of its last one (UE r.HeterogeneousVolumes.Shadows.UseAVSMCompression).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesLightingCacheUseAvsmVar =
+    cvar::Var("render.heterogeneous_volumes.lighting_cache.use_avsm", 0)
+        .Help("Heterogeneous volume self-shadowing reads the volume shadow maps instead of "
+              "marching shadow rays (UE r.HeterogeneousVolumes.LightingCache.UseAVSM).")
+        .Range(0, 1);
+
+// 반투명 합성(Renderer 47.5e절 HV6c1 — UE 같은 이름·기본값)이다.
+constinit CVar<int32> TranslucencyHeterogeneousVolumesVar =
+    cvar::Var("render.translucency.heterogeneous_volumes", 0)
+        .Help("Composite heterogeneous volumes with translucency: translucent surfaces read a "
+              "camera transmittance map of the volumes (UE r.Translucency.HeterogeneousVolumes).")
+        .Range(0, 1);
+
+constinit CVar<int32> TranslucencyHeterogeneousVolumesTypeVar =
+    cvar::Var("render.translucency.heterogeneous_volumes.type", 1)
+        .Help("Camera map type for compositing heterogeneous volumes with translucency: 0 "
+              "adaptive volumetric shadow map, 1 Beer shadow map (UE "
+              "r.Translucency.HeterogeneousVolumes.Type).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesCompositionVar =
+    cvar::Var("render.heterogeneous_volumes.composition", 0)
+        .Help("Heterogeneous volume composition order when composited with translucency: 0 "
+              "before translucency, 1 after; without translucency compositing volumes always "
+              "compose after translucency (UE r.HeterogeneousVolumes.Composition).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesRefractionUseAvsmVar =
+    cvar::Var("render.heterogeneous_volumes.composite_with_translucency.refraction.use_avsm", 1)
+        .Help("Refraction is accumulated only where the heterogeneous volume camera map "
+              "transmittance reaches the threshold (UE "
+              "r.HeterogeneousVolumes.CompositeWithTranslucency.Refraction.UseAVSM).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesRefractionTransmittanceThresholdVar =
+    cvar::Var("render.heterogeneous_volumes.composite_with_translucency.refraction."
+              "transmittance_threshold",
+              0.9f)
+        .Help("Minimum heterogeneous volume camera map transmittance at which refraction is "
+              "accumulated (UE "
+              "r.HeterogeneousVolumes.CompositeWithTranslucency.Refraction."
+              "TransmittanceThreshold).")
+        .Range(0.0f, 1.0f);
+
+// AVSM 카메라 맵·겹친 볼륨(Renderer 47.5e절 HV6c2 — UE 같은 이름·기본값)이다.
+constinit CVar<int32> HeterogeneousVolumesShadowsCameraDownsampleFactorVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.camera_downsample_factor", 2)
+        .Help("Downsample factor of the adaptive volumetric camera map used to composite "
+              "heterogeneous volumes with translucency (UE "
+              "r.HeterogeneousVolumes.Shadows.CameraDownsampleFactor).")
+        .Range(1, 16);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsUseCameraSceneDepthVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.use_camera_scene_depth", 0)
+        .Help("The adaptive volumetric camera map stops its rays at the opaque scene depth (UE "
+              "r.HeterogeneousVolumes.Shadows.UseCameraSceneDepth).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesSupportOverlappingVolumesVar =
+    cvar::Var("render.heterogeneous_volumes.support_overlapping_volumes", 0)
+        .Help("Heterogeneous volumes read their transmittance from the adaptive volumetric "
+              "camera map so overlapping volumes attenuate each other; needs compositing with "
+              "translucency of type 0 (UE r.HeterogeneousVolumes.SupportOverlappingVolumes).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesPreshadingVar =
+    cvar::Var("render.heterogeneous_volumes.preshading", 0)
+        .Help("Evaluates the material into a canonical preshaded volume before rendering the "
+              "result (UE r.HeterogeneousVolumes.Preshading).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesPreshadingClodVar =
+    cvar::Var("render.heterogeneous_volumes.preshading.clod", 1)
+        .Help("Preshading resolution: 1 divides the volume resolution by the continuous level of "
+              "detail factor, 2 uses the lighting cache resolution, otherwise the volume "
+              "resolution (UE r.HeterogeneousVolumes.Preshading.CLOD).");
+
+constinit CVar<int32> HeterogeneousVolumesPreshadingPixelFormatVar =
+    cvar::Var("render.heterogeneous_volumes.preshading.pixel_format", 2)
+        .Help(
+            "Pixel format of the preshaded volumes: 0 R16Float, 1 or 2 R11G11B10Float, 3 "
+            "RGBA16Float; other values use 2 (UE r.HeterogeneousVolumes.Preshading.PixelFormat).");
+
+constinit CVar<int32> HeterogeneousVolumesVolumeResolutionXVar =
+    cvar::Var("render.heterogeneous_volumes.volume_resolution.x", 0)
+        .Help("Overrides the preshading and lighting volume resolution in X; 0 uses the volume "
+              "resolution (UE r.HeterogeneousVolumes.VolumeResolution.X).");
+
+constinit CVar<int32> HeterogeneousVolumesVolumeResolutionYVar =
+    cvar::Var("render.heterogeneous_volumes.volume_resolution.y", 0)
+        .Help("Overrides the preshading and lighting volume resolution in Y; 0 uses the volume "
+              "resolution (UE r.HeterogeneousVolumes.VolumeResolution.Y).");
+
+constinit CVar<int32> HeterogeneousVolumesVolumeResolutionZVar =
+    cvar::Var("render.heterogeneous_volumes.volume_resolution.z", 0)
+        .Help("Overrides the preshading and lighting volume resolution in Z; 0 uses the volume "
+              "resolution (UE r.HeterogeneousVolumes.VolumeResolution.Z).");
+
+constinit CVar<int32> HeterogeneousVolumesShadowsPipelineVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.pipeline", 0)
+        .Help(
+            "Shadow pipeline: 0 marches the volume materials for every light and camera map, 1 "
+            "builds a voxel grid once and marches it (UE r.HeterogeneousVolumes.Shadows.Pipeline).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesShadowsStepSizeVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.step_size", 2.0f)
+        .Help("Step size in world units of the voxel grid light and camera map march; values below "
+              "0.01 use 0.01 (UE r.HeterogeneousVolumes.Shadows.StepSize).");
+
+constinit CVar<float> HeterogeneousVolumesShadowsShadingRateVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.shading_rate", 1.0f)
+        .Help("Voxel grid shading rate inside the view frustum; values below 0.1 use 0.1 (UE "
+              "r.HeterogeneousVolumes.Shadows.ShadingRate).");
+
+constinit CVar<int32> HeterogeneousVolumesShadowsOutOfFrustumShadingRateVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.out_of_frustum_shading_rate", 2)
+        .Help("Voxel grid shading rate outside the view frustum (UE "
+              "r.HeterogeneousVolumes.Shadows.OutOfFrustumShadingRate).");
+
+constinit CVar<int32> HeterogeneousVolumesShadowsJitterVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.jitter", 0)
+        .Help("Jitters the voxel grid rasterization samples with blue noise (UE "
+              "r.HeterogeneousVolumes.Shadows.Jitter).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesOrthoGridVar =
+    cvar::Var("render.heterogeneous_volumes.ortho_grid", 1)
+        .Help("Builds the orthographic voxel grid for the voxel grid shadow pipeline (UE "
+              "r.HeterogeneousVolumes.OrthoGrid).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesOrthoGridMaxBottomLevelMemoryVar =
+    cvar::Var("render.heterogeneous_volumes.ortho_grid.max_bottom_level_memory_in_megabytes", 128)
+        .Help("Memory of each bottom level voxel buffer in megabytes; values below 1 use 1 (UE "
+              "r.HeterogeneousVolumes.OrthoGrid.MaxBottomLevelMemoryInMegabytes).");
+
+constinit CVar<int32> HeterogeneousVolumesBottomLevelGridResolutionVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.bottom_level_grid.resolution", 4)
+        .Help("Bottom level voxel grid resolution per cell, clamped to 1-4 (UE "
+              "r.HeterogeneousVolumes.Tessellation.BottomLevelGrid.Resolution).");
+
+constinit CVar<int32> HeterogeneousVolumesHomogeneousAggregationVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.bottom_level_grid.homogeneous_aggregation",
+              1)
+        .Help("Stores a homogeneous bottom level cell as one voxel (UE "
+              "r.HeterogeneousVolumes.Tessellation.BottomLevelGrid.HomogeneousAggregation).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesHomogeneousAggregationThresholdVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.bottom_level_grid."
+              "homogeneous_aggregation_threshold",
+              1.0e-3f)
+        .Help("Relative standard error below which a bottom level cell is homogeneous (UE "
+              "r.HeterogeneousVolumes.Tessellation.BottomLevelGrid.HomogeneousAggregationThreshold"
+              ").");
+
+constinit CVar<int32> HeterogeneousVolumesIndirectionGridVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.indirection_grid", 1)
+        .Help("Adds an indirection level between the top and bottom voxel grids (UE "
+              "r.HeterogeneousVolumes.Tessellation.IndirectionGrid).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesIndirectionGridResolutionVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.indirection_grid.resolution", 4)
+        .Help("Indirection voxel grid resolution per cell, clamped to 1-4 (UE "
+              "r.HeterogeneousVolumes.Tessellation.IndirectionGrid.Resolution).");
+
+constinit CVar<float> HeterogeneousVolumesMinimumVoxelSizeInFrustumVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.minimum_voxel_size_in_frustum", 0.1f)
+        .Help("Smallest voxel grid voxel inside the view frustum in world units; values below "
+              "0.01 use 0.01 (UE r.HeterogeneousVolumes.Tessellation.MinimumVoxelSizeInFrustum).");
+
+constinit CVar<float> HeterogeneousVolumesMinimumVoxelSizeOutsideFrustumVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.minimum_voxel_size_outside_frustum",
+              100.0f)
+        .Help("Smallest voxel grid voxel outside the view frustum in world units; values below "
+              "0.01 use 0.01 (UE "
+              "r.HeterogeneousVolumes.Tessellation.MinimumVoxelSizeOutsideFrustum).");
+
+constinit CVar<int32> HeterogeneousVolumesMajorantGridVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.majorant_grid", 1)
+        .Help("Builds a majorant grid (largest extinction per top level voxel grid cell) after "
+              "the voxel grid (UE r.HeterogeneousVolumes.Tessellation.MajorantGrid).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesMajorantGridMaxVar =
+    cvar::Var("render.heterogeneous_volumes.tessellation.majorant_grid.max", 0)
+        .Help("Reduces the majorant grid to its largest value and stores it in the first cell "
+              "(UE r.HeterogeneousVolumes.Tessellation.MajorantGrid.Max).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesDebugVar =
+    cvar::Var("render.heterogeneous_volumes.debug", 0)
+        .Help("Draws the voxel grid transmittance instead of the heterogeneous volumes: 1 DDA, 2 "
+              "sample marching, 3 majorant marching, 4 maximum majorant marching, 5 majorant DDA "
+              "with sample marching, 6 delta tracking, 7 ratio tracking, 8 spectral ratio "
+              "tracking, 9 majorant DDA with delta tracking (UE r.HeterogeneousVolumes.Debug).");
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
               "composing them instead of while tracing (volumetric render target mode 0 only — UE "
               "r.VolumetricCloud.ApplyFogLate).")
         .Range(0, 1);
+
+constinit CVar<int32> VolumetricCloudApplyFogLateCloudOnTranslucentVar =
+    cvar::Var("render.volumetric_cloud.apply_fog_late.cloud_on_translucent", 0)
+        .Help("When the fog is applied late over clouds, also write a fogged copy of the "
+              "reconstructed clouds for translucent materials with cloud fogging to read (UE "
+              "r.VolumetricCloud.ApplyFogLate.CloudOnTranslucent).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricCloudSoftBlendingDistanceOnTranslucentVar =
+    cvar::Var("render.volumetric_cloud.soft_blending_distance_on_translucent",
+              VolumetricCloudDefaultSoftBlendingDistanceOnTranslucentKm)
+        .Help("Distance in kilometers behind the cloud front over which translucent materials "
+              "with cloud fogging blend in the clouds in front of them (UE "
+              "r.VolumetricCloud.SoftBlendingDistanceOnTranslucent).")
+        .Range(0.0f, 65504.0f);
 
 constinit CVar<int32> VolumetricCloudApplyFogOnAllPixelVar =
     cvar::Var("render.volumetric_cloud.apply_fog_on_all_pixel", 0)
@@ -515,15 +1151,31 @@ constinit CVar<int32> VolumetricRenderTargetModeVar =
     cvar::Var("render.volumetric_render_target.mode",
               static_cast<int32>(VolumetricRenderTargetDefaultMode))
         .Help("Volumetric render target mode: 0 traces clouds at quarter resolution and "
-              "reconstructs half resolution with history, 1 traces at half resolution; 2 and 3 "
-              "are not supported yet and draw as 0 (UE r.VolumetricRenderTarget.Mode).")
+              "reconstructs half resolution with history, 1 traces at half resolution, 2 traces "
+              "a quarter of the full resolution reconstruction with history, 3 traces at full "
+              "resolution (UE r.VolumetricRenderTarget.Mode).")
         .Range(0, 3);
+
+// Mode 2 재구성 크기 배율(Renderer 44.5g절 VC8e1 — UE r.VolumetricRenderTarget.Scale)이다.
+constinit CVar<float> VolumetricRenderTargetScaleVar =
+    cvar::Var("render.volumetric_render_target.scale", VolumetricRenderTargetDefaultScale)
+        .Help("Scale of the volumetric render target reconstruction, used by mode 2 only (UE "
+              "r.VolumetricRenderTarget.Scale).")
+        .Range(VolumetricRenderTargetMinScale, 1.0f);
 
 constinit CVar<float> VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar =
     cvar::Var("render.volumetric_render_target.min_distance_km_to_enable_reprojection",
               VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection)
         .Help("Smallest cloud front depth in kilometers whose history is reprojected (UE "
               "r.VolumetricRenderTarget.MinimumDistanceKmToEnableReprojection).")
+        .Range(0.0f, 65504.0f);
+
+constinit CVar<float> VolumetricRenderTargetMinDistanceKmToDisableDisocclusionVar =
+    cvar::Var("render.volumetric_render_target.min_distance_km_to_disable_disocclusion",
+              VolumetricRenderTargetDefaultMinDistanceKmToDisableDisocclusion)
+        .Help("Distance in kilometers from which the min/max depth cloud reconstruction and "
+              "composition stop testing disocclusion and upsample bilinearly (UE "
+              "r.VolumetricRenderTarget.MinimumDistanceKmToDisableDisoclusion).")
         .Range(0.0f, 65504.0f);
 
 constinit CVar<int32> VolumetricRenderTargetReprojectionBoxConstraintVar =
@@ -655,6 +1307,27 @@ constinit CVar<int32> SkyLightTimeSliceVar =
     cvar::Var("render.sky_light.real_time_capture.time_slice", 1)
         .Help("Spread the real-time sky light capture and its filtering over several frames "
               "(UE r.SkyLight.RealTimeReflectionCapture.TimeSlice).")
+        .Range(0, 1);
+
+// 실시간 sky light capture 구름 해상도 나눔(Renderer 44.5f절 VC6d1 — UE
+// r.SkyLight.RealTimeReflectionCapture.VolumetricCloudResolutionDivider 기본 2,
+// ReflectionEnvironmentRealTimeCapture.cpp:65–68)이다.
+constinit CVar<int32> SkyLightCloudResolutionDividerVar =
+    cvar::Var("render.sky_light.real_time_capture.volumetric_cloud_resolution_divider",
+              static_cast<int32>(VolumetricCloudSkyCaptureDefaultResolutionDivider))
+        .Help(
+            "Divider of the cube resolution the real-time sky light capture traces volumetric "
+            "clouds at (UE r.SkyLight.RealTimeReflectionCapture.VolumetricCloudResolutionDivider).")
+        .Range(1, static_cast<int32>(VolumetricCloudSkyCaptureMaxResolutionDivider));
+
+// 실시간 sky light capture 불투명 그림자(Renderer 44.5f절 VC6d3 — UE
+// r.SkyLight.RealTimeReflectionCapture.ShadowFromOpaque 기본 0,
+// ReflectionEnvironmentRealTimeCapture.cpp:50–53)다.
+constinit CVar<int32> SkyLightShadowFromOpaqueVar =
+    cvar::Var("render.sky_light.real_time_capture.shadow_from_opaque", 0)
+        .Help("Let volumetric clouds in the real-time sky light capture read the opaque shadow of "
+              "the first atmospheric light from the main view (UE "
+              "r.SkyLight.RealTimeReflectionCapture.ShadowFromOpaque).")
         .Range(0, 1);
 
 constinit CVar<int32> SkyLightTimeSliceFacesVar =
@@ -810,9 +1483,12 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
 
     return context.Register(
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
+        renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar,
         renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
         renderer_settings_detail::ScreenPercentageVar,
         renderer_settings_detail::TemporalUpsamplingVar,
+        renderer_settings_detail::TemporalUpscalerVar, renderer_settings_detail::UpscalerQualityVar,
+        renderer_settings_detail::FsrSharpnessVar, renderer_settings_detail::PropagateAlphaVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
@@ -891,6 +1567,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudAerialPerspectiveSamplingVar,
         renderer_settings_detail::VolumetricCloudApplyFogLateVar,
         renderer_settings_detail::VolumetricCloudApplyFogOnAllPixelVar,
+        renderer_settings_detail::VolumetricCloudSoftBlendingDistanceOnTranslucentVar,
+        renderer_settings_detail::VolumetricCloudApplyFogLateCloudOnTranslucentVar,
         renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
         renderer_settings_detail::VolumetricCloudSampleAtmosphericLightShadowmapVar,
         renderer_settings_detail::SkyAtmosphereSampleLightShadowmapVar,
@@ -899,6 +1577,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricRenderTargetModeVar,
         renderer_settings_detail::VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar,
         renderer_settings_detail::VolumetricRenderTargetReprojectionBoxConstraintVar,
+        renderer_settings_detail::VolumetricRenderTargetMinDistanceKmToDisableDisocclusionVar,
+        renderer_settings_detail::VolumetricRenderTargetScaleVar,
         renderer_settings_detail::VolumetricCloudShadowMapVar,
         renderer_settings_detail::VolumetricCloudShadowMapSnapLengthVar,
         renderer_settings_detail::VolumetricCloudShadowMapSnapToPixelGridVar,
@@ -918,6 +1598,101 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::ShadowCsmCachingVar,
         renderer_settings_detail::SkyLightTimeSliceVar,
         renderer_settings_detail::SkyLightTimeSliceFacesVar,
+        renderer_settings_detail::SkyLightCloudResolutionDividerVar,
+        renderer_settings_detail::SkyLightShadowFromOpaqueVar,
+        renderer_settings_detail::VolumetricCloudHighQualityAerialPerspectiveVar,
+        renderer_settings_detail::VolumetricCloudDisableComputeVar,
+        renderer_settings_detail::VolumetricCloudEmptySpaceSkippingVar,
+        renderer_settings_detail::VolumetricCloudEmptySpaceSkippingVolumeDepthVar,
+        renderer_settings_detail::VolumetricCloudEmptySpaceSkippingStartTracingSliceBiasVar,
+        renderer_settings_detail::VolumetricCloudEmptySpaceSkippingSampleCornersVar,
+        renderer_settings_detail::VolumetricCloudEnableLocalLightsSamplingVar,
+        renderer_settings_detail::VolumetricCloudLocalLightsShadowSampleCountVar,
+        renderer_settings_detail::HeterogeneousVolumesVar,
+        renderer_settings_detail::HeterogeneousVolumesAllowedVar,
+        renderer_settings_detail::HeterogeneousVolumesMaxStepCountVar,
+        renderer_settings_detail::HeterogeneousVolumesStepSizeVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowStepSizeVar,
+        renderer_settings_detail::HeterogeneousVolumesMaxTraceDistanceVar,
+        renderer_settings_detail::HeterogeneousVolumesMaxShadowTraceDistanceVar,
+        renderer_settings_detail::HeterogeneousVolumesJitterVar,
+        renderer_settings_detail::HeterogeneousVolumesLightTypeDirectionalVar,
+        renderer_settings_detail::HeterogeneousVolumesLightTypePointVar,
+        renderer_settings_detail::HeterogeneousVolumesLightTypeSpotVar,
+        renderer_settings_detail::HeterogeneousVolumesLightTypeRectVar,
+        renderer_settings_detail::HeterogeneousVolumesScalabilityVar,
+        renderer_settings_detail::HeterogeneousVolumesLightingCacheVar,
+        renderer_settings_detail::HeterogeneousVolumesLightingCacheDownsampleFactorVar,
+        renderer_settings_detail::HeterogeneousVolumesLightingCacheBoundsCullingVar,
+        renderer_settings_detail::HeterogeneousVolumesHeightFogVar,
+        renderer_settings_detail::HeterogeneousVolumesVolumetricFogVar,
+        renderer_settings_detail::HeterogeneousVolumesApplyFogInscatteringVar,
+        renderer_settings_detail::HeterogeneousVolumesDepthSortVar,
+        renderer_settings_detail::HeterogeneousVolumesClodVar,
+        renderer_settings_detail::HeterogeneousVolumesClodBiasVar,
+        renderer_settings_detail::HeterogeneousVolumesDownsampleFactorVar,
+        renderer_settings_detail::HeterogeneousVolumesUpsampleVar,
+        renderer_settings_detail::HeterogeneousVolumesFilterVar,
+        renderer_settings_detail::HeterogeneousVolumesFilterWidthVar,
+        renderer_settings_detail::HeterogeneousVolumesVelocityVar,
+        renderer_settings_detail::HeterogeneousVolumesStochasticFilteringVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsTypeVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsResolutionVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsPrecisionVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsNearClippingDistanceVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsCascadesVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsCascadesPixelSnappingVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsLightTypeDirectionalVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsLightTypePointVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsLightTypeSpotVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsLightTypeRectVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsMaxSampleCountVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsAbsoluteErrorThresholdVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsRelativeErrorThresholdVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsUseAvsmCompressionVar,
+        renderer_settings_detail::HeterogeneousVolumesLightingCacheUseAvsmVar,
+        renderer_settings_detail::TranslucencyHeterogeneousVolumesVar,
+        renderer_settings_detail::TranslucencyHeterogeneousVolumesTypeVar,
+        renderer_settings_detail::HeterogeneousVolumesCompositionVar,
+        renderer_settings_detail::HeterogeneousVolumesRefractionUseAvsmVar,
+        renderer_settings_detail::HeterogeneousVolumesRefractionTransmittanceThresholdVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsCameraDownsampleFactorVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsUseCameraSceneDepthVar,
+        renderer_settings_detail::HeterogeneousVolumesSupportOverlappingVolumesVar,
+        renderer_settings_detail::HeterogeneousVolumesPreshadingVar,
+        renderer_settings_detail::HeterogeneousVolumesPreshadingClodVar,
+        renderer_settings_detail::HeterogeneousVolumesPreshadingPixelFormatVar,
+        renderer_settings_detail::HeterogeneousVolumesVolumeResolutionXVar,
+        renderer_settings_detail::HeterogeneousVolumesVolumeResolutionYVar,
+        renderer_settings_detail::HeterogeneousVolumesVolumeResolutionZVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsPipelineVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsStepSizeVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsShadingRateVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsOutOfFrustumShadingRateVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsJitterVar,
+        renderer_settings_detail::HeterogeneousVolumesOrthoGridVar,
+        renderer_settings_detail::HeterogeneousVolumesOrthoGridMaxBottomLevelMemoryVar,
+        renderer_settings_detail::HeterogeneousVolumesBottomLevelGridResolutionVar,
+        renderer_settings_detail::HeterogeneousVolumesHomogeneousAggregationVar,
+        renderer_settings_detail::HeterogeneousVolumesHomogeneousAggregationThresholdVar,
+        renderer_settings_detail::HeterogeneousVolumesIndirectionGridVar,
+        renderer_settings_detail::HeterogeneousVolumesIndirectionGridResolutionVar,
+        renderer_settings_detail::HeterogeneousVolumesMinimumVoxelSizeInFrustumVar,
+        renderer_settings_detail::HeterogeneousVolumesMinimumVoxelSizeOutsideFrustumVar,
+        renderer_settings_detail::HeterogeneousVolumesMajorantGridVar,
+        renderer_settings_detail::HeterogeneousVolumesMajorantGridMaxVar,
+        renderer_settings_detail::HeterogeneousVolumesDebugVar,
+        renderer_settings_detail::SparseVolumeTextureVar,
+        renderer_settings_detail::SvtStreamingForceBlockingRequestsVar,
+        renderer_settings_detail::SvtStreamingEmptyPhysicalTileTexturesVar,
+        renderer_settings_detail::SvtStreamingMaxPendingRequestsVar,
+        renderer_settings_detail::SvtStreamingRequestSizeVar,
+        renderer_settings_detail::SvtStreamingBandwidthLimitVar,
+        renderer_settings_detail::SvtStreamingInstanceCleanupThresholdVar,
+        renderer_settings_detail::SvtStreamingInstanceWindowSizeVar,
+        renderer_settings_detail::SvtStreamingForceEstimateFrameRateVar,
+        renderer_settings_detail::SvtStreamingRequestSizeGranularityVar,
         renderer_settings_detail::TerrainForcedLodVar,
         renderer_settings_detail::TerrainAllowShadowsVar,
         renderer_settings_detail::TerrainAsyncLodComputationVar);
@@ -972,6 +1747,100 @@ VolumetricFogSettings VolumetricFogSettingsFromCVars() noexcept {
     return settings;
 }
 
+HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    HeterogeneousVolumeSettings settings;
+    settings.enabled =
+        HeterogeneousVolumesVar.Get() != 0 && HeterogeneousVolumesAllowedVar.Get() != 0;
+    settings.maxStepCount = HeterogeneousVolumesMaxStepCountVar.Get();
+    settings.stepSize = HeterogeneousVolumesStepSizeVar.Get();
+    settings.shadowStepSize = HeterogeneousVolumesShadowStepSizeVar.Get();
+    settings.maxTraceDistance = HeterogeneousVolumesMaxTraceDistanceVar.Get();
+    settings.maxShadowTraceDistance = HeterogeneousVolumesMaxShadowTraceDistanceVar.Get();
+    settings.jitter = HeterogeneousVolumesJitterVar.Get() != 0;
+    settings.lightTypeDirectional = HeterogeneousVolumesLightTypeDirectionalVar.Get() != 0;
+    settings.lightTypePoint = HeterogeneousVolumesLightTypePointVar.Get() != 0;
+    settings.lightTypeSpot = HeterogeneousVolumesLightTypeSpotVar.Get() != 0;
+    settings.lightTypeRect = HeterogeneousVolumesLightTypeRectVar.Get() != 0;
+    settings.scalability = HeterogeneousVolumesScalabilityVar.Get();
+    settings.lightingCacheMode = HeterogeneousVolumesLightingCacheVar.Get();
+    settings.lightingCacheDownsampleFactor =
+        HeterogeneousVolumesLightingCacheDownsampleFactorVar.Get();
+    settings.lightingCacheBoundsCulling =
+        HeterogeneousVolumesLightingCacheBoundsCullingVar.Get() != 0;
+    settings.heightFog = HeterogeneousVolumesHeightFogVar.Get() != 0;
+    settings.volumetricFog = HeterogeneousVolumesVolumetricFogVar.Get() != 0;
+    settings.fogInscatteringMode = HeterogeneousVolumesApplyFogInscatteringVar.Get();
+    settings.depthSort = HeterogeneousVolumesDepthSortVar.Get() != 0;
+    settings.continuousLod = HeterogeneousVolumesClodVar.Get() != 0;
+    settings.continuousLodBias = HeterogeneousVolumesClodBiasVar.Get();
+    settings.downsampleFactor = HeterogeneousVolumesDownsampleFactorVar.Get();
+    settings.upsampleMode = HeterogeneousVolumesUpsampleVar.Get();
+    settings.filterMode = HeterogeneousVolumesFilterVar.Get();
+    settings.filterWidth = HeterogeneousVolumesFilterWidthVar.Get();
+    settings.velocity = HeterogeneousVolumesVelocityVar.Get() != 0;
+    settings.stochasticFiltering = HeterogeneousVolumesStochasticFilteringVar.Get();
+    settings.shadows = HeterogeneousVolumesShadowsVar.Get() != 0;
+    settings.shadowType = HeterogeneousVolumesShadowsTypeVar.Get();
+    settings.shadowResolution = HeterogeneousVolumesShadowsResolutionVar.Get();
+    settings.shadowPrecision = HeterogeneousVolumesShadowsPrecisionVar.Get();
+    settings.shadowNearClippingDistance = HeterogeneousVolumesShadowsNearClippingDistanceVar.Get();
+    settings.shadowCascades = HeterogeneousVolumesShadowsCascadesVar.Get();
+    settings.shadowCascadePixelSnapping = HeterogeneousVolumesShadowsCascadesPixelSnappingVar.Get();
+    settings.shadowLightTypeDirectional =
+        HeterogeneousVolumesShadowsLightTypeDirectionalVar.Get() != 0;
+    settings.shadowLightTypePoint = HeterogeneousVolumesShadowsLightTypePointVar.Get() != 0;
+    settings.shadowLightTypeSpot = HeterogeneousVolumesShadowsLightTypeSpotVar.Get() != 0;
+    settings.shadowLightTypeRect = HeterogeneousVolumesShadowsLightTypeRectVar.Get() != 0;
+    settings.shadowMaxSampleCount = HeterogeneousVolumesShadowsMaxSampleCountVar.Get();
+    settings.shadowAbsoluteErrorThreshold =
+        HeterogeneousVolumesShadowsAbsoluteErrorThresholdVar.Get();
+    settings.shadowRelativeErrorThreshold =
+        HeterogeneousVolumesShadowsRelativeErrorThresholdVar.Get();
+    settings.shadowUseAvsmCompression = HeterogeneousVolumesShadowsUseAvsmCompressionVar.Get() != 0;
+    settings.lightingCacheUseAvsm = HeterogeneousVolumesLightingCacheUseAvsmVar.Get() != 0;
+    settings.translucencyComposite = TranslucencyHeterogeneousVolumesVar.Get() != 0;
+    settings.translucencyType = TranslucencyHeterogeneousVolumesTypeVar.Get();
+    settings.composition = HeterogeneousVolumesCompositionVar.Get();
+    settings.refractionUseAvsm = HeterogeneousVolumesRefractionUseAvsmVar.Get() != 0;
+    settings.refractionTransmittanceThreshold =
+        HeterogeneousVolumesRefractionTransmittanceThresholdVar.Get();
+    settings.shadowCameraDownsampleFactor =
+        HeterogeneousVolumesShadowsCameraDownsampleFactorVar.Get();
+    settings.shadowUseCameraSceneDepth =
+        HeterogeneousVolumesShadowsUseCameraSceneDepthVar.Get() != 0;
+    settings.supportOverlappingVolumes =
+        HeterogeneousVolumesSupportOverlappingVolumesVar.Get() != 0;
+    settings.preshading = HeterogeneousVolumesPreshadingVar.Get() != 0;
+    settings.preshadingClod = HeterogeneousVolumesPreshadingClodVar.Get();
+    settings.preshadingPixelFormat = HeterogeneousVolumesPreshadingPixelFormatVar.Get();
+    settings.volumeResolutionOverride = IntVec3(HeterogeneousVolumesVolumeResolutionXVar.Get(),
+                                                HeterogeneousVolumesVolumeResolutionYVar.Get(),
+                                                HeterogeneousVolumesVolumeResolutionZVar.Get());
+    settings.shadowPipeline = HeterogeneousVolumesShadowsPipelineVar.Get();
+    settings.shadowGridStepSize = HeterogeneousVolumesShadowsStepSizeVar.Get();
+    settings.shadowShadingRate = HeterogeneousVolumesShadowsShadingRateVar.Get();
+    settings.shadowOutOfFrustumShadingRate =
+        HeterogeneousVolumesShadowsOutOfFrustumShadingRateVar.Get();
+    settings.shadowGridJitter = HeterogeneousVolumesShadowsJitterVar.Get() != 0;
+    settings.orthoGrid = HeterogeneousVolumesOrthoGridVar.Get() != 0;
+    settings.orthoGridMaxBottomLevelMemoryMb =
+        HeterogeneousVolumesOrthoGridMaxBottomLevelMemoryVar.Get();
+    settings.gridBottomLevelResolution = HeterogeneousVolumesBottomLevelGridResolutionVar.Get();
+    settings.gridHomogeneousAggregation = HeterogeneousVolumesHomogeneousAggregationVar.Get() != 0;
+    settings.gridHomogeneousThreshold =
+        HeterogeneousVolumesHomogeneousAggregationThresholdVar.Get();
+    settings.gridIndirection = HeterogeneousVolumesIndirectionGridVar.Get() != 0;
+    settings.gridIndirectionResolution = HeterogeneousVolumesIndirectionGridResolutionVar.Get();
+    settings.gridMinVoxelSizeInFrustum = HeterogeneousVolumesMinimumVoxelSizeInFrustumVar.Get();
+    settings.gridMinVoxelSizeOutsideFrustum =
+        HeterogeneousVolumesMinimumVoxelSizeOutsideFrustumVar.Get();
+    settings.gridMajorant = HeterogeneousVolumesMajorantGridVar.Get() != 0;
+    settings.gridMajorantMax = HeterogeneousVolumesMajorantGridMaxVar.Get() != 0;
+    settings.debug = HeterogeneousVolumesDebugVar.Get();
+    return settings;
+}
+
 LocalFogVolumeSettings LocalFogVolumeSettingsFromCVars() noexcept {
     using namespace renderer_settings_detail;
     LocalFogVolumeSettings settings;
@@ -1013,13 +1882,32 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
     settings.atmosphericLightsSampling = VolumetricCloudAtmosphericLightsSamplingVar.Get() != 0;
     settings.aerialPerspectiveSampling = VolumetricCloudAerialPerspectiveSamplingVar.Get() != 0;
+    settings.highQualityAerialPerspective =
+        VolumetricCloudHighQualityAerialPerspectiveVar.Get() != 0;
+    settings.disableCompute = VolumetricCloudDisableComputeVar.Get() != 0;
+    settings.emptySpaceSkipping = VolumetricCloudEmptySpaceSkippingVar.Get() != 0;
+    settings.localLightsSampling = VolumetricCloudEnableLocalLightsSamplingVar.Get() != 0;
+    settings.localLightsShadowSampleCount = VolumetricCloudLocalLightsShadowSampleCountVar.Get();
+    settings.emptySpaceSkippingVolumeDepthKm =
+        VolumetricCloudEmptySpaceSkippingVolumeDepthVar.Get();
+    settings.emptySpaceSkippingStartTracingSliceBias =
+        VolumetricCloudEmptySpaceSkippingStartTracingSliceBiasVar.Get();
+    settings.emptySpaceSkippingSampleCorners =
+        VolumetricCloudEmptySpaceSkippingSampleCornersVar.Get() != 0;
     settings.applyFogLate = VolumetricCloudApplyFogLateVar.Get() != 0;
     settings.applyFogOnAllPixel = VolumetricCloudApplyFogOnAllPixelVar.Get() != 0;
+    settings.softBlendingDistanceOnTranslucentKm =
+        VolumetricCloudSoftBlendingDistanceOnTranslucentVar.Get();
+    settings.applyFogLateCloudOnTranslucent =
+        VolumetricCloudApplyFogLateCloudOnTranslucentVar.Get() != 0;
     settings.renderTargetMode = static_cast<uint32>(VolumetricRenderTargetModeVar.Get());
+    settings.renderTargetScale = VolumetricRenderTargetScaleVar.Get();
     settings.minDistanceKmToEnableReprojection =
         VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar.Get();
     settings.reprojectionBoxConstraint =
         VolumetricRenderTargetReprojectionBoxConstraintVar.Get() != 0;
+    settings.minDistanceKmToDisableDisocclusion =
+        VolumetricRenderTargetMinDistanceKmToDisableDisocclusionVar.Get();
     settings.shadowMap = VolumetricCloudShadowMapVar.Get() != 0;
     settings.shadowMapSnapLength = VolumetricCloudShadowMapSnapLengthVar.Get();
     settings.shadowMapSnapToPixelGrid = VolumetricCloudShadowMapSnapToPixelGridVar.Get() != 0;
@@ -1045,6 +1933,9 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.skyAoTraceSampleCount =
         static_cast<uint32>(VolumetricCloudSkyAoTraceSampleCountVar.Get());
     settings.skyAoFiltering = VolumetricCloudSkyAoFilteringVar.Get() != 0;
+    settings.skyCaptureResolutionDivider =
+        static_cast<uint32>(SkyLightCloudResolutionDividerVar.Get());
+    settings.skyCaptureShadowFromOpaque = SkyLightShadowFromOpaqueVar.Get() != 0;
     return settings;
 }
 
@@ -1098,6 +1989,10 @@ bool DBufferDecalsSetting() noexcept {
     return renderer_settings_detail::DBufferDecalsVar.Get() != 0;
 }
 
+bool SupportPrimitiveAlphaHoldoutSetting() noexcept {
+    return renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar.Get() != 0;
+}
+
 uint32 MsaaCountSetting() noexcept {
     return static_cast<uint32>(renderer_settings_detail::MsaaCountVar.Get());
 }
@@ -1108,6 +2003,22 @@ RenderPath RenderPathSetting() noexcept {
 
 bool TemporalUpsamplingSetting() noexcept {
     return renderer_settings_detail::TemporalUpsamplingVar.Get() != 0;
+}
+
+TemporalUpscalerMethod TemporalUpscalerSetting() noexcept {
+    return static_cast<TemporalUpscalerMethod>(renderer_settings_detail::TemporalUpscalerVar.Get());
+}
+
+UpscalerQualityMode UpscalerQualitySetting() noexcept {
+    return static_cast<UpscalerQualityMode>(renderer_settings_detail::UpscalerQualityVar.Get());
+}
+
+float FsrSharpnessSetting() noexcept {
+    return renderer_settings_detail::FsrSharpnessVar.Get();
+}
+
+bool PropagateAlphaSetting() noexcept {
+    return renderer_settings_detail::PropagateAlphaVar.Get() != 0;
 }
 
 float ScreenPercentageSetting() noexcept {
@@ -1169,6 +2080,25 @@ bool SubsurfaceBurleyBilateralNormalSetting() noexcept {
 
 uint32 MaxAnisotropySetting() noexcept {
     return static_cast<uint32>(renderer_settings_detail::MaxAnisotropyVar.Get());
+}
+
+bool SparseVolumeTextureSetting() noexcept {
+    return renderer_settings_detail::SparseVolumeTextureVar.Get() != 0;
+}
+
+SparseVolumeTextureStreamingSettings SparseVolumeTextureStreamingSetting() noexcept {
+    using namespace renderer_settings_detail;
+    SparseVolumeTextureStreamingSettings settings;
+    settings.forceBlockingRequests = SvtStreamingForceBlockingRequestsVar.Get() != 0;
+    settings.emptyPhysicalTileTextures = SvtStreamingEmptyPhysicalTileTexturesVar.Get() != 0;
+    settings.maxPendingRequests = static_cast<uint32>(SvtStreamingMaxPendingRequestsVar.Get());
+    settings.requestSizeKiB = SvtStreamingRequestSizeVar.Get();
+    settings.bandwidthLimitMiB = SvtStreamingBandwidthLimitVar.Get();
+    settings.instanceCleanupThreshold = SvtStreamingInstanceCleanupThresholdVar.Get();
+    settings.instanceWindowSize = SvtStreamingInstanceWindowSizeVar.Get();
+    settings.forceEstimateFrameRate = SvtStreamingForceEstimateFrameRateVar.Get() != 0;
+    settings.requestSizeGranularity = SvtStreamingRequestSizeGranularityVar.Get();
+    return settings;
 }
 
 graphics::SamplerDesc MaterialSharedSamplerDesc(graphics::AddressMode address) noexcept {

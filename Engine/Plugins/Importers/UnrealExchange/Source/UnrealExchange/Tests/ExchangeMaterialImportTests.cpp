@@ -315,7 +315,8 @@ TEST(UnrealExchangeMaterial_Instance) {
               tool.Out("traitOverrides.displacementMagnitude=7") &&
               tool.Out("traitOverrides.displacementCenter=0.25") &&
               tool.Out("traitOverrides.blendableLocation=ScreenSpaceReflectionInput") &&
-              tool.Out("--unset=traitOverrides.blendMode") &&
+              // BLEND_AlphaHoldout은 AlphaHoldout이다(렌더러 46장 HO4 — 8.8절 3번).
+              tool.Out("traitOverrides.blendMode=AlphaHoldout") &&
               tool.Out("staticSwitchOverrides[0].value=true") &&
               tool.Out("lightBakeOverrides.emissiveBoost=3") &&
               tool.Out("--unset=lightBakeOverrides.diffuseBoost") &&

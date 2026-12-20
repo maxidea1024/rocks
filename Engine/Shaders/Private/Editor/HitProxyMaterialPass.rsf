@@ -1,0 +1,29 @@
+// 마스크·양면·WPO·PDO 머티리얼의 편집 hit proxy·선택 깊이 pass다(머티리얼 셰이더 타입 HitProxyMaterialVertex·
+// HitProxyMaterialPixel·EditorSelectionMaterialPixel — Docs/Design/Renderer 49.4·49.5절 SP-RN2). UE는 이런
+// 머티리얼을 자기 셰이더로 그린다(정점 변형·마스크 버림이 남는다 — SceneHitProxyRendering.cpp:840–884). 경로를
+// 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Editor/EditorPickCommon.rsh"
+
+VertexInputVaryings HitProxyMaterialVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+// 마스크면 버리고 GPU Scene 행 + 1을 쓴다.
+float4 HitProxyMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+#if MATERIAL_USES_OPACITY_MASK
+    MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
+#endif
+    return EditorHitProxyColor(varyings.instanceIndex);
+}
+
+// 마스크면 버리고 선택 코드를 쓴다.
+float4 EditorSelectionMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+#if MATERIAL_USES_OPACITY_MASK
+    MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
+#endif
+    return EditorSelectionCodeColor(varyings.instanceIndex);
+}

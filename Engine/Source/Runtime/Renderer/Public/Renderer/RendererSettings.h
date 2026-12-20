@@ -3,12 +3,15 @@
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <GraphicsTypes/Sampler.h>
+#include <RenderData/PostSettings.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLightTimeSlice.h>
+#include <Renderer/SparseVolumeTextureStreamingSettings.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/TerrainRenderSettings.h>
 #include <Renderer/VolumetricCloud.h>
@@ -40,6 +43,24 @@
 // - render.temporal_aa.upsampling(실행 중 변경, 0·1, 기본 1): 호스트 장면 view의 TAA 방식이다
 //   (29.9절 RS6d2 — UE r.TemporalAA.Upsampling). 1은 MainUpsampling(출력 크기), 0은 Main(render
 //   크기) 뒤 spatial upscale이다. 호스트가 PostSettings::temporalUpsampling에 준다.
+// - render.temporal_upscaler(실행 중 변경, 0–3, 기본 0): 호스트 장면 view의 TemporalAA 자리
+//   업스케일러다(50.5절 UP1 — 0 내장, 1 FSR, 2 DLSS, 3 XeSS, UE plugin r.FidelityFX.FSR3.Enabled·
+//   r.NGX.DLSS.Enable 대응). 쓸 수 없으면 내장 TAA와 Warning 한 번이다. 호스트가
+//   PostSettings::temporalUpscaler에 준다.
+// - render.upscaler_quality(실행 중 변경, 0–5, 기본 0): 외부 업스케일러 품질 모드다(0 Custom —
+//   render.screen_percentage, 1 NativeAA, 2 Quality, 3 Balanced, 4 Performance, 5
+//   UltraPerformance). 호스트가 PostSettings::upscalerQuality에 주고 Custom이 아니면 그 비율로
+//   render 크기를 정한다.
+// - render.fsr.sharpness(실행 중 변경, 0–1, 기본 0): FSR RCAS 세기다(50.6절 UP2d — UE
+//   r.FidelityFX.FSR3.Sharpness). 0이면 RCAS를 끄고 사슬 tone map sharpen만 둔다. 호스트가
+//   PostSettings::upscalerSharpness에 준다.
+// - render.post_processing.propagate_alpha(실행 중 변경, 0·1, 기본 0): 장면 색 알파(배경 보임)를
+//   TAA·tone map·FXAA·upscale을 거쳐 출력 알파로 넘긴다(46.4절 HO1 — UE
+//   r.PostProcessing.PropagateAlpha). 0이면 출력 알파는 1이다. 호스트가
+//   PostSettings::propagateAlpha에 준다.
+// - render.deferred.support_primitive_alpha_holdout(Boot, 0·1, 기본 0): holdout 인스턴스가 알파를
+//   전파하는 view에서 장면을 뚫는다(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout).
+//   호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
 // - render.subsurface.transmittance_distance(실행 중 변경, m, 0.05–1, 기본 0.15): Subsurface 모델의
 //   subsurface 색을 이 거리의 투과율로 본다(32.3절 RS9a1 — UE
 //   r.SSS.SubSurfaceColorAsTansmittanceAtDistance). 호스트가
@@ -105,6 +126,17 @@ inline constexpr int32 DefaultTextureQualityLevel = 3;
 // RendererLaneScenes::SetMaxAnisotropy에 준다(CVar snapshot이 있는 스레드).
 ROCKS_RENDERER_API uint32 MaxAnisotropySetting() noexcept;
 
+// 설정 render.sparse_volume_texture 값이다(0·1, 기본 1 — Renderer 48.8절 4, UE
+// r.SparseVolumeTexture). 게임 lane에서 읽어 RendererLaneScenes::SetSparseVolumeTexturesEnabled에
+// 준다.
+ROCKS_RENDERER_API bool SparseVolumeTextureSetting() noexcept;
+
+// 설정 render.sparse_volume_texture.streaming.* 값이다(Renderer 48.9절 9 — UE
+// r.SparseVolumeTexture.Streaming.*). 게임 lane에서 읽어
+// RendererLaneScenes::SetSparseVolumeTextureStreamingSettings에 준다.
+ROCKS_RENDERER_API SparseVolumeTextureStreamingSettings
+SparseVolumeTextureStreamingSetting() noexcept;
+
 // 머티리얼 공유 샘플러(SharedWrapSampler·SharedClampSampler) desc다(33.2절). 필터는 World 텍스처
 // 그룹 값 AnisotropicPoint(다섯 target profile 공통 — UE 기본 World 그룹), maxAnisotropy 0(장치
 // 기본 — render.max_anisotropy), 세 축 주소는 address다. view mip bias는 머티리얼 셰이더가 이미
@@ -125,6 +157,10 @@ ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
 // RendererGpuDesc::dbufferDecals에 준다.
 ROCKS_RENDERER_API bool DBufferDecalsSetting() noexcept;
 
+// 설정 render.deferred.support_primitive_alpha_holdout 값이다(등록 전이면 기본값 — 끔, 46.5절
+// HO2). 호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
+ROCKS_RENDERER_API bool SupportPrimitiveAlphaHoldoutSetting() noexcept;
+
 // 설정 render.msaa_count 값이다(등록 전이면 기본값 1 — 1·2·4). RendererGpuDesc::msaaSampleCount에
 // 준다.
 ROCKS_RENDERER_API uint32 MsaaCountSetting() noexcept;
@@ -137,6 +173,18 @@ ROCKS_RENDERER_API float ScreenPercentageSetting() noexcept;
 
 // 설정 render.temporal_aa.upsampling 값이다(등록 전이면 기본값 — MainUpsampling).
 ROCKS_RENDERER_API bool TemporalUpsamplingSetting() noexcept;
+
+// 설정 render.temporal_upscaler·render.upscaler_quality 값이다(등록 전이면 기본값 — Builtin·
+// Custom).
+ROCKS_RENDERER_API TemporalUpscalerMethod TemporalUpscalerSetting() noexcept;
+ROCKS_RENDERER_API UpscalerQualityMode UpscalerQualitySetting() noexcept;
+
+// 설정 render.fsr.sharpness 값이다(0–1, 등록 전이면 기본값 0 — 끔).
+ROCKS_RENDERER_API float FsrSharpnessSetting() noexcept;
+
+// 설정 render.post_processing.propagate_alpha 값이다(등록 전이면 기본값 — 끔, 46.4절 HO1). 호스트가
+// PostSettings::propagateAlpha에 준다.
+ROCKS_RENDERER_API bool PropagateAlphaSetting() noexcept;
 
 // 설정 render.subsurface.transmittance_distance 값이다(m, 등록 전이면 기본값 0.15 — 범위는
 // RenderData/ViewDesc.h). 호스트가 ViewDesc::subsurfaceTransmittanceDistance에 준다.
@@ -206,6 +254,10 @@ ROCKS_RENDERER_API bool SkyAtmosphereSampleLightShadowmapSetting() noexcept;
 
 // 볼륨 구름 설정(render.volumetric_cloud.* — Renderer 44.5a절 VC1)이다.
 ROCKS_RENDERER_API VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept;
+
+// 이종 볼륨 설정(render.heterogeneous_volumes.* — Renderer 47.5a절 HV1)이다. enabled는
+// render.heterogeneous_volumes ∧ .allowed다.
+ROCKS_RENDERER_API HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept;
 
 // whole-scene 그림자 캐시 설정(render.shadow.cache_whole_scene·whole_scene_cache_mb·csm_caching —
 // Renderer 43.5c절 BW3a·43.5d절 BW3b)이다. RendererDesc::shadows.cache에 준다.

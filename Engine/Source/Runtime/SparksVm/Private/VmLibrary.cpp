@@ -1,6 +1,7 @@
 #include "VmLibrary.h"
 
 #include <Platform/Memory.h>
+#include <SparksVm/VmSession.h>
 
 #include "VmArithmetic.h"
 
@@ -466,8 +467,16 @@ Allocator& VmLibrary::AllocatorOf(VmLibraryContext& context) noexcept {
 }
 
 void VmLibrary::Log(VmLibraryContext& context, VmLogLevel level, StringView message) noexcept {
-    // 로그 글자는 실행 하나에 상한이 있다(리뷰 B4 — 넘는 기록은 빠진 기록으로 센다).
     VmExecution& execution = *context.execution;
+    // host가 받으면 실행 기록에 남기지 않는다(ScriptRuntime 48장 lg-D1). 초기값 캡처 중(실패한
+    // Assert만 여기 온다)에는 host를 부르지 않는다(33장 캡처 중 host 호출 금지 — lg-D5).
+    VmHost* host = execution.link_ != nullptr ? execution.link_->Host() : nullptr;
+    if (host != nullptr && !execution.HostCallsBlocked() &&
+        host->OnScriptLog(LogSite(context), level, message)) {
+        return;
+    }
+
+    // 로그 글자는 실행 하나에 상한이 있다(리뷰 B4 — 넘는 기록은 빠진 기록으로 센다).
     if (execution.logText_.Size() + message.ByteCount() > VmMaxLogBytes) {
         ++execution.droppedLogs_;
         return;
@@ -486,6 +495,30 @@ void VmLibrary::Log(VmLibraryContext& context, VmLogLevel level, StringView mess
         static_cast<void>(execution.logText_.TryResize(entry.offset));
         ++execution.droppedLogs_;
     }
+}
+
+VmLogSite VmLibrary::LogSite(const VmLibraryContext& context) noexcept {
+    // `CALLL`의 위치다(lg-D2 — NoteIgnored와 같은 출처). frame이 없거나 위치 표 밖이면 기본값.
+    const VmExecution& execution = *context.execution;
+    VmLogSite site;
+    site.instance = execution.session_ != nullptr ? execution.session_->CurrentViewer() : 0;
+    if (execution.frames_.IsEmpty() || execution.module_ == nullptr) {
+        return site;
+    }
+
+    const uint32 function = execution.frames_[execution.frames_.Size() - 1].function;
+    const uint32 first = execution.module_->functions[function].firstWord;
+    site.module = execution.link_;
+    site.function = function;
+    if (context.word != NoBytecodeIndex && context.word >= first) {
+        site.address = context.word - first;
+    }
+
+    if (context.word < execution.module_->locations.Size()) {
+        site.location = execution.module_->locations[context.word];
+    }
+
+    return site;
 }
 
 bool VmLibrary::Capturable(StringView name) noexcept {
@@ -521,7 +554,7 @@ const char* VmLogLevelName(VmLogLevel level) noexcept {
     return "?";
 }
 
-VmFaultKind VmExecution::CallLanguage(uint32 ref, const Banks& window, uint64 budget,
+VmFaultKind VmExecution::CallLanguage(uint32 ref, const Banks& window, uint64 budget, uint32 word,
                                       ErrorCode& error) noexcept {
     // 묶음은 링크가 만들었다(SparksVm 6.1절 — 언어 함수 참조마다 하나). 묶음이 없는 참조는 host가
     // 없어 묶지 않은 host 언어 함수다(V5). host가 묶은 것은 dispatch가 CallHost로 보낸다.
@@ -543,6 +576,7 @@ VmFaultKind VmExecution::CallLanguage(uint32 ref, const Banks& window, uint64 bu
     context.r = window.r;
     context.b = window.b;
     context.budget = budget;
+    context.word = word;
     const VmFaultKind fault = binding.function(context);
     error = context.error;
     return fault;
