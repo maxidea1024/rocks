@@ -17,6 +17,7 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[SkinDataSlot] = "sceneResources_skinData";
     names.bufferViews[MorphDeltasSlot] = "sceneResources_morphDeltas";
     names.bufferViews[ClothVerticesSlot] = "sceneResources_clothVertices";
+    names.bufferViews[TerrainDataSlot] = "sceneResources_terrainData";
     return names;
 }
 
@@ -30,8 +31,35 @@ bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept 
            name == material::SharedClampSamplerName;
 }
 
+bool IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) noexcept {
+    const StringView name = resource.name;
+    return name == TerrainHeightmapName || name == TerrainHeightmapSamplerName;
+}
+
+bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
+    return IsMaterialResource(resource) || IsTerrainHeightmapResource(resource);
+}
+
 uint32 SlotOrNone(Result<uint32> slot) noexcept {
     return slot ? slot.Value() : NoMaterialBindingSlot;
+}
+
+TerrainBindingSlots FindTerrainBindingSlots(const shader::ShaderBindingLayout& vertex,
+                                            const shader::ShaderBindingLayout& pixel) noexcept {
+    static_assert(NoTerrainBindingSlot == NoMaterialBindingSlot,
+                  "terrain and material binding slots share the none marker");
+    static_assert(TerrainBindingStageCount == MaterialStageCount,
+                  "terrain binding stages follow the material stages");
+    const shader::ShaderBindingLayout* stages[TerrainBindingStageCount] = {&vertex, &pixel};
+    TerrainBindingSlots slots;
+    for (uint32 stage = 0; stage < TerrainBindingStageCount; ++stage) {
+        slots.textures[stage] =
+            SlotOrNone(graphics::FindTextureSlot(*stages[stage], TerrainHeightmapName));
+        slots.samplers[stage] =
+            SlotOrNone(graphics::FindSamplerSlot(*stages[stage], TerrainHeightmapSamplerName));
+    }
+
+    return slots;
 }
 
 // 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는

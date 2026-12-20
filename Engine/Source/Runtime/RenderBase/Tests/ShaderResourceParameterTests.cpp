@@ -10,10 +10,10 @@
 #include <stdio.h>
 #include <string.h>
 
-// 생성 파라미터 구조체 표의 자원 지도와 묶음 시험이다(Docs/Design/ShaderSystem 16.2절 SSD64·SSD66
+// 생성 파라미터 구조체 테이블의 자원 지도와 묶음 시험이다(Docs/Design/ShaderSystem 16.2절 SSD64·SSD66
 // 1): 바인딩 layout v5의 (구조체 identity, 멤버 오프셋)으로 찾기(이름이 달라도 맞음), 짝
-// 샘플러·공유 샘플러·쓰지 않는 멤버(자리 없음)·멤버가 아닌 쓰기 자원(지도 밖), 음성(생성 표
-// 아님·멤버 아닌 자원· 다른 구조체·같은 오프셋의 다른 종류·이름 표 밖 버퍼 view),
+// 샘플러·공유 샘플러·쓰지 않는 멤버(자리 없음)·멤버가 아닌 쓰기 자원(지도 밖), 음성(생성 테이블
+// 아님·멤버 아닌 자원· 다른 구조체·같은 오프셋의 다른 종류·이름 테이블 밖 버퍼 view),
 // ParameterBatch::SetParameters의 장치 멤버 값·짝 샘플러 override·그래프 멤버 건너뜀과 Apply가 낸
 // 장치 호출.
 using namespace rocks;
@@ -59,8 +59,8 @@ ShaderBindingResource Bound(ShaderResourceKind kind, uint16 slot, const char* na
     return resource;
 }
 
-// scene_depth의 slot이다. Vulkan binding은 종류를 이어 매겨 텍스처 slot이 이름 표 상한과 같거나 클
-// 수 있다(이름 표 slot은 버퍼 view·쓰기 자원만이다).
+// scene_depth의 slot이다. Vulkan binding은 종류를 이어 매겨 텍스처 slot이 이름 테이블 상한과 같거나 클
+// 수 있다(이름 테이블 slot은 버퍼 view·쓰기 자원만이다).
 constexpr uint16 DepthSlot = static_cast<uint16>(graphics::MaxPipelineNamedSlots);
 
 // PS: cbuffer(지도 밖), albedo(셰이더 철자를 일부러 다르게)·짝, codes, lights(typed), scene_depth와
@@ -204,7 +204,7 @@ TEST(RenderBase_ShaderResourceMapFromGeneratedTable) {
           value.PlacementsOf(albedo)[0].slot == 0);
     CHECK(value.PlacementsOf(pair)[0].slot == 0);
     CHECK(value.PlacementsOf(EntryOf(value, "codes"))[0].component == ShaderComponentType::Uint);
-    // 버퍼 view는 이름 표 slot이다.
+    // 버퍼 view는 이름 테이블 slot이다.
     const usize lights = EntryOf(value, "lights");
     CHECK(value.Table()[lights].kind == ResourceParameterKind::BufferView &&
           value.PlacementsOf(lights)[0].slot == 0);
@@ -227,7 +227,7 @@ TEST(RenderBase_ShaderResourceMapFromGeneratedTable) {
     CHECK(StringView(ResourceParameterKindName(ResourceParameterKind::WritableBuffer)) ==
           "WritableBuffer");
 
-    // 손으로 쓴 표(identity 없음)는 생성 표 경로가 아니다.
+    // 손으로 쓴 테이블(identity 없음)는 생성 테이블 경로가 아니다.
     const ShaderParameterLayout handWritten(MaterialLayout.name, false, MaterialLayout.totalBytes,
                                             MaterialLayout.members);
     CHECK(ShaderResourceMap::Build(Allocator_(), handWritten, layouts, stages.names, &reason)
@@ -260,7 +260,19 @@ TEST(RenderBase_ShaderResourceMapFromGeneratedTable) {
         CHECK(strstr(reason, "differ in kind") != nullptr);
     }
 
-    // 버퍼 view가 이름 표에 없음.
+    // 이름 테이블 마지막 slot(15 — Renderer 45.2.10절 TNR1b3b0)도 그 slot으로 둔다.
+    {
+        Stages other;
+        other.names.bufferViews[0] = StringView();
+        other.names.bufferViews[graphics::MaxPipelineNamedSlots - 1] = "lights";
+        const ShaderBindingLayout* list[] = {&other.pixel};
+        auto high = ShaderResourceMap::Build(Allocator_(), MaterialLayout, list, other.names);
+        REQUIRE(high);
+        CHECK(high.Value().PlacementsOf(EntryOf(high.Value(), "lights"))[0].slot ==
+              graphics::MaxPipelineNamedSlots - 1);
+    }
+
+    // 버퍼 view가 이름 테이블에 없음.
     {
         Stages other;
         other.names.bufferViews[0] = StringView();
@@ -368,7 +380,7 @@ TEST(RenderBase_ParameterBatchSetsGeneratedParameters) {
     CHECK(batch.SetParameters(&values, other).Error() == ErrorCode::InvalidArgument);
     CHECK(batch.SetParameters(nullptr, MaterialLayout).Error() == ErrorCode::InvalidArgument);
 
-    // 손으로 쓴 표 지도의 묶음은 구조체를 받지 않는다.
+    // 손으로 쓴 테이블 지도의 묶음은 구조체를 받지 않는다.
     constexpr ResourceParameter table[] = {{"codes", ResourceParameterKind::Texture}};
     ShaderBindingLayout plain(Allocator_());
     plain.stage = ShaderStagePixel;
