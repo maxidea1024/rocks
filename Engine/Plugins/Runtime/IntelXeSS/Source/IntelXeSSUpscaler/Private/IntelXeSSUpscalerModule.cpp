@@ -25,7 +25,8 @@ CreateXeSSUpscaler(Allocator& allocator, graphics::Device& device) noexcept {
 }
 
 // IntelXeSSUpscaler 모듈의 진입점이다(Docs/Design/Renderer 50.8절 UP4d, ModuleLoader 3.2절). 시작
-// 때(PostConfigInit) 호스트가 올린 업스케일러 등록부에 XeSS 공장을, Vulkan 확장 요청 등록부에 XeSS
+// 때(Default — 엔진 묶음, Renderer 뒤. 화면 장치는 Engine::Initialize 뒤에 만든다) 호스트가 올린
+// 업스케일러 등록부에 XeSS 공장을, Vulkan 확장 요청 등록부에 XeSS
 // 확장·기능 provider를 넣는다. libxess.dll은 처음 쓸 때 연다(provider 질의 또는 공장 — 없으면
 // 공장이 쓸 수 없음 어댑터를 내고 고르기가 Unsupported Warning). 공장·provider·만든 어댑터의 코드가
 // 이 모듈 안에 있으므로 실행 중 해제를 거부한다.

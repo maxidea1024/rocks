@@ -10,7 +10,7 @@
     {
       "name": "NvidiaDlssUpscaler",
       "type": "Runtime",
-      "loadingPhase": "PostConfigInit",
+      "loadingPhase": "Default",
       "platforms": ["Windows"]
     }
   ],

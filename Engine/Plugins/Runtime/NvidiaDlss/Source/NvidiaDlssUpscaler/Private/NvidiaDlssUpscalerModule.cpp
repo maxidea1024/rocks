@@ -25,7 +25,8 @@ CreateDlssUpscaler(Allocator& allocator, graphics::Device& device) noexcept {
 }
 
 // NvidiaDlssUpscaler 모듈의 진입점이다(Docs/Design/Renderer 50.7절 UP3c·UP3d, ModuleLoader 3.2절).
-// 시작 때(PostConfigInit — 설정 봉인 뒤) 신원을 읽고, 호스트가 올린 업스케일러 등록부에 Dlss
+// 시작 때(Default — 엔진 묶음, Renderer 뒤. 설정은 봉인됐고 화면 장치는 Engine::Initialize 뒤에
+// 만든다) 신원을 읽고, 호스트가 올린 업스케일러 등록부에 Dlss
 // 공장을, Vulkan 확장 요청 등록부에 NGX 확장 provider를 넣는다(신원이 없으면 provider는 넣지 않고
 // 공장은 쓸 수 없음 어댑터를 낸다 — 고르기가 Unsupported Warning). 공장·provider·만든 어댑터의
 // 코드가 이 모듈 안에 있으므로 실행 중 해제를 거부한다.
