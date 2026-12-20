@@ -27,6 +27,15 @@ constexpr float AlwaysTrueHigh = 2.0f;
 constexpr Guid PendingNode{0x16A2Cu, 1u};
 // 보간 경우의 정점 식 배율이다(비선형 — 표본점에서 바로 계산한 값과 다르다).
 constexpr float InterpolateScale = 3.0f;
+// Preview 성분 수(네 성분 경우의 폭)다.
+constexpr uint8 PreviewComponents = 4;
+// Constant 경우의 값(서로 다른 부호·크기 — 2의 거듭제곱 분모라 정확)이다.
+constexpr float ConstantValues[PreviewComponents] = {0.25f, -1.5f, 3.0f, 0.125f};
+// Swizzle 경우의 성분 순서(성분마다 다른 자리)다.
+constexpr uint8 SwizzleOrder[PreviewComponents] = {3, 1, 0, 2};
+// TexCoord 경우의 채널 둘(버퍼 칸 1의 zw·칸 3의 xy — 첫 칸 밖 채널)이다.
+constexpr uint32 TexCoordFirstChannel = 3;
+constexpr uint32 TexCoordSecondChannel = 6;
 
 // Double 피연산자 위치를 양수 offset으로 둔다(Double → UInt Convert가 정의된 범위).
 void FillPositiveWorld(const WarpCase& item, WarpInputs& inputs) noexcept {
@@ -43,19 +52,17 @@ void FillPositiveWorld(const WarpCase& item, WarpInputs& inputs) noexcept {
 
 material::IrValueId BuildConstant(WarpCaseBuilder& b, const WarpCase& item) noexcept {
     (void)item;
-    const float values[] = {0.25f, -1.5f, 3.0f, 0.125f};
-    return b.FloatVector(values, 4);
+    return b.FloatVector(ConstantValues, PreviewComponents);
 }
 
 material::IrValueId BuildSplat(WarpCaseBuilder& b, const WarpCase& item) noexcept {
     (void)item;
-    return b.Take(b.Ir().Splat(b.Operand(0, 1), 4));
+    return b.Take(b.Ir().Splat(b.Operand(0, 1), PreviewComponents));
 }
 
 material::IrValueId BuildSwizzle(WarpCaseBuilder& b, const WarpCase& item) noexcept {
     (void)item;
-    const uint8 components[] = {3, 1, 0, 2};
-    return b.Take(b.Ir().Swizzle(b.Operand(0, 4), components));
+    return b.Take(b.Ir().Swizzle(b.Operand(0, PreviewComponents), SwizzleOrder));
 }
 
 material::IrValueId BuildAppend(WarpCaseBuilder& b, const WarpCase& item) noexcept {
@@ -66,8 +73,7 @@ material::IrValueId BuildAppend(WarpCaseBuilder& b, const WarpCase& item) noexce
 // parameter = 대상 종류(IrScalar)다.
 material::IrValueId BuildConvert(WarpCaseBuilder& b, const WarpCase& item) noexcept {
     const material::IrValueId source = b.Typed(0, item.components, item.scalar);
-    return b.Pack(b.Take(b.Ir().Convert(source, static_cast<IrScalar>(item.parameter))),
-                  item.anchor);
+    return b.Pack(b.Take(b.Ir().Convert(source, static_cast<IrScalar>(item.parameter))));
 }
 
 // parameter가 0이면 스칼라 조건, 1이면 벡터 조건이다(조건은 피연산자 2 > 0).
@@ -76,7 +82,7 @@ material::IrValueId BuildSelect(WarpCaseBuilder& b, const WarpCase& item) noexce
     const material::IrValueId condition = b.Typed(2, conditionComponents, IrScalar::Bool);
     const material::IrValueId x = b.Typed(0, item.components, item.scalar);
     const material::IrValueId y = b.Typed(1, item.components, item.scalar);
-    return b.Pack(b.Take(b.Ir().Select(condition, x, y)), item.anchor);
+    return b.Pack(b.Take(b.Ir().Select(condition, x, y)));
 }
 
 material::IrValueId BuildBranch(WarpCaseBuilder& b, const WarpCase& item) noexcept {
@@ -94,7 +100,8 @@ material::IrValueId BuildPending(WarpCaseBuilder& b, const WarpCase& item) noexc
 
 material::IrValueId BuildTexCoord(WarpCaseBuilder& b, const WarpCase& item) noexcept {
     (void)item;
-    return b.Take(b.Ir().Append(b.TexCoord(3), b.TexCoord(6)));
+    return b.Take(
+        b.Ir().Append(b.TexCoord(TexCoordFirstChannel), b.TexCoord(TexCoordSecondChannel)));
 }
 
 material::IrValueId BuildVertexColor(WarpCaseBuilder& b, const WarpCase& item) noexcept {
@@ -107,8 +114,7 @@ material::IrValueId BuildWorldPosition(WarpCaseBuilder& b, const WarpCase& item)
     const uint8 first = static_cast<uint8>(item.parameter);
     const uint8 swizzle[] = {first, static_cast<uint8>(first + 1)};
     const uint8 count = first + 1 < WarpWorldComponents ? 2 : 1;
-    return b.Pack(b.Take(b.Ir().Swizzle(b.WorldPosition(), Span<const uint8>(swizzle, count))),
-                  item.anchor);
+    return b.Pack(b.Take(b.Ir().Swizzle(b.WorldPosition(), Span<const uint8>(swizzle, count))));
 }
 
 // parameter = 행이다.

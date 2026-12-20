@@ -13,6 +13,9 @@
 #define IGNIS_EVAL_TEXCOORDS 8
 #define IGNIS_EVAL_SIDE 8
 #define IGNIS_EVAL_PIXEL_SLOTS 7
+// UV를 담는 칸 수와 칸 하나의 채널 수(xy·zw)다.
+#define IGNIS_EVAL_TEXCOORD_SLOTS 4
+#define IGNIS_EVAL_SLOT_CHANNELS 2
 #define IGNIS_EVAL_VERTEX_COLOR_SLOT 4
 #define IGNIS_EVAL_WORLD_TILE_SLOT 5
 #define IGNIS_EVAL_WORLD_OFFSET_SLOT 6
@@ -119,15 +122,15 @@ IgnisEvalTargets IgnisEvalPixel(IgnisEvalVarying varying) {
     const uint base = pixel * IGNIS_EVAL_PIXEL_SLOTS;
 
 #if IGNIS_EVAL_TEXCOORD_SOURCE
-    const float4 packed[4] = {varying.customizedUvs0, varying.customizedUvs1,
+    const float4 packed[IGNIS_EVAL_TEXCOORD_SLOTS] = {varying.customizedUvs0, varying.customizedUvs1,
                               varying.customizedUvs2, varying.customizedUvs3};
 #else
-    const float4 packed[4] = {ignisEvalPixels[base], ignisEvalPixels[base + 1],
+    const float4 packed[IGNIS_EVAL_TEXCOORD_SLOTS] = {ignisEvalPixels[base], ignisEvalPixels[base + 1],
                               ignisEvalPixels[base + 2], ignisEvalPixels[base + 3]};
 #endif
-    for (uint slot = 0; slot < 4; ++slot) {
-        MaterialPassTexCoords[slot * 2] = packed[slot].xy;
-        MaterialPassTexCoords[slot * 2 + 1] = packed[slot].zw;
+    for (uint slot = 0; slot < IGNIS_EVAL_TEXCOORD_SLOTS; ++slot) {
+        MaterialPassTexCoords[slot * IGNIS_EVAL_SLOT_CHANNELS] = packed[slot].xy;
+        MaterialPassTexCoords[slot * IGNIS_EVAL_SLOT_CHANNELS + 1] = packed[slot].zw;
     }
 
     MaterialInputs inputs = (MaterialInputs)0;

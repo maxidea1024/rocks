@@ -73,6 +73,10 @@ constexpr uint32 MaxResults = 16;
 constexpr uint32 MismatchReportLimit = 4;
 // 텍셀 중심 오프셋이다(u = (x + 0.5) / 8).
 constexpr float TexelCenter = 0.5f;
+// 0에서 먼 쪽 반올림의 반 칸이다(정수 경우 입력을 정수로 맞춘다).
+constexpr float RoundingHalf = 0.5f;
+// 그리는 셰이더 단계 수(정점·픽셀)다.
+constexpr uint32 StageCount = 2;
 // 의사 난수 섞기 상수다(32 bit 정수 hash — splitmix 계열).
 constexpr uint32 HashPixelPrime = 0x9E3779B1u;
 constexpr uint32 HashSlotPrime = 0x85EBCA77u;
@@ -122,7 +126,7 @@ float Unit(uint32 seed, uint32 pixel, uint32 slot) noexcept {
 }
 
 float RoundToInteger(float value) noexcept {
-    const float shifted = value < 0.0f ? value - TexelCenter : value + TexelCenter;
+    const float shifted = value < 0.0f ? value - RoundingHalf : value + RoundingHalf;
     return static_cast<float>(static_cast<int64>(shifted));
 }
 
@@ -477,6 +481,15 @@ uint32 BakeMaterialWarpHarness::Prepare(Span<const WarpCase> cases) noexcept {
             !written || !generated.succeeded) {
             report("source generation failed",
                    written ? ErrorCode::InvalidArgument : written.Error());
+            for (const nodegraph::GraphDiagnostic& diagnostic : generated.diagnostics.items) {
+                fprintf(stderr, "    severity %u code %u: %.*s\n",
+                        static_cast<unsigned>(diagnostic.severity),
+                        static_cast<unsigned>(diagnostic.code),
+                        static_cast<int>(diagnostic.message.ByteCount()),
+                        diagnostic.message.Data());
+            }
+
+            DumpFailure(item.name, generated.text.View());
             ++failures;
             continue;
         }
@@ -721,13 +734,13 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
         }
 
         // 셰이더·layout·파이프라인이다.
-        graphics::ShaderHandle shaders[2];
-        shader::ShaderBindingLayout layouts[2] = {shader::ShaderBindingLayout(allocator_),
-                                                  shader::ShaderBindingLayout(allocator_)};
+        graphics::ShaderHandle shaders[StageCount];
+        shader::ShaderBindingLayout layouts[StageCount] = {shader::ShaderBindingLayout(allocator_),
+                                                           shader::ShaderBindingLayout(allocator_)};
         const graphics::ShaderStage deviceStages[] = {graphics::ShaderStage::Vertex,
                                                       graphics::ShaderStage::Pixel};
         bool made = true;
-        for (uint32 stage = 0; stage < 2 && made; ++stage) {
+        for (uint32 stage = 0; stage < StageCount && made; ++stage) {
             graphics::ShaderCodeDesc code;
             code.kind = graphics::ShaderCodeKind::Dxil;
             code.stage = deviceStages[stage];
@@ -831,7 +844,7 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
         graphics::CommandContext& commands = *begun.Value();
         commands.SetPipeline(pipeline.Value());
         commands.SetBufferView(0, view.Value());
-        for (uint32 stage = 0; stage < 2; ++stage) {
+        for (uint32 stage = 0; stage < StageCount; ++stage) {
             const shader::ShaderBindingLayout& layout = layouts[stage];
             if (auto slot = graphics::FindConstantBufferSlot(layout, ConstantsName)) {
                 commands.SetConstantBuffer(deviceStages[stage], slot.Value(),

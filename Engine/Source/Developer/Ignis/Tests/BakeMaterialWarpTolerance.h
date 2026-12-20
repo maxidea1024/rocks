@@ -8,7 +8,8 @@
 //
 // 값의 묶음(14.9.2절 "값의 뜻"):
 // - (a) D3D11.3 정밀도가 정해진 DXIL 연산: 더하기·빼기·곱하기·비교·정수·bit·Convert·floor류·
-//   min·max는 0이고, 나누기·rcp·rsqrt·sqrt·exp2·log2·sin·cos는 functional spec 3.1절 값이다.
+//   min·max는 0이고, 나누기·rsqrt·sqrt·exp2·log2·sin·cos는 functional spec 3.1절 값이다.
+//   Reciprocal은 원문이 (1.0 / x)라 나누기다(DXIL에 rcp가 없다 — 개정 40).
 // - (b) DXC 전개와 곱한 뒤 더하기(축약 여부를 드라이버가 정한다): 전개식에 (a) 오차를 전파한
 // 값이다.
 // - (c) 드라이버가 값을 정하는 연산: WARP에서 잰 오차에 여유를 둔 값이다.
@@ -24,9 +25,8 @@ struct WarpTolerance {
 
 // (a) 오차 0이다(정확한 연산 — 담기 연산도 정확하다).
 inline constexpr WarpTolerance WarpExact{};
-// (a) 나누기(2.5 ulp)·rcp(1 ulp)·rsqrt(2 ulp)·sqrt(3 ulp — 위쪽으로 둔다)·exp2(3 ulp)다.
+// (a) 나누기(2.5 ulp — Reciprocal 포함)·rsqrt(2 ulp)·sqrt(3 ulp — 위쪽으로 둔다)·exp2(3 ulp)다.
 inline constexpr WarpTolerance WarpDivide{3, 0.0f};
-inline constexpr WarpTolerance WarpReciprocal{1, 0.0f};
 inline constexpr WarpTolerance WarpRsqrt{2, 0.0f};
 inline constexpr WarpTolerance WarpSqrt{3, 0.0f};
 inline constexpr WarpTolerance WarpExp2{3, 0.0f};
@@ -40,5 +40,10 @@ inline constexpr WarpTolerance WarpExpanded{64, 1.0e-6f};
 inline constexpr WarpTolerance WarpTranscendentalExpanded{256, 1.0e-5f};
 // (c) 드라이버가 정하는 연산(tan·asin·acos·atan·sinh·cosh·tanh·float %)이다(첫 실행 값에 여유).
 inline constexpr WarpTolerance WarpDriverDefined{4096, 1.0e-4f};
+// (c) Noise LUT 3D(함수 2 — 3D bilinear 표본)다. D3D는 filter 무게를 최소 8 bit subtexel로만
+// 정한다: 축마다 무게 오차 2^-9 × 축 셋 × 이웃 texel 평면 값 차(6 이하) → 표본 한 번 약 0.035,
+// × levels 합(1 + 1/2 + 1/4) × 출력 폭 2 → 0.125다(14.9.7절 "허용 오차", 개정 40 — 첫 실행에서
+// WARP 값을 재어 줄인다).
+inline constexpr WarpTolerance WarpLutVolume{0, 0.125f};
 
 } // namespace rocks::bake_material_warp

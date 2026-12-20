@@ -3,6 +3,7 @@
 #include "BakeMaterialWarpCases.h"
 
 #include <MaterialCompiler/MaterialContextValueType.h>
+#include <MaterialCompiler/MaterialIrType.h>
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialStageMask.h>
@@ -18,6 +19,10 @@ constexpr uint32 PackHalfMask = 0xFFFFu;
 constexpr uint8 PreviewComponents = 4;
 // 성분 둘을 엮어 담는 값의 최대 성분 수다(Int·UInt·Double — 성분 하나가 Preview 두 칸).
 constexpr uint8 MaxInterleavedComponents = 2;
+// Double 담기 기준 A가 고르는 tile 배수의 범위(k = −3…3)와 올림 경계(k − ½)다. |결과| ≤ 3.5
+// tile이면 |결과 − A| ≤ 2^20이라 1/16 단위까지 정확하다(14.9.2절 IG4a2c "Preview에 담기", 개정 40).
+constexpr int32 PackTileReach = 3;
+constexpr double PackTileHalf = 0.5;
 
 // lowering의 문맥 값 빈도 규칙이다(LoweringContext.cpp:599–609 — 정점 기원 값은 Vertex, 픽셀 단계
 // 전용 값은 Pixel, 그 밖은 Instance).
@@ -203,7 +208,7 @@ material::IrValueId WarpCaseBuilder::Interleave(material::IrValueId first,
     return Take(builder_.Append(low, high));
 }
 
-material::IrValueId WarpCaseBuilder::Pack(material::IrValueId value, double anchor) noexcept {
+material::IrValueId WarpCaseBuilder::Pack(material::IrValueId value) noexcept {
     using namespace warp_case_builder_file;
     if (failed_) {
         return material::NoIrValue;
@@ -249,9 +254,24 @@ material::IrValueId WarpCaseBuilder::Pack(material::IrValueId value, double anch
             return Fail(ErrorCode::InvalidArgument);
         }
 
-        const double anchors[MaxInterleavedComponents] = {anchor, anchor};
-        const material::IrValueId base =
-            Take(builder_.DoubleConstant(Span<const double>(anchors, type.components)));
+        // A = 결과에 가장 가까운 tile 배수다: −3 tile에서 시작해 (k − ½) tile 이상이면 k tile로
+        // 올린다(Double 비교·Select는 CPU·GPU bit가 같아 담기가 대조를 흐리지 않는다).
+        const auto splat = [this, &type](double constant) noexcept {
+            const double values[MaxInterleavedComponents] = {constant, constant};
+            return Take(builder_.DoubleConstant(Span<const double>(values, type.components)));
+        };
+
+        material::IrValueId base = splat(-PackTileReach * material::IrDoubleTileSize);
+        for (int32 tile = -PackTileReach + 1; tile <= PackTileReach; ++tile) {
+            const double multiple = static_cast<double>(tile);
+            const material::IrValueId threshold =
+                splat((multiple - PackTileHalf) * material::IrDoubleTileSize);
+            const material::IrValueId reached =
+                Take(builder_.Binary(material::IrOp::GreaterThanOrEquals, value, threshold));
+            base =
+                Take(builder_.Select(reached, splat(multiple * material::IrDoubleTileSize), base));
+        }
+
         const material::IrValueId demoted =
             Take(builder_.Convert(value, material::IrScalar::Float));
         const material::IrValueId relative =
@@ -289,20 +309,20 @@ void WarpCaseBuilder::AddResult(material::IrEntry entry, StringView slot,
 
 material::IrValueId BuildWarpUnary(WarpCaseBuilder& builder, const WarpCase& item) noexcept {
     const material::IrValueId x = builder.Typed(0, item.components, item.scalar);
-    return builder.Pack(builder.Take(builder.Ir().Unary(item.op, x)), item.anchor);
+    return builder.Pack(builder.Take(builder.Ir().Unary(item.op, x)));
 }
 
 material::IrValueId BuildWarpBinary(WarpCaseBuilder& builder, const WarpCase& item) noexcept {
     const material::IrValueId x = builder.Typed(0, item.components, item.scalar);
     const material::IrValueId y = builder.Typed(1, item.components, item.scalar);
-    return builder.Pack(builder.Take(builder.Ir().Binary(item.op, x, y)), item.anchor);
+    return builder.Pack(builder.Take(builder.Ir().Binary(item.op, x, y)));
 }
 
 material::IrValueId BuildWarpTernary(WarpCaseBuilder& builder, const WarpCase& item) noexcept {
     const material::IrValueId x = builder.Typed(0, item.components, item.scalar);
     const material::IrValueId y = builder.Typed(1, item.components, item.scalar);
     const material::IrValueId z = builder.Typed(2, item.components, item.scalar);
-    return builder.Pack(builder.Take(builder.Ir().Ternary(item.op, x, y, z)), item.anchor);
+    return builder.Pack(builder.Take(builder.Ir().Ternary(item.op, x, y, z)));
 }
 
 } // namespace rocks::bake_material_warp

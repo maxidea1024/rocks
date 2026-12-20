@@ -71,9 +71,6 @@ struct WarpCase {
     // 경우 함수가 쓰는 값이다(행 번호, Library 즉시값, 변환 대상 종류 등).
     uint64 parameter = 0;
     uint64 parameter2 = 0;
-    // Double 결과 담기의 기준 상수 A다(Preview 둘째 성분 = Convert(결과 − A) — 14.9.2절 IG4a2c
-    // "Preview에 담기"). 그 경우 입력 근처의 tile 경계 값을 고른다.
-    double anchor = 0.0;
 };
 
 // 묶음마다의 경우 표다(BakeMaterialWarp<묶음>Cases.cpp).

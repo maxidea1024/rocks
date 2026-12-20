@@ -242,7 +242,7 @@ const WarpCase UnaryCases[] = {
      .build = BuildWarpUnary,
      IGNIS_WARP_FLOAT_RANGE(0.01f, 100.0f),
      .components = 4,
-     .tolerance = WarpReciprocal},
+     .tolerance = WarpDivide},
     {.name = "Round.float",
      .op = IrOp::Round,
      .build = BuildWarpUnary,

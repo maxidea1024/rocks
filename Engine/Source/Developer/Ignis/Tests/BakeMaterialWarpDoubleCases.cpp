@@ -8,8 +8,9 @@
 // DoubleFunction이 내는 연산 전부와 AddressDemote(Clamp·Wrap·Mirror)다. DoubleFunction 연산은
 // Negate·Abs·Floor·Ceil·Round·Truncate·Add·Subtract·Multiply·Divide·Min·Max·Select와 비교
 // 여섯이다. 입력은 버퍼 world 위치(tile·offset)와 Double 상수다.
-// 산술은 tile 경계(±1,048,576 cm) 양쪽 값, 비교·Select는 경계에서 떨어진 값이다. 오차는 모두 (b)
-// 묶음이다. Double Frac·Saturate·Sign은 DoubleFunction에 없어 만들지 않는다.
+// 산술은 tile 경계(±1,048,576 cm) 양쪽 값, 비교·Select는 경계에서 떨어진 값이다. 오차는
+// Multiply·Divide만 (b) 묶음이고 나머지는 0이다(CPU가 MaterialDouble.rsh float 식을 그대로 옮겼다 —
+// 개정 40). Double Frac·Saturate·Sign은 DoubleFunction에 없어 만들지 않는다.
 namespace rocks::bake_material_warp {
 
 namespace warp_double_cases_file {
@@ -17,8 +18,7 @@ namespace warp_double_cases_file {
 using material::IrOp;
 using material::IrScalar;
 
-// tile 크기(MaterialDouble.rsh MaterialDoubleTileSize)와 그 반(정규화 경계)이다.
-constexpr double TileSize = 2097152.0;
+// tile 크기(MaterialDouble.rsh MaterialDoubleTileSize)의 반(정규화 경계)이다.
 constexpr float HalfTile = 1048576.0f;
 // 경계 근처 offset의 걸음이다(2^20 아래 float 간격 1/16의 배수 — 0.5 소수가 나오지 않아 Round가
 // 동률을 만나지 않는다).
@@ -100,7 +100,7 @@ material::IrValueId BuildConstantAdd(WarpCaseBuilder& b, const WarpCase& item) n
     const material::IrValueId constant =
         b.Take(b.Ir().DoubleConstant(Span<const double>(addend, DoubleComponents)));
     const material::IrValueId x = b.Typed(0, DoubleComponents, IrScalar::Double);
-    return b.Pack(b.Take(b.Ir().Binary(IrOp::Add, x, constant)), item.anchor);
+    return b.Pack(b.Take(b.Ir().Binary(IrOp::Add, x, constant)));
 }
 
 // 조건(피연산자 2 > 0)으로 Double 둘 가운데 하나를 고른다.
@@ -108,7 +108,7 @@ material::IrValueId BuildDoubleSelect(WarpCaseBuilder& b, const WarpCase& item) 
     const material::IrValueId condition = b.Typed(2, DoubleComponents, IrScalar::Bool);
     const material::IrValueId x = b.Typed(0, DoubleComponents, IrScalar::Double);
     const material::IrValueId y = b.Typed(1, DoubleComponents, IrScalar::Double);
-    return b.Pack(b.Take(b.Ir().Select(condition, x, y)), item.anchor);
+    return b.Pack(b.Take(b.Ir().Select(condition, x, y)));
 }
 
 // world 위치 성분 둘을 주소 모드(parameter)대로 Float로 낮춘다.
@@ -117,64 +117,62 @@ material::IrValueId BuildAddressDemote(WarpCaseBuilder& b, const WarpCase& item)
     return b.Pack(b.Take(b.Ir().AddressDemote(x, static_cast<uint32>(item.parameter))));
 }
 
-#define IGNIS_WARP_DOUBLE(caseName, caseOp, function, filler)                                      \
+#define IGNIS_WARP_DOUBLE(caseName, caseOp, function, filler, caseTolerance)                       \
     {.name = caseName,                                                                             \
      .op = caseOp,                                                                                 \
      .scalar = IrScalar::Double,                                                                   \
      .build = function,                                                                            \
      .components = DoubleComponents,                                                               \
-     .tolerance = WarpExpanded,                                                                    \
-     .fill = filler,                                                                               \
-     .anchor = TileSize}
+     .tolerance = caseTolerance,                                                                   \
+     .fill = filler}
 
 const WarpCase DoubleCases[] = {
-    IGNIS_WARP_DOUBLE("Negate.double", IrOp::Negate, BuildWarpUnary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Abs.double", IrOp::Abs, BuildWarpUnary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Floor.double", IrOp::Floor, BuildWarpUnary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Ceil.double", IrOp::Ceil, BuildWarpUnary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Round.double", IrOp::Round, BuildWarpUnary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Truncate.double", IrOp::Truncate, BuildWarpUnary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Add.double", IrOp::Add, BuildWarpBinary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Add.double.constant", IrOp::Add, BuildConstantAdd, FillBoundary),
-    IGNIS_WARP_DOUBLE("Subtract.double", IrOp::Subtract, BuildWarpBinary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Multiply.double", IrOp::Multiply, BuildWarpBinary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Divide.double", IrOp::Divide, BuildWarpBinary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Min.double", IrOp::Min, BuildWarpBinary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Max.double", IrOp::Max, BuildWarpBinary, FillBoundary),
-    IGNIS_WARP_DOUBLE("Equals.double", IrOp::Equals, BuildWarpBinary, FillAway),
-    IGNIS_WARP_DOUBLE("NotEquals.double", IrOp::NotEquals, BuildWarpBinary, FillAway),
-    IGNIS_WARP_DOUBLE("GreaterThan.double", IrOp::GreaterThan, BuildWarpBinary, FillAway),
+    IGNIS_WARP_DOUBLE("Negate.double", IrOp::Negate, BuildWarpUnary, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Abs.double", IrOp::Abs, BuildWarpUnary, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Floor.double", IrOp::Floor, BuildWarpUnary, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Ceil.double", IrOp::Ceil, BuildWarpUnary, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Round.double", IrOp::Round, BuildWarpUnary, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Truncate.double", IrOp::Truncate, BuildWarpUnary, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Add.double", IrOp::Add, BuildWarpBinary, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Add.double.constant", IrOp::Add, BuildConstantAdd, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Subtract.double", IrOp::Subtract, BuildWarpBinary, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Multiply.double", IrOp::Multiply, BuildWarpBinary, FillBoundary,
+                      WarpExpanded),
+    IGNIS_WARP_DOUBLE("Divide.double", IrOp::Divide, BuildWarpBinary, FillBoundary, WarpExpanded),
+    IGNIS_WARP_DOUBLE("Min.double", IrOp::Min, BuildWarpBinary, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Max.double", IrOp::Max, BuildWarpBinary, FillBoundary, WarpExact),
+    IGNIS_WARP_DOUBLE("Equals.double", IrOp::Equals, BuildWarpBinary, FillAway, WarpExact),
+    IGNIS_WARP_DOUBLE("NotEquals.double", IrOp::NotEquals, BuildWarpBinary, FillAway, WarpExact),
+    IGNIS_WARP_DOUBLE("GreaterThan.double", IrOp::GreaterThan, BuildWarpBinary, FillAway,
+                      WarpExact),
     IGNIS_WARP_DOUBLE("GreaterThanOrEquals.double", IrOp::GreaterThanOrEquals, BuildWarpBinary,
-                      FillAway),
-    IGNIS_WARP_DOUBLE("LessThan.double", IrOp::LessThan, BuildWarpBinary, FillAway),
-    IGNIS_WARP_DOUBLE("LessThanOrEquals.double", IrOp::LessThanOrEquals, BuildWarpBinary, FillAway),
-    IGNIS_WARP_DOUBLE("Select.double", IrOp::Select, BuildDoubleSelect, FillAway),
+                      FillAway, WarpExact),
+    IGNIS_WARP_DOUBLE("LessThan.double", IrOp::LessThan, BuildWarpBinary, FillAway, WarpExact),
+    IGNIS_WARP_DOUBLE("LessThanOrEquals.double", IrOp::LessThanOrEquals, BuildWarpBinary, FillAway,
+                      WarpExact),
+    IGNIS_WARP_DOUBLE("Select.double", IrOp::Select, BuildDoubleSelect, FillAway, WarpExact),
     {.name = "AddressDemote.clamp",
      .op = IrOp::AddressDemote,
      .scalar = IrScalar::Double,
      .build = BuildAddressDemote,
-     .tolerance = WarpExpanded,
      .fill = FillBoundary,
      .parameter = BothClamp},
     {.name = "AddressDemote.wrap",
      .op = IrOp::AddressDemote,
      .scalar = IrScalar::Double,
      .build = BuildAddressDemote,
-     .tolerance = WarpExpanded,
      .fill = FillBoundary,
      .parameter = BothWrap},
     {.name = "AddressDemote.mirror",
      .op = IrOp::AddressDemote,
      .scalar = IrScalar::Double,
      .build = BuildAddressDemote,
-     .tolerance = WarpExpanded,
      .fill = FillBoundary,
      .parameter = BothMirror},
     {.name = "AddressDemote.mixed",
      .op = IrOp::AddressDemote,
      .scalar = IrScalar::Double,
      .build = BuildAddressDemote,
-     .tolerance = WarpExpanded,
      .fill = FillBoundary,
      .parameter = WrapThenClamp},
 };

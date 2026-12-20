@@ -31,6 +31,9 @@ constexpr float FarStep = 0.375f;
 // tiling이 꺼진 경우의 반복 크기다(원문이 tiling과 관계없이 인자로 넘긴다 — 0은 정수 변환 고정값이
 // 들 수 있어 뺀다).
 constexpr uint64 UnusedRepeat = 64;
+// 3D bilinear LUT를 표본하는 Noise 함수 번호(NoisePerlinTex3D)와 즉시값의 함수 번호 mask다.
+constexpr uint64 LutVolumeFunction = 2;
+constexpr uint64 NoiseFunctionMask = 0xFF;
 
 constexpr uint64 Word(float value) noexcept {
     return __builtin_bit_cast(uint32, value);
@@ -50,6 +53,11 @@ constexpr uint64 VectorNoiseWord(uint64 function, uint64 quality, bool tiling,
     return function | (quality << material::IrLibraryQualityShift) |
            (uint64{tiling} << material::IrLibraryVectorNoiseTilingShift) |
            (tileSize << material::IrLibraryHighWordShift);
+}
+
+// Noise 경우의 오차 줄이다: 3D LUT 함수는 filter 무게 줄, 나머지는 (c) 묶음이다(개정 40).
+constexpr WarpTolerance NoiseTolerance(uint64 word) noexcept {
+    return (word & NoiseFunctionMask) == LutVolumeFunction ? WarpLutVolume : WarpDriverDefined;
 }
 
 // Double 위치 판: 홀수 칸 x를 tile 1 + 큰 음수 offset으로 둔다(값은 작은 양수 — 정규화한다).
@@ -91,7 +99,7 @@ material::IrValueId BuildVectorNoise(WarpCaseBuilder& b, const WarpCase& item) n
      .build = BuildNoise,                                                                          \
      .low = {-PositionLimit, FilterLow, WarpDefaultLow, WarpDefaultLow},                           \
      .high = {PositionLimit, FilterHigh, WarpDefaultHigh, WarpDefaultHigh},                        \
-     .tolerance = WarpDriverDefined,                                                               \
+     .tolerance = NoiseTolerance(word),                                                            \
      .fill = filler,                                                                               \
      .parameter = word,                                                                            \
      .parameter2 = flags}

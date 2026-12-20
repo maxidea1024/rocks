@@ -73,8 +73,9 @@ public:
 
     // value를 Preview Float4에 담는다(14.9.2절 IG4a2c "Preview에 담기"): Float 네 성분 이하는 0을
     // 채우고, Int·UInt(성분 둘 이하)는 하위·상위 16 bit를 Float로, Bool은 0·1로, Double(성분 둘
-    // 이하)은 (Convert(값), Convert(값 − anchor))로 담는다. 행렬은 PackRow다.
-    material::IrValueId Pack(material::IrValueId value, double anchor = 0.0) noexcept;
+    // 이하)은 (Convert(값), Convert(값 − A))로 담는다. A는 값에 가장 가까운 tile 배수(±3 tile
+    // 안)이고 비교·Select로 고른다(개정 40). 행렬은 PackRow다.
+    material::IrValueId Pack(material::IrValueId value) noexcept;
     // 행렬 matrix의 행 row를 기저 벡터와의 MatrixMultiply로 꺼내 담는다.
     material::IrValueId PackRow(material::IrValueId matrix, uint32 row) noexcept;
 
