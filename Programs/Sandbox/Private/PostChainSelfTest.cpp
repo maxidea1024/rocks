@@ -2421,10 +2421,9 @@ void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings
     }
 
     if (!(frame.gridTiles == tiles) || frame.grid.Size() != cells * 4) {
-        printf("    %s: GPU grid %dx%d (%llu floats), CPU %dx%d
-               ", what, frame.gridTiles.x,
-               frame.gridTiles.y,
-               static_cast<unsigned long long>(frame.grid.Size()), tiles.x, tiles.y);
+        printf("    %s: GPU grid %dx%d (%llu floats), CPU %dx%d\n", what, frame.gridTiles.x,
+               frame.gridTiles.y, static_cast<unsigned long long>(frame.grid.Size()), tiles.x,
+               tiles.y);
         Check(false, what);
         return;
     }
@@ -2451,10 +2450,9 @@ void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings
             if (math::Abs(gotWeight - wantWeight) > weightAllowed ||
                 math::Abs(gotLog - wantLog) > logAllowed) {
                 if (bad == 0) {
-                    printf("    %s tile %d bucket %u (n %u): GPU (%.6g, %.6g) CPU (%.6g, %.6g)
-                           ",
-                           what,
-                           tile, bucket, counts[cell], gotLog, gotWeight, wantLog, wantWeight);
+                    printf("    %s tile %d bucket %u (n %u): GPU (%.6g, %.6g) CPU (%.6g, %.6g)\n",
+                           what, tile, bucket, counts[cell], gotLog, gotWeight, wantLog,
+                           wantWeight);
                 }
 
                 ++bad;
@@ -2513,10 +2511,8 @@ void CheckBlurredLogLuminance(const FrameResult& frame, const render::PostSettin
     BlurAxis(logImage, kernel, true, size, nullptr, nullptr, horizontal, true);
     BlurAxis(horizontal, kernel, false, size, white, nullptr, vertical, true);
     if (frame.blurred.width != size.x || frame.blurred.height != size.y) {
-        printf("    %s: GPU %dx%d CPU %dx%d
-               ", what, frame.blurred.width, frame.blurred.height,
-               size.x,
-               size.y);
+        printf("    %s: GPU %dx%d CPU %dx%d\n", what, frame.blurred.width, frame.blurred.height,
+               size.x, size.y);
         Check(false, what);
         return;
     }
@@ -2529,8 +2525,7 @@ void CheckBlurredLogLuminance(const FrameResult& frame, const render::PostSettin
             if (math::Abs(got - want) >
                 BlurredRelativeTolerance * math::Abs(want) + BlurredAbsoluteTolerance) {
                 if (bad == 0) {
-                    printf("    %s texel (%d, %d): GPU %.6g CPU %.6g
-", what, x, y, got, want);
+                    printf("    %s texel (%d, %d): GPU %.6g CPU %.6g\n", what, x, y, got, want);
                 }
 
                 ++bad;
@@ -2852,10 +2847,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             const double expected = render::AverageLocalExposureFromHistogram(
                 Span<const double>(current.histogram), current.exposure[0], current.exposure[3],
                 windowEye, local);
-            printf("    local exposure window: average local exposure GPU %g CPU %g
-                   ",
-                   static_cast<double>(current.averageLocalExposure),
-                   expected);
+            printf("    local exposure window: average local exposure GPU %g CPU %g\n",
+                   static_cast<double>(current.averageLocalExposure), expected);
             Check(NearRelative(current.averageLocalExposure, expected, ExposureTolerance),
                   "the histogram average local exposure equals the CPU");
             Check(!NearRelative(expected, 1.0, ExposureTolerance),

@@ -12,11 +12,11 @@ namespace rocks::render {
 
 namespace {
 
-double Exp2(double value) noexcept {
+double LocalExp2(double value) noexcept {
     return platform::PlatformMath::Pow(2.0, value);
 }
 
-double Log2(double value) noexcept {
+double LocalLog2(double value) noexcept {
     return platform::PlatformMath::Log2(value);
 }
 
@@ -24,7 +24,7 @@ bool NearlyOne(float value) noexcept {
     return math::Abs(static_cast<double>(value) - 1.0) <= LocalExposureNearlyEqualTolerance;
 }
 
-double Saturate(double value) noexcept {
+double LocalSaturate(double value) noexcept {
     return math::Clamp(value, 0.0, 1.0);
 }
 
@@ -68,7 +68,7 @@ LocalExposureParameters ComputeLocalExposureParameters(const PostSettings& setti
     LocalExposureParameters out;
     out.enabled = settings.localExposureMethod == LocalExposureMethod::Bilateral &&
                   LocalExposureEnabled(settings);
-    out.middleGreyCompensation = Exp2(settings.localExposureMiddleGreyBias);
+    out.middleGreyCompensation = LocalExp2(settings.localExposureMiddleGreyBias);
     if (eye.manual) {
         // 수동 노출은 노출 보정 설정(× 스칼라 커브 1 — LUT 경로)을 middle grey에서 뺀다(UE).
         out.middleGreyCompensation /= eye.compensation;
@@ -79,8 +79,9 @@ LocalExposureParameters ComputeLocalExposureParameters(const PostSettings& setti
     if (lastAverageSceneLuminance > 0.0) {
         // UE LuminanceToEV100(LuminanceMax, L) = log2(L ÷ LuminanceMax), 포화 휘도로 log2(1 ÷
         // 0.18).
-        const float ev = static_cast<float>(Log2(lastAverageSceneLuminance / eye.luminanceMax) +
-                                            Log2(1.0 / ExposureMiddleGrey));
+        const float ev =
+            static_cast<float>(LocalLog2(lastAverageSceneLuminance / eye.luminanceMax) +
+                               LocalLog2(1.0 / ExposureMiddleGrey));
         // UE UCurveFloat::GetFloatValue는 키가 없으면 0이다(FRichCurve::Eval 기본 0).
         if (settings.localExposureHighlightContrastCurve.present) {
             out.highlightContrast *=
@@ -164,8 +165,8 @@ bool BuildLocalExposureGrid(Span<const double> luminance, IntVec2 size,
                                         luminance[static_cast<usize>(texelY + dy) * size.x +
                                                   static_cast<usize>(texelX + dx)];
                                     const double position =
-                                        Log2(value) * eye.histogramScale + eye.histogramBias;
-                                    const double bucketPosition = Saturate(position) * last;
+                                        LocalLog2(value) * eye.histogramScale + eye.histogramBias;
+                                    const double bucketPosition = LocalSaturate(position) * last;
                                     const uint32 floored = static_cast<uint32>(bucketPosition);
                                     const uint32 bucket0 = floored < LocalExposureGridDepth - 1
                                                                ? floored
@@ -231,7 +232,7 @@ double CalculateLogLocalExposure(double logLuminance, double baseLogLuminance, d
         highlight ? local.highlightThresholdRangeInverse : local.shadowThresholdRangeInverse;
     const double m =
         highlight ? math::Max(0.0, centered - threshold) : math::Min(0.0, centered + threshold);
-    const double t = Saturate((math::Abs(centered) - threshold) * rangeInverse);
+    const double t = LocalSaturate((math::Abs(centered) - threshold) * rangeInverse);
     const double smooth = t * t * (3.0 - 2.0 * t);
     const double offset = (centered - m) * (1.0 - smooth);
     centered -= offset;
@@ -241,7 +242,7 @@ double CalculateLogLocalExposure(double logLuminance, double baseLogLuminance, d
 
 double CalculateBaseLogLuminance(double bilateralLogLuminance, double blurredLogLuminance,
                                  double blend, double exposureScale) noexcept {
-    return math::Lerp(bilateralLogLuminance, blurredLogLuminance, blend) + Log2(exposureScale);
+    return math::Lerp(bilateralLogLuminance, blurredLogLuminance, blend) + LocalLog2(exposureScale);
 }
 
 double AverageLocalExposureFromHistogram(Span<const double> histogram, double exposureScale,
@@ -252,8 +253,8 @@ double AverageLocalExposureFromHistogram(Span<const double> histogram, double ex
     }
 
     const double logMiddleGrey =
-        Log2(ExposureMiddleGrey * compensation * local.middleGreyCompensation);
-    const double logExposure = Log2(exposureScale);
+        LocalLog2(ExposureMiddleGrey * compensation * local.middleGreyCompensation);
+    const double logExposure = LocalLog2(exposureScale);
     double sum = 0.0;
     double weight = 0.0;
     for (usize index = 0; index < histogram.Size(); ++index) {
@@ -266,7 +267,7 @@ double AverageLocalExposureFromHistogram(Span<const double> histogram, double ex
         weight += histogram[index];
     }
 
-    return Exp2(sum / math::Max(LocalExposureAverageMinWeight, weight));
+    return LocalExp2(sum / math::Max(LocalExposureAverageMinWeight, weight));
 }
 
 double AverageLocalExposureBasic(Span<const double> alpha, int32 width, int32 height,
@@ -288,8 +289,8 @@ double AverageLocalExposureBasic(Span<const double> alpha, int32 width, int32 he
     }
 
     const double logMiddleGrey =
-        Log2(ExposureMiddleGrey * compensation * local.middleGreyCompensation);
-    const double logExposure = Log2(exposureScale);
+        LocalLog2(ExposureMiddleGrey * compensation * local.middleGreyCompensation);
+    const double logExposure = LocalLog2(exposureScale);
     const uint32 side = ExposureBasicGridSide;
     double sum = 0.0;
     double count = 0.0;
@@ -318,7 +319,7 @@ double AverageLocalExposureBasic(Span<const double> alpha, int32 width, int32 he
         }
     }
 
-    return Exp2(sum / count);
+    return LocalExp2(sum / count);
 }
 
 int32 MirrorTexelIndex(int32 index, int32 size) noexcept {
