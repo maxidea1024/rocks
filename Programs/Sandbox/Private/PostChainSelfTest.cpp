@@ -19,6 +19,7 @@
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostVisualizeLocalExposure.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <stdio.h>
 
@@ -769,7 +770,10 @@ struct FrameResult {
           sceneChain{Image(allocator), Image(allocator), Image(allocator),
                      Image(allocator), Image(allocator), Image(allocator)},
           lastAlpha(allocator), grid(allocator), blurred(allocator), fusionExposures(allocator),
-          fusionWeights(allocator), fusion(allocator) {
+          fusionWeights(allocator), fusion(allocator), visualizeInput(allocator),
+          visualizeTiles{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+                         Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)},
+          visualizeOverview(allocator) {
     }
 
     bool ok = false;
@@ -801,6 +805,12 @@ struct FrameResult {
     Image fusionWeights;
     Image fusion;
     uint32 fusionLevels = 0;
+    // 지역 노출 가시화(51.4.5절 PP1e2 — Rig::visualize일 때만): 가시화 입력 LDR(FXAA가 있으면 FXAA
+    // 중간, render 크기 RGBA8), Overview 칸(칸 텍스처 크기)·칸 수·칸을 섞은 중간(render 크기)이다.
+    Array<uint8> visualizeInput;
+    Array<uint8> visualizeTiles[render::LocalExposureOverviewMaxTiles];
+    uint32 visualizeTileCount = 0;
+    Array<uint8> visualizeOverview;
 };
 
 struct Rig {
@@ -822,6 +832,9 @@ struct Rig {
     // exposure fusion 단 수·목표 휘도 입력이다(51.4.4절 PP1d — 렌더러 CVar 자리).
     int32 fusionLevels = render::DefaultExposureFusionLevels;
     float fusionTarget = render::DefaultExposureFusionTargetLuminance;
+    // 지역 노출 가시화 입력이다(51.4.5절 PP1e2 — 렌더러 show flag·CVar 자리).
+    bool visualize = false;
+    int32 visualizeMode = 0;
 
     void Retire(render::RenderHandle handle) noexcept {
         if (handle.IsNull()) {
@@ -970,6 +983,8 @@ bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out,
     return true;
 }
 
+bool ReadRgba8(Rig& rig, render::RenderHandle handle, IntVec2 size, Array<uint8>& out) noexcept;
+
 // 사슬 한 프레임: 노출·histogram·bloom·표시 색을 readback한다. 새 노출은 다음 프레임 이력이다.
 // lastAverageSceneLuminance는 지역 노출 대비 커브의 평균 장면 휘도, exposureReadback이면 readback
 // 판도 만들어 읽는다(51.4.3절 PP1c1).
@@ -1002,6 +1017,9 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     render::RenderHandle blurredHandle;
     render::RenderHandle boardHandle;
     render::RenderHandle fusionHandles[3] = {};
+    render::RenderHandle visualizeInputHandle;
+    render::RenderHandle visualizeOverviewHandle;
+    render::RenderHandle visualizeTileHandles[render::LocalExposureOverviewMaxTiles] = {};
     IntVec2 chainSizes[render::PostSceneChainStageCount] = {};
     uint32 rows = 0;
     IntVec2 bloomSize;
@@ -1039,6 +1057,8 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         inputs.applyLocalExposureToBloom = applyLocalBloom;
         inputs.exposureFusionLevels = rig.fusionLevels;
         inputs.exposureFusionTargetLuminance = rig.fusionTarget;
+        inputs.visualizeLocalExposure = rig.visualize;
+        inputs.localExposureVisualizationMode = rig.visualizeMode;
         inputs.outputTexture = output ? output.Value() : render::GraphTexture{};
         inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
         if (!rig.previousExposure.IsNull()) {
@@ -1112,6 +1132,32 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
                 graph.ExportTexture(fusionTextures[index], graphics::ResourceAccess::SrvCompute);
             exported = exported && handle;
             fusionHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        // 지역 노출 가시화(51.4.5절 PP1e2): 가시화 입력 LDR·Overview 칸·중간이다.
+        result.visualizeTileCount = 0;
+        if (rig.visualize) {
+            const render::GraphTexture visualizeTextures[] = {
+                chain.Value().fxaaLdr.IsNull() ? chain.Value().tonemapLdr : chain.Value().fxaaLdr,
+                chain.Value().visualizeOverview};
+            render::RenderHandle* visualizeHandles[] = {&visualizeInputHandle,
+                                                        &visualizeOverviewHandle};
+            for (usize index = 0; index < 2; ++index) {
+                if (visualizeTextures[index].IsNull()) {
+                    continue;
+                }
+
+                auto handle = graph.ExportTexture(visualizeTextures[index]);
+                exported = exported && handle;
+                *visualizeHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
+
+            result.visualizeTileCount = chain.Value().visualizeTileCount;
+            for (uint32 index = 0; index < result.visualizeTileCount; ++index) {
+                auto handle = graph.ExportTexture(chain.Value().visualizeTiles[index]);
+                exported = exported && handle;
+                visualizeTileHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
         }
 
         // 장면 사슬(단 0은 half-res 장면 색 — 사슬이 없어도 있으면 읽는다).
@@ -1262,6 +1308,36 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
                                      Span<uint8>(result.display.Data(), result.display.Size()))
                         .IsOk();
         Check(result.ok, "the display color reads back");
+    }
+
+    const IntVec2 visualizeRender(scene.viewWidth, scene.viewHeight);
+    (void)result.visualizeInput.TryResize(0);
+    (void)result.visualizeOverview.TryResize(0);
+    if (result.ok && !visualizeInputHandle.IsNull()) {
+        result.ok = ReadRgba8(rig, visualizeInputHandle, visualizeRender, result.visualizeInput);
+        Check(result.ok, "the visualization input LDR reads back");
+    }
+
+    if (result.ok && !visualizeOverviewHandle.IsNull()) {
+        result.ok =
+            ReadRgba8(rig, visualizeOverviewHandle, visualizeRender, result.visualizeOverview);
+        Check(result.ok, "the visualization overview reads back");
+    }
+
+    for (uint32 index = 0; index < render::LocalExposureOverviewMaxTiles; ++index) {
+        (void)result.visualizeTiles[index].TryResize(0);
+        if (result.ok && !visualizeTileHandles[index].IsNull()) {
+            result.ok = ReadRgba8(rig, visualizeTileHandles[index],
+                                  render::LocalExposureOverviewTileTextureSize(visualizeRender),
+                                  result.visualizeTiles[index]);
+            Check(result.ok, "the visualization overview tiles read back");
+        }
+    }
+
+    rig.Retire(visualizeInputHandle);
+    rig.Retire(visualizeOverviewHandle);
+    for (const render::RenderHandle handle : visualizeTileHandles) {
+        rig.Retire(handle);
     }
 
     rig.Retire(sceneHandle);
@@ -2947,6 +3023,384 @@ void CheckReadbackBoard(const FrameResult& frame, const char* what) noexcept {
     Check(same, what);
 }
 
+// 지역 노출 가시화 시험(51.4.5절 PP1e2)이다: 문턱 판정 모호 폭(float GPU·double CPU log 차이보다
+// 넉넉하게 — 스펙 10⁻³), grid 유효 가중 모호 폭, 8 bit 허용(float·8 bit 왕복), grid 유효 표시의
+// 초록 섞기 양(UE 0.5)이다.
+constexpr double VisualizeAmbiguity = 1.0e-3;
+constexpr double VisualizeWeightAmbiguity = 1.0e-5;
+constexpr int VisualizeTolerance = 2;
+constexpr double VisualizeValidBlend = 0.5;
+
+// 가시화 CPU 참조 입력이다: 장면 텍스처(× preExposure — HDR 표본), 가시화로 켠 지역 노출 참조
+// (GPU grid·blurred·노출 w), 프레임(노출·fusion readback), 가시화 입력 LDR(render 크기)이다.
+struct VisualizeReference {
+    explicit VisualizeReference(Allocator& allocator) noexcept : hdr(allocator), local(allocator) {
+    }
+
+    Image hdr;
+    LocalExposureReference local;
+    const FrameResult* frame = nullptr;
+    const SceneDesc* scene = nullptr;
+    bool fusion = false;
+};
+
+bool BuildVisualizeReference(const FrameResult& frame, const SceneDesc& scene,
+                             const render::PostSettings& settings,
+                             VisualizeReference& out) noexcept {
+    if (!out.hdr.Reset(static_cast<int32>(scene.width), static_cast<int32>(scene.height))) {
+        return false;
+    }
+
+    for (int32 y = 0; y < out.hdr.height; ++y) {
+        for (int32 x = 0; x < out.hdr.width; ++x) {
+            const double texel = SceneTexel(scene, x, y, 1.0);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out.hdr.At(x, y, channel) = texel;
+            }
+        }
+    }
+
+    LocalExposureReference& local = out.local;
+    local.eye = render::ComputeEyeAdaptationParameters(settings);
+    local.local = render::ComputeLocalExposureParameters(
+        settings, local.eye, IntVec2(frame.sceneChain[0].width, frame.sceneChain[0].height), 0.0,
+        true);
+    local.compensation = frame.exposure[3];
+    const usize texels =
+        static_cast<usize>(frame.blurred.width) * static_cast<usize>(frame.blurred.height);
+    if (!local.blurred.TryResize(texels)) {
+        return false;
+    }
+
+    for (usize index = 0; index < texels; ++index) {
+        local.blurred[index] = frame.blurred.values[index * 3];
+    }
+
+    local.textures.grid = Span<const float>(frame.grid.Data(), frame.grid.Size());
+    local.textures.gridTiles = frame.gridTiles;
+    local.textures.blurred = Span<const double>(local.blurred.Data(), texels);
+    local.textures.blurredSize = IntVec2(frame.blurred.width, frame.blurred.height);
+    out.frame = &frame;
+    out.scene = &scene;
+    out.fusion = local.local.fusion;
+    const usize ldrBytes = static_cast<usize>(scene.viewWidth) * scene.viewHeight * 4;
+    return frame.visualizeInput.Size() == ldrBytes &&
+           (out.fusion ? frame.fusion.width == scene.viewWidth : frame.grid.Size() > 0);
+}
+
+// RGBA8 영상(폭·높이 size)의 bilinear 표본이다(PostLoadBilinear — 값 = byte ÷ 255).
+double LoadBytesBilinear(const Array<uint8>& bytes, IntVec2 size, double u, double v,
+                         uint32 channel) noexcept {
+    const double px = u * size.x - 0.5;
+    const double py = v * size.y - 0.5;
+    const double bx = math::Floor(px);
+    const double by = math::Floor(py);
+    const double fx = px - bx;
+    const double fy = py - by;
+    const int32 x0 = ClampIndex(static_cast<int32>(bx), size.x - 1);
+    const int32 x1 = ClampIndex(static_cast<int32>(bx) + 1, size.x - 1);
+    const int32 y0 = ClampIndex(static_cast<int32>(by), size.y - 1);
+    const int32 y1 = ClampIndex(static_cast<int32>(by) + 1, size.y - 1);
+    auto at = [&](int32 x, int32 y) noexcept {
+        return bytes[(static_cast<usize>(y) * static_cast<usize>(size.x) + x) * 4 + channel] /
+               255.0;
+    };
+
+    return math::Lerp(math::Lerp(at(x0, y0), at(x1, y0), fx), math::Lerp(at(x0, y1), at(x1, y1), fx),
+                      fy);
+}
+
+int VisualizeByte(double value) noexcept {
+    return static_cast<int>(math::Floor(Saturate(value) * 255.0 + 0.5));
+}
+
+// 출력 사각형(min outputMin, 크기 outputSize) 기준 픽셀 (px, py)의 기대 부호화 값이다
+// (VisualizeLocalExposure.rsf와 같은 식 — double). 문턱 판정이 모호하면 거짓이다.
+bool ExpectedVisualizePixel(const VisualizeReference& ref, render::LocalExposureVisualizationMode mode,
+                            IntVec2 outputMin, IntVec2 outputSize, int32 px, int32 py,
+                            double (&out)[3]) noexcept {
+    using Mode = render::LocalExposureVisualizationMode;
+    const SceneDesc& scene = *ref.scene;
+    const FrameResult& frame = *ref.frame;
+    const render::EyeAdaptationParameters& eye = ref.local.eye;
+    const render::LocalExposureParameters& local = ref.local.local;
+    const double u = (px + 0.5) / outputSize.x;
+    const double v = (py + 0.5) / outputSize.y;
+    const double viewportU = static_cast<double>(px) / outputSize.x;
+    const double viewportV = static_cast<double>(py) / outputSize.y;
+    const double exposure = frame.exposure[0];
+    const double logExposure = platform::PlatformMath::Log2(exposure);
+    const double hdrU = (scene.viewMinX + u * scene.viewWidth) / scene.width;
+    const double hdrV = (scene.viewMinY + v * scene.viewHeight) / scene.height;
+    const IntVec2 ldrSize(scene.viewWidth, scene.viewHeight);
+    double hdr[3];
+    double ldr[3];
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        hdr[channel] = LoadBilinear(ref.hdr, hdrU, hdrV, channel) / PreExposure;
+        ldr[channel] = LoadBytesBilinear(frame.visualizeInput, ldrSize, u, v, channel);
+    }
+
+    const double hdrSum = hdr[0] + hdr[1] + hdr[2];
+    const double luminance =
+        math::Max(hdrSum * render::ExposureLuminanceWeight, eye.luminanceMin);
+    const double logLuminance = platform::PlatformMath::Log2(luminance);
+    const double middleGrey = platform::PlatformMath::Log2(
+        render::ExposureMiddleGrey * frame.exposure[3] * local.middleGreyCompensation);
+    double base = logLuminance + logExposure;
+    double localExposure = 1.0;
+    double detail = 0.0;
+    double exposures[3] = {0.0, 0.0, 0.0};
+    double weights[3] = {0.0, 0.0, 0.0};
+    if (!ref.fusion) {
+        base = render::SampleBaseLogLuminance(logLuminance, exposure, viewportU, viewportV,
+                                              ref.local.textures, eye, local);
+        localExposure = platform::PlatformMath::Pow(
+            2.0, render::CalculateLogLocalExposure(logLuminance + logExposure, base, middleGrey,
+                                                   local.highlightContrast, local.shadowContrast,
+                                                   local.detailStrength, local));
+        detail = logLuminance + logExposure - base;
+    } else {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            exposures[channel] = SampleClamped(frame.fusionExposures, u, v, channel);
+            weights[channel] = SampleClamped(frame.fusionWeights, u, v, channel);
+        }
+
+        const double exposed =
+            math::Max(hdrSum * exposure * render::ExposureLuminanceWeight, eye.luminanceMin);
+        const double tone = math::Min(SampleClamped(frame.fusion, u, v, 0), 1.0);
+        const double squared[3] = {tone * tone, tone * tone, tone * tone};
+        double linear[3];
+        FilmToneMapInverseSrgb(squared, linear);
+        localExposure = linear[0] / exposed;
+    }
+
+    double centered = base - middleGrey;
+    for (double& value : out) {
+        value = 0.0;
+    }
+
+    switch (mode) {
+    case Mode::LocalExposure: {
+        const double magnitude =
+            Saturate(math::Abs(platform::PlatformMath::Log2(localExposure) / 2.0));
+        const bool below = localExposure <= 1.0;
+        out[0] = below ? 0.0 : magnitude;
+        out[1] = below ? magnitude : 0.0;
+        break;
+    }
+    case Mode::Thresholds: {
+        if (math::Abs(centered) < VisualizeAmbiguity ||
+            math::Abs(centered - local.highlightThreshold) < VisualizeAmbiguity ||
+            math::Abs(centered + local.shadowThreshold) < VisualizeAmbiguity) {
+            return false;
+        }
+
+        const double stripe =
+            (outputMin.x + px + 0.5 + outputMin.y + py + 0.5) /
+            render::LocalExposureVisualizeStripePeriod;
+        const bool striped = stripe - math::Floor(stripe) >= 0.5;
+        const bool highlight = centered > 0.0 && centered - local.highlightThreshold > 0.0;
+        const bool shadow = centered <= 0.0 && centered + local.shadowThreshold < 0.0;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out[channel] = ldr[channel];
+        }
+
+        if (striped && highlight) {
+            out[0] = 0.0;
+            out[1] = 1.0;
+            out[2] = 0.0;
+        } else if (striped && shadow) {
+            out[0] = 1.0;
+            out[1] = 0.0;
+            out[2] = 0.0;
+        }
+
+        break;
+    }
+    case Mode::BaseLuminance: {
+        if (ref.fusion) {
+            break;
+        }
+
+        const double contrast = centered > 0.0 ? local.highlightContrast : local.shadowContrast;
+        const double offset =
+            centered > 0.0 ? centered - math::Max(0.0, centered - local.highlightThreshold)
+                           : centered - math::Min(0.0, centered + local.shadowThreshold);
+        centered -= offset;
+        const double value =
+            platform::PlatformMath::Pow(2.0, middleGrey + offset + centered * contrast);
+        out[0] = out[1] = out[2] = value;
+        break;
+    }
+    case Mode::DetailLuminance:
+        if (!ref.fusion) {
+            out[0] = out[1] = out[2] =
+                platform::PlatformMath::Pow(2.0, detail * local.detailStrength);
+        }
+
+        break;
+    case Mode::ValidLookup: {
+        if (ref.fusion) {
+            break;
+        }
+
+        double grid[2];
+        if (!render::SampleLocalExposureGrid(logLuminance, viewportU, viewportV, ref.local.textures,
+                                             eye, local, grid) ||
+            math::Abs(grid[1] - render::LocalExposureGridMinWeight) < VisualizeWeightAmbiguity) {
+            return false;
+        }
+
+        if (grid[1] < render::LocalExposureGridMinWeight) {
+            out[0] = 1.0;
+        } else {
+            const double green[3] = {0.0, 1.0, 0.0};
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out[channel] = math::Lerp(ldr[channel], green[channel], VisualizeValidBlend);
+            }
+        }
+
+        break;
+    }
+    case Mode::FusionBase:
+        if (ref.fusion) {
+            out[0] = out[1] = out[2] = exposures[0];
+        }
+
+        break;
+    case Mode::FusionHighlights:
+        if (ref.fusion) {
+            out[0] = out[1] = out[2] = exposures[1];
+        }
+
+        break;
+    case Mode::FusionShadows:
+        if (ref.fusion) {
+            out[0] = out[1] = out[2] = exposures[2];
+        }
+
+        break;
+    case Mode::FusionWeights:
+        if (ref.fusion) {
+            out[0] = weights[2];
+            out[1] = weights[1];
+            out[2] = weights[0];
+        }
+
+        break;
+    case Mode::Overview:
+        break;
+    }
+
+    return true;
+}
+
+// 가시화 영상(RGBA8 bytes, 폭 stride, 사각형 min rectMin·크기 size)이 CPU와 같은가다. varied면 기대
+// 값이 한 가지가 아님(시험이 무늬를 가려냄)도 본다.
+void CheckVisualizeImage(const VisualizeReference& ref, render::LocalExposureVisualizationMode mode,
+                         const Array<uint8>& bytes, int32 stride, IntVec2 rectMin, IntVec2 size,
+                         bool varied, const char* what) noexcept {
+    uint32 bad = 0;
+    uint32 compared = 0;
+    uint32 skipped = 0;
+    int first = -1;
+    bool differs = false;
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            double value[3];
+            if (!ExpectedVisualizePixel(ref, mode, rectMin, size, x, y, value)) {
+                ++skipped;
+                continue;
+            }
+
+            ++compared;
+            const uint8* got =
+                bytes.Data() +
+                (static_cast<usize>(y + rectMin.y) * static_cast<usize>(stride) + x + rectMin.x) * 4;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const int expected = VisualizeByte(value[channel]);
+                first = first < 0 ? expected : first;
+                differs = differs || expected - first > 2 * VisualizeTolerance ||
+                          first - expected > 2 * VisualizeTolerance;
+                const int difference = static_cast<int>(got[channel]) - expected;
+                if (difference > VisualizeTolerance || -difference > VisualizeTolerance) {
+                    if (bad == 0) {
+                        printf("    %s pixel (%d, %d) channel %u: GPU %d CPU %d\n", what, x, y,
+                               channel, got[channel], expected);
+                    }
+
+                    ++bad;
+                }
+            }
+        }
+    }
+
+    printf("    %s: %u pixels compared, %u ambiguous skipped, %u mismatches\n", what, compared,
+           skipped, bad);
+    Check(bad == 0 && compared > 0 && (!varied || differs), what);
+}
+
+// Overview 칸을 섞은 중간 = 가시화 입력 LDR 위에 GPU 칸을 CPU 식으로 섞은 것(UE AddVisualizeBufferPass
+// — 테두리 거리·색 감쇠·알파, rgb만 SourceAlpha·InverseSourceAlpha)이다.
+void CheckVisualizeOverview(const FrameResult& frame, const SceneDesc& scene, bool fusion,
+                            const char* what) noexcept {
+    const IntVec2 renderSize(scene.viewWidth, scene.viewHeight);
+    const IntVec2 tileTexture = render::LocalExposureOverviewTileTextureSize(renderSize);
+    const IntVec2 tileSize = render::VisualizeBufferTileSize(renderSize);
+    render::LocalExposureOverviewTile tiles[render::LocalExposureOverviewMaxTiles];
+    const uint32 count =
+        render::LocalExposureOverviewTiles(fusion, Span<render::LocalExposureOverviewTile>(tiles));
+    uint32 bad = 0;
+    for (int32 y = 0; y < renderSize.y; ++y) {
+        for (int32 x = 0; x < renderSize.x; ++x) {
+            const usize at = (static_cast<usize>(y) * static_cast<usize>(renderSize.x) + x) * 4;
+            double color[3];
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                color[channel] = frame.visualizeInput[at + channel] / 255.0;
+            }
+
+            for (uint32 index = 0; index < count; ++index) {
+                const int32 slot = static_cast<int32>(tiles[index].index);
+                const IntVec2 tileMin((slot % render::VisualizeBufferTilesPerSide) * tileSize.x,
+                                      (slot / render::VisualizeBufferTilesPerSide) * tileSize.y);
+                const IntVec2 local(x - tileMin.x, y - tileMin.y);
+                if (local.x < 0 || local.y < 0 || local.x >= tileSize.x || local.y >= tileSize.y) {
+                    continue;
+                }
+
+                double colorScale = 0.0;
+                double alpha = 0.0;
+                render::VisualizeBufferBlendFactors(
+                    render::VisualizeBufferBorderDistance(local, tileSize), colorScale, alpha);
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    const double source =
+                        LoadBytesBilinear(frame.visualizeTiles[index], tileTexture,
+                                          (local.x + 0.5) / tileSize.x,
+                                          (local.y + 0.5) / tileSize.y, channel) *
+                        colorScale;
+                    color[channel] = source * alpha + color[channel] * (1.0 - alpha);
+                }
+            }
+
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const int difference = static_cast<int>(frame.visualizeOverview[at + channel]) -
+                                       VisualizeByte(color[channel]);
+                if (difference > VisualizeTolerance || -difference > VisualizeTolerance) {
+                    if (bad == 0) {
+                        printf("    %s pixel (%d, %d) channel %u: GPU %d CPU %d\n", what, x, y,
+                               channel, frame.visualizeOverview[at + channel],
+                               VisualizeByte(color[channel]));
+                    }
+
+                    ++bad;
+                }
+            }
+        }
+    }
+
+    Check(bad == 0, what);
+}
+
 // canvas 글자 시험(51.4.5절 PP1e1)이다: 입력 LDR 무늬(RGBA8Unorm CanvasSize), 표시 출력 여백.
 constexpr int32 CanvasWidth = 150;
 constexpr int32 CanvasHeight = 36;
@@ -2988,11 +3442,16 @@ int32 CanvasGlyphCode(const render::PostCanvasText& canvas, const render::PostCa
 // PostCanvasText.rsf와 같은 식(부호화 값 — 그림자 lerp(c, 0, s·a) 다음 글자 lerp(c, 부호화 색, g·a),
 // a는 [0, 1]로 자른다)이다. 글자 값이 0·1이고 색 성분이 0·1, a = 1인 줄만 닿으면 byte가 같고
 // (exact), 아니면 8 bit 반올림 하나 차이를 허용한다.
+// input이 있으면 시험 무늬 대신 그 RGBA8(폭 inputWidth) 입력을 읽는다(51.4.5절 PP1e2 Overview 이름).
 void ExpectedCanvasPixel(const render::PostCanvasText& canvas, int32 x, int32 y, int (&out)[3],
-                         bool& exact) noexcept {
+                         bool& exact, const uint8* input = nullptr, int32 inputWidth = 0) noexcept {
     double color[3];
     for (uint32 channel = 0; channel < 3; ++channel) {
-        color[channel] = CanvasInputByte(x, y, channel) / 255.0;
+        color[channel] =
+            (input != nullptr
+                 ? input[(static_cast<usize>(y) * static_cast<usize>(inputWidth) + x) * 4 + channel]
+                 : CanvasInputByte(x, y, channel)) /
+            255.0;
     }
 
     exact = true;
@@ -3790,6 +4249,119 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
 
         rig.fusionLevels = render::DefaultExposureFusionLevels;
         rig.fusionTarget = render::DefaultExposureFusionTargetLuminance;
+
+        // 프레임 20–23: 지역 노출 가시화(51.4.5절 PP1e2). 방식마다 표시 = CPU(같은 식 — GPU 노출·grid·
+        // blurred·fusion·가시화 입력 LDR, 허용 2, 문턱 모호 픽셀 건너뜀), Overview는 칸 = CPU, 칸 섞은
+        // 중간 = CPU 섞기, 표시 = 중간 + 이름 글자(canvas CPU 식).
+        {
+            using Mode = render::LocalExposureVisualizationMode;
+            render::PostSettings windowFxaa = window;
+            windowFxaa.antiAliasing = render::AntiAliasingMethod::Fxaa;
+            const render::PostSettings plainVisualize = PlainSettings();
+            struct VisualizeCase {
+                const render::PostSettings* settings;
+                Mode mode;
+                bool varied;
+                const char* name;
+            };
+            const VisualizeCase visualizeCases[] = {
+                {&window, Mode::LocalExposure, true, "bilateral local exposure"},
+                {&window, Mode::Thresholds, true, "bilateral thresholds"},
+                {&window, Mode::BaseLuminance, true, "bilateral base luminance"},
+                {&window, Mode::DetailLuminance, true, "bilateral detail luminance"},
+                {&window, Mode::ValidLookup, true, "bilateral valid lookup"},
+                // 설정이 지역 노출 끔(대비·detail 1)이어도 가시화가 켠다 — grid가 있고(참조 built), LE =
+                // 1이라 검정이다.
+                {&plainVisualize, Mode::LocalExposure, false, "forced local exposure"},
+                {&windowFxaa, Mode::Thresholds, true, "thresholds after FXAA"},
+                {&windowFusion, Mode::LocalExposure, true, "fusion local exposure"},
+                {&windowFusion, Mode::Thresholds, true, "fusion thresholds"},
+                {&windowFusion, Mode::FusionBase, true, "fusion base"},
+                {&windowFusion, Mode::FusionShadows, true, "fusion shadows"},
+                {&windowFusion, Mode::FusionHighlights, true, "fusion highlights"},
+                {&windowFusion, Mode::FusionWeights, true, "fusion weights"},
+                {&windowFusion, Mode::BaseLuminance, false, "fusion base luminance (black)"},
+                {&window, Mode::Overview, true, "bilateral overview"},
+                {&windowFusion, Mode::Overview, true, "fusion overview"}};
+            const IntVec2 viewMin(WindowScene.viewMinX, WindowScene.viewMinY);
+            const IntVec2 viewSize(WindowScene.viewWidth, WindowScene.viewHeight);
+            rig.visualize = true;
+            for (const VisualizeCase& visualizeCase : visualizeCases) {
+                rig.visualizeMode = static_cast<int32>(visualizeCase.mode);
+                RunFrame(rig, WindowScene, 1.0, *visualizeCase.settings, ShortFrame, true, current);
+                if (!current.ok) {
+                    continue;
+                }
+
+                char what[128];
+                (void)snprintf(what, sizeof(what),
+                               "the local exposure visualization %s equals the CPU reference",
+                               visualizeCase.name);
+                VisualizeReference reference(allocator);
+                const bool built =
+                    BuildVisualizeReference(current, WindowScene, *visualizeCase.settings, reference);
+                Check(built, "the local exposure visualization reference is built");
+                if (!built) {
+                    continue;
+                }
+
+                if (visualizeCase.mode != Mode::Overview) {
+                    CheckVisualizeImage(reference, visualizeCase.mode, current.display,
+                                        static_cast<int32>(WindowScene.width), viewMin, viewSize,
+                                        visualizeCase.varied, what);
+                    continue;
+                }
+
+                render::LocalExposureOverviewTile tiles[render::LocalExposureOverviewMaxTiles];
+                const uint32 count = render::LocalExposureOverviewTiles(
+                    reference.fusion, Span<render::LocalExposureOverviewTile>(tiles));
+                const IntVec2 tileTexture = render::LocalExposureOverviewTileTextureSize(viewSize);
+                Check(current.visualizeTileCount == count &&
+                          current.visualizeOverview.Size() ==
+                              static_cast<usize>(viewSize.x) * viewSize.y * 4,
+                      "the overview tiles and intermediate are produced");
+                if (current.visualizeTileCount != count) {
+                    continue;
+                }
+
+                for (uint32 index = 0; index < count; ++index) {
+                    CheckVisualizeImage(reference, tiles[index].mode, current.visualizeTiles[index],
+                                        tileTexture.x, IntVec2(0, 0), tileTexture, true, what);
+                }
+
+                CheckVisualizeOverview(current, WindowScene, reference.fusion,
+                                       "the overview blends the tiles over the LDR like the CPU");
+                render::PostCanvasText labels;
+                const uint32 labelCount = render::AddLocalExposureOverviewLabels(
+                    labels, viewSize, reference.local.local);
+                Check(labelCount == count, "the overview labels every tile");
+                uint32 bad = 0;
+                for (int32 y = 0; y < viewSize.y; ++y) {
+                    for (int32 x = 0; x < viewSize.x; ++x) {
+                        int expected[3];
+                        bool exact = true;
+                        ExpectedCanvasPixel(labels, x, y, expected, exact,
+                                            current.visualizeOverview.Data(), viewSize.x);
+                        const uint8* got =
+                            current.display.Data() +
+                            (static_cast<usize>(y + viewMin.y) * WindowScene.width + x + viewMin.x) *
+                                4;
+                        for (uint32 channel = 0; channel < 3; ++channel) {
+                            const int difference = static_cast<int>(got[channel]) - expected[channel];
+                            bad += difference > VisualizeTolerance ||
+                                           -difference > VisualizeTolerance
+                                       ? 1u
+                                       : 0u;
+                        }
+                    }
+                }
+
+                Check(bad == 0, "the overview display draws the tile labels over the intermediate");
+            }
+
+            rig.visualize = false;
+            rig.visualizeMode = 0;
+        }
 
         // 프레임 19: 지역 노출 끔은 grid·fusion 없음·평균 지역 노출 1.
         const render::PostSettings windowOff = PlainSettings();
