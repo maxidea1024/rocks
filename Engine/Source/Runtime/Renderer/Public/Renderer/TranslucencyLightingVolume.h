@@ -26,7 +26,7 @@
 //   UpdateTranslucencyLightingVolumeHistory(bounds, settings.dim, history);  // 볼륨을 만든 프레임
 //   TranslucencyLightingVolumeInjection injection(allocator);                  // 광원 주입(TLV2)
 //   BuildTranslucencyLightingVolumeInjection(bounds, settings, viewResult.translucencyLights,
-//                                            injection);
+//                                            lightGrid.forwardLightData.View(), injection);
 namespace rocks::render {
 
 class RenderLightTable;
@@ -86,6 +86,9 @@ struct TranslucencyLightingVolumeSettings {
     // r.TranslucencyLightingVolume.AccurateRectLights)다.
     bool batch = true;
     bool accurateRectLights = true;
+    // directional 단 항목이 CSM을 표본하는가(52.7절 TLV3a — UE
+    // r.TranslucencyLightingVolume.InjectDirectionalLightCSM, 끄면 단 clip·masking만 남는다)다.
+    bool injectDirectionalLightCsm = true;
 };
 
 // 설정을 CVar 범위(Dim [4, 256], 거리·반경 [0, 1e9], FOV [0, 89] — NaN은 하한)로 자른다. 바꾼
@@ -169,10 +172,16 @@ TranslucencyVolumeLightingDirectional(const Vec4d& ambient, const Vec3d& directi
 // --- 광원 주입(52.6절 TLV2 — UE TranslucentLighting.cpp CalculateLightVolumeBounds·
 // FTranslucentLightInjectionCollector, TranslucentLightInjectionShaders.usf) ---
 
-// 항목 하나의 uint 수(광원 데이터 번호, min xyz, max xyz 미포함, 0)와 root 상수 표지 bit다
-// (TranslucencyLightingVolumeInject.rsf와 같다).
+// 항목 하나의 uint 수(광원 데이터 번호, min xyz, max xyz 미포함, 그림자 선택)와 root 상수 표지
+// bit다(TranslucencyLightingVolumeInject.rsf와 같다). 그림자 선택은 0 = 그림자 없음, k + 1 = 광원의
+// 그림자 view k(directional은 단 k, local은 0 — 52.7절 TLV3a)다.
 inline constexpr uint32 TranslucencyLightingVolumeInjectEntryUints = 8;
 inline constexpr uint32 TranslucencyLightingVolumeInjectFlagAccurateRect = 1;
+inline constexpr uint32 TranslucencyLightingVolumeInjectFlagDirectionalCsm = 2;
+// cube 그림자 수신 쪽 bias 배율(UE VolumeLightingCommonSampling.ush — 0.03 × 512 × 1 ÷ 해상도)과
+// 단 far fade 길이 0의 대체(UE 0.0001)다.
+inline constexpr double TranslucencyVolumeCubeShadowDepthBiasScale = 0.03 * 512.0;
+inline constexpr double TranslucencyVolumeCascadeMinFarFadeRegion = 0.0001;
 // 경계 voxel fade 기울기(UE GetBorderLerpFactorFromVolumeUVs TransitionScale)다.
 inline constexpr double TranslucencyVolumeBorderTransitionScale = 10.0;
 // rect를 spot으로 읽을 때의 값(UE RectAsSpotLight — 지수 8, cos(89.001°)·1 ÷ (cos 70° −
@@ -225,11 +234,14 @@ struct TranslucencyLightingVolumeInjection {
 };
 
 // 후보에서 cascade마다 항목·dispatch를 만든다(52.6절 — batch 가능: settings.batch ∧ local ∧ (rect
-// 아님 ∨ 정확한 rect)). out을 비우고 채운다. 오류: 할당 실패.
+// 아님 ∨ 정확한 rect) ∧ 그림자 광원 아님). lightData는 그 view의 광원 데이터(그림자 view 포함 —
+// 배치 표지를 읽는다)다. 그림자 광원(배치된 그림자 view가 있는 광원 — 52.7절)은 따로 광원이고
+// directional은 배치된 단마다, local은 하나의 항목이다. out을 비우고 채운다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void>
 BuildTranslucencyLightingVolumeInjection(const TranslucencyLightingVolumeBounds& bounds,
                                          const TranslucencyLightingVolumeSettings& settings,
                                          Span<const TranslucencyLightingVolumeLight> lights,
+                                         Span<const shader::ShaderFloat4> lightData,
                                          TranslucencyLightingVolumeInjection& out) noexcept;
 
 // 한 voxel에 dispatch 하나가 더하는 값이다(CPU 참조 — TranslucencyLightingVolumeInject.rsf와 같은
@@ -239,10 +251,20 @@ struct TranslucencyVolumeInjectSample {
     Vec4d directional;
 };
 
+// 주입 식의 나머지 입력이다: 정확한 rect·CSM 표지(root 표지), view 앞 방향(translated — 단
+// clip 깊이), 그림자 atlas 깊이(atlasSize² float, 행 우선 — 비면 그림자 항목은 쓰지 않는다).
+struct TranslucencyVolumeInjectOptions {
+    bool accurateRect = true;
+    bool directionalCsm = true;
+    Vec3d viewForward = Vec3d(1.0, 0.0, 0.0);
+    Span<const float> atlasDepths;
+    uint32 atlasSize = 0;
+};
+
 ROCKS_RENDERER_API TranslucencyVolumeInjectSample TranslucencyLightingVolumeInjectVoxel(
     Span<const shader::ShaderFloat4> lightData, Span<const uint32> entries,
     const TranslucencyLightingVolumeInjectDispatch& dispatch,
     const TranslucencyLightingVolumeConstants& space, const IntVec3& coord,
-    bool accurateRect) noexcept;
+    const TranslucencyVolumeInjectOptions& options) noexcept;
 
 } // namespace rocks::render

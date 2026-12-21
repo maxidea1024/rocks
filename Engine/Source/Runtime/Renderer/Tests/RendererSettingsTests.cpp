@@ -839,7 +839,7 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(volume.minFov == 45.0f && volume.fovSnapFactor == 10.0f);
         CHECK(!volume.adaptToPerspective && !volume.freezePosition);
         CHECK(volume.positionOffsetRadius == 0.0f);
-        CHECK(volume.batch && volume.accurateRectLights);
+        CHECK(volume.batch && volume.accurateRectLights && volume.injectDirectionalLightCsm);
     }
 
     {
@@ -857,7 +857,8 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
             {"render.translucency_lighting_volume.debug.freeze_position", "1"},
             {"render.translucency_lighting_volume.position_offset_radius", "12.5"},
             {"render.translucency_lighting_volume.batch", "0"},
-            {"render.translucency_lighting_volume.accurate_rect_lights", "0"}};
+            {"render.translucency_lighting_volume.accurate_rect_lights", "0"},
+            {"render.translucency_lighting_volume.inject_directional_light_csm", "0"}};
         for (const auto& assignment : assignments) {
             REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                           assignment[1]));
@@ -872,7 +873,7 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(volume.minFov == 30.0f && volume.fovSnapFactor == 5.0f);
         CHECK(volume.adaptToPerspective && volume.freezePosition);
         CHECK(volume.positionOffsetRadius == 12.5f);
-        CHECK(!volume.batch && !volume.accurateRectLights);
+        CHECK(!volume.batch && !volume.accurateRectLights && !volume.injectDirectionalLightCsm);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -891,6 +892,9 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
                                  "render.translucency_lighting_volume.position_offset_radius",
                                  "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.inject_directional_light_csm",
+                                 "2"));
 }
 
 } // namespace renderer_settings_tests_file

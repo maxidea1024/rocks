@@ -114,12 +114,18 @@ struct TranslucencyLightingVolumeInjectInputs {
     // 광원 데이터(RGBA32Float typed view — LightGrid.h 배치)다. 주입은 항목이 광원을 고르므로 light
     // grid를 읽지 않는다.
     GraphBufferView lightData;
+    // 그림자 atlas(광원 데이터의 그림자 view가 가리킨다 — 52.7절 TLV3a, Load만)다. 그림자가 없으면
+    // 1×1 clear-1 atlas다(Deferred 조명과 같은 텍스처).
+    GraphTexture shadowAtlas;
     // View·TranslucencyLightingVolume 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
     // 항목·dispatch(BuildTranslucencyLightingVolumeInjection)다.
     const TranslucencyLightingVolumeInjection* injection = nullptr;
     // rect를 정확히 적분하는가(UE r.TranslucencyLightingVolume.AccurateRectLights)다.
     bool accurateRectLights = true;
+    // directional 단 항목이 CSM을 표본하는가(UE
+    // r.TranslucencyLightingVolume.InjectDirectionalLightCSM)다.
+    bool injectDirectionalLightCsm = true;
 };
 
 // 주입 CS를 넣는다(같은 cascade의 이어진 dispatch는 pass 하나로 합치고, pass마다 그 cascade의 새

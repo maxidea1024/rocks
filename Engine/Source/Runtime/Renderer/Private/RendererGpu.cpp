@@ -9421,16 +9421,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     TranslucencyLightingVolumeInjection injection(*allocator_);
                     if (auto built = BuildTranslucencyLightingVolumeInjection(
                             translucencyVolumeBounds, translucencyVolumeSettings,
-                            view.translucencyLights.View(), injection);
+                            view.translucencyLights.View(), view.lightGrid.forwardLightData.View(),
+                            injection);
                         !built) {
                         return built;
                     }
 
                     TranslucencyLightingVolumeInjectInputs inject;
                     inject.lightData = lighting.lightData;
+                    inject.shadowAtlas = lighting.shadowAtlas;
                     inject.bindings = &bindings;
                     inject.injection = &injection;
                     inject.accurateRectLights = translucencyVolumeSettings.accurateRectLights;
+                    inject.injectDirectionalLightCsm =
+                        translucencyVolumeSettings.injectDirectionalLightCsm;
                     auto injected = AddTranslucencyLightingVolumeInjectPasses(
                         graph, cache, *shaders_, translucencyLightingVolume_,
                         output.translucencyLightingVolume, translucencyVolumeSettings.dim, inject);

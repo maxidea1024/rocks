@@ -15,6 +15,7 @@
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/ShadowSetup.h>
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -296,7 +297,8 @@ uint32 CountTranslucencyVolumeInjectMismatches(
     Span<const float> results, Span<const TranslucencyVolumeVoxelProbe> voxels,
     Span<const shader::ShaderFloat4> lightData,
     const render::TranslucencyLightingVolumeInjection& injection,
-    const render::TranslucencyLightingVolumeConstants& space, bool accurateRect,
+    const render::TranslucencyLightingVolumeConstants& space,
+    const render::TranslucencyVolumeInjectOptions& options, bool upperBound,
     const char* label) noexcept {
     // half 저장(dispatch마다 반올림 — 2⁻¹¹)·float 식 여유다(52.6절 시험 상대 4e-3). 절대 여유는
     // dispatch마다 half 최소 정규값(2⁻¹⁴ — 비정규 값을 0으로 버리는 backend)이다.
@@ -317,9 +319,8 @@ uint32 CountTranslucencyVolumeInjectMismatches(
 
             absoluteTolerance += InjectHalfMinNormal;
             const render::TranslucencyVolumeInjectSample sample =
-                render::TranslucencyLightingVolumeInjectVoxel(lightData, injection.entries.View(),
-                                                              dispatch, space, voxel.coord,
-                                                              accurateRect);
+                render::TranslucencyLightingVolumeInjectVoxel(
+                    lightData, injection.entries.View(), dispatch, space, voxel.coord, options);
             for (uint32 channel = 0; channel < 4; ++channel) {
                 expected[channel] += Component(sample.ambient, channel);
                 expected[4 + channel] += Component(sample.directional, channel);
@@ -333,8 +334,13 @@ uint32 CountTranslucencyVolumeInjectMismatches(
         for (uint32 channel = 0; channel < 8; ++channel) {
             // ambient는 칸 2, directional은 칸 3이다(float4 단위).
             const double value = result[(channel < 4 ? 2 * 4 : 3 * 4) + channel % 4];
-            ok = ok && math::Abs(value - expected[channel]) <=
-                           absoluteTolerance + InjectRelativeTolerance * magnitude[channel];
+            const double tolerance =
+                absoluteTolerance + InjectRelativeTolerance * magnitude[channel];
+            if (upperBound) {
+                ok = ok && (channel >= 4 || value <= expected[channel] + tolerance);
+            } else {
+                ok = ok && math::Abs(value - expected[channel]) <= tolerance;
+            }
         }
 
         if (!ok) {
@@ -638,53 +644,41 @@ struct InjectVariant {
     const char* label = "";
 };
 
+// 빈 그림자 atlas(1×1 — 그림자 광원이 없는 주입)다.
+constexpr float InjectEmptyAtlas[1] = {1.0f};
+
+// 그림자 atlas(R32Float Sampled — 행 우선, 첫 행이 위)를 올린다.
+Result<render::GraphTexture>
+UploadInjectAtlas(render::RenderGraph& graph,
+                  const render::TranslucencyVolumeInjectOptions& options) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = options.atlasSize;
+    desc.height = options.atlasSize;
+    desc.format = graphics::PixelFormat::R32Float;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "TranslucencyVolumeInjectAtlas");
+    if (!texture) {
+        return texture;
+    }
+
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(options.atlasDepths.Data()),
+                              options.atlasDepths.Size() * sizeof(float)));
+        !uploaded) {
+        return Result<render::GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
+}
+
 // 그래프 한 번: clear(Dim 8) → 주입 → voxel 중심 표본 → readback → CPU 대조다.
-void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
-               const render::TranslucencyLightingVolumeShaders& opened,
-               const InjectVariant& variant) noexcept {
-    render::RenderLightDesc lights[InjectLightCount];
-    MakeInjectLights(lights);
-    shader::ShaderFloat4 lightData[InjectLightCount * render::ForwardLightFloat4Count] = {};
-    render::TranslucencyLightingVolumeLight candidates[InjectLightCount];
-    for (uint32 index = 0; index < InjectLightCount; ++index) {
-        render::PackForwardLightData(lights[index], Vec3d(0.0, 0.0, 0.0),
-                                     lightData + index * render::ForwardLightFloat4Count, false);
-        const render::HeterogeneousVolumeLightSphere sphere =
-            render::HeterogeneousVolumeLightBoundingSphere(lights[index]);
-        candidates[index].lightIndex = index;
-        candidates[index].directional = lights[index].kind == render::RenderLightKind::Directional;
-        candidates[index].rect = lights[index].kind == render::RenderLightKind::Rect;
-        candidates[index].center = sphere.center;
-        candidates[index].radius = sphere.radius;
-    }
-
-    render::TranslucencyLightingVolumeSettings settings;
-    settings.dim = InjectDim;
-    settings.batch = variant.batch;
-    settings.accurateRectLights = variant.accurateRect;
-    render::TranslucencyLightingVolumeInjection injection(allocator);
-    Check(render::BuildTranslucencyLightingVolumeInjection(
-              InjectBounds(), settings,
-              Span<const render::TranslucencyLightingVolumeLight>(candidates, InjectLightCount),
-              injection)
-              .IsOk(),
-          "the injection entries are built");
-    // 볼륨 밖 광원은 항목이 없다. batch 켬(정확한 rect)은 cascade마다 묶음 하나 + directional,
-    // 끔은 광원마다 dispatch다.
-    bool farSkipped = true;
-    for (usize entry = 0; entry < injection.entries.Size();
-         entry += render::TranslucencyLightingVolumeInjectEntryUints) {
-        farSkipped = farSkipped && injection.entries[entry] != InjectFarLight;
-    }
-
-    Check(farSkipped, "the light outside both cascades gets no injection entry");
-    const usize expectedDispatches =
-        variant.batch && variant.accurateRect ? 2u * render::TranslucencyLightingVolumeCascadeCount
-        : variant.batch                       ? 3u * render::TranslucencyLightingVolumeCascadeCount
-                                              : 5u * render::TranslucencyLightingVolumeCascadeCount;
-    Check(injection.dispatches.Size() == expectedDispatches,
-          "the injection groups the batched lights into one dispatch per cascade");
-
+void ExecuteInject(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
+                   const render::TranslucencyLightingVolumeShaders& opened,
+                   Span<const shader::ShaderFloat4> lightData,
+                   const render::TranslucencyLightingVolumeInjection& injection,
+                   const render::TranslucencyVolumeInjectOptions& options,
+                   const char* label) noexcept {
     const render::TranslucencyLightingVolumeConstants space = InjectSpace();
     Array<TranslucencyVolumeProbePoint> probes(allocator);
     Array<TranslucencyVolumeVoxelProbe> voxels(allocator);
@@ -701,7 +695,11 @@ void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet
                                     shader::ShaderParameterLayoutOf<render::ViewConstants>(),
                                     render::ConstantBlockLifetime::PerFrame);
     render::SharedConstantBindings bindings(shaders::Host().SharedConstantSlots());
-    const render::ViewConstants viewConstants{};
+    // 앞 방향은 translatedWorldToView의 셋째 열이다(셰이더 translatedWorldToView[i].z).
+    render::ViewConstants viewConstants{};
+    viewConstants.translatedWorldToView.m[0][2] = static_cast<float>(options.viewForward.x);
+    viewConstants.translatedWorldToView.m[1][2] = static_cast<float>(options.viewForward.y);
+    viewConstants.translatedWorldToView.m[2][2] = static_cast<float>(options.viewForward.z);
     bool ok = volumeBlock.Initialize().IsOk() && viewBlock.Initialize().IsOk() &&
               volumeBlock.SetStruct(space).IsOk() && viewBlock.SetStruct(viewConstants).IsOk() &&
               volumeBlock.Commit(device).IsOk() && viewBlock.Commit(device).IsOk() &&
@@ -728,20 +726,20 @@ void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet
         render::RenderGraph graph(graphDesc);
         auto cleared =
             render::AddTranslucencyLightingVolumeClearPass(graph, cache, set, opened, InjectDim);
-        auto data = render::UploadFloat4Buffer(
-            graph,
-            Span<const shader::ShaderFloat4>(lightData,
-                                             InjectLightCount * render::ForwardLightFloat4Count),
-            "TranslucencyVolumeInjectLights");
-        Check(cleared.IsOk() && data.IsOk(), "the cleared volume and light data are made");
+        auto data = render::UploadFloat4Buffer(graph, lightData, "TranslucencyVolumeInjectLights");
+        auto atlas = UploadInjectAtlas(graph, options);
+        Check(cleared.IsOk() && data.IsOk() && atlas.IsOk(),
+              "the cleared volume, light data and shadow atlas are made");
         Result<render::TranslucencyLightingVolumeTextures> injected =
             Result<render::TranslucencyLightingVolumeTextures>::Failure(ErrorCode::InvalidArgument);
-        if (cleared && data) {
+        if (cleared && data && atlas) {
             render::TranslucencyLightingVolumeInjectInputs inputs;
             inputs.lightData = data.Value();
+            inputs.shadowAtlas = atlas.Value();
             inputs.bindings = &bindings;
             inputs.injection = &injection;
-            inputs.accurateRectLights = variant.accurateRect;
+            inputs.accurateRectLights = options.accurateRect;
+            inputs.injectDirectionalLightCsm = options.directionalCsm;
             injected = render::AddTranslucencyLightingVolumeInjectPasses(
                 graph, cache, set, opened, cleared.Value(), InjectDim, inputs);
         }
@@ -772,13 +770,10 @@ void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet
 
     if (ok) {
         const uint32 mismatches = CountTranslucencyVolumeInjectMismatches(
-            results.View(), voxels.View(),
-            Span<const shader::ShaderFloat4>(lightData,
-                                             InjectLightCount * render::ForwardLightFloat4Count),
-            injection, space, variant.accurateRect, variant.label);
+            results.View(), voxels.View(), lightData, injection, space, options, false, label);
         if (mismatches != 0) {
-            printf("    %s: %u of %zu voxels differ from the CPU injection\n", variant.label,
-                   mismatches, voxels.Size());
+            printf("    %s: %u of %zu voxels differ from the CPU injection\n", label, mismatches,
+                   voxels.Size());
         }
 
         Check(mismatches == 0, "the injected voxels equal the CPU injection reference");
@@ -801,6 +796,202 @@ void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet
     }
 
     Check(handles.Count() == 0, "the handle table is empty after the injection graph");
+}
+
+}
+
+// 주입 변형 하나다(광원 여섯 — 그림자 없음).
+void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
+               const render::TranslucencyLightingVolumeShaders& opened,
+               const InjectVariant& variant) noexcept {
+    render::RenderLightDesc lights[InjectLightCount];
+    MakeInjectLights(lights);
+    shader::ShaderFloat4 lightData[InjectLightCount * render::ForwardLightFloat4Count] = {};
+    render::TranslucencyLightingVolumeLight candidates[InjectLightCount];
+    for (uint32 index = 0; index < InjectLightCount; ++index) {
+        render::PackForwardLightData(lights[index], Vec3d(0.0, 0.0, 0.0),
+                                     lightData + index * render::ForwardLightFloat4Count, false);
+        const render::HeterogeneousVolumeLightSphere sphere =
+            render::HeterogeneousVolumeLightBoundingSphere(lights[index]);
+        candidates[index].lightIndex = index;
+        candidates[index].directional = lights[index].kind == render::RenderLightKind::Directional;
+        candidates[index].rect = lights[index].kind == render::RenderLightKind::Rect;
+        candidates[index].center = sphere.center;
+        candidates[index].radius = sphere.radius;
+    }
+
+    render::TranslucencyLightingVolumeSettings settings;
+    settings.dim = InjectDim;
+    settings.batch = variant.batch;
+    settings.accurateRectLights = variant.accurateRect;
+    render::TranslucencyLightingVolumeInjection injection(allocator);
+    Check(render::BuildTranslucencyLightingVolumeInjection(
+              InjectBounds(), settings,
+              Span<const render::TranslucencyLightingVolumeLight>(candidates, InjectLightCount),
+              Span<const shader::ShaderFloat4>(lightData,
+                                               InjectLightCount * render::ForwardLightFloat4Count),
+              injection)
+              .IsOk(),
+          "the injection entries are built");
+    // 볼륨 밖 광원은 항목이 없다. batch 켬(정확한 rect)은 cascade마다 묶음 하나 + directional,
+    // 끔은 광원마다 dispatch다.
+    bool farSkipped = true;
+    for (usize entry = 0; entry < injection.entries.Size();
+         entry += render::TranslucencyLightingVolumeInjectEntryUints) {
+        farSkipped = farSkipped && injection.entries[entry] != InjectFarLight;
+    }
+
+    Check(farSkipped, "the light outside both cascades gets no injection entry");
+    const usize expectedDispatches =
+        variant.batch && variant.accurateRect ? 2u * render::TranslucencyLightingVolumeCascadeCount
+        : variant.batch                       ? 3u * render::TranslucencyLightingVolumeCascadeCount
+                                              : 5u * render::TranslucencyLightingVolumeCascadeCount;
+    Check(injection.dispatches.Size() == expectedDispatches,
+          "the injection groups the batched lights into one dispatch per cascade");
+
+    render::TranslucencyVolumeInjectOptions options;
+    options.accurateRect = variant.accurateRect;
+    options.atlasDepths = Span<const float>(InjectEmptyAtlas, 1);
+    options.atlasSize = 1;
+    ExecuteInject(device, allocator, set, opened,
+                  Span<const shader::ShaderFloat4>(lightData, InjectLightCount *
+                                                                  render::ForwardLightFloat4Count),
+                  injection, options, variant.label);
+}
+
+// 그림자 주입(52.7절 TLV3a): directional 두 단(직교), spot(원근 2D), point(cube — +Y 면은 배치 안
+// 됨) 그림자 view를 손으로 만들고 4×4 atlas(왼쪽 두 열 0.6, 오른쪽 위 두 행 1.0, 오른쪽 아래 0.2)로
+// 주입한다. 경계(u·v 0.5, 단 평면)는 voxel 중심에 걸리지 않게 골랐다.
+constexpr uint32 InjectShadowLightCount = 3;
+constexpr uint32 InjectShadowViewCount = 2 + 1 + 6;
+constexpr uint32 InjectShadowAtlasSize = 4;
+constexpr uint32 InjectShadowUnplacedFace = 3;
+
+void SetInjectShadowView(shader::ShaderFloat4* view, const shader::ShaderFloat4 (&matrix)[4],
+                         const shader::ShaderFloat4& mapping, const shader::ShaderFloat4& bounds,
+                         const shader::ShaderFloat4& parameters,
+                         const shader::ShaderFloat4& seventh, float depthBias) noexcept {
+    for (uint32 row = 0; row < 4; ++row) {
+        view[row] = matrix[row];
+    }
+
+    view[4] = mapping;
+    view[5] = bounds;
+    view[6] = parameters;
+    view[7] = seventh;
+    view[8] =
+        shader::ShaderFloat4{static_cast<float>(InjectShadowAtlasSize),
+                             1.0f / static_cast<float>(InjectShadowAtlasSize), 0.0f, depthBias};
+}
+
+void RunInjectShadow(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
+                     const render::TranslucencyLightingVolumeShaders& opened, bool csm,
+                     const char* label) noexcept {
+    render::RenderLightDesc lights[InjectShadowLightCount];
+    lights[0].kind = render::RenderLightKind::Directional;
+    lights[0].direction = Vec3d(0.0, 0.0, 1.0);
+    lights[0].color = Vec3d(2.0, 1.5, 1.0);
+    const double cosOuter = math::Cos(math::DegreesToRadians(40.0));
+    const double cosInner = math::Cos(math::DegreesToRadians(25.0));
+    lights[1].kind = render::RenderLightKind::Spot;
+    lights[1].position = Vec3d(0.0, 150.0, 0.0);
+    lights[1].direction = Vec3d(0.0, 1.0, 0.0);
+    lights[1].attenuationRadius = 400.0;
+    lights[1].cosOuterCone = static_cast<float>(cosOuter);
+    lights[1].invCosConeDifference = static_cast<float>(1.0 / (cosInner - cosOuter));
+    lights[1].color = Vec3d(6000.0, 6000.0, 3000.0);
+    lights[2].kind = render::RenderLightKind::Point;
+    lights[2].position = Vec3d(-20.0, -30.0, 40.0);
+    lights[2].attenuationRadius = 300.0;
+    lights[2].color = Vec3d(8000.0, 6000.0, 4000.0);
+
+    constexpr uint32 lightFloat4s = InjectShadowLightCount * render::ForwardLightFloat4Count;
+    shader::ShaderFloat4
+        lightData[lightFloat4s + InjectShadowViewCount * render::ShadowViewFloat4Count] = {};
+    render::TranslucencyLightingVolumeLight candidates[InjectShadowLightCount];
+    const uint32 firstView[InjectShadowLightCount] = {
+        lightFloat4s, lightFloat4s + 2 * render::ShadowViewFloat4Count,
+        lightFloat4s + 3 * render::ShadowViewFloat4Count};
+    const uint32 viewCount[InjectShadowLightCount] = {2, 1, 6};
+    for (uint32 index = 0; index < InjectShadowLightCount; ++index) {
+        shader::ShaderFloat4* row = lightData + index * render::ForwardLightFloat4Count;
+        render::PackForwardLightData(lights[index], Vec3d(0.0, 0.0, 0.0), row, false);
+        row[6].x = static_cast<float>(firstView[index]);
+        row[6].y = static_cast<float>(viewCount[index]);
+        const render::HeterogeneousVolumeLightSphere sphere =
+            render::HeterogeneousVolumeLightBoundingSphere(lights[index]);
+        candidates[index].lightIndex = index;
+        candidates[index].directional = lights[index].kind == render::RenderLightKind::Directional;
+        candidates[index].center = sphere.center;
+        candidates[index].radius = sphere.radius;
+    }
+
+    // directional: clip = (x ÷ 400, y ÷ 400, 0.5 − z ÷ 1000, 1), 단 0 (−110, 40(연장), fade 40), 단
+    // 1 (0, 600, fade 60 — 마지막), depth bias 0.01.
+    const shader::ShaderFloat4 ortho[4] = {{1.0f / 400.0f, 0.0f, 0.0f, 0.0f},
+                                           {0.0f, 1.0f / 400.0f, 0.0f, 0.0f},
+                                           {0.0f, 0.0f, -1.0f / 1000.0f, 0.0f},
+                                           {0.0f, 0.0f, 0.5f, 1.0f}};
+    const shader::ShaderFloat4 fullMapping{0.5f, 0.5f, -0.5f, 0.5f};
+    const shader::ShaderFloat4 fullBounds{0.0f, 0.0f, 1.0f, 1.0f};
+    SetInjectShadowView(lightData + firstView[0], ortho, fullMapping, fullBounds,
+                        shader::ShaderFloat4{1.0f, 0.0f, 1.0f, 1.0f},
+                        shader::ShaderFloat4{-110.0f, 40.0f, 0.0f, 40.0f}, 0.01f);
+    SetInjectShadowView(lightData + firstView[0] + render::ShadowViewFloat4Count, ortho,
+                        fullMapping, fullBounds, shader::ShaderFloat4{1.0f, 0.0f, 1.0f, 1.0f},
+                        shader::ShaderFloat4{0.0f, 600.0f, 540.0f, 60.0f}, 0.01f);
+    // spot: clip = (x, z, 0, 150 − y), 깊이 (w + 2000) ÷ 10000(0.2 위 — 0.2 칸은 그림자).
+    const shader::ShaderFloat4 spot[4] = {{1.0f, 0.0f, 0.0f, 0.0f},
+                                          {0.0f, 0.0f, 0.0f, -1.0f},
+                                          {0.0f, 1.0f, 0.0f, 0.0f},
+                                          {0.0f, 0.0f, 0.0f, 150.0f}};
+    const shader::ShaderFloat4 narrowMapping{0.37f, 0.5f, -0.37f, 0.5f};
+    SetInjectShadowView(lightData + firstView[1], spot, narrowMapping, fullBounds,
+                        shader::ShaderFloat4{0.0f, -2000.0f, 1.0f / 10000.0f, 1.0f},
+                        shader::ShaderFloat4{1.0f / 256.0f, 0.0f, 0.0f, 0.0f}, 0.0f);
+    // point: 면 여섯이 같은 행렬 clip = (x − lx, z − lz, 0, 3000 + y − ly)(수신 깊이 ≈ 0.25–0.33,
+    // u·v가 0.5 둘레라 2×2 가중이 두 열·두 행에 걸친다), +Y 면은 배치되지 않았다.
+    const shader::ShaderFloat4 cube[4] = {{1.0f, 0.0f, 0.0f, 0.0f},
+                                          {0.0f, 0.0f, 0.0f, 1.0f},
+                                          {0.0f, 1.0f, 0.0f, 0.0f},
+                                          {20.0f, -40.0f, 0.0f, 3030.0f}};
+    for (uint32 face = 0; face < 6; ++face) {
+        SetInjectShadowView(lightData + firstView[2] + face * render::ShadowViewFloat4Count, cube,
+                            narrowMapping, shader::ShaderFloat4{0.05f, 0.05f, 0.95f, 0.95f},
+                            shader::ShaderFloat4{0.0f, 1.0f, 1.0f / 10000.0f,
+                                                 face == InjectShadowUnplacedFace ? 0.0f : 1.0f},
+                            shader::ShaderFloat4{1.0f / 256.0f, 0.0f, 0.0f, 1.0f}, 0.0f);
+    }
+
+    float atlas[InjectShadowAtlasSize * InjectShadowAtlasSize];
+    for (uint32 y = 0; y < InjectShadowAtlasSize; ++y) {
+        for (uint32 x = 0; x < InjectShadowAtlasSize; ++x) {
+            atlas[y * InjectShadowAtlasSize + x] = x < 2 ? 0.6f : (y < 2 ? 1.0f : 0.2f);
+        }
+    }
+
+    render::TranslucencyLightingVolumeSettings settings;
+    settings.dim = InjectDim;
+    settings.injectDirectionalLightCsm = csm;
+    render::TranslucencyLightingVolumeInjection injection(allocator);
+    const Span<const shader::ShaderFloat4> data(lightData,
+                                                sizeof(lightData) / sizeof(lightData[0]));
+    Check(
+        render::BuildTranslucencyLightingVolumeInjection(
+            InjectBounds(), settings,
+            Span<const render::TranslucencyLightingVolumeLight>(candidates, InjectShadowLightCount),
+            data, injection)
+            .IsOk(),
+        "the shadowed injection entries are built");
+    // 그림자 광원은 모두 따로다: cascade마다 directional 단 둘 + spot + point.
+    Check(injection.dispatches.Size() == 4u * render::TranslucencyLightingVolumeCascadeCount,
+          "every shadowed light is injected unbatched, the directional light once per cascade");
+    render::TranslucencyVolumeInjectOptions options;
+    options.directionalCsm = csm;
+    options.viewForward = Vec3d(1.0, 0.0, 0.0);
+    options.atlasDepths = Span<const float>(atlas, InjectShadowAtlasSize * InjectShadowAtlasSize);
+    options.atlasSize = InjectShadowAtlasSize;
+    ExecuteInject(device, allocator, set, opened, data, injection, options, label);
 }
 
 } // namespace
@@ -854,6 +1045,10 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
         for (const InjectVariant& variant : variants) {
             RunInject(device, allocator, *set, opened, variant);
         }
+
+        // 그림자 주입(52.7절 TLV3a): CSM 켬·끔.
+        RunInjectShadow(device, allocator, *set, opened, true, "inject shadowed");
+        RunInjectShadow(device, allocator, *set, opened, false, "inject shadowed without CSM");
     }
 
     ProbeRun black;

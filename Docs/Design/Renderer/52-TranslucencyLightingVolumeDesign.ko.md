@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -15,7 +15,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 |---|---|---|---|
 | TLV1 | 스펙(개정 555)·코드(개정 558)·리뷰 반영(개정 560) | 스펙 `acf514453`, 구현 `5ddc12431`·`cc3b6d238`, 리뷰 반영(개정 560 — 이 행을 고친 commit) | 빌드·self-test d3d12(batch546: 설정을 렌더 lane에서 읽어 Sandbox Fatal — 개정 560에서 고침), 형식 넷(TLV2와 함께) |
 | TLV2 | 스펙(개정 559)·코드(개정 560)·리뷰 반영(개정 562) | 스펙 `d89d8baee`, 구현 `7b02d7c0b`·`7bf00b5b5`, 리뷰 반영(개정 562 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨·장면 IM), 형식 넷 |
-| TLV3a | 스펙(개정 561) | 이 행을 고친 commit | 구현·빌드·리뷰·형식 넷 |
+| TLV3a | 스펙(개정 561)·코드(개정 563) | 스펙 `18e57b096`, 구현(개정 563 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12, 리뷰, 형식 넷 |
 | TLV3b·TLV4–TLV7 | 시작 전 | — | 52.3절 차례 |
 
 ### 52.1 UE 근거와 범위
@@ -126,10 +126,16 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 - **CPU 참조.** `TranslucencyLightingVolumeInjectVoxel`이 atlas 깊이(크기·float 배열 view)·view 앞 방향·CSM 표지를 더 받는다(위 식 그대로).
 - **시험.** 단위: 항목(그림자 광원은 batch 밖, directional 배치 단마다 항목·빠진 단 없음·배치 0이면 그림자 없는 항목 하나, spot·point 하나), CPU 참조(단 near·far 밖 0, masking 손계산·이웃 단 합 1, 2D bounds 밖 1·저장 1이면 1·bias 경계, cube 2×2 가중, CSM 끔, cascade 1 경계 lerp). GPU self-test: 알려진 atlas(R32F — 칸마다 다른 깊이)와 알려진 그림자 view 데이터(directional 두 단·spot·point 여섯 면)로 주입 → voxel 중심 = CPU 참조, 그림자 끔·CSM 끔 변형. 장면 IM: 그림자 directional view의 항목 수 = 배치 단 수, 볼륨 L0 ≤ 그림자 없는 CPU 참조 + 허용 오차(그림자·masking은 줄이기만 한다).
 
+- **구현 결정(개정 563 — 위 규칙을 고치는 것).**
+  - **API.** `BuildTranslucencyLightingVolumeInjection`이 광원 데이터 `Span<const ShaderFloat4>`(그림자 view 포함)를 더 받는다 — RendererGpu는 `view.lightGrid.forwardLightData`를 넘긴다(그림자 view는 AddViewResult 뒤 붙으므로 RendererGpu 때 읽는다). 빈 span이면 모든 광원이 그림자 없음이다. 그림자 view 수는 32로 자른다(배치 bit 폭 — 단 ≤ 4·면 6). CPU 참조는 `TranslucencyVolumeInjectOptions`(정확한 rect·CSM 표지, view 앞 방향, atlas 깊이·크기 — 크기 0이면 그림자 항목의 그림자 1)를 받는다. `TranslucencyLightingVolumeInjectInputs`에 `shadowAtlas`(필수 — 없으면 InvalidArgument)·`injectDirectionalLightCsm`, root 표지 bit 1(`…InjectFlagDirectionalCsm` = 2), 설정 `injectDirectionalLightCsm`을 더했다.
+  - **셰이더.** View 상수 slot(공유 상수 묶음에 이미 있다)을 읽어 앞 방향 = `translatedWorldToView`의 셋째 열(행 0–2의 z)이다. 2D Load 좌표는 [0, atlas − 1]로 자르고(bounds 최대가 경계 칸을 넘을 수 있다 — CPU 참조도 같은 자르기), cube 2×2 네 칸도 같은 범위로 자른다. atlas 크기는 그림자 view 칸 8 x에서 읽는다.
+  - **시험.** 단위 `Renderer_TranslucencyLightingVolumeShadowEntries`(batch 묶음 다음 따로 — directional 배치 단 0·2만, spot 하나, 배치 안 된 point는 batch 묶음)·`…ShadowVoxel`(4×4 atlas 손값: directional 단 masking 0.375·0.625·합 1·둘 다 밖 0·split·저장 1·bias 경계·CSM 끔, spot 2D, point +X 면 2×2 부분 가중·배치 안 된 +Y 면), 설정 CVar 기본·0·범위 밖 2. GPU self-test `inject shadowed`·`inject shadowed without CSM`: directional 두 단(직교)·spot·point 여섯 면(+Y 배치 안 됨)을 손으로 만든 view 데이터와 4×4 R32F atlas(`UploadTexture` — 실제 atlas D16과 Load 결과 같음)로 주입 → voxel 중심 = CPU 참조, dispatch 수 = cascade마다 넷. 기존 세 변형은 1×1 atlas(1.0)를 묶는다. 장면 IM은 그림자 항목이 있으면 ambient 넷 칸 ≤ atlas 없는 CPU 참조 + 허용 오차(위 한계), 없으면 같음을 보고 dispatch 수·그림자 여부를 찍는다. 장면 IM의 "항목 수 = 배치 단 수"는 같은 builder를 다시 부르는 것이라 단위 `…ShadowEntries`로 갈음한다.
+
 ### 52.12 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 563 | 2026-12-21 | TLV3a 구현 결정(52.7절 끝): builder가 광원 데이터를 받음, CPU 참조 options, 주입 입력 atlas·CSM 표지, View 앞 방향, Load 좌표 자르기, 시험(단위 둘·self-test 그림자 두 변형·장면 IM 위 한계). batch547 실패 둘 고침(셰이더 타입 시험 Deferred 전용 CS, 장면 I pass 순서에 주입 pass). |
 | 562 | 2026-12-21 | TLV2 리뷰 반영(52.6절 끝): 같은 cascade의 이어진 dispatch를 pass 하나로 합침(이름 있는 차이 — 비용), desc 설정 범위 자르기·Warning(호스트 CVar 연결은 이름 있는 의존), self-test 허용 오차·rect 위치, 시험 손값. |
 | 561 | 2026-12-21 | TLV3을 TLV3a(그림자 map)·TLV3b(light function·구름·이종 볼륨 그림자)로 나눔(52.3절). TLV3a 구현 규칙(52.7절): 그림자 광원(배치 view — batch 밖), directional 단마다 항목·단 clip·masking, 2D 경로(directional·spot — UE `bSpotLight`, 거리 fade 없음)·cube 경로(2×2 bilinear 비교), CSM 끔 CVar, rect 근사 그림자(이름 있는 차이), VSM·정적·거리장 그림자 부재, CPU 참조·시험. |
 | 560 | 2026-12-21 | TLV1 리뷰 반영(52.5절 끝): 설정은 `RendererDesc`(렌더 lane CVar 읽기 Fatal 고침), Dim 상한 256·FOV 상한 89°(이름 있는 차이), history 갱신 조건(이름 있는 의존 — TLV4·TLV5), `DirectLighting` 끔은 clear 볼륨(52.4절), SH 경로 정정, 시험 더함. TLV2 구현 결정(52.6절 끝): 후보 모으기·voxel 범위 공개 함수, 주입 입력(광원 데이터만)·slot 표, 자리, rect 근사 상수, 시험. |

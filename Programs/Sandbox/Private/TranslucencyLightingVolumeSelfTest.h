@@ -74,12 +74,14 @@ MakeTranslucencyVolumeVoxelProbes(const rocks::render::TranslucencyLightingVolum
 
 // 결과의 ambient·directional이 clear 볼륨에 injection을 더한 CPU 참조(TranslucencyLightingVolume
 // InjectVoxel의 합 — 허용 오차는 dispatch 기여 절대값 합의 상대값)와 같지 않은 표본 수다. 처음 몇
-// 개는 label과 함께 찍는다.
+// 개는 label과 함께 찍는다. upperBound면 ambient 넷 칸이 CPU 값 + 여유 이하인가만 본다(그림자
+// 광원을 atlas 없이 대조 — 그림자·단 masking은 줄이기만 한다, 52.7절).
 rocks::uint32 CountTranslucencyVolumeInjectMismatches(
     rocks::Span<const float> results, rocks::Span<const TranslucencyVolumeVoxelProbe> voxels,
     rocks::Span<const rocks::shader::ShaderFloat4> lightData,
     const rocks::render::TranslucencyLightingVolumeInjection& injection,
-    const rocks::render::TranslucencyLightingVolumeConstants& space, bool accurateRect,
+    const rocks::render::TranslucencyLightingVolumeConstants& space,
+    const rocks::render::TranslucencyVolumeInjectOptions& options, bool upperBound,
     const char* label) noexcept;
 
 } // namespace sandbox

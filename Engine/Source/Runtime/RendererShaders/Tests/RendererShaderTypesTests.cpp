@@ -359,6 +359,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             return true;
         }
 
+        // 반투명 조명 볼륨 CS 셋(52.5절·52.6절 — Deferred view만 볼륨을 만든다)이다.
+        if (type->name == StringView("TranslucencyLightingVolumeClearCompute") ||
+            type->name == StringView("TranslucencyLightingVolumeProbeCompute") ||
+            type->name == StringView("TranslucencyLightingVolumeInjectCompute")) {
+            return true;
+        }
+
         for (const StringView name : ambientOcclusionTypes) {
             if (type->name == name) {
                 return true;

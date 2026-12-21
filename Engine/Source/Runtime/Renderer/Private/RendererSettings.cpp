@@ -698,6 +698,15 @@ constinit CVar<int32> TranslucencyLightingVolumeAccurateRectLightsVar =
               "lights (UE r.TranslucencyLightingVolume.AccurateRectLights).")
         .Range(0, 1);
 
+// 그림자 주입(Renderer 52.7절 TLV3a — UE TranslucentLighting.cpp
+// r.TranslucencyLightingVolume.InjectDirectionalLightCSM)이다.
+constinit CVar<int32> TranslucencyLightingVolumeInjectDirectionalLightCsmVar =
+    cvar::Var("render.translucency_lighting_volume.inject_directional_light_csm", 1)
+        .Help("Directional light cascade entries sample the cascaded shadow maps; off keeps only "
+              "the cascade clip and masking (UE "
+              "r.TranslucencyLightingVolume.InjectDirectionalLightCSM).")
+        .Range(0, 1);
+
 // 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
 // 46–80)이다.
 constinit CVar<int32> VolumetricCloudVar =
@@ -1810,6 +1819,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TranslucencyLightingVolumePositionOffsetRadiusVar,
         renderer_settings_detail::TranslucencyLightingVolumeBatchVar,
         renderer_settings_detail::TranslucencyLightingVolumeAccurateRectLightsVar,
+        renderer_settings_detail::TranslucencyLightingVolumeInjectDirectionalLightCsmVar,
         renderer_settings_detail::VolumetricCloudVar,
         renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
@@ -2135,6 +2145,8 @@ TranslucencyLightingVolumeSettings TranslucencyLightingVolumeSettingsFromCVars()
     settings.positionOffsetRadius = TranslucencyLightingVolumePositionOffsetRadiusVar.Get();
     settings.batch = TranslucencyLightingVolumeBatchVar.Get() != 0;
     settings.accurateRectLights = TranslucencyLightingVolumeAccurateRectLightsVar.Get() != 0;
+    settings.injectDirectionalLightCsm =
+        TranslucencyLightingVolumeInjectDirectionalLightCsmVar.Get() != 0;
     return settings;
 }
 

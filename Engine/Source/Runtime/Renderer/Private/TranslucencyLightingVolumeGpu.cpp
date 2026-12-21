@@ -404,8 +404,8 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
     const TranslucencyLightingVolumeInjectInputs& inputs) noexcept {
     using ResultType = Result<TranslucencyLightingVolumeTextures>;
     if (!opened.IsOpen() || inputs.bindings == nullptr || inputs.injection == nullptr ||
-        inputs.lightData.IsNull() || dim < TranslucencyLightingVolumeMinDim ||
-        dim > TranslucencyLightingVolumeMaxDim) {
+        inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
+        dim < TranslucencyLightingVolumeMinDim || dim > TranslucencyLightingVolumeMaxDim) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -461,7 +461,9 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
         (static_cast<uint32>(dim) + TranslucencyLightingVolumeInjectGroupSize - 1) /
         TranslucencyLightingVolumeInjectGroupSize;
     const uint32 flags =
-        inputs.accurateRectLights ? TranslucencyLightingVolumeInjectFlagAccurateRect : 0u;
+        (inputs.accurateRectLights ? TranslucencyLightingVolumeInjectFlagAccurateRect : 0u) |
+        (inputs.injectDirectionalLightCsm ? TranslucencyLightingVolumeInjectFlagDirectionalCsm
+                                          : 0u);
     // 같은 cascade의 이어진 dispatch(batch 묶음·따로 광원)는 pass 하나로 합친다(52.6절 개정 562 —
     // CS가 항목 종류를 가리지 않아 더하는 값은 같고 half 반올림 횟수만 줄어든다. 따로 광원마다
     // Dim³ pass와 새 텍스처 쌍을 쓰지 않는다).
@@ -497,6 +499,7 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
         }
 
         parameters->forwardLight.lightData.view = inputs.lightData;
+        parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
         parameters->translucencyVolumeInjectEntries.view = entries.Value();
         parameters->previousAmbient.texture = current.ambient[dispatch.cascade];
         parameters->previousDirectional.texture = current.directional[dispatch.cascade];

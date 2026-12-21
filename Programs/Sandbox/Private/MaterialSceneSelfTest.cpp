@@ -10008,7 +10008,7 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                             .IsOk() &&
                         render::BuildTranslucencyLightingVolumeInjection(
                             bounds, volumeSettings, probedView.translucencyLights.View(),
-                            volumeInjection)
+                            probedView.lightGrid.forwardLightData.View(), volumeInjection)
                             .IsOk() &&
                         volumeLightData.TryAppend(probedView.lightGrid.forwardLightData.View())
                             .IsOk();
@@ -10071,16 +10071,32 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                     ReadTranslucencyVolumeProbeResults(device, handles, volumeProbeExport,
                                                        volumeResults.View());
                 Check(read, "scene IM translucency lighting volume probes read back");
+                // 그림자 항목(52.7절 TLV3a)은 atlas를 읽지 않은 CPU 값(그림자 1)이 위 한계다.
+                bool shadowed = false;
+                for (usize entry = render::TranslucencyLightingVolumeInjectEntryUints - 1;
+                     entry < volumeInjection.entries.Size();
+                     entry += render::TranslucencyLightingVolumeInjectEntryUints) {
+                    shadowed = shadowed || volumeInjection.entries[entry] != 0u;
+                }
+
+                render::TranslucencyVolumeInjectOptions volumeOptions;
+                volumeOptions.accurateRect =
+                    renderer.GetTranslucencyLightingVolumeSettings().accurateRectLights;
+                volumeOptions.directionalCsm =
+                    renderer.GetTranslucencyLightingVolumeSettings().injectDirectionalLightCsm;
+                volumeOptions.viewForward =
+                    renderer.Views()[0].view.viewToTranslatedWorld.TransformVector(
+                        Vec3d(0.0, 0.0, 1.0));
                 const uint32 mismatches =
                     read ? CountTranslucencyVolumeInjectMismatches(
                                volumeResults.View(), volumeVoxels.View(), volumeLightData.View(),
-                               volumeInjection, volumeSpace,
-                               renderer.GetTranslucencyLightingVolumeSettings().accurateRectLights,
-                               "scene IM")
+                               volumeInjection, volumeSpace, volumeOptions, shadowed, "scene IM")
                          : 1u;
+                printf("    scene IM translucency lighting volume: %zu dispatches, shadowed %s\n",
+                       volumeInjection.dispatches.Size(), shadowed ? "yes" : "no");
                 Check(!volumeInjection.dispatches.IsEmpty() && mismatches == 0,
                       "scene IM translucency lighting volume voxels equal the CPU injection of "
-                      "the renderer lights");
+                      "the renderer lights (an upper bound for shadowed lights)");
             }
         }
 
@@ -12436,6 +12452,8 @@ constexpr uint32 BurleyBufferExportCount = 3;
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
 constexpr const char* DeferredLightingPassLabel = "Renderer.DeferredLighting";
+constexpr const char* TranslucencyVolumeInjectPassLabel =
+    "Renderer.TranslucencyLightingVolumeInject";
 // 반사 합성 pass(34.2절 RS10a — 조명 pass 바로 뒤)다.
 constexpr const char* ReflectionEnvironmentPassLabel = "Renderer.ReflectionEnvironment";
 constexpr const char* SubsurfaceRecombinePassLabel = "Renderer.SubsurfaceRecombine";
@@ -12662,9 +12680,18 @@ void ReadRecombinePassOrder(const render::RenderGraph& graph,
                 --previous;
             }
 
+            // 반사 합성과 조명 사이에는 반투명 조명 볼륨 주입(52.6절 TLV2 — 직접광 바로 뒤)만 있다.
+            uint32 lit =
+                previous > 1 && graph.PassName(render::GraphPass{previous - 1}) == reflection
+                    ? previous - 1
+                    : 0;
+            while (lit > 0 && graph.PassName(render::GraphPass{lit - 1}) ==
+                                  StringView(TranslucencyVolumeInjectPassLabel)) {
+                --lit;
+            }
+
             out.recombineAfterLighting =
-                previous > 1 && graph.PassName(render::GraphPass{previous - 1}) == reflection &&
-                graph.PassName(render::GraphPass{previous - 2}) == lighting;
+                lit > 0 && graph.PassName(render::GraphPass{lit - 1}) == lighting;
         } else if (name == atmosphere && recombineSeen) {
             out.atmosphereAfterRecombine = true;
         } else if (name == fog && out.atmosphereAfterRecombine) {
