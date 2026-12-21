@@ -2376,15 +2376,16 @@ struct alignas(16) PostTemporalAAConstants {
 };
 
 // bloom 축소 CS의 dispatch별 상수다(64 byte, Renderer 29.7절 RS6b — 셰이더는
-// BloomDownsample.<멤버>). 1단은 SceneColor view 사각형에서 표본 하나(threshold 선택), 2단부터는 앞
-// 단에서 고품질 넷이다.
+// BloomDownsample.<멤버>). half-res 장면 색은 SceneColor view 사각형에서 표본 하나, 사슬 단은 앞
+// 단에서 고품질 넷, bloom setup은 같은 크기 Load + threshold다(51.4.2절 PP1b1).
 ROCKS_SHADER_PARAMETERS(Name = "BloomDownsample", RootConstants)
 struct alignas(16) BloomDownsampleConstants {
     // 입력 사각형 min x·y와 크기 x·y(texel)다.
     shader::ShaderInt4 sourceRect;
     // 입력 텍스처 폭·높이, 출력 폭·높이다.
     shader::ShaderFloat4 extents;
-    // 고품질(0·1), threshold 있음(0·1), threshold, 1 ÷ preExposure다.
+    // 갈래(0 bilinear 하나, 1 넷 평균, 2 Load — BloomDownsampleMode), threshold 있음(0·1),
+    // threshold, 1 ÷ preExposure다.
     shader::ShaderFloat4 control;
     // 휘도 가중 rgb(나머지 0)다.
     shader::ShaderFloat4 luminance;

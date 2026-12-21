@@ -11,6 +11,7 @@
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/PostBloom.h>
 #include <Renderer/Upscaler.h>
 
 // 후처리 사슬(PostChain)의 그래프 쪽이다(Docs/Design/Renderer 29장 RS6a–d). view 하나의
@@ -199,6 +200,15 @@ struct PostChainOutputs {
     // histogram 행 텍스처(수동 노출이면 비어 있는 64×1)다.
     GraphTexture histogram;
     uint32 histogramRows = 0;
+    // half-res 장면 색(PostBloomFormat, PostHalfResolutionSize, 원점 사각형 — 51.4.2절 PP1b1)이다.
+    // histogram도 bloom도 없으면 null이다.
+    GraphTexture halfResSceneColor;
+    IntVec2 halfResSize;
+    // 장면 축소 사슬(단 0 = halfResSceneColor, 단 i 크기 = 단 i−1의 BloomDownscaledExtent)이다.
+    // 소비자(threshold 없는 bloom)가 없으면 null이다.
+    GraphTexture sceneChain[PostSceneChainStageCount];
+    // bloom setup 출력(half-res 크기 — threshold가 있을 때만, 아니면 null)이다.
+    GraphTexture bloomSetup;
     GraphTexture exposure;
     // 노출 readback 판(PostExposureReadbackFormat ExposureReadbackWidth × 1 —
     // inputs.exposureReadback이 거짓이면 null)이다. 호출자가 export해 다음 프레임에 장치

@@ -21,8 +21,9 @@
 | PC3 | temporal: `Upscaler::AddPasses`(계획 12.1절의 TAA·TAAU·FSR·DLSS·XeSS) | render → 출력 | `UpscaleInputs`: HDR 색·깊이·velocity·노출·reactive·투명 mask·jitter·reset | RS6(U1) |
 | PC4 | motion blur(후속) | 출력 | velocity | 계획 26절 |
 | PC5 | `TranslucentAfterMotionBlur` 합성 | 출력 | — | RS5 |
-| PC6 | 노출(histogram → 자동 노출) | 출력 | — | RS6 |
-| PC7 | bloom(Gaussian 1차) | 출력 | — | RS6 |
+| PC5a | half-res 장면 색·장면 축소 사슬(UE `FTextureDownsampleChain`, 51.4.2절) | 출력 ÷ 2 … ÷ 64 | — | PP1b1 |
+| PC6 | 노출(histogram → 자동 노출, histogram 입력은 half-res) | 출력 ÷ 2 | half-res 장면 색 | RS6·PP1b1 |
+| PC7 | bloom(Gaussian — threshold가 없으면 장면 사슬, 있으면 half-res setup 사슬) | 출력 ÷ 2 … | 장면 사슬·노출 | RS6·PP1b1 |
 | PC8 | tone map + 색 보정 LUT + 출력 인코딩(SDR sRGB, HDR은 계획 26절) | 출력 | 노출 | RS0(최소)·RS6 |
 | PC9 | spatial AA(FXAA, 선택) | 출력 | — | RS6 |
 | PC9a | 편집 표시 합성(에디터 view만, UE `EditorPrimitive`) | 출력 | 편집 단순 요소, 장면 깊이 | RS13 |

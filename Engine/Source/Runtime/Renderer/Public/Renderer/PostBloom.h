@@ -48,6 +48,17 @@ struct BloomKernel {
     double weights[PostBloomMaxSamples] = {};
 };
 
+// 축소 CS 갈래다(51.4.2절 PP1b1 — BloomDownsample.control.x): bilinear 하나(UE
+// DOWNSAMPLE_QUALITY_LOW), 넷 평균(HIGH), 같은 크기 Load(bloom setup).
+enum class BloomDownsampleMode : uint32 {
+    Bilinear = 0,
+    High = 1,
+    Setup = 2,
+};
+
+// 장면 축소 사슬 단 수(UE FTextureDownsampleChain StageCount 6 — 단 0은 half-res 장면 색)다.
+inline constexpr uint32 PostSceneChainStageCount = 6;
+
 // 단 하나의 계획이다. 단 0이 1/2 해상도(UE Bloom1)다.
 struct BloomStagePlan {
     // 단 텍스처 크기(원점 사각형)다.
@@ -81,6 +92,10 @@ ROCKS_RENDERER_API void ComputeBloomKernel(double radius, BloomKernel& out) noex
 
 // 크기를 divisor로 올림 나눔(최소 1)이다(UE GetDownscaledExtent).
 ROCKS_RENDERER_API IntVec2 BloomDownscaledExtent(IntVec2 extent, IntVec2 divisor) noexcept;
+
+// view 사각형의 half-res 장면 색 크기다(UE GetDownscaledRect — min 내림, max 올림, 최소 1).
+// 크기가 0 이하면 (0, 0)이다.
+ROCKS_RENDERER_API IntVec2 PostHalfResolutionSize(IntVec2 viewRectMin, IntVec2 renderSize) noexcept;
 
 // view 사각형의 bloom 계획이다. bloomIntensity × bloomGaussianIntensity가 0 이하면 거짓(bloom
 // 없음)이다.

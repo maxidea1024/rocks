@@ -33,6 +33,9 @@ TraceScopeName PostExposureReadbackPassName("Renderer.PostExposureReadback");
 TraceScopeName CombineLutPassName("Renderer.CombineLut");
 TraceScopeName PostTonemapPassName("Renderer.PostTonemap");
 TraceScopeName BloomDownsamplePassName("Renderer.BloomDownsample");
+TraceScopeName PostHalfResPassName("Renderer.PostHalfResSceneColor");
+TraceScopeName SceneDownsamplePassName("Renderer.SceneDownsample");
+TraceScopeName BloomSetupPassName("Renderer.BloomSetup");
 TraceScopeName BloomBlurPassName("Renderer.BloomBlur");
 TraceScopeName PostFxaaPassName("Renderer.PostFxaa");
 TraceScopeName PostTranslucencyComposePassName("Renderer.PostTranslucencyCompose");
@@ -198,50 +201,93 @@ Result<void> AddBloomCompute(RenderGraph& graph, TraceScopeName& name,
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-// bloom(29.7절): 축소 사슬 6단 → 작은 단부터 가로·세로 blur(세로가 앞 단을 더함). 1단 크기 결과를
-// 돌려준다. 모든 단 크기가 0이면 null이다.
-Result<GraphTexture> AddBloomPasses(RenderGraph& graph, const PostChainShaders& opened,
-                                    const PostChainInputs& inputs, const BloomPlan& plan,
-                                    GraphTexture exposure, float oneOverPreExposure) noexcept {
-    GraphTexture chain[PostBloomStageCount];
-    for (uint32 stage = 0; stage < PostBloomStageCount; ++stage) {
-        const BloomStagePlan& stagePlan = plan.stages[stage];
-        auto write = CreateBloomTexture(graph, stagePlan.size, "BloomDownsample", chain[stage]);
-        if (!write) {
-            return Result<GraphTexture>::Failure(write.Error());
-        }
+// 축소 pass 하나다(51.4.2절 PP1b1): input 사각형(min·크기, 텍스처 크기)에서 outputSize 원점
+// 사각형으로. exposure는 threshold가 있을 때만 읽지만 늘 묶는다.
+struct DownsampleStep {
+    GraphTexture input{};
+    IntVec2 inputMin;
+    IntVec2 inputSize;
+    IntVec2 inputExtent;
+    IntVec2 outputSize;
+    BloomDownsampleMode mode = BloomDownsampleMode::Bilinear;
+    bool threshold = false;
+    float thresholdValue = 0.0f;
+    GraphTexture exposure{};
+    TraceScopeName* pass = nullptr;
+    const char* name = "";
+};
 
-        PostComputeDispatch<BloomDownsampleConstants> dispatch;
-        dispatch.pipeline = opened.bloomDownsample;
-        dispatch.readSlots[0] = opened.bloomInputSlot;
-        dispatch.readSlots[1] = opened.bloomExposureSlot;
-        dispatch.reads[0] = stage == 0 ? inputs.sceneColor : chain[stage - 1];
-        dispatch.reads[1] = exposure;
-        dispatch.readCount = 2;
-        dispatch.target = write.Value();
-        dispatch.groups =
-            GroupCountFor(static_cast<uint32>(stagePlan.size.x),
-                          static_cast<uint32>(stagePlan.size.y), BloomGroupSide, BloomGroupSide);
-        dispatch.what = "bloom downsample";
-        const IntVec2 inputMin = stage == 0 ? inputs.viewRectMin : IntVec2(0, 0);
-        const IntVec2 inputSize = stage == 0 ? inputs.renderSize : plan.stages[stage - 1].size;
-        const IntVec2 inputExtent =
-            stage == 0 ? inputs.sceneColorExtent : plan.stages[stage - 1].size;
-        const bool threshold = stage == 0 && plan.threshold;
-        dispatch.constants.sourceRect = {inputMin.x, inputMin.y, inputSize.x, inputSize.y};
-        dispatch.constants.extents = {
-            static_cast<float>(inputExtent.x), static_cast<float>(inputExtent.y),
-            static_cast<float>(stagePlan.size.x), static_cast<float>(stagePlan.size.y)};
-        dispatch.constants.control = {stage == 0 ? 0.0f : 1.0f, threshold ? 1.0f : 0.0f,
-                                      plan.thresholdValue, oneOverPreExposure};
-        dispatch.constants.luminance = {static_cast<float>(PostBloomLuminanceWeights[0]),
-                                        static_cast<float>(PostBloomLuminanceWeights[1]),
-                                        static_cast<float>(PostBloomLuminanceWeights[2]), 0.0f};
-        if (auto added = AddBloomCompute(graph, BloomDownsamplePassName, dispatch); !added) {
-            return Result<GraphTexture>::Failure(added.Error());
-        }
+Result<GraphTexture> AddDownsample(RenderGraph& graph, const PostChainShaders& opened,
+                                   const DownsampleStep& step, float oneOverPreExposure) noexcept {
+    GraphTexture output{};
+    auto write = CreateBloomTexture(graph, step.outputSize, step.name, output);
+    if (!write) {
+        return Result<GraphTexture>::Failure(write.Error());
     }
 
+    PostComputeDispatch<BloomDownsampleConstants> dispatch;
+    dispatch.pipeline = opened.bloomDownsample;
+    dispatch.readSlots[0] = opened.bloomInputSlot;
+    dispatch.readSlots[1] = opened.bloomExposureSlot;
+    dispatch.reads[0] = step.input;
+    dispatch.reads[1] = step.exposure;
+    dispatch.readCount = 2;
+    dispatch.target = write.Value();
+    dispatch.groups =
+        GroupCountFor(static_cast<uint32>(step.outputSize.x),
+                      static_cast<uint32>(step.outputSize.y), BloomGroupSide, BloomGroupSide);
+    dispatch.what = step.name;
+    dispatch.constants.sourceRect = {step.inputMin.x, step.inputMin.y, step.inputSize.x,
+                                     step.inputSize.y};
+    dispatch.constants.extents = {
+        static_cast<float>(step.inputExtent.x), static_cast<float>(step.inputExtent.y),
+        static_cast<float>(step.outputSize.x), static_cast<float>(step.outputSize.y)};
+    dispatch.constants.control = {static_cast<float>(static_cast<uint32>(step.mode)),
+                                  step.threshold ? 1.0f : 0.0f, step.thresholdValue,
+                                  oneOverPreExposure};
+    dispatch.constants.luminance = {static_cast<float>(PostBloomLuminanceWeights[0]),
+                                    static_cast<float>(PostBloomLuminanceWeights[1]),
+                                    static_cast<float>(PostBloomLuminanceWeights[2]), 0.0f};
+    if (auto added = AddBloomCompute(graph, *step.pass, dispatch); !added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return Result<GraphTexture>::Success(output);
+}
+
+// 사슬 단 1부터를 넷 평균으로 채운다(UE FTextureDownsampleChain::Init — 단 0은 채워져 있다).
+// sizes[i]는 단 i 크기다.
+Result<void> AddDownsampleChain(RenderGraph& graph, const PostChainShaders& opened,
+                                GraphTexture (&chain)[PostSceneChainStageCount],
+                                const IntVec2 (&sizes)[PostSceneChainStageCount],
+                                GraphTexture exposure, TraceScopeName& pass, const char* name,
+                                float oneOverPreExposure) noexcept {
+    for (uint32 stage = 1; stage < PostSceneChainStageCount; ++stage) {
+        DownsampleStep step;
+        step.input = chain[stage - 1];
+        step.inputSize = sizes[stage - 1];
+        step.inputExtent = sizes[stage - 1];
+        step.outputSize = sizes[stage];
+        step.mode = BloomDownsampleMode::High;
+        step.exposure = exposure;
+        step.pass = &pass;
+        step.name = name;
+        auto added = AddDownsample(graph, opened, step, oneOverPreExposure);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        chain[stage] = added.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+// bloom(29.7절): 축소 사슬 6단(장면 사슬 또는 setup 사슬 — 51.4.2절 PP1b1) → 작은 단부터 가로·세로
+// blur(세로가 앞 단을 더함). 1단 크기 결과를 돌려준다. 모든 단 크기가 0이면 null이다.
+Result<GraphTexture> AddBloomPasses(RenderGraph& graph, const PostChainShaders& opened,
+                                    const BloomPlan& plan,
+                                    const GraphTexture (&chain)[PostBloomStageCount]) noexcept {
     // additive가 없을 때 묶는 빈 1×1이다(표지 0 — 셰이더는 읽지 않는다).
     auto empty = AddEmptyTexture(graph, 1, PostBloomFormat, "BloomAdditiveEmpty");
     if (!empty) {
@@ -798,12 +844,62 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // histogram(PC6): 수동 노출은 읽지 않으므로 빈 행 하나다.
+    // half-res 장면 색과 장면 축소 사슬(PC5a — 51.4.2절 PP1b1, UE PostProcessing.cpp:1318–1427):
+    // histogram이나 bloom이 있을 때만 만든다. 노출 전이라 threshold 없는 축소는 빈 노출을 묶는다.
+    BloomPlan bloomPlan;
+    const bool bloomPlanned = PlanBloom(chain.viewRectMin, chain.renderSize, settings, bloomPlan);
+    const IntVec2 halfSize = PostHalfResolutionSize(chain.viewRectMin, chain.renderSize);
+    IntVec2 chainSizes[PostSceneChainStageCount];
+    chainSizes[0] = halfSize;
+    for (uint32 stage = 1; stage < PostSceneChainStageCount; ++stage) {
+        chainSizes[stage] = BloomDownscaledExtent(chainSizes[stage - 1], IntVec2(2, 2));
+    }
+
+    GraphTexture noExposure{};
+    if (!parameters.manual || bloomPlanned) {
+        auto empty = AddEmptyTexture(graph, 1, PostExposureFormat, "PostExposureEmpty");
+        if (!empty) {
+            return Result<PostChainOutputs>::Failure(empty.Error());
+        }
+
+        noExposure = empty.Value();
+        DownsampleStep step;
+        step.input = chain.sceneColor;
+        step.inputMin = chain.viewRectMin;
+        step.inputSize = chain.renderSize;
+        step.inputExtent = chain.sceneColorExtent;
+        step.outputSize = halfSize;
+        step.mode = BloomDownsampleMode::Bilinear;
+        step.exposure = noExposure;
+        step.pass = &PostHalfResPassName;
+        step.name = "PostHalfResSceneColor";
+        auto half = AddDownsample(graph, opened, step, oneOverPreExposure);
+        if (!half) {
+            return Result<PostChainOutputs>::Failure(half.Error());
+        }
+
+        outputs.halfResSceneColor = half.Value();
+        outputs.halfResSize = halfSize;
+    }
+
+    // 장면 사슬의 소비자는 threshold 없는 bloom이다(UE bProduceSceneColorChain — Basic·blurred
+    // 휘도는 PP1b2·PP1c).
+    if (bloomPlanned && !bloomPlan.threshold) {
+        outputs.sceneChain[0] = outputs.halfResSceneColor;
+        if (auto added =
+                AddDownsampleChain(graph, opened, outputs.sceneChain, chainSizes, noExposure,
+                                   SceneDownsamplePassName, "SceneDownsample", oneOverPreExposure);
+            !added) {
+            return Result<PostChainOutputs>::Failure(added.Error());
+        }
+    }
+
+    // histogram(PC6 — 입력은 half-res 장면 색, UE PostProcessing.cpp:1380): 수동 노출은 읽지
+    // 않으므로 빈 행 하나다.
     const uint32 tileX = PostHistogramGroupSizeX * PostHistogramLoopSize;
     const uint32 tileY = PostHistogramGroupSizeY * PostHistogramLoopSize;
-    const ComputeGroupCount histogramGroups =
-        GroupCountFor(static_cast<uint32>(chain.renderSize.x),
-                      static_cast<uint32>(chain.renderSize.y), tileX, tileY);
+    const ComputeGroupCount histogramGroups = GroupCountFor(
+        static_cast<uint32>(halfSize.x), static_cast<uint32>(halfSize.y), tileX, tileY);
     if (parameters.manual) {
         auto empty = AddEmptyTexture(graph, PostHistogramBucketCount, PostHistogramFormat,
                                      "PostHistogramEmpty");
@@ -829,14 +925,12 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         PostComputeDispatch<PostHistogramConstants> dispatch;
         dispatch.pipeline = opened.histogram;
         dispatch.readSlots[0] = opened.histogramSceneColorSlot;
-        dispatch.reads[0] = chain.sceneColor;
+        dispatch.reads[0] = outputs.halfResSceneColor;
         dispatch.readCount = 1;
         dispatch.target = write.Value();
         dispatch.groups = histogramGroups;
         dispatch.what = "histogram";
-        dispatch.constants.rect = {chain.viewRectMin.x, chain.viewRectMin.y,
-                                   chain.viewRectMin.x + chain.renderSize.x,
-                                   chain.viewRectMin.y + chain.renderSize.y};
+        dispatch.constants.rect = {0, 0, halfSize.x, halfSize.y};
         dispatch.constants.histogram = {static_cast<float>(parameters.histogramScale),
                                         static_cast<float>(parameters.histogramBias),
                                         static_cast<float>(parameters.luminanceMin),
@@ -844,12 +938,12 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         const float weight = static_cast<float>(ExposureLuminanceWeight);
         dispatch.constants.weights = {weight, weight, weight,
                                       static_cast<float>(parameters.blackBucketInfluence)};
-        dispatch.constants.area = {1.0f / (static_cast<float>(chain.renderSize.x) *
-                                           static_cast<float>(chain.renderSize.y)),
-                                   0.0f, 0.0f, 0.0f};
+        dispatch.constants.area = {
+            1.0f / (static_cast<float>(halfSize.x) * static_cast<float>(halfSize.y)), 0.0f, 0.0f,
+            0.0f};
         dispatch.constants.groups = {histogramGroups.x, 0, 0, 0};
         GraphPassAccesses accesses(graph);
-        accesses.Texture(chain.sceneColor, graphics::ResourceAccess::SrvCompute)
+        accesses.Texture(outputs.halfResSceneColor, graphics::ResourceAccess::SrvCompute)
             .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
         if (auto added = graph.AddPass(PostHistogramPassName, GraphPassKind::Compute,
                                        GraphPassFlags::None, accesses,
@@ -971,11 +1065,43 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         outputs.exposureReadback = board.Value();
     }
 
-    // bloom(PC7): 세기 0이면 없다. 없으면 tone map이 읽지 않을 빈 1×1을 묶는다.
-    BloomPlan bloomPlan;
-    if (PlanBloom(chain.viewRectMin, chain.renderSize, settings, bloomPlan)) {
-        auto bloom =
-            AddBloomPasses(graph, opened, chain, bloomPlan, outputs.exposure, oneOverPreExposure);
+    // bloom(PC7): 세기 0이면 없다. 없으면 tone map이 읽지 않을 빈 1×1을 묶는다. threshold가 없으면
+    // 장면 사슬을 그대로 쓰고(UE PostProcessing.cpp:1530), 있으면 half-res에 setup pass를 건 뒤
+    // bloom 사슬을 만든다(UE :1536–1561).
+    if (bloomPlanned) {
+        GraphTexture bloomChain[PostSceneChainStageCount];
+        if (bloomPlan.threshold) {
+            DownsampleStep step;
+            step.input = outputs.halfResSceneColor;
+            step.inputSize = halfSize;
+            step.inputExtent = halfSize;
+            step.outputSize = halfSize;
+            step.mode = BloomDownsampleMode::Setup;
+            step.threshold = true;
+            step.thresholdValue = bloomPlan.thresholdValue;
+            step.exposure = outputs.exposure;
+            step.pass = &BloomSetupPassName;
+            step.name = "BloomSetup";
+            auto setup = AddDownsample(graph, opened, step, oneOverPreExposure);
+            if (!setup) {
+                return Result<PostChainOutputs>::Failure(setup.Error());
+            }
+
+            outputs.bloomSetup = setup.Value();
+            bloomChain[0] = setup.Value();
+            if (auto added = AddDownsampleChain(graph, opened, bloomChain, chainSizes,
+                                                outputs.exposure, BloomDownsamplePassName,
+                                                "BloomDownsample", oneOverPreExposure);
+                !added) {
+                return Result<PostChainOutputs>::Failure(added.Error());
+            }
+        } else {
+            for (uint32 stage = 0; stage < PostSceneChainStageCount; ++stage) {
+                bloomChain[stage] = outputs.sceneChain[stage];
+            }
+        }
+
+        auto bloom = AddBloomPasses(graph, opened, bloomPlan, bloomChain);
         if (!bloom) {
             return Result<PostChainOutputs>::Failure(bloom.Error());
         }

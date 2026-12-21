@@ -113,4 +113,17 @@ TEST(Renderer_PostBloomPlanEdges) {
     CHECK(!render::PlanBloom(IntVec2(0, 0), IntVec2(64, 64), settings, plan));
 }
 
+// half-res 장면 색 크기는 bloom 1단 크기와 같고(51.4.2절 PP1b1), bloom이 꺼져도 정해진다.
+TEST(Renderer_PostHalfResolutionSize) {
+    CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(1, 1), IntVec2(61, 45)), 31, 23));
+    CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(3, 5), IntVec2(10, 10)), 6, 6));
+    CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(0, 0), IntVec2(1, 1)), 1, 1));
+    CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(0, 0), IntVec2(0, 4)), 0, 0));
+    render::PostSettings settings;
+    settings.bloomIntensity = 0.0f;
+    render::BloomPlan plan;
+    CHECK(!render::PlanBloom(IntVec2(0, 0), IntVec2(64, 64), settings, plan));
+    CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(0, 0), IntVec2(64, 64)), 32, 32));
+}
+
 } // namespace post_bloom_tests_file

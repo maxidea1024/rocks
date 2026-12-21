@@ -182,7 +182,37 @@ double SharpenedTexel(const SceneDesc& scene, int32 x, int32 y, double scale, do
     return center + (sum - center * 4.0) * (-edgeMask * sharpen / SharpenDivisor);
 }
 
-// CPU histogram이다(GPU와 같은 quad 규칙 — 정규화 전 텍셀 수 단위, 넓이로 나눈다).
+// half-res 장면 색 texel이다(51.4.2절 PP1b1 — 출력 픽셀 중심을 view 사각형 UV로 옮겨 사각형 안쪽
+// bilinear 경계로 자른 표본 하나를 half로, PostSampleRect와 같은 식).
+double HalfResTexel(const SceneDesc& scene, double scale, IntVec2 halfSize, int32 x,
+                    int32 y) noexcept {
+    const double width = static_cast<double>(scene.width);
+    const double height = static_cast<double>(scene.height);
+    double u = (scene.viewMinX + (x + 0.5) / halfSize.x * scene.viewWidth) / width;
+    double v = (scene.viewMinY + (y + 0.5) / halfSize.y * scene.viewHeight) / height;
+    u = math::Clamp(u, (scene.viewMinX + 0.5) / width,
+                    (scene.viewMinX + scene.viewWidth - 0.5) / width);
+    v = math::Clamp(v, (scene.viewMinY + 0.5) / height,
+                    (scene.viewMinY + scene.viewHeight - 0.5) / height);
+    const double px = u * width - 0.5;
+    const double py = v * height - 0.5;
+    const double bx = math::Floor(px);
+    const double by = math::Floor(py);
+    const double fx = px - bx;
+    const double fy = py - by;
+    const int32 x0 = ClampIndex(static_cast<int32>(bx), static_cast<int32>(scene.width) - 1);
+    const int32 x1 = ClampIndex(static_cast<int32>(bx) + 1, static_cast<int32>(scene.width) - 1);
+    const int32 y0 = ClampIndex(static_cast<int32>(by), static_cast<int32>(scene.height) - 1);
+    const int32 y1 = ClampIndex(static_cast<int32>(by) + 1, static_cast<int32>(scene.height) - 1);
+    const double top =
+        math::Lerp(SceneTexel(scene, x0, y0, scale), SceneTexel(scene, x1, y0, scale), fx);
+    const double bottom =
+        math::Lerp(SceneTexel(scene, x0, y1, scale), SceneTexel(scene, x1, y1, scale), fx);
+    return RoundHalf(math::Lerp(top, bottom, fy));
+}
+
+// CPU histogram이다(입력 half-res 장면 색 — 51.4.2절 PP1b1, GPU와 같은 quad 규칙 — 정규화 전
+// 텍셀 수 단위, half-res 넓이로 나눈다).
 void ReferenceHistogram(const SceneDesc& scene, double scale,
                         const render::EyeAdaptationParameters& parameters,
                         double (&histogram)[render::PostHistogramBucketCount]) noexcept {
@@ -190,15 +220,15 @@ void ReferenceHistogram(const SceneDesc& scene, double scale,
         bucket = 0.0;
     }
 
-    const int32 endX = scene.viewMinX + scene.viewWidth;
-    const int32 endY = scene.viewMinY + scene.viewHeight;
-    for (int32 y = scene.viewMinY; y < endY - 1; y += 2) {
-        for (int32 x = scene.viewMinX; x < endX - 1; x += 2) {
+    const IntVec2 halfSize = render::PostHalfResolutionSize(
+        IntVec2(scene.viewMinX, scene.viewMinY), IntVec2(scene.viewWidth, scene.viewHeight));
+    for (int32 y = 0; y < halfSize.y - 1; y += 2) {
+        for (int32 x = 0; x < halfSize.x - 1; x += 2) {
             for (int32 dy = 0; dy < 2; ++dy) {
                 for (int32 dx = 0; dx < 2; ++dx) {
-                    const double luminance =
-                        math::Max(SceneTexel(scene, x + dx, y + dy, scale) / PreExposure,
-                                  parameters.luminanceMin);
+                    const double luminance = math::Max(
+                        HalfResTexel(scene, scale, halfSize, x + dx, y + dy) / PreExposure,
+                        parameters.luminanceMin);
                     render::AccumulateHistogram(luminance, 1.0, parameters,
                                                 Span<double>(histogram));
                 }
@@ -206,8 +236,7 @@ void ReferenceHistogram(const SceneDesc& scene, double scale,
         }
     }
 
-    const double area =
-        static_cast<double>(scene.viewWidth) * static_cast<double>(scene.viewHeight);
+    const double area = static_cast<double>(halfSize.x) * static_cast<double>(halfSize.y);
     for (double& bucket : histogram) {
         bucket /= area;
     }
@@ -301,10 +330,9 @@ void QuantizeHalf(Image& image) noexcept {
     }
 }
 
-// 축소 단 하나(1단은 장면 view 사각형 표본 하나 + threshold, 2단부터 고품질 넷)다.
+// 축소 단 하나(1단은 장면 view 사각형 표본 하나 — half-res 장면 색, 2단부터 고품질 넷)다.
 void DownsampleStage(const Image& input, int32 minX, int32 minY, int32 rectWidth, int32 rectHeight,
-                     bool first, const render::BloomPlan& plan, double exposure,
-                     Image& target) noexcept {
+                     bool first, Image& target) noexcept {
     for (int32 y = 0; y < target.height; ++y) {
         for (int32 x = 0; x < target.width; ++x) {
             const double u = (minX + (x + 0.5) / target.width * rectWidth) / input.width;
@@ -325,22 +353,30 @@ void DownsampleStage(const Image& input, int32 minX, int32 minY, int32 rectWidth
                 }
             }
 
-            if (first && plan.threshold) {
-                double luminance = 0.0;
-                for (uint32 channel = 0; channel < 3; ++channel) {
-                    luminance +=
-                        color[channel] / PreExposure * render::PostBloomLuminanceWeights[channel];
-                }
-
-                const double amount = Saturate((luminance * exposure - plan.thresholdValue) *
-                                               render::PostBloomThresholdSlope);
-                for (double& channel : color) {
-                    channel *= amount;
-                }
-            }
-
             for (uint32 channel = 0; channel < 3; ++channel) {
                 target.At(x, y, channel) = color[channel];
+            }
+        }
+    }
+
+    QuantizeHalf(target);
+}
+
+// bloom setup(51.4.2절 PP1b1 — half-res texel마다 threshold 양을 곱해 half로)이다.
+void ThresholdStage(const Image& input, const render::BloomPlan& plan, double exposure,
+                    Image& target) noexcept {
+    for (int32 y = 0; y < target.height; ++y) {
+        for (int32 x = 0; x < target.width; ++x) {
+            double luminance = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                luminance += input.At(x, y, channel) / PreExposure *
+                             render::PostBloomLuminanceWeights[channel];
+            }
+
+            const double amount = Saturate((luminance * exposure - plan.thresholdValue) *
+                                           render::PostBloomThresholdSlope);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                target.At(x, y, channel) = input.At(x, y, channel) * amount;
             }
         }
     }
@@ -413,11 +449,18 @@ bool ReferenceBloom(const SceneDesc& scene, double scale, const render::PostSett
 
         if (stage == 0) {
             DownsampleStage(sceneImage, scene.viewMinX, scene.viewMinY, scene.viewWidth,
-                            scene.viewHeight, true, plan, exposure, chain[0]);
+                            scene.viewHeight, true, chain[0]);
+            if (plan.threshold) {
+                Image half(allocator);
+                if (!half.CopyFrom(chain[0])) {
+                    return false;
+                }
+
+                ThresholdStage(half, plan, exposure, chain[0]);
+            }
         } else {
             const Image& input = chain[stage - 1];
-            DownsampleStage(input, 0, 0, input.width, input.height, false, plan, exposure,
-                            chain[stage]);
+            DownsampleStage(input, 0, 0, input.width, input.height, false, chain[stage]);
         }
     }
 
@@ -584,7 +627,10 @@ void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, i
 }
 
 struct FrameResult {
-    explicit FrameResult(Allocator& allocator) noexcept : display(allocator), bloom(allocator) {
+    explicit FrameResult(Allocator& allocator) noexcept
+        : display(allocator), bloom(allocator),
+          sceneChain{Image(allocator), Image(allocator), Image(allocator),
+                     Image(allocator), Image(allocator), Image(allocator)} {
     }
 
     bool ok = false;
@@ -593,6 +639,9 @@ struct FrameResult {
     Array<uint8> display;
     // GPU bloom(1단 크기 RGB, 없으면 크기 0)이다.
     Image bloom;
+    // GPU 장면 축소 사슬(단 0 = half-res 장면 색 — 51.4.2절 PP1b1, 사슬이 없으면 단 0만, 그것도
+    // 없으면 크기 0)이다.
+    Image sceneChain[render::PostSceneChainStageCount];
 };
 
 struct Rig {
@@ -707,6 +756,8 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     render::RenderHandle histogramHandle;
     render::RenderHandle bloomHandle;
     render::RenderHandle displayHandle;
+    render::RenderHandle chainHandles[render::PostSceneChainStageCount] = {};
+    IntVec2 chainSizes[render::PostSceneChainStageCount] = {};
     uint32 rows = 0;
     IntVec2 bloomSize;
     {
@@ -766,6 +817,22 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
             bloomHandle = bloom ? bloom.Value() : render::RenderHandle{};
         }
 
+        // 장면 사슬(단 0은 half-res 장면 색 — 사슬이 없어도 있으면 읽는다).
+        IntVec2 stageSize = chain.Value().halfResSize;
+        for (uint32 stage = 0; stage < render::PostSceneChainStageCount; ++stage) {
+            const render::GraphTexture texture =
+                stage == 0 ? chain.Value().halfResSceneColor : chain.Value().sceneChain[stage];
+            chainSizes[stage] = stageSize;
+            stageSize = render::BloomDownscaledExtent(stageSize, IntVec2(2, 2));
+            if (texture.IsNull()) {
+                continue;
+            }
+
+            auto stageHandle = graph.ExportTexture(texture, graphics::ResourceAccess::SrvCompute);
+            exported = exported && stageHandle;
+            chainHandles[stage] = stageHandle ? stageHandle.Value() : render::RenderHandle{};
+        }
+
         auto executed =
             exported ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
         Check(executed.IsOk(), "the post chain graph executes");
@@ -822,6 +889,15 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         Check(result.ok, "the bloom texture reads back");
     }
 
+    for (uint32 stage = 0; stage < render::PostSceneChainStageCount; ++stage) {
+        (void)result.sceneChain[stage].Reset(0, 0);
+        if (result.ok && !chainHandles[stage].IsNull()) {
+            result.ok =
+                ReadBloom(rig, chainHandles[stage], chainSizes[stage], result.sceneChain[stage]);
+            Check(result.ok, "the scene downsample chain reads back");
+        }
+    }
+
     if (result.ok) {
         auto displayTexture = rig.handles.Texture(displayHandle);
         result.ok = displayTexture &&
@@ -836,6 +912,10 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     rig.Retire(sceneHandle);
     rig.Retire(histogramHandle);
     rig.Retire(bloomHandle);
+    for (const render::RenderHandle handle : chainHandles) {
+        rig.Retire(handle);
+    }
+
     rig.Retire(displayHandle);
     rig.Retire(rig.previousExposure);
     rig.previousExposure = exposureHandle;
@@ -881,6 +961,93 @@ render::EyeAdaptationResult ExpectedStep(const FrameResult& frame, const SceneDe
     const double average =
         render::HistogramAverageLuminance(Span<const double>(reference), parameters);
     return render::EyeAdaptationStep(average, previousScale, deltaTime, force, parameters);
+}
+
+// 장면 사슬 단의 허용 차(half 두 ulp 상대 + 0 근처 절대)다 — GPU는 float, CPU는 double로 같은
+// 식을 계산한 뒤 둘 다 half로 반올림한다.
+constexpr double SceneChainRelativeTolerance = 2.0 / 1024.0;
+constexpr double SceneChainAbsoluteTolerance = 1.0e-6;
+
+// GPU half-res 장면 색·장면 사슬 = CPU 축소(51.4.2절 PP1b1)다. chained면 사슬 6단이 다 있어야 하고,
+// 아니면 사슬 단 1부터는 없어야 한다.
+void CheckSceneChain(const FrameResult& frame, const SceneDesc& scene, double scale, bool chained,
+                     Allocator& allocator, const char* what) noexcept {
+    Image sceneImage(allocator);
+    Image expected(allocator);
+    Image next(allocator);
+    bool built =
+        sceneImage.Reset(static_cast<int32>(scene.width), static_cast<int32>(scene.height));
+    for (int32 y = 0; built && y < sceneImage.height; ++y) {
+        for (int32 x = 0; x < sceneImage.width; ++x) {
+            const double texel = SceneTexel(scene, x, y, scale);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                sceneImage.At(x, y, channel) = texel;
+            }
+        }
+    }
+
+    const IntVec2 halfSize = render::PostHalfResolutionSize(
+        IntVec2(scene.viewMinX, scene.viewMinY), IntVec2(scene.viewWidth, scene.viewHeight));
+    built = built && expected.Reset(halfSize.x, halfSize.y);
+    Check(built, "the CPU scene downsample chain is built");
+    if (!built) {
+        return;
+    }
+
+    DownsampleStage(sceneImage, scene.viewMinX, scene.viewMinY, scene.viewWidth, scene.viewHeight,
+                    true, expected);
+    uint32 bad = 0;
+    uint32 stages = 0;
+    for (uint32 stage = 0; stage < render::PostSceneChainStageCount; ++stage) {
+        const Image& got = frame.sceneChain[stage];
+        if (stage > 0) {
+            const IntVec2 size = render::BloomDownscaledExtent(
+                IntVec2(expected.width, expected.height), IntVec2(2, 2));
+            if (!next.Reset(size.x, size.y)) {
+                Check(false, "the CPU scene downsample chain is built");
+                return;
+            }
+
+            DownsampleStage(expected, 0, 0, expected.width, expected.height, false, next);
+            if (!expected.CopyFrom(next)) {
+                Check(false, "the CPU scene downsample chain is built");
+                return;
+            }
+        }
+
+        if (got.width == 0) {
+            continue;
+        }
+
+        ++stages;
+        if (got.width != expected.width || got.height != expected.height) {
+            printf("    %s stage %u: GPU %dx%d CPU %dx%d\n", what, stage, got.width, got.height,
+                   expected.width, expected.height);
+            ++bad;
+            continue;
+        }
+
+        for (usize index = 0; index < expected.values.Size(); ++index) {
+            const double want = expected.values[index];
+            const double diff = math::Abs(got.values[index] - want);
+            if (diff >
+                SceneChainRelativeTolerance * math::Abs(want) + SceneChainAbsoluteTolerance) {
+                if (bad == 0) {
+                    printf("    %s stage %u value %llu: GPU %.6g CPU %.6g\n", what, stage,
+                           static_cast<unsigned long long>(index), got.values[index], want);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    const uint32 wanted = chained ? render::PostSceneChainStageCount : 1u;
+    if (stages != wanted) {
+        printf("    %s: %u stages read, %u expected\n", what, stages, wanted);
+    }
+
+    Check(bad == 0 && stages == wanted, what);
 }
 
 // GPU bloom = CPU bloom(픽셀마다 상대·최대값 대비 허용, 합은 에너지 허용)을 보고 CPU bloom을 낸다.
@@ -1820,6 +1987,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             CheckExposure(current,
                           ExpectedStep(current, BandsScene, 1.0, parameters, 0.0, ShortFrame, true),
                           "the first frame exposure is the target (no history)");
+            CheckSceneChain(current, BandsScene, 1.0, true, allocator,
+                            "the half resolution scene color and scene downsample chain equal "
+                            "the CPU downsample");
             CheckBloom(current, BandsScene, 1.0, settings, allocator, bloom,
                        "the bloom of the bands scene equals the CPU reference");
             CheckDisplay(lut, current, BandsScene, 1.0, settings, &bloom,
@@ -1880,6 +2050,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             expected.compensation = manualParameters.compensation;
             CheckExposure(current, expected, "manual exposure is the fixed physical camera scale");
             Check(current.bloom.width == 0, "a zero bloom intensity adds no bloom passes");
+            Check(current.sceneChain[0].width == 0,
+                  "manual exposure without bloom makes no half resolution scene color");
             CheckDisplay(lut, current, BandsScene, 1.0, manual, nullptr,
                          "the display color without bloom equals the CPU tone map");
         }
@@ -1890,6 +2062,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             CheckExposure(current,
                           ExpectedStep(current, SpotsScene, 1.0, parameters, 0.0, ShortFrame, true),
                           "the spots scene exposure is the target after a cut");
+            CheckSceneChain(current, SpotsScene, 1.0, true, allocator,
+                            "the spots scene downsample chain (view offset) equals the CPU");
             CheckBloom(current, SpotsScene, 1.0, settings, allocator, bloom,
                        "the bloom of the spots scene (fast stages) equals the CPU reference");
             CheckDisplay(lut, current, SpotsScene, 1.0, settings, &bloom,
@@ -1901,6 +2075,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         threshold.bloomThreshold = TestBloomThreshold;
         RunFrame(rig, SpotsScene, 1.0, threshold, ShortFrame, true, current);
         if (current.ok) {
+            CheckSceneChain(current, SpotsScene, 1.0, false, allocator,
+                            "a thresholded bloom keeps the half resolution scene color and makes "
+                            "no scene chain (the bloom setup chain is its own)");
             CheckBloom(current, SpotsScene, 1.0, threshold, allocator, bloom,
                        "the thresholded bloom equals the CPU reference");
         }
@@ -2084,8 +2261,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         }
 
         // (f) 출력 알파 전파(46.4절 HO1 — UE r.PostProcessing.PropagateAlpha): 장면 view 왼쪽 반의
-        // a가 0이다. 전파 끔이면 출력 a는 모두 1, 켬이면 장면 a, 반전이면 마지막 단만 1 − a다. FXAA는
-        // 경계 2 render 픽셀, Catmull-Rom upscale은 3 render 픽셀 안을 섞을 수 있어 보지 않는다.
+        // a가 0이다. 전파 끔이면 출력 a는 모두 1, 켬이면 장면 a, 반전이면 마지막 단만 1 − a다.
+        // FXAA는 경계 2 render 픽셀, Catmull-Rom upscale은 3 render 픽셀 안을 섞을 수 있어 보지
+        // 않는다.
         {
             constexpr double FxaaAlphaMargin = 2.0;
             constexpr double UpscaleAlphaMargin = 3.0;
@@ -2119,12 +2297,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 {&alphaOn, IntVec2(64, 48), true, false, UpscaleAlphaMargin,
                  "the upscale as the last stage inverts the scene alpha away from the edge"}};
             for (const AlphaCase& alphaCase : alphaCases) {
-                FinishView view{&EdgesSmallScene,
-                                finishScale,
-                                alphaCase.settings,
-                                IntVec2(FinishMargin, FinishMargin),
-                                alphaCase.outputSize,
-                                0};
+                FinishView view{&EdgesSmallScene,     finishScale,
+                                alphaCase.settings,   IntVec2(FinishMargin, FinishMargin),
+                                alphaCase.outputSize, 0};
                 view.alphaMask = true;
                 view.alphaInvert = alphaCase.invert;
                 const IntVec2 extent(alphaCase.outputSize.x + FinishMargin * 2,
@@ -2148,8 +2323,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 intermediate.size = renderSize;
                 intermediate.renderWidth = renderSize.x;
                 if (!finish.first.tonemapLdr.IsEmpty()) {
-                    Check(CountAlphaMismatches(finish.first.tonemapLdr, renderSize.x,
-                                               intermediate, "tone map LDR") == 0,
+                    Check(CountAlphaMismatches(finish.first.tonemapLdr, renderSize.x, intermediate,
+                                               "tone map LDR") == 0,
                           "the tone map LDR intermediate keeps the scene alpha uninverted");
                 }
             }
