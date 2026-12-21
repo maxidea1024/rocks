@@ -137,7 +137,7 @@ BasicLogLuminanceAlpha(double luminance, const EyeAdaptationParameters& paramete
 // subregion마다 가중 합(가중 = max(mask, 0.05) — mask는 texel (i, j)의 UV (i ÷ 폭, j ÷ 높이)로
 // MeterMaskWeight, 없으면 1, 알파의 histogram bucket이 0이면 × 흑 bucket 가중, 빈 subregion은 (0,
 // 10⁻¹⁰)), 합의 비를 log 휘도로 되돌려 exp2). alpha는 사슬 마지막 단(width × height, 행 우선)의
-// 알파다.
+// 알파다. alpha가 width × height보다 작으면 Error를 남기고 0이다.
 ROCKS_RENDERER_API double BasicAverageLuminance(Span<const double> alpha, int32 width, int32 height,
                                                 const EyeAdaptationParameters& parameters,
                                                 const ExposureMeterMask& mask = {}) noexcept;

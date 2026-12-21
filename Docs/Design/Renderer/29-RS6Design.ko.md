@@ -21,7 +21,7 @@
 
 | 필드 | 기본값 | UE |
 |---|---|---|
-| `exposureMethod` | `Histogram` | `AutoExposureMethod` `AEM_Histogram`(`Manual` = `AEM_Manual`, `AEM_Basic`은 후속) |
+| `exposureMethod` | `Histogram` | `AutoExposureMethod` `AEM_Histogram`(`Manual` = `AEM_Manual`, `Basic` = `AEM_Basic`(51.4.2절 PP1b2, 값 2)) |
 | `exposureBias` | 1.0 | `AutoExposureBias` = `r.DefaultFeature.AutoExposure.Bias` |
 | `exposureMinEv100`·`exposureMaxEv100` | −10·20 | `AutoExposureMinBrightness`·`MaxBrightness`(확장 범위) |
 | `exposureLowPercent`·`exposureHighPercent` | 10·90 | `AutoExposureLowPercent`·`HighPercent` |

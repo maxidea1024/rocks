@@ -1,7 +1,8 @@
 // Basic 노출이다(엔진 셰이더 타입 BasicEyeAdaptationCompute — Docs/Design/Renderer 51.4.2절 PP1b2, UE
-// PostProcessEyeAdaptation.usf BasicEyeAdaptationCS·ComputeWeightedTextureAverageAlphaSubRegion). 16 × 16 thread group
-// 하나: thread마다 장면 축소 사슬 마지막 단(알파 = log 휘도 위치 — 사슬 첫 축소 단이 넣었다)의 사각형 1/256 subregion을
-// 열마다 더해 (가중 합, 가중)을 내고(가중 = max(mask, 0.05) — mask는 texel (i, j)의 UV (i ÷ 폭, j ÷ 높이), 없으면 1,
+// PostProcessEyeAdaptation.usf BasicEyeAdaptationCS·ComputeWeightedTextureAverageAlphaSubRegion). 16 × 8 thread group
+// 하나(GLES·Vulkan 최소 보장 128 invocation — UE는 16 × 16이고 SM5만이다): thread (x, y)가 장면 축소 사슬 마지막
+// 단(알파 = log 휘도 위치 — 사슬 첫 축소 단이 넣었다)의 사각형 16 × 16 subregion 중 (x, 2y)·(x, 2y + 1) 둘을 그 순서로
+// 더한다. subregion마다 열마다 더해 (가중 합, 가중)을 내고(가중 = max(mask, 0.05) — mask는 texel (i, j)의 UV (i ÷ 폭, j ÷ 높이), 없으면 1,
 // histogram bucket 0이면 × 흑 bucket 가중, 빈
 // subregion은 (0, 10⁻¹⁰)), group 합(XOR 나비 — 읽기와 쓰기 사이에 장벽을 둔다)의 비를 log 휘도로 되돌린 exp2가 평균
 // 장면 휘도다. thread 0이 적응 한 걸음(EyeAdaptationCommon.rsh)을 ExposureTarget(RGBA32Float 1×1)에 쓴다. 이력이 없으면
@@ -12,7 +13,10 @@
 #include "/Engine/Private/PostProcess/EyeAdaptationCommon.rsh"
 
 #define BASIC_GRID_SIDE 16
-#define BASIC_THREADS (BASIC_GRID_SIDE * BASIC_GRID_SIDE)
+// thread 하나가 맡는 세로 subregion 수와 group thread 수다.
+#define BASIC_ROWS_PER_THREAD 2
+#define BASIC_THREADS_Y (BASIC_GRID_SIDE / BASIC_ROWS_PER_THREAD)
+#define BASIC_THREADS (BASIC_GRID_SIDE * BASIC_THREADS_Y)
 #define BASIC_HISTOGRAM_SIZE 64
 
 // UE 가중 하한과 빈 subregion 가중이다(Renderer/PostExposure.h ExposureBasicMinWeight·EmptyWeight).
@@ -60,12 +64,18 @@ float2 BasicSubRegion(uint2 subMin, uint2 subMax) {
     return float2(value, max(weightTotal, BasicEmptyWeight));
 }
 
-[numthreads(BASIC_GRID_SIDE, BASIC_GRID_SIDE, 1)]
+[numthreads(BASIC_GRID_SIDE, BASIC_THREADS_Y, 1)]
 void BasicEyeAdaptationCompute(uint groupIndex : SV_GroupIndex, uint3 groupThreadId : SV_GroupThreadID) {
     const uint2 size = BasicEyeAdaptation.rect.xy;
-    const uint2 subMin = (size * groupThreadId.xy) / BASIC_GRID_SIDE;
-    const uint2 subMax = (size * (groupThreadId.xy + 1)) / BASIC_GRID_SIDE;
-    BasicValueWeight[groupIndex] = BasicSubRegion(subMin, subMax);
+    float2 regions = float2(0.0, 0.0);
+    for (uint row = 0; row < BASIC_ROWS_PER_THREAD; ++row) {
+        const uint2 cell = uint2(groupThreadId.x, groupThreadId.y * BASIC_ROWS_PER_THREAD + row);
+        const uint2 subMin = (size * cell) / BASIC_GRID_SIDE;
+        const uint2 subMax = (size * (cell + 1)) / BASIC_GRID_SIDE;
+        regions += BasicSubRegion(subMin, subMax);
+    }
+
+    BasicValueWeight[groupIndex] = regions;
     GroupMemoryBarrierWithGroupSync();
     for (uint mask = 1; mask < BASIC_THREADS; mask <<= 1) {
         const float2 other = BasicValueWeight[groupIndex ^ mask];

@@ -1,6 +1,8 @@
 #include <Renderer/PostExposure.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Renderer/RendererLog.h>
 
 #include <Platform/PlatformMath.h>
 
@@ -228,6 +230,13 @@ double BasicAverageLuminance(Span<const double> alpha, int32 width, int32 height
     const uint32 side = ExposureBasicGridSide;
     const uint32 rectWidth = width > 0 ? static_cast<uint32>(width) : 0u;
     const uint32 rectHeight = height > 0 ? static_cast<uint32>(height) : 0u;
+    if (alpha.Size() < static_cast<usize>(rectWidth) * rectHeight) {
+        Log::Error(LogRenderer,
+                   "Basic exposure average got {Count} alpha values for a {Width}x{Height} stage; "
+                   "the average is 0",
+                   alpha.Size(), width, height);
+        return 0.0;
+    }
     double value = 0.0;
     double weight = 0.0;
     for (uint32 gridY = 0; gridY < side; ++gridY) {

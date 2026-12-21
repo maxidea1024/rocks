@@ -344,9 +344,10 @@ void QuantizeHalf(Image& image) noexcept {
     }
 }
 
-// 축소 단 하나(1단은 장면 view 사각형 표본 하나 — half-res 장면 색, 2단부터 고품질 넷)다.
+// 축소 단 하나(1단은 장면 view 사각형 표본 하나 — half-res 장면 색, 2단부터 고품질 넷)다. 넷 평균은
+// clampNegative면 0 아래를 자른다(GPU rgb — 알파 사슬은 자르지 않는다, UE DownsampleCommon).
 void DownsampleStage(const Image& input, int32 minX, int32 minY, int32 rectWidth, int32 rectHeight,
-                     bool first, Image& target) noexcept {
+                     bool first, Image& target, bool clampNegative = true) noexcept {
     for (int32 y = 0; y < target.height; ++y) {
         for (int32 x = 0; x < target.width; ++x) {
             const double u = (minX + (x + 0.5) / target.width * rectWidth) / input.width;
@@ -363,7 +364,7 @@ void DownsampleStage(const Image& input, int32 minX, int32 minY, int32 rectWidth
                                        SampleClamped(input, u + du, v - dv, channel) +
                                        SampleClamped(input, u - du, v + dv, channel) +
                                        SampleClamped(input, u + du, v + dv, channel);
-                    color[channel] = math::Max(sum * 0.25, 0.0);
+                    color[channel] = clampNegative ? math::Max(sum * 0.25, 0.0) : sum * 0.25;
                 }
             }
 
@@ -1024,6 +1025,56 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     rig.previousExposure = exposureHandle;
 }
 
+// 알 수 없는 노출 방식 값이면 AddPostChainPasses가 InvalidArgument다(51.4.2절 PP1b2 — 그래프에
+// pass를 더하기 전에 거부한다).
+void CheckUnknownExposureMethod(Rig& rig) noexcept {
+    const SceneDesc& scene = BandsScene;
+    const render::RenderHandle sceneHandle = CreateScene(rig, scene, 1.0);
+    if (sceneHandle.IsNull()) {
+        Check(false, "the synthetic scene color is created");
+        return;
+    }
+
+    {
+        auto cleared = rig.arena.Reset();
+        (void)cleared;
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &rig.device;
+        graphDesc.handles = &rig.handles;
+        graphDesc.pool = &rig.pool;
+        graphDesc.arena = &rig.arena;
+        graphDesc.frame = ++rig.frame;
+        render::RenderGraph graph(graphDesc);
+        auto sceneColor = graph.ImportTexture(sceneHandle, "PostTestScene");
+        graphics::TextureDesc outputDesc;
+        outputDesc.width = scene.width;
+        outputDesc.height = scene.height;
+        outputDesc.format = render::RendererDisplayFormat;
+        outputDesc.usage = graphics::TextureUsage::RenderTarget;
+        auto output = graph.CreateTexture(outputDesc, "PostTestDisplay");
+        render::PostSettings settings;
+        settings.antiAliasing = render::AntiAliasingMethod::None;
+        settings.exposureMethod = static_cast<render::AutoExposureMethod>(
+            static_cast<uint32>(render::LastAutoExposureMethod) + 1);
+        render::PostChainInputs inputs;
+        inputs.sceneColor = sceneColor ? sceneColor.Value() : render::GraphTexture{};
+        inputs.sceneColorExtent =
+            IntVec2(static_cast<int32>(scene.width), static_cast<int32>(scene.height));
+        inputs.viewRectMin = IntVec2(scene.viewMinX, scene.viewMinY);
+        inputs.renderSize = IntVec2(scene.viewWidth, scene.viewHeight);
+        inputs.outputRectMin = inputs.viewRectMin;
+        inputs.settings = &settings;
+        inputs.preExposure = PreExposure;
+        inputs.deltaTime = ShortFrame;
+        inputs.outputTexture = output ? output.Value() : render::GraphTexture{};
+        auto chain = render::AddPostChainPasses(graph, rig.cache, rig.post, inputs);
+        Check(!chain && chain.Error() == ErrorCode::InvalidArgument,
+              "an unknown exposure method is rejected (InvalidArgument)");
+    }
+
+    rig.Retire(sceneHandle);
+}
+
 void CheckExposure(const FrameResult& frame, const render::EyeAdaptationResult& expected,
                    const char* what) noexcept {
     const bool ok = NearRelative(frame.exposure[0], expected.exposureScale, ExposureTolerance) &&
@@ -1214,7 +1265,7 @@ bool ReferenceBasicAlpha(const SceneDesc& scene, double scale,
             return false;
         }
 
-        DownsampleStage(stage, 0, 0, stage.width, stage.height, false, next);
+        DownsampleStage(stage, 0, 0, stage.width, stage.height, false, next, false);
         if (!stage.CopyFrom(next)) {
             return false;
         }
@@ -2326,6 +2377,29 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             Check(current.exposure[0] < basicExposure,
                   "the brighter scene lowers the basic exposure");
         }
+
+        // 프레임 9a(PP1b2 리뷰 S1): Basic, 점광 장면 × 0.01 cut → 바탕이 histogram bucket 0(흑
+        // bucket 가중 기본 0 — 사각형·점·선만으로 평균).
+        RunFrame(rig, SpotsScene, 0.01, basic, ShortFrame, true, current);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedBasicStep(current, SpotsScene, 0.01, basicParameters, 0.0,
+                                            ShortFrame, true, allocator),
+                          "the basic exposure ignores black bucket texels");
+        }
+
+        // 프레임 9b(PP1b2 리뷰 N6): Basic + threshold 없는 bloom → bloom이 알파에 log 휘도가 든
+        // 장면 사슬을 그대로 쓴다.
+        render::PostSettings basicBloom = PlainSettings();
+        basicBloom.exposureMethod = render::AutoExposureMethod::Basic;
+        RunFrame(rig, SpotsScene, 1.0, basicBloom, ShortFrame, true, current);
+        if (current.ok) {
+            CheckBloom(current, SpotsScene, 1.0, basicBloom, allocator, bloom,
+                       "the bloom over the basic exposure scene chain equals the CPU reference");
+        }
+
+        // 알 수 없는 노출 방식은 view를 그리지 않는다(PP1b2 리뷰 N4).
+        CheckUnknownExposureMethod(rig);
 
         // 프레임 10(51.4.2절 PP1b3): histogram + 미터링 mask, bloom 끔, 띠 장면 cut → quad 가중이
         // mask인 histogram의 목표. 자동 노출만이면 half-res는 있고 장면 사슬은 없다.
