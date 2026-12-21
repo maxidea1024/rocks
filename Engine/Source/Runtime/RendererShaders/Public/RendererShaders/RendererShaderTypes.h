@@ -466,6 +466,16 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeInjectComputeType,
 // 텍스처 slot 0·1 = 새 ambient·directional, root 상수 TranslucencyLightingVolumeFilterRoot).
 ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeFilterComputeType,
                        "TranslucencyLightingVolumeFilterCompute");
+// 반투명 조명 볼륨 ambient cubemap 주입 CS다(Renderer 52.9절 TLV4b — Deferred만,
+// Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf(4³ 스레드, 쓰기 텍스처 slot 0 = 새 ambient,
+// root 상수 TranslucencyLightingVolumeAmbientCubemapRoot).
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeAmbientCubemapComputeType,
+                       "TranslucencyLightingVolumeAmbientCubemapCompute");
+// ambient cubemap 합성 PS다(Renderer 52.9절 TLV4b, 원문
+// /Engine/Private/Deferred/AmbientCubemapComposite.rsf — Deferred만, FullscreenTriangleVertex와 짝,
+// 파라미터 View·AmbientCubemapComposite·root 상수 AmbientCubemapCompositeRoot, 퍼뮤테이션은
+// Deferred 조명과 같은 CLEAR_COAT_BOTTOM_NORMAL·IRIS_NORMAL).
+ROCKS_SHADER_TYPE_NAME(AmbientCubemapCompositePixelType, "AmbientCubemapCompositePixel");
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
 inline constexpr char SparseVolumeUploadOccupancyName[] = "sparseVolumeUploadOccupancy";
 inline constexpr char SparseVolumeUploadVoxelStartsName[] = "sparseVolumeUploadVoxelStarts";

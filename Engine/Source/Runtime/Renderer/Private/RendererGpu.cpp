@@ -983,6 +983,16 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // ambient cubemap 합성(52.9절 TLV4b): Deferred와 같이 쿠킹된다(NotFound면 항목이 있는 Deferred
+    // view에서 알린다).
+    AmbientCubemapCompositeShaders ambientCubemapComposite;
+    if (auto opened =
+            OpenAmbientCubemapComposite(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                        desc_.irisNormal, ambientCubemapComposite);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // rect light atlas 채우기·필터(32.14.5절 RS9e2c): NotFound(옛 쿠킹)면 texture 있는 rect를 만날
     // 때 Error 한 번이다.
     // 광원 profile atlas 채우기(32.14.6절 RS9e3): NotFound(옛 쿠킹)면 IES 광원을 만날 때 Error 한
@@ -1382,6 +1392,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     waterComposite_ = Move(waterComposite);
     waterCompositeOpen_ = waterCompositeOpen;
     waterCompositeMissingReported_ = false;
+    ambientCubemapComposite_ = Move(ambientCubemapComposite);
+    ambientCubemapCompositeMissingReported_ = false;
     rectAtlas_ = Move(rectAtlas);
     rectAtlasOpen_ = rectAtlasOpen;
     rectAtlasMissingReported_ = false;
@@ -2508,6 +2520,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     deferredLightingOpen_ = false;
     waterComposite_ = SingleLayerWaterCompositeShaders{};
     waterCompositeOpen_ = false;
+    ambientCubemapComposite_ = AmbientCubemapCompositeShaders{};
     rectAtlas_ = RectLightAtlasShaders{};
     rectAtlasOpen_ = false;
     voxelize_ = VoxelizeShaders{};
@@ -4994,6 +5007,63 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     }
 
     return buffers.skyLightConstants->Commit(device);
+}
+
+Result<void> RendererGpu::ResolveAmbientCubemapDraws(
+    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+    Array<ImportedTexture>& importedTextures, const RenderViewResult& view, AmbientCubemapDraw* out,
+    uint32& count) noexcept {
+    count = 0;
+    const PostSettings& post = view.view.post;
+    const uint32 entries = post.ambientCubemapCount < PostSettings::MaxAmbientCubemaps
+                               ? post.ambientCubemapCount
+                               : PostSettings::MaxAmbientCubemaps;
+    for (uint32 index = 0; index < entries; ++index) {
+        const PostAmbientCubemap& entry = post.ambientCubemaps[index];
+        if (entry.cubemap.IsNull()) {
+            continue;
+        }
+
+        const char* reason = nullptr;
+        auto state = handles.State(RenderHandle{entry.cubemap.slot});
+        auto texture = handles.Texture(RenderHandle{entry.cubemap.slot});
+        if (!state || state.Value() != RenderResourceState::Ready || !texture) {
+            reason = "is not a ready texture";
+        } else if (auto shape = device.GetTextureSubresources(texture.Value());
+                   shape && shape.Value().slices != CubeFaceCount) {
+            reason = "is not a cube texture";
+        }
+
+        if (reason != nullptr) {
+            if (!(ambientCubemapReported_[index] == entry.cubemap)) {
+                ambientCubemapReported_[index] = entry.cubemap;
+                Log::Warning(LogRenderer,
+                             "The ambient cubemap {Entry} of view {Index} {Reason}; the entry is "
+                             "skipped",
+                             index, view.view.id.slot.index, reason);
+            }
+
+            continue;
+        }
+
+        if (ambientCubemapReported_[index] == entry.cubemap) {
+            ambientCubemapReported_[index] = RenderTextureRef{};
+        }
+
+        auto imported = ImportTextureOnce(device, handles, graph, importedTextures,
+                                          RenderHandle{entry.cubemap.slot});
+        if (!imported) {
+            return Result<void>::Failure(imported.Error());
+        }
+
+        AmbientCubemapDraw& draw = out[count++];
+        draw.cubemap = imported.Value();
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            draw.tintMulScale[channel] = entry.tintMulScale[channel];
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleTable& handles,
@@ -9364,6 +9434,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Wireframe 보기 모드는 조명·반사·subsurface를 그리지 않는다(42.5a절 RN6a — GBuffer pass가
         // 장면 색에 unlit 색을 썼다).
         if (drawMaterials && deferred && view.view.lighting) {
+            // ambient cubemap 항목(52.9절 TLV4b — UE IsAmbientCubemapPassRequired)이다: 반투명
+            // 조명 볼륨 주입과 반사 합성 뒤 합성 pass가 같은 목록을 쓴다.
+            AmbientCubemapDraw ambientCubemaps[PostSettings::MaxAmbientCubemaps];
+            uint32 ambientCubemapCount = 0;
+            if (auto resolved =
+                    ResolveAmbientCubemapDraws(device, handles, graph, importedTextures, view,
+                                               ambientCubemaps, ambientCubemapCount);
+                !resolved) {
+                return resolved;
+            }
+
+            const Span<const AmbientCubemapDraw> ambientCubemapDraws(ambientCubemaps,
+                                                                     ambientCubemapCount);
             DeferredLightingInputs lighting;
             lighting.screenAmbientOcclusion = screenAo;
             lighting.screenIndirectIrradiance = viewIrradiance;
@@ -9450,6 +9533,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     }
 
                     output.translucencyLightingVolume = injected.Value();
+                    // ambient cubemap 주입(52.9절 TLV4b — UE
+                    // InjectAmbientCubemapTranslucentVolumeLighting, 광원 주입 뒤·필터 앞)이다.
+                    if (!ambientCubemapDraws.IsEmpty()) {
+                        auto ambient = AddTranslucencyLightingVolumeAmbientCubemapPasses(
+                            graph, cache, *shaders_, translucencyLightingVolume_,
+                            output.translucencyLightingVolume, translucencyVolumeSettings.dim,
+                            ambientCubemapDraws);
+                        if (!ambient) {
+                            return Result<void>::Failure(ambient.Error());
+                        }
+
+                        output.translucencyLightingVolume = ambient.Value();
+                    }
+
                     // 공간 blur(52.9절 TLV4a — UE FilterTranslucencyLightingVolume, 주입 뒤)다.
                     if (translucencyVolumeSettings.blur) {
                         auto filtered = AddTranslucencyLightingVolumeFilterPasses(
@@ -9641,6 +9738,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                      reflectionEnvironment_, lighting, true);
                 !added) {
                 return added;
+            }
+
+            // ambient cubemap 합성(52.9절 TLV4b — UE AddPostProcessingAmbientCubemap, 간접광 합성
+            // 단계·장면 색 가산)이다. 셰이더가 없으면(옛 쿠킹) 항목이 빠지므로 Error 한 번이다.
+            if (!ambientCubemapDraws.IsEmpty()) {
+                if (!ambientCubemapComposite_.IsOpen()) {
+                    if (!ambientCubemapCompositeMissingReported_) {
+                        ambientCubemapCompositeMissingReported_ = true;
+                        Log::Error(LogRenderer,
+                                   "AmbientCubemapCompositePixel is missing from the engine shader "
+                                   "set (recook the engine shaders); Deferred views draw without "
+                                   "their ambient cubemaps");
+                    }
+                } else if (auto added = AddAmbientCubemapCompositePass(
+                               graph, cache, *shaders_, ambientCubemapComposite_, lighting,
+                               ambientCubemapDraws);
+                           !added) {
+                    return added;
+                }
             }
 
             // SubsurfaceProfile 재합성(32.6.13절 RS9b2b — UE AddSubsurfacePass의 Bypass): 산란 켬

@@ -10,6 +10,7 @@
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightProfileAtlasGpu.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/SkyLightGpu.h>
 #include <Renderer/VolumetricCloudGpu.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -26,6 +27,8 @@ TraceScopeName
     TranslucencyLightingVolumeInjectPassName("Renderer.TranslucencyLightingVolumeInject");
 TraceScopeName
     TranslucencyLightingVolumeFilterPassName("Renderer.TranslucencyLightingVolumeFilter");
+TraceScopeName TranslucencyLightingVolumeAmbientCubemapPassName(
+    "Renderer.TranslucencyLightingVolumeAmbientCubemap");
 
 // clear CS의 이름 표다(쓰기 텍스처 slot 0–3 — 원문 선언).
 graphics::PipelineBindingNames TranslucencyLightingVolumeClearBindingNames() noexcept {
@@ -66,7 +69,14 @@ graphics::PipelineBindingNames TranslucencyLightingVolumeFilterBindingNames() no
     return names;
 }
 
-// pass 람다가 값으로 잡는 기록이다(root 상수는 표본 대조·필터 CS — clear는 없다).
+// ambient cubemap 주입 CS의 이름 표다(쓰기 텍스처 slot 0 새 ambient).
+graphics::PipelineBindingNames TranslucencyLightingVolumeAmbientCubemapBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.writableTextures[0] = "ambientTarget";
+    return names;
+}
+
+// pass 람다가 값으로 잡는 기록이다(root 상수는 표본 대조·필터·ambient cubemap CS — clear는 없다).
 template <typename Parameters, typename Constants>
 struct TranslucencyLightingVolumeRecord {
     const ShaderResourceMap* resourceMap = nullptr;
@@ -231,6 +241,15 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
             TranslucencyLightingVolumeFilterComputeType,
             shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeFilterParameters>(),
             TranslucencyLightingVolumeFilterBindingNames(), opened.filterEntry, opened.filterMap);
+        !built) {
+        return built;
+    }
+
+    if (auto built = build(
+            TranslucencyLightingVolumeAmbientCubemapComputeType,
+            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeAmbientCubemapParameters>(),
+            TranslucencyLightingVolumeAmbientCubemapBindingNames(), opened.ambientCubemapEntry,
+            opened.ambientCubemapMap);
         !built) {
         return built;
     }
@@ -658,6 +677,76 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeFilterPa
     }
 
     return ResultType::Success(filtered);
+}
+
+Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeAmbientCubemapPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const TranslucencyLightingVolumeShaders& opened,
+    const TranslucencyLightingVolumeTextures& volume, int32 dim,
+    Span<const AmbientCubemapDraw> draws) noexcept {
+    using ResultType = Result<TranslucencyLightingVolumeTextures>;
+    if (!opened.IsOpen() || dim < TranslucencyLightingVolumeMinDim ||
+        dim > TranslucencyLightingVolumeMaxDim) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const AmbientCubemapDraw& draw : draws) {
+        if (draw.cubemap.IsNull()) {
+            return ResultType::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture3D;
+    desc.width = static_cast<uint32>(dim);
+    desc.height = static_cast<uint32>(dim);
+    desc.depth = static_cast<uint32>(dim);
+    desc.format = TranslucencyLightingVolumeFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    const uint32 groups =
+        (static_cast<uint32>(dim) + TranslucencyLightingVolumeInjectGroupSize - 1) /
+        TranslucencyLightingVolumeInjectGroupSize;
+    const SamplerOverride sampler = SamplerOverride::Of(SkyLightCubeSampler());
+    TranslucencyLightingVolumeTextures injected = volume;
+    for (const AmbientCubemapDraw& draw : draws) {
+        TranslucencyLightingVolumeAmbientCubemapConstants constants{};
+        constants.tintMulScale = shader::ShaderFloat4{draw.tintMulScale[0], draw.tintMulScale[1],
+                                                      draw.tintMulScale[2], 0.0f};
+        for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+            auto* parameters =
+                graph.AllocateParameters<TranslucencyLightingVolumeAmbientCubemapParameters>();
+            if (parameters == nullptr) {
+                return ResultType::Failure(ErrorCode::OutOfMemory);
+            }
+
+            auto ambient = graph.CreateTexture(desc, "TranslucentVolumeAmbient");
+            if (!ambient) {
+                return ResultType::Failure(ambient.Error());
+            }
+
+            auto ambientWrite = TranslucencyLightingVolumeWriteView(graph, ambient.Value());
+            if (!ambientWrite) {
+                return ResultType::Failure(ambientWrite.Error());
+            }
+
+            parameters->previousAmbient.texture = injected.ambient[cascade];
+            parameters->ambientCubemap.texture = draw.cubemap;
+            parameters->ambientCubemap.sampler = sampler;
+            parameters->ambientTarget.view = ambientWrite.Value();
+            if (auto added = AddTranslucencyLightingVolumeDispatch(
+                    graph, cache, shaders, opened.ambientCubemapEntry, *opened.ambientCubemapMap,
+                    TranslucencyLightingVolumeAmbientCubemapBindingNames(), parameters, &constants,
+                    ComputeGroupCount{groups, groups, groups},
+                    TranslucencyLightingVolumeAmbientCubemapPassName, "ambient cubemap");
+                !added) {
+                return ResultType::Failure(added.Error());
+            }
+
+            injected.ambient[cascade] = ambient.Value();
+        }
+    }
+
+    return ResultType::Success(injected);
 }
 
 } // namespace rocks::render

@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -17,8 +17,8 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV2 | 스펙(개정 559)·코드(개정 560)·리뷰 반영(개정 562) | 스펙 `d89d8baee`, 구현 `7b02d7c0b`·`7bf00b5b5`, 리뷰 반영(개정 562 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨·장면 IM), 형식 넷 |
 | TLV3a | 스펙(개정 561)·코드(개정 563)·리뷰 반영(개정 565) | 스펙 `18e57b096`, 구현 `e4bfc697c`·`758a477b6`, 리뷰 반영(개정 565 — 이 행을 고친 commit) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch549 통과 — 장면 IM 8 dispatch·그림자 있음) |
 | TLV3b | 스펙(개정 564)·코드(개정 566)·리뷰 반영(개정 567) | 스펙 `5adeca877`, 구현 `7f45c2701`·`1fc38592b`(셰이더 타입 상수 slot), 리뷰 반영 `41671c750`·`ee11da486`(시험 float 비교) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch552 통과 — 장면 IM 8 dispatch·그림자 있음) |
-| TLV4a | 스펙(개정 568)·코드(개정 569)·리뷰 반영(개정 570) | 스펙 `ca31d6066`, 구현 `7a30b617c`·`3c4bc8dd3`(clear dispatch 상수 타입 — batch553 빌드 실패), 리뷰 반영(개정 570 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12, 형식 넷 |
-| TLV4b | 스펙(개정 568) | 스펙(개정 568 — 이 행을 고친 commit) | 코드(TLV4a 뒤), 빌드·단위 시험·self-test d3d12, 리뷰, 형식 넷 |
+| TLV4a | 스펙(개정 568)·코드(개정 569)·리뷰 반영(개정 570) | 스펙 `ca31d6066`, 구현 `7a30b617c`·`3c4bc8dd3`(clear dispatch 상수 타입 — batch553 빌드 실패), 리뷰 반영 `bce165041` | 형식 넷(빌드·단위 시험·self-test d3d12는 batch554 통과 — 리뷰 반영 전 tip, TLV4b batch가 다시 본다) |
+| TLV4b | 스펙(개정 568)·코드(개정 571) | 스펙(개정 568), 구현(개정 571 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12, 리뷰, 형식 넷 |
 | TLV5–TLV7 | 시작 전 | — | 52.3절 차례 |
 
 ### 52.1 UE 근거와 범위
@@ -204,11 +204,18 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - **TLV 주입 CS `Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf`(엔진 타입 `TranslucencyLightingVolumeAmbientCubemapCompute` — Deferred만, 4³ 스레드 — UE `InjectAmbientCubemapMainPS` 가산 blend).** 항목마다·cascade마다 dispatch 하나: ambient 새 텍스처 = 앞 ambient + (평균 색 × tintMulScale, 0)(directional은 그대로 넘긴다 — UE는 ambient RT 하나). 평균 색: UE `ComputeAmbientCubemapAvgColor`는 방향 (0, 0, 0)·mip 20 표본이다 — 영 벡터 cube 표본은 정의되지 않으므로(face 선택이 장치마다 다르다) Rocks는 mip 20(마지막 mip으로 잘림)에서 여섯 face 중심 방향(±x, ±y, ±z) 표본의 평균이다(이름 있는 차이 — UE 주석 "CPU에서 미리 계산할 수 있다"는 평균 색 뜻, 1 × 1 마지막 mip이면 여섯 texel 평균). 두 cascade 전체(경계 lerp 없음 — UE도 전체 볼륨). root 상수 16 byte(tintMulScale rgb, 0).
   - **CPU 참조.** `AmbientCubemapMipCount(폭)`, `AmbientCubemapSpecularMip(roughness, MipCount)`, `UpdatePostAmbientCubemap`(단위), 합성 식은 Sandbox 참조(`AmbientCubemapCompositeReference` — `ForwardLightingReference`의 Hair·EnvBRDF 표 그대로).
   - **시험.** 단위: `UpdatePostAmbientCubemap`(빈 목록에 w 0.5 → 색 × 0.5, 같은 cube lerp, 다른 cube × (1 − w), 거의 검정 제거·순서 유지, 자리 없음 거짓, NaN·0 무시, 1 초과 자름, 빈 ref 거짓), mip 식. GPU self-test(`AmbientCubemapSelfTest`): (1) TLV 주입 — 8 × 8 cube(mip 넷, 마지막 mip face마다 다른 색) + tint로 Dim 8 알려진 볼륨에 주입 → 모든 voxel ambient = 앞 + 여섯 face 평균 × tint, directional 그대로. (2) 합성 — `EncodeGBuffer`로 만든 4 × 2 GBuffer(DefaultLit 두 roughness, metallic, ClearCoat, Subsurface, Hair, SubsurfaceProfile 산란 켬·끔)와 깊이·화면 AO 0.75, 고른 cube(모든 face·mip 색 c — 표본 = c)로 합성 → 장면 색 rgb·알파 = CPU 참조(PreintegratedGF는 CPU `BuildPreintegratedGf` 표 — 같은 bilinear, 허용 오차 10⁻³ 상대). 장면 IM: Deferred view 하나에 ambient cubemap 항목(고른 cube)을 넣어 그 view 볼륨 voxel 표본이 위 한계 비교에 평균 색을 더한 값과 맞고, 합성 pass 이름이 pass 순서에 있다. 형식 넷.
+  - **구현 결정(개정 571).**
+    - **API.** `Renderer/AmbientCubemapGpu.h` — `AmbientCubemapDraw { GraphTexture cubemap; float tintMulScale[3]; }`, `OpenAmbientCubemapComposite(allocator, shaders, slots, clearCoatBottomNormal, irisNormal, out)`(퍼뮤테이션은 Deferred 조명과 같은 프로젝트 설정 — `DeferredLightingDimensions`, 기본 퍼뮤테이션이 없으면 NotFound 로그 없음), `AddAmbientCubemapCompositePass(graph, cache, shaders, opened, DeferredLightingInputs, Span<const AmbientCubemapDraw>)`(빈 목록은 아무것도 넣지 않음, 빈 cube 항목 InvalidArgument — pass 하나에 항목마다 draw). TLV 쪽은 `TranslucencyLightingVolumeShaders`에 `ambientCubemapEntry·ambientCubemapMap`(같은 `OpenTranslucencyLightingVolume`이 열고 `IsOpen`에 든다)과 `AddTranslucencyLightingVolumeAmbientCubemapPasses(…, volume, dim, draws) → 새 볼륨 텍스처`(항목마다·cascade마다 새 ambient 텍스처 — 읽고 쓰기가 같은 텍스처가 아니다). CPU 식은 `Renderer/AmbientCubemap.h`(`AmbientCubemapMipCount·DiffuseMip·SpecularMip·AverageColor`), 섞기 도우미는 `RenderData/PostSettings.h`다.
+    - **RendererGpu.** 열기는 물 합성 옆(Deferred와 같이 쿠킹 — NotFound면 항목이 있는 Deferred view에서 Error 한 번 `ambientCubemapCompositeMissingReported_`). `ResolveAmbientCubemapDraws`가 Deferred 조명 블록 처음에 view 목록을 한 번 묶고(위 cubemap 찾기 규칙 — 표지는 항목 칸마다 `ambientCubemapReported_[MaxAmbientCubemaps]`, 장치 slice 조회 실패는 cube 아님으로 보지 않고 import에 맡긴다), TLV 주입(광원 주입 뒤·blur 앞)과 반사 합성 뒤 합성 pass가 같은 목록을 쓴다.
+    - **roughness 하한(이름 있는 차이 — 효과 없음).** 셰이더 `AmbientCubemapMinRoughness` 10⁻⁴로 log₂(0)을 막는다(UE는 하한 없이 −inf → mip −inf → 0으로 잘림). 하한의 specular mip은 MipCount − 4 − 15.28이라 폭 2¹⁷ 아래 모든 cube에서 음수 — 같은 mip 0이다. CPU `AmbientCubemapSpecularMip`도 같은 하한이다.
+    - **V(Rocks Deferred 규칙).** 직교 view(viewToClip._44 ≥ 1)면 V = −view 전방, 아니면 normalize(−translated 위치)(Deferred 조명·SSR과 같다 — UE `-normalize(ScreenVector)`와 원근에서 같다).
+    - **시험(52.9절 시험 항목의 구현 — 다른 점).** (1) TLV 주입은 반투명 조명 볼륨 self-test 안 갈래(`VolumeSource::KnownAmbientCubemap`)다: 알려진 값 4³ 볼륨 + 64 폭 시험 cube 둘(mip 일곱 — 0–5는 mip마다 고른 색, 마지막 1 × 1 mip은 face마다 다른 색)·색 배율 둘 → 표본 대조 CS 결과 ambient = CPU trilinear + Σ 평균 × 배율, directional 그대로(같은 표본 경로가 lerp·cascade를 본다 — Dim 8 전체 readback 대신). (2) 합성 self-test(`AmbientCubemapSelfTest`)는 4 × 3 픽셀(하늘·Unlit·DefaultLit 다섯 갈래(roughness 1·0.25·0·0.75, metallic 1·AO 0.5, F0 0), SubsurfaceProfile, ClearCoat 둘(NoV 1·0.8), Subsurface, Hair)과 산란 켬·끔 view 둘이다. cube는 mip마다 고른 색(모든 face 같은 색 c_m — 표본 = mip 보간이라 확산 mip·specular mip 식을 드러낸다), PreintegratedGF는 고른 상수 표(RGBA8 (160, 48) — bilinear가 정확, 표 조회 식은 sky 시험이 이미 본다), 허용 2 × 10⁻³ + 1 %(mip 분수 가중 정밀도). (3) 장면 IM 항목은 넣지 않는다(이름 있는 의존 — TLV5): 장면 IM view는 조도 계 CPU 대조가 장면 색을 읽어 ambient 가산을 섞을 수 없다. 렌더러 수준 배선(목록 묶기·합성 pass 자리·TLV 주입)은 TLV5가 만드는 렌더러 수준 history 시험 장면에서 함께 본다.
 
 ### 52.13 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 571 | 2026-12-21 | TLV4b 구현 결정(52.9절 TLV4b 구현 결정): API(합성 pass·TLV 주입 pass·CPU 식), RendererGpu 목록 묶기·자리, roughness 하한(효과 없는 이름 있는 차이), V 규칙, 시험 구현(TLV 주입은 반투명 조명 볼륨 self-test 갈래, 합성 4 × 3·산란 켬·끔·mip마다 고른 cube·상수 GF, 장면 IM 항목은 TLV5 렌더러 수준 시험으로). TLV4a batch554 d3d12 통과(52.0). |
 | 570 | 2026-12-21 | TLV4a 리뷰 반영(52.9절 TLV4a 구현 결정): dispatch 도우미 기본 상수 타입 지움(nullptr 추론 실패 — batch553), blur CVar 설정 시험, self-test blur 원본 비선형 항, 장면 IM 위 한계 비교 문장 정정, history 렌더러 수준 시험은 TLV5(이름 있는 의존). TLV3b batch552 d3d12 통과(52.0). |
 | 569 | 2026-12-21 | TLV4a 구현 결정(52.9절 TLV4a 끝): root 상수 (1 ÷ Dim, 0, 0, 0), dispatch 도우미 상수 타입 일반화, 반환 새 볼륨, history 조건 함수, self-test는 알려진 값 4³ 볼륨 표본 대조(전 voxel readback 대신), 장면 IM 필터 커널 비교·pass 순서 앞부분 이름. |
 | 568 | 2026-12-21 | TLV4를 TLV4a(공간 blur)·TLV4b(ambient cubemap)로 나눔(52.3절). TLV4 구현 규칙(52.9절): 순서, blur CVar·필터 CS(8 trilinear 표본)·history 갱신 조건(Blur ∨ Temporal — 개정 560 의존 닫음), 렌더 설정 ambient cubemap 목록(고정 4 — 이름 있는 차이)·섞기 도우미(UE UpdateEntry), World 설정은 PP6(이름 있는 의존), Deferred 합성 pass(UE 비 Substrate MainPS — 노출 전 배율 없음은 UE 동작), TLV 주입(여섯 face 평균 — 이름 있는 차이), CPU 참조·시험. |

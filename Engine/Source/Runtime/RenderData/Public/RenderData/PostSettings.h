@@ -120,6 +120,15 @@ enum class ReflectionMethod : uint8 {
 };
 inline constexpr uint8 LastReflectionMethod = 3;
 
+// ambient cubemap 항목 하나다(Docs/Design/Renderer 52.9절 TLV4b — UE
+// FFinalPostProcessSettings::FCubemapEntry, 알파는 셰이더가 쓰지 않아 뺀다). cubemap은 호스트가
+// 올린 TextureCube(mip 사슬)이고 tintMulScale은 섞기가 끝난 선형 색 배율(UE AmbientCubemapTint ×
+// AmbientCubemapIntensity)이다.
+struct PostAmbientCubemap {
+    RenderTextureRef cubemap;
+    float tintMulScale[3] = {0.0f, 0.0f, 0.0f};
+};
+
 struct PostSettings {
     // UE r.DefaultFeature.AutoExposure.Bias 기본값이다.
     static constexpr float DefaultExposureBias = 1.0f;
@@ -358,6 +367,26 @@ struct PostSettings {
     // 시작한다).
     uint32 pathTracingSamplesPerPixel = DefaultPathTracingSamplesPerPixel;
     uint32 pathTracingMaxBounces = DefaultPathTracingMaxBounces;
+
+    // ambient cubemap 목록(52.9절 TLV4b — UE FFinalPostProcessSettings::ContributingCubemaps,
+    // 섞기가 끝난 목록)이다. 앞 ambientCubemapCount개만 뜻이 있다. 이름 있는 차이: UE 목록은 길이
+    // 제한이 없다 — Rocks는 고정 MaxAmbientCubemaps개(값 타입)다. 호스트는
+    // UpdatePostAmbientCubemap으로 채운다(World 설정 섞기는 PP6). Deferred view만 그린다(합성
+    // pass·반투명 조명 볼륨).
+    static constexpr uint32 MaxAmbientCubemaps = 4;
+    PostAmbientCubemap ambientCubemaps[MaxAmbientCubemaps];
+    uint32 ambientCubemapCount = 0;
 };
+
+// ambient cubemap 하나를 목록에 섞는다(52.9절 TLV4b — UE FFinalPostProcessSettings::UpdateEntry).
+// weight가 NaN이거나 0 이하면 바꾸지 않고(참), 1을 넘으면 1로 자른다. 앞에서부터 같은 cubemap이면
+// lerp(기존, 새, w), 다른 cubemap이면 × (1 − w)이고, 그 뒤 거의 검정(UE IsAlmostBlack — 세 성분
+// 모두 제곱 < 10⁻⁵)이 된 항목은 순서를 지키며 뺀다. 같은 cubemap이 없었으면 새 색 × w가 거의
+// 검정이 아닐 때 끝에 더한다. 빈 cubemap ref이거나 더할 자리가 없으면(MaxAmbientCubemaps) 거짓이다
+// — 앞 항목의 갱신은 그대로 남는다(호출자가 알린다).
+// 예: UpdatePostAmbientCubemap(post, cube, {1.0f, 1.0f, 1.0f}, 0.5f)는 빈 목록에 색 0.5를 더한다.
+ROCKS_RENDERDATA_API bool UpdatePostAmbientCubemap(PostSettings& settings, RenderTextureRef cubemap,
+                                                   const float (&tintMulScale)[3],
+                                                   float weight) noexcept;
 
 } // namespace rocks::render

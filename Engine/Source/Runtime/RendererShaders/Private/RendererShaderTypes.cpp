@@ -97,6 +97,10 @@ constexpr char TranslucencyLightingVolumeInjectSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeInject.rsf";
 constexpr char TranslucencyLightingVolumeFilterSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeFilter.rsf";
+constexpr char TranslucencyLightingVolumeAmbientCubemapSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf";
+constexpr char AmbientCubemapCompositeSource[] =
+    "/Engine/Private/Deferred/AmbientCubemapComposite.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1846,6 +1850,33 @@ constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeFilterComputeDesc =
     MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeFilterComputeType,
                                           TranslucencyLightingVolumeFilterSource,
                                           TranslucencyLightingVolumeFilterLayouts);
+// ambient cubemap 주입 CS(52.9절 TLV4b)다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeAmbientCubemapLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeAmbientCubemapParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeAmbientCubemapConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeAmbientCubemapComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeAmbientCubemapComputeType,
+                                          TranslucencyLightingVolumeAmbientCubemapSource,
+                                          TranslucencyLightingVolumeAmbientCubemapLayouts);
+
+// ambient cubemap 합성 PS(52.9절 TLV4b — Deferred만, Deferred 조명과 같은 퍼뮤테이션)다.
+constexpr shader::ShaderParameterLayout AmbientCubemapCompositeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<AmbientCubemapCompositeParameters>(),
+    shader::ShaderParameterLayoutOf<AmbientCubemapCompositeConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeAmbientCubemapCompositePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        AmbientCubemapCompositePixelType, AmbientCubemapCompositeSource,
+        "AmbientCubemapCompositePixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = AmbientCubemapCompositeLayouts;
+    desc.permutation.dimensions = DeferredLightingDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc AmbientCubemapCompositePixelDesc =
+    MakeAmbientCubemapCompositePixel();
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -2530,6 +2561,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,
     &TranslucencyLightingVolumeFilterComputeDesc,
+    &TranslucencyLightingVolumeAmbientCubemapComputeDesc,
+    &AmbientCubemapCompositePixelDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,

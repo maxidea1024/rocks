@@ -16,6 +16,7 @@
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphTypes.h>
@@ -27,6 +28,7 @@
 #include <Renderer/LightProfileAtlasGpu.h>
 #include <Renderer/RectLightAtlasGpu.h>
 #include <Renderer/SingleLayerWaterGpu.h>
+#include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/SubsurfaceRecombineGpu.h>
 #include <Renderer/SubsurfaceBurleyGpu.h>
 #include <Renderer/SubsurfaceSeparableGpu.h>
@@ -1987,6 +1989,15 @@ private:
     // 깊이(1표본)다. 격자를 아직 만들지 않았으면 만든다(blueNoise·sceneParameters — 만들기 몫).
     // 빈 격자·장치 상한이면 dispatch하지 않고 성공이다(지운 타깃이 빈 격자 결과와 같다). CS가
     // 없으면(옛 쿠킹) Warning 한 번 뒤 성공이다. 오류: 파이프라인 실패·할당 실패.
+    // view 후처리 설정의 ambient cubemap 항목(52.9절 TLV4b)을 그래프 cube로 묶는다: Ready이고 장치
+    // slice가 6인 텍스처만 import하고(같은 handle은 한 번), 아닌 항목은 건너뛰며 그 ref에 Warning
+    // 한 번이다(다시 쓸 수 있게 되면 표지를 비운다). out은 MaxAmbientCubemaps 칸, count는 묶은
+    // 수다. 오류: import 실패.
+    Result<void> ResolveAmbientCubemapDraws(graphics::Device& device,
+                                            const RenderHandleTable& handles, RenderGraph& graph,
+                                            Array<ImportedTexture>& importedTextures,
+                                            const RenderViewResult& view, AmbientCubemapDraw* out,
+                                            uint32& count) noexcept;
     Result<void> AddHeterogeneousVolumeVoxelGridDebug(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
@@ -2358,6 +2369,12 @@ private:
     // Deferred view를 만나면 Error 한 번이다.
     SingleLayerWaterCompositeShaders waterComposite_;
     bool waterCompositeOpen_ = false;
+    // ambient cubemap 합성(52.9절 TLV4b — Deferred와 같이 쿠킹된다)이다. 열리지 않았는데 항목이
+    // 있는 Deferred view를 만나면 Error 한 번이다. 쓸 수 없는 cube ref는 항목 칸마다 Warning 한 번
+    // 표지다.
+    AmbientCubemapCompositeShaders ambientCubemapComposite_;
+    bool ambientCubemapCompositeMissingReported_ = false;
+    RenderTextureRef ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];
     // rect light source texture atlas 채우기·필터(32.14.5절 RS9e2c)와 알림 마커다.
     RectLightAtlasShaders rectAtlas_;
     bool rectAtlasOpen_ = false;

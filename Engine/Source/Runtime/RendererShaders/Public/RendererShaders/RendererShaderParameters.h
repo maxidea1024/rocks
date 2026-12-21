@@ -1580,6 +1580,51 @@ struct alignas(16) TranslucencyLightingVolumeFilterParameters {
         directionalTarget;
 };
 
+// 반투명 조명 볼륨 ambient cubemap 주입 CS의 자원이다(Renderer 52.9절 TLV4b — 엔진 타입
+// TranslucencyLightingVolumeAmbientCubemapCompute, UE InjectAmbientCubemapMainPS): 앞
+// ambient(Load), cube(trilinear clamp 표본)와 새로 쓰는 ambient(RGBA16Float 3D)다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeAmbientCubemap")
+struct alignas(16) TranslucencyLightingVolumeAmbientCubemapParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<>> previousAmbient;
+    GraphTextureParameter<shader::ShaderTextureCube<>> ambientCubemap;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        ambientTarget;
+};
+
+// ambient cubemap 주입 CS의 dispatch별 상수다(16 byte — 셰이더는
+// TranslucencyLightingVolumeAmbientCubemapRoot.<멤버>). tintMulScale = (항목 색 배율 rgb, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeAmbientCubemapRoot", RootConstants)
+struct alignas(16) TranslucencyLightingVolumeAmbientCubemapConstants {
+    shader::ShaderFloat4 tintMulScale;
+};
+
+// ambient cubemap 합성 PS의 자원이다(Renderer 52.9절 TLV4b — 엔진 타입
+// AmbientCubemapCompositePixel, UE FAmbientCubemapCompositePS 비 Substrate MainPS).
+// 깊이·GBuffer·화면 AO·PreintegratedGF는 Load로 읽고(Deferred 조명과 같은 값), cube는 trilinear
+// clamp 표본이다.
+ROCKS_SHADER_PARAMETERS(Name = "AmbientCubemapComposite")
+struct alignas(16) AmbientCubemapCompositeParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+    // D가 없는 view는 1×1 0 텍스처다(Deferred 조명과 같다).
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    // 화면 AO(R — 꺼지면 1×1 흰 텍스처)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
+    // PreintegratedGF(128×32 RG — sky 자원)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> preintegratedGf;
+    GraphTextureParameter<shader::ShaderTextureCube<>> ambientCubemap;
+};
+
+// ambient cubemap 합성 PS의 draw별 상수다(16 byte — 셰이더는 AmbientCubemapCompositeRoot.<멤버>).
+// tintMulScale = (항목 색 배율 rgb, 0)이다(UE AmbientCubemapColor).
+ROCKS_SHADER_PARAMETERS(Name = "AmbientCubemapCompositeRoot", RootConstants)
+struct alignas(16) AmbientCubemapCompositeConstants {
+    shader::ShaderFloat4 tintMulScale;
+};
+
 // 필터 CS의 dispatch별 상수다(16 byte — 셰이더는 TranslucencyLightingVolumeFilterRoot.<멤버>).
 // filterControl = (1 ÷ Dim, 0, 0, 0)이다(UE TexelSize).
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeFilterRoot", RootConstants)

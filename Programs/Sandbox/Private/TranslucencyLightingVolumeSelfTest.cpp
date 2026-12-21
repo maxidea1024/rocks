@@ -1,5 +1,6 @@
 #include "TranslucencyLightingVolumeSelfTest.h"
 
+#include "AmbientCubemapSelfTest.h"
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -66,6 +67,22 @@ constexpr TranslucencyVolumeProbePoint Probes[] = {
     {{-1000.0f, 50.0f, 900.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 1.0f},
     {{20.0f, 40.0f, -60.0f}, {0.5f, -0.25f, 1.0f}, {0.0f, 0.8f, -0.6f}, 2.0f}};
 constexpr uint32 ProbeCount = sizeof(Probes) / sizeof(Probes[0]);
+// ambient cubemap 주입 항목 둘의 시험 cube 배율과 색 배율(52.9절 TLV4b)이다.
+constexpr double AmbientCubeScales[2] = {1.0, 2.0};
+constexpr float AmbientCubeTints[2][3] = {{1.0f, 0.5f, 0.25f}, {0.5f, 0.75f, 1.5f}};
+
+// 항목 둘이 모든 voxel ambient rgb에 더하는 값(평균 색 × 색 배율의 합)이다.
+Vec3d AmbientCubemapInjectAdd() noexcept {
+    Vec3d sum;
+    for (uint32 entry = 0; entry < 2; ++entry) {
+        const Vec3d average = AmbientTestCubeAverage(MakeAmbientTestCube(AmbientCubeScales[entry]));
+        sum = sum + Vec3d(average.x * AmbientCubeTints[entry][0],
+                          average.y * AmbientCubeTints[entry][1],
+                          average.z * AmbientCubeTints[entry][2]);
+    }
+
+    return sum;
+}
 
 // 볼륨 공간: inner (−200)³–(200)³(voxel 100), outer (−800)³–(800)³(voxel 400)이다.
 render::TranslucencyLightingVolumeConstants KnownSpace() noexcept {
@@ -186,6 +203,8 @@ enum class VolumeSource : uint8 {
     Known,
     // 알려진 값 볼륨에 공간 blur(52.9절 TLV4a)를 건 볼륨이다.
     KnownFiltered,
+    // 알려진 값 볼륨에 ambient cubemap 항목 둘(52.9절 TLV4b)을 주입한 볼륨이다.
+    KnownAmbientCubemap,
     Cleared,
     Black
 };
@@ -464,7 +483,8 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
         render::RenderGraph graph(graphDesc);
         render::TranslucencyLightingVolumeTextures textures;
         bool ok = true;
-        if (source == VolumeSource::Known || source == VolumeSource::KnownFiltered) {
+        if (source == VolumeSource::Known || source == VolumeSource::KnownFiltered ||
+            source == VolumeSource::KnownAmbientCubemap) {
             graphics::TextureDesc desc;
             desc.dimension = graphics::TextureDimension::Texture3D;
             desc.width = KnownDim;
@@ -511,6 +531,28 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
                 ok = filtered.IsOk();
                 textures =
                     filtered ? filtered.Value() : render::TranslucencyLightingVolumeTextures{};
+            }
+
+            if (ok && source == VolumeSource::KnownAmbientCubemap) {
+                render::AmbientCubemapDraw draws[2];
+                for (uint32 entry = 0; ok && entry < 2; ++entry) {
+                    auto cube = UploadAmbientTestCube(
+                        graph, allocator, MakeAmbientTestCube(AmbientCubeScales[entry]));
+                    ok = cube.IsOk();
+                    draws[entry].cubemap = cube ? cube.Value() : render::GraphTexture{};
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        draws[entry].tintMulScale[channel] = AmbientCubeTints[entry][channel];
+                    }
+                }
+
+                auto injected = ok ? render::AddTranslucencyLightingVolumeAmbientCubemapPasses(
+                                         graph, cache, set, opened, textures, KnownDim,
+                                         Span<const render::AmbientCubemapDraw>(draws, 2))
+                                   : Result<render::TranslucencyLightingVolumeTextures>::Failure(
+                                         ErrorCode::InvalidArgument);
+                ok = injected.IsOk();
+                textures =
+                    injected ? injected.Value() : render::TranslucencyLightingVolumeTextures{};
             }
         } else if (source == VolumeSource::Cleared) {
             auto cleared =
@@ -565,7 +607,8 @@ Vec4d ResultAt(const ProbeRun& run, uint32 probe, uint32 slot) noexcept {
     return Vec4d(value[0], value[1], value[2], value[3]);
 }
 
-void CheckKnown(const ProbeRun& run, bool filtered) noexcept {
+// ambientAdd는 ambient 두 cascade rgb에 더한 값(ambient cubemap 주입 — 52.9절 TLV4b)이다.
+void CheckKnown(const ProbeRun& run, bool filtered, const Vec3d& ambientAdd = Vec3d()) noexcept {
     const render::TranslucencyLightingVolumeConstants space = KnownSpace();
     uint32 badUv = 0;
     uint32 badSample = 0;
@@ -592,7 +635,8 @@ void CheckKnown(const ProbeRun& run, bool filtered) noexcept {
         const Vec4d outerAmbient = SampleKnown(1, gpuOuter, filtered);
         const Vec4d innerDirectional = SampleKnown(2, gpuInner, filtered);
         const Vec4d outerDirectional = SampleKnown(3, gpuOuter, filtered);
-        const Vec4d expectedAmbient = outerAmbient + (innerAmbient - outerAmbient) * lerpFactor;
+        const Vec4d expectedAmbient = outerAmbient + (innerAmbient - outerAmbient) * lerpFactor +
+                                      Vec4d(ambientAdd.x, ambientAdd.y, ambientAdd.z, 0.0);
         const Vec4d expectedDirectional =
             outerDirectional + (innerDirectional - outerDirectional) * lerpFactor;
         const Vec4d ambient = ResultAt(run, index, 2);
@@ -1593,6 +1637,15 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
         RunProbe(device, allocator, *set, opened, VolumeSource::KnownFiltered, KnownDim, blurred);
         if (blurred.ok) {
             CheckKnown(blurred, true);
+        }
+
+        // ambient cubemap 주입(52.9절 TLV4b): 앞 볼륨 + 항목마다 cube 평균 색 × 색 배율이고
+        // directional은 그대로다.
+        ProbeRun ambientCubemap;
+        RunProbe(device, allocator, *set, opened, VolumeSource::KnownAmbientCubemap, KnownDim,
+                 ambientCubemap);
+        if (ambientCubemap.ok) {
+            CheckKnown(ambientCubemap, false, AmbientCubemapInjectAdd());
         }
 
         for (const int32 dim : ClearDims) {

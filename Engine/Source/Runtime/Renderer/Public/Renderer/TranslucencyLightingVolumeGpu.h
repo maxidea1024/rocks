@@ -14,6 +14,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
@@ -61,10 +62,12 @@ struct TranslucencyLightingVolumeShaders {
     UniquePtr<ShaderResourceMap> injectMap;
     uint32 filterEntry = NoShaderSetEntry;
     UniquePtr<ShaderResourceMap> filterMap;
+    uint32 ambientCubemapEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> ambientCubemapMap;
 
     bool IsOpen() const noexcept {
         return clearMap != nullptr && probeMap != nullptr && injectMap != nullptr &&
-               filterMap != nullptr;
+               filterMap != nullptr && ambientCubemapMap != nullptr;
     }
 };
 
@@ -152,6 +155,18 @@ AddTranslucencyLightingVolumeInjectPasses(
     const TranslucencyLightingVolumeShaders& opened,
     const TranslucencyLightingVolumeTextures& volume, int32 dim,
     const TranslucencyLightingVolumeInjectInputs& inputs) noexcept;
+
+// ambient cubemap 주입 CS를 넣는다(52.9절 TLV4b — UE InjectAmbientCubemapMainPS):
+// 항목마다·cascade마다 새 ambient Dim³ = 앞 ambient + (cube 마지막 mip 여섯 face 평균 ×
+// tintMulScale, 0)이다. directional은 그대로 넘긴다. 항목이 없으면 volume 그대로다. 오류: 열리지
+// 않음·Dim 범위 밖·빈 cube InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<TranslucencyLightingVolumeTextures>
+AddTranslucencyLightingVolumeAmbientCubemapPasses(RenderGraph& graph, PipelineCache& cache,
+                                                  ShaderSet& shaders,
+                                                  const TranslucencyLightingVolumeShaders& opened,
+                                                  const TranslucencyLightingVolumeTextures& volume,
+                                                  int32 dim,
+                                                  Span<const AmbientCubemapDraw> draws) noexcept;
 
 // 공간 필터 CS를 넣는다(52.9절 TLV4a — UE FilterTranslucencyLightingVolume 공간 pass): cascade마다
 // 새 ambient·directional Dim³에 앞 볼륨의 여덟 trilinear 표본 평균을 쓴다. 반환은 새 볼륨
