@@ -21,12 +21,14 @@
 #ifndef TRANSLUCENCY_VOLUME_LIGHTING
 #define TRANSLUCENCY_VOLUME_LIGHTING 0
 #endif
-// 정점 볼륨 보간자(52.12절 TLV6b1 — 0 없음, 1 ambient, 2 ambient + directional)다. 방식 정의(생성 머티리얼 원문)는
-// 정점 입력보다 먼저 들어오므로 정점 입력의 #if가 이 식을 그때 푼다(정의 없는 원문은 방식 0 — 보간자 없음).
-#define VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS                                                                      \
-    (TRANSLUCENCY_VOLUME_LIGHTING && TRANSLUCENCY_LIGHTING_MODE == 2   ? 1                                             \
-     : TRANSLUCENCY_VOLUME_LIGHTING && TRANSLUCENCY_LIGHTING_MODE == 3 ? 2                                             \
-                                                                       : 0)
+// 정점 조명 보간자(52.12절 TLV6b — 0 없음, 볼륨 원문의 PerVertex 둘은 1 ambient·2 ambient + directional(TLV6b1),
+// 투명 원문의 PerVertex 둘은 3 정점 forward 확산 직접광(TLV6b2 — UE TRANSLUCENCY_PERVERTEX_FORWARD_SHADING))이다. 방식
+// 정의(생성 머티리얼 원문)는 정점 입력보다 먼저 들어오므로 정점 입력의 #if가 이 식을 그때 푼다(정의 없는 원문은 방식
+// 0 — 보간자 없음).
+#define VERTEX_INPUT_TRANSLUCENCY_VARYINGS                                                                             \
+    (TRANSLUCENCY_LIGHTING_MODE == 2 || TRANSLUCENCY_LIGHTING_MODE == 3                                                \
+         ? (TRANSLUCENCY_VOLUME_LIGHTING ? TRANSLUCENCY_LIGHTING_MODE - 1 : 3)                                         \
+         : 0)
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -161,14 +163,14 @@ float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading
         return float3(0.0, 0.0, 0.0);
     }
 
-#if VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS
+#if VERTEX_INPUT_TRANSLUCENCY_VARYINGS
     const float4 vertexAmbient = float4(varyings.translucencyVolumeAmbient, 1.0);
 #if TRANSLUCENCY_LIGHTING_VOLUMETRIC_PERVERTEX_NONDIRECTIONAL
     return GetTranslucencyVolumeLightingNonDirectional(vertexAmbient).rgb * shading.diffuseColor;
 #else
-    return GetTranslucencyVolumeLightingDirectional(vertexAmbient, varyings.translucencyVolumeDirectional,
-                                                    inputs.pixelNormal,
-                                                    asfloat(uint(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)))
+    return GetTranslucencyVolumeLightingDirectional(
+               vertexAmbient, varyings.translucencyVolumeDirectional, inputs.pixelNormal,
+               asfloat(uint(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)))
                .rgb *
            shading.diffuseColor;
 #endif
@@ -225,7 +227,7 @@ float3 TranslucentVolumeSurfaceColor(MaterialInputs inputs, SurfaceAttributes su
     return color;
 }
 
-#if VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS
+#if VERTEX_INPUT_TRANSLUCENCY_VARYINGS
 // 정점 볼륨 표본이다(52.12절 TLV6b1 — UE BasePassVertexShader.usf:146–165): 정점 translated 위치(WPO 포함 — UE
 // VertexFactoryGetPositionForVertexLighting)에서 offset 0(UE "@todo - get from VF")으로 ambient rgb와 Directional이면
 // directional 벡터를 읽어 보간자로 넘긴다.
@@ -242,7 +244,7 @@ void TranslucentVolumeVertexLighting(inout VertexInputVaryings varyings) {
                                         translucencyLightingVolume_ambientOuter,
                                         translucencyLightingVolume_ambientOuterSampler, innerUv, outerUv, lerpFactor)
             .rgb;
-#if VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS == 2
+#if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 2
     varyings.translucencyVolumeDirectional = SampleTranslucencyVolumeDirectional(
         translucencyLightingVolume_directionalInner, translucencyLightingVolume_directionalInnerSampler,
         translucencyLightingVolume_directionalOuter, translucencyLightingVolume_directionalOuterSampler, innerUv,
@@ -252,12 +254,37 @@ void TranslucentVolumeVertexLighting(inout VertexInputVaryings varyings) {
 #endif
 #endif
 
+#if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
+// 정점 forward 갈래의 표면 빛이다(52.12절 TLV6b2 — UE BasePassPixelShader.usf:1387): emissive + sky 확산 + SVOTI
+// 확산 + 정점 확산 직접광 × 확산 색이다. IBL 반사·픽셀 직접광은 없다(UE 갈래가 FORWARD_SHADING 갈래 앞).
+float3 TranslucentVertexForwardSurfaceColor(MaterialInputs inputs, SurfaceAttributes surface, ShadingParameters shading,
+                                            float3 voxelDiffuse, VertexInputVaryings varyings) {
+    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
+    float3 vertexDiffuse = float3(0.0, 0.0, 0.0);
+    if (shading.supported && shading.shadingModel != ShadingModelUnlit) {
+        vertexDiffuse = varyings.translucencyVertexDiffuse * shading.diffuseColor;
+    }
+
+    return surface.emissive + sky.diffuse + voxelDiffuse + vertexDiffuse;
+}
+#endif
+
 VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+#if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
+    float3 vertexNormal;
+    VertexInputVaryings varyings = MeshPassMaterialVertexWithNormal(input, instanceId, vertexNormal);
+#else
     VertexInputVaryings varyings = MeshPassMaterialVertex(input, instanceId);
+#endif
     varyings.tangentToWorld0.w =
         SampleCloudShadowVertex(CloudShadowVertexTranslucentBit, varyings.translatedWorldPosition);
-#if VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS
+#if TRANSLUCENCY_VOLUME_LIGHTING && VERTEX_INPUT_TRANSLUCENCY_VARYINGS
     TranslucentVolumeVertexLighting(varyings);
+#elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
+    // 정점 forward 확산 직접광(52.12절 TLV6b2 — UE GetForwardDirectLightingForVertexLighting, 대표 directional은 정점
+    // 구름 그림자를 곱한다)이다.
+    varyings.translucencyVertexDiffuse = ForwardVertexDirectLighting(
+        varyings.translatedWorldPosition, vertexNormal, varyings.position, varyings.tangentToWorld0.w);
 #endif
     return varyings;
 }
@@ -391,6 +418,10 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     const float3 surfaceColor =
         ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
                         : TranslucentVolumeSurfaceColor(inputs, surface, giShading, voxelDiffuse, varyings);
+#elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
+    const float3 surfaceColor =
+        ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
+                        : TranslucentVertexForwardSurfaceColor(inputs, surface, giShading, voxelDiffuse, varyings);
 #else
     const float3 surfaceColor =
         ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)

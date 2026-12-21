@@ -11244,7 +11244,8 @@ void RenderTranslucencyVolumeConsumeScene(
 // 있다.
 // - PerVertex plane 둘(TLV6b1 — 아래 줄): 정점(plane 네 모서리)의 CPU 볼륨 벡터를 맞은 삼각형의
 //   무게중심 가중으로 보간해 SH 식을 푼다(VS 보간과 같다). offset 반경 run도 반경 0 run과 같다(VS는
-//   offset 없음 — UE).
+//   offset 없음 — UE). Forward+ run(TLV6b2)은 정점 forward 확산 직접광(UE GetSimpleDynamicLighting
+//   — 점 광원 역제곱 1/(d² + 1) × 반경 mask × NoL ÷ π)의 같은 보간 × 0.6 × opacity × preExposure다.
 constexpr render::RenderSceneId TranslucentVolumeSceneId{46, 1, 0};
 constexpr int32 TranslucentVolumeSceneSize = 96;
 constexpr uint32 TranslucentVolumeScenePlanes = 5;
@@ -11279,6 +11280,14 @@ bool TranslucentVolumeScenePerVertex(uint32 planeIndex) noexcept {
                TestMaterial::TranslucentVolumePerVertexNonDirectional ||
            TranslucentVolumeSceneMaterials[planeIndex] ==
                TestMaterial::TranslucentVolumePerVertexDirectional;
+}
+
+// 그림자 없는 점 광원(plane 앞 50 cm, 역제곱)이다.
+render::RenderLightDesc TranslucentVolumeSceneLight() noexcept {
+    render::RenderLightDesc desc = TranslucencyVolumeMarkSceneLight();
+    desc.position = Vec3d(CameraX + 200.0, 0.0, 80.0);
+    desc.attenuationRadius = 500.0;
+    return desc;
 }
 
 // run 하나의 readback이다. volume은 (cascade × 2 + ambient 0·directional 1) 순서로 Dim³ × RGBA
@@ -11366,10 +11375,8 @@ void RenderTranslucentVolumeScene(graphics::Device& device, Allocator& allocator
             Span<const render::RenderMaterialId>(&materials[index], 1);
     }
 
-    render::RenderLightDesc lightDesc = TranslucencyVolumeMarkSceneLight();
-    lightDesc.position = Vec3d(CameraX + 200.0, 0.0, 80.0);
-    lightDesc.attenuationRadius = 500.0;
-    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}}, lightDesc};
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       TranslucentVolumeSceneLight()};
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -11598,6 +11605,37 @@ Vec3d TranslucentVolumeScenePixel(const TranslucentVolumeSceneReadback& run, uin
     return Vec3d(lighting.x * scale, lighting.y * scale, lighting.z * scale);
 }
 
+// PerVertex plane의 Forward+ CPU 픽셀 값이다(52.12절 TLV6b2): 정점마다 UE GetSimpleDynamicLighting
+// 확산(흰 확산 — 점 광원 color × NoL × 1/(d² + 1) × (1 − (d²/r²)²)² ÷ π)을 무게중심 가중으로
+// 보간하고 0.6 × opacity × preExposure를 곱한다.
+Vec3d TranslucentVolumeSceneVertexForward(const TranslucentVolumeSceneReadback& run,
+                                          uint32 planeIndex, const Vec3d& normal,
+                                          Span<const double> weights) noexcept {
+    const render::BuiltinMeshData data = render::GetBuiltinMeshData(render::BuiltinMesh::Plane);
+    const Mat4d toTranslated =
+        TranslucentVolumeScenePlacements[planeIndex] * Mat4d::Translation(-run.cameraLocation);
+    const render::RenderLightDesc light = TranslucentVolumeSceneLight();
+    const Vec3d lightPosition = light.position - run.cameraLocation;
+    const double invRadius = 1.0 / light.attenuationRadius;
+    Vec3d sum(0.0, 0.0, 0.0);
+    for (usize index = 0; index < data.vertices.Size() && index < weights.Size(); ++index) {
+        const Vec3d position = toTranslated.TransformPoint(PositionOf(data.vertices[index]));
+        const Vec3d toLight = lightPosition - position;
+        const double distSqr = Dot(toLight, toLight);
+        const double noL = math::Clamp(Dot(normal, toLight) / math::Sqrt(distSqr), 0.0, 1.0);
+        const double mask = math::Clamp(
+            1.0 - (distSqr * invRadius * invRadius) * (distSqr * invRadius * invRadius), 0.0, 1.0);
+        const double attenuation = mask * mask / (distSqr + 1.0);
+        const double weight = weights[index] * noL * attenuation / math::Pi<double>;
+        sum = Vec3d(sum.x + light.color.x * weight, sum.y + light.color.y * weight,
+                    sum.z + light.color.z * weight);
+    }
+
+    const double scale =
+        TranslucentVolumeSceneOpacity * TranslucentVolumeSceneDiffuse * run.preExposure;
+    return Vec3d(sum.x * scale, sum.y * scale, sum.z * scale);
+}
+
 // 픽셀 (x, y) 중심 광선이 plane 안쪽(UV 여유)에 맞으면 그 plane 번호와 translated 점·법선이다.
 bool TranslucentVolumeSceneHit(const TranslucentVolumeSceneReadback& run, int32 x, int32 y,
                                uint32& planeIndex, Vec3d& hit, Vec3d& normal,
@@ -11709,6 +11747,7 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
     uint32 badJittered = 0;
     uint32 jitterMoved = 0;
     uint32 perVertexJitterBad = 0;
+    uint32 forwardVertexBad = 0;
     uint32 printed = 0;
     const double halfRadius = 0.5 * TranslucentVolumeSceneOffsetRadius;
     const double step = 2.0 * halfRadius / (TranslucentVolumeSceneOffsetSteps - 1);
@@ -11796,6 +11835,25 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
             forwardLit += forwardColor.x > 1.0e-3 ? 1u : 0u;
             forwardDifferent[planeIndex] +=
                 TranslucentVolumeSceneClose(forwardColor.x, gpu.x) ? 0u : 1u;
+            if (TranslucentVolumeScenePerVertex(planeIndex)) {
+                const Vec3d vertexForward = TranslucentVolumeSceneVertexForward(
+                    forward, planeIndex, normal,
+                    Span<const double>(weights, TranslucentVolumeScenePlaneVertices));
+                const bool vertexClose =
+                    TranslucentVolumeSceneClose(forwardColor.x, vertexForward.x) &&
+                    TranslucentVolumeSceneClose(forwardColor.y, vertexForward.y) &&
+                    TranslucentVolumeSceneClose(forwardColor.z, vertexForward.z);
+                if (!vertexClose) {
+                    ++forwardVertexBad;
+                    if (printed++ < TranslucentVolumeScenePrintedMismatches) {
+                        printf(
+                            "    scene TV Forward+ PerVertex plane %u pixel (%d, %d): GPU (%.5f, "
+                            "%.5f, %.5f) CPU (%.5f, %.5f, %.5f)\n",
+                            planeIndex, x, y, forwardColor.x, forwardColor.y, forwardColor.z,
+                            vertexForward.x, vertexForward.y, vertexForward.z);
+                    }
+                }
+            }
         }
     }
 
@@ -11820,6 +11878,8 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
     Check(badJittered == 0,
           "scene TV offset radius run pixels lie inside the CPU offset box range");
     Check(jitterMoved > 0, "scene TV offset radius moves some pixels");
+    Check(forwardVertexBad == 0, "scene TV Forward+ PerVertex planes equal the CPU vertex "
+                                 "forward diffuse lighting (TLV6b2)");
     Check(perVertexJitterBad == 0,
           "scene TV PerVertex planes ignore the offset radius (vertex samples have no offset)");
     Check(forwardLit > 0, "scene TV Forward+ planes are lit");

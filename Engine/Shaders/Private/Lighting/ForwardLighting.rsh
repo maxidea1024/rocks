@@ -117,6 +117,71 @@ float3 ForwardDirectLightingWithCloudShadow(MaterialInputs inputs, SurfaceAttrib
 }
 #endif
 
+// 정점 forward 확산 직접광이다(Renderer 52.12절 TLV6b2 — UE GetForwardDirectLightingForVertexLighting,
+// ForwardLightingCommon.ush:379–434). 흰 확산(1/π — 확산 색은 PS가 곱한다)이고 반사는 없다. directional은 Lambert NoL ×
+// 동적 그림자 × (번호 0이면 정점 구름 그림자 directionalCloudShadow)이고 Rocks forward처럼 전부다(UE는 forward
+// directional 하나 — 이름 있는 차이). light grid local은 UE GetSimpleDynamicLighting(역제곱이면 1/(d² + 1) × 반경
+// mask, 아니면 radial 감쇠 — cone·광원 함수·IES·그림자·조명 채널 없음)이다. 셀은 정점 clip 위치의 화면 좌표·view
+// 깊이다(w ≤ 0이면 view 사각형 왼쪽 위). Reflections 보기 모드는 0이다(UE DirectLightingShowFlag).
+float3 ForwardVertexDirectLighting(float3 P, float3 N, float4 clip, float directionalCloudShadow) {
+    float3 lighting = float3(0.0, 0.0, 0.0);
+    if (!ViewModeDirectLighting()) {
+        return lighting;
+    }
+
+    const float viewDepth = mul(float4(P, 1.0), translatedWorldToView).z;
+    const uint directionalCount = forwardLightCounts.x;
+    const uint localCount = forwardLightCounts.y;
+    const ForwardProfileTransmission noTransmission = (ForwardProfileTransmission)0;
+    [loop] for (uint index = 0u; index < directionalCount; ++index) {
+        const ForwardLight light = LoadForwardLight(index);
+        const float NoL = saturate(dot(N, light.direction));
+        float shadow = 1.0;
+        if (light.castsShadows) {
+            shadow =
+                ForwardLightShadow(light, P, N, viewDepth, NoL, ShadowNoSubsurfaceDensity, noTransmission, false).x;
+        }
+
+        if (index == 0u) {
+            shadow *= directionalCloudShadow;
+        }
+
+        lighting += light.color * (NoL * shadow);
+    }
+
+    if (localCount > 0u) {
+        const float2 ndc = clip.w > 0.0 ? clip.xy / clip.w : float2(-1.0, 1.0);
+        const float4 svPosition = float4(viewRectMin + (ndc * float2(0.5, -0.5) + 0.5) * renderSize, 0.0, 1.0);
+        const uint cell = ForwardLightGridCell(svPosition, viewDepth);
+        const uint cellCount = lightGridSize.x * lightGridSize.y * lightGridSize.z;
+        const uint start = DIRECT_LIGHTING_LIGHT_GRID[cell * ForwardLightGridHeaderUints];
+        const uint packed = DIRECT_LIGHTING_LIGHT_GRID[cell * ForwardLightGridHeaderUints + 1u];
+        const bool overflow = (packed & ForwardLightGridOverflowBit) != 0u;
+        const uint iterations = overflow ? localCount : packed;
+        // 목록은 머리 전체 뒤다(반사 capture가 있으면 머리가 두 벌 — EvaluateDirectLighting과 같다).
+        const uint headerCells = cellCount * (reflectionCaptureParameters.y > 0u ? 2u : 1u);
+        const uint listBase = headerCells * ForwardLightGridHeaderUints + start;
+        [loop] for (uint entry = 0u; entry < iterations; ++entry) {
+            const uint lightIndex =
+                directionalCount + (overflow ? entry : DIRECT_LIGHTING_LIGHT_GRID[listBase + entry]);
+            const ForwardLight light = LoadForwardLight(lightIndex);
+            const float3 toLight = light.position - P;
+            const float distSqr = dot(toLight, toLight);
+            const float NoL = saturate(dot(N, toLight * rsqrt(distSqr)));
+            float attenuation;
+            if (light.falloffExponent == 0.0) {
+                attenuation = Pow2(saturate(1.0 - Pow2(distSqr * Pow2(light.invRadius)))) / (distSqr + 1.0);
+            } else {
+                attenuation = pow(1.0 - saturate(distSqr * Pow2(light.invRadius)), light.falloffExponent);
+            }
+
+            lighting += light.color * (NoL * attenuation);
+        }
+    }
+
+    return lighting * (1.0 / Pi);
+}
+
 // Forward+ 화면 AO 값이다(UE GetIndirectOcclusion — ForwardLightingCommon.ush:121–134, 30.4절 RS7c2). texel은
 // trunc(svPosition.xy × invBufferSize × 텍스처 크기)라 1×1 흰 텍스처(AO 없음)도 같은 식으로 읽는다. capsule 자기 그림자
 // lerp는 Rocks에 없다.

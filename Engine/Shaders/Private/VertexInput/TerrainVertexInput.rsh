@@ -93,14 +93,18 @@ struct VertexInputVaryings {
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 5
     float4 interpolant5 : TEXCOORD15;
 #endif
-#if VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS
+#if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 1 || VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 2
     // 정점 반투명 조명 볼륨 벡터다(Renderer 52.12절 TLV6b1 — 볼륨 조명 투명 pass의 PerVertex 방식만, UE
     // AmbientLightingVector·DirectionalLightingVector). TEXCOORD0–15가 정해진 자리라 뒤에 붙인다(형식의 단계 사이
     // vec4 한도를 넘으면 셰이더 반영 검사가 쿠킹 오류로 알린다).
     float3 translucencyVolumeAmbient : TEXCOORD16;
 #endif
-#if VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS == 2
+#if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 2
     float3 translucencyVolumeDirectional : TEXCOORD17;
+#endif
+#if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
+    // 정점 forward 확산 직접광(흰 확산 — Renderer 52.12절 TLV6b2, UE VertexDiffuseLighting)이다.
+    float3 translucencyVertexDiffuse : TEXCOORD16;
 #endif
 };
 
