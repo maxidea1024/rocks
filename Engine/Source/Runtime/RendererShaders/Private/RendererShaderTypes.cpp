@@ -1824,12 +1824,14 @@ constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeProbeComputeDesc =
     MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeProbeComputeType,
                                           TranslucencyLightingVolumeProbeSource,
                                           TranslucencyLightingVolumeProbeLayouts);
-// 광원 주입 CS(52.6절 TLV2)는 View·TranslucencyLightingVolume slot을 읽는다.
+// 광원 주입 CS(52.6절 TLV2)는 View·TranslucencyLightingVolume slot을, 구름 그림자(52.8절 TLV3b)는
+// CloudShadowSampling slot을 읽는다.
 constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeInjectLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
     shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
-    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectConstants>()};
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
 constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeInjectComputeDesc =
     MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeInjectComputeType,
                                           TranslucencyLightingVolumeInjectSource,
