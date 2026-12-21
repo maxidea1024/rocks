@@ -2545,6 +2545,9 @@ private:
     // 쓸 수 없다고 알린 마지막 노출 미터링 mask다(51.4.2절 PP1b3 — 같은 mask에는 Warning 한 번, 쓸
     // 수 있게 되면 비운다).
     RenderTextureRef meterMaskReported_;
+    // Fusion 지역 노출을 아직 지원하지 않는다고 알린 view다(51.4.3절 PP1c1 — view마다 Warning 한
+    // 번, PP1d 전).
+    Array<ViewId> localExposureFusionReported_;
     // 반사 capture의 같은 규칙이다(Ready 아님 Warning을 낸 cube, import가 거부한 cube — 거부한
     // cube의 capture는 다시 찍지 않는다, 30.3절 RS7b5c).
     RenderTextureRef captureCubemapReported_;

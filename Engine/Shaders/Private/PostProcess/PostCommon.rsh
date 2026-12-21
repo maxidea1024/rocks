@@ -77,6 +77,31 @@ float4 PostSampleBorder(Texture2D<float4> source, float2 size, float2 uv) {
     return PostLoadBilinear(source, size, clamped) * (weight.x * weight.y);
 }
 
+// mirror 주소의 texel 번호다(D3D mirror — i와 −1 − i가 같은 texel이고 주기 2N: 0123 3210 0123). CPU 참조는
+// Renderer/PostLocalExposure.h MirrorTexelIndex다.
+int PostMirrorIndex(int index, int size) {
+    const uint folded = index < 0 ? uint(-1 - index) : uint(index);
+    const uint period = uint(size) * 2u;
+    const uint m = folded % period;
+    return int(m < uint(size) ? m : period - 1u - m);
+}
+
+// mirror 주소 bilinear 표본이다(UE AM_Mirror — 지역 노출 blurred 휘도 blur, 51.4.3절 PP1c1). 네 texel 번호를 각각
+// mirror로 접는다.
+float4 PostSampleMirror(Texture2D<float4> source, float2 size, float2 uv) {
+    const float2 position = uv * size - 0.5;
+    const float2 base = floor(position);
+    const float2 fraction = position - base;
+    const int2 extent = int2(size);
+    const int x0 = PostMirrorIndex(int(base.x), extent.x);
+    const int x1 = PostMirrorIndex(int(base.x) + 1, extent.x);
+    const int y0 = PostMirrorIndex(int(base.y), extent.y);
+    const int y1 = PostMirrorIndex(int(base.y) + 1, extent.y);
+    const float4 top = lerp(source.Load(int3(x0, y0, 0)), source.Load(int3(x1, y0, 0)), fraction.x);
+    const float4 bottom = lerp(source.Load(int3(x0, y1, 0)), source.Load(int3(x1, y1, 0)), fraction.x);
+    return lerp(top, bottom, fraction.y);
+}
+
 // vignette 가중이다(UE cos⁴ 법칙, 가운데 0, 색 검정 — 가중 그대로가 배율이다). position은 VignetteSpace 위치다.
 float PostVignetteMask(float2 position, float intensity) {
     if (intensity <= 0.0) {

@@ -16,6 +16,8 @@
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/PostExposure.h>
+#include <Renderer/PostExposureReadback.h>
+#include <Renderer/PostLocalExposure.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <stdio.h>
 
@@ -41,11 +43,13 @@ void Check(bool condition, const char* what) noexcept {
 // 가로 선 8, view 밖 1000(bloom 1단이 view 사각형 안만 읽는지 본다). 가장자리 장면(29.8절 RS6c
 // 마무리 단): 바탕 0.03, 완만한 계단(3y < x)·대각선(4(x + y) > 3 폭 + 2 높이) 영역 0.8(배율로 노출
 // 뒤 선형 값이 되게 한다 — 휘도 대비가 FXAA 임계값에서 멀다), view 밖 1000(sharpen 이웃이 view
-// 안만 읽는지 본다).
+// 안만 읽는지 본다). 창 장면(51.4.3절 PP1c1 지역 노출 — 320×200, view (3, 2)–300×180, half-res가
+// grid 타일 3 × 2): 어두운 방 0.02에 밝은 창 사각형 20, view 밖 1000.
 enum class ScenePattern : uint8 {
     Bands,
     Spots,
-    Edges
+    Edges,
+    Window
 };
 
 struct SceneDesc {
@@ -60,6 +64,14 @@ struct SceneDesc {
 
 constexpr SceneDesc BandsScene{64, 48, 1, 1, 61, 45, ScenePattern::Bands};
 constexpr SceneDesc SpotsScene{400, 240, 4, 2, 390, 236, ScenePattern::Spots};
+constexpr SceneDesc WindowScene{320, 200, 3, 2, 300, 180, ScenePattern::Window};
+constexpr double WindowRoom = 0.02;
+constexpr double WindowBright = 20.0;
+// 창 사각형(버퍼 픽셀 — 끝 제외)이다.
+constexpr int32 WindowMinX = 60;
+constexpr int32 WindowMinY = 40;
+constexpr int32 WindowMaxX = 140;
+constexpr int32 WindowMaxY = 110;
 constexpr int32 DarkColumns = 30;
 constexpr double DarkValue = 0.5;
 constexpr double BrightValue = 2.0;
@@ -131,6 +143,11 @@ double SceneValue(const SceneDesc& scene, int32 x, int32 y, double scale) noexce
 
     if (localX < 0 || localY < 0 || localX >= scene.viewWidth || localY >= scene.viewHeight) {
         return OutsideValue;
+    }
+
+    if (scene.pattern == ScenePattern::Window) {
+        const bool window = x >= WindowMinX && x < WindowMaxX && y >= WindowMinY && y < WindowMaxY;
+        return (window ? WindowBright : WindowRoom) * scale;
     }
 
     if (scene.pattern == ScenePattern::Edges) {
@@ -399,9 +416,28 @@ void ThresholdStage(const Image& input, const render::BloomPlan& plan, double ex
     QuantizeHalf(target);
 }
 
+// mirror 주소 bilinear 표본이다(PostCommon.rsh PostSampleMirror — 51.4.3절 PP1c1).
+double SampleMirror(const Image& image, double u, double v, uint32 channel) noexcept {
+    const double px = u * image.width - 0.5;
+    const double py = v * image.height - 0.5;
+    const double bx = math::Floor(px);
+    const double by = math::Floor(py);
+    const double fx = px - bx;
+    const double fy = py - by;
+    const int32 x0 = render::MirrorTexelIndex(static_cast<int32>(bx), image.width);
+    const int32 x1 = render::MirrorTexelIndex(static_cast<int32>(bx) + 1, image.width);
+    const int32 y0 = render::MirrorTexelIndex(static_cast<int32>(by), image.height);
+    const int32 y1 = render::MirrorTexelIndex(static_cast<int32>(by) + 1, image.height);
+    const double top = math::Lerp(image.At(x0, y0, channel), image.At(x1, y0, channel), fx);
+    const double bottom = math::Lerp(image.At(x0, y1, channel), image.At(x1, y1, channel), fx);
+    return math::Lerp(top, bottom, fy);
+}
+
 // blur 한 축(가로는 offset ÷ 단 폭, 세로는 ÷ 단 높이)이다. 세로는 tint를 곱하고 앞 단을 더한다.
+// mirror면 표본을 mirror 주소로 한다(지역 노출 blurred 휘도).
 void BlurAxis(const Image& filter, const render::BloomKernel& kernel, bool horizontal,
-              IntVec2 stageSize, const float* tint, const Image* additive, Image& target) noexcept {
+              IntVec2 stageSize, const float* tint, const Image* additive, Image& target,
+              bool mirror = false) noexcept {
     for (int32 y = 0; y < target.height; ++y) {
         for (int32 x = 0; x < target.width; ++x) {
             const double u = (x + 0.5) / target.width;
@@ -411,7 +447,9 @@ void BlurAxis(const Image& filter, const render::BloomKernel& kernel, bool horiz
                 for (uint32 sample = 0; sample < kernel.count; ++sample) {
                     const double su = horizontal ? u + kernel.offsets[sample] / stageSize.x : u;
                     const double sv = horizontal ? v : v + kernel.offsets[sample] / stageSize.y;
-                    sum += SampleBorder(filter, su, sv, channel) * kernel.weights[sample];
+                    const double sampled = mirror ? SampleMirror(filter, su, sv, channel)
+                                                  : SampleBorder(filter, su, sv, channel);
+                    sum += sampled * kernel.weights[sample];
                 }
 
                 if (tint != nullptr) {
@@ -646,7 +684,7 @@ struct FrameResult {
         : display(allocator), bloom(allocator),
           sceneChain{Image(allocator), Image(allocator), Image(allocator),
                      Image(allocator), Image(allocator), Image(allocator)},
-          lastAlpha(allocator) {
+          lastAlpha(allocator), grid(allocator), blurred(allocator) {
     }
 
     bool ok = false;
@@ -662,6 +700,16 @@ struct FrameResult {
     Image sceneChain[render::PostSceneChainStageCount];
     // 사슬 마지막 단의 알파(행 우선 — Basic 노출이면 log 휘도 위치, 51.4.2절 PP1b2)다.
     Array<double> lastAlpha;
+    // 평균 지역 노출 텍스처 x(51.4.3절 PP1c1)다.
+    float averageLocalExposure = 0.0f;
+    // 지역 노출 grid(RGBA32Float 타일 x × 타일 y × 32 — 없으면 비고 타일 (0, 0))다.
+    Array<float> grid;
+    IntVec2 gridTiles;
+    // blurred log 휘도(x 채널 — 없으면 크기 0)다.
+    Image blurred;
+    // 노출 readback 판 값(요청한 프레임만 — boardRead)이다.
+    render::ExposureReadbackValues board;
+    bool boardRead = false;
 };
 
 struct Rig {
@@ -829,8 +877,11 @@ bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out,
 }
 
 // 사슬 한 프레임: 노출·histogram·bloom·표시 색을 readback한다. 새 노출은 다음 프레임 이력이다.
+// lastAverageSceneLuminance는 지역 노출 대비 커브의 평균 장면 휘도, exposureReadback이면 readback
+// 판도 만들어 읽는다(51.4.3절 PP1c1).
 void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::PostSettings& settings,
-              float deltaTime, bool cut, FrameResult& result, bool masked = false) noexcept {
+              float deltaTime, bool cut, FrameResult& result, bool masked = false,
+              float lastAverageSceneLuminance = 0.0f, bool exposureReadback = false) noexcept {
     result.ok = false;
     const render::RenderHandle sceneHandle = CreateScene(rig, scene, scale);
     if (sceneHandle.IsNull()) {
@@ -851,9 +902,14 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     render::RenderHandle bloomHandle;
     render::RenderHandle displayHandle;
     render::RenderHandle chainHandles[render::PostSceneChainStageCount] = {};
+    render::RenderHandle averageLocalHandle;
+    render::RenderHandle gridHandle;
+    render::RenderHandle blurredHandle;
+    render::RenderHandle boardHandle;
     IntVec2 chainSizes[render::PostSceneChainStageCount] = {};
     uint32 rows = 0;
     IntVec2 bloomSize;
+    IntVec2 blurredSize;
     {
         auto cleared = rig.arena.Reset();
         (void)cleared;
@@ -882,6 +938,8 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         inputs.preExposure = PreExposure;
         inputs.deltaTime = deltaTime;
         inputs.forceTarget = cut;
+        inputs.lastAverageSceneLuminance = lastAverageSceneLuminance;
+        inputs.exposureReadback = exposureReadback;
         inputs.outputTexture = output ? output.Value() : render::GraphTexture{};
         inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
         if (!rig.previousExposure.IsNull()) {
@@ -906,6 +964,8 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         rows = chain.Value().histogramRows;
         result.histogramRows = rows;
         bloomSize = chain.Value().bloomSize;
+        result.gridTiles = chain.Value().localExposureGridTiles;
+        blurredSize = chain.Value().blurredLogLuminanceSize;
         auto exposure =
             graph.ExportTexture(chain.Value().exposure, graphics::ResourceAccess::SrvCompute);
         auto histogram =
@@ -917,6 +977,26 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
                 graph.ExportTexture(chain.Value().bloom, graphics::ResourceAccess::SrvCompute);
             exported = exported && bloom;
             bloomHandle = bloom ? bloom.Value() : render::RenderHandle{};
+        }
+
+        // 지역 노출(51.4.3절 PP1c1): 평균 지역 노출은 늘, grid·blurred·readback 판은 있으면.
+        auto averageLocal = graph.ExportTexture(chain.Value().averageLocalExposure,
+                                                graphics::ResourceAccess::SrvCompute);
+        exported = exported && averageLocal;
+        averageLocalHandle = averageLocal ? averageLocal.Value() : render::RenderHandle{};
+        const render::GraphTexture optional[] = {chain.Value().localExposureGrid,
+                                                 chain.Value().blurredLogLuminance,
+                                                 chain.Value().exposureReadback};
+        render::RenderHandle* optionalHandles[] = {&gridHandle, &blurredHandle, &boardHandle};
+        for (usize index = 0; index < 3; ++index) {
+            if (optional[index].IsNull()) {
+                continue;
+            }
+
+            auto handle =
+                graph.ExportTexture(optional[index], graphics::ResourceAccess::SrvCompute);
+            exported = exported && handle;
+            *optionalHandles[index] = handle ? handle.Value() : render::RenderHandle{};
         }
 
         // 장면 사슬(단 0은 half-res 장면 색 — 사슬이 없어도 있으면 읽는다).
@@ -984,6 +1064,53 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         }
     }
 
+    result.averageLocalExposure = 0.0f;
+    if (result.ok) {
+        auto texture = rig.handles.Texture(averageLocalHandle);
+        float texel[4] = {};
+        result.ok =
+            texture && rig.device
+                           .ReadTexture(texture.Value(), 0, 0,
+                                        Span<uint8>(reinterpret_cast<uint8*>(texel), sizeof(texel)))
+                           .IsOk();
+        result.averageLocalExposure = texel[0];
+        Check(result.ok, "the average local exposure texture reads back");
+    }
+
+    (void)result.grid.TryResize(0);
+    if (result.ok && !gridHandle.IsNull()) {
+        auto texture = rig.handles.Texture(gridHandle);
+        const usize floats = static_cast<usize>(result.gridTiles.x) *
+                             static_cast<usize>(result.gridTiles.y) *
+                             render::LocalExposureGridDepth * 4;
+        result.ok = texture && result.grid.TryResize(floats) &&
+                    rig.device
+                        .ReadTexture(texture.Value(), 0, 0,
+                                     Span<uint8>(reinterpret_cast<uint8*>(result.grid.Data()),
+                                                 floats * sizeof(float)))
+                        .IsOk();
+        Check(result.ok, "the local exposure grid reads back");
+    } else {
+        result.gridTiles = IntVec2(0, 0);
+    }
+
+    (void)result.blurred.Reset(0, 0);
+    if (result.ok && !blurredHandle.IsNull()) {
+        result.ok = ReadBloom(rig, blurredHandle, blurredSize, result.blurred);
+        Check(result.ok, "the blurred log luminance reads back");
+    }
+
+    result.boardRead = false;
+    if (result.ok && !boardHandle.IsNull()) {
+        auto texture = rig.handles.Texture(boardHandle);
+        uint8 bytes[render::ExposureReadbackBytes] = {};
+        result.boardRead =
+            texture &&
+            rig.device.ReadTexture(texture.Value(), 0, 0, Span<uint8>(bytes, sizeof(bytes))).IsOk();
+        result.board = render::DecodeExposureReadback(Span<const uint8>(bytes, sizeof(bytes)));
+        Check(result.boardRead, "the exposure readback board reads back");
+    }
+
     (void)result.bloom.Reset(0, 0);
     if (result.ok && !bloomHandle.IsNull()) {
         result.ok = ReadBloom(rig, bloomHandle, bloomSize, result.bloom);
@@ -1021,6 +1148,10 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     }
 
     rig.Retire(displayHandle);
+    rig.Retire(averageLocalHandle);
+    rig.Retire(gridHandle);
+    rig.Retire(blurredHandle);
+    rig.Retire(boardHandle);
     rig.Retire(rig.previousExposure);
     rig.previousExposure = exposureHandle;
 }
@@ -2218,6 +2349,210 @@ void CheckDisplay(const ReferenceLut& lut, const FrameResult& frame, const Scene
     Check(bad == 0, what);
 }
 
+// 지역 노출 창 프레임 설정(51.4.3절 PP1c1)이다: 대비 0.5·0.8, detail 1.5, highlight threshold
+// 1·세기 0.5, middle grey +0.5 stop, highlight 대비 커브(EV −10 → 1, 20 → 2 — 평균 장면 휘도가 있을
+// 때).
+constexpr float WindowLastAverageSceneLuminance = 0.5f;
+
+render::PostSettings WindowSettings() noexcept {
+    render::PostSettings settings = PlainSettings();
+    settings.localExposureHighlightContrastScale = 0.5f;
+    settings.localExposureShadowContrastScale = 0.8f;
+    settings.localExposureDetailStrength = 1.5f;
+    settings.localExposureHighlightThreshold = 1.0f;
+    settings.localExposureHighlightThresholdStrength = 0.5f;
+    settings.localExposureMiddleGreyBias = 0.5f;
+    render::PostCurve curve;
+    curve.present = true;
+    curve.keyCount = 2;
+    curve.keys[0].time = -10.0f;
+    curve.keys[0].value = 1.0f;
+    curve.keys[1].time = 20.0f;
+    curve.keys[1].value = 2.0f;
+    settings.localExposureHighlightContrastCurve = curve;
+    return settings;
+}
+
+render::LocalExposureParameters WindowLocal(const FrameResult& frame,
+                                            const render::PostSettings& settings,
+                                            const render::EyeAdaptationParameters& eye,
+                                            float lastAverageSceneLuminance) noexcept {
+    return render::ComputeLocalExposureParameters(
+        settings, eye, IntVec2(frame.sceneChain[0].width, frame.sceneChain[0].height),
+        static_cast<double>(lastAverageSceneLuminance));
+}
+
+// GPU grid = CPU grid(GPU half-res texel로 — 51.4.3절 PP1c1 허용: 칸마다 n ÷ 512·n(1 + |bias|) ÷
+// (512 scale) + 상대 10⁻⁵, n = 그 칸 표본 수)다. 창이 타일 둘 이상에 걸쳐 칸이 채워지는지도 본다.
+constexpr double GridRelativeTolerance = 1.0e-5;
+
+void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings& settings,
+                            float lastAverageSceneLuminance, Allocator& allocator,
+                            const char* what) noexcept {
+    const render::EyeAdaptationParameters eye = render::ComputeEyeAdaptationParameters(settings);
+    const render::LocalExposureParameters local =
+        WindowLocal(frame, settings, eye, lastAverageSceneLuminance);
+    const Image& half = frame.sceneChain[0];
+    const IntVec2 tiles = local.gridTiles;
+    const usize cells =
+        static_cast<usize>(tiles.x) * static_cast<usize>(tiles.y) * render::LocalExposureGridDepth;
+    Array<double> luminance(allocator);
+    Array<double> expected(allocator);
+    Array<uint32> counts(allocator);
+    const usize texels = static_cast<usize>(half.width) * static_cast<usize>(half.height);
+    bool built = half.width > 0 && luminance.TryResize(texels) && expected.TryResize(cells * 2) &&
+                 counts.TryResize(cells);
+    for (usize index = 0; built && index < texels; ++index) {
+        double sum = 0.0;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            sum += half.values[index * 3 + channel] / PreExposure * render::ExposureLuminanceWeight;
+        }
+
+        luminance[index] = math::Max(sum, eye.luminanceMin);
+    }
+
+    built = built && render::BuildLocalExposureGrid(Span<const double>(luminance.Data(), texels),
+                                                    IntVec2(half.width, half.height), eye,
+                                                    Span<double>(expected.Data(), cells * 2),
+                                                    Span<uint32>(counts.Data(), cells));
+    Check(built, "the CPU local exposure grid is built");
+    if (!built) {
+        return;
+    }
+
+    if (!(frame.gridTiles == tiles) || frame.grid.Size() != cells * 4) {
+        printf("    %s: GPU grid %dx%d (%llu floats), CPU %dx%d
+               ", what, frame.gridTiles.x,
+               frame.gridTiles.y,
+               static_cast<unsigned long long>(frame.grid.Size()), tiles.x, tiles.y);
+        Check(false, what);
+        return;
+    }
+
+    uint32 bad = 0;
+    uint32 filledTiles = 0;
+    const double unit = 1.0 / render::LocalExposurePackScale;
+    for (int32 tile = 0; tile < tiles.x * tiles.y; ++tile) {
+        bool filled = false;
+        for (uint32 bucket = 0; bucket < render::LocalExposureGridDepth; ++bucket) {
+            const usize cell = static_cast<usize>(tile) +
+                               static_cast<usize>(tiles.x) * static_cast<usize>(tiles.y) * bucket;
+            const double n = static_cast<double>(counts[cell]);
+            const double wantLog = expected[cell * 2];
+            const double wantWeight = expected[cell * 2 + 1];
+            const double gotLog = frame.grid[cell * 4];
+            const double gotWeight = frame.grid[cell * 4 + 1];
+            const double weightAllowed =
+                n * unit + GridRelativeTolerance * math::Max(1.0, math::Abs(wantWeight));
+            const double logAllowed =
+                n * unit * (1.0 + math::Abs(eye.histogramBias)) / eye.histogramScale +
+                GridRelativeTolerance * math::Max(1.0, math::Abs(wantLog));
+            filled = filled || wantWeight > 0.0;
+            if (math::Abs(gotWeight - wantWeight) > weightAllowed ||
+                math::Abs(gotLog - wantLog) > logAllowed) {
+                if (bad == 0) {
+                    printf("    %s tile %d bucket %u (n %u): GPU (%.6g, %.6g) CPU (%.6g, %.6g)
+                           ",
+                           what,
+                           tile, bucket, counts[cell], gotLog, gotWeight, wantLog, wantWeight);
+                }
+
+                ++bad;
+            }
+        }
+
+        filledTiles += filled ? 1u : 0u;
+    }
+
+    Check(bad == 0, what);
+    Check(filledTiles >= 2, "the local exposure grid covers more than one tile");
+}
+
+// blurred log 휘도의 허용 차(half 두 ulp 상대 + 2⁻¹⁰ 절대 — log 값)다.
+constexpr double BlurredRelativeTolerance = 2.0 / 1024.0;
+constexpr double BlurredAbsoluteTolerance = 1.0 / 1024.0;
+
+// GPU blurred = CPU(GPU 장면 사슬 단 4 → log 휘도 half → mirror Gaussian 가로·세로 — 51.4.3절
+// PP1c1)다.
+void CheckBlurredLogLuminance(const FrameResult& frame, const render::PostSettings& settings,
+                              Allocator& allocator, const char* what) noexcept {
+    const render::EyeAdaptationParameters eye = render::ComputeEyeAdaptationParameters(settings);
+    const Image& stage = frame.sceneChain[render::LocalExposureBlurredStage];
+    const IntVec2 size(stage.width, stage.height);
+    Image logImage(allocator);
+    Image horizontal(allocator);
+    Image vertical(allocator);
+    const double radius = render::BloomBlurRadius(
+        size.x, static_cast<double>(settings.localExposureBlurredLuminanceKernelSizePercent));
+    const IntVec2 horizontalSize = radius >= render::PostBloomFastBlurRadius
+                                       ? render::BloomDownscaledExtent(size, IntVec2(2, 1))
+                                       : size;
+    const bool built = size.x > 0 && logImage.Reset(size.x, size.y) &&
+                       horizontal.Reset(horizontalSize.x, horizontalSize.y) &&
+                       vertical.Reset(size.x, size.y);
+    Check(built, "the CPU blurred log luminance is built");
+    if (!built) {
+        return;
+    }
+
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            double sum = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                sum += stage.At(x, y, channel) / PreExposure * render::ExposureLuminanceWeight;
+            }
+
+            logImage.At(x, y, 0) =
+                RoundHalf(platform::PlatformMath::Log2(math::Max(sum, eye.luminanceMin)));
+        }
+    }
+
+    render::BloomKernel kernel;
+    render::ComputeBloomKernel(radius, kernel);
+    const float white[3] = {1.0f, 1.0f, 1.0f};
+    BlurAxis(logImage, kernel, true, size, nullptr, nullptr, horizontal, true);
+    BlurAxis(horizontal, kernel, false, size, white, nullptr, vertical, true);
+    if (frame.blurred.width != size.x || frame.blurred.height != size.y) {
+        printf("    %s: GPU %dx%d CPU %dx%d
+               ", what, frame.blurred.width, frame.blurred.height,
+               size.x,
+               size.y);
+        Check(false, what);
+        return;
+    }
+
+    uint32 bad = 0;
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            const double want = vertical.At(x, y, 0);
+            const double got = frame.blurred.At(x, y, 0);
+            if (math::Abs(got - want) >
+                BlurredRelativeTolerance * math::Abs(want) + BlurredAbsoluteTolerance) {
+                if (bad == 0) {
+                    printf("    %s texel (%d, %d): GPU %.6g CPU %.6g
+", what, x, y, got, want);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    Check(bad == 0, what);
+}
+
+// readback 판 = 노출 텍스처·평균 지역 노출 텍스처(bit 동일 — 51.4.3절 PP1c1)다.
+void CheckReadbackBoard(const FrameResult& frame, const char* what) noexcept {
+    bool same = frame.boardRead && platform::BitCast<uint32>(frame.board.averageLocalExposure) ==
+                                       platform::BitCast<uint32>(frame.averageLocalExposure);
+    for (uint32 index = 0; index < 4; ++index) {
+        same = same && platform::BitCast<uint32>(frame.board.exposure[index]) ==
+                           platform::BitCast<uint32>(frame.exposure[index]);
+    }
+
+    Check(same, what);
+}
+
 } // namespace
 
 uint32 RunPostChainChecks(const char* name, graphics::Device& device,
@@ -2498,6 +2833,90 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                               CurveFactor(manualCurved, manualAverage, manualParameters)),
                           "manual exposure applies the compensation curve at its fixed average "
                           "and ignores the meter mask");
+        }
+
+        // 지역 노출(51.4.3절 PP1c1) — 창 장면. 프레임 14: histogram 노출 + 지역 노출(커브는 평균
+        // 장면 휘도 0.5로): grid·blurred·평균 지역 노출 = CPU, readback 판 = 텍스처.
+        const render::PostSettings window = WindowSettings();
+        const render::EyeAdaptationParameters windowEye =
+            render::ComputeEyeAdaptationParameters(window);
+        RunFrame(rig, WindowScene, 1.0, window, ShortFrame, true, current, false,
+                 WindowLastAverageSceneLuminance, true);
+        if (current.ok) {
+            CheckLocalExposureGrid(current, window, WindowLastAverageSceneLuminance, allocator,
+                                   "the local exposure grid equals the CPU bilateral grid");
+            CheckBlurredLogLuminance(current, window, allocator,
+                                     "the blurred log luminance equals the CPU mirror Gaussian");
+            const render::LocalExposureParameters local =
+                WindowLocal(current, window, windowEye, WindowLastAverageSceneLuminance);
+            const double expected = render::AverageLocalExposureFromHistogram(
+                Span<const double>(current.histogram), current.exposure[0], current.exposure[3],
+                windowEye, local);
+            printf("    local exposure window: average local exposure GPU %g CPU %g
+                   ",
+                   static_cast<double>(current.averageLocalExposure),
+                   expected);
+            Check(NearRelative(current.averageLocalExposure, expected, ExposureTolerance),
+                  "the histogram average local exposure equals the CPU");
+            Check(!NearRelative(expected, 1.0, ExposureTolerance),
+                  "the window frame average local exposure is not 1");
+            CheckReadbackBoard(current,
+                               "the exposure readback board carries the exposure and average "
+                               "local exposure textures");
+        }
+
+        // 프레임 15: Basic + 지역 노출 — 평균 지역 노출 = CPU(GPU 사슬 마지막 단 알파로).
+        render::PostSettings windowBasic = window;
+        windowBasic.exposureMethod = render::AutoExposureMethod::Basic;
+        const render::EyeAdaptationParameters windowBasicEye =
+            render::ComputeEyeAdaptationParameters(windowBasic);
+        RunFrame(rig, WindowScene, 1.0, windowBasic, ShortFrame, true, current);
+        if (current.ok) {
+            const Image& last = current.sceneChain[render::PostSceneChainStageCount - 1];
+            const render::LocalExposureParameters local =
+                WindowLocal(current, windowBasic, windowBasicEye, 0.0f);
+            const double expected = render::AverageLocalExposureBasic(
+                Span<const double>(current.lastAlpha.Data(), current.lastAlpha.Size()), last.width,
+                last.height, current.exposure[0], current.exposure[3], windowBasicEye, local);
+            Check(NearRelative(current.averageLocalExposure, expected, ExposureTolerance) &&
+                      !NearRelative(expected, 1.0, ExposureTolerance),
+                  "the basic average local exposure equals the CPU");
+            Check(current.gridTiles.x > 0, "basic exposure with local exposure builds the grid");
+        }
+
+        // 프레임 16: 수동 + 지역 노출 — grid는 있고 평균 지역 노출은 1(빈 histogram — UE).
+        render::PostSettings windowManual = window;
+        windowManual.exposureMethod = render::AutoExposureMethod::Manual;
+        windowManual.bloomIntensity = 0.0f;
+        RunFrame(rig, WindowScene, 1.0, windowManual, ShortFrame, true, current);
+        if (current.ok) {
+            CheckLocalExposureGrid(current, windowManual, 0.0f, allocator,
+                                   "manual exposure still builds the local exposure grid");
+            Check(current.averageLocalExposure == 1.0f,
+                  "manual exposure has average local exposure 1 (empty histogram)");
+        }
+
+        // 프레임 17: blend 0 — grid만, blurred 없음.
+        render::PostSettings windowSharp = window;
+        windowSharp.localExposureBlurredLuminanceBlend = 0.0f;
+        RunFrame(rig, WindowScene, 1.0, windowSharp, ShortFrame, true, current);
+        if (current.ok) {
+            Check(current.gridTiles.x > 0 && current.blurred.width == 0,
+                  "blurred luminance blend 0 builds the grid without the blurred luminance");
+        }
+
+        // 프레임 18·19: Fusion(PP1d 전 — 꺼짐)과 지역 노출 끔은 grid 없음·평균 지역 노출 1.
+        render::PostSettings windowFusion = window;
+        windowFusion.localExposureMethod = render::LocalExposureMethod::Fusion;
+        const render::PostSettings windowOff = PlainSettings();
+        const render::PostSettings* offCases[] = {&windowFusion, &windowOff};
+        for (const render::PostSettings* off : offCases) {
+            RunFrame(rig, WindowScene, 1.0, *off, ShortFrame, true, current);
+            if (current.ok) {
+                Check(current.gridTiles.x == 0 && current.blurred.width == 0 &&
+                          current.averageLocalExposure == 1.0f,
+                      "local exposure off or Fusion has no grid and average local exposure 1");
+            }
         }
 
         // 마무리 단(29.8절 RS6c) — 수동 노출·bloom·vignette 끔, Edges 장면.

@@ -34,6 +34,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/PostLocalExposure.h>
 #include <Renderer/RectLightLtc.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
@@ -537,8 +538,9 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       lastFrameShadowCacheModes_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
       sparseVolumeTextureGpu_(allocator), sparseVolumeTextureUpdates_(allocator),
       outputTargetsWritten_(allocator), temporalUpscalerRetired_(allocator),
-      editorPickResults_(allocator), editorPickAnswered_(allocator), preintegratedGf_(allocator),
-      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      editorPickResults_(allocator), editorPickAnswered_(allocator),
+      localExposureFusionReported_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
+      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
@@ -12019,6 +12021,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             post.alphaInvert = view.view.alphaInvert;
             post.preExposure = view.view.preExposure;
             post.exposureReadback = view.view.exposureReadback;
+            // 지역 노출 대비 커브의 평균 장면 휘도(51.4.3절 PP1c1 — UE
+            // View.GetLastAverageSceneLuminance, readback이 없는 view는 0이라 커브를 쓰지
+            // 않는다)다.
+            post.lastAverageSceneLuminance =
+                view.view.exposureReadback
+                    ? ExposureFeedbackOf(scene, view.view.id).lastAverageSceneLuminance
+                    : 0.0f;
+            // Fusion 지역 노출은 PP1d 전까지 끈다(사슬은 Bilateral만 만든다 — view마다 Warning 한
+            // 번).
+            if (view.view.post.localExposureMethod == LocalExposureMethod::Fusion &&
+                LocalExposureEnabled(view.view.post)) {
+                bool reported = false;
+                for (const ViewId& id : localExposureFusionReported_) {
+                    reported = reported || id == view.view.id;
+                }
+
+                if (!reported && localExposureFusionReported_.TryPushBack(view.view.id)) {
+                    Log::Warning(
+                        LogRenderer,
+                        "Local exposure method Fusion of view {Index} is not supported yet; "
+                        "local exposure is off for the view",
+                        view.view.id.slot.index);
+                }
+            }
+
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;
             post.outputRectMin = view.view.outputRectMin;

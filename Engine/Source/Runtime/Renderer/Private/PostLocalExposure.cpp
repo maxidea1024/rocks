@@ -1,0 +1,336 @@
+#include <Renderer/PostLocalExposure.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <RenderData/PostCurve.h>
+#include <Renderer/RendererLog.h>
+
+#include <Platform/PlatformMath.h>
+
+// bilateral 지역 노출 CPU 참조다(Docs/Design/Renderer 51.4.3절 PP1c).
+namespace rocks::render {
+
+namespace {
+
+double Exp2(double value) noexcept {
+    return platform::PlatformMath::Pow(2.0, value);
+}
+
+double Log2(double value) noexcept {
+    return platform::PlatformMath::Log2(value);
+}
+
+bool NearlyOne(float value) noexcept {
+    return math::Abs(static_cast<double>(value) - 1.0) <= LocalExposureNearlyEqualTolerance;
+}
+
+double Saturate(double value) noexcept {
+    return math::Clamp(value, 0.0, 1.0);
+}
+
+// 고정소수 한쪽(uint(max(x × 512, 0)) & 0xFFFF)이다.
+uint32 PackHalf(double value) noexcept {
+    constexpr double UintMaximum = 4294967295.0;
+    const double scaled = math::Clamp(value * LocalExposurePackScale, 0.0, UintMaximum);
+    return static_cast<uint32>(scaled) & LocalExposurePackMask;
+}
+
+// detail 0 지역 노출(평균 지역 노출 — 밑 = 휘도)이다.
+double AverageLogLocalExposure(double baseLogLuminance, double logMiddleGrey,
+                               const LocalExposureParameters& local) noexcept {
+    return CalculateLogLocalExposure(baseLogLuminance, baseLogLuminance, logMiddleGrey,
+                                     local.highlightContrast, local.shadowContrast, 0.0, local);
+}
+
+} // namespace
+
+bool LocalExposureEnabled(const PostSettings& settings) noexcept {
+    return !NearlyOne(settings.localExposureHighlightContrastScale) ||
+           !NearlyOne(settings.localExposureShadowContrastScale) ||
+           settings.localExposureHighlightContrastCurve.present ||
+           settings.localExposureShadowContrastCurve.present ||
+           !NearlyOne(settings.localExposureDetailStrength);
+}
+
+IntVec2 LocalExposureGridTiles(IntVec2 size) noexcept {
+    if (size.x <= 0 || size.y <= 0) {
+        return IntVec2(0, 0);
+    }
+
+    const int32 side = static_cast<int32>(LocalExposureTileSide);
+    return IntVec2((size.x + side - 1) / side, (size.y + side - 1) / side);
+}
+
+LocalExposureParameters ComputeLocalExposureParameters(const PostSettings& settings,
+                                                       const EyeAdaptationParameters& eye,
+                                                       IntVec2 gridInputSize,
+                                                       double lastAverageSceneLuminance) noexcept {
+    LocalExposureParameters out;
+    out.enabled = settings.localExposureMethod == LocalExposureMethod::Bilateral &&
+                  LocalExposureEnabled(settings);
+    out.middleGreyCompensation = Exp2(settings.localExposureMiddleGreyBias);
+    if (eye.manual) {
+        // 수동 노출은 노출 보정 설정(× 스칼라 커브 1 — LUT 경로)을 middle grey에서 뺀다(UE).
+        out.middleGreyCompensation /= eye.compensation;
+    }
+
+    out.highlightContrast = settings.localExposureHighlightContrastScale;
+    out.shadowContrast = settings.localExposureShadowContrastScale;
+    if (lastAverageSceneLuminance > 0.0) {
+        // UE LuminanceToEV100(LuminanceMax, L) = log2(L ÷ LuminanceMax), 포화 휘도로 log2(1 ÷
+        // 0.18).
+        const float ev = static_cast<float>(Log2(lastAverageSceneLuminance / eye.luminanceMax) +
+                                            Log2(1.0 / ExposureMiddleGrey));
+        // UE UCurveFloat::GetFloatValue는 키가 없으면 0이다(FRichCurve::Eval 기본 0).
+        if (settings.localExposureHighlightContrastCurve.present) {
+            out.highlightContrast *=
+                EvaluatePostCurve(settings.localExposureHighlightContrastCurve, ev, 0.0f);
+        }
+
+        if (settings.localExposureShadowContrastCurve.present) {
+            out.shadowContrast *=
+                EvaluatePostCurve(settings.localExposureShadowContrastCurve, ev, 0.0f);
+        }
+    }
+
+    out.detailStrength = settings.localExposureDetailStrength;
+    out.blurredLuminanceBlend = settings.localExposureBlurredLuminanceBlend;
+    out.highlightThreshold = settings.localExposureHighlightThreshold;
+    out.shadowThreshold = settings.localExposureShadowThreshold;
+    out.highlightThresholdRangeInverse =
+        math::Max(1.0 - static_cast<double>(settings.localExposureHighlightThresholdStrength), 0.0);
+    out.shadowThresholdRangeInverse =
+        math::Max(1.0 - static_cast<double>(settings.localExposureShadowThresholdStrength), 0.0);
+    out.gridTiles = LocalExposureGridTiles(gridInputSize);
+    if (out.gridTiles.x > 0 && out.gridTiles.y > 0) {
+        const double side = static_cast<double>(LocalExposureTileSide);
+        out.gridUvScale[0] = static_cast<double>(gridInputSize.x) / side / out.gridTiles.x;
+        out.gridUvScale[1] = static_cast<double>(gridInputSize.y) / side / out.gridTiles.y;
+    }
+
+    return out;
+}
+
+uint32 PackLocalExposureSample(double weight, double weightedPosition) noexcept {
+    return (PackHalf(weight) << LocalExposurePackShift) | PackHalf(weightedPosition);
+}
+
+bool BuildLocalExposureGrid(Span<const double> luminance, IntVec2 size,
+                            const EyeAdaptationParameters& eye, Span<double> out,
+                            Span<uint32> counts) noexcept {
+    const IntVec2 tiles = LocalExposureGridTiles(size);
+    const usize cells = static_cast<usize>(tiles.x) * static_cast<usize>(tiles.y) *
+                        static_cast<usize>(LocalExposureGridDepth);
+    if (tiles.x <= 0 ||
+        luminance.Size() < static_cast<usize>(size.x) * static_cast<usize>(size.y) ||
+        out.Size() != cells * 2 || counts.Size() != cells) {
+        return false;
+    }
+
+    for (uint32& count : counts) {
+        count = 0;
+    }
+
+    constexpr uint32 Threads = LocalExposureGroupSide * LocalExposureGroupSide;
+    constexpr uint32 Step = LocalExposureGroupSide * 2;
+    const double last = static_cast<double>(LocalExposureGridDepth - 1);
+    uint32 shared[LocalExposureGridDepth][Threads];
+    for (int32 tileY = 0; tileY < tiles.y; ++tileY) {
+        for (int32 tileX = 0; tileX < tiles.x; ++tileX) {
+            const usize tileIndex = static_cast<usize>(tileY) * tiles.x + tileX;
+            const usize plane = static_cast<usize>(tiles.x) * static_cast<usize>(tiles.y);
+            for (auto& bucket : shared) {
+                for (uint32& value : bucket) {
+                    value = 0;
+                }
+            }
+
+            for (uint32 threadY = 0; threadY < LocalExposureGroupSide; ++threadY) {
+                for (uint32 threadX = 0; threadX < LocalExposureGroupSide; ++threadX) {
+                    const uint32 thread = threadX + threadY * LocalExposureGroupSide;
+                    for (uint32 y = 0; y < LocalExposureTileSide; y += Step) {
+                        for (uint32 x = 0; x < LocalExposureTileSide; x += Step) {
+                            const int32 texelX = tileX * static_cast<int32>(LocalExposureTileSide) +
+                                                 static_cast<int32>(x + threadX * 2);
+                            const int32 texelY = tileY * static_cast<int32>(LocalExposureTileSide) +
+                                                 static_cast<int32>(y + threadY * 2);
+                            if (texelX >= size.x - 1 || texelY >= size.y - 1) {
+                                continue;
+                            }
+
+                            for (int32 dy = 0; dy < 2; ++dy) {
+                                for (int32 dx = 0; dx < 2; ++dx) {
+                                    const double value =
+                                        luminance[static_cast<usize>(texelY + dy) * size.x +
+                                                  static_cast<usize>(texelX + dx)];
+                                    const double position =
+                                        Log2(value) * eye.histogramScale + eye.histogramBias;
+                                    const double bucketPosition = Saturate(position) * last;
+                                    const uint32 floored = static_cast<uint32>(bucketPosition);
+                                    const uint32 bucket0 = floored < LocalExposureGridDepth - 1
+                                                               ? floored
+                                                               : LocalExposureGridDepth - 1;
+                                    const uint32 bucket1 = bucket0 + 1 < LocalExposureGridDepth
+                                                               ? bucket0 + 1
+                                                               : LocalExposureGridDepth - 1;
+                                    const double weight1 =
+                                        bucketPosition - math::Floor(bucketPosition);
+                                    const double weight0 = 1.0 - weight1;
+                                    shared[bucket0][thread] +=
+                                        PackLocalExposureSample(weight0, position * weight0);
+                                    shared[bucket1][thread] +=
+                                        PackLocalExposureSample(weight1, position * weight1);
+                                    ++counts[tileIndex + plane * bucket0];
+                                    ++counts[tileIndex + plane * bucket1];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (uint32 bucket = 0; bucket < LocalExposureGridDepth; ++bucket) {
+                double sum = 0.0;
+                double sumLog = 0.0;
+                // UE와 같이 y 바깥·x 안 순서로 푼다.
+                for (uint32 threadY = 0; threadY < LocalExposureGroupSide; ++threadY) {
+                    for (uint32 threadX = 0; threadX < LocalExposureGroupSide; ++threadX) {
+                        const uint32 packed =
+                            shared[bucket][threadX + threadY * LocalExposureGroupSide];
+                        const double weight =
+                            static_cast<double>(packed >> LocalExposurePackShift) /
+                            LocalExposurePackScale;
+                        const double weighted =
+                            static_cast<double>(packed & LocalExposurePackMask) /
+                            LocalExposurePackScale;
+                        sumLog += (weighted - weight * eye.histogramBias) / eye.histogramScale;
+                        sum += weight;
+                    }
+                }
+
+                const usize cell = tileIndex + plane * bucket;
+                out[cell * 2] = sumLog;
+                out[cell * 2 + 1] = sum;
+            }
+        }
+    }
+
+    return true;
+}
+
+double CalculateLogLocalExposure(double logLuminance, double baseLogLuminance, double logMiddleGrey,
+                                 double highlightContrast, double shadowContrast,
+                                 double detailStrength,
+                                 const LocalExposureParameters& local) noexcept {
+    const double detail = logLuminance - baseLogLuminance;
+    double centered = baseLogLuminance - logMiddleGrey;
+    const bool highlight = centered > 0.0;
+    const double contrast = highlight ? highlightContrast : shadowContrast;
+    const double threshold = highlight ? local.highlightThreshold : local.shadowThreshold;
+    const double rangeInverse =
+        highlight ? local.highlightThresholdRangeInverse : local.shadowThresholdRangeInverse;
+    const double m =
+        highlight ? math::Max(0.0, centered - threshold) : math::Min(0.0, centered + threshold);
+    const double t = Saturate((math::Abs(centered) - threshold) * rangeInverse);
+    const double smooth = t * t * (3.0 - 2.0 * t);
+    const double offset = (centered - m) * (1.0 - smooth);
+    centered -= offset;
+    const double logLocal = logMiddleGrey + offset + centered * contrast + detail * detailStrength;
+    return logLocal - logLuminance;
+}
+
+double CalculateBaseLogLuminance(double bilateralLogLuminance, double blurredLogLuminance,
+                                 double blend, double exposureScale) noexcept {
+    return math::Lerp(bilateralLogLuminance, blurredLogLuminance, blend) + Log2(exposureScale);
+}
+
+double AverageLocalExposureFromHistogram(Span<const double> histogram, double exposureScale,
+                                         double compensation, const EyeAdaptationParameters& eye,
+                                         const LocalExposureParameters& local) noexcept {
+    if (!local.enabled) {
+        return 1.0;
+    }
+
+    const double logMiddleGrey =
+        Log2(ExposureMiddleGrey * compensation * local.middleGreyCompensation);
+    const double logExposure = Log2(exposureScale);
+    double sum = 0.0;
+    double weight = 0.0;
+    for (usize index = 0; index < histogram.Size(); ++index) {
+        const double logLuminance =
+            (static_cast<double>(index) / static_cast<double>(PostHistogramBucketCount - 1) -
+             eye.histogramBias) /
+            eye.histogramScale;
+        sum += AverageLogLocalExposure(logLuminance + logExposure, logMiddleGrey, local) *
+               histogram[index];
+        weight += histogram[index];
+    }
+
+    return Exp2(sum / math::Max(LocalExposureAverageMinWeight, weight));
+}
+
+double AverageLocalExposureBasic(Span<const double> alpha, int32 width, int32 height,
+                                 double exposureScale, double compensation,
+                                 const EyeAdaptationParameters& eye,
+                                 const LocalExposureParameters& local) noexcept {
+    const uint32 rectWidth = width > 0 ? static_cast<uint32>(width) : 0u;
+    const uint32 rectHeight = height > 0 ? static_cast<uint32>(height) : 0u;
+    if (alpha.Size() < static_cast<usize>(rectWidth) * rectHeight) {
+        Log::Error(LogRenderer,
+                   "Basic average local exposure got {Count} alpha values for a {Width}x{Height} "
+                   "stage; the average is 0",
+                   alpha.Size(), width, height);
+        return 0.0;
+    }
+
+    if (!local.enabled) {
+        return 1.0;
+    }
+
+    const double logMiddleGrey =
+        Log2(ExposureMiddleGrey * compensation * local.middleGreyCompensation);
+    const double logExposure = Log2(exposureScale);
+    const uint32 side = ExposureBasicGridSide;
+    double sum = 0.0;
+    double count = 0.0;
+    for (uint32 gridY = 0; gridY < side; ++gridY) {
+        for (uint32 gridX = 0; gridX < side; ++gridX) {
+            const uint32 minX = rectWidth * gridX / side;
+            const uint32 maxX = rectWidth * (gridX + 1) / side;
+            const uint32 minY = rectHeight * gridY / side;
+            const uint32 maxY = rectHeight * (gridY + 1) / side;
+            double value = 0.0;
+            double samples = ExposureBasicEmptyWeight;
+            if (maxX != minX && maxY != minY) {
+                for (uint32 x = minX; x < maxX; ++x) {
+                    for (uint32 y = minY; y < maxY; ++y) {
+                        value += alpha[static_cast<usize>(y) * rectWidth + x];
+                    }
+                }
+
+                samples = static_cast<double>((maxX - minX) * (maxY - minY));
+            }
+
+            const double logLuminance = (value / samples - eye.histogramBias) / eye.histogramScale;
+            sum +=
+                AverageLogLocalExposure(logLuminance + logExposure, logMiddleGrey, local) * samples;
+            count += samples;
+        }
+    }
+
+    return Exp2(sum / count);
+}
+
+int32 MirrorTexelIndex(int32 index, int32 size) noexcept {
+    if (size <= 0) {
+        return 0;
+    }
+
+    // mirror는 i와 −1 − i가 같은 texel이다.
+    const uint32 folded = index < 0 ? static_cast<uint32>(-1 - index) : static_cast<uint32>(index);
+    const uint32 period = static_cast<uint32>(size) * 2u;
+    const uint32 m = folded % period;
+    return static_cast<int32>(m < static_cast<uint32>(size) ? m : period - 1u - m);
+}
+
+} // namespace rocks::render

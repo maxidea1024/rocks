@@ -2282,14 +2282,6 @@ struct alignas(16) EyeAdaptationConstants {
     shader::ShaderFloat4 curve;
 };
 
-// 노출 readback 판 CS의 dispatch별 상수다(16 byte, Renderer 51.4.1절 PP1a — 셰이더는
-// PostExposureReadback.<멤버>).
-ROCKS_SHADER_PARAMETERS(Name = "PostExposureReadback", RootConstants)
-struct alignas(16) PostExposureReadbackConstants {
-    // 평균 지역 노출(지역 노출 전에는 1 — PP1c가 텍스처로 바꾼다), 나머지 0이다.
-    shader::ShaderFloat4 values;
-};
-
 // Basic 노출 CS의 dispatch별 상수다(96 byte, Renderer 51.4.2절 PP1b2 — 셰이더는
 // BasicEyeAdaptation.<멤버>). 적응 칸(luminance·speed·control)은 EyeAdaptationConstants와 같다.
 ROCKS_SHADER_PARAMETERS(Name = "BasicEyeAdaptation", RootConstants)
@@ -2425,8 +2417,50 @@ struct alignas(16) BloomBlurConstants {
     shader::ShaderFloat4 kernel;
     // 가중 배율 rgb(가로 pass 1, 세로 pass tint), additive 있음(0·1)이다.
     shader::ShaderFloat4 tint;
-    // BloomAdditive 텍스처 폭·높이(나머지 0)다.
+    // BloomAdditive 텍스처 폭·높이, mirror 주소(0·1 — 지역 노출 blurred 휘도, 51.4.3절
+    // PP1c1)(나머지 0)다.
     shader::ShaderFloat4 additive;
+};
+
+// 지역 노출 파라미터 상수 블록이다(64 byte, Renderer 51.4.3절 PP1c — UE FLocalExposureParameters,
+// 생성 HLSL /Engine/Generated/RendererShaders/LocalExposureConstants.rsh). root constant가 아니라
+// 멤버가 셰이더 전역 이름이다(그래서 localExposure 접두). 노출 CS 둘(PP1c1)·tone map·bloom
+// setup(PP1c2)이 pass 안에서 SetConstantData로 묶는다. Renderer/PostLocalExposure.h 파라미터로
+// 채우고, 꺼져 있으면 모두 0이다.
+ROCKS_SHADER_PARAMETERS(Name = "LocalExposure")
+struct alignas(16) LocalExposureConstants {
+    // highlight·shadow 대비(커브 곱), detail 배율, blurred 섞는 비다.
+    shader::ShaderFloat4 localExposureContrast;
+    // middle grey 보정, grid UV scale x·y, 켬(0·1)이다.
+    shader::ShaderFloat4 localExposureMiddle;
+    // highlight·shadow threshold, highlight·shadow 역 범위(max(1 − 세기, 0))다.
+    shader::ShaderFloat4 localExposureThreshold;
+    // grid 타일 x·y, blurred 폭·높이다.
+    shader::ShaderUint4 localExposureGrid;
+};
+
+// 지역 노출 grid CS의 dispatch별 상수다(48 byte, Renderer 51.4.3절 PP1c1 — 셰이더는
+// LocalExposureGrid.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "LocalExposureGrid", RootConstants)
+struct alignas(16) LocalExposureGridConstants {
+    // 입력 사각형 min x·y와 끝 x·y(끝은 제외)다.
+    shader::ShaderInt4 rect;
+    // histogram scale·bias, LuminanceMin, 1 ÷ preExposure다.
+    shader::ShaderFloat4 histogram;
+    // 노출 휘도 가중 rgb(나머지 0)다.
+    shader::ShaderFloat4 weights;
+};
+
+// 지역 노출 blurred 입력 log 휘도 CS의 dispatch별 상수다(48 byte, Renderer 51.4.3절 PP1c1 —
+// 셰이더는 LocalExposureLogLuminance.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "LocalExposureLogLuminance", RootConstants)
+struct alignas(16) LocalExposureLogLuminanceConstants {
+    // 입력·출력 폭·높이(원점 — 나머지 0)다.
+    shader::ShaderUint4 size;
+    // 0, 0, LuminanceMin, 1 ÷ preExposure다.
+    shader::ShaderFloat4 histogram;
+    // 노출 휘도 가중 rgb(나머지 0)다.
+    shader::ShaderFloat4 weights;
 };
 
 // deferred decal 그리기마다의 상수다(Renderer 30.5절 개정 136 — UE FDeferredDecalVS·PS 파라미터,

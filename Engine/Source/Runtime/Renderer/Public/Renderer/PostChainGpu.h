@@ -49,6 +49,9 @@ inline constexpr graphics::PixelFormat PostExposureReadbackFormat =
 inline constexpr graphics::PixelFormat PostBloomFormat = graphics::PixelFormat::RGBA16Float;
 // 노출 보정 커브 LUT 형식이다(51.4.2절 PP1b3 — UE PF_R16F, 업로드만 하므로 GLES image 제약과 무관).
 inline constexpr graphics::PixelFormat ExposureCurveLutFormat = graphics::PixelFormat::R16Float;
+// 지역 노출 bilateral grid 형식이다(51.4.3절 PP1c1 — UE PF_G32R32F는 GLES image 형식이 아니라서
+// RGBA32Float, zw는 쓰지 않는다).
+inline constexpr graphics::PixelFormat LocalExposureGridFormat = graphics::PixelFormat::RGBA32Float;
 // tone map·FXAA 중간 형식이다(29.8절 — 장치 부호화 값, UE SDR tone map 출력 PF_B8G8R8A8).
 inline constexpr graphics::PixelFormat PostLdrFormat = graphics::PixelFormat::RGBA8Unorm;
 // FXAA 품질 값(UE PostProcessAA.cpp — fxaaQualitySubpix·EdgeThreshold·EdgeThresholdMin)이다.
@@ -68,6 +71,8 @@ struct PostChainShaders {
     // 노출 readback 판 CS(51.4.1절 PP1a)와 노출 읽기 slot이다.
     graphics::PipelineHandle exposureReadback;
     uint32 exposureReadbackExposureSlot = 0;
+    // 평균 지역 노출 읽기 slot(51.4.3절 PP1c1)이다.
+    uint32 exposureReadbackLocalSlot = 0;
     // Basic 노출 CS(51.4.2절 PP1b2)와 사슬 마지막 단·직전 노출 읽기 slot이다.
     graphics::PipelineHandle basicEyeAdaptation;
     uint32 basicColorSlot = 0;
@@ -77,6 +82,14 @@ struct PostChainShaders {
     uint32 basicMaskSlot = 0;
     uint32 eyeCurveSlot = 0;
     uint32 histogramMaskSlot = 0;
+    // 지역 노출(51.4.3절 PP1c1): grid CS·blurred 입력 log 휘도 CS와 입력 slot, 노출 CS 둘의 상수
+    // 블록 LocalExposure slot이다.
+    graphics::PipelineHandle localExposureGrid;
+    graphics::PipelineHandle localExposureLogLuminance;
+    uint32 localExposureGridSceneSlot = 0;
+    uint32 localExposureLogSceneSlot = 0;
+    uint32 eyeLocalExposureSlot = 0;
+    uint32 basicLocalExposureSlot = 0;
     GraphicsPipelineRequest tonemapRequest;
     // 같은 셰이더의 LDR 중간(PostLdrFormat) 출력이다.
     GraphicsPipelineRequest tonemapLdrRequest;
@@ -150,6 +163,10 @@ struct PostChainInputs {
     // 노출 미터링 mask(51.4.2절 PP1b3 — settings->autoExposureMeterMask를 호출자가 import한 것, mip
     // 0 x 채널)다. null이면 mask가 없다(가중 1).
     GraphTexture meterMask{};
+    // view 이력의 직전 평균 장면 휘도(51.4.3절 PP1c1 — PP1a ViewExposureFeedback
+    // lastAverageSceneLuminance, readback이 없으면 0)다. 0 이하면 지역 노출 대비 커브를 쓰지
+    // 않는다.
+    float lastAverageSceneLuminance = 0.0f;
     // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
     // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
     // 다르면 spatial upscale, 29.8절)다.
@@ -224,6 +241,17 @@ struct PostChainOutputs {
     // bloom setup 출력(half-res 크기 — threshold가 있을 때만, 아니면 null)이다.
     GraphTexture bloomSetup;
     GraphTexture exposure;
+    // 평균 지역 노출(PostExposureFormat 1×1, x — 51.4.3절 PP1c1, UE EyeAdaptationBuffer[1])이다.
+    // 지역 노출이 꺼져 있으면 1이다.
+    GraphTexture averageLocalExposure;
+    // 지역 노출 bilateral grid(LocalExposureGridFormat 3D — 타일 x, 타일 y, 32: (Σ log 휘도, Σ
+    // 가중))와 타일 수다. 지역 노출이 꺼져 있거나 Fusion이면 null이다.
+    GraphTexture localExposureGrid;
+    IntVec2 localExposureGridTiles;
+    // blurred log 휘도(PostBloomFormat x, 장면 사슬 단 4 크기 — blend > 0일 때만, 아니면 null)와 그
+    // 크기다.
+    GraphTexture blurredLogLuminance;
+    IntVec2 blurredLogLuminanceSize;
     // 노출 readback 판(PostExposureReadbackFormat ExposureReadbackWidth × 1 —
     // inputs.exposureReadback이 거짓이면 null)이다. 호출자가 export해 다음 프레임에 장치
     // readback으로 요청한다.

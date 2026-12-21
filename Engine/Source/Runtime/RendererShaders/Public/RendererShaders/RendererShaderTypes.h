@@ -577,7 +577,7 @@ inline constexpr char EyeAdaptationTargetName[] = "ExposureTarget";
 inline constexpr char CombineLutTargetName[] = "LutTarget";
 inline constexpr char PostExposureName[] = "Exposure";
 inline constexpr char PostCombinedLutName[] = "CombinedLut";
-// 노출 readback 판 CS(51.4.1절 PP1a — PostExposureReadbackConstants, 읽기 Exposure, 쓰기 slot 0
+// 노출 readback 판 CS(51.4.1절 PP1a — 상수 없음, 읽기 Exposure·AverageLocalExposure, 쓰기 slot 0
 // ExposureReadbackTarget RGBA8Unorm 8×1)다.
 ROCKS_SHADER_TYPE_NAME(PostExposureReadbackComputeType, "PostExposureReadbackCompute");
 inline constexpr char PostExposureReadbackTargetName[] = "ExposureReadbackTarget";
@@ -589,6 +589,18 @@ inline constexpr char BasicEyeAdaptationColorName[] = "BasicColor";
 // 자리다(51.4.2절 PP1b3).
 inline constexpr char ExposureCurveLutName[] = "CurveLut";
 inline constexpr char ExposureMeterMaskName[] = "MeterMask";
+// 지역 노출(51.4.3절 PP1c1): grid CS(LocalExposureGridConstants, 읽기 SceneColor, 쓰기 slot 0
+// LocalExposureGridTarget RGBA32Float 3D)와 blurred 입력 log 휘도
+// CS(LocalExposureLogLuminanceConstants, 읽기 SceneColor, 쓰기 slot 0 LogLuminanceTarget
+// RGBA16Float)다. 노출 CS 둘은 쓰기 slot 1 AverageLocalExposureTarget(RGBA32Float 1×1)과 상수 블록
+// LocalExposure(LocalExposureConstants)를 더하고, readback 판 CS는 AverageLocalExposure를 읽는다.
+ROCKS_SHADER_TYPE_NAME(LocalExposureGridComputeType, "LocalExposureGridCompute");
+ROCKS_SHADER_TYPE_NAME(LocalExposureLogLuminanceComputeType, "LocalExposureLogLuminanceCompute");
+inline constexpr char LocalExposureGridTargetName[] = "LocalExposureGridTarget";
+inline constexpr char LocalExposureLogLuminanceTargetName[] = "LogLuminanceTarget";
+inline constexpr char AverageLocalExposureTargetName[] = "AverageLocalExposureTarget";
+inline constexpr char AverageLocalExposureName[] = "AverageLocalExposure";
+inline constexpr char LocalExposureBlockName[] = "LocalExposure";
 // bloom(29.7절 RS6b): 축소 CS(BloomDownsampleConstants, 읽기 BloomInput·Exposure, 쓰기 slot 0
 // BloomTarget RGBA16Float), blur CS(BloomBlurConstants, 읽기 BloomFilter·BloomAdditive, 쓰기 slot 0
 // BloomTarget). tone map PS는 Bloom을 더 읽는다.

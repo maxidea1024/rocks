@@ -31,6 +31,16 @@ enum class AutoExposureMethod : uint8 {
 
 inline constexpr AutoExposureMethod LastAutoExposureMethod = AutoExposureMethod::Basic;
 
+// 지역 노출 방식이다(UE ELocalExposureMethod — 값도 같다, Docs/Design/Renderer 51.4.3절 PP1c).
+enum class LocalExposureMethod : uint8 {
+    // 휘도 bilateral grid와 흐린 log 휘도로 밑 휘도를 정한다(UE Bilateral).
+    Bilateral = 0,
+    // 노출 여럿을 섞는다(UE Fusion — PP1d 전에는 지역 노출을 끄고 렌더러가 Warning을 남긴다).
+    Fusion = 1
+};
+
+inline constexpr LocalExposureMethod LastLocalExposureMethod = LocalExposureMethod::Fusion;
+
 // anti-aliasing 방식이다(UE EAntiAliasingMethod — Docs/Design/Renderer 29.8절 RS6c FXAA, 29.9절
 // RS6d TAA).
 enum class AntiAliasingMethod : uint8 {
@@ -237,6 +247,40 @@ struct PostSettings {
         {DefaultBloomTints[3], DefaultBloomTints[3], DefaultBloomTints[3]},
         {DefaultBloomTints[4], DefaultBloomTints[4], DefaultBloomTints[4]},
         {DefaultBloomTints[5], DefaultBloomTints[5], DefaultBloomTints[5]}};
+
+    // 지역 노출(Docs/Design/Renderer 51.4.3절 PP1c — UE LocalExposure*, Scene.cpp:525–534)
+    // 기본값이다. 대비 둘·detail이 1이고 커브가 없으면 지역 노출이 꺼져 있다.
+    static constexpr float DefaultLocalExposureContrastScale = 1.0f;
+    static constexpr float DefaultLocalExposureDetailStrength = 1.0f;
+    static constexpr float DefaultLocalExposureBlurredLuminanceBlend = 0.6f;
+    static constexpr float DefaultLocalExposureBlurredLuminanceKernelSizePercent = 50.0f;
+    static constexpr float DefaultLocalExposureThresholdStrength = 1.0f;
+
+    // 방식(UE LocalExposureMethod)이다. 알 수 없는 값이면 view를 그리지 않는다.
+    LocalExposureMethod localExposureMethod = LocalExposureMethod::Bilateral;
+    // 밑 휘도가 middle grey보다 밝은·어두운 쪽의 대비 배율(UE LocalExposureHighlightContrastScale·
+    // ShadowContrastScale — 1 미만이면 대비를 줄인다)과 평균 장면 EV100에 따른 곱 커브(UE
+    // LocalExposureHighlightContrastCurve·ShadowContrastCurve — present가 거짓이면 없다)다.
+    float localExposureHighlightContrastScale = DefaultLocalExposureContrastScale;
+    float localExposureShadowContrastScale = DefaultLocalExposureContrastScale;
+    PostCurve localExposureHighlightContrastCurve;
+    PostCurve localExposureShadowContrastCurve;
+    // 밑 휘도와의 차(detail)의 배율(UE LocalExposureDetailStrength)이다.
+    float localExposureDetailStrength = DefaultLocalExposureDetailStrength;
+    // bilateral 밑 휘도와 흐린 휘도를 섞는 비(UE LocalExposureBlurredLuminanceBlend — 0이면 흐린
+    // 휘도를 만들지 않는다)와 흐림 커널 폭(화면 폭 %, UE
+    // LocalExposureBlurredLuminanceKernelSizePercent)이다.
+    float localExposureBlurredLuminanceBlend = DefaultLocalExposureBlurredLuminanceBlend;
+    float localExposureBlurredLuminanceKernelSizePercent =
+        DefaultLocalExposureBlurredLuminanceKernelSizePercent;
+    // middle grey에서 이 EV 안은 대비를 바꾸지 않고(UE LocalExposureHighlightThreshold·
+    // ShadowThreshold) 그 밖으로 얼마나 부드럽게 넘어가는가(UE …ThresholdStrength — 1이면 바로)다.
+    float localExposureHighlightThreshold = 0.0f;
+    float localExposureShadowThreshold = 0.0f;
+    float localExposureHighlightThresholdStrength = DefaultLocalExposureThresholdStrength;
+    float localExposureShadowThresholdStrength = DefaultLocalExposureThresholdStrength;
+    // 지역 노출의 middle grey 보정(f-stop, UE LocalExposureMiddleGreyBias)이다.
+    float localExposureMiddleGreyBias = 0.0f;
 
     // 화면 AO(Docs/Design/Renderer 30.4절 RS7c) 기본값이다(UE FPostProcessSettings —
     // Scene.cpp:567–581). 반경은 화면 공간이면 400 단위 기준(UE ÷ 400)이다.

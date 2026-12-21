@@ -1,0 +1,262 @@
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/PostLocalExposure.h>
+#include <TestSupport/Test.h>
+
+// PP1c bilateral 지역 노출 CPU 참조 시험이다(Docs/Design/Renderer 51.4.3절 — UE
+// GetLocalExposureParameters·CalculateLogLocalExposure·ComputeAverageLocalExposure·BasicEyeAdaptationCS·
+// PostProcessHistogram.usf BILATERAL_GRID). 노출 파라미터는 UE 기본값(histogram −10..20 EV → scale
+// 1/30, bias 1/3, bucket 21이 log 0)이다.
+using namespace rocks;
+
+namespace post_local_exposure_tests_file {
+
+namespace {
+
+constexpr double Tolerance = 1.0e-9;
+
+double Exp2(double value) noexcept {
+    return platform::PlatformMath::Pow(2.0, value);
+}
+
+double Log2(double value) noexcept {
+    return platform::PlatformMath::Log2(value);
+}
+
+bool Near(double actual, double expected, double tolerance = Tolerance) noexcept {
+    return math::Abs(actual - expected) <= tolerance * math::Max(1.0, math::Abs(expected));
+}
+
+// threshold·대비 시험 파라미터다: highlight threshold 1·세기 0.5(역 범위 0.5), shadow threshold 0·
+// 세기 1(역 범위 0).
+render::LocalExposureParameters ThresholdParameters() noexcept {
+    render::LocalExposureParameters local;
+    local.enabled = true;
+    local.highlightThreshold = 1.0;
+    local.highlightThresholdRangeInverse = 0.5;
+    local.shadowThreshold = 0.0;
+    local.shadowThresholdRangeInverse = 0.0;
+    return local;
+}
+
+render::PostCurve LinearCurve(float time0, float value0, float time1, float value1) noexcept {
+    render::PostCurve curve;
+    curve.present = true;
+    curve.keyCount = 2;
+    curve.keys[0].time = time0;
+    curve.keys[0].value = value0;
+    curve.keys[1].time = time1;
+    curve.keys[1].value = value1;
+    return curve;
+}
+
+} // namespace
+
+// 켜짐 판정(UE PostProcessing.cpp:799–805 — 10⁻⁸ 경계·커브).
+TEST(Renderer_PostLocalExposureEnabled) {
+    render::PostSettings settings;
+    CHECK(!render::LocalExposureEnabled(settings));
+    settings.localExposureHighlightContrastScale = 1.0f + 5.0e-9f;
+    CHECK(!render::LocalExposureEnabled(settings));
+    settings.localExposureHighlightContrastScale = 0.5f;
+    CHECK(render::LocalExposureEnabled(settings));
+    settings = render::PostSettings{};
+    settings.localExposureShadowContrastScale = 0.8f;
+    CHECK(render::LocalExposureEnabled(settings));
+    settings = render::PostSettings{};
+    settings.localExposureDetailStrength = 1.5f;
+    CHECK(render::LocalExposureEnabled(settings));
+    settings = render::PostSettings{};
+    settings.localExposureShadowContrastCurve = LinearCurve(0.0f, 1.0f, 1.0f, 1.0f);
+    CHECK(render::LocalExposureEnabled(settings));
+    // 다른 칸(blend·threshold·middle grey)은 켜지 않는다.
+    settings = render::PostSettings{};
+    settings.localExposureBlurredLuminanceBlend = 0.0f;
+    settings.localExposureHighlightThreshold = 2.0f;
+    settings.localExposureMiddleGreyBias = 1.0f;
+    CHECK(!render::LocalExposureEnabled(settings));
+}
+
+// 파라미터(UE GetLocalExposureParameters): 타일 수·UV scale, middle grey(수동 노출 보정 나눔), 대비
+// 커브(평균 휘도 0이면 쓰지 않는다), 역 범위, Fusion은 꺼짐.
+TEST(Renderer_PostLocalExposureParameters) {
+    CHECK(render::LocalExposureGridTiles(IntVec2(150, 90)) == IntVec2(3, 2));
+    CHECK(render::LocalExposureGridTiles(IntVec2(64, 64)) == IntVec2(1, 1));
+    CHECK(render::LocalExposureGridTiles(IntVec2(65, 1)) == IntVec2(2, 1));
+    CHECK(render::LocalExposureGridTiles(IntVec2(0, 5)) == IntVec2(0, 0));
+
+    render::PostSettings settings;
+    settings.localExposureHighlightContrastScale = 0.5f;
+    settings.localExposureShadowContrastScale = 0.8f;
+    settings.localExposureMiddleGreyBias = 1.0f;
+    settings.localExposureHighlightThresholdStrength = 0.5f;
+    settings.localExposureShadowThresholdStrength = 1.5f;
+    settings.localExposureHighlightContrastCurve = LinearCurve(-10.0f, 1.0f, 10.0f, 3.0f);
+    const render::EyeAdaptationParameters eye = render::ComputeEyeAdaptationParameters(settings);
+    render::LocalExposureParameters local =
+        render::ComputeLocalExposureParameters(settings, eye, IntVec2(150, 90), 0.0);
+    CHECK(local.enabled);
+    CHECK(local.gridTiles == IntVec2(3, 2));
+    CHECK(Near(local.gridUvScale[0], 150.0 / 64.0 / 3.0));
+    CHECK(Near(local.gridUvScale[1], 90.0 / 64.0 / 2.0));
+    CHECK(Near(local.middleGreyCompensation, 2.0));
+    CHECK(Near(local.highlightContrast, 0.5));
+    CHECK(Near(local.shadowContrast, 0.8));
+    CHECK(Near(local.highlightThresholdRangeInverse, 0.5));
+    CHECK(Near(local.shadowThresholdRangeInverse, 0.0));
+    CHECK(Near(local.blurredLuminanceBlend, 0.6, 1.0e-6));
+
+    // 평균 0.18 × 4(LuminanceMax 1) → EV = log2(0.72) + log2(1 ÷ 0.18) = 2 → 커브 2.2.
+    local = render::ComputeLocalExposureParameters(settings, eye, IntVec2(150, 90), 0.18 * 4.0);
+    CHECK(Near(local.highlightContrast, 0.5 * 2.2, 1.0e-6));
+    CHECK(Near(local.shadowContrast, 0.8, 1.0e-6));
+
+    // 수동 노출은 middle grey를 노출 보정(2^bias)으로 나눈다.
+    render::PostSettings manual = settings;
+    manual.exposureMethod = render::AutoExposureMethod::Manual;
+    manual.exposureBias = 2.0f;
+    const render::EyeAdaptationParameters manualEye =
+        render::ComputeEyeAdaptationParameters(manual);
+    local = render::ComputeLocalExposureParameters(manual, manualEye, IntVec2(150, 90), 0.0);
+    CHECK(Near(local.middleGreyCompensation, 2.0 / 4.0));
+
+    // Fusion은 PP1d 전까지 꺼짐이다.
+    render::PostSettings fusion = settings;
+    fusion.localExposureMethod = render::LocalExposureMethod::Fusion;
+    CHECK(!render::ComputeLocalExposureParameters(fusion, eye, IntVec2(150, 90), 0.0).enabled);
+}
+
+// threshold 규칙(51.4.3절 — 역 범위 0이면 T 0)·대비·detail 손 계산.
+TEST(Renderer_PostLocalExposureLogLocalExposure) {
+    const render::LocalExposureParameters local = ThresholdParameters();
+    // highlight: 밑 3(middle 0) → M 2, t = (3 − 1) × 0.5 = 1 → T 1 → offset 0, log 지역 = 3 × 0.5
+    // + detail 0.5 × 1.5 = 2.25.
+    CHECK(Near(render::CalculateLogLocalExposure(3.5, 3.0, 0.0, 0.5, 0.8, 1.5, local), 2.25 - 3.5));
+    // highlight: 밑 1.5 → M 0.5, t 0.25 → T 0.15625 → offset 0.84375, 가운데 0.65625 → log 지역
+    // 0.84375 + 0.328125.
+    CHECK(Near(render::CalculateLogLocalExposure(1.5, 1.5, 0.0, 0.5, 0.8, 0.0, local),
+               1.171875 - 1.5));
+    // shadow(threshold 0, 역 범위 0): 밑 −2 → −2 × 0.8 = −1.6.
+    CHECK(Near(render::CalculateLogLocalExposure(-2.0, -2.0, 0.0, 0.5, 0.8, 1.5, local), 0.4));
+    // shadow threshold 1·세기 1(역 범위 0): 밑 −0.5는 threshold 안이라 그대로다.
+    render::LocalExposureParameters inside = local;
+    inside.shadowThreshold = 1.0;
+    CHECK(Near(render::CalculateLogLocalExposure(-0.5, -0.5, 0.0, 0.5, 0.8, 0.0, inside), 0.0));
+    // middle grey 이동: middle 1이면 밑 1은 shadow 쪽(가운데 0)이다.
+    CHECK(Near(render::CalculateLogLocalExposure(1.0, 1.0, 1.0, 0.5, 0.8, 0.0, local), 0.0));
+    // 밑 휘도(UE CalculateBaseLogLuminance).
+    CHECK(Near(render::CalculateBaseLogLuminance(2.0, 4.0, 0.25, 4.0), 2.5 + 2.0));
+}
+
+// 평균 지역 노출(UE ComputeAverageLocalExposure·BasicEyeAdaptationCS): 고른 휘도 1(log 0)이면
+// 0.18^(1 − 대비) 하나다.
+TEST(Renderer_PostLocalExposureAverage) {
+    render::PostSettings settings;
+    const render::EyeAdaptationParameters eye = render::ComputeEyeAdaptationParameters(settings);
+    render::LocalExposureParameters local;
+    local.enabled = true;
+    local.highlightContrast = 0.5;
+    local.shadowContrast = 0.8;
+    const double expected = Exp2(Log2(0.18) * 0.5);
+    double histogram[render::PostHistogramBucketCount] = {};
+    histogram[21] = 0.7;
+    CHECK(Near(render::AverageLocalExposureFromHistogram(Span<const double>(histogram), 1.0, 1.0,
+                                                         eye, local),
+               expected, 1.0e-9));
+    // 노출 배율·보정이 같이 움직이면(밑과 middle grey가 같이 이동) 값이 같다.
+    CHECK(Near(render::AverageLocalExposureFromHistogram(Span<const double>(histogram), 4.0, 4.0,
+                                                         eye, local),
+               expected, 1.0e-9));
+    // 빈 histogram(수동 노출)은 1이다.
+    const double empty[render::PostHistogramBucketCount] = {};
+    CHECK(Near(
+        render::AverageLocalExposureFromHistogram(Span<const double>(empty), 1.0, 1.0, eye, local),
+        1.0));
+    // 꺼져 있으면 1이다.
+    render::LocalExposureParameters off = local;
+    off.enabled = false;
+    CHECK(Near(render::AverageLocalExposureFromHistogram(Span<const double>(histogram), 1.0, 1.0,
+                                                         eye, off),
+               1.0));
+
+    // Basic: 알파 1/3(log 0) 고른 32 × 12(빈 subregion 있음 — 가중 10⁻¹⁰).
+    constexpr int32 Width = 32;
+    constexpr int32 Height = 12;
+    double alpha[Width * Height];
+    for (double& value : alpha) {
+        value = 1.0 / 3.0;
+    }
+
+    CHECK(Near(render::AverageLocalExposureBasic(Span<const double>(alpha), Width, Height, 1.0, 1.0,
+                                                 eye, local),
+               expected, 1.0e-6));
+    CHECK(Near(render::AverageLocalExposureBasic(Span<const double>(alpha), Width, Height, 1.0, 1.0,
+                                                 eye, off),
+               1.0));
+    CHECK(render::AverageLocalExposureBasic(Span<const double>(alpha, 8), Width, Height, 1.0, 1.0,
+                                            eye, local) == 0.0);
+}
+
+// 고정소수(UE PackTwoFloatToUINT32 — 음수 0, 16 bit 자름)와 CPU grid 손 계산.
+TEST(Renderer_PostLocalExposureGrid) {
+    CHECK(render::PackLocalExposureSample(1.0, 0.5) == ((512u << 16) | 256u));
+    CHECK(render::PackLocalExposureSample(0.5, -0.1) == (256u << 16));
+    CHECK(render::PackLocalExposureSample(0.25, 200.0) == ((128u << 16) | (102400u & 0xFFFFu)));
+
+    // 휘도 1(위치 1/3 → bucket 위치 31/3: bucket 10 가중 2/3, bucket 11 가중 1/3)의 4 × 4. thread
+    // 넷이 quad 하나씩: 가중 341·170, 위치 × 가중 113·56(÷ 512 고정소수).
+    render::PostSettings settings;
+    const render::EyeAdaptationParameters eye = render::ComputeEyeAdaptationParameters(settings);
+    constexpr uint32 Cells = render::LocalExposureGridDepth;
+    double grid[Cells * 2] = {};
+    uint32 counts[Cells] = {};
+    double ones[5 * 5];
+    for (double& value : ones) {
+        value = 1.0;
+    }
+
+    REQUIRE(render::BuildLocalExposureGrid(Span<const double>(ones, 16), IntVec2(4, 4), eye,
+                                           Span<double>(grid), Span<uint32>(counts)));
+    const double scale = eye.histogramScale;
+    const double bias = eye.histogramBias;
+    const double weight10 = 4.0 * 341.0 / 512.0;
+    const double weight11 = 4.0 * 170.0 / 512.0;
+    CHECK(Near(grid[10 * 2 + 1], 4.0 * weight10));
+    CHECK(Near(grid[11 * 2 + 1], 4.0 * weight11));
+    CHECK(Near(grid[10 * 2], 4.0 * (4.0 * 113.0 / 512.0 - weight10 * bias) / scale));
+    CHECK(Near(grid[11 * 2], 4.0 * (4.0 * 56.0 / 512.0 - weight11 * bias) / scale));
+    CHECK(counts[10] == 16 && counts[11] == 16 && counts[9] == 0);
+    CHECK(grid[9 * 2 + 1] == 0.0);
+
+    // 5 × 5는 마지막 행·열이 quad에 들지 않는다(홀수 끝 — UE와 같다): 그 값이 커도 같은 grid다.
+    for (int32 index = 0; index < 5; ++index) {
+        ones[4 * 5 + index] = 1000.0;
+        ones[index * 5 + 4] = 1000.0;
+    }
+
+    double odd[Cells * 2] = {};
+    uint32 oddCounts[Cells] = {};
+    REQUIRE(render::BuildLocalExposureGrid(Span<const double>(ones), IntVec2(5, 5), eye,
+                                           Span<double>(odd), Span<uint32>(oddCounts)));
+    for (uint32 index = 0; index < Cells * 2; ++index) {
+        CHECK(odd[index] == grid[index]);
+    }
+
+    // 크기가 맞지 않으면 거짓이다.
+    CHECK(!render::BuildLocalExposureGrid(Span<const double>(ones), IntVec2(5, 5), eye,
+                                          Span<double>(odd, 4), Span<uint32>(oddCounts)));
+}
+
+// mirror 번호(D3D mirror — 0123 3210 0123).
+TEST(Renderer_PostLocalExposureMirror) {
+    const int32 cases[][2] = {{0, 0}, {3, 3},  {4, 3},  {5, 2},  {7, 0},  {8, 0},
+                              {9, 1}, {-1, 0}, {-2, 1}, {-4, 3}, {-5, 3}, {-9, 0}};
+    for (const auto& entry : cases) {
+        CHECK(render::MirrorTexelIndex(entry[0], 4) == entry[1]);
+    }
+
+    CHECK(render::MirrorTexelIndex(5, 1) == 0);
+    CHECK(render::MirrorTexelIndex(5, 0) == 0);
+}
+
+} // namespace post_local_exposure_tests_file

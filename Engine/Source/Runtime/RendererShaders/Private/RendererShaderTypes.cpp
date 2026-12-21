@@ -128,6 +128,9 @@ constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/CombineLut.rsf"
 constexpr char PostTonemapSource[] = "/Engine/Private/PostProcess/PostTonemap.rsf";
 constexpr char BloomDownsampleSource[] = "/Engine/Private/PostProcess/BloomDownsample.rsf";
 constexpr char BloomBlurSource[] = "/Engine/Private/PostProcess/BloomBlur.rsf";
+constexpr char LocalExposureGridSource[] = "/Engine/Private/PostProcess/LocalExposureGrid.rsf";
+constexpr char LocalExposureLogLuminanceSource[] =
+    "/Engine/Private/PostProcess/LocalExposureLogLuminance.rsf";
 constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
 constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
 constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
@@ -2185,12 +2188,17 @@ constexpr shader::ShaderTypeDesc TranslucentHoldoutComposeMsaaPixelDesc =
 // 후처리 사슬(29장 RS6a — 퍼뮤테이션 없음, 모든 형식)이다.
 constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
+// 노출 CS 둘은 지역 노출 상수 블록(51.4.3절 PP1c1)을 같이 읽는다.
 constexpr shader::ShaderParameterLayout EyeAdaptationLayouts[] = {
-    shader::ShaderParameterLayoutOf<EyeAdaptationConstants>()};
+    shader::ShaderParameterLayoutOf<EyeAdaptationConstants>(),
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
 constexpr shader::ShaderParameterLayout BasicEyeAdaptationLayouts[] = {
-    shader::ShaderParameterLayoutOf<BasicEyeAdaptationConstants>()};
-constexpr shader::ShaderParameterLayout PostExposureReadbackLayouts[] = {
-    shader::ShaderParameterLayoutOf<PostExposureReadbackConstants>()};
+    shader::ShaderParameterLayoutOf<BasicEyeAdaptationConstants>(),
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
+constexpr shader::ShaderParameterLayout LocalExposureGridLayouts[] = {
+    shader::ShaderParameterLayoutOf<LocalExposureGridConstants>()};
+constexpr shader::ShaderParameterLayout LocalExposureLogLuminanceLayouts[] = {
+    shader::ShaderParameterLayoutOf<LocalExposureLogLuminanceConstants>()};
 constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
     shader::ShaderParameterLayoutOf<CombineLutConstants>()};
 constexpr shader::ShaderParameterLayout PostTonemapLayouts[] = {
@@ -2226,9 +2234,17 @@ constexpr shader::ShaderTypeDesc EyeAdaptationComputeDesc =
 constexpr shader::ShaderTypeDesc BasicEyeAdaptationComputeDesc = MakePostChainType(
     BasicEyeAdaptationComputeType, BasicEyeAdaptationSource, "BasicEyeAdaptationCompute",
     shader::ShaderStageCompute, BasicEyeAdaptationLayouts);
+// readback 판 CS는 상수가 없다(51.4.3절 PP1c1 — 평균 지역 노출을 텍스처로 읽는다).
 constexpr shader::ShaderTypeDesc PostExposureReadbackComputeDesc = MakePostChainType(
     PostExposureReadbackComputeType, PostExposureReadbackSource, "PostExposureReadbackCompute",
-    shader::ShaderStageCompute, PostExposureReadbackLayouts);
+    shader::ShaderStageCompute, Span<const shader::ShaderParameterLayout>());
+constexpr shader::ShaderTypeDesc LocalExposureGridComputeDesc = MakePostChainType(
+    LocalExposureGridComputeType, LocalExposureGridSource, "LocalExposureGridCompute",
+    shader::ShaderStageCompute, LocalExposureGridLayouts);
+constexpr shader::ShaderTypeDesc LocalExposureLogLuminanceComputeDesc =
+    MakePostChainType(LocalExposureLogLuminanceComputeType, LocalExposureLogLuminanceSource,
+                      "LocalExposureLogLuminanceCompute", shader::ShaderStageCompute,
+                      LocalExposureLogLuminanceLayouts);
 constexpr shader::ShaderTypeDesc CombineLutComputeDesc =
     MakePostChainType(CombineLutComputeType, CombineLutSource, "CombineLutCompute",
                       shader::ShaderStageCompute, CombineLutLayouts);
@@ -2427,6 +2443,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &EyeAdaptationComputeDesc,
     &BasicEyeAdaptationComputeDesc,
     &PostExposureReadbackComputeDesc,
+    &LocalExposureGridComputeDesc,
+    &LocalExposureLogLuminanceComputeDesc,
     &CombineLutComputeDesc,
     &PostTonemapPixelDesc,
     &BloomDownsampleComputeDesc,

@@ -6,11 +6,16 @@
 // histogram bucket 0이면 × 흑 bucket 가중, 빈
 // subregion은 (0, 10⁻¹⁰)), group 합(XOR 나비 — 읽기와 쓰기 사이에 장벽을 둔다)의 비를 log 휘도로 되돌린 exp2가 평균
 // 장면 휘도다. thread 0이 적응 한 걸음(EyeAdaptationCommon.rsh)을 ExposureTarget(RGBA32Float 1×1)에 쓴다. 이력이 없으면
-// PreviousExposure를 읽지 않는다. 보정 커브가 켜져 있으면 CurveLut로 회색 보정을 곱한다(51.4.2절 PP1b3). CPU 참조는
-// Renderer/PostExposure.h BasicAverageLuminance다.
+// PreviousExposure를 읽지 않는다. 보정 커브가 켜져 있으면 CurveLut로 회색 보정을 곱한다(51.4.2절 PP1b3).
+// 평균 지역 노출(51.4.3절 PP1c1 — UE COMPUTE_AVERAGE_LOCAL_EXPOSURE)은 상수 블록 LocalExposure가 켜져 있을 때 모든 thread가
+// 같은 노출 한 걸음을 계산한 뒤(첫 나비 뒤 합이 모두 같다 — 장벽이 uniform 흐름 안에 있게) subregion마다 가중 없는 알파
+// 평균(빈 subregion은 (0, 10⁻¹⁰))의 log 휘도 + log2 노출을 밑으로 detail 0 지역 노출 × 개수, 개수를 두 번째 나비로 합쳐
+// exp2(합 ÷ 개수)를 AverageLocalExposureTarget(RGBA32Float 1×1, x)에 쓴다. 꺼져 있으면 1이다. CPU 참조는
+// Renderer/PostExposure.h BasicAverageLuminance·PostLocalExposure.h AverageLocalExposureBasic이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/BasicEyeAdaptationConstants.rsh"
 #include "/Engine/Private/PostProcess/EyeAdaptationCommon.rsh"
+#include "/Engine/Private/PostProcess/LocalExposureCommon.rsh"
 
 #define BASIC_GRID_SIDE 16
 // thread 하나가 맡는 세로 subregion 수와 group thread 수다.
@@ -28,21 +33,25 @@ Texture2D<float4> PreviousExposure;
 Texture2D<float4> CurveLut;
 Texture2D<float4> MeterMask;
 ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2D<float4> ExposureTarget;
+ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2D<float4> AverageLocalExposureTarget;
 
 groupshared float2 BasicValueWeight[BASIC_THREADS];
 
-float2 BasicSubRegion(uint2 subMin, uint2 subMax) {
+// (가중 합, 가중, 가중 없는 합, 개수)다.
+float4 BasicSubRegion(uint2 subMin, uint2 subMax) {
     if (subMax.x == subMin.x || subMax.y == subMin.y) {
-        return float2(0.0, BasicEmptyWeight);
+        return float4(0.0, BasicEmptyWeight, 0.0, BasicEmptyWeight);
     }
 
     const bool masked = BasicEyeAdaptation.curve.z > 0.5;
     const float2 inverseRect = 1.0 / float2(BasicEyeAdaptation.rect.xy);
     float value = 0.0;
     float weightTotal = 0.0;
+    float plain = 0.0;
     for (uint x = subMin.x; x < subMax.x; ++x) {
         float rowValue = 0.0;
         float rowWeight = 0.0;
+        float rowPlain = 0.0;
         for (uint y = subMin.y; y < subMax.y; ++y) {
             const float sample = BasicColor.Load(int3(int(x), int(y), 0)).w;
             const float maskWeight =
@@ -55,27 +64,21 @@ float2 BasicSubRegion(uint2 subMin, uint2 subMax) {
 
             rowValue += weight * sample;
             rowWeight += weight;
+            rowPlain += sample;
         }
 
         value += rowValue;
         weightTotal += rowWeight;
+        plain += rowPlain;
     }
 
-    return float2(value, max(weightTotal, BasicEmptyWeight));
+    const float count = float((subMax.x - subMin.x) * (subMax.y - subMin.y));
+    return float4(value, max(weightTotal, BasicEmptyWeight), plain, count);
 }
 
-[numthreads(BASIC_GRID_SIDE, BASIC_THREADS_Y, 1)]
-void BasicEyeAdaptationCompute(uint groupIndex : SV_GroupIndex, uint3 groupThreadId : SV_GroupThreadID) {
-    const uint2 size = BasicEyeAdaptation.rect.xy;
-    float2 regions = float2(0.0, 0.0);
-    for (uint row = 0; row < BASIC_ROWS_PER_THREAD; ++row) {
-        const uint2 cell = uint2(groupThreadId.x, groupThreadId.y * BASIC_ROWS_PER_THREAD + row);
-        const uint2 subMin = (size * cell) / BASIC_GRID_SIDE;
-        const uint2 subMax = (size * (cell + 1)) / BASIC_GRID_SIDE;
-        regions += BasicSubRegion(subMin, subMax);
-    }
-
-    BasicValueWeight[groupIndex] = regions;
+// group 합(XOR 나비 — 읽기와 쓰기 사이에 장벽을 둔다)이다. 모든 thread가 부르고 모두 0번 칸 합을 돌려준다.
+float2 BasicReduce(uint groupIndex, float2 value) {
+    BasicValueWeight[groupIndex] = value;
     GroupMemoryBarrierWithGroupSync();
     for (uint mask = 1; mask < BASIC_THREADS; mask <<= 1) {
         const float2 other = BasicValueWeight[groupIndex ^ mask];
@@ -84,16 +87,53 @@ void BasicEyeAdaptationCompute(uint groupIndex : SV_GroupIndex, uint3 groupThrea
         GroupMemoryBarrierWithGroupSync();
     }
 
-    if (groupIndex != 0) {
-        return;
+    const float2 total = BasicValueWeight[0];
+    GroupMemoryBarrierWithGroupSync();
+    return total;
+}
+
+[numthreads(BASIC_GRID_SIDE, BASIC_THREADS_Y, 1)]
+void BasicEyeAdaptationCompute(uint groupIndex : SV_GroupIndex, uint3 groupThreadId : SV_GroupThreadID) {
+    const uint2 size = BasicEyeAdaptation.rect.xy;
+    float2 regions = float2(0.0, 0.0);
+    float2 plain[BASIC_ROWS_PER_THREAD];
+    for (uint row = 0; row < BASIC_ROWS_PER_THREAD; ++row) {
+        const uint2 cell = uint2(groupThreadId.x, groupThreadId.y * BASIC_ROWS_PER_THREAD + row);
+        const uint2 subMin = (size * cell) / BASIC_GRID_SIDE;
+        const uint2 subMax = (size * (cell + 1)) / BASIC_GRID_SIDE;
+        const float4 region = BasicSubRegion(subMin, subMax);
+        regions += region.xy;
+        plain[row] = region.zw;
     }
 
-    const float2 total = BasicValueWeight[0];
-    const float logAverage = (total.x / total.y - BasicEyeAdaptation.histogram.y) / BasicEyeAdaptation.histogram.x;
+    const float2 total = BasicReduce(groupIndex, regions);
+    const float scale = BasicEyeAdaptation.histogram.x;
+    const float bias = BasicEyeAdaptation.histogram.y;
+    const float logAverage = (total.x / total.y - bias) / scale;
     const float average = exp2(logAverage);
     const float previousScale =
         BasicEyeAdaptation.control.w != 0.0 ? PreviousExposure.Load(int3(0, 0, 0)).x : 0.0;
     const float curveFactor = EyeAdaptationCurveFactor(CurveLut, average, BasicEyeAdaptation.curve);
-    ExposureTarget[uint2(0, 0)] = EyeAdaptationAdapt(average, previousScale, BasicEyeAdaptation.luminance,
-                                                     BasicEyeAdaptation.speed, BasicEyeAdaptation.control, curveFactor);
+    const float4 exposure = EyeAdaptationAdapt(average, previousScale, BasicEyeAdaptation.luminance,
+                                               BasicEyeAdaptation.speed, BasicEyeAdaptation.control, curveFactor);
+    float averageLocalExposure = 1.0;
+    if (LocalExposureEnabled()) {
+        const float logMiddleGrey = LocalExposureLogMiddleGrey(exposure.w);
+        const float logExposure = log2(exposure.x);
+        float2 local = float2(0.0, 0.0);
+        for (uint index = 0; index < BASIC_ROWS_PER_THREAD; ++index) {
+            const float base = (plain[index].x / plain[index].y - bias) / scale + logExposure;
+            const float logLocal = CalculateLogLocalExposure(base, base, logMiddleGrey, localExposureContrast.x,
+                                                             localExposureContrast.y, 0.0);
+            local += float2(logLocal, 1.0) * plain[index].y;
+        }
+
+        const float2 localTotal = BasicReduce(groupIndex, local);
+        averageLocalExposure = exp2(localTotal.x / localTotal.y);
+    }
+
+    if (groupIndex == 0) {
+        ExposureTarget[uint2(0, 0)] = exposure;
+        AverageLocalExposureTarget[uint2(0, 0)] = float4(averageLocalExposure, 0.0, 0.0, 0.0);
+    }
 }
