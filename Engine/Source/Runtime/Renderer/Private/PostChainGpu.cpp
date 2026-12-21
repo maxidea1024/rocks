@@ -31,6 +31,13 @@ namespace rocks::render {
 
 namespace {
 
+// 노출 휘도 가중 상수(xyz, w 0)다(51.4.6절 PP1f2 — UE EyeAdaptation_LuminanceWeights).
+shader::ShaderFloat4 ExposureWeightsConstant(const EyeAdaptationParameters& parameters) noexcept {
+    return {static_cast<float>(parameters.luminanceWeights[0]),
+            static_cast<float>(parameters.luminanceWeights[1]),
+            static_cast<float>(parameters.luminanceWeights[2]), 0.0f};
+}
+
 TraceScopeName PostHistogramPassName("Renderer.PostHistogram");
 TraceScopeName PostEmptyPassName("Renderer.PostEmpty");
 TraceScopeName EyeAdaptationPassName("Renderer.EyeAdaptation");
@@ -326,13 +333,13 @@ Result<GraphTexture> AddDownsample(RenderGraph& graph, const PostChainShaders& o
                                   oneOverPreExposure};
     dispatch.constants.luminance = {static_cast<float>(PostBloomLuminanceWeights[0]),
                                     static_cast<float>(PostBloomLuminanceWeights[1]),
-                                    static_cast<float>(PostBloomLuminanceWeights[2]),
-                                    static_cast<float>(ExposureLuminanceWeight)};
+                                    static_cast<float>(PostBloomLuminanceWeights[2]), 0.0f};
     if (step.logLuminance != nullptr) {
         dispatch.constants.logLuminance = {1.0f,
                                            static_cast<float>(step.logLuminance->histogramScale),
                                            static_cast<float>(step.logLuminance->histogramBias),
                                            static_cast<float>(step.logLuminance->luminanceMin)};
+        dispatch.constants.exposureWeights = ExposureWeightsConstant(*step.logLuminance);
     }
 
     if (auto added = AddBloomCompute(graph, *step.pass, dispatch); !added) {
@@ -604,9 +611,9 @@ Result<void> AddExposureFusion(RenderGraph& graph, const PostChainShaders& opene
         dispatch.constants.fusion = {settings.filmWhiteClip, step.targetLuminance,
                                      static_cast<float>(step.local->highlightContrast),
                                      static_cast<float>(step.local->shadowContrast)};
-        dispatch.constants.luminance = {static_cast<float>(ExposureLuminanceWeight),
-                                        static_cast<float>(step.eye->luminanceMin),
+        dispatch.constants.luminance = {0.0f, static_cast<float>(step.eye->luminanceMin),
                                         step.oneOverPreExposure, 0.0f};
+        dispatch.constants.exposureWeights = ExposureWeightsConstant(*step.eye);
         GraphPassAccesses accesses(graph);
         accesses.Texture(step.sceneColor, graphics::ResourceAccess::SrvCompute)
             .Texture(step.exposure, graphics::ResourceAccess::SrvCompute)
@@ -1449,8 +1456,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const EyeAdaptationParameters parameters =
-        ComputeEyeAdaptationParameters(settings, inputs.eyeAdaptation);
+    // 노출 선택에 직전 평균 장면 휘도를 더한다(51.4.6절 PP1f2 — LUT 끔 CPU 커브, UE
+    // GetLastAverageSceneLuminance).
+    EyeAdaptationOptions eyeOptions = inputs.eyeAdaptation;
+    eyeOptions.lastAverageSceneLuminance = static_cast<double>(inputs.lastAverageSceneLuminance);
+    const EyeAdaptationParameters parameters = ComputeEyeAdaptationParameters(settings, eyeOptions);
     const float oneOverPreExposure = 1.0f / inputs.preExposure;
     PostChainOutputs outputs;
     // TAA(29.9절 RS6d — UE PostProcessing.cpp:1107–1184 자리): 새 history가 그 뒤 사슬의 장면
@@ -1460,8 +1470,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     if (settings.antiAliasing == AntiAliasingMethod::TemporalAA) {
         // 외부 어댑터는 늘 출력 크기다(50.5절 UP1 — 고른 뒤 내장으로 돌아가도 jitter와 판이 맞게
         // UsesTemporalUpsampling).
-        const bool upsampling =
-            inputs.temporalAdapter != nullptr || UsesTemporalUpsampling(settings);
+        const bool upsampling = TemporalOutputAtOutputSize(true, UsesTemporalUpsampling(settings),
+                                                           inputs.temporalAdapter != nullptr);
         const IntVec2 temporalSize = upsampling ? outputSize : inputs.renderSize;
         TemporalUpscaler builtin(upsampling ? opened.temporal : opened.temporalMain, upsampling);
         Upscaler& upscaler = inputs.temporalAdapter != nullptr
@@ -1655,7 +1665,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     }
 
     // 지역 노출 bilateral grid(51.4.3절 PP1c1 — UE AddLocalExposurePass, 입력 half-res 장면 색).
-    const float exposureWeight = static_cast<float>(ExposureLuminanceWeight);
+    const shader::ShaderFloat4 exposureWeights = ExposureWeightsConstant(parameters);
     if (local.enabled) {
         auto grid = CreatePostTexture(
             graph, graphics::TextureDimension::Texture3D, static_cast<uint32>(local.gridTiles.x),
@@ -1684,7 +1694,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                         static_cast<float>(parameters.histogramBias),
                                         static_cast<float>(parameters.luminanceMin),
                                         oneOverPreExposure};
-        dispatch.constants.weights = {exposureWeight, exposureWeight, exposureWeight, 0.0f};
+        dispatch.constants.weights = exposureWeights;
         GraphPassAccesses accesses(graph);
         accesses.Texture(outputs.halfResSceneColor, graphics::ResourceAccess::SrvCompute)
             .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
@@ -1723,7 +1733,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         dispatch.constants.size = {static_cast<uint32>(size.x), static_cast<uint32>(size.y), 0, 0};
         dispatch.constants.histogram = {0.0f, 0.0f, static_cast<float>(parameters.luminanceMin),
                                         oneOverPreExposure};
-        dispatch.constants.weights = {exposureWeight, exposureWeight, exposureWeight, 0.0f};
+        dispatch.constants.weights = exposureWeights;
         GraphPassAccesses accesses(graph);
         accesses.Texture(dispatch.reads[0], graphics::ResourceAccess::SrvCompute)
             .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
@@ -1785,15 +1795,15 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                         static_cast<uint32>(outputs.blurredLogLuminanceSize.y)};
         localBlock.localExposureHistogram = {static_cast<float>(parameters.histogramScale),
                                              static_cast<float>(parameters.histogramBias),
-                                             static_cast<float>(parameters.luminanceMin),
-                                             exposureWeight};
+                                             static_cast<float>(parameters.luminanceMin), 0.0f};
+        localBlock.localExposureWeights = exposureWeights;
     } else if (local.fusion) {
         // Fusion(51.4.4절 PP1d)은 tone map만 블록을 읽는다(휘도 하한·가중과 방식).
         localBlock.localExposureMiddle = {0.0f, 0.0f, 0.0f, LocalExposureBlockFusion};
         localBlock.localExposureHistogram = {static_cast<float>(parameters.histogramScale),
                                              static_cast<float>(parameters.histogramBias),
-                                             static_cast<float>(parameters.luminanceMin),
-                                             exposureWeight};
+                                             static_cast<float>(parameters.luminanceMin), 0.0f};
+        localBlock.localExposureWeights = exposureWeights;
     }
 
     // tone map·setup이 읽는 지역 노출 자리(51.4.3절 PP1c2 — 없으면 빈 자리)다.
@@ -1813,7 +1823,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // IsCurveLUTUsed).
     const bool metered = !parameters.manual || histogramPass;
     const bool masked = !chain.meterMask.IsNull() && metered;
-    const bool curved = settings.autoExposureBiasCurve.present && parameters.curveAllowed;
+    const bool curved = parameters.curveLut;
     GraphTexture meterMask = chain.meterMask;
     if (!masked && metered) {
         auto empty = AddEmptyTexture(graph, 1, PostExposureFormat, "PostMeterMaskEmpty");
@@ -1824,40 +1834,44 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         meterMask = empty.Value();
     }
 
+    // 커브 LUT(51.4.6절 PP1f2 — UE IsCurveLUTUsed·CreateCurveLUT): 쓰지 않으면 흰 한 칸(UE
+    // WhiteDummy — 배율·치우침 0이라 셰이더가 늘 1을 읽는다).
     GraphTexture curveLut{};
-    if (curved) {
-        uint16 halves[ExposureCurveLutSize];
-        (void)BakeExposureCurveLut(settings.autoExposureBiasCurve, Span<uint16>(halves));
+    {
+        uint16 halves[ExposureCurveLutMaxSamples];
+        const Span<uint16> samples(halves, parameters.curveLutSamples);
+        if (curved) {
+            (void)BakeExposureCurveLut(settings.autoExposureBiasCurve, parameters.curveLutMinX,
+                                       parameters.curveLutMaxX, samples);
+        } else {
+            halves[0] = platform::PlatformMath::FloatToHalf(1.0f);
+        }
+
         graphics::TextureDesc lutDesc;
-        lutDesc.width = ExposureCurveLutSize;
+        lutDesc.width = parameters.curveLutSamples;
         lutDesc.height = 1;
         lutDesc.format = ExposureCurveLutFormat;
         lutDesc.usage = graphics::TextureUsage::Sampled;
-        auto lut = graph.CreateTexture(lutDesc, "PostExposureCurveLut");
+        auto lut = graph.CreateTexture(lutDesc,
+                                       curved ? "PostExposureCurveLut" : "PostExposureCurveWhite");
         if (!lut) {
             return Result<PostChainOutputs>::Failure(lut.Error());
         }
 
-        if (auto uploaded = graph.UploadTexture(
-                lut.Value(), 0,
-                Span<const uint8>(reinterpret_cast<const uint8*>(halves), sizeof(halves)));
+        if (auto uploaded =
+                graph.UploadTexture(lut.Value(), 0,
+                                    Span<const uint8>(reinterpret_cast<const uint8*>(halves),
+                                                      samples.Size() * sizeof(uint16)));
             !uploaded) {
             return Result<PostChainOutputs>::Failure(uploaded.Error());
         }
 
         curveLut = lut.Value();
-    } else {
-        auto empty = AddEmptyTexture(graph, 1, PostExposureFormat, "PostExposureCurveEmpty");
-        if (!empty) {
-            return Result<PostChainOutputs>::Failure(empty.Error());
-        }
-
-        curveLut = empty.Value();
     }
 
-    const float curveConstants[4] = {curved ? 1.0f : 0.0f,
-                                     static_cast<float>(1.0 / parameters.luminanceMax),
-                                     masked ? 1.0f : 0.0f, 0.0f};
+    const float curveConstants[4] = {
+        static_cast<float>(parameters.curveLutScale), static_cast<float>(parameters.curveLutBias),
+        static_cast<float>(1.0 / parameters.luminanceMax), masked ? 1.0f : 0.0f};
 
     // histogram(PC6 — 입력은 half-res 장면 색, UE PostProcessing.cpp:1380): 수동·Basic 노출은
     // 읽지 않으므로 빈 행 하나다(HDR 가시화가 켜면 만든다 — 51.4.5절 PP1e3).
@@ -1902,8 +1916,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                         static_cast<float>(parameters.histogramBias),
                                         static_cast<float>(parameters.luminanceMin),
                                         oneOverPreExposure};
-        const float weight = static_cast<float>(ExposureLuminanceWeight);
-        dispatch.constants.weights = {weight, weight, weight,
+        dispatch.constants.weights = {exposureWeights.x, exposureWeights.y, exposureWeights.z,
                                       static_cast<float>(parameters.blackBucketInfluence)};
         dispatch.constants.area = {
             1.0f / (static_cast<float>(halfSize.x) * static_cast<float>(halfSize.y)), 0.0f, 0.0f,
@@ -2029,10 +2042,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         dispatch.constants.histogram = {static_cast<float>(parameters.histogramScale),
                                         static_cast<float>(parameters.histogramBias),
                                         static_cast<float>(parameters.blackBucketInfluence), 0.0f};
-        dispatch.constants.luminance = {static_cast<float>(parameters.minAverageLuminance),
-                                        static_cast<float>(parameters.maxAverageLuminance),
-                                        static_cast<float>(parameters.compensation),
-                                        chain.deltaTime};
+        dispatch.constants.luminance = {
+            static_cast<float>(parameters.minAverageLuminance),
+            static_cast<float>(parameters.maxAverageLuminance),
+            static_cast<float>(parameters.compensation * parameters.compensationCurve),
+            chain.deltaTime};
         dispatch.constants.speed = {static_cast<float>(parameters.speedUp),
                                     static_cast<float>(parameters.speedDown),
                                     static_cast<float>(parameters.exponentialUpM),
@@ -2080,10 +2094,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                         static_cast<float>(parameters.histogramBias),
                                         static_cast<float>(parameters.lowPercent),
                                         static_cast<float>(parameters.highPercent)};
-        dispatch.constants.luminance = {static_cast<float>(parameters.minAverageLuminance),
-                                        static_cast<float>(parameters.maxAverageLuminance),
-                                        static_cast<float>(parameters.compensation),
-                                        chain.deltaTime};
+        dispatch.constants.luminance = {
+            static_cast<float>(parameters.minAverageLuminance),
+            static_cast<float>(parameters.maxAverageLuminance),
+            static_cast<float>(parameters.compensation * parameters.compensationCurve),
+            chain.deltaTime};
         dispatch.constants.speed = {static_cast<float>(parameters.speedUp),
                                     static_cast<float>(parameters.speedDown),
                                     static_cast<float>(parameters.exponentialUpM),
@@ -2092,7 +2107,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                       force ? 1.0f : 0.0f, parameters.manual ? 1.0f : 0.0f,
                                       hasHistory ? 1.0f : 0.0f};
         dispatch.constants.rows = {outputs.histogramRows, 0, 0, 0};
-        dispatch.constants.curve = {curveConstants[0], curveConstants[1], 0.0f, 0.0f};
+        dispatch.constants.curve = {curveConstants[0], curveConstants[1], curveConstants[2], 0.0f};
         GraphPassAccesses accesses(graph);
         accesses.Texture(outputs.histogram, graphics::ResourceAccess::SrvCompute)
             .Texture(previous, graphics::ResourceAccess::SrvCompute)
@@ -2494,7 +2509,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                   static_cast<float>(parameters.maxAverageLuminance)};
         hdrConstants.film = {settings.filmSlope, settings.filmToe, settings.filmShoulder,
                              settings.filmBlackClip};
-        hdrConstants.tone = {settings.filmWhiteClip, exposureWeight, 0.0f, 0.0f};
+        hdrConstants.tone = {settings.filmWhiteClip, exposureWeights.x, exposureWeights.y,
+                             exposureWeights.z};
         const GraphTexture hdrReads[] = {current, chain.sceneColor, outputs.exposure,
                                          outputs.visualizeHdrHistogram, miniFont};
         const uint32 hdrSlots[] = {opened.visualizeHdrLdrSlot, opened.visualizeHdrSceneSlot,
@@ -2535,6 +2551,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         labelInputs.settings = &settings;
         labelInputs.eye = &parameters;
         labelInputs.lastAverageSceneLuminance = chain.lastAverageSceneLuminance;
+        labelInputs.extendLuminanceRange = inputs.eyeAdaptation.extendLuminanceRange;
         labelInputs.preExposure = chain.preExposure;
         labelInputs.illuminanceMeter = chain.illuminanceMeter;
         PostCanvasText labels;
@@ -2620,8 +2637,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                         static_cast<uint32>(outputs.blurredLogLuminanceSize.y)};
         step.block.localExposureHistogram = {static_cast<float>(parameters.histogramScale),
                                              static_cast<float>(parameters.histogramBias),
-                                             static_cast<float>(parameters.luminanceMin),
-                                             exposureWeight};
+                                             static_cast<float>(parameters.luminanceMin), 0.0f};
+        step.block.localExposureWeights = exposureWeights;
         const bool visualizeInvert =
             invertAlpha && lastStage == PostChainStage::VisualizeLocalExposure;
         const LocalExposureVisualizationMode mode =

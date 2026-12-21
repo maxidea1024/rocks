@@ -123,6 +123,46 @@ TEST(Renderer_VisualizeHdrLabels) {
         HdrFindLine(canvas, StringView("Illuminance meter - not available with Forward Shading")) <
         canvas.Lines().Size());
 
+    // 확장 끔(PP1f1 리뷰 S1-1 — UE LuminanceToEV100·Log2ToEV100): 밝기 0.05–4 cd/m²는
+    // log2(휘도 ÷ 1), histogram −8–4는 log2 휘도 − log2 1 그대로다. 렌즈 0.65라도 끄면
+    // LuminanceMax는 1이다.
+    render::PostSettings luminance;
+    luminance.exposureMinEv100 = 0.05f;
+    luminance.exposureMaxEv100 = 4.0f;
+    luminance.histogramLogMin = -8.0f;
+    luminance.histogramLogMax = 4.0f;
+    render::EyeAdaptationOptions narrow;
+    narrow.extendLuminanceRange = false;
+    narrow.lensAttenuation = 0.65;
+    const render::EyeAdaptationParameters narrowEye =
+        render::ComputeEyeAdaptationParameters(luminance, narrow);
+    inputs.settings = &luminance;
+    inputs.eye = &narrowEye;
+    inputs.extendLuminanceRange = false;
+    canvas.Clear();
+    REQUIRE(render::AddVisualizeHdrLabels(canvas, HdrOutput, inputs) ==
+            HdrLinesWithoutIlluminance + 1);
+    CHECK(HdrLineIs(canvas, 6, StringView("-4.3 .. 2.0")));
+    CHECK(HdrFindLine(canvas, StringView("-8.0 .. 4.0")) < canvas.Lines().Size());
+    const usize narrowMeter = HdrFindLine(canvas, StringView("Luminance meter"));
+    REQUIRE(narrowMeter + 5 < canvas.Lines().Size());
+    CHECK(HdrLineIs(canvas, narrowMeter + 1, StringView("-8")));
+    CHECK(HdrLineIs(canvas, narrowMeter + 5, StringView("4")));
+
+    // 확장이면 렌즈 0.65의 눈금은 설정 값 그대로다(LuminanceMax 1.2와 무관).
+    render::EyeAdaptationOptions lens;
+    lens.lensAttenuation = 0.65;
+    const render::EyeAdaptationParameters lensEye =
+        render::ComputeEyeAdaptationParameters(settings, lens);
+    inputs.settings = &settings;
+    inputs.eye = &lensEye;
+    inputs.extendLuminanceRange = true;
+    canvas.Clear();
+    REQUIRE(render::AddVisualizeHdrLabels(canvas, HdrOutput, inputs) ==
+            HdrLinesWithoutIlluminance + 1);
+    CHECK(HdrLineIs(canvas, 6, StringView("-10.0 .. 20.0")));
+    CHECK(HdrFindLine(canvas, StringView("-8.0 .. 16.0")) < canvas.Lines().Size());
+
     inputs.settings = nullptr;
     canvas.Clear();
     CHECK(render::AddVisualizeHdrLabels(canvas, HdrOutput, inputs) == 0);

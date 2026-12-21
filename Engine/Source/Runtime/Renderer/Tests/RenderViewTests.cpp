@@ -1003,11 +1003,7 @@ TEST(Renderer_HzbSizeFollowsUe) {
     CHECK(render::HzbMipCountFor(IntVec2(1, 1)) == 1);
 }
 
-// 시험 10b(42.5a절 RN6a): 보기 모드의 파생값이다. Lit·DetailLighting·LightingOnly·Reflections는
-// lighting·postProcessing 켬이고 post를 바꾸지 않는다. Unlit·Wireframe은 둘 다 끄고 AO·SSR·GI와
-// AA·bloom·sharpen·vignette·dither·자동 노출·물리 카메라 노출을 끈다. 모르는 값은 거부하고 View
-// 상수 viewMode는 enum 값이다.
-// MakeRenderView가 노출 선택을 채우고 결정된 방식을 쓴다(51.4.6절 PP1f1 — 설정은 기본값).
+// MakeRenderView가 노출 선택을 채우고 결정된 방식을 쓴다(51.4.6절 PP1f1·개정 549).
 TEST(RenderView_FillsEyeAdaptationOptions) {
     ViewDesc desc = PerspectiveView();
     desc.post.exposureMethod = render::AutoExposureMethod::Basic;
@@ -1030,8 +1026,63 @@ TEST(RenderView_FillsEyeAdaptationOptions) {
     view = render::MakeRenderView(desc).Value();
     CHECK(view.eyeAdaptation.fixedExposure && view.eyeAdaptation.fixedEv100 == 2.5f);
     CHECK(view.post.exposureMethod == render::AutoExposureMethod::Basic);
+
+    // 호스트 노출 설정(ViewDesc::exposureSettings — 개정 549)이 선택과 결정된 방식으로 간다.
+    desc = PerspectiveView();
+    desc.post.exposureMethod = render::AutoExposureMethod::Histogram;
+    desc.exposureSettings.quality = 0;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(!view.eyeAdaptation.showFlag);
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Manual);
+    desc.exposureSettings.quality = render::ExposureDefaultQuality;
+    desc.exposureSettings.methodOverride = render::ExposureOverrideBasic;
+    desc.exposureSettings.lensAttenuation = 0.65f;
+    desc.exposureSettings.blackHistogramBucketInfluence = 0.25f;
+    desc.exposureSettings.exponentialTransitionDistance = 3.0f;
+    desc.exposureSettings.extendLuminanceRange = false;
+    desc.exposureSettings.luminanceMethod = render::ExposureLuminanceMethodNtsc;
+    desc.exposureSettings.curveLut = false;
+    desc.exposureSettings.curveLutSamples = 16;
+    desc.exposureSettings.curveLutMinX = -5.0f;
+    desc.exposureSettings.curveLutMaxX = 15.0f;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Basic);
+    CHECK(view.eyeAdaptation.methodOverride == render::ExposureOverrideBasic);
+    CHECK(view.eyeAdaptation.lensAttenuation == 0.65f);
+    CHECK(view.eyeAdaptation.blackBucketInfluence == 0.25f);
+    CHECK(view.eyeAdaptation.transitionDistance == 3.0f);
+    CHECK(!view.eyeAdaptation.extendLuminanceRange);
+    CHECK(view.eyeAdaptation.luminanceMethod == render::ExposureLuminanceMethodNtsc);
+    CHECK(!view.eyeAdaptation.curveLut && view.eyeAdaptation.curveLutSamples == 16);
+    CHECK(view.eyeAdaptation.curveLutMinX == -5.0 && view.eyeAdaptation.curveLutMaxX == 15.0);
+    // PostProcessing 끔(Unlit)은 override가 있어도 수동이다(리뷰 S3-1).
+    desc.viewMode = render::RenderViewMode::Unlit;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Manual);
+    CHECK(view.eyeAdaptation.debugView);
+
+    // 범위 밖 노출 설정은 거부한다(CVar 범위와 같다).
+    const auto rejects = [](void (*mutate)(render::ViewExposureSettings&)) noexcept {
+        ViewDesc bad = PerspectiveView();
+        mutate(bad.exposureSettings);
+        return render::ValidateViewDesc(bad) != nullptr;
+    };
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept { s.methodOverride = 4; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept { s.quality = -1; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept { s.lensAttenuation = -0.1f; }));
+    CHECK(rejects(
+        [](render::ViewExposureSettings& s) noexcept { s.exponentialTransitionDistance = 0.0f; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept { s.luminanceMethod = 3; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept { s.curveLutSamples = 0; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept {
+        s.curveLutMaxX = NumericLimits<float>::Max() * 2.0f;
+    }));
 }
 
+// 시험 10b(42.5a절 RN6a): 보기 모드의 파생값이다. Lit·DetailLighting·LightingOnly·Reflections는
+// lighting·postProcessing 켬이고 post를 바꾸지 않는다. Unlit·Wireframe은 둘 다 끄고 AO·SSR·GI와
+// AA·bloom·sharpen·vignette·dither·자동 노출·물리 카메라 노출을 끈다. 모르는 값은 거부하고 View
+// 상수 viewMode는 enum 값이다.
 TEST(RenderView_ViewModeDerivesLightingAndPost) {
     ViewDesc desc = PerspectiveView();
     desc.post.ambientOcclusionIntensity = 0.5f;

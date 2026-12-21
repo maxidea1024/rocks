@@ -2287,7 +2287,8 @@ struct alignas(16) EyeAdaptationConstants {
     shader::ShaderFloat4 control;
     // histogram 행 수(나머지 0)다.
     shader::ShaderUint4 rows;
-    // 보정 커브 켬(0·1 — 51.4.2절 PP1b3), 1 ÷ LuminanceMax(나머지 0)다.
+    // 보정 커브 LUT texel 배율·치우침(51.4.6절 PP1f2 — 쓰지 않으면 0·0과 흰 LUT), 1 ÷ LuminanceMax,
+    // 0이다.
     shader::ShaderFloat4 curve;
 };
 
@@ -2305,7 +2306,8 @@ struct alignas(16) BasicEyeAdaptationConstants {
     shader::ShaderFloat4 control;
     // 사슬 마지막 단 사각형 폭·높이(원점 — 나머지 0)다.
     shader::ShaderUint4 rect;
-    // 보정 커브 켬(0·1), 1 ÷ LuminanceMax, 미터링 mask 켬(0·1 — 51.4.2절 PP1b3), 0이다.
+    // 보정 커브 LUT texel 배율·치우침(51.4.6절 PP1f2), 1 ÷ LuminanceMax, 미터링 mask 켬(0·1
+    // — 51.4.2절 PP1b3)이다.
     shader::ShaderFloat4 curve;
 };
 
@@ -2413,7 +2415,7 @@ struct alignas(16) VisualizeHdrConstants {
     shader::ShaderFloat4 luminance;
     // film slope, toe, shoulder, blackClip이다.
     shader::ShaderFloat4 film;
-    // film whiteClip, 노출 휘도 가중(UE EyeAdaptation_LuminanceWeights — RGB 균등)(나머지 0)이다.
+    // film whiteClip, 노출 휘도 가중 rgb(UE EyeAdaptation_LuminanceWeights — 51.4.6절 PP1f2)다.
     shader::ShaderFloat4 tone;
 };
 
@@ -2469,7 +2471,7 @@ struct alignas(16) PostTemporalAAConstants {
     shader::ShaderFloat4 history;
 };
 
-// bloom 축소 CS의 dispatch별 상수다(80 byte, Renderer 29.7절 RS6b — 셰이더는
+// bloom 축소 CS의 dispatch별 상수다(96 byte, Renderer 29.7절 RS6b — 셰이더는
 // BloomDownsample.<멤버>). half-res 장면 색은 SceneColor view 사각형에서 표본 하나, 사슬 단은 앞
 // 단에서 고품질 넷, bloom setup은 같은 크기 Load + threshold다(51.4.2절 PP1b1).
 ROCKS_SHADER_PARAMETERS(Name = "BloomDownsample", RootConstants)
@@ -2481,10 +2483,13 @@ struct alignas(16) BloomDownsampleConstants {
     // 갈래(0 bilinear 하나, 1 넷 평균, 2 Load — BloomDownsampleMode), threshold 있음(0·1),
     // threshold, 1 ÷ preExposure다.
     shader::ShaderFloat4 control;
-    // bloom 휘도 가중 rgb와 노출 휘도 가중(RGB 균등 — Basic 노출 알파)이다.
+    // bloom 휘도 가중 rgb(나머지 0)다.
     shader::ShaderFloat4 luminance;
     // Basic 노출 log 휘도 알파(51.4.2절 PP1b2): 켬(0·1), histogram scale·bias, 휘도 하한이다.
     shader::ShaderFloat4 logLuminance;
+    // 노출 휘도 가중 rgb(Basic 노출 알파 — 51.4.6절 PP1f2 UE EyeAdaptation_LuminanceWeights, 나머지
+    // 0)다.
+    shader::ShaderFloat4 exposureWeights;
 };
 
 // bloom blur CS의 dispatch별 상수다(80 byte, Renderer 29.7절 RS6b — 셰이더는 BloomBlur.<멤버>).
@@ -2502,7 +2507,7 @@ struct alignas(16) BloomBlurConstants {
     shader::ShaderFloat4 additive;
 };
 
-// 지역 노출 파라미터 상수 블록이다(80 byte, Renderer 51.4.3절 PP1c — UE FLocalExposureParameters,
+// 지역 노출 파라미터 상수 블록이다(96 byte, Renderer 51.4.3절 PP1c — UE FLocalExposureParameters,
 // 생성 HLSL /Engine/Generated/RendererShaders/LocalExposureConstants.rsh). root constant가 아니라
 // 멤버가 셰이더 전역 이름이다(그래서 localExposure 접두). 노출 CS 둘(PP1c1)·tone map·bloom
 // setup(PP1c2)이 pass 안에서 SetConstantData로 묶는다. Renderer/PostLocalExposure.h 파라미터로
@@ -2518,9 +2523,11 @@ struct alignas(16) LocalExposureConstants {
     shader::ShaderFloat4 localExposureThreshold;
     // grid 타일 x·y, blurred 폭·높이(blurred가 없으면 0 — 셰이더가 0을 쓴다)다.
     shader::ShaderUint4 localExposureGrid;
-    // histogram scale·bias, LuminanceMin, 노출 휘도 가중이다(tone map·bloom setup이 grid 깊이와
-    // 휘도를 계산한다 — 51.4.3절 PP1c2 개정 530).
+    // histogram scale·bias, LuminanceMin, 0이다(tone map·bloom setup이 grid 깊이와 휘도를 계산한다
+    // — 51.4.3절 PP1c2 개정 530).
     shader::ShaderFloat4 localExposureHistogram;
+    // 노출 휘도 가중 rgb(51.4.6절 PP1f2 — UE EyeAdaptation_LuminanceWeights, 나머지 0)다.
+    shader::ShaderFloat4 localExposureWeights;
 };
 
 // 지역 노출 grid CS의 dispatch별 상수다(48 byte, Renderer 51.4.3절 PP1c1 — 셰이더는
@@ -2547,7 +2554,7 @@ struct alignas(16) LocalExposureLogLuminanceConstants {
     shader::ShaderFloat4 weights;
 };
 
-// exposure fusion setup CS의 dispatch별 상수다(64 byte, Renderer 51.4.4절 PP1d — 셰이더는
+// exposure fusion setup CS의 dispatch별 상수다(80 byte, Renderer 51.4.4절 PP1d — 셰이더는
 // LocalExposureFusionSetup.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "LocalExposureFusionSetup", RootConstants)
 struct alignas(16) LocalExposureFusionSetupConstants {
@@ -2557,8 +2564,10 @@ struct alignas(16) LocalExposureFusionSetupConstants {
     shader::ShaderFloat4 film;
     // film whiteClip, 목표 휘도(CVar), highlight·shadow 노출 배율이다.
     shader::ShaderFloat4 fusion;
-    // 노출 휘도 가중, LuminanceMin, 1 ÷ preExposure, 0이다.
+    // 0, LuminanceMin, 1 ÷ preExposure, 0이다.
     shader::ShaderFloat4 luminance;
+    // 노출 휘도 가중 rgb(51.4.6절 PP1f2, 나머지 0)다.
+    shader::ShaderFloat4 exposureWeights;
 };
 
 // exposure fusion 섞기 CS의 dispatch별 상수다(32 byte, Renderer 51.4.4절 PP1d — 셰이더는

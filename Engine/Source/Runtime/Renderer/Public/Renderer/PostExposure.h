@@ -40,8 +40,15 @@ inline constexpr double ExposureMinPercent = 1.0;
 inline constexpr double ExposureMaxPercent = 99.0;
 // 백분율이 이만큼 가까우면 평균이 1이다(UE 특례 — 0.0001).
 inline constexpr double ExposurePercentEqualEpsilon = 0.0001;
-// 휘도 가중(UE r.AutoExposure.LuminanceMethod 0 — RGB 균등)이다.
-inline constexpr double ExposureLuminanceWeight = 1.0 / 3.0;
+// 노출 휘도 가중 방식(51.4.6절 PP1f2 — UE r.AutoExposure.LuminanceMethod)이다: 0 RGB 균등, 1 NTSC,
+// 2 작업 색 공간(Rocks는 sRGB 고정 — Rec.709 계수).
+inline constexpr int32 ExposureLuminanceMethodUniform = 0;
+inline constexpr int32 ExposureLuminanceMethodNtsc = 1;
+inline constexpr int32 ExposureLuminanceMethodWorkingColorSpace = 2;
+inline constexpr double ExposureUniformLuminanceWeight = 1.0 / 3.0;
+inline constexpr double ExposureNtscLuminanceWeights[3] = {0.3, 0.59, 0.11};
+inline constexpr double ExposureRec709LuminanceWeights[3] = {0.2126390059, 0.7151686788,
+                                                             0.0721923154};
 // Basic 노출(51.4.2절 PP1b2 — UE AEM_Basic)의 상수다: 휘도 하한(UE LuminanceMin 0.0001), 사슬 첫
 // 축소 pass가 알파에 넣는 log2 휘도 범위(UE BasicEyeAdaptationSetupPS clamp −10·20), subregion 격자
 // 한 변(UE TGSIZE 16), 가중 하한(UE max(AdaptationWeightTexture, 0.05)), 빈 subregion 가중(UE
@@ -53,10 +60,11 @@ inline constexpr uint32 ExposureBasicGridSide = 16;
 inline constexpr double ExposureBasicMinWeight = 0.05;
 inline constexpr double ExposureBasicEmptyWeight = 0.0000000001;
 // 노출 보정 커브 LUT(51.4.2절 PP1b3 — UE r.EyeAdaptation.ExposureCompensationCurveLUT.NumSamples·
-// MinX·MaxX 기본)다: 표본 수와 x(평균 장면 EV100) 범위.
+// MinX·MaxX 기본)다: 표본 수와 x(평균 장면 EV100) 범위, 표본 수 상한(51.4.6절 PP1f2 — Rocks 값).
 inline constexpr uint32 ExposureCurveLutSize = 64;
 inline constexpr double ExposureCurveLutMinEv = -10.0;
 inline constexpr double ExposureCurveLutMaxEv = 20.0;
+inline constexpr int32 ExposureCurveLutMaxSamples = 4096;
 // view 노출 선택(51.4.6절 PP1f1)의 기본값과 범위다: 방식 override 없음(UE
 // r.EyeAdaptation.MethodOverride −1), 품질(UE r.EyeAdaptationQuality 2), 고정 노출 EV100(UE
 // FExposureSettings::FixedEV100 1), 렌즈 감쇠 하한(UE Max(감쇠, .01)), 지수 전환 거리 하한(UE는 0을
@@ -98,6 +106,15 @@ struct EyeAdaptationOptions {
     double lensAttenuation = ExposureLensAttenuation;
     double blackBucketInfluence = ExposureBlackBucketInfluence;
     double transitionDistance = ExposureExponentialTransitionDistance;
+    // 휘도 가중 방식(51.4.6절 PP1f2 — UE r.AutoExposure.LuminanceMethod)이다.
+    int32 luminanceMethod = ExposureLuminanceMethodUniform;
+    // 보정 커브 LUT(UE r.EyeAdaptation.ExposureCompensationCurveLUT·NumSamples·MinX·MaxX)다. 끄면
+    // 커브는 CPU에서 직전 평균 장면 휘도로 읽는다(lastAverageSceneLuminance — 사슬이 채운다).
+    bool curveLut = true;
+    int32 curveLutSamples = static_cast<int32>(ExposureCurveLutSize);
+    double curveLutMinX = ExposureCurveLutMinEv;
+    double curveLutMaxX = ExposureCurveLutMaxEv;
+    double lastAverageSceneLuminance = 0.0;
 };
 
 // 노출 미터링 mask의 CPU 값이다(51.4.2절 PP1b3 — mip 0 x 채널, 행 우선 width × height). values가
@@ -139,6 +156,20 @@ struct EyeAdaptationParameters {
     double blackBucketInfluence = ExposureBlackBucketInfluence;
     // 보정 커브를 쓸 수 있는가다(UE IsCurveLUTUsed의 view 몫 — 디버그 보기·고정 노출이면 거짓).
     bool curveAllowed = true;
+    // 휘도 가중(51.4.6절 PP1f2 — UE LuminanceWeights)이다.
+    double luminanceWeights[3] = {ExposureUniformLuminanceWeight, ExposureUniformLuminanceWeight,
+                                  ExposureUniformLuminanceWeight};
+    // 커브 LUT를 쓰는가(UE IsCurveLUTUsed — 커브 있음 ∧ CVar 켬 ∧ curveAllowed), LUT 표본 수와
+    // texel 위치 = EV × curveLutScale + curveLutBias(쓰지 않으면 1 · 0 · 0 — 흰 LUT 한 칸)다.
+    bool curveLut = false;
+    uint32 curveLutSamples = 1;
+    double curveLutMinX = ExposureCurveLutMinEv;
+    double curveLutMaxX = ExposureCurveLutMaxEv;
+    double curveLutScale = 0.0;
+    double curveLutBias = 0.0;
+    // LUT 밖 커브 보정(UE ExposureCompensationCurve — LUT를 쓰면 1, 아니면 직전 평균 장면 휘도의
+    // CPU 커브 값; 디버그·고정·show flag 끔이면 1)이다.
+    double compensationCurve = 1.0;
 };
 
 // 노출 한 걸음 결과다(UE EyeAdaptationBuffer[0] — GPU 노출 텍스처 RGBA와 같은 순서).
@@ -198,20 +229,37 @@ ROCKS_RENDERER_API double BasicAverageLuminance(Span<const double> alpha, int32 
 ROCKS_RENDERER_API double MeterMaskWeight(const ExposureMeterMask& mask, double u,
                                           double v) noexcept;
 
-// 노출 보정 커브 LUT를 굽는다(UE CreateCurveLUT): 표본 i = 2^EvaluatePostCurve(−10 + 30 × i ÷ 63,
-// 0)를 half bit로 out(ExposureCurveLutSize 칸)에 쓴다. out 크기가 다르면 아무것도 쓰지 않고
-// 거짓이다.
+// 휘도 가중 방식의 가중이다(51.4.6절 PP1f2 — UE :725–741). 범위 밖 방식은 균등이다(CVar 범위가
+// 막는다).
+ROCKS_RENDERER_API void ExposureLuminanceWeights(int32 method, double (&out)[3]) noexcept;
+
+// 노출 보정 커브 LUT를 굽는다(UE CreateCurveLUT): 표본 i = half(2^EvaluatePostCurve(minX + (maxX −
+// minX) ÷ (n − 1) × i, 0)), n = out 크기(1이면 x = minX — UE는 NaN, 이름 있는 차이). out이 비면
+// 거짓이다. 한 인자 판은 기본 배치(64, −10, 20)다.
+ROCKS_RENDERER_API bool BakeExposureCurveLut(const PostCurve& curve, double minX, double maxX,
+                                             Span<uint16> out) noexcept;
 ROCKS_RENDERER_API bool BakeExposureCurveLut(const PostCurve& curve, Span<uint16> out) noexcept;
 
-// 노출 보정 커브 배율이다(UE EyeAdaptationCommon :175–177): EV = log2(평균 ÷ 0.18 ÷ LuminanceMax)를
-// texel 좌표 (EV + 10) × 63 ÷ 30으로 바꿔 [0, 63]로 자른 두 칸(half bit LUT)을 선형 보간한다. lut이
-// 비면 1이다.
+// LUT texel 배율·치우침이다(51.4.6절 PP1f2): 배율 = (n − 1) ÷ (maxX − minX), 치우침 = −minX × 배율
+// (UE GetExposureCompensationCurveLUTScaleBias의 texel 공간 꼴). maxX ≤ minX면 둘 다 0이다(위치 0).
+ROCKS_RENDERER_API void ExposureCurveLutScaleBias(uint32 samples, double minX, double maxX,
+                                                  double& scale, double& bias) noexcept;
+
+// 노출 보정 커브 배율이다(UE EyeAdaptationCommon :175–177): EV = log2(평균 ÷ 0.18 ÷ LuminanceMax)의
+// texel 위치 EV × curveLutScale + curveLutBias를 [0, n − 1]로 자른 두 칸(half bit LUT)을 선형
+// 보간한다. lut이 비면 1이다.
 ROCKS_RENDERER_API double ExposureCurveFactor(Span<const uint16> lut, double averageLuminance,
                                               const EyeAdaptationParameters& parameters) noexcept;
 
+// LUT 밖 커브 보정이다(UE GetAutoExposureCompensationFromCurve): 직전 평균 장면 휘도 L > 0이면
+// 2^curve(log2(L ÷ luminanceMax) + log2(1 ÷ 0.18)), 아니면 1(커브가 없어도 1).
+ROCKS_RENDERER_API double ExposureCompensationFromCurve(const PostCurve& curve,
+                                                        double lastAverageSceneLuminance,
+                                                        double luminanceMax) noexcept;
+
 // 적응 한 걸음이다(UE EyeAdaptationCommon·ComputeEyeAdaptation). previousExposureScale은 직전 결과
 // exposureScale(0이면 1로 본다), forceTarget이면 바로 목표다(cut·이력 없음 — 설정 몫은
-// alwaysForceTarget).
+// alwaysForceTarget). 회색 보정 = compensation × compensationCurve × curveFactor(LUT 값)다.
 ROCKS_RENDERER_API EyeAdaptationResult EyeAdaptationStep(double averageLuminance,
                                                          double previousExposureScale,
                                                          double deltaTime, bool forceTarget,

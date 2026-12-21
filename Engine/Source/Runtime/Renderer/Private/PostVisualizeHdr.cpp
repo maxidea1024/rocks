@@ -71,11 +71,20 @@ uint32 AddVisualizeHdrLabels(PostCanvasText& canvas, IntVec2 outputSize,
     }
 
     {
-        // Rocks 밝기 설정은 늘 EV100이다(UE 확장 휘도 범위 갈래).
+        // 확장이면 밝기 설정이 EV100이고, 끄면 휘도라 log2(휘도 ÷ LuminanceMax)로 찍는다(UE
+        // LuminanceToEV100).
+        float minBrightness = settings.exposureMinEv100;
+        float maxBrightness = settings.exposureMaxEv100;
+        if (!inputs.extendLuminanceRange) {
+            minBrightness = static_cast<float>(
+                platform::PlatformMath::Log2(static_cast<double>(minBrightness / luminanceMax)));
+            maxBrightness = static_cast<float>(
+                platform::PlatformMath::Log2(static_cast<double>(maxBrightness / luminanceMax)));
+        }
+
         FixedStringBuilder line{Span<char>(storage)};
-        const bool formatted = line.TryAppendFormat("{:.1f} .. {:.1f}", settings.exposureMinEv100,
-                                                    settings.exposureMaxEv100)
-                                   .IsOk();
+        const bool formatted =
+            line.TryAppendFormat("{:.1f} .. {:.1f}", minBrightness, maxBrightness).IsOk();
         count(
             AddHdrLabelText(canvas, x, y += VisualizeHdrLabelStep, "EV100 Min/Max", HdrLabelWhite));
         count(AddHdrLabelLine(canvas, column, y, line, formatted, HdrLabelBlue));
@@ -144,7 +153,12 @@ uint32 AddVisualizeHdrLabels(PostCanvasText& canvas, IntVec2 outputSize,
         exposureBias += curveExposureBias;
     }
 
-    // histogram 아래 EV100 눈금(UE — 확장 범위라 설정 값 그대로).
+    // histogram 아래 EV100 눈금(UE — 확장이면 설정 값 그대로, 끄면 log2 휘도 − log2 LuminanceMax인
+    // Log2ToEV100).
+    const float histogramShift =
+        inputs.extendLuminanceRange
+            ? 0.0f
+            : static_cast<float>(platform::PlatformMath::Log2(static_cast<double>(luminanceMax)));
     {
         const int32 minX = VisualizeHdrTickX;
         const int32 tickY = outputSize.y - VisualizeHdrTickRise + VisualizeHdrLabelStep;
@@ -155,7 +169,8 @@ uint32 AddVisualizeHdrLabels(PostCanvasText& canvas, IntVec2 outputSize,
             const float position =
                 static_cast<float>(index) / static_cast<float>(VisualizeHdrTickCount - 1);
             const float ev100 = settings.histogramLogMin +
-                                position * (settings.histogramLogMax - settings.histogramLogMin);
+                                position * (settings.histogramLogMax - settings.histogramLogMin) -
+                                histogramShift;
             FixedStringBuilder line{Span<char>(storage)};
             const bool formatted = line.TryAppendFormat("{:.2g}", ev100).IsOk();
             count(AddHdrLabelLine(canvas, minX + offset - VisualizeHdrTickShift, tickY, line,
@@ -173,9 +188,10 @@ uint32 AddVisualizeHdrLabels(PostCanvasText& canvas, IntVec2 outputSize,
 
     {
         FixedStringBuilder line{Span<char>(storage)};
-        const bool formatted = line.TryAppendFormat("{:.1f} .. {:.1f}", settings.histogramLogMin,
-                                                    settings.histogramLogMax)
-                                   .IsOk();
+        const bool formatted =
+            line.TryAppendFormat("{:.1f} .. {:.1f}", settings.histogramLogMin - histogramShift,
+                                 settings.histogramLogMax - histogramShift)
+                .IsOk();
         count(AddHdrLabelText(canvas, x, y += VisualizeHdrLabelStep,
                               "Histogram EV100 Min/Max:", HdrLabelWhite));
         count(AddHdrLabelLine(canvas, column, y, line, formatted, HdrLabelBlue));

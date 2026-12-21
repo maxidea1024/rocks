@@ -61,7 +61,7 @@ float4 VisualizeLocalExposurePixel(float4 position : SV_Position, float2 texcoor
                        VisualizeLocalExposure.target.z;
     const float3 ldr = PostLoadBilinear(SceneColorTexture, VisualizeLocalExposure.extents.zw, uv).rgb;
 
-    const float luminance = max(dot(hdr, localExposureHistogram.www), localExposureHistogram.z);
+    const float luminance = max(dot(hdr, localExposureWeights.xyz), localExposureHistogram.z);
     const float logLuminance = log2(luminance);
     const float middleGrey = LocalExposureLogMiddleGrey(exposureTexel.w);
     const bool fusion = LocalExposureFusionEnabled();
@@ -83,7 +83,7 @@ float4 VisualizeLocalExposurePixel(float4 position : SV_Position, float2 texcoor
         const float2 fusionMin = float2(0.0, 0.0);
         exposures = PostSampleRect(ExposuresTexture, fusionSize, fusionMin, fusionSize, uv);
         weights = PostSampleRect(WeightsTexture, fusionSize, fusionMin, fusionSize, uv);
-        const float exposedLuminance = max(dot(hdr * exposure, localExposureHistogram.www), localExposureHistogram.z);
+        const float exposedLuminance = max(dot(hdr * exposure, localExposureWeights.xyz), localExposureHistogram.z);
         const float fusionValue = PostSampleRect(ExposureFusionTexture, fusionSize, fusionMin, fusionSize, uv).x;
         localExposure = ExposureFusionLocalExposure(exposedLuminance, fusionValue);
     }

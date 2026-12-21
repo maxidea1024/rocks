@@ -72,7 +72,9 @@ float4 PostLoadBilinear(Texture2D<float4> source, float2 size, float2 uv) {
 
 // 사각형(texel min·max, max 제외) 안쪽 bilinear 경계로 uv를 자른 표본이다(UE UVViewportBilinearMin·Max). 자르기는
 // texel 위치(uv × 크기 − 0.5)에서 한다 — UV에서 자르면 경계 texel 중심이 float 왕복으로 1.9999999가 되어 사각형 밖
-// texel에 10⁻⁷ 가중이 남는다(51.4.5절 개정 544 — UE 샘플러 subtexel 양자화는 그 가중이 0이다).
+// texel에 10⁻⁷ 가중이 남는다(51.4.5절 개정 544 — UE 샘플러 subtexel 양자화는 그 가중이 0이다). 위치가 rectMax − 1이면
+// 오른쪽·아래 이웃(rectMax — 사각형 밖)을 가중 0으로 읽는다. 그 texel이 Inf면 lerp(a, Inf, 0)이 NaN이다(지금 사각형 밖
+// texel은 유한한 장면 값이라 생기지 않는다 — 51.4.5절 개정 549).
 float4 PostSampleRect(Texture2D<float4> source, float2 size, float2 rectMin, float2 rectMax, float2 uv) {
     const float2 position = clamp(uv * size - 0.5, rectMin, rectMax - 1.0);
     return PostLoadBilinearAt(source, size, position);

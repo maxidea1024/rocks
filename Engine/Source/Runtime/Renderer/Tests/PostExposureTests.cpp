@@ -308,7 +308,10 @@ TEST(Renderer_PostExposureCurveLut) {
     CHECK(small[0] == 7);
 
     // 배율: EV = log2(평균 ÷ 0.18 ÷ LuminanceMax) → texel (EV + 10) × 63 ÷ 30 두 칸 선형.
-    const render::EyeAdaptationParameters p = Defaults();
+    render::EyeAdaptationParameters p = Defaults();
+    render::ExposureCurveLutScaleBias(render::ExposureCurveLutSize, render::ExposureCurveLutMinEv,
+                                      render::ExposureCurveLutMaxEv, p.curveLutScale,
+                                      p.curveLutBias);
     const Span<const uint16> table(lut);
     CHECK(Near(render::ExposureCurveFactor(table, 0.18, p), at(21)));
     CHECK(Near(render::ExposureCurveFactor(table, 0.18 * Exp2(5.0), p), (at(31) + at(32)) * 0.5));
@@ -437,6 +440,141 @@ TEST(Renderer_PostExposureOptionBranches) {
     CHECK(Near(tunedParameters.blackBucketInfluence, 0.25));
     CHECK(Near(tunedParameters.startDistance, 3.0));
     CHECK(Near(tunedParameters.exponentialUpM, base.exponentialUpM * 0.5));
+
+    // 고정 흰 점은 luminanceMax를 곱한다(렌즈 0.65 → 1.2 × 2^3 — PP1f1 리뷰 S2-4).
+    render::EyeAdaptationOptions fixedLens = fixed;
+    fixedLens.lensAttenuation = 0.65;
+    const render::EyeAdaptationParameters fixedLensParameters =
+        render::ComputeEyeAdaptationParameters(settings, fixedLens);
+    CHECK(Near(fixedLensParameters.minAverageLuminance, 0.18 * 1.2 * 8.0));
+    CHECK(Near(fixedLensParameters.maxAverageLuminance, 0.18 * 1.2 * 8.0));
+
+    // debug와 고정이 함께면 debug가 이긴다(UE :635 갈래 순서).
+    render::EyeAdaptationOptions both = fixed;
+    both.debugView = true;
+    const render::EyeAdaptationParameters bothParameters =
+        render::ComputeEyeAdaptationParameters(settings, both);
+    CHECK(Near(bothParameters.minAverageLuminance, 0.18));
+    CHECK(Near(bothParameters.maxAverageLuminance, 0.18));
+}
+
+// 51.4.6절 PP1f2: 휘도 가중 방식(UE r.AutoExposure.LuminanceMethod — 0 균등, 1 NTSC, 2 Rec.709).
+TEST(Renderer_PostExposureLuminanceMethod) {
+    const double expected[3][3] = {{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0},
+                                   {0.3, 0.59, 0.11},
+                                   {0.2126390059, 0.7151686788, 0.0721923154}};
+    for (int32 method = render::ExposureLuminanceMethodUniform;
+         method <= render::ExposureLuminanceMethodWorkingColorSpace; ++method) {
+        double weights[3] = {};
+        render::ExposureLuminanceWeights(method, weights);
+        render::EyeAdaptationOptions options;
+        options.luminanceMethod = method;
+        const render::EyeAdaptationParameters p =
+            render::ComputeEyeAdaptationParameters(render::PostSettings{}, options);
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            CHECK(Near(weights[channel], expected[method][channel]));
+            CHECK(Near(p.luminanceWeights[channel], expected[method][channel]));
+        }
+    }
+
+    // 기본은 균등이다.
+    const render::EyeAdaptationParameters p = Defaults();
+    CHECK(Near(p.luminanceWeights[0], 1.0 / 3.0) && Near(p.luminanceWeights[2], 1.0 / 3.0));
+}
+
+// 51.4.6절 PP1f2: 커브 LUT 배치(UE
+// r.EyeAdaptation.ExposureCompensationCurveLUT·NumSamples·MinX·MaxX) 와 LUT를 쓰지 않을 때의 CPU
+// 커브(UE GetAutoExposureCompensationFromCurve).
+TEST(Renderer_PostExposureCurveLutOptions) {
+    render::PostSettings settings;
+    settings.autoExposureBiasCurve.present = true;
+    settings.autoExposureBiasCurve.keyCount = 2;
+    settings.autoExposureBiasCurve.keys[0].time = -10.0f;
+    settings.autoExposureBiasCurve.keys[0].value = 0.0f;
+    settings.autoExposureBiasCurve.keys[1].time = 20.0f;
+    settings.autoExposureBiasCurve.keys[1].value = 3.0f;
+
+    // 기본: LUT 64 표본, 배율 63 ÷ 30, 치우침 10 × 63 ÷ 30, CPU 커브 1.
+    render::EyeAdaptationOptions options;
+    render::EyeAdaptationParameters p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(p.curveLut && p.curveLutSamples == render::ExposureCurveLutSize);
+    CHECK(Near(p.curveLutScale, 63.0 / 30.0) && Near(p.curveLutBias, 10.0 * 63.0 / 30.0));
+    CHECK(Near(p.compensationCurve, 1.0));
+
+    // 표본 수·범위를 바꾸면 배율·치우침이 따른다.
+    options.curveLutSamples = 16;
+    options.curveLutMinX = -5.0;
+    options.curveLutMaxX = 15.0;
+    p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(p.curveLutSamples == 16);
+    CHECK(Near(p.curveLutScale, 15.0 / 20.0) && Near(p.curveLutBias, 5.0 * 15.0 / 20.0));
+    uint16 lut[16] = {};
+    REQUIRE(render::BakeExposureCurveLut(settings.autoExposureBiasCurve, p.curveLutMinX,
+                                         p.curveLutMaxX, Span<uint16>(lut)));
+    // 표본 i는 EV −5 + 20i ÷ 15 → 보정 (EV + 10) ÷ 10 stop이다. EV 0(평균 0.18)은 표본 3과 4
+    // 사이 0.75다(배율 lerp라 2^1보다 조금 작다).
+    const auto sample = [&lut](uint32 index) noexcept {
+        return static_cast<double>(platform::PlatformMath::HalfToFloat(lut[index]));
+    };
+    const double factor = render::ExposureCurveFactor(Span<const uint16>(lut), 0.18, p);
+    CHECK(Near(factor, sample(3) + (sample(4) - sample(3)) * 0.75));
+    CHECK(Near(factor, Exp2(1.0), 1.0e-2));
+    // 표본 하나는 minX 값(UE는 NaN — 이름 있는 차이), 둘은 minX·maxX 값이다.
+    uint16 one[1] = {};
+    REQUIRE(render::BakeExposureCurveLut(settings.autoExposureBiasCurve, -5.0, 15.0,
+                                         Span<uint16>(one)));
+    CHECK(Near(platform::PlatformMath::HalfToFloat(one[0]), Exp2(0.5), 1.0e-3));
+    uint16 two[2] = {};
+    REQUIRE(render::BakeExposureCurveLut(settings.autoExposureBiasCurve, -5.0, 15.0,
+                                         Span<uint16>(two)));
+    CHECK(Near(platform::PlatformMath::HalfToFloat(two[0]), Exp2(0.5), 1.0e-3));
+    CHECK(Near(platform::PlatformMath::HalfToFloat(two[1]), Exp2(2.5), 1.0e-3));
+
+    // 빈 범위는 배율·치우침 0이다(셰이더가 첫 표본을 읽는다 — Warning은 Renderer).
+    options.curveLutMaxX = options.curveLutMinX;
+    p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(Near(p.curveLutScale, 0.0) && Near(p.curveLutBias, 0.0));
+
+    // LUT 끔: 흰 LUT(한 칸)과 직전 평균의 CPU 커브(EV 0 → 1 stop → 2).
+    options = render::EyeAdaptationOptions{};
+    options.curveLut = false;
+    options.lastAverageSceneLuminance = 0.18;
+    p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(!p.curveLut && p.curveLutSamples == 1);
+    CHECK(Near(p.curveLutScale, 0.0) && Near(p.curveLutBias, 0.0));
+    CHECK(Near(p.compensationCurve, 2.0, 1.0e-6));
+    const render::EyeAdaptationResult step = render::EyeAdaptationStep(1.0, 0.0, 0.0, true, p);
+    CHECK(Near(step.compensation, p.compensation * 2.0, 1.0e-6));
+    // 직전 평균이 없으면 1이다.
+    options.lastAverageSceneLuminance = 0.0;
+    p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(Near(p.compensationCurve, 1.0));
+
+    // 커브가 없으면 LUT도 CPU 커브도 없다.
+    options.lastAverageSceneLuminance = 0.18;
+    p = render::ComputeEyeAdaptationParameters(render::PostSettings{}, options);
+    CHECK(!p.curveLut && Near(p.compensationCurve, 1.0));
+
+    // debug·고정·show flag 끔에서 CPU 커브는 1이고 LUT은 debug·고정에서만 꺼진다.
+    options.debugView = true;
+    p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(Near(p.compensationCurve, 1.0));
+    options.debugView = false;
+    options.fixedExposure = true;
+    p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(Near(p.compensationCurve, 1.0));
+    options.fixedExposure = false;
+    options.showFlag = false;
+    p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(Near(p.compensationCurve, 1.0));
+    options = render::EyeAdaptationOptions{};
+    options.fixedExposure = true;
+    p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(!p.curveLut);
+    options.fixedExposure = false;
+    options.showFlag = false;
+    p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(p.curveLut);
 }
 
 } // namespace post_exposure_tests_file

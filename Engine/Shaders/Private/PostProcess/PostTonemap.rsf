@@ -94,7 +94,7 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
         // UE는 픽셀 중심 UV를 같은 크기 fusion 사각형으로 옮겨 bilinear로 표본한다 — texel 중심이라 Load와 같다.
         const float fusion = ExposureFusion.Load(int3(local, 0)).x;
         const float3 exposed = scene * (PostTonemap.outputScale.w * exposure);
-        const float luminance = max(dot(exposed, localExposureHistogram.www), localExposureHistogram.z);
+        const float luminance = max(dot(exposed, localExposureWeights.xyz), localExposureHistogram.z);
         localExposure = ExposureFusionLocalExposure(luminance, fusion);
     }
 

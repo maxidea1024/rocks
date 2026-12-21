@@ -43,7 +43,7 @@ float4 BasicSubRegion(uint2 subMin, uint2 subMax) {
         return float4(0.0, BasicEmptyWeight, 0.0, BasicEmptyWeight);
     }
 
-    const bool masked = BasicEyeAdaptation.curve.z > 0.5;
+    const bool masked = BasicEyeAdaptation.curve.w > 0.5;
     const float2 inverseRect = 1.0 / float2(BasicEyeAdaptation.rect.xy);
     float value = 0.0;
     float weightTotal = 0.0;

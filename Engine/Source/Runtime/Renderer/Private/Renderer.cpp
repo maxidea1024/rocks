@@ -1137,6 +1137,18 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                 built.preExposure = decided.preExposure;
                 built.exposureReadback = decided.readback;
             }
+
+            // 빈 커브 LUT 범위는 배율·치우침 0이라 LUT 첫 표본을 읽는다(51.4.6절 PP1f2).
+            if (built.eyeAdaptation.curveLut && built.post.autoExposureBiasCurve.present &&
+                !(built.eyeAdaptation.curveLutMaxX > built.eyeAdaptation.curveLutMinX) &&
+                !curveLutRangeReported_) {
+                curveLutRangeReported_ = true;
+                Log::Warning(
+                    LogRenderer,
+                    "The exposure compensation curve LUT range is empty (min_x {Min} >= max_x "
+                    "{Max}); the curve uses its value at min_x",
+                    built.eyeAdaptation.curveLutMinX, built.eyeAdaptation.curveLutMaxX);
+            }
         }
 
         if (!made) {

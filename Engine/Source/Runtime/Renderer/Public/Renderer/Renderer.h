@@ -917,6 +917,8 @@ private:
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
     // 직교 view의 대기가 원근 식임을 알렸는가(Warning 한 번 — 44.5f절 VC6e, RS-T13)다.
     bool skyAtmosphereOrthoReported_ = false;
+    // 빈 노출 커브 LUT 범위를 알렸는가(Warning 한 번 — 51.4.6절 PP1f2)다.
+    bool curveLutRangeReported_ = false;
     // 실시간 capture 구름 face view를 만들 수 없음을 알렸는가(Error 한 번)다.
     bool skyCloudViewReported_ = false;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).

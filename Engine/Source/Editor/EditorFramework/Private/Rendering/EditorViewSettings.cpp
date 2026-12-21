@@ -17,6 +17,8 @@ void FillEditorViewSettings(render::ViewDesc& view) noexcept {
     // 설정 render.eye_adaptation.pre_exposure_override다.
     view.preExposureMode = render::PreExposureMode::Automatic;
     view.preExposureOverride = render::PreExposureOverrideSetting();
+    // 노출 설정(51.4.6절 PP1f1·PP1f2 — render.eye_adaptation.*·render.auto_exposure.*)이다.
+    render::FillViewExposureSettings(view.exposureSettings);
     view.subsurfaceHalfRes = render::SubsurfaceHalfResSetting();
     view.subsurfaceSubpixelThreshold = render::SubsurfaceSubpixelThresholdSetting();
     view.subsurfaceSampleSet = render::SubsurfaceSampleSetSetting();

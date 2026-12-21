@@ -66,7 +66,7 @@ float LocalExposureBaseLogLuminance(float logLuminance, float exposureScale, flo
 // log2 휘도 + log2 노출, 밑, log2(0.18 × 보정 × middle grey 보정), 대비 둘, detail)). color는 장면 색 ÷ preExposure다.
 float LocalExposureAt(float3 color, float exposureScale, float compensation, float2 uv, Texture3D<float4> grid,
                       Texture2D<float4> blurredLog) {
-    const float luminance = max(dot(color, localExposureHistogram.www), localExposureHistogram.z);
+    const float luminance = max(dot(color, localExposureWeights.xyz), localExposureHistogram.z);
     const float logLuminance = log2(luminance);
     const float base = LocalExposureBaseLogLuminance(logLuminance, exposureScale, uv, grid, blurredLog);
     return exp2(CalculateLogLocalExposure(logLuminance + log2(exposureScale), base,

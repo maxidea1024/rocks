@@ -16,24 +16,18 @@
 // UE kMiddleGrey와 하한(max(0.0001, …))이다.
 static const float EyeAdaptationMiddleGrey = 0.18;
 static const float EyeAdaptationMinValue = 0.0001;
-// 노출 보정 커브 LUT 표본 수와 x(평균 장면 EV100) 범위다(Renderer/PostExposure.h ExposureCurveLut*).
-#define EYE_ADAPTATION_CURVE_SIZE 64
-static const float EyeAdaptationCurveMinEv = -10.0;
-static const float EyeAdaptationCurveMaxEv = 20.0;
-
-// 노출 보정 커브 배율이다(UE EyeAdaptationCommon :175–177 — LUT bilinear·clamp를 Load 둘로). curve = (켬, 1 ÷
-// LuminanceMax, ·, ·)이고 lut은 R16Float 64 × 1(값 2^커브)이다. 꺼져 있으면 lut을 읽지 않고 1이다.
+// 노출 보정 커브 배율이다(UE EyeAdaptationCommon :175–177 — LUT bilinear·clamp를 Load 둘로, 51.4.6절 PP1f2).
+// curve = (texel 배율, texel 치우침, 1 ÷ LuminanceMax, 미터링 mask 있음)이고 lut은 R16Float n × 1(값 2^커브)이다.
+// LUT를 쓰지 않으면 렌더러가 흰 1 × 1 LUT와 배율·치우침 0을 묶어 1이다(UE WhiteDummy).
 float EyeAdaptationCurveFactor(Texture2D<float4> lut, float average, float4 curve) {
-    if (curve.x < 0.5) {
-        return 1.0;
-    }
-
-    const float ev = log2(average / EyeAdaptationMiddleGrey * curve.y);
-    const float last = float(EYE_ADAPTATION_CURVE_SIZE - 1);
-    const float position =
-        clamp((ev - EyeAdaptationCurveMinEv) * last / (EyeAdaptationCurveMaxEv - EyeAdaptationCurveMinEv), 0.0, last);
+    uint width = 0;
+    uint height = 0;
+    lut.GetDimensions(width, height);
+    const float ev = log2(average / EyeAdaptationMiddleGrey * curve.z);
+    const float last = float(max(width, 1u) - 1u);
+    const float position = clamp(ev * curve.x + curve.y, 0.0, last);
     const uint index0 = (uint)position;
-    const uint index1 = min(index0 + 1, (uint)(EYE_ADAPTATION_CURVE_SIZE - 1));
+    const uint index1 = min(index0 + 1, max(width, 1u) - 1u);
     return lerp(lut.Load(int3(int(index0), 0, 0)).x, lut.Load(int3(int(index1), 0, 0)).x, position - float(index0));
 }
 

@@ -461,7 +461,9 @@ double LocalExposureAt(const double (&color)[3], double exposureScale, double co
     }
 
     const double luminance =
-        math::Max((color[0] + color[1] + color[2]) * ExposureLuminanceWeight, eye.luminanceMin);
+        math::Max(color[0] * eye.luminanceWeights[0] + color[1] * eye.luminanceWeights[1] +
+                      color[2] * eye.luminanceWeights[2],
+                  eye.luminanceMin);
     const double logLuminance = LocalLog2(luminance);
     const double base =
         SampleBaseLogLuminance(logLuminance, exposureScale, u, v, textures, eye, local);

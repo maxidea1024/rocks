@@ -85,6 +85,27 @@ enum class PreExposureMode : uint8 {
 };
 inline constexpr uint8 LastPreExposureMode = static_cast<uint8>(PreExposureMode::Automatic);
 
+// view 노출 설정이다(Renderer 51.4.6절 PP1f1·PP1f2 — UE r.EyeAdaptation.MethodOverride·
+// r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·ExponentialTransitionDistance·
+// r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange·r.AutoExposure.LuminanceMethod·
+// r.EyeAdaptation.ExposureCompensationCurveLUT·NumSamples·MinX·MaxX). 렌더러는 CVar를 view
+// 만들기에서 읽지 않으므로(설정 snapshot은 호스트 스레드에 묶인다) 호스트가
+// render::FillViewExposureSettings로 채운다. 기본값은 UE 기본(확장은 참)이고 범위는 같은 이름의
+// CVar 범위다(ValidateViewDesc).
+struct ViewExposureSettings {
+    int32 methodOverride = -1;
+    int32 quality = 2;
+    float lensAttenuation = 0.78f;
+    float blackHistogramBucketInfluence = 0.0f;
+    float exponentialTransitionDistance = 1.5f;
+    bool extendLuminanceRange = true;
+    int32 luminanceMethod = 0;
+    bool curveLut = true;
+    int32 curveLutSamples = 64;
+    float curveLutMinX = -10.0f;
+    float curveLutMaxX = 20.0f;
+};
+
 struct ViewDesc {
     ViewId id;
     // 에디터 view인가다(Renderer 39.5b절 RS13b — 참이면 편집 단순 요소를 PC9a로 합성한다, UE
@@ -192,14 +213,17 @@ struct ViewDesc {
     // 사슬이 FXAA 뒤에 휘도 계·histogram 차트 단을 넣는다(방식은 설정 render.eye_adaptation.
     // visualize_debug_type). Wireframe 보기에서는 꺼진다.
     bool visualizeHdr = false;
-    // 자동 노출(UE show flag EyeAdaptation — Renderer 51.4.6절 PP1f1)이다. 끄면 노출이 수동·흰 점
-    // 1· 보정 1이다(설정 render.eye_adaptation_quality ≤ 0도 끈다).
+    // 자동 노출(UE show flag EyeAdaptation — Renderer 51.4.6절 PP1f1)이다. 끄면 노출이 수동이고
+    // 흰 점·보정이 1이다(exposureSettings.quality ≤ 0도 끈다).
     bool eyeAdaptation = true;
     // 고정 노출(UE FSceneViewFamily::ExposureSettings bFixed·FixedEV100 — 에디터 viewport 노출
     // 고정, PP1f1)이다. 켜면 노출 목표가 fixedExposureEv100의 흰 점이고 보정·커브를 쓰지 않는다.
     // EV100은 유한해야 한다.
     bool fixedExposure = false;
     float fixedExposureEv100 = 1.0f;
+    // 노출 설정(CVar 값 — 호스트가 render::FillViewExposureSettings로 채운다, 51.4.6절 개정
+    // 549)이다.
+    ViewExposureSettings exposureSettings;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;

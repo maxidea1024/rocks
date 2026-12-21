@@ -311,7 +311,7 @@ float4 VisualizeHdrPixel(float4 position : SV_Position, float2 texcoord : TEXCOO
                            (sceneMin + uv * sceneSize) / hdrExtent)
                 .rgb *
             oneOverPreExposure;
-        const float luminance = max(dot(hdr, VisualizeHdr.tone.yyy), VisualizeHdr.luminance.x);
+        const float luminance = max(dot(hdr, VisualizeHdr.tone.yzw), VisualizeHdr.luminance.x);
         outColor.rgb = luminance * VisualizeHdr.target.www;
     } else if (debugType != 0) {
         outColor.rgb = float3(0.0, 0.0, 0.0);

@@ -70,7 +70,7 @@ void BloomDownsampleCompute(uint3 id : SV_DispatchThreadID) {
     if (BloomDownsample.logLuminance.x > 0.5) {
         const float3 exposed = color.rgb * BloomDownsample.control.w;
         const float intensity =
-            max(dot(exposed, BloomDownsample.luminance.www), BloomDownsample.logLuminance.w);
+            max(dot(exposed, BloomDownsample.exposureWeights.xyz), BloomDownsample.logLuminance.w);
         const float logIntensity = clamp(log2(intensity), BasicLogMin, BasicLogMax);
         color.a = BloomDownsample.logLuminance.y * logIntensity + BloomDownsample.logLuminance.z;
     }

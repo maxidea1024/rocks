@@ -43,6 +43,7 @@
 #include <Renderer/SceneSupply.h>
 #include <Renderer/SkyLight.h>
 #include <Renderer/SubsurfaceSeparable.h>
+#include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/TranslucencyComposition.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
@@ -8795,9 +8796,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // (UE ResolutionFractionAndInv — post 사슬의 upsampling 조건과 같다: 외부 어댑터 또는
             // MainUpsampling).
             const bool temporalOutput =
-                view.view.temporalAA && (view.view.temporalUpsampling ||
-                                         buffers.temporalUpscalerViews.MethodOf(view.view.id) !=
-                                             TemporalUpscalerMethod::Builtin);
+                TemporalOutputAtOutputSize(view.view.temporalAA, view.view.temporalUpsampling,
+                                           buffers.temporalUpscalerViews.MethodOf(view.view.id) !=
+                                               TemporalUpscalerMethod::Builtin);
             const IlluminanceMeterStamp stamp = ComputeIlluminanceMeterStamp(
                 view.view.viewRectMin, view.view.renderSize,
                 IlluminanceMeterResolutionFraction(temporalOutput, view.view.renderSize,

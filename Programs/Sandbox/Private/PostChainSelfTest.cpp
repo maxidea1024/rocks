@@ -68,6 +68,9 @@ struct SceneDesc {
     int32 viewWidth = 0;
     int32 viewHeight = 0;
     ScenePattern pattern = ScenePattern::Bands;
+    // 채널 배율(51.4.6절 PP1f2 — 휘도 가중 방식 프레임의 색 장면)이다. 1이 아닌 장면은 노출
+    // 참조(histogram·Basic 알파)만 채널마다 읽는다.
+    double tint[3] = {1.0, 1.0, 1.0};
 };
 
 constexpr SceneDesc BandsScene{64, 48, 1, 1, 61, 45, ScenePattern::Bands};
@@ -80,6 +83,11 @@ constexpr SceneDesc WindowTallScene{320, 256, 3, 2, 300, 180, ScenePattern::Wind
 constexpr SceneDesc WindowOddScene{320, 200, 3, 2, 301, 181, ScenePattern::Window};
 // HDR 가시화 장면이다(51.4.5절 PP1e3 — 차트 폭 640 − 128 = 512라 bucket 경계가 정확).
 constexpr SceneDesc HdrScene{648, 404, 4, 2, 640, 400, ScenePattern::Hdr};
+// 휘도 가중 방식 프레임의 색 장면이다(채널 배율 1/4·1·2 — half로 정확, 균등·NTSC·Rec.709 휘도가
+// 1.083·0.885·0.913배로 갈린다).
+constexpr SceneDesc TintedBandsScene{64, 48, 1, 1, 61, 45, ScenePattern::Bands, {0.25, 1.0, 2.0}};
+constexpr SceneDesc TintedSpotsScene{
+    400, 240, 4, 2, 390, 236, ScenePattern::Spots, {0.25, 1.0, 2.0}};
 constexpr double HdrLogLow = -4.0;
 constexpr double HdrLogRange = 10.0;
 // 계 자리 고른 사각형의 반변(계 표본 ±11 + bilinear 이웃보다 넓다)과 값(half × preExposure 2로
@@ -132,6 +140,11 @@ constexpr float NarrowRangeMinLuminance = 0.05f;
 constexpr float NarrowRangeMaxLuminance = 4.0f;
 constexpr float NarrowRangeHistogramLogMin = -8.0f;
 constexpr float NarrowRangeHistogramLogMax = 4.0f;
+// 커브 LUT 프레임(51.4.6절 PP1f2)의 표본 수·범위와 LUT 끔 프레임의 직전 평균 장면 휘도다.
+constexpr int32 CurveLutTestSamples = 16;
+constexpr double CurveLutTestMinX = -5.0;
+constexpr double CurveLutTestMaxX = 15.0;
+constexpr float CurveLutOffLastAverage = 0.5f;
 // 노출 상대 허용(GPU float log2·exp2·고정소수 2^19), histogram bucket 절대 허용, 표시 8 bit 허용,
 // bloom 상대 허용과 최대값 대비 절대 허용, bloom 합 상대 허용이다.
 constexpr double ExposureTolerance = 2.0e-3;
@@ -238,6 +251,12 @@ double SceneTexel(const SceneDesc& scene, int32 x, int32 y, double scale) noexce
     return RoundHalf(SceneValue(scene, x, y, scale) * PreExposure);
 }
 
+// 장면 texel의 한 채널(채널 배율을 곱한다)이다.
+double SceneChannelTexel(const SceneDesc& scene, int32 x, int32 y, double scale,
+                         uint32 channel) noexcept {
+    return RoundHalf(SceneValue(scene, x, y, scale) * scene.tint[channel] * PreExposure);
+}
+
 // sharpen 설정의 분모(UE r.Tonemapper.Sharpen ÷ 6 — PostTonemap.rsf PostSharpen)다.
 constexpr double SharpenDivisor = 6.0;
 
@@ -267,8 +286,8 @@ double SharpenedTexel(const SceneDesc& scene, int32 x, int32 y, double scale, do
 
 // half-res 장면 색 texel이다(51.4.2절 PP1b1 — 출력 픽셀 중심을 view 사각형 UV로 옮겨 사각형 안쪽
 // bilinear 경계로 자른 표본 하나를 half로, PostSampleRect와 같은 식).
-double HalfResTexel(const SceneDesc& scene, double scale, IntVec2 halfSize, int32 x,
-                    int32 y) noexcept {
+double HalfResTexel(const SceneDesc& scene, double scale, IntVec2 halfSize, int32 x, int32 y,
+                    uint32 channel = 0) noexcept {
     const double width = static_cast<double>(scene.width);
     const double height = static_cast<double>(scene.height);
     double u = (scene.viewMinX + (x + 0.5) / halfSize.x * scene.viewWidth) / width;
@@ -287,10 +306,10 @@ double HalfResTexel(const SceneDesc& scene, double scale, IntVec2 halfSize, int3
     const int32 x1 = ClampIndex(static_cast<int32>(bx) + 1, static_cast<int32>(scene.width) - 1);
     const int32 y0 = ClampIndex(static_cast<int32>(by), static_cast<int32>(scene.height) - 1);
     const int32 y1 = ClampIndex(static_cast<int32>(by) + 1, static_cast<int32>(scene.height) - 1);
-    const double top =
-        math::Lerp(SceneTexel(scene, x0, y0, scale), SceneTexel(scene, x1, y0, scale), fx);
-    const double bottom =
-        math::Lerp(SceneTexel(scene, x0, y1, scale), SceneTexel(scene, x1, y1, scale), fx);
+    const double top = math::Lerp(SceneChannelTexel(scene, x0, y0, scale, channel),
+                                  SceneChannelTexel(scene, x1, y0, scale, channel), fx);
+    const double bottom = math::Lerp(SceneChannelTexel(scene, x0, y1, scale, channel),
+                                     SceneChannelTexel(scene, x1, y1, scale, channel), fx);
     return RoundHalf(math::Lerp(top, bottom, fy));
 }
 
@@ -313,9 +332,14 @@ void ReferenceHistogram(const SceneDesc& scene, double scale,
                 mask, static_cast<double>(x) / halfSize.x, static_cast<double>(y) / halfSize.y);
             for (int32 dy = 0; dy < 2; ++dy) {
                 for (int32 dx = 0; dx < 2; ++dx) {
-                    const double luminance = math::Max(
-                        HalfResTexel(scene, scale, halfSize, x + dx, y + dy) / PreExposure,
-                        parameters.luminanceMin);
+                    // 가중 dot(51.4.6절 PP1f2 — PostHistogram.rsf weights.xyz)이다.
+                    double weighted = 0.0;
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        weighted += HalfResTexel(scene, scale, halfSize, x + dx, y + dy, channel) /
+                                    PreExposure * parameters.luminanceWeights[channel];
+                    }
+
+                    const double luminance = math::Max(weighted, parameters.luminanceMin);
                     render::AccumulateHistogram(luminance, screenWeight, parameters,
                                                 Span<double>(histogram));
                 }
@@ -450,6 +474,13 @@ void DownsampleStage(const Image& input, int32 minX, int32 minY, int32 rectWidth
     QuantizeHalf(target);
 }
 
+// 노출 휘도(가중 dot — 51.4.6절 PP1f2, UE CalculateEyeAdaptationLuminance의 max 앞)다.
+double ExposureLuminanceOf(const double (&color)[3],
+                           const render::EyeAdaptationParameters& eye) noexcept {
+    return color[0] * eye.luminanceWeights[0] + color[1] * eye.luminanceWeights[1] +
+           color[2] * eye.luminanceWeights[2];
+}
+
 // CPU 표시·bloom 참조의 지역 노출이다(51.4.3절 PP1c2 — grid·blurred는 GPU readback, 식은
 // render::LocalExposureAt).
 struct LocalExposureReference {
@@ -461,9 +492,8 @@ struct LocalExposureReference {
     // 휘도, F는 view 픽셀의 GPU fusion 결과).
     double At(const double (&color)[3], double exposure, double u, double v) const noexcept {
         if (fusion != nullptr) {
-            const double luminance = math::Max((color[0] + color[1] + color[2]) *
-                                                   render::ExposureLuminanceWeight * exposure,
-                                               eye.luminanceMin);
+            const double luminance =
+                math::Max(ExposureLuminanceOf(color, eye) * exposure, eye.luminanceMin);
             const int32 x =
                 ClampIndex(static_cast<int32>(math::Floor(u * fusion->width)), fusion->width - 1);
             const int32 y =
@@ -921,12 +951,15 @@ render::RenderHandle CreateScene(Rig& rig, const SceneDesc& scene, double scale,
 
     for (uint32 y = 0; y < scene.height; ++y) {
         for (uint32 x = 0; x < scene.width; ++x) {
-            const float value = static_cast<float>(
+            const double value =
                 SceneValue(scene, static_cast<int32>(x), static_cast<int32>(y), scale) *
-                PreExposure);
-            const uint16 half = platform::PlatformMath::FloatToHalf(value);
+                PreExposure;
             const usize base = (static_cast<usize>(y) * scene.width + x) * 4;
-            texels[base] = texels[base + 1] = texels[base + 2] = half;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                texels[base + channel] = platform::PlatformMath::FloatToHalf(
+                    static_cast<float>(value * scene.tint[channel]));
+            }
+
             const int32 local = static_cast<int32>(x) - scene.viewMinX;
             const bool covered = alphaMask && local >= 0 && local < scene.viewWidth / 2 &&
                                  static_cast<int32>(y) >= scene.viewMinY &&
@@ -1002,16 +1035,19 @@ render::PostCurve TestBiasCurve() noexcept {
     return curve;
 }
 
-// 설정 커브의 CPU 보정 배율이다(없으면 1).
+// 설정 커브의 CPU LUT 보정 배율이다(LUT를 쓰지 않으면 1 — 흰 LUT, 51.4.6절 PP1f2).
 double CurveFactor(const render::PostSettings& settings, double average,
                    const render::EyeAdaptationParameters& parameters) noexcept {
-    if (!settings.autoExposureBiasCurve.present) {
+    if (!parameters.curveLut) {
         return 1.0;
     }
 
-    uint16 lut[render::ExposureCurveLutSize];
-    (void)render::BakeExposureCurveLut(settings.autoExposureBiasCurve, Span<uint16>(lut));
-    return render::ExposureCurveFactor(Span<const uint16>(lut), average, parameters);
+    uint16 lut[render::ExposureCurveLutMaxSamples];
+    const Span<uint16> samples(lut, parameters.curveLutSamples);
+    (void)render::BakeExposureCurveLut(settings.autoExposureBiasCurve, parameters.curveLutMinX,
+                                       parameters.curveLutMaxX, samples);
+    return render::ExposureCurveFactor(Span<const uint16>(lut, parameters.curveLutSamples), average,
+                                       parameters);
 }
 
 bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out,
@@ -1687,9 +1723,8 @@ bool ReferenceBasicAlpha(const SceneDesc& scene, double scale,
 
     for (int32 y = 0; y < sceneImage.height; ++y) {
         for (int32 x = 0; x < sceneImage.width; ++x) {
-            const double texel = SceneTexel(scene, x, y, scale);
             for (uint32 channel = 0; channel < 3; ++channel) {
-                sceneImage.At(x, y, channel) = texel;
+                sceneImage.At(x, y, channel) = SceneChannelTexel(scene, x, y, scale, channel);
             }
         }
     }
@@ -1709,7 +1744,7 @@ bool ReferenceBasicAlpha(const SceneDesc& scene, double scale,
             double luminance = 0.0;
             for (uint32 channel = 0; channel < 3; ++channel) {
                 luminance +=
-                    stage.At(x, y, channel) / PreExposure * render::ExposureLuminanceWeight;
+                    stage.At(x, y, channel) / PreExposure * parameters.luminanceWeights[channel];
             }
 
             const double alpha = RoundHalf(render::BasicLogLuminanceAlpha(
@@ -2840,7 +2875,7 @@ void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings
     for (usize index = 0; built && index < texels; ++index) {
         double sum = 0.0;
         for (uint32 channel = 0; channel < 3; ++channel) {
-            sum += half.values[index * 3 + channel] / PreExposure * render::ExposureLuminanceWeight;
+            sum += half.values[index * 3 + channel] / PreExposure * eye.luminanceWeights[channel];
         }
 
         luminance[index] = math::Max(sum, eye.luminanceMin);
@@ -2945,7 +2980,7 @@ void CheckBlurredLogLuminance(const FrameResult& frame, const render::PostSettin
         for (int32 x = 0; x < size.x; ++x) {
             double sum = 0.0;
             for (uint32 channel = 0; channel < 3; ++channel) {
-                sum += stage.At(x, y, channel) / PreExposure * render::ExposureLuminanceWeight;
+                sum += stage.At(x, y, channel) / PreExposure * eye.luminanceWeights[channel];
             }
 
             logImage.At(x, y, 0) =
@@ -3320,8 +3355,8 @@ bool ExpectedVisualizePixel(const VisualizeReference& ref,
         ldr[channel] = LoadBytesBilinear(frame.visualizeInput, ldrSize, u, v, channel);
     }
 
-    const double hdrSum = hdr[0] + hdr[1] + hdr[2];
-    const double luminance = math::Max(hdrSum * render::ExposureLuminanceWeight, eye.luminanceMin);
+    const double hdrLuminance = ExposureLuminanceOf(hdr, eye);
+    const double luminance = math::Max(hdrLuminance, eye.luminanceMin);
     const double logLuminance = platform::PlatformMath::Log2(luminance);
     const double middleGrey = platform::PlatformMath::Log2(
         render::ExposureMiddleGrey * frame.exposure[3] * local.middleGreyCompensation);
@@ -3351,8 +3386,7 @@ bool ExpectedVisualizePixel(const VisualizeReference& ref,
             weights[channel] = SampleClamped(frame.fusionWeights, u, v, channel);
         }
 
-        const double exposed =
-            math::Max(hdrSum * exposure * render::ExposureLuminanceWeight, eye.luminanceMin);
+        const double exposed = math::Max(hdrLuminance * exposure, eye.luminanceMin);
         const double tone = math::Min(SampleClamped(frame.fusion, u, v, 0), 1.0);
         const double squared[3] = {tone * tone, tone * tone, tone * tone};
         double linear[3];
@@ -4346,9 +4380,7 @@ bool ExpectedHdrPixel(const HdrReference& ref, int32 x, int32 y, double (&out)[4
             }
         } else {
             const double luminance =
-                math::Max((hdr[0] + hdr[1] + hdr[2]) * render::ExposureLuminanceWeight,
-                          eye.luminanceMin) *
-                ref.luminanceScale;
+                math::Max(ExposureLuminanceOf(hdr, eye), eye.luminanceMin) * ref.luminanceScale;
             color[0] = color[1] = color[2] = luminance;
         }
     } else if (ref.debugType != 0) {
@@ -4771,6 +4803,117 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                     "reference");
             }
 
+            // 프레임 5e(PP1f1 리뷰 S2-3): 고정 노출 + 보정 커브 → 커브를 쓰지 않는다(UE
+            // IsCurveLUTUsed — 노출 = 고정 배율, 보정 1).
+            render::PostSettings plainCurved = PlainSettings();
+            plainCurved.autoExposureBiasCurve = TestBiasCurve();
+            const render::EyeAdaptationParameters fixedCurvedParameters =
+                render::ComputeEyeAdaptationParameters(plainCurved, fixed);
+            Check(!fixedCurvedParameters.curveLut && fixedCurvedParameters.compensationCurve == 1.0,
+                  "fixed exposure uses no compensation curve");
+            rig.eyeAdaptation = fixed;
+            RunFrame(rig, BandsScene, 1.0, plainCurved, ShortFrame, true, current);
+            if (current.ok) {
+                Check(NearRelative(current.exposure[0],
+                                   render::FixedExposureScale(fixedCurvedParameters),
+                                   ExposureTolerance) &&
+                          current.exposure[3] == 1.0f,
+                      "fixed exposure ignores the exposure compensation curve");
+            }
+
+            // 프레임 5f·5g(51.4.6절 PP1f2): 휘도 가중 방식 1·2 — 색 띠 장면의 histogram = 가중 dot
+            // CPU 참조이고, 그 평균이 균등 가중과 다르다.
+            const render::EyeAdaptationParameters uniformParameters =
+                render::ComputeEyeAdaptationParameters(settings);
+            double uniformHistogram[render::PostHistogramBucketCount];
+            ReferenceHistogram(TintedBandsScene, 1.0, uniformParameters, {}, uniformHistogram);
+            const double uniformAverage = render::HistogramAverageLuminance(
+                Span<const double>(uniformHistogram), uniformParameters);
+            const int32 weightedMethods[] = {render::ExposureLuminanceMethodNtsc,
+                                             render::ExposureLuminanceMethodWorkingColorSpace};
+            for (const int32 method : weightedMethods) {
+                render::EyeAdaptationOptions weighted;
+                weighted.luminanceMethod = method;
+                const render::EyeAdaptationParameters weightedParameters =
+                    render::ComputeEyeAdaptationParameters(settings, weighted);
+                double weightedHistogram[render::PostHistogramBucketCount];
+                ReferenceHistogram(TintedBandsScene, 1.0, weightedParameters, {},
+                                   weightedHistogram);
+                Check(!NearRelative(render::HistogramAverageLuminance(
+                                        Span<const double>(weightedHistogram), weightedParameters),
+                                    uniformAverage, ExposureTolerance),
+                      "the luminance method changes the histogram average of the tinted scene");
+                rig.eyeAdaptation = weighted;
+                RunFrame(rig, TintedBandsScene, 1.0, settings, ShortFrame, true, current);
+                if (current.ok) {
+                    CheckExposure(current,
+                                  ExpectedStep(current, TintedBandsScene, 1.0, weightedParameters,
+                                               0.0, ShortFrame, true),
+                                  "the luminance method weighs the histogram exposure");
+                }
+            }
+
+            // 프레임 5h: Basic + 휘도 가중 방식 1 — 장면 사슬 log 휘도 알파가 가중 dot이다.
+            render::EyeAdaptationOptions basicWeighted;
+            basicWeighted.methodOverride = render::ExposureOverrideBasic;
+            basicWeighted.luminanceMethod = render::ExposureLuminanceMethodNtsc;
+            const render::EyeAdaptationParameters basicWeightedParameters =
+                render::ComputeEyeAdaptationParameters(histogramNoBloom, basicWeighted);
+            rig.eyeAdaptation = basicWeighted;
+            RunFrame(rig, TintedSpotsScene, 1.0, histogramNoBloom, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(current,
+                              ExpectedBasicStep(current, TintedSpotsScene, 1.0,
+                                                basicWeightedParameters, 0.0, ShortFrame, true,
+                                                allocator),
+                              "the luminance method weighs the basic exposure log luminance");
+            }
+
+            // 프레임 5i: 커브 LUT 표본 16·범위 [−5, 15] — 셰이더가 파라미터 배율·치우침으로 읽는다.
+            render::EyeAdaptationOptions lutLayout;
+            lutLayout.curveLutSamples = CurveLutTestSamples;
+            lutLayout.curveLutMinX = CurveLutTestMinX;
+            lutLayout.curveLutMaxX = CurveLutTestMaxX;
+            const render::EyeAdaptationParameters lutLayoutParameters =
+                render::ComputeEyeAdaptationParameters(plainCurved, lutLayout);
+            Check(lutLayoutParameters.curveLut && lutLayoutParameters.curveLutSamples ==
+                                                      static_cast<uint32>(CurveLutTestSamples),
+                  "the curve LUT frame uses 16 samples");
+            rig.eyeAdaptation = lutLayout;
+            RunFrame(rig, BandsScene, 1.0, plainCurved, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(current,
+                              ExpectedStep(current, BandsScene, 1.0, lutLayoutParameters, 0.0,
+                                           ShortFrame, true, {}, &plainCurved),
+                              "the curve LUT sample count and range scale the exposure curve");
+            }
+
+            // 프레임 5j: 커브 LUT 끔 — 흰 LUT, 보정 = 설정 보정 × 직전 평균의 CPU 커브(UE
+            // GetAutoExposureCompensationFromCurve).
+            render::EyeAdaptationOptions lutOff;
+            lutOff.curveLut = false;
+            lutOff.lastAverageSceneLuminance = static_cast<double>(CurveLutOffLastAverage);
+            const render::EyeAdaptationParameters lutOffParameters =
+                render::ComputeEyeAdaptationParameters(plainCurved, lutOff);
+            Check(!lutOffParameters.curveLut &&
+                      !NearRelative(lutOffParameters.compensationCurve, 1.0, ExposureTolerance),
+                  "without the curve LUT the CPU curve of the last average is not 1");
+            rig.eyeAdaptation = lutOff;
+            RunFrame(rig, BandsScene, 1.0, plainCurved, ShortFrame, true, current, false,
+                     CurveLutOffLastAverage);
+            if (current.ok) {
+                CheckExposure(current,
+                              ExpectedStep(current, BandsScene, 1.0, lutOffParameters, 0.0,
+                                           ShortFrame, true, {}, &plainCurved),
+                              "without the curve LUT the exposure applies the CPU curve");
+                Check(
+                    NearRelative(current.exposure[3],
+                                 lutOffParameters.compensation * lutOffParameters.compensationCurve,
+                                 ExposureTolerance),
+                    "without the curve LUT the compensation is the settings times the CPU "
+                    "curve");
+            }
+
             rig.eyeAdaptation = render::EyeAdaptationOptions{};
         }
 
@@ -4916,13 +5059,16 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         }
 
         // 프레임 12: histogram + 보정 커브, 띠 장면 cut → 보정 × 2^커브(LUT).
+        // 커브 LUT 사용 여부·배치는 커브가 있는 설정의 파라미터다(51.4.6절 PP1f2).
         render::PostSettings curved = PlainSettings();
         curved.autoExposureBiasCurve = TestBiasCurve();
+        const render::EyeAdaptationParameters curvedParameters =
+            render::ComputeEyeAdaptationParameters(curved);
         RunFrame(rig, BandsScene, 1.0, curved, ShortFrame, true, current);
         if (current.ok) {
             CheckExposure(current,
-                          ExpectedStep(current, BandsScene, 1.0, parameters, 0.0, ShortFrame, true,
-                                       {}, &curved),
+                          ExpectedStep(current, BandsScene, 1.0, curvedParameters, 0.0, ShortFrame,
+                                       true, {}, &curved),
                           "the exposure compensation curve scales the histogram exposure");
             Check(current.exposure[3] > static_cast<float>(parameters.compensation),
                   "the compensation curve raises the compensation");
@@ -4931,10 +5077,12 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         // 프레임 13: Basic + 보정 커브 + mask, 점광 장면 cut. 수동 노출은 커브를 쓰지 않는다.
         render::PostSettings basicCurved = basic;
         basicCurved.autoExposureBiasCurve = TestBiasCurve();
+        const render::EyeAdaptationParameters basicCurvedParameters =
+            render::ComputeEyeAdaptationParameters(basicCurved);
         RunFrame(rig, SpotsScene, 1.0, basicCurved, ShortFrame, true, current, true);
         if (current.ok) {
             CheckExposure(current,
-                          ExpectedBasicStep(current, SpotsScene, 1.0, basicParameters, 0.0,
+                          ExpectedBasicStep(current, SpotsScene, 1.0, basicCurvedParameters, 0.0,
                                             ShortFrame, true, allocator, meterMask, &basicCurved),
                           "the exposure compensation curve and meter mask apply to basic "
                           "exposure");
@@ -4944,12 +5092,14 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         // 않는다(PP1b3 리뷰 S3).
         render::PostSettings manualCurved = manual;
         manualCurved.autoExposureBiasCurve = TestBiasCurve();
+        const render::EyeAdaptationParameters manualCurvedParameters =
+            render::ComputeEyeAdaptationParameters(manualCurved);
         RunFrame(rig, BandsScene, 1.0, manualCurved, ShortFrame, false, current, true);
         if (current.ok) {
             CheckExposure(current,
                           render::EyeAdaptationStep(
-                              manualAverage, 0.0, ShortFrame, false, manualParameters,
-                              CurveFactor(manualCurved, manualAverage, manualParameters)),
+                              manualAverage, 0.0, ShortFrame, false, manualCurvedParameters,
+                              CurveFactor(manualCurved, manualAverage, manualCurvedParameters)),
                           "manual exposure applies the compensation curve at its fixed average "
                           "and ignores the meter mask");
         }
@@ -5012,6 +5162,37 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                              "the CPU tone map",
                              &reference);
             }
+        }
+
+        // 프레임 14c(51.4.6절 PP1f2): 휘도 가중 방식 2 — 회색 장면이라 가중 합 1로 결과가 같다
+        // (grid·표시 상수에 가중이 실제로 묶였는지 본다 — 빈 가중이면 grid가 바닥이다).
+        {
+            render::EyeAdaptationOptions rec709;
+            rec709.luminanceMethod = render::ExposureLuminanceMethodWorkingColorSpace;
+            rig.eyeAdaptation = rec709;
+            RunFrame(rig, WindowScene, 1.0, window, ShortFrame, true, current, false,
+                     WindowLastAverageSceneLuminance, true);
+            if (current.ok) {
+                CheckLocalExposureGrid(current, window, WindowLastAverageSceneLuminance, allocator,
+                                       "the local exposure grid with Rec.709 luminance weights "
+                                       "equals the CPU");
+                LocalExposureReference reference(allocator);
+                const bool referenced = BuildLocalExposureReference(
+                    current, window, WindowLastAverageSceneLuminance, reference);
+                Check(referenced, "the local exposure display reference is built");
+                if (referenced) {
+                    CheckBloom(current, WindowScene, 1.0, window, allocator, bloom,
+                               "the local exposure bloom with Rec.709 luminance weights equals "
+                               "the CPU",
+                               &reference);
+                    CheckDisplay(lut, current, WindowScene, 1.0, window, &bloom,
+                                 "the local exposure display with Rec.709 luminance weights "
+                                 "equals the CPU",
+                                 &reference);
+                }
+            }
+
+            rig.eyeAdaptation = render::EyeAdaptationOptions{};
         }
 
         // 프레임 14b: sharpen — HDR 가장자리 배율에 LE를 곱한다(UE :475). 노출 보정 −4로 창이
@@ -5201,6 +5382,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             const SceneDesc* scene;
             const render::PostSettings* settings;
             const char* name;
+            // 휘도 가중 방식(51.4.6절 PP1f2 — 회색 장면이라 결과는 같고 setup 상수 배선을
+            // 본다)이다.
+            int32 luminanceMethod = render::ExposureLuminanceMethodUniform;
         };
         const FusionCase fusionCases[] = {
             {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
@@ -5212,12 +5396,16 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
              WindowFusionMipCount, &WindowScene, &windowFusionSharpen, "sharpen"},
             {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
-             WindowFusionMipCount, &WindowScene, &windowFusionManual, "manual bias 2"}};
+             WindowFusionMipCount, &WindowScene, &windowFusionManual, "manual bias 2"},
+            {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
+             WindowFusionMipCount, &WindowScene, &windowFusion, "Rec.709 luminance weights",
+             render::ExposureLuminanceMethodWorkingColorSpace}};
         for (const FusionCase& fusionCase : fusionCases) {
             const SceneDesc& fusionScene = *fusionCase.scene;
             const render::PostSettings& fusionSettings = *fusionCase.settings;
             rig.fusionLevels = fusionCase.levels;
             rig.fusionTarget = fusionCase.target;
+            rig.eyeAdaptation.luminanceMethod = fusionCase.luminanceMethod;
             RunFrame(rig, fusionScene, 1.0, fusionSettings, ShortFrame, true, current);
             if (!current.ok) {
                 continue;
@@ -5263,6 +5451,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
 
         rig.fusionLevels = render::DefaultExposureFusionLevels;
         rig.fusionTarget = render::DefaultExposureFusionTargetLuminance;
+        rig.eyeAdaptation = render::EyeAdaptationOptions{};
 
         // 프레임 20–23: 지역 노출 가시화(51.4.5절 PP1e2). 방식마다 표시 = CPU(같은 식 — GPU
         // 노출·grid· blurred·fusion·가시화 입력 LDR, 허용 2, 문턱 모호 픽셀 건너뜀), Overview는 칸

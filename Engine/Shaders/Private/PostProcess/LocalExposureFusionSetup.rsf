@@ -31,7 +31,7 @@ void LocalExposureFusionSetupCompute(uint3 id : SV_DispatchThreadID) {
     const float3 color = SceneColor.Load(int3(int2(id.xy) + LocalExposureFusionSetup.rect.xy, 0)).rgb *
                          (LocalExposureFusionSetup.luminance.z * exposure);
     const float luminance =
-        max(dot(color, LocalExposureFusionSetup.luminance.xxx), LocalExposureFusionSetup.luminance.y);
+        max(dot(color, LocalExposureFusionSetup.exposureWeights.xyz), LocalExposureFusionSetup.luminance.y);
     const float3 tonemapped = float3(ExposureFusionTonemap(luminance, film),
                                      ExposureFusionTonemap(luminance * LocalExposureFusionSetup.fusion.z, film),
                                      ExposureFusionTonemap(luminance * LocalExposureFusionSetup.fusion.w, film));

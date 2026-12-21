@@ -188,9 +188,47 @@ constinit CVar<float> EyeAdaptationExponentialTransitionDistanceVar =
 constinit CVar<int32> AutoExposureExtendLuminanceRangeVar =
     cvar::Var("render.auto_exposure.extend_default_luminance_range", 1)
         .Help("Auto exposure brightness and histogram settings are EV100 (1) or luminance and "
-              "log2 luminance with a white point of 1 (0) (UE "
-              "r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange).")
+              "log2 luminance with a white point of 1 (0); with 0 the host must give post settings "
+              "in luminance units, the defaults stay EV100 (UE "
+              "r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange, which also changes the "
+              "post process defaults and does not change at run time).")
         .Range(0, 1);
+
+constinit CVar<int32> AutoExposureLuminanceMethodVar =
+    cvar::Var("render.auto_exposure.luminance_method", ExposureLuminanceMethodUniform)
+        .Help("Luminance weights of auto exposure: 0 uniform RGB, 1 NTSC (0.3, 0.59, 0.11), 2 "
+              "working color space (Rec.709) (UE r.AutoExposure.LuminanceMethod).")
+        .Range(ExposureLuminanceMethodUniform, ExposureLuminanceMethodWorkingColorSpace);
+
+constinit CVar<int32> EyeAdaptationCurveLutVar =
+    cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut", 1)
+        .Help(
+            "Bake the exposure compensation curve to a LUT read on the GPU (1), or evaluate it on "
+            "the CPU from the previous average scene luminance (0) (UE "
+            "r.EyeAdaptation.ExposureCompensationCurveLUT).")
+        .Range(0, 1);
+
+constinit CVar<int32> EyeAdaptationCurveLutSamplesVar =
+    cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut.num_samples",
+              static_cast<int32>(ExposureCurveLutSize))
+        .Help("Samples of the exposure compensation curve LUT (UE "
+              "r.EyeAdaptation.ExposureCompensationCurveLUT.NumSamples).")
+        .Range(1, ExposureCurveLutMaxSamples);
+
+constinit CVar<float> EyeAdaptationCurveLutMinXVar =
+    cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut.min_x",
+              static_cast<float>(ExposureCurveLutMinEv))
+        .Help("Lowest average scene EV100 baked into the exposure compensation curve LUT (UE "
+              "r.EyeAdaptation.ExposureCompensationCurveLUT.MinX).")
+        .Range(NumericLimits<float>::Lowest(), NumericLimits<float>::Max());
+
+constinit CVar<float> EyeAdaptationCurveLutMaxXVar =
+    cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut.max_x",
+              static_cast<float>(ExposureCurveLutMaxEv))
+        .Help("Highest average scene EV100 baked into the exposure compensation curve LUT; a range "
+              "with max_x <= min_x uses the curve value at min_x (UE "
+              "r.EyeAdaptation.ExposureCompensationCurveLUT.MaxX).")
+        .Range(NumericLimits<float>::Lowest(), NumericLimits<float>::Max());
 
 constinit CVar<int32> LocalExposureVisualizationModeVar =
     cvar::Var("render.local_exposure.visualization_mode", 0)
@@ -1595,6 +1633,11 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::EyeAdaptationBlackHistogramBucketInfluenceVar,
         renderer_settings_detail::EyeAdaptationExponentialTransitionDistanceVar,
         renderer_settings_detail::AutoExposureExtendLuminanceRangeVar,
+        renderer_settings_detail::AutoExposureLuminanceMethodVar,
+        renderer_settings_detail::EyeAdaptationCurveLutVar,
+        renderer_settings_detail::EyeAdaptationCurveLutSamplesVar,
+        renderer_settings_detail::EyeAdaptationCurveLutMinXVar,
+        renderer_settings_detail::EyeAdaptationCurveLutMaxXVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
         renderer_settings_detail::SubsurfaceSubpixelThresholdVar,
         renderer_settings_detail::SubsurfaceSampleSetVar,
@@ -2191,6 +2234,42 @@ double EyeAdaptationExponentialTransitionDistanceSetting() noexcept {
 
 bool AutoExposureExtendLuminanceRangeSetting() noexcept {
     return renderer_settings_detail::AutoExposureExtendLuminanceRangeVar.Get() != 0;
+}
+
+void FillViewExposureSettings(ViewExposureSettings& out) noexcept {
+    out.methodOverride = EyeAdaptationMethodOverrideSetting();
+    out.quality = EyeAdaptationQualitySetting();
+    out.lensAttenuation = renderer_settings_detail::EyeAdaptationLensAttenuationVar.Get();
+    out.blackHistogramBucketInfluence =
+        renderer_settings_detail::EyeAdaptationBlackHistogramBucketInfluenceVar.Get();
+    out.exponentialTransitionDistance =
+        renderer_settings_detail::EyeAdaptationExponentialTransitionDistanceVar.Get();
+    out.extendLuminanceRange = AutoExposureExtendLuminanceRangeSetting();
+    out.luminanceMethod = renderer_settings_detail::AutoExposureLuminanceMethodVar.Get();
+    out.curveLut = renderer_settings_detail::EyeAdaptationCurveLutVar.Get() != 0;
+    out.curveLutSamples = renderer_settings_detail::EyeAdaptationCurveLutSamplesVar.Get();
+    out.curveLutMinX = renderer_settings_detail::EyeAdaptationCurveLutMinXVar.Get();
+    out.curveLutMaxX = renderer_settings_detail::EyeAdaptationCurveLutMaxXVar.Get();
+}
+
+int32 AutoExposureLuminanceMethodSetting() noexcept {
+    return renderer_settings_detail::AutoExposureLuminanceMethodVar.Get();
+}
+
+bool EyeAdaptationCurveLutSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationCurveLutVar.Get() != 0;
+}
+
+int32 EyeAdaptationCurveLutSamplesSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationCurveLutSamplesVar.Get();
+}
+
+double EyeAdaptationCurveLutMinXSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationCurveLutMinXVar.Get();
+}
+
+double EyeAdaptationCurveLutMaxXSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationCurveLutMaxXVar.Get();
 }
 
 bool SubsurfaceHalfResSetting() noexcept {

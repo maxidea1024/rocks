@@ -44,6 +44,9 @@ struct VisualizeHdrLabelInputs {
     // 직전 평균 장면 휘도(UE View.GetLastAverageSceneLuminance — 0 이하면 EV100 0·커브 0)다.
     float lastAverageSceneLuminance = 0.0f;
     float preExposure = 1.0f;
+    // 휘도 범위 확장(UE bExtendedLuminanceRange — 끄면 밝기·histogram 설정이 휘도·log2 휘도라
+    // EV100으로 바꿔 찍는다, 51.4.6절 PP1f1 리뷰 S1-1)이다.
+    bool extendLuminanceRange = true;
     // illuminance 계 설명 두 줄(참) 또는 "not available" 한 줄(거짓)이다.
     bool illuminanceMeter = false;
 };

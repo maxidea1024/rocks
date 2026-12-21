@@ -75,6 +75,34 @@ AutoExposureMethod ResolveAutoExposureMethod(AutoExposureMethod method,
     return options.showFlag ? resolved : AutoExposureMethod::Manual;
 }
 
+void ExposureLuminanceWeights(int32 method, double (&out)[3]) noexcept {
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        out[channel] = method == ExposureLuminanceMethodNtsc ? ExposureNtscLuminanceWeights[channel]
+                       : method == ExposureLuminanceMethodWorkingColorSpace
+                           ? ExposureRec709LuminanceWeights[channel]
+                           : ExposureUniformLuminanceWeight;
+    }
+}
+
+void ExposureCurveLutScaleBias(uint32 samples, double minX, double maxX, double& scale,
+                               double& bias) noexcept {
+    const bool valid = maxX > minX && samples > 0;
+    scale = valid ? static_cast<double>(samples - 1) / (maxX - minX) : 0.0;
+    bias = valid ? -minX * scale : 0.0;
+}
+
+double ExposureCompensationFromCurve(const PostCurve& curve, double lastAverageSceneLuminance,
+                                     double luminanceMax) noexcept {
+    if (!curve.present || !(lastAverageSceneLuminance > 0.0)) {
+        return 1.0;
+    }
+
+    // UE LuminanceToEV100(LuminanceMax, L) + log2(1 ÷ 0.18)다.
+    const double ev =
+        Log2(lastAverageSceneLuminance / luminanceMax) + Log2(1.0 / ExposureMiddleGrey);
+    return Exp2(static_cast<double>(EvaluatePostCurve(curve, static_cast<float>(ev), 0.0f)));
+}
+
 EyeAdaptationParameters ComputeEyeAdaptationParameters(const PostSettings& settings) noexcept {
     return ComputeEyeAdaptationParameters(settings, EyeAdaptationOptions{});
 }
@@ -108,10 +136,31 @@ ComputeEyeAdaptationParameters(const PostSettings& settings,
     double maxWhite = 1.0;
     out.compensation = Exp2(settings.exposureBias);
     out.curveAllowed = !options.debugView && !options.fixedExposure;
+    // 커브 LUT(51.4.6절 PP1f2 — UE IsCurveLUTUsed)와 LUT 밖 CPU 커브(UE :633)다.
+    out.curveLut = settings.autoExposureBiasCurve.present && options.curveLut && out.curveAllowed;
+    out.curveLutSamples = out.curveLut
+                              ? static_cast<uint32>(math::Clamp(options.curveLutSamples, 1,
+                                                                ExposureCurveLutMaxSamples))
+                              : 1u;
+    out.curveLutMinX = options.curveLutMinX;
+    out.curveLutMaxX = options.curveLutMaxX;
+    if (out.curveLut) {
+        ExposureCurveLutScaleBias(out.curveLutSamples, out.curveLutMinX, out.curveLutMaxX,
+                                  out.curveLutScale, out.curveLutBias);
+    }
+
+    out.compensationCurve =
+        out.curveLut
+            ? 1.0
+            : ExposureCompensationFromCurve(settings.autoExposureBiasCurve,
+                                            options.lastAverageSceneLuminance, out.luminanceMax);
+    ExposureLuminanceWeights(options.luminanceMethod, out.luminanceWeights);
     if (options.debugView) {
         out.compensation = 1.0;
+        out.compensationCurve = 1.0;
     } else if (options.fixedExposure) {
         out.compensation = 1.0;
+        out.compensationCurve = 1.0;
         minWhite = maxWhite = Ev100ToLuminance(out.luminanceMax, options.fixedEv100);
     } else if (options.showFlag) {
         if (out.manual) {
@@ -125,6 +174,7 @@ ComputeEyeAdaptationParameters(const PostSettings& settings,
         }
     } else {
         out.compensation = 1.0;
+        out.compensationCurve = 1.0;
     }
 
     minWhite = math::Min(minWhite, maxWhite);
@@ -243,15 +293,16 @@ double MeterMaskWeight(const ExposureMeterMask& mask, double u, double v) noexce
     return math::Lerp(top, bottom, fy);
 }
 
-bool BakeExposureCurveLut(const PostCurve& curve, Span<uint16> out) noexcept {
-    if (out.Size() != ExposureCurveLutSize) {
+bool BakeExposureCurveLut(const PostCurve& curve, double minX, double maxX,
+                          Span<uint16> out) noexcept {
+    if (out.Size() == 0) {
         return false;
     }
 
-    const double delta = (ExposureCurveLutMaxEv - ExposureCurveLutMinEv) /
-                         static_cast<double>(ExposureCurveLutSize - 1);
-    for (uint32 index = 0; index < ExposureCurveLutSize; ++index) {
-        const float ev = static_cast<float>(ExposureCurveLutMinEv + delta * index);
+    const usize count = out.Size();
+    const double delta = count > 1 ? (maxX - minX) / static_cast<double>(count - 1) : 0.0;
+    for (usize index = 0; index < count; ++index) {
+        const float ev = static_cast<float>(minX + delta * static_cast<double>(index));
         const float bias = EvaluatePostCurve(curve, ev, 0.0f);
         out[index] = platform::PlatformMath::FloatToHalf(static_cast<float>(Exp2(bias)));
     }
@@ -259,19 +310,23 @@ bool BakeExposureCurveLut(const PostCurve& curve, Span<uint16> out) noexcept {
     return true;
 }
 
+bool BakeExposureCurveLut(const PostCurve& curve, Span<uint16> out) noexcept {
+    return out.Size() == ExposureCurveLutSize &&
+           BakeExposureCurveLut(curve, ExposureCurveLutMinEv, ExposureCurveLutMaxEv, out);
+}
+
 double ExposureCurveFactor(Span<const uint16> lut, double averageLuminance,
                            const EyeAdaptationParameters& parameters) noexcept {
-    if (lut.Size() != ExposureCurveLutSize) {
+    if (lut.Size() == 0) {
         return 1.0;
     }
 
     const double ev = Log2(averageLuminance / ExposureMiddleGrey / parameters.luminanceMax);
-    const double last = static_cast<double>(ExposureCurveLutSize - 1);
-    const double position = math::Clamp((ev - ExposureCurveLutMinEv) * last /
-                                            (ExposureCurveLutMaxEv - ExposureCurveLutMinEv),
-                                        0.0, last);
-    const uint32 index0 = static_cast<uint32>(position);
-    const uint32 index1 = index0 + 1 < ExposureCurveLutSize ? index0 + 1 : index0;
+    const double last = static_cast<double>(lut.Size() - 1);
+    const double position =
+        math::Clamp(ev * parameters.curveLutScale + parameters.curveLutBias, 0.0, last);
+    const usize index0 = static_cast<usize>(position);
+    const usize index1 = index0 + 1 < lut.Size() ? index0 + 1 : index0;
     const double a = static_cast<double>(platform::PlatformMath::HalfToFloat(lut[index0]));
     const double b = static_cast<double>(platform::PlatformMath::HalfToFloat(lut[index1]));
     return math::Lerp(a, b, position - static_cast<double>(index0));
@@ -339,7 +394,8 @@ EyeAdaptationResult EyeAdaptationStep(double averageLuminance, double previousEx
                                       const EyeAdaptationParameters& parameters,
                                       double curveFactor) noexcept {
     // UE MiddleGreyExposureCompensation = 설정 보정 × 커브 LUT(51.4.2절 PP1b3).
-    const double compensation = parameters.compensation * curveFactor;
+    const double compensation =
+        parameters.compensation * parameters.compensationCurve * curveFactor;
     const double target = math::Clamp(averageLuminance, parameters.minAverageLuminance,
                                       parameters.maxAverageLuminance) /
                           ExposureMiddleGrey;

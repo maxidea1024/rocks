@@ -369,6 +369,28 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         CHECK(render::EyeAdaptationBlackHistogramBucketInfluenceSetting() == 0.0);
         CHECK(render::EyeAdaptationExponentialTransitionDistanceSetting() == 1.5);
         CHECK(render::AutoExposureExtendLuminanceRangeSetting());
+        // PP1f2: 휘도 가중 방식·커브 LUT 넷.
+        CHECK(render::AutoExposureLuminanceMethodSetting() == 0);
+        CHECK(render::EyeAdaptationCurveLutSetting());
+        CHECK(render::EyeAdaptationCurveLutSamplesSetting() == 64);
+        CHECK(render::EyeAdaptationCurveLutMinXSetting() == -10.0);
+        CHECK(render::EyeAdaptationCurveLutMaxXSetting() == 20.0);
+        // 기본 설정의 view 노출 설정은 ViewDesc 기본과 같다.
+        render::ViewExposureSettings filled;
+        filled.quality = 0;
+        render::FillViewExposureSettings(filled);
+        const render::ViewExposureSettings defaults;
+        CHECK(filled.methodOverride == defaults.methodOverride);
+        CHECK(filled.quality == defaults.quality);
+        CHECK(filled.lensAttenuation == defaults.lensAttenuation);
+        CHECK(filled.blackHistogramBucketInfluence == defaults.blackHistogramBucketInfluence);
+        CHECK(filled.exponentialTransitionDistance == defaults.exponentialTransitionDistance);
+        CHECK(filled.extendLuminanceRange == defaults.extendLuminanceRange);
+        CHECK(filled.luminanceMethod == defaults.luminanceMethod);
+        CHECK(filled.curveLut == defaults.curveLut);
+        CHECK(filled.curveLutSamples == defaults.curveLutSamples);
+        CHECK(filled.curveLutMinX == defaults.curveLutMinX);
+        CHECK(filled.curveLutMaxX == defaults.curveLutMaxX);
     }
 
     {
@@ -381,7 +403,12 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
             {"render.eye_adaptation.lens_attenuation", "0.65"},
             {"render.eye_adaptation.black_histogram_bucket_influence", "0.5"},
             {"render.eye_adaptation.exponential_transition_distance", "2"},
-            {"render.auto_exposure.extend_default_luminance_range", "0"}};
+            {"render.auto_exposure.extend_default_luminance_range", "0"},
+            {"render.auto_exposure.luminance_method", "2"},
+            {"render.eye_adaptation.exposure_compensation_curve_lut", "0"},
+            {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "16"},
+            {"render.eye_adaptation.exposure_compensation_curve_lut.min_x", "-5"},
+            {"render.eye_adaptation.exposure_compensation_curve_lut.max_x", "15"}};
         for (const auto& assignment : assignments) {
             REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                           assignment[1]));
@@ -395,6 +422,13 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         CHECK(render::EyeAdaptationBlackHistogramBucketInfluenceSetting() == 0.5);
         CHECK(render::EyeAdaptationExponentialTransitionDistanceSetting() == 2.0);
         CHECK(!render::AutoExposureExtendLuminanceRangeSetting());
+        render::ViewExposureSettings filled;
+        render::FillViewExposureSettings(filled);
+        CHECK(filled.methodOverride == 3 && filled.quality == 0);
+        CHECK(filled.lensAttenuation == 0.65f && filled.blackHistogramBucketInfluence == 0.5f);
+        CHECK(filled.exponentialTransitionDistance == 2.0f && !filled.extendLuminanceRange);
+        CHECK(filled.luminanceMethod == 2 && !filled.curveLut && filled.curveLutSamples == 16);
+        CHECK(filled.curveLutMinX == -5.0f && filled.curveLutMaxX == 15.0f);
     }
 
     const char* const rejected[][2] = {
@@ -404,7 +438,10 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         {"render.eye_adaptation_quality", "-1"},
         {"render.eye_adaptation.lens_attenuation", "-0.1"},
         {"render.eye_adaptation.exponential_transition_distance", "0"},
-        {"render.auto_exposure.extend_default_luminance_range", "2"}};
+        {"render.auto_exposure.extend_default_luminance_range", "2"},
+        {"render.auto_exposure.luminance_method", "3"},
+        {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "0"},
+        {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "4097"}};
     for (const auto& assignment : rejected) {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());
         config::ConfigContext& context = settings.Context();

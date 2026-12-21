@@ -84,7 +84,25 @@
 // - render.local_exposure.visualization_mode(실행 중 변경, int, 기본 0 — 쓸 때 UE처럼 [0, 9]로
 //   자른다): 지역 노출 가시화 view의 방식이다(51.4.5절 PP1e2 — UE
 //   r.LocalExposure.VisualizationMode: 0 Overview, 1 지역 노출, 2 threshold, 3 밑 휘도, 4 detail
-//   휘도, 5 grid 유효, 6–9 Fusion 노출 셋· 가중). 렌더러가 post 사슬 입력에 준다.
+//   휘도, 5 grid 유효, 6–9 Fusion 노출 셋·가중). 렌더러가 post 사슬 입력에 준다.
+// - render.eye_adaptation.method_override(실행 중 변경, int, 기본 −1, [−2, 3])·
+//   render.eye_adaptation_quality(실행 중 변경, int, 기본 2, [0, 3])·
+//   render.eye_adaptation.lens_attenuation(실행 중 변경, float, 기본 0.78, 0 이상)·
+//   render.eye_adaptation.black_histogram_bucket_influence(실행 중 변경, float, 기본 0, 0 이상)·
+//   render.eye_adaptation.exponential_transition_distance(실행 중 변경, float, 기본 1.5, 0.001
+//   이상)·render.auto_exposure.extend_default_luminance_range(실행 중 변경, 0·1, 기본 1 — 끄면
+//   밝기·histogram 설정을 휘도·log2 휘도로 읽으므로 호스트가 그 단위의 PostSettings를 준다; UE는
+//   이 프로젝트 설정이 FPostProcessSettings 기본값 자체를 바꾸고 실행 중에 바뀌지 않는다):
+//   노출 방식 결정과 view 노출 선택이다(51.4.6절 PP1f1 — UE r.EyeAdaptation.MethodOverride·
+//   r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·
+//   ExponentialTransitionDistance·r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange).
+// - render.auto_exposure.luminance_method(실행 중 변경, int, 기본 0, [0, 2])·
+//   render.eye_adaptation.exposure_compensation_curve_lut(실행 중 변경, 0·1, 기본 1)·
+//   .num_samples(실행 중 변경, int, 기본 64, [1, 4096])·.min_x(실행 중 변경, float, 기본 −10)·
+//   .max_x(실행 중 변경, float, 기본 20): 노출 휘도 가중 방식과 보정 커브 LUT다(51.4.6절 PP1f2 —
+//   UE r.AutoExposure.LuminanceMethod·r.EyeAdaptation.ExposureCompensationCurveLUT·NumSamples·
+//   MinX·MaxX). 위 열한 값은 호스트가 FillViewExposureSettings로 ViewDesc::exposureSettings에
+//   준다(렌더러는 view 만들기에서 CVar를 읽지 않는다).
 // - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
 //   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
 //   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
@@ -252,6 +270,16 @@ ROCKS_RENDERER_API double EyeAdaptationLensAttenuationSetting() noexcept;
 ROCKS_RENDERER_API double EyeAdaptationBlackHistogramBucketInfluenceSetting() noexcept;
 ROCKS_RENDERER_API double EyeAdaptationExponentialTransitionDistanceSetting() noexcept;
 ROCKS_RENDERER_API bool AutoExposureExtendLuminanceRangeSetting() noexcept;
+// 휘도 가중 방식·커브 LUT 설정 값이다(51.4.6절 PP1f2 — UE r.AutoExposure.LuminanceMethod·
+// r.EyeAdaptation.ExposureCompensationCurveLUT·NumSamples·MinX·MaxX).
+ROCKS_RENDERER_API int32 AutoExposureLuminanceMethodSetting() noexcept;
+ROCKS_RENDERER_API bool EyeAdaptationCurveLutSetting() noexcept;
+ROCKS_RENDERER_API int32 EyeAdaptationCurveLutSamplesSetting() noexcept;
+ROCKS_RENDERER_API double EyeAdaptationCurveLutMinXSetting() noexcept;
+ROCKS_RENDERER_API double EyeAdaptationCurveLutMaxXSetting() noexcept;
+// 위 열한 값을 view 노출 설정에 담는다(호스트가 ViewDesc::exposureSettings를 채운다 — 렌더러는
+// view 만들기에서 CVar를 읽지 않는다, 51.4.6절 개정 549).
+ROCKS_RENDERER_API void FillViewExposureSettings(ViewExposureSettings& out) noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에
