@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -16,7 +16,8 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV1 | 스펙(개정 555)·코드(개정 558)·리뷰 반영(개정 560) | 스펙 `acf514453`, 구현 `5ddc12431`·`cc3b6d238`, 리뷰 반영(개정 560 — 이 행을 고친 commit) | 빌드·self-test d3d12(batch546: 설정을 렌더 lane에서 읽어 Sandbox Fatal — 개정 560에서 고침), 형식 넷(TLV2와 함께) |
 | TLV2 | 스펙(개정 559)·코드(개정 560)·리뷰 반영(개정 562) | 스펙 `d89d8baee`, 구현 `7b02d7c0b`·`7bf00b5b5`, 리뷰 반영(개정 562 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨·장면 IM), 형식 넷 |
 | TLV3a | 스펙(개정 561)·코드(개정 563) | 스펙 `18e57b096`, 구현(개정 563 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12, 리뷰, 형식 넷 |
-| TLV3b·TLV4–TLV7 | 시작 전 | — | 52.3절 차례 |
+| TLV3b | 스펙(개정 564) | 이 행을 고친 commit | 구현·빌드·리뷰·형식 넷 |
+| TLV4–TLV7 | 시작 전 | — | 52.3절 차례 |
 
 ### 52.1 UE 근거와 범위
 
@@ -131,10 +132,25 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - **셰이더.** View 상수 slot(공유 상수 묶음에 이미 있다)을 읽어 앞 방향 = `translatedWorldToView`의 셋째 열(행 0–2의 z)이다. 2D Load 좌표는 [0, atlas − 1]로 자르고(bounds 최대가 경계 칸을 넘을 수 있다 — CPU 참조도 같은 자르기), cube 2×2 네 칸도 같은 범위로 자른다. atlas 크기는 그림자 view 칸 8 x에서 읽는다.
   - **시험.** 단위 `Renderer_TranslucencyLightingVolumeShadowEntries`(batch 묶음 다음 따로 — directional 배치 단 0·2만, spot 하나, 배치 안 된 point는 batch 묶음)·`…ShadowVoxel`(4×4 atlas 손값: directional 단 masking 0.375·0.625·합 1·둘 다 밖 0·split·저장 1·bias 경계·CSM 끔, spot 2D, point +X 면 2×2 부분 가중·배치 안 된 +Y 면), 설정 CVar 기본·0·범위 밖 2. GPU self-test `inject shadowed`·`inject shadowed without CSM`: directional 두 단(직교)·spot·point 여섯 면(+Y 배치 안 됨)을 손으로 만든 view 데이터와 4×4 R32F atlas(`UploadTexture` — 실제 atlas D16과 Load 결과 같음)로 주입 → voxel 중심 = CPU 참조, dispatch 수 = cascade마다 넷. 기존 세 변형은 1×1 atlas(1.0)를 묶는다. 장면 IM은 그림자 항목이 있으면 ambient 넷 칸 ≤ atlas 없는 CPU 참조 + 허용 오차(위 한계), 없으면 같음을 보고 dispatch 수·그림자 여부를 찍는다. 장면 IM의 "항목 수 = 배치 단 수"는 같은 builder를 다시 부르는 것이라 단위 `…ShadowEntries`로 갈음한다.
 
-### 52.12 개정
+### 52.8 TLV3b 구현 규칙(개정 564 — UE `TranslucentLightInjectionShaders.usf:146–161`·`:245–264`·`:406–412`, `TranslucentLighting.cpp:1592–1626`·`:1989–2007`, `LightFunctionAtlas/LightFunctionAtlasCommon.usf:66–147`, `LightFunctionCommon.ush:25–97`, `VolumetricCloudRendering.cpp:3184–3230`, `HeterogeneousVolumes/HeterogeneousVolumesVoxelGridPipeline.cpp:3665–3681`).
+
+- **범위.** 광원 함수, 대기 광원 구름 그림자, 이종 볼륨(HV) 그림자를 주입에 곱한다. 셋 다 Rocks 기반이 있다(광원 함수 atlas — 32.14.7절 RS9e4 `Lighting/LightFunction.rsh`, 구름 그림자 맵 — 44.5d절 VC4b3 `Fog/VolumetricCloudShadowSample.rsh`, HV 그림자 기록 — 47.5e절 HV6 `HeterogeneousVolumeShadowSampling.rsh`). Deferred 직접광 pass가 이미 묶는 자원을 그대로 쓴다.
+- **batch 조건(UE `bSupportsBatching`).** TLV3a 조건에 HV 그림자 광원 제외를 더한다(UE `!bUseAdaptiveVolumetricShadowMap`). Rocks 판정은 광원 칸 10.y ≥ 0(이 view에 HV 그림자 기록이 있다)이다. UE 조건(광원 `CastsVolumetricShadow` ∧ view가 HV를 그림 ∧ HV 그림자 켬)과 다른 점은 기록 없는 광원이 batch에 남는다는 것뿐이다(UE는 빈 AVSM을 표본해 1 — 결과 같다). 광원 함수는 batch를 막지 않는다(Rocks 광원 함수는 모두 atlas다 — UE `bLightFunctionUsesAtlas` 참).
+- **광원 함수(광원 칸 7.w > 0 — 0이면 없음, Deferred와 같은 표지).**
+  - batch 항목(UE `InjectBatchMainCS` — `GetLocalLightFunctionCommon(TranslatedWorldPosition)`): voxel 중심 P(조명 위치 P′이 아니다 — UE 그대로)에서 atlas 표본² × 카메라 거리 fade(`ComputeLightFunctionMultiplier` 그대로)를 조명에 곱한다.
+  - 따로 항목(directional·그림자·rect 근사·HV 그림자 광원 — UE 광원 PS `GetLightFunctionShadowFactor(P′)`): P′에서 atlas 표본²을 그림자 항에 곱한다. UE PS는 머티리얼을 직접 평가하고(단색 dot(색, ⅓)) 거리 fade를 걸지 않는다. Rocks는 머티리얼 주입 셰이더가 없어 atlas 표본을 쓰고(이름 있는 차이 — UV frac·atlas 해상도·8 bit), fade는 UE대로 걸지 않는다. 그래서 `LightFunction.rsh`를 나눈다: `LightFunctionAtlasSample(P, kind, row)`(UV·frac·표본²)와 그것에 fade를 거는 `ComputeLightFunctionMultiplier`(기존 호출자 그대로).
+- **구름 그림자(directional 항목만 — UE `RADIAL_ATTENUATION == 0`·`VolumetricCloudShadowEnabled`).** 대기 광원 0·1의 번호와 표면 강도(상수 `cloudShadowLights`·`cloudShadowSampling0/1.y` — Deferred와 같은 slot)로 그림자 항 × lerp(1, T(P′), 강도)(`DirectLightingCloudShadow` 식 그대로)다. UE `SetupLightCloudTransmittanceParameters`의 조건(구름 있음 ∧ 그 광원의 구름 그림자 맵 ∧ 표면 강도 > 0)은 Rocks가 번호를 음수로 두는 조건과 같다.
+- **HV 그림자(UE `AVSM_SampleTransmittance(P′, …)` — 따로 항목만).** 광원 칸 10.y ≥ 0이면 그림자 항 × `SampleHeterogeneousVolumeShadow(기록, P′)`(Beer·AVSM 기록 모두 — Deferred와 같은 표본, UE 광원별 AVSM uniform buffer 자리)다.
+- **합치기.** 따로 항목의 그림자 항 = 그림자 map(TLV3a) × 광원 함수 × 구름 × HV(모두 P′)이고, cascade 1 경계 규칙은 TLV3a 그대로다(directional lerp(1, 그림자 항, f), local × f). directional 방향 기여 = 감쇠 × 그림자 항. 그림자 없는 directional(TLV2·TLV3a의 그림자 선택 0)도 이 그림자 항을 쓴다(UE 광원 PS — 그림자 map 항만 1). batch 항목은 조명 × 광원 함수(P, fade)다(UE와 같이 border lerp 뒤에 곱해도 곱이라 같다).
+- **자원.** `TranslucencyLightingVolumeInjectParameters`에 `cloudShadowMaps`(`CloudShadowMapResources`)·`heterogeneousVolumeShadowMaps`·`heterogeneousVolumeShadowAvsm`을 더하고 `forwardLight.lightProfileAtlas`(광원 함수 slice — 짝 샘플러)를 묶는다. 상수 slot `CloudShadowSampling`은 공유 상수 묶음에서 읽는다. C++ 입력 `TranslucencyLightingVolumeInjectInputs`에 광원 profile atlas·구름 그림자 맵 둘·HV 맵·AVSM 버퍼를 더하고 모두 필수다(RendererGpu는 Deferred 조명 입력과 같은 값 — 없으면 그 장의 1×1 대체물). GLES texture unit: 광원 데이터·항목·앞 볼륨 둘·그림자 atlas·profile atlas·구름 둘·HV 맵·AVSM = 10.
+- **CPU 참조.** `TranslucencyVolumeInjectOptions`에 표본 콜백(문맥 포인터 + 함수 포인터 셋 — 광원 함수 atlas 표본²(광원 데이터 번호, 위치), 구름 T(대기 광원 0·1, 위치), HV T(기록, 위치); null이면 그 표본은 1 — 시험용 이름 있는 규칙), 구름 상수(번호 둘·강도 둘), 카메라 위치(translated — fade 거리)를 더한다. fade·위치 선택(P·P′)·합치기는 참조가 계산한다.
+- **시험.** 단위: batch 조건(HV 기록 광원 따로, 광원 함수 광원 batch), CPU 참조(batch 광원 함수는 P·fade, 따로는 P′·fade 없음, 구름은 directional만·강도 lerp, HV는 따로만, 그림자 없는 directional의 방향 기여 = 그림자 항, cascade 1 경계에서 directional 그림자 항 → 1). GPU self-test: 균일 값 atlas slice(광원 함수 — 값 c면 표본 c²)·균일 구름 맵·균일 HV 맵과 HV 기록·광원 함수 정보를 손으로 만든 광원 데이터로 주입 → voxel 중심 = CPU 참조(콜백은 균일 값). 장면 IM은 TLV3a 위 한계 비교를 그대로 쓰고 광원 함수·구름·HV가 있으면 위 한계 비교로 바꾼다.
+
+### 52.13 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 564 | 2026-12-21 | TLV3b 구현 규칙(52.8절): batch 조건에 HV 그림자 광원 제외, 광원 함수(batch는 P·fade, 따로는 P′·fade 없음 — atlas 사용은 이름 있는 차이), 구름 그림자(directional), HV 그림자(따로 항목), 그림자 항 합치기, 자원·CPU 참조 콜백·시험. 개정 표를 52.13으로 옮김(TLV 단계 절 52.5–52.12). |
 | 563 | 2026-12-21 | TLV3a 구현 결정(52.7절 끝): builder가 광원 데이터를 받음, CPU 참조 options, 주입 입력 atlas·CSM 표지, View 앞 방향, Load 좌표 자르기, 시험(단위 둘·self-test 그림자 두 변형·장면 IM 위 한계). batch547 실패 둘 고침(셰이더 타입 시험 Deferred 전용 CS, 장면 I pass 순서에 주입 pass). |
 | 562 | 2026-12-21 | TLV2 리뷰 반영(52.6절 끝): 같은 cascade의 이어진 dispatch를 pass 하나로 합침(이름 있는 차이 — 비용), desc 설정 범위 자르기·Warning(호스트 CVar 연결은 이름 있는 의존), self-test 허용 오차·rect 위치, 시험 손값. |
 | 561 | 2026-12-21 | TLV3을 TLV3a(그림자 map)·TLV3b(light function·구름·이종 볼륨 그림자)로 나눔(52.3절). TLV3a 구현 규칙(52.7절): 그림자 광원(배치 view — batch 밖), directional 단마다 항목·단 clip·masking, 2D 경로(directional·spot — UE `bSpotLight`, 거리 fade 없음)·cube 경로(2×2 bilinear 비교), CSM 끔 CVar, rect 근사 그림자(이름 있는 차이), VSM·정적·거리장 그림자 부재, CPU 참조·시험. |
