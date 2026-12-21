@@ -48,6 +48,7 @@ using material::MaterialContextFeature;
 using material::MaterialContextValue;
 using material::MaterialContextValueForm;
 using material::MaterialShaderTraits;
+using material::TranslucencyLightingMode;
 
 namespace {
 
@@ -142,7 +143,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 주입 CS(52.6절 TLV2)가 더해졌다. 공간 필터 CS(52.9절 TLV4a)가 더해졌다. ambient cubemap 주입
     // CS·합성 PS(52.9절 TLV4b)가 더해졌다. temporal CS(52.10절 TLV5a)가 더해졌다. voxel 표지
     // pass 타입 VS·PS(머티리얼 — 52.11절 TLV5b2)와 표지 소비 CS 넷(52.11절 TLV5b3)이 더해졌다.
-    REQUIRE(types.Size() == 231);
+    // 볼륨 조명 투명 pass VS·PS(머티리얼 — 52.12절 TLV6a)가 더해졌다.
+    REQUIRE(types.Size() == 233);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -788,6 +790,29 @@ TEST(RendererShaders_MaterialCapabilityTier) {
 
 // 반투명·물 pass 타입은 CloudShadowSampling을 읽는다(44.5d절 VC4b3b — 정점 구름 그림자): 반투명은
 // 메시 pass 넷·Fog·SkyAtmosphere·SkyLight 뒤, 물은 메시 pass 여섯 뒤 마지막 레이아웃이다.
+// 볼륨 조명 투명 pass(52.12절 TLV6a)는 투명 pass 레이아웃 여덟 뒤 TranslucencyLightingVolume을
+// 읽고, Deferred 경로만, 엔트리는 투명 pass와 같은 이름(원문만 다르다)이다.
+TEST(RendererShaders_TranslucentVolumePassLayouts) {
+    const StringView names[] = {"TranslucentVolumeVertex", "TranslucentVolumePixel"};
+    const StringView entries[] = {"TranslucentVertex", "TranslucentPixel"};
+    for (usize index = 0; index < 2; ++index) {
+        const shader::ShaderTypeDesc* type = FindType(names[index]);
+        const shader::ShaderTypeDesc* forward = FindType(entries[index]);
+        REQUIRE(type != nullptr && forward != nullptr);
+        CHECK(type->entryPoint == entries[index]);
+        CHECK(type->sourcePath == StringView("/Engine/Private/BasePass/TranslucentVolumePass.rsf"));
+        CHECK(type->renderPaths == shader::ShaderRenderPathDeferred);
+        CHECK(type->stage == forward->stage);
+        CHECK((type->flags & shader::ShaderTypeMaterialShader) != 0);
+        REQUIRE(type->parameterLayouts.Size() == 9);
+        for (usize layout = 0; layout < 8; ++layout) {
+            CHECK(type->parameterLayouts[layout].name == forward->parameterLayouts[layout].name);
+        }
+
+        CHECK(type->parameterLayouts[8].name == StringView("TranslucencyLightingVolume"));
+    }
+}
+
 TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
     const StringView translucentTypes[] = {"TranslucentVertex", "TranslucentPixel"};
     const StringView waterTypes[] = {"SingleLayerWaterVertex", "SingleLayerWaterForwardPixel",
@@ -819,6 +844,8 @@ TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* shadowPixel = FindType("ShadowDepthPixel");
     const shader::ShaderTypeDesc* translucentVertex = FindType("TranslucentVertex");
     const shader::ShaderTypeDesc* translucentPixel = FindType("TranslucentPixel");
+    const shader::ShaderTypeDesc* translucentVolumeVertex = FindType("TranslucentVolumeVertex");
+    const shader::ShaderTypeDesc* translucentVolumePixel = FindType("TranslucentVolumePixel");
     const shader::ShaderTypeDesc* distortionVertex = FindType("DistortionVertex");
     const shader::ShaderTypeDesc* distortionPixel = FindType("DistortionPixel");
     const shader::ShaderTypeDesc* waterVertex = FindType("SingleLayerWaterVertex");
@@ -826,8 +853,8 @@ TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* waterGBufferPixel = FindType("SingleLayerWaterGBufferPixel");
     REQUIRE(depthVertex && depthPixel && forwardVertex && forwardPixel && gbufferVertex &&
             gbufferPixel && shadowVertex && shadowPixel && translucentVertex && translucentPixel &&
-            distortionVertex && distortionPixel && waterVertex && waterForwardPixel &&
-            waterGBufferPixel);
+            translucentVolumeVertex && translucentVolumePixel && distortionVertex &&
+            distortionPixel && waterVertex && waterForwardPixel && waterGBufferPixel);
 
     const shader::ShaderFormatFacts formats[] = {
         FormatFacts("D3D12_SM6"), FormatFacts("D3D11_SM5"), FormatFacts("VULKAN_SM5"),
@@ -888,6 +915,9 @@ TEST(RendererShaders_MaterialFilterTable) {
                             traits.usesOpacityMask = (flags & 4u) != 0;
                             traits.engineDefaultMaterial = (flags & 8u) != 0;
                             traits.usesDistortion = (flags & 16u) != 0;
+                            // 반투명 조명 방식 여섯을 flags로 돌린다(52.12절 TLV6a).
+                            traits.translucencyLightingMode =
+                                static_cast<TranslucencyLightingMode>(flags % 6u);
                             const Array<uint8> bytes = TraitsBytes(traits);
 
                             // 스펙 식(21.4절·28.3절 — 투명 블렌드는 투명 pass 타입만)이다.
@@ -949,6 +979,23 @@ TEST(RendererShaders_MaterialFilterTable) {
                             CHECK(translucentPixel->materialShouldCompile(bytes.View(), staticMesh,
                                                                           0, facts) ==
                                   (supported && (defaultMaterial || translucent)));
+                            // 볼륨 조명 투명 pass는 볼륨 방식(NonDirectional·Directional·Surface)
+                            // 투명 머티리얼과 엔진 기본 머티리얼이다(52.12절 TLV6a).
+                            const bool volumeMode =
+                                traits.translucencyLightingMode ==
+                                    TranslucencyLightingMode::VolumetricNonDirectional ||
+                                traits.translucencyLightingMode ==
+                                    TranslucencyLightingMode::VolumetricDirectional ||
+                                traits.translucencyLightingMode ==
+                                    TranslucencyLightingMode::Surface;
+                            const bool expectVolume =
+                                supported && (defaultMaterial || (translucent && volumeMode));
+                            CHECK(translucentVolumeVertex->materialShouldCompile(
+                                      bytes.View(), staticMesh, 0, facts) == expectVolume);
+                            CHECK(translucentVolumePixel->materialShouldCompile(
+                                      bytes.View(), staticMesh, 0, facts) == expectVolume);
+                            CHECK(render::TranslucentVolumePassNeeded(fixed) ==
+                                  (translucent && volumeMode));
                             // 굴절 누적은 굴절 투명 머티리얼과 엔진 기본 머티리얼이다(28.4절).
                             const bool expectDistortion =
                                 supported &&

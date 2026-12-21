@@ -1710,10 +1710,10 @@ private:
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
               wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
-              voxel(allocator), translucent(allocator), translucencyVolumeMark(allocator),
-              distortion(allocator), water(allocator), waterGBuffer(allocator),
-              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
-              decalAmbientOcclusion(allocator), lightFunction(allocator),
+              voxel(allocator), translucent(allocator), translucentVolume(allocator),
+              translucencyVolumeMark(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
+              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
               volumetricFogVoxelize(allocator), volumetricCloud(allocator),
               volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
               volumetricCloudComputeLocalLights(allocator),
@@ -1757,6 +1757,13 @@ private:
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
+        // 볼륨 조명 투명 pass(52.12절 TLV6a — Deferred view가 쓴다)다. translucentVolumeLighting은
+        // 조명 방식이 볼륨(NonDirectional·Directional·Surface)인가이고, 그런데 셰이더가 없으면(옛
+        // 쿠킹·Deferred를 쿠킹하지 않은 집합) Deferred view가 그 그리기를 Error 한 번과 함께 뺀다.
+        MaterialPassShaders translucentVolume;
+        bool hasTranslucentVolume = false;
+        bool translucentVolumeLighting = false;
+        bool translucentVolumeMissingReported = false;
         // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 투명 블렌드 머티리얼, Deferred 경로, 묶음
         // 필수 pass 아님, 쿠킹 형식·장치에 pixelStorage가 있을 때만)다.
         MaterialPassShaders translucencyVolumeMark;

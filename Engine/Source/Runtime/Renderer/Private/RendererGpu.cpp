@@ -4176,6 +4176,26 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
 
             target->hasTranslucent = true;
+            // 볼륨 조명 투명 pass(52.12절 TLV6a — Deferred 경로를 쿠킹한 집합만, 묶음 필수
+            // pass)다. 없으면 hasTranslucentVolume 거짓이고 Deferred view가 그리기를 뺀다(Error).
+            target->translucentVolumeLighting = TranslucentVolumePassNeeded(found->traits);
+            if (target->translucentVolumeLighting &&
+                (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+                auto volumeVertex = project_->FindMaterialEntry(
+                    found->bundleId, TranslucentVolumeVertexType.hash, meshInput);
+                auto volumePixel = project_->FindMaterialEntry(
+                    found->bundleId, TranslucentVolumePixelType.hash, meshInput);
+                if (volumeVertex && volumePixel) {
+                    if (!OpenMaterialPass(*project_, volumeVertex.Value(), *project_,
+                                          volumePixel.Value(), textureCount,
+                                          target->translucentVolume)) {
+                        return "material translucent volume binding maps could not be built";
+                    }
+
+                    target->hasTranslucentVolume = true;
+                }
+            }
+
             // 굴절 머티리얼(28.4절)은 굴절 누적 pass도 연다.
             if (DistortionPassNeeded(found->traits)) {
                 if (const char* reason =
@@ -6216,6 +6236,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 반투명 조명 볼륨 표지 pass가 표지 셰이더 없는 반투명 머티리얼을 만났는가(52.11절 TLV5b3 —
     // 그 view는 표지를 소비하지 않는다, 표지 끔과 같은 결과)다. 표지 pass 기록 직전에 지운다.
     bool translucencyVolumeMarkIncomplete = false;
+    // 투명 pass가 볼륨 조명 셰이더를 고르는 view(52.12절 TLV6a — Deferred view)인가다. 투명 pass
+    // 기록 직전에 정한다.
+    bool translucentVolumeView = false;
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
             bool gbuffer = false, bool gbufferD = false, bool withoutDepth = false,
@@ -6285,6 +6308,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 passes = inputPasses(material);
             }
 
+            // 볼륨 방식 머티리얼의 볼륨 셰이더가 없는 Deferred view 그리기는 뺀다(조용히 Forward
+            // 조명으로 대체하지 않는다 — 52.12절 TLV6a).
+            const bool translucentVolumeDraw = pass == MeshPass::Translucent &&
+                                               translucentVolumeView && passes != nullptr &&
+                                               passes->translucentVolumeLighting;
+            if (translucentVolumeDraw && !passes->hasTranslucentVolume) {
+                if (!passes->translucentVolumeMissingReported) {
+                    passes->translucentVolumeMissingReported = true;
+                    Log::Error(LogRenderer,
+                               "Render material {Index}:{Generation} uses volumetric translucency "
+                               "lighting but has no TranslucentVolume shaders (recook it with the "
+                               "Deferred render path); Deferred views do not draw it",
+                               batch.material.slot.index, batch.material.slot.generation);
+                }
+
+                continue;
+            }
+
             if (pass == MeshPass::TranslucencyVolumeMark && mesh != nullptr && passes != nullptr &&
                 passes->hasTranslucent && !passes->hasTranslucencyVolumeMark) {
                 translucencyVolumeMarkIncomplete = true;
@@ -6335,6 +6376,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : pass == MeshPass::VoxelMaterial ? passes->voxel
                 : pass == MeshPass::SingleLayerWater
                     ? (gbuffer ? passes->waterGBuffer : passes->water)
+                : translucentVolumeDraw                    ? passes->translucentVolume
                 : pass == MeshPass::Translucent            ? passes->translucent
                 : pass == MeshPass::TranslucencyVolumeMark ? passes->translucencyVolumeMark
                 : pass == MeshPass::Distortion             ? passes->distortion
@@ -12049,13 +12091,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 투명(28.3절 RS5b — 안개 뒤, 두 경로, 뒤 → 앞 직접 draw)이다. 분리면 대상이 분리 색이고,
         // Modulate batch는 같은 블렌드로 투과에 한 번 더 그린다(UE
         // TPT_TranslucencyStandardModulate).
+        // 투명 pass가 읽는 반투명 조명 볼륨(52.12절 TLV6a — 처음 투명 pass에서 정한다)이다.
+        TranslucencyLightingVolumeTextures translucentVolumeLighting;
         const auto addTranslucentPass =
             [&](TraceScopeName& passName, Span<const InstanceBatch> batches,
                 const GraphColorTarget& translucentColor, const char* passLabel,
                 TranslucentBlendPass blendPass, bool depthTest = true) noexcept -> Result<void> {
             GraphPassAccesses translucentAccesses(graph);
+            translucentVolumeView = deferred;
             auto drawsOf = recordMaterialDraws(MeshPass::Translucent, batches, translucentAccesses,
                                                false, false, !depthTest, blendPass);
+            translucentVolumeView = false;
             MeshPassParameters* translucentParameters =
                 graph.AllocateParameters<MeshPassParameters>();
             auto translucentFailures = graph.Arena().TryNew<PassFailures>();
@@ -12092,6 +12138,34 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->volumetricFogIntegrated.texture = volumetricFogIntegrated;
             translucentAccesses.Texture(volumetricFogIntegrated,
                                         graphics::ResourceAccess::SrvGraphics);
+            // 반투명 조명 볼륨(52.12절 TLV6a — Deferred view의 최종 볼륨, 없으면 검정 1³)이다.
+            // 볼륨 조명 셰이더만 읽는다(Forward+ view는 묶지 않는다).
+            if (deferred) {
+                if (translucentVolumeLighting.ambient[0].IsNull()) {
+                    if (!output.translucencyLightingVolume.ambient[0].IsNull()) {
+                        translucentVolumeLighting = output.translucencyLightingVolume;
+                    } else {
+                        auto black = CreateTranslucencyLightingVolumeBlack(graph);
+                        if (!black) {
+                            return Result<void>::Failure(black.Error());
+                        }
+
+                        translucentVolumeLighting = black.Value();
+                    }
+                }
+
+                FillTranslucencyLightingVolumeResources(
+                    translucentVolumeLighting, translucentParameters->translucencyLightingVolume);
+                for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount;
+                     ++cascade) {
+                    translucentAccesses
+                        .Texture(translucentVolumeLighting.ambient[cascade],
+                                 graphics::ResourceAccess::SrvGraphics)
+                        .Texture(translucentVolumeLighting.directional[cascade],
+                                 graphics::ResourceAccess::SrvGraphics);
+                }
+            }
+
             // 대표 directional 광원의 정점 구름 그림자(44.5d절 VC4b3b — 마커가 꺼져 있으면 VS가
             // 읽지 않는다)다.
             GraphTexture translucentCloudShadowMaps[VolumetricCloudShadowMaxLights];

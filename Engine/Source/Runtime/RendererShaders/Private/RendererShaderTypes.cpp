@@ -48,6 +48,7 @@ constexpr char GroundTruthOcclusionTemporalSource[] =
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char LightShaftSource[] = "/Engine/Private/Lighting/LightShaft.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
+constexpr char TranslucentVolumeSource[] = "/Engine/Private/BasePass/TranslucentVolumePass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
 constexpr char SingleLayerWaterSource[] = "/Engine/Private/BasePass/SingleLayerWaterPass.rsf";
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
@@ -1145,6 +1146,33 @@ constexpr shader::ShaderTypeDesc TranslucentVertexDesc =
     MakeTranslucentPass(TranslucentVertexType, "TranslucentVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc TranslucentPixelDesc =
     MakeTranslucentPass(TranslucentPixelType, "TranslucentPixel", shader::ShaderStagePixel);
+
+// 볼륨 조명 투명 pass(52.12절 TLV6a — 머티리얼 pass, Deferred만, 투명 pass 레이아웃 +
+// TranslucencyLightingVolume, 엔트리는 투명 pass와 같은 이름)다.
+constexpr shader::ShaderParameterLayout TranslucentVolumeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakeTranslucentVolumePass(shader::ShaderTypeName name, StringView entry, uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, TranslucentVolumeSource, entry, stage,
+        &MaterialPassShouldCompile<&TranslucentVolumePassNeeded>, shader::ShaderRenderPathDeferred);
+    desc.parameterLayouts = TranslucentVolumeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucentVolumeVertexDesc = MakeTranslucentVolumePass(
+    TranslucentVolumeVertexType, "TranslucentVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TranslucentVolumePixelDesc = MakeTranslucentVolumePass(
+    TranslucentVolumePixelType, "TranslucentPixel", shader::ShaderStagePixel);
 
 // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 머티리얼 pass, Deferred만, 메시 pass 넷 +
 // TranslucencyLightingVolume·TranslucencyVolumeMark, 요구 기능 pixelStorage)다.
@@ -2590,6 +2618,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LightShaftApplyPixelDesc,
     &TranslucentVertexDesc,
     &TranslucentPixelDesc,
+    &TranslucentVolumeVertexDesc,
+    &TranslucentVolumePixelDesc,
     &DistortionVertexDesc,
     &DistortionPixelDesc,
     &SingleLayerWaterVertexDesc,
@@ -2870,6 +2900,15 @@ bool DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noe
     return TranslucentPassNeeded(traits) && traits.usesDistortion;
 }
 
+bool TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return TranslucentPassNeeded(traits) &&
+           (traits.translucencyLightingMode ==
+                material::TranslucencyLightingMode::VolumetricNonDirectional ||
+            traits.translucencyLightingMode ==
+                material::TranslucencyLightingMode::VolumetricDirectional ||
+            traits.translucencyLightingMode == material::TranslucencyLightingMode::Surface);
+}
+
 bool SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface &&
            (traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked) &&
@@ -2973,6 +3012,8 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(SingleLayerWaterGBufferPixelDesc, water) && present(GBufferVertexDesc, gbuffer) &&
         present(GBufferPixelDesc, gbuffer) && present(TranslucentVertexDesc, translucent) &&
         present(TranslucentPixelDesc, translucent) &&
+        present(TranslucentVolumeVertexDesc, TranslucentVolumePassNeeded(traits)) &&
+        present(TranslucentVolumePixelDesc, TranslucentVolumePassNeeded(traits)) &&
         present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&
         present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&
         present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&

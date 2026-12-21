@@ -908,6 +908,10 @@ struct alignas(16) MeshPassParameters {
     // Load로 point clamp 표본, UE FurthestHZBTexture)다. 표지 pass만 묶는다(HZB가 없는 capture face
     // view는 HZB 시험 끔과 1 × 1 자리).
     GraphTextureParameter<shader::ShaderTexture2D<float>> translucencyVolumeMarkHzb;
+    // 반투명 조명 볼륨 넷(Renderer 52.12절 TLV6a — 그 view의 최종 볼륨, bilinear clamp, 볼륨이 없는
+    // view는 검정 1³)이다. 볼륨 조명 투명 pass(TranslucentVolumeVertex·Pixel)만 묶어 읽는다(HLSL
+    // 이름 translucencyLightingVolume_ambientInner 등).
+    TranslucencyLightingVolumeResources translucencyLightingVolume;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -1690,11 +1694,11 @@ struct alignas(16) TranslucencyLightingVolumeFilterConstants {
 };
 
 // voxel 표지 소비 CS 넷의 자원이다(Renderer 52.11절 TLV5b3 — 원문
-// Lighting/TranslucencyVolumeMarkDilate·Gather·IndirectArgs·Copy.rsf, UE TranslucentLightingShaders.usf
-// DilateMarkedVoxelsCS·GatherMarkedVoxelsCS·InitIndirectArgsCS). 표지는 R32Uint 3D(0·255),
-// voxel 목록은 raw 버퍼(uint 원소 0 개수, 1부터 x | y << 10 | z << 20 — 할당자·목록을 합친 이름
-// 있는 차이, OpenGL ES에서는 SSBO 원자), 간접 인자는 R32Uint 셋(x·y·z 그룹 수)이다.
-// dilate: 표지 → 새 표지(자기와 대각 여덟에 255).
+// Lighting/TranslucencyVolumeMarkDilate·Gather·IndirectArgs·Copy.rsf, UE
+// TranslucentLightingShaders.usf DilateMarkedVoxelsCS·GatherMarkedVoxelsCS·InitIndirectArgsCS).
+// 표지는 R32Uint 3D(0·255), voxel 목록은 raw 버퍼(uint 원소 0 개수, 1부터 x | y << 10 | z << 20 —
+// 할당자·목록을 합친 이름 있는 차이, OpenGL ES에서는 SSBO 원자), 간접 인자는 R32Uint 셋(x·y·z 그룹
+// 수)이다. dilate: 표지 → 새 표지(자기와 대각 여덟에 255).
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeMarkDilate")
 struct alignas(16) TranslucencyVolumeMarkDilateParameters {
     GraphTextureParameter<shader::ShaderTexture3D<uint32>> dilateSource;

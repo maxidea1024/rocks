@@ -3,6 +3,7 @@
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
+    "traits.translucency.lightingMode": "SurfacePerPixelLighting",
     "traits.blendMode": "Translucent",
     "usage.vertexInputs": "StaticMesh"
   },

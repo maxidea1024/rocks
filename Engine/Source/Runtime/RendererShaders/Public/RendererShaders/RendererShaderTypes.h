@@ -175,6 +175,14 @@ ROCKS_SHADER_TYPE_NAME(ShadowDepthVertexType, "ShadowDepthVertex");
 // 머티리얼만의 머티리얼 pass 타입(두 렌더 경로)이다. 파라미터는 메시 pass 넷 + Fog다.
 ROCKS_SHADER_TYPE_NAME(TranslucentVertexType, "TranslucentVertex");
 ROCKS_SHADER_TYPE_NAME(TranslucentPixelType, "TranslucentPixel");
+// 볼륨 조명 투명 pass(Renderer 52.12절 TLV6a, 원문
+// /Engine/Private/BasePass/TranslucentVolumePass.rsf — 엔트리는 투명 pass와 같은
+// TranslucentVertex·TranslucentPixel): 투명 블렌드 lit 머티리얼 중 조명 방식이 Volumetric
+// NonDirectional·Directional·Surface TranslucencyVolume인 것만의 머티리얼 pass 타입(Deferred
+// 경로만, 묶음 필수 pass)이다. 파라미터는 투명 pass 여덟 + TranslucencyLightingVolume 상수이고 메시
+// pass 파라미터 translucencyLightingVolume(볼륨 넷)을 읽는다.
+ROCKS_SHADER_TYPE_NAME(TranslucentVolumeVertexType, "TranslucentVolumeVertex");
+ROCKS_SHADER_TYPE_NAME(TranslucentVolumePixelType, "TranslucentVolumePixel");
 // 물 pass(32.13절 RS9d3a, 원문 /Engine/Private/BasePass/SingleLayerWaterPass.rsf): SingleLayerWater
 // 머티리얼만의 머티리얼 pass 타입이다. VS는 두 경로, Forward PS는 Forward+(장면 색 — 반사 포함),
 // GBuffer PS는 Deferred(장면 색 + GBuffer A·B·C)다. 파라미터는 메시 pass 넷 + SkyLight다(물 없는
@@ -483,11 +491,11 @@ inline constexpr char TranslucencyVolumeIndirectVoxelsDefine[] =
     "TRANSLUCENCY_VOLUME_INDIRECT_VOXELS";
 inline constexpr char TranslucencyVolumeMarkTextureDefine[] = "TRANSLUCENCY_VOLUME_MARK_TEXTURE";
 // 반투명 조명 볼륨 표지 소비 CS 넷이다(Renderer 52.11절 TLV5b3 — Deferred만, 원문
-// Lighting/TranslucencyVolumeMarkDilate·Gather·IndirectArgs·Copy.rsf, UE DilateMarkedVoxelsCS·GatherMarkedVoxelsCS·
-// InitIndirectArgsCS): dilate(4³ — 텍스처 dilateSource, 쓰기 텍스처 slot 0 dilateTarget), gather(4³
-// — 텍스처 gatherMarks, 쓰기 버퍼 slot 0 gatherVoxels), 간접 인자(1 — 버퍼 view slot 0
-// argsVoxels, 쓰기 버퍼 slot 0 argsTarget), 표지 밖 복사(4³ — 텍스처 copyMarks·copyAmbient·
-// copyDirectional, 쓰기 텍스처 slot 0·1 ambientTarget·directionalTarget).
+// Lighting/TranslucencyVolumeMarkDilate·Gather·IndirectArgs·Copy.rsf, UE
+// DilateMarkedVoxelsCS·GatherMarkedVoxelsCS· InitIndirectArgsCS): dilate(4³ — 텍스처 dilateSource,
+// 쓰기 텍스처 slot 0 dilateTarget), gather(4³ — 텍스처 gatherMarks, 쓰기 버퍼 slot 0 gatherVoxels),
+// 간접 인자(1 — 버퍼 view slot 0 argsVoxels, 쓰기 버퍼 slot 0 argsTarget), 표지 밖 복사(4³ — 텍스처
+// copyMarks·copyAmbient· copyDirectional, 쓰기 텍스처 slot 0·1 ambientTarget·directionalTarget).
 ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkDilateComputeType,
                        "TranslucencyVolumeMarkDilateCompute");
 ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkGatherComputeType,
@@ -1095,6 +1103,11 @@ DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 // HO4)인가다. 투명 머티리얼은 투명 pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
 ROCKS_RENDERERSHADERS_API bool
 TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 볼륨 조명 투명 pass가 있는가다(Renderer 52.12절 TLV6a — 투명 pass 조건 ∧ 반투명 조명 방식이
+// Volumetric NonDirectional·Directional·Surface TranslucencyVolume; 번역이 lit 반투명 밖은
+// SurfacePerPixelLighting으로 둔다). PerVertex 둘은 TLV6b가 더한다.
+ROCKS_RENDERERSHADERS_API bool
+TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
 ROCKS_RENDERERSHADERS_API bool
 DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

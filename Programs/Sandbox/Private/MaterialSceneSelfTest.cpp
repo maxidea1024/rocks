@@ -259,6 +259,11 @@ enum class TestMaterial : uint8 {
     // 1·0, 장면 CL 빈 공간 run만 쓴다).
     VolumeEmptySpaceFull,
     VolumeEmptySpaceNone,
+    // 볼륨 조명 반투명 판 셋(52.12절 TLV6a — DefaultLit Translucent, base 0.6, opacity 0.5, 방식
+    // Volumetric NonDirectional·Directional·Surface TranslucencyVolume, 장면 TV만 쓴다).
+    TranslucentVolumeNonDirectional,
+    TranslucentVolumeDirectional,
+    TranslucentVolumeSurface,
     Count
 };
 
@@ -349,7 +354,10 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_TranslucentCloudFogging",
                                          "/Game/Materials/M_AlphaHoldout",
                                          "/Game/Materials/M_VolumeEmptySpaceFull",
-                                         "/Game/Materials/M_VolumeEmptySpaceNone"};
+                                         "/Game/Materials/M_VolumeEmptySpaceNone",
+                                         "/Game/Materials/M_TranslucentVolumeNonDirectional",
+                                         "/Game/Materials/M_TranslucentVolumeDirectional",
+                                         "/Game/Materials/M_TranslucentVolumeSurface"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -374,7 +382,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
     {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f}, {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f}};
+    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -11209,6 +11217,501 @@ void RenderTranslucencyVolumeConsumeScene(
     close();
 }
 
+// 장면 TV(볼륨 조명 반투명 — 52.12절 TLV6a, UE GetTranslucencyVolumeLighting)다: 장면 TM 볼륨
+// 설정(Dim 32, inner 300·outer 1200 cm, 표지·blur·temporal 끔)에 그림자 없는 점 광원 하나와
+// DefaultLit Translucent plane 셋(방식 Volumetric NonDirectional·Directional·Surface
+// TranslucencyVolume — base 0.6, opacity 0.5)을 둔다. 배경은 검정이고 sky·안개·반사 capture·SVOTI가
+// 없어 plane 픽셀 = opacity × 볼륨 확산 × 0.6 × preExposure다(Surface의 IBL 반사도 0).
+// - Deferred run: 최종 볼륨 넷을 export해 CPU 삼선형(half, bilinear clamp)으로 픽셀 중심 광선의
+// plane
+//   점에서 SH 식을 풀어 장면 색과 대조한다(UV 5 % 여유 안 픽셀, 하드웨어 필터 가중 정밀도 여유).
+// - 위치 offset 반경 run(1.5 voxel): 픽셀 값이 offset 상자(각 축 ±반경/2)의 5³ CPU 값 범위 안이고
+//   반경 0 run과 다른 픽셀이 있다.
+// - Forward+ run: 볼륨이 없고 plane이 Forward 직접광으로 밝으며 Deferred 볼륨 값과 다른 plane이
+// 있다.
+constexpr render::RenderSceneId TranslucentVolumeSceneId{46, 1, 0};
+constexpr int32 TranslucentVolumeSceneSize = 96;
+constexpr uint32 TranslucentVolumeScenePlanes = 3;
+constexpr uint32 TranslucentVolumeSceneVolumes = 2 * render::TranslucencyLightingVolumeCascadeCount;
+constexpr double TranslucentVolumeSceneOpacity = 0.5;
+constexpr double TranslucentVolumeSceneDiffuse = 0.6;
+constexpr float TranslucentVolumeSceneOffsetRadius = 1.5f;
+constexpr double TranslucentVolumeSceneUvMargin = 0.05;
+constexpr double TranslucentVolumeSceneRelativeTolerance = 0.03;
+constexpr double TranslucentVolumeSceneAbsoluteTolerance = 2.0e-3;
+constexpr uint32 TranslucentVolumeSceneMinimumPixels = 40;
+constexpr uint32 TranslucentVolumeSceneOffsetSteps = 5;
+constexpr uint32 TranslucentVolumeScenePrintedMismatches = 4;
+const Mat4d TranslucentVolumeScenePlacements[TranslucentVolumeScenePlanes] = {
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, -120.0, 0.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, 0.0, 0.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, 120.0, 0.0))};
+const TestMaterial TranslucentVolumeSceneMaterials[TranslucentVolumeScenePlanes] = {
+    TestMaterial::TranslucentVolumeNonDirectional, TestMaterial::TranslucentVolumeDirectional,
+    TestMaterial::TranslucentVolumeSurface};
+
+// run 하나의 readback이다. volume은 (cascade × 2 + ambient 0·directional 1) 순서로 Dim³ × RGBA
+// half(Forward+ run은 비었다), color는 장면 색 RGBA16Float다.
+struct TranslucentVolumeSceneReadback {
+    explicit TranslucentVolumeSceneReadback(Allocator& allocator) noexcept
+        : volume(allocator), color(allocator) {
+    }
+
+    Array<uint16> volume;
+    Array<uint8> color;
+    render::TranslucencyLightingVolumeConstants space{};
+    Mat4d clipToView;
+    Mat4d viewToTranslatedWorld;
+    Vec3d cameraLocation;
+    double preExposure = 1.0;
+    bool ok = false;
+};
+
+void RenderTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
+                                  render::RenderHandleTable& handles,
+                                  render::ShaderSet& engineShaders,
+                                  render::ShaderSet& projectShaders,
+                                  const render::SharedConstantSlotTable& slots,
+                                  LoadedContent& content, const MaterialMesh& plane,
+                                  Array<render::RenderHandle>& removals, render::RenderPath path,
+                                  float radius, TranslucentVolumeSceneReadback& out) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.translucencyLightingVolume.dim = TranslucencyVolumeMarkSceneDim;
+    desc.translucencyLightingVolume.innerDistance = TranslucencyVolumeMarkSceneInnerDistance;
+    desc.translucencyLightingVolume.outerDistance = TranslucencyVolumeMarkSceneOuterDistance;
+    desc.translucencyLightingVolume.markVoxels = false;
+    desc.translucencyLightingVolume.blur = false;
+    desc.translucencyLightingVolume.temporal = false;
+    desc.translucencyLightingVolume.positionOffsetRadius = radius;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TV renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(plane, true)};
+    render::RenderMaterialId materials[TranslucentVolumeScenePlanes];
+    render::RenderInstanceAdd instances[TranslucentVolumeScenePlanes];
+    for (uint32 index = 0; index < TranslucentVolumeScenePlanes; ++index) {
+        materials[index] = MaterialIdOf(TranslucentVolumeSceneMaterials[index]);
+        instances[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instances[index].desc.mesh = meshAdd.id;
+        instances[index].desc.localToWorld = TranslucentVolumeScenePlacements[index];
+        instances[index].desc.actorWorldPosition =
+            TranslucentVolumeScenePlacements[index].GetTranslation();
+        instances[index].desc.flags = render::RenderInstanceVisible;
+        instances[index].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&materials[index], 1);
+    }
+
+    render::RenderLightDesc lightDesc = TranslucencyVolumeMarkSceneLight();
+    lightDesc.position = Vec3d(CameraX + 200.0, 0.0, 80.0);
+    lightDesc.attenuationRadius = 500.0;
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}}, lightDesc};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(TranslucentVolumeSceneSize, TranslucentVolumeSceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.renderPath = path;
+    render::RendererFramePacket packet;
+    packet.scene = TranslucentVolumeSceneId;
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+    packet.changes.adds =
+        Span<const render::RenderInstanceAdd>(instances, TranslucentVolumeScenePlanes);
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+
+    const bool deferred = path == render::RenderPath::Deferred;
+    const uint64 frame = FirstFrame + 1;
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = frame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle volumeExports[TranslucentVolumeSceneVolumes];
+    render::RenderHandle colorExport;
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+             gpu.UploadScene(device, handles, TranslucentVolumeSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, TranslucentVolumeSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == 1 &&
+             outputs[0].translucencyLightingVolume.ambient[0].IsNull() == !deferred;
+        Check(ok, "scene TV applies, uploads and adds the scene passes (a volume only in the "
+                  "Deferred view)");
+        if (ok) {
+            out.space = outputs[0].translucencyLightingVolumeConstants;
+            const render::RenderView& result = renderer.Views()[0].view;
+            out.clipToView = result.clipToView;
+            out.viewToTranslatedWorld = result.viewToTranslatedWorld;
+            out.cameraLocation = view.cameraLocation;
+            out.preExposure = result.preExposure;
+            auto color = graph.ExportTexture(outputs[0].sceneColor);
+            ok = color.IsOk();
+            colorExport = color ? color.Value() : render::RenderHandle{};
+        }
+
+        for (uint32 cascade = 0;
+             ok && deferred && cascade < render::TranslucencyLightingVolumeCascadeCount;
+             ++cascade) {
+            const render::TranslucencyLightingVolumeTextures& volume =
+                outputs[0].translucencyLightingVolume;
+            auto ambient = graph.ExportTexture(volume.ambient[cascade]);
+            auto directional = graph.ExportTexture(volume.directional[cascade]);
+            ok = ambient.IsOk() && directional.IsOk();
+            volumeExports[cascade * 2] = ambient ? ambient.Value() : render::RenderHandle{};
+            volumeExports[cascade * 2 + 1] =
+                directional ? directional.Value() : render::RenderHandle{};
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene TV graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene TV frame");
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                 TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
+    constexpr usize Pixels =
+        static_cast<usize>(TranslucentVolumeSceneSize) * TranslucentVolumeSceneSize;
+    bool read =
+        ok && ReadExported(device, handles, colorExport, Pixels * 4 * sizeof(uint16), out.color);
+    read =
+        read &&
+        out.volume.TryResize(deferred ? VoxelCount * 4 * TranslucentVolumeSceneVolumes : 0).IsOk();
+    for (uint32 index = 0; read && deferred && index < TranslucentVolumeSceneVolumes; ++index) {
+        auto texture = handles.Texture(volumeExports[index]);
+        read = texture &&
+               device
+                   .ReadTexture(texture.Value(), 0, 0,
+                                Span<uint8>(reinterpret_cast<uint8*>(out.volume.Data() +
+                                                                     index * VoxelCount * 4),
+                                            VoxelCount * 4 * sizeof(uint16)))
+                   .IsOk();
+    }
+
+    Check(!ok || read, "scene TV scene color and volumes read back");
+    out.ok = ok && read;
+    RetireHandle(device, handles, colorExport, removals);
+    for (const render::RenderHandle handle : volumeExports) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// half RGBA 3D 텍스처 하나(Dim³)의 bilinear clamp 표본이다(texel 중심 = (i + 0.5) ÷ Dim).
+Vec4d SampleTranslucentVolumeHalf(const uint16* texels, int32 dim, const Vec3d& uv) noexcept {
+    const double coords[3] = {uv.x * dim - 0.5, uv.y * dim - 0.5, uv.z * dim - 0.5};
+    int32 base[3];
+    double fraction[3];
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        const double floor = platform::PlatformMath::Floor(coords[axis]);
+        base[axis] = static_cast<int32>(floor);
+        fraction[axis] = coords[axis] - floor;
+    }
+
+    const auto clampIndex = [dim](int32 index) noexcept {
+        return index < 0 ? 0 : index > dim - 1 ? dim - 1 : index;
+    };
+    double sum[4] = {};
+    for (uint32 corner = 0; corner < 8; ++corner) {
+        const int32 x = clampIndex(base[0] + static_cast<int32>(corner & 1u));
+        const int32 y = clampIndex(base[1] + static_cast<int32>((corner >> 1u) & 1u));
+        const int32 z = clampIndex(base[2] + static_cast<int32>((corner >> 2u) & 1u));
+        const double weight = ((corner & 1u) != 0 ? fraction[0] : 1.0 - fraction[0]) *
+                              (((corner >> 1u) & 1u) != 0 ? fraction[1] : 1.0 - fraction[1]) *
+                              (((corner >> 2u) & 1u) != 0 ? fraction[2] : 1.0 - fraction[2]);
+        const uint16* texel =
+            texels +
+            (static_cast<usize>(x) + static_cast<usize>(dim) * (y + static_cast<usize>(dim) * z)) *
+                4;
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            sum[channel] += platform::PlatformMath::HalfToFloat(texel[channel]) * weight;
+        }
+    }
+
+    return Vec4d(sum[0], sum[1], sum[2], sum[3]);
+}
+
+// lerp(outer, inner, f)다(UE GetAmbientLightingVectorFromTranslucentLightingVolume).
+Vec4d TranslucentVolumeSceneLerp(const Vec4d& outer, const Vec4d& inner, double f) noexcept {
+    return Vec4d(outer.x + (inner.x - outer.x) * f, outer.y + (inner.y - outer.y) * f,
+                 outer.z + (inner.z - outer.z) * f, outer.w + (inner.w - outer.w) * f);
+}
+
+// plane 한 점의 CPU 픽셀 값(opacity × 볼륨 확산 × 0.6 × preExposure)이다.
+Vec3d TranslucentVolumeScenePixel(const TranslucentVolumeSceneReadback& run, uint32 planeIndex,
+                                  const Vec3d& translated, const Vec3d& normal,
+                                  const Vec3d& offset) noexcept {
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                 TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
+    const render::TranslucencyVolumeUvs uvs =
+        render::ComputeTranslucencyVolumeUvs(run.space, translated, offset);
+    const auto volume = [&](uint32 cascade, uint32 kind, const Vec3d& uv) noexcept {
+        return SampleTranslucentVolumeHalf(run.volume.Data() +
+                                               (cascade * 2 + kind) * VoxelCount * 4,
+                                           TranslucencyVolumeMarkSceneDim, uv);
+    };
+    const Vec4d innerAmbient = volume(0, 0, uvs.inner);
+    const Vec4d outerAmbient = volume(1, 0, uvs.outer);
+    const Vec4d ambient = TranslucentVolumeSceneLerp(outerAmbient, innerAmbient, uvs.lerpFactor);
+    Vec4d lighting;
+    if (TranslucentVolumeSceneMaterials[planeIndex] ==
+        TestMaterial::TranslucentVolumeNonDirectional) {
+        lighting = render::TranslucencyVolumeLightingNonDirectional(ambient);
+    } else {
+        const Vec4d innerDirectional = volume(0, 1, uvs.inner);
+        const Vec4d outerDirectional = volume(1, 1, uvs.outer);
+        const Vec4d directional =
+            TranslucentVolumeSceneLerp(outerDirectional, innerDirectional, uvs.lerpFactor);
+        lighting = render::TranslucencyVolumeLightingDirectional(
+            ambient, Vec3d(directional.x, directional.y, directional.z), normal, 1.0);
+    }
+
+    const double scale =
+        TranslucentVolumeSceneOpacity * TranslucentVolumeSceneDiffuse * run.preExposure;
+    return Vec3d(lighting.x * scale, lighting.y * scale, lighting.z * scale);
+}
+
+// 픽셀 (x, y) 중심 광선이 plane 안쪽(UV 여유)에 맞으면 그 plane 번호와 translated 점·법선이다.
+bool TranslucentVolumeSceneHit(const TranslucentVolumeSceneReadback& run, int32 x, int32 y,
+                               uint32& planeIndex, Vec3d& hit, Vec3d& normal) noexcept {
+    const double ndcX = (x + 0.5) / TranslucentVolumeSceneSize * 2.0 - 1.0;
+    const double ndcY = 1.0 - (y + 0.5) / TranslucentVolumeSceneSize * 2.0;
+    const Vec4d nearClip = run.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+    const Vec4d midClip = run.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
+    const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w, nearClip.z / nearClip.w);
+    const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w, midClip.z / midClip.w);
+    const Vec3d origin = run.viewToTranslatedWorld.TransformPoint(nearView);
+    const Vec3d direction = run.viewToTranslatedWorld.TransformVector(midView - nearView);
+    const double frontSign = FrontSign();
+    for (uint32 index = 0; index < TranslucentVolumeScenePlanes; ++index) {
+        const Mat4d toTranslated =
+            TranslucentVolumeScenePlacements[index] * Mat4d::Translation(-run.cameraLocation);
+        const Mat4d inverse = toTranslated.TryInverse().Value();
+        double t = 1e300;
+        double u = 0.0;
+        double v = 0.0;
+        if (!IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
+                           inverse.TransformVector(direction), false, frontSign, t, u, v) ||
+            u < TranslucentVolumeSceneUvMargin || u > 1.0 - TranslucentVolumeSceneUvMargin ||
+            v < TranslucentVolumeSceneUvMargin || v > 1.0 - TranslucentVolumeSceneUvMargin) {
+            continue;
+        }
+
+        planeIndex = index;
+        hit = Vec3d(origin.x + direction.x * t, origin.y + direction.y * t,
+                    origin.z + direction.z * t);
+        normal = toTranslated.TransformVector(Vec3d(0.0, 0.0, frontSign)).TryNormalize().Value();
+        return true;
+    }
+
+    return false;
+}
+
+Vec3d TranslucentVolumeSceneColor(const TranslucentVolumeSceneReadback& run, int32 x,
+                                  int32 y) noexcept {
+    uint16 halves[4];
+    platform::MemoryCopy(halves,
+                         run.color.Data() +
+                             (static_cast<usize>(y) * TranslucentVolumeSceneSize + x) * 4 *
+                                 sizeof(uint16),
+                         sizeof(halves));
+    return Vec3d(platform::PlatformMath::HalfToFloat(halves[0]),
+                 platform::PlatformMath::HalfToFloat(halves[1]),
+                 platform::PlatformMath::HalfToFloat(halves[2]));
+}
+
+bool TranslucentVolumeSceneClose(double gpu, double cpu) noexcept {
+    const double difference = gpu > cpu ? gpu - cpu : cpu - gpu;
+    const double magnitude = cpu < 0.0 ? -cpu : cpu;
+    return difference <= TranslucentVolumeSceneAbsoluteTolerance +
+                             TranslucentVolumeSceneRelativeTolerance * magnitude;
+}
+
+void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
+                               render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                               render::ShaderSet& projectShaders,
+                               const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                               const MaterialMesh& plane,
+                               Array<render::RenderHandle>& removals) noexcept {
+    if (!render::TranslucencyLightingVolumeSupported(device)) {
+        printf("    scene TV: translucency lighting volume storage is not supported; skipped\n");
+        return;
+    }
+
+    for (const TestMaterial material : TranslucentVolumeSceneMaterials) {
+        if (content.materials[static_cast<uint32>(material)] == nullptr) {
+            Check(false, "scene TV materials are cooked (M_TranslucentVolume*)");
+            return;
+        }
+    }
+
+    TranslucentVolumeSceneReadback still(allocator);
+    TranslucentVolumeSceneReadback jittered(allocator);
+    TranslucentVolumeSceneReadback forward(allocator);
+    RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, render::RenderPath::Deferred, 0.0f,
+                                 still);
+    RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, render::RenderPath::Deferred,
+                                 TranslucentVolumeSceneOffsetRadius, jittered);
+    RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, render::RenderPath::ForwardPlus, 0.0f,
+                                 forward);
+    if (!still.ok || !jittered.ok || !forward.ok) {
+        return;
+    }
+
+    uint32 pixels[TranslucentVolumeScenePlanes] = {};
+    uint32 lit[TranslucentVolumeScenePlanes] = {};
+    uint32 forwardDifferent[TranslucentVolumeScenePlanes] = {};
+    uint32 forwardLit = 0;
+    uint32 bad = 0;
+    uint32 badJittered = 0;
+    uint32 jitterMoved = 0;
+    uint32 printed = 0;
+    const double halfRadius = 0.5 * TranslucentVolumeSceneOffsetRadius;
+    const double step = 2.0 * halfRadius / (TranslucentVolumeSceneOffsetSteps - 1);
+    for (int32 y = 0; y < TranslucentVolumeSceneSize; ++y) {
+        for (int32 x = 0; x < TranslucentVolumeSceneSize; ++x) {
+            uint32 planeIndex = 0;
+            Vec3d hit;
+            Vec3d normal;
+            if (!TranslucentVolumeSceneHit(still, x, y, planeIndex, hit, normal)) {
+                continue;
+            }
+
+            ++pixels[planeIndex];
+            const Vec3d expected =
+                TranslucentVolumeScenePixel(still, planeIndex, hit, normal, Vec3d(0.0, 0.0, 0.0));
+            const Vec3d gpu = TranslucentVolumeSceneColor(still, x, y);
+            lit[planeIndex] += expected.x > 1.0e-3 ? 1u : 0u;
+            const bool close = TranslucentVolumeSceneClose(gpu.x, expected.x) &&
+                               TranslucentVolumeSceneClose(gpu.y, expected.y) &&
+                               TranslucentVolumeSceneClose(gpu.z, expected.z);
+            if (!close) {
+                ++bad;
+                if (printed++ < TranslucentVolumeScenePrintedMismatches) {
+                    printf("    scene TV plane %u pixel (%d, %d): GPU (%.5f, %.5f, %.5f) CPU "
+                           "(%.5f, %.5f, %.5f)\n",
+                           planeIndex, x, y, gpu.x, gpu.y, gpu.z, expected.x, expected.y,
+                           expected.z);
+                }
+            }
+
+            // offset 반경 run: 5³ offset 상자의 CPU 값 범위 안이다.
+            const Vec3d moved = TranslucentVolumeSceneColor(jittered, x, y);
+            Vec3d low(1e300, 1e300, 1e300);
+            Vec3d high(-1e300, -1e300, -1e300);
+            for (uint32 i = 0; i < TranslucentVolumeSceneOffsetSteps; ++i) {
+                for (uint32 j = 0; j < TranslucentVolumeSceneOffsetSteps; ++j) {
+                    for (uint32 k = 0; k < TranslucentVolumeSceneOffsetSteps; ++k) {
+                        const Vec3d offset(-halfRadius + step * i, -halfRadius + step * j,
+                                           -halfRadius + step * k);
+                        const Vec3d value =
+                            TranslucentVolumeScenePixel(jittered, planeIndex, hit, normal, offset);
+                        low = Vec3d(math::Min(low.x, value.x), math::Min(low.y, value.y),
+                                    math::Min(low.z, value.z));
+                        high = Vec3d(math::Max(high.x, value.x), math::Max(high.y, value.y),
+                                     math::Max(high.z, value.z));
+                    }
+                }
+            }
+
+            const auto inside = [](double value, double lower, double upper) noexcept {
+                const double slack = TranslucentVolumeSceneAbsoluteTolerance +
+                                     TranslucentVolumeSceneRelativeTolerance * upper;
+                return value >= lower - slack && value <= upper + slack;
+            };
+            badJittered += inside(moved.x, low.x, high.x) && inside(moved.y, low.y, high.y) &&
+                                   inside(moved.z, low.z, high.z)
+                               ? 0u
+                               : 1u;
+            jitterMoved += TranslucentVolumeSceneClose(moved.x, gpu.x) ? 0u : 1u;
+
+            // Forward+ run: Forward 직접광으로 밝고 볼륨 값과 다르다.
+            const Vec3d forwardColor = TranslucentVolumeSceneColor(forward, x, y);
+            forwardLit += forwardColor.x > 1.0e-3 ? 1u : 0u;
+            forwardDifferent[planeIndex] +=
+                TranslucentVolumeSceneClose(forwardColor.x, gpu.x) ? 0u : 1u;
+        }
+    }
+
+    printf("    scene TV: pixels (%u, %u, %u), lit (%u, %u, %u), mismatches %u, offset run "
+           "outside %u moved %u, Forward+ lit %u different (%u, %u, %u)\n",
+           pixels[0], pixels[1], pixels[2], lit[0], lit[1], lit[2], bad, badJittered, jitterMoved,
+           forwardLit, forwardDifferent[0], forwardDifferent[1], forwardDifferent[2]);
+    for (uint32 index = 0; index < TranslucentVolumeScenePlanes; ++index) {
+        Check(pixels[index] >= TranslucentVolumeSceneMinimumPixels,
+              "scene TV covers each plane with enough pixels");
+        Check(lit[index] * 2 >= pixels[index],
+              "scene TV volume lights at least half of each plane");
+        Check(forwardDifferent[index] > 0,
+              "scene TV Forward+ view lights each plane with forward lighting, not the volume");
+    }
+
+    Check(bad == 0, "scene TV Deferred plane pixels equal the CPU volume lighting");
+    Check(badJittered == 0,
+          "scene TV offset radius run pixels lie inside the CPU offset box range");
+    Check(jitterMoved > 0, "scene TV offset radius moves some pixels");
+    Check(forwardLit > 0, "scene TV Forward+ planes are lit");
+}
+
 void RunTranslucencyVolumeMarkConsumeScenes(
     graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
     render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
@@ -21699,6 +22202,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 RunTranslucencyVolumeMarkConsumeScenes(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
+                // 장면 TV(볼륨 조명 반투명 — 52.12절 TLV6a).
+                RunTranslucentVolumeScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, plane, removals);
                 // 장면 PR(Project 집합 교체 — MaterialSystem 11.6절 MDS-3 세부).
                 RunProjectSwapScene(device, allocator, handles, *resources.Shaders(),
                                     *resources.ProjectShaders(), cooked.Host(),
