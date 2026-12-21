@@ -136,6 +136,11 @@ VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input
     return intermediates;
 }
 
+// 정점 world 법선이다(UE VertexParameters.TangentToWorld[2] — 정점 조명, Renderer 52.12절 TLV6b2).
+float3 VertexInputGetWorldNormal(VertexInputIntermediates intermediates) {
+    return normalize(intermediates.tangentToWorld[2]);
+}
+
 // 정점 문맥 구조체를 채우고 공급 상태(인스턴스·정점 UV)를 둔다(21.6.1절).
 MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes input,
                                                         VertexInputIntermediates intermediates) {

@@ -57,7 +57,7 @@ VertexInputVaryings MeshPassMaterialVertexWithNormal(VertexInputAttributes input
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
-    worldNormal = intermediates.tangentToWorld[2];
+    worldNormal = VertexInputGetWorldNormal(intermediates);
     return VertexInputGetVaryings(input, intermediates, result, translated, GpuSceneClipPosition(translated));
 }
 

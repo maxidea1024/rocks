@@ -11,6 +11,7 @@
 // 머티리얼 pass 계약(정점 입력 타입마다 같은 이름 — 다른 정점 입력 타입도 같은 함수를 준다):
 //   VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes, uint instanceId)
 //   MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes, VertexInputIntermediates)
+//   float3 VertexInputGetWorldNormal(VertexInputIntermediates)  (정점 조명 — Renderer 52.12절 TLV6b2)
 //   VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes, VertexInputIntermediates,
 //                                              MaterialVertexResult, float3 translated, float4 clip)
 //   MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings, bool isFrontFace)
@@ -142,6 +143,11 @@ VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input
         GetVertexInputTangentBasis(input, GpuSceneLocalToWorldLinear(intermediates.instance),
                                    GpuSceneDeterminantSign(intermediates.instance));
     return intermediates;
+}
+
+// 정점 world 법선이다(UE VertexParameters.TangentToWorld[2] — 정점 조명, Renderer 52.12절 TLV6b2).
+float3 VertexInputGetWorldNormal(VertexInputIntermediates intermediates) {
+    return normalize(intermediates.basis.normal);
 }
 
 // 정점 문맥 구조체를 채우고 공급 상태(인스턴스·정점 UV)를 둔다(21.6.1절).
