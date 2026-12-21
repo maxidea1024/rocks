@@ -2,8 +2,8 @@
 
 // GX3·GX4 명령 기록이다(GlesDevice.h): 파이프라인 고정 기능 상태, compute 프로그램·dispatch, 패스
 // attachment(BeginPass), 간접 그리기·dispatch, viewport·scissor·스텐실 기준, 버퍼·텍스처 복사, UAV
-// clear. GL은 명령 순서대로 실행하므로 전이는 없고, compute의 image·storage 쓰기만 dispatch 뒤
-// glMemoryBarrier로 다음 명령에 보이게 한다.
+// clear. GL은 명령 순서대로 실행하므로 전이는 없고, compute의 image·storage 쓰기는 dispatch 뒤,
+// PS image 쓰기는 pass 경계(FlushPixelWrites)에서 glMemoryBarrier로 다음 명령에 보이게 한다.
 namespace rocks::graphics::gles {
 
 namespace {
@@ -457,6 +457,7 @@ Result<CommandContext*> GlesDevice::BeginPass(const PassDesc& pass) noexcept {
                 gl_.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + index,
                                          GL_TEXTURE_2D, 0u, 0);
             }
+
             drawBuffers[index] = index < pass.colorCount ? GL_COLOR_ATTACHMENT0 + index : GL_NONE;
         }
 
@@ -562,14 +563,21 @@ const PipelineRecord* GlesDevice::PrepareDraw(bool indexed) noexcept {
 }
 
 void GlesDevice::FinishDraw(const PipelineRecord& pipeline) noexcept {
-    // PS image 쓰기를 뒤 명령(다음 패스의 셰이더 읽기·복사)에 보이게 한다. 같은 패스 안 그리기
-    // 사이 순서는 보장하지 않는다(RenderBase 개정 93 — UE Raster pass와 같다).
-    if (pipeline.writeTextures != 0) {
+    // PS image 쓰기는 pass 경계에서 barrier 한 번으로 뒤 명령(다음 패스의 셰이더 읽기·복사)에
+    // 보인다. 같은 패스 안 그리기 사이 순서는 보장하지 않는다(RenderBase 개정 93·94 — UE Raster
+    // pass와 같다).
+    pixelWritesPending_ = pixelWritesPending_ || pipeline.writeTextures != 0;
+}
+
+void GlesDevice::FlushPixelWrites() noexcept {
+    if (pixelWritesPending_) {
         gl_.MemoryBarrier(GL_ALL_BARRIER_BITS);
+        pixelWritesPending_ = false;
     }
 }
 
 const PipelineRecord* GlesDevice::PrepareDispatch() noexcept {
+    FlushPixelWrites();
     const PipelineRecord* pipeline = pipelines_.Find(boundPipeline_.slot);
     if (!recording_ || pipeline == nullptr || !pipeline->compute || !BufferViewsBound(*pipeline)) {
         return nullptr;
@@ -723,6 +731,8 @@ Result<void> GlesDevice::CopyBuffer(BufferHandle destination, uint64 destination
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    FlushPixelWrites();
+
     const BufferRecord* to = buffers_.Find(destination.slot);
     const BufferRecord* from = buffers_.Find(source.slot);
     if (to == nullptr || from == nullptr) {
@@ -751,6 +761,8 @@ Result<void> GlesDevice::CopyTexture(TextureHandle destination, TextureHandle so
     if (!recording_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    FlushPixelWrites();
 
     const TextureRecord* to = textures_.Find(destination.slot);
     const TextureRecord* from = textures_.Find(source.slot);
@@ -790,6 +802,8 @@ Result<void> GlesDevice::ClearWritableBufferView(BufferViewHandle view, uint32 v
     if (!recording_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    FlushPixelWrites();
 
     const BufferViewRecord* record = bufferViews_.Find(view.slot);
     if (record == nullptr) {

@@ -368,6 +368,7 @@ public:
     uint64 ConstantUploadSkips() const noexcept {
         return constantUploadSkips_;
     }
+
     void Retire(TextureHandle handle) noexcept override;
     void Retire(PipelineHandle handle) noexcept override;
     Result<ShaderHandle> CreateShader(const ShaderCodeDesc& desc) noexcept override;
@@ -472,8 +473,12 @@ private:
     // 그리기 직전 조건(파이프라인 종류·attachment·stream·view·읽기 전용 깊이·index)을 보고
     // 상수·view를 건다. 그릴 수 없으면 null이다.
     const PipelineRecord* PrepareDraw(bool indexed) noexcept;
-    // 그리기 뒤 PS image 쓰기를 뒤 명령에 보이게 한다(PS storage image가 없으면 아무것도 안 한다).
+    // 그리기의 PS image 쓰기를 기록한다(barrier는 FlushPixelWrites가 pass 경계에서 한 번 낸다 —
+    // PS storage image가 없으면 아무것도 안 한다).
     void FinishDraw(const PipelineRecord& pipeline) noexcept;
+    // 미룬 PS image 쓰기 barrier를 낸다(pass 경계 — 전이·dispatch·복사·clear·프레임 끝, RenderBase
+    // 개정 94). 미룬 쓰기가 없으면 아무것도 안 한다.
+    void FlushPixelWrites() noexcept;
     // dispatch 직전 조건을 보고 상수·읽기·쓰기 view를 건다.
     const PipelineRecord* PrepareDispatch() noexcept;
     // 간접 인자 버퍼(Indirect 용도, offset 4 byte 배수, 범위 안)의 GL 이름이다. 아니면 0이다.
@@ -752,6 +757,8 @@ private:
     SamplerCacheEntry samplerCache_[SamplerCacheCapacity] = {};
     uint32 samplerCacheCount_ = 0;
     bool recording_ = false;
+    // 그리기의 PS image 쓰기가 아직 barrier 앞인가다(FlushPixelWrites).
+    bool pixelWritesPending_ = false;
     // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 1–16·장치 한도로 자른 값).
     uint32 defaultMaxAnisotropy_ = DefaultDeviceMaxAnisotropy;
     bool constantsDirty_ = false;

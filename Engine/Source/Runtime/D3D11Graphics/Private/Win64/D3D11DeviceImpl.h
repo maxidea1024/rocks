@@ -728,6 +728,11 @@ private:
     // 그리기가 PS storage image를 OM UAV로 묶었다(RenderBase 개정 93 — PS UAV 없는 그리기·dispatch·
     // 다음 패스 앞에서 푼다).
     bool pixelUavsBound_ = false;
+    // 묶인 PS storage image 묶음이다(pixelUavsBound_일 때만 뜻이 있다 — 같은 묶음 다시 걸기를
+    // 건너뛴다).
+    ID3D11UnorderedAccessView* pixelUavViews_[MaxBoundUnorderedViews] = {};
+    uint32 pixelUavFirst_ = 0;
+    uint32 pixelUavCount_ = 0;
     uint64 ignoredDraws_ = 0;
     // SetTexture가 흰 텍스처로 대신 묶은 수다(NullTextureBindings).
     uint64 nullTextureBindings_ = 0;

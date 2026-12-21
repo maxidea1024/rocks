@@ -102,6 +102,7 @@ Result<GpuFencePoint> GlesDevice::EndFrame() noexcept {
         validationErrors_ += unended;
     }
 
+    FlushPixelWrites();
     recording_ = false;
     ResetPassState();
     ResolveAttachments();
@@ -589,15 +590,19 @@ void GlesDevice::ApplyConstants(const PipelineRecord& pipeline) noexcept {
 
 // OpenGL ES는 드라이버가 자원 상태를 암묵으로 관리하므로 명시 전이를 낮출 곳이 없다(RenderBase GX5,
 // UE OpenGL RHI도 전이 함수가 비어 있다). compute의 image·storage buffer 쓰기 뒤 읽기에 필요한
-// glMemoryBarrier는 dispatch마다 모든 bit로 낸다(GlesDeviceCommands.cpp).
+// glMemoryBarrier는 dispatch마다 모든 bit로 낸다(GlesDeviceCommands.cpp). 그리기의 PS image 쓰기
+// barrier는 전이(pass 경계)에서 한 번 낸다(RenderBase 개정 94).
 void GlesDevice::Transition(Span<const ResourceTransition> transitions) noexcept {
     (void)transitions;
+    FlushPixelWrites();
 }
 
 SplitTransition GlesDevice::BeginTransitions(Span<const ResourceTransition> transitions) noexcept {
     if (!recording_) {
         return {};
     }
+
+    FlushPixelWrites();
 
     return splits_.Begin(transitions);
 }
@@ -620,6 +625,8 @@ Result<void> GlesDevice::CopyPassTarget(TextureHandle destination) noexcept {
     if (!recording_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    FlushPixelWrites();
 
     const TextureRecord* record = textures_.Find(destination.slot);
     if (record == nullptr) {

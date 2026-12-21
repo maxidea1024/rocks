@@ -97,6 +97,11 @@ void D3D11Device::BeginRecording(const Target& target, const PassDesc& pass) noe
     inputsDirty_ = false;
     targetsUnbound_ = false;
     ID3D11DeviceContext* context = deferred_.Get();
+    // 앞 패스가 묶은 VS·PS SRV를 푼다(RenderBase 개정 94 — 이 패스의 render target·OM UAV가 같은
+    // 자원이면 런타임이 그 입력을 null로 바꾸며 경고한다; 그리기마다 ApplySlots가 다시 묶는다).
+    ID3D11ShaderResourceView* noViews[MaxBoundShaderResources] = {};
+    context->VSSetShaderResources(0, MaxBoundShaderResources, noViews);
+    context->PSSetShaderResources(0, MaxBoundShaderResources, noViews);
     // 앞 패스가 묶은 PS storage image(OM UAV)는 새 render target과 한 호출로 푼다(RenderBase 개정
     // 93 — 새 RTV가 아직 묶인 UAV slot과 잠시라도 겹치지 않게).
     if (pixelUavsBound_) {

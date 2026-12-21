@@ -596,10 +596,26 @@ bool D3D11Device::PrepareDraw(bool indexed) noexcept {
             uavs[binding.location - pipeline->pixelUavFirst] = view->uav.Get();
         }
 
-        deferred_->OMSetRenderTargetsAndUnorderedAccessViews(
-            D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL, nullptr, nullptr, pipeline->pixelUavFirst,
-            pipeline->pixelUavEnd - pipeline->pixelUavFirst, uavs, nullptr);
-        pixelUavsBound_ = true;
+        // 같은 묶음이 이미 묶였으면 다시 걸지 않는다(RenderBase 개정 94 — 표지 pass는 그리기마다
+        // 같은 표지 둘이다). 묶인 view는 context가 참조를 쥐므로 주소 비교로 충분하다.
+        const uint32 count = pipeline->pixelUavEnd - pipeline->pixelUavFirst;
+        bool same =
+            pixelUavsBound_ && pixelUavFirst_ == pipeline->pixelUavFirst && pixelUavCount_ == count;
+        for (uint32 index = 0; same && index < count; ++index) {
+            same = pixelUavViews_[index] == uavs[index];
+        }
+
+        if (!same) {
+            deferred_->OMSetRenderTargetsAndUnorderedAccessViews(
+                D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL, nullptr, nullptr,
+                pipeline->pixelUavFirst, count, uavs, nullptr);
+            pixelUavsBound_ = true;
+            pixelUavFirst_ = pipeline->pixelUavFirst;
+            pixelUavCount_ = count;
+            for (uint32 index = 0; index < count; ++index) {
+                pixelUavViews_[index] = uavs[index];
+            }
+        }
     } else if (pixelUavsBound_) {
         UnbindPixelUavs();
     }
