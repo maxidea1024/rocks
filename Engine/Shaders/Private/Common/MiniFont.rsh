@@ -1,8 +1,7 @@
 // 셰이더 안 글자·숫자 찍기다(Docs/Design/Renderer 51.4.5절 PP1e1 — UE MiniFontCommon.ush를 옮긴 것).
 // MiniFontTexture는 R8Unorm 768 × 8(ASCII 32–127, 글자마다 8 × 8 — Renderer/MiniFont.h 코드 표)이다.
 // UE와 다른 점 하나: 글자 칸 밖 표본(그림자 칸의 −1 열·행)은 장치마다 다른 범위 밖 Load 대신 0이다.
-#ifndef ROCKS_MINI_FONT_RSH
-#define ROCKS_MINI_FONT_RSH
+#pragma once
 
 Texture2D<float4> MiniFontTexture;
 
@@ -159,5 +158,3 @@ void PrintSmallUint(int2 pixelPos, inout float3 outColor, float3 fontColor, int2
 
     PrintCharacter(pixelPos, outColor, fontColor, cursor, ExtractDigitFromFloat(floatNumber, 1.0));
 }
-
-#endif

@@ -337,7 +337,8 @@ AddPostChainPasses(RenderGraph& graph, PipelineCache& cache, const PostChainShad
                    const PostChainInputs& inputs) noexcept;
 
 // mini font 텍스처(R8Unorm MiniFontTextureWidth × 8 — Renderer/MiniFont.h 코드 표)를 그래프에 올린다
-// (51.4.5절 PP1e1 — 그리는 프레임만, 6 KB). 실패: 그래프 오류.
+// (51.4.5절 PP1e1 — 그리는 프레임만, 6 KB). 부를 때마다 올리므로 한 그래프에서 한 번 만들어 그
+// 그래프의 canvas pass들이 같이 쓴다. 실패: 그래프 오류.
 ROCKS_RENDERER_API Result<GraphTexture> AddMiniFontTexture(RenderGraph& graph) noexcept;
 
 // canvas 글자 pass 입력이다(51.4.5절 PP1e1). 입력은 PostLdrFormat 원점 사각형(장치 부호화 값),
@@ -348,7 +349,9 @@ struct PostCanvasPassInputs {
     GraphTexture output{};
     IntVec2 outputMin;
     bool displayOutput = false;
-    bool clearOutput = false;
+    // 출력 load다: 출력 사각형을 다 덮으면 DontCare(기본), 여백을 지우려면 Clear, 앞 pass가 그린
+    // 출력에 이어 그리면 Load(그래프의 생산 전 읽기 검사를 받는다).
+    GraphLoadAction load = GraphLoadAction::DontCare;
     graphics::ClearColor clear{};
     // 알파 전파(출력 a = 입력 a, 아니면 1)·반전(1 − a — 46.4절 HO1)이다.
     bool alphaPropagate = false;

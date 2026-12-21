@@ -274,11 +274,13 @@ double ApplySwizzleSource(const float (&texel)[4], graphics::SwizzleSource sourc
 
 } // namespace
 
-int EncodeSrgb8(double linear) noexcept {
+double EncodeSrgb(double linear) noexcept {
     const double value = Clamp01(linear);
-    const double encoded =
-        value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1.0 / 2.4) - 0.055;
-    return static_cast<int>(floor(encoded * 255.0 + 0.5));
+    return value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1.0 / 2.4) - 0.055;
+}
+
+int EncodeSrgb8(double linear) noexcept {
+    return static_cast<int>(floor(EncodeSrgb(linear) * 255.0 + 0.5));
 }
 
 void FilmicDisplayLinear(const double (&linear)[3], const render::TonemapConstants& constants,

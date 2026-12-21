@@ -18,6 +18,9 @@ struct DisplayPixel {
     int rgb[3];
 };
 
+// 선형 → sRGB 부호화 값([0, 1]로 자른 뒤 — 8 bit 반올림 전)이다.
+double EncodeSrgb(double linear) noexcept;
+
 // 선형 → sRGB 8 bit(스왑체인·capture sRGB view의 부호화)다.
 int EncodeSrgb8(double linear) noexcept;
 

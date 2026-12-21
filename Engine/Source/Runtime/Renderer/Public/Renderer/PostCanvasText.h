@@ -21,6 +21,11 @@ inline constexpr usize PostCanvasMaxLines = 64;
 inline constexpr usize PostCanvasMaxChars = 4096;
 // 문자 표 텍스처 폭이다(GLES 3.0 최소 텍스처 크기 2048 안 — 행 우선).
 inline constexpr uint32 PostCanvasCharsWidth = 64;
+// mini font가 그리는 byte 범위(인쇄 가능 ASCII)와 그 밖 byte(UTF-8 다중 byte·제어 문자)를 바꿔
+// 그리는 문자다(UE canvas는 Unicode를 그린다 — 이름 있는 규칙, 목록마다 처음 한 번 Warning).
+inline constexpr uint8 PostCanvasFirstPrintable = 32;
+inline constexpr uint8 PostCanvasLastPrintable = 126;
+inline constexpr uint8 PostCanvasReplacementChar = '?';
 
 struct PostCanvasLine {
     int32 x = 0;
@@ -33,7 +38,7 @@ struct PostCanvasLine {
 class PostCanvasText {
 public:
     // 줄 하나를 더한다. 줄·문자 용량을 넘거나 빈 문자열이면 더하지 않고 거짓이다(넘친 경우만
-    // Dropped가 참이 된다).
+    // Dropped가 참이 된다). 인쇄 가능 ASCII 밖 byte는 '?'로 바꿔 넣는다.
     ROCKS_RENDERER_API bool AddShadowedString(int32 x, int32 y, StringView text,
                                               LinearColor color) noexcept;
 
@@ -41,6 +46,7 @@ public:
         lineCount_ = 0;
         charCount_ = 0;
         dropped_ = false;
+        replaced_ = false;
     }
 
     Span<const PostCanvasLine> Lines() const noexcept {
@@ -61,6 +67,7 @@ private:
     usize lineCount_ = 0;
     usize charCount_ = 0;
     bool dropped_ = false;
+    bool replaced_ = false;
 };
 
 } // namespace rocks::render

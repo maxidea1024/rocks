@@ -2275,7 +2275,7 @@ Result<void> AddPostCanvasTextPass(RenderGraph& graph, PipelineCache& cache,
     accesses.Texture(charTable, graphics::ResourceAccess::SrvGraphics);
     GraphColorTarget color;
     color.texture = inputs.output;
-    color.load = inputs.clearOutput ? GraphLoadAction::Clear : GraphLoadAction::Load;
+    color.load = inputs.load;
     color.clear = inputs.clear;
     accesses.ColorTarget(color);
     PostStageTarget target;

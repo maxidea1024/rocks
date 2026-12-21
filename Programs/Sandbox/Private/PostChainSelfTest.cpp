@@ -2480,6 +2480,30 @@ void CheckDisplay(const ReferenceLut& lut, const FrameResult& frame, const Scene
     Check(bad == 0, what);
 }
 
+// 가장자리 배율에 LE를 곱하는 CPU와 곱하지 않는 CPU가 어느 픽셀에서 허용 두 배보다 크게 다른가다
+// (sharpen 프레임 설계 확인 — 다르면 표시 Check가 LE 곱을 가려낸다).
+bool SharpenSeparatesLocalExposure(const ReferenceLut& lut, const FrameResult& frame,
+                                   const SceneDesc& scene, const render::PostSettings& settings,
+                                   const Image* bloom,
+                                   const LocalExposureReference& reference) noexcept {
+    for (int32 y = 0; y < static_cast<int32>(scene.height); ++y) {
+        for (int32 x = 0; x < static_cast<int32>(scene.width); ++x) {
+            int sharpened[3];
+            int plain[3];
+            ExpectedDisplay(lut, scene, x, y, 1.0, frame.exposure[0], settings, bloom, sharpened,
+                            &reference);
+            ExpectedDisplay(lut, scene, x, y, 1.0, frame.exposure[0], settings, bloom, plain,
+                            &reference, false);
+            const int difference = sharpened[0] - plain[0];
+            if (difference > 2 * DisplayTolerance || -difference > 2 * DisplayTolerance) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 // 지역 노출 창 프레임 설정(51.4.3절 PP1c1)이다: 대비 0.5·0.8, detail 1.5, highlight threshold
 // 1·세기 0.5, middle grey +0.5 stop, highlight 대비 커브(EV −10 → 1, 20 → 2 — 평균 장면 휘도가 있을
 // 때).
@@ -2488,6 +2512,11 @@ constexpr float WindowLastAverageSceneLuminance = 0.5f;
 constexpr float WindowSharpen = 2.0f;
 // sharpen 프레임의 노출 보정(f-stop — 창이 포화하지 않게)이다.
 constexpr float WindowSharpenExposureBias = -4.0f;
+// sharpen 프레임(14b)의 detail·highlight 대비다(PP1e1 리뷰 S2-1: detail 1.5는 밑보다 밝은 창
+// 픽셀의 LE를 다시 올려 LE 곱 없는 가장자리 배율과 구별되지 않는다 — detail 1·대비 0.2면 창 LE
+// ≈ 0.01–0.03).
+constexpr float WindowSharpenDetailStrength = 1.0f;
+constexpr float WindowSharpenHighlightContrast = 0.2f;
 // 수동 + 지역 노출 프레임의 노출 보정(f-stop — PP1c2 리뷰 S2)이다.
 constexpr float WindowManualExposureBias = 2.0f;
 // fast blur 프레임의 blurred kernel 크기(%)다(UE UIMax 100 — ClampMax 없음).
@@ -2925,11 +2954,12 @@ uint8 CanvasInputByte(int32 x, int32 y, uint32 channel) noexcept {
     case 2:
         return static_cast<uint8>((y * 13) % 256);
     default:
-        return 255;
+        return static_cast<uint8>((x * 7 + y) % 256);
     }
 }
 
-// 줄 넷과 화면 밖으로 나가는 줄 둘이다(겹침 — 뒤 줄이 위, 오른쪽·왼쪽 위 잘림).
+// 줄 넷과 화면 밖으로 나가는 줄 둘, 분수 색·반투명 줄 하나다(겹침 — 뒤 줄이 위, 오른쪽·왼쪽 위
+// 잘림, 반투명은 그림자도 같은 a — UE ModulateColor).
 void FillTestCanvas(render::PostCanvasText& canvas) noexcept {
     canvas.Clear();
     (void)canvas.AddShadowedString(2, 1, StringView("Visualize HDR 1.5"), LinearColor(1, 1, 1));
@@ -2937,6 +2967,8 @@ void FillTestCanvas(render::PostCanvasText& canvas) noexcept {
     (void)canvas.AddShadowedString(14, 18, StringView("%&|~"), LinearColor(0, 1, 0));
     (void)canvas.AddShadowedString(140, 26, StringView("clip"), LinearColor(1, 1, 1));
     (void)canvas.AddShadowedString(-3, -2, StringView("AB"), LinearColor(0, 0, 1));
+    (void)canvas.AddShadowedString(60, 26, StringView("a=0.5"),
+                                   LinearColor(0.25f, 0.6f, 1.0f, 0.5f));
 }
 
 int32 CanvasGlyphCode(const render::PostCanvasText& canvas, const render::PostCanvasLine& line,
@@ -2946,13 +2978,17 @@ int32 CanvasGlyphCode(const render::PostCanvasText& canvas, const render::PostCa
                : ' ';
 }
 
-// PostCanvasText.rsf와 같은 식(부호화 byte — 글자 값 0·1이라 lerp가 정확하다)이다.
-void ExpectedCanvasPixel(const render::PostCanvasText& canvas, int32 x, int32 y,
-                         int (&out)[3]) noexcept {
+// PostCanvasText.rsf와 같은 식(부호화 값 — 그림자 lerp(c, 0, s·a) 다음 글자 lerp(c, 부호화 색, g·a),
+// a는 [0, 1]로 자른다)이다. 글자 값이 0·1이고 색 성분이 0·1, a = 1인 줄만 닿으면 byte가 같고
+// (exact), 아니면 8 bit 반올림 하나 차이를 허용한다.
+void ExpectedCanvasPixel(const render::PostCanvasText& canvas, int32 x, int32 y, int (&out)[3],
+                         bool& exact) noexcept {
+    double color[3];
     for (uint32 channel = 0; channel < 3; ++channel) {
-        out[channel] = CanvasInputByte(x, y, channel);
+        color[channel] = CanvasInputByte(x, y, channel) / 255.0;
     }
 
+    exact = true;
     for (const render::PostCanvasLine& line : canvas.Lines()) {
         const int32 relX = x - line.x;
         const int32 relY = y - line.y;
@@ -2961,25 +2997,36 @@ void ExpectedCanvasPixel(const render::PostCanvasText& canvas, int32 x, int32 y,
             continue;
         }
 
+        const double alpha = Saturate(line.color.a);
+        const double lineColor[3] = {line.color.r, line.color.g, line.color.b};
         const int32 shadowX = relX - 1;
         const int32 shadowCell = shadowX >= 0 ? shadowX / render::MiniFontCharacterSize : -1;
         if (render::MiniFontTexel(CanvasGlyphCode(canvas, line, shadowCell),
                                   shadowX - shadowCell * render::MiniFontCharacterSize, relY - 1)) {
-            out[0] = out[1] = out[2] = 0;
+            exact = exact && alpha == 1.0;
+            for (double& value : color) {
+                value = math::Lerp(value, 0.0, alpha);
+            }
         }
 
         const int32 cell = relX / render::MiniFontCharacterSize;
         if (render::MiniFontTexel(CanvasGlyphCode(canvas, line, cell),
                                   relX - cell * render::MiniFontCharacterSize, relY)) {
-            const float color[3] = {line.color.r, line.color.g, line.color.b};
+            exact = exact && alpha == 1.0;
             for (uint32 channel = 0; channel < 3; ++channel) {
-                out[channel] = EncodeSrgb8(Saturate(color[channel]));
+                const double encoded = EncodeSrgb(lineColor[channel]);
+                exact = exact && (encoded == 0.0 || encoded == 1.0);
+                color[channel] = math::Lerp(color[channel], encoded, alpha);
             }
         }
     }
+
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        out[channel] = static_cast<int>(math::Floor(Saturate(color[channel]) * 255.0 + 0.5));
+    }
 }
 
-// canvas 글자 pass 한 번(LDR 출력 + 표시 출력)을 돌려 읽는다.
+// canvas 글자 pass 한 번(LDR 출력 — 알파 전파·반전, 표시 출력 — 여백 clear)을 돌려 읽는다.
 bool RunCanvasFrame(Rig& rig, const render::PostCanvasText& canvas, Array<uint8>& ldr,
                     Array<uint8>& display) noexcept {
     uint8 input[CanvasWidth * CanvasHeight * 4];
@@ -3027,12 +3074,16 @@ bool RunCanvasFrame(Rig& rig, const render::PostCanvasText& canvas, Array<uint8>
         pass.size = IntVec2(CanvasWidth, CanvasHeight);
         pass.output = ldrTexture.Value();
         pass.miniFont = font.Value();
+        pass.alphaPropagate = true;
+        pass.alphaInvert = true;
         ok = render::AddPostCanvasTextPass(graph, rig.cache, rig.post, pass, canvas).IsOk();
         pass.output = displayTexture.Value();
         pass.outputMin = IntVec2(CanvasDisplayMargin, CanvasDisplayMargin);
         pass.displayOutput = true;
-        pass.clearOutput = true;
+        pass.load = render::GraphLoadAction::Clear;
         pass.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+        pass.alphaPropagate = false;
+        pass.alphaInvert = false;
         ok = ok && render::AddPostCanvasTextPass(graph, rig.cache, rig.post, pass, canvas).IsOk();
         auto ldrExport = ok ? graph.ExportTexture(ldrTexture.Value())
                             : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
@@ -3061,7 +3112,8 @@ bool RunCanvasFrame(Rig& rig, const render::PostCanvasText& canvas, Array<uint8>
     return ok;
 }
 
-// LDR 출력 = CPU(byte 동일), 표시 출력 = CPU(sRGB 왕복 1), 여백 = clear 검정이다.
+// LDR 출력 = CPU(정수 경로는 byte 동일, 분수 색·반투명 줄은 1 — 알파 = 255 − 입력 알파: 전파·반전),
+// 표시 출력 = CPU(sRGB 왕복 1, 알파 255), 여백 = clear 검정이다.
 void CheckCanvasText(Rig& rig, const render::PostCanvasText& canvas, Allocator& allocator,
                      const char* what) noexcept {
     Array<uint8> ldr(allocator);
@@ -3084,9 +3136,12 @@ void CheckCanvasText(Rig& rig, const render::PostCanvasText& canvas, Allocator& 
             const bool inside =
                 localX >= 0 && localY >= 0 && localX < CanvasWidth && localY < CanvasHeight;
             int expected[3] = {0, 0, 0};
+            bool exact = true;
             if (inside) {
-                ExpectedCanvasPixel(canvas, localX, localY, expected);
+                ExpectedCanvasPixel(canvas, localX, localY, expected, exact);
             }
+
+            const int ldrTolerance = exact ? 0 : 1;
 
             const uint8* shown = display.Data() + (static_cast<usize>(y) * displayWidth + x) * 4;
             const uint8* written =
@@ -3103,7 +3158,8 @@ void CheckCanvasText(Rig& rig, const render::PostCanvasText& canvas, Allocator& 
                     ++badDisplay;
                 }
 
-                if (written != nullptr && written[channel] != expected[channel]) {
+                const int writtenDelta = written != nullptr ? written[channel] - expected[channel] : 0;
+                if (writtenDelta > ldrTolerance || writtenDelta < -ldrTolerance) {
                     if (badLdr == 0) {
                         printf("    %s LDR (%d, %d) channel %u: GPU %d CPU %d\n", what, localX,
                                localY, channel, written[channel], expected[channel]);
@@ -3117,8 +3173,17 @@ void CheckCanvasText(Rig& rig, const render::PostCanvasText& canvas, Allocator& 
                 }
             }
 
-            if (written != nullptr && written[3] != 255) {
+            if (written != nullptr && written[3] != 255 - CanvasInputByte(localX, localY, 3)) {
+                if (badLdr == 0) {
+                    printf("    %s LDR (%d, %d) alpha: GPU %d CPU %d\n", what, localX, localY,
+                           written[3], 255 - CanvasInputByte(localX, localY, 3));
+                }
+
                 ++badLdr;
+            }
+
+            if (shown[3] != 255) {
+                ++badDisplay;
             }
         }
     }
@@ -3475,10 +3540,13 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
 
         // 프레임 14b: sharpen — HDR 가장자리 배율에 LE를 곱한다(UE :475). 노출 보정 −4로 창이 포화하지
         // 않게 하고(batch533 d3d12: 기본 노출에서 창 표시가 포화해 sharpen이 byte를 바꾸지 않았다),
-        // 창 계단(20 → 30)은 LE 없이는 mask 0, LE를 곱하면 mask > 0이 되게 둔다.
+        // 창 계단(20 → 30)은 LE 없이는 mask 0, LE를 곱하면 mask > 0이 되게 둔다(detail 1·highlight
+        // 대비 0.2 — 리뷰 S2-1).
         render::PostSettings windowSharpen = window;
         windowSharpen.sharpen = WindowSharpen;
         windowSharpen.exposureBias = WindowSharpenExposureBias;
+        windowSharpen.localExposureDetailStrength = WindowSharpenDetailStrength;
+        windowSharpen.localExposureHighlightContrastScale = WindowSharpenHighlightContrast;
         RunFrame(rig, WindowScene, 1.0, windowSharpen, ShortFrame, true, current, false,
                  WindowLastAverageSceneLuminance);
         if (current.ok) {
@@ -3523,22 +3591,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                        sharpened[0], plain[0], current.display[base]);
             }
 
-            bool cpuChanged = false;
-            for (int32 y = 0; referenced && !cpuChanged && y < static_cast<int32>(WindowScene.height);
-                 ++y) {
-                for (int32 x = 0; !cpuChanged && x < static_cast<int32>(WindowScene.width); ++x) {
-                    int sharpened[3];
-                    int plain[3];
-                    ExpectedDisplay(lut, WindowScene, x, y, 1.0, current.exposure[0], windowSharpen,
-                                    &bloom, sharpened, &reference);
-                    ExpectedDisplay(lut, WindowScene, x, y, 1.0, current.exposure[0], windowSharpen,
-                                    &bloom, plain, &reference, false);
-                    const int difference = sharpened[0] - plain[0];
-                    cpuChanged = difference > 2 * DisplayTolerance ||
-                                 -difference > 2 * DisplayTolerance;
-                }
-            }
-
+            const bool cpuChanged =
+                referenced && SharpenSeparatesLocalExposure(lut, current, WindowScene, windowSharpen,
+                                                            &bloom, reference);
             Check(cpuChanged, "the sharpen frame separates the local exposure edge factor from "
                               "the plain edge factor beyond the display tolerance");
         }
@@ -3650,10 +3705,12 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         render::PostSettings windowFusion = window;
         windowFusion.localExposureMethod = render::LocalExposureMethod::Fusion;
         // 프레임 18b(리뷰 S2): 텍스처 320 × 256·view 300 × 180 — 단 상한은 텍스처 extent로 9다(view로
-        // 세면 8 — UE :421). 프레임 18c: sharpen + Fusion(가장자리 배율에 Fusion LE). 프레임 18d:
-        // 수동 + 노출 보정 2 + Fusion.
+        // 세면 8 — UE :421). 프레임 18c: sharpen + Fusion(가장자리 배율에 Fusion LE — 14b처럼 노출
+        // 보정 −4로 창 포화를 풀고 CPU 두 갈래 판별, PP1e1 리뷰 S3-1). 프레임 18d: 수동 + 노출 보정 2
+        // + Fusion.
         render::PostSettings windowFusionSharpen = windowFusion;
         windowFusionSharpen.sharpen = WindowSharpen;
+        windowFusionSharpen.exposureBias = WindowSharpenExposureBias;
         render::PostSettings windowFusionManual = windowFusion;
         windowFusionManual.exposureMethod = render::AutoExposureMethod::Manual;
         windowFusionManual.exposureBias = WindowManualExposureBias;
@@ -3704,6 +3761,12 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             reference.fusion = &current.fusion;
             CheckDisplay(lut, current, fusionScene, 1.0, fusionSettings, &bloom,
                          "the exposure fusion display equals the CPU tone map", &reference);
+            if (fusionCase.settings == &windowFusionSharpen) {
+                Check(SharpenSeparatesLocalExposure(lut, current, fusionScene, fusionSettings,
+                                                    &bloom, reference),
+                      "the Fusion sharpen frame separates the local exposure edge factor from the "
+                      "plain edge factor beyond the display tolerance");
+            }
             // 창 안 한 픽셀의 LE가 1이 아니다(Fusion이 실제로 압축한다).
             const int32 probeX = WindowMinX + (WindowStepX - WindowMinX) / 2;
             const int32 probeY = (WindowMinY + WindowMaxY) / 2;

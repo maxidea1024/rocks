@@ -47,16 +47,18 @@ float4 PostCanvasTextPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
 
         const float4 lineColor = CanvasLines.Load(int3(lineIndex, 1, 0));
         const float3 fontColor = LinearToSrgb(saturate(lineColor.rgb));
+        // 글자 a는 [0, 1]로 자른다(lerp 외삽 방지 — UE 정점 색 8 bit와 같은 범위).
+        const float lineAlpha = saturate(lineColor.a);
         // 그림자: 왼쪽 위 (1, 1) 칸의 글자(UE DrawShadowedString 그림자 밀림)다.
         const int2 shadowRel = rel - int2(1, 1);
         const int shadowCell = shadowRel.x >= 0 ? int(uint(shadowRel.x) / uint(MiniFontCharacterRes)) : -1;
         const int2 shadowPosition = int2(shadowRel.x - shadowCell * MiniFontCharacterRes, shadowRel.y);
         const float shadow = SampleMiniFont(CanvasLineChar(first, count, shadowCell), shadowPosition);
-        color = lerp(color, float3(0.0, 0.0, 0.0), shadow * lineColor.a);
+        color = lerp(color, float3(0.0, 0.0, 0.0), shadow * lineAlpha);
         const int cell = int(uint(rel.x) / uint(MiniFontCharacterRes));
         const int2 glyphPosition = int2(rel.x - cell * MiniFontCharacterRes, rel.y);
         const float glyph = SampleMiniFont(CanvasLineChar(first, count, cell), glyphPosition);
-        color = lerp(color, fontColor, glyph * lineColor.a);
+        color = lerp(color, fontColor, glyph * lineAlpha);
     }
 
     const float3 written = PostCanvasText.area.w != 0 ? SrgbToLinear(saturate(color)) : color;

@@ -80,4 +80,16 @@ TEST(Renderer_PostCanvasTextCapacity) {
     CHECK(!canvas.AddShadowedString(0, 0, StringView("a"), LinearColor(1, 1, 1)));
 }
 
+// 인쇄 가능 ASCII 밖 byte(UTF-8 다중 byte·제어 문자·DEL)는 '?'로 바뀐다.
+TEST(Renderer_PostCanvasTextReplacesNonAscii) {
+    render::PostCanvasText canvas;
+    const char text[] = {'A', '\t', static_cast<char>(0xC3), static_cast<char>(0xA9), 127, '~', ' '};
+    REQUIRE(canvas.AddShadowedString(0, 0, StringView(text, sizeof(text)), LinearColor(1, 1, 1)));
+    const uint8 expected[] = {'A', '?', '?', '?', '?', '~', ' '};
+    REQUIRE(canvas.Chars().Size() == sizeof(expected));
+    for (usize index = 0; index < sizeof(expected); ++index) {
+        CHECK(canvas.Chars()[index] == expected[index]);
+    }
+}
+
 } // namespace post_canvas_text_tests_file
