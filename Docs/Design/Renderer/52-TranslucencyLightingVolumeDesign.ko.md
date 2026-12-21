@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -15,7 +15,8 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 |---|---|---|---|
 | TLV1 | 스펙(개정 555)·코드(개정 558)·리뷰 반영(개정 560) | 스펙 `acf514453`, 구현 `5ddc12431`·`cc3b6d238`, 리뷰 반영(개정 560 — 이 행을 고친 commit) | 빌드·self-test d3d12(batch546: 설정을 렌더 lane에서 읽어 Sandbox Fatal — 개정 560에서 고침), 형식 넷(TLV2와 함께) |
 | TLV2 | 스펙(개정 559)·코드(개정 560) | 스펙 `d89d8baee`, 구현(개정 560 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨·장면 IM), 리뷰, 형식 넷 |
-| TLV3–TLV7 | 시작 전 | — | 52.3절 차례 |
+| TLV3a | 스펙(개정 561) | 이 행을 고친 commit | 구현·빌드·리뷰·형식 넷 |
+| TLV3b·TLV4–TLV7 | 시작 전 | — | 52.3절 차례 |
 
 ### 52.1 UE 근거와 범위
 
@@ -34,7 +35,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 
 1. **TLV1 — 볼륨 골격.** CVar 묶음(켜기·Dim·inner/outer 거리·MinFOV·FOV snap·perspective 적응·위치 고정 debug·위치 offset 반경), cascade 경계(view state), view 상수(cascade min·1 ÷ 크기·voxel 크기), 텍스처 넷 만들기·clear CS, 셰이더 파라미터 블록(끄면 검정 3D 1³ — UE `VolumetricBlack`), 표본 도우미(`TranslucencyVolumeCommon.rsh` — UV·cascade lerp·SH 재구성·NonDirectional·Directional). 소비자 없음(시험은 경계·상수·clear).
 2. **TLV2 — 그림자 없는 광원 주입.** 광원 하나 주입 CS(directional·point·spot·rect — UE `TranslucentLightInjectionShaders.usf`의 감쇠·IES·rect 정확도 CVar), 광원 경계 voxel 범위, simple light, light grid batch CS(`r.TranslucencyLightingVolume.Batch`), 광원 채널·`DirectLighting` show flag.
-3. **TLV3 — 그림자·light function 주입.** directional CSM 표본(`InjectDirectionalLightCSM`), 지역 광원 그림자 atlas, light function atlas, 이종 볼륨 그림자, 구름 그림자(UE 주입이 읽는 것만 — 근거 줄은 착수 때).
+3. **TLV3 — 그림자·light function 주입.** 둘로 나눈다(개정 561 — 52.7절). **TLV3a** 그림자 map(directional CSM 단마다 주입·spot·point·rect cube, `InjectDirectionalLightCSM`). **TLV3b** light function atlas, 구름 그림자, 이종 볼륨 그림자(UE AVSM — batch 조건 포함).
 4. **TLV4 — ambient cubemap과 공간 필터.** post 설정 ambient cubemap(설정·Deferred ambient cubemap pass·TLV 주입 — 기반을 같이 만든다), 공간 blur(`r.TranslucencyLightingVolume.Blur`).
 5. **TLV5 — temporal 누적·voxel 표지.** history(view state)·재투영(`SetReprojectionParameters`)·history 가중 둘, voxel 표지(`MarkVoxels` — 반투명 base pass가 읽는 voxel만 갱신).
 6. **TLV6 — 반투명 머티리얼 소비.** Deferred view의 반투명 base pass가 `TranslucencyLightingMode`대로 평가: Volumetric NonDirectional·Directional·PerVertex 둘(정점에서 표본)·Surface TranslucencyVolume(볼륨 + 반사)·Surface ForwardShading(지금 Forward 조명), 위치 offset 반경(blue noise), self-shadow(Fourier opacity map — 기반 포함). Forward+ view는 UE forward shading처럼 지금 Forward 조명 그대로(UE `!FORWARD_SHADING` 조건).
@@ -100,10 +101,31 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - **rect 근사 상수.** cos 89.001° = 0.01743496, 1 ÷ (cos 70° − cos 89.001°) = 3.080855(float — 셰이더·CPU 같은 값).
   - **시험.** 단위 `Renderer_TranslucencyLightingVolumeLightVoxelRange`(trunc가 0 쪽이라 볼륨 밖 −0.2도 첫 칸을 덮음 — UE와 같다)·`…InjectionEntries`(batch 묶음·rect 근사 따로·batch 끔 순서)·`…InjectVoxel`(directional·역제곱 손계산·범위 밖·outer 경계 0과 한 칸 안·spot 원뿔·rect 앞뒤·근사)·`…GatherLights`, `RenderSceneTests`(표지 읽기). self-test(Dim 8, 광원 여섯 — 볼륨 밖 point는 항목 없음, 세 변형 batch 켬·끔·rect 근사): lerp가 정확히 1인 inner voxel·0인 outer voxel 중심 모두 = CPU 참조(허용 오차 = dispatch 기여 절대값 합 × 4 × 10⁻³ + 10⁻⁶), 지역 광원이 볼륨을 바꿈, dispatch 수. 장면 IM은 7칸 간격 voxel 중심(첫 view — directional 하나).
 
+### 52.7 TLV3a 구현 규칙(개정 561 — UE `ShadowRendering.cpp:2406–2465`·`:1919–1953`, `TranslucentLighting.cpp:1584–1690`·`:1942–2061`, `VolumeLighting.cpp:59–167`, `TranslucentLightInjectionShaders.usf:166–305`, `VolumeLightingCommon.ush`, `VolumeLightingCommonSampling.ush:39–150`, `ShadowProjectionCommon.ush:151–254`, `LightDataUniforms.ush:9–59`, `LightRendering.cpp:733`, `DirectionalLightComponent.cpp:108–160`·`:399`·`:928–995`).
+
+- **범위.** 그림자 map만이다. VSM(UE `VirtualShadowMapId` — batch CS·광원 PS 둘 다), 정적 그림자(UE `bStaticallyShadowed` — Lightmass static shadow depth map), 거리장·ray traced 그림자(UE `bRayTracedDistanceField`·`ELightOcclusionType`)는 Rocks에 없다(이름 있는 부재 — 들이는 단계가 이 주입에 더한다). light function·구름·이종 볼륨 그림자는 TLV3b다.
+- **그림자 광원(UE `CollectLightForTranslucencyLightingVolumeInjection` — `bSupportShadowMaps`·`ShadowsToProject`).** view 광원 데이터의 그림자 view 수(칸 6 y)가 0보다 크고 배치된 그림자 view(칸 6 w > 0 — UE `bAllocated`)가 하나라도 있는 광원이다. Rocks 그림자는 모두 whole-scene이고 정적 그림자가 없어 UE의 나머지 조건(whole-scene·거리장 아님·정적 그림자면 directional만·`DependentView`)은 늘 참이다. 그림자 광원은 batch 묶음에 들지 않는다(UE `InProjectedShadowInfo == nullptr` 조건 — 광원마다 따로).
+  - directional: 배치된 단 k마다 항목 하나(UE가 `ShadowsToProject`의 단마다 `AddLightForInjection` — 단 순서). 배치되지 않은 단은 항목이 없다(UE와 같다 — 그 단 깊이 범위에서 이 광원 빛이 빠진다).
+  - spot: 그림자 view 하나 — 항목 하나. point·rect: 면 여섯(UE one-pass cube 하나) — 항목 하나. 배치되지 않은 면의 표본은 그림자 1이다(Rocks 표면 경로와 같다).
+  - 배치된 view가 없으면 그림자 없는 광원(TLV2 그대로 — UE `bInjectedShadowedLight` 거짓).
+- **항목.** TLV2 항목의 여덟째 uint(지금 0)가 그림자 선택이다: 0 = 그림자 없음, k + 1 = 그림자 view k(directional은 단 번호 k, local은 0). voxel 범위는 TLV2 그대로(directional 단 항목도 [0, Dim)³ — UE `CalculateLightVolumeBounds`).
+- **단 clip·masking(directional 단 항목 — UE `TranslucentLightInjectionShaders.usf:204–217`, `VolumeLighting.cpp:80–117`).** UE 평면은 단의 카메라 frustum near·far 면(`ComputeShadowCullingVolume` — 카메라 앞 방향에 수직, 깊이 splitNear·splitFar)이다. Rocks는 깊이로 같게 쓴다: d = dot(P, view 앞 방향)(P는 voxel 중심 translated — 조명 위치 P′이 아니다, UE와 같다), near 거리 = d − splitNear[k], far 거리 = splitFar[k] − d(splitFar는 fade 연장 포함 — 칸 7 y, UE `SplitFar += FadeExtension`). 마지막 단은 far 평면이 없다(UE 기본 평면 (0,0,0,−1) → far 거리 1). 어느 거리든 < 0이면 0을 더한다(UE `clip`). masking = saturate(near 거리 × nearInv) × saturate(far 거리 × farInv): nearInv = 1 ÷ 앞 단 fadeLength(k = 0이면 1 — UE `SplitNearFadeRegion` 0 → 1), farInv = 1 ÷ fadeLength[k](0이면 1 ÷ 10⁻⁴), 마지막 단 1. masking은 SH 누적 결과 전체(ambient·directional 넷)에 곱한다. 단 k의 far 연장 구간 [split, split + fade]에서 k·k + 1 masking 합은 1이다.
+- **그림자 표본(UE `ComputeVolumeShadowing` DYNAMICALLY_SHADOWED — 위치는 조명 위치 P′).** UE는 `InitDeferredLightFromUniforms()`가 `SpotAngles.x > −2`로 spot을 고르고 directional의 SpotAngles가 0(`DirectionalLightComponent.cpp:399`)이라 directional도 `bSpotLight`다 — directional·spot은 2D 경로, point·rect는 cube 경로이고, 거리 fade(`!bPointLight && !bSpotLight`)는 어느 광원에도 걸리지 않는다(UE 그대로 — 셰이더 주석에 적는다).
+  - **2D 경로(spot·directional).** clip = (P′, 1) × 그림자 view 행렬(칸 0–3), uv = 타일 사상(칸 4)(clip.xy ÷ clip.w), 수신 깊이 = 그 view의 저장 깊이 공간(directional clip.z, spot (clip.w − near) × invRange — Rocks 표면 경로와 같은 선형 깊이, 0으로 자르지 않는다). uv가 [bounds.xy, bounds.zw + ShadowBorder ÷ atlas] 밖이면 그림자 1(UE `ShadowmapMinMax` — 최대 쪽이 경계 두 칸을 포함한다, `GetWorldToShadowMatrix`). 안이면 저장 깊이 s = atlas.Load(int2(uv × atlas))(UE point sampler 1 tap), 그림자 = 수신 < s − depthBias이면 1 아니면 0(depthBias = 칸 8 w — UE `DepthBiasParameters.x` = `GetShaderDepthBias`), s = 1이면 1(UE `TREAT_MAXDEPTH_UNSHADOWED` — atlas clear 1). 그림자 view가 배치되지 않았거나 clip.w ≤ 0이면 1.
+  - **cube 경로(point·rect — UE `CubemapHardwarePCF` SHADOW_QUALITY 2).** |위치 − P′| × invRadius ≥ 1이면 1. 면 = `PointShadowFace(P′ − 위치)`(Rocks 면 규약 — 32.6.13절), 수신 깊이는 그 면 선형 깊이에 수신 쪽 bias B = 0.03 × 512 × 칸 7 x(1 ÷ 안쪽 해상도 — UE 볼륨 `DepthBias`, slope 0)를 Rocks point 식(w′ = w × C ÷ (C + B) — `ShadowViewPcfVisibility` point 갈래)으로 건다. 표본은 2×2 bilinear 비교(UE `SampleCmpLevelZero` — 하드웨어 bilinear PCF): uv를 bounds로 자르고 texel 중심 기준 네 칸을 Load해 (수신 ≤ 저장)을 bilinear 가중 평균한다. 면이 배치되지 않았으면 1.
+  - `.inject_directional_light_csm` 끔이면 directional 단 항목의 그림자는 1이다(단 clip·masking은 그대로 — UE `bDynamicShadow = false`, `TranslucentLighting.cpp:2040–2043`).
+  - cascade 1 경계: directional은 그림자 = lerp(1, 그림자, f)(UE), local은 TLV2 그대로(감쇠·그림자 × f). 조명 = 색 ÷ π × 감쇠 × 그림자, directional 방향 기여 = 감쇠 × 그림자(TLV2의 1).
+- **rect 근사 + 그림자(이름 있는 차이).** UE는 근사 rect(`RectAsSpotLight`)를 spot으로 읽어 2D 경로가 되지만 rect 광원의 그림자 깊이 텍스처를 검정 대체물로 묶는다(`VolumeLighting.cpp:128–131` — 2D 표본이 깊이 0과 비교되어 bounds 안 voxel이 거의 모두 그림자 0). Rocks는 근사 rect도 cube 경로다(광원의 실제 그림자 — `.accurate_rect_lights` 기본 켬에서는 차이 없음).
+- **자원.** 주입 CS가 그림자 atlas(`ForwardLightResources`의 atlas 칸 — Load만)를 더 읽는다(GLES texture unit: 앞 볼륨 둘 + atlas). view 앞 방향은 View 상수에서 읽는다.
+- **CVar.** `render.translucency_lighting_volume.inject_directional_light_csm`(0·1, 1 — UE `r.TranslucencyLightingVolume.InjectDirectionalLightCSM`). `RendererDesc` 설정(52.4절)에 더한다.
+- **CPU 참조.** `TranslucencyLightingVolumeInjectVoxel`이 atlas 깊이(크기·float 배열 view)·view 앞 방향·CSM 표지를 더 받는다(위 식 그대로).
+- **시험.** 단위: 항목(그림자 광원은 batch 밖, directional 배치 단마다 항목·빠진 단 없음·배치 0이면 그림자 없는 항목 하나, spot·point 하나), CPU 참조(단 near·far 밖 0, masking 손계산·이웃 단 합 1, 2D bounds 밖 1·저장 1이면 1·bias 경계, cube 2×2 가중, CSM 끔, cascade 1 경계 lerp). GPU self-test: 알려진 atlas(R32F — 칸마다 다른 깊이)와 알려진 그림자 view 데이터(directional 두 단·spot·point 여섯 면)로 주입 → voxel 중심 = CPU 참조, 그림자 끔·CSM 끔 변형. 장면 IM: 그림자 directional view의 항목 수 = 배치 단 수, 볼륨 L0 ≤ 그림자 없는 CPU 참조 + 허용 오차(그림자·masking은 줄이기만 한다).
+
 ### 52.12 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 561 | 2026-12-21 | TLV3을 TLV3a(그림자 map)·TLV3b(light function·구름·이종 볼륨 그림자)로 나눔(52.3절). TLV3a 구현 규칙(52.7절): 그림자 광원(배치 view — batch 밖), directional 단마다 항목·단 clip·masking, 2D 경로(directional·spot — UE `bSpotLight`, 거리 fade 없음)·cube 경로(2×2 bilinear 비교), CSM 끔 CVar, rect 근사 그림자(이름 있는 차이), VSM·정적·거리장 그림자 부재, CPU 참조·시험. |
 | 560 | 2026-12-21 | TLV1 리뷰 반영(52.5절 끝): 설정은 `RendererDesc`(렌더 lane CVar 읽기 Fatal 고침), Dim 상한 256·FOV 상한 89°(이름 있는 차이), history 갱신 조건(이름 있는 의존 — TLV4·TLV5), `DirectLighting` 끔은 clear 볼륨(52.4절), SH 경로 정정, 시험 더함. TLV2 구현 결정(52.6절 끝): 후보 모으기·voxel 범위 공개 함수, 주입 입력(광원 데이터만)·slot 표, 자리, rect 근사 상수, 시험. |
 | 559 | 2026-12-21 | TLV2 구현 규칙(52.6절): 범위 정리(IES·채널 없음, simple light·픽셀 transmittance 없음 — 이름 있는 의존), 광원 표지 `affectTranslucentLighting`, view 후보·주입 항목(UE 광원 voxel 범위·batch 묶음), 주입 CS(읽고-더해-새로 쓰기, 광원 PS도 같은 CS 항목 하나), rect 근사, CVar 둘, CPU 참조·시험. 개정 절을 52.12로 옮김(TLV 단계 절 52.5–52.11). |
 | 558 | 2026-12-21 | TLV1 구현 결정(52.5절 끝): 상수 slot `TranslucencyLightingVolume`(View 밖 — 이름 있는 차이), UE SH 기저 도우미, CS 둘(Deferred만 — clear·표본 대조 root 상수), 만드는 조건·Error, view state(capture 없음·DirectLighting일 때 갱신), CVar 범위, 시험. |
