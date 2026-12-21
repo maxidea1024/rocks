@@ -24,7 +24,9 @@ using render::ExposureReadbackRing;
 using render::ExposureReadbackValues;
 using render::PreExposureInputs;
 using render::PreExposureMode;
+using render::RenderSceneId;
 using render::ViewDesc;
+using render::ViewId;
 
 constexpr RenderSceneId Scene{3, 1, 0};
 
