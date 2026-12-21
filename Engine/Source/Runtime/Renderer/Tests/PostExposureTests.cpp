@@ -530,7 +530,27 @@ TEST(Renderer_PostExposureCurveLutOptions) {
     CHECK(Near(platform::PlatformMath::HalfToFloat(two[0]), Exp2(0.5), 1.0e-3));
     CHECK(Near(platform::PlatformMath::HalfToFloat(two[1]), Exp2(2.5), 1.0e-3));
 
-    // 빈 범위는 배율·치우침 0이다(셰이더가 첫 표본을 읽는다 — Warning은 Renderer).
+    // 뒤집힌 범위(min 15, max −5 — 개정 552)는 음의 배율로 내림차순 축을 굽고 읽는다(UE
+    // GetExposureCompensationCurveLUTScaleBias·CreateCurveLUT): 표본 i는 EV 15 − 20i ÷ 15라 EV 0은
+    // 표본 11과 12 사이 0.25이고, 값은 정방향 범위와 같다.
+    options.curveLutMinX = 15.0;
+    options.curveLutMaxX = -5.0;
+    p = render::ComputeEyeAdaptationParameters(settings, options);
+    CHECK(Near(p.curveLutScale, -15.0 / 20.0) && Near(p.curveLutBias, 15.0 * 15.0 / 20.0));
+    uint16 reversed[16] = {};
+    REQUIRE(render::BakeExposureCurveLut(settings.autoExposureBiasCurve, p.curveLutMinX,
+                                         p.curveLutMaxX, Span<uint16>(reversed)));
+    CHECK(Near(platform::PlatformMath::HalfToFloat(reversed[0]), Exp2(2.5), 1.0e-3));
+    CHECK(Near(platform::PlatformMath::HalfToFloat(reversed[15]), Exp2(0.5), 1.0e-3));
+    const double reversedFactor =
+        render::ExposureCurveFactor(Span<const uint16>(reversed), 0.18, p);
+    const double r11 = platform::PlatformMath::HalfToFloat(reversed[11]);
+    const double r12 = platform::PlatformMath::HalfToFloat(reversed[12]);
+    CHECK(Near(reversedFactor, r11 + (r12 - r11) * 0.25));
+    CHECK(Near(reversedFactor, factor, 1.0e-2));
+
+    // 같은 범위는 배율·치우침 0이다(셰이더가 첫 표본을 읽는다 — UE는 0으로 나눔, Warning은
+    // Renderer).
     options.curveLutMaxX = options.curveLutMinX;
     p = render::ComputeEyeAdaptationParameters(settings, options);
     CHECK(Near(p.curveLutScale, 0.0) && Near(p.curveLutBias, 0.0));

@@ -6,6 +6,7 @@
 #include <RenderData/PostSettings.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/HeterogeneousVolume.h>
+#include <Renderer/PostBloom.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
@@ -96,6 +97,12 @@
 //   노출 방식 결정과 view 노출 선택이다(51.4.6절 PP1f1 — UE r.EyeAdaptation.MethodOverride·
 //   r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·
 //   ExponentialTransitionDistance·r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange).
+// - render.post_processing.quarter_resolution_downsample(실행 중 변경, int, 기본 0, [0, 2])·
+//   render.post_processing.downsample_quality(실행 중 변경, 0·1, 기본 0)·
+//   render.post_processing.downsample_chain_quality(실행 중 변경, 0·1, 기본 1): 노출·지역 노출·
+//   bloom 입력의 처리 해상도(0 1/2, 1 1/4, 2 1/8)와 half·quarter·eighth 축소, 사슬 단의 품질(0
+//   bilinear 하나, 1 넷 평균)이다(51.4.6절 PP1f3 — UE r.PostProcessing.QuarterResolutionDownsample·
+//   DownsampleQuality·DownsampleChainQuality). 렌더러가 post 사슬 입력에 준다.
 // - render.auto_exposure.luminance_method(실행 중 변경, int, 기본 0, [0, 2])·
 //   render.eye_adaptation.exposure_compensation_curve_lut(실행 중 변경, 0·1, 기본 1)·
 //   .num_samples(실행 중 변경, int, 기본 64, [1, 4096])·.min_x(실행 중 변경, float, 기본 −10)·
@@ -242,6 +249,11 @@ ROCKS_RENDERER_API float PreExposureOverrideSetting() noexcept;
 // 설정 render.bloom.apply_local_exposure 값이다(0·1, 등록 전이면 기본값 1 — 51.4.3절 PP1c2).
 // 렌더러가 PostChainInputs::applyLocalExposureToBloom에 준다.
 ROCKS_RENDERER_API bool ApplyLocalExposureToBloomSetting() noexcept;
+// 처리 해상도와 축소 품질 둘(51.4.6절 PP1f3 — render.post_processing.*; 0은 Bilinear, 1은
+// High)이다.
+ROCKS_RENDERER_API PostProcessingResolution PostProcessingResolutionSetting() noexcept;
+ROCKS_RENDERER_API BloomDownsampleMode PostDownsampleQualitySetting() noexcept;
+ROCKS_RENDERER_API BloomDownsampleMode PostDownsampleChainQualitySetting() noexcept;
 
 // 설정 render.local_exposure.fusion_target_luminance·fusion_levels 값이다(등록 전이면 기본값 0.5·16
 // — 51.4.4절 PP1d). 렌더러가 PostChainInputs::exposureFusionTargetLuminance·exposureFusionLevels에

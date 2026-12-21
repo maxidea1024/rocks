@@ -86,7 +86,9 @@ void ExposureLuminanceWeights(int32 method, double (&out)[3]) noexcept {
 
 void ExposureCurveLutScaleBias(uint32 samples, double minX, double maxX, double& scale,
                                double& bias) noexcept {
-    const bool valid = maxX > minX && samples > 0;
+    // 뒤집힌 범위(max < min)는 음의 배율로 내림차순 축을 읽는다(UE
+    // GetExposureCompensationCurveLUTScaleBias — 개정 552). 같으면 0으로 나누므로 첫 표본이다.
+    const bool valid = maxX != minX && samples > 0;
     scale = valid ? static_cast<double>(samples - 1) / (maxX - minX) : 0.0;
     bias = valid ? -minX * scale : 0.0;
 }

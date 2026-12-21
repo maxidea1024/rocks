@@ -72,8 +72,9 @@ LocalExposureParameters ComputeLocalExposureParameters(const PostSettings& setti
     out.fusion = settings.localExposureMethod == LocalExposureMethod::Fusion && on;
     out.middleGreyCompensation = LocalExp2(settings.localExposureMiddleGreyBias);
     if (eye.manual) {
-        // 수동 노출은 노출 보정 설정(× 스칼라 커브 1 — LUT 경로)을 middle grey에서 뺀다(UE).
-        out.middleGreyCompensation /= eye.compensation;
+        // 수동 노출은 노출 보정 설정과 스칼라 커브(LUT를 쓰면 1, 끄면 직전 평균의 CPU 커브 —
+        // 51.4.6절 PP1f2)를 middle grey에서 뺀다(UE PostProcessLocalExposure.cpp:202–203).
+        out.middleGreyCompensation /= eye.compensation * eye.compensationCurve;
     }
 
     out.highlightContrast = settings.localExposureHighlightContrastScale;

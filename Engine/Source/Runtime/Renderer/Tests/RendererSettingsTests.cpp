@@ -282,6 +282,53 @@ TEST(RendererSettings_ApplyLocalExposureToBloomDefaultsAndRange) {
     CHECK(render::ApplyLocalExposureToBloomSetting());
 }
 
+// 처리 해상도·축소 품질 둘은 기본 1/2·bilinear·넷 평균이고 범위 밖을 거부한다(51.4.6절 PP1f3).
+TEST(RendererSettings_PostProcessingResolutionDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PostProcessingResolutionSetting() == render::PostProcessingResolution::Half);
+        CHECK(render::PostDownsampleQualitySetting() == render::BloomDownsampleMode::Bilinear);
+        CHECK(render::PostDownsampleChainQualitySetting() == render::BloomDownsampleMode::High);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.post_processing.quarter_resolution_downsample", "2"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.post_processing.downsample_quality", "1"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.post_processing.downsample_chain_quality", "0"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PostProcessingResolutionSetting() ==
+              render::PostProcessingResolution::Eighth);
+        CHECK(render::PostDownsampleQualitySetting() == render::BloomDownsampleMode::High);
+        CHECK(render::PostDownsampleChainQualitySetting() == render::BloomDownsampleMode::Bilinear);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.quarter_resolution_downsample", "3"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.quarter_resolution_downsample", "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.downsample_quality", "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.post_processing.downsample_chain_quality", "-1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::PostProcessingResolutionSetting() == render::PostProcessingResolution::Half);
+}
+
 // exposure fusion 목표 휘도·단 수는 기본 0.5·16이고 int 전체를 받는다(51.4.4절 PP1d — UE는 쓸 때
 // 자른다).
 TEST(RendererSettings_ExposureFusionDefaultsAndRange) {

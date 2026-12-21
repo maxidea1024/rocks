@@ -124,6 +124,26 @@ constinit CVar<int32> ApplyLocalExposureToBloomVar =
               "scene color without it (0) (UE r.Bloom.ApplyLocalExposure).")
         .Range(0, 1);
 
+constinit CVar<int32> PostProcessingResolutionVar =
+    cvar::Var("render.post_processing.quarter_resolution_downsample", 0)
+        .Help(
+            "Resolution of the scene color that feeds exposure, local exposure and bloom: 0 half, "
+            "1 quarter, 2 eighth (UE r.PostProcessing.QuarterResolutionDownsample).")
+        .Range(0, static_cast<int32>(LastPostProcessingResolution));
+
+constinit CVar<int32> PostDownsampleQualityVar =
+    cvar::Var("render.post_processing.downsample_quality", 0)
+        .Help("Quality of the half, quarter and eighth resolution scene color downsamples: 0 one "
+              "bilinear sample, 1 four bilinear samples (UE r.PostProcessing.DownsampleQuality).")
+        .Range(0, 1);
+
+constinit CVar<int32> PostDownsampleChainQualityVar =
+    cvar::Var("render.post_processing.downsample_chain_quality", 1)
+        .Help(
+            "Quality of the scene and bloom downsample chain stages: 0 one bilinear sample, 1 four "
+            "bilinear samples (UE r.PostProcessing.DownsampleChainQuality).")
+        .Range(0, 1);
+
 constinit CVar<float> ExposureFusionTargetLuminanceVar =
     cvar::Var("render.local_exposure.fusion_target_luminance", DefaultExposureFusionTargetLuminance)
         .Help("Target tone mapped luminance that weighs the exposures of exposure fusion local "
@@ -225,8 +245,9 @@ constinit CVar<float> EyeAdaptationCurveLutMinXVar =
 constinit CVar<float> EyeAdaptationCurveLutMaxXVar =
     cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut.max_x",
               static_cast<float>(ExposureCurveLutMaxEv))
-        .Help("Highest average scene EV100 baked into the exposure compensation curve LUT; a range "
-              "with max_x <= min_x uses the curve value at min_x (UE "
+        .Help("Highest average scene EV100 baked into the exposure compensation curve LUT; max_x "
+              "below min_x bakes a reversed axis and max_x equal to min_x uses the curve value at "
+              "min_x (UE "
               "r.EyeAdaptation.ExposureCompensationCurveLUT.MaxX).")
         .Range(NumericLimits<float>::Lowest(), NumericLimits<float>::Max());
 
@@ -1622,6 +1643,9 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
         renderer_settings_detail::PreExposureOverrideVar,
         renderer_settings_detail::ApplyLocalExposureToBloomVar,
+        renderer_settings_detail::PostProcessingResolutionVar,
+        renderer_settings_detail::PostDownsampleQualityVar,
+        renderer_settings_detail::PostDownsampleChainQualityVar,
         renderer_settings_detail::ExposureFusionTargetLuminanceVar,
         renderer_settings_detail::ExposureFusionLevelsVar,
         renderer_settings_detail::LocalExposureVisualizationModeVar,
@@ -2190,6 +2214,23 @@ float PreExposureOverrideSetting() noexcept {
 
 bool ApplyLocalExposureToBloomSetting() noexcept {
     return renderer_settings_detail::ApplyLocalExposureToBloomVar.Get() != 0;
+}
+
+PostProcessingResolution PostProcessingResolutionSetting() noexcept {
+    return static_cast<PostProcessingResolution>(
+        renderer_settings_detail::PostProcessingResolutionVar.Get());
+}
+
+BloomDownsampleMode PostDownsampleQualitySetting() noexcept {
+    return renderer_settings_detail::PostDownsampleQualityVar.Get() != 0
+               ? BloomDownsampleMode::High
+               : BloomDownsampleMode::Bilinear;
+}
+
+BloomDownsampleMode PostDownsampleChainQualitySetting() noexcept {
+    return renderer_settings_detail::PostDownsampleChainQualityVar.Get() != 0
+               ? BloomDownsampleMode::High
+               : BloomDownsampleMode::Bilinear;
 }
 
 float ExposureFusionTargetLuminanceSetting() noexcept {

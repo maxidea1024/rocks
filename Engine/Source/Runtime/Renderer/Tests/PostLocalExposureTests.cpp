@@ -188,6 +188,13 @@ TEST(Renderer_PostLocalExposureParameters) {
         render::ComputeEyeAdaptationParameters(manual);
     local = render::ComputeLocalExposureParameters(manual, manualEye, IntVec2(150, 90), 0.0);
     CHECK(Near(local.middleGreyCompensation, 2.0 / 4.0));
+    // 스칼라 커브(LUT 끔 — 51.4.6절 PP1f2)도 나눈다(UE PostProcessLocalExposure.cpp:203 — 개정
+    // 552): 보정 2 × 커브 4 → 2 ÷ 8.
+    render::EyeAdaptationParameters curvedEye = manualEye;
+    curvedEye.compensation = 2.0;
+    curvedEye.compensationCurve = 4.0;
+    local = render::ComputeLocalExposureParameters(manual, curvedEye, IntVec2(150, 90), 0.0);
+    CHECK(Near(local.middleGreyCompensation, 2.0 / 8.0));
 
     // Fusion(51.4.4절 PP1d): enabled 거짓·fusion 참, highlight 0.5 → 2^−(6 − 3), shadow 0.8 →
     // 2^(6 − 4.8). 커브는 변환 전에 곱한다(0.5 × 2.2 → 2^−(6 − 6.6)).

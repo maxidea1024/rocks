@@ -1,10 +1,12 @@
 // 장면·bloom 축소다(엔진 셰이더 타입 BloomDownsampleCompute — Docs/Design/Renderer 29.7절 RS6b·51.4.2절 PP1b1, UE
 // PostProcessDownsample.usf DownsampleCommon과 PostProcessBloom.usf BloomSetupCommon). 갈래 0은 출력 픽셀 중심을 입력
-// 사각형 UV로 옮긴 bilinear 표본 하나(half-res 장면 색, UE DOWNSAMPLE_QUALITY_LOW), 갈래 1은 ± 입력 texel 하나의 넷
-// 평균(사슬 단, HIGH — rgb는 max(·, 0))이고 둘 다 알파도 표본·평균한다. 표본은 입력 사각형 안쪽 bilinear 경계로
+// 사각형 UV로 옮긴 bilinear 표본 하나(UE DOWNSAMPLE_QUALITY_LOW), 갈래 1은 ± 입력 texel 하나의 넷 평균(HIGH — rgb는
+// max(·, 0))이고 둘 다 알파도 표본·평균한다. half·quarter·eighth 장면 색과 사슬 단이 CVar로 갈래를 고른다(51.4.6절
+// PP1f3 — 기본 half는 0, 사슬은 1). 표본은 입력 사각형 안쪽 bilinear 경계로
 // 자른다. 갈래 2는 같은 크기 입력을 Load하는 bloom setup이고 알파는 0이다. threshold가 있으면 양 = saturate((휘도 ÷
 // preExposure × 노출 − threshold) × 0.5)를 rgb에 곱한다(노출은 이번 프레임 노출 텍스처 x). Basic 노출이면 장면 사슬
-// 첫 축소 단이 알파에 scale × clamp(log2 max(균등 휘도 ÷ preExposure, 하한), −10, 20) + bias를 쓴다(51.4.2절 PP1b2).
+// 첫 축소 단이 알파에 scale × clamp(log2 max(가중 휘도(51.4.6절 PP1f2 exposureWeights) ÷ preExposure, 하한), −10, 20)
+// + bias를 쓴다(51.4.2절 PP1b2).
 // setup 갈래는 상수 블록 LocalExposure가 켜져 있으면 threshold 전에 지역 노출을 곱한다(51.4.3절 PP1c2 — UE
 // PostProcessBloom.usf USE_LOCAL_EXPOSURE, viewport UV = texel ÷ 출력 크기 — 0.5를 더하지 않는다). 다른 갈래는 0 블록이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

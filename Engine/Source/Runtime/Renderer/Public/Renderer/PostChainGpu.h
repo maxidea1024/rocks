@@ -233,6 +233,14 @@ struct PostChainInputs {
     // render.bloom.apply_local_exposure로 채운다, UE 기본 참). 참이고 grid가 있으면 threshold가
     // 없어도 setup pass를 건다.
     bool applyLocalExposureToBloom = true;
+    // 처리 해상도와 축소 품질(51.4.6절 PP1f3 — 렌더러가 CVar render.post_processing.
+    // quarter_resolution_downsample·downsample_quality·downsample_chain_quality로 채운다, UE
+    // r.PostProcessing.*)이다. histogram·지역 노출 grid·장면 사슬·bloom 사슬의 입력이 처리 해상도
+    // 장면 색이고, half·quarter·eighth 축소는 downsampleQuality, 사슬 단 1부터는
+    // downsampleChainQuality 갈래(Bilinear 또는 High)다.
+    PostProcessingResolution processingResolution = PostProcessingResolution::Half;
+    BloomDownsampleMode downsampleQuality = BloomDownsampleMode::Bilinear;
+    BloomDownsampleMode downsampleChainQuality = BloomDownsampleMode::High;
     // exposure fusion 목표 휘도와 피라미드 단 수(51.4.4절 PP1d — 렌더러가 CVar
     // render.local_exposure.fusion_target_luminance·fusion_levels로 채운다)다. 단 수는 사슬이
     // [1, 단 상한]으로 자른다(UE).
@@ -333,7 +341,14 @@ struct PostChainOutputs {
     // histogram도 bloom도 없으면 null이다.
     GraphTexture halfResSceneColor;
     IntVec2 halfResSize;
-    // 장면 축소 사슬(단 0 = halfResSceneColor, 단 i 크기 = PostSceneChainSizes의 i번)이다.
+    // quarter·eighth 장면 색(51.4.6절 PP1f3 — 처리 해상도가 그 해상도 이하일 때만, 아니면 null)과
+    // 처리 해상도 장면 색·크기(histogram·grid·사슬 단 0의 입력)다.
+    GraphTexture quarterResSceneColor;
+    GraphTexture eighthResSceneColor;
+    GraphTexture processingSceneColor;
+    IntVec2 processingSize;
+    // 장면 축소 사슬(단 0 = processingSceneColor, 단 i 크기 = PostSceneChainSizes(처리 해상도
+    // 지수)의 i번)이다.
     // 소비자(threshold 없는 bloom·Basic 노출·blurred 휘도)가 없으면 null이다.
     GraphTexture sceneChain[PostSceneChainStageCount];
     // bloom setup 출력(half-res 크기 — threshold가 있을 때만, 아니면 null)이다.

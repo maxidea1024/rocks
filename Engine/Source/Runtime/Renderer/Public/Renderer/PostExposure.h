@@ -241,7 +241,8 @@ ROCKS_RENDERER_API bool BakeExposureCurveLut(const PostCurve& curve, double minX
 ROCKS_RENDERER_API bool BakeExposureCurveLut(const PostCurve& curve, Span<uint16> out) noexcept;
 
 // LUT texel 배율·치우침이다(51.4.6절 PP1f2): 배율 = (n − 1) ÷ (maxX − minX), 치우침 = −minX × 배율
-// (UE GetExposureCompensationCurveLUTScaleBias의 texel 공간 꼴). maxX ≤ minX면 둘 다 0이다(위치 0).
+// (UE GetExposureCompensationCurveLUTScaleBias의 texel 공간 꼴). maxX < minX면 배율이 음수라
+// 내림차순 축을 읽고(UE와 같다), maxX == minX면 둘 다 0이다(위치 0 — UE는 0으로 나눔, 개정 552).
 ROCKS_RENDERER_API void ExposureCurveLutScaleBias(uint32 samples, double minX, double maxX,
                                                   double& scale, double& bias) noexcept;
 

@@ -58,43 +58,36 @@ IntVec2 BloomDownscaledExtent(IntVec2 extent, IntVec2 divisor) noexcept {
     return IntVec2(x > 1 ? x : 1, y > 1 ? y : 1);
 }
 
-IntVec2 PostHalfResolutionSize(IntVec2 viewRectMin, IntVec2 renderSize) noexcept {
+IntVec2 PostDownscaledSize(IntVec2 viewRectMin, IntVec2 renderSize, uint32 exponent) noexcept {
     if (renderSize.x <= 0 || renderSize.y <= 0) {
         return IntVec2(0, 0);
     }
 
-    const IntVec2 halfMin(viewRectMin.x / 2, viewRectMin.y / 2);
-    const IntVec2 halfMax = BloomDownscaledExtent(viewRectMin + renderSize, IntVec2(2, 2));
-    const IntVec2 size(halfMax.x - halfMin.x, halfMax.y - halfMin.y);
+    const IntVec2 two(2, 2);
+    IntVec2 rectMin = viewRectMin;
+    IntVec2 rectMax = viewRectMin + renderSize;
+    for (uint32 step = 0; step < exponent; ++step) {
+        rectMin = IntVec2(rectMin.x / 2, rectMin.y / 2);
+        rectMax = BloomDownscaledExtent(rectMax, two);
+    }
+
+    const IntVec2 size(rectMax.x - rectMin.x, rectMax.y - rectMin.y);
     return IntVec2(size.x > 1 ? size.x : 1, size.y > 1 ? size.y : 1);
 }
 
+IntVec2 PostHalfResolutionSize(IntVec2 viewRectMin, IntVec2 renderSize) noexcept {
+    return PostDownscaledSize(viewRectMin, renderSize, 1);
+}
+
 void PostSceneChainSizes(IntVec2 viewRectMin, IntVec2 renderSize,
-                         IntVec2 (&out)[PostSceneChainStageCount]) noexcept {
-    for (IntVec2& size : out) {
-        size = IntVec2(0, 0);
-    }
-
-    if (renderSize.x <= 0 || renderSize.y <= 0) {
-        return;
-    }
-
-    const IntVec2 two(2, 2);
-    IntVec2 rectMin(viewRectMin.x / 2, viewRectMin.y / 2);
-    IntVec2 rectMax = BloomDownscaledExtent(viewRectMin + renderSize, two);
+                         IntVec2 (&out)[PostSceneChainStageCount], uint32 exponent) noexcept {
     for (uint32 stage = 0; stage < PostSceneChainStageCount; ++stage) {
-        if (stage > 0) {
-            rectMin = IntVec2(rectMin.x / 2, rectMin.y / 2);
-            rectMax = BloomDownscaledExtent(rectMax, two);
-        }
-
-        const IntVec2 size(rectMax.x - rectMin.x, rectMax.y - rectMin.y);
-        out[stage] = IntVec2(size.x > 1 ? size.x : 1, size.y > 1 ? size.y : 1);
+        out[stage] = PostDownscaledSize(viewRectMin, renderSize, exponent + stage);
     }
 }
 
 bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize, const PostSettings& settings,
-               BloomPlan& out) noexcept {
+               BloomPlan& out, uint32 exponent) noexcept {
     out = BloomPlan{};
     const double intensity = static_cast<double>(settings.bloomIntensity) *
                              static_cast<double>(settings.bloomGaussianIntensity);
@@ -102,9 +95,10 @@ bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize, const PostSettings& sett
         return false;
     }
 
-    // 1단은 half-res 장면 색 크기다(51.4.2절 PP1b1 — bloom은 장면 사슬 단 크기를 쓴다).
+    // 1단은 처리 해상도 장면 색 크기다(51.4.2절 PP1b1·51.4.6절 PP1f3 — bloom은 장면 사슬 단 크기를
+    // 쓴다).
     IntVec2 sizes[PostSceneChainStageCount];
-    PostSceneChainSizes(viewRectMin, renderSize, sizes);
+    PostSceneChainSizes(viewRectMin, renderSize, sizes, exponent);
     const double tintScale = intensity / static_cast<double>(PostBloomStageCount);
     for (uint32 stage = 0; stage < PostBloomStageCount; ++stage) {
         BloomStagePlan& plan = out.stages[stage];

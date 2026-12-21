@@ -1120,9 +1120,9 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             // Automatic 노출 전 배율은 View 상수를 채우기 전에 정한다(51.4.1절 PP1a — UE
             // UpdatePreExposure, 직전 노출은 앞 프레임 readback).
             RenderView& built = made.Value();
+            const EyeAdaptationParameters exposure =
+                ComputeEyeAdaptationParameters(built.post, built.eyeAdaptation);
             if (built.preExposureMode == PreExposureMode::Automatic) {
-                const EyeAdaptationParameters exposure =
-                    ComputeEyeAdaptationParameters(built.post, built.eyeAdaptation);
                 PreExposureInputs inputs;
                 inputs.mode = PreExposureMode::Automatic;
                 inputs.relevant = built.postProcessing;
@@ -1138,16 +1138,15 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                 built.exposureReadback = decided.readback;
             }
 
-            // 빈 커브 LUT 범위는 배율·치우침 0이라 LUT 첫 표본을 읽는다(51.4.6절 PP1f2).
-            if (built.eyeAdaptation.curveLut && built.post.autoExposureBiasCurve.present &&
-                !(built.eyeAdaptation.curveLutMaxX > built.eyeAdaptation.curveLutMinX) &&
+            // 빈 커브 LUT 범위(min_x == max_x)는 배율·치우침 0이라 LUT 첫 표본을 읽는다(51.4.6절
+            // PP1f2 — 개정 552, LUT를 실제로 쓰는 view만 — debug 보기·고정 노출은 쓰지 않는다).
+            if (exposure.curveLut && exposure.curveLutMaxX == exposure.curveLutMinX &&
                 !curveLutRangeReported_) {
                 curveLutRangeReported_ = true;
-                Log::Warning(
-                    LogRenderer,
-                    "The exposure compensation curve LUT range is empty (min_x {Min} >= max_x "
-                    "{Max}); the curve uses its value at min_x",
-                    built.eyeAdaptation.curveLutMinX, built.eyeAdaptation.curveLutMaxX);
+                Log::Warning(LogRenderer,
+                             "The exposure compensation curve LUT range is empty (min_x {Min} == "
+                             "max_x {Max}); the curve uses its value at min_x",
+                             exposure.curveLutMinX, exposure.curveLutMaxX);
             }
         }
 

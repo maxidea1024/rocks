@@ -40,6 +40,13 @@ inline constexpr double LocalExposureAverageMinWeight = 0.0001;
 inline constexpr double LocalExposureGridMinWeight = 0.001;
 // blurred log 휘도의 입력 장면 사슬 단(0부터 — 1/32, UE BlurredLumMip 4)이다.
 inline constexpr uint32 LocalExposureBlurredStage = 4;
+
+// 처리 해상도 지수 exponent(1·2·3)의 blurred 입력 단이다(51.4.6절 PP1f3 — UE BlurredLumMip 4·3·2,
+// 늘 1/32).
+constexpr uint32 LocalExposureBlurredStageFor(uint32 exponent) noexcept {
+    return LocalExposureBlurredStage + 1 - exponent;
+}
+
 // exposure fusion(51.4.4절 PP1d): 대비 → 노출 배율 지수 끝값(UE FMath::Lerp(6, 0, c)), 가중
 // Gaussian 폭(UE ExposureWeight Sigma), CVar 기본값(UE r.LocalExposure.ExposureFusion.*)과 단 수
 // 상한(int32 크기의 ⌊log2⌋ + 1)이다.
@@ -93,10 +100,9 @@ ROCKS_RENDERER_API IntVec2 LocalExposureGridTiles(IntVec2 size) noexcept;
 // LocalExposureEnabled다. Fusion이면 커브를 곱한 대비 c를 노출 배율로 바꾼다(UE :230–237 —
 // highlight 2^−(6 − 6c), shadow 2^(6 − 6c)). visualize가 참이면(지역 노출 가시화 — 51.4.5절 PP1e2,
 // UE PostProcessing.cpp:800 EngineShowFlags.VisualizeLocalExposure) 설정과 상관없이 켠다.
-ROCKS_RENDERER_API LocalExposureParameters
-ComputeLocalExposureParameters(const PostSettings& settings, const EyeAdaptationParameters& eye,
-                               IntVec2 gridInputSize, double lastAverageSceneLuminance,
-                               bool visualize = false) noexcept;
+ROCKS_RENDERER_API LocalExposureParameters ComputeLocalExposureParameters(
+    const PostSettings& settings, const EyeAdaptationParameters& eye, IntVec2 gridInputSize,
+    double lastAverageSceneLuminance, bool visualize = false) noexcept;
 
 // grid 표본 하나를 고정소수 uint로 싼다(UE PackTwoFloatToUINT32 — 위 16 bit 가중, 아래 16 bit 위치
 // × 가중, 각각 uint(max(x × 512, 0)) & 0xFFFF — 음수는 0으로 자르는 이름 있는 규칙).
@@ -154,9 +160,9 @@ struct LocalExposureTextures {
 };
 
 // grid 표본이다(UVW = (uv × grid UV scale, (p × 31 + 0.5) ÷ 32), p = log 휘도 × scale + bias의
-// trilinear·clamp — GPU LocalExposureSampleGrid와 같은 식). out = (Σ log 휘도, Σ 가중)이다. 지역 노출
-// 가시화 ValidLookup(51.4.5절 PP1e2)과 밑 log 휘도가 쓴다. grid 크기가 맞지 않으면 Error를 남기고
-// 거짓(out 0)이다.
+// trilinear·clamp — GPU LocalExposureSampleGrid와 같은 식). out = (Σ log 휘도, Σ 가중)이다. 지역
+// 노출 가시화 ValidLookup(51.4.5절 PP1e2)과 밑 log 휘도가 쓴다. grid 크기가 맞지 않으면 Error를
+// 남기고 거짓(out 0)이다.
 ROCKS_RENDERER_API bool SampleLocalExposureGrid(double logLuminance, double u, double v,
                                                 const LocalExposureTextures& textures,
                                                 const EyeAdaptationParameters& eye,

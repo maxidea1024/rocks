@@ -12146,6 +12146,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     : 0.0f;
             // bloom setup의 지역 노출 적용(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure)이다.
             post.applyLocalExposureToBloom = ApplyLocalExposureToBloomSetting();
+            // 처리 해상도·축소 품질(51.4.6절 PP1f3 — UE r.PostProcessing.*)이다.
+            post.processingResolution = PostProcessingResolutionSetting();
+            post.downsampleQuality = PostDownsampleQualitySetting();
+            post.downsampleChainQuality = PostDownsampleChainQualitySetting();
             // exposure fusion 목표 휘도·단 수(51.4.4절 PP1d — UE
             // r.LocalExposure.ExposureFusion.*)다.
             post.exposureFusionTargetLuminance = ExposureFusionTargetLuminanceSetting();
