@@ -659,7 +659,7 @@ uint32 RunAmbientCubemapChecks(const char* name, graphics::Device& device,
         viewConstants.invRenderSize = {1.0f / static_cast<float>(SceneSize.x),
                                        1.0f / static_cast<float>(SceneSize.y)};
         viewConstants.preExposure = 1.0f;
-        viewConstants.viewFlags = scatteringView ? SubsurfaceViewScattering : 0u;
+        viewConstants.viewFlags = scatteringView ? render::SubsurfaceViewScattering : 0u;
         render::ConstantBlock viewBlock(allocator,
                                         shader::ShaderParameterLayoutOf<render::ViewConstants>(),
                                         render::ConstantBlockLifetime::PerFrame);
