@@ -1092,16 +1092,17 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
          17},
-        // Deferred는 voxel 표지 pass VS·PS(52.11절 TLV5b2 — Deferred만)를 더한다.
+        // Deferred는 voxel 표지 pass VS·PS(52.11절 TLV5b2)와 볼륨 조명 투명 pass VS·PS(52.12절
+        // TLV6a)를 더한다(둘 다 Deferred만).
         {shader::ShaderRenderPathDeferred,
          {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         19},
+         21},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "VoxelMaterialVertex", "VoxelMaterialPixel"},
          6,
-         21}};
+         23}};
     // 메시 정점 입력 둘(StaticMesh·SkinnedMesh — 38.5a절 RS12a)마다 같은 조합이다.
     const usize meshInputs = render::RendererVertexInputTypes().Size();
     constexpr uint64 Bundle = 7;

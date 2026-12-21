@@ -6239,6 +6239,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 투명 pass가 볼륨 조명 셰이더를 고르는 view(52.12절 TLV6a — Deferred view)인가다. 투명 pass
     // 기록 직전에 정한다.
     bool translucentVolumeView = false;
+    // 그 투명 pass 기록이 볼륨 조명 셰이더를 고른 그리기를 냈는가다(볼륨·파란 잡음을 그때만
+    // 묶는다).
+    bool translucentVolumeDrawn = false;
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
             bool gbuffer = false, bool gbufferD = false, bool withoutDepth = false,
@@ -6326,6 +6329,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
+            translucentVolumeDrawn = translucentVolumeDrawn || translucentVolumeDraw;
             if (pass == MeshPass::TranslucencyVolumeMark && mesh != nullptr && passes != nullptr &&
                 passes->hasTranslucent && !passes->hasTranslucencyVolumeMark) {
                 translucencyVolumeMarkIncomplete = true;
@@ -12099,6 +12103,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 TranslucentBlendPass blendPass, bool depthTest = true) noexcept -> Result<void> {
             GraphPassAccesses translucentAccesses(graph);
             translucentVolumeView = deferred;
+            translucentVolumeDrawn = false;
             auto drawsOf = recordMaterialDraws(MeshPass::Translucent, batches, translucentAccesses,
                                                false, false, !depthTest, blendPass);
             translucentVolumeView = false;
@@ -12138,9 +12143,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->volumetricFogIntegrated.texture = volumetricFogIntegrated;
             translucentAccesses.Texture(volumetricFogIntegrated,
                                         graphics::ResourceAccess::SrvGraphics);
-            // 반투명 조명 볼륨(52.12절 TLV6a — Deferred view의 최종 볼륨, 없으면 검정 1³)이다.
-            // 볼륨 조명 셰이더만 읽는다(Forward+ view는 묶지 않는다).
-            if (deferred) {
+            // 반투명 조명 볼륨(52.12절 TLV6a — Deferred view의 최종 볼륨, 없으면 검정 1³)과 위치
+            // offset 파란 잡음(RenderBase 11.6절)이다. 볼륨 조명 셰이더를 고른 그리기가 있는 pass만
+            // 묶는다(Forward+ view는 묶지 않는다).
+            if (deferred && translucentVolumeDrawn) {
+                if (systemTextures_.blueNoise.IsNull()) {
+                    return Result<void>::Failure(ErrorCode::NotReady);
+                }
+
+                auto blueNoise = ImportTextureOnce(device, handles, graph, importedTextures,
+                                                   systemTextures_.blueNoise);
+                if (!blueNoise) {
+                    return Result<void>::Failure(blueNoise.Error());
+                }
+
+                translucentParameters->systemTextures.blueNoise.texture = blueNoise.Value();
+                translucentAccesses.Texture(blueNoise.Value(),
+                                            graphics::ResourceAccess::SrvGraphics);
                 if (translucentVolumeLighting.ambient[0].IsNull()) {
                     if (!output.translucencyLightingVolume.ambient[0].IsNull()) {
                         translucentVolumeLighting = output.translucencyLightingVolume;

@@ -11260,11 +11260,15 @@ constexpr uint32 TranslucentVolumeSceneMinimumPixels = 40;
 constexpr uint32 TranslucentVolumeSceneOffsetSteps = 5;
 constexpr uint32 TranslucentVolumeScenePrintedMismatches = 4;
 const Mat4d TranslucentVolumeScenePlacements[TranslucentVolumeScenePlanes] = {
-    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, -120.0, 0.0)),
-    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, 0.0, 0.0)),
-    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, 120.0, 0.0)),
-    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, -60.0, -110.0)),
-    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, 60.0, -110.0))};
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+          Vec3d(CameraX + 250.0, -120.0, 0.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(CameraX + 250.0, 0.0, 0.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+          Vec3d(CameraX + 250.0, 120.0, 0.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+          Vec3d(CameraX + 250.0, -60.0, -110.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+          Vec3d(CameraX + 250.0, 60.0, -110.0))};
 const TestMaterial TranslucentVolumeSceneMaterials[TranslucentVolumeScenePlanes] = {
     TestMaterial::TranslucentVolumeNonDirectional, TestMaterial::TranslucentVolumeDirectional,
     TestMaterial::TranslucentVolumeSurface, TestMaterial::TranslucentVolumePerVertexNonDirectional,
@@ -11543,9 +11547,11 @@ void TranslucentVolumeSceneVectors(const TranslucentVolumeSceneReadback& run,
 // plane 한 점의 CPU 픽셀 값(opacity × 볼륨 확산 × 0.6 × preExposure)이다. PerVertex plane(TLV6b1)은
 // 정점 벡터를 맞은 삼각형의 무게중심 가중(weights — 정점 수 칸)으로 보간하고 ambient a는 1이다(UE
 // float4(AmbientLightingVector, 1)), offset은 쓰지 않는다.
+// terms는 SH 항 크기(ambient 항 + |directional|, 같은 배율)다 — Directional 식이 상쇄되는 픽셀의
+// 허용 오차가 결과가 아니라 항 크기에 비례한다(half 볼륨·필터 가중 오차).
 Vec3d TranslucentVolumeScenePixel(const TranslucentVolumeSceneReadback& run, uint32 planeIndex,
                                   const Vec3d& translated, const Vec3d& normal, const Vec3d& offset,
-                                  Span<const double> weights) noexcept {
+                                  Span<const double> weights, Vec3d* terms = nullptr) noexcept {
     Vec4d ambient;
     Vec3d directional;
     if (TranslucentVolumeScenePerVertex(planeIndex)) {
@@ -11578,6 +11584,14 @@ Vec3d TranslucentVolumeScenePixel(const TranslucentVolumeSceneReadback& run, uin
                 material == TestMaterial::TranslucentVolumePerVertexNonDirectional
             ? render::TranslucencyVolumeLightingNonDirectional(ambient)
             : render::TranslucencyVolumeLightingDirectional(ambient, directional, normal, 1.0);
+    if (terms != nullptr) {
+        const Vec4d ambientTerm = render::TranslucencyVolumeLightingNonDirectional(ambient);
+        const double termScale =
+            TranslucentVolumeSceneOpacity * TranslucentVolumeSceneDiffuse * run.preExposure;
+        *terms = Vec3d((math::Abs(ambientTerm.x) + math::Abs(directional.x)) * termScale,
+                       (math::Abs(ambientTerm.y) + math::Abs(directional.y)) * termScale,
+                       (math::Abs(ambientTerm.z) + math::Abs(directional.z)) * termScale);
+    }
 
     const double scale =
         TranslucentVolumeSceneOpacity * TranslucentVolumeSceneDiffuse * run.preExposure;
@@ -11635,9 +11649,10 @@ Vec3d TranslucentVolumeSceneColor(const TranslucentVolumeSceneReadback& run, int
                  platform::PlatformMath::HalfToFloat(halves[2]));
 }
 
-bool TranslucentVolumeSceneClose(double gpu, double cpu) noexcept {
+// gpu와 cpu가 절대 + 상대(max(|cpu|, terms) — terms는 SH 항 크기) 오차 안인가다.
+bool TranslucentVolumeSceneClose(double gpu, double cpu, double terms = 0.0) noexcept {
     const double difference = gpu > cpu ? gpu - cpu : cpu - gpu;
-    const double magnitude = cpu < 0.0 ? -cpu : cpu;
+    const double magnitude = math::Max(cpu < 0.0 ? -cpu : cpu, terms);
     return difference <= TranslucentVolumeSceneAbsoluteTolerance +
                              TranslucentVolumeSceneRelativeTolerance * magnitude;
 }
@@ -11666,6 +11681,7 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
         return;
     }
 
+    const uint64 nullBindingsBefore = device.NullTextureBindings();
     TranslucentVolumeSceneReadback still(allocator);
     TranslucentVolumeSceneReadback jittered(allocator);
     TranslucentVolumeSceneReadback forward(allocator);
@@ -11678,6 +11694,9 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
     RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
                                  content, plane, removals, render::RenderPath::ForwardPlus, 0.0f,
                                  forward);
+    // 볼륨 조명 셰이더의 자원(볼륨 넷·파란 잡음)이 모두 묶였다(null 대체 없음 — 리뷰 1).
+    Check(device.NullTextureBindings() == nullBindingsBefore,
+          "scene TV binds every translucent volume resource (no null texture fallback)");
     if (!still.ok || !jittered.ok || !forward.ok) {
         return;
     }
@@ -11706,14 +11725,15 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
             }
 
             ++pixels[planeIndex];
+            Vec3d terms;
             const Vec3d expected = TranslucentVolumeScenePixel(
                 still, planeIndex, hit, normal, Vec3d(0.0, 0.0, 0.0),
-                Span<const double>(weights, TranslucentVolumeScenePlaneVertices));
+                Span<const double>(weights, TranslucentVolumeScenePlaneVertices), &terms);
             const Vec3d gpu = TranslucentVolumeSceneColor(still, x, y);
             lit[planeIndex] += expected.x > 1.0e-3 ? 1u : 0u;
-            const bool close = TranslucentVolumeSceneClose(gpu.x, expected.x) &&
-                               TranslucentVolumeSceneClose(gpu.y, expected.y) &&
-                               TranslucentVolumeSceneClose(gpu.z, expected.z);
+            const bool close = TranslucentVolumeSceneClose(gpu.x, expected.x, terms.x) &&
+                               TranslucentVolumeSceneClose(gpu.y, expected.y, terms.y) &&
+                               TranslucentVolumeSceneClose(gpu.z, expected.z, terms.z);
             if (!close) {
                 ++bad;
                 if (printed++ < TranslucentVolumeScenePrintedMismatches) {
@@ -11748,21 +11768,25 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
                 }
             }
 
-            const auto inside = [](double value, double lower, double upper) noexcept {
-                const double slack = TranslucentVolumeSceneAbsoluteTolerance +
-                                     TranslucentVolumeSceneRelativeTolerance * upper;
+            const auto inside = [](double value, double lower, double upper,
+                                   double termSize) noexcept {
+                const double slack =
+                    TranslucentVolumeSceneAbsoluteTolerance +
+                    TranslucentVolumeSceneRelativeTolerance * math::Max(upper, termSize);
                 return value >= lower - slack && value <= upper + slack;
             };
-            badJittered += inside(moved.x, low.x, high.x) && inside(moved.y, low.y, high.y) &&
-                                   inside(moved.z, low.z, high.z)
+            badJittered += inside(moved.x, low.x, high.x, terms.x) &&
+                                   inside(moved.y, low.y, high.y, terms.y) &&
+                                   inside(moved.z, low.z, high.z, terms.z)
                                ? 0u
                                : 1u;
             if (TranslucentVolumeScenePerVertex(planeIndex)) {
-                perVertexJitterBad += TranslucentVolumeSceneClose(moved.x, gpu.x) &&
-                                              TranslucentVolumeSceneClose(moved.y, gpu.y) &&
-                                              TranslucentVolumeSceneClose(moved.z, gpu.z)
-                                          ? 0u
-                                          : 1u;
+                perVertexJitterBad +=
+                    TranslucentVolumeSceneClose(moved.x, gpu.x, terms.x) &&
+                            TranslucentVolumeSceneClose(moved.y, gpu.y, terms.y) &&
+                            TranslucentVolumeSceneClose(moved.z, gpu.z, terms.z)
+                        ? 0u
+                        : 1u;
             } else {
                 jitterMoved += TranslucentVolumeSceneClose(moved.x, gpu.x) ? 0u : 1u;
             }

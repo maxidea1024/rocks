@@ -168,7 +168,7 @@ float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading
 #else
     return GetTranslucencyVolumeLightingDirectional(vertexAmbient, varyings.translucencyVolumeDirectional,
                                                     inputs.pixelNormal,
-                                                    asfloat(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS))
+                                                    asfloat(uint(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)))
                .rgb *
            shading.diffuseColor;
 #endif
@@ -200,8 +200,9 @@ float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading
         translucencyLightingVolume_directionalInner, translucencyLightingVolume_directionalInnerSampler,
         translucencyLightingVolume_directionalOuter, translucencyLightingVolume_directionalOuterSampler, innerUv,
         outerUv, lerpFactor);
-    return GetTranslucencyVolumeLightingDirectional(ambient, directional, inputs.pixelNormal,
-                                                    asfloat(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS))
+    return GetTranslucencyVolumeLightingDirectional(
+               ambient, directional, inputs.pixelNormal,
+               asfloat(uint(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)))
                .rgb *
            shading.diffuseColor;
 #endif
@@ -387,8 +388,9 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
 #else
     // Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 + 0.45·F0다(얇은 투명은 후속 — 주의).
 #if TRANSLUCENCY_VOLUME_LIGHTING
-    const float3 surfaceColor = ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
-                                                : TranslucentVolumeSurfaceColor(inputs, surface, giShading, voxelDiffuse, varyings);
+    const float3 surfaceColor =
+        ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
+                        : TranslucentVolumeSurfaceColor(inputs, surface, giShading, voxelDiffuse, varyings);
 #else
     const float3 surfaceColor =
         ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
