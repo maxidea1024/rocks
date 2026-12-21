@@ -1788,7 +1788,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                     Span<const uint8>(reinterpret_cast<const uint8*>(&tonemapBlock),
                                       sizeof(tonemapBlock)))) {
                 Log::Error(LogRenderer,
-                           "Renderer post tone map local exposure constants could not be set");
+                           "Renderer post tone map local exposure constants could not be set; the "
+                           "tone map draws with unset local exposure constants");
             }
 
             if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {

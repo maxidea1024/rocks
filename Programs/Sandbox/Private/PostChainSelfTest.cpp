@@ -44,7 +44,8 @@ void Check(bool condition, const char* what) noexcept {
 // 마무리 단): 바탕 0.03, 완만한 계단(3y < x)·대각선(4(x + y) > 3 폭 + 2 높이) 영역 0.8(배율로 노출
 // 뒤 선형 값이 되게 한다 — 휘도 대비가 FXAA 임계값에서 멀다), view 밖 1000(sharpen 이웃이 view
 // 안만 읽는지 본다). 창 장면(51.4.3절 PP1c1 지역 노출 — 320×200, view (3, 2)–300×180, half-res가
-// grid 타일 3 × 2): 어두운 방 0.02에 밝은 창 사각형 20, view 밖 1000.
+// grid 타일 3 × 2): 어두운 방 0.02에 밝은 창 사각형 20(오른쪽 부분은 20.5 — sharpen 가장자리 배율 ×
+// LE를 가려내는 낮은 대비 계단, PP1c2 리뷰 S2), view 밖 1000.
 enum class ScenePattern : uint8 {
     Bands,
     Spots,
@@ -72,6 +73,9 @@ constexpr int32 WindowMinX = 60;
 constexpr int32 WindowMinY = 40;
 constexpr int32 WindowMaxX = 140;
 constexpr int32 WindowMaxY = 110;
+// 창 안 낮은 대비 계단(이 열부터 끝까지 WindowStep — × preExposure 2도 half로 정확)이다.
+constexpr int32 WindowStepX = 100;
+constexpr double WindowStep = 20.5;
 constexpr int32 DarkColumns = 30;
 constexpr double DarkValue = 0.5;
 constexpr double BrightValue = 2.0;
@@ -147,7 +151,11 @@ double SceneValue(const SceneDesc& scene, int32 x, int32 y, double scale) noexce
 
     if (scene.pattern == ScenePattern::Window) {
         const bool window = x >= WindowMinX && x < WindowMaxX && y >= WindowMinY && y < WindowMaxY;
-        return (window ? WindowBright : WindowRoom) * scale;
+        if (!window) {
+            return WindowRoom * scale;
+        }
+
+        return (x >= WindowStepX ? WindowStep : WindowBright) * scale;
     }
 
     if (scene.pattern == ScenePattern::Edges) {
@@ -2410,6 +2418,8 @@ void CheckDisplay(const ReferenceLut& lut, const FrameResult& frame, const Scene
 constexpr float WindowLastAverageSceneLuminance = 0.5f;
 // sharpen 프레임 값이다(51.4.3절 PP1c2).
 constexpr float WindowSharpen = 2.0f;
+// 수동 + 지역 노출 프레임의 노출 보정(f-stop — PP1c2 리뷰 S2)이다.
+constexpr float WindowManualExposureBias = 2.0f;
 // fast blur 프레임의 blurred kernel 크기(%)다(UE UIMax 100 — ClampMax 없음).
 constexpr float WindowFastBlurKernelPercent = 150.0f;
 
@@ -2560,8 +2570,10 @@ void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings
 // 평균 지역 노출의 허용 차다(입력은 GPU 값 그대로 — float 합·exp2 오차만, PP1c1 리뷰 S3).
 constexpr double AverageLocalExposureTolerance = 5.0e-4;
 
-// blurred log 휘도의 허용 차(half 두 ulp 상대 + 2⁻¹⁰ 절대 — log 값)다.
-constexpr double BlurredRelativeTolerance = 2.0 / 1024.0;
+// blurred log 휘도의 허용 차(half 네 ulp 상대 + 2⁻¹⁰ 절대 — log 값)다. half 저장
+// 셋(log·가로·세로)마다 float → half 반올림이 장치에 따라 0 쪽 자름일 수 있어 한 ulp씩
+// 쌓인다(batch531 d3d12 — 창 texel 4.0에서 3 ulp, 51.4.3절 PP1c1).
+constexpr double BlurredRelativeTolerance = 4.0 / 1024.0;
 constexpr double BlurredAbsoluteTolerance = 1.0 / 1024.0;
 
 // GPU blurred = CPU(GPU 장면 사슬 단 4 → log 휘도 half → mirror Gaussian 가로·세로 — 51.4.3절
@@ -2865,11 +2877,13 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             Check(current.bloom.width == 0, "a zero bloom intensity adds no bloom passes");
         }
 
-        // 프레임 11: Basic + 미터링 mask, 점광 장면 cut.
-        RunFrame(rig, SpotsScene, 1.0, basic, ShortFrame, true, current, true);
+        // 프레임 11: Basic + 미터링 mask, cut. 창 장면이다 — 창이 mask 가중이 낮은 왼쪽
+        // 열에 있어 평균이 바뀐다(점광 장면은 마지막 단 알파가 거의 고르게 0.05라 mask가 평균을
+        // 바꾸지 않았다 — batch531 d3d12).
+        RunFrame(rig, WindowScene, 1.0, basic, ShortFrame, true, current, true);
         if (current.ok) {
             CheckExposure(current,
-                          ExpectedBasicStep(current, SpotsScene, 1.0, basicParameters, 0.0,
+                          ExpectedBasicStep(current, WindowScene, 1.0, basicParameters, 0.0,
                                             ShortFrame, true, allocator, meterMask),
                           "the meter mask weighs the basic exposure samples");
             const usize texels = current.lastAlpha.Size();
@@ -2927,6 +2941,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         // 지역 노출(51.4.3절 PP1c1) — 창 장면. 프레임 14: histogram 노출 + 지역 노출(커브는 평균
         // 장면 휘도 0.5로): grid·blurred·평균 지역 노출 = CPU, readback 판 = 텍스처.
         const render::PostSettings window = WindowSettings();
+        // 프레임 14 표시(14b sharpen 표시가 달라졌는지 본다 — PP1c2 리뷰 S2)다.
+        Array<uint8> windowDisplay(allocator);
+        bool windowDisplayKept = false;
         const render::EyeAdaptationParameters windowEye =
             render::ComputeEyeAdaptationParameters(window);
         RunFrame(rig, WindowScene, 1.0, window, ShortFrame, true, current, false,
@@ -2962,6 +2979,11 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                            &reference);
                 CheckDisplay(lut, current, WindowScene, 1.0, window, &bloom,
                              "the local exposure display equals the CPU tone map", &reference);
+            }
+
+            windowDisplayKept = windowDisplay.TryResize(current.display.Size());
+            for (usize index = 0; windowDisplayKept && index < current.display.Size(); ++index) {
+                windowDisplay[index] = current.display[index];
             }
         }
 
@@ -3002,6 +3024,32 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                              "the sharpened local exposure display equals the CPU tone map",
                              &reference);
             }
+
+            Check(windowDisplayKept && windowDisplay.Size() == current.display.Size() &&
+                      !platform::MemoryEquals(windowDisplay.Data(), current.display.Data(),
+                                              current.display.Size()),
+                  "sharpen changes the local exposure display at the window step");
+        }
+
+        // 프레임 14c: threshold + 지역 노출 — setup이 LE를 먼저 곱하고 그 색으로 threshold를
+        // 정한다(UE PostProcessBloom.usf:43–61, PP1c2 리뷰 S2).
+        render::PostSettings windowThreshold = window;
+        windowThreshold.bloomThreshold = TestBloomThreshold;
+        RunFrame(rig, WindowScene, 1.0, windowThreshold, ShortFrame, true, current, false,
+                 WindowLastAverageSceneLuminance);
+        if (current.ok) {
+            LocalExposureReference reference(allocator);
+            const bool referenced = BuildLocalExposureReference(
+                current, windowThreshold, WindowLastAverageSceneLuminance, reference);
+            Check(referenced, "the local exposure display reference is built");
+            if (referenced) {
+                CheckBloom(current, WindowScene, 1.0, windowThreshold, allocator, bloom,
+                           "the threshold bloom applies local exposure before the threshold",
+                           &reference);
+                CheckDisplay(lut, current, WindowScene, 1.0, windowThreshold, &bloom,
+                             "the threshold local exposure display equals the CPU tone map",
+                             &reference);
+            }
         }
 
         // 프레임 15: Basic + 지역 노출 — 평균 지역 노출 = CPU(GPU 사슬 마지막 단 알파로).
@@ -3034,6 +3082,30 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                                    "manual exposure still builds the local exposure grid");
             Check(current.averageLocalExposure == 1.0f,
                   "manual exposure has average local exposure 1 (empty histogram)");
+        }
+
+        // 프레임 16a: 수동 + 지역 노출 + 노출 보정 2 — middle grey 보정이 노출 보정을 나눠
+        // 상쇄한다(UE GetLocalExposureParameters AEM_Manual, PP1c2 리뷰 S2). 표시·bloom = CPU(LE는
+        // GPU 노출 w로).
+        render::PostSettings windowManualBias = window;
+        windowManualBias.exposureMethod = render::AutoExposureMethod::Manual;
+        windowManualBias.exposureBias = WindowManualExposureBias;
+        RunFrame(rig, WindowScene, 1.0, windowManualBias, ShortFrame, true, current);
+        if (current.ok) {
+            LocalExposureReference reference(allocator);
+            const bool referenced =
+                BuildLocalExposureReference(current, windowManualBias, 0.0f, reference);
+            Check(referenced, "the local exposure display reference is built");
+            if (referenced) {
+                Check(!NearRelative(reference.local.middleGreyCompensation, 1.0, ExposureTolerance),
+                      "manual exposure divides the middle grey compensation by the exposure "
+                      "compensation");
+                CheckBloom(current, WindowScene, 1.0, windowManualBias, allocator, bloom,
+                           "the manual local exposure bloom equals the CPU setup", &reference);
+                CheckDisplay(lut, current, WindowScene, 1.0, windowManualBias, &bloom,
+                             "the manual local exposure display equals the CPU tone map",
+                             &reference);
+            }
         }
 
         // 프레임 17: blend 0 — grid만, blurred 없음.
