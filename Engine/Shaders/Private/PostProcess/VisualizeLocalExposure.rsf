@@ -43,7 +43,7 @@ float VisualizeDiagonalStripes(float2 screenPosition, float thickness) {
 
 float4 VisualizeLocalExposurePixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
     const int2 outputMin = VisualizeLocalExposure.area.xy;
-    const float2 outputSize = VisualizeLocalExposure.output.xy;
+    const float2 outputSize = VisualizeLocalExposure.target.xy;
     // UE UV(입력 viewport UV — 픽셀 중심)와 ViewportUV((int2(SvPosition) − min) ÷ 크기 — 0.5 없음)다.
     const float2 uv = (position.xy - float2(outputMin)) / outputSize;
     const float2 viewportUv = float2(int2(position.xy) - outputMin) / outputSize;
@@ -53,7 +53,7 @@ float4 VisualizeLocalExposurePixel(float4 position : SV_Position, float2 texcoor
     const float2 sceneSize = float2(VisualizeLocalExposure.scene.zw);
     const float2 hdrExtent = VisualizeLocalExposure.extents.xy;
     const float3 hdr = PostLoadBilinear(HDRSceneColorTexture, hdrExtent, (sceneMin + uv * sceneSize) / hdrExtent).rgb *
-                       VisualizeLocalExposure.output.z;
+                       VisualizeLocalExposure.target.z;
     const float3 ldr = PostLoadBilinear(SceneColorTexture, VisualizeLocalExposure.extents.zw, uv).rgb;
 
     const float luminance = max(dot(hdr, localExposureHistogram.www), localExposureHistogram.z);
@@ -136,6 +136,6 @@ float4 VisualizeLocalExposurePixel(float4 position : SV_Position, float2 texcoor
         outValue = weights.bgr;
     }
 
-    const float3 written = VisualizeLocalExposure.output.w > 0.5 ? SrgbToLinear(saturate(outValue)) : outValue;
+    const float3 written = VisualizeLocalExposure.target.w > 0.5 ? SrgbToLinear(saturate(outValue)) : outValue;
     return float4(written, VisualizeLocalExposure.fusion.z);
 }

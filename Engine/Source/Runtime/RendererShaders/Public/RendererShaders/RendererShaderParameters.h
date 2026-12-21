@@ -2364,8 +2364,9 @@ ROCKS_SHADER_PARAMETERS(Name = "VisualizeLocalExposure", RootConstants)
 struct alignas(16) VisualizeLocalExposureConstants {
     // 출력 사각형 min x·y, 방식(UE DebugMode 1–9)(나머지 0)이다.
     shader::ShaderInt4 area;
-    // 출력 사각형 폭·높이, 1 ÷ preExposure, 선형으로 되돌림(0·1 — sRGB 표시 대상)이다.
-    shader::ShaderFloat4 output;
+    // 출력 사각형 폭·높이, 1 ÷ preExposure, 선형으로 되돌림(0·1 — sRGB 표시 대상)이다. 이름은
+    // GLSL 예약어(input·output)를 피한다(GLES 상수 에뮬레이션이 멤버 경로로 찾는다).
+    shader::ShaderFloat4 target;
     // HDR 장면 색 view 사각형 min x·y와 폭·높이다.
     shader::ShaderInt4 scene;
     // HDR 장면 색 텍스처 폭·높이, LDR 입력(원점 사각형) 폭·높이다.
@@ -2380,8 +2381,8 @@ ROCKS_SHADER_PARAMETERS(Name = "VisualizeBuffer", RootConstants)
 struct alignas(16) VisualizeBufferConstants {
     // 칸 사각형 min x·y와 폭·높이다.
     shader::ShaderInt4 area;
-    // 칸 텍스처(원점 사각형) 폭·높이(나머지 0)다.
-    shader::ShaderFloat4 input;
+    // 칸 텍스처(원점 사각형) 폭·높이(나머지 0)다(GLSL 예약어 input을 피한 이름).
+    shader::ShaderFloat4 source;
 };
 
 // spatial upscale PS의 그리기별 상수다(48 byte, Renderer 29.8절 RS6c·46.4절 HO1 — 셰이더는

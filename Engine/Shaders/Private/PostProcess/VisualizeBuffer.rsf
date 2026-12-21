@@ -26,14 +26,14 @@ float4 VisualizeBufferPixel(float4 position : SV_Position, float2 texcoord : TEX
     const int2 tileSize = VisualizeBuffer.area.zw;
     const int2 pixel = int2(position.xy) - tileMin;
     const int2 border = int2(VisualizeBufferBorder1, VisualizeBufferBorder1);
-    const float distance = VisualizeBufferDistanceToRect(pixel, border, tileSize - 2 * border);
-    float alpha = 1.0 - saturate((distance - float(VisualizeBufferBorder2)) * 0.5);
+    const float borderDistance = VisualizeBufferDistanceToRect(pixel, border, tileSize - 2 * border);
+    float alpha = 1.0 - saturate((borderDistance - float(VisualizeBufferBorder2)) * 0.5);
     const float2 uv = (float2(pixel) + 0.5) / float2(tileSize);
-    float3 color = PostLoadBilinear(InputTexture, VisualizeBuffer.input.xy, uv).rgb;
+    float3 color = PostLoadBilinear(InputTexture, VisualizeBuffer.source.xy, uv).rgb;
     // 선택색 투명(UE FLinearColor::Transparent)으로 테두리를 지운다.
-    const float borderFactor = saturate(distance - float(VisualizeBufferBorder2));
+    const float borderFactor = saturate(borderDistance - float(VisualizeBufferBorder2));
     color = lerp(color, float3(0.0, 0.0, 0.0), borderFactor);
     alpha = lerp(alpha, 0.0, borderFactor);
-    alpha = lerp(alpha, 0.0, saturate(distance - float(VisualizeBufferBorder1)));
+    alpha = lerp(alpha, 0.0, saturate(borderDistance - float(VisualizeBufferBorder1)));
     return float4(color, alpha);
 }

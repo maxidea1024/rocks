@@ -799,7 +799,7 @@ Result<void> AddVisualizeLocalExposureDraw(RenderGraph& graph, PipelineCache& ca
                                            const PostStageTarget& target, float alpha) noexcept {
     VisualizeLocalExposureConstants constants{};
     constants.area = {target.min.x, target.min.y, static_cast<int32>(mode), 0};
-    constants.output = {static_cast<float>(target.size.x), static_cast<float>(target.size.y),
+    constants.target = {static_cast<float>(target.size.x), static_cast<float>(target.size.y),
                         step.oneOverPreExposure, target.display ? 1.0f : 0.0f};
     constants.scene = {step.hdrMin.x, step.hdrMin.y, step.hdrSize.x, step.hdrSize.y};
     constants.extents = {static_cast<float>(step.hdrExtent.x), static_cast<float>(step.hdrExtent.y),
@@ -869,7 +869,7 @@ Result<void> AddVisualizeBufferTile(RenderGraph& graph, PipelineCache& cache,
                                     IntVec2 tileSize) noexcept {
     VisualizeBufferConstants constants{};
     constants.area = {tileMin.x, tileMin.y, tileSize.x, tileSize.y};
-    constants.input = {static_cast<float>(tileTextureSize.x),
+    constants.source = {static_cast<float>(tileTextureSize.x),
                        static_cast<float>(tileTextureSize.y), 0.0f, 0.0f};
     GraphPassAccesses accesses(graph);
     accesses.Texture(tile, graphics::ResourceAccess::SrvGraphics);
