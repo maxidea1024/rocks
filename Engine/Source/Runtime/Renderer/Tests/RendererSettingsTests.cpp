@@ -822,8 +822,9 @@ TEST(RendererSettings_TerrainDefaultsAndAssignment) {
         !context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.allow_shadows", "2"));
 }
 
-// 반투명 조명 볼륨(52.5절 TLV1)은 UE 기본(켬·64·1500·5000·45°·10°·적응 끔·고정 끔·offset 0)이고
-// 값을 따르며, Dim [4, 2048]·거리 음수는 받지 않는다(UE clamp 대신 범위).
+// 반투명 조명 볼륨(52.5절 TLV1·52.6절 TLV2)은 UE 기본(켬·64·1500·5000·45°·10°·적응 끔·고정 끔·
+// offset 0·batch 켬·정확한 rect 켬)이고 값을 따르며, Dim [4, 256]·거리 음수·FOV 89° 초과는 받지
+// 않는다(UE clamp 대신 범위 — Dim 상한·FOV 상한은 이름 있는 차이).
 TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
     {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -838,6 +839,7 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(volume.minFov == 45.0f && volume.fovSnapFactor == 10.0f);
         CHECK(!volume.adaptToPerspective && !volume.freezePosition);
         CHECK(volume.positionOffsetRadius == 0.0f);
+        CHECK(volume.batch && volume.accurateRectLights);
     }
 
     {
@@ -853,7 +855,9 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
             {"render.translucency_lighting_volume.fov_snap_factor", "5"},
             {"render.translucency_lighting_volume.adapt_to_perspective", "1"},
             {"render.translucency_lighting_volume.debug.freeze_position", "1"},
-            {"render.translucency_lighting_volume.position_offset_radius", "12.5"}};
+            {"render.translucency_lighting_volume.position_offset_radius", "12.5"},
+            {"render.translucency_lighting_volume.batch", "0"},
+            {"render.translucency_lighting_volume.accurate_rect_lights", "0"}};
         for (const auto& assignment : assignments) {
             REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                           assignment[1]));
@@ -868,6 +872,7 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(volume.minFov == 30.0f && volume.fovSnapFactor == 5.0f);
         CHECK(volume.adaptToPerspective && volume.freezePosition);
         CHECK(volume.positionOffsetRadius == 12.5f);
+        CHECK(!volume.batch && !volume.accurateRectLights);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -876,7 +881,11 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
                                  "render.translucency_lighting_volume.dim", "3"));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
-                                 "render.translucency_lighting_volume.dim", "2049"));
+                                 "render.translucency_lighting_volume.dim", "257"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.min_fov", "90"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.fov_snap_factor", "90"));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
                                  "render.translucency_lighting_volume.inner_distance", "-1"));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",

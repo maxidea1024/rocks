@@ -9876,10 +9876,19 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
         views[index].id = render::ViewId{SlotHandle{index, 1}};
     }
 
-    // 반투명 조명 볼륨(52.5절 TLV1)의 표본 대조 CS다(렌더러가 만든 볼륨을 읽는다).
+    // 반투명 조명 볼륨(52.5절 TLV1)의 표본 대조 CS다(렌더러가 만든 볼륨을 읽는다). 표본은 view 0
+    // 볼륨의 voxel 중심(7칸 간격 — 그 cascade만 읽는 자리)이고 기대값은 렌더러 광원 데이터로 만든
+    // CPU 주입 참조다(52.6절 TLV2).
     render::TranslucencyLightingVolumeShaders volumeProbe;
-    Check(render::OpenTranslucencyLightingVolume(allocator, engineShaders, volumeProbe).IsOk(),
-          "scene IM opens the translucency lighting volume probe");
+    Check(
+        render::OpenTranslucencyLightingVolume(allocator, engineShaders, slots, volumeProbe).IsOk(),
+        "scene IM opens the translucency lighting volume probe");
+    constexpr int32 VolumeProbeStride = 7;
+    Array<TranslucencyVolumeProbePoint> volumeProbes(allocator);
+    Array<TranslucencyVolumeVoxelProbe> volumeVoxels(allocator);
+    render::TranslucencyLightingVolumeInjection volumeInjection(allocator);
+    Array<shader::ShaderFloat4> volumeLightData(allocator);
+    render::TranslucencyLightingVolumeConstants volumeSpace{};
     for (uint64 frame = FirstFrame; frame <= IlluminanceMeterSceneExportFrame; ++frame) {
         render::RendererFramePacket packet;
         packet.scene = IlluminanceMeterSceneId;
@@ -9950,8 +9959,8 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                 Check(ok, "scene IM outputs export");
                 // 반투명 조명 볼륨(52.5절 TLV1): Deferred view만 볼륨이 있고, 상수 slot 값은 모든
                 // view가 CPU 경계 식 값이다. 첫 view 볼륨은 clear 뒤라 표본이 0이다.
-                const render::TranslucencyLightingVolumeSettings volumeSettings =
-                    render::TranslucencyLightingVolumeSettingsFromCVars();
+                const render::TranslucencyLightingVolumeSettings& volumeSettings =
+                    renderer.GetTranslucencyLightingVolumeSettings();
                 bool volumePresence = true;
                 bool volumeConstants = true;
                 for (uint32 index = 0; ok && index < IlluminanceMeterSceneViewCount; ++index) {
@@ -9987,10 +9996,29 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                       "scene IM translucency lighting volume constants equal the CPU bounds");
                 if (ok && volumeProbe.IsOpen() &&
                     !outputs[0].translucencyLightingVolume.ambient[0].IsNull()) {
-                    auto probe = AddTranslucencyVolumeProbeExport(
-                        graph, cache, engineShaders, volumeProbe,
-                        outputs[0].translucencyLightingVolume,
-                        outputs[0].translucencyLightingVolumeConstants);
+                    const render::RenderViewResult& probedView = renderer.Views()[0];
+                    volumeSpace = outputs[0].translucencyLightingVolumeConstants;
+                    render::TranslucencyLightingVolumeBounds bounds;
+                    render::ComputeTranslucencyLightingVolumeBounds(probedView.view, volumeSettings,
+                                                                    nullptr, bounds);
+                    const bool prepared =
+                        MakeTranslucencyVolumeVoxelProbes(volumeSpace, volumeSettings.dim,
+                                                          VolumeProbeStride, volumeProbes,
+                                                          volumeVoxels)
+                            .IsOk() &&
+                        render::BuildTranslucencyLightingVolumeInjection(
+                            bounds, volumeSettings, probedView.translucencyLights.View(),
+                            volumeInjection)
+                            .IsOk() &&
+                        volumeLightData.TryAppend(probedView.lightGrid.forwardLightData.View())
+                            .IsOk();
+                    auto probe =
+                        prepared
+                            ? AddTranslucencyVolumeProbeExport(
+                                  graph, cache, engineShaders, volumeProbe,
+                                  outputs[0].translucencyLightingVolume, volumeSpace,
+                                  volumeProbes.View())
+                            : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
                     Check(probe.IsOk(),
                           "scene IM probes the renderer translucency lighting volume");
                     volumeProbeExport = probe ? probe.Value() : render::RenderHandle{};
@@ -10035,8 +10063,24 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
 
             Check(out.present, "scene IM outputs read back");
             if (!volumeProbeExport.IsNull()) {
-                Check(TranslucencyVolumeProbeIsZero(device, handles, volumeProbeExport),
-                      "scene IM cleared translucency lighting volume samples to zero");
+                Array<float> volumeResults(allocator);
+                const bool read =
+                    volumeResults
+                        .TryResize(volumeProbes.Size() * TranslucencyVolumeProbeResultFloats)
+                        .IsOk() &&
+                    ReadTranslucencyVolumeProbeResults(device, handles, volumeProbeExport,
+                                                       volumeResults.View());
+                Check(read, "scene IM translucency lighting volume probes read back");
+                const uint32 mismatches =
+                    read ? CountTranslucencyVolumeInjectMismatches(
+                               volumeResults.View(), volumeVoxels.View(), volumeLightData.View(),
+                               volumeInjection, volumeSpace,
+                               renderer.GetTranslucencyLightingVolumeSettings().accurateRectLights,
+                               "scene IM")
+                         : 1u;
+                Check(!volumeInjection.dispatches.IsEmpty() && mismatches == 0,
+                      "scene IM translucency lighting volume voxels equal the CPU injection of "
+                      "the renderer lights");
             }
         }
 

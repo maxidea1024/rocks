@@ -93,6 +93,8 @@ constexpr char TranslucencyLightingVolumeClearSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeClear.rsf";
 constexpr char TranslucencyLightingVolumeProbeSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeProbe.rsf";
+constexpr char TranslucencyLightingVolumeInjectSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeInject.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1822,6 +1824,16 @@ constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeProbeComputeDesc =
     MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeProbeComputeType,
                                           TranslucencyLightingVolumeProbeSource,
                                           TranslucencyLightingVolumeProbeLayouts);
+// 광원 주입 CS(52.6절 TLV2)는 View·TranslucencyLightingVolume slot을 읽는다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeInjectLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeInjectComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeInjectComputeType,
+                                          TranslucencyLightingVolumeInjectSource,
+                                          TranslucencyLightingVolumeInjectLayouts);
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -2504,6 +2516,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SparseVolumeTextureSampleComputeDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
+    &TranslucencyLightingVolumeInjectComputeDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,

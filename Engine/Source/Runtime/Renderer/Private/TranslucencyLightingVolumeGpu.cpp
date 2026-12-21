@@ -6,17 +6,21 @@
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderGraph/GraphParameterCollector.h>
 #include <RenderGraph/GraphPassAccesses.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
-// 반투명 조명 볼륨 clear·표본 대조 pass다(Docs/Design/Renderer 52.5절 TLV1).
+// 반투명 조명 볼륨 clear·표본 대조 pass(Docs/Design/Renderer 52.5절 TLV1)와 광원 주입 pass(52.6절
+// TLV2)다.
 namespace rocks::render {
 
 namespace {
 
 TraceScopeName TranslucencyLightingVolumeClearPassName("Renderer.TranslucencyLightingVolumeClear");
 TraceScopeName TranslucencyLightingVolumeProbePassName("Renderer.TranslucencyLightingVolumeProbe");
+TraceScopeName
+    TranslucencyLightingVolumeInjectPassName("Renderer.TranslucencyLightingVolumeInject");
 
 // clear CS의 이름 표다(쓰기 텍스처 slot 0–3 — 원문 선언).
 graphics::PipelineBindingNames TranslucencyLightingVolumeClearBindingNames() noexcept {
@@ -33,6 +37,18 @@ graphics::PipelineBindingNames TranslucencyLightingVolumeProbeBindingNames() noe
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = "translucencyVolumeProbeInputs";
     names.writableBuffers[0] = "translucencyVolumeProbeResults";
+    return names;
+}
+
+// 주입 CS의 이름 표다(버퍼 view slot 0·1 광원 데이터·light grid — grid는 읽지 않아 지도에 없다,
+// slot 2 항목, 쓰기 텍스처 slot 0·1 새 ambient·directional).
+graphics::PipelineBindingNames TranslucencyLightingVolumeInjectBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = "forwardLight_lightData";
+    names.bufferViews[1] = "forwardLight_lightGrid";
+    names.bufferViews[2] = "translucencyVolumeInjectEntries";
+    names.writableTextures[0] = "ambientTarget";
+    names.writableTextures[1] = "directionalTarget";
     return names;
 }
 
@@ -143,6 +159,7 @@ graphics::SamplerDesc TranslucencyLightingVolumeSampler() noexcept {
 }
 
 Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& shaders,
+                                            const SharedConstantSlotTable& slots,
                                             TranslucencyLightingVolumeShaders& out) noexcept {
     TranslucencyLightingVolumeShaders opened;
     const auto build = [&](shader::ShaderTypeName type, const shader::ShaderParameterLayout& layout,
@@ -188,6 +205,28 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
         !built) {
         return built;
     }
+
+    if (auto built = build(
+            TranslucencyLightingVolumeInjectComputeType,
+            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
+            TranslucencyLightingVolumeInjectBindingNames(), opened.injectEntry, opened.injectMap);
+        !built) {
+        return built;
+    }
+
+    const shader::ShaderBindingLayout* injectStages[] = {shaders.BindingLayout(opened.injectEntry)};
+    const char* reason = nullptr;
+    auto slotMap = SharedConstantSlotMap::Build(slots, injectStages, &reason);
+    if (!slotMap) {
+        Log::Error(LogRenderer,
+                   "Renderer translucency lighting volume {Type} shared constant map failed: "
+                   "{Reason}",
+                   TranslucencyLightingVolumeInjectComputeType.name,
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(slotMap.Error());
+    }
+
+    opened.injectSlotMap = slotMap.Value();
 
     out = Move(opened);
     return Result<void>::Success();
@@ -336,6 +375,169 @@ AddTranslucencyLightingVolumeProbePass(RenderGraph& graph, PipelineCache& cache,
         TranslucencyLightingVolumeProbeBindingNames(), parameters, &constants,
         WrapGroupCount(GroupsFor(count, TranslucencyVolumeProbeGroupSize)),
         TranslucencyLightingVolumeProbePassName, "probe");
+}
+
+namespace {
+
+// 주입 pass 람다가 값으로 잡는 기록이다.
+struct TranslucencyLightingVolumeInjectRecord {
+    explicit TranslucencyLightingVolumeInjectRecord(const SharedConstantBindings& source) noexcept
+        : bindings(source) {
+    }
+
+    SharedConstantBindings bindings;
+    SharedConstantSlotMap slotMap;
+    const ShaderResourceMap* resourceMap = nullptr;
+    const TranslucencyLightingVolumeInjectParameters* parameters = nullptr;
+    graphics::PipelineHandle pipeline;
+    TranslucencyLightingVolumeInjectConstants constants{};
+    uint32 groups = 0;
+    uint32* failures = nullptr;
+};
+
+} // namespace
+
+Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const TranslucencyLightingVolumeShaders& opened,
+    const TranslucencyLightingVolumeTextures& volume, int32 dim,
+    const TranslucencyLightingVolumeInjectInputs& inputs) noexcept {
+    using ResultType = Result<TranslucencyLightingVolumeTextures>;
+    if (!opened.IsOpen() || inputs.bindings == nullptr || inputs.injection == nullptr ||
+        inputs.lightData.IsNull() || dim < TranslucencyLightingVolumeMinDim ||
+        dim > TranslucencyLightingVolumeMaxDim) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const TranslucencyLightingVolumeInjection& injection = *inputs.injection;
+    const usize entryCount = injection.entries.Size() / TranslucencyLightingVolumeInjectEntryUints;
+    for (const TranslucencyLightingVolumeInjectDispatch& dispatch : injection.dispatches) {
+        if (dispatch.cascade >= TranslucencyLightingVolumeCascadeCount ||
+            dispatch.entryCount == 0 ||
+            usize{dispatch.firstEntry} + dispatch.entryCount > entryCount) {
+            return ResultType::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    TranslucencyLightingVolumeTextures current = volume;
+    if (injection.dispatches.IsEmpty()) {
+        return ResultType::Success(current);
+    }
+
+    auto entries =
+        UploadUintBuffer(graph, injection.entries.View(), "TranslucentVolumeInjectEntries");
+    if (!entries) {
+        return ResultType::Failure(entries.Error());
+    }
+
+    ComputePipelineRequest request;
+    request.set = &shaders;
+    request.computeEntry = opened.injectEntry;
+    request.state.drawConstantBytes =
+        static_cast<uint32>(sizeof(TranslucencyLightingVolumeInjectConstants));
+    request.state.bindings = TranslucencyLightingVolumeInjectBindingNames();
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        Log::Error(LogRenderer,
+                   "Renderer translucency lighting volume inject pipeline could not be created: "
+                   "{Error}",
+                   ErrorCodeName(pipeline.Error()));
+        return ResultType::Failure(pipeline.Error());
+    }
+
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (!failures) {
+        return ResultType::Failure(failures.Error());
+    }
+
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture3D;
+    desc.width = static_cast<uint32>(dim);
+    desc.height = static_cast<uint32>(dim);
+    desc.depth = static_cast<uint32>(dim);
+    desc.format = TranslucencyLightingVolumeFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    const uint32 groups =
+        (static_cast<uint32>(dim) + TranslucencyLightingVolumeInjectGroupSize - 1) /
+        TranslucencyLightingVolumeInjectGroupSize;
+    const uint32 flags =
+        inputs.accurateRectLights ? TranslucencyLightingVolumeInjectFlagAccurateRect : 0u;
+    for (const TranslucencyLightingVolumeInjectDispatch& dispatch : injection.dispatches) {
+        auto* parameters = graph.AllocateParameters<TranslucencyLightingVolumeInjectParameters>();
+        if (parameters == nullptr) {
+            return ResultType::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto ambient = graph.CreateTexture(desc, "TranslucentVolumeAmbient");
+        auto directional = graph.CreateTexture(desc, "TranslucentVolumeDirectional");
+        if (!ambient || !directional) {
+            return ResultType::Failure(!ambient ? ambient.Error() : directional.Error());
+        }
+
+        auto ambientWrite = TranslucencyLightingVolumeWriteView(graph, ambient.Value());
+        auto directionalWrite = TranslucencyLightingVolumeWriteView(graph, directional.Value());
+        if (!ambientWrite || !directionalWrite) {
+            return ResultType::Failure(!ambientWrite ? ambientWrite.Error()
+                                                     : directionalWrite.Error());
+        }
+
+        parameters->forwardLight.lightData.view = inputs.lightData;
+        parameters->translucencyVolumeInjectEntries.view = entries.Value();
+        parameters->previousAmbient.texture = current.ambient[dispatch.cascade];
+        parameters->previousDirectional.texture = current.directional[dispatch.cascade];
+        parameters->ambientTarget.view = ambientWrite.Value();
+        parameters->directionalTarget.view = directionalWrite.Value();
+        GraphPassAccesses accesses(graph);
+        if (auto collected = CollectGraphPassAccesses(
+                accesses, GraphPassKind::Compute,
+                shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
+                parameters, opened.injectMap.Get());
+            !collected) {
+            return ResultType::Failure(collected.Error());
+        }
+
+        TranslucencyLightingVolumeInjectRecord record(*inputs.bindings);
+        record.slotMap = opened.injectSlotMap;
+        record.resourceMap = opened.injectMap.Get();
+        record.parameters = parameters;
+        record.pipeline = pipeline.Value();
+        record.constants.injectControl =
+            shader::ShaderUint4{dispatch.cascade, dispatch.firstEntry, dispatch.entryCount, flags};
+        record.groups = groups;
+        record.failures = failures.Value();
+        auto added = graph.AddPass(
+            TranslucencyLightingVolumeInjectPassName, GraphPassKind::Compute, GraphPassFlags::None,
+            accesses, [record](GraphPassContext& pass) noexcept {
+                graphics::CommandContext& commands = pass.Commands();
+                commands.SetPipeline(record.pipeline);
+                const bool bound =
+                    record.bindings.Apply(commands, record.slotMap).IsOk() &&
+                    pass.SetParameters(*record.resourceMap, record.parameters).IsOk() &&
+                    commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+                if (!bound) {
+                    // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 내용은 정의되지
+                    // 않는다).
+                    if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+                        Log::Error(
+                            LogRenderer,
+                            "Renderer translucency lighting volume inject could not bind its "
+                            "constants or resources; the volume contents are undefined");
+                    }
+
+                    return;
+                }
+
+                commands.Dispatch(record.groups, record.groups, record.groups);
+            });
+        if (!added) {
+            return ResultType::Failure(added.Error());
+        }
+
+        current.ambient[dispatch.cascade] = ambient.Value();
+        current.directional[dispatch.cascade] = directional.Value();
+    }
+
+    return ResultType::Success(current);
 }
 
 } // namespace rocks::render

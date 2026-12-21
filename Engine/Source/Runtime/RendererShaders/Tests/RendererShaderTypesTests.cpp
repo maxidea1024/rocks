@@ -138,8 +138,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // CS(51.4.3절 PP1c1)가 더해졌다. exposure fusion setup·섞기 CS(51.4.4절 PP1d)가 더해졌다.
     // canvas 글자 PS(51.4.5절 PP1e1)가 더해졌다. 지역 노출 가시화·칸 섞기 PS(51.4.5절 PP1e2)가
     // 더해졌다. HDR 가시화 PS·histogram 축소 CS(51.4.5절 PP1e3)가 더해졌다. illuminance 계 stamp
-    // PS 둘(51.4.5절 PP1e4)이 더해졌다.
-    REQUIRE(types.Size() == 218);
+    // PS 둘(51.4.5절 PP1e4)이 더해졌다. 반투명 조명 볼륨 clear·표본 대조 CS(52.5절 TLV1)와 광원
+    // 주입 CS(52.6절 TLV2)가 더해졌다.
+    REQUIRE(types.Size() == 221);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -622,15 +623,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 화면 AO CS 여섯, 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절
         // RS9b3b), SingleLayerWater 합성 PS 하나(32.13절 RS9d3c), 반사 합성 PS 퍼뮤테이션 넷(34.2절
         // RS10a), SSR PS 품질 넷(34.2절 RS10b)·SSR 시간 필터 PS 하나(RS10c), DefaultLit 전용 조명
-        // PS 퍼뮤테이션 넷(43.5b절 BW2), 반투명 조명 볼륨 clear·표본 대조 CS 둘(52.5절 TLV1)이
-        // 더해진다(정점 입력 축 없음).
+        // PS 퍼뮤테이션 넷(43.5b절 BW2), 반투명 조명 볼륨 clear·표본 대조 CS 둘(52.5절 TLV1)과
+        // 광원 주입 CS 하나(52.6절 TLV2)가 더해진다(정점 입력 축 없음).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 37;
+        constexpr usize DeferredOnlyTypeCount = 38;
         if (withDeferred.Size() != combinations.Size() + DeferredOnlyTypeCount) {
             PrintRendererShaderCombinationCounts("both paths", withDeferred);
         }

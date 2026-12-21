@@ -42,6 +42,7 @@
 #include <Renderer/TerrainDrawItem.h>
 #include <Renderer/TerrainFrame.h>
 #include <Renderer/TerrainRenderSettings.h>
+#include <Renderer/TranslucencyLightingVolume.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을 적용하고
@@ -221,6 +222,9 @@ struct RendererDesc {
     VolumetricCloudSettings volumetricCloud{};
     // 이종 볼륨 설정(47.5a절 HV1 — HeterogeneousVolumeSettingsFromCVars)이다.
     HeterogeneousVolumeSettings heterogeneousVolume{};
+    // 반투명 조명 볼륨 설정(52.5절 TLV1·52.6절 TLV2 — TranslucencyLightingVolumeSettingsFromCVars를
+    // 게임 lane에서 부른다, 렌더 lane은 CVar를 읽지 않는다)이다.
+    TranslucencyLightingVolumeSettings translucencyLightingVolume{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
@@ -282,8 +286,8 @@ struct RenderViewResult {
           distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
           volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
           selectionBatches(allocator), lights(allocator), lightGrid(allocator),
-          simpleElements(allocator), hitProxyElements(allocator), visibleTerrain(allocator),
-          terrainLods(allocator), terrainDraws(allocator) {
+          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
+          visibleTerrain(allocator), terrainLods(allocator), terrainDraws(allocator) {
     }
 
     RenderView view;
@@ -403,6 +407,9 @@ struct RenderViewResult {
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
     ViewLightGrid lightGrid;
+    // 반투명 조명 볼륨 주입 후보(52.6절 TLV2 — 광원 데이터 순서의 directional과 남은 local 가운데
+    // affectTranslucentLighting, 경계 구 world cm)다. 볼륨을 만들지 않는 view도 채운다.
+    Array<TranslucencyLightingVolumeLight> translucencyLights;
     // 이 view의 단순 요소 정점([수집][깊이 그룹] — 39.5a절 RS13a, capture view는 비었다)이다.
     SimpleElementViewVertices simpleElements;
     // 편집 hit proxy 요소 정점과 그 요소 id 최대다(49.8절 SP-RN2c — editorHitProxy view만, hitProxy
@@ -705,6 +712,13 @@ public:
         return heterogeneousVolume_;
     }
 
+    // 반투명 조명 볼륨 설정이다(RendererDesc::translucencyLightingVolume — RendererGpu가 경계·
+    // 주입에 쓴다).
+    const TranslucencyLightingVolumeSettings&
+    GetTranslucencyLightingVolumeSettings() const noexcept {
+        return translucencyLightingVolume_;
+    }
+
     // 이번 장면 렌더의 voxel 격자다(47.5f절 HV7b1 — 격자 그림자 pipeline이 아니면 빈 격자,
     // BuildHeterogeneousVolumeShadows가 정한다). RendererGpu가 GPU 격자를 만든다.
     const HeterogeneousVolumeVoxelGrid& GetHeterogeneousVolumeVoxelGrid() const noexcept {
@@ -910,6 +924,7 @@ private:
     VolumetricFogSettings volumetricFog_;
     LocalFogVolumeSettings localFogVolume_;
     HeterogeneousVolumeSettings heterogeneousVolume_;
+    TranslucencyLightingVolumeSettings translucencyLightingVolume_;
     // Forward+ view에 이종 볼륨이 있어 그리지 않음을 알렸는가(Warning 한 번 — 47.5b절)다.
     bool heterogeneousVolumeForwardReported_ = false;
     LightShaftSettings lightShaft_;

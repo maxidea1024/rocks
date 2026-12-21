@@ -1,8 +1,13 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 반투명 조명 볼륨의 CPU 몫이다(Docs/Design/Renderer 52.5절 TLV1 — UE TranslucentLighting.cpp
@@ -18,18 +23,29 @@
 //   ComputeTranslucencyLightingVolumeBounds(view, settings, &history, bounds);
 //   TranslucencyLightingVolumeConstants constants;
 //   FillTranslucencyLightingVolumeConstants(view, bounds, settings, constants);
-//   UpdateTranslucencyLightingVolumeHistory(bounds, history);   // 볼륨을 만든 프레임
+//   UpdateTranslucencyLightingVolumeHistory(bounds, settings.dim, history);  // 볼륨을 만든 프레임
+//   TranslucencyLightingVolumeInjection injection(allocator);                  // 광원 주입(TLV2)
+//   BuildTranslucencyLightingVolumeInjection(bounds, settings, viewResult.translucencyLights,
+//                                            injection);
 namespace rocks::render {
 
+class RenderLightTable;
 struct RenderView;
+struct ViewLightGrid;
+struct ViewLights;
 
 // cascade 수(UE TVC_MAX — inner·outer)다.
 inline constexpr uint32 TranslucencyLightingVolumeCascadeCount = 2;
 // 설정 기본값·범위(UE r.TranslucencyLightingVolume.* — TranslucentLighting.cpp:76–268)다. Dim의
-// UE clamp [4, 2048]은 CVar 범위가 거부한다.
+// UE clamp [4, 2048]은 CVar 범위가 거부하고, 상한은 256이다(이름 있는 차이 — GLES 3.1
+// GL_MAX_3D_TEXTURE_SIZE·Vulkan maxImageDimension3D가 보장하는 값, Rocks에 장치 3D 한계 질의가
+// 없다).
 inline constexpr int32 TranslucencyLightingVolumeDefaultDim = 64;
 inline constexpr int32 TranslucencyLightingVolumeMinDim = 4;
-inline constexpr int32 TranslucencyLightingVolumeMaxDim = 2048;
+inline constexpr int32 TranslucencyLightingVolumeMaxDim = 256;
+// min FOV·FOV snap 상한(도 — 반각과 비교하므로 90° 이상이면 tan이 음수·무한이라 상자가 폭주한다,
+// UE는 clamp 없음 — 이름 있는 차이)이다.
+inline constexpr float TranslucencyLightingVolumeMaxFov = 89.0f;
 inline constexpr float TranslucencyLightingVolumeDefaultInnerDistance = 1500.0f;
 inline constexpr float TranslucencyLightingVolumeDefaultOuterDistance = 5000.0f;
 inline constexpr float TranslucencyLightingVolumeDefaultMinFov = 45.0f;
@@ -64,6 +80,11 @@ struct TranslucencyLightingVolumeSettings {
     bool freezePosition = false;
     // 표본 위치 offset 반경(cm — 소비는 TLV6)이다.
     float positionOffsetRadius = 0.0f;
+    // 광원 주입(52.6절 TLV2): batch 가능한 지역 광원을 dispatch 하나로 묶는가(UE
+    // r.TranslucencyLightingVolume.Batch)와 rect를 정확히 적분하는가(끄면 spot 근사 — UE
+    // r.TranslucencyLightingVolume.AccurateRectLights)다.
+    bool batch = true;
+    bool accurateRectLights = true;
 };
 
 // cascade 하나의 world 경계(min·크기 — 축마다 같은 크기, cm)다.
@@ -137,5 +158,84 @@ ROCKS_RENDERER_API Vec4d TranslucencyVolumeLightingNonDirectional(const Vec4d& a
 ROCKS_RENDERER_API Vec4d
 TranslucencyVolumeLightingDirectional(const Vec4d& ambient, const Vec3d& directional,
                                       const Vec3d& normal, double directionalIntensity) noexcept;
+
+// --- 광원 주입(52.6절 TLV2 — UE TranslucentLighting.cpp CalculateLightVolumeBounds·
+// FTranslucentLightInjectionCollector, TranslucentLightInjectionShaders.usf) ---
+
+// 항목 하나의 uint 수(광원 데이터 번호, min xyz, max xyz 미포함, 0)와 root 상수 표지 bit다
+// (TranslucencyLightingVolumeInject.rsf와 같다).
+inline constexpr uint32 TranslucencyLightingVolumeInjectEntryUints = 8;
+inline constexpr uint32 TranslucencyLightingVolumeInjectFlagAccurateRect = 1;
+// 경계 voxel fade 기울기(UE GetBorderLerpFactorFromVolumeUVs TransitionScale)다.
+inline constexpr double TranslucencyVolumeBorderTransitionScale = 10.0;
+// rect를 spot으로 읽을 때의 값(UE RectAsSpotLight — 지수 8, cos(89.001°)·1 ÷ (cos 70° −
+// cos 89.001°), float)이다.
+inline constexpr double TranslucencyVolumeRectAsSpotFalloffExponent = 8.0;
+inline constexpr float TranslucencyVolumeRectAsSpotCosOuterCone = 0.01743496f;
+inline constexpr float TranslucencyVolumeRectAsSpotInvCosConeDifference = 3.080855f;
+
+// view의 주입 후보 광원이다(광원 데이터 순서 — directional 다음 light grid에 남은 local,
+// affectTranslucentLighting만). 경계 구는 UE GetBoundingSphere(world cm — directional은 쓰지
+// 않는다)다.
+struct TranslucencyLightingVolumeLight {
+    uint32 lightIndex = 0;
+    bool directional = false;
+    bool rect = false;
+    Vec3d center;
+    double radius = 0.0;
+};
+
+// view의 주입 후보를 모은다(광원 데이터 순서 — directional 전부, light grid에 남은 local
+// grid.localCount개 가운데 affectTranslucentLighting 광원). out을 비우고 채운다. 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void>
+GatherTranslucencyLightingVolumeLights(const ViewLights& lights, const ViewLightGrid& grid,
+                                       const RenderLightTable& table,
+                                       Array<TranslucencyLightingVolumeLight>& out) noexcept;
+
+// 광원의 cascade voxel 범위(min 포함·max 미포함)다(UE CalculateLightVolumeBounds — directional은
+// [0, Dim)³). 유효하지 않으면(세 축 중 max ≤ min, voxel 크기 ≤ 0·유한 아님) 거짓이다.
+ROCKS_RENDERER_API bool
+TranslucencyLightingVolumeLightVoxelRange(const TranslucencyLightingVolumeCascade& cascade,
+                                          int32 dim, const TranslucencyLightingVolumeLight& light,
+                                          IntVec3& outMin, IntVec3& outMax) noexcept;
+
+// 주입 dispatch 하나(cascade, 항목 범위)다. batch 묶음 하나 또는 따로 광원 하나다.
+struct TranslucencyLightingVolumeInjectDispatch {
+    uint32 cascade = 0;
+    uint32 firstEntry = 0;
+    uint32 entryCount = 0;
+};
+
+struct TranslucencyLightingVolumeInjection {
+    explicit TranslucencyLightingVolumeInjection(Allocator& allocator) noexcept
+        : entries(allocator), dispatches(allocator) {
+    }
+
+    // 항목(TranslucencyLightingVolumeInjectEntryUints개씩)과 dispatch(cascade 0 먼저 — cascade마다
+    // batch 묶음, 그 뒤 따로 광원)다.
+    Array<uint32> entries;
+    Array<TranslucencyLightingVolumeInjectDispatch> dispatches;
+};
+
+// 후보에서 cascade마다 항목·dispatch를 만든다(52.6절 — batch 가능: settings.batch ∧ local ∧ (rect
+// 아님 ∨ 정확한 rect)). out을 비우고 채운다. 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void>
+BuildTranslucencyLightingVolumeInjection(const TranslucencyLightingVolumeBounds& bounds,
+                                         const TranslucencyLightingVolumeSettings& settings,
+                                         Span<const TranslucencyLightingVolumeLight> lights,
+                                         TranslucencyLightingVolumeInjection& out) noexcept;
+
+// 한 voxel에 dispatch 하나가 더하는 값이다(CPU 참조 — TranslucencyLightingVolumeInject.rsf와 같은
+// 식, double). lightData는 광원 데이터 float4 배열(LightGrid.h 배치), space는 상수 slot 값이다.
+struct TranslucencyVolumeInjectSample {
+    Vec4d ambient;
+    Vec4d directional;
+};
+
+ROCKS_RENDERER_API TranslucencyVolumeInjectSample TranslucencyLightingVolumeInjectVoxel(
+    Span<const shader::ShaderFloat4> lightData, Span<const uint32> entries,
+    const TranslucencyLightingVolumeInjectDispatch& dispatch,
+    const TranslucencyLightingVolumeConstants& space, const IntVec3& coord,
+    bool accurateRect) noexcept;
 
 } // namespace rocks::render

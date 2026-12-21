@@ -450,7 +450,7 @@ struct alignas(16) CloudSkyAoSamplingConstants {
 // Rocks View는 GLES compute uniform 상한(128 vec4 — View 99)에 가까워 따로 둔다(이름 있는 차이).
 // cascade 0(inner)·1(outer)마다 min = (translated min, 1 ÷ Dim), invSize = (1 ÷ 크기, voxel
 // 크기)이고 parameters = (위치 offset 반경 cm, 0, 0, 0)이다. Renderer/TranslucencyLightingVolume.h
-// ComputeTranslucencyLightingVolumeConstants가 채우고 /Engine/Private/Lighting/
+// FillTranslucencyLightingVolumeConstants가 채우고 /Engine/Private/Lighting/
 // TranslucencyVolumeCommon.rsh가 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolume")
 struct alignas(16) TranslucencyLightingVolumeConstants {
@@ -1531,6 +1531,32 @@ struct alignas(16) TranslucencyLightingVolumeProbeConstants {
     shader::ShaderFloat4 probeInvSizeOuter;
     shader::ShaderFloat4 probeParameters;
     shader::ShaderUint4 probeControl;
+};
+
+// 반투명 조명 볼륨 광원 주입 CS의 자원이다(Renderer 52.6절 TLV2 — 엔진 타입
+// TranslucencyLightingVolumeInjectCompute, UE InjectBatchMainCS·InjectMainPS): 광원 자원(Deferred
+// 조명과 같은 묶음), 주입 항목(항목마다 uint 여덟 — 광원 데이터 번호, voxel 범위 min xyz, max xyz
+// 미포함, 0), 앞 ambient·directional(정수 Load)과 새로 쓰는 ambient·directional(RGBA16Float
+// 3D)이다. 공간 값은 상수 slot TranslucencyLightingVolume이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeInject")
+struct alignas(16) TranslucencyLightingVolumeInjectParameters {
+    ForwardLightResources forwardLight;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> translucencyVolumeInjectEntries;
+    GraphTextureParameter<shader::ShaderTexture3D<>> previousAmbient;
+    GraphTextureParameter<shader::ShaderTexture3D<>> previousDirectional;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        ambientTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        directionalTarget;
+};
+
+// 주입 CS의 dispatch별 상수다(16 byte — 셰이더는 TranslucencyLightingVolumeInjectRoot.<멤버>).
+// injectControl = (cascade, 첫 항목, 항목 수, 표지 — bit 0 정확한 rect)다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeInjectRoot", RootConstants)
+struct alignas(16) TranslucencyLightingVolumeInjectConstants {
+    shader::ShaderUint4 injectControl;
 };
 
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입

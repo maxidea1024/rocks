@@ -658,14 +658,14 @@ constinit CVar<float> TranslucencyLightingVolumeMinFovVar =
               TranslucencyLightingVolumeDefaultMinFov)
         .Help("Smallest field of view in degrees used to fit the volume when it adapts to the "
               "perspective (UE r.TranslucencyLightingVolume.MinFOV).")
-        .Range(0.0f, 180.0f);
+        .Range(0.0f, TranslucencyLightingVolumeMaxFov);
 
 constinit CVar<float> TranslucencyLightingVolumeFovSnapFactorVar =
     cvar::Var("render.translucency_lighting_volume.fov_snap_factor",
               TranslucencyLightingVolumeDefaultFovSnapFactor)
         .Help("Field of view snap step in degrees used to fit the volume (UE "
               "r.TranslucencyLightingVolume.FOVSnapFactor).")
-        .Range(0.0f, 180.0f);
+        .Range(0.0f, TranslucencyLightingVolumeMaxFov);
 
 constinit CVar<int32> TranslucencyLightingVolumeAdaptToPerspectiveVar =
     cvar::Var("render.translucency_lighting_volume.adapt_to_perspective", 0)
@@ -684,6 +684,19 @@ constinit CVar<float> TranslucencyLightingVolumePositionOffsetRadiusVar =
         .Help("Radius of the per-pixel position offset when sampling the volume (UE "
               "r.TranslucencyLightingVolume.PositionOffsetRadius).")
         .Range(0.0f, TranslucencyLightingVolumeMaxDistance);
+
+// 광원 주입(Renderer 52.6절 TLV2 — UE TranslucentLighting.cpp:172–190)이다.
+constinit CVar<int32> TranslucencyLightingVolumeBatchVar =
+    cvar::Var("render.translucency_lighting_volume.batch", 1)
+        .Help("Batches the supported local lights into one injection dispatch per cascade (UE "
+              "r.TranslucencyLightingVolume.Batch).")
+        .Range(0, 1);
+
+constinit CVar<int32> TranslucencyLightingVolumeAccurateRectLightsVar =
+    cvar::Var("render.translucency_lighting_volume.accurate_rect_lights", 1)
+        .Help("Rect lights integrate their area in the volume; off approximates them as spot "
+              "lights (UE r.TranslucencyLightingVolume.AccurateRectLights).")
+        .Range(0, 1);
 
 // 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
 // 46–80)이다.
@@ -1795,6 +1808,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TranslucencyLightingVolumeAdaptToPerspectiveVar,
         renderer_settings_detail::TranslucencyLightingVolumeFreezePositionVar,
         renderer_settings_detail::TranslucencyLightingVolumePositionOffsetRadiusVar,
+        renderer_settings_detail::TranslucencyLightingVolumeBatchVar,
+        renderer_settings_detail::TranslucencyLightingVolumeAccurateRectLightsVar,
         renderer_settings_detail::VolumetricCloudVar,
         renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
@@ -2118,6 +2133,8 @@ TranslucencyLightingVolumeSettings TranslucencyLightingVolumeSettingsFromCVars()
     settings.adaptToPerspective = TranslucencyLightingVolumeAdaptToPerspectiveVar.Get() != 0;
     settings.freezePosition = TranslucencyLightingVolumeFreezePositionVar.Get() != 0;
     settings.positionOffsetRadius = TranslucencyLightingVolumePositionOffsetRadiusVar.Get();
+    settings.batch = TranslucencyLightingVolumeBatchVar.Get() != 0;
+    settings.accurateRectLights = TranslucencyLightingVolumeAccurateRectLightsVar.Get() != 0;
     return settings;
 }
 

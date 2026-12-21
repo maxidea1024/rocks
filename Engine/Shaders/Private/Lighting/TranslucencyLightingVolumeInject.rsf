@@ -1,0 +1,185 @@
+// 반투명 조명 볼륨 광원 주입 CS다(엔진 셰이더 타입 TranslucencyLightingVolumeInjectCompute — Docs/Design/Renderer 52.6절
+// TLV2, UE TranslucentLightInjectionShaders.usf InjectBatchMainCS·InjectMainPS, TranslucencyVolumeInjectionCommon.ush).
+// cascade 하나의 voxel마다 주입 항목(광원 데이터 번호 + voxel 범위)의 광원을 두 band SH로 모아 앞 볼륨 값에 더해 새
+// 텍스처에 쓴다(UE !USE_UAV_TYPED_LOAD 갈래 — 범위 밖 voxel은 앞 값을 그대로 옮긴다). UE 광원 PS(범위 안 voxel만
+// 가산 blend)도 이 CS의 항목 하나 dispatch다. C++ 기록은 Renderer/TranslucencyLightingVolumeGpu.h
+// AddTranslucencyLightingVolumeInjectPasses, CPU 참조는 Renderer/TranslucencyLightingVolume.h
+// TranslucencyLightingVolumeInjectVoxel이다.
+//
+// 입력: 상수 slot TranslucencyLightingVolume(cascade min·invSize), root 상수 TranslucencyLightingVolumeInjectRoot
+// (cascade, 첫 항목, 항목 수, 표지 — bit 0 정확한 rect), 항목 translucencyVolumeInjectEntries(항목마다 uint 여덟 — 번호,
+// min xyz, max xyz 미포함, 0), 광원 데이터(Deferred 조명과 같은 배치 — Lighting/DirectLighting.rsh LoadForwardLight).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeConstants.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeInjectParameters.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeInjectConstants.rsh"
+
+#define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
+#define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
+#define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
+#define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
+#include "/Engine/Private/Lighting/DirectLighting.rsh"
+#define TRANSLUCENCY_VOLUME_SLOT 1
+#include "/Engine/Private/Lighting/TranslucencyVolumeCommon.rsh"
+
+// 항목 하나의 uint 수와 표지 bit다(C++ TranslucencyLightingVolumeInjectEntryUints·InjectFlag*와 같다).
+static const uint TranslucencyVolumeInjectEntryUints = 8u;
+static const uint TranslucencyVolumeInjectFlagAccurateRect = 1u;
+// 경계 voxel fade 기울기(UE GetBorderLerpFactorFromVolumeUVs TransitionScale)다.
+static const float TranslucencyVolumeBorderTransitionScale = 10.0;
+// rect를 spot으로 읽을 때의 값이다(UE FRectLightSceneProxy::GetLightShaderParameters RectAsSpotLight — 지수 8, 원뿔
+// cos(89.001°)·1 ÷ (cos 70° − cos 89.001°)).
+static const float TranslucencyVolumeRectAsSpotFalloffExponent = 8.0;
+static const float TranslucencyVolumeRectAsSpotCosOuterCone = 0.01743496;
+static const float TranslucencyVolumeRectAsSpotInvCosConeDifference = 3.080855;
+
+// cascade c의 (translated min, 1 ÷ Dim)과 (1 ÷ 크기, voxel 크기)다.
+float4 TranslucencyVolumeInjectMin(uint cascade) {
+    const TranslucencyVolumeSpace space = TranslucencyVolumeSpaceFromSlot();
+    return cascade == 0u ? space.minInner : space.minOuter;
+}
+
+float4 TranslucencyVolumeInjectInvSize(uint cascade) {
+    const TranslucencyVolumeSpace space = TranslucencyVolumeSpaceFromSlot();
+    return cascade == 0u ? space.invSizeInner : space.invSizeOuter;
+}
+
+// UE GetBorderLerpFactor(VolumeCoord)다: outer 볼륨 가장자리로 가며 0이 되는 3D lerp다.
+float TranslucencyVolumeBorderLerpFactor(uint3 coord, float invDim) {
+    const float3 volumeUvs = (float3(coord) + 0.5) * invDim;
+    const float3 fadeUvs = volumeUvs * (1.0 + 4.0 * invDim) - 2.0 * invDim;
+    const float3 factors = saturate((0.5 - abs(fadeUvs - 0.5)) * TranslucencyVolumeBorderTransitionScale);
+    return factors.x * factors.y * factors.z;
+}
+
+// UE IntegrateLight(FRect)다: barn door로 줄인 사각형의 Lambert ∫ cos dω(너비·높이가 0이면 0).
+float TranslucencyVolumeRectFalloff(float3 toLight, ForwardLight light) {
+    const RectLightRect rect = MakeRectLightRect(toLight, light.direction, light.tangent, light.sourceRadius,
+                                                 light.sourceLength, light.rectBarnCosAngle, light.rectBarnLength,
+                                                 light.rectAtlasUv, light.rectAtlasMaxMip);
+    float falloff = 0.0;
+    if (rect.extent.x != 0.0 && rect.extent.y != 0.0) {
+        // UE는 법선 0으로 부른다(조도 크기만 쓴다).
+        float NoL = 0.0;
+        RectIrradianceLambert(float3(0.0, 0.0, 0.0), rect, falloff, NoL);
+    }
+
+    return falloff;
+}
+
+// UE AccumulateSHLighting이다: ambient += (SH₀ rgb, 방향 기여), directional += (Rec.709 휘도 가중 SH₁·SH₂·SH₃, 0).
+void TranslucencyVolumeAccumulateSH(float3 L, float3 lighting, float directionalContribution, inout float4 ambient,
+                                    inout float4 directional) {
+    const float4 basis = TranslucencyVolumeSHBasis(L);
+    ambient += float4(lighting * basis.x, directionalContribution);
+    directional += float4(Luminance(lighting * basis.y), Luminance(lighting * basis.z), Luminance(lighting * basis.w),
+                          0.0);
+}
+
+// 광원 하나의 voxel 기여를 더한다(UE InjectMainPS RADIAL_ATTENUATION 0·1과 InjectBatchMainCS).
+void TranslucencyVolumeInjectLight(uint lightIndex, uint3 coord, uint cascade, bool accurateRect,
+                                   inout float4 ambient, inout float4 directional) {
+    const ForwardLight light = LoadForwardLight(lightIndex);
+    const float4 volumeMin = TranslucencyVolumeInjectMin(cascade);
+    const float voxelSize = TranslucencyVolumeInjectInvSize(cascade).w;
+    const float3 P = volumeMin.xyz + (float3(coord) + 0.5) * voxelSize;
+    if (light.kind == ForwardLightKindDirectional) {
+        // 그림자 없는 directional은 볼륨 전체에 감쇠 1·방향 기여 1이다(cascade 1 경계 lerp(1, 1, f) = 1).
+        const float3 L = normalize(light.direction);
+        TranslucencyVolumeAccumulateSH(L, light.color * InversePi, 1.0, ambient, directional);
+    } else {
+        const float3 toVoxel = light.position - P;
+        if (rcp(Pow2(light.invRadius)) > dot(toVoxel, toVoxel)) {
+            const float3 L = normalize(toVoxel);
+            // UE GetTranslatedWorldPositionForLighting: 광원 반대쪽으로 voxel 반만 민다.
+            const float3 lightingPosition = P - L * 0.5 * voxelSize;
+            const bool rectAsSpot = light.kind == ForwardLightKindRect && !accurateRect;
+            const bool rect = light.kind == ForwardLightKindRect && accurateRect;
+            const bool spot = light.kind == ForwardLightKindSpot || rectAsSpot;
+            float3 color = light.color;
+            float falloffExponent = light.falloffExponent;
+            float cosOuterCone = light.cosOuterCone;
+            float invCosConeDifference = light.invCosConeDifference;
+            if (rectAsSpot) {
+                color *= 2.0 * light.sourceRadius * light.sourceLength;
+                falloffExponent = TranslucencyVolumeRectAsSpotFalloffExponent;
+                cosOuterCone = TranslucencyVolumeRectAsSpotCosOuterCone;
+                invCosConeDifference = TranslucencyVolumeRectAsSpotInvCosConeDifference;
+            }
+
+            // UE GetLocalLightAttenuation(조명 위치)이다.
+            const float3 toLight = light.position - lightingPosition;
+            const float distSqr = dot(toLight, toLight);
+            const float3 lightingL = toLight * rsqrt(distSqr);
+            const bool inverseSquared = falloffExponent == 0.0;
+            float attenuation = inverseSquared
+                                    ? Pow2(saturate(1.0 - Pow2(distSqr * Pow2(light.invRadius))))
+                                    : pow(1.0 - saturate(distSqr * Pow2(light.invRadius)), falloffExponent);
+            if (spot) {
+                attenuation *= Pow2(saturate((dot(lightingL, light.direction) - cosOuterCone) * invCosConeDifference));
+            }
+
+            if (rect) {
+                if (dot(light.direction, lightingL) < 0.0) {
+                    attenuation = 0.0;
+                }
+
+                if (attenuation > 0.0) {
+                    attenuation *= TranslucencyVolumeRectFalloff(toLight, light);
+                }
+            } else if (inverseSquared) {
+                attenuation *= 1.0 / (distSqr + 1.0);
+            }
+
+            if (attenuation > 0.0) {
+                float shadow = 1.0;
+                if (cascade == 1u) {
+                    // 지역 광원은 경계 voxel에서 감쇠·그림자 모두 0으로 간다(UE lerp(0, ·, f) 둘).
+                    const float border = TranslucencyVolumeBorderLerpFactor(coord, volumeMin.w);
+                    attenuation *= border;
+                    shadow *= border;
+                }
+
+                TranslucencyVolumeAccumulateSH(L, color * InversePi * attenuation * shadow, 0.0, ambient,
+                                               directional);
+            }
+        }
+    }
+}
+
+// voxel 하나가 스레드 하나다(UE THREADGROUP_SIZE 4³).
+[numthreads(4, 4, 4)]
+void TranslucencyLightingVolumeInjectCompute(uint3 coord : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    uint depth;
+    ambientTarget.GetDimensions(width, height, depth);
+    if (all(coord < uint3(width, height, depth))) {
+        const uint4 control = TranslucencyLightingVolumeInjectRoot.injectControl;
+        const bool accurateRect = (control.w & TranslucencyVolumeInjectFlagAccurateRect) != 0u;
+        float4 ambient = float4(0.0, 0.0, 0.0, 0.0);
+        float4 directional = float4(0.0, 0.0, 0.0, 0.0);
+        [loop] for (uint item = 0u; item < control.z; ++item) {
+            const uint base = (control.y + item) * TranslucencyVolumeInjectEntryUints;
+            const uint3 boundsMin = uint3(translucencyVolumeInjectEntries[base + 1u],
+                                          translucencyVolumeInjectEntries[base + 2u],
+                                          translucencyVolumeInjectEntries[base + 3u]);
+            const uint3 boundsMax = uint3(translucencyVolumeInjectEntries[base + 4u],
+                                          translucencyVolumeInjectEntries[base + 5u],
+                                          translucencyVolumeInjectEntries[base + 6u]);
+            if (all(coord >= boundsMin) && all(coord < boundsMax)) {
+                TranslucencyVolumeInjectLight(translucencyVolumeInjectEntries[base], coord, control.x, accurateRect,
+                                              ambient, directional);
+            }
+        }
+
+        const int4 texel = int4(int3(coord), 0);
+        ambientTarget[coord] = previousAmbient.Load(texel) + ambient;
+        directionalTarget[coord] = previousDirectional.Load(texel) + directional;
+    }
+}

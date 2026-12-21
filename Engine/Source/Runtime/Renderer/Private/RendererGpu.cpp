@@ -1242,11 +1242,11 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
-    // 반투명 조명 볼륨 CS(52.5절 TLV1 — Deferred만)다. Deferred를 쿠킹하지 않은 집합이면
-    // 없다(볼륨을 쓰려는 view에서 Error 한 번).
+    // 반투명 조명 볼륨 CS(52.5절 TLV1·52.6절 TLV2 — Deferred만)다. Deferred를 쿠킹하지 않은
+    // 집합이면 없다(볼륨을 쓰려는 view에서 Error 한 번).
     TranslucencyLightingVolumeShaders translucencyLightingVolume;
     if (auto opened =
-            OpenTranslucencyLightingVolume(*allocator_, shaders, translucencyLightingVolume);
+            OpenTranslucencyLightingVolume(*allocator_, shaders, slots, translucencyLightingVolume);
         !opened && opened.Error() != ErrorCode::NotFound) {
         return opened;
     }
@@ -7366,9 +7366,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // voxel 격자 GPU 자원(47.5f절 HV7b1)은 장면 렌더마다 하나다(격자 맵을 처음 그리는 view가
     // 만든다).
     HeterogeneousVolumeVoxelGridResources heterogeneousVolumeGrid;
-    // 반투명 조명 볼륨 설정(52.5절 TLV1 — 렌더 lane에서 읽는다)이다.
-    const TranslucencyLightingVolumeSettings translucencyVolumeSettings =
-        TranslucencyLightingVolumeSettingsFromCVars();
+    // 반투명 조명 볼륨 설정(52.5절 TLV1 — RendererDesc 값, 렌더 lane은 CVar를 읽지 않는다)이다.
+    const TranslucencyLightingVolumeSettings& translucencyVolumeSettings =
+        renderer_->GetTranslucencyLightingVolumeSettings();
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -9413,6 +9413,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         AddDeferredLightingPass(graph, cache, *shaders_, directLighting, lighting);
                     !added) {
                     return added;
+                }
+
+                // 반투명 조명 볼륨 광원 주입(52.6절 TLV2 — UE InjectTranslucencyLightingVolume,
+                // 직접광 뒤)이다. 항목이 없는 cascade는 dispatch가 없다.
+                if (!output.translucencyLightingVolume.ambient[0].IsNull()) {
+                    TranslucencyLightingVolumeInjection injection(*allocator_);
+                    if (auto built = BuildTranslucencyLightingVolumeInjection(
+                            translucencyVolumeBounds, translucencyVolumeSettings,
+                            view.translucencyLights.View(), injection);
+                        !built) {
+                        return built;
+                    }
+
+                    TranslucencyLightingVolumeInjectInputs inject;
+                    inject.lightData = lighting.lightData;
+                    inject.bindings = &bindings;
+                    inject.injection = &injection;
+                    inject.accurateRectLights = translucencyVolumeSettings.accurateRectLights;
+                    auto injected = AddTranslucencyLightingVolumeInjectPasses(
+                        graph, cache, *shaders_, translucencyLightingVolume_,
+                        output.translucencyLightingVolume, translucencyVolumeSettings.dim, inject);
+                    if (!injected) {
+                        return Result<void>::Failure(injected.Error());
+                    }
+
+                    output.translucencyLightingVolume = injected.Value();
                 }
             }
 

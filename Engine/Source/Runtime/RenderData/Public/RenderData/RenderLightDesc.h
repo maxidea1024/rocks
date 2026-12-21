@@ -139,6 +139,8 @@ struct RenderLightDesc {
     // bCastVolumetricShadow)다(Renderer 40.5a절 VF1).
     float volumetricScatteringIntensity = 1.0f;
     bool castVolumetricShadow = false;
+    // 반투명 조명 볼륨에 주입하는가다(UE bAffectTranslucentLighting — Renderer 52.6절 TLV2).
+    bool affectTranslucentLighting = true;
     // directional CSM(UE DynamicShadowDistanceMovableLight·DynamicShadowCascades·
     // CascadeDistributionExponent·CascadeTransitionFraction·ShadowCascadeBiasDistribution)이다.
     double dynamicShadowDistance = RenderLightDefaultDynamicShadowDistance;

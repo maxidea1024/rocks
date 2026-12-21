@@ -1,7 +1,12 @@
 #include <Renderer/TranslucencyLightingVolume.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <RenderData/RenderLightDesc.h>
+#include <Renderer/HeterogeneousVolume.h>
+#include <Renderer/LightGrid.h>
 #include <Renderer/PostExposure.h>
+#include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderView.h>
 
 // 반투명 조명 볼륨 경계·상수·표본 식이다(Docs/Design/Renderer 52.5절 TLV1).
@@ -220,6 +225,409 @@ Vec4d TranslucencyVolumeLightingDirectional(const Vec4d& ambient, const Vec3d& d
     }
 
     return Vec4d(lighting[0], lighting[1], lighting[2], ambient.w);
+}
+
+namespace {
+
+// UE TruncToInt32 앞에 값을 자른다(최종 clamp [0, Dim] 결과는 같다 — 큰 값의 int 넘침만 막는다).
+int32 TranslucencyVolumeTrunc(double value, int32 dim) noexcept {
+    return static_cast<int32>(math::Clamp(value, -2.0, static_cast<double>(dim) + 1.0));
+}
+
+// 광원 데이터 float4 칸에서 주입이 읽는 값이다(LightGrid.h PackForwardLightData 배치).
+struct TranslucencyVolumeInjectLightData {
+    Vec3d position;
+    double invRadius = 0.0;
+    Vec3d color;
+    double falloffExponent = 0.0;
+    Vec3d direction;
+    uint32 kind = 0;
+    double cosOuterCone = 0.0;
+    double invCosConeDifference = 0.0;
+    double sourceRadius = 0.0;
+    Vec3d tangent;
+    double sourceLength = 0.0;
+    double barnCosAngle = 0.0;
+    double barnLength = 0.0;
+};
+
+TranslucencyVolumeInjectLightData
+TranslucencyVolumeDecodeLight(Span<const shader::ShaderFloat4> lightData, uint32 index) noexcept {
+    const shader::ShaderFloat4* d = lightData.Data() + usize{index} * ForwardLightFloat4Count;
+    TranslucencyVolumeInjectLightData light;
+    light.position = Vec3d(d[0].x, d[0].y, d[0].z);
+    light.invRadius = d[0].w;
+    light.color = Vec3d(d[1].x, d[1].y, d[1].z);
+    light.falloffExponent = d[1].w;
+    light.direction = Vec3d(d[2].x, d[2].y, d[2].z);
+    light.kind = static_cast<uint32>(d[2].w + 0.5f) % ForwardLightChannelScale;
+    light.cosOuterCone = d[3].x;
+    light.invCosConeDifference = d[3].y;
+    light.sourceRadius = d[3].z;
+    light.tangent = Vec3d(d[4].x, d[4].y, d[4].z);
+    light.sourceLength = d[4].w;
+    light.barnCosAngle = d[7].x;
+    light.barnLength = d[7].y;
+    return light;
+}
+
+double TranslucencyVolumeSaturate(double value) noexcept {
+    return math::Clamp(value, 0.0, 1.0);
+}
+
+double TranslucencyVolumeSign(double value) noexcept {
+    return value > 0.0 ? 1.0 : (value < 0.0 ? -1.0 : 0.0);
+}
+
+// UE IntegrateLight(FRect)다(Lighting/RectLight.rsh MakeRectLightRect·RectIrradianceLambert와 같은
+// 식).
+double TranslucencyVolumeRectFalloff(const Vec3d& toLight,
+                                     const TranslucencyVolumeInjectLightData& light) noexcept {
+    constexpr double BarnCosThreshold = 0.035;
+    constexpr double BarnMinLength = 0.0001;
+    constexpr double BarnMinCosEta = 0.001;
+    constexpr double EdgeHalfPi = 1.5708;
+    constexpr double EdgeSlope = 0.175;
+    constexpr double SafeThreshold = 1.0e-4;
+    const Vec3d axisY = light.tangent;
+    const Vec3d axisZ = light.direction;
+    const Vec3d axisX = Cross(axisY, axisZ);
+    Vec3d origin = toLight;
+    double extent[2] = {light.sourceRadius, light.sourceLength};
+    if (light.barnCosAngle > BarnCosThreshold) {
+        const double lightExtent[2] = {light.sourceRadius, light.sourceLength};
+        double shading[3] = {Dot(axisX, toLight), Dot(axisY, toLight), Dot(axisZ, toLight)};
+        const double cosTheta = light.barnCosAngle;
+        const double sinTheta = math::Sqrt(1.0 - cosTheta * cosTheta);
+        const double barnDepth = math::Min(shading[2], cosTheta * light.barnLength);
+        const double ratio = barnDepth / math::Max(BarnMinLength, cosTheta * light.barnLength);
+        const double barnSide = sinTheta * light.barnLength * ratio;
+        double minXY[2];
+        double maxXY[2];
+        for (int axis = 0; axis < 2; ++axis) {
+            const double sign = TranslucencyVolumeSign(shading[axis]);
+            shading[axis] =
+                sign * math::Max(math::Abs(shading[axis]), lightExtent[axis] + barnSide);
+            const double corner = sign * (lightExtent[axis] + barnSide);
+            const double projected = shading[axis] - corner;
+            const double cosEta = math::Max(shading[2] - barnDepth, BarnMinCosEta);
+            const double shadowSide = barnDepth * (math::Abs(projected) / cosEta);
+            minXY[axis] =
+                math::Clamp(-lightExtent[axis] + (shadowSide - barnSide) * math::Max(0.0, -sign),
+                            -lightExtent[axis], lightExtent[axis]);
+            maxXY[axis] =
+                math::Clamp(lightExtent[axis] - (shadowSide - barnSide) * math::Max(0.0, sign),
+                            -lightExtent[axis], lightExtent[axis]);
+        }
+
+        const double offset[2] = {0.5 * (minXY[0] + maxXY[0]), 0.5 * (minXY[1] + maxXY[1])};
+        extent[0] = 0.5 * (maxXY[0] - minXY[0]);
+        extent[1] = 0.5 * (maxXY[1] - minXY[1]);
+        origin = origin - axisX * offset[0] - axisY * offset[1];
+    }
+
+    if (extent[0] == 0.0 || extent[1] == 0.0) {
+        return 0.0;
+    }
+
+    const Vec3d local(Dot(axisX, origin), Dot(axisY, origin), Dot(axisZ, origin));
+    const double x0 = local.x - extent[0];
+    const double x1 = local.x + extent[0];
+    const double y0 = local.y - extent[1];
+    const double y1 = local.y + extent[1];
+    const double z0 = local.z;
+    const auto corner = [z0](double x, double y) noexcept {
+        return Vec3d(x, y, z0) / math::Sqrt(x * x + y * y + z0 * z0);
+    };
+    const Vec3d l0 = corner(x0, y0);
+    const Vec3d l1 = corner(x1, y0);
+    const Vec3d l2 = corner(x1, y1);
+    const Vec3d l3 = corner(x0, y1);
+    const auto weight = [](double c) noexcept {
+        return (EdgeHalfPi - EdgeSlope * c) / math::Sqrt(math::Max(c + 1.0, SafeThreshold));
+    };
+    const double w01 = weight(Dot(l0, l1));
+    const double w12 = weight(Dot(l1, l2));
+    const double w23 = weight(Dot(l2, l3));
+    const double w30 = weight(Dot(l3, l0));
+    const Vec3d vector = Cross(l1, l0 * -w01 + l2 * w12) + Cross(l3, l0 * w30 - l2 * w23);
+    return 0.5 * vector.Length();
+}
+
+void TranslucencyVolumeAccumulateSH(const Vec3d& L, const Vec3d& lighting,
+                                    double directionalContribution,
+                                    TranslucencyVolumeInjectSample& sample) noexcept {
+    const Vec4d basis = TranslucencyVolumeSHBasis(L);
+    sample.ambient = sample.ambient + Vec4d(lighting.x * basis.x, lighting.y * basis.x,
+                                            lighting.z * basis.x, directionalContribution);
+    sample.directional =
+        sample.directional + Vec4d(TranslucencyVolumeLuminance(lighting * basis.y),
+                                   TranslucencyVolumeLuminance(lighting * basis.z),
+                                   TranslucencyVolumeLuminance(lighting * basis.w), 0.0);
+}
+
+} // namespace
+
+Result<void>
+GatherTranslucencyLightingVolumeLights(const ViewLights& lights, const ViewLightGrid& grid,
+                                       const RenderLightTable& table,
+                                       Array<TranslucencyLightingVolumeLight>& out) noexcept {
+    out.Clear();
+    const auto add = [&](uint32 slot, uint32 row) noexcept -> Result<void> {
+        const RenderLightDesc& desc = table.Desc(row);
+        if (!desc.affectTranslucentLighting) {
+            return Result<void>::Success();
+        }
+
+        const HeterogeneousVolumeLightSphere sphere = HeterogeneousVolumeLightBoundingSphere(desc);
+        TranslucencyLightingVolumeLight light;
+        light.lightIndex = slot;
+        light.directional = desc.kind == RenderLightKind::Directional;
+        light.rect = desc.kind == RenderLightKind::Rect;
+        light.center = sphere.center;
+        light.radius = sphere.radius;
+        return out.TryPushBack(light);
+    };
+
+    uint32 slot = 0;
+    for (const uint32 row : lights.directional) {
+        if (auto added = add(slot++, row); !added) {
+            return added;
+        }
+    }
+
+    for (uint32 index = 0; index < grid.localCount; ++index) {
+        if (auto added = add(slot++, lights.local[index]); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool TranslucencyLightingVolumeLightVoxelRange(const TranslucencyLightingVolumeCascade& cascade,
+                                               int32 dim,
+                                               const TranslucencyLightingVolumeLight& light,
+                                               IntVec3& outMin, IntVec3& outMax) noexcept {
+    if (light.directional) {
+        outMin = IntVec3(0, 0, 0);
+        outMax = IntVec3(dim, dim, dim);
+        return dim > 0;
+    }
+
+    const double voxelSize = TranslucencyLightingVolumeVoxelSize(cascade, dim);
+    if (!(voxelSize > 0.0) || !math::IsFinite(voxelSize)) {
+        return false;
+    }
+
+    int32 mins[3];
+    int32 maxs[3];
+    bool valid = true;
+    for (int axis = 0; axis < 3; ++axis) {
+        const double low = (light.center[axis] - light.radius - cascade.min[axis]) / voxelSize;
+        const double high = (light.center[axis] + light.radius - cascade.min[axis]) / voxelSize;
+        if (!math::IsFinite(low) || !math::IsFinite(high)) {
+            return false;
+        }
+
+        mins[axis] = math::Max(TranslucencyVolumeTrunc(low, dim), 0);
+        maxs[axis] = math::Min(TranslucencyVolumeTrunc(high, dim) + 1, dim);
+        valid = valid && maxs[axis] > mins[axis];
+    }
+
+    outMin = IntVec3(mins[0], mins[1], mins[2]);
+    outMax = IntVec3(maxs[0], maxs[1], maxs[2]);
+    return valid;
+}
+
+Result<void>
+BuildTranslucencyLightingVolumeInjection(const TranslucencyLightingVolumeBounds& bounds,
+                                         const TranslucencyLightingVolumeSettings& settings,
+                                         Span<const TranslucencyLightingVolumeLight> lights,
+                                         TranslucencyLightingVolumeInjection& out) noexcept {
+    out.entries.Clear();
+    out.dispatches.Clear();
+    const auto batched = [&settings](const TranslucencyLightingVolumeLight& light) noexcept {
+        return settings.batch && !light.directional && (!light.rect || settings.accurateRectLights);
+    };
+    const auto push = [&out](uint32 index, const IntVec3& min, const IntVec3& max) noexcept {
+        const uint32 values[TranslucencyLightingVolumeInjectEntryUints] = {
+            index,
+            static_cast<uint32>(min.x),
+            static_cast<uint32>(min.y),
+            static_cast<uint32>(min.z),
+            static_cast<uint32>(max.x),
+            static_cast<uint32>(max.y),
+            static_cast<uint32>(max.z),
+            0u};
+        for (const uint32 value : values) {
+            if (auto pushed = out.entries.TryPushBack(value); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+
+    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        const TranslucencyLightingVolumeCascade& box = bounds.cascades[cascade];
+        // batch 묶음 먼저, 그 뒤 따로 광원(UE InjectBatchedLightsForCascade → Unbatched)이다.
+        for (uint32 pass = 0; pass < 2; ++pass) {
+            const bool batchPass = pass == 0;
+            const uint32 batchFirst = static_cast<uint32>(
+                out.entries.Size() / TranslucencyLightingVolumeInjectEntryUints);
+            for (const TranslucencyLightingVolumeLight& light : lights) {
+                if (batched(light) != batchPass) {
+                    continue;
+                }
+
+                IntVec3 min;
+                IntVec3 max;
+                if (!TranslucencyLightingVolumeLightVoxelRange(box, settings.dim, light, min,
+                                                               max)) {
+                    continue;
+                }
+
+                const uint32 entry = static_cast<uint32>(
+                    out.entries.Size() / TranslucencyLightingVolumeInjectEntryUints);
+                if (auto pushed = push(light.lightIndex, min, max); !pushed) {
+                    return pushed;
+                }
+
+                if (!batchPass) {
+                    if (auto pushed = out.dispatches.TryPushBack(
+                            TranslucencyLightingVolumeInjectDispatch{cascade, entry, 1u});
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+
+            const uint32 batchEnd = static_cast<uint32>(out.entries.Size() /
+                                                        TranslucencyLightingVolumeInjectEntryUints);
+            if (batchPass && batchEnd > batchFirst) {
+                if (auto pushed =
+                        out.dispatches.TryPushBack(TranslucencyLightingVolumeInjectDispatch{
+                            cascade, batchFirst, batchEnd - batchFirst});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+TranslucencyVolumeInjectSample
+TranslucencyLightingVolumeInjectVoxel(Span<const shader::ShaderFloat4> lightData,
+                                      Span<const uint32> entries,
+                                      const TranslucencyLightingVolumeInjectDispatch& dispatch,
+                                      const TranslucencyLightingVolumeConstants& space,
+                                      const IntVec3& coord, bool accurateRect) noexcept {
+    TranslucencyVolumeInjectSample sample;
+    const shader::ShaderFloat4& volumeMin = dispatch.cascade == 0
+                                                ? space.translucencyLightingVolumeMinInner
+                                                : space.translucencyLightingVolumeMinOuter;
+    const double voxelSize = dispatch.cascade == 0 ? space.translucencyLightingVolumeInvSizeInner.w
+                                                   : space.translucencyLightingVolumeInvSizeOuter.w;
+    const Vec3d P(volumeMin.x + (coord.x + 0.5) * voxelSize,
+                  volumeMin.y + (coord.y + 0.5) * voxelSize,
+                  volumeMin.z + (coord.z + 0.5) * voxelSize);
+    for (uint32 item = 0; item < dispatch.entryCount; ++item) {
+        const uint32* entry = entries.Data() + usize{dispatch.firstEntry + item} *
+                                                   TranslucencyLightingVolumeInjectEntryUints;
+        const bool inside =
+            coord.x >= static_cast<int32>(entry[1]) && coord.y >= static_cast<int32>(entry[2]) &&
+            coord.z >= static_cast<int32>(entry[3]) && coord.x < static_cast<int32>(entry[4]) &&
+            coord.y < static_cast<int32>(entry[5]) && coord.z < static_cast<int32>(entry[6]);
+        if (!inside) {
+            continue;
+        }
+
+        const TranslucencyVolumeInjectLightData light =
+            TranslucencyVolumeDecodeLight(lightData, entry[0]);
+        if (light.kind == static_cast<uint32>(RenderLightKind::Directional)) {
+            const Vec3d L = light.direction / light.direction.Length();
+            TranslucencyVolumeAccumulateSH(L, light.color / math::Pi<double>, 1.0, sample);
+            continue;
+        }
+
+        const Vec3d toVoxel = light.position - P;
+        if (!(1.0 / (light.invRadius * light.invRadius) > toVoxel.LengthSquared())) {
+            continue;
+        }
+
+        const Vec3d L = toVoxel / toVoxel.Length();
+        const Vec3d lightingPosition = P - L * (0.5 * voxelSize);
+        const bool isRect = light.kind == static_cast<uint32>(RenderLightKind::Rect);
+        const bool rectAsSpot = isRect && !accurateRect;
+        const bool rect = isRect && accurateRect;
+        const bool spot = light.kind == static_cast<uint32>(RenderLightKind::Spot) || rectAsSpot;
+        Vec3d color = light.color;
+        double falloffExponent = light.falloffExponent;
+        double cosOuterCone = light.cosOuterCone;
+        double invCosConeDifference = light.invCosConeDifference;
+        if (rectAsSpot) {
+            color = color * (2.0 * light.sourceRadius * light.sourceLength);
+            falloffExponent = TranslucencyVolumeRectAsSpotFalloffExponent;
+            cosOuterCone = TranslucencyVolumeRectAsSpotCosOuterCone;
+            invCosConeDifference = TranslucencyVolumeRectAsSpotInvCosConeDifference;
+        }
+
+        const Vec3d toLight = light.position - lightingPosition;
+        const double distSqr = toLight.LengthSquared();
+        const Vec3d lightingL = toLight / math::Sqrt(distSqr);
+        const bool inverseSquared = falloffExponent == 0.0;
+        const double radiusRatio = distSqr * light.invRadius * light.invRadius;
+        double attenuation =
+            inverseSquared ? TranslucencyVolumeSaturate(1.0 - radiusRatio * radiusRatio) *
+                                 TranslucencyVolumeSaturate(1.0 - radiusRatio * radiusRatio)
+                           : platform::PlatformMath::Pow(
+                                 1.0 - TranslucencyVolumeSaturate(radiusRatio), falloffExponent);
+        if (spot) {
+            const double cone = TranslucencyVolumeSaturate(
+                (Dot(lightingL, light.direction) - cosOuterCone) * invCosConeDifference);
+            attenuation *= cone * cone;
+        }
+
+        if (rect) {
+            if (Dot(light.direction, lightingL) < 0.0) {
+                attenuation = 0.0;
+            }
+
+            if (attenuation > 0.0) {
+                attenuation *= TranslucencyVolumeRectFalloff(toLight, light);
+            }
+        } else if (inverseSquared) {
+            attenuation *= 1.0 / (distSqr + 1.0);
+        }
+
+        if (!(attenuation > 0.0)) {
+            continue;
+        }
+
+        double shadow = 1.0;
+        if (dispatch.cascade == 1) {
+            const double invDim = volumeMin.w;
+            double border = 1.0;
+            const int32 coords[3] = {coord.x, coord.y, coord.z};
+            for (const int32 c : coords) {
+                const double uv = (c + 0.5) * invDim;
+                const double fade = uv * (1.0 + 4.0 * invDim) - 2.0 * invDim;
+                border *= TranslucencyVolumeSaturate((0.5 - math::Abs(fade - 0.5)) *
+                                                     TranslucencyVolumeBorderTransitionScale);
+            }
+
+            attenuation *= border;
+            shadow *= border;
+        }
+
+        TranslucencyVolumeAccumulateSH(L, color * (attenuation * shadow / math::Pi<double>), 0.0,
+                                       sample);
+    }
+
+    return sample;
 }
 
 } // namespace rocks::render

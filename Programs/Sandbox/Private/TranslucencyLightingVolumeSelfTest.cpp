@@ -8,10 +8,16 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderBase/ShaderParameters.h>
+#include <RenderBase/SharedConstantBindings.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/HeterogeneousVolume.h>
+#include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/LightGrid.h>
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
+#include <RendererShaders/RendererShaderParameters.h>
 #include <stdio.h>
 
 namespace sandbox {
@@ -40,19 +46,11 @@ constexpr double SampleTolerance = 1.0e-2;
 constexpr double LightingRelativeTolerance = 1.0e-4;
 constexpr double LightingAbsoluteTolerance = 1.0e-5;
 // 결과 float4 여섯 칸(TranslucencyLightingVolumeProbe.rsf)이다.
-constexpr uint32 ResultFloats = render::TranslucencyVolumeProbeResultBytes / sizeof(float);
+constexpr uint32 ResultFloats = TranslucencyVolumeProbeResultFloats;
 constexpr uint32 InputFloats = render::TranslucencyVolumeProbeInputBytes / sizeof(float);
 
-// 표본 하나: translated 위치, voxel offset, 법선과 방향 세기다.
-struct Probe {
-    float position[3];
-    float offset[3];
-    float normal[3];
-    float intensity;
-};
-
 // inner 중심·안쪽·전이 띠·inner 밖·두 cascade 밖(clamp)·offset이다.
-constexpr Probe Probes[] = {
+constexpr TranslucencyVolumeProbePoint Probes[] = {
     {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 1.0f},
     {{150.0f, -120.0f, 60.0f}, {0.0f, 0.0f, 0.0f}, {0.6f, 0.0f, 0.8f}, 0.75f},
     {{-190.0f, 30.0f, 170.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 1.0f},
@@ -156,42 +154,57 @@ struct ProbeRun {
     float results[ProbeCount * ResultFloats] = {};
 };
 
-bool ReadProbeResults(graphics::Device& device, render::RenderHandleTable& handles,
-                      render::RenderHandle exported,
-                      float (&results)[ProbeCount * ResultFloats]) noexcept {
-    auto buffer = handles.Buffer(exported);
-    return buffer &&
-           device
-               .ReadBuffer(buffer.Value(), 0,
-                           Span<uint8>(reinterpret_cast<uint8*>(results), sizeof(results)))
-               .IsOk();
-}
-
 } // namespace
 
-Result<render::RenderHandle> AddTranslucencyVolumeProbeExport(
-    render::RenderGraph& graph, render::PipelineCache& cache, render::ShaderSet& set,
-    const render::TranslucencyLightingVolumeShaders& opened,
-    const render::TranslucencyLightingVolumeTextures& textures,
-    const render::TranslucencyLightingVolumeConstants& space) noexcept {
+bool ReadTranslucencyVolumeProbeResults(graphics::Device& device,
+                                        render::RenderHandleTable& handles,
+                                        render::RenderHandle exported,
+                                        Span<float> results) noexcept {
+    auto buffer = handles.Buffer(exported);
+    return buffer && device
+                         .ReadBuffer(buffer.Value(), 0,
+                                     Span<uint8>(reinterpret_cast<uint8*>(results.Data()),
+                                                 results.Size() * sizeof(float)))
+                         .IsOk();
+}
+
+Result<render::RenderHandle>
+AddTranslucencyVolumeProbeExport(render::RenderGraph& graph, render::PipelineCache& cache,
+                                 render::ShaderSet& set,
+                                 const render::TranslucencyLightingVolumeShaders& opened,
+                                 const render::TranslucencyLightingVolumeTextures& textures,
+                                 const render::TranslucencyLightingVolumeConstants& space,
+                                 Span<const TranslucencyVolumeProbePoint> probes) noexcept {
     using ResultType = Result<render::RenderHandle>;
-    float inputs[ProbeCount * InputFloats] = {};
-    for (uint32 index = 0; index < ProbeCount; ++index) {
-        float* input = inputs + index * InputFloats;
+    if (probes.IsEmpty()) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 count = static_cast<uint32>(probes.Size());
+    auto allocated = graph.Arena().TryNewArray<float>(usize{count} * InputFloats);
+    if (!allocated) {
+        return ResultType::Failure(allocated.Error());
+    }
+
+    const Span<float> inputs = allocated.Value();
+    for (uint32 index = 0; index < count; ++index) {
+        float* input = inputs.Data() + usize{index} * InputFloats;
         for (uint32 axis = 0; axis < 3; ++axis) {
-            input[axis] = Probes[index].position[axis];
-            input[4 + axis] = Probes[index].offset[axis];
-            input[8 + axis] = Probes[index].normal[axis];
+            input[axis] = probes[index].position[axis];
+            input[4 + axis] = probes[index].offset[axis];
+            input[8 + axis] = probes[index].normal[axis];
         }
 
-        input[11] = Probes[index].intensity;
+        input[3] = 0.0f;
+        input[7] = 0.0f;
+        input[11] = probes[index].intensity;
     }
 
     graphics::BufferDesc inputDesc;
-    inputDesc.size = sizeof(inputs);
+    inputDesc.size = inputs.Size() * sizeof(float);
     inputDesc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw;
     graphics::BufferDesc resultDesc;
-    resultDesc.size = ProbeCount * render::TranslucencyVolumeProbeResultBytes;
+    resultDesc.size = usize{count} * render::TranslucencyVolumeProbeResultBytes;
     resultDesc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite |
                        graphics::BufferUsage::Raw;
     auto inputBuffer = graph.CreateBuffer(inputDesc, "TranslucencyVolumeProbeInputs");
@@ -202,7 +215,7 @@ Result<render::RenderHandle> AddTranslucencyVolumeProbeExport(
 
     if (auto uploaded = graph.UploadBuffer(
             inputBuffer.Value(),
-            Span<const uint8>(reinterpret_cast<const uint8*>(inputs), sizeof(inputs)));
+            Span<const uint8>(reinterpret_cast<const uint8*>(inputs.Data()), inputDesc.size));
         !uploaded) {
         return ResultType::Failure(uploaded.Error());
     }
@@ -220,7 +233,7 @@ Result<render::RenderHandle> AddTranslucencyVolumeProbeExport(
     }
 
     if (auto added = render::AddTranslucencyLightingVolumeProbePass(
-            graph, cache, set, opened, textures, space, inputView.Value(), ProbeCount,
+            graph, cache, set, opened, textures, space, inputView.Value(), count,
             resultView.Value());
         !added) {
         return ResultType::Failure(added.Error());
@@ -229,22 +242,115 @@ Result<render::RenderHandle> AddTranslucencyVolumeProbeExport(
     return graph.ExportBuffer(resultBuffer.Value(), graphics::ResourceAccess::SrvCompute);
 }
 
-bool TranslucencyVolumeProbeIsZero(graphics::Device& device, render::RenderHandleTable& handles,
-                                   render::RenderHandle exported) noexcept {
-    float results[ProbeCount * ResultFloats] = {};
-    if (!ReadProbeResults(device, handles, exported, results)) {
-        return false;
-    }
+Result<void>
+MakeTranslucencyVolumeVoxelProbes(const render::TranslucencyLightingVolumeConstants& space,
+                                  int32 dim, int32 stride,
+                                  Array<TranslucencyVolumeProbePoint>& probes,
+                                  Array<TranslucencyVolumeVoxelProbe>& voxels) noexcept {
+    probes.Clear();
+    voxels.Clear();
+    const shader::ShaderFloat4* mins[render::TranslucencyLightingVolumeCascadeCount] = {
+        &space.translucencyLightingVolumeMinInner, &space.translucencyLightingVolumeMinOuter};
+    const float voxelSizes[render::TranslucencyLightingVolumeCascadeCount] = {
+        space.translucencyLightingVolumeInvSizeInner.w,
+        space.translucencyLightingVolumeInvSizeOuter.w};
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        // 표본은 그 cascade만 읽어야 한다(inner lerp 1·outer lerp 0).
+        const double wantedLerp = cascade == 0 ? 1.0 : 0.0;
+        for (int32 z = 0; z < dim; z += stride) {
+            for (int32 y = 0; y < dim; y += stride) {
+                for (int32 x = 0; x < dim; x += stride) {
+                    const float voxel = voxelSizes[cascade];
+                    TranslucencyVolumeProbePoint probe{};
+                    probe.position[0] = mins[cascade]->x + (static_cast<float>(x) + 0.5f) * voxel;
+                    probe.position[1] = mins[cascade]->y + (static_cast<float>(y) + 0.5f) * voxel;
+                    probe.position[2] = mins[cascade]->z + (static_cast<float>(z) + 0.5f) * voxel;
+                    probe.normal[2] = 1.0f;
+                    probe.intensity = 1.0f;
+                    const render::TranslucencyVolumeUvs uvs = render::ComputeTranslucencyVolumeUvs(
+                        space, Vec3d(probe.position[0], probe.position[1], probe.position[2]),
+                        Vec3d(0.0, 0.0, 0.0));
+                    if (uvs.lerpFactor != wantedLerp) {
+                        continue;
+                    }
 
-    for (uint32 index = 0; index < ProbeCount; ++index) {
-        for (uint32 slot = 2 * 4; slot < ResultFloats; ++slot) {
-            if (results[index * ResultFloats + slot] != 0.0f) {
-                return false;
+                    if (auto pushed = probes.TryPushBack(probe); !pushed) {
+                        return pushed;
+                    }
+
+                    if (auto pushed = voxels.TryPushBack(
+                            TranslucencyVolumeVoxelProbe{cascade, IntVec3(x, y, z)});
+                        !pushed) {
+                        return pushed;
+                    }
+                }
             }
         }
     }
 
-    return true;
+    return Result<void>::Success();
+}
+
+uint32 CountTranslucencyVolumeInjectMismatches(
+    Span<const float> results, Span<const TranslucencyVolumeVoxelProbe> voxels,
+    Span<const shader::ShaderFloat4> lightData,
+    const render::TranslucencyLightingVolumeInjection& injection,
+    const render::TranslucencyLightingVolumeConstants& space, bool accurateRect,
+    const char* label) noexcept {
+    // half 저장(dispatch마다 반올림 — 2⁻¹¹)·float 식 여유다(52.6절 시험 상대 4e-3).
+    constexpr double InjectRelativeTolerance = 4.0e-3;
+    constexpr double InjectAbsoluteTolerance = 1.0e-6;
+    constexpr uint32 PrintedMismatches = 4;
+    uint32 mismatches = 0;
+    for (usize index = 0; index < voxels.Size(); ++index) {
+        const TranslucencyVolumeVoxelProbe& voxel = voxels[index];
+        double expected[8] = {};
+        double magnitude[8] = {};
+        for (const render::TranslucencyLightingVolumeInjectDispatch& dispatch :
+             injection.dispatches) {
+            if (dispatch.cascade != voxel.cascade) {
+                continue;
+            }
+
+            const render::TranslucencyVolumeInjectSample sample =
+                render::TranslucencyLightingVolumeInjectVoxel(lightData, injection.entries.View(),
+                                                              dispatch, space, voxel.coord,
+                                                              accurateRect);
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                expected[channel] += Component(sample.ambient, channel);
+                expected[4 + channel] += Component(sample.directional, channel);
+                magnitude[channel] += math::Abs(Component(sample.ambient, channel));
+                magnitude[4 + channel] += math::Abs(Component(sample.directional, channel));
+            }
+        }
+
+        const float* result = results.Data() + index * ResultFloats;
+        bool ok = true;
+        for (uint32 channel = 0; channel < 8; ++channel) {
+            // ambient는 칸 2, directional은 칸 3이다(float4 단위).
+            const double value = result[(channel < 4 ? 2 * 4 : 3 * 4) + channel % 4];
+            ok = ok && math::Abs(value - expected[channel]) <=
+                           InjectAbsoluteTolerance + InjectRelativeTolerance * magnitude[channel];
+        }
+
+        if (!ok) {
+            if (mismatches < PrintedMismatches) {
+                const float* ambient = result + 2 * 4;
+                const float* directional = result + 3 * 4;
+                printf("    %s cascade %u voxel (%d, %d, %d): ambient (%.6g, %.6g, %.6g, %.6g) CPU "
+                       "(%.6g, %.6g, %.6g, %.6g), directional (%.6g, %.6g, %.6g) CPU (%.6g, %.6g, "
+                       "%.6g)\n",
+                       label, voxel.cascade, voxel.coord.x, voxel.coord.y, voxel.coord.z,
+                       ambient[0], ambient[1], ambient[2], ambient[3], expected[0], expected[1],
+                       expected[2], expected[3], directional[0], directional[1], directional[2],
+                       expected[4], expected[5], expected[6]);
+            }
+
+            ++mismatches;
+        }
+    }
+
+    return mismatches;
 }
 
 namespace {
@@ -319,9 +425,10 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
         }
 
         Check(ok, "the probed volume is made");
-        auto handle =
-            ok ? AddTranslucencyVolumeProbeExport(graph, cache, set, opened, textures, KnownSpace())
-               : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+        auto handle = ok ? AddTranslucencyVolumeProbeExport(
+                               graph, cache, set, opened, textures, KnownSpace(),
+                               Span<const TranslucencyVolumeProbePoint>(Probes, ProbeCount))
+                         : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
         Check(handle.IsOk(), "the probe pass is added");
         exported = handle ? handle.Value() : render::RenderHandle{};
         auto executed =
@@ -337,7 +444,8 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
 
     Check(device.WaitIdle().IsOk(), "the device finishes the probe graph");
     if (out.ok) {
-        out.ok = ReadProbeResults(device, handles, exported, out.results);
+        out.ok = ReadTranslucencyVolumeProbeResults(
+            device, handles, exported, Span<float>(out.results, ProbeCount * ResultFloats));
         Check(out.ok, "the probe results read back");
     }
 
@@ -364,7 +472,7 @@ void CheckKnown(const ProbeRun& run) noexcept {
     uint32 badSample = 0;
     uint32 badLighting = 0;
     for (uint32 index = 0; index < ProbeCount; ++index) {
-        const Probe& probe = Probes[index];
+        const TranslucencyVolumeProbePoint& probe = Probes[index];
         const Vec3d position(probe.position[0], probe.position[1], probe.position[2]);
         const Vec3d offset(probe.offset[0], probe.offset[1], probe.offset[2]);
         const render::TranslucencyVolumeUvs uvs =
@@ -434,6 +542,262 @@ void CheckZero(const ProbeRun& run, const char* what) noexcept {
     Check(zero, what);
 }
 
+// --- 광원 주입(52.6절 TLV2) ---
+
+// 주입 시험 볼륨: Dim 8, inner (−200)³–(200)³(voxel 50), outer (−800)³–(800)³(voxel 200)이다.
+// 카메라는 원점이라 world = translated다.
+constexpr int32 InjectDim = 8;
+constexpr double InjectInnerHalf = 200.0;
+constexpr double InjectOuterHalf = 800.0;
+// 광원 수(directional·역제곱 point·지수 point·spot·barn door rect·볼륨 밖 point)다.
+constexpr uint32 InjectLightCount = 6;
+constexpr uint32 InjectFarLight = 5;
+
+render::TranslucencyLightingVolumeConstants InjectSpace() noexcept {
+    render::TranslucencyLightingVolumeConstants space{};
+    const float invDim = 1.0f / static_cast<float>(InjectDim);
+    const float inner = static_cast<float>(InjectInnerHalf);
+    const float outer = static_cast<float>(InjectOuterHalf);
+    space.translucencyLightingVolumeMinInner = shader::ShaderFloat4{-inner, -inner, -inner, invDim};
+    space.translucencyLightingVolumeMinOuter = shader::ShaderFloat4{-outer, -outer, -outer, invDim};
+    space.translucencyLightingVolumeInvSizeInner =
+        shader::ShaderFloat4{0.5f / inner, 0.5f / inner, 0.5f / inner, 2.0f * inner * invDim};
+    space.translucencyLightingVolumeInvSizeOuter =
+        shader::ShaderFloat4{0.5f / outer, 0.5f / outer, 0.5f / outer, 2.0f * outer * invDim};
+    return space;
+}
+
+render::TranslucencyLightingVolumeBounds InjectBounds() noexcept {
+    render::TranslucencyLightingVolumeBounds bounds;
+    bounds.cascades[0].min = Vec3d(-InjectInnerHalf, -InjectInnerHalf, -InjectInnerHalf);
+    bounds.cascades[0].size =
+        Vec3d(2.0 * InjectInnerHalf, 2.0 * InjectInnerHalf, 2.0 * InjectInnerHalf);
+    bounds.cascades[1].min = Vec3d(-InjectOuterHalf, -InjectOuterHalf, -InjectOuterHalf);
+    bounds.cascades[1].size =
+        Vec3d(2.0 * InjectOuterHalf, 2.0 * InjectOuterHalf, 2.0 * InjectOuterHalf);
+    return bounds;
+}
+
+Vec3d Unit(const Vec3d& value) noexcept {
+    return value / value.Length();
+}
+
+void MakeInjectLights(render::RenderLightDesc (&lights)[InjectLightCount]) noexcept {
+    lights[0].kind = render::RenderLightKind::Directional;
+    lights[0].direction = Unit(Vec3d(0.3, -0.5, 0.81));
+    lights[0].color = Vec3d(2.0, 1.5, 1.0);
+
+    lights[1].kind = render::RenderLightKind::Point;
+    lights[1].position = Vec3d(50.0, -30.0, 20.0);
+    lights[1].attenuationRadius = 300.0;
+    lights[1].color = Vec3d(8000.0, 6000.0, 4000.0);
+
+    lights[2].kind = render::RenderLightKind::Point;
+    lights[2].position = Vec3d(-120.0, 80.0, -60.0);
+    lights[2].attenuationRadius = 250.0;
+    lights[2].falloffExponent = 4.0f;
+    lights[2].color = Vec3d(3.0, 2.0, 1.0);
+
+    // spot은 −y로 비춘다(저장 방향은 그 반대 — 광원 쪽).
+    const double cosOuter = math::Cos(math::DegreesToRadians(40.0));
+    const double cosInner = math::Cos(math::DegreesToRadians(25.0));
+    lights[3].kind = render::RenderLightKind::Spot;
+    lights[3].position = Vec3d(0.0, 150.0, 0.0);
+    lights[3].direction = Vec3d(0.0, 1.0, 0.0);
+    lights[3].attenuationRadius = 400.0;
+    lights[3].cosOuterCone = static_cast<float>(cosOuter);
+    lights[3].invCosConeDifference = static_cast<float>(1.0 / (cosInner - cosOuter));
+    lights[3].color = Vec3d(6000.0, 6000.0, 3000.0);
+
+    // rect는 (−1, −1, 1) 쪽으로 비추고 barn door 70°·10 cm다.
+    lights[4].kind = render::RenderLightKind::Rect;
+    lights[4].position = Vec3d(100.0, 100.0, -100.0);
+    lights[4].direction = Unit(Vec3d(1.0, 1.0, -1.0));
+    lights[4].tangent = Unit(Vec3d(1.0, -1.0, 0.0));
+    lights[4].attenuationRadius = 500.0;
+    lights[4].sourceRadius = 30.0f;
+    lights[4].sourceLength = 15.0f;
+    lights[4].rectBarnCosAngle = static_cast<float>(math::Cos(math::DegreesToRadians(70.0)));
+    lights[4].rectBarnLength = 10.0f;
+    lights[4].color = Vec3d(50.0, 40.0, 30.0);
+
+    lights[InjectFarLight].kind = render::RenderLightKind::Point;
+    lights[InjectFarLight].position = Vec3d(5000.0, 0.0, 0.0);
+    lights[InjectFarLight].attenuationRadius = 100.0;
+    lights[InjectFarLight].color = Vec3d(1.0, 1.0, 1.0);
+}
+
+struct InjectVariant {
+    bool batch = true;
+    bool accurateRect = true;
+    const char* label = "";
+};
+
+// 그래프 한 번: clear(Dim 8) → 주입 → voxel 중심 표본 → readback → CPU 대조다.
+void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
+               const render::TranslucencyLightingVolumeShaders& opened,
+               const InjectVariant& variant) noexcept {
+    render::RenderLightDesc lights[InjectLightCount];
+    MakeInjectLights(lights);
+    shader::ShaderFloat4 lightData[InjectLightCount * render::ForwardLightFloat4Count] = {};
+    render::TranslucencyLightingVolumeLight candidates[InjectLightCount];
+    for (uint32 index = 0; index < InjectLightCount; ++index) {
+        render::PackForwardLightData(lights[index], Vec3d(0.0, 0.0, 0.0),
+                                     lightData + index * render::ForwardLightFloat4Count, false);
+        const render::HeterogeneousVolumeLightSphere sphere =
+            render::HeterogeneousVolumeLightBoundingSphere(lights[index]);
+        candidates[index].lightIndex = index;
+        candidates[index].directional = lights[index].kind == render::RenderLightKind::Directional;
+        candidates[index].rect = lights[index].kind == render::RenderLightKind::Rect;
+        candidates[index].center = sphere.center;
+        candidates[index].radius = sphere.radius;
+    }
+
+    render::TranslucencyLightingVolumeSettings settings;
+    settings.dim = InjectDim;
+    settings.batch = variant.batch;
+    settings.accurateRectLights = variant.accurateRect;
+    render::TranslucencyLightingVolumeInjection injection(allocator);
+    Check(render::BuildTranslucencyLightingVolumeInjection(
+              InjectBounds(), settings,
+              Span<const render::TranslucencyLightingVolumeLight>(candidates, InjectLightCount),
+              injection)
+              .IsOk(),
+          "the injection entries are built");
+    // 볼륨 밖 광원은 항목이 없다. batch 켬(정확한 rect)은 cascade마다 묶음 하나 + directional,
+    // 끔은 광원마다 dispatch다.
+    bool farSkipped = true;
+    for (usize entry = 0; entry < injection.entries.Size();
+         entry += render::TranslucencyLightingVolumeInjectEntryUints) {
+        farSkipped = farSkipped && injection.entries[entry] != InjectFarLight;
+    }
+
+    Check(farSkipped, "the light outside both cascades gets no injection entry");
+    const usize expectedDispatches =
+        variant.batch && variant.accurateRect ? 2u * render::TranslucencyLightingVolumeCascadeCount
+        : variant.batch                       ? 3u * render::TranslucencyLightingVolumeCascadeCount
+                                              : 5u * render::TranslucencyLightingVolumeCascadeCount;
+    Check(injection.dispatches.Size() == expectedDispatches,
+          "the injection groups the batched lights into one dispatch per cascade");
+
+    const render::TranslucencyLightingVolumeConstants space = InjectSpace();
+    Array<TranslucencyVolumeProbePoint> probes(allocator);
+    Array<TranslucencyVolumeVoxelProbe> voxels(allocator);
+    Check(MakeTranslucencyVolumeVoxelProbes(space, InjectDim, 1, probes, voxels).IsOk() &&
+              !probes.IsEmpty(),
+          "the voxel center probes are made");
+    Array<float> results(allocator);
+    Check(results.TryResize(probes.Size() * ResultFloats).IsOk(), "the probe results fit");
+
+    render::ConstantBlock volumeBlock(
+        allocator, shader::ShaderParameterLayoutOf<render::TranslucencyLightingVolumeConstants>(),
+        render::ConstantBlockLifetime::PerFrame);
+    render::ConstantBlock viewBlock(allocator,
+                                    shader::ShaderParameterLayoutOf<render::ViewConstants>(),
+                                    render::ConstantBlockLifetime::PerFrame);
+    render::SharedConstantBindings bindings(shaders::Host().SharedConstantSlots());
+    const render::ViewConstants viewConstants{};
+    bool ok = volumeBlock.Initialize().IsOk() && viewBlock.Initialize().IsOk() &&
+              volumeBlock.SetStruct(space).IsOk() && viewBlock.SetStruct(viewConstants).IsOk() &&
+              volumeBlock.Commit(device).IsOk() && viewBlock.Commit(device).IsOk() &&
+              bindings.Bind("View", &viewBlock).IsOk() &&
+              bindings.Bind("TranslucencyLightingVolume", &volumeBlock).IsOk() &&
+              !probes.IsEmpty() && results.Size() == probes.Size() * ResultFloats;
+    Check(ok, "the injection constants are bound");
+    if (!ok) {
+        return;
+    }
+
+    render::RenderHandleTable handles(allocator);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    render::RenderHandle exported;
+    {
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = 1;
+        render::RenderGraph graph(graphDesc);
+        auto cleared =
+            render::AddTranslucencyLightingVolumeClearPass(graph, cache, set, opened, InjectDim);
+        auto data = render::UploadFloat4Buffer(
+            graph,
+            Span<const shader::ShaderFloat4>(lightData,
+                                             InjectLightCount * render::ForwardLightFloat4Count),
+            "TranslucencyVolumeInjectLights");
+        Check(cleared.IsOk() && data.IsOk(), "the cleared volume and light data are made");
+        Result<render::TranslucencyLightingVolumeTextures> injected =
+            Result<render::TranslucencyLightingVolumeTextures>::Failure(ErrorCode::InvalidArgument);
+        if (cleared && data) {
+            render::TranslucencyLightingVolumeInjectInputs inputs;
+            inputs.lightData = data.Value();
+            inputs.bindings = &bindings;
+            inputs.injection = &injection;
+            inputs.accurateRectLights = variant.accurateRect;
+            injected = render::AddTranslucencyLightingVolumeInjectPasses(
+                graph, cache, set, opened, cleared.Value(), InjectDim, inputs);
+        }
+
+        Check(injected.IsOk(), "the injection passes are added");
+        auto handle = injected
+                          ? AddTranslucencyVolumeProbeExport(graph, cache, set, opened,
+                                                             injected.Value(), space, probes.View())
+                          : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+        Check(handle.IsOk(), "the injected volume probe pass is added");
+        exported = handle ? handle.Value() : render::RenderHandle{};
+        auto executed =
+            handle ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the injection graph executes");
+        if (!executed && handle) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the injection graph");
+    if (ok) {
+        ok = ReadTranslucencyVolumeProbeResults(device, handles, exported, results.View());
+        Check(ok, "the injected probe results read back");
+    }
+
+    if (ok) {
+        const uint32 mismatches = CountTranslucencyVolumeInjectMismatches(
+            results.View(), voxels.View(),
+            Span<const shader::ShaderFloat4>(lightData,
+                                             InjectLightCount * render::ForwardLightFloat4Count),
+            injection, space, variant.accurateRect, variant.label);
+        if (mismatches != 0) {
+            printf("    %s: %u of %zu voxels differ from the CPU injection\n", variant.label,
+                   mismatches, voxels.Size());
+        }
+
+        Check(mismatches == 0, "the injected voxels equal the CPU injection reference");
+        // 지역 광원이 실제로 voxel을 바꿨는가(directional만이면 ambient 칸이 모두 같다)다.
+        bool varied = false;
+        for (usize index = 1; index < voxels.Size(); ++index) {
+            varied = varied || results[index * ResultFloats + 2 * 4] != results[2 * 4];
+        }
+
+        Check(varied, "the local lights vary the injected volume");
+    }
+
+    if (!exported.IsNull()) {
+        auto begun = handles.BeginRetire(exported);
+        if (begun) {
+            render::ReleaseRetiredResource(device, exported, begun.Value());
+            Check(device.WaitIdle().IsOk(), "the device finishes the injection cleanup");
+            Check(handles.Remove(exported).IsOk(), "the exported injection results are removed");
+        }
+    }
+
+    Check(handles.Count() == 0, "the handle table is empty after the injection graph");
+}
+
 } // namespace
 
 uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& device,
@@ -447,8 +811,10 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
     }
 
     render::TranslucencyLightingVolumeShaders opened;
-    Check(render::OpenTranslucencyLightingVolume(allocator, *set, opened).IsOk(),
-          "the clear and probe compute shaders open from the engine shader set");
+    Check(render::OpenTranslucencyLightingVolume(allocator, *set,
+                                                 shaders::Host().SharedConstantSlots(), opened)
+              .IsOk(),
+          "the clear, probe and inject compute shaders open from the engine shader set");
     if (!opened.IsOpen()) {
         return failures;
     }
@@ -473,6 +839,15 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
             if (cleared.ok) {
                 CheckZero(cleared, "the cleared volume samples and lights to zero");
             }
+        }
+
+        // 광원 주입(52.6절 TLV2): batch 켬·끔은 같은 CPU 참조와 같고(그래서 서로 같다), rect를
+        // spot으로 읽는 갈래도 본다.
+        const InjectVariant variants[] = {{true, true, "inject batched"},
+                                          {false, true, "inject unbatched"},
+                                          {true, false, "inject rect as spot"}};
+        for (const InjectVariant& variant : variants) {
+            RunInject(device, allocator, *set, opened, variant);
         }
     }
 

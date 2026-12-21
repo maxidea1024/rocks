@@ -455,6 +455,12 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeClearComputeType,
                        "TranslucencyLightingVolumeClearCompute");
 ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeProbeComputeType,
                        "TranslucencyLightingVolumeProbeCompute");
+// 반투명 조명 볼륨 광원 주입 CS(52.6절 TLV2 — Deferred만)다. 원문
+// Lighting/TranslucencyLightingVolumeInject.rsf(4³ 스레드, 버퍼 view slot 0·1 = 광원 데이터·light
+// grid, slot 2 = 주입 항목, 쓰기 텍스처 slot 0·1 = ambient·directional, 상수 slot View·
+// TranslucencyLightingVolume, root 상수 TranslucencyLightingVolumeInjectRoot).
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeInjectComputeType,
+                       "TranslucencyLightingVolumeInjectCompute");
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
 inline constexpr char SparseVolumeUploadOccupancyName[] = "sparseVolumeUploadOccupancy";
 inline constexpr char SparseVolumeUploadVoxelStartsName[] = "sparseVolumeUploadVoxelStarts";

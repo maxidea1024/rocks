@@ -41,8 +41,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
-      lightShaft_(desc.lightShaft), volumetricCloud_(desc.volumetricCloud), views_(allocator),
-      history_(allocator), heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
+      translucencyLightingVolume_(desc.translucencyLightingVolume), lightShaft_(desc.lightShaft),
+      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
+      heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), terrain_(allocator),
       capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
@@ -1303,6 +1304,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                lightGrid_, maxLightGridEntries_, result.lightGrid);
         !grid) {
         return grid;
+    }
+
+    // 반투명 조명 볼륨 주입 후보(52.6절 TLV2)다.
+    if (auto gathered = GatherTranslucencyLightingVolumeLights(
+            result.lights, result.lightGrid, scene.Lights(), result.translucencyLights);
+        !gathered) {
+        return gathered;
     }
 
     // rect source texture 슬롯(32.14.5절 RS9e2c — 칸 8 UV offset·scale, 칸 5.w 최대 mip)과 IES

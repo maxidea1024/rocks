@@ -5,7 +5,13 @@
 // SH 기저는 UE SHCommon.ush SHBasisFunction(0.282095, −0.488603·y, 0.488603·z, −0.488603·x — Condon–Shortley 위상)이다.
 // 볼륨에 쓰는 값(TLV2 주입)과 읽는 값이 UE와 같은 기저를 쓰게 Math/SphericalHarmonics.rsh(부호 없는 기저)를 쓰지 않는다.
 //
+// 상수 slot을 읽는 셰이더는 생성 헤더 TranslucencyLightingVolumeConstants.rsh를 먼저 include하고
+// TRANSLUCENCY_VOLUME_SLOT을 정의한다(그때만 TranslucencyVolumeSpaceFromSlot이 있다 — TLV2 주입 CS가 쓴다).
+//
 // 사용 예(slot을 묶은 셰이더):
+//   #include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeConstants.rsh"
+//   #define TRANSLUCENCY_VOLUME_SLOT 1
+//   #include "/Engine/Private/Lighting/TranslucencyVolumeCommon.rsh"
 //   const TranslucencyVolumeSpace space = TranslucencyVolumeSpaceFromSlot();
 //   float3 innerUv, outerUv; float lerpFactor;
 //   ComputeTranslucencyVolumeUvs(space, translatedPosition, float3(0, 0, 0), innerUv, outerUv, lerpFactor);
