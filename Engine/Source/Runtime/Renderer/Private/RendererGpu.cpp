@@ -12033,6 +12033,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // r.LocalExposure.ExposureFusion.*)다.
             post.exposureFusionTargetLuminance = ExposureFusionTargetLuminanceSetting();
             post.exposureFusionLevels = ExposureFusionLevelsSetting();
+            // 지역 노출 가시화(51.4.5절 PP1e2 — UE show flag VisualizeLocalExposure,
+            // r.LocalExposure.VisualizationMode — 사슬이 [0, 9]로 자른다)다.
+            post.visualizeLocalExposure = view.view.visualizeLocalExposure;
+            post.localExposureVisualizationMode = LocalExposureVisualizationModeSetting();
 
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;

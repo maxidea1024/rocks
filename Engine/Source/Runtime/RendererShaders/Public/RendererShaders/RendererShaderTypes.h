@@ -637,6 +637,18 @@ ROCKS_SHADER_TYPE_NAME(PostCanvasTextPixelType, "PostCanvasTextPixel");
 inline constexpr char MiniFontTextureName[] = "MiniFontTexture";
 inline constexpr char CanvasLinesName[] = "CanvasLines";
 inline constexpr char CanvasCharsName[] = "CanvasChars";
+// 지역 노출 가시화 PS(51.4.5절 PP1e2 — VisualizeLocalExposureConstants·상수 블록 LocalExposure, 읽기
+// HDRSceneColorTexture·SceneColorTexture·Exposure·LumBilateralGrid·BlurredLogLum·
+// ExposureFusionTexture·ExposuresTexture·WeightsTexture — UE 이름)와 가시화 칸 섞기
+// PS(VisualizeBufferConstants, 읽기 InputTexture)다. VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(VisualizeLocalExposurePixelType, "VisualizeLocalExposurePixel");
+ROCKS_SHADER_TYPE_NAME(VisualizeBufferPixelType, "VisualizeBufferPixel");
+inline constexpr char VisualizeHdrSceneColorName[] = "HDRSceneColorTexture";
+inline constexpr char VisualizeSceneColorName[] = "SceneColorTexture";
+inline constexpr char VisualizeExposureFusionName[] = "ExposureFusionTexture";
+inline constexpr char VisualizeExposuresName[] = "ExposuresTexture";
+inline constexpr char VisualizeWeightsName[] = "WeightsTexture";
+inline constexpr char VisualizeBufferInputName[] = "InputTexture";
 // TAA 뒤 AfterMotionBlur 합성 CS(28.4.2절 RS5c3 — PostTranslucencyComposeConstants, 읽기
 // SceneColorInput·TranslucencyColor, 쓰기 slot 0 ComposeTarget RGBA16Float)다.
 ROCKS_SHADER_TYPE_NAME(PostTranslucencyComposeComputeType, "PostTranslucencyComposeCompute");

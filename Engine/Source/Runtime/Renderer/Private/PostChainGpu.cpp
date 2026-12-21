@@ -7,12 +7,14 @@
 #include <Platform/PlatformMath.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/FullscreenPass.h>
+#include <RenderBase/PipelineStatePresets.h>
 #include <Renderer/MiniFont.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostUpscale.h>
+#include <Renderer/PostVisualizeLocalExposure.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/TemporalUpscalerAdapter.h>
@@ -48,6 +50,8 @@ TraceScopeName BloomSetupPassName("Renderer.BloomSetup");
 TraceScopeName BloomBlurPassName("Renderer.BloomBlur");
 TraceScopeName PostFxaaPassName("Renderer.PostFxaa");
 TraceScopeName PostCanvasTextPassName("Renderer.PostCanvasText");
+TraceScopeName VisualizeLocalExposurePassName("Renderer.VisualizeLocalExposure");
+TraceScopeName VisualizeBufferPassName("Renderer.VisualizeBuffer");
 TraceScopeName PostTranslucencyComposePassName("Renderer.PostTranslucencyCompose");
 // UE SharpenDiv6(sharpen ÷ 6)다.
 constexpr float PostSharpenDivisor = 6.0f;
@@ -767,6 +771,136 @@ Result<void> AddLdrStage(RenderGraph& graph, PipelineCache& cache, TraceScopeNam
     return Result<void>::Success();
 }
 
+// 지역 노출 가시화 입력이다(51.4.5절 PP1e2 — UE FVisualizeLocalExposureInputs): tone map 앞 HDR 장면 색(view
+// 사각형), tone map·FXAA 뒤 LDR(render 크기 원점 사각형), 노출, grid·blurred(없으면 빈 자리), fusion 결과·노출
+// 셋·가중(없으면 빈 2D), 방식과 상관없이 모든 칸을 채운 상수 블록이다.
+struct VisualizeLocalExposureStep {
+    GraphTexture hdr{};
+    IntVec2 hdrMin;
+    IntVec2 hdrSize;
+    IntVec2 hdrExtent;
+    GraphTexture ldr{};
+    IntVec2 renderSize;
+    GraphTexture exposure{};
+    LocalExposureReads reads;
+    GraphTexture fusion{};
+    GraphTexture exposures{};
+    GraphTexture weights{};
+    LocalExposureConstants block{};
+    float oneOverPreExposure = 1.0f;
+};
+
+// 가시화 PS 한 번이다(UE Visualize 람다 — 출력 사각형 = target). alpha는 출력 a다.
+Result<void> AddVisualizeLocalExposureDraw(RenderGraph& graph, PipelineCache& cache,
+                                           const PostChainShaders& opened,
+                                           const PostChainInputs& inputs,
+                                           const VisualizeLocalExposureStep& step,
+                                           LocalExposureVisualizationMode mode,
+                                           const PostStageTarget& target, float alpha) noexcept {
+    VisualizeLocalExposureConstants constants{};
+    constants.area = {target.min.x, target.min.y, static_cast<int32>(mode), 0};
+    constants.output = {static_cast<float>(target.size.x), static_cast<float>(target.size.y),
+                        step.oneOverPreExposure, target.display ? 1.0f : 0.0f};
+    constants.scene = {step.hdrMin.x, step.hdrMin.y, step.hdrSize.x, step.hdrSize.y};
+    constants.extents = {static_cast<float>(step.hdrExtent.x), static_cast<float>(step.hdrExtent.y),
+                         static_cast<float>(step.renderSize.x),
+                         static_cast<float>(step.renderSize.y)};
+    constants.fusion = {static_cast<float>(step.renderSize.x),
+                        static_cast<float>(step.renderSize.y), alpha, 0.0f};
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(step.hdr, graphics::ResourceAccess::SrvGraphics)
+        .Texture(step.ldr, graphics::ResourceAccess::SrvGraphics)
+        .Texture(step.exposure, graphics::ResourceAccess::SrvGraphics)
+        .Texture(step.reads.grid, graphics::ResourceAccess::SrvGraphics)
+        .Texture(step.reads.blurred, graphics::ResourceAccess::SrvGraphics)
+        .Texture(step.fusion, graphics::ResourceAccess::SrvGraphics)
+        .Texture(step.exposures, graphics::ResourceAccess::SrvGraphics)
+        .Texture(step.weights, graphics::ResourceAccess::SrvGraphics);
+    AddStageTarget(accesses, inputs, target);
+    const graphics::Viewport viewport = StageViewport(target);
+    const graphics::ScissorRect scissor = StageScissor(target);
+    const GraphTexture reads[] = {step.hdr,     step.ldr,        step.exposure,
+                                  step.reads.grid, step.reads.blurred, step.fusion,
+                                  step.exposures, step.weights};
+    const uint32 slots[] = {opened.visualizeHdrSlot,     opened.visualizeLdrSlot,
+                            opened.visualizeExposureSlot, opened.visualizeGridSlot,
+                            opened.visualizeBlurredSlot,  opened.visualizeFusionSlot,
+                            opened.visualizeExposuresSlot, opened.visualizeWeightsSlot};
+    static_assert(sizeof(reads) / sizeof(reads[0]) == sizeof(slots) / sizeof(slots[0]));
+    const uint32 blockSlot = opened.visualizeLocalExposureSlot;
+    const LocalExposureConstants block = step.block;
+    auto added = graph.AddFullscreenPass(
+        VisualizeLocalExposurePassName, GraphPassFlags::None, accesses, cache,
+        target.display ? opened.visualizeRequest : opened.visualizeLdrRequest,
+        [=](GraphPassContext& pass) noexcept {
+            graphics::CommandContext& commands = pass.Commands();
+            commands.SetViewport(viewport);
+            commands.SetScissor(scissor);
+            for (uint32 index = 0; index < sizeof(slots) / sizeof(slots[0]); ++index) {
+                commands.SetTexture(graphics::ShaderStage::Pixel, slots[index],
+                                    pass.Texture(reads[index]));
+            }
+
+            if (!commands.SetConstantData(
+                    graphics::ShaderStage::Pixel, blockSlot,
+                    Span<const uint8>(reinterpret_cast<const uint8*>(&block), sizeof(block)))) {
+                Log::Error(LogRenderer,
+                           "Renderer local exposure visualization constants could not be set; the "
+                           "pass draws with unset local exposure constants");
+            }
+
+            if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
+                Log::Error(LogRenderer,
+                           "Renderer local exposure visualization draw constants could not be set");
+            }
+        });
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+// Overview 칸 하나를 중간에 섞는다(UE AddVisualizeBufferPass 칸 그리기 — CW_RGB SourceAlpha·
+// InverseSourceAlpha, 칸 사각형 viewport).
+Result<void> AddVisualizeBufferTile(RenderGraph& graph, PipelineCache& cache,
+                                    const PostChainShaders& opened, GraphTexture tile,
+                                    IntVec2 tileTextureSize, GraphTexture output, IntVec2 tileMin,
+                                    IntVec2 tileSize) noexcept {
+    VisualizeBufferConstants constants{};
+    constants.area = {tileMin.x, tileMin.y, tileSize.x, tileSize.y};
+    constants.input = {static_cast<float>(tileTextureSize.x),
+                       static_cast<float>(tileTextureSize.y), 0.0f, 0.0f};
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(tile, graphics::ResourceAccess::SrvGraphics);
+    GraphColorTarget color;
+    color.texture = output;
+    color.load = GraphLoadAction::Load;
+    accesses.ColorTarget(color);
+    PostStageTarget target;
+    target.min = tileMin;
+    target.size = tileSize;
+    const graphics::Viewport viewport = StageViewport(target);
+    const graphics::ScissorRect scissor = StageScissor(target);
+    const uint32 slot = opened.visualizeBufferInputSlot;
+    auto added = graph.AddFullscreenPass(
+        VisualizeBufferPassName, GraphPassFlags::None, accesses, cache,
+        opened.visualizeBufferRequest, [=](GraphPassContext& pass) noexcept {
+            graphics::CommandContext& commands = pass.Commands();
+            commands.SetViewport(viewport);
+            commands.SetScissor(scissor);
+            commands.SetTexture(graphics::ShaderStage::Pixel, slot, pass.Texture(tile));
+            if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
+                Log::Error(LogRenderer, "Renderer visualize buffer tile constants could not be set");
+            }
+        });
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
@@ -914,6 +1048,71 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
             return Result<void>::Failure(slot->Error());
         }
     }
+
+    auto visualizeEntry = FindPixelEntry(shaders, VisualizeLocalExposurePixelType.hash,
+                                         "VisualizeLocalExposurePixel");
+    auto bufferEntry = FindPixelEntry(shaders, VisualizeBufferPixelType.hash, "VisualizeBufferPixel");
+    if (!visualizeEntry || !bufferEntry) {
+        return Result<void>::Failure(!visualizeEntry ? visualizeEntry.Error() : bufferEntry.Error());
+    }
+
+    auto visualizeDisplay =
+        FullscreenPipelineRequest(shaders, visualizeEntry.Value(), RendererDisplayFormat);
+    auto visualizeLdr = FullscreenPipelineRequest(shaders, visualizeEntry.Value(), PostLdrFormat);
+    auto buffer = FullscreenPipelineRequest(shaders, bufferEntry.Value(), PostLdrFormat);
+    if (!visualizeDisplay || !visualizeLdr || !buffer) {
+        Log::Error(LogRenderer, "Renderer local exposure visualization pipeline request failed");
+        return Result<void>::Failure(!visualizeDisplay ? visualizeDisplay.Error()
+                                     : !visualizeLdr   ? visualizeLdr.Error()
+                                                       : buffer.Error());
+    }
+
+    const uint32 visualizeIndex = visualizeEntry.Value();
+    const char* const visualizeType = "VisualizeLocalExposure";
+    auto visualizeHdr = FindSlot(shaders, visualizeIndex, VisualizeHdrSceneColorName, visualizeType);
+    auto visualizeScene = FindSlot(shaders, visualizeIndex, VisualizeSceneColorName, visualizeType);
+    auto visualizeExposure = FindSlot(shaders, visualizeIndex, PostExposureName, visualizeType);
+    auto visualizeGrid = FindSlot(shaders, visualizeIndex, LocalExposureGridName, visualizeType);
+    auto visualizeBlurred =
+        FindSlot(shaders, visualizeIndex, BlurredLogLuminanceName, visualizeType);
+    auto visualizeFusion =
+        FindSlot(shaders, visualizeIndex, VisualizeExposureFusionName, visualizeType);
+    auto visualizeExposures = FindSlot(shaders, visualizeIndex, VisualizeExposuresName, visualizeType);
+    auto visualizeWeights = FindSlot(shaders, visualizeIndex, VisualizeWeightsName, visualizeType);
+    auto visualizeBlock = FindBlock(shaders, visualizeIndex, LocalExposureBlockName, visualizeType);
+    auto bufferInput =
+        FindSlot(shaders, bufferEntry.Value(), VisualizeBufferInputName, "VisualizeBuffer");
+    const Result<uint32>* visualizeSlots[] = {
+        &visualizeHdr,      &visualizeScene,     &visualizeExposure, &visualizeGrid,
+        &visualizeBlurred,  &visualizeFusion,    &visualizeExposures, &visualizeWeights,
+        &visualizeBlock,    &bufferInput};
+    for (const Result<uint32>* slot : visualizeSlots) {
+        if (!*slot) {
+            return Result<void>::Failure(slot->Error());
+        }
+    }
+
+    out.visualizeRequest = visualizeDisplay.Value();
+    out.visualizeRequest.state.drawConstantBytes = sizeof(VisualizeLocalExposureConstants);
+    out.visualizeLdrRequest = visualizeLdr.Value();
+    out.visualizeLdrRequest.state.drawConstantBytes = sizeof(VisualizeLocalExposureConstants);
+    out.visualizeHdrSlot = visualizeHdr.Value();
+    out.visualizeLdrSlot = visualizeScene.Value();
+    out.visualizeExposureSlot = visualizeExposure.Value();
+    out.visualizeGridSlot = visualizeGrid.Value();
+    out.visualizeBlurredSlot = visualizeBlurred.Value();
+    out.visualizeFusionSlot = visualizeFusion.Value();
+    out.visualizeExposuresSlot = visualizeExposures.Value();
+    out.visualizeWeightsSlot = visualizeWeights.Value();
+    out.visualizeLocalExposureSlot = visualizeBlock.Value();
+    // 칸 섞기(UE TStaticBlendState<CW_RGB, BO_Add, BF_SourceAlpha, BF_InverseSourceAlpha>)다.
+    graphics::ColorTargetBlend tileBlend = AlphaBlend();
+    tileBlend.writeMask =
+        graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green | graphics::ColorWriteMask::Blue;
+    out.visualizeBufferRequest = buffer.Value();
+    SetBlend(out.visualizeBufferRequest.state, tileBlend);
+    out.visualizeBufferRequest.state.drawConstantBytes = sizeof(VisualizeBufferConstants);
+    out.visualizeBufferInputSlot = bufferInput.Value();
 
     out.canvasRequest = canvasDisplay.Value();
     out.canvasRequest.state.drawConstantBytes = sizeof(PostCanvasTextConstants);
@@ -1325,8 +1524,12 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     PostSceneChainSizes(chain.viewRectMin, chain.renderSize, chainSizes);
     // 지역 노출(51.4.3절 PP1c1): Bilateral이고 켜져 있으면 grid, blend > 0이면 blurred 휘도도
     // 만든다(UE :1367, :870 bLocalExposureBlurredLum).
-    const LocalExposureParameters local = ComputeLocalExposureParameters(
-        settings, parameters, halfSize, static_cast<double>(chain.lastAverageSceneLuminance));
+    // 지역 노출 가시화(51.4.5절 PP1e2 — UE :800)는 지역 노출을 설정과 상관없이 켠다. gamma만 사슬은
+    // 가시화하지 않는다(UE 최소 후처리 :1719).
+    const bool visualize = chain.visualizeLocalExposure && !chain.gammaOnly;
+    const LocalExposureParameters local =
+        ComputeLocalExposureParameters(settings, parameters, halfSize,
+                                       static_cast<double>(chain.lastAverageSceneLuminance), visualize);
     const bool blurredLuminance = local.enabled && local.blurredLuminanceBlend > 0.0;
     // bloom setup에 지역 노출을 곱하는가(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure)와 setup
     // pass를 거는가다(threshold가 있거나 지역 노출을 곱하면 — UE :1522–1527).
@@ -1987,7 +2190,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool upscale = outputSize.x != chain.renderSize.x || outputSize.y != chain.renderSize.y;
     // 알파 전파와 반전(46.4절 HO1): 반전은 마지막 단만 한다.
     const bool propagateAlpha = settings.propagateAlpha;
-    const PostChainStage lastStage = PostChainLastStage(fxaa, upscale);
+    const PostChainStage lastStage = PostChainLastStage(fxaa, upscale, visualize);
     const bool invertAlpha = propagateAlpha && chain.alphaInvert;
     PostStageTarget display;
     display.display = true;
@@ -1995,7 +2198,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     display.size = chain.renderSize;
     display.load = chain.clearOutput ? GraphLoadAction::Clear : GraphLoadAction::Load;
     PostStageTarget tonemapTarget = display;
-    if (fxaa || upscale) {
+    if (fxaa || upscale || visualize) {
         auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostTonemapLdr");
         if (!ldr) {
             return Result<PostChainOutputs>::Failure(ldr.Error());
@@ -2112,7 +2315,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     GraphTexture current = tonemapTarget.texture;
     if (fxaa) {
         PostStageTarget fxaaTarget = display;
-        if (upscale) {
+        if (upscale || visualize) {
             auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostFxaaLdr");
             if (!ldr) {
                 return Result<PostChainOutputs>::Failure(ldr.Error());
@@ -2136,6 +2339,163 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         current = fxaaTarget.texture;
+    }
+
+    // 지역 노출 가시화(51.4.5절 PP1e2 — UE PostProcessing.cpp:2069, PrimaryUpscale 앞).
+    if (visualize) {
+        PostStageTarget visualizeTarget = display;
+        if (upscale) {
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            visualizeTarget = ldr.Value();
+            outputs.visualizeLdr = visualizeTarget.texture;
+        }
+
+        VisualizeLocalExposureStep step;
+        step.hdr = chain.sceneColor;
+        step.hdrMin = chain.viewRectMin;
+        step.hdrSize = chain.renderSize;
+        step.hdrExtent = chain.sceneColorExtent;
+        step.ldr = current;
+        step.renderSize = chain.renderSize;
+        step.exposure = outputs.exposure;
+        step.reads = local.enabled ? localReads : emptyLocal;
+        step.oneOverPreExposure = oneOverPreExposure;
+        if (local.fusion) {
+            step.fusion = outputs.exposureFusion;
+            step.exposures = outputs.exposureFusionExposures;
+            step.weights = outputs.exposureFusionWeights;
+        } else {
+            GraphTexture* const empties[] = {&step.fusion, &step.exposures, &step.weights};
+            const char* const names[] = {"VisualizeFusionEmpty", "VisualizeExposuresEmpty",
+                                         "VisualizeWeightsEmpty"};
+            for (uint32 index = 0; index < 3; ++index) {
+                auto empty = AddEmptyTexture(graph, 1, PostBloomFormat, names[index]);
+                if (!empty) {
+                    return Result<PostChainOutputs>::Failure(empty.Error());
+                }
+
+                *empties[index] = empty.Value();
+            }
+        }
+
+        // UE는 Fusion에도 FLocalExposureParameters 전체를 넘긴다 — 방식과 상관없이 모든 칸을 채운다.
+        step.block.localExposureContrast = {static_cast<float>(local.highlightContrast),
+                                            static_cast<float>(local.shadowContrast),
+                                            static_cast<float>(local.detailStrength),
+                                            static_cast<float>(local.blurredLuminanceBlend)};
+        step.block.localExposureMiddle = {
+            static_cast<float>(local.middleGreyCompensation),
+            static_cast<float>(local.gridUvScale[0]), static_cast<float>(local.gridUvScale[1]),
+            local.fusion ? LocalExposureBlockFusion : LocalExposureBlockBilateral};
+        step.block.localExposureThreshold = {
+            static_cast<float>(local.highlightThreshold), static_cast<float>(local.shadowThreshold),
+            static_cast<float>(local.highlightThresholdRangeInverse),
+            static_cast<float>(local.shadowThresholdRangeInverse)};
+        step.block.localExposureGrid = {static_cast<uint32>(local.gridTiles.x),
+                                        static_cast<uint32>(local.gridTiles.y),
+                                        static_cast<uint32>(outputs.blurredLogLuminanceSize.x),
+                                        static_cast<uint32>(outputs.blurredLogLuminanceSize.y)};
+        step.block.localExposureHistogram = {static_cast<float>(parameters.histogramScale),
+                                             static_cast<float>(parameters.histogramBias),
+                                             static_cast<float>(parameters.luminanceMin),
+                                             exposureWeight};
+        const bool visualizeInvert =
+            invertAlpha && lastStage == PostChainStage::VisualizeLocalExposure;
+        const LocalExposureVisualizationMode mode =
+            ClampLocalExposureVisualizationMode(chain.localExposureVisualizationMode);
+        if (mode != LocalExposureVisualizationMode::Overview) {
+            if (auto pass = AddVisualizeLocalExposureDraw(graph, cache, opened, inputs, step, mode,
+                                                          visualizeTarget,
+                                                          visualizeInvert ? 0.0f : 1.0f);
+                !pass) {
+                return Result<PostChainOutputs>::Failure(pass.Error());
+            }
+        } else {
+            // Overview(UE bIsOverviewVisualize): 칸마다 ⌈render ÷ 4⌉ 텍스처에 그리고, LDR을 중간에
+            // 복사한 뒤(UE AddDrawTexturePass — 빈 canvas pass) 칸을 섞고, 이름 글자 canvas pass가
+            // 중간을 가시화 출력에 복사한다.
+            LocalExposureOverviewTile tiles[LocalExposureOverviewMaxTiles];
+            const uint32 count =
+                LocalExposureOverviewTiles(local.fusion, Span<LocalExposureOverviewTile>(tiles));
+            const IntVec2 tileTextureSize = LocalExposureOverviewTileTextureSize(chain.renderSize);
+            for (uint32 index = 0; index < count; ++index) {
+                auto tile = CreateLdrTarget(graph, tileTextureSize, "PostVisualizeLocalExposureTile");
+                if (!tile) {
+                    return Result<PostChainOutputs>::Failure(tile.Error());
+                }
+
+                PostStageTarget tileTarget = tile.Value();
+                tileTarget.load = GraphLoadAction::DontCare;
+                if (auto pass = AddVisualizeLocalExposureDraw(graph, cache, opened, inputs, step,
+                                                              tiles[index].mode, tileTarget, 1.0f);
+                    !pass) {
+                    return Result<PostChainOutputs>::Failure(pass.Error());
+                }
+
+                outputs.visualizeTiles[index] = tileTarget.texture;
+            }
+
+            outputs.visualizeTileCount = count;
+            auto font = AddMiniFontTexture(graph);
+            auto overview = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeOverview");
+            if (!font || !overview) {
+                return Result<PostChainOutputs>::Failure(!font ? font.Error() : overview.Error());
+            }
+
+            const GraphTexture overviewTexture = overview.Value().texture;
+            PostCanvasText labels;
+            PostCanvasPassInputs copy;
+            copy.input = current;
+            copy.size = chain.renderSize;
+            copy.output = overviewTexture;
+            copy.load = GraphLoadAction::DontCare;
+            copy.alphaPropagate = true;
+            copy.miniFont = font.Value();
+            if (auto pass = AddPostCanvasTextPass(graph, cache, opened, copy, labels); !pass) {
+                return Result<PostChainOutputs>::Failure(pass.Error());
+            }
+
+            const IntVec2 tileSize = VisualizeBufferTileSize(chain.renderSize);
+            if (tileSize.x > 0 && tileSize.y > 0) {
+                for (uint32 index = 0; index < count; ++index) {
+                    const int32 slot = static_cast<int32>(tiles[index].index);
+                    const IntVec2 tileMin((slot % VisualizeBufferTilesPerSide) * tileSize.x,
+                                          (slot / VisualizeBufferTilesPerSide) * tileSize.y);
+                    if (auto pass = AddVisualizeBufferTile(graph, cache, opened,
+                                                           outputs.visualizeTiles[index],
+                                                           tileTextureSize, overviewTexture,
+                                                           tileMin, tileSize);
+                        !pass) {
+                        return Result<PostChainOutputs>::Failure(pass.Error());
+                    }
+                }
+            }
+
+            outputs.visualizeOverview = overviewTexture;
+            (void)AddLocalExposureOverviewLabels(labels, chain.renderSize, local);
+            PostCanvasPassInputs labelPass;
+            labelPass.input = overviewTexture;
+            labelPass.size = chain.renderSize;
+            labelPass.output = visualizeTarget.display ? chain.outputTexture : visualizeTarget.texture;
+            labelPass.swapChain =
+                visualizeTarget.display ? chain.swapChain : graphics::SwapChainHandle{};
+            labelPass.outputMin = visualizeTarget.min;
+            labelPass.displayOutput = visualizeTarget.display;
+            labelPass.load = visualizeTarget.load;
+            labelPass.clear = chain.clear;
+            labelPass.alphaPropagate = propagateAlpha;
+            labelPass.alphaInvert = visualizeInvert;
+            labelPass.miniFont = font.Value();
+            if (auto pass = AddPostCanvasTextPass(graph, cache, opened, labelPass, labels); !pass) {
+                return Result<PostChainOutputs>::Failure(pass.Error());
+            }
+        }
+
+        current = visualizeTarget.texture;
     }
 
     if (upscale) {
@@ -2192,8 +2552,8 @@ Result<void> AddPostCanvasTextPass(RenderGraph& graph, PipelineCache& cache,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (inputs.input.IsNull() || inputs.output.IsNull() || inputs.miniFont.IsNull() ||
-        inputs.size.x <= 0 || inputs.size.y <= 0) {
+    if (inputs.input.IsNull() || (inputs.output.IsNull() && inputs.swapChain.IsNull()) ||
+        inputs.miniFont.IsNull() || inputs.size.x <= 0 || inputs.size.y <= 0) {
         Log::Error(LogRenderer, "Renderer post canvas text pass has no input, output, font or size");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -2273,11 +2633,16 @@ Result<void> AddPostCanvasTextPass(RenderGraph& graph, PipelineCache& cache,
     accesses.Texture(font, graphics::ResourceAccess::SrvGraphics);
     accesses.Texture(lineTable, graphics::ResourceAccess::SrvGraphics);
     accesses.Texture(charTable, graphics::ResourceAccess::SrvGraphics);
-    GraphColorTarget color;
-    color.texture = inputs.output;
-    color.load = inputs.load;
-    color.clear = inputs.clear;
-    accesses.ColorTarget(color);
+    if (!inputs.swapChain.IsNull()) {
+        accesses.SwapChainTarget(inputs.swapChain, inputs.load, inputs.clear);
+    } else {
+        GraphColorTarget color;
+        color.texture = inputs.output;
+        color.load = inputs.load;
+        color.clear = inputs.clear;
+        accesses.ColorTarget(color);
+    }
+
     PostStageTarget target;
     target.min = inputs.outputMin;
     target.size = inputs.size;

@@ -91,10 +91,12 @@ ROCKS_RENDERER_API IntVec2 LocalExposureGridTiles(IntVec2 size) noexcept;
 // 쓰지 않는다)다. 커브 x는 EV = log2(평균 ÷ LuminanceMax) + log2(1 ÷ 0.18)이다(UE
 // LuminanceToEV100). enabled = Bilateral && LocalExposureEnabled, fusion = Fusion &&
 // LocalExposureEnabled다. Fusion이면 커브를 곱한 대비 c를 노출 배율로 바꾼다(UE :230–237 —
-// highlight 2^−(6 − 6c), shadow 2^(6 − 6c)).
+// highlight 2^−(6 − 6c), shadow 2^(6 − 6c)). visualize가 참이면(지역 노출 가시화 — 51.4.5절 PP1e2,
+// UE PostProcessing.cpp:800 EngineShowFlags.VisualizeLocalExposure) 설정과 상관없이 켠다.
 ROCKS_RENDERER_API LocalExposureParameters
 ComputeLocalExposureParameters(const PostSettings& settings, const EyeAdaptationParameters& eye,
-                               IntVec2 gridInputSize, double lastAverageSceneLuminance) noexcept;
+                               IntVec2 gridInputSize, double lastAverageSceneLuminance,
+                               bool visualize = false) noexcept;
 
 // grid 표본 하나를 고정소수 uint로 싼다(UE PackTwoFloatToUINT32 — 위 16 bit 가중, 아래 16 bit 위치
 // × 가중, 각각 uint(max(x × 512, 0)) & 0xFFFF — 음수는 0으로 자르는 이름 있는 규칙).
@@ -150,6 +152,16 @@ struct LocalExposureTextures {
     Span<const double> blurred;
     IntVec2 blurredSize;
 };
+
+// grid 표본이다(UVW = (uv × grid UV scale, (p × 31 + 0.5) ÷ 32), p = log 휘도 × scale + bias의
+// trilinear·clamp — GPU LocalExposureSampleGrid와 같은 식). out = (Σ log 휘도, Σ 가중)이다. 지역 노출
+// 가시화 ValidLookup(51.4.5절 PP1e2)과 밑 log 휘도가 쓴다. grid 크기가 맞지 않으면 Error를 남기고
+// 거짓(out 0)이다.
+ROCKS_RENDERER_API bool SampleLocalExposureGrid(double logLuminance, double u, double v,
+                                                const LocalExposureTextures& textures,
+                                                const EyeAdaptationParameters& eye,
+                                                const LocalExposureParameters& local,
+                                                double (&out)[2]) noexcept;
 
 // 밑 log 휘도다(UE CalculateBaseLogLuminance UV판 — GPU LocalExposureApply.rsh와 같은 식): grid는
 // UVW = (uv × grid UV scale, (p × 31 + 0.5) ÷ 32), p = log 휘도 × scale + bias의 trilinear·clamp

@@ -2911,10 +2911,12 @@ void CheckFusionBlend(const FrameResult& frame, const SceneDesc& scene, Allocato
     }
 
     uint32 bad = 0;
+    double worst = 0.0;
     for (int32 y = 0; y < scene.viewHeight; ++y) {
         for (int32 x = 0; x < scene.viewWidth; ++x) {
             const double want = results.levels[0].At(x, y, 0);
             const double got = frame.fusion.At(x, y, 0);
+            worst = math::Max(worst, math::Abs(got - want));
             if (math::Abs(got - want) > FusionResultTolerance) {
                 if (bad == 0) {
                     printf("    %s texel (%d, %d): GPU %.6g CPU %.6g\n", what, x, y, got, want);
@@ -2923,6 +2925,11 @@ void CheckFusionBlend(const FrameResult& frame, const SceneDesc& scene, Allocato
                 ++bad;
             }
         }
+    }
+
+    if (bad > 0) {
+        printf("    %s: %u of %d texels outside %.6g, largest difference %.6g\n", what, bad,
+               scene.viewWidth * scene.viewHeight, FusionResultTolerance, worst);
     }
 
     Check(bad == 0, what);

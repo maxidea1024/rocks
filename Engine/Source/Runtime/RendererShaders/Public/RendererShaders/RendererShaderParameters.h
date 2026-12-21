@@ -2357,6 +2357,33 @@ struct alignas(16) PostCanvasTextConstants {
     shader::ShaderInt4 alpha;
 };
 
+// 지역 노출 가시화 PS의 그리기별 상수다(80 byte, Renderer 51.4.5절 PP1e2 — 셰이더는
+// VisualizeLocalExposure.<멤버>, UE PostProcessVisualizeLocalExposure.usf). 출력 사각형 UV가 HDR·LDR·
+// fusion 입력의 view UV다.
+ROCKS_SHADER_PARAMETERS(Name = "VisualizeLocalExposure", RootConstants)
+struct alignas(16) VisualizeLocalExposureConstants {
+    // 출력 사각형 min x·y, 방식(UE DebugMode 1–9)(나머지 0)이다.
+    shader::ShaderInt4 area;
+    // 출력 사각형 폭·높이, 1 ÷ preExposure, 선형으로 되돌림(0·1 — sRGB 표시 대상)이다.
+    shader::ShaderFloat4 output;
+    // HDR 장면 색 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 scene;
+    // HDR 장면 색 텍스처 폭·높이, LDR 입력(원점 사각형) 폭·높이다.
+    shader::ShaderFloat4 extents;
+    // fusion 텍스처(원점 사각형) 폭·높이, 출력 a(1, 마지막 단 반전이면 0)(나머지 0)다.
+    shader::ShaderFloat4 fusion;
+};
+
+// 가시화 칸 섞기 PS의 그리기별 상수다(32 byte, Renderer 51.4.5절 PP1e2 — 셰이더는
+// VisualizeBuffer.<멤버>, UE PostProcessVisualizeBuffer.usf).
+ROCKS_SHADER_PARAMETERS(Name = "VisualizeBuffer", RootConstants)
+struct alignas(16) VisualizeBufferConstants {
+    // 칸 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 area;
+    // 칸 텍스처(원점 사각형) 폭·높이(나머지 0)다.
+    shader::ShaderFloat4 input;
+};
+
 // spatial upscale PS의 그리기별 상수다(48 byte, Renderer 29.8절 RS6c·46.4절 HO1 — 셰이더는
 // PostUpscale.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostUpscale", RootConstants)

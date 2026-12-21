@@ -64,9 +64,10 @@ IntVec2 LocalExposureGridTiles(IntVec2 size) noexcept {
 LocalExposureParameters ComputeLocalExposureParameters(const PostSettings& settings,
                                                        const EyeAdaptationParameters& eye,
                                                        IntVec2 gridInputSize,
-                                                       double lastAverageSceneLuminance) noexcept {
+                                                       double lastAverageSceneLuminance,
+                                                       bool visualize) noexcept {
     LocalExposureParameters out;
-    const bool on = LocalExposureEnabled(settings);
+    const bool on = visualize || LocalExposureEnabled(settings);
     out.enabled = settings.localExposureMethod == LocalExposureMethod::Bilateral && on;
     out.fusion = settings.localExposureMethod == LocalExposureMethod::Fusion && on;
     out.middleGreyCompensation = LocalExp2(settings.localExposureMiddleGreyBias);
@@ -350,26 +351,23 @@ void LocalExposureGridCell(const LocalExposureTextures& textures, int32 x, int32
 
 } // namespace
 
-double SampleBaseLogLuminance(double logLuminance, double exposureScale, double u, double v,
-                              const LocalExposureTextures& textures,
-                              const EyeAdaptationParameters& eye,
-                              const LocalExposureParameters& local) noexcept {
+bool SampleLocalExposureGrid(double logLuminance, double u, double v,
+                             const LocalExposureTextures& textures,
+                             const EyeAdaptationParameters& eye,
+                             const LocalExposureParameters& local, double (&out)[2]) noexcept {
+    out[0] = 0.0;
+    out[1] = 0.0;
     const IntVec2 tiles = textures.gridTiles;
     const usize gridFloats =
         tiles.x > 0 && tiles.y > 0
             ? static_cast<usize>(tiles.x) * static_cast<usize>(tiles.y) * LocalExposureGridDepth * 4
             : 0;
-    const usize blurredTexels = textures.blurredSize.x > 0 && textures.blurredSize.y > 0
-                                    ? static_cast<usize>(textures.blurredSize.x) *
-                                          static_cast<usize>(textures.blurredSize.y)
-                                    : 0;
-    if (gridFloats == 0 || textures.grid.Size() < gridFloats ||
-        textures.blurred.Size() < blurredTexels) {
+    if (gridFloats == 0 || textures.grid.Size() < gridFloats) {
         Log::Error(LogRenderer,
-                   "Local exposure base luminance got a {Width}x{Height} grid with {Floats} floats "
-                   "and {Blurred} blurred values; the base is 0",
-                   tiles.x, tiles.y, textures.grid.Size(), textures.blurred.Size());
-        return 0.0;
+                   "Local exposure grid sample got a {Width}x{Height} grid with {Floats} floats; "
+                   "the sample is 0",
+                   tiles.x, tiles.y, textures.grid.Size());
+        return false;
     }
 
     const int32 depth = static_cast<int32>(LocalExposureGridDepth);
@@ -388,7 +386,6 @@ double SampleBaseLogLuminance(double logLuminance, double exposureScale, double 
         p1[axis] = LocalExposureClampTexel(static_cast<int32>(base) + 1, sizes[axis]);
     }
 
-    double sampled[2] = {0.0, 0.0};
     for (uint32 k = 0; k < 2; ++k) {
         for (uint32 j = 0; j < 2; ++j) {
             for (uint32 i = 0; i < 2; ++i) {
@@ -398,10 +395,34 @@ double SampleBaseLogLuminance(double logLuminance, double exposureScale, double 
                 const double weight = (i == 0 ? 1.0 - fraction[0] : fraction[0]) *
                                       (j == 0 ? 1.0 - fraction[1] : fraction[1]) *
                                       (k == 0 ? 1.0 - fraction[2] : fraction[2]);
-                sampled[0] += cell[0] * weight;
-                sampled[1] += cell[1] * weight;
+                out[0] += cell[0] * weight;
+                out[1] += cell[1] * weight;
             }
         }
+    }
+
+    return true;
+}
+
+double SampleBaseLogLuminance(double logLuminance, double exposureScale, double u, double v,
+                              const LocalExposureTextures& textures,
+                              const EyeAdaptationParameters& eye,
+                              const LocalExposureParameters& local) noexcept {
+    const usize blurredTexels = textures.blurredSize.x > 0 && textures.blurredSize.y > 0
+                                    ? static_cast<usize>(textures.blurredSize.x) *
+                                          static_cast<usize>(textures.blurredSize.y)
+                                    : 0;
+    if (textures.blurred.Size() < blurredTexels) {
+        Log::Error(LogRenderer,
+                   "Local exposure base luminance got {Blurred} blurred values for a "
+                   "{Width}x{Height} blurred texture; the base is 0",
+                   textures.blurred.Size(), textures.blurredSize.x, textures.blurredSize.y);
+        return 0.0;
+    }
+
+    double sampled[2];
+    if (!SampleLocalExposureGrid(logLuminance, u, v, textures, eye, local, sampled)) {
+        return 0.0;
     }
 
     double blurred = 0.0;

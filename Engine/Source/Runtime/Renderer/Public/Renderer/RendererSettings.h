@@ -80,6 +80,10 @@
 //   render.local_exposure.fusion_levels(실행 중 변경, int, 기본 16 — 쓸 때 UE처럼 uint32로 보고
 //   [1, 단 상한]으로 자른다, 음수는 단 상한): exposure fusion 지역 노출의 목표 휘도와 피라미드 단 수다(51.4.4절 PP1d — UE
 //   r.LocalExposure.ExposureFusion.TargetLuminance·NumLevels). 렌더러가 post 사슬 입력에 준다.
+// - render.local_exposure.visualization_mode(실행 중 변경, int, 기본 0 — 쓸 때 UE처럼 [0, 9]로
+//   자른다): 지역 노출 가시화 view의 방식이다(51.4.5절 PP1e2 — UE r.LocalExposure.VisualizationMode:
+//   0 Overview, 1 지역 노출, 2 threshold, 3 밑 휘도, 4 detail 휘도, 5 grid 유효, 6–9 Fusion 노출 셋·
+//   가중). 렌더러가 post 사슬 입력에 준다.
 // - render.subsurface.enable(실행 중 변경, 0·1, 기본 1)·render.subsurface.scale(실행 중 변경, 0–1,
 //   기본 1): SubsurfaceProfile 화면 공간 산란이다(32.6.13절 RS9b2b — UE r.SubsurfaceScattering·
 //   r.SSS.Scale). 호스트가 ViewDesc::subsurfaceEnable·subsurfaceScale에 준다. Deferred view만
@@ -221,6 +225,10 @@ ROCKS_RENDERER_API bool ApplyLocalExposureToBloomSetting() noexcept;
 // 준다.
 ROCKS_RENDERER_API float ExposureFusionTargetLuminanceSetting() noexcept;
 ROCKS_RENDERER_API int32 ExposureFusionLevelsSetting() noexcept;
+
+// 설정 render.local_exposure.visualization_mode 값이다(int 전체, 등록 전이면 기본값 0 — 51.4.5절
+// PP1e2). 렌더러가 PostChainInputs::localExposureVisualizationMode에 준다(사슬이 자른다).
+ROCKS_RENDERER_API int32 LocalExposureVisualizationModeSetting() noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에

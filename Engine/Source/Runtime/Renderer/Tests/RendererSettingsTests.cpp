@@ -308,6 +308,28 @@ TEST(RendererSettings_ExposureFusionDefaultsAndRange) {
     CHECK(render::ExposureFusionLevelsSetting() == -3);
 }
 
+// 지역 노출 가시화 방식은 기본 0이고 int 전체를 받는다(51.4.5절 PP1e2 — 사슬이 쓸 때 [0, 9]로
+// 자른다).
+TEST(RendererSettings_LocalExposureVisualizationModeDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::LocalExposureVisualizationModeSetting() == 0);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.local_exposure.visualization_mode", "12"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::LocalExposureVisualizationModeSetting() == 12);
+}
+
 // MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
 TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
     {

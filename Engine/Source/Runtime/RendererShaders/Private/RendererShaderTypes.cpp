@@ -138,6 +138,9 @@ constexpr char LocalExposureFusionBlendSource[] =
 constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
 constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
 constexpr char PostCanvasTextSource[] = "/Engine/Private/PostProcess/PostCanvasText.rsf";
+constexpr char VisualizeLocalExposureSource[] =
+    "/Engine/Private/PostProcess/VisualizeLocalExposure.rsf";
+constexpr char VisualizeBufferSource[] = "/Engine/Private/PostProcess/VisualizeBuffer.rsf";
 constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
 constexpr char PostTranslucencyComposeSource[] =
     "/Engine/Private/PostProcess/PostTranslucencyCompose.rsf";
@@ -2225,6 +2228,12 @@ constexpr shader::ShaderParameterLayout PostUpscaleLayouts[] = {
     shader::ShaderParameterLayoutOf<PostUpscaleConstants>()};
 constexpr shader::ShaderParameterLayout PostCanvasTextLayouts[] = {
     shader::ShaderParameterLayoutOf<PostCanvasTextConstants>()};
+// 지역 노출 가시화는 지역 노출 상수 블록(51.4.5절 PP1e2)을 같이 읽는다.
+constexpr shader::ShaderParameterLayout VisualizeLocalExposureLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeLocalExposureConstants>(),
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
+constexpr shader::ShaderParameterLayout VisualizeBufferLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeBufferConstants>()};
 constexpr shader::ShaderParameterLayout PostTemporalAALayouts[] = {
     shader::ShaderParameterLayoutOf<PostTemporalAAConstants>()};
 constexpr shader::ShaderParameterLayout PostTranslucencyComposeLayouts[] = {
@@ -2294,6 +2303,12 @@ constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
 constexpr shader::ShaderTypeDesc PostCanvasTextPixelDesc =
     MakePostChainType(PostCanvasTextPixelType, PostCanvasTextSource, "PostCanvasTextPixel",
                       shader::ShaderStagePixel, PostCanvasTextLayouts);
+constexpr shader::ShaderTypeDesc VisualizeLocalExposurePixelDesc = MakePostChainType(
+    VisualizeLocalExposurePixelType, VisualizeLocalExposureSource, "VisualizeLocalExposurePixel",
+    shader::ShaderStagePixel, VisualizeLocalExposureLayouts);
+constexpr shader::ShaderTypeDesc VisualizeBufferPixelDesc =
+    MakePostChainType(VisualizeBufferPixelType, VisualizeBufferSource, "VisualizeBufferPixel",
+                      shader::ShaderStagePixel, VisualizeBufferLayouts);
 constexpr shader::ShaderTypeDesc PostTranslucencyComposeComputeDesc = MakePostChainType(
     PostTranslucencyComposeComputeType, PostTranslucencyComposeSource,
     "PostTranslucencyComposeCompute", shader::ShaderStageCompute, PostTranslucencyComposeLayouts);
@@ -2477,6 +2492,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &PostFxaaPixelDesc,
     &PostUpscalePixelDesc,
     &PostCanvasTextPixelDesc,
+    &VisualizeLocalExposurePixelDesc,
+    &VisualizeBufferPixelDesc,
     &PostTemporalAAUpsampleComputeDesc,
     &PostTemporalAAMainComputeDesc,
     &PostTemporalAALightShaftComputeDesc,

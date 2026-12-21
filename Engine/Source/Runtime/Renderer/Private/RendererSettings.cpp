@@ -136,6 +136,15 @@ constinit CVar<int32> ExposureFusionLevelsVar =
               "r.LocalExposure.ExposureFusion.NumLevels).")
         .Range(NumericLimits<int32>::Min(), NumericLimits<int32>::Max());
 
+constinit CVar<int32> LocalExposureVisualizationModeVar =
+    cvar::Var("render.local_exposure.visualization_mode", 0)
+        .Help("Local exposure visualization mode when the view visualizes local exposure: 0 "
+              "overview, 1 local exposure, 2 thresholds, 3 base luminance, 4 detail luminance, 5 "
+              "valid bilateral grid lookup, 6 fusion base exposure, 7 fusion shadows exposure, 8 "
+              "fusion highlights exposure, 9 fusion weights; clamped to 0 through 9 (UE "
+              "r.LocalExposure.VisualizationMode).")
+        .Range(NumericLimits<int32>::Min(), NumericLimits<int32>::Max());
+
 constinit CVar<int32> SubsurfaceHalfResVar =
     cvar::Var("render.subsurface.half_res", 1)
         .Help("Screen space subsurface scattering at half resolution (1) or full resolution (0) "
@@ -1521,6 +1530,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::ApplyLocalExposureToBloomVar,
         renderer_settings_detail::ExposureFusionTargetLuminanceVar,
         renderer_settings_detail::ExposureFusionLevelsVar,
+        renderer_settings_detail::LocalExposureVisualizationModeVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
         renderer_settings_detail::SubsurfaceSubpixelThresholdVar,
         renderer_settings_detail::SubsurfaceSampleSetVar,
@@ -2081,6 +2091,10 @@ float ExposureFusionTargetLuminanceSetting() noexcept {
 
 int32 ExposureFusionLevelsSetting() noexcept {
     return renderer_settings_detail::ExposureFusionLevelsVar.Get();
+}
+
+int32 LocalExposureVisualizationModeSetting() noexcept {
+    return renderer_settings_detail::LocalExposureVisualizationModeVar.Get();
 }
 
 bool SubsurfaceHalfResSetting() noexcept {
