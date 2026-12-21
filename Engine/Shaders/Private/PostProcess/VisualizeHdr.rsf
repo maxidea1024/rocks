@@ -133,20 +133,20 @@ void VisualizeHdrPrintSignedFloat(int2 pixelPos, inout float3 outColor, float3 f
     }
 }
 
-// UE 계 숫자: 1000 미만 xxx.yyy, 999999 미만 정수 여섯 자리, 그 밖 열 자리. 다음 글자 자리 밀림을 돌려준다.
+// UE 계 숫자: 1000 미만 xxx.yyy, 999999 미만 정수 여섯 자리, 그 밖 열 자리. 다음 글자 자리 밀림을 돌려준다
+// (FXC가 중간 return을 초기화 안 된 값으로 보므로 return은 하나다).
 int VisualizeHdrPrintReadout(int2 pixelPos, inout float3 outColor, float3 fontColor, int2 leftTop, float number) {
+    int advance = VisualizeHdrReadoutAdvance;
     if (number < VisualizeHdrPrintFloatLimit) {
         PrintFloat(pixelPos, outColor, fontColor, leftTop, number);
-        return VisualizeHdrReadoutAdvance;
-    }
-
-    if (number < VisualizeHdrPrintLargeLimit) {
+    } else if (number < VisualizeHdrPrintLargeLimit) {
         PrintFloatNoFractionLarge(pixelPos, outColor, fontColor, leftTop, number);
-        return VisualizeHdrReadoutAdvance;
+    } else {
+        PrintFloatNoFractionDigits(pixelPos, outColor, fontColor, leftTop, number, VisualizeHdrPrintWideDigits);
+        advance = VisualizeHdrReadoutWideAdvance;
     }
 
-    PrintFloatNoFractionDigits(pixelPos, outColor, fontColor, leftTop, number, VisualizeHdrPrintWideDigits);
-    return VisualizeHdrReadoutWideAdvance;
+    return advance;
 }
 
 // illuminance 계 r·g·b 숫자(UE — 999999 이상은 NumberColor).
