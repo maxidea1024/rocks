@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 51. 후처리 catalog 설계(2026-12-21, 개정 520–525)
+## 51. 후처리 catalog 설계(2026-12-21, 개정 520–526)
 
 계획 26장 후처리 catalog의 렌더러 쪽 구현 설계다. 11장의 `PostChain` 자리와 29장 RS6(노출·bloom·tone map·FXAA·TAA·spatial upscale) 위에 UE 5.8 `FPostProcessSettings`의 나머지 항목과 그 pass를 옮긴다. 순서는 사용자 확정(2026-12-15)대로 지역 노출 → DOF → motion blur → 렌즈 플레어·렌즈/필름 효과 → bloom 확장·HDR 출력 → PostProcess Volume·후처리 머티리얼이다.
 
@@ -19,7 +19,7 @@
 | PP1b1 | 스펙·코드 | `e48998e4b` | 빌드·단위 시험(PostBloom·RendererShaders_), self-test post chain(half-res·장면 사슬·threshold 프레임) 형식 넷, 리뷰 |
 | PP1b2 | 스펙·코드 | `3b59c37f1` | 빌드·단위 시험(PostExposure `Renderer_PostExposureBasic*`·PostProcessView·RendererShaders_ 개수 14), self-test post chain 프레임 8·9(Basic) 형식 넷, 리뷰 |
 | PP1b3 | 스펙(개정 525)만 | — | 코드 전부: `PostSettings` 두 칸, `RendererGpu` mask 찾기, `PostHistogram.rsf`·`BasicEyeAdaptation.rsf` mask 가중, `EyeAdaptationCommon.rsh` 커브 LUT 보간, 노출 상수 96 byte(root constant 상한 확인), CPU 참조(`MeterMaskWeight`·`BakeExposureCurveLut`·`ExposureCurveFactor`·`EyeAdaptationStep` 곱 인자), 단위 시험, self-test mask·커브 프레임 |
-| PP1c–PP1f, PP2–PP6 | 시작 전 | — | 51.4.3절부터 차례로 |
+| PP1c–PP1f, PP2–PP6 | 시작 전 | — | 51.4.3절부터 차례로(PP1e·PP1f 범위는 개정 526 UE 문서 대조로 넓혔다) |
 
 - **빌드·시험 방법.** 빌드는 PP1a–PP1b2(가능하면 PP1b3까지)를 한 번에 한다. 단위 시험 filter: PostExposure, PostCurve, RenderView, RendererSettings, PostBloom, RendererShaders_, TangentCurve, Curves, PostProcessView. self-test는 d3d12 먼저, 다음 d3d11·opengl-es·vulkan-software(동시에 돌리지 않는다). 엔진 셰이더를 다시 cook한다(새 셰이더 `BasicEyeAdaptation.rsf`, include `EyeAdaptationCommon.rsh`).
 - **아직 확인하지 않은 위험.** `BloomDownsampleConstants` 80 byte·`BasicEyeAdaptationConstants` 80 byte의 root constant 배치(생성 헤더), `BasicEyeAdaptation.rsf`의 groupshared XOR 축소가 GLES·WARP에서 결정적인지, PP1b1에서 threshold bloom 값이 half 반올림만큼 바뀐 기준 영상.
@@ -129,6 +129,7 @@ UE 기준: `R/PostProcess/PostProcessEyeAdaptation.cpp`(파라미터 `:593–772
 #### 51.4.5 PP1e — 노출 가시화
 
 - **보기 모드.** `ViewMode::VisualizeHdr`(UE Visualize HDR — `R/PostProcess/PostProcessVisualizeHDR.cpp`: histogram 막대·노출 곡선·값 글자)와 `ViewMode::VisualizeLocalExposure`(`R/PostProcess/PostProcessVisualizeLocalExposure.cpp`, `S/PostProcessVisualizeLocalExposure.usf`)를 RN6에 더한다. UE와 같이 tone map 뒤 자리다.
+- **Visualize HDR 내용(UE 문서·`PostProcessVisualizeHDR.cpp`).** histogram 차트(양 끝 = histogram log 최소·최대, 목표 EV100 파란 선·실제 보라 선·보정 뒤 최종 흰 선), 노출·커브 값 목록(평균 EV100, 보정(설정)·보정(커브)·보정(전체)), 초점 점의 NIT·LUX 값이다. histogram 디버그 가시화 `r.EyeAdaptation.VisualizeDebugType` 1(`PostProcessEyeAdaptation.cpp:95` — histogram 범위 아래 픽셀 빨강·위 파랑)은 CVar `render.eye_adaptation.visualize_debug_type`으로 같은 보기 모드 안에 넣는다.
 - **글자.** UE는 canvas 글자로 값을 쓴다. 렌더러에는 글자 그리기가 없으므로 PP1e 상세(착수 전)에서 RS13 단순 요소에 글자 요소를 더하는 방법을 정한다.
 
 #### 51.4.6 PP1f — 노출 나머지 UE 항목
@@ -140,6 +141,11 @@ PP1a–e 뒤에 옮긴다(상세는 착수 전 이 절에 더한다).
 - illuminance 노출(`r.AutoExposure.IgnoreMaterials*` — `:143–198`, `PostProcessing.cpp:1382`): 머티리얼 반사율을 뺀 조도로 histogram을 만든다(GBuffer·Forward+ 보조 출력 필요 — 그 입력 계약은 착수 때 정한다).
 - 고정 노출 `ExposureSettings.bFixed`·`FixedEV100`(UE `.cpp:641–648` — 에디터 viewport 노출 고정, `ViewDesc` 설정).
 - `r.EyeAdaptation.ExposureCompensationCurveLUT` 0의 CPU 경로(UE `GetAutoExposureCompensationFromCurve` — `lastAverageSceneLuminance` 사용).
+- 휘도 범위 확장 끔(UE 프로젝트 설정 `r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange` — `.cpp:339` `IsExtendLuminanceRangeEnabled`): RS6a는 켬(EV100 의미)으로 고정했다. 끔이면 `LuminanceMax`가 렌즈 감쇠와 무관하게 1이고(`.cpp:378–388`), 최소·최대 밝기가 휘도(cd/m²) 그대로, histogram 범위가 log2 휘도다(`.cpp:610–611, 659–668`). CVar `render.auto_exposure.extend_default_luminance_range`(bool, 기본 참 — 지금 결과 불변)와 끔 갈래 CPU 참조를 더한다.
+- `r.EyeAdaptation.ExponentialTransitionDistance`(`.cpp:88` — 지금은 상수 `ExposureExponentialTransitionDistance` 1.5)를 CVar `render.eye_adaptation.exponential_transition_distance`로 바꾼다(기본 1.5, 음수 거부).
+- 편집기 viewport 노출 덮어쓰기 UI(UE 보기 모드 메뉴의 "게임 설정"·"자동" 체크와 EV100 슬라이더 → `FExposureSettings`): 위 고정 노출 항목의 편집기 쪽이다. Editor viewport 보기 메뉴(RN6)에 넣고 `ViewDesc` 고정 노출 칸으로 넘긴다.
+- `r.Mobile.EyeAdaptation`(`R/PostProcess/PostProcessMobile.cpp:30`)은 UE 모바일 렌더러 전용이다. Rocks는 GLES도 데스크톱 사슬을 쓰고 모바일 렌더러가 없으므로 이 장에서는 대응이 없다 — 모바일 렌더러 단계가 생기면 그 단계 스펙이 받는다(빼는 것이 아니라 자리를 옮긴다). `r.EyeAdaptationQuality`는 위 첫 항목이다.
+- **UE 문서 대조(개정 526 — "Auto Exposure" 문서, `dev.epicgames.com/documentation/unreal-engine/auto-exposure-in-unreal-engine`).** 미터링 방식 셋(Histogram·Manual = RS6a, Basic = PP1b2), 수동 식·물리 카메라 노출(RS6a), 노출 보정(RS6a), 보정 커브·metering mask(PP1b3 — 문서도 histogram·Basic 둘 다 mask를 쓴다고 한다), 속도·지수 전환 거리(RS6a, CVar는 위), 휘도 범위 확장(위), 사전 노출(PP1a — UE 프로젝트 설정 `r.UsePreExposure`는 Rocks `PreExposureMode`), 지역 노출 설정 전체(PP1c·PP1d — threshold·threshold 세기 포함), 가시화 HDR·지역 노출·histogram 디버그(PP1e), 편집기 viewport 덮어쓰기(위), 모바일(위). 문서에만 있고 이 장에 자리가 없는 항목은 없다.
 
 ### 51.5 PP2 — DOF(범위)
 
@@ -177,6 +183,7 @@ PP1a–e 뒤에 옮긴다(상세는 착수 전 이 절에 더한다).
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 526 | 2026-12-21 | UE "Auto Exposure" 문서 대조: PP1f에 휘도 범위 확장 끔·지수 전환 거리 CVar·편집기 viewport 노출 덮어쓰기 UI·`r.Mobile.EyeAdaptation` 자리, PP1e에 Visualize HDR 내용과 histogram 디버그 가시화. 빠진 항목 없음. |
 | 525 | 2026-12-21 | PP1b3 구현 규칙: `autoExposureMeterMask`·`autoExposureBiasCurve` 설정(World 칸은 PP6), mask 찾기·가중 UV(histogram quad·Basic texel), 보정 커브 LUT 매 프레임 업로드·CS 보간, 노출 상수 96 byte, 수동 노출은 커브 무시. |
 | 524 | 2026-12-21 | PP1b2 구현 규칙: log 휘도 알파를 사슬 단 1 축소에 합침(`BloomDownsampleConstants` 80 byte), `BasicEyeAdaptationCompute`·`EyeAdaptationCommon.rsh`, Basic `LuminanceMin` 0.0001, Basic 평균 지역 노출은 PP1c, 알 수 없는 노출 방식 거부, World Basic 대응. |
 | 523 | 2026-12-21 | PP1b 나눔(PP1b1·b2·b3)과 PP1b1 구현 규칙(축소 CS 갈래 셋·알파·RGBA16Float·PostHalfResolutionSize·threshold 순서). 11.2절 표에 PC5a, 29.3·29.7절에 바뀐 입력을 적었다. |
