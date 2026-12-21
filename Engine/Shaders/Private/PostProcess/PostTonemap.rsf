@@ -3,7 +3,8 @@
 // SceneColor를 Load하고(sharpen이 있으면 이웃 넷으로 UE USE_SHARPEN 식) 선형 = max(장면 + bloom, 0) × (1 ÷ preExposure ×
 // 노출 × vignette)를 CombinedLut(로그 인코딩 32³)로 표시 색에 옮긴다. 상수 블록 LocalExposure가 켜져 있으면 지역 노출
 // LE(51.4.3절 PP1c2 — UE LOCAL_EXPOSURE_MODE_BILATERAL, LumBilateralGrid·BlurredLogLum)를 sharpen 전 장면 색으로 정해
-// 장면 항에만 곱하고(선형 = max(장면 × LE + bloom, 0) × …) sharpen HDR 가장자리 배율에도 곱한다. 양자화 dither는 sRGB 부호화 값에 UE 삼각 grain ÷ 255를
+// 장면 항에만 곱하고(선형 = max(장면 × LE + bloom, 0) × …) sharpen HDR 가장자리 배율에도 곱한다. Fusion(51.4.4절 PP1d — UE
+// LOCAL_EXPOSURE_MODE_FUSION)이면 LE = 역 tone map(min(ExposureFusion, 1)) ÷ 노출 휘도다. 양자화 dither는 sRGB 부호화 값에 UE 삼각 grain ÷ 255를
 // 더한다. 출력은 LDR 중간(RGBA8Unorm)이면 부호화 값, 표시 대상(sRGB view)이면 선형 값이다. 알파는 1이고, 알파 전파
 // (Renderer 46.4절 HO1 — UE FLAG_ALPHA_CHANNEL)면 장면 색 a(마지막 단이고 반전이면 1 − a)다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -11,6 +12,7 @@
 #include "/Engine/Private/Color/TransferFunctions.rsh"
 #include "/Engine/Private/PostProcess/PostCommon.rsh"
 #include "/Engine/Private/PostProcess/LocalExposureApply.rsh"
+#include "/Engine/Private/PostProcess/LocalExposureFusionCommon.rsh"
 
 Texture2D<float4> SceneColor;
 Texture2D<float4> Exposure;
@@ -18,6 +20,7 @@ Texture3D<float4> CombinedLut;
 Texture2D<float4> Bloom;
 Texture3D<float4> LumBilateralGrid;
 Texture2D<float4> BlurredLogLum;
+Texture2D<float4> ExposureFusion;
 
 // UE GrainFromUV 해시 상수다.
 static const float PostGrainRowScale = 543.31;
@@ -87,6 +90,12 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
     if (LocalExposureEnabled()) {
         localExposure = LocalExposureAt(scene * PostTonemap.outputScale.w, exposure, exposureTexel.w, viewUv,
                                         LumBilateralGrid, BlurredLogLum);
+    } else if (LocalExposureFusionEnabled()) {
+        // UE는 픽셀 중심 UV를 같은 크기 fusion 사각형으로 옮겨 bilinear로 표본한다 — texel 중심이라 Load와 같다.
+        const float fusion = ExposureFusion.Load(int3(local, 0)).x;
+        const float3 exposed = scene * (PostTonemap.outputScale.w * exposure);
+        const float luminance = max(dot(exposed, localExposureHistogram.www), localExposureHistogram.z);
+        localExposure = ExposureFusionLocalExposure(luminance, fusion);
     }
 
     if (PostTonemap.finish.x > 0.0) {

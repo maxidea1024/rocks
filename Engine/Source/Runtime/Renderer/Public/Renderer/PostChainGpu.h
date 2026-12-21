@@ -12,6 +12,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PostBloom.h>
+#include <Renderer/PostLocalExposure.h>
 #include <Renderer/Upscaler.h>
 
 // 후처리 사슬(PostChain)의 그래프 쪽이다(Docs/Design/Renderer 29장 RS6a–d). view 하나의
@@ -98,6 +99,17 @@ struct PostChainShaders {
     uint32 bloomGridSlot = 0;
     uint32 bloomBlurredSlot = 0;
     uint32 bloomLocalExposureSlot = 0;
+    // exposure fusion(51.4.4절 PP1d): setup CS와 장면 색·노출 읽기 slot, 섞기 CS와 노출·가중·굵은
+    // 노출·굵은 결과 읽기 slot, tone map PS의 ExposureFusion 읽기 slot이다.
+    graphics::PipelineHandle fusionSetup;
+    uint32 fusionSetupSceneSlot = 0;
+    uint32 fusionSetupExposureSlot = 0;
+    graphics::PipelineHandle fusionBlend;
+    uint32 fusionBlendExposuresSlot = 0;
+    uint32 fusionBlendWeightsSlot = 0;
+    uint32 fusionBlendCoarserSlot = 0;
+    uint32 fusionBlendPreviousSlot = 0;
+    uint32 tonemapFusionSlot = 0;
     GraphicsPipelineRequest tonemapRequest;
     // 같은 셰이더의 LDR 중간(PostLdrFormat) 출력이다.
     GraphicsPipelineRequest tonemapLdrRequest;
@@ -179,6 +191,11 @@ struct PostChainInputs {
     // render.bloom.apply_local_exposure로 채운다, UE 기본 참). 참이고 grid가 있으면 threshold가
     // 없어도 setup pass를 건다.
     bool applyLocalExposureToBloom = true;
+    // exposure fusion 목표 휘도와 피라미드 단 수(51.4.4절 PP1d — 렌더러가 CVar
+    // render.local_exposure.fusion_target_luminance·fusion_levels로 채운다)다. 단 수는 사슬이
+    // [1, 단 상한]으로 자른다(UE).
+    float exposureFusionTargetLuminance = DefaultExposureFusionTargetLuminance;
+    int32 exposureFusionLevels = DefaultExposureFusionLevels;
     // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
     // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
     // 다르면 spatial upscale, 29.8절)다.
@@ -264,6 +281,13 @@ struct PostChainOutputs {
     // 크기다.
     GraphTexture blurredLogLuminance;
     IntVec2 blurredLogLuminanceSize;
+    // exposure fusion(51.4.4절 PP1d — UE FExposureFusionData): setup 노출 셋·정규화 가중(단 0,
+    // PostBloomFormat rgb, renderSize 원점 사각형), 결과(단 0 x)와 단 수다. Fusion이 아니면
+    // null·0이다.
+    GraphTexture exposureFusionExposures;
+    GraphTexture exposureFusionWeights;
+    GraphTexture exposureFusion;
+    uint32 exposureFusionLevels = 0;
     // 노출 readback 판(PostExposureReadbackFormat ExposureReadbackWidth × 1 —
     // inputs.exposureReadback이 거짓이면 null)이다. 호출자가 export해 다음 프레임에 장치
     // readback으로 요청한다.

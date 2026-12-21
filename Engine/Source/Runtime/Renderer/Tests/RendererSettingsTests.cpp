@@ -282,6 +282,32 @@ TEST(RendererSettings_ApplyLocalExposureToBloomDefaultsAndRange) {
     CHECK(render::ApplyLocalExposureToBloomSetting());
 }
 
+// exposure fusion 목표 휘도·단 수는 기본 0.5·16이고 int 전체를 받는다(51.4.4절 PP1d — UE는 쓸 때
+// 자른다).
+TEST(RendererSettings_ExposureFusionDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::ExposureFusionTargetLuminanceSetting() == 0.5f);
+        CHECK(render::ExposureFusionLevelsSetting() == 16);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.local_exposure.fusion_target_luminance", "0.4"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.local_exposure.fusion_levels", "-3"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::ExposureFusionTargetLuminanceSetting() == 0.4f);
+    CHECK(render::ExposureFusionLevelsSetting() == -3);
+}
+
 // MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
 TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
     {

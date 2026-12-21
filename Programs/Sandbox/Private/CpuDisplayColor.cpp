@@ -289,6 +289,43 @@ void FilmicDisplayLinear(const double (&linear)[3], const render::TonemapConstan
     }
 }
 
+void FilmToneMapAP1(const double (&colorAP1)[3], const render::TonemapConstants& constants,
+                    double (&tone)[3]) noexcept {
+    const Color3 out = FilmToneMap(Color3{{colorAP1[0], colorAP1[1], colorAP1[2]}}, constants);
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        tone[channel] = out.c[channel];
+    }
+}
+
+void FilmToneMapInverseSrgb(const double (&tone)[3], double (&linear)[3]) noexcept {
+    constexpr double InverseMinimum = 1e-10;
+    const Matrix3 srgbToAP1 = Multiply(XyzToAP1, Multiply(D65ToD60, SrgbToXyz));
+    const Matrix3 ap1ToSrgb = Multiply(XyzToSrgb, Multiply(D60ToD65, AP1ToXyz));
+    Color3 working =
+        Apply(srgbToAP1, Color3{{Clamp01(tone[0]), Clamp01(tone[1]), Clamp01(tone[2])}});
+    for (double& channel : working.c) {
+        channel = fmax(channel, 0.0);
+    }
+
+    working = LerpScalar(Dot(working, AP1ToY), working, 1.0 / 0.93);
+    Color3 color{};
+    for (int index = 0; index < 3; ++index) {
+        const double w = working.c[index];
+        const double toe =
+            0.374816 * pow(0.9 / fmax(fmin(w, 0.8), InverseMinimum) - 1.0, -0.588729);
+        const double shoulder = 0.227986 * pow(1.56 / (1.04 - w) - 1.0, 1.02046);
+        double t = Clamp01((w - 0.35) / (0.45 - 0.35));
+        t = (3.0 - 2.0 * t) * t * t;
+        color.c[index] = toe + (shoulder - toe) * t;
+    }
+
+    color = LerpScalar(Dot(color, AP1ToY), color, 1.0 / 0.96);
+    const Color3 out = Apply(ap1ToSrgb, color);
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        linear[channel] = fmax(out.c[channel], 0.0);
+    }
+}
+
 DisplayPixel ExpectedTonemapPixel(const float (&scene)[3],
                                   const render::TonemapConstants& constants) noexcept {
     const Color3 display = FilmicDisplayColor(

@@ -409,10 +409,29 @@ struct LocalExposureReference {
     }
 
     // 장면 색(÷ preExposure, 회색 rgb 셋 — 채널별 값) 하나의 지역 노출이다. u·v는 view UV다.
+    // fusion이 있으면 PostTonemap.rsf Fusion 식이다(51.4.4절 PP1d — 역 tone map(min(F, 1)²) ÷ 노출
+    // 휘도, F는 view 픽셀의 GPU fusion 결과).
     double At(const double (&color)[3], double exposure, double u, double v) const noexcept {
+        if (fusion != nullptr) {
+            const double luminance = math::Max((color[0] + color[1] + color[2]) *
+                                                   render::ExposureLuminanceWeight * exposure,
+                                               eye.luminanceMin);
+            const int32 x =
+                ClampIndex(static_cast<int32>(math::Floor(u * fusion->width)), fusion->width - 1);
+            const int32 y =
+                ClampIndex(static_cast<int32>(math::Floor(v * fusion->height)), fusion->height - 1);
+            const double tone = math::Min(fusion->At(x, y, 0), 1.0);
+            const double squared[3] = {tone * tone, tone * tone, tone * tone};
+            double linear[3];
+            FilmToneMapInverseSrgb(squared, linear);
+            return linear[0] / luminance;
+        }
+
         return render::LocalExposureAt(color, exposure, compensation, u, v, textures, eye, local);
     }
 
+    // exposure fusion 결과(view 크기, x — null이면 bilateral 식)다.
+    const Image* fusion = nullptr;
     render::EyeAdaptationParameters eye;
     render::LocalExposureParameters local;
     render::LocalExposureTextures textures;
@@ -743,7 +762,8 @@ struct FrameResult {
         : display(allocator), bloom(allocator),
           sceneChain{Image(allocator), Image(allocator), Image(allocator),
                      Image(allocator), Image(allocator), Image(allocator)},
-          lastAlpha(allocator), grid(allocator), blurred(allocator) {
+          lastAlpha(allocator), grid(allocator), blurred(allocator), fusionExposures(allocator),
+          fusionWeights(allocator), fusion(allocator) {
     }
 
     bool ok = false;
@@ -769,6 +789,12 @@ struct FrameResult {
     // 노출 readback 판 값(요청한 프레임만 — boardRead)이다.
     render::ExposureReadbackValues board;
     bool boardRead = false;
+    // exposure fusion 단 0 노출 셋·정규화 가중(rgb)과 결과(x), 단 수다(51.4.4절 PP1d — Fusion이
+    // 아니면 크기 0·0).
+    Image fusionExposures;
+    Image fusionWeights;
+    Image fusion;
+    uint32 fusionLevels = 0;
 };
 
 struct Rig {
@@ -787,6 +813,9 @@ struct Rig {
     Array<render::RenderHandle> removals;
     render::RenderHandle previousExposure;
     uint64 frame = 0;
+    // exposure fusion 단 수·목표 휘도 입력이다(51.4.4절 PP1d — 렌더러 CVar 자리).
+    int32 fusionLevels = render::DefaultExposureFusionLevels;
+    float fusionTarget = render::DefaultExposureFusionTargetLuminance;
 
     void Retire(render::RenderHandle handle) noexcept {
         if (handle.IsNull()) {
@@ -966,6 +995,7 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     render::RenderHandle gridHandle;
     render::RenderHandle blurredHandle;
     render::RenderHandle boardHandle;
+    render::RenderHandle fusionHandles[3] = {};
     IntVec2 chainSizes[render::PostSceneChainStageCount] = {};
     uint32 rows = 0;
     IntVec2 bloomSize;
@@ -1001,6 +1031,8 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         inputs.lastAverageSceneLuminance = lastAverageSceneLuminance;
         inputs.exposureReadback = exposureReadback;
         inputs.applyLocalExposureToBloom = applyLocalBloom;
+        inputs.exposureFusionLevels = rig.fusionLevels;
+        inputs.exposureFusionTargetLuminance = rig.fusionTarget;
         inputs.outputTexture = output ? output.Value() : render::GraphTexture{};
         inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
         if (!rig.previousExposure.IsNull()) {
@@ -1058,6 +1090,22 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
                 graph.ExportTexture(optional[index], graphics::ResourceAccess::SrvCompute);
             exported = exported && handle;
             *optionalHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        // exposure fusion(51.4.4절 PP1d): 단 0 노출·가중과 결과다(Fusion일 때만).
+        result.fusionLevels = chain.Value().exposureFusionLevels;
+        const render::GraphTexture fusionTextures[] = {chain.Value().exposureFusionExposures,
+                                                       chain.Value().exposureFusionWeights,
+                                                       chain.Value().exposureFusion};
+        for (usize index = 0; index < 3; ++index) {
+            if (fusionTextures[index].IsNull()) {
+                continue;
+            }
+
+            auto handle =
+                graph.ExportTexture(fusionTextures[index], graphics::ResourceAccess::SrvCompute);
+            exported = exported && handle;
+            fusionHandles[index] = handle ? handle.Value() : render::RenderHandle{};
         }
 
         // 장면 사슬(단 0은 half-res 장면 색 — 사슬이 없어도 있으면 읽는다).
@@ -1172,6 +1220,16 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         Check(result.boardRead, "the exposure readback board reads back");
     }
 
+    Image* fusionImages[3] = {&result.fusionExposures, &result.fusionWeights, &result.fusion};
+    for (usize index = 0; index < 3; ++index) {
+        (void)fusionImages[index]->Reset(0, 0);
+        if (result.ok && !fusionHandles[index].IsNull()) {
+            result.ok = ReadBloom(rig, fusionHandles[index],
+                                  IntVec2(scene.viewWidth, scene.viewHeight), *fusionImages[index]);
+            Check(result.ok, "the exposure fusion textures read back");
+        }
+    }
+
     (void)result.bloom.Reset(0, 0);
     if (result.ok && !bloomHandle.IsNull()) {
         result.ok = ReadBloom(rig, bloomHandle, bloomSize, result.bloom);
@@ -1213,6 +1271,10 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     rig.Retire(gridHandle);
     rig.Retire(blurredHandle);
     rig.Retire(boardHandle);
+    for (const render::RenderHandle handle : fusionHandles) {
+        rig.Retire(handle);
+    }
+
     rig.Retire(rig.previousExposure);
     rig.previousExposure = exposureHandle;
 }
@@ -2642,6 +2704,191 @@ void CheckBlurredLogLuminance(const FrameResult& frame, const render::PostSettin
     Check(bad == 0, what);
 }
 
+// exposure fusion 시험 값이다(51.4.4절 PP1d): 프레임 18a 단 수·목표 휘도, 창 장면(320 × 200)의 단
+// 수, setup 허용(half 두 ulp + 2⁻¹⁴ — float tone map·half 저장), 결과 허용(절대 2⁻⁸ — 단마다
+// half 저장이 쌓인다)이다.
+constexpr int32 WindowFusionLevels = 3;
+constexpr float WindowFusionTarget = 0.4f;
+constexpr uint32 WindowFusionMipCount = 8;
+constexpr double FusionSetupUlps = 2.0;
+constexpr double FusionSetupAbsoluteTolerance = 1.0 / 16384.0;
+constexpr double FusionResultTolerance = 1.0 / 256.0;
+// half 정규 수 최소값(2⁻¹⁴)과 가수 bit 수다.
+constexpr double HalfMinNormal = 1.0 / 16384.0;
+constexpr double HalfMantissaBits = 10.0;
+
+double HalfUlp(double value) noexcept {
+    const double magnitude = math::Max(math::Abs(value), HalfMinNormal);
+    return platform::PlatformMath::Pow(2.0, math::Floor(platform::PlatformMath::Log2(magnitude)) -
+                                                HalfMantissaBits);
+}
+
+bool FusionSetupNear(double actual, double expected) noexcept {
+    return math::Abs(actual - expected) <=
+           FusionSetupUlps * HalfUlp(expected) + FusionSetupAbsoluteTolerance;
+}
+
+render::TonemapConstants FusionFilm(const render::PostSettings& settings) noexcept {
+    render::TonemapConstants constants;
+    constants.film = {settings.filmSlope, settings.filmToe, settings.filmShoulder,
+                      settings.filmBlackClip};
+    constants.filmWhite = {settings.filmWhiteClip, 0.0f, 0.0f, 0.0f};
+    return constants;
+}
+
+// UE ExposureFusionTonemap: sqrt(FilmToneMap(휘도 회색).r)이다.
+double FusionTonemap(double luminance, const render::TonemapConstants& film) noexcept {
+    const double grey[3] = {luminance, luminance, luminance};
+    double tone[3];
+    FilmToneMapAP1(grey, film, tone);
+    return platform::PlatformMath::Sqrt(tone[0]);
+}
+
+// GPU setup = CPU(장면 texel × GPU 노출 ÷ preExposure → 노출 셋 tone map·정규화 가중 — 51.4.4절
+// PP1d)다.
+void CheckFusionSetup(const FrameResult& frame, const SceneDesc& scene, double scale,
+                      const render::PostSettings& settings, double target,
+                      const char* what) noexcept {
+    if (frame.fusionExposures.width != scene.viewWidth ||
+        frame.fusionExposures.height != scene.viewHeight ||
+        frame.fusionWeights.width != scene.viewWidth ||
+        frame.fusionWeights.height != scene.viewHeight) {
+        printf("    %s: GPU %dx%d CPU %dx%d\n", what, frame.fusionExposures.width,
+               frame.fusionExposures.height, scene.viewWidth, scene.viewHeight);
+        Check(false, what);
+        return;
+    }
+
+    const render::EyeAdaptationParameters eye = render::ComputeEyeAdaptationParameters(settings);
+    const render::LocalExposureParameters local = WindowLocal(frame, settings, eye, 0.0f);
+    const render::TonemapConstants film = FusionFilm(settings);
+    const double factors[3] = {1.0, local.highlightContrast, local.shadowContrast};
+    uint32 bad = 0;
+    for (int32 y = 0; y < scene.viewHeight; ++y) {
+        for (int32 x = 0; x < scene.viewWidth; ++x) {
+            const double color = SceneTexel(scene, scene.viewMinX + x, scene.viewMinY + y, scale) /
+                                 PreExposure * frame.exposure[0];
+            const double luminance = math::Max(color, eye.luminanceMin);
+            double tonemapped[3];
+            double weights[3];
+            double sum = 0.0;
+            for (uint32 index = 0; index < 3; ++index) {
+                tonemapped[index] = FusionTonemap(luminance * factors[index], film);
+                weights[index] = render::ExposureFusionWeight(tonemapped[index], target);
+                sum += weights[index];
+            }
+
+            for (uint32 index = 0; index < 3; ++index) {
+                const double gotExposure = frame.fusionExposures.At(x, y, index);
+                const double gotWeight = frame.fusionWeights.At(x, y, index);
+                const double wantWeight = weights[index] / sum;
+                if (!FusionSetupNear(gotExposure, tonemapped[index]) ||
+                    !FusionSetupNear(gotWeight, wantWeight)) {
+                    if (bad == 0) {
+                        printf("    %s texel (%d, %d) exposure %u: GPU %.6g/%.6g CPU %.6g/%.6g\n",
+                               what, x, y, index, gotExposure, gotWeight, tonemapped[index],
+                               wantWeight);
+                    }
+
+                    ++bad;
+                }
+            }
+        }
+    }
+
+    Check(bad == 0, what);
+}
+
+// exposure fusion 단 영상 묶음이다(창 장면 단 수까지).
+struct FusionPyramid {
+    explicit FusionPyramid(Allocator& allocator) noexcept
+        : levels{Image(allocator), Image(allocator), Image(allocator), Image(allocator),
+                 Image(allocator), Image(allocator), Image(allocator), Image(allocator)} {
+    }
+
+    Image levels[WindowFusionMipCount];
+};
+
+// GPU 결과 = CPU Laplacian 섞기(GPU 단 0 노출·가중에서 고품질 넷 축소로 피라미드 — half 저장,
+// 굵은 단부터 안쪽 경계 clamp bilinear — 51.4.4절 PP1d)다.
+void CheckFusionBlend(const FrameResult& frame, const SceneDesc& scene, Allocator& allocator,
+                      const char* what) noexcept {
+    const uint32 count = frame.fusionLevels;
+    IntVec2 sizes[WindowFusionMipCount];
+    FusionPyramid exposures(allocator);
+    FusionPyramid weights(allocator);
+    FusionPyramid results(allocator);
+    bool built = count > 0 && count <= WindowFusionMipCount &&
+                 render::ExposureFusionChainSizes(IntVec2(scene.viewMinX, scene.viewMinY),
+                                                  IntVec2(scene.viewWidth, scene.viewHeight), count,
+                                                  Span<IntVec2>(sizes, WindowFusionMipCount)) &&
+                 frame.fusion.width == scene.viewWidth && frame.fusion.height == scene.viewHeight &&
+                 exposures.levels[0].CopyFrom(frame.fusionExposures) &&
+                 weights.levels[0].CopyFrom(frame.fusionWeights);
+    for (uint32 stage = 1; built && stage < count; ++stage) {
+        FusionPyramid* pyramids[2] = {&exposures, &weights};
+        for (FusionPyramid* pyramid : pyramids) {
+            Image& target = pyramid->levels[stage];
+            built = built && target.Reset(sizes[stage].x, sizes[stage].y);
+            if (built) {
+                DownsampleStage(pyramid->levels[stage - 1], 0, 0, sizes[stage - 1].x,
+                                sizes[stage - 1].y, false, target);
+            }
+        }
+    }
+
+    for (uint32 index = count; built && index > 0; --index) {
+        const uint32 stage = index - 1;
+        const bool laplacian = stage + 1 < count;
+        Image& result = results.levels[stage];
+        built = result.Reset(sizes[stage].x, sizes[stage].y);
+        for (int32 y = 0; built && y < sizes[stage].y; ++y) {
+            for (int32 x = 0; x < sizes[stage].x; ++x) {
+                const double u = (x + 0.5) / sizes[stage].x;
+                const double v = (y + 0.5) / sizes[stage].y;
+                double sum = 0.0;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    sum += weights.levels[stage].At(x, y, channel);
+                }
+
+                double value = laplacian ? SampleClamped(results.levels[stage + 1], u, v, 0) : 0.0;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    double exposure = exposures.levels[stage].At(x, y, channel);
+                    if (laplacian) {
+                        exposure -= SampleClamped(exposures.levels[stage + 1], u, v, channel);
+                    }
+
+                    value += exposure * weights.levels[stage].At(x, y, channel) / sum;
+                }
+
+                result.At(x, y, 0) = RoundHalf(math::Max(value, 0.0));
+            }
+        }
+    }
+
+    Check(built, "the CPU exposure fusion pyramid is built");
+    if (!built) {
+        return;
+    }
+
+    uint32 bad = 0;
+    for (int32 y = 0; y < scene.viewHeight; ++y) {
+        for (int32 x = 0; x < scene.viewWidth; ++x) {
+            const double want = results.levels[0].At(x, y, 0);
+            const double got = frame.fusion.At(x, y, 0);
+            if (math::Abs(got - want) > FusionResultTolerance) {
+                if (bad == 0) {
+                    printf("    %s texel (%d, %d): GPU %.6g CPU %.6g\n", what, x, y, got, want);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    Check(bad == 0, what);
+}
+
 // readback 판 = 노출 텍스처·평균 지역 노출 텍스처(bit 동일 — 51.4.3절 PP1c1)다.
 void CheckReadbackBoard(const FrameResult& frame, const char* what) noexcept {
     bool same = frame.boardRead && platform::BitCast<uint32>(frame.board.averageLocalExposure) ==
@@ -3132,18 +3379,73 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                                      "Gaussian");
         }
 
-        // 프레임 18·19: Fusion(PP1d 전 — 꺼짐)과 지역 노출 끔은 grid 없음·평균 지역 노출 1.
+        // 프레임 18·18a: Fusion(51.4.4절 PP1d) — 기본(단 16 → 8, 목표 0.5)과 단 3·목표 0.4. setup =
+        // CPU(GPU 노출로), 결과 = CPU 피라미드(GPU 단 0 노출·가중으로), grid 없음·평균 지역 노출 1,
+        // bloom은 지역 노출 없는 CPU, 표시 = CPU(LE는 GPU fusion 결과로).
         render::PostSettings windowFusion = window;
         windowFusion.localExposureMethod = render::LocalExposureMethod::Fusion;
-        const render::PostSettings windowOff = PlainSettings();
-        const render::PostSettings* offCases[] = {&windowFusion, &windowOff};
-        for (const render::PostSettings* off : offCases) {
-            RunFrame(rig, WindowScene, 1.0, *off, ShortFrame, true, current);
-            if (current.ok) {
-                Check(current.gridTiles.x == 0 && current.blurred.width == 0 &&
-                          current.averageLocalExposure == 1.0f,
-                      "local exposure off or Fusion has no grid and average local exposure 1");
+        struct FusionCase {
+            int32 levels;
+            float target;
+            uint32 mipCount;
+            const char* name;
+        };
+        const FusionCase fusionCases[] = {
+            {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
+             WindowFusionMipCount, "default"},
+            {WindowFusionLevels, WindowFusionTarget, static_cast<uint32>(WindowFusionLevels),
+             "levels 3 target 0.4"}};
+        for (const FusionCase& fusionCase : fusionCases) {
+            rig.fusionLevels = fusionCase.levels;
+            rig.fusionTarget = fusionCase.target;
+            RunFrame(rig, WindowScene, 1.0, windowFusion, ShortFrame, true, current);
+            if (!current.ok) {
+                continue;
             }
+
+            printf("    exposure fusion %s: levels %u\n", fusionCase.name, current.fusionLevels);
+            Check(current.fusionLevels == fusionCase.mipCount,
+                  "the exposure fusion pyramid has the clamped level count");
+            Check(current.gridTiles.x == 0 && current.blurred.width == 0 &&
+                      current.averageLocalExposure == 1.0f,
+                  "Fusion has no bilateral grid and average local exposure 1");
+            CheckFusionSetup(current, WindowScene, 1.0, windowFusion,
+                             static_cast<double>(fusionCase.target),
+                             "the exposure fusion setup equals the CPU exposures and weights");
+            CheckFusionBlend(current, WindowScene, allocator,
+                             "the exposure fusion blend equals the CPU Laplacian pyramid");
+            CheckBloom(current, WindowScene, 1.0, windowFusion, allocator, bloom,
+                       "Fusion bloom equals the plain CPU bloom");
+            LocalExposureReference reference(allocator);
+            reference.eye = render::ComputeEyeAdaptationParameters(windowFusion);
+            reference.fusion = &current.fusion;
+            CheckDisplay(lut, current, WindowScene, 1.0, windowFusion, &bloom,
+                         "the exposure fusion display equals the CPU tone map", &reference);
+            // 창 안 한 픽셀의 LE가 1이 아니다(Fusion이 실제로 압축한다).
+            const int32 probeX = WindowMinX + (WindowStepX - WindowMinX) / 2;
+            const int32 probeY = (WindowMinY + WindowMaxY) / 2;
+            const double gray = SceneTexel(WindowScene, probeX, probeY, 1.0) / PreExposure;
+            const double color[3] = {gray, gray, gray};
+            const double probe =
+                reference.At(color, current.exposure[0],
+                             (probeX - WindowScene.viewMinX + 0.5) / WindowScene.viewWidth,
+                             (probeY - WindowScene.viewMinY + 0.5) / WindowScene.viewHeight);
+            printf("    exposure fusion %s: window local exposure %g\n", fusionCase.name, probe);
+            Check(!NearRelative(probe, 1.0, ExposureTolerance),
+                  "exposure fusion changes the window local exposure");
+        }
+
+        rig.fusionLevels = render::DefaultExposureFusionLevels;
+        rig.fusionTarget = render::DefaultExposureFusionTargetLuminance;
+
+        // 프레임 19: 지역 노출 끔은 grid·fusion 없음·평균 지역 노출 1.
+        const render::PostSettings windowOff = PlainSettings();
+        RunFrame(rig, WindowScene, 1.0, windowOff, ShortFrame, true, current);
+        if (current.ok) {
+            Check(current.gridTiles.x == 0 && current.blurred.width == 0 &&
+                      current.fusionLevels == 0 && current.fusion.width == 0 &&
+                      current.averageLocalExposure == 1.0f,
+                  "local exposure off has no grid, no fusion and average local exposure 1");
         }
 
         // 마무리 단(29.8절 RS6c) — 수동 노출·bloom·vignette 끔, Edges 장면.

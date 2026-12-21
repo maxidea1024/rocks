@@ -2431,7 +2431,8 @@ ROCKS_SHADER_PARAMETERS(Name = "LocalExposure")
 struct alignas(16) LocalExposureConstants {
     // highlight·shadow 대비(커브 곱), detail 배율, blurred 섞는 비다.
     shader::ShaderFloat4 localExposureContrast;
-    // middle grey 보정, grid UV scale x·y, 켬(0·1)이다.
+    // middle grey 보정, grid UV scale x·y, 방식(0 끔·1 Bilateral·2 Fusion — 51.4.4절 PP1d, UE
+    // LOCAL_EXPOSURE_MODE)이다.
     shader::ShaderFloat4 localExposureMiddle;
     // highlight·shadow threshold, highlight·shadow 역 범위(max(1 − 세기, 0))다.
     shader::ShaderFloat4 localExposureThreshold;
@@ -2464,6 +2465,30 @@ struct alignas(16) LocalExposureLogLuminanceConstants {
     shader::ShaderFloat4 histogram;
     // 노출 휘도 가중 rgb(나머지 0)다.
     shader::ShaderFloat4 weights;
+};
+
+// exposure fusion setup CS의 dispatch별 상수다(64 byte, Renderer 51.4.4절 PP1d — 셰이더는
+// LocalExposureFusionSetup.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "LocalExposureFusionSetup", RootConstants)
+struct alignas(16) LocalExposureFusionSetupConstants {
+    // 장면 색 사각형 min x·y, 크기 폭·높이다(출력은 원점 사각형 같은 크기).
+    shader::ShaderInt4 rect;
+    // film slope, toe, shoulder, blackClip이다.
+    shader::ShaderFloat4 film;
+    // film whiteClip, 목표 휘도(CVar), highlight·shadow 노출 배율이다.
+    shader::ShaderFloat4 fusion;
+    // 노출 휘도 가중, LuminanceMin, 1 ÷ preExposure, 0이다.
+    shader::ShaderFloat4 luminance;
+};
+
+// exposure fusion 섞기 CS의 dispatch별 상수다(32 byte, Renderer 51.4.4절 PP1d — 셰이더는
+// LocalExposureFusionBlend.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "LocalExposureFusionBlend", RootConstants)
+struct alignas(16) LocalExposureFusionBlendConstants {
+    // 단 폭·높이, 굵은 단 폭·높이(가장 굵은 단이면 0)다.
+    shader::ShaderUint4 size;
+    // Laplacian(0·1 — 굵은 단이 있으면 1, UE LAPLACIAN)이다(나머지 0).
+    shader::ShaderUint4 control;
 };
 
 // deferred decal 그리기마다의 상수다(Renderer 30.5절 개정 136 — UE FDeferredDecalVS·PS 파라미터,

@@ -604,6 +604,18 @@ inline constexpr char LocalExposureBlockName[] = "LocalExposure";
 // tone map PS·bloom 축소 CS의 지역 노출 읽기 자리(51.4.3절 PP1c2 — UE 이름)다.
 inline constexpr char LocalExposureGridName[] = "LumBilateralGrid";
 inline constexpr char BlurredLogLuminanceName[] = "BlurredLogLum";
+// exposure fusion(51.4.4절 PP1d): setup CS(LocalExposureFusionSetupConstants, 읽기 SceneColor·
+// Exposure, 쓰기 slot 0 FusionExposures·slot 1 FusionWeights RGBA16Float)와 섞기
+// CS(LocalExposureFusionBlendConstants, 읽기 FusionExposures·FusionWeights·CoarserExposures·
+// PrevResult, 쓰기 slot 0 FusionResult RGBA16Float)다. tone map PS는 ExposureFusion을 더 읽는다.
+ROCKS_SHADER_TYPE_NAME(LocalExposureFusionSetupComputeType, "LocalExposureFusionSetupCompute");
+ROCKS_SHADER_TYPE_NAME(LocalExposureFusionBlendComputeType, "LocalExposureFusionBlendCompute");
+inline constexpr char FusionExposuresName[] = "FusionExposures";
+inline constexpr char FusionWeightsName[] = "FusionWeights";
+inline constexpr char FusionCoarserExposuresName[] = "CoarserExposures";
+inline constexpr char FusionPrevResultName[] = "PrevResult";
+inline constexpr char FusionResultName[] = "FusionResult";
+inline constexpr char ExposureFusionName[] = "ExposureFusion";
 // bloom(29.7절 RS6b): 축소 CS(BloomDownsampleConstants, 읽기 BloomInput·Exposure, 쓰기 slot 0
 // BloomTarget RGBA16Float), blur CS(BloomBlurConstants, 읽기 BloomFilter·BloomAdditive, 쓰기 slot 0
 // BloomTarget). tone map PS는 Bloom을 더 읽는다.

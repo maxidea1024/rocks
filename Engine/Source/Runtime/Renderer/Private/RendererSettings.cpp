@@ -5,6 +5,7 @@
 #include <Config/CVarGroup.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/PostLocalExposure.h>
 #include <Renderer/TerrainSharedGeometry.h>
 #include <Shared/GpuSceneLayout.h>
 
@@ -121,6 +122,19 @@ constinit CVar<int32> ApplyLocalExposureToBloomVar =
         .Help("Apply the bilateral local exposure to the bloom setup as well (1) or bloom the "
               "scene color without it (0) (UE r.Bloom.ApplyLocalExposure).")
         .Range(0, 1);
+
+constinit CVar<float> ExposureFusionTargetLuminanceVar =
+    cvar::Var("render.local_exposure.fusion_target_luminance", DefaultExposureFusionTargetLuminance)
+        .Help("Target tone mapped luminance that weighs the exposures of exposure fusion local "
+              "exposure (UE r.LocalExposure.ExposureFusion.TargetLuminance).")
+        .Range(NumericLimits<float>::Lowest(), NumericLimits<float>::Max());
+
+constinit CVar<int32> ExposureFusionLevelsVar =
+    cvar::Var("render.local_exposure.fusion_levels", DefaultExposureFusionLevels)
+        .Help("Number of Laplacian pyramid levels of exposure fusion local exposure; clamped to 1 "
+              "through the levels the scene color size allows (UE "
+              "r.LocalExposure.ExposureFusion.NumLevels).")
+        .Range(NumericLimits<int32>::Min(), NumericLimits<int32>::Max());
 
 constinit CVar<int32> SubsurfaceHalfResVar =
     cvar::Var("render.subsurface.half_res", 1)
@@ -1505,6 +1519,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
         renderer_settings_detail::PreExposureOverrideVar,
         renderer_settings_detail::ApplyLocalExposureToBloomVar,
+        renderer_settings_detail::ExposureFusionTargetLuminanceVar,
+        renderer_settings_detail::ExposureFusionLevelsVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
         renderer_settings_detail::SubsurfaceSubpixelThresholdVar,
         renderer_settings_detail::SubsurfaceSampleSetVar,
@@ -2057,6 +2073,14 @@ float PreExposureOverrideSetting() noexcept {
 
 bool ApplyLocalExposureToBloomSetting() noexcept {
     return renderer_settings_detail::ApplyLocalExposureToBloomVar.Get() != 0;
+}
+
+float ExposureFusionTargetLuminanceSetting() noexcept {
+    return renderer_settings_detail::ExposureFusionTargetLuminanceVar.Get();
+}
+
+int32 ExposureFusionLevelsSetting() noexcept {
+    return renderer_settings_detail::ExposureFusionLevelsVar.Get();
 }
 
 bool SubsurfaceHalfResSetting() noexcept {

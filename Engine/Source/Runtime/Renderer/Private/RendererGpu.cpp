@@ -538,9 +538,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       lastFrameShadowCacheModes_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
       sparseVolumeTextureGpu_(allocator), sparseVolumeTextureUpdates_(allocator),
       outputTargetsWritten_(allocator), temporalUpscalerRetired_(allocator),
-      editorPickResults_(allocator), editorPickAnswered_(allocator),
-      localExposureFusionReported_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
-      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      editorPickResults_(allocator), editorPickAnswered_(allocator), preintegratedGf_(allocator),
+      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
@@ -12030,34 +12029,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     : 0.0f;
             // bloom setup의 지역 노출 적용(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure)이다.
             post.applyLocalExposureToBloom = ApplyLocalExposureToBloomSetting();
-            // Fusion 지역 노출은 PP1d 전까지 끈다(사슬은 Bilateral만 만든다 — view마다 Warning 한
-            // 번).
-            // view가 Fusion을 그만두면 표지를 지워 다음에 다시 알린다(PP1c1 리뷰 S3 — 목록이 Fusion
-            // view 수로 묶인다).
-            const bool fusion = view.view.post.localExposureMethod == LocalExposureMethod::Fusion &&
-                                LocalExposureEnabled(view.view.post);
-            if (!fusion) {
-                for (usize index = localExposureFusionReported_.Size(); index > 0; --index) {
-                    if (localExposureFusionReported_[index - 1] == view.view.id) {
-                        (void)localExposureFusionReported_.TryRemoveAt(index - 1);
-                    }
-                }
-            }
-
-            if (fusion) {
-                bool reported = false;
-                for (const ViewId& id : localExposureFusionReported_) {
-                    reported = reported || id == view.view.id;
-                }
-
-                if (!reported && localExposureFusionReported_.TryPushBack(view.view.id)) {
-                    Log::Warning(
-                        LogRenderer,
-                        "Local exposure method Fusion of view {Index} is not supported yet; "
-                        "local exposure is off for the view",
-                        view.view.id.slot.index);
-                }
-            }
+            // exposure fusion 목표 휘도·단 수(51.4.4절 PP1d — UE
+            // r.LocalExposure.ExposureFusion.*)다.
+            post.exposureFusionTargetLuminance = ExposureFusionTargetLuminanceSetting();
+            post.exposureFusionLevels = ExposureFusionLevelsSetting();
 
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;

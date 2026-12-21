@@ -40,12 +40,26 @@ inline constexpr double LocalExposureAverageMinWeight = 0.0001;
 inline constexpr double LocalExposureGridMinWeight = 0.001;
 // blurred log 휘도의 입력 장면 사슬 단(0부터 — 1/32, UE BlurredLumMip 4)이다.
 inline constexpr uint32 LocalExposureBlurredStage = 4;
+// exposure fusion(51.4.4절 PP1d): 대비 → 노출 배율 지수 끝값(UE FMath::Lerp(6, 0, c)), 가중
+// Gaussian 폭(UE ExposureWeight Sigma), CVar 기본값(UE r.LocalExposure.ExposureFusion.*)과 단 수
+// 상한(int32 크기의 ⌊log2⌋ + 1)이다.
+inline constexpr double ExposureFusionContrastStops = 6.0;
+inline constexpr double ExposureFusionWeightSigma = 0.2;
+inline constexpr float DefaultExposureFusionTargetLuminance = 0.5f;
+inline constexpr int32 DefaultExposureFusionLevels = 16;
+inline constexpr uint32 ExposureFusionMaxLevels = 32;
+// 지역 노출 상수 블록 방식 값이다(localExposureMiddle.w — 51.4.4절 PP1d, UE LOCAL_EXPOSURE_MODE:
+// 0 끔).
+inline constexpr float LocalExposureBlockBilateral = 1.0f;
+inline constexpr float LocalExposureBlockFusion = 2.0f;
 
 // view 하나의 지역 노출 파라미터다(UE FLocalExposureParameters + 역 범위 둘 + grid 타일 수).
 struct LocalExposureParameters {
     // Bilateral이고 LocalExposureEnabled면 참이다(그때만 grid·blurred를 만든다).
     bool enabled = false;
-    // 대비 배율(커브를 곱한 값)과 detail 배율이다.
+    // Fusion이고 LocalExposureEnabled면 참이다(51.4.4절 PP1d — 그때 대비 둘은 노출 배율이다).
+    bool fusion = false;
+    // 대비 배율(커브를 곱한 값 — Fusion이면 노출 배율 2^∓(6 − 6c))과 detail 배율이다.
     double highlightContrast = 1.0;
     double shadowContrast = 1.0;
     double detailStrength = 1.0;
@@ -75,7 +89,9 @@ ROCKS_RENDERER_API IntVec2 LocalExposureGridTiles(IntVec2 size) noexcept;
 // 파라미터를 만든다(UE GetLocalExposureParameters). gridInputSize는 grid 입력(half-res 장면 색)
 // 크기, lastAverageSceneLuminance는 view 이력의 직전 평균 장면 휘도(PP1a — 0 이하면 대비 커브를
 // 쓰지 않는다)다. 커브 x는 EV = log2(평균 ÷ LuminanceMax) + log2(1 ÷ 0.18)이다(UE
-// LuminanceToEV100). enabled = Bilateral && LocalExposureEnabled다(Fusion은 PP1d 전까지 거짓).
+// LuminanceToEV100). enabled = Bilateral && LocalExposureEnabled, fusion = Fusion &&
+// LocalExposureEnabled다. Fusion이면 커브를 곱한 대비 c를 노출 배율로 바꾼다(UE :230–237 —
+// highlight 2^−(6 − 6c), shadow 2^(6 − 6c)).
 ROCKS_RENDERER_API LocalExposureParameters
 ComputeLocalExposureParameters(const PostSettings& settings, const EyeAdaptationParameters& eye,
                                IntVec2 gridInputSize, double lastAverageSceneLuminance) noexcept;
@@ -154,6 +170,20 @@ ROCKS_RENDERER_API double LocalExposureAt(const double (&color)[3], double expos
                                           const LocalExposureTextures& textures,
                                           const EyeAdaptationParameters& eye,
                                           const LocalExposureParameters& local) noexcept;
+
+// exposure fusion 피라미드 단 수다(UE AddLocalExposureFusionPass — clamp(levels, 1,
+// ⌊log2(min(extent))⌋
+// + 1), extent는 장면 색 텍스처 크기). extent가 비면 0이다.
+//   ExposureFusionMipCount(IntVec2(320, 200), 16) == 8
+ROCKS_RENDERER_API uint32 ExposureFusionMipCount(IntVec2 extent, int32 levels) noexcept;
+
+// exposure fusion 단 크기다: 단 0 = renderSize, 단 i = UE GetDownscaledViewport(min ÷ 2, max =
+// ⌈max ÷ 2⌉, 크기 ≥ 1). out 앞 count개를 채운다. count가 out보다 크거나 크기가 비면 거짓이다.
+ROCKS_RENDERER_API bool ExposureFusionChainSizes(IntVec2 viewRectMin, IntVec2 renderSize,
+                                                 uint32 count, Span<IntVec2> out) noexcept;
+
+// exposure fusion 가중이다(UE ExposureWeight — exp2(−(value − target)² ÷ (2 × 0.2²))).
+ROCKS_RENDERER_API double ExposureFusionWeight(double value, double target) noexcept;
 
 // mirror 주소의 texel 번호다(D3D mirror — 주기 2N으로 접어 m < N이면 m, 아니면 2N − 1 − m). size가
 // 0 이하면 0이다. GPU PostCommon.rsh PostMirrorIndex와 같다.

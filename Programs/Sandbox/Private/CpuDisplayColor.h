@@ -25,6 +25,15 @@ int EncodeSrgb8(double linear) noexcept;
 void FilmicDisplayLinear(const double (&linear)[3], const render::TonemapConstants& constants,
                          double (&display)[3]) noexcept;
 
+// UE FilmToneMap이다(입력 AP1, 출력 AP1 0 이상 — film 칸만 쓴다). exposure fusion CPU 참조(Renderer
+// 51.4.4절 PP1d)가 회색 (L, L, L)로 부른다.
+void FilmToneMapAP1(const double (&colorAP1)[3], const render::TonemapConstants& constants,
+                    double (&tone)[3]) noexcept;
+
+// UE FilmToneMapInverse다(입력 표시 값 sRGB — saturate, 출력 선형 sRGB 0 이상, min(w, 0.8)은 1e-10
+// 아래로 내리지 않는다 — FilmicToneCurve.rsh RocksFilmToneMapInverse와 같은 식).
+void FilmToneMapInverseSrgb(const double (&tone)[3], double (&linear)[3]) noexcept;
+
 // 장면 색(선형 HDR)의 tone map 결과다(노출 배율 포함, constants 기본값은 UE FPostProcessSettings).
 DisplayPixel ExpectedTonemapPixel(const float (&scene)[3],
                                   const render::TonemapConstants& constants = {}) noexcept;

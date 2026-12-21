@@ -35,7 +35,7 @@ inline constexpr AutoExposureMethod LastAutoExposureMethod = AutoExposureMethod:
 enum class LocalExposureMethod : uint8 {
     // 휘도 bilateral grid와 흐린 log 휘도로 밑 휘도를 정한다(UE Bilateral).
     Bilateral = 0,
-    // 노출 여럿을 섞는다(UE Fusion — PP1d 전에는 지역 노출을 끄고 렌더러가 Warning을 남긴다).
+    // 노출 셋을 Laplacian 피라미드로 섞는다(UE Fusion — 51.4.4절 PP1d, 대비 둘은 노출 배율이다).
     Fusion = 1
 };
 

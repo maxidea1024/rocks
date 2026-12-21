@@ -1,0 +1,44 @@
+// exposure fusion setup이다(엔진 셰이더 타입 LocalExposureFusionSetupCompute — Docs/Design/Renderer 51.4.4절 PP1d, UE
+// PostProcessLocalExposure.usf FusionSetupCS). 장면 색 사각형 texel마다 노출 휘도 L = max(dot(색 × (1 ÷ preExposure) ×
+// 노출, 1/3), LuminanceMin)의 노출 셋 (L, L × highlight, L × shadow)를 ExposureFusionTonemap으로 바꿔 FusionExposures
+// rgb에, 가중 exp2(−(t − target)² ÷ (2 × 0.2²))을 합으로 나눠 FusionWeights rgb에 쓴다(원점 사각형, 알파 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LocalExposureFusionSetupConstants.rsh"
+#include "/Engine/Private/PostProcess/LocalExposureFusionCommon.rsh"
+
+Texture2D<float4> SceneColor;
+Texture2D<float4> Exposure;
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> FusionExposures;
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> FusionWeights;
+
+[numthreads(8, 8, 1)]
+void LocalExposureFusionSetupCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 size = LocalExposureFusionSetup.rect.zw;
+    if (any(int2(id.xy) >= size)) {
+        return;
+    }
+
+    RocksFilmicParameters film;
+    film.slope = LocalExposureFusionSetup.film.x;
+    film.toe = LocalExposureFusionSetup.film.y;
+    film.shoulder = LocalExposureFusionSetup.film.z;
+    film.blackClip = LocalExposureFusionSetup.film.w;
+    film.whiteClip = LocalExposureFusionSetup.fusion.x;
+    film.blueCorrection = 0.0;
+    film.expandGamut = 0.0;
+    film.toneCurveAmount = 1.0;
+    const float exposure = Exposure.Load(int3(0, 0, 0)).x;
+    const float3 color = SceneColor.Load(int3(int2(id.xy) + LocalExposureFusionSetup.rect.xy, 0)).rgb *
+                         (LocalExposureFusionSetup.luminance.z * exposure);
+    const float luminance =
+        max(dot(color, LocalExposureFusionSetup.luminance.xxx), LocalExposureFusionSetup.luminance.y);
+    const float3 tonemapped = float3(ExposureFusionTonemap(luminance, film),
+                                     ExposureFusionTonemap(luminance * LocalExposureFusionSetup.fusion.z, film),
+                                     ExposureFusionTonemap(luminance * LocalExposureFusionSetup.fusion.w, film));
+    const float target = LocalExposureFusionSetup.fusion.y;
+    float3 weights = float3(ExposureFusionWeight(tonemapped.x, target), ExposureFusionWeight(tonemapped.y, target),
+                            ExposureFusionWeight(tonemapped.z, target));
+    weights /= dot(weights, float3(1.0, 1.0, 1.0));
+    FusionExposures[id.xy] = float4(tonemapped, 0.0);
+    FusionWeights[id.xy] = float4(weights, 0.0);
+}

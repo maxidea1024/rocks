@@ -66,8 +66,9 @@ LocalExposureParameters ComputeLocalExposureParameters(const PostSettings& setti
                                                        IntVec2 gridInputSize,
                                                        double lastAverageSceneLuminance) noexcept {
     LocalExposureParameters out;
-    out.enabled = settings.localExposureMethod == LocalExposureMethod::Bilateral &&
-                  LocalExposureEnabled(settings);
+    const bool on = LocalExposureEnabled(settings);
+    out.enabled = settings.localExposureMethod == LocalExposureMethod::Bilateral && on;
+    out.fusion = settings.localExposureMethod == LocalExposureMethod::Fusion && on;
     out.middleGreyCompensation = LocalExp2(settings.localExposureMiddleGreyBias);
     if (eye.manual) {
         // 수동 노출은 노출 보정 설정(× 스칼라 커브 1 — LUT 경로)을 middle grey에서 뺀다(UE).
@@ -92,6 +93,14 @@ LocalExposureParameters ComputeLocalExposureParameters(const PostSettings& setti
             out.shadowContrast *=
                 EvaluatePostCurve(settings.localExposureShadowContrastCurve, ev, 0.0f);
         }
+    }
+
+    if (settings.localExposureMethod == LocalExposureMethod::Fusion) {
+        // Fusion은 대비를 노출 배율로 쓴다(UE :230–237 — 커브 곱 다음, lerp(6, 0, c) = 6 − 6c).
+        out.highlightContrast = LocalExp2(
+            -(ExposureFusionContrastStops - ExposureFusionContrastStops * out.highlightContrast));
+        out.shadowContrast = LocalExp2(ExposureFusionContrastStops -
+                                       ExposureFusionContrastStops * out.shadowContrast);
     }
 
     out.detailStrength = settings.localExposureDetailStrength;
@@ -440,6 +449,48 @@ double LocalExposureAt(const double (&color)[3], double exposureScale, double co
     return LocalExp2(CalculateLogLocalExposure(logLuminance + LocalLog2(exposureScale), base,
                                                logMiddleGrey, local.highlightContrast,
                                                local.shadowContrast, local.detailStrength, local));
+}
+
+uint32 ExposureFusionMipCount(IntVec2 extent, int32 levels) noexcept {
+    if (extent.x <= 0 || extent.y <= 0) {
+        return 0;
+    }
+
+    const int32 shortSide = extent.x < extent.y ? extent.x : extent.y;
+    const uint32 maximum =
+        static_cast<uint32>(math::Floor(LocalLog2(static_cast<double>(shortSide)))) + 1u;
+    if (levels < 1) {
+        return 1;
+    }
+
+    return static_cast<uint32>(levels) < maximum ? static_cast<uint32>(levels) : maximum;
+}
+
+bool ExposureFusionChainSizes(IntVec2 viewRectMin, IntVec2 renderSize, uint32 count,
+                              Span<IntVec2> out) noexcept {
+    if (count > out.Size() || renderSize.x <= 0 || renderSize.y <= 0) {
+        return false;
+    }
+
+    IntVec2 rectMin = viewRectMin;
+    IntVec2 rectMax = viewRectMin + renderSize;
+    for (uint32 stage = 0; stage < count; ++stage) {
+        if (stage > 0) {
+            rectMin = IntVec2(rectMin.x / 2, rectMin.y / 2);
+            rectMax = IntVec2((rectMax.x + 1) / 2, (rectMax.y + 1) / 2);
+        }
+
+        const IntVec2 size(rectMax.x - rectMin.x, rectMax.y - rectMin.y);
+        out[stage] = IntVec2(size.x > 1 ? size.x : 1, size.y > 1 ? size.y : 1);
+    }
+
+    return true;
+}
+
+double ExposureFusionWeight(double value, double target) noexcept {
+    const double offset = value - target;
+    return LocalExp2(-offset * offset /
+                     (2.0 * ExposureFusionWeightSigma * ExposureFusionWeightSigma));
 }
 
 int32 MirrorTexelIndex(int32 index, int32 size) noexcept {

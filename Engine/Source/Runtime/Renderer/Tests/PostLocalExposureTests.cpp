@@ -147,7 +147,7 @@ TEST(Renderer_PostLocalExposureEnabled) {
 }
 
 // 파라미터(UE GetLocalExposureParameters): 타일 수·UV scale, middle grey(수동 노출 보정 나눔), 대비
-// 커브(평균 휘도 0이면 쓰지 않는다), 역 범위, Fusion은 꺼짐.
+// 커브(평균 휘도 0이면 쓰지 않는다), 역 범위, Fusion은 대비를 노출 배율로 바꾼다.
 TEST(Renderer_PostLocalExposureParameters) {
     CHECK(render::LocalExposureGridTiles(IntVec2(150, 90)) == IntVec2(3, 2));
     CHECK(render::LocalExposureGridTiles(IntVec2(64, 64)) == IntVec2(1, 1));
@@ -189,10 +189,51 @@ TEST(Renderer_PostLocalExposureParameters) {
     local = render::ComputeLocalExposureParameters(manual, manualEye, IntVec2(150, 90), 0.0);
     CHECK(Near(local.middleGreyCompensation, 2.0 / 4.0));
 
-    // Fusion은 PP1d 전까지 꺼짐이다.
+    // Fusion(51.4.4절 PP1d): enabled 거짓·fusion 참, highlight 0.5 → 2^−(6 − 3), shadow 0.8 →
+    // 2^(6 − 4.8). 커브는 변환 전에 곱한다(0.5 × 2.2 → 2^−(6 − 6.6)).
     render::PostSettings fusion = settings;
     fusion.localExposureMethod = render::LocalExposureMethod::Fusion;
-    CHECK(!render::ComputeLocalExposureParameters(fusion, eye, IntVec2(150, 90), 0.0).enabled);
+    local = render::ComputeLocalExposureParameters(fusion, eye, IntVec2(150, 90), 0.0);
+    CHECK(!local.enabled);
+    CHECK(local.fusion);
+    CHECK(Near(local.highlightContrast, Exp2(-3.0)));
+    CHECK(Near(local.shadowContrast, Exp2(1.2), 1.0e-6));
+    local = render::ComputeLocalExposureParameters(fusion, eye, IntVec2(150, 90), 0.18 * 4.0);
+    CHECK(Near(local.highlightContrast, Exp2(0.6), 1.0e-6));
+    CHECK(!render::ComputeLocalExposureParameters(settings, eye, IntVec2(150, 90), 0.0).fusion);
+}
+
+// exposure fusion 단 수·단 크기·가중(51.4.4절 PP1d — UE AddLocalExposureFusionPass·
+// GetDownscaledViewport·ExposureWeight).
+TEST(Renderer_PostLocalExposureFusionChain) {
+    CHECK(render::ExposureFusionMipCount(IntVec2(320, 200), 16) == 8);
+    CHECK(render::ExposureFusionMipCount(IntVec2(320, 256), 16) == 9);
+    CHECK(render::ExposureFusionMipCount(IntVec2(320, 200), 3) == 3);
+    CHECK(render::ExposureFusionMipCount(IntVec2(320, 200), 0) == 1);
+    CHECK(render::ExposureFusionMipCount(IntVec2(320, 200), -4) == 1);
+    CHECK(render::ExposureFusionMipCount(IntVec2(1, 1), 16) == 1);
+    CHECK(render::ExposureFusionMipCount(IntVec2(0, 5), 16) == 0);
+
+    // view (3, 2)–300 × 180: 단 1 = (1, 1)–(152, 91), 단 2 = (0, 0)–(76, 46), …, 단 7 = (0, 0)–(3,
+    // 2).
+    IntVec2 sizes[8];
+    REQUIRE(render::ExposureFusionChainSizes(IntVec2(3, 2), IntVec2(300, 180), 8,
+                                             Span<IntVec2>(sizes, 8)));
+    const IntVec2 expected[8] = {IntVec2(300, 180), IntVec2(151, 90), IntVec2(76, 46),
+                                 IntVec2(38, 23),   IntVec2(19, 12),  IntVec2(10, 6),
+                                 IntVec2(5, 3),     IntVec2(3, 2)};
+    for (uint32 stage = 0; stage < 8; ++stage) {
+        CHECK(sizes[stage] == expected[stage]);
+    }
+
+    CHECK(!render::ExposureFusionChainSizes(IntVec2(0, 0), IntVec2(300, 180), 9,
+                                            Span<IntVec2>(sizes, 8)));
+    CHECK(!render::ExposureFusionChainSizes(IntVec2(0, 0), IntVec2(0, 180), 1,
+                                            Span<IntVec2>(sizes, 8)));
+
+    CHECK(Near(render::ExposureFusionWeight(0.5, 0.5), 1.0));
+    // (0.7 − 0.5)² ÷ (2 × 0.04) = 0.5 → 2^−0.5.
+    CHECK(Near(render::ExposureFusionWeight(0.7, 0.5), Exp2(-0.5)));
 }
 
 // threshold 규칙(51.4.3절 — 역 범위 0이면 T 0)·대비·detail 손 계산.

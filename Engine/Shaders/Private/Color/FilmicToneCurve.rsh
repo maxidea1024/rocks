@@ -170,6 +170,25 @@ float3 RocksFilmToneMap(float3 colorAP1, RocksFilmicParameters film) {
     return max(0.0, tone);
 }
 
+// UE FilmToneMapInverse다(TonemapCommon.ush:227–257 — 작업 색 공간 sRGB). 입력은 표시 값(sRGB 원색, saturate),
+// 출력은 선형 sRGB(0 이상)다. UE는 w = 0에서 0.9 ÷ 0 = +∞ → pow(+∞, 음수) = 0이지만 GLSL ES에서 0 나눗셈이 정의되지
+// 않으므로 min(w, 0.8)을 RocksFilmInverseMinimum 아래로 내리지 않는다(51.4.4절 PP1d 이름 있는 규칙).
+static const float RocksFilmInverseMinimum = 1e-10;
+
+float3 RocksFilmToneMapInverse(float3 toneColor) {
+    const float3x3 srgbToAP1 = mul(XyzToAP1, mul(BradfordD65ToD60, Rec709ToXyz));
+    const float3x3 ap1ToSrgb = mul(XyzToRec709, mul(BradfordD60ToD65, AP1ToXyz));
+    float3 working = max(0.0, mul(srgbToAP1, saturate(toneColor)));
+    working = lerp(dot(working, AP1LuminanceWeights), working, 1.0 / 0.93);
+    const float3 toe = 0.374816 * pow(0.9 / max(min(working, 0.8), RocksFilmInverseMinimum) - 1.0, -0.588729);
+    const float3 shoulder = 0.227986 * pow(1.56 / (1.04 - working) - 1.0, 1.02046);
+    float3 t = saturate((working - 0.35) / (0.45 - 0.35));
+    t = (3.0 - 2.0 * t) * t * t;
+    float3 linearColor = lerp(toe, shoulder, t);
+    linearColor = lerp(dot(linearColor, AP1LuminanceWeights), linearColor, 1.0 / 0.96);
+    return max(0.0, mul(ap1ToSrgb, linearColor));
+}
+
 // 선형 sRGB 장면 색 → filmic 표시 색(선형 sRGB, 0 이상)이다. UE Filmic 경로의 출력 부호화 앞까지다
 // (출력 장치 sRGB·작업 색 공간 sRGB의 기본 경우). 장면 색은 0 이상이어야 한다.
 float3 RocksFilmicDisplayColor(float3 linearSrgb, RocksFilmicParameters film) {

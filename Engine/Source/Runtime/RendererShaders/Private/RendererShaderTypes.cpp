@@ -131,6 +131,10 @@ constexpr char BloomBlurSource[] = "/Engine/Private/PostProcess/BloomBlur.rsf";
 constexpr char LocalExposureGridSource[] = "/Engine/Private/PostProcess/LocalExposureGrid.rsf";
 constexpr char LocalExposureLogLuminanceSource[] =
     "/Engine/Private/PostProcess/LocalExposureLogLuminance.rsf";
+constexpr char LocalExposureFusionSetupSource[] =
+    "/Engine/Private/PostProcess/LocalExposureFusionSetup.rsf";
+constexpr char LocalExposureFusionBlendSource[] =
+    "/Engine/Private/PostProcess/LocalExposureFusionBlend.rsf";
 constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
 constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
 constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
@@ -2199,6 +2203,10 @@ constexpr shader::ShaderParameterLayout LocalExposureGridLayouts[] = {
     shader::ShaderParameterLayoutOf<LocalExposureGridConstants>()};
 constexpr shader::ShaderParameterLayout LocalExposureLogLuminanceLayouts[] = {
     shader::ShaderParameterLayoutOf<LocalExposureLogLuminanceConstants>()};
+constexpr shader::ShaderParameterLayout LocalExposureFusionSetupLayouts[] = {
+    shader::ShaderParameterLayoutOf<LocalExposureFusionSetupConstants>()};
+constexpr shader::ShaderParameterLayout LocalExposureFusionBlendLayouts[] = {
+    shader::ShaderParameterLayoutOf<LocalExposureFusionBlendConstants>()};
 constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
     shader::ShaderParameterLayoutOf<CombineLutConstants>()};
 // tone map·bloom 축소는 지역 노출 상수 블록(51.4.3절 PP1c2)을 같이 읽는다.
@@ -2248,6 +2256,12 @@ constexpr shader::ShaderTypeDesc LocalExposureLogLuminanceComputeDesc =
     MakePostChainType(LocalExposureLogLuminanceComputeType, LocalExposureLogLuminanceSource,
                       "LocalExposureLogLuminanceCompute", shader::ShaderStageCompute,
                       LocalExposureLogLuminanceLayouts);
+constexpr shader::ShaderTypeDesc LocalExposureFusionSetupComputeDesc = MakePostChainType(
+    LocalExposureFusionSetupComputeType, LocalExposureFusionSetupSource,
+    "LocalExposureFusionSetupCompute", shader::ShaderStageCompute, LocalExposureFusionSetupLayouts);
+constexpr shader::ShaderTypeDesc LocalExposureFusionBlendComputeDesc = MakePostChainType(
+    LocalExposureFusionBlendComputeType, LocalExposureFusionBlendSource,
+    "LocalExposureFusionBlendCompute", shader::ShaderStageCompute, LocalExposureFusionBlendLayouts);
 constexpr shader::ShaderTypeDesc CombineLutComputeDesc =
     MakePostChainType(CombineLutComputeType, CombineLutSource, "CombineLutCompute",
                       shader::ShaderStageCompute, CombineLutLayouts);
@@ -2448,6 +2462,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &PostExposureReadbackComputeDesc,
     &LocalExposureGridComputeDesc,
     &LocalExposureLogLuminanceComputeDesc,
+    &LocalExposureFusionSetupComputeDesc,
+    &LocalExposureFusionBlendComputeDesc,
     &CombineLutComputeDesc,
     &PostTonemapPixelDesc,
     &BloomDownsampleComputeDesc,

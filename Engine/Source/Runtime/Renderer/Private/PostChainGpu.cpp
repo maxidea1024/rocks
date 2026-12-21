@@ -35,6 +35,9 @@ TraceScopeName PostExposureReadbackPassName("Renderer.PostExposureReadback");
 TraceScopeName LocalExposureGridPassName("Renderer.LocalExposureGrid");
 TraceScopeName LocalExposureLogLuminancePassName("Renderer.LocalExposureLogLuminance");
 TraceScopeName LocalExposureBlurPassName("Renderer.LocalExposureBlur");
+TraceScopeName LocalExposureFusionSetupPassName("Renderer.LocalExposureFusionSetup");
+TraceScopeName LocalExposureFusionDownsamplePassName("Renderer.LocalExposureFusionDownsample");
+TraceScopeName LocalExposureFusionBlendPassName("Renderer.LocalExposureFusionBlend");
 TraceScopeName CombineLutPassName("Renderer.CombineLut");
 TraceScopeName PostTonemapPassName("Renderer.PostTonemap");
 TraceScopeName BloomDownsamplePassName("Renderer.BloomDownsample");
@@ -503,6 +506,186 @@ struct PostStageTarget {
     GraphLoadAction load = GraphLoadAction::Clear;
 };
 
+// exposure fusion 입력이다(51.4.4절 PP1d — UE AddLocalExposureFusionPass).
+struct ExposureFusionStep {
+    GraphTexture sceneColor{};
+    IntVec2 sceneMin;
+    IntVec2 renderSize;
+    IntVec2 sceneExtent;
+    GraphTexture exposure{};
+    const PostSettings* settings = nullptr;
+    const EyeAdaptationParameters* eye = nullptr;
+    const LocalExposureParameters* local = nullptr;
+    float targetLuminance = DefaultExposureFusionTargetLuminance;
+    int32 levels = DefaultExposureFusionLevels;
+    float oneOverPreExposure = 1.0f;
+};
+
+// exposure fusion이다: setup(노출 셋·정규화 가중) → 두 피라미드(BloomDownsample High — UE
+// FTextureDownsampleChain::Init, EDownsampleQuality::High) → 굵은 단부터 Laplacian 섞기. 결과는 단
+// 0(renderSize, 원점 사각형) x다. outputs의 exposureFusion* 칸을 채운다.
+Result<void> AddExposureFusion(RenderGraph& graph, const PostChainShaders& opened,
+                               const ExposureFusionStep& step, PostChainOutputs& outputs) noexcept {
+    const uint32 count = ExposureFusionMipCount(step.sceneExtent, step.levels);
+    IntVec2 sizes[ExposureFusionMaxLevels];
+    if (count == 0 || !ExposureFusionChainSizes(step.sceneMin, step.renderSize, count,
+                                                Span<IntVec2>(sizes, ExposureFusionMaxLevels))) {
+        Log::Error(LogRenderer,
+                   "Renderer exposure fusion has no pyramid for scene color {Width}x{Height}; the "
+                   "view is not displayed",
+                   step.sceneExtent.x, step.sceneExtent.y);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 축소 단의 노출·지역 노출 자리와 가장 굵은 단의 굵은 자리는 빈 텍스처다(셰이더는 읽지 않는다).
+    auto emptyExposure =
+        AddEmptyTexture(graph, 1, PostExposureFormat, "LocalExposureFusionExposureEmpty");
+    auto emptyGrid =
+        AddEmptyTexture(graph, 1, LocalExposureGridFormat, "LocalExposureFusionGridEmpty",
+                        graphics::TextureDimension::Texture3D);
+    auto emptyBlurred =
+        AddEmptyTexture(graph, 1, PostBloomFormat, "LocalExposureFusionBlurredEmpty");
+    auto emptyCoarser =
+        AddEmptyTexture(graph, 1, PostBloomFormat, "LocalExposureFusionCoarserEmpty");
+    auto emptyPrevious =
+        AddEmptyTexture(graph, 1, PostBloomFormat, "LocalExposureFusionPreviousEmpty");
+    if (!emptyExposure || !emptyGrid || !emptyBlurred || !emptyCoarser || !emptyPrevious) {
+        const Result<GraphTexture>* empties[] = {&emptyExposure, &emptyGrid, &emptyBlurred,
+                                                 &emptyCoarser, &emptyPrevious};
+        for (const Result<GraphTexture>* empty : empties) {
+            if (!*empty) {
+                return Result<void>::Failure(empty->Error());
+            }
+        }
+    }
+
+    GraphTexture exposures[ExposureFusionMaxLevels]{};
+    GraphTexture weights[ExposureFusionMaxLevels]{};
+    {
+        auto exposuresWrite =
+            CreateBloomTexture(graph, sizes[0], "LocalExposureFusionExposures", exposures[0]);
+        if (!exposuresWrite) {
+            return Result<void>::Failure(exposuresWrite.Error());
+        }
+
+        auto weightsWrite =
+            CreateBloomTexture(graph, sizes[0], "LocalExposureFusionWeights", weights[0]);
+        if (!weightsWrite) {
+            return Result<void>::Failure(weightsWrite.Error());
+        }
+
+        const PostSettings& settings = *step.settings;
+        PostComputeDispatch<LocalExposureFusionSetupConstants> dispatch;
+        dispatch.pipeline = opened.fusionSetup;
+        dispatch.readSlots[0] = opened.fusionSetupSceneSlot;
+        dispatch.readSlots[1] = opened.fusionSetupExposureSlot;
+        dispatch.reads[0] = step.sceneColor;
+        dispatch.reads[1] = step.exposure;
+        dispatch.readCount = 2;
+        dispatch.target = exposuresWrite.Value();
+        dispatch.target2 = weightsWrite.Value();
+        dispatch.groups =
+            GroupCountFor(static_cast<uint32>(sizes[0].x), static_cast<uint32>(sizes[0].y),
+                          BloomGroupSide, BloomGroupSide);
+        dispatch.what = "exposure fusion setup";
+        dispatch.constants.rect = {step.sceneMin.x, step.sceneMin.y, step.renderSize.x,
+                                   step.renderSize.y};
+        dispatch.constants.film = {settings.filmSlope, settings.filmToe, settings.filmShoulder,
+                                   settings.filmBlackClip};
+        dispatch.constants.fusion = {settings.filmWhiteClip, step.targetLuminance,
+                                     static_cast<float>(step.local->highlightContrast),
+                                     static_cast<float>(step.local->shadowContrast)};
+        dispatch.constants.luminance = {static_cast<float>(ExposureLuminanceWeight),
+                                        static_cast<float>(step.eye->luminanceMin),
+                                        step.oneOverPreExposure, 0.0f};
+        GraphPassAccesses accesses(graph);
+        accesses.Texture(step.sceneColor, graphics::ResourceAccess::SrvCompute)
+            .Texture(step.exposure, graphics::ResourceAccess::SrvCompute)
+            .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute)
+            .TextureView(dispatch.target2, graphics::ResourceAccess::UavCompute);
+        if (auto added = graph.AddPass(LocalExposureFusionSetupPassName, GraphPassKind::Compute,
+                                       GraphPassFlags::None, accesses,
+                                       [dispatch](GraphPassContext& pass) noexcept {
+                                           ExecutePostCompute(pass, dispatch);
+                                       });
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    LocalExposureReads emptyLocal;
+    emptyLocal.grid = emptyGrid.Value();
+    emptyLocal.blurred = emptyBlurred.Value();
+    for (uint32 stage = 1; stage < count; ++stage) {
+        GraphTexture* pyramids[2] = {exposures, weights};
+        const char* names[2] = {"LocalExposureFusionExposuresDown",
+                                "LocalExposureFusionWeightsDown"};
+        for (uint32 which = 0; which < 2; ++which) {
+            DownsampleStep down;
+            down.input = pyramids[which][stage - 1];
+            down.inputSize = sizes[stage - 1];
+            down.inputExtent = sizes[stage - 1];
+            down.outputSize = sizes[stage];
+            down.mode = BloomDownsampleMode::High;
+            down.exposure = emptyExposure.Value();
+            down.local = emptyLocal;
+            down.pass = &LocalExposureFusionDownsamplePassName;
+            down.name = names[which];
+            auto added = AddDownsample(graph, opened, down, step.oneOverPreExposure);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            pyramids[which][stage] = added.Value();
+        }
+    }
+
+    GraphTexture previous{};
+    for (uint32 index = count; index > 0; --index) {
+        const uint32 stage = index - 1;
+        const bool laplacian = stage + 1 < count;
+        GraphTexture result{};
+        auto write = CreateBloomTexture(graph, sizes[stage], "LocalExposureFusionResult", result);
+        if (!write) {
+            return Result<void>::Failure(write.Error());
+        }
+
+        PostComputeDispatch<LocalExposureFusionBlendConstants> dispatch;
+        dispatch.pipeline = opened.fusionBlend;
+        dispatch.readSlots[0] = opened.fusionBlendExposuresSlot;
+        dispatch.readSlots[1] = opened.fusionBlendWeightsSlot;
+        dispatch.readSlots[2] = opened.fusionBlendCoarserSlot;
+        dispatch.readSlots[3] = opened.fusionBlendPreviousSlot;
+        dispatch.reads[0] = exposures[stage];
+        dispatch.reads[1] = weights[stage];
+        dispatch.reads[2] = laplacian ? exposures[stage + 1] : emptyCoarser.Value();
+        dispatch.reads[3] = laplacian ? previous : emptyPrevious.Value();
+        dispatch.readCount = 4;
+        dispatch.target = write.Value();
+        dispatch.groups =
+            GroupCountFor(static_cast<uint32>(sizes[stage].x), static_cast<uint32>(sizes[stage].y),
+                          BloomGroupSide, BloomGroupSide);
+        dispatch.what = "exposure fusion blend";
+        dispatch.constants.size = {static_cast<uint32>(sizes[stage].x),
+                                   static_cast<uint32>(sizes[stage].y),
+                                   laplacian ? static_cast<uint32>(sizes[stage + 1].x) : 0u,
+                                   laplacian ? static_cast<uint32>(sizes[stage + 1].y) : 0u};
+        dispatch.constants.control = {laplacian ? 1u : 0u, 0u, 0u, 0u};
+        if (auto added = AddBloomCompute(graph, LocalExposureFusionBlendPassName, dispatch);
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        previous = result;
+    }
+
+    outputs.exposureFusionExposures = exposures[0];
+    outputs.exposureFusionWeights = weights[0];
+    outputs.exposureFusion = previous;
+    outputs.exposureFusionLevels = count;
+    return Result<void>::Success();
+}
+
 Result<PostStageTarget> CreateLdrTarget(RenderGraph& graph, IntVec2 size,
                                         const char* name) noexcept {
     graphics::TextureDesc desc;
@@ -632,6 +815,22 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
                                     sizeof(LocalExposureLogLuminanceConstants), logEntry);
     if (!logLuminance) {
         return Result<void>::Failure(logLuminance.Error());
+    }
+
+    uint32 fusionSetupEntry = 0;
+    auto fusionSetup =
+        OpenCompute(shaders, cache, LocalExposureFusionSetupComputeType, FusionExposuresName,
+                    sizeof(LocalExposureFusionSetupConstants), fusionSetupEntry, FusionWeightsName);
+    if (!fusionSetup) {
+        return Result<void>::Failure(fusionSetup.Error());
+    }
+
+    uint32 fusionBlendEntry = 0;
+    auto fusionBlend =
+        OpenCompute(shaders, cache, LocalExposureFusionBlendComputeType, FusionResultName,
+                    sizeof(LocalExposureFusionBlendConstants), fusionBlendEntry);
+    if (!fusionBlend) {
+        return Result<void>::Failure(fusionBlend.Error());
     }
 
     auto lut = OpenCompute(shaders, cache, CombineLutComputeType, CombineLutTargetName,
@@ -787,6 +986,28 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         FindSlot(shaders, temporalLightShaftEntry, PostSceneDepthName, "PostTemporalAALightShaft");
     auto shaftHistory =
         FindSlot(shaders, temporalLightShaftEntry, PostHistoryName, "PostTemporalAALightShaft");
+    auto fusionScene =
+        FindSlot(shaders, fusionSetupEntry, PostSceneColorName, "LocalExposureFusionSetup");
+    auto fusionExposure =
+        FindSlot(shaders, fusionSetupEntry, PostExposureName, "LocalExposureFusionSetup");
+    auto fusionExposures =
+        FindSlot(shaders, fusionBlendEntry, FusionExposuresName, "LocalExposureFusionBlend");
+    auto fusionWeights =
+        FindSlot(shaders, fusionBlendEntry, FusionWeightsName, "LocalExposureFusionBlend");
+    auto fusionCoarser =
+        FindSlot(shaders, fusionBlendEntry, FusionCoarserExposuresName, "LocalExposureFusionBlend");
+    auto fusionPrevious =
+        FindSlot(shaders, fusionBlendEntry, FusionPrevResultName, "LocalExposureFusionBlend");
+    auto tonemapFusion = FindSlot(shaders, tonemap.Value(), ExposureFusionName, "PostTonemap");
+    const Result<uint32>* fusionSlots[] = {&fusionScene,   &fusionExposure, &fusionExposures,
+                                           &fusionWeights, &fusionCoarser,  &fusionPrevious,
+                                           &tonemapFusion};
+    for (const Result<uint32>* slot : fusionSlots) {
+        if (!*slot) {
+            return Result<void>::Failure(slot->Error());
+        }
+    }
+
     const Result<uint32>* slots[] = {
         &readbackExposure, &histogramScene,   &eyeHistogram,    &eyePrevious,      &tonemapScene,
         &tonemapExposure,  &tonemapLut,       &tonemapBloom,    &bloomInput,       &bloomExposure,
@@ -827,6 +1048,15 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.bloomGridSlot = bloomGrid.Value();
     out.bloomBlurredSlot = bloomBlurred.Value();
     out.bloomLocalExposureSlot = bloomBlock.Value();
+    out.fusionSetup = fusionSetup.Value();
+    out.fusionSetupSceneSlot = fusionScene.Value();
+    out.fusionSetupExposureSlot = fusionExposure.Value();
+    out.fusionBlend = fusionBlend.Value();
+    out.fusionBlendExposuresSlot = fusionExposures.Value();
+    out.fusionBlendWeightsSlot = fusionWeights.Value();
+    out.fusionBlendCoarserSlot = fusionCoarser.Value();
+    out.fusionBlendPreviousSlot = fusionPrevious.Value();
+    out.tonemapFusionSlot = tonemapFusion.Value();
     out.combineLut = lut.Value();
     out.bloomDownsample = downsample.Value();
     out.bloomBlur = blur.Value();
@@ -1248,7 +1478,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                             static_cast<float>(local.blurredLuminanceBlend)};
         localBlock.localExposureMiddle = {static_cast<float>(local.middleGreyCompensation),
                                           static_cast<float>(local.gridUvScale[0]),
-                                          static_cast<float>(local.gridUvScale[1]), 1.0f};
+                                          static_cast<float>(local.gridUvScale[1]),
+                                          LocalExposureBlockBilateral};
         localBlock.localExposureThreshold = {
             static_cast<float>(local.highlightThreshold), static_cast<float>(local.shadowThreshold),
             static_cast<float>(local.highlightThresholdRangeInverse),
@@ -1257,6 +1488,13 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                         static_cast<uint32>(local.gridTiles.y),
                                         static_cast<uint32>(outputs.blurredLogLuminanceSize.x),
                                         static_cast<uint32>(outputs.blurredLogLuminanceSize.y)};
+        localBlock.localExposureHistogram = {static_cast<float>(parameters.histogramScale),
+                                             static_cast<float>(parameters.histogramBias),
+                                             static_cast<float>(parameters.luminanceMin),
+                                             exposureWeight};
+    } else if (local.fusion) {
+        // Fusion(51.4.4절 PP1d)은 tone map만 블록을 읽는다(휘도 하한·가중과 방식).
+        localBlock.localExposureMiddle = {0.0f, 0.0f, 0.0f, LocalExposureBlockFusion};
         localBlock.localExposureHistogram = {static_cast<float>(parameters.histogramScale),
                                              static_cast<float>(parameters.histogramBias),
                                              static_cast<float>(parameters.luminanceMin),
@@ -1584,6 +1822,29 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         outputs.exposureReadback = board.Value();
     }
 
+    // exposure fusion(51.4.4절 PP1d — UE PostProcessing.cpp:1459–1468): 노출 뒤, tone map과 같은
+    // 장면 색 사각형으로 만든다. tone map이 읽지 않으면 빈 2D를 묶는다.
+    GraphTexture fusionTexture{};
+    if (local.fusion) {
+        ExposureFusionStep fusion;
+        fusion.sceneColor = chain.sceneColor;
+        fusion.sceneMin = chain.viewRectMin;
+        fusion.renderSize = chain.renderSize;
+        fusion.sceneExtent = chain.sceneColorExtent;
+        fusion.exposure = outputs.exposure;
+        fusion.settings = &settings;
+        fusion.eye = &parameters;
+        fusion.local = &local;
+        fusion.targetLuminance = chain.exposureFusionTargetLuminance;
+        fusion.levels = chain.exposureFusionLevels;
+        fusion.oneOverPreExposure = oneOverPreExposure;
+        if (auto added = AddExposureFusion(graph, opened, fusion, outputs); !added) {
+            return Result<PostChainOutputs>::Failure(added.Error());
+        }
+
+        fusionTexture = outputs.exposureFusion;
+    }
+
     // bloom(PC7): 세기 0이면 없다. 없으면 tone map이 읽지 않을 빈 1×1을 묶는다. setup이 없으면
     // 장면 사슬을 그대로 쓰고(UE PostProcessing.cpp:1530), threshold나 지역 노출 적용(51.4.3절
     // PP1c2)이 있으면 half-res에 setup pass를 건 뒤 bloom 사슬을 만든다(UE :1522–1561).
@@ -1742,7 +2003,16 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                        invertAlpha && lastStage == PostChainStage::Tonemap ? 1.0f : 0.0f, 0.0f,
                        0.0f};
     // 지역 노출(51.4.3절 PP1c2): gamma만 tone map에는 쓰지 않는다(UE #error 조합 — 0 블록).
-    const bool tonemapLocal = local.enabled && !chain.gammaOnly;
+    const bool tonemapLocal = (local.enabled || local.fusion) && !chain.gammaOnly;
+    if (!tonemapLocal || !local.fusion) {
+        auto empty = AddEmptyTexture(graph, 1, PostBloomFormat, "ExposureFusionEmpty");
+        if (!empty) {
+            return Result<PostChainOutputs>::Failure(empty.Error());
+        }
+
+        fusionTexture = empty.Value();
+    }
+
     const LocalExposureReads tonemapReads = tonemapLocal ? localReads : emptyLocal;
     const LocalExposureConstants tonemapBlock =
         tonemapLocal ? localBlock : LocalExposureConstants{};
@@ -1752,7 +2022,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         .Texture(outputs.lut, graphics::ResourceAccess::SrvGraphics)
         .Texture(bloomTexture, graphics::ResourceAccess::SrvGraphics)
         .Texture(tonemapReads.grid, graphics::ResourceAccess::SrvGraphics)
-        .Texture(tonemapReads.blurred, graphics::ResourceAccess::SrvGraphics);
+        .Texture(tonemapReads.blurred, graphics::ResourceAccess::SrvGraphics)
+        .Texture(fusionTexture, graphics::ResourceAccess::SrvGraphics);
     AddStageTarget(accesses, inputs, tonemapTarget);
     const graphics::Viewport viewport = StageViewport(tonemapTarget);
     const graphics::ScissorRect scissor = StageScissor(tonemapTarget);
@@ -1766,6 +2037,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const uint32 gridSlot = opened.tonemapGridSlot;
     const uint32 blurredSlot = opened.tonemapBlurredSlot;
     const uint32 blockSlot = opened.tonemapLocalExposureSlot;
+    const uint32 fusionSlot = opened.tonemapFusionSlot;
     auto added = graph.AddFullscreenPass(
         PostTonemapPassName, GraphPassFlags::None, accesses, cache,
         tonemapTarget.display ? opened.tonemapRequest : opened.tonemapLdrRequest,
@@ -1783,6 +2055,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                 pass.Texture(tonemapReads.grid));
             commands.SetTexture(graphics::ShaderStage::Pixel, blurredSlot,
                                 pass.Texture(tonemapReads.blurred));
+            commands.SetTexture(graphics::ShaderStage::Pixel, fusionSlot,
+                                pass.Texture(fusionTexture));
             if (!commands.SetConstantData(
                     graphics::ShaderStage::Pixel, blockSlot,
                     Span<const uint8>(reinterpret_cast<const uint8*>(&tonemapBlock),
