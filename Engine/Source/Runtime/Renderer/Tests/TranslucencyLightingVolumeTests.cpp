@@ -104,10 +104,6 @@ bool CascadeNear(const render::TranslucencyLightingVolumeCascade& value,
     return VolumeNear(value.min, expected.min) && VolumeNear(value.size, expected.size);
 }
 
-} // namespace translucency_lighting_volume_tests_file
-
-using namespace translucency_lighting_volume_tests_file;
-
 // 기본(적응 끔): FOV π/4·종횡비 1, cascade 0 = 0–1500, 1 = 1500–5000. 카메라는 +X(yaw 0)·+Y(yaw
 // 90)를 보고, 중심은 voxel 크기(2r ÷ Dim) 배수로 0 쪽 내림(음수 좌표 포함 — UE x − fmod(x, s))이다.
 TEST(Renderer_TranslucencyLightingVolumeBoundsDefault) {
@@ -353,8 +349,6 @@ TEST(Renderer_TranslucencyLightingVolumeSphericalHarmonics) {
     CHECK(dark.x == 0.0 && dark.y == 0.0 && dark.z == 0.0);
 }
 
-namespace translucency_lighting_volume_tests_file {
-
 // 주입 시험 cascade: inner (−200)³–(200)³, outer (−800)³–(800)³, Dim 8(voxel 50·200)이다.
 constexpr int32 InjectDim = 8;
 
@@ -494,8 +488,6 @@ bool DispatchIs(const render::TranslucencyLightingVolumeInjectDispatch& dispatch
     return dispatch.cascade == cascade && dispatch.firstEntry == first &&
            dispatch.entryCount == count;
 }
-
-} // namespace translucency_lighting_volume_tests_file
 
 // voxel 범위: (중심 ± 반경 − min) ÷ voxel을 0 쪽으로 자르고(UE TruncToInt) max에 1을 더해
 // [0, Dim]으로 자른다. 세 축 중 하나라도 비면 무효, directional은 볼륨 전체, voxel 크기 0이면
@@ -794,6 +786,7 @@ TEST(Renderer_TranslucencyLightingVolumeGatherLights) {
         } else {
             CHECK(out[at].center == Vec3d(0.0, 0.0, 100.0) && out[at].radius == 120.0);
         }
+
         ++at;
     }
 }
@@ -1556,3 +1549,5 @@ TEST(Renderer_TranslucencyLightingVolumeMarkConsume) {
     uint32 wrong[Count - 1] = {};
     CHECK(!render::TranslucencyVolumeMarkDilate(marks, Dim, Span<uint32>(wrong, Count - 1)));
 }
+
+} // namespace translucency_lighting_volume_tests_file

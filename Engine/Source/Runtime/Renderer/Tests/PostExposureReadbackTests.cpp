@@ -59,10 +59,6 @@ public:
     mutable uint32 queries = 0;
 };
 
-} // namespace post_exposure_readback_tests_file
-
-using namespace post_exposure_readback_tests_file;
-
 // UE UpdatePreExposure 우선순위: Fixed 값, 관련 없음 1, 고정값, 수동 고정 노출, 직전 노출(없으면 1)
 // × tint(하한 0.0001) × 평균 지역 노출. readback은 마지막 갈래(수동 포함)만이다.
 TEST(PostExposureReadback_DecidesPreExposureInUeOrder) {
@@ -334,3 +330,5 @@ TEST(PostCurve_EvaluatesLikeTangentCurve) {
     REQUIRE(many.TryRemoveKey(0));
     CHECK(render::MakePostCurve(many));
 }
+
+} // namespace post_exposure_readback_tests_file

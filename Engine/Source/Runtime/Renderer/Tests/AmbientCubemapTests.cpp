@@ -24,10 +24,6 @@ bool Tint(const render::PostAmbientCubemap& entry, float r, float g, float b) no
            Near(entry.tintMulScale[2], b);
 }
 
-} // namespace ambient_cubemap_tests_file
-
-using namespace ambient_cubemap_tests_file;
-
 TEST(Renderer_AmbientCubemapUpdateEntry) {
     render::PostSettings post;
     CHECK(post.ambientCubemapCount == 0);
@@ -122,3 +118,5 @@ TEST(Renderer_AmbientCubemapMips) {
     const Vec3d average = render::AmbientCubemapAverageColor(faces);
     CHECK(average.x == 4.0 && average.y == 2.0 && average.z == 3.0);
 }
+
+} // namespace ambient_cubemap_tests_file

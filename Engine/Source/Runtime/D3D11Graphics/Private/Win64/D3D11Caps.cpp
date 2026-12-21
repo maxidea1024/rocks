@@ -5,8 +5,6 @@
 #include <DxgiGraphics/DxgiAdapter.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 
-#include <algorithm>
-
 namespace rocks::graphics::d3d11 {
 
 namespace {
@@ -38,7 +36,8 @@ DeviceCaps QueryDeviceCaps(ID3D11Device* device, IDXGIAdapter1* adapter) noexcep
     limits.pixel = stage;
     // PS UAV는 OM slot(render target 뒤)에 묶이고 장치가 묶는 OM UAV 배열은
     // MaxBoundUnorderedViews다 (색 대상 하나 이상 — slot 0은 늘 render target).
-    limits.pixel.storageImages = std::min<uint32>(uavs, MaxBoundUnorderedViews - 1);
+    const uint32 pixelUavs = MaxBoundUnorderedViews - 1;
+    limits.pixel.storageImages = uavs < pixelUavs ? uavs : pixelUavs;
     limits.compute = stage;
     // 그래픽 파이프라인은 VS·PS가 각자 slot을 가진다.
     limits.pipelineSampledTextures = stage.sampledTextures * 2;
