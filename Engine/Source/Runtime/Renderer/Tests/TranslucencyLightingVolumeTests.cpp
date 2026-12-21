@@ -1100,6 +1100,8 @@ TEST(Renderer_TranslucencyLightingVolumeShadowFactors) {
     data[2 * render::ForwardLightFloat4Count + 10].y = 3.0f;
     // 정보 칸 0: fade 거리 100, 끈 밝기 0.2다(표본은 콜백).
     data[infoRow] = shader::ShaderFloat4{100.0f, 0.2f, 0.0f, render::LightFunctionNoConeTan};
+    // 끈 밝기는 float 칸 값 그대로다(0.2f ≠ 0.2).
+    const double disabled = static_cast<double>(0.2f);
 
     // batch 조건: 광원 1·3은 batch, 2(HV)와 directional은 따로(후보 순서)다.
     {
@@ -1155,11 +1157,12 @@ TEST(Renderer_TranslucencyLightingVolumeShadowFactors) {
     {
         const double alpha = math::Clamp((100.0 - P.Length()) / 20.0, 0.0, 1.0);
         const double got = sample(0, 1, IntVec3(5, 4, 4)).ambient.x;
-        CHECK(VolumeNear(got, plain * (0.2 + (ProbeLightFunction - 0.2) * alpha), 1e-9 * plain));
+        CHECK(VolumeNear(got, plain * (disabled + (ProbeLightFunction - disabled) * alpha),
+                         1e-9 * plain));
         CHECK(VolumeNear((probe.lightFunctionAt - P).Length(), 0.0, 1e-9));
         // 카메라가 멀면(fade 밖) 끈 밝기 0.2다.
         options.cameraPosition = Vec3d(1000.0, 0.0, 0.0);
-        CHECK(VolumeNear(sample(0, 1, IntVec3(5, 4, 4)).ambient.x, plain * 0.2, 1e-9 * plain));
+        CHECK(VolumeNear(sample(0, 1, IntVec3(5, 4, 4)).ambient.x, plain * disabled, 1e-9 * plain));
         options.cameraPosition = Vec3d(0.0, 0.0, 0.0);
     }
 
