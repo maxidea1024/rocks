@@ -33,35 +33,41 @@ constexpr char ResultName[] = "editorPickResult";
 constexpr const char* EditorPickStepLabels[EditorPickStepCount] = {
     "point", "rect clear", "rect mark", "rect count", "rect scan", "rect write", "reject"};
 
+// 쓰기 자원 자리다. 쓰기 버퍼와 쓰기 텍스처는 같은 UAV 자리 공간이라(PipelineBindingNames — 겹치면
+// pipeline 생성이 InvalidArgument) 단계마다 같은 고정 자리를 쓴다.
+constexpr uint32 SeenSlot = 0;
+constexpr uint32 GroupCountsSlot = 1;
+constexpr uint32 ResultSlot = 2;
+
 // 단계가 쓰는 이름 있는 자원이다(셰이더가 참조하는 것만).
 graphics::PipelineBindingNames EditorPickBindingNames(EditorPickStep step) noexcept {
     graphics::PipelineBindingNames names;
     switch (step) {
     case EditorPickStep::Point:
         names.bufferViews[0] = InstanceIdsName;
-        names.writableTextures[0] = ResultName;
+        names.writableTextures[ResultSlot] = ResultName;
         break;
     case EditorPickStep::RectClear:
     case EditorPickStep::RectMark:
-        names.writableBuffers[0] = SeenName;
+        names.writableBuffers[SeenSlot] = SeenName;
         break;
     case EditorPickStep::RectCount:
         names.bufferViews[0] = InstanceIdsName;
-        names.writableBuffers[0] = SeenName;
-        names.writableBuffers[1] = GroupCountsName;
+        names.writableBuffers[SeenSlot] = SeenName;
+        names.writableBuffers[GroupCountsSlot] = GroupCountsName;
         break;
     case EditorPickStep::RectScan:
-        names.writableBuffers[0] = GroupCountsName;
-        names.writableTextures[0] = ResultName;
+        names.writableBuffers[GroupCountsSlot] = GroupCountsName;
+        names.writableTextures[ResultSlot] = ResultName;
         break;
     case EditorPickStep::RectWrite:
         names.bufferViews[0] = InstanceIdsName;
-        names.writableBuffers[0] = SeenName;
-        names.writableBuffers[1] = GroupCountsName;
-        names.writableTextures[0] = ResultName;
+        names.writableBuffers[SeenSlot] = SeenName;
+        names.writableBuffers[GroupCountsSlot] = GroupCountsName;
+        names.writableTextures[ResultSlot] = ResultName;
         break;
     case EditorPickStep::Reject:
-        names.writableTextures[0] = ResultName;
+        names.writableTextures[ResultSlot] = ResultName;
         break;
     }
 
