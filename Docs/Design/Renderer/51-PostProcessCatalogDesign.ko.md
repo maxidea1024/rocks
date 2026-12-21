@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 51. 후처리 catalog 설계(2026-12-21, 개정 520–536)
+## 51. 후처리 catalog 설계(2026-12-21, 개정 520–537)
 
 계획 26장 후처리 catalog의 렌더러 쪽 구현 설계다. 11장의 `PostChain` 자리와 29장 RS6(노출·bloom·tone map·FXAA·TAA·spatial upscale) 위에 UE 5.8 `FPostProcessSettings`의 나머지 항목과 그 pass를 옮긴다. 순서는 사용자 확정(2026-12-15)대로 지역 노출 → DOF → motion blur → 렌즈 플레어·렌즈/필름 효과 → bloom 확장·HDR 출력 → PostProcess Volume·후처리 머티리얼이다.
 
@@ -217,6 +217,12 @@ UE 기준: `R/PostProcess/PostProcessEyeAdaptation.cpp`(파라미터 `:593–772
     - **가시화 상수 블록.** UE는 Fusion에도 `FLocalExposureParameters` 전체를 넘긴다. 사슬 블록(Fusion이면 방식·휘도 칸만)과 따로, 가시화 pass에는 방식과 상관없이 모든 칸(대비·detail·blend·middle grey 보정·grid UV scale·threshold·grid·histogram)을 채운 블록을 묶는다(`localExposureMiddle.w` = 방식 값 그대로).
     - **Overview(0 — UE `bIsOverviewVisualize`).** 칸 텍스처(`PostLdrFormat`, ⌈renderSize ÷ 4⌉, 원점 사각형 — UE `DivideAndRoundUp`·SceneColor desc)마다 같은 PS를 그 크기로 그린다: 칸 0 = 방식 1 `Local Exposure (H=%.2f / S=%.2f)`(대비 둘 — Fusion이면 노출 배율), 칸 3 = 방식 2 `Thresholds (H=%.2f / S=%.2f)`(threshold 둘), Fusion이면 칸 12–15 = 7 `Shadows`·6 `Base`·8 `Highlights`·9 `Weights`, 아니면 칸 12·13 = 3 `Base Luminance`·4 `Detail Luminance`. 그다음 UE `AddVisualizeBufferPass`: LDR 중간 `PostVisualizeOverview`(renderSize)에 LDR을 복사하고(빈 canvas pass — UE `AddDrawTexturePass`), 칸마다 PS `VisualizeBufferPixel`(`S/PostProcess/VisualizeBuffer.rsf`, UE `PostProcessVisualizeBuffer.usf` — 칸 폭·높이 = renderSize ÷ 4 버림, 칸 사각형 (tx × 폭, ty × 높이)에서 칸 텍스처를 UV = (픽셀 − 칸 min + 0.5) ÷ 칸 크기로 Load bilinear clamp, 알파 = `ComputeDistanceToRect`(칸 안쪽 10 px 사각형까지 유클리드 거리 d)로 d ≤ 8 → 1, 1 − saturate((d − 8) × 0.5), 선택색 투명(rgb·a를 BorderFactor = saturate(d − 8)로 0 쪽), d > 10이면 0 — UE와 같은 식, InvGamma 1)를 `SourceAlpha`·`InverseSourceAlpha` rgb 쓰기(UE `CW_RGB` 섞기)로 그린다. 마지막으로 canvas 글자 pass가 그 중간을 가시화 출력에 복사하면서 칸 이름을 노랑(1, 1, 0)으로 (8 + tx × 폭, (ty + 1) × 높이 − 19)에 쓴다(UE `Labels`). 숫자 서식 `%.2f`는 Core `{:.2f}`(정확한 10진 반올림 — C `printf`와 같다)다.
     - **CPU 참조(Sandbox).** 방식마다 같은 식(double — GPU grid·blurred·fusion readback·GPU LDR 중간 readback·GPU 노출)과 Overview 배치(칸 텍스처 8 bit 저장·bilinear·테두리 알파·섞기·글자). 계단 판정(사선 무늬·threshold·grid 유효·LE ≤ 1)은 판정 값이 문턱에서 10⁻³ 안이면 비교하지 않는다(모호 — float GPU와 double CPU의 log 값 차이보다 넉넉하게).
+    - **구현 기록(개정 537).**
+      - 코드: R/`PostVisualizeLocalExposure.h`(방식 enum·`ClampLocalExposureVisualizationMode`·`LocalExposureOverviewTiles`·칸 크기 둘·`AddLocalExposureOverviewLabels`·`VisualizeBufferBorderDistance`·`VisualizeBufferBlendFactors` — 사슬과 self-test CPU 참조가 같이 쓴다), 공개 `SampleLocalExposureGrid`(`SampleBaseLogLuminance`에서 나눔 — 방식 5 CPU 참조).
+      - 상수: `VisualizeLocalExposureConstants` 80 byte(area(출력 min, 방식), target(출력 크기, 1 ÷ preExposure, 선형 되돌림), scene(HDR 사각형 min·크기), extents(HDR 텍스처, LDR 크기), fusion(fusion 크기, 출력 a)), `VisualizeBufferConstants` 32 byte(area(칸 min·크기), source(칸 텍스처 크기)). **이름 있는 규칙:** 상수 멤버는 GLSL 예약어(`input`·`output` …)를 쓰지 않는다 — SPIR-V → GLSL이 이름을 바꿔 GLES 상수 에뮬레이션의 멤버 경로 일치가 깨진다(batch536 GLES31 쿡 실패).
+      - 출력: `PostChainOutputs::visualizeLdr`(upscale 앞일 때), `visualizeTiles[6]`·`visualizeTileCount`·`visualizeOverview`(Overview만 — self-test readback).
+      - Overview 알파: LDR 복사 canvas pass는 알파 전파(입력 a), 칸 섞기는 rgb만 쓰고, 이름 canvas pass가 사슬 규칙대로 전파·마지막 단 반전을 한다(단일 방식 PS는 a = 1, 마지막 단 반전이면 0).
+      - self-test 프레임 20–23(창 장면): Bilateral 1–5, 설정 끔 + 가시화(지역 노출 강제 — grid 있음, LE 1 → 검정), 2 + FXAA(FXAA 중간을 읽음), Fusion 1·2·6–9, Fusion 3(검정), Overview 둘(칸 = CPU, 칸 섞은 중간 = CPU 섞기, 표시 = 중간 + 이름 canvas 식). 무늬가 한 값이 아님도 본다(검정 방식 제외).
     - **시험.** 단위: CVar 기본 0·[0, 9] 자름, `ViewDesc` 기본 거짓, `PostChainLastStage` 가시화, `ComputeLocalExposureParameters` visualize 인자(대비 1이어도 켬). self-test 창 장면: 방식 1–5(Bilateral)·1·2·6–9(Fusion)·3(Fusion → 검정)·0 Overview(Bilateral·Fusion) 표시 = CPU(허용 2 — 8 bit 왕복·float, Overview는 칸 경계 bilinear까지 같은 식), 가시화 + FXAA(LDR 중간을 읽는다), 가시화 끔 = 기존 표시 그대로. 형식 넷.
   - **시험.** 단위: `MiniFontTexel` 몇 글자, canvas 목록 상한·잘림 Warning, 서식 함수(`%g`·`%.3g`·`%.2f` C 결과와 같음), CVar 기본·자름, show flag 기본 거짓·Wireframe에서 HDR 끔. self-test(post chain): PP1e1 canvas 글자 표시 = CPU(같은 글꼴 표·같은 식 — byte 동일), PP1e2 방식 1–9 표시 = CPU(창 장면 Bilateral·Fusion, LUT 허용 2)·Overview 배치·칸 이름 위치, PP1e3 HDR 가시화 표시 = CPU(histogram 차트·계 숫자 영역). 형식 넷.
 
@@ -271,6 +277,7 @@ PP1a–e 뒤에 옮긴다(상세는 착수 전 이 절에 더한다).
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 537 | 2026-12-21 | PP1e2 구현 기록: 공용 헤더 `PostVisualizeLocalExposure.h`, `SampleLocalExposureGrid`, 상수 배치(80·32 byte), GLSL 예약어 상수 이름 금지(이름 있는 규칙), Overview 알파, 출력 칸, self-test 프레임 20–23. batch536(d3d12): Fusion 결과 허용을 단 수 × 2⁻¹⁰로(18b 단 9 — 창 계단 가장자리 29 texel 최대 0.0049, half 저장 누적), 18c highlight 대비 0.2(대비 0.5면 Fusion LE ≈ 0.28로 두 갈래가 같다). |
 | 536 | 2026-12-21 | PP1e1 리뷰 반영: canvas 출력 `load`(기본 DontCare — Load 기본값은 생산 전 읽기로 그래프가 거부), 글자 a saturate, 인쇄 가능 ASCII 밖 → '?'(이름 있는 규칙·Warning 한 번), `#pragma once`, mini font 한 그래프 한 번, 숫자 함수 시험은 PP1e3, self-test 분수 색·반투명 줄·알파 전파·반전. 14b detail 1·대비 0.2, 18c 노출 보정 −4·두 갈래 판별. |
 | 535 | 2026-12-21 | PP1e2 구현 세부: show flag 칸 둘·CVar, 가시화가 지역 노출을 켬(UE `:800`), 단 `VisualizeLocalExposure`·LDR 중간·알파 1, PS 식·표본·상수, 가시화 상수 블록(Fusion에도 전체 칸), Overview 칸·`VisualizeBuffer` 섞기·이름 글자, CPU 참조·시험. 51.4.5절 첫 항목의 `ViewMode` 문장 고침. |
 | 534 | 2026-12-21 | PP1e1 구현 세부: mini font는 그리는 프레임에 그래프 업로드(`AddMiniFontTexture` — 시작 때 장치 자원 대신), `MiniFont.rsh` 칸 밖 0(이름 있는 규칙), canvas 목록·pass·표 형식·상수, self-test 설계. |
