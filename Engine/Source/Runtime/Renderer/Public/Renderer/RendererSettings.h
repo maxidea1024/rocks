@@ -156,6 +156,8 @@ class ConfigContext;
 
 namespace rocks::render {
 
+struct PostChainInputs;
+
 // GPU Scene 상한 설정의 범위 끝이다(장치 상한 2^27 원소 ÷ 11 — D3D typed buffer).
 inline constexpr uint32 MaxGpuSceneInstancesSetting = (1u << 27) / 11;
 
@@ -260,6 +262,10 @@ ROCKS_RENDERER_API BloomDownsampleMode PostDownsampleChainQualitySetting() noexc
 // 준다.
 ROCKS_RENDERER_API float ExposureFusionTargetLuminanceSetting() noexcept;
 ROCKS_RENDERER_API int32 ExposureFusionLevelsSetting() noexcept;
+
+// 사슬 입력의 설정 칸(bloom 지역 노출 적용·처리 해상도·축소 품질 둘·fusion 목표 휘도·단 수 — 위
+// 접근자 값)을 채운다. 렌더러가 view마다 부른다(51.4.6절 PP1f3 리뷰 — 전달을 단위 시험이 본다).
+ROCKS_RENDERER_API void FillPostChainSettings(PostChainInputs& inputs) noexcept;
 
 // 설정 render.local_exposure.visualization_mode 값이다(int 전체, 등록 전이면 기본값 0 — 51.4.5절
 // PP1e2). 렌더러가 PostChainInputs::localExposureVisualizationMode에 준다(사슬이 자른다).

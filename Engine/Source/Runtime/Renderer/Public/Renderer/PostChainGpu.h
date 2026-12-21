@@ -351,7 +351,7 @@ struct PostChainOutputs {
     // 지수)의 i번)이다.
     // 소비자(threshold 없는 bloom·Basic 노출·blurred 휘도)가 없으면 null이다.
     GraphTexture sceneChain[PostSceneChainStageCount];
-    // bloom setup 출력(half-res 크기 — threshold가 있을 때만, 아니면 null)이다.
+    // bloom setup 출력(처리 해상도 크기 — threshold나 지역 노출 적용이 있을 때만, 아니면 null)이다.
     GraphTexture bloomSetup;
     GraphTexture exposure;
     // 평균 지역 노출(PostExposureFormat 1×1, x — 51.4.3절 PP1c1, UE EyeAdaptationBuffer[1])이다.

@@ -12144,16 +12144,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 view.view.exposureReadback
                     ? ExposureFeedbackOf(scene, view.view.id).lastAverageSceneLuminance
                     : 0.0f;
-            // bloom setup의 지역 노출 적용(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure)이다.
-            post.applyLocalExposureToBloom = ApplyLocalExposureToBloomSetting();
-            // 처리 해상도·축소 품질(51.4.6절 PP1f3 — UE r.PostProcessing.*)이다.
-            post.processingResolution = PostProcessingResolutionSetting();
-            post.downsampleQuality = PostDownsampleQualitySetting();
-            post.downsampleChainQuality = PostDownsampleChainQualitySetting();
-            // exposure fusion 목표 휘도·단 수(51.4.4절 PP1d — UE
-            // r.LocalExposure.ExposureFusion.*)다.
-            post.exposureFusionTargetLuminance = ExposureFusionTargetLuminanceSetting();
-            post.exposureFusionLevels = ExposureFusionLevelsSetting();
+            // bloom setup의 지역 노출 적용(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure), 처리
+            // 해상도·축소 품질(51.4.6절 PP1f3 — UE r.PostProcessing.*), exposure fusion 목표
+            // 휘도·단 수(51.4.4절 PP1d — UE r.LocalExposure.ExposureFusion.*)다.
+            FillPostChainSettings(post);
             // 지역 노출 가시화(51.4.5절 PP1e2 — UE show flag VisualizeLocalExposure,
             // r.LocalExposure.VisualizationMode — 사슬이 [0, 9]로 자른다)다.
             post.visualizeLocalExposure = view.view.visualizeLocalExposure;

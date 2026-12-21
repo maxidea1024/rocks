@@ -93,10 +93,10 @@ ROCKS_RENDERER_API bool LocalExposureEnabled(const PostSettings& settings) noexc
 // (0, 0)이다.
 ROCKS_RENDERER_API IntVec2 LocalExposureGridTiles(IntVec2 size) noexcept;
 
-// 파라미터를 만든다(UE GetLocalExposureParameters). gridInputSize는 grid 입력(half-res 장면 색)
-// 크기, lastAverageSceneLuminance는 view 이력의 직전 평균 장면 휘도(PP1a — 0 이하면 대비 커브를
-// 쓰지 않는다)다. 커브 x는 EV = log2(평균 ÷ LuminanceMax) + log2(1 ÷ 0.18)이다(UE
-// LuminanceToEV100). enabled = Bilateral && LocalExposureEnabled, fusion = Fusion &&
+// 파라미터를 만든다(UE GetLocalExposureParameters). gridInputSize는 grid 입력(처리 해상도 장면 색
+// — 51.4.6절 PP1f3) 크기, lastAverageSceneLuminance는 view 이력의 직전 평균 장면 휘도(PP1a — 0
+// 이하면 대비 커브를 쓰지 않는다)다. 커브 x는 EV = log2(평균 ÷ LuminanceMax) + log2(1 ÷
+// 0.18)이다(UE LuminanceToEV100). enabled = Bilateral && LocalExposureEnabled, fusion = Fusion &&
 // LocalExposureEnabled다. Fusion이면 커브를 곱한 대비 c를 노출 배율로 바꾼다(UE :230–237 —
 // highlight 2^−(6 − 6c), shadow 2^(6 − 6c)). visualize가 참이면(지역 노출 가시화 — 51.4.5절 PP1e2,
 // UE PostProcessing.cpp:800 EngineShowFlags.VisualizeLocalExposure) 설정과 상관없이 켠다.

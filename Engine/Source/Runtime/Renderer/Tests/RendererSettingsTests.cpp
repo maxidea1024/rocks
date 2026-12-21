@@ -2,6 +2,7 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/PostChainGpu.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
@@ -311,6 +312,16 @@ TEST(RendererSettings_PostProcessingResolutionDefaultsAndRange) {
               render::PostProcessingResolution::Eighth);
         CHECK(render::PostDownsampleQualitySetting() == render::BloomDownsampleMode::High);
         CHECK(render::PostDownsampleChainQualitySetting() == render::BloomDownsampleMode::Bilinear);
+        // 렌더러가 view마다 부르는 사슬 입력 채우기가 같은 값을 넘긴다(PP1f3 리뷰 S2-2).
+        render::PostChainInputs inputs;
+        render::FillPostChainSettings(inputs);
+        CHECK(inputs.processingResolution == render::PostProcessingResolution::Eighth);
+        CHECK(inputs.downsampleQuality == render::BloomDownsampleMode::High);
+        CHECK(inputs.downsampleChainQuality == render::BloomDownsampleMode::Bilinear);
+        CHECK(inputs.applyLocalExposureToBloom == render::ApplyLocalExposureToBloomSetting());
+        CHECK(inputs.exposureFusionTargetLuminance ==
+              render::ExposureFusionTargetLuminanceSetting());
+        CHECK(inputs.exposureFusionLevels == render::ExposureFusionLevelsSetting());
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());

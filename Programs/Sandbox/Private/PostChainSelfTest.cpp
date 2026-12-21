@@ -3051,15 +3051,17 @@ bool BuildLocalExposureReference(const FrameResult& frame, const render::PostSet
 }
 
 // GPU grid = CPU grid(GPU 처리 해상도 texel로 — 51.4.3절 PP1c1 허용: 칸마다 n ÷ 512·n(1 + |bias|) ÷
-// (512 scale) + 상대 10⁻⁵, n = 그 칸 표본 수)다. 창(휘도 windowLuminance)이 타일 둘 이상(grid가
-// 타일 하나면 하나 — 1/8 처리 해상도, 51.4.6절 PP1f3)에 걸쳐 칸이 채워지는지도 본다. options는
-// 프레임의 view 노출 선택(휘도 가중 — 51.4.6절 PP1f2)이다.
+// (512 scale) + 상대 10⁻⁵, n = 그 칸 표본 수)다. 창(휘도 windowLuminance)이 타일 minFilledTiles개
+// 이상(grid 타일 수가 더 적으면 그 수)에 걸쳐 칸이 채워지는지도 본다 — 1/4 처리 해상도에서는 창이
+// 타일 하나에만 들어가 호출자가 1을 준다(51.4.6절 PP1f3 리뷰). options는 프레임의 view 노출
+// 선택(휘도 가중 — 51.4.6절 PP1f2)이다.
 constexpr double GridRelativeTolerance = 1.0e-5;
 
 void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings& settings,
                             float lastAverageSceneLuminance, Allocator& allocator, const char* what,
                             const render::EyeAdaptationOptions& options = {},
-                            double windowLuminance = WindowBright) noexcept {
+                            double windowLuminance = WindowBright,
+                            uint32 minFilledTiles = 2) noexcept {
     const render::EyeAdaptationParameters eye =
         render::ComputeEyeAdaptationParameters(settings, options);
     const render::LocalExposureParameters local =
@@ -3144,8 +3146,8 @@ void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings
 
     Check(bad == 0, what);
     const uint32 tileCount = static_cast<uint32>(tiles.x * tiles.y);
-    Check(filledTiles >= math::Min(2u, tileCount),
-          "the window luminance fills grid cells of more than one tile");
+    Check(filledTiles >= math::Min(minFilledTiles, tileCount),
+          "the window luminance fills grid cells of the expected number of tiles");
 }
 
 // 평균 지역 노출의 허용 차다(입력은 GPU 값 그대로 — float 합·exp2 오차만, PP1c1 리뷰 S3).
@@ -5500,8 +5502,14 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 if (current.ok) {
                     (void)snprintf(what, sizeof(what), "the %s local exposure grid equals the CPU",
                                    processingCase.name);
+                    // 창(버퍼 x 60–140)은 1/2에서 타일 둘에 걸치고 1/4(x 15–35 texel)에서는 타일
+                    // 0에만 들어간다(1/8은 타일 하나).
+                    const uint32 minFilledTiles = processingCase.processing.resolution ==
+                                                          render::PostProcessingResolution::Half
+                                                      ? 2u
+                                                      : 1u;
                     CheckLocalExposureGrid(current, window, WindowLastAverageSceneLuminance,
-                                           allocator, what);
+                                           allocator, what, {}, WindowBright, minFilledTiles);
                     (void)snprintf(what, sizeof(what),
                                    "the %s blurred log luminance equals the CPU",
                                    processingCase.name);
@@ -5802,6 +5810,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 const SceneDesc* scene = &WindowScene;
                 // grid 무효(Σ 가중 < 0.001 — 빨강) 픽셀이 있어야 하는가다.
                 bool requireInvalid = false;
+                // 처리 해상도(51.4.6절 PP1f3 — grid 유효 크기가 처리 해상도를 따른다)다.
+                Processing processing = {};
             };
             const VisualizeCase visualizeCases[] = {
                 {&window, Mode::LocalExposure, true, "bilateral local exposure"},
@@ -5815,6 +5825,14 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 // Spots 장면은 half-res에서 평균되어 사라진 점의 bin이 비어 빨강이 나온다.
                 {&window, Mode::ValidLookup, true, "bilateral valid lookup with empty bins",
                  &SpotsScene, true},
+                {&window,
+                 Mode::ValidLookup,
+                 true,
+                 "bilateral valid lookup at quarter resolution",
+                 &WindowScene,
+                 false,
+                 {render::PostProcessingResolution::Quarter, render::BloomDownsampleMode::Bilinear,
+                  render::BloomDownsampleMode::High}},
                 {&windowFxaa, Mode::Thresholds, true, "thresholds after FXAA"},
                 {&windowFusion, Mode::LocalExposure, true, "fusion local exposure"},
                 {&windowFusion, Mode::Thresholds, true, "fusion thresholds"},
@@ -5833,8 +5851,10 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 const IntVec2 viewMin(visualizeScene.viewMinX, visualizeScene.viewMinY);
                 const IntVec2 viewSize(visualizeScene.viewWidth, visualizeScene.viewHeight);
                 rig.visualizeMode = static_cast<int32>(visualizeCase.mode);
+                rig.processing = visualizeCase.processing;
                 RunFrame(rig, visualizeScene, 1.0, *visualizeCase.settings, ShortFrame, true,
                          current);
+                rig.processing = Processing{};
                 if (!current.ok) {
                     continue;
                 }

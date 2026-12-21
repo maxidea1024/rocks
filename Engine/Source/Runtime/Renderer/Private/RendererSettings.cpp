@@ -5,6 +5,7 @@
 #include <Config/CVarGroup.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/PostChainGpu.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/TerrainSharedGeometry.h>
@@ -2239,6 +2240,15 @@ float ExposureFusionTargetLuminanceSetting() noexcept {
 
 int32 ExposureFusionLevelsSetting() noexcept {
     return renderer_settings_detail::ExposureFusionLevelsVar.Get();
+}
+
+void FillPostChainSettings(PostChainInputs& inputs) noexcept {
+    inputs.applyLocalExposureToBloom = ApplyLocalExposureToBloomSetting();
+    inputs.processingResolution = PostProcessingResolutionSetting();
+    inputs.downsampleQuality = PostDownsampleQualitySetting();
+    inputs.downsampleChainQuality = PostDownsampleChainQualitySetting();
+    inputs.exposureFusionTargetLuminance = ExposureFusionTargetLuminanceSetting();
+    inputs.exposureFusionLevels = ExposureFusionLevelsSetting();
 }
 
 int32 LocalExposureVisualizationModeSetting() noexcept {

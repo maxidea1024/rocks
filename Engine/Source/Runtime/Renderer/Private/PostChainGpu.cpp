@@ -1460,6 +1460,23 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 처리 해상도는 1/2·1/4·1/8, 축소 품질 둘은 Bilinear·High뿐이다(51.4.6절 PP1f3 — 설정 범위가
+    // 막지만 사슬을 바로 쓰는 쪽도 막는다; 범위 밖 지수는 사슬 단 번호를 넘친다).
+    const auto downsampleQualityValid = [](BloomDownsampleMode mode) noexcept {
+        return mode == BloomDownsampleMode::Bilinear || mode == BloomDownsampleMode::High;
+    };
+    if (static_cast<uint32>(inputs.processingResolution) > LastPostProcessingResolution ||
+        !downsampleQualityValid(inputs.downsampleQuality) ||
+        !downsampleQualityValid(inputs.downsampleChainQuality)) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain processing resolution {Resolution} or downsample quality "
+                   "{Quality}/{ChainQuality} is unknown; the view is not displayed",
+                   static_cast<int32>(inputs.processingResolution),
+                   static_cast<int32>(inputs.downsampleQuality),
+                   static_cast<int32>(inputs.downsampleChainQuality));
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 노출 선택에 직전 평균 장면 휘도를 더한다(51.4.6절 PP1f2 — LUT 끔 CPU 커브, UE
     // GetLastAverageSceneLuminance).
     EyeAdaptationOptions eyeOptions = inputs.eyeAdaptation;

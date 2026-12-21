@@ -75,7 +75,7 @@ constexpr uint32 PostProcessingResolutionExponent(PostProcessingResolution resol
     return static_cast<uint32>(resolution) + 1;
 }
 
-// 단 하나의 계획이다. 단 0이 1/2 해상도(UE Bloom1)다.
+// 단 하나의 계획이다. 단 0이 처리 해상도(기본 1/2 — UE Bloom1, 51.4.6절 PP1f3)다.
 struct BloomStagePlan {
     // 단 텍스처 크기(원점 사각형)다.
     IntVec2 size;
