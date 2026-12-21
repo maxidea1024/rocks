@@ -28,6 +28,7 @@
 | PC9 | spatial AA(FXAA, 선택) | 출력 | — | RS6 |
 | PC9a | 편집 표시 합성(에디터 view만, UE `EditorPrimitive`) | 출력 | 편집 단순 요소, 장면 깊이 | RS13 |
 | PC9b | 디버그 표시 합성(디버그 그리기 빌드, UE `DebugPrimitive`) | 출력 | 디버그 단순 요소, 장면 깊이 | RS13 |
+| PC9c | 노출 가시화(show flag — UE `VisualizeHDR`·`VisualizeLocalExposure`, 51.4.5절) | render(upscale 앞) | LDR·HDR 장면 색·histogram·노출·지역 노출 | PP1e |
 | PC10 | spatial upscale(Native·Spatial 모드, 계획 12.1절 U0) | render → 출력 | — | RS6 |
 | PC11 | HUD·UI 합성 | 출력 | — | 화면 마일스톤 경로 |
 
