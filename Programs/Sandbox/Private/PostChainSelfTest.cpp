@@ -70,6 +70,8 @@ constexpr SceneDesc SpotsScene{400, 240, 4, 2, 390, 236, ScenePattern::Spots};
 constexpr SceneDesc WindowScene{320, 200, 3, 2, 300, 180, ScenePattern::Window};
 // 같은 view의 높은 텍스처다(Fusion 단 상한이 view가 아니라 텍스처 extent로 정해짐 — 51.4.4절).
 constexpr SceneDesc WindowTallScene{320, 256, 3, 2, 300, 180, ScenePattern::Window};
+// 4의 배수가 아닌 view다(Overview 칸 텍스처 ⌈÷ 4⌉ 76 × 46 ≠ 칸 그리기 ÷ 4 75 × 45 — 51.4.5절 PP1e2).
+constexpr SceneDesc WindowOddScene{320, 200, 3, 2, 301, 181, ScenePattern::Window};
 constexpr double WindowRoom = 0.02;
 constexpr double WindowBright = 20.0;
 // 창 사각형(버퍼 픽셀 — 끝 제외)이다.
@@ -2048,17 +2050,21 @@ struct FinishView {
     // (46.4절 HO1).
     bool alphaMask = false;
     bool alphaInvert = false;
+    // 지역 노출 가시화와 방식(51.4.5절 PP1e2)이다.
+    bool visualize = false;
+    int32 visualizeMode = 0;
 };
 
 struct FinishViewResult {
     explicit FinishViewResult(Allocator& allocator) noexcept
-        : tonemapLdr(allocator), fxaaLdr(allocator) {
+        : tonemapLdr(allocator), fxaaLdr(allocator), visualizeLdr(allocator) {
     }
 
     float exposure[4] = {};
     // render 크기 RGBA8 LDR 중간이다(그 단이 마지막 pass면 빈 배열).
     Array<uint8> tonemapLdr;
     Array<uint8> fxaaLdr;
+    Array<uint8> visualizeLdr;
 };
 
 struct FinishResult {
@@ -2092,6 +2098,7 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
     render::RenderHandle exposures[MaxViews];
     render::RenderHandle tonemaps[MaxViews];
     render::RenderHandle fxaas[MaxViews];
+    render::RenderHandle visualizes[MaxViews];
     render::RenderHandle displayHandle;
     FinishViewResult* outputs[MaxViews] = {&result.first, &result.second};
     bool ok = views.Size() >= 1 && views.Size() <= MaxViews;
@@ -2139,6 +2146,8 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
             inputs.clearOutput = index == 0;
             inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
             inputs.alphaInvert = view.alphaInvert;
+            inputs.visualizeLocalExposure = view.visualize;
+            inputs.localExposureVisualizationMode = view.visualizeMode;
             auto chain = render::AddPostChainPasses(graph, rig.cache, rig.post, inputs);
             Check(chain.IsOk(), "the finish post chain passes are added");
             ok = chain.IsOk();
@@ -2160,6 +2169,12 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
                 auto exported = graph.ExportTexture(chain.Value().fxaaLdr);
                 ok = exported.IsOk();
                 fxaas[index] = exported ? exported.Value() : render::RenderHandle{};
+            }
+
+            if (ok && !chain.Value().visualizeLdr.IsNull()) {
+                auto exported = graph.ExportTexture(chain.Value().visualizeLdr);
+                ok = exported.IsOk();
+                visualizes[index] = exported ? exported.Value() : render::RenderHandle{};
             }
         }
 
@@ -2198,6 +2213,11 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
         if (ok && !fxaas[index].IsNull()) {
             ok = ReadRgba8(rig, fxaas[index], renderSize, outputs[index]->fxaaLdr);
         }
+
+        outputs[index]->visualizeLdr.Clear();
+        if (ok && !visualizes[index].IsNull()) {
+            ok = ReadRgba8(rig, visualizes[index], renderSize, outputs[index]->visualizeLdr);
+        }
     }
 
     if (ok) {
@@ -2211,6 +2231,7 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
         rig.Retire(exposures[index]);
         rig.Retire(tonemaps[index]);
         rig.Retire(fxaas[index]);
+        rig.Retire(visualizes[index]);
     }
 
     rig.Retire(displayHandle);
@@ -2342,6 +2363,8 @@ struct AlphaPattern {
     double margin = 0.0;
     bool invert = false;
     bool opaque = false;
+    // 0 이상이면 모든 픽셀의 기대 a byte다(무늬 대신).
+    int constant = -1;
 };
 
 uint32 CountAlphaMismatches(const Array<uint8>& image, int32 extentWidth,
@@ -2357,7 +2380,9 @@ uint32 CountAlphaMismatches(const Array<uint8>& image, int32 extentWidth,
             }
 
             const bool covered = renderX < half;
-            const int expected = pattern.opaque || covered == pattern.invert ? 255 : 0;
+            const int expected = pattern.constant >= 0
+                                     ? pattern.constant
+                                     : (pattern.opaque || covered == pattern.invert ? 255 : 0);
             const usize index =
                 (static_cast<usize>(y + pattern.min.y) * extentWidth + (x + pattern.min.x)) * 4 + 3;
             if (index >= image.Size() || image[index] != expected) {
@@ -2819,9 +2844,9 @@ void CheckBlurredLogLuminance(const FrameResult& frame, const render::PostSettin
 
 // exposure fusion 시험 값이다(51.4.4절 PP1d): 프레임 18a 단 수·목표 휘도, 창 장면(320 × 200)의 단
 // 수, 높은 창 장면(320 × 256)의 단 수(피라미드 배열 크기), setup 허용(half 두 ulp + 2⁻¹⁴ — float
-// tone map·half 저장), 결과 허용(단마다 [1, 2) half 한 ulp 2⁻¹⁰ — 단마다 half 저장이 쌓이고 굵은
-// 단부터 올려 더한다; batch536: 단 9(높은 텍스처)에서 창 계단 가장자리 29 texel이 2⁻⁸을 넘고 최대
-// 0.0049)이다.
+// tone map·half 저장), 결과 허용(단 수 × 2⁻¹⁰ — 경험 값: 결과 [0, 1]의 half 저장 한 번은 2⁻¹²이지만
+// 굵은 단부터 올려 더하며 bilinear 확대가 오차를 옮겨 쌓인다; batch536: 단 9(높은 텍스처)에서 창 계단
+// 가장자리 29 texel이 2⁻⁸을 넘고 최대 0.0049 — 9 × 2⁻¹²보다 크다. 여유를 보려고 최대 차를 늘 찍는다)이다.
 constexpr int32 WindowFusionLevels = 3;
 constexpr float WindowFusionTarget = 0.4f;
 constexpr uint32 WindowFusionMipCount = 8;
@@ -3006,11 +3031,8 @@ void CheckFusionBlend(const FrameResult& frame, const SceneDesc& scene, Allocato
         }
     }
 
-    if (bad > 0) {
-        printf("    %s: %u of %d texels outside %.6g, largest difference %.6g\n", what, bad,
-               scene.viewWidth * scene.viewHeight, tolerance, worst);
-    }
-
+    printf("    %s: %u of %d texels outside %.6g, largest difference %.6g\n", what, bad,
+           scene.viewWidth * scene.viewHeight, tolerance, worst);
     Check(bad == 0, what);
 }
 
@@ -3033,6 +3055,10 @@ constexpr double VisualizeAmbiguity = 1.0e-3;
 constexpr double VisualizeWeightAmbiguity = 1.0e-5;
 constexpr int VisualizeTolerance = 2;
 constexpr double VisualizeValidBlend = 0.5;
+// 불일치를 진단과 함께 찍는 수다.
+constexpr uint32 VisualizeReportedMismatches = 8;
+// 모호해서 건너뛴 픽셀의 상한(비교 대상의 1%)이다.
+constexpr double VisualizeMaxSkippedFraction = 0.01;
 
 // 가시화 CPU 참조 입력이다: 장면 텍스처(× preExposure — HDR 표본), 가시화로 켠 지역 노출 참조
 // (GPU grid·blurred·노출 w), 프레임(노출·fusion readback), 가시화 입력 LDR(render 크기)이다.
@@ -3119,9 +3145,16 @@ int VisualizeByte(double value) noexcept {
 
 // 출력 사각형(min outputMin, 크기 outputSize) 기준 픽셀 (px, py)의 기대 부호화 값이다
 // (VisualizeLocalExposure.rsf와 같은 식 — double). 문턱 판정이 모호하면 거짓이다.
+// 불일치 진단 값이다(Bilateral — log 휘도 + log2 노출, 밑, grid (Σ log ÷ Σ 가중, Σ 가중)).
+struct VisualizeDiagnostics {
+    double exposedLog = 0.0;
+    double base = 0.0;
+    double grid[2] = {0.0, 0.0};
+};
+
 bool ExpectedVisualizePixel(const VisualizeReference& ref, render::LocalExposureVisualizationMode mode,
                             IntVec2 outputMin, IntVec2 outputSize, int32 px, int32 py,
-                            double (&out)[3]) noexcept {
+                            double (&out)[3], VisualizeDiagnostics* diagnostics = nullptr) noexcept {
     using Mode = render::LocalExposureVisualizationMode;
     const SceneDesc& scene = *ref.scene;
     const FrameResult& frame = *ref.frame;
@@ -3162,6 +3195,12 @@ bool ExpectedVisualizePixel(const VisualizeReference& ref, render::LocalExposure
                                                    local.highlightContrast, local.shadowContrast,
                                                    local.detailStrength, local));
         detail = logLuminance + logExposure - base;
+        if (diagnostics != nullptr) {
+            diagnostics->exposedLog = logLuminance + logExposure;
+            diagnostics->base = base;
+            (void)render::SampleLocalExposureGrid(logLuminance, viewportU, viewportV,
+                                                  ref.local.textures, eye, local, diagnostics->grid);
+        }
     } else {
         for (uint32 channel = 0; channel < 3; ++channel) {
             exposures[channel] = SampleClamped(frame.fusionExposures, u, v, channel);
@@ -3306,7 +3345,7 @@ void CheckVisualizeImage(const VisualizeReference& ref, render::LocalExposureVis
     uint32 bad = 0;
     uint32 compared = 0;
     uint32 skipped = 0;
-    int first = -1;
+    int first[3] = {-1, -1, -1};
     bool differs = false;
     for (int32 y = 0; y < size.y; ++y) {
         for (int32 x = 0; x < size.x; ++x) {
@@ -3322,14 +3361,20 @@ void CheckVisualizeImage(const VisualizeReference& ref, render::LocalExposureVis
                 (static_cast<usize>(y + rectMin.y) * static_cast<usize>(stride) + x + rectMin.x) * 4;
             for (uint32 channel = 0; channel < 3; ++channel) {
                 const int expected = VisualizeByte(value[channel]);
-                first = first < 0 ? expected : first;
-                differs = differs || expected - first > 2 * VisualizeTolerance ||
-                          first - expected > 2 * VisualizeTolerance;
+                first[channel] = first[channel] < 0 ? expected : first[channel];
+                differs = differs || expected - first[channel] > 2 * VisualizeTolerance ||
+                          first[channel] - expected > 2 * VisualizeTolerance;
                 const int difference = static_cast<int>(got[channel]) - expected;
                 if (difference > VisualizeTolerance || -difference > VisualizeTolerance) {
-                    if (bad == 0) {
-                        printf("    %s pixel (%d, %d) channel %u: GPU %d CPU %d\n", what, x, y,
-                               channel, got[channel], expected);
+                    if (bad < VisualizeReportedMismatches) {
+                        VisualizeDiagnostics diagnostics;
+                        double again[3];
+                        (void)ExpectedVisualizePixel(ref, mode, rectMin, size, x, y, again,
+                                                     &diagnostics);
+                        printf("    %s pixel (%d, %d) channel %u: GPU %d CPU %d (exposed log %.6f "
+                               "base %.6f grid %.6f weight %.6g)\n",
+                               what, x, y, channel, got[channel], expected, diagnostics.exposedLog,
+                               diagnostics.base, diagnostics.grid[0], diagnostics.grid[1]);
                     }
 
                     ++bad;
@@ -3340,7 +3385,9 @@ void CheckVisualizeImage(const VisualizeReference& ref, render::LocalExposureVis
 
     printf("    %s: %u pixels compared, %u ambiguous skipped, %u mismatches\n", what, compared,
            skipped, bad);
-    Check(bad == 0 && compared > 0 && (!varied || differs), what);
+    const bool fewSkipped =
+        static_cast<double>(skipped) <= VisualizeMaxSkippedFraction * (compared + skipped);
+    Check(bad == 0 && compared > 0 && fewSkipped && (!varied || differs), what);
 }
 
 // Overview 칸을 섞은 중간 = 가시화 입력 LDR 위에 GPU 칸을 CPU 식으로 섞은 것(UE AddVisualizeBufferPass
@@ -4269,6 +4316,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 Mode mode;
                 bool varied;
                 const char* name;
+                const SceneDesc* scene = &WindowScene;
+                // grid 무효(Σ 가중 < 0.001 — 빨강) 픽셀이 있어야 하는가다.
+                bool requireInvalid = false;
             };
             const VisualizeCase visualizeCases[] = {
                 {&window, Mode::LocalExposure, true, "bilateral local exposure"},
@@ -4276,9 +4326,12 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 {&window, Mode::BaseLuminance, true, "bilateral base luminance"},
                 {&window, Mode::DetailLuminance, true, "bilateral detail luminance"},
                 {&window, Mode::ValidLookup, true, "bilateral valid lookup"},
-                // 설정이 지역 노출 끔(대비·detail 1)이어도 가시화가 켠다 — grid가 있고(참조 built), LE =
-                // 1이라 검정이다.
-                {&plainVisualize, Mode::LocalExposure, false, "forced local exposure"},
+                // 설정이 지역 노출 끔(대비·detail 1)이어도 가시화가 켠다 — GPU가 강제로 만든 grid를
+                // 읽는다(유효 표시 = LDR과 초록 반반).
+                {&plainVisualize, Mode::ValidLookup, true, "forced local exposure grid lookup"},
+                // Spots 장면은 half-res에서 평균되어 사라진 점의 bin이 비어 빨강이 나온다.
+                {&window, Mode::ValidLookup, true, "bilateral valid lookup with empty bins",
+                 &SpotsScene, true},
                 {&windowFxaa, Mode::Thresholds, true, "thresholds after FXAA"},
                 {&windowFusion, Mode::LocalExposure, true, "fusion local exposure"},
                 {&windowFusion, Mode::Thresholds, true, "fusion thresholds"},
@@ -4288,13 +4341,17 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 {&windowFusion, Mode::FusionWeights, true, "fusion weights"},
                 {&windowFusion, Mode::BaseLuminance, false, "fusion base luminance (black)"},
                 {&window, Mode::Overview, true, "bilateral overview"},
-                {&windowFusion, Mode::Overview, true, "fusion overview"}};
-            const IntVec2 viewMin(WindowScene.viewMinX, WindowScene.viewMinY);
-            const IntVec2 viewSize(WindowScene.viewWidth, WindowScene.viewHeight);
+                {&windowFusion, Mode::Overview, true, "fusion overview"},
+                {&window, Mode::Overview, true, "bilateral overview of an odd view",
+                 &WindowOddScene}};
             rig.visualize = true;
             for (const VisualizeCase& visualizeCase : visualizeCases) {
+                const SceneDesc& visualizeScene = *visualizeCase.scene;
+                const IntVec2 viewMin(visualizeScene.viewMinX, visualizeScene.viewMinY);
+                const IntVec2 viewSize(visualizeScene.viewWidth, visualizeScene.viewHeight);
                 rig.visualizeMode = static_cast<int32>(visualizeCase.mode);
-                RunFrame(rig, WindowScene, 1.0, *visualizeCase.settings, ShortFrame, true, current);
+                RunFrame(rig, visualizeScene, 1.0, *visualizeCase.settings, ShortFrame, true,
+                         current);
                 if (!current.ok) {
                     continue;
                 }
@@ -4304,17 +4361,35 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                                "the local exposure visualization %s equals the CPU reference",
                                visualizeCase.name);
                 VisualizeReference reference(allocator);
-                const bool built =
-                    BuildVisualizeReference(current, WindowScene, *visualizeCase.settings, reference);
+                const bool built = BuildVisualizeReference(current, visualizeScene,
+                                                           *visualizeCase.settings, reference);
                 Check(built, "the local exposure visualization reference is built");
                 if (!built) {
                     continue;
                 }
 
+                if (visualizeCase.requireInvalid) {
+                    uint32 invalid = 0;
+                    for (int32 y = 0; y < viewSize.y; ++y) {
+                        for (int32 x = 0; x < viewSize.x; ++x) {
+                            double value[3];
+                            VisualizeDiagnostics diagnostics;
+                            if (ExpectedVisualizePixel(reference, visualizeCase.mode, viewMin,
+                                                       viewSize, x, y, value, &diagnostics) &&
+                                diagnostics.grid[1] < render::LocalExposureGridMinWeight) {
+                                ++invalid;
+                            }
+                        }
+                    }
+
+                    printf("    %s: %u invalid grid lookups\n", visualizeCase.name, invalid);
+                    Check(invalid > 0, "the valid lookup frame has empty grid bins (red)");
+                }
+
                 if (visualizeCase.mode != Mode::Overview) {
                     CheckVisualizeImage(reference, visualizeCase.mode, current.display,
-                                        static_cast<int32>(WindowScene.width), viewMin, viewSize,
-                                        visualizeCase.varied, what);
+                                        static_cast<int32>(visualizeScene.width), viewMin,
+                                        viewSize, visualizeCase.varied, what);
                     continue;
                 }
 
@@ -4335,7 +4410,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                                         tileTexture.x, IntVec2(0, 0), tileTexture, true, what);
                 }
 
-                CheckVisualizeOverview(current, WindowScene, reference.fusion,
+                CheckVisualizeOverview(current, visualizeScene, reference.fusion,
                                        "the overview blends the tiles over the LDR like the CPU");
                 render::PostCanvasText labels;
                 const uint32 labelCount = render::AddLocalExposureOverviewLabels(
@@ -4350,14 +4425,20 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                                             current.visualizeOverview.Data(), viewSize.x);
                         const uint8* got =
                             current.display.Data() +
-                            (static_cast<usize>(y + viewMin.y) * WindowScene.width + x + viewMin.x) *
+                            (static_cast<usize>(y + viewMin.y) * visualizeScene.width + x +
+                             viewMin.x) *
                                 4;
                         for (uint32 channel = 0; channel < 3; ++channel) {
                             const int difference = static_cast<int>(got[channel]) - expected[channel];
-                            bad += difference > VisualizeTolerance ||
-                                           -difference > VisualizeTolerance
-                                       ? 1u
-                                       : 0u;
+                            if (difference > VisualizeTolerance || -difference > VisualizeTolerance) {
+                                if (bad == 0) {
+                                    printf("    overview label pixel (%d, %d) channel %u: GPU %d "
+                                           "CPU %d\n",
+                                           x, y, channel, got[channel], expected[channel]);
+                                }
+
+                                ++bad;
+                            }
                         }
                     }
                 }
@@ -4624,6 +4705,74 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                                                "tone map LDR") == 0,
                           "the tone map LDR intermediate keeps the scene alpha uninverted");
                 }
+            }
+        }
+
+        // (g) 지역 노출 가시화(51.4.5절 PP1e2)의 upscale 입력과 알파: upscale이 있으면 가시화가 LDR
+        // 중간에 쓰고 upscale이 그것을 읽는다(표시 = CPU upscale(가시화 LDR), 가시화 LDR ≠ tone map
+        // LDR). 전파 + 반전에서 단일 방식이 마지막 단이면 a = 0, Overview가 마지막 단이면 a = 1 − 장면
+        // a(복사 pass 전파 → 칸 섞기 rgb만 → 이름 pass 반전)다.
+        {
+            using Mode = render::LocalExposureVisualizationMode;
+            render::PostSettings visualizeUpscale = plain;
+            visualizeUpscale.upscaleMethod = render::UpscaleMethod::Bilinear;
+            FinishView view{&EdgesSmallScene, finishScale,     &visualizeUpscale,
+                            IntVec2(FinishMargin, FinishMargin), IntVec2(64, 48), 0};
+            view.visualize = true;
+            view.visualizeMode = static_cast<int32>(Mode::Thresholds);
+            const IntVec2 extent(64 + FinishMargin * 2, 48 + FinishMargin * 2);
+            RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+            if (finish.ok) {
+                Check(!finish.first.visualizeLdr.IsEmpty(),
+                      "the visualization before upscale writes an LDR intermediate");
+                if (!finish.first.visualizeLdr.IsEmpty()) {
+                    CheckUpscaleDisplay(finish, view, finish.first.visualizeLdr,
+                                        "the upscale reads the local exposure visualization");
+                    const uint32 changed = CompareLdr(finish.first.tonemapLdr,
+                                                      finish.first.visualizeLdr, 255,"the visualization LDR has the tone map size");
+                    Check(changed > 0, "the visualization LDR differs from the tone map LDR");
+                }
+            }
+
+            render::PostSettings visualizeAlpha = plain;
+            visualizeAlpha.propagateAlpha = true;
+            const IntVec2 renderSize(EdgesSmallScene.viewWidth, EdgesSmallScene.viewHeight);
+            struct VisualizeAlphaCase {
+                Mode mode;
+                const char* what;
+            };
+            const VisualizeAlphaCase alphaCases[] = {
+                {Mode::Thresholds, "the inverted single mode visualization writes alpha 0"},
+                {Mode::Overview, "the inverted overview writes one minus the scene alpha"}};
+            for (const VisualizeAlphaCase& alphaCase : alphaCases) {
+                FinishView alphaView{&EdgesSmallScene, finishScale,     &visualizeAlpha,
+                                     IntVec2(FinishMargin, FinishMargin), renderSize, 0};
+                alphaView.alphaMask = true;
+                alphaView.alphaInvert = true;
+                alphaView.visualize = true;
+                alphaView.visualizeMode = static_cast<int32>(alphaCase.mode);
+                const IntVec2 alphaExtent(renderSize.x + FinishMargin * 2,
+                                          renderSize.y + FinishMargin * 2);
+                RunFinishFrame(rig, Span<const FinishView>(&alphaView, 1), alphaExtent, finish);
+                if (!finish.ok) {
+                    continue;
+                }
+
+                AlphaPattern display;
+                display.min = alphaView.outputMin;
+                display.size = renderSize;
+                display.renderWidth = renderSize.x;
+                display.invert = true;
+                display.constant = alphaCase.mode == Mode::Overview ? -1 : 0;
+                Check(CountAlphaMismatches(finish.display, alphaExtent.x, display, alphaCase.what) ==
+                          0,
+                      alphaCase.what);
+                AlphaPattern intermediate;
+                intermediate.size = renderSize;
+                intermediate.renderWidth = renderSize.x;
+                Check(CountAlphaMismatches(finish.first.tonemapLdr, renderSize.x, intermediate,
+                                           "visualized tone map LDR") == 0,
+                      "the tone map LDR before the visualization keeps the scene alpha");
             }
         }
 

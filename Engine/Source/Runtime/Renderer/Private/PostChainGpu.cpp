@@ -2369,10 +2369,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             step.exposures = outputs.exposureFusionExposures;
             step.weights = outputs.exposureFusionWeights;
         } else {
-            GraphTexture* const empties[] = {&step.fusion, &step.exposures, &step.weights};
-            const char* const names[] = {"VisualizeFusionEmpty", "VisualizeExposuresEmpty",
-                                         "VisualizeWeightsEmpty"};
-            for (uint32 index = 0; index < 3; ++index) {
+            // fusion 자리는 tone map이 묶은 빈 2D(Fusion이 아니면 늘 빈 것)를 같이 쓴다.
+            step.fusion = fusionTexture;
+            GraphTexture* const empties[] = {&step.exposures, &step.weights};
+            const char* const names[] = {"VisualizeExposuresEmpty", "VisualizeWeightsEmpty"};
+            for (uint32 index = 0; index < 2; ++index) {
                 auto empty = AddEmptyTexture(graph, 1, PostBloomFormat, names[index]);
                 if (!empty) {
                     return Result<PostChainOutputs>::Failure(empty.Error());
