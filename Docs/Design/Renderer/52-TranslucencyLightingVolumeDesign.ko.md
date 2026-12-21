@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575·576·577·578·579·580·581·582·583)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575·576·577·578·579·580·581·582·583·584)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -23,7 +23,8 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV5b1 | 스펙(개정 576)·코드(개정 577)·리뷰 반영(개정 580) | 스펙 `33fc74a1d`, 구현 `3654a9a07`, 리뷰 반영 `94c9d0b1f` | 리뷰 남은 항목(#6·#7·#9는 개정 583 — 아직 빌드 전, #10 SPIRV-Cross Location 검사·#12–18 시험 빈틈), self-test d3d11·opengl-es·vulkan-software(d3d12는 batch560 통과 — `D3D12 pixel storage: 32 texels, 0 mismatches, 1 ignored draws`; 리뷰 반영은 batch567 d3d12 통과) |
 | TLV5b2 | 스펙(개정 576)·코드(개정 578) | 스펙 `33fc74a1d`, 구현 `1bb31924a`·`d8dea65a0`(새 칸 기본 초기화 — batch561 `-Wmissing-field-initializers`) | 리뷰, 형식 넷(빌드·단위 시험·self-test d3d12는 batch562 — 장면 TM `40 marked voxels, 40 definite, 60 hidden-only, 0 outside the possible set, 0 definite missing, 0 hidden marked`; 셰이더 타입 수 단위 시험 2건(타입 225·기본 머티리얼 17)은 표지 VS·PS를 세지 않은 시험 쪽 잘못 — TLV5b3 commit에서 고침) |
 | TLV5b3 | 스펙(개정 576·579)·코드(개정 581) | 스펙(개정 576), 구현 규칙 보강 `3e138644a`, 구현·결정 `bd1b87122`(개정 581), 빌드 고침 `67fb0ac30`(원문 타입마다 하나)·`ec4c94a99`(Gather mip 수 out 인자)·`e5901f288`(목록 버퍼 usage Raw)·`5d0749e19`(장면 TM clear 둘) | 남은 시험 구현(개정 582 — 아직 빌드 전), 리뷰, 형식 넷(빌드·단위 시험·self-test d3d12는 batch567 통과 — "inject marked"·"inject marked and blurred" CPU 일치, 장면 TM 표지 대조 그대로·dilate·gather·간접 인자 pass) |
-| TLV6–TLV7 | 시작 전 | — | 52.3절 차례 |
+| TLV6a | 스펙(개정 584) | 52.12절 | 구현(번역 정의·차원·셰이더·렌더러·TestContent·장면 TV) |
+| TLV6b·TLV6c·TLV7 | 시작 전 | 52.12절 개요 | TLV6a 뒤 |
 
 ### 52.1 UE 근거와 범위
 
@@ -45,7 +46,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 3. **TLV3 — 그림자·light function 주입.** 둘로 나눈다(개정 561 — 52.7절). **TLV3a** 그림자 map(directional CSM 단마다 주입·spot·point·rect cube, `InjectDirectionalLightCSM`). **TLV3b** light function atlas, 구름 그림자, 이종 볼륨 그림자(UE AVSM — batch 조건 포함).
 4. **TLV4 — ambient cubemap과 공간 필터.** 둘로 나눈다(개정 568 — 52.9절). **TLV4a** 공간 blur(`r.TranslucencyLightingVolume.Blur`)와 history 갱신 조건. **TLV4b** post 설정 ambient cubemap(렌더 설정 목록·Deferred ambient cubemap 합성 pass·TLV 주입 — 기반을 같이 만든다).
 5. **TLV5 — temporal 누적·voxel 표지.** 둘로 나눈다(개정 572 — 52.10절). **TLV5a** temporal 누적(history 텍스처(view state)·재투영(`SetReprojectionParameters`)·history 가중 — specular 방향 가중은 MegaLights 단계)과 렌더러 수준 시험 장면(TLV4a history·TLV4b 배선을 함께 본다). **TLV5b** voxel 표지(`MarkVoxels` — 반투명 표지 mesh pass(UE `LumenTranslucencyRadianceCacheMark` 기반을 같이 만든다)·dilate·표지 voxel 목록·indirect 주입·필터 표지 갈래·표지 history). TLV5b는 다시 셋으로 나눈다(개정 576 — 52.11절): **TLV5b1** PS storage image 기반, **TLV5b2** 표지 mesh pass, **TLV5b3** 표지 소비.
-6. **TLV6 — 반투명 머티리얼 소비.** Deferred view의 반투명 base pass가 `TranslucencyLightingMode`대로 평가: Volumetric NonDirectional·Directional·PerVertex 둘(정점에서 표본)·Surface TranslucencyVolume(볼륨 + 반사)·Surface ForwardShading(지금 Forward 조명), 위치 offset 반경(blue noise), self-shadow(Fourier opacity map — 기반 포함). Forward+ view는 UE forward shading처럼 지금 Forward 조명 그대로(UE `!FORWARD_SHADING` 조건).
+6. **TLV6 — 반투명 머티리얼 소비.** Deferred view의 반투명 base pass가 `TranslucencyLightingMode`대로 평가: Volumetric NonDirectional·Directional·PerVertex 둘(정점에서 표본)·Surface TranslucencyVolume(볼륨 + 반사)·Surface ForwardShading(지금 Forward 조명), 위치 offset 반경(blue noise), self-shadow(Fourier opacity map — 기반 포함). Forward+ view는 UE forward shading처럼 지금 Forward 조명 그대로(UE `!FORWARD_SHADING` 조건). 셋으로 나눈다(개정 584 — 52.12절): **TLV6a** 픽셀 볼륨 조명, **TLV6b** 정점 볼륨 조명, **TLV6c** self-shadow.
 7. **TLV7 — 시각화·debug.** voxel 구 시각화(`Visualize`·반경 배율·cascade 선택), debug 출력(`Debug`).
 
 ### 52.4 공통 규칙
@@ -319,10 +320,32 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
       - **(c) temporal 표지 갈래.** 알려진 값 temporal 변형(52.10절)에 표지를 준 둘 — 이번 표지만((x + y + z + cascade) mod 4 ≠ 0, 직전 표지 없음 → `HasMarkHistory` 0이라 history 그대로)과 이번·직전 표지(직전 (x + 2y + z + cascade) mod 3 ≠ 0) — 를 CPU 참조(이번 표지 0 voxel 0, 자른 history 좌표의 직전 표지 0이면 가중 0)와 표본 대조한다. 직전 표지가 실제로 history를 버리는 표지 voxel이 있는가도 본다(시나리오 보장).
       - **장면 TM 설정 A·B·C.** 장면 TM 배치에 그림자 없는 점 광원 하나(batch 항목)를 더해 설정마다 렌더러를 따로 만들어 한 프레임 그린다(temporal 끔). 볼륨 넷(RGBA16Float)과 소비 표지를 export해 통째로 읽는다(voxel 중심 probe는 lerp 0·1 voxel만 덮어 필터 이웃을 다 못 본다). 판정: A(표지 켬·blur 끔)는 A 표지 voxel에서 B(표지 끔·blur 끔)와 bit까지 같고 표지 밖은 0, 표지 voxel·표지 밖 voxel 모두에 B의 빛이 있다(표지가 batch를 줄임); C(표지 켬·blur 켬)의 소비 표지 ⊇ A 표지이고 더 많다(dilate), C 볼륨 = CPU 공간 필터(`TranslucencyVolumeSpatialFilterVoxel` — B 볼륨을 C 표지 밖 0으로 둔 값, half로 올림)이고 C 표지 밖 0이다(허용 오차는 장면 TL과 같다).
 
+### 52.12 TLV6 구현 규칙(개정 584 — UE `BasePassPixelShader.usf:247–399`·`:1387–1515`·`:1610–1621`, `MaterialShared.cpp:2923–2938`·`:6450–6466`, `TranslucentLighting.cpp:1397–1410`)
+
+- **나눔(개정 584).** TLV6을 셋으로 나눈다. **TLV6a** 픽셀 볼륨 조명(Volumetric NonDirectional·Directional·Surface TranslucencyVolume)·위치 offset·머티리얼 규칙·렌더러 배선. **TLV6b** 정점 볼륨 조명(PerVertex 둘 — VS 표본·보간). **TLV6c** self-shadow(Fourier opacity map 기반 — 반투명 그림자 깊이 pass·투영). TLV6b·TLV6c 구현 규칙은 착수 때 이 절에 더한다.
+- **UE 동작(조명 방식별 — non-Substrate).**
+  - 모든 lit 반투명: emissive + 간접·sky 확산(`GetPrecomputedIndirectLightingAndSkyLight` — Rocks는 sky 확산 + SVOTI 반투명 확산).
+  - Volumetric NonDirectional·Directional(·PerVertex 둘): 위에 볼륨 확산만 더한다(`:1610–1621` — DefaultLit·Subsurface 모델만). 픽셀 직접광·IBL 반사는 없다(`:1391` 갈래 밖).
+  - Surface TranslucencyVolume: 볼륨 Directional 확산(`:286`) + IBL 반사(`:1497–1513` — 반사 capture·sky 반사). 픽셀 직접광은 없다(`:1401` 갈래 밖).
+  - Surface ForwardShading: 픽셀 직접광(light grid) + IBL 반사(지금 Rocks 반투명 pass 그대로). MegaLights의 `TranslucencyLightingForwardUsingVolume` 갈래는 MegaLights 단계(이름 있는 의존).
+  - 볼륨 표본: `ComputeVolumeUVs(카메라 상대 위치, LightingPositionOffset)` — `r.TranslucencyLightingVolume.PositionOffsetRadius` > 0이면 offset = (Random − 0.5) × 반경, Random = (`BlueNoiseVec2(SvPosition.xy, StateFrameIndex)`, `BlueNoiseScalar(…)`)(VF offset 대신). NonDirectional = `GetVolumeLightingNonDirectional(ambient, DiffuseColor)`, Directional·Surface = `GetVolumeLightingDirectional(ambient, directional, WorldNormal, DiffuseColor, 방향 세기)`.
+  - 머티리얼: 반투명 블렌드면 방식마다 정의 하나(`TRANSLUCENCY_LIGHTING_*` — `MaterialShared.cpp:2923–2938`). ThinTranslucent는 Surface ForwardShading만 허용(아니면 컴파일 오류 "ThinTranslucent materials must use Surface Per Pixel Lighting (Translucency->LightingMode=Surface ForwardShading)." — `:6460`).
+  - forward shading 프로젝트(`FORWARD_SHADING`)는 방식과 무관하게 픽셀 직접광이다(`:1391`·`:1612` 조건).
+- **TLV6a — 머티리얼 번역.** 반투명 블렌드 ∧ Unlit 아닌 머티리얼은 정의 `TRANSLUCENCY_LIGHTING_MODE`(= `TranslucencyLightingMode` 값 0–5)와 Directional·Surface면 `MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY`(float — UE `GetMaterialTranslucencyDirectionalLightingIntensity`, MaterialTemplate 정의)를 낸다. 반투명 pass 원문이 값에서 UE 이름의 Bool 정의 여섯을 만든다(UE는 정의 여섯 — Rocks는 값 하나, 이름 있는 차이). ThinTranslucent ∧ 방식 ≠ Surface ForwardShading은 위 UE 문구로 컴파일 오류다. 쿠킹 키가 바뀌므로 반투명 lit 머티리얼은 다시 쿠킹한다.
+- **TLV6a — 퍼뮤테이션(이름 있는 차이).** UE는 `FORWARD_SHADING`이 프로젝트 설정이라 셰이더 하나다. Rocks는 view마다 Deferred·Forward+를 고르므로 `TranslucentVertex`·`TranslucentPixel`에 Bool 차원 `TRANSLUCENCY_VOLUME_LIGHTING`을 더한다: 0 = 지금 Forward 조명(Forward+ view, Surface ForwardShading, Unlit), 1 = 볼륨 조명 갈래(Deferred view). 1은 반투명 lit ∧ 방식 ∈ {NonDirectional, Directional, Surface}(TLV6b가 PerVertex 둘을 더한다) ∧ 형식이 반투명 조명 볼륨 CS를 가진 Deferred 형식일 때만 컴파일한다. 렌더러는 Deferred view에서 방식이 볼륨이면 1을 쓴다(볼륨을 끈 view는 검정 볼륨 — UE와 같이 볼륨 확산 0). 1이 없으면(옛 쿠킹) 그 그리기를 버리고 Error를 한 번 알린다(조용한 대체 없음).
+- **TLV6a — 셰이더(TranslucentPass.rsf, 차원 1).** 색 = emissive + sky 확산 + SVOTI 확산 + 볼륨 확산(DefaultLit·Subsurface만 — UE `:1612`) [+ Surface면 IBL 반사(sky 반사 + 반사 capture — 지금 `ForwardSkyLightSplit` 반사 몫)]. 픽셀 직접광·contact shadow·정점 구름 그림자·HV 그림자는 이 갈래에 없다(볼륨 주입이 광원 함수·구름·HV 그림자를 이미 담았다 — 52.8절). 볼륨 확산 = NonDirectional은 `GetTranslucencyVolumeLightingNonDirectional(ambient).rgb × diffuseColor`, Directional·Surface는 `GetTranslucencyVolumeLightingDirectional(ambient, directional, normal, 방향 세기).rgb × diffuseColor`(TLV1 `TranslucencyVolumeCommon.rsh` — UE 식). UV = `ComputeTranslucencyVolumeUvs(공간, translated 위치, offset)`, offset = 반경 > 0이면 (blue noise(svPosition.xy, view 프레임 번호) − 0.5) × 반경(`ScreenNoise.rsh` blue noise — 셋째 성분은 같은 texel의 다음 표본), 아니면 0(Rocks VF는 lighting offset이 없다 — Plume 입자가 들일 때 VF offset, 이름 있는 의존). 안개·구름 덮기·출력 블렌드는 차원 0과 같다.
+- **TLV6a — 자원.** MeshPass 매개변수 `translucencyVolumeAmbientInner`·`…AmbientOuter`·`…DirectionalInner`·`…DirectionalOuter`(Texture3D, bilinear clamp — `TranslucencyLightingVolumeSampler`)와 공유 slot `TranslucencyLightingVolume`(TLV1 상수 — 반경은 상수에 `positionOffsetRadius`가 없으면 더한다). NonDirectional은 ambient 둘만 읽는다. GLES 형식(텍스처 유닛 16): 차원 1은 직접광 자원(그림자 atlas·light grid·구름·HV·contact)을 읽지 않으므로 줄어든다 — 구현 전 차원 1의 PS 텍스처 유닛·uniform 수를 센다(넘으면 그 형식에서 차원 1을 거르고 Forward 조명 — 이름 있는 차이로 이 절에 적는다).
+- **TLV6a — 렌더러.** Deferred view의 반투명 pass(모든 반투명 pass 위치)가 그 view의 최종 볼륨(`RendererSceneOutput::translucencyLightingVolume` — 필터 뒤)을 SRV로 읽는다(볼륨이 없으면 검정 볼륨). Forward+ view는 지금 그대로다.
+- **TLV6a — 시험 내용.** TestContent의 기존 lit 반투명 시험 머티리얼(CPU 참조가 Forward 조명)은 방식을 Surface ForwardShading으로 고정하고 ThinTranslucent도 그렇게 한다(UE 규칙). 새 머티리얼 셋 — `M_TranslucentVolumeNonDirectional`·`M_TranslucentVolumeDirectional`·`M_TranslucentVolumeSurface`(DefaultLit, 상수 base color·opacity) — 을 더한다. 형식 기능이 바뀌었으므로 TestContent를 다시 쿠킹한다.
+- **TLV6a — 시험.** 단위: 번역 정의(방식별 값·방향 세기·Unlit 없음), ThinTranslucent 오류 문구, 차원 1 컴파일 조건(방식·lit·형식), 렌더러 차원 선택(Deferred·Forward+·Surface ForwardShading). 장면 TV(MaterialSceneSelfTest): Deferred view와 Forward+ view에 점 광원 하나(batch)·sky 없음·plane 셋(방식 셋). Deferred: 같은 프레임 볼륨 텍스처를 export해 읽고, plane 픽셀마다 CPU(픽셀 중심 광선의 plane 위치 → CPU UV·trilinear(half 값)·SH 식 × base color)와 대조한다(Surface의 IBL은 sky·capture 없음이라 0). Forward+: 세 plane이 Forward 조명 CPU 참조(지금 장면 T 식)와 같다. 반경 > 0 run: 픽셀 값이 offset 구 안 위치들의 CPU 값 범위 안이고 반경 0 run과 다른 픽셀이 있다. 형식 넷.
+- **TLV6b(개요).** PerVertex 둘: VS가 정점 위치(+ 같은 offset 규칙)에서 볼륨을 표본해 ambient·directional 벡터를 보간자로 넘기고 PS가 SH 식을 푼다(UE `BasePassVertexShader.usf` `AmbientLightingVector`·`DirectionalLightingVector`). 차원 1에 VS 볼륨 자원이 더해진다(VS 텍스처 한도 확인).
+- **TLV6c(개요).** self-shadow: 머티리얼 `castVolumetricTranslucentShadow` 프리미티브마다 directional 광원 하나에 대해 반투명 그림자 깊이(Fourier opacity map 두 장 — UE `TranslucentShadowDepth`·`FTranslucentSelfShadowUniformParameters`)를 그리고 반투명 pass가 `CalculateTranslucencyShadowingDensity`로 볼륨 확산의 directional 몫을 줄인다(`:336–396` — 머티리얼 self-shadow traits는 이미 있다). 기반(그림자 깊이 pass·atlas·uniform)을 같이 만든다.
+
 ### 52.13 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 584 | 2026-12-22 | TLV6 구현 규칙(52.12절): 셋으로 나눔(픽셀 볼륨 조명·정점 볼륨 조명·self-shadow), UE 방식별 동작, 번역 정의 `TRANSLUCENCY_LIGHTING_MODE`·방향 세기·ThinTranslucent 오류, 반투명 pass 차원 `TRANSLUCENCY_VOLUME_LIGHTING`(view 경로별 — 이름 있는 차이), 셰이더 식·위치 offset(blue noise)·자원·GLES 세기, 렌더러 배선, TestContent 방식 고정·새 머티리얼 셋, 시험(장면 TV). |
 | 583 | 2026-12-22 | TLV5b1 리뷰 #6·#7·#9 반영(RenderBase 개정 94): D3D11 패스 시작에 묵은 VS·PS SRV 풀기·같은 OM UAV 묶음 다시 걸지 않기, OpenGL ES PS image barrier를 pass 경계에서 한 번(52.11절 TLV5b1 backend 문구 고침). |
 | 582 | 2026-12-22 | TLV5b3 남은 시험 구현(52.11절 TLV5b3 개정 582 항): 목록·간접 인자·dilate readback, temporal 표지 갈래 둘, 장면 TM 설정 A·B·C 볼륨 대조(볼륨 텍스처 통째 readback). |
 | 581 | 2026-12-22 | TLV5b3 구현 결정(52.11절 TLV5b3 개정 581 항): voxel 목록 raw 버퍼(개정 579 R32Uint 고침)·간접 인자 typed R32Uint·개수 clear pass·dilate 새 표지 clear 재사용·pass 이름·퍼뮤테이션 id·API·같은 텍스처 export 한 번, 이번 구현분 시험과 남은 시험. TLV5b2 batch562 d3d12(장면 TM 0 불일치 — 셰이더 타입 수 시험 2건 실패는 TLV5b3 commit에서 고침), TLV5b1 리뷰 반영 `94c9d0b1f`(52.0). |
