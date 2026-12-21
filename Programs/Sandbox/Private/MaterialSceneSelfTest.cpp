@@ -264,6 +264,10 @@ enum class TestMaterial : uint8 {
     TranslucentVolumeNonDirectional,
     TranslucentVolumeDirectional,
     TranslucentVolumeSurface,
+    // 정점 볼륨 조명 반투명 판 둘(52.12절 TLV6b1 — 같은 값, 방식 Volumetric PerVertex
+    // NonDirectional·Directional, 장면 TV만 쓴다).
+    TranslucentVolumePerVertexNonDirectional,
+    TranslucentVolumePerVertexDirectional,
     Count
 };
 
@@ -278,86 +282,89 @@ constexpr bool IsClearCoatNormalMaterial(uint32 index) noexcept {
 }
 
 // 칸 수는 아래 static_assert가 강제한다(병합 때 한 칸이 빠지면 컴파일이 실패한다).
-constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
-                                         "/Game/Materials/M_UnlitTexture",
-                                         "/Game/Materials/M_Masked",
-                                         "/Game/Materials/M_TwoSided",
-                                         "/Game/Materials/M_Wpo",
-                                         "/Game/Materials/M_Pdo",
-                                         "/Game/Materials/M_SharedSampler",
-                                         "/Game/Materials/M_SharedSamplerClamp",
-                                         "/Game/Materials/M_LitConstant",
-                                         "/Game/Materials/M_Translucent",
-                                         "/Game/Materials/M_Additive",
-                                         "/Game/Materials/M_Modulate",
-                                         "/Game/Materials/M_AlphaComposite",
-                                         "/Game/Materials/M_Refraction2D",
-                                         "/Game/Materials/M_RefractionIor",
-                                         "/Game/Materials/M_LitOccluded",
-                                         "/Game/Materials/M_DecalBaseColor",
-                                         "/Game/Materials/M_DecalNormalRoughness",
-                                         "/Game/Materials/M_DecalEmissive",
-                                         "/Game/Materials/M_DecalOcclusion",
-                                         "/Game/Materials/M_MaskedCoverage",
-                                         "/Game/Materials/M_ClearCoat",
-                                         "/Game/Materials/M_Subsurface",
-                                         "/Game/Materials/M_TwoSidedFoliage",
-                                         "/Game/Materials/M_Cloth",
-                                         "/Game/Materials/M_ProfileSkinDefault",
-                                         "/Game/Materials/M_ProfileSkinCustom",
-                                         "/Game/Materials/M_ProfileNone",
-                                         "/Game/Materials/M_ProfileBelowThreshold",
-                                         "/Game/Materials/M_ProfileTranslucent",
-                                         "/Game/Materials/M_ProfileTransmission",
-                                         "/Game/Materials/M_Eye",
-                                         "/Game/Materials/M_EyeNoTangent",
-                                         "/Game/Materials/M_Hair",
-                                         "/Game/Materials/M_HairRough",
-                                         "/Game/Materials/M_ThinTranslucent",
-                                         "/Game/Materials/M_ThinTranslucentAfterDof",
-                                         "/Game/Materials/M_Water",
-                                         "/Game/Materials/M_WaterRefract",
-                                         "/Game/Materials/M_ClearCoatBottomNormal",
-                                         "/Game/Materials/M_ClearCoatNoBottomNormal",
-                                         "/Game/Materials/M_EyeIrisNormal",
-                                         "/Game/Materials/M_EyeIrisNormalNone",
-                                         "/Game/Materials/M_NoiseLut",
-                                         "/Game/Materials/M_SceneDepthFade",
-                                         "/Game/Materials/M_SceneColorTint",
-                                         "/Game/Materials/M_SceneSupplyProbe",
-                                         "/Game/Materials/M_SceneSupplyVertexProbe",
-                                         "/Game/Materials/M_SceneSupplyGBufferNormal",
-                                         "/Game/Materials/M_SceneSupplyGBufferSurface",
-                                         "/Game/Materials/M_SceneSupplyGBufferColor",
-                                         "/Game/Materials/M_SceneSupplyGBufferMisc",
-                                         "/Game/Materials/M_SceneSupplyGBufferDerived",
-                                         "/Game/Materials/M_SceneSupplyGBufferCustom",
-                                         "/Game/Materials/M_TranslucentAfterDof",
-                                         "/Game/Materials/M_AdditiveAfterDof",
-                                         "/Game/Materials/M_ModulateAfterDof",
-                                         "/Game/Materials/M_AlphaCompositeAfterDof",
-                                         "/Game/Materials/M_TranslucentAfterMotionBlur",
-                                         "/Game/Materials/M_DBufferLookupColor",
-                                         "/Game/Materials/M_DBufferLookupNormal",
-                                         "/Game/Materials/M_DBufferLookupSurface",
-                                         "/Game/Materials/M_DBufferLookupAlpha",
-                                         "/Game/Materials/M_LightFunctionPattern",
-                                         "/Game/Materials/M_LightFunctionConstant",
-                                         "/Game/Materials/M_LightFunctionCoordinate",
-                                         "/Game/Materials/M_SsrMirror",
-                                         "/Game/Materials/M_TranslucentContact",
-                                         "/Game/Materials/M_TranslucentContactOff",
-                                         "/Game/Materials/M_VolumeConstant",
-                                         "/Game/Materials/M_VolumeHalfSpace",
-                                         "/Game/Materials/M_VolumeConstantRayMarch",
-                                         "/Game/Materials/M_VolumeGroundContribution",
-                                         "/Game/Materials/M_TranslucentCloudFogging",
-                                         "/Game/Materials/M_AlphaHoldout",
-                                         "/Game/Materials/M_VolumeEmptySpaceFull",
-                                         "/Game/Materials/M_VolumeEmptySpaceNone",
-                                         "/Game/Materials/M_TranslucentVolumeNonDirectional",
-                                         "/Game/Materials/M_TranslucentVolumeDirectional",
-                                         "/Game/Materials/M_TranslucentVolumeSurface"};
+constexpr const char* MaterialPaths[] = {
+    "/Game/Materials/M_UnlitConstant",
+    "/Game/Materials/M_UnlitTexture",
+    "/Game/Materials/M_Masked",
+    "/Game/Materials/M_TwoSided",
+    "/Game/Materials/M_Wpo",
+    "/Game/Materials/M_Pdo",
+    "/Game/Materials/M_SharedSampler",
+    "/Game/Materials/M_SharedSamplerClamp",
+    "/Game/Materials/M_LitConstant",
+    "/Game/Materials/M_Translucent",
+    "/Game/Materials/M_Additive",
+    "/Game/Materials/M_Modulate",
+    "/Game/Materials/M_AlphaComposite",
+    "/Game/Materials/M_Refraction2D",
+    "/Game/Materials/M_RefractionIor",
+    "/Game/Materials/M_LitOccluded",
+    "/Game/Materials/M_DecalBaseColor",
+    "/Game/Materials/M_DecalNormalRoughness",
+    "/Game/Materials/M_DecalEmissive",
+    "/Game/Materials/M_DecalOcclusion",
+    "/Game/Materials/M_MaskedCoverage",
+    "/Game/Materials/M_ClearCoat",
+    "/Game/Materials/M_Subsurface",
+    "/Game/Materials/M_TwoSidedFoliage",
+    "/Game/Materials/M_Cloth",
+    "/Game/Materials/M_ProfileSkinDefault",
+    "/Game/Materials/M_ProfileSkinCustom",
+    "/Game/Materials/M_ProfileNone",
+    "/Game/Materials/M_ProfileBelowThreshold",
+    "/Game/Materials/M_ProfileTranslucent",
+    "/Game/Materials/M_ProfileTransmission",
+    "/Game/Materials/M_Eye",
+    "/Game/Materials/M_EyeNoTangent",
+    "/Game/Materials/M_Hair",
+    "/Game/Materials/M_HairRough",
+    "/Game/Materials/M_ThinTranslucent",
+    "/Game/Materials/M_ThinTranslucentAfterDof",
+    "/Game/Materials/M_Water",
+    "/Game/Materials/M_WaterRefract",
+    "/Game/Materials/M_ClearCoatBottomNormal",
+    "/Game/Materials/M_ClearCoatNoBottomNormal",
+    "/Game/Materials/M_EyeIrisNormal",
+    "/Game/Materials/M_EyeIrisNormalNone",
+    "/Game/Materials/M_NoiseLut",
+    "/Game/Materials/M_SceneDepthFade",
+    "/Game/Materials/M_SceneColorTint",
+    "/Game/Materials/M_SceneSupplyProbe",
+    "/Game/Materials/M_SceneSupplyVertexProbe",
+    "/Game/Materials/M_SceneSupplyGBufferNormal",
+    "/Game/Materials/M_SceneSupplyGBufferSurface",
+    "/Game/Materials/M_SceneSupplyGBufferColor",
+    "/Game/Materials/M_SceneSupplyGBufferMisc",
+    "/Game/Materials/M_SceneSupplyGBufferDerived",
+    "/Game/Materials/M_SceneSupplyGBufferCustom",
+    "/Game/Materials/M_TranslucentAfterDof",
+    "/Game/Materials/M_AdditiveAfterDof",
+    "/Game/Materials/M_ModulateAfterDof",
+    "/Game/Materials/M_AlphaCompositeAfterDof",
+    "/Game/Materials/M_TranslucentAfterMotionBlur",
+    "/Game/Materials/M_DBufferLookupColor",
+    "/Game/Materials/M_DBufferLookupNormal",
+    "/Game/Materials/M_DBufferLookupSurface",
+    "/Game/Materials/M_DBufferLookupAlpha",
+    "/Game/Materials/M_LightFunctionPattern",
+    "/Game/Materials/M_LightFunctionConstant",
+    "/Game/Materials/M_LightFunctionCoordinate",
+    "/Game/Materials/M_SsrMirror",
+    "/Game/Materials/M_TranslucentContact",
+    "/Game/Materials/M_TranslucentContactOff",
+    "/Game/Materials/M_VolumeConstant",
+    "/Game/Materials/M_VolumeHalfSpace",
+    "/Game/Materials/M_VolumeConstantRayMarch",
+    "/Game/Materials/M_VolumeGroundContribution",
+    "/Game/Materials/M_TranslucentCloudFogging",
+    "/Game/Materials/M_AlphaHoldout",
+    "/Game/Materials/M_VolumeEmptySpaceFull",
+    "/Game/Materials/M_VolumeEmptySpaceNone",
+    "/Game/Materials/M_TranslucentVolumeNonDirectional",
+    "/Game/Materials/M_TranslucentVolumeDirectional",
+    "/Game/Materials/M_TranslucentVolumeSurface",
+    "/Game/Materials/M_TranslucentVolumePerVertexNonDirectional",
+    "/Game/Materials/M_TranslucentVolumePerVertexDirectional"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -382,7 +389,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
     {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f}, {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1471,9 +1479,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 80, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 82, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -11232,9 +11242,13 @@ void RenderTranslucencyVolumeConsumeScene(
 //   반경 0 run과 다른 픽셀이 있다.
 // - Forward+ run: 볼륨이 없고 plane이 Forward 직접광으로 밝으며 Deferred 볼륨 값과 다른 plane이
 // 있다.
+// - PerVertex plane 둘(TLV6b1 — 아래 줄): 정점(plane 네 모서리)의 CPU 볼륨 벡터를 맞은 삼각형의
+//   무게중심 가중으로 보간해 SH 식을 푼다(VS 보간과 같다). offset 반경 run도 반경 0 run과 같다(VS는
+//   offset 없음 — UE).
 constexpr render::RenderSceneId TranslucentVolumeSceneId{46, 1, 0};
 constexpr int32 TranslucentVolumeSceneSize = 96;
-constexpr uint32 TranslucentVolumeScenePlanes = 3;
+constexpr uint32 TranslucentVolumeScenePlanes = 5;
+constexpr uint32 TranslucentVolumeScenePlaneVertices = 4;
 constexpr uint32 TranslucentVolumeSceneVolumes = 2 * render::TranslucencyLightingVolumeCascadeCount;
 constexpr double TranslucentVolumeSceneOpacity = 0.5;
 constexpr double TranslucentVolumeSceneDiffuse = 0.6;
@@ -11248,10 +11262,20 @@ constexpr uint32 TranslucentVolumeScenePrintedMismatches = 4;
 const Mat4d TranslucentVolumeScenePlacements[TranslucentVolumeScenePlanes] = {
     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, -120.0, 0.0)),
     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, 0.0, 0.0)),
-    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, 120.0, 0.0))};
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, 120.0, 0.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, -60.0, -110.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, 60.0, -110.0))};
 const TestMaterial TranslucentVolumeSceneMaterials[TranslucentVolumeScenePlanes] = {
     TestMaterial::TranslucentVolumeNonDirectional, TestMaterial::TranslucentVolumeDirectional,
-    TestMaterial::TranslucentVolumeSurface};
+    TestMaterial::TranslucentVolumeSurface, TestMaterial::TranslucentVolumePerVertexNonDirectional,
+    TestMaterial::TranslucentVolumePerVertexDirectional};
+
+bool TranslucentVolumeScenePerVertex(uint32 planeIndex) noexcept {
+    return TranslucentVolumeSceneMaterials[planeIndex] ==
+               TestMaterial::TranslucentVolumePerVertexNonDirectional ||
+           TranslucentVolumeSceneMaterials[planeIndex] ==
+               TestMaterial::TranslucentVolumePerVertexDirectional;
+}
 
 // run 하나의 readback이다. volume은 (cascade × 2 + ambient 0·directional 1) 순서로 Dim³ × RGBA
 // half(Forward+ run은 비었다), color는 장면 색 RGBA16Float다.
@@ -11496,10 +11520,10 @@ Vec4d TranslucentVolumeSceneLerp(const Vec4d& outer, const Vec4d& inner, double 
                  outer.z + (inner.z - outer.z) * f, outer.w + (inner.w - outer.w) * f);
 }
 
-// plane 한 점의 CPU 픽셀 값(opacity × 볼륨 확산 × 0.6 × preExposure)이다.
-Vec3d TranslucentVolumeScenePixel(const TranslucentVolumeSceneReadback& run, uint32 planeIndex,
-                                  const Vec3d& translated, const Vec3d& normal,
-                                  const Vec3d& offset) noexcept {
+// 한 위치의 CPU 볼륨 벡터(두 cascade lerp — ambient rgba, directional rgb)다.
+void TranslucentVolumeSceneVectors(const TranslucentVolumeSceneReadback& run,
+                                   const Vec3d& translated, const Vec3d& offset, Vec4d& ambient,
+                                   Vec3d& directional) noexcept {
     constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
                                  TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
     const render::TranslucencyVolumeUvs uvs =
@@ -11509,21 +11533,51 @@ Vec3d TranslucentVolumeScenePixel(const TranslucentVolumeSceneReadback& run, uin
                                                (cascade * 2 + kind) * VoxelCount * 4,
                                            TranslucencyVolumeMarkSceneDim, uv);
     };
-    const Vec4d innerAmbient = volume(0, 0, uvs.inner);
-    const Vec4d outerAmbient = volume(1, 0, uvs.outer);
-    const Vec4d ambient = TranslucentVolumeSceneLerp(outerAmbient, innerAmbient, uvs.lerpFactor);
-    Vec4d lighting;
-    if (TranslucentVolumeSceneMaterials[planeIndex] ==
-        TestMaterial::TranslucentVolumeNonDirectional) {
-        lighting = render::TranslucencyVolumeLightingNonDirectional(ambient);
+    ambient = TranslucentVolumeSceneLerp(volume(1, 0, uvs.outer), volume(0, 0, uvs.inner),
+                                         uvs.lerpFactor);
+    const Vec4d lerped = TranslucentVolumeSceneLerp(volume(1, 1, uvs.outer),
+                                                    volume(0, 1, uvs.inner), uvs.lerpFactor);
+    directional = Vec3d(lerped.x, lerped.y, lerped.z);
+}
+
+// plane 한 점의 CPU 픽셀 값(opacity × 볼륨 확산 × 0.6 × preExposure)이다. PerVertex plane(TLV6b1)은
+// 정점 벡터를 맞은 삼각형의 무게중심 가중(weights — 정점 수 칸)으로 보간하고 ambient a는 1이다(UE
+// float4(AmbientLightingVector, 1)), offset은 쓰지 않는다.
+Vec3d TranslucentVolumeScenePixel(const TranslucentVolumeSceneReadback& run, uint32 planeIndex,
+                                  const Vec3d& translated, const Vec3d& normal, const Vec3d& offset,
+                                  Span<const double> weights) noexcept {
+    Vec4d ambient;
+    Vec3d directional;
+    if (TranslucentVolumeScenePerVertex(planeIndex)) {
+        const render::BuiltinMeshData data = render::GetBuiltinMeshData(render::BuiltinMesh::Plane);
+        const Mat4d toTranslated =
+            TranslucentVolumeScenePlacements[planeIndex] * Mat4d::Translation(-run.cameraLocation);
+        ambient = Vec4d(0.0, 0.0, 0.0, 1.0);
+        directional = Vec3d(0.0, 0.0, 0.0);
+        for (usize index = 0; index < data.vertices.Size() && index < weights.Size(); ++index) {
+            Vec4d vertexAmbient;
+            Vec3d vertexDirectional;
+            TranslucentVolumeSceneVectors(
+                run, toTranslated.TransformPoint(PositionOf(data.vertices[index])),
+                Vec3d(0.0, 0.0, 0.0), vertexAmbient, vertexDirectional);
+            const double weight = weights[index];
+            ambient =
+                Vec4d(ambient.x + vertexAmbient.x * weight, ambient.y + vertexAmbient.y * weight,
+                      ambient.z + vertexAmbient.z * weight, 1.0);
+            directional = Vec3d(directional.x + vertexDirectional.x * weight,
+                                directional.y + vertexDirectional.y * weight,
+                                directional.z + vertexDirectional.z * weight);
+        }
     } else {
-        const Vec4d innerDirectional = volume(0, 1, uvs.inner);
-        const Vec4d outerDirectional = volume(1, 1, uvs.outer);
-        const Vec4d directional =
-            TranslucentVolumeSceneLerp(outerDirectional, innerDirectional, uvs.lerpFactor);
-        lighting = render::TranslucencyVolumeLightingDirectional(
-            ambient, Vec3d(directional.x, directional.y, directional.z), normal, 1.0);
+        TranslucentVolumeSceneVectors(run, translated, offset, ambient, directional);
     }
+
+    const TestMaterial material = TranslucentVolumeSceneMaterials[planeIndex];
+    const Vec4d lighting =
+        material == TestMaterial::TranslucentVolumeNonDirectional ||
+                material == TestMaterial::TranslucentVolumePerVertexNonDirectional
+            ? render::TranslucencyVolumeLightingNonDirectional(ambient)
+            : render::TranslucencyVolumeLightingDirectional(ambient, directional, normal, 1.0);
 
     const double scale =
         TranslucentVolumeSceneOpacity * TranslucentVolumeSceneDiffuse * run.preExposure;
@@ -11532,7 +11586,8 @@ Vec3d TranslucentVolumeScenePixel(const TranslucentVolumeSceneReadback& run, uin
 
 // 픽셀 (x, y) 중심 광선이 plane 안쪽(UV 여유)에 맞으면 그 plane 번호와 translated 점·법선이다.
 bool TranslucentVolumeSceneHit(const TranslucentVolumeSceneReadback& run, int32 x, int32 y,
-                               uint32& planeIndex, Vec3d& hit, Vec3d& normal) noexcept {
+                               uint32& planeIndex, Vec3d& hit, Vec3d& normal,
+                               Span<double> weights) noexcept {
     const double ndcX = (x + 0.5) / TranslucentVolumeSceneSize * 2.0 - 1.0;
     const double ndcY = 1.0 - (y + 0.5) / TranslucentVolumeSceneSize * 2.0;
     const Vec4d nearClip = run.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
@@ -11550,7 +11605,8 @@ bool TranslucentVolumeSceneHit(const TranslucentVolumeSceneReadback& run, int32 
         double u = 0.0;
         double v = 0.0;
         if (!IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
-                           inverse.TransformVector(direction), false, frontSign, t, u, v) ||
+                           inverse.TransformVector(direction), false, frontSign, t, u, v, nullptr,
+                           weights) ||
             u < TranslucentVolumeSceneUvMargin || u > 1.0 - TranslucentVolumeSceneUvMargin ||
             v < TranslucentVolumeSceneUvMargin || v > 1.0 - TranslucentVolumeSceneUvMargin) {
             continue;
@@ -11604,6 +11660,12 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
         }
     }
 
+    if (render::GetBuiltinMeshData(render::BuiltinMesh::Plane).vertices.Size() !=
+        TranslucentVolumeScenePlaneVertices) {
+        Check(false, "scene TV plane mesh has four vertices (PerVertex CPU interpolation)");
+        return;
+    }
+
     TranslucentVolumeSceneReadback still(allocator);
     TranslucentVolumeSceneReadback jittered(allocator);
     TranslucentVolumeSceneReadback forward(allocator);
@@ -11627,6 +11689,7 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
     uint32 bad = 0;
     uint32 badJittered = 0;
     uint32 jitterMoved = 0;
+    uint32 perVertexJitterBad = 0;
     uint32 printed = 0;
     const double halfRadius = 0.5 * TranslucentVolumeSceneOffsetRadius;
     const double step = 2.0 * halfRadius / (TranslucentVolumeSceneOffsetSteps - 1);
@@ -11635,13 +11698,17 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
             uint32 planeIndex = 0;
             Vec3d hit;
             Vec3d normal;
-            if (!TranslucentVolumeSceneHit(still, x, y, planeIndex, hit, normal)) {
+            double weights[TranslucentVolumeScenePlaneVertices] = {};
+            if (!TranslucentVolumeSceneHit(
+                    still, x, y, planeIndex, hit, normal,
+                    Span<double>(weights, TranslucentVolumeScenePlaneVertices))) {
                 continue;
             }
 
             ++pixels[planeIndex];
-            const Vec3d expected =
-                TranslucentVolumeScenePixel(still, planeIndex, hit, normal, Vec3d(0.0, 0.0, 0.0));
+            const Vec3d expected = TranslucentVolumeScenePixel(
+                still, planeIndex, hit, normal, Vec3d(0.0, 0.0, 0.0),
+                Span<const double>(weights, TranslucentVolumeScenePlaneVertices));
             const Vec3d gpu = TranslucentVolumeSceneColor(still, x, y);
             lit[planeIndex] += expected.x > 1.0e-3 ? 1u : 0u;
             const bool close = TranslucentVolumeSceneClose(gpu.x, expected.x) &&
@@ -11657,17 +11724,22 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
                 }
             }
 
-            // offset 반경 run: 5³ offset 상자의 CPU 값 범위 안이다.
+            // offset 반경 run: 5³ offset 상자의 CPU 값 범위 안이다(PerVertex plane은 offset이
+            // 없어 값 하나 — 반경 0 run과 같다).
             const Vec3d moved = TranslucentVolumeSceneColor(jittered, x, y);
+            const uint32 steps = TranslucentVolumeScenePerVertex(planeIndex)
+                                     ? 1u
+                                     : TranslucentVolumeSceneOffsetSteps;
             Vec3d low(1e300, 1e300, 1e300);
             Vec3d high(-1e300, -1e300, -1e300);
-            for (uint32 i = 0; i < TranslucentVolumeSceneOffsetSteps; ++i) {
-                for (uint32 j = 0; j < TranslucentVolumeSceneOffsetSteps; ++j) {
-                    for (uint32 k = 0; k < TranslucentVolumeSceneOffsetSteps; ++k) {
+            for (uint32 i = 0; i < steps; ++i) {
+                for (uint32 j = 0; j < steps; ++j) {
+                    for (uint32 k = 0; k < steps; ++k) {
                         const Vec3d offset(-halfRadius + step * i, -halfRadius + step * j,
                                            -halfRadius + step * k);
-                        const Vec3d value =
-                            TranslucentVolumeScenePixel(jittered, planeIndex, hit, normal, offset);
+                        const Vec3d value = TranslucentVolumeScenePixel(
+                            jittered, planeIndex, hit, normal, offset,
+                            Span<const double>(weights, TranslucentVolumeScenePlaneVertices));
                         low = Vec3d(math::Min(low.x, value.x), math::Min(low.y, value.y),
                                     math::Min(low.z, value.z));
                         high = Vec3d(math::Max(high.x, value.x), math::Max(high.y, value.y),
@@ -11685,7 +11757,15 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
                                    inside(moved.z, low.z, high.z)
                                ? 0u
                                : 1u;
-            jitterMoved += TranslucentVolumeSceneClose(moved.x, gpu.x) ? 0u : 1u;
+            if (TranslucentVolumeScenePerVertex(planeIndex)) {
+                perVertexJitterBad += TranslucentVolumeSceneClose(moved.x, gpu.x) &&
+                                              TranslucentVolumeSceneClose(moved.y, gpu.y) &&
+                                              TranslucentVolumeSceneClose(moved.z, gpu.z)
+                                          ? 0u
+                                          : 1u;
+            } else {
+                jitterMoved += TranslucentVolumeSceneClose(moved.x, gpu.x) ? 0u : 1u;
+            }
 
             // Forward+ run: Forward 직접광으로 밝고 볼륨 값과 다르다.
             const Vec3d forwardColor = TranslucentVolumeSceneColor(forward, x, y);
@@ -11695,10 +11775,14 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
         }
     }
 
-    printf("    scene TV: pixels (%u, %u, %u), lit (%u, %u, %u), mismatches %u, offset run "
-           "outside %u moved %u, Forward+ lit %u different (%u, %u, %u)\n",
-           pixels[0], pixels[1], pixels[2], lit[0], lit[1], lit[2], bad, badJittered, jitterMoved,
-           forwardLit, forwardDifferent[0], forwardDifferent[1], forwardDifferent[2]);
+    for (uint32 index = 0; index < TranslucentVolumeScenePlanes; ++index) {
+        printf("    scene TV plane %u: pixels %u lit %u, Forward+ different %u\n", index,
+               pixels[index], lit[index], forwardDifferent[index]);
+    }
+
+    printf("    scene TV: mismatches %u, offset run outside %u moved %u, PerVertex offset run "
+           "changed %u, Forward+ lit %u\n",
+           bad, badJittered, jitterMoved, perVertexJitterBad, forwardLit);
     for (uint32 index = 0; index < TranslucentVolumeScenePlanes; ++index) {
         Check(pixels[index] >= TranslucentVolumeSceneMinimumPixels,
               "scene TV covers each plane with enough pixels");
@@ -11712,6 +11796,8 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
     Check(badJittered == 0,
           "scene TV offset radius run pixels lie inside the CPU offset box range");
     Check(jitterMoved > 0, "scene TV offset radius moves some pixels");
+    Check(perVertexJitterBad == 0,
+          "scene TV PerVertex planes ignore the offset radius (vertex samples have no offset)");
     Check(forwardLit > 0, "scene TV Forward+ planes are lit");
 }
 

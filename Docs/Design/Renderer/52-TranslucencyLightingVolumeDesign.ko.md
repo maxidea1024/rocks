@@ -24,7 +24,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV5b2 | 스펙(개정 576)·코드(개정 578) | 스펙 `33fc74a1d`, 구현 `1bb31924a`·`d8dea65a0`(새 칸 기본 초기화 — batch561 `-Wmissing-field-initializers`) | 리뷰, 형식 넷(빌드·단위 시험·self-test d3d12는 batch562 — 장면 TM `40 marked voxels, 40 definite, 60 hidden-only, 0 outside the possible set, 0 definite missing, 0 hidden marked`; 셰이더 타입 수 단위 시험 2건(타입 225·기본 머티리얼 17)은 표지 VS·PS를 세지 않은 시험 쪽 잘못 — TLV5b3 commit에서 고침) |
 | TLV5b3 | 스펙(개정 576·579)·코드(개정 581) | 스펙(개정 576), 구현 규칙 보강 `3e138644a`, 구현·결정 `bd1b87122`(개정 581), 빌드 고침 `67fb0ac30`(원문 타입마다 하나)·`ec4c94a99`(Gather mip 수 out 인자)·`e5901f288`(목록 버퍼 usage Raw)·`5d0749e19`(장면 TM clear 둘) | 남은 시험 구현(개정 582)·리뷰 반영(개정 585 — 아직 빌드 전), 형식 넷(빌드·단위 시험·self-test d3d12는 batch567 통과 — "inject marked"·"inject marked and blurred" CPU 일치, 장면 TM 표지 대조 그대로·dilate·gather·간접 인자 pass) |
 | TLV6a | 스펙(개정 584·586·587)·코드(개정 586·587) | 52.12절, 1단계 traits·번역 정의(개정 586), 2단계 볼륨 타입·셰이더·렌더러·TestContent·장면 TV(개정 587 — 아직 빌드 전) | 빌드·쿠킹·import·시험(형식 넷) |
-| TLV6b | 스펙(개정 588) | 52.12절 TLV6b 항 | TLV6b1 Deferred 정점 볼륨 → TLV6b2 Forward+ 정점 forward 조명 |
+| TLV6b | 스펙(개정 588)·TLV6b1 코드(개정 588) | 52.12절 TLV6b 항, TLV6b1 볼륨 타입 방식 2·3·정점 보간자·장면 TV plane 다섯(아직 빌드 전) | TLV6b1 빌드·시험 → TLV6b2 Forward+ 정점 forward 조명 |
 | TLV6b·TLV6c·TLV7 | 시작 전 | 52.12절 개요 | TLV6a 뒤 |
 
 ### 52.1 UE 근거와 범위

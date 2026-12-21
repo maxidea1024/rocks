@@ -21,6 +21,12 @@
 #ifndef TRANSLUCENCY_VOLUME_LIGHTING
 #define TRANSLUCENCY_VOLUME_LIGHTING 0
 #endif
+// 정점 볼륨 보간자(52.12절 TLV6b1 — 0 없음, 1 ambient, 2 ambient + directional)다. 방식 정의(생성 머티리얼 원문)는
+// 정점 입력보다 먼저 들어오므로 정점 입력의 #if가 이 식을 그때 푼다(정의 없는 원문은 방식 0 — 보간자 없음).
+#define VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS                                                                      \
+    (TRANSLUCENCY_VOLUME_LIGHTING && TRANSLUCENCY_LIGHTING_MODE == 2   ? 1                                             \
+     : TRANSLUCENCY_VOLUME_LIGHTING && TRANSLUCENCY_LIGHTING_MODE == 3 ? 2                                             \
+                                                                       : 0)
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -73,6 +79,8 @@
 #endif
 #define TRANSLUCENCY_LIGHTING_VOLUMETRIC_NONDIRECTIONAL (TRANSLUCENCY_LIGHTING_MODE == 0)
 #define TRANSLUCENCY_LIGHTING_VOLUMETRIC_DIRECTIONAL (TRANSLUCENCY_LIGHTING_MODE == 1)
+#define TRANSLUCENCY_LIGHTING_VOLUMETRIC_PERVERTEX_NONDIRECTIONAL (TRANSLUCENCY_LIGHTING_MODE == 2)
+#define TRANSLUCENCY_LIGHTING_VOLUMETRIC_PERVERTEX_DIRECTIONAL (TRANSLUCENCY_LIGHTING_MODE == 3)
 #define TRANSLUCENCY_LIGHTING_SURFACE_LIGHTINGVOLUME (TRANSLUCENCY_LIGHTING_MODE == 4)
 #endif
 
@@ -144,14 +152,27 @@ float4 TranslucentHoldoutAccumulation(bool holdout, float coverage, float fogTra
 // 반투명 조명 볼륨 확산이다(UE GetTranslucencyVolumeLighting — BasePassPixelShader.usf:247–299, 더하는 조건 :1612):
 // Translucent·Additive 블렌드의 DefaultLit·Subsurface 픽셀만이다. 위치 offset 반경 > 0이면 offset = (파란 잡음 셋 −
 // 0.5) × 반경(voxel 단위 — UE (BlueNoiseVec2, BlueNoiseScalar), Rocks는 프레임 3f·3f + 1·3f + 2의 BlueNoiseScalar)이다.
-// NonDirectional은 ambient 둘만, Directional·Surface는 directional도 읽는다.
-float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading) {
+// NonDirectional은 ambient 둘만, Directional·Surface는 directional도 읽는다. PerVertex 둘(TLV6b1)은 VS 보간 값으로 같은
+// 식을 푼다(UE float4(AmbientLightingVector, 1) — BasePassPixelShader.usf:278–284).
+float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading, VertexInputVaryings varyings) {
 #if MATERIAL_BLEND_TRANSLUCENT || MATERIAL_BLEND_ADDITIVE
     if (!shading.supported ||
         (shading.shadingModel != ShadingModelDefaultLit && shading.shadingModel != ShadingModelSubsurface)) {
         return float3(0.0, 0.0, 0.0);
     }
 
+#if VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS
+    const float4 vertexAmbient = float4(varyings.translucencyVolumeAmbient, 1.0);
+#if TRANSLUCENCY_LIGHTING_VOLUMETRIC_PERVERTEX_NONDIRECTIONAL
+    return GetTranslucencyVolumeLightingNonDirectional(vertexAmbient).rgb * shading.diffuseColor;
+#else
+    return GetTranslucencyVolumeLightingDirectional(vertexAmbient, varyings.translucencyVolumeDirectional,
+                                                    inputs.pixelNormal,
+                                                    asfloat(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS))
+               .rgb *
+           shading.diffuseColor;
+#endif
+#else
     const TranslucencyVolumeSpace space = TranslucencyVolumeSpaceFromSlot();
     float3 offset = float3(0.0, 0.0, 0.0);
     const float radius = space.parameters.x;
@@ -184,6 +205,7 @@ float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading
                .rgb *
            shading.diffuseColor;
 #endif
+#endif
 #else
     return float3(0.0, 0.0, 0.0);
 #endif
@@ -192,20 +214,50 @@ float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading
 // 볼륨 갈래의 표면 빛이다: emissive + sky 확산 + SVOTI 확산 + 볼륨 확산, Surface TranslucencyVolume이면 IBL 반사(sky
 // 반사 + 반사 capture)를 더한다. 픽셀 직접광·contact shadow·구름·HV 그림자는 없다(볼륨 주입이 담았다 — 52.8절).
 float3 TranslucentVolumeSurfaceColor(MaterialInputs inputs, SurfaceAttributes surface, ShadingParameters shading,
-                                     float3 voxelDiffuse) {
+                                     float3 voxelDiffuse, VertexInputVaryings varyings) {
     const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
-    float3 color = surface.emissive + sky.diffuse + voxelDiffuse + TranslucentVolumeDiffuse(inputs, shading);
+    float3 color =
+        surface.emissive + sky.diffuse + voxelDiffuse + TranslucentVolumeDiffuse(inputs, shading, varyings);
 #if TRANSLUCENCY_LIGHTING_SURFACE_LIGHTINGVOLUME
     color += sky.specular;
 #endif
     return color;
 }
+
+#if VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS
+// 정점 볼륨 표본이다(52.12절 TLV6b1 — UE BasePassVertexShader.usf:146–165): 정점 translated 위치(WPO 포함 — UE
+// VertexFactoryGetPositionForVertexLighting)에서 offset 0(UE "@todo - get from VF")으로 ambient rgb와 Directional이면
+// directional 벡터를 읽어 보간자로 넘긴다.
+void TranslucentVolumeVertexLighting(inout VertexInputVaryings varyings) {
+    const TranslucencyVolumeSpace space = TranslucencyVolumeSpaceFromSlot();
+    float3 innerUv;
+    float3 outerUv;
+    float lerpFactor;
+    ComputeTranslucencyVolumeUvs(space, varyings.translatedWorldPosition, float3(0.0, 0.0, 0.0), innerUv, outerUv,
+                                 lerpFactor);
+    varyings.translucencyVolumeAmbient =
+        SampleTranslucencyVolumeAmbient(translucencyLightingVolume_ambientInner,
+                                        translucencyLightingVolume_ambientInnerSampler,
+                                        translucencyLightingVolume_ambientOuter,
+                                        translucencyLightingVolume_ambientOuterSampler, innerUv, outerUv, lerpFactor)
+            .rgb;
+#if VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS == 2
+    varyings.translucencyVolumeDirectional = SampleTranslucencyVolumeDirectional(
+        translucencyLightingVolume_directionalInner, translucencyLightingVolume_directionalInnerSampler,
+        translucencyLightingVolume_directionalOuter, translucencyLightingVolume_directionalOuterSampler, innerUv,
+        outerUv, lerpFactor);
+#endif
+}
+#endif
 #endif
 
 VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     VertexInputVaryings varyings = MeshPassMaterialVertex(input, instanceId);
     varyings.tangentToWorld0.w =
         SampleCloudShadowVertex(CloudShadowVertexTranslucentBit, varyings.translatedWorldPosition);
+#if VERTEX_INPUT_TRANSLUCENCY_VOLUME_VARYINGS
+    TranslucentVolumeVertexLighting(varyings);
+#endif
     return varyings;
 }
 
@@ -336,7 +388,7 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     // Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 + 0.45·F0다(얇은 투명은 후속 — 주의).
 #if TRANSLUCENCY_VOLUME_LIGHTING
     const float3 surfaceColor = ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
-                                                : TranslucentVolumeSurfaceColor(inputs, surface, giShading, voxelDiffuse);
+                                                : TranslucentVolumeSurfaceColor(inputs, surface, giShading, voxelDiffuse, varyings);
 #else
     const float3 surfaceColor =
         ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)

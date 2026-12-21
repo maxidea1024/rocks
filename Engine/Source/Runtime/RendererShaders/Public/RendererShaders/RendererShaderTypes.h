@@ -1104,8 +1104,8 @@ DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 ROCKS_RENDERERSHADERS_API bool
 TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 볼륨 조명 투명 pass가 있는가다(Renderer 52.12절 TLV6a — 투명 pass 조건 ∧ 반투명 조명 방식이
-// Volumetric NonDirectional·Directional·Surface TranslucencyVolume; 번역이 lit 반투명 밖은
-// SurfacePerPixelLighting으로 둔다). PerVertex 둘은 TLV6b가 더한다.
+// Surface ForwardShading 밖 — Volumetric NonDirectional·Directional·PerVertex 둘(TLV6b1)·Surface
+// TranslucencyVolume; 번역이 lit 반투명 밖은 SurfacePerPixelLighting으로 둔다).
 ROCKS_RENDERERSHADERS_API bool
 TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).

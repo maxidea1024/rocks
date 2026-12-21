@@ -2902,11 +2902,8 @@ bool DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noe
 
 bool TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return TranslucentPassNeeded(traits) &&
-           (traits.translucencyLightingMode ==
-                material::TranslucencyLightingMode::VolumetricNonDirectional ||
-            traits.translucencyLightingMode ==
-                material::TranslucencyLightingMode::VolumetricDirectional ||
-            traits.translucencyLightingMode == material::TranslucencyLightingMode::Surface);
+           traits.translucencyLightingMode !=
+               material::TranslucencyLightingMode::SurfacePerPixelLighting;
 }
 
 bool SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

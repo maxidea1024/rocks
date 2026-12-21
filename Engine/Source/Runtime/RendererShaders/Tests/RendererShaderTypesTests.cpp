@@ -979,15 +979,11 @@ TEST(RendererShaders_MaterialFilterTable) {
                             CHECK(translucentPixel->materialShouldCompile(bytes.View(), staticMesh,
                                                                           0, facts) ==
                                   (supported && (defaultMaterial || translucent)));
-                            // 볼륨 조명 투명 pass는 볼륨 방식(NonDirectional·Directional·Surface)
-                            // 투명 머티리얼과 엔진 기본 머티리얼이다(52.12절 TLV6a).
+                            // 볼륨 조명 투명 pass는 볼륨 방식(Surface ForwardShading 밖 다섯 —
+                            // 52.12절 TLV6a·TLV6b1) 투명 머티리얼과 엔진 기본 머티리얼이다.
                             const bool volumeMode =
-                                traits.translucencyLightingMode ==
-                                    TranslucencyLightingMode::VolumetricNonDirectional ||
-                                traits.translucencyLightingMode ==
-                                    TranslucencyLightingMode::VolumetricDirectional ||
-                                traits.translucencyLightingMode ==
-                                    TranslucencyLightingMode::Surface;
+                                traits.translucencyLightingMode !=
+                                TranslucencyLightingMode::SurfacePerPixelLighting;
                             const bool expectVolume =
                                 supported && (defaultMaterial || (translucent && volumeMode));
                             CHECK(translucentVolumeVertex->materialShouldCompile(
