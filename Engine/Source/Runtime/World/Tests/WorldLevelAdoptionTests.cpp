@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/DetachedPath.h>
@@ -617,6 +618,97 @@ TEST(LevelAdoption_WhilePlaying) {
     CHECK(playing && playing.Value() == ActorState::Playing);
     auto component = world.GetComponentState(graph.s2);
     CHECK(component && component.Value() == ComponentState::Playing);
+    REQUIRE(world.Shutdown());
+}
+
+namespace {
+
+// Tick 안 편입 시도 기록이다(엔진 단계 콜백 — 15.4절 ERD169).
+struct StreamingAttempt {
+    static Result<void> Adopt(World& world, const TickContext& context, void* user) noexcept {
+        auto* attempt = static_cast<StreamingAttempt*>(user);
+        ++attempt->calls;
+        attempt->phase = context.phase;
+        attempt->allowed = world.CanAdoptLevelNow();
+        if (!attempt->root.Handle().IsNull()) {
+            auto adopted =
+                world.AdoptLevel(Move(attempt->root), InstanceOptions(attempt->instance));
+            attempt->error = adopted ? ErrorCode::None : adopted.Error();
+            if (adopted) {
+                attempt->level = adopted.Value().level;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    RootRef<Object> root;
+    Guid instance{};
+    uint32 calls = 0;
+    TickPhase phase = TickPhase::PrePhysics;
+    bool allowed = false;
+    ErrorCode error = ErrorCode::None;
+    ObjectHandle level{};
+};
+
+} // namespace
+
+// 15.4절 ERD169: Tick 안 편입은 LevelStreaming 엔진 단계 콜백 안에서만 받는다(UE가 World Tick 뒤
+// UpdateLevelStreaming으로 편입하는 자리). 다른 엔진 단계(TickableSubsystems) 안은 Busy이고
+// 그래프는 장부 밖에 남는다(29.2절 — 실패면 RootRef는 놓인다). LevelStreaming은 PreRender 문맥이고
+// pause 중에도 돈다. 편입한 Actor는 다음 프레임 시작 처리에서 시작한다. Tick 밖은
+// CanAdoptLevelNow가 참이다. 덤프는 자리를 적는다.
+TEST(LevelAdoption_LevelStreamingStageAllowsAdoption) {
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    LoadedGraph graph;
+    REQUIRE(BuildLoadedGraph(fixture, graph));
+    LoadedGraph second;
+    REQUIRE(BuildLoadedGraph(fixture, second));
+    REQUIRE(world.BeginPlay());
+    CHECK(world.CanAdoptLevelNow());
+
+    StreamingAttempt early;
+    early.root = Move(graph.root);
+    early.instance = fixture.Instance();
+    REQUIRE(
+        world.SetEngineStage(EngineStage::TickableSubsystems, &StreamingAttempt::Adopt, &early));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    world.ClearEngineStage(EngineStage::TickableSubsystems);
+    CHECK(early.calls == 1 && !early.allowed && early.error == ErrorCode::Busy);
+    CHECK(early.level.IsNull() && early.root.Handle().IsNull());
+    CHECK(StillUnadopted(world, graph));
+
+    StreamingAttempt streaming;
+    streaming.root = Move(second.root);
+    streaming.instance = fixture.Instance();
+    REQUIRE(
+        world.SetEngineStage(EngineStage::LevelStreaming, &StreamingAttempt::Adopt, &streaming));
+    world.SetPaused(true);
+    REQUIRE(world.Tick(1.0 / 60.0));
+    world.SetPaused(false);
+    CHECK(streaming.calls == 1 && streaming.allowed && streaming.error == ErrorCode::None);
+    CHECK(streaming.phase == TickPhase::PreRender);
+    REQUIRE(!streaming.level.IsNull());
+    CHECK(world.HasLevel(streaming.level));
+    auto adoptedState = world.GetActorState(second.actorA);
+    CHECK(adoptedState && adoptedState.Value() == ActorState::Initialized);
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(streaming.calls == 2);
+    auto playing = world.GetActorState(second.actorA);
+    CHECK(playing && playing.Value() == ActorState::Playing);
+    CHECK(world.CanAdoptLevelNow());
+
+    SystemAllocator allocator;
+    String text(allocator);
+    REQUIRE(world.DumpTickGraph(text));
+    CHECK(text.View().Contains(
+        StringView("[engine stage LevelStreaming after script frame end registered]"),
+        StringComparison::CaseSensitive));
+    CHECK(StringView(EngineStageName(EngineStage::LevelStreaming)) == StringView("LevelStreaming"));
+    world.ClearEngineStage(EngineStage::LevelStreaming);
     REQUIRE(world.Shutdown());
 }
 

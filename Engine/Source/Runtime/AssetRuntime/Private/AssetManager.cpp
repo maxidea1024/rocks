@@ -846,6 +846,9 @@ Result<StreamedBulk> AssetManager::OpenStreamedBulk(const AssetLease& lease,
     }
 
     const ManagerSlot& slot = impl.Slot(lease.slot_);
+    // Package는 매니저 문맥으로 빌린다(20절 3 — 호출자가 World Tick처럼 다른 문맥 scope 안이어도
+    // 된다, With와 같다).
+    ObjectAccessScope scope(impl.access);
     auto borrow = impl.registry->Resolve<Package>(impl.access, slot.packageHandle);
     if (!borrow) {
         return Result<Out>::Failure(borrow.Error());

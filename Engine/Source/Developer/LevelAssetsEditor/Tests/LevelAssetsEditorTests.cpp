@@ -177,7 +177,7 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
         REQUIRE(uses.TryPushBack(Use(env.allocator, MissingId, true, false, false)));
         Array<WorldBodyReferenceRow> rows(env.allocator);
         REQUIRE(ClassifyWorldBodyReferences(env.allocator, project.index, uses.View(),
-                                            LevelReferenceRules(), rows));
+                                            LevelReferenceRules(AssetId{}), rows));
         REQUIRE(rows.Size() == 6);
         CHECK(rows[0].kind == WorldBodyReferenceKind::Hard);
         CHECK(rows[1].kind == WorldBodyReferenceKind::Soft);
@@ -198,10 +198,23 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
             CHECK(rows[1].kind == WorldBodyReferenceKind::Hard);
         }
 
+        // 레벨 규칙의 자기 에셋(2.4절 — 저장·쿠킹이 같은 판정): 자기 레벨 값은 Soft 대신 None이고
+        // 나머지 행은 레벨 규칙 그대로다.
+        {
+            REQUIRE(ClassifyWorldBodyReferences(env.allocator, project.index, uses.View(),
+                                                LevelReferenceRules(FixedId(LevelId)), rows));
+            REQUIRE(rows.Size() == 6);
+            CHECK(rows[0].kind == WorldBodyReferenceKind::Hard);
+            CHECK(rows[1].kind == WorldBodyReferenceKind::None &&
+                  rows[1].issue == WorldBodyReferenceIssue::None);
+            CHECK(rows[3].kind == WorldBodyReferenceKind::Soft);
+            CHECK(rows[4].kind == WorldBodyReferenceKind::EditorOnly);
+        }
+
         REQUIRE(uses.TryPushBack(Use(env.allocator, MissingId, true, false, false, true)));
         AssetDiagnostic failure;
         CHECK(ClassifyWorldBodyReferences(env.allocator, project.index, uses.View(),
-                                          LevelReferenceRules(), rows, &failure)
+                                          LevelReferenceRules(AssetId{}), rows, &failure)
                   .Error() == ErrorCode::NotFound);
         CHECK(failure.code == AssetDiagnosticCode::MissingDependency &&
               failure.related == FixedId(MissingId));

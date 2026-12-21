@@ -671,7 +671,7 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
     WorldBodyDependencies& dependencies = out.dependencies;
     if (auto classified =
             ClassifyWorldBodyDependencies(allocator, set, asset, encoded.softUses.View(),
-                                          LevelReferenceRules(), dependencies, failure);
+                                          LevelReferenceRules(asset), dependencies, failure);
         !classified) {
         return Result<Out>::Failure(classified.Error());
     }

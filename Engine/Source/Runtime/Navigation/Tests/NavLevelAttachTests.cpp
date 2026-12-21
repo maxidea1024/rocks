@@ -305,6 +305,7 @@ struct AttachFixture {
         options.levelInstanceGuid = Guid{LevelInstanceHigh, ++levelCount};
         options.levelAsset = asset;
         options.navigationData = data;
+        options.levelTransform = levelTransform;
         auto adopted = world->AdoptLevel(Move(loaded.Value()), Move(options));
         return adopted ? adopted.Value().level : ObjectHandle{};
     }
@@ -315,6 +316,8 @@ struct AttachFixture {
     bool registered = false;
     bool ready = false;
     uint64 levelCount = 0;
+    // AdoptLevel이 넘기는 레벨 Transform이다(Docs/Design/Prefab 16.42절 T6 시험 — 기본 항등).
+    Transform levelTransform{};
     ObjectHandle source;
     rocks::test::config::ConfigFixture settings;
     WorldSubsystemType subsystemTypes[1];
@@ -558,6 +561,30 @@ TEST(NavLevelAttach_DataReplacesGeometryBuild) {
     CHECK(!Crosses(*fixture.world->GetNavigationSystem()));
     // 붙은 레벨이 없으면 다시 지을 수 있다(형상이 없어 빈 navmesh).
     CHECK(navigation.Rebuild());
+}
+
+// Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 T6: 레벨 Transform으로 옮긴 Level의 저장
+// tile은 붙이지 않고 Warning 한 줄을 낸다(쓸 데이터가 없는 레벨로 다룬다 — UE와 다르다). 항등이면
+// 붙인다.
+TEST(NavigationLevel_MovedLevelSkipsTiles) {
+    const Array<uint8> wide = BridgeData(WideBridge);
+    REQUIRE(!wide.IsEmpty());
+    AttachFixture fixture;
+    REQUIRE(fixture.ready);
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    {
+        CapturedWarnings warnings("was adopted with a level transform");
+        REQUIRE(warnings.ready);
+        LogInstallScope installed(warnings.logs);
+        fixture.levelTransform.translation = Vec3d(5000.0, 0.0, 0.0);
+        REQUIRE(!fixture.AdoptLevel(wide.View()).IsNull());
+        CHECK(warnings.Count() == 1u);
+        CHECK(navigation.AttachedLevelCount() == 0u);
+    }
+
+    fixture.levelTransform = Transform{};
+    REQUIRE(!fixture.AdoptLevel(wide.View()).IsNull());
+    CHECK(navigation.AttachedLevelCount() == 1u);
 }
 
 namespace {

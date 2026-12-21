@@ -61,6 +61,13 @@ enum class ReaderFault : uint32 {
     ScriptCountMismatch,
     EmitterStateRange,
     SpawnInfoRange,
+    SpawnInfoType,
+    SpawnInfoOrder,
+    SpawnInfoReversed,
+    SpawnInfoOtherEmitter,
+    SpawnInfoMissing,
+    SystemStateBound,
+    EmitterStateBound,
     ParticleLayoutCount,
     DisabledWithAttributes,
     LiveConstantDefaultSize,
@@ -110,6 +117,8 @@ enum class ReaderFault : uint32 {
     EmitterValueNoEmitter,
     EmitterNameMissing,
     EngineNameCase,
+    // 결함이 아니라 받는 변형이다: 이미터 A의 제어 열 이름을 소문자 a.로 쓴다.
+    ControlColumnCase,
 };
 
 // 구역 하나의 byte를 쌓는다(정렬은 구역 처음 기준 — 읽기 cursor와 같다).
@@ -205,10 +214,10 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
         scripts.Code(ReaderCodeBytes);
     }
 
-    // SystemLayout: System.ExecutionState·A.ExecutionState(실행 상태), A.Rate(float), 시스템 실행
-    // 상태 열 0.
+    // SystemLayout: System.ExecutionState·A.ExecutionState(실행 상태), A.Rate(float), A.Info(생성
+    // 정보), 시스템 실행 상태 열 0.
     ReaderSection system;
-    system.U32(3);
+    system.U32(4);
     if (is(F::LengthPastSection)) {
         system.U32(ReaderHugeLength);
     } else if (is(F::NotUtf8)) {
@@ -221,9 +230,16 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     system.Text(is(F::DuplicateLayoutName) ? "System.ExecutionState" : "A.Rate",
                 is(F::NonZeroPadding) ? 1 : 0);
     system.Text("float");
-    system.Text("A.ExecutionState");
+    system.Text(is(F::ControlColumnCase) ? "a.ExecutionState" : "A.ExecutionState");
     system.Text(PlumeExecutionStateTypeName);
-    system.I32(is(F::SystemStateRange) ? 3 : is(F::SystemStateType) ? 1 : 0);
+    system.Text(is(F::SpawnInfoOtherEmitter) ? "B.Info"
+                : is(F::ControlColumnCase)   ? "a.Info"
+                                             : "A.Info");
+    system.Text(PlumeSpawnInfoTypeName);
+    system.I32(is(F::SystemStateRange)   ? 4
+               : is(F::SystemStateType)  ? 1
+               : is(F::SystemStateBound) ? 2
+                                         : 0);
 
     // EmitterScripts: A(활성·영속 ID, 실행 상태 열 2, 생성 정보 하나), B(비활성).
     ReaderSection emitters;
@@ -245,9 +261,22 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     emitters.Role(is(F::EmitterRoleOrder) ? PlumeScriptRole::ParticleSpawn
                                           : PlumeScriptRole::ParticleUpdate);
     emitters.Code(ReaderCodeBytes);
-    emitters.I32(is(F::EmitterStateRange) ? 5 : is(F::EmitterStateType) ? 1 : 2);
-    emitters.U32(1);
-    emitters.I32(is(F::SpawnInfoRange) ? 9 : 1);
+    emitters.I32(is(F::EmitterStateRange)   ? 5
+                 : is(F::EmitterStateType)  ? 1
+                 : is(F::EmitterStateBound) ? 0
+                                            : 2);
+    // 생성 정보 열 3(A.Info). 타입 fault는 float 열 1, 차례 fault는 같은 번호 둘(겹침)·3 다음
+    // 1(뒤집힘 — 1은 float 열이지만 차례 검사가 먼저), 다른 이미터 fault는 열 3 이름이 B.Info, 빠짐
+    // fault는 빈 목록이다.
+    const bool twoSpawnInfos = is(F::SpawnInfoOrder) || is(F::SpawnInfoReversed);
+    emitters.U32(twoSpawnInfos ? 2 : is(F::SpawnInfoMissing) ? 0 : 1);
+    if (!is(F::SpawnInfoMissing)) {
+        emitters.I32(is(F::SpawnInfoRange) ? 9 : is(F::SpawnInfoType) ? 1 : 3);
+    }
+
+    if (twoSpawnInfos) {
+        emitters.I32(is(F::SpawnInfoReversed) ? 1 : 3);
+    }
     emitters.U64(is(F::EmitterIdTwice) ? 1 : 2);
     emitters.U64(is(F::EmitterIdTwice) ? 1 : 2);
     emitters.Text(is(F::EmitterNameTwice) ? "a" : "B");
@@ -311,7 +340,7 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
                        is(F::SlotCountWrong) ? 2 : 1,
                        is(F::UnknownKind) ? ReaderUnknownKind
                                           : ReaderKind(PlumeUniformSourceKind::InstanceAttribute),
-                       is(F::InstanceIndexRange) ? 3 : 1,
+                       is(F::InstanceIndexRange) ? 4 : 1,
                        is(F::EmitterFieldDisabled) ? 1
                        : is(F::EmitterFieldRange)  ? 5
                                                    : 0);
@@ -412,7 +441,7 @@ TEST(PlumeCompiler_CompiledReaderBaseline) {
     CHECK(data.systemSpawn.role == PlumeScriptRole::SystemSpawn);
     CHECK(data.systemSpawn.bytecode.Size() == ReaderCodeBytes);
     CHECK(data.systemUpdate.role == PlumeScriptRole::SystemUpdate);
-    CHECK(data.instanceLayout.VariableCount() == 3);
+    CHECK(data.instanceLayout.VariableCount() == 4);
     CHECK(data.systemExecutionState == 0);
     REQUIRE(data.emitters.Size() == 2);
     const PlumeCompiledEmitterData& a = data.emitters[0];
@@ -420,7 +449,7 @@ TEST(PlumeCompiler_CompiledReaderBaseline) {
     CHECK(a.enabled && a.persistentIds);
     CHECK(a.executionState == 2);
     REQUIRE(a.spawnInfos.Size() == 1);
-    CHECK(a.spawnInfos[0] == 1);
+    CHECK(a.spawnInfos[0] == 3);
     CHECK(a.particleLayout.VariableCount() == 1);
     CHECK(a.particleLayout.RequiresPersistentIds());
     CHECK(a.particleSpawn.stats.uniformCount == 3);
@@ -474,9 +503,9 @@ TEST(PlumeCompiler_CompiledReaderScriptChecks) {
 }
 
 TEST(PlumeCompiler_CompiledReaderLayoutAndEmitterChecks) {
-    // layout 같은 이름, 실행 상태·생성 정보 번호 범위 밖, 이미터 이름 꼴·예약 이름·id 겹침·
-    // 대소문자만 다른 이름, 모르는 표지 bit, 스크립트 수·활성 표지 불일치, 입자 layout 수, 비활성
-    // 이미터의 속성.
+    // layout 같은 이름, 실행 상태·생성 정보 번호 범위 밖·결합 규칙과 다름, 이미터 이름 꼴·예약
+    // 이름·id 겹침· 대소문자만 다른 이름, 모르는 마커 bit, 스크립트 수·활성 마커 불일치, 입자
+    // layout 수, 비활성 이미터의 속성.
     using F = ReaderFault;
     CHECK(ReaderRejects(F::DuplicateLayoutName, "SystemLayout",
                         "the layout cannot be rebuilt (duplicate or invalid variable)"));
@@ -495,6 +524,22 @@ TEST(PlumeCompiler_CompiledReaderLayoutAndEmitterChecks) {
                         "an emitter execution state index is outside the system layout"));
     CHECK(ReaderRejects(F::SpawnInfoRange, "EmitterScripts",
                         "a spawn info index is outside the system layout"));
+    CHECK(ReaderRejects(F::SpawnInfoType, "EmitterScripts",
+                        "a spawn info column is not a spawn info"));
+    CHECK(ReaderRejects(F::SpawnInfoOrder, "EmitterScripts",
+                        "spawn info indices are not in layout order"));
+    CHECK(ReaderRejects(F::SpawnInfoReversed, "EmitterScripts",
+                        "spawn info indices are not in layout order"));
+    // 결합 규칙으로 다시 만든 번호와 다름: 다른 이미터의 생성 정보 열, 빠진 열, 같은 타입의 다른
+    // 실행 상태 열(시스템·이미터).
+    CHECK(ReaderRejects(F::SpawnInfoOtherEmitter, "EmitterScripts",
+                        "the spawn info list differs from the bound columns"));
+    CHECK(ReaderRejects(F::SpawnInfoMissing, "EmitterScripts",
+                        "the spawn info list differs from the bound columns"));
+    CHECK(ReaderRejects(F::SystemStateBound, "SystemLayout",
+                        "an execution state index is not the bound column"));
+    CHECK(ReaderRejects(F::EmitterStateBound, "EmitterScripts",
+                        "an execution state index is not the bound column"));
     CHECK(ReaderRejects(F::ParticleLayoutCount, "ParticleLayouts",
                         "the emitter count differs from EmitterScripts"));
     CHECK(ReaderRejects(F::DisabledWithAttributes, "ParticleLayouts",
@@ -588,7 +633,7 @@ TEST(PlumeCompiler_CompiledReaderRuntimeSafetyChecks) {
 
 TEST(PlumeCompiler_CompiledReaderCanonicalChecks) {
     // 정규 꼴만 받는다: 빈 LiveConstants 구역, 가리키지 않는 이름 표 줄, 비활성 이미터의 실행 상태·
-    // 생성 정보·영속 ID 표지.
+    // 생성 정보·영속 ID 마커.
     using F = ReaderFault;
     CHECK(ReaderRejects(F::EmptyLiveConstants, "LiveConstants", "an empty section is present"));
     CHECK(ReaderRejects(F::UnusedNameEntry, "ParameterLayouts", "a name table entry is not used"));
@@ -626,6 +671,21 @@ TEST(PlumeCompiler_CompiledReaderEmitterEngineNames) {
                         "an engine name is not in the engine constant table"));
     CHECK(ReaderRejects(F::EngineNameCase, section,
                         "an engine name is not in the engine constant table"));
+}
+
+TEST(PlumeCompiler_CompiledReaderControlColumnCase) {
+    // 제어 열 결합 규칙은 이름을 ASCII 대소문자 무시로 비교한다(PlumeControlColumns.h — layout
+    // 찾기와 같음). 이미터 A의 열 이름이 a.ExecutionState·a.Info여도 읽기가 다시 만든 번호와 같아
+    // 받는다.
+    const Array<uint8> bytes = ReaderBuild(ReaderFault::ControlColumnCase);
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+    REQUIRE(data.emitters.Size() == 2);
+    const PlumeCompiledEmitterData& a = data.emitters[0];
+    CHECK(a.name.View() == "A");
+    CHECK(a.executionState == 2);
+    REQUIRE(a.spawnInfos.Size() == 1);
+    CHECK(a.spawnInfos[0] == 3);
 }
 
 } // namespace rocks::plume_compiler_test
