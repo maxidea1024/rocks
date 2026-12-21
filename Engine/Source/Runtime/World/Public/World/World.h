@@ -1637,13 +1637,23 @@ public:
     // StaleHandle, 파괴 대기 Level Destroyed, FinishSpawning의 오류.
     Result<void> FinishLevelScript(ObjectHandle level) noexcept;
 
+    // 지금 AdoptLevel이 hook 규칙으로 Busy가 아닌지다(Docs/Design/EngineRuntime 15.4절 ERD169):
+    // hook·Tick 밖이거나, Tick의 EngineStage::LevelStreaming 콜백 안(그 자리의 hook 깊이)이면
+    // 참이다. Tick으로 진행하는 비동기 로더가 편입을 그 자리로 미룰지 정하는 데 쓴다. 상태 검사
+    // (CanMutate)는 따로다.
+    //
+    // 사용 예:
+    //   if (!world.CanAdoptLevelNow()) { return; }   // LevelStreaming 자리에서 다시 진행한다
+    bool CanAdoptLevelNow() const noexcept;
+
     // 로드한 Level 그래프를 장부에 넣고 수명 단계로 진행한다(Docs/Design/EngineRuntime 29절 — 레벨
     // 편입). loaded는 호출자가 이 World registry(Objects()·Access())에 LoadObjectGraph로 읽은 Level
     // 루트다. 검증(장부 밖 객체, 유효한 relativeTransform, 부착 순환 없음, Component 중복 없음)을
     // 통과하면 null·root 밖 원소를 정리하고, Actor·Component 레코드를 만들고, attachParent에서 부착
     // 계층을 다시 만든 뒤 Actor마다 FinishSpawning한다. 실패한 Actor는 Spawn 실패처럼 정리되고
     // failedActors에 센다. 성공하면 loaded의 소유가 World로 넘어온다.
-    // 오류: Created World(InvalidArgument)·종료 중(ShuttingDown)·hook 안(Busy), 루트가 Level이 아님
+    // 오류: Created World(InvalidArgument)·종료 중(ShuttingDown)·hook 안(Busy — Tick의
+    // EngineStage::LevelStreaming 콜백 안은 받는다, 15.4절 ERD169), 루트가 Level이 아님
     // (TypeMismatch), 이미 장부에 있는 Level(AlreadyExists), 검증 실패(InvalidArgument — 실행 중
     // 생성 목록 spawnedActors가 비어 있지 않음 포함), 타입 규칙
     // 위반(그 오류)·할당 실패(OutOfMemory). 오류면 만든 레코드를 되돌려 아무것도 바꾸지
@@ -1979,6 +1989,17 @@ public:
     // DeriveGuid(LevelInstanceEntityDomain, 이 Guid, 레벨 지역 값)이다(AdoptActors도 같다). 이
     // World의 Level이 아니면 StaleHandle이다.
     Result<Guid> GetLevelInstanceGuid(ObjectHandle level) const noexcept;
+
+    // level을 편입할 때 받은 레벨 Transform이다(LevelAdoptOptions::levelTransform — CreateLevel·
+    // Transform 없는 편입은 identity, Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 T1).
+    // 편입이 root·absolute 성분에 이미 적용했다(T2). 레벨 좌표로 미리 계산한 자료를 가진 쪽(배치
+    // 펼치기· 내비게이션·레벨 listener)이 Adopted에서 본다(T7). 이 World의 Level이 아니면
+    // StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto moved = world.GetLevelTransform(level);
+    //   if (moved && !IsIdentityLevelTransform(moved.Value())) { /* 레벨 좌표 자료를 옮긴다 */ }
+    Result<Transform> GetLevelTransform(ObjectHandle level) const noexcept;
 
     // --- 레벨 배치 기록(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절) ---
 
@@ -2528,6 +2549,8 @@ private:
         AssetId levelAsset;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
+        // 편입 때 받은 레벨 Transform이다(Docs/Design/Prefab 16.42.2절 T1 — 기본 identity).
+        Transform levelTransform;
         // 레벨 listener에 Adopted를 알렸다(Removing은 이 Level만 알린다 — 14.6.6절).
         bool announced = false;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
@@ -2987,6 +3010,10 @@ private:
     // FinishActorBatch의 앞 단계(손상 정리·부착 재구성)와 뒤 단계(수명)다. Level 편입은 그 사이에
     // WorldSettings를 먼저 생성 마친다(Docs/Design/WorldSettings 2.5절). 앞 단계는 한 번만 부른다.
     void RebuildActorBatchGraph(detail::ActorBatch& batch) noexcept;
+    // 레벨 Transform을 묶음 Scene Component의 relative에 적용한다(Docs/Design/Prefab 16.42.2절 T2 —
+    // 정리 뒤 최종 부모 기준, 알림 없음). 부착 재구성 전에 부른다.
+    void ApplyLevelTransformToBatch(detail::ActorBatch& batch,
+                                    const Transform& levelTransform) noexcept;
     uint32 FinishActorBatchLifetimes(detail::ActorBatch& batch,
                                      Span<uint8> groupFailed = {}) noexcept;
     // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
@@ -3169,6 +3196,7 @@ private:
     // 새 객체의 타입이 클러스터 소속 조건(완전한 필드 배치)을 맞추는지다.
     static bool JoinsCluster(ConstructionContext& transaction, ObjectHandle object) noexcept;
     bool CanMutate() const noexcept;
+
     // 게임 hook(PreAwake·OnAwake·PostAwake·OnEnable·OnStart·OnDestroy)을 부르는 World인지다. 편집
     // World(WorldKind::Editor)는 등록과 시스템 상태까지만 한다(LevelPackage 6.6절 LP-W9, Prefab
     // D18 (가) — UE 편집기 World도 액터 초기화·BeginPlay를 하지 않는다).
@@ -3352,10 +3380,14 @@ private:
     StepPlan lastStep_;
     WorldState state_ = WorldState::Created;
     uint32 hookDepth_ = 0;
-    // 스크립트 프레임 끝 엔진 단계를 도는 동안 그 단계의 hook 깊이다(아니면 NoFrameEndStage —
+    // hook 깊이를 기록하는 엔진 단계(ScriptFrameEnd·LevelStreaming) 밖이라는 표시 값이다.
+    // 스크립트 프레임 끝 엔진 단계를 도는 동안 그 단계의 hook 깊이다(아니면 NoEngineStageDepth —
     // EndActorsForRegeneration이 이 깊이에서만 Tick 안을 허용한다, ScriptRuntime 30장 32.40절).
-    static constexpr uint32 NoFrameEndStage = NumericLimits<uint32>::Max();
-    uint32 frameEndHookDepth_ = NoFrameEndStage;
+    static constexpr uint32 NoEngineStageDepth = NumericLimits<uint32>::Max();
+    uint32 frameEndHookDepth_ = NoEngineStageDepth;
+    // 레벨 편입 엔진 단계를 도는 동안 그 단계의 hook 깊이다(아니면 NoEngineStageDepth —
+    // AdoptLevel이 이 깊이에서만 Tick 안을 허용한다, 15.4절 ERD169).
+    uint32 levelStreamingHookDepth_ = NoEngineStageDepth;
     // Subsystem Initialize 구간의 hook 깊이다(그 밖이면 0 — BindActorLedger가 이 깊이를 허용한다).
     // 예외는 Initialize만을 위한 것이다: 실패 되돌림의 Deinitialize도 같은 깊이에서 돌지만 장부를
     // 묶지 않는다(풀기만 한다 — UnbindActorLedger는 hook 안에서도 된다).

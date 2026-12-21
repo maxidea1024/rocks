@@ -110,6 +110,8 @@ struct UserType {
     Array<String> strings; // 값·성분 이름 사본
     Array<PlumeEnumValue> enumValues;
     Array<PlumeStructMember> members;
+    // struct 등록 선택이다(enum은 기본값).
+    PlumeStructOptions structOptions;
 };
 
 // 정적 저장소에 만들고 소멸자를 부르지 않는다(다른 정적 객체의 소멸 중에도 조회가 된다).
@@ -181,9 +183,11 @@ bool SameEnum(const UserType& existing, Span<const PlumeEnumValue> values) noexc
     return true;
 }
 
-bool SameStruct(const UserType& existing, Span<const PlumeStructMember> members) noexcept {
+bool SameStruct(const UserType& existing, Span<const PlumeStructMember> members,
+                PlumeStructOptions options) noexcept {
     if (existing.layout.typeClass != PlumeTypeClass::Struct ||
-        existing.members.Size() != members.Size()) {
+        existing.members.Size() != members.Size() ||
+        existing.structOptions.clearEachFrame != options.clearEachFrame) {
         return false;
     }
 
@@ -283,11 +287,13 @@ Result<void> BuildEnum(UserType& entry, Span<const PlumeEnumValue> values) noexc
     return Result<void>::Success();
 }
 
-Result<void> BuildStruct(UserType& entry, Span<const PlumeStructMember> members) noexcept {
+Result<void> BuildStruct(UserType& entry, Span<const PlumeStructMember> members,
+                         PlumeStructOptions options) noexcept {
     if (auto reserved = entry.strings.TryReserve(members.Size()); !reserved) {
         return reserved;
     }
 
+    entry.structOptions = options;
     uint32 offset = 0;
     for (const PlumeStructMember& member : members) {
         const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(member.type);
@@ -390,9 +396,17 @@ Result<PlumeTypeId> PlumeTypeRegistry::RegisterEnum(StringView name,
     return Register(name, values, SameEnum, BuildEnum);
 }
 
-Result<PlumeTypeId>
-PlumeTypeRegistry::RegisterStruct(StringView name, Span<const PlumeStructMember> members) noexcept {
-    return Register(name, members, SameStruct, BuildStruct);
+Result<PlumeTypeId> PlumeTypeRegistry::RegisterStruct(StringView name,
+                                                      Span<const PlumeStructMember> members,
+                                                      PlumeStructOptions options) noexcept {
+    return Register(
+        name, members,
+        [options](const UserType& existing, Span<const PlumeStructMember> items) noexcept {
+            return SameStruct(existing, items, options);
+        },
+        [options](UserType& entry, Span<const PlumeStructMember> items) noexcept {
+            return BuildStruct(entry, items, options);
+        });
 }
 
 namespace {
@@ -459,6 +473,12 @@ Span<const PlumeEnumValue> PlumeTypeRegistry::EnumValues(PlumeTypeId type) noexc
 Span<const PlumeStructMember> PlumeTypeRegistry::StructMembers(PlumeTypeId type) noexcept {
     const UserType* entry = UserEntry(type);
     return entry == nullptr ? Span<const PlumeStructMember>() : entry->members.View();
+}
+
+bool PlumeTypeRegistry::ClearsEachFrame(PlumeTypeId type) noexcept {
+    const UserType* entry = UserEntry(type);
+    return entry != nullptr && entry->layout.typeClass == PlumeTypeClass::Struct &&
+           entry->structOptions.clearEachFrame;
 }
 
 } // namespace rocks

@@ -335,7 +335,7 @@ private:
     bool ReadsAttribute(StringView text) const noexcept;
     // 읽기 규칙 1·2(사슬의 쓰기, 떨어진 값 기록)다. 찾으면 true이고 타입이 다르면 TypeMismatch를
     // 남기고 value는 오류 값이다. 보이는 기본값 핀 노드 맵 읽기(recordHidden_ 거짓, 코드 읽기
-    // 아님)가 떨어진 값 기록을 읽으면 그 이름 기록의 숨은 표지를 내린다(UE 7896 — 읽기마다 기록,
+    // 아님)가 떨어진 값 기록을 읽으면 그 이름 기록의 숨은 마커를 내린다(UE 7896 — 읽기마다 기록,
     // bDefaultExplicit |=).
     bool ReadWritten(Name name, PlumeTypeId type, uint32 head, Guid node, Name pin,
                      uint32& value) noexcept;
@@ -359,6 +359,7 @@ private:
                         Span<const uint8> defaultBytes, Guid node, Name pin) noexcept;
     uint32 ReadAttribute(Name name, StringView text, PlumeTypeId type, uint32 defaultValue,
                          Guid node, Name pin) noexcept;
+    // 갱신 단계 데이터셋 입력 값이다(clearEachFrame 구조체는 타입 0 — PUD124).
     uint32 AttributeInput(const FrontAttribute& attribute) noexcept;
     // 갱신 단계의 쓰기보다 먼저인 일반 속성 읽기를 요청이 미루기를 바라면 참이다(6.12.13절
     // PU4f1b — 수식 읽기·모으기 첫 번역·if 합치기 읽기는 부르는 쪽이 거른다).
@@ -915,7 +916,7 @@ private:
     Array<Name> spawnTouched_;
     Array<Name> spawnDeferred_;
     // 참이면 지금 읽기가 숨은 기본값 핀 읽기다: RecordImplicit이 남기는 기록이 숨은 기록이고
-    // ReadWritten이 기록 표지를 내리지 않는다(FrontMapEntry::hidden — LowerMapGet이
+    // ReadWritten이 기록 마커를 내리지 않는다(FrontMapEntry::hidden — LowerMapGet이
     // DefaultPinHidden으로 둔다, 06.12.16 PU4f2c1).
     bool recordHidden_ = false;
     Array<FrontAttribute> attributes_;

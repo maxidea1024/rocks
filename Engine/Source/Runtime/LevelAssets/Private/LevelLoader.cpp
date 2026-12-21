@@ -13,6 +13,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
 #include <World/LevelKeepAlive.h>
+#include <World/LevelTransform.h>
 #include <Task/WorkerScheduler.h>
 #include <TraceCapture/TraceCpuScope.h>
 #include <TraceCapture/TraceMark.h>
@@ -25,6 +26,17 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogLevelLoader{"LevelAssets"};
+
+// 레벨 Transform 옵션이 편입 규칙(Docs/Design/Prefab 16.42절 T3)에 맞는지다 — 유효하지 않은 값·0
+// scale이나 주 Level에 항등 아닌 값이면 false다. 요청 단계에서 미리 거른다(편입이 같은 검사를 다시
+// 한다).
+bool IsAcceptableLoadTransform(const LevelLoadOptions& options) noexcept {
+    if (!IsAcceptableLevelTransform(options.levelTransform)) {
+        return false;
+    }
+
+    return !options.main || IsIdentityLevelTransform(options.levelTransform);
+}
 
 // 본문 읽기 callback(worker)의 완료 표지다. callback은 결과를 쓰고 event를 알린 뒤 마지막으로
 // done을 Release로 세운다 — done을 Acquire로 본 쪽은 callback이 표지를 더 건드리지 않음을 안다
@@ -303,6 +315,8 @@ struct LevelLoader::Request {
     ErrorCode validateError = ErrorCode::None;
     // PrepareLevelNow의 요청이다(검증은 inline, 결과는 반환값 — callback 없음, 목록 밖).
     bool synchronous = false;
+    // 편입을 LevelStreaming 자리로 미룬 적이 있다(Stats::deferredAdoptions를 한 번 센다).
+    bool adoptionDeferred = false;
     // Fail이 받은 오류다(동기 요청의 반환값).
     ErrorCode failure = ErrorCode::None;
 };
@@ -379,11 +393,32 @@ Result<void> LevelLoader::Initialize(World& world) noexcept {
         manager_ = &assets->Manager();
     }
 
+    // 편입 자리(엔진 런타임 15.4절 ERD169 — World Tick 안의 편입은 이 자리에서만 받는다).
+    if (auto staged =
+            world.SetEngineStage(EngineStage::LevelStreaming, &RunLevelStreamingStage, this);
+        !staged) {
+        Log::Error(LogLevelLoader, "Level loader needs the LevelStreaming engine stage: {Error}",
+                   ErrorCodeName(staged.Error()));
+        link_->owner = nullptr;
+        link_.Reset();
+        world_ = nullptr;
+        manager_ = nullptr;
+        return staged;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> LevelLoader::RunLevelStreamingStage(World& world, const TickContext& context,
+                                                 void* user) noexcept {
+    (void)world;
+    (void)context;
+    static_cast<LevelLoader*>(user)->Advance();
     return Result<void>::Success();
 }
 
 void LevelLoader::Deinitialize(World& world) noexcept {
-    (void)world;
+    world.ClearEngineStage(EngineStage::LevelStreaming);
     closed_ = true;
     if (link_) {
         link_->owner = nullptr;
@@ -435,6 +470,10 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(const SoftObjectRef<LevelAsset
 
     if (manager_ == nullptr) {
         return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!IsAcceptableLoadTransform(options)) {
+        return Out::Failure(ErrorCode::InvalidArgument);
     }
 
     auto made = UniquePtr<Request>::TryMake(allocator_, allocator_);
@@ -500,6 +539,10 @@ Result<PreparedLevel> LevelLoader::PrepareLevelNow(const SoftObjectRef<LevelAsse
 
     if (manager_ == nullptr) {
         return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!IsAcceptableLoadTransform(options)) {
+        return Out::Failure(ErrorCode::InvalidArgument);
     }
 
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.PrepareNow");
@@ -837,6 +880,15 @@ bool LevelLoader::Step(Request& request) noexcept {
             } else if (request.lightingWaiting) {
                 // 레벨 조명 자료 준비를 기다린다(Docs/Design/Ignis 14.6.7절 — 편입 전).
                 return false;
+            } else if (!world_->CanAdoptLevelNow()) {
+                // World Tick 안이면 편입은 LevelStreaming 자리에서 한다(3.3절 — 엔진 런타임
+                // 15.4절 ERD169).
+                if (!request.adoptionDeferred) {
+                    request.adoptionDeferred = true;
+                    ++stats_.deferredAdoptions;
+                }
+
+                return false;
             } else {
                 FinishAdopt(request);
             }
@@ -931,8 +983,14 @@ void LevelLoader::StartRead(Request& request) noexcept {
             return;
         }
 
-        // 의존 목록(02 2.4절): Soft 값과 Hard 대상의 패키지 AssetId다.
+        // 의존 목록(02 2.4절): Soft 값과 Hard 대상의 패키지 AssetId, 그리고 자기 에셋(자기를
+        // 가리키는 값은 의존을 남기지 않는다 — 2.4절 자기 에셋)이다.
         Array<AssetId>& known = request.softCounter.known;
+        if (!known.TryPushBack(request.asset)) {
+            error = ErrorCode::OutOfMemory;
+            return;
+        }
+
         for (const SoftObjectRef<>& soft : level.softReferences) {
             if (!known.TryPushBack(soft.asset)) {
                 error = ErrorCode::OutOfMemory;
@@ -1381,6 +1439,7 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     adopt.navigationData = request.navigationBytes;
     adopt.lightingData = request.lighting;
     adopt.main = request.options.main;
+    adopt.levelTransform = request.options.levelTransform;
     // 준비가 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;

@@ -210,7 +210,9 @@ private:
 //   auto restored = SpawnPrefabPlacement(placements, level, captured);
 //
 // 오류: 빈 instanceGuid·빈 prefab·resolve가 null 원형 InvalidArgument, 공급 lease·원형의 에셋이
-// 배치 에셋과 다름 InvalidArgument(공급 계약 위반), resolve 오류 그대로, 층 원형 만들기 오류
+// 배치 에셋과 다름 InvalidArgument(공급 계약 위반), Level의 레벨 Transform 조회 오류(이 World의
+// Level이 아님 StaleHandle — 배치 transform은 레벨 좌표라 레벨 Transform을 씌워 spawn한다,
+// Docs/Design/Prefab 16.42절 T4), resolve 오류 그대로, 층 원형 만들기 오류
 // (MakePlacementLayeredArchetype), SpawnPrefab·SpawnPrefabArchetype의 오류(같은 열쇠의 추적
 // 인스턴스 AlreadyExists, Level StaleHandle·Destroyed 등), 추적 id가 무효(인스턴스 hook 구간 실패)
 // InvalidArgument.

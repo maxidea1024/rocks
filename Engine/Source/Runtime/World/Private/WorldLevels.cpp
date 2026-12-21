@@ -256,6 +256,15 @@ Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept {
     return Result<AssetId>::Success(record->levelAsset);
 }
 
+Result<Transform> World::GetLevelTransform(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<Transform>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<Transform>::Success(record->levelTransform);
+}
+
 Result<AssetId> World::GetLevelLightingData(ObjectHandle level) const noexcept {
     const LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {

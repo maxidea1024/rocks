@@ -202,9 +202,15 @@ CollectLevelPlacementEntityValues(Allocator& allocator, const AssetTypeHookTable
                                   Array<LevelPlacementEntityValue>& out) noexcept;
 
 // 레벨 본문의 의존 분류 규칙이다(2.4절 표 — Docs/Design/Prefab 11.2절 WorldBodyEditor): 다른
-// 레벨(대표 타입 LevelAsset)은 Hard 대신 Soft로 둔다(EditorOnly 쓰임만이면 None). 자기 에셋 규칙은
-// 쓰지 않는다. 반환 값의 목록은 프로그램 수명 동안 산다.
-ROCKS_LEVELASSETSEDITOR_API WorldBodyReferenceRules LevelReferenceRules() noexcept;
+// 레벨(대표 타입 LevelAsset)은 Hard 대신 Soft로 둔다(EditorOnly 쓰임만이면 None). self는 저장·
+// 쿠킹하는 레벨 자신의 에셋이고, 그 대상을 가리키는 값은 의존을 남기지 않는다(2.4절 자기 에셋 —
+// 예: 자기를 다시 여는 Level 인스턴스 Actor). 비면 자기 에셋 규칙을 쓰지 않는다. 반환 값의 대표
+// 타입 목록은 프로그램 수명 동안 산다.
+//
+// 사용 예(쿠킹 재분류):
+//   ClassifyWorldBodyReferences(allocator, index, softUses, LevelReferenceRules(levelAsset), rows,
+//                               &diagnostic);
+ROCKS_LEVELASSETSEDITOR_API WorldBodyReferenceRules LevelReferenceRules(AssetId self) noexcept;
 
 // set에 path의 새 레벨(LevelAsset)을 만든다(asset-new·편집기 "새 레벨" — 3.2절): Level 하나와 그
 // actors 0번의 WorldSettings(Docs/Design/WorldSettings 4.1절 — 클래스는 worldSettingsType, 비면
