@@ -24,12 +24,12 @@ constexpr double ViewNearPlane = 10.0;
 // 줄 index의 문자열이 text와 같은가다.
 bool LineIs(const render::PostCanvasText& canvas, usize index, StringView text) noexcept {
     const Span<const render::PostCanvasLine> lines = canvas.Lines();
-    if (index >= lines.Size() || lines[index].count != text.Size()) {
+    if (index >= lines.Size() || lines[index].count != text.ByteCount()) {
         return false;
     }
 
     const Span<const uint8> chars = canvas.Chars();
-    for (usize offset = 0; offset < text.Size(); ++offset) {
+    for (usize offset = 0; offset < text.ByteCount(); ++offset) {
         if (chars[lines[index].first + offset] != static_cast<uint8>(text.Data()[offset])) {
             return false;
         }
