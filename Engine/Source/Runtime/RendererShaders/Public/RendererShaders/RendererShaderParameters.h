@@ -2246,7 +2246,7 @@ struct alignas(16) AmbientOcclusionParameters {
         aoTarget;
 };
 
-// 후처리 histogram CS의 dispatch별 상수다(80 byte, Renderer 29.3절 RS6a — 생성 HLSL
+// 후처리 histogram CS의 dispatch별 상수다(96 byte, Renderer 29.3절 RS6a — 생성 HLSL
 // /Engine/Generated/RendererShaders/PostHistogramConstants.rsh, 셰이더는 PostHistogram.<멤버>로
 // 읽는다). Renderer/PostChainGpu가 Renderer/PostExposure.h 파라미터로 채운다.
 ROCKS_SHADER_PARAMETERS(Name = "PostHistogram", RootConstants)
@@ -2261,9 +2261,11 @@ struct alignas(16) PostHistogramConstants {
     shader::ShaderFloat4 area;
     // x 방향 group 수(나머지 0)다.
     shader::ShaderUint4 groups;
+    // 미터링 mask 켬(0·1 — 51.4.2절 PP1b3, 나머지 0)이다.
+    shader::ShaderUint4 mask;
 };
 
-// 노출 CS의 dispatch별 상수다(80 byte, Renderer 29.3절 RS6a — 셰이더는 EyeAdaptation.<멤버>).
+// 노출 CS의 dispatch별 상수다(96 byte, Renderer 29.3절 RS6a — 셰이더는 EyeAdaptation.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "EyeAdaptation", RootConstants)
 struct alignas(16) EyeAdaptationConstants {
     // histogram scale·bias, 낮은·높은 백분율(비율)이다.
@@ -2276,6 +2278,8 @@ struct alignas(16) EyeAdaptationConstants {
     shader::ShaderFloat4 control;
     // histogram 행 수(나머지 0)다.
     shader::ShaderUint4 rows;
+    // 보정 커브 켬(0·1 — 51.4.2절 PP1b3), 1 ÷ LuminanceMax(나머지 0)다.
+    shader::ShaderFloat4 curve;
 };
 
 // 노출 readback 판 CS의 dispatch별 상수다(16 byte, Renderer 51.4.1절 PP1a — 셰이더는
@@ -2286,7 +2290,7 @@ struct alignas(16) PostExposureReadbackConstants {
     shader::ShaderFloat4 values;
 };
 
-// Basic 노출 CS의 dispatch별 상수다(80 byte, Renderer 51.4.2절 PP1b2 — 셰이더는
+// Basic 노출 CS의 dispatch별 상수다(96 byte, Renderer 51.4.2절 PP1b2 — 셰이더는
 // BasicEyeAdaptation.<멤버>). 적응 칸(luminance·speed·control)은 EyeAdaptationConstants와 같다.
 ROCKS_SHADER_PARAMETERS(Name = "BasicEyeAdaptation", RootConstants)
 struct alignas(16) BasicEyeAdaptationConstants {
@@ -2300,6 +2304,8 @@ struct alignas(16) BasicEyeAdaptationConstants {
     shader::ShaderFloat4 control;
     // 사슬 마지막 단 사각형 폭·높이(원점 — 나머지 0)다.
     shader::ShaderUint4 rect;
+    // 보정 커브 켬(0·1), 1 ÷ LuminanceMax, 미터링 mask 켬(0·1 — 51.4.2절 PP1b3), 0이다.
+    shader::ShaderFloat4 curve;
 };
 
 // CombineLUT CS의 dispatch별 상수다(48 byte, Renderer 29.4절 RS6a — 셰이더는 CombineLut.<멤버>).

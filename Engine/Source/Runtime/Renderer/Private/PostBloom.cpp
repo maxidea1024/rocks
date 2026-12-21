@@ -69,6 +69,30 @@ IntVec2 PostHalfResolutionSize(IntVec2 viewRectMin, IntVec2 renderSize) noexcept
     return IntVec2(size.x > 1 ? size.x : 1, size.y > 1 ? size.y : 1);
 }
 
+void PostSceneChainSizes(IntVec2 viewRectMin, IntVec2 renderSize,
+                         IntVec2 (&out)[PostSceneChainStageCount]) noexcept {
+    for (IntVec2& size : out) {
+        size = IntVec2(0, 0);
+    }
+
+    if (renderSize.x <= 0 || renderSize.y <= 0) {
+        return;
+    }
+
+    const IntVec2 two(2, 2);
+    IntVec2 rectMin(viewRectMin.x / 2, viewRectMin.y / 2);
+    IntVec2 rectMax = BloomDownscaledExtent(viewRectMin + renderSize, two);
+    for (uint32 stage = 0; stage < PostSceneChainStageCount; ++stage) {
+        if (stage > 0) {
+            rectMin = IntVec2(rectMin.x / 2, rectMin.y / 2);
+            rectMax = BloomDownscaledExtent(rectMax, two);
+        }
+
+        const IntVec2 size(rectMax.x - rectMin.x, rectMax.y - rectMin.y);
+        out[stage] = IntVec2(size.x > 1 ? size.x : 1, size.y > 1 ? size.y : 1);
+    }
+}
+
 bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize, const PostSettings& settings,
                BloomPlan& out) noexcept {
     out = BloomPlan{};
@@ -79,11 +103,12 @@ bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize, const PostSettings& sett
     }
 
     // 1단은 half-res 장면 색 크기다(51.4.2절 PP1b1 — bloom은 장면 사슬 단 크기를 쓴다).
-    const IntVec2 two(2, 2);
-    IntVec2 size = PostHalfResolutionSize(viewRectMin, renderSize);
+    IntVec2 sizes[PostSceneChainStageCount];
+    PostSceneChainSizes(viewRectMin, renderSize, sizes);
     const double tintScale = intensity / static_cast<double>(PostBloomStageCount);
     for (uint32 stage = 0; stage < PostBloomStageCount; ++stage) {
         BloomStagePlan& plan = out.stages[stage];
+        const IntVec2 size = sizes[stage];
         plan.size = size;
         const double percent = static_cast<double>(settings.bloomSizes[stage]) *
                                static_cast<double>(settings.bloomSizeScale);
@@ -95,8 +120,6 @@ bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize, const PostSettings& sett
             plan.tint[channel] =
                 static_cast<float>(settings.bloomTints[stage][channel] * tintScale);
         }
-
-        size = BloomDownscaledExtent(size, two);
     }
 
     out.threshold = settings.bloomThreshold > PostBloomThresholdOff;

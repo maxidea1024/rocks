@@ -227,4 +227,105 @@ TEST(Renderer_PostExposureBasicAverage) {
                Exp2(-3.0), 1.0e-6));
 }
 
+// 미터링 mask 가중(51.4.2절 PP1b3 — UE AdaptationWeightTexture bilinear·clamp, px = u × 폭 − 0.5).
+TEST(Renderer_PostExposureMeterMaskWeight) {
+    const double values[] = {0.0, 1.0, 0.5, 0.25};
+    render::ExposureMeterMask mask;
+    mask.values = Span<const double>(values);
+    mask.width = 2;
+    mask.height = 2;
+    // texel 중심은 그 값, 사이는 선형, 바깥은 가장자리로 자른다.
+    CHECK(Near(render::MeterMaskWeight(mask, 0.25, 0.25), 0.0));
+    CHECK(Near(render::MeterMaskWeight(mask, 0.75, 0.25), 1.0));
+    CHECK(Near(render::MeterMaskWeight(mask, 0.5, 0.25), 0.5));
+    CHECK(Near(render::MeterMaskWeight(mask, 0.0, 0.25), 0.0));
+    CHECK(Near(render::MeterMaskWeight(mask, 1.0, 0.25), 1.0));
+    CHECK(Near(render::MeterMaskWeight(mask, 0.25, 0.75), 0.5));
+    CHECK(Near(render::MeterMaskWeight(mask, 0.5, 0.5), (0.0 + 1.0 + 0.5 + 0.25) / 4.0));
+    // mask가 없으면 1이다.
+    CHECK(Near(render::MeterMaskWeight(render::ExposureMeterMask{}, 0.3, 0.7), 1.0));
+}
+
+// Basic 평균의 mask 가중: max(mask, 0.05)를 texel (i, j)의 UV (i ÷ 폭, j ÷ 높이)로 표본한다.
+TEST(Renderer_PostExposureBasicAverageMasked) {
+    render::PostSettings settings;
+    settings.exposureMethod = render::AutoExposureMethod::Basic;
+    const render::EyeAdaptationParameters p = render::ComputeEyeAdaptationParameters(settings);
+    constexpr int32 Width = 20;
+    constexpr int32 Height = 12;
+    double alpha[Width * Height] = {};
+    const double unit = render::BasicLogLuminanceAlpha(1.0, p);
+    const double bright = render::BasicLogLuminanceAlpha(Exp2(4.0), p);
+    for (int32 y = 0; y < Height; ++y) {
+        for (int32 x = 0; x < Width; ++x) {
+            alpha[y * Width + x] = x < Width / 2 ? unit : bright;
+        }
+    }
+
+    // mask 폭 20(열마다 한 texel): 열 x의 가중은 0.5 × (m[x − 1] + m[x])다. 왼쪽 10열 0 → 0.05,
+    // 열 10은 0.5, 열 11–19는 1 → log 평균 (0.5 × 4 + 9 × 4) ÷ (10 × 0.05 + 0.5 + 9) = 3.8.
+    double values[Width] = {};
+    for (int32 x = Width / 2; x < Width; ++x) {
+        values[x] = 1.0;
+    }
+
+    render::ExposureMeterMask mask;
+    mask.values = Span<const double>(values);
+    mask.width = Width;
+    mask.height = 1;
+    CHECK(Near(render::BasicAverageLuminance(Span<const double>(alpha), Width, Height, p, mask),
+               Exp2(3.8), 1.0e-6));
+    // 고른 mask(0이어도 하한 0.05)는 mask 없음과 같다: log 평균 2.
+    const double zero[1] = {0.0};
+    mask.values = Span<const double>(zero);
+    mask.width = 1;
+    CHECK(Near(render::BasicAverageLuminance(Span<const double>(alpha), Width, Height, p, mask),
+               4.0, 1.0e-6));
+}
+
+// 노출 보정 커브 LUT(51.4.2절 PP1b3 — UE CreateCurveLUT·EyeAdaptationCommon :175–177).
+TEST(Renderer_PostExposureCurveLut) {
+    render::PostCurve curve;
+    curve.present = true;
+    curve.keyCount = 2;
+    curve.keys[0].time = -10.0f;
+    curve.keys[0].value = 0.0f;
+    curve.keys[1].time = 20.0f;
+    curve.keys[1].value = 3.0f;
+    uint16 lut[render::ExposureCurveLutSize] = {};
+    REQUIRE(render::BakeExposureCurveLut(curve, Span<uint16>(lut)));
+    // 표본 i는 EV −10 + 30i ÷ 63 → 보정 3i ÷ 63 stop이다.
+    const auto at = [&lut](uint32 index) noexcept {
+        return static_cast<double>(platform::PlatformMath::HalfToFloat(lut[index]));
+    };
+    CHECK(Near(at(0), 1.0));
+    CHECK(Near(at(21), 2.0));
+    CHECK(Near(at(63), 8.0));
+    CHECK(Near(at(42), 4.0));
+    // 크기가 다르면 쓰지 않는다.
+    uint16 small[4] = {7, 7, 7, 7};
+    CHECK(!render::BakeExposureCurveLut(curve, Span<uint16>(small)));
+    CHECK(small[0] == 7);
+
+    // 배율: EV = log2(평균 ÷ 0.18 ÷ LuminanceMax) → texel (EV + 10) × 63 ÷ 30 두 칸 선형.
+    const render::EyeAdaptationParameters p = Defaults();
+    const Span<const uint16> table(lut);
+    CHECK(Near(render::ExposureCurveFactor(table, 0.18, p), at(21)));
+    CHECK(Near(render::ExposureCurveFactor(table, 0.18 * Exp2(5.0), p), (at(31) + at(32)) * 0.5));
+    CHECK(Near(render::ExposureCurveFactor(table, 0.18 * Exp2(5.0), p), Exp2(1.5), 2.0e-3));
+    // 범위 밖은 끝 칸이다.
+    CHECK(Near(render::ExposureCurveFactor(table, 0.18 * Exp2(-20.0), p), 1.0));
+    CHECK(Near(render::ExposureCurveFactor(table, 0.18 * Exp2(40.0), p), 8.0));
+    // LUT이 없으면 1이다.
+    CHECK(Near(render::ExposureCurveFactor(Span<const uint16>(), 0.18, p), 1.0));
+
+    // 적응 한 걸음: 보정 = 설정 보정 × 커브 배율.
+    const render::EyeAdaptationResult plain = render::EyeAdaptationStep(1.0, 0.0, 0.0, true, p);
+    const render::EyeAdaptationResult curved =
+        render::EyeAdaptationStep(1.0, 0.0, 0.0, true, p, 2.0);
+    CHECK(Near(curved.compensation, plain.compensation * 2.0));
+    CHECK(Near(curved.exposureScale, plain.exposureScale * 2.0));
+    CHECK(Near(curved.targetScale, plain.targetScale * 2.0));
+}
+
 } // namespace post_exposure_tests_file

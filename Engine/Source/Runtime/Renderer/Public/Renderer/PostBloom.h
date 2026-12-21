@@ -97,6 +97,16 @@ ROCKS_RENDERER_API IntVec2 BloomDownscaledExtent(IntVec2 extent, IntVec2 divisor
 // 크기가 0 이하면 (0, 0)이다.
 ROCKS_RENDERER_API IntVec2 PostHalfResolutionSize(IntVec2 viewRectMin, IntVec2 renderSize) noexcept;
 
+// 장면 축소 사슬 단마다의 크기다(51.4.2절 PP1b1 — UE FTextureDownsampleChain: 단마다 view 사각형에
+// GetDownscaledRect를 다시 건다 — min ÷ 2 버림, max ÷ 2 올림(최소 1), 크기 = max − min, 최소 1).
+// 단 0은 PostHalfResolutionSize다. 텍스처는 원점 사각형이지만 사각형끼리의 UV 대응이라 크기만
+// 맞으면 UE와 같은 texel 값이다. view 시작이 홀수면 앞 단 크기의 올림 ÷ 2와 다르다. renderSize가 0
+// 이하면 모두 (0, 0)이다.
+//   IntVec2 sizes[PostSceneChainStageCount];
+//   PostSceneChainSizes(IntVec2(4, 2), IntVec2(390, 236), sizes);   // 195×118, 98×60, 50×30 …
+ROCKS_RENDERER_API void PostSceneChainSizes(IntVec2 viewRectMin, IntVec2 renderSize,
+                                            IntVec2 (&out)[PostSceneChainStageCount]) noexcept;
+
 // view 사각형의 bloom 계획이다. bloomIntensity × bloomGaussianIntensity가 0 이하면 거짓(bloom
 // 없음)이다.
 ROCKS_RENDERER_API bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize,

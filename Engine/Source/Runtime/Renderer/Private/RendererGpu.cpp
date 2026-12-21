@@ -666,11 +666,28 @@ void RendererGpu::UpdateExposureReadbacks(graphics::Device& device, RenderHandle
             state = &buffers.exposureReadbacks[buffers.exposureReadbacks.Size() - 1];
         }
 
-        // 직전 프레임 판을 요청한다(ring이 차면 이번 프레임은 건너뛴다 — UE).
+        // 직전 프레임 판을 요청한다(ring이 차면 이번 프레임은 건너뛴다 — UE). 오래 이어지면 회수가
+        // 빠졌거나 GPU가 멈춘 것이므로 한 번 알린다.
         for (const ExposureEntry& entry : buffers.latestExposureReadback) {
-            if (!(entry.view == view.view.id) || state->ring.Full()) {
+            if (!(entry.view == view.view.id)) {
                 continue;
             }
+
+            if (state->ring.Full()) {
+                ++state->fullSkips;
+                if (state->fullSkips >= ExposureReadbackStallFrames && !state->stallReported) {
+                    state->stallReported = true;
+                    Log::Warning(LogRenderer,
+                                 "Exposure readback ring of view {Index} stayed full for {Frames} "
+                                 "frames; is CollectSceneExposureReadbacks called before "
+                                 "ApplyFrame? The last exposure value stays",
+                                 view.view.id.slot.index, state->fullSkips);
+                }
+
+                continue;
+            }
+
+            state->fullSkips = 0;
 
             // 직전 프레임에 export한 판은 Ready여야 한다(아니면 계약 위반 — 한 번 알린다).
             auto ready = handles.State(entry.handle);
@@ -7266,6 +7283,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // voxel 격자 GPU 자원(47.5f절 HV7b1)은 장면 렌더마다 하나다(격자 맵을 처음 그리는 view가
     // 만든다).
     HeterogeneousVolumeVoxelGridResources heterogeneousVolumeGrid;
+    // 노출 미터링 mask import(51.4.2절 PP1b3 — 같은 mask를 쓰는 view는 그래프 텍스처 하나를 같이
+    // 읽는다)다.
+    GraphTexture importedMeterMask{};
+    RenderTextureRef importedMeterMaskRef{};
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -12011,6 +12032,50 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.afterMotionBlurTranslucency = afterMotionBlurColor;
                 post.passthroughTranslucencyAlpha =
                     (view.constants.viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0;
+            }
+
+            // 노출 미터링 mask(51.4.2절 PP1b3 — UE AdaptationWeightTexture)다. Ready 2D 텍스처가
+            // 아니면 mask 없이(가중 1) 측광하고 그 mask에 Warning을 한 번 남긴다. 수동 노출은
+            // 측광하지 않으므로 보지 않는다.
+            const RenderTextureRef meterMask = view.view.post.autoExposureMeterMask;
+            if (!meterMask.IsNull() &&
+                view.view.post.exposureMethod != AutoExposureMethod::Manual) {
+                if (meterMask == importedMeterMaskRef && !importedMeterMask.IsNull()) {
+                    post.meterMask = importedMeterMask;
+                } else {
+                    const char* reason = nullptr;
+                    GraphImportOptions maskOptions;
+                    auto state = handles.State(RenderHandle{meterMask.slot});
+                    auto texture = handles.Texture(RenderHandle{meterMask.slot});
+                    if (!state || state.Value() != RenderResourceState::Ready || !texture) {
+                        reason = "is not a ready texture";
+                    } else if (auto shape = device.GetTextureSubresources(texture.Value()); shape) {
+                        maskOptions.mipLevels = shape.Value().mipLevels;
+                        maskOptions.slices = shape.Value().slices;
+                        if (shape.Value().slices != 1) {
+                            reason = "is not a 2D texture";
+                        }
+                    }
+
+                    if (reason == nullptr) {
+                        auto imported = graph.ImportTexture(RenderHandle{meterMask.slot},
+                                                            "PostMeterMask", maskOptions);
+                        if (!imported) {
+                            return Result<void>::Failure(imported.Error());
+                        }
+
+                        importedMeterMask = imported.Value();
+                        importedMeterMaskRef = meterMask;
+                        meterMaskReported_ = RenderTextureRef{};
+                        post.meterMask = imported.Value();
+                    } else if (!(meterMaskReported_ == meterMask)) {
+                        meterMaskReported_ = meterMask;
+                        Log::Warning(LogRenderer,
+                                     "The auto exposure meter mask of view {Index} {Reason}; "
+                                     "exposure is metered without the mask",
+                                     view.view.id.slot.index, reason);
+                    }
+                }
             }
 
             for (const ExposureEntry& entry : buffers.previousExposure) {

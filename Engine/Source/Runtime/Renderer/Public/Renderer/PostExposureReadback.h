@@ -23,6 +23,9 @@ namespace rocks::render {
 
 // view마다 readback ring 칸 수다(UE MAX_READBACK_BUFFERS).
 inline constexpr uint32 ExposureReadbackRingSize = 4;
+// ring이 가득 차 요청을 건너뛴 프레임이 이만큼 이어지면 Warning을 한 번 남긴다(51.4.1절 PP1a — 회수
+// CollectSceneExposureReadbacks를 빠뜨린 호출자나 GPU 정체).
+inline constexpr uint32 ExposureReadbackStallFrames = 16;
 // readback 판 texel 수(RGBA8 — float 하나가 texel 하나)와 쓰는 float 수(노출 texel 넷 + 평균 지역
 // 노출)·byte 수다.
 inline constexpr uint32 ExposureReadbackWidth = 8;

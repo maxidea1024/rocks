@@ -43,12 +43,12 @@ TraceScopeName PostTranslucencyComposePassName("Renderer.PostTranslucencyCompose
 // UE SharpenDiv6(sharpen ÷ 6)다.
 constexpr float PostSharpenDivisor = 6.0f;
 
-// compute 하나의 dispatch 기록이다(pass 람다가 값으로 잡는다). 읽기 텍스처는 slot 둘까지다.
+// compute 하나의 dispatch 기록이다(pass 람다가 값으로 잡는다). 읽기 텍스처는 slot 넷까지다.
 template <class Constants>
 struct PostComputeDispatch {
     graphics::PipelineHandle pipeline;
-    uint32 readSlots[2] = {0, 0};
-    GraphTexture reads[2]{};
+    uint32 readSlots[4] = {0, 0, 0, 0};
+    GraphTexture reads[4]{};
     uint32 readCount = 0;
     GraphTextureView target;
     Constants constants;
@@ -618,6 +618,10 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         FindSlot(shaders, basicEntry, BasicEyeAdaptationColorName, "BasicEyeAdaptation");
     auto basicPrevious =
         FindSlot(shaders, basicEntry, EyeAdaptationPreviousName, "BasicEyeAdaptation");
+    auto basicCurve = FindSlot(shaders, basicEntry, ExposureCurveLutName, "BasicEyeAdaptation");
+    auto basicMask = FindSlot(shaders, basicEntry, ExposureMeterMaskName, "BasicEyeAdaptation");
+    auto eyeCurve = FindSlot(shaders, eyeEntry, ExposureCurveLutName, "EyeAdaptation");
+    auto histogramMask = FindSlot(shaders, histogramEntry, ExposureMeterMaskName, "PostHistogram");
     auto tonemapScene = FindSlot(shaders, tonemap.Value(), PostSceneColorName, "PostTonemap");
     auto tonemapExposure = FindSlot(shaders, tonemap.Value(), PostExposureName, "PostTonemap");
     auto tonemapLut = FindSlot(shaders, tonemap.Value(), PostCombinedLutName, "PostTonemap");
@@ -653,7 +657,8 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         &bloomFilter,      &bloomAdditive,    &fxaaInput,       &upscaleInput,     &temporalScene,
         &temporalDepth,    &temporalVelocity, &temporalHistory, &temporalExposure, &mainScene,
         &mainDepth,        &mainVelocity,     &mainHistory,     &mainExposure,     &shaftScene,
-        &shaftDepth,       &shaftHistory,     &basicColor,      &basicPrevious};
+        &shaftDepth,       &shaftHistory,     &basicColor,      &basicPrevious,    &basicCurve,
+        &basicMask,        &eyeCurve,         &histogramMask};
     for (const Result<uint32>* slot : slots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -667,6 +672,10 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.basicEyeAdaptation = basic.Value();
     out.basicColorSlot = basicColor.Value();
     out.basicPreviousSlot = basicPrevious.Value();
+    out.basicCurveSlot = basicCurve.Value();
+    out.basicMaskSlot = basicMask.Value();
+    out.eyeCurveSlot = eyeCurve.Value();
+    out.histogramMaskSlot = histogramMask.Value();
     out.combineLut = lut.Value();
     out.bloomDownsample = downsample.Value();
     out.bloomBlur = blur.Value();
@@ -887,10 +896,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool bloomPlanned = PlanBloom(chain.viewRectMin, chain.renderSize, settings, bloomPlan);
     const IntVec2 halfSize = PostHalfResolutionSize(chain.viewRectMin, chain.renderSize);
     IntVec2 chainSizes[PostSceneChainStageCount];
-    chainSizes[0] = halfSize;
-    for (uint32 stage = 1; stage < PostSceneChainStageCount; ++stage) {
-        chainSizes[stage] = BloomDownscaledExtent(chainSizes[stage - 1], IntVec2(2, 2));
-    }
+    PostSceneChainSizes(chain.viewRectMin, chain.renderSize, chainSizes);
 
     GraphTexture noExposure{};
     if (!parameters.manual || bloomPlanned) {
@@ -920,7 +926,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     }
 
     // 장면 사슬의 소비자는 threshold 없는 bloom과 Basic 노출이다(UE bProduceSceneColorChain —
-    // blurred 휘도는 PP1c). Basic이면 단 1이 알파에 log 휘도를 넣는다(UE bLogLumaInAlpha).
+    // blurred 휘도는 PP1c). UE는 threshold가 있어도 Gaussian bloom이면 사슬을 만들지만 그때 bloom은
+    // setup 사슬을 쓰므로(UE :1530–1561) 소비자가 없어 만들지 않는다(출력은 같다). Basic이면 단 1이
+    // 알파에 log 휘도를 넣는다(UE bLogLumaInAlpha).
     if ((bloomPlanned && !bloomPlan.threshold) || parameters.basic) {
         outputs.sceneChain[0] = outputs.halfResSceneColor;
         if (auto added = AddDownsampleChain(
@@ -930,6 +938,56 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             return Result<PostChainOutputs>::Failure(added.Error());
         }
     }
+
+    // 미터링 mask와 보정 커브 LUT(51.4.2절 PP1b3)다. 없으면 빈 1×1을 묶는다(셰이더는 읽지 않는다).
+    // 수동 노출은 histogram·Basic을 돌리지 않으므로 mask가 필요 없고 커브도 쓰지 않는다(UE 고정
+    // 노출).
+    const bool masked = !chain.meterMask.IsNull() && !parameters.manual;
+    const bool curved = settings.autoExposureBiasCurve.present && !parameters.manual;
+    GraphTexture meterMask = chain.meterMask;
+    if (!masked && !parameters.manual) {
+        auto empty = AddEmptyTexture(graph, 1, PostExposureFormat, "PostMeterMaskEmpty");
+        if (!empty) {
+            return Result<PostChainOutputs>::Failure(empty.Error());
+        }
+
+        meterMask = empty.Value();
+    }
+
+    GraphTexture curveLut{};
+    if (curved) {
+        uint16 halves[ExposureCurveLutSize];
+        (void)BakeExposureCurveLut(settings.autoExposureBiasCurve, Span<uint16>(halves));
+        graphics::TextureDesc lutDesc;
+        lutDesc.width = ExposureCurveLutSize;
+        lutDesc.height = 1;
+        lutDesc.format = ExposureCurveLutFormat;
+        lutDesc.usage = graphics::TextureUsage::Sampled;
+        auto lut = graph.CreateTexture(lutDesc, "PostExposureCurveLut");
+        if (!lut) {
+            return Result<PostChainOutputs>::Failure(lut.Error());
+        }
+
+        if (auto uploaded = graph.UploadTexture(
+                lut.Value(), 0,
+                Span<const uint8>(reinterpret_cast<const uint8*>(halves), sizeof(halves)));
+            !uploaded) {
+            return Result<PostChainOutputs>::Failure(uploaded.Error());
+        }
+
+        curveLut = lut.Value();
+    } else {
+        auto empty = AddEmptyTexture(graph, 1, PostExposureFormat, "PostExposureCurveEmpty");
+        if (!empty) {
+            return Result<PostChainOutputs>::Failure(empty.Error());
+        }
+
+        curveLut = empty.Value();
+    }
+
+    const float curveConstants[4] = {curved ? 1.0f : 0.0f,
+                                     static_cast<float>(1.0 / parameters.luminanceMax),
+                                     masked ? 1.0f : 0.0f, 0.0f};
 
     // histogram(PC6 — 입력은 half-res 장면 색, UE PostProcessing.cpp:1380): 수동·Basic 노출은
     // 읽지 않으므로 빈 행 하나다.
@@ -963,7 +1021,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         dispatch.pipeline = opened.histogram;
         dispatch.readSlots[0] = opened.histogramSceneColorSlot;
         dispatch.reads[0] = outputs.halfResSceneColor;
-        dispatch.readCount = 1;
+        dispatch.readSlots[1] = opened.histogramMaskSlot;
+        dispatch.reads[1] = meterMask;
+        dispatch.readCount = 2;
         dispatch.target = write.Value();
         dispatch.groups = histogramGroups;
         dispatch.what = "histogram";
@@ -979,8 +1039,10 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             1.0f / (static_cast<float>(halfSize.x) * static_cast<float>(halfSize.y)), 0.0f, 0.0f,
             0.0f};
         dispatch.constants.groups = {histogramGroups.x, 0, 0, 0};
+        dispatch.constants.mask = {masked ? 1u : 0u, 0, 0, 0};
         GraphPassAccesses accesses(graph);
         accesses.Texture(outputs.halfResSceneColor, graphics::ResourceAccess::SrvCompute)
+            .Texture(meterMask, graphics::ResourceAccess::SrvCompute)
             .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
         if (auto added = graph.AddPass(PostHistogramPassName, GraphPassKind::Compute,
                                        GraphPassFlags::None, accesses,
@@ -994,10 +1056,13 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         outputs.histogram = histogram.Value();
     }
 
-    // 노출: 이력이 없으면 빈 1×1을 묶는다(셰이더는 읽지 않는다).
+    // 노출: 이력이 없으면 빈 1×1을 묶는다(셰이더는 읽지 않는다 — 앞에서 만든 빈 노출이 있으면
+    // 그것).
     const bool hasHistory = !chain.previousExposure.IsNull();
     GraphTexture previous = chain.previousExposure;
-    if (!hasHistory) {
+    if (!hasHistory && !noExposure.IsNull()) {
+        previous = noExposure;
+    } else if (!hasHistory) {
         auto empty = AddEmptyTexture(graph, 1, PostExposureFormat, "PostExposureEmpty");
         if (!empty) {
             return Result<PostChainOutputs>::Failure(empty.Error());
@@ -1027,7 +1092,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         dispatch.reads[0] = last;
         dispatch.readSlots[1] = opened.basicPreviousSlot;
         dispatch.reads[1] = previous;
-        dispatch.readCount = 2;
+        dispatch.readSlots[2] = opened.basicCurveSlot;
+        dispatch.reads[2] = curveLut;
+        dispatch.readSlots[3] = opened.basicMaskSlot;
+        dispatch.reads[3] = meterMask;
+        dispatch.readCount = 4;
         dispatch.target = exposureWrite.Value();
         dispatch.groups = ComputeGroupCount{1, 1, 1};
         dispatch.what = "basic eye adaptation";
@@ -1047,9 +1116,13 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                       force ? 1.0f : 0.0f, 0.0f, hasHistory ? 1.0f : 0.0f};
         dispatch.constants.rect = {static_cast<uint32>(lastSize.x), static_cast<uint32>(lastSize.y),
                                    0, 0};
+        dispatch.constants.curve = {curveConstants[0], curveConstants[1], curveConstants[2],
+                                    curveConstants[3]};
         GraphPassAccesses accesses(graph);
         accesses.Texture(last, graphics::ResourceAccess::SrvCompute)
             .Texture(previous, graphics::ResourceAccess::SrvCompute)
+            .Texture(curveLut, graphics::ResourceAccess::SrvCompute)
+            .Texture(meterMask, graphics::ResourceAccess::SrvCompute)
             .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
         if (auto added = graph.AddPass(BasicEyeAdaptationPassName, GraphPassKind::Compute,
                                        GraphPassFlags::None, accesses,
@@ -1066,7 +1139,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         dispatch.reads[0] = outputs.histogram;
         dispatch.readSlots[1] = opened.eyePreviousSlot;
         dispatch.reads[1] = previous;
-        dispatch.readCount = 2;
+        dispatch.readSlots[2] = opened.eyeCurveSlot;
+        dispatch.reads[2] = curveLut;
+        dispatch.readCount = 3;
         dispatch.target = exposureWrite.Value();
         dispatch.groups = ComputeGroupCount{1, 1, 1};
         dispatch.what = "eye adaptation";
@@ -1087,9 +1162,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                       force ? 1.0f : 0.0f, parameters.manual ? 1.0f : 0.0f,
                                       hasHistory ? 1.0f : 0.0f};
         dispatch.constants.rows = {outputs.histogramRows, 0, 0, 0};
+        dispatch.constants.curve = {curveConstants[0], curveConstants[1], 0.0f, 0.0f};
         GraphPassAccesses accesses(graph);
         accesses.Texture(outputs.histogram, graphics::ResourceAccess::SrvCompute)
             .Texture(previous, graphics::ResourceAccess::SrvCompute)
+            .Texture(curveLut, graphics::ResourceAccess::SrvCompute)
             .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
         if (auto added = graph.AddPass(EyeAdaptationPassName, GraphPassKind::Compute,
                                        GraphPassFlags::None, accesses,
@@ -1168,9 +1245,10 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
             outputs.bloomSetup = setup.Value();
             bloomChain[0] = setup.Value();
-            if (auto added = AddDownsampleChain(graph, opened, bloomChain, chainSizes,
-                                                outputs.exposure, BloomDownsamplePassName,
-                                                "BloomDownsample", oneOverPreExposure);
+            // 넷 평균 단은 노출을 읽지 않으므로 빈 노출을 묶는다(노출 pass에 의존을 만들지 않는다).
+            if (auto added = AddDownsampleChain(graph, opened, bloomChain, chainSizes, noExposure,
+                                                BloomDownsamplePassName, "BloomDownsample",
+                                                oneOverPreExposure);
                 !added) {
                 return Result<PostChainOutputs>::Failure(added.Error());
             }

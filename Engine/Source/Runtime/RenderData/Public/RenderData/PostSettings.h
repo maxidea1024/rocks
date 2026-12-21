@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <RenderData/PostCurve.h>
+#include <RenderData/RenderIds.h>
 
 // view 하나의 후처리 설정이다(Docs/Design/Renderer 29.2절 RS6a). 기본값은 UE 5.8
 // FPostProcessSettings 생성자(Engine/Private/Scene.cpp)와 UE 템플릿의 확장 휘도 범위
@@ -164,6 +166,13 @@ struct PostSettings {
     // histogram 범위(EV100, UE HistogramLogMin·HistogramLogMax)다.
     float histogramLogMin = DefaultHistogramLogMin;
     float histogramLogMax = DefaultHistogramLogMax;
+    // 노출 미터링 mask(UE AutoExposureMeterMask — Docs/Design/Renderer 51.4.2절 PP1b3)다. 빈 ref면
+    // mask가 없다(가중 1). 렌더러가 handle 표에서 찾고, 없거나 2D 색 텍스처가 아니면 끄고 view마다
+    // Warning 한 번이다.
+    RenderTextureRef autoExposureMeterMask;
+    // 노출 보정 커브(UE AutoExposureBiasCurve — x 평균 장면 EV100, y 보정 f-stop)다. present가
+    // 거짓이면 없다. 수동 노출은 쓰지 않는다(UE 고정 노출).
+    PostCurve autoExposureBiasCurve;
     // 수동 노출의 물리 카메라다(UE DepthOfFieldFstop·CameraShutterSpeed(1/초)·CameraISO·
     // AutoExposureApplyPhysicalCameraExposure). 끄면 EV100 0이다.
     float cameraFstop = DefaultCameraFstop;

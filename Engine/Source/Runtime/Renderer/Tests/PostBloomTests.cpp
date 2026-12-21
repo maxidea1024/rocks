@@ -114,6 +114,28 @@ TEST(Renderer_PostBloomPlanEdges) {
 }
 
 // half-res 장면 색 크기는 bloom 1단 크기와 같고(51.4.2절 PP1b1), bloom이 꺼져도 정해진다.
+TEST(Renderer_PostSceneChainSizes) {
+    // view 시작이 홀수 단을 만들면 UE GetDownscaledRect 반복(앞 단 크기 올림 ÷ 2가 아니다)이다.
+    IntVec2 sizes[render::PostSceneChainStageCount];
+    render::PostSceneChainSizes(IntVec2(4, 2), IntVec2(390, 236), sizes);
+    CHECK(SizeIs(sizes[0], 195, 118));
+    CHECK(SizeIs(sizes[1], 98, 60));
+    CHECK(SizeIs(sizes[2], 50, 30));
+    CHECK(SizeIs(sizes[3], 25, 15));
+    CHECK(SizeIs(sizes[4], 13, 8));
+    CHECK(SizeIs(sizes[5], 7, 4));
+
+    // 원점이면 앞 단 크기 올림 ÷ 2와 같다.
+    render::PostSceneChainSizes(IntVec2(0, 0), IntVec2(64, 33), sizes);
+    CHECK(SizeIs(sizes[0], 32, 17));
+    CHECK(SizeIs(sizes[1], 16, 9));
+    CHECK(SizeIs(sizes[5], 1, 1));
+
+    render::PostSceneChainSizes(IntVec2(0, 0), IntVec2(0, 4), sizes);
+    CHECK(SizeIs(sizes[0], 0, 0));
+    CHECK(SizeIs(sizes[5], 0, 0));
+}
+
 TEST(Renderer_PostHalfResolutionSize) {
     CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(1, 1), IntVec2(61, 45)), 31, 23));
     CHECK(SizeIs(render::PostHalfResolutionSize(IntVec2(3, 5), IntVec2(10, 10)), 6, 6));

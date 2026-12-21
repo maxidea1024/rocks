@@ -52,6 +52,19 @@ inline constexpr double ExposureBasicLogMax = 20.0;
 inline constexpr uint32 ExposureBasicGridSide = 16;
 inline constexpr double ExposureBasicMinWeight = 0.05;
 inline constexpr double ExposureBasicEmptyWeight = 0.0000000001;
+// 노출 보정 커브 LUT(51.4.2절 PP1b3 — UE r.EyeAdaptation.ExposureCompensationCurveLUT.NumSamples·
+// MinX·MaxX 기본)다: 표본 수와 x(평균 장면 EV100) 범위.
+inline constexpr uint32 ExposureCurveLutSize = 64;
+inline constexpr double ExposureCurveLutMinEv = -10.0;
+inline constexpr double ExposureCurveLutMaxEv = 20.0;
+
+// 노출 미터링 mask의 CPU 값이다(51.4.2절 PP1b3 — mip 0 x 채널, 행 우선 width × height). values가
+// 비면 mask가 없다(가중 1).
+struct ExposureMeterMask {
+    Span<const double> values;
+    int32 width = 0;
+    int32 height = 0;
+};
 
 // view 하나의 노출 파라미터다(UE FEyeAdaptationParameters의 쓰는 칸).
 struct EyeAdaptationParameters {
@@ -121,18 +134,38 @@ ROCKS_RENDERER_API double
 BasicLogLuminanceAlpha(double luminance, const EyeAdaptationParameters& parameters) noexcept;
 
 // Basic 노출의 평균 장면 휘도다(UE BasicEyeAdaptationCS — 사각형을 16 × 16 subregion으로 나눠
-// subregion마다 가중 합(가중 = max(1, 0.05) — metering mask 전, 알파의 histogram bucket이 0이면 ×
-// 흑 bucket 가중, 빈 subregion은 (0, 10⁻¹⁰)), 합의 비를 log 휘도로 되돌려 exp2). alpha는 사슬
-// 마지막 단(width × height, 행 우선)의 알파다.
+// subregion마다 가중 합(가중 = max(mask, 0.05) — mask는 texel (i, j)의 UV (i ÷ 폭, j ÷ 높이)로
+// MeterMaskWeight, 없으면 1, 알파의 histogram bucket이 0이면 × 흑 bucket 가중, 빈 subregion은 (0,
+// 10⁻¹⁰)), 합의 비를 log 휘도로 되돌려 exp2). alpha는 사슬 마지막 단(width × height, 행 우선)의
+// 알파다.
 ROCKS_RENDERER_API double BasicAverageLuminance(Span<const double> alpha, int32 width, int32 height,
-                                                const EyeAdaptationParameters& parameters) noexcept;
+                                                const EyeAdaptationParameters& parameters,
+                                                const ExposureMeterMask& mask = {}) noexcept;
+
+// 미터링 mask 가중이다(UE AdaptationWeightTexture — mip 0 x를 화면 UV로 bilinear·clamp 표본, px =
+// u × 폭 − 0.5). mask가 없으면 1이다.
+ROCKS_RENDERER_API double MeterMaskWeight(const ExposureMeterMask& mask, double u,
+                                          double v) noexcept;
+
+// 노출 보정 커브 LUT를 굽는다(UE CreateCurveLUT): 표본 i = 2^EvaluatePostCurve(−10 + 30 × i ÷ 63,
+// 0)를 half bit로 out(ExposureCurveLutSize 칸)에 쓴다. out 크기가 다르면 아무것도 쓰지 않고
+// 거짓이다.
+ROCKS_RENDERER_API bool BakeExposureCurveLut(const PostCurve& curve, Span<uint16> out) noexcept;
+
+// 노출 보정 커브 배율이다(UE EyeAdaptationCommon :175–177): EV = log2(평균 ÷ 0.18 ÷ LuminanceMax)를
+// texel 좌표 (EV + 10) × 63 ÷ 30으로 바꿔 [0, 63]로 자른 두 칸(half bit LUT)을 선형 보간한다. lut이
+// 비면 1이다.
+ROCKS_RENDERER_API double ExposureCurveFactor(Span<const uint16> lut, double averageLuminance,
+                                              const EyeAdaptationParameters& parameters) noexcept;
 
 // 적응 한 걸음이다(UE EyeAdaptationCommon·ComputeEyeAdaptation). previousExposureScale은 직전 결과
 // exposureScale(0이면 1로 본다), forceTarget이면 바로 목표다(cut·이력 없음 — 설정 몫은
 // alwaysForceTarget).
-ROCKS_RENDERER_API EyeAdaptationResult
-EyeAdaptationStep(double averageLuminance, double previousExposureScale, double deltaTime,
-                  bool forceTarget, const EyeAdaptationParameters& parameters) noexcept;
+ROCKS_RENDERER_API EyeAdaptationResult EyeAdaptationStep(double averageLuminance,
+                                                         double previousExposureScale,
+                                                         double deltaTime, bool forceTarget,
+                                                         const EyeAdaptationParameters& parameters,
+                                                         double curveFactor = 1.0) noexcept;
 
 // 고정 노출 배율이다(UE GetEyeAdaptationFixedExposure — 0.18 ÷ 평균 범위 가운데 × 보정).
 ROCKS_RENDERER_API double FixedExposureScale(const EyeAdaptationParameters& parameters) noexcept;

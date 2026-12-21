@@ -3,7 +3,8 @@
 // ComputeEyeAdaptation, PostProcessEyeAdaptation.usf EyeAdaptationCommon). 64 thread group 하나: thread i가 bucket
 // i를 histogram 모든 행에서 순서대로 더하고(결정적), thread 0이 외곽값을 뺀 평균 → 적응 한 걸음 → (노출 배율, 목표
 // 배율, 평균, 보정)을 ExposureTarget(RGBA32Float 1×1)에 쓴다. 수동이면 histogram을 읽지 않고 평균 = 최소 평균
-// 휘도다. 이력이 없으면 PreviousExposure를 읽지 않는다(이전 배율 0 — 1로 본다). CPU 참조는 Renderer/PostExposure.h다.
+// 휘도다. 이력이 없으면 PreviousExposure를 읽지 않는다(이전 배율 0 — 1로 본다). 보정 커브가 켜져 있으면 CurveLut(R16Float
+// 64 × 1)로 회색 보정을 곱한다(51.4.2절 PP1b3 — 수동은 끈다). CPU 참조는 Renderer/PostExposure.h다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/EyeAdaptationConstants.rsh"
 #include "/Engine/Private/PostProcess/EyeAdaptationCommon.rsh"
@@ -15,6 +16,7 @@ static const float EyeAdaptationPercentEpsilon = 0.0001;
 
 Texture2D<float> Histogram;
 Texture2D<float4> PreviousExposure;
+Texture2D<float4> CurveLut;
 ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2D<float4> ExposureTarget;
 
 groupshared float EyeAdaptationBuckets[EYE_ADAPTATION_BUCKETS];
@@ -75,6 +77,7 @@ void EyeAdaptationCompute(uint groupIndex : SV_GroupIndex) {
 
     const float average = manual ? EyeAdaptation.luminance.x : EyeAdaptationAverageLuminance();
     const float previousScale = EyeAdaptation.control.w != 0.0 ? PreviousExposure.Load(int3(0, 0, 0)).x : 0.0;
-    ExposureTarget[uint2(0, 0)] =
-        EyeAdaptationAdapt(average, previousScale, EyeAdaptation.luminance, EyeAdaptation.speed, EyeAdaptation.control);
+    const float curveFactor = EyeAdaptationCurveFactor(CurveLut, average, EyeAdaptation.curve);
+    ExposureTarget[uint2(0, 0)] = EyeAdaptationAdapt(average, previousScale, EyeAdaptation.luminance, EyeAdaptation.speed,
+                                                     EyeAdaptation.control, curveFactor);
 }

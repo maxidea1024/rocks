@@ -162,8 +162,69 @@ double BasicLogLuminanceAlpha(double luminance,
     return parameters.histogramScale * logLuminance + parameters.histogramBias;
 }
 
+double MeterMaskWeight(const ExposureMeterMask& mask, double u, double v) noexcept {
+    if (mask.values.Size() == 0 || mask.width <= 0 || mask.height <= 0) {
+        return 1.0;
+    }
+
+    const double px = u * static_cast<double>(mask.width) - 0.5;
+    const double py = v * static_cast<double>(mask.height) - 0.5;
+    const double bx = math::Floor(px);
+    const double by = math::Floor(py);
+    const double fx = px - bx;
+    const double fy = py - by;
+    const auto clampIndex = [](double index, int32 size) noexcept {
+        return index < 0.0 ? 0 : (index > size - 1 ? size - 1 : static_cast<int32>(index));
+    };
+    const int32 x0 = clampIndex(bx, mask.width);
+    const int32 x1 = clampIndex(bx + 1.0, mask.width);
+    const int32 y0 = clampIndex(by, mask.height);
+    const int32 y1 = clampIndex(by + 1.0, mask.height);
+    const auto at = [&mask](int32 x, int32 y) noexcept {
+        return mask.values[static_cast<usize>(y) * static_cast<usize>(mask.width) + x];
+    };
+    const double top = math::Lerp(at(x0, y0), at(x1, y0), fx);
+    const double bottom = math::Lerp(at(x0, y1), at(x1, y1), fx);
+    return math::Lerp(top, bottom, fy);
+}
+
+bool BakeExposureCurveLut(const PostCurve& curve, Span<uint16> out) noexcept {
+    if (out.Size() != ExposureCurveLutSize) {
+        return false;
+    }
+
+    const double delta = (ExposureCurveLutMaxEv - ExposureCurveLutMinEv) /
+                         static_cast<double>(ExposureCurveLutSize - 1);
+    for (uint32 index = 0; index < ExposureCurveLutSize; ++index) {
+        const float ev = static_cast<float>(ExposureCurveLutMinEv + delta * index);
+        const float bias = EvaluatePostCurve(curve, ev, 0.0f);
+        out[index] = platform::PlatformMath::FloatToHalf(static_cast<float>(Exp2(bias)));
+    }
+
+    return true;
+}
+
+double ExposureCurveFactor(Span<const uint16> lut, double averageLuminance,
+                           const EyeAdaptationParameters& parameters) noexcept {
+    if (lut.Size() != ExposureCurveLutSize) {
+        return 1.0;
+    }
+
+    const double ev = Log2(averageLuminance / ExposureMiddleGrey / parameters.luminanceMax);
+    const double last = static_cast<double>(ExposureCurveLutSize - 1);
+    const double position = math::Clamp((ev - ExposureCurveLutMinEv) * last /
+                                            (ExposureCurveLutMaxEv - ExposureCurveLutMinEv),
+                                        0.0, last);
+    const uint32 index0 = static_cast<uint32>(position);
+    const uint32 index1 = index0 + 1 < ExposureCurveLutSize ? index0 + 1 : index0;
+    const double a = static_cast<double>(platform::PlatformMath::HalfToFloat(lut[index0]));
+    const double b = static_cast<double>(platform::PlatformMath::HalfToFloat(lut[index1]));
+    return math::Lerp(a, b, position - static_cast<double>(index0));
+}
+
 double BasicAverageLuminance(Span<const double> alpha, int32 width, int32 height,
-                             const EyeAdaptationParameters& parameters) noexcept {
+                             const EyeAdaptationParameters& parameters,
+                             const ExposureMeterMask& mask) noexcept {
     const uint32 side = ExposureBasicGridSide;
     const uint32 rectWidth = width > 0 ? static_cast<uint32>(width) : 0u;
     const uint32 rectHeight = height > 0 ? static_cast<uint32>(height) : 0u;
@@ -185,7 +246,11 @@ double BasicAverageLuminance(Span<const double> alpha, int32 width, int32 height
             for (uint32 x = minX; x < maxX; ++x) {
                 for (uint32 y = minY; y < maxY; ++y) {
                     const double sample = alpha[static_cast<usize>(y) * rectWidth + x];
-                    double sampleWeight = math::Max(1.0, ExposureBasicMinWeight);
+                    // UE ScreenUV = (i ÷ 폭, j ÷ 높이) — 0.5를 더하지 않는다.
+                    const double maskWeight =
+                        MeterMaskWeight(mask, static_cast<double>(x) / rectWidth,
+                                        static_cast<double>(y) / rectHeight);
+                    double sampleWeight = math::Max(maskWeight, ExposureBasicMinWeight);
                     const double position = math::Clamp(sample, 0.0, 1.0) *
                                             static_cast<double>(PostHistogramBucketCount - 1);
                     if (static_cast<uint32>(position) == 0) {
@@ -209,12 +274,14 @@ double BasicAverageLuminance(Span<const double> alpha, int32 width, int32 height
 
 EyeAdaptationResult EyeAdaptationStep(double averageLuminance, double previousExposureScale,
                                       double deltaTime, bool forceTarget,
-                                      const EyeAdaptationParameters& parameters) noexcept {
+                                      const EyeAdaptationParameters& parameters,
+                                      double curveFactor) noexcept {
+    // UE MiddleGreyExposureCompensation = 설정 보정 × 커브 LUT(51.4.2절 PP1b3).
+    const double compensation = parameters.compensation * curveFactor;
     const double target = math::Clamp(averageLuminance, parameters.minAverageLuminance,
                                       parameters.maxAverageLuminance) /
                           ExposureMiddleGrey;
-    const double old =
-        parameters.compensation / (previousExposureScale != 0.0 ? previousExposureScale : 1.0);
+    const double old = compensation / (previousExposureScale != 0.0 ? previousExposureScale : 1.0);
     const double logTarget = Log2(target);
     const double logOld = Log2(old);
     const double logDiff = logTarget - logOld;
@@ -229,10 +296,10 @@ EyeAdaptationResult EyeAdaptationStep(double averageLuminance, double previousEx
         math::Clamp(estimated, parameters.minAverageLuminance / ExposureMiddleGrey,
                     parameters.maxAverageLuminance / ExposureMiddleGrey);
     EyeAdaptationResult out;
-    out.exposureScale = parameters.compensation / math::Max(ExposureMinValue, smoothed);
-    out.targetScale = parameters.compensation / math::Max(ExposureMinValue, target);
+    out.exposureScale = compensation / math::Max(ExposureMinValue, smoothed);
+    out.targetScale = compensation / math::Max(ExposureMinValue, target);
     out.averageLuminance = averageLuminance;
-    out.compensation = parameters.compensation;
+    out.compensation = compensation;
     return out;
 }
 

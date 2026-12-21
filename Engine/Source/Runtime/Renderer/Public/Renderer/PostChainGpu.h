@@ -47,6 +47,8 @@ inline constexpr graphics::PixelFormat PostExposureReadbackFormat =
     graphics::PixelFormat::RGBA8Unorm;
 // bloom 단 텍스처 형식이다(29.7절 — UE PF_FloatRGB, GLES image 저장 때문에 RGBA16Float).
 inline constexpr graphics::PixelFormat PostBloomFormat = graphics::PixelFormat::RGBA16Float;
+// 노출 보정 커브 LUT 형식이다(51.4.2절 PP1b3 — UE PF_R16F, 업로드만 하므로 GLES image 제약과 무관).
+inline constexpr graphics::PixelFormat ExposureCurveLutFormat = graphics::PixelFormat::R16Float;
 // tone map·FXAA 중간 형식이다(29.8절 — 장치 부호화 값, UE SDR tone map 출력 PF_B8G8R8A8).
 inline constexpr graphics::PixelFormat PostLdrFormat = graphics::PixelFormat::RGBA8Unorm;
 // FXAA 품질 값(UE PostProcessAA.cpp — fxaaQualitySubpix·EdgeThreshold·EdgeThresholdMin)이다.
@@ -70,6 +72,11 @@ struct PostChainShaders {
     graphics::PipelineHandle basicEyeAdaptation;
     uint32 basicColorSlot = 0;
     uint32 basicPreviousSlot = 0;
+    // 보정 커브 LUT·미터링 mask 읽기 slot이다(51.4.2절 PP1b3).
+    uint32 basicCurveSlot = 0;
+    uint32 basicMaskSlot = 0;
+    uint32 eyeCurveSlot = 0;
+    uint32 histogramMaskSlot = 0;
     GraphicsPipelineRequest tonemapRequest;
     // 같은 셰이더의 LDR 중간(PostLdrFormat) 출력이다.
     GraphicsPipelineRequest tonemapLdrRequest;
@@ -140,6 +147,9 @@ struct PostChainInputs {
     GraphTexture previousExposure{};
     // 노출 readback 판을 만드는가다(51.4.1절 PP1a — RenderView::exposureReadback).
     bool exposureReadback = false;
+    // 노출 미터링 mask(51.4.2절 PP1b3 — settings->autoExposureMeterMask를 호출자가 import한 것, mip
+    // 0 x 채널)다. null이면 mask가 없다(가중 1).
+    GraphTexture meterMask{};
     // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
     // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
     // 다르면 spatial upscale, 29.8절)다.
@@ -208,7 +218,7 @@ struct PostChainOutputs {
     // histogram도 bloom도 없으면 null이다.
     GraphTexture halfResSceneColor;
     IntVec2 halfResSize;
-    // 장면 축소 사슬(단 0 = halfResSceneColor, 단 i 크기 = 단 i−1의 BloomDownscaledExtent)이다.
+    // 장면 축소 사슬(단 0 = halfResSceneColor, 단 i 크기 = PostSceneChainSizes의 i번)이다.
     // 소비자(threshold 없는 bloom)가 없으면 null이다.
     GraphTexture sceneChain[PostSceneChainStageCount];
     // bloom setup 출력(half-res 크기 — threshold가 있을 때만, 아니면 null)이다.

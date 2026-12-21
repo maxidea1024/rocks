@@ -1048,6 +1048,9 @@ private:
         bool collectFailureReported = false;
         bool requestFailureReported = false;
         bool boardStateReported = false;
+        // ring이 가득 차 요청을 건너뛴 연속 프레임 수와 그 알림이다(ExposureReadbackStallFrames).
+        uint32 fullSkips = 0;
+        bool stallReported = false;
     };
 
     // view 하나의 export한 TAA history다(29.9절 — 크기가 바뀌어도 이어 쓴다, render path 바뀜은
@@ -2539,6 +2542,9 @@ private:
     // import가 거부한 cube(다른 cube가 올 때까지 sky light 없음 — 30.3절 RS7b5b)다.
     RenderTextureRef skyCubemapReported_;
     RenderTextureRef skyCubemapRejected_;
+    // 쓸 수 없다고 알린 마지막 노출 미터링 mask다(51.4.2절 PP1b3 — 같은 mask에는 Warning 한 번, 쓸
+    // 수 있게 되면 비운다).
+    RenderTextureRef meterMaskReported_;
     // 반사 capture의 같은 규칙이다(Ready 아님 Warning을 낸 cube, import가 거부한 cube — 거부한
     // cube의 capture는 다시 찍지 않는다, 30.3절 RS7b5c).
     RenderTextureRef captureCubemapReported_;

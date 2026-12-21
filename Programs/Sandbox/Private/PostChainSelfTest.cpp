@@ -94,6 +94,16 @@ constexpr int DisplayTolerance = 2;
 constexpr double BloomRelativeTolerance = 1.0e-2;
 constexpr double BloomPeakTolerance = 1.0e-3;
 constexpr double BloomEnergyTolerance = 1.0e-2;
+// 노출 미터링 mask(51.4.2절 PP1b3 — 4 × 2, x 채널, half로 정확한 값)다. 어두운 왼쪽을 덜 센다.
+constexpr int32 TestMaskWidth = 4;
+constexpr int32 TestMaskHeight = 2;
+constexpr double TestMaskValues[TestMaskWidth * TestMaskHeight] = {0.0, 0.25, 1.0, 1.0,
+                                                                   0.5, 0.0,  1.0, 0.75};
+// 노출 보정 커브(51.4.2절 PP1b3 — 선형 키 둘: EV −10에서 0, EV 20에서 3 → 보정 2^((EV + 10) ÷
+// 10))다.
+constexpr float TestCurveMinEv = -10.0f;
+constexpr float TestCurveMaxEv = 20.0f;
+constexpr float TestCurveMaxBias = 3.0f;
 
 int32 ClampIndex(int32 value, int32 maximum) noexcept {
     return value < 0 ? 0 : (value > maximum ? maximum : value);
@@ -215,6 +225,7 @@ double HalfResTexel(const SceneDesc& scene, double scale, IntVec2 halfSize, int3
 // 텍셀 수 단위, half-res 넓이로 나눈다).
 void ReferenceHistogram(const SceneDesc& scene, double scale,
                         const render::EyeAdaptationParameters& parameters,
+                        const render::ExposureMeterMask& mask,
                         double (&histogram)[render::PostHistogramBucketCount]) noexcept {
     for (double& bucket : histogram) {
         bucket = 0.0;
@@ -224,12 +235,15 @@ void ReferenceHistogram(const SceneDesc& scene, double scale,
         IntVec2(scene.viewMinX, scene.viewMinY), IntVec2(scene.viewWidth, scene.viewHeight));
     for (int32 y = 0; y < halfSize.y - 1; y += 2) {
         for (int32 x = 0; x < halfSize.x - 1; x += 2) {
+            // mask는 quad 왼쪽 위 texel의 UV로 한 번 표본한다(PostHistogram.rsf).
+            const double screenWeight = render::MeterMaskWeight(
+                mask, static_cast<double>(x) / halfSize.x, static_cast<double>(y) / halfSize.y);
             for (int32 dy = 0; dy < 2; ++dy) {
                 for (int32 dx = 0; dx < 2; ++dx) {
                     const double luminance = math::Max(
                         HalfResTexel(scene, scale, halfSize, x + dx, y + dy) / PreExposure,
                         parameters.luminanceMin);
-                    render::AccumulateHistogram(luminance, 1.0, parameters,
+                    render::AccumulateHistogram(luminance, screenWeight, parameters,
                                                 Span<double>(histogram));
                 }
             }
@@ -724,6 +738,65 @@ render::RenderHandle CreateScene(Rig& rig, const SceneDesc& scene, double scale,
     return handle.Value();
 }
 
+// 시험 미터링 mask 텍스처(RGBA16Float TestMaskWidth × TestMaskHeight, x = TestMaskValues)다.
+render::RenderHandle CreateMeterMask(Rig& rig) noexcept {
+    uint16 texels[TestMaskWidth * TestMaskHeight * 4] = {};
+    for (int32 index = 0; index < TestMaskWidth * TestMaskHeight; ++index) {
+        texels[index * 4] =
+            platform::PlatformMath::FloatToHalf(static_cast<float>(TestMaskValues[index]));
+        texels[index * 4 + 3] = platform::PlatformMath::FloatToHalf(1.0f);
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = TestMaskWidth;
+    desc.height = TestMaskHeight;
+    desc.format = graphics::PixelFormat::RGBA16Float;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto handle = rig.handles.Reserve(render::RenderResourceKind::Texture);
+    auto created = rig.device.CreateTexture(
+        desc, Span<const uint8>(reinterpret_cast<const uint8*>(texels), sizeof(texels)));
+    if (!handle || !created || !rig.handles.BindTexture(handle.Value(), created.Value())) {
+        if (created) {
+            rig.device.Retire(created.Value());
+        }
+
+        return render::RenderHandle{};
+    }
+
+    return handle.Value();
+}
+
+render::ExposureMeterMask TestMeterMask() noexcept {
+    render::ExposureMeterMask mask;
+    mask.values = Span<const double>(TestMaskValues, TestMaskWidth * TestMaskHeight);
+    mask.width = TestMaskWidth;
+    mask.height = TestMaskHeight;
+    return mask;
+}
+
+render::PostCurve TestBiasCurve() noexcept {
+    render::PostCurve curve;
+    curve.present = true;
+    curve.keyCount = 2;
+    curve.keys[0].time = TestCurveMinEv;
+    curve.keys[0].value = 0.0f;
+    curve.keys[1].time = TestCurveMaxEv;
+    curve.keys[1].value = TestCurveMaxBias;
+    return curve;
+}
+
+// 설정 커브의 CPU 보정 배율이다(없으면 1).
+double CurveFactor(const render::PostSettings& settings, double average,
+                   const render::EyeAdaptationParameters& parameters) noexcept {
+    if (!settings.autoExposureBiasCurve.present) {
+        return 1.0;
+    }
+
+    uint16 lut[render::ExposureCurveLutSize];
+    (void)render::BakeExposureCurveLut(settings.autoExposureBiasCurve, Span<uint16>(lut));
+    return render::ExposureCurveFactor(Span<const uint16>(lut), average, parameters);
+}
+
 bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out,
                Array<double>* alpha = nullptr) noexcept {
     Array<uint16> halves(rig.allocator);
@@ -756,11 +829,19 @@ bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out,
 
 // 사슬 한 프레임: 노출·histogram·bloom·표시 색을 readback한다. 새 노출은 다음 프레임 이력이다.
 void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::PostSettings& settings,
-              float deltaTime, bool cut, FrameResult& result) noexcept {
+              float deltaTime, bool cut, FrameResult& result, bool masked = false) noexcept {
     result.ok = false;
     const render::RenderHandle sceneHandle = CreateScene(rig, scene, scale);
     if (sceneHandle.IsNull()) {
         Check(false, "the synthetic scene color is created");
+        return;
+    }
+
+    // 미터링 mask(51.4.2절 PP1b3)는 RendererGpu처럼 장치 텍스처를 import한다.
+    const render::RenderHandle maskHandle = masked ? CreateMeterMask(rig) : render::RenderHandle{};
+    if (masked && maskHandle.IsNull()) {
+        Check(false, "the meter mask texture is created");
+        rig.Retire(sceneHandle);
         return;
     }
 
@@ -807,10 +888,17 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
             inputs.previousExposure = previous ? previous.Value() : render::GraphTexture{};
         }
 
+        if (masked) {
+            auto mask = graph.ImportTexture(maskHandle, "PostTestMeterMask");
+            Check(mask.IsOk(), "the meter mask imports");
+            inputs.meterMask = mask ? mask.Value() : render::GraphTexture{};
+        }
+
         auto chain = render::AddPostChainPasses(graph, rig.cache, rig.post, inputs);
         Check(chain.IsOk(), "the post chain passes are added");
         if (!chain) {
             rig.Retire(sceneHandle);
+            rig.Retire(maskHandle);
             return;
         }
 
@@ -831,12 +919,11 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         }
 
         // 장면 사슬(단 0은 half-res 장면 색 — 사슬이 없어도 있으면 읽는다).
-        IntVec2 stageSize = chain.Value().halfResSize;
+        render::PostSceneChainSizes(IntVec2(scene.viewMinX, scene.viewMinY),
+                                    IntVec2(scene.viewWidth, scene.viewHeight), chainSizes);
         for (uint32 stage = 0; stage < render::PostSceneChainStageCount; ++stage) {
             const render::GraphTexture texture =
                 stage == 0 ? chain.Value().halfResSceneColor : chain.Value().sceneChain[stage];
-            chainSizes[stage] = stageSize;
-            stageSize = render::BloomDownscaledExtent(stageSize, IntVec2(2, 2));
             if (texture.IsNull()) {
                 continue;
             }
@@ -925,6 +1012,7 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     }
 
     rig.Retire(sceneHandle);
+    rig.Retire(maskHandle);
     rig.Retire(histogramHandle);
     rig.Retire(bloomHandle);
     for (const render::RenderHandle handle : chainHandles) {
@@ -953,13 +1041,16 @@ void CheckExposure(const FrameResult& frame, const render::EyeAdaptationResult& 
 }
 
 // histogram 합과 CPU 참조의 bucket 대조, 그 평균의 노출 한 걸음을 돌려준다.
+// mask가 있으면 histogram 가중에 곱하고, settings에 보정 커브가 있으면 그 배율을 곱한다(51.4.2절
+// PP1b3).
 render::EyeAdaptationResult ExpectedStep(const FrameResult& frame, const SceneDesc& scene,
                                          double scale,
                                          const render::EyeAdaptationParameters& parameters,
-                                         double previousScale, float deltaTime,
-                                         bool force) noexcept {
+                                         double previousScale, float deltaTime, bool force,
+                                         const render::ExposureMeterMask& mask = {},
+                                         const render::PostSettings* settings = nullptr) noexcept {
     double reference[render::PostHistogramBucketCount];
-    ReferenceHistogram(scene, scale, parameters, reference);
+    ReferenceHistogram(scene, scale, parameters, mask, reference);
     uint32 bad = 0;
     for (uint32 bucket = 0; bucket < render::PostHistogramBucketCount; ++bucket) {
         if (math::Abs(frame.histogram[bucket] - reference[bucket]) > BucketTolerance) {
@@ -975,7 +1066,8 @@ render::EyeAdaptationResult ExpectedStep(const FrameResult& frame, const SceneDe
     Check(bad == 0, "the histogram buckets equal the CPU reference");
     const double average =
         render::HistogramAverageLuminance(Span<const double>(reference), parameters);
-    return render::EyeAdaptationStep(average, previousScale, deltaTime, force, parameters);
+    const double curve = settings != nullptr ? CurveFactor(*settings, average, parameters) : 1.0;
+    return render::EyeAdaptationStep(average, previousScale, deltaTime, force, parameters, curve);
 }
 
 // 장면 사슬 단의 허용 차(half 두 ulp 상대 + 0 근처 절대)다 — GPU는 float, CPU는 double로 같은
@@ -1001,9 +1093,10 @@ void CheckSceneChain(const FrameResult& frame, const SceneDesc& scene, double sc
         }
     }
 
-    const IntVec2 halfSize = render::PostHalfResolutionSize(
-        IntVec2(scene.viewMinX, scene.viewMinY), IntVec2(scene.viewWidth, scene.viewHeight));
-    built = built && expected.Reset(halfSize.x, halfSize.y);
+    IntVec2 sizes[render::PostSceneChainStageCount];
+    render::PostSceneChainSizes(IntVec2(scene.viewMinX, scene.viewMinY),
+                                IntVec2(scene.viewWidth, scene.viewHeight), sizes);
+    built = built && expected.Reset(sizes[0].x, sizes[0].y);
     Check(built, "the CPU scene downsample chain is built");
     if (!built) {
         return;
@@ -1016,9 +1109,7 @@ void CheckSceneChain(const FrameResult& frame, const SceneDesc& scene, double sc
     for (uint32 stage = 0; stage < render::PostSceneChainStageCount; ++stage) {
         const Image& got = frame.sceneChain[stage];
         if (stage > 0) {
-            const IntVec2 size = render::BloomDownscaledExtent(
-                IntVec2(expected.width, expected.height), IntVec2(2, 2));
-            if (!next.Reset(size.x, size.y)) {
+            if (!next.Reset(sizes[stage].x, sizes[stage].y)) {
                 Check(false, "the CPU scene downsample chain is built");
                 return;
             }
@@ -1092,10 +1183,10 @@ bool ReferenceBasicAlpha(const SceneDesc& scene, double scale,
         }
     }
 
-    const IntVec2 halfSize = render::PostHalfResolutionSize(
-        IntVec2(scene.viewMinX, scene.viewMinY), IntVec2(scene.viewWidth, scene.viewHeight));
-    const IntVec2 firstSize = render::BloomDownscaledExtent(halfSize, IntVec2(2, 2));
-    if (!half.Reset(halfSize.x, halfSize.y) || !stage.Reset(firstSize.x, firstSize.y)) {
+    IntVec2 sizes[render::PostSceneChainStageCount];
+    render::PostSceneChainSizes(IntVec2(scene.viewMinX, scene.viewMinY),
+                                IntVec2(scene.viewWidth, scene.viewHeight), sizes);
+    if (!half.Reset(sizes[0].x, sizes[0].y) || !stage.Reset(sizes[1].x, sizes[1].y)) {
         return false;
     }
 
@@ -1119,9 +1210,7 @@ bool ReferenceBasicAlpha(const SceneDesc& scene, double scale,
     }
 
     for (uint32 index = 2; index < render::PostSceneChainStageCount; ++index) {
-        const IntVec2 size =
-            render::BloomDownscaledExtent(IntVec2(stage.width, stage.height), IntVec2(2, 2));
-        if (!next.Reset(size.x, size.y)) {
+        if (!next.Reset(sizes[index].x, sizes[index].y)) {
             return false;
         }
 
@@ -1136,11 +1225,12 @@ bool ReferenceBasicAlpha(const SceneDesc& scene, double scale,
 
 // GPU 사슬 마지막 단 알파 = CPU 알파 사슬을 보고, GPU 알파로 낸 Basic 평균(CS와 같은 입력)의 노출
 // 한 걸음을 돌려준다.
-render::EyeAdaptationResult ExpectedBasicStep(const FrameResult& frame, const SceneDesc& scene,
-                                              double scale,
-                                              const render::EyeAdaptationParameters& parameters,
-                                              double previousScale, float deltaTime, bool force,
-                                              Allocator& allocator) noexcept {
+render::EyeAdaptationResult
+ExpectedBasicStep(const FrameResult& frame, const SceneDesc& scene, double scale,
+                  const render::EyeAdaptationParameters& parameters, double previousScale,
+                  float deltaTime, bool force, Allocator& allocator,
+                  const render::ExposureMeterMask& mask = {},
+                  const render::PostSettings* settings = nullptr) noexcept {
     const Image& last = frame.sceneChain[render::PostSceneChainStageCount - 1];
     Image expected(allocator);
     const bool built = ReferenceBasicAlpha(scene, scale, parameters, allocator, expected);
@@ -1165,9 +1255,10 @@ render::EyeAdaptationResult ExpectedBasicStep(const FrameResult& frame, const Sc
           "the last scene chain stage alpha holds the CPU log luminance (basic exposure)");
     const double average =
         sized ? render::BasicAverageLuminance(Span<const double>(frame.lastAlpha.Data(), texels),
-                                              last.width, last.height, parameters)
+                                              last.width, last.height, parameters, mask)
               : 0.0;
-    return render::EyeAdaptationStep(average, previousScale, deltaTime, force, parameters);
+    const double curve = settings != nullptr ? CurveFactor(*settings, average, parameters) : 1.0;
+    return render::EyeAdaptationStep(average, previousScale, deltaTime, force, parameters, curve);
 }
 
 // GPU bloom = CPU bloom(픽셀마다 상대·최대값 대비 허용, 합은 에너지 허용)을 보고 CPU bloom을 낸다.
@@ -2234,6 +2325,66 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                           "the basic exposure adapts from the previous frame");
             Check(current.exposure[0] < basicExposure,
                   "the brighter scene lowers the basic exposure");
+        }
+
+        // 프레임 10(51.4.2절 PP1b3): histogram + 미터링 mask, bloom 끔, 띠 장면 cut → quad 가중이
+        // mask인 histogram의 목표. 자동 노출만이면 half-res는 있고 장면 사슬은 없다.
+        render::PostSettings unbloomed = PlainSettings();
+        unbloomed.bloomIntensity = 0.0f;
+        const render::ExposureMeterMask meterMask = TestMeterMask();
+        RunFrame(rig, BandsScene, 1.0, unbloomed, ShortFrame, true, current, true);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedStep(current, BandsScene, 1.0, parameters, 0.0, ShortFrame, true,
+                                       meterMask),
+                          "the meter mask weighs the histogram quads");
+            CheckSceneChain(current, BandsScene, 1.0, false, allocator,
+                            "auto exposure without bloom makes the half resolution scene color "
+                            "and no scene chain");
+            Check(current.bloom.width == 0, "a zero bloom intensity adds no bloom passes");
+        }
+
+        // 프레임 11: Basic + 미터링 mask, 점광 장면 cut.
+        RunFrame(rig, SpotsScene, 1.0, basic, ShortFrame, true, current, true);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedBasicStep(current, SpotsScene, 1.0, basicParameters, 0.0,
+                                            ShortFrame, true, allocator, meterMask),
+                          "the meter mask weighs the basic exposure samples");
+        }
+
+        // 프레임 12: histogram + 보정 커브, 띠 장면 cut → 보정 × 2^커브(LUT).
+        render::PostSettings curved = PlainSettings();
+        curved.autoExposureBiasCurve = TestBiasCurve();
+        RunFrame(rig, BandsScene, 1.0, curved, ShortFrame, true, current);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedStep(current, BandsScene, 1.0, parameters, 0.0, ShortFrame, true,
+                                       {}, &curved),
+                          "the exposure compensation curve scales the histogram exposure");
+            Check(current.exposure[3] > static_cast<float>(parameters.compensation),
+                  "the compensation curve raises the compensation");
+        }
+
+        // 프레임 13: Basic + 보정 커브 + mask, 점광 장면 cut. 수동 노출은 커브를 쓰지 않는다.
+        render::PostSettings basicCurved = basic;
+        basicCurved.autoExposureBiasCurve = TestBiasCurve();
+        RunFrame(rig, SpotsScene, 1.0, basicCurved, ShortFrame, true, current, true);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedBasicStep(current, SpotsScene, 1.0, basicParameters, 0.0,
+                                            ShortFrame, true, allocator, meterMask, &basicCurved),
+                          "the exposure compensation curve and meter mask apply to basic "
+                          "exposure");
+        }
+
+        render::PostSettings manualCurved = manual;
+        manualCurved.autoExposureBiasCurve = TestBiasCurve();
+        RunFrame(rig, BandsScene, 1.0, manualCurved, ShortFrame, false, current, true);
+        if (current.ok) {
+            Check(NearRelative(current.exposure[0], render::FixedExposureScale(manualParameters),
+                               ExposureTolerance),
+                  "manual exposure ignores the compensation curve and meter mask");
         }
 
         // 마무리 단(29.8절 RS6c) — 수동 노출·bloom·vignette 끔, Edges 장면.
