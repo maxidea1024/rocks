@@ -198,7 +198,9 @@ void TranslucencyVolumeAccumulateSH(float3 L, float3 lighting, float directional
                           0.0);
 }
 
-// 광원 하나의 voxel 기여를 더한다(UE InjectMainPS RADIAL_ATTENUATION 0·1과 InjectBatchMainCS).
+// 광원 하나의 voxel 기여를 더한다(UE InjectMainPS RADIAL_ATTENUATION 0·1과 InjectBatchMainCS). 먼저 기하(방향, 조명
+// 위치, 감쇠, 단 masking, 그림자 map)를 정하고, 그림자 map 밖 그림자 항(광원 함수·구름·HV — 표본기가 커서 호출 자리는
+// 하나다)과 경계 lerp를 건 뒤 SH로 모은다(52.8절 TLV3b).
 void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coord, uint cascade, bool accurateRect,
                                    bool directionalCsm, inout float4 ambient, inout float4 directional) {
     const uint shadowSelect = entrySelect & TranslucencyVolumeInjectEntryShadowMask;
@@ -207,12 +209,17 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
     const float4 volumeMin = TranslucencyVolumeInjectMin(cascade);
     const float voxelSize = TranslucencyVolumeInjectInvSize(cascade).w;
     const float3 P = volumeMin.xyz + (float3(coord) + 0.5) * voxelSize;
-    if (light.kind == ForwardLightKindDirectional) {
-        const float3 L = normalize(light.direction);
-        const float3 lightingPosition = P - L * 0.5 * voxelSize;
-        float masking = 1.0;
-        float shadow = 1.0;
-        bool inside = true;
+    const bool directionalLight = light.kind == ForwardLightKindDirectional;
+    float3 L;
+    float3 lightingPosition;
+    float3 color = light.color;
+    float attenuation = 1.0;
+    float masking = 1.0;
+    float shadow = 1.0;
+    bool contributes = true;
+    if (directionalLight) {
+        L = normalize(light.direction);
+        lightingPosition = P - L * 0.5 * voxelSize;
         if (shadowSelect != 0u) {
             // 단 k 항목이다(UE InjectMainPS 단 near·far 평면 clip·masking — 평면은 카메라 앞 방향에 수직인 단 깊이,
             // 깊이는 voxel 중심, 마지막 단은 far 평면 없음 — 52.7절).
@@ -225,8 +232,8 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
             const float depth = dot(P, viewForward);
             const float nearDistance = depth - split.x;
             const float farDistance = last ? 1.0 : split.y - depth;
-            inside = nearDistance >= 0.0 && farDistance >= 0.0;
-            if (inside) {
+            contributes = nearDistance >= 0.0 && farDistance >= 0.0;
+            if (contributes) {
                 float nearInv = 1.0;
                 if (cascadeIndex > 0u) {
                     const float previousFade = DIRECT_LIGHTING_LIGHT_DATA[base - ShadowViewFloat4Count + 7u].w;
@@ -241,32 +248,18 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
                 }
             }
         }
-
-        if (inside) {
-            // 광원 함수·구름·HV는 그림자 항에 곱한다(그림자 없는 directional도 — 52.8절).
-            shadow *= TranslucencyVolumeSeparateShadowFactors(lightIndex, light, lightingPosition);
-            if (cascade == 1u) {
-                // directional은 경계 voxel에서 그림자 항을 1로 푼다(UE lerp(1, 그림자, f)).
-                shadow = lerp(1.0, shadow, TranslucencyVolumeBorderLerpFactor(coord, volumeMin.w));
-            }
-
-            float4 cascadeAmbient = float4(0.0, 0.0, 0.0, 0.0);
-            float4 cascadeDirectional = float4(0.0, 0.0, 0.0, 0.0);
-            TranslucencyVolumeAccumulateSH(L, light.color * InversePi * shadow, shadow, cascadeAmbient,
-                                           cascadeDirectional);
-            ambient += cascadeAmbient * masking;
-            directional += cascadeDirectional * masking;
-        }
     } else {
         const float3 toVoxel = light.position - P;
-        if (rcp(Pow2(light.invRadius)) > dot(toVoxel, toVoxel)) {
-            const float3 L = normalize(toVoxel);
+        L = float3(0.0, 0.0, 1.0);
+        lightingPosition = P;
+        contributes = rcp(Pow2(light.invRadius)) > dot(toVoxel, toVoxel);
+        if (contributes) {
+            L = normalize(toVoxel);
             // UE GetTranslatedWorldPositionForLighting: 광원 반대쪽으로 voxel 반만 민다.
-            const float3 lightingPosition = P - L * 0.5 * voxelSize;
+            lightingPosition = P - L * 0.5 * voxelSize;
             const bool rectAsSpot = light.kind == ForwardLightKindRect && !accurateRect;
             const bool rect = light.kind == ForwardLightKindRect && accurateRect;
             const bool spot = light.kind == ForwardLightKindSpot || rectAsSpot;
-            float3 color = light.color;
             float falloffExponent = light.falloffExponent;
             float cosOuterCone = light.cosOuterCone;
             float invCosConeDifference = light.invCosConeDifference;
@@ -282,9 +275,8 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
             const float distSqr = dot(toLight, toLight);
             const float3 lightingL = toLight * rsqrt(distSqr);
             const bool inverseSquared = falloffExponent == 0.0;
-            float attenuation = inverseSquared
-                                    ? Pow2(saturate(1.0 - Pow2(distSqr * Pow2(light.invRadius))))
-                                    : pow(1.0 - saturate(distSqr * Pow2(light.invRadius)), falloffExponent);
+            attenuation = inverseSquared ? Pow2(saturate(1.0 - Pow2(distSqr * Pow2(light.invRadius))))
+                                         : pow(1.0 - saturate(distSqr * Pow2(light.invRadius)), falloffExponent);
             if (spot) {
                 attenuation *= Pow2(saturate((dot(lightingL, light.direction) - cosOuterCone) * invCosConeDifference));
             }
@@ -301,35 +293,48 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
                 attenuation *= 1.0 / (distSqr + 1.0);
             }
 
-            if (attenuation > 0.0) {
-                float shadow = 1.0;
-                if (shadowSelect != 0u) {
-                    // spot은 2D 경로, point·rect(근사 rect 포함 — 이름 있는 차이)는 cube 경로다(52.7절).
-                    shadow = light.kind == ForwardLightKindSpot
-                                 ? TranslucencyVolumeShadow2D(light.shadowFirst, lightingPosition)
-                                 : TranslucencyVolumeShadowCube(light, lightingPosition);
-                }
-
-                if (!batchedEntry) {
-                    // 따로 항목: 광원 함수(fade 없음)·HV는 조명 위치에서 그림자 항에 곱한다(52.8절).
-                    shadow *= TranslucencyVolumeSeparateShadowFactors(lightIndex, light, lightingPosition);
-                }
-
-                if (cascade == 1u) {
-                    // 지역 광원은 경계 voxel에서 감쇠·그림자 모두 0으로 간다(UE lerp(0, ·, f) 둘).
-                    const float border = TranslucencyVolumeBorderLerpFactor(coord, volumeMin.w);
-                    attenuation *= border;
-                    shadow *= border;
-                }
-
-                // batch 항목: 광원 함수는 voxel 중심에서 fade와 함께 조명에 곱한다(UE InjectBatchMainCS
-                // GetLocalLightFunctionCommon(TranslatedWorldPosition)).
-                const float lightFunction =
-                    batchedEntry ? ComputeLightFunctionMultiplier(P, light.kind, light.lightFunctionRow) : 1.0;
-                TranslucencyVolumeAccumulateSH(L, color * InversePi * lightFunction * attenuation * shadow, 0.0,
-                                               ambient, directional);
+            contributes = attenuation > 0.0;
+            if (contributes && shadowSelect != 0u) {
+                // spot은 2D 경로, point·rect(근사 rect 포함 — 이름 있는 차이)는 cube 경로다(52.7절).
+                shadow = light.kind == ForwardLightKindSpot
+                             ? TranslucencyVolumeShadow2D(light.shadowFirst, lightingPosition)
+                             : TranslucencyVolumeShadowCube(light, lightingPosition);
             }
         }
+    }
+
+    if (contributes) {
+        if (!batchedEntry) {
+            // 따로 항목(directional 포함): 광원 함수(fade 없음)·구름·HV는 조명 위치에서 그림자 항에 곱한다(52.8절).
+            shadow *= TranslucencyVolumeSeparateShadowFactors(lightIndex, light, lightingPosition);
+        }
+
+        // batch 항목: 광원 함수는 voxel 중심에서 fade와 함께 조명에 곱한다(UE InjectBatchMainCS
+        // GetLocalLightFunctionCommon(TranslatedWorldPosition)).
+        float lightFunction = 1.0;
+        if (batchedEntry) {
+            lightFunction = ComputeLightFunctionMultiplier(P, light.kind, light.lightFunctionRow);
+        }
+
+        if (cascade == 1u) {
+            const float border = TranslucencyVolumeBorderLerpFactor(coord, volumeMin.w);
+            if (directionalLight) {
+                // directional은 경계 voxel에서 그림자 항을 1로 푼다(UE lerp(1, 그림자, f)).
+                shadow = lerp(1.0, shadow, border);
+            } else {
+                // 지역 광원은 경계 voxel에서 감쇠·그림자 모두 0으로 간다(UE lerp(0, ·, f) 둘).
+                attenuation *= border;
+                shadow *= border;
+            }
+        }
+
+        // directional의 방향 기여(ambient .w)는 그림자 항이고 지역 광원은 0이다.
+        float4 lightAmbient = float4(0.0, 0.0, 0.0, 0.0);
+        float4 lightDirectional = float4(0.0, 0.0, 0.0, 0.0);
+        TranslucencyVolumeAccumulateSH(L, color * InversePi * lightFunction * attenuation * shadow,
+                                       directionalLight ? shadow : 0.0, lightAmbient, lightDirectional);
+        ambient += lightAmbient * masking;
+        directional += lightDirectional * masking;
     }
 }
 

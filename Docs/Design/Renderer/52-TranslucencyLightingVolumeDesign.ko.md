@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -16,7 +16,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV1 | 스펙(개정 555)·코드(개정 558)·리뷰 반영(개정 560) | 스펙 `acf514453`, 구현 `5ddc12431`·`cc3b6d238`, 리뷰 반영(개정 560 — 이 행을 고친 commit) | 빌드·self-test d3d12(batch546: 설정을 렌더 lane에서 읽어 Sandbox Fatal — 개정 560에서 고침), 형식 넷(TLV2와 함께) |
 | TLV2 | 스펙(개정 559)·코드(개정 560)·리뷰 반영(개정 562) | 스펙 `d89d8baee`, 구현 `7b02d7c0b`·`7bf00b5b5`, 리뷰 반영(개정 562 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨·장면 IM), 형식 넷 |
 | TLV3a | 스펙(개정 561)·코드(개정 563)·리뷰 반영(개정 565) | 스펙 `18e57b096`, 구현 `e4bfc697c`·`758a477b6`, 리뷰 반영(개정 565 — 이 행을 고친 commit) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch549 통과 — 장면 IM 8 dispatch·그림자 있음) |
-| TLV3b | 스펙(개정 564)·코드(개정 566) | 스펙 `5adeca877`, 구현(개정 566 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12, 리뷰, 형식 넷 |
+| TLV3b | 스펙(개정 564)·코드(개정 566)·리뷰 반영(개정 567) | 스펙 `5adeca877`, 구현 `7f45c2701`·`1fc38592b`(셰이더 타입 상수 slot), 리뷰 반영(개정 567 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12, 형식 넷 |
 | TLV4–TLV7 | 시작 전 | — | 52.3절 차례 |
 
 ### 52.1 UE 근거와 범위
@@ -147,7 +147,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 - **구름 그림자(directional 항목만 — UE `RADIAL_ATTENUATION == 0`·`VolumetricCloudShadowEnabled`).** 대기 광원 0·1의 번호와 표면 강도(상수 `cloudShadowLights`·`cloudShadowSampling0/1.y` — Deferred와 같은 slot)로 그림자 항 × lerp(1, T(P′), 강도)(`DirectLightingCloudShadow` 식 그대로)다. UE `SetupLightCloudTransmittanceParameters`의 조건(구름 있음 ∧ 그 광원의 구름 그림자 맵 ∧ 표면 강도 > 0)은 Rocks가 번호를 음수로 두는 조건과 같다.
 - **HV 그림자(UE `AVSM_SampleTransmittance(P′, …)` — 따로 항목만).** 광원 칸 10.y ≥ 0이면 그림자 항 × `SampleHeterogeneousVolumeShadow(기록, P′)`(Beer·AVSM 기록 모두 — Deferred와 같은 표본, UE 광원별 AVSM uniform buffer 자리)다.
 - **합치기.** 따로 항목의 그림자 항 = 그림자 map(TLV3a) × 광원 함수 × 구름 × HV(모두 P′)이고, cascade 1 경계 규칙은 TLV3a 그대로다(directional lerp(1, 그림자 항, f), local × f). directional 방향 기여 = 감쇠 × 그림자 항. 그림자 없는 directional(TLV2·TLV3a의 그림자 선택 0)도 이 그림자 항을 쓴다(UE 광원 PS — 그림자 map 항만 1). batch 항목은 조명 × 광원 함수(P, fade)다(UE와 같이 border lerp 뒤에 곱해도 곱이라 같다).
-- **자원.** `TranslucencyLightingVolumeInjectParameters`에 `cloudShadowMaps`(`CloudShadowMapResources`)·`heterogeneousVolumeShadowMaps`·`heterogeneousVolumeShadowAvsm`을 더하고 `forwardLight.lightProfileAtlas`(광원 함수 slice — 짝 샘플러)를 묶는다. 상수 slot `CloudShadowSampling`은 공유 상수 묶음에서 읽는다. C++ 입력 `TranslucencyLightingVolumeInjectInputs`에 광원 profile atlas·구름 그림자 맵 둘·HV 맵·AVSM 버퍼를 더하고 모두 필수다(RendererGpu는 Deferred 조명 입력과 같은 값 — 없으면 그 장의 1×1 대체물). GLES texture unit: 광원 데이터·항목·앞 볼륨 둘·그림자 atlas·profile atlas·구름 둘·HV 맵·AVSM = 10.
+- **자원.** `TranslucencyLightingVolumeInjectParameters`에 `cloudShadowMaps`(`CloudShadowMapResources`)·`heterogeneousVolumeShadowMaps`·`heterogeneousVolumeShadowAvsm`을 더하고 `forwardLight.lightProfileAtlas`(광원 함수 slice — 짝 샘플러)를 묶는다. 상수 slot `CloudShadowSampling`은 공유 상수 묶음에서 읽는다. C++ 입력 `TranslucencyLightingVolumeInjectInputs`에 광원 profile atlas·구름 그림자 맵 둘·HV 맵·AVSM 버퍼를 더하고 모두 필수다(RendererGpu는 Deferred 조명 입력과 같은 값 — 없으면 그 장의 1×1 대체물). GLES texture unit: 광원 데이터·항목·앞 볼륨 둘·그림자 atlas·profile atlas·구름 둘·HV 맵·AVSM = 10. GLES compute uniform: View 99 + TranslucencyLightingVolume 5 + CloudShadowSampling 11 + root 1 = 116 / 128 vec4(넘으면 VC4b4처럼 CloudShadowSampling을 buffer로 옮긴다).
 - **CPU 참조.** `TranslucencyVolumeInjectOptions`에 표본 콜백(문맥 포인터 + 함수 포인터 셋 — 광원 함수 atlas 표본²(광원 데이터 번호, 위치), 구름 T(대기 광원 0·1, 위치), HV T(기록, 위치); null이면 그 표본은 1 — 시험용 이름 있는 규칙), 구름 상수(번호 둘·강도 둘), 카메라 위치(translated — fade 거리)를 더한다. fade·위치 선택(P·P′)·합치기는 참조가 계산한다.
 - **시험.** 단위: batch 조건(HV 기록 광원 따로, 광원 함수 광원 batch), CPU 참조(batch 광원 함수는 P·fade, 따로는 P′·fade 없음, 구름은 directional만·강도 lerp, HV는 따로만, 그림자 없는 directional의 방향 기여 = 그림자 항, cascade 1 경계에서 directional 그림자 항 → 1). GPU self-test: 균일 값 atlas slice(광원 함수 — 값 c면 표본 c²)·균일 구름 맵·균일 HV 맵과 HV 기록·광원 함수 정보를 손으로 만든 광원 데이터로 주입 → voxel 중심 = CPU 참조(콜백은 균일 값). 장면 IM은 TLV3a 위 한계 비교를 그대로 쓰고 광원 함수·구름·HV가 있으면 위 한계 비교로 바꾼다.
 - **구현 결정(개정 566).**
@@ -158,11 +158,17 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - 셰이더는 Deferred 조명처럼 `DIRECT_LIGHTING_CLOUD_SHADOW 1`·`DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1`로 `DirectLighting.rsh`의 `DirectLightingCloudShadow`·`SampleHeterogeneousVolumeShadow`를 쓴다. AVSM 버퍼는 버퍼 view slot 3이다.
   - GPU self-test 변형 둘(batch 켬·끔): 역제곱 point에 광원 함수(texel 0.75, fade 300·끈 밝기 0.3, 카메라 원점), directional에 대기 광원 1 구름(고른 texel, z로 바뀌는 clip 깊이, 강도 0.7), spot에 HV Beer 기록(면 하나, 원점 = 광원 — batch 밖)이다. CPU 콜백은 `SampleVolumetricCloudShadow`·`SampleHeterogeneousVolumeShadowReference`(같은 고른 texel)다. 그림자 없는 변형도 profile atlas(1)·검정 구름 맵·빈 HV 맵·빈 AVSM을 묶는다.
   - 장면 IM 위 한계 판정: 항목의 그림자 선택 ≠ 0, 광원 칸 7.w > 0, 칸 10.y ≥ 0, 또는 구름 그림자 맵이 있는 view에서 그 광원이 대기 광원 directional이다.
+- **리뷰 반영(개정 567).**
+  - 셰이더는 기하(방향·조명 위치·감쇠·단 masking·그림자 map)를 먼저 정하고 그림자 map 밖 그림자 항을 한 자리에서 부른다(HV 표본기가 커서 FXC 인라인 두 벌을 피한다 — 32.7.9절). batch 광원 함수도 삼항이 아니라 분기로 부른다(평탄화된 삼항이 atlas 표본을 늘 부르지 않게).
+  - 광원 함수 fade 거리 ≤ 0은 끈 밝기다(UE saturate(−d ÷ 0) = 0 — 0 ÷ 0 NaN을 피한다). `LightFunction.rsh`·CPU 참조·Sandbox Forward 참조 셋이 같다.
+  - GPU self-test: 광원 함수 atlas는 ramp 한 줄(64 texel — CPU 콜백은 half로 올린 값 그대로 bilinear clamp)이다. 광원 중심 UV(point·spot·rect)는 P와 P′이 같은 광선 위라 같은 값이므로 P·P′ 구분은 directional 광원 함수(평면 UV — u = dot(P, 방향) ÷ 4000 + 0.5)로 본다. HV는 Beer 기록(spot, 면 하나)과 AVSM 기록(지수 point, 면 여섯 — 면마다 다른 list, 위치는 면 대각선을 피한다)을 둘 다 올려 AVSM 버퍼 slot 3과 면 고르기를 본다(CPU는 `ChooseHeterogeneousVolumeShadowFaces` + `HeterogeneousVolumeAvsmSampleBinary`). directional HV cascade 갈래는 Deferred와 같은 표본기라 47.5e절 시험이 본다.
+  - 단위: 단 항목(masking 0.375 × 구름 0.6)과 그림자 spot × HV를 더했다.
 
 ### 52.13 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 567 | 2026-12-21 | TLV3b 리뷰 반영(52.8절 끝): 셰이더 그림자 항 호출 자리 하나·batch 광원 함수 분기, fade 거리 ≤ 0 규칙, GLES uniform 116/128, self-test 광원 함수 ramp(directional P′)·HV AVSM 기록(면 여섯), 단위 시험 단 항목·그림자 spot. 셰이더 타입 상수 slot 누락(batch550 쿡 실패) `1fc38592b`. |
 | 566 | 2026-12-21 | TLV3b 구현 결정(52.8절 끝): 선택 uint bit 16 batch 표지, directional 갈래 순서, CPU 표본 콜백, 셰이더 define, self-test 변형 둘·장면 IM 위 한계 판정. TLV3a batch549 d3d12 통과(52.0). |
 | 565 | 2026-12-21 | TLV3a 리뷰 반영(52.7절 끝): cube 면 경계(이름 있는 차이), CPU 참조 atlas 크기 규칙, self-test point 위치(면 대각선 피함), 단위 시험 경계 lerp·bounds 밖·local × f·2×2 손값·cascade 1 dispatch. |
 | 564 | 2026-12-21 | TLV3b 구현 규칙(52.8절): batch 조건에 HV 그림자 광원 제외, 광원 함수(batch는 P·fade, 따로는 P′·fade 없음 — atlas 사용은 이름 있는 차이), 구름 그림자(directional), HV 그림자(따로 항목), 그림자 항 합치기, 자원·CPU 참조 콜백·시험. 개정 표를 52.13으로 옮김(TLV 단계 절 52.5–52.12). |

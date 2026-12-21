@@ -1048,6 +1048,25 @@ TEST(Renderer_TranslucencyLightingVolumeShadowVoxel) {
             VolumeNear(sampleOuter(6, 1, IntVec3(6, 4, 4), lit).ambient.x, plain.ambient.x, 1e-9));
         CHECK(sampleOuter(6, 1, IntVec3(6, 4, 4), dark).ambient.x == 0.0);
     }
+
+    // 그림자 map 밖 그림자 항(52.8절 TLV3b)은 단 항목·그림자 local 항목에도 곱한다: 단 0 항목
+    // (4, 4, 4)는 masking 0.375 × 구름 lerp(1, 0.2, 0.5) = 0.6, 그림자 spot(빛 atlas)은 × HV
+    // 0.25다.
+    {
+        InjectFactorProbe probe;
+        options.samplers = ProbeSamplers(probe);
+        options.cloudShadowLights[0] = 0;
+        options.cloudShadowStrength[0] = 0.5;
+        CHECK(VolumeNear(sample(1, 1, IntVec3(4, 4, 4), lit).ambient.w, 0.375 * 0.6, 1e-9));
+        CHECK(probe.cloudCalls == 1 && probe.atmosphere == 0);
+        const double plainSpot = sample(4, 1, IntVec3(5, 4, 4), lit).ambient.x;
+        REQUIRE(plainSpot > 0.0);
+        data[render::ForwardLightFloat4Count + 10].y = 3.0f;
+        CHECK(VolumeNear(sample(4, 1, IntVec3(5, 4, 4), lit).ambient.x,
+                         plainSpot * ProbeHeterogeneous, 1e-9 * plainSpot));
+        CHECK(probe.heterogeneousCalls == 1 && probe.record == 3);
+        CHECK(sample(4, 1, IntVec3(5, 4, 4), dark).ambient.x == 0.0);
+    }
 }
 
 // 그림자 map 밖 그림자 항(52.8절 TLV3b — UE InjectBatchMainCS·InjectMainPS): HV 기록 광원은 batch

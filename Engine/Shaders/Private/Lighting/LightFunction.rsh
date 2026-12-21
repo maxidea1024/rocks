@@ -57,6 +57,7 @@ float ComputeLightFunctionMultiplier(float3 P, uint kind, float infoRow) {
     // UE ApplyLightFunctionFade — 카메라(view 원점)에서의 거리다.
     const float viewDistance = length(viewToTranslatedWorld[3].xyz - P);
     const float fade = parameters.x;
-    const float alpha = saturate((fade - viewDistance) / (fade * 0.2));
+    // fade 거리 0 이하는 끈 밝기다(UE saturate(−d ÷ 0) = 0 — 0 ÷ 0 NaN을 피한다).
+    const float alpha = fade > 0.0 ? saturate((fade - viewDistance) / (fade * 0.2)) : 0.0;
     return lerp(parameters.y, value, alpha);
 }

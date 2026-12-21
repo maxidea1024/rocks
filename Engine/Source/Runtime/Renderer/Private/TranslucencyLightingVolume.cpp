@@ -580,8 +580,11 @@ double TranslucencyVolumeBatchedLightFunction(
         TranslucencyVolumeRow(lightData, static_cast<usize>(light.lightFunctionRow));
     const double value = TranslucencyVolumeLightFunctionSample(lightIndex, position, options);
     const double viewDistance = (options.cameraPosition - position).Length();
+    // fade 거리 0 이하는 끈 밝기다(셰이더와 같다).
     const double alpha =
-        math::Clamp((parameters.x - viewDistance) / (parameters.x * 0.2), 0.0, 1.0);
+        parameters.x > 0.0
+            ? math::Clamp((parameters.x - viewDistance) / (parameters.x * 0.2), 0.0, 1.0)
+            : 0.0;
     return parameters.y + (value - parameters.y) * alpha;
 }
 
