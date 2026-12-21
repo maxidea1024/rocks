@@ -35,4 +35,4 @@
 - **텍스처 mip bias.** temporal upscale(PC3)을 쓰는 view는 머티리얼 텍스처 표본에 음수 mip bias(log2(render 폭 ÷ 출력 폭))를 view 상수로 건다. 텍스처 스트리밍의 표본 해상도 계산(TextureStreaming 4.1절 "렌더 폭 × 2^(−mip bias)")이 이 값을 쓰므로 렌더러가 view마다 그 값을 사용 기록과 함께 넘긴다(RQ21).
 - **표시 합성 자리(PC9a·PC9b).** UE와 같이 tone map → spatial AA → tone map 뒤 후처리 머티리얼 다음이고 spatial upscale 앞이다(UE `EPass` 순서 `Tonemap → FXAA → SMAA → PostProcessMaterialAfterTonemapping → … → EditorPrimitive → DebugPrimitive → … → PrimaryUpscale` — `Renderer/Private/PostProcess/PostProcessing.cpp:507–550`, 533–534행). 표시는 tone map 영향을 받지 않고 AA로 흐려지지 않는다. RS6 전(RS0의 최소 tone map만 있을 때)에는 PC8 바로 뒤에 붙인다.
 - **경로 독립.** `PostChain`은 SceneColor·깊이·velocity만 받으므로 Forward+·Deferred·PathTracing이 같은 사슬을 쓴다. 경로 전환·upscaler 교체·크기 변경은 history reset이다(계획 12.2절).
-- 세부 효과(DOF·motion blur·지역 노출·lens flare·film grain·후처리 머티리얼)는 계획 26절 후처리 catalog 스펙이 정한다. 이 문서는 자리(해상도·입력)만 정한다.
+- 세부 효과(DOF·motion blur·지역 노출·lens flare·film grain·후처리 머티리얼)는 계획 26절 후처리 catalog 스펙 [51장](51-PostProcessCatalogDesign.ko.md)이 정한다(PP1–PP6, 자리는 51.3절). 이 문서는 자리(해상도·입력)만 정한다.
