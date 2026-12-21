@@ -9316,7 +9316,9 @@ void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
 
 // 장면 EX(노출 readback·자동 노출 전 배율 — 51.4.1절 PP1a)다: 기하 없는 높이 안개 장면을 같은
 // 카메라 view 둘(Automatic, Fixed 1)로 여러 프레임 그린다. 프레임 f의 노출 판은 f+1 시작에 요청되고
-// f+2 시작에 회수되며 f+3 view의 노출 전 배율이 된다(장치가 프레임마다 끝난다 — WaitIdle).
+// f+2 시작(ApplyFrame 앞)에 회수되어 f+2 view의 노출 전 배율이 된다(UE 지연 — 장치가 프레임마다
+// 끝난다 — WaitIdle). 노출이 프레임마다 달라지게 프레임 간격을 두고 노출 bias를 바꾼다(지연을
+// 하나로 가려낸다).
 constexpr render::RenderSceneId ExposureReadbackSceneId{31, 1, 0};
 constexpr uint32 ExposureReadbackSceneFrames = 7;
 constexpr int32 ExposureReadbackSceneSize = 64;
@@ -9326,7 +9328,10 @@ constexpr uint32 ExposureReadbackViewCount = 2;
 // 판 요청과 회수, view 배율에 쓰이기까지의 프레임 지연이다.
 constexpr uint64 ExposureReadbackRequestLag = 1;
 constexpr uint64 ExposureReadbackCollectLag = 2;
-constexpr uint64 ExposureReadbackApplyLag = 3;
+constexpr uint64 ExposureReadbackApplyLag = 2;
+// 프레임 간격(초)과 프레임마다 더하는 노출 bias(f-stop)다.
+constexpr float ExposureReadbackDeltaTime = 1.0f / 30.0f;
+constexpr float ExposureReadbackBiasStep = 0.5f;
 // 두 view 표시(RGBA8 sRGB)의 허용 차다: 노출 전 배율이 다르면 half 장면 색 반올림만 다르다.
 constexpr int32 ExposureReadbackDisplayTolerance = 2;
 
@@ -9385,6 +9390,7 @@ void RunExposureReadbackScene(graphics::Device& device, Allocator& allocator,
         view.bufferSize = view.renderSize;
         view.post.antiAliasing = render::AntiAliasingMethod::None;
         view.post.ambientOcclusionIntensity = 0.0f;
+        view.deltaTime = ExposureReadbackDeltaTime;
     }
 
     views[ExposureReadbackAutomaticView].preExposureMode = render::PreExposureMode::Automatic;
@@ -9411,6 +9417,10 @@ void RunExposureReadbackScene(graphics::Device& device, Allocator& allocator,
             packet.changes.fog = fog;
         }
 
+        for (render::ViewDesc& view : views) {
+            view.post.exposureBias = ExposureReadbackBiasStep * static_cast<float>(step);
+        }
+
         render::RenderGraphDesc graphDesc;
         graphDesc.device = &device;
         graphDesc.handles = &handles;
@@ -9422,6 +9432,7 @@ void RunExposureReadbackScene(graphics::Device& device, Allocator& allocator,
         {
             render::RenderGraph graph(graphDesc);
             Array<render::RendererSceneOutput> outputs(allocator);
+            gpu.CollectSceneExposureReadbacks(device, ExposureReadbackSceneId);
             ok = renderer.ApplyFrame(packet, frame).IsOk() &&
                  gpu.UploadScene(device, handles, ExposureReadbackSceneId).IsOk() &&
                  gpu.AddScenePasses(device, handles, graph, cache, ExposureReadbackSceneId, outputs,
@@ -9520,6 +9531,15 @@ void RunExposureReadbackScene(graphics::Device& device, Allocator& allocator,
     }
 
     Check(exposuresRead, "scene EX reads every frame's exposure");
+    bool exposuresDiffer = exposuresRead;
+    for (uint64 step = 1; exposuresRead && step < ExposureReadbackSceneFrames; ++step) {
+        exposuresDiffer =
+            exposuresDiffer && platform::BitCast<uint32>(frames[step].exposure[0]) !=
+                                   platform::BitCast<uint32>(frames[step - 1].exposure[0]);
+    }
+
+    Check(exposuresDiffer,
+          "scene EX exposure changes every frame (the lag checks can tell frames apart)");
     for (uint64 step = 0; exposuresRead && step < ExposureReadbackSceneFrames; ++step) {
         const ExposureReadbackFrame& record = frames[step];
         printf("    scene EX frame %llu: exposure %g, pre-exposure %g, requests %u, collected %u\n",
@@ -9549,7 +9569,7 @@ void RunExposureReadbackScene(graphics::Device& device, Allocator& allocator,
                                    ? frames[step - ExposureReadbackApplyLag].exposure[0]
                                    : 1.0f;
         Check(platform::BitCast<uint32>(record.preExposure) == platform::BitCast<uint32>(expected),
-              "scene EX pre-exposure is the exposure read back three frames before");
+              "scene EX pre-exposure is the exposure read back two frames before");
     }
 
     Check(displaysRead, "scene EX display outputs read back");

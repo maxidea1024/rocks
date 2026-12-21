@@ -865,7 +865,15 @@ public:
     ViewExposureFeedback ExposureFeedbackOf(RenderSceneId scene,
                                             ViewId view) const noexcept override;
 
-    // 마지막 AddScenePasses가 요청한 노출 readback 수와 회수한 판 수다(51.4.1절 — 시험·진단).
+    // scene의 노출 readback ring을 회수해 view feedback을 갱신한다(51.4.1절 PP1a — UE
+    // UpdateLastExposureFromBuffer). Renderer::ApplyFrame(BuildViews가 feedback을 읽는다)보다 먼저
+    // 불러야 프레임 f 노출이 f+2 view의 노출 전 배율이 된다(UE와 같은 지연).
+    // RendererLaneScenes::Record가 packet마다 부르고, ApplyFrame을 직접 부르는 호출자도 같은 순서로
+    // 부른다. scene이 없으면 아무 일도 하지 않는다.
+    void CollectSceneExposureReadbacks(graphics::Device& device, RenderSceneId scene) noexcept;
+
+    // 마지막으로 처리한 scene의 CollectSceneExposureReadbacks가 회수한 판 수와 AddScenePasses가
+    // 요청한 노출 readback 수다(51.4.1절 — 진단·시험, scene마다 다시 센다).
     uint32 LastFrameExposureReadbackRequests() const noexcept {
         return lastFrameExposureReadbackRequests_;
     }
@@ -1036,7 +1044,10 @@ private:
         ExposureReadbackRing ring;
         ViewExposureFeedback feedback;
         bool badValueReported = false;
-        bool failureReported = false;
+        // 회수 실패·요청 실패·판 상태 오류를 따로 한 번씩 알린다.
+        bool collectFailureReported = false;
+        bool requestFailureReported = false;
+        bool boardStateReported = false;
     };
 
     // view 하나의 export한 TAA history다(29.9절 — 크기가 바뀌어도 이어 쓴다, render path 바뀜은
@@ -2183,9 +2194,9 @@ private:
     Result<void> PrepareSceneDepth(graphics::Device& device) noexcept;
 
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
-    // 노출 readback을 회수·요청한다(51.4.1절 PP1a — 그래프 기록 전, UE
-    // UpdateLastExposureFromBuffer· EnqueueExposureBufferReadback): 이번 프레임에 없는 view의
-    // ring을 놓고, readback view마다 준비된 칸을 회수한 뒤 직전 프레임 판을 요청한다. 담겨 있던 판
+    // 노출 readback을 요청한다(51.4.1절 PP1a — 그래프 기록 전, UE EnqueueExposureBufferReadback —
+    // 회수는 ApplyFrame 앞의 CollectSceneExposureReadbacks): 이번 프레임에 없는 view의 상태와
+    // readback을 끈 view의 ring을 놓고, readback view마다 직전 프레임 판을 요청한다. 담겨 있던 판
     // handle은 모두 retired로 넘긴다.
     void UpdateExposureReadbacks(graphics::Device& device, RenderHandleTable& handles,
                                  SceneBuffers& buffers, Span<const RenderViewResult> frameViews,

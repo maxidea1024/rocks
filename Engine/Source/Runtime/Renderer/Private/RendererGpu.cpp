@@ -564,12 +564,55 @@ ViewExposureFeedback RendererGpu::ExposureFeedbackOf(RenderSceneId scene,
     return ViewExposureFeedback{};
 }
 
+void RendererGpu::CollectSceneExposureReadbacks(graphics::Device& device,
+                                                RenderSceneId scene) noexcept {
+    lastFrameExposureReadbacksCollected_ = 0;
+    SceneBuffers* buffers = FindScene(scene);
+    if (buffers == nullptr) {
+        return;
+    }
+
+    for (ExposureReadbackState& state : buffers->exposureReadbacks) {
+        const ExposureReadbackCollect collected = CollectExposureReadbacks(
+            state.ring,
+            [&device](graphics::ReadbackHandle handle, Span<uint8> bytes) noexcept {
+                return device.TryReadback(handle, bytes);
+            },
+            [&device](graphics::ReadbackHandle handle) noexcept {
+                device.ReleaseReadback(handle);
+            });
+        if (collected.failed > 0 && !state.collectFailureReported) {
+            state.collectFailureReported = true;
+            Log::Error(LogRenderer,
+                       "{Count} exposure readbacks of view {Index} failed; the last exposure "
+                       "value stays",
+                       collected.failed, state.view.slot.index);
+        }
+
+        if (!collected.ready) {
+            continue;
+        }
+
+        ++lastFrameExposureReadbacksCollected_;
+        if (ExposureReadbackUsable(collected.latest)) {
+            state.feedback = ExposureFeedbackFrom(collected.latest);
+        } else if (!state.badValueReported) {
+            state.badValueReported = true;
+            Log::Warning(LogRenderer,
+                         "Exposure readback of view {Index} is not finite or not positive "
+                         "(exposure {Exposure}, average local exposure {Local}); the last "
+                         "exposure value stays",
+                         state.view.slot.index, collected.latest.exposure[0],
+                         collected.latest.averageLocalExposure);
+        }
+    }
+}
+
 void RendererGpu::UpdateExposureReadbacks(graphics::Device& device, RenderHandleTable& handles,
                                           SceneBuffers& buffers,
                                           Span<const RenderViewResult> frameViews,
                                           Array<RenderHandle>& retired) noexcept {
     lastFrameExposureReadbackRequests_ = 0;
-    lastFrameExposureReadbacksCollected_ = 0;
     // 이번 프레임에 없는 view의 상태는 놓는다(다른 view 이력과 같은 규칙 — 51.4.1절).
     for (usize index = buffers.exposureReadbacks.Size(); index > 0; --index) {
         ExposureReadbackState& state = buffers.exposureReadbacks[index - 1];
@@ -591,15 +634,22 @@ void RendererGpu::UpdateExposureReadbacks(graphics::Device& device, RenderHandle
     }
 
     for (const RenderViewResult& view : frameViews) {
-        if (!view.view.exposureReadback) {
-            continue;
-        }
-
         ExposureReadbackState* state = nullptr;
         for (ExposureReadbackState& candidate : buffers.exposureReadbacks) {
             if (candidate.view == view.view.id) {
                 state = &candidate;
             }
+        }
+
+        // readback을 끈 view(Fixed·override로 바뀜)는 ring을 놓고 feedback만 둔다 — 다시 켜졌을 때
+        // 오래된 칸을 회수하지 않는다.
+        if (!view.view.exposureReadback) {
+            while (state != nullptr && state->ring.pending > 0) {
+                device.ReleaseReadback(state->ring.Oldest());
+                state->ring.PopOldest();
+            }
+
+            continue;
         }
 
         if (state == nullptr) {
@@ -616,46 +666,24 @@ void RendererGpu::UpdateExposureReadbacks(graphics::Device& device, RenderHandle
             state = &buffers.exposureReadbacks[buffers.exposureReadbacks.Size() - 1];
         }
 
-        // 회수가 먼저다(UE UpdateLastExposureFromBuffer — 그다음 이번 요청).
-        const ExposureReadbackCollect collected = CollectExposureReadbacks(
-            state->ring,
-            [&device](graphics::ReadbackHandle handle, Span<uint8> bytes) noexcept {
-                return device.TryReadback(handle, bytes);
-            },
-            [&device](graphics::ReadbackHandle handle) noexcept {
-                device.ReleaseReadback(handle);
-            });
-        if (collected.failed > 0 && !state->failureReported) {
-            state->failureReported = true;
-            Log::Error(LogRenderer,
-                       "{Count} exposure readbacks of view {Index} failed; the last exposure "
-                       "value stays",
-                       collected.failed, view.view.id.slot.index);
-        }
-
-        if (collected.ready) {
-            ++lastFrameExposureReadbacksCollected_;
-            if (ExposureReadbackUsable(collected.latest)) {
-                state->feedback = ExposureFeedbackFrom(collected.latest);
-            } else if (!state->badValueReported) {
-                state->badValueReported = true;
-                Log::Warning(LogRenderer,
-                             "Exposure readback of view {Index} is not finite or not positive "
-                             "(exposure {Exposure}, average local exposure {Local}); the last "
-                             "exposure value stays",
-                             view.view.id.slot.index, collected.latest.exposure[0],
-                             collected.latest.averageLocalExposure);
-            }
-        }
-
         // 직전 프레임 판을 요청한다(ring이 차면 이번 프레임은 건너뛴다 — UE).
         for (const ExposureEntry& entry : buffers.latestExposureReadback) {
             if (!(entry.view == view.view.id) || state->ring.Full()) {
                 continue;
             }
 
+            // 직전 프레임에 export한 판은 Ready여야 한다(아니면 계약 위반 — 한 번 알린다).
             auto ready = handles.State(entry.handle);
             if (!ready || ready.Value() != RenderResourceState::Ready) {
+                if (!state->boardStateReported) {
+                    state->boardStateReported = true;
+                    Log::Error(LogRenderer,
+                               "Exposure readback board of view {Index} is not ready ({State}); "
+                               "the last exposure value stays",
+                               view.view.id.slot.index,
+                               ready ? static_cast<int32>(ready.Value()) : -1);
+                }
+
                 continue;
             }
 
@@ -663,8 +691,8 @@ void RendererGpu::UpdateExposureReadbacks(graphics::Device& device, RenderHandle
             auto requested = texture ? device.RequestReadback(texture.Value())
                                      : Result<graphics::ReadbackRequest>::Failure(texture.Error());
             if (!requested) {
-                if (!state->failureReported) {
-                    state->failureReported = true;
+                if (!state->requestFailureReported) {
+                    state->requestFailureReported = true;
                     Log::Error(LogRenderer,
                                "Exposure readback of view {Index} could not be requested: "
                                "{Error}; the last exposure value stays",
