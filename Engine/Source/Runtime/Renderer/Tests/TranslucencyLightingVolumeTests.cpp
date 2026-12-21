@@ -686,11 +686,33 @@ TEST(Renderer_TranslucencyLightingVolumeGatherLights) {
             continue;
         }
 
-        const render::HeterogeneousVolumeLightSphere sphere =
-            render::HeterogeneousVolumeLightBoundingSphere(desc);
+        // point·rect 경계 구는 (위치, 감쇠 반경)이다(UE GetBoundingSphere — 손값).
         CHECK(out[at].lightIndex == 1 + index && !out[at].directional);
         CHECK(out[at].rect == (desc.kind == render::RenderLightKind::Rect));
-        CHECK(out[at].center == sphere.center && out[at].radius == sphere.radius);
+        if (out[at].rect) {
+            CHECK(out[at].center == Vec3d(0.0, 100.0, 0.0) && out[at].radius == 150.0);
+        } else {
+            CHECK(out[at].center == Vec3d(0.0, 0.0, 100.0) && out[at].radius == 120.0);
+        }
         ++at;
     }
+}
+
+TEST(Renderer_TranslucencyLightingVolumeClampSettings) {
+    render::TranslucencyLightingVolumeSettings settings;
+    CHECK(!render::ClampTranslucencyLightingVolumeSettings(settings));
+    CHECK(settings.dim == render::TranslucencyLightingVolumeDefaultDim);
+
+    settings.dim = 1024;
+    settings.innerDistance = -5.0f;
+    settings.minFov = 120.0f;
+    CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
+    CHECK(settings.dim == render::TranslucencyLightingVolumeMaxDim);
+    CHECK(settings.innerDistance == 0.0f);
+    CHECK(settings.minFov == render::TranslucencyLightingVolumeMaxFov);
+    CHECK(settings.outerDistance == render::TranslucencyLightingVolumeDefaultOuterDistance);
+
+    settings.dim = 1;
+    CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
+    CHECK(settings.dim == render::TranslucencyLightingVolumeMinDim);
 }

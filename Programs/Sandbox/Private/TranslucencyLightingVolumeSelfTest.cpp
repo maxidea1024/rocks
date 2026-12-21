@@ -298,21 +298,24 @@ uint32 CountTranslucencyVolumeInjectMismatches(
     const render::TranslucencyLightingVolumeInjection& injection,
     const render::TranslucencyLightingVolumeConstants& space, bool accurateRect,
     const char* label) noexcept {
-    // half 저장(dispatch마다 반올림 — 2⁻¹¹)·float 식 여유다(52.6절 시험 상대 4e-3).
+    // half 저장(dispatch마다 반올림 — 2⁻¹¹)·float 식 여유다(52.6절 시험 상대 4e-3). 절대 여유는
+    // dispatch마다 half 최소 정규값(2⁻¹⁴ — 비정규 값을 0으로 버리는 backend)이다.
     constexpr double InjectRelativeTolerance = 4.0e-3;
-    constexpr double InjectAbsoluteTolerance = 1.0e-6;
+    constexpr double InjectHalfMinNormal = 6.103515625e-5;
     constexpr uint32 PrintedMismatches = 4;
     uint32 mismatches = 0;
     for (usize index = 0; index < voxels.Size(); ++index) {
         const TranslucencyVolumeVoxelProbe& voxel = voxels[index];
         double expected[8] = {};
         double magnitude[8] = {};
+        double absoluteTolerance = InjectHalfMinNormal;
         for (const render::TranslucencyLightingVolumeInjectDispatch& dispatch :
              injection.dispatches) {
             if (dispatch.cascade != voxel.cascade) {
                 continue;
             }
 
+            absoluteTolerance += InjectHalfMinNormal;
             const render::TranslucencyVolumeInjectSample sample =
                 render::TranslucencyLightingVolumeInjectVoxel(lightData, injection.entries.View(),
                                                               dispatch, space, voxel.coord,
@@ -331,7 +334,7 @@ uint32 CountTranslucencyVolumeInjectMismatches(
             // ambient는 칸 2, directional은 칸 3이다(float4 단위).
             const double value = result[(channel < 4 ? 2 * 4 : 3 * 4) + channel % 4];
             ok = ok && math::Abs(value - expected[channel]) <=
-                           InjectAbsoluteTolerance + InjectRelativeTolerance * magnitude[channel];
+                           absoluteTolerance + InjectRelativeTolerance * magnitude[channel];
         }
 
         if (!ok) {
@@ -610,9 +613,10 @@ void MakeInjectLights(render::RenderLightDesc (&lights)[InjectLightCount]) noexc
     lights[3].invCosConeDifference = static_cast<float>(1.0 / (cosInner - cosOuter));
     lights[3].color = Vec3d(6000.0, 6000.0, 3000.0);
 
-    // rect는 (−1, −1, 1) 쪽으로 비추고 barn door 70°·10 cm다.
+    // rect는 (−1, −1, 1) 쪽으로 비추고 barn door 70°·10 cm다. 위치는 voxel 중심을 비킨다(광원이
+    // voxel 중심에 있으면 방향이 0 ÷ 0 — UE 식 그대로라 NaN).
     lights[4].kind = render::RenderLightKind::Rect;
-    lights[4].position = Vec3d(100.0, 100.0, -100.0);
+    lights[4].position = Vec3d(103.0, 97.0, -104.0);
     lights[4].direction = Unit(Vec3d(1.0, 1.0, -1.0));
     lights[4].tangent = Unit(Vec3d(1.0, -1.0, 0.0));
     lights[4].attenuationRadius = 500.0;

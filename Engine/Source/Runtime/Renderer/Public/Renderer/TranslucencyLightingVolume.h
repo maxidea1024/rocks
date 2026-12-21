@@ -66,7 +66,8 @@ inline constexpr double TranslucencyVolumeLuminanceEpsilon = 0.00001;
 inline constexpr double TranslucencyVolumeSHBand0 = 0.282095;
 inline constexpr double TranslucencyVolumeSHBand1 = 0.488603;
 
-// 설정(render.translucency_lighting_volume.* — 렌더 lane에서 읽는다)이다.
+// 설정(render.translucency_lighting_volume.* — 호스트가 게임 lane에서 읽어 RendererDesc로
+// 넘긴다)이다.
 struct TranslucencyLightingVolumeSettings {
     bool enabled = true;
     int32 dim = TranslucencyLightingVolumeDefaultDim;
@@ -86,6 +87,12 @@ struct TranslucencyLightingVolumeSettings {
     bool batch = true;
     bool accurateRectLights = true;
 };
+
+// 설정을 CVar 범위(Dim [4, 256], 거리·반경 [0, 1e9], FOV [0, 89] — NaN은 하한)로 자른다. 바꾼
+// 값이 있으면 참이다(RendererDesc 값은 CVar 범위를 거치지 않는다 — Renderer가 Warning을 남긴다,
+// 52.6절 개정 562).
+ROCKS_RENDERER_API bool
+ClampTranslucencyLightingVolumeSettings(TranslucencyLightingVolumeSettings& settings) noexcept;
 
 // cascade 하나의 world 경계(min·크기 — 축마다 같은 크기, cm)다.
 struct TranslucencyLightingVolumeCascade {

@@ -21,7 +21,7 @@
 // FTranslucencyLightingVolumeTextures::Init·GetTranslucencyLightingVolumeParameters). Deferred
 // view마다 cascade 둘 × (ambient, directional) Dim³ RGBA16Float 3D를 만들어 clear CS로 0을 쓴다.
 // 볼륨이 없는 view의 파라미터는 검정 1³(UE VolumetricBlack)이다. 표본 대조 CS는 시험·진단용이다.
-// 광원 주입(52.6절 TLV2 — UE InjectTranslucencyLightingVolume)은 dispatch마다 앞 볼륨을 읽어 새
+// 광원 주입(52.6절 TLV2 — UE InjectTranslucencyLightingVolume)은 cascade마다 앞 볼륨을 읽어 새
 // 볼륨에 쓴다(UE !USE_UAV_TYPED_LOAD 갈래).
 //
 // 사용 예(렌더 lane — 불투명 조명 앞에 clear, 직접 조명 뒤에 주입):
@@ -122,9 +122,10 @@ struct TranslucencyLightingVolumeInjectInputs {
     bool accurateRectLights = true;
 };
 
-// dispatch마다 주입 CS를 넣는다(dispatch마다 그 cascade의 새 ambient·directional Dim³을 만들어 앞
-// 값 + 기여를 쓴다). 반환은 마지막 볼륨 넷(dispatch가 없으면 volume 그대로)이다. 오류: 열리지
-// 않음·입력 없음·Dim 범위 밖·항목 범위 밖 InvalidArgument, 그래프·파이프라인 오류.
+// 주입 CS를 넣는다(같은 cascade의 이어진 dispatch는 pass 하나로 합치고, pass마다 그 cascade의 새
+// ambient·directional Dim³을 만들어 앞 값 + 기여를 쓴다 — 52.6절 개정 562). 반환은 마지막 볼륨
+// 넷(dispatch가 없으면 volume 그대로)이다. 오류: 열리지 않음·입력 없음·Dim 범위 밖·항목 범위 밖
+// InvalidArgument, 그래프·파이프라인 오류.
 ROCKS_RENDERER_API Result<TranslucencyLightingVolumeTextures>
 AddTranslucencyLightingVolumeInjectPasses(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,

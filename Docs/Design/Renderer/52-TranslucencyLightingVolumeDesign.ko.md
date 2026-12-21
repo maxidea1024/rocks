@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -14,7 +14,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | 단계 | 상태 | commit | 남은 일 |
 |---|---|---|---|
 | TLV1 | 스펙(개정 555)·코드(개정 558)·리뷰 반영(개정 560) | 스펙 `acf514453`, 구현 `5ddc12431`·`cc3b6d238`, 리뷰 반영(개정 560 — 이 행을 고친 commit) | 빌드·self-test d3d12(batch546: 설정을 렌더 lane에서 읽어 Sandbox Fatal — 개정 560에서 고침), 형식 넷(TLV2와 함께) |
-| TLV2 | 스펙(개정 559)·코드(개정 560) | 스펙 `d89d8baee`, 구현(개정 560 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨·장면 IM), 리뷰, 형식 넷 |
+| TLV2 | 스펙(개정 559)·코드(개정 560)·리뷰 반영(개정 562) | 스펙 `d89d8baee`, 구현 `7b02d7c0b`·`7bf00b5b5`, 리뷰 반영(개정 562 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨·장면 IM), 형식 넷 |
 | TLV3a | 스펙(개정 561) | 이 행을 고친 commit | 구현·빌드·리뷰·형식 넷 |
 | TLV3b·TLV4–TLV7 | 시작 전 | — | 52.3절 차례 |
 
@@ -99,7 +99,12 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - **광원 자원.** 주입 CS는 광원 데이터만 읽는다(항목이 광원을 고르므로 light grid를 읽지 않아 자원 지도에 없다 — `ForwardLightResources`의 나머지 칸은 컴파일에서 빠진다). C++ 입력 `TranslucencyLightingVolumeInjectInputs`(광원 데이터 view, 공유 상수 묶음(View·TranslucencyLightingVolume), 항목, 정확한 rect 표지), `AddTranslucencyLightingVolumeInjectPasses`가 dispatch마다 새 Dim³ 쌍을 만들고 마지막 넷을 돌려준다. `OpenTranslucencyLightingVolume`이 공유 상수 slot 표를 받는다(주입 CS의 slot 지도). 셰이더 타입 221·Deferred 전용 38.
   - **자리.** RendererGpu Deferred 조명 블록의 직접광 pass 바로 뒤(볼륨이 있고 `directLighting`)에 view마다 항목을 만들고 주입한다. 출력 `translucencyLightingVolume`이 주입 뒤 볼륨으로 바뀐다.
   - **rect 근사 상수.** cos 89.001° = 0.01743496, 1 ÷ (cos 70° − cos 89.001°) = 3.080855(float — 셰이더·CPU 같은 값).
-  - **시험.** 단위 `Renderer_TranslucencyLightingVolumeLightVoxelRange`(trunc가 0 쪽이라 볼륨 밖 −0.2도 첫 칸을 덮음 — UE와 같다)·`…InjectionEntries`(batch 묶음·rect 근사 따로·batch 끔 순서)·`…InjectVoxel`(directional·역제곱 손계산·범위 밖·outer 경계 0과 한 칸 안·spot 원뿔·rect 앞뒤·근사)·`…GatherLights`, `RenderSceneTests`(표지 읽기). self-test(Dim 8, 광원 여섯 — 볼륨 밖 point는 항목 없음, 세 변형 batch 켬·끔·rect 근사): lerp가 정확히 1인 inner voxel·0인 outer voxel 중심 모두 = CPU 참조(허용 오차 = dispatch 기여 절대값 합 × 4 × 10⁻³ + 10⁻⁶), 지역 광원이 볼륨을 바꿈, dispatch 수. 장면 IM은 7칸 간격 voxel 중심(첫 view — directional 하나).
+  - **시험(개정 560).** 단위 `Renderer_TranslucencyLightingVolumeLightVoxelRange`(trunc가 0 쪽이라 볼륨 밖 −0.2도 첫 칸을 덮음 — UE와 같다)·`…InjectionEntries`(batch 묶음·rect 근사 따로·batch 끔 순서)·`…InjectVoxel`(directional·역제곱 손계산·범위 밖·outer 경계 0과 한 칸 안·spot 원뿔·rect 앞뒤·근사)·`…GatherLights`, `RenderSceneTests`(표지 읽기). self-test(Dim 8, 광원 여섯 — 볼륨 밖 point는 항목 없음, 세 변형 batch 켬·끔·rect 근사): lerp가 정확히 1인 inner voxel·0인 outer voxel 중심 모두 = CPU 참조(허용 오차 = dispatch 기여 절대값 합 × 4 × 10⁻³ + 10⁻⁶), 지역 광원이 볼륨을 바꿈, dispatch 수. 장면 IM은 7칸 간격 voxel 중심(첫 view — directional 하나).
+
+- **리뷰 반영(개정 562 — 위 규칙을 고치는 것).** 리뷰 S1·S2 없음.
+  - **pass 합치기(이름 있는 차이 — 비용).** 같은 cascade의 이어진 dispatch(batch 묶음·따로 광원)는 GPU pass 하나로 합친다. UE는 따로 광원을 광원 PS의 경계 사각형 가산 blend로 제자리에 넣지만 Rocks는 읽고-더해-새로 쓰기라 따로 광원마다 Dim³ pass와 새 텍스처 쌍(Dim 64에서 4 MB — GLES는 aliasing 없음)이 든다(`.batch` 끔·TLV3a 그림자 광원은 모두 따로다). CS가 항목 종류를 가리지 않아 더하는 값은 같고 half 반올림 횟수만 준다. CPU dispatch 목록(UE pass 단위 — 단위 시험)은 그대로다. 출력은 cascade마다 쌍 하나다.
+  - **설정 범위.** `ClampTranslucencyLightingVolumeSettings`(CVar 범위 — Dim [4, 256], 거리·반경 [0, 10⁹], FOV [0, 89], NaN은 하한)로 `Renderer`가 desc 값을 자르고 바뀌면 Warning을 남긴다(desc 값은 CVar 범위를 거치지 않는다 — 범위 밖 Dim은 매 Deferred 프레임 clear 실패였다). 이름 있는 의존: 호스트(`ScreenRenderer` 등)는 아직 desc를 CVar로 채우지 않아 기본값이다(VF·VC·HV 설정과 같은 자리 — 호스트 설정 연결 단계가 채운다).
+  - **시험.** self-test 절대 허용 오차 = (dispatch 수 + 1) × 2⁻¹⁴(half 최소 정규값 — 비정규 값을 0으로 버리는 backend), rect 광원 위치는 voxel 중심을 비킨다((103, 97, −104) — 광원이 voxel 중심이면 UE 식 그대로 방향 0 ÷ 0). 단위 `…GatherLights`는 경계 구를 손값으로 대조, `…ClampSettings` 더함.
 
 ### 52.7 TLV3a 구현 규칙(개정 561 — UE `ShadowRendering.cpp:2406–2465`·`:1919–1953`, `TranslucentLighting.cpp:1584–1690`·`:1942–2061`, `VolumeLighting.cpp:59–167`, `TranslucentLightInjectionShaders.usf:166–305`, `VolumeLightingCommon.ush`, `VolumeLightingCommonSampling.ush:39–150`, `ShadowProjectionCommon.ush:151–254`, `LightDataUniforms.ush:9–59`, `LightRendering.cpp:733`, `DirectionalLightComponent.cpp:108–160`·`:399`·`:928–995`).
 
@@ -125,6 +130,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 562 | 2026-12-21 | TLV2 리뷰 반영(52.6절 끝): 같은 cascade의 이어진 dispatch를 pass 하나로 합침(이름 있는 차이 — 비용), desc 설정 범위 자르기·Warning(호스트 CVar 연결은 이름 있는 의존), self-test 허용 오차·rect 위치, 시험 손값. |
 | 561 | 2026-12-21 | TLV3을 TLV3a(그림자 map)·TLV3b(light function·구름·이종 볼륨 그림자)로 나눔(52.3절). TLV3a 구현 규칙(52.7절): 그림자 광원(배치 view — batch 밖), directional 단마다 항목·단 clip·masking, 2D 경로(directional·spot — UE `bSpotLight`, 거리 fade 없음)·cube 경로(2×2 bilinear 비교), CSM 끔 CVar, rect 근사 그림자(이름 있는 차이), VSM·정적·거리장 그림자 부재, CPU 참조·시험. |
 | 560 | 2026-12-21 | TLV1 리뷰 반영(52.5절 끝): 설정은 `RendererDesc`(렌더 lane CVar 읽기 Fatal 고침), Dim 상한 256·FOV 상한 89°(이름 있는 차이), history 갱신 조건(이름 있는 의존 — TLV4·TLV5), `DirectLighting` 끔은 clear 볼륨(52.4절), SH 경로 정정, 시험 더함. TLV2 구현 결정(52.6절 끝): 후보 모으기·voxel 범위 공개 함수, 주입 입력(광원 데이터만)·slot 표, 자리, rect 근사 상수, 시험. |
 | 559 | 2026-12-21 | TLV2 구현 규칙(52.6절): 범위 정리(IES·채널 없음, simple light·픽셀 transmittance 없음 — 이름 있는 의존), 광원 표지 `affectTranslucentLighting`, view 후보·주입 항목(UE 광원 voxel 범위·batch 묶음), 주입 CS(읽고-더해-새로 쓰기, 광원 PS도 같은 CS 항목 하나), rect 근사, CVar 둘, CPU 참조·시험. 개정 절을 52.12로 옮김(TLV 단계 절 52.5–52.11). |

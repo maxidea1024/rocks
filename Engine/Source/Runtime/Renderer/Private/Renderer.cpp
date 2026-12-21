@@ -66,6 +66,14 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
                      desc.reflectionCaptureResolution, reflectionCaptureResolution_);
     }
 
+    // desc 값은 CVar 범위를 거치지 않는다(52.6절 개정 562 — 범위 밖 Dim은 매 프레임 clear 실패다).
+    if (ClampTranslucencyLightingVolumeSettings(translucencyLightingVolume_)) {
+        Log::Warning(LogRenderer,
+                     "Translucency lighting volume settings are outside the CVar ranges; they are "
+                     "clamped (dim {Dim})",
+                     translucencyLightingVolume_.dim);
+    }
+
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
         desc.frameSlots > MaxFrameSlots || desc.gpuSceneCapacity == 0 ||
         desc.maxInstanceIndices == 0) {

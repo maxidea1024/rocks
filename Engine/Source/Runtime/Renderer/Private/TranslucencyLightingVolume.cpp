@@ -38,7 +38,34 @@ double TranslucencyVolumeDot(const Vec4d& a, const Vec4d& b) noexcept {
     return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
 }
 
+// value를 [low, high]로 자른다(NaN은 low). 바뀌면 changed를 켠다.
+void TranslucencyVolumeClampSetting(float& value, float low, float high, bool& changed) noexcept {
+    const float clamped = !(value >= low) ? low : (value > high ? high : value);
+    changed = changed || clamped != value || value != value;
+    value = clamped;
+}
+
 } // namespace
+
+bool ClampTranslucencyLightingVolumeSettings(
+    TranslucencyLightingVolumeSettings& settings) noexcept {
+    bool changed = false;
+    const int32 dim = math::Max(math::Min(settings.dim, TranslucencyLightingVolumeMaxDim),
+                                TranslucencyLightingVolumeMinDim);
+    changed = dim != settings.dim;
+    settings.dim = dim;
+    TranslucencyVolumeClampSetting(settings.innerDistance, 0.0f,
+                                   TranslucencyLightingVolumeMaxDistance, changed);
+    TranslucencyVolumeClampSetting(settings.outerDistance, 0.0f,
+                                   TranslucencyLightingVolumeMaxDistance, changed);
+    TranslucencyVolumeClampSetting(settings.minFov, 0.0f, TranslucencyLightingVolumeMaxFov,
+                                   changed);
+    TranslucencyVolumeClampSetting(settings.fovSnapFactor, 0.0f, TranslucencyLightingVolumeMaxFov,
+                                   changed);
+    TranslucencyVolumeClampSetting(settings.positionOffsetRadius, 0.0f,
+                                   TranslucencyLightingVolumeMaxDistance, changed);
+    return changed;
+}
 
 void ComputeTranslucencyLightingVolumeBounds(const RenderView& view,
                                              const TranslucencyLightingVolumeSettings& settings,
