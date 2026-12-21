@@ -288,19 +288,24 @@ TEST(WorldIntegration_RenderSceneVisualizerPickIds) {
     rig.connection->Commit(true);
     CHECK(FoundVisualizer(scene, 10, 1, arrow.Value()));
     CHECK(FoundVisualizer(scene, 10, 2, frustum.Value()));
-    // 숨은 칸도 표에는 있다(그 칸 요소가 없어 결과에 오지 않는다).
-    CHECK(FoundVisualizer(scene, 10, 3, box.Value()));
+    // 요소를 내지 않은 칸(숨은 box)은 표에 없다 — 표는 빌드가 id를 매긴 칸만이다.
+    CHECK(!scene.FindVisualizerComponent(10, 3).HasValue());
     CHECK(!scene.FindVisualizerComponent(10, 0).HasValue());
     CHECK(!scene.FindVisualizerComponent(10, 4).HasValue());
     CHECK(!scene.FindVisualizerComponent(11, 1).HasValue());
     CHECK(!scene.FindVisualizerComponent(0, 1).HasValue());
 
-    // 지운 칸은 다음 표에서 비고, 앞 프레임 표는 그대로다.
+    // 지운 칸은 다음 표에서 비고, 앞 프레임 표는 그대로다. 빌드 뒤·표 찍기 전에 새 컴포넌트가
+    // 그 칸을 다시 써도 표는 빌드 때의 것이다(id 1은 이 프레임에 아무 요소도 가리키지 않았다).
     REQUIRE(world.DestroyComponent(arrow.Value()));
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].simpleElements.Size() == 1);
     CHECK(frame.packets[0].simpleElements[0].triangles.IsEmpty());
     CHECK(frame.packets[0].simpleElements[0].lines[0].hitProxy == 2);
+    auto reused = world.AddComponent<ArrowComponent>(actor.Value());
+    REQUIRE(reused);
+    REQUIRE(world.With<ArrowComponent>(
+        reused.Value(), [](ArrowComponent& value) noexcept { value.SetHiddenInGame(false); }));
     REQUIRE(scene.NoteEditorPickFrame(11));
     rig.connection->Commit(true);
     CHECK(!scene.FindVisualizerComponent(11, 1).HasValue());

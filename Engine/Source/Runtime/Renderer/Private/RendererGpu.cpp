@@ -2702,6 +2702,8 @@ void RendererGpu::PostEditorPickReadbacks(RenderLane& lane, bool executed,
 
     editorPickResults_.Clear();
     // 결과가 없는 요청은 CPU 거부 결과다(49.4절 — 요청마다 결과 하나, 호스트가 기다리지 않게).
+    // 프레임 번호는 GPU 결과와 같은 이번 적용 프레임이다.
+    const uint64 frame = renderer_ != nullptr ? renderer_->FrameNumber() : 0;
     for (const RendererFramePacket& packet : packets) {
         for (const EditorPickRequest& request : packet.editorPicks) {
             bool answered = false;
@@ -2713,7 +2715,7 @@ void RendererGpu::PostEditorPickReadbacks(RenderLane& lane, bool executed,
                 continue;
             }
 
-            if (auto posted = PostRejectedEditorPick(lane, *allocator_, request); !posted) {
+            if (auto posted = PostRejectedEditorPick(lane, *allocator_, request, frame); !posted) {
                 Log::Error(LogRenderer,
                            "Editor pick request {Request} could not get a rejected result: "
                            "{Error}",

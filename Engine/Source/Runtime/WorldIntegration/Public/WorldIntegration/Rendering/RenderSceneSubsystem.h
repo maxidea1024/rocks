@@ -127,9 +127,11 @@ public:
     // 컴포넌트(화살표·frustum·shape·billboard)의 단순 요소는 hitProxy = 시각화 칸 + 1이다
     // (BuildSimpleElements — 칸 + 1이 EditorPickMaxElementProxies를 넘는 칸은 0, Warning 한 번).
     // 호스트가 picking 요청을 실은 packet의 프레임 번호(FrameTicket::FrameNumber)로 이 함수를
-    // 부르면 칸 → 컴포넌트 표를 고리(VisualizerPickFrameCount칸 — 차면 가장 오래된 것을 버린다)에
-    // 남긴다. BuildFrame과 같은 프레임(다음 BuildFrame 전)에 부른다. 오류: 프레임 0
-    // InvalidArgument, 표 할당 실패(그 프레임 결과의 요소는 찾지 못한다 — 호출자가 Warning).
+    // 부르면 마지막 BuildFrame이 id를 매긴 때의 칸 → 컴포넌트 표(요소를 낸 칸만)를
+    // 고리(VisualizerPickFrameCount칸 — 차면 가장 오래된 것을 버린다)에 남긴다. 그 packet의
+    // BuildFrame 뒤, 다음 BuildFrame 전에 부른다(사이에 World가 바뀌어도 표는 빌드 때 것이다).
+    // 오류: 프레임 0 InvalidArgument, 표 할당 실패(그 프레임 결과의 요소는 찾지 못한다 — 호출자가
+    // Warning).
     //
     // 사용 예(Strata 클릭 — BuildFrame 뒤 packet.editorPicks를 실은 프레임):
     //   scene->NoteEditorPickFrame(frame.FrameNumber());
@@ -536,6 +538,10 @@ private:
     };
 
     Array<VisualizerPickFrame> visualizerPickFrames_;
+    // 마지막 BuildVisualizerElements가 id를 매긴 때의 칸 → 컴포넌트다(요소를 낸 칸만 — 아니면
+    // null). NoteEditorPickFrame은 이것을 찍는다: 빌드 뒤 World가 바뀌어 칸이 다시 쓰여도 그
+    // 프레임의 id는 빌드 때 컴포넌트를 가리킨다.
+    Array<ObjectHandle> visualizerBuiltComponents_;
     uint32 visualizerPickNext_ = 0;
     bool visualizerIdLimitReported_ = false;
     // Billboard sprite 텍스처 사용을 원하는 asset에 맞춘다(연결 UseTexture·UnuseTexture — 실패는

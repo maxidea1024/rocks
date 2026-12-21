@@ -29,7 +29,7 @@ inline IntVec2 EditorPickOutputSize(const RenderView& view) noexcept {
 // 결과 항목 용량이다: 점은 영역 픽셀 수, 사각형은 min(영역 픽셀 수, GPU Scene 행 수 + 편집 요소 id
 // 최대)(중복 없는 행·요소 집합이라 넘치지 않는다 — 49.8절 SP-RN2c 가상 행), 거부는 0이다.
 inline uint32 EditorPickCapacity(const EditorPickPlan& plan, uint32 gpuRows,
-                                 uint32 elementIds = 0) noexcept {
+                                 uint32 elementIds) noexcept {
     if (plan.status != EditorPickStatus::Ok) {
         return 0;
     }

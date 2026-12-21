@@ -88,7 +88,8 @@ struct EditorPickResult {
     ViewId view;
     EditorPickKind kind = EditorPickKind::Point;
     EditorPickStatus status = EditorPickStatus::Ok;
-    // 판정한 packet의 프레임 번호다(RendererFramePacket::frame — 요소 id는 그 packet 기준이다).
+    // 판정한 packet의 lane 프레임 번호다(FrameTicket::FrameNumber — 렌더러 ApplyFrame의
+    // frameNumber, 거부 결과도 같다). 요소 id는 그 packet 기준이다.
     uint64 frame = 0;
     // 자른 영역의 왼쪽 위와 크기다(출력 사각형 기준).
     IntVec2 origin;
@@ -100,7 +101,8 @@ struct EditorPickResult {
     // 편집 요소 hit proxy id(1–EditorPickMaxElementProxies — 49.8절)다. Point: instances와 같은 칸
     // 수의 지도(0 = 빈 칸이거나 인스턴스 칸, 비면 요소 없음), Rect: 중복 없는 집합이다.
     Array<uint32> elements;
-    // Point: 점 픽셀에 인스턴스가 있었는가와 그 장면 깊이(view 거리 cm — UE SceneDepth)다.
+    // Point: 점 픽셀에 hit proxy 값이 있었는가(인스턴스·요소 — 해석하지 못한 값도 참이다)와 그
+    // 픽셀의 hit proxy 깊이(view 거리 cm — UE SceneDepth, 요소면 요소 깊이)다.
     bool depthValid = false;
     float sceneDepth = 0.0f;
 };

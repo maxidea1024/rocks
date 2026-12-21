@@ -1,9 +1,13 @@
 #include <RenderData/EditorPicking.h>
 
 #include <Platform/Memory.h>
+#include <RenderData/RenderIdAllocator.h>
 #include <Shared/EditorPickLayout.h>
 
 namespace rocks::render {
+
+static_assert(RenderIdAllocator::DefaultMaxGeneration < EditorPickElementGenerationValue,
+              "render instance generations never reach the editor pick element marker");
 
 namespace {
 

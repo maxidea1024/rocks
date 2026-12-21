@@ -490,8 +490,16 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
     visualizerLines_.Clear();
     visualizerTriangles_.Clear();
     visualizerSprites_.Clear();
+    visualizerBuiltComponents_.Clear();
     if (world_ == nullptr) {
         return Result<void>::Success();
+    }
+
+    const usize pickable = visualizers_.Size() < render::EditorPickMaxElementProxies
+                               ? visualizers_.Size()
+                               : render::EditorPickMaxElementProxies;
+    if (auto resized = visualizerBuiltComponents_.TryResize(pickable); !resized) {
+        return resized;
     }
 
     Result<void> result = Result<void>::Success();
@@ -586,6 +594,10 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
             }
         }
 
+        if (appended && id != 0) {
+            visualizerBuiltComponents_[slot] = visualizer.component;
+        }
+
         for (usize index = firstLine; index < visualizerLines_.Size(); ++index) {
             visualizerLines_[index].hitProxy = id;
         }
@@ -621,17 +633,15 @@ Result<void> RenderSceneSubsystem::NoteEditorPickFrame(uint64 frame) noexcept {
         visualizerPickNext_ = (visualizerPickNext_ + 1) % VisualizerPickFrameCount;
     }
 
+    // 마지막 빌드가 id를 매긴 때의 표를 찍는다(빌드 뒤 칸이 다시 쓰여도 id는 빌드 때 컴포넌트다).
     entry->frame = 0;
-    const usize count = visualizers_.Size() < render::EditorPickMaxElementProxies
-                            ? visualizers_.Size()
-                            : render::EditorPickMaxElementProxies;
+    const usize count = visualizerBuiltComponents_.Size();
     if (auto resized = entry->components.TryResize(count); !resized) {
         return resized;
     }
 
     for (usize index = 0; index < count; ++index) {
-        entry->components[index] =
-            visualizers_[index].live ? visualizers_[index].component : ObjectHandle{};
+        entry->components[index] = visualizerBuiltComponents_[index];
     }
 
     entry->frame = frame;

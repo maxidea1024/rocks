@@ -396,6 +396,12 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
                                       SimpleDepthMode::Test};
     const uint32 groups[3] = {world, foreground, foreground};
     for (uint32 step = 0; step < 3; ++step) {
+        // hit proxy pass는 UE 수집기 단순 요소처럼 Foreground도 깊이 시험만 한다
+        // (SceneHitProxyRendering.cpp:478–482 — 덮어 그리기는 view의 Top 요소만이다, 49.8절 2).
+        if (inputs.hitProxy && modes[step] == SimpleDepthMode::Always) {
+            continue;
+        }
+
         for (uint32 collection = 0; collection < RenderSimpleElementCollectionCount; ++collection) {
             if ((inputs.collectionMask & (1u << collection)) == 0) {
                 continue;

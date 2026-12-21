@@ -166,16 +166,16 @@ TEST(EditorPick_ResultHeightAndCapacity) {
     plan.status = EditorPickStatus::Ok;
     plan.request.kind = EditorPickKind::Point;
     plan.region.size = IntVec2(11, 11);
-    CHECK(render::EditorPickCapacity(plan, 3) == 121);
+    CHECK(render::EditorPickCapacity(plan, 3, 0) == 121);
     plan.request.kind = EditorPickKind::Rect;
     plan.region.size = IntVec2(100, 100);
-    CHECK(render::EditorPickCapacity(plan, 50) == 50);
-    CHECK(render::EditorPickCapacity(plan, 20000) == 10000);
+    CHECK(render::EditorPickCapacity(plan, 50, 0) == 50);
+    CHECK(render::EditorPickCapacity(plan, 20000, 0) == 10000);
     // 편집 요소 id(49.8절 SP-RN2c)는 가상 행으로 용량을 늘린다(픽셀 수 상한은 그대로).
     CHECK(render::EditorPickCapacity(plan, 50, 30) == 80);
     CHECK(render::EditorPickCapacity(plan, 9990, 30) == 10000);
     plan.status = EditorPickStatus::Rejected;
-    CHECK(render::EditorPickCapacity(plan, 50) == 0);
+    CHECK(render::EditorPickCapacity(plan, 50, 0) == 0);
 }
 
 // 쓰기 → 풀기 왕복이 모든 머리 값(64 bit 요청 번호, view, 종류·상태, 영역, 깊이)과 항목을 지킨다.

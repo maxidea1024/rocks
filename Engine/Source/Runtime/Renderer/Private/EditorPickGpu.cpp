@@ -119,11 +119,12 @@ ComputeGroupCount EditorPickGroups(uint32 count) noexcept {
 } // namespace
 
 Result<uint64> PostRejectedEditorPick(RenderLane& lane, Allocator& allocator,
-                                      const EditorPickRequest& request) noexcept {
+                                      const EditorPickRequest& request, uint64 frame) noexcept {
     EditorPickResult result(allocator);
     result.request = request.request;
     result.view = request.view;
     result.kind = request.kind;
+    result.frame = frame;
     result.status = EditorPickStatus::Rejected;
     Array<uint8> bytes(allocator);
     if (auto encoded = EncodeEditorPickResult(result, bytes); !encoded) {

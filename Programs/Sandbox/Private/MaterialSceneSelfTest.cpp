@@ -5765,8 +5765,9 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
 //   2 마스크 판(사분면 0이 구멍 — 너머는 3), 3 벽(엔진 기본 머티리얼 — 마스크 판·sprite 뒤),
 //   4 반투명 판, 5 그 뒤 상자(하위 선택).
 // - 요소(편집 수집): World 선 A(앞, hit proxy 1)·B(상자 0 뒤 — 가린 데는 인스턴스, hit proxy 1),
-//   Foreground 선 C(상자 0 뒤지만 위, hit proxy 2), World sprite(벽 앞, 오른쪽 반 masked, hit proxy
-//   3), World 선 D(hit proxy 0 — hit proxy에 없음).
+//   Foreground 선 C(hit proxy 2 — hit proxy pass는 UE 수집기처럼 Foreground도 깊이 시험이라
+//   상자 0이 가린 데는 인스턴스, 열린 데는 요소), World sprite(벽 앞, 오른쪽 반 masked, hit proxy
+//   3), World 선 D(벽 앞, hit proxy 0 — hit proxy에 없어 벽이 보인다).
 constexpr render::RenderSceneId EditorPickSceneId{41, 1, 0};
 constexpr uint64 EditorPickSceneExportFrame = FirstFrame + 1;
 constexpr uint32 EditorPickSceneViewCount = 2;
@@ -5797,24 +5798,27 @@ const Mat4d EditorPickSceneAway =
 constexpr uint32 EditorPickWireProxy = 1;
 constexpr uint32 EditorPickForegroundProxy = 2;
 constexpr uint32 EditorPickSpriteProxy = 3;
-// 선 끝점(world cm, 카메라 상대 offset — x 깊이)이다. B·C는 상자 0 화면 영역을 가로지른다.
+// 선 끝점(world cm, 카메라 상대 offset — x 깊이)이다. B·C는 상자 0 화면 영역을 가로지르고 화면 행
+// 가운데(B 100.5, C 103.5 — 초점 거리 128 px, 깊이 600)에 있다. D는 벽 앞(행 153.5)이다.
 const render::RenderSimpleLine EditorPickWorldLines[] = {
     {Vec3d(CameraX + 300.0, -120.0, 100.0), Vec3d(CameraX + 300.0, 120.0, 100.0),
      render::RenderSimpleColor(30, 220, 40), 0.0f, EditorPickWireProxy},
-    {Vec3d(CameraX + 600.0, -250.0, 131.0), Vec3d(CameraX + 600.0, -40.0, 131.0),
+    {Vec3d(CameraX + 600.0, -250.0, 128.90625), Vec3d(CameraX + 600.0, -40.0, 128.90625),
      render::RenderSimpleColor(30, 220, 40), 0.0f, EditorPickWireProxy},
-    {Vec3d(CameraX + 300.0, -120.0, -130.0), Vec3d(CameraX + 300.0, 120.0, -130.0),
+    {Vec3d(CameraX + 300.0, 5.0, -59.765625), Vec3d(CameraX + 300.0, 40.0, -59.765625),
      render::RenderSimpleColor(220, 30, 210), 0.0f, 0}};
 const render::RenderSimpleLine EditorPickForegroundLines[] = {
-    {Vec3d(CameraX + 600.0, -250.0, 113.0), Vec3d(CameraX + 600.0, -40.0, 113.0),
+    {Vec3d(CameraX + 600.0, -250.0, 114.84375), Vec3d(CameraX + 600.0, -40.0, 114.84375),
      render::RenderSimpleColor(240, 220, 20), 0.0f, EditorPickForegroundProxy}};
 const Vec3d EditorPickSpritePosition(CameraX + 300.0, 120.0, -40.0);
 // 선 A·B·C·D의 차례다(EditorPickWorldLines 0·1·2와 EditorPickForegroundLines 0).
 constexpr uint32 EditorPickLineFront = 0;
 constexpr uint32 EditorPickLineBehind = 1;
 constexpr uint32 EditorPickLineNoProxy = 2;
-// 선 B·C 위 표본 점의 world y(상자 0 가운데 열 — B는 거기서 가려진다)다.
+// 선 B·C 위 표본 점의 world y(상자 0 가운데 열 — B·C는 거기서 가려진다)와 C가 열린 곳(상자 0
+// 왼쪽)이다.
 constexpr double EditorPickLineSampleY = -120.0;
+constexpr double EditorPickForegroundOpenY = -230.0;
 // sprite 가운데에서 가로로 잰 표본 거리(픽셀 — 불투명 반·masked 반 안쪽)다.
 constexpr int32 EditorPickSpriteSampleX = 6;
 // 요소 둘레에서 지도 대조를 건너뛰는 폭(픽셀 — 1픽셀 선 래스터 여유)과 sprite 반 크기 여유다.
@@ -5828,6 +5832,7 @@ enum class EditorPickProbe : uint32 {
     LineFront,
     LineHidden,
     Foreground,
+    ForegroundHidden,
     SpriteOpaque,
     SpriteMasked,
     LineNoProxy,
@@ -5847,7 +5852,7 @@ constexpr int32 EditorPickFrontRectHalf = 3;
 // 출력 밖 점이다.
 constexpr IntVec2 EditorPickOutsidePoint(SceneSize + 44, 10);
 // readback 통지를 기다리는 횟수와 그 사이 쉼(ms)이다(fence 관찰 스레드가 통지를 게시한다).
-constexpr uint32 EditorPickWaitAttempts = 200;
+constexpr uint32 EditorPickWaitAttempts = 2000;
 constexpr uint32 EditorPickWaitMilliseconds = 5;
 // 장면 깊이 허용(상대·절대 cm)이다.
 constexpr double EditorPickDepthRelative = 0.01;
@@ -6258,6 +6263,9 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
                                     Vec3d(lineB.start.x, EditorPickLineSampleY, lineB.start.z)));
             const render::RenderSimpleLine& lineC = EditorPickForegroundLines[0];
             point(EditorPickProbe::Foreground,
+                  EditorPickPixelOf(
+                      view, Vec3d(lineC.start.x, EditorPickForegroundOpenY, lineC.start.z)));
+            point(EditorPickProbe::ForegroundHidden,
                   EditorPickPixelOf(view,
                                     Vec3d(lineC.start.x, EditorPickLineSampleY, lineC.start.z)));
             const IntVec2 spriteCenter = EditorPickPixelOf(view, EditorPickSpritePosition);
@@ -6594,15 +6602,18 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
               : "scene PK point pick hits translucent objects when selecting translucency is on");
     Check(centerElement(EditorPickProbe::LineFront, EditorPickWireProxy) &&
               centerInstance(EditorPickProbe::LineHidden, EditorPickSceneFront) &&
-              centerElement(EditorPickProbe::Foreground, EditorPickForegroundProxy),
-          "scene PK simple element lines pick their hit proxy id; World lines are occluded by "
-          "instances and Foreground lines are on top");
+              centerElement(EditorPickProbe::Foreground, EditorPickForegroundProxy) &&
+              centerInstance(EditorPickProbe::ForegroundHidden, EditorPickSceneFront),
+          "scene PK simple element lines pick their hit proxy id and are depth tested against "
+          "instances in both depth groups (UE collector hit proxies)");
     Check(centerElement(EditorPickProbe::SpriteOpaque, EditorPickSpriteProxy) &&
               centerInstance(EditorPickProbe::SpriteMasked,
                              referenceAt(EditorPickProbe::SpriteMasked)),
           "scene PK sprite picks its hit proxy id and its masked texels show what is behind");
-    Check(centerInstance(EditorPickProbe::LineNoProxy, referenceAt(EditorPickProbe::LineNoProxy)),
-          "scene PK simple elements without a hit proxy id are not pickable");
+    Check(referenceAt(EditorPickProbe::LineNoProxy) == EditorPickSceneWall &&
+              centerInstance(EditorPickProbe::LineNoProxy, EditorPickSceneWall),
+          "scene PK simple elements without a hit proxy id are not pickable (the wall behind "
+          "shows)");
 
     // 사각형: 전체는 CPU 참조의 확실한 인스턴스를 모두 담고 참조에 없는 것은 없다, 요소는 셋.
     bool required[EditorPickSceneInstanceCount] = {};
