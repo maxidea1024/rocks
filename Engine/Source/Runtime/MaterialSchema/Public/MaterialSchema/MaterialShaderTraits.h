@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 10;
+inline constexpr uint32 MaterialShaderTraitsVersion = 11;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -94,6 +94,12 @@ struct MaterialShaderTraits {
     // blend, 생성 정의 MATERIAL_CONTACT_SHADOWS, 버전 10). 렌더러는 반투명 pass에 장면
     // 깊이·GBuffer를 묶는다.
     bool contactShadows = false;
+    // 반투명 조명 방식이다(Renderer 52.12절 TLV6a — UE TranslucencyLightingMode, 생성 정의
+    // TRANSLUCENCY_LIGHTING_MODE, 버전 11). 반투명 blend ∧ Unlit 밖 모델을 내는 머티리얼만 그
+    // 값이고 다른 머티리얼은 SurfacePerPixelLighting(볼륨을 읽지 않음)이다. 렌더러는 Deferred
+    // view에서 볼륨 방식이면 반투명 pass의 볼륨 조명 퍼뮤테이션을 쓴다.
+    TranslucencyLightingMode translucencyLightingMode =
+        TranslucencyLightingMode::SurfacePerPixelLighting;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를
