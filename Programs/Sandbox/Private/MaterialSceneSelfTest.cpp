@@ -10988,6 +10988,363 @@ void RunTranslucencyVolumeMarkScene(
     close();
 }
 
+// 장면 TM 표지 소비(52.11절 TLV5b3 — UE GatherTranslucencyVolumeMarkedVoxels·USE_MARK_TEXTURE)다:
+// 장면 TM과 같은 배치에 그림자 없는 점 광원 하나(batch 항목)를 더해 설정 셋을 따로 렌더러로 한
+// 프레임씩 그리고(temporal 끔 — 같은 텍스처 두 번 export 금지), 볼륨 넷과 소비 표지를 통째로
+// 읽는다.
+// - A(표지 켬·blur 끔): 표지 voxel은 B와 bit까지 같고(같은 CS 식·같은 항목 순서) 표지 밖은 0이다.
+// - B(표지 끔·blur 끔): 모든 voxel에 batch 주입이다.
+// - C(표지 켬·blur 켬): 소비 표지 = dilate 표지(A 표지 ⊂ C 표지), 볼륨 = CPU 공간 필터(B 볼륨을 C
+//   표지 밖 0으로 둔 값) — C 표지 밖 0(half 허용 오차는 장면 TL과 같다).
+constexpr render::RenderSceneId TranslucencyVolumeMarkConsumeSceneId{45, 1, 0};
+constexpr uint32 TranslucencyVolumeMarkConsumeVolumes =
+    2 * render::TranslucencyLightingVolumeCascadeCount;
+
+// 점 광원이다: plane A 앞 위(카메라 상대 (180, −100, 60) cm), 반경 400 cm, 그림자 없음.
+render::RenderLightDesc TranslucencyVolumeMarkSceneLight() noexcept {
+    render::RenderLightDesc desc;
+    desc.position = Vec3d(CameraX + 180.0, -100.0, 60.0);
+    desc.attenuationRadius = 400.0;
+    desc.sourceRadius = 5.0f;
+    desc.color = Vec3d(40000.0, 30000.0, 20000.0);
+    return desc;
+}
+
+// 설정 하나의 readback이다. volume은 (cascade × 2 + ambient 0·directional 1) 순서로 Dim³ × RGBA
+// half, marks는 cascade 순서로 Dim³ 소비 표지(표지 끔이면 비었다)다.
+struct TranslucencyVolumeConsumeReadback {
+    explicit TranslucencyVolumeConsumeReadback(Allocator& allocator) noexcept
+        : volume(allocator), marks(allocator) {
+    }
+
+    Array<uint16> volume;
+    Array<uint32> marks;
+    bool ok = false;
+};
+
+void RenderTranslucencyVolumeConsumeScene(
+    graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+    const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& cube,
+    const MaterialMesh& plane, Array<render::RenderHandle>& removals, bool marks, bool blur,
+    TranslucencyVolumeConsumeReadback& out) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.translucencyLightingVolume.dim = TranslucencyVolumeMarkSceneDim;
+    desc.translucencyLightingVolume.innerDistance = TranslucencyVolumeMarkSceneInnerDistance;
+    desc.translucencyLightingVolume.outerDistance = TranslucencyVolumeMarkSceneOuterDistance;
+    desc.translucencyLightingVolume.markVoxels = marks;
+    desc.translucencyLightingVolume.blur = blur;
+    desc.translucencyLightingVolume.temporal = false;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TM consume renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    const render::RenderMaterialId translucentMaterial = MaterialIdOf(TestMaterial::Translucent);
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    const Mat4d* const placements[] = {&TranslucencyVolumeMarkVisiblePlane,
+                                       &TranslucencyVolumeMarkOccluder,
+                                       &TranslucencyVolumeMarkHiddenPlane};
+    render::RenderInstanceAdd instances[3];
+    for (uint32 index = 0; index < 3; ++index) {
+        const bool occluder = index == 1;
+        instances[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instances[index].desc.mesh = meshAdds[occluder ? 0 : 1].id;
+        instances[index].desc.localToWorld = *placements[index];
+        instances[index].desc.actorWorldPosition = placements[index]->GetTranslation();
+        instances[index].desc.flags = render::RenderInstanceVisible;
+        instances[index].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(occluder ? &litMaterial : &translucentMaterial, 1);
+    }
+
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       TranslucencyVolumeMarkSceneLight()};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(TranslucencyVolumeMarkSceneSize, TranslucencyVolumeMarkSceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.renderPath = render::RenderPath::Deferred;
+    render::RendererFramePacket packet;
+    packet.scene = TranslucencyVolumeMarkConsumeSceneId;
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 3);
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+
+    const uint64 frame = FirstFrame + 1;
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = frame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle volumeExports[TranslucencyVolumeMarkConsumeVolumes];
+    render::RenderHandle markExports[render::TranslucencyLightingVolumeCascadeCount];
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+             gpu.UploadScene(device, handles, TranslucencyVolumeMarkConsumeSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, TranslucencyVolumeMarkConsumeSceneId,
+                                outputs, frameRetired)
+                 .IsOk() &&
+             outputs.Size() == 1 && !outputs[0].translucencyLightingVolume.ambient[0].IsNull() &&
+             (!marks || (!outputs[0].translucencyVolumeMarkUsed[0].IsNull() &&
+                         !outputs[0].translucencyVolumeMarkUsed[1].IsNull()));
+        Check(ok, "scene TM consume applies, uploads and adds the scene passes with a volume and "
+                  "the consumed marks");
+        for (uint32 cascade = 0; ok && cascade < render::TranslucencyLightingVolumeCascadeCount;
+             ++cascade) {
+            const render::TranslucencyLightingVolumeTextures& volume =
+                outputs[0].translucencyLightingVolume;
+            auto ambient = graph.ExportTexture(volume.ambient[cascade]);
+            auto directional = graph.ExportTexture(volume.directional[cascade]);
+            ok = ambient.IsOk() && directional.IsOk();
+            volumeExports[cascade * 2] = ambient ? ambient.Value() : render::RenderHandle{};
+            volumeExports[cascade * 2 + 1] =
+                directional ? directional.Value() : render::RenderHandle{};
+            if (ok && marks) {
+                auto mark = graph.ExportTexture(outputs[0].translucencyVolumeMarkUsed[cascade]);
+                ok = mark.IsOk();
+                markExports[cascade] = mark ? mark.Value() : render::RenderHandle{};
+            }
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene TM consume graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene TM consume frame");
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                 TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
+    bool read =
+        ok && out.volume.TryResize(VoxelCount * 4 * TranslucencyVolumeMarkConsumeVolumes).IsOk() &&
+        out.marks.TryResize(marks ? VoxelCount * render::TranslucencyLightingVolumeCascadeCount : 0)
+            .IsOk();
+    for (uint32 index = 0; read && index < TranslucencyVolumeMarkConsumeVolumes; ++index) {
+        auto texture = handles.Texture(volumeExports[index]);
+        read = texture &&
+               device
+                   .ReadTexture(texture.Value(), 0, 0,
+                                Span<uint8>(reinterpret_cast<uint8*>(out.volume.Data() +
+                                                                     index * VoxelCount * 4),
+                                            VoxelCount * 4 * sizeof(uint16)))
+                   .IsOk();
+    }
+
+    for (uint32 cascade = 0;
+         read && marks && cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        auto texture = handles.Texture(markExports[cascade]);
+        read = texture && device
+                              .ReadTexture(texture.Value(), 0, 0,
+                                           Span<uint8>(reinterpret_cast<uint8*>(
+                                                           out.marks.Data() + cascade * VoxelCount),
+                                                       VoxelCount * sizeof(uint32)))
+                              .IsOk();
+    }
+
+    Check(!ok || read, "scene TM consume volumes and marks read back");
+    out.ok = ok && read;
+    for (const render::RenderHandle handle : volumeExports) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : markExports) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+void RunTranslucencyVolumeMarkConsumeScenes(
+    graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+    const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& cube,
+    const MaterialMesh& plane, Array<render::RenderHandle>& removals) noexcept {
+    if (!render::TranslucencyLightingVolumeSupported(device) ||
+        !render::TranslucencyVolumeMarkSupported(device)) {
+        printf("    scene TM consume: pixel shader storage writes are not supported; skipped\n");
+        return;
+    }
+
+    TranslucencyVolumeConsumeReadback marked(allocator);
+    TranslucencyVolumeConsumeReadback unmarked(allocator);
+    TranslucencyVolumeConsumeReadback blurred(allocator);
+    RenderTranslucencyVolumeConsumeScene(device, allocator, handles, engineShaders, projectShaders,
+                                         slots, content, cube, plane, removals, true, false,
+                                         marked);
+    RenderTranslucencyVolumeConsumeScene(device, allocator, handles, engineShaders, projectShaders,
+                                         slots, content, cube, plane, removals, false, false,
+                                         unmarked);
+    RenderTranslucencyVolumeConsumeScene(device, allocator, handles, engineShaders, projectShaders,
+                                         slots, content, cube, plane, removals, true, true,
+                                         blurred);
+    if (!marked.ok || !unmarked.ok || !blurred.ok) {
+        return;
+    }
+
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                 TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
+    constexpr int32 Dim = TranslucencyVolumeMarkSceneDim;
+    const auto half = [](uint16 bits) noexcept {
+        return static_cast<double>(platform::PlatformMath::HalfToFloat(bits));
+    };
+    // A = B(표지 voxel), A = 0(표지 밖). 표지 voxel·표지 밖 voxel 모두에 빛이 닿는가(B)도 센다.
+    uint32 markedCount = 0;
+    uint32 markedLit = 0;
+    uint32 unmarkedLit = 0;
+    uint32 badMarked = 0;
+    uint32 dilatedCount = 0;
+    uint32 notDilated = 0;
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        for (usize voxel = 0; voxel < VoxelCount; ++voxel) {
+            const bool on = marked.marks[cascade * VoxelCount + voxel] != 0;
+            const bool dilated = blurred.marks[cascade * VoxelCount + voxel] != 0;
+            markedCount += on ? 1u : 0u;
+            dilatedCount += dilated ? 1u : 0u;
+            notDilated += on && !dilated ? 1u : 0u;
+            bool lit = false;
+            bool bad = false;
+            for (uint32 kind = 0; kind < 2; ++kind) {
+                const usize base = ((cascade * 2 + kind) * VoxelCount + voxel) * 4;
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    const uint16 a = marked.volume[base + channel];
+                    const uint16 b = unmarked.volume[base + channel];
+                    lit = lit || half(b) != 0.0;
+                    bad = bad || (on ? a != b : half(a) != 0.0);
+                }
+            }
+
+            markedLit += on && lit ? 1u : 0u;
+            unmarkedLit += !on && lit ? 1u : 0u;
+            badMarked += bad ? 1u : 0u;
+        }
+    }
+
+    // C = CPU 공간 필터(B 볼륨을 C 표지 밖 0으로 둔 값), C 표지 밖 0이다.
+    Array<Vec4d> source(allocator);
+    Check(source.TryResize(VoxelCount).IsOk(), "scene TM consume CPU filter source fits");
+    uint32 badBlurred = 0;
+    uint32 printed = 0;
+    for (uint32 volume = 0; volume < TranslucencyVolumeMarkConsumeVolumes && !source.IsEmpty();
+         ++volume) {
+        const uint32 cascade = volume / 2;
+        const uint32* marks = blurred.marks.Data() + cascade * VoxelCount;
+        const uint16* original = unmarked.volume.Data() + volume * VoxelCount * 4;
+        const uint16* result = blurred.volume.Data() + volume * VoxelCount * 4;
+        for (usize voxel = 0; voxel < VoxelCount; ++voxel) {
+            const uint16* texel = original + voxel * 4;
+            source[voxel] = marks[voxel] != 0 ? Vec4d(half(texel[0]), half(texel[1]),
+                                                      half(texel[2]), half(texel[3]))
+                                              : Vec4d(0.0, 0.0, 0.0, 0.0);
+        }
+
+        for (int32 z = 0; z < Dim; ++z) {
+            for (int32 y = 0; y < Dim; ++y) {
+                for (int32 x = 0; x < Dim; ++x) {
+                    const usize voxel = static_cast<usize>(x + Dim * (y + Dim * z));
+                    const Vec4d filtered = marks[voxel] != 0
+                                               ? render::TranslucencyVolumeSpatialFilterVoxel(
+                                                     source.View(), Dim, IntVec3(x, y, z))
+                                               : Vec4d(0.0, 0.0, 0.0, 0.0);
+                    const double expected[4] = {TranslucencyVolumeSceneHalf(filtered.x),
+                                                TranslucencyVolumeSceneHalf(filtered.y),
+                                                TranslucencyVolumeSceneHalf(filtered.z),
+                                                TranslucencyVolumeSceneHalf(filtered.w)};
+                    bool bad = false;
+                    for (uint32 channel = 0; channel < 4; ++channel) {
+                        const double value = half(result[voxel * 4 + channel]);
+                        const double difference = math::Abs(value - expected[channel]);
+                        bad = bad ||
+                              (marks[voxel] == 0
+                                   ? value != 0.0
+                                   : difference > TranslucencyVolumeSceneAbsoluteTolerance +
+                                                      TranslucencyVolumeSceneRelativeTolerance *
+                                                          math::Abs(expected[channel]));
+                    }
+
+                    if (bad && printed < TranslucencyVolumeScenePrintedMismatches) {
+                        ++printed;
+                        printf("    scene TM C volume %u voxel (%d, %d, %d): mark %u, (%.6g, %.6g, "
+                               "%.6g, %.6g) CPU (%.6g, %.6g, %.6g, %.6g)\n",
+                               volume, x, y, z, marks[voxel], half(result[voxel * 4]),
+                               half(result[voxel * 4 + 1]), half(result[voxel * 4 + 2]),
+                               half(result[voxel * 4 + 3]), expected[0], expected[1], expected[2],
+                               expected[3]);
+                    }
+
+                    badBlurred += bad ? 1u : 0u;
+                }
+            }
+        }
+    }
+
+    printf("    scene TM consume: A %u marked voxels (%u lit), %u lit voxels outside the marks, "
+           "C %u dilated marks, %u A/B mismatches, %u C mismatches\n",
+           markedCount, markedLit, unmarkedLit, dilatedCount, badMarked, badBlurred);
+    Check(markedLit > 0 && unmarkedLit > 0,
+          "scene TM consume lights marked and unmarked voxels (the marks restrict the batch)");
+    Check(badMarked == 0, "scene TM A (marks, no blur) equals B on the marked voxels and is zero "
+                          "outside the marks");
+    Check(notDilated == 0 && dilatedCount > markedCount,
+          "scene TM C consumes the dilated marks (a superset of the marks of A)");
+    Check(badBlurred == 0, "scene TM C (marks, blur) equals the CPU spatial filter of B inside the "
+                           "dilated marks and is zero outside");
+}
+
 // 장면 VO(보기 모드 재정의 — 42.5b절 RN6b)다: 안개·sky·반사 capture 없이 directional 광원 하나 아래
 // 상자 둘(M_LitConstant, M_LitOccluded — 발광 없는 DefaultLit)을 view 여섯(Lit·Detail Lighting
 // 둘·Lighting Only·Reflections 둘)으로 그리고 둘째 프레임 표시 텍스처를 읽는다.
@@ -21323,12 +21680,17 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                               illuminanceRun.gbufferDPresent == !illuminancePrepass[run],
                           "scene IM runs bind GBuffer D only for the clear coat box");
                 }
+
                 // 장면 TL(반투명 조명 볼륨 temporal·ambient cubemap — 52.10절 TLV5a).
                 RunTranslucencyVolumeTemporalScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals);
                 // 장면 TM(반투명 조명 볼륨 voxel 표지 — 52.11절 TLV5b2).
                 RunTranslucencyVolumeMarkScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
+                // 장면 TM 표지 소비(52.11절 TLV5b3 — 설정 A·B·C 볼륨 대조).
+                RunTranslucencyVolumeMarkConsumeScenes(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
                 // 장면 PR(Project 집합 교체 — MaterialSystem 11.6절 MDS-3 세부).

@@ -178,12 +178,60 @@ render::TranslucencyLightingVolumeTemporalSpace TemporalSpace() noexcept {
     return space;
 }
 
+// temporal 표지 갈래(52.11절 TLV5b3) 시험의 표지다(KnownDim³, cascade 0·1): 이번 표지는 (x + y + z
+// + cascade) mod 4 ≠ 0, 직전 표지는 (x + 2y + z + cascade) mod 3 ≠ 0인 voxel이 255다(둘 다 0과
+// 255가 섞인다).
+constexpr usize KnownMarkVoxels = static_cast<usize>(KnownDim) * KnownDim * KnownDim;
+
+bool KnownTemporalMarked(bool history, uint32 cascade, const IntVec3& coord) noexcept {
+    const int32 offset = static_cast<int32>(cascade);
+    return history ? (coord.x + 2 * coord.y + coord.z + offset) % 3 != 0
+                   : (coord.x + coord.y + coord.z + offset) % 4 != 0;
+}
+
+// 표지(cascade 순서로 KnownDim³ — UploadKnownMarks 배치)를 채운다.
+void FillKnownTemporalMarks(
+    bool history,
+    uint32 (&marks)[KnownMarkVoxels * render::TranslucencyLightingVolumeCascadeCount]) noexcept {
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        for (int32 z = 0; z < KnownDim; ++z) {
+            for (int32 y = 0; y < KnownDim; ++y) {
+                for (int32 x = 0; x < KnownDim; ++x) {
+                    marks[cascade * KnownMarkVoxels +
+                          static_cast<usize>(x + KnownDim * (y + KnownDim * z))] =
+                        KnownTemporalMarked(history, cascade, IntVec3(x, y, z))
+                            ? render::TranslucencyVolumeMarkValue
+                            : 0u;
+                }
+            }
+        }
+    }
+}
+
+// temporal 표지 갈래 종류다: 표지 없음(52.10절 TLV5a), 이번 표지만(직전 표지 없음 — UE
+// HasMarkHistory 0이라 history는 그대로 쓴다), 이번·직전 표지.
+enum class TemporalMarks : uint8 {
+    None,
+    Current,
+    CurrentAndHistory
+};
+
 // temporal 뒤 texel이다: half로 올린 이번·history 값을 CPU 재투영 탭으로 섞고 다시 half로 올린다
-// (cascade = 볼륨 번호 % 2).
-Vec4d TemporalKnownTexel(uint32 volume, int32 x, int32 y, int32 z) noexcept {
+// (cascade = 볼륨 번호 % 2). 표지가 있으면 이번 표지 0 voxel은 0이고, 직전 표지가 있으면 자른
+// history 좌표의 직전 표지가 0일 때 history를 쓰지 않는다(alpha 0 — 52.11절 TLV5b3).
+Vec4d TemporalKnownTexel(uint32 volume, int32 x, int32 y, int32 z,
+                         TemporalMarks marks = TemporalMarks::None) noexcept {
+    const uint32 cascade = volume % render::TranslucencyLightingVolumeCascadeCount;
+    if (marks != TemporalMarks::None && !KnownTemporalMarked(false, cascade, IntVec3(x, y, z))) {
+        return Vec4d(0.0, 0.0, 0.0, 0.0);
+    }
+
     const render::TranslucencyVolumeTemporalTap tap = render::TranslucencyVolumeTemporalReproject(
-        TemporalSpace(), volume % render::TranslucencyLightingVolumeCascadeCount, IntVec3(x, y, z),
-        KnownDim);
+        TemporalSpace(), cascade, IntVec3(x, y, z), KnownDim);
+    const double blend = marks == TemporalMarks::CurrentAndHistory &&
+                                 !KnownTemporalMarked(true, cascade, tap.historyCoord)
+                             ? 0.0
+                             : tap.blend;
     const Vec4d current = KnownTexel(volume, x, y, z);
     const Vec4d history =
         HistoryTexel(volume, tap.historyCoord.x, tap.historyCoord.y, tap.historyCoord.z);
@@ -191,17 +239,20 @@ Vec4d TemporalKnownTexel(uint32 volume, int32 x, int32 y, int32 z) noexcept {
     for (uint32 channel = 0; channel < 4; ++channel) {
         const double a = Quantized(Component(current, channel));
         const double b = Quantized(Component(history, channel));
-        blended[channel] = Quantized(a + (b - a) * tap.blend);
+        blended[channel] = Quantized(a + (b - a) * blend);
     }
 
     return Vec4d(blended[0], blended[1], blended[2], blended[3]);
 }
 
-// 표본 대조가 읽는 볼륨 texel 종류다(알려진 값·blur 뒤·temporal 뒤).
+// 표본 대조가 읽는 볼륨 texel 종류다(알려진 값·blur 뒤·temporal 뒤·표지 갈래 temporal 뒤 — 이번
+// 표지만, 이번·직전 표지).
 enum class KnownTexels : uint8 {
     Plain,
     Filtered,
-    Temporal
+    Temporal,
+    TemporalMarked,
+    TemporalMarkedHistory
 };
 
 // CPU trilinear(clamp — texel 중심 (i + 0.5) ÷ Dim)다. kind가 texel 종류를 고른다.
@@ -227,9 +278,14 @@ Vec4d SampleKnown(uint32 volume, const Vec3d& uv, KnownTexels kind) noexcept {
         const int32 x = hx ? high[0] : low[0];
         const int32 y = hy ? high[1] : low[1];
         const int32 z = hz ? high[2] : low[2];
-        const Vec4d texel = kind == KnownTexels::Filtered   ? FilteredKnownTexel(volume, x, y, z)
-                            : kind == KnownTexels::Temporal ? TemporalKnownTexel(volume, x, y, z)
-                                                            : KnownTexel(volume, x, y, z);
+        const TemporalMarks marks = kind == KnownTexels::TemporalMarked ? TemporalMarks::Current
+                                    : kind == KnownTexels::TemporalMarkedHistory
+                                        ? TemporalMarks::CurrentAndHistory
+                                        : TemporalMarks::None;
+        const Vec4d texel = kind == KnownTexels::Filtered ? FilteredKnownTexel(volume, x, y, z)
+                            : kind == KnownTexels::Plain
+                                ? KnownTexel(volume, x, y, z)
+                                : TemporalKnownTexel(volume, x, y, z, marks);
         for (uint32 channel = 0; channel < 4; ++channel) {
             sum[channel] += weight * Quantized(Component(texel, channel));
         }
@@ -261,6 +317,9 @@ enum class VolumeSource : uint8 {
     KnownAmbientCubemap,
     // 알려진 값 볼륨과 알려진 history를 temporal CS(52.10절 TLV5a)로 섞은 볼륨이다.
     KnownTemporal,
+    // KnownTemporal의 표지 갈래(52.11절 TLV5b3)다: 이번 표지만(직전 표지 없음), 이번·직전 표지.
+    KnownTemporalMarked,
+    KnownTemporalMarkedHistory,
     Cleared,
     Black
 };
@@ -535,6 +594,9 @@ uint32 CountTranslucencyVolumeInjectMismatches(
 
 namespace {
 
+Result<render::TranslucencyVolumeMarkTextures>
+UploadKnownMarks(render::RenderGraph& graph, Span<const uint32> marks, int32 dim) noexcept;
+
 // 그래프 한 번: 볼륨을 만들고(source) 표본 대조 CS 결과를 readback한다.
 void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
               const render::TranslucencyLightingVolumeShaders& opened, VolumeSource source,
@@ -554,8 +616,11 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
         render::RenderGraph graph(graphDesc);
         render::TranslucencyLightingVolumeTextures textures;
         bool ok = true;
+        const bool temporal = source == VolumeSource::KnownTemporal ||
+                              source == VolumeSource::KnownTemporalMarked ||
+                              source == VolumeSource::KnownTemporalMarkedHistory;
         if (source == VolumeSource::Known || source == VolumeSource::KnownFiltered ||
-            source == VolumeSource::KnownAmbientCubemap || source == VolumeSource::KnownTemporal) {
+            source == VolumeSource::KnownAmbientCubemap || temporal) {
             graphics::TextureDesc desc;
             desc.dimension = graphics::TextureDimension::Texture3D;
             desc.width = KnownDim;
@@ -565,7 +630,7 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
             desc.usage = graphics::TextureUsage::Sampled;
             // temporal은 history 볼륨 넷(made 4–7)을 더 올린다.
             render::GraphTexture made[8];
-            const uint32 uploads = source == VolumeSource::KnownTemporal ? 8u : 4u;
+            const uint32 uploads = temporal ? 8u : 4u;
             for (uint32 volume = 0; ok && volume < uploads; ++volume) {
                 uint16 texels[KnownDim * KnownDim * KnownDim * 4];
                 for (int32 z = 0; z < KnownDim; ++z) {
@@ -607,14 +672,42 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
                     filtered ? filtered.Value() : render::TranslucencyLightingVolumeTextures{};
             }
 
-            if (ok && source == VolumeSource::KnownTemporal) {
+            if (ok && temporal) {
                 render::TranslucencyLightingVolumeTextures history;
                 history.ambient[0] = made[4];
                 history.ambient[1] = made[5];
                 history.directional[0] = made[6];
                 history.directional[1] = made[7];
-                auto blended = render::AddTranslucencyLightingVolumeTemporalPasses(
-                    graph, cache, set, opened, textures, history, TemporalSpace(), KnownDim);
+                // 표지 갈래(52.11절 TLV5b3)는 이번 표지와(직전 표지 변형이면) 직전 표지를 올린다.
+                const bool marked = source != VolumeSource::KnownTemporal;
+                render::TranslucencyLightingVolumeMarkInputs markInputs;
+                for (uint32 previous = 0; ok && marked && previous < 2; ++previous) {
+                    if (previous == 1 && source != VolumeSource::KnownTemporalMarkedHistory) {
+                        break;
+                    }
+
+                    uint32 marks[KnownMarkVoxels * render::TranslucencyLightingVolumeCascadeCount];
+                    FillKnownTemporalMarks(previous == 1, marks);
+                    auto uploaded = UploadKnownMarks(
+                        graph,
+                        Span<const uint32>(marks,
+                                           KnownMarkVoxels *
+                                               render::TranslucencyLightingVolumeCascadeCount),
+                        KnownDim);
+                    ok = uploaded.IsOk();
+                    for (uint32 cascade = 0;
+                         ok && cascade < render::TranslucencyLightingVolumeCascadeCount;
+                         ++cascade) {
+                        (previous == 1 ? markInputs.historyMarks : markInputs.marks)[cascade] =
+                            uploaded.Value().marks[cascade];
+                    }
+                }
+
+                auto blended = ok ? render::AddTranslucencyLightingVolumeTemporalPasses(
+                                        graph, cache, set, opened, textures, history,
+                                        TemporalSpace(), KnownDim, marked ? &markInputs : nullptr)
+                                  : Result<render::TranslucencyLightingVolumeTextures>::Failure(
+                                        ErrorCode::InvalidArgument);
                 ok = blended.IsOk();
                 textures = blended ? blended.Value() : render::TranslucencyLightingVolumeTextures{};
             }
@@ -748,7 +841,8 @@ void CheckKnown(const ProbeRun& run, KnownTexels kind, const Vec3d& ambientAdd =
                 "ambient (%.6g, %.6g, %.6g, %.6g) CPU (%.6g, %.6g, %.6g, %.6g)\n",
                 kind == KnownTexels::Filtered   ? "blurred "
                 : kind == KnownTexels::Temporal ? "temporal "
-                                                : "",
+                : kind == KnownTexels::Plain    ? ""
+                                                : "marked temporal ",
                 index, innerUv.x, innerUv.y, innerUv.z, innerUv.w, uvs.inner.x, uvs.inner.y,
                 uvs.inner.z, uvs.lerpFactor, ambient.x, ambient.y, ambient.z, ambient.w,
                 expectedAmbient.x, expectedAmbient.y, expectedAmbient.z, expectedAmbient.w);
@@ -761,6 +855,11 @@ void CheckKnown(const ProbeRun& run, KnownTexels kind, const Vec3d& ambientAdd =
               ? "the blurred ambient and directional values equal the CPU spatial filter"
           : kind == KnownTexels::Temporal
               ? "the temporal ambient and directional values equal the CPU reprojected blend"
+          : kind == KnownTexels::TemporalMarked
+              ? "the marked temporal values are zero outside the marks and blend the history "
+                "elsewhere"
+          : kind == KnownTexels::TemporalMarkedHistory
+              ? "the marked temporal values ignore the history of voxels unmarked last frame"
               : "the sampled ambient and directional values equal CPU trilinear");
     Check(badLighting == 0, "the SH lighting equals the CPU formula on the sampled values");
     // 표본마다 inner 중심 lerp 1, inner 밖 lerp 0이다(시나리오 보장).
@@ -1448,6 +1547,218 @@ void ExecuteInject(graphics::Device& device, Allocator& allocator, render::Shade
     Check(handles.Count() == 0, "the handle table is empty after the injection graph");
 }
 
+// 표지 목록 시험(52.11절 TLV5b3)의 알려진 표지다(InjectDim³): cascade마다 구석 셋((0, 0, 0)·
+// (Dim − 1, Dim − 1, Dim − 1)·(Dim − 1, 0, 0))과 (3x + 5y + 7z + cascade) mod 11 = 0인 흩어진
+// voxel이 255다.
+void FillGatherMarks(
+    uint32 (&marks)[InjectMarkVoxels * render::TranslucencyLightingVolumeCascadeCount]) noexcept {
+    constexpr int32 Last = InjectDim - 1;
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        for (int32 z = 0; z < InjectDim; ++z) {
+            for (int32 y = 0; y < InjectDim; ++y) {
+                for (int32 x = 0; x < InjectDim; ++x) {
+                    const bool corner = (x == 0 && y == 0 && z == 0) ||
+                                        (x == Last && y == Last && z == Last) ||
+                                        (x == Last && y == 0 && z == 0);
+                    const bool scattered =
+                        (3 * x + 5 * y + 7 * z + static_cast<int32>(cascade)) % 11 == 0;
+                    marks[cascade * InjectMarkVoxels +
+                          static_cast<usize>(x + InjectDim * (y + InjectDim * z))] =
+                        corner || scattered ? render::TranslucencyVolumeMarkValue : 0u;
+                }
+            }
+        }
+    }
+}
+
+// 간접 dispatch 인자 uint 수다(그룹 수 x·y·z).
+constexpr uint32 MarkArgumentWords = 3;
+
+// export한 handle을 회수한다(없으면 아무것도 하지 않는다).
+void RetireExported(graphics::Device& device, render::RenderHandleTable& handles,
+                    render::RenderHandle handle) noexcept {
+    if (handle.IsNull()) {
+        return;
+    }
+
+    auto begun = handles.BeginRetire(handle);
+    if (begun) {
+        render::ReleaseRetiredResource(device, handle, begun.Value());
+        Check(device.WaitIdle().IsOk(), "the device finishes the readback cleanup");
+        Check(handles.Remove(handle).IsOk(), "the exported readback resource is removed");
+    }
+}
+
+// 그래프 한 번(52.11절 TLV5b3 남은 시험 (a)): 알려진 표지 → AddTranslucencyVolumeMarkGatherPasses
+// (dilate) → cascade마다 voxel 목록·간접 인자(dilate면 소비 표지까지)를 readback해 CPU와 대조한다:
+// 목록 개수 = 표지 수, 목록 집합 = 표지 집합(원자 순서라 집합으로 본다 — 항목마다 범위 안·표지됨·
+// 한 번), 간접 인자 = TranslucencyVolumeMarkDispatchGroups, dilate 표지 =
+// TranslucencyVolumeMarkDilate.
+void RunMarkGather(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
+                   const render::TranslucencyLightingVolumeShaders& opened, bool dilate) noexcept {
+    constexpr uint32 Cascades = render::TranslucencyLightingVolumeCascadeCount;
+    const char* label = dilate ? "mark gather with dilate" : "mark gather";
+    uint32 marks[InjectMarkVoxels * Cascades];
+    FillGatherMarks(marks);
+    uint32 expected[InjectMarkVoxels * Cascades];
+    for (uint32 cascade = 0; cascade < Cascades; ++cascade) {
+        const Span<const uint32> source(marks + cascade * InjectMarkVoxels, InjectMarkVoxels);
+        Span<uint32> target(expected + cascade * InjectMarkVoxels, InjectMarkVoxels);
+        if (dilate) {
+            Check(render::TranslucencyVolumeMarkDilate(source, InjectDim, target),
+                  "the CPU mark dilate runs");
+        } else {
+            for (usize index = 0; index < InjectMarkVoxels; ++index) {
+                target[index] = source[index];
+            }
+        }
+    }
+
+    render::RenderHandleTable handles(allocator);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    render::RenderHandle lists[Cascades];
+    render::RenderHandle arguments[Cascades];
+    render::RenderHandle dilated[Cascades];
+    bool ok = false;
+    {
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = 1;
+        render::RenderGraph graph(graphDesc);
+        auto known = UploadKnownMarks(graph, Span<const uint32>(marks, InjectMarkVoxels * Cascades),
+                                      InjectDim);
+        auto gathered =
+            known ? render::AddTranslucencyVolumeMarkGatherPasses(graph, cache, set, set, opened,
+                                                                  known.Value(), InjectDim, dilate)
+                  : Result<render::TranslucencyVolumeMarkVoxelLists>::Failure(known.Error());
+        ok = gathered.IsOk();
+        Check(ok, "the known marks are uploaded and gathered for readback");
+        for (uint32 cascade = 0; ok && cascade < Cascades; ++cascade) {
+            auto list = graph.ExportBuffer(gathered.Value().voxelBuffers[cascade],
+                                           graphics::ResourceAccess::SrvCompute);
+            auto argument = graph.ExportBuffer(gathered.Value().arguments[cascade],
+                                               graphics::ResourceAccess::SrvCompute);
+            ok = list.IsOk() && argument.IsOk();
+            lists[cascade] = list ? list.Value() : render::RenderHandle{};
+            arguments[cascade] = argument ? argument.Value() : render::RenderHandle{};
+            if (ok && dilate) {
+                auto mark = graph.ExportTexture(gathered.Value().marks[cascade],
+                                                graphics::ResourceAccess::SrvCompute);
+                ok = mark.IsOk();
+                dilated[cascade] = mark ? mark.Value() : render::RenderHandle{};
+            }
+        }
+
+        Check(!gathered || ok, "the voxel lists, indirect arguments and dilated marks export");
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the mark gather graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the mark gather graph");
+    uint32 listWords[1 + InjectMarkVoxels];
+    uint32 argumentWords[MarkArgumentWords];
+    uint32 readMarks[InjectMarkVoxels];
+    uint32 badLists = 0;
+    uint32 badArguments = 0;
+    uint32 badMarks = 0;
+    for (uint32 cascade = 0; ok && cascade < Cascades; ++cascade) {
+        auto list = handles.Buffer(lists[cascade]);
+        auto argument = handles.Buffer(arguments[cascade]);
+        ok = list && argument &&
+             device
+                 .ReadBuffer(list.Value(), 0,
+                             Span<uint8>(reinterpret_cast<uint8*>(listWords), sizeof(listWords)))
+                 .IsOk() &&
+             device
+                 .ReadBuffer(
+                     argument.Value(), 0,
+                     Span<uint8>(reinterpret_cast<uint8*>(argumentWords), sizeof(argumentWords)))
+                 .IsOk();
+        if (ok && dilate) {
+            auto texture = handles.Texture(dilated[cascade]);
+            ok = texture && device
+                                .ReadTexture(texture.Value(), 0, 0,
+                                             Span<uint8>(reinterpret_cast<uint8*>(readMarks),
+                                                         sizeof(readMarks)))
+                                .IsOk();
+        }
+
+        Check(ok, "the voxel lists, indirect arguments and dilated marks read back");
+        if (!ok) {
+            break;
+        }
+
+        const uint32* cascadeMarks = expected + cascade * InjectMarkVoxels;
+        uint32 marked = 0;
+        for (usize index = 0; index < InjectMarkVoxels; ++index) {
+            marked += cascadeMarks[index] != 0 ? 1u : 0u;
+            badMarks += dilate && readMarks[index] != cascadeMarks[index] ? 1u : 0u;
+        }
+
+        bool seen[InjectMarkVoxels] = {};
+        uint32 listBad = listWords[0] == marked ? 0u : 1u;
+        const uint32 entries = listWords[0] < static_cast<uint32>(InjectMarkVoxels)
+                                   ? listWords[0]
+                                   : static_cast<uint32>(InjectMarkVoxels);
+        for (uint32 entry = 0; entry < entries; ++entry) {
+            const IntVec3 coord = render::TranslucencyVolumeMarkUnpackVoxel(listWords[1 + entry]);
+            const bool inside = coord.x >= 0 && coord.x < InjectDim && coord.y >= 0 &&
+                                coord.y < InjectDim && coord.z >= 0 && coord.z < InjectDim;
+            const usize index =
+                inside ? static_cast<usize>(coord.x + InjectDim * (coord.y + InjectDim * coord.z))
+                       : 0;
+            if (!inside || cascadeMarks[index] == 0 || seen[index]) {
+                ++listBad;
+                continue;
+            }
+
+            seen[index] = true;
+        }
+
+        const render::ComputeGroupCount groups =
+            render::TranslucencyVolumeMarkDispatchGroups(marked);
+        const bool argumentsOk = argumentWords[0] == groups.x && argumentWords[1] == groups.y &&
+                                 argumentWords[2] == groups.z;
+        badLists += listBad;
+        badArguments += argumentsOk ? 0u : 1u;
+        if (listBad != 0 || !argumentsOk) {
+            printf("    %s cascade %u: %u listed (%u bad) of %u marked voxels, arguments (%u, %u, "
+                   "%u) CPU (%u, %u, %u)\n",
+                   label, cascade, listWords[0], listBad, marked, argumentWords[0],
+                   argumentWords[1], argumentWords[2], groups.x, groups.y, groups.z);
+        }
+    }
+
+    if (ok) {
+        if (badMarks != 0) {
+            printf("    %s: %u dilated mark voxels differ from the CPU dilate\n", label, badMarks);
+        }
+
+        Check(badLists == 0, "the gathered voxel list count and set equal the marked voxels");
+        Check(badArguments == 0, "the indirect arguments equal the CPU wrapped group count");
+        Check(badMarks == 0, "the GPU dilated marks equal the CPU dilate");
+    }
+
+    for (uint32 cascade = 0; cascade < Cascades; ++cascade) {
+        RetireExported(device, handles, lists[cascade]);
+        RetireExported(device, handles, arguments[cascade]);
+        RetireExported(device, handles, dilated[cascade]);
+    }
+
+    Check(handles.Count() == 0, "the handle table is empty after the mark gather graph");
+}
+
 // 광원 함수 정보 칸 다섯이다: (fade 300, 끈 밝기 0.3, 0, tan 없음), 축 행 z·y·x(float4(P, 1)과
 // 내적), slot (slice 0, U 0, V 0, 크기 1).
 void WriteInjectLightFunctionInfo(shader::ShaderFloat4* info, const shader::ShaderFloat4& axisZ,
@@ -1856,6 +2167,38 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
             CheckKnown(temporal, KnownTexels::Temporal);
         }
 
+        // temporal 표지 갈래(52.11절 TLV5b3): 이번 표지 0 voxel은 0이고, 직전 표지가 있으면 자른
+        // history 좌표의 직전 표지가 0인 voxel은 history를 쓰지 않는다(alpha 0). 직전 표지가 실제로
+        // history를 버리는 표지 voxel이 있는가도 본다(시나리오 보장).
+        uint32 droppedHistories = 0;
+        for (uint32 volume = 0; volume < 4; ++volume) {
+            for (int32 z = 0; z < KnownDim; ++z) {
+                for (int32 y = 0; y < KnownDim; ++y) {
+                    for (int32 x = 0; x < KnownDim; ++x) {
+                        const Vec4d current =
+                            TemporalKnownTexel(volume, x, y, z, TemporalMarks::Current);
+                        const Vec4d previous =
+                            TemporalKnownTexel(volume, x, y, z, TemporalMarks::CurrentAndHistory);
+                        droppedHistories += current.x != previous.x ? 1u : 0u;
+                    }
+                }
+            }
+        }
+
+        Check(droppedHistories != 0,
+              "the marked temporal scenario drops the history of some marked voxels");
+        const VolumeSource markedSources[] = {VolumeSource::KnownTemporalMarked,
+                                              VolumeSource::KnownTemporalMarkedHistory};
+        const KnownTexels markedKinds[] = {KnownTexels::TemporalMarked,
+                                           KnownTexels::TemporalMarkedHistory};
+        for (uint32 variant = 0; variant < 2; ++variant) {
+            ProbeRun marked;
+            RunProbe(device, allocator, *set, opened, markedSources[variant], KnownDim, marked);
+            if (marked.ok) {
+                CheckKnown(marked, markedKinds[variant]);
+            }
+        }
+
         for (const int32 dim : ClearDims) {
             ProbeRun cleared;
             RunProbe(device, allocator, *set, opened, VolumeSource::Cleared, dim, cleared);
@@ -1879,6 +2222,14 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
             {true, true, "inject marked and blurred", true, true, true}};
         for (const InjectVariant& variant : variants) {
             RunInject(device, allocator, *set, opened, variant);
+        }
+
+        // 표지 목록(52.11절 TLV5b3): 알려진 표지를 그대로·dilate해 모은 voxel 목록·간접 인자와
+        // dilate 표지가 CPU와 같다. dilate는 표지 형식 storage 쓰기가 필요하다(렌더러도 표지가 있을
+        // 때만 한다).
+        RunMarkGather(device, allocator, *set, opened, false);
+        if (render::TranslucencyVolumeMarkSupported(device)) {
+            RunMarkGather(device, allocator, *set, opened, true);
         }
 
         // 그림자 주입(52.7절 TLV3a): CSM 켬·끔.
