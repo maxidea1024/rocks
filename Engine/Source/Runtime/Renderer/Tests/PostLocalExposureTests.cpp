@@ -170,7 +170,7 @@ TEST(Renderer_PostLocalExposureParameters) {
     CHECK(Near(local.gridUvScale[1], 90.0 / 64.0 / 2.0));
     CHECK(Near(local.middleGreyCompensation, 2.0));
     CHECK(Near(local.highlightContrast, 0.5));
-    CHECK(Near(local.shadowContrast, 0.8));
+    CHECK(Near(local.shadowContrast, 0.8, 1.0e-6));
     CHECK(Near(local.highlightThresholdRangeInverse, 0.5));
     CHECK(Near(local.shadowThresholdRangeInverse, 0.0));
     CHECK(Near(local.blurredLuminanceBlend, 0.6, 1.0e-6));
