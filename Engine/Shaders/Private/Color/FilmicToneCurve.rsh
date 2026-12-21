@@ -180,8 +180,10 @@ float3 RocksFilmToneMapInverse(float3 toneColor) {
     const float3x3 ap1ToSrgb = mul(XyzToRec709, mul(BradfordD60ToD65, AP1ToXyz));
     float3 working = max(0.0, mul(srgbToAP1, saturate(toneColor)));
     working = lerp(dot(working, AP1LuminanceWeights), working, 1.0 / 0.93);
-    const float3 toe = 0.374816 * pow(0.9 / max(min(working, 0.8), RocksFilmInverseMinimum) - 1.0, -0.588729);
-    const float3 shoulder = 0.227986 * pow(1.56 / (1.04 - working) - 1.0, 1.02046);
+    const float3 toe =
+        0.374816 * pow(max(0.9 / max(min(working, 0.8), RocksFilmInverseMinimum) - 1.0, 0.0), -0.588729);
+    // w ≥ 1.04(채도 되돌림이 1 넘게 민 색)에서 UE는 음수의 pow로 NaN이다 — 밑을 0으로 자른다(이름 있는 규칙).
+    const float3 shoulder = 0.227986 * pow(max(1.56 / (1.04 - working) - 1.0, 0.0), 1.02046);
     float3 t = saturate((working - 0.35) / (0.45 - 0.35));
     t = (3.0 - 2.0 * t) * t * t;
     float3 linearColor = lerp(toe, shoulder, t);

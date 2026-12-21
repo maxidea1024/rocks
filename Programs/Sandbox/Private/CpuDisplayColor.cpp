@@ -313,7 +313,7 @@ void FilmToneMapInverseSrgb(const double (&tone)[3], double (&linear)[3]) noexce
         const double w = working.c[index];
         const double toe =
             0.374816 * pow(0.9 / fmax(fmin(w, 0.8), InverseMinimum) - 1.0, -0.588729);
-        const double shoulder = 0.227986 * pow(1.56 / (1.04 - w) - 1.0, 1.02046);
+        const double shoulder = 0.227986 * pow(fmax(1.56 / (1.04 - w) - 1.0, 0.0), 1.02046);
         double t = Clamp01((w - 0.35) / (0.45 - 0.35));
         t = (3.0 - 2.0 * t) * t * t;
         color.c[index] = toe + (shoulder - toe) * t;
