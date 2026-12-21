@@ -1535,9 +1535,10 @@ struct alignas(16) TranslucencyLightingVolumeProbeConstants {
 
 // 반투명 조명 볼륨 광원 주입 CS의 자원이다(Renderer 52.6절 TLV2 — 엔진 타입
 // TranslucencyLightingVolumeInjectCompute, UE InjectBatchMainCS·InjectMainPS): 광원 자원(Deferred
-// 조명과 같은 묶음), 주입 항목(항목마다 uint 여덟 — 광원 데이터 번호, voxel 범위 min xyz, max xyz
-// 미포함, 0), 앞 ambient·directional(정수 Load)과 새로 쓰는 ambient·directional(RGBA16Float
-// 3D)이다. 공간 값은 상수 slot TranslucencyLightingVolume이다.
+// 조명과 같은 묶음 — 광원 데이터와 그림자 atlas, 52.7절 TLV3a), 주입 항목(항목마다 uint 여덟 — 광원
+// 데이터 번호, voxel 범위 min xyz, max xyz 미포함, 그림자 선택 0 = 없음·k + 1 = 그림자 view k), 앞
+// ambient·directional(정수 Load)과 새로 쓰는 ambient·directional(RGBA16Float 3D)이다. 공간 값은
+// 상수 slot TranslucencyLightingVolume, 앞 방향은 View다.
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeInject")
 struct alignas(16) TranslucencyLightingVolumeInjectParameters {
     ForwardLightResources forwardLight;
@@ -1553,7 +1554,7 @@ struct alignas(16) TranslucencyLightingVolumeInjectParameters {
 };
 
 // 주입 CS의 dispatch별 상수다(16 byte — 셰이더는 TranslucencyLightingVolumeInjectRoot.<멤버>).
-// injectControl = (cascade, 첫 항목, 항목 수, 표지 — bit 0 정확한 rect)다.
+// injectControl = (cascade, 첫 항목, 항목 수, 표지 — bit 0 정확한 rect, bit 1 directional CSM)다.
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeInjectRoot", RootConstants)
 struct alignas(16) TranslucencyLightingVolumeInjectConstants {
     shader::ShaderUint4 injectControl;

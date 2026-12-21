@@ -252,7 +252,8 @@ struct TranslucencyVolumeInjectSample {
 };
 
 // 주입 식의 나머지 입력이다: 정확한 rect·CSM 표지(root 표지), view 앞 방향(translated — 단
-// clip 깊이), 그림자 atlas 깊이(atlasSize² float, 행 우선 — 비면 그림자 항목은 쓰지 않는다).
+// clip 깊이), 그림자 atlas 깊이(atlasSize² float, 행 우선 — atlasSize가 0이거나 깊이가
+// atlasSize²개보다 적으면 그림자 항목의 그림자 항은 1이다: 시험이 atlas 없이 위 한계를 낼 때 쓴다).
 struct TranslucencyVolumeInjectOptions {
     bool accurateRect = true;
     bool directionalCsm = true;

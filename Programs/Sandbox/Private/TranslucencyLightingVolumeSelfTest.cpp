@@ -859,7 +859,9 @@ void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet
 
 // 그림자 주입(52.7절 TLV3a): directional 두 단(직교), spot(원근 2D), point(cube — +Y 면은 배치 안
 // 됨) 그림자 view를 손으로 만들고 4×4 atlas(왼쪽 두 열 0.6, 오른쪽 위 두 행 1.0, 오른쪽 아래 0.2)로
-// 주입한다. 경계(u·v 0.5, 단 평면)는 voxel 중심에 걸리지 않게 골랐다.
+// 주입한다. 경계(u·v 0.5, 단 평면)는 voxel 중심에 걸리지 않게 골랐다. point 위치 (−20, −37, 40)는
+// voxel 중심과의 차 |d| 성분이 축마다 다른 나머지(inner x 5·45, y 12·38, z 15·35, outer도 서로
+// 다름)라 cube 면 대각선(두 성분 같음 — float 반올림이 면 선택을 가른다)에 걸리지 않는다.
 constexpr uint32 InjectShadowLightCount = 3;
 constexpr uint32 InjectShadowViewCount = 2 + 1 + 6;
 constexpr uint32 InjectShadowAtlasSize = 4;
@@ -899,7 +901,7 @@ void RunInjectShadow(graphics::Device& device, Allocator& allocator, render::Sha
     lights[1].invCosConeDifference = static_cast<float>(1.0 / (cosInner - cosOuter));
     lights[1].color = Vec3d(6000.0, 6000.0, 3000.0);
     lights[2].kind = render::RenderLightKind::Point;
-    lights[2].position = Vec3d(-20.0, -30.0, 40.0);
+    lights[2].position = Vec3d(-20.0, -37.0, 40.0);
     lights[2].attenuationRadius = 300.0;
     lights[2].color = Vec3d(8000.0, 6000.0, 4000.0);
 
@@ -952,7 +954,7 @@ void RunInjectShadow(graphics::Device& device, Allocator& allocator, render::Sha
     const shader::ShaderFloat4 cube[4] = {{1.0f, 0.0f, 0.0f, 0.0f},
                                           {0.0f, 0.0f, 0.0f, 1.0f},
                                           {0.0f, 1.0f, 0.0f, 0.0f},
-                                          {20.0f, -40.0f, 0.0f, 3030.0f}};
+                                          {20.0f, -40.0f, 0.0f, 3037.0f}};
     for (uint32 face = 0; face < 6; ++face) {
         SetInjectShadowView(lightData + firstView[2] + face * render::ShadowViewFloat4Count, cube,
                             narrowMapping, shader::ShaderFloat4{0.05f, 0.05f, 0.95f, 0.95f},

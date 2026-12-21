@@ -433,6 +433,12 @@ Vec4d TranslucencyVolumeShadowClip(Span<const shader::ShaderFloat4> lightData, u
     return r0 * P.x + r1 * P.y + r2 * P.z + r3;
 }
 
+// atlas 깊이 배열이 atlasSize²개를 다 갖는가다(아니면 그림자 항목의 그림자 항은 1 — 헤더 규칙).
+bool TranslucencyVolumeAtlasUsable(const TranslucencyVolumeInjectOptions& options) noexcept {
+    return options.atlasSize != 0 &&
+           options.atlasDepths.Size() >= usize{options.atlasSize} * usize{options.atlasSize};
+}
+
 double TranslucencyVolumeAtlasDepth(const TranslucencyVolumeInjectOptions& options, int64 x,
                                     int64 y) noexcept {
     const int64 last = static_cast<int64>(options.atlasSize) - 1;
@@ -447,7 +453,7 @@ double TranslucencyVolumeShadow2D(Span<const shader::ShaderFloat4> lightData, us
                                   const Vec3d& P,
                                   const TranslucencyVolumeInjectOptions& options) noexcept {
     const Vec4d parameters = TranslucencyVolumeRow(lightData, base + 6);
-    if (!(parameters.w > 0.0) || options.atlasSize == 0) {
+    if (!(parameters.w > 0.0) || !TranslucencyVolumeAtlasUsable(options)) {
         return 1.0;
     }
 
@@ -485,7 +491,7 @@ double TranslucencyVolumeShadowCube(Span<const shader::ShaderFloat4> lightData,
                                     const Vec3d& lightPosition, double invRadius, const Vec3d& P,
                                     const TranslucencyVolumeInjectOptions& options) noexcept {
     const Vec3d fromLight = P - lightPosition;
-    if (!(fromLight.Length() * invRadius < 1.0) || options.atlasSize == 0) {
+    if (!(fromLight.Length() * invRadius < 1.0) || !TranslucencyVolumeAtlasUsable(options)) {
         return 1.0;
     }
 

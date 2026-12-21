@@ -783,8 +783,9 @@ TEST(Renderer_TranslucencyLightingVolumeShadowEntries) {
     render::TranslucencyLightingVolumeInjection injection(allocator);
     REQUIRE(render::BuildTranslucencyLightingVolumeInjection(bounds, settings, lights, data,
                                                              injection));
-    // cascade 0: batch 묶음(광원 2·3) 다음 따로 — directional 단 0·2, spot이다.
-    REQUIRE(injection.dispatches.Size() >= 4);
+    // cascade마다 batch 묶음(광원 2·3) 다음 따로 — directional 단 0·2, spot이다.
+    REQUIRE(injection.dispatches.Size() == 8);
+    REQUIRE(injection.entries.Size() == 10 * render::TranslucencyLightingVolumeInjectEntryUints);
     CHECK(DispatchIs(injection.dispatches[0], 0, 0, 2));
     CHECK(injection.entries[0] == 2 && EntryShadow(injection, 0) == 0);
     CHECK(injection.entries[render::TranslucencyLightingVolumeInjectEntryUints] == 3);
@@ -797,11 +798,18 @@ TEST(Renderer_TranslucencyLightingVolumeShadowEntries) {
           EntryShadow(injection, 3) == 3);
     CHECK(injection.entries[4 * render::TranslucencyLightingVolumeInjectEntryUints] == 1 &&
           EntryShadow(injection, 4) == 1);
+    CHECK(DispatchIs(injection.dispatches[4], 1, 5, 2) &&
+          DispatchIs(injection.dispatches[5], 1, 7, 1) &&
+          DispatchIs(injection.dispatches[6], 1, 8, 1) &&
+          DispatchIs(injection.dispatches[7], 1, 9, 1));
+    CHECK(EntryShadow(injection, 5) == 0 && EntryShadow(injection, 6) == 0 &&
+          EntryShadow(injection, 7) == 1 && EntryShadow(injection, 8) == 3 &&
+          EntryShadow(injection, 9) == 1);
 }
 
 // 그림자 식(52.7절 TLV3a — UE InjectMainPS·ComputeVolumeShadowing·CubemapHardwarePCF): directional
 // 단 clip·masking(이웃 단 합 1)·2D 1 tap(bounds 밖·저장 1은 빛, depth bias), CSM 끔, spot 2D, point
-// cube 2×2 가중·배치 안 된 면.
+// cube 2×2 가중·배치 안 된 면, cascade 1 경계(directional lerp(1, 그림자, f), local 그림자 × f).
 TEST(Renderer_TranslucencyLightingVolumeShadowVoxel) {
     const render::TranslucencyLightingVolumeConstants space = InjectSpace();
     render::RenderLightDesc lights[3];
@@ -815,9 +823,10 @@ TEST(Renderer_TranslucencyLightingVolumeShadowVoxel) {
     lights[1].cosOuterCone = 0.5f;
     lights[1].invCosConeDifference = 2.0f;
     lights[1].color = Vec3d(100.0, 100.0, 100.0);
+    // point 반경은 outer 경계 voxel(6 — 중심 500)까지 닿는다.
     lights[2].kind = render::RenderLightKind::Point;
     lights[2].position = Vec3d(0.0, 0.0, 0.0);
-    lights[2].attenuationRadius = 300.0;
+    lights[2].attenuationRadius = 1000.0;
     lights[2].color = Vec3d(100.0, 100.0, 100.0);
     constexpr uint32 first = 3 * render::ForwardLightFloat4Count;
     shader::ShaderFloat4 data[first + 9 * render::ShadowViewFloat4Count] = {};
@@ -888,6 +897,13 @@ TEST(Renderer_TranslucencyLightingVolumeShadowVoxel) {
             data, entries, render::TranslucencyLightingVolumeInjectDispatch{0, firstEntry, count},
             space, coord, options);
     };
+    const auto sampleOuter = [&](uint32 firstEntry, uint32 count, const IntVec3& coord,
+                                 const float* atlas) noexcept {
+        options.atlasDepths = Span<const float>(atlas, 16);
+        return render::TranslucencyLightingVolumeInjectVoxel(
+            data, entries, render::TranslucencyLightingVolumeInjectDispatch{1, firstEntry, count},
+            space, coord, options);
+    };
 
     // directional: voxel (5, 4, 4) 중심 (75, 25, 25)은 단 1만(단 0 far 40 밖), (4, 4, 4) x 25는 단
     // 0 (40 − 25) ÷ 40 = 0.375 + 단 1 25 ÷ 40 = 0.625, (3, 4, 4) x −25는 단 0만, (0, 4, 4) x −175는
@@ -921,6 +937,14 @@ TEST(Renderer_TranslucencyLightingVolumeShadowVoxel) {
 
         CHECK(VolumeNear(sample(1, 2, IntVec3(5, 4, 4), maximum).ambient.w, 1.0, 1e-9));
         CHECK(sample(1, 2, IntVec3(5, 4, 4), biased).ambient.w == 0.0);
+
+        // outer(voxel 200): (6, 4, 4) 중심 (500, 100, 100)은 단 1만이고 u 1.125는 bounds 안(최대 1
+        // + 경계 4 ÷ 4)이라 마지막 열 0.1 — 그림자 0. 경계 f = saturate((0.5 − |6.5 ÷ 8 × 1.5 −
+        // 0.25 − 0.5|) × 10) = 0.3125(y·z 칸 4는 1)라 directional 그림자 항 = lerp(1, 0, f) =
+        // 0.6875다.
+        CHECK(VolumeNear(sampleOuter(1, 2, IntVec3(6, 4, 4), dark).ambient.w, 0.6875, 1e-9));
+        // (4, 6, 4) 중심 (100, 500, 100)은 v = −0.125 — bounds 밖이라 그림자 1(f 0.3125여도 1)이다.
+        CHECK(VolumeNear(sampleOuter(1, 2, IntVec3(4, 6, 4), dark).ambient.w, 1.0, 1e-9));
     }
 
     // spot(+x): voxel (5, 4, 4) 중심 (75, 25, 25), 조명 위치 x ≈ 97.6 — 깊이 ≈ 0.48: 저장 0.9면
@@ -940,10 +964,23 @@ TEST(Renderer_TranslucencyLightingVolumeShadowVoxel) {
         CHECK(plain.ambient.x > 0.0);
         CHECK(VolumeNear(sample(6, 1, IntVec3(6, 4, 4), lit).ambient.x, plain.ambient.x, 1e-9));
         CHECK(sample(6, 1, IntVec3(6, 4, 4), dark).ambient.x == 0.0);
+        // 조명 위치 (149.06, 29.81, 29.81): u = 29.81 ÷ 3149.06 × 0.5 + 0.5 → 열 1과 2 사이 가중
+        // fx = 0.518933, 두 행 같음 → 그림자 1 − fx다.
         const double partial = sample(6, 1, IntVec3(6, 4, 4), split).ambient.x;
-        CHECK(partial > 0.0 && partial < plain.ambient.x);
+        CHECK(VolumeNear(partial, 0.481067 * plain.ambient.x, 1e-5 * plain.ambient.x));
         const render::TranslucencyVolumeInjectSample up = sample(5, 1, IntVec3(4, 6, 4), lit);
         CHECK(up.ambient.x > 0.0);
         CHECK(VolumeNear(sample(6, 1, IntVec3(4, 6, 4), dark).ambient.x, up.ambient.x, 1e-9));
+    }
+
+    // cascade 1 경계 voxel (6, 4, 4)(f 0.3125): local 그림자는 lerp(1, ·)이 아니라 × f라 그림자
+    // 0이면 0이고, 빛이면 그림자 없는 항목과 같다(둘 다 감쇠 × f).
+    {
+        const render::TranslucencyVolumeInjectSample plain =
+            sampleOuter(5, 1, IntVec3(6, 4, 4), lit);
+        CHECK(plain.ambient.x > 0.0);
+        CHECK(
+            VolumeNear(sampleOuter(6, 1, IntVec3(6, 4, 4), lit).ambient.x, plain.ambient.x, 1e-9));
+        CHECK(sampleOuter(6, 1, IntVec3(6, 4, 4), dark).ambient.x == 0.0);
     }
 }

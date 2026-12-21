@@ -34,8 +34,10 @@
 static const uint TranslucencyVolumeInjectEntryUints = 8u;
 static const uint TranslucencyVolumeInjectFlagAccurateRect = 1u;
 static const uint TranslucencyVolumeInjectFlagDirectionalCsm = 2u;
-// cube 그림자 수신 쪽 bias 배율(UE VolumeLightingCommonSampling.ush 0.03 × 512 × 1 ÷ 해상도), 단 far fade 길이 0의
-// 대체(UE 0.0001), atlas 타일 경계 칸 수(C++ ShadowBorder)다.
+// cube 그림자 수신 쪽 bias 배율(UE VolumeLightingCommonSampling.ush 0.03 × 512 × 1 ÷ 해상도 — C++
+// TranslucencyVolumeCubeShadowDepthBiasScale), 단 far fade 길이 0의 대체(UE 0.0001 — C++
+// TranslucencyVolumeCascadeMinFarFadeRegion), atlas 타일 경계 칸 수(C++ ShadowSetup.h ShadowBorder)다. 값을 바꾸면
+// C++와 함께 바꾼다(cube bias는 GPU self-test의 CPU 대조가 본다).
 static const float TranslucencyVolumeCubeShadowDepthBiasScale = 15.36;
 static const float TranslucencyVolumeCascadeMinFarFadeRegion = 0.0001;
 static const float TranslucencyVolumeShadowBorder = 4.0;
@@ -123,8 +125,9 @@ float TranslucencyVolumeShadowCube(ForwardLight light, float3 P) {
     if (length(fromLight) * light.invRadius < 1.0) {
         const uint face = PointShadowFace(fromLight);
         const uint base = light.shadowFirst + face * ShadowViewFloat4Count;
-        const float4 parameters = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
-        if (face < light.shadowCount && parameters.w > 0.0) {
+        const float4 parameters =
+            face < light.shadowCount ? DIRECT_LIGHTING_LIGHT_DATA[base + 6u] : float4(0.0, 0.0, 0.0, 0.0);
+        if (parameters.w > 0.0) {
             const float4 clip = mul(float4(P, 1.0), TranslucencyVolumeShadowMatrix(base));
             if (clip.w > 0.0) {
                 const float nearZ = parameters.y;
