@@ -180,6 +180,26 @@ TEST(Renderer_VisualizeHdrIlluminanceMeterStamp) {
     CHECK(!render::IlluminanceMeterStampCovers(odd, 320, 92));
     CHECK(!render::IlluminanceMeterStampCovers(odd, 320, 113));
     CHECK(render::IlluminanceMeterStampDeviceZ == 0.999999f);
+    // 해상도 비(개정 546 — 시간 upsampling render 320 × 200 → 출력 640 × 400, f 0.5): 가운데
+    // (160, 100 − 50), 반변 5 → x 156..164, y 46..54.
+    const float fraction =
+        render::IlluminanceMeterResolutionFraction(true, IntVec2(320, 200), IntVec2(640, 400));
+    CHECK(fraction == 0.5f);
+    CHECK(render::IlluminanceMeterResolutionFraction(false, IntVec2(320, 200), IntVec2(640, 400)) ==
+          1.0f);
+    CHECK(render::IlluminanceMeterResolutionFraction(true, IntVec2(320, 200), IntVec2(0, 0)) ==
+          1.0f);
+    const render::IlluminanceMeterStamp scaled =
+        render::ComputeIlluminanceMeterStamp(IntVec2(0, 0), IntVec2(320, 200), fraction);
+    CHECK(scaled.centerX == 160.0f);
+    CHECK(scaled.centerY == 50.0f);
+    CHECK(scaled.halfSize == 5.0f);
+    CHECK(render::IlluminanceMeterStampCovers(scaled, 156, 46));
+    CHECK(render::IlluminanceMeterStampCovers(scaled, 164, 54));
+    CHECK(!render::IlluminanceMeterStampCovers(scaled, 155, 50));
+    CHECK(!render::IlluminanceMeterStampCovers(scaled, 165, 50));
+    CHECK(!render::IlluminanceMeterStampCovers(scaled, 160, 45));
+    CHECK(!render::IlluminanceMeterStampCovers(scaled, 160, 55));
 
     // UE ViewRequiresAndSupportsIlluminanceMeter: HDR 가시화 ∧ Deferred ∧ ¬capture.
     render::ViewDesc desc;

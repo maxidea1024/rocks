@@ -52,8 +52,9 @@ float4 VisualizeLocalExposurePixel(float4 position : SV_Position, float2 texcoor
     const float2 sceneMin = float2(VisualizeLocalExposure.scene.xy);
     const float2 sceneSize = float2(VisualizeLocalExposure.scene.zw);
     const float2 hdrExtent = VisualizeLocalExposure.extents.xy;
-    // HDR 표본은 view 사각형 안쪽 bilinear 경계로 자른다(51.4.5절 개정 540 — 픽셀 중심 표본이 float 반올림으로
-    // 사각형 밖 texel에 10⁻⁷ 가중을 주지 않게; UE 하드웨어 샘플러는 subtexel 양자화로 그 가중이 0이다).
+    // HDR 표본은 view 사각형 안쪽 bilinear 경계로 자른다(51.4.5절 개정 540·544 — `PostSampleRect`가 texel 위치에서
+    // 자르므로 픽셀 중심 표본이 사각형 밖 texel에 가중을 주지 않는다; UE 하드웨어 샘플러는 subtexel 양자화로 그 가중이
+    // 0이다).
     const float3 hdr = PostSampleRect(HDRSceneColorTexture, hdrExtent, sceneMin, sceneMin + sceneSize,
                                       (sceneMin + uv * sceneSize) / hdrExtent)
                            .rgb *

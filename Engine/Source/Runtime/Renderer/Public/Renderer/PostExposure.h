@@ -57,6 +57,48 @@ inline constexpr double ExposureBasicEmptyWeight = 0.0000000001;
 inline constexpr uint32 ExposureCurveLutSize = 64;
 inline constexpr double ExposureCurveLutMinEv = -10.0;
 inline constexpr double ExposureCurveLutMaxEv = 20.0;
+// view 노출 선택(51.4.6절 PP1f1)의 기본값과 범위다: 방식 override 없음(UE
+// r.EyeAdaptation.MethodOverride −1), 품질(UE r.EyeAdaptationQuality 2), 고정 노출 EV100(UE
+// FExposureSettings::FixedEV100 1), 렌즈 감쇠 하한(UE Max(감쇠, .01)), 지수 전환 거리 하한(UE는 0을
+// 받지만 지수 배율이 무한이 된다 — 이름 있는 차이).
+inline constexpr int32 ExposureNoMethodOverride = -1;
+inline constexpr int32 ExposureOverrideHistogram = 1;
+inline constexpr int32 ExposureOverrideBasic = 2;
+inline constexpr int32 ExposureOverrideManual = 3;
+inline constexpr int32 ExposureMinMethodOverride = -2;
+inline constexpr int32 ExposureMaxMethodOverride = 3;
+inline constexpr int32 ExposureBasicQuality = 1;
+inline constexpr int32 ExposureDefaultQuality = 2;
+inline constexpr int32 ExposureMaxQuality = 3;
+inline constexpr float ExposureDefaultFixedEv100 = 1.0f;
+inline constexpr double ExposureMinLensAttenuation = 0.01;
+inline constexpr double ExposureMinTransitionDistance = 0.001;
+
+// view 하나의 노출 선택이다(51.4.6절 PP1f1 — UE GetAutoExposureMethod·
+// GetEyeAdaptationScalarParameters가 읽는 CVar·show flag·FExposureSettings·디버그 보기). 기본값은
+// 이 선택이 생기기 전 결과와 같다. MakeRenderView가 CVar와 ViewDesc로 채운다.
+struct EyeAdaptationOptions {
+    // 방식 override(1 Histogram, 2 Basic, 3 수동, 그 밖 없음 — UE
+    // r.EyeAdaptation.MethodOverride)다.
+    int32 methodOverride = ExposureNoMethodOverride;
+    // 노출 품질(1이면 자동 방식을 Basic으로 — UE r.EyeAdaptationQuality; ≤ 0은 showFlag가
+    // 받는다)다.
+    int32 quality = ExposureDefaultQuality;
+    // show flag EyeAdaptation(끄면 수동·흰 점 1·보정 1)이다.
+    bool showFlag = true;
+    // 노출 디버그 보기(UE IsAutoExposureDebugMode — 흰 점 1·보정 1)다.
+    bool debugView = false;
+    // 고정 노출(UE FExposureSettings::bFixed·FixedEV100 — 흰 점 = luminanceMax × 2^EV100, 보정
+    // 1)이다.
+    bool fixedExposure = false;
+    float fixedEv100 = ExposureDefaultFixedEv100;
+    // 휘도 범위 확장(UE r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange — 끄면
+    // luminanceMax 1, 밝기·histogram 범위가 휘도·log2 휘도 그대로)이다.
+    bool extendLuminanceRange = true;
+    double lensAttenuation = ExposureLensAttenuation;
+    double blackBucketInfluence = ExposureBlackBucketInfluence;
+    double transitionDistance = ExposureExponentialTransitionDistance;
+};
 
 // 노출 미터링 mask의 CPU 값이다(51.4.2절 PP1b3 — mip 0 x 채널, 행 우선 width × height). values가
 // 비면 mask가 없다(가중 1).
@@ -95,6 +137,8 @@ struct EyeAdaptationParameters {
     // 회색 보정(2^bias — UE MiddleGreyExposureCompensation, 곡선 없음)이다.
     double compensation = 1.0;
     double blackBucketInfluence = ExposureBlackBucketInfluence;
+    // 보정 커브를 쓸 수 있는가다(UE IsCurveLUTUsed의 view 몫 — 디버그 보기·고정 노출이면 거짓).
+    bool curveAllowed = true;
 };
 
 // 노출 한 걸음 결과다(UE EyeAdaptationBuffer[0] — GPU 노출 텍스처 RGBA와 같은 순서).
@@ -107,9 +151,16 @@ struct EyeAdaptationResult {
     double compensation = 1.0;
 };
 
-// 설정에서 파라미터를 만든다(UE 식 — 29.3절).
+// 설정에서 파라미터를 만든다(UE 식 — 29.3절). 한 인자 판은 기본 선택이다.
 ROCKS_RENDERER_API EyeAdaptationParameters
 ComputeEyeAdaptationParameters(const PostSettings& settings) noexcept;
+ROCKS_RENDERER_API EyeAdaptationParameters ComputeEyeAdaptationParameters(
+    const PostSettings& settings, const EyeAdaptationOptions& options) noexcept;
+
+// 노출 방식을 정한다(51.4.6절 PP1f1 — UE GetAutoExposureMethod 순서: 품질 1이면 자동 방식을
+// Basic으로, override 1·2·3, show flag 끔이면 수동). 형식 넷 모두 세 방식을 지원한다.
+ROCKS_RENDERER_API AutoExposureMethod
+ResolveAutoExposureMethod(AutoExposureMethod method, const EyeAdaptationOptions& options) noexcept;
 
 // 수동 노출의 물리 카메라 EV100이다(log2(N² × 셔터 × 100 ÷ max(1, ISO)), 끄면 0 — UE
 // CalculateManualAutoExposure).

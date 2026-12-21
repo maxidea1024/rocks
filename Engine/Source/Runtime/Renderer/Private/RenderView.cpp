@@ -5,6 +5,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/RendererSettings.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/ViewResolution.h>
 #include <Shared/SubsurfaceProfileLayout.h>
@@ -138,6 +139,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "pre-exposure override is not finite";
     }
 
+    if (!math::IsFinite(desc.fixedExposureEv100)) {
+        return "fixed exposure EV100 is not finite";
+    }
+
     if (desc.renderPath != RenderPath::ForwardPlus && desc.renderPath != RenderPath::Deferred) {
         return "unknown render path";
     }
@@ -262,6 +267,22 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
         view.post.exposureMethod = AutoExposureMethod::Manual;
         view.post.applyPhysicalCameraExposure = false;
     }
+
+    // 노출 선택(51.4.6절 PP1f1 — UE GetAutoExposureMethod·GetEyeAdaptationScalarParameters가 읽는
+    // CVar·show flag·FExposureSettings·IsAutoExposureDebugMode의 !Lighting)이다. 결정된 방식을
+    // post.exposureMethod에 써서 렌더러의 모든 소비자가 같은 방식을 본다.
+    EyeAdaptationOptions& exposure = view.eyeAdaptation;
+    exposure.methodOverride = EyeAdaptationMethodOverrideSetting();
+    exposure.quality = EyeAdaptationQualitySetting();
+    exposure.showFlag = desc.eyeAdaptation && exposure.quality > 0;
+    exposure.debugView = !view.lighting;
+    exposure.fixedExposure = desc.fixedExposure;
+    exposure.fixedEv100 = desc.fixedExposureEv100;
+    exposure.extendLuminanceRange = AutoExposureExtendLuminanceRangeSetting();
+    exposure.lensAttenuation = EyeAdaptationLensAttenuationSetting();
+    exposure.blackBucketInfluence = EyeAdaptationBlackHistogramBucketInfluenceSetting();
+    exposure.transitionDistance = EyeAdaptationExponentialTransitionDistanceSetting();
+    view.post.exposureMethod = ResolveAutoExposureMethod(view.post.exposureMethod, exposure);
 
     // UE도 [0.05, 1]로 자른다(SceneRendering.cpp — FViewInfo 설정).
     view.subsurfaceTransmittanceDistance =

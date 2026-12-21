@@ -1518,7 +1518,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         illuminanceMeterStampEntries_[index] = entry ? entry.Value() : NoShaderSetEntry;
     }
 
-    illuminanceMeterStampMissingReported_ = false;
+    illuminanceMeterStampMissingReported_[0] = false;
+    illuminanceMeterStampMissingReported_[1] = false;
     // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2)다. 엔진 집합에 없으면(옛 쿠킹) 편집 view
     // 때 Error 한 번이다.
     const shader::VertexInputTypeId editorInputs[EditorMeshInputCount] = {
@@ -8735,8 +8736,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             const uint32 stampEntry = illuminanceMeterStampEntries_[gbufferD ? 1 : 0];
             if (stampEntry == NoShaderSetEntry) {
-                if (!illuminanceMeterStampMissingReported_) {
-                    illuminanceMeterStampMissingReported_ = true;
+                if (!illuminanceMeterStampMissingReported_[gbufferD ? 1 : 0]) {
+                    illuminanceMeterStampMissingReported_[gbufferD ? 1 : 0] = true;
                     Log::Error(LogRenderer,
                                "The engine shader set has no {Type} shader (an old cook); the "
                                "illuminance meter reads the scene without its white patch",
@@ -8790,8 +8791,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             stampDepth.stencilLoad = GraphLoadAction::Load;
             stampDepth.readOnly = true;
             stampAccesses.DepthTarget(stampDepth);
-            const IlluminanceMeterStamp stamp =
-                ComputeIlluminanceMeterStamp(view.view.viewRectMin, view.view.renderSize);
+            // HDR 가시화가 시간 upsampling 뒤 출력 해상도에서 돌면 계 자리에 해상도 비를 곱한다
+            // (UE ResolutionFractionAndInv — post 사슬의 upsampling 조건과 같다: 외부 어댑터 또는
+            // MainUpsampling).
+            const bool temporalOutput =
+                view.view.temporalAA && (view.view.temporalUpsampling ||
+                                         buffers.temporalUpscalerViews.MethodOf(view.view.id) !=
+                                             TemporalUpscalerMethod::Builtin);
+            const IlluminanceMeterStamp stamp = ComputeIlluminanceMeterStamp(
+                view.view.viewRectMin, view.view.renderSize,
+                IlluminanceMeterResolutionFraction(temporalOutput, view.view.renderSize,
+                                                   view.view.outputSize));
             IlluminanceMeterStampConstants stampConstants;
             stampConstants.meter = {stamp.centerX, stamp.centerY, stamp.halfSize,
                                     IlluminanceMeterStampDeviceZ};
@@ -12150,6 +12160,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             post.visualizeHdr = view.view.visualizeHdr;
             post.eyeAdaptationVisualizeDebugType = EyeAdaptationVisualizeDebugTypeSetting();
             post.visualizeLuminanceScale = EyeAdaptationVisualizeLuminanceScaleSetting();
+            post.eyeAdaptation = view.view.eyeAdaptation;
             post.illuminanceMeter = view.view.renderPath == RenderPath::Deferred;
 
             post.deltaTime = view.view.deltaTime;

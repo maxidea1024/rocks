@@ -2369,7 +2369,7 @@ struct alignas(16) PostCanvasTextConstants {
 
 // 지역 노출 가시화 PS의 그리기별 상수다(80 byte, Renderer 51.4.5절 PP1e2 — 셰이더는
 // VisualizeLocalExposure.<멤버>, UE PostProcessVisualizeLocalExposure.usf). 출력 사각형 UV가
-// HDR·LDR· fusion 입력의 view UV다.
+// HDR·LDR·fusion 입력의 view UV다.
 ROCKS_SHADER_PARAMETERS(Name = "VisualizeLocalExposure", RootConstants)
 struct alignas(16) VisualizeLocalExposureConstants {
     // 출력 사각형 min x·y, 방식(UE DebugMode 1–9)(나머지 0)이다.

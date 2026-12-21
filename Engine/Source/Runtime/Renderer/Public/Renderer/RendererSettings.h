@@ -78,12 +78,13 @@
 //   준다.
 // - render.local_exposure.fusion_target_luminance(실행 중 변경, 유한 float, 기본 0.5)·
 //   render.local_exposure.fusion_levels(실행 중 변경, int, 기본 16 — 쓸 때 UE처럼 uint32로 보고
-//   [1, 단 상한]으로 자른다, 음수는 단 상한): exposure fusion 지역 노출의 목표 휘도와 피라미드 단 수다(51.4.4절 PP1d — UE
-//   r.LocalExposure.ExposureFusion.TargetLuminance·NumLevels). 렌더러가 post 사슬 입력에 준다.
+//   [1, 단 상한]으로 자른다, 음수는 단 상한): exposure fusion 지역 노출의 목표 휘도와 피라미드 단
+//   수다(51.4.4절 PP1d — UE r.LocalExposure.ExposureFusion.TargetLuminance·NumLevels). 렌더러가
+//   post 사슬 입력에 준다.
 // - render.local_exposure.visualization_mode(실행 중 변경, int, 기본 0 — 쓸 때 UE처럼 [0, 9]로
-//   자른다): 지역 노출 가시화 view의 방식이다(51.4.5절 PP1e2 — UE r.LocalExposure.VisualizationMode:
-//   0 Overview, 1 지역 노출, 2 threshold, 3 밑 휘도, 4 detail 휘도, 5 grid 유효, 6–9 Fusion 노출 셋·
-//   가중). 렌더러가 post 사슬 입력에 준다.
+//   자른다): 지역 노출 가시화 view의 방식이다(51.4.5절 PP1e2 — UE
+//   r.LocalExposure.VisualizationMode: 0 Overview, 1 지역 노출, 2 threshold, 3 밑 휘도, 4 detail
+//   휘도, 5 grid 유효, 6–9 Fusion 노출 셋· 가중). 렌더러가 post 사슬 입력에 준다.
 // - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
 //   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
 //   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
@@ -240,6 +241,17 @@ ROCKS_RENDERER_API int32 LocalExposureVisualizationModeSetting() noexcept;
 // eyeAdaptationVisualizeDebugType·visualizeLuminanceScale에 준다.
 ROCKS_RENDERER_API int32 EyeAdaptationVisualizeDebugTypeSetting() noexcept;
 ROCKS_RENDERER_API float EyeAdaptationVisualizeLuminanceScaleSetting() noexcept;
+
+// view 노출 선택 설정 값이다(51.4.6절 PP1f1 — UE r.EyeAdaptation.MethodOverride·
+// r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·
+// ExponentialTransitionDistance·r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange).
+// MakeRenderView가 RenderView::eyeAdaptation에 담는다.
+ROCKS_RENDERER_API int32 EyeAdaptationMethodOverrideSetting() noexcept;
+ROCKS_RENDERER_API int32 EyeAdaptationQualitySetting() noexcept;
+ROCKS_RENDERER_API double EyeAdaptationLensAttenuationSetting() noexcept;
+ROCKS_RENDERER_API double EyeAdaptationBlackHistogramBucketInfluenceSetting() noexcept;
+ROCKS_RENDERER_API double EyeAdaptationExponentialTransitionDistanceSetting() noexcept;
+ROCKS_RENDERER_API bool AutoExposureExtendLuminanceRangeSetting() noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에

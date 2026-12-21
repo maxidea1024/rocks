@@ -192,14 +192,21 @@ uint32 AddVisualizeHdrLabels(PostCanvasText& canvas, IntVec2 outputSize,
     return added;
 }
 
-IlluminanceMeterStamp ComputeIlluminanceMeterStamp(IntVec2 viewRectMin,
-                                                   IntVec2 renderSize) noexcept {
+IlluminanceMeterStamp ComputeIlluminanceMeterStamp(IntVec2 viewRectMin, IntVec2 renderSize,
+                                                   float resolutionFraction) noexcept {
     IlluminanceMeterStamp stamp;
     stamp.centerX = static_cast<float>(viewRectMin.x) + static_cast<float>(renderSize.x) * 0.5f;
     stamp.centerY = static_cast<float>(viewRectMin.y) + static_cast<float>(renderSize.y) * 0.5f -
-                    IlluminanceMeterOffsetY;
-    stamp.halfSize = IlluminanceMeterHalfSize;
+                    IlluminanceMeterOffsetY * resolutionFraction;
+    stamp.halfSize = IlluminanceMeterHalfSize * resolutionFraction;
     return stamp;
+}
+
+float IlluminanceMeterResolutionFraction(bool temporalUpsampling, IntVec2 renderSize,
+                                         IntVec2 outputSize) noexcept {
+    return temporalUpsampling && outputSize.x > 0
+               ? static_cast<float>(renderSize.x) / static_cast<float>(outputSize.x)
+               : 1.0f;
 }
 
 bool IlluminanceMeterStampCovers(const IlluminanceMeterStamp& stamp, int32 x, int32 y) noexcept {

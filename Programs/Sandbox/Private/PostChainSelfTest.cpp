@@ -125,6 +125,13 @@ constexpr float ShortFrame = 1.0f / 60.0f;
 constexpr float LongFrame = 0.5f;
 // threshold 프레임의 값(노출 뒤 휘도)이다.
 constexpr float TestBloomThreshold = 1.0f;
+// view 노출 선택 프레임(51.4.6절 PP1f1)의 값이다: 고정 노출 EV100, 확장 끔의 밝기 범위(cd/m²)와
+// histogram 범위(log2 휘도).
+constexpr float FixedExposureTestEv100 = 3.0f;
+constexpr float NarrowRangeMinLuminance = 0.05f;
+constexpr float NarrowRangeMaxLuminance = 4.0f;
+constexpr float NarrowRangeHistogramLogMin = -8.0f;
+constexpr float NarrowRangeHistogramLogMax = 4.0f;
 // 노출 상대 허용(GPU float log2·exp2·고정소수 2^19), histogram bucket 절대 허용, 표시 8 bit 허용,
 // bloom 상대 허용과 최대값 대비 절대 허용, bloom 합 상대 허용이다.
 constexpr double ExposureTolerance = 2.0e-3;
@@ -885,6 +892,8 @@ struct Rig {
     float hdrLuminanceScale = 1.0f;
     bool illuminanceMeter = false;
     bool alphaInvert = false;
+    // view 노출 선택이다(51.4.6절 PP1f1 — 렌더러에서는 MakeRenderView가 CVar·ViewDesc로 채운다).
+    render::EyeAdaptationOptions eyeAdaptation;
     // gamma만 사슬(UE 최소 후처리 — 렌더러 PostProcessing 끔 자리)이다.
     bool gammaOnly = false;
 
@@ -1119,6 +1128,7 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         inputs.illuminanceMeter = rig.illuminanceMeter;
         inputs.alphaInvert = rig.alphaInvert;
         inputs.gammaOnly = rig.gammaOnly;
+        inputs.eyeAdaptation = rig.eyeAdaptation;
         inputs.outputTexture = output ? output.Value() : render::GraphTexture{};
         inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
         if (!rig.previousExposure.IsNull()) {
@@ -3872,6 +3882,8 @@ constexpr double HdrChartOuterBorder = 4.0;
 constexpr double HdrAverageLineHalfWidth = 3.0;
 constexpr double HdrExposureLineHalfWidth = 2.0;
 constexpr int32 HdrChartLabelShift = 6 * 8 + 3;
+// 차트 숫자 칸 폭(글자 자리 여섯 × 8 + 그림자 1)이다.
+constexpr int32 HdrChartLabelCellWidth = 6 * 8 + 1;
 constexpr int32 HdrBiaslessLineTop = 9;
 constexpr int32 HdrExposureLineTop = 18;
 constexpr double HdrToneCurveSharpness = 100.0;
@@ -3884,13 +3896,16 @@ constexpr double HdrRec709[3] = {0.2126390059, 0.7151686788, 0.0721923154};
 constexpr double HdrAmbiguity = 1.0e-4;
 constexpr double HdrLineAmbiguity = 1.0e-3;
 constexpr double HdrDigitAmbiguity = 1.0e-4;
+// 차트 숫자(노출 log2)는 GPU가 쓴 노출 texel 값 그대로에서 나와(장면 평균 오차 없음) float
+// log2·나눗셈 오차(약 10⁻⁷)만 남는다 — 모호 폭을 10⁻⁵로 좁힌다(batch540: Basic 노출 1.795046 +
+// 0.005의 0.1 자리 몫 18.00046이 10⁻⁴ 폭에 걸려 숫자 두 줄을 건너뛰었다).
+constexpr double HdrChartDigitAmbiguity = 1.0e-5;
 // 허용: 8 bit 2, tone 곡선 띠(경사 100 × GPU·CPU filmic 차 2⁻¹² 상한 → 255 × 100 × 2⁻¹²
 // ≈ 6.2 → 8)다.
 constexpr int HdrTolerance = 2;
 constexpr double HdrCurveError = 1.0 / 4096.0;
 constexpr int HdrCurveTolerance = 8;
 constexpr double HdrMaxSkippedFraction = 0.01;
-constexpr float HdrBasicHistogramLogMin = -9.0f;
 
 // HDR 가시화 CPU 참조 입력이다: 장면 texel(× preExposure), 프레임(노출·축소 histogram·PS 입력 LDR),
 // 노출 인자, film 상수, 사슬 입력(debug type·휘도 배율·illuminance 계), 계 평균(픽셀과 상관없다).
@@ -3924,10 +3939,11 @@ int32 HdrDigit(float number, double digitValue) noexcept {
 }
 
 // 몫 number ÷ digitValue가 정수 경계에서 가까운가다(자리 숫자가 GPU와 다를 수 있다).
-bool HdrDigitNearBoundary(double number, double digitValue) noexcept {
+bool HdrDigitNearBoundary(double number, double digitValue,
+                          double ambiguity = HdrDigitAmbiguity) noexcept {
     const double quotient = number / digitValue;
     const double fraction = quotient - math::Floor(quotient);
-    const double margin = HdrDigitAmbiguity * math::Max(1.0, quotient);
+    const double margin = ambiguity * math::Max(1.0, quotient);
     return fraction < margin || 1.0 - fraction < margin;
 }
 
@@ -4044,13 +4060,13 @@ void HdrPrintSigned(int32 px, int32 py, double (&color)[3], const double (&font)
     }
 }
 
-bool HdrSignedNearBoundary(double number, bool thousandths) noexcept {
+bool HdrSignedNearBoundary(double number, bool thousandths,
+                           double ambiguity = HdrDigitAmbiguity) noexcept {
     const double value = math::Abs(number) + 0.005;
-    bool near =
-        math::Abs(number) < HdrDigitAmbiguity || math::Abs(value - 10.0) < HdrDigitAmbiguity * 10.0;
+    bool near = math::Abs(number) < ambiguity || math::Abs(value - 10.0) < ambiguity * 10.0;
     const double digits[] = {10.0, 1.0, 0.1, 0.01, 0.001};
     for (usize index = 0; index < (thousandths ? 5u : 4u); ++index) {
-        near = near || HdrDigitNearBoundary(value, digits[index]);
+        near = near || HdrDigitNearBoundary(value, digits[index], ambiguity);
     }
 
     return near;
@@ -4174,7 +4190,7 @@ bool BuildHdrReference(const FrameResult& frame, const SceneDesc& scene,
         out.chartNumbers[index] = numbers[index];
         const double fraction = positions[index] - math::Floor(positions[index]);
         *flags[index] = fraction < HdrLineAmbiguity || 1.0 - fraction < HdrLineAmbiguity ||
-                        HdrSignedNearBoundary(numbers[index], false);
+                        HdrSignedNearBoundary(numbers[index], false, HdrChartDigitAmbiguity);
     }
 
     return frame.hdrInput.Size() == static_cast<usize>(size.x) * size.y * 4 &&
@@ -4437,16 +4453,18 @@ bool ExpectedHdrPixel(const HdrReference& ref, int32 x, int32 y, double (&out)[4
     const bool ambiguous[] = {ref.biaslessAmbiguous, ref.exposureAmbiguous};
     for (usize line = 0; line < 2; ++line) {
         const double valuePx = HdrPositionOf(eye, lineInverses[line]) * chart.x;
-        const bool printRows =
-            y >= leftTop.y + 1 && y < leftTop.y + 1 + render::MiniFontCharacterSize + 1;
-        if (ambiguous[line] && printRows) {
+        // 모호하면 숫자 칸(글자 6 × 8 + 그림자 1, 위치가 1 px 밀릴 수 있어 양옆 1 px 더)만
+        // 건너뛴다.
+        const int32 cellX = leftTop.x + static_cast<int32>(valuePx - HdrChartLabelShift);
+        const bool printCell = y >= leftTop.y + 1 &&
+                               y < leftTop.y + 1 + render::MiniFontCharacterSize + 1 &&
+                               x >= cellX - 1 && x < cellX + HdrChartLabelCellWidth + 1;
+        if (ambiguous[line] && printCell) {
             return false;
         }
 
-        HdrPrintSigned(
-            x, y, color, fontColors[line],
-            IntVec2(leftTop.x + static_cast<int32>(valuePx - HdrChartLabelShift), leftTop.y + 1),
-            lineNumbers[line], false);
+        HdrPrintSigned(x, y, color, fontColors[line], IntVec2(cellX, leftTop.y + 1),
+                       lineNumbers[line], false);
         const double gap = math::Abs(insetX - valuePx);
         if (math::Abs(gap - HdrExposureLineHalfWidth) < HdrLineAmbiguity) {
             return false;
@@ -4674,6 +4692,86 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                   "manual exposure without bloom makes no half resolution scene color");
             CheckDisplay(lut, current, BandsScene, 1.0, manual, nullptr,
                          "the display color without bloom equals the CPU tone map");
+        }
+
+        // 프레임 5a–5d(51.4.6절 PP1f1): view 노출 선택. 고정 노출(EV100 3) cut → histogram은
+        // 그대로 세고 목표는 고정 흰 점, 보정 1.
+        {
+            render::EyeAdaptationOptions fixed;
+            fixed.fixedExposure = true;
+            fixed.fixedEv100 = FixedExposureTestEv100;
+            const render::EyeAdaptationParameters fixedParameters =
+                render::ComputeEyeAdaptationParameters(settings, fixed);
+            rig.eyeAdaptation = fixed;
+            RunFrame(rig, BandsScene, 1.0, settings, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(
+                    current,
+                    ExpectedStep(current, BandsScene, 1.0, fixedParameters, 0.0, ShortFrame, true),
+                    "fixed exposure targets the fixed EV100 white point");
+                Check(NearRelative(current.exposure[0], render::FixedExposureScale(fixedParameters),
+                                   ExposureTolerance) &&
+                          current.exposure[3] == 1.0f,
+                      "fixed exposure equals the fixed exposure scale without compensation");
+            }
+
+            // override 2(Basic) — 설정은 Histogram이어도 Basic CS 경로다.
+            render::EyeAdaptationOptions overridden;
+            overridden.methodOverride = render::ExposureOverrideBasic;
+            render::PostSettings histogramNoBloom = PlainSettings();
+            histogramNoBloom.bloomIntensity = 0.0f;
+            const render::EyeAdaptationParameters overriddenParameters =
+                render::ComputeEyeAdaptationParameters(histogramNoBloom, overridden);
+            Check(overriddenParameters.basic, "method override 2 resolves to basic exposure");
+            rig.eyeAdaptation = overridden;
+            RunFrame(rig, SpotsScene, 1.0, histogramNoBloom, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(current,
+                              ExpectedBasicStep(current, SpotsScene, 1.0, overriddenParameters, 0.0,
+                                                ShortFrame, true, allocator),
+                              "method override 2 runs the basic exposure of a histogram view");
+                Check(current.histogramRows == 0, "method override 2 counts no histogram");
+            }
+
+            // 품질 0(show flag 끔) → 수동, 흰 점 1·보정 1 → 노출 1.
+            render::EyeAdaptationOptions off;
+            off.quality = 0;
+            off.showFlag = false;
+            const render::EyeAdaptationParameters offParameters =
+                render::ComputeEyeAdaptationParameters(settings, off);
+            rig.eyeAdaptation = off;
+            RunFrame(rig, BandsScene, 1.0, settings, ShortFrame, false, current);
+            if (current.ok) {
+                CheckExposure(current,
+                              render::EyeAdaptationStep(offParameters.minAverageLuminance /
+                                                            render::ExposureMiddleGrey,
+                                                        0.0, ShortFrame, false, offParameters),
+                              "eye adaptation quality 0 turns auto exposure off");
+                Check(NearRelative(current.exposure[0], 1.0, ExposureTolerance),
+                      "auto exposure off gives exposure 1");
+            }
+
+            // 휘도 범위 확장 끔: 밝기 = 휘도, histogram 범위 = log2 휘도.
+            render::EyeAdaptationOptions narrow;
+            narrow.extendLuminanceRange = false;
+            render::PostSettings luminance = PlainSettings();
+            luminance.exposureMinEv100 = NarrowRangeMinLuminance;
+            luminance.exposureMaxEv100 = NarrowRangeMaxLuminance;
+            luminance.histogramLogMin = NarrowRangeHistogramLogMin;
+            luminance.histogramLogMax = NarrowRangeHistogramLogMax;
+            const render::EyeAdaptationParameters narrowParameters =
+                render::ComputeEyeAdaptationParameters(luminance, narrow);
+            rig.eyeAdaptation = narrow;
+            RunFrame(rig, BandsScene, 1.0, luminance, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(
+                    current,
+                    ExpectedStep(current, BandsScene, 1.0, narrowParameters, 0.0, ShortFrame, true),
+                    "auto exposure without the extended luminance range equals the CPU "
+                    "reference");
+            }
+
+            rig.eyeAdaptation = render::EyeAdaptationOptions{};
         }
 
         // 프레임 6: 점광 장면(view offset, fast 단) cut → bloom·표시 색 대조.
@@ -5324,10 +5422,6 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             const render::PostSettings hdrPlain = PlainSettings();
             render::PostSettings hdrBasic = hdrPlain;
             hdrBasic.exposureMethod = render::AutoExposureMethod::Basic;
-            // Basic 노출의 차트 숫자 두 줄(보정 0이라 같은 자리)이 기본 histogram 범위에서
-            // 글자 경계에 걸려 둘 다 건너뛰었다(batch539b d3d12 — 4384 픽셀) — 범위를 옮겨
-            // 자리를 바꾼다.
-            hdrBasic.histogramLogMin = HdrBasicHistogramLogMin;
             render::PostSettings hdrManual = hdrPlain;
             hdrManual.exposureMethod = render::AutoExposureMethod::Manual;
             render::PostSettings hdrManualCurved = hdrManual;
@@ -5415,6 +5509,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 Check(!HdrReadoutNearBoundary(luminance) && !HdrSignedNearBoundary(ev100, true) &&
                           (!hdrCase.illuminance || !HdrReadoutNearBoundary(illuminance)),
                       "the HDR visualization meter numbers are away from digit boundaries");
+                Check(!reference.biaslessAmbiguous || !reference.exposureAmbiguous,
+                      "the HDR visualization compares at least one chart number");
                 CheckHdrHistogram(current, "the reduced histogram equals the row sums");
                 uint32 red = 0;
                 uint32 blue = 0;

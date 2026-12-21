@@ -1121,7 +1121,8 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             // UpdatePreExposure, 직전 노출은 앞 프레임 readback).
             RenderView& built = made.Value();
             if (built.preExposureMode == PreExposureMode::Automatic) {
-                const EyeAdaptationParameters exposure = ComputeEyeAdaptationParameters(built.post);
+                const EyeAdaptationParameters exposure =
+                    ComputeEyeAdaptationParameters(built.post, built.eyeAdaptation);
                 PreExposureInputs inputs;
                 inputs.mode = PreExposureMode::Automatic;
                 inputs.relevant = built.postProcessing;

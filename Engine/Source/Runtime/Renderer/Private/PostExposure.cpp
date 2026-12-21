@@ -51,14 +51,50 @@ double ManualExposureEv100(const PostSettings& settings) noexcept {
                 math::Max(1.0, static_cast<double>(settings.cameraIso)));
 }
 
+AutoExposureMethod ResolveAutoExposureMethod(AutoExposureMethod method,
+                                             const EyeAdaptationOptions& options) noexcept {
+    AutoExposureMethod resolved = method;
+    if (options.quality == ExposureBasicQuality && resolved != AutoExposureMethod::Manual) {
+        resolved = AutoExposureMethod::Basic;
+    }
+
+    switch (options.methodOverride) {
+    case ExposureOverrideHistogram:
+        resolved = AutoExposureMethod::Histogram;
+        break;
+    case ExposureOverrideBasic:
+        resolved = AutoExposureMethod::Basic;
+        break;
+    case ExposureOverrideManual:
+        resolved = AutoExposureMethod::Manual;
+        break;
+    default:
+        break;
+    }
+
+    return options.showFlag ? resolved : AutoExposureMethod::Manual;
+}
+
 EyeAdaptationParameters ComputeEyeAdaptationParameters(const PostSettings& settings) noexcept {
+    return ComputeEyeAdaptationParameters(settings, EyeAdaptationOptions{});
+}
+
+EyeAdaptationParameters
+ComputeEyeAdaptationParameters(const PostSettings& settings,
+                               const EyeAdaptationOptions& options) noexcept {
     EyeAdaptationParameters out;
-    out.manual = settings.exposureMethod == AutoExposureMethod::Manual;
-    out.basic = settings.exposureMethod == AutoExposureMethod::Basic;
-    out.luminanceMax = ExposureLensAttenuationReference / math::Max(ExposureLensAttenuation, 0.01);
-    const double logMax = settings.histogramLogMax + Log2(out.luminanceMax);
-    const double logMin =
-        math::Min(settings.histogramLogMin + Log2(out.luminanceMax), logMax - 1.0);
+    const AutoExposureMethod method = ResolveAutoExposureMethod(settings.exposureMethod, options);
+    out.manual = method == AutoExposureMethod::Manual;
+    out.basic = method == AutoExposureMethod::Basic;
+    const bool extended = options.extendLuminanceRange;
+    // 확장을 끄면 흰 점 휘도 최대가 1이고 밝기·histogram 범위는 휘도·log2 휘도 그대로다(UE
+    // LuminanceMaxFromLensAttenuation·:610–611·:659–668).
+    out.luminanceMax = extended ? ExposureLensAttenuationReference /
+                                      math::Max(options.lensAttenuation, ExposureMinLensAttenuation)
+                                : 1.0;
+    const double logShift = extended ? Log2(out.luminanceMax) : 0.0;
+    const double logMax = settings.histogramLogMax + logShift;
+    const double logMin = math::Min(settings.histogramLogMin + logShift, logMax - 1.0);
     out.highPercent = math::Clamp(static_cast<double>(settings.exposureHighPercent),
                                   ExposureMinPercent, ExposureMaxPercent) *
                       PercentToScale;
@@ -66,13 +102,29 @@ EyeAdaptationParameters ComputeEyeAdaptationParameters(const PostSettings& setti
                                            ExposureMinPercent, ExposureMaxPercent) *
                                    PercentToScale,
                                out.highPercent);
+    // 흰 점과 보정의 갈래 넷(UE :638–689): 디버그 보기 → 1·보정 1, 고정 노출 → 고정 EV100(확장
+    // 무시)·보정 1, show flag 켬 → 수동 식 또는 밝기 범위, 끔 → 1·보정 1.
     double minWhite = 1.0;
     double maxWhite = 1.0;
-    if (out.manual) {
-        minWhite = maxWhite = Ev100ToLuminance(out.luminanceMax, ManualExposureEv100(settings));
+    out.compensation = Exp2(settings.exposureBias);
+    out.curveAllowed = !options.debugView && !options.fixedExposure;
+    if (options.debugView) {
+        out.compensation = 1.0;
+    } else if (options.fixedExposure) {
+        out.compensation = 1.0;
+        minWhite = maxWhite = Ev100ToLuminance(out.luminanceMax, options.fixedEv100);
+    } else if (options.showFlag) {
+        if (out.manual) {
+            minWhite = maxWhite = Ev100ToLuminance(out.luminanceMax, ManualExposureEv100(settings));
+        } else if (extended) {
+            minWhite = Ev100ToLuminance(out.luminanceMax, settings.exposureMinEv100);
+            maxWhite = Ev100ToLuminance(out.luminanceMax, settings.exposureMaxEv100);
+        } else {
+            minWhite = settings.exposureMinEv100;
+            maxWhite = settings.exposureMaxEv100;
+        }
     } else {
-        minWhite = Ev100ToLuminance(out.luminanceMax, settings.exposureMinEv100);
-        maxWhite = Ev100ToLuminance(out.luminanceMax, settings.exposureMaxEv100);
+        out.compensation = 1.0;
     }
 
     minWhite = math::Min(minWhite, maxWhite);
@@ -82,6 +134,8 @@ EyeAdaptationParameters ComputeEyeAdaptationParameters(const PostSettings& setti
     out.luminanceMin = out.basic ? ExposureBasicLuminanceMin : Exp2(logMin);
     out.speedUp = settings.exposureSpeedUp;
     out.speedDown = settings.exposureSpeedDown;
+    out.startDistance = options.transitionDistance;
+    out.blackBucketInfluence = options.blackBucketInfluence;
     const double startTimeUp = out.startDistance / math::Max(out.speedUp, ExposureMinSpeed);
     const double startTimeDown = out.startDistance / math::Max(out.speedDown, ExposureMinSpeed);
     out.exponentialUpM = ExposureReferenceFrameTime /
@@ -91,7 +145,6 @@ EyeAdaptationParameters ComputeEyeAdaptationParameters(const PostSettings& setti
         ((1.0 - Exp2(-ExposureReferenceFrameTime * out.speedDown)) * startTimeDown);
     out.minAverageLuminance = minWhite * ExposureMiddleGrey;
     out.maxAverageLuminance = maxWhite * ExposureMiddleGrey;
-    out.compensation = Exp2(settings.exposureBias);
     // 범위가 비었거나 속도가 음수면 수동처럼 바로 목표다(UE bValidRange·bValidSpeeds).
     out.alwaysForceTarget = out.manual ||
                             !(settings.exposureMinEv100 < settings.exposureMaxEv100) ||

@@ -9,6 +9,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Result.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/PostExposure.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 렌더러 view다(Docs/Design/Renderer 22.4절, 5.1절). ViewDesc에서 만든 double 행렬·frustum이다.
@@ -92,7 +93,10 @@ struct RenderView {
     // 이 view의 노출 readback을 회수·요청하는가다(UE bUpdateLastExposure — Automatic의 노출 갈래).
     bool exposureReadback = false;
     RenderPath renderPath = RenderPath::ForwardPlus;
+    // post.exposureMethod는 결정된 노출 방식이다(51.4.6절 PP1f1 — ResolveAutoExposureMethod).
     PostSettings post;
+    // 노출 선택(CVar·show flag·고정 노출·디버그 보기 — 51.4.6절 PP1f1)이다.
+    EyeAdaptationOptions eyeAdaptation;
     // 편집 보기 모드와 파생값이다(42.5a절 RN6a): lighting이 거짓이면 조명·AO·SSR·subsurface·GI·
     // 안개·대기 하늘을 그리지 않고, postProcessing이 거짓이면 post를
     // AA·bloom·sharpen·vignette·grain·dither 없음·수동 노출로 바꾸고 tone map은 gamma만이다(UE

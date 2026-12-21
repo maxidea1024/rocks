@@ -650,7 +650,7 @@ inline constexpr char VisualizeExposuresName[] = "ExposuresTexture";
 inline constexpr char VisualizeWeightsName[] = "WeightsTexture";
 inline constexpr char VisualizeBufferInputName[] = "InputTexture";
 // HDR 가시화 PS(51.4.5절 PP1e3 — VisualizeHdrConstants, 읽기
-// SceneColorTexture·HDRSceneColorTexture· Exposure·Histogram·MiniFontTexture — UE 이름)와 histogram
+// SceneColorTexture·HDRSceneColorTexture·Exposure·Histogram·MiniFontTexture — UE 이름)와 histogram
 // 행 축소 CS(PostHistogramReduceConstants, 읽기 Histogram, 쓰기 slot 0 ReducedHistogram R32Float 64
 // × 1)다.
 ROCKS_SHADER_TYPE_NAME(VisualizeHdrPixelType, "VisualizeHdrPixel");

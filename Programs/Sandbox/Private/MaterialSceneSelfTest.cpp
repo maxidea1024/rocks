@@ -9775,21 +9775,25 @@ void RunViewModeScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
-// 장면 IM(illuminance 계 stamp — 51.4.5절 PP1e4)이다: directional 광원 하나 아래 M_LitConstant
-// 상자를 view 셋(Deferred + HDR 가시화, Deferred 기준, Forward+ + HDR 가시화)으로 그리고 둘째
-// 프레임의 표시와 Deferred 두 view의 GBuffer A·B·C를 읽는다.
+// 장면 IM(illuminance 계 stamp — 51.4.5절 PP1e4)이다: directional 광원 하나 아래 상자를 view
+// 넷(Deferred + HDR 가시화, Deferred 기준, Forward+ + HDR 가시화, Deferred + HDR 가시화 + TAA
+// upsampling)으로 그리고 둘째 프레임의 표시와 Deferred view의 GBuffer를 읽는다. prepass와 머티리얼
+// (GBuffer D 유무)은 run마다 다르다.
 constexpr render::RenderSceneId IlluminanceMeterSceneId{42, 1, 0};
 constexpr uint64 IlluminanceMeterSceneExportFrame = FirstFrame + 1;
-// view마다 export 자리(표시 하나 + Deferred view는 GBuffer A·B·C)다.
-constexpr uint32 IlluminanceMeterSceneExports = 4;
+// view마다 export 자리(표시 하나 + Deferred view는 GBuffer A·B·C·D)다.
+constexpr uint32 IlluminanceMeterSceneExports = 5;
+constexpr double IlluminanceMeterSceneCameraZ = -150.0;
 
 void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                               render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                               render::ShaderSet& projectShaders,
                               const render::SharedConstantSlotTable& slots, LoadedContent& content,
                               const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                              bool prepass, TestMaterial material,
                               IlluminanceMeterSceneReadback& out) noexcept {
     out.size = IntVec2(IlluminanceMeterSceneWidth, IlluminanceMeterSceneHeight);
+    out.prepass = prepass;
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -9809,7 +9813,7 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
-    gpuDesc.depthPrepass = true;
+    gpuDesc.depthPrepass = prepass;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
@@ -9830,7 +9834,7 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
-    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    const render::RenderMaterialId litMaterial = MaterialIdOf(material);
     render::RenderInstanceAdd instance;
     instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
     instance.desc.mesh = meshAdds[0].id;
@@ -9841,7 +9845,10 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
     const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
                                        VolumetricFogSceneLight()};
     render::ViewDesc views[IlluminanceMeterSceneViewCount];
-    views[IlluminanceMeterSceneStampDeferred].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    // 카메라를 상자 아래로 내려 상자 앞면이 계 자리(view 가운데 위 100 px)를 덮게 한다(stamp가
+    // 실제 기하의 GBuffer를 덮어쓰는지 본다 — 앞면 z 100..200 cm 위 → 화면 y 약 −8..56 px).
+    views[IlluminanceMeterSceneStampDeferred].cameraLocation =
+        Vec3d(CameraX, 0.0, IlluminanceMeterSceneCameraZ);
     views[IlluminanceMeterSceneStampDeferred].renderSize = out.size;
     views[IlluminanceMeterSceneStampDeferred].bufferSize = out.size;
     views[IlluminanceMeterSceneStampDeferred].post.antiAliasing = render::AntiAliasingMethod::None;
@@ -9852,6 +9859,16 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
     views[IlluminanceMeterSceneBaseDeferred].visualizeHdr = false;
     views[IlluminanceMeterSceneHdrForward] = views[IlluminanceMeterSceneStampDeferred];
     views[IlluminanceMeterSceneHdrForward].renderPath = render::RenderPath::ForwardPlus;
+    // TAA upsampling view: render 160 × 120 → 출력 320 × 240(HDR 가시화는 출력 해상도 — 계 자리에
+    // 해상도 비 0.5).
+    views[IlluminanceMeterSceneTemporal] = views[IlluminanceMeterSceneStampDeferred];
+    views[IlluminanceMeterSceneTemporal].renderSize =
+        IntVec2(IlluminanceMeterSceneTemporalWidth, IlluminanceMeterSceneTemporalHeight);
+    views[IlluminanceMeterSceneTemporal].bufferSize =
+        views[IlluminanceMeterSceneTemporal].renderSize;
+    views[IlluminanceMeterSceneTemporal].outputSize = out.size;
+    views[IlluminanceMeterSceneTemporal].post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    views[IlluminanceMeterSceneTemporal].post.temporalUpsampling = true;
     for (uint32 index = 0; index < IlluminanceMeterSceneViewCount; ++index) {
         views[index].id = render::ViewId{SlotHandle{index, 1}};
     }
@@ -9889,18 +9906,30 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                                     frameRetired)
                      .IsOk() &&
                  outputs.Size() == IlluminanceMeterSceneViewCount;
-            Check(ok, "scene IM applies, uploads and adds the scene passes of three views");
+            Check(ok, "scene IM applies, uploads and adds the scene passes of four views");
             if (ok && frame == IlluminanceMeterSceneExportFrame) {
                 for (uint32 index = 0; ok && index < IlluminanceMeterSceneViewCount; ++index) {
                     const render::RendererSceneOutput& output = outputs[index];
                     const bool deferredView = index < IlluminanceMeterSceneDeferredViews;
+                    const bool temporalView = index == IlluminanceMeterSceneTemporal;
                     const render::GraphTexture textures[IlluminanceMeterSceneExports] = {
                         output.displayColor,
                         deferredView ? output.gbufferA : render::GraphTexture{},
-                        deferredView ? output.gbufferB : render::GraphTexture{},
-                        deferredView ? output.gbufferC : render::GraphTexture{}};
-                    const uint32 count = deferredView ? IlluminanceMeterSceneExports : 1u;
-                    for (uint32 slot = 0; ok && slot < count; ++slot) {
+                        deferredView || temporalView ? output.gbufferB : render::GraphTexture{},
+                        deferredView ? output.gbufferC : render::GraphTexture{},
+                        deferredView ? output.gbufferD : render::GraphTexture{}};
+                    if (index == 0) {
+                        out.gbufferDPresent = !output.gbufferD.IsNull();
+                    }
+
+                    for (uint32 slot = 0; ok && slot < IlluminanceMeterSceneExports; ++slot) {
+                        const bool wanted = slot == 0 || (deferredView && slot < 4) ||
+                                            (deferredView && slot == 4 && out.gbufferDPresent) ||
+                                            (temporalView && slot == 2);
+                        if (!wanted) {
+                            continue;
+                        }
+
                         auto handle =
                             textures[slot].IsNull()
                                 ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
@@ -9938,8 +9967,16 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                     out.present &&
                     ReadExported(device, handles, exported[index][1], bytes, out.gbufferA[index]) &&
                     ReadExported(device, handles, exported[index][2], bytes, out.gbufferB[index]) &&
-                    ReadExported(device, handles, exported[index][3], bytes, out.gbufferC[index]);
+                    ReadExported(device, handles, exported[index][3], bytes, out.gbufferC[index]) &&
+                    (!out.gbufferDPresent ||
+                     ReadExported(device, handles, exported[index][4], bytes, out.gbufferD[index]));
             }
+
+            const usize temporalBytes = static_cast<usize>(IlluminanceMeterSceneTemporalWidth) *
+                                        IlluminanceMeterSceneTemporalHeight * 4;
+            out.present = out.present &&
+                          ReadExported(device, handles, exported[IlluminanceMeterSceneTemporal][2],
+                                       temporalBytes, out.temporalGBufferB);
 
             Check(out.present, "scene IM outputs read back");
         }
@@ -20268,11 +20305,23 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                   content, cube, removals, wireframeRun);
                 CheckWireframeScene(wireframeRun, &Check);
                 // 장면 IM(illuminance 계 stamp — 51.4.5절 PP1e4).
-                IlluminanceMeterSceneReadback illuminanceRun(allocator);
-                RunIlluminanceMeterScene(
-                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
-                    cooked.Host().SharedConstantSlots(), content, cube, removals, illuminanceRun);
-                CheckIlluminanceMeterScene(illuminanceRun, &Check);
+                // run 둘: prepass 켬 + GBuffer D 없음(stamp PS 넷 대상), prepass 끔 + ClearCoat
+                // (GBuffer D — 다섯 대상).
+                const bool illuminancePrepass[] = {true, false};
+                const TestMaterial illuminanceMaterials[] = {TestMaterial::LitConstant,
+                                                             TestMaterial::ClearCoat};
+                for (usize run = 0; run < 2; ++run) {
+                    IlluminanceMeterSceneReadback illuminanceRun(allocator);
+                    RunIlluminanceMeterScene(device, allocator, handles, *resources.Shaders(),
+                                             *resources.ProjectShaders(),
+                                             cooked.Host().SharedConstantSlots(), content, cube,
+                                             removals, illuminancePrepass[run],
+                                             illuminanceMaterials[run], illuminanceRun);
+                    CheckIlluminanceMeterScene(illuminanceRun, &Check);
+                    Check(!illuminanceRun.present ||
+                              illuminanceRun.gbufferDPresent == !illuminancePrepass[run],
+                          "scene IM runs bind GBuffer D only for the clear coat box");
+                }
                 // 장면 PR(Project 집합 교체 — MaterialSystem 11.6절 MDS-3 세부).
                 RunProjectSwapScene(device, allocator, handles, *resources.Shaders(),
                                     *resources.ProjectShaders(), cooked.Host(),

@@ -5,6 +5,7 @@
 #include <Config/CVarGroup.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/PostExposure.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/TerrainSharedGeometry.h>
 #include <Shared/GpuSceneLayout.h>
@@ -149,6 +150,47 @@ constinit CVar<float> EyeAdaptationVisualizeLuminanceScaleVar =
         .Help("Scale of the luminance the HDR visualization draws in debug type 2 (UE "
               "r.EyeAdaptation.VisualizeLuminanceScale).")
         .Range(NumericLimits<float>::Lowest(), NumericLimits<float>::Max());
+
+constinit CVar<int32> EyeAdaptationMethodOverrideVar =
+    cvar::Var("render.eye_adaptation.method_override", ExposureNoMethodOverride)
+        .Help("Override the auto exposure method of every view: 1 histogram, 2 basic, 3 manual; "
+              "-1 and -2 keep the view setting (UE r.EyeAdaptation.MethodOverride).")
+        .Range(ExposureMinMethodOverride, ExposureMaxMethodOverride);
+
+constinit CVar<int32> EyeAdaptationQualityVar =
+    cvar::Var("render.eye_adaptation_quality", ExposureDefaultQuality)
+        .Help("Eye adaptation quality: 0 turns auto exposure off (manual exposure with a white "
+              "point of 1), 1 uses the basic method for automatic views, 2 and 3 keep the view "
+              "method (UE r.EyeAdaptationQuality).")
+        .Range(0, ExposureMaxQuality);
+
+constinit CVar<float> EyeAdaptationLensAttenuationVar =
+    cvar::Var("render.eye_adaptation.lens_attenuation", static_cast<float>(ExposureLensAttenuation))
+        .Help("Camera lens attenuation q: 0.78 makes 1 cd/m2 exposure 1 at EV100 0, 0.65 matches "
+              "older versions (UE r.EyeAdaptation.LensAttenuation).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<float> EyeAdaptationBlackHistogramBucketInfluenceVar =
+    cvar::Var("render.eye_adaptation.black_histogram_bucket_influence",
+              static_cast<float>(ExposureBlackBucketInfluence))
+        .Help("Weight of fully dark pixels in the exposure histogram: 1 counts them normally, 0 "
+              "ignores them (UE r.EyeAdaptation.BlackHistogramBucketInfluence).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<float> EyeAdaptationExponentialTransitionDistanceVar =
+    cvar::Var("render.eye_adaptation.exponential_transition_distance",
+              static_cast<float>(ExposureExponentialTransitionDistance))
+        .Help("F-stops from the target exposure at which the linear adaptation switches to the "
+              "slower exponential curve (UE r.EyeAdaptation.ExponentialTransitionDistance; values "
+              "below 0.001 would make the curve infinite and are rejected).")
+        .Range(static_cast<float>(ExposureMinTransitionDistance), NumericLimits<float>::Max());
+
+constinit CVar<int32> AutoExposureExtendLuminanceRangeVar =
+    cvar::Var("render.auto_exposure.extend_default_luminance_range", 1)
+        .Help("Auto exposure brightness and histogram settings are EV100 (1) or luminance and "
+              "log2 luminance with a white point of 1 (0) (UE "
+              "r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange).")
+        .Range(0, 1);
 
 constinit CVar<int32> LocalExposureVisualizationModeVar =
     cvar::Var("render.local_exposure.visualization_mode", 0)
@@ -1547,6 +1589,12 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::LocalExposureVisualizationModeVar,
         renderer_settings_detail::EyeAdaptationVisualizeDebugTypeVar,
         renderer_settings_detail::EyeAdaptationVisualizeLuminanceScaleVar,
+        renderer_settings_detail::EyeAdaptationMethodOverrideVar,
+        renderer_settings_detail::EyeAdaptationQualityVar,
+        renderer_settings_detail::EyeAdaptationLensAttenuationVar,
+        renderer_settings_detail::EyeAdaptationBlackHistogramBucketInfluenceVar,
+        renderer_settings_detail::EyeAdaptationExponentialTransitionDistanceVar,
+        renderer_settings_detail::AutoExposureExtendLuminanceRangeVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
         renderer_settings_detail::SubsurfaceSubpixelThresholdVar,
         renderer_settings_detail::SubsurfaceSampleSetVar,
@@ -2119,6 +2167,30 @@ int32 EyeAdaptationVisualizeDebugTypeSetting() noexcept {
 
 float EyeAdaptationVisualizeLuminanceScaleSetting() noexcept {
     return renderer_settings_detail::EyeAdaptationVisualizeLuminanceScaleVar.Get();
+}
+
+int32 EyeAdaptationMethodOverrideSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationMethodOverrideVar.Get();
+}
+
+int32 EyeAdaptationQualitySetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationQualityVar.Get();
+}
+
+double EyeAdaptationLensAttenuationSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationLensAttenuationVar.Get();
+}
+
+double EyeAdaptationBlackHistogramBucketInfluenceSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationBlackHistogramBucketInfluenceVar.Get();
+}
+
+double EyeAdaptationExponentialTransitionDistanceSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationExponentialTransitionDistanceVar.Get();
+}
+
+bool AutoExposureExtendLuminanceRangeSetting() noexcept {
+    return renderer_settings_detail::AutoExposureExtendLuminanceRangeVar.Get() != 0;
 }
 
 bool SubsurfaceHalfResSetting() noexcept {

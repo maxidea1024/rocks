@@ -1449,7 +1449,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const EyeAdaptationParameters parameters = ComputeEyeAdaptationParameters(settings);
+    const EyeAdaptationParameters parameters =
+        ComputeEyeAdaptationParameters(settings, inputs.eyeAdaptation);
     const float oneOverPreExposure = 1.0f / inputs.preExposure;
     PostChainOutputs outputs;
     // TAA(29.9절 RS6d — UE PostProcessing.cpp:1107–1184 자리): 새 history가 그 뒤 사슬의 장면
@@ -1808,10 +1809,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 수동 노출은 histogram·Basic을 돌리지 않으므로 mask가 필요 없다(HDR 가시화가 histogram을
     // 강제하면 그 histogram은 mask를 읽는다 — 51.4.5절 PP1e3). 커브는 수동에도 곱한다(UE
     // IsCurveLUTUsed는 노출 방식을 보지 않는다 — 평균은 노출 CS가 읽은 histogram 값, 없으면 빈
-    // histogram 값).
+    // histogram 값). 디버그 보기·고정 노출은 커브를 쓰지 않는다(51.4.6절 PP1f1 — UE
+    // IsCurveLUTUsed).
     const bool metered = !parameters.manual || histogramPass;
     const bool masked = !chain.meterMask.IsNull() && metered;
-    const bool curved = settings.autoExposureBiasCurve.present;
+    const bool curved = settings.autoExposureBiasCurve.present && parameters.curveAllowed;
     GraphTexture meterMask = chain.meterMask;
     if (!masked && metered) {
         auto empty = AddEmptyTexture(graph, 1, PostExposureFormat, "PostMeterMaskEmpty");

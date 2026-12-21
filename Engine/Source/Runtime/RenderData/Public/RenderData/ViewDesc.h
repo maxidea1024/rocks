@@ -184,14 +184,22 @@ struct ViewDesc {
     // Render Queue)인가다. 켜면 이종 볼륨이 stochastic filtering·파란 잡음 화면 jitter를
     // 쓴다(Renderer 47.5d절 HV5).
     bool offlineRender = false;
-    // 지역 노출 가시화(UE show flag VisualizeLocalExposure — Renderer 51.4.5절 PP1e2)다. 켜면 그 view의
-    // 후처리 사슬이 FXAA 뒤·upscale 앞에 가시화 단을 넣고(방식은 설정 render.local_exposure.
+    // 지역 노출 가시화(UE show flag VisualizeLocalExposure — Renderer 51.4.5절 PP1e2)다. 켜면 그
+    // view의 후처리 사슬이 FXAA 뒤·upscale 앞에 가시화 단을 넣고(방식은 설정 render.local_exposure.
     // visualization_mode) 지역 노출을 설정과 상관없이 켠다(에디터 보기 메뉴·시험).
     bool visualizeLocalExposure = false;
-    // HDR 가시화(UE show flag VisualizeHDR — Renderer 51.4.5절 PP1e3)다. 켜면 그 view의 후처리 사슬이
-    // FXAA 뒤에 휘도 계·histogram 차트 단을 넣는다(방식은 설정 render.eye_adaptation.
+    // HDR 가시화(UE show flag VisualizeHDR — Renderer 51.4.5절 PP1e3)다. 켜면 그 view의 후처리
+    // 사슬이 FXAA 뒤에 휘도 계·histogram 차트 단을 넣는다(방식은 설정 render.eye_adaptation.
     // visualize_debug_type). Wireframe 보기에서는 꺼진다.
     bool visualizeHdr = false;
+    // 자동 노출(UE show flag EyeAdaptation — Renderer 51.4.6절 PP1f1)이다. 끄면 노출이 수동·흰 점
+    // 1· 보정 1이다(설정 render.eye_adaptation_quality ≤ 0도 끈다).
+    bool eyeAdaptation = true;
+    // 고정 노출(UE FSceneViewFamily::ExposureSettings bFixed·FixedEV100 — 에디터 viewport 노출
+    // 고정, PP1f1)이다. 켜면 노출 목표가 fixedExposureEv100의 흰 점이고 보정·커브를 쓰지 않는다.
+    // EV100은 유한해야 한다.
+    bool fixedExposure = false;
+    float fixedExposureEv100 = 1.0f;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;

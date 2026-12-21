@@ -232,6 +232,13 @@ TEST(RenderView_ValidateRejectsContractViolations) {
     CHECK(render::ValidateViewDesc(desc) == nullptr);
     desc.preExposure = 0.0f;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
+    // 고정 노출 EV100(51.4.6절 PP1f1)은 유한해야 한다.
+    desc = PerspectiveView();
+    CHECK(desc.eyeAdaptation && !desc.fixedExposure && desc.fixedExposureEv100 == 1.0f);
+    desc.fixedExposureEv100 = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.fixedExposureEv100 = -4.0f;
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
     desc = OrthographicView();
     desc.orthoFarPlane = desc.orthoNearPlane;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
@@ -1000,6 +1007,31 @@ TEST(Renderer_HzbSizeFollowsUe) {
 // lighting·postProcessing 켬이고 post를 바꾸지 않는다. Unlit·Wireframe은 둘 다 끄고 AO·SSR·GI와
 // AA·bloom·sharpen·vignette·dither·자동 노출·물리 카메라 노출을 끈다. 모르는 값은 거부하고 View
 // 상수 viewMode는 enum 값이다.
+// MakeRenderView가 노출 선택을 채우고 결정된 방식을 쓴다(51.4.6절 PP1f1 — 설정은 기본값).
+TEST(RenderView_FillsEyeAdaptationOptions) {
+    ViewDesc desc = PerspectiveView();
+    desc.post.exposureMethod = render::AutoExposureMethod::Basic;
+    RenderView view = render::MakeRenderView(desc).Value();
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Basic);
+    CHECK(view.eyeAdaptation.showFlag && !view.eyeAdaptation.debugView);
+    CHECK(!view.eyeAdaptation.fixedExposure);
+    CHECK(view.eyeAdaptation.methodOverride == render::ExposureNoMethodOverride);
+    CHECK(view.eyeAdaptation.quality == render::ExposureDefaultQuality);
+    CHECK(view.eyeAdaptation.extendLuminanceRange);
+
+    desc.eyeAdaptation = false;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(!view.eyeAdaptation.showFlag);
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Manual);
+
+    desc.eyeAdaptation = true;
+    desc.fixedExposure = true;
+    desc.fixedExposureEv100 = 2.5f;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(view.eyeAdaptation.fixedExposure && view.eyeAdaptation.fixedEv100 == 2.5f);
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Basic);
+}
+
 TEST(RenderView_ViewModeDerivesLightingAndPost) {
     ViewDesc desc = PerspectiveView();
     desc.post.ambientOcclusionIntensity = 0.5f;
@@ -1052,6 +1084,8 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
         render::ViewConstants constants;
         render::FillViewConstants(view, view, 0, constants);
         CHECK(constants.viewMode == static_cast<uint32>(row.mode));
+        // 노출 디버그 보기(51.4.6절 PP1f1 — UE IsAutoExposureDebugMode의 !Lighting)다.
+        CHECK(view.eyeAdaptation.debugView == !row.lit);
     }
 
     desc.viewMode = static_cast<render::RenderViewMode>(render::LastRenderViewMode + 1);

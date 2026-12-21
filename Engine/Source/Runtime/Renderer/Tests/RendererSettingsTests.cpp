@@ -355,6 +355,65 @@ TEST(RendererSettings_EyeAdaptationVisualizeDefaultsAndRange) {
     CHECK(render::EyeAdaptationVisualizeLuminanceScaleSetting() == 2.5f);
 }
 
+// view 노출 선택 설정 여섯은 UE 기본값(확장은 Rocks 기존 동작 1)이고 범위를 지킨다(51.4.6절 PP1f1).
+TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::EyeAdaptationMethodOverrideSetting() == -1);
+        CHECK(render::EyeAdaptationQualitySetting() == 2);
+        CHECK(render::EyeAdaptationLensAttenuationSetting() == 0.78f);
+        CHECK(render::EyeAdaptationBlackHistogramBucketInfluenceSetting() == 0.0);
+        CHECK(render::EyeAdaptationExponentialTransitionDistanceSetting() == 1.5);
+        CHECK(render::AutoExposureExtendLuminanceRangeSetting());
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.eye_adaptation.method_override", "3"},
+            {"render.eye_adaptation_quality", "0"},
+            {"render.eye_adaptation.lens_attenuation", "0.65"},
+            {"render.eye_adaptation.black_histogram_bucket_influence", "0.5"},
+            {"render.eye_adaptation.exponential_transition_distance", "2"},
+            {"render.auto_exposure.extend_default_luminance_range", "0"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::EyeAdaptationMethodOverrideSetting() == 3);
+        CHECK(render::EyeAdaptationQualitySetting() == 0);
+        CHECK(render::EyeAdaptationLensAttenuationSetting() == 0.65f);
+        CHECK(render::EyeAdaptationBlackHistogramBucketInfluenceSetting() == 0.5);
+        CHECK(render::EyeAdaptationExponentialTransitionDistanceSetting() == 2.0);
+        CHECK(!render::AutoExposureExtendLuminanceRangeSetting());
+    }
+
+    const char* const rejected[][2] = {
+        {"render.eye_adaptation.method_override", "-3"},
+        {"render.eye_adaptation.method_override", "4"},
+        {"render.eye_adaptation_quality", "4"},
+        {"render.eye_adaptation_quality", "-1"},
+        {"render.eye_adaptation.lens_attenuation", "-0.1"},
+        {"render.eye_adaptation.exponential_transition_distance", "0"},
+        {"render.auto_exposure.extend_default_luminance_range", "2"}};
+    for (const auto& assignment : rejected) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
 // MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
 TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
     {

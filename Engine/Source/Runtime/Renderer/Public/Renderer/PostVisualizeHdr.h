@@ -55,8 +55,9 @@ ROCKS_RENDERER_API uint32 AddVisualizeHdrLabels(PostCanvasText& canvas, IntVec2 
 
 // illuminance 계 stamp(51.4.5절 PP1e4 — UE DebugProbes.usf ILLUMINANCEMETER)의 자리다: 가운데는
 // view 가운데 위 100 px, 변 20(반변 10), 깊이 출력 0.999999(UE DeviceZ). 셰이더
-// PostProcess/VisualizeHdr.rsf VisualizeHdrIlluminanceOffsetY·HalfSize와 같은 값이어야 한다(Rocks
-// HDR 가시화는 upscale 앞 render 해상도라 UE ResolutionFraction은 1이다).
+// PostProcess/VisualizeHdr.rsf VisualizeHdrIlluminanceOffsetY·HalfSize와 같은 값이어야 한다. HDR
+// 가시화 해상도의 픽셀 값이라 render 픽셀로는 해상도 비(UE ResolutionFraction — 시간 upsampling이면
+// render ÷ 출력, 아니면 1)를 곱한다.
 inline constexpr float IlluminanceMeterOffsetY = 100.0f;
 inline constexpr float IlluminanceMeterHalfSize = 10.0f;
 inline constexpr float IlluminanceMeterStampDeviceZ = 0.999999f;
@@ -68,9 +69,16 @@ struct IlluminanceMeterStamp {
     float halfSize = IlluminanceMeterHalfSize;
 };
 
-// view 사각형(min, render 크기)의 계 사각형이다: 가운데 = min + 크기 × 0.5 − (0, 100).
-ROCKS_RENDERER_API IlluminanceMeterStamp ComputeIlluminanceMeterStamp(IntVec2 viewRectMin,
-                                                                      IntVec2 renderSize) noexcept;
+// view 사각형(min, render 크기)의 계 사각형이다: 가운데 = min + 크기 × 0.5 − (0, 100 f), 반변
+// 10 f(f = resolutionFraction — UE DebugProbes.usf ResolutionFractionAndInv.x).
+ROCKS_RENDERER_API IlluminanceMeterStamp ComputeIlluminanceMeterStamp(
+    IntVec2 viewRectMin, IntVec2 renderSize, float resolutionFraction = 1.0f) noexcept;
+
+// 계 stamp의 해상도 비다: HDR 가시화가 시간 upsampling 뒤 출력 해상도에서 돌면 render ÷ 출력 폭,
+// 아니면 1(spatial upscale은 가시화 뒤라 1 — UE는 그때도 비를 곱해 계가 어긋난다, 이름 있는 차이).
+ROCKS_RENDERER_API float IlluminanceMeterResolutionFraction(bool temporalUpsampling,
+                                                            IntVec2 renderSize,
+                                                            IntVec2 outputSize) noexcept;
 
 // 정수 픽셀 (x, y)가 계 사각형 안인가다(셰이더와 같은 float 비교 — 경계는 빠진다, UE
 // PixelMargin 0).

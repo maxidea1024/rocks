@@ -328,4 +328,115 @@ TEST(Renderer_PostExposureCurveLut) {
     CHECK(Near(curved.targetScale, plain.targetScale * 2.0));
 }
 
+// 51.4.6절 PP1f1: 방식 결정(UE GetAutoExposureMethod 순서 — 품질 1 → Basic, override, show flag).
+TEST(Renderer_PostExposureResolveMethod) {
+    using Method = render::AutoExposureMethod;
+    render::EyeAdaptationOptions options;
+    CHECK(render::ResolveAutoExposureMethod(Method::Histogram, options) == Method::Histogram);
+    CHECK(render::ResolveAutoExposureMethod(Method::Basic, options) == Method::Basic);
+    CHECK(render::ResolveAutoExposureMethod(Method::Manual, options) == Method::Manual);
+    options.quality = render::ExposureBasicQuality;
+    CHECK(render::ResolveAutoExposureMethod(Method::Histogram, options) == Method::Basic);
+    CHECK(render::ResolveAutoExposureMethod(Method::Manual, options) == Method::Manual);
+    options.quality = render::ExposureMaxQuality;
+    CHECK(render::ResolveAutoExposureMethod(Method::Histogram, options) == Method::Histogram);
+    options.quality = render::ExposureDefaultQuality;
+    const Method overrides[] = {Method::Histogram, Method::Basic, Method::Manual};
+    for (int32 value = render::ExposureOverrideHistogram; value <= render::ExposureOverrideManual;
+         ++value) {
+        options.methodOverride = value;
+        for (const Method method : overrides) {
+            CHECK(render::ResolveAutoExposureMethod(method, options) == overrides[value - 1]);
+        }
+    }
+
+    // −2·−1·0은 바꾸지 않는다(UE 도움말의 −2는 코드 갈래가 없다).
+    for (int32 value = render::ExposureMinMethodOverride; value <= 0; ++value) {
+        options.methodOverride = value;
+        CHECK(render::ResolveAutoExposureMethod(Method::Basic, options) == Method::Basic);
+    }
+
+    // 품질 1과 override가 같이 있으면 override가 이긴다.
+    options.quality = render::ExposureBasicQuality;
+    options.methodOverride = render::ExposureOverrideHistogram;
+    CHECK(render::ResolveAutoExposureMethod(Method::Histogram, options) == Method::Histogram);
+    options.showFlag = false;
+    CHECK(render::ResolveAutoExposureMethod(Method::Histogram, options) == Method::Manual);
+}
+
+// PP1f1 파라미터 갈래 넷(UE :638–689)과 선택 값 전달이다.
+TEST(Renderer_PostExposureOptionBranches) {
+    render::PostSettings settings;
+    settings.exposureBias = 1.0f;
+    const render::EyeAdaptationParameters base = Defaults();
+
+    render::EyeAdaptationOptions debug;
+    debug.debugView = true;
+    const render::EyeAdaptationParameters debugged =
+        render::ComputeEyeAdaptationParameters(settings, debug);
+    CHECK(Near(debugged.compensation, 1.0));
+    CHECK(Near(debugged.minAverageLuminance, 0.18) && Near(debugged.maxAverageLuminance, 0.18));
+    CHECK(!debugged.curveAllowed && !debugged.manual);
+
+    render::EyeAdaptationOptions fixed;
+    fixed.fixedExposure = true;
+    fixed.fixedEv100 = 3.0f;
+    const render::EyeAdaptationParameters fixedParameters =
+        render::ComputeEyeAdaptationParameters(settings, fixed);
+    CHECK(Near(fixedParameters.compensation, 1.0));
+    CHECK(Near(fixedParameters.minAverageLuminance, 0.18 * 8.0));
+    CHECK(Near(fixedParameters.maxAverageLuminance, 0.18 * 8.0));
+    CHECK(!fixedParameters.curveAllowed);
+    // UE GetEyeAdaptationFixedExposure: 0.18 ÷ 평균 × 보정.
+    CHECK(Near(render::FixedExposureScale(fixedParameters), 1.0 / 8.0));
+    // 고정 노출은 수동이 아니라 설정 범위가 유효하면 적응한다(UE ForceTarget).
+    CHECK(!fixedParameters.alwaysForceTarget);
+
+    render::EyeAdaptationOptions off;
+    off.showFlag = false;
+    const render::EyeAdaptationParameters offParameters =
+        render::ComputeEyeAdaptationParameters(settings, off);
+    CHECK(offParameters.manual && offParameters.alwaysForceTarget);
+    CHECK(Near(offParameters.compensation, 1.0));
+    CHECK(Near(offParameters.minAverageLuminance, 0.18));
+    CHECK(offParameters.curveAllowed);
+
+    // 확장 끔: luminanceMax 1, 밝기 = 휘도 그대로, histogram 범위 = log2 휘도 그대로.
+    render::PostSettings luminance;
+    luminance.exposureMinEv100 = 0.03f;
+    luminance.exposureMaxEv100 = 2.0f;
+    luminance.histogramLogMin = -8.0f;
+    luminance.histogramLogMax = 4.0f;
+    render::EyeAdaptationOptions narrow;
+    narrow.extendLuminanceRange = false;
+    narrow.lensAttenuation = 0.65;
+    const render::EyeAdaptationParameters narrowParameters =
+        render::ComputeEyeAdaptationParameters(luminance, narrow);
+    CHECK(Near(narrowParameters.luminanceMax, 1.0));
+    CHECK(Near(narrowParameters.minAverageLuminance, 0.18 * 0.03, 1.0e-6));
+    CHECK(Near(narrowParameters.maxAverageLuminance, 0.18 * 2.0));
+    CHECK(Near(narrowParameters.histogramScale, 1.0 / 12.0));
+    CHECK(Near(narrowParameters.histogramBias, 8.0 / 12.0));
+    CHECK(Near(narrowParameters.luminanceMin, Exp2(-8.0)));
+
+    // 렌즈 감쇠 0.65 → luminanceMax 0.78 ÷ 0.65 = 1.2, histogram 범위가 log2 1.2만큼 옮긴다.
+    render::EyeAdaptationOptions lens;
+    lens.lensAttenuation = 0.65;
+    const render::EyeAdaptationParameters lensParameters =
+        render::ComputeEyeAdaptationParameters(render::PostSettings{}, lens);
+    CHECK(Near(lensParameters.luminanceMax, 1.2));
+    CHECK(Near(lensParameters.histogramBias, (10.0 - Log2(1.2)) / 30.0));
+    CHECK(Near(lensParameters.maxAverageLuminance,
+               0.18 * 1.2 * Exp2(render::PostSettings{}.exposureMaxEv100)));
+
+    render::EyeAdaptationOptions tuned;
+    tuned.blackBucketInfluence = 0.25;
+    tuned.transitionDistance = 3.0;
+    const render::EyeAdaptationParameters tunedParameters =
+        render::ComputeEyeAdaptationParameters(render::PostSettings{}, tuned);
+    CHECK(Near(tunedParameters.blackBucketInfluence, 0.25));
+    CHECK(Near(tunedParameters.startDistance, 3.0));
+    CHECK(Near(tunedParameters.exponentialUpM, base.exponentialUpM * 0.5));
+}
+
 } // namespace post_exposure_tests_file

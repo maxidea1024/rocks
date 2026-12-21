@@ -13,6 +13,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostCanvasText.h>
+#include <Renderer/PostExposure.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
 #include <Renderer/Upscaler.h>
@@ -252,6 +253,9 @@ struct PostChainInputs {
     int32 eyeAdaptationVisualizeDebugType = 0;
     float visualizeLuminanceScale = 1.0f;
     bool illuminanceMeter = false;
+    // view 노출 선택(51.4.6절 PP1f1 — RenderView::eyeAdaptation)이다. 노출 파라미터는
+    // ComputeEyeAdaptationParameters(settings, eyeAdaptation)다.
+    EyeAdaptationOptions eyeAdaptation;
     // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
     // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
     // 다르면 spatial upscale, 29.8절)다.

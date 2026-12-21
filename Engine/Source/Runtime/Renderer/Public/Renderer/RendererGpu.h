@@ -2270,7 +2270,7 @@ private:
     // illuminance 계 stamp PS 항목(51.4.5절 PP1e4 — GBuffer D 없는 판 0·있는 판 1, 없으면
     // NoShaderSetEntry)과 없다고 알렸는가(한 번)다.
     uint32 illuminanceMeterStampEntries_[2] = {NoShaderSetEntry, NoShaderSetEntry};
-    bool illuminanceMeterStampMissingReported_ = false;
+    bool illuminanceMeterStampMissingReported_[2] = {false, false};
     // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2 — 엔진 HitProxyVertex와 HitProxyPixel·
     // EditorSelectionPixel)의 정점 입력마다(Static 0, Skinned 1, Morph 2, Cloth 3) 셰이더와
     // 열렸는가, 없다고 알렸는가(한 번)다.
