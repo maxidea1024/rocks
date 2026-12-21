@@ -339,6 +339,7 @@ PP1a–e 뒤에 옮긴다. 아래 목록이 범위이고 나눔·구현 규칙�
   - **debug(UE `USE_DEBUG_OUTPUT`).** 켜면 histogram CS가 처리 해상도 크기 R32F `EyeAdaptation_DebugOutput`에 quad 넷의 휘도를 쓴다(UE와 같이 소비자 없음 — GPU capture용, 그래프가 지우지 않게 export).
   - **시험.** 단위: CVar 여덟 기본·범위, 사용 여부(방식·CVar), 축소 사각형 표, CPU illuminance 식(재구성·albedo 무효·Unlit·Forward+), EnvBRDF 분모. self-test(장면 GBuffer + post 사슬): 회색 확산 판(albedo 0.5·0.25) 아래 같은 조명 → illuminance 텍스처 = 조명 × 0.18 보정(albedo와 무관), emissive 판(빼기), Unlit 판(L), TLV 갈래(재구성 끔 — TLV 표본 CPU), histogram 노출 = CPU, HDR 방식 2 = 텍스처, `use_precalculated_illuminance` 0. 형식 넷.
   - **PP1f3 리뷰(개정 556 — 리뷰 `4bb6d31dc`).** S2-1 1/4 처리 해상도 창 프레임: 창(버퍼 x 60–140)이 1/4 texel x 15–35라 grid 타일 0에만 들어가 "타일 둘 이상" Check가 틀린다 → `CheckLocalExposureGrid`가 최소 채운 타일 수를 받고 14e–14h는 1/2만 2, 1/4·1/8은 1. S2-2 CVar 전달: `FillPostChainSettings(PostChainInputs&)`(`RendererSettings` — bloom 지역 노출 적용·처리 해상도·축소 품질 둘·fusion 목표·단 수)로 빼고 렌더러가 부른다, `RendererSettings_PostProcessingResolutionDefaultsAndRange`가 2·1·0 → Eighth·High·Bilinear 전달을 본다. S2-3: 지역 노출 가시화 ValidLookup 1/4 처리 해상도 사례(프레임 20–23 표). S3: 주석 셋(`PostChainGpu.h` bloom setup 출력 = 처리 해상도·threshold나 지역 노출 적용, `PostBloom.h` 단 0 = 처리 해상도, `PostLocalExposure.h` grid 입력 = 처리 해상도), 개정 550 기록의 Warning 조건, `AddPostChainPasses` 입구가 범위 밖 처리 해상도·축소 품질(Setup 포함)을 Error + InvalidArgument로 거부. S3-4(self-test 중복 정리)는 하지 않는다(동작 같음, 선택).
+  - **batch543 반영(개정 557 — `4bb6d31dc` d3d12: 빌드·cook·단위 시험 통과, self-test 실패 18, 모두 1/4·1/8 처리 해상도 프레임 14e–14h).** (1) histogram bucket 차 3 × 10⁻⁴·장면 사슬 단 1 차 3 ulp(283.5 vs 284.25)·Basic 사슬 단 차: CPU 축소를 CPU 앞 단에서 이어 가면 장치의 float → half 반올림(0 쪽 자름일 수 있다 — 개정 531)이 단마다 한 ulp씩 쌓인다 → 처리 해상도 histogram 참조는 GPU 처리 해상도 readback(그 값 = CPU는 `CheckLowRes`가 본다), `CheckSceneChain`·`CheckLowRes`의 단 k는 GPU 단 k − 1에서 줄인 CPU 값과 비교(단마다 따로). (2) CPU bloom 합 NaN·표시 0: 작은 단(1/8 단 0 폭 50 — 반경 0.075 → 끝 표본 가중 exp(−k ÷ r²) = 0)의 Gaussian 끝 표본 offset이 0 ÷ 0(NaN — UE `Compute1DGaussianFilterKernel`도 같다)이고 GPU는 가중 0이라 기여 0, CPU는 NaN × 0 = NaN → CPU blur가 가중 0 표본을 건너뛴다. (3) 1/4 창 타일 Check는 개정 556이 고쳤다.
 
 ### 51.5 PP2 — DOF(범위)
 
@@ -376,6 +377,7 @@ PP1a–e 뒤에 옮긴다. 아래 목록이 범위이고 나눔·구현 규칙�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 557 | 2026-12-21 | batch543 반영(51.4.6절): 처리 해상도 histogram·장면 사슬·1/4·1/8 참조를 GPU 앞 단에서(half 반올림 누적), CPU bloom 가중 0 표본 건너뜀(NaN offset). |
 | 556 | 2026-12-21 | PP1f3 리뷰 반영(51.4.6절): 1/4 처리 해상도 창 타일 Check, `FillPostChainSettings` 전달 시험, 1/4 가시화 사례, 주석·사슬 입구 검증, 개정 550 기록 문구. |
 | 554 | 2026-12-21 | PP1f4 구현 규칙(51.4.6절): illuminance 노출 CVar 여덟, setup·계산 pass 자리와 식(Rocks GBuffer·EnvBRDF), histogram·HDR 가시화 입력, debug 출력, Forward+·Substrate·Lumen 의존, 반투명 조명 볼륨 기반(52장 TLV1–TLV7)을 먼저 만드는 순서. |
 | 553 | 2026-12-21 | PP1f3 구현 기록(51.4.6절): 처리 해상도 enum·`PostDownscaledSize`·지수 사슬·bloom 계획, CVar 셋, quarter·eighth 장면 색, 소비자 배선, blurred 단, 단위 시험 둘, self-test `Processing`·프레임 14e–14h. |

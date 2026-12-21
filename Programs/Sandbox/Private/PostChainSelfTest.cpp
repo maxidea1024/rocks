@@ -692,6 +692,12 @@ void BlurAxis(const Image& filter, const render::BloomKernel& kernel, bool horiz
             for (uint32 channel = 0; channel < 3; ++channel) {
                 double sum = 0.0;
                 for (uint32 sample = 0; sample < kernel.count; ++sample) {
+                    // 가중 0인 끝 표본은 offset이 0 ÷ 0(NaN — UE Compute1DGaussianFilterKernel과
+                    // 같다)이고 GPU에서는 기여가 0이다(작은 단 반경, batch543 1/4·1/8).
+                    if (kernel.weights[sample] == 0.0) {
+                        continue;
+                    }
+
                     const double su = horizontal ? u + kernel.offsets[sample] / stageSize.x : u;
                     const double sv = horizontal ? v : v + kernel.offsets[sample] / stageSize.y;
                     const double sampled = mirror ? SampleMirror(filter, su, sv, channel)
@@ -1758,19 +1764,22 @@ render::EyeAdaptationResult ExpectedStep(const FrameResult& frame, const SceneDe
     return HistogramStep(frame, reference, parameters, previousScale, deltaTime, force, settings);
 }
 
-// 처리 해상도 프레임(51.4.6절 PP1f3)의 histogram 노출 한 걸음이다(CPU 처리 해상도 영상의
-// histogram).
+// 처리 해상도 프레임(51.4.6절 PP1f3)의 histogram 노출 한 걸음이다. histogram 입력은 GPU 처리
+// 해상도 장면 색 readback이다(그 값 = CPU는 CheckLowRes가 본다 — 축소마다 half 반올림이 장치에
+// 따라 한 ulp씩 달라 CPU 영상의 bucket 경계 몫이 10⁻⁴를 넘는다, batch543).
 render::EyeAdaptationResult
 ExpectedProcessingStep(const FrameResult& frame, const SceneDesc& scene, double scale,
                        const render::EyeAdaptationParameters& parameters, double previousScale,
                        float deltaTime, bool force, Allocator& allocator) noexcept {
+    (void)scene;
+    (void)scale;
+    (void)allocator;
     double reference[render::PostHistogramBucketCount] = {};
-    Image levels[3] = {Image(allocator), Image(allocator), Image(allocator)};
-    const bool built = BuildLowResImages(scene, scale, frame.processing, allocator, levels);
-    Check(built, "the CPU processing resolution scene color is built");
+    const Image& processing = frame.lowRes[frame.processing.Exponent() - 1];
+    const bool built = processing.width > 0;
+    Check(built, "the GPU processing resolution scene color is read back");
     if (built) {
-        ReferenceHistogramFromImage(levels[frame.processing.Exponent() - 1], parameters, {},
-                                    reference);
+        ReferenceHistogramFromImage(processing, parameters, {}, reference);
     }
 
     return HistogramStep(frame, reference, parameters, previousScale, deltaTime, force, nullptr);
@@ -1834,7 +1843,10 @@ void CheckSceneChain(const FrameResult& frame, const SceneDesc& scene, double sc
                 return;
             }
 
-            DownsampleStageMode(expected, 0, 0, expected.width, expected.height, chainHigh, next);
+            // 단 k는 GPU 단 k − 1에서 줄인다(단마다 따로 — half 반올림 차가 쌓이지 않게, batch543).
+            const Image& previous =
+                frame.sceneChain[stage - 1].width > 0 ? frame.sceneChain[stage - 1] : expected;
+            DownsampleStageMode(previous, 0, 0, previous.width, previous.height, chainHigh, next);
             if (!expected.CopyFrom(next)) {
                 Check(false, "the CPU scene downsample chain is built");
                 return;
@@ -1884,9 +1896,19 @@ void CheckLowRes(const FrameResult& frame, const SceneDesc& scene, double scale,
     const bool built = BuildLowResImages(scene, scale, frame.processing, allocator, levels);
     Check(built, "the CPU half, quarter and eighth resolution scene colors are built");
     uint32 bad = 0;
+    const bool high = frame.processing.quality == render::BloomDownsampleMode::High;
+    Image fromGpu(allocator);
     for (uint32 index = 0; built && index < 3; ++index) {
         const Image& got = frame.lowRes[index];
-        const Image& want = levels[index];
+        // 1/4·1/8은 GPU 앞 단에서 줄인다(단마다 따로 — batch543, half 반올림 차가 쌓이지 않게).
+        const Image& previous = index > 0 ? frame.lowRes[index - 1] : got;
+        const bool chained = index > 0 && previous.width > 0 && levels[index].width > 0 &&
+                             fromGpu.Reset(levels[index].width, levels[index].height);
+        if (chained) {
+            DownsampleStageMode(previous, 0, 0, previous.width, previous.height, high, fromGpu);
+        }
+
+        const Image& want = chained ? fromGpu : levels[index];
         if (got.width != want.width || got.height != want.height) {
             printf("    %s level %u: GPU %dx%d CPU %dx%d\n", what, index + 1, got.width, got.height,
                    want.width, want.height);
