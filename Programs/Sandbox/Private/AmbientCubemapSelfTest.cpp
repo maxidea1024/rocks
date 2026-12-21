@@ -6,7 +6,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/FrameArena.h>
 #include <Platform/PlatformMath.h>
-#include <RenderBase/ConstantBlock.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
