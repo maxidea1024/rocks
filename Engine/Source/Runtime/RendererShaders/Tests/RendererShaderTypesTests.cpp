@@ -137,8 +137,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // readback 판 CS(51.4.1절 PP1a)·Basic 노출 CS(51.4.2절 PP1b2)·지역 노출 grid·log 휘도
     // CS(51.4.3절 PP1c1)가 더해졌다. exposure fusion setup·섞기 CS(51.4.4절 PP1d)가 더해졌다.
     // canvas 글자 PS(51.4.5절 PP1e1)가 더해졌다. 지역 노출 가시화·칸 섞기 PS(51.4.5절 PP1e2)가
-    // 더해졌다.
-    REQUIRE(types.Size() == 216);
+    // 더해졌다. HDR 가시화 PS·histogram 축소 CS(51.4.5절 PP1e3)가 더해졌다. illuminance 계 stamp
+    // PS 둘(51.4.5절 PP1e4)이 더해졌다.
+    REQUIRE(types.Size() == 218);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -494,7 +495,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         usize fsrCombinations;
         usize heterogeneousVolumeCombinations;
         usize sparseVolumeTextureCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 13}, {"GLES31_PC", 1, 0, 8, 6}};
+        // illuminance 계 stamp PS(51.4.5절 PP1e4 — GBuffer D 판은 색 대상 다섯이라 GLES에서
+        // 빠진다)다.
+        usize illuminanceMeterStampCombinations;
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 13, 2}, {"GLES31_PC", 1, 0, 8, 6, 1}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -514,7 +518,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 광선 축 TAA CS 하나(40.5h절 LS1c), 노출 readback 판 CS 하나(51.4.1절 PP1a)와 Basic 노출
         // CS 하나(51.4.2절 PP1b2)와 지역 노출 grid·log 휘도 CS 둘(51.4.3절 PP1c1)을 더한다.
         // exposure fusion setup·섞기 CS 둘(51.4.4절 PP1d), canvas 글자 PS 하나(51.4.5절 PP1e1)와
-        // 지역 노출 가시화·칸 섞기 PS 둘(51.4.5절 PP1e2)을 더한다.
+        // 지역 노출 가시화·칸 섞기 PS 둘(51.4.5절 PP1e2)과 HDR 가시화 PS·histogram 축소
+        // CS(51.4.5절 PP1e3)를 더한다.
         constexpr usize PostChainTypeCount = 23;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
@@ -584,7 +589,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VoxelizeTypeCount + LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
             VolumetricCloudTypeCount + expected.fsrCombinations + SkyCloudComposeTypeCount +
             EditorPickTypeCount + expected.heterogeneousVolumeCombinations +
-            expected.sparseVolumeTextureCombinations;
+            expected.sparseVolumeTextureCombinations + expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }

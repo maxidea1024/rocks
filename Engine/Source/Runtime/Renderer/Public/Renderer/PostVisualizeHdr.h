@@ -53,4 +53,36 @@ struct VisualizeHdrLabelInputs {
 ROCKS_RENDERER_API uint32 AddVisualizeHdrLabels(PostCanvasText& canvas, IntVec2 outputSize,
                                                 const VisualizeHdrLabelInputs& inputs) noexcept;
 
+// illuminance 계 stamp(51.4.5절 PP1e4 — UE DebugProbes.usf ILLUMINANCEMETER)의 자리다: 가운데는
+// view 가운데 위 100 px, 변 20(반변 10), 깊이 출력 0.999999(UE DeviceZ). 셰이더
+// PostProcess/VisualizeHdr.rsf VisualizeHdrIlluminanceOffsetY·HalfSize와 같은 값이어야 한다(Rocks
+// HDR 가시화는 upscale 앞 render 해상도라 UE ResolutionFraction은 1이다).
+inline constexpr float IlluminanceMeterOffsetY = 100.0f;
+inline constexpr float IlluminanceMeterHalfSize = 10.0f;
+inline constexpr float IlluminanceMeterStampDeviceZ = 0.999999f;
+
+// 장면 텍스처 픽셀 좌표의 계 사각형이다(가운데는 소수일 수 있다 — UE float 가운데).
+struct IlluminanceMeterStamp {
+    float centerX = 0.0f;
+    float centerY = 0.0f;
+    float halfSize = IlluminanceMeterHalfSize;
+};
+
+// view 사각형(min, render 크기)의 계 사각형이다: 가운데 = min + 크기 × 0.5 − (0, 100).
+ROCKS_RENDERER_API IlluminanceMeterStamp ComputeIlluminanceMeterStamp(IntVec2 viewRectMin,
+                                                                      IntVec2 renderSize) noexcept;
+
+// 정수 픽셀 (x, y)가 계 사각형 안인가다(셰이더와 같은 float 비교 — 경계는 빠진다, UE
+// PixelMargin 0).
+ROCKS_RENDERER_API bool IlluminanceMeterStampCovers(const IlluminanceMeterStamp& stamp, int32 x,
+                                                    int32 y) noexcept;
+
+struct RenderView;
+
+// view가 GBuffer에 계를 stamp하는가다(UE ViewRequiresAndSupportsIlluminanceMeter): HDR 가시화(이미
+// ¬wireframe) ∧ Deferred ∧ ¬capture face view(UE !bIsReflectionCapture). path tracing 조건은
+// RenderMode::PathTracing이 들어오는 단계가 더한다(51.4.5절 PP1e4 이름 있는 의존).
+ROCKS_RENDERER_API bool ViewUsesIlluminanceMeter(const RenderView& view,
+                                                 bool captureFaceView) noexcept;
+
 } // namespace rocks::render

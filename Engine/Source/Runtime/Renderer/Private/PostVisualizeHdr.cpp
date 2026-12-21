@@ -4,6 +4,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/PostCurve.h>
+#include <Renderer/RenderView.h>
 
 namespace rocks::render {
 
@@ -189,6 +190,27 @@ uint32 AddVisualizeHdrLabels(PostCanvasText& canvas, IntVec2 outputSize,
     }
 
     return added;
+}
+
+IlluminanceMeterStamp ComputeIlluminanceMeterStamp(IntVec2 viewRectMin,
+                                                   IntVec2 renderSize) noexcept {
+    IlluminanceMeterStamp stamp;
+    stamp.centerX = static_cast<float>(viewRectMin.x) + static_cast<float>(renderSize.x) * 0.5f;
+    stamp.centerY = static_cast<float>(viewRectMin.y) + static_cast<float>(renderSize.y) * 0.5f -
+                    IlluminanceMeterOffsetY;
+    stamp.halfSize = IlluminanceMeterHalfSize;
+    return stamp;
+}
+
+bool IlluminanceMeterStampCovers(const IlluminanceMeterStamp& stamp, int32 x, int32 y) noexcept {
+    const float pixelX = static_cast<float>(x);
+    const float pixelY = static_cast<float>(y);
+    return pixelX > stamp.centerX - stamp.halfSize && pixelY > stamp.centerY - stamp.halfSize &&
+           pixelX < stamp.centerX + stamp.halfSize && pixelY < stamp.centerY + stamp.halfSize;
+}
+
+bool ViewUsesIlluminanceMeter(const RenderView& view, bool captureFaceView) noexcept {
+    return view.visualizeHdr && view.renderPath == RenderPath::Deferred && !captureFaceView;
 }
 
 } // namespace rocks::render

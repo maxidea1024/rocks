@@ -1229,7 +1229,10 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
                 chain.Value().visualizeHdrPixels, chain.Value().visualizeHdrLdr,
                 chain.Value().visualizeHdrHistogram};
             for (usize index = 0; index < 4; ++index) {
-                if (hdrTextures[index].IsNull()) {
+                // 지역 노출 가시화가 같이 켜지면 단 출력 LDR은 그 입력으로 이미 export했다(한
+                // 텍스처는 한 번만 export한다) — 그 handle을 읽는다.
+                if (hdrTextures[index].IsNull() ||
+                    (index == 2 && rig.visualize && !visualizeInputHandle.IsNull())) {
                     continue;
                 }
 
@@ -1418,8 +1421,12 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     Array<uint8>* hdrImages[] = {&result.hdrInput, &result.hdrPixels, &result.hdrLdr};
     for (usize index = 0; index < 3; ++index) {
         (void)hdrImages[index]->TryResize(0);
-        if (result.ok && !hdrHandles[index].IsNull()) {
-            result.ok = ReadRgba8(rig, hdrHandles[index], visualizeRender, *hdrImages[index]);
+        const render::RenderHandle read =
+            index == 2 && hdrHandles[index].IsNull() && rig.visualizeHdr && rig.visualize
+                ? visualizeInputHandle
+                : hdrHandles[index];
+        if (result.ok && !read.IsNull()) {
+            result.ok = ReadRgba8(rig, read, visualizeRender, *hdrImages[index]);
             Check(result.ok, "the HDR visualization LDR images read back");
         }
     }
@@ -3883,6 +3890,7 @@ constexpr int HdrTolerance = 2;
 constexpr double HdrCurveError = 1.0 / 4096.0;
 constexpr int HdrCurveTolerance = 8;
 constexpr double HdrMaxSkippedFraction = 0.01;
+constexpr float HdrBasicHistogramLogMin = -9.0f;
 
 // HDR 가시화 CPU 참조 입력이다: 장면 texel(× preExposure), 프레임(노출·축소 histogram·PS 입력 LDR),
 // 노출 인자, film 상수, 사슬 입력(debug type·휘도 배율·illuminance 계), 계 평균(픽셀과 상관없다).
@@ -3905,6 +3913,9 @@ struct HdrReference {
     // 차트 숫자 둘(보정 없는 노출·노출)의 위치·자리가 모호하면 그 숫자 줄을 건너뛴다.
     bool biaslessAmbiguous = false;
     bool exposureAmbiguous = false;
+    // 그 두 숫자의 글자 위치(px)와 값(진단 출력)이다.
+    double chartPositions[2] = {};
+    double chartNumbers[2] = {};
 };
 
 int32 HdrDigit(float number, double digitValue) noexcept {
@@ -4159,6 +4170,8 @@ bool BuildHdrReference(const FrameResult& frame, const SceneDesc& scene,
                               platform::PlatformMath::Log2(exposureInverse / out.eye.luminanceMax)};
     bool* flags[] = {&out.biaslessAmbiguous, &out.exposureAmbiguous};
     for (usize index = 0; index < 2; ++index) {
+        out.chartPositions[index] = positions[index];
+        out.chartNumbers[index] = numbers[index];
         const double fraction = positions[index] - math::Floor(positions[index]);
         *flags[index] = fraction < HdrLineAmbiguity || 1.0 - fraction < HdrLineAmbiguity ||
                         HdrSignedNearBoundary(numbers[index], false);
@@ -5311,6 +5324,10 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             const render::PostSettings hdrPlain = PlainSettings();
             render::PostSettings hdrBasic = hdrPlain;
             hdrBasic.exposureMethod = render::AutoExposureMethod::Basic;
+            // Basic 노출의 차트 숫자 두 줄(보정 0이라 같은 자리)이 기본 histogram 범위에서
+            // 글자 경계에 걸려 둘 다 건너뛰었다(batch539b d3d12 — 4384 픽셀) — 범위를 옮겨
+            // 자리를 바꾼다.
+            hdrBasic.histogramLogMin = HdrBasicHistogramLogMin;
             render::PostSettings hdrManual = hdrPlain;
             hdrManual.exposureMethod = render::AutoExposureMethod::Manual;
             render::PostSettings hdrManualCurved = hdrManual;
@@ -5390,9 +5407,11 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 const double ev100 = platform::PlatformMath::Log2(luminance / HdrMiddleGrey /
                                                                   reference.eye.luminanceMax);
                 printf("    %s: meter %.6f NIT %.6f EV100, illuminance %.6f LUX, chart numbers "
-                       "ambiguous %d %d\n",
+                       "ambiguous %d %d (at %.6f %.6f px, values %.6f %.6f)\n",
                        hdrCase.name, luminance, ev100, illuminance,
-                       reference.biaslessAmbiguous ? 1 : 0, reference.exposureAmbiguous ? 1 : 0);
+                       reference.biaslessAmbiguous ? 1 : 0, reference.exposureAmbiguous ? 1 : 0,
+                       reference.chartPositions[0], reference.chartPositions[1],
+                       reference.chartNumbers[0], reference.chartNumbers[1]);
                 Check(!HdrReadoutNearBoundary(luminance) && !HdrSignedNearBoundary(ev100, true) &&
                           (!hdrCase.illuminance || !HdrReadoutNearBoundary(illuminance)),
                       "the HDR visualization meter numbers are away from digit boundaries");

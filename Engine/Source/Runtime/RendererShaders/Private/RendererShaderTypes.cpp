@@ -455,6 +455,36 @@ constexpr shader::ShaderTypeDesc MakeShadowCacheCopyPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc ShadowCacheCopyPixelDesc = MakeShadowCacheCopyPixel();
 
+// illuminance 계 stamp PS 둘(51.4.5절 PP1e4 — GBuffer D 없는·있는 base pass 대상)이다. D 판은
+// 색 대상 다섯이라 GLES(대상 넷까지 — ShaderSystem 7.2절 4항, GLES는 GBuffer D 모델을 그리지
+// 않는다)에서 뺀다.
+bool IlluminanceMeterStampGBufferDShouldCompile(shader::VertexInputTypeId, uint32,
+                                                const shader::ShaderFormatFacts& format) noexcept {
+    return format.backend != shader::ShaderBackend::OpenGL;
+}
+
+constexpr shader::ShaderParameterLayout IlluminanceMeterStampLayouts[] = {
+    shader::ShaderParameterLayoutOf<IlluminanceMeterStampConstants>()};
+constexpr shader::ShaderTypeDesc MakeIlluminanceMeterStampPixel(shader::ShaderTypeName name,
+                                                                StringView entry,
+                                                                bool gbufferD) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, "/Engine/Private/Deferred/DebugProbes.rsf", entry,
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = IlluminanceMeterStampLayouts;
+    if (gbufferD) {
+        desc.shouldCompile = &IlluminanceMeterStampGBufferDShouldCompile;
+    }
+
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc IlluminanceMeterStampPixelDesc = MakeIlluminanceMeterStampPixel(
+    IlluminanceMeterStampPixelType, "IlluminanceMeterStampPixel", false);
+constexpr shader::ShaderTypeDesc IlluminanceMeterStampGBufferDPixelDesc =
+    MakeIlluminanceMeterStampPixel(IlluminanceMeterStampGBufferDPixelType,
+                                   "IlluminanceMeterStampGBufferDPixel", true);
+
 // 편집 picking 모음 CS(49.4절 SP-RN2a — 모든 형식, 단계 퍼뮤테이션)다.
 constexpr shader::ShaderParameterLayout EditorPickLayouts[] = {
     shader::ShaderParameterLayoutOf<EditorPickConstants>(),
@@ -2517,6 +2547,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ShadowDepthPositionOnlyVertexDesc,
     &ShadowDepthLinearPixelDesc,
     &ShadowCacheCopyPixelDesc,
+    &IlluminanceMeterStampPixelDesc,
+    &IlluminanceMeterStampGBufferDPixelDesc,
     &EditorPickComputeDesc,
     &SelectionOutlinePixelDesc,
     &InstanceOcclusionCullComputeDesc,

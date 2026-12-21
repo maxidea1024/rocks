@@ -1791,6 +1791,15 @@ struct alignas(16) ShadowCacheCopyParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> shadowCacheDepth;
 };
 
+// illuminance 계 stamp PS 상수다(Renderer 51.4.5절 PP1e4 — 엔진 타입 IlluminanceMeterStampPixel·
+// IlluminanceMeterStampGBufferDPixel, 그리기마다 루트 상수, 셰이더는 IlluminanceMeterStamp.<멤버>):
+// meter = (계 가운데 x, y — 장면 텍스처 픽셀, 반변, 깊이 출력 device z)다. Renderer
+// ComputeIlluminanceMeterStamp가 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "IlluminanceMeterStamp", RootConstants)
+struct alignas(16) IlluminanceMeterStampConstants {
+    shader::ShaderFloat4 meter;
+};
+
 // 편집 picking 모음 CS 상수다(Renderer 49.4절 SP-RN2a — 엔진 타입 EditorPickCompute, dispatch마다
 // 루트 상수, 셰이더는 EditorPick.<멤버>). Renderer EditorPickGpu가 채운다.
 ROCKS_SHADER_PARAMETERS(Name = "EditorPick", RootConstants)
@@ -2345,7 +2354,8 @@ struct alignas(16) PostFxaaConstants {
     shader::ShaderFloat4 quality;
 };
 
-// canvas 글자 PS의 그리기별 상수다(48 byte, Renderer 51.4.5절 PP1e1 — 셰이더는 PostCanvasText.<멤버>).
+// canvas 글자 PS의 그리기별 상수다(48 byte, Renderer 51.4.5절 PP1e1 — 셰이더는
+// PostCanvasText.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostCanvasText", RootConstants)
 struct alignas(16) PostCanvasTextConstants {
     // 출력 사각형 min x·y, 줄 수, 선형으로 되돌림(0·1)이다. 입력은 원점 사각형이다.
@@ -2358,8 +2368,8 @@ struct alignas(16) PostCanvasTextConstants {
 };
 
 // 지역 노출 가시화 PS의 그리기별 상수다(80 byte, Renderer 51.4.5절 PP1e2 — 셰이더는
-// VisualizeLocalExposure.<멤버>, UE PostProcessVisualizeLocalExposure.usf). 출력 사각형 UV가 HDR·LDR·
-// fusion 입력의 view UV다.
+// VisualizeLocalExposure.<멤버>, UE PostProcessVisualizeLocalExposure.usf). 출력 사각형 UV가
+// HDR·LDR· fusion 입력의 view UV다.
 ROCKS_SHADER_PARAMETERS(Name = "VisualizeLocalExposure", RootConstants)
 struct alignas(16) VisualizeLocalExposureConstants {
     // 출력 사각형 min x·y, 방식(UE DebugMode 1–9)(나머지 0)이다.

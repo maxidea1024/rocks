@@ -637,8 +637,8 @@ ROCKS_SHADER_TYPE_NAME(PostCanvasTextPixelType, "PostCanvasTextPixel");
 inline constexpr char MiniFontTextureName[] = "MiniFontTexture";
 inline constexpr char CanvasLinesName[] = "CanvasLines";
 inline constexpr char CanvasCharsName[] = "CanvasChars";
-// 지역 노출 가시화 PS(51.4.5절 PP1e2 — VisualizeLocalExposureConstants·상수 블록 LocalExposure, 읽기
-// HDRSceneColorTexture·SceneColorTexture·Exposure·LumBilateralGrid·BlurredLogLum·
+// 지역 노출 가시화 PS(51.4.5절 PP1e2 — VisualizeLocalExposureConstants·상수 블록 LocalExposure,
+// 읽기 HDRSceneColorTexture·SceneColorTexture·Exposure·LumBilateralGrid·BlurredLogLum·
 // ExposureFusionTexture·ExposuresTexture·WeightsTexture — UE 이름)와 가시화 칸 섞기
 // PS(VisualizeBufferConstants, 읽기 InputTexture)다. VS는 FullscreenTriangleVertex다.
 ROCKS_SHADER_TYPE_NAME(VisualizeLocalExposurePixelType, "VisualizeLocalExposurePixel");
@@ -649,9 +649,10 @@ inline constexpr char VisualizeExposureFusionName[] = "ExposureFusionTexture";
 inline constexpr char VisualizeExposuresName[] = "ExposuresTexture";
 inline constexpr char VisualizeWeightsName[] = "WeightsTexture";
 inline constexpr char VisualizeBufferInputName[] = "InputTexture";
-// HDR 가시화 PS(51.4.5절 PP1e3 — VisualizeHdrConstants, 읽기 SceneColorTexture·HDRSceneColorTexture·
-// Exposure·Histogram·MiniFontTexture — UE 이름)와 histogram 행 축소 CS(PostHistogramReduceConstants,
-// 읽기 Histogram, 쓰기 slot 0 ReducedHistogram R32Float 64 × 1)다.
+// HDR 가시화 PS(51.4.5절 PP1e3 — VisualizeHdrConstants, 읽기
+// SceneColorTexture·HDRSceneColorTexture· Exposure·Histogram·MiniFontTexture — UE 이름)와 histogram
+// 행 축소 CS(PostHistogramReduceConstants, 읽기 Histogram, 쓰기 slot 0 ReducedHistogram R32Float 64
+// × 1)다.
 ROCKS_SHADER_TYPE_NAME(VisualizeHdrPixelType, "VisualizeHdrPixel");
 ROCKS_SHADER_TYPE_NAME(PostHistogramReduceComputeType, "PostHistogramReduceCompute");
 inline constexpr char VisualizeHdrHistogramName[] = "Histogram";
@@ -734,6 +735,13 @@ ROCKS_SHADER_TYPE_NAME(ShadowDepthLinearPixelType, "ShadowDepthLinearPixel");
 // 경로): FullscreenTriangleVertex와 짝, 파라미터 ShadowCacheCopy(루트
 // 상수)·ShadowCacheCopyResources, 출력은 atlas 타일의 SV_Depth다.
 ROCKS_SHADER_TYPE_NAME(ShadowCacheCopyPixelType, "ShadowCacheCopyPixel");
+// illuminance 계 stamp PS(51.4.5절 PP1e4, 원문 /Engine/Private/Deferred/DebugProbes.rsf — 엔진
+// 타입, 두 경로 — UE DebugProbes.usf ILLUMINANCEMETER·BASEPASS): FullscreenTriangleVertex와 짝,
+// 파라미터 IlluminanceMeterStamp(루트 상수), 출력은 장면 색·GBuffer A·B·C(GBufferD 판은 D도)와
+// SV_Depth다.
+ROCKS_SHADER_TYPE_NAME(IlluminanceMeterStampPixelType, "IlluminanceMeterStampPixel");
+ROCKS_SHADER_TYPE_NAME(IlluminanceMeterStampGBufferDPixelType,
+                       "IlluminanceMeterStampGBufferDPixel");
 // 엔진 타입(머티리얼 없음, 정점 입력 축만)이다.
 ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");

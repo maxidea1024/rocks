@@ -1,6 +1,7 @@
 #include "MaterialSceneViewModes.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Renderer/PostVisualizeHdr.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -314,6 +315,96 @@ void CheckWireframeScene(const WireframeSceneReadback& run, ViewModeSceneCheck c
 
     check(run.wpoShiftPixels >= SceneVwMinWpoShift,
           "scene VW box 1 WPO moves its wires by several pixels");
+}
+
+namespace {
+
+// stamp가 쓰는 GBuffer B·C byte다(UE DebugProbes.usf WriteOutMaterial: metallic·specular 0,
+// roughness 1, DefaultLit 1 ÷ 255 / base color 1, AO 0 — C는 sRGB 형식이라 1 → 255).
+constexpr rocks::uint8 SceneImStampB[4] = {0, 0, 255, 1};
+constexpr rocks::uint8 SceneImStampC[4] = {255, 255, 255, 0};
+// HDR 가시화 illuminance 계 테두리(가운데 ± (반변 − 1))다(VisualizeHdr.rsf).
+constexpr rocks::int32 SceneImBorderOffset = 9;
+constexpr rocks::uint8 SceneImWhite = 255;
+
+// 두 GBuffer 행의 stamp 안·밖 대조다. 안 = expected, 밖 = 기준과 같다.
+rocks::uint32 SceneImGBufferMismatches(const rocks::Array<rocks::uint8>& stamped,
+                                       const rocks::Array<rocks::uint8>& base,
+                                       const rocks::uint8 (&expected)[4], rocks::IntVec2 size,
+                                       const rocks::render::IlluminanceMeterStamp& stamp,
+                                       rocks::uint32& inside, const char* what) noexcept {
+    rocks::uint32 mismatches = 0;
+    inside = 0;
+    for (rocks::int32 y = 0; y < size.y; ++y) {
+        for (rocks::int32 x = 0; x < size.x; ++x) {
+            const rocks::usize at = (static_cast<rocks::usize>(y) * size.x + x) * SceneVmPixelBytes;
+            const bool covered = rocks::render::IlluminanceMeterStampCovers(stamp, x, y);
+            inside += covered ? 1u : 0u;
+            for (rocks::uint32 channel = 0; channel < SceneVmPixelBytes; ++channel) {
+                const rocks::uint8 want = covered ? expected[channel] : base[at + channel];
+                if (stamped[at + channel] != want) {
+                    if (mismatches == 0) {
+                        printf("    scene IM %s (%d, %d) channel %u: %u, expected %u (%s)\n", what,
+                               x, y, channel, stamped[at + channel], want,
+                               covered ? "stamp" : "baseline");
+                    }
+
+                    ++mismatches;
+                }
+            }
+        }
+    }
+
+    return mismatches;
+}
+
+bool SceneImIsWhite(const rocks::Array<rocks::uint8>& image, rocks::int32 width, rocks::int32 x,
+                    rocks::int32 y) noexcept {
+    const rocks::uint8* pixel = SceneVmPixel(image, width, x, y);
+    return pixel[0] == SceneImWhite && pixel[1] == SceneImWhite && pixel[2] == SceneImWhite;
+}
+
+} // namespace
+
+void CheckIlluminanceMeterScene(const IlluminanceMeterSceneReadback& run,
+                                ViewModeSceneCheck check) noexcept {
+    check(run.present, "scene IM has its readback");
+    if (!run.present) {
+        return;
+    }
+
+    const rocks::render::IlluminanceMeterStamp stamp =
+        rocks::render::ComputeIlluminanceMeterStamp(rocks::IntVec2(0, 0), run.size);
+    rocks::uint32 inside = 0;
+    const rocks::uint32 badB = SceneImGBufferMismatches(
+        run.gbufferB[0], run.gbufferB[1], SceneImStampB, run.size, stamp, inside, "GBuffer B");
+    const rocks::uint32 badC = SceneImGBufferMismatches(
+        run.gbufferC[0], run.gbufferC[1], SceneImStampC, run.size, stamp, inside, "GBuffer C");
+    rocks::uint32 badA = 0;
+    for (rocks::usize at = 0; at < run.gbufferA[0].Size(); ++at) {
+        badA += run.gbufferA[0][at] != run.gbufferA[1][at] ? 1u : 0u;
+    }
+
+    printf("    scene IM: %u stamped pixels, GBuffer mismatches A %u B %u C %u\n", inside, badA,
+           badB, badC);
+    check(inside > 0 && badB == 0 && badC == 0,
+          "scene IM stamps a white diffuse patch into GBuffer B and C and keeps the rest");
+    check(run.gbufferA[0].Size() == run.gbufferA[1].Size() && badA == 0,
+          "scene IM keeps the scene normals under the patch");
+
+    // HDR 가시화 계 가운데(VisualizeHdr.rsf — int(출력 크기 ÷ 2) − (0, 100))다.
+    const rocks::int32 width = run.size.x;
+    const rocks::int32 meterX = run.size.x / 2;
+    const rocks::int32 meterY =
+        run.size.y / 2 - static_cast<rocks::int32>(rocks::render::IlluminanceMeterOffsetY);
+    const rocks::Array<rocks::uint8>& stamped = run.displays[IlluminanceMeterSceneStampDeferred];
+    const rocks::Array<rocks::uint8>& forward = run.displays[IlluminanceMeterSceneHdrForward];
+    check(SceneImIsWhite(stamped, width, meterX - SceneImBorderOffset, meterY) &&
+              SceneImIsWhite(stamped, width, meterX + SceneImBorderOffset, meterY),
+          "scene IM deferred HDR visualization draws the illuminance meter border");
+    check(!SceneImIsWhite(forward, width, meterX - SceneImBorderOffset, meterY) &&
+              !SceneImIsWhite(forward, width, meterX + SceneImBorderOffset, meterY),
+          "scene IM forward HDR visualization has no illuminance meter");
 }
 
 } // namespace sandbox

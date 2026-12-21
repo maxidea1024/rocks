@@ -154,4 +154,55 @@ TEST(Renderer_VisualizeHdrViewAndStages) {
     CHECK(render::PostChainLastStage(true, false) == Stage::Fxaa);
 }
 
+// PP1e4 illuminance 계 stamp 자리(UE DebugProbes.usf — 가운데 위 100 px, 반변 10, 경계 제외).
+TEST(Renderer_VisualizeHdrIlluminanceMeterStamp) {
+    // 짝수 크기·원점: 가운데 (320, 100) → x 311–329, y 91–109.
+    const render::IlluminanceMeterStamp even =
+        render::ComputeIlluminanceMeterStamp(IntVec2(0, 0), IntVec2(640, 400));
+    CHECK(even.centerX == 320.0f);
+    CHECK(even.centerY == 100.0f);
+    CHECK(even.halfSize == render::IlluminanceMeterHalfSize);
+    CHECK(render::IlluminanceMeterStampCovers(even, 311, 91));
+    CHECK(render::IlluminanceMeterStampCovers(even, 329, 109));
+    CHECK(!render::IlluminanceMeterStampCovers(even, 310, 100));
+    CHECK(!render::IlluminanceMeterStampCovers(even, 330, 100));
+    CHECK(!render::IlluminanceMeterStampCovers(even, 320, 90));
+    CHECK(!render::IlluminanceMeterStampCovers(even, 320, 110));
+    // 홀수 크기·view min (4, 2): 가운데 (4 + 320.5, 2 + 200.5 − 100) → x 315–334, y 93–112.
+    const render::IlluminanceMeterStamp odd =
+        render::ComputeIlluminanceMeterStamp(IntVec2(4, 2), HdrOutput);
+    CHECK(odd.centerX == 324.5f);
+    CHECK(odd.centerY == 102.5f);
+    CHECK(render::IlluminanceMeterStampCovers(odd, 315, 93));
+    CHECK(render::IlluminanceMeterStampCovers(odd, 334, 112));
+    CHECK(!render::IlluminanceMeterStampCovers(odd, 314, 100));
+    CHECK(!render::IlluminanceMeterStampCovers(odd, 335, 100));
+    CHECK(!render::IlluminanceMeterStampCovers(odd, 320, 92));
+    CHECK(!render::IlluminanceMeterStampCovers(odd, 320, 113));
+    CHECK(render::IlluminanceMeterStampDeviceZ == 0.999999f);
+
+    // UE ViewRequiresAndSupportsIlluminanceMeter: HDR 가시화 ∧ Deferred ∧ ¬capture.
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.horizontalFov = math::HalfPi<double>;
+    desc.nearPlane = HdrViewNearPlane;
+    desc.renderSize = IntVec2(HdrOutput.x, HdrOutput.y);
+    desc.bufferSize = desc.renderSize;
+    desc.visualizeHdr = true;
+    desc.renderPath = render::RenderPath::Deferred;
+    auto deferred = render::MakeRenderView(desc);
+    REQUIRE(deferred);
+    CHECK(render::ViewUsesIlluminanceMeter(deferred.Value(), false));
+    CHECK(!render::ViewUsesIlluminanceMeter(deferred.Value(), true));
+    desc.renderPath = render::RenderPath::ForwardPlus;
+    auto forward = render::MakeRenderView(desc);
+    REQUIRE(forward);
+    CHECK(!render::ViewUsesIlluminanceMeter(forward.Value(), false));
+    desc.renderPath = render::RenderPath::Deferred;
+    desc.visualizeHdr = false;
+    auto plain = render::MakeRenderView(desc);
+    REQUIRE(plain);
+    CHECK(!render::ViewUsesIlluminanceMeter(plain.Value(), false));
+}
+
 } // namespace post_visualize_hdr_tests_file

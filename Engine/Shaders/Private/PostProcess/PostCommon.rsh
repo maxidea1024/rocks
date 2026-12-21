@@ -52,10 +52,9 @@ float PostDistanceToRect(int2 position, int2 leftTop, int2 extent) {
     return length(float2(rel));
 }
 
-// 2D bilinear 표본이다(Load 넷 — 엔진 pass에는 샘플러를 묶지 않는다). uv는 텍스처 UV, size는 텍스처
-// 폭·높이다. 텍스처 밖 texel은 가장자리로 clamp한다(호출자가 uv를 안쪽 경계로 자른다).
-float4 PostLoadBilinear(Texture2D<float4> source, float2 size, float2 uv) {
-    const float2 position = uv * size - 0.5;
+// texel 위치(texel 중심 = 정수) 2D bilinear 표본이다(Load 넷 — 엔진 pass에는 샘플러를 묶지 않는다). size는
+// 텍스처 폭·높이다. 텍스처 밖 texel은 가장자리로 clamp한다.
+float4 PostLoadBilinearAt(Texture2D<float4> source, float2 size, float2 position) {
     const float2 base = floor(position);
     const float2 fraction = position - base;
     const int2 maximum = int2(size) - 1;
@@ -66,10 +65,17 @@ float4 PostLoadBilinear(Texture2D<float4> source, float2 size, float2 uv) {
     return lerp(top, bottom, fraction.y);
 }
 
-// 사각형(texel min·max, max 제외) 안쪽 bilinear 경계로 uv를 자른 표본이다(UE UVViewportBilinearMin·Max).
+// 텍스처 UV 2D bilinear 표본이다(호출자가 uv를 안쪽 경계로 자른다).
+float4 PostLoadBilinear(Texture2D<float4> source, float2 size, float2 uv) {
+    return PostLoadBilinearAt(source, size, uv * size - 0.5);
+}
+
+// 사각형(texel min·max, max 제외) 안쪽 bilinear 경계로 uv를 자른 표본이다(UE UVViewportBilinearMin·Max). 자르기는
+// texel 위치(uv × 크기 − 0.5)에서 한다 — UV에서 자르면 경계 texel 중심이 float 왕복으로 1.9999999가 되어 사각형 밖
+// texel에 10⁻⁷ 가중이 남는다(51.4.5절 개정 544 — UE 샘플러 subtexel 양자화는 그 가중이 0이다).
 float4 PostSampleRect(Texture2D<float4> source, float2 size, float2 rectMin, float2 rectMax, float2 uv) {
-    const float2 clamped = clamp(uv, (rectMin + 0.5) / size, (rectMax - 0.5) / size);
-    return PostLoadBilinear(source, size, clamped);
+    const float2 position = clamp(uv * size - 0.5, rectMin, rectMax - 1.0);
+    return PostLoadBilinearAt(source, size, position);
 }
 
 // 텍스처 전체 안쪽 경계 clamp 표본이다.

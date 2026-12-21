@@ -9775,6 +9775,193 @@ void RunViewModeScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 IM(illuminance 계 stamp — 51.4.5절 PP1e4)이다: directional 광원 하나 아래 M_LitConstant
+// 상자를 view 셋(Deferred + HDR 가시화, Deferred 기준, Forward+ + HDR 가시화)으로 그리고 둘째
+// 프레임의 표시와 Deferred 두 view의 GBuffer A·B·C를 읽는다.
+constexpr render::RenderSceneId IlluminanceMeterSceneId{42, 1, 0};
+constexpr uint64 IlluminanceMeterSceneExportFrame = FirstFrame + 1;
+// view마다 export 자리(표시 하나 + Deferred view는 GBuffer A·B·C)다.
+constexpr uint32 IlluminanceMeterSceneExports = 4;
+
+void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                              render::ShaderSet& projectShaders,
+                              const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                              const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                              IlluminanceMeterSceneReadback& out) noexcept {
+    out.size = IntVec2(IlluminanceMeterSceneWidth, IlluminanceMeterSceneHeight);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene IM renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Translation(SimpleSceneCubeCenter);
+    instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       VolumetricFogSceneLight()};
+    render::ViewDesc views[IlluminanceMeterSceneViewCount];
+    views[IlluminanceMeterSceneStampDeferred].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[IlluminanceMeterSceneStampDeferred].renderSize = out.size;
+    views[IlluminanceMeterSceneStampDeferred].bufferSize = out.size;
+    views[IlluminanceMeterSceneStampDeferred].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[IlluminanceMeterSceneStampDeferred].post.ambientOcclusionIntensity = 0.0f;
+    views[IlluminanceMeterSceneStampDeferred].renderPath = render::RenderPath::Deferred;
+    views[IlluminanceMeterSceneStampDeferred].visualizeHdr = true;
+    views[IlluminanceMeterSceneBaseDeferred] = views[IlluminanceMeterSceneStampDeferred];
+    views[IlluminanceMeterSceneBaseDeferred].visualizeHdr = false;
+    views[IlluminanceMeterSceneHdrForward] = views[IlluminanceMeterSceneStampDeferred];
+    views[IlluminanceMeterSceneHdrForward].renderPath = render::RenderPath::ForwardPlus;
+    for (uint32 index = 0; index < IlluminanceMeterSceneViewCount; ++index) {
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+    }
+
+    for (uint64 frame = FirstFrame; frame <= IlluminanceMeterSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = IlluminanceMeterSceneId;
+        packet.views = Span<const render::ViewDesc>(views, IlluminanceMeterSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[IlluminanceMeterSceneViewCount]
+                                     [IlluminanceMeterSceneExports] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, IlluminanceMeterSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, IlluminanceMeterSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == IlluminanceMeterSceneViewCount;
+            Check(ok, "scene IM applies, uploads and adds the scene passes of three views");
+            if (ok && frame == IlluminanceMeterSceneExportFrame) {
+                for (uint32 index = 0; ok && index < IlluminanceMeterSceneViewCount; ++index) {
+                    const render::RendererSceneOutput& output = outputs[index];
+                    const bool deferredView = index < IlluminanceMeterSceneDeferredViews;
+                    const render::GraphTexture textures[IlluminanceMeterSceneExports] = {
+                        output.displayColor,
+                        deferredView ? output.gbufferA : render::GraphTexture{},
+                        deferredView ? output.gbufferB : render::GraphTexture{},
+                        deferredView ? output.gbufferC : render::GraphTexture{}};
+                    const uint32 count = deferredView ? IlluminanceMeterSceneExports : 1u;
+                    for (uint32 slot = 0; ok && slot < count; ++slot) {
+                        auto handle =
+                            textures[slot].IsNull()
+                                ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                                : graph.ExportTexture(textures[slot]);
+                        ok = handle.IsOk();
+                        exported[index][slot] = handle ? handle.Value() : render::RenderHandle{};
+                    }
+                }
+
+                Check(ok, "scene IM outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene IM graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene IM frame");
+        if (ok && frame == IlluminanceMeterSceneExportFrame) {
+            const usize bytes = static_cast<usize>(out.size.x) * static_cast<usize>(out.size.y) * 4;
+            out.present = true;
+            for (uint32 index = 0; index < IlluminanceMeterSceneViewCount; ++index) {
+                out.present = out.present && ReadExported(device, handles, exported[index][0],
+                                                          bytes, out.displays[index]);
+            }
+
+            for (uint32 index = 0; index < IlluminanceMeterSceneDeferredViews; ++index) {
+                out.present =
+                    out.present &&
+                    ReadExported(device, handles, exported[index][1], bytes, out.gbufferA[index]) &&
+                    ReadExported(device, handles, exported[index][2], bytes, out.gbufferB[index]) &&
+                    ReadExported(device, handles, exported[index][3], bytes, out.gbufferC[index]);
+            }
+
+            Check(out.present, "scene IM outputs read back");
+        }
+
+        for (const auto& viewExports : exported) {
+            for (const render::RenderHandle handle : viewExports) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
 // 장면 VO(보기 모드 재정의 — 42.5b절 RN6b)다: 안개·sky·반사 capture 없이 directional 광원 하나 아래
 // 상자 둘(M_LitConstant, M_LitOccluded — 발광 없는 DefaultLit)을 view 여섯(Lit·Detail Lighting
 // 둘·Lighting Only·Reflections 둘)으로 그리고 둘째 프레임 표시 텍스처를 읽는다.
@@ -20080,6 +20267,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                   *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                   content, cube, removals, wireframeRun);
                 CheckWireframeScene(wireframeRun, &Check);
+                // 장면 IM(illuminance 계 stamp — 51.4.5절 PP1e4).
+                IlluminanceMeterSceneReadback illuminanceRun(allocator);
+                RunIlluminanceMeterScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, illuminanceRun);
+                CheckIlluminanceMeterScene(illuminanceRun, &Check);
                 // 장면 PR(Project 집합 교체 — MaterialSystem 11.6절 MDS-3 세부).
                 RunProjectSwapScene(device, allocator, handles, *resources.Shaders(),
                                     *resources.ProjectShaders(), cooked.Host(),

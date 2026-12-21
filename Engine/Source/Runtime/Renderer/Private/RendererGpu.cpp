@@ -18,6 +18,7 @@
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/ShaderSet.h>
@@ -35,6 +36,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/RectLightLtc.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
@@ -95,6 +97,7 @@ TraceScopeName HzbPassName("Renderer.Hzb");
 TraceScopeName MorphGatherPassName("Renderer.MorphGather");
 TraceScopeName ClothDeformPassName("Renderer.ClothDeform");
 TraceScopeName BasePassName("Renderer.BasePass");
+TraceScopeName IlluminanceMeterStampPassName("Renderer.IlluminanceMeterStamp");
 TraceScopeName WireframePassName("Renderer.Wireframe");
 TraceScopeName HitProxyPassName("Renderer.HitProxy");
 TraceScopeName EditorSelectionPassName("Renderer.EditorSelectionDepth");
@@ -1506,6 +1509,16 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                  TerrainVertexInputName.hash, wireframeTerrainShaders_, TerrainVertexInputName.hash)
             .IsOk();
     wireframeMissingReported_ = false;
+    // illuminance 계 stamp PS 둘(51.4.5절 PP1e4)이다. 엔진 집합에 없으면(옛 쿠킹 — GBuffer D 판은
+    // GLES에 없다) 그 판이 필요한 HDR 가시화 Deferred view 때 Error 한 번이다.
+    const shader::ShaderTypeName* stampTypes[] = {&IlluminanceMeterStampPixelType,
+                                                  &IlluminanceMeterStampGBufferDPixelType};
+    for (uint32 index = 0; index < 2; ++index) {
+        auto entry = shaders.FindEntry(stampTypes[index]->hash, shader::NoVertexInputType);
+        illuminanceMeterStampEntries_[index] = entry ? entry.Value() : NoShaderSetEntry;
+    }
+
+    illuminanceMeterStampMissingReported_ = false;
     // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2)다. 엔진 집합에 없으면(옛 쿠킹) 편집 view
     // 때 Error 한 번이다.
     const shader::VertexInputTypeId editorInputs[EditorMeshInputCount] = {
@@ -2532,6 +2545,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     sceneColorCopy_ = SceneColorCopyShaders{};
     shadowCacheCopy_ = FullscreenPixelShader{};
     shadowCacheCopyVertex_ = NoShaderSetEntry;
+    illuminanceMeterStampEntries_[0] = NoShaderSetEntry;
+    illuminanceMeterStampEntries_[1] = NoShaderSetEntry;
     translucencyCompose_ = TranslucencyComposeShaders{};
     translucentHoldout_ = TranslucentHoldoutShaders{};
     if (shaders_ != nullptr) {
@@ -8710,7 +8725,98 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             output.sceneColor = sceneColor.Value();
-            return Result<void>::Success();
+            // illuminance 계 stamp(51.4.5절 PP1e4 — UE StampDeferredDebugProbeMaterialPS, base pass
+            // 바로 뒤·decal·조명 앞): 계 사각형을 흰 확산 표면으로 바꾸고 장면 색을 지운다. 법선은
+            // dummy 대상(UE DummyGBufferNormalTexture)에 써 장면 법선을 둔다. 깊이는 읽기만 한다
+            // (SV_Depth 0.999999 ≥ 장면 깊이인 픽셀 — UE CF_DepthNearOrEqual).
+            if (!deferred || !ViewUsesIlluminanceMeter(view.view, captureFaceView)) {
+                return Result<void>::Success();
+            }
+
+            const uint32 stampEntry = illuminanceMeterStampEntries_[gbufferD ? 1 : 0];
+            if (stampEntry == NoShaderSetEntry) {
+                if (!illuminanceMeterStampMissingReported_) {
+                    illuminanceMeterStampMissingReported_ = true;
+                    Log::Error(LogRenderer,
+                               "The engine shader set has no {Type} shader (an old cook); the "
+                               "illuminance meter reads the scene without its white patch",
+                               gbufferD ? IlluminanceMeterStampGBufferDPixelType.name
+                                        : IlluminanceMeterStampPixelType.name);
+                }
+
+                return Result<void>::Success();
+            }
+
+            auto stampRequest =
+                FullscreenPipelineRequest(*shaders_, stampEntry, RendererSceneColorFormat);
+            if (!stampRequest) {
+                return Result<void>::Failure(stampRequest.Error());
+            }
+
+            const graphics::PixelFormat stampFormats[] = {
+                RendererGBufferAFormat, RendererGBufferBFormat, RendererGBufferCFormat,
+                RendererGBufferDFormat};
+            GraphicsPipelineRequest stampPipeline = stampRequest.Value();
+            stampPipeline.state.colorTargetCount = gbufferD ? 5u : 4u;
+            for (uint32 index = 1; index < stampPipeline.state.colorTargetCount; ++index) {
+                stampPipeline.state.colorFormats[index] = stampFormats[index - 1];
+            }
+
+            stampPipeline.state.depthFormat = depthDesc.format;
+            stampPipeline.state.depthStencil.depthTest = true;
+            stampPipeline.state.depthStencil.depthWrite = false;
+            stampPipeline.state.depthStencil.depthCompare = graphics::CompareFunction::GreaterEqual;
+            stampPipeline.state.drawConstantBytes = sizeof(IlluminanceMeterStampConstants);
+            graphics::TextureDesc dummyDesc = colorDesc;
+            dummyDesc.format = RendererGBufferAFormat;
+            auto dummyNormal = graph.CreateTexture(dummyDesc, "IlluminanceMeterDummyGBufferA");
+            if (!dummyNormal) {
+                return Result<void>::Failure(dummyNormal.Error());
+            }
+
+            const GraphTexture stampTargets[] = {sceneColor.Value(), dummyNormal.Value(),
+                                                 output.gbufferB, output.gbufferC, output.gbufferD};
+            GraphPassAccesses stampAccesses(graph);
+            for (uint32 index = 0; index < stampPipeline.state.colorTargetCount; ++index) {
+                GraphColorTarget target;
+                target.texture = stampTargets[index];
+                target.load = index == 1 ? GraphLoadAction::DontCare : GraphLoadAction::Load;
+                stampAccesses.ColorTarget(target);
+            }
+
+            GraphDepthTarget stampDepth;
+            stampDepth.texture = depthAttachment;
+            stampDepth.depthLoad = GraphLoadAction::Load;
+            stampDepth.stencilLoad = GraphLoadAction::Load;
+            stampDepth.readOnly = true;
+            stampAccesses.DepthTarget(stampDepth);
+            const IlluminanceMeterStamp stamp =
+                ComputeIlluminanceMeterStamp(view.view.viewRectMin, view.view.renderSize);
+            IlluminanceMeterStampConstants stampConstants;
+            stampConstants.meter = {stamp.centerX, stamp.centerY, stamp.halfSize,
+                                    IlluminanceMeterStampDeviceZ};
+            const graphics::Viewport stampViewport{static_cast<float>(view.view.viewRectMin.x),
+                                                   static_cast<float>(view.view.viewRectMin.y),
+                                                   static_cast<float>(view.view.renderSize.x),
+                                                   static_cast<float>(view.view.renderSize.y),
+                                                   0.0f,
+                                                   1.0f};
+            const graphics::ScissorRect stampScissor{static_cast<uint32>(view.view.viewRectMin.x),
+                                                     static_cast<uint32>(view.view.viewRectMin.y),
+                                                     static_cast<uint32>(view.view.renderSize.x),
+                                                     static_cast<uint32>(view.view.renderSize.y)};
+            auto stamped = graph.AddFullscreenPass(
+                IlluminanceMeterStampPassName, GraphPassFlags::None, stampAccesses, cache,
+                stampPipeline, [=](GraphPassContext& pass) noexcept {
+                    graphics::CommandContext& commands = pass.Commands();
+                    commands.SetViewport(stampViewport);
+                    commands.SetScissor(stampScissor);
+                    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(stampConstants))) {
+                        Log::Error(LogRenderer,
+                                   "Renderer illuminance meter stamp constants could not be set");
+                    }
+                });
+            return stamped ? Result<void>::Success() : Result<void>::Failure(stamped.Error());
         };
 
         // 편집 Wireframe pass(42.5c절 RN6c — UE Wireframe base pass): 장면 색을 배경색으로, 깊이를
@@ -12038,10 +12144,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             post.visualizeLocalExposure = view.view.visualizeLocalExposure;
             post.localExposureVisualizationMode = LocalExposureVisualizationModeSetting();
             // HDR 가시화(51.4.5절 PP1e3 — UE show flag VisualizeHDR, r.EyeAdaptation.
-            // VisualizeDebugType·VisualizeLuminanceScale)다. illuminance 계는 PP1e4가 잇는다.
+            // VisualizeDebugType·VisualizeLuminanceScale)다. illuminance 계(51.4.5절 PP1e4 — UE
+            // IsIlluminanceMeterSupportedByView)는 Deferred view이고 base pass 뒤 stamp가 계
+            // 사각형을 흰 확산 표면으로 바꾼다.
             post.visualizeHdr = view.view.visualizeHdr;
             post.eyeAdaptationVisualizeDebugType = EyeAdaptationVisualizeDebugTypeSetting();
             post.visualizeLuminanceScale = EyeAdaptationVisualizeLuminanceScaleSetting();
+            post.illuminanceMeter = view.view.renderPath == RenderPath::Deferred;
 
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;
@@ -12059,10 +12168,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 아니면 mask 없이(가중 1) 측광하고 그 mask에 Warning을 한 번 남긴다(그 mask가 다시
             // 쓸 수 있게 되면 알림 표지를 비운다). import는 프레임의 다른 텍스처 import와 같은 표로
             // 한 번만 한다(같은 handle을 두 번 import하지 않는다 — 34장 규칙). 수동 노출은 측광하지
-            // 않으므로 보지 않는다.
+            // 않으므로 보지 않는다 — HDR 가시화가 histogram을 강제하면 그 histogram이 mask를
+            // 읽는다(51.4.5절 PP1e3·PP1e4).
             const RenderTextureRef meterMask = view.view.post.autoExposureMeterMask;
             if (!meterMask.IsNull() &&
-                view.view.post.exposureMethod != AutoExposureMethod::Manual) {
+                (view.view.post.exposureMethod != AutoExposureMethod::Manual ||
+                 view.view.visualizeHdr)) {
                 const char* reason = nullptr;
                 auto state = handles.State(RenderHandle{meterMask.slot});
                 auto texture = handles.Texture(RenderHandle{meterMask.slot});
