@@ -2345,6 +2345,18 @@ struct alignas(16) PostFxaaConstants {
     shader::ShaderFloat4 quality;
 };
 
+// canvas 글자 PS의 그리기별 상수다(48 byte, Renderer 51.4.5절 PP1e1 — 셰이더는 PostCanvasText.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "PostCanvasText", RootConstants)
+struct alignas(16) PostCanvasTextConstants {
+    // 출력 사각형 min x·y, 줄 수, 선형으로 되돌림(0·1)이다. 입력은 원점 사각형이다.
+    shader::ShaderInt4 area;
+    // 입력 폭·높이, 문자 표 폭(나머지 0)이다.
+    shader::ShaderInt4 sizes;
+    // 알파 전파(0·1 — 출력 a = 입력 a, 아니면 1), 반전(0·1 — 사슬 마지막 단일 때만 1 − a)(나머지
+    // 0)이다(46.4절 HO1).
+    shader::ShaderInt4 alpha;
+};
+
 // spatial upscale PS의 그리기별 상수다(48 byte, Renderer 29.8절 RS6c·46.4절 HO1 — 셰이더는
 // PostUpscale.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostUpscale", RootConstants)

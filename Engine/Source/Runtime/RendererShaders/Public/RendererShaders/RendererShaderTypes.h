@@ -631,6 +631,12 @@ inline constexpr char PostBloomName[] = "Bloom";
 ROCKS_SHADER_TYPE_NAME(PostFxaaPixelType, "PostFxaaPixel");
 ROCKS_SHADER_TYPE_NAME(PostUpscalePixelType, "PostUpscalePixel");
 inline constexpr char PostLdrColorName[] = "LdrColor";
+// canvas 글자 PS(51.4.5절 PP1e1 — PostCanvasTextConstants, 읽기 LdrColor·MiniFontTexture·
+// CanvasLines·CanvasChars)다. VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(PostCanvasTextPixelType, "PostCanvasTextPixel");
+inline constexpr char MiniFontTextureName[] = "MiniFontTexture";
+inline constexpr char CanvasLinesName[] = "CanvasLines";
+inline constexpr char CanvasCharsName[] = "CanvasChars";
 // TAA 뒤 AfterMotionBlur 합성 CS(28.4.2절 RS5c3 — PostTranslucencyComposeConstants, 읽기
 // SceneColorInput·TranslucencyColor, 쓰기 slot 0 ComposeTarget RGBA16Float)다.
 ROCKS_SHADER_TYPE_NAME(PostTranslucencyComposeComputeType, "PostTranslucencyComposeCompute");

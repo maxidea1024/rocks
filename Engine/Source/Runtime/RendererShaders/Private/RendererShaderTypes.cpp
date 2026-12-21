@@ -137,6 +137,7 @@ constexpr char LocalExposureFusionBlendSource[] =
     "/Engine/Private/PostProcess/LocalExposureFusionBlend.rsf";
 constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
 constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
+constexpr char PostCanvasTextSource[] = "/Engine/Private/PostProcess/PostCanvasText.rsf";
 constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
 constexpr char PostTranslucencyComposeSource[] =
     "/Engine/Private/PostProcess/PostTranslucencyCompose.rsf";
@@ -2222,6 +2223,8 @@ constexpr shader::ShaderParameterLayout PostFxaaLayouts[] = {
     shader::ShaderParameterLayoutOf<PostFxaaConstants>()};
 constexpr shader::ShaderParameterLayout PostUpscaleLayouts[] = {
     shader::ShaderParameterLayoutOf<PostUpscaleConstants>()};
+constexpr shader::ShaderParameterLayout PostCanvasTextLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostCanvasTextConstants>()};
 constexpr shader::ShaderParameterLayout PostTemporalAALayouts[] = {
     shader::ShaderParameterLayoutOf<PostTemporalAAConstants>()};
 constexpr shader::ShaderParameterLayout PostTranslucencyComposeLayouts[] = {
@@ -2288,6 +2291,9 @@ constexpr shader::ShaderTypeDesc PostFxaaPixelDesc = MakePostChainType(
 constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
     MakePostChainType(PostUpscalePixelType, PostUpscaleSource, "PostUpscalePixel",
                       shader::ShaderStagePixel, PostUpscaleLayouts);
+constexpr shader::ShaderTypeDesc PostCanvasTextPixelDesc =
+    MakePostChainType(PostCanvasTextPixelType, PostCanvasTextSource, "PostCanvasTextPixel",
+                      shader::ShaderStagePixel, PostCanvasTextLayouts);
 constexpr shader::ShaderTypeDesc PostTranslucencyComposeComputeDesc = MakePostChainType(
     PostTranslucencyComposeComputeType, PostTranslucencyComposeSource,
     "PostTranslucencyComposeCompute", shader::ShaderStageCompute, PostTranslucencyComposeLayouts);
@@ -2470,6 +2476,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &BloomBlurComputeDesc,
     &PostFxaaPixelDesc,
     &PostUpscalePixelDesc,
+    &PostCanvasTextPixelDesc,
     &PostTemporalAAUpsampleComputeDesc,
     &PostTemporalAAMainComputeDesc,
     &PostTemporalAALightShaftComputeDesc,

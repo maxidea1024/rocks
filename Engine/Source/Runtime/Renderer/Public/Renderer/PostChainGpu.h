@@ -12,6 +12,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PostBloom.h>
+#include <Renderer/PostCanvasText.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/Upscaler.h>
 
@@ -55,6 +56,11 @@ inline constexpr graphics::PixelFormat ExposureCurveLutFormat = graphics::PixelF
 inline constexpr graphics::PixelFormat LocalExposureGridFormat = graphics::PixelFormat::RGBA32Float;
 // tone map·FXAA 중간 형식이다(29.8절 — 장치 부호화 값, UE SDR tone map 출력 PF_B8G8R8A8).
 inline constexpr graphics::PixelFormat PostLdrFormat = graphics::PixelFormat::RGBA8Unorm;
+// mini font·canvas 글자 표 형식이다(51.4.5절 PP1e1 — 업로드만 한다): mini font(UE r 채널 텍스처),
+// 줄 표(위치·색 — 정수 위치가 float로 정확), 문자 표(ASCII ÷ 255)다.
+inline constexpr graphics::PixelFormat MiniFontFormat = graphics::PixelFormat::R8Unorm;
+inline constexpr graphics::PixelFormat PostCanvasLinesFormat = graphics::PixelFormat::RGBA32Float;
+inline constexpr graphics::PixelFormat PostCanvasCharsFormat = graphics::PixelFormat::R8Unorm;
 // FXAA 품질 값(UE PostProcessAA.cpp — fxaaQualitySubpix·EdgeThreshold·EdgeThresholdMin)이다.
 inline constexpr float PostFxaaSubpix = 0.75f;
 inline constexpr float PostFxaaEdgeThreshold = 0.166f;
@@ -116,6 +122,14 @@ struct PostChainShaders {
     GraphicsPipelineRequest fxaaRequest;
     GraphicsPipelineRequest fxaaLdrRequest;
     GraphicsPipelineRequest upscaleRequest;
+    // canvas 글자 PS(51.4.5절 PP1e1)의 표시·LDR 출력과 읽기 slot(입력 LDR·mini font·줄 표·문자
+    // 표)이다.
+    GraphicsPipelineRequest canvasRequest;
+    GraphicsPipelineRequest canvasLdrRequest;
+    uint32 canvasInputSlot = 0;
+    uint32 canvasFontSlot = 0;
+    uint32 canvasLinesSlot = 0;
+    uint32 canvasCharsSlot = 0;
     // TAA MainUpsampling(RS6d1)과 Main(RS6d2 — PostSettings::temporalUpsampling 거짓)이다.
     TemporalUpscalerShaders temporal;
     TemporalUpscalerShaders temporalMain;
@@ -321,5 +335,34 @@ ROCKS_RENDERER_API Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache&
 ROCKS_RENDERER_API Result<PostChainOutputs>
 AddPostChainPasses(RenderGraph& graph, PipelineCache& cache, const PostChainShaders& opened,
                    const PostChainInputs& inputs) noexcept;
+
+// mini font 텍스처(R8Unorm MiniFontTextureWidth × 8 — Renderer/MiniFont.h 코드 표)를 그래프에 올린다
+// (51.4.5절 PP1e1 — 그리는 프레임만, 6 KB). 실패: 그래프 오류.
+ROCKS_RENDERER_API Result<GraphTexture> AddMiniFontTexture(RenderGraph& graph) noexcept;
+
+// canvas 글자 pass 입력이다(51.4.5절 PP1e1). 입력은 PostLdrFormat 원점 사각형(장치 부호화 값),
+// 출력은 displayOutput이면 RendererDisplayFormat(선형으로 되돌려 쓴다) 아니면 PostLdrFormat이다.
+struct PostCanvasPassInputs {
+    GraphTexture input{};
+    IntVec2 size;
+    GraphTexture output{};
+    IntVec2 outputMin;
+    bool displayOutput = false;
+    bool clearOutput = false;
+    graphics::ClearColor clear{};
+    // 알파 전파(출력 a = 입력 a, 아니면 1)·반전(1 − a — 46.4절 HO1)이다.
+    bool alphaPropagate = false;
+    bool alphaInvert = false;
+    // mini font(AddMiniFontTexture)다.
+    GraphTexture miniFont{};
+};
+
+// 입력 LDR을 출력 사각형에 복사하면서 canvas 글자를 그린다(UE AddDrawCanvasPass + DrawShadowedString —
+// mini font). 줄이 없으면 복사만 한다. 실패:
+// 열리지 않음 NotReady, 빈 입력·출력·크기 InvalidArgument, 그래프 오류.
+ROCKS_RENDERER_API Result<void> AddPostCanvasTextPass(RenderGraph& graph, PipelineCache& cache,
+                                                      const PostChainShaders& opened,
+                                                      const PostCanvasPassInputs& inputs,
+                                                      const PostCanvasText& canvas) noexcept;
 
 } // namespace rocks::render

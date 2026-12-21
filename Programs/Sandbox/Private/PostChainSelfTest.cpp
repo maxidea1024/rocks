@@ -13,6 +13,7 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/MiniFont.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/PostExposure.h>
@@ -2910,6 +2911,224 @@ void CheckReadbackBoard(const FrameResult& frame, const char* what) noexcept {
     Check(same, what);
 }
 
+// canvas 글자 시험(51.4.5절 PP1e1)이다: 입력 LDR 무늬(RGBA8Unorm CanvasSize), 표시 출력 여백.
+constexpr int32 CanvasWidth = 150;
+constexpr int32 CanvasHeight = 36;
+constexpr int32 CanvasDisplayMargin = 3;
+
+uint8 CanvasInputByte(int32 x, int32 y, uint32 channel) noexcept {
+    switch (channel) {
+    case 0:
+        return static_cast<uint8>((x * 5 + y * 3) % 256);
+    case 1:
+        return static_cast<uint8>((x * 11) % 256);
+    case 2:
+        return static_cast<uint8>((y * 13) % 256);
+    default:
+        return 255;
+    }
+}
+
+// 줄 넷과 화면 밖으로 나가는 줄 둘이다(겹침 — 뒤 줄이 위, 오른쪽·왼쪽 위 잘림).
+void FillTestCanvas(render::PostCanvasText& canvas) noexcept {
+    canvas.Clear();
+    (void)canvas.AddShadowedString(2, 1, StringView("Visualize HDR 1.5"), LinearColor(1, 1, 1));
+    (void)canvas.AddShadowedString(10, 14, StringView("EV100 -4.25"), LinearColor(1, 1, 0));
+    (void)canvas.AddShadowedString(14, 18, StringView("%&|~"), LinearColor(0, 1, 0));
+    (void)canvas.AddShadowedString(140, 26, StringView("clip"), LinearColor(1, 1, 1));
+    (void)canvas.AddShadowedString(-3, -2, StringView("AB"), LinearColor(0, 0, 1));
+}
+
+int32 CanvasGlyphCode(const render::PostCanvasText& canvas, const render::PostCanvasLine& line,
+                      int32 cell) noexcept {
+    return cell >= 0 && cell < static_cast<int32>(line.count)
+               ? static_cast<int32>(canvas.Chars()[line.first + static_cast<uint32>(cell)])
+               : ' ';
+}
+
+// PostCanvasText.rsf와 같은 식(부호화 byte — 글자 값 0·1이라 lerp가 정확하다)이다.
+void ExpectedCanvasPixel(const render::PostCanvasText& canvas, int32 x, int32 y,
+                         int (&out)[3]) noexcept {
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        out[channel] = CanvasInputByte(x, y, channel);
+    }
+
+    for (const render::PostCanvasLine& line : canvas.Lines()) {
+        const int32 relX = x - line.x;
+        const int32 relY = y - line.y;
+        if (relY < 0 || relY > render::MiniFontCharacterSize || relX < 0 ||
+            relX > static_cast<int32>(line.count) * render::MiniFontCharacterSize) {
+            continue;
+        }
+
+        const int32 shadowX = relX - 1;
+        const int32 shadowCell = shadowX >= 0 ? shadowX / render::MiniFontCharacterSize : -1;
+        if (render::MiniFontTexel(CanvasGlyphCode(canvas, line, shadowCell),
+                                  shadowX - shadowCell * render::MiniFontCharacterSize, relY - 1)) {
+            out[0] = out[1] = out[2] = 0;
+        }
+
+        const int32 cell = relX / render::MiniFontCharacterSize;
+        if (render::MiniFontTexel(CanvasGlyphCode(canvas, line, cell),
+                                  relX - cell * render::MiniFontCharacterSize, relY)) {
+            const float color[3] = {line.color.r, line.color.g, line.color.b};
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out[channel] = EncodeSrgb8(Saturate(color[channel]));
+            }
+        }
+    }
+}
+
+// canvas 글자 pass 한 번(LDR 출력 + 표시 출력)을 돌려 읽는다.
+bool RunCanvasFrame(Rig& rig, const render::PostCanvasText& canvas, Array<uint8>& ldr,
+                    Array<uint8>& display) noexcept {
+    uint8 input[CanvasWidth * CanvasHeight * 4];
+    for (int32 y = 0; y < CanvasHeight; ++y) {
+        for (int32 x = 0; x < CanvasWidth; ++x) {
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                input[(y * CanvasWidth + x) * 4 + static_cast<int32>(channel)] =
+                    CanvasInputByte(x, y, channel);
+            }
+        }
+    }
+
+    auto cleared = rig.arena.Reset();
+    (void)cleared;
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &rig.device;
+    graphDesc.handles = &rig.handles;
+    graphDesc.pool = &rig.pool;
+    graphDesc.arena = &rig.arena;
+    graphDesc.frame = ++rig.frame;
+    render::RenderGraph graph(graphDesc);
+    graphics::TextureDesc inputDesc;
+    inputDesc.width = static_cast<uint32>(CanvasWidth);
+    inputDesc.height = static_cast<uint32>(CanvasHeight);
+    inputDesc.format = render::PostLdrFormat;
+    inputDesc.usage = graphics::TextureUsage::Sampled;
+    auto inputTexture = graph.CreateTexture(inputDesc, "PostCanvasTestInput");
+    graphics::TextureDesc ldrDesc = inputDesc;
+    ldrDesc.usage = graphics::TextureUsage::RenderTarget;
+    auto ldrTexture = graph.CreateTexture(ldrDesc, "PostCanvasTestLdr");
+    graphics::TextureDesc displayDesc = ldrDesc;
+    displayDesc.width += CanvasDisplayMargin * 2;
+    displayDesc.height += CanvasDisplayMargin * 2;
+    displayDesc.format = render::RendererDisplayFormat;
+    auto displayTexture = graph.CreateTexture(displayDesc, "PostCanvasTestDisplay");
+    auto font = render::AddMiniFontTexture(graph);
+    bool ok = inputTexture && ldrTexture && displayTexture && font &&
+              graph.UploadTexture(inputTexture.Value(), 0, Span<const uint8>(input, sizeof(input)))
+                  .IsOk();
+    render::RenderHandle ldrHandle;
+    render::RenderHandle displayHandle;
+    if (ok) {
+        render::PostCanvasPassInputs pass;
+        pass.input = inputTexture.Value();
+        pass.size = IntVec2(CanvasWidth, CanvasHeight);
+        pass.output = ldrTexture.Value();
+        pass.miniFont = font.Value();
+        ok = render::AddPostCanvasTextPass(graph, rig.cache, rig.post, pass, canvas).IsOk();
+        pass.output = displayTexture.Value();
+        pass.outputMin = IntVec2(CanvasDisplayMargin, CanvasDisplayMargin);
+        pass.displayOutput = true;
+        pass.clearOutput = true;
+        pass.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+        ok = ok && render::AddPostCanvasTextPass(graph, rig.cache, rig.post, pass, canvas).IsOk();
+        auto ldrExport = ok ? graph.ExportTexture(ldrTexture.Value())
+                            : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+        auto displayExport = ok ? graph.ExportTexture(displayTexture.Value())
+                                : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+        ok = ldrExport && displayExport;
+        ldrHandle = ldrExport ? ldrExport.Value() : render::RenderHandle{};
+        displayHandle = displayExport ? displayExport.Value() : render::RenderHandle{};
+    }
+
+    auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (!executed) {
+        printf("    canvas graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+               graph.LastError().Data());
+    }
+
+    ok = executed.IsOk();
+    Check(rig.device.WaitIdle().IsOk(), "the device finishes the canvas frame");
+    ok = ok && ReadRgba8(rig, ldrHandle, IntVec2(CanvasWidth, CanvasHeight), ldr) &&
+         ReadRgba8(rig, displayHandle,
+                   IntVec2(CanvasWidth + CanvasDisplayMargin * 2,
+                           CanvasHeight + CanvasDisplayMargin * 2),
+                   display);
+    rig.Retire(ldrHandle);
+    rig.Retire(displayHandle);
+    return ok;
+}
+
+// LDR 출력 = CPU(byte 동일), 표시 출력 = CPU(sRGB 왕복 1), 여백 = clear 검정이다.
+void CheckCanvasText(Rig& rig, const render::PostCanvasText& canvas, Allocator& allocator,
+                     const char* what) noexcept {
+    Array<uint8> ldr(allocator);
+    Array<uint8> display(allocator);
+    const bool ran = RunCanvasFrame(rig, canvas, ldr, display);
+    Check(ran, "the canvas text frame runs and reads back");
+    if (!ran) {
+        return;
+    }
+
+    const int32 displayWidth = CanvasWidth + CanvasDisplayMargin * 2;
+    const int32 displayHeight = CanvasHeight + CanvasDisplayMargin * 2;
+    uint32 badLdr = 0;
+    uint32 badDisplay = 0;
+    uint32 changed = 0;
+    for (int32 y = 0; y < displayHeight; ++y) {
+        for (int32 x = 0; x < displayWidth; ++x) {
+            const int32 localX = x - CanvasDisplayMargin;
+            const int32 localY = y - CanvasDisplayMargin;
+            const bool inside =
+                localX >= 0 && localY >= 0 && localX < CanvasWidth && localY < CanvasHeight;
+            int expected[3] = {0, 0, 0};
+            if (inside) {
+                ExpectedCanvasPixel(canvas, localX, localY, expected);
+            }
+
+            const uint8* shown = display.Data() + (static_cast<usize>(y) * displayWidth + x) * 4;
+            const uint8* written =
+                inside ? ldr.Data() + (static_cast<usize>(localY) * CanvasWidth + localX) * 4
+                       : nullptr;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const int shownDelta = shown[channel] - expected[channel];
+                if (shownDelta > 1 || shownDelta < -1) {
+                    if (badDisplay == 0) {
+                        printf("    %s display (%d, %d) channel %u: GPU %d CPU %d\n", what, x, y,
+                               channel, shown[channel], expected[channel]);
+                    }
+
+                    ++badDisplay;
+                }
+
+                if (written != nullptr && written[channel] != expected[channel]) {
+                    if (badLdr == 0) {
+                        printf("    %s LDR (%d, %d) channel %u: GPU %d CPU %d\n", what, localX,
+                               localY, channel, written[channel], expected[channel]);
+                    }
+
+                    ++badLdr;
+                }
+
+                if (inside && expected[channel] != CanvasInputByte(localX, localY, channel)) {
+                    ++changed;
+                }
+            }
+
+            if (written != nullptr && written[3] != 255) {
+                ++badLdr;
+            }
+        }
+    }
+
+    printf("    %s: %u changed channels, LDR mismatches %u, display mismatches %u\n", what, changed,
+           badLdr, badDisplay);
+    Check(badLdr == 0 && badDisplay == 0, what);
+    Check(canvas.Lines().Size() == 0 || changed > 0, "the canvas lines change the copied image");
+}
+
 } // namespace
 
 uint32 RunPostChainChecks(const char* name, graphics::Device& device,
@@ -3758,6 +3977,15 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                           "the tone map LDR intermediate keeps the scene alpha uninverted");
                 }
             }
+        }
+
+        // canvas 글자(51.4.5절 PP1e1): 빈 목록은 복사, 줄 다섯(겹침·잘림)은 CPU mini font 식과 같다.
+        {
+            render::PostCanvasText canvas;
+            CheckCanvasText(rig, canvas, allocator, "the empty canvas copies the LDR input");
+            FillTestCanvas(canvas);
+            CheckCanvasText(rig, canvas, allocator,
+                            "the canvas text equals the CPU mini font shadowed strings");
         }
 
         rig.Retire(rig.previousExposure);

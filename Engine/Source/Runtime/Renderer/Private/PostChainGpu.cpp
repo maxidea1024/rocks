@@ -7,6 +7,7 @@
 #include <Platform/PlatformMath.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/FullscreenPass.h>
+#include <Renderer/MiniFont.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostExposureReadback.h>
@@ -46,6 +47,7 @@ TraceScopeName SceneDownsamplePassName("Renderer.SceneDownsample");
 TraceScopeName BloomSetupPassName("Renderer.BloomSetup");
 TraceScopeName BloomBlurPassName("Renderer.BloomBlur");
 TraceScopeName PostFxaaPassName("Renderer.PostFxaa");
+TraceScopeName PostCanvasTextPassName("Renderer.PostCanvasText");
 TraceScopeName PostTranslucencyComposePassName("Renderer.PostTranslucencyCompose");
 // UE SharpenDiv6(sharpen ÷ 6)다.
 constexpr float PostSharpenDivisor = 6.0f;
@@ -888,6 +890,39 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
                                      : !fxaaLdr   ? fxaaLdr.Error()
                                                   : upscaleDisplay.Error());
     }
+
+    auto canvasEntry = FindPixelEntry(shaders, PostCanvasTextPixelType.hash, "PostCanvasTextPixel");
+    if (!canvasEntry) {
+        return Result<void>::Failure(canvasEntry.Error());
+    }
+
+    auto canvasDisplay =
+        FullscreenPipelineRequest(shaders, canvasEntry.Value(), RendererDisplayFormat);
+    auto canvasLdr = FullscreenPipelineRequest(shaders, canvasEntry.Value(), PostLdrFormat);
+    if (!canvasDisplay || !canvasLdr) {
+        Log::Error(LogRenderer, "Renderer post canvas text pipeline request failed");
+        return Result<void>::Failure(!canvasDisplay ? canvasDisplay.Error() : canvasLdr.Error());
+    }
+
+    auto canvasInput = FindSlot(shaders, canvasEntry.Value(), PostLdrColorName, "PostCanvasText");
+    auto canvasFont = FindSlot(shaders, canvasEntry.Value(), MiniFontTextureName, "PostCanvasText");
+    auto canvasLines = FindSlot(shaders, canvasEntry.Value(), CanvasLinesName, "PostCanvasText");
+    auto canvasChars = FindSlot(shaders, canvasEntry.Value(), CanvasCharsName, "PostCanvasText");
+    const Result<uint32>* canvasSlots[] = {&canvasInput, &canvasFont, &canvasLines, &canvasChars};
+    for (const Result<uint32>* slot : canvasSlots) {
+        if (!*slot) {
+            return Result<void>::Failure(slot->Error());
+        }
+    }
+
+    out.canvasRequest = canvasDisplay.Value();
+    out.canvasRequest.state.drawConstantBytes = sizeof(PostCanvasTextConstants);
+    out.canvasLdrRequest = canvasLdr.Value();
+    out.canvasLdrRequest.state.drawConstantBytes = sizeof(PostCanvasTextConstants);
+    out.canvasInputSlot = canvasInput.Value();
+    out.canvasFontSlot = canvasFont.Value();
+    out.canvasLinesSlot = canvasLines.Value();
+    out.canvasCharsSlot = canvasChars.Value();
 
     uint32 temporalEntry = 0;
     auto temporal =
@@ -2125,6 +2160,153 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     }
 
     return Result<PostChainOutputs>::Success(outputs);
+}
+
+Result<GraphTexture> AddMiniFontTexture(RenderGraph& graph) noexcept {
+    uint8 texels[MiniFontTextureWidth * MiniFontCharacterSize];
+    (void)BuildMiniFontTexels(Span<uint8>(texels, sizeof(texels)));
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(MiniFontTextureWidth);
+    desc.height = static_cast<uint32>(MiniFontCharacterSize);
+    desc.format = MiniFontFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "PostMiniFont");
+    if (!texture) {
+        return texture;
+    }
+
+    if (auto uploaded =
+            graph.UploadTexture(texture.Value(), 0, Span<const uint8>(texels, sizeof(texels)));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
+}
+
+Result<void> AddPostCanvasTextPass(RenderGraph& graph, PipelineCache& cache,
+                                   const PostChainShaders& opened,
+                                   const PostCanvasPassInputs& inputs,
+                                   const PostCanvasText& canvas) noexcept {
+    if (!opened.ready) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (inputs.input.IsNull() || inputs.output.IsNull() || inputs.miniFont.IsNull() ||
+        inputs.size.x <= 0 || inputs.size.y <= 0) {
+        Log::Error(LogRenderer, "Renderer post canvas text pass has no input, output, font or size");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 줄 표(RGBA32Float 줄 수 × 2 — 행 0 (x, y, 문자 시작, 길이), 행 1 선형 색)와 문자 표(R8Unorm
+    // PostCanvasCharsWidth 폭, 행 우선 — ASCII)다. 줄이 없으면 1 × 1 빈 표다.
+    const Span<const PostCanvasLine> lines = canvas.Lines();
+    const Span<const uint8> chars = canvas.Chars();
+    const uint32 lineWidth = lines.Size() > 0 ? static_cast<uint32>(lines.Size()) : 1u;
+    float lineTexels[PostCanvasMaxLines * 2 * 4] = {};
+    for (usize index = 0; index < lines.Size(); ++index) {
+        const PostCanvasLine& line = lines[index];
+        float* placement = lineTexels + index * 4;
+        placement[0] = static_cast<float>(line.x);
+        placement[1] = static_cast<float>(line.y);
+        placement[2] = static_cast<float>(line.first);
+        placement[3] = static_cast<float>(line.count);
+        float* color = lineTexels + (lineWidth + index) * 4;
+        color[0] = line.color.r;
+        color[1] = line.color.g;
+        color[2] = line.color.b;
+        color[3] = line.color.a;
+    }
+
+    const uint32 charRows =
+        chars.Size() > 0
+            ? static_cast<uint32>((chars.Size() + PostCanvasCharsWidth - 1) / PostCanvasCharsWidth)
+            : 1u;
+    uint8 charTexels[PostCanvasMaxChars + PostCanvasCharsWidth] = {};
+    for (usize index = 0; index < chars.Size(); ++index) {
+        charTexels[index] = chars[index];
+    }
+
+    graphics::TextureDesc lineDesc;
+    lineDesc.width = lineWidth;
+    lineDesc.height = 2;
+    lineDesc.format = PostCanvasLinesFormat;
+    lineDesc.usage = graphics::TextureUsage::Sampled;
+    auto lineTexture = graph.CreateTexture(lineDesc, "PostCanvasLines");
+    graphics::TextureDesc charDesc;
+    charDesc.width = PostCanvasCharsWidth;
+    charDesc.height = charRows;
+    charDesc.format = PostCanvasCharsFormat;
+    charDesc.usage = graphics::TextureUsage::Sampled;
+    auto charTexture = graph.CreateTexture(charDesc, "PostCanvasChars");
+    if (!lineTexture || !charTexture) {
+        return Result<void>::Failure(!lineTexture ? lineTexture.Error() : charTexture.Error());
+    }
+
+    const usize lineBytes = static_cast<usize>(lineWidth) * 2 * 4 * sizeof(float);
+    const usize charBytes = static_cast<usize>(PostCanvasCharsWidth) * charRows;
+    if (auto uploaded = graph.UploadTexture(
+            lineTexture.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(lineTexels), lineBytes));
+        !uploaded) {
+        return uploaded;
+    }
+
+    if (auto uploaded =
+            graph.UploadTexture(charTexture.Value(), 0, Span<const uint8>(charTexels, charBytes));
+        !uploaded) {
+        return uploaded;
+    }
+
+    PostCanvasTextConstants constants{};
+    constants.area = {inputs.outputMin.x, inputs.outputMin.y, static_cast<int32>(lines.Size()),
+                      inputs.displayOutput ? 1 : 0};
+    constants.sizes = {inputs.size.x, inputs.size.y, static_cast<int32>(PostCanvasCharsWidth), 0};
+    constants.alpha = {inputs.alphaPropagate ? 1 : 0, inputs.alphaInvert ? 1 : 0, 0, 0};
+
+    const GraphTexture input = inputs.input;
+    const GraphTexture font = inputs.miniFont;
+    const GraphTexture lineTable = lineTexture.Value();
+    const GraphTexture charTable = charTexture.Value();
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(input, graphics::ResourceAccess::SrvGraphics);
+    accesses.Texture(font, graphics::ResourceAccess::SrvGraphics);
+    accesses.Texture(lineTable, graphics::ResourceAccess::SrvGraphics);
+    accesses.Texture(charTable, graphics::ResourceAccess::SrvGraphics);
+    GraphColorTarget color;
+    color.texture = inputs.output;
+    color.load = inputs.clearOutput ? GraphLoadAction::Clear : GraphLoadAction::Load;
+    color.clear = inputs.clear;
+    accesses.ColorTarget(color);
+    PostStageTarget target;
+    target.min = inputs.outputMin;
+    target.size = inputs.size;
+    const graphics::Viewport viewport = StageViewport(target);
+    const graphics::ScissorRect scissor = StageScissor(target);
+    const uint32 inputSlot = opened.canvasInputSlot;
+    const uint32 fontSlot = opened.canvasFontSlot;
+    const uint32 linesSlot = opened.canvasLinesSlot;
+    const uint32 charsSlot = opened.canvasCharsSlot;
+    auto added = graph.AddFullscreenPass(
+        PostCanvasTextPassName, GraphPassFlags::None, accesses, cache,
+        inputs.displayOutput ? opened.canvasRequest : opened.canvasLdrRequest,
+        [=](GraphPassContext& pass) noexcept {
+            graphics::CommandContext& commands = pass.Commands();
+            commands.SetViewport(viewport);
+            commands.SetScissor(scissor);
+            commands.SetTexture(graphics::ShaderStage::Pixel, inputSlot, pass.Texture(input));
+            commands.SetTexture(graphics::ShaderStage::Pixel, fontSlot, pass.Texture(font));
+            commands.SetTexture(graphics::ShaderStage::Pixel, linesSlot, pass.Texture(lineTable));
+            commands.SetTexture(graphics::ShaderStage::Pixel, charsSlot, pass.Texture(charTable));
+            if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
+                Log::Error(LogRenderer, "Renderer post canvas text constants could not be set");
+            }
+        });
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::render
