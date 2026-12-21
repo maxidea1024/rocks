@@ -160,6 +160,11 @@
    - **쿠킹과 실행.** 개발 전용 퍼뮤테이션은 CookSettings `cookDevelopmentShaders`가 참일 때만 쿠킹한다(12.3.1절 SSD11). 쿠킹되지 않았으면 Development 실행 파일은 공급자로 만든다. 만들지 못하면(공급자 실패·도구 없음·Release 구성) 그 항목은 `Unsupported`이고 호출자(엔진 셰이더 GPU 메시지 계층)가 진단 없는 퍼뮤테이션으로 대체한다(12.3.1절 SSD16 — 완결성 검사에 넣지 않는다). 장치가 그 기능을 갖지 않아도 같다(런타임 확인 기능 규칙, RenderBase 9.2절).
    - **시기.** 어휘·예약 위치·워커 예외는 SH2b(바인딩 정규화와 함께 넣어 규칙을 두 번 바꾸지 않는다). 버퍼를 읽고 비우는 런타임과 GPU 메시지·print는 엔진 셰이더 SL2다.
 
+13. **PS storage image(개정 88, [렌더러](../Renderer/52-TranslucencyLightingVolumeDesign.ko.md) 52.11절 TLV5b1).** 4항 "VS·PS UAV는 형식 정의의 기능 요구로 후속"의 첫 단계다. UE 반투명 조명 볼륨 voxel 표지 pass(`LumenTranslucencyRadianceCacheMarkShaders.usf` — PS가 `RWTexture3D<uint>`에 쓴다)가 쓴다.
+   - **형식 기능.** `features` 어휘에 `pixelStorage`(`ShaderFeaturePixelStorage`, SC10 `ROCKS_FEATURE_PIXEL_STORAGE`)를 더한다. **런타임 확인 기능**이다(장치 `DeviceCaps::features.pixelStores` — Vulkan `fragmentStoresAndAtomics`, ES 3.2 PS storage 최소 보장 0). 넣는 형식: `D3D12_SM6`·`D3D11_SM5`·`VULKAN_SM5`·`VULKAN_ANDROID`·`GLES31_PC`·`GLES31_ANDROID`. Metal 형식은 SH5가 PS 쓰기 묶기를 더할 때 넣는다. `uavStages`는 CS 그대로다.
+   - **워커 규칙.** 요구 기능에 `pixelStorage`를 적은 타입의 **PS** job만 storage image(`RWTexture2D`·`RWTexture2DArray`·`RWTexture3D`, `ROCKS_IMAGE_FORMAT` 필수)를 선언할 수 있다. PS RW 버퍼와 VS UAV는 그대로 컴파일 오류다. PS storage image는 형식 `storageImages`·`uavTotal`에 센다.
+   - **위치.** D3D12 PS UAV table, Vulkan PS set의 storage image binding, GLES image 유닛(0부터)은 지금 규칙 그대로다. D3D11은 PS `u` register가 render target 출력과 같은 공간이다: FXC 경로는 FXC 자동 배정(가장 큰 `SV_Target` + 1부터)을 받고, SPIRV-Cross 경로는 PS `u`를 render target 수부터 매긴다(4항 D3D11 항의 "FXC가 u0을 주는 일이 없다"는 이 기능 없는 PS에만 맞다).
+
 ### 7.3 시험과 완료 기준
 
 픽셀 대조는 Sandbox self-test의 허용 오차(채널 ±8, 2%, `GraphicsSelfTest.cpp:409–415`) 안 일치를 뜻한다. 행렬 전치·attribute 뒤바뀜이 허용 오차를 크게 넘도록 fixture를 만든다.
@@ -176,6 +181,7 @@
 | (h) | 텍스처·샘플러 짝 규칙의 음성 대조, GLES combined sampler 이름·유닛. 공유 샘플러: 17장 이상 텍스처를 공유 샘플러로 쓰는 PS가 넓은 형식에서 컴파일되고 16장 형식에서는 그 형식 job만 오류, 한 텍스처를 두 출처로 쓰기·예약 이름을 짝 샘플러로 쓰기의 음성 대조, 공유 Wrap·Clamp의 픽셀 대조(GLES 유닛별 `glBindSampler` 포함) | SH2 |
 | (i) | GLES 모바일 상한(샘플러 16, 에뮬레이션 `vec4` 합계, VS·PS storage block, varying 수, MRT 수) 초과와 한 슬롯에 타입을 섞은 상수 버퍼의 컴파일 오류, 바뀐 버퍼만 올리는지(호출 수 계측) | SH2(미리보기), SH6(기기) |
 | (j) | MRT: `SV_Target4`–`7`을 쓰는 PS가 render target 8 형식에서 컴파일되고 GLES 형식 job만 오류(4항 job 형식 검사). VS layer·viewport 출력: 요구 기능을 적지 않은 타입의 두 시맨틱 컴파일 오류, `vertexViewportLayerOutput`이 없는 형식에서 그 타입이 거르기로 빠짐, `DeviceCaps` 거짓 장치(GLES 미리보기)에서 장치 셰이더·파이프라인 생성 `Unsupported`, 참 장치에서 atlas 6타일 한 번 그리기(viewport)와 cube 6면 한 번 그리기(layer) 픽셀 대조(7항) | SH2(D3D12·Vulkan·GLES 미리보기), SH5(D3D11·Metal) |
+| (l) | PS storage image(13항): `pixelStorage` 요구 타입의 PS storage image 통과, 요구 없는 PS·VS UAV·PS RW 버퍼 거부, 기능 없는 형식에서 거르기, D3D11 SPIRV-Cross 경로 PS `u` = render target 수부터, 장치 넷 GPU 쓰기 대조 | Renderer TLV5b1 |
 | (k) | PS 진단 버퍼(12항): 형식별 예약 위치(D3D12 root UAV·Vulkan set 3·Metal buffer 22), `debugPixelUav`가 없는 형식에서 그 퍼뮤테이션이 거르기로 빠짐, VS·CS에 예약 선언이 없음, 개발 전용이 아닌 퍼뮤테이션·다른 binding의 VS·PS UAV 컴파일 오류, 진단 퍼뮤테이션의 root CBV 12개 경계(개정 47), `cookDevelopmentShaders` 거짓 쿠킹에 항목 없음 | SH2 |
 
 P2 완료 기준: 이 절의 규칙과 `ShaderBindingLayout` 형식이 확정되고, 위 시험이 SH2·SH3·SH5·SH6 완료 기준에 들어 있다. 6항 행렬 규약의 형식별 확인과 8항 backend별 앞면 매핑은 측정 S5로 확인하는 SH2 산출물이며 P2 완료를 막지 않는다.
