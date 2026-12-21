@@ -2422,7 +2422,7 @@ struct alignas(16) BloomBlurConstants {
     shader::ShaderFloat4 additive;
 };
 
-// 지역 노출 파라미터 상수 블록이다(64 byte, Renderer 51.4.3절 PP1c — UE FLocalExposureParameters,
+// 지역 노출 파라미터 상수 블록이다(80 byte, Renderer 51.4.3절 PP1c — UE FLocalExposureParameters,
 // 생성 HLSL /Engine/Generated/RendererShaders/LocalExposureConstants.rsh). root constant가 아니라
 // 멤버가 셰이더 전역 이름이다(그래서 localExposure 접두). 노출 CS 둘(PP1c1)·tone map·bloom
 // setup(PP1c2)이 pass 안에서 SetConstantData로 묶는다. Renderer/PostLocalExposure.h 파라미터로
@@ -2435,8 +2435,11 @@ struct alignas(16) LocalExposureConstants {
     shader::ShaderFloat4 localExposureMiddle;
     // highlight·shadow threshold, highlight·shadow 역 범위(max(1 − 세기, 0))다.
     shader::ShaderFloat4 localExposureThreshold;
-    // grid 타일 x·y, blurred 폭·높이다.
+    // grid 타일 x·y, blurred 폭·높이(blurred가 없으면 0 — 셰이더가 0을 쓴다)다.
     shader::ShaderUint4 localExposureGrid;
+    // histogram scale·bias, LuminanceMin, 노출 휘도 가중이다(tone map·bloom setup이 grid 깊이와
+    // 휘도를 계산한다 — 51.4.3절 PP1c2 개정 530).
+    shader::ShaderFloat4 localExposureHistogram;
 };
 
 // 지역 노출 grid CS의 dispatch별 상수다(48 byte, Renderer 51.4.3절 PP1c1 — 셰이더는

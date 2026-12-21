@@ -12028,6 +12028,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 view.view.exposureReadback
                     ? ExposureFeedbackOf(scene, view.view.id).lastAverageSceneLuminance
                     : 0.0f;
+            // bloom setup의 지역 노출 적용(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure)이다.
+            post.applyLocalExposureToBloom = ApplyLocalExposureToBloomSetting();
             // Fusion 지역 노출은 PP1d 전까지 끈다(사슬은 Bilateral만 만든다 — view마다 Warning 한
             // 번).
             // view가 Fusion을 그만두면 표지를 지워 다음에 다시 알린다(PP1c1 리뷰 S3 — 목록이 Fusion

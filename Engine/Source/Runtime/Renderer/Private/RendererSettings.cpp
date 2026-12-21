@@ -116,6 +116,12 @@ constinit CVar<float> PreExposureOverrideVar =
               "from the last exposure (UE r.EyeAdaptation.PreExposureOverride).")
         .Range(0.0f, NumericLimits<float>::Max());
 
+constinit CVar<int32> ApplyLocalExposureToBloomVar =
+    cvar::Var("render.bloom.apply_local_exposure", 1)
+        .Help("Apply the bilateral local exposure to the bloom setup as well (1) or bloom the "
+              "scene color without it (0) (UE r.Bloom.ApplyLocalExposure).")
+        .Range(0, 1);
+
 constinit CVar<int32> SubsurfaceHalfResVar =
     cvar::Var("render.subsurface.half_res", 1)
         .Help("Screen space subsurface scattering at half resolution (1) or full resolution (0) "
@@ -1498,6 +1504,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
         renderer_settings_detail::PreExposureOverrideVar,
+        renderer_settings_detail::ApplyLocalExposureToBloomVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
         renderer_settings_detail::SubsurfaceSubpixelThresholdVar,
         renderer_settings_detail::SubsurfaceSampleSetVar,
@@ -2046,6 +2053,10 @@ float SubsurfaceScaleSetting() noexcept {
 
 float PreExposureOverrideSetting() noexcept {
     return renderer_settings_detail::PreExposureOverrideVar.Get();
+}
+
+bool ApplyLocalExposureToBloomSetting() noexcept {
+    return renderer_settings_detail::ApplyLocalExposureToBloomVar.Get() != 0;
 }
 
 bool SubsurfaceHalfResSetting() noexcept {

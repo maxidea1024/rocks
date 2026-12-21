@@ -123,11 +123,11 @@ Result<GraphTextureView> WriteView(RenderGraph& graph, GraphTexture texture) noe
 }
 
 // 쓰지 않을 입력 자리의 텍스처를 쓰기 상태로 연다(셰이더는 읽지 않는다 — 28.5절 빈 AP 볼륨과 같은
-// 규칙).
-Result<GraphTexture> AddEmptyTexture(RenderGraph& graph, uint32 width, graphics::PixelFormat format,
-                                     const char* name) noexcept {
-    auto texture =
-        CreatePostTexture(graph, graphics::TextureDimension::Texture2D, width, 1, 1, format, name);
+// 규칙). dimension이 Texture3D면 width × 1 × 1 볼륨이다(51.4.3절 PP1c2 빈 grid).
+Result<GraphTexture> AddEmptyTexture(
+    RenderGraph& graph, uint32 width, graphics::PixelFormat format, const char* name,
+    graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D) noexcept {
+    auto texture = CreatePostTexture(graph, dimension, width, 1, 1, format, name);
     if (!texture) {
         return texture;
     }
@@ -239,14 +239,22 @@ template <class Constants>
 Result<void> AddBloomCompute(RenderGraph& graph, TraceScopeName& name,
                              const PostComputeDispatch<Constants>& dispatch) noexcept {
     GraphPassAccesses accesses(graph);
-    accesses.Texture(dispatch.reads[0], graphics::ResourceAccess::SrvCompute)
-        .Texture(dispatch.reads[1], graphics::ResourceAccess::SrvCompute)
-        .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
+    for (uint32 index = 0; index < dispatch.readCount; ++index) {
+        accesses.Texture(dispatch.reads[index], graphics::ResourceAccess::SrvCompute);
+    }
+
+    accesses.TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
     auto added = graph.AddPass(
         name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
         [dispatch](GraphPassContext& pass) noexcept { ExecutePostCompute(pass, dispatch); });
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
+
+// 지역 노출 읽기 자리 둘이다(51.4.3절 PP1c2 — grid 3D·blurred 2D, 없으면 사슬의 빈 텍스처).
+struct LocalExposureReads {
+    GraphTexture grid{};
+    GraphTexture blurred{};
+};
 
 // 축소 pass 하나다(51.4.2절 PP1b1): input 사각형(min·크기, 텍스처 크기)에서 outputSize 원점
 // 사각형으로. exposure는 threshold가 있을 때만 읽지만 늘 묶는다.
@@ -262,6 +270,9 @@ struct DownsampleStep {
     GraphTexture exposure{};
     // Basic 노출 log 휘도 알파를 넣을 때의 파라미터다(51.4.2절 PP1b2 — 사슬 첫 축소 단만).
     const EyeAdaptationParameters* logLuminance = nullptr;
+    // 지역 노출 읽기 자리와 상수 블록(51.4.3절 PP1c2 — setup만 켬, 나머지는 빈 자리·0 블록)이다.
+    LocalExposureReads local;
+    LocalExposureConstants localExposure{};
     TraceScopeName* pass = nullptr;
     const char* name = "";
 };
@@ -278,10 +289,17 @@ Result<GraphTexture> AddDownsample(RenderGraph& graph, const PostChainShaders& o
     dispatch.pipeline = opened.bloomDownsample;
     dispatch.readSlots[0] = opened.bloomInputSlot;
     dispatch.readSlots[1] = opened.bloomExposureSlot;
+    dispatch.readSlots[2] = opened.bloomGridSlot;
+    dispatch.readSlots[3] = opened.bloomBlurredSlot;
     dispatch.reads[0] = step.input;
     dispatch.reads[1] = step.exposure;
-    dispatch.readCount = 2;
+    dispatch.reads[2] = step.local.grid;
+    dispatch.reads[3] = step.local.blurred;
+    dispatch.readCount = 4;
     dispatch.target = write.Value();
+    dispatch.hasBlock = true;
+    dispatch.blockSlot = opened.bloomLocalExposureSlot;
+    dispatch.localExposure = step.localExposure;
     dispatch.groups =
         GroupCountFor(static_cast<uint32>(step.outputSize.x),
                       static_cast<uint32>(step.outputSize.y), BloomGroupSide, BloomGroupSide);
@@ -318,8 +336,8 @@ Result<GraphTexture> AddDownsample(RenderGraph& graph, const PostChainShaders& o
 Result<void> AddDownsampleChain(RenderGraph& graph, const PostChainShaders& opened,
                                 GraphTexture (&chain)[PostSceneChainStageCount],
                                 const IntVec2 (&sizes)[PostSceneChainStageCount],
-                                GraphTexture exposure, TraceScopeName& pass, const char* name,
-                                float oneOverPreExposure,
+                                GraphTexture exposure, const LocalExposureReads& empty,
+                                TraceScopeName& pass, const char* name, float oneOverPreExposure,
                                 const EyeAdaptationParameters* logLuminance = nullptr) noexcept {
     for (uint32 stage = 1; stage < PostSceneChainStageCount; ++stage) {
         DownsampleStep step;
@@ -330,6 +348,7 @@ Result<void> AddDownsampleChain(RenderGraph& graph, const PostChainShaders& open
         step.mode = BloomDownsampleMode::High;
         step.exposure = exposure;
         step.logLuminance = stage == 1 ? logLuminance : nullptr;
+        step.local = empty;
         step.pass = &pass;
         step.name = name;
         auto added = AddDownsample(graph, opened, step, oneOverPreExposure);
@@ -734,6 +753,15 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     auto tonemapExposure = FindSlot(shaders, tonemap.Value(), PostExposureName, "PostTonemap");
     auto tonemapLut = FindSlot(shaders, tonemap.Value(), PostCombinedLutName, "PostTonemap");
     auto tonemapBloom = FindSlot(shaders, tonemap.Value(), PostBloomName, "PostTonemap");
+    auto tonemapGrid = FindSlot(shaders, tonemap.Value(), LocalExposureGridName, "PostTonemap");
+    auto tonemapBlurred =
+        FindSlot(shaders, tonemap.Value(), BlurredLogLuminanceName, "PostTonemap");
+    auto tonemapBlock = FindBlock(shaders, tonemap.Value(), LocalExposureBlockName, "PostTonemap");
+    auto bloomGrid = FindSlot(shaders, downsampleEntry, LocalExposureGridName, "BloomDownsample");
+    auto bloomBlurred =
+        FindSlot(shaders, downsampleEntry, BlurredLogLuminanceName, "BloomDownsample");
+    auto bloomBlock =
+        FindBlock(shaders, downsampleEntry, LocalExposureBlockName, "BloomDownsample");
     auto bloomInput = FindSlot(shaders, downsampleEntry, BloomInputName, "BloomDownsample");
     auto bloomExposure = FindSlot(shaders, downsampleEntry, PostExposureName, "BloomDownsample");
     auto bloomFilter = FindSlot(shaders, blurEntry, BloomFilterName, "BloomBlur");
@@ -767,7 +795,8 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         &mainDepth,        &mainVelocity,     &mainHistory,     &mainExposure,     &shaftScene,
         &shaftDepth,       &shaftHistory,     &basicColor,      &basicPrevious,    &basicCurve,
         &basicMask,        &eyeCurve,         &histogramMask,   &readbackLocal,    &gridScene,
-        &logScene,         &eyeBlock,         &basicBlock};
+        &logScene,         &eyeBlock,         &basicBlock,      &tonemapGrid,      &tonemapBlurred,
+        &tonemapBlock,     &bloomGrid,        &bloomBlurred,    &bloomBlock};
     for (const Result<uint32>* slot : slots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -792,6 +821,12 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.localExposureLogSceneSlot = logScene.Value();
     out.eyeLocalExposureSlot = eyeBlock.Value();
     out.basicLocalExposureSlot = basicBlock.Value();
+    out.tonemapGridSlot = tonemapGrid.Value();
+    out.tonemapBlurredSlot = tonemapBlurred.Value();
+    out.tonemapLocalExposureSlot = tonemapBlock.Value();
+    out.bloomGridSlot = bloomGrid.Value();
+    out.bloomBlurredSlot = bloomBlurred.Value();
+    out.bloomLocalExposureSlot = bloomBlock.Value();
     out.combineLut = lut.Value();
     out.bloomDownsample = downsample.Value();
     out.bloomBlur = blur.Value();
@@ -1028,6 +1063,28 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const LocalExposureParameters local = ComputeLocalExposureParameters(
         settings, parameters, halfSize, static_cast<double>(chain.lastAverageSceneLuminance));
     const bool blurredLuminance = local.enabled && local.blurredLuminanceBlend > 0.0;
+    // bloom setup에 지역 노출을 곱하는가(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure)와 setup
+    // pass를 거는가다(threshold가 있거나 지역 노출을 곱하면 — UE :1522–1527).
+    const bool localBloom = chain.applyLocalExposureToBloom && local.enabled;
+    const bool bloomSetupPass = bloomPlanned && (bloomPlan.threshold || localBloom);
+    // grid·blurred가 없는 pass가 묶는 빈 자리(51.4.3절 PP1c2 — 셰이더는 읽지 않는다)다.
+    LocalExposureReads emptyLocal;
+    {
+        auto emptyGrid =
+            AddEmptyTexture(graph, 1, LocalExposureGridFormat, "LocalExposureGridEmpty",
+                            graphics::TextureDimension::Texture3D);
+        if (!emptyGrid) {
+            return Result<PostChainOutputs>::Failure(emptyGrid.Error());
+        }
+
+        auto emptyBlurred = AddEmptyTexture(graph, 1, PostBloomFormat, "LocalExposureBlurredEmpty");
+        if (!emptyBlurred) {
+            return Result<PostChainOutputs>::Failure(emptyBlurred.Error());
+        }
+
+        emptyLocal.grid = emptyGrid.Value();
+        emptyLocal.blurred = emptyBlurred.Value();
+    }
 
     GraphTexture noExposure{};
     if (!parameters.manual || bloomPlanned || local.enabled) {
@@ -1045,6 +1102,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         step.outputSize = halfSize;
         step.mode = BloomDownsampleMode::Bilinear;
         step.exposure = noExposure;
+        step.local = emptyLocal;
         step.pass = &PostHalfResPassName;
         step.name = "PostHalfResSceneColor";
         auto half = AddDownsample(graph, opened, step, oneOverPreExposure);
@@ -1060,11 +1118,12 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // bProduceSceneColorChain). UE는 threshold가 있어도 Gaussian bloom이면 사슬을 만들지만 그때
     // bloom은 setup 사슬을 쓰므로(UE :1530–1561) 소비자가 없어 만들지 않는다(출력은 같다).
     // Basic이면 단 1이 알파에 log 휘도를 넣는다(UE bLogLumaInAlpha).
-    if ((bloomPlanned && !bloomPlan.threshold) || parameters.basic || blurredLuminance) {
+    if ((bloomPlanned && !bloomSetupPass) || parameters.basic || blurredLuminance) {
         outputs.sceneChain[0] = outputs.halfResSceneColor;
-        if (auto added = AddDownsampleChain(
-                graph, opened, outputs.sceneChain, chainSizes, noExposure, SceneDownsamplePassName,
-                "SceneDownsample", oneOverPreExposure, parameters.basic ? &parameters : nullptr);
+        if (auto added =
+                AddDownsampleChain(graph, opened, outputs.sceneChain, chainSizes, noExposure,
+                                   emptyLocal, SceneDownsamplePassName, "SceneDownsample",
+                                   oneOverPreExposure, parameters.basic ? &parameters : nullptr);
             !added) {
             return Result<PostChainOutputs>::Failure(added.Error());
         }
@@ -1198,6 +1257,19 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                         static_cast<uint32>(local.gridTiles.y),
                                         static_cast<uint32>(outputs.blurredLogLuminanceSize.x),
                                         static_cast<uint32>(outputs.blurredLogLuminanceSize.y)};
+        localBlock.localExposureHistogram = {static_cast<float>(parameters.histogramScale),
+                                             static_cast<float>(parameters.histogramBias),
+                                             static_cast<float>(parameters.luminanceMin),
+                                             exposureWeight};
+    }
+
+    // tone map·setup이 읽는 지역 노출 자리(51.4.3절 PP1c2 — 없으면 빈 자리)다.
+    LocalExposureReads localReads = emptyLocal;
+    if (local.enabled) {
+        localReads.grid = outputs.localExposureGrid;
+        if (!outputs.blurredLogLuminance.IsNull()) {
+            localReads.blurred = outputs.blurredLogLuminance;
+        }
     }
 
     // 미터링 mask와 보정 커브 LUT(51.4.2절 PP1b3)다. 없으면 빈 1×1을 묶는다(셰이더는 읽지 않는다).
@@ -1512,21 +1584,26 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         outputs.exposureReadback = board.Value();
     }
 
-    // bloom(PC7): 세기 0이면 없다. 없으면 tone map이 읽지 않을 빈 1×1을 묶는다. threshold가 없으면
-    // 장면 사슬을 그대로 쓰고(UE PostProcessing.cpp:1530), 있으면 half-res에 setup pass를 건 뒤
-    // bloom 사슬을 만든다(UE :1536–1561).
+    // bloom(PC7): 세기 0이면 없다. 없으면 tone map이 읽지 않을 빈 1×1을 묶는다. setup이 없으면
+    // 장면 사슬을 그대로 쓰고(UE PostProcessing.cpp:1530), threshold나 지역 노출 적용(51.4.3절
+    // PP1c2)이 있으면 half-res에 setup pass를 건 뒤 bloom 사슬을 만든다(UE :1522–1561).
     if (bloomPlanned) {
         GraphTexture bloomChain[PostSceneChainStageCount];
-        if (bloomPlan.threshold) {
+        if (bloomSetupPass) {
             DownsampleStep step;
             step.input = outputs.halfResSceneColor;
             step.inputSize = halfSize;
             step.inputExtent = halfSize;
             step.outputSize = halfSize;
             step.mode = BloomDownsampleMode::Setup;
-            step.threshold = true;
+            step.threshold = bloomPlan.threshold;
             step.thresholdValue = bloomPlan.thresholdValue;
             step.exposure = outputs.exposure;
+            step.local = localBloom ? localReads : emptyLocal;
+            if (localBloom) {
+                step.localExposure = localBlock;
+            }
+
             step.pass = &BloomSetupPassName;
             step.name = "BloomSetup";
             auto setup = AddDownsample(graph, opened, step, oneOverPreExposure);
@@ -1538,8 +1615,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             bloomChain[0] = setup.Value();
             // 넷 평균 단은 노출을 읽지 않으므로 빈 노출을 묶는다(노출 pass에 의존을 만들지 않는다).
             if (auto added = AddDownsampleChain(graph, opened, bloomChain, chainSizes, noExposure,
-                                                BloomDownsamplePassName, "BloomDownsample",
-                                                oneOverPreExposure);
+                                                emptyLocal, BloomDownsamplePassName,
+                                                "BloomDownsample", oneOverPreExposure);
                 !added) {
                 return Result<PostChainOutputs>::Failure(added.Error());
             }
@@ -1664,11 +1741,18 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     constants.alpha = {propagateAlpha ? 1.0f : 0.0f,
                        invertAlpha && lastStage == PostChainStage::Tonemap ? 1.0f : 0.0f, 0.0f,
                        0.0f};
+    // 지역 노출(51.4.3절 PP1c2): gamma만 tone map에는 쓰지 않는다(UE #error 조합 — 0 블록).
+    const bool tonemapLocal = local.enabled && !chain.gammaOnly;
+    const LocalExposureReads tonemapReads = tonemapLocal ? localReads : emptyLocal;
+    const LocalExposureConstants tonemapBlock =
+        tonemapLocal ? localBlock : LocalExposureConstants{};
     GraphPassAccesses accesses(graph);
     accesses.Texture(chain.sceneColor, graphics::ResourceAccess::SrvGraphics)
         .Texture(outputs.exposure, graphics::ResourceAccess::SrvGraphics)
         .Texture(outputs.lut, graphics::ResourceAccess::SrvGraphics)
-        .Texture(bloomTexture, graphics::ResourceAccess::SrvGraphics);
+        .Texture(bloomTexture, graphics::ResourceAccess::SrvGraphics)
+        .Texture(tonemapReads.grid, graphics::ResourceAccess::SrvGraphics)
+        .Texture(tonemapReads.blurred, graphics::ResourceAccess::SrvGraphics);
     AddStageTarget(accesses, inputs, tonemapTarget);
     const graphics::Viewport viewport = StageViewport(tonemapTarget);
     const graphics::ScissorRect scissor = StageScissor(tonemapTarget);
@@ -1679,6 +1763,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const uint32 exposureSlot = opened.tonemapExposureSlot;
     const uint32 lutSlot = opened.tonemapLutSlot;
     const uint32 bloomSlot = opened.tonemapBloomSlot;
+    const uint32 gridSlot = opened.tonemapGridSlot;
+    const uint32 blurredSlot = opened.tonemapBlurredSlot;
+    const uint32 blockSlot = opened.tonemapLocalExposureSlot;
     auto added = graph.AddFullscreenPass(
         PostTonemapPassName, GraphPassFlags::None, accesses, cache,
         tonemapTarget.display ? opened.tonemapRequest : opened.tonemapLdrRequest,
@@ -1692,6 +1779,18 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             commands.SetTexture(graphics::ShaderStage::Pixel, lutSlot, pass.Texture(lutTexture));
             commands.SetTexture(graphics::ShaderStage::Pixel, bloomSlot,
                                 pass.Texture(bloomTexture));
+            commands.SetTexture(graphics::ShaderStage::Pixel, gridSlot,
+                                pass.Texture(tonemapReads.grid));
+            commands.SetTexture(graphics::ShaderStage::Pixel, blurredSlot,
+                                pass.Texture(tonemapReads.blurred));
+            if (!commands.SetConstantData(
+                    graphics::ShaderStage::Pixel, blockSlot,
+                    Span<const uint8>(reinterpret_cast<const uint8*>(&tonemapBlock),
+                                      sizeof(tonemapBlock)))) {
+                Log::Error(LogRenderer,
+                           "Renderer post tone map local exposure constants could not be set");
+            }
+
             if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
                 Log::Error(LogRenderer, "Renderer post tone map constants could not be set");
             }

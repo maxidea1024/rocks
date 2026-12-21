@@ -50,7 +50,76 @@ render::PostCurve LinearCurve(float time0, float value0, float time1, float valu
     return curve;
 }
 
+// 고른 grid(모든 칸 (log 휘도 × 가중, 가중))와 1 × 1 blurred의 텍스처다(타일 2 × 1).
+constexpr int32 UniformTilesX = 2;
+constexpr int32 UniformTilesY = 1;
+constexpr usize UniformGridFloats =
+    static_cast<usize>(UniformTilesX * UniformTilesY) * render::LocalExposureGridDepth * 4;
+
+void FillGrid(float (&grid)[UniformGridFloats], float logLuminance, float weight) noexcept {
+    for (usize cell = 0; cell < UniformGridFloats / 4; ++cell) {
+        grid[cell * 4] = logLuminance * weight;
+        grid[cell * 4 + 1] = weight;
+        grid[cell * 4 + 2] = 0.0f;
+        grid[cell * 4 + 3] = 0.0f;
+    }
+}
+
 } // namespace
+
+// 밑 log 휘도 표본(51.4.3절 PP1c2 — UE CalculateBaseLogLuminance UV판): 고른 grid는 그 log 휘도,
+// blend로 blurred와 섞고, 가중 < 0.001이면 blurred, blurred 크기 0이면 blurred 0, 크기가 모자라면
+// 0.
+TEST(Renderer_PostLocalExposureSampleBase) {
+    const render::EyeAdaptationParameters eye =
+        render::ComputeEyeAdaptationParameters(render::PostSettings{});
+    render::LocalExposureParameters local;
+    local.enabled = true;
+    local.gridUvScale[0] = 0.75;
+    local.gridUvScale[1] = 0.5;
+    float grid[UniformGridFloats];
+    FillGrid(grid, -2.0f, 4.0f);
+    const double blurredValue[1] = {3.0};
+    render::LocalExposureTextures textures;
+    textures.grid = Span<const float>(grid, UniformGridFloats);
+    textures.gridTiles = IntVec2(UniformTilesX, UniformTilesY);
+    textures.blurred = Span<const double>(blurredValue, 1);
+    textures.blurredSize = IntVec2(1, 1);
+    CHECK(Near(render::SampleBaseLogLuminance(0.0, 2.0, 0.3, 0.7, textures, eye, local), -1.0));
+    local.blurredLuminanceBlend = 0.25;
+    CHECK(Near(render::SampleBaseLogLuminance(0.0, 1.0, 0.3, 0.7, textures, eye, local),
+               -2.0 * 0.75 + 3.0 * 0.25));
+    FillGrid(grid, -2.0f, 0.0005f);
+    CHECK(Near(render::SampleBaseLogLuminance(0.0, 1.0, 0.3, 0.7, textures, eye, local), 3.0));
+    textures.blurredSize = IntVec2(0, 0);
+    textures.blurred = Span<const double>();
+    CHECK(Near(render::SampleBaseLogLuminance(0.0, 1.0, 0.3, 0.7, textures, eye, local), 0.0));
+    textures.gridTiles = IntVec2(UniformTilesX + 1, UniformTilesY);
+    CHECK(render::SampleBaseLogLuminance(0.0, 1.0, 0.3, 0.7, textures, eye, local) == 0.0);
+}
+
+// grid가 그 픽셀 휘도와 같고 대비·detail 1이면 지역 노출은 1이고, 대비 0.5면 middle grey 쪽으로
+// 절반 당긴다(UE CalculateLocalExposure). 꺼져 있으면 1이다.
+TEST(Renderer_PostLocalExposureAt) {
+    const render::EyeAdaptationParameters eye =
+        render::ComputeEyeAdaptationParameters(render::PostSettings{});
+    render::LocalExposureParameters local;
+    local.enabled = true;
+    const double color[3] = {4.0, 4.0, 4.0};
+    float grid[UniformGridFloats];
+    FillGrid(grid, 2.0f, 1.0f);
+    render::LocalExposureTextures textures;
+    textures.grid = Span<const float>(grid, UniformGridFloats);
+    textures.gridTiles = IntVec2(UniformTilesX, UniformTilesY);
+    CHECK(Near(render::LocalExposureAt(color, 0.5, 1.0, 0.4, 0.6, textures, eye, local), 1.0));
+    local.highlightContrast = 0.5;
+    // 밑 = 2 + log2 0.5 = 1, middle = log2 0.18 → 지역 log = (1 − middle) × (0.5 − 1).
+    const double middle = Log2(0.18);
+    CHECK(Near(render::LocalExposureAt(color, 0.5, 1.0, 0.4, 0.6, textures, eye, local),
+               Exp2((1.0 - middle) * -0.5)));
+    local.enabled = false;
+    CHECK(render::LocalExposureAt(color, 0.5, 1.0, 0.4, 0.6, textures, eye, local) == 1.0);
+}
 
 // 켜짐 판정(UE PostProcessing.cpp:799–805 — 10⁻⁸ 경계·커브).
 TEST(Renderer_PostLocalExposureEnabled) {

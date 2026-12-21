@@ -394,21 +394,60 @@ void DownsampleStage(const Image& input, int32 minX, int32 minY, int32 rectWidth
     QuantizeHalf(target);
 }
 
-// bloom setup(51.4.2절 PP1b1 — half-res texel마다 threshold 양을 곱해 half로)이다.
-void ThresholdStage(const Image& input, const render::BloomPlan& plan, double exposure,
-                    Image& target) noexcept {
+// CPU 표시·bloom 참조의 지역 노출이다(51.4.3절 PP1c2 — grid·blurred는 GPU readback, 식은
+// render::LocalExposureAt).
+struct LocalExposureReference {
+    explicit LocalExposureReference(Allocator& allocator) noexcept : blurred(allocator) {
+    }
+
+    // 장면 색(÷ preExposure, 회색 rgb 셋 — 채널별 값) 하나의 지역 노출이다. u·v는 view UV다.
+    double At(const double (&color)[3], double exposure, double u, double v) const noexcept {
+        return render::LocalExposureAt(color, exposure, compensation, u, v, textures, eye, local);
+    }
+
+    render::EyeAdaptationParameters eye;
+    render::LocalExposureParameters local;
+    render::LocalExposureTextures textures;
+    double compensation = 1.0;
+    Array<double> blurred;
+};
+
+// bloom setup(51.4.2절 PP1b1 — half-res texel마다): 지역 노출이 있으면 먼저 곱하고(51.4.3절 PP1c2 —
+// viewport UV = texel ÷ 크기, 0.5를 더하지 않는다), threshold면 양을 곱해 half로 둔다.
+void SetupStage(const Image& input, const render::BloomPlan& plan, double exposure,
+                const LocalExposureReference* localExposure, Image& target) noexcept {
     for (int32 y = 0; y < target.height; ++y) {
         for (int32 x = 0; x < target.width; ++x) {
-            double luminance = 0.0;
+            double color[3];
             for (uint32 channel = 0; channel < 3; ++channel) {
-                luminance += input.At(x, y, channel) / PreExposure *
-                             render::PostBloomLuminanceWeights[channel];
+                color[channel] = input.At(x, y, channel);
             }
 
-            const double amount = Saturate((luminance * exposure - plan.thresholdValue) *
-                                           render::PostBloomThresholdSlope);
+            if (localExposure != nullptr) {
+                const double scene[3] = {color[0] / PreExposure, color[1] / PreExposure,
+                                         color[2] / PreExposure};
+                const double factor =
+                    localExposure->At(scene, exposure, static_cast<double>(x) / target.width,
+                                      static_cast<double>(y) / target.height);
+                for (double& value : color) {
+                    value *= factor;
+                }
+            }
+
+            double amount = 1.0;
+            if (plan.threshold) {
+                double luminance = 0.0;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    luminance +=
+                        color[channel] / PreExposure * render::PostBloomLuminanceWeights[channel];
+                }
+
+                amount = Saturate((luminance * exposure - plan.thresholdValue) *
+                                  render::PostBloomThresholdSlope);
+            }
+
             for (uint32 channel = 0; channel < 3; ++channel) {
-                target.At(x, y, channel) = input.At(x, y, channel) * amount;
+                target.At(x, y, channel) = color[channel] * amount;
             }
         }
     }
@@ -469,8 +508,10 @@ void BlurAxis(const Image& filter, const render::BloomKernel& kernel, bool horiz
 }
 
 // CPU bloom(29.7절)이다. 결과는 1단 크기 영상이고 bloom이 없으면 거짓이다.
+// localExposure가 있으면 setup에 지역 노출을 곱한다(threshold가 없어도 setup을 건다 — PP1c2).
 bool ReferenceBloom(const SceneDesc& scene, double scale, const render::PostSettings& settings,
-                    double exposure, Allocator& allocator, Image& out) noexcept {
+                    double exposure, Allocator& allocator, Image& out,
+                    const LocalExposureReference* localExposure = nullptr) noexcept {
     render::BloomPlan plan;
     if (!render::PlanBloom(IntVec2(scene.viewMinX, scene.viewMinY),
                            IntVec2(scene.viewWidth, scene.viewHeight), settings, plan)) {
@@ -503,13 +544,13 @@ bool ReferenceBloom(const SceneDesc& scene, double scale, const render::PostSett
         if (stage == 0) {
             DownsampleStage(sceneImage, scene.viewMinX, scene.viewMinY, scene.viewWidth,
                             scene.viewHeight, true, chain[0]);
-            if (plan.threshold) {
+            if (plan.threshold || localExposure != nullptr) {
                 Image half(allocator);
                 if (!half.CopyFrom(chain[0])) {
                     return false;
                 }
 
-                ThresholdStage(half, plan, exposure, chain[0]);
+                SetupStage(half, plan, exposure, localExposure, chain[0]);
             }
         } else {
             const Image& input = chain[stage - 1];
@@ -636,9 +677,12 @@ void SampleLut(const ReferenceLut& lut, const double (&uvw)[3], double (&out)[3]
 }
 
 // 출력 픽셀 하나의 기대 8 bit 값이다(view 사각형 밖은 clear 검정). bloom은 null이면 없다.
+// localExposure가 있으면 sharpen 전 장면 색으로 지역 노출 LE를 정해 장면 항과 sharpen HDR 가장자리
+// 배율에 곱한다(51.4.3절 PP1c2 — bloom에는 곱하지 않는다).
 void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, int32 y,
                      double scale, double exposure, const render::PostSettings& settings,
-                     const Image* bloom, int (&out)[3]) noexcept {
+                     const Image* bloom, int (&out)[3],
+                     const LocalExposureReference* localExposure = nullptr) noexcept {
     const int32 localX = x - scene.viewMinX;
     const int32 localY = y - scene.viewMinY;
     if (localX < 0 || localY < 0 || localX >= scene.viewWidth || localY >= scene.viewHeight) {
@@ -661,14 +705,21 @@ void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, i
                                ? math::Min(static_cast<double>(settings.sharpen),
                                            static_cast<double>(render::PostSettings::MaxSharpen))
                                : 0.0;
-    const double texel = sharpen > 0.0
-                             ? SharpenedTexel(scene, x, y, scale, sharpen, exposure / PreExposure)
-                             : SceneTexel(scene, x, y, scale);
+    double localFactor = 1.0;
+    if (localExposure != nullptr) {
+        const double gray = SceneTexel(scene, x, y, scale) / PreExposure;
+        const double color[3] = {gray, gray, gray};
+        localFactor = localExposure->At(color, exposure, u, v);
+    }
+
+    const double texel = sharpen > 0.0 ? SharpenedTexel(scene, x, y, scale, sharpen,
+                                                        exposure / PreExposure * localFactor)
+                                       : SceneTexel(scene, x, y, scale);
     double uvw[3];
     for (uint32 channel = 0; channel < 3; ++channel) {
         const double bloomValue = bloom != nullptr ? SampleClamped(*bloom, u, v, channel) : 0.0;
         const double linear =
-            math::Max(texel + bloomValue, 0.0) / PreExposure * exposure * vignette;
+            math::Max(texel * localFactor + bloomValue, 0.0) / PreExposure * exposure * vignette;
         uvw[channel] = LinToLog(linear + LogToLin(0.0)) * ((size - 1.0) / size) + 0.5 / size;
     }
 
@@ -881,7 +932,8 @@ bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out,
 // 판도 만들어 읽는다(51.4.3절 PP1c1).
 void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::PostSettings& settings,
               float deltaTime, bool cut, FrameResult& result, bool masked = false,
-              float lastAverageSceneLuminance = 0.0f, bool exposureReadback = false) noexcept {
+              float lastAverageSceneLuminance = 0.0f, bool exposureReadback = false,
+              bool applyLocalBloom = true) noexcept {
     result.ok = false;
     const render::RenderHandle sceneHandle = CreateScene(rig, scene, scale);
     if (sceneHandle.IsNull()) {
@@ -940,6 +992,7 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         inputs.forceTarget = cut;
         inputs.lastAverageSceneLuminance = lastAverageSceneLuminance;
         inputs.exposureReadback = exposureReadback;
+        inputs.applyLocalExposureToBloom = applyLocalBloom;
         inputs.outputTexture = output ? output.Value() : render::GraphTexture{};
         inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
         if (!rig.previousExposure.IsNull()) {
@@ -1446,9 +1499,9 @@ ExpectedBasicStep(const FrameResult& frame, const SceneDesc& scene, double scale
 // GPU bloom = CPU bloom(픽셀마다 상대·최대값 대비 허용, 합은 에너지 허용)을 보고 CPU bloom을 낸다.
 void CheckBloom(const FrameResult& frame, const SceneDesc& scene, double scale,
                 const render::PostSettings& settings, Allocator& allocator, Image& expected,
-                const char* what) noexcept {
-    const bool built =
-        ReferenceBloom(scene, scale, settings, frame.exposure[0], allocator, expected);
+                const char* what, const LocalExposureReference* localExposure = nullptr) noexcept {
+    const bool built = ReferenceBloom(scene, scale, settings, frame.exposure[0], allocator,
+                                      expected, localExposure);
     Check(built, "the CPU bloom reference is built");
     if (!built) {
         return;
@@ -2324,12 +2377,14 @@ render::PostSettings PlainSettings() noexcept {
 
 void CheckDisplay(const ReferenceLut& lut, const FrameResult& frame, const SceneDesc& scene,
                   double scale, const render::PostSettings& settings, const Image* bloom,
-                  const char* what) noexcept {
+                  const char* what,
+                  const LocalExposureReference* localExposure = nullptr) noexcept {
     uint32 bad = 0;
     for (int32 y = 0; y < static_cast<int32>(scene.height); ++y) {
         for (int32 x = 0; x < static_cast<int32>(scene.width); ++x) {
             int expected[3];
-            ExpectedDisplay(lut, scene, x, y, scale, frame.exposure[0], settings, bloom, expected);
+            ExpectedDisplay(lut, scene, x, y, scale, frame.exposure[0], settings, bloom, expected,
+                            localExposure);
             const usize base = (static_cast<usize>(y) * scene.width + x) * 4;
             for (uint32 channel = 0; channel < 3; ++channel) {
                 const int actual = frame.display[base + channel];
@@ -2353,6 +2408,8 @@ void CheckDisplay(const ReferenceLut& lut, const FrameResult& frame, const Scene
 // 1·세기 0.5, middle grey +0.5 stop, highlight 대비 커브(EV −10 → 1, 20 → 2 — 평균 장면 휘도가 있을
 // 때).
 constexpr float WindowLastAverageSceneLuminance = 0.5f;
+// sharpen 프레임 값이다(51.4.3절 PP1c2).
+constexpr float WindowSharpen = 2.0f;
 // fast blur 프레임의 blurred kernel 크기(%)다(UE UIMax 100 — ClampMax 없음).
 constexpr float WindowFastBlurKernelPercent = 150.0f;
 
@@ -2382,6 +2439,30 @@ render::LocalExposureParameters WindowLocal(const FrameResult& frame,
     return render::ComputeLocalExposureParameters(
         settings, eye, IntVec2(frame.sceneChain[0].width, frame.sceneChain[0].height),
         static_cast<double>(lastAverageSceneLuminance));
+}
+
+// 프레임의 GPU grid·blurred·노출 w로 지역 노출 참조를 채운다(51.4.3절 PP1c2).
+bool BuildLocalExposureReference(const FrameResult& frame, const render::PostSettings& settings,
+                                 float lastAverageSceneLuminance,
+                                 LocalExposureReference& out) noexcept {
+    out.eye = render::ComputeEyeAdaptationParameters(settings);
+    out.local = WindowLocal(frame, settings, out.eye, lastAverageSceneLuminance);
+    out.compensation = frame.exposure[3];
+    const usize texels =
+        static_cast<usize>(frame.blurred.width) * static_cast<usize>(frame.blurred.height);
+    if (!out.blurred.TryResize(texels)) {
+        return false;
+    }
+
+    for (usize index = 0; index < texels; ++index) {
+        out.blurred[index] = frame.blurred.values[index * 3];
+    }
+
+    out.textures.grid = Span<const float>(frame.grid.Data(), frame.grid.Size());
+    out.textures.gridTiles = frame.gridTiles;
+    out.textures.blurred = Span<const double>(out.blurred.Data(), texels);
+    out.textures.blurredSize = IntVec2(frame.blurred.width, frame.blurred.height);
+    return out.local.enabled && frame.grid.Size() > 0;
 }
 
 // GPU grid = CPU grid(GPU half-res texel로 — 51.4.3절 PP1c1 허용: 칸마다 n ÷ 512·n(1 + |bias|) ÷
@@ -2870,6 +2951,57 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             CheckReadbackBoard(current,
                                "the exposure readback board carries the exposure and average "
                                "local exposure textures");
+            // 표시·bloom(51.4.3절 PP1c2): LE는 GPU grid·blurred로 CPU 식, bloom은 setup에 LE.
+            LocalExposureReference reference(allocator);
+            const bool referenced = BuildLocalExposureReference(
+                current, window, WindowLastAverageSceneLuminance, reference);
+            Check(referenced, "the local exposure display reference is built");
+            if (referenced) {
+                CheckBloom(current, WindowScene, 1.0, window, allocator, bloom,
+                           "the local exposure bloom equals the CPU setup with local exposure",
+                           &reference);
+                CheckDisplay(lut, current, WindowScene, 1.0, window, &bloom,
+                             "the local exposure display equals the CPU tone map", &reference);
+            }
+        }
+
+        // 프레임 14a: bloom 지역 노출 적용 끔 — bloom은 지역 노출 없는 CPU bloom(장면 사슬), 표시는
+        // LE를 곱한 CPU.
+        RunFrame(rig, WindowScene, 1.0, window, ShortFrame, true, current, false,
+                 WindowLastAverageSceneLuminance, false, false);
+        if (current.ok) {
+            LocalExposureReference reference(allocator);
+            const bool referenced = BuildLocalExposureReference(
+                current, window, WindowLastAverageSceneLuminance, reference);
+            Check(referenced, "the local exposure display reference is built");
+            if (referenced) {
+                CheckBloom(current, WindowScene, 1.0, window, allocator, bloom,
+                           "bloom without applied local exposure equals the plain CPU bloom");
+                CheckDisplay(lut, current, WindowScene, 1.0, window, &bloom,
+                             "the local exposure display without bloom local exposure equals "
+                             "the CPU tone map",
+                             &reference);
+            }
+        }
+
+        // 프레임 14b: sharpen — HDR 가장자리 배율에 LE를 곱한다(UE :475).
+        render::PostSettings windowSharpen = window;
+        windowSharpen.sharpen = WindowSharpen;
+        RunFrame(rig, WindowScene, 1.0, windowSharpen, ShortFrame, true, current, false,
+                 WindowLastAverageSceneLuminance);
+        if (current.ok) {
+            LocalExposureReference reference(allocator);
+            const bool referenced = BuildLocalExposureReference(
+                current, windowSharpen, WindowLastAverageSceneLuminance, reference);
+            Check(referenced, "the local exposure display reference is built");
+            if (referenced) {
+                CheckBloom(current, WindowScene, 1.0, windowSharpen, allocator, bloom,
+                           "the sharpened frame bloom equals the CPU setup with local exposure",
+                           &reference);
+                CheckDisplay(lut, current, WindowScene, 1.0, windowSharpen, &bloom,
+                             "the sharpened local exposure display equals the CPU tone map",
+                             &reference);
+            }
         }
 
         // 프레임 15: Basic + 지역 노출 — 평균 지역 노출 = CPU(GPU 사슬 마지막 단 알파로).

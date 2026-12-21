@@ -5,12 +5,17 @@
 // 자른다. 갈래 2는 같은 크기 입력을 Load하는 bloom setup이고 알파는 0이다. threshold가 있으면 양 = saturate((휘도 ÷
 // preExposure × 노출 − threshold) × 0.5)를 rgb에 곱한다(노출은 이번 프레임 노출 텍스처 x). Basic 노출이면 장면 사슬
 // 첫 축소 단이 알파에 scale × clamp(log2 max(균등 휘도 ÷ preExposure, 하한), −10, 20) + bias를 쓴다(51.4.2절 PP1b2).
+// setup 갈래는 상수 블록 LocalExposure가 켜져 있으면 threshold 전에 지역 노출을 곱한다(51.4.3절 PP1c2 — UE
+// PostProcessBloom.usf USE_LOCAL_EXPOSURE, viewport UV = texel ÷ 출력 크기 — 0.5를 더하지 않는다). 다른 갈래는 0 블록이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/BloomDownsampleConstants.rsh"
 #include "/Engine/Private/PostProcess/PostCommon.rsh"
+#include "/Engine/Private/PostProcess/LocalExposureApply.rsh"
 
 Texture2D<float4> BloomInput;
 Texture2D<float4> Exposure;
+Texture3D<float4> LumBilateralGrid;
+Texture2D<float4> BlurredLogLum;
 ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> BloomTarget;
 
 // UE BloomLuminance 기울기다.
@@ -37,6 +42,12 @@ void BloomDownsampleCompute(uint3 id : SV_DispatchThreadID) {
     float4 color;
     if (mode > BloomModeSetup - 0.5) {
         color = float4(BloomInput.Load(int3(int2(id.xy) + BloomDownsample.sourceRect.xy, 0)).rgb, 0.0);
+        if (LocalExposureEnabled()) {
+            const float4 exposureTexel = Exposure.Load(int3(0, 0, 0));
+            const float2 viewportUv = float2(id.xy) / outputSize;
+            color.rgb *= LocalExposureAt(color.rgb * BloomDownsample.control.w, exposureTexel.x, exposureTexel.w,
+                                         viewportUv, LumBilateralGrid, BlurredLogLum);
+        }
     } else if (mode > BloomModeHigh - 0.5) {
         const float2 texel = 1.0 / inputSize;
         color = (PostSampleRect(BloomInput, inputSize, rectMin, rectMax, uv + texel * float2(-1.0, -1.0)) +

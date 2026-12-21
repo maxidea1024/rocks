@@ -2201,10 +2201,13 @@ constexpr shader::ShaderParameterLayout LocalExposureLogLuminanceLayouts[] = {
     shader::ShaderParameterLayoutOf<LocalExposureLogLuminanceConstants>()};
 constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
     shader::ShaderParameterLayoutOf<CombineLutConstants>()};
+// tone map·bloom 축소는 지역 노출 상수 블록(51.4.3절 PP1c2)을 같이 읽는다.
 constexpr shader::ShaderParameterLayout PostTonemapLayouts[] = {
-    shader::ShaderParameterLayoutOf<PostTonemapConstants>()};
+    shader::ShaderParameterLayoutOf<PostTonemapConstants>(),
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
 constexpr shader::ShaderParameterLayout BloomDownsampleLayouts[] = {
-    shader::ShaderParameterLayoutOf<BloomDownsampleConstants>()};
+    shader::ShaderParameterLayoutOf<BloomDownsampleConstants>(),
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
 constexpr shader::ShaderParameterLayout BloomBlurLayouts[] = {
     shader::ShaderParameterLayoutOf<BloomBlurConstants>()};
 constexpr shader::ShaderParameterLayout PostFxaaLayouts[] = {

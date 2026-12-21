@@ -73,6 +73,9 @@
 // - render.eye_adaptation.pre_exposure_override(실행 중 변경, 0 이상, 기본 0): Automatic 노출 전
 //   배율 view의 고정값이다(51.4.1절 PP1a — UE r.EyeAdaptation.PreExposureOverride, 0이면 직전
 //   노출로 정한다). 호스트가 ViewDesc::preExposureOverride에 준다.
+// - render.bloom.apply_local_exposure(실행 중 변경, 0·1, 기본 1): bilateral 지역 노출을 bloom
+//   setup에도 곱한다(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure). 렌더러가 post 사슬 입력에
+//   준다.
 // - render.subsurface.enable(실행 중 변경, 0·1, 기본 1)·render.subsurface.scale(실행 중 변경, 0–1,
 //   기본 1): SubsurfaceProfile 화면 공간 산란이다(32.6.13절 RS9b2b — UE r.SubsurfaceScattering·
 //   r.SSS.Scale). 호스트가 ViewDesc::subsurfaceEnable·subsurfaceScale에 준다. Deferred view만
@@ -204,6 +207,10 @@ ROCKS_RENDERER_API float SubsurfaceScaleSetting() noexcept;
 // 설정 render.eye_adaptation.pre_exposure_override 값이다(0 이상, 등록 전이면 기본값 0 — 51.4.1절
 // PP1a). 호스트가 ViewDesc::preExposureOverride에 준다(Automatic view만 읽는다).
 ROCKS_RENDERER_API float PreExposureOverrideSetting() noexcept;
+
+// 설정 render.bloom.apply_local_exposure 값이다(0·1, 등록 전이면 기본값 1 — 51.4.3절 PP1c2).
+// 렌더러가 PostChainInputs::applyLocalExposureToBloom에 준다.
+ROCKS_RENDERER_API bool ApplyLocalExposureToBloomSetting() noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에

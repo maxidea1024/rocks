@@ -124,6 +124,37 @@ ROCKS_RENDERER_API double AverageLocalExposureBasic(Span<const double> alpha, in
                                                     const EyeAdaptationParameters& eye,
                                                     const LocalExposureParameters& local) noexcept;
 
+// GPU에서 읽은 지역 노출 텍스처다(51.4.3절 PP1c2 — CPU 표시·bloom 참조).
+struct LocalExposureTextures {
+    // grid(RGBA32Float — 칸 (x + 타일 x 수 × (y + 타일 y 수 × z))마다 float 넷, x = Σ log 휘도,
+    // y = Σ 가중)와 타일 수다.
+    Span<const float> grid;
+    IntVec2 gridTiles;
+    // blurred log 휘도(행 우선 x 값)와 크기다. 크기가 0이면 blurred는 0이다(UE BlackDummy).
+    Span<const double> blurred;
+    IntVec2 blurredSize;
+};
+
+// 밑 log 휘도다(UE CalculateBaseLogLuminance UV판 — GPU LocalExposureApply.rsh와 같은 식): grid는
+// UVW = (uv × grid UV scale, (p × 31 + 0.5) ÷ 32), p = log 휘도 × scale + bias의 trilinear·clamp
+// 표본, Σ 가중 < 0.001이면 blurred(bilinear·clamp)로 대신하고 lerp(bilateral, blurred, blend) +
+// log2 노출이다. 텍스처 크기가 맞지 않으면 Error를 남기고 0이다.
+ROCKS_RENDERER_API double SampleBaseLogLuminance(double logLuminance, double exposureScale,
+                                                 double u, double v,
+                                                 const LocalExposureTextures& textures,
+                                                 const EyeAdaptationParameters& eye,
+                                                 const LocalExposureParameters& local) noexcept;
+
+// 지역 노출 배율이다(UE tone map·bloom setup — GPU LocalExposureAt): color는 장면 색 ÷ preExposure,
+// 휘도 = max(dot(color, 1/3), LuminanceMin), exp2(CalculateLogLocalExposure(log2 휘도 + log2 노출,
+// 밑, log2(0.18 × compensation × middle grey 보정), 대비 둘, detail)). local.enabled가 거짓이면
+// 1이다.
+ROCKS_RENDERER_API double LocalExposureAt(const double (&color)[3], double exposureScale,
+                                          double compensation, double u, double v,
+                                          const LocalExposureTextures& textures,
+                                          const EyeAdaptationParameters& eye,
+                                          const LocalExposureParameters& local) noexcept;
+
 // mirror 주소의 texel 번호다(D3D mirror — 주기 2N으로 접어 m < N이면 m, 아니면 2N − 1 − m). size가
 // 0 이하면 0이다. GPU PostCommon.rsh PostMirrorIndex와 같다.
 ROCKS_RENDERER_API int32 MirrorTexelIndex(int32 index, int32 size) noexcept;

@@ -90,6 +90,14 @@ struct PostChainShaders {
     uint32 localExposureLogSceneSlot = 0;
     uint32 eyeLocalExposureSlot = 0;
     uint32 basicLocalExposureSlot = 0;
+    // 지역 노출 적용(51.4.3절 PP1c2): tone map PS·bloom 축소 CS의 grid·blurred 읽기 slot과 상수
+    // 블록 LocalExposure slot이다.
+    uint32 tonemapGridSlot = 0;
+    uint32 tonemapBlurredSlot = 0;
+    uint32 tonemapLocalExposureSlot = 0;
+    uint32 bloomGridSlot = 0;
+    uint32 bloomBlurredSlot = 0;
+    uint32 bloomLocalExposureSlot = 0;
     GraphicsPipelineRequest tonemapRequest;
     // 같은 셰이더의 LDR 중간(PostLdrFormat) 출력이다.
     GraphicsPipelineRequest tonemapLdrRequest;
@@ -167,6 +175,10 @@ struct PostChainInputs {
     // lastAverageSceneLuminance, readback이 없으면 0)다. 0 이하면 지역 노출 대비 커브를 쓰지
     // 않는다.
     float lastAverageSceneLuminance = 0.0f;
+    // bilateral 지역 노출을 bloom setup에도 곱하는가다(51.4.3절 PP1c2 — 렌더러가 CVar
+    // render.bloom.apply_local_exposure로 채운다, UE 기본 참). 참이고 grid가 있으면 threshold가
+    // 없어도 setup pass를 건다.
+    bool applyLocalExposureToBloom = true;
     // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
     // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
     // 다르면 spatial upscale, 29.8절)다.

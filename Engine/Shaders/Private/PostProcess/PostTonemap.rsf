@@ -1,18 +1,23 @@
 // 후처리 tone map이다(엔진 셰이더 타입 PostTonemapPixel — Docs/Design/Renderer 29.4절 RS6a·29.8절 RS6c, UE
 // PostProcessTonemap.usf TonemapCommonPS의 기본 경로). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다
 // SceneColor를 Load하고(sharpen이 있으면 이웃 넷으로 UE USE_SHARPEN 식) 선형 = max(장면 + bloom, 0) × (1 ÷ preExposure ×
-// 노출 × vignette)를 CombinedLut(로그 인코딩 32³)로 표시 색에 옮긴다. 양자화 dither는 sRGB 부호화 값에 UE 삼각 grain ÷ 255를
+// 노출 × vignette)를 CombinedLut(로그 인코딩 32³)로 표시 색에 옮긴다. 상수 블록 LocalExposure가 켜져 있으면 지역 노출
+// LE(51.4.3절 PP1c2 — UE LOCAL_EXPOSURE_MODE_BILATERAL, LumBilateralGrid·BlurredLogLum)를 sharpen 전 장면 색으로 정해
+// 장면 항에만 곱하고(선형 = max(장면 × LE + bloom, 0) × …) sharpen HDR 가장자리 배율에도 곱한다. 양자화 dither는 sRGB 부호화 값에 UE 삼각 grain ÷ 255를
 // 더한다. 출력은 LDR 중간(RGBA8Unorm)이면 부호화 값, 표시 대상(sRGB view)이면 선형 값이다. 알파는 1이고, 알파 전파
 // (Renderer 46.4절 HO1 — UE FLAG_ALPHA_CHANNEL)면 장면 색 a(마지막 단이고 반전이면 1 − a)다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PostTonemapConstants.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
 #include "/Engine/Private/PostProcess/PostCommon.rsh"
+#include "/Engine/Private/PostProcess/LocalExposureApply.rsh"
 
 Texture2D<float4> SceneColor;
 Texture2D<float4> Exposure;
 Texture3D<float4> CombinedLut;
 Texture2D<float4> Bloom;
+Texture3D<float4> LumBilateralGrid;
+Texture2D<float4> BlurredLogLum;
 
 // UE GrainFromUV 해시 상수다.
 static const float PostGrainRowScale = 543.31;
@@ -63,7 +68,8 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
     const int2 rectMin = PostTonemap.rect.xy;
     const int2 rectMax = rectMin + int2(PostTonemap.grain.zw) - 1;
     const int2 texel = local + rectMin;
-    const float exposure = Exposure.Load(int3(0, 0, 0)).x;
+    const float4 exposureTexel = Exposure.Load(int3(0, 0, 0));
+    const float exposure = exposureTexel.x;
     const float exposureScale = PostTonemap.outputScale.w * exposure;
     const float4 sceneSample = SceneColor.Load(int3(texel, 0));
     float3 scene = sceneSample.rgb;
@@ -75,8 +81,16 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
         return float4(PostTonemap.vignette.w > 0.5 ? gammaColor : SrgbToLinear(saturate(gammaColor)), alpha);
     }
 
+    // 지역 노출(51.4.3절 PP1c2 — UE 순서대로 sharpen 전 장면 색, view UV = UE FullViewUV).
+    const float2 viewUv = (float2(local) + 0.5) * PostTonemap.outputScale.xy;
+    float localExposure = 1.0;
+    if (LocalExposureEnabled()) {
+        localExposure = LocalExposureAt(scene * PostTonemap.outputScale.w, exposure, exposureTexel.w, viewUv,
+                                        LumBilateralGrid, BlurredLogLum);
+    }
+
     if (PostTonemap.finish.x > 0.0) {
-        scene = PostSharpen(scene, texel, rectMin, rectMax, exposureScale);
+        scene = PostSharpen(scene, texel, rectMin, rectMax, exposureScale * localExposure);
     }
 
     // UE ScreenPos([−1, 1]) → VignetteSpace(가로세로 비와 무관하게 모서리가 같은 원 위).
@@ -85,12 +99,12 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
     // bloom(29.7절 RS6b): view UV에서 안쪽 경계 clamp bilinear, 장면과 같은 노출·vignette(UE TonemapCommonPS).
     float3 bloom = float3(0.0, 0.0, 0.0);
     if (PostTonemap.bloom.z > 0.5) {
-        const float2 viewUv = (float2(local) + 0.5) * PostTonemap.outputScale.xy;
         bloom = PostSampleClamped(Bloom, PostTonemap.bloom.xy, viewUv).rgb;
     }
 
-    // 음수는 bloom을 더한 합에서 0으로 자른다(UE는 LinToLog saturate에서 0 — 29.8절).
-    const float3 linearColor = max(scene + bloom, 0.0) * (exposureScale * vignette);
+    // 음수는 bloom을 더한 합에서 0으로 자른다(UE는 LinToLog saturate에서 0 — 29.8절). 지역 노출은 장면 항에만
+    // 곱한다(UE :523–526).
+    const float3 linearColor = max(scene * localExposure + bloom, 0.0) * (exposureScale * vignette);
     const uint lutSize = (uint)PostTonemap.vignette.z;
     const float3 encoded = PostLinToLog(linearColor + PostLogToLin(float3(0.0, 0.0, 0.0)));
     const float3 uvw = encoded * ((float(lutSize) - 1.0) / float(lutSize)) + 0.5 / float(lutSize);

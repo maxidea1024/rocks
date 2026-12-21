@@ -322,6 +322,126 @@ double AverageLocalExposureBasic(Span<const double> alpha, int32 width, int32 he
     return LocalExp2(sum / count);
 }
 
+namespace {
+
+int32 LocalExposureClampTexel(int32 index, int32 size) noexcept {
+    return index < 0 ? 0 : (index >= size ? size - 1 : index);
+}
+
+// grid 칸 하나의 (Σ log 휘도, Σ 가중)이다.
+void LocalExposureGridCell(const LocalExposureTextures& textures, int32 x, int32 y, int32 z,
+                           double (&out)[2]) noexcept {
+    const usize cell = static_cast<usize>(x) +
+                       static_cast<usize>(textures.gridTiles.x) *
+                           (static_cast<usize>(y) +
+                            static_cast<usize>(textures.gridTiles.y) * static_cast<usize>(z));
+    out[0] = static_cast<double>(textures.grid[cell * 4]);
+    out[1] = static_cast<double>(textures.grid[cell * 4 + 1]);
+}
+
+} // namespace
+
+double SampleBaseLogLuminance(double logLuminance, double exposureScale, double u, double v,
+                              const LocalExposureTextures& textures,
+                              const EyeAdaptationParameters& eye,
+                              const LocalExposureParameters& local) noexcept {
+    const IntVec2 tiles = textures.gridTiles;
+    const usize gridFloats =
+        tiles.x > 0 && tiles.y > 0
+            ? static_cast<usize>(tiles.x) * static_cast<usize>(tiles.y) * LocalExposureGridDepth * 4
+            : 0;
+    const usize blurredTexels = textures.blurredSize.x > 0 && textures.blurredSize.y > 0
+                                    ? static_cast<usize>(textures.blurredSize.x) *
+                                          static_cast<usize>(textures.blurredSize.y)
+                                    : 0;
+    if (gridFloats == 0 || textures.grid.Size() < gridFloats ||
+        textures.blurred.Size() < blurredTexels) {
+        Log::Error(LogRenderer,
+                   "Local exposure base luminance got a {Width}x{Height} grid with {Floats} floats "
+                   "and {Blurred} blurred values; the base is 0",
+                   tiles.x, tiles.y, textures.grid.Size(), textures.blurred.Size());
+        return 0.0;
+    }
+
+    const int32 depth = static_cast<int32>(LocalExposureGridDepth);
+    const double position = logLuminance * eye.histogramScale + eye.histogramBias;
+    const double uvw[3] = {u * local.gridUvScale[0], v * local.gridUvScale[1],
+                           (position * (depth - 1) + 0.5) / depth};
+    const int32 sizes[3] = {tiles.x, tiles.y, depth};
+    int32 p0[3];
+    int32 p1[3];
+    double fraction[3];
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        const double texel = uvw[axis] * sizes[axis] - 0.5;
+        const double base = math::Floor(texel);
+        fraction[axis] = texel - base;
+        p0[axis] = LocalExposureClampTexel(static_cast<int32>(base), sizes[axis]);
+        p1[axis] = LocalExposureClampTexel(static_cast<int32>(base) + 1, sizes[axis]);
+    }
+
+    double sampled[2] = {0.0, 0.0};
+    for (uint32 k = 0; k < 2; ++k) {
+        for (uint32 j = 0; j < 2; ++j) {
+            for (uint32 i = 0; i < 2; ++i) {
+                double cell[2];
+                LocalExposureGridCell(textures, i == 0 ? p0[0] : p1[0], j == 0 ? p0[1] : p1[1],
+                                      k == 0 ? p0[2] : p1[2], cell);
+                const double weight = (i == 0 ? 1.0 - fraction[0] : fraction[0]) *
+                                      (j == 0 ? 1.0 - fraction[1] : fraction[1]) *
+                                      (k == 0 ? 1.0 - fraction[2] : fraction[2]);
+                sampled[0] += cell[0] * weight;
+                sampled[1] += cell[1] * weight;
+            }
+        }
+    }
+
+    double blurred = 0.0;
+    if (blurredTexels > 0) {
+        const IntVec2 size = textures.blurredSize;
+        const double px = u * size.x - 0.5;
+        const double py = v * size.y - 0.5;
+        const double bx = math::Floor(px);
+        const double by = math::Floor(py);
+        const double fx = px - bx;
+        const double fy = py - by;
+        const int32 x0 = LocalExposureClampTexel(static_cast<int32>(bx), size.x);
+        const int32 x1 = LocalExposureClampTexel(static_cast<int32>(bx) + 1, size.x);
+        const int32 y0 = LocalExposureClampTexel(static_cast<int32>(by), size.y);
+        const int32 y1 = LocalExposureClampTexel(static_cast<int32>(by) + 1, size.y);
+        auto at = [&](int32 x, int32 y) noexcept {
+            return textures.blurred[static_cast<usize>(y) * static_cast<usize>(size.x) + x];
+        };
+        blurred = math::Lerp(math::Lerp(at(x0, y0), at(x1, y0), fx),
+                             math::Lerp(at(x0, y1), at(x1, y1), fx), fy);
+    }
+
+    const double bilateral = sampled[1] < LocalExposureGridMinWeight
+                                 ? blurred
+                                 : sampled[0] / math::Max(sampled[1], LocalExposureGridMinWeight);
+    return CalculateBaseLogLuminance(bilateral, blurred, local.blurredLuminanceBlend,
+                                     exposureScale);
+}
+
+double LocalExposureAt(const double (&color)[3], double exposureScale, double compensation,
+                       double u, double v, const LocalExposureTextures& textures,
+                       const EyeAdaptationParameters& eye,
+                       const LocalExposureParameters& local) noexcept {
+    if (!local.enabled) {
+        return 1.0;
+    }
+
+    const double luminance =
+        math::Max((color[0] + color[1] + color[2]) * ExposureLuminanceWeight, eye.luminanceMin);
+    const double logLuminance = LocalLog2(luminance);
+    const double base =
+        SampleBaseLogLuminance(logLuminance, exposureScale, u, v, textures, eye, local);
+    const double logMiddleGrey =
+        LocalLog2(ExposureMiddleGrey * compensation * local.middleGreyCompensation);
+    return LocalExp2(CalculateLogLocalExposure(logLuminance + LocalLog2(exposureScale), base,
+                                               logMiddleGrey, local.highlightContrast,
+                                               local.shadowContrast, local.detailStrength, local));
+}
+
 int32 MirrorTexelIndex(int32 index, int32 size) noexcept {
     if (size <= 0) {
         return 0;
