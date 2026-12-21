@@ -101,9 +101,10 @@ Result<void> AddTranslucencyLightingVolumeDispatch(
         [record](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetPipeline(record.pipeline);
-            bool bound = pass.SetParameters(*record.resourceMap, record.parameters);
+            bool bound = pass.SetParameters(*record.resourceMap, record.parameters).IsOk();
             if (bound && record.rootConstants) {
-                bound = commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants));
+                bound =
+                    commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
             }
 
             if (!bound) {
