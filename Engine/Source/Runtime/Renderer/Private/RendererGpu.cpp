@@ -370,7 +370,7 @@ struct MeshPassRecord {
     // PS가 쓰는 storage 텍스처 view(쓰기 slot 순 — 52.11절 TLV5b2 표지 pass, 그 밖은 0개)다.
     // 그리기마다 파라미터 묶기 뒤에 묶는다.
     static constexpr uint32 MaxWritableTextures = 2;
-    GraphTextureView writableTextures[MaxWritableTextures];
+    GraphTextureView writableTextures[MaxWritableTextures] = {};
     uint32 writableTextureCount = 0;
 };
 

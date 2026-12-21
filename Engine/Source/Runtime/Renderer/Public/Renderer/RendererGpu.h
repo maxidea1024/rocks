@@ -315,7 +315,7 @@ struct RendererSceneOutput {
     TranslucencyLightingVolumeConstants translucencyLightingVolumeConstants{};
     // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 표지를 그린 Deferred view만, 아니면 null —
     // cascade마다 Dim³ R32Uint, 0 또는 255)다.
-    GraphTexture translucencyVolumeMark[TranslucencyLightingVolumeCascadeCount];
+    GraphTexture translucencyVolumeMark[TranslucencyLightingVolumeCascadeCount] = {};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
