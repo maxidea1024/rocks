@@ -885,6 +885,8 @@ struct Rig {
     float hdrLuminanceScale = 1.0f;
     bool illuminanceMeter = false;
     bool alphaInvert = false;
+    // gamma만 사슬(UE 최소 후처리 — 렌더러 PostProcessing 끔 자리)이다.
+    bool gammaOnly = false;
 
     void Retire(render::RenderHandle handle) noexcept {
         if (handle.IsNull()) {
@@ -1116,6 +1118,7 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         inputs.visualizeLuminanceScale = rig.hdrLuminanceScale;
         inputs.illuminanceMeter = rig.illuminanceMeter;
         inputs.alphaInvert = rig.alphaInvert;
+        inputs.gammaOnly = rig.gammaOnly;
         inputs.outputTexture = output ? output.Value() : render::GraphTexture{};
         inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
         if (!rig.previousExposure.IsNull()) {
@@ -2155,11 +2158,15 @@ struct FinishView {
     // 지역 노출 가시화와 방식(51.4.5절 PP1e2)이다.
     bool visualize = false;
     int32 visualizeMode = 0;
+    // HDR 가시화(51.4.5절 PP1e3)와 gamma만 사슬(UE 최소 후처리 — PostProcessing 끔)이다.
+    bool visualizeHdr = false;
+    bool gammaOnly = false;
 };
 
 struct FinishViewResult {
     explicit FinishViewResult(Allocator& allocator) noexcept
-        : tonemapLdr(allocator), fxaaLdr(allocator), visualizeLdr(allocator) {
+        : tonemapLdr(allocator), fxaaLdr(allocator), visualizeLdr(allocator),
+          visualizeHdrLdr(allocator) {
     }
 
     float exposure[4] = {};
@@ -2167,6 +2174,7 @@ struct FinishViewResult {
     Array<uint8> tonemapLdr;
     Array<uint8> fxaaLdr;
     Array<uint8> visualizeLdr;
+    Array<uint8> visualizeHdrLdr;
 };
 
 struct FinishResult {
@@ -2201,6 +2209,7 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
     render::RenderHandle tonemaps[MaxViews];
     render::RenderHandle fxaas[MaxViews];
     render::RenderHandle visualizes[MaxViews];
+    render::RenderHandle hdrVisualizes[MaxViews];
     render::RenderHandle displayHandle;
     FinishViewResult* outputs[MaxViews] = {&result.first, &result.second};
     bool ok = views.Size() >= 1 && views.Size() <= MaxViews;
@@ -2250,6 +2259,8 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
             inputs.alphaInvert = view.alphaInvert;
             inputs.visualizeLocalExposure = view.visualize;
             inputs.localExposureVisualizationMode = view.visualizeMode;
+            inputs.visualizeHdr = view.visualizeHdr;
+            inputs.gammaOnly = view.gammaOnly;
             auto chain = render::AddPostChainPasses(graph, rig.cache, rig.post, inputs);
             Check(chain.IsOk(), "the finish post chain passes are added");
             ok = chain.IsOk();
@@ -2277,6 +2288,12 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
                 auto exported = graph.ExportTexture(chain.Value().visualizeLdr);
                 ok = exported.IsOk();
                 visualizes[index] = exported ? exported.Value() : render::RenderHandle{};
+            }
+
+            if (ok && !chain.Value().visualizeHdrLdr.IsNull()) {
+                auto exported = graph.ExportTexture(chain.Value().visualizeHdrLdr);
+                ok = exported.IsOk();
+                hdrVisualizes[index] = exported ? exported.Value() : render::RenderHandle{};
             }
         }
 
@@ -2320,6 +2337,11 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
         if (ok && !visualizes[index].IsNull()) {
             ok = ReadRgba8(rig, visualizes[index], renderSize, outputs[index]->visualizeLdr);
         }
+
+        outputs[index]->visualizeHdrLdr.Clear();
+        if (ok && !hdrVisualizes[index].IsNull()) {
+            ok = ReadRgba8(rig, hdrVisualizes[index], renderSize, outputs[index]->visualizeHdrLdr);
+        }
     }
 
     if (ok) {
@@ -2334,6 +2356,7 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
         rig.Retire(tonemaps[index]);
         rig.Retire(fxaas[index]);
         rig.Retire(visualizes[index]);
+        rig.Retire(hdrVisualizes[index]);
     }
 
     rig.Retire(displayHandle);
@@ -5290,6 +5313,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             hdrBasic.exposureMethod = render::AutoExposureMethod::Basic;
             render::PostSettings hdrManual = hdrPlain;
             hdrManual.exposureMethod = render::AutoExposureMethod::Manual;
+            render::PostSettings hdrManualCurved = hdrManual;
+            hdrManualCurved.autoExposureBiasCurve = TestBiasCurve();
             render::PostSettings hdrFxaa = hdrPlain;
             hdrFxaa.antiAliasing = render::AntiAliasingMethod::Fxaa;
             render::PostSettings hdrAlpha = hdrPlain;
@@ -5301,6 +5326,11 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 bool illuminance;
                 const char* name;
                 bool alphaInvert = false;
+                // 미터링 mask를 묶고 노출 = 강제 histogram(mask 곱)의 CPU 노출 한 걸음인지
+                // 본다(수동 노출 CS도 histogram을 읽는다 — UE PostProcessing.cpp:1449).
+                bool meteredExposure = false;
+                // gamma만 사슬도 가시화하고 histogram을 강제한다(51.4.5절 PP1e3 이름 있는 차이).
+                bool gammaOnly = false;
             };
             const HdrCase hdrCases[] = {
                 {&hdrPlain, 0, 1.0f, false, "debug type 0"},
@@ -5308,8 +5338,10 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 {&hdrPlain, 2, 2.0f, false, "luminance times 2"},
                 {&hdrPlain, 3, 1.0f, false, "debug type 3 (black)"},
                 {&hdrBasic, 0, 1.0f, false, "basic exposure"},
-                {&hdrManual, 0, 1.0f, false, "manual exposure"},
+                {&hdrManual, 0, 1.0f, false, "manual exposure", false, true},
+                {&hdrManualCurved, 0, 1.0f, false, "manual exposure with a curve", false, true},
                 {&hdrPlain, 0, 1.0f, true, "illuminance meter"},
+                {&hdrPlain, 0, 1.0f, false, "gamma only chain", false, false, true},
                 {&hdrFxaa, 0, 1.0f, false, "after FXAA"},
                 {&hdrAlpha, 0, 1.0f, false, "propagated inverted alpha", true}};
             rig.visualizeHdr = true;
@@ -5318,9 +5350,21 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 rig.hdrLuminanceScale = hdrCase.luminanceScale;
                 rig.illuminanceMeter = hdrCase.illuminance;
                 rig.alphaInvert = hdrCase.alphaInvert;
-                RunFrame(rig, HdrScene, 1.0, *hdrCase.settings, ShortFrame, true, current);
+                rig.gammaOnly = hdrCase.gammaOnly;
+                RunFrame(rig, HdrScene, 1.0, *hdrCase.settings, ShortFrame, true, current,
+                         hdrCase.meteredExposure);
                 if (!current.ok) {
                     continue;
+                }
+
+                if (hdrCase.meteredExposure) {
+                    CheckExposure(
+                        current,
+                        ExpectedStep(current, HdrScene, 1.0,
+                                     render::ComputeEyeAdaptationParameters(*hdrCase.settings), 0.0,
+                                     ShortFrame, true, TestMeterMask(), hdrCase.settings),
+                        "manual exposure with the HDR visualization reads the forced "
+                        "masked histogram");
                 }
 
                 char what[128];
@@ -5395,6 +5439,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             rig.hdrLuminanceScale = 1.0f;
             rig.illuminanceMeter = false;
             rig.alphaInvert = false;
+            rig.gammaOnly = false;
             rig.visualize = true;
             rig.visualizeMode =
                 static_cast<int32>(render::LocalExposureVisualizationMode::ValidLookup);
@@ -5434,9 +5479,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
 
                     Check(bad == 0, "the HDR visualization LDR intermediate is the PS output with "
                                     "the labels");
-                    Check(CompareLdr(current.visualizeInput, current.hdrLdr, 0,
-                                     "the local exposure visualization input") == 0,
-                          "the local exposure visualization reads the HDR visualization output");
+                    // 지역 노출 가시화가 HDR 단 출력을 읽는 증거는 아래 방식 5 표시(LDR 입력을
+                    // 읽는다)다.
                     VisualizeReference visualizeReference(allocator);
                     const bool visualizeBuilt =
                         BuildVisualizeReference(current, HdrScene, hdrPlain, visualizeReference);
@@ -5783,6 +5827,32 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 Check(CountAlphaMismatches(finish.first.tonemapLdr, renderSize.x, intermediate,
                                            "visualized tone map LDR") == 0,
                       "the tone map LDR before the visualization keeps the scene alpha");
+            }
+        }
+
+        // (h) HDR 가시화(51.4.5절 PP1e3)의 upscale 입력: upscale이 있으면 HDR 가시화 단이 LDR
+        // 중간(PS 출력 + 글자 줄)에 쓰고 upscale이 그것을 읽는다(표시 = CPU upscale(HDR 가시화
+        // LDR), 그 LDR ≠ tone map LDR).
+        {
+            render::PostSettings hdrUpscale = plain;
+            hdrUpscale.upscaleMethod = render::UpscaleMethod::Bilinear;
+            FinishView view{&EdgesSmallScene, finishScale,
+                            &hdrUpscale,      IntVec2(FinishMargin, FinishMargin),
+                            IntVec2(64, 48),  0};
+            view.visualizeHdr = true;
+            const IntVec2 extent(64 + FinishMargin * 2, 48 + FinishMargin * 2);
+            RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+            if (finish.ok) {
+                Check(!finish.first.visualizeHdrLdr.IsEmpty(),
+                      "the HDR visualization before upscale writes an LDR intermediate");
+                if (!finish.first.visualizeHdrLdr.IsEmpty()) {
+                    CheckUpscaleDisplay(finish, view, finish.first.visualizeHdrLdr,
+                                        "the upscale reads the HDR visualization");
+                    const uint32 changed =
+                        CompareLdr(finish.first.tonemapLdr, finish.first.visualizeHdrLdr, 255,
+                                   "the HDR visualization LDR has the tone map size");
+                    Check(changed > 0, "the HDR visualization LDR differs from the tone map LDR");
+                }
             }
         }
 

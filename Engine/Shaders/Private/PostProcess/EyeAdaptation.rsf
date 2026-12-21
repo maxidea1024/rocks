@@ -2,13 +2,15 @@
 // PostProcessHistogramReduce.usf·PostProcessHistogramCommon.ush ComputeAverageLuminanceWithoutOutlier·
 // ComputeEyeAdaptation, PostProcessEyeAdaptation.usf EyeAdaptationCommon). 64 thread group 하나: thread i가 bucket
 // i를 histogram 모든 행에서 순서대로 더하고(결정적), thread 0이 외곽값을 뺀 평균 → 적응 한 걸음 → (노출 배율, 목표
-// 배율, 평균, 보정)을 ExposureTarget(RGBA32Float 1×1)에 쓴다. 수동이면 histogram을 읽지 않아 bucket이 모두 0이고
-// 평균은 빈 histogram 값(최소 평균 ÷ 0.18 — UE BlackDummy histogram)이다. 이력이 없으면 PreviousExposure를 읽지
+// 배율, 평균, 보정)을 ExposureTarget(RGBA32Float 1×1)에 쓴다. 수동도 histogram 행(rows.x)을 읽는다(UE
+// AddHistogramEyeAdaptationPass는 수동에도 돈다 — PostProcessing.cpp:1449): histogram pass가 없으면 행이 0이라
+// bucket이 모두 0이고 평균은 빈 histogram 값(최소 평균 ÷ 0.18 — UE BlackDummy histogram), HDR 가시화가 histogram을
+// 강제하면(51.4.5절 PP1e3) 실제 평균이다. 이력이 없으면 PreviousExposure를 읽지
 // 않는다(이전 배율 0 — 1로 본다). 보정 커브가 켜져 있으면 CurveLut(R16Float 64 × 1)로 회색 보정을 곱한다(51.4.2절
 // PP1b3 — 수동도 그 평균으로 곱한다, UE와 같다). 평균 지역 노출(51.4.3절 PP1c1 — UE ComputeAverageLocalExposure)을
 // AverageLocalExposureTarget(RGBA32Float 1×1, x)에 쓴다: 상수 블록 LocalExposure가 켜져 있으면 bucket마다 log 휘도 +
 // log2 노출 배율을 밑으로 detail 0 지역 노출을 bucket 값으로 가중 평균해 exp2(Σ ÷ max(0.0001, Σ 값)), 꺼져 있으면 1이다
-// (수동은 bucket이 비어 1). CPU 참조는 Renderer/PostExposure.h·PostLocalExposure.h다.
+// (bucket이 비면 1). CPU 참조는 Renderer/PostExposure.h·PostLocalExposure.h다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/EyeAdaptationConstants.rsh"
 #include "/Engine/Private/PostProcess/EyeAdaptationCommon.rsh"
@@ -90,12 +92,9 @@ float EyeAdaptationAverageLocalExposure(float exposureScale, float compensation)
 
 [numthreads(EYE_ADAPTATION_BUCKETS, 1, 1)]
 void EyeAdaptationCompute(uint groupIndex : SV_GroupIndex) {
-    const bool manual = EyeAdaptation.control.z != 0.0;
     float bucketSum = 0.0;
-    if (!manual) {
-        for (uint row = 0; row < EyeAdaptation.rows.x; ++row) {
-            bucketSum += Histogram.Load(int3(groupIndex, row, 0));
-        }
+    for (uint row = 0; row < EyeAdaptation.rows.x; ++row) {
+        bucketSum += Histogram.Load(int3(groupIndex, row, 0));
     }
 
     EyeAdaptationBuckets[groupIndex] = bucketSum;

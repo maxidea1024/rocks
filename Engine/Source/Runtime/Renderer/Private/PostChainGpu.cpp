@@ -1805,8 +1805,10 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     }
 
     // 미터링 mask와 보정 커브 LUT(51.4.2절 PP1b3)다. 없으면 빈 1×1을 묶는다(셰이더는 읽지 않는다).
-    // 수동 노출은 histogram·Basic을 돌리지 않으므로 mask가 필요 없다. 커브는 수동에도 곱한다(UE
-    // IsCurveLUTUsed는 노출 방식을 보지 않는다 — 평균은 빈 histogram 값).
+    // 수동 노출은 histogram·Basic을 돌리지 않으므로 mask가 필요 없다(HDR 가시화가 histogram을
+    // 강제하면 그 histogram은 mask를 읽는다 — 51.4.5절 PP1e3). 커브는 수동에도 곱한다(UE
+    // IsCurveLUTUsed는 노출 방식을 보지 않는다 — 평균은 노출 CS가 읽은 histogram 값, 없으면 빈
+    // histogram 값).
     const bool metered = !parameters.manual || histogramPass;
     const bool masked = !chain.meterMask.IsNull() && metered;
     const bool curved = settings.autoExposureBiasCurve.present;

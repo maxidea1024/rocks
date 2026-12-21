@@ -9,8 +9,7 @@ namespace rocks::render {
 
 namespace {
 
-// 글자 줄 하나의 서식 버퍼(가장 긴 줄 "Illuminance meter - over the hemisphere of the surface
-// patch")다.
+// 서식 값이 들어가는 글자 줄 하나의 버퍼다(값 없는 줄은 리터럴을 그대로 넘긴다).
 constexpr usize HdrLabelBytes = 96;
 // UE 평균 장면 휘도 → 포화 휘도 바꿈(log2(1 ÷ 0.18))의 0.18이다.
 constexpr float HdrLabelMiddleGrey = 0.18f;

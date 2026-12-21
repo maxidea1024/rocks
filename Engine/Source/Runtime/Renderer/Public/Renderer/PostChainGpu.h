@@ -321,7 +321,8 @@ constexpr PostChainStage PostChainLastStage(bool fxaa, bool upscale, bool visual
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
 struct PostChainOutputs {
-    // histogram 행 텍스처(수동 노출이면 비어 있는 64×1)다.
+    // histogram 행 텍스처다(수동·Basic 노출이면 비어 있는 64×1 — HDR 가시화가 켜면 수동·Basic도
+    // 채운다, 51.4.5절 PP1e3).
     GraphTexture histogram;
     uint32 histogramRows = 0;
     // half-res 장면 색(PostBloomFormat, PostHalfResolutionSize, 원점 사각형 — 51.4.2절 PP1b1)이다.
