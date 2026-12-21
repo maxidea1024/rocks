@@ -445,6 +445,35 @@ struct alignas(16) CloudSkyAoSamplingConstants {
     shader::ShaderFloat4 cloudSkyAoSampling;
 };
 
+// 반투명 조명 볼륨 상수 slot `TranslucencyLightingVolume`이다(Renderer 52.5절 TLV1 — view마다 블록
+// 하나, 수명 PerFrame, UE View.TranslucencyLightingVolumeMin·InvSize). UE는 View 균일 버퍼에 두지만
+// Rocks View는 GLES compute uniform 상한(128 vec4 — View 99)에 가까워 따로 둔다(이름 있는 차이).
+// cascade 0(inner)·1(outer)마다 min = (translated min, 1 ÷ Dim), invSize = (1 ÷ 크기, voxel
+// 크기)이고 parameters = (위치 offset 반경 cm, 0, 0, 0)이다. Renderer/TranslucencyLightingVolume.h
+// ComputeTranslucencyLightingVolumeConstants가 채우고 /Engine/Private/Lighting/
+// TranslucencyVolumeCommon.rsh가 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolume")
+struct alignas(16) TranslucencyLightingVolumeConstants {
+    shader::ShaderFloat4 translucencyLightingVolumeMinInner;
+    shader::ShaderFloat4 translucencyLightingVolumeMinOuter;
+    shader::ShaderFloat4 translucencyLightingVolumeInvSizeInner;
+    shader::ShaderFloat4 translucencyLightingVolumeInvSizeOuter;
+    shader::ShaderFloat4 translucencyLightingVolumeParameters;
+};
+
+// 반투명 조명 볼륨 공유 자원 구조체다(Renderer 52.5절 TLV1 — 상수 없음, UE
+// FTranslucencyLightingVolumeParameters). cascade마다 ambient(SH L0 rgb, a = 방향 광원 기여)·
+// directional(SH L1 단색 벡터) RGBA16Float 3D이고 bilinear clamp로 읽는다. 볼륨이 없는 view는 검정
+// 1³(TranslucentVolumeBlack)이다. pass 파라미터가 멤버 이름 translucencyLightingVolume으로 포함하면
+// HLSL 이름은 translucencyLightingVolume_ambientInner 등이다.
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) TranslucencyLightingVolumeResources {
+    GraphTextureParameter<shader::ShaderTexture3D<>> ambientInner;
+    GraphTextureParameter<shader::ShaderTexture3D<>> ambientOuter;
+    GraphTextureParameter<shader::ShaderTexture3D<>> directionalInner;
+    GraphTextureParameter<shader::ShaderTexture3D<>> directionalOuter;
+};
+
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
 // FFogUniformParameters). 값은 UE InitFogConstants(FogRendering.cpp:371–445)와 같은 뜻이고
 // Renderer/HeightFog.h ComputeHeightFogConstants가 채운다. HLSL 이름은 멤버 이름 그대로다(셰이더
@@ -1458,6 +1487,50 @@ struct alignas(16) SparseVolumeTextureSampleConstants {
     shader::ShaderUint4 samplePacked0;
     shader::ShaderUint4 samplePacked1;
     shader::ShaderUint4 sampleControl;
+};
+
+// 반투명 조명 볼륨 clear CS의 자원이다(Renderer 52.5절 TLV1 — 엔진 타입
+// TranslucencyLightingVolumeClearCompute, UE FClearTranslucentLightingVolumeCS): cascade 둘의
+// ambient·directional 쓰기 view(RGBA16Float 3D) 넷이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeClear")
+struct alignas(16) TranslucencyLightingVolumeClearParameters {
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        ambientInnerTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        ambientOuterTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        directionalInnerTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        directionalOuterTarget;
+};
+
+// 반투명 조명 볼륨 표본 대조 CS의 자원이다(Renderer 52.5절 TLV1 — 엔진 타입
+// TranslucencyLightingVolumeProbeCompute): 볼륨 넷, 표본 입력 raw 버퍼(표본마다 (translated 위치,
+// 0), (위치 offset — voxel 단위, 0), (법선, 방향 세기) float4 셋 — 48 byte), 결과 쓰기 raw
+// 버퍼(표본마다 float4 여섯 — (inner UV, lerp), (outer UV, 0), ambient, (directional, 0),
+// NonDirectional 조명, Directional 조명 — 96 byte)다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeProbe")
+struct alignas(16) TranslucencyLightingVolumeProbeParameters {
+    TranslucencyLightingVolumeResources translucencyLightingVolume;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> translucencyVolumeProbeInputs;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> translucencyVolumeProbeResults;
+};
+
+// 표본 대조 CS의 dispatch별 상수다(96 byte — 셰이더는 TranslucencyLightingVolumeProbeRoot.<멤버>).
+// 볼륨 공간 다섯 칸은 상수 slot TranslucencyLightingVolume과 같은 값이고(시험이 slot 없이 부른다),
+// probeControl = (표본 수, 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeProbeRoot", RootConstants)
+struct alignas(16) TranslucencyLightingVolumeProbeConstants {
+    shader::ShaderFloat4 probeMinInner;
+    shader::ShaderFloat4 probeMinOuter;
+    shader::ShaderFloat4 probeInvSizeInner;
+    shader::ShaderFloat4 probeInvSizeOuter;
+    shader::ShaderFloat4 probeParameters;
+    shader::ShaderUint4 probeControl;
 };
 
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입

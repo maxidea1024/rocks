@@ -822,4 +822,66 @@ TEST(RendererSettings_TerrainDefaultsAndAssignment) {
         !context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.allow_shadows", "2"));
 }
 
+// 반투명 조명 볼륨(52.5절 TLV1)은 UE 기본(켬·64·1500·5000·45°·10°·적응 끔·고정 끔·offset 0)이고
+// 값을 따르며, Dim [4, 2048]·거리 음수는 받지 않는다(UE clamp 대신 범위).
+TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::TranslucencyLightingVolumeSettings volume =
+            render::TranslucencyLightingVolumeSettingsFromCVars();
+        CHECK(volume.enabled && volume.dim == 64);
+        CHECK(volume.innerDistance == 1500.0f && volume.outerDistance == 5000.0f);
+        CHECK(volume.minFov == 45.0f && volume.fovSnapFactor == 10.0f);
+        CHECK(!volume.adaptToPerspective && !volume.freezePosition);
+        CHECK(volume.positionOffsetRadius == 0.0f);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.translucency_lighting_volume", "0"},
+            {"render.translucency_lighting_volume.dim", "32"},
+            {"render.translucency_lighting_volume.inner_distance", "1000"},
+            {"render.translucency_lighting_volume.outer_distance", "3000"},
+            {"render.translucency_lighting_volume.min_fov", "30"},
+            {"render.translucency_lighting_volume.fov_snap_factor", "5"},
+            {"render.translucency_lighting_volume.adapt_to_perspective", "1"},
+            {"render.translucency_lighting_volume.debug.freeze_position", "1"},
+            {"render.translucency_lighting_volume.position_offset_radius", "12.5"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::TranslucencyLightingVolumeSettings volume =
+            render::TranslucencyLightingVolumeSettingsFromCVars();
+        CHECK(!volume.enabled && volume.dim == 32);
+        CHECK(volume.innerDistance == 1000.0f && volume.outerDistance == 3000.0f);
+        CHECK(volume.minFov == 30.0f && volume.fovSnapFactor == 5.0f);
+        CHECK(volume.adaptToPerspective && volume.freezePosition);
+        CHECK(volume.positionOffsetRadius == 12.5f);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.dim", "3"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.dim", "2049"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.inner_distance", "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.position_offset_radius",
+                                 "-1"));
+}
+
 } // namespace renderer_settings_tests_file

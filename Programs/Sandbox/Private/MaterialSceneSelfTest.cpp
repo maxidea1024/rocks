@@ -31,6 +31,7 @@
 #include "MaterialSceneSupplyGBuffer.h"
 #include "MaterialSceneSubsurfaceTiles.h"
 #include "MaterialSceneTransmission.h"
+#include "TranslucencyLightingVolumeSelfTest.h"
 
 #include "CookedSelfTestShaders.h"
 #include "SandboxGame.h"
@@ -90,7 +91,9 @@
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/RendererSettings.h>
 #include <Renderer/ScreenSpaceReflections.h>
+#include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/SceneSupply.h>
 #include <Renderer/ShadowSetup.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -9873,6 +9876,10 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
         views[index].id = render::ViewId{SlotHandle{index, 1}};
     }
 
+    // 반투명 조명 볼륨(52.5절 TLV1)의 표본 대조 CS다(렌더러가 만든 볼륨을 읽는다).
+    render::TranslucencyLightingVolumeShaders volumeProbe;
+    Check(render::OpenTranslucencyLightingVolume(allocator, engineShaders, volumeProbe).IsOk(),
+          "scene IM opens the translucency lighting volume probe");
     for (uint64 frame = FirstFrame; frame <= IlluminanceMeterSceneExportFrame; ++frame) {
         render::RendererFramePacket packet;
         packet.scene = IlluminanceMeterSceneId;
@@ -9896,6 +9903,7 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle exported[IlluminanceMeterSceneViewCount]
                                      [IlluminanceMeterSceneExports] = {};
+        render::RenderHandle volumeProbeExport;
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -9940,6 +9948,53 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                 }
 
                 Check(ok, "scene IM outputs export");
+                // 반투명 조명 볼륨(52.5절 TLV1): Deferred view만 볼륨이 있고, 상수 slot 값은 모든
+                // view가 CPU 경계 식 값이다. 첫 view 볼륨은 clear 뒤라 표본이 0이다.
+                const render::TranslucencyLightingVolumeSettings volumeSettings =
+                    render::TranslucencyLightingVolumeSettingsFromCVars();
+                bool volumePresence = true;
+                bool volumeConstants = true;
+                for (uint32 index = 0; ok && index < IlluminanceMeterSceneViewCount; ++index) {
+                    const render::RendererSceneOutput& output = outputs[index];
+                    const bool expected = volumeSettings.enabled &&
+                                          render::TranslucencyLightingVolumeSupported(device) &&
+                                          views[index].renderPath == render::RenderPath::Deferred;
+                    const render::TranslucencyLightingVolumeTextures& volume =
+                        output.translucencyLightingVolume;
+                    for (uint32 cascade = 0; cascade < 2; ++cascade) {
+                        volumePresence = volumePresence &&
+                                         volume.ambient[cascade].IsNull() != expected &&
+                                         volume.directional[cascade].IsNull() != expected;
+                    }
+
+                    const render::RenderView& renderView = renderer.Views()[index].view;
+                    render::TranslucencyLightingVolumeBounds bounds;
+                    render::ComputeTranslucencyLightingVolumeBounds(renderView, volumeSettings,
+                                                                    nullptr, bounds);
+                    render::TranslucencyLightingVolumeConstants constants{};
+                    render::FillTranslucencyLightingVolumeConstants(renderView, bounds,
+                                                                    volumeSettings, constants);
+                    volumeConstants =
+                        volumeConstants &&
+                        memcmp(&constants, &output.translucencyLightingVolumeConstants,
+                               sizeof(constants)) == 0;
+                }
+
+                Check(
+                    volumePresence,
+                    "scene IM builds the translucency lighting volume for the Deferred views only");
+                Check(volumeConstants,
+                      "scene IM translucency lighting volume constants equal the CPU bounds");
+                if (ok && volumeProbe.IsOpen() &&
+                    !outputs[0].translucencyLightingVolume.ambient[0].IsNull()) {
+                    auto probe = AddTranslucencyVolumeProbeExport(
+                        graph, cache, engineShaders, volumeProbe,
+                        outputs[0].translucencyLightingVolume,
+                        outputs[0].translucencyLightingVolumeConstants);
+                    Check(probe.IsOk(),
+                          "scene IM probes the renderer translucency lighting volume");
+                    volumeProbeExport = probe ? probe.Value() : render::RenderHandle{};
+                }
             }
 
             auto executed =
@@ -9979,7 +10034,13 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                                        temporalBytes, out.temporalGBufferB);
 
             Check(out.present, "scene IM outputs read back");
+            if (!volumeProbeExport.IsNull()) {
+                Check(TranslucencyVolumeProbeIsZero(device, handles, volumeProbeExport),
+                      "scene IM cleared translucency lighting volume samples to zero");
+            }
         }
+
+        RetireHandle(device, handles, volumeProbeExport, removals);
 
         for (const auto& viewExports : exported) {
             for (const render::RenderHandle handle : viewExports) {

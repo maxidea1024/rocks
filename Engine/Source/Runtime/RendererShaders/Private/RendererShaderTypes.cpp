@@ -89,6 +89,10 @@ constexpr char UpdateSparseVolumeTextureSource[] =
     "/Engine/Private/SparseVolumeTexture/UpdateSparseVolumeTexture.rsf";
 constexpr char SparseVolumeTextureSampleSource[] =
     "/Engine/Private/SparseVolumeTexture/SparseVolumeTextureSample.rsf";
+constexpr char TranslucencyLightingVolumeClearSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeClear.rsf";
+constexpr char TranslucencyLightingVolumeProbeSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeProbe.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1792,6 +1796,33 @@ constexpr shader::ShaderTypeDesc MakeSparseVolumeTextureSampleCompute() noexcept
 constexpr shader::ShaderTypeDesc SparseVolumeTextureSampleComputeDesc =
     MakeSparseVolumeTextureSampleCompute();
 
+// 반투명 조명 볼륨 clear·표본 대조 CS(52.5절 TLV1 — Deferred만, 볼륨은 Deferred view만 만든다)다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeClearLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeClearParameters>()};
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeProbeLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeProbeParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeProbeConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakeTranslucencyLightingVolumeCompute(shader::ShaderTypeName name, const char* source,
+                                      Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, source, name.name, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = layouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeClearComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeClearComputeType,
+                                          TranslucencyLightingVolumeClearSource,
+                                          TranslucencyLightingVolumeClearLayouts);
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeProbeComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeProbeComputeType,
+                                          TranslucencyLightingVolumeProbeSource,
+                                          TranslucencyLightingVolumeProbeLayouts);
+
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudShadowLayouts[] = {
@@ -2471,6 +2502,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SparseVolumeTextureUploadTilesComputeDesc,
     &SparseVolumeTexturePageTableUpdateComputeDesc,
     &SparseVolumeTextureSampleComputeDesc,
+    &TranslucencyLightingVolumeClearComputeDesc,
+    &TranslucencyLightingVolumeProbeComputeDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,
@@ -2842,6 +2875,9 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
         {"CloudShadowSampling", &shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"CloudSkyAoSampling", &shader::ShaderParameterLayoutOf<CloudSkyAoSamplingConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"TranslucencyLightingVolume",
+         &shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

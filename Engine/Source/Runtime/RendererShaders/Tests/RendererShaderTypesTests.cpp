@@ -622,14 +622,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 화면 AO CS 여섯, 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절
         // RS9b3b), SingleLayerWater 합성 PS 하나(32.13절 RS9d3c), 반사 합성 PS 퍼뮤테이션 넷(34.2절
         // RS10a), SSR PS 품질 넷(34.2절 RS10b)·SSR 시간 필터 PS 하나(RS10c), DefaultLit 전용 조명
-        // PS 퍼뮤테이션 넷(43.5b절 BW2)이 더해진다(정점 입력 축 없음).
+        // PS 퍼뮤테이션 넷(43.5b절 BW2), 반투명 조명 볼륨 clear·표본 대조 CS 둘(52.5절 TLV1)이
+        // 더해진다(정점 입력 축 없음).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 35;
+        constexpr usize DeferredOnlyTypeCount = 37;
         if (withDeferred.Size() != combinations.Size() + DeferredOnlyTypeCount) {
             PrintRendererShaderCombinationCounts("both paths", withDeferred);
         }

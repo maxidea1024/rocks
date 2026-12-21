@@ -446,6 +446,15 @@ ROCKS_SHADER_TYPE_NAME(SparseVolumeTexturePageTableUpdateComputeType,
 // 스레드, 파라미터 SparseVolumeTextureSample(버퍼 view slot 0 = 표본 입력, 쓰기 버퍼 slot 0 =
 // 결과)와 root 상수 SparseVolumeTextureSampleRoot다.
 ROCKS_SHADER_TYPE_NAME(SparseVolumeTextureSampleComputeType, "SparseVolumeTextureSampleCompute");
+// 반투명 조명 볼륨 CS 둘(52.5절 TLV1 — Deferred만)이다. 원문
+// Lighting/TranslucencyLightingVolumeClear.rsf·TranslucencyLightingVolumeProbe.rsf: clear(4³
+// 스레드, 쓰기 텍스처 slot 0–3 = ambient inner·outer, directional inner·outer — UE
+// FClearTranslucentLightingVolumeCS)와 표본 대조(64 스레드, 버퍼 view slot 0 = 표본 입력, 쓰기 버퍼
+// slot 0 = 결과, root 상수 TranslucencyLightingVolumeProbeRoot — 시험·진단).
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeClearComputeType,
+                       "TranslucencyLightingVolumeClearCompute");
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeProbeComputeType,
+                       "TranslucencyLightingVolumeProbeCompute");
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
 inline constexpr char SparseVolumeUploadOccupancyName[] = "sparseVolumeUploadOccupancy";
 inline constexpr char SparseVolumeUploadVoxelStartsName[] = "sparseVolumeUploadVoxelStarts";

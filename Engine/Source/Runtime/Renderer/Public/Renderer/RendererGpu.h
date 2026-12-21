@@ -54,6 +54,7 @@
 #include <Renderer/TemporalUpscalerViewStates.h>
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
+#include <Renderer/TranslucencyLightingVolumeGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
@@ -306,6 +307,10 @@ struct RendererSceneOutput {
     GraphTexture screenVoxelSpecular{};
     // 반투명 GI 볼륨(36.4e절 VC7a — 시험 readback, 모드 ≥ 1·볼륨 켬 view만, 아니면 null)이다.
     GraphTexture voxelTranslucencyVolume{};
+    // 반투명 조명 볼륨(52.5절 TLV1 — 볼륨을 만든 Deferred view만, 아니면 null)과 그 view의 상수
+    // slot TranslucencyLightingVolume 값(모든 view — 시험·진단)이다.
+    TranslucencyLightingVolumeTextures translucencyLightingVolume{};
+    TranslucencyLightingVolumeConstants translucencyLightingVolumeConstants{};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -1038,6 +1043,13 @@ private:
         RenderHandle handle;
     };
 
+    // view 하나의 반투명 조명 볼륨 history 경계다(52.5절 TLV1 — UE view state
+    // TranslucencyLighting, 위치 고정 debug의 근거).
+    struct TranslucencyLightingVolumeViewEntry {
+        ViewId view;
+        TranslucencyLightingVolumeHistory history;
+    };
+
     // view 하나의 노출 readback 상태다(51.4.1절 PP1a — ring·직전 값·알림).
     struct ExposureReadbackState {
         ViewId view;
@@ -1171,10 +1183,12 @@ private:
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
-              cloudSkyAoSamplingConstants(allocator), latestHzb(allocator), previousHzb(allocator),
-              latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
-              latestExposureReadback(allocator), exposureReadbacks(allocator),
-              latestTemporal(allocator), previousTemporal(allocator),
+              cloudSkyAoSamplingConstants(allocator),
+              translucencyLightingVolumeConstants(allocator),
+              translucencyLightingVolumeViews(allocator), latestHzb(allocator),
+              previousHzb(allocator), latestExposure(allocator), previousExposure(allocator),
+              temporalExposure(allocator), latestExposureReadback(allocator),
+              exposureReadbacks(allocator), latestTemporal(allocator), previousTemporal(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
@@ -1219,6 +1233,10 @@ private:
         Array<UniquePtr<ConstantBlock>> cloudShadowSamplingConstants;
         // view 순번마다 CloudSkyAoSampling 상수 블록이다(44.5e절 VC5b — 모든 view가 채운다).
         Array<UniquePtr<ConstantBlock>> cloudSkyAoSamplingConstants;
+        // view 순번마다 TranslucencyLightingVolume 상수 블록이다(52.5절 TLV1 — 모든 view가 채운다).
+        Array<UniquePtr<ConstantBlock>> translucencyLightingVolumeConstants;
+        // view마다 반투명 조명 볼륨 history 경계다(52.5절 TLV1 — 이번 프레임에 없는 view는 놓는다).
+        Array<TranslucencyLightingVolumeViewEntry> translucencyLightingVolumeViews;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -2075,6 +2093,11 @@ private:
                                                             usize index) noexcept;
     Result<ConstantBlock*> CloudSkyAoSamplingConstantBlock(SceneBuffers& scene,
                                                            usize index) noexcept;
+    Result<ConstantBlock*> TranslucencyLightingVolumeConstantBlock(SceneBuffers& scene,
+                                                                   usize index) noexcept;
+    // view의 반투명 조명 볼륨 history 칸이다(없으면 0으로 더한다 — UE view state, 실패면 null).
+    TranslucencyLightingVolumeHistory* TranslucencyLightingVolumeHistoryOf(SceneBuffers& scene,
+                                                                           ViewId view) noexcept;
     // view의 볼륨 머티리얼 묶음을 atlas 둘에 그린다(40.5i절 VF5 — bindings는 View·Scene·Fog).
     // 그린 묶음이 없으면 null atlas다.
     Result<VolumetricFogVoxelTargets> AddVolumetricFogVoxelizePasses(
@@ -2444,6 +2467,11 @@ private:
     // 광선 축 pass 셰이더다(40.5g절 LS1b).
     LightShaftShaders lightShafts_;
     bool volumetricFogMissingReported_ = false;
+    // 반투명 조명 볼륨 CS 둘(52.5절 TLV1 — Deferred를 쿠킹하지 않은 집합이면 열리지 않고, 쓰려는
+    // view에서 Error 한 번)과 장치가 볼륨 형식 storage를 못 씀을 알렸는가(한 번)다.
+    TranslucencyLightingVolumeShaders translucencyLightingVolume_;
+    bool translucencyLightingVolumeMissingReported_ = false;
+    bool translucencyLightingVolumeUnsupportedReported_ = false;
     // 볼륨 구름 엔진 PS 둘(44.5b절 VC2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)과
     // MSAA view에서 그리지 않음을 알렸는가(한 번)다.
     VolumetricCloudShaders volumetricCloud_;

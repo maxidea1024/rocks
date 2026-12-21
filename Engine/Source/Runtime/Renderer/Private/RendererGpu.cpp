@@ -1242,6 +1242,15 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 반투명 조명 볼륨 CS(52.5절 TLV1 — Deferred만)다. Deferred를 쿠킹하지 않은 집합이면
+    // 없다(볼륨을 쓰려는 view에서 Error 한 번).
+    TranslucencyLightingVolumeShaders translucencyLightingVolume;
+    if (auto opened =
+            OpenTranslucencyLightingVolume(*allocator_, shaders, translucencyLightingVolume);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1347,6 +1356,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     heterogeneousVolumeVoxelGrid_ = Move(heterogeneousVolumeVoxelGrid);
     heterogeneousVolumeVoxelGridMissingReported_ = false;
     sparseVolumeTextureShaders_ = Move(sparseVolumeTextureShaders);
+    translucencyLightingVolume_ = Move(translucencyLightingVolume);
+    translucencyLightingVolumeMissingReported_ = false;
+    translucencyLightingVolumeUnsupportedReported_ = false;
     sparseVolumeTextureShadersMissingReported_ = false;
     heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
@@ -2536,6 +2548,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     heterogeneousVolumeVoxelGrid_ = HeterogeneousVolumeVoxelGridShaders{};
     heterogeneousVolumePreshaded_ = UniquePtr<HeterogeneousVolumePreshadedShaders>{};
     sparseVolumeTextureShaders_ = SparseVolumeTextureShaders{};
+    translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -3059,6 +3072,44 @@ Result<ConstantBlock*> RendererGpu::CloudSkyAoSamplingConstantBlock(SceneBuffers
     }
 
     return Result<ConstantBlock*>::Success(scene.cloudSkyAoSamplingConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::TranslucencyLightingVolumeConstantBlock(SceneBuffers& scene,
+                                                                            usize index) noexcept {
+    while (scene.translucencyLightingVolumeConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_,
+            shader::ShaderParameterLayoutOf<render::TranslucencyLightingVolumeConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.translucencyLightingVolumeConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.translucencyLightingVolumeConstants[index].Get());
+}
+
+TranslucencyLightingVolumeHistory*
+RendererGpu::TranslucencyLightingVolumeHistoryOf(SceneBuffers& scene, ViewId view) noexcept {
+    for (TranslucencyLightingVolumeViewEntry& entry : scene.translucencyLightingVolumeViews) {
+        if (entry.view == view) {
+            return &entry.history;
+        }
+    }
+
+    TranslucencyLightingVolumeViewEntry added;
+    added.view = view;
+    if (auto pushed = scene.translucencyLightingVolumeViews.TryPushBack(added); !pushed) {
+        Log::Error(LogRenderer,
+                   "Translucency lighting volume history of view {Index} could not be added: "
+                   "{Error}; its bounds are not kept",
+                   view.slot.index, ErrorCodeName(pushed.Error()));
+        return nullptr;
+    }
+
+    return &scene.translucencyLightingVolumeViews[scene.translucencyLightingVolumeViews.Size() - 1]
+                .history;
 }
 
 Result<ConstantBlock*> RendererGpu::CloudShadowSamplingConstantBlock(SceneBuffers& scene,
@@ -5091,6 +5142,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 노출 readback 회수·요청은 그래프 기록 전이다(51.4.1절 PP1a — 장치 BeginFrame은 그래프 실행
     // 안이라 지금은 기록 중이 아니다).
     UpdateExposureReadbacks(device, handles, buffers, frameViews, retired);
+    // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
+    // 이력과 같은 규칙).
+    for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {
+        bool present = false;
+        for (const RenderViewResult& view : frameViews) {
+            present =
+                present || view.view.id == buffers.translucencyLightingVolumeViews[index - 1].view;
+        }
+
+        if (!present) {
+            (void)buffers.translucencyLightingVolumeViews.TryRemoveAt(index - 1);
+        }
+    }
     // 이번 프레임 TemporalAA 자리 방식(50.5절 UP1)을 history 잇기 전에 정한다.
     UpdateTemporalUpscalerViews(buffers, frameViews);
     // 직전 TAA history(29.9절): 이번 프레임에도 TAA이고 이어지며(historyReset 아님) handle이
@@ -7302,6 +7366,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // voxel 격자 GPU 자원(47.5f절 HV7b1)은 장면 렌더마다 하나다(격자 맵을 처음 그리는 view가
     // 만든다).
     HeterogeneousVolumeVoxelGridResources heterogeneousVolumeGrid;
+    // 반투명 조명 볼륨 설정(52.5절 TLV1 — 렌더 lane에서 읽는다)이다.
+    const TranslucencyLightingVolumeSettings translucencyVolumeSettings =
+        TranslucencyLightingVolumeSettingsFromCVars();
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -7533,6 +7600,39 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         if (!bindings.Bind("CloudSkyAoSampling", cloudSkyAoSamplingBlock.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 반투명 조명 볼륨 상수(공유 slot TranslucencyLightingVolume — 52.5절 TLV1)를 모든 view에
+        // 묶는다(UE도 볼륨이 꺼진 view의 경계를 계산한다). 반사·sky capture view는 view state가
+        // 없다(UE capture 렌더러 — history 없음).
+        TranslucencyLightingVolumeHistory* translucencyVolumeHistory =
+            view.reflectionCapture || view.skyLightCapture
+                ? nullptr
+                : TranslucencyLightingVolumeHistoryOf(buffers, view.view.id);
+        TranslucencyLightingVolumeBounds translucencyVolumeBounds;
+        ComputeTranslucencyLightingVolumeBounds(view.view, translucencyVolumeSettings,
+                                                translucencyVolumeHistory,
+                                                translucencyVolumeBounds);
+        TranslucencyLightingVolumeConstants translucencyVolumeConstants{};
+        FillTranslucencyLightingVolumeConstants(view.view, translucencyVolumeBounds,
+                                                translucencyVolumeSettings,
+                                                translucencyVolumeConstants);
+        auto translucencyVolumeBlock = TranslucencyLightingVolumeConstantBlock(buffers, viewIndex);
+        if (!translucencyVolumeBlock) {
+            return Result<void>::Failure(translucencyVolumeBlock.Error());
+        }
+
+        if (auto set = translucencyVolumeBlock.Value()->SetStruct(translucencyVolumeConstants);
+            !set) {
+            return set;
+        }
+
+        if (auto committed = translucencyVolumeBlock.Value()->Commit(device); !committed) {
+            return committed;
+        }
+
+        if (!bindings.Bind("TranslucencyLightingVolume", translucencyVolumeBlock.Value())) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -9217,6 +9317,45 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             heterogeneousVolumeShadows = volumeShadows.Value();
+        }
+
+        // 반투명 조명 볼륨(52.5절 TLV1 — UE FTranslucencyLightingVolumeTextures::Init, 불투명 조명
+        // 앞)이다. Deferred 조명을 그리는 view(UE bRenderDeferredLighting)만 만들고 clear한다.
+        // 볼륨이 없는 view의 출력은 null이다(소비 pass는 검정 1³ — TLV6).
+        output.translucencyLightingVolumeConstants = translucencyVolumeConstants;
+        if (drawMaterials && deferred && view.view.lighting && translucencyVolumeSettings.enabled) {
+            if (!translucencyLightingVolume_.IsOpen()) {
+                if (!translucencyLightingVolumeMissingReported_) {
+                    translucencyLightingVolumeMissingReported_ = true;
+                    Log::Error(LogRenderer,
+                               "Renderer has no translucency lighting volume compute shaders in "
+                               "the engine shader set (recook the engine shaders with the "
+                               "Deferred render path); Deferred views get no volume");
+                }
+            } else if (!TranslucencyLightingVolumeSupported(device)) {
+                if (!translucencyLightingVolumeUnsupportedReported_) {
+                    translucencyLightingVolumeUnsupportedReported_ = true;
+                    Log::Error(LogRenderer,
+                               "Renderer translucency lighting volume needs RGBA16Float storage "
+                               "writes; Deferred views get no volume (reported once)");
+                }
+            } else {
+                auto volume = AddTranslucencyLightingVolumeClearPass(
+                    graph, cache, *shaders_, translucencyLightingVolume_,
+                    translucencyVolumeSettings.dim);
+                if (!volume) {
+                    return Result<void>::Failure(volume.Error());
+                }
+
+                output.translucencyLightingVolume = volume.Value();
+                // history는 볼륨을 갱신하는 view만 바꾼다(UE RenderTranslucencyLightingVolume —
+                // DirectLighting show flag가 꺼지면 갱신하지 않는다).
+                if (translucencyVolumeHistory != nullptr && view.view.directLighting) {
+                    UpdateTranslucencyLightingVolumeHistory(translucencyVolumeBounds,
+                                                            translucencyVolumeSettings.dim,
+                                                            *translucencyVolumeHistory);
+                }
+            }
         }
 
         // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB·화면 AO 뒤)이다. Unlit·

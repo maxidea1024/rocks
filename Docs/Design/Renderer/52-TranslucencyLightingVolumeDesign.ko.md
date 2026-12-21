@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -13,7 +13,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 
 | 단계 | 상태 | commit | 남은 일 |
 |---|---|---|---|
-| TLV1 | 스펙(개정 555) | 이 표를 만든 commit | 구현·빌드·리뷰·형식 넷 |
+| TLV1 | 스펙(개정 555)·코드(개정 558) | 스펙 `acf514453`, 구현(개정 558 — 이 행을 고친 commit) | 빌드·단위 시험(`Renderer_TranslucencyLightingVolume`·`RendererSettings_TranslucencyLightingVolumeDefaultsAndRange`)·self-test d3d12(새 시험 반투명 조명 볼륨·장면 IM), 리뷰, 형식 넷 |
 | TLV2–TLV7 | 시작 전 | — | 52.3절 차례 |
 
 ### 52.1 UE 근거와 범위
@@ -57,8 +57,18 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 - **표본 도우미 `Engine/Shaders/Private/Lighting/TranslucencyVolumeCommon.rsh`.** `ComputeVolumeUVs`(위치 + offset × voxel 크기 − min) × 1 ÷ 크기, lerp = Π saturate((0.5 − |uv − 0.5|) × 6)), ambient·directional 표본(lerp(outer, inner, f)), `ReconstructSHCoefficients`(정규화 ambient 색 = rgb ÷ (휘도 + 10⁻⁵) — UE `Luminance`는 Rec.709 가중), `GetVolumeLightingNonDirectional`(SH1 확산 전달), `GetVolumeLightingDirectional` 둘(SH2 확산 전달, max 0, a = 방향 기여). SH 도우미(`CalcDiffuseTransferSH`·`DotSH`·`CalcDiffuseTransferSH1`)가 Rocks에 없으면 같은 식으로 `Common/SphericalHarmonics.rsh`에 둔다(UE `SHCommon.ush`).
 - **시험.** 단위: CVar 기본·범위, 경계 식(원근 FOV 적응 끔·켬, snap, 반경 0, 위치 고정), view 상수, SH 도우미 CPU 대조. GPU self-test: clear 뒤 readback 0, 파라미터 끔 = 검정 1³, 표본 도우미 CS(알려진 voxel 값 → UV·lerp·SH 결과 = CPU). 형식 넷.
 
+- **구현 결정(개정 558 — 위 규칙을 고치는 것).**
+  - **상수 자리.** view 상수는 View 블록이 아니라 새 공유 상수 slot `TranslucencyLightingVolume`(`TranslucencyLightingVolumeConstants` — min inner·outer, invSize inner·outer, parameters = (위치 offset 반경, 0, 0, 0))이다. 이름 있는 차이: Rocks View 블록이 GLES compute uniform 상한(128 vec4 — View 99)에 가깝다. slot 수 13(상한 16). 모든 view에 묶는다(볼륨 없는 view도 경계를 계산 — UE와 같다). `positionOffsetRadius`는 slot parameters.x이고 `forwardUsingVolume`은 MegaLights 단계에서 더한다.
+  - **SH 도우미 자리.** `Lighting/TranslucencyVolumeCommon.rsh` 안에 UE `SHCommon.ush` 기저(0.282095, −0.488603·y, 0.488603·z, −0.488603·x — Condon–Shortley 위상)로 둔다. Rocks `Math/SphericalHarmonics.rsh`는 부호 없는 기저라 쓰지 않는다(TLV2 주입과 읽기가 같은 기저여야 한다). 휘도는 Rec.709 가중(`Color/ColorSpaces.rsh` `Luminance` — UE `LuminanceFactors` sRGB와 같다). CPU 참조는 `Renderer/TranslucencyLightingVolume.h`(`ComputeTranslucencyVolumeUvs`·`TranslucencyVolumeSHBasis`·`…LightingNonDirectional`·`…LightingDirectional` — double).
+  - **CS 둘(Deferred만 — `renderPaths` Deferred, Deferred 전용 타입 37).** `Lighting/TranslucencyLightingVolumeClear.rsf`(4³ 스레드, 쓰기 텍스처 slot 0–3, `GetDimensions` 안 voxel만 — Dim이 4의 배수가 아니어도)와 `Lighting/TranslucencyLightingVolumeProbe.rsf`(표본 대조 — 64 스레드, 입력 raw 48 byte/표본, 결과 raw 96 byte/표본, root 상수 96 byte = slot 다섯 칸 + 표본 수 — slot 없이 시험이 부른다). C++는 `Renderer/TranslucencyLightingVolumeGpu.h`(`OpenTranslucencyLightingVolume`·`AddTranslucencyLightingVolumeClearPass`·`CreateTranslucencyLightingVolumeBlack`·`FillTranslucencyLightingVolumeResources`·`AddTranslucencyLightingVolumeProbePass`, 샘플러 bilinear clamp).
+  - **만드는 조건.** Deferred 조명을 그리는 view(머티리얼 pass·Deferred·`lighting` — UE `bRenderDeferredLighting`) ∧ CVar 켬 ∧ 장치가 RGBA16Float storage 쓰기를 가짐 ∧ CS가 열림. CS가 없거나(Deferred를 쿠킹하지 않은 집합) 장치가 못 쓰면 렌더러마다 Error 한 번이고 볼륨이 없다. 자리는 이종 볼륨 그림자 뒤·Deferred 조명 앞이다. 출력 `RendererSceneOutput::translucencyLightingVolume`(없으면 null — 소비 pass의 검정 1³는 TLV6)과 `translucencyLightingVolumeConstants`(시험·진단).
+  - **view state.** `SceneBuffers::translucencyLightingVolumeViews`(view id마다 `TranslucencyLightingVolumeHistory` — 0 초기값, 이번 프레임에 없는 view는 놓는다). 반사·sky capture view는 history가 없다(UE capture 렌더러의 view state 없음 — 위치 고정이어도 계산). history는 볼륨을 만든 view에서 `DirectLighting`이 켜졌을 때만 갱신한다(UE `RenderTranslucencyLightingVolume`이 `DirectLighting` 끔이면 돌아간다 — `:3057`).
+  - **CVar 범위.** `.min_fov`·`.fov_snap_factor` [0, 180], 거리·반경 상한 10⁹ cm(범위 검사용). FOV snap 0이면 UE `FMath::Fmod`(|나눗수| ≤ 10⁻⁸ → 0)대로 FOV 그대로다. 크기 0 cascade(거리 0)의 1 ÷ 크기는 UE처럼 무한이다.
+  - **시험.** 단위 `Renderer/Tests/TranslucencyLightingVolumeTests.cpp`(경계 기본·yaw 90·음수 좌표 snap, 원근 적응 45 → 50°·55 → 60°·snap 0, 반경 0·위치 고정·처음 history 0, 상수 slot, UV·lerp, SH), `RendererSettings_TranslucencyLightingVolumeDefaultsAndRange`. self-test `TranslucencyLightingVolumeSelfTest.cpp`(알려진 값 Sampled 4³ 넷 — UV·lerp = CPU 10⁻⁴, 표본 = CPU trilinear 10⁻², SH = GPU 표본의 CPU 식 10⁻⁴; clear Dim 8·5 → 0; 검정 1³ → 0)와 장면 IM(Deferred view 셋만 볼륨, Forward+ view 없음, 상수 = CPU 식 byte 일치, 첫 view 볼륨 표본 0).
+
 ### 52.6 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 558 | 2026-12-21 | TLV1 구현 결정(52.5절 끝): 상수 slot `TranslucencyLightingVolume`(View 밖 — 이름 있는 차이), UE SH 기저 도우미, CS 둘(Deferred만 — clear·표본 대조 root 상수), 만드는 조건·Error, view state(capture 없음·DirectLighting일 때 갱신), CVar 범위, 시험. |
 | 555 | 2026-12-21 | 장 신설: 범위·UE 근거, Rocks 기반·빈자리(layered 타깃·ambient cubemap·self-shadow), 주입은 compute(이름 있는 차이), 나눔 TLV1–TLV7, 공통 규칙, TLV1 구현 규칙. PP1f4(51.4.6절)의 기반. |

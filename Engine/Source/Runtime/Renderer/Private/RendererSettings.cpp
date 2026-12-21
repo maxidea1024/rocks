@@ -625,6 +625,66 @@ constinit CVar<float> LightShaftFirstPassDistanceVar =
               "r.LightShaftFirstPassDistance).")
         .Range(0.0f, 1.0f);
 
+// 반투명 조명 볼륨(Renderer 52.5절 TLV1 — UE r.TranslucencyLightingVolume.* 기본값,
+// TranslucentLighting.cpp:76–268)이다.
+constinit CVar<int32> TranslucencyLightingVolumeVar =
+    cvar::Var("render.translucency_lighting_volume", 1)
+        .Help("Deferred views build the translucency lighting volume (UE "
+              "r.TranslucencyLightingVolume).")
+        .Range(0, 1);
+
+constinit CVar<int32> TranslucencyLightingVolumeDimVar =
+    cvar::Var("render.translucency_lighting_volume.dim", TranslucencyLightingVolumeDefaultDim)
+        .Help("Dimension of the translucency lighting volume textures (UE "
+              "r.TranslucencyLightingVolume.Dim).")
+        .Range(TranslucencyLightingVolumeMinDim, TranslucencyLightingVolumeMaxDim);
+
+constinit CVar<float> TranslucencyLightingVolumeInnerDistanceVar =
+    cvar::Var("render.translucency_lighting_volume.inner_distance",
+              TranslucencyLightingVolumeDefaultInnerDistance)
+        .Help("Distance from the camera where the first volume cascade ends (UE "
+              "r.TranslucencyLightingVolume.InnerDistance).")
+        .Range(0.0f, TranslucencyLightingVolumeMaxDistance);
+
+constinit CVar<float> TranslucencyLightingVolumeOuterDistanceVar =
+    cvar::Var("render.translucency_lighting_volume.outer_distance",
+              TranslucencyLightingVolumeDefaultOuterDistance)
+        .Help("Distance from the camera where the second volume cascade ends (UE "
+              "r.TranslucencyLightingVolume.OuterDistance).")
+        .Range(0.0f, TranslucencyLightingVolumeMaxDistance);
+
+constinit CVar<float> TranslucencyLightingVolumeMinFovVar =
+    cvar::Var("render.translucency_lighting_volume.min_fov",
+              TranslucencyLightingVolumeDefaultMinFov)
+        .Help("Smallest field of view in degrees used to fit the volume when it adapts to the "
+              "perspective (UE r.TranslucencyLightingVolume.MinFOV).")
+        .Range(0.0f, 180.0f);
+
+constinit CVar<float> TranslucencyLightingVolumeFovSnapFactorVar =
+    cvar::Var("render.translucency_lighting_volume.fov_snap_factor",
+              TranslucencyLightingVolumeDefaultFovSnapFactor)
+        .Help("Field of view snap step in degrees used to fit the volume (UE "
+              "r.TranslucencyLightingVolume.FOVSnapFactor).")
+        .Range(0.0f, 180.0f);
+
+constinit CVar<int32> TranslucencyLightingVolumeAdaptToPerspectiveVar =
+    cvar::Var("render.translucency_lighting_volume.adapt_to_perspective", 0)
+        .Help("The volume adapts to the perspective field of view (UE "
+              "r.TranslucencyLightingVolume.AdaptToPerspective).")
+        .Range(0, 1);
+
+constinit CVar<int32> TranslucencyLightingVolumeFreezePositionVar =
+    cvar::Var("render.translucency_lighting_volume.debug.freeze_position", 0)
+        .Help("The volume keeps the bounds of the last update (UE "
+              "r.TranslucencyLightingVolume.Debug.FreezePosition).")
+        .Range(0, 1);
+
+constinit CVar<float> TranslucencyLightingVolumePositionOffsetRadiusVar =
+    cvar::Var("render.translucency_lighting_volume.position_offset_radius", 0.0f)
+        .Help("Radius of the per-pixel position offset when sampling the volume (UE "
+              "r.TranslucencyLightingVolume.PositionOffsetRadius).")
+        .Range(0.0f, TranslucencyLightingVolumeMaxDistance);
+
 // 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
 // 46–80)이다.
 constinit CVar<int32> VolumetricCloudVar =
@@ -1726,6 +1786,15 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::LightShaftDownsampleFactorVar,
         renderer_settings_detail::LightShaftBlurPassesVar,
         renderer_settings_detail::LightShaftFirstPassDistanceVar,
+        renderer_settings_detail::TranslucencyLightingVolumeVar,
+        renderer_settings_detail::TranslucencyLightingVolumeDimVar,
+        renderer_settings_detail::TranslucencyLightingVolumeInnerDistanceVar,
+        renderer_settings_detail::TranslucencyLightingVolumeOuterDistanceVar,
+        renderer_settings_detail::TranslucencyLightingVolumeMinFovVar,
+        renderer_settings_detail::TranslucencyLightingVolumeFovSnapFactorVar,
+        renderer_settings_detail::TranslucencyLightingVolumeAdaptToPerspectiveVar,
+        renderer_settings_detail::TranslucencyLightingVolumeFreezePositionVar,
+        renderer_settings_detail::TranslucencyLightingVolumePositionOffsetRadiusVar,
         renderer_settings_detail::VolumetricCloudVar,
         renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
@@ -2034,6 +2103,21 @@ LightShaftSettings LightShaftSettingsFromCVars() noexcept {
     settings.downsampleFactor = static_cast<uint32>(LightShaftDownsampleFactorVar.Get());
     settings.blurPasses = static_cast<uint32>(LightShaftBlurPassesVar.Get());
     settings.firstPassDistance = LightShaftFirstPassDistanceVar.Get();
+    return settings;
+}
+
+TranslucencyLightingVolumeSettings TranslucencyLightingVolumeSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    TranslucencyLightingVolumeSettings settings;
+    settings.enabled = TranslucencyLightingVolumeVar.Get() != 0;
+    settings.dim = TranslucencyLightingVolumeDimVar.Get();
+    settings.innerDistance = TranslucencyLightingVolumeInnerDistanceVar.Get();
+    settings.outerDistance = TranslucencyLightingVolumeOuterDistanceVar.Get();
+    settings.minFov = TranslucencyLightingVolumeMinFovVar.Get();
+    settings.fovSnapFactor = TranslucencyLightingVolumeFovSnapFactorVar.Get();
+    settings.adaptToPerspective = TranslucencyLightingVolumeAdaptToPerspectiveVar.Get() != 0;
+    settings.freezePosition = TranslucencyLightingVolumeFreezePositionVar.Get() != 0;
+    settings.positionOffsetRadius = TranslucencyLightingVolumePositionOffsetRadiusVar.Get();
     return settings;
 }
 

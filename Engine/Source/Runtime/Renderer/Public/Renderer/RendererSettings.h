@@ -15,6 +15,7 @@
 #include <Renderer/SparseVolumeTextureStreamingSettings.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/TerrainRenderSettings.h>
+#include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricFogGrid.h>
 #include <Renderer/VoxelConeTracing.h>
@@ -348,6 +349,11 @@ ROCKS_RENDERER_API LocalFogVolumeSettings LocalFogVolumeSettingsFromCVars() noex
 
 // 광선 축 설정(render.light_shaft.* — Renderer 40.5g절 LS1)이다.
 ROCKS_RENDERER_API LightShaftSettings LightShaftSettingsFromCVars() noexcept;
+
+// 반투명 조명 볼륨 설정(render.translucency_lighting_volume.* — 52.5절 TLV1)이다. 렌더 lane에서
+// 읽는다.
+ROCKS_RENDERER_API TranslucencyLightingVolumeSettings
+TranslucencyLightingVolumeSettingsFromCVars() noexcept;
 
 // 설정 render.sky_atmosphere.sample_light_shadowmap(0·1, 기본 1 — Renderer 44.5d절 VC4b2) 값이다
 // (등록 전이면 기본값). 호스트가 RendererDesc::shadows.atmosphereSampleLightShadowmap에 준다.

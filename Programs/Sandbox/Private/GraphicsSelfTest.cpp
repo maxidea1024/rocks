@@ -16,6 +16,7 @@
 #include "RenderUtilitySelfTest.h"
 #include "InstanceCullingSelfTest.h"
 #include "LightGridSelfTest.h"
+#include "TranslucencyLightingVolumeSelfTest.h"
 #include "PostChainSelfTest.h"
 #include "SkyLightSelfTest.h"
 #include "TemporalAASelfTest.h"
@@ -605,6 +606,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     if (rendererOnly) {
         failures += RunRendererChecks(name, device, result.triangle.GetAllocator());
         failures += RunLightGridChecks(name, device, result.triangle.GetAllocator());
+        failures +=
+            RunTranslucencyLightingVolumeChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostChainChecks(name, device, result.triangle.GetAllocator());
         failures += RunTemporalAAChecks(name, device, result.triangle.GetAllocator());
         failures += RunSubsurfaceScatterChecks(name, device, result.triangle.GetAllocator());
