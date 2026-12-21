@@ -2,12 +2,27 @@
 
 [목차](README.ko.md)
 
-## 51. 후처리 catalog 설계(2026-12-21, 개정 520–524)
+## 51. 후처리 catalog 설계(2026-12-21, 개정 520–525)
 
 계획 26장 후처리 catalog의 렌더러 쪽 구현 설계다. 11장의 `PostChain` 자리와 29장 RS6(노출·bloom·tone map·FXAA·TAA·spatial upscale) 위에 UE 5.8 `FPostProcessSettings`의 나머지 항목과 그 pass를 옮긴다. 순서는 사용자 확정(2026-12-15)대로 지역 노출 → DOF → motion blur → 렌즈 플레어·렌즈/필름 효과 → bloom 확장·HDR 출력 → PostProcess Volume·후처리 머티리얼이다.
 
 - 이번 개정은 전체 나눔(51.2절), 공통 기반(51.3절), PP1 상세(51.4절)를 정한다. PP2–PP6의 상세는 각 단계를 시작하기 전에 이 장에 더한다(스펙 먼저). 51.5–51.9절은 범위와 나눔만 정한다.
 - 경로 약어: **R/** = `Engine/Source/Runtime/Renderer/Private`, **S/** = `Engine/Shaders/Private`, **EN/** = `Engine/Source/Runtime/Engine`(UE 5.8 로컬 클론).
+
+### 51.0 진행 상태(다음 세션 인계 — 단계가 바뀔 때마다 이 표를 고친다)
+
+기준 시각 2026-12-21. 작업 branch `render-batch-512`(push 대상 `feature/engine-runtime`에는 아직 들어가지 않았다). 상태 값: **스펙** = 이 장에 구현 규칙 있음, **코드** = commit 있음, **빌드** = 빌드·단위 시험 통과, **GPU** = self-test 형식 넷 통과, **리뷰** = 리뷰 지적 반영 끝.
+
+| 단계 | 상태 | commit | 남은 일 |
+|---|---|---|---|
+| PP1a | 스펙·코드 | `4500faca0` | 빌드·단위 시험(PostExposureReadback·RenderView·RendererSettings·PostCurve·TangentCurve), self-test 장면 EX 형식 넷, 리뷰(요청함 — 결과 반영 전) |
+| PP1b1 | 스펙·코드 | `e48998e4b` | 빌드·단위 시험(PostBloom·RendererShaders_), self-test post chain(half-res·장면 사슬·threshold 프레임) 형식 넷, 리뷰 |
+| PP1b2 | 스펙·코드 | `3b59c37f1` | 빌드·단위 시험(PostExposure `Renderer_PostExposureBasic*`·PostProcessView·RendererShaders_ 개수 14), self-test post chain 프레임 8·9(Basic) 형식 넷, 리뷰 |
+| PP1b3 | 스펙(개정 525)만 | — | 코드 전부: `PostSettings` 두 칸, `RendererGpu` mask 찾기, `PostHistogram.rsf`·`BasicEyeAdaptation.rsf` mask 가중, `EyeAdaptationCommon.rsh` 커브 LUT 보간, 노출 상수 96 byte(root constant 상한 확인), CPU 참조(`MeterMaskWeight`·`BakeExposureCurveLut`·`ExposureCurveFactor`·`EyeAdaptationStep` 곱 인자), 단위 시험, self-test mask·커브 프레임 |
+| PP1c–PP1f, PP2–PP6 | 시작 전 | — | 51.4.3절부터 차례로 |
+
+- **빌드·시험 방법.** 빌드는 PP1a–PP1b2(가능하면 PP1b3까지)를 한 번에 한다. 단위 시험 filter: PostExposure, PostCurve, RenderView, RendererSettings, PostBloom, RendererShaders_, TangentCurve, Curves, PostProcessView. self-test는 d3d12 먼저, 다음 d3d11·opengl-es·vulkan-software(동시에 돌리지 않는다). 엔진 셰이더를 다시 cook한다(새 셰이더 `BasicEyeAdaptation.rsf`, include `EyeAdaptationCommon.rsh`).
+- **아직 확인하지 않은 위험.** `BloomDownsampleConstants` 80 byte·`BasicEyeAdaptationConstants` 80 byte의 root constant 배치(생성 헤더), `BasicEyeAdaptation.rsf`의 groupshared XOR 축소가 GLES·WARP에서 결정적인지, PP1b1에서 threshold bloom 값이 half 반올림만큼 바뀐 기준 영상.
 
 ### 51.1 범위와 기준
 
@@ -78,6 +93,11 @@ UE 기준: `R/PostProcess/PostProcessEyeAdaptation.cpp`(파라미터 `:593–772
 - **나눔(개정 523).** PP1b1 = half-res 장면 색·장면 사슬·bloom setup 분리·histogram half-res, PP1b2 = `AEM_Basic`, PP1b3 = metering mask·보정 커브 LUT. 단계마다 아래 시험 중 그 범위 것을 완료 기준으로 한다.
 - **PP1b1 구현 규칙.** half-res·사슬·setup은 모두 기존 `BloomDownsampleCompute`의 갈래다(`control.x`: 0 bilinear 하나 — UE `DOWNSAMPLE_QUALITY_LOW`, 1 넷 평균 — `HIGH`, 2 같은 크기 Load — bloom setup). bilinear·넷 평균 갈래는 알파도 표본·평균한다(UE `DownsampleCommon` float4). setup 갈래는 알파 0이다(UE `BloomSetupCommon`). 형식은 셋 다 `PostBloomFormat`(`RGBA16Float`)이다 — UE half-res `PF_FloatRGB`(R11G11B10)는 GLES image 형식이 아니라서 29.7절과 같은 이유로 바꾼다(정밀도는 UE보다 높다). half-res 크기는 `PostHalfResolutionSize`(UE `GetDownscaledRect` — 29.7절 1단 크기 식을 `PlanBloom`에서 떼어 낸 것)다. threshold가 있으면 bloom 1단 값은 half 반올림한 half-res에 threshold를 곱한 것이라(UE와 같은 순서) 전에 한 pass로 float 안에서 곱하던 값과 half 반올림만큼 다르다 — CPU 참조도 그 순서로 바꾼다. threshold가 없으면 bloom 값은 byte 그대로다.
 - **PP1b2 구현 규칙(개정 524).** log 휘도 알파는 별도 setup pass(UE `AddBasicEyeAdaptationSetupPass`)를 두지 않고 사슬 단 1 축소 dispatch에 합친다: `BloomDownsampleConstants`에 `logLuminance`(켬, histogram scale·bias, 휘도 하한)를 더하고(80 byte) `luminance.w`에 노출 휘도 가중(`ExposureLuminanceWeight` 1/3 — UE `r.AutoExposure.LuminanceMethod` 0)을 둔다. 알파 = scale × clamp(log2 max(dot(rgb ÷ preExposure, w), `LuminanceMin`), −10, 20) + bias이고 rgb는 half로 반올림하기 전 값이다(UE는 반올림된 단 1을 다시 읽는다 — 차는 half 한 ulp의 log, 시험 허용 안). Basic의 `LuminanceMin`은 0.0001이다(UE `:690–693`). 평균은 새 `BasicEyeAdaptationCompute`(16 × 16 thread group 하나, subregion은 UE와 같이 열마다 행을 더한다, 가중 = max(1, 0.05) — mask는 PP1b3, histogram bucket floor(saturate(a) × 63) = 0이면 × 흑 bucket 가중, 빈 subregion (0, 10⁻¹⁰), group 합은 XOR 나비)가 사슬 마지막 단(1/64, 원점 사각형)을 읽어 내고, 적응 한 걸음은 histogram CS와 같은 `EyeAdaptationCommon.rsh`(새로 떼어 낸 공통 include)다. 상수는 `BasicEyeAdaptationConstants`(80 byte — 적응 칸은 `EyeAdaptationConstants`와 같은 자리, 마지막 칸이 사각형 크기)다. Basic이면 histogram은 빈 것(행 0)이고 장면 사슬은 bloom과 무관하게 늘 만든다. 평균 지역 노출(UE `:338–353`)은 PP1a와 같이 PP1c로 옮긴다(그 전에는 readback 자리 1). 알 수 없는 노출 방식 값은 view를 그리지 않는다(`InvalidArgument`). World `AutoExposureMethod::Basic`은 렌더러 Basic으로 옮긴다(지원 안 함으로 세지 않는다).
+- **PP1b3 구현 규칙(개정 525).** `PostSettings`에 `autoExposureMeterMask`(`RenderTextureRef`, 빈 ref = UE nullptr)와 `autoExposureBiasCurve`(`PostCurve`, `present` 거짓 = 없음)를 더한다. World `PostProcessSettings`에는 텍스처·커브 asset 칸이 아직 없다 — 다른 `UTexture*`·`UCurveFloat*` 설정과 함께 PP6(섞기·asset 칸)이 옮기고, 그 전에는 호스트가 `PostSettings`에 직접 넣는다.
+  - **mask 찾기.** `RendererGpu`가 사슬 입력을 만들 때 ref를 handle 표에서 찾는다: 텍스처가 있고 2D·색 형식이면 그래프에 import해 `PostChainInputs::meterMask`(크기 `meterMaskSize`)로 넘기고, 없거나 맞지 않으면 mask를 끄고 view마다 Warning 한 번이다(51.3절). 사슬은 mask가 없으면 빈 텍스처를 묶고 상수 표지로 가중 1을 쓴다(UE `WhiteDummy` — 같은 값).
+  - **mask 가중(UE `AdaptationWeightTexture`).** mask 텍스처 mip 0의 x 채널을 화면 UV로 bilinear·clamp 표본한다(51.3절 — Load 넷, px = u × 폭 − 0.5). histogram은 quad마다 한 번 quad 왼쪽 위 texel의 UV = (texel − 사각형 min) ÷ 사각형 크기(UE `PostProcessHistogram.usf:139–141`)로 표본해 두 bucket 가중(흑 bucket 가중 뒤)에 곱한다. Basic은 texel (i, j)마다 UV = (i ÷ 폭, j ÷ 높이)(UE `:99` — 0.5를 더하지 않는다)로 표본해 가중 = max(mask, 0.05)다. CPU 참조는 `MeterMaskWeight`(같은 식, double)이고 `ReferenceHistogram`·`BasicAverageLuminance`가 받는다.
+  - **보정 커브 LUT(UE `CreateCurveLUT`·`EyeAdaptationCommon`).** 커브가 있고 수동 노출이 아니면(UE 수동은 고정 노출 — 커브를 무시한다) 렌더러가 64표본 i마다 2^`EvaluatePostCurve`(−10 + 30 × i ÷ 63, 0)을 `R16Float` 64 × 1(`ExposureCurveLutFormat`)로 굽고 그래프 `UploadTexture`로 올린다. UE는 view 상태에 두고 커브가 바뀐 프레임에만 다시 굽지만 Rocks는 view 이력 없이 매 프레임 128 byte를 올린다(값은 같다 — 커브 비교 비용이 더 크다). 노출 CS(histogram·Basic 모두 — `EyeAdaptationCommon.rsh`)가 EV = log2(평균 ÷ 0.18 ÷ `LuminanceMax`)를 texel 좌표 (EV + 10) × 63 ÷ 30(UE scale·bias를 texel로 푼 식)으로 바꿔 clamp한 두 texel을 선형 보간하고 그 값을 회색 보정에 곱한다 — 적응·출력 w 모두 곱한 보정이다. 커브가 없으면 1이다. 상수는 `EyeAdaptationConstants`·`BasicEyeAdaptationConstants`에 `curve`(켬, `LuminanceMax`의 역수, mask 켬, 0)를 더한다(96 byte). CPU 참조는 `BakeExposureCurveLut`(half 반올림)·`ExposureCurveFactor`이고 `EyeAdaptationStep`이 곱 인자를 받는다.
+  - **시험.** 단위: LUT 굽기(표본 x·2^·half), 보간·clamp, mask 가중 bilinear, mask 있는 histogram·Basic 평균 CPU 식, `EyeAdaptationStep` 곱 인자. self-test: 띠 장면에 왼쪽 반 0·오른쪽 반 1 mask(histogram — 밝은 쪽만 세짐), 점광 장면 Basic + 같은 mask, 커브(EV에 따라 바뀌는 키 셋) histogram 프레임과 Basic 프레임 — 노출 = CPU 참조, 커브 없음·mask 없음 프레임은 기존 값 그대로.
 
 - **half-res 장면 색과 장면 축소 사슬(UE `PostProcessing.cpp:1300–1427`).** half-res 장면 색(UE `AddDownsamplePass`, `r.PostProcessing.DownsampleQuality` 0 — bilinear 하나, view 사각형 `GetDownscaledRect`)을 먼저 만들고 그것을 1단(1/2)으로 하는 6단 사슬(UE `FTextureDownsampleChain`, 2단부터 고품질 넷 평균 — 29.7절 단 번호: 1단 = 1/2 … 6단 = 1/64)을 만든다. 지금 bloom 축소 1단은 threshold를 안에 곱하므로 나눈다: threshold·지역 노출 적용이 없으면 bloom이 장면 사슬을 그대로 쓰고(UE `:1530`), 있으면 half-res에 bloom setup pass(UE `AddBloomSetupPass` — 식은 29.7절과 같다)를 건 뒤 bloom 전용 사슬을 만든다(UE `:1536–1561`). threshold 프레임의 값은 같은 식이라 기존 bloom 시험이 그대로 통과해야 한다. 장면 사슬은 필요한 소비자(Basic 노출·blurred 휘도·bloom)가 있을 때만 만든다(UE `bProduceSceneColorChain`).
 - **histogram 입력(UE `:1380`).** histogram CS 입력을 half-res 장면 색으로 바꾼다(UE와 같다 — 29.3절은 전체 해상도였다). 노출 CPU 참조도 half-res로 바꾸고, 바뀌는 노출 시험 기대값·기준 영상을 구현 기록에 적는다.
@@ -157,6 +177,7 @@ PP1a–e 뒤에 옮긴다(상세는 착수 전 이 절에 더한다).
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 525 | 2026-12-21 | PP1b3 구현 규칙: `autoExposureMeterMask`·`autoExposureBiasCurve` 설정(World 칸은 PP6), mask 찾기·가중 UV(histogram quad·Basic texel), 보정 커브 LUT 매 프레임 업로드·CS 보간, 노출 상수 96 byte, 수동 노출은 커브 무시. |
 | 524 | 2026-12-21 | PP1b2 구현 규칙: log 휘도 알파를 사슬 단 1 축소에 합침(`BloomDownsampleConstants` 80 byte), `BasicEyeAdaptationCompute`·`EyeAdaptationCommon.rsh`, Basic `LuminanceMin` 0.0001, Basic 평균 지역 노출은 PP1c, 알 수 없는 노출 방식 거부, World Basic 대응. |
 | 523 | 2026-12-21 | PP1b 나눔(PP1b1·b2·b3)과 PP1b1 구현 규칙(축소 CS 갈래 셋·알파·RGBA16Float·PostHalfResolutionSize·threshold 순서). 11.2절 표에 PC5a, 29.3·29.7절에 바뀐 입력을 적었다. |
 | 522 | 2026-12-21 | PP1a 구현: 평균 지역 노출 텍스처는 PP1c로(readback 자리 상수 1), 고정값은 `ViewDesc::preExposureOverride`(호스트가 CVar를 옮긴다), 수동 갈래도 tint·지역 노출을 곱하고 readback한다(UE `:1561–1592`), 공급자 `ExposureFeedbackSource`, self-test 장면 EX 기준. 호스트 둘(ScreenHost·EditorViewSettings)이 Automatic을 고른다. |
