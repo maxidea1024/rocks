@@ -10744,8 +10744,10 @@ void RunTranslucencyVolumeMarkScene(
             const GraphPassSpan markPass =
                 FindGraphPasses(graph, "Renderer.TranslucencyVolumeMark");
             const GraphPassSpan translucentPass = FindGraphPasses(graph, "Renderer.Translucent");
-            Check(clearPass.count == 1 && markPass.count == 1 && clearPass.first < markPass.first &&
-                      translucentPass.count == 1 && markPass.first < translucentPass.first,
+            // clear는 표지 clear와 dilate 새 표지 clear(52.11절 TLV5b3 — blur 켬) 둘이다.
+            Check(clearPass.count == 2 && markPass.count == 1 && clearPass.first < markPass.first &&
+                      markPass.first < clearPass.last && translucentPass.count == 1 &&
+                      markPass.first < translucentPass.first,
                   "scene TM clears the voxel marks and draws one mark pass before translucency");
             // 표지 소비(52.11절 TLV5b3 — blur 켬이라 dilate): cascade마다 dilate·gather·간접 인자
             // pass가 표지 pass 뒤에 있고 소비 표지가 출력에 있다.
