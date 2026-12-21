@@ -210,7 +210,7 @@ TEST(Renderer_PostLocalExposureFusionChain) {
     CHECK(render::ExposureFusionMipCount(IntVec2(320, 256), 16) == 9);
     CHECK(render::ExposureFusionMipCount(IntVec2(320, 200), 3) == 3);
     CHECK(render::ExposureFusionMipCount(IntVec2(320, 200), 0) == 1);
-    CHECK(render::ExposureFusionMipCount(IntVec2(320, 200), -4) == 1);
+    CHECK(render::ExposureFusionMipCount(IntVec2(320, 200), -4) == 8);
     CHECK(render::ExposureFusionMipCount(IntVec2(1, 1), 16) == 1);
     CHECK(render::ExposureFusionMipCount(IntVec2(0, 5), 16) == 0);
 

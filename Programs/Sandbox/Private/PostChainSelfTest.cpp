@@ -66,6 +66,8 @@ struct SceneDesc {
 constexpr SceneDesc BandsScene{64, 48, 1, 1, 61, 45, ScenePattern::Bands};
 constexpr SceneDesc SpotsScene{400, 240, 4, 2, 390, 236, ScenePattern::Spots};
 constexpr SceneDesc WindowScene{320, 200, 3, 2, 300, 180, ScenePattern::Window};
+// 같은 view의 높은 텍스처다(Fusion 단 상한이 view가 아니라 텍스처 extent로 정해짐 — 51.4.4절).
+constexpr SceneDesc WindowTallScene{320, 256, 3, 2, 300, 180, ScenePattern::Window};
 constexpr double WindowRoom = 0.02;
 constexpr double WindowBright = 20.0;
 // 창 사각형(버퍼 픽셀 — 끝 제외)이다.
@@ -2705,11 +2707,12 @@ void CheckBlurredLogLuminance(const FrameResult& frame, const render::PostSettin
 }
 
 // exposure fusion 시험 값이다(51.4.4절 PP1d): 프레임 18a 단 수·목표 휘도, 창 장면(320 × 200)의 단
-// 수, setup 허용(half 두 ulp + 2⁻¹⁴ — float tone map·half 저장), 결과 허용(절대 2⁻⁸ — 단마다
-// half 저장이 쌓인다)이다.
+// 수, 높은 창 장면(320 × 256)의 단 수(피라미드 배열 크기), setup 허용(half 두 ulp + 2⁻¹⁴ — float
+// tone map·half 저장), 결과 허용(절대 2⁻⁸ — 단마다 half 저장이 쌓인다)이다.
 constexpr int32 WindowFusionLevels = 3;
 constexpr float WindowFusionTarget = 0.4f;
 constexpr uint32 WindowFusionMipCount = 8;
+constexpr uint32 WindowTallFusionMipCount = 9;
 constexpr double FusionSetupUlps = 2.0;
 constexpr double FusionSetupAbsoluteTolerance = 1.0 / 16384.0;
 constexpr double FusionResultTolerance = 1.0 / 256.0;
@@ -2802,11 +2805,12 @@ void CheckFusionSetup(const FrameResult& frame, const SceneDesc& scene, double s
 // exposure fusion 단 영상 묶음이다(창 장면 단 수까지).
 struct FusionPyramid {
     explicit FusionPyramid(Allocator& allocator) noexcept
-        : levels{Image(allocator), Image(allocator), Image(allocator), Image(allocator),
-                 Image(allocator), Image(allocator), Image(allocator), Image(allocator)} {
+        : levels{Image(allocator), Image(allocator), Image(allocator),
+                 Image(allocator), Image(allocator), Image(allocator),
+                 Image(allocator), Image(allocator), Image(allocator)} {
     }
 
-    Image levels[WindowFusionMipCount];
+    Image levels[WindowTallFusionMipCount];
 };
 
 // GPU 결과 = CPU Laplacian 섞기(GPU 단 0 노출·가중에서 고품질 넷 축소로 피라미드 — half 저장,
@@ -2814,14 +2818,14 @@ struct FusionPyramid {
 void CheckFusionBlend(const FrameResult& frame, const SceneDesc& scene, Allocator& allocator,
                       const char* what) noexcept {
     const uint32 count = frame.fusionLevels;
-    IntVec2 sizes[WindowFusionMipCount];
+    IntVec2 sizes[WindowTallFusionMipCount];
     FusionPyramid exposures(allocator);
     FusionPyramid weights(allocator);
     FusionPyramid results(allocator);
-    bool built = count > 0 && count <= WindowFusionMipCount &&
+    bool built = count > 0 && count <= WindowTallFusionMipCount &&
                  render::ExposureFusionChainSizes(IntVec2(scene.viewMinX, scene.viewMinY),
                                                   IntVec2(scene.viewWidth, scene.viewHeight), count,
-                                                  Span<IntVec2>(sizes, WindowFusionMipCount)) &&
+                                                  Span<IntVec2>(sizes, WindowTallFusionMipCount)) &&
                  frame.fusion.width == scene.viewWidth && frame.fusion.height == scene.viewHeight &&
                  exposures.levels[0].CopyFrom(frame.fusionExposures) &&
                  weights.levels[0].CopyFrom(frame.fusionWeights);
@@ -3384,21 +3388,39 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         // bloom은 지역 노출 없는 CPU, 표시 = CPU(LE는 GPU fusion 결과로).
         render::PostSettings windowFusion = window;
         windowFusion.localExposureMethod = render::LocalExposureMethod::Fusion;
+        // 프레임 18b(리뷰 S2): 텍스처 320 × 256·view 300 × 180 — 단 상한은 텍스처 extent로 9다(view로
+        // 세면 8 — UE :421). 프레임 18c: sharpen + Fusion(가장자리 배율에 Fusion LE). 프레임 18d:
+        // 수동 + 노출 보정 2 + Fusion.
+        render::PostSettings windowFusionSharpen = windowFusion;
+        windowFusionSharpen.sharpen = WindowSharpen;
+        render::PostSettings windowFusionManual = windowFusion;
+        windowFusionManual.exposureMethod = render::AutoExposureMethod::Manual;
+        windowFusionManual.exposureBias = WindowManualExposureBias;
         struct FusionCase {
             int32 levels;
             float target;
             uint32 mipCount;
+            const SceneDesc* scene;
+            const render::PostSettings* settings;
             const char* name;
         };
         const FusionCase fusionCases[] = {
             {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
-             WindowFusionMipCount, "default"},
+             WindowFusionMipCount, &WindowScene, &windowFusion, "default"},
             {WindowFusionLevels, WindowFusionTarget, static_cast<uint32>(WindowFusionLevels),
-             "levels 3 target 0.4"}};
+             &WindowScene, &windowFusion, "levels 3 target 0.4"},
+            {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
+             WindowTallFusionMipCount, &WindowTallScene, &windowFusion, "tall texture"},
+            {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
+             WindowFusionMipCount, &WindowScene, &windowFusionSharpen, "sharpen"},
+            {render::DefaultExposureFusionLevels, render::DefaultExposureFusionTargetLuminance,
+             WindowFusionMipCount, &WindowScene, &windowFusionManual, "manual bias 2"}};
         for (const FusionCase& fusionCase : fusionCases) {
+            const SceneDesc& fusionScene = *fusionCase.scene;
+            const render::PostSettings& fusionSettings = *fusionCase.settings;
             rig.fusionLevels = fusionCase.levels;
             rig.fusionTarget = fusionCase.target;
-            RunFrame(rig, WindowScene, 1.0, windowFusion, ShortFrame, true, current);
+            RunFrame(rig, fusionScene, 1.0, fusionSettings, ShortFrame, true, current);
             if (!current.ok) {
                 continue;
             }
@@ -3409,27 +3431,27 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             Check(current.gridTiles.x == 0 && current.blurred.width == 0 &&
                       current.averageLocalExposure == 1.0f,
                   "Fusion has no bilateral grid and average local exposure 1");
-            CheckFusionSetup(current, WindowScene, 1.0, windowFusion,
+            CheckFusionSetup(current, fusionScene, 1.0, fusionSettings,
                              static_cast<double>(fusionCase.target),
                              "the exposure fusion setup equals the CPU exposures and weights");
-            CheckFusionBlend(current, WindowScene, allocator,
+            CheckFusionBlend(current, fusionScene, allocator,
                              "the exposure fusion blend equals the CPU Laplacian pyramid");
-            CheckBloom(current, WindowScene, 1.0, windowFusion, allocator, bloom,
+            CheckBloom(current, fusionScene, 1.0, fusionSettings, allocator, bloom,
                        "Fusion bloom equals the plain CPU bloom");
             LocalExposureReference reference(allocator);
-            reference.eye = render::ComputeEyeAdaptationParameters(windowFusion);
+            reference.eye = render::ComputeEyeAdaptationParameters(fusionSettings);
             reference.fusion = &current.fusion;
-            CheckDisplay(lut, current, WindowScene, 1.0, windowFusion, &bloom,
+            CheckDisplay(lut, current, fusionScene, 1.0, fusionSettings, &bloom,
                          "the exposure fusion display equals the CPU tone map", &reference);
             // 창 안 한 픽셀의 LE가 1이 아니다(Fusion이 실제로 압축한다).
             const int32 probeX = WindowMinX + (WindowStepX - WindowMinX) / 2;
             const int32 probeY = (WindowMinY + WindowMaxY) / 2;
-            const double gray = SceneTexel(WindowScene, probeX, probeY, 1.0) / PreExposure;
+            const double gray = SceneTexel(fusionScene, probeX, probeY, 1.0) / PreExposure;
             const double color[3] = {gray, gray, gray};
             const double probe =
                 reference.At(color, current.exposure[0],
-                             (probeX - WindowScene.viewMinX + 0.5) / WindowScene.viewWidth,
-                             (probeY - WindowScene.viewMinY + 0.5) / WindowScene.viewHeight);
+                             (probeX - fusionScene.viewMinX + 0.5) / fusionScene.viewWidth,
+                             (probeY - fusionScene.viewMinY + 0.5) / fusionScene.viewHeight);
             printf("    exposure fusion %s: window local exposure %g\n", fusionCase.name, probe);
             Check(!NearRelative(probe, 1.0, ExposureTolerance),
                   "exposure fusion changes the window local exposure");

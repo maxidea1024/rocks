@@ -459,11 +459,13 @@ uint32 ExposureFusionMipCount(IntVec2 extent, int32 levels) noexcept {
     const int32 shortSide = extent.x < extent.y ? extent.x : extent.y;
     const uint32 maximum =
         static_cast<uint32>(math::Floor(LocalLog2(static_cast<double>(shortSide)))) + 1u;
-    if (levels < 1) {
+    // UE Clamp((uint32)levels, 1, MaxMips)다 — 음수는 uint32로 아주 커져 maximum이 된다.
+    const uint32 requested = static_cast<uint32>(levels);
+    if (requested < 1u) {
         return 1;
     }
 
-    return static_cast<uint32>(levels) < maximum ? static_cast<uint32>(levels) : maximum;
+    return requested < maximum ? requested : maximum;
 }
 
 bool ExposureFusionChainSizes(IntVec2 viewRectMin, IntVec2 renderSize, uint32 count,

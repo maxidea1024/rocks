@@ -77,8 +77,8 @@
 //   setup에도 곱한다(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure). 렌더러가 post 사슬 입력에
 //   준다.
 // - render.local_exposure.fusion_target_luminance(실행 중 변경, 유한 float, 기본 0.5)·
-//   render.local_exposure.fusion_levels(실행 중 변경, int, 기본 16 — 쓸 때 [1, 단 상한]으로
-//   자른다): exposure fusion 지역 노출의 목표 휘도와 피라미드 단 수다(51.4.4절 PP1d — UE
+//   render.local_exposure.fusion_levels(실행 중 변경, int, 기본 16 — 쓸 때 UE처럼 uint32로 보고
+//   [1, 단 상한]으로 자른다, 음수는 단 상한): exposure fusion 지역 노출의 목표 휘도와 피라미드 단 수다(51.4.4절 PP1d — UE
 //   r.LocalExposure.ExposureFusion.TargetLuminance·NumLevels). 렌더러가 post 사슬 입력에 준다.
 // - render.subsurface.enable(실행 중 변경, 0·1, 기본 1)·render.subsurface.scale(실행 중 변경, 0–1,
 //   기본 1): SubsurfaceProfile 화면 공간 산란이다(32.6.13절 RS9b2b — UE r.SubsurfaceScattering·
