@@ -2981,7 +2981,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                              "the local exposure display equals the CPU tone map", &reference);
             }
 
-            windowDisplayKept = windowDisplay.TryResize(current.display.Size());
+            windowDisplayKept = windowDisplay.TryResize(current.display.Size()).IsOk();
             for (usize index = 0; windowDisplayKept && index < current.display.Size(); ++index) {
                 windowDisplay[index] = current.display[index];
             }
