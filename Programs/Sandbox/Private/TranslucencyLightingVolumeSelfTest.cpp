@@ -798,8 +798,6 @@ void ExecuteInject(graphics::Device& device, Allocator& allocator, render::Shade
     Check(handles.Count() == 0, "the handle table is empty after the injection graph");
 }
 
-}
-
 // 주입 변형 하나다(광원 여섯 — 그림자 없음).
 void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
                const render::TranslucencyLightingVolumeShaders& opened,
