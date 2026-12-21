@@ -470,7 +470,8 @@ private:
     ID3D11Buffer* BoundConstantBuffer(uint32 stage, uint32 slot, uint32& bytes) const noexcept;
     // dispatch 뒤 CS view를 풀어 다음 그리기가 같은 버퍼를 읽을 수 있게 한다.
     void FinishDispatch() noexcept;
-    // 묶인 PS storage image(OM UAV slot 색 대상 수 – 7)를 푼다(render target은 그대로).
+    // 묶인 PS storage image(OM UAV slot [색 대상 수, MaxBoundUnorderedViews))를 푼다(render
+    // target은 그대로).
     void UnbindPixelUavs() noexcept;
     // 간접 인자 버퍼(Indirect 용도, offset 4 byte 배수, 범위 안)다. 아니면 null이다.
     ID3D11Buffer* IndirectArguments(BufferHandle arguments, uint64 offset, uint64 bytes) noexcept;

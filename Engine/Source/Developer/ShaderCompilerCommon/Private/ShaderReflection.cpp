@@ -936,14 +936,15 @@ private:
                              count(ShaderResourceKind::Sampler), limits.samplers);
         }
 
-        // pixelStorage를 요구한 PS의 텍스처 storage image는 uavStages 밖 예외다(7.2절 13항 개정
-        // 88).
+        // pixelStorage를 요구한 PS의 RWTexture2D·RWTexture2DArray·RWTexture3D storage image만
+        // uavStages 밖 예외다(7.2절 13항 개정 88 — 1D·cube 모양은 예외가 아니다).
         uint32 pixelImages = 0;
         if (PixelStorageAllowed()) {
             for (const ShaderBindingResource& binding : pending_) {
                 pixelImages += binding.kind == ShaderResourceKind::StorageImage &&
-                                       binding.shape >= ShaderResourceShape::Texture1D &&
-                                       binding.shape <= ShaderResourceShape::TextureCubeArray
+                                       (binding.shape == ShaderResourceShape::Texture2D ||
+                                        binding.shape == ShaderResourceShape::Texture2DArray ||
+                                        binding.shape == ShaderResourceShape::Texture3D)
                                    ? 1u
                                    : 0u;
             }

@@ -574,6 +574,12 @@ bool D3D11Device::PrepareDraw(bool indexed) noexcept {
     // 그대로). PS UAV가 없는 그리기 앞에서는 앞서 묶은 UAV를 푼다(같은 자원을 SRV로 읽을 때
     // 런타임이 입력을 null로 바꾸지 않게).
     if (pipeline->pixelUavEnd > pipeline->pixelUavFirst) {
+        // UAV 시작 slot이 이 pass의 색 대상 수보다 작으면 런타임이 묶기를 거부한다(쓰기가 사라짐 —
+        // 무시한 그리기로 센다).
+        if (pipeline->pixelUavFirst < target_.colorCount) {
+            return false;
+        }
+
         ID3D11UnorderedAccessView* uavs[MaxBoundUnorderedViews] = {};
         for (uint32 index = 0; index < pipeline->slots.count; ++index) {
             const PipelineSlotBinding& binding = pipeline->slots.bindings[index];

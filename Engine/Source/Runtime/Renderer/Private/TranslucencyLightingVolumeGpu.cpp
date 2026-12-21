@@ -855,7 +855,9 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeAmbientC
 }
 
 bool TranslucencyVolumeMarkSupported(graphics::Device& device) noexcept {
-    return device.Caps().features.pixelStores &&
+    const graphics::DeviceCaps& caps = device.Caps();
+    return caps.features.pixelStores &&
+           caps.limits.pixel.storageImages >= TranslucencyLightingVolumeCascadeCount &&
            graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(TranslucencyVolumeMarkFormat),
                                         graphics::PixelFormatCaps::StorageWrite);
 }

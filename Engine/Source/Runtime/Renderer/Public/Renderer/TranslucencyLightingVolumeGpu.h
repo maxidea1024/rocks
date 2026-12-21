@@ -211,7 +211,8 @@ struct TranslucencyVolumeMarkTextures {
     GraphTextureView writes[TranslucencyLightingVolumeCascadeCount];
 };
 
-// 장치가 표지를 그릴 수 있는가다(PS storage 쓰기 — DeviceCaps pixelStores, 표지 형식 storage 쓰기).
+// 장치가 표지를 그릴 수 있는가다(PS storage 쓰기 — DeviceCaps pixelStores, PS storage image 한도 ≥
+// cascade 수(표지 둘), 표지 형식 storage 쓰기).
 ROCKS_RENDERER_API bool TranslucencyVolumeMarkSupported(graphics::Device& device) noexcept;
 
 // 표지 텍스처 둘(Dim³, Storage)을 만들고 0으로 지우는 compute pass를 넣는다(UE AddClearUAVPass 0 —
