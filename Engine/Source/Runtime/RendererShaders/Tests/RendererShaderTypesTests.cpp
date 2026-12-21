@@ -507,8 +507,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize SkyAtmosphereTypeCount = 6;
         // 후처리 사슬 CS 여덟(histogram·노출·CombineLUT·bloom 둘·TAA 둘·TAA 뒤 AfterMotionBlur
         // 합성 — 28.4.2절 RS5c3)과 PS 셋(tone map·FXAA·spatial upscale)이다(29장 RS6a–d).
-        // 광선 축 TAA CS 하나(40.5h절 LS1c)와 노출 readback 판 CS 하나(51.4.1절 PP1a)를 더한다.
-        constexpr usize PostChainTypeCount = 13;
+        // 광선 축 TAA CS 하나(40.5h절 LS1c), 노출 readback 판 CS 하나(51.4.1절 PP1a)와 Basic 노출
+        // CS 하나(51.4.2절 PP1b2)를 더한다.
+        constexpr usize PostChainTypeCount = 14;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;

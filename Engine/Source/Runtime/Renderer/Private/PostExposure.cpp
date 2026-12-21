@@ -52,6 +52,7 @@ double ManualExposureEv100(const PostSettings& settings) noexcept {
 EyeAdaptationParameters ComputeEyeAdaptationParameters(const PostSettings& settings) noexcept {
     EyeAdaptationParameters out;
     out.manual = settings.exposureMethod == AutoExposureMethod::Manual;
+    out.basic = settings.exposureMethod == AutoExposureMethod::Basic;
     out.luminanceMax = ExposureLensAttenuationReference / math::Max(ExposureLensAttenuation, 0.01);
     const double logMax = settings.histogramLogMax + Log2(out.luminanceMax);
     const double logMin =
@@ -75,7 +76,8 @@ EyeAdaptationParameters ComputeEyeAdaptationParameters(const PostSettings& setti
     minWhite = math::Min(minWhite, maxWhite);
     out.histogramScale = 1.0 / (logMax - logMin);
     out.histogramBias = -logMin * out.histogramScale;
-    out.luminanceMin = Exp2(logMin);
+    // Basic은 검정이 NaN·아주 작은 값이 되지 않게 작은 하한만 둔다(UE :690–693).
+    out.luminanceMin = out.basic ? ExposureBasicLuminanceMin : Exp2(logMin);
     out.speedUp = settings.exposureSpeedUp;
     out.speedDown = settings.exposureSpeedDown;
     const double startTimeUp = out.startDistance / math::Max(out.speedUp, ExposureMinSpeed);
@@ -151,6 +153,58 @@ double HistogramAverageLuminance(Span<const double> histogram,
     }
 
     return Exp2(weightedLog / weight);
+}
+
+double BasicLogLuminanceAlpha(double luminance,
+                              const EyeAdaptationParameters& parameters) noexcept {
+    const double logLuminance =
+        math::Clamp(Log2(luminance), ExposureBasicLogMin, ExposureBasicLogMax);
+    return parameters.histogramScale * logLuminance + parameters.histogramBias;
+}
+
+double BasicAverageLuminance(Span<const double> alpha, int32 width, int32 height,
+                             const EyeAdaptationParameters& parameters) noexcept {
+    const uint32 side = ExposureBasicGridSide;
+    const uint32 rectWidth = width > 0 ? static_cast<uint32>(width) : 0u;
+    const uint32 rectHeight = height > 0 ? static_cast<uint32>(height) : 0u;
+    double value = 0.0;
+    double weight = 0.0;
+    for (uint32 gridY = 0; gridY < side; ++gridY) {
+        for (uint32 gridX = 0; gridX < side; ++gridX) {
+            const uint32 minX = rectWidth * gridX / side;
+            const uint32 maxX = rectWidth * (gridX + 1) / side;
+            const uint32 minY = rectHeight * gridY / side;
+            const uint32 maxY = rectHeight * (gridY + 1) / side;
+            if (maxX == minX || maxY == minY) {
+                weight += ExposureBasicEmptyWeight;
+                continue;
+            }
+
+            double regionValue = 0.0;
+            double regionWeight = 0.0;
+            for (uint32 x = minX; x < maxX; ++x) {
+                for (uint32 y = minY; y < maxY; ++y) {
+                    const double sample = alpha[static_cast<usize>(y) * rectWidth + x];
+                    double sampleWeight = math::Max(1.0, ExposureBasicMinWeight);
+                    const double position = math::Clamp(sample, 0.0, 1.0) *
+                                            static_cast<double>(PostHistogramBucketCount - 1);
+                    if (static_cast<uint32>(position) == 0) {
+                        sampleWeight *= parameters.blackBucketInfluence;
+                    }
+
+                    regionValue += sampleWeight * sample;
+                    regionWeight += sampleWeight;
+                }
+            }
+
+            value += regionValue;
+            weight += math::Max(regionWeight, ExposureBasicEmptyWeight);
+        }
+    }
+
+    const double logAverage =
+        (value / weight - parameters.histogramBias) / parameters.histogramScale;
+    return Exp2(logAverage);
 }
 
 EyeAdaptationResult EyeAdaptationStep(double averageLuminance, double previousExposureScale,

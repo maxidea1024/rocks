@@ -3,7 +3,8 @@
 // 사각형 UV로 옮긴 bilinear 표본 하나(half-res 장면 색, UE DOWNSAMPLE_QUALITY_LOW), 갈래 1은 ± 입력 texel 하나의 넷
 // 평균(사슬 단, HIGH — rgb는 max(·, 0))이고 둘 다 알파도 표본·평균한다. 표본은 입력 사각형 안쪽 bilinear 경계로
 // 자른다. 갈래 2는 같은 크기 입력을 Load하는 bloom setup이고 알파는 0이다. threshold가 있으면 양 = saturate((휘도 ÷
-// preExposure × 노출 − threshold) × 0.5)를 rgb에 곱한다(노출은 이번 프레임 노출 텍스처 x).
+// preExposure × 노출 − threshold) × 0.5)를 rgb에 곱한다(노출은 이번 프레임 노출 텍스처 x). Basic 노출이면 장면 사슬
+// 첫 축소 단이 알파에 scale × clamp(log2 max(균등 휘도 ÷ preExposure, 하한), −10, 20) + bias를 쓴다(51.4.2절 PP1b2).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/BloomDownsampleConstants.rsh"
 #include "/Engine/Private/PostProcess/PostCommon.rsh"
@@ -17,6 +18,9 @@ static const float BloomThresholdSlope = 0.5;
 // 갈래 값이다(Renderer/PostBloom.h BloomDownsampleMode).
 static const float BloomModeHigh = 1.0;
 static const float BloomModeSetup = 2.0;
+// Basic 노출 log2 휘도 범위다(Renderer/PostExposure.h ExposureBasicLogMin·Max).
+static const float BasicLogMin = -10.0;
+static const float BasicLogMax = 20.0;
 
 [numthreads(8, 8, 1)]
 void BloomDownsampleCompute(uint3 id : SV_DispatchThreadID) {
@@ -49,6 +53,15 @@ void BloomDownsampleCompute(uint3 id : SV_DispatchThreadID) {
         const float exposure = Exposure.Load(int3(0, 0, 0)).x;
         const float luminance = dot(color.rgb * BloomDownsample.control.w, BloomDownsample.luminance.rgb) * exposure;
         color.rgb *= saturate((luminance - BloomDownsample.control.z) * BloomThresholdSlope);
+    }
+
+    // Basic 노출 log 휘도 알파(51.4.2절 PP1b2 — UE BasicEyeAdaptationSetupPS, 사슬 첫 축소 단).
+    if (BloomDownsample.logLuminance.x > 0.5) {
+        const float3 exposed = color.rgb * BloomDownsample.control.w;
+        const float intensity =
+            max(dot(exposed, BloomDownsample.luminance.www), BloomDownsample.logLuminance.w);
+        const float logIntensity = clamp(log2(intensity), BasicLogMin, BasicLogMax);
+        color.a = BloomDownsample.logLuminance.y * logIntensity + BloomDownsample.logLuminance.z;
     }
 
     BloomTarget[id.xy] = color;

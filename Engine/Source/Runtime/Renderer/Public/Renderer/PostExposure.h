@@ -5,10 +5,11 @@
 #include <RenderData/PostSettings.h>
 
 // 자동·수동 노출의 파라미터와 CPU 참조다(Docs/Design/Renderer 29.3절 RS6a). 파라미터는 UE 5.8
-// GetEyeAdaptationParameters(PostProcessEyeAdaptation.cpp:593–772)와 같은 식이고, 평균·적응 한 걸음은
-// UE PostProcessHistogramCommon.ush ComputeAverageLuminanceWithoutOutlier·ComputeEyeAdaptation과
-// PostProcessEyeAdaptation.usf EyeAdaptationCommon을 double로 옮겼다. GPU 셰이더
-// /Engine/Private/PostProcess/EyeAdaptation.rsf가 같은 식을 float로 돌리고 self-test가 둘을 비교한다.
+// GetEyeAdaptationParameters(PostProcessEyeAdaptation.cpp:593–772)와 같은 식이고, 평균·적응 한
+// 걸음은 UE PostProcessHistogramCommon.ush
+// ComputeAverageLuminanceWithoutOutlier·ComputeEyeAdaptation과 PostProcessEyeAdaptation.usf
+// EyeAdaptationCommon을 double로 옮겼다. GPU 셰이더 /Engine/Private/PostProcess/EyeAdaptation.rsf가
+// 같은 식을 float로 돌리고 self-test가 둘을 비교한다.
 //
 // 사용 예(view마다 한 프레임 — 평균은 histogram에서):
 //   const render::EyeAdaptationParameters parameters =
@@ -41,16 +42,30 @@ inline constexpr double ExposureMaxPercent = 99.0;
 inline constexpr double ExposurePercentEqualEpsilon = 0.0001;
 // 휘도 가중(UE r.AutoExposure.LuminanceMethod 0 — RGB 균등)이다.
 inline constexpr double ExposureLuminanceWeight = 1.0 / 3.0;
+// Basic 노출(51.4.2절 PP1b2 — UE AEM_Basic)의 상수다: 휘도 하한(UE LuminanceMin 0.0001), 사슬 첫
+// 축소 pass가 알파에 넣는 log2 휘도 범위(UE BasicEyeAdaptationSetupPS clamp −10·20), subregion 격자
+// 한 변(UE TGSIZE 16), 가중 하한(UE max(AdaptationWeightTexture, 0.05)), 빈 subregion 가중(UE
+// 0.0000000001).
+inline constexpr double ExposureBasicLuminanceMin = 0.0001;
+inline constexpr double ExposureBasicLogMin = -10.0;
+inline constexpr double ExposureBasicLogMax = 20.0;
+inline constexpr uint32 ExposureBasicGridSide = 16;
+inline constexpr double ExposureBasicMinWeight = 0.05;
+inline constexpr double ExposureBasicEmptyWeight = 0.0000000001;
 
 // view 하나의 노출 파라미터다(UE FEyeAdaptationParameters의 쓰는 칸).
 struct EyeAdaptationParameters {
     bool manual = false;
+    // Basic 노출(장면 사슬 log 휘도 평균 — 51.4.2절 PP1b2)인가다. 거짓이고 manual도 거짓이면
+    // histogram이다.
+    bool basic = false;
     // 늘 바로 목표인가(수동, 노출 범위가 비었음, 음수 속도 — UE ForceTarget의 설정 몫)다.
     bool alwaysForceTarget = false;
     // histogram 위치 = log2(휘도) × scale + bias다.
     double histogramScale = 0.0;
     double histogramBias = 0.0;
-    // histogram이 세는 가장 어두운 휘도(2^LogMin)와 흰점 휘도 최대(렌즈 감쇠)다.
+    // histogram이 세는 가장 어두운 휘도(2^LogMin — Basic은 ExposureBasicLuminanceMin)와 흰점 휘도
+    // 최대(렌즈 감쇠)다.
     double luminanceMin = 0.0;
     double luminanceMax = 1.0;
     // 뺄 백분율(0.01 – 0.99)이다.
@@ -95,15 +110,29 @@ ROCKS_RENDERER_API void AccumulateHistogram(double luminance, double weight,
                                             Span<double> histogram) noexcept;
 
 // 외곽값을 뺀 평균 휘도다(UE ComputeAverageLuminanceWithoutOutlier). histogram은 bucket 수 칸이다.
-ROCKS_RENDERER_API double HistogramAverageLuminance(Span<const double> histogram,
-                                                    const EyeAdaptationParameters& parameters) noexcept;
+ROCKS_RENDERER_API double
+HistogramAverageLuminance(Span<const double> histogram,
+                          const EyeAdaptationParameters& parameters) noexcept;
+
+// Basic 노출이 사슬 첫 축소 pass에서 알파에 넣는 값이다(UE BasicEyeAdaptationSetupPS):
+// histogram scale × clamp(log2 luminance, −10, 20) + bias. luminance는 이미 max(…, LuminanceMin)을
+// 거친 노출 휘도(색 ÷ preExposure)다.
+ROCKS_RENDERER_API double
+BasicLogLuminanceAlpha(double luminance, const EyeAdaptationParameters& parameters) noexcept;
+
+// Basic 노출의 평균 장면 휘도다(UE BasicEyeAdaptationCS — 사각형을 16 × 16 subregion으로 나눠
+// subregion마다 가중 합(가중 = max(1, 0.05) — metering mask 전, 알파의 histogram bucket이 0이면 ×
+// 흑 bucket 가중, 빈 subregion은 (0, 10⁻¹⁰)), 합의 비를 log 휘도로 되돌려 exp2). alpha는 사슬
+// 마지막 단(width × height, 행 우선)의 알파다.
+ROCKS_RENDERER_API double BasicAverageLuminance(Span<const double> alpha, int32 width, int32 height,
+                                                const EyeAdaptationParameters& parameters) noexcept;
 
 // 적응 한 걸음이다(UE EyeAdaptationCommon·ComputeEyeAdaptation). previousExposureScale은 직전 결과
 // exposureScale(0이면 1로 본다), forceTarget이면 바로 목표다(cut·이력 없음 — 설정 몫은
 // alwaysForceTarget).
-ROCKS_RENDERER_API EyeAdaptationResult EyeAdaptationStep(
-    double averageLuminance, double previousExposureScale, double deltaTime, bool forceTarget,
-    const EyeAdaptationParameters& parameters) noexcept;
+ROCKS_RENDERER_API EyeAdaptationResult
+EyeAdaptationStep(double averageLuminance, double previousExposureScale, double deltaTime,
+                  bool forceTarget, const EyeAdaptationParameters& parameters) noexcept;
 
 // 고정 노출 배율이다(UE GetEyeAdaptationFixedExposure — 0.18 ÷ 평균 범위 가운데 × 보정).
 ROCKS_RENDERER_API double FixedExposureScale(const EyeAdaptationParameters& parameters) noexcept;

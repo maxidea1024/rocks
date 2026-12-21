@@ -174,4 +174,57 @@ TEST(Renderer_PostExposureAdaptationStep) {
     CHECK(Near(forced.averageLuminance, Exp2(30.0)));
 }
 
+// Basic 노출 파라미터와 log 휘도 알파(UE BasicEyeAdaptationSetupPS — 51.4.2절 PP1b2).
+TEST(Renderer_PostExposureBasicAlpha) {
+    render::PostSettings settings;
+    settings.exposureMethod = render::AutoExposureMethod::Basic;
+    const render::EyeAdaptationParameters p = render::ComputeEyeAdaptationParameters(settings);
+    CHECK(p.basic && !p.manual && !p.alwaysForceTarget);
+    CHECK(Near(p.luminanceMin, render::ExposureBasicLuminanceMin));
+    CHECK(!Defaults().basic);
+    // 휘도 1은 log 0 → bias, 2^5는 5/30 + 1/3이다.
+    CHECK(Near(render::BasicLogLuminanceAlpha(1.0, p), 1.0 / 3.0));
+    CHECK(Near(render::BasicLogLuminanceAlpha(Exp2(5.0), p), 5.0 / 30.0 + 1.0 / 3.0));
+    // log 범위 −10·20 밖은 자른다.
+    CHECK(Near(render::BasicLogLuminanceAlpha(Exp2(-14.0), p), 0.0));
+    CHECK(Near(render::BasicLogLuminanceAlpha(Exp2(25.0), p), 1.0));
+}
+
+// Basic 평균: subregion 가중 합의 비 → log 휘도 → exp2(UE BasicEyeAdaptationCS).
+TEST(Renderer_PostExposureBasicAverage) {
+    render::PostSettings settings;
+    settings.exposureMethod = render::AutoExposureMethod::Basic;
+    render::EyeAdaptationParameters p = render::ComputeEyeAdaptationParameters(settings);
+    constexpr int32 Width = 20;
+    constexpr int32 Height = 12;
+    double alpha[Width * Height] = {};
+    const double unit = render::BasicLogLuminanceAlpha(1.0, p);
+    const double bright = render::BasicLogLuminanceAlpha(Exp2(4.0), p);
+    for (double& value : alpha) {
+        value = unit;
+    }
+
+    // 고른 값은 그 휘도다(빈 subregion 가중 10⁻¹⁰은 무시할 만하다).
+    CHECK(Near(render::BasicAverageLuminance(Span<const double>(alpha), Width, Height, p), 1.0,
+               1.0e-6));
+    // 반은 log 0, 반은 log 4 → log 평균 2.
+    for (int32 index = 0; index < Width * Height; index += 2) {
+        alpha[index] = bright;
+    }
+
+    CHECK(Near(render::BasicAverageLuminance(Span<const double>(alpha), Width, Height, p), 4.0,
+               1.0e-6));
+    // histogram bucket 0(알파 < 1/63)은 흑 bucket 가중(기본 0)을 곱한다 — 평균에서 빠진다.
+    for (int32 index = 1; index < Width * Height; index += 2) {
+        alpha[index] = 0.0;
+    }
+
+    CHECK(Near(render::BasicAverageLuminance(Span<const double>(alpha), Width, Height, p), 16.0,
+               1.0e-6));
+    // 가중 1이면 둘이 같은 무게다: log 평균 (4 + (−10)) / 2 = −3.
+    p.blackBucketInfluence = 1.0;
+    CHECK(Near(render::BasicAverageLuminance(Span<const double>(alpha), Width, Height, p),
+               Exp2(-3.0), 1.0e-6));
+}
+
 } // namespace post_exposure_tests_file

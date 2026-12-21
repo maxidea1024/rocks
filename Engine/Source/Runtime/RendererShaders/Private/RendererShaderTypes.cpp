@@ -121,6 +121,7 @@ constexpr char SkyCloudComposeSource[] = "/Engine/Private/Sky/SkyCloudCompose.rs
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
 constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptation.rsf";
+constexpr char BasicEyeAdaptationSource[] = "/Engine/Private/PostProcess/BasicEyeAdaptation.rsf";
 constexpr char PostExposureReadbackSource[] =
     "/Engine/Private/PostProcess/PostExposureReadback.rsf";
 constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/CombineLut.rsf";
@@ -2186,6 +2187,8 @@ constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
 constexpr shader::ShaderParameterLayout EyeAdaptationLayouts[] = {
     shader::ShaderParameterLayoutOf<EyeAdaptationConstants>()};
+constexpr shader::ShaderParameterLayout BasicEyeAdaptationLayouts[] = {
+    shader::ShaderParameterLayoutOf<BasicEyeAdaptationConstants>()};
 constexpr shader::ShaderParameterLayout PostExposureReadbackLayouts[] = {
     shader::ShaderParameterLayoutOf<PostExposureReadbackConstants>()};
 constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
@@ -2220,6 +2223,9 @@ constexpr shader::ShaderTypeDesc PostHistogramComputeDesc =
 constexpr shader::ShaderTypeDesc EyeAdaptationComputeDesc =
     MakePostChainType(EyeAdaptationComputeType, EyeAdaptationSource, "EyeAdaptationCompute",
                       shader::ShaderStageCompute, EyeAdaptationLayouts);
+constexpr shader::ShaderTypeDesc BasicEyeAdaptationComputeDesc = MakePostChainType(
+    BasicEyeAdaptationComputeType, BasicEyeAdaptationSource, "BasicEyeAdaptationCompute",
+    shader::ShaderStageCompute, BasicEyeAdaptationLayouts);
 constexpr shader::ShaderTypeDesc PostExposureReadbackComputeDesc = MakePostChainType(
     PostExposureReadbackComputeType, PostExposureReadbackSource, "PostExposureReadbackCompute",
     shader::ShaderStageCompute, PostExposureReadbackLayouts);
@@ -2419,6 +2425,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SkyCloudComposePixelDesc,
     &PostHistogramComputeDesc,
     &EyeAdaptationComputeDesc,
+    &BasicEyeAdaptationComputeDesc,
     &PostExposureReadbackComputeDesc,
     &CombineLutComputeDesc,
     &PostTonemapPixelDesc,

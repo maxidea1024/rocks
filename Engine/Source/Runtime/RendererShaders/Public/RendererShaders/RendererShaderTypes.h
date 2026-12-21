@@ -581,6 +581,10 @@ inline constexpr char PostCombinedLutName[] = "CombinedLut";
 // ExposureReadbackTarget RGBA8Unorm 8×1)다.
 ROCKS_SHADER_TYPE_NAME(PostExposureReadbackComputeType, "PostExposureReadbackCompute");
 inline constexpr char PostExposureReadbackTargetName[] = "ExposureReadbackTarget";
+// Basic 노출 CS(51.4.2절 PP1b2 — BasicEyeAdaptationConstants, 읽기 BasicColor·PreviousExposure,
+// 쓰기 slot 0 ExposureTarget RGBA32Float 1×1)다.
+ROCKS_SHADER_TYPE_NAME(BasicEyeAdaptationComputeType, "BasicEyeAdaptationCompute");
+inline constexpr char BasicEyeAdaptationColorName[] = "BasicColor";
 // bloom(29.7절 RS6b): 축소 CS(BloomDownsampleConstants, 읽기 BloomInput·Exposure, 쓰기 slot 0
 // BloomTarget RGBA16Float), blur CS(BloomBlurConstants, 읽기 BloomFilter·BloomAdditive, 쓰기 slot 0
 // BloomTarget). tone map PS는 Bloom을 더 읽는다.

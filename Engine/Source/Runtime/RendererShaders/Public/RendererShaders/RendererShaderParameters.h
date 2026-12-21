@@ -2286,6 +2286,22 @@ struct alignas(16) PostExposureReadbackConstants {
     shader::ShaderFloat4 values;
 };
 
+// Basic 노출 CS의 dispatch별 상수다(80 byte, Renderer 51.4.2절 PP1b2 — 셰이더는
+// BasicEyeAdaptation.<멤버>). 적응 칸(luminance·speed·control)은 EyeAdaptationConstants와 같다.
+ROCKS_SHADER_PARAMETERS(Name = "BasicEyeAdaptation", RootConstants)
+struct alignas(16) BasicEyeAdaptationConstants {
+    // histogram scale·bias, 흑 bucket 가중(나머지 0)이다.
+    shader::ShaderFloat4 histogram;
+    // 최소·최대 평균 휘도, 회색 보정, 프레임 간격(초)이다.
+    shader::ShaderFloat4 luminance;
+    // 올림·내림 속도와 지수 적응 M 둘이다.
+    shader::ShaderFloat4 speed;
+    // 지수 전환 거리, 바로 목표(0·1), 0, 이력 있음(0·1)이다.
+    shader::ShaderFloat4 control;
+    // 사슬 마지막 단 사각형 폭·높이(원점 — 나머지 0)다.
+    shader::ShaderUint4 rect;
+};
+
 // CombineLUT CS의 dispatch별 상수다(48 byte, Renderer 29.4절 RS6a — 셰이더는 CombineLut.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "CombineLut", RootConstants)
 struct alignas(16) CombineLutConstants {
@@ -2375,7 +2391,7 @@ struct alignas(16) PostTemporalAAConstants {
     shader::ShaderFloat4 history;
 };
 
-// bloom 축소 CS의 dispatch별 상수다(64 byte, Renderer 29.7절 RS6b — 셰이더는
+// bloom 축소 CS의 dispatch별 상수다(80 byte, Renderer 29.7절 RS6b — 셰이더는
 // BloomDownsample.<멤버>). half-res 장면 색은 SceneColor view 사각형에서 표본 하나, 사슬 단은 앞
 // 단에서 고품질 넷, bloom setup은 같은 크기 Load + threshold다(51.4.2절 PP1b1).
 ROCKS_SHADER_PARAMETERS(Name = "BloomDownsample", RootConstants)
@@ -2387,8 +2403,10 @@ struct alignas(16) BloomDownsampleConstants {
     // 갈래(0 bilinear 하나, 1 넷 평균, 2 Load — BloomDownsampleMode), threshold 있음(0·1),
     // threshold, 1 ÷ preExposure다.
     shader::ShaderFloat4 control;
-    // 휘도 가중 rgb(나머지 0)다.
+    // bloom 휘도 가중 rgb와 노출 휘도 가중(RGB 균등 — Basic 노출 알파)이다.
     shader::ShaderFloat4 luminance;
+    // Basic 노출 log 휘도 알파(51.4.2절 PP1b2): 켬(0·1), histogram scale·bias, 휘도 하한이다.
+    shader::ShaderFloat4 logLuminance;
 };
 
 // bloom blur CS의 dispatch별 상수다(80 byte, Renderer 29.7절 RS6b — 셰이더는 BloomBlur.<멤버>).

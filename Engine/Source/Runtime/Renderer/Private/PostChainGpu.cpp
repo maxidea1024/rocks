@@ -29,6 +29,7 @@ namespace {
 TraceScopeName PostHistogramPassName("Renderer.PostHistogram");
 TraceScopeName PostEmptyPassName("Renderer.PostEmpty");
 TraceScopeName EyeAdaptationPassName("Renderer.EyeAdaptation");
+TraceScopeName BasicEyeAdaptationPassName("Renderer.BasicEyeAdaptation");
 TraceScopeName PostExposureReadbackPassName("Renderer.PostExposureReadback");
 TraceScopeName CombineLutPassName("Renderer.CombineLut");
 TraceScopeName PostTonemapPassName("Renderer.PostTonemap");
@@ -213,6 +214,8 @@ struct DownsampleStep {
     bool threshold = false;
     float thresholdValue = 0.0f;
     GraphTexture exposure{};
+    // Basic 노출 log 휘도 알파를 넣을 때의 파라미터다(51.4.2절 PP1b2 — 사슬 첫 축소 단만).
+    const EyeAdaptationParameters* logLuminance = nullptr;
     TraceScopeName* pass = nullptr;
     const char* name = "";
 };
@@ -247,7 +250,15 @@ Result<GraphTexture> AddDownsample(RenderGraph& graph, const PostChainShaders& o
                                   oneOverPreExposure};
     dispatch.constants.luminance = {static_cast<float>(PostBloomLuminanceWeights[0]),
                                     static_cast<float>(PostBloomLuminanceWeights[1]),
-                                    static_cast<float>(PostBloomLuminanceWeights[2]), 0.0f};
+                                    static_cast<float>(PostBloomLuminanceWeights[2]),
+                                    static_cast<float>(ExposureLuminanceWeight)};
+    if (step.logLuminance != nullptr) {
+        dispatch.constants.logLuminance = {1.0f,
+                                           static_cast<float>(step.logLuminance->histogramScale),
+                                           static_cast<float>(step.logLuminance->histogramBias),
+                                           static_cast<float>(step.logLuminance->luminanceMin)};
+    }
+
     if (auto added = AddBloomCompute(graph, *step.pass, dispatch); !added) {
         return Result<GraphTexture>::Failure(added.Error());
     }
@@ -256,12 +267,14 @@ Result<GraphTexture> AddDownsample(RenderGraph& graph, const PostChainShaders& o
 }
 
 // 사슬 단 1부터를 넷 평균으로 채운다(UE FTextureDownsampleChain::Init — 단 0은 채워져 있다).
-// sizes[i]는 단 i 크기다.
+// sizes[i]는 단 i 크기다. logLuminance가 있으면 단 1이 알파에 Basic 노출 log 휘도를 넣는다(UE
+// bLogLumaInAlpha — 51.4.2절 PP1b2).
 Result<void> AddDownsampleChain(RenderGraph& graph, const PostChainShaders& opened,
                                 GraphTexture (&chain)[PostSceneChainStageCount],
                                 const IntVec2 (&sizes)[PostSceneChainStageCount],
                                 GraphTexture exposure, TraceScopeName& pass, const char* name,
-                                float oneOverPreExposure) noexcept {
+                                float oneOverPreExposure,
+                                const EyeAdaptationParameters* logLuminance = nullptr) noexcept {
     for (uint32 stage = 1; stage < PostSceneChainStageCount; ++stage) {
         DownsampleStep step;
         step.input = chain[stage - 1];
@@ -270,6 +283,7 @@ Result<void> AddDownsampleChain(RenderGraph& graph, const PostChainShaders& open
         step.outputSize = sizes[stage];
         step.mode = BloomDownsampleMode::High;
         step.exposure = exposure;
+        step.logLuminance = stage == 1 ? logLuminance : nullptr;
         step.pass = &pass;
         step.name = name;
         auto added = AddDownsample(graph, opened, step, oneOverPreExposure);
@@ -492,6 +506,13 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         return Result<void>::Failure(readback.Error());
     }
 
+    uint32 basicEntry = 0;
+    auto basic = OpenCompute(shaders, cache, BasicEyeAdaptationComputeType, EyeAdaptationTargetName,
+                             sizeof(BasicEyeAdaptationConstants), basicEntry);
+    if (!basic) {
+        return Result<void>::Failure(basic.Error());
+    }
+
     auto lut = OpenCompute(shaders, cache, CombineLutComputeType, CombineLutTargetName,
                            sizeof(CombineLutConstants), lutEntry);
     if (!lut) {
@@ -593,6 +614,10 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     auto eyePrevious = FindSlot(shaders, eyeEntry, EyeAdaptationPreviousName, "EyeAdaptation");
     auto readbackExposure =
         FindSlot(shaders, readbackEntry, PostExposureName, "PostExposureReadback");
+    auto basicColor =
+        FindSlot(shaders, basicEntry, BasicEyeAdaptationColorName, "BasicEyeAdaptation");
+    auto basicPrevious =
+        FindSlot(shaders, basicEntry, EyeAdaptationPreviousName, "BasicEyeAdaptation");
     auto tonemapScene = FindSlot(shaders, tonemap.Value(), PostSceneColorName, "PostTonemap");
     auto tonemapExposure = FindSlot(shaders, tonemap.Value(), PostExposureName, "PostTonemap");
     auto tonemapLut = FindSlot(shaders, tonemap.Value(), PostCombinedLutName, "PostTonemap");
@@ -628,7 +653,7 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         &bloomFilter,      &bloomAdditive,    &fxaaInput,       &upscaleInput,     &temporalScene,
         &temporalDepth,    &temporalVelocity, &temporalHistory, &temporalExposure, &mainScene,
         &mainDepth,        &mainVelocity,     &mainHistory,     &mainExposure,     &shaftScene,
-        &shaftDepth,       &shaftHistory};
+        &shaftDepth,       &shaftHistory,     &basicColor,      &basicPrevious};
     for (const Result<uint32>* slot : slots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -639,6 +664,9 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.eyeAdaptation = eye.Value();
     out.exposureReadback = readback.Value();
     out.exposureReadbackExposureSlot = readbackExposure.Value();
+    out.basicEyeAdaptation = basic.Value();
+    out.basicColorSlot = basicColor.Value();
+    out.basicPreviousSlot = basicPrevious.Value();
     out.combineLut = lut.Value();
     out.bloomDownsample = downsample.Value();
     out.bloomBlur = blur.Value();
@@ -724,6 +752,15 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                    "Renderer post chain anti-aliasing method {Method} is unknown; the view is not "
                    "displayed",
                    static_cast<int32>(settings.antiAliasing));
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (static_cast<uint32>(settings.exposureMethod) >
+        static_cast<uint32>(LastAutoExposureMethod)) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain auto exposure method {Method} is unknown; the view is not "
+                   "displayed",
+                   static_cast<int32>(settings.exposureMethod));
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -882,25 +919,25 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         outputs.halfResSize = halfSize;
     }
 
-    // 장면 사슬의 소비자는 threshold 없는 bloom이다(UE bProduceSceneColorChain — Basic·blurred
-    // 휘도는 PP1b2·PP1c).
-    if (bloomPlanned && !bloomPlan.threshold) {
+    // 장면 사슬의 소비자는 threshold 없는 bloom과 Basic 노출이다(UE bProduceSceneColorChain —
+    // blurred 휘도는 PP1c). Basic이면 단 1이 알파에 log 휘도를 넣는다(UE bLogLumaInAlpha).
+    if ((bloomPlanned && !bloomPlan.threshold) || parameters.basic) {
         outputs.sceneChain[0] = outputs.halfResSceneColor;
-        if (auto added =
-                AddDownsampleChain(graph, opened, outputs.sceneChain, chainSizes, noExposure,
-                                   SceneDownsamplePassName, "SceneDownsample", oneOverPreExposure);
+        if (auto added = AddDownsampleChain(
+                graph, opened, outputs.sceneChain, chainSizes, noExposure, SceneDownsamplePassName,
+                "SceneDownsample", oneOverPreExposure, parameters.basic ? &parameters : nullptr);
             !added) {
             return Result<PostChainOutputs>::Failure(added.Error());
         }
     }
 
-    // histogram(PC6 — 입력은 half-res 장면 색, UE PostProcessing.cpp:1380): 수동 노출은 읽지
-    // 않으므로 빈 행 하나다.
+    // histogram(PC6 — 입력은 half-res 장면 색, UE PostProcessing.cpp:1380): 수동·Basic 노출은
+    // 읽지 않으므로 빈 행 하나다.
     const uint32 tileX = PostHistogramGroupSizeX * PostHistogramLoopSize;
     const uint32 tileY = PostHistogramGroupSizeY * PostHistogramLoopSize;
     const ComputeGroupCount histogramGroups = GroupCountFor(
         static_cast<uint32>(halfSize.x), static_cast<uint32>(halfSize.y), tileX, tileY);
-    if (parameters.manual) {
+    if (parameters.manual || parameters.basic) {
         auto empty = AddEmptyTexture(graph, PostHistogramBucketCount, PostHistogramFormat,
                                      "PostHistogramEmpty");
         if (!empty) {
@@ -980,7 +1017,49 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return Result<PostChainOutputs>::Failure(exposureWrite.Error());
     }
 
-    {
+    if (parameters.basic) {
+        // Basic 노출(51.4.2절 PP1b2 — UE AddBasicEyeAdaptationPass): 장면 사슬 마지막 단 알파.
+        const GraphTexture last = outputs.sceneChain[PostSceneChainStageCount - 1];
+        const IntVec2 lastSize = chainSizes[PostSceneChainStageCount - 1];
+        PostComputeDispatch<BasicEyeAdaptationConstants> dispatch;
+        dispatch.pipeline = opened.basicEyeAdaptation;
+        dispatch.readSlots[0] = opened.basicColorSlot;
+        dispatch.reads[0] = last;
+        dispatch.readSlots[1] = opened.basicPreviousSlot;
+        dispatch.reads[1] = previous;
+        dispatch.readCount = 2;
+        dispatch.target = exposureWrite.Value();
+        dispatch.groups = ComputeGroupCount{1, 1, 1};
+        dispatch.what = "basic eye adaptation";
+        const bool force = chain.forceTarget || !hasHistory || parameters.alwaysForceTarget;
+        dispatch.constants.histogram = {static_cast<float>(parameters.histogramScale),
+                                        static_cast<float>(parameters.histogramBias),
+                                        static_cast<float>(parameters.blackBucketInfluence), 0.0f};
+        dispatch.constants.luminance = {static_cast<float>(parameters.minAverageLuminance),
+                                        static_cast<float>(parameters.maxAverageLuminance),
+                                        static_cast<float>(parameters.compensation),
+                                        chain.deltaTime};
+        dispatch.constants.speed = {static_cast<float>(parameters.speedUp),
+                                    static_cast<float>(parameters.speedDown),
+                                    static_cast<float>(parameters.exponentialUpM),
+                                    static_cast<float>(parameters.exponentialDownM)};
+        dispatch.constants.control = {static_cast<float>(parameters.startDistance),
+                                      force ? 1.0f : 0.0f, 0.0f, hasHistory ? 1.0f : 0.0f};
+        dispatch.constants.rect = {static_cast<uint32>(lastSize.x), static_cast<uint32>(lastSize.y),
+                                   0, 0};
+        GraphPassAccesses accesses(graph);
+        accesses.Texture(last, graphics::ResourceAccess::SrvCompute)
+            .Texture(previous, graphics::ResourceAccess::SrvCompute)
+            .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
+        if (auto added = graph.AddPass(BasicEyeAdaptationPassName, GraphPassKind::Compute,
+                                       GraphPassFlags::None, accesses,
+                                       [dispatch](GraphPassContext& pass) noexcept {
+                                           ExecutePostCompute(pass, dispatch);
+                                       });
+            !added) {
+            return Result<PostChainOutputs>::Failure(added.Error());
+        }
+    } else {
         PostComputeDispatch<EyeAdaptationConstants> dispatch;
         dispatch.pipeline = opened.eyeAdaptation;
         dispatch.readSlots[0] = opened.eyeHistogramSlot;

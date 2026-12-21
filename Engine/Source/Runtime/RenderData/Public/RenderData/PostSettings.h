@@ -16,13 +16,18 @@
 //   desc.post = post;
 namespace rocks::render {
 
-// 노출 방식이다(UE EAutoExposureMethod — AEM_Basic은 후속).
+// 노출 방식이다(UE EAutoExposureMethod — 값은 UE와 다르고 이름만 대응한다, Docs/Design/Renderer
+// 51.4.2절).
 enum class AutoExposureMethod : uint8 {
     // 휘도 histogram의 외곽값을 뺀 평균에 맞춘다(UE AEM_Histogram).
     Histogram = 0,
     // 물리 카메라 EV100(또는 EV100 0)으로 고정한다(UE AEM_Manual).
-    Manual = 1
+    Manual = 1,
+    // 장면 축소 사슬 마지막 단의 log 휘도 가중 평균에 맞춘다(UE AEM_Basic — PP1b2).
+    Basic = 2
 };
+
+inline constexpr AutoExposureMethod LastAutoExposureMethod = AutoExposureMethod::Basic;
 
 // anti-aliasing 방식이다(UE EAntiAliasingMethod — Docs/Design/Renderer 29.8절 RS6c FXAA, 29.9절
 // RS6d TAA).

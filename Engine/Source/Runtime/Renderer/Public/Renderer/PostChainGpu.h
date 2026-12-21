@@ -66,6 +66,10 @@ struct PostChainShaders {
     // 노출 readback 판 CS(51.4.1절 PP1a)와 노출 읽기 slot이다.
     graphics::PipelineHandle exposureReadback;
     uint32 exposureReadbackExposureSlot = 0;
+    // Basic 노출 CS(51.4.2절 PP1b2)와 사슬 마지막 단·직전 노출 읽기 slot이다.
+    graphics::PipelineHandle basicEyeAdaptation;
+    uint32 basicColorSlot = 0;
+    uint32 basicPreviousSlot = 0;
     GraphicsPipelineRequest tonemapRequest;
     // 같은 셰이더의 LDR 중간(PostLdrFormat) 출력이다.
     GraphicsPipelineRequest tonemapLdrRequest;

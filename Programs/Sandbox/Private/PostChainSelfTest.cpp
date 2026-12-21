@@ -630,18 +630,23 @@ struct FrameResult {
     explicit FrameResult(Allocator& allocator) noexcept
         : display(allocator), bloom(allocator),
           sceneChain{Image(allocator), Image(allocator), Image(allocator),
-                     Image(allocator), Image(allocator), Image(allocator)} {
+                     Image(allocator), Image(allocator), Image(allocator)},
+          lastAlpha(allocator) {
     }
 
     bool ok = false;
     float exposure[4] = {};
     double histogram[render::PostHistogramBucketCount] = {};
+    // histogram 행 수(수동·Basic 노출은 0 — 빈 histogram)다.
+    uint32 histogramRows = 0;
     Array<uint8> display;
     // GPU bloom(1단 크기 RGB, 없으면 크기 0)이다.
     Image bloom;
     // GPU 장면 축소 사슬(단 0 = half-res 장면 색 — 51.4.2절 PP1b1, 사슬이 없으면 단 0만, 그것도
     // 없으면 크기 0)이다.
     Image sceneChain[render::PostSceneChainStageCount];
+    // 사슬 마지막 단의 알파(행 우선 — Basic 노출이면 log 휘도 위치, 51.4.2절 PP1b2)다.
+    Array<double> lastAlpha;
 };
 
 struct Rig {
@@ -719,11 +724,13 @@ render::RenderHandle CreateScene(Rig& rig, const SceneDesc& scene, double scale,
     return handle.Value();
 }
 
-bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out) noexcept {
+bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out,
+               Array<double>* alpha = nullptr) noexcept {
     Array<uint16> halves(rig.allocator);
     auto texture = rig.handles.Texture(handle);
     const usize texels = static_cast<usize>(size.x) * static_cast<usize>(size.y);
     if (!texture || !halves.TryResize(texels * 4) || !out.Reset(size.x, size.y) ||
+        (alpha != nullptr && !alpha->TryResize(texels)) ||
         !rig.device
              .ReadTexture(texture.Value(), 0, 0,
                           Span<uint8>(reinterpret_cast<uint8*>(halves.Data()),
@@ -736,6 +743,11 @@ bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out) 
         for (uint32 channel = 0; channel < 3; ++channel) {
             out.values[index * 3 + channel] = static_cast<double>(
                 platform::PlatformMath::HalfToFloat(halves[index * 4 + channel]));
+        }
+
+        if (alpha != nullptr) {
+            (*alpha)[index] =
+                static_cast<double>(platform::PlatformMath::HalfToFloat(halves[index * 4 + 3]));
         }
     }
 
@@ -803,6 +815,7 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         }
 
         rows = chain.Value().histogramRows;
+        result.histogramRows = rows;
         bloomSize = chain.Value().bloomSize;
         auto exposure =
             graph.ExportTexture(chain.Value().exposure, graphics::ResourceAccess::SrvCompute);
@@ -889,11 +902,13 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         Check(result.ok, "the bloom texture reads back");
     }
 
+    (void)result.lastAlpha.TryResize(0);
     for (uint32 stage = 0; stage < render::PostSceneChainStageCount; ++stage) {
         (void)result.sceneChain[stage].Reset(0, 0);
         if (result.ok && !chainHandles[stage].IsNull()) {
-            result.ok =
-                ReadBloom(rig, chainHandles[stage], chainSizes[stage], result.sceneChain[stage]);
+            const bool last = stage + 1 == render::PostSceneChainStageCount;
+            result.ok = ReadBloom(rig, chainHandles[stage], chainSizes[stage],
+                                  result.sceneChain[stage], last ? &result.lastAlpha : nullptr);
             Check(result.ok, "the scene downsample chain reads back");
         }
     }
@@ -1048,6 +1063,111 @@ void CheckSceneChain(const FrameResult& frame, const SceneDesc& scene, double sc
     }
 
     Check(bad == 0 && stages == wanted, what);
+}
+
+// Basic 노출 알파의 허용 차(절대 — half 사슬 반올림 다섯 번, log 휘도 0.03 stop 안)다.
+constexpr double BasicAlphaTolerance = 1.0e-3;
+
+// CPU Basic 노출 알파 사슬(51.4.2절 PP1b2)이다: half-res 장면 색 → 사슬 단 1(넷 평균)에서 log 휘도
+// 알파(half)를 만들고, 단 2부터 같은 넷 평균(DownsampleStage — 세 채널에 같은 알파)으로 줄인다.
+// GPU는 단 1 색을 half로 반올림하기 전에 알파를 계산한다(차는 BasicAlphaTolerance 안). 결과는 사슬
+// 마지막 단이다.
+bool ReferenceBasicAlpha(const SceneDesc& scene, double scale,
+                         const render::EyeAdaptationParameters& parameters, Allocator& allocator,
+                         Image& out) noexcept {
+    Image sceneImage(allocator);
+    Image half(allocator);
+    Image stage(allocator);
+    Image next(allocator);
+    if (!sceneImage.Reset(static_cast<int32>(scene.width), static_cast<int32>(scene.height))) {
+        return false;
+    }
+
+    for (int32 y = 0; y < sceneImage.height; ++y) {
+        for (int32 x = 0; x < sceneImage.width; ++x) {
+            const double texel = SceneTexel(scene, x, y, scale);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                sceneImage.At(x, y, channel) = texel;
+            }
+        }
+    }
+
+    const IntVec2 halfSize = render::PostHalfResolutionSize(
+        IntVec2(scene.viewMinX, scene.viewMinY), IntVec2(scene.viewWidth, scene.viewHeight));
+    const IntVec2 firstSize = render::BloomDownscaledExtent(halfSize, IntVec2(2, 2));
+    if (!half.Reset(halfSize.x, halfSize.y) || !stage.Reset(firstSize.x, firstSize.y)) {
+        return false;
+    }
+
+    DownsampleStage(sceneImage, scene.viewMinX, scene.viewMinY, scene.viewWidth, scene.viewHeight,
+                    true, half);
+    DownsampleStage(half, 0, 0, half.width, half.height, false, stage);
+    for (int32 y = 0; y < stage.height; ++y) {
+        for (int32 x = 0; x < stage.width; ++x) {
+            double luminance = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                luminance +=
+                    stage.At(x, y, channel) / PreExposure * render::ExposureLuminanceWeight;
+            }
+
+            const double alpha = RoundHalf(render::BasicLogLuminanceAlpha(
+                math::Max(luminance, parameters.luminanceMin), parameters));
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                stage.At(x, y, channel) = alpha;
+            }
+        }
+    }
+
+    for (uint32 index = 2; index < render::PostSceneChainStageCount; ++index) {
+        const IntVec2 size =
+            render::BloomDownscaledExtent(IntVec2(stage.width, stage.height), IntVec2(2, 2));
+        if (!next.Reset(size.x, size.y)) {
+            return false;
+        }
+
+        DownsampleStage(stage, 0, 0, stage.width, stage.height, false, next);
+        if (!stage.CopyFrom(next)) {
+            return false;
+        }
+    }
+
+    return out.CopyFrom(stage);
+}
+
+// GPU 사슬 마지막 단 알파 = CPU 알파 사슬을 보고, GPU 알파로 낸 Basic 평균(CS와 같은 입력)의 노출
+// 한 걸음을 돌려준다.
+render::EyeAdaptationResult ExpectedBasicStep(const FrameResult& frame, const SceneDesc& scene,
+                                              double scale,
+                                              const render::EyeAdaptationParameters& parameters,
+                                              double previousScale, float deltaTime, bool force,
+                                              Allocator& allocator) noexcept {
+    const Image& last = frame.sceneChain[render::PostSceneChainStageCount - 1];
+    Image expected(allocator);
+    const bool built = ReferenceBasicAlpha(scene, scale, parameters, allocator, expected);
+    Check(built, "the CPU basic exposure alpha chain is built");
+    const usize texels = static_cast<usize>(last.width) * static_cast<usize>(last.height);
+    const bool sized = built && last.width == expected.width && last.height == expected.height &&
+                       frame.lastAlpha.Size() == texels && texels != 0;
+    uint32 bad = 0;
+    for (usize index = 0; sized && index < texels; ++index) {
+        const double want = expected.values[index * 3];
+        if (math::Abs(frame.lastAlpha[index] - want) > BasicAlphaTolerance) {
+            if (bad == 0) {
+                printf("    basic alpha %llu: GPU %.6g CPU %.6g\n",
+                       static_cast<unsigned long long>(index), frame.lastAlpha[index], want);
+            }
+
+            ++bad;
+        }
+    }
+
+    Check(sized && bad == 0,
+          "the last scene chain stage alpha holds the CPU log luminance (basic exposure)");
+    const double average =
+        sized ? render::BasicAverageLuminance(Span<const double>(frame.lastAlpha.Data(), texels),
+                                              last.width, last.height, parameters)
+              : 0.0;
+    return render::EyeAdaptationStep(average, previousScale, deltaTime, force, parameters);
 }
 
 // GPU bloom = CPU bloom(픽셀마다 상대·최대값 대비 허용, 합은 에너지 허용)을 보고 CPU bloom을 낸다.
@@ -2080,6 +2200,40 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                             "no scene chain (the bloom setup chain is its own)");
             CheckBloom(current, SpotsScene, 1.0, threshold, allocator, bloom,
                        "the thresholded bloom equals the CPU reference");
+        }
+
+        // 프레임 8: Basic 노출(51.4.2절 PP1b2)·bloom 끔, 점광 장면 cut → 장면 사슬(소비자는 Basic
+        // 하나)의 마지막 단 log 휘도 평균의 목표, histogram 없음.
+        render::PostSettings basic = PlainSettings();
+        basic.exposureMethod = render::AutoExposureMethod::Basic;
+        basic.bloomIntensity = 0.0f;
+        const render::EyeAdaptationParameters basicParameters =
+            render::ComputeEyeAdaptationParameters(basic);
+        RunFrame(rig, SpotsScene, 1.0, basic, ShortFrame, true, current);
+        if (current.ok) {
+            CheckExposure(current,
+                          ExpectedBasicStep(current, SpotsScene, 1.0, basicParameters, 0.0,
+                                            ShortFrame, true, allocator),
+                          "the basic exposure after a cut is the target of the log luminance "
+                          "average");
+            CheckSceneChain(current, SpotsScene, 1.0, true, allocator,
+                            "basic exposure makes the scene downsample chain without bloom");
+            Check(current.histogramRows == 0, "basic exposure counts no histogram");
+            CheckDisplay(lut, current, SpotsScene, 1.0, basic, nullptr,
+                         "the basic exposure display color equals the CPU tone map");
+        }
+
+        // 프레임 9: Basic, 1 f-stop 밝게 1/60초 → 지수 적응(이력은 프레임 8).
+        const float basicExposure = current.exposure[0];
+        const bool basicOk = current.ok;
+        RunFrame(rig, SpotsScene, 2.0, basic, ShortFrame, false, current);
+        if (basicOk && current.ok) {
+            CheckExposure(current,
+                          ExpectedBasicStep(current, SpotsScene, 2.0, basicParameters,
+                                            basicExposure, ShortFrame, false, allocator),
+                          "the basic exposure adapts from the previous frame");
+            Check(current.exposure[0] < basicExposure,
+                  "the brighter scene lowers the basic exposure");
         }
 
         // 마무리 단(29.8절 RS6c) — 수동 노출·bloom·vignette 끔, Edges 장면.

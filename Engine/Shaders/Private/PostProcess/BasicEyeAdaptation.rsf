@@ -1,0 +1,80 @@
+// Basic 노출이다(엔진 셰이더 타입 BasicEyeAdaptationCompute — Docs/Design/Renderer 51.4.2절 PP1b2, UE
+// PostProcessEyeAdaptation.usf BasicEyeAdaptationCS·ComputeWeightedTextureAverageAlphaSubRegion). 16 × 16 thread group
+// 하나: thread마다 장면 축소 사슬 마지막 단(알파 = log 휘도 위치 — 사슬 첫 축소 단이 넣었다)의 사각형 1/256 subregion을
+// 열마다 더해 (가중 합, 가중)을 내고(가중 1 — metering mask는 PP1b3, histogram bucket 0이면 × 흑 bucket 가중, 빈
+// subregion은 (0, 10⁻¹⁰)), group 합(XOR 나비 — 읽기와 쓰기 사이에 장벽을 둔다)의 비를 log 휘도로 되돌린 exp2가 평균
+// 장면 휘도다. thread 0이 적응 한 걸음(EyeAdaptationCommon.rsh)을 ExposureTarget(RGBA32Float 1×1)에 쓴다. 이력이 없으면
+// PreviousExposure를 읽지 않는다. CPU 참조는 Renderer/PostExposure.h BasicAverageLuminance다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/BasicEyeAdaptationConstants.rsh"
+#include "/Engine/Private/PostProcess/EyeAdaptationCommon.rsh"
+
+#define BASIC_GRID_SIDE 16
+#define BASIC_THREADS (BASIC_GRID_SIDE * BASIC_GRID_SIDE)
+#define BASIC_HISTOGRAM_SIZE 64
+
+// UE 가중 하한과 빈 subregion 가중이다(Renderer/PostExposure.h ExposureBasicMinWeight·EmptyWeight).
+static const float BasicMinWeight = 0.05;
+static const float BasicEmptyWeight = 0.0000000001;
+
+Texture2D<float4> BasicColor;
+Texture2D<float4> PreviousExposure;
+ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2D<float4> ExposureTarget;
+
+groupshared float2 BasicValueWeight[BASIC_THREADS];
+
+float2 BasicSubRegion(uint2 subMin, uint2 subMax) {
+    if (subMax.x == subMin.x || subMax.y == subMin.y) {
+        return float2(0.0, BasicEmptyWeight);
+    }
+
+    float value = 0.0;
+    float weightTotal = 0.0;
+    for (uint x = subMin.x; x < subMax.x; ++x) {
+        float rowValue = 0.0;
+        float rowWeight = 0.0;
+        for (uint y = subMin.y; y < subMax.y; ++y) {
+            const float sample = BasicColor.Load(int3(int(x), int(y), 0)).w;
+            float weight = max(1.0, BasicMinWeight);
+            const uint bucket = (uint)(saturate(sample) * float(BASIC_HISTOGRAM_SIZE - 1));
+            if (bucket == 0) {
+                weight *= BasicEyeAdaptation.histogram.z;
+            }
+
+            rowValue += weight * sample;
+            rowWeight += weight;
+        }
+
+        value += rowValue;
+        weightTotal += rowWeight;
+    }
+
+    return float2(value, max(weightTotal, BasicEmptyWeight));
+}
+
+[numthreads(BASIC_GRID_SIDE, BASIC_GRID_SIDE, 1)]
+void BasicEyeAdaptationCompute(uint groupIndex : SV_GroupIndex, uint3 groupThreadId : SV_GroupThreadID) {
+    const uint2 size = BasicEyeAdaptation.rect.xy;
+    const uint2 subMin = (size * groupThreadId.xy) / BASIC_GRID_SIDE;
+    const uint2 subMax = (size * (groupThreadId.xy + 1)) / BASIC_GRID_SIDE;
+    BasicValueWeight[groupIndex] = BasicSubRegion(subMin, subMax);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint mask = 1; mask < BASIC_THREADS; mask <<= 1) {
+        const float2 other = BasicValueWeight[groupIndex ^ mask];
+        GroupMemoryBarrierWithGroupSync();
+        BasicValueWeight[groupIndex] = BasicValueWeight[groupIndex] + other;
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (groupIndex != 0) {
+        return;
+    }
+
+    const float2 total = BasicValueWeight[0];
+    const float logAverage = (total.x / total.y - BasicEyeAdaptation.histogram.y) / BasicEyeAdaptation.histogram.x;
+    const float average = exp2(logAverage);
+    const float previousScale =
+        BasicEyeAdaptation.control.w != 0.0 ? PreviousExposure.Load(int3(0, 0, 0)).x : 0.0;
+    ExposureTarget[uint2(0, 0)] = EyeAdaptationAdapt(average, previousScale, BasicEyeAdaptation.luminance,
+                                                     BasicEyeAdaptation.speed, BasicEyeAdaptation.control);
+}

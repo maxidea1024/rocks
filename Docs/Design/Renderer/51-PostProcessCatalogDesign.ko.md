@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 51. 후처리 catalog 설계(2026-12-21, 개정 520–523)
+## 51. 후처리 catalog 설계(2026-12-21, 개정 520–524)
 
 계획 26장 후처리 catalog의 렌더러 쪽 구현 설계다. 11장의 `PostChain` 자리와 29장 RS6(노출·bloom·tone map·FXAA·TAA·spatial upscale) 위에 UE 5.8 `FPostProcessSettings`의 나머지 항목과 그 pass를 옮긴다. 순서는 사용자 확정(2026-12-15)대로 지역 노출 → DOF → motion blur → 렌즈 플레어·렌즈/필름 효과 → bloom 확장·HDR 출력 → PostProcess Volume·후처리 머티리얼이다.
 
@@ -77,6 +77,7 @@ UE 기준: `R/PostProcess/PostProcessEyeAdaptation.cpp`(파라미터 `:593–772
 
 - **나눔(개정 523).** PP1b1 = half-res 장면 색·장면 사슬·bloom setup 분리·histogram half-res, PP1b2 = `AEM_Basic`, PP1b3 = metering mask·보정 커브 LUT. 단계마다 아래 시험 중 그 범위 것을 완료 기준으로 한다.
 - **PP1b1 구현 규칙.** half-res·사슬·setup은 모두 기존 `BloomDownsampleCompute`의 갈래다(`control.x`: 0 bilinear 하나 — UE `DOWNSAMPLE_QUALITY_LOW`, 1 넷 평균 — `HIGH`, 2 같은 크기 Load — bloom setup). bilinear·넷 평균 갈래는 알파도 표본·평균한다(UE `DownsampleCommon` float4). setup 갈래는 알파 0이다(UE `BloomSetupCommon`). 형식은 셋 다 `PostBloomFormat`(`RGBA16Float`)이다 — UE half-res `PF_FloatRGB`(R11G11B10)는 GLES image 형식이 아니라서 29.7절과 같은 이유로 바꾼다(정밀도는 UE보다 높다). half-res 크기는 `PostHalfResolutionSize`(UE `GetDownscaledRect` — 29.7절 1단 크기 식을 `PlanBloom`에서 떼어 낸 것)다. threshold가 있으면 bloom 1단 값은 half 반올림한 half-res에 threshold를 곱한 것이라(UE와 같은 순서) 전에 한 pass로 float 안에서 곱하던 값과 half 반올림만큼 다르다 — CPU 참조도 그 순서로 바꾼다. threshold가 없으면 bloom 값은 byte 그대로다.
+- **PP1b2 구현 규칙(개정 524).** log 휘도 알파는 별도 setup pass(UE `AddBasicEyeAdaptationSetupPass`)를 두지 않고 사슬 단 1 축소 dispatch에 합친다: `BloomDownsampleConstants`에 `logLuminance`(켬, histogram scale·bias, 휘도 하한)를 더하고(80 byte) `luminance.w`에 노출 휘도 가중(`ExposureLuminanceWeight` 1/3 — UE `r.AutoExposure.LuminanceMethod` 0)을 둔다. 알파 = scale × clamp(log2 max(dot(rgb ÷ preExposure, w), `LuminanceMin`), −10, 20) + bias이고 rgb는 half로 반올림하기 전 값이다(UE는 반올림된 단 1을 다시 읽는다 — 차는 half 한 ulp의 log, 시험 허용 안). Basic의 `LuminanceMin`은 0.0001이다(UE `:690–693`). 평균은 새 `BasicEyeAdaptationCompute`(16 × 16 thread group 하나, subregion은 UE와 같이 열마다 행을 더한다, 가중 = max(1, 0.05) — mask는 PP1b3, histogram bucket floor(saturate(a) × 63) = 0이면 × 흑 bucket 가중, 빈 subregion (0, 10⁻¹⁰), group 합은 XOR 나비)가 사슬 마지막 단(1/64, 원점 사각형)을 읽어 내고, 적응 한 걸음은 histogram CS와 같은 `EyeAdaptationCommon.rsh`(새로 떼어 낸 공통 include)다. 상수는 `BasicEyeAdaptationConstants`(80 byte — 적응 칸은 `EyeAdaptationConstants`와 같은 자리, 마지막 칸이 사각형 크기)다. Basic이면 histogram은 빈 것(행 0)이고 장면 사슬은 bloom과 무관하게 늘 만든다. 평균 지역 노출(UE `:338–353`)은 PP1a와 같이 PP1c로 옮긴다(그 전에는 readback 자리 1). 알 수 없는 노출 방식 값은 view를 그리지 않는다(`InvalidArgument`). World `AutoExposureMethod::Basic`은 렌더러 Basic으로 옮긴다(지원 안 함으로 세지 않는다).
 
 - **half-res 장면 색과 장면 축소 사슬(UE `PostProcessing.cpp:1300–1427`).** half-res 장면 색(UE `AddDownsamplePass`, `r.PostProcessing.DownsampleQuality` 0 — bilinear 하나, view 사각형 `GetDownscaledRect`)을 먼저 만들고 그것을 1단(1/2)으로 하는 6단 사슬(UE `FTextureDownsampleChain`, 2단부터 고품질 넷 평균 — 29.7절 단 번호: 1단 = 1/2 … 6단 = 1/64)을 만든다. 지금 bloom 축소 1단은 threshold를 안에 곱하므로 나눈다: threshold·지역 노출 적용이 없으면 bloom이 장면 사슬을 그대로 쓰고(UE `:1530`), 있으면 half-res에 bloom setup pass(UE `AddBloomSetupPass` — 식은 29.7절과 같다)를 건 뒤 bloom 전용 사슬을 만든다(UE `:1536–1561`). threshold 프레임의 값은 같은 식이라 기존 bloom 시험이 그대로 통과해야 한다. 장면 사슬은 필요한 소비자(Basic 노출·blurred 휘도·bloom)가 있을 때만 만든다(UE `bProduceSceneColorChain`).
 - **histogram 입력(UE `:1380`).** histogram CS 입력을 half-res 장면 색으로 바꾼다(UE와 같다 — 29.3절은 전체 해상도였다). 노출 CPU 참조도 half-res로 바꾸고, 바뀌는 노출 시험 기대값·기준 영상을 구현 기록에 적는다.
@@ -156,6 +157,7 @@ PP1a–e 뒤에 옮긴다(상세는 착수 전 이 절에 더한다).
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 524 | 2026-12-21 | PP1b2 구현 규칙: log 휘도 알파를 사슬 단 1 축소에 합침(`BloomDownsampleConstants` 80 byte), `BasicEyeAdaptationCompute`·`EyeAdaptationCommon.rsh`, Basic `LuminanceMin` 0.0001, Basic 평균 지역 노출은 PP1c, 알 수 없는 노출 방식 거부, World Basic 대응. |
 | 523 | 2026-12-21 | PP1b 나눔(PP1b1·b2·b3)과 PP1b1 구현 규칙(축소 CS 갈래 셋·알파·RGBA16Float·PostHalfResolutionSize·threshold 순서). 11.2절 표에 PC5a, 29.3·29.7절에 바뀐 입력을 적었다. |
 | 522 | 2026-12-21 | PP1a 구현: 평균 지역 노출 텍스처는 PP1c로(readback 자리 상수 1), 고정값은 `ViewDesc::preExposureOverride`(호스트가 CVar를 옮긴다), 수동 갈래도 tint·지역 노출을 곱하고 readback한다(UE `:1561–1592`), 공급자 `ExposureFeedbackSource`, self-test 장면 EX 기준. 호스트 둘(ScreenHost·EditorViewSettings)이 Automatic을 고른다. |
 | 521 | 2026-12-21 | 리뷰 반영(PP1): preExposure 모드(Fixed 기본·Automatic — `ValidateViewDesc`·기존 시험 불변), 자동 preExposure는 view를 만들 때·readback 회수는 그 뒤(UE 순서)·readback은 자동 노출 값을 쓴 view만, 평균 지역 노출 별도 1 × 1(노출 텍스처 1 × 1 유지 — SSR·업스케일러 계약), grid `RGBA32Float`·blurred `RGBA16Float`(GLES image 형식), 보정 커브 LUT = 2^커브 `R16Float` 곱(없으면 1), Basic 첫 축소 pass log 알파·가중·평균 지역 노출 식, threshold 역 범위 규칙, 사슬 5단(1/32), histogram half-res(UE), sharpen HDR 가장자리 × 지역 노출, PP1f(노출 나머지 UE 항목), `PostCurve` present·기본값, 나쁜 readback 값 규칙, lens flare 사슬, 인용. 29.3절 readback 문장 고침. |
