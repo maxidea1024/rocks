@@ -1690,7 +1690,7 @@ struct alignas(16) TranslucencyLightingVolumeFilterConstants {
 };
 
 // voxel 표지 소비 CS 넷의 자원이다(Renderer 52.11절 TLV5b3 — 원문
-// Lighting/TranslucencyVolumeMarkGather.rsf, UE TranslucentLightingShaders.usf
+// Lighting/TranslucencyVolumeMarkDilate·Gather·IndirectArgs·Copy.rsf, UE TranslucentLightingShaders.usf
 // DilateMarkedVoxelsCS·GatherMarkedVoxelsCS·InitIndirectArgsCS). 표지는 R32Uint 3D(0·255),
 // voxel 목록은 raw 버퍼(uint 원소 0 개수, 1부터 x | y << 10 | z << 20 — 할당자·목록을 합친 이름
 // 있는 차이, OpenGL ES에서는 SSBO 원자), 간접 인자는 R32Uint 셋(x·y·z 그룹 수)이다.

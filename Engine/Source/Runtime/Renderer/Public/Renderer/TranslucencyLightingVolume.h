@@ -435,7 +435,7 @@ ROCKS_RENDERER_API IntVec3 TranslucencyVolumeMarkUnpackVoxel(uint32 packed) noex
 // 규칙, 결정 SLD26).
 ROCKS_RENDERER_API ComputeGroupCount TranslucencyVolumeMarkDispatchGroups(uint32 count) noexcept;
 
-// 표지 dilate다(CPU 참조 — TranslucencyVolumeMarkGather.rsf DilateCompute와 같은 식): 표지 0이
+// 표지 dilate다(CPU 참조 — TranslucencyVolumeMarkDilate.rsf와 같은 식): 표지 0이
 // 아닌 voxel마다 자기와 대각 여덟 (±1, ±1, ±1) 가운데 볼륨 안에 255를 쓴다. marks·out은 Dim³(x
 // 우선)이고 out을 0으로 채운 뒤 쓴다. 크기가 맞지 않으면 거짓이다.
 ROCKS_RENDERER_API bool TranslucencyVolumeMarkDilate(Span<const uint32> marks, int32 dim,

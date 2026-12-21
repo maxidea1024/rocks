@@ -103,8 +103,14 @@ constexpr char TranslucencyLightingVolumeAmbientCubemapSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf";
 constexpr char TranslucencyVolumeMarkSource[] =
     "/Engine/Private/Lighting/TranslucencyVolumeMark.rsf";
+constexpr char TranslucencyVolumeMarkDilateSource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeMarkDilate.rsf";
 constexpr char TranslucencyVolumeMarkGatherSource[] =
     "/Engine/Private/Lighting/TranslucencyVolumeMarkGather.rsf";
+constexpr char TranslucencyVolumeMarkIndirectArgsSource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeMarkIndirectArgs.rsf";
+constexpr char TranslucencyVolumeMarkCopySource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeMarkCopy.rsf";
 constexpr char AmbientCubemapCompositeSource[] =
     "/Engine/Private/Deferred/AmbientCubemapComposite.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
@@ -1907,7 +1913,8 @@ constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeAmbientCubemapCompute
     MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeAmbientCubemapComputeType,
                                           TranslucencyLightingVolumeAmbientCubemapSource,
                                           TranslucencyLightingVolumeAmbientCubemapLayouts);
-// voxel 표지 소비 CS 넷(52.11절 TLV5b3 — dilate·gather·간접 인자·표지 밖 복사, 원문 하나)이다.
+// voxel 표지 소비 CS 넷(52.11절 TLV5b3 — dilate·gather·간접 인자·표지 밖 복사, 타입마다 원문 하나 —
+// 타입은 자기 파라미터 헤더만 받는다)이다.
 constexpr shader::ShaderParameterLayout TranslucencyVolumeMarkDilateLayouts[] = {
     shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkDilateParameters>()};
 constexpr shader::ShaderParameterLayout TranslucencyVolumeMarkGatherLayouts[] = {
@@ -1918,7 +1925,7 @@ constexpr shader::ShaderParameterLayout TranslucencyVolumeMarkCopyLayouts[] = {
     shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkCopyParameters>()};
 constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkDilateComputeDesc =
     MakeTranslucencyLightingVolumeCompute(TranslucencyVolumeMarkDilateComputeType,
-                                          TranslucencyVolumeMarkGatherSource,
+                                          TranslucencyVolumeMarkDilateSource,
                                           TranslucencyVolumeMarkDilateLayouts);
 constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkGatherComputeDesc =
     MakeTranslucencyLightingVolumeCompute(TranslucencyVolumeMarkGatherComputeType,
@@ -1926,11 +1933,11 @@ constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkGatherComputeDesc =
                                           TranslucencyVolumeMarkGatherLayouts);
 constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkIndirectArgsComputeDesc =
     MakeTranslucencyLightingVolumeCompute(TranslucencyVolumeMarkIndirectArgsComputeType,
-                                          TranslucencyVolumeMarkGatherSource,
+                                          TranslucencyVolumeMarkIndirectArgsSource,
                                           TranslucencyVolumeMarkIndirectArgsLayouts);
 constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkCopyComputeDesc =
     MakeTranslucencyLightingVolumeCompute(TranslucencyVolumeMarkCopyComputeType,
-                                          TranslucencyVolumeMarkGatherSource,
+                                          TranslucencyVolumeMarkCopySource,
                                           TranslucencyVolumeMarkCopyLayouts);
 
 // ambient cubemap 합성 PS(52.9절 TLV4b — Deferred만, Deferred 조명과 같은 퍼뮤테이션)다.

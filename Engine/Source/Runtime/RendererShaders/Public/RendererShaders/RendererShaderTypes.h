@@ -483,7 +483,7 @@ inline constexpr char TranslucencyVolumeIndirectVoxelsDefine[] =
     "TRANSLUCENCY_VOLUME_INDIRECT_VOXELS";
 inline constexpr char TranslucencyVolumeMarkTextureDefine[] = "TRANSLUCENCY_VOLUME_MARK_TEXTURE";
 // 반투명 조명 볼륨 표지 소비 CS 넷이다(Renderer 52.11절 TLV5b3 — Deferred만, 원문
-// Lighting/TranslucencyVolumeMarkGather.rsf, UE DilateMarkedVoxelsCS·GatherMarkedVoxelsCS·
+// Lighting/TranslucencyVolumeMarkDilate·Gather·IndirectArgs·Copy.rsf, UE DilateMarkedVoxelsCS·GatherMarkedVoxelsCS·
 // InitIndirectArgsCS): dilate(4³ — 텍스처 dilateSource, 쓰기 텍스처 slot 0 dilateTarget), gather(4³
 // — 텍스처 gatherMarks, 쓰기 버퍼 slot 0 gatherVoxels), 간접 인자(1 — 버퍼 view slot 0
 // argsVoxels, 쓰기 버퍼 slot 0 argsTarget), 표지 밖 복사(4³ — 텍스처 copyMarks·copyAmbient·
