@@ -5882,7 +5882,7 @@ struct EditorPickSceneReadback {
                   render::EditorPickResult(allocator), render::EditorPickResult(allocator),
                   render::EditorPickResult(allocator), render::EditorPickResult(allocator),
                   render::EditorPickResult(allocator), render::EditorPickResult(allocator),
-                  render::EditorPickResult(allocator)} {
+                  render::EditorPickResult(allocator), render::EditorPickResult(allocator)} {
     }
 
     bool present = false;
@@ -5900,7 +5900,7 @@ struct EditorPickSceneReadback {
     render::EditorPickResult results[EditorPickProbeCount];
     bool received[EditorPickProbeCount] = {};
 };
-static_assert(EditorPickProbeCount == 15,
+static_assert(EditorPickProbeCount == 16,
               "EditorPickSceneReadback initializes one result per probe");
 
 // world 점의 픽셀이다(viewport — y 아래).
