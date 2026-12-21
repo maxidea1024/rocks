@@ -9430,6 +9430,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     TranslucencyLightingVolumeInjectInputs inject;
                     inject.lightData = lighting.lightData;
                     inject.shadowAtlas = lighting.shadowAtlas;
+                    inject.lightProfileAtlas = lighting.lightProfileAtlas;
+                    inject.cloudShadowMaps[0] = lighting.cloudShadowMaps[0];
+                    inject.cloudShadowMaps[1] = lighting.cloudShadowMaps[1];
+                    inject.heterogeneousVolumeShadowMaps = lighting.heterogeneousVolumeShadowMaps;
+                    inject.heterogeneousVolumeShadowAvsm = lighting.heterogeneousVolumeShadowAvsm;
                     inject.bindings = &bindings;
                     inject.injection = &injection;
                     inject.accurateRectLights = translucencyVolumeSettings.accurateRectLights;

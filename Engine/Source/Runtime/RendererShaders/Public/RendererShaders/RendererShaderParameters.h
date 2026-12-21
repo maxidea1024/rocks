@@ -1536,12 +1536,17 @@ struct alignas(16) TranslucencyLightingVolumeProbeConstants {
 // 반투명 조명 볼륨 광원 주입 CS의 자원이다(Renderer 52.6절 TLV2 — 엔진 타입
 // TranslucencyLightingVolumeInjectCompute, UE InjectBatchMainCS·InjectMainPS): 광원 자원(Deferred
 // 조명과 같은 묶음 — 광원 데이터와 그림자 atlas, 52.7절 TLV3a), 주입 항목(항목마다 uint 여덟 — 광원
-// 데이터 번호, voxel 범위 min xyz, max xyz 미포함, 그림자 선택 0 = 없음·k + 1 = 그림자 view k), 앞
-// ambient·directional(정수 Load)과 새로 쓰는 ambient·directional(RGBA16Float 3D)이다. 공간 값은
-// 상수 slot TranslucencyLightingVolume, 앞 방향은 View다.
+// 데이터 번호, voxel 범위 min xyz, max xyz 미포함, 선택 — 아래 16 bit 그림자 선택 0 = 없음·k + 1 =
+// 그림자 view k, bit 16 batch 항목), 앞 ambient·directional(정수 Load)과 새로 쓰는
+// ambient·directional(RGBA16Float 3D)이다. 공간 값은 상수 slot TranslucencyLightingVolume, 앞
+// 방향은 View다. 광원 함수(forwardLight 광원 profile atlas)·구름 그림자 맵(상수 slot
+// CloudShadowSampling)·HV 그림자 맵·AVSM 버퍼는 Deferred 조명과 같은 자원이다(52.8절 TLV3b).
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeInject")
 struct alignas(16) TranslucencyLightingVolumeInjectParameters {
     ForwardLightResources forwardLight;
+    CloudShadowMapResources cloudShadowMaps;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> heterogeneousVolumeShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeShadowAvsm;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> translucencyVolumeInjectEntries;
     GraphTextureParameter<shader::ShaderTexture3D<>> previousAmbient;
     GraphTextureParameter<shader::ShaderTexture3D<>> previousDirectional;

@@ -117,7 +117,16 @@ struct TranslucencyLightingVolumeInjectInputs {
     // 그림자 atlas(광원 데이터의 그림자 view가 가리킨다 — 52.7절 TLV3a, Load만)다. 그림자가 없으면
     // 1×1 clear-1 atlas다(Deferred 조명과 같은 텍스처).
     GraphTexture shadowAtlas;
-    // View·TranslucencyLightingVolume 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
+    // 광원 함수·구름·HV 그림자 자원이다(52.8절 TLV3b — 모두 필수, Deferred 조명 입력과 같은 값):
+    // 광원 profile atlas(광원 함수 slice), 대기 광원 0·1 구름 그림자 맵(없으면 1×1 검정),
+    // HV Beer 맵 배열(없으면 CreateHeterogeneousVolumeShadowMapEmpty), AVSM 버퍼(없으면
+    // CreateHeterogeneousVolumeShadowAvsmEmpty)다.
+    GraphTexture lightProfileAtlas;
+    GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
+    GraphTexture heterogeneousVolumeShadowMaps;
+    GraphBufferView heterogeneousVolumeShadowAvsm;
+    // View·TranslucencyLightingVolume·CloudShadowSampling 상수가 묶인 공유 상수 묶음이다(값으로
+    // 잡는다).
     const SharedConstantBindings* bindings = nullptr;
     // 항목·dispatch(BuildTranslucencyLightingVolumeInjection)다.
     const TranslucencyLightingVolumeInjection* injection = nullptr;

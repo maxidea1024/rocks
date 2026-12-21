@@ -16,15 +16,10 @@
 
 static const float LightFunctionPi = 3.14159265358979323846;
 
-// UE GetLocalLightFunctionCommon이다: 광원 공간 벡터 v = (P × 행렬).zyx로 UV(spot: xy/(z·tan)·0.5 + 0.5, point:
-// 구면 좌표, rect: tan > 0이면 spot 식, 그 밖 xy)를 정하고 frac → slot 표본의 제곱(감마 풀기) → 카메라 거리
-// fade(끈 밝기로)다.
-float ComputeLightFunctionMultiplier(float3 P, uint kind, float infoRow) {
-    if (!(infoRow > 0.0)) {
-        return 1.0;
-    }
-
-    const uint row = (uint)infoRow;
+// UE GetLocalLightFunctionCommon의 fade 앞 몫이다: 광원 공간 벡터 v = (P × 행렬).zyx로 UV(spot: xy/(z·tan)·0.5 +
+// 0.5, point: 구면 좌표, rect: tan > 0이면 spot 식, 그 밖 xy)를 정하고 frac → slot 표본의 제곱(감마 풀기)이다.
+// infoRow > 0이어야 한다(반투명 조명 볼륨 광원 PS 경로는 fade 없이 이 값을 쓴다 — Renderer 52.8절).
+float LightFunctionAtlasSample(float3 P, uint kind, uint row) {
     const float4 parameters = DIRECT_LIGHTING_LIGHT_DATA[row];
     const float4 axisZ = DIRECT_LIGHTING_LIGHT_DATA[row + 1u];
     const float4 axisY = DIRECT_LIGHTING_LIGHT_DATA[row + 2u];
@@ -47,7 +42,18 @@ float ComputeLightFunctionMultiplier(float3 P, uint kind, float infoRow) {
     float value = DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS
                       .SampleLevel(DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER, float3(atlasUv, slot.x), 0.0)
                       .r;
-    value *= value;
+    return value * value;
+}
+
+// UE GetLocalLightFunctionCommon이다: atlas 표본(LightFunctionAtlasSample) → 카메라 거리 fade(끈 밝기로)다.
+float ComputeLightFunctionMultiplier(float3 P, uint kind, float infoRow) {
+    if (!(infoRow > 0.0)) {
+        return 1.0;
+    }
+
+    const uint row = (uint)infoRow;
+    const float4 parameters = DIRECT_LIGHTING_LIGHT_DATA[row];
+    const float value = LightFunctionAtlasSample(P, kind, row);
     // UE ApplyLightFunctionFade — 카메라(view 원점)에서의 거리다.
     const float viewDistance = length(viewToTranslatedWorld[3].xyz - P);
     const float fade = parameters.x;

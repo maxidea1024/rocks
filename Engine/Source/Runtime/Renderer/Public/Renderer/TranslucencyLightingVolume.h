@@ -8,6 +8,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Renderer/VolumetricCloudShadow.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 반투명 조명 볼륨의 CPU 몫이다(Docs/Design/Renderer 52.5절 TLV1 — UE TranslucentLighting.cpp
@@ -172,10 +173,14 @@ TranslucencyVolumeLightingDirectional(const Vec4d& ambient, const Vec3d& directi
 // --- 광원 주입(52.6절 TLV2 — UE TranslucentLighting.cpp CalculateLightVolumeBounds·
 // FTranslucentLightInjectionCollector, TranslucentLightInjectionShaders.usf) ---
 
-// 항목 하나의 uint 수(광원 데이터 번호, min xyz, max xyz 미포함, 그림자 선택)와 root 상수 표지
-// bit다(TranslucencyLightingVolumeInject.rsf와 같다). 그림자 선택은 0 = 그림자 없음, k + 1 = 광원의
-// 그림자 view k(directional은 단 k, local은 0 — 52.7절 TLV3a)다.
+// 항목 하나의 uint 수(광원 데이터 번호, min xyz, max xyz 미포함, 선택)와 root 상수 표지
+// bit다(TranslucencyLightingVolumeInject.rsf와 같다). 선택의 아래 16 bit는 그림자 선택(0 = 그림자
+// 없음, k + 1 = 광원의 그림자 view k — directional은 단 k, local은 0, 52.7절 TLV3a)이고 bit 16은
+// batch 항목 표지(UE InjectBatchMainCS 식 — 광원 함수를 voxel 중심에서 fade와 함께 곱한다, 52.8절
+// TLV3b)다.
 inline constexpr uint32 TranslucencyLightingVolumeInjectEntryUints = 8;
+inline constexpr uint32 TranslucencyLightingVolumeInjectEntryShadowMask = 0xFFFFu;
+inline constexpr uint32 TranslucencyLightingVolumeInjectEntryBatched = 1u << 16;
 inline constexpr uint32 TranslucencyLightingVolumeInjectFlagAccurateRect = 1;
 inline constexpr uint32 TranslucencyLightingVolumeInjectFlagDirectionalCsm = 2;
 // cube 그림자 수신 쪽 bias 배율(UE VolumeLightingCommonSampling.ush — 0.03 × 512 × 1 ÷ 해상도)과
@@ -234,9 +239,11 @@ struct TranslucencyLightingVolumeInjection {
 };
 
 // 후보에서 cascade마다 항목·dispatch를 만든다(52.6절 — batch 가능: settings.batch ∧ local ∧ (rect
-// 아님 ∨ 정확한 rect) ∧ 그림자 광원 아님). lightData는 그 view의 광원 데이터(그림자 view 포함 —
-// 배치 표지를 읽는다)다. 그림자 광원(배치된 그림자 view가 있는 광원 — 52.7절)은 따로 광원이고
-// directional은 배치된 단마다, local은 하나의 항목이다. out을 비우고 채운다. 오류: 할당 실패.
+// 아님 ∨ 정확한 rect) ∧ 그림자 광원 아님 ∧ HV 그림자 기록 없음(광원 칸 10.y < 0 — 52.8절)).
+// batch 항목은 선택에 TranslucencyLightingVolumeInjectEntryBatched를 켠다. lightData는 그 view의
+// 광원 데이터(그림자 view 포함 — 배치 표지를 읽는다)다. 그림자 광원(배치된 그림자 view가 있는 광원
+// — 52.7절)은 따로 광원이고 directional은 배치된 단마다, local은 하나의 항목이다. out을 비우고
+// 채운다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void>
 BuildTranslucencyLightingVolumeInjection(const TranslucencyLightingVolumeBounds& bounds,
                                          const TranslucencyLightingVolumeSettings& settings,
@@ -254,12 +261,32 @@ struct TranslucencyVolumeInjectSample {
 // 주입 식의 나머지 입력이다: 정확한 rect·CSM 표지(root 표지), view 앞 방향(translated — 단
 // clip 깊이), 그림자 atlas 깊이(atlasSize² float, 행 우선 — atlasSize가 0이거나 깊이가
 // atlasSize²개보다 적으면 그림자 항목의 그림자 항은 1이다: 시험이 atlas 없이 위 한계를 낼 때 쓴다).
+//
+// 광원 함수·구름·HV 그림자(52.8절 TLV3b)는 atlas·맵 대신 표본 콜백을 부른다(null이면 그 표본은 1 —
+// 시험용 규칙): 광원 함수는 atlas 표본²(fade 앞 — 광원 데이터 번호, 위치), 구름은 대기 광원
+// 0·1 맵의 투과율, HV는 기록(광원 칸 10.y)의 투과율이다. 구름 상수는 대기 광원 0·1의 광원 데이터
+// 번호(음수면 없음)와 표면 강도(셰이더 cloudShadowLights·cloudShadowSampling0/1.y), 카메라
+// 위치(translated)는 광원 함수 fade 거리다.
+struct TranslucencyVolumeInjectSamplers {
+    const void* context = nullptr;
+    double (*lightFunction)(const void* context, uint32 lightIndex,
+                            const Vec3d& position) noexcept = nullptr;
+    double (*cloudTransmittance)(const void* context, uint32 atmosphereLight,
+                                 const Vec3d& position) noexcept = nullptr;
+    double (*heterogeneousVolume)(const void* context, uint32 record,
+                                  const Vec3d& position) noexcept = nullptr;
+};
+
 struct TranslucencyVolumeInjectOptions {
     bool accurateRect = true;
     bool directionalCsm = true;
     Vec3d viewForward = Vec3d(1.0, 0.0, 0.0);
     Span<const float> atlasDepths;
     uint32 atlasSize = 0;
+    TranslucencyVolumeInjectSamplers samplers;
+    int32 cloudShadowLights[VolumetricCloudShadowMaxLights] = {-1, -1};
+    double cloudShadowStrength[VolumetricCloudShadowMaxLights] = {0.0, 0.0};
+    Vec3d cameraPosition;
 };
 
 ROCKS_RENDERER_API TranslucencyVolumeInjectSample TranslucencyLightingVolumeInjectVoxel(

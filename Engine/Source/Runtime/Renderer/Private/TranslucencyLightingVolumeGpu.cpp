@@ -6,8 +6,11 @@
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderGraph/GraphParameterCollector.h>
 #include <RenderGraph/GraphPassAccesses.h>
+#include <Renderer/HeterogeneousVolumeShadowGpu.h>
 #include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/LightProfileAtlasGpu.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/VolumetricCloudGpu.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
@@ -41,12 +44,13 @@ graphics::PipelineBindingNames TranslucencyLightingVolumeProbeBindingNames() noe
 }
 
 // 주입 CS의 이름 표다(버퍼 view slot 0·1 광원 데이터·light grid — grid는 읽지 않아 지도에 없다,
-// slot 2 항목, 쓰기 텍스처 slot 0·1 새 ambient·directional).
+// slot 2 항목, slot 3 HV AVSM 버퍼 — 52.8절 TLV3b, 쓰기 텍스처 slot 0·1 새 ambient·directional).
 graphics::PipelineBindingNames TranslucencyLightingVolumeInjectBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = "forwardLight_lightData";
     names.bufferViews[1] = "forwardLight_lightGrid";
     names.bufferViews[2] = "translucencyVolumeInjectEntries";
+    names.bufferViews[3] = HeterogeneousVolumeShadowAvsmName;
     names.writableTextures[0] = "ambientTarget";
     names.writableTextures[1] = "directionalTarget";
     return names;
@@ -405,7 +409,10 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
     using ResultType = Result<TranslucencyLightingVolumeTextures>;
     if (!opened.IsOpen() || inputs.bindings == nullptr || inputs.injection == nullptr ||
         inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
-        dim < TranslucencyLightingVolumeMinDim || dim > TranslucencyLightingVolumeMaxDim) {
+        inputs.lightProfileAtlas.IsNull() || inputs.cloudShadowMaps[0].IsNull() ||
+        inputs.cloudShadowMaps[1].IsNull() || inputs.heterogeneousVolumeShadowMaps.IsNull() ||
+        inputs.heterogeneousVolumeShadowAvsm.IsNull() || dim < TranslucencyLightingVolumeMinDim ||
+        dim > TranslucencyLightingVolumeMaxDim) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -500,6 +507,17 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
 
         parameters->forwardLight.lightData.view = inputs.lightData;
         parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
+        parameters->forwardLight.lightProfileAtlas.texture = inputs.lightProfileAtlas;
+        parameters->forwardLight.lightProfileAtlas.sampler =
+            SamplerOverride::Of(LightProfileAtlasSampler());
+        parameters->cloudShadowMaps.map0.texture = inputs.cloudShadowMaps[0];
+        parameters->cloudShadowMaps.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+        parameters->cloudShadowMaps.map1.texture = inputs.cloudShadowMaps[1];
+        parameters->cloudShadowMaps.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+        parameters->heterogeneousVolumeShadowMaps.texture = inputs.heterogeneousVolumeShadowMaps;
+        parameters->heterogeneousVolumeShadowMaps.sampler =
+            SamplerOverride::Of(HeterogeneousVolumeShadowMapSampler());
+        parameters->heterogeneousVolumeShadowAvsm.view = inputs.heterogeneousVolumeShadowAvsm;
         parameters->translucencyVolumeInjectEntries.view = entries.Value();
         parameters->previousAmbient.texture = current.ambient[dispatch.cascade];
         parameters->previousDirectional.texture = current.directional[dispatch.cascade];

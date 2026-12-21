@@ -5,6 +5,7 @@
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/HeterogeneousVolume.h>
+#include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderView.h>
@@ -391,7 +392,7 @@ render::TranslucencyLightingVolumeLight Candidate(uint32 index, const Vec3d& cen
     return light;
 }
 
-// 한 항목의 uint 여덟이 (번호, min, max, 0)인가다.
+// 한 항목의 uint 일곱이 (번호, min, max)이고 그림자 선택이 0인가다.
 bool EntryIs(const render::TranslucencyLightingVolumeInjection& injection, uint32 entry,
              uint32 index, const IntVec3& min, const IntVec3& max) noexcept {
     const uint32* values = injection.entries.Data() +
@@ -399,7 +400,16 @@ bool EntryIs(const render::TranslucencyLightingVolumeInjection& injection, uint3
     return values[0] == index && values[1] == static_cast<uint32>(min.x) &&
            values[2] == static_cast<uint32>(min.y) && values[3] == static_cast<uint32>(min.z) &&
            values[4] == static_cast<uint32>(max.x) && values[5] == static_cast<uint32>(max.y) &&
-           values[6] == static_cast<uint32>(max.z) && values[7] == 0u;
+           values[6] == static_cast<uint32>(max.z) &&
+           (values[7] & render::TranslucencyLightingVolumeInjectEntryShadowMask) == 0u;
+}
+
+// 항목 하나가 batch 항목인가다(선택 bit 16 — 52.8절 TLV3b).
+bool EntryBatched(const render::TranslucencyLightingVolumeInjection& injection,
+                  uint32 entry) noexcept {
+    return (injection
+                .entries[usize{entry} * render::TranslucencyLightingVolumeInjectEntryUints + 7] &
+            render::TranslucencyLightingVolumeInjectEntryBatched) != 0u;
 }
 
 render::TranslucencyVolumeInjectOptions Accurate() noexcept {
@@ -412,10 +422,55 @@ render::TranslucencyVolumeInjectOptions RectAsSpot() noexcept {
     return options;
 }
 
-// 항목 하나의 그림자 선택(여덟째 uint)이다.
+// 항목 하나의 그림자 선택(여덟째 uint의 아래 16 bit)이다.
 uint32 EntryShadow(const render::TranslucencyLightingVolumeInjection& injection,
                    uint32 entry) noexcept {
-    return injection.entries[usize{entry} * render::TranslucencyLightingVolumeInjectEntryUints + 7];
+    return injection
+               .entries[usize{entry} * render::TranslucencyLightingVolumeInjectEntryUints + 7] &
+           render::TranslucencyLightingVolumeInjectEntryShadowMask;
+}
+
+// 그림자 map 밖 그림자 항 표본 콜백의 기록이다(52.8절 TLV3b — 광원 함수 0.5, 구름 투과율 0.2,
+// HV 투과율 0.25를 돌려주고 마지막 위치·번호를 남긴다).
+struct InjectFactorProbe {
+    mutable Vec3d lightFunctionAt;
+    mutable Vec3d heterogeneousAt;
+    mutable uint32 lightFunctionCalls = 0;
+    mutable uint32 cloudCalls = 0;
+    mutable uint32 atmosphere = 0;
+    mutable uint32 heterogeneousCalls = 0;
+    mutable uint32 record = 0;
+};
+
+constexpr double ProbeLightFunction = 0.5;
+constexpr double ProbeCloud = 0.2;
+constexpr double ProbeHeterogeneous = 0.25;
+
+render::TranslucencyVolumeInjectSamplers ProbeSamplers(const InjectFactorProbe& probe) noexcept {
+    render::TranslucencyVolumeInjectSamplers samplers;
+    samplers.context = &probe;
+    samplers.lightFunction = [](const void* context, uint32, const Vec3d& position) noexcept {
+        const auto* recorded = static_cast<const InjectFactorProbe*>(context);
+        recorded->lightFunctionAt = position;
+        ++recorded->lightFunctionCalls;
+        return ProbeLightFunction;
+    };
+    samplers.cloudTransmittance = [](const void* context, uint32 atmosphere,
+                                     const Vec3d&) noexcept {
+        const auto* recorded = static_cast<const InjectFactorProbe*>(context);
+        recorded->atmosphere = atmosphere;
+        ++recorded->cloudCalls;
+        return ProbeCloud;
+    };
+    samplers.heterogeneousVolume = [](const void* context, uint32 record,
+                                      const Vec3d& position) noexcept {
+        const auto* recorded = static_cast<const InjectFactorProbe*>(context);
+        recorded->record = record;
+        recorded->heterogeneousAt = position;
+        ++recorded->heterogeneousCalls;
+        return ProbeHeterogeneous;
+    };
+    return samplers;
 }
 
 // 그림자 view 하나를 채운다(행렬 넷, 사상, bounds, 칸 6, 칸 7, atlas 4 — depth bias).
@@ -495,6 +550,9 @@ TEST(Renderer_TranslucencyLightingVolumeInjectionEntries) {
     // outer voxel 200: x (−60 + 800) ÷ 200 = 3.7 → 3·(80 + 800) ÷ 200 = 4.4 → 5, z 4.25 → 4·4.95 →
     // 5다.
     CHECK(EntryIs(injection, 3, 1, IntVec3(3, 3, 4), IntVec3(5, 5, 5)));
+    // batch 묶음 항목만 batch 표지가 켜진다(52.8절 TLV3b).
+    CHECK(EntryBatched(injection, 0) && EntryBatched(injection, 1) && !EntryBatched(injection, 2));
+    CHECK(EntryBatched(injection, 3) && EntryBatched(injection, 4) && !EntryBatched(injection, 5));
 
     // rect를 spot으로 읽으면 rect는 따로다.
     settings.accurateRectLights = false;
@@ -520,6 +578,9 @@ TEST(Renderer_TranslucencyLightingVolumeInjectionEntries) {
 
     CHECK(EntryIs(injection, 0, 0, IntVec3(0, 0, 0), IntVec3(8, 8, 8)));
     CHECK(EntryIs(injection, 1, 1, IntVec3(2, 1, 5), IntVec3(6, 5, 8)));
+    for (uint32 index = 0; index < 6; ++index) {
+        CHECK(!EntryBatched(injection, index));
+    }
 }
 
 // voxel 하나의 CPU 주입 식(UE InjectMainPS·InjectBatchMainCS —
@@ -770,6 +831,8 @@ TEST(Renderer_TranslucencyLightingVolumeShadowEntries) {
     for (uint32 index = 0; index < lightCount; ++index) {
         data[index * render::ForwardLightFloat4Count + 6].x = static_cast<float>(firsts[index]);
         data[index * render::ForwardLightFloat4Count + 6].y = static_cast<float>(counts[index]);
+        data[index * render::ForwardLightFloat4Count + 10].y =
+            render::ForwardLightNoHeterogeneousVolumeShadow;
     }
 
     data[first + 6].w = 1.0f;
@@ -789,6 +852,8 @@ TEST(Renderer_TranslucencyLightingVolumeShadowEntries) {
     CHECK(DispatchIs(injection.dispatches[0], 0, 0, 2));
     CHECK(injection.entries[0] == 2 && EntryShadow(injection, 0) == 0);
     CHECK(injection.entries[render::TranslucencyLightingVolumeInjectEntryUints] == 3);
+    CHECK(EntryBatched(injection, 0) && EntryBatched(injection, 1) && !EntryBatched(injection, 2) &&
+          !EntryBatched(injection, 4));
     CHECK(DispatchIs(injection.dispatches[1], 0, 2, 1) &&
           DispatchIs(injection.dispatches[2], 0, 3, 1) &&
           DispatchIs(injection.dispatches[3], 0, 4, 1));
@@ -982,5 +1047,138 @@ TEST(Renderer_TranslucencyLightingVolumeShadowVoxel) {
         CHECK(
             VolumeNear(sampleOuter(6, 1, IntVec3(6, 4, 4), lit).ambient.x, plain.ambient.x, 1e-9));
         CHECK(sampleOuter(6, 1, IntVec3(6, 4, 4), dark).ambient.x == 0.0);
+    }
+}
+
+// 그림자 map 밖 그림자 항(52.8절 TLV3b — UE InjectBatchMainCS·InjectMainPS): HV 기록 광원은 batch
+// 밖, 광원 함수 광원은 batch 안이다. batch 항목은 voxel 중심의 광원 함수 × 카메라 거리 fade, 따로
+// 항목은 조명 위치의 광원 함수(fade 없음) × HV, 구름은 대기 광원 directional만 lerp(1, T, 강도)이고
+// 그림자 없는 directional의 그림자 항에도 곱하며 cascade 1 경계는 그림자 항 전체를 lerp(1, ·,
+// f)한다.
+TEST(Renderer_TranslucencyLightingVolumeShadowFactors) {
+    SystemAllocator allocator;
+    const render::TranslucencyLightingVolumeConstants space = InjectSpace();
+    // 광원 0 directional, 1 point(광원 함수), 2 point(HV 기록 3), 3 point(둘 다 없음)이다.
+    render::RenderLightDesc lights[4];
+    lights[0].kind = render::RenderLightKind::Directional;
+    lights[0].direction = Vec3d(0.0, 0.0, 1.0);
+    lights[0].color = Vec3d(2.0, 1.0, 0.5);
+    for (uint32 index = 1; index < 4; ++index) {
+        lights[index].kind = render::RenderLightKind::Point;
+        lights[index].position = Vec3d(0.0, 0.0, 0.0);
+        lights[index].attenuationRadius = 1000.0;
+        lights[index].color = Vec3d(100.0, 100.0, 100.0);
+    }
+
+    constexpr uint32 infoRow = 4 * render::ForwardLightFloat4Count;
+    shader::ShaderFloat4 data[infoRow + render::LightFunctionInfoFloat4Count] = {};
+    for (uint32 index = 0; index < 4; ++index) {
+        render::PackForwardLightData(lights[index], Vec3d(),
+                                     data + index * render::ForwardLightFloat4Count, false);
+    }
+
+    data[render::ForwardLightFloat4Count + 7].w = static_cast<float>(infoRow);
+    data[2 * render::ForwardLightFloat4Count + 10].y = 3.0f;
+    // 정보 칸 0: fade 거리 100, 끈 밝기 0.2다(표본은 콜백).
+    data[infoRow] = shader::ShaderFloat4{100.0f, 0.2f, 0.0f, render::LightFunctionNoConeTan};
+
+    // batch 조건: 광원 1·3은 batch, 2(HV)와 directional은 따로(후보 순서)다.
+    {
+        const render::TranslucencyLightingVolumeLight candidates[] = {
+            Candidate(0, Vec3d(), 0.0, true), Candidate(1, Vec3d(), 100.0),
+            Candidate(2, Vec3d(), 100.0), Candidate(3, Vec3d(), 100.0)};
+        render::TranslucencyLightingVolumeSettings settings;
+        settings.dim = InjectDim;
+        render::TranslucencyLightingVolumeInjection injection(allocator);
+        REQUIRE(render::BuildTranslucencyLightingVolumeInjection(InjectBounds(), settings,
+                                                                 candidates, data, injection));
+        REQUIRE(injection.dispatches.Size() == 6);
+        CHECK(DispatchIs(injection.dispatches[0], 0, 0, 2) &&
+              DispatchIs(injection.dispatches[1], 0, 2, 1) &&
+              DispatchIs(injection.dispatches[2], 0, 3, 1));
+        const uint32 stride = render::TranslucencyLightingVolumeInjectEntryUints;
+        CHECK(injection.entries[0] == 1 && injection.entries[stride] == 3 &&
+              injection.entries[2 * stride] == 0 && injection.entries[3 * stride] == 2);
+        CHECK(EntryBatched(injection, 0) && EntryBatched(injection, 1) &&
+              !EntryBatched(injection, 2) && !EntryBatched(injection, 3));
+    }
+
+    const uint32 batched = render::TranslucencyLightingVolumeInjectEntryBatched;
+    const uint32 entries[] = {0, 0, 0, 0, 8, 8, 8, 0,       //
+                              1, 0, 0, 0, 8, 8, 8, batched, //
+                              1, 0, 0, 0, 8, 8, 8, 0,       //
+                              2, 0, 0, 0, 8, 8, 8, 0,       //
+                              2, 0, 0, 0, 8, 8, 8, batched, //
+                              3, 0, 0, 0, 8, 8, 8, 0};
+    InjectFactorProbe probe;
+    render::TranslucencyVolumeInjectOptions options;
+    options.samplers = ProbeSamplers(probe);
+    // 대기 광원 0은 point 3(지역이라 구름 없음), 1은 directional(강도 0.5)이다.
+    options.cloudShadowLights[0] = 3;
+    options.cloudShadowStrength[0] = 1.0;
+    options.cloudShadowLights[1] = 0;
+    options.cloudShadowStrength[1] = 0.5;
+    options.cameraPosition = Vec3d(0.0, 0.0, 0.0);
+    const auto sample = [&](uint32 cascade, uint32 firstEntry, const IntVec3& coord) noexcept {
+        return render::TranslucencyLightingVolumeInjectVoxel(
+            data, entries, render::TranslucencyLightingVolumeInjectDispatch{cascade, firstEntry, 1},
+            space, coord, options);
+    };
+
+    // voxel (5, 4, 4) 중심 P = (75, 25, 25)(카메라 거리 √6875 ≈ 82.9), 조명 위치 P′ = P + P̂ × 25다.
+    const Vec3d P(75.0, 25.0, 25.0);
+    const Vec3d lightingP = P + P * (25.0 / P.Length());
+    const double plain = sample(0, 5, IntVec3(5, 4, 4)).ambient.x;
+    REQUIRE(plain > 0.0);
+    CHECK(probe.cloudCalls == 0 && probe.lightFunctionCalls == 0);
+
+    // batch 광원 함수: P에서 표본, fade α = saturate((100 − 82.9) ÷ 20) → lerp(0.2, 0.5, α)다.
+    {
+        const double alpha = math::Clamp((100.0 - P.Length()) / 20.0, 0.0, 1.0);
+        const double got = sample(0, 1, IntVec3(5, 4, 4)).ambient.x;
+        CHECK(VolumeNear(got, plain * (0.2 + (ProbeLightFunction - 0.2) * alpha), 1e-9 * plain));
+        CHECK(VolumeNear((probe.lightFunctionAt - P).Length(), 0.0, 1e-9));
+        // 카메라가 멀면(fade 밖) 끈 밝기 0.2다.
+        options.cameraPosition = Vec3d(1000.0, 0.0, 0.0);
+        CHECK(VolumeNear(sample(0, 1, IntVec3(5, 4, 4)).ambient.x, plain * 0.2, 1e-9 * plain));
+        options.cameraPosition = Vec3d(0.0, 0.0, 0.0);
+    }
+
+    // 따로 광원 함수: P′에서 표본, fade 없음(카메라가 멀어도 0.5)이다.
+    {
+        options.cameraPosition = Vec3d(1000.0, 0.0, 0.0);
+        const double got = sample(0, 2, IntVec3(5, 4, 4)).ambient.x;
+        options.cameraPosition = Vec3d(0.0, 0.0, 0.0);
+        CHECK(VolumeNear(got, plain * ProbeLightFunction, 1e-9 * plain));
+        CHECK(VolumeNear((probe.lightFunctionAt - lightingP).Length(), 0.0, 1e-9));
+    }
+
+    // HV: 따로 항목은 기록 3을 P′에서 곱하고 batch 항목은 읽지 않는다.
+    {
+        const double got = sample(0, 3, IntVec3(5, 4, 4)).ambient.x;
+        CHECK(VolumeNear(got, plain * ProbeHeterogeneous, 1e-9 * plain));
+        CHECK(probe.heterogeneousCalls == 1 && probe.record == 3);
+        CHECK(VolumeNear((probe.heterogeneousAt - lightingP).Length(), 0.0, 1e-9));
+        CHECK(VolumeNear(sample(0, 4, IntVec3(5, 4, 4)).ambient.x, plain, 1e-9 * plain));
+        CHECK(probe.heterogeneousCalls == 1);
+    }
+
+    // 구름: 그림자 없는 directional의 그림자 항 = lerp(1, 0.2, 0.5) = 0.6(대기 광원 1), 지역 광원
+    // 3은 대기 광원 0 번호여도 구름이 없다.
+    {
+        CHECK(VolumeNear(sample(0, 0, IntVec3(4, 4, 4)).ambient.w, 0.6, 1e-9));
+        CHECK(probe.cloudCalls == 1 && probe.atmosphere == 1);
+        CHECK(VolumeNear(sample(0, 5, IntVec3(5, 4, 4)).ambient.x, plain, 1e-9 * plain));
+        CHECK(probe.cloudCalls == 1);
+        // cascade 1 경계 voxel (6, 4, 4)(f 0.3125): 그림자 항 = lerp(1, 0.6, f) = 0.875다.
+        CHECK(VolumeNear(sample(1, 0, IntVec3(6, 4, 4)).ambient.w, 0.875, 1e-9));
+    }
+
+    // cascade 1 경계 voxel의 따로 지역 광원은 HV × 감쇠 × f × f라 HV 없는 값의 0.25배다.
+    {
+        const double outerPlain = sample(1, 5, IntVec3(6, 4, 4)).ambient.x;
+        REQUIRE(outerPlain > 0.0);
+        CHECK(VolumeNear(sample(1, 3, IntVec3(6, 4, 4)).ambient.x, outerPlain * ProbeHeterogeneous,
+                         1e-9 * outerPlain));
     }
 }

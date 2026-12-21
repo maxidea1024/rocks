@@ -13,11 +13,16 @@
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/HeterogeneousVolume.h>
+#include <Renderer/HeterogeneousVolumeShadow.h>
+#include <Renderer/HeterogeneousVolumeShadowGpu.h>
 #include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
+#include <Renderer/VolumetricCloudShadow.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <stdio.h>
@@ -642,7 +647,174 @@ struct InjectVariant {
     bool batch = true;
     bool accurateRect = true;
     const char* label = "";
+    // 광원 함수·구름·HV 그림자를 켠다(52.8절 TLV3b — InjectFactors).
+    bool factors = false;
 };
+
+// 그림자 map 밖 그림자 항의 자원이다(52.8절 TLV3b). 기본은 영향 없음(profile atlas 1, 구름 맵
+// 없음 — 검정 1×1·있음 0, HV 빈 맵)이다. 맵은 모두 고른 값이라 표본 위치와 무관하게 같은 texel을
+// 읽는다(구름·HV 투과율은 깊이로 바뀐다).
+struct InjectFactors {
+    float lightFunctionTexel = 1.0f;
+    // 대기 광원 1의 구름 맵(대기 광원 0은 없음): texel, translated → clip, far km, 표면 강도, 표면
+    // 광원(광원 데이터 번호)이다.
+    bool cloud = false;
+    render::VolumetricCloudShadowTexel cloudTexel;
+    Mat4d cloudToClip = Mat4d::Identity();
+    double cloudFarKm = 1.0;
+    double cloudStrength = 0.0;
+    int32 cloudLight = -1;
+    // HV Beer 맵(기록 하나 — 층 0, 폭 면 수 × 해상도)이다.
+    bool heterogeneous = false;
+    render::HeterogeneousVolumeShadowMapSetup heterogeneousSetup;
+    render::HeterogeneousVolumeBeerTexel heterogeneousTexel;
+};
+
+// 시험 맵의 최대 texel 수(HV 4 × 4 — 면 하나)다.
+constexpr int32 InjectHeterogeneousResolution = 4;
+constexpr usize InjectHeterogeneousTexels =
+    static_cast<usize>(InjectHeterogeneousResolution) * InjectHeterogeneousResolution;
+
+render::CloudShadowSamplingConstants InjectCloudSampling(const InjectFactors& factors) noexcept {
+    render::CloudShadowSamplingConstants constants{};
+    constants.cloudShadowTranslatedToClip0 = render::ToShaderMatrix(Mat4d::Identity());
+    constants.cloudShadowTranslatedToClip1 = render::ToShaderMatrix(factors.cloudToClip);
+    constants.cloudShadowSampling0 = shader::ShaderFloat4{1.0f, 0.0f, 0.0f, 0.0f};
+    constants.cloudShadowSampling1 =
+        factors.cloud ? shader::ShaderFloat4{static_cast<float>(factors.cloudFarKm),
+                                             static_cast<float>(factors.cloudStrength), 0.0f, 1.0f}
+                      : shader::ShaderFloat4{1.0f, 0.0f, 0.0f, 0.0f};
+    constants.cloudShadowLights = shader::ShaderFloat4{
+        -1.0f, factors.cloud ? static_cast<float>(factors.cloudLight) : -1.0f, -1.0f, 0.0f};
+    return constants;
+}
+
+// CPU 대조의 표본 콜백이다(context = InjectFactors): 광원 함수 texel², 구름 맵 참조 표본, HV 맵
+// 참조 표본이다.
+double InjectLightFunctionSample(const void* context, uint32, const Vec3d&) noexcept {
+    const double texel = static_cast<const InjectFactors*>(context)->lightFunctionTexel;
+    return texel * texel;
+}
+
+double InjectCloudSample(const void* context, uint32 atmosphere, const Vec3d& position) noexcept {
+    const InjectFactors& factors = *static_cast<const InjectFactors*>(context);
+    if (!factors.cloud || atmosphere != 1) {
+        return 1.0;
+    }
+
+    return render::SampleVolumetricCloudShadow(
+        Span<const render::VolumetricCloudShadowTexel>(&factors.cloudTexel, 1), IntVec2(1, 1),
+        factors.cloudToClip, factors.cloudFarKm, position, nullptr);
+}
+
+double InjectHeterogeneousSample(const void* context, uint32, const Vec3d& position) noexcept {
+    const InjectFactors& factors = *static_cast<const InjectFactors*>(context);
+    if (!factors.heterogeneous) {
+        return 1.0;
+    }
+
+    render::HeterogeneousVolumeBeerTexel texels[InjectHeterogeneousTexels];
+    for (render::HeterogeneousVolumeBeerTexel& texel : texels) {
+        texel = factors.heterogeneousTexel;
+    }
+
+    return render::SampleHeterogeneousVolumeShadowReference(
+        factors.heterogeneousSetup,
+        Span<const render::HeterogeneousVolumeBeerTexel>(texels, InjectHeterogeneousTexels),
+        InjectHeterogeneousResolution * static_cast<int32>(factors.heterogeneousSetup.faceCount),
+        position);
+}
+
+// CPU 대조 선택에 표본 콜백과 구름 상수를 싣는다(카메라는 원점 — View 상수 0).
+void ApplyInjectFactors(const InjectFactors& factors,
+                        render::TranslucencyVolumeInjectOptions& options) noexcept {
+    options.samplers.context = &factors;
+    options.samplers.lightFunction = InjectLightFunctionSample;
+    options.samplers.cloudTransmittance = InjectCloudSample;
+    options.samplers.heterogeneousVolume = InjectHeterogeneousSample;
+    options.cloudShadowLights[1] = factors.cloud ? factors.cloudLight : -1;
+    options.cloudShadowStrength[1] = factors.cloudStrength;
+    options.cameraPosition = Vec3d(0.0, 0.0, 0.0);
+}
+
+// 고른 RGBA16Float 텍스처(2D 또는 2D 배열 한 층)를 올린다.
+Result<render::GraphTexture> UploadInjectUniform(render::RenderGraph& graph,
+                                                 graphics::TextureDimension dimension, uint32 width,
+                                                 uint32 height, const float (&value)[4],
+                                                 const char* name) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = dimension;
+    desc.width = width;
+    desc.height = height;
+    desc.arraySize = 1;
+    desc.format = graphics::PixelFormat::RGBA16Float;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, name);
+    if (!texture) {
+        return texture;
+    }
+
+    uint16 texels[InjectHeterogeneousTexels * 4];
+    const usize count = static_cast<usize>(width) * height;
+    if (count > InjectHeterogeneousTexels) {
+        return Result<render::GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize texel = 0; texel < count; ++texel) {
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            texels[texel * 4 + channel] = platform::PlatformMath::FloatToHalf(value[channel]);
+        }
+    }
+
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(texels), count * 4 * sizeof(uint16)));
+        !uploaded) {
+        return Result<render::GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
+}
+
+// 주입 입력의 광원 함수·구름·HV 자원을 만든다.
+bool MakeInjectFactorInputs(render::RenderGraph& graph, const InjectFactors& factors,
+                            render::TranslucencyLightingVolumeInjectInputs& inputs) noexcept {
+    const float lightFunction[4] = {factors.lightFunctionTexel, factors.lightFunctionTexel,
+                                    factors.lightFunctionTexel, factors.lightFunctionTexel};
+    const float black[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float cloud[4] = {static_cast<float>(factors.cloudTexel.frontDepthKm),
+                            static_cast<float>(factors.cloudTexel.meanExtinction),
+                            static_cast<float>(factors.cloudTexel.maxOpticalDepth), 0.0f};
+    const float beer[4] = {factors.heterogeneousTexel.t0, factors.heterogeneousTexel.t1,
+                           factors.heterogeneousTexel.tau0, factors.heterogeneousTexel.tau1};
+    auto atlas = UploadInjectUniform(graph, graphics::TextureDimension::Texture2DArray, 1, 1,
+                                     lightFunction, "TranslucencyVolumeInjectProfileAtlas");
+    auto cloud0 = UploadInjectUniform(graph, graphics::TextureDimension::Texture2D, 1, 1, black,
+                                      "TranslucencyVolumeInjectCloud0");
+    auto cloud1 =
+        UploadInjectUniform(graph, graphics::TextureDimension::Texture2D, 1, 1,
+                            factors.cloud ? cloud : black, "TranslucencyVolumeInjectCloud1");
+    const uint32 heterogeneousWidth =
+        static_cast<uint32>(InjectHeterogeneousResolution) * factors.heterogeneousSetup.faceCount;
+    auto heterogeneous =
+        factors.heterogeneous
+            ? UploadInjectUniform(graph, graphics::TextureDimension::Texture2DArray,
+                                  heterogeneousWidth,
+                                  static_cast<uint32>(InjectHeterogeneousResolution), beer,
+                                  "TranslucencyVolumeInjectHeterogeneous")
+            : render::CreateHeterogeneousVolumeShadowMapEmpty(graph);
+    auto avsm = render::CreateHeterogeneousVolumeShadowAvsmEmpty(graph);
+    if (!atlas || !cloud0 || !cloud1 || !heterogeneous || !avsm) {
+        return false;
+    }
+
+    inputs.lightProfileAtlas = atlas.Value();
+    inputs.cloudShadowMaps[0] = cloud0.Value();
+    inputs.cloudShadowMaps[1] = cloud1.Value();
+    inputs.heterogeneousVolumeShadowMaps = heterogeneous.Value();
+    inputs.heterogeneousVolumeShadowAvsm = avsm.Value();
+    return true;
+}
 
 // 빈 그림자 atlas(1×1 — 그림자 광원이 없는 주입)다.
 constexpr float InjectEmptyAtlas[1] = {1.0f};
@@ -678,7 +850,7 @@ void ExecuteInject(graphics::Device& device, Allocator& allocator, render::Shade
                    Span<const shader::ShaderFloat4> lightData,
                    const render::TranslucencyLightingVolumeInjection& injection,
                    const render::TranslucencyVolumeInjectOptions& options,
-                   const char* label) noexcept {
+                   const InjectFactors& factors, const char* label) noexcept {
     const render::TranslucencyLightingVolumeConstants space = InjectSpace();
     Array<TranslucencyVolumeProbePoint> probes(allocator);
     Array<TranslucencyVolumeVoxelProbe> voxels(allocator);
@@ -694,6 +866,9 @@ void ExecuteInject(graphics::Device& device, Allocator& allocator, render::Shade
     render::ConstantBlock viewBlock(allocator,
                                     shader::ShaderParameterLayoutOf<render::ViewConstants>(),
                                     render::ConstantBlockLifetime::PerFrame);
+    render::ConstantBlock cloudBlock(
+        allocator, shader::ShaderParameterLayoutOf<render::CloudShadowSamplingConstants>(),
+        render::ConstantBlockLifetime::PerFrame);
     render::SharedConstantBindings bindings(shaders::Host().SharedConstantSlots());
     // 앞 방향은 translatedWorldToView의 셋째 열이다(셰이더 translatedWorldToView[i].z).
     render::ViewConstants viewConstants{};
@@ -701,11 +876,14 @@ void ExecuteInject(graphics::Device& device, Allocator& allocator, render::Shade
     viewConstants.translatedWorldToView.m[1][2] = static_cast<float>(options.viewForward.y);
     viewConstants.translatedWorldToView.m[2][2] = static_cast<float>(options.viewForward.z);
     bool ok = volumeBlock.Initialize().IsOk() && viewBlock.Initialize().IsOk() &&
-              volumeBlock.SetStruct(space).IsOk() && viewBlock.SetStruct(viewConstants).IsOk() &&
+              cloudBlock.Initialize().IsOk() && volumeBlock.SetStruct(space).IsOk() &&
+              viewBlock.SetStruct(viewConstants).IsOk() &&
+              cloudBlock.SetStruct(InjectCloudSampling(factors)).IsOk() &&
               volumeBlock.Commit(device).IsOk() && viewBlock.Commit(device).IsOk() &&
-              bindings.Bind("View", &viewBlock).IsOk() &&
+              cloudBlock.Commit(device).IsOk() && bindings.Bind("View", &viewBlock).IsOk() &&
               bindings.Bind("TranslucencyLightingVolume", &volumeBlock).IsOk() &&
-              !probes.IsEmpty() && results.Size() == probes.Size() * ResultFloats;
+              bindings.Bind("CloudShadowSampling", &cloudBlock).IsOk() && !probes.IsEmpty() &&
+              results.Size() == probes.Size() * ResultFloats;
     Check(ok, "the injection constants are bound");
     if (!ok) {
         return;
@@ -728,12 +906,14 @@ void ExecuteInject(graphics::Device& device, Allocator& allocator, render::Shade
             render::AddTranslucencyLightingVolumeClearPass(graph, cache, set, opened, InjectDim);
         auto data = render::UploadFloat4Buffer(graph, lightData, "TranslucencyVolumeInjectLights");
         auto atlas = UploadInjectAtlas(graph, options);
-        Check(cleared.IsOk() && data.IsOk() && atlas.IsOk(),
-              "the cleared volume, light data and shadow atlas are made");
+        render::TranslucencyLightingVolumeInjectInputs inputs;
+        const bool factorInputs = MakeInjectFactorInputs(graph, factors, inputs);
+        Check(cleared.IsOk() && data.IsOk() && atlas.IsOk() && factorInputs,
+              "the cleared volume, light data, shadow atlas and light function, cloud and "
+              "heterogeneous volume shadow maps are made");
         Result<render::TranslucencyLightingVolumeTextures> injected =
             Result<render::TranslucencyLightingVolumeTextures>::Failure(ErrorCode::InvalidArgument);
-        if (cleared && data && atlas) {
-            render::TranslucencyLightingVolumeInjectInputs inputs;
+        if (cleared && data && atlas && factorInputs) {
             inputs.lightData = data.Value();
             inputs.shadowAtlas = atlas.Value();
             inputs.bindings = &bindings;
@@ -798,13 +978,82 @@ void ExecuteInject(graphics::Device& device, Allocator& allocator, render::Shade
     Check(handles.Count() == 0, "the handle table is empty after the injection graph");
 }
 
+// 그림자 map 밖 그림자 항 변형의 광원·값이다(52.8절 TLV3b): 역제곱 point(광원 1)는 광원 함수
+// (texel 0.75 → 0.5625, fade 거리 300·끈 밝기 0.3 — batch면 원점 카메라 거리로 섞인다), directional
+// (광원 0)은 대기 광원 1 구름(앞 0.25 km, 소멸 2⁻⁹/m, 최대 광학 깊이 1, clip z = 0.5 − z ÷ 2000,
+// far 1 km, 표면 강도 0.7), spot(광원 3)은 HV Beer 맵(면 하나, 원점 = 광원, (50, 450, 0.875,
+// 0.25) — batch 밖)이다.
+constexpr uint32 InjectLightFunctionLight = 1;
+constexpr uint32 InjectCloudLight = 0;
+constexpr uint32 InjectHeterogeneousLight = 3;
+constexpr uint32 InjectHeterogeneousRecordFloat4s = 2 + 11;
+constexpr uint32 InjectFactorFloat4s =
+    render::LightFunctionInfoFloat4Count + InjectHeterogeneousRecordFloat4s;
+
+InjectFactors MakeInjectFactors() noexcept {
+    InjectFactors factors;
+    factors.lightFunctionTexel = 0.75f;
+    factors.cloud = true;
+    factors.cloudTexel.frontDepthKm = 0.25;
+    factors.cloudTexel.meanExtinction = 0.001953125;
+    factors.cloudTexel.maxOpticalDepth = 1.0;
+    factors.cloudToClip =
+        Mat4d::FromRows(Vec4d(1.0 / 1000.0, 0.0, 0.0, 0.0), Vec4d(0.0, 1.0 / 1000.0, 0.0, 0.0),
+                        Vec4d(0.0, 0.0, -1.0 / 2000.0, 0.0), Vec4d(0.0, 0.0, 0.5, 1.0));
+    factors.cloudFarKm = 1.0;
+    factors.cloudStrength = 0.7;
+    factors.cloudLight = static_cast<int32>(InjectCloudLight);
+    factors.heterogeneous = true;
+    factors.heterogeneousSetup.faceCount = 1;
+    factors.heterogeneousSetup.resolution = InjectHeterogeneousResolution;
+    // 면 행렬: s = (0.5 + x ÷ 2000, 0.5 + z ÷ 2000, 0) — 두 cascade 전체가 면 안이다.
+    factors.heterogeneousSetup.faces[0].translatedWorldToShadow =
+        Mat4d::FromRows(Vec4d(1.0 / 2000.0, 0.0, 0.0, 0.0), Vec4d(0.0, 0.0, 0.0, 0.0),
+                        Vec4d(0.0, 1.0 / 2000.0, 0.0, 0.0), Vec4d(0.5, 0.5, 0.0, 1.0));
+    factors.heterogeneousSetup.faces[0].shadowToTranslatedWorld = Mat4d::Identity();
+    factors.heterogeneousTexel = render::HeterogeneousVolumeBeerTexel{50.0f, 450.0f, 0.875f, 0.25f};
+    return factors;
+}
+
+// 광원 데이터 뒤에 광원 함수 정보와 HV 기록을 붙이고 광원 칸 7.w·10.y를 잇는다.
+bool AppendInjectFactorRows(InjectFactors& factors,
+                            const render::RenderLightDesc (&lights)[InjectLightCount],
+                            shader::ShaderFloat4* lightData, uint32 at) noexcept {
+    const Vec3d& lightPosition = lights[InjectLightFunctionLight].position;
+    shader::ShaderFloat4* info = lightData + at;
+    info[0] = shader::ShaderFloat4{300.0f, 0.3f, 0.0f, render::LightFunctionNoConeTan};
+    // 축(z·y·x 순)은 광원 기준 위치 차라 voxel 중심에서 0이 아니다.
+    info[1] = shader::ShaderFloat4{0.0f, 0.0f, 1.0f, static_cast<float>(-lightPosition.z)};
+    info[2] = shader::ShaderFloat4{0.0f, 1.0f, 0.0f, static_cast<float>(-lightPosition.y)};
+    info[3] = shader::ShaderFloat4{1.0f, 0.0f, 0.0f, static_cast<float>(-lightPosition.x)};
+    info[4] = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 1.0f};
+    lightData[InjectLightFunctionLight * render::ForwardLightFloat4Count + 7].w =
+        static_cast<float>(at);
+
+    factors.heterogeneousSetup.faces[0].translatedOrigin =
+        lights[InjectHeterogeneousLight].position;
+    const uint32 record = at + render::LightFunctionInfoFloat4Count;
+    if (render::HeterogeneousVolumeShadowRecordFloat4Count(factors.heterogeneousSetup) !=
+        InjectHeterogeneousRecordFloat4s) {
+        return false;
+    }
+
+    render::PackHeterogeneousVolumeShadowRecord(factors.heterogeneousSetup,
+                                                render::HeterogeneousVolumeShadowRecordPlace{},
+                                                lightData + record);
+    lightData[InjectHeterogeneousLight * render::ForwardLightFloat4Count + 10].y =
+        static_cast<float>(record);
+    return true;
+}
+
 // 주입 변형 하나다(광원 여섯 — 그림자 없음).
 void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
                const render::TranslucencyLightingVolumeShaders& opened,
                const InjectVariant& variant) noexcept {
     render::RenderLightDesc lights[InjectLightCount];
     MakeInjectLights(lights);
-    shader::ShaderFloat4 lightData[InjectLightCount * render::ForwardLightFloat4Count] = {};
+    constexpr uint32 lightFloat4s = InjectLightCount * render::ForwardLightFloat4Count;
+    shader::ShaderFloat4 lightData[lightFloat4s + InjectFactorFloat4s] = {};
     render::TranslucencyLightingVolumeLight candidates[InjectLightCount];
     for (uint32 index = 0; index < InjectLightCount; ++index) {
         render::PackForwardLightData(lights[index], Vec3d(0.0, 0.0, 0.0),
@@ -818,6 +1067,15 @@ void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet
         candidates[index].radius = sphere.radius;
     }
 
+    InjectFactors factors;
+    if (variant.factors) {
+        factors = MakeInjectFactors();
+        Check(AppendInjectFactorRows(factors, lights, lightData, lightFloat4s),
+              "the light function info and heterogeneous volume record are packed");
+    }
+
+    const Span<const shader::ShaderFloat4> data(
+        lightData, variant.factors ? lightFloat4s + InjectFactorFloat4s : lightFloat4s);
     render::TranslucencyLightingVolumeSettings settings;
     settings.dim = InjectDim;
     settings.batch = variant.batch;
@@ -826,13 +1084,11 @@ void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet
     Check(render::BuildTranslucencyLightingVolumeInjection(
               InjectBounds(), settings,
               Span<const render::TranslucencyLightingVolumeLight>(candidates, InjectLightCount),
-              Span<const shader::ShaderFloat4>(lightData,
-                                               InjectLightCount * render::ForwardLightFloat4Count),
-              injection)
+              data, injection)
               .IsOk(),
           "the injection entries are built");
-    // 볼륨 밖 광원은 항목이 없다. batch 켬(정확한 rect)은 cascade마다 묶음 하나 + directional,
-    // 끔은 광원마다 dispatch다.
+    // 볼륨 밖 광원은 항목이 없다. batch 켬(정확한 rect)은 cascade마다 묶음 하나 + directional(+ HV
+    // spot), 끔은 광원마다 dispatch다.
     bool farSkipped = true;
     for (usize entry = 0; entry < injection.entries.Size();
          entry += render::TranslucencyLightingVolumeInjectEntryUints) {
@@ -840,10 +1096,13 @@ void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet
     }
 
     Check(farSkipped, "the light outside both cascades gets no injection entry");
+    const usize heterogeneousSeparate = variant.batch && variant.factors ? 1u : 0u;
     const usize expectedDispatches =
-        variant.batch && variant.accurateRect ? 2u * render::TranslucencyLightingVolumeCascadeCount
-        : variant.batch                       ? 3u * render::TranslucencyLightingVolumeCascadeCount
-                                              : 5u * render::TranslucencyLightingVolumeCascadeCount;
+        (variant.batch && variant.accurateRect ? 2u
+         : variant.batch                       ? 3u
+                                               : 5u) *
+            render::TranslucencyLightingVolumeCascadeCount +
+        heterogeneousSeparate * render::TranslucencyLightingVolumeCascadeCount;
     Check(injection.dispatches.Size() == expectedDispatches,
           "the injection groups the batched lights into one dispatch per cascade");
 
@@ -851,10 +1110,8 @@ void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet
     options.accurateRect = variant.accurateRect;
     options.atlasDepths = Span<const float>(InjectEmptyAtlas, 1);
     options.atlasSize = 1;
-    ExecuteInject(device, allocator, set, opened,
-                  Span<const shader::ShaderFloat4>(lightData, InjectLightCount *
-                                                                  render::ForwardLightFloat4Count),
-                  injection, options, variant.label);
+    ApplyInjectFactors(factors, options);
+    ExecuteInject(device, allocator, set, opened, data, injection, options, factors, variant.label);
 }
 
 // 그림자 주입(52.7절 TLV3a): directional 두 단(직교), spot(원근 2D), point(cube — +Y 면은 배치 안
@@ -991,7 +1248,9 @@ void RunInjectShadow(graphics::Device& device, Allocator& allocator, render::Sha
     options.viewForward = Vec3d(1.0, 0.0, 0.0);
     options.atlasDepths = Span<const float>(atlas, InjectShadowAtlasSize * InjectShadowAtlasSize);
     options.atlasSize = InjectShadowAtlasSize;
-    ExecuteInject(device, allocator, set, opened, data, injection, options, label);
+    InjectFactors factors;
+    ApplyInjectFactors(factors, options);
+    ExecuteInject(device, allocator, set, opened, data, injection, options, factors, label);
 }
 
 } // namespace
@@ -1038,10 +1297,14 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
         }
 
         // 광원 주입(52.6절 TLV2): batch 켬·끔은 같은 CPU 참조와 같고(그래서 서로 같다), rect를
-        // spot으로 읽는 갈래도 본다.
-        const InjectVariant variants[] = {{true, true, "inject batched"},
-                                          {false, true, "inject unbatched"},
-                                          {true, false, "inject rect as spot"}};
+        // spot으로 읽는 갈래도 본다. 광원 함수·구름·HV(52.8절 TLV3b)는 batch 켬(광원 함수 fade)·끔
+        // (fade 없음)을 본다.
+        const InjectVariant variants[] = {
+            {true, true, "inject batched"},
+            {false, true, "inject unbatched"},
+            {true, false, "inject rect as spot"},
+            {true, true, "inject batched with light function, cloud and HV shadows", true},
+            {false, true, "inject unbatched with light function, cloud and HV shadows", true}};
         for (const InjectVariant& variant : variants) {
             RunInject(device, allocator, *set, opened, variant);
         }

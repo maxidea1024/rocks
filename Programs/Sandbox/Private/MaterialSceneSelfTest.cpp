@@ -10071,12 +10071,31 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                     ReadTranslucencyVolumeProbeResults(device, handles, volumeProbeExport,
                                                        volumeResults.View());
                 Check(read, "scene IM translucency lighting volume probes read back");
-                // 그림자 항목(52.7절 TLV3a)은 atlas를 읽지 않은 CPU 값(그림자 1)이 위 한계다.
+                // 그림자 항목(52.7절 TLV3a)과 광원 함수·구름·HV 광원(52.8절 TLV3b)은 atlas·맵을
+                // 읽지 않은 CPU 값(그 항 1)이 위 한계다.
+                const render::RenderViewResult& volumeView = renderer.Views()[0];
                 bool shadowed = false;
-                for (usize entry = render::TranslucencyLightingVolumeInjectEntryUints - 1;
-                     entry < volumeInjection.entries.Size();
+                for (usize entry = 0; entry < volumeInjection.entries.Size();
                      entry += render::TranslucencyLightingVolumeInjectEntryUints) {
-                    shadowed = shadowed || volumeInjection.entries[entry] != 0u;
+                    const uint32 light = volumeInjection.entries[entry];
+                    const usize row = usize{light} * render::ForwardLightFloat4Count;
+                    const uint32 select =
+                        volumeInjection
+                            .entries[entry + render::TranslucencyLightingVolumeInjectEntryUints -
+                                     1];
+                    bool cloud = false;
+                    for (uint32 atmosphere = 0; atmosphere < render::VolumetricCloudShadowMaxLights;
+                         ++atmosphere) {
+                        cloud = cloud || (volumeView.volumetricCloudShadow &&
+                                          volumeView.volumetricCloudShadowDirectional[atmosphere] ==
+                                              static_cast<int32>(light));
+                    }
+
+                    shadowed =
+                        shadowed ||
+                        (select & render::TranslucencyLightingVolumeInjectEntryShadowMask) != 0u ||
+                        volumeLightData[row + 7].w > 0.0f || volumeLightData[row + 10].y >= 0.0f ||
+                        cloud;
                 }
 
                 render::TranslucencyVolumeInjectOptions volumeOptions;
