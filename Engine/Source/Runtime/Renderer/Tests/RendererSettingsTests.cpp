@@ -214,6 +214,42 @@ TEST(RendererSettings_SubsurfaceEnableAndScaleDefaultsAndRange) {
     CHECK(render::SubsurfaceScaleSetting() == render::DefaultSubsurfaceScale);
 }
 
+// 노출 전 배율 고정값은 기본 0(없음)이고 음수는 받지 않는다(51.4.1절 PP1a — UE
+// r.EyeAdaptation.PreExposureOverride). ViewDesc 기본은 Fixed 1이다.
+TEST(RendererSettings_PreExposureOverrideDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PreExposureOverrideSetting() == 0.0f);
+        CHECK(render::ViewDesc{}.preExposureMode == render::PreExposureMode::Fixed);
+        CHECK(render::ViewDesc{}.preExposure == 1.0f);
+        CHECK(render::ViewDesc{}.preExposureOverride == 0.0f);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.eye_adaptation.pre_exposure_override", "0.5"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::PreExposureOverrideSetting() == 0.5f);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.eye_adaptation.pre_exposure_override", "-1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::PreExposureOverrideSetting() == 0.0f);
+}
+
 // MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
 TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
     {

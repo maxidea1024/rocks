@@ -110,6 +110,12 @@ constinit CVar<float> SubsurfaceScaleVar =
         .Help("Scale of screen space subsurface scattering; 0 turns it off (UE r.SSS.Scale).")
         .Range(MinSubsurfaceScale, MaxSubsurfaceScale);
 
+constinit CVar<float> PreExposureOverrideVar =
+    cvar::Var("render.eye_adaptation.pre_exposure_override", 0.0f)
+        .Help("Fixed pre-exposure of automatic pre-exposure views; 0 lets the renderer pick it "
+              "from the last exposure (UE r.EyeAdaptation.PreExposureOverride).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
 constinit CVar<int32> SubsurfaceHalfResVar =
     cvar::Var("render.subsurface.half_res", 1)
         .Help("Screen space subsurface scattering at half resolution (1) or full resolution (0) "
@@ -1491,6 +1497,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::FsrSharpnessVar, renderer_settings_detail::PropagateAlphaVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
+        renderer_settings_detail::PreExposureOverrideVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
         renderer_settings_detail::SubsurfaceSubpixelThresholdVar,
         renderer_settings_detail::SubsurfaceSampleSetVar,
@@ -2035,6 +2042,10 @@ bool SubsurfaceEnableSetting() noexcept {
 
 float SubsurfaceScaleSetting() noexcept {
     return renderer_settings_detail::SubsurfaceScaleVar.Get();
+}
+
+float PreExposureOverrideSetting() noexcept {
+    return renderer_settings_detail::PreExposureOverrideVar.Get();
 }
 
 bool SubsurfaceHalfResSetting() noexcept {

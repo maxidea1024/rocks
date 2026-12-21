@@ -9314,6 +9314,268 @@ void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 EX(노출 readback·자동 노출 전 배율 — 51.4.1절 PP1a)다: 기하 없는 높이 안개 장면을 같은
+// 카메라 view 둘(Automatic, Fixed 1)로 여러 프레임 그린다. 프레임 f의 노출 판은 f+1 시작에 요청되고
+// f+2 시작에 회수되며 f+3 view의 노출 전 배율이 된다(장치가 프레임마다 끝난다 — WaitIdle).
+constexpr render::RenderSceneId ExposureReadbackSceneId{31, 1, 0};
+constexpr uint32 ExposureReadbackSceneFrames = 7;
+constexpr int32 ExposureReadbackSceneSize = 64;
+constexpr uint32 ExposureReadbackAutomaticView = 0;
+constexpr uint32 ExposureReadbackFixedView = 1;
+constexpr uint32 ExposureReadbackViewCount = 2;
+// 판 요청과 회수, view 배율에 쓰이기까지의 프레임 지연이다.
+constexpr uint64 ExposureReadbackRequestLag = 1;
+constexpr uint64 ExposureReadbackCollectLag = 2;
+constexpr uint64 ExposureReadbackApplyLag = 3;
+// 두 view 표시(RGBA8 sRGB)의 허용 차다: 노출 전 배율이 다르면 half 장면 색 반올림만 다르다.
+constexpr int32 ExposureReadbackDisplayTolerance = 2;
+
+struct ExposureReadbackFrame {
+    float exposure[4] = {};
+    bool exposurePresent = false;
+    float preExposure = 0.0f;
+    bool readback = false;
+    uint32 requests = 0;
+    uint32 collected = 0;
+    render::ViewExposureFeedback automaticFeedback;
+    render::ViewExposureFeedback fixedFeedback;
+};
+
+void RunExposureReadbackScene(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                              render::ShaderSet& projectShaders,
+                              const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                              Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 16;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk();
+    Check(opened, "the scene EX renderer opens");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderHeightFogDesc fog;
+    fog.present = true;
+    fog.density[0] = 2.0e-3f;
+    fog.inscatteringColor = Vec3d(0.4, 0.5, 0.6);
+    render::ViewDesc views[ExposureReadbackViewCount];
+    for (uint32 index = 0; index < ExposureReadbackViewCount; ++index) {
+        render::ViewDesc& view = views[index];
+        view.id = render::ViewId{SlotHandle{index, 1}};
+        view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+        view.renderSize = IntVec2(ExposureReadbackSceneSize, ExposureReadbackSceneSize);
+        view.bufferSize = view.renderSize;
+        view.post.antiAliasing = render::AntiAliasingMethod::None;
+        view.post.ambientOcclusionIntensity = 0.0f;
+    }
+
+    views[ExposureReadbackAutomaticView].preExposureMode = render::PreExposureMode::Automatic;
+    const render::ViewId automaticId = views[ExposureReadbackAutomaticView].id;
+    const render::ViewId fixedId = views[ExposureReadbackFixedView].id;
+    ExposureReadbackFrame frames[ExposureReadbackSceneFrames];
+    Array<uint8> displays[ExposureReadbackViewCount] = {Array<uint8>(allocator),
+                                                        Array<uint8>(allocator)};
+    bool displaysRead = false;
+    bool ok = true;
+    // 마지막 프레임 뒤 한 프레임은 Fixed view만 그려 Automatic view의 readback 상태가 놓이는지
+    // 본다.
+    for (uint64 step = 0; ok && step <= ExposureReadbackSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        const bool lastDrawn = step + 1 == ExposureReadbackSceneFrames;
+        const bool fixedOnly = step == ExposureReadbackSceneFrames;
+        render::RendererFramePacket packet;
+        packet.scene = ExposureReadbackSceneId;
+        packet.views = fixedOnly
+                           ? Span<const render::ViewDesc>(&views[ExposureReadbackFixedView], 1)
+                           : Span<const render::ViewDesc>(views, ExposureReadbackViewCount);
+        if (step == 0) {
+            packet.changes.fogChanged = true;
+            packet.changes.fog = fog;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[ExposureReadbackViewCount] = {};
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, ExposureReadbackSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, ExposureReadbackSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == packet.views.Size();
+            Check(ok, "scene EX applies, uploads and adds the scene passes");
+            if (ok && !fixedOnly) {
+                ExposureReadbackFrame& record = frames[step];
+                record.preExposure =
+                    renderer.Views()[ExposureReadbackAutomaticView].view.preExposure;
+                record.readback =
+                    renderer.Views()[ExposureReadbackAutomaticView].view.exposureReadback;
+                record.requests = gpu.LastFrameExposureReadbackRequests();
+                record.collected = gpu.LastFrameExposureReadbacksCollected();
+                record.automaticFeedback =
+                    gpu.ExposureFeedbackOf(ExposureReadbackSceneId, automaticId);
+                record.fixedFeedback = gpu.ExposureFeedbackOf(ExposureReadbackSceneId, fixedId);
+            }
+
+            if (ok && lastDrawn) {
+                for (uint32 index = 0; ok && index < ExposureReadbackViewCount; ++index) {
+                    const render::GraphTexture texture = outputs[index].displayColor;
+                    auto handle =
+                        texture.IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(texture);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene EX display outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene EX graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene EX frame");
+        if (ok && !fixedOnly) {
+            // 이번 프레임 노출(29.3절 1×1 RGBA32Float)이다.
+            ExposureReadbackFrame& record = frames[step];
+            const render::RenderHandle exposureHandle =
+                gpu.LatestExposure(ExposureReadbackSceneId, automaticId);
+            auto exposure = handles.Texture(exposureHandle);
+            record.exposurePresent =
+                !exposureHandle.IsNull() && exposure &&
+                device
+                    .ReadTexture(exposure.Value(), 0, 0,
+                                 Span<uint8>(reinterpret_cast<uint8*>(record.exposure),
+                                             sizeof(record.exposure)))
+                    .IsOk();
+        }
+
+        if (ok && lastDrawn) {
+            const usize bytes =
+                static_cast<usize>(ExposureReadbackSceneSize) * ExposureReadbackSceneSize * 4;
+            displaysRead = true;
+            for (uint32 index = 0; index < ExposureReadbackViewCount; ++index) {
+                displaysRead = displaysRead && ReadExported(device, handles, exported[index], bytes,
+                                                            displays[index]);
+            }
+        }
+
+        if (ok && fixedOnly) {
+            const render::ViewExposureFeedback released =
+                gpu.ExposureFeedbackOf(ExposureReadbackSceneId, automaticId);
+            Check(released.lastExposure == 0.0f && gpu.LastFrameExposureReadbackRequests() == 0,
+                  "scene EX releases the readback state of a view absent this frame");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    close();
+    if (!ok) {
+        return;
+    }
+
+    bool exposuresRead = true;
+    for (const ExposureReadbackFrame& record : frames) {
+        exposuresRead = exposuresRead && record.exposurePresent;
+    }
+
+    Check(exposuresRead, "scene EX reads every frame's exposure");
+    for (uint64 step = 0; exposuresRead && step < ExposureReadbackSceneFrames; ++step) {
+        const ExposureReadbackFrame& record = frames[step];
+        printf("    scene EX frame %llu: exposure %g, pre-exposure %g, requests %u, collected %u\n",
+               static_cast<unsigned long long>(step), record.exposure[0], record.preExposure,
+               record.requests, record.collected);
+        Check(record.readback, "scene EX Automatic view asks for the exposure readback");
+        Check(record.fixedFeedback.lastExposure == 0.0f,
+              "scene EX Fixed view keeps no exposure readback state");
+        Check(record.requests == (step >= ExposureReadbackRequestLag ? 1u : 0u),
+              "scene EX requests the previous frame's exposure board once a frame");
+        Check(record.collected == (step >= ExposureReadbackCollectLag ? 1u : 0u),
+              "scene EX collects the board requested one frame before");
+        if (step >= ExposureReadbackCollectLag) {
+            const ExposureReadbackFrame& source = frames[step - ExposureReadbackCollectLag];
+            const render::ViewExposureFeedback& feedback = record.automaticFeedback;
+            Check(platform::BitCast<uint32>(feedback.lastExposure) ==
+                          platform::BitCast<uint32>(source.exposure[0]) &&
+                      platform::BitCast<uint32>(feedback.lastAverageSceneLuminance) ==
+                          platform::BitCast<uint32>(source.exposure[2]) &&
+                      feedback.lastAverageLocalExposure == 1.0f,
+                  "scene EX readback equals the exposure texture bits two frames before");
+        }
+
+        // 기본 tint 휘도 1·평균 지역 노출 1이면 노출 전 배율은 직전 노출 그대로다(UE
+        // UpdatePreExposure).
+        const float expected = step >= ExposureReadbackApplyLag
+                                   ? frames[step - ExposureReadbackApplyLag].exposure[0]
+                                   : 1.0f;
+        Check(platform::BitCast<uint32>(record.preExposure) == platform::BitCast<uint32>(expected),
+              "scene EX pre-exposure is the exposure read back three frames before");
+    }
+
+    Check(displaysRead, "scene EX display outputs read back");
+    if (!displaysRead) {
+        return;
+    }
+
+    int32 maxDiff = 0;
+    for (usize at = 0; at < displays[0].Size(); ++at) {
+        const int32 diff = static_cast<int32>(displays[ExposureReadbackAutomaticView][at]) -
+                           static_cast<int32>(displays[ExposureReadbackFixedView][at]);
+        maxDiff = math::Max(maxDiff, diff < 0 ? -diff : diff);
+    }
+
+    const usize center =
+        (static_cast<usize>(ExposureReadbackSceneSize / 2) * ExposureReadbackSceneSize +
+         ExposureReadbackSceneSize / 2) *
+        4;
+    printf("    scene EX display: center (%u, %u, %u), Automatic vs Fixed max diff %d\n",
+           displays[0][center], displays[0][center + 1], displays[0][center + 2], maxDiff);
+    Check(displays[0][center] != 0 || displays[0][center + 1] != 0 || displays[0][center + 2] != 0,
+          "scene EX display shows the fog");
+    Check(maxDiff <= ExposureReadbackDisplayTolerance,
+          "scene EX Automatic pre-exposure display equals the Fixed 1 display");
+}
+
 // 장면 VM(편집 보기 모드 — 42.5a절 RN6a)이다: 장면 Y의 directional 광원·높이·볼륨 안개 아래
 // M_LitConstant 상자를 Lit(Forward+)·Unlit(Forward+)·Unlit(Deferred) view 셋으로 그리고 둘째
 // 프레임의 표시 텍스처를 읽는다.
@@ -19772,6 +20034,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckViewportTargetScene(viewportRun, &Check);
                 // 장면 lane 경로(41.6c절 RS14c): LaneSceneRenderer → SceneLaneRenderer = 직접 경로.
                 RunSceneLaneChecks(name, device, allocator, cooked.Host(), &Check);
+                // 장면 EX(노출 readback·자동 노출 전 배율 — 51.4.1절 PP1a).
+                RunExposureReadbackScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, removals);
             }
 
             // 장면 VM(편집 보기 모드 — 42.5a절 RN6a): Unlit = 확산 + 0.45·F0 + 발광, gamma만.

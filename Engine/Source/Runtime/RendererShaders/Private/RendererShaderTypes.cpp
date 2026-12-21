@@ -121,6 +121,8 @@ constexpr char SkyCloudComposeSource[] = "/Engine/Private/Sky/SkyCloudCompose.rs
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
 constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptation.rsf";
+constexpr char PostExposureReadbackSource[] =
+    "/Engine/Private/PostProcess/PostExposureReadback.rsf";
 constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/CombineLut.rsf";
 constexpr char PostTonemapSource[] = "/Engine/Private/PostProcess/PostTonemap.rsf";
 constexpr char BloomDownsampleSource[] = "/Engine/Private/PostProcess/BloomDownsample.rsf";
@@ -2184,6 +2186,8 @@ constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
 constexpr shader::ShaderParameterLayout EyeAdaptationLayouts[] = {
     shader::ShaderParameterLayoutOf<EyeAdaptationConstants>()};
+constexpr shader::ShaderParameterLayout PostExposureReadbackLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostExposureReadbackConstants>()};
 constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
     shader::ShaderParameterLayoutOf<CombineLutConstants>()};
 constexpr shader::ShaderParameterLayout PostTonemapLayouts[] = {
@@ -2216,6 +2220,9 @@ constexpr shader::ShaderTypeDesc PostHistogramComputeDesc =
 constexpr shader::ShaderTypeDesc EyeAdaptationComputeDesc =
     MakePostChainType(EyeAdaptationComputeType, EyeAdaptationSource, "EyeAdaptationCompute",
                       shader::ShaderStageCompute, EyeAdaptationLayouts);
+constexpr shader::ShaderTypeDesc PostExposureReadbackComputeDesc = MakePostChainType(
+    PostExposureReadbackComputeType, PostExposureReadbackSource, "PostExposureReadbackCompute",
+    shader::ShaderStageCompute, PostExposureReadbackLayouts);
 constexpr shader::ShaderTypeDesc CombineLutComputeDesc =
     MakePostChainType(CombineLutComputeType, CombineLutSource, "CombineLutCompute",
                       shader::ShaderStageCompute, CombineLutLayouts);
@@ -2412,6 +2419,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SkyCloudComposePixelDesc,
     &PostHistogramComputeDesc,
     &EyeAdaptationComputeDesc,
+    &PostExposureReadbackComputeDesc,
     &CombineLutComputeDesc,
     &PostTonemapPixelDesc,
     &BloomDownsampleComputeDesc,

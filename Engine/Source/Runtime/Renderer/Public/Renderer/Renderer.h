@@ -29,6 +29,7 @@
 #include <Renderer/VolumetricCloudShadow.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
+#include <Renderer/PostExposureReadback.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
@@ -557,6 +558,12 @@ public:
         return wireframeFill_;
     }
 
+    // Automatic 노출 전 배율 view의 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a — RendererGpu가 만들
+    // 때 넣고 없앨 때 뺀다). null이면 Automatic view는 처음 값(직전 노출 없음)으로 정한다.
+    void SetExposureFeedbackSource(const ExposureFeedbackSource* source) noexcept {
+        exposureFeedback_ = source;
+    }
+
     // voxel 전용 태양 그림자 view(36.6e절 BW5e — VoxelSun)를 만들 VoxelConeTracing 설정이다.
     // RendererGpu가 생성 때 RendererGpuDesc::voxelConeTracing을 넣는다. sunShadowMap이 꺼졌거나
     // 설정이 잘못되면(ValidateVoxelConeTracingSettings) VoxelSun view를 만들지 않는다.
@@ -946,6 +953,8 @@ private:
     // 번 — 42.5c절 RN6c)다.
     bool wireframeFill_ = false;
     bool wireframeUnsupportedReported_ = false;
+    // 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a).
+    const ExposureFeedbackSource* exposureFeedback_ = nullptr;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
     bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).

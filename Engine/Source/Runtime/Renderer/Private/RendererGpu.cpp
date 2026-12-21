@@ -543,9 +543,154 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
+    // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
+    renderer.SetExposureFeedbackSource(this);
 }
 
-RendererGpu::~RendererGpu() = default;
+RendererGpu::~RendererGpu() {
+    renderer_->SetExposureFeedbackSource(nullptr);
+}
+
+ViewExposureFeedback RendererGpu::ExposureFeedbackOf(RenderSceneId scene,
+                                                     ViewId view) const noexcept {
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const ExposureReadbackState& state : buffers->exposureReadbacks) {
+            if (state.view == view) {
+                return state.feedback;
+            }
+        }
+    }
+
+    return ViewExposureFeedback{};
+}
+
+void RendererGpu::UpdateExposureReadbacks(graphics::Device& device, RenderHandleTable& handles,
+                                          SceneBuffers& buffers,
+                                          Span<const RenderViewResult> frameViews,
+                                          Array<RenderHandle>& retired) noexcept {
+    lastFrameExposureReadbackRequests_ = 0;
+    lastFrameExposureReadbacksCollected_ = 0;
+    // 이번 프레임에 없는 view의 상태는 놓는다(다른 view 이력과 같은 규칙 — 51.4.1절).
+    for (usize index = buffers.exposureReadbacks.Size(); index > 0; --index) {
+        ExposureReadbackState& state = buffers.exposureReadbacks[index - 1];
+        bool present = false;
+        for (const RenderViewResult& view : frameViews) {
+            present = present || view.view.id == state.view;
+        }
+
+        if (present) {
+            continue;
+        }
+
+        while (state.ring.pending > 0) {
+            device.ReleaseReadback(state.ring.Oldest());
+            state.ring.PopOldest();
+        }
+
+        (void)buffers.exposureReadbacks.TryRemoveAt(index - 1);
+    }
+
+    for (const RenderViewResult& view : frameViews) {
+        if (!view.view.exposureReadback) {
+            continue;
+        }
+
+        ExposureReadbackState* state = nullptr;
+        for (ExposureReadbackState& candidate : buffers.exposureReadbacks) {
+            if (candidate.view == view.view.id) {
+                state = &candidate;
+            }
+        }
+
+        if (state == nullptr) {
+            ExposureReadbackState added;
+            added.view = view.view.id;
+            if (auto pushed = buffers.exposureReadbacks.TryPushBack(added); !pushed) {
+                Log::Error(LogRenderer,
+                           "Exposure readback state of view {Index} could not be added: {Error}; "
+                           "its pre-exposure stays at the first value",
+                           view.view.id.slot.index, ErrorCodeName(pushed.Error()));
+                continue;
+            }
+
+            state = &buffers.exposureReadbacks[buffers.exposureReadbacks.Size() - 1];
+        }
+
+        // 회수가 먼저다(UE UpdateLastExposureFromBuffer — 그다음 이번 요청).
+        const ExposureReadbackCollect collected = CollectExposureReadbacks(
+            state->ring,
+            [&device](graphics::ReadbackHandle handle, Span<uint8> bytes) noexcept {
+                return device.TryReadback(handle, bytes);
+            },
+            [&device](graphics::ReadbackHandle handle) noexcept {
+                device.ReleaseReadback(handle);
+            });
+        if (collected.failed > 0 && !state->failureReported) {
+            state->failureReported = true;
+            Log::Error(LogRenderer,
+                       "{Count} exposure readbacks of view {Index} failed; the last exposure "
+                       "value stays",
+                       collected.failed, view.view.id.slot.index);
+        }
+
+        if (collected.ready) {
+            ++lastFrameExposureReadbacksCollected_;
+            if (ExposureReadbackUsable(collected.latest)) {
+                state->feedback = ExposureFeedbackFrom(collected.latest);
+            } else if (!state->badValueReported) {
+                state->badValueReported = true;
+                Log::Warning(LogRenderer,
+                             "Exposure readback of view {Index} is not finite or not positive "
+                             "(exposure {Exposure}, average local exposure {Local}); the last "
+                             "exposure value stays",
+                             view.view.id.slot.index, collected.latest.exposure[0],
+                             collected.latest.averageLocalExposure);
+            }
+        }
+
+        // 직전 프레임 판을 요청한다(ring이 차면 이번 프레임은 건너뛴다 — UE).
+        for (const ExposureEntry& entry : buffers.latestExposureReadback) {
+            if (!(entry.view == view.view.id) || state->ring.Full()) {
+                continue;
+            }
+
+            auto ready = handles.State(entry.handle);
+            if (!ready || ready.Value() != RenderResourceState::Ready) {
+                continue;
+            }
+
+            auto texture = handles.Texture(entry.handle);
+            auto requested = texture ? device.RequestReadback(texture.Value())
+                                     : Result<graphics::ReadbackRequest>::Failure(texture.Error());
+            if (!requested) {
+                if (!state->failureReported) {
+                    state->failureReported = true;
+                    Log::Error(LogRenderer,
+                               "Exposure readback of view {Index} could not be requested: "
+                               "{Error}; the last exposure value stays",
+                               view.view.id.slot.index, ErrorCodeName(requested.Error()));
+                }
+
+                continue;
+            }
+
+            state->ring.Push(requested.Value().handle);
+            ++lastFrameExposureReadbackRequests_;
+        }
+    }
+
+    // 판 handle은 요청 뒤 이번 프레임에 회수한다(장치 FIFO — 복사가 먼저다).
+    for (const ExposureEntry& entry : buffers.latestExposureReadback) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Exposure readback handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    buffers.latestExposureReadback.Clear();
+}
 
 Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotTable& slots,
                                    const shader::ShaderTypeName& vertexType,
@@ -1565,6 +1710,24 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.latestExposure.Clear();
     scene.previousExposure.Clear();
     scene.temporalExposure.Clear();
+    for (const ExposureEntry& entry : scene.latestExposureReadback) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Exposure readback handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestExposureReadback.Clear();
+    for (ExposureReadbackState& state : scene.exposureReadbacks) {
+        while (state.ring.pending > 0) {
+            device.ReleaseReadback(state.ring.Oldest());
+            state.ring.PopOldest();
+        }
+    }
+
+    scene.exposureReadbacks.Clear();
     for (const TemporalHistoryEntry& entry : scene.latestTemporal) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -4821,10 +4984,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // retired 자리를 먼저 확보한다 — 넘기는 도중 실패하면 넘긴 handle이 latest에 남아 다음 프레임에
     // 다시 retire되거나 import된다.
     if (auto reserved = retired.TryReserve(
-            retired.Size() + buffers.latestExposure.Size() + buffers.latestTemporal.Size() +
-            buffers.latestGtaoHistory.Size() + buffers.latestSsrHistory.Size() +
-            buffers.latestSubsurfaceHistory.Size() + 2 * buffers.latestVolumetricFog.Size() +
-            buffers.latestLightShaft.Size() + 3 * buffers.latestVolumetricCloud.Size() +
+            retired.Size() + buffers.latestExposure.Size() + buffers.latestExposureReadback.Size() +
+            buffers.latestTemporal.Size() + buffers.latestGtaoHistory.Size() +
+            buffers.latestSsrHistory.Size() + buffers.latestSubsurfaceHistory.Size() +
+            2 * buffers.latestVolumetricFog.Size() + buffers.latestLightShaft.Size() +
+            3 * buffers.latestVolumetricCloud.Size() +
             2 * buffers.latestVolumetricCloudShadow.Size() + 5);
         !reserved) {
         return reserved;
@@ -4860,6 +5024,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestExposure.Clear();
+    // 노출 readback 회수·요청은 그래프 기록 전이다(51.4.1절 PP1a — 장치 BeginFrame은 그래프 실행
+    // 안이라 지금은 기록 중이 아니다).
+    UpdateExposureReadbacks(device, handles, buffers, frameViews, retired);
     // 이번 프레임 TemporalAA 자리 방식(50.5절 UP1)을 history 잇기 전에 정한다.
     UpdateTemporalUpscalerViews(buffers, frameViews);
     // 직전 TAA history(29.9절): 이번 프레임에도 TAA이고 이어지며(historyReset 아님) handle이
@@ -11805,6 +11972,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             post.gammaOnly = !view.view.postProcessing;
             post.alphaInvert = view.view.alphaInvert;
             post.preExposure = view.view.preExposure;
+            post.exposureReadback = view.view.exposureReadback;
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;
             post.outputRectMin = view.view.outputRectMin;
@@ -12125,6 +12293,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !pushed) {
                 (void)retired.TryPushBack(exposureHandle.Value());
                 return pushed;
+            }
+
+            // 노출 readback 판은 다음 AddScenePasses 시작에 요청한다(51.4.1절 PP1a).
+            if (!chain.Value().exposureReadback.IsNull()) {
+                auto boardHandle = graph.ExportTexture(chain.Value().exposureReadback);
+                if (!boardHandle) {
+                    return Result<void>::Failure(boardHandle.Error());
+                }
+
+                if (auto pushed = buffers.latestExposureReadback.TryPushBack(
+                        ExposureEntry{view.view.id, boardHandle.Value()});
+                    !pushed) {
+                    (void)retired.TryPushBack(boardHandle.Value());
+                    return pushed;
+                }
             }
 
             if (!chain.Value().temporalHistory.IsNull()) {

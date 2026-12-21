@@ -1115,6 +1115,26 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                     static_cast<uint32>(resolved.requestedReflection),
                     IndirectLightingLoweringText(resolved.reflectionLowering));
             }
+
+            // Automatic 노출 전 배율은 View 상수를 채우기 전에 정한다(51.4.1절 PP1a — UE
+            // UpdatePreExposure, 직전 노출은 앞 프레임 readback).
+            RenderView& built = made.Value();
+            if (built.preExposureMode == PreExposureMode::Automatic) {
+                const EyeAdaptationParameters exposure = ComputeEyeAdaptationParameters(built.post);
+                PreExposureInputs inputs;
+                inputs.mode = PreExposureMode::Automatic;
+                inputs.relevant = built.postProcessing;
+                inputs.overrideValue = built.preExposureOverride;
+                inputs.manualExposure = exposure.manual;
+                inputs.fixedExposure = static_cast<float>(FixedExposureScale(exposure));
+                if (exposureFeedback_ != nullptr) {
+                    inputs.feedback = exposureFeedback_->ExposureFeedbackOf(packet.scene, built.id);
+                }
+
+                const PreExposureDecision decided = DecidePreExposure(inputs);
+                built.preExposure = decided.preExposure;
+                built.exposureReadback = decided.readback;
+            }
         }
 
         if (!made) {

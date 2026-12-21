@@ -70,6 +70,9 @@
 //   0은 DMFP가 가장 큰 채널, 1은 MFP가 가장 큰 채널이다. 호스트가 게임 lane에서 읽어 렌더 lane에
 //   넘기고 RendererLaneScenes::SetSubsurfaceSamplingChannel에 준다(바뀌면 atlas 전체를 다시
 //   만든다).
+// - render.eye_adaptation.pre_exposure_override(실행 중 변경, 0 이상, 기본 0): Automatic 노출 전
+//   배율 view의 고정값이다(51.4.1절 PP1a — UE r.EyeAdaptation.PreExposureOverride, 0이면 직전
+//   노출로 정한다). 호스트가 ViewDesc::preExposureOverride에 준다.
 // - render.subsurface.enable(실행 중 변경, 0·1, 기본 1)·render.subsurface.scale(실행 중 변경, 0–1,
 //   기본 1): SubsurfaceProfile 화면 공간 산란이다(32.6.13절 RS9b2b — UE r.SubsurfaceScattering·
 //   r.SSS.Scale). 호스트가 ViewDesc::subsurfaceEnable·subsurfaceScale에 준다. Deferred view만
@@ -197,6 +200,10 @@ ROCKS_RENDERER_API bool SubsurfaceEnableSetting() noexcept;
 // 설정 render.subsurface.scale 값이다(0–1, 등록 전이면 기본값 1). 호스트가
 // ViewDesc::subsurfaceScale에 준다.
 ROCKS_RENDERER_API float SubsurfaceScaleSetting() noexcept;
+
+// 설정 render.eye_adaptation.pre_exposure_override 값이다(0 이상, 등록 전이면 기본값 0 — 51.4.1절
+// PP1a). 호스트가 ViewDesc::preExposureOverride에 준다(Automatic view만 읽는다).
+ROCKS_RENDERER_API float PreExposureOverrideSetting() noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에

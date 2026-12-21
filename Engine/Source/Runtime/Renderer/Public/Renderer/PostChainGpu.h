@@ -40,6 +40,10 @@ inline constexpr graphics::PixelFormat RendererDisplayFormat =
 inline constexpr graphics::PixelFormat PostExposureFormat = graphics::PixelFormat::RGBA32Float;
 inline constexpr graphics::PixelFormat PostHistogramFormat = graphics::PixelFormat::R32Float;
 inline constexpr graphics::PixelFormat PostLutFormat = graphics::PixelFormat::RGBA16Float;
+// 노출 readback 판 형식이다(51.4.1절 PP1a — float bit를 byte 넷으로, 장치 readback의 4 byte texel
+// RenderTarget 계약·GLES image rgba8).
+inline constexpr graphics::PixelFormat PostExposureReadbackFormat =
+    graphics::PixelFormat::RGBA8Unorm;
 // bloom 단 텍스처 형식이다(29.7절 — UE PF_FloatRGB, GLES image 저장 때문에 RGBA16Float).
 inline constexpr graphics::PixelFormat PostBloomFormat = graphics::PixelFormat::RGBA16Float;
 // tone map·FXAA 중간 형식이다(29.8절 — 장치 부호화 값, UE SDR tone map 출력 PF_B8G8R8A8).
@@ -58,6 +62,9 @@ struct PostChainShaders {
     graphics::PipelineHandle combineLut;
     graphics::PipelineHandle bloomDownsample;
     graphics::PipelineHandle bloomBlur;
+    // 노출 readback 판 CS(51.4.1절 PP1a)와 노출 읽기 slot이다.
+    graphics::PipelineHandle exposureReadback;
+    uint32 exposureReadbackExposureSlot = 0;
     GraphicsPipelineRequest tonemapRequest;
     // 같은 셰이더의 LDR 중간(PostLdrFormat) 출력이다.
     GraphicsPipelineRequest tonemapLdrRequest;
@@ -126,6 +133,8 @@ struct PostChainInputs {
     bool forceTarget = true;
     // 직전 프레임 노출 텍스처(PostExposureFormat 1×1)다. null이면 이력 없음이다.
     GraphTexture previousExposure{};
+    // 노출 readback 판을 만드는가다(51.4.1절 PP1a — RenderView::exposureReadback).
+    bool exposureReadback = false;
     // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
     // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
     // 다르면 spatial upscale, 29.8절)다.
@@ -191,6 +200,10 @@ struct PostChainOutputs {
     GraphTexture histogram;
     uint32 histogramRows = 0;
     GraphTexture exposure;
+    // 노출 readback 판(PostExposureReadbackFormat ExposureReadbackWidth × 1 —
+    // inputs.exposureReadback이 거짓이면 null)이다. 호출자가 export해 다음 프레임에 장치
+    // readback으로 요청한다.
+    GraphTexture exposureReadback;
     GraphTexture lut;
     // bloom 결과(1단 크기 — 세기 0이면 null)와 그 크기다(29.7절).
     GraphTexture bloom;

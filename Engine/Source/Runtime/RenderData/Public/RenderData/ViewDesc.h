@@ -76,6 +76,15 @@ enum class RenderViewMode : uint8 {
 };
 inline constexpr uint8 LastRenderViewMode = static_cast<uint8>(RenderViewMode::Reflections);
 
+// 노출 전 배율을 정하는 방식이다(Renderer 51.4.1절 PP1a). Fixed는 ViewDesc::preExposure 그대로,
+// Automatic은 렌더러가 직전 프레임 노출 readback으로 정한다(UE FViewInfo::UpdatePreExposure — 실제
+// 게임·편집 view).
+enum class PreExposureMode : uint8 {
+    Fixed = 0,
+    Automatic = 1
+};
+inline constexpr uint8 LastPreExposureMode = static_cast<uint8>(PreExposureMode::Automatic);
+
 struct ViewDesc {
     ViewId id;
     // 에디터 view인가다(Renderer 39.5b절 RS13b — 참이면 편집 단순 요소를 PC9a로 합성한다, UE
@@ -123,8 +132,16 @@ struct ViewDesc {
     bool cut = false;
     // 거울 view면 −1(RS0은 +1만 받는다 — 22.4절)이다.
     float cullingSign = 1.0f;
-    // 노출 전 배율이다(RS6 노출 전에는 1).
+    // 노출 전 배율이다(preExposureMode가 Fixed일 때 — 양수·유한, ValidateViewDesc).
     float preExposure = 1.0f;
+    // 노출 전 배율 방식이다(51.4.1절 PP1a — 기본 Fixed라 기존 호스트·시험은 그대로). Automatic이면
+    // preExposure는 쓰지 않는다. 예(게임·편집 view 호스트):
+    //   desc.preExposureMode = PreExposureMode::Automatic;
+    //   desc.preExposureOverride = render::PreExposureOverrideSetting();
+    PreExposureMode preExposureMode = PreExposureMode::Fixed;
+    // Automatic의 고정값이다(UE r.EyeAdaptation.PreExposureOverride — 0 이하면 없음, 유한해야
+    // 한다). 호스트가 설정 render.eye_adaptation.pre_exposure_override를 준다.
+    float preExposureOverride = 0.0f;
     // 렌더 경로다(기본 Forward+ — 기존 호스트·기준 영상 유지, 25.2절).
     RenderPath renderPath = RenderPath::ForwardPlus;
     // 렌더 모드다(35.2절 RS11b — 기본 Raster).
@@ -164,8 +181,8 @@ struct ViewDesc {
     // 그 view에 이종 볼륨이 없다(에디터 보기 메뉴·시험).
     bool heterogeneousVolumes = true;
     // 오프라인 렌더(동영상 출력처럼 프레임을 쌓아 만드는 렌더 — UE View.bIsOfflineRender, Movie
-    // Render Queue)인가다. 켜면 이종 볼륨이 stochastic filtering·파란 잡음 화면 jitter를 쓴다(Renderer
-    // 47.5d절 HV5).
+    // Render Queue)인가다. 켜면 이종 볼륨이 stochastic filtering·파란 잡음 화면 jitter를
+    // 쓴다(Renderer 47.5d절 HV5).
     bool offlineRender = false;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
@@ -198,19 +215,22 @@ struct ViewDesc {
     // a = 1 − a를 쓴다.
     bool alphaInvert = false;
     // primitive alpha holdout을 허용하는가다(Docs/Design/Renderer 46.5절 HO2 — UE show flag
-    // AllowPrimitiveAlphaHoldout, 기본 켬). 렌더러 지원(RendererDesc::supportPrimitiveAlphaHoldout)과
-    // 알파 전파(PostSettings::propagateAlpha)가 켜졌을 때 holdout 인스턴스(RenderInstanceAlphaHoldout)가
-    // 장면 색 (0, 0, 0, 1)로 그려져 출력 알파에서 배경처럼 투명하다.
+    // AllowPrimitiveAlphaHoldout, 기본 켬). 렌더러
+    // 지원(RendererDesc::supportPrimitiveAlphaHoldout)과 알파 전파(PostSettings::propagateAlpha)가
+    // 켜졌을 때 holdout 인스턴스(RenderInstanceAlphaHoldout)가 장면 색 (0, 0, 0, 1)로 그려져 출력
+    // 알파에서 배경처럼 투명하다.
     bool allowPrimitiveAlphaHoldout = true;
-    // 편집 선택 외곽선 색(선형 — Renderer 49.5절 SP-RN2b, UE 기본 선택색 EditorStyleClasses.cpp:39)과
-    // 하위 선택색(UE GetSubduedSelectionColor — 선택색 HSV의 채도 × 0.55·명도 × 0.8)이다. 에디터
-    // view만 쓴다. r·g·b는 유한하고 음수가 아니어야 한다(ValidateViewDesc).
+    // 편집 선택 외곽선 색(선형 — Renderer 49.5절 SP-RN2b, UE 기본 선택색
+    // EditorStyleClasses.cpp:39)과 하위 선택색(UE GetSubduedSelectionColor — 선택색 HSV의 채도 ×
+    // 0.55·명도 × 0.8)이다. 에디터 view만 쓴다. r·g·b는 유한하고 음수가 아니어야
+    // 한다(ValidateViewDesc).
     LinearColor editorSelectionColor{0.828f, 0.364f, 0.003f, 1.0f};
     LinearColor editorSubduedSelectionColor{0.6624f, 0.4582f, 0.2994f, 1.0f};
-    // 선택 물체 안쪽 강조(UE SelectionHighlightIntensity — 기본 0, 유한, 렌더러가 [0, 1]로 자른다)다.
+    // 선택 물체 안쪽 강조(UE SelectionHighlightIntensity — 기본 0, 유한, 렌더러가 [0, 1]로
+    // 자른다)다.
     float editorSelectionHighlightIntensity = 0.0f;
-    // 반투명 인스턴스를 picking하는가다(Renderer 49.4절 — UE bAllowSelectTranslucent 기본 참, 에디터
-    // T 키). 직교 view는 늘 참이다(UE와 같다).
+    // 반투명 인스턴스를 picking하는가다(Renderer 49.4절 — UE bAllowSelectTranslucent 기본 참,
+    // 에디터 T 키). 직교 view는 늘 참이다(UE와 같다).
     bool editorAllowSelectTranslucent = true;
 };
 

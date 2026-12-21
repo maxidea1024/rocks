@@ -61,6 +61,7 @@
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
+#include <Renderer/PostExposureReadback.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <ShaderCore/ShaderType.h>
@@ -603,7 +604,7 @@ struct HeterogeneousVolumeOutputs {
 // 이종 볼륨 합성 PS의 이름 표다(47.5e절 HV6c1 — 버퍼 view slot 0 광원 데이터, 1 AVSM 버퍼).
 ROCKS_RENDERER_API graphics::PipelineBindingNames HeterogeneousVolumeComposeBindingNames() noexcept;
 
-class ROCKS_RENDERER_API RendererGpu {
+class ROCKS_RENDERER_API RendererGpu final : public ExposureFeedbackSource {
 public:
     RendererGpu(Allocator& allocator, Renderer& renderer,
                 const RendererGpuDesc& desc = {}) noexcept;
@@ -858,6 +859,21 @@ public:
         return lastFrameSelectionOutlines_;
     }
 
+    // view의 직전 노출 값이다(51.4.1절 PP1a — 노출 readback ring이 회수한 가장 새 값, 모르는
+    // 장면·view면 처음 값 0·0·1). Renderer::BuildViews가 Automatic view의 노출 전 배율을 정할 때
+    // 묻는다.
+    ViewExposureFeedback ExposureFeedbackOf(RenderSceneId scene,
+                                            ViewId view) const noexcept override;
+
+    // 마지막 AddScenePasses가 요청한 노출 readback 수와 회수한 판 수다(51.4.1절 — 시험·진단).
+    uint32 LastFrameExposureReadbackRequests() const noexcept {
+        return lastFrameExposureReadbackRequests_;
+    }
+
+    uint32 LastFrameExposureReadbacksCollected() const noexcept {
+        return lastFrameExposureReadbacksCollected_;
+    }
+
     // 마지막 AddScenePasses에서 이어 쓴 광선 축 TAA history 수다(40.5h절 LS1c — 가림·bloom 광원마다
     // 하나, 시험·진단).
     uint32 LastFrameLightShaftHistories() const noexcept {
@@ -1014,6 +1030,15 @@ private:
         RenderHandle handle;
     };
 
+    // view 하나의 노출 readback 상태다(51.4.1절 PP1a — ring·직전 값·알림).
+    struct ExposureReadbackState {
+        ViewId view;
+        ExposureReadbackRing ring;
+        ViewExposureFeedback feedback;
+        bool badValueReported = false;
+        bool failureReported = false;
+    };
+
     // view 하나의 export한 TAA history다(29.9절 — 크기가 바뀌어도 이어 쓴다, render path 바뀜은
     // historyReset이 덮는다).
     // temporalAA가 거짓이면 시간 AA가 아닌 Forward+ view의 장면 색 추출(34.2절 RS10d3 — UE
@@ -1134,6 +1159,7 @@ private:
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
               cloudSkyAoSamplingConstants(allocator), latestHzb(allocator), previousHzb(allocator),
               latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
+              latestExposureReadback(allocator), exposureReadbacks(allocator),
               latestTemporal(allocator), previousTemporal(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
@@ -1187,6 +1213,10 @@ private:
         Array<ExposureEntry> previousExposure;
         // TAA 노출 lookup(29.9절 — historyReset이어도 직전 노출, 이번 프레임에 있는 view만)이다.
         Array<ExposureEntry> temporalExposure;
+        // 마지막 AddScenePasses가 export한 노출 readback 판(다음 AddScenePasses 시작에 요청한다)과
+        // view마다 readback 상태다(51.4.1절 PP1a).
+        Array<ExposureEntry> latestExposureReadback;
+        Array<ExposureReadbackState> exposureReadbacks;
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
@@ -2153,6 +2183,13 @@ private:
     Result<void> PrepareSceneDepth(graphics::Device& device) noexcept;
 
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
+    // 노출 readback을 회수·요청한다(51.4.1절 PP1a — 그래프 기록 전, UE
+    // UpdateLastExposureFromBuffer· EnqueueExposureBufferReadback): 이번 프레임에 없는 view의
+    // ring을 놓고, readback view마다 준비된 칸을 회수한 뒤 직전 프레임 판을 요청한다. 담겨 있던 판
+    // handle은 모두 retired로 넘긴다.
+    void UpdateExposureReadbacks(graphics::Device& device, RenderHandleTable& handles,
+                                 SceneBuffers& buffers, Span<const RenderViewResult> frameViews,
+                                 Array<RenderHandle>& retired) noexcept;
     // 엔진 집합의 pass 셰이더·지도를 열고 그 집합 lease를 잡는다(지금 집합이 있으면 그 lease를
     // 놓는다 — 23.10절 RS0b6). 늦게 만드는 파이프라인을 비운다. Open과 ReplaceEngineShaders가
     // 부른다. 실패하면 멤버를 바꾸지 않는다.
@@ -2240,6 +2277,9 @@ private:
     uint32 lastFrameDebugComposites_ = 0;
     // 마지막 장면 기록의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 시험용).
     uint32 lastFrameSelectionOutlines_ = 0;
+    // 마지막 AddScenePasses의 노출 readback 요청·회수 수다(51.4.1절 PP1a — 시험·진단).
+    uint32 lastFrameExposureReadbackRequests_ = 0;
+    uint32 lastFrameExposureReadbacksCollected_ = 0;
     uint32 lastFrameVolumetricFogHistoryViews_ = 0;
     uint32 lastFrameLightShaftHistories_ = 0;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.

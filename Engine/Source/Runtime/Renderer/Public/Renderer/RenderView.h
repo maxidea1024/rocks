@@ -84,7 +84,13 @@ struct RenderView {
     float time = 0.0f;
     float realTime = 0.0f;
     float deltaTime = 0.0f;
+    // 이번 프레임 노출 전 배율이다. Automatic이면 MakeRenderView 뒤 렌더러가 정한다(51.4.1절 PP1a —
+    // Renderer::BuildViews, View 상수를 채우기 전).
     float preExposure = 1.0f;
+    PreExposureMode preExposureMode = PreExposureMode::Fixed;
+    float preExposureOverride = 0.0f;
+    // 이 view의 노출 readback을 회수·요청하는가다(UE bUpdateLastExposure — Automatic의 노출 갈래).
+    bool exposureReadback = false;
     RenderPath renderPath = RenderPath::ForwardPlus;
     PostSettings post;
     // 편집 보기 모드와 파생값이다(42.5a절 RN6a): lighting이 거짓이면 조명·AO·SSR·subsurface·GI·

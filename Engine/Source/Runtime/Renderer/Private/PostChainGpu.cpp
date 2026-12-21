@@ -9,6 +9,7 @@
 #include <RenderBase/FullscreenPass.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
+#include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostUpscale.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
@@ -28,6 +29,7 @@ namespace {
 TraceScopeName PostHistogramPassName("Renderer.PostHistogram");
 TraceScopeName PostEmptyPassName("Renderer.PostEmpty");
 TraceScopeName EyeAdaptationPassName("Renderer.EyeAdaptation");
+TraceScopeName PostExposureReadbackPassName("Renderer.PostExposureReadback");
 TraceScopeName CombineLutPassName("Renderer.CombineLut");
 TraceScopeName PostTonemapPassName("Renderer.PostTonemap");
 TraceScopeName BloomDownsamplePassName("Renderer.BloomDownsample");
@@ -436,6 +438,14 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         return Result<void>::Failure(eye.Error());
     }
 
+    uint32 readbackEntry = 0;
+    auto readback =
+        OpenCompute(shaders, cache, PostExposureReadbackComputeType, PostExposureReadbackTargetName,
+                    sizeof(PostExposureReadbackConstants), readbackEntry);
+    if (!readback) {
+        return Result<void>::Failure(readback.Error());
+    }
+
     auto lut = OpenCompute(shaders, cache, CombineLutComputeType, CombineLutTargetName,
                            sizeof(CombineLutConstants), lutEntry);
     if (!lut) {
@@ -535,6 +545,8 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     auto histogramScene = FindSlot(shaders, histogramEntry, PostSceneColorName, "PostHistogram");
     auto eyeHistogram = FindSlot(shaders, eyeEntry, EyeAdaptationHistogramName, "EyeAdaptation");
     auto eyePrevious = FindSlot(shaders, eyeEntry, EyeAdaptationPreviousName, "EyeAdaptation");
+    auto readbackExposure =
+        FindSlot(shaders, readbackEntry, PostExposureName, "PostExposureReadback");
     auto tonemapScene = FindSlot(shaders, tonemap.Value(), PostSceneColorName, "PostTonemap");
     auto tonemapExposure = FindSlot(shaders, tonemap.Value(), PostExposureName, "PostTonemap");
     auto tonemapLut = FindSlot(shaders, tonemap.Value(), PostCombinedLutName, "PostTonemap");
@@ -565,12 +577,12 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     auto shaftHistory =
         FindSlot(shaders, temporalLightShaftEntry, PostHistoryName, "PostTemporalAALightShaft");
     const Result<uint32>* slots[] = {
-        &histogramScene,   &eyeHistogram,    &eyePrevious,      &tonemapScene,  &tonemapExposure,
-        &tonemapLut,       &tonemapBloom,    &bloomInput,       &bloomExposure, &bloomFilter,
-        &bloomAdditive,    &fxaaInput,       &upscaleInput,     &temporalScene, &temporalDepth,
-        &temporalVelocity, &temporalHistory, &temporalExposure, &mainScene,     &mainDepth,
-        &mainVelocity,     &mainHistory,     &mainExposure,     &shaftScene,    &shaftDepth,
-        &shaftHistory};
+        &readbackExposure, &histogramScene,   &eyeHistogram,    &eyePrevious,      &tonemapScene,
+        &tonemapExposure,  &tonemapLut,       &tonemapBloom,    &bloomInput,       &bloomExposure,
+        &bloomFilter,      &bloomAdditive,    &fxaaInput,       &upscaleInput,     &temporalScene,
+        &temporalDepth,    &temporalVelocity, &temporalHistory, &temporalExposure, &mainScene,
+        &mainDepth,        &mainVelocity,     &mainHistory,     &mainExposure,     &shaftScene,
+        &shaftDepth,       &shaftHistory};
     for (const Result<uint32>* slot : slots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -579,6 +591,8 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
 
     out.histogram = histogram.Value();
     out.eyeAdaptation = eye.Value();
+    out.exposureReadback = readback.Value();
+    out.exposureReadbackExposureSlot = readbackExposure.Value();
     out.combineLut = lut.Value();
     out.bloomDownsample = downsample.Value();
     out.bloomBlur = blur.Value();
@@ -915,6 +929,47 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     }
 
     outputs.exposure = exposure.Value();
+    // 노출 readback 판(51.4.1절 PP1a — 노출 texel·평균 지역 노출의 bit, 다음 프레임에 요청)이다.
+    if (chain.exposureReadback) {
+        graphics::TextureDesc boardDesc;
+        boardDesc.width = ExposureReadbackWidth;
+        boardDesc.height = 1;
+        boardDesc.format = PostExposureReadbackFormat;
+        boardDesc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage;
+        auto board = graph.CreateTexture(boardDesc, "PostExposureReadback");
+        if (!board) {
+            return Result<PostChainOutputs>::Failure(board.Error());
+        }
+
+        auto boardWrite = WriteView(graph, board.Value());
+        if (!boardWrite) {
+            return Result<PostChainOutputs>::Failure(boardWrite.Error());
+        }
+
+        PostComputeDispatch<PostExposureReadbackConstants> dispatch;
+        dispatch.pipeline = opened.exposureReadback;
+        dispatch.readSlots[0] = opened.exposureReadbackExposureSlot;
+        dispatch.reads[0] = outputs.exposure;
+        dispatch.readCount = 1;
+        dispatch.target = boardWrite.Value();
+        dispatch.groups = ComputeGroupCount{1, 1, 1};
+        dispatch.what = "exposure readback";
+        // 평균 지역 노출은 지역 노출(PP1c) 전에는 1이다.
+        dispatch.constants.values = {1.0f, 0.0f, 0.0f, 0.0f};
+        GraphPassAccesses accesses(graph);
+        accesses.Texture(outputs.exposure, graphics::ResourceAccess::SrvCompute)
+            .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
+        if (auto added = graph.AddPass(PostExposureReadbackPassName, GraphPassKind::Compute,
+                                       GraphPassFlags::None, accesses,
+                                       [dispatch](GraphPassContext& pass) noexcept {
+                                           ExecutePostCompute(pass, dispatch);
+                                       });
+            !added) {
+            return Result<PostChainOutputs>::Failure(added.Error());
+        }
+
+        outputs.exposureReadback = board.Value();
+    }
 
     // bloom(PC7): 세기 0이면 없다. 없으면 tone map이 읽지 않을 빈 1×1을 묶는다.
     BloomPlan bloomPlan;

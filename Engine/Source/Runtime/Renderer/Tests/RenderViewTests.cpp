@@ -219,6 +219,19 @@ TEST(RenderView_ValidateRejectsContractViolations) {
     desc = PerspectiveView();
     desc.preExposure = 0.0f;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
+    // 노출 전 배율 방식·고정값(51.4.1절 PP1a): 모르는 방식과 유한하지 않은 고정값은 거부하고
+    // Automatic이어도 preExposure 규칙은 그대로다.
+    desc = PerspectiveView();
+    desc.preExposureMode = static_cast<render::PreExposureMode>(render::LastPreExposureMode + 1);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.preExposureMode = render::PreExposureMode::Automatic;
+    desc.preExposureOverride = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.preExposureOverride = 2.0f;
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
+    desc.preExposure = 0.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
     desc = OrthographicView();
     desc.orthoFarPlane = desc.orthoNearPlane;
     CHECK(render::ValidateViewDesc(desc) != nullptr);

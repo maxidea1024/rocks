@@ -130,6 +130,14 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "pre-exposure is not positive";
     }
 
+    if (static_cast<uint8>(desc.preExposureMode) > LastPreExposureMode) {
+        return "unknown pre-exposure mode";
+    }
+
+    if (!math::IsFinite(desc.preExposureOverride)) {
+        return "pre-exposure override is not finite";
+    }
+
     if (desc.renderPath != RenderPath::ForwardPlus && desc.renderPath != RenderPath::Deferred) {
         return "unknown render path";
     }
@@ -365,6 +373,8 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.realTime = desc.realTime;
     view.deltaTime = desc.deltaTime;
     view.preExposure = desc.preExposure;
+    view.preExposureMode = desc.preExposureMode;
+    view.preExposureOverride = desc.preExposureOverride;
     return Result<RenderView>::Success(view);
 }
 

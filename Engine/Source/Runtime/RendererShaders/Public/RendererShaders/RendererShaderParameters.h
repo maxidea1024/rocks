@@ -2278,6 +2278,14 @@ struct alignas(16) EyeAdaptationConstants {
     shader::ShaderUint4 rows;
 };
 
+// 노출 readback 판 CS의 dispatch별 상수다(16 byte, Renderer 51.4.1절 PP1a — 셰이더는
+// PostExposureReadback.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "PostExposureReadback", RootConstants)
+struct alignas(16) PostExposureReadbackConstants {
+    // 평균 지역 노출(지역 노출 전에는 1 — PP1c가 텍스처로 바꾼다), 나머지 0이다.
+    shader::ShaderFloat4 values;
+};
+
 // CombineLUT CS의 dispatch별 상수다(48 byte, Renderer 29.4절 RS6a — 셰이더는 CombineLut.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "CombineLut", RootConstants)
 struct alignas(16) CombineLutConstants {
