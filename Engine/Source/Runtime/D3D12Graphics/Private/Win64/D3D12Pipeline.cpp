@@ -201,6 +201,10 @@ Result<PipelineHandle> D3D12Device::CreatePipeline(const PipelineDesc& desc) noe
         return FailCode<PipelineHandle>(ErrorCode::InvalidArgument, error);
     }
 
+    if (!CheckPixelWriteTextures(caps_, slots, error)) {
+        return FailCode<PipelineHandle>(ErrorCode::Unsupported, error);
+    }
+
     RootLayout rootLayout;
     auto root = RootSignatureFor(slots, false, desc.drawConstantBytes, rootLayout);
     if (!root) {
@@ -280,6 +284,7 @@ Result<PipelineHandle> D3D12Device::CreatePipeline(const PipelineDesc& desc) noe
     record.root = rootLayout;
     record.slots = slots;
     record.bufferSlots = slots.bufferSlots;
+    record.writeTextures = slots.writeTextures;
     record.drawConstantBytes = desc.drawConstantBytes;
     record.topology = TopologyOf(desc.topology);
     record.writesDepthStencil = PipelineWritesDepthStencil(desc);

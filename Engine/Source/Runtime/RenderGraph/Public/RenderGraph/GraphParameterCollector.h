@@ -19,7 +19,8 @@ namespace rocks::render {
 // - GraphTextureSrvParameter: TextureView(view, SRV)
 // - GraphBufferSrvParameter: BufferView(view, SRV)
 // - GraphTextureUavParameter·GraphBufferUavParameter: TextureView·BufferView(view, UavCompute) —
-//   Compute·AsyncCompute만
+//   Compute·AsyncCompute. Raster의 GraphTextureUavParameter는 TextureView(view, UavGraphics)다(PS
+//   storage image, ShaderSystem 7.2절 13항). Raster의 버퍼 UAV 멤버는 오류다
 // - GraphTextureAccessParameter·GraphBufferAccessParameter: Texture·Buffer(그 접근·범위·표시)
 // - GraphRenderTargetParameter: ColorTarget(colors[0, colorCount))·DepthTarget(hasDepth면) —
 //   Raster만

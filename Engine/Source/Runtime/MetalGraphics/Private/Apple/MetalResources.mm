@@ -758,6 +758,13 @@ Result<PipelineHandle> MetalDevice::CreatePipeline(const PipelineDesc& desc) noe
         return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // Metal 형식에는 pixelStorage 기능이 없다(장치 pixelStores 거짓 — RenderBase 개정 93).
+    if (!CheckPixelWriteTextures(caps_, record.slots, error)) {
+        auto failed = Fail(error);
+        (void)failed;
+        return Result<PipelineHandle>::Failure(ErrorCode::Unsupported);
+    }
+
     auto reserved = ReserveRetireCapacity(1);
     if (!reserved) {
         return Result<PipelineHandle>::Failure(reserved.Error());

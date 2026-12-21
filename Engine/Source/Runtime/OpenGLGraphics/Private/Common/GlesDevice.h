@@ -239,7 +239,8 @@ struct PipelineRecord {
     // VS·PS(compute면 CS)가 읽는 버퍼 view slot과 CS가 쓰는 slot이다(program introspection).
     DrawBufferSlots bufferSlots;
     DrawBufferSlots writeSlots;
-    // compute가 텍스처 image로 쓰는 쓰기 slot 비트다(SetWritableTexture가 묶여야 한다).
+    // compute(또는 PS storage image)가 텍스처 image로 쓰는 쓰기 slot 비트다(SetWritableTexture가
+    // 묶여야 한다).
     uint32 writeTextures = 0;
 };
 
@@ -471,6 +472,8 @@ private:
     // 그리기 직전 조건(파이프라인 종류·attachment·stream·view·읽기 전용 깊이·index)을 보고
     // 상수·view를 건다. 그릴 수 없으면 null이다.
     const PipelineRecord* PrepareDraw(bool indexed) noexcept;
+    // 그리기 뒤 PS image 쓰기를 뒤 명령에 보이게 한다(PS storage image가 없으면 아무것도 안 한다).
+    void FinishDraw(const PipelineRecord& pipeline) noexcept;
     // dispatch 직전 조건을 보고 상수·읽기·쓰기 view를 건다.
     const PipelineRecord* PrepareDispatch() noexcept;
     // 간접 인자 버퍼(Indirect 용도, offset 4 byte 배수, 범위 안)의 GL 이름이다. 아니면 0이다.

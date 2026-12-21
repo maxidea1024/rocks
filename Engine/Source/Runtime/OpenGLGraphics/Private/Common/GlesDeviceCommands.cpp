@@ -545,12 +545,28 @@ const PipelineRecord* GlesDevice::PrepareDraw(bool indexed) noexcept {
         }
     }
 
+    // PS가 쓰는 텍스처 slot마다 쓰기 텍스처 view가 묶여야 한다(RenderBase 개정 93).
+    for (uint32 slot = 0; slot < MaxDrawBufferViews; ++slot) {
+        if ((pipeline->writeTextures & (1u << slot)) != 0 &&
+            textures_.Find(boundWriteTextures_[slot].slot) == nullptr) {
+            return nullptr;
+        }
+    }
+
     if (!ApplyConstantBuffers(boundPipeline_.slot)) {
         return nullptr;
     }
 
     ApplyConstants(*pipeline);
     return ApplySlots(*pipeline) ? pipeline : nullptr;
+}
+
+void GlesDevice::FinishDraw(const PipelineRecord& pipeline) noexcept {
+    // PS image 쓰기를 뒤 명령(다음 패스의 셰이더 읽기·복사)에 보이게 한다. 같은 패스 안 그리기
+    // 사이 순서는 보장하지 않는다(RenderBase 개정 93 — UE Raster pass와 같다).
+    if (pipeline.writeTextures != 0) {
+        gl_.MemoryBarrier(GL_ALL_BARRIER_BITS);
+    }
 }
 
 const PipelineRecord* GlesDevice::PrepareDispatch() noexcept {
@@ -642,6 +658,7 @@ void GlesDevice::DrawIndirect(BufferHandle arguments, uint64 offset) noexcept {
     gl_.DrawArraysIndirect(pipeline->topology,
                            reinterpret_cast<const void*>(static_cast<uptr>(offset)));
     gl_.BindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+    FinishDraw(*pipeline);
 }
 
 void GlesDevice::DrawIndexedIndirect(BufferHandle arguments, uint64 offset) noexcept {
@@ -662,6 +679,7 @@ void GlesDevice::DrawIndexedIndirect(BufferHandle arguments, uint64 offset) noex
                                                                        : GL_UNSIGNED_INT,
                              reinterpret_cast<const void*>(static_cast<uptr>(offset)));
     gl_.BindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+    FinishDraw(*pipeline);
 }
 
 void GlesDevice::SetViewport(const Viewport& viewport) noexcept {

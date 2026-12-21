@@ -138,6 +138,7 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
         {"ROCKS_COMPILER_DXC", "1"},
         {"ROCKS_FEATURE_COMPUTE", "1"},
         {"ROCKS_FEATURE_DEBUG_PIXEL_UAV", "1"},
+        {"ROCKS_FEATURE_PIXEL_STORAGE", "1"},
         {"ROCKS_FEATURE_SAMPLE_RATE_SHADING", "1"},
         {"ROCKS_FEATURE_TYPED_UAV_LOAD", "1"},
         {"ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT", "1"},
@@ -163,6 +164,7 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
         {"ROCKS_COMPILER_FXC", "1"},
         {"ROCKS_FEATURE_COMPUTE", "1"},
         {"ROCKS_FEATURE_DEBUG_PIXEL_UAV", "0"},
+        {"ROCKS_FEATURE_PIXEL_STORAGE", "1"},
         {"ROCKS_FEATURE_SAMPLE_RATE_SHADING", "1"},
         {"ROCKS_FEATURE_TYPED_UAV_LOAD", "0"},
         {"ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT", "1"},
@@ -192,6 +194,7 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
         {"ROCKS_COMPUTE_SHADER", "1"},
         {"ROCKS_FEATURE_COMPUTE", "1"},
         {"ROCKS_FEATURE_DEBUG_PIXEL_UAV", "1"},
+        {"ROCKS_FEATURE_PIXEL_STORAGE", "1"},
         {"ROCKS_FEATURE_SAMPLE_RATE_SHADING", "1"},
         {"ROCKS_FEATURE_TYPED_UAV_LOAD", "0"},
         {"ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT", "1"},
@@ -216,6 +219,7 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
     CHECK(set.Find("ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT", found) == StringView("1") &&
           found);
     CHECK(set.Find("ROCKS_FEATURE_WAVE_OPERATIONS", found) == StringView("0") && found);
+    CHECK(set.Find("ROCKS_FEATURE_PIXEL_STORAGE", found) == StringView("0") && found);
     REQUIRE(BuildShaderPreprocessDefines(gles, ShaderStagePixel, true, {}, set));
     CHECK(set.Find("ROCKS_BACKEND_GLES", found) == StringView("1") && found);
     // GLES31_PC는 Pc와 Mobile 둘 다다(플랫폼 분류는 서로 독립 — SC10 개정 73).

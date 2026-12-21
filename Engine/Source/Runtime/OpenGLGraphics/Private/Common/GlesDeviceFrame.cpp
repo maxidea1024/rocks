@@ -741,6 +741,7 @@ void GlesDevice::Draw(uint32 vertexCount, uint32 instanceCount, uint32 firstVert
     // base instance는 0으로 고정한다(RenderBase 10.4절).
     gl_.DrawArraysInstanced(pipeline->topology, static_cast<GLint>(firstVertex),
                             static_cast<GLsizei>(vertexCount), static_cast<GLsizei>(instanceCount));
+    FinishDraw(*pipeline);
 }
 
 void GlesDevice::DrawIndexed(uint32 indexCount, uint32 instanceCount, uint32 firstIndex) noexcept {
@@ -758,6 +759,7 @@ void GlesDevice::DrawIndexed(uint32 indexCount, uint32 instanceCount, uint32 fir
                                                                         : GL_UNSIGNED_INT,
                               reinterpret_cast<const void*>(static_cast<uptr>(start)),
                               static_cast<GLsizei>(instanceCount));
+    FinishDraw(*pipeline);
 }
 
 } // namespace rocks::graphics::gles

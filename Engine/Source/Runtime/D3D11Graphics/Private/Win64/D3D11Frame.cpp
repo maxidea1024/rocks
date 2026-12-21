@@ -98,6 +98,11 @@ void D3D11Device::BeginRecording(const Target& target, const PassDesc& pass) noe
     targetsUnbound_ = false;
     ID3D11DeviceContext* context = deferred_.Get();
     context->OMSetRenderTargets(target_.colorCount, target_.rtvs, target_.dsv);
+    // 앞 패스가 묶은 PS storage image(OM UAV)를 푼다(RenderBase 개정 93).
+    if (pixelUavsBound_) {
+        UnbindPixelUavs();
+    }
+
     for (uint32 index = 0; index < target_.colorCount; ++index) {
         if (pass.colors[index].load == LoadAction::Clear) {
             const ClearColor& clear = pass.colors[index].clear;

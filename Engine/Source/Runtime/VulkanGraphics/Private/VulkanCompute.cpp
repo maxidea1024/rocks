@@ -129,6 +129,31 @@ bool VulkanDevice::PrepareDraw(bool indexed) noexcept {
         }
     }
 
+    // PS가 쓰는 텍스처 view(RenderBase 개정 93)는 범위 전체가 이미 그래픽 UAV(GENERAL)여야 한다.
+    // render pass 안에서는 전이할 수 없으므로 아니면 그리기를 무시한다(그래프 전이가 패스 앞에서
+    // 맞춘다). 패스 안 그리기 사이 UAV 쓰기는 순서를 보장하지 않는다(UE Raster pass와 같다).
+    for (uint32 slot = 0; slot < MaxDrawBufferViews; ++slot) {
+        if ((pipeline->writeTextures & (1u << slot)) == 0) {
+            continue;
+        }
+
+        const TextureRecord* view = textures_.Find(boundWriteTextures_[slot].slot);
+        const TextureRecord* owner = view != nullptr ? textures_.Find(view->source) : nullptr;
+        if (owner == nullptr) {
+            return false;
+        }
+
+        const ResolvedSubresourceRange& range = view->viewRange;
+        for (uint32 layer = range.firstSlice; layer < range.firstSlice + range.sliceCount;
+             ++layer) {
+            for (uint32 mip = range.firstMip; mip < range.firstMip + range.mipCount; ++mip) {
+                if (!HasAnyAccess(owner->current.At(mip, layer), ResourceAccess::UavGraphics)) {
+                    return false;
+                }
+            }
+        }
+    }
+
     return PrepareDescriptors(VK_PIPELINE_BIND_POINT_GRAPHICS);
 }
 

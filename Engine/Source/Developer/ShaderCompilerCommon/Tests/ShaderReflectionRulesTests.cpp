@@ -315,6 +315,22 @@ TEST(ShaderBindingRules_LimitsUseTheJobFormat) {
     pixelUav.Out("SV_Target");
     pixelUav.Resource(ShaderResourceKind::StorageBufferReadWrite, "Output", 0);
     CHECK(Expect(formats.d3d12, pixelUav, "uavStages"));
+    // PS storage image(7.2절 13항 개정 88): pixelStorage를 요구한 PS job만 텍스처 storage image를
+    // 받는다(형식 기능도 있어야 한다). 요구가 있어도 PS RW 버퍼는 그대로 오류다.
+    Case pixelImage(ShaderStagePixel);
+    pixelImage.Out("SV_Target");
+    pixelImage.Resource(ShaderResourceKind::StorageImage, "Marks", 1);
+    CHECK(Expect(formats.d3d12, pixelImage, "pixelStorage"));
+    pixelImage.reflection.requiredFeatures = ShaderFeaturePixelStorage;
+    CHECK(Expect(formats.d3d12, pixelImage, nullptr));
+    CHECK(Expect(formats.d3d11, pixelImage, nullptr));
+    CHECK(Expect(formats.vulkan, pixelImage, nullptr));
+    CHECK(Expect(formats.gles, pixelImage, nullptr));
+    ShaderFormatDefinition withoutStorage = formats.d3d12;
+    withoutStorage.features &= ~ShaderFeaturePixelStorage;
+    CHECK(Expect(withoutStorage, pixelImage, "pixelStorage"));
+    pixelUav.reflection.requiredFeatures = ShaderFeaturePixelStorage;
+    CHECK(Expect(formats.d3d12, pixelUav, "uavStages"));
     Case computeUav(ShaderStageCompute);
     computeUav.In("SV_DispatchThreadID");
     computeUav.Resource(ShaderResourceKind::StorageBufferReadWrite, "Output", 0);

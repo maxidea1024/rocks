@@ -161,7 +161,7 @@
    - **시기.** 어휘·예약 위치·워커 예외는 SH2b(바인딩 정규화와 함께 넣어 규칙을 두 번 바꾸지 않는다). 버퍼를 읽고 비우는 런타임과 GPU 메시지·print는 엔진 셰이더 SL2다.
 
 13. **PS storage image(개정 88, [렌더러](../Renderer/52-TranslucencyLightingVolumeDesign.ko.md) 52.11절 TLV5b1).** 4항 "VS·PS UAV는 형식 정의의 기능 요구로 후속"의 첫 단계다. UE 반투명 조명 볼륨 voxel 표지 pass(`LumenTranslucencyRadianceCacheMarkShaders.usf` — PS가 `RWTexture3D<uint>`에 쓴다)가 쓴다.
-   - **형식 기능.** `features` 어휘에 `pixelStorage`(`ShaderFeaturePixelStorage`, SC10 `ROCKS_FEATURE_PIXEL_STORAGE`)를 더한다. **런타임 확인 기능**이다(장치 `DeviceCaps::features.pixelStores` — Vulkan `fragmentStoresAndAtomics`, ES 3.2 PS storage 최소 보장 0). 넣는 형식: `D3D12_SM6`·`D3D11_SM5`·`VULKAN_SM5`·`VULKAN_ANDROID`·`GLES31_PC`·`GLES31_ANDROID`. Metal 형식은 SH5가 PS 쓰기 묶기를 더할 때 넣는다. `uavStages`는 CS 그대로다.
+   - **형식 기능.** `features` 어휘에 `pixelStorage`(`ShaderFeaturePixelStorage`, SC10 `ROCKS_FEATURE_PIXEL_STORAGE`)를 더한다. **런타임 확인 기능**이다(장치 `DeviceCaps::features.pixelStores` — Vulkan `fragmentStoresAndAtomics`, ES 3.2 PS storage 최소 보장 0). 넣는 형식: `D3D12_SM6`·`D3D11_SM5`·`VULKAN_SM5`·`GLES31_PC`·`GLES31_ANDROID`(`VULKAN_ANDROID`는 placeholder라 형식을 채울 때 넣는다). Metal 형식은 SH5가 PS 쓰기 묶기를 더할 때 넣는다. `uavStages`는 CS 그대로다.
    - **워커 규칙.** 요구 기능에 `pixelStorage`를 적은 타입의 **PS** job만 storage image(`RWTexture2D`·`RWTexture2DArray`·`RWTexture3D`, `ROCKS_IMAGE_FORMAT` 필수)를 선언할 수 있다. PS RW 버퍼와 VS UAV는 그대로 컴파일 오류다. PS storage image는 형식 `storageImages`·`uavTotal`에 센다.
    - **위치.** D3D12 PS UAV table, Vulkan PS set의 storage image binding, GLES image 유닛(0부터)은 지금 규칙 그대로다. D3D11은 PS `u` register가 render target 출력과 같은 공간이다: FXC 경로는 FXC 자동 배정(가장 큰 `SV_Target` + 1부터)을 받고, SPIRV-Cross 경로는 PS `u`를 render target 수부터 매긴다(4항 D3D11 항의 "FXC가 u0을 주는 일이 없다"는 이 기능 없는 PS에만 맞다).
 
