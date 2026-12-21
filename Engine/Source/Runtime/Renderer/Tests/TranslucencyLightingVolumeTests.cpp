@@ -813,6 +813,102 @@ TEST(Renderer_TranslucencyLightingVolumeClampSettings) {
     CHECK(settings.dim == render::TranslucencyLightingVolumeMinDim);
 }
 
+// 공간 blur(52.9절 TLV4a): 여덟 trilinear 표본 평균은 축마다 [¼, ½, ¼](clamp) 커널과 같다 — 안쪽
+// 선형 값은 그대로, 경계는 clamp가 끌어당긴다. 크기가 맞지 않거나 볼륨 밖이면 0이다. history는
+// blur가 켜진 프레임만 바꾼다(temporal은 TLV5).
+TEST(Renderer_TranslucencyLightingVolumeSpatialFilter) {
+    constexpr int32 Dim = 4;
+    Vec4d values[Dim * Dim * Dim];
+    const auto at = [](int32 x, int32 y, int32 z) noexcept {
+        return static_cast<usize>(x + Dim * (y + Dim * z));
+    };
+    for (int32 z = 0; z < Dim; ++z) {
+        for (int32 y = 0; y < Dim; ++y) {
+            for (int32 x = 0; x < Dim; ++x) {
+                values[at(x, y, z)] = Vec4d(static_cast<double>(x), 2.0 * y - z,
+                                            static_cast<double>((x * 7 + y * 3 + z * 5) % 4), 1.5);
+            }
+        }
+    }
+
+    const Span<const Vec4d> view(values, Dim * Dim * Dim);
+    // 안쪽 voxel: 선형 x·(2y − z)는 그대로, 상수 w도 그대로다.
+    const Vec4d inner = render::TranslucencyVolumeSpatialFilterVoxel(view, Dim, IntVec3(1, 2, 1));
+    CHECK(VolumeNear(inner.x, 1.0, 1e-12));
+    CHECK(VolumeNear(inner.y, 3.0, 1e-12));
+    CHECK(VolumeNear(inner.w, 1.5, 1e-12));
+    // 경계 x = 0: ¼·0 + ½·0 + ¼·1 = 0.25, x = 3: ¼·2 + ½·3 + ¼·3 = 2.75다.
+    CHECK(VolumeNear(render::TranslucencyVolumeSpatialFilterVoxel(view, Dim, IntVec3(0, 1, 1)).x,
+                     0.25, 1e-12));
+    CHECK(VolumeNear(render::TranslucencyVolumeSpatialFilterVoxel(view, Dim, IntVec3(3, 1, 1)).x,
+                     2.75, 1e-12));
+    // 모든 voxel의 z 채널(비선형)은 직접 쓴 [¼, ½, ¼]³ clamp 합과 같다.
+    bool kernel = true;
+    for (int32 z = 0; z < Dim; ++z) {
+        for (int32 y = 0; y < Dim; ++y) {
+            for (int32 x = 0; x < Dim; ++x) {
+                double expected = 0.0;
+                for (int32 dz = -1; dz <= 1; ++dz) {
+                    for (int32 dy = -1; dy <= 1; ++dy) {
+                        for (int32 dx = -1; dx <= 1; ++dx) {
+                            const auto clamp = [](int32 value) noexcept {
+                                return math::Clamp(value, 0, Dim - 1);
+                            };
+                            const auto weight = [](int32 d) noexcept {
+                                return d == 0 ? 0.5 : 0.25;
+                            };
+                            expected += weight(dx) * weight(dy) * weight(dz) *
+                                        values[at(clamp(x + dx), clamp(y + dy), clamp(z + dz))].z;
+                        }
+                    }
+                }
+
+                const Vec4d filtered =
+                    render::TranslucencyVolumeSpatialFilterVoxel(view, Dim, IntVec3(x, y, z));
+                kernel = kernel && VolumeNear(filtered.z, expected, 1e-12);
+            }
+        }
+    }
+
+    CHECK(kernel);
+    // 한 voxel (1, 1, 1)만 1인 볼륨: 자기 1/8, 면 이웃 1/16, 모서리 이웃 1/32, 꼭짓점 이웃 1/64다.
+    // 가장자리 voxel (0, 0, 0)만 1이면 clamp가 세 축 모두 ¾를 모아 27/64다.
+    {
+        Vec4d impulse[Dim * Dim * Dim];
+        impulse[at(1, 1, 1)] = Vec4d(1.0, 1.0, 1.0, 1.0);
+        const Span<const Vec4d> impulseView(impulse, Dim * Dim * Dim);
+        const auto filteredAt = [&impulseView](int32 x, int32 y, int32 z) noexcept {
+            return render::TranslucencyVolumeSpatialFilterVoxel(impulseView, Dim, IntVec3(x, y, z))
+                .x;
+        };
+        CHECK(VolumeNear(filteredAt(1, 1, 1), 1.0 / 8.0, 1e-15));
+        CHECK(VolumeNear(filteredAt(2, 1, 1), 1.0 / 16.0, 1e-15));
+        CHECK(VolumeNear(filteredAt(2, 2, 1), 1.0 / 32.0, 1e-15));
+        CHECK(VolumeNear(filteredAt(2, 2, 2), 1.0 / 64.0, 1e-15));
+        CHECK(filteredAt(3, 1, 1) == 0.0);
+        Vec4d corner[Dim * Dim * Dim];
+        corner[at(0, 0, 0)] = Vec4d(1.0, 1.0, 1.0, 1.0);
+        CHECK(VolumeNear(render::TranslucencyVolumeSpatialFilterVoxel(
+                             Span<const Vec4d>(corner, Dim * Dim * Dim), Dim, IntVec3(0, 0, 0))
+                             .x,
+                         27.0 / 64.0, 1e-15));
+    }
+
+    // 크기가 맞지 않음·볼륨 밖은 0이다.
+    const Vec4d wrongSize = render::TranslucencyVolumeSpatialFilterVoxel(
+        Span<const Vec4d>(values, Dim * Dim), Dim, IntVec3(1, 1, 1));
+    CHECK(wrongSize.x == 0.0 && wrongSize.w == 0.0);
+    const Vec4d outside =
+        render::TranslucencyVolumeSpatialFilterVoxel(view, Dim, IntVec3(Dim, 0, 0));
+    CHECK(outside.x == 0.0 && outside.w == 0.0);
+
+    render::TranslucencyLightingVolumeSettings settings;
+    CHECK(settings.blur);
+    CHECK(render::TranslucencyLightingVolumeUpdatesHistory(settings));
+    settings.blur = false;
+    CHECK(!render::TranslucencyLightingVolumeUpdatesHistory(settings));
+}
+
 // 그림자 항목(52.7절 TLV3a): 배치된 그림자 view가 있는 광원은 batch 밖이고, directional은 배치된
 // 단마다(빠진 단 없음), local은 하나다. 배치가 하나도 없으면 그림자 없는 광원이다.
 TEST(Renderer_TranslucencyLightingVolumeShadowEntries) {

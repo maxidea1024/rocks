@@ -90,6 +90,8 @@ struct TranslucencyLightingVolumeSettings {
     // directional 단 항목이 CSM을 표본하는가(52.7절 TLV3a — UE
     // r.TranslucencyLightingVolume.InjectDirectionalLightCSM, 끄면 단 clip·masking만 남는다)다.
     bool injectDirectionalLightCsm = true;
+    // 공간 blur(52.9절 TLV4a — UE r.TranslucencyLightingVolume.Blur)다.
+    bool blur = true;
 };
 
 // 설정을 CVar 범위(Dim [4, 256], 거리·반경 [0, 1e9], FOV [0, 89] — NaN은 하한)로 자른다. 바꾼
@@ -137,6 +139,13 @@ FillTranslucencyLightingVolumeConstants(const RenderView& view,
                                         const TranslucencyLightingVolumeBounds& bounds,
                                         const TranslucencyLightingVolumeSettings& settings,
                                         TranslucencyLightingVolumeConstants& out) noexcept;
+
+// history를 이번 경계로 바꾸는 프레임인가다(52.9절 TLV4a — UE FilterTranslucencyLightingVolume이
+// Blur·Temporal 둘 다 꺼지면 먼저 돌아가 history를 갱신하지 않는다,
+// TranslucentLighting.cpp:2473–2491). 볼륨이 있고 직접광을 그리는 view에서만 부른다(temporal은
+// TLV5).
+ROCKS_RENDERER_API bool TranslucencyLightingVolumeUpdatesHistory(
+    const TranslucencyLightingVolumeSettings& settings) noexcept;
 
 // history를 이번 경계로 바꾼다(UE TranslucentLighting.cpp:2826–2841 — 볼륨을 갱신한 프레임).
 ROCKS_RENDERER_API void
@@ -294,5 +303,14 @@ ROCKS_RENDERER_API TranslucencyVolumeInjectSample TranslucencyLightingVolumeInje
     const TranslucencyLightingVolumeInjectDispatch& dispatch,
     const TranslucencyLightingVolumeConstants& space, const IntVec3& coord,
     const TranslucencyVolumeInjectOptions& options) noexcept;
+
+// --- 공간 필터(52.9절 TLV4a — UE FilterTranslucentVolumeCS USE_SPATIAL_FILTER) ---
+
+// 한 voxel의 필터 값이다(CPU 참조 — TranslucencyLightingVolumeFilter.rsf와 같은 식, double):
+// UV (coord + 0.5) ÷ Dim에서 ±0.5 ÷ Dim 떨어진 여덟 자리의 trilinear(texel 중심 (i + 0.5) ÷ Dim,
+// clamp) 표본 평균이다. values는 Dim³ 값(x 우선 — index = x + Dim × (y + Dim × z))이고 크기가 맞지
+// 않거나 coord가 볼륨 밖이면 0이다.
+ROCKS_RENDERER_API Vec4d TranslucencyVolumeSpatialFilterVoxel(Span<const Vec4d> values, int32 dim,
+                                                              const IntVec3& coord) noexcept;
 
 } // namespace rocks::render

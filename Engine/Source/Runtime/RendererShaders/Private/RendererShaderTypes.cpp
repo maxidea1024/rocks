@@ -95,6 +95,8 @@ constexpr char TranslucencyLightingVolumeProbeSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeProbe.rsf";
 constexpr char TranslucencyLightingVolumeInjectSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeInject.rsf";
+constexpr char TranslucencyLightingVolumeFilterSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeFilter.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1836,6 +1838,14 @@ constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeInjectComputeDesc =
     MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeInjectComputeType,
                                           TranslucencyLightingVolumeInjectSource,
                                           TranslucencyLightingVolumeInjectLayouts);
+// 공간 필터 CS(52.9절 TLV4a)다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeFilterLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeFilterParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeFilterConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeFilterComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeFilterComputeType,
+                                          TranslucencyLightingVolumeFilterSource,
+                                          TranslucencyLightingVolumeFilterLayouts);
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -2519,6 +2529,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,
+    &TranslucencyLightingVolumeFilterComputeDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,

@@ -43,6 +43,8 @@ inline constexpr graphics::PixelFormat TranslucencyLightingVolumeFormat =
 inline constexpr uint32 TranslucencyLightingVolumeClearGroupSize = 4;
 // 주입 CS group 한 변(UE TranslucentLightInjectionShaders.usf THREADGROUP_SIZE)이다.
 inline constexpr uint32 TranslucencyLightingVolumeInjectGroupSize = 4;
+// 공간 필터 CS group 한 변(UE FFilterTranslucentVolumeCS GetGroupSize 4)이다.
+inline constexpr uint32 TranslucencyLightingVolumeFilterGroupSize = 4;
 inline constexpr uint32 TranslucencyVolumeProbeGroupSize = 64;
 inline constexpr uint32 TranslucencyVolumeProbeInputBytes = 48;
 inline constexpr uint32 TranslucencyVolumeProbeResultBytes = 96;
@@ -57,9 +59,12 @@ struct TranslucencyLightingVolumeShaders {
     uint32 injectEntry = NoShaderSetEntry;
     SharedConstantSlotMap injectSlotMap;
     UniquePtr<ShaderResourceMap> injectMap;
+    uint32 filterEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> filterMap;
 
     bool IsOpen() const noexcept {
-        return clearMap != nullptr && probeMap != nullptr && injectMap != nullptr;
+        return clearMap != nullptr && probeMap != nullptr && injectMap != nullptr &&
+               filterMap != nullptr;
     }
 };
 
@@ -147,5 +152,15 @@ AddTranslucencyLightingVolumeInjectPasses(
     const TranslucencyLightingVolumeShaders& opened,
     const TranslucencyLightingVolumeTextures& volume, int32 dim,
     const TranslucencyLightingVolumeInjectInputs& inputs) noexcept;
+
+// 공간 필터 CS를 넣는다(52.9절 TLV4a — UE FilterTranslucencyLightingVolume 공간 pass): cascade마다
+// 새 ambient·directional Dim³에 앞 볼륨의 여덟 trilinear 표본 평균을 쓴다. 반환은 새 볼륨
+// 넷이다. 오류: 열리지 않음·Dim 범위 밖 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<TranslucencyLightingVolumeTextures>
+AddTranslucencyLightingVolumeFilterPasses(RenderGraph& graph, PipelineCache& cache,
+                                          ShaderSet& shaders,
+                                          const TranslucencyLightingVolumeShaders& opened,
+                                          const TranslucencyLightingVolumeTextures& volume,
+                                          int32 dim) noexcept;
 
 } // namespace rocks::render

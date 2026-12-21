@@ -9349,8 +9349,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 output.translucencyLightingVolume = volume.Value();
                 // history는 볼륨을 갱신하는 view만 바꾼다(UE RenderTranslucencyLightingVolume —
-                // DirectLighting show flag가 꺼지면 갱신하지 않는다).
-                if (translucencyVolumeHistory != nullptr && view.view.directLighting) {
+                // DirectLighting show flag가 꺼지면 갱신하지 않는다, Blur·Temporal이 둘 다 꺼져도
+                // 갱신하지 않는다 — 52.9절 TLV4a).
+                if (translucencyVolumeHistory != nullptr && view.view.directLighting &&
+                    TranslucencyLightingVolumeUpdatesHistory(translucencyVolumeSettings)) {
                     UpdateTranslucencyLightingVolumeHistory(translucencyVolumeBounds,
                                                             translucencyVolumeSettings.dim,
                                                             *translucencyVolumeHistory);
@@ -9448,6 +9450,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     }
 
                     output.translucencyLightingVolume = injected.Value();
+                    // 공간 blur(52.9절 TLV4a — UE FilterTranslucencyLightingVolume, 주입 뒤)다.
+                    if (translucencyVolumeSettings.blur) {
+                        auto filtered = AddTranslucencyLightingVolumeFilterPasses(
+                            graph, cache, *shaders_, translucencyLightingVolume_,
+                            output.translucencyLightingVolume, translucencyVolumeSettings.dim);
+                        if (!filtered) {
+                            return Result<void>::Failure(filtered.Error());
+                        }
+
+                        output.translucencyLightingVolume = filtered.Value();
+                    }
                 }
             }
 

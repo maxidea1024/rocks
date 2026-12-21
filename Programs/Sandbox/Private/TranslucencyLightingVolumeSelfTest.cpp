@@ -106,8 +106,28 @@ double Component(const Vec4d& value, uint32 channel) noexcept {
     return channel == 0 ? value.x : channel == 1 ? value.y : channel == 2 ? value.z : value.w;
 }
 
-// CPU trilinear(clamp — texel 중심 (i + 0.5) ÷ Dim)다.
-Vec4d SampleKnown(uint32 volume, const Vec3d& uv) noexcept {
+// 공간 blur(52.9절 TLV4a) 뒤 texel이다: half로 올린 알려진 값에 CPU 필터 참조를 걸고 다시 half로
+// 올린다(필터 CS가 RGBA16Float로 쓴다).
+Vec4d FilteredKnownTexel(uint32 volume, int32 x, int32 y, int32 z) noexcept {
+    Vec4d values[KnownDim * KnownDim * KnownDim];
+    for (int32 vz = 0; vz < KnownDim; ++vz) {
+        for (int32 vy = 0; vy < KnownDim; ++vy) {
+            for (int32 vx = 0; vx < KnownDim; ++vx) {
+                const Vec4d texel = KnownTexel(volume, vx, vy, vz);
+                values[vx + KnownDim * (vy + KnownDim * vz)] = Vec4d(
+                    Quantized(texel.x), Quantized(texel.y), Quantized(texel.z), Quantized(texel.w));
+            }
+        }
+    }
+
+    const Vec4d filtered = render::TranslucencyVolumeSpatialFilterVoxel(
+        Span<const Vec4d>(values, KnownDim * KnownDim * KnownDim), KnownDim, IntVec3(x, y, z));
+    return Vec4d(Quantized(filtered.x), Quantized(filtered.y), Quantized(filtered.z),
+                 Quantized(filtered.w));
+}
+
+// CPU trilinear(clamp — texel 중심 (i + 0.5) ÷ Dim)다. filtered면 blur 뒤 texel을 읽는다.
+Vec4d SampleKnown(uint32 volume, const Vec3d& uv, bool filtered) noexcept {
     const double coords[3] = {uv.x * KnownDim - 0.5, uv.y * KnownDim - 0.5, uv.z * KnownDim - 0.5};
     int32 low[3];
     int32 high[3];
@@ -126,8 +146,11 @@ Vec4d SampleKnown(uint32 volume, const Vec3d& uv) noexcept {
         const bool hz = (corner & 4u) != 0;
         const double weight = (hx ? frac[0] : 1.0 - frac[0]) * (hy ? frac[1] : 1.0 - frac[1]) *
                               (hz ? frac[2] : 1.0 - frac[2]);
+        const int32 x = hx ? high[0] : low[0];
+        const int32 y = hy ? high[1] : low[1];
+        const int32 z = hz ? high[2] : low[2];
         const Vec4d texel =
-            KnownTexel(volume, hx ? high[0] : low[0], hy ? high[1] : low[1], hz ? high[2] : low[2]);
+            filtered ? FilteredKnownTexel(volume, x, y, z) : KnownTexel(volume, x, y, z);
         for (uint32 channel = 0; channel < 4; ++channel) {
             sum[channel] += weight * Quantized(Component(texel, channel));
         }
@@ -153,6 +176,8 @@ bool Near4(const Vec4d& value, const Vec4d& expected, double absolute, double re
 
 enum class VolumeSource : uint8 {
     Known,
+    // 알려진 값 볼륨에 공간 blur(52.9절 TLV4a)를 건 볼륨이다.
+    KnownFiltered,
     Cleared,
     Black
 };
@@ -304,8 +329,8 @@ uint32 CountTranslucencyVolumeInjectMismatches(
     Span<const shader::ShaderFloat4> lightData,
     const render::TranslucencyLightingVolumeInjection& injection,
     const render::TranslucencyLightingVolumeConstants& space,
-    const render::TranslucencyVolumeInjectOptions& options, bool upperBound,
-    const char* label) noexcept {
+    const render::TranslucencyVolumeInjectOptions& options, bool upperBound, const char* label,
+    const TranslucencyVolumeInjectPost& post) noexcept {
     // half 저장(dispatch마다 반올림 — 2⁻¹¹)·float 식 여유다(52.6절 시험 상대 4e-3). 절대 여유는
     // dispatch마다 half 최소 정규값(2⁻¹⁴ — 비정규 값을 0으로 버리는 backend)이다.
     constexpr double InjectRelativeTolerance = 4.0e-3;
@@ -319,20 +344,61 @@ uint32 CountTranslucencyVolumeInjectMismatches(
         double absoluteTolerance = InjectHalfMinNormal;
         for (const render::TranslucencyLightingVolumeInjectDispatch& dispatch :
              injection.dispatches) {
-            if (dispatch.cascade != voxel.cascade) {
-                continue;
+            if (dispatch.cascade == voxel.cascade) {
+                absoluteTolerance += InjectHalfMinNormal;
             }
+        }
 
-            absoluteTolerance += InjectHalfMinNormal;
-            const render::TranslucencyVolumeInjectSample sample =
-                render::TranslucencyLightingVolumeInjectVoxel(
-                    lightData, injection.entries.View(), dispatch, space, voxel.coord, options);
-            for (uint32 channel = 0; channel < 4; ++channel) {
-                expected[channel] += Component(sample.ambient, channel);
-                expected[4 + channel] += Component(sample.directional, channel);
-                magnitude[channel] += math::Abs(Component(sample.ambient, channel));
-                magnitude[4 + channel] += math::Abs(Component(sample.directional, channel));
+        // 공간 blur는 이웃 3³(clamp)의 [¼, ½, ¼]³ 가중 합이다(꺼지면 가운데 하나 — 가중 1).
+        const int32 reach = post.filterDim > 0 ? 1 : 0;
+        for (int32 dz = -reach; dz <= reach; ++dz) {
+            for (int32 dy = -reach; dy <= reach; ++dy) {
+                for (int32 dx = -reach; dx <= reach; ++dx) {
+                    const auto clampAxis = [&post](int32 value) noexcept {
+                        return post.filterDim <= 0
+                                   ? value
+                                   : (value < 0
+                                          ? 0
+                                          : (value >= post.filterDim ? post.filterDim - 1 : value));
+                    };
+                    const auto axisWeight = [reach](int32 d) noexcept {
+                        return reach == 0 ? 1.0 : (d == 0 ? 0.5 : 0.25);
+                    };
+                    const IntVec3 coord(clampAxis(voxel.coord.x + dx),
+                                        clampAxis(voxel.coord.y + dy),
+                                        clampAxis(voxel.coord.z + dz));
+                    const double weight = axisWeight(dx) * axisWeight(dy) * axisWeight(dz);
+                    for (const render::TranslucencyLightingVolumeInjectDispatch& dispatch :
+                         injection.dispatches) {
+                        if (dispatch.cascade != voxel.cascade) {
+                            continue;
+                        }
+
+                        const render::TranslucencyVolumeInjectSample sample =
+                            render::TranslucencyLightingVolumeInjectVoxel(
+                                lightData, injection.entries.View(), dispatch, space, coord,
+                                options);
+                        for (uint32 channel = 0; channel < 4; ++channel) {
+                            expected[channel] += weight * Component(sample.ambient, channel);
+                            expected[4 + channel] +=
+                                weight * Component(sample.directional, channel);
+                            magnitude[channel] +=
+                                weight * math::Abs(Component(sample.ambient, channel));
+                            magnitude[4 + channel] +=
+                                weight * math::Abs(Component(sample.directional, channel));
+                        }
+                    }
+                }
             }
+        }
+
+        // ambient cubemap 평균 색은 모든 voxel에 같아 blur 뒤에도 그대로다.
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            const double add = channel == 0
+                                   ? post.ambientAdd.x
+                                   : (channel == 1 ? post.ambientAdd.y : post.ambientAdd.z);
+            expected[channel] += add;
+            magnitude[channel] += math::Abs(add);
         }
 
         const float* result = results.Data() + index * ResultFloats;
@@ -390,7 +456,7 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
         render::RenderGraph graph(graphDesc);
         render::TranslucencyLightingVolumeTextures textures;
         bool ok = true;
-        if (source == VolumeSource::Known) {
+        if (source == VolumeSource::Known || source == VolumeSource::KnownFiltered) {
             graphics::TextureDesc desc;
             desc.dimension = graphics::TextureDimension::Texture3D;
             desc.width = KnownDim;
@@ -429,6 +495,13 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
             textures.ambient[1] = made[1];
             textures.directional[0] = made[2];
             textures.directional[1] = made[3];
+            if (ok && source == VolumeSource::KnownFiltered) {
+                auto filtered = render::AddTranslucencyLightingVolumeFilterPasses(
+                    graph, cache, set, opened, textures, KnownDim);
+                ok = filtered.IsOk();
+                textures =
+                    filtered ? filtered.Value() : render::TranslucencyLightingVolumeTextures{};
+            }
         } else if (source == VolumeSource::Cleared) {
             auto cleared =
                 render::AddTranslucencyLightingVolumeClearPass(graph, cache, set, opened, dim);
@@ -482,7 +555,7 @@ Vec4d ResultAt(const ProbeRun& run, uint32 probe, uint32 slot) noexcept {
     return Vec4d(value[0], value[1], value[2], value[3]);
 }
 
-void CheckKnown(const ProbeRun& run) noexcept {
+void CheckKnown(const ProbeRun& run, bool filtered) noexcept {
     const render::TranslucencyLightingVolumeConstants space = KnownSpace();
     uint32 badUv = 0;
     uint32 badSample = 0;
@@ -505,10 +578,10 @@ void CheckKnown(const ProbeRun& run) noexcept {
         const double lerpFactor = innerUv.w;
         const Vec3d gpuInner(innerUv.x, innerUv.y, innerUv.z);
         const Vec3d gpuOuter(outerUv.x, outerUv.y, outerUv.z);
-        const Vec4d innerAmbient = SampleKnown(0, gpuInner);
-        const Vec4d outerAmbient = SampleKnown(1, gpuOuter);
-        const Vec4d innerDirectional = SampleKnown(2, gpuInner);
-        const Vec4d outerDirectional = SampleKnown(3, gpuOuter);
+        const Vec4d innerAmbient = SampleKnown(0, gpuInner, filtered);
+        const Vec4d outerAmbient = SampleKnown(1, gpuOuter, filtered);
+        const Vec4d innerDirectional = SampleKnown(2, gpuInner, filtered);
+        const Vec4d outerDirectional = SampleKnown(3, gpuOuter, filtered);
         const Vec4d expectedAmbient = outerAmbient + (innerAmbient - outerAmbient) * lerpFactor;
         const Vec4d expectedDirectional =
             outerDirectional + (innerDirectional - outerDirectional) * lerpFactor;
@@ -530,16 +603,21 @@ void CheckKnown(const ProbeRun& run) noexcept {
                                       LightingAbsoluteTolerance, LightingRelativeTolerance);
         badLighting += lightingOk ? 0u : 1u;
         if (!uvOk || !sampleOk || !lightingOk) {
-            printf("    probe %u: inner uv (%.6g, %.6g, %.6g, %.6g) CPU (%.6g, %.6g, %.6g, %.6g), "
-                   "ambient (%.6g, %.6g, %.6g, %.6g) CPU (%.6g, %.6g, %.6g, %.6g)\n",
-                   index, innerUv.x, innerUv.y, innerUv.z, innerUv.w, uvs.inner.x, uvs.inner.y,
-                   uvs.inner.z, uvs.lerpFactor, ambient.x, ambient.y, ambient.z, ambient.w,
-                   expectedAmbient.x, expectedAmbient.y, expectedAmbient.z, expectedAmbient.w);
+            printf(
+                "    %sprobe %u: inner uv (%.6g, %.6g, %.6g, %.6g) CPU (%.6g, %.6g, %.6g, %.6g), "
+                "ambient (%.6g, %.6g, %.6g, %.6g) CPU (%.6g, %.6g, %.6g, %.6g)\n",
+                filtered ? "blurred " : "", index, innerUv.x, innerUv.y, innerUv.z, innerUv.w,
+                uvs.inner.x, uvs.inner.y, uvs.inner.z, uvs.lerpFactor, ambient.x, ambient.y,
+                ambient.z, ambient.w, expectedAmbient.x, expectedAmbient.y, expectedAmbient.z,
+                expectedAmbient.w);
         }
     }
 
     Check(badUv == 0, "the volume UVs and cascade lerp equal the CPU reference");
-    Check(badSample == 0, "the sampled ambient and directional values equal CPU trilinear");
+    Check(badSample == 0, filtered
+                              ? "the blurred ambient and directional values equal the CPU "
+                                "spatial filter"
+                              : "the sampled ambient and directional values equal CPU trilinear");
     Check(badLighting == 0, "the SH lighting equals the CPU formula on the sampled values");
     // 표본마다 inner 중심 lerp 1, inner 밖 lerp 0이다(시나리오 보장).
     Check(run.results[3] == 1.0f && run.results[3 * ResultFloats + 3] == 0.0f,
@@ -1496,10 +1574,17 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
     ProbeRun known;
     RunProbe(device, allocator, *set, opened, VolumeSource::Known, KnownDim, known);
     if (known.ok) {
-        CheckKnown(known);
+        CheckKnown(known, false);
     }
 
     if (render::TranslucencyLightingVolumeSupported(device)) {
+        // 공간 blur(52.9절 TLV4a): 알려진 값 볼륨에 필터 CS를 건 값이 CPU 필터 참조와 같다.
+        ProbeRun blurred;
+        RunProbe(device, allocator, *set, opened, VolumeSource::KnownFiltered, KnownDim, blurred);
+        if (blurred.ok) {
+            CheckKnown(blurred, true);
+        }
+
         for (const int32 dim : ClearDims) {
             ProbeRun cleared;
             RunProbe(device, allocator, *set, opened, VolumeSource::Cleared, dim, cleared);

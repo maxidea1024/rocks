@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -17,7 +17,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV2 | 스펙(개정 559)·코드(개정 560)·리뷰 반영(개정 562) | 스펙 `d89d8baee`, 구현 `7b02d7c0b`·`7bf00b5b5`, 리뷰 반영(개정 562 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨·장면 IM), 형식 넷 |
 | TLV3a | 스펙(개정 561)·코드(개정 563)·리뷰 반영(개정 565) | 스펙 `18e57b096`, 구현 `e4bfc697c`·`758a477b6`, 리뷰 반영(개정 565 — 이 행을 고친 commit) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch549 통과 — 장면 IM 8 dispatch·그림자 있음) |
 | TLV3b | 스펙(개정 564)·코드(개정 566)·리뷰 반영(개정 567) | 스펙 `5adeca877`, 구현 `7f45c2701`·`1fc38592b`(셰이더 타입 상수 slot), 리뷰 반영(개정 567 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12, 형식 넷 |
-| TLV4a | 스펙(개정 568) | 스펙(개정 568 — 이 행을 고친 commit) | 코드, 빌드·단위 시험·self-test d3d12, 리뷰, 형식 넷 |
+| TLV4a | 스펙(개정 568)·코드(개정 569) | 스펙 `ca31d6066`, 구현(개정 569 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12, 리뷰, 형식 넷 |
 | TLV4b | 스펙(개정 568) | 스펙(개정 568 — 이 행을 고친 commit) | 코드(TLV4a 뒤), 빌드·단위 시험·self-test d3d12, 리뷰, 형식 넷 |
 | TLV5–TLV7 | 시작 전 | — | 52.3절 차례 |
 
@@ -176,6 +176,12 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - **history 갱신 조건(52.5절 개정 560 이름 있는 의존을 닫는다).** UE는 Blur·Temporal 둘 다 끄면 history min·크기를 갱신하지 않는다(`:2473–2491` — 먼저 돌아감, `:2827–2842`). Rocks: 볼륨 있음 ∧ `directLighting` ∧ (`blur` ∨ temporal — temporal은 TLV5가 더한다)일 때만 갱신한다. 그래서 Blur 끔이면 위치 고정 debug가 마지막 갱신 값을 쓴다(UE와 같다).
   - **CPU 참조.** `TranslucencyVolumeSpatialFilterVoxel(값 배열(Dim³ float4 — x 우선), Dim, coord)` — 여덟 표본 각각 UE trilinear(texel 중심 (i + 0.5) ÷ Dim, clamp)의 double 평균.
   - **시험.** 단위: CVar 기본·범위, CPU 참조(고른 볼륨 = 그대로, 한 voxel 1·나머지 0인 볼륨의 이웃 값 1 ÷ 64·1 ÷ 32·1 ÷ 16·모서리 clamp, 선형 기울기 볼륨 내부 = 그대로), history 갱신 조건(blur 끔이면 갱신 없음). GPU self-test: Dim 8·5 알려진 값(voxel마다 다른 half 값) → 필터 → 전 voxel readback = CPU 참조(허용 오차: half 양자화 2⁻¹¹ 상대 + bilinear 가중 양자화 — 표본 위치가 정확히 가운데라 가중 1/2은 표현 가능, 10⁻³ 상대). 장면 IM: 볼륨 대조는 필터 뒤 값이라 CPU 주입 참조에 CPU 필터를 건 값과 비교한다(위 한계 비교 쪽은 필터가 최댓값을 넘지 않으므로 그대로).
+  - **구현 결정(개정 569 — 위 규칙을 고치는 것).**
+    - root 상수는 (1 ÷ Dim, 0, 0, 0)이다(셰이더가 Dim을 쓰지 않는다 — 범위는 `GetDimensions`).
+    - `AddTranslucencyLightingVolumeFilterPasses(graph, cache, shaders, opened, volume, dim)` → 새 볼륨 넷(`TranslucencyLightingVolumeTextures`)을 돌려주고 RendererGpu가 출력 볼륨을 바꾼다. dispatch 도우미는 root 상수 타입을 받는 template이다(표본 대조·필터 CS). 필터 CS는 `OpenTranslucencyLightingVolume`이 함께 연다(`IsOpen`에 더함).
+    - history 조건은 `TranslucencyLightingVolumeUpdatesHistory(settings)`(지금은 `blur` — TLV5가 temporal을 더한다)다.
+    - **시험 바꿈.** GPU self-test는 Dim 8·5 전 voxel readback 대신 알려진 값 4³ 볼륨(cascade마다 다른 선형 half 값)에 필터를 걸고 기존 표본 대조 CS 여섯 표본을 CPU 필터 texel(half로 다시 올림)의 CPU trilinear와 비교한다(UV·SH도 그대로 본다 — 가장자리 clamp는 4³라 모든 표본이 걸친다). Dim이 group 4의 배수가 아닌 경우는 장면 IM이 아니라 clear 시험과 같은 `GetDimensions` 판정이다. 단위: 고른·선형 내부 그대로, 경계 clamp(0.25·2.75), 모든 voxel이 [¼, ½, ¼]³ clamp 합과 같음, 한 voxel 1 볼륨의 1/8·1/16·1/32·1/64·밖 0, 꼭짓점 voxel 27/64, 크기 틀림·볼륨 밖 0, 설정 기본 켬·history 조건.
+    - 장면 IM: CPU 주입 참조를 [¼, ½, ¼]³ clamp 커널로 모아 비교한다(`TranslucencyVolumeInjectPost` — ambient 더하기 자리는 TLV4b가 쓴다). pass 순서 판정은 반사 합성 앞의 `Renderer.TranslucencyLightingVolume*` pass를 모두 건너뛴다.
 - **TLV4b — ambient cubemap.**
   - **렌더 설정(`render::PostSettings`).** `PostAmbientCubemap { RenderTextureRef cubemap; float tintMulScale[3]; }` 배열 `ambientCubemaps[PostSettings::MaxAmbientCubemaps]`(4)와 `ambientCubemapCount`(UE `FFinalPostProcessSettings::ContributingCubemaps` — 섞기가 끝난 목록, 알파는 셰이더가 쓰지 않아 뺀다). 이름 있는 차이: UE 목록은 길이 제한이 없다 — Rocks는 고정 4(`PostSettings`가 값 타입이다). 빈 ref 항목은 건너뛴다(UE는 빈 cubemap을 목록에 넣지 않는다 — `SceneView.cpp:1892`).
   - **섞기 도우미(RenderData — `UpdatePostAmbientCubemap(PostSettings&, RenderTextureRef, const float (&tintMulScale)[3], float weight) → bool`, UE `UpdateEntry`).** weight가 NaN·0 이하면 그대로(참), 1 초과면 1(UE `OverridePostProcessSettings`가 자른 값을 넘긴다 — Rocks World 섞기와 같은 규칙). 앞에서부터 같은 cubemap이면 lerp(기존, 새, w), 아니면 × (1 − w), 그 뒤 거의 검정(UE `IsAlmostBlack` — 세 성분 모두 제곱 < 10⁻⁵)이면 빼고 순서를 유지한다. 같은 cubemap이 없었으면 새 값 × w가 거의 검정이 아닐 때 끝에 더한다 — 자리가 없으면 더하지 않고 거짓(호출자가 알린다). 빈 ref는 거짓.
@@ -202,6 +208,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 569 | 2026-12-21 | TLV4a 구현 결정(52.9절 TLV4a 끝): root 상수 (1 ÷ Dim, 0, 0, 0), dispatch 도우미 상수 타입 일반화, 반환 새 볼륨, history 조건 함수, self-test는 알려진 값 4³ 볼륨 표본 대조(전 voxel readback 대신), 장면 IM 필터 커널 비교·pass 순서 앞부분 이름. |
 | 568 | 2026-12-21 | TLV4를 TLV4a(공간 blur)·TLV4b(ambient cubemap)로 나눔(52.3절). TLV4 구현 규칙(52.9절): 순서, blur CVar·필터 CS(8 trilinear 표본)·history 갱신 조건(Blur ∨ Temporal — 개정 560 의존 닫음), 렌더 설정 ambient cubemap 목록(고정 4 — 이름 있는 차이)·섞기 도우미(UE UpdateEntry), World 설정은 PP6(이름 있는 의존), Deferred 합성 pass(UE 비 Substrate MainPS — 노출 전 배율 없음은 UE 동작), TLV 주입(여섯 face 평균 — 이름 있는 차이), CPU 참조·시험. |
 | 567 | 2026-12-21 | TLV3b 리뷰 반영(52.8절 끝): 셰이더 그림자 항 호출 자리 하나·batch 광원 함수 분기, fade 거리 ≤ 0 규칙, GLES uniform 116/128, self-test 광원 함수 ramp(directional P′)·HV AVSM 기록(면 여섯), 단위 시험 단 항목·그림자 spot. 셰이더 타입 상수 slot 누락(batch550 쿡 실패) `1fc38592b`. |
 | 566 | 2026-12-21 | TLV3b 구현 결정(52.8절 끝): 선택 uint bit 16 batch 표지, directional 갈래 순서, CPU 표본 콜백, 셰이더 define, self-test 변형 둘·장면 IM 위 한계 판정. TLV3a batch549 d3d12 통과(52.0). |

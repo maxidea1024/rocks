@@ -707,6 +707,13 @@ constinit CVar<int32> TranslucencyLightingVolumeInjectDirectionalLightCsmVar =
               "r.TranslucencyLightingVolume.InjectDirectionalLightCSM).")
         .Range(0, 1);
 
+// 공간 blur(Renderer 52.9절 TLV4a — UE TranslucentLighting.cpp:101–108)다.
+constinit CVar<int32> TranslucencyLightingVolumeBlurVar =
+    cvar::Var("render.translucency_lighting_volume.blur", 1)
+        .Help("Blurs the translucency lighting volumes after injection (UE "
+              "r.TranslucencyLightingVolume.Blur).")
+        .Range(0, 1);
+
 // 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
 // 46–80)이다.
 constinit CVar<int32> VolumetricCloudVar =
@@ -1820,6 +1827,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TranslucencyLightingVolumeBatchVar,
         renderer_settings_detail::TranslucencyLightingVolumeAccurateRectLightsVar,
         renderer_settings_detail::TranslucencyLightingVolumeInjectDirectionalLightCsmVar,
+        renderer_settings_detail::TranslucencyLightingVolumeBlurVar,
         renderer_settings_detail::VolumetricCloudVar,
         renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
@@ -2147,6 +2155,7 @@ TranslucencyLightingVolumeSettings TranslucencyLightingVolumeSettingsFromCVars()
     settings.accurateRectLights = TranslucencyLightingVolumeAccurateRectLightsVar.Get() != 0;
     settings.injectDirectionalLightCsm =
         TranslucencyLightingVolumeInjectDirectionalLightCsmVar.Get() != 0;
+    settings.blur = TranslucencyLightingVolumeBlurVar.Get() != 0;
     return settings;
 }
 

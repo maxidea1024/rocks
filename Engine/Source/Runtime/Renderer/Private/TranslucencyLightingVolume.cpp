@@ -188,6 +188,11 @@ void FillTranslucencyLightingVolumeConstants(const RenderView& view,
         shader::ShaderFloat4{math::Max(0.0f, settings.positionOffsetRadius), 0.0f, 0.0f, 0.0f};
 }
 
+bool TranslucencyLightingVolumeUpdatesHistory(
+    const TranslucencyLightingVolumeSettings& settings) noexcept {
+    return settings.blur;
+}
+
 void UpdateTranslucencyLightingVolumeHistory(const TranslucencyLightingVolumeBounds& bounds,
                                              int32 dim,
                                              TranslucencyLightingVolumeHistory& history) noexcept {
@@ -1003,6 +1008,62 @@ TranslucencyVolumeInjectSample TranslucencyLightingVolumeInjectVoxel(
     }
 
     return sample;
+}
+
+Vec4d TranslucencyVolumeSpatialFilterVoxel(Span<const Vec4d> values, int32 dim,
+                                           const IntVec3& coord) noexcept {
+    if (dim <= 0 || values.Size() != static_cast<usize>(dim) * dim * dim || coord.x < 0 ||
+        coord.y < 0 || coord.z < 0 || coord.x >= dim || coord.y >= dim || coord.z >= dim) {
+        return Vec4d(0.0, 0.0, 0.0, 0.0);
+    }
+
+    const double size = static_cast<double>(dim);
+    const auto texel = [&](int32 x, int32 y, int32 z) noexcept {
+        const auto clamp = [dim](int32 value) noexcept {
+            return value < 0 ? 0 : (value >= dim ? dim - 1 : value);
+        };
+        return values[static_cast<usize>(clamp(x)) +
+                      static_cast<usize>(dim) *
+                          (static_cast<usize>(clamp(y)) +
+                           static_cast<usize>(dim) * static_cast<usize>(clamp(z)))];
+    };
+    // UE Texture3DSample(bilinear clamp): texel 공간 위치 uv × Dim − 0.5의 trilinear다.
+    const auto sample = [&](const Vec3d& uv) noexcept {
+        const Vec3d position = uv * size - Vec3d(0.5, 0.5, 0.5);
+        const Vec3d base(platform::PlatformMath::Floor(position.x),
+                         platform::PlatformMath::Floor(position.y),
+                         platform::PlatformMath::Floor(position.z));
+        const Vec3d f = position - base;
+        const int32 x = static_cast<int32>(base.x);
+        const int32 y = static_cast<int32>(base.y);
+        const int32 z = static_cast<int32>(base.z);
+        Vec4d sum(0.0, 0.0, 0.0, 0.0);
+        for (int32 corner = 0; corner < 8; ++corner) {
+            const int32 dx = corner & 1;
+            const int32 dy = (corner >> 1) & 1;
+            const int32 dz = (corner >> 2) & 1;
+            const double weight = (dx != 0 ? f.x : 1.0 - f.x) * (dy != 0 ? f.y : 1.0 - f.y) *
+                                  (dz != 0 ? f.z : 1.0 - f.z);
+            sum = sum + texel(x + dx, y + dy, z + dz) * weight;
+        }
+
+        return sum;
+    };
+
+    const Vec3d uv = (Vec3d(static_cast<double>(coord.x), static_cast<double>(coord.y),
+                            static_cast<double>(coord.z)) +
+                      Vec3d(0.5, 0.5, 0.5)) /
+                     size;
+    const double half = 0.5 / size;
+    // UE 표본 순서다((1,1,1)·(−1,1,1)·(1,−1,1)·(−1,−1,1)·(1,1,−1)·…).
+    Vec4d total(0.0, 0.0, 0.0, 0.0);
+    for (int32 tap = 0; tap < 8; ++tap) {
+        const Vec3d offset((tap & 1) != 0 ? -half : half, (tap & 2) != 0 ? -half : half,
+                           (tap & 4) != 0 ? -half : half);
+        total = total + sample(uv + offset);
+    }
+
+    return total / 8.0;
 }
 
 } // namespace rocks::render

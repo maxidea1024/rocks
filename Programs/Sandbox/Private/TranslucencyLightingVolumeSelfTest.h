@@ -20,6 +20,7 @@ namespace sandbox {
 // (Renderer/TranslucencyLightingVolume.h)와 대조한다.
 // - 알려진 값 볼륨(Sampled 4³ 넷 — cascade마다 다른 선형 값): UV·lerp = CPU, 표본 = CPU trilinear
 //   (clamp), NonDirectional·Directional = GPU 표본 값의 CPU SH 식.
+// - 같은 볼륨에 공간 blur(52.9절 TLV4a)를 건 볼륨: 표본 = CPU 필터 참조 texel의 CPU trilinear.
 // - clear pass 뒤 볼륨(Dim 8·5 — group 4의 배수·아님)과 검정 1³: 표본·조명 모두 0.
 // - 광원 주입(TLV2 — Dim 8, directional·point 둘·spot·rect·볼륨 밖 광원): lerp가 정확히 1인 inner
 //   voxel 중심과 0인 outer voxel 중심의 ambient·directional = CPU 주입 참조, batch 켬·끔(정확한
@@ -76,12 +77,21 @@ MakeTranslucencyVolumeVoxelProbes(const rocks::render::TranslucencyLightingVolum
 // InjectVoxel의 합 — 허용 오차는 dispatch 기여 절대값 합의 상대값)와 같지 않은 표본 수다. 처음 몇
 // 개는 label과 함께 찍는다. upperBound면 ambient 넷 칸이 CPU 값 + 여유 이하인가만 본다(그림자
 // 광원을 atlas 없이 대조 — 그림자·단 masking은 줄이기만 한다, 52.7절).
+//
+// 주입 뒤 처리(52.9절 TLV4)는 post로 준다: ambientAdd는 모든 voxel ambient rgb에 더한 값(ambient
+// cubemap 평균 색 합 — TLV4b), filterDim > 0이면 공간 blur 뒤 값(UE 여덟 trilinear 표본 = 축마다
+// [¼, ½, ¼] clamp 커널 — TLV4a, Dim)이다.
+struct TranslucencyVolumeInjectPost {
+    rocks::Vec3d ambientAdd;
+    rocks::int32 filterDim = 0;
+};
+
 rocks::uint32 CountTranslucencyVolumeInjectMismatches(
     rocks::Span<const float> results, rocks::Span<const TranslucencyVolumeVoxelProbe> voxels,
     rocks::Span<const rocks::shader::ShaderFloat4> lightData,
     const rocks::render::TranslucencyLightingVolumeInjection& injection,
     const rocks::render::TranslucencyLightingVolumeConstants& space,
     const rocks::render::TranslucencyVolumeInjectOptions& options, bool upperBound,
-    const char* label) noexcept;
+    const char* label, const TranslucencyVolumeInjectPost& post = {}) noexcept;
 
 } // namespace sandbox

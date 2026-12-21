@@ -1565,6 +1565,28 @@ struct alignas(16) TranslucencyLightingVolumeInjectConstants {
     shader::ShaderUint4 injectControl;
 };
 
+// 반투명 조명 볼륨 공간 필터 CS의 자원이다(Renderer 52.9절 TLV4a — 엔진 타입
+// TranslucencyLightingVolumeFilterCompute, UE FFilterTranslucentVolumeCS USE_SPATIAL_FILTER): 앞
+// ambient·directional(bilinear clamp 표본)과 새로 쓰는 ambient·directional(RGBA16Float 3D)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeFilter")
+struct alignas(16) TranslucencyLightingVolumeFilterParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<>> filterAmbient;
+    GraphTextureParameter<shader::ShaderTexture3D<>> filterDirectional;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        ambientTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        directionalTarget;
+};
+
+// 필터 CS의 dispatch별 상수다(16 byte — 셰이더는 TranslucencyLightingVolumeFilterRoot.<멤버>).
+// filterControl = (1 ÷ Dim, 0, 0, 0)이다(UE TexelSize).
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeFilterRoot", RootConstants)
+struct alignas(16) TranslucencyLightingVolumeFilterConstants {
+    shader::ShaderFloat4 filterControl;
+};
+
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입
 // VolumetricCloudComposeMsaaPixel). HLSL 이름은 1표본 판과 같고 장면 깊이만 MSAA다(표본 번호로
 // Load).

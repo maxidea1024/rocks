@@ -10106,13 +10106,21 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
                 volumeOptions.viewForward =
                     renderer.Views()[0].view.viewToTranslatedWorld.TransformVector(
                         Vec3d(0.0, 0.0, 1.0));
+                // 공간 blur(52.9절 TLV4a)가 켜졌으면 CPU 주입 값에 같은 커널을 건다.
+                TranslucencyVolumeInjectPost volumePost;
+                volumePost.filterDim = renderer.GetTranslucencyLightingVolumeSettings().blur
+                                           ? renderer.GetTranslucencyLightingVolumeSettings().dim
+                                           : 0;
                 const uint32 mismatches =
                     read ? CountTranslucencyVolumeInjectMismatches(
                                volumeResults.View(), volumeVoxels.View(), volumeLightData.View(),
-                               volumeInjection, volumeSpace, volumeOptions, shadowed, "scene IM")
+                               volumeInjection, volumeSpace, volumeOptions, shadowed, "scene IM",
+                               volumePost)
                          : 1u;
-                printf("    scene IM translucency lighting volume: %zu dispatches, shadowed %s\n",
-                       volumeInjection.dispatches.Size(), shadowed ? "yes" : "no");
+                printf("    scene IM translucency lighting volume: %zu dispatches, shadowed %s, "
+                       "blur %s\n",
+                       volumeInjection.dispatches.Size(), shadowed ? "yes" : "no",
+                       volumePost.filterDim > 0 ? "yes" : "no");
                 Check(!volumeInjection.dispatches.IsEmpty() && mismatches == 0,
                       "scene IM translucency lighting volume voxels equal the CPU injection of "
                       "the renderer lights (an upper bound for shadowed lights)");
@@ -12471,8 +12479,8 @@ constexpr uint32 BurleyBufferExportCount = 3;
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
 constexpr const char* DeferredLightingPassLabel = "Renderer.DeferredLighting";
-constexpr const char* TranslucencyVolumeInjectPassLabel =
-    "Renderer.TranslucencyLightingVolumeInject";
+// 반투명 조명 볼륨 pass 이름 앞부분이다(주입 52.6절 TLV2·blur 52.9절 TLV4a).
+constexpr const char* TranslucencyVolumePassPrefix = "Renderer.TranslucencyLightingVolume";
 // 반사 합성 pass(34.2절 RS10a — 조명 pass 바로 뒤)다.
 constexpr const char* ReflectionEnvironmentPassLabel = "Renderer.ReflectionEnvironment";
 constexpr const char* SubsurfaceRecombinePassLabel = "Renderer.SubsurfaceRecombine";
@@ -12699,13 +12707,14 @@ void ReadRecombinePassOrder(const render::RenderGraph& graph,
                 --previous;
             }
 
-            // 반사 합성과 조명 사이에는 반투명 조명 볼륨 주입(52.6절 TLV2 — 직접광 바로 뒤)만 있다.
+            // 반사 합성과 조명 사이에는 반투명 조명 볼륨 주입·blur(52.6절 TLV2·52.9절 TLV4a —
+            // 직접광 바로 뒤)만 있다.
             uint32 lit =
                 previous > 1 && graph.PassName(render::GraphPass{previous - 1}) == reflection
                     ? previous - 1
                     : 0;
-            while (lit > 0 && graph.PassName(render::GraphPass{lit - 1}) ==
-                                  StringView(TranslucencyVolumeInjectPassLabel)) {
+            while (lit > 0 && graph.PassName(render::GraphPass{lit - 1})
+                                  .StartsWith(StringView(TranslucencyVolumePassPrefix))) {
                 --lit;
             }
 

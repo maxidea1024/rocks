@@ -24,6 +24,8 @@ TraceScopeName TranslucencyLightingVolumeClearPassName("Renderer.TranslucencyLig
 TraceScopeName TranslucencyLightingVolumeProbePassName("Renderer.TranslucencyLightingVolumeProbe");
 TraceScopeName
     TranslucencyLightingVolumeInjectPassName("Renderer.TranslucencyLightingVolumeInject");
+TraceScopeName
+    TranslucencyLightingVolumeFilterPassName("Renderer.TranslucencyLightingVolumeFilter");
 
 // clear CS의 이름 표다(쓰기 텍스처 slot 0–3 — 원문 선언).
 graphics::PipelineBindingNames TranslucencyLightingVolumeClearBindingNames() noexcept {
@@ -56,31 +58,38 @@ graphics::PipelineBindingNames TranslucencyLightingVolumeInjectBindingNames() no
     return names;
 }
 
-// pass 람다가 값으로 잡는 기록이다(root 상수는 표본 대조 CS만 — clear는 없다).
-template <typename Parameters>
+// 필터 CS의 이름 표다(쓰기 텍스처 slot 0·1 새 ambient·directional).
+graphics::PipelineBindingNames TranslucencyLightingVolumeFilterBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.writableTextures[0] = "ambientTarget";
+    names.writableTextures[1] = "directionalTarget";
+    return names;
+}
+
+// pass 람다가 값으로 잡는 기록이다(root 상수는 표본 대조·필터 CS — clear는 없다).
+template <typename Parameters, typename Constants>
 struct TranslucencyLightingVolumeRecord {
     const ShaderResourceMap* resourceMap = nullptr;
     const Parameters* parameters = nullptr;
     graphics::PipelineHandle pipeline;
-    TranslucencyLightingVolumeProbeConstants constants{};
+    Constants constants{};
     bool rootConstants = false;
     ComputeGroupCount groups;
     const char* what = "";
     uint32* failures = nullptr;
 };
 
-template <typename Parameters>
+template <typename Parameters, typename Constants = TranslucencyLightingVolumeProbeConstants>
 Result<void> AddTranslucencyLightingVolumeDispatch(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, uint32 entry,
     const ShaderResourceMap& resourceMap, const graphics::PipelineBindingNames& names,
-    const Parameters* parameters, const TranslucencyLightingVolumeProbeConstants* constants,
-    ComputeGroupCount groups, TraceScopeName& name, const char* what) noexcept {
+    const Parameters* parameters, const Constants* constants, ComputeGroupCount groups,
+    TraceScopeName& name, const char* what) noexcept {
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = entry;
     request.state.drawConstantBytes =
-        constants != nullptr ? static_cast<uint32>(sizeof(TranslucencyLightingVolumeProbeConstants))
-                             : 0;
+        constants != nullptr ? static_cast<uint32>(sizeof(Constants)) : 0;
     request.state.bindings = names;
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
@@ -104,7 +113,7 @@ Result<void> AddTranslucencyLightingVolumeDispatch(
         return collected;
     }
 
-    TranslucencyLightingVolumeRecord<Parameters> record;
+    TranslucencyLightingVolumeRecord<Parameters, Constants> record;
     record.resourceMap = &resourceMap;
     record.parameters = parameters;
     record.pipeline = pipeline.Value();
@@ -214,6 +223,14 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
             TranslucencyLightingVolumeInjectComputeType,
             shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
             TranslucencyLightingVolumeInjectBindingNames(), opened.injectEntry, opened.injectMap);
+        !built) {
+        return built;
+    }
+
+    if (auto built = build(
+            TranslucencyLightingVolumeFilterComputeType,
+            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeFilterParameters>(),
+            TranslucencyLightingVolumeFilterBindingNames(), opened.filterEntry, opened.filterMap);
         !built) {
         return built;
     }
@@ -574,6 +591,72 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
     }
 
     return ResultType::Success(current);
+}
+
+Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeFilterPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const TranslucencyLightingVolumeShaders& opened,
+    const TranslucencyLightingVolumeTextures& volume, int32 dim) noexcept {
+    using ResultType = Result<TranslucencyLightingVolumeTextures>;
+    if (!opened.IsOpen() || dim < TranslucencyLightingVolumeMinDim ||
+        dim > TranslucencyLightingVolumeMaxDim) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture3D;
+    desc.width = static_cast<uint32>(dim);
+    desc.height = static_cast<uint32>(dim);
+    desc.depth = static_cast<uint32>(dim);
+    desc.format = TranslucencyLightingVolumeFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    const uint32 groups =
+        (static_cast<uint32>(dim) + TranslucencyLightingVolumeFilterGroupSize - 1) /
+        TranslucencyLightingVolumeFilterGroupSize;
+    const SamplerOverride sampler = SamplerOverride::Of(TranslucencyLightingVolumeSampler());
+    TranslucencyLightingVolumeFilterConstants constants{};
+    constants.filterControl =
+        shader::ShaderFloat4{1.0f / static_cast<float>(dim), 0.0f, 0.0f, 0.0f};
+    TranslucencyLightingVolumeTextures filtered = volume;
+    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        auto* parameters = graph.AllocateParameters<TranslucencyLightingVolumeFilterParameters>();
+        if (parameters == nullptr) {
+            return ResultType::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto ambient = graph.CreateTexture(desc, "TranslucentVolumeAmbient");
+        auto directional = graph.CreateTexture(desc, "TranslucentVolumeDirectional");
+        if (!ambient || !directional) {
+            return ResultType::Failure(!ambient ? ambient.Error() : directional.Error());
+        }
+
+        auto ambientWrite = TranslucencyLightingVolumeWriteView(graph, ambient.Value());
+        auto directionalWrite = TranslucencyLightingVolumeWriteView(graph, directional.Value());
+        if (!ambientWrite || !directionalWrite) {
+            return ResultType::Failure(!ambientWrite ? ambientWrite.Error()
+                                                     : directionalWrite.Error());
+        }
+
+        parameters->filterAmbient.texture = volume.ambient[cascade];
+        parameters->filterAmbient.sampler = sampler;
+        parameters->filterDirectional.texture = volume.directional[cascade];
+        parameters->filterDirectional.sampler = sampler;
+        parameters->ambientTarget.view = ambientWrite.Value();
+        parameters->directionalTarget.view = directionalWrite.Value();
+        if (auto added = AddTranslucencyLightingVolumeDispatch(
+                graph, cache, shaders, opened.filterEntry, *opened.filterMap,
+                TranslucencyLightingVolumeFilterBindingNames(), parameters, &constants,
+                ComputeGroupCount{groups, groups, groups}, TranslucencyLightingVolumeFilterPassName,
+                "filter");
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+
+        filtered.ambient[cascade] = ambient.Value();
+        filtered.directional[cascade] = directional.Value();
+    }
+
+    return ResultType::Success(filtered);
 }
 
 } // namespace rocks::render
