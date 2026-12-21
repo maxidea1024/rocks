@@ -4727,6 +4727,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     lastFrameEditorComposites_ = 0;
     lastFrameDebugComposites_ = 0;
+    lastFrameSelectionOutlines_ = 0;
     lastFrameVolumetricFogHistoryViews_ = 0;
     lastFrameLightShaftHistories_ = 0;
     lastFrameShadowCacheModes_.Clear();
@@ -12040,6 +12041,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return added;
                 }
 
+                ++lastFrameSelectionOutlines_;
                 // 뒤 편집·디버그 요소 합성은 원래 대상에 쓴다.
                 post.swapChain = outlineInputs.swapChain;
                 post.outputTexture = outlineInputs.outputTexture;

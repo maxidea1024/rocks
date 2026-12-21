@@ -852,6 +852,12 @@ public:
         return lastFrameDebugComposites_;
     }
 
+    // 마지막 AddScenePasses의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 선택이 있는 에디터 view마다
+    // 하나, 시험·진단).
+    uint32 LastFrameSelectionOutlinePasses() const noexcept {
+        return lastFrameSelectionOutlines_;
+    }
+
     // 마지막 AddScenePasses에서 이어 쓴 광선 축 TAA history 수다(40.5h절 LS1c — 가림·bloom 광원마다
     // 하나, 시험·진단).
     uint32 LastFrameLightShaftHistories() const noexcept {
@@ -2232,6 +2238,8 @@ private:
     // 마지막 장면 기록의 PC9a·PC9b 합성 pass 수다(39.5b절 RS13b — 시험용).
     uint32 lastFrameEditorComposites_ = 0;
     uint32 lastFrameDebugComposites_ = 0;
+    // 마지막 장면 기록의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 시험용).
+    uint32 lastFrameSelectionOutlines_ = 0;
     uint32 lastFrameVolumetricFogHistoryViews_ = 0;
     uint32 lastFrameLightShaftHistories_ = 0;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.

@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy, 개정 513 — 모든 길 결과·결과 텍스처 상한)
+## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy, 개정 513 — 모든 길 결과·결과 텍스처 상한, 개정 519 — SP-RN2c4 GPU self-test)
 
 Strata 레벨 viewport의 클릭 선택·사각형 선택·선택 외곽선(Strata 42장 42.4절 계약 — SP-RN2a·SP-RN2b)을 렌더러에 들인다. UE 5.8의 hit proxy pass와 `PostProcessSelectionOutline`을 따른다. 클릭 결과가 다음 프레임에 오는 것(UE는 동기 렌더)만 다르다.
 
@@ -165,7 +165,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 - RendererTests(`EditorPickingTests`·`GpuSceneTests`): 요청 자르기(점 가장자리·사각형 뒤집힘·빈 사각형·출력 0), 거부 판정(에디터 아님·밖·없는 view), 결과 텍스처 높이·용량, `EncodeEditorPickResult` → `DecodeEditorPickResult` 왕복(64 bit 요청·점·거부), 망가진 blob CorruptData, 선택 코드 식(선택·하위 선택·예약값), 하위 선택 기본색, ValidateViewDesc 새 칸·강조 자르기·직교 반투명, 편집 묶음(마스크는 머티리얼·불투명은 엔진, 반투명 허용, 선택 묶음 pass·cull), 편집 view 상수, 선택 flag가 GPU Scene 비트로.
 - RenderBase 시험: tag readback 통지 `value`, 요청 직후 Retire해도 결과가 온다.
 - WorldIntegration 시험(`RenderSceneEditorSelectionTests`): 추가 플래그, 플래그 갱신·재전송·변화 없음, 숨김·다시 보임에 이어짐, FindComponent(받아들임 전·뒤, 다른 generation, 지운 뒤), 지운 컴포넌트 항목 정리.
-- Sandbox GPU self-test(형식 넷): 두 Cube가 겹친 장면 — 점 picking(가운데 id·영역 지도·깊이 cm), 사각형 picking(둘 다·하나만·빈 곳), 마스크 머티리얼 구멍 픽셀은 뒤 물체, 반투명 허용 끔, 거부 요청, 에디터 view 아님 → hit proxy·선택 pass 없음, 외곽선 테두리 픽셀 = 선택색, 가려진 테두리 무늬, 하위 선택색, 선택 없음 → pass 없음.
+- Sandbox GPU self-test(형식 넷 — 장면 PK, 49.8절 9): 두 Cube가 겹친 장면 — 점 picking(가운데 id·영역 지도·깊이 cm), 사각형 picking(둘 다·하나만·빈 곳), 마스크 머티리얼 구멍 픽셀은 뒤 물체, 반투명 허용 끔, 거부 요청, 에디터 view 아님 → hit proxy·선택 pass 없음, 외곽선 테두리 픽셀 = 선택색, 가려진 테두리 무늬, 하위 선택색, 선택 없음 → pass 없음.
 
 ### 49.7 UE와 다른 점·후속
 
@@ -187,11 +187,18 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 6. **WorldIntegration.** `BuildVisualizerElements`가 visualizer 칸 index + 1을 그 칸 요소들의 `hitProxy`로 단다(화살표 삼각형·frustum·shape 선·billboard sprite 모두 — 그 칸의 컴포넌트). 칸 수가 상한을 넘으면 넘는 칸은 0(Warning 한 번). packet마다 (프레임 번호, 칸 → 컴포넌트 handle 표)를 고리 8칸에 남긴다(editor pick 요청이 실린 packet만). 찾기 API: `Optional<ObjectHandle> FindVisualizerComponent(uint64 frame, uint32 element) const` — 고리에 그 프레임이 없거나(늦은 결과) 칸이 비었으면 없음. handle이 지워진 컴포넌트면 호출자의 `World` 조회가 거른다(handle generation). 선택 외곽선(49.5절)은 인스턴스만이다 — 요소 선택 강조는 UE처럼 그 컴포넌트가 선택 색으로 다시 그린다(Strata가 `ShapeColor` 대신 선택색을 싣는 일 — 후속).
 7. **시험.** RenderData: 형식 2 왕복(점 — 인스턴스·요소 섞임, 사각형 — 요소 집합, frame 64 bit), 형식 1 blob CorruptData, 요소 generation 항목 해석. Renderer: 요소 id 범위 밖 Warning·제외, 요소 id 최대 계산, hit proxy 요소 묶음(0 제외, 그룹별). WorldIntegration: visualizer id 부여(칸 + 1·상한), 고리(8칸 넘으면 가장 오래된 것 버림·없는 프레임 없음·빈 칸 없음). Sandbox GPU self-test(형식 넷): 두 Cube 장면에 wire 상자(선)·sprite 하나 — 점 picking이 선 위 픽셀에서 요소 id, Cube 뒤 World 선은 가려짐, Foreground 선은 위, 사각형이 인스턴스 둘과 요소 둘을 모음, sprite masked 구멍은 뒤 물체.
 8. **나눔.** SP-RN2c1 RenderData·결과 형식 2·해석(시험), SP-RN2c2 렌더러 hit proxy 요소 pass·셰이더 permutation·모음 CS 넓히기, SP-RN2c3 WorldIntegration id·고리·찾기 API, SP-RN2c4 GPU self-test. Strata는 c3 API로 ST9c1에 shape·billboard 선택을 잇는다.
+9. **SP-RN2c4 GPU self-test(개정 519 — 49.6절 Sandbox 항목도 여기서 채운다).** Sandbox 머티리얼 장면 시험의 장면 PK다.
+   - **결과 경로.** 렌더 자원 handle 표를 Inline 렌더 lane의 것으로 바꿨다(머티리얼 장면 시험 전체 — Inline이라 시험 스레드가 lane이다). 장면 PK는 그래프 실행 뒤 `RendererGpu::PostEditorPickReadbacks`를 부르고 lane `Drain`·`ReadbackReady` 통지(tag `EditorPickReadbackTag`)·`TakeReadback`·`DecodeEditorPickResult`로 결과를 받는다(호스트와 같은 길). 시험 끝에 lane `Shutdown`이 남은 handle 0을 확인한다.
+   - **장면.** 카메라 +X, 256 × 256, 에디터 view 하나와 같은 카메라의 게임 view 하나. 인스턴스 여섯: 가까운 앞 상자(선택 없음, 거리 150 cm — 뒤 상자의 가린 경계가 `DeviceDepthFade` 0.01을 넘게 가려진다), 뒤 상자(선택), 마스크 판(M_Masked — 사분면 0이 구멍), 벽(엔진 기본 머티리얼 — 마스크 판·sprite 뒤), 반투명 판(M_Translucent), 그 뒤 상자(선택 + 하위 선택). 편집 수집 요소: World 선 둘(hit proxy 1 — 하나는 앞 상자 뒤), Foreground 선(hit proxy 2 — 앞 상자 뒤), World sprite(hit proxy 3 — 오른쪽 반 masked, 벽 앞), World 선 하나(hit proxy 0).
+   - **요청(둘째 프레임, 열다섯).** 점 열: 앞 상자 가운데(깊이), 마스크 구멍·불투명 사분면, 반투명 판이 상자를 덮는 곳, 선 A, 가려진 선 B, Foreground 선 C, sprite 불투명 반·masked 반, hit proxy 0 선. 사각형 셋: view 전체, 앞 상자 안(뒤집힌 모서리), 빈 곳. 거부 둘: 게임 view, 출력 밖 점. 점 위치는 첫 프레임 view와 CPU 광선 교차로 고른다(5 × 5가 같은 사분면·같은 덮임).
+   - **대조.** 머리(요청 번호·종류·프레임 = 판정 packet 프레임·상태), 점 지도(요소 둘레 ± 3 px 밖, CPU 참조 3 × 3이 고른 칸은 참조 인스턴스·요소 0), 가운데 칸(위 요청마다 기대 인스턴스·요소, 앞 상자 장면 깊이 = CPU view z ± 1%), 전체 사각형(CPU 참조의 확실한 인스턴스를 모두·참조에 없는 것은 없이·중복 없이, 요소 {1, 2, 3}), 앞 상자 사각형 {앞 상자}·7 × 7, 빈 사각형 없음. run 셋: 선택(반투명 허용), 반투명 허용 끔(반투명 판 칸이 뒤 상자), 선택 없음(결과가 선택 run과 같다).
+   - **외곽선.** 선택 run과 선택 없음 run의 표시(RGBA8 sRGB)를 견준다: 선택 실루엣 경계(가림 없는 CPU 실루엣)에서 3 px 넘게 떨어진 픽셀은 같다, 배경에 닿은 보이는 경계는 선택색·하위 선택색(sRGB ± 2 — 3 × 3 안), 앞 상자에 가린 뒤 상자 경계는 바뀌되 선택색이 아니다(무늬). 외곽선 pass 수 `RendererGpu::LastFrameSelectionOutlinePasses`(시험·진단 — 선택이 있는 에디터 view마다 하나)가 선택 run 1, 선택 없음 run 0이다.
 
 ### 49.9 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 519 | 2026-12-21 | SP-RN2c4 GPU self-test(49.8절 9 — 49.6절 Sandbox 항목 포함): 장면 PK(인스턴스 여섯·편집 요소 넷·요청 열다섯·run 셋), 머티리얼 장면 시험의 handle 표를 Inline 렌더 lane 것으로(결과는 lane readback), `LastFrameSelectionOutlinePasses`. 개정 518은 지형 TNR1b3b2(45장)다. |
 | 514 | 2026-12-20 | 묶음 끝 쿠킹: 셰이더 상수 `point`(HLSL 예약어)를 `clickPoint`로. 같은 개정에 47.5f절 voxel 격자 원문 나누기·48.8절 include 가르기·sampler 둘, 50.6절 D3D11 FSR 거르기, 34.2절 D3D11 지형 PS forward SSR 제외·7.4절 표 밖 자원, sky light capture CS 안개 holdout 제외(GLES uniform 상한). |
 | 513 | 2026-12-20 | 묶음 리뷰 반영: 모든 실패 길에서 요청마다 거부 결과(`FinishFrame`·`PostRejectedEditorPick`·RenderBase `PostReadbackResult`), 결과 텍스처가 장치 2D 상한을 넘으면 거부(49.4절). |
 | 512 | 2026-12-20 | SP-RN2c 편집 요소 hit proxy(49.8절 — Strata ST9c1 요청: TriggerBox·Volume wire·화살표·billboard 고르기): 단순 요소 `hitProxy` id, 요소 색 bit 31, `SIMPLE_ELEMENT_HIT_PROXY` permutation, 모음 CS 가상 행, 결과 형식 2(packet 프레임·elements), WorldIntegration visualizer id·고리·`FindVisualizerComponent` |
