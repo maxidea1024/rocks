@@ -1254,7 +1254,8 @@ Result<TranslucencyVolumeMarkVoxelLists> AddTranslucencyVolumeMarkGatherPasses(
     for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
         graphics::BufferDesc listDesc;
         listDesc.size = (1u + voxelCount) * sizeof(uint32);
-        listDesc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite;
+        listDesc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite |
+                         graphics::BufferUsage::Raw;
         auto list = graph.CreateBuffer(listDesc, "TranslucencyLightVolume.VoxelList");
         if (!list) {
             return ResultType::Failure(list.Error());
