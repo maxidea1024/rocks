@@ -1572,6 +1572,9 @@ struct alignas(16) TranslucencyLightingVolumeInjectParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         directionalTarget;
+    // 표지된 voxel 목록(52.11절 TLV5b3 — 퍼뮤테이션 TRANSLUCENCY_VOLUME_INDIRECT_VOXELS만 읽는다:
+    // 원소 0 개수, 1부터 x | y << 10 | z << 20)이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> translucencyVolumeMarkedVoxels;
 };
 
 // 주입 CS의 dispatch별 상수다(16 byte — 셰이더는 TranslucencyLightingVolumeInjectRoot.<멤버>).
@@ -1594,6 +1597,8 @@ struct alignas(16) TranslucencyLightingVolumeFilterParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         directionalTarget;
+    // voxel 표지(52.11절 TLV5b3 — 퍼뮤테이션 TRANSLUCENCY_VOLUME_MARK_TEXTURE만 읽는다)다.
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> filterMarks;
 };
 
 // 반투명 조명 볼륨 ambient cubemap 주입 CS의 자원이다(Renderer 52.9절 TLV4b — 엔진 타입
@@ -1657,18 +1662,24 @@ struct alignas(16) TranslucencyLightingVolumeTemporalParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         directionalTarget;
+    // 이번·직전 voxel 표지(52.11절 TLV5b3 — 퍼뮤테이션 TRANSLUCENCY_VOLUME_MARK_TEXTURE만 읽는다.
+    // 직전 표지가 없으면 이번 표지가 자리를 채운다 — 읽지 않는다)다.
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> temporalMarks;
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> temporalHistoryMarks;
 };
 
-// temporal CS의 dispatch별 상수다(48 byte — 셰이더는
+// temporal CS의 dispatch별 상수다(64 byte — 셰이더는
 // TranslucencyLightingVolumeTemporalRoot.<멤버>). currentMin = (이번 cascade translated min, 1 ÷
 // Dim), previousMin = (직전 translated min, 0), temporalControl = (직전 voxel 크기, 이번 voxel
 // 크기, history 가중, cascade 번호)다(UE
-// SetReprojectionParameters·HistoryWeight·VolumeCascadeIndex).
+// SetReprojectionParameters·HistoryWeight·VolumeCascadeIndex). temporalMarkControl = (직전 표지
+// 있음 0/1, 0, 0, 0)이다(52.11절 TLV5b3 — UE HasMarkHistory).
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeTemporalRoot", RootConstants)
 struct alignas(16) TranslucencyLightingVolumeTemporalConstants {
     shader::ShaderFloat4 currentMin;
     shader::ShaderFloat4 previousMin;
     shader::ShaderFloat4 temporalControl;
+    shader::ShaderUint4 temporalMarkControl;
 };
 
 // 필터 CS의 dispatch별 상수다(16 byte — 셰이더는 TranslucencyLightingVolumeFilterRoot.<멤버>).
@@ -1676,6 +1687,48 @@ struct alignas(16) TranslucencyLightingVolumeTemporalConstants {
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeFilterRoot", RootConstants)
 struct alignas(16) TranslucencyLightingVolumeFilterConstants {
     shader::ShaderFloat4 filterControl;
+};
+
+// voxel 표지 소비 CS 넷의 자원이다(Renderer 52.11절 TLV5b3 — 원문
+// Lighting/TranslucencyVolumeMarkGather.rsf, UE TranslucentLightingShaders.usf
+// DilateMarkedVoxelsCS·GatherMarkedVoxelsCS·InitIndirectArgsCS). 표지는 R32Uint 3D(0·255),
+// voxel 목록은 raw 버퍼(uint 원소 0 개수, 1부터 x | y << 10 | z << 20 — 할당자·목록을 합친 이름
+// 있는 차이, OpenGL ES에서는 SSBO 원자), 간접 인자는 R32Uint 셋(x·y·z 그룹 수)이다.
+// dilate: 표지 → 새 표지(자기와 대각 여덟에 255).
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeMarkDilate")
+struct alignas(16) TranslucencyVolumeMarkDilateParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> dilateSource;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<uint32, shader::ShaderImageR32ui>>
+        dilateTarget;
+};
+
+// gather: 표지된 voxel마다 목록 원소 0을 원자로 올려 자리를 얻는다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeMarkGather")
+struct alignas(16) TranslucencyVolumeMarkGatherParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> gatherMarks;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> gatherVoxels;
+};
+
+// 간접 인자: 목록 개수(원소 0)에서 64 스레드 그룹 수(감싼 x·y)를 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeMarkIndirectArgs")
+struct alignas(16) TranslucencyVolumeMarkIndirectArgsParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> argsVoxels;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>> argsTarget;
+};
+
+// 표지 밖 복사: 표지 0 voxel에 앞 ambient·directional을 옮긴다(표지 voxel은 indirect 주입이
+// 쓴다 — UE typed UAV load 갈래의 "건드리지 않음"과 같은 결과).
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeMarkCopy")
+struct alignas(16) TranslucencyVolumeMarkCopyParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> copyMarks;
+    GraphTextureParameter<shader::ShaderTexture3D<>> copyAmbient;
+    GraphTextureParameter<shader::ShaderTexture3D<>> copyDirectional;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        ambientTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        directionalTarget;
 };
 
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입

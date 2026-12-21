@@ -554,6 +554,9 @@ TEST(Renderer_TranslucencyLightingVolumeInjectionEntries) {
     // batch 묶음 항목만 batch 표지가 켜진다(52.8절 TLV3b).
     CHECK(EntryBatched(injection, 0) && EntryBatched(injection, 1) && !EntryBatched(injection, 2));
     CHECK(EntryBatched(injection, 3) && EntryBatched(injection, 4) && !EntryBatched(injection, 5));
+    // dispatch batch 표지는 batch 묶음만이다(52.11절 TLV5b3 — 표지 갈래가 나눈다).
+    CHECK(injection.dispatches[0].batched && !injection.dispatches[1].batched &&
+          injection.dispatches[2].batched && !injection.dispatches[3].batched);
 
     // rect를 spot으로 읽으면 rect는 따로다.
     settings.accurateRectLights = false;
@@ -1493,4 +1496,63 @@ TEST(Renderer_TranslucencyLightingVolumeMark) {
     render::TranslucencyVolumeMarkPosition(space, Vec3d(-98.0, 0.0, 0.0), 20, voxels);
     CHECK(voxels.counts[0] == 4 && voxels.counts[1] == 8);
     CHECK(contains(voxels, 0, IntVec3(0, 9, 9)) && !contains(voxels, 0, IntVec3(-1, 9, 9)));
+}
+
+// 표지 소비 CPU 참조(52.11절 TLV5b3): 좌표 묶기(축 10 bit), 감은 간접 그룹 수(64 스레드 — Rocks
+// 감기 65535), dilate(자기와 대각 여덟, 볼륨 밖 버림, 면 이웃은 표지하지 않는다).
+TEST(Renderer_TranslucencyLightingVolumeMarkConsume) {
+    const IntVec3 coords[] = {IntVec3(0, 0, 0), IntVec3(255, 0, 7), IntVec3(1, 2, 3),
+                              IntVec3(1023, 1023, 1023)};
+    for (const IntVec3& coord : coords) {
+        CHECK(render::TranslucencyVolumeMarkUnpackVoxel(
+                  render::TranslucencyVolumeMarkPackVoxel(coord)) == coord);
+    }
+
+    CHECK(render::TranslucencyVolumeMarkPackVoxel(IntVec3(1, 2, 3)) == (1u | 2u << 10 | 3u << 20));
+
+    const auto groupsAre = [](uint32 count, uint32 x, uint32 y) noexcept {
+        const render::ComputeGroupCount groups =
+            render::TranslucencyVolumeMarkDispatchGroups(count);
+        return groups.x == x && groups.y == y && groups.z == 1;
+    };
+    CHECK(groupsAre(0, 0, 1));
+    CHECK(groupsAre(1, 1, 1));
+    CHECK(groupsAre(64, 1, 1));
+    CHECK(groupsAre(65, 2, 1));
+    CHECK(groupsAre(65535u * 64u, 65535, 1));
+    CHECK(groupsAre(65535u * 64u + 1u, 65535, 2));
+
+    constexpr int32 Dim = 4;
+    constexpr usize Count = static_cast<usize>(Dim) * Dim * Dim;
+    const auto index = [](int32 x, int32 y, int32 z) noexcept {
+        return static_cast<usize>(x + Dim * (y + Dim * z));
+    };
+    uint32 marks[Count] = {};
+    uint32 dilated[Count] = {};
+    marks[index(0, 0, 0)] = render::TranslucencyVolumeMarkValue;
+    marks[index(2, 2, 2)] = 1;
+    REQUIRE(render::TranslucencyVolumeMarkDilate(marks, Dim, dilated));
+    // 구석 (0, 0, 0)은 자기와 (1, 1, 1)만 볼륨 안이다.
+    CHECK(dilated[index(0, 0, 0)] == 255 && dilated[index(1, 1, 1)] == 255);
+    // (2, 2, 2)의 대각 여덟은 모두 [0, 4) 안이다.
+    for (int32 dz = -1; dz <= 1; dz += 2) {
+        for (int32 dy = -1; dy <= 1; dy += 2) {
+            for (int32 dx = -1; dx <= 1; dx += 2) {
+                CHECK(dilated[index(2 + dx, 2 + dy, 2 + dz)] == 255);
+            }
+        }
+    }
+
+    CHECK(dilated[index(2, 2, 2)] == 255);
+    // 면 이웃은 표지하지 않는다.
+    CHECK(dilated[index(1, 0, 0)] == 0 && dilated[index(3, 2, 2)] == 0);
+    uint32 total = 0;
+    for (const uint32 value : dilated) {
+        total += value != 0 ? 1u : 0u;
+    }
+
+    // (1, 1, 1)은 두 표지가 함께 덮는다: 2 + 9 − 1이다.
+    CHECK(total == 10);
+    uint32 wrong[Count - 1] = {};
+    CHECK(!render::TranslucencyVolumeMarkDilate(marks, Dim, Span<uint32>(wrong, Count - 1)));
 }

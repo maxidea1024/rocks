@@ -420,10 +420,23 @@ uint32 CountTranslucencyVolumeInjectMismatches(
     constexpr double InjectHalfMinNormal = 6.103515625e-5;
     constexpr uint32 PrintedMismatches = 4;
     uint32 mismatches = 0;
+    const usize markVolume = static_cast<usize>(post.markDim) * static_cast<usize>(post.markDim) *
+                             static_cast<usize>(post.markDim);
+    const bool marked =
+        post.markDim > 0 &&
+        post.marks.Size() == markVolume * render::TranslucencyLightingVolumeCascadeCount;
+    const auto markedAt = [&](uint32 cascade, const IntVec3& coord) noexcept {
+        return !marked ||
+               post.marks[cascade * markVolume +
+                          static_cast<usize>(
+                              coord.x + post.markDim * (coord.y + post.markDim * coord.z))] != 0;
+    };
     for (usize index = 0; index < voxels.Size(); ++index) {
         const TranslucencyVolumeVoxelProbe& voxel = voxels[index];
         double expected[8] = {};
         double magnitude[8] = {};
+        // 표지 갈래의 blur는 표지 0 voxel에 0을 쓴다.
+        const bool zeroed = marked && post.filterDim > 0 && !markedAt(voxel.cascade, voxel.coord);
         double absoluteTolerance = InjectHalfMinNormal;
         for (const render::TranslucencyLightingVolumeInjectDispatch& dispatch :
              injection.dispatches) {
@@ -433,7 +446,7 @@ uint32 CountTranslucencyVolumeInjectMismatches(
         }
 
         // 공간 blur는 이웃 3³(clamp)의 [¼, ½, ¼]³ 가중 합이다(꺼지면 가운데 하나 — 가중 1).
-        const int32 reach = post.filterDim > 0 ? 1 : 0;
+        const int32 reach = zeroed ? -1 : (post.filterDim > 0 ? 1 : 0);
         for (int32 dz = -reach; dz <= reach; ++dz) {
             for (int32 dy = -reach; dy <= reach; ++dy) {
                 for (int32 dx = -reach; dx <= reach; ++dx) {
@@ -453,7 +466,8 @@ uint32 CountTranslucencyVolumeInjectMismatches(
                     const double weight = axisWeight(dx) * axisWeight(dy) * axisWeight(dz);
                     for (const render::TranslucencyLightingVolumeInjectDispatch& dispatch :
                          injection.dispatches) {
-                        if (dispatch.cascade != voxel.cascade) {
+                        if (dispatch.cascade != voxel.cascade ||
+                            (dispatch.batched && !markedAt(voxel.cascade, coord))) {
                             continue;
                         }
 
@@ -475,8 +489,9 @@ uint32 CountTranslucencyVolumeInjectMismatches(
             }
         }
 
-        // ambient cubemap 평균 색은 모든 voxel에 같아 blur 뒤에도 그대로다.
-        for (uint32 channel = 0; channel < 3; ++channel) {
+        // ambient cubemap 평균 색은 모든 voxel에 같아 blur 뒤에도 그대로다(표지 갈래 blur가 비운
+        // voxel 밖).
+        for (uint32 channel = 0; !zeroed && channel < 3; ++channel) {
             const double add = channel == 0
                                    ? post.ambientAdd.x
                                    : (channel == 1 ? post.ambientAdd.y : post.ambientAdd.z);
@@ -859,6 +874,10 @@ struct InjectVariant {
     const char* label = "";
     // 광원 함수·구름·HV 그림자를 켠다(52.8절 TLV3b — InjectFactors).
     bool factors = false;
+    // 알려진 표지로 표지 소비 갈래를 탄다(52.11절 TLV5b3 — FillInjectMarks), blur는 주입 뒤 공간
+    // 필터(표지면 표지 필터 갈래)다.
+    bool marks = false;
+    bool blur = false;
 };
 
 // 그림자 map 밖 그림자 항 변형(52.8절 TLV3b)의 광원과 자원 크기다: directional(광원 0)은 대기 광원
@@ -1199,13 +1218,74 @@ UploadInjectAtlas(render::RenderGraph& graph,
     return texture;
 }
 
-// 그래프 한 번: clear(Dim 8) → 주입 → voxel 중심 표본 → readback → CPU 대조다.
+// 표지 소비(52.11절 TLV5b3)의 주입 변형 표지다: cascade마다 (x + 2y + 3z + cascade) mod 3 = 0인
+// voxel이 255다(셋 중 하나 — batch 항목 범위 안팎에 고루 있다).
+constexpr usize InjectMarkVoxels = static_cast<usize>(InjectDim) * InjectDim * InjectDim;
+
+void FillInjectMarks(
+    uint32 (&marks)[InjectMarkVoxels * render::TranslucencyLightingVolumeCascadeCount]) noexcept {
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        for (int32 z = 0; z < InjectDim; ++z) {
+            for (int32 y = 0; y < InjectDim; ++y) {
+                for (int32 x = 0; x < InjectDim; ++x) {
+                    marks[cascade * InjectMarkVoxels +
+                          static_cast<usize>(x + InjectDim * (y + InjectDim * z))] =
+                        (x + 2 * y + 3 * z + static_cast<int32>(cascade)) % 3 == 0
+                            ? render::TranslucencyVolumeMarkValue
+                            : 0u;
+                }
+            }
+        }
+    }
+}
+
+// 표지(cascade 순서로 Dim³ — Sampled R32Uint 3D 둘)를 올린다. 소비 pass는 표지를 읽기만 한다.
+Result<render::TranslucencyVolumeMarkTextures>
+UploadKnownMarks(render::RenderGraph& graph, Span<const uint32> marks, int32 dim) noexcept {
+    using ResultType = Result<render::TranslucencyVolumeMarkTextures>;
+    const usize voxels = static_cast<usize>(dim) * dim * dim;
+    if (marks.Size() != voxels * render::TranslucencyLightingVolumeCascadeCount) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture3D;
+    desc.width = static_cast<uint32>(dim);
+    desc.height = static_cast<uint32>(dim);
+    desc.depth = static_cast<uint32>(dim);
+    desc.format = render::TranslucencyVolumeMarkFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    render::TranslucencyVolumeMarkTextures textures;
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        auto texture = graph.CreateTexture(desc, "TranslucencyVolumeKnownMarks");
+        if (!texture) {
+            return ResultType::Failure(texture.Error());
+        }
+
+        if (auto uploaded = graph.UploadTexture(
+                texture.Value(), 0,
+                Span<const uint8>(reinterpret_cast<const uint8*>(marks.Data() + cascade * voxels),
+                                  voxels * sizeof(uint32)));
+            !uploaded) {
+            return ResultType::Failure(uploaded.Error());
+        }
+
+        textures.marks[cascade] = texture.Value();
+    }
+
+    return ResultType::Success(textures);
+}
+
+// 그래프 한 번: clear(Dim 8) → 주입 → voxel 중심 표본 → readback → CPU 대조다. marks가 있으면
+// 표지 소비 갈래다(52.11절 TLV5b3 — dilate 없이 그 표지로 목록을 모아 batch 묶음은 표지 voxel만,
+// blur면 표지 필터 갈래까지).
 void ExecuteInject(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
                    const render::TranslucencyLightingVolumeShaders& opened,
                    Span<const shader::ShaderFloat4> lightData,
                    const render::TranslucencyLightingVolumeInjection& injection,
                    const render::TranslucencyVolumeInjectOptions& options,
-                   const InjectFactors& factors, const char* label) noexcept {
+                   const InjectFactors& factors, const char* label, Span<const uint32> marks = {},
+                   bool blur = false) noexcept {
     const render::TranslucencyLightingVolumeConstants space = InjectSpace();
     Array<TranslucencyVolumeProbePoint> probes(allocator);
     Array<TranslucencyVolumeVoxelProbe> voxels(allocator);
@@ -1268,7 +1348,24 @@ void ExecuteInject(graphics::Device& device, Allocator& allocator, render::Shade
               "heterogeneous volume shadow maps are made");
         Result<render::TranslucencyLightingVolumeTextures> injected =
             Result<render::TranslucencyLightingVolumeTextures>::Failure(ErrorCode::InvalidArgument);
-        if (cleared && data && atlas && factorInputs) {
+        render::TranslucencyVolumeMarkVoxelLists lists;
+        bool listed = marks.IsEmpty();
+        if (!marks.IsEmpty()) {
+            auto known = UploadKnownMarks(graph, marks, InjectDim);
+            auto gathered =
+                known ? render::AddTranslucencyVolumeMarkGatherPasses(
+                            graph, cache, set, set, opened, known.Value(), InjectDim, false)
+                      : Result<render::TranslucencyVolumeMarkVoxelLists>::Failure(known.Error());
+            listed = gathered.IsOk();
+            if (listed) {
+                lists = gathered.Value();
+                inputs.markedVoxels = &lists;
+            }
+
+            Check(listed, "the known marks are uploaded and gathered into voxel lists");
+        }
+
+        if (cleared && data && atlas && factorInputs && listed) {
             inputs.lightData = data.Value();
             inputs.shadowAtlas = atlas.Value();
             inputs.bindings = &bindings;
@@ -1280,6 +1377,19 @@ void ExecuteInject(graphics::Device& device, Allocator& allocator, render::Shade
         }
 
         Check(injected.IsOk(), "the injection passes are added");
+        if (injected && blur) {
+            render::TranslucencyLightingVolumeMarkInputs markInputs;
+            for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount;
+                 ++cascade) {
+                markInputs.marks[cascade] = lists.marks[cascade];
+            }
+
+            injected = render::AddTranslucencyLightingVolumeFilterPasses(
+                graph, cache, set, opened, injected.Value(), InjectDim,
+                marks.IsEmpty() ? nullptr : &markInputs);
+            Check(injected.IsOk(), "the injected volume blur passes are added");
+        }
+
         auto handle = injected
                           ? AddTranslucencyVolumeProbeExport(graph, cache, set, opened,
                                                              injected.Value(), space, probes.View())
@@ -1304,8 +1414,13 @@ void ExecuteInject(graphics::Device& device, Allocator& allocator, render::Shade
     }
 
     if (ok) {
-        const uint32 mismatches = CountTranslucencyVolumeInjectMismatches(
-            results.View(), voxels.View(), lightData, injection, space, options, false, label);
+        TranslucencyVolumeInjectPost post;
+        post.filterDim = blur ? InjectDim : 0;
+        post.marks = marks;
+        post.markDim = marks.IsEmpty() ? 0 : InjectDim;
+        const uint32 mismatches =
+            CountTranslucencyVolumeInjectMismatches(results.View(), voxels.View(), lightData,
+                                                    injection, space, options, false, label, post);
         if (mismatches != 0) {
             printf("    %s: %u of %zu voxels differ from the CPU injection\n", label, mismatches,
                    voxels.Size());
@@ -1530,7 +1645,17 @@ void RunInject(graphics::Device& device, Allocator& allocator, render::ShaderSet
     options.atlasDepths = Span<const float>(InjectEmptyAtlas, 1);
     options.atlasSize = 1;
     ApplyInjectFactors(factors, options);
-    ExecuteInject(device, allocator, set, opened, data, injection, options, factors, variant.label);
+    uint32 marks[InjectMarkVoxels * render::TranslucencyLightingVolumeCascadeCount] = {};
+    if (variant.marks) {
+        FillInjectMarks(marks);
+    }
+
+    ExecuteInject(device, allocator, set, opened, data, injection, options, factors, variant.label,
+                  variant.marks ? Span<const uint32>(
+                                      marks, InjectMarkVoxels *
+                                                 render::TranslucencyLightingVolumeCascadeCount)
+                                : Span<const uint32>(),
+                  variant.blur);
 }
 
 // 그림자 주입(52.7절 TLV3a): directional 두 단(직교), spot(원근 2D), point(cube — +Y 면은 배치 안
@@ -1747,7 +1872,11 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
             {false, true, "inject unbatched"},
             {true, false, "inject rect as spot"},
             {true, true, "inject batched with light function, cloud and HV shadows", true},
-            {false, true, "inject unbatched with light function, cloud and HV shadows", true}};
+            {false, true, "inject unbatched with light function, cloud and HV shadows", true},
+            // 표지 소비(52.11절 TLV5b3): batch 묶음은 표지 voxel만 더하고(간접 dispatch + 표지 밖
+            // 복사), blur면 표지 0 voxel은 0이다.
+            {true, true, "inject marked", false, true, false},
+            {true, true, "inject marked and blurred", true, true, true}};
         for (const InjectVariant& variant : variants) {
             RunInject(device, allocator, *set, opened, variant);
         }

@@ -2,7 +2,8 @@
 // TLV2, UE TranslucentLightInjectionShaders.usf InjectBatchMainCS·InjectMainPS, TranslucencyVolumeInjectionCommon.ush).
 // cascade 하나의 voxel마다 주입 항목(광원 데이터 번호 + voxel 범위)의 광원을 두 band SH로 모아 앞 볼륨 값에 더해 새
 // 텍스처에 쓴다(UE !USE_UAV_TYPED_LOAD 갈래 — 범위 밖 voxel은 앞 값을 그대로 옮긴다). UE 광원 PS(범위 안 voxel만
-// 가산 blend)도 이 CS의 항목 하나 dispatch다. C++ 기록은 Renderer/TranslucencyLightingVolumeGpu.h
+// 가산 blend)도 이 CS의 항목 하나 dispatch다. 퍼뮤테이션 TRANSLUCENCY_VOLUME_INDIRECT_VOXELS(52.11절 TLV5b3 — UE
+// INDIRECT_VOXEL_DISPATCH)는 표지된 voxel 목록만 간접 dispatch로 돈다(batch 묶음 — 표지 밖은 앞 복사 CS가 옮겼다). C++ 기록은 Renderer/TranslucencyLightingVolumeGpu.h
 // AddTranslucencyLightingVolumeInjectPasses, CPU 참조는 Renderer/TranslucencyLightingVolume.h
 // TranslucencyLightingVolumeInjectVoxel이다.
 //
@@ -329,6 +330,54 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
     }
 }
 
+// voxel 하나의 항목 합을 앞 값에 더해 쓴다.
+void TranslucencyVolumeInjectVoxel(uint3 coord) {
+    const uint4 control = TranslucencyLightingVolumeInjectRoot.injectControl;
+    const bool accurateRect = (control.w & TranslucencyVolumeInjectFlagAccurateRect) != 0u;
+    const bool directionalCsm = (control.w & TranslucencyVolumeInjectFlagDirectionalCsm) != 0u;
+    float4 ambient = float4(0.0, 0.0, 0.0, 0.0);
+    float4 directional = float4(0.0, 0.0, 0.0, 0.0);
+    [loop] for (uint item = 0u; item < control.z; ++item) {
+        const uint base = (control.y + item) * TranslucencyVolumeInjectEntryUints;
+        const uint3 boundsMin = uint3(translucencyVolumeInjectEntries[base + 1u],
+                                      translucencyVolumeInjectEntries[base + 2u],
+                                      translucencyVolumeInjectEntries[base + 3u]);
+        const uint3 boundsMax = uint3(translucencyVolumeInjectEntries[base + 4u],
+                                      translucencyVolumeInjectEntries[base + 5u],
+                                      translucencyVolumeInjectEntries[base + 6u]);
+        if (all(coord >= boundsMin) && all(coord < boundsMax)) {
+            TranslucencyVolumeInjectLight(translucencyVolumeInjectEntries[base],
+                                          translucencyVolumeInjectEntries[base + 7u], coord, control.x,
+                                          accurateRect, directionalCsm, ambient, directional);
+        }
+    }
+
+    const int4 texel = int4(int3(coord), 0);
+    ambientTarget[coord] = previousAmbient.Load(texel) + ambient;
+    directionalTarget[coord] = previousDirectional.Load(texel) + directional;
+}
+
+#if TRANSLUCENCY_VOLUME_INDIRECT_VOXELS
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+
+// 표지된 voxel 목록 갈래다(52.11절 TLV5b3 — UE INDIRECT_VOXEL_DISPATCH): 감싼 간접 dispatch의 선형 스레드 번호가 목록
+// 번호이고(원소 0 개수, 1부터 x | y << 10 | z << 20), 개수 이상이면 끝낸다.
+static const uint TranslucencyVolumeMarkedVoxelThreads = 64u;
+static const uint TranslucencyVolumeMarkedVoxelBits = 10u;
+static const uint TranslucencyVolumeMarkedVoxelMask = (1u << TranslucencyVolumeMarkedVoxelBits) - 1u;
+
+[numthreads(4, 4, 4)]
+void TranslucencyLightingVolumeInjectCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, TranslucencyVolumeMarkedVoxelThreads);
+    if (index < translucencyVolumeMarkedVoxels.Load(0u)) {
+        const uint packed = translucencyVolumeMarkedVoxels.Load((1u + index) * 4u);
+        const uint3 coord = uint3(packed, packed >> TranslucencyVolumeMarkedVoxelBits,
+                                  packed >> (2u * TranslucencyVolumeMarkedVoxelBits)) &
+                            TranslucencyVolumeMarkedVoxelMask;
+        TranslucencyVolumeInjectVoxel(coord);
+    }
+}
+#else
 // voxel 하나가 스레드 하나다(UE THREADGROUP_SIZE 4³).
 [numthreads(4, 4, 4)]
 void TranslucencyLightingVolumeInjectCompute(uint3 coord : SV_DispatchThreadID) {
@@ -337,28 +386,7 @@ void TranslucencyLightingVolumeInjectCompute(uint3 coord : SV_DispatchThreadID) 
     uint depth;
     ambientTarget.GetDimensions(width, height, depth);
     if (all(coord < uint3(width, height, depth))) {
-        const uint4 control = TranslucencyLightingVolumeInjectRoot.injectControl;
-        const bool accurateRect = (control.w & TranslucencyVolumeInjectFlagAccurateRect) != 0u;
-        const bool directionalCsm = (control.w & TranslucencyVolumeInjectFlagDirectionalCsm) != 0u;
-        float4 ambient = float4(0.0, 0.0, 0.0, 0.0);
-        float4 directional = float4(0.0, 0.0, 0.0, 0.0);
-        [loop] for (uint item = 0u; item < control.z; ++item) {
-            const uint base = (control.y + item) * TranslucencyVolumeInjectEntryUints;
-            const uint3 boundsMin = uint3(translucencyVolumeInjectEntries[base + 1u],
-                                          translucencyVolumeInjectEntries[base + 2u],
-                                          translucencyVolumeInjectEntries[base + 3u]);
-            const uint3 boundsMax = uint3(translucencyVolumeInjectEntries[base + 4u],
-                                          translucencyVolumeInjectEntries[base + 5u],
-                                          translucencyVolumeInjectEntries[base + 6u]);
-            if (all(coord >= boundsMin) && all(coord < boundsMax)) {
-                TranslucencyVolumeInjectLight(translucencyVolumeInjectEntries[base],
-                                              translucencyVolumeInjectEntries[base + 7u], coord, control.x,
-                                              accurateRect, directionalCsm, ambient, directional);
-            }
-        }
-
-        const int4 texel = int4(int3(coord), 0);
-        ambientTarget[coord] = previousAmbient.Load(texel) + ambient;
-        directionalTarget[coord] = previousDirectional.Load(texel) + directional;
+        TranslucencyVolumeInjectVoxel(coord);
     }
 }
+#endif

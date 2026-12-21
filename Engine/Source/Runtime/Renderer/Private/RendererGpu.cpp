@@ -1911,8 +1911,12 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
          scene.latestTranslucencyLightingVolume) {
         for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
             const RenderHandle volumeHandles[] = {entry.ambient[cascade],
-                                                  entry.directional[cascade]};
+                                                  entry.directional[cascade], entry.marks[cascade]};
             for (const RenderHandle handle : volumeHandles) {
+                if (handle.IsNull()) {
+                    continue;
+                }
+
                 if (auto pushed = retired.TryPushBack(handle); !pushed) {
                     Log::Error(LogRenderer,
                                "Translucency lighting volume history handle {Index} could not be "
@@ -5247,7 +5251,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             2 * buffers.latestVolumetricFog.Size() + buffers.latestLightShaft.Size() +
             3 * buffers.latestVolumetricCloud.Size() +
             2 * buffers.latestVolumetricCloudShadow.Size() +
-            2 * TranslucencyLightingVolumeCascadeCount *
+            3 * TranslucencyLightingVolumeCascadeCount *
                 buffers.latestTranslucencyLightingVolume.Size() +
             5);
         !reserved) {
@@ -5302,11 +5306,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     // 직전 반투명 조명 볼륨 history(52.10절 TLV5a): 이번 프레임에도 있고 이어지며(historyReset
-    // 아님) handle 넷이 모두 Ready인 view만. Dim은 쓸 때 본다.
+    // 아님) handle 넷이 모두 Ready인 view만. Dim은 쓸 때 본다. 표지 handle(52.11절 TLV5b3)이
+    // Ready가 아니면 그 표지만 비운다(볼륨 history는 쓴다 — 표지 history 없음).
     buffers.previousTranslucencyLightingVolume.Clear();
     for (const TranslucencyLightingVolumeHistoryEntry& entry :
          buffers.latestTranslucencyLightingVolume) {
         bool usable = true;
+        TranslucencyLightingVolumeHistoryEntry previous = entry;
         for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
             const RenderHandle volumeHandles[] = {entry.ambient[cascade],
                                                   entry.directional[cascade]};
@@ -5314,11 +5320,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 auto state = handles.State(handle);
                 usable = usable && state && state.Value() == RenderResourceState::Ready;
             }
+
+            if (!entry.marks[cascade].IsNull()) {
+                auto state = handles.State(entry.marks[cascade]);
+                if (!state || state.Value() != RenderResourceState::Ready) {
+                    previous.marks[cascade] = RenderHandle{};
+                }
+            }
         }
 
         for (const RenderViewResult& view : frameViews) {
             if (usable && view.view.id == entry.view && !view.historyReset) {
-                if (auto pushed = buffers.previousTranslucencyLightingVolume.TryPushBack(entry);
+                if (auto pushed = buffers.previousTranslucencyLightingVolume.TryPushBack(previous);
                     !pushed) {
                     Log::Error(LogRenderer,
                                "Translucency lighting volume history of view {Index} dropped (the "
@@ -5332,6 +5345,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
             (void)retired.TryPushBack(entry.ambient[cascade]);
             (void)retired.TryPushBack(entry.directional[cascade]);
+            if (!entry.marks[cascade].IsNull()) {
+                (void)retired.TryPushBack(entry.marks[cascade]);
+            }
         }
     }
 
@@ -9677,6 +9693,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucencyVolumePreviousHistory = *translucencyVolumeHistory;
         }
 
+        // 표지 소비 입력(52.11절 TLV5b3 — 표지 목록을 만든 view만)이다.
+        TranslucencyVolumeMarkVoxelLists translucencyVolumeMarkLists;
+        bool translucencyVolumeMarked = false;
+
         if (drawMaterials && deferred && view.view.lighting && translucencyVolumeSettings.enabled) {
             if (!translucencyLightingVolume_.IsOpen()) {
                 if (!translucencyLightingVolumeMissingReported_) {
@@ -9715,6 +9735,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (translucencyVolumeSettings.markVoxels) {
                     if (auto marked = addTranslucencyVolumeMark(); !marked) {
                         return marked;
+                    }
+                }
+
+                // 표지 소비 준비(52.11절 TLV5b3 — UE GatherMarkedVoxels, 표지 뒤·조명 앞,
+                // DirectLighting view만 — UE :2896): blur 켬이면 dilate 표지가 소비 표지다.
+                if (!output.translucencyVolumeMark[0].IsNull() && view.view.directLighting) {
+                    TranslucencyVolumeMarkTextures marks;
+                    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount;
+                         ++cascade) {
+                        marks.marks[cascade] = output.translucencyVolumeMark[cascade];
+                    }
+
+                    auto lists = AddTranslucencyVolumeMarkGatherPasses(
+                        graph, cache, *shaders_, *shaders_, translucencyLightingVolume_, marks,
+                        translucencyVolumeSettings.dim, translucencyVolumeSettings.blur);
+                    if (!lists) {
+                        return Result<void>::Failure(lists.Error());
+                    }
+
+                    translucencyVolumeMarkLists = lists.Value();
+                    translucencyVolumeMarked = true;
+                    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount;
+                         ++cascade) {
+                        output.translucencyVolumeMarkUsed[cascade] =
+                            translucencyVolumeMarkLists.marks[cascade];
                     }
                 }
             }
@@ -9815,6 +9860,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     inject.accurateRectLights = translucencyVolumeSettings.accurateRectLights;
                     inject.injectDirectionalLightCsm =
                         translucencyVolumeSettings.injectDirectionalLightCsm;
+                    inject.markedVoxels =
+                        translucencyVolumeMarked ? &translucencyVolumeMarkLists : nullptr;
                     auto injected = AddTranslucencyLightingVolumeInjectPasses(
                         graph, cache, *shaders_, translucencyLightingVolume_,
                         output.translucencyLightingVolume, translucencyVolumeSettings.dim, inject);
@@ -9853,10 +9900,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         }
                     }
 
+                    // temporal·blur 표지 갈래 입력이다(52.11절 TLV5b3 — 직전 표지는 history
+                    // 항목에 있을 때만).
+                    TranslucencyLightingVolumeMarkInputs translucencyVolumeMarkInputs;
+                    if (translucencyVolumeMarked) {
+                        for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount;
+                             ++cascade) {
+                            translucencyVolumeMarkInputs.marks[cascade] =
+                                translucencyVolumeMarkLists.marks[cascade];
+                        }
+                    }
+
+                    const TranslucencyLightingVolumeMarkInputs* markInputs =
+                        translucencyVolumeMarked ? &translucencyVolumeMarkInputs : nullptr;
                     if (translucencyVolumeHistoryEntry != nullptr) {
                         TranslucencyLightingVolumeTextures history;
                         for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount;
                              ++cascade) {
+                            if (translucencyVolumeMarked &&
+                                !translucencyVolumeHistoryEntry->marks[cascade].IsNull()) {
+                                auto historyMarks = graph.ImportTexture(
+                                    translucencyVolumeHistoryEntry->marks[cascade],
+                                    "TranslucentVolumeHistoryMark");
+                                if (!historyMarks) {
+                                    return Result<void>::Failure(historyMarks.Error());
+                                }
+
+                                translucencyVolumeMarkInputs.historyMarks[cascade] =
+                                    historyMarks.Value();
+                            }
+
                             auto ambient = graph.ImportTexture(
                                 translucencyVolumeHistoryEntry->ambient[cascade],
                                 "TranslucentVolumeHistoryAmbient");
@@ -9880,7 +9953,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         auto blended = AddTranslucencyLightingVolumeTemporalPasses(
                             graph, cache, *shaders_, translucencyLightingVolume_,
                             output.translucencyLightingVolume, history, space,
-                            translucencyVolumeSettings.dim);
+                            translucencyVolumeSettings.dim, markInputs);
                         if (!blended) {
                             return Result<void>::Failure(blended.Error());
                         }
@@ -9894,7 +9967,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     if (translucencyVolumeSettings.temporal &&
                         translucencyVolumeHistory != nullptr) {
                         if (auto reserved = retired.TryReserve(
-                                retired.Size() + 2 * TranslucencyLightingVolumeCascadeCount);
+                                retired.Size() + 3 * TranslucencyLightingVolumeCascadeCount);
                             !reserved) {
                             return reserved;
                         }
@@ -9905,12 +9978,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         const auto retireExported = [&]() noexcept {
                             for (uint32 cascade = 0;
                                  cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
-                                if (!exported.ambient[cascade].IsNull()) {
-                                    (void)retired.TryPushBack(exported.ambient[cascade]);
-                                }
-
-                                if (!exported.directional[cascade].IsNull()) {
-                                    (void)retired.TryPushBack(exported.directional[cascade]);
+                                const RenderHandle handles[] = {exported.ambient[cascade],
+                                                                exported.directional[cascade],
+                                                                exported.marks[cascade]};
+                                for (const RenderHandle handle : handles) {
+                                    if (!handle.IsNull()) {
+                                        (void)retired.TryPushBack(handle);
+                                    }
                                 }
                             }
                         };
@@ -9932,6 +10006,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             }
 
                             exported.directional[cascade] = directional.Value();
+                            // 소비 표지도 넘긴다(52.11절 TLV5b3 — UE HistoryMark, 표지가 있을
+                            // 때만).
+                            if (translucencyVolumeMarked) {
+                                auto marks =
+                                    graph.ExportTexture(translucencyVolumeMarkLists.marks[cascade]);
+                                if (!marks) {
+                                    retireExported();
+                                    return Result<void>::Failure(marks.Error());
+                                }
+
+                                exported.marks[cascade] = marks.Value();
+                            }
                         }
 
                         if (auto pushed =
@@ -9947,7 +10033,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     if (translucencyVolumeSettings.blur) {
                         auto filtered = AddTranslucencyLightingVolumeFilterPasses(
                             graph, cache, *shaders_, translucencyLightingVolume_,
-                            output.translucencyLightingVolume, translucencyVolumeSettings.dim);
+                            output.translucencyLightingVolume, translucencyVolumeSettings.dim,
+                            markInputs);
                         if (!filtered) {
                             return Result<void>::Failure(filtered.Error());
                         }

@@ -476,6 +476,25 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeTemporalComputeType,
 // root 상수 TranslucencyLightingVolumeAmbientCubemapRoot).
 ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeAmbientCubemapComputeType,
                        "TranslucencyLightingVolumeAmbientCubemapCompute");
+// 반투명 조명 볼륨 표지 소비 퍼뮤테이션이다(Renderer 52.11절 TLV5b3 — Bool, 0이 표지 없는 CS):
+// 주입 CS의 표지된 voxel 목록 간접 갈래(UE INDIRECT_VOXEL_DISPATCH)와 temporal·필터 CS의 표지
+// 갈래(UE USE_MARK_TEXTURE)다.
+inline constexpr char TranslucencyVolumeIndirectVoxelsDefine[] =
+    "TRANSLUCENCY_VOLUME_INDIRECT_VOXELS";
+inline constexpr char TranslucencyVolumeMarkTextureDefine[] = "TRANSLUCENCY_VOLUME_MARK_TEXTURE";
+// 반투명 조명 볼륨 표지 소비 CS 넷이다(Renderer 52.11절 TLV5b3 — Deferred만, 원문
+// Lighting/TranslucencyVolumeMarkGather.rsf, UE DilateMarkedVoxelsCS·GatherMarkedVoxelsCS·
+// InitIndirectArgsCS): dilate(4³ — 텍스처 dilateSource, 쓰기 텍스처 slot 0 dilateTarget), gather(4³
+// — 텍스처 gatherMarks, 쓰기 버퍼 slot 0 gatherVoxels), 간접 인자(1 — 버퍼 view slot 0
+// argsVoxels, 쓰기 버퍼 slot 0 argsTarget), 표지 밖 복사(4³ — 텍스처 copyMarks·copyAmbient·
+// copyDirectional, 쓰기 텍스처 slot 0·1 ambientTarget·directionalTarget).
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkDilateComputeType,
+                       "TranslucencyVolumeMarkDilateCompute");
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkGatherComputeType,
+                       "TranslucencyVolumeMarkGatherCompute");
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkIndirectArgsComputeType,
+                       "TranslucencyVolumeMarkIndirectArgsCompute");
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkCopyComputeType, "TranslucencyVolumeMarkCopyCompute");
 // ambient cubemap 합성 PS다(Renderer 52.9절 TLV4b, 원문
 // /Engine/Private/Deferred/AmbientCubemapComposite.rsf — Deferred만, FullscreenTriangleVertex와 짝,
 // 파라미터 View·AmbientCubemapComposite·root 상수 AmbientCubemapCompositeRoot, 퍼뮤테이션은

@@ -8,6 +8,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <RenderBase/ComputeDispatch.h>
 #include <Renderer/VolumetricCloudShadow.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
@@ -274,11 +275,13 @@ TranslucencyLightingVolumeLightVoxelRange(const TranslucencyLightingVolumeCascad
                                           int32 dim, const TranslucencyLightingVolumeLight& light,
                                           IntVec3& outMin, IntVec3& outMax) noexcept;
 
-// 주입 dispatch 하나(cascade, 항목 범위)다. batch 묶음 하나 또는 따로 광원 하나다.
+// 주입 dispatch 하나(cascade, 항목 범위)다. batch 묶음 하나 또는 따로 광원 하나다. batched는 batch
+// 묶음이다(52.11절 TLV5b3 — 표지가 있으면 batch 묶음만 표지된 voxel 목록을 간접 dispatch로 돈다).
 struct TranslucencyLightingVolumeInjectDispatch {
     uint32 cascade = 0;
     uint32 firstEntry = 0;
     uint32 entryCount = 0;
+    bool batched = false;
 };
 
 struct TranslucencyLightingVolumeInjection {
@@ -415,5 +418,27 @@ ROCKS_RENDERER_API void
 TranslucencyVolumeMarkPosition(const TranslucencyLightingVolumeConstants& space,
                                const Vec3d& translatedPosition, int32 dim,
                                TranslucencyVolumeMarkVoxels& out) noexcept;
+
+// --- 표지 소비(52.11절 TLV5b3 — UE TranslucentLighting.cpp GatherMarkedVoxels·
+// DilateMarkedVoxelsCS·InitIndirectArgsCS) ---
+
+// 표지된 voxel 목록의 좌표 묶기 bit 폭(UE 10 — Dim 최대 1024)과 주입 indirect 그룹 스레드
+// 수(주입 CS 4³)다.
+inline constexpr uint32 TranslucencyVolumeMarkCoordBits = 10;
+inline constexpr uint32 TranslucencyVolumeMarkIndirectThreads = 64;
+
+// 좌표 묶기·풀기다(x | y << 10 | z << 20 — 각 축 [0, 1024)).
+ROCKS_RENDERER_API uint32 TranslucencyVolumeMarkPackVoxel(const IntVec3& coord) noexcept;
+ROCKS_RENDERER_API IntVec3 TranslucencyVolumeMarkUnpackVoxel(uint32 packed) noexcept;
+
+// 목록 count개를 도는 간접 dispatch 그룹 수다(WrapGroupCount(GroupsFor(count, 64)) — Rocks 감기
+// 규칙, 결정 SLD26).
+ROCKS_RENDERER_API ComputeGroupCount TranslucencyVolumeMarkDispatchGroups(uint32 count) noexcept;
+
+// 표지 dilate다(CPU 참조 — TranslucencyVolumeMarkGather.rsf DilateCompute와 같은 식): 표지 0이
+// 아닌 voxel마다 자기와 대각 여덟 (±1, ±1, ±1) 가운데 볼륨 안에 255를 쓴다. marks·out은 Dim³(x
+// 우선)이고 out을 0으로 채운 뒤 쓴다. 크기가 맞지 않으면 거짓이다.
+ROCKS_RENDERER_API bool TranslucencyVolumeMarkDilate(Span<const uint32> marks, int32 dim,
+                                                     Span<uint32> out) noexcept;
 
 } // namespace rocks::render

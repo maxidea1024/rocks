@@ -88,6 +88,47 @@ graphics::PipelineBindingNames TranslucencyLightingVolumeAmbientCubemapBindingNa
     return names;
 }
 
+// 주입 indirect 갈래의 이름 표다(주입 CS 표 + 버퍼 view slot 4 표지된 voxel 목록 — 52.11절
+// TLV5b3).
+graphics::PipelineBindingNames TranslucencyLightingVolumeInjectIndirectBindingNames() noexcept {
+    graphics::PipelineBindingNames names = TranslucencyLightingVolumeInjectBindingNames();
+    names.bufferViews[4] = "translucencyVolumeMarkedVoxels";
+    return names;
+}
+
+// 표지 소비 CS 넷의 이름 표다(52.11절 TLV5b3 — RendererShaderTypes.h 선언 주석과 같은 slot).
+graphics::PipelineBindingNames TranslucencyVolumeMarkDilateBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.writableTextures[0] = "dilateTarget";
+    return names;
+}
+
+graphics::PipelineBindingNames TranslucencyVolumeMarkGatherBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.writableBuffers[0] = "gatherVoxels";
+    return names;
+}
+
+graphics::PipelineBindingNames TranslucencyVolumeMarkArgsBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = "argsVoxels";
+    names.writableBuffers[0] = "argsTarget";
+    return names;
+}
+
+graphics::PipelineBindingNames TranslucencyVolumeMarkCopyBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.writableTextures[0] = "ambientTarget";
+    names.writableTextures[1] = "directionalTarget";
+    return names;
+}
+
+// 표지 소비 퍼뮤테이션 id다(Bool 차원 하나 — 1이 켬).
+constexpr uint32 TranslucencyVolumeMarkPermutationOn = 1;
+// 간접 인자 uint 수(x·y·z 그룹)와 표지 CS group 한 변(4³)이다.
+constexpr uint32 TranslucencyVolumeMarkArgumentCount = 3;
+constexpr uint32 TranslucencyVolumeMarkGroupSize = 4;
+
 // pass 람다가 값으로 잡는 기록이다(root 상수는 표본 대조·필터·ambient cubemap CS — clear는 없다).
 template <typename Parameters, typename Constants>
 struct TranslucencyLightingVolumeRecord {
@@ -199,8 +240,9 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
     TranslucencyLightingVolumeShaders opened;
     const auto build = [&](shader::ShaderTypeName type, const shader::ShaderParameterLayout& layout,
                            const graphics::PipelineBindingNames& names, uint32& entryOut,
-                           UniquePtr<ShaderResourceMap>& map) noexcept -> Result<void> {
-        auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType);
+                           UniquePtr<ShaderResourceMap>& map,
+                           uint32 permutation = 0) noexcept -> Result<void> {
+        auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
         if (!entry) {
             return Result<void>::Failure(entry.Error());
         }
@@ -275,19 +317,92 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
         return built;
     }
 
-    const shader::ShaderBindingLayout* injectStages[] = {shaders.BindingLayout(opened.injectEntry)};
-    const char* reason = nullptr;
-    auto slotMap = SharedConstantSlotMap::Build(slots, injectStages, &reason);
-    if (!slotMap) {
-        Log::Error(LogRenderer,
-                   "Renderer translucency lighting volume {Type} shared constant map failed: "
-                   "{Reason}",
-                   TranslucencyLightingVolumeInjectComputeType.name,
-                   reason != nullptr ? reason : "no reason");
-        return Result<void>::Failure(slotMap.Error());
+    // 표지 소비(52.11절 TLV5b3)의 퍼뮤테이션 갈래와 표지 CS 넷이다.
+    if (auto built = build(
+            TranslucencyLightingVolumeInjectComputeType,
+            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
+            TranslucencyLightingVolumeInjectIndirectBindingNames(), opened.injectIndirectEntry,
+            opened.injectIndirectMap, TranslucencyVolumeMarkPermutationOn);
+        !built) {
+        return built;
     }
 
-    opened.injectSlotMap = slotMap.Value();
+    if (auto built =
+            build(TranslucencyLightingVolumeFilterComputeType,
+                  shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeFilterParameters>(),
+                  TranslucencyLightingVolumeFilterBindingNames(), opened.filterMarkEntry,
+                  opened.filterMarkMap, TranslucencyVolumeMarkPermutationOn);
+        !built) {
+        return built;
+    }
+
+    if (auto built =
+            build(TranslucencyLightingVolumeTemporalComputeType,
+                  shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeTemporalParameters>(),
+                  TranslucencyLightingVolumeTemporalBindingNames(), opened.temporalMarkEntry,
+                  opened.temporalMarkMap, TranslucencyVolumeMarkPermutationOn);
+        !built) {
+        return built;
+    }
+
+    if (auto built =
+            build(TranslucencyVolumeMarkDilateComputeType,
+                  shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkDilateParameters>(),
+                  TranslucencyVolumeMarkDilateBindingNames(), opened.markDilateEntry,
+                  opened.markDilateMap);
+        !built) {
+        return built;
+    }
+
+    if (auto built =
+            build(TranslucencyVolumeMarkGatherComputeType,
+                  shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkGatherParameters>(),
+                  TranslucencyVolumeMarkGatherBindingNames(), opened.markGatherEntry,
+                  opened.markGatherMap);
+        !built) {
+        return built;
+    }
+
+    if (auto built = build(
+            TranslucencyVolumeMarkIndirectArgsComputeType,
+            shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkIndirectArgsParameters>(),
+            TranslucencyVolumeMarkArgsBindingNames(), opened.markArgsEntry, opened.markArgsMap);
+        !built) {
+        return built;
+    }
+
+    if (auto built = build(TranslucencyVolumeMarkCopyComputeType,
+                           shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkCopyParameters>(),
+                           TranslucencyVolumeMarkCopyBindingNames(), opened.markCopyEntry,
+                           opened.markCopyMap);
+        !built) {
+        return built;
+    }
+
+    const auto buildSlotMap = [&](uint32 entry, SharedConstantSlotMap& out) noexcept {
+        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry)};
+        const char* reason = nullptr;
+        auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
+        if (!slotMap) {
+            Log::Error(LogRenderer,
+                       "Renderer translucency lighting volume {Type} shared constant map failed: "
+                       "{Reason}",
+                       TranslucencyLightingVolumeInjectComputeType.name,
+                       reason != nullptr ? reason : "no reason");
+            return Result<void>::Failure(slotMap.Error());
+        }
+
+        out = slotMap.Value();
+        return Result<void>::Success();
+    };
+    if (auto built = buildSlotMap(opened.injectEntry, opened.injectSlotMap); !built) {
+        return built;
+    }
+
+    if (auto built = buildSlotMap(opened.injectIndirectEntry, opened.injectIndirectSlotMap);
+        !built) {
+        return built;
+    }
 
     out = Move(opened);
     return Result<void>::Success();
@@ -454,8 +569,12 @@ struct TranslucencyLightingVolumeInjectRecord {
     graphics::PipelineHandle pipeline;
     TranslucencyLightingVolumeInjectConstants constants{};
     uint32 groups = 0;
+    // 표지된 voxel 목록 갈래의 간접 인자다(null이면 Dim³ dispatch — 52.11절 TLV5b3).
+    GraphBuffer arguments;
     uint32* failures = nullptr;
 };
+
+TraceScopeName TranslucencyVolumeMarkCopyPassName("Renderer.TranslucencyVolumeMarkCopy");
 
 } // namespace
 
@@ -484,6 +603,16 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
         }
     }
 
+    const TranslucencyVolumeMarkVoxelLists* marked = inputs.markedVoxels;
+    if (marked != nullptr) {
+        for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+            if (marked->marks[cascade].IsNull() || marked->voxels[cascade].IsNull() ||
+                marked->arguments[cascade].IsNull()) {
+                return ResultType::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
     TranslucencyLightingVolumeTextures current = volume;
     if (injection.dispatches.IsEmpty()) {
         return ResultType::Success(current);
@@ -495,19 +624,38 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
         return ResultType::Failure(entries.Error());
     }
 
-    ComputePipelineRequest request;
-    request.set = &shaders;
-    request.computeEntry = opened.injectEntry;
-    request.state.drawConstantBytes =
-        static_cast<uint32>(sizeof(TranslucencyLightingVolumeInjectConstants));
-    request.state.bindings = TranslucencyLightingVolumeInjectBindingNames();
-    auto pipeline = cache.FindOrCreate(request);
+    const auto createPipeline = [&](uint32 entry, const graphics::PipelineBindingNames& names) {
+        ComputePipelineRequest request;
+        request.set = &shaders;
+        request.computeEntry = entry;
+        request.state.drawConstantBytes =
+            static_cast<uint32>(sizeof(TranslucencyLightingVolumeInjectConstants));
+        request.state.bindings = names;
+        auto created = cache.FindOrCreate(request);
+        if (!created) {
+            Log::Error(LogRenderer,
+                       "Renderer translucency lighting volume inject pipeline could not be "
+                       "created: {Error}",
+                       ErrorCodeName(created.Error()));
+        }
+
+        return created;
+    };
+    auto pipeline =
+        createPipeline(opened.injectEntry, TranslucencyLightingVolumeInjectBindingNames());
     if (!pipeline) {
-        Log::Error(LogRenderer,
-                   "Renderer translucency lighting volume inject pipeline could not be created: "
-                   "{Error}",
-                   ErrorCodeName(pipeline.Error()));
         return ResultType::Failure(pipeline.Error());
+    }
+
+    graphics::PipelineHandle indirectPipeline;
+    if (marked != nullptr) {
+        auto created = createPipeline(opened.injectIndirectEntry,
+                                      TranslucencyLightingVolumeInjectIndirectBindingNames());
+        if (!created) {
+            return ResultType::Failure(created.Error());
+        }
+
+        indirectPipeline = created.Value();
     }
 
     auto failures = graph.Arena().TryNew<uint32>(0u);
@@ -537,14 +685,17 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
         TranslucencyLightingVolumeInjectDispatch dispatch = injection.dispatches[index];
         for (++index; index < dispatchCount; ++index) {
             const TranslucencyLightingVolumeInjectDispatch& next = injection.dispatches[index];
+            // 표지가 있으면 batch 묶음과 따로 광원은 합치지 않는다(52.11절 TLV5b3 — 갈래가 다르다).
             if (next.cascade != dispatch.cascade ||
-                next.firstEntry != dispatch.firstEntry + dispatch.entryCount) {
+                next.firstEntry != dispatch.firstEntry + dispatch.entryCount ||
+                (marked != nullptr && next.batched != dispatch.batched)) {
                 break;
             }
 
             dispatch.entryCount += next.entryCount;
         }
 
+        const bool indirect = marked != nullptr && dispatch.batched;
         auto* parameters = graph.AllocateParameters<TranslucencyLightingVolumeInjectParameters>();
         if (parameters == nullptr) {
             return ResultType::Failure(ErrorCode::OutOfMemory);
@@ -561,6 +712,34 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
         if (!ambientWrite || !directionalWrite) {
             return ResultType::Failure(!ambientWrite ? ambientWrite.Error()
                                                      : directionalWrite.Error());
+        }
+
+        // batch 묶음의 표지 갈래: 표지 0 voxel에 앞 값을 먼저 옮기고(UE typed UAV load 갈래의
+        // "건드리지 않음"과 같은 결과) 표지 voxel은 아래 간접 dispatch가 쓴다.
+        if (indirect) {
+            auto* copy = graph.AllocateParameters<TranslucencyVolumeMarkCopyParameters>();
+            if (copy == nullptr) {
+                return ResultType::Failure(ErrorCode::OutOfMemory);
+            }
+
+            copy->copyMarks.texture = marked->marks[dispatch.cascade];
+            copy->copyAmbient.texture = current.ambient[dispatch.cascade];
+            copy->copyDirectional.texture = current.directional[dispatch.cascade];
+            copy->ambientTarget.view = ambientWrite.Value();
+            copy->directionalTarget.view = directionalWrite.Value();
+            const uint32 copyGroups =
+                GroupsFor(static_cast<uint32>(dim), TranslucencyVolumeMarkGroupSize);
+            if (auto added = AddTranslucencyLightingVolumeDispatch(
+                    graph, cache, shaders, opened.markCopyEntry, *opened.markCopyMap,
+                    TranslucencyVolumeMarkCopyBindingNames(), copy,
+                    static_cast<const TranslucencyLightingVolumeProbeConstants*>(nullptr),
+                    ComputeGroupCount{copyGroups, copyGroups, copyGroups},
+                    TranslucencyVolumeMarkCopyPassName, "mark copy");
+                !added) {
+                return ResultType::Failure(added.Error());
+            }
+
+            parameters->translucencyVolumeMarkedVoxels.view = marked->voxels[dispatch.cascade];
         }
 
         parameters->forwardLight.lightData.view = inputs.lightData;
@@ -581,23 +760,30 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
         parameters->previousDirectional.texture = current.directional[dispatch.cascade];
         parameters->ambientTarget.view = ambientWrite.Value();
         parameters->directionalTarget.view = directionalWrite.Value();
+        const ShaderResourceMap* resourceMap =
+            indirect ? opened.injectIndirectMap.Get() : opened.injectMap.Get();
         GraphPassAccesses accesses(graph);
         if (auto collected = CollectGraphPassAccesses(
                 accesses, GraphPassKind::Compute,
                 shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
-                parameters, opened.injectMap.Get());
+                parameters, resourceMap);
             !collected) {
             return ResultType::Failure(collected.Error());
         }
 
         TranslucencyLightingVolumeInjectRecord record(*inputs.bindings);
-        record.slotMap = opened.injectSlotMap;
-        record.resourceMap = opened.injectMap.Get();
+        record.slotMap = indirect ? opened.injectIndirectSlotMap : opened.injectSlotMap;
+        record.resourceMap = resourceMap;
         record.parameters = parameters;
-        record.pipeline = pipeline.Value();
+        record.pipeline = indirect ? indirectPipeline : pipeline.Value();
         record.constants.injectControl =
             shader::ShaderUint4{dispatch.cascade, dispatch.firstEntry, dispatch.entryCount, flags};
         record.groups = groups;
+        if (indirect) {
+            record.arguments = marked->arguments[dispatch.cascade];
+            accesses.Buffer(record.arguments, graphics::ResourceAccess::IndirectArgs);
+        }
+
         record.failures = failures.Value();
         auto added = graph.AddPass(
             TranslucencyLightingVolumeInjectPassName, GraphPassKind::Compute, GraphPassFlags::None,
@@ -621,7 +807,11 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
                     return;
                 }
 
-                commands.Dispatch(record.groups, record.groups, record.groups);
+                if (!record.arguments.IsNull()) {
+                    commands.DispatchIndirect(pass.Buffer(record.arguments), 0);
+                } else {
+                    commands.Dispatch(record.groups, record.groups, record.groups);
+                }
             });
         if (!added) {
             return ResultType::Failure(added.Error());
@@ -637,11 +827,20 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
 Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeFilterPasses(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
     const TranslucencyLightingVolumeShaders& opened,
-    const TranslucencyLightingVolumeTextures& volume, int32 dim) noexcept {
+    const TranslucencyLightingVolumeTextures& volume, int32 dim,
+    const TranslucencyLightingVolumeMarkInputs* marks) noexcept {
     using ResultType = Result<TranslucencyLightingVolumeTextures>;
     if (!opened.IsOpen() || dim < TranslucencyLightingVolumeMinDim ||
         dim > TranslucencyLightingVolumeMaxDim) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (marks != nullptr) {
+        for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+            if (marks->marks[cascade].IsNull()) {
+                return ResultType::Failure(ErrorCode::InvalidArgument);
+            }
+        }
     }
 
     graphics::TextureDesc desc;
@@ -684,8 +883,14 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeFilterPa
         parameters->filterDirectional.sampler = sampler;
         parameters->ambientTarget.view = ambientWrite.Value();
         parameters->directionalTarget.view = directionalWrite.Value();
+        if (marks != nullptr) {
+            parameters->filterMarks.texture = marks->marks[cascade];
+        }
+
         if (auto added = AddTranslucencyLightingVolumeDispatch(
-                graph, cache, shaders, opened.filterEntry, *opened.filterMap,
+                graph, cache, shaders,
+                marks != nullptr ? opened.filterMarkEntry : opened.filterEntry,
+                marks != nullptr ? *opened.filterMarkMap : *opened.filterMap,
                 TranslucencyLightingVolumeFilterBindingNames(), parameters, &constants,
                 ComputeGroupCount{groups, groups, groups}, TranslucencyLightingVolumeFilterPassName,
                 "filter");
@@ -705,7 +910,8 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeTemporal
     const TranslucencyLightingVolumeShaders& opened,
     const TranslucencyLightingVolumeTextures& volume,
     const TranslucencyLightingVolumeTextures& history,
-    const TranslucencyLightingVolumeTemporalSpace& space, int32 dim) noexcept {
+    const TranslucencyLightingVolumeTemporalSpace& space, int32 dim,
+    const TranslucencyLightingVolumeMarkInputs* marks) noexcept {
     using ResultType = Result<TranslucencyLightingVolumeTextures>;
     if (!opened.IsOpen() || dim < TranslucencyLightingVolumeMinDim ||
         dim > TranslucencyLightingVolumeMaxDim) {
@@ -713,7 +919,8 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeTemporal
     }
 
     for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
-        if (history.ambient[cascade].IsNull() || history.directional[cascade].IsNull()) {
+        if (history.ambient[cascade].IsNull() || history.directional[cascade].IsNull() ||
+            (marks != nullptr && marks->marks[cascade].IsNull())) {
             return ResultType::Failure(ErrorCode::InvalidArgument);
         }
     }
@@ -768,8 +975,20 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeTemporal
         parameters->historyDirectional.texture = history.directional[cascade];
         parameters->ambientTarget.view = ambientWrite.Value();
         parameters->directionalTarget.view = directionalWrite.Value();
+        if (marks != nullptr) {
+            // 직전 표지가 없으면 이번 표지가 자리를 채운다(읽지 않는다 — UE OrBlack3DIfNull).
+            const bool hasMarkHistory = !marks->historyMarks[cascade].IsNull();
+            parameters->temporalMarks.texture = marks->marks[cascade];
+            parameters->temporalHistoryMarks.texture =
+                hasMarkHistory ? marks->historyMarks[cascade] : marks->marks[cascade];
+            constants.temporalMarkControl =
+                shader::ShaderUint4{hasMarkHistory ? 1u : 0u, 0u, 0u, 0u};
+        }
+
         if (auto added = AddTranslucencyLightingVolumeDispatch(
-                graph, cache, shaders, opened.temporalEntry, *opened.temporalMap,
+                graph, cache, shaders,
+                marks != nullptr ? opened.temporalMarkEntry : opened.temporalEntry,
+                marks != nullptr ? *opened.temporalMarkMap : *opened.temporalMap,
                 TranslucencyLightingVolumeTemporalBindingNames(), parameters, &constants,
                 ComputeGroupCount{groups, groups, groups},
                 TranslucencyLightingVolumeTemporalPassName, "temporal");
@@ -943,6 +1162,171 @@ Result<TranslucencyVolumeMarkTextures> AddTranslucencyVolumeMarkClearPass(Render
     }
 
     return ResultType::Success(textures);
+}
+
+namespace {
+
+TraceScopeName TranslucencyVolumeMarkDilatePassName("Renderer.TranslucencyVolumeMarkDilate");
+TraceScopeName TranslucencyVolumeMarkListClearPassName("Renderer.TranslucencyVolumeMarkListClear");
+TraceScopeName TranslucencyVolumeMarkGatherPassName("Renderer.TranslucencyVolumeMarkGather");
+TraceScopeName TranslucencyVolumeMarkArgsPassName("Renderer.TranslucencyVolumeMarkIndirectArgs");
+
+// 목록 개수 칸을 0으로 지우는 pass다(UE AddClearUAVPass — 실패하면 그래프마다 Error 한 번).
+Result<void> AddTranslucencyVolumeMarkListClear(RenderGraph& graph,
+                                                GraphBufferView target) noexcept {
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (!failures) {
+        return Result<void>::Failure(failures.Error());
+    }
+
+    uint32* failed = failures.Value();
+    GraphPassAccesses accesses(graph);
+    accesses.BufferView(target, graphics::ResourceAccess::UavCompute);
+    auto added = graph.AddPass(
+        TranslucencyVolumeMarkListClearPassName, GraphPassKind::Compute, GraphPassFlags::None,
+        accesses, [target, failed](GraphPassContext& pass) noexcept {
+            auto cleared = pass.Commands().ClearWritableBufferView(pass.View(target), 0u);
+            if (!cleared && platform::AtomicFetchAdd(failed, 1u) == 0) {
+                Log::Error(LogRenderer,
+                           "Renderer translucency lighting volume marked voxel list could not be "
+                           "cleared ({Error}); the marked voxel injection is undefined this frame",
+                           ErrorCodeName(cleared.Error()));
+            }
+        });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+} // namespace
+
+Result<TranslucencyVolumeMarkVoxelLists> AddTranslucencyVolumeMarkGatherPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, ShaderSet& engineShaders,
+    const TranslucencyLightingVolumeShaders& opened, const TranslucencyVolumeMarkTextures& marks,
+    int32 dim, bool dilate) noexcept {
+    using ResultType = Result<TranslucencyVolumeMarkVoxelLists>;
+    if (!opened.IsOpen() || dim < TranslucencyLightingVolumeMinDim ||
+        dim > TranslucencyLightingVolumeMaxDim) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        if (marks.marks[cascade].IsNull()) {
+            return ResultType::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const uint32 size = static_cast<uint32>(dim);
+    const uint32 groups = GroupsFor(size, TranslucencyVolumeMarkGroupSize);
+    TranslucencyVolumeMarkVoxelLists lists;
+    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        lists.marks[cascade] = marks.marks[cascade];
+    }
+
+    // dilate(UE bSpatialFilter — 새 표지 clear 0 뒤 CS)다.
+    if (dilate) {
+        auto cleared = AddTranslucencyVolumeMarkClearPass(graph, cache, engineShaders, dim);
+        if (!cleared) {
+            return ResultType::Failure(cleared.Error());
+        }
+
+        for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+            auto* parameters = graph.AllocateParameters<TranslucencyVolumeMarkDilateParameters>();
+            if (parameters == nullptr) {
+                return ResultType::Failure(ErrorCode::OutOfMemory);
+            }
+
+            parameters->dilateSource.texture = marks.marks[cascade];
+            parameters->dilateTarget.view = cleared.Value().writes[cascade];
+            if (auto added = AddTranslucencyLightingVolumeDispatch(
+                    graph, cache, shaders, opened.markDilateEntry, *opened.markDilateMap,
+                    TranslucencyVolumeMarkDilateBindingNames(), parameters,
+                    static_cast<const TranslucencyLightingVolumeProbeConstants*>(nullptr),
+                    ComputeGroupCount{groups, groups, groups}, TranslucencyVolumeMarkDilatePassName,
+                    "mark dilate");
+                !added) {
+                return ResultType::Failure(added.Error());
+            }
+
+            lists.marks[cascade] = cleared.Value().marks[cascade];
+        }
+    }
+
+    const uint64 voxelCount = uint64{size} * size * size;
+    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        graphics::BufferDesc listDesc;
+        listDesc.size = (1u + voxelCount) * sizeof(uint32);
+        listDesc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite;
+        auto list = graph.CreateBuffer(listDesc, "TranslucencyLightVolume.VoxelList");
+        if (!list) {
+            return ResultType::Failure(list.Error());
+        }
+
+        graphics::BufferViewDesc rawDesc;
+        rawDesc.kind = graphics::BufferViewKind::Raw;
+        rawDesc.access = graphics::ViewAccess::Read;
+        auto listRead = graph.CreateBufferView(list.Value(), rawDesc);
+        rawDesc.access = graphics::ViewAccess::ReadWrite;
+        auto listWrite = graph.CreateBufferView(list.Value(), rawDesc);
+        if (!listRead || !listWrite) {
+            return ResultType::Failure(!listRead ? listRead.Error() : listWrite.Error());
+        }
+
+        graphics::BufferDesc argumentsDesc;
+        argumentsDesc.size = TranslucencyVolumeMarkArgumentCount * sizeof(uint32);
+        argumentsDesc.usage = graphics::BufferUsage::ShaderRead |
+                              graphics::BufferUsage::ShaderWrite | graphics::BufferUsage::Indirect;
+        auto arguments = graph.CreateBuffer(argumentsDesc, "TranslucencyLightVolume.IndirectArgs");
+        if (!arguments) {
+            return ResultType::Failure(arguments.Error());
+        }
+
+        graphics::BufferViewDesc argumentsViewDesc;
+        argumentsViewDesc.format = graphics::PixelFormat::R32Uint;
+        argumentsViewDesc.access = graphics::ViewAccess::ReadWrite;
+        auto argumentsWrite = graph.CreateBufferView(arguments.Value(), argumentsViewDesc);
+        if (!argumentsWrite) {
+            return ResultType::Failure(argumentsWrite.Error());
+        }
+
+        if (auto cleared = AddTranslucencyVolumeMarkListClear(graph, listWrite.Value()); !cleared) {
+            return ResultType::Failure(cleared.Error());
+        }
+
+        auto* gather = graph.AllocateParameters<TranslucencyVolumeMarkGatherParameters>();
+        auto* args = graph.AllocateParameters<TranslucencyVolumeMarkIndirectArgsParameters>();
+        if (gather == nullptr || args == nullptr) {
+            return ResultType::Failure(ErrorCode::OutOfMemory);
+        }
+
+        gather->gatherMarks.texture = lists.marks[cascade];
+        gather->gatherVoxels.view = listWrite.Value();
+        if (auto added = AddTranslucencyLightingVolumeDispatch(
+                graph, cache, shaders, opened.markGatherEntry, *opened.markGatherMap,
+                TranslucencyVolumeMarkGatherBindingNames(), gather,
+                static_cast<const TranslucencyLightingVolumeProbeConstants*>(nullptr),
+                ComputeGroupCount{groups, groups, groups}, TranslucencyVolumeMarkGatherPassName,
+                "mark gather");
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+
+        args->argsVoxels.view = listRead.Value();
+        args->argsTarget.view = argumentsWrite.Value();
+        if (auto added = AddTranslucencyLightingVolumeDispatch(
+                graph, cache, shaders, opened.markArgsEntry, *opened.markArgsMap,
+                TranslucencyVolumeMarkArgsBindingNames(), args,
+                static_cast<const TranslucencyLightingVolumeProbeConstants*>(nullptr),
+                ComputeGroupCount{1, 1, 1}, TranslucencyVolumeMarkArgsPassName,
+                "mark indirect arguments");
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+
+        lists.voxels[cascade] = listRead.Value();
+        lists.voxelBuffers[cascade] = list.Value();
+        lists.arguments[cascade] = arguments.Value();
+    }
+
+    return ResultType::Success(lists);
 }
 
 } // namespace rocks::render

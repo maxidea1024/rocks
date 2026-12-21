@@ -140,8 +140,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 더해졌다. HDR 가시화 PS·histogram 축소 CS(51.4.5절 PP1e3)가 더해졌다. illuminance 계 stamp
     // PS 둘(51.4.5절 PP1e4)이 더해졌다. 반투명 조명 볼륨 clear·표본 대조 CS(52.5절 TLV1)와 광원
     // 주입 CS(52.6절 TLV2)가 더해졌다. 공간 필터 CS(52.9절 TLV4a)가 더해졌다. ambient cubemap 주입
-    // CS·합성 PS(52.9절 TLV4b)가 더해졌다. temporal CS(52.10절 TLV5a)가 더해졌다.
-    REQUIRE(types.Size() == 225);
+    // CS·합성 PS(52.9절 TLV4b)가 더해졌다. temporal CS(52.10절 TLV5a)가 더해졌다. voxel 표지
+    // pass 타입 VS·PS(머티리얼 — 52.11절 TLV5b2)와 표지 소비 CS 넷(52.11절 TLV5b3)이 더해졌다.
+    REQUIRE(types.Size() == 231);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -367,6 +368,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             type->name == StringView("TranslucencyLightingVolumeFilterCompute") ||
             type->name == StringView("TranslucencyLightingVolumeTemporalCompute") ||
             type->name == StringView("TranslucencyLightingVolumeAmbientCubemapCompute") ||
+            type->name == StringView("TranslucencyVolumeMarkDilateCompute") ||
+            type->name == StringView("TranslucencyVolumeMarkGatherCompute") ||
+            type->name == StringView("TranslucencyVolumeMarkIndirectArgsCompute") ||
+            type->name == StringView("TranslucencyVolumeMarkCopyCompute") ||
             type->name == StringView("AmbientCubemapCompositePixel")) {
             return true;
         }
@@ -638,14 +643,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // PS 퍼뮤테이션 넷(43.5b절 BW2), 반투명 조명 볼륨 clear·표본 대조 CS 둘(52.5절 TLV1)과
         // 광원 주입 CS 하나(52.6절 TLV2), 공간 필터 CS 하나(52.9절 TLV4a), ambient cubemap 주입 CS
         // 하나와 합성 PS 퍼뮤테이션 넷(52.9절 TLV4b), temporal CS 하나(52.10절 TLV5a)가
-        // 더해진다(정점 입력 축 없음).
+        // 더해진다(정점 입력 축 없음). 표지 소비(52.11절 TLV5b3)가 주입·필터·temporal CS를 Bool
+        // 퍼뮤테이션 둘로 늘리고(+3) 표지 CS 넷(dilate·gather·간접 인자·표지 밖 복사)을 더한다.
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 45;
+        constexpr usize DeferredOnlyTypeCount = 52;
         if (withDeferred.Size() != combinations.Size() + DeferredOnlyTypeCount) {
             PrintRendererShaderCombinationCounts("both paths", withDeferred);
         }
@@ -1043,15 +1049,16 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
          17},
+        // Deferred는 voxel 표지 pass VS·PS(52.11절 TLV5b2 — Deferred만)를 더한다.
         {shader::ShaderRenderPathDeferred,
          {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         17},
+         19},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "VoxelMaterialVertex", "VoxelMaterialPixel"},
          6,
-         19}};
+         21}};
     // 메시 정점 입력 둘(StaticMesh·SkinnedMesh — 38.5a절 RS12a)마다 같은 조합이다.
     const usize meshInputs = render::RendererVertexInputTypes().Size();
     constexpr uint64 Bundle = 7;

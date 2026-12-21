@@ -10747,6 +10747,22 @@ void RunTranslucencyVolumeMarkScene(
             Check(clearPass.count == 1 && markPass.count == 1 && clearPass.first < markPass.first &&
                       translucentPass.count == 1 && markPass.first < translucentPass.first,
                   "scene TM clears the voxel marks and draws one mark pass before translucency");
+            // 표지 소비(52.11절 TLV5b3 — blur 켬이라 dilate): cascade마다 dilate·gather·간접 인자
+            // pass가 표지 pass 뒤에 있고 소비 표지가 출력에 있다.
+            const GraphPassSpan dilatePass =
+                FindGraphPasses(graph, "Renderer.TranslucencyVolumeMarkDilate");
+            const GraphPassSpan gatherPass =
+                FindGraphPasses(graph, "Renderer.TranslucencyVolumeMarkGather");
+            const GraphPassSpan argsPass =
+                FindGraphPasses(graph, "Renderer.TranslucencyVolumeMarkIndirectArgs");
+            Check(dilatePass.count == render::TranslucencyLightingVolumeCascadeCount &&
+                      gatherPass.count == render::TranslucencyLightingVolumeCascadeCount &&
+                      argsPass.count == render::TranslucencyLightingVolumeCascadeCount &&
+                      markPass.first < dilatePass.first && dilatePass.first < gatherPass.first &&
+                      gatherPass.first < argsPass.first &&
+                      !outputs[0].translucencyVolumeMarkUsed[0].IsNull() &&
+                      !outputs[0].translucencyVolumeMarkUsed[1].IsNull(),
+                  "scene TM dilates the marks and gathers the marked voxel lists per cascade");
             for (uint32 cascade = 0; ok && cascade < render::TranslucencyLightingVolumeCascadeCount;
                  ++cascade) {
                 auto exported = graph.ExportTexture(outputs[0].translucencyVolumeMark[cascade]);

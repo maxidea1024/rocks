@@ -80,10 +80,14 @@ MakeTranslucencyVolumeVoxelProbes(const rocks::render::TranslucencyLightingVolum
 //
 // 주입 뒤 처리(52.9절 TLV4)는 post로 준다: ambientAdd는 모든 voxel ambient rgb에 더한 값(ambient
 // cubemap 평균 색 합 — TLV4b), filterDim > 0이면 공간 blur 뒤 값(UE 여덟 trilinear 표본 = 축마다
-// [¼, ½, ¼] clamp 커널 — TLV4a, Dim)이다.
+// [¼, ½, ¼] clamp 커널 — TLV4a, Dim)이다. marks가 있으면 표지 소비 결과다(52.11절 TLV5b3 — cascade
+// 순서로 Dim³씩, markDim): 표지 0 voxel에는 batch dispatch가 더하지 않고, blur가 있으면 표지 0
+// voxel의 결과는 0이다.
 struct TranslucencyVolumeInjectPost {
     rocks::Vec3d ambientAdd;
     rocks::int32 filterDim = 0;
+    rocks::Span<const rocks::uint32> marks;
+    rocks::int32 markDim = 0;
 };
 
 rocks::uint32 CountTranslucencyVolumeInjectMismatches(

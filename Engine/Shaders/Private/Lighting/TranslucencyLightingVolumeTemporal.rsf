@@ -1,6 +1,6 @@
 // 반투명 조명 볼륨 temporal 누적 CS다(엔진 셰이더 타입 TranslucencyLightingVolumeTemporalCompute — Docs/Design/Renderer
 // 52.10절 TLV5a, UE TranslucentLightingShaders.usf FilterTranslucentVolumeCS USE_TEMPORAL_FILTER 1·USE_SPATIAL_FILTER 0·
-// USE_MARK_TEXTURE 0·INJECT_MEGALIGHTS 0). cascade 하나의 voxel마다 이번 값과 재투영한 history 값을 history 가중 × alpha로
+// INJECT_MEGALIGHTS 0 — USE_MARK_TEXTURE는 퍼뮤테이션 TRANSLUCENCY_VOLUME_MARK_TEXTURE, 52.11절 TLV5b3). cascade 하나의 voxel마다 이번 값과 재투영한 history 값을 history 가중 × alpha로
 // 섞어 새 텍스처 둘에 쓴다:
 //   P = 이번 min + (coord + 0.5) × 이번 voxel 크기, historyCoord = int3((P − 직전 min) ÷ 직전 voxel 크기)(0 쪽 자르기),
 //   alpha = historyCoord가 [0, Dim)³ 밖이면 0(cascade 1은 가장자리 fade를 곱한다), 결과 = lerp(이번, history, 가중 × alpha).
@@ -21,6 +21,15 @@ void TranslucencyLightingVolumeTemporalCompute(uint3 coord : SV_DispatchThreadID
     ambientTarget.GetDimensions(width, height, depth);
     const uint3 volumeSize = uint3(width, height, depth);
     if (all(coord < volumeSize)) {
+#if TRANSLUCENCY_VOLUME_MARK_TEXTURE
+        // 표지 없는 voxel은 비운다(52.11절 TLV5b3 — UE USE_MARK_TEXTURE "Skip empty voxels").
+        if (temporalMarks.Load(int4(int3(coord), 0)) == 0u) {
+            ambientTarget[coord] = float4(0.0, 0.0, 0.0, 0.0);
+            directionalTarget[coord] = float4(0.0, 0.0, 0.0, 0.0);
+            return;
+        }
+#endif
+
         const float4 currentMin = TranslucencyLightingVolumeTemporalRoot.currentMin;
         const float4 previousMin = TranslucencyLightingVolumeTemporalRoot.previousMin;
         const float4 control = TranslucencyLightingVolumeTemporalRoot.temporalControl;
@@ -41,6 +50,14 @@ void TranslucencyLightingVolumeTemporalCompute(uint3 coord : SV_DispatchThreadID
         }
 
         const int4 load = int4(clamp(historyCoord, int3(0, 0, 0), int3(volumeSize) - int3(1, 1, 1)), 0);
+#if TRANSLUCENCY_VOLUME_MARK_TEXTURE
+        // 직전 프레임에 표지 없던 voxel의 history는 계산되지 않았다(UE HasMarkHistory ∧ HistoryMark == 0).
+        if (TranslucencyLightingVolumeTemporalRoot.temporalMarkControl.x != 0u &&
+            temporalHistoryMarks.Load(load) == 0u) {
+            alpha = 0.0;
+        }
+#endif
+
         const float blend = control.z * alpha;
         ambientTarget[coord] = lerp(currentAmbient.Load(int4(int3(coord), 0)), historyAmbient.Load(load), blend);
         directionalTarget[coord] =

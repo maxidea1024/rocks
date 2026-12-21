@@ -867,7 +867,7 @@ BuildTranslucencyLightingVolumeInjection(const TranslucencyLightingVolumeBounds&
                     }
 
                     if (auto pushed = out.dispatches.TryPushBack(
-                            TranslucencyLightingVolumeInjectDispatch{cascade, entry, 1u});
+                            TranslucencyLightingVolumeInjectDispatch{cascade, entry, 1u, false});
                         !pushed) {
                         return pushed;
                     }
@@ -879,7 +879,7 @@ BuildTranslucencyLightingVolumeInjection(const TranslucencyLightingVolumeBounds&
             if (batchPass && batchEnd > batchFirst) {
                 if (auto pushed =
                         out.dispatches.TryPushBack(TranslucencyLightingVolumeInjectDispatch{
-                            cascade, batchFirst, batchEnd - batchFirst});
+                            cascade, batchFirst, batchEnd - batchFirst, true});
                     !pushed) {
                     return pushed;
                 }
@@ -1214,6 +1214,70 @@ void TranslucencyVolumeMarkPosition(const TranslucencyLightingVolumeConstants& s
     if (uvs.lerpFactor < 1.0) {
         mark(uvs.outer, 1);
     }
+}
+
+uint32 TranslucencyVolumeMarkPackVoxel(const IntVec3& coord) noexcept {
+    constexpr uint32 mask = (1u << TranslucencyVolumeMarkCoordBits) - 1u;
+    return (static_cast<uint32>(coord.x) & mask) |
+           ((static_cast<uint32>(coord.y) & mask) << TranslucencyVolumeMarkCoordBits) |
+           ((static_cast<uint32>(coord.z) & mask) << (2u * TranslucencyVolumeMarkCoordBits));
+}
+
+IntVec3 TranslucencyVolumeMarkUnpackVoxel(uint32 packed) noexcept {
+    constexpr uint32 mask = (1u << TranslucencyVolumeMarkCoordBits) - 1u;
+    return IntVec3(static_cast<int32>(packed & mask),
+                   static_cast<int32>((packed >> TranslucencyVolumeMarkCoordBits) & mask),
+                   static_cast<int32>((packed >> (2u * TranslucencyVolumeMarkCoordBits)) & mask));
+}
+
+ComputeGroupCount TranslucencyVolumeMarkDispatchGroups(uint32 count) noexcept {
+    return WrapGroupCount(GroupsFor(count, TranslucencyVolumeMarkIndirectThreads));
+}
+
+bool TranslucencyVolumeMarkDilate(Span<const uint32> marks, int32 dim, Span<uint32> out) noexcept {
+    if (dim <= 0) {
+        return false;
+    }
+
+    const usize count = static_cast<usize>(dim) * static_cast<usize>(dim) * static_cast<usize>(dim);
+    if (marks.Size() != count || out.Size() != count) {
+        return false;
+    }
+
+    for (uint32& value : out) {
+        value = 0;
+    }
+
+    const auto index = [dim](int32 x, int32 y, int32 z) noexcept {
+        return static_cast<usize>(x) +
+               static_cast<usize>(dim) *
+                   (static_cast<usize>(y) + static_cast<usize>(dim) * static_cast<usize>(z));
+    };
+    for (int32 z = 0; z < dim; ++z) {
+        for (int32 y = 0; y < dim; ++y) {
+            for (int32 x = 0; x < dim; ++x) {
+                if (marks[index(x, y, z)] == 0) {
+                    continue;
+                }
+
+                out[index(x, y, z)] = TranslucencyVolumeMarkValue;
+                for (int32 dz = -1; dz <= 1; dz += 2) {
+                    for (int32 dy = -1; dy <= 1; dy += 2) {
+                        for (int32 dx = -1; dx <= 1; dx += 2) {
+                            const int32 nx = x + dx;
+                            const int32 ny = y + dy;
+                            const int32 nz = z + dz;
+                            if (nx >= 0 && ny >= 0 && nz >= 0 && nx < dim && ny < dim && nz < dim) {
+                                out[index(nx, ny, nz)] = TranslucencyVolumeMarkValue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return true;
 }
 
 } // namespace rocks::render

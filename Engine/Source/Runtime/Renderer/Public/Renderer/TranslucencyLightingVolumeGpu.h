@@ -68,11 +68,49 @@ struct TranslucencyLightingVolumeShaders {
     UniquePtr<ShaderResourceMap> ambientCubemapMap;
     uint32 temporalEntry = NoShaderSetEntry;
     UniquePtr<ShaderResourceMap> temporalMap;
+    // 표지 소비(52.11절 TLV5b3): 주입 indirect 갈래·temporal·필터 표지 갈래(퍼뮤테이션 1)와 표지 CS
+    // 넷(dilate·gather·간접 인자·표지 밖 복사)이다.
+    uint32 injectIndirectEntry = NoShaderSetEntry;
+    SharedConstantSlotMap injectIndirectSlotMap;
+    UniquePtr<ShaderResourceMap> injectIndirectMap;
+    uint32 filterMarkEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> filterMarkMap;
+    uint32 temporalMarkEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> temporalMarkMap;
+    uint32 markDilateEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> markDilateMap;
+    uint32 markGatherEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> markGatherMap;
+    uint32 markArgsEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> markArgsMap;
+    uint32 markCopyEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> markCopyMap;
 
     bool IsOpen() const noexcept {
         return clearMap != nullptr && probeMap != nullptr && injectMap != nullptr &&
-               filterMap != nullptr && ambientCubemapMap != nullptr && temporalMap != nullptr;
+               filterMap != nullptr && ambientCubemapMap != nullptr && temporalMap != nullptr &&
+               injectIndirectMap != nullptr && filterMarkMap != nullptr &&
+               temporalMarkMap != nullptr && markDilateMap != nullptr && markGatherMap != nullptr &&
+               markArgsMap != nullptr && markCopyMap != nullptr;
     }
+};
+
+// 표지 소비 입력이다(52.11절 TLV5b3 — AddTranslucencyVolumeMarkGatherPasses가 만든다): cascade마다
+// 소비 표지(blur 켬이면 dilate 결과 — UE MarkTexture 교체), 표지된 voxel 목록(raw 읽기 view — uint
+// 원소 0 개수, 1부터 묶은 좌표 — 그 버퍼는 voxelBuffers, 시험 readback용)과 주입 indirect 갈래의
+// 간접 인자 버퍼(uint 셋)다.
+struct TranslucencyVolumeMarkVoxelLists {
+    GraphTexture marks[TranslucencyLightingVolumeCascadeCount];
+    GraphBufferView voxels[TranslucencyLightingVolumeCascadeCount];
+    GraphBuffer voxelBuffers[TranslucencyLightingVolumeCascadeCount];
+    GraphBuffer arguments[TranslucencyLightingVolumeCascadeCount];
+};
+
+// temporal·필터 표지 갈래 입력이다(52.11절 TLV5b3): cascade마다 이번 소비 표지와 직전 프레임 소비
+// 표지(null이면 표지 history 없음 — UE HasMarkHistory 0)다.
+struct TranslucencyLightingVolumeMarkInputs {
+    GraphTexture marks[TranslucencyLightingVolumeCascadeCount];
+    GraphTexture historyMarks[TranslucencyLightingVolumeCascadeCount];
 };
 
 // cascade마다 ambient·directional 그래프 텍스처다(inner 0·outer 1).
@@ -147,11 +185,15 @@ struct TranslucencyLightingVolumeInjectInputs {
     // directional 단 항목이 CSM을 표본하는가(UE
     // r.TranslucencyLightingVolume.InjectDirectionalLightCSM)다.
     bool injectDirectionalLightCsm = true;
+    // 표지된 voxel 목록이다(52.11절 TLV5b3 — null이면 표지 없음). 있으면 batch 묶음은 표지 밖 복사
+    // CS + 목록 간접 dispatch이고 따로 광원은 Dim³ dispatch다.
+    const TranslucencyVolumeMarkVoxelLists* markedVoxels = nullptr;
 };
 
-// 주입 CS를 넣는다(같은 cascade의 이어진 dispatch는 pass 하나로 합치고, pass마다 그 cascade의 새
-// ambient·directional Dim³을 만들어 앞 값 + 기여를 쓴다 — 52.6절 개정 562). 반환은 마지막 볼륨
-// 넷(dispatch가 없으면 volume 그대로)이다. 오류: 열리지 않음·입력 없음·Dim 범위 밖·항목 범위 밖
+// 주입 CS를 넣는다(같은 cascade의 이어진 dispatch는 pass 하나로 합치고 — 표지가 있으면 batch
+// 여부도 같아야 한다, pass마다 그 cascade의 새 ambient·directional Dim³을 만들어 앞 값 + 기여를
+// 쓴다 — 52.6절 개정 562·52.11절 TLV5b3). 반환은 마지막 볼륨 넷(dispatch가 없으면 volume
+// 그대로)이다. 오류: 열리지 않음·입력 없음·Dim 범위 밖·항목 범위 밖
 // InvalidArgument, 그래프·파이프라인 오류.
 ROCKS_RENDERER_API Result<TranslucencyLightingVolumeTextures>
 AddTranslucencyLightingVolumeInjectPasses(
@@ -174,26 +216,29 @@ AddTranslucencyLightingVolumeAmbientCubemapPasses(RenderGraph& graph, PipelineCa
 
 // temporal CS를 넣는다(52.10절 TLV5a — UE FilterTranslucencyLightingVolume temporal pass):
 // cascade마다 새 ambient·directional Dim³ = lerp(이번, 재투영한 history, 가중 × alpha)다(식은
-// TranslucencyVolumeTemporalReproject). history는 같은 Dim의 직전 프레임 볼륨이다. 반환은 새 볼륨
-// 넷이다. 오류: 열리지 않음·Dim 범위 밖·history 없음 InvalidArgument, 그래프·파이프라인 오류.
+// TranslucencyVolumeTemporalReproject). history는 같은 Dim의 직전 프레임 볼륨이다. marks가 있으면
+// 표지 갈래다(52.11절 TLV5b3 — 표지 0 voxel은 0, 직전 표지 0 voxel의 history는 alpha 0). 반환은
+// 새 볼륨 넷이다. 오류: 열리지 않음·Dim 범위 밖·history 없음·표지 없음 InvalidArgument, 그래프·
+// 파이프라인 오류.
 ROCKS_RENDERER_API Result<TranslucencyLightingVolumeTextures>
-AddTranslucencyLightingVolumeTemporalPasses(RenderGraph& graph, PipelineCache& cache,
-                                            ShaderSet& shaders,
-                                            const TranslucencyLightingVolumeShaders& opened,
-                                            const TranslucencyLightingVolumeTextures& volume,
-                                            const TranslucencyLightingVolumeTextures& history,
-                                            const TranslucencyLightingVolumeTemporalSpace& space,
-                                            int32 dim) noexcept;
+AddTranslucencyLightingVolumeTemporalPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const TranslucencyLightingVolumeShaders& opened,
+    const TranslucencyLightingVolumeTextures& volume,
+    const TranslucencyLightingVolumeTextures& history,
+    const TranslucencyLightingVolumeTemporalSpace& space, int32 dim,
+    const TranslucencyLightingVolumeMarkInputs* marks = nullptr) noexcept;
 
 // 공간 필터 CS를 넣는다(52.9절 TLV4a — UE FilterTranslucencyLightingVolume 공간 pass): cascade마다
-// 새 ambient·directional Dim³에 앞 볼륨의 여덟 trilinear 표본 평균을 쓴다. 반환은 새 볼륨
-// 넷이다. 오류: 열리지 않음·Dim 범위 밖 InvalidArgument, 그래프·파이프라인 오류.
+// 새 ambient·directional Dim³에 앞 볼륨의 여덟 trilinear 표본 평균을 쓴다. marks가 있으면 표지
+// 0 voxel은 0이다(52.11절 TLV5b3 — historyMarks는 보지 않는다). 반환은 새 볼륨 넷이다. 오류:
+// 열리지 않음·Dim 범위 밖·표지 없음 InvalidArgument, 그래프·파이프라인 오류.
 ROCKS_RENDERER_API Result<TranslucencyLightingVolumeTextures>
-AddTranslucencyLightingVolumeFilterPasses(RenderGraph& graph, PipelineCache& cache,
-                                          ShaderSet& shaders,
-                                          const TranslucencyLightingVolumeShaders& opened,
-                                          const TranslucencyLightingVolumeTextures& volume,
-                                          int32 dim) noexcept;
+AddTranslucencyLightingVolumeFilterPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const TranslucencyLightingVolumeShaders& opened,
+    const TranslucencyLightingVolumeTextures& volume, int32 dim,
+    const TranslucencyLightingVolumeMarkInputs* marks = nullptr) noexcept;
 
 // --- voxel 표지(52.11절 TLV5b2 — UE LumenTranslucencyReflectionsMarkUsedProbes의 볼륨 갈래) ---
 
@@ -221,5 +266,14 @@ ROCKS_RENDERER_API bool TranslucencyVolumeMarkSupported(graphics::Device& device
 ROCKS_RENDERER_API Result<TranslucencyVolumeMarkTextures>
 AddTranslucencyVolumeMarkClearPass(RenderGraph& graph, PipelineCache& cache,
                                    ShaderSet& engineShaders, int32 dim) noexcept;
+
+// 표지 소비 준비 pass를 넣는다(52.11절 TLV5b3 — UE GatherMarkedVoxels·DilateMarkedVoxelsCS):
+// cascade 마다 dilate면 새 표지(clear 0 → dilate CS)를 소비 표지로 삼고, voxel 목록(uint 1 + Dim³,
+// raw — 개수 칸 clear 0 → gather CS)과 간접 인자(간접 인자 CS)를 만든다. 오류: 열리지 않음·Dim 범위
+// 밖· 표지 없음 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<TranslucencyVolumeMarkVoxelLists> AddTranslucencyVolumeMarkGatherPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, ShaderSet& engineShaders,
+    const TranslucencyLightingVolumeShaders& opened, const TranslucencyVolumeMarkTextures& marks,
+    int32 dim, bool dilate) noexcept;
 
 } // namespace rocks::render

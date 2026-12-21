@@ -316,6 +316,9 @@ struct RendererSceneOutput {
     // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 표지를 그린 Deferred view만, 아니면 null —
     // cascade마다 Dim³ R32Uint, 0 또는 255)다.
     GraphTexture translucencyVolumeMark[TranslucencyLightingVolumeCascadeCount] = {};
+    // 소비 표지(52.11절 TLV5b3 — 표지 목록을 만든 view만, blur 켬이면 dilate 결과, 아니면 표지와
+    // 같다 — 시험·진단)다.
+    GraphTexture translucencyVolumeMarkUsed[TranslucencyLightingVolumeCascadeCount] = {};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -1159,11 +1162,13 @@ private:
 
     // view 하나의 export한 반투명 조명 볼륨 history다(52.10절 TLV5a — UE
     // FTranslucencyLightingViewState HistoryAmbient·HistoryDirectional): cascade마다 temporal pass
-    // 뒤·공간 blur 앞의 볼륨과 그 Dim이다.
+    // 뒤·공간 blur 앞의 볼륨과 그 Dim이다. marks는 그 프레임의 소비 표지다(52.11절 TLV5b3 — 표지
+    // 목록이 있던 프레임만, 아니면 null — UE HistoryMark).
     struct TranslucencyLightingVolumeHistoryEntry {
         ViewId view;
         RenderHandle ambient[TranslucencyLightingVolumeCascadeCount];
         RenderHandle directional[TranslucencyLightingVolumeCascadeCount];
+        RenderHandle marks[TranslucencyLightingVolumeCascadeCount] = {};
         int32 dim = 0;
     };
 
