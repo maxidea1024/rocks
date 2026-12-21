@@ -1267,8 +1267,14 @@ Result<TranslucencyVolumeMarkVoxelLists> AddTranslucencyVolumeMarkGatherPasses(
         auto listRead = graph.CreateBufferView(list.Value(), rawDesc);
         rawDesc.access = graphics::ViewAccess::ReadWrite;
         auto listWrite = graph.CreateBufferView(list.Value(), rawDesc);
-        if (!listRead || !listWrite) {
-            return ResultType::Failure(!listRead ? listRead.Error() : listWrite.Error());
+        // clear는 개수 칸(원소 0)만 지운다(UE AddClearUAVPass(VoxelAllocator) — 목록 본문은
+        // gather가 개수까지만 쓰고 소비도 개수까지만 읽는다).
+        rawDesc.elementCount = 1;
+        auto countWrite = graph.CreateBufferView(list.Value(), rawDesc);
+        if (!listRead || !listWrite || !countWrite) {
+            return ResultType::Failure(!listRead    ? listRead.Error()
+                                       : !listWrite ? listWrite.Error()
+                                                    : countWrite.Error());
         }
 
         graphics::BufferDesc argumentsDesc;
@@ -1288,7 +1294,8 @@ Result<TranslucencyVolumeMarkVoxelLists> AddTranslucencyVolumeMarkGatherPasses(
             return ResultType::Failure(argumentsWrite.Error());
         }
 
-        if (auto cleared = AddTranslucencyVolumeMarkListClear(graph, listWrite.Value()); !cleared) {
+        if (auto cleared = AddTranslucencyVolumeMarkListClear(graph, countWrite.Value());
+            !cleared) {
             return ResultType::Failure(cleared.Error());
         }
 

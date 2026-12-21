@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575·576·577·578·579·580·581·582·583·584)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575·576·577·578·579·580·581·582·583·584·585)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -22,7 +22,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV5a | 스펙(개정 572)·코드(개정 574)·리뷰 반영(개정 575) | 스펙 `b0426e588`, 구현 `175563d47`(TLV4b 리뷰 반영 포함), 리뷰 반영 `f4e1c5e18` | 형식 넷(빌드·단위 시험·self-test d3d12는 batch559 통과 — 장면 TL 프레임마다 716·716·720·720 표본 voxel, history 잃은 inner voxel 0·0·128·0, 프레임 1·4 reset) |
 | TLV5b1 | 스펙(개정 576)·코드(개정 577)·리뷰 반영(개정 580) | 스펙 `33fc74a1d`, 구현 `3654a9a07`, 리뷰 반영 `94c9d0b1f` | 리뷰 남은 항목(#6·#7·#9는 개정 583 — 아직 빌드 전, #10 SPIRV-Cross Location 검사·#12–18 시험 빈틈), self-test d3d11·opengl-es·vulkan-software(d3d12는 batch560 통과 — `D3D12 pixel storage: 32 texels, 0 mismatches, 1 ignored draws`; 리뷰 반영은 batch567 d3d12 통과) |
 | TLV5b2 | 스펙(개정 576)·코드(개정 578) | 스펙 `33fc74a1d`, 구현 `1bb31924a`·`d8dea65a0`(새 칸 기본 초기화 — batch561 `-Wmissing-field-initializers`) | 리뷰, 형식 넷(빌드·단위 시험·self-test d3d12는 batch562 — 장면 TM `40 marked voxels, 40 definite, 60 hidden-only, 0 outside the possible set, 0 definite missing, 0 hidden marked`; 셰이더 타입 수 단위 시험 2건(타입 225·기본 머티리얼 17)은 표지 VS·PS를 세지 않은 시험 쪽 잘못 — TLV5b3 commit에서 고침) |
-| TLV5b3 | 스펙(개정 576·579)·코드(개정 581) | 스펙(개정 576), 구현 규칙 보강 `3e138644a`, 구현·결정 `bd1b87122`(개정 581), 빌드 고침 `67fb0ac30`(원문 타입마다 하나)·`ec4c94a99`(Gather mip 수 out 인자)·`e5901f288`(목록 버퍼 usage Raw)·`5d0749e19`(장면 TM clear 둘) | 남은 시험 구현(개정 582 — 아직 빌드 전), 리뷰, 형식 넷(빌드·단위 시험·self-test d3d12는 batch567 통과 — "inject marked"·"inject marked and blurred" CPU 일치, 장면 TM 표지 대조 그대로·dilate·gather·간접 인자 pass) |
+| TLV5b3 | 스펙(개정 576·579)·코드(개정 581) | 스펙(개정 576), 구현 규칙 보강 `3e138644a`, 구현·결정 `bd1b87122`(개정 581), 빌드 고침 `67fb0ac30`(원문 타입마다 하나)·`ec4c94a99`(Gather mip 수 out 인자)·`e5901f288`(목록 버퍼 usage Raw)·`5d0749e19`(장면 TM clear 둘) | 남은 시험 구현(개정 582)·리뷰 반영(개정 585 — 아직 빌드 전), 형식 넷(빌드·단위 시험·self-test d3d12는 batch567 통과 — "inject marked"·"inject marked and blurred" CPU 일치, 장면 TM 표지 대조 그대로·dilate·gather·간접 인자 pass) |
 | TLV6a | 스펙(개정 584) | 52.12절 | 구현(번역 정의·차원·셰이더·렌더러·TestContent·장면 TV) |
 | TLV6b·TLV6c·TLV7 | 시작 전 | 52.12절 개요 | TLV6a 뒤 |
 
@@ -309,7 +309,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
     - **원문은 타입마다 하나(개정 579 고침 — batch563 쿠킹 실패).** 셰이더 타입은 자기 파라미터 생성 헤더만 받으므로 CS 넷을 `Lighting/TranslucencyVolumeMarkDilate.rsf`·`…Gather.rsf`·`…IndirectArgs.rsf`·`…Copy.rsf`로 나누고 공용 상수는 `Lighting/TranslucencyVolumeMarkCommon.rsh`다.
     - **voxel 목록 버퍼는 raw(개정 579 고침).** R32Uint typed가 아니라 raw 버퍼(`ByteAddressBuffer`·`RWByteAddressBuffer`, GLES는 SSBO 원자)다: gather는 `gatherVoxels.InterlockedAdd(0, 1, slot)` 뒤 `Store((1 + slot) × 4, 묶은 좌표)`, 주입 indirect 갈래·간접 인자 CS는 `Load`로 읽는다(typed 버퍼 원자는 형식마다 지원이 갈린다 — raw는 모든 형식에서 같다). 배치(원소 0 개수, 1부터 좌표)는 개정 579 그대로다.
     - **간접 인자 버퍼는 typed R32Uint**(`RWBuffer<uint>` — usage ShaderRead | ShaderWrite | Indirect, HV 간접 인자와 같은 선례)다.
-    - **개수 clear.** 목록 버퍼 개수 칸은 `ClearWritableBufferView`(raw view 0) pass `Renderer.TranslucencyVolumeMarkListClear`다.
+    - **개수 clear.** 목록 버퍼 개수 칸은 `ClearWritableBufferView`(raw view 0 — 원소 하나, 개정 585) pass `Renderer.TranslucencyVolumeMarkListClear`다.
     - **dilate 새 표지.** 표지 pass clear와 같은 `AddTranslucencyVolumeMarkClearPass`(엔진 셰이더 집합)로 새 표지 둘을 만들고 0으로 지운 뒤 dilate CS(pass `Renderer.TranslucencyVolumeMarkDilate`)가 쓴다. gather·간접 인자 pass는 `Renderer.TranslucencyVolumeMarkGather`·`Renderer.TranslucencyVolumeMarkIndirectArgs`, 표지 밖 복사는 `Renderer.TranslucencyVolumeMarkCopy`다.
     - **퍼뮤테이션.** 세 Bool 차원(`TRANSLUCENCY_VOLUME_INDIRECT_VOXELS`·`TRANSLUCENCY_VOLUME_MARK_TEXTURE`)은 퍼뮤테이션 id 1이 켬(`TranslucencyVolumeMarkPermutationOn`)이고, 갈래마다 자원 map을 따로 연다(그래프 접근 수집이 map에 없는 멤버를 버리므로).
     - **API.** `AddTranslucencyVolumeMarkGatherPasses(graph, cache, shaders, engineShaders, opened, marks, dim, dilate)` → `TranslucencyVolumeMarkVoxelLists{marks, voxels, voxelBuffers, arguments}`(voxelBuffers는 시험 readback용), 주입 입력 `markedVoxels`, 필터·temporal 입력 `TranslucencyLightingVolumeMarkInputs{marks, historyMarks}`.
@@ -318,7 +318,11 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
     - **남은 시험 구현(개정 582).**
       - **(a) 목록·인자·dilate readback.** GPU self-test "mark gather"(dilate 없음)·"mark gather with dilate"(표지 지원 장치만): 알려진 표지 8³(cascade마다 구석 셋과 (3x + 5y + 7z + cascade) mod 11 = 0인 흩어진 voxel) → `AddTranslucencyVolumeMarkGatherPasses` → cascade마다 `voxelBuffers`·`arguments`(dilate면 소비 표지까지)를 export해 읽는다. 판정: 목록 개수 = 표지 수, 항목마다 범위 안·표지됨·한 번(개수가 같으므로 집합이 같다), 간접 인자 = `TranslucencyVolumeMarkDispatchGroups(표지 수)`, dilate 표지 = `TranslucencyVolumeMarkDilate`.
       - **(c) temporal 표지 갈래.** 알려진 값 temporal 변형(52.10절)에 표지를 준 둘 — 이번 표지만((x + y + z + cascade) mod 4 ≠ 0, 직전 표지 없음 → `HasMarkHistory` 0이라 history 그대로)과 이번·직전 표지(직전 (x + 2y + z + cascade) mod 3 ≠ 0) — 를 CPU 참조(이번 표지 0 voxel 0, 자른 history 좌표의 직전 표지 0이면 가중 0)와 표본 대조한다. 직전 표지가 실제로 history를 버리는 표지 voxel이 있는가도 본다(시나리오 보장).
-      - **장면 TM 설정 A·B·C.** 장면 TM 배치에 그림자 없는 점 광원 하나(batch 항목)를 더해 설정마다 렌더러를 따로 만들어 한 프레임 그린다(temporal 끔). 볼륨 넷(RGBA16Float)과 소비 표지를 export해 통째로 읽는다(voxel 중심 probe는 lerp 0·1 voxel만 덮어 필터 이웃을 다 못 본다). 판정: A(표지 켬·blur 끔)는 A 표지 voxel에서 B(표지 끔·blur 끔)와 bit까지 같고 표지 밖은 0, 표지 voxel·표지 밖 voxel 모두에 B의 빛이 있다(표지가 batch를 줄임); C(표지 켬·blur 켬)의 소비 표지 ⊇ A 표지이고 더 많다(dilate), C 볼륨 = CPU 공간 필터(`TranslucencyVolumeSpatialFilterVoxel` — B 볼륨을 C 표지 밖 0으로 둔 값, half로 올림)이고 C 표지 밖 0이다(허용 오차는 장면 TL과 같다).
+      - **장면 TM 설정 A·B·C.** 장면 TM 배치에 그림자 없는 점 광원 하나(batch 항목)를 더해 설정마다 렌더러를 따로 만들어 한 프레임 그린다(temporal 끔). 볼륨 넷(RGBA16Float)과 소비 표지를 export해 통째로 읽는다(voxel 중심 probe는 lerp 0·1 voxel만 덮어 필터 이웃을 다 못 본다). 판정: A(표지 켬·blur 끔)는 A 표지 voxel에서 B(표지 끔·blur 끔)와 같고(장면 TL 허용 오차 — 개정 585) 표지 밖은 정확히 0, 표지 voxel·표지 밖 voxel 모두에 B의 빛이 있다(표지가 batch를 줄임); C(표지 켬·blur 켬)의 소비 표지 ⊇ A 표지이고 더 많다(dilate), C 볼륨 = CPU 공간 필터(`TranslucencyVolumeSpatialFilterVoxel` — B 볼륨을 C 표지 밖 0으로 둔 값, half로 올림)이고 C 표지 밖 0이다(허용 오차는 장면 TL과 같다).
+    - **리뷰 반영(개정 585).**
+      - **표지 셰이더 없는 반투명 머티리얼.** 표지 pass는 표지 셰이더(`TranslucencyVolumeMark` 타입)가 없는 반투명 머티리얼을 그리지 못한다. 그런 머티리얼이 표지 pass 묶음에 있으면 Warning 한 번(렌더러마다 — 머티리얼 번호·세대, 다시 쿠킹하라는 문구)과 함께 **그 view는 표지를 소비하지 않는다**(gather·표지 갈래 없음 — 표지 끔과 같은 결과). 표지 텍스처 자체는 그대로 만든다(`translucencyVolumeMark` 진단). 조용히 빛을 빼지 않는다.
+      - **개수 칸만 clear.** 개수 clear view는 같은 목록 버퍼의 raw ReadWrite view(offset 0, 원소 하나)다 — 목록 본문(최대 Dim³ 항목)은 gather가 개수까지만 쓰고 소비도 개수까지만 읽으므로 지우지 않는다(UE `AddClearUAVPass(VoxelAllocator)`가 개수 버퍼만 지운다).
+      - **장면 TM A = B 허용 오차.** 표지 voxel의 A = B는 bit 일치가 아니라 장면 TL 허용 오차(절대 1e-4 + 상대 2e-3)로 본다 — 주입 batch가 같아도 backend마다 합 순서·half 반올림이 갈릴 수 있다. 표지 밖 0은 정확히 본다.
 
 ### 52.12 TLV6 구현 규칙(개정 584 — UE `BasePassPixelShader.usf:247–399`·`:1387–1515`·`:1610–1621`, `MaterialShared.cpp:2923–2938`·`:6450–6466`, `TranslucentLighting.cpp:1397–1410`)
 
@@ -345,6 +349,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 585 | 2026-12-22 | TLV5b2·TLV5b3 리뷰 반영(52.11절 TLV5b3 개정 585 항): 표지 셰이더 없는 반투명 머티리얼이면 Warning 한 번·그 view 표지 소비 안 함, 개수 clear는 원소 하나 view, 장면 TM A = B는 장면 TL 허용 오차. |
 | 584 | 2026-12-22 | TLV6 구현 규칙(52.12절): 셋으로 나눔(픽셀 볼륨 조명·정점 볼륨 조명·self-shadow), UE 방식별 동작, 번역 정의 `TRANSLUCENCY_LIGHTING_MODE`·방향 세기·ThinTranslucent 오류, 반투명 pass 차원 `TRANSLUCENCY_VOLUME_LIGHTING`(view 경로별 — 이름 있는 차이), 셰이더 식·위치 offset(blue noise)·자원·GLES 세기, 렌더러 배선, TestContent 방식 고정·새 머티리얼 셋, 시험(장면 TV). |
 | 583 | 2026-12-22 | TLV5b1 리뷰 #6·#7·#9 반영(RenderBase 개정 94): D3D11 패스 시작에 묵은 VS·PS SRV 풀기·같은 OM UAV 묶음 다시 걸지 않기, OpenGL ES PS image barrier를 pass 경계에서 한 번(52.11절 TLV5b1 backend 문구 고침). |
 | 582 | 2026-12-22 | TLV5b3 남은 시험 구현(52.11절 TLV5b3 개정 582 항): 목록·간접 인자·dilate readback, temporal 표지 갈래 둘, 장면 TM 설정 A·B·C 볼륨 대조(볼륨 텍스처 통째 readback). |

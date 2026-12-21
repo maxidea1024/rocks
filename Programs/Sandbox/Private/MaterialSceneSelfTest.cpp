@@ -11242,7 +11242,8 @@ void RunTranslucencyVolumeMarkConsumeScenes(
     const auto half = [](uint16 bits) noexcept {
         return static_cast<double>(platform::PlatformMath::HalfToFloat(bits));
     };
-    // A = B(표지 voxel), A = 0(표지 밖). 표지 voxel·표지 밖 voxel 모두에 빛이 닿는가(B)도 센다.
+    // A = B(표지 voxel — 장면 볼륨 허용 오차, 주입 순서가 달라 합 반올림이 다를 수 있다), A =
+    // 0(표지 밖 — 정확히). 표지 voxel·표지 밖 voxel 모두에 빛이 닿는가(B)도 센다.
     uint32 markedCount = 0;
     uint32 markedLit = 0;
     uint32 unmarkedLit = 0;
@@ -11264,7 +11265,12 @@ void RunTranslucencyVolumeMarkConsumeScenes(
                     const uint16 a = marked.volume[base + channel];
                     const uint16 b = unmarked.volume[base + channel];
                     lit = lit || half(b) != 0.0;
-                    bad = bad || (on ? a != b : half(a) != 0.0);
+                    const double difference = half(a) - half(b);
+                    const double magnitude = half(b) < 0.0 ? -half(b) : half(b);
+                    const double tolerance = TranslucencyVolumeSceneAbsoluteTolerance +
+                                             TranslucencyVolumeSceneRelativeTolerance * magnitude;
+                    bad = bad || (on ? (difference < 0.0 ? -difference : difference) > tolerance
+                                     : half(a) != 0.0);
                 }
             }
 

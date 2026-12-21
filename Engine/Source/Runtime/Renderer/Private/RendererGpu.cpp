@@ -6213,6 +6213,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 프로젝트 셰이더 집합이 없으면 머티리얼 그리기가 없다(형식 사실도 없다).
     const bool formatDualSource =
         project_ != nullptr && project_->Library().Facts().dualSourceBlending;
+    // 반투명 조명 볼륨 표지 pass가 표지 셰이더 없는 반투명 머티리얼을 만났는가(52.11절 TLV5b3 —
+    // 그 view는 표지를 소비하지 않는다, 표지 끔과 같은 결과)다. 표지 pass 기록 직전에 지운다.
+    bool translucencyVolumeMarkIncomplete = false;
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
             bool gbuffer = false, bool gbufferD = false, bool withoutDepth = false,
@@ -6280,6 +6283,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 passes = inputPasses(material);
+            }
+
+            if (pass == MeshPass::TranslucencyVolumeMark && mesh != nullptr && passes != nullptr &&
+                passes->hasTranslucent && !passes->hasTranslucencyVolumeMark) {
+                translucencyVolumeMarkIncomplete = true;
+                if (!translucencyVolumeMarkMaterialReported_) {
+                    translucencyVolumeMarkMaterialReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Render material {Index}:{Generation} has no translucency volume "
+                                 "mark shaders (recook it); views drawing it light every "
+                                 "translucency volume voxel (reported once)",
+                                 batch.material.slot.index, batch.material.slot.generation);
+                }
             }
 
             if (mesh == nullptr || material == nullptr || passes == nullptr ||
@@ -9609,6 +9625,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphPassAccesses markAccesses(graph);
             const uint32 sceneConstantSamples = viewConstantSamples;
             viewConstantSamples = 1;
+            translucencyVolumeMarkIncomplete = false;
             auto drawsOf = recordMaterialDraws(MeshPass::TranslucencyVolumeMark,
                                                view.translucentBatches.View(), markAccesses);
             viewConstantSamples = sceneConstantSamples;
@@ -9740,7 +9757,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 // 표지 소비 준비(52.11절 TLV5b3 — UE GatherMarkedVoxels, 표지 뒤·조명 앞,
                 // DirectLighting view만 — UE :2896): blur 켬이면 dilate 표지가 소비 표지다.
-                if (!output.translucencyVolumeMark[0].IsNull() && view.view.directLighting) {
+                // 표지 셰이더 없는 반투명 머티리얼이 있으면(위 Warning) 소비하지 않는다.
+                if (!output.translucencyVolumeMark[0].IsNull() && view.view.directLighting &&
+                    !translucencyVolumeMarkIncomplete) {
                     TranslucencyVolumeMarkTextures marks;
                     for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount;
                          ++cascade) {
