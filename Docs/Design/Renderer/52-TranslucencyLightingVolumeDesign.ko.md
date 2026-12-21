@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575·576·577·578)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575·576·577·578·579)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -20,9 +20,9 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV4a | 스펙(개정 568)·코드(개정 569)·리뷰 반영(개정 570) | 스펙 `ca31d6066`, 구현 `7a30b617c`·`3c4bc8dd3`(clear dispatch 상수 타입 — batch553 빌드 실패), 리뷰 반영 `bce165041` | 형식 넷(빌드·단위 시험·self-test d3d12는 batch554 통과 — 리뷰 반영 전 tip, TLV4b batch가 다시 본다) |
 | TLV4b | 스펙(개정 568)·코드(개정 571)·리뷰 반영(개정 573) | 스펙 `ca31d6066`, 구현 `43ea2aef7`·`a6283b4dc`(없는 include — batch555)·`4b9641d0f`(산란 표지 이름 — batch556), 리뷰 반영(개정 573 — TLV5a 구현과 같은 commit) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch557 통과 — 리뷰 반영 전 tip; 리뷰 반영은 TLV5a batch가 본다) |
 | TLV5a | 스펙(개정 572)·코드(개정 574)·리뷰 반영(개정 575) | 스펙 `b0426e588`, 구현 `175563d47`(TLV4b 리뷰 반영 포함), 리뷰 반영 `f4e1c5e18` | 형식 넷(빌드·단위 시험·self-test d3d12는 batch559 통과 — 장면 TL 프레임마다 716·716·720·720 표본 voxel, history 잃은 inner voxel 0·0·128·0, 프레임 1·4 reset) |
-| TLV5b1 | 스펙(개정 576)·코드(개정 577) | 스펙 `33fc74a1d`, 구현 `3654a9a07` | 빌드·단위 시험·self-test 넷(`pixel storage` — batch560 진행), 리뷰 |
-| TLV5b2 | 스펙(개정 576)·코드(개정 578) | 스펙 `33fc74a1d`, 구현(개정 578 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(장면 TM), 리뷰, 형식 넷 |
-| TLV5b3 | 스펙(개정 576) | 스펙(개정 576) | 코드(표지 소비 — TLV5b2 뒤), 빌드·단위 시험·self-test(`KnownMarks` 갈래·장면 TM 확장), 리뷰, 형식 넷 |
+| TLV5b1 | 스펙(개정 576)·코드(개정 577) | 스펙 `33fc74a1d`, 구현 `3654a9a07` | 리뷰, self-test d3d11·opengl-es·vulkan-software(빌드·단위 시험·self-test d3d12는 batch560 통과 — `D3D12 pixel storage: 32 texels, 0 mismatches, 1 ignored draws`) |
+| TLV5b2 | 스펙(개정 576)·코드(개정 578) | 스펙 `33fc74a1d`, 구현 `1bb31924a`·`d8dea65a0`(새 칸 기본 초기화 — batch561 `-Wmissing-field-initializers`) | 빌드·단위 시험·self-test d3d12(장면 TM — batch562), 리뷰, 형식 넷 |
+| TLV5b3 | 스펙(개정 576·579) | 스펙(개정 576), 구현 규칙 보강(개정 579 — 이 행을 고친 commit) | 코드(표지 소비), 빌드·단위 시험·self-test(`KnownMarks` 갈래·장면 TM 확장), 리뷰, 형식 넷 |
 | TLV6–TLV7 | 시작 전 | — | 52.3절 차례 |
 
 ### 52.1 UE 근거와 범위
@@ -293,10 +293,22 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - **blur·temporal 둘 다 끔.** 표지가 있어도 필터가 없으므로 표지 없는 voxel은 batch 광원만 빠진 값이다(UE와 같다 — 이름 있는 결과).
   - **시험.** 단위: 묶기 풀기(10 bit 셋), 감은 그룹 수(0·1·64·65·65535 × 64 + 1 개 경계), CPU dilate. GPU self-test(반투명 조명 볼륨 self-test 갈래 `KnownMarks`): 알려진 표지 4³ → dilate = CPU, gather 개수 = 표지 수·목록 집합 = 표지 집합, indirect 인자 = CPU; batch 주입 indirect 갈래 = 표지 voxel만 CPU batch 참조·나머지 그대로; blur·temporal 표지 갈래 = CPU(표지 없는 voxel 0, history 표지 0 → history 무시). 장면 TM 넷째 프레임까지 확장: 표지 켬 view의 볼륨 = 표지 voxel만 batch 광원이 있는 CPU 참조, 프레임 사이 표지 history 사용. 형식 넷.
 
+  - **구현 규칙 보강(개정 579).**
+    - **셰이더 타입(엔진 CS, Deferred만 — 원문 `Lighting/TranslucencyVolumeMarkGather.rsf`).** `TranslucencyVolumeMarkDilateCompute`(4³ — 표지 `Texture3D<uint>` → 새 R32Uint 3D, UE `DilateMarkedVoxelsCS`), `TranslucencyVolumeMarkGatherCompute`(4³ — UE `GatherMarkedVoxelsCS`), `TranslucencyVolumeMarkIndirectArgsCompute`(1 — UE `InitIndirectArgsCS`), `TranslucencyVolumeMarkCopyCompute`(4³ — 아래 표지 밖 복사). 파라미터는 CS마다 구조체 하나(`TranslucencyVolumeMarkDilate`·`…Gather`·`…IndirectArgs`·`…Copy`).
+    - **voxel 목록 버퍼 하나(이름 있는 차이).** UE는 할당자(구조화 uint 1)·목록(Dim³) 버퍼 둘이다. Rocks는 R32Uint 버퍼 하나(원소 1 + Dim³ — 원소 0이 개수, 1부터 x | y << 10 | z << 20)다: 주입 CS가 버퍼 SRV를 하나만 더 묶는다(GLES 텍스처 유닛 16 한도 — 결과 같음). 개수 칸은 graph buffer clear(`ClearWritableBufferView` 0 — UE `AddClearUAVPass`)로 0이고, gather는 `InterlockedAdd(list[0], 1, slot)` 뒤 `list[1 + slot]`에 쓴다(HV 격자 할당자와 같은 R32Uint 버퍼 원자 — 47.5f절).
+    - **간접 인자.** CS 하나가 `DispatchArgumentsForThreads(개수, 64)`(EngineShaders `ComputeDispatch.rsh` — 감싸기는 Rocks 규칙 (min(g, 65535), ⌈g ÷ 65535⌉, 1), UE `GetGroupCountWrapped`의 폭 128 감기와 다른 이름 있는 차이 — 결정 SLD26)를 Indirect 버퍼(3 uint)에 쓴다. 주입 indirect 갈래는 `UnwrapDispatchThreadId(groupId, groupIndex, 64)`로 목록 번호를 되돌린다.
+    - **주입 indirect 갈래.** 주입 CS에 퍼뮤테이션 `TRANSLUCENCY_VOLUME_INDIRECT_VOXELS`(Bool — 0이 지금 CS)를 더하고 파라미터에 `translucencyVolumeMarkedVoxels`(버퍼 view slot 4)를 더한다. 표지가 있는 view·cascade에서 dispatch를 batch 여부로 나눈다(`TranslucencyLightingVolumeInjectDispatch::batched` — 같은 cascade·같은 batch 여부의 이어진 dispatch만 합친다; 표지가 없으면 지금처럼 cascade만 본다). batch 묶음은 새 텍스처 쌍에 (1) 표지 밖 복사 CS(표지 0 voxel = 앞 값 — UE typed UAV load 갈래의 "건드리지 않음"과 같은 결과; UE 비 typed 갈래는 표지 밖이 정의되지 않는다) (2) indirect 주입(표지 voxel = 앞 값 + batch 합)을 넣는다. 따로 광원(그림자·HV 그림자·batch 끔)은 지금처럼 Dim³ dispatch다(UE와 같다).
+    - **필터 표지 갈래.** temporal·blur CS에 퍼뮤테이션 `TRANSLUCENCY_VOLUME_MARK_TEXTURE`(Bool)를 더한다. 둘 다 표지 0 voxel은 ambient·directional 0을 쓰고 끝낸다. temporal은 root 상수에 `temporalMarkControl`(uint4 — x = HasMarkHistory, 64 byte)을 더하고 `HasMarkHistory ∧ historyMarks.Load(자른 historyCoord) == 0`이면 alpha 0이다(자르기는 52.10절 history Load와 같다 — 범위 밖은 alpha가 이미 0). history 표지가 없으면 이번 표지를 자리에 묶는다(읽지 않음 — UE `OrBlack3DIfNull`).
+    - **자리·조건.** 표지 pass 바로 뒤(표지 lambda 안), view `directLighting`일 때(UE `:2896`): blur 켬이면 cascade마다 dilate(새 텍스처 clear 0 → CS) 뒤 그 결과가 소비 표지다(UE `MarkTexture` 교체). 그다음 목록 clear·gather·간접 인자. `RendererSceneOutput::translucencyVolumeMark`는 표지 pass 결과 그대로(dilate 앞 — 장면 TM 표지 대조), 소비 표지는 `translucencyVolumeMarkUsed`(시험·진단)다. 표지 텍스처가 없는 view(표지 끔·장치 못 씀)는 지금 경로 그대로다.
+    - **표지 history.** history 항목에 `marks[cascade]`(소비 표지 export — temporal 켬·view state view, 표지가 있을 때만, 아니면 null — UE `:2814–2821`)를 더한다. previous로 넘길 때 표지 handle이 Ready가 아니면 그 항목의 표지만 null(볼륨 history는 쓴다)이다. `HasMarkHistory` = 직전 항목 표지 handle 있음. retire 자리 셈은 cascade마다 셋이다.
+    - **CPU 참조.** `TranslucencyVolumeMarkPackVoxel`·`UnpackVoxel`, `TranslucencyVolumeMarkDispatchGroups(개수)`(= `WrapGroupCount(GroupsFor(개수, 64))`), `TranslucencyVolumeMarkDilate(표지 Dim³, Dim, out)`.
+    - **시험(구현).** 단위: 묶기 풀기(0·255·Dim − 1 = 255 경계), 감은 그룹 수(0·1·64·65·65535 × 64·65535 × 64 + 1), CPU dilate(구석 voxel·대각 여덟·범위 밖 버림), 주입 dispatch batch 표지·나눔. GPU self-test `KnownMarks`(반투명 조명 볼륨 self-test): (a) 알려진 표지 8³(흩어진 voxel·구석) → dilate = CPU, 목록 개수 = 표지 수, 목록 집합 = 표지 집합, 간접 인자 = CPU; (b) 주입 batch 변형에 표지를 주어 voxel 중심 표본 = 표지 voxel은 모든 dispatch, 표지 밖 voxel은 batch가 아닌 dispatch만의 CPU 합; (c) temporal·blur 표지 갈래 = CPU(표지 밖 0, history 표지 0 → history 무시). 장면 TM 확장(점 광원 하나 — 그림자 없음, batch): 설정 셋을 따로 렌더러로 그린다 — A 표지 켬·blur 끔, B 표지 끔·blur 끔, C 표지 켬·blur 켬. 판정: A의 볼륨 = B의 볼륨(GPU 표지 voxel — 같은 CS 식·같은 항목 순서라 정확히 같다), 표지 밖 0; C의 볼륨 = CPU 공간 필터(B 볼륨을 dilate한 GPU 표지 밖 0으로 둔 값) — dilate 표지 밖 0(half 허용 오차는 장면 TL과 같다). 스펙의 "넷째 프레임까지"는 history 표지를 GPU self-test (c)가 맡는 것으로 바꾼다(장면 수준은 설정 셋이 소비 세 갈래를 본다).
+
 ### 52.13 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 579 | 2026-12-22 | TLV5b3 구현 규칙 보강(52.11절 TLV5b3 끝): 엔진 CS 넷(dilate·gather·간접 인자·표지 밖 복사), voxel 목록 버퍼 하나(원소 0 개수 — 이름 있는 차이), 간접 인자 감기는 Rocks 규칙, 주입 indirect 퍼뮤테이션·batch 여부로 dispatch 나눔·표지 밖 복사(UE typed load 갈래와 같은 결과), 필터 표지 퍼뮤테이션·`temporalMarkControl`, 자리(표지 뒤·directLighting), 출력 `translucencyVolumeMarkUsed`, 표지 history(Ready 아니면 표지만 null), CPU 참조, 시험(장면 TM 설정 셋 차등 대조). TLV5b1 batch560 d3d12 통과·TLV5b2 batch561 빌드 실패 고침(52.0). |
 | 578 | 2026-12-22 | TLV5b2 구현 결정(52.11절 TLV5b2 끝): CVar·pass 번호·셰이더 타입(형식 거르기·머티리얼 선택적 열기), 쓰기 텍스처 slot 0·1, 상수 slot `TranslucencyVolumeMark`·HZB 매개변수(HZB 없는 view 시험 끔), 셰이더 순서, 축소 rect(크기 0 가능)·mip·View 사본, 자리·Warning 조건(형식·장치)·그리기 없어도 clear, 장면 TM 판정을 가능·확정 집합으로, 단위 시험. TLV5a batch559 d3d12 통과(52.0). |
 | 577 | 2026-12-22 | TLV5b1 구현(52.11절): `VULKAN_ANDROID`는 placeholder라 형식 기능 목록에서 뺌, D3D11 OM UAV 묶기·풀기 자리, Vulkan 그리기는 `UavGraphics` 상태가 아니면 무시, OpenGL ES 그리기 뒤 barrier, 장치 셰이더 집합 런타임 확인, 렌더 그래프 손 선언 규칙(Raster 텍스처 `UavGraphics`만), GPU self-test 모양(R8Unorm 대상·묶기 전 그리기 무시·렌더러 self-test에서도 돈다). |
 | 576 | 2026-12-21 | TLV5b 구현 규칙(52.11절): TLV5b1·b2·b3 나눔, PS storage image 기반(형식 기능 `pixelStorage` — 런타임 확인, 워커 예외·backend 위치·Graphics 쓰기 텍스처 slot·패스 안 무순서 규칙·렌더 그래프 Raster `UavGraphics` — ShaderSystem 개정 88·RenderBase 개정 93), 표지 mesh pass(CVar·R32Uint 표지 — 이름 있는 차이·그리기 전용 pass·버리는 색 대상·1/4 축소·HZB 시험·Warning), 표지 소비(dilate·gather·감은 indirect 인자·batch indirect 갈래·필터 표지 갈래·표지 history), 시험. |
