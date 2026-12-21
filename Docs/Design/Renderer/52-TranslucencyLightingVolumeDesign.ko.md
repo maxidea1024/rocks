@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -19,7 +19,9 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV3b | 스펙(개정 564)·코드(개정 566)·리뷰 반영(개정 567) | 스펙 `5adeca877`, 구현 `7f45c2701`·`1fc38592b`(셰이더 타입 상수 slot), 리뷰 반영 `41671c750`·`ee11da486`(시험 float 비교) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch552 통과 — 장면 IM 8 dispatch·그림자 있음) |
 | TLV4a | 스펙(개정 568)·코드(개정 569)·리뷰 반영(개정 570) | 스펙 `ca31d6066`, 구현 `7a30b617c`·`3c4bc8dd3`(clear dispatch 상수 타입 — batch553 빌드 실패), 리뷰 반영 `bce165041` | 형식 넷(빌드·단위 시험·self-test d3d12는 batch554 통과 — 리뷰 반영 전 tip, TLV4b batch가 다시 본다) |
 | TLV4b | 스펙(개정 568)·코드(개정 571) | 스펙(개정 568), 구현(개정 571 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12, 리뷰, 형식 넷 |
-| TLV5–TLV7 | 시작 전 | — | 52.3절 차례 |
+| TLV5a | 스펙(개정 572) | 스펙(개정 572 — 이 행을 고친 commit) | 코드, 빌드·단위 시험·self-test d3d12(장면 TL), 리뷰, 형식 넷 |
+| TLV5b | 시작 전 | — | 스펙(TLV5a 뒤 — 52.3절 5) |
+| TLV6–TLV7 | 시작 전 | — | 52.3절 차례 |
 
 ### 52.1 UE 근거와 범위
 
@@ -40,7 +42,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 2. **TLV2 — 그림자 없는 광원 주입.** 광원 하나 주입 CS(directional·point·spot·rect — UE `TranslucentLightInjectionShaders.usf`의 감쇠·IES·rect 정확도 CVar), 광원 경계 voxel 범위, simple light, light grid batch CS(`r.TranslucencyLightingVolume.Batch`), 광원 채널·`DirectLighting` show flag.
 3. **TLV3 — 그림자·light function 주입.** 둘로 나눈다(개정 561 — 52.7절). **TLV3a** 그림자 map(directional CSM 단마다 주입·spot·point·rect cube, `InjectDirectionalLightCSM`). **TLV3b** light function atlas, 구름 그림자, 이종 볼륨 그림자(UE AVSM — batch 조건 포함).
 4. **TLV4 — ambient cubemap과 공간 필터.** 둘로 나눈다(개정 568 — 52.9절). **TLV4a** 공간 blur(`r.TranslucencyLightingVolume.Blur`)와 history 갱신 조건. **TLV4b** post 설정 ambient cubemap(렌더 설정 목록·Deferred ambient cubemap 합성 pass·TLV 주입 — 기반을 같이 만든다).
-5. **TLV5 — temporal 누적·voxel 표지.** history(view state)·재투영(`SetReprojectionParameters`)·history 가중 둘, voxel 표지(`MarkVoxels` — 반투명 base pass가 읽는 voxel만 갱신).
+5. **TLV5 — temporal 누적·voxel 표지.** 둘로 나눈다(개정 572 — 52.10절). **TLV5a** temporal 누적(history 텍스처(view state)·재투영(`SetReprojectionParameters`)·history 가중 — specular 방향 가중은 MegaLights 단계)과 렌더러 수준 시험 장면(TLV4a history·TLV4b 배선을 함께 본다). **TLV5b** voxel 표지(`MarkVoxels` — 반투명 표지 mesh pass(UE `LumenTranslucencyRadianceCacheMark` 기반을 같이 만든다)·dilate·표지 voxel 목록·indirect 주입·필터 표지 갈래·표지 history).
 6. **TLV6 — 반투명 머티리얼 소비.** Deferred view의 반투명 base pass가 `TranslucencyLightingMode`대로 평가: Volumetric NonDirectional·Directional·PerVertex 둘(정점에서 표본)·Surface TranslucencyVolume(볼륨 + 반사)·Surface ForwardShading(지금 Forward 조명), 위치 offset 반경(blue noise), self-shadow(Fourier opacity map — 기반 포함). Forward+ view는 UE forward shading처럼 지금 Forward 조명 그대로(UE `!FORWARD_SHADING` 조건).
 7. **TLV7 — 시각화·debug.** voxel 구 시각화(`Visualize`·반경 배율·cascade 선택), debug 출력(`Debug`).
 
@@ -211,10 +213,27 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
     - **V(Rocks Deferred 규칙).** 직교 view(viewToClip._44 ≥ 1)면 V = −view 전방, 아니면 normalize(−translated 위치)(Deferred 조명·SSR과 같다 — UE `-normalize(ScreenVector)`와 원근에서 같다).
     - **시험(52.9절 시험 항목의 구현 — 다른 점).** (1) TLV 주입은 반투명 조명 볼륨 self-test 안 갈래(`VolumeSource::KnownAmbientCubemap`)다: 알려진 값 4³ 볼륨 + 64 폭 시험 cube 둘(mip 일곱 — 0–5는 mip마다 고른 색, 마지막 1 × 1 mip은 face마다 다른 색)·색 배율 둘 → 표본 대조 CS 결과 ambient = CPU trilinear + Σ 평균 × 배율, directional 그대로(같은 표본 경로가 lerp·cascade를 본다 — Dim 8 전체 readback 대신). (2) 합성 self-test(`AmbientCubemapSelfTest`)는 4 × 3 픽셀(하늘·Unlit·DefaultLit 다섯 갈래(roughness 1·0.25·0·0.75, metallic 1·AO 0.5, F0 0), SubsurfaceProfile, ClearCoat 둘(NoV 1·0.8), Subsurface, Hair)과 산란 켬·끔 view 둘이다. cube는 mip마다 고른 색(모든 face 같은 색 c_m — 표본 = mip 보간이라 확산 mip·specular mip 식을 드러낸다), PreintegratedGF는 고른 상수 표(RGBA8 (160, 48) — bilinear가 정확, 표 조회 식은 sky 시험이 이미 본다), 허용 2 × 10⁻³ + 1 %(mip 분수 가중 정밀도). (3) 장면 IM 항목은 넣지 않는다(이름 있는 의존 — TLV5): 장면 IM view는 조도 계 CPU 대조가 장면 색을 읽어 ambient 가산을 섞을 수 없다. 렌더러 수준 배선(목록 묶기·합성 pass 자리·TLV 주입)은 TLV5가 만드는 렌더러 수준 history 시험 장면에서 함께 본다.
 
+### 52.10 TLV5 구현 규칙(개정 572 — UE `TranslucentLighting.cpp:139–151`·`:2417–2843`, `TranslucentLightingShaders.usf:96–100`·`:192–343`, `TranslucencyVolumeInjectionCommon.ush:21–33`, `TranslucentLightingViewState.h`)
+
+- **TLV5a — temporal 누적.**
+  - **CVar·설정.** `render.translucency_lighting_volume.temporal`(0·1, 0 — UE `r.TranslucencyLightingVolume.Temporal` 기본 false), `.temporal.history_weight`(float, 0.9, [0, 1] — UE는 쓸 때 clamp, Rocks CVar 범위가 거부한다 — 52.4절 규칙). `TranslucencyLightingVolumeSettings::temporal`·`historyWeight`, `…FromCVars`·`Clamp…`(NaN·범위 밖 → 기본값·자르기, Warning은 렌더러). UE `Temporal.SpecularDirectionHistoryWeight`는 specular 방향 볼륨(MegaLights 단계 — 52.1절)과 함께 들인다(이름 있는 의존).
+  - **history 갱신 조건(UE `:2473–2491`).** `TranslucencyLightingVolumeUpdatesHistory` = blur ∨ temporal(TLV4a의 blur만을 고친다). 둘 다 꺼지면 history 경계를 갱신하지 않고 history 텍스처를 놓는다(UE `ReleaseTranslucencyLightingVolumeHistory`). temporal이 꺼지면 history 텍스처를 놓는다(UE `:2681–2685`).
+  - **history 텍스처(view state — UE `HistoryAmbient`·`HistoryDirectional`).** `SceneBuffers::latestTranslucencyLightingVolume`·`previousTranslucencyLightingVolume`(항목 `TranslucencyLightingVolumeHistoryEntry { ViewId view; RenderHandle ambient[2], directional[2]; int32 dim; }` — 다른 view history와 같은 latest·previous 규칙: 프레임 처음에 이번 프레임에도 있고 `historyReset` 아니고 넷 모두 Ready인 항목만 previous로, latest handle은 모두 retired). export는 temporal이 켜지고 view state가 있는 view(반사·sky capture view 아님 — UE `View.ViewState`)만, 텍스처는 temporal pass 뒤·공간 blur 앞의 볼륨이다(UE `:2671–2677` — history가 없어 temporal pass를 건너뛴 프레임은 주입 볼륨 그대로).
+  - **유효 history(UE `SetReprojectionParameters` ∧ `bHasValidHistory`).** temporal ∧ view state ∧ `historyReset` 아님(UE `bCameraCut ∨ bPrevTransformsReset`) ∧ previous 항목 있음 ∧ 항목 `dim` = 이번 Dim(이름 있는 차이 — UE는 Dim이 바뀐 history를 크기 확인 없이 읽는다) ∧ view history 경계 있음(`translucencyLightingVolumeViews` — TLV1). 아니면 temporal pass 없이 지나간다.
+  - **temporal CS `Lighting/TranslucencyLightingVolumeTemporal.rsf`(엔진 타입 `TranslucencyLightingVolumeTemporalCompute` — Deferred만, 4³ 스레드, UE `FilterTranslucentVolumeCS` `USE_TEMPORAL_FILTER` 1·`USE_SPATIAL_FILTER` 0·`USE_MARK_TEXTURE` 0).** cascade마다 dispatch 하나, 새 ambient·directional 텍스처 둘을 쓴다. 자원: 이번 ambient·directional(Load), history ambient·directional(Load), 쓰기 둘. root 상수 64 byte: 이번 cascade translated min(xyz, w = 1 ÷ Dim), 직전 translated min(xyz — history world min을 이번 view의 translated 원점으로 옮긴 값, UE `HistoryVolumeMin + PreViewTranslation`), (직전 voxel 크기, 이번 voxel 크기, history 가중, cascade 번호). voxel마다(UE 식 그대로):
+    - P = 이번 min + (coord + 0.5) × 이번 voxel 크기, historyCoord = int3((P − 직전 min) ÷ 직전 voxel 크기)(HLSL float → int 변환 — 0 쪽 자르기, UE 같다).
+    - alpha = historyCoord가 [0, Dim)³ 밖이면 0, 아니면 1. cascade 1이면 alpha ×= 경계 fade(UE `GetBorderLerpFactorFromVolumeUVs` — uv = (coord + 0.5) ÷ Dim, TLV2 주입 CS·CPU `TranslucencyVolumeBorderTransitionScale`와 같은 식).
+    - 결과 = lerp(이번, history[historyCoord], 가중 × alpha)(ambient·directional 각각, 네 채널).
+    - 이름 있는 차이(결과 같음): history Load 좌표를 [0, Dim − 1]로 자른다 — UE는 범위 밖을 그대로 읽는다(D3D 0). GLES·Vulkan 범위 밖 texelFetch는 정의되지 않아 NaN이면 lerp(a, NaN, 0)이 NaN이 된다. 자른 값은 유한이라 alpha 0의 결과가 정확히 이번 값이다.
+  - **자리(UE `RenderTranslucencyLightingVolume` — 필터 안 차례).** 광원 주입 → ambient cubemap 주입(TLV4b) → temporal(유효 history일 때) → history export(temporal 켬) → 공간 blur(TLV4a — blur 켬) → 소비.
+  - **API.** `TranslucencyLightingVolumeShaders`에 `temporalEntry·temporalMap`(같은 Open, `IsOpen`에 든다), `AddTranslucencyLightingVolumeTemporalPasses(graph, cache, shaders, opened, volume, history, const TranslucencyLightingVolumeTemporalSpace& space, dim) → 새 볼륨`(space = cascade마다 이번·직전 translated min과 voxel 크기, 가중). CPU 참조 `TranslucencyVolumeTemporalVoxel(이번 값, history 표본 함수, space, cascade, coord, dim)`(double — historyCoord·alpha·lerp).
+  - **시험.** 단위: CVar 기본·범위(가중 1.5 거부), `UpdatesHistory`(blur·temporal 넷 조합), CPU temporal voxel(같은 자리 → lerp 가중, 한 voxel 옮김 → 끝 줄 alpha 0, 음수 −0.5 voxel → 0 쪽 자르기로 0, cascade 1 경계 fade). GPU self-test(반투명 조명 볼륨 self-test 갈래): 알려진 4³ 볼륨 + 다른 알려진 history 4³(직전 min을 한 voxel 옮김) → 표본 = CPU temporal voxel의 trilinear(10⁻²), cascade 1 경계 fade 포함. **렌더러 수준 장면 TL**(MaterialSceneSelfTest — TLV4a·TLV4b의 미룬 렌더러 수준 시험을 겸한다): Deferred view 하나, 광원 없음, view post에 ambient cubemap 항목(64 폭 시험 cube를 handle 표에 Ready TextureCube로 등록), 렌더러 설정 Dim 8·blur 끔·temporal 켬·가중 0.9. 프레임 1 색 배율 T1 → voxel 표본 ambient = 평균 × T1(history 없음); 프레임 2 T2 → lerp(평균 × T2, 평균 × T1, 0.9 × alpha); 프레임 3 카메라를 inner voxel 둘만큼 옮기고 T3 → 재투영 CPU 참조(직전 프레임 상수로 historyCoord — 끝 voxel alpha 0); 프레임 4 `historyReset` → 평균 × T4. pass 순서: `Renderer.AmbientCubemapComposite`가 `Renderer.ReflectionEnvironment` 뒤, `Renderer.TranslucencyLightingVolumeAmbientCubemap`이 주입 뒤·temporal 앞, `Renderer.TranslucencyLightingVolumeTemporal`은 프레임 2·3만. 형식 넷.
+
 ### 52.13 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 572 | 2026-12-21 | TLV5를 TLV5a(temporal 누적)·TLV5b(voxel 표지)로 나눔(52.3절). TLV5a 구현 규칙(52.10절): CVar 둘·설정, history 갱신 조건 blur ∨ temporal, history 텍스처 latest·previous, 유효 history(Dim 같음 — 이름 있는 차이), temporal CS(UE 식, history Load 좌표 자르기 — 결과 같은 이름 있는 차이), 자리, API, 시험(GPU 갈래·렌더러 수준 장면 TL — TLV4a·TLV4b 미룬 시험 겸함). |
 | 571 | 2026-12-21 | TLV4b 구현 결정(52.9절 TLV4b 구현 결정): API(합성 pass·TLV 주입 pass·CPU 식), RendererGpu 목록 묶기·자리, roughness 하한(효과 없는 이름 있는 차이), V 규칙, 시험 구현(TLV 주입은 반투명 조명 볼륨 self-test 갈래, 합성 4 × 3·산란 켬·끔·mip마다 고른 cube·상수 GF, 장면 IM 항목은 TLV5 렌더러 수준 시험으로). TLV4a batch554 d3d12 통과(52.0). |
 | 570 | 2026-12-21 | TLV4a 리뷰 반영(52.9절 TLV4a 구현 결정): dispatch 도우미 기본 상수 타입 지움(nullptr 추론 실패 — batch553), blur CVar 설정 시험, self-test blur 원본 비선형 항, 장면 IM 위 한계 비교 문장 정정, history 렌더러 수준 시험은 TLV5(이름 있는 의존). TLV3b batch552 d3d12 통과(52.0). |
 | 569 | 2026-12-21 | TLV4a 구현 결정(52.9절 TLV4a 끝): root 상수 (1 ÷ Dim, 0, 0, 0), dispatch 도우미 상수 타입 일반화, 반환 새 볼륨, history 조건 함수, self-test는 알려진 값 4³ 볼륨 표본 대조(전 voxel readback 대신), 장면 IM 필터 커널 비교·pass 순서 앞부분 이름. |
