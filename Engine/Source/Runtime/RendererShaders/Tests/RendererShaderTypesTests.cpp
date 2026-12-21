@@ -138,7 +138,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // CS(51.4.3절 PP1c1)가 더해졌다. exposure fusion setup·섞기 CS(51.4.4절 PP1d)가 더해졌다.
     // canvas 글자 PS(51.4.5절 PP1e1)가 더해졌다. 지역 노출 가시화·칸 섞기 PS(51.4.5절 PP1e2)가
     // 더해졌다.
-    REQUIRE(types.Size() == 214);
+    REQUIRE(types.Size() == 216);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -515,7 +515,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // CS 하나(51.4.2절 PP1b2)와 지역 노출 grid·log 휘도 CS 둘(51.4.3절 PP1c1)을 더한다.
         // exposure fusion setup·섞기 CS 둘(51.4.4절 PP1d), canvas 글자 PS 하나(51.4.5절 PP1e1)와
         // 지역 노출 가시화·칸 섞기 PS 둘(51.4.5절 PP1e2)을 더한다.
-        constexpr usize PostChainTypeCount = 21;
+        constexpr usize PostChainTypeCount = 23;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;

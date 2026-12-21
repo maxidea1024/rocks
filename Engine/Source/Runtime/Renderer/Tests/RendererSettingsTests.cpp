@@ -330,6 +330,31 @@ TEST(RendererSettings_LocalExposureVisualizationModeDefaultsAndRange) {
     CHECK(render::LocalExposureVisualizationModeSetting() == 12);
 }
 
+// HDR 가시화 debug type은 기본 0이고 int 전체, 휘도 배율은 기본 1이다(51.4.5절 PP1e3).
+TEST(RendererSettings_EyeAdaptationVisualizeDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::EyeAdaptationVisualizeDebugTypeSetting() == 0);
+        CHECK(render::EyeAdaptationVisualizeLuminanceScaleSetting() == 1.0f);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.eye_adaptation.visualize_debug_type", "7"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.eye_adaptation.visualize_luminance_scale", "2.5"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::EyeAdaptationVisualizeDebugTypeSetting() == 7);
+    CHECK(render::EyeAdaptationVisualizeLuminanceScaleSetting() == 2.5f);
+}
+
 // MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
 TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
     {

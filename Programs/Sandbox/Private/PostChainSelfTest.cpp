@@ -19,6 +19,7 @@
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <stdio.h>
@@ -47,12 +48,16 @@ void Check(bool condition, const char* what) noexcept {
 // 뒤 선형 값이 되게 한다 — 휘도 대비가 FXAA 임계값에서 멀다), view 밖 1000(sharpen 이웃이 view
 // 안만 읽는지 본다). 창 장면(51.4.3절 PP1c1 지역 노출 — 320×200, view (3, 2)–300×180, half-res가
 // grid 타일 3 × 2): 어두운 방 0.02에 밝은 창 사각형 20(오른쪽 부분은 20.5 — sharpen 가장자리 배율 ×
-// LE를 가려내는 낮은 대비 계단, PP1c2 리뷰 S2), view 밖 1000.
+// LE를 가려내는 낮은 대비 계단, PP1c2 리뷰 S2), view 밖 1000. HDR 장면(51.4.5절 PP1e3 — 648 × 404,
+// view (4, 2)–640 × 400): 가로 log 휘도 −4 + 10t²(t = view 열 ÷ 폭 — histogram이 고르지 않다), 휘도
+// 계 자리(view 가운데)와 illuminance 계 자리(가운데 위 100)는 숫자가 자리 경계에서 먼 고른 값, view
+// 밖 1000.
 enum class ScenePattern : uint8 {
     Bands,
     Spots,
     Edges,
-    Window
+    Window,
+    Hdr
 };
 
 struct SceneDesc {
@@ -70,8 +75,19 @@ constexpr SceneDesc SpotsScene{400, 240, 4, 2, 390, 236, ScenePattern::Spots};
 constexpr SceneDesc WindowScene{320, 200, 3, 2, 300, 180, ScenePattern::Window};
 // 같은 view의 높은 텍스처다(Fusion 단 상한이 view가 아니라 텍스처 extent로 정해짐 — 51.4.4절).
 constexpr SceneDesc WindowTallScene{320, 256, 3, 2, 300, 180, ScenePattern::Window};
-// 4의 배수가 아닌 view다(Overview 칸 텍스처 ⌈÷ 4⌉ 76 × 46 ≠ 칸 그리기 ÷ 4 75 × 45 — 51.4.5절 PP1e2).
+// 4의 배수가 아닌 view다(Overview 칸 텍스처 ⌈÷ 4⌉ 76 × 46 ≠ 칸 그리기 ÷ 4 75 × 45 — 51.4.5절
+// PP1e2).
 constexpr SceneDesc WindowOddScene{320, 200, 3, 2, 301, 181, ScenePattern::Window};
+// HDR 가시화 장면이다(51.4.5절 PP1e3 — 차트 폭 640 − 128 = 512라 bucket 경계가 정확).
+constexpr SceneDesc HdrScene{648, 404, 4, 2, 640, 400, ScenePattern::Hdr};
+constexpr double HdrLogLow = -4.0;
+constexpr double HdrLogRange = 10.0;
+// 계 자리 고른 사각형의 반변(계 표본 ±11 + bilinear 이웃보다 넓다)과 값(half × preExposure 2로
+// 0.7373047·0.421875 — 휘도 계 000.737, illuminance 계 × π 001.325)이다.
+constexpr int32 HdrPatchHalf = 24;
+constexpr double HdrMeterValue = 0.7371;
+constexpr double HdrIlluminanceValue = 0.4219;
+constexpr int32 HdrIlluminanceRise = 100;
 constexpr double WindowRoom = 0.02;
 constexpr double WindowBright = 20.0;
 // 창 사각형(버퍼 픽셀 — 끝 제외)이다.
@@ -154,6 +170,24 @@ double SceneValue(const SceneDesc& scene, int32 x, int32 y, double scale) noexce
 
     if (localX < 0 || localY < 0 || localX >= scene.viewWidth || localY >= scene.viewHeight) {
         return OutsideValue;
+    }
+
+    if (scene.pattern == ScenePattern::Hdr) {
+        const int32 centerX = scene.viewWidth / 2;
+        const int32 centerY = scene.viewHeight / 2;
+        const bool column = localX - centerX < HdrPatchHalf && centerX - localX < HdrPatchHalf;
+        if (column && localY - centerY < HdrPatchHalf && centerY - localY < HdrPatchHalf) {
+            return HdrMeterValue * scale;
+        }
+
+        const int32 illuminanceY = centerY - HdrIlluminanceRise;
+        if (column && localY - illuminanceY < HdrPatchHalf &&
+            illuminanceY - localY < HdrPatchHalf) {
+            return HdrIlluminanceValue * scale;
+        }
+
+        const double t = static_cast<double>(localX) / scene.viewWidth;
+        return platform::PlatformMath::Pow(2.0, HdrLogLow + HdrLogRange * t * t) * scale;
     }
 
     if (scene.pattern == ScenePattern::Window) {
@@ -775,7 +809,8 @@ struct FrameResult {
           fusionWeights(allocator), fusion(allocator), visualizeInput(allocator),
           visualizeTiles{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
                          Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)},
-          visualizeOverview(allocator) {
+          visualizeOverview(allocator), hdrInput(allocator), hdrPixels(allocator),
+          hdrLdr(allocator) {
     }
 
     bool ok = false;
@@ -813,6 +848,13 @@ struct FrameResult {
     Array<uint8> visualizeTiles[render::LocalExposureOverviewMaxTiles];
     uint32 visualizeTileCount = 0;
     Array<uint8> visualizeOverview;
+    // HDR 가시화(51.4.5절 PP1e3 — Rig::visualizeHdr일 때만): PS 입력 LDR(FXAA가 있으면 FXAA 중간),
+    // PS 출력 중간, 단 출력 LDR 중간(뒤에 지역 노출 가시화가 있을 때), 축소 histogram이다.
+    Array<uint8> hdrInput;
+    Array<uint8> hdrPixels;
+    Array<uint8> hdrLdr;
+    float hdrHistogram[render::PostHistogramBucketCount] = {};
+    bool hdrHistogramRead = false;
 };
 
 struct Rig {
@@ -837,6 +879,12 @@ struct Rig {
     // 지역 노출 가시화 입력이다(51.4.5절 PP1e2 — 렌더러 show flag·CVar 자리).
     bool visualize = false;
     int32 visualizeMode = 0;
+    // HDR 가시화 입력이다(51.4.5절 PP1e3 — show flag·CVar 둘·illuminance 계 자리)와 알파 반전이다.
+    bool visualizeHdr = false;
+    int32 hdrDebugType = 0;
+    float hdrLuminanceScale = 1.0f;
+    bool illuminanceMeter = false;
+    bool alphaInvert = false;
 
     void Retire(render::RenderHandle handle) noexcept {
         if (handle.IsNull()) {
@@ -1022,6 +1070,8 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     render::RenderHandle visualizeInputHandle;
     render::RenderHandle visualizeOverviewHandle;
     render::RenderHandle visualizeTileHandles[render::LocalExposureOverviewMaxTiles] = {};
+    // HDR 가시화 입력 LDR, PS 출력, 단 출력 LDR, 축소 histogram이다.
+    render::RenderHandle hdrHandles[4] = {};
     IntVec2 chainSizes[render::PostSceneChainStageCount] = {};
     uint32 rows = 0;
     IntVec2 bloomSize;
@@ -1061,6 +1111,11 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         inputs.exposureFusionTargetLuminance = rig.fusionTarget;
         inputs.visualizeLocalExposure = rig.visualize;
         inputs.localExposureVisualizationMode = rig.visualizeMode;
+        inputs.visualizeHdr = rig.visualizeHdr;
+        inputs.eyeAdaptationVisualizeDebugType = rig.hdrDebugType;
+        inputs.visualizeLuminanceScale = rig.hdrLuminanceScale;
+        inputs.illuminanceMeter = rig.illuminanceMeter;
+        inputs.alphaInvert = rig.alphaInvert;
         inputs.outputTexture = output ? output.Value() : render::GraphTexture{};
         inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
         if (!rig.previousExposure.IsNull()) {
@@ -1140,7 +1195,9 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         result.visualizeTileCount = 0;
         if (rig.visualize) {
             const render::GraphTexture visualizeTextures[] = {
-                chain.Value().fxaaLdr.IsNull() ? chain.Value().tonemapLdr : chain.Value().fxaaLdr,
+                !chain.Value().visualizeHdrLdr.IsNull() ? chain.Value().visualizeHdrLdr
+                : chain.Value().fxaaLdr.IsNull()        ? chain.Value().tonemapLdr
+                                                        : chain.Value().fxaaLdr,
                 chain.Value().visualizeOverview};
             render::RenderHandle* visualizeHandles[] = {&visualizeInputHandle,
                                                         &visualizeOverviewHandle};
@@ -1159,6 +1216,25 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
                 auto handle = graph.ExportTexture(chain.Value().visualizeTiles[index]);
                 exported = exported && handle;
                 visualizeTileHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
+        }
+
+        // HDR 가시화(51.4.5절 PP1e3): PS 입력 LDR·PS 출력·단 출력 LDR·축소 histogram이다.
+        if (rig.visualizeHdr) {
+            const render::GraphTexture hdrTextures[] = {
+                chain.Value().fxaaLdr.IsNull() ? chain.Value().tonemapLdr : chain.Value().fxaaLdr,
+                chain.Value().visualizeHdrPixels, chain.Value().visualizeHdrLdr,
+                chain.Value().visualizeHdrHistogram};
+            for (usize index = 0; index < 4; ++index) {
+                if (hdrTextures[index].IsNull()) {
+                    continue;
+                }
+
+                auto handle = index == 3 ? graph.ExportTexture(hdrTextures[index],
+                                                               graphics::ResourceAccess::SrvCompute)
+                                         : graph.ExportTexture(hdrTextures[index]);
+                exported = exported && handle;
+                hdrHandles[index] = handle ? handle.Value() : render::RenderHandle{};
             }
         }
 
@@ -1334,6 +1410,32 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
                                   result.visualizeTiles[index]);
             Check(result.ok, "the visualization overview tiles read back");
         }
+    }
+
+    Array<uint8>* hdrImages[] = {&result.hdrInput, &result.hdrPixels, &result.hdrLdr};
+    for (usize index = 0; index < 3; ++index) {
+        (void)hdrImages[index]->TryResize(0);
+        if (result.ok && !hdrHandles[index].IsNull()) {
+            result.ok = ReadRgba8(rig, hdrHandles[index], visualizeRender, *hdrImages[index]);
+            Check(result.ok, "the HDR visualization LDR images read back");
+        }
+    }
+
+    result.hdrHistogramRead = false;
+    if (result.ok && !hdrHandles[3].IsNull()) {
+        auto texture = rig.handles.Texture(hdrHandles[3]);
+        result.hdrHistogramRead =
+            texture && rig.device
+                           .ReadTexture(texture.Value(), 0, 0,
+                                        Span<uint8>(reinterpret_cast<uint8*>(result.hdrHistogram),
+                                                    sizeof(result.hdrHistogram)))
+                           .IsOk();
+        result.ok = result.hdrHistogramRead;
+        Check(result.ok, "the reduced histogram reads back");
+    }
+
+    for (const render::RenderHandle handle : hdrHandles) {
+        rig.Retire(handle);
     }
 
     rig.Retire(visualizeInputHandle);
@@ -2845,8 +2947,9 @@ void CheckBlurredLogLuminance(const FrameResult& frame, const render::PostSettin
 // exposure fusion 시험 값이다(51.4.4절 PP1d): 프레임 18a 단 수·목표 휘도, 창 장면(320 × 200)의 단
 // 수, 높은 창 장면(320 × 256)의 단 수(피라미드 배열 크기), setup 허용(half 두 ulp + 2⁻¹⁴ — float
 // tone map·half 저장), 결과 허용(단 수 × 2⁻¹⁰ — 경험 값: 결과 [0, 1]의 half 저장 한 번은 2⁻¹²이지만
-// 굵은 단부터 올려 더하며 bilinear 확대가 오차를 옮겨 쌓인다; batch536: 단 9(높은 텍스처)에서 창 계단
-// 가장자리 29 texel이 2⁻⁸을 넘고 최대 0.0049 — 9 × 2⁻¹²보다 크다. 여유를 보려고 최대 차를 늘 찍는다)이다.
+// 굵은 단부터 올려 더하며 bilinear 확대가 오차를 옮겨 쌓인다; batch536: 단 9(높은 텍스처)에서 창
+// 계단 가장자리 29 texel이 2⁻⁸을 넘고 최대 0.0049 — 9 × 2⁻¹²보다 크다. 여유를 보려고 최대 차를 늘
+// 찍는다)이다.
 constexpr int32 WindowFusionLevels = 3;
 constexpr float WindowFusionTarget = 0.4f;
 constexpr uint32 WindowFusionMipCount = 8;
@@ -3135,8 +3238,8 @@ double LoadBytesBilinear(const Array<uint8>& bytes, IntVec2 size, double u, doub
                255.0;
     };
 
-    return math::Lerp(math::Lerp(at(x0, y0), at(x1, y0), fx), math::Lerp(at(x0, y1), at(x1, y1), fx),
-                      fy);
+    return math::Lerp(math::Lerp(at(x0, y0), at(x1, y0), fx),
+                      math::Lerp(at(x0, y1), at(x1, y1), fx), fy);
 }
 
 int VisualizeByte(double value) noexcept {
@@ -3152,9 +3255,10 @@ struct VisualizeDiagnostics {
     double grid[2] = {0.0, 0.0};
 };
 
-bool ExpectedVisualizePixel(const VisualizeReference& ref, render::LocalExposureVisualizationMode mode,
-                            IntVec2 outputMin, IntVec2 outputSize, int32 px, int32 py,
-                            double (&out)[3], VisualizeDiagnostics* diagnostics = nullptr) noexcept {
+bool ExpectedVisualizePixel(const VisualizeReference& ref,
+                            render::LocalExposureVisualizationMode mode, IntVec2 outputMin,
+                            IntVec2 outputSize, int32 px, int32 py, double (&out)[3],
+                            VisualizeDiagnostics* diagnostics = nullptr) noexcept {
     using Mode = render::LocalExposureVisualizationMode;
     const SceneDesc& scene = *ref.scene;
     const FrameResult& frame = *ref.frame;
@@ -3177,8 +3281,7 @@ bool ExpectedVisualizePixel(const VisualizeReference& ref, render::LocalExposure
     }
 
     const double hdrSum = hdr[0] + hdr[1] + hdr[2];
-    const double luminance =
-        math::Max(hdrSum * render::ExposureLuminanceWeight, eye.luminanceMin);
+    const double luminance = math::Max(hdrSum * render::ExposureLuminanceWeight, eye.luminanceMin);
     const double logLuminance = platform::PlatformMath::Log2(luminance);
     const double middleGrey = platform::PlatformMath::Log2(
         render::ExposureMiddleGrey * frame.exposure[3] * local.middleGreyCompensation);
@@ -3199,7 +3302,8 @@ bool ExpectedVisualizePixel(const VisualizeReference& ref, render::LocalExposure
             diagnostics->exposedLog = logLuminance + logExposure;
             diagnostics->base = base;
             (void)render::SampleLocalExposureGrid(logLuminance, viewportU, viewportV,
-                                                  ref.local.textures, eye, local, diagnostics->grid);
+                                                  ref.local.textures, eye, local,
+                                                  diagnostics->grid);
         }
     } else {
         for (uint32 channel = 0; channel < 3; ++channel) {
@@ -3237,9 +3341,8 @@ bool ExpectedVisualizePixel(const VisualizeReference& ref, render::LocalExposure
             return false;
         }
 
-        const double stripe =
-            (outputMin.x + px + 0.5 + outputMin.y + py + 0.5) /
-            render::LocalExposureVisualizeStripePeriod;
+        const double stripe = (outputMin.x + px + 0.5 + outputMin.y + py + 0.5) /
+                              render::LocalExposureVisualizeStripePeriod;
         const bool striped = stripe - math::Floor(stripe) >= 0.5;
         const bool highlight = centered > 0.0 && centered - local.highlightThreshold > 0.0;
         const bool shadow = centered <= 0.0 && centered + local.shadowThreshold < 0.0;
@@ -3265,9 +3368,9 @@ bool ExpectedVisualizePixel(const VisualizeReference& ref, render::LocalExposure
         }
 
         const double contrast = centered > 0.0 ? local.highlightContrast : local.shadowContrast;
-        const double offset =
-            centered > 0.0 ? centered - math::Max(0.0, centered - local.highlightThreshold)
-                           : centered - math::Min(0.0, centered + local.shadowThreshold);
+        const double offset = centered > 0.0
+                                  ? centered - math::Max(0.0, centered - local.highlightThreshold)
+                                  : centered - math::Min(0.0, centered + local.shadowThreshold);
         centered -= offset;
         const double value =
             platform::PlatformMath::Pow(2.0, middleGrey + offset + centered * contrast);
@@ -3358,7 +3461,8 @@ void CheckVisualizeImage(const VisualizeReference& ref, render::LocalExposureVis
             ++compared;
             const uint8* got =
                 bytes.Data() +
-                (static_cast<usize>(y + rectMin.y) * static_cast<usize>(stride) + x + rectMin.x) * 4;
+                (static_cast<usize>(y + rectMin.y) * static_cast<usize>(stride) + x + rectMin.x) *
+                    4;
             for (uint32 channel = 0; channel < 3; ++channel) {
                 const int expected = VisualizeByte(value[channel]);
                 first[channel] = first[channel] < 0 ? expected : first[channel];
@@ -3390,8 +3494,8 @@ void CheckVisualizeImage(const VisualizeReference& ref, render::LocalExposureVis
     Check(bad == 0 && compared > 0 && fewSkipped && (!varied || differs), what);
 }
 
-// Overview 칸을 섞은 중간 = 가시화 입력 LDR 위에 GPU 칸을 CPU 식으로 섞은 것(UE AddVisualizeBufferPass
-// — 테두리 거리·색 감쇠·알파, rgb만 SourceAlpha·InverseSourceAlpha)이다.
+// Overview 칸을 섞은 중간 = 가시화 입력 LDR 위에 GPU 칸을 CPU 식으로 섞은 것(UE
+// AddVisualizeBufferPass — 테두리 거리·색 감쇠·알파, rgb만 SourceAlpha·InverseSourceAlpha)이다.
 void CheckVisualizeOverview(const FrameResult& frame, const SceneDesc& scene, bool fusion,
                             const char* what) noexcept {
     const IntVec2 renderSize(scene.viewWidth, scene.viewHeight);
@@ -3489,10 +3593,11 @@ int32 CanvasGlyphCode(const render::PostCanvasText& canvas, const render::PostCa
                : ' ';
 }
 
-// PostCanvasText.rsf와 같은 식(부호화 값 — 그림자 lerp(c, 0, s·a) 다음 글자 lerp(c, 부호화 색, g·a),
-// a는 [0, 1]로 자른다)이다. 글자 값이 0·1이고 색 성분이 0·1, a = 1인 줄만 닿으면 byte가 같고
+// PostCanvasText.rsf와 같은 식(부호화 값 — 그림자 lerp(c, 0, s·a) 다음 글자 lerp(c, 부호화 색,
+// g·a), a는 [0, 1]로 자른다)이다. 글자 값이 0·1이고 색 성분이 0·1, a = 1인 줄만 닿으면 byte가 같고
 // (exact), 아니면 8 bit 반올림 하나 차이를 허용한다.
-// input이 있으면 시험 무늬 대신 그 RGBA8(폭 inputWidth) 입력을 읽는다(51.4.5절 PP1e2 Overview 이름).
+// input이 있으면 시험 무늬 대신 그 RGBA8(폭 inputWidth) 입력을 읽는다(51.4.5절 PP1e2 Overview
+// 이름).
 void ExpectedCanvasPixel(const render::PostCanvasText& canvas, int32 x, int32 y, int (&out)[3],
                          bool& exact, const uint8* input = nullptr, int32 inputWidth = 0) noexcept {
     double color[3];
@@ -3619,10 +3724,10 @@ bool RunCanvasFrame(Rig& rig, const render::PostCanvasText& canvas, Array<uint8>
     ok = executed.IsOk();
     Check(rig.device.WaitIdle().IsOk(), "the device finishes the canvas frame");
     ok = ok && ReadRgba8(rig, ldrHandle, IntVec2(CanvasWidth, CanvasHeight), ldr) &&
-         ReadRgba8(rig, displayHandle,
-                   IntVec2(CanvasWidth + CanvasDisplayMargin * 2,
-                           CanvasHeight + CanvasDisplayMargin * 2),
-                   display);
+         ReadRgba8(
+             rig, displayHandle,
+             IntVec2(CanvasWidth + CanvasDisplayMargin * 2, CanvasHeight + CanvasDisplayMargin * 2),
+             display);
     rig.Retire(ldrHandle);
     rig.Retire(displayHandle);
     return ok;
@@ -3674,7 +3779,8 @@ void CheckCanvasText(Rig& rig, const render::PostCanvasText& canvas, Allocator& 
                     ++badDisplay;
                 }
 
-                const int writtenDelta = written != nullptr ? written[channel] - expected[channel] : 0;
+                const int writtenDelta =
+                    written != nullptr ? written[channel] - expected[channel] : 0;
                 if (writtenDelta > ldrTolerance || writtenDelta < -ldrTolerance) {
                     if (badLdr == 0) {
                         printf("    %s LDR (%d, %d) channel %u: GPU %d CPU %d\n", what, localX,
@@ -3708,6 +3814,726 @@ void CheckCanvasText(Rig& rig, const render::PostCanvasText& canvas, Allocator& 
            badLdr, badDisplay);
     Check(badLdr == 0 && badDisplay == 0, what);
     Check(canvas.Lines().Size() == 0 || changed > 0, "the canvas lines change the copied image");
+}
+
+// HDR 가시화 시험(51.4.5절 PP1e3 — VisualizeHdr.rsf와 같은 식, double)이다: 휘도 계 반폭·반높이·변,
+// 숫자 자리·밀림, illuminance 계 자리·영역·변·표본 안쪽 폭, 차트 여백·아래·높이·테두리·선 반폭·숫자
+// 밀림·선 시작, tone 곡선 경사, 계 숫자 색이다(셰이더 상수와 같은 값).
+constexpr int32 HdrMeterRegionX = 180;
+constexpr int32 HdrMeterRegionY = 42;
+constexpr int32 HdrMeterSize = 10;
+constexpr int32 HdrReadoutOffset = 11;
+constexpr int32 HdrReadoutSecondOffset = 22;
+constexpr int32 HdrReadoutAdvance = 60;
+constexpr int32 HdrReadoutWideAdvance = 100;
+constexpr double HdrPrintFloatLimit = 1000.0;
+constexpr double HdrPrintLargeLimit = 999999.0;
+constexpr uint32 HdrPrintWideDigits = 10;
+constexpr uint32 HdrPrintLargeDigits = 6;
+constexpr int32 HdrIlluminanceHalfSize = 10;
+constexpr int32 HdrIlluminanceSampleInset = 2;
+constexpr double HdrIlluminanceRegionMin = -20.0;
+constexpr double HdrIlluminanceRegionMaxX = 300.0;
+constexpr double HdrIlluminanceRegionMaxY = 40.0;
+constexpr int32 HdrChartMargin = 64;
+constexpr int32 HdrChartBottom = 32;
+constexpr int32 HdrChartHeight = 128;
+constexpr double HdrChartOuterBorder = 4.0;
+constexpr double HdrAverageLineHalfWidth = 3.0;
+constexpr double HdrExposureLineHalfWidth = 2.0;
+constexpr int32 HdrChartLabelShift = 6 * 8 + 3;
+constexpr int32 HdrBiaslessLineTop = 9;
+constexpr int32 HdrExposureLineTop = 18;
+constexpr double HdrToneCurveSharpness = 100.0;
+constexpr double HdrMiddleGrey = 0.18;
+constexpr double HdrNumberColor[3] = {0.8, 0.85, 0.85};
+constexpr double HdrRec709[3] = {0.2126390059, 0.7151686788, 0.0721923154};
+// 판정 모호 폭(GPU float·CPU double): 백분위 문턱·영역 경계·막대 높이 비·선 반폭, 숫자 자리(몫의
+// 소수부가 정수에서 이 비율 × max(1, 몫) 안이면 GPU float 나눗셈·입력 오차로 자리가 바뀔 수
+// 있다)다.
+constexpr double HdrAmbiguity = 1.0e-4;
+constexpr double HdrLineAmbiguity = 1.0e-3;
+constexpr double HdrDigitAmbiguity = 1.0e-4;
+// 허용: 8 bit 2, tone 곡선 띠(경사 100 × GPU·CPU filmic 차 2⁻¹² 상한 → 255 × 100 × 2⁻¹²
+// ≈ 6.2 → 8)다.
+constexpr int HdrTolerance = 2;
+constexpr double HdrCurveError = 1.0 / 4096.0;
+constexpr int HdrCurveTolerance = 8;
+constexpr double HdrMaxSkippedFraction = 0.01;
+
+// HDR 가시화 CPU 참조 입력이다: 장면 texel(× preExposure), 프레임(노출·축소 histogram·PS 입력 LDR),
+// 노출 인자, film 상수, 사슬 입력(debug type·휘도 배율·illuminance 계), 계 평균(픽셀과 상관없다).
+struct HdrReference {
+    explicit HdrReference(Allocator& allocator) noexcept : hdr(allocator) {
+    }
+
+    Image hdr;
+    const FrameResult* frame = nullptr;
+    const SceneDesc* scene = nullptr;
+    render::EyeAdaptationParameters eye;
+    render::TonemapConstants film;
+    int32 debugType = 0;
+    double luminanceScale = 1.0;
+    bool illuminance = false;
+    double histogramMax = 0.0;
+    double meterHdr[3] = {};
+    double meterLdr[3] = {};
+    double illuminanceHdr[3] = {};
+    // 차트 숫자 둘(보정 없는 노출·노출)의 위치·자리가 모호하면 그 숫자 줄을 건너뛴다.
+    bool biaslessAmbiguous = false;
+    bool exposureAmbiguous = false;
+};
+
+int32 HdrDigit(float number, double digitValue) noexcept {
+    const float quotient = number / static_cast<float>(digitValue);
+    return static_cast<int32>(static_cast<uint32>(quotient) % 10u) + '0';
+}
+
+// 몫 number ÷ digitValue가 정수 경계에서 가까운가다(자리 숫자가 GPU와 다를 수 있다).
+bool HdrDigitNearBoundary(double number, double digitValue) noexcept {
+    const double quotient = number / digitValue;
+    const double fraction = quotient - math::Floor(quotient);
+    const double margin = HdrDigitAmbiguity * math::Max(1.0, quotient);
+    return fraction < margin || 1.0 - fraction < margin;
+}
+
+// MiniFont.rsh PrintCharacter(그림자 (1, 1) 밀림 검정 다음 글자 색)다.
+void HdrPrintCharacter(int32 px, int32 py, double (&color)[3], const double (&font)[3],
+                       IntVec2& cursor, int32 code) noexcept {
+    const int32 relX = px - cursor.x;
+    const int32 relY = py - cursor.y;
+    const int32 size = render::MiniFontCharacterSize;
+    if (relX >= 0 && relY >= 0 && relX < size + 1 && relY < size + 1 &&
+        render::MiniFontTexel(code, relX - 1, relY - 1)) {
+        color[0] = color[1] = color[2] = 0.0;
+    }
+
+    if (relX >= 0 && relY >= 0 && relX < size && relY < size &&
+        render::MiniFontTexel(code, relX, relY)) {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            color[channel] = font[channel];
+        }
+    }
+
+    cursor.x += size;
+}
+
+// PrintFloat(xxx.yyy)이다.
+void HdrPrintFloat(int32 px, int32 py, double (&color)[3], const double (&font)[3], IntVec2 leftTop,
+                   double number) noexcept {
+    const float value = static_cast<float>(number);
+    IntVec2 cursor = leftTop;
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 100.0));
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 10.0));
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 1.0));
+    HdrPrintCharacter(px, py, color, font, cursor, '.');
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.1));
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.01));
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.001));
+}
+
+// PrintFloatNoFractionLarge·PrintFloatNoFractionDigits(정수부 digits 자리)다.
+void HdrPrintDigits(int32 px, int32 py, double (&color)[3], const double (&font)[3],
+                    IntVec2 leftTop, double number, uint32 digits) noexcept {
+    const float value = static_cast<float>(number);
+    IntVec2 cursor = leftTop;
+    uint32 digitValue = 1;
+    for (uint32 index = 0; index + 1 < digits; ++index) {
+        digitValue *= 10u;
+    }
+
+    for (uint32 index = 0; index < digits; ++index) {
+        HdrPrintCharacter(px, py, color, font, cursor,
+                          HdrDigit(value, static_cast<double>(static_cast<float>(digitValue))));
+        digitValue /= 10u;
+    }
+}
+
+// 계 숫자(VisualizeHdrPrintReadout)다. 다음 글자 밀림을 돌려준다.
+int32 HdrPrintReadout(int32 px, int32 py, double (&color)[3], const double (&font)[3],
+                      IntVec2 leftTop, double number) noexcept {
+    if (number < HdrPrintFloatLimit) {
+        HdrPrintFloat(px, py, color, font, leftTop, number);
+        return HdrReadoutAdvance;
+    }
+
+    if (number < HdrPrintLargeLimit) {
+        HdrPrintDigits(px, py, color, font, leftTop, number, HdrPrintLargeDigits);
+        return HdrReadoutAdvance;
+    }
+
+    HdrPrintDigits(px, py, color, font, leftTop, number, HdrPrintWideDigits);
+    return HdrReadoutWideAdvance;
+}
+
+bool HdrReadoutNearBoundary(double number) noexcept {
+    if (number < HdrPrintFloatLimit) {
+        const double digits[] = {100.0, 10.0, 1.0, 0.1, 0.01, 0.001};
+        bool near = false;
+        for (const double digit : digits) {
+            near = near || HdrDigitNearBoundary(number, digit);
+        }
+
+        return near;
+    }
+
+    return true;
+}
+
+// VisualizeHdrPrintSignedFloat(UE PrintSmallFloatWithSign·PrintMediumFloatWithSign)다.
+void HdrPrintSigned(int32 px, int32 py, double (&color)[3], const double (&font)[3],
+                    IntVec2 leftTop, double number, bool thousandths) noexcept {
+    IntVec2 cursor = leftTop;
+    const bool hasSign = number < 0.0;
+    const float value = static_cast<float>(math::Abs(number)) + 0.005f;
+    const bool greater10 = value >= 10.0f;
+    const int32 size = render::MiniFontCharacterSize;
+    if (hasSign && greater10) {
+        HdrPrintCharacter(px, py, color, font, cursor, '-');
+        HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 10.0));
+    } else if (greater10) {
+        cursor.x += size;
+        HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 10.0));
+    } else if (hasSign) {
+        cursor.x += size;
+        HdrPrintCharacter(px, py, color, font, cursor, '-');
+    } else {
+        cursor.x += 2 * size;
+    }
+
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 1.0));
+    HdrPrintCharacter(px, py, color, font, cursor, '.');
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.1));
+    HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.01));
+    if (thousandths) {
+        HdrPrintCharacter(px, py, color, font, cursor, HdrDigit(value, 0.001));
+    }
+}
+
+bool HdrSignedNearBoundary(double number, bool thousandths) noexcept {
+    const double value = math::Abs(number) + 0.005;
+    bool near =
+        math::Abs(number) < HdrDigitAmbiguity || math::Abs(value - 10.0) < HdrDigitAmbiguity * 10.0;
+    const double digits[] = {10.0, 1.0, 0.1, 0.01, 0.001};
+    for (usize index = 0; index < (thousandths ? 5u : 4u); ++index) {
+        near = near || HdrDigitNearBoundary(value, digits[index]);
+    }
+
+    return near;
+}
+
+// UE Colorize다.
+void HdrColorize(double x, double (&out)[3]) noexcept {
+    x = Saturate(x);
+    const double heat[3] = {1.0, 0.0, 0.0};
+    const double middle[3] = {0.0, 1.0, 0.0};
+    const double cold[3] = {0.0, 0.0, 1.0};
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const double coldHeat = math::Lerp(cold[channel], heat[channel], x);
+        out[channel] = math::Lerp(middle[channel], coldHeat, math::Abs(0.5 - x) * 2.0);
+    }
+}
+
+double HdrPositionOf(const render::EyeAdaptationParameters& eye, double luminance) noexcept {
+    return platform::PlatformMath::Log2(luminance) * eye.histogramScale + eye.histogramBias;
+}
+
+double HdrLogLuminanceAt(const render::EyeAdaptationParameters& eye, double position) noexcept {
+    return (position - eye.histogramBias) / eye.histogramScale;
+}
+
+// HDR 장면 색 표본(PostLoadBilinear — view 사각형 UV, ÷ preExposure)이다.
+void HdrSample(const HdrReference& ref, double u, double v, double (&out)[3]) noexcept {
+    const SceneDesc& scene = *ref.scene;
+    const double hdrU = (scene.viewMinX + u * scene.viewWidth) / scene.width;
+    const double hdrV = (scene.viewMinY + v * scene.viewHeight) / scene.height;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        out[channel] = LoadBilinear(ref.hdr, hdrU, hdrV, channel) / PreExposure;
+    }
+}
+
+bool BuildHdrReference(const FrameResult& frame, const SceneDesc& scene,
+                       const render::PostSettings& settings, const Rig& rig,
+                       HdrReference& out) noexcept {
+    if (!out.hdr.Reset(static_cast<int32>(scene.width), static_cast<int32>(scene.height))) {
+        return false;
+    }
+
+    for (int32 y = 0; y < out.hdr.height; ++y) {
+        for (int32 x = 0; x < out.hdr.width; ++x) {
+            const double texel = SceneTexel(scene, x, y, 1.0);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out.hdr.At(x, y, channel) = texel;
+            }
+        }
+    }
+
+    out.frame = &frame;
+    out.scene = &scene;
+    out.eye = render::ComputeEyeAdaptationParameters(settings);
+    out.film = FusionFilm(settings);
+    out.debugType = rig.hdrDebugType;
+    out.luminanceScale = rig.hdrLuminanceScale;
+    out.illuminance = rig.illuminanceMeter;
+    out.histogramMax = 0.0;
+    for (const float bucket : frame.hdrHistogram) {
+        out.histogramMax = math::Max(out.histogramMax, static_cast<double>(bucket));
+    }
+
+    const IntVec2 size(scene.viewWidth, scene.viewHeight);
+    double count = 0.0;
+    for (int32 offsetX = -HdrMeterSize; offsetX <= HdrMeterSize; ++offsetX) {
+        for (int32 offsetY = -HdrMeterSize; offsetY <= HdrMeterSize; ++offsetY) {
+            const double u = 0.5 + static_cast<double>(offsetX) / size.x;
+            const double v = 0.5 + static_cast<double>(offsetY) / size.y;
+            double hdr[3];
+            HdrSample(out, u, v, hdr);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out.meterHdr[channel] += hdr[channel];
+                out.meterLdr[channel] += LoadBytesBilinear(frame.hdrInput, size, u, v, channel);
+            }
+
+            count += 1.0;
+        }
+    }
+
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        out.meterHdr[channel] /= count;
+        out.meterLdr[channel] /= count;
+    }
+
+    const IntVec2 center(static_cast<int32>(size.x / 2.0), static_cast<int32>(size.y / 2.0));
+    const IntVec2 meterCenter(center.x, center.y - HdrIlluminanceRise);
+    count = 0.0;
+    const int32 first = -HdrIlluminanceHalfSize + HdrIlluminanceSampleInset;
+    const int32 last = HdrIlluminanceHalfSize - HdrIlluminanceSampleInset;
+    for (int32 offsetX = first; offsetX < last; ++offsetX) {
+        for (int32 offsetY = first; offsetY < last; ++offsetY) {
+            double hdr[3];
+            HdrSample(out, static_cast<double>(meterCenter.x + offsetX) / size.x,
+                      static_cast<double>(meterCenter.y + offsetY) / size.y, hdr);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out.illuminanceHdr[channel] += hdr[channel];
+            }
+
+            count += 1.0;
+        }
+    }
+
+    for (double& value : out.illuminanceHdr) {
+        value /= count;
+    }
+
+    // 차트 숫자 위치(int(위치 − 51))와 자리다.
+    const double chartWidth = static_cast<double>(size.x - HdrChartMargin * 2);
+    const double exposure = frame.exposure[0];
+    const double biasless = 1.0 / (exposure / frame.exposure[3]);
+    const double exposureInverse = 1.0 / exposure;
+    const double positions[] = {HdrPositionOf(out.eye, biasless) * chartWidth - HdrChartLabelShift,
+                                HdrPositionOf(out.eye, exposureInverse) * chartWidth -
+                                    HdrChartLabelShift};
+    const double numbers[] = {platform::PlatformMath::Log2(biasless),
+                              platform::PlatformMath::Log2(exposureInverse / out.eye.luminanceMax)};
+    bool* flags[] = {&out.biaslessAmbiguous, &out.exposureAmbiguous};
+    for (usize index = 0; index < 2; ++index) {
+        const double fraction = positions[index] - math::Floor(positions[index]);
+        *flags[index] = fraction < HdrLineAmbiguity || 1.0 - fraction < HdrLineAmbiguity ||
+                        HdrSignedNearBoundary(numbers[index], false);
+    }
+
+    return frame.hdrInput.Size() == static_cast<usize>(size.x) * size.y * 4 &&
+           frame.hdrPixels.Size() == frame.hdrInput.Size() && frame.hdrHistogramRead &&
+           out.histogramMax > 0.0;
+}
+
+// PS 출력 픽셀의 기대 부호화 값(rgba)과 허용이다. 판정이 모호하면 거짓이다.
+bool ExpectedHdrPixel(const HdrReference& ref, int32 x, int32 y, double (&out)[4],
+                      int& tolerance) noexcept {
+    const SceneDesc& scene = *ref.scene;
+    const FrameResult& frame = *ref.frame;
+    const render::EyeAdaptationParameters& eye = ref.eye;
+    const IntVec2 size(scene.viewWidth, scene.viewHeight);
+    const double u = (x + 0.5) / size.x;
+    const double v = (y + 0.5) / size.y;
+    tolerance = HdrTolerance;
+    for (uint32 channel = 0; channel < 4; ++channel) {
+        out[channel] = LoadBytesBilinear(frame.hdrInput, size, u, v, channel);
+    }
+
+    double color[3] = {out[0], out[1], out[2]};
+    const double exposure = frame.exposure[0];
+    const double averageSceneLuminance = frame.exposure[2];
+    const double resultWithoutBias = exposure / frame.exposure[3];
+    const IntVec2 center(static_cast<int32>(size.x / 2.0), static_cast<int32>(size.y / 2.0));
+    auto finish = [&]() noexcept {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out[channel] = color[channel];
+        }
+    };
+
+    // 휘도 계.
+    {
+        const int32 dx = x > center.x ? x - center.x : center.x - x;
+        const int32 dy = y > center.y ? y - center.y : center.y - y;
+        if (dx < HdrMeterRegionX && dy < HdrMeterRegionY) {
+            if (dx < HdrMeterSize && dy < HdrMeterSize) {
+                const bool border = dx == HdrMeterSize - 1 || dy == HdrMeterSize - 1;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    color[channel] = border ? 1.0 : ref.meterLdr[channel];
+                }
+
+                out[3] = 1.0;
+            }
+
+            double luminance = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                luminance += ref.meterHdr[channel] * HdrRec709[channel];
+            }
+
+            IntVec2 cursor(center.x + HdrReadoutOffset, center.y + HdrReadoutOffset);
+            cursor.x += HdrPrintReadout(x, y, color, HdrNumberColor, cursor, luminance);
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'N');
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'I');
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'T');
+            cursor = IntVec2(center.x + HdrReadoutOffset, center.y + HdrReadoutSecondOffset);
+            const double ev100 =
+                platform::PlatformMath::Log2(luminance / HdrMiddleGrey / eye.luminanceMax);
+            HdrPrintSigned(x, y, color, HdrNumberColor, cursor, ev100, true);
+            cursor.x += HdrReadoutAdvance;
+            const char suffix[] = "EV100";
+            for (usize index = 0; index + 1 < sizeof(suffix); ++index) {
+                HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, suffix[index]);
+            }
+
+            finish();
+            return true;
+        }
+    }
+
+    // illuminance 계.
+    if (ref.illuminance) {
+        const IntVec2 meterCenter(center.x, center.y - HdrIlluminanceRise);
+        const double dx = static_cast<double>(x - meterCenter.x);
+        const double dy = static_cast<double>(y - meterCenter.y);
+        if (dx > HdrIlluminanceRegionMin && dx < HdrIlluminanceRegionMaxX &&
+            dy < HdrIlluminanceRegionMaxY && dy > HdrIlluminanceRegionMin) {
+            const int32 absDx = static_cast<int32>(math::Abs(dx));
+            const int32 absDy = static_cast<int32>(math::Abs(dy));
+            if (absDx < HdrIlluminanceHalfSize && absDy < HdrIlluminanceHalfSize &&
+                (absDx == HdrIlluminanceHalfSize - 1 || absDy == HdrIlluminanceHalfSize - 1)) {
+                color[0] = color[1] = color[2] = 1.0;
+                out[3] = 1.0;
+            }
+
+            double illuminance[3];
+            double mean = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                illuminance[channel] = ref.illuminanceHdr[channel] * math::Pi<double>;
+                mean += illuminance[channel] * HdrRec709[channel];
+            }
+
+            IntVec2 cursor(meterCenter.x + HdrReadoutOffset, meterCenter.y + HdrReadoutOffset);
+            cursor.x += HdrPrintReadout(x, y, color, HdrNumberColor, cursor, mean);
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'L');
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'U');
+            HdrPrintCharacter(x, y, color, HdrNumberColor, cursor, 'X');
+            const double channelColors[3][3] = {{1.0, 0.5, 0.5}, {0.5, 1.0, 0.5}, {0.5, 0.5, 1.0}};
+            IntVec2 leftTop(meterCenter.x + HdrReadoutOffset,
+                            meterCenter.y + HdrReadoutSecondOffset);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                if (illuminance[channel] < HdrPrintFloatLimit) {
+                    HdrPrintFloat(x, y, color, channelColors[channel], leftTop,
+                                  illuminance[channel]);
+                } else if (illuminance[channel] < HdrPrintLargeLimit) {
+                    HdrPrintDigits(x, y, color, channelColors[channel], leftTop,
+                                   illuminance[channel], HdrPrintLargeDigits);
+                } else {
+                    HdrPrintDigits(x, y, color, HdrNumberColor, leftTop, illuminance[channel],
+                                   HdrPrintWideDigits);
+                }
+
+                leftTop.x += HdrReadoutWideAdvance;
+            }
+
+            finish();
+            return true;
+        }
+    }
+
+    // 방식.
+    if (ref.debugType == 1 || ref.debugType == 2) {
+        double hdr[3];
+        HdrSample(ref, u, v, hdr);
+        if (ref.debugType == 1) {
+            const double logLuminance =
+                platform::PlatformMath::Log2((hdr[0] + hdr[1] + hdr[2]) / 3.0);
+            double total = 0.0;
+            double below = 0.0;
+            const double last = static_cast<double>(render::PostHistogramBucketCount - 1);
+            for (uint32 bucket = 0; bucket < render::PostHistogramBucketCount; ++bucket) {
+                const double weight = frame.hdrHistogram[bucket];
+                const double low = HdrLogLuminanceAt(eye, bucket / last);
+                const double high = HdrLogLuminanceAt(eye, (bucket + 1) / last);
+                below += weight * Saturate((logLuminance - low) / (high - low));
+                total += weight;
+            }
+
+            const double percentile = below / total;
+            if (math::Abs(percentile - eye.lowPercent) < HdrLineAmbiguity ||
+                math::Abs(percentile - eye.highPercent) < HdrLineAmbiguity) {
+                return false;
+            }
+
+            color[0] = color[1] = color[2] = percentile;
+            if (percentile < eye.lowPercent) {
+                color[0] = 0.5;
+                color[1] = color[2] = 0.0;
+            } else if (percentile >= eye.highPercent) {
+                color[0] = color[1] = 0.0;
+                color[2] = 0.5;
+            }
+        } else {
+            const double luminance =
+                math::Max((hdr[0] + hdr[1] + hdr[2]) * render::ExposureLuminanceWeight,
+                          eye.luminanceMin) *
+                ref.luminanceScale;
+            color[0] = color[1] = color[2] = luminance;
+        }
+    } else if (ref.debugType != 0) {
+        color[0] = color[1] = color[2] = 0.0;
+    }
+
+    // histogram 차트.
+    const IntVec2 leftTop(HdrChartMargin, size.y - HdrChartHeight - HdrChartBottom);
+    const IntVec2 chart(size.x - HdrChartMargin * 2, HdrChartHeight);
+    const double insetX = static_cast<double>(x - leftTop.x);
+    const double insetY = static_cast<double>(y - leftTop.y);
+    const double insetU = insetX / chart.x;
+    const double insetV = insetY / chart.y;
+    double borderColor[3];
+    HdrColorize(insetU, borderColor);
+    const IntVec2 rightBottom(leftTop.x + chart.x - 1, leftTop.y + chart.y - 1);
+    const double relX =
+        static_cast<double>(math::Max(0, x - rightBottom.x) + math::Max(0, leftTop.x - x));
+    const double relY =
+        static_cast<double>(math::Max(0, y - rightBottom.y) + math::Max(0, leftTop.y - y));
+    const double distance = platform::PlatformMath::Sqrt(relX * relX + relY * relY);
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        color[channel] =
+            math::Lerp(0.0, color[channel], Saturate(distance - (HdrChartOuterBorder + 2.0)));
+        color[channel] = math::Lerp(borderColor[channel], color[channel],
+                                    Saturate(distance - (HdrChartOuterBorder + 1.0)));
+        color[channel] = math::Lerp(0.0, color[channel], Saturate(distance - 1.0));
+    }
+
+    if (distance > 0.0) {
+        finish();
+        return true;
+    }
+
+    const uint32 bucket = static_cast<uint32>(insetU * render::PostHistogramBucketCount);
+    const double minPosition = HdrPositionOf(eye, eye.minAverageLuminance / HdrMiddleGrey);
+    const double maxPosition = HdrPositionOf(eye, eye.maxAverageLuminance / HdrMiddleGrey);
+    if (math::Abs(insetU - minPosition) < HdrAmbiguity ||
+        math::Abs(insetU - maxPosition) < HdrAmbiguity) {
+        return false;
+    }
+
+    const double region[3] = {0.5, insetU < minPosition || insetU >= maxPosition ? 0.5 : 0.8, 0.5};
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        color[channel] = math::Lerp(color[channel], region[channel], 0.5);
+    }
+
+    const double bar = frame.hdrHistogram[bucket] / ref.histogramMax;
+    if (bar != 1.0 - insetV && math::Abs(bar - (1.0 - insetV)) < HdrAmbiguity) {
+        return false;
+    }
+
+    if (bar >= 1.0 - insetV) {
+        double colorized[3];
+        HdrColorize(insetU, colorized);
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            color[channel] = math::Lerp(color[channel], colorized[channel], 0.5);
+        }
+    }
+
+    {
+        const double luminance =
+            platform::PlatformMath::Pow(2.0, HdrLogLuminanceAt(eye, insetU)) * exposure;
+        const double grey[3] = {luminance, luminance, luminance};
+        double tone[3];
+        FilmToneMapAP1(grey, ref.film, tone);
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            const double gap = math::Abs(tone[channel] - (1.0 - insetV));
+            const double mask = Saturate(1.0 - HdrToneCurveSharpness * gap);
+            if (1.0 - HdrToneCurveSharpness * (gap - HdrCurveError) > 0.0) {
+                tolerance = HdrCurveTolerance;
+            }
+
+            color[channel] = math::Lerp(color[channel], 1.0, mask);
+        }
+    }
+
+    {
+        const double valuePx = HdrPositionOf(eye, averageSceneLuminance / HdrMiddleGrey) * chart.x;
+        const double gap = math::Abs(insetX - valuePx);
+        if (math::Abs(gap - HdrAverageLineHalfWidth) < HdrLineAmbiguity) {
+            return false;
+        }
+
+        if (gap < HdrAverageLineHalfWidth) {
+            const double blue[3] = {0.0, 0.0, 1.0};
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                color[channel] = math::Lerp(color[channel], blue[channel], 0.5);
+            }
+
+            out[3] = math::Lerp(out[3], 0.0, 0.5);
+        }
+    }
+
+    // 보정 없는 노출(보라)과 노출(흰): 숫자 다음 선이다.
+    const double lineInverses[] = {1.0 / resultWithoutBias, 1.0 / exposure};
+    const double lineNumbers[] = {platform::PlatformMath::Log2(lineInverses[0]),
+                                  platform::PlatformMath::Log2(lineInverses[1] / eye.luminanceMax)};
+    const double fontColors[2][3] = {{1.0, 0.0, 1.0}, {1.0, 1.0, 1.0}};
+    const double lineColors[2][3] = {{0.5, 0.0, 0.5}, {1.0, 1.0, 1.0}};
+    const int32 lineTops[] = {HdrBiaslessLineTop, HdrExposureLineTop};
+    const bool ambiguous[] = {ref.biaslessAmbiguous, ref.exposureAmbiguous};
+    for (usize line = 0; line < 2; ++line) {
+        const double valuePx = HdrPositionOf(eye, lineInverses[line]) * chart.x;
+        const bool printRows =
+            y >= leftTop.y + 1 && y < leftTop.y + 1 + render::MiniFontCharacterSize + 1;
+        if (ambiguous[line] && printRows) {
+            return false;
+        }
+
+        HdrPrintSigned(
+            x, y, color, fontColors[line],
+            IntVec2(leftTop.x + static_cast<int32>(valuePx - HdrChartLabelShift), leftTop.y + 1),
+            lineNumbers[line], false);
+        const double gap = math::Abs(insetX - valuePx);
+        if (math::Abs(gap - HdrExposureLineHalfWidth) < HdrLineAmbiguity) {
+            return false;
+        }
+
+        if (gap < HdrExposureLineHalfWidth && y > leftTop.y + lineTops[line]) {
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                color[channel] = lineColors[line][channel];
+            }
+
+            out[3] = 0.0;
+        }
+    }
+
+    finish();
+    return true;
+}
+
+// PS 출력 중간 = CPU(rgba)와 표시 = 그 중간 + 글자 줄(canvas CPU 식)을 본다. red·blue는 방식 1의
+// 낮은·높은 백분율 색 픽셀 수다.
+void CheckHdrFrame(const HdrReference& ref, const render::PostSettings& settings, const char* what,
+                   uint32* red = nullptr, uint32* blue = nullptr) noexcept {
+    const FrameResult& frame = *ref.frame;
+    const SceneDesc& scene = *ref.scene;
+    const IntVec2 size(scene.viewWidth, scene.viewHeight);
+    uint32 bad = 0;
+    uint32 compared = 0;
+    uint32 skipped = 0;
+    uint32 lowered = 0;
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            double expected[4];
+            int tolerance = HdrTolerance;
+            if (!ExpectedHdrPixel(ref, x, y, expected, tolerance)) {
+                ++skipped;
+                continue;
+            }
+
+            ++compared;
+            lowered += expected[3] < 1.0 ? 1u : 0u;
+            if (red != nullptr && expected[0] == 0.5 && expected[1] == 0.0 && expected[2] == 0.0) {
+                ++*red;
+            }
+
+            if (blue != nullptr && expected[0] == 0.0 && expected[1] == 0.0 && expected[2] == 0.5) {
+                ++*blue;
+            }
+
+            const uint8* got = frame.hdrPixels.Data() +
+                               (static_cast<usize>(y) * static_cast<usize>(size.x) + x) * 4;
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                const int difference =
+                    static_cast<int>(got[channel]) - VisualizeByte(expected[channel]);
+                if (difference > tolerance || -difference > tolerance) {
+                    if (bad < VisualizeReportedMismatches) {
+                        printf("    %s pixel (%d, %d) channel %u: GPU %d CPU %d\n", what, x, y,
+                               channel, got[channel], VisualizeByte(expected[channel]));
+                    }
+
+                    ++bad;
+                }
+            }
+        }
+    }
+
+    printf("    %s: %u pixels compared, %u ambiguous skipped, %u mismatches, %u lowered alpha\n",
+           what, compared, skipped, bad, lowered);
+    const bool fewSkipped =
+        static_cast<double>(skipped) <= HdrMaxSkippedFraction * (compared + skipped);
+    Check(bad == 0 && compared > 0 && fewSkipped, what);
+
+    // 표시 = 중간 + canvas 글자 줄(UE AddDrawCanvasPass "Overlay").
+    render::VisualizeHdrLabelInputs labelInputs;
+    labelInputs.settings = &settings;
+    labelInputs.eye = &ref.eye;
+    labelInputs.preExposure = PreExposure;
+    labelInputs.illuminanceMeter = ref.illuminance;
+    render::PostCanvasText labels;
+    Check(render::AddVisualizeHdrLabels(labels, size, labelInputs) > 0,
+          "the HDR visualization has canvas labels");
+    uint32 badDisplay = 0;
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            int expected[3];
+            bool exact = true;
+            ExpectedCanvasPixel(labels, x, y, expected, exact, frame.hdrPixels.Data(), size.x);
+            const uint8* got =
+                frame.display.Data() +
+                (static_cast<usize>(y + scene.viewMinY) * scene.width + x + scene.viewMinX) * 4;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const int difference = static_cast<int>(got[channel]) - expected[channel];
+                if (difference > HdrTolerance || -difference > HdrTolerance) {
+                    if (badDisplay == 0) {
+                        printf("    %s display pixel (%d, %d) channel %u: GPU %d CPU %d\n", what, x,
+                               y, channel, got[channel], expected[channel]);
+                    }
+
+                    ++badDisplay;
+                }
+            }
+        }
+    }
+
+    Check(badDisplay == 0, "the HDR visualization display draws the labels over the PS output");
+}
+
+// 축소 histogram = 행 합(GPU 행 readback의 double 합 — float 순차 합과 상대 10⁻⁵)이다.
+void CheckHdrHistogram(const FrameResult& frame, const char* what) noexcept {
+    uint32 bad = 0;
+    double total = 0.0;
+    for (uint32 bucket = 0; bucket < render::PostHistogramBucketCount; ++bucket) {
+        total += frame.histogram[bucket];
+        if (!NearRelative(frame.hdrHistogram[bucket], frame.histogram[bucket], 1.0e-5)) {
+            if (bad == 0) {
+                printf("    %s bucket %u: reduced %.9g rows %.9g\n", what, bucket,
+                       frame.hdrHistogram[bucket], frame.histogram[bucket]);
+            }
+
+            ++bad;
+        }
+    }
+
+    Check(bad == 0 && frame.histogramRows > 0 && total > 0.0, what);
 }
 
 } // namespace
@@ -4054,10 +4880,10 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             }
         }
 
-        // 프레임 14b: sharpen — HDR 가장자리 배율에 LE를 곱한다(UE :475). 노출 보정 −4로 창이 포화하지
-        // 않게 하고(batch533 d3d12: 기본 노출에서 창 표시가 포화해 sharpen이 byte를 바꾸지 않았다),
-        // 창 계단(20 → 30)은 LE 없이는 mask 0, LE를 곱하면 mask > 0이 되게 둔다(detail 1·highlight
-        // 대비 0.2 — 리뷰 S2-1).
+        // 프레임 14b: sharpen — HDR 가장자리 배율에 LE를 곱한다(UE :475). 노출 보정 −4로 창이
+        // 포화하지 않게 하고(batch533 d3d12: 기본 노출에서 창 표시가 포화해 sharpen이 byte를 바꾸지
+        // 않았다), 창 계단(20 → 30)은 LE 없이는 mask 0, LE를 곱하면 mask > 0이 되게 둔다(detail
+        // 1·highlight 대비 0.2 — 리뷰 S2-1).
         render::PostSettings windowSharpen = window;
         windowSharpen.sharpen = WindowSharpen;
         windowSharpen.exposureBias = WindowSharpenExposureBias;
@@ -4108,8 +4934,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             }
 
             const bool cpuChanged =
-                referenced && SharpenSeparatesLocalExposure(lut, current, WindowScene, windowSharpen,
-                                                            &bloom, reference);
+                referenced && SharpenSeparatesLocalExposure(lut, current, WindowScene,
+                                                            windowSharpen, &bloom, reference);
             Check(cpuChanged, "the sharpen frame separates the local exposure edge factor from "
                               "the plain edge factor beyond the display tolerance");
         }
@@ -4220,9 +5046,10 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         // bloom은 지역 노출 없는 CPU, 표시 = CPU(LE는 GPU fusion 결과로).
         render::PostSettings windowFusion = window;
         windowFusion.localExposureMethod = render::LocalExposureMethod::Fusion;
-        // 프레임 18b(리뷰 S2): 텍스처 320 × 256·view 300 × 180 — 단 상한은 텍스처 extent로 9다(view로
-        // 세면 8 — UE :421). 프레임 18c: sharpen + Fusion(가장자리 배율에 Fusion LE — 14b처럼 노출
-        // 보정 −4로 창 포화를 풀고 CPU 두 갈래 판별, PP1e1 리뷰 S3-1). 프레임 18d: 수동 + 노출 보정 2
+        // 프레임 18b(리뷰 S2): 텍스처 320 × 256·view 300 × 180 — 단 상한은 텍스처 extent로
+        // 9다(view로 세면 8 — UE :421). 프레임 18c: sharpen + Fusion(가장자리 배율에 Fusion LE —
+        // 14b처럼 노출 보정 −4로 창 포화를 풀고 CPU 두 갈래 판별, PP1e1 리뷰 S3-1). 프레임 18d:
+        // 수동 + 노출 보정 2
         // + Fusion.
         render::PostSettings windowFusionSharpen = windowFusion;
         windowFusionSharpen.sharpen = WindowSharpen;
@@ -4303,9 +5130,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         rig.fusionLevels = render::DefaultExposureFusionLevels;
         rig.fusionTarget = render::DefaultExposureFusionTargetLuminance;
 
-        // 프레임 20–23: 지역 노출 가시화(51.4.5절 PP1e2). 방식마다 표시 = CPU(같은 식 — GPU 노출·grid·
-        // blurred·fusion·가시화 입력 LDR, 허용 2, 문턱 모호 픽셀 건너뜀), Overview는 칸 = CPU, 칸 섞은
-        // 중간 = CPU 섞기, 표시 = 중간 + 이름 글자(canvas CPU 식).
+        // 프레임 20–23: 지역 노출 가시화(51.4.5절 PP1e2). 방식마다 표시 = CPU(같은 식 — GPU
+        // 노출·grid· blurred·fusion·가시화 입력 LDR, 허용 2, 문턱 모호 픽셀 건너뜀), Overview는 칸
+        // = CPU, 칸 섞은 중간 = CPU 섞기, 표시 = 중간 + 이름 글자(canvas CPU 식).
         {
             using Mode = render::LocalExposureVisualizationMode;
             render::PostSettings windowFxaa = window;
@@ -4388,8 +5215,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
 
                 if (visualizeCase.mode != Mode::Overview) {
                     CheckVisualizeImage(reference, visualizeCase.mode, current.display,
-                                        static_cast<int32>(visualizeScene.width), viewMin,
-                                        viewSize, visualizeCase.varied, what);
+                                        static_cast<int32>(visualizeScene.width), viewMin, viewSize,
+                                        visualizeCase.varied, what);
                     continue;
                 }
 
@@ -4413,8 +5240,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 CheckVisualizeOverview(current, visualizeScene, reference.fusion,
                                        "the overview blends the tiles over the LDR like the CPU");
                 render::PostCanvasText labels;
-                const uint32 labelCount = render::AddLocalExposureOverviewLabels(
-                    labels, viewSize, reference.local.local);
+                const uint32 labelCount =
+                    render::AddLocalExposureOverviewLabels(labels, viewSize, reference.local.local);
                 Check(labelCount == count, "the overview labels every tile");
                 uint32 bad = 0;
                 for (int32 y = 0; y < viewSize.y; ++y) {
@@ -4429,8 +5256,10 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                              viewMin.x) *
                                 4;
                         for (uint32 channel = 0; channel < 3; ++channel) {
-                            const int difference = static_cast<int>(got[channel]) - expected[channel];
-                            if (difference > VisualizeTolerance || -difference > VisualizeTolerance) {
+                            const int difference =
+                                static_cast<int>(got[channel]) - expected[channel];
+                            if (difference > VisualizeTolerance ||
+                                -difference > VisualizeTolerance) {
                                 if (bad == 0) {
                                     printf("    overview label pixel (%d, %d) channel %u: GPU %d "
                                            "CPU %d\n",
@@ -4448,6 +5277,184 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
 
             rig.visualize = false;
             rig.visualizeMode = 0;
+        }
+
+        // 프레임 24–: HDR 가시화(51.4.5절 PP1e3). PS 출력 중간 = CPU(같은 식 — GPU 노출·축소
+        // histogram· PS 입력 LDR, 허용 2·tone 곡선 띠 8, 모호 픽셀 건너뜀 1% 이하), 표시 = 중간 +
+        // 글자 줄(canvas CPU 식), 축소 histogram = 행 합. 방식 0·1(낮은·높은 백분율 색 둘
+        // 다)·2(배율 2)·3(검정), Basic·수동 노출(histogram 강제), illuminance 계, FXAA 뒤, 지역
+        // 노출 가시화 앞(그 LDR 입력 = HDR 단 출력), 알파 전파·반전.
+        {
+            const render::PostSettings hdrPlain = PlainSettings();
+            render::PostSettings hdrBasic = hdrPlain;
+            hdrBasic.exposureMethod = render::AutoExposureMethod::Basic;
+            render::PostSettings hdrManual = hdrPlain;
+            hdrManual.exposureMethod = render::AutoExposureMethod::Manual;
+            render::PostSettings hdrFxaa = hdrPlain;
+            hdrFxaa.antiAliasing = render::AntiAliasingMethod::Fxaa;
+            render::PostSettings hdrAlpha = hdrPlain;
+            hdrAlpha.propagateAlpha = true;
+            struct HdrCase {
+                const render::PostSettings* settings;
+                int32 debugType;
+                float luminanceScale;
+                bool illuminance;
+                const char* name;
+                bool alphaInvert = false;
+            };
+            const HdrCase hdrCases[] = {
+                {&hdrPlain, 0, 1.0f, false, "debug type 0"},
+                {&hdrPlain, 1, 1.0f, false, "histogram percentile"},
+                {&hdrPlain, 2, 2.0f, false, "luminance times 2"},
+                {&hdrPlain, 3, 1.0f, false, "debug type 3 (black)"},
+                {&hdrBasic, 0, 1.0f, false, "basic exposure"},
+                {&hdrManual, 0, 1.0f, false, "manual exposure"},
+                {&hdrPlain, 0, 1.0f, true, "illuminance meter"},
+                {&hdrFxaa, 0, 1.0f, false, "after FXAA"},
+                {&hdrAlpha, 0, 1.0f, false, "propagated inverted alpha", true}};
+            rig.visualizeHdr = true;
+            for (const HdrCase& hdrCase : hdrCases) {
+                rig.hdrDebugType = hdrCase.debugType;
+                rig.hdrLuminanceScale = hdrCase.luminanceScale;
+                rig.illuminanceMeter = hdrCase.illuminance;
+                rig.alphaInvert = hdrCase.alphaInvert;
+                RunFrame(rig, HdrScene, 1.0, *hdrCase.settings, ShortFrame, true, current);
+                if (!current.ok) {
+                    continue;
+                }
+
+                char what[128];
+                (void)snprintf(what, sizeof(what),
+                               "the HDR visualization %s equals the CPU reference", hdrCase.name);
+                HdrReference reference(allocator);
+                const bool built =
+                    BuildHdrReference(current, HdrScene, *hdrCase.settings, rig, reference);
+                Check(built, "the HDR visualization reference is built");
+                if (!built) {
+                    continue;
+                }
+
+                // 계 숫자는 자리 경계에서 멀어야 비교된다(장면이 고른 값).
+                double luminance = 0.0;
+                double illuminance = 0.0;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    luminance += reference.meterHdr[channel] * HdrRec709[channel];
+                    illuminance +=
+                        reference.illuminanceHdr[channel] * math::Pi<double> * HdrRec709[channel];
+                }
+
+                const double ev100 = platform::PlatformMath::Log2(luminance / HdrMiddleGrey /
+                                                                  reference.eye.luminanceMax);
+                printf("    %s: meter %.6f NIT %.6f EV100, illuminance %.6f LUX, chart numbers "
+                       "ambiguous %d %d\n",
+                       hdrCase.name, luminance, ev100, illuminance,
+                       reference.biaslessAmbiguous ? 1 : 0, reference.exposureAmbiguous ? 1 : 0);
+                Check(!HdrReadoutNearBoundary(luminance) && !HdrSignedNearBoundary(ev100, true) &&
+                          (!hdrCase.illuminance || !HdrReadoutNearBoundary(illuminance)),
+                      "the HDR visualization meter numbers are away from digit boundaries");
+                CheckHdrHistogram(current, "the reduced histogram equals the row sums");
+                uint32 red = 0;
+                uint32 blue = 0;
+                CheckHdrFrame(reference, *hdrCase.settings, what, &red, &blue);
+                if (hdrCase.debugType == 1) {
+                    printf("    %s: %u low and %u high percentile pixels\n", hdrCase.name, red,
+                           blue);
+                    Check(red > 0 && blue > 0, "the histogram percentile marks both clipped parts");
+                }
+
+                if (hdrCase.alphaInvert) {
+                    uint32 badAlpha = 0;
+                    uint32 lowered = 0;
+                    for (int32 y = 0; y < HdrScene.viewHeight; ++y) {
+                        for (int32 x = 0; x < HdrScene.viewWidth; ++x) {
+                            const uint8 written =
+                                current.hdrPixels[(static_cast<usize>(y) * HdrScene.viewWidth + x) *
+                                                      4 +
+                                                  3];
+                            const uint8 shown =
+                                current.display[(static_cast<usize>(y + HdrScene.viewMinY) *
+                                                     HdrScene.width +
+                                                 x + HdrScene.viewMinX) *
+                                                    4 +
+                                                3];
+                            lowered += written < 255 ? 1u : 0u;
+                            badAlpha += shown != 255 - written ? 1u : 0u;
+                        }
+                    }
+
+                    printf("    %s: %u lowered alpha pixels, %u alpha mismatches\n", hdrCase.name,
+                           lowered, badAlpha);
+                    Check(lowered > 0 && badAlpha == 0,
+                          "the last HDR visualization stage inverts the propagated alpha");
+                }
+            }
+
+            // HDR 가시화 + 지역 노출 가시화(방식 5): 지역 노출 가시화의 LDR 입력 = HDR 단 출력 LDR
+            // = PS 출력 + 글자 줄.
+            rig.hdrDebugType = 0;
+            rig.hdrLuminanceScale = 1.0f;
+            rig.illuminanceMeter = false;
+            rig.alphaInvert = false;
+            rig.visualize = true;
+            rig.visualizeMode =
+                static_cast<int32>(render::LocalExposureVisualizationMode::ValidLookup);
+            RunFrame(rig, HdrScene, 1.0, hdrPlain, ShortFrame, true, current);
+            if (current.ok) {
+                const IntVec2 size(HdrScene.viewWidth, HdrScene.viewHeight);
+                HdrReference reference(allocator);
+                const bool built = BuildHdrReference(current, HdrScene, hdrPlain, rig, reference);
+                Check(built && current.hdrLdr.Size() == current.hdrPixels.Size(),
+                      "the HDR visualization writes an LDR intermediate before the local exposure "
+                      "visualization");
+                if (built && current.hdrLdr.Size() == current.hdrPixels.Size()) {
+                    render::VisualizeHdrLabelInputs labelInputs;
+                    labelInputs.settings = &hdrPlain;
+                    labelInputs.eye = &reference.eye;
+                    labelInputs.preExposure = PreExposure;
+                    render::PostCanvasText labels;
+                    (void)render::AddVisualizeHdrLabels(labels, size, labelInputs);
+                    uint32 bad = 0;
+                    for (int32 y = 0; y < size.y; ++y) {
+                        for (int32 x = 0; x < size.x; ++x) {
+                            int expected[3];
+                            bool exact = true;
+                            ExpectedCanvasPixel(labels, x, y, expected, exact,
+                                                current.hdrPixels.Data(), size.x);
+                            const uint8* got =
+                                current.hdrLdr.Data() +
+                                (static_cast<usize>(y) * static_cast<usize>(size.x) + x) * 4;
+                            for (uint32 channel = 0; channel < 3; ++channel) {
+                                const int difference =
+                                    static_cast<int>(got[channel]) - expected[channel];
+                                bad += difference > HdrTolerance || -difference > HdrTolerance ? 1u
+                                                                                               : 0u;
+                            }
+                        }
+                    }
+
+                    Check(bad == 0, "the HDR visualization LDR intermediate is the PS output with "
+                                    "the labels");
+                    Check(CompareLdr(current.visualizeInput, current.hdrLdr, 0,
+                                     "the local exposure visualization input") == 0,
+                          "the local exposure visualization reads the HDR visualization output");
+                    VisualizeReference visualizeReference(allocator);
+                    const bool visualizeBuilt =
+                        BuildVisualizeReference(current, HdrScene, hdrPlain, visualizeReference);
+                    Check(visualizeBuilt, "the local exposure visualization reference is built");
+                    if (visualizeBuilt) {
+                        CheckVisualizeImage(
+                            visualizeReference, render::LocalExposureVisualizationMode::ValidLookup,
+                            current.display, static_cast<int32>(HdrScene.width),
+                            IntVec2(HdrScene.viewMinX, HdrScene.viewMinY), size, true,
+                            "the local exposure visualization over the HDR visualization equals "
+                            "the CPU reference");
+                    }
+                }
+            }
+
+            rig.visualize = false;
+            rig.visualizeMode = 0;
+            rig.visualizeHdr = false;
         }
 
         // 프레임 19: 지역 노출 끔은 grid·fusion 없음·평균 지역 노출 1.
@@ -4710,14 +5717,15 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
 
         // (g) 지역 노출 가시화(51.4.5절 PP1e2)의 upscale 입력과 알파: upscale이 있으면 가시화가 LDR
         // 중간에 쓰고 upscale이 그것을 읽는다(표시 = CPU upscale(가시화 LDR), 가시화 LDR ≠ tone map
-        // LDR). 전파 + 반전에서 단일 방식이 마지막 단이면 a = 0, Overview가 마지막 단이면 a = 1 − 장면
-        // a(복사 pass 전파 → 칸 섞기 rgb만 → 이름 pass 반전)다.
+        // LDR). 전파 + 반전에서 단일 방식이 마지막 단이면 a = 0, Overview가 마지막 단이면 a = 1 −
+        // 장면 a(복사 pass 전파 → 칸 섞기 rgb만 → 이름 pass 반전)다.
         {
             using Mode = render::LocalExposureVisualizationMode;
             render::PostSettings visualizeUpscale = plain;
             visualizeUpscale.upscaleMethod = render::UpscaleMethod::Bilinear;
-            FinishView view{&EdgesSmallScene, finishScale,     &visualizeUpscale,
-                            IntVec2(FinishMargin, FinishMargin), IntVec2(64, 48), 0};
+            FinishView view{&EdgesSmallScene,  finishScale,
+                            &visualizeUpscale, IntVec2(FinishMargin, FinishMargin),
+                            IntVec2(64, 48),   0};
             view.visualize = true;
             view.visualizeMode = static_cast<int32>(Mode::Thresholds);
             const IntVec2 extent(64 + FinishMargin * 2, 48 + FinishMargin * 2);
@@ -4728,8 +5736,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 if (!finish.first.visualizeLdr.IsEmpty()) {
                     CheckUpscaleDisplay(finish, view, finish.first.visualizeLdr,
                                         "the upscale reads the local exposure visualization");
-                    const uint32 changed = CompareLdr(finish.first.tonemapLdr,
-                                                      finish.first.visualizeLdr, 255,"the visualization LDR has the tone map size");
+                    const uint32 changed =
+                        CompareLdr(finish.first.tonemapLdr, finish.first.visualizeLdr, 255,
+                                   "the visualization LDR has the tone map size");
                     Check(changed > 0, "the visualization LDR differs from the tone map LDR");
                 }
             }
@@ -4745,8 +5754,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 {Mode::Thresholds, "the inverted single mode visualization writes alpha 0"},
                 {Mode::Overview, "the inverted overview writes one minus the scene alpha"}};
             for (const VisualizeAlphaCase& alphaCase : alphaCases) {
-                FinishView alphaView{&EdgesSmallScene, finishScale,     &visualizeAlpha,
-                                     IntVec2(FinishMargin, FinishMargin), renderSize, 0};
+                FinishView alphaView{&EdgesSmallScene, finishScale,
+                                     &visualizeAlpha,  IntVec2(FinishMargin, FinishMargin),
+                                     renderSize,       0};
                 alphaView.alphaMask = true;
                 alphaView.alphaInvert = true;
                 alphaView.visualize = true;
@@ -4764,8 +5774,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 display.renderWidth = renderSize.x;
                 display.invert = true;
                 display.constant = alphaCase.mode == Mode::Overview ? -1 : 0;
-                Check(CountAlphaMismatches(finish.display, alphaExtent.x, display, alphaCase.what) ==
-                          0,
+                Check(CountAlphaMismatches(finish.display, alphaExtent.x, display,
+                                           alphaCase.what) == 0,
                       alphaCase.what);
                 AlphaPattern intermediate;
                 intermediate.size = renderSize;
@@ -4776,7 +5786,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             }
         }
 
-        // canvas 글자(51.4.5절 PP1e1): 빈 목록은 복사, 줄 다섯(겹침·잘림)은 CPU mini font 식과 같다.
+        // canvas 글자(51.4.5절 PP1e1): 빈 목록은 복사, 줄 다섯(겹침·잘림)은 CPU mini font 식과
+        // 같다.
         {
             render::PostCanvasText canvas;
             CheckCanvasText(rig, canvas, allocator, "the empty canvas copies the LDR input");

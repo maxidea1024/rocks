@@ -84,6 +84,10 @@
 //   자른다): 지역 노출 가시화 view의 방식이다(51.4.5절 PP1e2 — UE r.LocalExposure.VisualizationMode:
 //   0 Overview, 1 지역 노출, 2 threshold, 3 밑 휘도, 4 detail 휘도, 5 grid 유효, 6–9 Fusion 노출 셋·
 //   가중). 렌더러가 post 사슬 입력에 준다.
+// - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
+//   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
+//   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
+//   VisualizeDebugType·VisualizeLuminanceScale). 렌더러가 post 사슬 입력에 준다.
 // - render.subsurface.enable(실행 중 변경, 0·1, 기본 1)·render.subsurface.scale(실행 중 변경, 0–1,
 //   기본 1): SubsurfaceProfile 화면 공간 산란이다(32.6.13절 RS9b2b — UE r.SubsurfaceScattering·
 //   r.SSS.Scale). 호스트가 ViewDesc::subsurfaceEnable·subsurfaceScale에 준다. Deferred view만
@@ -229,6 +233,13 @@ ROCKS_RENDERER_API int32 ExposureFusionLevelsSetting() noexcept;
 // 설정 render.local_exposure.visualization_mode 값이다(int 전체, 등록 전이면 기본값 0 — 51.4.5절
 // PP1e2). 렌더러가 PostChainInputs::localExposureVisualizationMode에 준다(사슬이 자른다).
 ROCKS_RENDERER_API int32 LocalExposureVisualizationModeSetting() noexcept;
+
+// 설정 render.eye_adaptation.visualize_debug_type(int 전체, 기본 0 — 0·1·2 밖은 검정)과
+// visualize_luminance_scale(float, 기본 1) 값이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
+// VisualizeDebugType·VisualizeLuminanceScale). 렌더러가 PostChainInputs::
+// eyeAdaptationVisualizeDebugType·visualizeLuminanceScale에 준다.
+ROCKS_RENDERER_API int32 EyeAdaptationVisualizeDebugTypeSetting() noexcept;
+ROCKS_RENDERER_API float EyeAdaptationVisualizeLuminanceScaleSetting() noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에

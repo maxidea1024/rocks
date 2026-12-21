@@ -14,19 +14,12 @@ Texture2D<float4> InputTexture;
 static const int VisualizeBufferBorder1 = 10;
 static const int VisualizeBufferBorder2 = 8;
 
-// UE ComputeDistanceToRect(bRoundBorders): RightBottom = LeftTop + Extent − 1, 유클리드 거리(안이면 0).
-float VisualizeBufferDistanceToRect(int2 position, int2 leftTop, int2 extent) {
-    const int2 rightBottom = leftTop + extent - 1;
-    const int2 rel = max(int2(0, 0), position - rightBottom) + max(int2(0, 0), leftTop - position);
-    return length(float2(rel));
-}
-
 float4 VisualizeBufferPixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
     const int2 tileMin = VisualizeBuffer.area.xy;
     const int2 tileSize = VisualizeBuffer.area.zw;
     const int2 pixel = int2(position.xy) - tileMin;
     const int2 border = int2(VisualizeBufferBorder1, VisualizeBufferBorder1);
-    const float borderDistance = VisualizeBufferDistanceToRect(pixel, border, tileSize - 2 * border);
+    const float borderDistance = PostDistanceToRect(pixel, border, tileSize - 2 * border);
     float alpha = 1.0 - saturate((borderDistance - float(VisualizeBufferBorder2)) * 0.5);
     const float2 uv = (float2(pixel) + 0.5) / float2(tileSize);
     float3 color = PostLoadBilinear(InputTexture, VisualizeBuffer.source.xy, uv).rgb;

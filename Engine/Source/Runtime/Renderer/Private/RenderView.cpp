@@ -276,6 +276,8 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.heterogeneousVolumes = desc.heterogeneousVolumes;
     view.offlineRender = desc.offlineRender;
     view.visualizeLocalExposure = desc.visualizeLocalExposure;
+    // UE bVisualizeHDR = VisualizeHDR && !Wireframe(PostProcessing.cpp:492).
+    view.visualizeHdr = desc.visualizeHdr && !view.wireframe;
     view.subsurfaceMode = !desc.subsurfaceScatteringPass ? SubsurfaceMode::Bypass
                           : desc.subsurfaceHalfRes       ? SubsurfaceMode::HalfRes
                                                          : SubsurfaceMode::FullRes;

@@ -141,6 +141,8 @@ constexpr char PostCanvasTextSource[] = "/Engine/Private/PostProcess/PostCanvasT
 constexpr char VisualizeLocalExposureSource[] =
     "/Engine/Private/PostProcess/VisualizeLocalExposure.rsf";
 constexpr char VisualizeBufferSource[] = "/Engine/Private/PostProcess/VisualizeBuffer.rsf";
+constexpr char VisualizeHdrSource[] = "/Engine/Private/PostProcess/VisualizeHdr.rsf";
+constexpr char PostHistogramReduceSource[] = "/Engine/Private/PostProcess/PostHistogramReduce.rsf";
 constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
 constexpr char PostTranslucencyComposeSource[] =
     "/Engine/Private/PostProcess/PostTranslucencyCompose.rsf";
@@ -2234,6 +2236,10 @@ constexpr shader::ShaderParameterLayout VisualizeLocalExposureLayouts[] = {
     shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
 constexpr shader::ShaderParameterLayout VisualizeBufferLayouts[] = {
     shader::ShaderParameterLayoutOf<VisualizeBufferConstants>()};
+constexpr shader::ShaderParameterLayout VisualizeHdrLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeHdrConstants>()};
+constexpr shader::ShaderParameterLayout PostHistogramReduceLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostHistogramReduceConstants>()};
 constexpr shader::ShaderParameterLayout PostTemporalAALayouts[] = {
     shader::ShaderParameterLayoutOf<PostTemporalAAConstants>()};
 constexpr shader::ShaderParameterLayout PostTranslucencyComposeLayouts[] = {
@@ -2309,6 +2315,12 @@ constexpr shader::ShaderTypeDesc VisualizeLocalExposurePixelDesc = MakePostChain
 constexpr shader::ShaderTypeDesc VisualizeBufferPixelDesc =
     MakePostChainType(VisualizeBufferPixelType, VisualizeBufferSource, "VisualizeBufferPixel",
                       shader::ShaderStagePixel, VisualizeBufferLayouts);
+constexpr shader::ShaderTypeDesc VisualizeHdrPixelDesc =
+    MakePostChainType(VisualizeHdrPixelType, VisualizeHdrSource, "VisualizeHdrPixel",
+                      shader::ShaderStagePixel, VisualizeHdrLayouts);
+constexpr shader::ShaderTypeDesc PostHistogramReduceComputeDesc = MakePostChainType(
+    PostHistogramReduceComputeType, PostHistogramReduceSource, "PostHistogramReduceCompute",
+    shader::ShaderStageCompute, PostHistogramReduceLayouts);
 constexpr shader::ShaderTypeDesc PostTranslucencyComposeComputeDesc = MakePostChainType(
     PostTranslucencyComposeComputeType, PostTranslucencyComposeSource,
     "PostTranslucencyComposeCompute", shader::ShaderStageCompute, PostTranslucencyComposeLayouts);
@@ -2494,6 +2506,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &PostCanvasTextPixelDesc,
     &VisualizeLocalExposurePixelDesc,
     &VisualizeBufferPixelDesc,
+    &VisualizeHdrPixelDesc,
+    &PostHistogramReduceComputeDesc,
     &PostTemporalAAUpsampleComputeDesc,
     &PostTemporalAAMainComputeDesc,
     &PostTemporalAALightShaftComputeDesc,

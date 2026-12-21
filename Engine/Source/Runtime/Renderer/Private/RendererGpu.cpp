@@ -12037,6 +12037,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // r.LocalExposure.VisualizationMode — 사슬이 [0, 9]로 자른다)다.
             post.visualizeLocalExposure = view.view.visualizeLocalExposure;
             post.localExposureVisualizationMode = LocalExposureVisualizationModeSetting();
+            // HDR 가시화(51.4.5절 PP1e3 — UE show flag VisualizeHDR, r.EyeAdaptation.
+            // VisualizeDebugType·VisualizeLuminanceScale)다. illuminance 계는 PP1e4가 잇는다.
+            post.visualizeHdr = view.view.visualizeHdr;
+            post.eyeAdaptationVisualizeDebugType = EyeAdaptationVisualizeDebugTypeSetting();
+            post.visualizeLuminanceScale = EyeAdaptationVisualizeLuminanceScaleSetting();
 
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;

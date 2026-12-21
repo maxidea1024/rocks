@@ -44,6 +44,14 @@ float4 PostSampleLut3D(Texture3D<float4> lut, uint size, float3 uvw) {
     return lerp(front, back, fraction.z);
 }
 
+// UE ComputeDistanceToRect(bRoundBorders — VisualizeBuffer·VisualizeHDR)다: 정수 픽셀 position에서 사각형
+// (왼쪽 위 leftTop, 크기 extent — 끝 texel 포함)까지의 거리, 안이면 0.
+float PostDistanceToRect(int2 position, int2 leftTop, int2 extent) {
+    const int2 rightBottom = leftTop + extent - 1;
+    const int2 rel = max(int2(0, 0), position - rightBottom) + max(int2(0, 0), leftTop - position);
+    return length(float2(rel));
+}
+
 // 2D bilinear 표본이다(Load 넷 — 엔진 pass에는 샘플러를 묶지 않는다). uv는 텍스처 UV, size는 텍스처
 // 폭·높이다. 텍스처 밖 texel은 가장자리로 clamp한다(호출자가 uv를 안쪽 경계로 자른다).
 float4 PostLoadBilinear(Texture2D<float4> source, float2 size, float2 uv) {

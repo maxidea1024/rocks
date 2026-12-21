@@ -19,10 +19,10 @@
 
 // 후처리 사슬(PostChain)의 그래프 쪽이다(Docs/Design/Renderer 29장 RS6a–d). view 하나의
 // SceneColor를 TAA(RS6d — AA가 TemporalAA면, 출력 크기 history가 그 뒤 장면 색) → histogram(PC6) →
-// 노출 → bloom(PC7) → CombineLUT → tone map(PC8) → FXAA(PC9) → 지역 노출 가시화(51.4.5절 PP1e2 — 켜진
-// view만) → spatial upscale(PC10)으로 표시 색에 옮긴다. 노출은 직전 프레임 노출 텍스처(이력)를 읽어 적응한다.
-// 출력은 스왑체인(호스트 표시 대상) 또는 그래프 텍스처의 출력 사각형이다. RendererGpu가 view의 장면
-// pass 뒤에 넣고, 시험은 합성 SceneColor로 직접 부른다.
+// 노출 → bloom(PC7) → CombineLUT → tone map(PC8) → FXAA(PC9) → 지역 노출 가시화(51.4.5절 PP1e2 —
+// 켜진 view만) → spatial upscale(PC10)으로 표시 색에 옮긴다. 노출은 직전 프레임 노출 텍스처(이력)를
+// 읽어 적응한다. 출력은 스왑체인(호스트 표시 대상) 또는 그래프 텍스처의 출력 사각형이다.
+// RendererGpu가 view의 장면 pass 뒤에 넣고, 시험은 합성 SceneColor로 직접 부른다.
 //
 // 사용 예(엔진 집합을 열 때 한 번, view마다 사슬 하나):
 //   render::PostChainShaders post;
@@ -147,6 +147,16 @@ struct PostChainShaders {
     uint32 visualizeLocalExposureSlot = 0;
     GraphicsPipelineRequest visualizeBufferRequest;
     uint32 visualizeBufferInputSlot = 0;
+    // HDR 가시화 PS(51.4.5절 PP1e3 — LDR 중간에만 쓴다)와 읽기 slot(LDR·HDR 장면 색·노출·축소
+    // histogram·mini font), histogram 행 축소 CS와 행 텍스처 읽기 slot이다.
+    GraphicsPipelineRequest visualizeHdrRequest;
+    uint32 visualizeHdrLdrSlot = 0;
+    uint32 visualizeHdrSceneSlot = 0;
+    uint32 visualizeHdrExposureSlot = 0;
+    uint32 visualizeHdrHistogramSlot = 0;
+    uint32 visualizeHdrFontSlot = 0;
+    graphics::PipelineHandle histogramReduce;
+    uint32 histogramReduceInputSlot = 0;
     // TAA MainUpsampling(RS6d1)과 Main(RS6d2 — PostSettings::temporalUpsampling 거짓)이다.
     TemporalUpscalerShaders temporal;
     TemporalUpscalerShaders temporalMain;
@@ -228,11 +238,20 @@ struct PostChainInputs {
     float exposureFusionTargetLuminance = DefaultExposureFusionTargetLuminance;
     int32 exposureFusionLevels = DefaultExposureFusionLevels;
     // 지역 노출 가시화(51.4.5절 PP1e2 — RenderView::visualizeLocalExposure, UE show flag
-    // VisualizeLocalExposure)와 방식(렌더러가 CVar render.local_exposure.visualization_mode 값을 그대로
-    // 넣는다 — 사슬이 [0, 9]로 자른다)이다. 켜지면 지역 노출을 설정과 상관없이 켠다. gamma만 사슬은
-    // 가시화하지 않는다.
+    // VisualizeLocalExposure)와 방식(렌더러가 CVar render.local_exposure.visualization_mode 값을
+    // 그대로 넣는다 — 사슬이 [0, 9]로 자른다)이다. 켜지면 지역 노출을 설정과 상관없이 켠다. gamma만
+    // 사슬은 가시화하지 않는다.
     bool visualizeLocalExposure = false;
     int32 localExposureVisualizationMode = 0;
+    // HDR 가시화(51.4.5절 PP1e3 — RenderView::visualizeHdr, UE show flag VisualizeHDR)와 debug
+    // type(CVar render.eye_adaptation.visualize_debug_type 값 그대로 — 0·1·2 밖은 검정), 휘도
+    // 배율(render.eye_adaptation.visualize_luminance_scale), illuminance 계(PP1e4 — Deferred
+    // view)다. 켜지면 노출 방식과 상관없이 histogram을 만든다(UE bHistogramEnabled). gamma만 사슬도
+    // 가시화한다(UE 최소 후처리도 VisualizeHDR을 끄지 않는다).
+    bool visualizeHdr = false;
+    int32 eyeAdaptationVisualizeDebugType = 0;
+    float visualizeLuminanceScale = 1.0f;
+    bool illuminanceMeter = false;
     // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
     // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
     // 다르면 spatial upscale, 29.8절)다.
@@ -276,25 +295,28 @@ struct PostChainInputs {
     bool passthroughTranslucencyAlpha = false;
 };
 
-// 표시 대상에 쓰는 사슬 단이다(29.8절 — tone map → FXAA → 지역 노출 가시화(51.4.5절 PP1e2) →
-// spatial upscale).
+// 표시 대상에 쓰는 사슬 단이다(29.8절 — tone map → FXAA → HDR 가시화(51.4.5절 PP1e3) → 지역 노출
+// 가시화(PP1e2) → spatial upscale — UE PostProcessing.cpp:2055·2069 순서).
 enum class PostChainStage : uint8 {
     Tonemap,
     Fxaa,
+    VisualizeHdr,
     VisualizeLocalExposure,
     Upscale,
 };
 
-// 사슬의 마지막 단(표시 대상에 쓰는 pass)이다: upscale이 있으면 upscale, 아니면 가시화가 있으면
-// 가시화, 아니면 FXAA가 있으면 FXAA, 아니면 tone map이다. 알파 반전(46.4절 HO1)은 이 단 하나만
-// 한다(UE는 upscale이 늘 마지막이고 AlphaInvert pass가 가시화 뒤에 돈다).
+// 사슬의 마지막 단(표시 대상에 쓰는 pass)이다: upscale > 지역 노출 가시화 > HDR 가시화 > FXAA >
+// tone map 중 있는 첫 단이다. 알파 반전(46.4절 HO1)은 이 단 하나만 한다(UE는 upscale이 늘
+// 마지막이고 AlphaInvert pass가 가시화 뒤에 돈다).
 //   PostChainLastStage(true, false) == PostChainStage::Fxaa
 //   PostChainLastStage(true, false, true) == PostChainStage::VisualizeLocalExposure
-constexpr PostChainStage PostChainLastStage(bool fxaa, bool upscale,
-                                            bool visualize = false) noexcept {
-    return upscale     ? PostChainStage::Upscale
-           : visualize ? PostChainStage::VisualizeLocalExposure
-                       : (fxaa ? PostChainStage::Fxaa : PostChainStage::Tonemap);
+//   PostChainLastStage(true, false, false, true) == PostChainStage::VisualizeHdr
+constexpr PostChainStage PostChainLastStage(bool fxaa, bool upscale, bool visualize = false,
+                                            bool visualizeHdr = false) noexcept {
+    return upscale        ? PostChainStage::Upscale
+           : visualize    ? PostChainStage::VisualizeLocalExposure
+           : visualizeHdr ? PostChainStage::VisualizeHdr
+                          : (fxaa ? PostChainStage::Fxaa : PostChainStage::Tonemap);
 }
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
@@ -339,16 +361,23 @@ struct PostChainOutputs {
     GraphTexture bloom;
     IntVec2 bloomSize;
     // tone map·FXAA·지역 노출 가시화의 LDR 중간(render 크기 PostLdrFormat, 원점 사각형 — 29.8절,
-    // 51.4.5절 PP1e2)이다. 그 단이 마지막 pass면(표시 대상에 직접 쓰면) 또는 그 단이 없으면 null이다.
+    // 51.4.5절 PP1e2)이다. 그 단이 마지막 pass면(표시 대상에 직접 쓰면) 또는 그 단이 없으면
+    // null이다.
     GraphTexture tonemapLdr;
     GraphTexture fxaaLdr;
     GraphTexture visualizeLdr;
     // 지역 노출 가시화 Overview(방식 0 — 51.4.5절 PP1e2): 칸 텍스처(PostLdrFormat
-    // LocalExposureOverviewTileTextureSize, 원점 사각형 — LocalExposureOverviewTiles 순서)와 칸을 섞은
-    // 중간(render 크기, 이름 글자 전)이다. Overview가 아니면 null·0이다.
+    // LocalExposureOverviewTileTextureSize, 원점 사각형 — LocalExposureOverviewTiles 순서)와 칸을
+    // 섞은 중간(render 크기, 이름 글자 전)이다. Overview가 아니면 null·0이다.
     GraphTexture visualizeTiles[LocalExposureOverviewMaxTiles];
     uint32 visualizeTileCount = 0;
     GraphTexture visualizeOverview;
+    // HDR 가시화(51.4.5절 PP1e3): 축소 histogram(PostHistogramFormat 64 × 1), PS 출력 LDR
+    // 중간(render 크기, 글자 줄 전), 단 출력 LDR 중간(뒤에 지역 노출 가시화·upscale이 있을 때 —
+    // 아니면 null)이다. HDR 가시화가 꺼져 있으면 null이다.
+    GraphTexture visualizeHdrHistogram;
+    GraphTexture visualizeHdrPixels;
+    GraphTexture visualizeHdrLdr;
     // TAA 출력(새 history — TemporalAAHistoryFormat, 원점 사각형)과 그 크기(MainUpsampling은 출력
     // 크기, Main은 render 크기)다. TAA가 아니면 null이다. 호출자가 다음 프레임 history로
     // export한다.
@@ -371,9 +400,9 @@ ROCKS_RENDERER_API Result<PostChainOutputs>
 AddPostChainPasses(RenderGraph& graph, PipelineCache& cache, const PostChainShaders& opened,
                    const PostChainInputs& inputs) noexcept;
 
-// mini font 텍스처(R8Unorm MiniFontTextureWidth × 8 — Renderer/MiniFont.h 코드 표)를 그래프에 올린다
-// (51.4.5절 PP1e1 — 그리는 프레임만, 6 KB). 부를 때마다 올리므로 한 그래프에서 한 번 만들어 그
-// 그래프의 canvas pass들이 같이 쓴다. 실패: 그래프 오류.
+// mini font 텍스처(R8Unorm MiniFontTextureWidth × 8 — Renderer/MiniFont.h 코드 표)를 그래프에
+// 올린다 (51.4.5절 PP1e1 — 그리는 프레임만, 6 KB). 부를 때마다 올리므로 한 그래프에서 한 번 만들어
+// 그 그래프의 canvas pass들이 같이 쓴다. 실패: 그래프 오류.
 ROCKS_RENDERER_API Result<GraphTexture> AddMiniFontTexture(RenderGraph& graph) noexcept;
 
 // canvas 글자 pass 입력이다(51.4.5절 PP1e1). 입력은 PostLdrFormat 원점 사각형(장치 부호화 값),
@@ -397,9 +426,9 @@ struct PostCanvasPassInputs {
     GraphTexture miniFont{};
 };
 
-// 입력 LDR을 출력 사각형에 복사하면서 canvas 글자를 그린다(UE AddDrawCanvasPass + DrawShadowedString —
-// mini font). 줄이 없으면 복사만 한다. 실패:
-// 열리지 않음 NotReady, 빈 입력·출력·크기 InvalidArgument, 그래프 오류.
+// 입력 LDR을 출력 사각형에 복사하면서 canvas 글자를 그린다(UE AddDrawCanvasPass +
+// DrawShadowedString — mini font). 줄이 없으면 복사만 한다. 실패: 열리지 않음 NotReady, 빈
+// 입력·출력·크기 InvalidArgument, 그래프 오류.
 ROCKS_RENDERER_API Result<void> AddPostCanvasTextPass(RenderGraph& graph, PipelineCache& cache,
                                                       const PostChainShaders& opened,
                                                       const PostCanvasPassInputs& inputs,

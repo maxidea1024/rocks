@@ -136,6 +136,20 @@ constinit CVar<int32> ExposureFusionLevelsVar =
               "r.LocalExposure.ExposureFusion.NumLevels).")
         .Range(NumericLimits<int32>::Min(), NumericLimits<int32>::Max());
 
+constinit CVar<int32> EyeAdaptationVisualizeDebugTypeVar =
+    cvar::Var("render.eye_adaptation.visualize_debug_type", 0)
+        .Help("HDR visualization mode when the view visualizes HDR: 0 the tone mapped image, 1 the "
+              "histogram percentile with the clipped low and high parts in red and blue, 2 the "
+              "luminance times render.eye_adaptation.visualize_luminance_scale; other values draw "
+              "black (UE r.EyeAdaptation.VisualizeDebugType).")
+        .Range(NumericLimits<int32>::Min(), NumericLimits<int32>::Max());
+
+constinit CVar<float> EyeAdaptationVisualizeLuminanceScaleVar =
+    cvar::Var("render.eye_adaptation.visualize_luminance_scale", 1.0f)
+        .Help("Scale of the luminance the HDR visualization draws in debug type 2 (UE "
+              "r.EyeAdaptation.VisualizeLuminanceScale).")
+        .Range(NumericLimits<float>::Lowest(), NumericLimits<float>::Max());
+
 constinit CVar<int32> LocalExposureVisualizationModeVar =
     cvar::Var("render.local_exposure.visualization_mode", 0)
         .Help("Local exposure visualization mode when the view visualizes local exposure: 0 "
@@ -1531,6 +1545,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::ExposureFusionTargetLuminanceVar,
         renderer_settings_detail::ExposureFusionLevelsVar,
         renderer_settings_detail::LocalExposureVisualizationModeVar,
+        renderer_settings_detail::EyeAdaptationVisualizeDebugTypeVar,
+        renderer_settings_detail::EyeAdaptationVisualizeLuminanceScaleVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
         renderer_settings_detail::SubsurfaceSubpixelThresholdVar,
         renderer_settings_detail::SubsurfaceSampleSetVar,
@@ -2095,6 +2111,14 @@ int32 ExposureFusionLevelsSetting() noexcept {
 
 int32 LocalExposureVisualizationModeSetting() noexcept {
     return renderer_settings_detail::LocalExposureVisualizationModeVar.Get();
+}
+
+int32 EyeAdaptationVisualizeDebugTypeSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationVisualizeDebugTypeVar.Get();
+}
+
+float EyeAdaptationVisualizeLuminanceScaleSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationVisualizeLuminanceScaleVar.Get();
 }
 
 bool SubsurfaceHalfResSetting() noexcept {

@@ -2385,6 +2385,36 @@ struct alignas(16) VisualizeBufferConstants {
     shader::ShaderFloat4 source;
 };
 
+// HDR 가시화 PS의 그리기별 상수다(128 byte, Renderer 51.4.5절 PP1e3 — 셰이더는 VisualizeHdr.<멤버>,
+// UE PostProcessVisualizeHDR.usf). 출력 사각형 UV가 HDR·LDR 입력의 view UV다.
+ROCKS_SHADER_PARAMETERS(Name = "VisualizeHdr", RootConstants)
+struct alignas(16) VisualizeHdrConstants {
+    // 출력 사각형 min x·y, debug type(UE VisualizeDebugType), illuminance 계(0·1)다.
+    shader::ShaderInt4 area;
+    // 출력 사각형 폭·높이, 1 ÷ preExposure, 휘도 배율(UE LuminanceScale)이다.
+    shader::ShaderFloat4 target;
+    // HDR 장면 색 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 scene;
+    // HDR 장면 색 텍스처 폭·높이, LDR 입력(원점 사각형) 폭·높이다.
+    shader::ShaderFloat4 extents;
+    // histogram scale·bias, 낮은·높은 백분율(비율)이다.
+    shader::ShaderFloat4 histogram;
+    // LuminanceMin, LuminanceMax, 최소·최대 평균 휘도다.
+    shader::ShaderFloat4 luminance;
+    // film slope, toe, shoulder, blackClip이다.
+    shader::ShaderFloat4 film;
+    // film whiteClip, 노출 휘도 가중(UE EyeAdaptation_LuminanceWeights — RGB 균등)(나머지 0)이다.
+    shader::ShaderFloat4 tone;
+};
+
+// histogram 행 축소 CS의 dispatch별 상수다(16 byte, Renderer 51.4.5절 PP1e3 — 셰이더는
+// PostHistogramReduce.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "PostHistogramReduce", RootConstants)
+struct alignas(16) PostHistogramReduceConstants {
+    // histogram 행 수(나머지 0)다.
+    shader::ShaderUint4 rows;
+};
+
 // spatial upscale PS의 그리기별 상수다(48 byte, Renderer 29.8절 RS6c·46.4절 HO1 — 셰이더는
 // PostUpscale.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostUpscale", RootConstants)

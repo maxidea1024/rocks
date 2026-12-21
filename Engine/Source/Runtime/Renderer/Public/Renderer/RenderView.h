@@ -122,6 +122,8 @@ struct RenderView {
     bool offlineRender = false;
     // 지역 노출 가시화인가(ViewDesc::visualizeLocalExposure — UE show flag, 51.4.5절 PP1e2)다.
     bool visualizeLocalExposure = false;
+    // HDR 가시화인가(ViewDesc::visualizeHdr ∧ ¬wireframe — UE bVisualizeHDR, 51.4.5절 PP1e3)다.
+    bool visualizeHdr = false;
     // 산란 모드(UE GetSubsurfaceModeForView — 32.8.3절 RS9b3a)와 음수를 0으로 자른 passthrough
     // 문턱이다. 산란 켬 view만 의미가 있다.
     SubsurfaceMode subsurfaceMode = SubsurfaceMode::Bypass;
