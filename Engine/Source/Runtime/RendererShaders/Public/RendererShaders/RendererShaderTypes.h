@@ -466,6 +466,11 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeInjectComputeType,
 // 텍스처 slot 0·1 = 새 ambient·directional, root 상수 TranslucencyLightingVolumeFilterRoot).
 ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeFilterComputeType,
                        "TranslucencyLightingVolumeFilterCompute");
+// 반투명 조명 볼륨 temporal CS다(Renderer 52.10절 TLV5a — Deferred만,
+// Lighting/TranslucencyLightingVolumeTemporal.rsf(4³ 스레드): 이번 볼륨·history Load, 쓰기 텍스처
+// slot 0·1 = 새 ambient·directional, root 상수 TranslucencyLightingVolumeTemporalRoot).
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeTemporalComputeType,
+                       "TranslucencyLightingVolumeTemporalCompute");
 // 반투명 조명 볼륨 ambient cubemap 주입 CS다(Renderer 52.9절 TLV4b — Deferred만,
 // Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf(4³ 스레드, 쓰기 텍스처 slot 0 = 새 ambient,
 // root 상수 TranslucencyLightingVolumeAmbientCubemapRoot).

@@ -19,6 +19,8 @@
 #include "/Engine/Private/Shading/HairShading.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
+#define PREINTEGRATED_GF_TABLE preintegratedGf
+#include "/Engine/Private/Shading/PreintegratedGf.rsh"
 
 // UE GDiffuseConvolveMipLevel(PostProcessAmbient.cpp)이다.
 static const float AmbientCubemapDiffuseConvolveMipLevel = 4.0;
@@ -30,11 +32,8 @@ static const float AmbientCubemapMinRoughness = 0.0001;
 // Subsurface 몫의 view 독립·의존 나눔과 의존 몫의 흐림(UE DependentSplit 0.5, 확산 mip − 2.5)이다.
 static const float AmbientCubemapSubsurfaceSplit = 0.5;
 static const float AmbientCubemapSubsurfaceMipBias = 2.5;
-// ClearCoat 위층 F0(UE F_Schlick 0.04)와 EnvBRDF F90 배율(UE saturate(50 F0.g))이다.
+// ClearCoat 위층 F0(UE F_Schlick 0.04)이다.
 static const float AmbientCubemapClearCoatF0 = 0.04;
-static const float AmbientCubemapF90Scale = 50.0;
-// PreintegratedGF 크기(UE 128×32 — sky 자원과 같다)다.
-static const uint2 AmbientCubemapPreintegratedGfSize = uint2(128u, 32u);
 // UE EvaluateEnvHair·MainPS Hair 갈래의 lobe 폭 더함이다.
 static const float AmbientCubemapHairArea = 0.2;
 
@@ -42,22 +41,6 @@ float AmbientCubemapSpecularMip(float roughness, float mipCount) {
     const float level =
         AmbientCubemapRoughestLevel - AmbientCubemapRoughnessMipScale * log2(max(roughness, AmbientCubemapMinRoughness));
     return mipCount - 1.0 - level;
-}
-
-// UE PreIntegratedGF bilinear clamp 표본(Load 넷 — Lighting/SkyLighting.rsh SkyLightingEnvBrdfF90과 같은 식)이다.
-float2 AmbientCubemapPreintegratedGf(float noV, float roughness) {
-    const float2 size = float2(AmbientCubemapPreintegratedGfSize);
-    const float2 position = float2(noV, roughness) * size - 0.5;
-    const float2 base = floor(position);
-    const float2 fraction = position - base;
-    const int2 maximum = int2(AmbientCubemapPreintegratedGfSize) - 1;
-    const int2 p0 = clamp(int2(base), int2(0, 0), maximum);
-    const int2 p1 = clamp(int2(base) + 1, int2(0, 0), maximum);
-    const float2 top = lerp(preintegratedGf.Load(int3(p0.x, p0.y, 0)).rg, preintegratedGf.Load(int3(p1.x, p0.y, 0)).rg,
-                            fraction.x);
-    const float2 bottom = lerp(preintegratedGf.Load(int3(p0.x, p1.y, 0)).rg,
-                               preintegratedGf.Load(int3(p1.x, p1.y, 0)).rg, fraction.x);
-    return lerp(top, bottom, fraction.y);
 }
 
 float3 AmbientCubemapSample(float3 direction, float mip) {
@@ -145,8 +128,9 @@ float4 AmbientCubemapCompositePixel(float4 svPosition : SV_Position) : SV_Target
 #else
             const float3 bottomDirection = R;
 #endif
-            const float2 ab = AmbientCubemapPreintegratedGf(noV, roughness);
-            specular = AmbientCubemapSample(bottomDirection, specularMip) * (shading.f0 * ab.x + ab.y * (1.0 - coat));
+            // UE 바닥층 EnvBRDF(F0 × A + B × (1 − coat) — F90 대신 1 − coat)다.
+            specular = AmbientCubemapSample(bottomDirection, specularMip) *
+                       PreintegratedEnvBrdfF90(shading.f0, 1.0 - coat, roughness, noV);
 
             const float coatMip = AmbientCubemapSpecularMip(shading.customData1, mipCount);
             const float fc = Pow5(1.0 - noV);
@@ -155,9 +139,7 @@ float4 AmbientCubemapCompositePixel(float4 svPosition : SV_Position) : SV_Target
             specular *= 1.0 - F;
             specular += AmbientCubemapSample(R0, coatMip) * F;
         } else {
-            const float2 ab = AmbientCubemapPreintegratedGf(noV, roughness);
-            const float f90 = saturate(AmbientCubemapF90Scale * shading.f0.g);
-            specular = AmbientCubemapSample(R, specularMip) * (shading.f0 * ab.x + f90 * ab.y);
+            specular = AmbientCubemapSample(R, specularMip) * PreintegratedEnvBrdf(shading.f0, roughness, noV);
         }
 
         if (gbuffer.shadingModel == ShadingModelHair) {

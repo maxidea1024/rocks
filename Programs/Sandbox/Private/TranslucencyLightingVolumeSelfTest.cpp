@@ -151,8 +151,59 @@ Vec4d FilteredKnownTexel(uint32 volume, int32 x, int32 y, int32 z) noexcept {
                  Quantized(filtered.w));
 }
 
-// CPU trilinear(clamp — texel 중심 (i + 0.5) ÷ Dim)다. filtered면 blur 뒤 texel을 읽는다.
-Vec4d SampleKnown(uint32 volume, const Vec3d& uv, bool filtered) noexcept {
+// temporal 시험(52.10절 TLV5a)의 history 볼륨 texel이다(넷 — 이번 값과 다른 축 선형).
+Vec4d HistoryTexel(uint32 volume, int32 x, int32 y, int32 z) noexcept {
+    const double offset = static_cast<double>(volume);
+    return Vec4d(1.5 - 0.125 * x + 0.25 * offset, 0.5 * y - 0.1 * offset, 0.25 + 0.1 * z,
+                 0.3 + 0.05 * offset);
+}
+
+// temporal 공간이다: 이번은 KnownSpace(카메라 원점 — translated = world), 직전 min은 inner를 −x로
+// 한 voxel·outer를 −y로 한 voxel 옮긴 자리(끝 줄은 범위 밖 — alpha 0)이고 가중 0.9다.
+constexpr double TemporalHistoryWeight = 0.9;
+
+render::TranslucencyLightingVolumeTemporalSpace TemporalSpace() noexcept {
+    render::TranslucencyLightingVolumeTemporalSpace space;
+    space.currentMin[0] = Vec3d(-200.0, -200.0, -200.0);
+    space.currentMin[1] = Vec3d(-800.0, -800.0, -800.0);
+    space.currentVoxelSize[0] = 100.0;
+    space.currentVoxelSize[1] = 400.0;
+    space.previousMin[0] = Vec3d(-300.0, -200.0, -200.0);
+    space.previousMin[1] = Vec3d(-800.0, -1200.0, -800.0);
+    space.previousVoxelSize[0] = 100.0;
+    space.previousVoxelSize[1] = 400.0;
+    space.historyWeight = TemporalHistoryWeight;
+    return space;
+}
+
+// temporal 뒤 texel이다: half로 올린 이번·history 값을 CPU 재투영 탭으로 섞고 다시 half로 올린다
+// (cascade = 볼륨 번호 % 2).
+Vec4d TemporalKnownTexel(uint32 volume, int32 x, int32 y, int32 z) noexcept {
+    const render::TranslucencyVolumeTemporalTap tap = render::TranslucencyVolumeTemporalReproject(
+        TemporalSpace(), volume % render::TranslucencyLightingVolumeCascadeCount, IntVec3(x, y, z),
+        KnownDim);
+    const Vec4d current = KnownTexel(volume, x, y, z);
+    const Vec4d history =
+        HistoryTexel(volume, tap.historyCoord.x, tap.historyCoord.y, tap.historyCoord.z);
+    double blended[4];
+    for (uint32 channel = 0; channel < 4; ++channel) {
+        const double a = Quantized(Component(current, channel));
+        const double b = Quantized(Component(history, channel));
+        blended[channel] = Quantized(a + (b - a) * tap.blend);
+    }
+
+    return Vec4d(blended[0], blended[1], blended[2], blended[3]);
+}
+
+// 표본 대조가 읽는 볼륨 texel 종류다(알려진 값·blur 뒤·temporal 뒤).
+enum class KnownTexels : uint8 {
+    Plain,
+    Filtered,
+    Temporal
+};
+
+// CPU trilinear(clamp — texel 중심 (i + 0.5) ÷ Dim)다. kind가 texel 종류를 고른다.
+Vec4d SampleKnown(uint32 volume, const Vec3d& uv, KnownTexels kind) noexcept {
     const double coords[3] = {uv.x * KnownDim - 0.5, uv.y * KnownDim - 0.5, uv.z * KnownDim - 0.5};
     int32 low[3];
     int32 high[3];
@@ -174,8 +225,9 @@ Vec4d SampleKnown(uint32 volume, const Vec3d& uv, bool filtered) noexcept {
         const int32 x = hx ? high[0] : low[0];
         const int32 y = hy ? high[1] : low[1];
         const int32 z = hz ? high[2] : low[2];
-        const Vec4d texel =
-            filtered ? FilteredKnownTexel(volume, x, y, z) : KnownTexel(volume, x, y, z);
+        const Vec4d texel = kind == KnownTexels::Filtered   ? FilteredKnownTexel(volume, x, y, z)
+                            : kind == KnownTexels::Temporal ? TemporalKnownTexel(volume, x, y, z)
+                                                            : KnownTexel(volume, x, y, z);
         for (uint32 channel = 0; channel < 4; ++channel) {
             sum[channel] += weight * Quantized(Component(texel, channel));
         }
@@ -205,6 +257,8 @@ enum class VolumeSource : uint8 {
     KnownFiltered,
     // 알려진 값 볼륨에 ambient cubemap 항목 둘(52.9절 TLV4b)을 주입한 볼륨이다.
     KnownAmbientCubemap,
+    // 알려진 값 볼륨과 알려진 history를 temporal CS(52.10절 TLV5a)로 섞은 볼륨이다.
+    KnownTemporal,
     Cleared,
     Black
 };
@@ -484,7 +538,7 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
         render::TranslucencyLightingVolumeTextures textures;
         bool ok = true;
         if (source == VolumeSource::Known || source == VolumeSource::KnownFiltered ||
-            source == VolumeSource::KnownAmbientCubemap) {
+            source == VolumeSource::KnownAmbientCubemap || source == VolumeSource::KnownTemporal) {
             graphics::TextureDesc desc;
             desc.dimension = graphics::TextureDimension::Texture3D;
             desc.width = KnownDim;
@@ -492,13 +546,16 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
             desc.depth = KnownDim;
             desc.format = render::TranslucencyLightingVolumeFormat;
             desc.usage = graphics::TextureUsage::Sampled;
-            render::GraphTexture made[4];
-            for (uint32 volume = 0; ok && volume < 4; ++volume) {
+            // temporal은 history 볼륨 넷(made 4–7)을 더 올린다.
+            render::GraphTexture made[8];
+            const uint32 uploads = source == VolumeSource::KnownTemporal ? 8u : 4u;
+            for (uint32 volume = 0; ok && volume < uploads; ++volume) {
                 uint16 texels[KnownDim * KnownDim * KnownDim * 4];
                 for (int32 z = 0; z < KnownDim; ++z) {
                     for (int32 y = 0; y < KnownDim; ++y) {
                         for (int32 x = 0; x < KnownDim; ++x) {
-                            const Vec4d value = source == VolumeSource::KnownFiltered
+                            const Vec4d value = volume >= 4 ? HistoryTexel(volume - 4, x, y, z)
+                                                : source == VolumeSource::KnownFiltered
                                                     ? BlurSourceTexel(volume, x, y, z)
                                                     : KnownTexel(volume, x, y, z);
                             const usize base =
@@ -531,6 +588,18 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
                 ok = filtered.IsOk();
                 textures =
                     filtered ? filtered.Value() : render::TranslucencyLightingVolumeTextures{};
+            }
+
+            if (ok && source == VolumeSource::KnownTemporal) {
+                render::TranslucencyLightingVolumeTextures history;
+                history.ambient[0] = made[4];
+                history.ambient[1] = made[5];
+                history.directional[0] = made[6];
+                history.directional[1] = made[7];
+                auto blended = render::AddTranslucencyLightingVolumeTemporalPasses(
+                    graph, cache, set, opened, textures, history, TemporalSpace(), KnownDim);
+                ok = blended.IsOk();
+                textures = blended ? blended.Value() : render::TranslucencyLightingVolumeTextures{};
             }
 
             if (ok && source == VolumeSource::KnownAmbientCubemap) {
@@ -608,7 +677,7 @@ Vec4d ResultAt(const ProbeRun& run, uint32 probe, uint32 slot) noexcept {
 }
 
 // ambientAdd는 ambient 두 cascade rgb에 더한 값(ambient cubemap 주입 — 52.9절 TLV4b)이다.
-void CheckKnown(const ProbeRun& run, bool filtered, const Vec3d& ambientAdd = Vec3d()) noexcept {
+void CheckKnown(const ProbeRun& run, KnownTexels kind, const Vec3d& ambientAdd = Vec3d()) noexcept {
     const render::TranslucencyLightingVolumeConstants space = KnownSpace();
     uint32 badUv = 0;
     uint32 badSample = 0;
@@ -631,10 +700,10 @@ void CheckKnown(const ProbeRun& run, bool filtered, const Vec3d& ambientAdd = Ve
         const double lerpFactor = innerUv.w;
         const Vec3d gpuInner(innerUv.x, innerUv.y, innerUv.z);
         const Vec3d gpuOuter(outerUv.x, outerUv.y, outerUv.z);
-        const Vec4d innerAmbient = SampleKnown(0, gpuInner, filtered);
-        const Vec4d outerAmbient = SampleKnown(1, gpuOuter, filtered);
-        const Vec4d innerDirectional = SampleKnown(2, gpuInner, filtered);
-        const Vec4d outerDirectional = SampleKnown(3, gpuOuter, filtered);
+        const Vec4d innerAmbient = SampleKnown(0, gpuInner, kind);
+        const Vec4d outerAmbient = SampleKnown(1, gpuOuter, kind);
+        const Vec4d innerDirectional = SampleKnown(2, gpuInner, kind);
+        const Vec4d outerDirectional = SampleKnown(3, gpuOuter, kind);
         const Vec4d expectedAmbient = outerAmbient + (innerAmbient - outerAmbient) * lerpFactor +
                                       Vec4d(ambientAdd.x, ambientAdd.y, ambientAdd.z, 0.0);
         const Vec4d expectedDirectional =
@@ -660,18 +729,22 @@ void CheckKnown(const ProbeRun& run, bool filtered, const Vec3d& ambientAdd = Ve
             printf(
                 "    %sprobe %u: inner uv (%.6g, %.6g, %.6g, %.6g) CPU (%.6g, %.6g, %.6g, %.6g), "
                 "ambient (%.6g, %.6g, %.6g, %.6g) CPU (%.6g, %.6g, %.6g, %.6g)\n",
-                filtered ? "blurred " : "", index, innerUv.x, innerUv.y, innerUv.z, innerUv.w,
-                uvs.inner.x, uvs.inner.y, uvs.inner.z, uvs.lerpFactor, ambient.x, ambient.y,
-                ambient.z, ambient.w, expectedAmbient.x, expectedAmbient.y, expectedAmbient.z,
-                expectedAmbient.w);
+                kind == KnownTexels::Filtered   ? "blurred "
+                : kind == KnownTexels::Temporal ? "temporal "
+                                                : "",
+                index, innerUv.x, innerUv.y, innerUv.z, innerUv.w, uvs.inner.x, uvs.inner.y,
+                uvs.inner.z, uvs.lerpFactor, ambient.x, ambient.y, ambient.z, ambient.w,
+                expectedAmbient.x, expectedAmbient.y, expectedAmbient.z, expectedAmbient.w);
         }
     }
 
     Check(badUv == 0, "the volume UVs and cascade lerp equal the CPU reference");
-    Check(badSample == 0, filtered
-                              ? "the blurred ambient and directional values equal the CPU "
-                                "spatial filter"
-                              : "the sampled ambient and directional values equal CPU trilinear");
+    Check(badSample == 0,
+          kind == KnownTexels::Filtered
+              ? "the blurred ambient and directional values equal the CPU spatial filter"
+          : kind == KnownTexels::Temporal
+              ? "the temporal ambient and directional values equal the CPU reprojected blend"
+              : "the sampled ambient and directional values equal CPU trilinear");
     Check(badLighting == 0, "the SH lighting equals the CPU formula on the sampled values");
     // 표본마다 inner 중심 lerp 1, inner 밖 lerp 0이다(시나리오 보장).
     Check(run.results[3] == 1.0f && run.results[3 * ResultFloats + 3] == 0.0f,
@@ -1628,7 +1701,7 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
     ProbeRun known;
     RunProbe(device, allocator, *set, opened, VolumeSource::Known, KnownDim, known);
     if (known.ok) {
-        CheckKnown(known, false);
+        CheckKnown(known, KnownTexels::Plain);
     }
 
     if (render::TranslucencyLightingVolumeSupported(device)) {
@@ -1636,7 +1709,7 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
         ProbeRun blurred;
         RunProbe(device, allocator, *set, opened, VolumeSource::KnownFiltered, KnownDim, blurred);
         if (blurred.ok) {
-            CheckKnown(blurred, true);
+            CheckKnown(blurred, KnownTexels::Filtered);
         }
 
         // ambient cubemap 주입(52.9절 TLV4b): 앞 볼륨 + 항목마다 cube 평균 색 × 색 배율이고
@@ -1645,7 +1718,15 @@ uint32 RunTranslucencyLightingVolumeChecks(const char* name, graphics::Device& d
         RunProbe(device, allocator, *set, opened, VolumeSource::KnownAmbientCubemap, KnownDim,
                  ambientCubemap);
         if (ambientCubemap.ok) {
-            CheckKnown(ambientCubemap, false, AmbientCubemapInjectAdd());
+            CheckKnown(ambientCubemap, KnownTexels::Plain, AmbientCubemapInjectAdd());
+        }
+
+        // temporal 누적(52.10절 TLV5a): 이번 볼륨과 한 voxel 옮긴 history를 CPU 재투영 탭(끝 줄
+        // alpha 0, outer 경계 fade)으로 섞은 값이다.
+        ProbeRun temporal;
+        RunProbe(device, allocator, *set, opened, VolumeSource::KnownTemporal, KnownDim, temporal);
+        if (temporal.ok) {
+            CheckKnown(temporal, KnownTexels::Temporal);
         }
 
         for (const int32 dim : ClearDims) {

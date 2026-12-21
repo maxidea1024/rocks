@@ -140,8 +140,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 더해졌다. HDR 가시화 PS·histogram 축소 CS(51.4.5절 PP1e3)가 더해졌다. illuminance 계 stamp
     // PS 둘(51.4.5절 PP1e4)이 더해졌다. 반투명 조명 볼륨 clear·표본 대조 CS(52.5절 TLV1)와 광원
     // 주입 CS(52.6절 TLV2)가 더해졌다. 공간 필터 CS(52.9절 TLV4a)가 더해졌다. ambient cubemap 주입
-    // CS·합성 PS(52.9절 TLV4b)가 더해졌다.
-    REQUIRE(types.Size() == 224);
+    // CS·합성 PS(52.9절 TLV4b)가 더해졌다. temporal CS(52.10절 TLV5a)가 더해졌다.
+    REQUIRE(types.Size() == 225);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -365,6 +365,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             type->name == StringView("TranslucencyLightingVolumeProbeCompute") ||
             type->name == StringView("TranslucencyLightingVolumeInjectCompute") ||
             type->name == StringView("TranslucencyLightingVolumeFilterCompute") ||
+            type->name == StringView("TranslucencyLightingVolumeTemporalCompute") ||
             type->name == StringView("TranslucencyLightingVolumeAmbientCubemapCompute") ||
             type->name == StringView("AmbientCubemapCompositePixel")) {
             return true;
@@ -636,14 +637,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // RS10a), SSR PS 품질 넷(34.2절 RS10b)·SSR 시간 필터 PS 하나(RS10c), DefaultLit 전용 조명
         // PS 퍼뮤테이션 넷(43.5b절 BW2), 반투명 조명 볼륨 clear·표본 대조 CS 둘(52.5절 TLV1)과
         // 광원 주입 CS 하나(52.6절 TLV2), 공간 필터 CS 하나(52.9절 TLV4a), ambient cubemap 주입 CS
-        // 하나와 합성 PS 퍼뮤테이션 넷(52.9절 TLV4b)이 더해진다(정점 입력 축 없음).
+        // 하나와 합성 PS 퍼뮤테이션 넷(52.9절 TLV4b), temporal CS 하나(52.10절 TLV5a)가
+        // 더해진다(정점 입력 축 없음).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 44;
+        constexpr usize DeferredOnlyTypeCount = 45;
         if (withDeferred.Size() != combinations.Size() + DeferredOnlyTypeCount) {
             PrintRendererShaderCombinationCounts("both paths", withDeferred);
         }

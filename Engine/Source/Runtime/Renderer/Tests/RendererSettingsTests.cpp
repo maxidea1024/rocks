@@ -841,6 +841,7 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(volume.positionOffsetRadius == 0.0f);
         CHECK(volume.batch && volume.accurateRectLights && volume.injectDirectionalLightCsm);
         CHECK(volume.blur);
+        CHECK(!volume.temporal && volume.historyWeight == 0.9f);
     }
 
     {
@@ -860,7 +861,9 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
             {"render.translucency_lighting_volume.batch", "0"},
             {"render.translucency_lighting_volume.accurate_rect_lights", "0"},
             {"render.translucency_lighting_volume.inject_directional_light_csm", "0"},
-            {"render.translucency_lighting_volume.blur", "0"}};
+            {"render.translucency_lighting_volume.blur", "0"},
+            {"render.translucency_lighting_volume.temporal", "1"},
+            {"render.translucency_lighting_volume.temporal.history_weight", "0.5"}};
         for (const auto& assignment : assignments) {
             REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                           assignment[1]));
@@ -877,6 +880,7 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(volume.positionOffsetRadius == 12.5f);
         CHECK(!volume.batch && !volume.accurateRectLights && !volume.injectDirectionalLightCsm);
         CHECK(!volume.blur);
+        CHECK(volume.temporal && volume.historyWeight == 0.5f);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -900,6 +904,11 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
                                  "2"));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
                                  "render.translucency_lighting_volume.blur", "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.temporal", "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.temporal.history_weight",
+                                 "1.5"));
 }
 
 } // namespace renderer_settings_tests_file

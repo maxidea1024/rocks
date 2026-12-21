@@ -29,6 +29,8 @@ TraceScopeName
     TranslucencyLightingVolumeFilterPassName("Renderer.TranslucencyLightingVolumeFilter");
 TraceScopeName TranslucencyLightingVolumeAmbientCubemapPassName(
     "Renderer.TranslucencyLightingVolumeAmbientCubemap");
+TraceScopeName
+    TranslucencyLightingVolumeTemporalPassName("Renderer.TranslucencyLightingVolumeTemporal");
 
 // clear CS의 이름 표다(쓰기 텍스처 slot 0–3 — 원문 선언).
 graphics::PipelineBindingNames TranslucencyLightingVolumeClearBindingNames() noexcept {
@@ -63,6 +65,14 @@ graphics::PipelineBindingNames TranslucencyLightingVolumeInjectBindingNames() no
 
 // 필터 CS의 이름 표다(쓰기 텍스처 slot 0·1 새 ambient·directional).
 graphics::PipelineBindingNames TranslucencyLightingVolumeFilterBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.writableTextures[0] = "ambientTarget";
+    names.writableTextures[1] = "directionalTarget";
+    return names;
+}
+
+// temporal CS의 이름 표다(쓰기 텍스처 slot 0·1 새 ambient·directional).
+graphics::PipelineBindingNames TranslucencyLightingVolumeTemporalBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "ambientTarget";
     names.writableTextures[1] = "directionalTarget";
@@ -250,6 +260,15 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
             shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeAmbientCubemapParameters>(),
             TranslucencyLightingVolumeAmbientCubemapBindingNames(), opened.ambientCubemapEntry,
             opened.ambientCubemapMap);
+        !built) {
+        return built;
+    }
+
+    if (auto built =
+            build(TranslucencyLightingVolumeTemporalComputeType,
+                  shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeTemporalParameters>(),
+                  TranslucencyLightingVolumeTemporalBindingNames(), opened.temporalEntry,
+                  opened.temporalMap);
         !built) {
         return built;
     }
@@ -677,6 +696,90 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeFilterPa
     }
 
     return ResultType::Success(filtered);
+}
+
+Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeTemporalPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const TranslucencyLightingVolumeShaders& opened,
+    const TranslucencyLightingVolumeTextures& volume,
+    const TranslucencyLightingVolumeTextures& history,
+    const TranslucencyLightingVolumeTemporalSpace& space, int32 dim) noexcept {
+    using ResultType = Result<TranslucencyLightingVolumeTextures>;
+    if (!opened.IsOpen() || dim < TranslucencyLightingVolumeMinDim ||
+        dim > TranslucencyLightingVolumeMaxDim) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        if (history.ambient[cascade].IsNull() || history.directional[cascade].IsNull()) {
+            return ResultType::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture3D;
+    desc.width = static_cast<uint32>(dim);
+    desc.height = static_cast<uint32>(dim);
+    desc.depth = static_cast<uint32>(dim);
+    desc.format = TranslucencyLightingVolumeFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    const uint32 groups =
+        (static_cast<uint32>(dim) + TranslucencyLightingVolumeTemporalGroupSize - 1) /
+        TranslucencyLightingVolumeTemporalGroupSize;
+    const float invDim = 1.0f / static_cast<float>(dim);
+    TranslucencyLightingVolumeTextures blended = volume;
+    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        auto* parameters = graph.AllocateParameters<TranslucencyLightingVolumeTemporalParameters>();
+        if (parameters == nullptr) {
+            return ResultType::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto ambient = graph.CreateTexture(desc, "TranslucentVolumeAmbient");
+        auto directional = graph.CreateTexture(desc, "TranslucentVolumeDirectional");
+        if (!ambient || !directional) {
+            return ResultType::Failure(!ambient ? ambient.Error() : directional.Error());
+        }
+
+        auto ambientWrite = TranslucencyLightingVolumeWriteView(graph, ambient.Value());
+        auto directionalWrite = TranslucencyLightingVolumeWriteView(graph, directional.Value());
+        if (!ambientWrite || !directionalWrite) {
+            return ResultType::Failure(!ambientWrite ? ambientWrite.Error()
+                                                     : directionalWrite.Error());
+        }
+
+        const Vec3d& currentMin = space.currentMin[cascade];
+        const Vec3d& previousMin = space.previousMin[cascade];
+        TranslucencyLightingVolumeTemporalConstants constants{};
+        constants.currentMin =
+            shader::ShaderFloat4{static_cast<float>(currentMin.x), static_cast<float>(currentMin.y),
+                                 static_cast<float>(currentMin.z), invDim};
+        constants.previousMin = shader::ShaderFloat4{static_cast<float>(previousMin.x),
+                                                     static_cast<float>(previousMin.y),
+                                                     static_cast<float>(previousMin.z), 0.0f};
+        constants.temporalControl = shader::ShaderFloat4{
+            static_cast<float>(space.previousVoxelSize[cascade]),
+            static_cast<float>(space.currentVoxelSize[cascade]),
+            static_cast<float>(space.historyWeight), static_cast<float>(cascade)};
+        parameters->currentAmbient.texture = volume.ambient[cascade];
+        parameters->currentDirectional.texture = volume.directional[cascade];
+        parameters->historyAmbient.texture = history.ambient[cascade];
+        parameters->historyDirectional.texture = history.directional[cascade];
+        parameters->ambientTarget.view = ambientWrite.Value();
+        parameters->directionalTarget.view = directionalWrite.Value();
+        if (auto added = AddTranslucencyLightingVolumeDispatch(
+                graph, cache, shaders, opened.temporalEntry, *opened.temporalMap,
+                TranslucencyLightingVolumeTemporalBindingNames(), parameters, &constants,
+                ComputeGroupCount{groups, groups, groups},
+                TranslucencyLightingVolumeTemporalPassName, "temporal");
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+
+        blended.ambient[cascade] = ambient.Value();
+        blended.directional[cascade] = directional.Value();
+    }
+
+    return ResultType::Success(blended);
 }
 
 Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeAmbientCubemapPasses(

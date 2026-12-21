@@ -36,6 +36,7 @@
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #define TRANSLUCENCY_VOLUME_SLOT 1
 #include "/Engine/Private/Lighting/TranslucencyVolumeCommon.rsh"
+#include "/Engine/Private/Lighting/TranslucencyVolumeBorder.rsh"
 
 // 항목 하나의 uint 수와 표지 bit다(C++ TranslucencyLightingVolumeInjectEntryUints·InjectFlag*와 같다).
 static const uint TranslucencyVolumeInjectEntryUints = 8u;
@@ -50,8 +51,6 @@ static const uint TranslucencyVolumeInjectFlagDirectionalCsm = 2u;
 static const float TranslucencyVolumeCubeShadowDepthBiasScale = 15.36;
 static const float TranslucencyVolumeCascadeMinFarFadeRegion = 0.0001;
 static const float TranslucencyVolumeShadowBorder = 4.0;
-// 경계 voxel fade 기울기(UE GetBorderLerpFactorFromVolumeUVs TransitionScale)다.
-static const float TranslucencyVolumeBorderTransitionScale = 10.0;
 // rect를 spot으로 읽을 때의 값이다(UE FRectLightSceneProxy::GetLightShaderParameters RectAsSpotLight — 지수 8, 원뿔
 // cos(89.001°)·1 ÷ (cos 70° − cos 89.001°)).
 static const float TranslucencyVolumeRectAsSpotFalloffExponent = 8.0;
@@ -67,14 +66,6 @@ float4 TranslucencyVolumeInjectMin(uint cascade) {
 float4 TranslucencyVolumeInjectInvSize(uint cascade) {
     const TranslucencyVolumeSpace space = TranslucencyVolumeSpaceFromSlot();
     return cascade == 0u ? space.invSizeInner : space.invSizeOuter;
-}
-
-// UE GetBorderLerpFactor(VolumeCoord)다: outer 볼륨 가장자리로 가며 0이 되는 3D lerp다.
-float TranslucencyVolumeBorderLerpFactor(uint3 coord, float invDim) {
-    const float3 volumeUvs = (float3(coord) + 0.5) * invDim;
-    const float3 fadeUvs = volumeUvs * (1.0 + 4.0 * invDim) - 2.0 * invDim;
-    const float3 factors = saturate((0.5 - abs(fadeUvs - 0.5)) * TranslucencyVolumeBorderTransitionScale);
-    return factors.x * factors.y * factors.z;
 }
 
 // UE IntegrateLight(FRect)다: barn door로 줄인 사각형의 Lambert ∫ cos dω(너비·높이가 0이면 0).

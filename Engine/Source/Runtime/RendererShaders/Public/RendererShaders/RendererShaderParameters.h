@@ -1625,6 +1625,36 @@ struct alignas(16) AmbientCubemapCompositeConstants {
     shader::ShaderFloat4 tintMulScale;
 };
 
+// 반투명 조명 볼륨 temporal CS의 자원이다(Renderer 52.10절 TLV5a — 엔진 타입
+// TranslucencyLightingVolumeTemporalCompute, UE FFilterTranslucentVolumeCS USE_TEMPORAL_FILTER):
+// 이번 ambient·directional과 직전 history ambient·directional(Load)을 읽어 새 ambient·directional
+// (RGBA16Float 3D)에 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeTemporal")
+struct alignas(16) TranslucencyLightingVolumeTemporalParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<>> currentAmbient;
+    GraphTextureParameter<shader::ShaderTexture3D<>> currentDirectional;
+    GraphTextureParameter<shader::ShaderTexture3D<>> historyAmbient;
+    GraphTextureParameter<shader::ShaderTexture3D<>> historyDirectional;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        ambientTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        directionalTarget;
+};
+
+// temporal CS의 dispatch별 상수다(48 byte — 셰이더는
+// TranslucencyLightingVolumeTemporalRoot.<멤버>). currentMin = (이번 cascade translated min, 1 ÷
+// Dim), previousMin = (직전 translated min, 0), temporalControl = (직전 voxel 크기, 이번 voxel
+// 크기, history 가중, cascade 번호)다(UE
+// SetReprojectionParameters·HistoryWeight·VolumeCascadeIndex).
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeTemporalRoot", RootConstants)
+struct alignas(16) TranslucencyLightingVolumeTemporalConstants {
+    shader::ShaderFloat4 currentMin;
+    shader::ShaderFloat4 previousMin;
+    shader::ShaderFloat4 temporalControl;
+};
+
 // 필터 CS의 dispatch별 상수다(16 byte — 셰이더는 TranslucencyLightingVolumeFilterRoot.<멤버>).
 // filterControl = (1 ÷ Dim, 0, 0, 0)이다(UE TexelSize).
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeFilterRoot", RootConstants)

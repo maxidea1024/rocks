@@ -31,6 +31,7 @@
 #include "MaterialSceneSupplyGBuffer.h"
 #include "MaterialSceneSubsurfaceTiles.h"
 #include "MaterialSceneTransmission.h"
+#include "AmbientCubemapSelfTest.h"
 #include "TranslucencyLightingVolumeSelfTest.h"
 
 #include "CookedSelfTestShaders.h"
@@ -74,6 +75,7 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
+#include <Platform/PlatformMath.h>
 #include <Platform/Memory.h>
 #include <Platform/Thread.h>
 #include <RenderBase/BuiltinResources.h>
@@ -10135,6 +10137,410 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
             }
         }
 
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 TL(반투명 조명 볼륨 temporal — 52.10절 TLV5a, TLV4a·TLV4b의 렌더러 수준 시험을 겸한다)이다:
+// 광원 없는 Deferred view 하나에 ambient cubemap 항목 하나(시험 cube — export한 handle이라 handle
+// 표에 Ready TextureCube다)를 두고 Dim 8·blur 끔·temporal 켬·가중 0.9로 네 프레임을 그린다.
+// 프레임마다 색 배율이 다르고, 셋째 프레임은 카메라를 inner voxel 둘만큼 앞으로 옮기고 넷째는
+// cut이다. 프레임마다 렌더러 볼륨의 voxel 중심을 표본해 CPU 재투영 참조(직전 프레임 기대 볼륨 —
+// half 저장값)와 대조하고 pass 순서(ambient cubemap 주입 → temporal, 반사 합성 → ambient cubemap
+// 합성)를 본다.
+constexpr render::RenderSceneId TranslucencyVolumeTemporalSceneId{43, 1, 0};
+constexpr uint32 TranslucencyVolumeSceneFrames = 4;
+constexpr int32 TranslucencyVolumeSceneDim = 8;
+constexpr int32 TranslucencyVolumeSceneSize = 64;
+constexpr float TranslucencyVolumeSceneHistoryWeight = 0.9f;
+constexpr float TranslucencyVolumeSceneTints[TranslucencyVolumeSceneFrames][3] = {
+    {1.0f, 0.5f, 0.25f}, {0.25f, 1.0f, 0.5f}, {0.5f, 0.25f, 1.0f}, {1.0f, 1.0f, 0.5f}};
+// 카메라를 옮기는 프레임·cut 프레임(순번)과 옮기는 inner voxel 수다.
+constexpr uint32 TranslucencyVolumeSceneMovedFrame = 2;
+constexpr uint32 TranslucencyVolumeSceneCutFrame = 3;
+constexpr double TranslucencyVolumeSceneMoveVoxels = 2.0;
+// half 저장(프레임마다 반올림 — 2⁻¹¹)·float 식 여유다.
+constexpr double TranslucencyVolumeSceneRelativeTolerance = 2.0e-3;
+constexpr double TranslucencyVolumeSceneAbsoluteTolerance = 1.0e-4;
+constexpr uint32 TranslucencyVolumeScenePrintedMismatches = 4;
+// pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
+constexpr const char* TranslucencyVolumeAmbientCubemapPassLabel =
+    "Renderer.TranslucencyLightingVolumeAmbientCubemap";
+constexpr const char* TranslucencyVolumeTemporalPassLabel =
+    "Renderer.TranslucencyLightingVolumeTemporal";
+constexpr const char* AmbientCubemapCompositePassLabel = "Renderer.AmbientCubemapComposite";
+constexpr const char* AmbientCubemapReflectionPassLabel = "Renderer.ReflectionEnvironment";
+
+// 이름이 name인 첫·마지막 pass 번호다(없으면 PassCount).
+struct GraphPassSpan {
+    uint32 first = 0;
+    uint32 last = 0;
+    uint32 count = 0;
+};
+
+GraphPassSpan FindGraphPasses(const render::RenderGraph& graph, const char* name) noexcept {
+    const StringView wanted(name);
+    GraphPassSpan span;
+    span.first = graph.PassCount();
+    span.last = graph.PassCount();
+    for (uint32 index = 0; index < graph.PassCount(); ++index) {
+        if (graph.PassName(render::GraphPass{index}) == wanted) {
+            span.first = span.count == 0 ? index : span.first;
+            span.last = index;
+            ++span.count;
+        }
+    }
+
+    return span;
+}
+
+double TranslucencyVolumeSceneHalf(double value) noexcept {
+    return static_cast<double>(platform::PlatformMath::HalfToFloat(
+        platform::PlatformMath::FloatToHalf(static_cast<float>(value))));
+}
+
+void RunTranslucencyVolumeTemporalScene(graphics::Device& device, Allocator& allocator,
+                                        render::RenderHandleTable& handles,
+                                        render::ShaderSet& engineShaders,
+                                        render::ShaderSet& projectShaders,
+                                        const render::SharedConstantSlotTable& slots,
+                                        LoadedContent& content, const MaterialMesh& cube,
+                                        Array<render::RenderHandle>& removals) noexcept {
+    if (!render::TranslucencyLightingVolumeSupported(device)) {
+        printf("    scene TL: RGBA16Float storage writes are not supported; skipped\n");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.translucencyLightingVolume.dim = TranslucencyVolumeSceneDim;
+    desc.translucencyLightingVolume.blur = false;
+    desc.translucencyLightingVolume.temporal = true;
+    desc.translucencyLightingVolume.historyWeight = TranslucencyVolumeSceneHistoryWeight;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TL renderer opens with its material context");
+    render::RenderHandle cubeHandle;
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        RetireHandle(device, handles, cubeHandle, removals);
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    // 시험 cube(mip 사슬 — 마지막 mip face 평균이 주입 색)를 export해 handle 표에 둔다.
+    const AmbientTestCube testCube = MakeAmbientTestCube(1.0);
+    {
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = FirstFrame;
+        render::RenderGraph graph(graphDesc);
+        auto uploaded = UploadAmbientTestCube(graph, allocator, testCube);
+        auto handle = uploaded ? graph.ExportTexture(uploaded.Value())
+                               : Result<render::RenderHandle>::Failure(uploaded.Error());
+        cubeHandle = handle ? handle.Value() : render::RenderHandle{};
+        Check(handle.IsOk() && graph.Execute().IsOk(),
+              "scene TL uploads and exports its ambient test cube");
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene TL cube upload");
+    render::TranslucencyLightingVolumeShaders volumeProbe;
+    Check(
+        render::OpenTranslucencyLightingVolume(allocator, engineShaders, slots, volumeProbe).IsOk(),
+        "scene TL opens the translucency lighting volume probe");
+    if (cubeHandle.IsNull() || !volumeProbe.IsOpen()) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Translation(SimpleSceneCubeCenter);
+    instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(TranslucencyVolumeSceneSize, TranslucencyVolumeSceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.ambientCubemapCount = 1;
+    view.post.ambientCubemaps[0].cubemap = render::RenderTextureRef{cubeHandle.slot};
+    view.renderPath = render::RenderPath::Deferred;
+
+    // CPU 기대 볼륨(cascade마다 Dim³ ambient rgb — half 저장값)과 history 경계다.
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeSceneDim) *
+                                 TranslucencyVolumeSceneDim * TranslucencyVolumeSceneDim;
+    Array<Vec3d> expected(allocator);
+    Array<Vec3d> previous(allocator);
+    Check(
+        expected.TryResize(VoxelCount * render::TranslucencyLightingVolumeCascadeCount).IsOk() &&
+            previous.TryResize(VoxelCount * render::TranslucencyLightingVolumeCascadeCount).IsOk(),
+        "scene TL allocates its CPU volumes");
+    if (expected.Size() != VoxelCount * render::TranslucencyLightingVolumeCascadeCount ||
+        previous.Size() != expected.Size()) {
+        close();
+        return;
+    }
+
+    const auto voxelIndex = [](uint32 cascade, const IntVec3& coord) noexcept {
+        return static_cast<usize>(cascade) * VoxelCount +
+               static_cast<usize>(coord.x + TranslucencyVolumeSceneDim *
+                                                (coord.y + TranslucencyVolumeSceneDim * coord.z));
+    };
+    const Vec3d average = AmbientTestCubeAverage(testCube);
+    render::TranslucencyLightingVolumeHistory cpuHistory;
+    bool cpuHistoryPresent = false;
+    Array<TranslucencyVolumeProbePoint> volumeProbes(allocator);
+    Array<TranslucencyVolumeVoxelProbe> volumeVoxels(allocator);
+    for (uint32 step = 0; step < TranslucencyVolumeSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            view.post.ambientCubemaps[0].tintMulScale[channel] =
+                TranslucencyVolumeSceneTints[step][channel];
+        }
+
+        // 직전 프레임 inner cascade voxel 둘만큼 앞(+X)으로 옮긴다.
+        if (step == TranslucencyVolumeSceneMovedFrame) {
+            view.cameraLocation.x += TranslucencyVolumeSceneMoveVoxels * cpuHistory.size[0].x /
+                                     static_cast<double>(TranslucencyVolumeSceneDim);
+        }
+
+        view.cut = step == TranslucencyVolumeSceneCutFrame;
+        render::RendererFramePacket packet;
+        packet.scene = TranslucencyVolumeTemporalSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle probeExport;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TranslucencyVolumeTemporalSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache,
+                                    TranslucencyVolumeTemporalSceneId, outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1 && !outputs[0].translucencyLightingVolume.ambient[0].IsNull();
+            Check(ok, "scene TL applies, uploads and adds the scene passes with a volume");
+            if (ok) {
+                // pass 순서: ambient cubemap 주입(cascade 둘)이 temporal 앞, temporal(cascade 둘)은
+                // 이어지는 프레임(둘째·셋째)만, ambient cubemap 합성은 반사 합성 뒤다.
+                const GraphPassSpan inject =
+                    FindGraphPasses(graph, TranslucencyVolumeAmbientCubemapPassLabel);
+                const GraphPassSpan temporal =
+                    FindGraphPasses(graph, TranslucencyVolumeTemporalPassLabel);
+                const GraphPassSpan composite =
+                    FindGraphPasses(graph, AmbientCubemapCompositePassLabel);
+                const GraphPassSpan reflection =
+                    FindGraphPasses(graph, AmbientCubemapReflectionPassLabel);
+                const bool continued = step == 1 || step == TranslucencyVolumeSceneMovedFrame;
+                const uint32 temporalPasses =
+                    continued ? render::TranslucencyLightingVolumeCascadeCount : 0u;
+                Check(inject.count == render::TranslucencyLightingVolumeCascadeCount &&
+                          temporal.count == temporalPasses &&
+                          (!continued || inject.last < temporal.first),
+                      "scene TL injects the ambient cubemap before the temporal pass, which runs "
+                      "only on continued frames");
+                Check(composite.count == 1 && reflection.count == 1 &&
+                          reflection.last < composite.first,
+                      "scene TL composites the ambient cubemap after the reflection environment");
+                Check(renderer.Views()[0].historyReset ==
+                          (step == 0 || step == TranslucencyVolumeSceneCutFrame),
+                      "scene TL resets the view history on the first and the cut frames only");
+
+                const render::TranslucencyLightingVolumeConstants& space =
+                    outputs[0].translucencyLightingVolumeConstants;
+                const bool prepared =
+                    MakeTranslucencyVolumeVoxelProbes(space, TranslucencyVolumeSceneDim, 1,
+                                                      volumeProbes, volumeVoxels)
+                        .IsOk() &&
+                    !volumeProbes.IsEmpty();
+                auto probe =
+                    prepared
+                        ? AddTranslucencyVolumeProbeExport(graph, cache, engineShaders, volumeProbe,
+                                                           outputs[0].translucencyLightingVolume,
+                                                           space, volumeProbes.View())
+                        : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+                Check(probe.IsOk(), "scene TL probes the renderer translucency lighting volume");
+                probeExport = probe ? probe.Value() : render::RenderHandle{};
+                ok = probe.IsOk();
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TL graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TL frame");
+        if (ok) {
+            // CPU 참조: 렌더러와 같은 경계·history 규칙으로 이번 기대 볼륨을 만든다.
+            const render::RenderViewResult& result = renderer.Views()[0];
+            const render::TranslucencyLightingVolumeSettings& settings =
+                renderer.GetTranslucencyLightingVolumeSettings();
+            render::TranslucencyLightingVolumeBounds bounds;
+            render::ComputeTranslucencyLightingVolumeBounds(result.view, settings, &cpuHistory,
+                                                            bounds);
+            const bool continued = cpuHistoryPresent && !result.historyReset;
+            render::TranslucencyLightingVolumeTemporalSpace temporalSpace;
+            render::FillTranslucencyLightingVolumeTemporalSpace(
+                result.view, bounds, cpuHistory, settings.dim, settings.historyWeight,
+                temporalSpace);
+            const Vec3d injected(average.x * TranslucencyVolumeSceneTints[step][0],
+                                 average.y * TranslucencyVolumeSceneTints[step][1],
+                                 average.z * TranslucencyVolumeSceneTints[step][2]);
+            const Vec3d current(TranslucencyVolumeSceneHalf(injected.x),
+                                TranslucencyVolumeSceneHalf(injected.y),
+                                TranslucencyVolumeSceneHalf(injected.z));
+            uint32 rejected = 0;
+            for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount;
+                 ++cascade) {
+                for (int32 z = 0; z < TranslucencyVolumeSceneDim; ++z) {
+                    for (int32 y = 0; y < TranslucencyVolumeSceneDim; ++y) {
+                        for (int32 x = 0; x < TranslucencyVolumeSceneDim; ++x) {
+                            const IntVec3 coord(x, y, z);
+                            Vec3d value = current;
+                            if (continued) {
+                                const render::TranslucencyVolumeTemporalTap tap =
+                                    render::TranslucencyVolumeTemporalReproject(
+                                        temporalSpace, cascade, coord, settings.dim);
+                                const Vec3d& history =
+                                    previous[voxelIndex(cascade, tap.historyCoord)];
+                                value = Vec3d(TranslucencyVolumeSceneHalf(
+                                                  current.x + (history.x - current.x) * tap.blend),
+                                              TranslucencyVolumeSceneHalf(
+                                                  current.y + (history.y - current.y) * tap.blend),
+                                              TranslucencyVolumeSceneHalf(
+                                                  current.z + (history.z - current.z) * tap.blend));
+                                rejected += tap.blend == 0.0 ? 1u : 0u;
+                            }
+
+                            expected[voxelIndex(cascade, coord)] = value;
+                        }
+                    }
+                }
+            }
+
+            render::UpdateTranslucencyLightingVolumeHistory(bounds, settings.dim, cpuHistory);
+            cpuHistoryPresent = true;
+
+            Array<float> results(allocator);
+            const bool read =
+                results.TryResize(volumeProbes.Size() * TranslucencyVolumeProbeResultFloats)
+                    .IsOk() &&
+                ReadTranslucencyVolumeProbeResults(device, handles, probeExport, results.View());
+            Check(read, "scene TL translucency lighting volume probes read back");
+            uint32 mismatches = read ? 0u : 1u;
+            for (usize index = 0; read && index < volumeVoxels.Size(); ++index) {
+                const TranslucencyVolumeVoxelProbe& voxel = volumeVoxels[index];
+                const Vec3d& want = expected[voxelIndex(voxel.cascade, voxel.coord)];
+                const float* ambient =
+                    results.Data() + index * TranslucencyVolumeProbeResultFloats + 2 * 4;
+                const float* directional = ambient + 4;
+                const double wants[3] = {want.x, want.y, want.z};
+                bool good = ambient[3] == 0.0f && directional[0] == 0.0f &&
+                            directional[1] == 0.0f && directional[2] == 0.0f;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    good = good && math::Abs(ambient[channel] - wants[channel]) <=
+                                       TranslucencyVolumeSceneAbsoluteTolerance +
+                                           TranslucencyVolumeSceneRelativeTolerance *
+                                               math::Abs(wants[channel]);
+                }
+
+                if (!good) {
+                    if (mismatches < TranslucencyVolumeScenePrintedMismatches) {
+                        printf(
+                            "    scene TL frame %u cascade %u voxel (%d, %d, %d): ambient (%.6g, "
+                            "%.6g, %.6g, %.6g) CPU (%.6g, %.6g, %.6g), directional (%.6g, "
+                            "%.6g, %.6g)\n",
+                            step + 1, voxel.cascade, voxel.coord.x, voxel.coord.y, voxel.coord.z,
+                            ambient[0], ambient[1], ambient[2], ambient[3], want.x, want.y, want.z,
+                            directional[0], directional[1], directional[2]);
+                    }
+
+                    ++mismatches;
+                }
+            }
+
+            printf("    scene TL frame %u: %zu probed voxels, history %s, %u voxels without "
+                   "history\n",
+                   step + 1, volumeVoxels.Size(), continued ? "continued" : "reset", rejected);
+            Check(mismatches == 0,
+                  "scene TL volume voxels equal the CPU temporal reference of the ambient "
+                  "cubemap injection");
+            Check(step != TranslucencyVolumeSceneMovedFrame || rejected > 0,
+                  "scene TL drops the history of the voxels that moved out of the volume");
+            for (usize index = 0; index < expected.Size(); ++index) {
+                previous[index] = expected[index];
+            }
+        }
+
+        RetireHandle(device, handles, probeExport, removals);
         for (const render::RenderHandle handle : frameRetired) {
             RetireHandle(device, handles, handle, removals);
         }
@@ -20482,6 +20888,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                               illuminanceRun.gbufferDPresent == !illuminancePrepass[run],
                           "scene IM runs bind GBuffer D only for the clear coat box");
                 }
+                // 장면 TL(반투명 조명 볼륨 temporal·ambient cubemap — 52.10절 TLV5a).
+                RunTranslucencyVolumeTemporalScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals);
                 // 장면 PR(Project 집합 교체 — MaterialSystem 11.6절 MDS-3 세부).
                 RunProjectSwapScene(device, allocator, handles, *resources.Shaders(),
                                     *resources.ProjectShaders(), cooked.Host(),

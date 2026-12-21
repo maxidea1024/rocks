@@ -26,8 +26,6 @@ static const float SkyLightingRoughnessMipScale = 1.2;
 static const float SkyLightingMinRoughness = 0.001;
 // EnvBRDF의 F90 배율(UE saturate(50 F0.g) — 2% 미만 F0은 그림자로 본다)이다.
 static const float SkyLightingF90Scale = 50.0;
-// PreintegratedGF 크기(UE 128×32)다.
-static const uint2 SkyLightingPreintegratedGfSize = uint2(128u, 32u);
 
 bool SkyLightingPresent() {
     return skyLightColor.w > 0.0;
@@ -234,25 +232,16 @@ LightingSplit ForwardSkyLighting(ShadingParameters shading, float3 normal, float
 }
 
 #ifdef SKY_LIGHTING_PREINTEGRATED_GF
-// UE EnvBRDF(PreintegratedGF bilinear clamp — Load 넷, texel 중심 (i + 0.5) ÷ 크기)다.
+#define PREINTEGRATED_GF_TABLE SKY_LIGHTING_PREINTEGRATED_GF
+#include "/Engine/Private/Shading/PreintegratedGf.rsh"
+
+// UE EnvBRDF(PreintegratedGF bilinear clamp — 공용 Shading/PreintegratedGf.rsh)다.
 float3 SkyLightingEnvBrdfF90(float3 specularColor, float f90, float roughness, float noV) {
-    const float2 size = float2(SkyLightingPreintegratedGfSize);
-    const float2 position = float2(noV, roughness) * size - 0.5;
-    const float2 base = floor(position);
-    const float2 fraction = position - base;
-    const int2 maximum = int2(SkyLightingPreintegratedGfSize) - 1;
-    const int2 p0 = clamp(int2(base), int2(0, 0), maximum);
-    const int2 p1 = clamp(int2(base) + 1, int2(0, 0), maximum);
-    const float2 top = lerp(SKY_LIGHTING_PREINTEGRATED_GF.Load(int3(p0.x, p0.y, 0)).rg,
-                            SKY_LIGHTING_PREINTEGRATED_GF.Load(int3(p1.x, p0.y, 0)).rg, fraction.x);
-    const float2 bottom = lerp(SKY_LIGHTING_PREINTEGRATED_GF.Load(int3(p0.x, p1.y, 0)).rg,
-                               SKY_LIGHTING_PREINTEGRATED_GF.Load(int3(p1.x, p1.y, 0)).rg, fraction.x);
-    const float2 ab = lerp(top, bottom, fraction.y);
-    return specularColor * ab.x + f90 * ab.y;
+    return PreintegratedEnvBrdfF90(specularColor, f90, roughness, noV);
 }
 
 float3 SkyLightingEnvBrdf(float3 specularColor, float roughness, float noV) {
-    return SkyLightingEnvBrdfF90(specularColor, saturate(SkyLightingF90Scale * specularColor.g), roughness, noV);
+    return PreintegratedEnvBrdf(specularColor, roughness, noV);
 }
 
 // Deferred(UE movable sky light 경로) sky 기여의 확산·반사 몫이다. gbufferAo는 GBuffer AO, screenAo는 화면 AO(30.4절 RS7c1 — 꺼지면

@@ -714,6 +714,20 @@ constinit CVar<int32> TranslucencyLightingVolumeBlurVar =
               "r.TranslucencyLightingVolume.Blur).")
         .Range(0, 1);
 
+// temporal 누적(Renderer 52.10절 TLV5a — UE TranslucentLighting.cpp:139–151)이다.
+constinit CVar<int32> TranslucencyLightingVolumeTemporalVar =
+    cvar::Var("render.translucency_lighting_volume.temporal", 0)
+        .Help("Accumulates the translucency lighting volumes over frames with a reprojected "
+              "history (UE r.TranslucencyLightingVolume.Temporal).")
+        .Range(0, 1);
+
+constinit CVar<float> TranslucencyLightingVolumeHistoryWeightVar =
+    cvar::Var("render.translucency_lighting_volume.temporal.history_weight",
+              TranslucencyLightingVolumeDefaultHistoryWeight)
+        .Help("Weight of the history in the temporal accumulation (UE "
+              "r.TranslucencyLightingVolume.Temporal.HistoryWeight).")
+        .Range(0.0f, 1.0f);
+
 // 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
 // 46–80)이다.
 constinit CVar<int32> VolumetricCloudVar =
@@ -1828,6 +1842,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TranslucencyLightingVolumeAccurateRectLightsVar,
         renderer_settings_detail::TranslucencyLightingVolumeInjectDirectionalLightCsmVar,
         renderer_settings_detail::TranslucencyLightingVolumeBlurVar,
+        renderer_settings_detail::TranslucencyLightingVolumeTemporalVar,
+        renderer_settings_detail::TranslucencyLightingVolumeHistoryWeightVar,
         renderer_settings_detail::VolumetricCloudVar,
         renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
@@ -2156,6 +2172,8 @@ TranslucencyLightingVolumeSettings TranslucencyLightingVolumeSettingsFromCVars()
     settings.injectDirectionalLightCsm =
         TranslucencyLightingVolumeInjectDirectionalLightCsmVar.Get() != 0;
     settings.blur = TranslucencyLightingVolumeBlurVar.Get() != 0;
+    settings.temporal = TranslucencyLightingVolumeTemporalVar.Get() != 0;
+    settings.historyWeight = TranslucencyLightingVolumeHistoryWeightVar.Get();
     return settings;
 }
 

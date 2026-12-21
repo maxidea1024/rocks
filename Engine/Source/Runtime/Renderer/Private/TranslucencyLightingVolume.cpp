@@ -65,6 +65,7 @@ bool ClampTranslucencyLightingVolumeSettings(
                                    changed);
     TranslucencyVolumeClampSetting(settings.positionOffsetRadius, 0.0f,
                                    TranslucencyLightingVolumeMaxDistance, changed);
+    TranslucencyVolumeClampSetting(settings.historyWeight, 0.0f, 1.0f, changed);
     return changed;
 }
 
@@ -190,7 +191,52 @@ void FillTranslucencyLightingVolumeConstants(const RenderView& view,
 
 bool TranslucencyLightingVolumeUpdatesHistory(
     const TranslucencyLightingVolumeSettings& settings) noexcept {
-    return settings.blur;
+    return settings.blur || settings.temporal;
+}
+
+void FillTranslucencyLightingVolumeTemporalSpace(
+    const RenderView& view, const TranslucencyLightingVolumeBounds& bounds,
+    const TranslucencyLightingVolumeHistory& previous, int32 dim, float historyWeight,
+    TranslucencyLightingVolumeTemporalSpace& out) noexcept {
+    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        out.currentMin[cascade] = bounds.cascades[cascade].min - view.cameraLocation;
+        out.currentVoxelSize[cascade] =
+            TranslucencyLightingVolumeVoxelSize(bounds.cascades[cascade], dim);
+        out.previousMin[cascade] = previous.min[cascade] - view.cameraLocation;
+        out.previousVoxelSize[cascade] = previous.voxelSize[cascade];
+    }
+
+    out.historyWeight = math::Clamp(static_cast<double>(historyWeight), 0.0, 1.0);
+}
+
+TranslucencyVolumeTemporalTap
+TranslucencyVolumeTemporalReproject(const TranslucencyLightingVolumeTemporalSpace& space,
+                                    uint32 cascade, const IntVec3& coord, int32 dim) noexcept {
+    TranslucencyVolumeTemporalTap tap;
+    if (cascade >= TranslucencyLightingVolumeCascadeCount || dim <= 0) {
+        return tap;
+    }
+
+    const double voxel = space.currentVoxelSize[cascade];
+    const double previousVoxel = space.previousVoxelSize[cascade];
+    const Vec3d position =
+        space.currentMin[cascade] + Vec3d(coord.x + 0.5, coord.y + 0.5, coord.z + 0.5) * voxel;
+    const Vec3d offset = (position - space.previousMin[cascade]) * (1.0 / previousVoxel);
+    // HLSL float → int 변환(0 쪽 자르기)이다.
+    const IntVec3 history(static_cast<int32>(offset.x), static_cast<int32>(offset.y),
+                          static_cast<int32>(offset.z));
+    const bool inside = history.x >= 0 && history.y >= 0 && history.z >= 0 && history.x < dim &&
+                        history.y < dim && history.z < dim;
+    double alpha = inside ? 1.0 : 0.0;
+    if (cascade == 1) {
+        alpha *= TranslucencyVolumeBorderLerpFactor(coord, 1.0 / dim);
+    }
+
+    tap.historyCoord =
+        IntVec3(math::Clamp(history.x, 0, dim - 1), math::Clamp(history.y, 0, dim - 1),
+                math::Clamp(history.z, 0, dim - 1));
+    tap.blend = space.historyWeight * alpha;
+    return tap;
 }
 
 void UpdateTranslucencyLightingVolumeHistory(const TranslucencyLightingVolumeBounds& bounds,
@@ -1064,6 +1110,10 @@ Vec4d TranslucencyVolumeSpatialFilterVoxel(Span<const Vec4d> values, int32 dim,
     }
 
     return total / 8.0;
+}
+
+double TranslucencyVolumeBorderLerpFactor(const IntVec3& coord, double invDim) noexcept {
+    return TranslucencyVolumeBorderLerp(coord, invDim);
 }
 
 } // namespace rocks::render

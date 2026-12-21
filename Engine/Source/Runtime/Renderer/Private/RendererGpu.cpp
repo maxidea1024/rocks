@@ -1889,6 +1889,24 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestVolumetricFog.Clear();
     scene.previousVolumetricFog.Clear();
+    for (const TranslucencyLightingVolumeHistoryEntry& entry :
+         scene.latestTranslucencyLightingVolume) {
+        for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+            const RenderHandle volumeHandles[] = {entry.ambient[cascade],
+                                                  entry.directional[cascade]};
+            for (const RenderHandle handle : volumeHandles) {
+                if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Translucency lighting volume history handle {Index} could not be "
+                               "handed back for retire: {Error}",
+                               handle.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+    }
+
+    scene.latestTranslucencyLightingVolume.Clear();
+    scene.previousTranslucencyLightingVolume.Clear();
     for (const LightShaftHistoryEntry& entry : scene.latestLightShaft) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -5174,7 +5192,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             buffers.latestSsrHistory.Size() + buffers.latestSubsurfaceHistory.Size() +
             2 * buffers.latestVolumetricFog.Size() + buffers.latestLightShaft.Size() +
             3 * buffers.latestVolumetricCloud.Size() +
-            2 * buffers.latestVolumetricCloudShadow.Size() + 5);
+            2 * buffers.latestVolumetricCloudShadow.Size() +
+            2 * TranslucencyLightingVolumeCascadeCount *
+                buffers.latestTranslucencyLightingVolume.Size() +
+            5);
         !reserved) {
         return reserved;
     }
@@ -5225,6 +5246,42 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             (void)buffers.translucencyLightingVolumeViews.TryRemoveAt(index - 1);
         }
     }
+
+    // 직전 반투명 조명 볼륨 history(52.10절 TLV5a): 이번 프레임에도 있고 이어지며(historyReset
+    // 아님) handle 넷이 모두 Ready인 view만. Dim은 쓸 때 본다.
+    buffers.previousTranslucencyLightingVolume.Clear();
+    for (const TranslucencyLightingVolumeHistoryEntry& entry :
+         buffers.latestTranslucencyLightingVolume) {
+        bool usable = true;
+        for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+            const RenderHandle volumeHandles[] = {entry.ambient[cascade],
+                                                  entry.directional[cascade]};
+            for (const RenderHandle handle : volumeHandles) {
+                auto state = handles.State(handle);
+                usable = usable && state && state.Value() == RenderResourceState::Ready;
+            }
+        }
+
+        for (const RenderViewResult& view : frameViews) {
+            if (usable && view.view.id == entry.view && !view.historyReset) {
+                if (auto pushed = buffers.previousTranslucencyLightingVolume.TryPushBack(entry);
+                    !pushed) {
+                    Log::Error(LogRenderer,
+                               "Translucency lighting volume history of view {Index} dropped (the "
+                               "list could not grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+            (void)retired.TryPushBack(entry.ambient[cascade]);
+            (void)retired.TryPushBack(entry.directional[cascade]);
+        }
+    }
+
+    buffers.latestTranslucencyLightingVolume.Clear();
     // 이번 프레임 TemporalAA 자리 방식(50.5절 UP1)을 history 잇기 전에 정한다.
     UpdateTemporalUpscalerViews(buffers, frameViews);
     // 직전 TAA history(29.9절): 이번 프레임에도 TAA이고 이어지며(historyReset 아님) handle이
@@ -9393,6 +9450,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 앞)이다. Deferred 조명을 그리는 view(UE bRenderDeferredLighting)만 만들고 clear한다.
         // 볼륨이 없는 view의 출력은 null이다(소비 pass는 검정 1³ — TLV6).
         output.translucencyLightingVolumeConstants = translucencyVolumeConstants;
+        // temporal 재투영은 이번 갱신 전의 history 경계를 쓴다(52.10절 TLV5a — UE
+        // SetReprojectionParameters는 갱신 전 view state를 읽는다).
+        TranslucencyLightingVolumeHistory translucencyVolumePreviousHistory;
+        if (translucencyVolumeHistory != nullptr) {
+            translucencyVolumePreviousHistory = *translucencyVolumeHistory;
+        }
+
         if (drawMaterials && deferred && view.view.lighting && translucencyVolumeSettings.enabled) {
             if (!translucencyLightingVolume_.IsOpen()) {
                 if (!translucencyLightingVolumeMissingReported_) {
@@ -9545,6 +9609,112 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         }
 
                         output.translucencyLightingVolume = ambient.Value();
+                    }
+
+                    // temporal 누적(52.10절 TLV5a — UE FilterTranslucencyLightingVolume temporal
+                    // pass, 공간 blur 앞)이다. view state가 있고 이어지는 view의 같은 Dim history만
+                    // 쓴다(Dim이 다르면 건너뛴다 — 이름 있는 차이).
+                    const TranslucencyLightingVolumeHistoryEntry* translucencyVolumeHistoryEntry =
+                        nullptr;
+                    if (translucencyVolumeSettings.temporal &&
+                        translucencyVolumeHistory != nullptr && !view.historyReset) {
+                        for (const TranslucencyLightingVolumeHistoryEntry& entry :
+                             buffers.previousTranslucencyLightingVolume) {
+                            if (entry.view == view.view.id &&
+                                entry.dim == translucencyVolumeSettings.dim) {
+                                translucencyVolumeHistoryEntry = &entry;
+                            }
+                        }
+                    }
+
+                    if (translucencyVolumeHistoryEntry != nullptr) {
+                        TranslucencyLightingVolumeTextures history;
+                        for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount;
+                             ++cascade) {
+                            auto ambient = graph.ImportTexture(
+                                translucencyVolumeHistoryEntry->ambient[cascade],
+                                "TranslucentVolumeHistoryAmbient");
+                            auto directional = graph.ImportTexture(
+                                translucencyVolumeHistoryEntry->directional[cascade],
+                                "TranslucentVolumeHistoryDirectional");
+                            if (!ambient || !directional) {
+                                return Result<void>::Failure(!ambient ? ambient.Error()
+                                                                      : directional.Error());
+                            }
+
+                            history.ambient[cascade] = ambient.Value();
+                            history.directional[cascade] = directional.Value();
+                        }
+
+                        TranslucencyLightingVolumeTemporalSpace space;
+                        FillTranslucencyLightingVolumeTemporalSpace(
+                            view.view, translucencyVolumeBounds, translucencyVolumePreviousHistory,
+                            translucencyVolumeSettings.dim,
+                            translucencyVolumeSettings.historyWeight, space);
+                        auto blended = AddTranslucencyLightingVolumeTemporalPasses(
+                            graph, cache, *shaders_, translucencyLightingVolume_,
+                            output.translucencyLightingVolume, history, space,
+                            translucencyVolumeSettings.dim);
+                        if (!blended) {
+                            return Result<void>::Failure(blended.Error());
+                        }
+
+                        output.translucencyLightingVolume = blended.Value();
+                    }
+
+                    // temporal이 켜진 view state view는 blur 앞 볼륨을 다음 프레임 history로
+                    // 넘긴다(UE TranslucentLighting.cpp:2671–2677). 자라지 못하면 export한 handle을
+                    // retire로 넘길 자리를 먼저 확보한다.
+                    if (translucencyVolumeSettings.temporal &&
+                        translucencyVolumeHistory != nullptr) {
+                        if (auto reserved = retired.TryReserve(
+                                retired.Size() + 2 * TranslucencyLightingVolumeCascadeCount);
+                            !reserved) {
+                            return reserved;
+                        }
+
+                        TranslucencyLightingVolumeHistoryEntry exported;
+                        exported.view = view.view.id;
+                        exported.dim = translucencyVolumeSettings.dim;
+                        const auto retireExported = [&]() noexcept {
+                            for (uint32 cascade = 0;
+                                 cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+                                if (!exported.ambient[cascade].IsNull()) {
+                                    (void)retired.TryPushBack(exported.ambient[cascade]);
+                                }
+
+                                if (!exported.directional[cascade].IsNull()) {
+                                    (void)retired.TryPushBack(exported.directional[cascade]);
+                                }
+                            }
+                        };
+                        for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount;
+                             ++cascade) {
+                            auto ambient = graph.ExportTexture(
+                                output.translucencyLightingVolume.ambient[cascade]);
+                            if (!ambient) {
+                                retireExported();
+                                return Result<void>::Failure(ambient.Error());
+                            }
+
+                            exported.ambient[cascade] = ambient.Value();
+                            auto directional = graph.ExportTexture(
+                                output.translucencyLightingVolume.directional[cascade]);
+                            if (!directional) {
+                                retireExported();
+                                return Result<void>::Failure(directional.Error());
+                            }
+
+                            exported.directional[cascade] = directional.Value();
+                        }
+
+                        if (auto pushed =
+                                buffers.latestTranslucencyLightingVolume.TryPushBack(exported);
+                            !pushed) {
+                            // 위에서 자리를 확보했다.
+                            retireExported();
+                            return pushed;
+                        }
                     }
 
                     // 공간 blur(52.9절 TLV4a — UE FilterTranslucencyLightingVolume, 주입 뒤)다.

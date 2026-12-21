@@ -811,6 +811,13 @@ TEST(Renderer_TranslucencyLightingVolumeClampSettings) {
     settings.dim = 1;
     CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
     CHECK(settings.dim == render::TranslucencyLightingVolumeMinDim);
+
+    settings.historyWeight = 1.5f;
+    CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
+    CHECK(settings.historyWeight == 1.0f);
+    settings.historyWeight = -0.5f;
+    CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
+    CHECK(settings.historyWeight == 0.0f);
 }
 
 // 공간 blur(52.9절 TLV4a): 여덟 trilinear 표본 평균은 축마다 [¼, ½, ¼](clamp) 커널과 같다 — 안쪽
@@ -907,6 +914,94 @@ TEST(Renderer_TranslucencyLightingVolumeSpatialFilter) {
     CHECK(render::TranslucencyLightingVolumeUpdatesHistory(settings));
     settings.blur = false;
     CHECK(!render::TranslucencyLightingVolumeUpdatesHistory(settings));
+}
+
+// temporal 누적(52.10절 TLV5a): history 갱신은 blur ∨ temporal이다. 공간은 이번·직전 world min을
+// 이번 카메라 기준 translated로 옮기고 가중을 [0, 1]로 자른다. 재투영은 voxel 중심의 직전 voxel
+// 좌표를 0 쪽으로 자르고(음수 −0.5 → 0), 범위 밖은 blend 0(좌표는 자른다), cascade 1은 경계 fade를
+// 곱한다.
+TEST(Renderer_TranslucencyLightingVolumeTemporal) {
+    render::TranslucencyLightingVolumeSettings settings;
+    CHECK(!settings.temporal && settings.historyWeight == 0.9f);
+    const bool combinations[4][3] = {
+        {false, false, false}, {true, false, true}, {false, true, true}, {true, true, true}};
+    for (const auto& combination : combinations) {
+        settings.blur = combination[0];
+        settings.temporal = combination[1];
+        CHECK(render::TranslucencyLightingVolumeUpdatesHistory(settings) == combination[2]);
+    }
+
+    // 공간: 카메라 (100, 0, 0), 이번 cascade min (50, −10, 0)·크기 40(Dim 4 → voxel 10), 직전
+    // min (60, −10, 0)·voxel 10이다.
+    constexpr int32 Dim = 4;
+    const render::RenderView view = MakeVolumeView(Vec3d(100.0, 0.0, 0.0), 0.0, 64, 64);
+    render::TranslucencyLightingVolumeBounds bounds;
+    render::TranslucencyLightingVolumeHistory previous;
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        bounds.cascades[cascade].min = Vec3d(50.0, -10.0, 0.0);
+        bounds.cascades[cascade].size = Vec3d(40.0, 40.0, 40.0);
+        previous.min[cascade] = Vec3d(60.0, -10.0, 0.0);
+        previous.voxelSize[cascade] = 10.0;
+    }
+
+    render::TranslucencyLightingVolumeTemporalSpace space;
+    render::FillTranslucencyLightingVolumeTemporalSpace(view, bounds, previous, Dim, 1.5f, space);
+    CHECK(VolumeNear(space.currentMin[0], Vec3d(-50.0, -10.0, 0.0)));
+    CHECK(VolumeNear(space.previousMin[1], Vec3d(-40.0, -10.0, 0.0)));
+    CHECK(VolumeNear(space.currentVoxelSize[0], 10.0) &&
+          VolumeNear(space.previousVoxelSize[1], 10.0));
+    CHECK(space.historyWeight == 1.0);
+
+    // 같은 자리: history 좌표 = coord, blend = 가중이다.
+    space.historyWeight = 0.9;
+    space.previousMin[0] = space.currentMin[0];
+    render::TranslucencyVolumeTemporalTap tap =
+        render::TranslucencyVolumeTemporalReproject(space, 0, IntVec3(1, 2, 3), Dim);
+    CHECK(tap.historyCoord == IntVec3(1, 2, 3) && VolumeNear(tap.blend, 0.9));
+    // 직전 min이 +x로 한 voxel: x 0의 중심은 직전 −0.5 voxel → 0 쪽 자르기로 0(안 — blend 그대로),
+    // x 3은 2.5 → 2다.
+    space.previousMin[0] = space.currentMin[0] + Vec3d(10.0, 0.0, 0.0);
+    tap = render::TranslucencyVolumeTemporalReproject(space, 0, IntVec3(0, 1, 1), Dim);
+    CHECK(tap.historyCoord == IntVec3(0, 1, 1) && VolumeNear(tap.blend, 0.9));
+    tap = render::TranslucencyVolumeTemporalReproject(space, 0, IntVec3(3, 1, 1), Dim);
+    CHECK(tap.historyCoord == IntVec3(2, 1, 1) && VolumeNear(tap.blend, 0.9));
+    // 직전 min이 −x로 한 voxel: x 3은 4.5 → 4(밖 — blend 0, 좌표는 3으로 자른다)다.
+    space.previousMin[0] = space.currentMin[0] - Vec3d(10.0, 0.0, 0.0);
+    tap = render::TranslucencyVolumeTemporalReproject(space, 0, IntVec3(3, 1, 1), Dim);
+    CHECK(tap.historyCoord == IntVec3(3, 1, 1) && tap.blend == 0.0);
+    tap = render::TranslucencyVolumeTemporalReproject(space, 0, IntVec3(2, 1, 1), Dim);
+    CHECK(tap.historyCoord == IntVec3(3, 1, 1) && VolumeNear(tap.blend, 0.9));
+    // 직전 voxel이 두 배면 좌표가 절반이다(cascade 크기 변화).
+    space.previousMin[0] = space.currentMin[0];
+    space.previousVoxelSize[0] = 20.0;
+    tap = render::TranslucencyVolumeTemporalReproject(space, 0, IntVec3(3, 2, 1), Dim);
+    CHECK(tap.historyCoord == IntVec3(1, 1, 0) && VolumeNear(tap.blend, 0.9));
+
+    // 경계 fade(UE GetBorderLerpFactorFromVolumeUVs): Dim 64의 x 2는 uv 2.5/64 → fade uv
+    // 0.01025390625 → ×10 = 0.1025390625, 가운데 축은 1이다. Dim 4의 가장자리 voxel은 0이다.
+    constexpr double BorderExpected = 0.1025390625;
+    CHECK(VolumeNear(render::TranslucencyVolumeBorderLerpFactor(IntVec3(2, 32, 32), 1.0 / 64.0),
+                     BorderExpected, 1e-12));
+    CHECK(render::TranslucencyVolumeBorderLerpFactor(IntVec3(0, 1, 1), 1.0 / Dim) == 0.0);
+    CHECK(VolumeNear(render::TranslucencyVolumeBorderLerpFactor(IntVec3(1, 2, 1), 1.0 / Dim), 1.0));
+    // cascade 1은 blend에 fade를 곱하고 cascade 0은 곱하지 않는다.
+    constexpr int32 LargeDim = 64;
+    render::TranslucencyLightingVolumeTemporalSpace large;
+    large.historyWeight = 0.9;
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        large.currentVoxelSize[cascade] = 10.0;
+        large.previousVoxelSize[cascade] = 10.0;
+    }
+
+    tap = render::TranslucencyVolumeTemporalReproject(large, 1, IntVec3(2, 32, 32), LargeDim);
+    CHECK(tap.historyCoord == IntVec3(2, 32, 32) &&
+          VolumeNear(tap.blend, 0.9 * BorderExpected, 1e-12));
+    tap = render::TranslucencyVolumeTemporalReproject(large, 0, IntVec3(2, 32, 32), LargeDim);
+    CHECK(VolumeNear(tap.blend, 0.9));
+    // 범위 밖 cascade·Dim 0은 blend 0이다.
+    CHECK(render::TranslucencyVolumeTemporalReproject(large, 2, IntVec3(1, 1, 1), LargeDim).blend ==
+          0.0);
+    CHECK(render::TranslucencyVolumeTemporalReproject(large, 0, IntVec3(1, 1, 1), 0).blend == 0.0);
 }
 
 // 그림자 항목(52.7절 TLV3a): 배치된 그림자 view가 있는 광원은 batch 밖이고, directional은 배치된

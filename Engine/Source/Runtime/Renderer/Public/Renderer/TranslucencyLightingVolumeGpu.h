@@ -46,6 +46,8 @@ inline constexpr uint32 TranslucencyLightingVolumeClearGroupSize = 4;
 inline constexpr uint32 TranslucencyLightingVolumeInjectGroupSize = 4;
 // 공간 필터 CS group 한 변(UE FFilterTranslucentVolumeCS GetGroupSize 4)이다.
 inline constexpr uint32 TranslucencyLightingVolumeFilterGroupSize = 4;
+// temporal CS group 한 변(52.10절 TLV5a — 같은 UE FFilterTranslucentVolumeCS)이다.
+inline constexpr uint32 TranslucencyLightingVolumeTemporalGroupSize = 4;
 inline constexpr uint32 TranslucencyVolumeProbeGroupSize = 64;
 inline constexpr uint32 TranslucencyVolumeProbeInputBytes = 48;
 inline constexpr uint32 TranslucencyVolumeProbeResultBytes = 96;
@@ -64,10 +66,12 @@ struct TranslucencyLightingVolumeShaders {
     UniquePtr<ShaderResourceMap> filterMap;
     uint32 ambientCubemapEntry = NoShaderSetEntry;
     UniquePtr<ShaderResourceMap> ambientCubemapMap;
+    uint32 temporalEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> temporalMap;
 
     bool IsOpen() const noexcept {
         return clearMap != nullptr && probeMap != nullptr && injectMap != nullptr &&
-               filterMap != nullptr && ambientCubemapMap != nullptr;
+               filterMap != nullptr && ambientCubemapMap != nullptr && temporalMap != nullptr;
     }
 };
 
@@ -167,6 +171,19 @@ AddTranslucencyLightingVolumeAmbientCubemapPasses(RenderGraph& graph, PipelineCa
                                                   const TranslucencyLightingVolumeTextures& volume,
                                                   int32 dim,
                                                   Span<const AmbientCubemapDraw> draws) noexcept;
+
+// temporal CS를 넣는다(52.10절 TLV5a — UE FilterTranslucencyLightingVolume temporal pass):
+// cascade마다 새 ambient·directional Dim³ = lerp(이번, 재투영한 history, 가중 × alpha)다(식은
+// TranslucencyVolumeTemporalReproject). history는 같은 Dim의 직전 프레임 볼륨이다. 반환은 새 볼륨
+// 넷이다. 오류: 열리지 않음·Dim 범위 밖·history 없음 InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<TranslucencyLightingVolumeTextures>
+AddTranslucencyLightingVolumeTemporalPasses(RenderGraph& graph, PipelineCache& cache,
+                                            ShaderSet& shaders,
+                                            const TranslucencyLightingVolumeShaders& opened,
+                                            const TranslucencyLightingVolumeTextures& volume,
+                                            const TranslucencyLightingVolumeTextures& history,
+                                            const TranslucencyLightingVolumeTemporalSpace& space,
+                                            int32 dim) noexcept;
 
 // 공간 필터 CS를 넣는다(52.9절 TLV4a — UE FilterTranslucencyLightingVolume 공간 pass): cascade마다
 // 새 ambient·directional Dim³에 앞 볼륨의 여덟 trilinear 표본 평균을 쓴다. 반환은 새 볼륨

@@ -4,6 +4,7 @@
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/FrameArena.h>
 #include <Platform/PlatformMath.h>
 #include <RenderBase/PipelineCache.h>
@@ -56,14 +57,47 @@ constexpr uint32 HairPixel = 10;
 constexpr uint32 TiltedClearCoatPixel = 11;
 // 기운 법선(V = −Z와 NoV 0.8 — Hair FakeN이 정의된다)이다.
 constexpr float TiltedNormal[3] = {0.6f, 0.0f, -0.8f};
+// 기운 ClearCoat 법선(NoV 약 0.31 — 위층 Fresnel Fc = (1 − NoV)⁵ 약 0.16이 허용보다 크게
+// 드러난다)이다.
+constexpr float GrazingNormal[3] = {0.95f, 0.0f, -0.31f};
 // 표면 픽셀의 device Z(직교 — 값은 0보다 크기만 하면 된다)다.
 constexpr float SurfaceDeviceZ = 0.5f;
 // 합성 전 장면 색(clear — half로 정확한 값)이다.
 constexpr double ClearColor[4] = {0.125, 0.25, 0.5, 0.75};
-// 화면 AO(1×1 RGBA8Unorm byte)와 PreintegratedGF 상수(RGBA8Unorm r·g byte — 표 전체가 같아 bilinear
-// 표본이 정확하다)다.
+// 화면 AO(1×1 RGBA8Unorm byte)다.
 constexpr uint8 ScreenAoByte = 204;
-constexpr uint8 PreintegratedGfBytes[2] = {160, 48};
+
+// PreintegratedGF 시험 표(RGBA8Unorm r·g byte)다: 두 축 모두 기울기가 다르고 g는 x에 비선형이라 축
+// 순서·표 크기·texel 중심이 틀리면 값이 달라진다(CPU는 같은 bilinear clamp 식으로 읽는다).
+uint8 PreintegratedGfByte(uint32 x, uint32 y, uint32 channel) noexcept {
+    return static_cast<uint8>(channel == 0 ? 30u + x + 2u * y : 10u + ((x * x) >> 7) + 4u * y);
+}
+
+// 셰이더 Shading/PreintegratedGf.rsh PreintegratedGfLookup의 CPU 식(x = NoV, y = roughness)이다.
+Vec2d PreintegratedGfLookup(double noV, double roughness) noexcept {
+    const double px = noV * render::PreintegratedGfWidth - 0.5;
+    const double py = roughness * render::PreintegratedGfHeight - 0.5;
+    const double fx = px - math::Floor(px);
+    const double fy = py - math::Floor(py);
+    const int32 x0 = static_cast<int32>(math::Floor(px));
+    const int32 y0 = static_cast<int32>(math::Floor(py));
+    const auto at = [](int32 x, int32 y, uint32 channel) noexcept {
+        const uint32 cx = static_cast<uint32>(
+            math::Clamp(x, 0, static_cast<int32>(render::PreintegratedGfWidth) - 1));
+        const uint32 cy = static_cast<uint32>(
+            math::Clamp(y, 0, static_cast<int32>(render::PreintegratedGfHeight) - 1));
+        return PreintegratedGfByte(cx, cy, channel) / 255.0;
+    };
+    double result[2];
+    for (uint32 channel = 0; channel < 2; ++channel) {
+        const double top = at(x0, y0, channel) * (1.0 - fx) + at(x0 + 1, y0, channel) * fx;
+        const double bottom =
+            at(x0, y0 + 1, channel) * (1.0 - fx) + at(x0 + 1, y0 + 1, channel) * fx;
+        result[channel] = top * (1.0 - fy) + bottom * fy;
+    }
+
+    return Vec2d(result[0], result[1]);
+}
 // 항목 둘의 색 배율과 시험 cube 배율이다.
 constexpr double FirstTint[3] = {1.0, 0.5, 0.25};
 constexpr double SecondTint[3] = {0.5, 0.75, 1.5};
@@ -141,7 +175,7 @@ render::GBufferSurface PixelSurface(uint32 pixel) noexcept {
         surface.customData0 = 0.8f;
         surface.customData1 = 0.3f;
         if (pixel == TiltedClearCoatPixel) {
-            surface.normal = Vec3(TiltedNormal[0], TiltedNormal[1], TiltedNormal[2]);
+            surface.normal = Vec3(GrazingNormal[0], GrazingNormal[1], GrazingNormal[2]);
             surface.metallic = 0.5f;
         }
         break;
@@ -225,8 +259,9 @@ Vec4d ExpectedContribution(const CompositeScene& scene, uint32 pixel, const Ambi
     const Vec3d diffuseLookup = SampleMip(cube, diffuseMip);
     const Vec3d specularLookup =
         SampleMip(cube, render::AmbientCubemapSpecularMip(roughness, mipCount));
-    const double a = PreintegratedGfBytes[0] / 255.0;
-    const double b = PreintegratedGfBytes[1] / 255.0;
+    const Vec2d ab = PreintegratedGfLookup(noV, roughness);
+    const double a = ab.x;
+    const double b = ab.y;
     Vec3d nonSpecular = Mul(diffuseColor, diffuseLookup);
     Vec3d specular;
     if (model == static_cast<uint32>(ShadingModel::ClearCoat)) {
@@ -333,11 +368,14 @@ bool UploadSceneInputs(render::RenderGraph& graph, Allocator& allocator,
         return false;
     }
 
-    for (usize texel = 0; texel < gfTexels; ++texel) {
-        gf[texel * 4 + 0] = PreintegratedGfBytes[0];
-        gf[texel * 4 + 1] = PreintegratedGfBytes[1];
-        gf[texel * 4 + 2] = 0;
-        gf[texel * 4 + 3] = 255;
+    for (uint32 y = 0; y < render::PreintegratedGfHeight; ++y) {
+        for (uint32 x = 0; x < render::PreintegratedGfWidth; ++x) {
+            const usize texel = usize{y} * render::PreintegratedGfWidth + x;
+            gf[texel * 4 + 0] = PreintegratedGfByte(x, y, 0);
+            gf[texel * 4 + 1] = PreintegratedGfByte(x, y, 1);
+            gf[texel * 4 + 2] = 0;
+            gf[texel * 4 + 3] = 255;
+        }
     }
 
     auto depth = UploadSampled(
@@ -529,7 +567,7 @@ void CheckComposite(const CompositeScene& scene, const Vec4d (&gpu)[ScenePixels]
     }
 
     Check(mismatches == 0, "the composited scene color equals the CPU reference");
-    // 하늘·Unlit은 그대로, 표면 여섯은 바뀐다(대조가 공허하지 않다).
+    // 하늘·Unlit은 그대로, 표면 열은 바뀐다(대조가 공허하지 않다).
     Check(gpu[SkyPixel].x == ClearColor[0] && gpu[UnlitPixel].x == ClearColor[0] &&
               changed == ScenePixels - 2,
           "only the lit surface pixels receive ambient cubemap light");

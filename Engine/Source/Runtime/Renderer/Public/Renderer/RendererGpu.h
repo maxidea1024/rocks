@@ -20,6 +20,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
 #include <Renderer/DecalRendering.h>
@@ -28,7 +29,6 @@
 #include <Renderer/LightProfileAtlasGpu.h>
 #include <Renderer/RectLightAtlasGpu.h>
 #include <Renderer/SingleLayerWaterGpu.h>
-#include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/SubsurfaceRecombineGpu.h>
 #include <Renderer/SubsurfaceBurleyGpu.h>
 #include <Renderer/SubsurfaceSeparableGpu.h>
@@ -1154,6 +1154,16 @@ private:
         float preExposure = 1.0f;
     };
 
+    // view 하나의 export한 반투명 조명 볼륨 history다(52.10절 TLV5a — UE
+    // FTranslucencyLightingViewState HistoryAmbient·HistoryDirectional): cascade마다 temporal pass
+    // 뒤·공간 blur 앞의 볼륨과 그 Dim이다.
+    struct TranslucencyLightingVolumeHistoryEntry {
+        ViewId view;
+        RenderHandle ambient[TranslucencyLightingVolumeCascadeCount];
+        RenderHandle directional[TranslucencyLightingVolumeCascadeCount];
+        int32 dim = 0;
+    };
+
     // view 하나의 export한 Burley 품질 history다(32.9.5절 RS9b4b2 — 산란 extent가 같을 때만 이어
     // 쓴다, UE처럼 historyReset에도 남긴다. 그 프레임 Burley 갈래를 타지 않으면 버린다).
     struct SubsurfaceHistoryEntry {
@@ -1187,7 +1197,9 @@ private:
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
               cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
-              translucencyLightingVolumeViews(allocator), latestHzb(allocator),
+              translucencyLightingVolumeViews(allocator),
+              latestTranslucencyLightingVolume(allocator),
+              previousTranslucencyLightingVolume(allocator), latestHzb(allocator),
               previousHzb(allocator), latestExposure(allocator), previousExposure(allocator),
               temporalExposure(allocator), latestExposureReadback(allocator),
               exposureReadbacks(allocator), latestTemporal(allocator), previousTemporal(allocator),
@@ -1239,6 +1251,10 @@ private:
         Array<UniquePtr<ConstantBlock>> translucencyLightingVolumeConstants;
         // view마다 반투명 조명 볼륨 history 경계다(52.5절 TLV1 — 이번 프레임에 없는 view는 놓는다).
         Array<TranslucencyLightingVolumeViewEntry> translucencyLightingVolumeViews;
+        // 마지막 AddScenePasses가 export한 반투명 조명 볼륨 history와 이어 쓸 직전 것이다(52.10절
+        // TLV5a — temporal이 켜진 view만 export한다).
+        Array<TranslucencyLightingVolumeHistoryEntry> latestTranslucencyLightingVolume;
+        Array<TranslucencyLightingVolumeHistoryEntry> previousTranslucencyLightingVolume;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;

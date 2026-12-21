@@ -97,6 +97,8 @@ constexpr char TranslucencyLightingVolumeInjectSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeInject.rsf";
 constexpr char TranslucencyLightingVolumeFilterSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeFilter.rsf";
+constexpr char TranslucencyLightingVolumeTemporalSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeTemporal.rsf";
 constexpr char TranslucencyLightingVolumeAmbientCubemapSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf";
 constexpr char AmbientCubemapCompositeSource[] =
@@ -1850,6 +1852,14 @@ constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeFilterComputeDesc =
     MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeFilterComputeType,
                                           TranslucencyLightingVolumeFilterSource,
                                           TranslucencyLightingVolumeFilterLayouts);
+// temporal CS(52.10절 TLV5a)다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeTemporalLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeTemporalParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeTemporalConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeTemporalComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeTemporalComputeType,
+                                          TranslucencyLightingVolumeTemporalSource,
+                                          TranslucencyLightingVolumeTemporalLayouts);
 // ambient cubemap 주입 CS(52.9절 TLV4b)다.
 constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeAmbientCubemapLayouts[] = {
     shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeAmbientCubemapParameters>(),
@@ -2561,6 +2571,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,
     &TranslucencyLightingVolumeFilterComputeDesc,
+    &TranslucencyLightingVolumeTemporalComputeDesc,
     &TranslucencyLightingVolumeAmbientCubemapComputeDesc,
     &AmbientCubemapCompositePixelDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,

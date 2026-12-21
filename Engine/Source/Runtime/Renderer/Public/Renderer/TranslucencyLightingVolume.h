@@ -51,6 +51,9 @@ inline constexpr float TranslucencyLightingVolumeDefaultInnerDistance = 1500.0f;
 inline constexpr float TranslucencyLightingVolumeDefaultOuterDistance = 5000.0f;
 inline constexpr float TranslucencyLightingVolumeDefaultMinFov = 45.0f;
 inline constexpr float TranslucencyLightingVolumeDefaultFovSnapFactor = 10.0f;
+// temporal history 가중 기본값(UE r.TranslucencyLightingVolume.Temporal.HistoryWeight — 52.10절
+// TLV5a)이다. 범위는 [0, 1]이다.
+inline constexpr float TranslucencyLightingVolumeDefaultHistoryWeight = 0.9f;
 // 거리·반경 CVar 상한(cm — 범위 검사용, UE는 상한 없음)이다.
 inline constexpr float TranslucencyLightingVolumeMaxDistance = 1.0e9f;
 // 경계 구 중심의 먼 꼭짓점 가중 배율(UE FarVertexWeightScale)이다.
@@ -92,6 +95,10 @@ struct TranslucencyLightingVolumeSettings {
     bool injectDirectionalLightCsm = true;
     // 공간 blur(52.9절 TLV4a — UE r.TranslucencyLightingVolume.Blur)다.
     bool blur = true;
+    // temporal 누적(52.10절 TLV5a — UE r.TranslucencyLightingVolume.Temporal·
+    // Temporal.HistoryWeight)이다.
+    bool temporal = false;
+    float historyWeight = TranslucencyLightingVolumeDefaultHistoryWeight;
 };
 
 // 설정을 CVar 범위(Dim [4, 256], 거리·반경 [0, 1e9], FOV [0, 89] — NaN은 하한)로 자른다. 바꾼
@@ -146,6 +153,40 @@ FillTranslucencyLightingVolumeConstants(const RenderView& view,
 // TLV5).
 ROCKS_RENDERER_API bool TranslucencyLightingVolumeUpdatesHistory(
     const TranslucencyLightingVolumeSettings& settings) noexcept;
+
+// temporal 누적의 공간이다(52.10절 TLV5a — UE SetReprojectionParameters): cascade마다 이번·직전
+// translated min(직전 world min을 이번 view의 translated 원점으로 옮긴 값)과 voxel 크기, history
+// 가중이다.
+struct TranslucencyLightingVolumeTemporalSpace {
+    Vec3d currentMin[TranslucencyLightingVolumeCascadeCount];
+    double currentVoxelSize[TranslucencyLightingVolumeCascadeCount] = {};
+    Vec3d previousMin[TranslucencyLightingVolumeCascadeCount];
+    double previousVoxelSize[TranslucencyLightingVolumeCascadeCount] = {};
+    double historyWeight = TranslucencyLightingVolumeDefaultHistoryWeight;
+};
+
+// 이번 경계(bounds)와 직전 history 경계(previous — 이번 갱신 전 값)로 temporal 공간을 채운다.
+ROCKS_RENDERER_API void FillTranslucencyLightingVolumeTemporalSpace(
+    const RenderView& view, const TranslucencyLightingVolumeBounds& bounds,
+    const TranslucencyLightingVolumeHistory& previous, int32 dim, float historyWeight,
+    TranslucencyLightingVolumeTemporalSpace& out) noexcept;
+
+// voxel 하나의 history 읽기 자리다(CPU 참조 — TranslucencyLightingVolumeTemporal.rsf와 같은 식,
+// double): historyCoord = int3((P − 직전 min) ÷ 직전 voxel 크기)(0 쪽 자르기)를 [0, Dim − 1]로 자른
+// 좌표, blend = 가중 × alpha(범위 밖 0, cascade 1은 경계 fade를 곱한다)다. 결과 = lerp(이번,
+// history[historyCoord], blend)다.
+struct TranslucencyVolumeTemporalTap {
+    IntVec3 historyCoord;
+    double blend = 0.0;
+};
+
+ROCKS_RENDERER_API TranslucencyVolumeTemporalTap
+TranslucencyVolumeTemporalReproject(const TranslucencyLightingVolumeTemporalSpace& space,
+                                    uint32 cascade, const IntVec3& coord, int32 dim) noexcept;
+
+// outer 볼륨 가장자리 fade(UE GetBorderLerpFactorFromVolumeUVs — uv = (coord + 0.5) × invDim)다.
+ROCKS_RENDERER_API double TranslucencyVolumeBorderLerpFactor(const IntVec3& coord,
+                                                             double invDim) noexcept;
 
 // history를 이번 경계로 바꾼다(UE TranslucentLighting.cpp:2826–2841 — 볼륨을 갱신한 프레임).
 ROCKS_RENDERER_API void
