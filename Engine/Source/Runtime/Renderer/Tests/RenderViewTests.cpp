@@ -553,11 +553,12 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
 
 // 시험 5d: 공유 slot 등록 — 빈 테이블에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight·
 // ForwardScreenSpaceReflections·VoxelMaterial·VolumetricCloud·VolumetricCloudShadow·
-// CloudShadowSampling·CloudSkyAoSampling·TranslucencyLightingVolume 열셋(26.6절·28장·30.2절·34.2절
-// RS10d·36.4b절 VC4a·44.5b절 VC2·44.5d절 VC4·VC4b·44.5e절 VC5b·52.5절 TLV1), 다시 부르면 같은
-// 선언이라 그대로(재시작), Freeze 뒤 빈 테이블은 실패, 같은 이름 다른 선언은 실패다.
+// CloudShadowSampling·CloudSkyAoSampling·TranslucencyLightingVolume·TranslucencyVolumeMark 열넷
+// (26.6절·28장·30.2절·34.2절 RS10d·36.4b절 VC4a·44.5b절 VC2·44.5d절 VC4·VC4b·44.5e절 VC5b·52.5절
+// TLV1·52.11절 TLV5b2), 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 테이블은 실패, 같은
+// 이름 다른 선언은 실패다.
 TEST(Renderer_SharedConstantSlotRegistration) {
-    constexpr usize RendererSlotCount = 13;
+    constexpr usize RendererSlotCount = 14;
     render::SharedConstantSlotTable table;
     REQUIRE(render::RegisterRendererSharedConstantSlots(table));
     CHECK(table.Count() == RendererSlotCount);

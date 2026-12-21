@@ -99,6 +99,9 @@ struct TranslucencyLightingVolumeSettings {
     // Temporal.HistoryWeight)이다.
     bool temporal = false;
     float historyWeight = TranslucencyLightingVolumeDefaultHistoryWeight;
+    // voxel 표지(52.11절 TLV5b2 — UE r.TranslucencyLightingVolume.MarkVoxels): 반투명 표면이 덮는
+    // voxel을 표지 텍스처에 적는다(소비는 TLV5b3).
+    bool markVoxels = false;
 };
 
 // 설정을 CVar 범위(Dim [4, 256], 거리·반경 [0, 1e9], FOV [0, 89], history 가중 [0, 1] — NaN은
@@ -354,5 +357,63 @@ ROCKS_RENDERER_API TranslucencyVolumeInjectSample TranslucencyLightingVolumeInje
 // 않거나 coord가 볼륨 밖이면 0이다.
 ROCKS_RENDERER_API Vec4d TranslucencyVolumeSpatialFilterVoxel(Span<const Vec4d> values, int32 dim,
                                                               const IntVec3& coord) noexcept;
+
+// --- voxel 표지(52.11절 TLV5b2 — UE LumenTranslucencyRadianceCache.cpp
+// LumenTranslucencyReflectionsMarkUsedProbes·LumenTranslucencyRadianceCacheMarkShaders.usf) ---
+
+// 표지 pass 축소 배율과 HZB 시험 켬이다. UE에서는 Lumen 반투명 반사 CVar
+// r.Lumen.TranslucencyReflections.MarkDownsampleFactor(4)·HZBOcclusionTest(참)이고 Radia가 radiance
+// cache 표지를 들일 때 그 CVar를 들인다(이름 있는 의존).
+inline constexpr uint32 TranslucencyVolumeMarkDownsampleFactor = 4;
+inline constexpr bool TranslucencyVolumeMarkHzbTest = true;
+// 표지 값(UE 255 — 표지 텍스처는 R32Uint, UE PF_R8_UINT와 결과 같은 이름 있는 차이)과 trilinear
+// 표지 모서리 수다.
+inline constexpr uint32 TranslucencyVolumeMarkValue = 255;
+inline constexpr uint32 TranslucencyVolumeMarkCorners = 8;
+
+// 표지 pass의 축소 view 사각형이다(UE GetScaledRect(ViewRect, 1 ÷ 배율): min은 0 쪽 자르기, max는
+// 0 쪽 자르기의 1 이상).
+struct TranslucencyVolumeMarkRect {
+    IntVec2 min;
+    IntVec2 size;
+};
+
+ROCKS_RENDERER_API TranslucencyVolumeMarkRect TranslucencyVolumeMarkScaledRect(
+    const IntVec2& viewRectMin, const IntVec2& renderSize, uint32 downsampleFactor) noexcept;
+
+// 표지 HZB 시험 mip이다(UE max(⌊log₂ 배율⌋ − 1, 0)을 HZB mip 수 − 1로 자른다 — UE 표본기는 마지막
+// mip으로 자른다).
+ROCKS_RENDERER_API uint32 TranslucencyVolumeMarkHzbMip(uint32 downsampleFactor,
+                                                       uint32 hzbMipCount) noexcept;
+
+// 상수 slot TranslucencyVolumeMark 값을 채운다: HZB UV 배율 = renderSize ÷ (2 × HZB mip 0 크기)(UE
+// ViewportUVToHZBBufferUV), 시험 mip 크기 = max(HZB 크기 ≫ mip, 1), (시험 켬, mip, Dim, 0)이다.
+// hzbMipCount가 0이면(HZB 없음 — capture face view) 시험 끔·mip 0·크기 1이다.
+ROCKS_RENDERER_API void
+FillTranslucencyVolumeMarkConstants(const IntVec2& renderSize, const IntVec2& hzbSize,
+                                    uint32 hzbMipCount, int32 dim,
+                                    TranslucencyVolumeMarkConstants& out) noexcept;
+
+// 표지 pass의 View 상수다(UE SetupViewRectUniformBufferParameters(축소 rect) — scene 값에서 render
+// 크기·그 역수·view rect min을 축소 사각형으로, 표본 수를 1로 바꾼다. 버퍼 크기는 UE처럼 장면
+// 그대로).
+ROCKS_RENDERER_API void
+MakeTranslucencyVolumeMarkViewConstants(const ViewConstants& scene,
+                                        const TranslucencyVolumeMarkRect& rect,
+                                        ViewConstants& out) noexcept;
+
+// 위치 하나가 표지하는 voxel이다(cascade마다 볼륨 안 모서리 — 순서는 셰이더의 모서리 순서).
+struct TranslucencyVolumeMarkVoxels {
+    IntVec3 corners[TranslucencyLightingVolumeCascadeCount][TranslucencyVolumeMarkCorners];
+    uint32 counts[TranslucencyLightingVolumeCascadeCount] = {};
+};
+
+// translated 위치 하나의 표지다(CPU 참조 — TranslucencyVolumeMark.rsf와 같은 식, double): UE
+// ComputeVolumeUVs(offset 0)의 lerp 계수 > 0이면 inner, < 1이면 outer에 coord = UV ÷ (1 ÷ Dim),
+// 바닥 = ⌊coord − 0.5⌋의 여덟 모서리 가운데 [0, Dim)³ 안이다.
+ROCKS_RENDERER_API void
+TranslucencyVolumeMarkPosition(const TranslucencyLightingVolumeConstants& space,
+                               const Vec3d& translatedPosition, int32 dim,
+                               TranslucencyVolumeMarkVoxels& out) noexcept;
 
 } // namespace rocks::render

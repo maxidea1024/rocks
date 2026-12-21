@@ -728,6 +728,14 @@ constinit CVar<float> TranslucencyLightingVolumeHistoryWeightVar =
               "r.TranslucencyLightingVolume.Temporal.HistoryWeight).")
         .Range(0.0f, 1.0f);
 
+// voxel 표지(Renderer 52.11절 TLV5b2 — UE TranslucentLighting.cpp
+// r.TranslucencyLightingVolume.MarkVoxels)다.
+constinit CVar<int32> TranslucencyLightingVolumeMarkVoxelsVar =
+    cvar::Var("render.translucency_lighting_volume.mark_voxels", 0)
+        .Help("Translucent surfaces mark the volume voxels they cover so that only marked voxels "
+              "receive the batched light injection (UE r.TranslucencyLightingVolume.MarkVoxels).")
+        .Range(0, 1);
+
 // 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
 // 46–80)이다.
 constinit CVar<int32> VolumetricCloudVar =
@@ -1844,6 +1852,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TranslucencyLightingVolumeBlurVar,
         renderer_settings_detail::TranslucencyLightingVolumeTemporalVar,
         renderer_settings_detail::TranslucencyLightingVolumeHistoryWeightVar,
+        renderer_settings_detail::TranslucencyLightingVolumeMarkVoxelsVar,
         renderer_settings_detail::VolumetricCloudVar,
         renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
@@ -2174,6 +2183,7 @@ TranslucencyLightingVolumeSettings TranslucencyLightingVolumeSettingsFromCVars()
     settings.blur = TranslucencyLightingVolumeBlurVar.Get() != 0;
     settings.temporal = TranslucencyLightingVolumeTemporalVar.Get() != 0;
     settings.historyWeight = TranslucencyLightingVolumeHistoryWeightVar.Get();
+    settings.markVoxels = TranslucencyLightingVolumeMarkVoxelsVar.Get() != 0;
     return settings;
 }
 

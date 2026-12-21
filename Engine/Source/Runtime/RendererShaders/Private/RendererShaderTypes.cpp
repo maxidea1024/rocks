@@ -101,6 +101,8 @@ constexpr char TranslucencyLightingVolumeTemporalSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeTemporal.rsf";
 constexpr char TranslucencyLightingVolumeAmbientCubemapSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf";
+constexpr char TranslucencyVolumeMarkSource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeMark.rsf";
 constexpr char AmbientCubemapCompositeSource[] =
     "/Engine/Private/Deferred/AmbientCubemapComposite.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
@@ -1135,6 +1137,32 @@ constexpr shader::ShaderTypeDesc TranslucentVertexDesc =
     MakeTranslucentPass(TranslucentVertexType, "TranslucentVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc TranslucentPixelDesc =
     MakeTranslucentPass(TranslucentPixelType, "TranslucentPixel", shader::ShaderStagePixel);
+
+// 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 머티리얼 pass, Deferred만, 메시 pass 넷 +
+// TranslucencyLightingVolume·TranslucencyVolumeMark, 요구 기능 pixelStorage)다.
+constexpr shader::ShaderParameterLayout TranslucencyVolumeMarkLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeTranslucencyVolumeMarkPass(shader::ShaderTypeName name,
+                                                                StringView entry,
+                                                                uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, TranslucencyVolumeMarkSource, entry, stage,
+        &MaterialPassShouldCompile<&TranslucentPassNeeded>, shader::ShaderRenderPathDeferred);
+    desc.requiredFeatures = shader::ShaderFeaturePixelStorage;
+    desc.parameterLayouts = TranslucencyVolumeMarkLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkVertexDesc = MakeTranslucencyVolumeMarkPass(
+    TranslucencyVolumeMarkVertexType, "TranslucencyVolumeMarkVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkPixelDesc = MakeTranslucencyVolumeMarkPass(
+    TranslucencyVolumeMarkPixelType, "TranslucencyVolumeMarkPixel", shader::ShaderStagePixel);
 
 // 굴절 누적 pass(28.4절 RS5c — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog — 47.5e절 HV6c1 이종
 // 볼륨 굴절 문턱)다.
@@ -2574,6 +2602,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &TranslucencyLightingVolumeTemporalComputeDesc,
     &TranslucencyLightingVolumeAmbientCubemapComputeDesc,
     &AmbientCubemapCompositePixelDesc,
+    &TranslucencyVolumeMarkVertexDesc,
+    &TranslucencyVolumeMarkPixelDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,
@@ -2948,6 +2978,9 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
          ConstantBlockLifetime::PerFrame},
         {"TranslucencyLightingVolume",
          &shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"TranslucencyVolumeMark",
+         &shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

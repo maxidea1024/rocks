@@ -95,6 +95,7 @@ const char* PositionPassLabel(MeshPass pass) noexcept {
 TraceScopeName DepthPrepassName("Renderer.DepthPrepass");
 TraceScopeName VelocityPassName("Renderer.Velocity");
 TraceScopeName HzbPassName("Renderer.Hzb");
+TraceScopeName TranslucencyVolumeMarkPassName("Renderer.TranslucencyVolumeMark");
 TraceScopeName MorphGatherPassName("Renderer.MorphGather");
 TraceScopeName ClothDeformPassName("Renderer.ClothDeform");
 TraceScopeName BasePassName("Renderer.BasePass");
@@ -366,6 +367,11 @@ struct MeshPassRecord {
     PassFailures* failures = nullptr;
     // 묶기 실패 Log Error의 pass 이름이다.
     const char* passLabel = nullptr;
+    // PS가 쓰는 storage 텍스처 view(쓰기 slot 순 — 52.11절 TLV5b2 표지 pass, 그 밖은 0개)다.
+    // 그리기마다 파라미터 묶기 뒤에 묶는다.
+    static constexpr uint32 MaxWritableTextures = 2;
+    GraphTextureView writableTextures[MaxWritableTextures];
+    uint32 writableTextureCount = 0;
 };
 
 void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexcept {
@@ -410,6 +416,10 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             }
 
             continue;
+        }
+
+        for (uint32 slot = 0; slot < record.writableTextureCount; ++slot) {
+            commands.SetWritableTexture(slot, pass.View(record.writableTextures[slot]));
         }
 
         // 수신 flag는 base pass 묶음의 스텐실 기준 값과 같은 조건이다(30.5절 RS7d3).
@@ -1754,6 +1764,14 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     for (UniquePtr<ConstantBlock>& block : scene.forwardSsrConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.translucencyVolumeMarkViewConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.translucencyVolumeMarkConstants) {
         block->Release(device);
     }
 
@@ -3121,6 +3139,25 @@ Result<ConstantBlock*> RendererGpu::TranslucencyLightingVolumeConstantBlock(Scen
     return Result<ConstantBlock*>::Success(scene.translucencyLightingVolumeConstants[index].Get());
 }
 
+Result<ConstantBlock*> RendererGpu::TranslucencyVolumeMarkConstantBlock(SceneBuffers& scene,
+                                                                        usize index,
+                                                                        bool view) noexcept {
+    Array<UniquePtr<ConstantBlock>>& blocks =
+        view ? scene.translucencyVolumeMarkViewConstants : scene.translucencyVolumeMarkConstants;
+    while (blocks.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_,
+            view ? shader::ShaderParameterLayoutOf<render::ViewConstants>()
+                 : shader::ShaderParameterLayoutOf<render::TranslucencyVolumeMarkConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() || !blocks.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(blocks[index].Get());
+}
+
 TranslucencyLightingVolumeHistory*
 RendererGpu::TranslucencyLightingVolumeHistoryOf(SceneBuffers& scene, ViewId view) noexcept {
     for (TranslucencyLightingVolumeViewEntry& entry : scene.translucencyLightingVolumeViews) {
@@ -4143,6 +4180,23 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 }
 
                 target->hasDistortion = true;
+            }
+
+            // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — VS·PS 모두 Project 집합)다. 묶음 필수
+            // pass가 아니라 셰이더가 없거나(옛 쿠킹·pixelStorage 없는 형식) 장치에 pixelStorage가
+            // 없으면 hasTranslucencyVolumeMark 거짓이다(표지 pass가 그 머티리얼을 뺀다).
+            auto markVertex = project_->FindMaterialEntry(
+                found->bundleId, TranslucencyVolumeMarkVertexType.hash, meshInput);
+            auto markPixel = project_->FindMaterialEntry(
+                found->bundleId, TranslucencyVolumeMarkPixelType.hash, meshInput);
+            if (markVertex && markPixel && project_->EntryFeaturesSupported(markVertex.Value()) &&
+                project_->EntryFeaturesSupported(markPixel.Value())) {
+                if (!OpenMaterialPass(*project_, markVertex.Value(), *project_, markPixel.Value(),
+                                      textureCount, target->translucencyVolumeMark)) {
+                    return "material translucency volume mark binding maps could not be built";
+                }
+
+                target->hasTranslucencyVolumeMark = true;
             }
         }
 
@@ -6217,6 +6271,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
                 (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
                 (pass == MeshPass::Translucent && !passes->hasTranslucent) ||
+                (pass == MeshPass::TranslucencyVolumeMark && !passes->hasTranslucencyVolumeMark) ||
                 (pass == MeshPass::Distortion && !passes->hasDistortion) ||
                 (pass == MeshPass::Wireframe && !passes->hasWireframe) ||
                 (IsEditorMeshPass(pass) && !passes->hasHitProxy) ||
@@ -6248,14 +6303,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : pass == MeshPass::VoxelMaterial ? passes->voxel
                 : pass == MeshPass::SingleLayerWater
                     ? (gbuffer ? passes->waterGBuffer : passes->water)
-                : pass == MeshPass::Translucent     ? passes->translucent
-                : pass == MeshPass::Distortion      ? passes->distortion
-                : pass == MeshPass::Wireframe       ? passes->wireframe
-                : pass == MeshPass::EditorSelection ? passes->editorSelection
-                : IsEditorMeshPass(pass)            ? passes->hitProxy
-                : pass != MeshPass::BasePass        ? passes->depth
-                : gbuffer                           ? passes->gbuffer
-                                                    : passes->base;
+                : pass == MeshPass::Translucent            ? passes->translucent
+                : pass == MeshPass::TranslucencyVolumeMark ? passes->translucencyVolumeMark
+                : pass == MeshPass::Distortion             ? passes->distortion
+                : pass == MeshPass::Wireframe              ? passes->wireframe
+                : pass == MeshPass::EditorSelection        ? passes->editorSelection
+                : IsEditorMeshPass(pass)                   ? passes->hitProxy
+                : pass != MeshPass::BasePass               ? passes->depth
+                : gbuffer                                  ? passes->gbuffer
+                                                           : passes->base;
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
                 BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
@@ -6358,6 +6414,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     translucentBlend);
                 request.state.depthStencil =
                     withoutDepth ? graphics::DepthStencilState{} : DepthRead();
+            } else if (pass == MeshPass::TranslucencyVolumeMark) {
+                // voxel 표지(52.11절 TLV5b2 — UE 깊이 시험 없음·기본 블렌드): 버리는 색 대상 하나
+                // (쓰기 마스크 0), 깊이 없음, PS storage image 둘(쓰기 slot 0 inner·1 outer)이다.
+                request.state.colorTargetCount = 1;
+                request.state.colorFormats[0] = TranslucencyVolumeMarkTargetFormat;
+                request.state.blend[0].writeMask = graphics::ColorWriteMask::None;
+                request.state.depthStencil = graphics::DepthStencilState{};
             } else if (pass == MeshPass::SingleLayerWater) {
                 // 물(32.13절 RS9d3a): Forward+는 장면 색, Deferred는 장면 색 + GBuffer A·B·C(D
                 // 없음), 깊이 쓰기(UE depth prepass 없는 갈래 — DepthWrite).
@@ -6414,14 +6477,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             request.state.depthFormat = pass == MeshPass::ShadowMaterial ? RendererShadowAtlasFormat
                                         : pass == MeshPass::Distortion ||
                                                 pass == MeshPass::VoxelMaterial ||
+                                                pass == MeshPass::TranslucencyVolumeMark ||
                                                 (pass == MeshPass::Translucent && withoutDepth)
                                             ? graphics::PixelFormat::Unknown
                                             : sceneDepthFormat_;
-            request.state.sampleCount = pass == MeshPass::ShadowMaterial ||
-                                                pass == MeshPass::VoxelMaterial ||
-                                                IsEditorMeshPass(pass)
-                                            ? 1u
-                                            : viewSamples;
+            request.state.sampleCount =
+                pass == MeshPass::ShadowMaterial || pass == MeshPass::VoxelMaterial ||
+                        pass == MeshPass::TranslucencyVolumeMark || IsEditorMeshPass(pass)
+                    ? 1u
+                    : viewSamples;
             // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
             request.state.raster =
                 RasterFor(pass == MeshPass::VoxelMaterial ? graphics::CullMode::None : batch.cull);
@@ -6431,6 +6495,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             request.state.drawConstantBytes = sizeof(MeshDrawConstants);
             request.state.bindings = MeshPassBindingNames();
+            if (pass == MeshPass::TranslucencyVolumeMark) {
+                request.state.bindings.writableTextures[0] = TranslucencyVolumeMarkInnerName;
+                request.state.bindings.writableTextures[1] = TranslucencyVolumeMarkOuterName;
+            }
+
             auto pipeline = cache.FindOrCreate(request);
             auto indexBuffer = ImportBufferOnce(graph, imported, indexHandle, "MeshIndices");
             auto sections = graph.Arena().TryNewArray<RenderMeshSection>(1);
@@ -9446,6 +9515,157 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             heterogeneousVolumeShadows = volumeShadows.Value();
         }
 
+        // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — UE
+        // LumenTranslucencyReflectionsMarkUsedProbes의 볼륨 갈래, 볼륨 clear 뒤·조명 앞)다. 표지
+        // 텍스처 둘을 0으로 지우고, 반투명 묶음이 있으면 ¼ 축소 viewport에 깊이 시험 없이
+        // 그린다(PS가 furthest HZB 시험 뒤 trilinear 모서리 여덟 voxel에 255를 쓴다). 장치가 PS
+        // storage 쓰기를 못 하거나 Project 형식에 pixelStorage가 없으면(표지 셰이더 타입이 빠진
+        // 쿠킹) Warning 한 번과 함께 표지가 없다.
+        const auto addTranslucencyVolumeMark = [&]() noexcept -> Result<void> {
+            const bool formatMarks =
+                project_ != nullptr &&
+                (project_->Library().Facts().features & shader::ShaderFeaturePixelStorage) != 0;
+            if (!formatMarks || !TranslucencyVolumeMarkSupported(device)) {
+                if (!translucencyVolumeMarkUnsupportedReported_) {
+                    translucencyVolumeMarkUnsupportedReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Translucency lighting volume voxel marking needs pixel shader "
+                                 "storage writes; marking is off for this device");
+                }
+
+                return Result<void>::Success();
+            }
+
+            auto marks = AddTranslucencyVolumeMarkClearPass(graph, cache, *shaders_,
+                                                            translucencyVolumeSettings.dim);
+            if (!marks) {
+                return Result<void>::Failure(marks.Error());
+            }
+
+            for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+                output.translucencyVolumeMark[cascade] = marks.Value().marks[cascade];
+            }
+
+            const TranslucencyVolumeMarkRect rect =
+                TranslucencyVolumeMarkScaledRect(view.view.viewRectMin, view.view.renderSize,
+                                                 TranslucencyVolumeMarkDownsampleFactor);
+            if (view.translucentBatches.IsEmpty() || rect.size.x <= 0 || rect.size.y <= 0) {
+                return Result<void>::Success();
+            }
+
+            // 표지 View 블록(UE SetupViewRectUniformBufferParameters(축소 rect))과 표지 상수다.
+            auto markViewBlock = TranslucencyVolumeMarkConstantBlock(buffers, viewIndex, true);
+            auto markBlock = TranslucencyVolumeMarkConstantBlock(buffers, viewIndex, false);
+            if (!markViewBlock || !markBlock) {
+                return Result<void>::Failure(!markViewBlock ? markViewBlock.Error()
+                                                            : markBlock.Error());
+            }
+
+            ViewConstants markView;
+            MakeTranslucencyVolumeMarkViewConstants(view.constants, rect, markView);
+            TranslucencyVolumeMarkConstants markConstants;
+            FillTranslucencyVolumeMarkConstants(view.view.renderSize, finalHzb.size,
+                                                finalHzb.furthest.IsNull() ? 0u : finalHzb.mips,
+                                                translucencyVolumeSettings.dim, markConstants);
+            if (auto set = markViewBlock.Value()->SetStruct(markView); !set) {
+                return set;
+            }
+
+            if (auto set = markBlock.Value()->SetStruct(markConstants); !set) {
+                return set;
+            }
+
+            if (auto committed = markViewBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            if (auto committed = markBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            SharedConstantBindings markBindings = bindings;
+            if (!markBindings.Bind("View", markViewBlock.Value()) ||
+                !markBindings.Bind("TranslucencyVolumeMark", markBlock.Value())) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            // 표지 pass의 View 블록은 1표본이다(머티리얼 pass 표본 수 검사 — 31.10절 RS8c1).
+            GraphPassAccesses markAccesses(graph);
+            const uint32 sceneConstantSamples = viewConstantSamples;
+            viewConstantSamples = 1;
+            auto drawsOf = recordMaterialDraws(MeshPass::TranslucencyVolumeMark,
+                                               view.translucentBatches.View(), markAccesses);
+            viewConstantSamples = sceneConstantSamples;
+            MeshPassParameters* markParameters = graph.AllocateParameters<MeshPassParameters>();
+            auto markFailures = graph.Arena().TryNew<PassFailures>();
+            if (!drawsOf || markParameters == nullptr || !markFailures) {
+                return Result<void>::Failure(!drawsOf ? drawsOf.Error() : ErrorCode::OutOfMemory);
+            }
+
+            if (drawsOf.Value().IsEmpty()) {
+                return Result<void>::Success();
+            }
+
+            // HZB가 없는 view(capture face)는 시험 끔과 1 × 1 흰 자리다(셰이더는 값을 쓰지 않는다).
+            const GraphTexture markHzb = finalHzb.furthest.IsNull() ? aoWhite : finalHzb.furthest;
+            *markParameters = *parameters;
+            markParameters->translucencyVolumeMarkHzb.texture = markHzb;
+            graphics::TextureDesc targetDesc;
+            targetDesc.width = static_cast<uint32>(rect.min.x + rect.size.x);
+            targetDesc.height = static_cast<uint32>(rect.min.y + rect.size.y);
+            targetDesc.format = TranslucencyVolumeMarkTargetFormat;
+            targetDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto target = graph.CreateTexture(targetDesc, "TranslucencyVolumeMarkTarget");
+            if (!target) {
+                return Result<void>::Failure(target.Error());
+            }
+
+            GraphColorTarget markTarget;
+            markTarget.texture = target.Value();
+            markTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+            markAccesses.ColorTarget(markTarget)
+                .Texture(markHzb, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(parameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics);
+            MeshPassRecord markRecord = record;
+            for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+                markAccesses.TextureView(marks.Value().writes[cascade],
+                                         graphics::ResourceAccess::UavGraphics);
+                markRecord.writableTextures[cascade] = marks.Value().writes[cascade];
+            }
+
+            markRecord.writableTextureCount = TranslucencyLightingVolumeCascadeCount;
+            markRecord.bindings = markBindings;
+            markRecord.parameters = markParameters;
+            markRecord.draws = drawsOf.Value();
+            markRecord.viewport = graphics::Viewport{static_cast<float>(rect.min.x),
+                                                     static_cast<float>(rect.min.y),
+                                                     static_cast<float>(rect.size.x),
+                                                     static_cast<float>(rect.size.y),
+                                                     0.0f,
+                                                     1.0f};
+            markRecord.scissor = graphics::ScissorRect{
+                static_cast<uint32>(rect.min.x), static_cast<uint32>(rect.min.y),
+                static_cast<uint32>(rect.size.x), static_cast<uint32>(rect.size.y)};
+            markRecord.failures = markFailures.Value();
+            markRecord.passLabel = "translucency volume mark pass";
+            if (auto added = graph.AddPass(TranslucencyVolumeMarkPassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, markAccesses,
+                                           [markRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, markRecord);
+                                           });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            return Result<void>::Success();
+        };
+
         // 반투명 조명 볼륨(52.5절 TLV1 — UE FTranslucencyLightingVolumeTextures::Init, 불투명 조명
         // 앞)이다. Deferred 조명을 그리는 view(UE bRenderDeferredLighting)만 만들고 clear한다.
         // 볼륨이 없는 view의 출력은 null이다(소비 pass는 검정 1³ — TLV6).
@@ -9490,6 +9710,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     UpdateTranslucencyLightingVolumeHistory(translucencyVolumeBounds,
                                                             translucencyVolumeSettings.dim,
                                                             *translucencyVolumeHistory);
+                }
+
+                if (translucencyVolumeSettings.markVoxels) {
+                    if (auto marked = addTranslucencyVolumeMark(); !marked) {
+                        return marked;
+                    }
                 }
             }
         }

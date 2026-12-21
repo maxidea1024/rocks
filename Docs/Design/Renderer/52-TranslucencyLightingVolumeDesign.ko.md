@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575·576)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575·576·577·578)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -19,9 +19,9 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV3b | 스펙(개정 564)·코드(개정 566)·리뷰 반영(개정 567) | 스펙 `5adeca877`, 구현 `7f45c2701`·`1fc38592b`(셰이더 타입 상수 slot), 리뷰 반영 `41671c750`·`ee11da486`(시험 float 비교) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch552 통과 — 장면 IM 8 dispatch·그림자 있음) |
 | TLV4a | 스펙(개정 568)·코드(개정 569)·리뷰 반영(개정 570) | 스펙 `ca31d6066`, 구현 `7a30b617c`·`3c4bc8dd3`(clear dispatch 상수 타입 — batch553 빌드 실패), 리뷰 반영 `bce165041` | 형식 넷(빌드·단위 시험·self-test d3d12는 batch554 통과 — 리뷰 반영 전 tip, TLV4b batch가 다시 본다) |
 | TLV4b | 스펙(개정 568)·코드(개정 571)·리뷰 반영(개정 573) | 스펙 `ca31d6066`, 구현 `43ea2aef7`·`a6283b4dc`(없는 include — batch555)·`4b9641d0f`(산란 표지 이름 — batch556), 리뷰 반영(개정 573 — TLV5a 구현과 같은 commit) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch557 통과 — 리뷰 반영 전 tip; 리뷰 반영은 TLV5a batch가 본다) |
-| TLV5a | 스펙(개정 572)·코드(개정 574)·리뷰 반영(개정 575) | 스펙 `b0426e588`, 구현 `175563d47`(TLV4b 리뷰 반영 포함), 리뷰 반영(개정 575 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨 temporal 갈래·장면 TL·ambient cubemap 합성), 형식 넷 |
-| TLV5b1 | 스펙(개정 576)·코드(개정 577) | 스펙(개정 576), 구현(개정 577 — 이 행을 고친 commit) | 빌드·단위 시험·self-test 넷(`pixel storage`), 리뷰 |
-| TLV5b2 | 스펙(개정 576) | 스펙(개정 576) | 코드(표지 mesh pass — TLV5b1 뒤), 빌드·단위 시험·self-test(장면 TM), 리뷰, 형식 넷 |
+| TLV5a | 스펙(개정 572)·코드(개정 574)·리뷰 반영(개정 575) | 스펙 `b0426e588`, 구현 `175563d47`(TLV4b 리뷰 반영 포함), 리뷰 반영 `f4e1c5e18` | 형식 넷(빌드·단위 시험·self-test d3d12는 batch559 통과 — 장면 TL 프레임마다 716·716·720·720 표본 voxel, history 잃은 inner voxel 0·0·128·0, 프레임 1·4 reset) |
+| TLV5b1 | 스펙(개정 576)·코드(개정 577) | 스펙 `33fc74a1d`, 구현 `3654a9a07` | 빌드·단위 시험·self-test 넷(`pixel storage` — batch560 진행), 리뷰 |
+| TLV5b2 | 스펙(개정 576)·코드(개정 578) | 스펙 `33fc74a1d`, 구현(개정 578 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(장면 TM), 리뷰, 형식 넷 |
 | TLV5b3 | 스펙(개정 576) | 스펙(개정 576) | 코드(표지 소비 — TLV5b2 뒤), 빌드·단위 시험·self-test(`KnownMarks` 갈래·장면 TM 확장), 리뷰, 형식 넷 |
 | TLV6–TLV7 | 시작 전 | — | 52.3절 차례 |
 
@@ -272,6 +272,16 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - **자리.** UE는 조명 앞(`DeferredShadingRenderer.cpp:3049` 또는 `:3439` — HZB가 있은 뒤)에서 view마다 한 번 표지한다. Rocks도 view의 furthest HZB를 만든 뒤·반투명 조명 볼륨 광원 주입 앞에서 한다.
   - **API.** `TranslucencyVolumeMarkPass`(RendererGpu 안 그리기 전용 pass 함수 — 입력 view·HZB·표지 텍스처 둘·Translucent 묶음, 출력 없음), CPU 참조 `TranslucencyVolumeMarkPosition(const TranslucencyLightingVolumeSpace&, translated 위치, dim, out 표지 넷 — cascade별 모서리 목록)`.
   - **시험.** 단위: CVar 기본·대입, CPU 표지(위치 하나 → inner 8 voxel, 경계 밖 모서리 버림, lerp 계수 0·1·중간에서 cascade 선택). 렌더러 수준 장면 TM(MaterialSceneSelfTest): Deferred view 64 × 64, 표지 켬, 카메라를 향한 반투명 사각형 하나(가장자리가 축소 픽셀 중심 사이 가운데 — 덮개가 모호하지 않게)와 그 일부를 가리는 불투명 상자 → 표지 텍스처 readback = CPU 참조(축소 픽셀 중심마다 평면 위 위치를 CPU로 구해 표지; `coord − 0.5`가 정수에서 10⁻³ 안인 모서리와 가림 경계 HZB mip 1 texel에 닿는 픽셀은 "아무 값" 집합) — 정확(정수). 표지 끔 view는 pass 없음, `pixelStores` 거짓 장치는 Warning 한 번·pass 없음.
+  - **구현 결정(개정 578).**
+    - **CVar·설정.** `render.translucency_lighting_volume.mark_voxels`(Range 0–1, 기본 0) → `TranslucencyLightingVolumeSettings::markVoxels`.
+    - **pass·셰이더 타입.** `MeshPass::TranslucencyVolumeMark` = 15(`MeshPassCount` 16). 머티리얼 셰이더 타입 `TranslucencyVolumeMarkVertex`·`TranslucencyVolumeMarkPixel`(원본 `/Engine/Private/Lighting/TranslucencyVolumeMark.rsf`)은 `MaterialPassShouldCompile<&TranslucentPassNeeded>`·Deferred만·요구 기능 `ShaderFeaturePixelStorage`, 배치 View·Scene·MeshPass·MeshDraw·`TranslucencyLightingVolumeConstants`·`TranslucencyVolumeMarkConstants`. 형식 거르기는 `ShaderTypeAvailableInFormat`이 한다(`pixelStorage` 형식은 다시 쿠킹해야 타입이 생긴다). 머티리얼은 두 항목이 다 있고 `EntryFeaturesSupported`일 때만 표지 pass를 연다(bundle 필수 아님 — 없으면 표지가 없다).
+    - **쓰기 텍스처.** 구성원 밖 storage image 둘(`TranslucencyVolumeMarkInnerName`·`TranslucencyVolumeMarkOuterName`)을 쓰기 텍스처 slot 0·1에 묶는다. mesh pass 기록이 쓰기 텍스처 둘까지 받아 `SetParameters`·머티리얼 묶기 뒤에 묶는다.
+    - **상수 slot `TranslucencyVolumeMark`(PerFrame — 렌더러 shared slot 14개).** `translucencyVolumeMarkHzbUvFactorAndSize` = (renderSize ÷ (2 × HZB mip 0 크기) xy, 시험 mip 크기 zw), `translucencyVolumeMarkParameters`(uint4) = (시험 켬, mip, Dim, 0). HZB는 MeshPass 매개변수 `translucencyVolumeMarkHzb`(`Texture2D<float>`, `Load`)다. HZB가 없는 view(capture face)는 `aoWhite` 1 × 1을 묶고 시험을 끈다.
+    - **셰이더 순서.** `MeshPassClipMask` → HZB 시험(축소 픽셀 (SvPosition.xy − 축소 rect min) × 1 ÷ 축소 크기 × 배율 × mip 크기의 바닥을 [0, mip 크기 − 1]로 자른 `Load`, `ConvertFromDeviceZ`; `ScreenPosition.w ≥` 그 깊이면 끝) → `ComputeTranslucencyVolumeUvs` → cascade 표지(FXC용 명시 `int` 변환).
+    - **축소 rect·mip.** UE `GetScaledRect`: min = trunc(min ÷ 4), max = max(trunc(max ÷ 4), 1) — 크기가 0일 수 있고 그러면 그리지 않는다. viewport·View 블록은 축소 정수 rect다(UE는 축소 안 한 float viewport — 같은 픽셀 중심의 작은 이름 있는 차이). 시험 mip = max(⌊log₂ 4⌋ − 1, 0)을 HZB mip 수 − 1로 자른다. 표지 View 상수 = 장면 사본에 renderSize·그 역수·viewRectMin을 축소 rect로, MSAA 표본 1(`invBufferSize`는 그대로 — UE와 같다).
+    - **자리·조건.** TLV clear 아닌 갈래 안 history 갱신 뒤, `markVoxels`일 때. Project 형식에 `pixelStorage`가 없거나 장치가 못 쓰면(`pixelStores` ∧ R32Uint StorageWrite) Warning 한 번(위 문구)과 표지 없음. 아니면 표지 둘을 compute clear(`ClearWritableTexture` Uint 0, pass `Renderer.TranslucencyVolumeMarkClear`)하고 `RendererSceneOutput::translucencyVolumeMark[]`에 둔다 — 그리기가 없어도 만든다(UE는 pass가 있으면 텍스처를 만든다; TLV5b3가 읽는다). 반투명 묶음이 있고 축소 크기 > 0이면 Raster pass `Renderer.TranslucencyVolumeMark`(View 상수 표본 수를 잠시 1로)를 더한다. 깊이 대상 없음·표본 1, 버리는 색 대상 R8Unorm 쓰기 mask 0.
+    - **장면 TM(구현).** 64 × 64 Deferred, Dim 32·inner 300·outer 1200 cm, 표지 켬 한 프레임: 보이는 반투명 plane A(1 m, 축소 viewport 4 × 4 픽셀 남짓), 불투명 cube C, C 뒤에 숨은 반투명 plane B(C 화면 덮개 안 HZB mip 1 texel 하나 이상 안쪽). 판정: 표지 값 0·255만, GPU 표지 ⊆ 가능 집합(A 표면 촘촘한 점(가장자리 4 % 여유)의 CPU 표지 합집합), 확정 집합(축소 픽셀 중심 광선이 A 안쪽 UV 5 % 여유에 맞는 점의 모서리 중 바닥 좌표·lerp가 경계에서 먼 것) ⊆ GPU 표지, B만의 voxel(가능 집합 밖 — 하나 이상)은 모두 0(HZB 시험). pass 순서: 표지 clear → 표지 pass → `Renderer.Translucent`. 스펙의 "정확(정수) 대조"를 가능·확정 두 집합으로 바꾼다(래스터 덮개·float 경계 모호를 집합 차로 둔다 — 확정 집합이 정확 대조의 몸통이다). 표지 끔·`pixelStores` 거짓 경로는 단위 시험(CVar)·건너뜀 출력으로 본다.
+    - **단위 시험.** CVar 기본·대입·"2" 거부, 렌더러 slot 수 14, `Renderer_TranslucencyLightingVolumeMark`(축소 rect·mip·상수·View 사본·위치 표지 — 경계 밖 모서리 버림, lerp 0·1·중간).
 - **TLV5b3 — 표지 소비(UE `GatherTranslucencyVolumeMarkedVoxels`·필터·batch 주입).**
   - **조건.** 표지 텍스처가 있는 view·cascade ∧ `DirectLighting`(UE `:2896`).
   - **dilate(blur 켬일 때 — UE `bSpatialFilter`).** cascade마다 새 R32Uint 텍스처 clear 0 → CS(4³ 그룹)가 표지된 voxel마다 자기와 대각 여덟((±1, ±1, ±1))에 255(범위 안만) → 이후 표지 텍스처 = dilate 결과(UE `DilateMarkedVoxelsCS` 그대로).
@@ -287,6 +297,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 578 | 2026-12-22 | TLV5b2 구현 결정(52.11절 TLV5b2 끝): CVar·pass 번호·셰이더 타입(형식 거르기·머티리얼 선택적 열기), 쓰기 텍스처 slot 0·1, 상수 slot `TranslucencyVolumeMark`·HZB 매개변수(HZB 없는 view 시험 끔), 셰이더 순서, 축소 rect(크기 0 가능)·mip·View 사본, 자리·Warning 조건(형식·장치)·그리기 없어도 clear, 장면 TM 판정을 가능·확정 집합으로, 단위 시험. TLV5a batch559 d3d12 통과(52.0). |
 | 577 | 2026-12-22 | TLV5b1 구현(52.11절): `VULKAN_ANDROID`는 placeholder라 형식 기능 목록에서 뺌, D3D11 OM UAV 묶기·풀기 자리, Vulkan 그리기는 `UavGraphics` 상태가 아니면 무시, OpenGL ES 그리기 뒤 barrier, 장치 셰이더 집합 런타임 확인, 렌더 그래프 손 선언 규칙(Raster 텍스처 `UavGraphics`만), GPU self-test 모양(R8Unorm 대상·묶기 전 그리기 무시·렌더러 self-test에서도 돈다). |
 | 576 | 2026-12-21 | TLV5b 구현 규칙(52.11절): TLV5b1·b2·b3 나눔, PS storage image 기반(형식 기능 `pixelStorage` — 런타임 확인, 워커 예외·backend 위치·Graphics 쓰기 텍스처 slot·패스 안 무순서 규칙·렌더 그래프 Raster `UavGraphics` — ShaderSystem 개정 88·RenderBase 개정 93), 표지 mesh pass(CVar·R32Uint 표지 — 이름 있는 차이·그리기 전용 pass·버리는 색 대상·1/4 축소·HZB 시험·Warning), 표지 소비(dilate·gather·감은 indirect 인자·batch indirect 갈래·필터 표지 갈래·표지 history), 시험. |
 | 575 | 2026-12-21 | TLV5a 리뷰 반영(52.10절 리뷰 반영): self-test outer 직전 voxel 크기 다름·음수 −0.5 자르기 GPU 경로, 장면 TL history 잃은 voxel 정확한 수(inner만)·blur 켬(export가 blur 앞), 직전 voxel 0 이하 history 없음(CPU·셰이더), 두 플래그 끔 렌더러 수준 시험은 이름 있는 한계, GF 표 byte 감김, F90 배율 하나, 매크로 guard. TLV4b batch557 self-test d3d12 통과(52.0). |

@@ -195,4 +195,30 @@ AddTranslucencyLightingVolumeFilterPasses(RenderGraph& graph, PipelineCache& cac
                                           const TranslucencyLightingVolumeTextures& volume,
                                           int32 dim) noexcept;
 
+// --- voxel 표지(52.11절 TLV5b2 — UE LumenTranslucencyReflectionsMarkUsedProbes의 볼륨 갈래) ---
+
+// 표지 텍스처 형식(UE PF_R8_UINT — PS storage image 형식 r32ui가 모든 형식의 core라 R32Uint, 이름
+// 있는 차이)과 표지 pass 색 대상 형식(쓰기 마스크 0 — UE는 대상 없는 pass, Rocks raster pass는 대상
+// 하나를 요구한다)이다.
+inline constexpr graphics::PixelFormat TranslucencyVolumeMarkFormat =
+    graphics::PixelFormat::R32Uint;
+inline constexpr graphics::PixelFormat TranslucencyVolumeMarkTargetFormat =
+    graphics::PixelFormat::R8Unorm;
+
+// cascade마다 표지 텍스처(Dim³ — inner 0·outer 1)와 그 쓰기 view다.
+struct TranslucencyVolumeMarkTextures {
+    GraphTexture marks[TranslucencyLightingVolumeCascadeCount];
+    GraphTextureView writes[TranslucencyLightingVolumeCascadeCount];
+};
+
+// 장치가 표지를 그릴 수 있는가다(PS storage 쓰기 — DeviceCaps pixelStores, 표지 형식 storage 쓰기).
+ROCKS_RENDERER_API bool TranslucencyVolumeMarkSupported(graphics::Device& device) noexcept;
+
+// 표지 텍스처 둘(Dim³, Storage)을 만들고 0으로 지우는 compute pass를 넣는다(UE AddClearUAVPass 0 —
+// engineShaders의 ClearWritableCompute). 오류: Dim 범위 밖 InvalidArgument, 그래프 오류(clear
+// 실패는 pass 안에서 Log Error 한 번).
+ROCKS_RENDERER_API Result<TranslucencyVolumeMarkTextures>
+AddTranslucencyVolumeMarkClearPass(RenderGraph& graph, PipelineCache& cache,
+                                   ShaderSet& engineShaders, int32 dim) noexcept;
+
 } // namespace rocks::render

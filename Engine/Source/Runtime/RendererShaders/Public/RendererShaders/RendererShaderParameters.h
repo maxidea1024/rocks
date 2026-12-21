@@ -461,6 +461,18 @@ struct alignas(16) TranslucencyLightingVolumeConstants {
     shader::ShaderFloat4 translucencyLightingVolumeParameters;
 };
 
+// 반투명 조명 볼륨 voxel 표지 상수 slot `TranslucencyVolumeMark`다(Renderer 52.11절 TLV5b2 —
+// view마다 블록 하나, 수명 PerFrame, UE FLumenTranslucencyRadianceCacheMarkPassUniformParameters의
+// HZB·볼륨 몫). Renderer/TranslucencyLightingVolume.h FillTranslucencyVolumeMarkConstants가 채우고
+// 표지 pass /Engine/Private/Lighting/TranslucencyVolumeMark.rsf가 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeMark")
+struct alignas(16) TranslucencyVolumeMarkConstants {
+    // (viewport UV → HZB UV 배율 x·y — UE ViewportUVToHZBBufferUV, 시험 HZB mip 크기 x·y)다.
+    shader::ShaderFloat4 translucencyVolumeMarkHzbUvFactorAndSize;
+    // (HZB 시험 켬 0·1 — UE UseHZBTest, HZB mip — UE HZBMipLevel, 볼륨 Dim, 0)이다.
+    shader::ShaderUint4 translucencyVolumeMarkParameters;
+};
+
 // 반투명 조명 볼륨 공유 자원 구조체다(Renderer 52.5절 TLV1 — 상수 없음, UE
 // FTranslucencyLightingVolumeParameters). cascade마다 ambient(SH L0 rgb, a = 방향 광원 기여)·
 // directional(SH L1 단색 벡터) RGBA16Float 3D이고 bilinear clamp로 읽는다. 볼륨이 없는 view는 검정
@@ -892,6 +904,10 @@ struct alignas(16) MeshPassParameters {
     // 투과율, 짝 샘플러 bilinear clamp)다. 반투명 pass만 묶고 Fog 상수
     // heterogeneousVolumeOnTranslucent.y가 0이면 읽지 않는다(그리지 않은 view는 1×1 검정).
     GraphTextureParameter<shader::ShaderTexture2D<>> heterogeneousVolumeOnTranslucentRadiance;
+    // 반투명 조명 볼륨 voxel 표지의 furthest HZB(Renderer 52.11절 TLV5b2 — 그 view의 최종 HZB, 정수
+    // Load로 point clamp 표본, UE FurthestHZBTexture)다. 표지 pass만 묶는다(HZB가 없는 capture face
+    // view는 HZB 시험 끔과 1 × 1 자리).
+    GraphTextureParameter<shader::ShaderTexture2D<float>> translucencyVolumeMarkHzb;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE

@@ -313,6 +313,9 @@ struct RendererSceneOutput {
     // slot TranslucencyLightingVolume 값(모든 view — 시험·진단)이다.
     TranslucencyLightingVolumeTextures translucencyLightingVolume{};
     TranslucencyLightingVolumeConstants translucencyLightingVolumeConstants{};
+    // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 표지를 그린 Deferred view만, 아니면 null —
+    // cascade마다 Dim³ R32Uint, 0 또는 255)다.
+    GraphTexture translucencyVolumeMark[TranslucencyLightingVolumeCascadeCount];
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -1197,6 +1200,8 @@ private:
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
               cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
+              translucencyVolumeMarkViewConstants(allocator),
+              translucencyVolumeMarkConstants(allocator),
               translucencyLightingVolumeViews(allocator),
               latestTranslucencyLightingVolume(allocator),
               previousTranslucencyLightingVolume(allocator), latestHzb(allocator),
@@ -1249,6 +1254,10 @@ private:
         Array<UniquePtr<ConstantBlock>> cloudSkyAoSamplingConstants;
         // view 순번마다 TranslucencyLightingVolume 상수 블록이다(52.5절 TLV1 — 모든 view가 채운다).
         Array<UniquePtr<ConstantBlock>> translucencyLightingVolumeConstants;
+        // view 순번마다 voxel 표지 pass의 View(축소 rect 사본)·TranslucencyVolumeMark 상수 블록이다
+        // (52.11절 TLV5b2 — 표지를 그리는 view만 채운다).
+        Array<UniquePtr<ConstantBlock>> translucencyVolumeMarkViewConstants;
+        Array<UniquePtr<ConstantBlock>> translucencyVolumeMarkConstants;
         // view마다 반투명 조명 볼륨 history 경계다(52.5절 TLV1 — 이번 프레임에 없는 view는 놓는다).
         Array<TranslucencyLightingVolumeViewEntry> translucencyLightingVolumeViews;
         // 마지막 AddScenePasses가 export한 반투명 조명 볼륨 history와 이어 쓸 직전 것이다(52.10절
@@ -1696,9 +1705,10 @@ private:
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
               wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
-              voxel(allocator), translucent(allocator), distortion(allocator), water(allocator),
-              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
-              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
+              voxel(allocator), translucent(allocator), translucencyVolumeMark(allocator),
+              distortion(allocator), water(allocator), waterGBuffer(allocator),
+              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
+              decalAmbientOcclusion(allocator), lightFunction(allocator),
               volumetricFogVoxelize(allocator), volumetricCloud(allocator),
               volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
               volumetricCloudComputeLocalLights(allocator),
@@ -1742,6 +1752,10 @@ private:
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
+        // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 투명 블렌드 머티리얼, Deferred 경로, 묶음
+        // 필수 pass 아님, 쿠킹 형식·장치에 pixelStorage가 있을 때만)다.
+        MaterialPassShaders translucencyVolumeMark;
+        bool hasTranslucencyVolumeMark = false;
         // 굴절 누적 pass(28.4절 — 굴절 머티리얼)다.
         MaterialPassShaders distortion;
         bool hasDistortion = false;
@@ -2122,6 +2136,9 @@ private:
                                                            usize index) noexcept;
     Result<ConstantBlock*> TranslucencyLightingVolumeConstantBlock(SceneBuffers& scene,
                                                                    usize index) noexcept;
+    // voxel 표지 pass의 View 블록(view 참)·TranslucencyVolumeMark 블록이다(52.11절 TLV5b2).
+    Result<ConstantBlock*> TranslucencyVolumeMarkConstantBlock(SceneBuffers& scene, usize index,
+                                                               bool view) noexcept;
     // view의 반투명 조명 볼륨 history 칸이다(없으면 0으로 더한다 — UE view state, 실패면 null).
     TranslucencyLightingVolumeHistory* TranslucencyLightingVolumeHistoryOf(SceneBuffers& scene,
                                                                            ViewId view) noexcept;
@@ -2505,6 +2522,8 @@ private:
     TranslucencyLightingVolumeShaders translucencyLightingVolume_;
     bool translucencyLightingVolumeMissingReported_ = false;
     bool translucencyLightingVolumeUnsupportedReported_ = false;
+    // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.
+    bool translucencyVolumeMarkUnsupportedReported_ = false;
     // 볼륨 구름 엔진 PS 둘(44.5b절 VC2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)과
     // MSAA view에서 그리지 않음을 알렸는가(한 번)다.
     VolumetricCloudShaders volumetricCloud_;

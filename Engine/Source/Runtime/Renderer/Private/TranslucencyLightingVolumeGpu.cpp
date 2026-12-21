@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
+#include <RenderBase/ClearResources.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderGraph/GraphParameterCollector.h>
 #include <RenderGraph/GraphPassAccesses.h>
@@ -31,6 +32,7 @@ TraceScopeName TranslucencyLightingVolumeAmbientCubemapPassName(
     "Renderer.TranslucencyLightingVolumeAmbientCubemap");
 TraceScopeName
     TranslucencyLightingVolumeTemporalPassName("Renderer.TranslucencyLightingVolumeTemporal");
+TraceScopeName TranslucencyVolumeMarkClearPassName("Renderer.TranslucencyVolumeMarkClear");
 
 // clear CS의 이름 표다(쓰기 텍스처 slot 0–3 — 원문 선언).
 graphics::PipelineBindingNames TranslucencyLightingVolumeClearBindingNames() noexcept {
@@ -850,6 +852,95 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeAmbientC
     }
 
     return ResultType::Success(injected);
+}
+
+bool TranslucencyVolumeMarkSupported(graphics::Device& device) noexcept {
+    return device.Caps().features.pixelStores &&
+           graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(TranslucencyVolumeMarkFormat),
+                                        graphics::PixelFormatCaps::StorageWrite);
+}
+
+namespace {
+
+// 표지 clear pass 람다가 값으로 잡는 기록이다(그래프 arena).
+struct TranslucencyVolumeMarkClear {
+    GraphTextureView writes[TranslucencyLightingVolumeCascadeCount];
+    uint32 dim = 0;
+    uint32 failures = 0;
+};
+
+} // namespace
+
+Result<TranslucencyVolumeMarkTextures> AddTranslucencyVolumeMarkClearPass(RenderGraph& graph,
+                                                                          PipelineCache& cache,
+                                                                          ShaderSet& engineShaders,
+                                                                          int32 dim) noexcept {
+    using ResultType = Result<TranslucencyVolumeMarkTextures>;
+    if (dim < TranslucencyLightingVolumeMinDim || dim > TranslucencyLightingVolumeMaxDim) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto clear = graph.Arena().TryNew<TranslucencyVolumeMarkClear>();
+    if (!clear) {
+        return ResultType::Failure(clear.Error());
+    }
+
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture3D;
+    desc.width = static_cast<uint32>(dim);
+    desc.height = static_cast<uint32>(dim);
+    desc.depth = static_cast<uint32>(dim);
+    desc.format = TranslucencyVolumeMarkFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    const char* const names[TranslucencyLightingVolumeCascadeCount] = {
+        "TranslucencyLightVolume.InnerMarkTexture", "TranslucencyLightVolume.OuterMarkTexture"};
+    TranslucencyVolumeMarkTextures textures;
+    GraphPassAccesses accesses(graph);
+    for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        auto mark = graph.CreateTexture(desc, names[cascade]);
+        if (!mark) {
+            return ResultType::Failure(mark.Error());
+        }
+
+        auto write = TranslucencyLightingVolumeWriteView(graph, mark.Value());
+        if (!write) {
+            return ResultType::Failure(write.Error());
+        }
+
+        textures.marks[cascade] = mark.Value();
+        textures.writes[cascade] = write.Value();
+        clear.Value()->writes[cascade] = write.Value();
+        accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    }
+
+    clear.Value()->dim = static_cast<uint32>(dim);
+    ShaderSet* set = &engineShaders;
+    PipelineCache* pipelines = &cache;
+    TranslucencyVolumeMarkClear* record = clear.Value();
+    auto added = graph.AddPass(
+        TranslucencyVolumeMarkClearPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [set, pipelines, record](GraphPassContext& pass) noexcept {
+            WritableTextureRegion region;
+            region.width = record->dim;
+            region.height = record->dim;
+            region.depth = record->dim;
+            for (uint32 cascade = 0; cascade < TranslucencyLightingVolumeCascadeCount; ++cascade) {
+                auto cleared = ClearWritableTexture(pass.Device(), pass.Commands(), *set,
+                                                    *pipelines, pass.View(record->writes[cascade]),
+                                                    ClearValue::Uint(0, 0, 0, 0), region);
+                if (!cleared && platform::AtomicFetchAdd(&record->failures, 1u) == 0) {
+                    Log::Error(LogRenderer,
+                               "Renderer translucency lighting volume mark textures could not be "
+                               "cleared ({Error}); this frame's voxel marks are undefined",
+                               ErrorCodeName(cleared.Error()));
+                }
+            }
+        });
+    if (!added) {
+        return ResultType::Failure(added.Error());
+    }
+
+    return ResultType::Success(textures);
 }
 
 } // namespace rocks::render

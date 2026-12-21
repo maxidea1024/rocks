@@ -842,6 +842,7 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(volume.batch && volume.accurateRectLights && volume.injectDirectionalLightCsm);
         CHECK(volume.blur);
         CHECK(!volume.temporal && volume.historyWeight == 0.9f);
+        CHECK(!volume.markVoxels);
     }
 
     {
@@ -863,7 +864,8 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
             {"render.translucency_lighting_volume.inject_directional_light_csm", "0"},
             {"render.translucency_lighting_volume.blur", "0"},
             {"render.translucency_lighting_volume.temporal", "1"},
-            {"render.translucency_lighting_volume.temporal.history_weight", "0.5"}};
+            {"render.translucency_lighting_volume.temporal.history_weight", "0.5"},
+            {"render.translucency_lighting_volume.mark_voxels", "1"}};
         for (const auto& assignment : assignments) {
             REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                           assignment[1]));
@@ -881,6 +883,7 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(!volume.batch && !volume.accurateRectLights && !volume.injectDirectionalLightCsm);
         CHECK(!volume.blur);
         CHECK(volume.temporal && volume.historyWeight == 0.5f);
+        CHECK(volume.markVoxels);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -909,6 +912,8 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
                                  "render.translucency_lighting_volume.temporal.history_weight",
                                  "1.5"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.mark_voxels", "2"));
 }
 
 } // namespace renderer_settings_tests_file

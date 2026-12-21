@@ -481,6 +481,17 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeAmbientCubemapComputeType,
 // 파라미터 View·AmbientCubemapComposite·root 상수 AmbientCubemapCompositeRoot, 퍼뮤테이션은
 // Deferred 조명과 같은 CLEAR_COAT_BOTTOM_NORMAL·IRIS_NORMAL).
 ROCKS_SHADER_TYPE_NAME(AmbientCubemapCompositePixelType, "AmbientCubemapCompositePixel");
+// 반투명 조명 볼륨 voxel 표지 머티리얼 타입 VS·PS다(Renderer 52.11절 TLV5b2, 원문
+// /Engine/Private/Lighting/TranslucencyVolumeMark.rsf — UE
+// FLumenTranslucencyRadianceCacheMarkVS·PS의 볼륨 갈래): 투명 블렌드 Surface 머티리얼, Deferred
+// 경로만, 요구 기능 pixelStorage(PS storage image — 형식에 없으면 쿠킹이 빼고 장치에 없으면
+// Unsupported), 묶음 필수 pass 아님. 파라미터는 메시 pass 넷 +
+// TranslucencyLightingVolume·TranslucencyVolumeMark 상수이고, PS가 멤버가 아닌 storage image
+// 둘(아래 이름 — 쓰기 텍스처 slot 0 inner·1 outer, R32Uint 3D)에 쓴다.
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkVertexType, "TranslucencyVolumeMarkVertex");
+ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkPixelType, "TranslucencyVolumeMarkPixel");
+inline constexpr char TranslucencyVolumeMarkInnerName[] = "TranslucencyVolumeMarkInner";
+inline constexpr char TranslucencyVolumeMarkOuterName[] = "TranslucencyVolumeMarkOuter";
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
 inline constexpr char SparseVolumeUploadOccupancyName[] = "sparseVolumeUploadOccupancy";
 inline constexpr char SparseVolumeUploadVoxelStartsName[] = "sparseVolumeUploadVoxelStarts";

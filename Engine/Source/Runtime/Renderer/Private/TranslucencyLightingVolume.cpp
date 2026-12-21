@@ -1122,4 +1122,98 @@ double TranslucencyVolumeBorderLerpFactor(const IntVec3& coord, double invDim) n
     return TranslucencyVolumeBorderLerp(coord, invDim);
 }
 
+TranslucencyVolumeMarkRect TranslucencyVolumeMarkScaledRect(const IntVec2& viewRectMin,
+                                                            const IntVec2& renderSize,
+                                                            uint32 downsampleFactor) noexcept {
+    // UE GetScaledRect: int *= float(0 쪽 자르기), max는 GetScaledExtent의 1 이상이다.
+    const int32 factor = static_cast<int32>(math::Max(downsampleFactor, 1u));
+    const IntVec2 min(viewRectMin.x / factor, viewRectMin.y / factor);
+    const IntVec2 max(math::Max((viewRectMin.x + renderSize.x) / factor, 1),
+                      math::Max((viewRectMin.y + renderSize.y) / factor, 1));
+    TranslucencyVolumeMarkRect rect;
+    rect.min = min;
+    rect.size = IntVec2(math::Max(max.x - min.x, 0), math::Max(max.y - min.y, 0));
+    return rect;
+}
+
+uint32 TranslucencyVolumeMarkHzbMip(uint32 downsampleFactor, uint32 hzbMipCount) noexcept {
+    uint32 log2 = 0;
+    for (uint32 value = math::Max(downsampleFactor, 1u); value > 1u; value >>= 1u) {
+        ++log2;
+    }
+
+    const uint32 mip = log2 > 0 ? log2 - 1 : 0;
+    return hzbMipCount == 0 ? 0 : math::Min(mip, hzbMipCount - 1);
+}
+
+void FillTranslucencyVolumeMarkConstants(const IntVec2& renderSize, const IntVec2& hzbSize,
+                                         uint32 hzbMipCount, int32 dim,
+                                         TranslucencyVolumeMarkConstants& out) noexcept {
+    out = TranslucencyVolumeMarkConstants{};
+    const bool useHzb =
+        TranslucencyVolumeMarkHzbTest && hzbMipCount > 0 && hzbSize.x > 0 && hzbSize.y > 0;
+    const uint32 mip =
+        useHzb ? TranslucencyVolumeMarkHzbMip(TranslucencyVolumeMarkDownsampleFactor, hzbMipCount)
+               : 0;
+    if (useHzb) {
+        out.translucencyVolumeMarkHzbUvFactorAndSize = {
+            static_cast<float>(renderSize.x) / (2.0f * static_cast<float>(hzbSize.x)),
+            static_cast<float>(renderSize.y) / (2.0f * static_cast<float>(hzbSize.y)),
+            static_cast<float>(math::Max(hzbSize.x >> mip, 1)),
+            static_cast<float>(math::Max(hzbSize.y >> mip, 1))};
+    } else {
+        out.translucencyVolumeMarkHzbUvFactorAndSize = {1.0f, 1.0f, 1.0f, 1.0f};
+    }
+
+    out.translucencyVolumeMarkParameters = {useHzb ? 1u : 0u, mip,
+                                            static_cast<uint32>(math::Max(dim, 0)), 0u};
+}
+
+void MakeTranslucencyVolumeMarkViewConstants(const ViewConstants& scene,
+                                             const TranslucencyVolumeMarkRect& rect,
+                                             ViewConstants& out) noexcept {
+    out = scene;
+    const float width = static_cast<float>(math::Max(rect.size.x, 1));
+    const float height = static_cast<float>(math::Max(rect.size.y, 1));
+    out.renderSize = {width, height};
+    out.invRenderSize = {1.0f / width, 1.0f / height};
+    out.viewRectMin = {static_cast<float>(rect.min.x), static_cast<float>(rect.min.y)};
+    out.msaaSampleCount = 1;
+}
+
+void TranslucencyVolumeMarkPosition(const TranslucencyLightingVolumeConstants& space,
+                                    const Vec3d& translatedPosition, int32 dim,
+                                    TranslucencyVolumeMarkVoxels& out) noexcept {
+    out = TranslucencyVolumeMarkVoxels{};
+    if (dim <= 0) {
+        return;
+    }
+
+    const TranslucencyVolumeUvs uvs =
+        ComputeTranslucencyVolumeUvs(space, translatedPosition, Vec3d(0.0, 0.0, 0.0));
+    const double invDim = static_cast<double>(space.translucencyLightingVolumeMinInner.w);
+    const auto mark = [&](const Vec3d& uv, uint32 cascade) noexcept {
+        const IntVec3 bottom(
+            static_cast<int32>(platform::PlatformMath::Floor(uv.x / invDim - 0.5)),
+            static_cast<int32>(platform::PlatformMath::Floor(uv.y / invDim - 0.5)),
+            static_cast<int32>(platform::PlatformMath::Floor(uv.z / invDim - 0.5)));
+        for (uint32 corner = 0; corner < TranslucencyVolumeMarkCorners; ++corner) {
+            const IntVec3 coord(bottom.x + static_cast<int32>(corner & 1u),
+                                bottom.y + static_cast<int32>((corner >> 1u) & 1u),
+                                bottom.z + static_cast<int32>((corner >> 2u) & 1u));
+            if (coord.x >= 0 && coord.y >= 0 && coord.z >= 0 && coord.x < dim && coord.y < dim &&
+                coord.z < dim) {
+                out.corners[cascade][out.counts[cascade]++] = coord;
+            }
+        }
+    };
+    if (uvs.lerpFactor > 0.0) {
+        mark(uvs.inner, 0);
+    }
+
+    if (uvs.lerpFactor < 1.0) {
+        mark(uvs.outer, 1);
+    }
+}
+
 } // namespace rocks::render

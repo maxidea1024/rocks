@@ -1404,3 +1404,93 @@ TEST(Renderer_TranslucencyLightingVolumeShadowFactors) {
                          1e-9 * outerPlain));
     }
 }
+
+// TLV5b2 표지(52.11절): 축소 rect(UE GetScaledRect — min 자르기, max 자르기의 1 이상), HZB 시험
+// mip(max(⌊log₂ 4⌋ − 1, 0) = 1, mip 수로 자름), 상수(UV 배율 = renderSize ÷ 2·HZB, HZB 없으면 시험
+// 끔), 표지 View(축소 rect·1표본, 버퍼 크기 그대로), 위치 표지(trilinear 모서리 여덟 중 볼륨 안,
+// lerp > 0 inner·< 1 outer).
+TEST(Renderer_TranslucencyLightingVolumeMark) {
+    const render::TranslucencyVolumeMarkRect scaled =
+        render::TranslucencyVolumeMarkScaledRect(IntVec2(5, 7), IntVec2(100, 60), 4);
+    CHECK(scaled.min.x == 1 && scaled.min.y == 1 && scaled.size.x == 25 && scaled.size.y == 15);
+    const render::TranslucencyVolumeMarkRect tiny =
+        render::TranslucencyVolumeMarkScaledRect(IntVec2(0, 0), IntVec2(2, 2), 4);
+    CHECK(tiny.min.x == 0 && tiny.size.x == 1 && tiny.size.y == 1);
+    const render::TranslucencyVolumeMarkRect empty =
+        render::TranslucencyVolumeMarkScaledRect(IntVec2(4, 4), IntVec2(1, 1), 4);
+    CHECK(empty.min.x == 1 && empty.size.x == 0 && empty.size.y == 0);
+
+    CHECK(render::TranslucencyVolumeMarkHzbMip(4, 8) == 1);
+    CHECK(render::TranslucencyVolumeMarkHzbMip(8, 8) == 2);
+    CHECK(render::TranslucencyVolumeMarkHzbMip(1, 8) == 0);
+    CHECK(render::TranslucencyVolumeMarkHzbMip(4, 1) == 0);
+    CHECK(render::TranslucencyVolumeMarkHzbMip(4, 0) == 0);
+
+    render::TranslucencyVolumeMarkConstants constants;
+    render::FillTranslucencyVolumeMarkConstants(IntVec2(100, 60), IntVec2(64, 32), 7, 64,
+                                                constants);
+    CHECK(constants.translucencyVolumeMarkHzbUvFactorAndSize.x == 100.0f / 128.0f &&
+          constants.translucencyVolumeMarkHzbUvFactorAndSize.y == 60.0f / 64.0f);
+    CHECK(constants.translucencyVolumeMarkHzbUvFactorAndSize.z == 32.0f &&
+          constants.translucencyVolumeMarkHzbUvFactorAndSize.w == 16.0f);
+    CHECK(constants.translucencyVolumeMarkParameters.x == 1u &&
+          constants.translucencyVolumeMarkParameters.y == 1u &&
+          constants.translucencyVolumeMarkParameters.z == 64u);
+    render::FillTranslucencyVolumeMarkConstants(IntVec2(100, 60), IntVec2(0, 0), 0, 32, constants);
+    CHECK(constants.translucencyVolumeMarkParameters.x == 0u &&
+          constants.translucencyVolumeMarkParameters.y == 0u &&
+          constants.translucencyVolumeMarkParameters.z == 32u);
+    CHECK(constants.translucencyVolumeMarkHzbUvFactorAndSize.z == 1.0f);
+
+    render::ViewConstants scene{};
+    scene.renderSize = {100.0f, 60.0f};
+    scene.invRenderSize = {0.01f, 1.0f / 60.0f};
+    scene.viewRectMin = {5.0f, 7.0f};
+    scene.invBufferSize = {1.0f / 128.0f, 1.0f / 64.0f};
+    scene.msaaSampleCount = 4;
+    render::ViewConstants markView{};
+    render::MakeTranslucencyVolumeMarkViewConstants(scene, scaled, markView);
+    CHECK(markView.renderSize.x == 25.0f && markView.renderSize.y == 15.0f);
+    CHECK(markView.invRenderSize.x == 1.0f / 25.0f && markView.invRenderSize.y == 1.0f / 15.0f);
+    CHECK(markView.viewRectMin.x == 1.0f && markView.viewRectMin.y == 1.0f);
+    CHECK(markView.invBufferSize.x == 1.0f / 128.0f && markView.msaaSampleCount == 1);
+
+    // inner −100–100 cm·outer −400–400 cm, Dim 20(voxel 10·40 cm).
+    render::TranslucencyLightingVolumeConstants space{};
+    space.translucencyLightingVolumeMinInner =
+        shader::ShaderFloat4{-100.0f, -100.0f, -100.0f, 1.0f / 20.0f};
+    space.translucencyLightingVolumeInvSizeInner =
+        shader::ShaderFloat4{1.0f / 200.0f, 1.0f / 200.0f, 1.0f / 200.0f, 10.0f};
+    space.translucencyLightingVolumeMinOuter =
+        shader::ShaderFloat4{-400.0f, -400.0f, -400.0f, 1.0f / 20.0f};
+    space.translucencyLightingVolumeInvSizeOuter =
+        shader::ShaderFloat4{1.0f / 800.0f, 1.0f / 800.0f, 1.0f / 800.0f, 40.0f};
+    const auto contains = [](const render::TranslucencyVolumeMarkVoxels& voxels, uint32 cascade,
+                             const IntVec3& coord) noexcept {
+        for (uint32 index = 0; index < voxels.counts[cascade]; ++index) {
+            const IntVec3& corner = voxels.corners[cascade][index];
+            if (corner.x == coord.x && corner.y == coord.y && corner.z == coord.z) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    // 중심: inner UV 0.5(coord 10 — 바닥 9), lerp 1이라 outer 없음.
+    render::TranslucencyVolumeMarkVoxels voxels;
+    render::TranslucencyVolumeMarkPosition(space, Vec3d(0.0, 0.0, 0.0), 20, voxels);
+    CHECK(voxels.counts[0] == 8 && voxels.counts[1] == 0);
+    CHECK(contains(voxels, 0, IntVec3(9, 9, 9)) && contains(voxels, 0, IntVec3(10, 10, 10)));
+
+    // inner 밖(lerp 0): outer UV x 550/800(coord 13.75 — 바닥 13)만이다.
+    render::TranslucencyVolumeMarkPosition(space, Vec3d(150.0, 0.0, 0.0), 20, voxels);
+    CHECK(voxels.counts[0] == 0 && voxels.counts[1] == 8);
+    CHECK(contains(voxels, 1, IntVec3(13, 9, 9)) && contains(voxels, 1, IntVec3(14, 10, 10)));
+
+    // inner 경계 가까이(UV x 0.01 — coord 0.2, 바닥 −1): inner는 x 0 모서리 넷만, lerp 0.06이라
+    // outer도 여덟이다.
+    render::TranslucencyVolumeMarkPosition(space, Vec3d(-98.0, 0.0, 0.0), 20, voxels);
+    CHECK(voxels.counts[0] == 4 && voxels.counts[1] == 8);
+    CHECK(contains(voxels, 0, IntVec3(0, 9, 9)) && !contains(voxels, 0, IntVec3(-1, 9, 9)));
+}
