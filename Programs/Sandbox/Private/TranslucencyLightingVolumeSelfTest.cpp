@@ -18,6 +18,7 @@
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <stdio.h>
 
 namespace sandbox {
