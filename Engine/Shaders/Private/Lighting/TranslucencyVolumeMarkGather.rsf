@@ -11,7 +11,8 @@ void TranslucencyVolumeMarkGatherCompute(uint3 coord : SV_DispatchThreadID) {
     uint width;
     uint height;
     uint depth;
-    gatherMarks.GetDimensions(0, width, height, depth, 0);
+    uint levels;
+    gatherMarks.GetDimensions(0u, width, height, depth, levels);
     if (all(coord < uint3(width, height, depth)) && gatherMarks.Load(int4(int3(coord), 0)) != 0u) {
         uint slot;
         gatherVoxels.InterlockedAdd(0u, 1u, slot);
