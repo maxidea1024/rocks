@@ -2353,6 +2353,8 @@ void CheckDisplay(const ReferenceLut& lut, const FrameResult& frame, const Scene
 // 1·세기 0.5, middle grey +0.5 stop, highlight 대비 커브(EV −10 → 1, 20 → 2 — 평균 장면 휘도가 있을
 // 때).
 constexpr float WindowLastAverageSceneLuminance = 0.5f;
+// fast blur 프레임의 blurred kernel 크기(%)다(UE UIMax 100 — ClampMax 없음).
+constexpr float WindowFastBlurKernelPercent = 150.0f;
 
 render::PostSettings WindowSettings() noexcept {
     render::PostSettings settings = PlainSettings();
@@ -2429,7 +2431,14 @@ void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings
     }
 
     uint32 bad = 0;
+    // 창(휘도 WindowBright) bucket 둘에 가중이 있는 타일 수다(방 바탕은 모든 타일을 채우므로 세지
+    // 않는다 — PP1c1 리뷰 S2).
     uint32 filledTiles = 0;
+    const double windowPosition =
+        Saturate(platform::PlatformMath::Log2(WindowBright) * eye.histogramScale +
+                 eye.histogramBias) *
+        static_cast<double>(render::LocalExposureGridDepth - 1);
+    const uint32 windowBucket = static_cast<uint32>(math::Floor(windowPosition));
     const double unit = 1.0 / render::LocalExposurePackScale;
     for (int32 tile = 0; tile < tiles.x * tiles.y; ++tile) {
         bool filled = false;
@@ -2446,7 +2455,8 @@ void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings
             const double logAllowed =
                 n * unit * (1.0 + math::Abs(eye.histogramBias)) / eye.histogramScale +
                 GridRelativeTolerance * math::Max(1.0, math::Abs(wantLog));
-            filled = filled || wantWeight > 0.0;
+            const bool windowCell = bucket == windowBucket || bucket == windowBucket + 1;
+            filled = filled || (windowCell && wantWeight > 0.0);
             if (math::Abs(gotWeight - wantWeight) > weightAllowed ||
                 math::Abs(gotLog - wantLog) > logAllowed) {
                 if (bad == 0) {
@@ -2463,8 +2473,11 @@ void CheckLocalExposureGrid(const FrameResult& frame, const render::PostSettings
     }
 
     Check(bad == 0, what);
-    Check(filledTiles >= 2, "the local exposure grid covers more than one tile");
+    Check(filledTiles >= 2, "the window luminance fills grid cells of more than one tile");
 }
+
+// 평균 지역 노출의 허용 차다(입력은 GPU 값 그대로 — float 합·exp2 오차만, PP1c1 리뷰 S3).
+constexpr double AverageLocalExposureTolerance = 5.0e-4;
 
 // blurred log 휘도의 허용 차(half 두 ulp 상대 + 2⁻¹⁰ 절대 — log 값)다.
 constexpr double BlurredRelativeTolerance = 2.0 / 1024.0;
@@ -2849,8 +2862,9 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 windowEye, local);
             printf("    local exposure window: average local exposure GPU %g CPU %g\n",
                    static_cast<double>(current.averageLocalExposure), expected);
-            Check(NearRelative(current.averageLocalExposure, expected, ExposureTolerance),
-                  "the histogram average local exposure equals the CPU");
+            Check(
+                NearRelative(current.averageLocalExposure, expected, AverageLocalExposureTolerance),
+                "the histogram average local exposure equals the CPU");
             Check(!NearRelative(expected, 1.0, ExposureTolerance),
                   "the window frame average local exposure is not 1");
             CheckReadbackBoard(current,
@@ -2871,7 +2885,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             const double expected = render::AverageLocalExposureBasic(
                 Span<const double>(current.lastAlpha.Data(), current.lastAlpha.Size()), last.width,
                 last.height, current.exposure[0], current.exposure[3], windowBasicEye, local);
-            Check(NearRelative(current.averageLocalExposure, expected, ExposureTolerance) &&
+            Check(NearRelative(current.averageLocalExposure, expected,
+                               AverageLocalExposureTolerance) &&
                       !NearRelative(expected, 1.0, ExposureTolerance),
                   "the basic average local exposure equals the CPU");
             Check(current.gridTiles.x > 0, "basic exposure with local exposure builds the grid");
@@ -2896,6 +2911,21 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         if (current.ok) {
             Check(current.gridTiles.x > 0 && current.blurred.width == 0,
                   "blurred luminance blend 0 builds the grid without the blurred luminance");
+        }
+
+        // 프레임 17a: kernel 150% — 단 4 폭 10에서 반경 7.5라 fast blur(가로 폭 반, UE
+        // IsFastBlurEnabled — 1080p 기본 경로)에 mirror 주소를 대조한다(PP1c1 리뷰 S2).
+        render::PostSettings windowWide = window;
+        windowWide.localExposureBlurredLuminanceKernelSizePercent = WindowFastBlurKernelPercent;
+        RunFrame(rig, WindowScene, 1.0, windowWide, ShortFrame, true, current);
+        if (current.ok) {
+            const double radius = render::BloomBlurRadius(
+                current.blurred.width, static_cast<double>(WindowFastBlurKernelPercent));
+            Check(radius >= render::PostBloomFastBlurRadius,
+                  "the wide kernel frame takes the fast blur path");
+            CheckBlurredLogLuminance(current, windowWide, allocator,
+                                     "the fast blurred log luminance equals the CPU mirror "
+                                     "Gaussian");
         }
 
         // 프레임 18·19: Fusion(PP1d 전 — 꺼짐)과 지역 노출 끔은 grid 없음·평균 지역 노출 1.

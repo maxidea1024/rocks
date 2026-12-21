@@ -12030,8 +12030,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     : 0.0f;
             // Fusion 지역 노출은 PP1d 전까지 끈다(사슬은 Bilateral만 만든다 — view마다 Warning 한
             // 번).
-            if (view.view.post.localExposureMethod == LocalExposureMethod::Fusion &&
-                LocalExposureEnabled(view.view.post)) {
+            // view가 Fusion을 그만두면 표지를 지워 다음에 다시 알린다(PP1c1 리뷰 S3 — 목록이 Fusion
+            // view 수로 묶인다).
+            const bool fusion = view.view.post.localExposureMethod == LocalExposureMethod::Fusion &&
+                                LocalExposureEnabled(view.view.post);
+            if (!fusion) {
+                for (usize index = localExposureFusionReported_.Size(); index > 0; --index) {
+                    if (localExposureFusionReported_[index - 1] == view.view.id) {
+                        (void)localExposureFusionReported_.TryRemoveAt(index - 1);
+                    }
+                }
+            }
+
+            if (fusion) {
                 bool reported = false;
                 for (const ViewId& id : localExposureFusionReported_) {
                     reported = reported || id == view.view.id;
