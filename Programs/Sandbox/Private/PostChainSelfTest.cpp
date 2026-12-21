@@ -2303,14 +2303,18 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         manual.bloomIntensity = 0.0f;
         const render::EyeAdaptationParameters manualParameters =
             render::ComputeEyeAdaptationParameters(manual);
+        // 수동 평균은 빈 histogram 값(최소 평균 ÷ 0.18 — UE BlackDummy histogram)이다.
+        const double manualAverage =
+            manualParameters.minAverageLuminance / render::ExposureMiddleGrey;
         RunFrame(rig, BandsScene, 1.0, manual, ShortFrame, false, current);
         if (current.ok) {
-            render::EyeAdaptationResult expected;
-            expected.exposureScale = render::FixedExposureScale(manualParameters);
-            expected.targetScale = expected.exposureScale;
-            expected.averageLuminance = manualParameters.minAverageLuminance;
-            expected.compensation = manualParameters.compensation;
-            CheckExposure(current, expected, "manual exposure is the fixed physical camera scale");
+            CheckExposure(
+                current,
+                render::EyeAdaptationStep(manualAverage, 0.0, ShortFrame, false, manualParameters),
+                "manual exposure is the fixed physical camera scale");
+            Check(NearRelative(current.exposure[0], render::FixedExposureScale(manualParameters),
+                               ExposureTolerance),
+                  "manual exposure equals the fixed exposure scale");
             Check(current.bloom.width == 0, "a zero bloom intensity adds no bloom passes");
             Check(current.sceneChain[0].width == 0,
                   "manual exposure without bloom makes no half resolution scene color");
@@ -2382,6 +2386,14 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         // bucket 가중 기본 0 — 사각형·점·선만으로 평균).
         RunFrame(rig, SpotsScene, 0.01, basic, ShortFrame, true, current);
         if (current.ok) {
+            // 이 프레임이 흑 bucket 경로를 지나는지 본다(PP1b3 리뷰 N4).
+            bool blackTexel = false;
+            for (const double alpha : current.lastAlpha) {
+                blackTexel = blackTexel || alpha < 1.0 / static_cast<double>(
+                                                             render::PostHistogramBucketCount - 1);
+            }
+
+            Check(blackTexel, "the black bucket frame has texels in histogram bucket 0");
             CheckExposure(current,
                           ExpectedBasicStep(current, SpotsScene, 0.01, basicParameters, 0.0,
                                             ShortFrame, true, allocator),
@@ -2412,6 +2424,17 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                           ExpectedStep(current, BandsScene, 1.0, parameters, 0.0, ShortFrame, true,
                                        meterMask),
                           "the meter mask weighs the histogram quads");
+            // mask가 평균을 실제로 바꾸는 장면인지 본다(PP1b3 리뷰 N4).
+            double maskedHistogram[render::PostHistogramBucketCount];
+            double plainHistogram[render::PostHistogramBucketCount];
+            ReferenceHistogram(BandsScene, 1.0, parameters, meterMask, maskedHistogram);
+            ReferenceHistogram(BandsScene, 1.0, parameters, {}, plainHistogram);
+            Check(!NearRelative(render::HistogramAverageLuminance(
+                                    Span<const double>(maskedHistogram), parameters),
+                                render::HistogramAverageLuminance(
+                                    Span<const double>(plainHistogram), parameters),
+                                ExposureTolerance),
+                  "the meter mask changes the histogram average of the frame");
             CheckSceneChain(current, BandsScene, 1.0, false, allocator,
                             "auto exposure without bloom makes the half resolution scene color "
                             "and no scene chain");
@@ -2425,6 +2448,17 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                           ExpectedBasicStep(current, SpotsScene, 1.0, basicParameters, 0.0,
                                             ShortFrame, true, allocator, meterMask),
                           "the meter mask weighs the basic exposure samples");
+            const usize texels = current.lastAlpha.Size();
+            const Image& last = current.sceneChain[render::PostSceneChainStageCount - 1];
+            Check(texels != 0 &&
+                      !NearRelative(render::BasicAverageLuminance(
+                                        Span<const double>(current.lastAlpha.Data(), texels),
+                                        last.width, last.height, basicParameters, meterMask),
+                                    render::BasicAverageLuminance(
+                                        Span<const double>(current.lastAlpha.Data(), texels),
+                                        last.width, last.height, basicParameters),
+                                    ExposureTolerance),
+                  "the meter mask changes the basic exposure average of the frame");
         }
 
         // 프레임 12: histogram + 보정 커브, 띠 장면 cut → 보정 × 2^커브(LUT).
@@ -2452,13 +2486,18 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                           "exposure");
         }
 
+        // 수동 + 커브 + mask: 커브는 빈 histogram 평균으로 곱하고(UE IsCurveLUTUsed) mask는 읽지
+        // 않는다(PP1b3 리뷰 S3).
         render::PostSettings manualCurved = manual;
         manualCurved.autoExposureBiasCurve = TestBiasCurve();
         RunFrame(rig, BandsScene, 1.0, manualCurved, ShortFrame, false, current, true);
         if (current.ok) {
-            Check(NearRelative(current.exposure[0], render::FixedExposureScale(manualParameters),
-                               ExposureTolerance),
-                  "manual exposure ignores the compensation curve and meter mask");
+            CheckExposure(current,
+                          render::EyeAdaptationStep(
+                              manualAverage, 0.0, ShortFrame, false, manualParameters,
+                              CurveFactor(manualCurved, manualAverage, manualParameters)),
+                          "manual exposure applies the compensation curve at its fixed average "
+                          "and ignores the meter mask");
         }
 
         // 마무리 단(29.8절 RS6c) — 수동 노출·bloom·vignette 끔, Edges 장면.

@@ -11,6 +11,8 @@
 //                                              constants.control, curve);
 #pragma once
 
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
 // UE kMiddleGrey와 하한(max(0.0001, …))이다.
 static const float EyeAdaptationMiddleGrey = 0.18;
 static const float EyeAdaptationMinValue = 0.0001;
@@ -40,15 +42,7 @@ float ExposureMeterMaskWeight(Texture2D<float4> mask, float2 uv) {
     uint width = 0;
     uint height = 0;
     mask.GetDimensions(width, height);
-    const int2 last = int2(int(width) - 1, int(height) - 1);
-    const float2 position = uv * float2(float(width), float(height)) - 0.5;
-    const float2 base = floor(position);
-    const float2 f = position - base;
-    const int2 p0 = clamp(int2(base), int2(0, 0), last);
-    const int2 p1 = clamp(int2(base) + 1, int2(0, 0), last);
-    const float top = lerp(mask.Load(int3(p0.x, p0.y, 0)).x, mask.Load(int3(p1.x, p0.y, 0)).x, f.x);
-    const float bottom = lerp(mask.Load(int3(p0.x, p1.y, 0)).x, mask.Load(int3(p1.x, p1.y, 0)).x, f.x);
-    return lerp(top, bottom, f.y);
+    return PostLoadBilinear(mask, float2(float(width), float(height)), uv).x;
 }
 
 // average는 평균 장면 휘도, previousScale은 직전 노출 배율(없으면 0 — 1로 본다)이다. luminance =

@@ -167,11 +167,12 @@ struct PostSettings {
     float histogramLogMin = DefaultHistogramLogMin;
     float histogramLogMax = DefaultHistogramLogMax;
     // 노출 미터링 mask(UE AutoExposureMeterMask — Docs/Design/Renderer 51.4.2절 PP1b3)다. 빈 ref면
-    // mask가 없다(가중 1). 렌더러가 handle 표에서 찾고, 없거나 2D 색 텍스처가 아니면 끄고 view마다
-    // Warning 한 번이다.
+    // mask가 없다(가중 1). 호스트 계약은 2D 색(float로 읽히는) 텍스처이고 mip 0 x 채널을 쓴다.
+    // 렌더러가 handle 표에서 찾고, Ready가 아니거나 slice가 1이 아니면 끄고 그 mask에 Warning 한
+    // 번이다(형식·차원은 보지 않는다).
     RenderTextureRef autoExposureMeterMask;
     // 노출 보정 커브(UE AutoExposureBiasCurve — x 평균 장면 EV100, y 보정 f-stop)다. present가
-    // 거짓이면 없다. 수동 노출은 쓰지 않는다(UE 고정 노출).
+    // 거짓이면 없다. 수동 노출도 빈 histogram 평균으로 곱한다(UE).
     PostCurve autoExposureBiasCurve;
     // 수동 노출의 물리 카메라다(UE DepthOfFieldFstop·CameraShutterSpeed(1/초)·CameraISO·
     // AutoExposureApplyPhysicalCameraExposure). 끄면 EV100 0이다.
