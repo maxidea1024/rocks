@@ -79,7 +79,7 @@ struct TranslucencyLightingVolumeRecord {
     uint32* failures = nullptr;
 };
 
-template <typename Parameters, typename Constants = TranslucencyLightingVolumeProbeConstants>
+template <typename Parameters, typename Constants>
 Result<void> AddTranslucencyLightingVolumeDispatch(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, uint32 entry,
     const ShaderResourceMap& resourceMap, const graphics::PipelineBindingNames& names,

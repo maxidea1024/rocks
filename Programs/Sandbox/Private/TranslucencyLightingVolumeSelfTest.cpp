@@ -106,14 +106,22 @@ double Component(const Vec4d& value, uint32 channel) noexcept {
     return channel == 0 ? value.x : channel == 1 ? value.y : channel == 2 ? value.z : value.w;
 }
 
-// 공간 blur(52.9절 TLV4a) 뒤 texel이다: half로 올린 알려진 값에 CPU 필터 참조를 걸고 다시 half로
+// blur 볼륨의 texel이다: 선형 값은 커널이 안쪽을 바꾸지 않으므로 x 채널에 비선형 항을 더한다(커널
+// 모양이 안쪽 voxel에서도 드러나게).
+Vec4d BlurSourceTexel(uint32 volume, int32 x, int32 y, int32 z) noexcept {
+    Vec4d texel = KnownTexel(volume, x, y, z);
+    texel.x += 0.25 * static_cast<double>((x * 7 + y * 3 + z * 5) % 4);
+    return texel;
+}
+
+// 공간 blur(52.9절 TLV4a) 뒤 texel이다: half로 올린 blur 원본 값에 CPU 필터 참조를 걸고 다시 half로
 // 올린다(필터 CS가 RGBA16Float로 쓴다).
 Vec4d FilteredKnownTexel(uint32 volume, int32 x, int32 y, int32 z) noexcept {
     Vec4d values[KnownDim * KnownDim * KnownDim];
     for (int32 vz = 0; vz < KnownDim; ++vz) {
         for (int32 vy = 0; vy < KnownDim; ++vy) {
             for (int32 vx = 0; vx < KnownDim; ++vx) {
-                const Vec4d texel = KnownTexel(volume, vx, vy, vz);
+                const Vec4d texel = BlurSourceTexel(volume, vx, vy, vz);
                 values[vx + KnownDim * (vy + KnownDim * vz)] = Vec4d(
                     Quantized(texel.x), Quantized(texel.y), Quantized(texel.z), Quantized(texel.w));
             }
@@ -470,7 +478,9 @@ void RunProbe(graphics::Device& device, Allocator& allocator, render::ShaderSet&
                 for (int32 z = 0; z < KnownDim; ++z) {
                     for (int32 y = 0; y < KnownDim; ++y) {
                         for (int32 x = 0; x < KnownDim; ++x) {
-                            const Vec4d value = KnownTexel(volume, x, y, z);
+                            const Vec4d value = source == VolumeSource::KnownFiltered
+                                                    ? BlurSourceTexel(volume, x, y, z)
+                                                    : KnownTexel(volume, x, y, z);
                             const usize base =
                                 ((static_cast<usize>(z) * KnownDim + y) * KnownDim + x) * 4;
                             for (uint32 channel = 0; channel < 4; ++channel) {
