@@ -159,6 +159,7 @@ UE 기준: `R/PostProcess/PostProcessEyeAdaptation.cpp`(파라미터 `:593–772
     - **입력.** `PostChainInputs::applyLocalExposureToBloom`(기본 참 — UE CVar 기본)을 RendererGpu가 `ApplyLocalExposureToBloomSetting()`(CVar `render.bloom.apply_local_exposure`, int 0·1, 기본 1)으로 채운다.
     - **시험 프레임.** 창 장면 프레임 14(histogram 노출·지역 노출·bloom threshold 없음 → setup에 LE): 표시 = CPU(LE는 GPU grid·blurred, LUT 허용 2), bloom = CPU(setup LE). 프레임 14a: 같은 설정 `applyLocalExposureToBloom` 거짓 → bloom = 지역 노출 없는 CPU bloom(장면 사슬), 표시 = CPU. 프레임 14b: sharpen 2 → 표시 = CPU(LE 곱한 HDR 가장자리). 기존 프레임(지역 노출 끔)은 표시 시험 그대로다(byte 동일 — LE 1).
     - **리뷰 반영(개정 531).** 창 장면 창 안 오른쪽(x ≥ 100)을 20.5로 둬 낮은 대비 계단을 만든다 — LE를 곱하지 않으면 가장자리 mask가 0이고 곱하면 약 0.46이라 14b가 가장자리 배율 × LE를 가려낸다(14b 표시 ≠ 14 표시 Check). 프레임 14c: threshold 1 + 지역 노출 → bloom = CPU(LE 다음 threshold — UE `PostProcessBloom.usf:43–61`), 표시 = CPU. 프레임 16a: 수동 + 지역 노출 + 노출 보정 2 → middle grey 보정 ≠ 1, 표시·bloom = CPU. tone map 상수 블록 설정 실패 로그에 결과(설정 안 된 블록으로 그린다)를 적는다. 프레임 11(Basic + mask)은 창 장면으로 바꾼다(점광 장면은 마지막 단 알파가 거의 고르게 0.05라 mask가 평균을 바꾸지 않았다 — batch531 d3d12).
+    - **batch533 반영(개정 533).** d3d12에서 14b 표시 = 14 표시(byte 동일)였다 — 기본 노출에서 창이 포화해 계단 20 → 20.5의 sharpen 변화(1% 미만)가 byte를 넘지 못했다. 창 계단을 30으로 넓히고(LE 없는 가장자리 배율 > 1 → mask 0, LE를 곱하면 < 1) 14b는 노출 보정 −4로 창을 포화 밖에 둔다. 판정은 "14b ≠ 14" 대신 CPU 두 갈래(가장자리 배율에 LE를 곱함·안 곱함)가 표시 허용의 두 배보다 크게 다른 픽셀이 있는지(시험 설계 확인)와 GPU = 곱하는 CPU(표시 Check)다. 계단 두 픽셀의 노출·LE·배율·mask를 출력한다.
 
 #### 51.4.4 PP1d — exposure fusion 지역 노출
 
@@ -247,7 +248,7 @@ PP1a–e 뒤에 옮긴다(상세는 착수 전 이 절에 더한다).
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 533 | 2026-12-21 | PP1d 리뷰 반영: fusion 단 수 음수 = 단 상한(UE uint32 Clamp), 프레임 18b(텍스처 extent 단 상한)·18c(sharpen)·18d(수동 + 보정), 오래된 Fusion Warning·시험 허용 문장 고침. |
+| 533 | 2026-12-21 | batch533 반영(14b 창 계단 30·노출 보정 −4·CPU 두 갈래 판정). PP1d 리뷰 반영: fusion 단 수 음수 = 단 상한(UE uint32 Clamp), 프레임 18b(텍스처 extent 단 상한)·18c(sharpen)·18d(수동 + 보정), 오래된 Fusion Warning·시험 허용 문장 고침. |
 | 532 | 2026-12-21 | PP1e 구현 규칙: show flag 칸(`visualizeHdr`·`visualizeLocalExposure` — view mode 아님, 51.3절 고침), 자리 PC9c(FXAA 뒤·upscale 앞), 나눔 PP1e1–4, mini font(코드 표 768 × 8 R8 — UE 콘텐츠 대신)·`MiniFont.rsh`, canvas 글자(mini font — 이름 있는 규칙)·서식 함수, Visualize Local Exposure(CVar 0–9·Overview 타일·`VisualizeBuffer`), Visualize HDR(debug type·휘도 배율 CVar, histogram 차트·계), illuminance meter stamp, `VisualizeLightingOnProbes`는 RN6 후속. |
 | 531 | 2026-12-21 | PP1d 구현 규칙: Fusion 대비 → 노출 배율(UE 2^∓lerp(6, 0, c)), `fusion` 칸·Fusion Warning 없앰, CVar 둘(target 0.5·levels 16), 단 수·단 크기, setup·섞기 CS(`LocalExposureFusionSetupCompute`·`LocalExposureFusionBlendCompute`), `PF_FloatRGB` → RGBA16Float와 결과 max 0, 상수 블록 방식 칸(1 Bilateral·2 Fusion), `RocksFilmToneMapInverse`(0 나눗셈 하한 10⁻¹⁰), tone map Fusion 갈래(Load = UE bilinear texel 중심), 시험 프레임 18·18a. |
 | 530 | 2026-12-21 | PP1c2 구현 세부: `LocalExposureConstants` 80 byte(`localExposureHistogram`), `LocalExposureApply.rsh`(trilinear grid·blurred 크기 0이면 0), 빈 3D·2D 자리, CPU `LocalExposureTextures`·`SampleBaseLogLuminance`·`LocalExposureAt`, `applyLocalExposureToBloom` 입력, 시험 프레임 14·14a·14b. |

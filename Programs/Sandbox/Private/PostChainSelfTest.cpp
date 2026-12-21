@@ -75,9 +75,10 @@ constexpr int32 WindowMinX = 60;
 constexpr int32 WindowMinY = 40;
 constexpr int32 WindowMaxX = 140;
 constexpr int32 WindowMaxY = 110;
-// 창 안 낮은 대비 계단(이 열부터 끝까지 WindowStep — × preExposure 2도 half로 정확)이다.
+// 창 안 계단(이 열부터 끝까지 WindowStep — × preExposure 2도 half로 정확)이다. sharpen 프레임에서
+// LE 없는 가장자리 배율은 1을 넘고(mask 0) LE를 곱한 배율은 1 아래다.
 constexpr int32 WindowStepX = 100;
-constexpr double WindowStep = 20.5;
+constexpr double WindowStep = 30.0;
 constexpr int32 DarkColumns = 30;
 constexpr double DarkValue = 0.5;
 constexpr double BrightValue = 2.0;
@@ -711,7 +712,8 @@ void SampleLut(const ReferenceLut& lut, const double (&uvw)[3], double (&out)[3]
 void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, int32 y,
                      double scale, double exposure, const render::PostSettings& settings,
                      const Image* bloom, int (&out)[3],
-                     const LocalExposureReference* localExposure = nullptr) noexcept {
+                     const LocalExposureReference* localExposure = nullptr,
+                     bool sharpenEdgeLocalExposure = true) noexcept {
     const int32 localX = x - scene.viewMinX;
     const int32 localY = y - scene.viewMinY;
     if (localX < 0 || localY < 0 || localX >= scene.viewWidth || localY >= scene.viewHeight) {
@@ -741,8 +743,9 @@ void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, i
         localFactor = localExposure->At(color, exposure, u, v);
     }
 
+    const double edgeFactor = sharpenEdgeLocalExposure ? localFactor : 1.0;
     const double texel = sharpen > 0.0 ? SharpenedTexel(scene, x, y, scale, sharpen,
-                                                        exposure / PreExposure * localFactor)
+                                                        exposure / PreExposure * edgeFactor)
                                        : SceneTexel(scene, x, y, scale);
     double uvw[3];
     for (uint32 channel = 0; channel < 3; ++channel) {
@@ -2482,6 +2485,8 @@ void CheckDisplay(const ReferenceLut& lut, const FrameResult& frame, const Scene
 constexpr float WindowLastAverageSceneLuminance = 0.5f;
 // sharpen 프레임 값이다(51.4.3절 PP1c2).
 constexpr float WindowSharpen = 2.0f;
+// sharpen 프레임의 노출 보정(f-stop — 창이 포화하지 않게)이다.
+constexpr float WindowSharpenExposureBias = -4.0f;
 // 수동 + 지역 노출 프레임의 노출 보정(f-stop — PP1c2 리뷰 S2)이다.
 constexpr float WindowManualExposureBias = 2.0f;
 // fast blur 프레임의 blurred kernel 크기(%)다(UE UIMax 100 — ClampMax 없음).
@@ -3192,9 +3197,6 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         // 지역 노출(51.4.3절 PP1c1) — 창 장면. 프레임 14: histogram 노출 + 지역 노출(커브는 평균
         // 장면 휘도 0.5로): grid·blurred·평균 지역 노출 = CPU, readback 판 = 텍스처.
         const render::PostSettings window = WindowSettings();
-        // 프레임 14 표시(14b sharpen 표시가 달라졌는지 본다 — PP1c2 리뷰 S2)다.
-        Array<uint8> windowDisplay(allocator);
-        bool windowDisplayKept = false;
         const render::EyeAdaptationParameters windowEye =
             render::ComputeEyeAdaptationParameters(window);
         RunFrame(rig, WindowScene, 1.0, window, ShortFrame, true, current, false,
@@ -3231,11 +3233,6 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 CheckDisplay(lut, current, WindowScene, 1.0, window, &bloom,
                              "the local exposure display equals the CPU tone map", &reference);
             }
-
-            windowDisplayKept = windowDisplay.TryResize(current.display.Size()).IsOk();
-            for (usize index = 0; windowDisplayKept && index < current.display.Size(); ++index) {
-                windowDisplay[index] = current.display[index];
-            }
         }
 
         // 프레임 14a: bloom 지역 노출 적용 끔 — bloom은 지역 노출 없는 CPU bloom(장면 사슬), 표시는
@@ -3257,9 +3254,12 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             }
         }
 
-        // 프레임 14b: sharpen — HDR 가장자리 배율에 LE를 곱한다(UE :475).
+        // 프레임 14b: sharpen — HDR 가장자리 배율에 LE를 곱한다(UE :475). 노출 보정 −4로 창이 포화하지
+        // 않게 하고(batch533 d3d12: 기본 노출에서 창 표시가 포화해 sharpen이 byte를 바꾸지 않았다),
+        // 창 계단(20 → 30)은 LE 없이는 mask 0, LE를 곱하면 mask > 0이 되게 둔다.
         render::PostSettings windowSharpen = window;
         windowSharpen.sharpen = WindowSharpen;
+        windowSharpen.exposureBias = WindowSharpenExposureBias;
         RunFrame(rig, WindowScene, 1.0, windowSharpen, ShortFrame, true, current, false,
                  WindowLastAverageSceneLuminance);
         if (current.ok) {
@@ -3276,10 +3276,52 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                              &reference);
             }
 
-            Check(windowDisplayKept && windowDisplay.Size() == current.display.Size() &&
-                      !platform::MemoryEquals(windowDisplay.Data(), current.display.Data(),
-                                              current.display.Size()),
-                  "sharpen changes the local exposure display at the window step");
+            // 창 계단 두 픽셀의 진단(가장자리 배율·LE·mask)과, 가장자리 배율에 LE를 곱하는 CPU와
+            // 곱하지 않는 CPU가 허용보다 크게 다른지(시험 설계 확인 — 다르면 위 표시 Check가 LE
+            // 곱을 가려낸다).
+            const int32 stepY = (WindowMinY + WindowMaxY) / 2;
+            for (int32 stepX = WindowStepX - 1; referenced && stepX <= WindowStepX; ++stepX) {
+                const double u = (stepX - WindowScene.viewMinX + 0.5) / WindowScene.viewWidth;
+                const double v = (stepY - WindowScene.viewMinY + 0.5) / WindowScene.viewHeight;
+                const double gray = SceneTexel(WindowScene, stepX, stepY, 1.0) / PreExposure;
+                const double color[3] = {gray, gray, gray};
+                const double factor = reference.At(color, current.exposure[0], u, v);
+                const double delta =
+                    math::Abs(SceneTexel(WindowScene, WindowStepX, stepY, 1.0) -
+                              SceneTexel(WindowScene, WindowStepX - 1, stepY, 1.0));
+                const double edge = current.exposure[0] / PreExposure * delta;
+                int sharpened[3];
+                int plain[3];
+                ExpectedDisplay(lut, WindowScene, stepX, stepY, 1.0, current.exposure[0],
+                                windowSharpen, &bloom, sharpened, &reference);
+                ExpectedDisplay(lut, WindowScene, stepX, stepY, 1.0, current.exposure[0],
+                                windowSharpen, &bloom, plain, &reference, false);
+                const usize base = (static_cast<usize>(stepY) * WindowScene.width + stepX) * 4;
+                printf("    sharpen step (%d, %d): exposure %g LE %g edge %g mask %g (no LE %g) "
+                       "CPU %d no-LE edge %d GPU %d\n",
+                       stepX, stepY, static_cast<double>(current.exposure[0]), factor,
+                       edge * factor, Saturate(1.0 - edge * factor), Saturate(1.0 - edge),
+                       sharpened[0], plain[0], current.display[base]);
+            }
+
+            bool cpuChanged = false;
+            for (int32 y = 0; referenced && !cpuChanged && y < static_cast<int32>(WindowScene.height);
+                 ++y) {
+                for (int32 x = 0; !cpuChanged && x < static_cast<int32>(WindowScene.width); ++x) {
+                    int sharpened[3];
+                    int plain[3];
+                    ExpectedDisplay(lut, WindowScene, x, y, 1.0, current.exposure[0], windowSharpen,
+                                    &bloom, sharpened, &reference);
+                    ExpectedDisplay(lut, WindowScene, x, y, 1.0, current.exposure[0], windowSharpen,
+                                    &bloom, plain, &reference, false);
+                    const int difference = sharpened[0] - plain[0];
+                    cpuChanged = difference > 2 * DisplayTolerance ||
+                                 -difference > 2 * DisplayTolerance;
+                }
+            }
+
+            Check(cpuChanged, "the sharpen frame separates the local exposure edge factor from "
+                              "the plain edge factor beyond the display tolerance");
         }
 
         // 프레임 14c: threshold + 지역 노출 — setup이 LE를 먼저 곱하고 그 색으로 threshold를
