@@ -1,6 +1,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
@@ -818,6 +819,9 @@ TEST(Renderer_TranslucencyLightingVolumeClampSettings) {
     settings.historyWeight = -0.5f;
     CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
     CHECK(settings.historyWeight == 0.0f);
+    settings.historyWeight = platform::PlatformMath::QuietNaN<float>();
+    CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
+    CHECK(settings.historyWeight == 0.0f);
 }
 
 // 공간 blur(52.9절 TLV4a): 여덟 trilinear 표본 평균은 축마다 [¼, ½, ¼](clamp) 커널과 같다 — 안쪽
@@ -998,6 +1002,11 @@ TEST(Renderer_TranslucencyLightingVolumeTemporal) {
           VolumeNear(tap.blend, 0.9 * BorderExpected, 1e-12));
     tap = render::TranslucencyVolumeTemporalReproject(large, 0, IntVec3(2, 32, 32), LargeDim);
     CHECK(VolumeNear(tap.blend, 0.9));
+    // 직전 voxel 크기 0(직전 경계 크기 0)은 history가 없다.
+    render::TranslucencyLightingVolumeTemporalSpace degenerate = large;
+    degenerate.previousVoxelSize[0] = 0.0;
+    CHECK(render::TranslucencyVolumeTemporalReproject(degenerate, 0, IntVec3(1, 1, 1), LargeDim)
+              .blend == 0.0);
     // 범위 밖 cascade·Dim 0은 blend 0이다.
     CHECK(render::TranslucencyVolumeTemporalReproject(large, 2, IntVec3(1, 1, 1), LargeDim).blend ==
           0.0);

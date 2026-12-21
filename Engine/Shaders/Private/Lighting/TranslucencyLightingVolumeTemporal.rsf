@@ -25,7 +25,11 @@ void TranslucencyLightingVolumeTemporalCompute(uint3 coord : SV_DispatchThreadID
         const float4 previousMin = TranslucencyLightingVolumeTemporalRoot.previousMin;
         const float4 control = TranslucencyLightingVolumeTemporalRoot.temporalControl;
         const float3 position = currentMin.xyz + (float3(coord) + 0.5) * control.y;
-        const int3 historyCoord = int3((position - previousMin.xyz) / control.x);
+        // 직전 voxel 크기가 0 이하(직전 경계 크기 0 — inner 거리 0)면 history가 없다(좌표 −1 — 범위 밖).
+        const bool previousValid = control.x > 0.0;
+        const float3 offset = previousValid ? (position - previousMin.xyz) / max(control.x, 1.0e-30)
+                                            : float3(-1.0, -1.0, -1.0);
+        const int3 historyCoord = int3(offset);
         float alpha = 1.0;
         if (any(historyCoord < int3(0, 0, 0)) || any(historyCoord >= int3(volumeSize))) {
             alpha = 0.0;

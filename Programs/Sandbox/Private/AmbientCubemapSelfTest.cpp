@@ -68,9 +68,20 @@ constexpr double ClearColor[4] = {0.125, 0.25, 0.5, 0.75};
 constexpr uint8 ScreenAoByte = 204;
 
 // PreintegratedGF 시험 표(RGBA8Unorm r·g byte)다: 두 축 모두 기울기가 다르고 g는 x에 비선형이라 축
-// 순서·표 크기·texel 중심이 틀리면 값이 달라진다(CPU는 같은 bilinear clamp 식으로 읽는다).
+// 순서·표 크기·texel 중심이 틀리면 값이 달라진다(CPU는 같은 bilinear clamp 식으로 읽는다). 최댓값은
+// r 219·g 229다.
+constexpr uint32 PreintegratedGfValue(uint32 x, uint32 y, uint32 channel) noexcept {
+    return channel == 0 ? 30u + x + 2u * y : 10u + ((x * x) >> 7) + 3u * y;
+}
+
+static_assert(PreintegratedGfValue(render::PreintegratedGfWidth - 1,
+                                   render::PreintegratedGfHeight - 1, 0) <= 255u &&
+                  PreintegratedGfValue(render::PreintegratedGfWidth - 1,
+                                       render::PreintegratedGfHeight - 1, 1) <= 255u,
+              "the PreintegratedGF test table fits in bytes");
+
 uint8 PreintegratedGfByte(uint32 x, uint32 y, uint32 channel) noexcept {
-    return static_cast<uint8>(channel == 0 ? 30u + x + 2u * y : 10u + ((x * x) >> 7) + 4u * y);
+    return static_cast<uint8>(PreintegratedGfValue(x, y, channel));
 }
 
 // 셰이더 Shading/PreintegratedGf.rsh PreintegratedGfLookup의 CPU 식(x = NoV, y = roughness)이다.

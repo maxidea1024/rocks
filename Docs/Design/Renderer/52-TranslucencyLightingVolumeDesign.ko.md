@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574)
+## 52. 반투명 조명 볼륨 설계(2026-12-21, 개정 555·558·559·560·561·562·563·564·565·566·567·568·569·570·571·572·573·574·575)
 
 UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라가는 3D 텍스처 두 cascade에 광원·ambient 조명을 SH 두 band로 모아 두는 구조)을 Rocks에 세우는 설계다. 10장(투명·하늘·안개)이 "반투명 조명 볼륨은 후속"으로 남긴 자리이고, 51.4.6절 PP1f4(illuminance 노출)의 기반이다(PP1f4 계산 pass가 재구성 불가 픽셀의 illuminance를 이 볼륨에서 읽는다 — 기반을 먼저 만든다). 머티리얼 쪽 반투명 조명 방식(`TranslucencyLightingMode` — Volumetric NonDirectional·Directional·PerVertex 둘·Surface 둘, 기본 Volumetric NonDirectional)은 MaterialSchema에 이미 있지만 렌더러는 지금 모든 반투명을 픽셀마다 Forward 조명으로 평가한다(10.3절) — TLV6이 UE대로 방식별 평가를 들인다.
 
@@ -18,8 +18,8 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV3a | 스펙(개정 561)·코드(개정 563)·리뷰 반영(개정 565) | 스펙 `18e57b096`, 구현 `e4bfc697c`·`758a477b6`, 리뷰 반영(개정 565 — 이 행을 고친 commit) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch549 통과 — 장면 IM 8 dispatch·그림자 있음) |
 | TLV3b | 스펙(개정 564)·코드(개정 566)·리뷰 반영(개정 567) | 스펙 `5adeca877`, 구현 `7f45c2701`·`1fc38592b`(셰이더 타입 상수 slot), 리뷰 반영 `41671c750`·`ee11da486`(시험 float 비교) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch552 통과 — 장면 IM 8 dispatch·그림자 있음) |
 | TLV4a | 스펙(개정 568)·코드(개정 569)·리뷰 반영(개정 570) | 스펙 `ca31d6066`, 구현 `7a30b617c`·`3c4bc8dd3`(clear dispatch 상수 타입 — batch553 빌드 실패), 리뷰 반영 `bce165041` | 형식 넷(빌드·단위 시험·self-test d3d12는 batch554 통과 — 리뷰 반영 전 tip, TLV4b batch가 다시 본다) |
-| TLV4b | 스펙(개정 568)·코드(개정 571)·리뷰 반영(개정 573) | 스펙 `ca31d6066`, 구현 `43ea2aef7`·`a6283b4dc`(없는 include — batch555)·`4b9641d0f`(산란 표지 이름 — batch556), 리뷰 반영(개정 573 — TLV5a 구현과 같은 commit) | 형식 넷(빌드·단위 시험은 batch557 통과 — 리뷰 반영 전 tip; 리뷰 반영은 TLV5a batch가 본다) |
-| TLV5a | 스펙(개정 572)·코드(개정 574) | 스펙 `b0426e588`, 구현(개정 574 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨 temporal 갈래·장면 TL), 리뷰, 형식 넷 |
+| TLV4b | 스펙(개정 568)·코드(개정 571)·리뷰 반영(개정 573) | 스펙 `ca31d6066`, 구현 `43ea2aef7`·`a6283b4dc`(없는 include — batch555)·`4b9641d0f`(산란 표지 이름 — batch556), 리뷰 반영(개정 573 — TLV5a 구현과 같은 commit) | 형식 넷(빌드·단위 시험·self-test d3d12는 batch557 통과 — 리뷰 반영 전 tip; 리뷰 반영은 TLV5a batch가 본다) |
+| TLV5a | 스펙(개정 572)·코드(개정 574)·리뷰 반영(개정 575) | 스펙 `b0426e588`, 구현 `175563d47`(TLV4b 리뷰 반영 포함), 리뷰 반영(개정 575 — 이 행을 고친 commit) | 빌드·단위 시험·self-test d3d12(반투명 조명 볼륨 temporal 갈래·장면 TL·ambient cubemap 합성), 형식 넷 |
 | TLV5b | 시작 전 | — | 스펙(TLV5a 뒤 — 52.3절 5) |
 | TLV6–TLV7 | 시작 전 | — | 52.3절 차례 |
 
@@ -240,11 +240,18 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
     - **self-test 갈래.** `VolumeSource::KnownTemporal`: 알려진 값 4³ 볼륨 + 다른 알려진 history 4³(넷), 공간 = 이번 KnownSpace, 직전 min은 inner를 −x로 한 voxel·outer를 −y로 한 voxel 옮긴 자리(끝 줄 범위 밖 — alpha 0, outer Dim 4 경계 fade는 가장자리 0·안 1), 가중 0.9. 기대 texel = half(lerp(half(이번), half(history[탭]), blend))의 CPU trilinear.
     - **장면 TL 구현.** 장면 id 43, 64 × 64 Deferred view(카메라 (CameraX, 0, 0) — 상자 하나, 광원 없음, 머티리얼 맥락 설치), 시험 cube(64 폭 — `MakeAmbientTestCube(1)`)는 별도 그래프에서 올려 export한 handle(Ready TextureCube)이다. 프레임 넷(색 배율 넷), 셋째 프레임은 카메라를 +x로 2 × (CPU history inner 크기 ÷ Dim), 넷째는 `cut`. 프레임마다: pass 수·순서(ambient cubemap 주입 2 → temporal 2(둘째·셋째만), 반사 합성 → 합성 1), `historyReset`(첫째·넷째만), stride 1 voxel 중심 표본(lerp가 정확히 1·0인 voxel)의 ambient rgb = CPU 기대 볼륨(렌더러와 같은 `ComputeTranslucencyLightingVolumeBounds`·`UpdateTranslucencyLightingVolumeHistory`·재투영 — half 반올림), 알파·directional 0, 셋째 프레임은 history 없는 voxel이 있다. 허용 2 × 10⁻³ 상대 + 10⁻⁴.
     - **단위 시험.** CVar 기본·대입·범위(temporal 2·가중 1.5 거부), 가중 자르기, `UpdatesHistory` 네 조합, 공간 채우기, 재투영(같은 자리, +x 한 voxel의 −0.5 → 0 자르기·2.5 → 2, −x 한 voxel의 4.5 → 밖·좌표 자름, 직전 voxel 두 배), 경계 fade 손값(Dim 64 x 2 → 0.1025390625, Dim 4 가장자리 0·안 1), cascade 1만 fade를 곱함, 범위 밖 cascade·Dim 0은 blend 0.
+  - **리뷰 반영(개정 575).**
+    - **self-test 공간.** inner 직전 min (−300, −100, −200)·voxel 100(x는 c + 1.5 — 끝 줄 범위 밖, y는 c − 0.5 — 첫 줄 −0.5가 0 쪽 자르기로 0), outer 직전 min (−900, −500, −900)·voxel 200(이번 400과 다름 — 셰이더가 직전·이번 voxel 크기를 바꿔 쓰면 드러난다, x·z는 2c + 1.5, y는 2c − 0.5). 모든 재투영 좌표가 정수 사이 가운데라 float 자르기가 CPU와 같다.
+    - **장면 TL.** history 잃은 voxel 수는 inner cascade만 센다(outer는 경계 fade가 가장자리를 늘 0으로 둔다): 이어진 프레임 2는 정확히 0, 옮긴 프레임 3은 정확히 2 × Dim² = 128(x 6·7 줄). blur를 켠다: 표본 볼륨 기대값 = blur 전 기대 볼륨(temporal 결과 — half)에 CPU 공간 필터를 건 half 값, history는 blur 전 값이다(export가 blur 앞임을 본다 — outer 경계 fade·옮긴 줄이 볼륨을 고르지 않게 한다).
+    - **직전 voxel 크기 0 이하·비유한.** history가 없다(blend 0): CPU 탭은 바로 돌려주고, 셰이더는 `control.x ≤ 0`이면 offset −1(범위 밖)이다(inner 거리 CVar 0 → 경계 반경 0 → voxel 0이 닿는 길, 기본 생성 공간도 같다). CPU 탭은 offset을 double에서 범위 판정·[0, Dim − 1] 자름 뒤 정수로 바꾼다(int32 밖·NaN 변환 UB 방지 — 좌표는 셰이더 Load clamp와 같다).
+    - **이름 있는 한계.** "blur·temporal 둘 다 끔 → history 경계 갱신 없음"(52.9절 TLV4a가 미룬 렌더러 수준 시험)은 렌더러 수준에서 보이는 결과가 없다(export도 없다) — 단위 시험 `UpdatesHistory` 네 조합이 맡는다.
+    - **작은 것.** GF 시험 표 g = 10 + ⌊x² ÷ 128⌋ + 3y(최댓값 229 — 4y는 255를 넘어 byte가 감겼다, static_assert), EnvBRDF F90 배율은 `Shading/EnvironmentBrdf.rsh` `EnvironmentBrdfF90Scale` 하나(sky·PreintegratedGf 공용), `PreintegratedGf.rsh`는 `PREINTEGRATED_GF_TABLE` 없으면 `#error`, 단위 시험에 가중 NaN → 0, 설정 자르기 주석에 가중 범위.
 
 ### 52.13 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 575 | 2026-12-21 | TLV5a 리뷰 반영(52.10절 리뷰 반영): self-test outer 직전 voxel 크기 다름·음수 −0.5 자르기 GPU 경로, 장면 TL history 잃은 voxel 정확한 수(inner만)·blur 켬(export가 blur 앞), 직전 voxel 0 이하 history 없음(CPU·셰이더), 두 플래그 끔 렌더러 수준 시험은 이름 있는 한계, GF 표 byte 감김, F90 배율 하나, 매크로 guard. TLV4b batch557 self-test d3d12 통과(52.0). |
 | 574 | 2026-12-21 | TLV5a 구현 결정(52.10절 끝): root 상수 48 byte(64는 셈 착오), CPU 참조 공간·재투영 탭·경계 fade 공개 함수와 공용 셰이더 경계 fade, 가중 자르기, RendererGpu 갱신 전 경계 복사·유효 history 조건·import·export 자리와 실패 처리, self-test 갈래, 장면 TL 구현, 단위 시험. |
 | 573 | 2026-12-21 | TLV4b 리뷰 반영(52.9절 TLV4b 리뷰 반영): EnvBRDF 표 조회를 공용 `Shading/PreintegratedGf.rsh`로(sky·합성 같은 함수), 합성 self-test 표를 두 축 기울기·비선형 표로·기운 ClearCoat NoV 0.31, 이름 있는 한계 셋(Warning 표지 칸 공유, cube 판정 slice 수, Hair V ∥ N NaN), CPU 참조 이름·옛 시험 줄 표시. TLV4b batch557 빌드·단위 시험 통과(52.0). |
 | 572 | 2026-12-21 | TLV5를 TLV5a(temporal 누적)·TLV5b(voxel 표지)로 나눔(52.3절). TLV5a 구현 규칙(52.10절): CVar 둘·설정, history 갱신 조건 blur ∨ temporal, history 텍스처 latest·previous, 유효 history(Dim 같음 — 이름 있는 차이), temporal CS(UE 식, history Load 좌표 자르기 — 결과 같은 이름 있는 차이), 자리, API, 시험(GPU 갈래·렌더러 수준 장면 TL — TLV4a·TLV4b 미룬 시험 겸함). |

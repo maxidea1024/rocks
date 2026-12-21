@@ -10151,11 +10151,12 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
 
 // 장면 TL(반투명 조명 볼륨 temporal — 52.10절 TLV5a, TLV4a·TLV4b의 렌더러 수준 시험을 겸한다)이다:
 // 광원 없는 Deferred view 하나에 ambient cubemap 항목 하나(시험 cube — export한 handle이라 handle
-// 표에 Ready TextureCube다)를 두고 Dim 8·blur 끔·temporal 켬·가중 0.9로 네 프레임을 그린다.
+// 표에 Ready TextureCube다)를 두고 Dim 8·blur 켬·temporal 켬·가중 0.9로 네 프레임을 그린다.
 // 프레임마다 색 배율이 다르고, 셋째 프레임은 카메라를 inner voxel 둘만큼 앞으로 옮기고 넷째는
-// cut이다. 프레임마다 렌더러 볼륨의 voxel 중심을 표본해 CPU 재투영 참조(직전 프레임 기대 볼륨 —
-// half 저장값)와 대조하고 pass 순서(ambient cubemap 주입 → temporal, 반사 합성 → ambient cubemap
-// 합성)를 본다.
+// cut이다. 프레임마다 렌더러 볼륨의 voxel 중심을 표본해 CPU 참조(직전 프레임 blur 전 기대 볼륨 —
+// half 저장값 — 로 재투영한 temporal 결과에 공간 blur를 건 값)와 대조해 history가 blur 전에
+// export됨을 보고, pass 순서(ambient cubemap 주입 → temporal, 반사 합성 → ambient cubemap 합성)를
+// 본다.
 constexpr render::RenderSceneId TranslucencyVolumeTemporalSceneId{43, 1, 0};
 constexpr uint32 TranslucencyVolumeSceneFrames = 4;
 constexpr int32 TranslucencyVolumeSceneDim = 8;
@@ -10232,7 +10233,7 @@ void RunTranslucencyVolumeTemporalScene(graphics::Device& device, Allocator& all
     desc.shadows.maxResolution = TestShadowMaxResolution;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     desc.translucencyLightingVolume.dim = TranslucencyVolumeSceneDim;
-    desc.translucencyLightingVolume.blur = false;
+    desc.translucencyLightingVolume.blur = true;
     desc.translucencyLightingVolume.temporal = true;
     desc.translucencyLightingVolume.historyWeight = TranslucencyVolumeSceneHistoryWeight;
     render::Renderer renderer(allocator, desc);
@@ -10312,17 +10313,23 @@ void RunTranslucencyVolumeTemporalScene(graphics::Device& device, Allocator& all
     view.post.ambientCubemaps[0].cubemap = render::RenderTextureRef{cubeHandle.slot};
     view.renderPath = render::RenderPath::Deferred;
 
-    // CPU 기대 볼륨(cascade마다 Dim³ ambient rgb — half 저장값)과 history 경계다.
+    // CPU 기대 볼륨(cascade마다 Dim³ ambient rgb — half 저장값: blur 전·blur 뒤)과 history 경계다.
     constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeSceneDim) *
                                  TranslucencyVolumeSceneDim * TranslucencyVolumeSceneDim;
     Array<Vec3d> expected(allocator);
     Array<Vec3d> previous(allocator);
-    Check(
-        expected.TryResize(VoxelCount * render::TranslucencyLightingVolumeCascadeCount).IsOk() &&
-            previous.TryResize(VoxelCount * render::TranslucencyLightingVolumeCascadeCount).IsOk(),
-        "scene TL allocates its CPU volumes");
+    Array<Vec3d> displayed(allocator);
+    Array<Vec4d> blurSource(allocator);
+    Check(expected.TryResize(VoxelCount * render::TranslucencyLightingVolumeCascadeCount).IsOk() &&
+              previous.TryResize(VoxelCount * render::TranslucencyLightingVolumeCascadeCount)
+                  .IsOk() &&
+              displayed.TryResize(VoxelCount * render::TranslucencyLightingVolumeCascadeCount)
+                  .IsOk() &&
+              blurSource.TryResize(VoxelCount).IsOk(),
+          "scene TL allocates its CPU volumes");
     if (expected.Size() != VoxelCount * render::TranslucencyLightingVolumeCascadeCount ||
-        previous.Size() != expected.Size()) {
+        previous.Size() != expected.Size() || displayed.Size() != expected.Size() ||
+        blurSource.Size() != VoxelCount) {
         close();
         return;
     }
@@ -10477,10 +10484,36 @@ void RunTranslucencyVolumeTemporalScene(graphics::Device& device, Allocator& all
                                                   current.y + (history.y - current.y) * tap.blend),
                                               TranslucencyVolumeSceneHalf(
                                                   current.z + (history.z - current.z) * tap.blend));
-                                rejected += tap.blend == 0.0 ? 1u : 0u;
+                                // outer는 경계 fade가 가장자리를 늘 0으로 두므로 inner만 센다.
+                                rejected += cascade == 0 && tap.blend == 0.0 ? 1u : 0u;
                             }
 
                             expected[voxelIndex(cascade, coord)] = value;
+                        }
+                    }
+                }
+            }
+
+            // 공간 blur(52.9절 TLV4a)는 history export 뒤라 표본 볼륨만 거른다(history는 거르기 전
+            // 값이다).
+            for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount;
+                 ++cascade) {
+                for (usize index = 0; index < VoxelCount; ++index) {
+                    const Vec3d& value = expected[cascade * VoxelCount + index];
+                    blurSource[index] = Vec4d(value.x, value.y, value.z, 0.0);
+                }
+
+                const Span<const Vec4d> source(blurSource.Data(), blurSource.Size());
+                for (int32 z = 0; z < TranslucencyVolumeSceneDim; ++z) {
+                    for (int32 y = 0; y < TranslucencyVolumeSceneDim; ++y) {
+                        for (int32 x = 0; x < TranslucencyVolumeSceneDim; ++x) {
+                            const IntVec3 coord(x, y, z);
+                            const Vec4d filtered = render::TranslucencyVolumeSpatialFilterVoxel(
+                                source, TranslucencyVolumeSceneDim, coord);
+                            displayed[voxelIndex(cascade, coord)] =
+                                Vec3d(TranslucencyVolumeSceneHalf(filtered.x),
+                                      TranslucencyVolumeSceneHalf(filtered.y),
+                                      TranslucencyVolumeSceneHalf(filtered.z));
                         }
                     }
                 }
@@ -10498,7 +10531,7 @@ void RunTranslucencyVolumeTemporalScene(graphics::Device& device, Allocator& all
             uint32 mismatches = read ? 0u : 1u;
             for (usize index = 0; read && index < volumeVoxels.Size(); ++index) {
                 const TranslucencyVolumeVoxelProbe& voxel = volumeVoxels[index];
-                const Vec3d& want = expected[voxelIndex(voxel.cascade, voxel.coord)];
+                const Vec3d& want = displayed[voxelIndex(voxel.cascade, voxel.coord)];
                 const float* ambient =
                     results.Data() + index * TranslucencyVolumeProbeResultFloats + 2 * 4;
                 const float* directional = ambient + 4;
@@ -10527,14 +10560,21 @@ void RunTranslucencyVolumeTemporalScene(graphics::Device& device, Allocator& all
                 }
             }
 
-            printf("    scene TL frame %u: %zu probed voxels, history %s, %u voxels without "
+            printf("    scene TL frame %u: %zu probed voxels, history %s, %u inner voxels without "
                    "history\n",
                    step + 1, volumeVoxels.Size(), continued ? "continued" : "reset", rejected);
             Check(mismatches == 0,
-                  "scene TL volume voxels equal the CPU temporal reference of the ambient "
-                  "cubemap injection");
-            Check(step != TranslucencyVolumeSceneMovedFrame || rejected > 0,
-                  "scene TL drops the history of the voxels that moved out of the volume");
+                  "scene TL volume voxels equal the CPU temporal and blur reference of the "
+                  "ambient cubemap injection");
+            // 움직인 프레임은 이동한 voxel 줄 수 × Dim² 개가, 움직이지 않은 이어진 프레임은 0개가
+            // history를 잃는다.
+            const uint32 movedOut = static_cast<uint32>(TranslucencyVolumeSceneMoveVoxels) *
+                                    static_cast<uint32>(TranslucencyVolumeSceneDim) *
+                                    static_cast<uint32>(TranslucencyVolumeSceneDim);
+            Check(!continued ||
+                      rejected == (step == TranslucencyVolumeSceneMovedFrame ? movedOut : 0u),
+                  "scene TL drops exactly the history of the inner voxels that moved out of the "
+                  "volume");
             for (usize index = 0; index < expected.Size(); ++index) {
                 previous[index] = expected[index];
             }

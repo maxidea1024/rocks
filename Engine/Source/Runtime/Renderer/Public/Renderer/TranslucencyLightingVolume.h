@@ -101,7 +101,8 @@ struct TranslucencyLightingVolumeSettings {
     float historyWeight = TranslucencyLightingVolumeDefaultHistoryWeight;
 };
 
-// 설정을 CVar 범위(Dim [4, 256], 거리·반경 [0, 1e9], FOV [0, 89] — NaN은 하한)로 자른다. 바꾼
+// 설정을 CVar 범위(Dim [4, 256], 거리·반경 [0, 1e9], FOV [0, 89], history 가중 [0, 1] — NaN은
+// 하한)로 자른다. 바꾼
 // 값이 있으면 참이다(RendererDesc 값은 CVar 범위를 거치지 않는다 — Renderer가 Warning을 남긴다,
 // 52.6절 개정 562).
 ROCKS_RENDERER_API bool
@@ -174,7 +175,7 @@ ROCKS_RENDERER_API void FillTranslucencyLightingVolumeTemporalSpace(
 // voxel 하나의 history 읽기 자리다(CPU 참조 — TranslucencyLightingVolumeTemporal.rsf와 같은 식,
 // double): historyCoord = int3((P − 직전 min) ÷ 직전 voxel 크기)(0 쪽 자르기)를 [0, Dim − 1]로 자른
 // 좌표, blend = 가중 × alpha(범위 밖 0, cascade 1은 경계 fade를 곱한다)다. 결과 = lerp(이번,
-// history[historyCoord], blend)다.
+// history[historyCoord], blend)다. 직전 voxel 크기가 0 이하·비유한이면 blend 0(좌표 0)이다.
 struct TranslucencyVolumeTemporalTap {
     IntVec3 historyCoord;
     double blend = 0.0;

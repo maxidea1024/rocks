@@ -4,9 +4,14 @@
 // 쓴다. C++ 표 크기는 Renderer/SkyLight.h PreintegratedGfWidth·PreintegratedGfHeight다.
 #pragma once
 
-// PreintegratedGF 크기(UE 128×32)와 EnvBRDF의 F90 배율(UE saturate(50 F0.g) — 2% 미만 F0은 그림자로 본다)이다.
+#ifndef PREINTEGRATED_GF_TABLE
+#error "Define PREINTEGRATED_GF_TABLE (the PreintegratedGF texture) before including PreintegratedGf.rsh"
+#endif
+
+#include "/Engine/Private/Shading/EnvironmentBrdf.rsh"
+
+// PreintegratedGF 크기(UE 128×32)다.
 static const uint2 PreintegratedGfSize = uint2(128u, 32u);
-static const float PreintegratedGfF90Scale = 50.0;
 
 // 표의 (A, B)다(x = NoV, y = roughness — bilinear clamp, Load 넷).
 float2 PreintegratedGfLookup(float noV, float roughness) {
@@ -32,5 +37,5 @@ float3 PreintegratedEnvBrdfF90(float3 specularColor, float f90, float roughness,
 
 // UE EnvBRDF다(F90 = saturate(50 F0.g)).
 float3 PreintegratedEnvBrdf(float3 specularColor, float roughness, float noV) {
-    return PreintegratedEnvBrdfF90(specularColor, saturate(PreintegratedGfF90Scale * specularColor.g), roughness, noV);
+    return PreintegratedEnvBrdfF90(specularColor, saturate(EnvironmentBrdfF90Scale * specularColor.g), roughness, noV);
 }

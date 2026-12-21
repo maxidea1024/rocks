@@ -24,8 +24,6 @@
 static const float SkyLightingRoughestMip = 1.0;
 static const float SkyLightingRoughnessMipScale = 1.2;
 static const float SkyLightingMinRoughness = 0.001;
-// EnvBRDF의 F90 배율(UE saturate(50 F0.g) — 2% 미만 F0은 그림자로 본다)이다.
-static const float SkyLightingF90Scale = 50.0;
 
 bool SkyLightingPresent() {
     return skyLightColor.w > 0.0;
@@ -46,7 +44,7 @@ float3 SkyLightingReflection(float3 reflection, float roughness) {
 
 // UE EnvBRDFApprox다(Lazarov 근사 — 공용 Shading/EnvironmentBrdf.rsh, F90 = saturate(50 F0.g)).
 float3 SkyLightingEnvBrdfApprox(float3 specularColor, float roughness, float noV) {
-    return EnvironmentBrdfApproxSpecular(specularColor, saturate(SkyLightingF90Scale * specularColor.g), noV,
+    return EnvironmentBrdfApproxSpecular(specularColor, saturate(EnvironmentBrdfF90Scale * specularColor.g), noV,
                                          roughness);
 }
 
@@ -190,14 +188,14 @@ LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal
         const float clearCoatRoughness = shading.customData1;
         const float fresnel =
             EnvironmentBrdfApproxSpecular(float3(SkyLightingClearCoatF0, SkyLightingClearCoatF0, SkyLightingClearCoatF0),
-                                          saturate(SkyLightingF90Scale * SkyLightingClearCoatF0), noV,
+                                          saturate(EnvironmentBrdfF90Scale * SkyLightingClearCoatF0), noV,
                                           clearCoatRoughness)
                 .x *
             clearCoat;
         const float3 topReflection = sky ? SkyLightingReflection(reflection, clearCoatRoughness) : float3(0.0, 0.0, 0.0);
         specular = bottom *
                        EnvironmentBrdfApproxSpecular(colors.specular,
-                                                     saturate(SkyLightingF90Scale * colors.specular.g) * (1.0 - clearCoat),
+                                                     saturate(EnvironmentBrdfF90Scale * colors.specular.g) * (1.0 - clearCoat),
                                                      noV, roughness) *
                        (1.0 - fresnel) +
                    ReflectionCaptureComposite(P, reflection, clearCoatRoughness, fresnel, topReflection, svPosition,
@@ -300,7 +298,7 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
         const float3 topReflection = sky ? SkyLightingReflection(mirror, clearCoatRoughness) : float3(0.0, 0.0, 0.0);
         specular = bottom *
                        SkyLightingEnvBrdfF90(colors.specular,
-                                             saturate(SkyLightingF90Scale * colors.specular.g) * (1.0 - clearCoat),
+                                             saturate(EnvironmentBrdfF90Scale * colors.specular.g) * (1.0 - clearCoat),
                                              roughness, noV) *
                        (1.0 - fresnel) +
                    ssrColor * fresnel +

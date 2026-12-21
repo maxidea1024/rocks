@@ -158,8 +158,10 @@ Vec4d HistoryTexel(uint32 volume, int32 x, int32 y, int32 z) noexcept {
                  0.3 + 0.05 * offset);
 }
 
-// temporal 공간이다: 이번은 KnownSpace(카메라 원점 — translated = world), 직전 min은 inner를 −x로
-// 한 voxel·outer를 −y로 한 voxel 옮긴 자리(끝 줄은 범위 밖 — alpha 0)이고 가중 0.9다.
+// temporal 공간이다: 이번은 KnownSpace(카메라 원점 — translated = world)다. inner 직전 min은 (−300,
+// −100, −200)(voxel 100 — x는 c + 1.5라 끝 줄 범위 밖, y는 c − 0.5라 첫 줄 −0.5가 0 쪽 자르기로 0),
+// outer 직전 min은 (−900, −500, −900)·voxel 200(크기 나눔 — x·z는 2c + 1.5, y는 2c − 0.5)이다. 모든
+// 좌표가 정수 사이 가운데라 float 자르기가 CPU와 같다. 가중 0.9다.
 constexpr double TemporalHistoryWeight = 0.9;
 
 render::TranslucencyLightingVolumeTemporalSpace TemporalSpace() noexcept {
@@ -168,10 +170,10 @@ render::TranslucencyLightingVolumeTemporalSpace TemporalSpace() noexcept {
     space.currentMin[1] = Vec3d(-800.0, -800.0, -800.0);
     space.currentVoxelSize[0] = 100.0;
     space.currentVoxelSize[1] = 400.0;
-    space.previousMin[0] = Vec3d(-300.0, -200.0, -200.0);
-    space.previousMin[1] = Vec3d(-800.0, -1200.0, -800.0);
+    space.previousMin[0] = Vec3d(-300.0, -100.0, -200.0);
+    space.previousMin[1] = Vec3d(-900.0, -500.0, -900.0);
     space.previousVoxelSize[0] = 100.0;
-    space.previousVoxelSize[1] = 400.0;
+    space.previousVoxelSize[1] = 200.0;
     space.historyWeight = TemporalHistoryWeight;
     return space;
 }

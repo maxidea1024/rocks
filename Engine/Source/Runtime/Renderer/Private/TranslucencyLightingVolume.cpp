@@ -219,22 +219,28 @@ TranslucencyVolumeTemporalReproject(const TranslucencyLightingVolumeTemporalSpac
 
     const double voxel = space.currentVoxelSize[cascade];
     const double previousVoxel = space.previousVoxelSize[cascade];
+    // 직전 voxel 크기가 0 이하·비유한이면 history가 없다(셰이더와 같다).
+    if (!(previousVoxel > 0.0) || !math::IsFinite(previousVoxel)) {
+        return tap;
+    }
+
     const Vec3d position =
         space.currentMin[cascade] + Vec3d(coord.x + 0.5, coord.y + 0.5, coord.z + 0.5) * voxel;
     const Vec3d offset = (position - space.previousMin[cascade]) * (1.0 / previousVoxel);
-    // HLSL float → int 변환(0 쪽 자르기)이다.
-    const IntVec3 history(static_cast<int32>(offset.x), static_cast<int32>(offset.y),
-                          static_cast<int32>(offset.z));
-    const bool inside = history.x >= 0 && history.y >= 0 && history.z >= 0 && history.x < dim &&
-                        history.y < dim && history.z < dim;
+    // HLSL float → int 변환(0 쪽 자르기)이다: 자른 값이 [0, dim)이면 offset이 (−1, dim)이다. 범위
+    // 밖 offset은 double에서 먼저 [0, dim − 1]로 잘라 바꾼다(int32 밖·NaN 변환 방지 — 셰이더 Load
+    // clamp와 같은 좌표).
+    const auto within = [dim](double value) { return value > -1.0 && value < dim; };
+    const auto clamped = [dim](double value) {
+        return value > 0.0 ? static_cast<int32>(math::Min(value, dim - 1.0)) : 0;
+    };
+    const bool inside = within(offset.x) && within(offset.y) && within(offset.z);
     double alpha = inside ? 1.0 : 0.0;
     if (cascade == 1) {
         alpha *= TranslucencyVolumeBorderLerpFactor(coord, 1.0 / dim);
     }
 
-    tap.historyCoord =
-        IntVec3(math::Clamp(history.x, 0, dim - 1), math::Clamp(history.y, 0, dim - 1),
-                math::Clamp(history.z, 0, dim - 1));
+    tap.historyCoord = IntVec3(clamped(offset.x), clamped(offset.y), clamped(offset.z));
     tap.blend = space.historyWeight * alpha;
     return tap;
 }
