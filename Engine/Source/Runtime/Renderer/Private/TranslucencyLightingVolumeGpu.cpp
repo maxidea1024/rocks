@@ -310,7 +310,8 @@ AddTranslucencyLightingVolumeClearPass(RenderGraph& graph, PipelineCache& cache,
         TranslucencyLightingVolumeClearGroupSize;
     if (auto added = AddTranslucencyLightingVolumeDispatch(
             graph, cache, shaders, opened.clearEntry, *opened.clearMap,
-            TranslucencyLightingVolumeClearBindingNames(), parameters, nullptr,
+            TranslucencyLightingVolumeClearBindingNames(), parameters,
+            static_cast<const TranslucencyLightingVolumeProbeConstants*>(nullptr),
             ComputeGroupCount{groups, groups, groups}, TranslucencyLightingVolumeClearPassName,
             "clear");
         !added) {
