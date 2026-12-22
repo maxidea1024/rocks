@@ -1,13 +1,15 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
+#include <IgnisCore/Scene/BakeShadowChannels.h>
 #include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
 #include <IgnisCore/Scene/BakeSurfaceSize.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <StaticLightingTypes/LightBakeWorldSettings.h>
 #include "BakeSurfaceCheck.h"
 
 // BakeScene 내용 검사(Docs/Design/Ignis 14.8.3절): 정렬·중복, 번호 범위, 상호 참조, 길이, 값 범위,
-// 표면(14.9.6절).
+// 표면(14.9.6절), 그림자 채널(14.11.2절).
 namespace rocks {
 
 namespace {
@@ -108,6 +110,35 @@ Result<void> ValidateLight(const BakeLight& light) noexcept {
             image.texels.Size() !=
                 static_cast<uint64>(image.width) * static_cast<uint64>(image.height)) {
             return Invalid();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 길이·범위, 후보가 아닌 광원은 채널 없음, 겹치는 두 광원은 다른 채널이다.
+Result<void> ValidateShadowChannels(const BakeScene& scene) noexcept {
+    const Array<int32>& channels = scene.shadowChannels;
+    if (channels.Size() != scene.lights.Size()) {
+        return Invalid();
+    }
+
+    for (usize index = 0; index < channels.Size(); ++index) {
+        const int32 channel = channels[index];
+        if (channel == NoShadowMapChannel) {
+            continue;
+        }
+
+        if (channel < 0 || channel >= static_cast<int32>(StaticShadowChannelCount) ||
+            !IsShadowChannelCandidate(scene.lights[index])) {
+            return Invalid();
+        }
+
+        for (usize other = 0; other < index; ++other) {
+            if (channels[other] == channel &&
+                DoBakeLightsOverlap(scene.lights[other], scene.lights[index])) {
+                return Invalid();
+            }
         }
     }
 
@@ -336,6 +367,10 @@ Result<void> ValidateBakeScene(const BakeScene& scene) noexcept {
         if (auto valid = bake_scene_validate::ValidateLight(light); !valid) {
             return valid;
         }
+    }
+
+    if (auto valid = bake_scene_validate::ValidateShadowChannels(scene); !valid) {
+        return valid;
     }
 
     if (scene.sky.HasValue()) {

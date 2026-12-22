@@ -24,6 +24,7 @@
 #include <Object/PropertyPath.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <ShaderCore/ShaderFormatFacts.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
 #include <TargetProfiles/TargetProfile.h>
@@ -312,6 +313,95 @@ TEST(BakeSceneExtract_LightInclusionRules) {
     CHECK(result.scene.lights[0].mobility == BakeLightMobility::Stationary);
     CHECK(!result.scene.lights[0].castShadow);
     CHECK(result.diagnostics.IsEmpty());
+}
+
+// 14.11.2절: 겹치는 Stationary 광원 다섯이면 하나가 채널을 받지 못하고 그 광원에 IGN007이 난다.
+// Actor를 만드는 순서와 관계없이 같은 결과다. 그림자를 끈 광원은 광원 함수가 있을 때만 후보다.
+TEST(BakeSceneExtract_ShadowChannels) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.guidSeed = Seed;
+    options.lightMobility = ComponentMobility::Stationary;
+    REQUIRE(fixture.Build(options));
+    constexpr uint64 ExtraLightHigh = 0x1600'0000'0000'0000ull;
+    constexpr uint32 ExtraLights = 4;
+    const auto addLights = [&](TestWorld& target, bool isReversed) noexcept {
+        for (uint32 step = 0; step < ExtraLights; ++step) {
+            const uint32 number = isReversed ? ExtraLights - 1 - step : step;
+            SpawnParams params = SpawnParams::At(
+                Transform(Quatd::Identity(), Vec3d(10.0 * number, 0.0, 0.0), Vec3d::One()),
+                target.level);
+            params.entityGuid = Guid{ExtraLightHigh | number, Seed};
+            auto actor = target.world->SpawnActor<PointLight>(params);
+            if (!actor) {
+                return false;
+            }
+
+            auto component = ignis_test::detail::LightComponentOf(*target.world, actor.Value());
+            if (!component || !target.world->With<SceneComponent>(
+                                  component.Value(), [](SceneComponent& light) noexcept {
+                                      light.SetMobility(ComponentMobility::Stationary);
+                                  })) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    REQUIRE(addLights(fixture.scene, false));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    CHECK(result.status == BakeExtractStatus::Ok);
+    REQUIRE(result.scene.lights.Size() == ExtraLights + 1);
+    REQUIRE(result.scene.shadowChannels.Size() == ExtraLights + 1);
+    uint32 used = 0;
+    usize missing = result.scene.lights.Size();
+    for (usize index = 0; index < result.scene.lights.Size(); ++index) {
+        const int32 channel = result.scene.shadowChannels[index];
+        if (channel == NoShadowMapChannel) {
+            missing = index;
+            continue;
+        }
+
+        used |= 1u << static_cast<uint32>(channel);
+    }
+
+    CHECK(used == StaticShadowChannelMaskBits);
+    REQUIRE(missing < result.scene.lights.Size());
+    CHECK(CountCode(result, IgnisDiagnosticCode::StationaryChannelOverflow) == 1);
+    const BakeDiagnostic* overflow =
+        FindCode(result, IgnisDiagnosticCode::StationaryChannelOverflow);
+    REQUIRE(overflow != nullptr);
+    CHECK(overflow->severity == IgnisDiagnosticSeverity::Warning);
+    CHECK(overflow->objectKey == result.scene.lights[missing].key);
+
+    TestWorld reversed(fixture.env, 2);
+    REQUIRE(reversed.Ready());
+    REQUIRE(addLights(reversed, true));
+    REQUIRE(fixture.BuildIn(reversed, options));
+    BakeExtractResult other;
+    REQUIRE(fixture.ExtractIn(reversed, other).IsOk());
+    CHECK(RevisionOf(other) == RevisionOf(result));
+
+    // 상자 광원의 그림자를 끄면 후보에서 빠져 나머지 넷이 모두 채널을 받는다.
+    REQUIRE(
+        fixture.Edit<LightComponentBase>(fixture.box.light, [](LightComponentBase& light) noexcept {
+            return light.SetCastShadows(false);
+        }));
+    BakeExtractResult four;
+    REQUIRE(fixture.Extract(four).IsOk());
+    CHECK(CountCode(four, IgnisDiagnosticCode::StationaryChannelOverflow) == 0);
+
+    // 그림자를 꺼도 광원 함수가 있으면 다시 후보다.
+    SoftObjectRef<Object> function(fixture.env.allocator);
+    REQUIRE(function.TryAssign(Materials.white, "").IsOk());
+    REQUIRE(fixture.Edit<LightComponent>(fixture.box.light, [&](LightComponent& light) noexcept {
+        return light.SetLightFunctionMaterial(function);
+    }));
+    BakeExtractResult again;
+    REQUIRE(fixture.Extract(again).IsOk());
+    CHECK(CountCode(again, IgnisDiagnosticCode::StationaryChannelOverflow) == 1);
 }
 
 // 14.8.7절: point·spot·directional·rect마다 위치·방향(원점 기준)·각·크기·감쇠 칸이 컴포넌트 값과
