@@ -30,6 +30,14 @@ Result<void> UiWindowSet::PostSystemModal(UiWindow& owner, SystemModalTask&& tas
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    // 답할 사람이 없는 실행에서 OS 대화상자를 열면 끝나지 않는다(33.23절).
+    if (windowsHidden_) {
+        Log::Error(LogUiWindowHost,
+                   "A system modal dialog was requested in a run that hides its windows; the "
+                   "dialog is not opened");
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     return systemModalTasks_.TryPushBack(SystemModalEntry{owner.slot_, Move(task), Move(then)});
 }
 

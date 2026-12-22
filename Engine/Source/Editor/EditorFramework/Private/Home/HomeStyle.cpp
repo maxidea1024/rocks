@@ -1,6 +1,7 @@
 #include "HomeStyle.h"
 
 #include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
 
 namespace rocks::editor {
 
@@ -18,6 +19,14 @@ constexpr uint32 HomeTilePanelRgba = 0xFFFFFF0D;
 constexpr uint32 HomeSeeAllOutlineRgba = 0x565659FF;
 constexpr uint32 HomeSeeAllHoverRgba = 0x404044FF;
 constexpr uint32 HomeSeeAllForegroundRgba = 0xEDEDEDFF;
+// "Load on Startup" 콤보 바탕·테두리 색, 반경, 단추 여백, 위젯 내용 여백이다(StarshipStyle
+// LoadOnStartupStyle, SHomeScreen 383행).
+constexpr uint32 HomeComboFillRgba = 0xFFFFFF0D;
+constexpr uint32 HomeComboOutlineRgba = 0xFFFFFF59;
+constexpr float HomeComboRadius = 6.0f;
+constexpr float HomeComboOutlineWidth = 1.0f;
+constexpr Vec4 HomeComboButtonPadding{12, 4, 12, 4};
+constexpr Vec4 HomeComboContentPadding{0, 2, 0, 2};
 
 LinearColor FromRgba(uint32 rgba) noexcept {
     return LinearColor::FromSRGB(Color::FromPackedRGBA(rgba));
@@ -74,6 +83,26 @@ ui::ButtonStyle MakeSeeAllProjectsStyle() noexcept {
     return style;
 }
 
+ui::ComboBoxStyle MakeHomeComboStyle() noexcept {
+    ui::ComboBoxStyle style = ui::DefaultComboBoxStyle();
+    ui::ButtonStyle button;
+    button.normal =
+        ui::StyleBrush::RoundedBox(FromRgba(HomeComboFillRgba), HomeComboRadius,
+                                   FromRgba(HomeComboOutlineRgba), HomeComboOutlineWidth);
+    button.hovered = button.normal;
+    button.pressed = button.normal;
+    button.disabled = button.normal;
+    button.normalPadding = HomeComboButtonPadding;
+    button.pressedPadding = HomeComboButtonPadding;
+    button.hoveredForeground = ui::ColorRef::FromTheme(ui::ThemeSlot::White);
+    style.comboButton.button = button;
+    style.comboButton.menuBorder = ui::StyleBrush::RoundedBox(
+        ui::ThemeSlot::Panel, 0.0f, ui::ThemeSlot::White25, HomeComboOutlineWidth);
+    style.comboButton.menuBorderPadding = {};
+    style.contentPadding = HomeComboContentPadding;
+    return style;
+}
+
 } // namespace
 
 LinearColor HomeBackgroundColor() noexcept {
@@ -99,6 +128,11 @@ const ui::ButtonStyle& HomeSeeAllProjectsButtonStyle() noexcept {
     return style;
 }
 
+const ui::ComboBoxStyle& HomeComboButtonStyle() noexcept {
+    static const ui::ComboBoxStyle style = MakeHomeComboStyle();
+    return style;
+}
+
 Result<void> AddHomeScreenStyles(ui::StyleSet& styles) noexcept {
     if (auto set =
             styles.Set(HomeStyleKeys::CreateNewProjectButton, HomeCreateNewProjectButtonStyle());
@@ -110,7 +144,12 @@ Result<void> AddHomeScreenStyles(ui::StyleSet& styles) noexcept {
         return set;
     }
 
-    return styles.Set(HomeStyleKeys::SeeAllProjectsButton, HomeSeeAllProjectsButtonStyle());
+    if (auto set = styles.Set(HomeStyleKeys::SeeAllProjectsButton, HomeSeeAllProjectsButtonStyle());
+        !set) {
+        return set;
+    }
+
+    return styles.Set(HomeStyleKeys::ComboButton, HomeComboButtonStyle());
 }
 
 } // namespace rocks::editor

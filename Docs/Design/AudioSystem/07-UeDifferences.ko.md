@@ -167,6 +167,7 @@
 | SoundGraph 배열 노드 | 길이 상한 없음·trigger마다 할당, Random Get·Shuffle은 trigger 종류별로 모아 처리(블록 안 순서 바뀜), Shuffle은 치우친 교환, seed −1은 시계 | 원소 256 상한·무할당(Concatenate 자름), frame 순서 처리, Fisher–Yates, seed −1은 인스턴스 seed와 노드 stream(3.57.29절) | 실시간 제약·UE 결함 |
 | SoundGraph 상수 | 리터럴 노드(실행 없는 출력 참조) | 런타임 노드 없이 받는 핀 기본값(3.57.29절) | 같은 의미 |
 | SoundGraph Random Get·Shuffle 공유 상태 | 전역 관리자(잠금·할당), Shuffle은 소리마다 하나(노드끼리 섞임)·해제·크기 변경 없음, SameData는 hash마다 무한히 | 장치·에셋 범위 테이블(AudioRT 하나 — 잠금 없음), Shuffle은 노드마다·크기 변경 때 다시, SameData는 노드마다 16칸 LRU(3.57.32절 — Patch 사본 사이에서도 노드마다, 3.57.46절 f9b1), Patch 사본은 SameNode·SameNodeInComposition·Shuffle 키로 묶는다(3.57.46절 f9b1) | 실시간 제약·UE 결함 |
+| SoundGraph Clip Player 굶음 | 위치를 멈추고 기다림. `Maintain Audio Sync` 핀을 켜면 굶은 만큼 건너뜀(loop와 함께 쓸 수 없음) | 위치를 멈추고 기다리는 동작만(3.60.4a절), 굶은 frame 수는 통계 `graphClipStarvedFrames` | 기본값이 같음, 핀은 필요할 때 |
 | SoundGraph Clip Player cue·Clip Info | 파일 loop 구간도 cue로 넣음(불안정 정렬), Get Wave Info는 Duration·Name·Path | loop 구간은 cue 아님(clip `hasFileLoop`), cue는 frame·id 안정 정렬, Clip Info는 Duration·Sample Rate·Channel Count·Frame Count(이름 문자열 없음 — 3.57.33절) | 자료 구조 차이 |
 | SoundGraph 오실레이터·LFO | 음수 위상 감기 오류, 생성 때 위상 도 단위, FM 단극 Nyquist 누락, Bhaskara·Triangle 극성 반전, Square 생성기별 펄스 폭 극성, Sync가 glide 지움, 사인 테이블 최근접, Type 핀은 빌드 때만, LFO 블록 rate 100 Hz | 모두 고침, Type은 문서 변형, LFO 블록 rate는 mix rate ÷ 256(3.57.36절) | UE 결함·구조 차이 |
 | SoundGraph 잡음·Envelope Follower | Noise seed −1은 CPU 시계, LF Noise Cubic 한 구간 늦음·Step Limit 기준 값·Normalized 넘침, Perlin Float는 음수 X·Seed가 0으로·시각 int32, Envelope Follower Reset이 Peak로 | seed −1은 인스턴스 seed, 모두 고침, Noise·Perlin 변형은 문서 종류(3.57.37절) | UE 결함·재현성 |
@@ -201,3 +202,26 @@
 | convolution IR 길이 | 상한 없음 | rate 변환 뒤 20 s(CapacityExceeded — 3.56.3절) | CPU 예산(측정 뒤 다시 정함) |
 | 효과 꼬리·자동 비활성 | 자동 비활성이 IR 무음 구간에서 꼬리를 끊고, 재개 때 멈춘 상태가 옛 꼬리를 냄 | 자동 비활성 판정에 효과 TailFrames, 재개 때 Reset(3.56.2절) | 꼬리 보존·옛 꼬리 없음 |
 | 장치 리버브 convolution | 장치 리버브는 알고리즘만(convolution은 submix 효과로) | `ReverbPreset::kind = Convolution`으로 존·ActivateReverb가 쓴다(교차 페이드 전환 — 3.56.6절) | Rocks 확장 |
+| 자막을 재생에 묶는 기준 | 자막 값이 같은 것을 찾아 지움(같은 줄 두 재생이 서로의 자막을 지움) | 재생 handle(3.59.3절) | UE 결함 수정 |
+| 자막이 뜨는 때 | active sound를 만들 때 | 재생 결과 `Started`(3.59.3절) | 준비 대기·박자 재생·일시정지 시작 동안 소리보다 먼저 뜨지 않음 |
+| 대사 자막과 시작 위치 | 요청 시작 위치를 `StartOffset`으로 넘겨 그만큼 늦게 뜸 | 이미 흐른 시간으로 봄(3.59.3절) | UE 결함 수정 |
+| 재생별 일시정지 중 자막 시간 | World 타이머라 계속 흐름 | 그 재생에 묶인 항목은 멈춤(3.59.3절) | 소리와 자막이 어긋나지 않음 |
+| 대사 문맥의 목소리 | 강한 참조, 객체 주소 비교 | Soft 참조, 에셋 ID 비교(3.59.2절) | 비교 키일 뿐이라 로드할 필요가 없음, 참조 struct 배열 원소는 참조 배열을 담지 못함(RMC2304) |
+| 들리지 않는 재생의 자막 유지 | 대사·옛 자막만(`bAllowPlayWhenSilent`일 때), AssetUserData 자막은 유지하지 않음 | 보일 자막이 있는 모든 재생, `audio.virtual.allowplaywhensilent`와 무관(3.59.3절) | 접근성: 소리가 안 들릴 때 자막이 더 필요함 |
+| 자막 억제·우선순위 덮어쓰기 | 대사·옛 자막에만 | 사운드의 모든 자막(3.59.3절) | 이름대로 동작 |
+| 자막 끄기 | 새로 넣을 때만 봄(떠 있는 것은 남음) | 다음 프레임에 떠 있는 것도 지움(3.59.3절) | 설정이 바로 보임 |
+| 자막 종류와 화면 | 종류 구분 없이 맨 앞 하나 | 종류마다 하나(3.59.3·3.59.4절) | 대사가 화면 해설을 가리지 않음 |
+| 실행 중 자막 Widget 바꾸기 | 자막이 떠 있거나 기다리면 오류 로그 뒤 거부 | 언제든 바꾸고 떠 있는 자막을 옮김(3.59.4절) | 바꾸려고 자막을 지울 필요가 없음 |
+| 범위 밖 자막 길이 | 0.05초로 올림 | InvalidArgument, 편집기 최솟값 0.05(3.59.2절) | 조용한 대체 금지 |
+| 대사 문맥별 번역 | 문맥마다 키를 자동으로 만들고 없으면 줄 공통 번역 | 다르게 번역할 문맥만 자기 `Text`(3.59.2절) | 에셋 문구는 `Text`마다 id 하나 |
+| 녹음 파일 이름 | 설정한 서식(`DialogueFilenameFormat`)과 정확히 같아야 함 | `<줄 이름>_<코드>`, 들일 때는 끝 코드만 봄(3.59.5절) | 이름을 바꿔도 맞음 |
+| 녹음을 나눠 쓰는 범위 | 한 대사 에셋 안에서 말하는 이와 글자가 같은 문맥끼리, 사운드 에셋도 하나 | 다른 줄과도 녹음 파일을 나눠 쓰고 clip은 줄마다(3.59.5절) | 같은 말을 두 번 녹음하지 않음, 다른 언어에서 번역이 갈리면 판을 따로 둬야 함 |
+| 대본의 성우 지시 | 언어마다 번역문 | 모든 언어에서 적은 그대로(3.59.5절) | 게임에 싣지 않는 제작 글자라 번역 대상으로 모으지 않음 |
+| 원문 언어의 녹음 여부 | 문맥의 사운드 에셋이 언어별 폴더(`L10N`)에 있는지 | clip 이름이 단위 코드로 끝나는지(3.59.5절) | 임시 음성을 녹음으로 세지 않음 |
+| 새 녹음 clip의 설정 | 기본값 | 문맥에 걸린 clip의 설정(3.59.5절) | 언어마다 크기·분류가 달라지지 않게 |
+| 대본에서 고친 번역 들이기 | `ImportDialogueScript` | `text-import`(3.59.5절) | 번역을 들이는 길은 하나 |
+| 쓰이지 않는 녹음 에셋 | 자기가 만든 것은 지움 | 지우지 않음(3.59.5절) | 지우기는 `asset-delete`로 확인하고 |
+| 미리듣기 격리 | 에디터 오디오 장치에서 재생(Play 소리와 버스·동시 발음을 나눠 씀) | 미리듣기만의 엔진(3.60.5절) | 게임 상태와 섞이지 않음 |
+| 대사 미리듣기 | 문맥 메뉴만, 음성이 없으면 재생 중이던 소리만 멈춤 | Space·타일 단추도, 음성이 없으면 알림(3.60.5절) | 다른 사운드와 같은 조작, 조용한 실패 금지 |
+| 사운드 메뉴의 Mute·Solo | 에셋 이름으로 끄는 진단 | 없음(3.60.5절) | 분류·버스 단위 진단(AU8) |
+| 대사 자막 우선순위 | 줄에 필드가 없고 10000(`DEFAULT_SUBTITLE_PRIORITY`), 그 밖의 자막은 1 | `DialogueLine::subtitlePriority`, 기본은 모두 1(3.59.2절) | 척도 하나 |

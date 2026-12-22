@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
 #include <World/Environment/SkyAtmosphereSettings.h>
@@ -22,6 +23,11 @@ public:
 
     explicit SkyAtmosphereComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
 
     const SkyAtmosphereSettings& Settings() const noexcept {
         return settings_;

@@ -163,12 +163,12 @@ Result<void> ReverbZoneComponent::RefreshZone() noexcept {
 }
 
 bool ReverbZoneComponent::WantsSystemState(SystemStateKind kind) const noexcept {
-    return kind == SystemStateKind::Audio;
+    return kind == SystemStateKind::Audio || SceneComponent::WantsSystemState(kind);
 }
 
 Result<void> ReverbZoneComponent::CreateSystemState(SystemStateKind kind) noexcept {
     if (kind != SystemStateKind::Audio) {
-        return Result<void>::Success();
+        return SceneComponent::CreateSystemState(kind);
     }
 
     // 등록 실패(값·용량)는 Warning으로 남기고 컴포넌트는 계속 산다(RefreshZone이 다시 시도).
@@ -194,9 +194,12 @@ Result<void> ReverbZoneComponent::CreateSystemState(SystemStateKind kind) noexce
 }
 
 void ReverbZoneComponent::DestroySystemState(SystemStateKind kind) noexcept {
-    if (kind == SystemStateKind::Audio) {
-        Unregister();
+    if (kind != SystemStateKind::Audio) {
+        SceneComponent::DestroySystemState(kind);
+        return;
     }
+
+    Unregister();
 }
 
 void ReverbZoneComponent::OnTransformUpdated() noexcept {

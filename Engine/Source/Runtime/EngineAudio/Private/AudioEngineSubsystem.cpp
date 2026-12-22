@@ -90,12 +90,12 @@ struct AudioEngineSubsystem::Control {
 };
 
 AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), graphWatches_(allocator), playbacks_(allocator), freeSlots_(allocator),
-      ignored_(allocator), delivering_(allocator), scenes_(allocator), sceneEpochs_(allocator),
-      emitters_(allocator), readyTickets_(allocator), freeReadyTickets_(allocator),
-      busModifiers_(allocator), manualSignalBuses_(allocator), reverbZones_(allocator),
-      busMeters_(allocator), capturePath_(allocator), activeReverbs_(allocator),
-      deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
+    : allocator_(allocator), preparedAssets_(allocator), graphWatches_(allocator),
+      playbacks_(allocator), freeSlots_(allocator), ignored_(allocator), delivering_(allocator),
+      scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator), readyTickets_(allocator),
+      freeReadyTickets_(allocator), busModifiers_(allocator), manualSignalBuses_(allocator),
+      reverbZones_(allocator), busMeters_(allocator), capturePath_(allocator),
+      activeReverbs_(allocator), deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
       pendingSceneRemovals_(allocator), freeBatches_(allocator), captures_(allocator) {
 }
 
@@ -107,6 +107,7 @@ AudioEngineSubsystem::~AudioEngineSubsystem() {
 Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
     options_ = AudioEngineHostOptions{};
     hasSettings_ = engine.Settings() != nullptr;
+    RefreshSubtitlesEnabled();
     decoders_ = audio::AudioDecoderTable{};
     if (auto builtIn = audio::RegisterBuiltInAudioDecoders(decoders_); !builtIn) {
         return builtIn;
@@ -482,6 +483,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
                                                  engine_audio_detail::MaxGlobalBusValues) ||
             !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||
             !batch.graphWatches.TryReserve(MaxGraphOutputWatches) ||
+            !batch.subtitleStarts.TryReserve(MaxPlaybacks) ||
             !batch.occlusionRequests.TryReserve(OcclusionRequestsPerBatch)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -511,7 +513,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
         (void)SetBaseMix(defaultBaseMix_);
     }
 
-    // 리버브 목표·영역 표는 상태라 첫 묶음에 늘 싣는다(3.48.3·3.48.5절).
+    // 리버브 목표·영역 테이블은 상태라 첫 묶음에 늘 싣는다(3.48.3·3.48.5절).
     reverbDirty_ = true;
     zonesFullSync_ = true;
 
@@ -528,12 +530,18 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
 
 void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
     delivering_.Clear();
+    RefreshSubtitlesEnabled();
     UpdateDeviceSwap(engine);
     UpdateCaptures();
     ResetGraphWatchTriggers();
     if (control_ != nullptr && !drained_) {
         ControlBatch* batch = nullptr;
         while (returned_.TryPop(batch)) {
+            // 소리 없이 진행하는 재생의 자막은 같은 묶음의 끝보다 먼저 띄운다(3.59.3절).
+            for (const PlaybackHandle handle : batch->subtitleStarts) {
+                NotifySubtitlesStarted(handle);
+            }
+
             for (const PlaybackEvent& event : batch->events) {
                 (void)delivering_.TryPushBack(event);
             }
@@ -630,7 +638,7 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
                                  renderMaxPercent);
     }
 
-    // 리버브 입력·영역 표(3.48.3·3.48.5절 — 바뀐 묶음과 제어 첫 묶음에 지금 값 전체).
+    // 리버브 입력·영역 테이블(3.48.3·3.48.5절 — 바뀐 묶음과 제어 첫 묶음에 지금 값 전체).
     FillReverbBatch(*current_);
 
     current_->reverbMultichannel =
@@ -708,6 +716,7 @@ void AudioEngineSubsystem::Deinitialize(Engine& engine) noexcept {
         boundSettings_ = nullptr;
     }
 
+    preparedAssets_.Clear();
     // 게임이 쥔 stream이 backend 모듈보다 오래 살아도 backend를 부르지 않게 먼저 닫는다.
     ShutdownCaptures();
     captureRegistry_ = nullptr;
@@ -818,6 +827,8 @@ void AudioEngineSubsystem::UnregisterScene(AudioSceneId scene) noexcept {
     for (GamePlayback& playback : playbacks_) {
         if (playback.live && playback.scene == scene.index && playback.sceneEpoch == scene.epoch) {
             playback.onEvent = PlaybackEventCallback{};
+            playback.subtitles = SoundSubtitlesRef{};
+            playback.subtitlesStarted = false;
             playback.status = PlaybackStatus::Finished;
         }
     }
@@ -1270,14 +1281,6 @@ AudioEngineSubsystem::GraphClipOf(const SoundClip* clip) noexcept {
         return Made::Success(soundgraph::SoundGraphClip{});
     }
 
-    // 상주 PCM 또는 상주 압축만 받는다(sidecar 스트리밍은 Unsupported — 3.57.34절).
-    if (!clip->Pcm() && clip->Stream() && !clip->Stream()->HasAllPayload()) {
-        Log::Warning(LogEngineAudio,
-                     "Sound graph clip parameters take resident clips only; a sidecar streaming "
-                     "clip is rejected");
-        return Made::Failure(ErrorCode::Unsupported);
-    }
-
     if (!clip->Pcm() && !clip->Stream()) {
         return Made::Failure(ErrorCode::NotReady);
     }
@@ -1430,7 +1433,7 @@ Result<void> AudioEngineSubsystem::SetWaveTableParameter(PlaybackHandle handle, 
 
 namespace {
 
-// bank의 그래프 참조다(null은 bank 없음, 표가 없으면 NotReady).
+// bank의 그래프 참조다(null은 bank 없음, 테이블이 없으면 NotReady).
 Result<WaveTableBankRef> GraphBankOf(const WaveTableBank* bank) noexcept {
     return bank != nullptr ? bank->MakeRef()
                            : Result<WaveTableBankRef>::Success(WaveTableBankRef());
@@ -2192,6 +2195,10 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (options.subtitlePriority.HasValue() && !math::IsFinite(options.subtitlePriority.Value())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (options.overrideConcurrency) {
         if (auto valid =
                 ValidateSoundConcurrencyEntries(options.concurrency, options.concurrencyCount);
@@ -2346,6 +2353,9 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
                emitters_[id.slot].generation == id.generation;
     }
 
+    // 자막(3.59.3절): 장치가 없으면 Started가 없으므로 자막도 없다.
+    const bool subtitled =
+        control_ != nullptr && live && DeliversSubtitles(*sound.Get(), options, scene.index);
     if (control_ == nullptr || !live) {
         // 장치 없음: 유효 handle을 주고 다음 프레임에 Ended(Ignored)를 낸다(3.8.3절).
         (void)ignored_.TryPushBack(handle);
@@ -2368,6 +2378,7 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
         command.alwaysPlay = options.alwaysPlay;
         command.isUiSound = options.isUiSound;
         command.paused = options.startPaused;
+        command.subtitled = subtitled;
         command.reverb = options.reverb || sound.Get()->reverb;
         command.lowPassFrequency = options.lowPassFrequency.HasValue()
                                        ? options.lowPassFrequency.Value()
@@ -2473,6 +2484,12 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
     playback.hasEvent = false;
     // Ignored 재생은 명령이 없으니 요청 값도 없다(3.58.1절).
     playback.paused = options.startPaused && playback.status != PlaybackStatus::Ignored;
+    playback.subtitles = subtitled ? sound.Get()->subtitles : SoundSubtitlesRef{};
+    playback.subtitlesStarted = false;
+    playback.subtitlePriority = options.subtitlePriority;
+    const uint32 sourceRate = sound.Get()->SampleRate();
+    playback.subtitleStartSeconds =
+        sourceRate != 0 ? static_cast<double>(options.startFrame) / sourceRate : 0.0;
     TraceAudioPlaybackRequested(handle, scene.index, playback.asset, playback.revision);
     return Accepted::Success(handle);
 }
@@ -2520,6 +2537,7 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
             playback->status = PlaybackStatus::Playing;
         }
 
+        NotifySubtitlesStarted(event.handle);
         // 콜백을 꺼내서 부른다. 콜백이 World를 즉시 파괴하면(Tick 밖 DestroyWorld) scene 해제가 이
         // 슬롯의 onEvent를 비우므로, 제자리에서 부르면 실행 중인 콜백 객체가 파괴된다.
         PlaybackEventCallback callback = Move(playback->onEvent);
@@ -2537,6 +2555,7 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
         return;
     }
 
+    NotifySubtitlesEnded(event.handle);
     playback->status = PlaybackStatus::Finished;
     // 콜백이 같은 슬롯을 건드려도 되도록 먼저 꺼낸다. 슬롯은 콜백이 돌아온 뒤 놓는다.
     PlaybackEventCallback callback = Move(playback->onEvent);
@@ -2551,6 +2570,8 @@ void AudioEngineSubsystem::FreeSlot(uint32 slot) noexcept {
     GamePlayback& playback = playbacks_[slot];
     playback.live = false;
     playback.onEvent = PlaybackEventCallback{};
+    playback.subtitles = SoundSubtitlesRef{};
+    playback.subtitlesStarted = false;
     playback.parameterBatch = 0;
     ++playback.generation;
     if (playback.generation == 0) {
@@ -2706,6 +2727,7 @@ void AudioEngineSubsystem::Drain() noexcept {
     for (GamePlayback& playback : playbacks_) {
         playback.onEvent = PlaybackEventCallback{};
         playback.live = false;
+        playback.subtitles = SoundSubtitlesRef{};
         playback.beatTicket = AudioReadyTicket{};
     }
 

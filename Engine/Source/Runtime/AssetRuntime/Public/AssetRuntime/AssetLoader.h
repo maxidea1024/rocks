@@ -481,6 +481,12 @@ public:
     // 스레드 WrongThread다.
     Result<ObjectHandle> FindPackage(AssetId asset) noexcept override;
 
+    // 공개한 패키지 asset이 Hard로 기대는 에셋을 매니페스트 순서로 out 뒤에 붙인다. 언어별 판은
+    // 로드할 때 실제로 이은 것이다(그 뒤 언어가 바뀌어도 같다 — Localization 6.5절). Pump
+    // callback 안에서도 부를 수 있다. 오류: 초기화 전 InvalidArgument, 다른 스레드 WrongThread,
+    // 매니페스트에 없거나 공개되지 않음 NotFound, 할당 실패(out은 그대로).
+    Result<void> AppendLoadedHardDependencies(AssetId asset, Array<AssetId>& out) const noexcept;
+
     // 마지막 호출 뒤 PostLoad까지 끝난 단위의 패키지를 끝난 순서대로 out 뒤에 붙이고 로더 쪽 목록을
     // 비운다(11.7절 2 — AssetManager가 상주 단위를 만든다. PostLoading 단위는 넘기지 않는다).
     // 오류: 초기화 전 InvalidArgument, 다른 스레드 WrongThread, 콜백 중 WrongContext, 할당 실패는
