@@ -8,7 +8,9 @@ namespace rocks::bake_material_context {
 
 namespace {
 
+using bake_material::BakeContextField;
 using bake_material::BakeContextRule;
+using bake_material::BakeContextSource;
 using bake_material::BakeMaterialStatus;
 using material::MaterialContextFeature;
 
@@ -16,6 +18,261 @@ constexpr BakeContextRule ExactRule{BakeMaterialStatus::Exact, false};
 constexpr BakeContextRule ExactInstanceRule{BakeMaterialStatus::Exact, true};
 constexpr BakeContextRule ApproximateRule{BakeMaterialStatus::Approximate, false};
 constexpr BakeContextRule UnsupportedRule{BakeMaterialStatus::Unsupported, false};
+
+// 이름으로 정하는 값 출처다(14.9.3절 "값 출처 테이블"). 여기 없는 값은 형별 기본값이다.
+struct NamedSource {
+    StringView name;
+    BakeContextSource source = BakeContextSource::TypeDefault;
+    BakeContextField field = BakeContextField::None;
+    float constant[bake_material::BakeContextComponents] = {};
+};
+
+constexpr NamedSource NamedSources[] = {
+    // 상수(UE 내보내기 값·앞면 부호).
+    {"LightBakePass", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+    {"LightVector", BakeContextSource::Constant, BakeContextField::None, {1.0f, 0.0f, 0.0f}},
+    {"CameraVector", BakeContextSource::Constant, BakeContextField::None, {0.0f, 0.0f, 1.0f}},
+    {"ReflectionVector", BakeContextSource::Constant, BakeContextField::None, {0.0f, 0.0f, -1.0f}},
+    {"DecalColor", BakeContextSource::Constant, BakeContextField::None, {1.0f, 1.0f, 1.0f, 1.0f}},
+    {"EyeAdaptation", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+    {"IsOrthographic", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+    {"ResolutionFraction", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+    {"ResolutionFractionInverse", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+    {"PreExposure", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+    {"OneOverPreExposure", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+    {"TemporalSampleCount", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+    {"PerInstanceFadeAmount", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+    {"DistanceCullFade", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+    {"TwoSidedSign", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
+
+    // 통과 함수형(UE 내보내기 TransformVector·TransformPosition·EyeAdaptationInverse).
+    {"EyeAdaptationInverse", BakeContextSource::PassThrough, BakeContextField::None, {}},
+    {"TransformTranslatedWorldPositionToCamera",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformTranslatedWorldVectorToCamera",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformTranslatedWorldPositionToView",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformTranslatedWorldVectorToView",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformCameraPositionToTranslatedWorld",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformCameraVectorToTranslatedWorld",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformViewPositionToTranslatedWorld",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformViewVectorToTranslatedWorld",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformTranslatedWorldPositionToParticle",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformTranslatedWorldVectorToParticle",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformWorldPositionToParticle",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformWorldVectorToParticle", BakeContextSource::PassThrough, BakeContextField::None, {}},
+    {"TransformParticlePositionToWorld",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformParticleVectorToWorld", BakeContextSource::PassThrough, BakeContextField::None, {}},
+    {"TransformParticlePositionToTranslatedWorld",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+    {"TransformParticleVectorToTranslatedWorld",
+     BakeContextSource::PassThrough,
+     BakeContextField::None,
+     {}},
+
+    // 표본점 기하 값.
+    {"TexCoord", BakeContextSource::Geometry, BakeContextField::TexCoord, {}},
+    {"LightmapUvs", BakeContextSource::Geometry, BakeContextField::LightmapUv, {}},
+    {"VertexColor", BakeContextSource::Geometry, BakeContextField::VertexColor, {}},
+    {"VertexNormal", BakeContextSource::Geometry, BakeContextField::VertexNormal, {}},
+    {"VertexTangent", BakeContextSource::Geometry, BakeContextField::VertexTangent, {}},
+    {"TangentToWorld", BakeContextSource::Geometry, BakeContextField::TangentToWorld, {}},
+    {"UnMirrored", BakeContextSource::Geometry, BakeContextField::TangentSign, {}},
+    {"LocalPosition", BakeContextSource::Geometry, BakeContextField::LocalPosition, {}},
+    {"LocalPositionNoShaderOffsets",
+     BakeContextSource::Geometry,
+     BakeContextField::LocalPosition,
+     {}},
+    {"PrimitivePosition", BakeContextSource::Geometry, BakeContextField::LocalPosition, {}},
+    {"PrimitivePositionNoShaderOffsets",
+     BakeContextSource::Geometry,
+     BakeContextField::LocalPosition,
+     {}},
+    {"PreSkinnedPosition", BakeContextSource::Geometry, BakeContextField::LocalPosition, {}},
+    {"PreSkinnedNormal", BakeContextSource::Geometry, BakeContextField::LocalNormal, {}},
+    {"WorldPosition", BakeContextSource::Geometry, BakeContextField::WorldPosition, {}},
+    {"WorldPositionNoShaderOffsets",
+     BakeContextSource::Geometry,
+     BakeContextField::WorldPosition,
+     {}},
+    {"TranslatedWorldPosition", BakeContextSource::Geometry, BakeContextField::WorldPosition, {}},
+    {"TranslatedWorldPositionNoShaderOffsets",
+     BakeContextSource::Geometry,
+     BakeContextField::WorldPosition,
+     {}},
+    {"TransformTangentVectorToWorld",
+     BakeContextSource::Geometry,
+     BakeContextField::TangentVectorToWorld,
+     {}},
+    {"TransformTangentNormalToWorld",
+     BakeContextSource::Geometry,
+     BakeContextField::TangentNormalToWorld,
+     {}},
+    {"TransformWorldVectorToTangent",
+     BakeContextSource::Geometry,
+     BakeContextField::WorldVectorToTangent,
+     {}},
+
+    // 인스턴스 값(단일 인스턴스라 Instance·Object·PreSkinned가 같다).
+    {"ObjectPosition", BakeContextSource::Primitive, BakeContextField::ObjectPosition, {}},
+    {"ObjectTranslatedPosition",
+     BakeContextSource::Primitive,
+     BakeContextField::ObjectPosition,
+     {}},
+    {"ActorPosition", BakeContextSource::Primitive, BakeContextField::ActorPosition, {}},
+    {"ActorTranslatedPosition", BakeContextSource::Primitive, BakeContextField::ActorPosition, {}},
+    {"ObjectBounds", BakeContextSource::Primitive, BakeContextField::ObjectBounds, {}},
+    {"ObjectRadius", BakeContextSource::Primitive, BakeContextField::ObjectRadius, {}},
+    {"ObjectOrientation", BakeContextSource::Primitive, BakeContextField::ObjectOrientation, {}},
+    {"ObjectLocalBoundsHalf", BakeContextSource::Primitive, BakeContextField::LocalBoundsHalf, {}},
+    {"ObjectLocalBoundsFull", BakeContextSource::Primitive, BakeContextField::LocalBoundsFull, {}},
+    {"ObjectLocalBoundsMin", BakeContextSource::Primitive, BakeContextField::LocalBoundsMin, {}},
+    {"ObjectLocalBoundsMax", BakeContextSource::Primitive, BakeContextField::LocalBoundsMax, {}},
+    {"InstanceLocalBoundsHalf",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalBoundsHalf,
+     {}},
+    {"InstanceLocalBoundsFull",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalBoundsFull,
+     {}},
+    {"InstanceLocalBoundsMin", BakeContextSource::Primitive, BakeContextField::LocalBoundsMin, {}},
+    {"InstanceLocalBoundsMax", BakeContextSource::Primitive, BakeContextField::LocalBoundsMax, {}},
+    {"PreSkinnedLocalBoundsHalf",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalBoundsHalf,
+     {}},
+    {"PreSkinnedLocalBoundsFull",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalBoundsFull,
+     {}},
+    {"PreSkinnedLocalBoundsMin",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalBoundsMin,
+     {}},
+    {"PreSkinnedLocalBoundsMax",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalBoundsMax,
+     {}},
+    {"InstanceToWorld", BakeContextSource::Primitive, BakeContextField::LocalToWorld, {}},
+    {"InstanceToWorldDouble", BakeContextSource::Primitive, BakeContextField::LocalToWorld, {}},
+    {"LocalToWorldDouble", BakeContextSource::Primitive, BakeContextField::LocalToWorld, {}},
+    {"WorldToInstance", BakeContextSource::Primitive, BakeContextField::WorldToLocal, {}},
+    {"WorldToInstanceDouble", BakeContextSource::Primitive, BakeContextField::WorldToLocal, {}},
+    {"WorldToLocal", BakeContextSource::Primitive, BakeContextField::WorldToLocal, {}},
+    {"WorldToLocalDouble", BakeContextSource::Primitive, BakeContextField::WorldToLocal, {}},
+    {"TransformLocalPositionToWorld",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalPositionToWorld,
+     {}},
+    {"TransformLocalPositionToTranslatedWorld",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalPositionToWorld,
+     {}},
+    {"TransformLocalVectorToWorld",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalVectorToWorld,
+     {}},
+    {"TransformWorldPositionToLocal",
+     BakeContextSource::Primitive,
+     BakeContextField::WorldPositionToLocal,
+     {}},
+    {"TransformTranslatedWorldPositionToLocal",
+     BakeContextSource::Primitive,
+     BakeContextField::WorldPositionToLocal,
+     {}},
+    {"TransformWorldVectorToLocal",
+     BakeContextSource::Primitive,
+     BakeContextField::WorldVectorToLocal,
+     {}},
+    {"TransformTranslatedWorldVectorToLocal",
+     BakeContextSource::Primitive,
+     BakeContextField::WorldVectorToLocal,
+     {}},
+    {"TransformInstancePositionToWorld",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalPositionToWorld,
+     {}},
+    {"TransformInstancePositionToTranslatedWorld",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalPositionToWorld,
+     {}},
+    {"TransformInstanceVectorToWorld",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalVectorToWorld,
+     {}},
+    {"TransformWorldPositionToInstance",
+     BakeContextSource::Primitive,
+     BakeContextField::WorldPositionToLocal,
+     {}},
+    {"TransformTranslatedWorldPositionToInstance",
+     BakeContextSource::Primitive,
+     BakeContextField::WorldPositionToLocal,
+     {}},
+    {"TransformWorldVectorToInstance",
+     BakeContextSource::Primitive,
+     BakeContextField::WorldVectorToLocal,
+     {}},
+    {"TransformTranslatedWorldVectorToInstance",
+     BakeContextSource::Primitive,
+     BakeContextField::WorldVectorToLocal,
+     {}},
+    {"TransformInstanceVectorToTranslatedWorld",
+     BakeContextSource::Primitive,
+     BakeContextField::LocalVectorToWorld,
+     {}},
+
+    // 격자 값과 번역 대상 값.
+    {"ViewSize", BakeContextSource::View, BakeContextField::ViewSize, {}},
+    {"SceneTexelSize", BakeContextSource::View, BakeContextField::SceneTexelSize, {}},
+    {"PixelPosition", BakeContextSource::View, BakeContextField::PixelPosition, {}},
+    {"SvPosition", BakeContextSource::View, BakeContextField::SvPosition, {}},
+    {"ViewportUv", BakeContextSource::View, BakeContextField::ViewportUv, {}},
+    {"ScreenPosition", BakeContextSource::View, BakeContextField::ScreenPosition, {}},
+    {"RenderPathDeferred", BakeContextSource::View, BakeContextField::RenderPathDeferred, {}},
+    {"RenderPathForwardPlus", BakeContextSource::View, BakeContextField::RenderPathForwardPlus, {}},
+    {"CapabilityTierSm5", BakeContextSource::View, BakeContextField::CapabilityTierSm5, {}},
+    {"CapabilityTierSm6", BakeContextSource::View, BakeContextField::CapabilityTierSm6, {}},
+
+    // 평가기가 채우는 값.
+    {"PixelNormal", BakeContextSource::Evaluator, BakeContextField::None, {}},
+};
 
 bool IsOneOf(StringView name, Span<const StringView> names) noexcept {
     for (const StringView candidate : names) {
@@ -115,6 +372,35 @@ BakeContextRule FeatureRule(const material::MaterialContextValue& value) noexcep
     return BakeContextRule{BakeMaterialStatus::Contract, false};
 }
 
+// 격자 위치에서 정해져 칸마다 다른 값이다.
+bool IsGridPosition(BakeContextField field) noexcept {
+    return field == BakeContextField::PixelPosition || field == BakeContextField::SvPosition ||
+           field == BakeContextField::ViewportUv || field == BakeContextField::ScreenPosition;
+}
+
+// 값 출처를 규칙에 더한다.
+void AddSource(StringView name, BakeContextRule& rule) noexcept {
+    if (rule.status == BakeMaterialStatus::Unsupported) {
+        rule.source = BakeContextSource::Unsupported;
+        return;
+    }
+
+    for (const NamedSource& named : NamedSources) {
+        if (named.name == name) {
+            rule.source = named.source;
+            rule.field = named.field;
+            for (uint32 component = 0; component < bake_material::BakeContextComponents;
+                 ++component) {
+                rule.constant[component] = named.constant[component];
+            }
+
+            break;
+        }
+    }
+
+    rule.perLane = rule.source == BakeContextSource::Geometry || IsGridPosition(rule.field);
+}
+
 // 문맥 값 테이블에서 이름의 번호다. 없으면 uint32 최댓값이다.
 uint32 IndexOf(StringView name) noexcept {
     const Span<const material::MaterialContextValue> values = material::MaterialContextValues();
@@ -139,7 +425,9 @@ BakeContextRule ContextRule(uint32 index) noexcept {
         return BakeContextRule{BakeMaterialStatus::Contract, false};
     }
 
-    return bake_material_context::FeatureRule(values[index]);
+    BakeContextRule rule = bake_material_context::FeatureRule(values[index]);
+    bake_material_context::AddSource(values[index].name, rule);
+    return rule;
 }
 
 uint32 TexCoordContextIndex() noexcept {

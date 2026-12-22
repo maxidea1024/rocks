@@ -514,7 +514,7 @@ TEST(BakeMaterialExtract_ContextRules) {
     };
     CHECK(rule("VertexColor").instance && rule("VertexColor").status == BakeMaterialStatus::Exact);
     CHECK(!rule("TwoSidedSign").instance && !rule("TexCoord").instance);
-    CHECK(rule("WorldPosition").instance && rule("PixelNormal").instance);
+    CHECK(rule("WorldPosition").instance && !rule("PixelNormal").instance);
     CHECK(rule("DistanceCullFade").status == BakeMaterialStatus::Approximate &&
           !rule("DistanceCullFade").instance);
     CHECK(!rule("PerInstanceFadeAmount").instance && !rule("PerInstanceRandom").instance);

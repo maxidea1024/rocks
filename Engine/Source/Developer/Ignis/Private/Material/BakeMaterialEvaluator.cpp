@@ -286,9 +286,12 @@ Result<void> BakeMaterialEvaluator::AllocateSlots() noexcept {
             continue;
         }
 
-        // 빈도가 Vertex·Pixel이거나 넓은 피연산자를 가진 값이 넓다.
+        // 빈도가 Vertex·Pixel이거나, 표본점마다 다른 문맥 값이거나(view 격자 값의 IR 빈도는
+        // Instance다 — 14.9.3절), 넓은 피연산자를 가진 값이 넓다.
         const material::IrValue& value = values_[id];
-        bool wide = evaluator::VariesPerLane(value.frequency);
+        bool wide = evaluator::VariesPerLane(value.frequency) ||
+                    (value.op == evaluator::IrOp::Extern &&
+                     ContextRule(static_cast<uint32>(value.immediate[0])).perLane);
         for (uint32 at = 0; at < value.operandCount; ++at) {
             wide = wide || slots_[value.operands[at]].wide;
         }
