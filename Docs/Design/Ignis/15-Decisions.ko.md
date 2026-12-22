@@ -66,6 +66,8 @@
 | IGD56 | 파라미터에 기대는 Uniform 식 가운데 상수 프로그램이 접는 부분은 해석기가 계산하지 않고, 런타임 함수 `EvaluateMaterialConstants`가 만든 상수 블록 칸을 읽는다. 그 함수의 초월 함수는 DeterministicMath로 바꾼다(개정 46) | 셰이더 규칙으로 계산하고 오차 줄로 대조(개정 41–45): 0 제수·반올림·나머지의 뜻이 달라 구운 값이 화면과 다르다. 해석기에 preshader 규칙을 한 벌 더 두기: 같은 규칙이 두 곳에 생긴다. CRT를 그대로 두기: 구운 결과가 기계마다 다르다 |
 | IGD57 | 머티리얼 텍스처 값에는 쿠킹 view swizzle을 적용하지 않는다. ASTC 노멀 배치만 A를 G로 옮긴다(14.9.4절 — 개정 50) | 적용한 값: 런타임 view는 항등이라 LOD 그룹이 데이터인 단일 채널 텍스처의 Data 표본이 런타임과 다르다. Normalmap만 적용(개정 49): 비압축으로 대체된 노멀의 B·A를 잃는다. 아무것도 하지 않음: ASTC 노멀의 Y를 읽지 못한다 |
 | IGD58 | 텍스처 검사(크기·샘플러·진단)와 texel 빌드를 나누고, texel은 캐시에 없는 표면이 쓰는 것만 byte 상한 묶음으로 만든다(14.9.4절) | 장면 텍스처를 모두 풀어 둠: 4096² 사슬 한 장이 약 341 MB라 메모리가 텍스처 수에 비례한다. float16으로 줄여 모두 둠: 값이 바뀌고 비례는 그대로다 |
+| IGD59 | 격자 덮기는 1/256 texel 정수 변 함수다 | float·double 변 함수: 이웃 삼각형이 나눠 쓰는 변에서 반올림이 달라 틈·겹침이 생길 수 있고 GPU 격자와도 맞지 않는다 |
+| IGD60 | 표면 캐시는 선택 인자다. 없으면 모두 평가한다 | 필수 인자: 시험과 캐시를 끈 도구가 빈 캐시를 만들어야 한다. 추출이 스스로 캐시를 엶: 호스트가 이미 연 캐시와 설정·메모리가 둘이 된다 |
 
 ### 15.2 UE와 다른 점
 
@@ -121,6 +123,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 52(2026-12-22): IG4a5 세부(14.9.9절 새 파일) — 하위 단계 IG4a5a–IG4a5d, 자료형·표본 함수·채널 표기, 격자 덮기는 정수 변 함수(IGD59), 추출 연결 순서, 캐시 인자·키 표기(IGD60). 고침: lit 판정은 번역 모듈의 shading model 집합, `exportResolutionScale` [0.1, 10], `TranslucentColoredTransmittance` 채널
 - 개정 51(2026-12-22): IG4a4 구현 — 텍스처 자료 이름(`BakeTextureSource`·`BakeTextureOptions`·`BakeTextureFailure`), 섞는 식 a + (b − a) · w, 쿠킹 차원 불일치는 IGN034 이유 3 + `TypeMismatch`, 텍스처 피연산자·slot 범위 계약, WARP 텍스처 경우 47개(덮는 연산 92개)
 - 개정 50(2026-12-22): IG4a4 설계 리뷰 반영(15.4절 리뷰 9) — `OnlyFirstMip` 판정을 쿠킹과 공유, 이방성은 mip filter가 같은 등방 filter로(IGD47), 캐시 키에 합성 원본·저장된 mip·`OnlyFirstMip`, 채널은 늘 `Stored`(IGD57), Border 색 성분, 유한하지 않은 좌표, cube 면 순서 Z·Y·X, `DescribeTextureLinear`과 빌드의 설정 검사 공유, 상수 블록 평가 시점, 합성 참조 검사, WARP 조건
 - 개정 49(2026-12-22): IG4a4 세부 — `BuildTextureLinear`은 이미 mip 전부를 냄(선택 항목 삭제), 머티리얼 값은 swizzle 없이(IGD57), 검사와 빌드 나눔·byte 상한 묶음(IGD58), 공급은 `Texture(slot)`만, 표본 식·고정값, 닿은 slot만 검사, Bias 표본도 미분, IGN034 원인 코드, WARP 텍스처 경우
