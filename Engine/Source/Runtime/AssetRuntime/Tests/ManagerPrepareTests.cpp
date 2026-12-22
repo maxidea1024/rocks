@@ -289,6 +289,35 @@ TEST(AssetManagerPrepare_PreparedThenLoads) {
     CHECK(prepare.preparer.pathKeyMisses > 0);
 }
 
+// 준비 중에 바꾼 우선순위는 준비가 끝나 로더에 요청할 때 쓴다(Docs/Design/WorldStreaming 4.3.1절).
+TEST(AssetManagerPrepare_SetPriorityWhilePreparing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PrepareRig prepare(env);
+    REQUIRE(StartChain(prepare));
+    ReadyRecord ready(env.allocator);
+    LoadTicket ticket = prepare.Watch(2, ready);
+    REQUIRE(ticket.IsValid());
+    REQUIRE(prepare.Snapshot().preparingTickets == 1);
+    REQUIRE(prepare.rig.manager->SetPriority(ticket, LoadPriority::High));
+    prepare.rig.io.hold = true;
+    REQUIRE(prepare.preparer.Cook(2));
+    AssetManagerSnapshot snapshot = prepare.Snapshot();
+    for (uint32 round = 0; round < 8 && snapshot.loader.units.IsEmpty(); ++round) {
+        REQUIRE(prepare.rig.Pump());
+        snapshot = prepare.Snapshot();
+    }
+
+    REQUIRE(!snapshot.loader.units.IsEmpty());
+    for (const AssetLoaderUnitInfo& unit : snapshot.loader.units) {
+        CHECK(unit.priority == LoadPriority::High);
+    }
+
+    prepare.rig.io.hold = false;
+    REQUIRE(prepare.SettleUntil(ready));
+    CHECK(ready.error == ErrorCode::None);
+}
+
 // 에디터 원천 모드는 언어별 판 짝을 모른다(Localization 6.5절 LZ5d3b — LZ5d5): SetAssetCulture는
 // Unsupported다.
 TEST(AssetManagerPrepare_AssetCultureUnsupported) {

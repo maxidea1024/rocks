@@ -16,4 +16,7 @@ public sealed class Engine : EngineModuleRules
     // and ModuleStartProgress open progress scopes for the startup splash (Docs/Design/SplashScreen section 8.1); they do nothing without a binding.
     // Tags: the engine owns the hierarchical tag dictionary its worlds borrow (Docs/Design/TagDictionary.ko.md section 7).
     protected override string[] PublicDependencies => ["World", "Config", "Task", "ModuleLoader", "Progress", "Tags"];
+
+    // TraceCapture: marks the time spent in blocking sections (Docs/Design/WorldStreaming section 4.7.2).
+    protected override string[] PrivateDependencies => ["TraceCapture"];
 }

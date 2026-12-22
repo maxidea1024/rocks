@@ -33,8 +33,10 @@ usize EngineOnlyDirectoryBytes = 0;
 // 초기화 실패 단계 이름의 버퍼 byte 수다(가장 긴 것은 "content signature (<칸>)").
 constexpr usize InitializeStageBytes = 64;
 
+// 동기 로드를 막는 프레임 안인지다(엔진 동기 구간은 허락한다 — Docs/Design/WorldStreaming 4.7.2절).
 bool FrameRunning(void* context) noexcept {
-    return static_cast<const Engine*>(context)->IsInFrame();
+    const Engine& engine = *static_cast<const Engine*>(context);
+    return engine.IsInFrame() && !engine.IsBlockingAllowed();
 }
 
 // 단계 이름을 stage에 쓰고 error로 실패한다(Initialize 갈래 helper가 쓴다).

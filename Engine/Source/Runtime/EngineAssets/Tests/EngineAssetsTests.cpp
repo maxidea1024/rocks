@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <Engine/EngineBlockingSection.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Object/ConstructionContext.h>
 #include <Platform/Process.h>
@@ -89,7 +90,59 @@ public:
     AssetLease preloaded;
 };
 
+// 한 프레임 안에서 동기 구간 앞·안·뒤의 동기 로드를 적는 client다.
+class BlockingClient final : public EngineClient {
+public:
+    void OnEngineTick(Engine& engine) noexcept override {
+        if (ran) {
+            return;
+        }
+
+        ran = true;
+        AssetManager& assets = engine.GetSubsystem<EngineAssetsSubsystem>()->Manager();
+        const auto load = [&assets]() noexcept {
+            auto lease = assets.LoadBlocking(RequestOf(1), "EngineAssetsTests.Blocking");
+            return lease ? ErrorCode::None : lease.Error();
+        };
+        before = load();
+        {
+            EngineBlockingSection section(engine, "EngineAssetsTests");
+            opened = section.IsOpen();
+            inside = load();
+        }
+
+        after = load();
+    }
+
+    bool ran = false;
+    bool opened = false;
+    ErrorCode before = ErrorCode::None;
+    ErrorCode inside = ErrorCode::NotReady;
+    ErrorCode after = ErrorCode::None;
+};
+
 } // namespace
+
+// 엔진 동기 구간(Docs/Design/WorldStreaming 4.7.2절): 프레임 안 LoadBlocking은 구간 안에서만
+// 되고, 디스크에서 끝까지 읽는다. 구간 앞뒤는 WrongContext다.
+TEST(EngineAssets_BlockingSectionAllowsLoadBlocking) {
+    DiskScene disk("blocking");
+    REQUIRE(disk.Write());
+    ConfigFixture fixture(DevelopmentRules());
+    REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
+    SystemAllocator allocator;
+    BlockingClient client;
+    const EngineSubsystemType subsystems[] = {EngineAssetsSubsystemType()};
+    Engine engine(allocator);
+    REQUIRE(engine.Initialize(MakeEngineConfig(&fixture.Context(), subsystems, &client)));
+    REQUIRE(engine.RunFrame());
+    REQUIRE(client.ran);
+    CHECK(client.opened);
+    CHECK(client.before == ErrorCode::WrongContext);
+    CHECK(client.inside == ErrorCode::None);
+    CHECK(client.after == ErrorCode::WrongContext);
+    CHECK(engine.Shutdown());
+}
 
 // 엔진 프레임(11.8절 5): 프레임 밖(Run 전) LoadBlocking은 디스크에서 끝까지 로드해 lease를 준다.
 // 프레임 안(client Tick)에서는 IsInFrame이 참이고 LoadBlocking이 WrongContext이며, 상주 에셋의

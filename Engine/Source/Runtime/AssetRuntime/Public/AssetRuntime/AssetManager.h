@@ -410,6 +410,17 @@ public:
     // 실패하면 callback은 등록되지 않고 caller에 남는다.
     Result<void> OnReady(LoadTicket& ticket, TaskLane lane, AssetReadyCallback&& callback) noexcept;
 
+    // 끝나지 않은 요청의 우선순위를 바꾼다(Docs/Design/WorldStreaming 4.3.1절). 올리면 의존
+    // 패키지까지 앞당긴다. 로더의 패키지 우선순위는 올라가기만 하므로, 내리는 값은 아직 로더에
+    // 넘기지 않은(쿠킹 준비 중) 요청에만 듣는다. 끝난 요청이면 아무것도 하지 않는다.
+    //
+    // 사용 예(플레이어가 다가온 구역을 먼저 읽는다):
+    //   (void)assets.SetPriority(ticket, LoadPriority::High);
+    //
+    // 오류: WrongThread, Shutdown 뒤 ShuttingDown, 무효 티켓 StaleHandle, 범위 밖 priority
+    // InvalidArgument, 로더 callback 안 WrongContext.
+    Result<void> SetPriority(const LoadTicket& ticket, LoadPriority priority) noexcept;
+
     // 결과가 나올 때까지 동기로 기다려 lease를 준다(도구·시험·초기화 전용 — 11.7절 8).
     // 오류: 프레임 실행 중·callback 안 WrongContext, RequestAsset의 오류, 로드 실패(오류·진단).
     Result<AssetLease> LoadBlocking(const AssetRequest& request, const char* site,

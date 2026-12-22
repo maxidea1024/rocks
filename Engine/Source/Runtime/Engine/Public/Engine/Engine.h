@@ -467,10 +467,16 @@ public:
     }
 
     // RunFrame이 도는 동안(1–6단계 전체 — 5단계 World 지연 파괴 포함) 참이다. 게임 스레드에서
-    // 읽는다. 프레임 안에서 금지된 동기 대기(에셋 LoadBlocking 등)의 판정 함수로 쓴다
-    // (Docs/Design/AssetSystem 11.8절 5).
+    // 읽는다. 프레임 안에서 금지된 동기 대기(에셋 LoadBlocking 등)는 IsBlockingAllowed와 함께
+    // 판정한다(Docs/Design/AssetSystem 11.8절 5).
     bool IsInFrame() const noexcept {
         return frameRunning_;
+    }
+
+    // EngineBlockingSection이 열려 있는지다(Docs/Design/WorldStreaming 4.7.2절). 참이면 프레임
+    // 안이어도 동기 로드를 해도 된다. 게임 스레드에서 읽는다.
+    bool IsBlockingAllowed() const noexcept {
+        return blockingAllowed_;
     }
 
     // 호스트가 빌려준 설정 문맥이다(EngineConfig::settings — 없으면 null). 게임 스레드에서 쓴다.
@@ -623,6 +629,9 @@ public:
     EngineStats Stats() const noexcept;
 
 private:
+    // 동기 구간이 worldTicking_·blockingAllowed_를 보고 바꾼다.
+    friend class EngineBlockingSection;
+
     // 파괴를 아직 시도하지 않은 WorldContext의 destroyAttemptFrame이다.
     static constexpr uint64 NoDestroyAttempt = NumericLimits<uint64>::Max();
 
@@ -740,6 +749,10 @@ private:
     bool deferWorldDestroy_ = false;
     // RunFrame 전체 동안 참이다(IsInFrame — inFrame_은 5단계에서 잠시 거짓이다).
     bool frameRunning_ = false;
+    // RunFrame의 World Tick 반복(4단계) 동안 참이다. 그 안에서는 동기 구간을 열 수 없다.
+    bool worldTicking_ = false;
+    // EngineBlockingSection이 열려 있는 동안 참이다.
+    bool blockingAllowed_ = false;
     // Shutdown이 도는 동안 참이다(재진입 Busy).
     bool shutdownRunning_ = false;
     bool exitRequested_ = false;

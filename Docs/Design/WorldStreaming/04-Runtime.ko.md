@@ -267,9 +267,11 @@ public:
 | `GameInstance::OpenWorldNow` | `map.prepare` 호출 | World 생성, 편입, Login, `BeginPlay` |
 | `WorldStreamingSubsystem`의 막고 기다리기 | `StreamingCellSource::FinishPrepare` 호출 | 판정, 편입, `Settle` |
 
-그래서 편입 hook(OnAwake·OnEnable)의 `LoadBlocking`은 지금처럼 `WrongContext`이고 `OpenWorld`는 다음 `OnEngineTick`으로 미뤄진다. 프레임 밖(첫 맵 열기)에서 열면 `IsOpen()`은 참이고 바뀌는 것이 없다.
+그래서 편입 hook(OnAwake·OnEnable)의 `LoadBlocking`은 지금처럼 `WrongContext`다. hook이 부른 `OpenWorld`도 그대로다: 맵을 여는 도중이면 `Busy`(EngineRuntime 18.5절), 스트리밍 편입이면 다음 `OnEngineTick`으로 미뤄진다. 프레임 밖(첫 맵 열기)에서 열면 `IsOpen()`은 참이고 바뀌는 것이 없다.
 
-구간이 닫힐 때 걸린 시간을 Trace와 Verbose 로그(이유·ms)로 남긴다.
+구간이 열린 동안 `Engine::RunFrame`과 `Shutdown`은 `Busy`다. 구간 안에서 프레임이 돌면 게임 코드까지 동기 로드가 되기 때문이다. 게임 스레드가 아니면 구간은 열리지 않는다.
+
+구간이 닫힐 때 걸린 시간을 Trace 표지와 Debug 로그(이유·ms)로 남긴다.
 
 ### 4.7.3 막고 기다리기
 

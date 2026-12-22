@@ -56,7 +56,8 @@ ROCKS_GAMEPLAY_API const char* NetModeName(NetMode mode) noexcept;
 // 주 Level(LevelAdoptOptions::main)로 준비한 PreparedLevel을 돌려준다 — OpenWorld가 그 Level을
 // 주 예약해 Director 선택이 맵의 WorldSettings를 본다. 비었거나 주가 아니면 InvalidArgument다.
 // World는 Initialized(BeginPlay 전)이고 호출 동안 그 World의 접근 scope(ObjectAccessScope)가 열려
-// 있다. 실패하면 OpenWorld가 그 World를 정리하고 실패를 돌려준다.
+// 있다. 엔진 동기 구간(EngineBlockingSection) 안이라 프레임 안 맵 이동에서도 동기 로드가 된다.
+// 실패하면 OpenWorld가 그 World를 정리하고 실패를 돌려준다.
 using MapPrepare = Result<PreparedLevel> (*)(World& world, void* context) noexcept;
 
 // 맵의 배치 Actor를 만드는 함수다(18.5절). prepare가 있었으면 prepared는 그 PreparedLevel이고

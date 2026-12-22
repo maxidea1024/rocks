@@ -360,6 +360,36 @@ Result<void> AssetManager::OnReady(LoadTicket& ticket, TaskLane lane,
     return Result<void>::Success();
 }
 
+Result<void> AssetManager::SetPriority(const LoadTicket& ticket, LoadPriority priority) noexcept {
+    if (impl_ == nullptr || static_cast<uint32>(priority) >= LoadPriorityCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (ticket.manager_ != this ||
+        !impl.ValidSlot(ticket.slot_, ticket.generation_, ManagerSlotKind::Ticket)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    ManagerTicket& record = impl.tickets[impl.Slot(ticket.slot_).record];
+    if (record.done) {
+        return Result<void>::Success();
+    }
+
+    // 준비 중이면 아직 로더 요청이 없다. 준비가 끝나 요청할 때 이 값을 쓴다.
+    record.priority = priority;
+    return record.preparing ? Result<void>::Success()
+                            : impl.loader->SetPriority(record.loaderHandle, priority);
+}
+
 Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const char* site,
                                               AssetDiagnostic* failure) noexcept {
     if (impl_ == nullptr) {
