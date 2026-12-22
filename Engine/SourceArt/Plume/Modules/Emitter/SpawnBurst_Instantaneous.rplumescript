@@ -1,0 +1,1549 @@
+// SpawnBurst_Instantaneous: emitter spawn module, converted from the UE graph (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.23-EmitterSpawnModules.ko.md PU4f5b).
+// Asset id 01b13177-d130-471d-8f09-dfd5182e074b.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "d2bb0f50-6e58-4786-acba-e286b6d1a31f",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "suggested": true,
+      "category": "Spawning",
+      "description": "Spawns a burst of particles instantaneously.",
+      "moduleUsageMask": 3074,
+      "numericOutputTypeSelection": "Largest",
+      "changeNote": "\r\n\r\nBurst Count defaults to 1 so particles are seen when the module is first placed\r\n\r\nOptimized out a few comparison operations and selects\r\n\r\nAdded a loop count limit to constrain bursting to only a limited number of loops",
+      "moduleDependencies[0]": "{}",
+      "moduleDependencies[0].id": "EmitterLifeCycle",
+      "moduleDependencies[0].type": "PreDependency",
+      "moduleDependencies[0].scriptConstraint": "AllScripts"
+    },
+    "variables": [
+      {
+        "name": "Module.Age",
+        "type": "float",
+        "defaultMode": "Binding",
+        "defaultBinding": "Emitter.LoopedAge"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "d8972b67-029b-57e1-930a-ae4c24e0990a",
+    "graphs": [
+      {
+        "id": "d8972b67-029b-57e1-930a-ae4c24e0990a",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "ef856723-0c2e-5945-b737-683294ab2da0",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 976.0,
+              "y": -16.0
+            }
+          },
+          {
+            "id": "e322c598-bd7a-56ee-9260-6d1bbbdb4765",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -6688.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "172e9f44-3123-5a1f-b0ce-cdd170696bc3",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Emitter.Module.SpawnBurst",
+                    "type": "PlumeSpawnInfo",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.HasSpawnedThisFrame",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 688.0,
+              "y": -32.0
+            }
+          },
+          {
+            "id": "4fab624a-f1cb-57ff-b85d-c20bf4ade9ec",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Boolean::LogicAnd"
+              }
+            },
+            "layout": {
+              "x": -1056.0,
+              "y": 448.0
+            }
+          },
+          {
+            "id": "d4d81a2e-134d-5167-a079-0f5fe75c24a8",
+            "type": "Plume.Select",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeSelectNodeProperties",
+              "value": {
+                "selectorType": "bool",
+                "caseCount": 2,
+                "outputs": [
+                  {
+                    "name": "NiagaraInt32",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "NiagaraInt32 if False": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -736.0,
+              "y": 144.0
+            }
+          },
+          {
+            "id": "306a4bdd-ef2b-55fd-a8e7-e74305b0b539",
+            "type": "Plume.Convert",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeConvertNodeProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Count",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Interp Start Dt",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Interval Dt",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Spawn Group",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Output 1",
+                    "type": "PlumeSpawnInfo",
+                    "isStatic": false
+                  }
+                ],
+                "connections": [
+                  {
+                    "fromPin": "Count",
+                    "fromComponent": "Value",
+                    "toPin": "Output 1",
+                    "toComponent": "Count"
+                  },
+                  {
+                    "fromPin": "Interp Start Dt",
+                    "fromComponent": "Value",
+                    "toPin": "Output 1",
+                    "toComponent": "InterpStartDt"
+                  },
+                  {
+                    "fromPin": "Interval Dt",
+                    "fromComponent": "Value",
+                    "toPin": "Output 1",
+                    "toComponent": "IntervalDt"
+                  },
+                  {
+                    "fromPin": "Spawn Group",
+                    "fromComponent": "Value",
+                    "toPin": "Output 1",
+                    "toComponent": "SpawnGroup"
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Interval Dt": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 416.0
+            }
+          },
+          {
+            "id": "70ecc96a-5bf4-511f-adec-e4e5ac8a4d56",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Spawn Count",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.ScalabilityEmitterSpawnCountScale",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Engine.Emitter.SpawnCountScale",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Spawn Count Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              },
+              "Transient.ScalabilityEmitterSpawnCountScale Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              },
+              "Engine.Emitter.SpawnCountScale Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -6320.0,
+              "y": 128.0
+            }
+          },
+          {
+            "id": "674f72b6-1fe8-52b5-ad6a-033d730a416c",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [
+                  {
+                    "name": "C",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  }
+                ],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -5808.0,
+              "y": 224.0
+            }
+          },
+          {
+            "id": "f3572f76-21d7-511b-934a-4ecf34390fc8",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Max",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -5648.0,
+              "y": 224.0
+            }
+          },
+          {
+            "id": "efb9c363-e3c9-57fd-83a2-ed7251086b68",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::CmpNEQ",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -5632.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "67272434-01a0-5fb2-b171-e3c228d0a0ad",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.CountNotEqualZero",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.SpawnCount",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -5120.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "b165a2ab-2d33-564c-8cb5-d5d2395ac59b",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.SpawnCount",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.CountNotEqualZero",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.SpawnCount Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Local.Module.CountNotEqualZero Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1680.0,
+              "y": 128.0
+            }
+          },
+          {
+            "id": "149981d7-1c1b-5eda-836b-f29e2b12c398",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Spawn Time",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Age",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Engine.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Spawn Probability",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Emitter.LoopCount",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Loop Count Limit",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Spawn Time Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Module.Age Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Engine.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Module.Spawn Probability Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              },
+              "Emitter.LoopCount Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Module.Loop Count Limit Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -4656.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "44eafa45-63e3-58a7-a9d5-9b9137828cbe",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": -4176.0,
+              "y": 192.0
+            }
+          },
+          {
+            "id": "135bf605-1255-5014-9700-ab1395146dd8",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": -3904.0,
+              "y": 352.0
+            }
+          },
+          {
+            "id": "9a6ff11b-a23b-56a7-b965-eb1c792c5b79",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::CmpGE"
+              }
+            },
+            "layout": {
+              "x": -3552.0,
+              "y": 96.0
+            }
+          },
+          {
+            "id": "ff2d2c1b-d66c-5b49-90e4-f222d49b6e48",
+            "type": "Plume.Convert",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeConvertNodeProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Value",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Output 1",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "connections": [
+                  {
+                    "fromPin": "Value",
+                    "fromComponent": "Value",
+                    "toPin": "Output 1",
+                    "toComponent": "Value"
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Value": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -3968.0,
+              "y": 224.0
+            }
+          },
+          {
+            "id": "64fd9373-a394-5187-83dc-0e5fdab9f29f",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Boolean::LogicAnd"
+              }
+            },
+            "layout": {
+              "x": -3216.0,
+              "y": 224.0
+            }
+          },
+          {
+            "id": "06263c13-52d1-5868-a562-84d3279d8f72",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": -3872.0,
+              "y": 64.0
+            }
+          },
+          {
+            "id": "cece100b-045f-5982-8dde-58462b82985f",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Use Spawn Probability",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraBool",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -2912.0,
+              "y": 272.0
+            }
+          },
+          {
+            "id": "10c470e3-fcc5-56ef-ac39-c4301cdc624d",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::CmpLE"
+              }
+            },
+            "layout": {
+              "x": -3888.0,
+              "y": 640.0
+            }
+          },
+          {
+            "id": "b046210d-5985-54e6-a434-82435f73ad3a",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::CmpLT"
+              }
+            },
+            "layout": {
+              "x": -3536.0,
+              "y": 256.0
+            }
+          },
+          {
+            "id": "7767a42b-b093-5485-8b22-7c7c84eeda83",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "CalculateRandomRangeFloat001",
+                "script": "9e0cfa7f-888f-4d6f-b253-01dd0650eadd",
+                "scriptVersion": "9e99f9a6-31cf-4ed8-85a7-678dc427f2cb",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Float Min",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Float Max",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Seed",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Evaluation Type",
+                    "type": "PlumeRandomnessEvaluation",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Fixed Random Seed",
+                    "type": "bool",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Override Seed",
+                    "type": "bool",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Randomness Mode",
+                    "type": "PlumeRandomnessMode",
+                    "isStatic": true
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "RandomFloat",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "IsDeterministic",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Float Min": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Float Max": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              },
+              "Seed": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              },
+              "Evaluation Type": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              },
+              "Fixed Random Seed": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Override Seed": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Randomness Mode": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -4576.0,
+              "y": 640.0
+            }
+          },
+          {
+            "id": "43de52d4-9c0f-511d-8a6b-cb4881653c49",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.SpawningIsValid",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.SpawnStartDT",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -2352.0,
+              "y": -48.0
+            }
+          },
+          {
+            "id": "94c80801-ac94-5e32-8143-d68ad9e89cf3",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [
+                  {
+                    "name": "C",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "op": "Boolean::LogicAnd"
+              }
+            },
+            "layout": {
+              "x": -3200.0,
+              "y": 592.0
+            }
+          },
+          {
+            "id": "d82b7a52-50c1-5765-b0d8-d46af2b63849",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "UseLoopCountLimit",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraBool",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -2880.0,
+              "y": 1056.0
+            }
+          },
+          {
+            "id": "3d249b22-5643-525b-9b43-19cb46d7c764",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::CmpLT"
+              }
+            },
+            "layout": {
+              "x": -4304.0,
+              "y": 1104.0
+            }
+          },
+          {
+            "id": "5f35ea63-04be-5c0d-a5e9-dcfca69f1235",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Boolean::LogicAnd"
+              }
+            },
+            "layout": {
+              "x": -3184.0,
+              "y": 1072.0
+            }
+          },
+          {
+            "id": "f65ce7ef-09de-5b37-bbda-bd55c2709db2",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.SpawningIsValid",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Local.Module.SpawnStartDT",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Spawn Group",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.SpawningIsValid Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Local.Module.SpawnStartDT Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Module.Spawn Group Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1712.0,
+              "y": 704.0
+            }
+          },
+          {
+            "id": "07025dd9-7215-5de6-bffc-9e07b480b42b",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Use Spawn Probability",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "181f0e4c-2516-5f4b-97d6-355803a3206f",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "UseLoopCountLimit",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 120.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "172e9f44-3123-5a1f-b0ce-cdd170696bc3",
+              "Dest"
+            ],
+            "to": [
+              "ef856723-0c2e-5945-b737-683294ab2da0",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "43de52d4-9c0f-511d-8a6b-cb4881653c49",
+              "Dest"
+            ],
+            "to": [
+              "172e9f44-3123-5a1f-b0ce-cdd170696bc3",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "306a4bdd-ef2b-55fd-a8e7-e74305b0b539",
+              "Output 1"
+            ],
+            "to": [
+              "172e9f44-3123-5a1f-b0ce-cdd170696bc3",
+              "Emitter.Module.SpawnBurst"
+            ]
+          },
+          {
+            "from": [
+              "4fab624a-f1cb-57ff-b85d-c20bf4ade9ec",
+              "Result"
+            ],
+            "to": [
+              "172e9f44-3123-5a1f-b0ce-cdd170696bc3",
+              "Output.Module.HasSpawnedThisFrame"
+            ]
+          },
+          {
+            "from": [
+              "b165a2ab-2d33-564c-8cb5-d5d2395ac59b",
+              "Local.Module.CountNotEqualZero"
+            ],
+            "to": [
+              "4fab624a-f1cb-57ff-b85d-c20bf4ade9ec",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "f65ce7ef-09de-5b37-bbda-bd55c2709db2",
+              "Local.Module.SpawningIsValid"
+            ],
+            "to": [
+              "4fab624a-f1cb-57ff-b85d-c20bf4ade9ec",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "b165a2ab-2d33-564c-8cb5-d5d2395ac59b",
+              "Local.Module.SpawnCount"
+            ],
+            "to": [
+              "d4d81a2e-134d-5167-a079-0f5fe75c24a8",
+              "NiagaraInt32 if True"
+            ]
+          },
+          {
+            "from": [
+              "4fab624a-f1cb-57ff-b85d-c20bf4ade9ec",
+              "Result"
+            ],
+            "to": [
+              "d4d81a2e-134d-5167-a079-0f5fe75c24a8",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "d4d81a2e-134d-5167-a079-0f5fe75c24a8",
+              "NiagaraInt32"
+            ],
+            "to": [
+              "306a4bdd-ef2b-55fd-a8e7-e74305b0b539",
+              "Count"
+            ]
+          },
+          {
+            "from": [
+              "f65ce7ef-09de-5b37-bbda-bd55c2709db2",
+              "Local.Module.SpawnStartDT"
+            ],
+            "to": [
+              "306a4bdd-ef2b-55fd-a8e7-e74305b0b539",
+              "Interp Start Dt"
+            ]
+          },
+          {
+            "from": [
+              "f65ce7ef-09de-5b37-bbda-bd55c2709db2",
+              "Module.Spawn Group"
+            ],
+            "to": [
+              "306a4bdd-ef2b-55fd-a8e7-e74305b0b539",
+              "Spawn Group"
+            ]
+          },
+          {
+            "from": [
+              "e322c598-bd7a-56ee-9260-6d1bbbdb4765",
+              "Output"
+            ],
+            "to": [
+              "70ecc96a-5bf4-511f-adec-e4e5ac8a4d56",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "70ecc96a-5bf4-511f-adec-e4e5ac8a4d56",
+              "Module.Spawn Count"
+            ],
+            "to": [
+              "674f72b6-1fe8-52b5-ad6a-033d730a416c",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "70ecc96a-5bf4-511f-adec-e4e5ac8a4d56",
+              "Transient.ScalabilityEmitterSpawnCountScale"
+            ],
+            "to": [
+              "674f72b6-1fe8-52b5-ad6a-033d730a416c",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "70ecc96a-5bf4-511f-adec-e4e5ac8a4d56",
+              "Engine.Emitter.SpawnCountScale"
+            ],
+            "to": [
+              "674f72b6-1fe8-52b5-ad6a-033d730a416c",
+              "C"
+            ]
+          },
+          {
+            "from": [
+              "674f72b6-1fe8-52b5-ad6a-033d730a416c",
+              "Result"
+            ],
+            "to": [
+              "f3572f76-21d7-511b-934a-4ecf34390fc8",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "70ecc96a-5bf4-511f-adec-e4e5ac8a4d56",
+              "Module.Spawn Count"
+            ],
+            "to": [
+              "efb9c363-e3c9-57fd-83a2-ed7251086b68",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "e322c598-bd7a-56ee-9260-6d1bbbdb4765",
+              "Output"
+            ],
+            "to": [
+              "67272434-01a0-5fb2-b171-e3c228d0a0ad",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "efb9c363-e3c9-57fd-83a2-ed7251086b68",
+              "Result"
+            ],
+            "to": [
+              "67272434-01a0-5fb2-b171-e3c228d0a0ad",
+              "Local.Module.CountNotEqualZero"
+            ]
+          },
+          {
+            "from": [
+              "f3572f76-21d7-511b-934a-4ecf34390fc8",
+              "Result"
+            ],
+            "to": [
+              "67272434-01a0-5fb2-b171-e3c228d0a0ad",
+              "Local.Module.SpawnCount"
+            ]
+          },
+          {
+            "from": [
+              "43de52d4-9c0f-511d-8a6b-cb4881653c49",
+              "Dest"
+            ],
+            "to": [
+              "b165a2ab-2d33-564c-8cb5-d5d2395ac59b",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "67272434-01a0-5fb2-b171-e3c228d0a0ad",
+              "Dest"
+            ],
+            "to": [
+              "149981d7-1c1b-5eda-836b-f29e2b12c398",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "149981d7-1c1b-5eda-836b-f29e2b12c398",
+              "Module.Age"
+            ],
+            "to": [
+              "44eafa45-63e3-58a7-a9d5-9b9137828cbe",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "149981d7-1c1b-5eda-836b-f29e2b12c398",
+              "Engine.DeltaTime"
+            ],
+            "to": [
+              "44eafa45-63e3-58a7-a9d5-9b9137828cbe",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "149981d7-1c1b-5eda-836b-f29e2b12c398",
+              "Module.Spawn Time"
+            ],
+            "to": [
+              "135bf605-1255-5014-9700-ab1395146dd8",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "149981d7-1c1b-5eda-836b-f29e2b12c398",
+              "Module.Age"
+            ],
+            "to": [
+              "135bf605-1255-5014-9700-ab1395146dd8",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "06263c13-52d1-5868-a562-84d3279d8f72",
+              "Result"
+            ],
+            "to": [
+              "9a6ff11b-a23b-56a7-b965-eb1c792c5b79",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "ff2d2c1b-d66c-5b49-90e4-f222d49b6e48",
+              "Output 1"
+            ],
+            "to": [
+              "9a6ff11b-a23b-56a7-b965-eb1c792c5b79",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "9a6ff11b-a23b-56a7-b965-eb1c792c5b79",
+              "Result"
+            ],
+            "to": [
+              "64fd9373-a394-5187-83dc-0e5fdab9f29f",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "b046210d-5985-54e6-a434-82435f73ad3a",
+              "Result"
+            ],
+            "to": [
+              "64fd9373-a394-5187-83dc-0e5fdab9f29f",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "149981d7-1c1b-5eda-836b-f29e2b12c398",
+              "Module.Spawn Time"
+            ],
+            "to": [
+              "06263c13-52d1-5868-a562-84d3279d8f72",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "44eafa45-63e3-58a7-a9d5-9b9137828cbe",
+              "Result"
+            ],
+            "to": [
+              "06263c13-52d1-5868-a562-84d3279d8f72",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "94c80801-ac94-5e32-8143-d68ad9e89cf3",
+              "Result"
+            ],
+            "to": [
+              "cece100b-045f-5982-8dde-58462b82985f",
+              "NiagaraBool if true"
+            ]
+          },
+          {
+            "from": [
+              "64fd9373-a394-5187-83dc-0e5fdab9f29f",
+              "Result"
+            ],
+            "to": [
+              "cece100b-045f-5982-8dde-58462b82985f",
+              "NiagaraBool if false"
+            ]
+          },
+          {
+            "from": [
+              "7767a42b-b093-5485-8b22-7c7c84eeda83",
+              "RandomFloat"
+            ],
+            "to": [
+              "10c470e3-fcc5-56ef-ac39-c4301cdc624d",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "149981d7-1c1b-5eda-836b-f29e2b12c398",
+              "Module.Spawn Probability"
+            ],
+            "to": [
+              "10c470e3-fcc5-56ef-ac39-c4301cdc624d",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "135bf605-1255-5014-9700-ab1395146dd8",
+              "Result"
+            ],
+            "to": [
+              "b046210d-5985-54e6-a434-82435f73ad3a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "ff2d2c1b-d66c-5b49-90e4-f222d49b6e48",
+              "Output 1"
+            ],
+            "to": [
+              "b046210d-5985-54e6-a434-82435f73ad3a",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "67272434-01a0-5fb2-b171-e3c228d0a0ad",
+              "Dest"
+            ],
+            "to": [
+              "43de52d4-9c0f-511d-8a6b-cb4881653c49",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "d82b7a52-50c1-5765-b0d8-d46af2b63849",
+              "NiagaraBool"
+            ],
+            "to": [
+              "43de52d4-9c0f-511d-8a6b-cb4881653c49",
+              "Local.Module.SpawningIsValid"
+            ]
+          },
+          {
+            "from": [
+              "06263c13-52d1-5868-a562-84d3279d8f72",
+              "Result"
+            ],
+            "to": [
+              "43de52d4-9c0f-511d-8a6b-cb4881653c49",
+              "Local.Module.SpawnStartDT"
+            ]
+          },
+          {
+            "from": [
+              "9a6ff11b-a23b-56a7-b965-eb1c792c5b79",
+              "Result"
+            ],
+            "to": [
+              "94c80801-ac94-5e32-8143-d68ad9e89cf3",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "b046210d-5985-54e6-a434-82435f73ad3a",
+              "Result"
+            ],
+            "to": [
+              "94c80801-ac94-5e32-8143-d68ad9e89cf3",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "10c470e3-fcc5-56ef-ac39-c4301cdc624d",
+              "Result"
+            ],
+            "to": [
+              "94c80801-ac94-5e32-8143-d68ad9e89cf3",
+              "C"
+            ]
+          },
+          {
+            "from": [
+              "5f35ea63-04be-5c0d-a5e9-dcfca69f1235",
+              "Result"
+            ],
+            "to": [
+              "d82b7a52-50c1-5765-b0d8-d46af2b63849",
+              "NiagaraBool if true"
+            ]
+          },
+          {
+            "from": [
+              "cece100b-045f-5982-8dde-58462b82985f",
+              "NiagaraBool"
+            ],
+            "to": [
+              "d82b7a52-50c1-5765-b0d8-d46af2b63849",
+              "NiagaraBool if false"
+            ]
+          },
+          {
+            "from": [
+              "149981d7-1c1b-5eda-836b-f29e2b12c398",
+              "Emitter.LoopCount"
+            ],
+            "to": [
+              "3d249b22-5643-525b-9b43-19cb46d7c764",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "149981d7-1c1b-5eda-836b-f29e2b12c398",
+              "Module.Loop Count Limit"
+            ],
+            "to": [
+              "3d249b22-5643-525b-9b43-19cb46d7c764",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "cece100b-045f-5982-8dde-58462b82985f",
+              "NiagaraBool"
+            ],
+            "to": [
+              "5f35ea63-04be-5c0d-a5e9-dcfca69f1235",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "3d249b22-5643-525b-9b43-19cb46d7c764",
+              "Result"
+            ],
+            "to": [
+              "5f35ea63-04be-5c0d-a5e9-dcfca69f1235",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "43de52d4-9c0f-511d-8a6b-cb4881653c49",
+              "Dest"
+            ],
+            "to": [
+              "f65ce7ef-09de-5b37-bbda-bd55c2709db2",
+              "Source"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
