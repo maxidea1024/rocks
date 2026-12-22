@@ -40,6 +40,10 @@
       "source": "Cloth Tether",
       "context": "rocks::ClothTether DisplayName"
     },
+    "046f0a9b-4433-de74-3552-7b15cc3bf59f": {
+      "source": "Recompute Tangents Vertex Mask Channel",
+      "context": "rocks::MeshRenderSection::recomputeTangentsVertexMaskChannel DisplayName"
+    },
     "04b28cf9-12b3-9f10-e807-75814b1c67b9": {
       "source": "Area Stiffness",
       "context": "rocks::ClothConfig::areaStiffnessWeighted DisplayName"
@@ -183,6 +187,10 @@
     "1a5d0c95-1b1c-d266-e623-7c89431ce2fb": {
       "source": "Use Full Precision UVs",
       "context": "rocks::MeshBuildSettings::useFullPrecisionUVs DisplayName"
+    },
+    "1bba3f0d-3b22-6ef2-1960-f139e83f1da7": {
+      "source": "Blue",
+      "context": "rocks::SkinVertexColorChannel::Blue DisplayName"
     },
     "1bc2ad2a-819f-5885-753e-2dafd6e94278": {
       "source": "Outer Lift",
@@ -331,6 +339,10 @@
     "2b6ad617-804b-455b-8c84-9df430360016": {
       "source": "Angular Velocity Scale",
       "context": "rocks::ClothConfig::angularVelocityScale DisplayName"
+    },
+    "2bc27929-19ea-626d-d727-b64677a1eaf3": {
+      "source": "Red",
+      "context": "rocks::SkinVertexColorChannel::Red DisplayName"
     },
     "2bd0f0ba-9537-21f1-8672-60514f127579": {
       "source": "Cloth Bindings",
@@ -507,6 +519,10 @@
     "40bc300b-b526-c25e-00d3-b958d58e9a13": {
       "source": "Max Triangles Count",
       "context": "rocks::MeshReductionSettings::maxTriangles DisplayName"
+    },
+    "4154f975-cd11-6065-62dc-ec547079a36b": {
+      "source": "Green",
+      "context": "rocks::SkinVertexColorChannel::Green DisplayName"
     },
     "41f3d691-b797-5030-98d4-c15bd64eab33": {
       "source": "Name",
@@ -1052,6 +1068,10 @@
       "source": "Tex Coords",
       "context": "rocks::SkinnedRenderLod::texCoords DisplayName"
     },
+    "8bd922b9-8dda-31b3-45a7-e43cd134b941": {
+      "source": "Recompute Tangent",
+      "context": "rocks::MeshRenderSection::recomputeTangent DisplayName"
+    },
     "8bdef099-be1b-2d39-79a2-79e6e2656a85": {
       "source": "Flatness Ratio",
       "context": "rocks::ClothConfig::flatnessRatio DisplayName"
@@ -1332,6 +1352,10 @@
       "source": "Use CCD",
       "context": "rocks::ClothConfig::useCcd DisplayName"
     },
+    "b05ff087-774f-f93a-417c-19daefdd10c2": {
+      "source": "Generate Up To LOD Index",
+      "context": "rocks::MeshSectionInfo::generateUpToLodIndex DisplayName"
+    },
     "b12351f4-f80e-9151-6944-52588b517fca": {
       "source": "Use Multiple Influences",
       "context": "rocks::ClothingLod::useMultipleInfluences DisplayName"
@@ -1339,6 +1363,10 @@
     "b17127c9-7942-f81f-0f03-2e527e1b81f0": {
       "source": "Cloth Shared Config",
       "context": "rocks::ClothSharedConfig DisplayName"
+    },
+    "b17abcf8-5ae7-d0c2-a575-f818c041ea95": {
+      "source": "None",
+      "context": "rocks::SkinVertexColorChannel::None DisplayName"
     },
     "b214068c-346f-9034-6cb5-90b3bcb109e8": {
       "source": "Use Xpbd Constraints",
@@ -1435,6 +1463,10 @@
     "bb6844d7-9e19-9cd5-e1ee-7a3cb6f53cb7": {
       "source": "Bones to Remove",
       "context": "rocks::SkeletalMeshSourceLod::bonesToRemove DisplayName"
+    },
+    "bbf8de9e-2b37-5a84-f723-8ff9caaf6aeb": {
+      "source": "Skin Vertex Color Channel",
+      "context": "rocks::SkinVertexColorChannel DisplayName"
     },
     "bc569faa-83cf-0b28-f16a-1345287e918c": {
       "source": "Skinned Asset",
@@ -1720,6 +1752,10 @@
       "source": "Distance Field Resolution Scale",
       "context": "rocks::MeshBuildSettings::distanceFieldResolutionScale DisplayName"
     },
+    "e662f913-62db-51a7-2eee-b3a8f2f4ff10": {
+      "source": "Recompute Tangent",
+      "context": "rocks::MeshSectionInfo::recomputeTangent DisplayName"
+    },
     "e69497b7-8856-4f03-4e1d-fbc10f233513": {
       "source": "Generate Unique Lightmap UVs",
       "context": "rocks::MeshReductionSettings::generateUniqueLightmapUVs DisplayName"
@@ -1775,6 +1811,10 @@
     "ed5cb9ca-72ac-2302-9d4b-725c82e3b2e3": {
       "source": "Static Mesh Render Data",
       "context": "rocks::StaticMeshRenderData DisplayName"
+    },
+    "ed70194b-a038-f44d-782e-486892ed2a02": {
+      "source": "Recompute Tangents Vertex Mask Channel",
+      "context": "rocks::MeshSectionInfo::recomputeTangentsVertexMaskChannel DisplayName"
     },
     "edd9448c-cc20-35fd-f7d5-da7b9b381793": {
       "source": "Screen Size",
