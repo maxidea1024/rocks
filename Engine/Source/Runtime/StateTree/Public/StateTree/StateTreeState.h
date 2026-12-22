@@ -7,6 +7,7 @@
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/ObjectRefs.h>
 #include <Object/PropertyBag.h>
 #include <StateTree/StateTreeCondition.h>
 #include <StateTree/StateTreeConsideration.h>
@@ -17,6 +18,8 @@
 #include <Tags/Tag.h>
 
 namespace rocks {
+
+class StateTree;
 
 // StateTree 상태다(UE UStateTreeState — Docs/Design/StateTree 3.5절). 에셋 하위 객체다. 부모는
 // 저장하지 않는다 — 컴파일이 subTrees·children을 따라가며 정한다.
@@ -43,7 +46,7 @@ public:
     ROCKS_PROPERTY(Edit, Category = "State") tags::Tag tag;
     // 상태 종류다(UE Type).
     ROCKS_PROPERTY(Edit, Category = "State") StateTreeStateType type = StateTreeStateType::State;
-    // 자식 선택 방식이다(UE SelectionBehavior). Linked 상태는 쓰지 않는다.
+    // 자식 선택 방식이다(UE SelectionBehavior). Linked·LinkedAsset 상태는 쓰지 않는다.
     ROCKS_PROPERTY(Edit, Category = "State")
     StateTreeStateSelectionBehavior selectionBehavior =
         StateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
@@ -51,6 +54,14 @@ public:
     // 아래에서 돌고, Succeeded나 Failed로 끝나면 이 상태가 그 결과로 완료된다. 다른 종류의 상태는
     // 쓰지 않는다.
     ROCKS_PROPERTY(Edit, Category = "State") Guid linkedSubtree;
+    // LinkedAsset 상태가 부르는 StateTree다(UE LinkedAsset). 이 상태에 들어가면 그 에셋의
+    // evaluator와 전역 task가 시작하고 첫 상태가 아래에서 돈다. 전역 task나 상태가 Succeeded나
+    // Failed로 끝나면 이 상태가 그 결과로 완료된다. 스키마 클래스가 이 에셋과 같아야 한다. 비어
+    // 있으면 실행 쪽이 상태 태그로 채워야 선택된다(StateTreeInstanceData::SetLinkedOverrides).
+    // 다른 종류의 상태는 쓰지 않는다.
+    //   combat->type = StateTreeStateType::LinkedAsset;
+    //   registry.SetReference(access, combatHandle, combat->linkedAsset, combatTree);
+    ROCKS_PROPERTY(Edit, Category = "State") ObjectRef<StateTree> linkedAsset;
     // task 완료 방식이다(UE TasksCompletion).
     ROCKS_PROPERTY(Edit, Category = "State")
     StateTreeTaskCompletionType tasksCompletion = StateTreeTaskCompletionType::Any;
@@ -66,9 +77,10 @@ public:
     // 상태 매개변수의 서술과 기본값이다(UE Parameters.Parameters). 이 상태와 자손 상태의 노드가
     // binding 소스로 쓴다.
     ROCKS_PROPERTY(Edit, Category = "State") PropertyBag parameters;
-    // Linked 상태가 바꾼 매개변수의 서술 id다(UE Parameters.PropertyOverrides). 연결된 Subtree의
-    // 매개변수 가운데 여기 든 것만 parameters의 값을 쓰고, 나머지는 Subtree의 기본값이다. binding은
-    // 어느 쪽 값이든 덮는다. 다른 종류의 상태는 쓰지 않는다.
+    // Linked·LinkedAsset 상태가 바꾼 매개변수의 서술 id다(UE Parameters.PropertyOverrides). 부르는
+    // Subtree의 매개변수(LinkedAsset은 에셋의 전역 매개변수) 가운데 여기 든 것만 parameters의 값을
+    // 쓰고, 나머지는 불리는 쪽의 기본값이다. binding은 어느 쪽 값이든 덮는다. 다른 종류의 상태는
+    // 쓰지 않는다.
     ROCKS_PROPERTY(Edit, Category = "State") Array<Guid> parameterOverrides;
     // Tick마다 그 상태 task 앞에서 매개변수 binding을 다시 복사한다(UE
     // bCopyParameterBindingsOnTick).
@@ -95,8 +107,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeTask> tasks;
     // 전환이다(UE Transitions).
     ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeTransition> transitions;
-    // 자식 상태다(UE Children). Linked 상태의 자식은 쓰지 않는다. Subtree 자식은 이 상태의 선택에
-    // 들지 않고 따로 부르는 묶음이 된다.
+    // 자식 상태다(UE Children). Linked·LinkedAsset 상태의 자식은 쓰지 않는다. Subtree 자식은 이
+    // 상태의 선택에 들지 않고 따로 부르는 묶음이 된다.
     ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeState> children;
 };
 

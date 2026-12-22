@@ -77,7 +77,7 @@ struct Scene {
         NetConnectionBedDesc desc;
         desc.clientCount = clients;
         desc.connection.captureBytes = captureBytes;
-        desc.connection.timeoutNs = 3'000'000'000;
+        desc.connection.timeoutMs = 3'000;
         if (!scratch.Make() || !bed.TryInitialize(desc, quiet, quiet) || !bed.TryConnectAll()) {
             return false;
         }

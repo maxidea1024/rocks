@@ -37,6 +37,8 @@ private:
     ErrorCode Fail(ignis::BakeWorkerFailure failure, uint64 value) noexcept;
     bool HasError() const noexcept;
     ErrorCode ReadOutput(StringView name, Array<uint8>& bytes, bool& isRead) noexcept;
+    // 단위 파일 끝의 해시만 읽는다. 그림자 단위 파일은 수백 MB일 수 있어 통째로 읽지 않는다.
+    ErrorCode ReadUnitHash(uint32 unit, ContentHash& hash, bool& isRead) noexcept;
 
     const BakeWorkerRunDesc& desc_;
     BakeWorkerRunResult& out_;

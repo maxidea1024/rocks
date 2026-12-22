@@ -43,6 +43,7 @@ const char* NetCloseReasonName(NetCloseReason reason) noexcept {
         "path_lost",
         "superseded",
         "internal_error",
+        "join_timeout",
     };
     const uint8 index = static_cast<uint8>(reason);
     return index < NetCloseReasonCount ? Names[index] : "unknown";

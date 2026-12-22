@@ -43,7 +43,7 @@ UE 원본:
 
 - UE는 노드 형식 허용을 편집기 선택기만 막고 상태 종류·선택 방식 제한은 Warning 뒤 컴파일을 실패시킨다. Rocks는 데이터가 다른 길(도구·import)로도 들어오므로 셋 다 컴파일 Error다(SRD42 — SRD20과 같은 까닭).
 - 검사 순서: 상태 종류 제한은 SR1의 `Unsupported` 검사(3.5절) 뒤, 선택 방식 제한은 종류 제한 뒤다. 한 상태가 둘 다 어기면 둘 다 알린다(단계 안 Error 모으기 — 3.7절).
-- 뒤 단계 함수: `IsScheduledTickAllowed`(SR3), `GetGlobalParameterDataType`(SR2c), `GetStateSelectionRules`(SR4 — 그 전에는 SRD23 고정). UE 편집기 전용 `AllowEnterConditions`·`AllowUtilityConsiderations`·`AllowEvaluators`·`AllowMultipleTasks`·`AllowGlobalParameters`·`AllowQueuedCompilation`은 컴파일이 쓰지 않으므로 Strata StateTree 편집 단계에서 스키마에 더한다.
+- 뒤 단계 함수: `IsScheduledTickAllowed`(SR3), `GetGlobalParameterDataType`(SR2c), `GetStateSelectionRules`(SR4e — 10.12절). UE 편집기 전용 `AllowEnterConditions`·`AllowUtilityConsiderations`·`AllowEvaluators`·`AllowMultipleTasks`·`AllowGlobalParameters`·`AllowQueuedCompilation`은 컴파일이 쓰지 않으므로 Strata StateTree 편집 단계에서 스키마에 더한다.
 - 스키마는 template이 쥐지 않는다(template은 에셋 객체를 가리키지 않는다 — 1.3절). 실행에 필요한 것(문맥 data 서술)은 컴파일이 template에 옮긴다.
 
 ### 6.3 문맥 data 서술과 번호
@@ -154,7 +154,7 @@ public:
 };
 ```
 
-**view 저장**: 문맥이 고정 칸 `InlineArray<StateTreeDataView, StateTreeMaxDataViews>`(64)를 가진다 — 앞은 문맥 data(template 수), 뒤는 수집한 외부 data다(UE `ContextAndExternalDataViews`). 외부 data view 자리는 `문맥 data 수 + 외부 번호`다. 처음 쓸 때(설정·수집) 그 template의 수로 연다. 문맥마다 저장하므로 부모 문맥 없이 콜백 안에서 새로 만든 문맥(5.6절)은 문맥 data가 비어 있다 — 그 문맥은 부모 문맥 생성자로 만들거나 다시 설정한다. 실행 중 할당이 없다(SRD44).
+**view 저장**: 문맥이 고정 칸 `InlineArray<StateTreeDataView, StateTreeMaxDataViews>`를 가진다 — 앞은 문맥 data(template 수), 뒤는 수집한 외부 data다(UE `ContextAndExternalDataViews`). SR4d1b부터 칸은 `StateTreeMaxContextDataViews`(128)개이고 template마다의 외부 data가 이어 쌓인다. 외부 data view 자리는 `그 template 묶음의 시작 + 외부 번호`다(10.10절). 처음 쓸 때(설정·수집) 그 template의 수로 연다. 문맥마다 저장하므로 부모 문맥 없이 콜백 안에서 새로 만든 문맥(5.6절)은 문맥 data가 비어 있다 — 그 문맥은 부모 문맥 생성자로 만들거나 다시 설정한다. 실행 중 할당이 없다(SRD44).
 
 ### 6.6 수집과 검사 시점
 

@@ -18,6 +18,7 @@ namespace tags {
 class TagDictionary;
 } // namespace tags
 
+class StateTreeObjectAccess;
 struct StateTreeDelegateDispatcher;
 
 // 간직했다가 노드 콜백 밖에서 쓰는 실행 문맥이다(UE FStateTreeWeakExecutionContext —
@@ -39,9 +40,9 @@ struct StateTreeDelegateDispatcher;
 //       now.BroadcastDelegate(instance->onLoaded);
 //   });
 //
-// 수명: instance data의 allocator와, 문맥이 받은 태그 사전보다 오래 살면 안 된다. instance data
-// 자신은 먼저 사라져도 된다(무효가 된다).
-// 스레드: instance data를 가진 쪽 스레드 전용이다. 다른 스레드의 일은 그 스레드로 넘긴 뒤 부른다.
+// 수명: instance data의 allocator와, 문맥이 받은 태그 사전·객체 접근보다 오래 살면 안 된다.
+// instance data 자신은 먼저 사라져도 된다(무효가 된다). 스레드: instance data를 가진 쪽 스레드
+// 전용이다. 다른 스레드의 일은 그 스레드로 넘긴 뒤 부른다.
 class ROCKS_STATETREE_API StateTreeWeakExecutionContext {
 public:
     // 무효인 문맥이다.
@@ -102,10 +103,13 @@ private:
 
     WeakPtr<StateTreeInstanceAnchor> anchor_;
     const tags::TagDictionary* tags_ = nullptr;
+    const StateTreeObjectAccess* objects_ = nullptr;
     // 만든 실행의 번호다(0은 노드 밖에서 만들었다).
     uint32 executionId_ = 0;
     // 노드가 속한 활성 상태의 id다(전역 노드는 0).
     uint32 stateId_ = 0;
+    // 노드의 실행 tree id다(노드 밖에서 만들었으면 0).
+    uint32 treeId_ = 0;
     StateTreeIndex16 node_;
 };
 

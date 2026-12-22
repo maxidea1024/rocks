@@ -1,5 +1,8 @@
 #include "StateTreeCopyRules.h"
 
+#include <Base/Guid.h>
+#include <Object/ClassRef.h>
+#include <Object/Object.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 #include <Object/ValueLocation.h>
@@ -8,6 +11,10 @@
 namespace rocks {
 
 namespace {
+
+static_assert(sizeof(ClassRef<Object>) == sizeof(Guid) &&
+                  alignof(ClassRef<Object>) == alignof(Guid),
+              "ClassRef<T> holds only a TypeId for every T");
 
 // 크기만큼 byte 복사하는 같은 형식 값이다(7.7절 Plain 행).
 bool IsPlainKind(ValueKind kind) noexcept {
@@ -173,6 +180,11 @@ StateTreeCopyRules::Decision StateTreeCopyRules::Decide(TypeRegistry& types, con
 
     // Enum 소스 → underlying과 같은 정수 대상이다(UE enum underlying SameType).
     if (from.kind == ValueKind::Enum && to.kind == from.underlying) {
+        return Make(StateTreeCopyKind::Plain);
+    }
+
+    // 클래스 id를 Guid로 받는다(11.11절 — 두 형식의 배치가 같다).
+    if (from.kind == ValueKind::ClassReference && to.kind == ValueKind::Guid) {
         return Make(StateTreeCopyKind::Plain);
     }
 

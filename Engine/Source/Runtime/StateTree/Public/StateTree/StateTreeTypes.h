@@ -27,10 +27,15 @@ inline constexpr uint32 StateTreeMaxTasksPerGroup = 32;
 // 상태 수 상한이다. 번호가 특별 handle 값(0xFFFC–0xFFFF)에 닿지 않는다(3.7절 1 — SRD21).
 inline constexpr uint32 StateTreeMaxStates = 0xFFFC;
 
-// 실행 문맥 하나가 담는 문맥 data·외부 data view 수 상한이다(Docs/Design/StateTree 6.5절 —
-// SRD44). 문맥이 고정 칸으로 가져 실행 중 할당이 없다. template의 문맥 + 외부 수가 넘으면 컴파일
-// Error다.
+// template 하나의 문맥 data와 외부 data 서술 수의 상한이다(Docs/Design/StateTree 6.5절 — SRD44).
+// 넘으면 컴파일 Error다.
 inline constexpr uint32 StateTreeMaxDataViews = 64;
+
+// 실행 문맥 하나가 담는 view 수와, 외부 data를 모으는 template 수의 상한이다(10.10절 — SRD88).
+// 도는 모든 에셋이 나눠 쓴다. 문맥이 고정 칸으로 가져 실행 중 할당이 없다. 넘으면 그 에셋을 부르지
+// 못한다(Error).
+inline constexpr uint32 StateTreeMaxContextDataViews = 128;
+inline constexpr uint32 StateTreeMaxExternalDataSets = 16;
 
 // 실행 결과다(UE EStateTreeRunStatus).
 ROCKS_ENUM()
@@ -42,7 +47,7 @@ enum class StateTreeRunStatus : uint8 {
     Unset
 };
 
-// 상태 종류다(UE EStateTreeStateType). LinkedAsset은 SR4d 전까지 컴파일 Unsupported다.
+// 상태 종류다(UE EStateTreeStateType).
 ROCKS_ENUM()
 enum class StateTreeStateType : uint8 {
     State,
@@ -68,6 +73,18 @@ enum class StateTreeStateSelectionBehavior : uint8 {
     TrySelectChildrenWithHighestUtility,
     TrySelectChildrenAtRandomWeightedByUtility,
     TryFollowTransitions
+};
+
+// 두 값을 견주는 연산자다(UE UE::StateTree::EComparisonOperator — 비교 condition의 `left (연산자)
+// right`).
+ROCKS_ENUM()
+enum class StateTreeComparisonOperator : uint8 {
+    Less,
+    LessOrEqual,
+    Equal,
+    NotEqual,
+    GreaterOrEqual,
+    Greater
 };
 
 // task 묶음의 완료 방식이다(UE EStateTreeTaskCompletionType).
@@ -179,6 +196,56 @@ enum class StateTreeFinishTaskType : uint8 {
     Failed,
     Succeeded
 };
+
+// 상태를 고르는 규칙이다(UE EStateTreeStateSelectionRules — bit 값). 스키마의 StateSelectionRules가
+// 정하고 컴파일이 template에 옮긴다(Docs/Design/StateTree 10.12절).
+enum class StateTreeStateSelectionRules : uint8 {
+    // 활성 상태는 완료되었어도 그대로 이어진다(UE 5.6의 동작).
+    None = 0,
+    // 전환의 소스나 대상(과 그 자손)이 완료된 상태면 새 상태로 다시 들어간다. 이 규칙이 없으면 이어
+    // 쓰는 상태의 완료를 지우기만 한다.
+    CompletedTransitionStatesCreateNewStates = 1,
+    // 소스보다 위의 완료된 상태가 그대로 남는 전환은 실패한다. 없으면 완료가 뜻한 전환이 한 Tick
+    // 늦을 수 있다. CompletedTransitionStatesCreateNewStates와 함께일 때만 뜻이 있다.
+    CompletedStateBeforeTransitionSourceFailsTransition = 2,
+    // 이미 활성인 대상과 그 자손도 새 상태로 다시 들어간다. 전환의 ForceChanged·ForceSustained가 그
+    // 전환에서 이 규칙을 켜고 끈다.
+    ReselectedStateCreatesNewStates = 4,
+    Default = CompletedTransitionStatesCreateNewStates |
+              CompletedStateBeforeTransitionSourceFailsTransition
+};
+
+constexpr StateTreeStateSelectionRules operator|(StateTreeStateSelectionRules left,
+                                                 StateTreeStateSelectionRules right) noexcept {
+    return static_cast<StateTreeStateSelectionRules>(static_cast<uint8>(left) |
+                                                     static_cast<uint8>(right));
+}
+
+// rules가 rule의 bit를 모두 가지는지다.
+constexpr bool StateTreeHasRule(StateTreeStateSelectionRules rules,
+                                StateTreeStateSelectionRules rule) noexcept {
+    return (static_cast<uint8>(rules) & static_cast<uint8>(rule)) == static_cast<uint8>(rule);
+}
+
+// 전환의 변화 규칙 change를 tree의 규칙 rules에 얹은 것이다(UE
+// FCompactStateTransition::GetStateSelectionRulesForTransition).
+constexpr StateTreeStateSelectionRules
+StateTreeRulesForTransition(StateTreeStateSelectionRules rules,
+                            StateTreeTransitionChangeTypeRules change) noexcept {
+    constexpr StateTreeStateSelectionRules Reselected =
+        StateTreeStateSelectionRules::ReselectedStateCreatesNewStates;
+    switch (change) {
+    case StateTreeTransitionChangeTypeRules::ForceChanged:
+        return rules | Reselected;
+    case StateTreeTransitionChangeTypeRules::ForceSustained:
+        return static_cast<StateTreeStateSelectionRules>(static_cast<uint8>(rules) &
+                                                         ~static_cast<uint8>(Reselected));
+    case StateTreeTransitionChangeTypeRules::Default:
+        break;
+    }
+
+    return rules;
+}
 
 // 실행 노드 종류다(template 노드 배열 자리 — 3.6절).
 enum class StateTreeNodeKind : uint8 {

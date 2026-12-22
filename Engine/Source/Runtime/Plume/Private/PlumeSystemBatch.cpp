@@ -1,5 +1,6 @@
 #include "PlumeAllocator.h"
 #include "PlumeLog.h"
+#include "PlumeProgramChecks.h"
 
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -21,6 +22,8 @@ namespace {
 // 생성 프레임 새 행의 짧은 갱신 dt와 그 역수다(PUD131 — UE UpdateSystemInstances 2127–2165).
 constexpr float ShortUpdateDeltaTime = 0.0001f;
 constexpr float ShortUpdateInverseDeltaTime = 10000.0f;
+// 이 dt보다 작으면 이미터 tick을 건너뛴다(UE CachedDeltaSeconds < SMALL_NUMBER — Tick_Concurrent).
+constexpr float EmitterTickMinDeltaTime = 1.0e-8f;
 
 constexpr usize SpawnPlan = 0;
 constexpr usize UpdatePlan = 1;
@@ -35,39 +38,6 @@ constexpr int32 SystemScriptEmitter = -1;
 // 생성 정보 struct 성분 수다(float InterpStartDt·IntervalDt → int32 Count·SpawnGroup — 8.16.6절).
 constexpr uint32 SpawnInfoFloats = 2;
 constexpr uint32 SpawnInfoInts = 2;
-
-constexpr uint32 KindIndex(PlumeVmComponentKind kind) noexcept {
-    return static_cast<uint32>(kind);
-}
-
-// 프로그램 데이터셋의 입력 수가 layout 성분 수와 같은가.
-bool InputsMatch(const PlumeVmDataSetLayout& counts, const PlumeDataSetLayout& layout) noexcept {
-    return counts.inputs[KindIndex(PlumeVmComponentKind::Float)] == layout.FloatComponentCount() &&
-           counts.inputs[KindIndex(PlumeVmComponentKind::Int32)] == layout.Int32ComponentCount() &&
-           counts.inputs[KindIndex(PlumeVmComponentKind::Half)] == layout.HalfComponentCount();
-}
-
-bool WritesKind(const PlumeVmProgram& program, PlumeVmComponentKind kind, uint32 count) noexcept {
-    if (program.DataSet(InstanceDataSet).outputs[KindIndex(kind)] != count) {
-        return false;
-    }
-
-    for (uint32 component = 0; component < count; ++component) {
-        if (!program.WritesOutput(InstanceDataSet, kind, component)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-// 시스템 스크립트가 인스턴스 열을 모두 쓰는가(쓰지 않는 열은 두 버퍼를 번갈아 쓰는 데이터셋에서
-// 앞 프레임 값이 남는다).
-bool WritesEveryColumn(const PlumeVmProgram& program, const PlumeDataSetLayout& layout) noexcept {
-    return WritesKind(program, PlumeVmComponentKind::Float, layout.FloatComponentCount()) &&
-           WritesKind(program, PlumeVmComponentKind::Int32, layout.Int32ComponentCount()) &&
-           WritesKind(program, PlumeVmComponentKind::Half, layout.HalfComponentCount());
-}
 
 bool HasParameters(const PlumeCompiledScriptData& script) noexcept {
     return script.parameterLayout.VariableCount() > 0;
@@ -91,8 +61,8 @@ Result<void> LoadSystemProgram(const PlumeCompiledScriptData& script,
     const bool hasParameters = HasParameters(script);
     const uint32 dataSets = hasParameters ? InstanceAndParameterDataSets : InstanceOnlyDataSets;
     if (out.DataSetCount() != dataSets || out.UniformCount() != script.stats.uniformCount ||
-        !InputsMatch(out.DataSet(InstanceDataSet), instanceLayout) ||
-        !WritesEveryColumn(out, instanceLayout)) {
+        !detail::PlumeInputsMatch(out.DataSet(InstanceDataSet), instanceLayout) ||
+        !detail::PlumeWritesEveryColumn(out, InstanceDataSet, instanceLayout)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -101,10 +71,11 @@ Result<void> LoadSystemProgram(const PlumeCompiledScriptData& script,
     }
 
     const PlumeVmDataSetLayout& parameters = out.DataSet(ParameterDataSet);
-    const bool noOutputs = parameters.outputs[KindIndex(PlumeVmComponentKind::Float)] == 0 &&
-                           parameters.outputs[KindIndex(PlumeVmComponentKind::Int32)] == 0 &&
-                           parameters.outputs[KindIndex(PlumeVmComponentKind::Half)] == 0;
-    if (!noOutputs || !InputsMatch(parameters, script.parameterLayout)) {
+    const bool noOutputs =
+        parameters.outputs[detail::PlumeKindIndex(PlumeVmComponentKind::Float)] == 0 &&
+        parameters.outputs[detail::PlumeKindIndex(PlumeVmComponentKind::Int32)] == 0 &&
+        parameters.outputs[detail::PlumeKindIndex(PlumeVmComponentKind::Half)] == 0;
+    if (!noOutputs || !detail::PlumeInputsMatch(parameters, script.parameterLayout)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -205,8 +176,9 @@ PlumeSystemBatch::PlumeSystemBatch() noexcept
       userValues_(detail::PlumeAllocator()), emitterSettings_(detail::PlumeAllocator()),
       emitterInitialStates_(detail::PlumeAllocator()), plans_(detail::PlumeAllocator()),
       spawnUniforms_(detail::PlumeAllocator()), updateUniforms_(detail::PlumeAllocator()),
-      shortUniforms_(detail::PlumeAllocator()), instances_(detail::PlumeAllocator()),
-      running_(detail::PlumeAllocator()), pending_(detail::PlumeAllocator()) {
+      shortUniforms_(detail::PlumeAllocator()), emitterScripts_(detail::PlumeAllocator()),
+      instances_(detail::PlumeAllocator()), running_(detail::PlumeAllocator()),
+      pending_(detail::PlumeAllocator()) {
 }
 
 PlumeSystemBatch::~PlumeSystemBatch() noexcept = default;
@@ -329,6 +301,26 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
         }
 
         if (auto pushed = emitterInitialStates_.TryPushBack(state); !pushed) {
+            return pushed;
+        }
+
+        // 입자 스크립트는 Active로 시작하는 이미터만 읽는다(꺼짐·GPU·보간은 돌지 않는다).
+        UniquePtr<PlumeEmitterScripts> scripts;
+        if (state == PlumeExecutionState::Active) {
+            auto made = UniquePtr<PlumeEmitterScripts>::TryMake(detail::PlumeAllocator());
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            if (auto loaded = made.Value()->Load(data, static_cast<int32>(index), emitter);
+                !loaded) {
+                return loaded;
+            }
+
+            scripts = Move(made.Value());
+        }
+
+        if (auto pushed = emitterScripts_.TryPushBack(Move(scripts)); !pushed) {
             return pushed;
         }
     }
@@ -459,6 +451,13 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
             return InstanceResult::Failure(reset.Error());
         }
 
+        if (emitterScripts_[index].Get() != nullptr) {
+            if (auto particles = emitter.Value()->InitializeParticles(*emitterScripts_[index]);
+                !particles) {
+                return InstanceResult::Failure(particles.Error());
+            }
+        }
+
         PlumeEngineEmitterFrame& frame = emitter.Value()->MutableFrame();
         frame.id = static_cast<int32>(index);
         frame.randomSeed =
@@ -504,6 +503,15 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
 
     (void)instances_.TryPushBack(Move(made.Value())); // 위에서 자리를 잡았다
     return InstanceResult::Success(result);
+}
+
+Result<PlumeSystemInstance*>
+PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings) noexcept {
+    if (hostRandom_ == nullptr) {
+        return Result<PlumeSystemInstance*>::Failure(ErrorCode::WrongContext);
+    }
+
+    return AddInstance(instanceSettings, *hostRandom_);
 }
 
 Result<void> PlumeSystemBatch::RemoveInstance(PlumeSystemInstance* instance) noexcept {
@@ -555,6 +563,8 @@ Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
         return Result<void>::Success();
     }
 
+    vmOptions_ = args.vmOptions;
+    scheduler_ = args.scheduler;
     const int32 existing = static_cast<int32>(running_.Size());
     const int32 spawnCount = static_cast<int32>(pending_.Size());
     if (existing + spawnCount == 0) {
@@ -600,6 +610,10 @@ Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
         return Result<void>::Success();
     }
 
+    if (args.deltaTime >= EmitterTickMinDeltaTime) {
+        TickEmitters(args);
+    }
+
     if (auto completed = CompleteInstances(); !completed) {
         Disable("could not remove completed instances", completed.Error());
         return Result<void>::Success();
@@ -636,6 +650,7 @@ void PlumeSystemBatch::GatherFrame(PlumeSystemInstance& instance, const PlumeBat
         }
 
         emitterFrame = emitter.Frame();
+        emitterFrame.numParticles = emitter.NumParticles();
         particles += emitterFrame.numParticles;
         ++alive;
     }
@@ -768,6 +783,8 @@ Result<void> PlumeSystemBatch::Execute(const PlumeVmProgram& program, Span<const
     args.dataSets = Span<const PlumeVmDataSetBinding>(
         dataSets, hasParameters ? InstanceAndParameterDataSets : InstanceOnlyDataSets);
     args.randomSeed = PlumeSystemRunSeed(tickCount_, run);
+    args.options = vmOptions_;
+    args.scheduler = scheduler_;
     auto report = ExecutePlumeVm(program, args);
     if (!report) {
         return Result<void>::Failure(report.Error());
@@ -826,6 +843,37 @@ void PlumeSystemBatch::TransferResults() noexcept {
             for (usize info = 0; info < requests.Size(); ++info) {
                 requests[info] =
                     ReadSpawnRequest(layout, buffer, compiledEmitter.spawnInfos[info], bufferRow);
+            }
+        }
+    }
+}
+
+void PlumeSystemBatch::TickEmitters(const PlumeBatchTickArgs& args) noexcept {
+    // UE Tick_Concurrent: 끝난 인스턴스는 건너뛰고, tick할 이미터(ShouldTick)의 PreTick을 slot
+    // 차례로 모두 돈 뒤 Tick을 slot 차례로 돈다(PreTick은 ShouldTick을 바꾸지 않는다).
+    const ParticleBuffer* instances = instanceData_.CurrentData();
+    for (usize row = 0; row < running_.Size(); ++row) {
+        PlumeSystemInstance& instance = *running_[row];
+        if (instance.actual_ == PlumeExecutionState::Complete ||
+            instance.actual_ == PlumeExecutionState::Disabled) {
+            continue;
+        }
+
+        for (UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
+            if (emitter->ShouldTick()) {
+                emitter->PreTick();
+            }
+        }
+
+        PlumeScriptInputSources sources = InstanceSources(
+            instance, instance.frame_, instance.userIndices_.View(), instance.userWarnings_.View());
+        sources.instances = instances;
+        sources.instanceRow = static_cast<int32>(row);
+        for (usize index = 0; index < instance.emitters_.Size(); ++index) {
+            PlumeEmitterInstance& emitter = *instance.emitters_[index];
+            if (emitter.ShouldTick()) {
+                emitter.Tick(args.deltaTime, sources, instance.emitterFrames_[index],
+                             args.vmOptions, args.scheduler);
             }
         }
     }

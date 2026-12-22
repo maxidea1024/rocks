@@ -715,6 +715,25 @@ World::ComponentSlot World::ComponentSlotAt(ObjectHandle actor, usize index) noe
     return found ? found.Value() : ComponentSlot{};
 }
 
+ObjectHandle World::FindComponent(ObjectHandle actor, TypeId type) noexcept {
+    ObjectAccessScope scope(Access());
+    for (usize index = 0;; ++index) {
+        const ComponentSlot slot = ComponentSlotAt(actor, index);
+        if (index >= slot.count) {
+            return {};
+        }
+
+        if (slot.component.IsNull() || IsPendingDestroy(slot.component)) {
+            continue;
+        }
+
+        const auto lease = objects_.AcquireType(Access(), slot.component);
+        if (lease && lease.Value().IsA(type)) {
+            return slot.component;
+        }
+    }
+}
+
 ObjectHandle World::ComponentAt(ObjectHandle actor, usize index) noexcept {
     auto found = With<Actor>(actor, [index](Actor& owner) noexcept {
         return index < owner.components_.Size() ? owner.components_[index] : ObjectHandle{};

@@ -12,6 +12,8 @@ struct StateTreeActiveFrame {
     StateTreeStateHandle rootState;
     // 경로에서 이 frame의 첫 상태 번호다.
     uint16 statesBegin = 0;
+    // 이 frame이 든 실행 tree의 id다(10.10절). 연결 상태가 부른 Subtree는 앞 frame과 같다.
+    uint32 tree = 0;
 };
 
 } // namespace rocks

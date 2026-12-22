@@ -503,6 +503,17 @@ TEST(BakeFingerprint_StationaryLightValues) {
         return light(
             [](LightComponent& value) noexcept { return value.SetRelativeLocation(MovedPlace); });
     });
+    // 그림자를 끈 광원에 함수를 붙이면 채널 후보가 된다(14.11.2절). 함수 자체는 굽기가 쓰지 않는다.
+    chain.Step("shadows off", Expect::Item, [&]() noexcept {
+        return light([](LightComponent& value) noexcept { return value.SetCastShadows(false); });
+    });
+    chain.Step("light function", Expect::Level, [&]() noexcept {
+        SoftObjectRef<Object> function(fixture.env.allocator);
+        return function.TryAssign(Materials.white, "").IsOk() &&
+               light([&](LightComponent& value) noexcept {
+                   return value.SetLightFunctionMaterial(function);
+               });
+    });
     // Mobility도 항목이다.
     chain.Step("mobility", Expect::Item, [&]() noexcept {
         return light(

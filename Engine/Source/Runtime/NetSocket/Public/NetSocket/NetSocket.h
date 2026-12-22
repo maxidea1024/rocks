@@ -28,6 +28,11 @@ struct NetSocketDesc {
     // 같은 포트를 여러 소켓이 나눠 받는다(SO_REUSEPORT). Linux·Android만 되고 그 밖은
     // Unsupported다.
     bool reusePort = false;
+    // broadcast 주소로 보낼 수 있다.
+    bool allowBroadcast = false;
+    // 있으면 이 IPv6 multicast 그룹으로 온 것도 받는다. 소켓을 여는 때 켜져 있는 망마다 든다. 들지
+    // 못한 망은 로그에 남기고 넘어간다. IPv4 소켓과 메모리 소켓에서는 쓰이지 않는다.
+    NetAddress multicastGroup;
     // 있으면 OS 소켓 대신 이 망에 연다. 소켓보다 오래 살아야 한다.
     NetMemoryNetwork* memoryNetwork = nullptr;
 };

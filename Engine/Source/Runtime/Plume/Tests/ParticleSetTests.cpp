@@ -625,8 +625,14 @@ TEST(Plume_ParticleAllocationModes) {
         {ParticleAllocationMode::FixedCount, 100, 900, 130, 100, 30, false},
         {ParticleAllocationMode::FixedCount, 100, 0, 60, 100, 0, false},
         {ParticleAllocationMode::FixedCount, -1, 0, 60, 0, 60, false},
+        // 상한 판정은 자르기 전 할당(UE AllocationSize)으로 한다: 추정·preAllocation이 넘으면
+        // 필요 수가 작아도 overLimit이고, FixedCount는 preAllocation 기준이라 burst로는 걸리지
+        // 않는다.
         {ParticleAllocationMode::AutomaticEstimate, 0, 2000000, 10, PlumeMaxCpuParticlesPerEmitter,
-         0, false},
+         0, true},
+        {ParticleAllocationMode::ManualEstimate, 2000000, 0, 10, PlumeMaxCpuParticlesPerEmitter, 0,
+         true},
+        {ParticleAllocationMode::FixedCount, 100, 0, 1200000, 100, 1199900, false},
         {ParticleAllocationMode::ManualEstimate, 0, 0, 1200000, PlumeMaxCpuParticlesPerEmitter,
          200000, true},
         {ParticleAllocationMode::FixedCount, 1500000, 0, 1200000, PlumeMaxCpuParticlesPerEmitter,

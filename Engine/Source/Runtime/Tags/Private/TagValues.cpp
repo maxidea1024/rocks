@@ -69,4 +69,43 @@ bool HasTag(const TagDictionary& dictionary, const TagSet& tags, TagId tag) noex
     return false;
 }
 
+bool HasTagExact(const TagDictionary& dictionary, const TagSet& tags, TagId tag) noexcept {
+    if (!tag.IsValid()) {
+        return false;
+    }
+
+    const Guid id = dictionary.IdOf(tag);
+    for (const Tag& value : tags.tags) {
+        if (value.id == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool HasAnyTag(const TagDictionary& dictionary, const TagSet& tags, const TagSet& other,
+               bool exact) noexcept {
+    for (const Tag& value : other.tags) {
+        const TagId tag = Resolve(dictionary, value);
+        if (exact ? HasTagExact(dictionary, tags, tag) : HasTag(dictionary, tags, tag)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool HasAllTags(const TagDictionary& dictionary, const TagSet& tags, const TagSet& other,
+                bool exact) noexcept {
+    for (const Tag& value : other.tags) {
+        const TagId tag = Resolve(dictionary, value);
+        if (!(exact ? HasTagExact(dictionary, tags, tag) : HasTag(dictionary, tags, tag))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace rocks::tags

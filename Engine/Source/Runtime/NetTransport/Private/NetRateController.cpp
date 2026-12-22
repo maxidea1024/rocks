@@ -1,5 +1,7 @@
 #include <NetTransport/NetRateController.h>
 
+#include <NetBase/NetTime.h>
+
 namespace rocks::net {
 namespace {
 
@@ -29,12 +31,12 @@ void NetRateController::Reset(const NetRateLimits& limits, uint64 nowNs) noexcep
     limits_ = limits;
     limits_.minimum = limits.minimum < limits.maximum ? limits.minimum : limits.maximum;
     rate_ = limits_.maximum;
-    nextNs_ = nowNs + limits_.intervalNs;
+    nextNs_ = nowNs + NetMsToNs(limits_.intervalMs);
     clearSinceNs_ = nowNs;
 }
 
 NetRateChange NetRateController::Evaluate(const NetRateSample& sample, uint64 nowNs) noexcept {
-    nextNs_ = nowNs + limits_.intervalNs;
+    nextNs_ = nowNs + NetMsToNs(limits_.intervalMs);
     const uint32 before = rate_;
     if (IsCongested(sample)) {
         clearSinceNs_ = nowNs;
