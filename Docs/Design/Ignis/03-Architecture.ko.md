@@ -34,7 +34,8 @@ UE도 에디터가 장면을 내보내고(`ED/Lightmass/Lightmass.cpp` `FLightma
 | `Ignis` | `Engine/Source/Developer/Ignis` | 검사·추출·라이트맵 배치·머티리얼 굽기·worker 실행·게시·stale 판정, commandlet `bake-lighting` 등록 | IgnisCore, StaticLightingTypes, World, WorldIntegration, TextureTools, Mesh, Material, MaterialCompiler, MeshTools, AssetDatabase, Renderer(하늘 capture의 CPU 참조 함수 — 4.3절) |
 | `IgnisCpu` | `Engine/Source/Developer/IgnisCpu` | CPU 백엔드(Embree BVH, Task 병렬) | IgnisCore, Task, Embree(ThirdParty) |
 | `IgnisGpu` | `Engine/Source/Developer/IgnisGpu` | GPU 백엔드(가속 구조·compute ray query) | IgnisCore, Graphics, ShaderCore |
-| `IgnisWorker` | `Programs/IgnisWorker` | 자식 프로세스 진입점. `BakeScene`을 읽고 백엔드를 돌려 결과 파일을 쓴다 | IgnisCore, IgnisCpu, IgnisGpu, OIDN(ThirdParty) |
+| `IgnisRunner` | `Engine/Source/Developer/IgnisRunner` | worker의 본체. `BakeScene`을 읽고 백엔드를 돌려 단위·결과·진단 파일을 쓴다. World와 에디터 모듈에 기대지 않는다(IGD83) | IgnisCore, IgnisCpu, IgnisGpu, Task, Progress, OIDN(ThirdParty) |
+| `IgnisWorker` | `Programs/IgnisWorker` | 자식 프로세스 진입점. 명령줄을 읽고 `IgnisRunner`를 부른다 | Launch, IgnisRunner |
 | `LightmapUvLayout` | `MeshTools` 안 | 라이트맵 UV 생성(메시 빌드 단계) | MeshTools 기존 의존 |
 | Strata 패널 | Strata 에디터 모듈 | Build Lighting 명령·진행·시각화(12장) | Ignis |
 
