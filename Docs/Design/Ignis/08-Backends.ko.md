@@ -21,8 +21,8 @@ GPU 셰이더는 같은 식을 HLSL로 다시 쓴다(C++와 HLSL을 한 원본�
 
 #### 8.1.1 광선 규칙
 
-- **시작점 offset**: 표면 위 시작점은 기하 법선 방향으로 `max(2^-8 cm, 16 ulp)`만큼 민다(ulp는 위치 성분과 앞 hit 거리 가운데 큰 값에서 — UE `ApplyRayBias`, 14.10.8절). 광선 방향이 면 아래로 가면 반대쪽으로 민다.
-- **closest hit**: 간접·하늘·볼륨 표본 광선. 결과는 (인스턴스, 삼각형, 무게중심 좌표, 앞·뒷면, 거리)다.
+- **시작점 offset**: 표면 위 시작점은 기하 법선 방향으로 `max(2^-8 cm, 16 ulp)`만큼 민다(ulp는 위치 성분과 앞 hit 거리 가운데 큰 값에서 — UE `ApplyRayBias`, 14.10.8절). texel 표본점에서는 광선 방향과 관계없이 늘 + 쪽이다.
+- **closest hit**: 간접·하늘·볼륨 표본 광선. 결과는 (인스턴스, 삼각형, 무게중심 좌표, 앞·뒷면, 거리)와 그 앞 반투명 층의 투과율·발광이다.
 - **any hit**: 그림자 광선. 막힘이 확인되면 끝난다. Translucent 표면은 transmission을 곱하며 계속 간다(최대 8층, 넘으면 막힘으로 치고 IGN022로 센다. 곱하는 순서와 초과 판정은 후보가 오는 순서와 무관하다 — 14.10.8절).
 - **alpha test**: Masked 표면의 후보 hit은 표면 데이터 opacity를 표본해 머티리얼 clip 값보다 작으면 무시한다(6.6절). CPU는 Embree filter 함수, GPU는 ray query 후보 루프에서 한다.
 - **앞·뒷면**: 직접 그림자 광선은 한면 표면의 뒷면을 지나가고(two-sided·`castShadowAsTwoSided`면 막음), 그 밖의 광선은 앞·뒷면 모두에 닿는다(6.6절, UE `LM/Lighting/Embree.cpp:243–256`).
@@ -36,8 +36,8 @@ GPU 셰이더는 같은 식을 HLSL로 다시 쓴다(C++와 HLSL을 한 원본�
   - 빌드 설정: 내부 tasking(`EMBREE_TASKING_SYSTEM=INTERNAL` — TBB 없음), ISPC API 끔, 기하 종류는 삼각형만, `RTC_SCENE_FLAG_ROBUST`, BVH 품질 high.
   - 대상: Win64(x64), Mac(Arm64 — Embree 4의 NEON 경로), Linux x64. 명령 집합은 x64 SSE2, Arm64 NEON 하나씩이고 근사 명령을 정확한 나눗셈으로 바꾸므로 x64 CPU 종류는 결과를 바꾸지 않는다(14.10.2절, IGD68).
   - alpha test·transmission·LOD 거르기는 Embree filter 함수로 한다.
-  - **동률 hit**: closest hit 거리가 같은 후보(겹친 동일 평면 기하)는 (인스턴스 번호, 삼각형 번호)가 작은 쪽을 고른다. intersect filter가 질의 context에 둔 현재 최선 (거리, 번호)와 비교한다. 그래서 BVH 모양(병렬 빌드라 스레드 수에 따라 다를 수 있음)과 무관하게 같은 hit이 나온다(3.5절).
-- **병렬**: `Task` 모듈 `ParallelFor`로 작업 단위를 나눈다. 작업 단위 안 texel 순서는 고정이다. 진행은 `ProgressCounter`로 올린다.
+  - **동률 hit**: closest hit 거리가 같은 후보(겹친 동일 평면 기하)는 (인스턴스 번호, 삼각형 번호)가 작은 쪽을 고른다. intersect filter가 질의 context에 둔 현재 최선 (거리, 번호)와 비교한다. BVH도 메시마다 한 스레드가 만들어 모양이 스레드 수와 무관하다(14.10.11절).
+- **병렬**: `Task` 모듈 `ParallelFor`로 단위 묶음의 줄을 나눈다(14.10.12절). 줄 안 texel 순서는 고정이다. 진행은 `ProgressCounter`로 올린다.
 - **SIMD**: 처음은 광선 하나씩(`rtcIntersect1`·`rtcOccluded1`). 광선 묶음(stream)은 측정 뒤 IG-P 단계에서 정한다.
 - **메모리**: Embree 장면 + 표면 데이터 + 작업 중 단위 누적. 3.7절 상한.
 
@@ -74,7 +74,7 @@ GPU 셰이더는 같은 식을 HLSL로 다시 쓴다(C++와 HLSL을 한 원본�
 - LOD 거르기(8.1.1절): LOD를 따로 굽는 컴포넌트는 LOD마다 TLAS instance를 두고 instance custom index에 (컴포넌트 번호, LOD)를 담는다. LOD 0이 아닌 instance와 그 컴포넌트의 LOD 0 instance는 non-opaque로 올려 candidate 루프에서 규칙대로 거부한다. 나머지 instance는 opaque 그대로다.
 - 표면 데이터는 2D 배열 텍스처(6.7절), 기하 속성(법선·UV·라이트맵 UV)은 구조화 버퍼, 광원·하늘은 상수·구조화 버퍼다.
 - **TDR 회피**: dispatch 하나가 GPU 시간 `gpuDispatchBudgetMs`(기본 50 ms)를 넘지 않게 표본 구간 크기를 timestamp로 맞춘다. 표본 seed가 표본 번호로 정해지고 누적 순서가 위와 같으므로 구간을 어떻게 나눠도 checksum이 같다(13.4절 시험).
-- **장치 분실**: 장치가 사라지면 마지막으로 끝난 작업 단위까지 manifest가 남고, worker는 오류로 끝난다. 다시 시작하면 이어서 굽는다.
+- **장치 분실**: 장치가 사라지면 마지막으로 끝난 작업 단위까지 파일이 남고, worker는 오류로 끝난다. 다시 시작하면 이어서 굽는다.
 
 ### 8.4 GPU를 고르는 조건
 

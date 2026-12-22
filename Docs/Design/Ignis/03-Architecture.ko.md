@@ -30,7 +30,7 @@ UE도 에디터가 장면을 내보내고(`ED/Lightmass/Lightmass.cpp` `FLightma
 | `StaticLightingTypes` | `Engine/Source/Runtime/StaticLightingTypes` | 굽기 설정 형 `LightBakeWorldSettings`·enum·범위 검사(14.8.1절 — World와 `StaticLighting`이 함께 쓴다, IGD31) | Core, ObjectRuntime, CoreTypeBindings |
 | `StaticLightingWorld` | `Engine/Source/Runtime/StaticLightingWorld` | 등록부(World subsystem — 11.2절), 컴포넌트 굽기 키, 유효성 hook | StaticLighting, World, EngineAssets, ModuleLoader |
 | `StaticLightingCook` | `Engine/Source/Developer/StaticLightingCook` | `LevelLightingData` 쿠킹 처리기(프로파일별 HQ·LQ 빼기 — 14.6.9절) | StaticLighting, AssetCooker |
-| `IgnisCore` | `Engine/Source/Developer/IgnisCore` | `BakeScene` 형식·읽기·쓰기, 작업 단위·manifest, 추정식 공통 정의(RNG·표본열·항 정의), 후처리, 인코딩, 결과 파일 형식, 백엔드 interface | Core, Serialization, Compression, ContentHashing, Task, Progress, StaticLighting |
+| `IgnisCore` | `Engine/Source/Developer/IgnisCore` | `BakeScene` 형식·읽기·쓰기, 작업 단위·단위 파일, 추정식 공통 정의(RNG·표본열·항 정의), 후처리, 인코딩, 결과 파일 형식, 백엔드 interface | Core, Serialization, Compression, ContentHashing, Task, Progress, StaticLighting |
 | `Ignis` | `Engine/Source/Developer/Ignis` | 검사·추출·라이트맵 배치·머티리얼 굽기·worker 실행·게시·stale 판정, commandlet `bake-lighting` 등록 | IgnisCore, StaticLightingTypes, World, WorldIntegration, TextureTools, Mesh, Material, MaterialCompiler, MeshTools, AssetDatabase, Renderer(하늘 capture의 CPU 참조 함수 — 4.3절) |
 | `IgnisCpu` | `Engine/Source/Developer/IgnisCpu` | CPU 백엔드(Embree BVH, Task 병렬) | IgnisCore, Embree(ThirdParty) |
 | `IgnisGpu` | `Engine/Source/Developer/IgnisGpu` | GPU 백엔드(가속 구조·compute ray query) | IgnisCore, Graphics, ShaderCore |
@@ -75,7 +75,7 @@ public:
 - **볼륨 벽돌 묶음**: 볼륨 라이트맵 벽돌 64개씩(9.5절).
 - **광원 그림자 tile**: Stationary 광원 하나 × 라이트맵 tile(정적 그림자 mask — 7.5절).
 - 작업 단위 ID는 (종류, 할당 번호, tile 번호)로 정하고 기본 순서는 ID 오름차순이다(미리보기 중에는 보이는 할당이 먼저 — 12.7절). 표본 seed는 단위 ID가 아니라 (scene seed, 굽기 키·LOD(9.6절), 할당 안 texel 위치, 표본 번호)에서 만든다(7.3절). 그래서 어떤 순서·어떤 스레드에서 돌아도, 관계없는 메시를 더해 할당 번호가 바뀌어도 같은 표본열이다.
-- **단위 파일**: worker는 작업 단위마다 누적 값 파일 하나를 `<결과 폴더>/units/`에 원자로 쓴다. 파일이 `BakeScene` revision·설정 해시·백엔드·백엔드 판·표본 수를 담으므로 따로 고쳐 쓰는 manifest는 없다(14.10.12절, IGD75). 다시 시작하면 모두 같은 파일만 이어 쓴다(중단·재개, 12.3절).
+- **단위 파일**: worker는 작업 단위마다 누적 값 파일 하나를 `<결과 폴더>/units/`에 원자로 쓴다. 파일이 `BakeScene` revision(설정 포함)·백엔드·백엔드 판·표본 수를 담으므로 따로 고쳐 쓰는 manifest는 없다(14.10.12절, IGD75). 다시 시작하면 모두 같은 파일만 이어 쓴다(중단·재개, 12.3절).
 
 ### 3.5 결정성
 
@@ -86,7 +86,7 @@ public:
 | 중단 뒤 재개 | 한 번에 구운 것과 checksum이 같다(작업 단위 경계에서만 끊기 때문) |
 
 - 누적은 두 백엔드 모두 texel마다 표본 번호 순서로 지속 누적 버퍼에 바로 더한다(8.3.2절). 작업 단위를 스레드에 나누는 방식, GPU 표본 구간 크기, 미리보기 우선순위(12.7절)가 합 순서를 바꾸지 않는다.
-- 스레드 수는 결정성 조건이 아니다. Embree BVH는 병렬 빌드라 모양이 스레드 수에 따라 다를 수 있으므로 closest hit의 같은 거리 동률은 정해진 규칙으로 고른다(8.2절). 스레드 수 1·4·전체에서 checksum이 같은지 13.10절에서 확인한다.
+- 스레드 수는 결정성 조건이 아니다. 메시 하나의 BVH는 한 스레드가 만들어 모양이 늘 같고, closest hit의 같은 거리 동률은 정해진 규칙으로 고른다(8.2절). 스레드 수 1·4·전체에서 checksum이 같은지 13.10절에서 확인한다.
 - denoise(OIDN)는 같은 판·같은 ISA에서 같은 결과다. denoise 판과 ISA 등급을 checksum 입력에 넣는다. tiling 고정값과 스레드 수 조건은 10.3절이다.
 - checksum은 엔진 공용 콘텐츠 해시(BLAKE3)다.
 
@@ -100,5 +100,5 @@ public:
 
 ### 3.7 메모리 상한
 
-- CPU: BVH + 표면 데이터 + 작업 중 누적 값. 설정 `cpuMemoryBudgetMiB`(기본 0 = 물리 메모리의 절반)를 넘을 것 같으면 Prepare가 필요량과 상한을 담은 오류 IGN019를 낸다.
+- CPU: BVH + 표면 데이터 + 처리 중인 표본점과 누적 값. 설정 `cpuMemoryBudgetMiB`(기본 0 = 물리 메모리의 절반)를 넘으면 그때의 사용량·더 달라고 한 양·상한을 담은 오류 IGN019를 낸다(14.10.11절).
 - GPU: 가속 구조 + 표면 데이터 atlas + tile 누적 버퍼. `gpuMemoryBudgetMiB`(기본 0 = 장치 local 메모리의 절반)를 넘으면 tile을 한 번에 적게 올린다. 그래도 장면 자체(가속 구조 + 표면 데이터)가 안 들어가면 오류다(`Auto`면 CPU로 가고 이유를 Info로 남긴다).

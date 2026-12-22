@@ -22,14 +22,14 @@ Commandlet bake-lighting --project=<.rproject> --level=<레벨 경로>[,<레벨 
 ```
 
 - `--level`의 첫 레벨이 주 Level이고 나머지는 그 World에 단독 편입한다(에디터에서 연 상태와 같다). `--only-levels`는 Build Lighting Only Selected Levels와 같다.
-- 에디터와 같은 검사·추출·배치·머티리얼 굽기·worker·게시 코드를 쓴다(계획 14.10절 "같은 validator·scene snapshot·seed·작업 manifest").
+- 에디터와 같은 검사·추출·배치·머티리얼 굽기·worker·게시 코드를 쓴다(계획 14.10절 "같은 validator·scene snapshot·seed·작업 manifest" — manifest 몫은 단위 파일 헤더가 한다, 14.10.12절).
 - `--out-only`는 게시하지 않고 결과 파일만 쓴다(CI 대조용). 종료 코드: 0 성공, 1 검사 오류, 2 계산 실패·취소, 3 게시 실패.
 - 진행은 콘솔 줄과(`ConsoleProgressReporter`) `--progress-jsonl` 기계 판독 줄로 낸다.
 
 ### 12.3 중단·재개
 
 - 취소하면 worker가 진행 중인 작업 단위를 버리고, 끝난 단위는 파일로 남긴 채 끝난다(3.4절).
-- 같은 레벨을 다시 구우면, `BakeScene` revision·설정 해시·백엔드·판이 단위 파일과 같을 때 그 단위를 이어 쓴다. 다른 단위는 다시 계산한다(이유를 IGN025 Info로 남긴다).
+- 같은 레벨을 다시 구우면, `BakeScene` revision·백엔드·판·목표 표본 수가 단위 파일과 같을 때 그 단위를 이어 쓴다. 다른 단위는 다시 계산한다(이유를 IGN025 Info로 남긴다).
 - 결과 폴더는 `<Project>/Intermediate/Ignis/<레벨 ID>/<revision>/`이다. 게시가 끝나면 지운다. 오래된 폴더는 `--purge`로 지운다.
 
 ### 12.4 원자 게시

@@ -49,23 +49,24 @@ GPU Lightmass와 같은 계열의 경로 추적이다(2.2절). photon map·radio
 1. **첫 방향**: n 반구 cosine 표본(라이트맵). 볼륨 표본점은 위·아래 반구 균일 표본(GPU Lightmass와 같다 — `PathTracingRadianceProbe.ush:126–132`).
 2. **첫 정점 NEE**: 광원 하나를 광원 고르기 분포(7.4.1)로 골라 광원 위 점을 표본하고 그림자 광선을 쏜다. Static 광원이면 직접 항에 더한다. Static sky light는 하늘 cube 중요도 표본 + cosine 표본을 MIS(power heuristic)로 합친다.
 3. **간접**: 방향 광선의 closest hit y에서
-   - y가 무효(한면 표면의 뒷면, 6.6절)면 그 표본을 직접 항까지 버리고 표본 수에 넣지 않는다(뒷면 수에 센다 — 14.10.9절, IGD74).
-   - y의 emissive를 더한다(발광 표면 규칙 7.1절, 이 방향이 광원 표본과 겹치는 경우 MIS 가중).
+   - y 앞에 반투명 층이 있으면 그 투과율을 곱하고 발광을 더한다(14.10.8절).
+   - y가 무효(한면 표면의 뒷면, 6.6절)면 경로를 끝낸다. 첫 광선이면 뒷면 수에 세고, 하늘·간접 항의 나눌 수에서 뺀다(14.10.9절, IGD74).
+   - y의 emissive를 더한다(발광 표면 규칙 7.1절. 발광 표면은 광원 표본이 없어 MIS가 없다).
    - y에서 NEE: 모든 Static·Stationary 광원 대상, 같은 방식. 기여 = throughput × albedo(y) / π × 광원 기여 × cos.
    - 다음 방향: y의 법선 반구 cosine 표본. throughput *= albedo(y).
-4. **탈출**: 광선이 아무것도 맞히지 않으면 하늘(Static sky light, 또는 `environmentColor` × `environmentIntensity`)을 더한다. Stationary sky light는 첫 정점에서 탈출한 경우만 하늘 가림·bent normal 누적에 들어가고, 반사 뒤 탈출은 간접으로 들어간다(GPU Lightmass와 같다).
+4. **탈출**: 광선이 아무것도 맞히지 않으면 하늘(Static sky light, 또는 `environmentColor` × `environmentIntensity`)이 더해진다. 방향을 고른 정점의 방향 표본이 더하므로(14.10.9절) 빠져나갈 때 다시 더하지 않는다. Stationary sky light는 첫 정점에서 탈출한 경우만 하늘 가림·bent normal 누적에 들어가고, 반사 뒤 탈출은 간접으로 들어간다(GPU Lightmass와 같다).
 5. **끝**: 반사 수가 `maxBounces`(기본 32 — GPU Lightmass `MaxBounces`, `GLS/LightmapPathTracing.usf:124`)에 닿거나 러시안 룰렛에서 끝난다. 룰렛은 첫 반사부터 돈다: 계속 확률 = √saturate(max 채널(다음 throughput) / max 채널(이전 throughput)), 1보다 작으면 표본 하나로 판정하고 살면 throughput을 그 확률로 나눈다(`:672–692` 그대로). 결정 IGD10.
 6. **버림**: 결과가 NaN·음수·무한이면 그 표본을 버리고 버린 수를 센다(`LightmapPathTracing.usf:941–944`). 버린 수는 IGN020으로 나간다.
 
 #### 7.4.1 광원 고르기
 
 - 처음은 광원 고르기 = 추정 기여 비례 분포(점에서 광원 power·거리·영향 반경으로 추정, GPU Lightmass `EstimateLight`와 같은 뜻 — `LightmapPathTracing.usf:514–548`). 광원이 많은 장면을 위한 공간 격자(light grid)는 IG-P 단계다.
-- 광원 모양별 표본: directional(원뿔 `lightSourceAngle` — 런타임 필드, 4.2절), point·spot(구 `sourceRadius`, 균일 입체각), rect(면 균일, barn door 반영), sky(cube 중요도). 광원 단위 환산과 감쇠식은 런타임 렌더러의 CPU 참조(`RenderLightDesc` 환산)를 그대로 쓴다 — 구운 직접광과 런타임 직접광의 단위가 같아야 13.5절 대조가 맞는다.
+- 광원 모양별 표본: directional(원뿔 `lightSourceAngle` — 런타임 필드, 4.2절), point·spot(구 `sourceRadius`, 균일 입체각), rect(구면 사각형 균일, barn door 반영), sky(등면적 맵 중요도). 식은 14.10.7절이다. 광원 밝기는 추출이 런타임 함수로 환산한다(14.10.3절) — 구운 직접광과 런타임 직접광의 단위가 같아야 13.5절 대조가 맞는다.
 - IES 프로필은 광원 방향 세기에 곱한다. 광원 함수(light function)는 굽기에 쓰지 않는다(UE와 같다). 광원 함수가 있는 Static 광원은 Warning이다.
 
 #### 7.4.2 portal
 
-`LightBakePortal`이 있으면 하늘 중요도 표본 분포를 portal 사각형 방향 쪽으로 섞는다(portal 방향 표본 50% + cube 중요도 50%, MIS). UE CPU Lightmass는 final gather 세분에만 쓰고 GPU Lightmass는 쓰지 않는다(2.3절). 추정식이 다르므로 Rocks 차이다(결정 IGD11).
+`LightBakePortal`이 있으면 하늘 중요도 표본 분포를 portal 사각형 방향 쪽으로 섞는다(portal 방향 표본 50% + 하늘 맵 중요도 50%, MIS — 세부는 14.10.7절). UE CPU Lightmass는 final gather 세분에만 쓰고 GPU Lightmass는 쓰지 않는다(2.3절). 추정식이 다르므로 Rocks 차이다(결정 IGD11).
 
 ### 7.5 정적 그림자(Stationary 광원)
 
@@ -81,15 +82,15 @@ UE 기본(SDF, `bUseAreaShadowsForStationaryLight` 거짓)을 따른다. CPU Lig
 
 ### 7.6 누적
 
-작업 단위마다 texel 하나의 누적 칸(float32):
+작업 단위마다 texel 하나의 누적 칸(float32)이다. 양면 texel은 반구마다 한 벌이다.
 
 | 칸 | 뜻 |
 | --- | --- |
-| `shHq[3][4]`, `shLq[3][4]` | RGB SH L1 입사 휘도(HQ·LQ) |
-| `incidentHq[3]`, `incidentLq[3]` | 법선 방향 조도(cos 가중 합 — `/ π`는 9.1절 인코딩이 한다, 14.10.10절) |
-| `shCorrection` | 법선으로 표본한 SH 값(9.1절 정규화용) |
+| `direct` | 하늘이 아닌 광원의 직접 항: RGB SH L1, 법선 방향 조도(cos 가중 합 — `/ π`는 9.1절 인코딩이 한다), SH 보정 값 |
+| `gathered` | 하늘의 직접 항과 간접 항(같은 형식). HQ = `direct` + `gathered`, 나눌 수는 따로다(14.10.10절) |
+| `stationarySky` | Stationary 하늘의 직접 항(같은 형식). LQ에만 더한다 |
 | `skyBentNormal[3]`, `skyVisibility` | Stationary sky light 가림 |
-| `sampleCount`, `backfaceCount`, `laterBackfaceCount`, `rejectedCount` | 누적한 표본 수·첫 광선이 뒷면·둘째부터 뒷면·NaN 등으로 버린 수(14.10.9절) |
+| `sampleCount`, `backfaceCount`, `laterBackfaceCount`, `rejectedCount` | 누적한 표본 수, 그 가운데 첫 광선이 뒷면·둘째부터 뒷면에 닿은 수, NaN 등으로 버린 수(14.10.9절) |
 | `shadow[ch]`, `shadowCount[ch]` | 면적 그림자일 때 광원 채널별 가시 합 |
 
 - 값은 표본 번호 오름차순으로 더한다(3.5절).
@@ -105,5 +106,5 @@ UE 기본(SDF, `bUseAreaShadowsForStationaryLight` 거짓)을 따른다. CPU Lig
 | Production | 2048 | 256 | 8 | 출시 |
 
 - 등급은 설정 묶음이다. 개별 값은 World `LightBakeSettings`로 덮어쓸 수 있다(`giSamples`·`stationaryLightShadowSamples`·`volumeLightmapQualityMultiplier`). 최대 반사 수는 등급과 무관하게 `maxBounces`(기본 32)다.
-- 수렴 = texel의 `sampleCount`가 목표에 닿음. 진행률 = 끝난 표본 합 / 목표 표본 합(라이트맵 + 그림자 + 볼륨을 광선 수로 가중).
-- texel 유효성: `backfaceCount / (네 칸의 합) > 0.5`면 무효 texel이다(CPU Lightmass 50% 규칙 — `TextureMapping.cpp:2994`). 양면 lighting(`useTwoSidedLighting`)이면 양쪽 모두 넘을 때만 무효다.
+- 수렴 = texel의 `sampleCount + rejectedCount`가 목표에 닿음. 진행률 = 끝난 표본 합 / 목표 표본 합(라이트맵 + 그림자 + 볼륨을 광선 수로 가중).
+- texel 유효성: `backfaceCount / sampleCount > 0.5`면 무효 texel이다(CPU Lightmass 50% 규칙 — `TextureMapping.cpp:2994`). 양면 lighting(`useTwoSidedLighting`)이면 양쪽 모두 넘을 때만 무효다.
