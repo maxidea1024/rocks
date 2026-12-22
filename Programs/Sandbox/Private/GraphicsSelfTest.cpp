@@ -37,6 +37,7 @@
 #include "PostLensSelfTest.h"
 #include "SkyLightSelfTest.h"
 #include "TemporalAASelfTest.h"
+#include "SparseVolumeTextureSelfTest.h"
 #include "SubsurfaceScatterSelfTest.h"
 #include "MsaaResolveSelfTest.h"
 #include "MaterialSceneSelfTest.h"
@@ -626,6 +627,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     if (rendererOnly) {
         failures += RunRendererChecks(name, device, result.triangle.GetAllocator());
         failures += RunLightGridChecks(name, device, result.triangle.GetAllocator());
+        failures += RunSparseVolumeTextureChecks(name, device, result.triangle.GetAllocator());
         // TLV5b 표지 pass가 기대는 PS storage image 쓰기(52.11절 TLV5b1)다.
         failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
         failures +=
