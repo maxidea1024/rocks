@@ -603,6 +603,7 @@ Pawn 7 5Pawn | class Rocks.Pawn : Rocks.Actor
 PlaySession 7 5PlaySession | class Rocks.PlaySession
 Pressable 8 5Pressable | interface Rocks.Pressable : Rocks.Interactable
 PrimitiveComponent 7 5PrimitiveComponent | class Rocks.PrimitiveComponent : Rocks.SceneComponent
+SaveData 7 5SaveData | class Rocks.SaveData
 SceneComponent 7 5SceneComponent | class Rocks.SceneComponent : Rocks.Component
 ScriptableComponent 7 5ScriptableComponent | class Rocks.ScriptableComponent : Rocks.Component
 SessionPlayer 7 5SessionPlayer | class Rocks.SessionPlayer
@@ -840,6 +841,7 @@ Dial 7 5Dial | class Rocks.Dial : Rocks.Gauge
 Gauge 7 5Gauge | class Rocks.Gauge : Rocks.Component
 LevelScript 7 5LevelScript | class Rocks.LevelScript : Rocks.Actor
 Pawn 7 5Pawn | class Rocks.Pawn : Rocks.Actor
+SaveData 7 5SaveData | class Rocks.SaveData
 ScriptableComponent 7 5ScriptableComponent | class Rocks.ScriptableComponent : Rocks.Component
 WidgetController 7 5WidgetController | class Rocks.WidgetController
 WorldService 7 5WorldService | class Rocks.WorldService
@@ -869,6 +871,7 @@ Dial 7 5Dial | class Rocks.Dial : Rocks.Gauge
 Gauge 7 5Gauge | class Rocks.Gauge : Rocks.Component
 LevelScript 7 5LevelScript | class Rocks.LevelScript : Rocks.Actor
 Pawn 7 5Pawn | class Rocks.Pawn : Rocks.Actor
+SaveData 7 5SaveData | class Rocks.SaveData
 ScriptableComponent 7 5ScriptableComponent | class Rocks.ScriptableComponent : Rocks.Component
 WidgetController 7 5WidgetController | class Rocks.WidgetController
 WorldService 7 5WorldService | class Rocks.WorldService
