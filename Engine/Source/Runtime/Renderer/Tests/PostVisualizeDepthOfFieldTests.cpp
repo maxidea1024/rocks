@@ -172,6 +172,7 @@ TEST(Renderer_VisualizationSkipsLightShafts) {
     light.desc.kind = render::RenderLightKind::Directional;
     // 카메라(+X)가 바라보는 쪽에 있는 광원이다.
     light.desc.direction = Vec3d(1.0, 0.0, 0.0);
+    light.desc.tangent = Vec3d(0.0, 0.0, 1.0);
     light.desc.lightShaftOcclusion = true;
     light.desc.lightShaftBloom = true;
     SystemAllocator allocator;

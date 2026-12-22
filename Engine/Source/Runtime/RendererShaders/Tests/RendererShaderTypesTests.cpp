@@ -561,9 +561,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 지역 노출 가시화·칸 섞기 PS 둘(51.4.5절 PP1e2)과 HDR 가시화 PS·histogram 축소
         // CS(51.4.5절 PP1e3)를 더한다. illuminance 노출 축소 휘도 CS와 histogram 진단 출력 판
         // (51.4.6절 PP1f4), DOF 가시화 PS(51.5.11절 PP2f)와 움직임 가시화 PS 둘(51.6.8절 PP3d·
-        // PP3e), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), 색 보정 가시화 CS 둘(51.8.7절 PP5b)을
-        // 더한다.
-        constexpr usize PostChainTypeCount = 32;
+        // PP3e), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), 색 보정 가시화 CS 둘(51.8.7절 PP5b),
+        // 후처리 머티리얼 자리의 복사 PS(51.9.6절 PP6c)를 더한다.
+        constexpr usize PostChainTypeCount = 33;
+        // custom stencil 복사 PS(51.9.5절 PP6b)다.
+        constexpr usize CustomStencilCopyTypeCount = 1;
         // 셰이더 print 타입 일곱(52.12절 TLV7b1 — 모든 경로)이다.
         constexpr usize DebugPrintTypeCount = 7;
         // DOF CS(51.5.5절 PP2a1): setup 다섯, flatten 하나, dilate 셋, 이웃 비교용 축소 둘, 밉 넷,
@@ -650,6 +652,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VolumetricCloudTypeCount + expected.fsrCombinations + SkyCloudComposeTypeCount +
             EditorPickTypeCount + DebugPrintTypeCount + DepthOfFieldTypeCount +
             MotionBlurTypeCount + LensTypeCount + ConvolutionBloomTypeCount +
+            CustomStencilCopyTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
             expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
@@ -1021,18 +1024,24 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                             consumed));
                             // decal은 블렌드·shading model과 무관하게 지원하지만 메시 pass
                             // 타입(아래 — supported 식)은 Surface 영역만이다(30.5절 개정 133).
-                            // 광원 함수도 같다(32.14.7절 RS9e4 — emissive만 쓴다).
-                            const bool decalSupported =
+                            // 광원 함수(32.14.7절 RS9e4 — emissive만 쓴다)와 후처리
+                            // 머티리얼(51.9.6절 PP6c — 섞기는 pass가 정한다)도 같다.
+                            const bool otherDomainSupported =
                                 (domain == MaterialDomain::DeferredDecal ||
-                                 domain == MaterialDomain::LightFunction) &&
+                                 domain == MaterialDomain::LightFunction ||
+                                 domain == MaterialDomain::PostProcess) &&
                                 static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
                             CHECK(render::RendererSupportsMaterial(fixed, facts) ==
-                                  (supported || decalSupported));
-                            // prepass 판정은 그대로다(물·반투명 없음).
-                            CHECK(render::DepthPassVertexNeeded(fixed) ==
-                                  (domain == MaterialDomain::Surface && !translucent &&
-                                   models != Bit(ShadingModel::SingleLayerWater) &&
-                                   (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask)));
+                                  (supported || otherDomainSupported));
+                            // prepass 판정은 Surface 영역에서만 부른다(물·반투명 없음).
+                            if (domain == MaterialDomain::Surface) {
+                                CHECK(render::DepthPassVertexNeeded(fixed) ==
+                                      (!translucent &&
+                                       models != Bit(ShadingModel::SingleLayerWater) &&
+                                       (traits.usesWpo || traits.usesPdo ||
+                                        traits.usesOpacityMask)));
+                            }
+
                             CHECK(depthVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                      facts) == expectDepthVertex);
                             CHECK(depthPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
@@ -1249,6 +1258,7 @@ constexpr ArgumentRule ArgumentRules[] = {
     {"PeriodicWorldOrigin", "float3(1024.0, 2048.0, 4096.0)"},
     {"PeriodicWorldOriginPow2", "float3(1024.0, 2048.0, 4096.0)"},
     {"PostProcessVolumeFlagTest", "3u"},
+    {"DepthOfFieldFunction", "100.0, 0u"},
     {"PerInstanceCustomData", "0u, 0.5"},
     {"PerInstanceCustomData3Vector", "0u, float3(0.5, 0.5, 0.5)"},
     {"CustomPrimitiveData1", "0u"},
