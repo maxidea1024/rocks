@@ -9,11 +9,11 @@ namespace rocks::state_tree_fixture {
 
 // instance data(TestTaskInstanceData)가 있는 시험 task다(Docs/Design/StateTree 3.10절).
 ROCKS_CLASS()
-class TestTask final : public StateTreeTask {
+class TestStateTask final : public StateTreeTask {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit TestTask(Allocator& allocator) noexcept : StateTreeTask(allocator) {
+    explicit TestStateTask(Allocator& allocator) noexcept : StateTreeTask(allocator) {
     }
 
     Result<UniquePtr<StateTreeRuntimeNode>>

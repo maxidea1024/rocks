@@ -36,8 +36,8 @@
 #include <StateTreeTestFixtures/TestSchema.h>
 #include <StateTreeTestFixtures/TestStrongTask.generated.h>
 #include <StateTreeTestFixtures/TestStrongTask.h>
-#include <StateTreeTestFixtures/TestTask.generated.h>
-#include <StateTreeTestFixtures/TestTask.h>
+#include <StateTreeTestFixtures/TestStateTask.generated.h>
+#include <StateTreeTestFixtures/TestStateTask.h>
 #include <StateTreeTestFixtures/TestTaskInstanceData.generated.h>
 #include <StateTreeTestFixtures/TestTaskInstanceData.h>
 #include <StateTreeTestFixtures/TestTaskNoInstance.generated.h>
