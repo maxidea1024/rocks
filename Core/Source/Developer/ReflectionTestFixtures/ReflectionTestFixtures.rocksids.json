@@ -601,8 +601,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPartHolder::sealed",
+      "id": "111432d9c3e54d90bce97e9dc82799e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPartHolder::solo",
+      "id": "8d4735db7a50422580bd813b077d6024",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::AssignPartHolder::weakParts",
       "id": "9e4d703ba534420da80eccae0ec2c4cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::AssignPartHolder::weakSolo",
+      "id": "b5ff9172575b4bd9b4eaadbbbcb8f71d",
       "aliases": [],
       "retired": false
     },
