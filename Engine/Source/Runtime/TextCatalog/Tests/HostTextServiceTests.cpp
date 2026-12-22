@@ -3,6 +3,7 @@
 #include "../Private/TextCatalogSettings.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>

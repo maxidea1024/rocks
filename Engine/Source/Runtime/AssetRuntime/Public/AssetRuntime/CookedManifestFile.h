@@ -17,8 +17,9 @@ struct CookedManifestOpenInfo {
     // 서명 봉투를 검증했는지와 그 contentVersion이다.
     bool contentSigned = false;
     uint64 contentVersion = 0;
-    // 봉투가 없어 서명하지 않은 CookedManifest.rman을 읽기로 했는지다(개발 빌드만). 부르는 쪽이
-    // 경고를 남긴다 — rman을 읽지 못한 실패여도 참이다.
+    // 봉투가 없어 서명하지 않은 CookedManifest.rman을 읽기로 했는지다(개발 빌드만). rman을
+    // 읽지 못한 실패여도 참이다. EngineAssets가 경고를 남긴다(HostCookedTexts는 같은 쿠킹을 먼저
+    // 여는 것이라 되풀이하지 않는다).
     bool readsUnsigned = false;
     // 봉투·매니페스트 판정의 진단이다.
     AssetDiagnostic diagnostic{};

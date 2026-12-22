@@ -4,6 +4,7 @@
 #include <Base/Compiler.h>
 #include <EngineAssets/HostCookedTexts.h>
 #include <TestSupport/Test.h>
+#include <TextCatalog/HostTextService.h>
 
 // 호스트의 쿠킹한 문구 목록 시험이다(Docs/Design/Localization 7.6절 "LZ5b2c3 구현 규칙").
 using namespace rocks;
@@ -89,11 +90,23 @@ TEST(HostCookedTexts_MissingAndUnsignedCooks) {
     bytes[bytes.Size() - 1] ^= 1;
     disk.signEnvelope = true;
     REQUIRE(disk.WriteManifestBytes(bytes.View()));
+    logs.Pump();
     CapturedLogs.Reset();
     CHECK(texts.Open(disk.Root()).Error() == ErrorCode::CorruptData);
     logs.Pump();
     CHECK(CapturedLogs.Count(IsReleaseBuild ? LogLevel::Error : LogLevel::Warning, OpenFailedLog) ==
           1);
+
+    // 매니페스트를 열지 못한 출시 시작이다: 목록이 비었으므로 코드의 원문으로 뜬다.
+    HostTextServiceDesc desc;
+    desc.release = true;
+    desc.cookedTexts = texts.Files();
+    desc.useOsLanguages = false;
+    desc.fillsCodeTextRegistry = false;
+    auto started = StartHostTextService(desc);
+    REQUIRE(started);
+    CHECK(started.Value()->Culture() == "en");
+    CHECK(started.Value()->SetCulture("ko").Error() == ErrorCode::NotFound);
 }
 
 } // namespace host_cooked_texts_tests_file

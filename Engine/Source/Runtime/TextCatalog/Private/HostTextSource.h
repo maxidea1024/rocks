@@ -13,7 +13,8 @@ struct HostTextSourceInput {
     bool configured = false;
     // 매니페스트가 쿠킹한 원문 catalog(`en` 행)를 묶었는지다.
     bool hasCookedSource = false;
-    // 엔진 디렉터리에 번역 파일 폴더(`Content/Localization`)가 있는지다.
+    // 엔진 디렉터리에 번역 파일 폴더(`Content/Localization`)가 있는지다. release면 찾지
+    // 않는다(거짓).
     bool hasEngineTexts = false;
 };
 

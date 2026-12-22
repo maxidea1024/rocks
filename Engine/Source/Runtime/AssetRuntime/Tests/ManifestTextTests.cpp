@@ -6,7 +6,7 @@
 
 // 매니페스트 v10 문구 테이블 시험이다(Docs/Design/Localization 7.6절 "LZ5b2c3 구현 규칙"): 왕복과
 // 쓰기 결정성, 옛 형식 거부, 칸 규칙마다의 칸·행, 개수 칸 묶음, 마지막 행의 모든 잘림 위치, 언어로
-// 찾기, 경로와 파일 대조.
+// 찾기, 경로.
 using namespace rocks;
 
 namespace manifest_text_tests_file {
@@ -243,9 +243,9 @@ TEST(CookedManifest_TextTruncation) {
     }
 }
 
-// 언어로 찾기(앞·사이·뒤의 없는 언어는 null — 사슬은 보지 않는다), 내용 주소 경로와 그 칸 규칙,
-// 파일 대조(크기 먼저, 그다음 해시)다.
-TEST(CookedManifest_TextPathAndFile) {
+// 언어로 찾기(앞·사이·뒤의 없는 언어는 null — 사슬은 보지 않는다), 내용 주소 경로와 그 칸
+// 규칙이다.
+TEST(CookedManifest_TextLookupAndPath) {
     AssetEnv env;
     REQUIRE(env.Ready());
     Allocator& allocator = env.allocator;
@@ -279,16 +279,6 @@ TEST(CookedManifest_TextPathAndFile) {
         CHECK(AppendCookedTextPath(out, row).Error() == ErrorCode::InvalidArgument);
         CHECK(out.View().IsEmpty());
     }
-
-    REQUIRE(row.culture.TryAssign("ko"));
-    AssetDiagnostic failure;
-    CHECK(CheckCookedTextFile(row, file, &failure) && CheckCookedTextFile(row, file, nullptr));
-    CHECK(CheckCookedTextFile(row, Span<const uint8>(file, 3), &failure).Error() ==
-          ErrorCode::CorruptData);
-    CHECK(CorruptAt(failure, F::TextBytes, Head));
-    const uint8 changed[] = {1, 2, 3, 5};
-    CHECK(CheckCookedTextFile(row, changed, &failure).Error() == ErrorCode::CorruptData);
-    CHECK(CorruptAt(failure, F::TextHash, Head));
 }
 
 } // namespace manifest_text_tests_file

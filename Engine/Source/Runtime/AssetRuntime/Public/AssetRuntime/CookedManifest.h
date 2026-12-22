@@ -44,9 +44,10 @@ inline constexpr uint32 CookedManifestMaxEntries = uint32{1} << 20;
 // v9 언어별 에셋 판 짝 테이블의 행 수 상한이다(판도 항목이므로 항목 수 상한과 같다).
 inline constexpr uint32 CookedManifestMaxLocalizedVariants = CookedManifestMaxEntries;
 
-// v10 쿠킹한 문구 파일 테이블의 행 수(언어 수) 상한과 파일 하나의 byte 상한이다.
+// v10 쿠킹한 문구 파일 테이블의 행 수(언어 수) 상한과 파일 하나의 byte 상한이다. byte 상한은 읽는
+// 쪽의 상한(MaxCatalogBinaryBytes — Localization) 이하다(EngineAssets가 static_assert로 묶는다).
 inline constexpr uint32 CookedManifestMaxTexts = 1024;
-inline constexpr uint64 CookedTextMaxBytes = uint64{512} * 1024 * 1024;
+inline constexpr uint64 CookedTextMaxBytes = uint64{256} * 1024 * 1024;
 
 // 쿠킹 루트 아래 문구 파일 폴더 이름이다(AppendCookedTextPath).
 inline constexpr StringView CookedTextDirectoryName = "Localization";
@@ -182,9 +183,8 @@ enum class CookedManifestField : uint32 {
     LocalizedVariantSource,
     LocalizedVariantTarget,
     LocalizedVariantType,
-    // v10 쿠킹한 문구 파일 테이블(Localization 7.6절 LZ5b2c3a — detail = 행 번호, 개수와 파일
-    // 대조(CheckCookedTextFile)는 CookedManifestNoEntry)이다: 개수, 언어 태그, 크기, 해시(reader
-    // 잘림·파일 대조), 정렬·중복.
+    // v10 쿠킹한 문구 파일 테이블(Localization 7.6절 LZ5b2c3a — detail = 행 번호, 개수는
+    // CookedManifestNoEntry)이다: 개수, 언어 태그, 크기, 해시(reader 잘림), 정렬·중복.
     TextCount,
     TextCulture,
     TextBytes,
@@ -325,8 +325,9 @@ struct CookedManifestLocalizedVariant {
 };
 
 // 쿠킹한 문구 파일(`.textcat`) 하나다(v10 — Docs/Design/Localization 7.6절 "LZ5b2c3 구현 규칙").
-// 경로는 칸이 아니라 AppendCookedTextPath로 계산한다(내용 주소). 읽는 쪽은 연 byte를
-// CheckCookedTextFile로 대조한 뒤 같은 byte를 쓴다.
+// 경로는 칸이 아니라 AppendCookedTextPath로 계산한다(내용 주소). 읽는 쪽(TextCatalog의
+// TextService — 행을 CookedTextFile 값으로 받는다)은 연 byte를 크기, 해시 차례로 대조한 뒤 같은
+// byte를 쓴다.
 //
 // 사용 예(쿠커):
 //   CookedManifestText row(allocator);
@@ -565,15 +566,5 @@ CheckCookedArtifactFile(const CookedManifestArtifact& artifact, Span<const uint8
 // 그대로가 아닐 수 있다 — 호출자가 버린다).
 ROCKS_ASSETRUNTIME_API Result<void> AppendCookedTextPath(StringBuilderBase& out,
                                                          const CookedManifestText& text) noexcept;
-
-// 연 문구 파일을 행과 대조한다: 길이 = bytes(TextBytes)를 먼저, 그다음 해시 = hash(TextHash)를
-// 본다. 맞으면 file을 그대로 CatalogSnapshot::FromBinary에 준다(다시 읽지 않는다 — 대조한 byte와
-// 쓰는 byte가 같아야 한다). failure는 진단을 받을 곳이고 null이면 적지 않는다.
-//
-// 오류: 다르면 CorruptPackage / CorruptData(section = 그 칸, detail = CookedManifestNoEntry,
-// asset null)다.
-ROCKS_ASSETRUNTIME_API Result<void> CheckCookedTextFile(const CookedManifestText& text,
-                                                        Span<const uint8> file,
-                                                        AssetDiagnostic* failure) noexcept;
 
 } // namespace rocks

@@ -79,19 +79,25 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
         return Result<UniquePtr<TextService>>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto hasEngineTexts = HasHostEngineTexts(desc.engineDir);
-    if (!hasEngineTexts) {
-        Log::Error(textcatalog::LogTextCatalog,
-                   "The translation files under '{Engine}' could not be looked up ({Error})",
-                   desc.engineDir, ErrorCodeName(hasEngineTexts.Error()));
-        return Result<UniquePtr<TextService>>::Failure(hasEngineTexts.Error());
+    // 출시 규칙은 번역 파일을 보지 않으므로 폴더도 찾지 않는다(찾기 실패로 시작이 막히지 않게).
+    bool hasEngineTexts = false;
+    if (!desc.release) {
+        auto looked = HasHostEngineTexts(desc.engineDir);
+        if (!looked) {
+            Log::Error(textcatalog::LogTextCatalog,
+                       "The translation files under '{Engine}' could not be looked up ({Error})",
+                       desc.engineDir, ErrorCodeName(looked.Error()));
+            return Result<UniquePtr<TextService>>::Failure(looked.Error());
+        }
+
+        hasEngineTexts = looked.Value();
     }
 
     textcatalog::HostTextSourceInput input;
     input.release = desc.release;
     input.configured = desc.cookedRootConfigured;
     input.hasCookedSource = HasHostSourceText(desc.cookedTexts);
-    input.hasEngineTexts = hasEngineTexts.Value();
+    input.hasEngineTexts = hasEngineTexts;
     const bool readsCooked = textcatalog::ReadsCookedTexts(input);
     if (readsCooked && input.hasCookedSource) {
         Log::Info(textcatalog::LogTextCatalog,

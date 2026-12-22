@@ -196,7 +196,8 @@ TEST(CookProject_Texts) {
     REQUIRE(CookProject(env.allocator, request, again) && again.published);
     CHECK(again.bytesWritten == 0 && Same(scene.files.Bytes(Manifest), first.View()));
 
-    // 에셋은 모두 재사용하므로 옮기기 고장은 문구 파일에만 걸린다.
+    // 에셋은 모두 재사용하므로 옮기기 고장은 문구 파일에만 걸린다. 문구는 바뀌지 않았어도 임시
+    // 파일에서 옮겨 놓으므로 첫 언어에서 멈춘다.
     request.texts = changedTexts;
     const usize nodes = scene.files.NodeCount();
     scene.files.faults.move = asset_database_test::MemoryError;
@@ -204,7 +205,7 @@ TEST(CookProject_Texts) {
     CHECK(CookProject(env.allocator, request, refused).Error() ==
           FileErrorCode(asset_database_test::MemoryError));
     scene.files.faults.move = {};
-    CHECK(!refused.published && refused.failedText.View() == StringView("ko"));
+    CHECK(!refused.published && refused.failedText.View() == StringView("en"));
     CHECK(Same(scene.files.Bytes(Manifest), first.View()) && scene.files.NodeCount() == nodes);
 
     auto before = ReadCookedManifest(env.allocator, first.View());

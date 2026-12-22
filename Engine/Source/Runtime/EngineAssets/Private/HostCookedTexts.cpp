@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <EngineAssets/HostCookedTexts.h>
+#include <Localization/CatalogBinary.h>
 #include <Localization/TextMemory.h>
 #include <Platform/File.h>
 
@@ -21,6 +22,10 @@ constexpr usize HostManifestStageBytes = 64;
 constexpr usize HostTextPathBytes = 256;
 // 파일 하나가 strings_에 두는 글자 수(언어, 경로)다.
 constexpr usize StringsPerHostText = 2;
+
+// 매니페스트가 받는 크기의 파일은 TextService도 읽을 수 있어야 한다(아니면 맞는 쿠킹으로 시작이
+// 실패한다).
+static_assert(CookedTextMaxBytes <= MaxCatalogBinaryBytes);
 
 // text를 복사해 strings 끝에 더한다.
 Result<void> AddHostTextString(Array<String>& strings, StringView text) noexcept {

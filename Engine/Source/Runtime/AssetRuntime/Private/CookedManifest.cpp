@@ -1667,18 +1667,4 @@ Result<void> AppendCookedTextPath(StringBuilderBase& out, const CookedManifestTe
                                StringView(hex, ArtifactHashChars), CookedTextExtension);
 }
 
-Result<void> CheckCookedTextFile(const CookedManifestText& text, Span<const uint8> file,
-                                 AssetDiagnostic* failure) noexcept {
-    // 크기를 먼저 본다(CheckCookedArtifactFile과 같은 순서 — 길이가 다르면 해시하지 않는다).
-    if (file.Size() != text.bytes) {
-        return ManifestCorrupt<void>(failure, Field::TextBytes, CookedManifestNoEntry);
-    }
-
-    if (!SameDigest(ContentHasher::Hash(file), text.hash)) {
-        return ManifestCorrupt<void>(failure, Field::TextHash, CookedManifestNoEntry);
-    }
-
-    return Result<void>::Success();
-}
-
 } // namespace rocks

@@ -2026,6 +2026,18 @@ try
         missing.StdErr.Contains("asset-cook: InvalidPath: /Game/Nope: error", StringComparison.Ordinal), missing);
     ProcessResult usage = await RunCook("asset-cook", projectOption);
     ReportCook("asset-cook usage", usage.ExitCode == 2 && usage.StdErr.StartsWith("usage: asset-cook", StringComparison.Ordinal), usage);
+
+    // 문구 폴더 자리에 파일이 있으면 문구를 쓰지 못한다: 게시하지 않고 언어를 알린다(지난 매니페스트는 그대로다).
+    string cookedManifest = Path.Combine(project, "Saved", "Cooked", "Windows", "CookedManifest.rman");
+    byte[] manifestBefore = File.ReadAllBytes(cookedManifest);
+    Directory.Delete(cookedTexts, recursive: true);
+    File.WriteAllText(cookedTexts, "not a directory");
+    ProcessResult blocked = await RunCook("asset-cook", "--profile=Windows", projectOption);
+    ReportCook("asset-cook texts blocked", blocked.ExitCode == 1 &&
+        blocked.StdErr.Contains(": could not write the texts of the culture 'en'", StringComparison.Ordinal) &&
+        manifestBefore.AsSpan().SequenceEqual(File.ReadAllBytes(cookedManifest)), blocked);
+    File.Delete(cookedTexts);
+
     ProcessResult help = await RunCook("asset-cook", "--help");
     ReportCook("asset-cook help", help.ExitCode == 0 && help.StdOut.StartsWith("usage: asset-cook", StringComparison.Ordinal), help);
 
