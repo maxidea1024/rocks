@@ -1,0 +1,29 @@
+// ACES 2.0 출력 변환을 3D LUT로 만드는 CS다(엔진 셰이더 타입 AcesOutputLut2Compute — Docs/Design/Renderer 51.8.4절
+// PP5a). 칸은 장면 색(선형 AP1, 1 = 100 nit)의 PQ 신호이고 값은 SDR 화면이면 sRGB 신호, HDR 화면이면 PQ 신호다.
+// root 상수는 AcesOutputLutRoot(C++ AcesOutputLutConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/AcesOutputLutConstants.rsh"
+#include "/Engine/Generated/RendererShaders/AcesOutputLutParameters.rsh"
+#include "/Engine/Private/Color/AcesOutputTransform2.rsh"
+#include "/Engine/Private/PostProcess/Color/AcesOutputLutCommon.rsh"
+
+[numthreads(4, 4, 4)]
+void AcesOutputLut2Compute(uint3 id : SV_DispatchThreadID) {
+    const uint size = uint(AcesOutputLutRoot.acesLutOptions.x);
+    if (id.x < size && id.y < size && id.z < size) {
+        Aces2Parameters aces;
+        aces.ap1ToCone = AcesLutMatrix(Aces2ApToCone);
+        aces.coneToLimit = AcesLutMatrix(Aces2ConeToLimit);
+        aces.limitToOutput = AcesLutMatrix(Aces2LimitToOutput);
+        aces.ap1Limit = AcesLutValue(Aces2ApToCone).w;
+        aces.inputAchromatic = AcesLutValue(Aces2ApToCone + 1).w;
+        aces.limitAchromatic = AcesLutValue(Aces2ConeToLimit).w;
+        aces.peak = AcesLutValue(Aces2ConeToLimit + 1).w;
+        aces.lightness = AcesLutValue(Aces2Lightness);
+        aces.tone = AcesLutValue(Aces2Tone);
+        aces.hull = AcesLutValue(Aces2Hull);
+        aces.chroma = AcesLutValue(Aces2Chroma);
+        const float3 scene = AcesLutInput(id) * AcesLutValue(Aces2ApToCone + 2).w;
+        acesLutTarget[id] = float4(AcesLutSignal(AcesOutputTransform2(acesLutTables, scene, aces)), 1.0);
+    }
+}

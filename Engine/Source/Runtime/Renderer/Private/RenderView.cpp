@@ -6,6 +6,7 @@
 #include <Core/Math/MatrixFactory.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/PostDepthOfField.h>
+#include <Renderer/PostColor.h>
 #include <Renderer/PostLens.h>
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/TemporalAA.h>
@@ -201,6 +202,11 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return reason;
     }
 
+    if (const char* reason =
+            ValidateColorSettings(desc.colorSettings, desc.fade, desc.post.color)) {
+        return reason;
+    }
+
     if (!(desc.depthOfFieldInFocusDistance >= 0.0f) ||
         !math::IsFinite(desc.depthOfFieldInFocusDistance)) {
         return "depth of field in focus distance is negative or not finite";
@@ -348,6 +354,9 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.lensDistortion = desc.lensDistortion;
     view.lensSettings = desc.lensSettings;
     ResolveLensSettings(desc, view.postProcessing, view.post);
+    view.colorSettings = desc.colorSettings;
+    view.fade = desc.fade;
+    ResolveColorSettings(desc, view.post);
     // 노출 선택(51.4.6절 PP1f1 — UE GetAutoExposureMethod·GetEyeAdaptationScalarParameters가 읽는
     // CVar·show flag·FExposureSettings·IsAutoExposureDebugMode의 !Lighting)이다. 결정된 방식을
     // post.exposureMethod에 써서 렌더러의 모든 소비자가 같은 방식을 본다.

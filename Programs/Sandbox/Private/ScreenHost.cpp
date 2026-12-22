@@ -402,8 +402,9 @@ Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32
     return Result<ScreenView>::Success(view);
 }
 
-bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera) noexcept {
-    auto found = client.WithInstance([&camera](GameInstance& instance) noexcept -> bool {
+bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera,
+                      render::ViewFade* fade) noexcept {
+    auto found = client.WithInstance([&camera, fade](GameInstance& instance) noexcept -> bool {
         World* world = instance.CurrentWorld();
         if (world == nullptr || instance.LocalPlayerCount() == 0) {
             return false;
@@ -422,8 +423,20 @@ bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera) noexcept {
             return false;
         }
 
-        auto view = world->With<CameraDirector>(
-            director.Value(), [](CameraDirector& value) noexcept { return value.View(); });
+        auto view =
+            world->With<CameraDirector>(director.Value(), [fade](CameraDirector& value) noexcept {
+                // UE ULocalPlayer::CalcSceneViewInitOptions와 같다.
+                if (fade != nullptr && value.FadeEnabled()) {
+                    const LinearColor& color = value.FadeColor();
+                    fade->overlayColor[0] = color.r;
+                    fade->overlayColor[1] = color.g;
+                    fade->overlayColor[2] = color.b;
+                    fade->overlayColor[3] =
+                        static_cast<float>(math::Clamp(value.FadeAmount(), 0.0, 1.0));
+                }
+
+                return value.View();
+            });
         if (!view) {
             return false;
         }
@@ -583,8 +596,9 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     }
 
     CameraView camera;
+    sceneFade_ = render::ViewFade{};
     if (client != nullptr) {
-        (void)FindPlayerCamera(*client, camera);
+        (void)FindPlayerCamera(*client, camera, &sceneFade_);
     }
 
     auto view = MakeScreenView(camera, width_, height_);
@@ -806,6 +820,9 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     }
 
     out.id = render::ViewId{SlotHandle{0, 1}};
+    // 톤 매핑 LUT 설정과 카메라 fade(Docs/Design/Renderer 51.8.2절 PP5a)다.
+    render::FillViewColorSettings(out.colorSettings);
+    out.fade = host.sceneFade_;
     out.cameraLocation = host.sceneCamera_.location;
     out.cameraRotation = host.sceneCamera_.rotation;
     out.horizontalFov = math::DegreesToRadians(host.sceneCamera_.fov);

@@ -1,7 +1,10 @@
 #include <Renderer/PostChainGpu.h>
 
+#include "PostPassHelpers.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <Graphics/Device.h>
 #include <Graphics/ShaderBindings.h>
 #include <Platform/PlatformMath.h>
@@ -42,8 +45,9 @@ shader::ShaderFloat4 ExposureWeightsConstant(const EyeAdaptationParameters& para
             static_cast<float>(parameters.luminanceWeights[2]), 0.0f};
 }
 
+using post_pass::AddEmptyTexture;
+
 TraceScopeName PostHistogramPassName("Renderer.PostHistogram");
-TraceScopeName PostEmptyPassName("Renderer.PostEmpty");
 TraceScopeName EyeAdaptationPassName("Renderer.EyeAdaptation");
 TraceScopeName BasicEyeAdaptationPassName("Renderer.BasicEyeAdaptation");
 TraceScopeName PostExposureReadbackPassName("Renderer.PostExposureReadback");
@@ -53,7 +57,6 @@ TraceScopeName LocalExposureBlurPassName("Renderer.LocalExposureBlur");
 TraceScopeName LocalExposureFusionSetupPassName("Renderer.LocalExposureFusionSetup");
 TraceScopeName LocalExposureFusionDownsamplePassName("Renderer.LocalExposureFusionDownsample");
 TraceScopeName LocalExposureFusionBlendPassName("Renderer.LocalExposureFusionBlend");
-TraceScopeName CombineLutPassName("Renderer.CombineLut");
 TraceScopeName PostTonemapPassName("Renderer.PostTonemap");
 TraceScopeName BloomDownsamplePassName("Renderer.BloomDownsample");
 TraceScopeName PostHalfResPassName("Renderer.PostHalfResSceneColor");
@@ -145,32 +148,6 @@ Result<GraphTextureView> WriteView(RenderGraph& graph, GraphTexture texture) noe
     graphics::TextureViewDesc desc;
     desc.access = graphics::ViewAccess::ReadWrite;
     return graph.CreateTextureView(texture, desc);
-}
-
-// 쓰지 않을 입력 자리의 텍스처를 쓰기 상태로 연다(셰이더는 읽지 않는다 — 28.5절 빈 AP 볼륨과 같은
-// 규칙). dimension이 Texture3D면 width × 1 × 1 볼륨이다(51.4.3절 PP1c2 빈 grid).
-Result<GraphTexture> AddEmptyTexture(
-    RenderGraph& graph, uint32 width, graphics::PixelFormat format, const char* name,
-    graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D) noexcept {
-    auto texture = CreatePostTexture(graph, dimension, width, 1, 1, format, name);
-    if (!texture) {
-        return texture;
-    }
-
-    auto write = WriteView(graph, texture.Value());
-    if (!write) {
-        return Result<GraphTexture>::Failure(write.Error());
-    }
-
-    GraphPassAccesses accesses(graph);
-    accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
-    auto added = graph.AddPass(PostEmptyPassName, GraphPassKind::Compute, GraphPassFlags::None,
-                               accesses, [](GraphPassContext&) noexcept {});
-    if (!added) {
-        return Result<GraphTexture>::Failure(added.Error());
-    }
-
-    return texture;
 }
 
 Result<uint32> FindSlot(ShaderSet& shaders, uint32 entry, const char* name,
@@ -998,12 +975,11 @@ Result<GraphTexture> AddChainTranslucencyCompose(RenderGraph& graph, const PostC
 
 } // namespace
 
-Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
+Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCache& cache,
                            PostChainShaders& out) noexcept {
     out = PostChainShaders{};
     uint32 histogramEntry = 0;
     uint32 eyeEntry = 0;
-    uint32 lutEntry = 0;
     auto histogram = OpenCompute(shaders, cache, PostHistogramComputeType, PostHistogramTargetName,
                                  sizeof(PostHistogramConstants), histogramEntry);
     if (!histogram) {
@@ -1073,10 +1049,13 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         return Result<void>::Failure(fusionBlend.Error());
     }
 
-    auto lut = OpenCompute(shaders, cache, CombineLutComputeType, CombineLutTargetName,
-                           sizeof(CombineLutConstants), lutEntry);
-    if (!lut) {
-        return Result<void>::Failure(lut.Error());
+    PostColorShaders color;
+    if (auto openedColor = OpenPostColor(allocator, shaders, color); !openedColor) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain needs the color lookup table shaders in the engine shader "
+                   "set (recook the engine shaders): {Error}",
+                   ErrorCodeName(openedColor.Error()));
+        return openedColor;
     }
 
     uint32 downsampleEntry = 0;
@@ -1483,7 +1462,7 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.fusionBlendCoarserSlot = fusionCoarser.Value();
     out.fusionBlendPreviousSlot = fusionPrevious.Value();
     out.tonemapFusionSlot = tonemapFusion.Value();
-    out.combineLut = lut.Value();
+    out.color = Move(color);
     out.bloomDownsample = downsample.Value();
     out.bloomBlur = blur.Value();
     out.tonemapRequest = request.Value();
@@ -2512,44 +2491,17 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         bloomTexture = empty.Value();
     }
 
-    // CombineLUT.
-    auto lut = CreatePostTexture(graph, graphics::TextureDimension::Texture3D, CombineLutSize,
-                                 CombineLutSize, CombineLutSize, PostLutFormat, "PostCombinedLut");
-    if (!lut) {
-        return Result<PostChainOutputs>::Failure(lut.Error());
+    // 톤 매핑 LUT(51.8절 PP5a)다. 입력이 없으면 기본 view 설정이다.
+    const PostColorInputs defaultColor;
+    auto colorLut = AddColorLutPasses(graph, cache, opened.color, settings,
+                                      chain.color != nullptr ? *chain.color : defaultColor);
+    if (!colorLut) {
+        return Result<PostChainOutputs>::Failure(colorLut.Error());
     }
 
-    auto lutWrite = WriteView(graph, lut.Value());
-    if (!lutWrite) {
-        return Result<PostChainOutputs>::Failure(lutWrite.Error());
-    }
-
-    {
-        PostComputeDispatch<CombineLutConstants> dispatch;
-        dispatch.pipeline = opened.combineLut;
-        dispatch.target = lutWrite.Value();
-        dispatch.groups = GroupCountFor(CombineLutSize, CombineLutSize, CombineLutSize,
-                                        CombineLutGroupSide, CombineLutGroupSide, 1);
-        dispatch.what = "combine LUT";
-        dispatch.constants.film = {settings.filmSlope, settings.filmToe, settings.filmShoulder,
-                                   settings.filmBlackClip};
-        dispatch.constants.filmWhite = {settings.filmWhiteClip, settings.blueCorrection,
-                                        settings.expandGamut, settings.toneCurveAmount};
-        dispatch.constants.lut = {static_cast<float>(CombineLutSize),
-                                  1.0f / static_cast<float>(CombineLutSize - 1), 0.0f, 0.0f};
-        GraphPassAccesses accesses(graph);
-        accesses.TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
-        if (auto added = graph.AddPass(CombineLutPassName, GraphPassKind::Compute,
-                                       GraphPassFlags::None, accesses,
-                                       [dispatch](GraphPassContext& pass) noexcept {
-                                           ExecutePostCompute(pass, dispatch);
-                                       });
-            !added) {
-            return Result<PostChainOutputs>::Failure(added.Error());
-        }
-    }
-
-    outputs.lut = lut.Value();
+    outputs.lut = colorLut.Value().lut;
+    outputs.acesLut = colorLut.Value().acesLut;
+    const uint32 lutSize = colorLut.Value().size;
 
     // tone map(PC8) → FXAA(PC9) → spatial upscale(PC10)(29.8절). 마지막 pass만 표시 대상의 출력
     // 사각형에 쓰고 앞 pass는 render 크기 LDR 중간(원점 사각형, 부호화 값)에 쓴다.
@@ -2618,7 +2570,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         ComputeVignetteSpace(settings.lens.vignetteType, chain.renderSize);
     constants.outputScale = {1.0f / width, 1.0f / height,
                              lens.vignette ? settings.vignetteIntensity : 0.0f, oneOverPreExposure};
-    constants.vignette = {vignette.scaleX, vignette.scaleY, static_cast<float>(CombineLutSize),
+    constants.vignette = {vignette.scaleX, vignette.scaleY, static_cast<float>(lutSize),
                           tonemapTarget.display ? 0.0f : 1.0f};
     constants.bloom = {hasBloom ? static_cast<float>(outputs.bloomSize.x) : 1.0f,
                        hasBloom ? static_cast<float>(outputs.bloomSize.y) : 1.0f,
@@ -2637,8 +2589,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     constants.grain = {1.0f / static_cast<float>(chain.sceneColorExtent.x),
                        1.0f / static_cast<float>(chain.sceneColorExtent.y), width, height};
     constants.alpha = {propagateAlpha ? 1.0f : 0.0f,
-                       invertAlpha && lastStage == PostChainStage::Tonemap ? 1.0f : 0.0f, 0.0f,
-                       0.0f};
+                       invertAlpha && lastStage == PostChainStage::Tonemap ? 1.0f : 0.0f,
+                       colorLut.Value().pqShaper ? 1.0f : 0.0f, 0.0f};
     // 지역 노출(51.4.3절 PP1c2): gamma만 tone map에는 쓰지 않는다(UE #error 조합 — 0 블록).
     const bool tonemapLocal = (local.enabled || local.fusion) && !chain.gammaOnly;
     if (!tonemapLocal || !local.fusion) {

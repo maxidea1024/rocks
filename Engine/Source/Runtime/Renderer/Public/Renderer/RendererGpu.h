@@ -1678,6 +1678,14 @@ private:
                              const RenderViewResult& view, PostLensInputs& inputs,
                              PostChainInputs& post) noexcept;
 
+    // 후처리 사슬의 톤 매핑 LUT 입력(51.8절 PP5a)을 채운다. 섞을 LUT 텍스처 가운데 Ready이고 폭이
+    // 높이²인 2D만 import한다. 아니면 그 가중을 원래 색에 더하고 자리마다 Warning을 한 번 남긴다.
+    // inputs는 사슬을 넣을 때까지 살아 있어야 한다.
+    Result<void> PrepareColor(graphics::Device& device, const RenderHandleTable& handles,
+                              RenderGraph& graph, Array<ImportedTexture>& imported,
+                              const RenderViewResult& view, PostColorInputs& inputs,
+                              PostChainInputs& post) noexcept;
+
     // view 하나의 렌즈 왜곡(51.7.5절 PP4c)이다. lut가 null이면 왜곡하지 않는다.
     struct ViewLensDistortion {
         LensDistortionPlan plan;
@@ -2675,6 +2683,9 @@ private:
     bool lensMissingReported_ = false;
     static constexpr uint32 LensTextureReportCount = 4;
     RenderTextureRef lensTexturesReported_[LensTextureReportCount];
+    // ACES 2.0 표(51.8.4절 PP5a)와, 쓸 수 없어 알린 색 보정 LUT 텍스처다.
+    AcesTransformTables acesTables_;
+    RenderTextureRef colorLutsReported_[GradingLutSelection::MaxLuts];
     // 렌즈 왜곡 셰이더(51.7.5절 PP4c)와, 왜곡할 수 없는 view를 이미 알렸는가다.
     LensDistortionShaders lensDistortion_;
     bool lensDistortionMissingReported_ = false;

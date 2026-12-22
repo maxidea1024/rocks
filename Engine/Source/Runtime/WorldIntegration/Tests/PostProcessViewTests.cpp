@@ -140,14 +140,55 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
     CHECK(post.exposureBias == post_process_view_tests_file::HostExposureBias);
 }
 
-// 렌더러에 대응이 없는 override는 옮기지 않고 세며, 첫 이름은 처리 순서(색 보정 → 톤 매핑 →
-// bloom 방식)의 첫 것이다. DOF 초점 거리·센서 폭, motion blur, 색수차·lens flare·film grain 세기는
-// 옮긴다(Docs/Design/Renderer 51.5.2절 PP2·51.6.2절 PP3·51.7.2절 PP4).
-TEST(PostProcessView_UnsupportedCounted) {
+// 흰색 균형·전체 색 보정·톤 매핑 방식을 옮긴다(Docs/Design/Renderer 51.8.2절 PP5a).
+TEST(PostProcessView_ColorCopy) {
     rocks::PostProcessSettings settings;
+    settings.overrideTemperatureType = true;
+    settings.temperatureType = rocks::TemperatureMethod::ColorTemperature;
+    settings.overrideWhiteTemp = true;
+    settings.whiteTemp = 4000.0f;
+    settings.overrideWhiteTint = true;
+    settings.whiteTint = -0.25f;
     settings.overrideColorSaturation = true;
+    settings.colorSaturation = rocks::Vec4d(0.5, 1.0, 1.5, 2.0);
+    settings.overrideColorContrast = true;
+    settings.colorContrast = rocks::Vec4d(1.25, 1.0, 1.0, 1.0);
+    settings.overrideColorGamma = true;
+    settings.colorGamma = rocks::Vec4d(1.0, 0.75, 1.0, 1.0);
+    settings.overrideColorGain = true;
+    settings.colorGain = rocks::Vec4d(1.0, 1.0, 0.5, 1.0);
+    settings.overrideColorOffset = true;
+    settings.colorOffset = rocks::Vec4d(0.0, 0.0, 0.0, 0.125);
     settings.overrideTonemappingMethod = true;
     settings.tonemappingMethod = rocks::TonemappingMethod::StandardAces;
+    rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
+    const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
+    CHECK(result.applied == 9u && result.unsupported == 0u);
+    rocks::render::PostColorSettings expected;
+    expected.temperatureMethod = rocks::render::TemperatureMethod::ColorTemperature;
+    expected.whiteTemperature = 4000.0f;
+    expected.whiteTint = -0.25f;
+    expected.global.saturation[0] = 0.5f;
+    expected.global.saturation[2] = 1.5f;
+    expected.global.saturation[3] = 2.0f;
+    expected.global.contrast[0] = 1.25f;
+    expected.global.gamma[1] = 0.75f;
+    expected.global.gain[2] = 0.5f;
+    expected.global.offset[3] = 0.125f;
+    expected.tonemappingMethod = rocks::render::TonemappingMethod::StandardAces;
+    CHECK(post.color == expected);
+
+    // World는 0 이하의 색온도도 받는다. 렌더러가 받는 가장 낮은 값이 된다.
+    settings.whiteTemp = -1.0f;
+    (void)rocks::ApplyPostProcessToView(settings, post);
+    CHECK(post.color.whiteTemperature == 1.0f);
+}
+
+// 렌더러에 대응이 없는 override(bloom Convolution)는 옮기지 않고 센다. DOF 초점 거리·센서 폭,
+// motion blur, 색수차·lens flare·film grain 세기는 옮긴다(Docs/Design/Renderer 51.5.2절
+// PP2·51.6.2절 PP3·51.7.2절 PP4).
+TEST(PostProcessView_UnsupportedCounted) {
+    rocks::PostProcessSettings settings;
     settings.overrideBloomMethod = true;
     settings.bloomMethod = rocks::BloomMethod::Convolution;
     settings.overrideAutoExposureMethod = true;
@@ -175,9 +216,9 @@ TEST(PostProcessView_UnsupportedCounted) {
     settings.vignetteIntensity = 0.25f;
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
-    CHECK(result.unsupported == 3u);
+    CHECK(result.unsupported == 1u);
     CHECK(result.applied == 11u);
-    CHECK(post_process_view_tests_file::SameText(result.firstUnsupported, "ColorSaturation"));
+    CHECK(post_process_view_tests_file::SameText(result.firstUnsupported, "BloomMethod"));
     // 노출 방식 Basic은 옮기고(51.4.2절 PP1b2) 지원하지 않는 값은 호스트 값을 바꾸지 않는다.
     CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Basic);
     CHECK(post.vignetteIntensity == 0.25f);

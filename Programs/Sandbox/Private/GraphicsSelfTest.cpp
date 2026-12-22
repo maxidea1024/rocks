@@ -28,6 +28,7 @@
 #include "MotionBlurSelfTest.h"
 #include "PostChainMotionBlurSelfTest.h"
 #include "PostChainSelfTest.h"
+#include "PostColorSelfTest.h"
 #include "PostLensFlareSelfTest.h"
 #include "PostLensSelfTest.h"
 #include "SkyLightSelfTest.h"
@@ -635,6 +636,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunPostChainMotionBlurChecks(name, device, result.triangle.GetAllocator());
         failures += RunVisualizeMotionChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostChainChecks(name, device, result.triangle.GetAllocator());
+        failures += RunPostColorChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostLensChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostLensFlareChecks(name, device, result.triangle.GetAllocator());
         failures += RunLensDistortionChecks(name, device, result.triangle.GetAllocator());

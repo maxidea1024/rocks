@@ -22,6 +22,7 @@ void FillEditorViewSettings(render::ViewDesc& view) noexcept {
     render::FillViewDepthOfFieldSettings(view.depthOfFieldSettings);
     render::FillViewMotionBlurSettings(view.motionBlurSettings);
     render::FillViewLensSettings(view.lensSettings);
+    render::FillViewColorSettings(view.colorSettings);
     view.subsurfaceHalfRes = render::SubsurfaceHalfResSetting();
     view.subsurfaceSubpixelThreshold = render::SubsurfaceSubpixelThresholdSetting();
     view.subsurfaceSampleSet = render::SubsurfaceSampleSetSetting();

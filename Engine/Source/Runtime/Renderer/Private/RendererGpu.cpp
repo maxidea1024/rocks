@@ -11762,7 +11762,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 프레임도 TAA를 거쳐 다음 프레임 history를 남긴다).
             const bool temporal = view.lightShaftTemporal;
             if (temporal && !post_.ready) {
-                if (auto opened = OpenPostChain(*shaders_, cache, post_); !opened) {
+                if (auto opened = OpenPostChain(*allocator_, *shaders_, cache, post_); !opened) {
                     return Result<GraphTexture>::Failure(opened.Error());
                 }
             }
@@ -13786,7 +13786,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 프레임 이력으로 export한다.
         if (!output.sceneColor.IsNull()) {
             if (!post_.ready) {
-                if (auto opened = OpenPostChain(*shaders_, cache, post_); !opened) {
+                if (auto opened = OpenPostChain(*allocator_, *shaders_, cache, post_); !opened) {
                     return opened;
                 }
             }
@@ -13910,6 +13910,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             PostLensInputs lensInputs;
             if (auto prepared =
                     PrepareLens(device, handles, graph, importedTextures, view, lensInputs, post);
+                !prepared) {
+                return prepared;
+            }
+
+            // 톤 매핑 LUT 입력(51.8절 PP5a)도 같다.
+            PostColorInputs colorInputs;
+            if (auto prepared =
+                    PrepareColor(device, handles, graph, importedTextures, view, colorInputs, post);
                 !prepared) {
                 return prepared;
             }

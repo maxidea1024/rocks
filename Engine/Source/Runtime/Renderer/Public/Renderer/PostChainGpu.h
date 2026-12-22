@@ -13,6 +13,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostCanvasText.h>
+#include <Renderer/PostColorGpu.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostLensGpu.h>
@@ -32,7 +33,7 @@
 //
 // 사용 예(엔진 집합을 열 때 한 번, view마다 사슬 하나):
 //   render::PostChainShaders post;
-//   render::OpenPostChain(engineSet, cache, post);
+//   render::OpenPostChain(allocator, engineSet, cache, post);
 //   render::PostChainInputs inputs;
 //   inputs.sceneColor = sceneColor;  inputs.sceneColorExtent = bufferSize;  inputs.viewRectMin =
 //   ...;  inputs.renderSize = ...; inputs.settings = &view.post;  inputs.deltaTime =
@@ -46,10 +47,9 @@ namespace rocks::render {
 inline constexpr graphics::PixelFormat RendererDisplayFormat =
     graphics::PixelFormat::RGBA8UnormSrgb;
 // 노출 텍스처(1×1 — (노출 배율, 목표 배율, 평균 휘도, 보정)), histogram(폭 bucket 수, 행 group),
-// LUT 형식이다(29.3·29.4절).
+// 형식이다(29.3·29.4절).
 inline constexpr graphics::PixelFormat PostExposureFormat = graphics::PixelFormat::RGBA32Float;
 inline constexpr graphics::PixelFormat PostHistogramFormat = graphics::PixelFormat::R32Float;
-inline constexpr graphics::PixelFormat PostLutFormat = graphics::PixelFormat::RGBA16Float;
 // 노출 readback 판 형식이다(51.4.1절 PP1a — float bit를 byte 넷으로, 장치 readback의 4 byte texel
 // RenderTarget 계약·GLES image rgba8).
 inline constexpr graphics::PixelFormat PostExposureReadbackFormat =
@@ -79,7 +79,8 @@ inline constexpr float PostQuantizationDither = 1.0f / 255.0f;
 struct PostChainShaders {
     graphics::PipelineHandle histogram;
     graphics::PipelineHandle eyeAdaptation;
-    graphics::PipelineHandle combineLut;
+    // 톤 매핑 LUT CS들(51.8절 PP5a)이다.
+    PostColorShaders color;
     graphics::PipelineHandle bloomDownsample;
     graphics::PipelineHandle bloomBlur;
     // 노출 readback 판 CS(51.4.1절 PP1a)와 노출 읽기 slot이다.
@@ -369,6 +370,8 @@ struct PostChainInputs {
     // 렌즈·필름 텍스처와 셰이더(51.7절 PP4)다. null이면 텍스처나 셰이더가 필요한 효과(먼지 mask·
     // vignette 텍스처·film grain·lens flare)를 하지 않는다. 나머지는 settings->lens만으로 한다.
     const PostLensInputs* lens = nullptr;
+    // 톤 매핑 LUT 입력(51.8절 PP5a)이다. null이면 기본 view 설정이고 LUT 텍스처가 없다.
+    const PostColorInputs* color = nullptr;
     // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
     // view, UE bPassthroughAlpha).
     bool passthroughTranslucencyAlpha = false;
@@ -462,6 +465,8 @@ struct PostChainOutputs {
     // readback으로 요청한다.
     GraphTexture exposureReadback;
     GraphTexture lut;
+    // ACES 출력 변환 LUT(51.8.4절 PP5a)다. filmic이면 null이다.
+    GraphTexture acesLut;
     // bloom 결과(1단 크기 — 세기 0이면 null)와 그 크기다(29.7절). lens flare를 그렸으면 bloom에
     // lens flare를 더한 것이다(51.7.4절 PP4b — bloom이 없어도 있다).
     GraphTexture bloom;
@@ -515,8 +520,8 @@ struct PostChainOutputs {
 
 // 엔진 집합에서 사슬 셰이더를 열고 compute 파이프라인을 만든다. 실패: 타입이 없음(엔진 셰이더
 // 쿠킹이 오래됨) NotFound, 파이프라인 오류 — 모두 Log Error와 그 오류다.
-ROCKS_RENDERER_API Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
-                                              PostChainShaders& out) noexcept;
+ROCKS_RENDERER_API Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders,
+                                              PipelineCache& cache, PostChainShaders& out) noexcept;
 
 // view 하나의 사슬을 넣는다. 실패: 열리지 않음 NotReady, settings null·빈 크기·SceneColor 크기
 // 없음·출력 없음·render ÷ 출력 비가 [0.01, 4] 밖·모르는 AA 방식·TAA 입력 오류 InvalidArgument(Log

@@ -2809,17 +2809,6 @@ struct alignas(16) BasicEyeAdaptationConstants {
     shader::ShaderFloat4 curve;
 };
 
-// CombineLUT CS의 dispatch별 상수다(48 byte, Renderer 29.4절 RS6a — 셰이더는 CombineLut.<멤버>).
-ROCKS_SHADER_PARAMETERS(Name = "CombineLut", RootConstants)
-struct alignas(16) CombineLutConstants {
-    // filmic 기울기·toe·shoulder·black clip이다.
-    shader::ShaderFloat4 film;
-    // white clip, blue correction, 색역 확장, 곡선 양이다.
-    shader::ShaderFloat4 filmWhite;
-    // LUT 한 변 크기, 1 ÷ (크기 − 1)(나머지 0)이다.
-    shader::ShaderFloat4 lut;
-};
-
 // 후처리 tone map PS의 그리기별 상수다(112 byte, Renderer 29.4절 RS6a·29.8절 RS6c·46.4절 HO1 —
 // 셰이더는 PostTonemap.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostTonemap", RootConstants)
@@ -2838,8 +2827,8 @@ struct alignas(16) PostTonemapConstants {
     shader::ShaderFloat4 finish;
     // 1 ÷ SceneColor 텍스처 폭·높이(grain UV), view 사각형 폭·높이(sharpen 이웃 clamp)다.
     shader::ShaderFloat4 grain;
-    // 알파 전파(0·1 — 출력 a = 장면 색 a, 아니면 1), 반전(0·1 — 사슬 마지막 단일 때만 1 − a)(나머지
-    // 0)이다(46.4절 HO1).
+    // 알파 전파(0·1 — 출력 a = 장면 색 a, 아니면 1), 반전(0·1 — 사슬 마지막 단일 때만 1 −
+    // a)(46.4절 HO1), LUT 칸 간격(0 로그·1 PQ — 51.8.3절 PP5a), 0이다.
     shader::ShaderFloat4 alpha;
 };
 

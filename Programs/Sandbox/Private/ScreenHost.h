@@ -124,8 +124,10 @@ inline constexpr double ScreenNearPlane = 10.0;
 // 카메라 결과와 화면 크기로 view를 만든다. 실패: 크기 0·FOV 범위 밖 InvalidArgument.
 Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32 height) noexcept;
 
-// 첫 LocalPlayer의 CameraDirector 결과를 읽는다. 없으면 false다.
-bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera) noexcept;
+// 첫 LocalPlayer의 CameraDirector 결과를 읽는다. 없으면 false다. fade가 null이 아니면 켜져 있는
+// 카메라 fade를 화면 fade로 담는다(꺼져 있으면 그대로 둔다).
+bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera,
+                      render::ViewFade* fade = nullptr) noexcept;
 
 // Sandbox 장면 항목 하나다(월드 cm, 회전 없음).
 struct SceneObject {
@@ -399,6 +401,7 @@ private:
     RenderSceneConnection* scenes_ = nullptr;
     RenderSceneCaches* sceneCaches_ = nullptr;
     CameraView sceneCamera_;
+    render::ViewFade sceneFade_;
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
     // HUD만 그리는가다(SetHudOnly).
     bool hudOnly_ = false;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <RenderData/PostColorSettings.h>
 #include <RenderData/PostCurve.h>
 #include <RenderData/PostDepthOfFieldSettings.h>
 #include <RenderData/PostLensSettings.h>
@@ -207,6 +208,8 @@ struct PostSettings {
     PostDepthOfFieldSettings depthOfField;
     // motion blur(51.6절 PP3)다. 기본이 켜져 있지만 ViewDesc::realtimeUpdate인 view만 그린다.
     PostMotionBlurSettings motionBlur;
+    // 색 보정과 톤 매핑 방식(51.8절 PP5a)이다. 기본은 보정이 없고 Filmic이다.
+    PostColorSettings color;
     // filmic 곡선(UE Film*·BlueCorrection·ExpandGamut·ToneCurveAmount)이다.
     float filmSlope = DefaultFilmSlope;
     float filmToe = DefaultFilmToe;

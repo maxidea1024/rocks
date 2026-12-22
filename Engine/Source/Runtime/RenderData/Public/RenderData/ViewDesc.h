@@ -8,6 +8,7 @@
 #include <Core/Math/Vector3.h>
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/ViewColorSettings.h>
 #include <RenderData/ViewDepthOfFieldSettings.h>
 #include <RenderData/ViewLensSettings.h>
 #include <RenderData/ViewMotionBlurSettings.h>
@@ -278,6 +279,12 @@ struct ViewDesc {
     bool lensDistortion = true;
     // 렌즈·필름 품질과 왜곡(CVar 값 — 호스트가 render::FillViewLensSettings로 채운다)이다.
     ViewLensSettings lensSettings;
+    // 색 보정(UE show flag ColorGrading — Renderer 51.8.2절 PP5a)이다. 끄면 post.color와 film* 값
+    // 대신 기본값을 쓴다.
+    bool colorGrading = true;
+    // 톤 매핑 LUT 설정(CVar 값 — 호스트가 render::FillViewColorSettings로 채운다)과 화면 fade다.
+    ViewColorSettings colorSettings;
+    ViewFade fade;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;

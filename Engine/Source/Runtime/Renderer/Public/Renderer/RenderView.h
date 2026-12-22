@@ -118,6 +118,10 @@ struct RenderView {
     // post.vignetteIntensity에 이미 적용했다(ResolveLensSettings).
     bool lensDistortion = true;
     ViewLensSettings lensSettings;
+    // 톤 매핑 LUT 설정과 화면 fade(ViewDesc 값 그대로 — 51.8.2절 PP5a)다. show flag는 post.color와
+    // film* 값에 이미 적용했다(ResolveColorSettings).
+    ViewColorSettings colorSettings;
+    ViewFade fade;
     // 편집 보기 모드와 파생값이다(42.5a절 RN6a): lighting이 거짓이면 조명·AO·SSR·subsurface·GI·
     // 안개·대기 하늘을 그리지 않고, postProcessing이 거짓이면 post를
     // AA·bloom·sharpen·vignette·grain·dither 없음·수동 노출로 바꾸고 tone map은 gamma만이다(UE

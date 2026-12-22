@@ -14,8 +14,7 @@
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <ShaderCore/ShaderType.h>
 
-// 여러 CS pass로 나뉜 후처리(DOF·motion blur)가 같이 쓰는 셰이더 열기와 텍스처 만들기다
-// (Docs/Design/Renderer 51.5·51.6절).
+// 후처리 pass들이 같이 쓰는 셰이더 열기와 텍스처 만들기다(Docs/Design/Renderer 51장).
 namespace rocks::render::post_pass {
 
 // CS group의 한 변(thread)이다.
@@ -70,6 +69,12 @@ Result<GraphTexture> CreateTexture(RenderGraph& graph, IntVec2 size, uint32 mips
 Result<PassTarget> CreateTarget(RenderGraph& graph, bool wanted, IntVec2 size,
                                 graphics::PixelFormat format, const char* name,
                                 bool drawn = false) noexcept;
+
+// 셰이더가 읽지 않는 자리에 묶을 텍스처다. 내용은 정해지지 않는다. dimension이 Texture3D면 width ×
+// 1 × 1 볼륨이다.
+Result<GraphTexture> AddEmptyTexture(
+    RenderGraph& graph, uint32 width, graphics::PixelFormat format, const char* name,
+    graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D) noexcept;
 
 // 밉 하나를 보간하는 샘플러다.
 SamplerOverride BilinearSampler(graphics::AddressMode address) noexcept;

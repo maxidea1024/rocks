@@ -668,9 +668,8 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudSkyAoFilterComputeType, "VolumetricCloudSk
 // 후처리 사슬(29장 RS6a, 원문 /Engine/Private/PostProcess/ — 엔진 타입, 퍼뮤테이션 없음):
 // histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
 // 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget
-// RGBA32Float 1×1), CombineLUT CS(CombineLutConstants, 쓰기 slot 0 LutTarget RGBA16Float 3D), tone
-// map PS(PostTonemapConstants, 읽기 SceneColor·Exposure·CombinedLut, VS는
-// FullscreenTriangleVertex).
+// RGBA32Float 1×1), tone map PS(PostTonemapConstants, 읽기 SceneColor·Exposure·CombinedLut, VS는
+// FullscreenTriangleVertex). LUT를 만드는 CS는 RendererShaders/ColorShaderTypes.h다.
 ROCKS_SHADER_TYPE_NAME(PostHistogramComputeType, "PostHistogramCompute");
 // histogram CS의 진단 출력 퍼뮤테이션(51.4.6절 PP1f4 — UE USE_DEBUG_OUTPUT, Bool)과 그 쓰기 slot 1
 // 이름(R32Float — 센 휘도)이다.
@@ -684,14 +683,12 @@ inline constexpr char PostHistogramDebugTargetName[] = "HistogramDebugTarget";
 ROCKS_SHADER_TYPE_NAME(ExposureIlluminanceSetupComputeType, "ExposureIlluminanceSetupCompute");
 ROCKS_SHADER_TYPE_NAME(ExposureIlluminanceComputeType, "ExposureIlluminanceCompute");
 ROCKS_SHADER_TYPE_NAME(EyeAdaptationComputeType, "EyeAdaptationCompute");
-ROCKS_SHADER_TYPE_NAME(CombineLutComputeType, "CombineLutCompute");
 ROCKS_SHADER_TYPE_NAME(PostTonemapPixelType, "PostTonemapPixel");
 inline constexpr char PostSceneColorName[] = "SceneColor";
 inline constexpr char PostHistogramTargetName[] = "HistogramTarget";
 inline constexpr char EyeAdaptationHistogramName[] = "Histogram";
 inline constexpr char EyeAdaptationPreviousName[] = "PreviousExposure";
 inline constexpr char EyeAdaptationTargetName[] = "ExposureTarget";
-inline constexpr char CombineLutTargetName[] = "LutTarget";
 inline constexpr char PostExposureName[] = "Exposure";
 inline constexpr char PostCombinedLutName[] = "CombinedLut";
 // 노출 readback 판 CS(51.4.1절 PP1a — 상수 없음, 읽기 Exposure·AverageLocalExposure, 쓰기 slot 0
@@ -838,10 +835,8 @@ inline constexpr uint32 PostTranslucencyComposeGroupSide = 8;
 inline constexpr uint32 PostHistogramGroupSizeX = 8;
 inline constexpr uint32 PostHistogramGroupSizeY = 4;
 inline constexpr uint32 PostHistogramLoopSize = 8;
-// 노출 CS group(bucket마다 thread 하나)과 CombineLUT CS group(8×8×1), LUT 한 변(UE 32)이다.
+// 노출 CS group(bucket마다 thread 하나)이다.
 inline constexpr uint32 EyeAdaptationGroupSize = 64;
-inline constexpr uint32 CombineLutGroupSide = 8;
-inline constexpr uint32 CombineLutSize = 32;
 // sky atmosphere(28.5절 RS5d2, 원문 /Engine/Private/Sky/SkyAtmosphereLuts.rsf·SkyAtmospherePass.rsf
 // — 엔진 타입, 퍼뮤테이션 없음): LUT CS 다섯(파라미터 View·SkyAtmosphere·SkyAtmosphereLuts — 쓰기
 // slot 0은 lutTarget 또는 volumeTarget, 먼 하늘빛은 28.8절 RS5g)과 하늘 pass

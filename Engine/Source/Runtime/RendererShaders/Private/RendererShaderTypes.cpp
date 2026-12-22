@@ -13,6 +13,7 @@
 
 #include "DepthOfFieldShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
+#include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
 
@@ -167,7 +168,6 @@ constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptatio
 constexpr char BasicEyeAdaptationSource[] = "/Engine/Private/PostProcess/BasicEyeAdaptation.rsf";
 constexpr char PostExposureReadbackSource[] =
     "/Engine/Private/PostProcess/PostExposureReadback.rsf";
-constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/CombineLut.rsf";
 constexpr char PostTonemapSource[] = "/Engine/Private/PostProcess/PostTonemap.rsf";
 constexpr char BloomDownsampleSource[] = "/Engine/Private/PostProcess/BloomDownsample.rsf";
 constexpr char BloomBlurSource[] = "/Engine/Private/PostProcess/BloomBlur.rsf";
@@ -2581,8 +2581,6 @@ constexpr shader::ShaderParameterLayout LocalExposureFusionSetupLayouts[] = {
     shader::ShaderParameterLayoutOf<LocalExposureFusionSetupConstants>()};
 constexpr shader::ShaderParameterLayout LocalExposureFusionBlendLayouts[] = {
     shader::ShaderParameterLayoutOf<LocalExposureFusionBlendConstants>()};
-constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
-    shader::ShaderParameterLayoutOf<CombineLutConstants>()};
 // tone map·bloom 축소는 지역 노출 상수 블록(51.4.3절 PP1c2)을, tone map은 렌즈 상수 블록(51.7.3절
 // PP4a)도 같이 읽는다.
 constexpr shader::ShaderParameterLayout PostTonemapLayouts[] = {
@@ -2674,9 +2672,6 @@ constexpr shader::ShaderTypeDesc LocalExposureFusionSetupComputeDesc = MakePostC
 constexpr shader::ShaderTypeDesc LocalExposureFusionBlendComputeDesc = MakePostChainType(
     LocalExposureFusionBlendComputeType, LocalExposureFusionBlendSource,
     "LocalExposureFusionBlendCompute", shader::ShaderStageCompute, LocalExposureFusionBlendLayouts);
-constexpr shader::ShaderTypeDesc CombineLutComputeDesc =
-    MakePostChainType(CombineLutComputeType, CombineLutSource, "CombineLutCompute",
-                      shader::ShaderStageCompute, CombineLutLayouts);
 constexpr shader::ShaderTypeDesc PostTonemapPixelDesc =
     MakePostChainType(PostTonemapPixelType, PostTonemapSource, "PostTonemapPixel",
                       shader::ShaderStagePixel, PostTonemapLayouts);
@@ -2930,7 +2925,6 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LocalExposureLogLuminanceComputeDesc,
     &LocalExposureFusionSetupComputeDesc,
     &LocalExposureFusionBlendComputeDesc,
-    &CombineLutComputeDesc,
     &PostTonemapPixelDesc,
     &BloomDownsampleComputeDesc,
     &BloomBlurComputeDesc,
@@ -2991,6 +2985,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &motion_blur::TileScatterVertexDesc,
     &motion_blur::TileScatterPixelDesc,
     &motion_blur::FilterComputeDesc,
+    &color::CombineLutComputeDesc,
+    &color::AcesOutputLut1ComputeDesc,
+    &color::AcesOutputLut2ComputeDesc,
     &lens::FilmGrainReduceComputeDesc,
     &lens::LensFlareBlurVertexDesc,
     &lens::LensFlareBlurPixelDesc,

@@ -1072,7 +1072,7 @@ uint32 RunTemporalAAChecks(const char* name, graphics::Device& device,
     const uint64 validationBefore = device.ValidationErrorCount();
     {
         TaaRig rig(device, allocator);
-        TaaCheck(render::OpenPostChain(*set, rig.cache, rig.post).IsOk(),
+        TaaCheck(render::OpenPostChain(allocator, *set, rig.cache, rig.post).IsOk(),
                  "the post chain (TAA) opens with the engine shader set");
         const IntVec2 Size(64, 48);
         TaaImage scene(allocator);
@@ -1419,8 +1419,8 @@ uint32 RunTemporalAAChecks(const char* name, graphics::Device& device,
         }
 
         // (k) 알파 전파(46.4절 HO1 — UE TAA_ALPHA_CHANNEL): 사각형(불투명)의 장면 a 0, 바탕 1.
-        // MainUpsampling reset·정지·동적 velocity·다음 정적(antighost가 없어 history 알파가 장면 a로
-        // 남는다), Main reset·정지를 CPU와 대조하고, 안쪽 a ≈ 0·바탕 a ≈ 1을 본다.
+        // MainUpsampling reset·정지·동적 velocity·다음 정적(antighost가 없어 history 알파가 장면
+        // a로 남는다), Main reset·정지를 CPU와 대조하고, 안쪽 a ≈ 0·바탕 a ≈ 1을 본다.
         {
             TaaImage alphaScene(allocator);
             BuildTaaScene(alphaScene, Size.x, Size.y, 1.0f, 0);

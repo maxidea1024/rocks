@@ -261,7 +261,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     const Image& scene = context.referencePass ? images.expected : images.scene;
     if (!post_test::Upload(graph, context.allocator, scene, "PostLensTestScene",
                            inputs.sceneColor) ||
-        !render::OpenPostChain(context.set, cache, post)) {
+        !render::OpenPostChain(context.allocator, context.set, cache, post)) {
         return false;
     }
 

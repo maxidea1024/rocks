@@ -1,7 +1,8 @@
 // 파라미터 filmic 곡선과 그 앞뒤 색 경로다(Docs/Design/EngineShaders 04.03절 A03, Docs/Design/RenderBase
 // 18.5절 3항). UE 5.8 TonemapCommon.ush FilmToneMap과 PostProcessCombineLUTs.usf의 Filmic 색
 // 경로(넓은 색역 확장 → blue correction → FilmToneMap → ToneCurveAmount → blue correction 되돌림)를
-// LUT 없이 픽셀마다 계산한다. 색 보정(ColorCorrectAll)은 기본값에서 항등이라 넣지 않는다(SL8).
+// 단계마다의 함수로 둔다. 톤 매핑 LUT(PostProcess/Color/CombineLut.rsf)는 단계 사이에 색 보정을 끼우고,
+// RocksFilmicDisplayColor는 색 보정 없이 픽셀마다 계산한다.
 // 행렬은 UE와 같은 행 나열이고 mul(M, v)로 쓴다(열 벡터). 작업 색 공간은 선형 sRGB(Rec.709 원색,
 // D65)다. 원색·순응 행렬은 ColorSpaces·ChromaticAdaptation 상수를 쓴다(같은 행렬을 두 벌 두지 않는다
 // — 엔진 셰이더 7.1절). 이름의 Rocks 접두는 RB 18.5절에서 먼저 넣은 것으로 TonemapPass·
@@ -191,30 +192,46 @@ float3 RocksFilmToneMapInverse(float3 toneColor) {
     return max(0.0, mul(ap1ToSrgb, linearColor));
 }
 
-// 선형 sRGB 장면 색 → filmic 표시 색(선형 sRGB, 0 이상)이다. UE Filmic 경로의 출력 부호화 앞까지다
-// (출력 장치 sRGB·작업 색 공간 sRGB의 기본 경우). 장면 색은 0 이상이어야 한다.
-float3 RocksFilmicDisplayColor(float3 linearSrgb, RocksFilmicParameters film) {
-    const float3x3 srgbToAP1 = mul(XyzToAP1, mul(BradfordD65ToD60, Rec709ToXyz));
-    const float3x3 ap1ToSrgb = mul(XyzToRec709, mul(BradfordD60ToD65, AP1ToXyz));
-    const float3x3 ap1ToAP0 = mul(XyzToAP0, AP1ToXyz);
-    const float3x3 ap0ToAP1 = mul(XyzToAP1, AP0ToXyz);
-    float3 colorAP1 = mul(srgbToAP1, linearSrgb);
+float3x3 RocksSrgbToAP1() {
+    return mul(XyzToAP1, mul(BradfordD65ToD60, Rec709ToXyz));
+}
 
-    // 밝고 채도 높은 색을 sRGB 밖으로 넓힌다(UE ExpandGamut). 검정은 휘도 0이라 넓히지 않는다.
+float3x3 RocksAP1ToSrgb() {
+    return mul(XyzToRec709, mul(BradfordD60ToD65, AP1ToXyz));
+}
+
+// 밝고 채도 높은 색을 sRGB 밖으로 넓힌다(UE ExpandGamut). 색은 AP1이다. 검정은 휘도 0이라 넓히지 않는다.
+float3 RocksExpandGamut(float3 sceneAP1, float amount) {
+    float3 colorAP1 = sceneAP1;
     const float luma = dot(colorAP1, AP1LuminanceWeights);
     if (luma > 0.0) {
         const float3 chroma = colorAP1 / luma;
         const float chromaDistance = dot(chroma - 1.0, chroma - 1.0);
         const float expandAmount = (1.0 - exp2(-4.0 * chromaDistance)) *
-                                   (1.0 - exp2(-4.0 * film.expandGamut * luma * luma));
-        const float3x3 expand = mul(mul(XyzToAP1, RocksWideToXyz), ap1ToSrgb);
+                                   (1.0 - exp2(-4.0 * amount * luma * luma));
+        const float3x3 expand = mul(mul(XyzToAP1, RocksWideToXyz), RocksAP1ToSrgb());
         colorAP1 = lerp(colorAP1, mul(expand, colorAP1), expandAmount);
     }
 
+    return colorAP1;
+}
+
+// 장면 색(AP1) → 톤 매핑한 선형 sRGB(0 이상)다: 파랑 보정 → 톤 곡선 → 파랑 보정 되돌림.
+float3 RocksFilmicToneMappedColor(float3 sceneAP1, RocksFilmicParameters film) {
+    const float3x3 ap1ToAP0 = mul(XyzToAP0, AP1ToXyz);
+    const float3x3 ap0ToAP1 = mul(XyzToAP1, AP0ToXyz);
+    float3 colorAP1 = sceneAP1;
     const float3x3 blueCorrectAP1 = mul(ap0ToAP1, mul(RocksBlueCorrect, ap1ToAP0));
     const float3x3 blueCorrectInverseAP1 = mul(ap0ToAP1, mul(RocksBlueCorrectInverse, ap1ToAP0));
     colorAP1 = lerp(colorAP1, mul(blueCorrectAP1, colorAP1), film.blueCorrection);
     colorAP1 = lerp(colorAP1, RocksFilmToneMap(colorAP1, film), film.toneCurveAmount);
     colorAP1 = lerp(colorAP1, mul(blueCorrectInverseAP1, colorAP1), film.blueCorrection);
-    return max(0.0, mul(ap1ToSrgb, colorAP1));
+    return max(0.0, mul(RocksAP1ToSrgb(), colorAP1));
+}
+
+// 선형 sRGB 장면 색 → filmic 표시 색(선형 sRGB, 0 이상)이다. UE Filmic 경로의 출력 부호화 앞까지다
+// (출력 장치 sRGB·작업 색 공간 sRGB의 기본 경우). 장면 색은 0 이상이어야 한다.
+float3 RocksFilmicDisplayColor(float3 linearSrgb, RocksFilmicParameters film) {
+    const float3 colorAP1 = RocksExpandGamut(mul(RocksSrgbToAP1(), linearSrgb), film.expandGamut);
+    return RocksFilmicToneMappedColor(colorAP1, film);
 }

@@ -129,6 +129,9 @@
 //   필름 효과의 품질과 Panini 왜곡 열이다(51.7.2절 PP4 — UE r.SceneColorFringe*·r.FilmGrain*·
 //   r.LensFlareQuality·r.LensDistortion.*, 이름·기본·범위는 Private/PostLensCVars.cpp). 호스트가
 //   FillViewLensSettings로 ViewDesc::lensSettings에 준다.
+// - render.color.*·lut.*·hdr.aces.*(실행 중 변경): 색 보정 켬, 표시 색 이차식, 톤 매핑 LUT, ACES
+//   설정 열둘이다(51.8.2절 PP5a — UE r.Color.*·r.LUT.*·r.HDR.Aces.*, 이름·기본·범위는
+//   Private/PostColorCVars.cpp). 호스트가 FillViewColorSettings로 ViewDesc::colorSettings에 준다.
 // - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
 //   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
 //   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
@@ -333,6 +336,10 @@ ROCKS_RENDERER_API void FillViewMotionBlurSettings(ViewMotionBlurSettings& out) 
 // 설정 render.scene_color_fringe.*·film_grain.*·lens_flare.*·lens_distortion.* 값을 view 렌즈
 // 설정에 담는다(51.7.2절 PP4 — 호스트가 ViewDesc::lensSettings를 채운다. 등록 전이면 기본값이다).
 ROCKS_RENDERER_API void FillViewLensSettings(ViewLensSettings& out) noexcept;
+
+// 설정 render.color.*·lut.*·hdr.aces.* 값을 view 톤 매핑 LUT 설정에 담는다(51.8.2절 PP5a — 호스트가
+// ViewDesc::colorSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewColorSettings(ViewColorSettings& out) noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에

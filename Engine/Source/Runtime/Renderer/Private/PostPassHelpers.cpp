@@ -3,9 +3,16 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <RenderBase/ShaderResourceMap.h>
+#include <RenderGraph/GraphPassAccesses.h>
 #include <Renderer/RendererLog.h>
 
 namespace rocks::render::post_pass {
+
+namespace {
+
+TraceScopeName EmptyPassName("Renderer.PostEmpty");
+
+} // namespace
 
 Result<PostShaderPass> OpenPass(Allocator& allocator, ShaderSet& shaders,
                                 const shader::ShaderTypeName& type, uint32 permutation,
@@ -88,6 +95,36 @@ Result<PassTarget> CreateTarget(RenderGraph& graph, bool wanted, IntVec2 size,
     target.texture = texture.Value();
     target.write = view.Value();
     return ResultType::Success(target);
+}
+
+// 쓰기 상태로 열기만 하는 pass가 있어야 그래프의 "쓰기 전 읽기" 검사를 지난다.
+Result<GraphTexture> AddEmptyTexture(RenderGraph& graph, uint32 width, graphics::PixelFormat format,
+                                     const char* name,
+                                     graphics::TextureDimension dimension) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = dimension;
+    desc.width = width;
+    desc.format = format;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto texture = graph.CreateTexture(desc, name);
+    if (!texture) {
+        return texture;
+    }
+
+    auto write = CreateMipView(graph, texture.Value(), 0, graphics::ViewAccess::ReadWrite);
+    if (!write) {
+        return Result<GraphTexture>::Failure(write.Error());
+    }
+
+    GraphPassAccesses accesses(graph);
+    accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    auto added = graph.AddPass(EmptyPassName, GraphPassKind::Compute, GraphPassFlags::None,
+                               accesses, [](GraphPassContext&) noexcept {});
+    if (!added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return texture;
 }
 
 SamplerOverride BilinearSampler(graphics::AddressMode address) noexcept {

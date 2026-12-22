@@ -364,7 +364,7 @@ bool AddChain(void* user, render::RenderGraph& graph, render::PipelineCache& cac
     if (!UploadSource(context.pass, graph, uploaded) ||
         !post_test::Upload(graph, context.pass.allocator, images.scene, "VisualizeMotionTestScene",
                            scene) ||
-        !render::OpenPostChain(context.pass.set, cache, post)) {
+        !render::OpenPostChain(context.pass.allocator, context.pass.set, cache, post)) {
         return false;
     }
 

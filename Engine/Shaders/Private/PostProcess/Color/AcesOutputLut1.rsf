@@ -1,0 +1,24 @@
+// ACES 1.3 출력 변환을 3D LUT로 만드는 CS다(엔진 셰이더 타입 AcesOutputLut1Compute — Docs/Design/Renderer 51.8.4절
+// PP5a). 칸은 장면 색(선형 AP1, 1 = 100 nit)의 PQ 신호이고 값은 SDR 화면이면 sRGB 신호, HDR 화면이면 PQ 신호다.
+// root 상수는 AcesOutputLutRoot(C++ AcesOutputLutConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/AcesOutputLutConstants.rsh"
+#include "/Engine/Generated/RendererShaders/AcesOutputLutParameters.rsh"
+#include "/Engine/Private/Color/AcesOutputTransform1.rsh"
+#include "/Engine/Private/PostProcess/Color/AcesOutputLutCommon.rsh"
+
+[numthreads(4, 4, 4)]
+void AcesOutputLut1Compute(uint3 id : SV_DispatchThreadID) {
+    const uint size = uint(AcesOutputLutRoot.acesLutOptions.x);
+    if (id.x < size && id.y < size && id.z < size) {
+        const float4 last = AcesLutValue(Aces1Last);
+        Aces1Parameters aces;
+        aces.ends = AcesLutValue(Aces1Ends);
+        aces.middle = AcesLutValue(Aces1Middle);
+        aces.low = AcesLutValue(Aces1Low);
+        aces.high = AcesLutValue(Aces1High);
+        aces.last = last.xy;
+        const float3 display = AcesOutputTransform1(mul(AP1ToAP0, AcesLutInput(id) * last.z), aces);
+        acesLutTarget[id] = float4(AcesLutSignal(mul(AcesLutMatrix(Aces1ToOutput), display)), 1.0);
+    }
+}

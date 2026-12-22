@@ -174,7 +174,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     }
 
     render::PostChainShaders post;
-    if (!render::OpenPostChain(context.set, cache, post)) {
+    if (!render::OpenPostChain(context.allocator, context.set, cache, post)) {
         return false;
     }
 

@@ -617,6 +617,81 @@ TEST(RendererSettings_MotionBlurDefaultsAndRange) {
     }
 }
 
+// 톤 매핑 LUT 설정은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.8.2절 PP5a).
+TEST(RendererSettings_ColorDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewColorSettings filled;
+        filled.grading = false;
+        filled.lutSize = 16;
+        render::FillViewColorSettings(filled);
+        CHECK(filled == render::ViewColorSettings{});
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {{"render.color.grading", "0"},
+                                              {"render.color.min", "-0.5"},
+                                              {"render.color.mid", "0.25"},
+                                              {"render.color.max", "2"},
+                                              {"render.lut.size", "48"},
+                                              {"render.lut.inner_size", "96"},
+                                              {"render.lut.shaper", "1"},
+                                              {"render.lut.tonemapping_method", "1"},
+                                              {"render.lut.sdr_inverse_eotf", "0"},
+                                              {"render.hdr.aces.version", "1"},
+                                              {"render.hdr.aces.scene_color_multiplier", "2.5"},
+                                              {"render.hdr.aces.gamut_compression", "0.75"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewColorSettings expected;
+        expected.grading = false;
+        expected.colorMin = -0.5f;
+        expected.colorMid = 0.25f;
+        expected.colorMax = 2.0f;
+        expected.lutSize = 48;
+        expected.innerLutSize = 96;
+        expected.lutShaper = 1;
+        expected.tonemappingMethod = 1;
+        expected.sdrInverseEotf = 0;
+        expected.acesVersion = 1;
+        expected.acesSceneColorMultiplier = 2.5f;
+        expected.acesGamutCompression = 0.75f;
+        render::ViewColorSettings filled;
+        render::FillViewColorSettings(filled);
+        CHECK(filled == expected);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {{"render.color.grading", "2"},
+                                       {"render.color.max", "11"},
+                                       {"render.lut.size", "65"},
+                                       {"render.lut.inner_size", "8"},
+                                       {"render.lut.shaper", "2"},
+                                       {"render.lut.tonemapping_method", "2"},
+                                       {"render.lut.sdr_inverse_eotf", "-2"},
+                                       {"render.hdr.aces.version", "0"},
+                                       {"render.hdr.aces.scene_color_multiplier", "0"},
+                                       {"render.hdr.aces.gamut_compression", "1.5"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
 // 렌즈·필름 설정 열은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.7.2절 PP4).
 TEST(RendererSettings_LensDefaultsAndRange) {
     {

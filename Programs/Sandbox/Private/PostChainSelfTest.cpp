@@ -822,8 +822,11 @@ double LinToLog(double value) noexcept {
     return math::Clamp(encoded, 0.0, 1.0);
 }
 
+// 기본 view 설정의 LUT 한 변이다.
+constexpr uint32 LutSize = 32;
+
 bool BuildReferenceLut(ReferenceLut& lut) noexcept {
-    const uint32 size = render::CombineLutSize;
+    const uint32 size = LutSize;
     if (!lut.values.TryResize(static_cast<usize>(size) * size * size * 3)) {
         return false;
     }
@@ -851,13 +854,13 @@ bool BuildReferenceLut(ReferenceLut& lut) noexcept {
 }
 
 double LutValue(const ReferenceLut& lut, int32 x, int32 y, int32 z, uint32 channel) noexcept {
-    const int32 size = static_cast<int32>(render::CombineLutSize);
+    const int32 size = static_cast<int32>(LutSize);
     const usize base = ((static_cast<usize>(z) * size + y) * size + x) * 3;
     return lut.values[base + channel];
 }
 
 void SampleLut(const ReferenceLut& lut, const double (&uvw)[3], double (&out)[3]) noexcept {
-    const int32 size = static_cast<int32>(render::CombineLutSize);
+    const int32 size = static_cast<int32>(LutSize);
     int32 p0[3];
     int32 p1[3];
     double fraction[3];
@@ -915,7 +918,7 @@ void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, i
     const double vy = (v * 2.0 - 1.0) * aspect * vignetteScale * settings.vignetteIntensity;
     const double cosine = 1.0 / (vx * vx + vy * vy + 1.0);
     const double vignette = settings.vignetteIntensity > 0.0f ? cosine * cosine : 1.0;
-    const double size = static_cast<double>(render::CombineLutSize);
+    const double size = static_cast<double>(LutSize);
     // sharpen은 [0, 10]으로 자른다(UE GetSharpenSetting), 음수는 bloom을 더한 합에서 0이다.
     const double sharpen = settings.sharpen > 0.0f
                                ? math::Min(static_cast<double>(settings.sharpen),
@@ -5303,7 +5306,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
     Check(BuildReferenceLut(lut), "the CPU LUT is built");
     {
         Rig rig(device, allocator);
-        Check(render::OpenPostChain(*set, rig.cache, rig.post).IsOk(),
+        Check(render::OpenPostChain(allocator, *set, rig.cache, rig.post).IsOk(),
               "the post chain opens with the engine shader set");
         const render::PostSettings settings = PlainSettings();
         const render::EyeAdaptationParameters parameters =

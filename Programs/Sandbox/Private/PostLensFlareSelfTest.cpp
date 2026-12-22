@@ -204,7 +204,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     if (!output ||
         !post_test::Upload(graph, context.allocator, images.scene, "LensFlareTestScene",
                            inputs.sceneColor) ||
-        !render::OpenPostChain(context.set, cache, post) ||
+        !render::OpenPostChain(context.allocator, context.set, cache, post) ||
         (context.entry.authored &&
          !post_test::Upload(graph, context.allocator, images.bokeh, "LensFlareTestBokeh",
                             lens.lensFlareBokeh.texture))) {

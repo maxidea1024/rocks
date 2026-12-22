@@ -19,6 +19,16 @@ struct PostProcessViewCounter {
         }
     }
 
+    void Copy(bool overridden, const Vec4d& from, float (&to)[4]) noexcept {
+        if (overridden) {
+            to[0] = static_cast<float>(from.x);
+            to[1] = static_cast<float>(from.y);
+            to[2] = static_cast<float>(from.z);
+            to[3] = static_cast<float>(from.w);
+            ++result.applied;
+        }
+    }
+
     // World는 음수 세기도 받지만 렌더러는 거부한다. 음수는 끔이다.
     void CopyIntensity(bool overridden, float from, float& to) noexcept {
         Copy(overridden, math::Max(from, 0.0f), to);
@@ -37,6 +47,9 @@ struct PostProcessViewCounter {
     }
 };
 
+// 렌더러는 0 이하의 색온도를 거부한다.
+constexpr float MinWhiteTemperature = 1.0f;
+
 } // namespace
 
 PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
@@ -44,24 +57,26 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     PostProcessViewCounter counter;
     const PostProcessSettings& s = settings;
 
-    // 렌더러에 아직 없는 색 보정·흰색 균형이다.
-    counter.Unsupported(s.overrideTemperatureType, "TemperatureType");
-    counter.Unsupported(s.overrideWhiteTemp, "WhiteTemp");
-    counter.Unsupported(s.overrideWhiteTint, "WhiteTint");
-    counter.Unsupported(s.overrideColorSaturation, "ColorSaturation");
-    counter.Unsupported(s.overrideColorContrast, "ColorContrast");
-    counter.Unsupported(s.overrideColorGamma, "ColorGamma");
-    counter.Unsupported(s.overrideColorGain, "ColorGain");
-    counter.Unsupported(s.overrideColorOffset, "ColorOffset");
-
-    // 톤 매핑은 렌더러가 filmic뿐이다 — Filmic override는 같은 방식이라 옮긴 것으로 센다.
-    if (s.overrideTonemappingMethod) {
-        if (s.tonemappingMethod == TonemappingMethod::Filmic) {
-            ++counter.result.applied;
-        } else {
-            counter.Unsupported(true, "TonemappingMethod");
-        }
-    }
+    // 흰색 균형과 전체 색 보정, 톤 매핑 방식이다(Docs/Design/Renderer 51.8.2절 PP5a).
+    render::PostColorSettings& color = post.color;
+    counter.Copy(s.overrideTemperatureType,
+                 s.temperatureType == TemperatureMethod::WhiteBalance
+                     ? render::TemperatureMethod::WhiteBalance
+                     : render::TemperatureMethod::ColorTemperature,
+                 color.temperatureMethod);
+    counter.Copy(s.overrideWhiteTemp, math::Max(s.whiteTemp, MinWhiteTemperature),
+                 color.whiteTemperature);
+    counter.Copy(s.overrideWhiteTint, s.whiteTint, color.whiteTint);
+    counter.Copy(s.overrideColorSaturation, s.colorSaturation, color.global.saturation);
+    counter.Copy(s.overrideColorContrast, s.colorContrast, color.global.contrast);
+    counter.Copy(s.overrideColorGamma, s.colorGamma, color.global.gamma);
+    counter.Copy(s.overrideColorGain, s.colorGain, color.global.gain);
+    counter.Copy(s.overrideColorOffset, s.colorOffset, color.global.offset);
+    counter.Copy(s.overrideTonemappingMethod,
+                 s.tonemappingMethod == TonemappingMethod::Filmic
+                     ? render::TonemappingMethod::Filmic
+                     : render::TonemappingMethod::StandardAces,
+                 color.tonemappingMethod);
 
     counter.Copy(s.overrideFilmSlope, s.filmSlope, post.filmSlope);
     counter.Copy(s.overrideFilmToe, s.filmToe, post.filmToe);

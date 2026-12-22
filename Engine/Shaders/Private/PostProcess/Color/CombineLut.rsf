@@ -1,0 +1,139 @@
+// 톤 매핑 LUT를 만드는 CS다(엔진 셰이더 타입 CombineLutCompute — Docs/Design/Renderer 51.8.3절 PP5a, UE
+// PostProcessCombineLUTs.usf). LUT의 칸마다 장면 색을 풀어 흰색 균형·색 보정·톤 매핑·LUT 텍스처·fade를 걸고 선형 표시
+// 색을 쓴다. sRGB 부호화는 표시 대상의 view가 한다. root 상수는 CombineLutRoot(C++ CombineLutConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/CombineLutConstants.rsh"
+#include "/Engine/Generated/RendererShaders/CombineLutParameters.rsh"
+#include "/Engine/Private/Color/ColorGrading.rsh"
+#include "/Engine/Private/Color/FilmicToneCurve.rsh"
+#include "/Engine/Private/Color/LutCoordinates.rsh"
+#include "/Engine/Private/PostProcess/Color/ColorLutValues.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+// RGBA16Float이 담는 가장 큰 값이다.
+static const float ColorLutMaximum = 65504.0;
+
+float4 ColorLutValue(int index) {
+    return combineLutValues.Load(int3(index, 0, 0));
+}
+
+ColorGrade LoadColorGrade(int range) {
+    const int first = ColorLutGrades + range * ColorLutGradeStride;
+    ColorGrade grade;
+    grade.saturation = ColorLutValue(first).rgb;
+    grade.contrast = ColorLutValue(first + 1).rgb;
+    grade.inverseGamma = ColorLutValue(first + 2).rgb;
+    grade.gain = ColorLutValue(first + 3).rgb;
+    grade.offset = ColorLutValue(first + 4).rgb;
+    return grade;
+}
+
+// LUT 칸의 장면 색(선형 sRGB)이다.
+float3 DecodeColorLutInput(uint3 texel, int size, int shaper) {
+    const float3 encoded = LutTexelToNeutralColor(texel, float(size));
+    float3 color = float3(0.0, 0.0, 0.0);
+    if (shaper == 1) {
+        color = PqToLinear(encoded) / 100.0;
+    } else {
+        color = PostLogToLin(encoded) - PostLogToLin(float3(0.0, 0.0, 0.0));
+    }
+
+    return max(color, 0.0);
+}
+
+// 부호화한 색에 LUT 텍스처들을 섞는다.
+float3 ApplyGradingLuts(float3 color, int count) {
+    const float3 encoded = saturate(LinearToSrgb(color));
+    const float4 weights = ColorLutValue(ColorLutWeights);
+    const float4 heights = ColorLutValue(ColorLutHeights);
+    float3 sum = encoded * ColorLutValue(ColorLutOptions).x;
+    if (count > 0) {
+        sum += weights.x * SampleUnwrappedLut2D(combineLutGrading0, combineLutGrading0Sampler, encoded, heights.x).rgb;
+    }
+
+    if (count > 1) {
+        sum += weights.y * SampleUnwrappedLut2D(combineLutGrading1, combineLutGrading1Sampler, encoded, heights.y).rgb;
+    }
+
+    if (count > 2) {
+        sum += weights.z * SampleUnwrappedLut2D(combineLutGrading2, combineLutGrading2Sampler, encoded, heights.z).rgb;
+    }
+
+    if (count > 3) {
+        sum += weights.w * SampleUnwrappedLut2D(combineLutGrading3, combineLutGrading3Sampler, encoded, heights.w).rgb;
+    }
+
+    return SrgbToLinear(sum);
+}
+
+float3 ApplyViewFade(float3 color) {
+    const float4 overlay = ColorLutValue(ColorLutFadeOverlay);
+    return max(lerp(color * ColorLutValue(ColorLutFadeScale).rgb, overlay.rgb, overlay.a), 0.0);
+}
+
+float3 FilmicColorLut(float3 colorAP1, int lutCount) {
+    const float4 first = ColorLutValue(ColorLutFilm);
+    const float4 second = ColorLutValue(ColorLutFilmMore);
+    RocksFilmicParameters film;
+    film.slope = first.x;
+    film.toe = first.y;
+    film.shoulder = first.z;
+    film.blackClip = first.w;
+    film.whiteClip = second.x;
+    film.blueCorrection = second.y;
+    film.expandGamut = second.z;
+    film.toneCurveAmount = second.w;
+    float3 color = RocksFilmicToneMappedColor(colorAP1, film);
+    if (lutCount > 0) {
+        color = ApplyGradingLuts(color, lutCount);
+    }
+
+    const float3 polynomial = ColorLutValue(ColorLutPolynomial).xyz;
+    color = color * (polynomial.x * color + polynomial.y) + polynomial.z;
+    return ApplyViewFade(color);
+}
+
+// ACES 출력 변환은 innerLut이 갖고 있다. 칸은 AP1의 PQ 신호이고 값은 sRGB 신호다.
+float3 AcesColorLut(float3 colorAP1) {
+    const uint innerSize = uint(ColorLutValue(ColorLutOptions).z);
+    const float3 faded = ApplyViewFade(mul(RocksAP1ToSrgb(), colorAP1));
+    const float3 signal = LinearToPq(max(mul(RocksSrgbToAP1(), faded), 0.0) * 100.0);
+    return SrgbToLinear(
+        PostSampleLut3D(combineLutInner, innerSize, LutTexelCenterCoordinate(signal, float(innerSize))).rgb);
+}
+
+[numthreads(4, 4, 4)]
+void CombineLutCompute(uint3 id : SV_DispatchThreadID) {
+    const int4 options = CombineLutRoot.combineLutOptions;
+    const uint size = uint(options.x);
+    if (id.x < size && id.y < size && id.z < size) {
+        float3 color = DecodeColorLutInput(id, options.x, options.y);
+        const float4 balance0 = ColorLutValue(ColorLutWhiteBalance);
+        const float4 balance1 = ColorLutValue(ColorLutWhiteBalance + 1);
+        const float4 balance2 = ColorLutValue(ColorLutWhiteBalance + 2);
+        if (balance2.w > 0.5) {
+            color = float3(dot(balance0.xyz, color), dot(balance1.xyz, color), dot(balance2.xyz, color));
+        }
+
+        const float expandGamut = ColorLutValue(ColorLutFilmMore).z;
+        float3 colorAP1 = RocksExpandGamut(mul(RocksSrgbToAP1(), color), expandGamut);
+        const float4 range = ColorLutValue(ColorLutGradeRange);
+        if (range.w > 0.5) {
+            colorAP1 = ApplyColorGrades(colorAP1, LoadColorGrade(0), LoadColorGrade(1), LoadColorGrade(2), range.xyz);
+        }
+
+        float3 display = float3(0.0, 0.0, 0.0);
+        if (options.z == 1) {
+            display = AcesColorLut(colorAP1);
+        } else {
+            display = FilmicColorLut(colorAP1, options.w);
+        }
+
+        // 화면이 sRGB가 아니라 BT.1886으로 되돌릴 때다: sRGB로 부호화하면 그 화면의 신호가 되게 한다.
+        if (ColorLutValue(ColorLutOptions).y > 0.5) {
+            display = SrgbToLinear(LinearToGamma(display, Rec1886Gamma));
+        }
+
+        combineLutTarget[id] = float4(min(display, ColorLutMaximum), 1.0);
+    }
+}
