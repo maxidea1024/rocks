@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <NetSession/NetServerBrowser.h>
 #include <NetSession/NetSessionServer.h>
 
 namespace rocks::config {
@@ -17,5 +18,8 @@ RegisterNetSessionSettings(config::ConfigContext& context) noexcept;
 
 // 지금 CVar 값을 desc에 넣는다. serverKey가 있으면 먼저 넣어 둔다(끝점의 값이 서버 것이 된다).
 ROCKS_NETSESSION_API void ApplyNetSessionSettings(NetSessionServerDesc& desc) noexcept;
+
+// net.lan.*의 지금 값을 desc에 넣는다.
+ROCKS_NETSESSION_API void ApplyNetServerBrowserSettings(NetServerBrowserDesc& desc) noexcept;
 
 } // namespace rocks::net

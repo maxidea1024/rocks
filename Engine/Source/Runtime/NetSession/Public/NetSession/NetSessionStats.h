@@ -18,6 +18,14 @@ extern ROCKS_NETSESSION_API constinit NetStat StatSessionJoinTimeMs;
 // 참가했거나 승인을 기다리는 수다. 정원과 비교하는 값이다.
 extern ROCKS_NETSESSION_API constinit NetStat StatSessionPlayers;
 
+// 서버 상태 질의를 받은 수, 답한 수, 한도를 넘어 버린 수다(5.9절).
+extern ROCKS_NETSESSION_API constinit NetStat StatQueryRecv;
+extern ROCKS_NETSESSION_API constinit NetStat StatQueryAnswered;
+extern ROCKS_NETSESSION_API constinit NetStat StatQueryLimited;
+
+// 서버에서 상대가 닫은 연결 수다. 상대가 고른 사유는 믿지 않는다.
+extern ROCKS_NETSESSION_API constinit NetStat StatSessionClosedByPeer;
+
 // 사유별로 거절한 수와 닫힌 연결 수다. None이나 모르는 값은 Fatal이다.
 ROCKS_NETSESSION_API const NetStat& NetSessionRejectedStat(NetCloseReason reason) noexcept;
 ROCKS_NETSESSION_API const NetStat& NetSessionClosedStat(NetCloseReason reason) noexcept;

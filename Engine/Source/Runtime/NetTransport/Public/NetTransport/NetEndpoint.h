@@ -57,6 +57,19 @@ protected:
     ~NetEndpointObserver() = default;
 };
 
+// 연결에 속하지 않는 datagram(종류 NetFirstRawDatagramKind 이상)을 받는다. 상태 질의와 홀펀칭,
+// relay가 쓴다. 내용은 인증되지 않았다.
+class NetRawDatagramHandler {
+public:
+    // datagram은 비어 있지 않고 이 호출 동안만 유효하다. Receive 안에서 불린다. 이 안에서
+    // TrySendRaw는 된다. 모르는 종류면 거짓을 돌려준다(net.socket.unknown_type으로 센다).
+    virtual bool OnRawDatagram(NetEndpoint& endpoint, const NetAddress& address,
+                               Span<const uint8> datagram, uint64 receiveTimeNs) noexcept = 0;
+
+protected:
+    ~NetRawDatagramHandler() = default;
+};
+
 // 소켓 하나와 그 위의 연결들이다(Docs/Design/GameNetworking 3.3절). handshake, 연결 조회, 송수신
 // 묶음, 닫힌 연결 정리를 맡는다. 게임 서버·클라이언트, relay, 매치메이킹이 이것을 갖는다.
 //
@@ -108,6 +121,16 @@ public:
     // 주소를 바꾸거나 망을 옮긴 상황을 만드는 데 쓴다. 실패하면 이전 소켓이 그대로다. 오류:
     // InvalidArgument(초기화 전), NetSocket::TryRebind의 것.
     Result<void> TryRebind() noexcept;
+
+    // 한 번에 하나다. null이면 뗀다. handler는 끝점보다 오래 살거나 먼저 뗀다.
+    void SetRawHandler(NetRawDatagramHandler* handler) noexcept {
+        rawHandler_ = handler;
+    }
+
+    // 연결 없이 datagram 하나를 보낸다. 실제로 나가는 것은 진행 중이거나 다음인 Receive나 Send의
+    // 끝이다. 오류: 초기화 전이거나, 비었거나 NetMaxDatagramBytes보다 길거나, 첫 byte가
+    // NetFirstRawDatagramKind보다 작으면 InvalidArgument.
+    Result<void> TrySendRaw(const NetAddress& address, Span<const uint8> datagram) noexcept;
 
     // 모든 연결을 닫기 시작한다.
     void CloseAll(NetCloseReason reason, StringView text = {}) noexcept;
@@ -198,6 +221,7 @@ private:
 
     NetConnectionClient* client_ = nullptr;
     NetEndpointObserver* observer_ = nullptr;
+    NetRawDatagramHandler* rawHandler_ = nullptr;
     NetConnectionSettings settings_;
     uint32 maxConnections_ = 0;
     bool maskAddresses_ = true;

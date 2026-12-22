@@ -34,6 +34,13 @@ TEST(NetSessionSettings_DefaultsMatchTheStructures) {
     CHECK(desc.limits.authTimeoutNs == limits.authTimeoutNs);
     CHECK(desc.limits.loadTimeoutNs == limits.loadTimeoutNs);
     CHECK(desc.describeMismatch == (ROCKS_BUILD_RELEASE == 0));
+    CHECK(desc.answersStatusQueries);
+    NetServerBrowserDesc browser;
+    browser.lanPort = 1;
+    browser.lanPortCount = 1;
+    ApplyNetServerBrowserSettings(browser);
+    CHECK(browser.lanPort == NetServerBrowserDesc().lanPort);
+    CHECK(browser.lanPortCount == NetServerBrowserDesc().lanPortCount);
 }
 
 TEST(NetSessionSettings_ValuesReachTheDescription) {
@@ -46,6 +53,9 @@ TEST(NetSessionSettings_ValuesReachTheDescription) {
     REQUIRE(SetSessionValue(settings, "net.session.join_timeout", "2.5"));
     REQUIRE(SetSessionValue(settings, "net.session.auth_timeout", "8"));
     REQUIRE(SetSessionValue(settings, "net.conn.load_timeout", "120"));
+    REQUIRE(SetSessionValue(settings, "net.server.status_query", "false"));
+    REQUIRE(SetSessionValue(settings, "net.lan.port", "65530"));
+    REQUIRE(SetSessionValue(settings, "net.lan.port_count", "20"));
     REQUIRE(settings.Sync());
     NetSessionServerDesc desc;
     ApplyNetSessionSettings(desc);
@@ -55,6 +65,11 @@ TEST(NetSessionSettings_ValuesReachTheDescription) {
     CHECK(desc.limits.joinTimeoutNs == 2'500'000'000);
     CHECK(desc.limits.authTimeoutNs == 8'000'000'000);
     CHECK(desc.limits.loadTimeoutNs == 120'000'000'000);
+    CHECK(!desc.answersStatusQueries);
+    NetServerBrowserDesc browser;
+    ApplyNetServerBrowserSettings(browser);
+    // 마지막 포트에서 멈춘다.
+    CHECK(browser.lanPort == 65'530 && browser.lanPortCount == 6);
 }
 
 } // namespace net_session_settings_tests_file

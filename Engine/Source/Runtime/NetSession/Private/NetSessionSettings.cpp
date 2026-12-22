@@ -9,6 +9,7 @@ namespace rocks::net {
 namespace {
 
 constexpr double SessionNanosecondsPerSecond = 1e9;
+constexpr int32 SessionMaxPort = 65'535;
 
 constinit CVar<int32> MaxPlayersVar =
     cvar::Var("net.session.max_players", 16)
@@ -37,6 +38,19 @@ constinit CVar<float> LoadTimeoutVar =
         .Range(1.0F, 3600.0F)
         .Clamp();
 
+constinit CVar<bool> StatusQueryVar =
+    cvar::Var("net.server.status_query", true)
+        .Help("Answer server status queries and be found on the LAN. Applies to sessions created "
+              "afterwards.");
+constinit CVar<int32> LanPortVar = cvar::Var("net.lan.port", static_cast<int32>(NetDefaultGamePort))
+                                       .Help("First port a LAN search asks.")
+                                       .Range(1, SessionMaxPort)
+                                       .Clamp();
+constinit CVar<int32> LanPortCountVar = cvar::Var("net.lan.port_count", 8)
+                                            .Help("Number of consecutive ports a LAN search asks.")
+                                            .Range(1, 64)
+                                            .Clamp();
+
 uint64 ToNanoseconds(float seconds) noexcept {
     return static_cast<uint64>(static_cast<double>(seconds) * SessionNanosecondsPerSecond);
 }
@@ -45,7 +59,7 @@ uint64 ToNanoseconds(float seconds) noexcept {
 
 Result<void> RegisterNetSessionSettings(config::ConfigContext& context) noexcept {
     return context.Register(MaxPlayersVar, MaxPendingVar, JoinTimeoutVar, AuthTimeoutVar,
-                            LoadTimeoutVar);
+                            LoadTimeoutVar, StatusQueryVar, LanPortVar, LanPortCountVar);
 }
 
 void ApplyNetSessionSettings(NetSessionServerDesc& desc) noexcept {
@@ -56,6 +70,16 @@ void ApplyNetSessionSettings(NetSessionServerDesc& desc) noexcept {
     desc.limits.authTimeoutNs = ToNanoseconds(AuthTimeoutVar.Get());
     desc.limits.loadTimeoutNs = ToNanoseconds(LoadTimeoutVar.Get());
     desc.describeMismatch = ROCKS_BUILD_RELEASE == 0;
+    desc.answersStatusQueries = StatusQueryVar.Get();
+}
+
+void ApplyNetServerBrowserSettings(NetServerBrowserDesc& desc) noexcept {
+    const int32 port = LanPortVar.Get();
+    // 범위의 끝이 포트 번호를 넘지 않게 자른다.
+    const int32 available = SessionMaxPort - port + 1;
+    const int32 count = LanPortCountVar.Get();
+    desc.lanPort = static_cast<uint16>(port);
+    desc.lanPortCount = static_cast<uint16>(count < available ? count : available);
 }
 
 } // namespace rocks::net

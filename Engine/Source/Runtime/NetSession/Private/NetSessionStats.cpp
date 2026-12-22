@@ -30,6 +30,18 @@ constinit NetStat StatSessionJoinTimeMs{
 constinit NetStat StatSessionPlayers{
     "net.session.players", NetStatKind::Gauge, NetStatScope::Host,
     NetStatAlways,         NetStatUnit::Count, "Players in the session or being verified"};
+constinit NetStat StatSessionClosedByPeer{
+    "net.session.close.by_peer", NetStatKind::Counter,           NetStatScope::Host, NetStatAlways,
+    NetStatUnit::Count,          "Connections the client closed"};
+constinit NetStat StatQueryRecv{"net.query.recv",   NetStatKind::Counter,
+                                NetStatScope::Host, NetStatAlways,
+                                NetStatUnit::Count, "Server status queries received"};
+constinit NetStat StatQueryAnswered{"net.query.answered", NetStatKind::Counter,
+                                    NetStatScope::Host,   NetStatAlways,
+                                    NetStatUnit::Count,   "Server status queries answered"};
+constinit NetStat StatQueryLimited{
+    "net.query.limited", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,       NetStatUnit::Count,   "Server status queries dropped by the rate limits"};
 
 namespace {
 
@@ -150,9 +162,11 @@ const NetStat& NetSessionClosedStat(NetCloseReason reason) noexcept {
 }
 
 Result<void> TryRegisterNetSessionStats() noexcept {
-    NetStat* const stats[] = {&StatSessionJoinAccepted,       &StatSessionJoinPending,
-                              &StatSessionJoinPendingTimeout, &StatSessionJoinAuthMs,
-                              &StatSessionJoinTimeMs,         &StatSessionPlayers};
+    NetStat* const stats[] = {
+        &StatSessionJoinAccepted, &StatSessionJoinPending, &StatSessionJoinPendingTimeout,
+        &StatSessionJoinAuthMs,   &StatSessionJoinTimeMs,  &StatSessionPlayers,
+        &StatQueryRecv,           &StatQueryAnswered,      &StatQueryLimited,
+        &StatSessionClosedByPeer};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }

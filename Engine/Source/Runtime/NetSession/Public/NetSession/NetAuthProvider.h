@@ -56,6 +56,11 @@ public:
     virtual void CancelVerify(uint64) noexcept {
     }
 
+    // 접속하려면 서버 비밀번호가 필요한지다. 서버 상태로 알린다.
+    virtual bool RequiresPassword() const noexcept {
+        return false;
+    }
+
 protected:
     ~NetAuthProvider() = default;
 };
@@ -100,6 +105,10 @@ public:
 
     void BeginVerify(uint64 request, Span<const uint8> token, const NetAuthContext& context,
                      NetAuthSink& sink) noexcept override;
+
+    bool RequiresPassword() const noexcept override {
+        return true;
+    }
 
 private:
     NetSharedSecret secret_;

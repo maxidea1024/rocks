@@ -18,7 +18,7 @@
 | `TravelBegin` | 서버 → 클라 | 새 월드, 월드 번호(전환마다 1 오른다) |
 | `TravelReady` | 클라 → 서버 | 월드 번호 |
 
-- 첫 byte가 종류다: 1 `JoinRequest`, 2 `JoinRejected`, 3 `JoinAccepted`, 4 `WorldReady`, 5 `PlayerStart`, 6 `TravelBegin`, 7 `TravelReady`. 16 이상은 위 계층(복제·셀 보고·큰 상태)의 것이고 참가한 연결(`WorldReady` 뒤)에서만 오간다. 나머지는 `NetBitWriter`로 쓴다. 모르는 종류, 잘리거나 남는 내용, 방향이나 순서가 틀린 메시지는 위반이다.
+- 첫 byte가 종류다: 1 `JoinRequest`, 2 `JoinRejected`, 3 `JoinAccepted`, 4 `WorldReady`, 5 `PlayerStart`, 6 `TravelBegin`, 7 `TravelReady`. 16 이상은 위 계층(복제·셀 보고·큰 상태)의 것이고 참가한 연결(`WorldReady` 뒤)에서만 오간다. 나머지는 `NetBitWriter`로 쓴다. 모르는 종류, 잘리거나 남는 내용, 방향이나 순서가 틀린 메시지는 위반이다. 클라이언트의 위 계층 frame은 `WorldReady`가 도착한 것을 확인한 뒤부터 나간다. frame은 신뢰 메시지를 앞지를 수 있어, 먼저 닿으면 서버가 위반으로 센다.
 - 길이 상한: 빌드 ID 64, 이름 64, 승인 토큰 1,024, 옵션 16개(key 32, value 256, 합계 1,536), 월드 이름 256, 월드 옵션 1,024, 거절 문구 512, 거절 상세 1,024 byte. `JoinRequest`는 어떤 값으로도 참가 전 상한(4 KiB)을 넘지 않는다.
 - 프로토콜 번호는 싣지 않는다. handshake의 version 칸과 `Open` frame이 이미 본다(3.3절). 정적 토큰 테이블 해시도 싣지 않는다. 콘텐츠 manifest 해시에 들어 있다(5.2절).
 - 정상 종료를 미리 알리는 메시지는 두지 않는다. `Close` frame이 사유와 함께 세 번 나가므로 같은 일을 두 번 하는 셈이다. 상대가 `Close`를 보냈으면 정상 종료다. 세 번을 모두 잃으면 timeout으로 닫히고 재접속을 기다리는 시간만 헛돈다.
@@ -28,7 +28,7 @@
 참가 전 연결의 한도:
 
 - handshake가 끝난 뒤 `net.session.join_timeout`(기본 5 s) 안에 `JoinRequest`가 다 도착하지 않으면 `JoinTimeout`으로 닫는다.
-- `JoinRequest`를 기다리는 연결 수는 `net.session.max_pending`(기본 64)까지다. 넘으면 가장 오래된 것부터 `JoinTimeout`으로 닫는다. 승인을 기다리는 연결은 여기에 넣지 않는다. 정원과 승인 시한이 따로 묶고, 넣으면 새 연결을 많이 여는 것으로 남의 승인을 밀어낼 수 있다.
+- `JoinRequest`를 기다리는 연결 수는 `net.session.max_pending`(기본 64)까지다. 넘으면 가장 오래된 것부터 `JoinTimeout`으로 닫는다. 거절을 받고 닫히기를 기다리는 연결도 여기에 넣고 먼저 닫는다(ACK하지 않는 상대가 거절당한 채 자리를 차지하지 못한다). 한도는 받은 패킷을 모두 처리한 뒤(`Send`)에 본다. 받는 도중에 보면 요청이 이미 도착한 연결도 요청 전으로 보인다. 끝점의 연결 수는 `정원 + 2 × max_pending`까지다(닫는 중인 연결의 몫). 그것도 넘으면 `ServerFull`로 거절하고 `handshake.dropped.full`로 센다. 승인을 기다리는 연결은 여기에 넣지 않는다. 정원과 승인 시한이 따로 묶고, 넣으면 새 연결을 많이 여는 것으로 남의 승인을 밀어낼 수 있다.
 - 참가 전에는 제어 흐름 메시지 상한이 4 KiB, 수신 창이 8개다(3.6절의 256 KiB·256개는 참가한 연결의 값이다).
 - `net.session.join.pending`(gauge)과 `pending_timeout`으로 센다.
 
@@ -43,7 +43,7 @@
 5. **승인 토큰.** `NetAuthProvider`가 검증한다(5.4절).
 6. **게임 규칙 승인.** GameDirector의 `ApproveJoin`(5.3절).
 
-승인과 접속 전체에 걸린 시간(`net.session.join.auth_ms`·`time_ms`)과 사유별 거절 수를 센다.
+schema별 해시 목록과 `net.dev.skip_content_check`는 두 해시를 실제로 만드는 NW6에서 넣는다. 승인과 접속 전체에 걸린 시간(`net.session.join.auth_ms`·`time_ms`)과 사유별 거절 수를 센다.
 
 ## 5.3 게임 프레임워크 연결
 
@@ -69,7 +69,7 @@ public:
     virtual void BeginVerify(uint64 request, Span<const uint8> token, const NetAuthContext& context, NetAuthSink& sink) noexcept = 0;
     virtual void CancelVerify(uint64 request) noexcept = 0;   // 연결이 끊겼거나 시한이 지났다
 };
-struct NetAuthResult { NetAccountId account; String displayName; uint32 flags; /* Admin, Developer */ };
+struct NetAuthResult { String account; String displayName; uint32 flags; /* Admin, Developer */ };
 ```
 
 - 검증은 비동기다. 결과가 `net.session.auth_timeout`(기본 5 s) 안에 오지 않으면 `AuthTimeout`으로 거절한다. 그동안 연결은 "승인 대기"이고 복제 범위에 들지 않는다. 결과는 `sink.OnVerified(request, 결과)`로 준다. 같은 호출 안에서 바로 불러도 되고, 나중이면 세션과 같은 스레드에서 부른다. 이미 끝난 요청의 답은 버린다.
@@ -108,7 +108,7 @@ struct NetAuthResult { NetAccountId account; String displayName; uint32 flags; /
 
 ## 5.8 종료 사유
 
-`Close` frame과 `JoinRejected`가 싣는 코드다. 코드마다 카운터가 있고(`net.session.close.<이름>` — 이름은 snake_case로 바꾼 것) 연결 이벤트 이력의 마지막 항목이 된다.
+`Close` frame과 `JoinRejected`가 싣는 코드다. 코드마다 카운터가 있고(`net.session.close.<이름>` — 이름은 snake_case로 바꾼 것. 서버에서 상대가 닫은 것은 사유와 상관없이 `net.session.close.by_peer`로만 센다. 사유를 상대가 고르기 때문이다) 연결 이벤트 이력의 마지막 항목이 된다.
 
 | 코드 | 이름 | 뜻 |
 | --- | --- | --- |
@@ -148,11 +148,16 @@ public:
 - 내장 구현:
   - **직접 주소.** `net.open <주소>[:port]` 콘솔 명령과 `--connect=` 명령줄. 개발용(3.3절의 키 신뢰 주의).
   - **LAN 찾기.** 게임 port의 범위(`net.lan.port`부터 `net.lan.port_count`개, 기본 7777부터 8개)로 IPv4 broadcast와 IPv6 link-local multicast 질의(종류 32)를 보내고 응답(종류 33)을 모은다. 서버는 게임 소켓으로 답한다. 찾기 전용 소켓과 port를 두면 한 기기에 띄운 서버 여럿이 그 port를 나눠 받아야 한다. 응답에 세션 정보와 서버 공개키가 실린다. 이 키는 인증되지 않은 키다(같은 LAN의 누구나 응답을 꾸밀 수 있다). `keyTrust`가 `Unverified`로 표시되고, 배포 빌드에서 이런 세션에 붙으려면 프로젝트 설정 `net.lan.allow_unverified_key`가 필요하다.
-- **서버 상태 질의**(종류 32·33): 인증 없이 서버 이름·월드·인원·정원·빌드 ID·tick rate·공개키·속성을 답한다. 운영 감시, 서버 목록, LAN 찾기, 개발용 키 받기(3.3절)가 모두 이 질의 하나를 쓴다. `net.server.status_query 0`으로 끈다.
+- **서버 상태 질의**(종류 32·33): 인증 없이 서버 상태를 답한다. 운영 감시(`net-query`, 10.10절), 서버 목록, LAN 찾기, 개발용 키 받기(3.3절)가 모두 이 질의 하나를 쓴다. `net.server.status_query 0`으로 끈다.
   - 질의: `32 ‖ 형식 번호(1) ‖ 난수(8) ‖ 1,200 byte까지 0`. 응답: `33 ‖ 형식 번호(1) ‖ 난수(8) ‖ 정보`. 길이가 1,200이 아닌 질의는 버리므로 응답이 질의보다 클 수 없다(증폭 방지). 받는 쪽은 자기가 낸 난수의 응답만 본다.
-  - 한도는 주소 prefix마다 초당 5개(몰아서 10개)와 서버 전체 초당 200개다. 넘으면 답하지 않고 센다.
-  - 끝점은 종류 16 이상의 datagram을 `NetRawDatagramHandler`로 넘긴다. NW14의 rendezvous·relay도 같은 입구를 쓴다.
-  - **매치메이킹 서버.** `NetSessionMatch`가 `NetMatch`의 세션 목록과 참가 코드를 쓴다(12.11절).
+  - 정보(`NetServerStatus`): instance 번호(8 — 서버를 띄울 때 뽑은 난수), 프로토콜 번호, tick rate, 인원(승인 대기 포함)·정원, 비밀번호가 필요한지, 서버 공개키, schema 묶음 해시, 콘텐츠 해시, 서버 이름(≤64), 월드 이름(≤256), 빌드 ID(≤64), 게임이 정한 속성(16개, 합계 512 byte까지). 가장 긴 값으로 채워도 1,200 byte 안이다. 해시가 있어 찾는 쪽이 붙을 수 없는 서버를 미리 표시한다. 세션이 아는 값을 먼저 채우고 게임이 `DescribeServer`에서 이름과 속성을 더한다.
+  - 한도는 주소 prefix(IPv4 /32, IPv6 /64)마다 초당 5개(몰아서 10개)와 서버 전체 초당 200개다. 넘으면 답하지 않고 센다(`net.query.limited`). prefix 한도를 먼저 보아 한 곳의 홍수가 전체 몫을 쓰지 못한다.
+  - 끝점은 종류 16 이상의 datagram을 `NetRawDatagramHandler`로 넘기고 `TrySendRaw`로 답을 받는다. NW14의 rendezvous·relay도 같은 입구를 쓴다.
+- **`NetServerBrowser`**(`NetSession`)가 묻는 쪽이다. 주소 하나를 묻거나(`TryQuery`) LAN을 찾는다(`TrySearchLan`). 자기 소켓을 갖고 접속과 무관하게 돈다. `Update`를 frame마다 부르면 결과가 `OnServerFound`와 `OnQueryFinished`로 온다.
+  - 질의는 0·250·500·1,000 ms에 네 번 보내고 2 s에 끝난다(UDP 손실). 보낼 때마다 난수가 달라 RTT를 정확히 잰다. 주소 질의는 첫 답에서 끝나고 LAN 찾기는 시한까지 모은다.
+  - LAN 찾기가 보내는 곳: 켜져 있는 망마다 그 subnet의 directed broadcast 주소(`255.255.255.255`는 여러 망 가운데 하나로만 나간다)와 IPv6 multicast 그룹 `ff12::526f:636b`, 그리고 이 기계(`127.0.0.1`). 서버는 소켓을 열 때 망마다 그룹에 든다. 나중에 생긴 망은 IPv4로만 찾힌다.
+  - 여러 망으로 같은 서버의 답이 오면 instance 번호로 하나로 합치고 먼저 온 주소를 쓴다. 찾은 서버는 256개까지다(LAN의 누가 꾸민 답으로 메모리를 쓰지 못한다).
+- **매치메이킹 서버.** `NetSessionMatch`가 `NetMatch`의 세션 목록과 참가 코드를 쓴다(12.11절).
 - 매치메이킹은 12·13장이다. 그 결과물도 `NetSessionInfo` 하나와 승인 토큰이다. 친구 목록과 초대 알림은 범위 밖이다.
 
 ## 5.10 기록 연결

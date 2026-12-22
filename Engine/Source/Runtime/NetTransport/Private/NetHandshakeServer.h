@@ -9,6 +9,7 @@
 #include <NetBase/NetAddress.h>
 #include <NetBase/NetStatBlock.h>
 #include <NetTransport/NetHandshakeLimits.h>
+#include <NetTransport/NetPrefixLimiter.h>
 #include <NetTransport/NetProtocol.h>
 
 #include "NetWire.h"
@@ -76,16 +77,6 @@ public:
     }
 
 private:
-    static constexpr uint32 PrefixSlotCount = 4096;
-
-    // 한 prefix의 token bucket 둘이다. 다른 prefix와 자리가 겹칠 수 있다. 겹침은 비밀 seed로
-    // 정해지므로 상대가 고를 수 없다.
-    struct PrefixSlot {
-        float unverified = 0.0F;
-        float verified = 0.0F;
-        uint64 updatedNs = 0; // 0이면 가득 찬 것으로 본다
-    };
-
     usize Screen(Span<const uint8> hello, usize expectedBytes, const NetAddress& address,
                  uint64 nowNs, NetStatBlock& stats, Span<uint8> reply,
                  NetHalfOpen*& accepted) noexcept;
@@ -96,7 +87,6 @@ private:
     bool MakeCookie(const crypto::MacKey& key, const NetAddress& address, const uint8* ephemeral,
                     uint8 (&cookie)[NetCookieBytes]) const noexcept;
     bool IsCookieValid(const NetAddress& address, Span<const uint8> hello) const noexcept;
-    PrefixSlot& SlotOf(const NetAddress& address, uint64 nowNs) noexcept;
     uint64 KeyOf(const uint8* ephemeral) const noexcept;
     void Remove(NetHalfOpen& entry) noexcept;
 
@@ -109,7 +99,8 @@ private:
     Array<UniquePtr<NetHalfOpen>> entries_;
     HashMap<uint64, NetHalfOpen*> byEphemeral_;
     HashMap<uint32, NetHalfOpen*, SeededHash<uint32>> byIndex_;
-    Array<PrefixSlot> prefixes_;
+    NetPrefixLimiter unverified_; // 쿠키로 확인하지 않은 Hello
+    NetPrefixLimiter verified_;
     uint64 cookieKeyNs_ = 0;
     uint64 windowStartNs_ = 0;
     uint32 windowCount_ = 0;         // 이번 1초에 온 모양이 맞는 Hello

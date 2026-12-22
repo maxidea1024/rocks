@@ -7,8 +7,10 @@
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
 #include <NetSession/NetAuthProvider.h>
+#include <NetSession/NetServerStatus.h>
 #include <NetSession/NetSessionMessages.h>
 #include <NetTransport/NetEndpoint.h>
+#include <NetTransport/NetPrefixLimiter.h>
 
 namespace rocks::net {
 
@@ -16,7 +18,8 @@ namespace rocks::net {
 struct NetSessionLimits {
     // 정원이다(net.session.max_players). 승인을 기다리는 연결도 센다.
     uint32 maxPlayers = 16;
-    // 접속 요청을 기다리는 연결 수다(net.session.max_pending). 넘으면 오래된 것부터 닫는다.
+    // 접속 요청을 기다리거나 거절을 받는 중인 연결 수다(net.session.max_pending). 넘으면 오래된
+    // 것부터 닫는다.
     uint32 maxPending = 64;
     // 연결이 열린 뒤 접속 요청이 다 올 때까지다(net.session.join_timeout).
     uint64 joinTimeoutNs = 5'000'000'000;
@@ -27,8 +30,17 @@ struct NetSessionLimits {
     uint64 loadTimeoutNs = 60'000'000'000;
 };
 
+// 연결 없이 온 상태 질의에 답하는 한도다(Docs/Design/GameNetworking 5.9절).
+struct NetStatusQueryLimits {
+    // 주소 prefix(IPv4 /32, IPv6 /64)마다 초당 답하는 수와 몰아서 답하는 수다.
+    uint32 prefixPerSecond = 5;
+    uint32 prefixBurst = 10;
+    // 서버 전체가 초당 답하는 수다.
+    uint32 perSecond = 200;
+};
+
 struct NetSessionServerDesc {
-    // serverKey가 있어야 한다. maxConnections가 정원과 참가 전 한도의 합보다 작으면 그만큼 늘린다.
+    // serverKey가 있어야 한다. maxConnections가 정원 + 2 × 참가 전 한도보다 작으면 그만큼 늘린다.
     NetEndpointDesc endpoint;
     NetSessionLimits limits;
     // 접속하는 쪽의 값과 같아야 한다.
@@ -43,6 +55,12 @@ struct NetSessionServerDesc {
     bool describeMismatch = false;
     // 있어야 한다. 확인하지 않으려면 NetAuthNone을 준다. 세션보다 오래 산다.
     NetAuthProvider* auth = nullptr;
+    // 서버 목록과 LAN 찾기에 보이는 이름과 빌드다.
+    StringView serverName;
+    StringView buildId;
+    // 상태 질의에 답하고 LAN에서 찾히는지다(net.server.status_query).
+    bool answersStatusQueries = true;
+    NetStatusQueryLimits queryLimits;
 };
 
 enum class NetPlayerState : uint8 {
@@ -118,7 +136,7 @@ private:
     uint64 openNs_ = 0;
     uint64 verifyNs_ = 0;
     uint64 timeoutNs_ = 0;
-    uint64 authRequest_ = 0;
+    uint64 authRequest_ = 0;                    // 결과를 기다리는 동안만 0이 아니다
     Array<uint8> requestBytes_{NetAllocator()}; // request_가 가리킨다
     NetJoinRequest request_;
     NetAuthResult identity_;
@@ -135,12 +153,18 @@ public:
         return Result<void>::Success();
     }
 
+    // 상태 질의에 답하려 한다. 세션이 아는 값은 채워져 있다. 게임은 이름을 바꾸거나 속성을 더한다.
+    // 넣은 글은 다음 Receive까지 유효해야 한다. 자주 불릴 수 있으므로 짧게 끝낸다.
+    virtual void DescribeServer(NetServerStatus&) noexcept {
+    }
+
     // 월드를 로드했다. 처음 상태를 다 보내면 TryStartPlayer를 부른다.
     virtual void OnPlayerReady(NetSessionPlayer&) noexcept {
     }
 
-    // 받아들인 접속자의 연결이 닫혔다. 까닭은 Connection().CloseReason()이다. 이 함수가 끝나면
-    // player가 없어진다.
+    // 받아들인 접속자의 연결이 닫혔다. 까닭은 Connection().CloseReason()이다.
+    // Connection().IsClosedByPeer()가 참이면 상대가 고른 값이므로 추방 같은 판단에 쓰지 않는다. 이
+    // 함수가 끝나면 player가 없어진다.
     virtual void OnPlayerLeft(NetSessionPlayer&) noexcept {
     }
 
@@ -163,6 +187,10 @@ public:
     }
 
     virtual void OnPacketFate(NetSessionPlayer&, const NetPacketFate&) noexcept {
+    }
+
+    // 받은 것이 잠시 끊겼거나 다시 이어졌다.
+    virtual void OnStabilityChanged(NetSessionPlayer&, bool) noexcept {
     }
 
 protected:
@@ -191,7 +219,8 @@ protected:
 // 한 스레드에서 쓴다. 소멸하면 접속자를 알림 없이 없앤다. 알리려면 CloseAll 뒤 Send를 세 번
 // 부른다.
 class ROCKS_NETSESSION_API NetSessionServer final : private NetConnectionClient,
-                                                    private NetAuthSink {
+                                                    private NetAuthSink,
+                                                    private NetRawDatagramHandler {
 public:
     NetSessionServer() noexcept;
     ~NetSessionServer() noexcept;
@@ -199,8 +228,8 @@ public:
     NetSessionServer(const NetSessionServer&) = delete;
     NetSessionServer& operator=(const NetSessionServer&) = delete;
 
-    // 한 번만 부른다. handler는 세션보다 오래 산다. 오류: 서버 키나 auth가 없거나 정원, tick rate,
-    // 송신 간격이 0이거나 월드 글이 규칙에 어긋나면 InvalidArgument, 그 밖은
+    // 한 번만 부른다. handler는 세션보다 오래 산다. 오류: 서버 키나 auth가 없거나 정원, 참가 전
+    // 한도, tick rate, 송신 간격, 질의 한도가 0이거나 글이 규칙에 어긋나면 InvalidArgument, 그 밖은
     // NetEndpoint::TryInitialize와 같다.
     Result<void> TryInitialize(NetSessionServerDesc desc,
                                NetSessionServerHandler& handler) noexcept;
@@ -257,11 +286,16 @@ private:
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;
     void OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept override;
     void OnStateChanged(NetConnection& connection, NetConnectionState state) noexcept override;
+    void OnStabilityChanged(NetConnection& connection, bool unstable) noexcept override;
     void OnVerified(uint64 request, Result<NetAuthResult> result) noexcept override;
+    bool OnRawDatagram(NetEndpoint& endpoint, const NetAddress& address, Span<const uint8> datagram,
+                       uint64 receiveTimeNs) noexcept override;
 
     void AddPlayer(NetConnection& connection) noexcept;
     void RemovePlayer(NetConnection& connection) noexcept;
-    // 기다리는 연결이 많으면 가장 오래된 것을 닫는다.
+    // 승인 결과를 기다리고 있으면 기다리지 않는다고 알린다.
+    void CancelVerification(NetSessionPlayer& player) noexcept;
+    // 참가하지 못한 연결이 많으면 거절한 것과 오래된 것부터 닫는다.
     void LimitPending() noexcept;
     bool HandleJoinRequest(NetSessionPlayer& player, Span<const uint8> message) noexcept;
     bool HandleWorldReady(NetSessionPlayer& player, Span<const uint8> message) noexcept;
@@ -281,6 +315,13 @@ private:
     NetSessionHash contentHash_;
     String worldName_{NetAllocator()};
     String worldOptions_{NetAllocator()};
+    String serverName_{NetAllocator()};
+    String buildId_{NetAllocator()};
+    NetPrefixLimiter queryLimiter_;
+    NetTokenBucket queryBudget_;
+    NetStatusQueryLimits queryLimits_;
+    uint64 instance_ = 0;
+    bool statusErrorLogged_ = false;
     uint32 worldNumber_ = 0;
     uint16 tickRate_ = 0;
     uint8 sendInterval_ = 1;

@@ -29,11 +29,11 @@ inline constexpr usize NetResumeTokenBytes = 32;
 inline constexpr usize NetMaxBuildIdBytes = 64;
 inline constexpr usize NetMaxPlayerNameBytes = 64;
 inline constexpr usize NetMaxJoinTokenBytes = 1024;
-inline constexpr uint32 NetMaxJoinOptions = 16;
-inline constexpr usize NetMaxJoinOptionKeyBytes = 32;
-inline constexpr usize NetMaxJoinOptionValueBytes = 256;
+inline constexpr uint32 NetMaxSessionOptions = 16;
+inline constexpr usize NetMaxSessionOptionKeyBytes = 32;
+inline constexpr usize NetMaxSessionOptionValueBytes = 256;
 // 모든 옵션의 key와 value를 더한 크기다.
-inline constexpr usize NetMaxJoinOptionsBytes = 1536;
+inline constexpr usize NetMaxSessionOptionsBytes = 1536;
 inline constexpr usize NetMaxWorldNameBytes = 256;
 inline constexpr usize NetMaxWorldOptionsBytes = 1024;
 inline constexpr usize NetMaxRejectTextBytes = 512;
@@ -66,13 +66,13 @@ ROCKS_NETSESSION_API const char* NetPlatformName(NetPlatform platform) noexcept;
 // 이 실행 파일의 플랫폼이다.
 ROCKS_NETSESSION_API NetPlatform NetLocalPlatform() noexcept;
 
-struct NetJoinOption {
+struct NetSessionOption {
     StringView key;
     StringView value;
 };
 
-// 게임이 정한 접속 옵션이다(팀, 캐릭터, 비공개 방 번호). 글을 빌린다.
-class ROCKS_NETSESSION_API NetJoinOptions {
+// 게임이 정한 이름과 값이다. 접속 옵션(팀, 캐릭터, 비공개 방 번호)과 서버 속성에 쓴다. 글을 빌린다.
+class ROCKS_NETSESSION_API NetSessionOptions {
 public:
     // 오류: key가 비었거나 이미 있으면 InvalidArgument, 글이 길거나 UTF-8이 아니거나 제어 문자가
     // 있어도 InvalidArgument, 개수나 합계가 넘으면 CapacityExceeded.
@@ -81,12 +81,17 @@ public:
     // key의 값이다. 없으면 빈 글이다. 대소문자를 가린다.
     StringView Find(StringView key) const noexcept;
 
-    Span<const NetJoinOption> View() const noexcept {
-        return Span<const NetJoinOption>(options_, count_);
+    Span<const NetSessionOption> View() const noexcept {
+        return Span<const NetSessionOption>(options_, count_);
+    }
+
+    // key와 value를 모두 더한 크기다.
+    usize ByteCount() const noexcept {
+        return bytes_;
     }
 
 private:
-    NetJoinOption options_[NetMaxJoinOptions];
+    NetSessionOption options_[NetMaxSessionOptions];
     uint32 count_ = 0;
     usize bytes_ = 0;
 };
@@ -100,7 +105,7 @@ struct NetJoinRequest {
     Span<const uint8> token;
     // 비었거나 NetResumeTokenBytes다.
     Span<const uint8> resumeToken;
-    NetJoinOptions options;
+    NetSessionOptions options;
     // 받고 싶은 속도(byte/s)다. 0이면 서버가 정한다.
     uint32 rate = 0;
     NetPlatform platform = NetPlatform::Unknown;

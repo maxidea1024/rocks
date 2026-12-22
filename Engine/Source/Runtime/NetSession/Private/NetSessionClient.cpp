@@ -147,11 +147,12 @@ bool NetSessionClient::OnFrame(NetConnection& connection, NetFrameKind kind,
 }
 
 bool NetSessionClient::WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept {
-    return ReceivesContent() && handler_->WriteFrames(connection, packet);
+    return readyDelivered_ && handler_->WriteFrames(connection, packet);
 }
 
 void NetSessionClient::OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept {
     if (ReceivesContent()) {
+        readyDelivered_ = readyDelivered_ || sequence == readySequence_;
         handler_->OnMessageDelivered(connection, sequence);
     }
 }
@@ -159,6 +160,12 @@ void NetSessionClient::OnMessageDelivered(NetConnection& connection, uint32 sequ
 void NetSessionClient::OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept {
     if (ReceivesContent()) {
         handler_->OnPacketFate(connection, fate);
+    }
+}
+
+void NetSessionClient::OnStabilityChanged(NetConnection& connection, bool unstable) noexcept {
+    if (Accepted() != nullptr) {
+        handler_->OnStabilityChanged(connection, unstable);
     }
 }
 
@@ -243,6 +250,7 @@ Result<void> NetSessionClient::TryReportWorldReady() noexcept {
         return Result<void>::Failure(sent.Error());
     }
 
+    readySequence_ = sent.Value();
     state_ = NetSessionClientState::Syncing;
     return Result<void>::Success();
 }

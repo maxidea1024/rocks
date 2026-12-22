@@ -63,7 +63,7 @@ public:
     virtual void OnSessionClosed(const NetSessionEnd&) noexcept {
     }
 
-    // 아래는 Syncing과 Playing에서만 온다.
+    // 아래는 Syncing과 Playing에서만 온다. WriteFrames는 서버가 WorldReady를 받은 것을 안 뒤부터다.
     virtual bool OnFrame(NetConnection&, NetFrameKind, NetBitReader&) noexcept {
         return false;
     }
@@ -80,6 +80,10 @@ public:
     }
 
     virtual void OnPacketFate(NetConnection&, const NetPacketFate&) noexcept {
+    }
+
+    // 받은 것이 잠시 끊겼거나 다시 이어졌다. 받아들여진 뒤에만 온다.
+    virtual void OnStabilityChanged(NetConnection&, bool) noexcept {
     }
 
 protected:
@@ -160,6 +164,7 @@ private:
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;
     void OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept override;
     void OnStateChanged(NetConnection& connection, NetConnectionState state) noexcept override;
+    void OnStabilityChanged(NetConnection& connection, bool unstable) noexcept override;
 
     void SendJoinRequest(NetConnection& connection) noexcept;
     bool HandleRejected(NetConnection& connection, Span<const uint8> message) noexcept;
@@ -171,6 +176,9 @@ private:
     NetSessionClientHandler* handler_ = nullptr;
     NetConnection* connection_ = nullptr;
     NetSessionClientState state_ = NetSessionClientState::Idle;
+    // frame은 신뢰 메시지를 앞지를 수 있다. 서버가 아직 로드 중으로 알 때 닿으면 위반이다.
+    uint32 readySequence_ = 0;
+    bool readyDelivered_ = false;
     NetSharedSecret secret_;
     Array<uint8> requestBytes_{NetAllocator()};
     Array<uint8> acceptedBytes_{NetAllocator()}; // accepted_가 가리킨다

@@ -28,6 +28,7 @@ public:
 - `TrySend`가 돌려주는 것은 **처리한** 개수다. 송신 버퍼가 차면 거기서 멈추고(`socket.send_blocked`) 호출자가 나머지를 다음에 다시 넘긴다. 한 datagram만의 실패(닿을 수 없는 주소, 너무 큰 길이)는 그 하나를 세고(`socket.send_failed`) 넘어간다. 한 목적지의 오류가 같은 묶음의 다른 연결을 막지 않게 하기 위해서다.
 - 받는 buffer보다 긴 datagram은 버리고 센다(`socket.recv_truncated`). 그 자리를 메우느라 slot끼리 buffer가 바뀔 수 있다.
 - 받는 스레드 하나와 보내는 스레드 하나가 동시에 쓴다. `TimedOut`은 제한 시간보다 이를 수 있다(가상 시각이 바뀜). `Readable`은 시뮬레이터가 내보낼 때가 된 것도 뜻한다.
+- LAN 찾기(5.9절)를 위해 `allowBroadcast`(broadcast 주소로 보내기)와 `multicastGroup`(여는 때 켜져 있는 망마다 IPv6 그룹에 든다)이 있다. 이 기계의 망 목록은 `TryListNetInterfaces`(`NetInterfaces.h`)가 준다. NW14의 연결 후보도 이것으로 모은다.
 - `bindAddress`를 주면 그 주소 체계만 쓰는 소켓이다. `reusePort`는 Linux·Android만 된다(그 밖은 `Unsupported`).
 
 - `NetAddress`는 IPv4·IPv6 주소(link-local은 scope 번호 포함)와 port, 메모리 소켓의 번호, 또는 플랫폼 provider의 peer 식별자(불투명 32 byte 이하)다. 종류 tag로 가른다. IPv4-mapped IPv6 주소는 만들 때 IPv4로 바꾼다. 주소 문자열의 해석은 `Core/Text/IpAddressText.h`(URI와 같이 쓴다)다. 같은 상대가 두 값으로 보이지 않게 하기 위해서다.

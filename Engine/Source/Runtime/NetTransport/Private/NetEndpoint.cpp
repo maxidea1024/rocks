@@ -355,9 +355,26 @@ void NetEndpoint::HandleDatagram(const NetReceiveSlot& slot) noexcept {
         HandleHandshakeReply(slot, datagram);
         break;
     default:
-        lane_.Add(StatSocketUnknownType);
+        if (datagram[0] < NetFirstRawDatagramKind || rawHandler_ == nullptr ||
+            !rawHandler_->OnRawDatagram(*this, slot.address, datagram, slot.receiveTimeNs)) {
+            lane_.Add(StatSocketUnknownType);
+        }
+
         break;
     }
+}
+
+Result<void> NetEndpoint::TrySendRaw(const NetAddress& address,
+                                     Span<const uint8> datagram) noexcept {
+    if (!IsReady() || datagram.IsEmpty() || datagram.Size() > NetMaxDatagramBytes ||
+        datagram[0] < NetFirstRawDatagramKind) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Span<uint8> buffer = NextSendBuffer();
+    platform::MemoryCopy(buffer.Data(), datagram.Data(), datagram.Size());
+    CommitSend(address, datagram.Size());
+    return Result<void>::Success();
 }
 
 void NetEndpoint::HandleHello(const NetReceiveSlot& slot, Span<const uint8> datagram) noexcept {
@@ -515,9 +532,13 @@ void NetEndpoint::PromoteHalfOpen(uint32 index, const NetReceiveSlot& slot,
     auto added = TryAddConnection(index, slot.address);
     if (!added) {
         // 항목은 시한까지 둔다. Close가 사라져도 다음 패킷에 다시 답한다.
+        const bool full = added.Error() == ErrorCode::CapacityExceeded;
+        if (full) {
+            publisher_.Host().Add(StatHandshakeDroppedFull);
+        }
+
         RefuseSession(entry->session,
-                      added.Error() == ErrorCode::CapacityExceeded ? NetCloseReason::ServerFull
-                                                                   : NetCloseReason::InternalError,
+                      full ? NetCloseReason::ServerFull : NetCloseReason::InternalError,
                       remoteIndex, slot.address);
         ReturnPacket(packet);
         return;

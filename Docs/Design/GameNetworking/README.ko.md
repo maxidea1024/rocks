@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-22 · 개정 10 · 상태: **구현 중(NW3 끝, NW4a)**
+기준일: 2026-12-22 · 개정 11 · 상태: **구현 중(NW3 끝, NW4a·b)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -88,3 +88,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 8 | 2026-12-22 | NW2 구현을 반영: 종류 6 이상은 모두 길이를 실음, prefix 한도와 handshake CVar, 정원 초과는 봉인한 `Close`, 수신 한도는 받아들인 연결에만, 진단 목록은 소유자가 두는 객체, 연결 지정 글, 캡처 ring·dump·연속 캡처의 한도, NW3·NW14로 미룬 것의 자리. 리뷰 반영: 키 합의만 세는 handshake 예산(위조로 막히지 않게), 손실 시한이 상대의 tick을 따름, 배포 클라이언트에서 캡처를 뺌 |
 | 9 | 2026-12-22 | NW3을 구현하기 전에 정한 것: 연결이 `Message`를 직접 처리, `Message` 배치와 1,024 byte 고정 조각, 512 KiB 크기 창과 위반 조건, 빚을 허용하는 예산, 손실률을 믿는 최소 표본, 경로 후보의 조건과 `Ping` 횟수, `net.sim.rebind`·`fail_path`, overlay 1의 범위. 8.6절을 Sparks SD89에 맞춤(타깃 종류로 본문 제거, `StrippedCode`). 구현 리뷰 반영: 옮기기 전 패킷은 새 경로의 손실·RTT에서 뺌, 경로 확인 1 s 시한, 빚의 한도, 참가 전 수신 제한, `CloseAfterMessages` |
 | 10 | 2026-12-22 | NW4를 구현하기 전에 정한 것: 엔진을 모르는 `NetSession` 모듈(NWD60), NW4를 a–d로 나눔, 접속 메시지의 종류 번호와 길이 상한, 겹친 것 제거(`JoinRequest`의 프로토콜 번호, `JoinAccepted`의 토큰 테이블 해시, `Goodbye`), `JoinTimeout`, 승인을 기다리는 연결도 정원에 셈, 서버 비밀번호의 증명 방식, 상태 질의 하나로 LAN 찾기와 개발용 키까지(NWD61) |
+| 11 | 2026-12-23 | NW4b를 구현하기 전에 정한 것: 상태 응답의 칸과 상한, 질의를 다시 보내는 때, LAN 찾기가 보내는 주소(망마다 directed broadcast·multicast·이 기계)와 instance 번호로 합치기, `NetServerBrowser`, 끝점의 `NetRawDatagramHandler`, `net-query` |

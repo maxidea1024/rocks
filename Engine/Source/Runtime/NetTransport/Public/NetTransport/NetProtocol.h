@@ -22,6 +22,9 @@ enum class NetDatagramKind : uint8 {
     Reject = 5,
 };
 
+// 이 값부터는 끝점이 읽지 않고 NetRawDatagramHandler로 넘긴다.
+inline constexpr uint8 NetFirstRawDatagramKind = 16;
+
 // Transport 머리: 종류 1, receiverIndex LE32, counter LE64. 봉인의 AD다.
 inline constexpr usize NetTransportHeaderBytes = 13;
 inline constexpr usize NetMaxBodyBytes =

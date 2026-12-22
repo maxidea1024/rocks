@@ -1,83 +1,35 @@
 #include <NetSession/NetSessionMessages.h>
 
 #include <Base/Compiler.h>
-#include <NetBase/NetBitReader.h>
-#include <NetBase/NetBitWriter.h>
+
+#include "NetSessionWire.h"
 
 namespace rocks::net {
 namespace {
 
-constexpr uint32 ByteBits = 8;
-constexpr uint32 LengthBits = 16;
-constexpr uint32 NumberBits = 32;
-constexpr usize LengthBytes = 2;
-
 // 가장 긴 접속 요청도 참가 전 상한 안에 든다. 앞의 상수는 종류, 옵션 수, rate, 플랫폼이다.
-static_assert(7 + LengthBytes + NetMaxBuildIdBytes + LengthBytes + NetMaxPlayerNameBytes +
-                  2 * NetSessionHashBytes + LengthBytes + NetMaxJoinTokenBytes + LengthBytes +
-                  NetResumeTokenBytes + NetMaxJoinOptions * 2 * LengthBytes +
-                  NetMaxJoinOptionsBytes <=
+static_assert(7 + SessionLengthBytes + NetMaxBuildIdBytes + SessionLengthBytes +
+                  NetMaxPlayerNameBytes + 2 * NetSessionHashBytes + SessionLengthBytes +
+                  NetMaxJoinTokenBytes + SessionLengthBytes + NetResumeTokenBytes +
+                  NetMaxSessionOptions * 2 * SessionLengthBytes + NetMaxSessionOptionsBytes <=
               NetMaxSessionMessageBytes);
 
-Span<const uint8> BytesOf(StringView text) noexcept {
-    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
-}
-
 void WriteKind(NetBitWriter& writer, NetSessionMessageKind kind) noexcept {
-    writer.WriteBits(static_cast<uint8>(kind), ByteBits);
-}
-
-void WriteBlock(NetBitWriter& writer, Span<const uint8> bytes) noexcept {
-    writer.WriteBits(bytes.Size(), LengthBits);
-    writer.WriteBytes(bytes);
-}
-
-void WriteText(NetBitWriter& writer, StringView text) noexcept {
-    WriteBlock(writer, BytesOf(text));
-}
-
-Result<usize> Finish(const NetBitWriter& writer) noexcept {
-    return writer.HasOverflowed() ? Result<usize>::Failure(ErrorCode::CapacityExceeded)
-                                  : Result<usize>::Success(writer.ByteCount());
+    writer.WriteBits(static_cast<uint8>(kind), SessionByteBits);
 }
 
 Result<usize> Invalid() noexcept {
     return Result<usize>::Failure(ErrorCode::InvalidArgument);
 }
 
-Span<const uint8> ReadBlock(NetBitReader& reader, usize maxBytes) noexcept {
-    const usize count = reader.ReadBits(LengthBits);
-    if (count > maxBytes) {
-        reader.MarkFailed();
-        return {};
-    }
-
-    return reader.TakeBytes(count);
-}
-
-StringView ReadText(NetBitReader& reader, usize maxBytes) noexcept {
-    const Span<const uint8> bytes = ReadBlock(reader, maxBytes);
-    const StringView text(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
-    if (!IsNetSessionText(text, maxBytes)) {
-        reader.MarkFailed();
-        return {};
-    }
-
-    return text;
-}
-
 // 종류가 맞는지 보고 그 뒤부터 읽게 한다.
 NetBitReader Begin(Span<const uint8> message, NetSessionMessageKind kind) noexcept {
     NetBitReader reader(message);
-    if (reader.ReadBits(ByteBits) != static_cast<uint8>(kind)) {
+    if (reader.ReadBits(SessionByteBits) != static_cast<uint8>(kind)) {
         reader.MarkFailed();
     }
 
     return reader;
-}
-
-bool IsComplete(const NetBitReader& reader) noexcept {
-    return !reader.HasFailed() && reader.RemainingBits() == 0;
 }
 
 bool IsWorldMessage(NetSessionMessageKind kind) noexcept {
@@ -122,20 +74,20 @@ bool IsNetSessionText(StringView text, usize maxBytes) noexcept {
     return true;
 }
 
-Result<void> NetJoinOptions::TryAdd(StringView key, StringView value) noexcept {
-    if (key.IsEmpty() || !IsNetSessionText(key, NetMaxJoinOptionKeyBytes) ||
-        !IsNetSessionText(value, NetMaxJoinOptionValueBytes)) {
+Result<void> NetSessionOptions::TryAdd(StringView key, StringView value) noexcept {
+    if (key.IsEmpty() || !IsNetSessionText(key, NetMaxSessionOptionKeyBytes) ||
+        !IsNetSessionText(value, NetMaxSessionOptionValueBytes)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const NetJoinOption& option : View()) {
+    for (const NetSessionOption& option : View()) {
         if (option.key == key) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
     const usize bytes = bytes_ + key.ByteCount() + value.ByteCount();
-    if (count_ == NetMaxJoinOptions || bytes > NetMaxJoinOptionsBytes) {
+    if (count_ == NetMaxSessionOptions || bytes > NetMaxSessionOptionsBytes) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
@@ -145,8 +97,8 @@ Result<void> NetJoinOptions::TryAdd(StringView key, StringView value) noexcept {
     return Result<void>::Success();
 }
 
-StringView NetJoinOptions::Find(StringView key) const noexcept {
-    for (const NetJoinOption& option : View()) {
+StringView NetSessionOptions::Find(StringView key) const noexcept {
+    for (const NetSessionOption& option : View()) {
         if (option.key == key) {
             return option.value;
         }
@@ -167,21 +119,16 @@ Result<usize> TryWriteJoinRequest(const NetJoinRequest& message, Span<uint8> buf
 
     NetBitWriter writer(buffer);
     WriteKind(writer, NetSessionMessageKind::JoinRequest);
-    WriteText(writer, message.buildId);
-    WriteText(writer, message.playerName);
+    WriteSessionText(writer, message.buildId);
+    WriteSessionText(writer, message.playerName);
     writer.WriteBytes(Span<const uint8>(message.schemaHash.bytes));
     writer.WriteBytes(Span<const uint8>(message.contentHash.bytes));
-    WriteBlock(writer, message.token);
-    WriteBlock(writer, message.resumeToken);
-    writer.WriteBits(message.options.View().Size(), ByteBits);
-    for (const NetJoinOption& option : message.options.View()) {
-        WriteText(writer, option.key);
-        WriteText(writer, option.value);
-    }
-
-    writer.WriteBits(message.rate, NumberBits);
-    writer.WriteBits(static_cast<uint8>(message.platform), ByteBits);
-    return Finish(writer);
+    WriteSessionBlock(writer, message.token);
+    WriteSessionBlock(writer, message.resumeToken);
+    WriteSessionOptions(writer, message.options);
+    writer.WriteBits(message.rate, SessionNumberBits);
+    writer.WriteBits(static_cast<uint8>(message.platform), SessionByteBits);
+    return FinishSessionWrite(writer);
 }
 
 Result<usize> TryWriteJoinRejected(const NetJoinRejected& message, Span<uint8> buffer) noexcept {
@@ -194,10 +141,10 @@ Result<usize> TryWriteJoinRejected(const NetJoinRejected& message, Span<uint8> b
 
     NetBitWriter writer(buffer);
     WriteKind(writer, NetSessionMessageKind::JoinRejected);
-    writer.WriteBits(reason, ByteBits);
-    WriteText(writer, message.text);
-    WriteText(writer, message.detail);
-    return Finish(writer);
+    writer.WriteBits(reason, SessionByteBits);
+    WriteSessionText(writer, message.text);
+    WriteSessionText(writer, message.detail);
+    return FinishSessionWrite(writer);
 }
 
 Result<usize> TryWriteJoinAccepted(const NetJoinAccepted& message, Span<uint8> buffer) noexcept {
@@ -210,17 +157,17 @@ Result<usize> TryWriteJoinAccepted(const NetJoinAccepted& message, Span<uint8> b
 
     NetBitWriter writer(buffer);
     WriteKind(writer, NetSessionMessageKind::JoinAccepted);
-    writer.WriteBits(message.playerId, NumberBits);
-    writer.WriteBits(message.tickRate, LengthBits);
-    writer.WriteBits(message.serverTick, NumberBits);
-    writer.WriteBits(message.sendInterval, ByteBits);
-    writer.WriteBits(message.rate, NumberBits);
-    writer.WriteBits(message.worldNumber, NumberBits);
-    WriteText(writer, message.worldName);
-    WriteText(writer, message.worldOptions);
+    writer.WriteBits(message.playerId, SessionNumberBits);
+    writer.WriteBits(message.tickRate, SessionLengthBits);
+    writer.WriteBits(message.serverTick, SessionNumberBits);
+    writer.WriteBits(message.sendInterval, SessionByteBits);
+    writer.WriteBits(message.rate, SessionNumberBits);
+    writer.WriteBits(message.worldNumber, SessionNumberBits);
+    WriteSessionText(writer, message.worldName);
+    WriteSessionText(writer, message.worldOptions);
     writer.WriteBytes(message.resumeToken);
-    writer.WriteBits(message.resumed ? 1 : 0, ByteBits);
-    return Finish(writer);
+    writer.WriteBits(message.resumed ? 1 : 0, SessionByteBits);
+    return FinishSessionWrite(writer);
 }
 
 Result<usize> TryWriteWorldMessage(NetSessionMessageKind kind, uint32 worldNumber,
@@ -231,77 +178,71 @@ Result<usize> TryWriteWorldMessage(NetSessionMessageKind kind, uint32 worldNumbe
 
     NetBitWriter writer(buffer);
     WriteKind(writer, kind);
-    writer.WriteBits(worldNumber, NumberBits);
-    return Finish(writer);
+    writer.WriteBits(worldNumber, SessionNumberBits);
+    return FinishSessionWrite(writer);
 }
 
 bool ReadJoinRequest(Span<const uint8> message, NetJoinRequest& target) noexcept {
     NetBitReader reader = Begin(message, NetSessionMessageKind::JoinRequest);
-    target.buildId = ReadText(reader, NetMaxBuildIdBytes);
-    target.playerName = ReadText(reader, NetMaxPlayerNameBytes);
+    target.buildId = ReadSessionText(reader, NetMaxBuildIdBytes);
+    target.playerName = ReadSessionText(reader, NetMaxPlayerNameBytes);
     reader.ReadBytes(Span<uint8>(target.schemaHash.bytes));
     reader.ReadBytes(Span<uint8>(target.contentHash.bytes));
-    target.token = ReadBlock(reader, NetMaxJoinTokenBytes);
-    target.resumeToken = ReadBlock(reader, NetResumeTokenBytes);
+    target.token = ReadSessionBlock(reader, NetMaxJoinTokenBytes);
+    target.resumeToken = ReadSessionBlock(reader, NetResumeTokenBytes);
     if (!target.resumeToken.IsEmpty() && target.resumeToken.Size() != NetResumeTokenBytes) {
         return false;
     }
 
-    target.options = NetJoinOptions();
-    const uint64 count = reader.ReadBits(ByteBits);
-    for (uint64 index = 0; index < count && !reader.HasFailed(); ++index) {
-        const StringView key = ReadText(reader, NetMaxJoinOptionKeyBytes);
-        const StringView value = ReadText(reader, NetMaxJoinOptionValueBytes);
-        if (!target.options.TryAdd(key, value)) {
-            return false;
-        }
+    if (!ReadSessionOptions(reader, target.options)) {
+        return false;
     }
 
-    target.rate = static_cast<uint32>(reader.ReadBits(NumberBits));
-    const uint64 platform = reader.ReadBits(ByteBits);
+    target.rate = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
+    const uint64 platform = reader.ReadBits(SessionByteBits);
     if (platform >= NetPlatformCount) {
         return false;
     }
 
     target.platform = static_cast<NetPlatform>(platform);
-    return IsComplete(reader);
+    return IsSessionReadComplete(reader);
 }
 
 bool ReadJoinRejected(Span<const uint8> message, NetJoinRejected& target) noexcept {
     NetBitReader reader = Begin(message, NetSessionMessageKind::JoinRejected);
-    const uint64 reason = reader.ReadBits(ByteBits);
+    const uint64 reason = reader.ReadBits(SessionByteBits);
     if (reason == 0 || reason >= NetCloseReasonCount) {
         return false;
     }
 
     target.reason = static_cast<NetCloseReason>(reason);
-    target.text = ReadText(reader, NetMaxRejectTextBytes);
-    target.detail = ReadText(reader, NetMaxRejectDetailBytes);
-    return IsComplete(reader);
+    target.text = ReadSessionText(reader, NetMaxRejectTextBytes);
+    target.detail = ReadSessionText(reader, NetMaxRejectDetailBytes);
+    return IsSessionReadComplete(reader);
 }
 
 bool ReadJoinAccepted(Span<const uint8> message, NetJoinAccepted& target) noexcept {
     NetBitReader reader = Begin(message, NetSessionMessageKind::JoinAccepted);
-    target.playerId = static_cast<uint32>(reader.ReadBits(NumberBits));
-    target.tickRate = static_cast<uint16>(reader.ReadBits(LengthBits));
-    target.serverTick = static_cast<uint32>(reader.ReadBits(NumberBits));
-    target.sendInterval = static_cast<uint8>(reader.ReadBits(ByteBits));
-    target.rate = static_cast<uint32>(reader.ReadBits(NumberBits));
-    target.worldNumber = static_cast<uint32>(reader.ReadBits(NumberBits));
-    target.worldName = ReadText(reader, NetMaxWorldNameBytes);
-    target.worldOptions = ReadText(reader, NetMaxWorldOptionsBytes);
+    target.playerId = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
+    target.tickRate = static_cast<uint16>(reader.ReadBits(SessionLengthBits));
+    target.serverTick = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
+    target.sendInterval = static_cast<uint8>(reader.ReadBits(SessionByteBits));
+    target.rate = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
+    target.worldNumber = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
+    target.worldName = ReadSessionText(reader, NetMaxWorldNameBytes);
+    target.worldOptions = ReadSessionText(reader, NetMaxWorldOptionsBytes);
     target.resumeToken = reader.TakeBytes(NetResumeTokenBytes);
-    const uint64 resumed = reader.ReadBits(ByteBits);
+    const uint64 resumed = reader.ReadBits(SessionByteBits);
     target.resumed = resumed == 1;
-    return IsComplete(reader) && target.playerId != 0 && target.tickRate != 0 &&
+    return IsSessionReadComplete(reader) && target.playerId != 0 && target.tickRate != 0 &&
            target.sendInterval != 0 && resumed <= 1;
 }
 
 bool ReadWorldMessage(NetSessionMessageKind kind, Span<const uint8> message,
                       uint32& worldNumber) noexcept {
     NetBitReader reader = Begin(message, kind);
-    worldNumber = static_cast<uint32>(reader.ReadBits(NumberBits));
-    return IsWorldMessage(kind) && IsComplete(reader);
+    worldNumber = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
+    return IsWorldMessage(kind) && IsSessionReadComplete(reader);
 }
 
 } // namespace rocks::net

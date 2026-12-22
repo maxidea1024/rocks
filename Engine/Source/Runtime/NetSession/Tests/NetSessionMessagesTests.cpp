@@ -2,6 +2,7 @@
 #include <Core/Text/String.h>
 #include <NetBase/NetMemory.h>
 #include <NetSession/NetAuthProvider.h>
+#include <NetSession/NetServerStatus.h>
 #include <NetSession/NetSessionMessages.h>
 
 namespace rocks::net::test {
@@ -96,7 +97,7 @@ TEST(NetSessionMessages_JoinRequestRoundTrip) {
 TEST(NetSessionMessages_LargestJoinRequestFits) {
     const String build = Repeated('b', NetMaxBuildIdBytes);
     const String name = Repeated('n', NetMaxPlayerNameBytes);
-    const String value = Repeated('v', NetMaxJoinOptionValueBytes);
+    const String value = Repeated('v', NetMaxSessionOptionValueBytes);
     uint8 token[NetMaxJoinTokenBytes + 1] = {};
     const uint8 resume[NetResumeTokenBytes] = {};
     NetJoinRequest request;
@@ -127,19 +128,19 @@ TEST(NetSessionMessages_TextAndOptionsAreChecked) {
     CHECK(!IsNetSessionText("a\nb", 8) && !IsNetSessionText("a\x7F", 8));
     CHECK(!IsNetSessionText("\xC3", 8));
 
-    NetJoinOptions options;
+    NetSessionOptions options;
     CHECK(options.TryAdd("", "x").Error() == ErrorCode::InvalidArgument);
     CHECK(options.TryAdd("a\t", "x").Error() == ErrorCode::InvalidArgument);
     CHECK(options.TryAdd("a", "x\n").Error() == ErrorCode::InvalidArgument);
-    char keys[NetMaxJoinOptions + 1] = {};
-    for (uint32 index = 0; index < NetMaxJoinOptions; ++index) {
+    char keys[NetMaxSessionOptions + 1] = {};
+    for (uint32 index = 0; index < NetMaxSessionOptions; ++index) {
         keys[index] = static_cast<char>('a' + index);
         REQUIRE(options.TryAdd(StringView(&keys[index], 1), "1"));
     }
 
     CHECK(options.TryAdd("a", "2").Error() == ErrorCode::InvalidArgument);
     CHECK(options.TryAdd("z", "2").Error() == ErrorCode::CapacityExceeded);
-    CHECK(options.View().Size() == NetMaxJoinOptions);
+    CHECK(options.View().Size() == NetMaxSessionOptions);
 
     NetJoinRequest request;
     request.playerName = "a\nb";
@@ -214,6 +215,68 @@ TEST(NetSessionMessages_WorldMessagesKeepTheirKind) {
     CHECK(
         !ReadWorldMessage(NetSessionMessageKind::WorldReady, Span<const uint8>(buffer, 4), number));
     CHECK(!TryWriteWorldMessage(NetSessionMessageKind::JoinRequest, 1, Span<uint8>(buffer)));
+}
+
+TEST(NetServerStatus_RoundTripAndLimits) {
+    uint8 query[NetStatusQueryBytes + 1];
+    auto written = TryWriteStatusQuery(0x1122334455667788, Span<uint8>(query));
+    REQUIRE(written && written.Value() == NetStatusQueryBytes);
+    uint64 nonce = 0;
+    CHECK(ReadStatusQuery(Span<const uint8>(query, NetStatusQueryBytes), nonce));
+    CHECK(nonce == 0x1122334455667788);
+    CHECK(!ReadStatusQuery(Span<const uint8>(query, NetStatusQueryBytes - 1), nonce));
+    query[NetStatusQueryBytes] = 0;
+    CHECK(!ReadStatusQuery(Span<const uint8>(query), nonce));
+    query[1] = NetStatusFormatVersion + 1;
+    CHECK(!ReadStatusQuery(Span<const uint8>(query, NetStatusQueryBytes), nonce));
+    CHECK(TryWriteStatusQuery(1, Span<uint8>(query, 100)).Error() == ErrorCode::CapacityExceeded);
+
+    // 가장 긴 상태다.
+    const String name = Repeated('n', NetMaxServerNameBytes);
+    const String world = Repeated('w', NetMaxWorldNameBytes);
+    const String build = Repeated('b', NetMaxBuildIdBytes);
+    const String value = Repeated('v', NetMaxSessionOptionValueBytes);
+    NetServerStatus status;
+    status.instance = 5;
+    status.schemaHash = HashOf(1);
+    status.contentHash = HashOf(2);
+    status.publicKey.id.value.high = 3;
+    status.publicKey.bytes[31] = 4;
+    status.tickRate = 60;
+    status.players = 7;
+    status.maxPlayers = 100;
+    status.requiresPassword = true;
+    status.name = name.View();
+    status.worldName = world.View();
+    status.buildId = build.View();
+    char keys[NetMaxSessionOptions] = {};
+    for (uint32 index = 0; index + 1 < NetMaxSessionOptions; ++index) {
+        keys[index] = static_cast<char>('a' + index);
+        REQUIRE(status.attributes.TryAdd(StringView(&keys[index], 1), "12345678901234567890"));
+    }
+
+    // 15개로 315 byte다. 나머지 197 byte를 하나로 채운다.
+    REQUIRE(status.attributes.TryAdd("z", StringView(value.Data(), 196)));
+    uint8 buffer[NetMaxDatagramBytes];
+    written = TryWriteStatusReply(9, status, Span<uint8>(buffer));
+    REQUIRE(written && written.Value() < NetMaxDatagramBytes);
+    NetServerStatus read;
+    const auto reads = [&](Span<const uint8> bytes) noexcept {
+        return ReadStatusReply(bytes, nonce, read);
+    };
+    CheckOnlyWholeMessagesAreRead(Span<uint8>(buffer), written.Value(), reads);
+    REQUIRE(reads(Span<const uint8>(buffer, written.Value())));
+    CHECK(nonce == 9 && read.instance == 5 && read.publicKey == status.publicKey);
+    CHECK(read.schemaHash == status.schemaHash && read.contentHash == status.contentHash);
+    CHECK(read.tickRate == 60 && read.players == 7 && read.maxPlayers == 100);
+    CHECK(read.requiresPassword && read.name == status.name && read.buildId == status.buildId);
+    CHECK(read.worldName == status.worldName && read.attributes.View().Size() == 16);
+
+    NetServerStatus tooMany;
+    REQUIRE(tooMany.attributes.TryAdd("a", value.View()));
+    REQUIRE(tooMany.attributes.TryAdd("b", value.View()));
+    CHECK(TryWriteStatusReply(1, tooMany, Span<uint8>(buffer)).Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 // 상대가 고른 byte로는 거절만 난다. 받아들인 것은 다시 써도 같은 내용이다.

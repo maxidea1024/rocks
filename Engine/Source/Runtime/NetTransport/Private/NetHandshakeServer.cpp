@@ -11,8 +11,6 @@ namespace {
 
 constexpr uint64 HandshakeWindowNs = 1'000'000'000;
 constexpr uint64 CookieKeyLifetimeNs = 120'000'000'000;
-constexpr double PrefixNanosecondsPerSecond = 1e9;
-constexpr usize Ipv6PrefixBytes = 8;
 
 // 쿠키의 입력: 종류 1, 포트 2, 번호 4, 주소 길이 1, 주소 32, e 32.
 constexpr usize CookieAddressOffset = 8;
@@ -40,8 +38,7 @@ usize WriteReject(NetRejectReason reason, Span<const uint8> hello, Span<uint8> r
 } // namespace
 
 NetHandshakeServer::NetHandshakeServer() noexcept
-    : entries_(NetAllocator()), byEphemeral_(NetAllocator()), byIndex_(NetAllocator()),
-      prefixes_(NetAllocator()) {
+    : entries_(NetAllocator()), byEphemeral_(NetAllocator()), byIndex_(NetAllocator()) {
 }
 
 Result<void> NetHandshakeServer::TryInitialize(crypto::ChannelServerKey key,
@@ -62,8 +59,13 @@ Result<void> NetHandshakeServer::TryInitialize(crypto::ChannelServerKey key,
         return Result<void>::Failure(cookieKey.Error());
     }
 
-    if (auto sized = prefixes_.TryResize(PrefixSlotCount); !sized) {
-        return sized;
+    if (auto ready = unverified_.TryInitialize(limits.prefixPerSecond, limits.prefixBurst);
+        !ready) {
+        return ready;
+    }
+
+    if (auto ready = verified_.TryInitialize(limits.prefixPerSecond, limits.prefixBurst); !ready) {
+        return ready;
     }
 
     platform::MemoryCopy(&seed_, seed, sizeof(seed_));
@@ -77,36 +79,6 @@ Result<void> NetHandshakeServer::TryInitialize(crypto::ChannelServerKey key,
 
 uint64 NetHandshakeServer::KeyOf(const uint8* ephemeral) const noexcept {
     return SipHash24(seed_, ephemeral, crypto::ChannelKeyBytes);
-}
-
-NetHandshakeServer::PrefixSlot& NetHandshakeServer::SlotOf(const NetAddress& address,
-                                                           uint64 nowNs) noexcept {
-    Span<const uint8> prefix = address.Bytes();
-    if (address.Kind() == NetAddressKind::Ipv6) {
-        prefix = Span<const uint8>(prefix.Data(), Ipv6PrefixBytes);
-    }
-
-    // 메모리 노드는 주소 byte가 없으므로 번호까지 섞는다.
-    const uint32 number =
-        address.Kind() == NetAddressKind::Memory || address.Kind() == NetAddressKind::Provider
-            ? address.Number()
-            : 0;
-    const HashSeed seed{seed_.k0 ^ number, seed_.k1};
-    PrefixSlot& slot = prefixes_[SipHash24(seed, prefix.Data(), prefix.Size()) % prefixes_.Size()];
-    const float burst = static_cast<float>(limits_.prefixBurst);
-    if (slot.updatedNs == 0) {
-        slot.unverified = burst;
-        slot.verified = burst;
-    } else if (nowNs > slot.updatedNs) {
-        const float earned =
-            static_cast<float>(static_cast<double>(nowNs - slot.updatedNs) *
-                               limits_.prefixPerSecond / PrefixNanosecondsPerSecond);
-        slot.unverified = slot.unverified + earned < burst ? slot.unverified + earned : burst;
-        slot.verified = slot.verified + earned < burst ? slot.verified + earned : burst;
-    }
-
-    slot.updatedNs = nowNs;
-    return slot;
 }
 
 bool NetHandshakeServer::MakeCookie(const crypto::MacKey& key, const NetAddress& address,
@@ -211,29 +183,17 @@ usize NetHandshakeServer::Screen(Span<const uint8> hello, usize expectedBytes,
     const uint32 rate = windowCount_ > previousWindowCount_ ? windowCount_ : previousWindowCount_;
     const bool underLoad =
         pendingCount_ >= limits_.cookieHalfOpen || rate >= limits_.cookieHellosPerSecond;
-    PrefixSlot& slot = SlotOf(address, nowNs);
-    bool needsCookie = underLoad;
-    if (!underLoad) {
-        if (slot.unverified >= 1.0F) {
-            slot.unverified -= 1.0F;
-        } else {
-            needsCookie = true;
-        }
-    }
-
-    if (needsCookie) {
+    if (underLoad || !unverified_.Take(address, nowNs)) {
         if (!IsCookieValid(address, hello)) {
             stats.Add(underLoad ? StatHandshakeCookieSent : StatHandshakeCookieForced);
             return WriteCookieReply(address, hello, reply);
         }
 
         // 쿠키가 주소를 증명했다. 이제 이 prefix의 한도를 깎아도 남의 접속을 막지 못한다.
-        if (slot.verified < 1.0F) {
+        if (!verified_.Take(address, nowNs)) {
             stats.Add(StatHandshakeDroppedRate);
             return 0;
         }
-
-        slot.verified -= 1.0F;
     }
 
     // 비싼 것은 키 합의다. 확인되지 않은 주소는 부하 기준에서 걸리므로 이 예산을 다 쓰지 못한다.
