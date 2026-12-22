@@ -58,10 +58,17 @@ public:
 
     // UV [0, 1]²를 채우는 100 × 100 바닥이다(대각선을 함께 쓰는 두 삼각형).
     bool AddFloor() noexcept {
-        const Corner a{Vec3(0.0f, 0.0f, 0.0f), Vec2(0.0f, 0.0f)};
-        const Corner b{Vec3(100.0f, 0.0f, 0.0f), Vec2(1.0f, 0.0f)};
-        const Corner c{Vec3(100.0f, 100.0f, 0.0f), Vec2(1.0f, 1.0f)};
-        const Corner d{Vec3(0.0f, 100.0f, 0.0f), Vec2(0.0f, 1.0f)};
+        return AddChart(1.0f, 1.0f, false);
+    }
+
+    // UV [0, u] × [0, v]를 채우는 100 × 100 바닥이다. isMirrored면 U가 거꾸로다.
+    bool AddChart(float u, float v, bool isMirrored) noexcept {
+        const float left = isMirrored ? u : 0.0f;
+        const float right = u - left;
+        const Corner a{Vec3(0.0f, 0.0f, 0.0f), Vec2(left, 0.0f)};
+        const Corner b{Vec3(100.0f, 0.0f, 0.0f), Vec2(right, 0.0f)};
+        const Corner c{Vec3(100.0f, 100.0f, 0.0f), Vec2(right, v)};
+        const Corner d{Vec3(0.0f, 100.0f, 0.0f), Vec2(left, v)};
         return AddTriangle(a, c, b) && AddTriangle(a, d, c);
     }
 
@@ -173,8 +180,37 @@ TEST(BakeTexelPoints_SliverUsesNearestPoint) {
     const uint32 texel = 2 * 6 + 2;
     REQUIRE(points.PointsOf(texel).Size() == 1);
     CHECK(points.coverage[texel] == 1);
-    // 중심(가로 37.5 cm)에서 가장 가까운 위쪽 변이다.
-    CHECK(Near(points.PointsOf(texel)[0].position, Vec3(37.5f, 1.0f, 0.0f)));
+    // 중심(가로 37.5 cm)에서 가장 가까운 위쪽 변(세로 1 cm)에서 삼각형 안쪽으로 들인 점이다. 이
+    // 자리의 삼각형은 세로 0.375–1 cm이고, 가로로는 멀리 가지 않는다.
+    const Vec3& position = points.PointsOf(texel)[0].position;
+    CHECK(math::Abs(position.x - 37.5f) < 0.1f);
+    CHECK(position.y > 0.6f);
+    CHECK(position.y < 0.8f);
+}
+
+// 차트의 끝이 texel에 조금만 걸치거나 부분 위치를 정확히 지나도 표본점은 면의 가장자리에 놓이지
+// 않는다. 맞닿은 옆 벽 위의 점이 되지 않게 한다.
+TEST(BakeTexelPoints_KeepsPointsOffChartEdges) {
+    SystemAllocator allocator;
+    // 안쪽 좌표의 차트 오른쪽 끝이다. 첫 값은 부분 위치를 덮지 않고, 둘째는 부분 위치 하나를
+    // 지난다.
+    constexpr float EdgeTexels[] = {2.05f, 2.125f};
+    constexpr float Width = 100.0f;
+    constexpr bool MirroredValues[] = {false, true};
+    for (uint32 variant = 0; variant < 4; ++variant) {
+        const float edge = EdgeTexels[variant / 2];
+        const bool isMirrored = MirroredValues[variant % 2];
+        SceneBuilder builder(allocator, 6);
+        REQUIRE(builder.AddChart(edge / 4.0f, 1.0f, isMirrored));
+        auto made = BuildTexelSamplePoints(builder.Scene(), 0, builder.Rect(), allocator);
+        REQUIRE(made);
+        // 오른쪽 끝 열의 둘째 칸이다.
+        const Span<const BakeTexelPoint> points = made.Value().PointsOf(2 * 6 + 3);
+        REQUIRE(points.Size() == 1);
+        const float distance = isMirrored ? points[0].position.x : Width - points[0].position.x;
+        const float inset = distance * edge / Width;
+        CHECK(math::Abs(inset - 1.0f / 16) < 1.0e-3f);
+    }
 }
 
 TEST(BakeTexelPoints_SkipsDegenerateTriangles) {
@@ -256,24 +292,21 @@ TEST(BakeTexelPoints_RejectsBadAllocation) {
 }
 
 // 할당을 어떻게 나눠도 texel마다 표본점이 bit까지 같다.
-TEST(BakeTexelPoints_TilesMatchWholeAllocation) {
-    SystemAllocator allocator;
-    constexpr uint32 Resolution = 9;
+void CheckTilesMatchWhole(const SceneBuilder& builder, Allocator& allocator) {
+    const uint32 resolution = builder.Rect().width;
     constexpr uint32 Tile = 4;
-    SceneBuilder builder(allocator, Resolution);
-    REQUIRE(builder.AddFloor());
     auto whole = BuildTexelSamplePoints(builder.Scene(), 0, builder.Rect(), allocator);
     REQUIRE(whole);
-    for (uint32 tileY = 0; tileY < Resolution; tileY += Tile) {
-        for (uint32 tileX = 0; tileX < Resolution; tileX += Tile) {
-            const BakeTexelRect rect{tileX, tileY, math::Min(Tile, Resolution - tileX),
-                                     math::Min(Tile, Resolution - tileY)};
+    for (uint32 tileY = 0; tileY < resolution; tileY += Tile) {
+        for (uint32 tileX = 0; tileX < resolution; tileX += Tile) {
+            const BakeTexelRect rect{tileX, tileY, math::Min(Tile, resolution - tileX),
+                                     math::Min(Tile, resolution - tileY)};
             auto made = BuildTexelSamplePoints(builder.Scene(), 0, rect, allocator);
             REQUIRE(made);
             for (uint32 y = rect.y; y < rect.EndY(); ++y) {
                 for (uint32 x = rect.x; x < rect.EndX(); ++x) {
                     const uint32 local = (y - rect.y) * rect.width + (x - rect.x);
-                    const uint32 full = y * Resolution + x;
+                    const uint32 full = y * resolution + x;
                     CHECK(made.Value().coverage[local] == whole.Value().coverage[full]);
                     const Span<const BakeTexelPoint> actual = made.Value().PointsOf(local);
                     const Span<const BakeTexelPoint> expected = whole.Value().PointsOf(full);
@@ -285,6 +318,25 @@ TEST(BakeTexelPoints_TilesMatchWholeAllocation) {
                 }
             }
         }
+    }
+}
+
+TEST(BakeTexelPoints_TilesMatchWholeAllocation) {
+    SystemAllocator allocator;
+    constexpr uint32 Resolution = 9;
+    SceneBuilder floor(allocator, Resolution);
+    REQUIRE(floor.AddFloor());
+    CheckTilesMatchWhole(floor, allocator);
+
+    // 끝이 texel에 조금 걸치고 대각선이 기울어, 가장 가까운 점과 변에서 띄운 점이 tile 경계 양쪽에
+    // 생긴다. 둘째는 UV가 뒤집혔다.
+    constexpr float U = 6.05f / 7.0f;
+    constexpr float V = 3.05f / 7.0f;
+    constexpr bool MirroredValues[] = {false, true};
+    for (const bool isMirrored : MirroredValues) {
+        SceneBuilder chart(allocator, Resolution);
+        REQUIRE(chart.AddChart(U, V, isMirrored));
+        CheckTilesMatchWhole(chart, allocator);
     }
 }
 

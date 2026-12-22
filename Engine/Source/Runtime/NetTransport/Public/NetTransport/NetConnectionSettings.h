@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <NetTransport/NetRateController.h>
+#include <NetTransport/NetReliableChannel.h>
 #include <NetTransport/NetSendLedger.h>
 
 namespace rocks::net {
@@ -34,6 +36,13 @@ struct NetConnectionSettings {
     uint32 eventCapacity = 256;
     usize captureBytes = 0;
     NetSendLedgerDesc ledger;
+    NetReliableDesc reliable;
+    // 서버가 받은 연결의 송신 속도 한도다. 클라이언트가 연 연결은 상한만 다르다.
+    NetRateLimits rate;
+    uint32 clientMaximumRate = 16'000; // net.rate.client_max
+    // 송신 예산에서 신뢰 메시지가 쓰는 몫의 상한이다(net.reliable.tick_share). 다른 보낼 것이
+    // 없으면 넘어도 된다.
+    uint32 messageSharePercent = 50;
 };
 
 } // namespace rocks::net

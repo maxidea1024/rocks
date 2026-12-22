@@ -5,6 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Plume/ParticleBuffer.h>
+#include <Plume/ParticleBindingInput.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <PlumeVm/PlumeVmDataSetBinding.h>
 #include <PlumeVm/PlumeVmIdTable.h>
@@ -79,6 +80,26 @@ public:
     // 버퍼의 outputOffset 행부터다. 영속 ID를 쓰면 ids가 BeginIdUpdate가 준비한 표를 가리킨다.
     // 전제: 쓰는 중이고 Allocate를 마쳤다.
     PlumeVmDataSetBinding MakeVmBinding(int32 outputOffset, bool readCurrent) noexcept;
+
+    // 입력 시작 행과 입력 버퍼를 고르는 꼴이다(8.16.6절). 입력 행 r은 그 버퍼의 inputOffset +
+    // r행이고 행 수는 Current면 현재 인스턴스 수, Destination이면 쓰기 버퍼 할당 수다. 두 인자 꼴은
+    // MakeVmBinding(0, outputOffset, readCurrent ? Current : None)과 같다.
+    //
+    // 사용 예(시스템 생성 — 기존 행 뒤에 새 행):
+    //   set.Allocate(existing + spawn, true);
+    //   auto binding = set.MakeVmBinding(existing, existing, ParticleBindingInput::Destination);
+    PlumeVmDataSetBinding MakeVmBinding(int32 inputOffset, int32 outputOffset,
+                                        ParticleBindingInput input) noexcept;
+
+    // 현재 버퍼의 row행을 지우고 마지막 행을 그 자리로 옮긴다(UE RemoveAtSwap — 시스템 인스턴스
+    // 제거). 현재 버퍼에 읽기 참조가 있으면 제자리에서 바꾸지 않고 새 쓰기 버퍼에 남은 행을 복사해
+    // 현재로 바꾼다(읽는 쪽 버퍼는 그대로다).
+    // 오류: WrongContext(Init 전이거나 쓰는 중), InvalidArgument(행 범위 밖), Unsupported(영속 ID
+    // layout — 입자 제거는 VM이 한다), BeginSimulate·Allocate 오류. 실패하면 행은 그대로다.
+    // 수명: 성공하면 현재 버퍼 포인터가 바뀔 수 있다(읽기 참조가 있을 때) — CurrentData()를 다시
+    // 읽는다.
+    //   set.RemoveRowSwap(1); // [A, B, C] → [A, C]
+    Result<void> RemoveRowSwap(int32 row) noexcept;
 
     // 이번 프레임 실행들이 쓸 ID 표를 준비한다(생성 ID 목록 용량 ≥ 지금 + spawnRows). 한 프레임의
     // update·spawn 실행이 같은 표를 차례로 갱신하고 EndIdUpdate가 셋에 되돌린다.

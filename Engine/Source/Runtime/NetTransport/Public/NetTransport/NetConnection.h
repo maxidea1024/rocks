@@ -10,13 +10,18 @@
 #include <NetBase/NetStatBlock.h>
 #include <NetBase/NetTick.h>
 #include <NetTransport/NetAck.h>
+#include <NetTransport/NetByteWindow.h>
 #include <NetTransport/NetCapture.h>
 #include <NetTransport/NetConnectionEvents.h>
 #include <NetTransport/NetConnectionSettings.h>
 #include <NetTransport/NetLossWindow.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetPath.h>
+#include <NetTransport/NetPathValidator.h>
+#include <NetTransport/NetRateController.h>
+#include <NetTransport/NetReliableChannel.h>
 #include <NetTransport/NetRttEstimator.h>
+#include <NetTransport/NetSendBudget.h>
 #include <NetTransport/NetSendLedger.h>
 
 namespace rocks::net {
@@ -40,6 +45,7 @@ enum class NetViolation : uint8 {
     InvalidAck = 2,       // 보내지 않은 번호를 받았다고 한다
     ProtocolMismatch = 3, // Open frame의 프로토콜 번호나 receiverIndex가 틀리다
     ClientRejected = 4,   // NetConnectionClient가 거절했다. 둘째 값은 frame 종류
+    InvalidMessage = 5,   // 신뢰 메시지의 규칙을 어겼다
 };
 
 // 닫기 frame에 싣는 문구의 최대 byte 수다(UTF-8 경계에서 자른다).
@@ -50,7 +56,7 @@ inline constexpr usize NetMaxCloseTextBytes = 120;
 // Receive·Send를 다시 부르지 않는다.
 class NetConnectionClient {
 public:
-    // 연결이 직접 처리하지 않는 frame(Message 이상) 하나다. 거짓이면 위반으로 세고 그 패킷을
+    // 연결이 직접 처리하지 않는 frame(State 이상) 하나다. 거짓이면 위반으로 세고 그 패킷을
     // ACK하지 않는다. 그 전에 처리한 frame은 되돌리지 않는다.
     virtual bool OnFrame(NetConnection&, NetFrameKind, NetBitReader&) noexcept {
         return false;
@@ -62,7 +68,18 @@ public:
         return false;
     }
 
-    // 항목이 든 패킷의 도착·손실이다.
+    // 상대가 TrySendMessage로 보낸 메시지다. 보낸 순서대로 하나도 빠짐없이 온다. message는 이
+    // 호출 동안만 유효하다. 거짓이면 위반으로 센다.
+    virtual bool OnMessage(NetConnection&, Span<const uint8>) noexcept {
+        return false;
+    }
+
+    // 보낸 메시지가 상대에게 도착했다. sequence는 TrySendMessage가 돌려준 값이다. 도착한 차례로
+    // 불리므로 순번 순서가 아닐 수 있다. 연결이 끊기면 불리지 않는다.
+    virtual void OnMessageDelivered(NetConnection&, uint32) noexcept {
+    }
+
+    // 항목이 든 패킷의 도착·손실이다. 자기가 적은 항목만 온다. 종류 15는 연결이 쓰므로 적지 않는다.
     virtual void OnPacketFate(NetConnection&, const NetPacketFate&) noexcept {
     }
 
@@ -117,6 +134,40 @@ public:
     // 이미 닫는 중이면 아무것도 하지 않는다.
     void Close(NetCloseReason reason, StringView text = {}) noexcept;
 
+    // 신뢰 메시지를 보낸다. 상대는 보낸 순서대로 OnMessage를 받는다. 내용은 복사한다. 순번을
+    // 돌려준다. 이어지는 Send부터 예산에 맞춰 나간다.
+    //   auto sequence = connection.TrySendMessage(writer.View());
+    // 오류: 열린 연결이 아니면 NotReady, 비었거나 설정의 maxMessageBytes보다 크면 InvalidArgument,
+    // 대기 상한을 넘으면 CapacityExceeded(연결은 ReliableOverflow로 닫힌다), OutOfMemory.
+    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept;
+
+    // 상대가 보낼 수 있는 메시지의 최대 크기와, 순서를 기다리며 붙잡아 둘 메시지 수를 바꾼다.
+    // 넘으면 위반이다. 신원을 확인하기 전에는 작게 두어 상대가 쓰게 하는 메모리를 줄인다.
+    void SetReceiveLimits(usize maxMessageBytes, uint32 maxHeldMessages) noexcept {
+        reliable_.SetReceiveLimits(maxMessageBytes, maxHeldMessages);
+    }
+
+    const NetReliableChannel& Messages() const noexcept {
+        return reliable_;
+    }
+
+    // 송신 속도의 상한(byte/s)을 바꾸고 거기서 다시 시작한다. 설정의 하한과 상한 사이로 자른다.
+    // 연결이 열리기 전에 불러도 된다.
+    void SetMaxSendRate(uint32 bytesPerSecond) noexcept;
+
+    uint32 MaxSendRate() const noexcept {
+        return maximumRate_;
+    }
+
+    // 지금 송신 속도의 한도(byte/s)다. 손실과 지연에 따라 바뀐다.
+    uint32 SendRate() const noexcept {
+        return rate_.BytesPerSecond();
+    }
+
+    // 보낸 메시지가 모두 도착하면 닫는다. 까닭을 자세히 적은 메시지를 보내고 끊을 때 쓴다. 2초 안에
+    // 도착하지 않으면 그대로 닫는다. 부른 뒤에는 TrySendMessage가 NotReady다.
+    void CloseAfterMessages(NetCloseReason reason, StringView text = {}) noexcept;
+
     NetCloseReason CloseReason() const noexcept {
         return closeReason_;
     }
@@ -142,6 +193,20 @@ public:
 
     double LossPercent(uint64 nowNs) const noexcept {
         return loss_.Percent(nowNs, NetLossWindow::ShortBuckets);
+    }
+
+    // 최근 1초에 주고받은 datagram byte다.
+    uint64 SentBytesPerSecond(uint64 nowNs) const noexcept {
+        return sentWindow_.BytesPerSecond(nowNs);
+    }
+
+    uint64 ReceivedBytesPerSecond(uint64 nowNs) const noexcept {
+        return receivedWindow_.BytesPerSecond(nowNs);
+    }
+
+    // 지난 Send에서 대역이 모자라 보낼 것을 남겼는지다.
+    bool IsSendLimited() const noexcept {
+        return sendLimited_;
     }
 
     bool IsUnstable() const noexcept {
@@ -223,6 +288,10 @@ private:
     void ProcessPacket(const NetReceivedPacket& packet, NetTick tick) noexcept;
     bool ReadBody(Span<const uint8> body, uint64 receiveNs, bool& eliciting) noexcept;
     bool HandleControlFrame(const NetFrameView& frame, uint64 receiveNs) noexcept;
+    bool HandleMessage(Span<const uint8> content) noexcept;
+    // 다른 주소에서 온 유효한 패킷이다. 확인을 시작하거나 이어 간다.
+    void ObserveAddress(const NetReceivedPacket& packet) noexcept;
+    void MoveTo(const NetAddress& address) noexcept;
     bool HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexcept;
     bool HandleClose(const NetFrameView& frame) noexcept;
 
@@ -232,6 +301,19 @@ private:
     // 것이 있는지다.
     usize BuildPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane, Span<uint8> datagram,
                       bool& more) noexcept;
+    // 경로를 확인하는 패킷(Ping이나 그 답) 하나를 만들고 받을 주소를 target에 쓴다. 없으면 0이다.
+    usize BuildPathPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane, Span<uint8> datagram,
+                          NetAddress& target) noexcept;
+    // 채운 본문을 봉인하고 적는다. shouldRecord가 거짓이면 장부에 적지 않는다. 실패하면 연결을
+    // 끝내고 0이다.
+    usize SealPacket(const NetPacketWriter& packet, uint64 nowNs, NetTick tick, NetStatBlock& lane,
+                     Span<uint8> datagram, bool hasAck, bool eliciting, bool shouldRecord) noexcept;
+    // 신뢰 메시지와 위 계층의 frame을 쓴다. 더 보낼 것이 남았으면 참이다.
+    bool WriteContent(NetPacketWriter& packet) noexcept;
+    // 이번 송신이 끝났다. 예산 때문에 남긴 것을 센다.
+    void FinishSend() noexcept;
+    void UpdateRate(uint64 nowNs) noexcept;
+    void ResetRate(uint64 nowNs) noexcept;
     // 그것만으로는 패킷을 보낼 까닭이 되지 않는 frame을 몇 개 썼는지 돌려준다.
     uint32 WriteControlFrames(NetPacketWriter& packet, uint64 nowNs) noexcept;
     void WriteClose(NetPacketWriter& packet) noexcept;
@@ -264,6 +346,12 @@ private:
     NetSendLedger ledger_;
     NetRttEstimator rtt_;
     NetLossWindow loss_;
+    NetByteWindow sentWindow_;
+    NetByteWindow receivedWindow_;
+    NetReliableChannel reliable_;
+    NetRateController rate_;
+    NetSendBudget budget_;
+    NetPathValidator candidate_;
     NetStatBlock stats_;
     NetConnectionEventLog events_;
     NetCaptureRing capture_;
@@ -272,9 +360,13 @@ private:
     uint64 nowNs_ = 0; // 지금 처리의 시각과 tick. 이벤트에 적는다
     NetTick tick_;
     uint64 startNs_ = 0;
+    uint64 pathStartNs_ = 0; // 지금 주소로 옮긴 시각. 그 전에 보낸 것은 옛 길의 것이다
+    uint64 closeDeadlineNs_ = 0;
     uint64 lastReceiveNs_ = 0;
     uint64 lastSendNs_ = 0;
     uint64 pongNonce_ = 0;
+    NetAddress pongAddress_;    // Ping이 온 주소
+    NetAddress receiveAddress_; // 지금 처리하는 패킷이 온 주소
     uint64 violationStartNs_ = 0;
     uint64 receiveWindowNs_ = 0;
     uint64 unstableSinceNs_ = 0;
@@ -286,9 +378,13 @@ private:
     uint32 lossRun_ = 0;
     uint32 closeSends_ = 0;
     uint32 cryptoSamples_ = 0;
+    uint32 maximumRate_ = 0;
     bool windowLimited_ = false;
     bool peerConfirmed_ = false; // 상대가 내 receiverIndex를 안다(클라이언트가 Open을 멈춘다)
     bool hasPong_ = false;
+    bool sendLimited_ = false;
+    bool closeAfterMessages_ = false;
+    bool hasUnsent_ = false; // 위 계층이 더 보낼 것이 있다고 했다
     bool recordsFull_ = false;
     bool unstable_ = false;
     bool closedByPeer_ = false;
