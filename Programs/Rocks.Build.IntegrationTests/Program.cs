@@ -1651,12 +1651,12 @@ try
     var releaseSdk = Path.Combine(fixture, "installed-release");
     // 두 구성 SDK(Docs/Design/ProjectFiles.ko.md 10.3절, V10): Debug와 Release를 한 SDK로 조립한다(Debug 엔진은 앞에서 빌드해 0 action이다).
     // 문서의 명령 그대로 pwsh에서 Rocks.proj /t:InstalledSdk와 -p:SdkConfigurations=Debug+Release로 부른다(MSBuild -p:는 쉼표·세미콜론을
-    // 속성 구분자로 읽는다).
+    // 속성 구분자로 읽는다). 기본 변형(Windows는 Game+Editor+Server)을 두 구성으로 모두 빌드하므로 다른 단계보다 제한이 길다.
     static string Quoted(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
     var releaseExport = await ProcessRunner.RunAsync(new("pwsh", ["-NoLogo", "-NoProfile", "-Command",
         $"& dotnet msbuild {Quoted(Path.Combine(root, "Rocks.proj"))} -t:InstalledSdk -p:SdkConfigurations=Debug+Release -p:SdkTarget=Engine " +
         $"{Quoted("-p:SdkDestination=" + releaseSdk)} {Quoted("-p:Compiler=" + toolchain.CompilerPath)} -nologo; exit $LASTEXITCODE"], root, cliEnvironment,
-        Timeout: TimeSpan.FromMinutes(30)));
+        Timeout: TimeSpan.FromMinutes(90)));
     File.AppendAllText(Path.Combine(reports, "sdk-integration.log"), "msbuild InstalledSdk Debug+Release\n" + releaseExport.StdOut + releaseExport.StdErr + "\n");
     Require(releaseExport.ExitCode == 0, "Release SDK export through Rocks.proj failed: " + releaseExport.StdOut + releaseExport.StdErr);
     static bool ContainsBitcode(string path)
