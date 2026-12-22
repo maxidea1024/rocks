@@ -21,8 +21,40 @@ def Mesh "Panel" {
     mesh_import::InterchangeMesh mesh(allocator);
     REQUIRE(mesh_import::ReadUsd({&file, 1}, mesh));
     REQUIRE(ValidateMeshSource(mesh.source));
-    CHECK(mesh.source.Positions()[1] == Vec3(0, 100, 0));
+    CHECK(mesh.source.Positions()[1] == Vec3(100, 0, 0));
+    CHECK(mesh.source.Positions()[3] == Vec3(0, 0, 100));
     CHECK(mesh.source.Count(MeshElement::Triangle) == 2);
+}
+
+// Z 위 원본은 UE USDTypesConversion과 같이 Y만 뒤집는다. 법선도 같은 기저를 쓴다.
+TEST(UsdGeometry_ZUpMirrorsOnlyY) {
+    constexpr char input[] = R"fixture(#usda 1.0
+(metersPerUnit = 0.01 upAxis = "Z")
+def Mesh "Panel" {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0,1,2]
+    point3f[] points = [(1,2,3),(2,2,3),(1,2,4)]
+    normal3f[] normals = [(0,-1,0),(0,-1,0),(0,-1,0)] (interpolation = "vertex")
+    uniform token subdivisionScheme = "none"
+})fixture";
+    const AssetImportSource file{
+        "source", {}, {reinterpret_cast<const uint8*>(input), sizeof(input) - 1}};
+    SystemAllocator allocator;
+    mesh_import::InterchangeMesh mesh(allocator);
+    REQUIRE(mesh_import::ReadUsd({&file, 1}, mesh));
+    CHECK(mesh.source.Positions()[0] == Vec3(1, -2, 3));
+    const uint32 normal = mesh.source.FindAttribute(MeshElement::Corner, MeshAttributeName::Normal);
+    REQUIRE(normal != MeshNoAttribute);
+    CHECK(mesh.source.GetVec3(normal, 0, 0) == Vec3(0, 1, 0));
+
+    // 왼손 좌표의 반시계 앞면이 법선과 같은 쪽을 본다.
+    const auto corners = mesh.source.TriangleCorners()[0].corners;
+    const auto vertices = mesh.source.CornerVertices();
+    const auto positions = mesh.source.Positions();
+    const Vec3 a = positions[vertices[corners[0]]];
+    const Vec3 b = positions[vertices[corners[1]]];
+    const Vec3 c = positions[vertices[corners[2]]];
+    CHECK(Dot(Cross(c - a, b - a), mesh.source.GetVec3(normal, 0, corners[0])) > 0);
 }
 
 // 원본 배열 순서와 다른 관절 번호, 두 본 사이 가중치와 부모 기준 바인드 위치를 함께 확인한다.

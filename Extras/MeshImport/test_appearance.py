@@ -94,6 +94,7 @@ def gltf():
     document["textures"] = [{"source": 0, "sampler": 0}]
     document["materials"] = [
         {"name": "Paint", "doubleSided": True, "alphaMode": "MASK", "alphaCutoff": .25,
+         "normalTexture": view,
          "pbrMetallicRoughness": {"baseColorTexture": view, "metallicRoughnessTexture": view}},
         {"name": "Metal", "pbrMetallicRoughness": {"metallicFactor": .8, "roughnessFactor": .3}}]
     return document
@@ -142,7 +143,10 @@ def verify(commandlet, project, cook):
         assert samples == ({"RGB", "A"} if fmt == "usd" else {"RGB", "A", "G", "B"}), samples
         refs = surface["referencedTextures"]
         textures = [info(ref) for ref in refs]
-        assert sorted(tex["srgb"] for tex in textures) == ([True] if fmt == "usd" else [False, True])
+        assert sorted(tex["srgb"] for tex in textures) == ([True] if fmt == "usd" else [False, False, True])
+        # glTF 노멀 맵은 초록 채널이 위쪽을 가리키므로 노멀 맵 하나만 뒤집어 쿠킹한다.
+        flipped = [tex for tex in textures if tex["flipGreenChannel"]]
+        assert [tex["compressionSettings"] for tex in flipped] == ([] if fmt == "usd" else ["Normalmap"]), textures
         for tex in textures:
             assert tex["addressX"] == "Mirror"
             pixels = tex["source"]

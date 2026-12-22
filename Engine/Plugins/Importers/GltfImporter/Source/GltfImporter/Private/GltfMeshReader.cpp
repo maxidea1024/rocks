@@ -123,8 +123,119 @@ Result<void> CheckLayout(const cgltf_data& documentData) noexcept {
     return Result<void>::Success();
 }
 
+// glTF(오른손, Y 위) 축을 엔진 축으로 옮긴다. InterchangeBasis(false, 1)과 같다.
+Vec3 ToEngineAxes(const Vec3d& value) noexcept {
+    return Vec3(Vec3d(value.x, value.z, value.y));
+}
+
+// 정점에 굽는 노드 변환이다. 항등이면 원본 값을 바꾸지 않는다.
+struct BakedTransform {
+    Mat4d position = Mat4d::Identity();
+    Mat4d direction = Mat4d::Identity();
+    bool identity = true;
+    bool mirrored = false;
+
+    Result<void> Set(const cgltf_node& node) noexcept {
+        float values[16];
+        cgltf_node_transform_world(&node, values);
+        for (usize i = 0; i < 16; ++i) {
+            position.m[i] = values[i];
+        }
+
+        identity = position == Mat4d::Identity();
+        if (identity) {
+            return Result<void>::Success();
+        }
+
+        const double determinant = position.Determinant();
+        if (determinant == 0) {
+            // 배율 0은 올바른 glTF다. UE FMatrix::Inverse처럼 방향은 항등으로 둔다.
+            return Result<void>::Success();
+        }
+
+        auto inverse = TryInverseBindTransform(position);
+        if (!inverse) {
+            return Invalid();
+        }
+
+        direction = inverse.Value().Transposed();
+        mirrored = determinant < 0;
+        return Result<void>::Success();
+    }
+
+    Vec3d Point(const float (&value)[4]) const noexcept {
+        const Vec3d point(value[0], value[1], value[2]);
+        return identity ? point : position.TransformPoint(point);
+    }
+
+    Vec3d Direction(const float (&value)[4]) const noexcept {
+        const Vec3d vector(value[0], value[1], value[2]);
+        if (identity) {
+            return vector;
+        }
+
+        auto unit = direction.TransformVector(vector).TryNormalize();
+        return unit ? unit.Value() : vector;
+    }
+};
+
+// 주 출력은 메시 하나다. 변환이 다른 노드가 더 있으면 첫 노드만 굽고 버린 사실을 남긴다. 장면이
+// 참조하지 않는 노드는 UE처럼 인스턴스로 보지 않는다.
+Result<void> FindMeshTransform(const cgltf_data& document, InterchangeMesh& mesh,
+                               BakedTransform& baked) noexcept {
+    Array<bool> sceneNodes(mesh.source.GetAllocator());
+    if (auto resized = sceneNodes.TryResize(document.nodes_count); !resized) {
+        return resized;
+    }
+
+    for (const auto& scene : Span<const cgltf_scene>(document.scenes, document.scenes_count)) {
+        for (usize i = 0; i < scene.nodes_count; ++i) {
+            sceneNodes[static_cast<usize>(scene.nodes[i] - document.nodes)] = true;
+        }
+    }
+
+    auto isInScene = [&](const cgltf_node& node) {
+        for (auto* current = &node; current; current = current->parent) {
+            if (sceneNodes[static_cast<usize>(current - document.nodes)]) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    bool found = false;
+    for (const auto& node : Span<const cgltf_node>(document.nodes, document.nodes_count)) {
+        if (node.mesh != document.meshes || !isInScene(node)) {
+            continue;
+        }
+
+        BakedTransform candidate;
+        if (auto read = candidate.Set(node); !read) {
+            return read;
+        }
+
+        if (!found) {
+            baked = candidate;
+            found = true;
+        } else if (!(candidate.position == baked.position)) {
+            mesh.discardedAttributes = true;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 메시 빌드는 색 스트림을 sRGB로 인코딩한다. 파일의 선형 값이 셰이더에 그대로 도착하도록 미리
+// 되돌린다. 스트림이 8비트이므로 같은 정밀도에서 되돌리면 byte가 정확히 보존된다.
+Vec4 ToStoredColor(const Vec4& linear) noexcept {
+    const auto stored =
+        LinearColor::FromSRGB(LinearColor(linear.x, linear.y, linear.z, 1).QuantizeRound());
+    return {stored.r, stored.g, stored.b, linear.w};
+}
+
 Result<void> AppendPrimitive(const cgltf_primitive& primitive, InterchangeMesh& mesh, uint32 group,
-                             uint32 uvChannels) noexcept {
+                             uint32 uvChannels, const BakedTransform& baked) noexcept {
     if (primitive.type != cgltf_primitive_type_triangles || primitive.targets_count ||
         primitive.has_draco_mesh_compression) {
         return Unsupported();
@@ -158,12 +269,16 @@ Result<void> AppendPrimitive(const cgltf_primitive& primitive, InterchangeMesh& 
         return Invalid();
     }
 
-    // 일부 primitive에만 법선이 있으면 빈 코너 법선을 그대로 저장하지 않고 LOD 전체를 계산한다.
-    mesh.missingNormals |= normal == nullptr;
+    // 법선이 없으면 이 primitive만 평면 법선을 만들고 탄젠트는 무시한다(glTF 2.0 규격, UE와 같음).
+    const bool flat = normal == nullptr;
+    if (flat) {
+        tangent = nullptr;
+    }
+
     mesh.missingTangents |= tangent == nullptr;
 
     // 파일 속성 중 실제로 저장하는 것만 소비한 것으로 센다.
-    usize copiedAttributes = 1 + presentUvs + static_cast<usize>(normal != nullptr) +
+    usize copiedAttributes = 1 + presentUvs + static_cast<usize>(!flat) +
                              static_cast<usize>(tangent != nullptr) +
                              static_cast<usize>(color != nullptr);
     if (mesh.skinned) {
@@ -184,8 +299,7 @@ Result<void> AppendPrimitive(const cgltf_primitive& primitive, InterchangeMesh& 
                                      : Result<uint32>::Success(id);
     };
     const uint32 tex = source.FindAttribute(MeshElement::Corner, MeshAttributeName::TexCoord);
-    auto normals = normal ? channel(MeshAttributeName::Normal, MeshValueType::Vec3)
-                          : Result<uint32>::Success(MeshNoAttribute);
+    const auto normals = channel(MeshAttributeName::Normal, MeshValueType::Vec3);
     if (!normals) {
         return Result<void>::Failure(normals.Error());
     }
@@ -199,62 +313,82 @@ Result<void> AppendPrimitive(const cgltf_primitive& primitive, InterchangeMesh& 
     }
 
     const auto colorId = source.FindAttribute(MeshElement::Corner, MeshAttributeName::Color);
-    const uint32 base = source.Count(MeshElement::Vertex);
-    constexpr float centimetersPerMeter = 100;
+    const uint32 firstVertex = source.Count(MeshElement::Vertex);
+    constexpr double centimetersPerMeter = 100;
     for (usize i = 0; i < positions->count; ++i) {
         float p[4]{};
         if (!cgltf_accessor_read_float(positions, i, p, 3)) {
             return Invalid();
         }
 
-        auto vertex = source.AddVertex(Vec3(-p[2], p[0], p[1]) * centimetersPerMeter);
+        auto vertex = source.AddVertex(ToEngineAxes(baked.Point(p) * centimetersPerMeter));
         if (!vertex) {
             return Result<void>::Failure(vertex.Error());
         }
+    }
 
-        auto corner = source.AddCorner(vertex.Value());
+    // 원본 정점 i의 속성을 가진 코너를 만든다.
+    auto addCorner = [&](usize i) -> Result<uint32> {
+        using Out = Result<uint32>;
+        auto corner = source.AddCorner(firstVertex + static_cast<uint32>(i));
         if (!corner) {
-            return Result<void>::Failure(corner.Error());
+            return corner;
         }
 
+        float p[4]{};
         for (uint32 channelIndex = 0; channelIndex < uvChannels; ++channelIndex) {
             if (!uv[channelIndex]) {
                 continue;
             }
 
             if (!cgltf_accessor_read_float(uv[channelIndex], i, p, 2)) {
-                return Invalid();
+                return Out::Failure(ErrorCode::CorruptData);
             }
 
             source.SetVec2(tex, channelIndex, corner.Value(), {p[0], p[1]});
         }
 
-        if (normal) {
+        if (!flat) {
             if (!cgltf_accessor_read_float(normal, i, p, 3)) {
-                return Invalid();
+                return Out::Failure(ErrorCode::CorruptData);
             }
 
-            source.SetVec3(normals.Value(), 0, corner.Value(), {-p[2], p[0], p[1]});
+            source.SetVec3(normals.Value(), 0, corner.Value(), ToEngineAxes(baked.Direction(p)));
         }
 
         if (tangent) {
             if (!cgltf_accessor_read_float(tangent, i, p, 4) || (p[3] != 1 && p[3] != -1)) {
-                return Invalid();
+                return Out::Failure(ErrorCode::CorruptData);
             }
-            source.SetVec3(tangentId.Value(), 0, corner.Value(), {-p[2], p[0], p[1]});
-            source.SetFloat(signId.Value(), 0, corner.Value(), -p[3]);
+
+            source.SetVec3(tangentId.Value(), 0, corner.Value(), ToEngineAxes(baked.Direction(p)));
+            source.SetFloat(signId.Value(), 0, corner.Value(), baked.mirrored ? -p[3] : p[3]);
         }
 
         if (colorId != MeshNoAttribute) {
             Vec4 value{1, 1, 1, 1};
             if (color) {
                 if (!cgltf_accessor_read_float(color, i, p, 4)) {
-                    return Invalid();
+                    return Out::Failure(ErrorCode::CorruptData);
                 }
 
-                value = {p[0], p[1], p[2], color->type == cgltf_type_vec4 ? p[3] : 1.0f};
+                value =
+                    ToStoredColor({p[0], p[1], p[2], color->type == cgltf_type_vec4 ? p[3] : 1.0f});
             }
+
             source.SetVec4(colorId, 0, corner.Value(), value);
+        }
+
+        return corner;
+    };
+
+    // 법선이 있으면 원본 정점마다 코너 하나를 공유하고, 평면 법선이면 삼각형마다 따로 만든다.
+    const uint32 firstCorner = source.Count(MeshElement::Corner);
+    if (!flat) {
+        for (usize i = 0; i < positions->count; ++i) {
+            if (auto corner = addCorner(i); !corner) {
+                return Result<void>::Failure(corner.Error());
+            }
         }
     }
 
@@ -265,15 +399,47 @@ Result<void> AppendPrimitive(const cgltf_primitive& primitive, InterchangeMesh& 
     }
 
     for (usize start = 0; start < count; start += sides) {
-        uint32 corners[sides]{};
+        usize indices[sides]{};
         for (usize i = 0; i < sides; ++i) {
-            auto index = primitive.indices ? cgltf_accessor_read_index(primitive.indices, start + i)
-                                           : start + i;
+            const usize index = primitive.indices
+                                    ? cgltf_accessor_read_index(primitive.indices, start + i)
+                                    : start + i;
             if (index >= positions->count) {
                 return Invalid();
             }
 
-            corners[i] = base + static_cast<uint32>(index);
+            // 거울 변환은 면을 뒤집으므로 순서를 거꾸로 넣어 앞면을 유지한다.
+            indices[baked.mirrored ? sides - 1 - i : i] = index;
+        }
+
+        uint32 corners[sides]{};
+        for (usize i = 0; i < sides; ++i) {
+            if (!flat) {
+                corners[i] = firstCorner + static_cast<uint32>(indices[i]);
+                continue;
+            }
+
+            auto corner = addCorner(indices[i]);
+            if (!corner) {
+                return Result<void>::Failure(corner.Error());
+            }
+
+            corners[i] = corner.Value();
+        }
+
+        if (flat) {
+            const auto points = source.Positions();
+            const Vec3d origin(points[firstVertex + static_cast<uint32>(indices[0])]);
+            const Vec3d toSecond =
+                Vec3d(points[firstVertex + static_cast<uint32>(indices[1])]) - origin;
+            const Vec3d toThird =
+                Vec3d(points[firstVertex + static_cast<uint32>(indices[2])]) - origin;
+            // 왼손 좌표에서 앞면이 반시계이므로 외적 순서가 반대다. 넓이가 없으면 0으로 둔다.
+            const auto unit = Cross(toThird, toSecond).TryNormalize();
+            const Vec3 facing = unit ? Vec3(unit.Value()) : Vec3{};
+            for (const uint32 corner : corners) {
+                source.SetVec3(normals.Value(), 0, corner, facing);
+            }
         }
 
         if (auto tri = mesh.Triangle(corners[0], corners[1], corners[2], group); !tri) {
@@ -429,11 +595,22 @@ Result<void> ReadGltf(Span<const AssetImportSource> sources, InterchangeMesh& me
         }
     }
 
+    // 스킨 메시는 루트 관절의 부모 변환을, 정적 메시는 메시를 참조하는 노드의 변환을 굽는다.
+    BakedTransform baked;
     Array<uint32> remap(allocator);
     if (mesh.skinned) {
-        if (auto rig = ReadRig(documentData, *mainNode->skin, mesh, remap); !rig) {
-            return rig;
+        auto rig = ReadRig(documentData, *mainNode->skin, mesh, remap);
+        if (!rig) {
+            return Result<void>::Failure(rig.Error());
         }
+
+        if (const cgltf_node* parent = rig.Value()) {
+            if (auto set = baked.Set(*parent); !set) {
+                return set;
+            }
+        }
+    } else if (auto found = FindMeshTransform(documentData, mesh, baked); !found) {
+        return found;
     }
 
     if (mesh.skinned && documentData.animations_count != 0) {
@@ -447,7 +624,7 @@ Result<void> ReadGltf(Span<const AssetImportSource> sources, InterchangeMesh& me
 
     for (usize i = 0; i < primitives.Size(); ++i) {
         const uint32 base = mesh.source.Count(MeshElement::Vertex);
-        if (auto read = AppendPrimitive(primitives[i], mesh, groups[i], uvChannels); !read) {
+        if (auto read = AppendPrimitive(primitives[i], mesh, groups[i], uvChannels, baked); !read) {
             return read;
         }
 

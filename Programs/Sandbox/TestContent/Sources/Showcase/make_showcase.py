@@ -153,6 +153,10 @@ def write_glb(path, name, positions, normals, uvs, indices):
     glTF 머티리얼은 두지 않는다(임포터가 머티리얼 에셋을 따로 만들지 않게 — 맵이 머티리얼을 준다)."""
     count = len(positions)
     assert len(normals) == count and len(uvs) == count
+    # 아래 생성 함수는 앞면을 +Z로 만든다. 임포터(UE와 같은 축 (x, z, y))는 파일의 +X를 엔진 앞(+X)으로
+    # 옮기므로 수직축으로 돌려, 만든 앞면이 엔진 -X(보는 사람 쪽)를 향하게 한다.
+    positions = [(-z, y, x) for x, y, z in positions]
+    normals = [(-z, y, x) for x, y, z in normals]
     pos_bytes = b"".join(struct.pack("<3f", *p) for p in positions)
     nrm_bytes = b"".join(struct.pack("<3f", *n) for n in normals)
     uv_bytes = b"".join(struct.pack("<2f", *t) for t in uvs)

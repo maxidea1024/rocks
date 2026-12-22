@@ -8,7 +8,7 @@ namespace rocks {
 GltfMeshImporter::GltfMeshImporter(bool skinned) noexcept {
     static constexpr StringView extensions[] = {"gltf", "glb"};
     info_.name = "gltf_static_mesh";
-    info_.version = 2;
+    info_.version = 3;
     info_.id = {0x78e30ed863cf40bfULL, 0xbb78a45419df36cfULL};
     info_.extensions = extensions;
     info_.outputType = TypeIdOf<StaticMesh>();
