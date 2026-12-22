@@ -26,15 +26,18 @@ constexpr Placeholder Placeholders[] = {
     {"$V", LanguageTypeParameterKind::Vector},
 };
 
-// 문맥 이름 → schema 타입 이름(3.10절). Time은 언어 타입이다.
+// 문맥 이름 → schema 타입 이름(3.10절). Time은 언어 타입이다. optional이면 `T?`다(소유 플레이어가
+// 없는 객체가 스스로 부른 서버 RPC의 `Caller`는 null이다 — 14.4절).
 struct ContextType {
     StringView context;
     StringView schemaType;
+    bool optional;
 };
 
 constexpr ContextType ContextTypes[] = {
-    {"World", "World"},       {"Session", "PlaySession"}, {"Input", "InputSystem"},
-    {"Caller", "Connection"}, {"RpcTime", "NetRpcTime"},
+    {"World", "World", false},        {"Session", "PlaySession", false},
+    {"Input", "InputSystem", false},  {"Caller", "SessionPlayer", true},
+    {"RpcTime", "NetRpcTime", false},
 };
 
 [[noreturn]] void MalformedTable() noexcept {
@@ -378,11 +381,19 @@ void NameBinder::DeclarePreludeMembers() noexcept {
             continue;
         }
 
+        if (ContextNames[at] == FromNetworkContextName) {
+            const uint32 boolean = FindName(SpaceKey(NameSpaceKind::Language, 0), "bool");
+            c.symbols_[context].type =
+                boolean == NoSymbol ? NoType : InternType(boolean, Span<const uint32>(), false);
+            continue;
+        }
+
         for (const ContextType& entry : ContextTypes) {
             if (entry.context == ContextNames[at]) {
                 const uint32 type = FindName(engine, entry.schemaType);
                 c.symbols_[context].type =
-                    type == NoSymbol ? NoType : InternType(type, Span<const uint32>(), false);
+                    type == NoSymbol ? NoType
+                                     : InternType(type, Span<const uint32>(), entry.optional);
             }
         }
     }

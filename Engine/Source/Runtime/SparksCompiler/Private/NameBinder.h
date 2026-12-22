@@ -90,8 +90,9 @@ struct ContextBits {
     static constexpr uint32 Time = 1u << 3;
     static constexpr uint32 Caller = 1u << 4;
     static constexpr uint32 RpcTime = 1u << 5;
+    static constexpr uint32 FromNetwork = 1u << 6;
     // 서버 RPC 본문에만 있는 문맥 이름이다(14.4절).
-    static constexpr uint32 ServerRpc = Caller | RpcTime;
+    static constexpr uint32 ServerRpc = Caller | RpcTime | FromNetwork;
 };
 
 // 본문 하나를 해석하는 자리다.

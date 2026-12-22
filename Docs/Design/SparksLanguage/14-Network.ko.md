@@ -20,7 +20,7 @@ class Weapon : ScriptableComponent {
     @rpc(Server, Reliable, RateLimit: 5, Burst: 10, Validate: CanReload)
     fn RequestReload(slot: int) {                             // full 프로필
         if (Reserve == 0) { return; }                         // 서버에서 다시 검증
-        Reload(Caller, slot);                                 // Caller: 호출한 connection
+        Reload(Caller, slot);                                 // Caller: 호출한 플레이어(없으면 null)
     }
 
     fn CanReload(slot: int): bool { return slot >= 0 && slot < 4; }
@@ -58,7 +58,7 @@ class Weapon : ScriptableComponent {
 - `Predicted`는 `SkipOwner`·`InitialOnly`·`Group:`과 함께 쓸 수 없다. 조종하는 연결이 매 송신마다 값을 받아야 하기 때문이다(GN 9.4절). 표준 복제 타입(§14.5)에도 첫 단계에는 쓸 수 없다.
 - 그룹 이름은 보간 없는 문자열 리터럴이다. 클래스 사슬 하나에 서로 다른 그룹은 8개까지다(GN 6.10절).
 - 전송 범위를 벗어난 값을 권한 측이 쓰면 필드의 값은 그대로이고 전송 값만 범위로 잘린다. 개발 빌드가 필드 이름과 함께 경고한다(GN 6.3절). `@edit(Min:, Max:)`의 편집 범위와는 따로다.
-- `MaxCount:`(생략하면 문자열 1,024 byte, 컨테이너 원소 1,024개 — GN 6.15절)를 넘긴 값을 권한 측이 쓰면 필드의 값은 그대로이고 **그 필드를 보내지 않는다**. 받는 쪽은 마지막으로 받은 값을 유지하고, 권한 측은 위치별로 보고한다. 앞부분만 잘라 보내면 받는 쪽이 온전한 값으로 오해한다. 표준 복제 타입은 넘치는 추가 자체가 실패한다.
+- `MaxCount:`(생략하면 문자열 1,024 byte, 보통 컨테이너 원소 64개, 표준 복제 타입 원소 1,024개 — GN 6.12·6.15절)를 넘긴 값을 권한 측이 쓰면 필드의 값은 그대로이고 **그 필드를 보내지 않는다**. 받는 쪽은 마지막으로 받은 값을 유지하고, 권한 측은 위치별로 보고한다. 앞부분만 잘라 보내면 받는 쪽이 온전한 값으로 오해한다. 표준 복제 타입은 넘치는 추가 자체가 실패한다.
 - 양자화한 값이 그대로면 보내지 않는다. 받는 쪽 값은 양자화된 값이므로 권한 측 값과 그 단위만큼 다를 수 있다.
 - 첫 단계에 없는 것: `NetQuantize`·`NetTolerance`·`NetApplyAtViewTime`·`NetSplit`(C++ 지정자). 필요가 확인되면 같은 자리에 인자로 더한다.
 
@@ -72,13 +72,13 @@ class Weapon : ScriptableComponent {
 
 - 2와 3은 **네트워크 수신** 스크립트 단계다(§5.4 표의 0번). 그래서 RPC 본문은 자기보다 먼저 적용된 값과 그 `Changed`의 결과를 본다. 예측 필드만은 보정 전 값이다.
 - 생성과 함께 온 RPC의 본문은 `on Start`보다 먼저 실행될 수 있다. RPC 본문이 기대는 준비는 `on Awake`·`on Enable`에 둔다.
-- **활성화 전 적용**(초기 복제·late join)은 `Changed`를 발행하지 않는다(§5.3). 초기 상태는 `on Enable`에서 반영한다. C++의 `OnReplicated`가 초기 상태에 대해 불리는 것(GN 6.6절)과 다르며, Sparks 실행부가 초기 적용의 통지를 `Changed`로 바꾸지 않는다.
+- **활성화 전 적용**(초기 복제·late join)은 `Changed`를 발행하지 않는다(§5.3). 초기 상태는 `on Enable`에서 반영한다. 생성과 함께 온 첫 적용은 엔진이 변경 통지를 내지 않고 C++ `OnReplicated`만 부른다. 레벨에 배치된 객체가 BeginPlay 전에 받은 값은 변경 통지가 오지만, 통지 문맥의 `beforeBeginPlay`가 참이면 실행부가 `Changed`로 바꾸지 않는다(GN 7.11절).
 - 미해결 객체 참조(대상이 아직 없음)는 null이다. 대상이 생겨 값이 채워지면 필드가 바뀐 것이므로 `Changed`가 간다. 그래서 필드 자체가 `?` 없는 객체 타입이면(`@edit @net var X: Door`) S1002다. 객체 원소 컨테이너는 `Array<Actor>`로 쓴다. 미해결 원소는 파괴된 원소와 같이 번호 읽기가 null이고 순회가 건너뛴다(§4.3). `InputAction`은 저장 가능 값이라 이 규칙의 객체가 아니다. RPC 인자의 `?` 없는 객체가 받는 쪽에 없으면 그 호출을 버리고 위치별로 보고한다(§5.4의 재검증과 같다).
 
 ### 14.4 RPC(full)
 
 - 자기 객체의 RPC만 `Server.`·`AllClients.`·`OwnerClient.` 접두로 호출하며 static manifest(RpcId)로 등록한다(전체 계획 §23.2). C++의 `Send<이름>`과 뜻이 같다(GN 8.1절).
-- 네트워크 소유 connection이 아닌 호출자의 서버 RPC는 실행하지 않는다. 객체 인자는 호출자의 범위(interest set) 안에 있어야 하며, 아니면 그 호출을 버리고 센다(Q9). 길이·유한성·enum 값을 검사한다. 원격 client가 유발한 fault는 instance·session으로 확대하지 않는다.
+- 네트워크 소유 connection이 아닌 호출자의 서버 RPC는 실행하지 않는다. 객체 인자는 호출자의 범위(interest set) 안에 있어야 하며, 아니면 그 호출을 버리고 센다(위반으로 치지 않는다 — 보낸 뒤 대상이 사라진 엇갈림일 수 있다. GN 8.5절). 길이·유한성·enum 값을 검사한다. 원격 client가 유발한 fault는 instance·session으로 확대하지 않는다.
 - 클라이언트가 보낸 `Soft<T>`는 자동 로드하지 않는다(전체 계획 §17.1·§17.3).
 
 `@rpc` 인자(SD81):
@@ -96,7 +96,7 @@ class Weapon : ScriptableComponent {
 - **빈도:** 넘친 호출은 버리고 센다. 보내는 쪽에도 같은 제한이 있어 개발 빌드는 보내기 전에 경고한다(GN 8.5절).
 - **순서(SD82):** 신뢰 RPC는 **같은 루트 객체 안에서만** 부른 순서대로 실행된다. 루트 객체는 Actor와 그 component들이다. 서로 다른 Actor의 RPC 사이에는 순서가 없다. 순서가 필요한 호출은 한 Actor에 둔다. 비신뢰 RPC는 도착도 순서도 보장하지 않는다.
 - `AllClients`는 부른 순간 범위에 든 연결만 받는다. 늦게 들어온 연결도 알아야 하는 것은 `@net` 필드로 둔다.
-- 재정의(`override fn`)는 기반의 `@rpc` 인자를 모두 잇는다. 다시 쓰면 S0621이다. 재정의 본문에서도 `Caller`·`RpcTime`을 쓸 수 있다.
+- 재정의(`override fn`)는 기반의 `@rpc` 인자를 모두 잇는다. 다시 쓰면 S0621이다. 재정의 본문에서도 아래의 문맥 이름을 쓸 수 있다.
 - 매개변수마다 범위·정밀도·상한을 주는 표기(GN 8.1절)는 첫 단계에 두지 않는다. 받은 값의 범위는 `Validate:`로 검사한다.
 
 **부른 쪽이 곧 실행 쪽일 때(SD83).** 서버가 부른 `Server.F()`, 소유 클라이언트가 부른 `OwnerClient.F()`, 단독 실행의 모든 RPC는 네트워크를 타지 않고 그 자리의 기기에서 실행된다. 이때 본문은 `emit`처럼 발행 큐에 들어가, 지금 조각이 끝난 뒤 같은 스크립트 단계에서 실행된다(깊이 d+1, §5.4의 연쇄 상한이 적용된다). C++의 `Send<이름>`은 그 자리에서 바로 부른다. `Validate:` 함수는 개발 빌드에서만 불러 보고, 거짓이면 본문을 실행하되 위치별로 보고한다(단독 개발에서 잘못된 인자를 일찍 찾는다. 끊을 연결이 없다). `RateLimit:`은 적용하지 않는다. Sparks가 다른 이유는 둘이다.
@@ -110,12 +110,15 @@ class Weapon : ScriptableComponent {
 
 | 이름 | 타입 | 뜻 |
 |---|---|---|
-| `Caller` | schema `Connection` | 호출한 connection |
-| `RpcTime` | schema `NetRpcTime` | 보낸 쪽이 호출한 시각: `Tick`(보낸 쪽 tick), `Fraction`(tick 안 진행률, 0–1), `ViewTime`(그때 화면에 보던 시각 — GN 9.10절의 되감기 질의에 넘긴다) |
+| `Caller` | schema `SessionPlayer`의 `?` | 호출한 플레이어. 네트워크로 온 호출이면 보낸 연결의 플레이어, 권한 측이 스스로 부른 호출이면 이 객체의 소유 플레이어다. 소유 플레이어가 없으면 null이다(AI가 같은 요청 함수를 쓰는 경우) |
+| `RpcTime` | schema `NetRpcTime` | 보낸 쪽이 호출한 시각: `Tick`(보낸 쪽 tick), `Fraction`(tick 안 진행률, 0–1), `ViewTime`(그때 화면에 보던 시각 — GN 9.10절의 되감기 질의에 넘긴다). 권한 측이 스스로 부른 호출이면 지금 시각이다 |
+| `FromNetwork` | `bool` | 네트워크로 온 호출이면 참. 플레이어가 보낸 요청과 권한 측이 스스로 부른 호출을 가른다 |
 
 - `RpcTime`의 값은 클라이언트가 주장한 시각을 서버가 허용 범위로 자른 것이다(GN 8.4절). 판정에 쓰되 그대로 믿지 않는다.
 - 서버가 받은 tick(GN 8.4절 `serverTick`)은 넣지 않는다. 판정에 필요한 것은 보낸 쪽의 시각이고, 서버의 지금 tick은 엔진 시계에서 읽을 수 있다.
-- `RpcTime`은 예약 이름이 된다(§3.7). `Caller`와 같은 자리에서만 쓰고 밖이면 S0321이다.
+- 세 이름은 예약 이름이고(§3.7) 이 자리 밖에서 쓰면 S0321이다.
+- `SessionPlayer`는 C++ `Player`(로컬 플레이어와 네트워크 플레이어의 공통 기반 — GN 5.3절)의 Sparks 이름이다(`ScriptName`). 엔진 타입 이름은 게임 타입 이름으로 쓸 수 없는데(§3.1) `class Player`는 게임이 가장 흔히 쓰는 이름이라 비켜 둔다(SD88).
+- 대기열에 있는 동안 호출한 플레이어가 없어진 호출은 실행하지 않고 버린다(GN 8.4절). 그래서 `FromNetwork`가 참이면 본문이 시작할 때 `Caller`는 null이 아니다.
 - tick에 정확히 맞아야 하는 행동(발사, 능력 사용)은 RPC가 아니라 예측 입력에 싣는다(§14.6).
 
 **실행 시점.** 서버가 받은 RPC는 다음 고정 스텝의 시작에, pause 중에는 수신 단계 끝에 실행된다. 클라이언트는 §14.3의 순서다. 스크립트 단계로는 §5.4 표의 0번과 4번이다. pause 중에도 수신 단계의 `Changed`와 RPC 본문은 실행된다(pause를 푸는 요청이 실행돼야 한다).
@@ -152,7 +155,7 @@ class Inventory : ScriptableComponent {
 - `NetTimer`·`NetStopwatch`의 `Changed`는 연산(시작·멈춤·재개)에만 간다. 시간이 흐르는 것은 변경이 아니다.
 - 원소 타입은 복제 타입이어야 한다(S1002). 멤버의 정확한 시그니처는 binding schema가 정한다.
 - `@save`와 함께 쓸 수 없다(첫 단계). 저장할 값은 `@save` 필드에 옮겨 담는다.
-- **보통 컨테이너:** `@net var X: Array<T>`·`Map<K, V>`·`Set<T>`는 지금처럼 쓸 수 있다. 한 원소만 바뀌어도 필드 전체를 보낸다. 작은 목록에 맞고, 자주 바뀌거나 큰 목록은 표준 복제 타입을 쓴다.
+- **보통 컨테이너:** `@net var X: Array<T>`·`Map<K, V>`·`Set<T>`는 지금처럼 쓸 수 있다. 한 원소만 바뀌어도 필드 전체를 보낸다. 최대 크기(`MaxCount:` × 원소의 최대 bit)가 4,096 bit를 넘으면 schema를 만들 수 없다(GN 6.12절) — 컴파일러가 S1012로 알린다(EI7b). 작은 목록에 맞고, 자주 바뀌거나 큰 목록은 표준 복제 타입을 쓴다.
 
 ### 14.6 예측과 `@deterministic`(full)
 
@@ -188,7 +191,7 @@ class Dash : ScriptableComponent, NetSteppable {
 - **난수:** `NetStep` 안의 `Random`은 instance stream을 쓰지 않는다. (tick, 객체의 네트워크 ID, 소스 위치 ID, 그 tick에서 그 위치의 몇 번째 뽑기인지)로 정해지는 값이다(GN 9.14절 `NetRandom`). 재실행과 서버가 같은 값을 얻고, stream 상태를 되돌릴 필요가 없다. 번호를 위치마다 따로 세므로 서버만 실행하는 권한 구역의 뽑기가 뒤의 뽑기를 어긋나게 하지 않는다. 바깥의 `Random` stream은 이 뽑기로 진행하지 않는다.
 - `await`는 쓸 수 없다. `@deterministic fn`에 허용된 `NextFixedTick()` 대기도 `NetStep`에서는 금지다(interface 함수가 `async`가 아니다).
 - 예측이 아닌 `@deterministic fn`(replay 대상)의 규칙은 §3.13 그대로다.
-- **아직 정하지 않은 것:** 입력 struct(`DashInput`)를 Sparks에서 선언하는 표기, 입력을 만드는 함수(GN 9.2절 `ProduceInput`)의 자리, component를 예측 묶음에 넣는 방법(`AddToPredictionGroup`), `step.Input<T>()`에 Sparks struct를 넘기는 binding이다. EI7b 앞에서 정한다(Q11). 위 예시의 그 부분은 모양을 보이기 위한 것이다.
+- **아직 정하지 않은 것:** 입력 struct(`DashInput`)를 Sparks에서 선언하는 표기, 입력을 만드는 함수(GN 9.2절 `ProduceInput`)의 자리, component를 예측 묶음에 넣는 방법(`AddToPredictionGroup`), `step.Input<T>()`에 Sparks struct를 넘기는 binding이다. 엔진 쪽은 묶음의 구성원마다 `NetInput` struct 하나와 `ProduceInput`이다(GN 9.2절). Sparks의 표기는 EI7b 앞에서 정한다. 위 예시의 그 부분은 모양을 보이기 위한 것이다.
 
 ### 14.7 빌드별 본문 제거
 
@@ -201,17 +204,17 @@ class Dash : ScriptableComponent, NetSteppable {
 | 그 밖(에디터, Tryout, 개발 실행, 플레이어 호스팅이나 클라이언트 실행 파일의 단독 플레이를 지원하는 게임) | 없음 |
 
 - **때:** 타입 검사와 모든 진단이 끝난 뒤, bytecode를 만들기 전이다. 그래서 진단은 대상과 무관하게 같다. 뺀 구역에서만 쓰는 import·상수·함수에 미사용 오류를 내지 않는다.
-- **남는 것:** 호출하는 쪽, 필드, RPC 표, FunctionId·RpcId. schema 해시는 본문과 무관하므로 양쪽 빌드의 schema가 맞는다(GN 6.2절). 접속은 정적 토큰 표의 해시도 보므로, 그 표는 제거 전의 에셋 목록으로 만들어야 한다(Q8).
+- **남는 것:** 호출하는 쪽, 필드, RPC 표, FunctionId·RpcId. schema 해시는 본문과 무관하므로 양쪽 빌드의 schema가 맞는다(GN 6.2절). 접속은 정적 토큰 표의 해시도 보므로, 그 표는 제거 전의 에셋 목록으로 만든다(GN 6.9절).
 - 뺀 본문만 참조하던 함수·상수·에셋 리터럴은 도달 불가로 함께 지운다. 클라이언트 패키지에 서버만 쓰는 에셋이 하드 의존으로 딸려 가지 않는다.
-- **권한 구역의 범위:** `@net` 필드나 `@rpc` 함수가 있는 클래스 사슬에서만 뺀다. `HasAuthority`는 복제되지 않는 로컬 객체에서 클라이언트에서도 참이기 때문이다(GN 6.14절). 조건식은 권한 시험까지만 남긴다. `&&`에서 권한 시험 뒤의 항은 함께 뺀다(`HasAuthority && Roll < DropRate()`의 판정식이 실리지 않게). 남은 조건이 참이면 뺀 자리에 도달한다. 조기 반환 관용구(§3.15) 뒤의 나머지 블록도 같은 구역이다.
-- **뺀 자리에 도달하면** 실행하지 않고 지나가며 위치별 1회 보고한다(fault 아님 — 권한 없는 쓰기와 같은 처리, §8.4). 조용히 넘어가지 않는다. 다만 뺀 구역에 `return`·`break`·`continue`가 있거나 구역 밖 지역 이름에 대입하는 문장이 있으면, 지나갈 때의 값과 흐름을 정할 수 없으므로 보고한 뒤 **그 실행을 끝낸다**(처리되지 않은 `try` 실패와 같은 처리, §8.2).
+- **권한 구역의 범위:** `@net` 필드나 `@rpc` 함수가 있는 클래스 사슬에서만 뺀다. 복제되지 않는 클래스의 객체는 클라이언트에서도 `HasAuthority`가 참이기 때문이다. 복제 클래스의 instance는 클라이언트에서 언제나 거짓이므로(GN 6.14절 — 복제를 끊고 남긴 객체와 클라이언트가 직접 만든 것도) 빼도 동작이 같다. 조건식은 권한 시험까지만 남긴다. `&&`에서 권한 시험 뒤의 항은 함께 뺀다(`HasAuthority && Roll < DropRate()`의 판정식이 실리지 않게). 남은 조건이 참이면 뺀 자리에 도달한다. 조기 반환 관용구(§3.15) 뒤의 나머지 블록도 같은 구역이다.
+- **뺀 자리에 도달하면**(조건이 본 객체의 클래스가 복제 클래스가 아닐 때 남는 경우다: `@net` 필드가 있는 component를 복제되지 않는 Actor에 붙이고 `Owner.HasAuthority`를 물은 것) 실행하지 않고 지나가며 위치별 1회 보고한다(fault 아님 — 권한 없는 쓰기와 같은 처리, §8.4). 조용히 넘어가지 않는다. 다만 뺀 구역에 `return`·`break`·`continue`가 있거나 구역 밖 지역 이름에 대입하는 문장이 있으면, 지나갈 때의 값과 흐름을 정할 수 없으므로 보고한 뒤 **그 실행을 끝낸다**(처리되지 않은 `try` 실패와 같은 처리, §8.2).
 - AOT(§12.5)도 같은 typed IR에서 생성하므로 같은 규칙이다.
 
 ### 14.8 복제 schema
 
 - Sparks 컴파일러가 클래스마다 schema를 만들어 `.sparkc`에 싣는다: 필드 표(FieldId, 직렬화기와 인자, 조건, 그룹, 예측 여부)와 RPC 표(RpcId, 방향, 신뢰, `SkipOwner`, 인자 직렬화기, 빈도 제한). 형식과 해시(BLAKE3)는 C++ 메타 컴파일러와 같은 정규 표현이다(GN 6.2절). 실행부는 C++와 같은 descriptor 직렬화기 하나다.
 - `.sparkc`에는 그 클래스가 더한 것만 싣는다. 엔진 기반 클래스의 schema 뒤에 잇는 일과 최종 해시는 등록할 때 한다. 엔진을 다시 빌드해 기반이 바뀌어도 `.sparkc`를 다시 만들지 않는다.
-- 필드 순서와 RPC 번호는 선언 순서다. GN의 필드 표는 이름 토큰을 담으므로 이름을 바꾸면 해시도 바뀐다(Q10).
+- 필드 순서와 RPC 번호는 선언 순서다. 해시는 타입·필드·RPC의 안정 ID로 계산하므로 `@formerly`로 이름만 바꾸면 해시는 그대로다. 빈도 제한 값도 해시에 넣지 않는다(GN 6.2절).
 - schema 하나의 필드는 기반을 합쳐 256개까지다. Sparks 클래스 사슬만으로 넘으면 S1012이고, 엔진 기반과 합쳐 넘으면 클래스 등록이 이름과 수를 들어 거부한다. 그룹 8개도 같다.
 - 실행 중 schema 교체는 §12.4의 R4다.
 
@@ -219,26 +222,26 @@ class Dash : ScriptableComponent, NetSteppable {
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| EI7a (완료 — 2026-12-22) | 컴파일러의 진단: `@net`·`@rpc` 인자(S0623, 인자 `Predicted`의 S1113), S1009, 재정의의 `@rpc` 금지와 `Caller`, `RpcTime` 이름·타입 판정(시험 schema), `?` 없는 `@net` 객체 필드의 S1002, `on Disable`·`on Destroy`의 RPC 금지, 진입 본문에 엔진 interface 구현 추가, 언어 서버 완성·hover | 없음. `RpcTime`의 코드 생성은 EI7d다. 그때까지 읽는 자리에서 `ContractViolation`으로 멈춘다. 엔진 schema에 `NetRpcTime`이 생기기 전에는 S0321이라 실제 게임 코드에서는 아직 쓸 수 없다(지금 문맥 이름은 객체 참조만 낼 수 있고 `NetRpcTime`은 값 struct다) |
+| EI7a (완료 — 2026-12-22) | 컴파일러의 진단: `@net`·`@rpc` 인자(S0623, 인자 `Predicted`의 S1113), S1009, 재정의의 `@rpc` 금지와 `Caller`, `RpcTime`·`FromNetwork`의 이름·타입 판정(시험 schema), `?` 없는 `@net` 객체 필드의 S1002, `on Disable`·`on Destroy`의 RPC 금지, 진입 본문에 엔진 interface 구현 추가, 언어 서버 완성·hover | 없음. `RpcTime`·`FromNetwork`의 코드 생성은 EI7d다. 그때까지 읽는 자리에서 `ContractViolation`으로 멈춘다. 엔진 schema에 `SessionPlayer`·`NetRpcTime`이 생기기 전에는 `Caller`·`RpcTime`이 S0321이다(지금 문맥 이름은 객체 참조만 낼 수 있고 `NetRpcTime`은 값 struct다) |
 | EI7b | 컴파일러: 표준 복제 타입(S1011), `NetSteppable`·예측 필드(S1010), schema 절과 S1012 | GN NW5(schema·직렬화기)·NW11(`NetSteppable`)의 형식 확정 |
 | EI7c | 컴파일러·쿠킹: `StripCode` | BuildTargets의 `ROCKS_WITH_SERVER_CODE` |
 | EI7d | 실행부 `ScriptNet`: 복제·RPC·수신 단계·`RpcTime`·R4(GN NW15의 몫) | GN NW5–NW7 |
 | EI7e | 실행부: 예측(장부·난수·`Changed` 묶기) | EI7d, GN NW11 |
 
-### 14.10 Networking과 맞출 것
+### 14.10 Networking과 맞춘 것
 
-권장안으로 적었고, 답에 따라 고친다.
+GN 8.8절의 답(2026-12-22)으로 모두 정해졌다. 위 절들에 반영하였다.
 
-| 번호 | 내용 | 여기 적은 안 |
+| 번호 | 정한 것 | 자리 |
 |---|---|---|
-| Q1 | GN의 `NetRateLimit` 표기가 8.1절은 `"10/s"`, 8.5절은 `"초당/burst"`로 다르다. burst를 생략한 때의 값도 없다 | 초당과 burst를 따로 받고, 생략하면 2배(방향 기본값 60·120과 같은 비율) |
-| Q2 | 서버·단독 실행이 스스로 부른 서버 RPC의 `Caller`. 보낸 연결이 없다 | 단독 실행도 로컬 플레이어의 `Connection`을 갖는다. 플레이어가 없는 서버 호출이 문제로 남는다. 없앨 수 없으면 `Caller`를 `Connection?`로 바꾼다 |
-| Q3 | 클라이언트 전용 빌드에서 로컬 객체의 `HasAuthority()`가 참인 것과 권한 구역 제거 | 복제 클래스에서만 빼고, 도달하면 보고한다 |
-| Q4 | 초기 상태의 통지 시점이 6.6절(BeginPlay 앞)과 7.11절(BeginPlay 뒤)에서 어긋난다. 7.11절대로면 통지가 Enable 뒤에 온다 | Sparks는 초기 적용에 `Changed`를 내지 않는다. 통지에 "초기 적용" 표시가 반드시 있어야 한다 |
-| Q5 | 보통 `Array`·`Map`·`Set` 필드의 직렬화가 GN 6.12절에 없다 | 필드 전체를 보내는 직렬화기 |
-| Q6 | `NetRpcTime`의 타입 이름과 멤버 | §14.4 |
-| Q7 | Sparks `NetStep`의 재실행에서 `Changed`를 보정 뒤 한 번으로 묶을 자리 | GN 9.5절 4 다음에 통지 지점 하나 |
-| Q8 | 정적 토큰 표의 "쿠킹된 에셋"(GN 6.9절)을 쿠킹 대상마다 만들면, 본문 제거로 에셋이 다른 클라이언트와 서버가 `ContentMismatch`가 된다 | 표를 제거 전 합집합으로 만든다 |
-| Q9 | RPC 객체 인자가 호출자의 범위 안인지 보는 검사가 GN 8.5절에 없다(전체 계획 §23.2와 SL 12.8의 기존 규칙) | 받는 쪽 검사에 더한다 |
-| Q10 | schema 해시의 필드 항목이 이름 토큰이라 이름만 바꿔도 빌드가 서로 붙지 않는다 | 안정 ID(FieldId)로 해시하고 이름은 진단용으로만 둔다 |
-| Q11 | Sparks의 예측 입력: struct 선언, `ProduceInput`, 예측 묶음 | EI7b 앞에서 함께 정한다 |
+| Q1 | C++는 `NetRateLimit = 값`(초당)과 `NetBurst = 값` 둘이다. 여기의 `RateLimit:`·`Burst:`와 같은 규칙이고 schema 해시에 넣지 않는다 | §14.4, GN 8.5절 |
+| Q2 | `Caller`는 플레이어이고 없을 수 있다. 네트워크로 온 호출인지는 `FromNetwork`가 알린다 | §14.4, GN 8.4절 |
+| Q3 | 권한 구역은 복제 클래스에서만 뺀다. 클라이언트에 있는 복제 클래스 instance의 `HasAuthority`는 언제나 거짓이다 | §14.7, GN 6.14절 |
+| Q4 | 초기 적용은 BeginPlay 앞이고 변경 통지를 내지 않는다. 통지 문맥에 적용 종류와 `beforeBeginPlay`가 있다 | §14.3, GN 7.11절 |
+| Q5 | 보통 컨테이너는 필드 전체 직렬화기를 쓴다. 원소 상한의 기본은 64, 필드 크기 상한은 4,096 bit | §14.2·§14.5, GN 6.12절 |
+| Q6 | `NetRpcTime`의 멤버는 `Tick`·`Fraction`·`ViewTime` | §14.4 |
+| Q7 | 재실행 중의 통지는 미루고 `NetReconcile` 끝에 필드마다 한 번 | §14.6, GN 9.5절 |
+| Q8 | 정적 토큰 표는 쿠킹 대상과 무관한 입력(본문 제거 전)으로 만든다 | §14.7, GN 6.9절 |
+| Q9 | 객체 인자가 보낸 연결의 범위에서 풀리지 않으면 그 호출을 버린다(위반으로 치지 않는다) | §14.4, GN 8.5절 |
+| Q10 | schema 해시는 타입·필드·RPC 모두 안정 ID로 계산한다 | §14.8, GN 6.2절 |
+| Q11 | 예측 묶음의 구성원마다 `NetInput` struct 하나와 `ProduceInput`. 표기는 EI7b 앞에서 여기서 정한다 | §14.6, GN 9.2절 |

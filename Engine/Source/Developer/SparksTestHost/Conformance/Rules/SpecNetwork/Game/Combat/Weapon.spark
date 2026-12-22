@@ -11,7 +11,7 @@ class Weapon : ScriptableComponent {
     @rpc(Server, Reliable, RateLimit: 5, Burst: 10, Validate: CanReload)
     fn RequestReload(slot: int) {                             // full 프로필
         if (Reserve == 0) { return; }                         // 서버에서 다시 검증
-        Reload(Caller, slot);                                 // Caller: 호출한 connection
+        Reload(Caller, slot);                                 // Caller: 호출한 플레이어(없으면 null)
     }
 
     fn CanReload(slot: int): bool { return slot >= 0 && slot < 4; }
@@ -27,7 +27,7 @@ class Weapon : ScriptableComponent {
     fn RefreshAmmo() {
     }
 
-    fn Reload(by: Connection, slot: int) {
+    fn Reload(by: SessionPlayer?, slot: int) {
         _ = by;
         Ammo = 30 + slot;
     }

@@ -1,6 +1,6 @@
-# 'Caller' and 'RpcTime' in server RPC bodies (3.9 and 14.4): 'RpcTime' is a value with 'Tick', 'Fraction' and 'ViewTime' that
-# cannot be written. An override of a server RPC has both names, also two overrides away and from another base, while an
-# override of a client RPC or of a plain function has none.
+# 'Caller' ('SessionPlayer?'), 'RpcTime' and 'FromNetwork' in server RPC bodies (3.9 and 14.4): 'RpcTime' is a value with
+# 'Tick', 'Fraction' and 'ViewTime' that cannot be written. An override of a server RPC has the names, also two overrides away
+# and from another base, while an override of a client RPC or of a plain function has none. 'base.F()' is not an RPC call.
 error S0706 8:9
 error S0321 13:13
 error S0321 17:13
@@ -8,3 +8,5 @@ error S0321 28:13
 error S0321 29:13
 error S0321 33:13
 error S1004 48:9
+error S0706 62:9
+error S0321 67:13

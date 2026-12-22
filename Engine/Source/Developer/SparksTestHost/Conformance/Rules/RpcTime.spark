@@ -48,3 +48,22 @@ open class Doubled : Weapon {
         Fire();
     }
 }
+
+class Remote : Weapon {
+    override fn Fire() {
+        if (FromNetwork) {
+            LastTick = RpcTime.Tick;
+        }
+
+        if (let by = Caller) {
+            Reward(by);
+        }
+
+        FromNetwork = true;
+    }
+
+    fn Reward(to: SessionPlayer) {
+        _ = to;
+        _ = FromNetwork;
+    }
+}

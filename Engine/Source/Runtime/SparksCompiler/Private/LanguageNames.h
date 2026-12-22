@@ -39,8 +39,9 @@ inline constexpr StringView ChangedEventName = "Changed";
 
 // 문맥 이름이다(3.4절 표 — 순서는 NameBinder.h ContextBits).
 inline constexpr StringView RpcTimeContextName = "RpcTime";
-inline constexpr StringView ContextNames[] = {"World", "Session", "Input",
-                                              "Time",  "Caller",  RpcTimeContextName};
+inline constexpr StringView FromNetworkContextName = "FromNetwork";
+inline constexpr StringView ContextNames[] = {
+    "World", "Session", "Input", "Time", "Caller", RpcTimeContextName, FromNetworkContextName};
 
 // RPC 접두다(full, 쓰임 규칙은 LC3).
 inline constexpr StringView RpcPrefixes[] = {"Server", "AllClients", "OwnerClient"};
