@@ -311,8 +311,9 @@ TEST(StateTreeLinkedParameter_Function) {
     CHECK(run.Stops());
 }
 
-// 연결 상태로 글을 복사하다 할당이 실패하면 그 상태를 고르지 않고 다음 형제로 가며, tree는 Failed로
-// 끝난다(8.6절 4와 같다).
+// 연결 상태로 글을 복사하다 할당이 실패하면 tree는 Failed로 끝난다. 고르는 중의 실패면 그 상태를
+// 고르지 않고 다음 형제로 가고(8.6절 4와 같다), 들어가는 중의 실패면 이미 고른 상태에
+// 들어간다(7.9절).
 TEST(StateTreeLinkedParameter_CopyFailure) {
     LinkedTree tree;
     REQUIRE(tree.ready);
@@ -339,7 +340,8 @@ TEST(StateTreeLinkedParameter_CopyFailure) {
     }
 
     REQUIRE(needed > 0 && allocator.live == 0);
-    uint32 copyFailed = 0;
+    uint32 selectionFailed = 0;
+    uint32 entryFailed = 0;
     for (uint64 attempt = 1; attempt <= needed; ++attempt) {
         state_tree_test::TreeLogs logs(LogLevel::Error);
         LogInstallScope installed(logs.logs);
@@ -352,18 +354,19 @@ TEST(StateTreeLinkedParameter_CopyFailure) {
             CHECK(run.context.Start() == Status::Failed);
             const uint32 copies = logs.Count(LogLevel::Error, CopyFailedTemplate);
             if (copies != 0) {
-                CHECK(copies == 1);
-                CHECK(tree.log.Count("ST", TestCall::EnterState) == 0);
-                CHECK(tree.log.Count("BT", TestCall::EnterState) == 1);
+                const uint32 linked = tree.log.Count("ST", TestCall::EnterState);
+                CHECK(copies == 1 && linked <= 1);
+                CHECK(tree.log.Count("BT", TestCall::EnterState) == 1 - linked);
+                selectionFailed += 1 - linked;
+                entryFailed += linked;
             }
-
-            copyFailed += copies;
         }
 
         CHECK(allocator.live == 0);
     }
 
-    CHECK(copyFailed >= 1);
+    CHECK(selectionFailed >= 1);
+    CHECK(entryFailed >= 1);
 }
 
 // 어느 할당이 실패해도 남는 자리와 블록이 없다.
