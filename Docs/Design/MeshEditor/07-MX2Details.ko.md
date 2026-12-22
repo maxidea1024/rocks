@@ -12,7 +12,7 @@ MX2는 2장 MXD8(Details 배치)·MXD5(Reimport 명령)와 요청 MXR1·MXR5의 
 | MX2d | Reimport 명령(MXD5 툴바 `Mesh` 묶음)과 제자리 재임포트(MXR5 — Strata 23장 개정, 구현 전 Strata 확인) | MX2b | EditorTests, self-test |
 
 - MX4(섹션 Clothing 콤보 MXC4)는 MX2b의 섹션 행에 칸을 더한다. MX2b는 그 칸을 두지 않는다(빈 자리를 미리 그리지 않는다).
-- MX2b의 세부는 [8장](08-MX2bDetails.ko.md)이다. MX2c의 세부는 [9장](09-MX2cApplyChanges.ko.md)이다. MX2d의 세부(7.5절)는 그 단계를 시작할 때 채운다. 아래 7.3절은 MX2b를 시작하기 전의 방향이다.
+- MX2b의 세부는 [8장](08-MX2bDetails.ko.md)이다. MX2c의 세부는 [9장](09-MX2cApplyChanges.ko.md)이다. MX2d의 세부는 [10장](10-MX2dReimport.ko.md)이다. 아래 7.3절은 MX2b를 시작하기 전의 방향이다.
 
 ### 7.2 MX2a — Inspector 사용자 정의 행(MXR1)
 
@@ -46,8 +46,6 @@ MX2는 2장 MXD8(Details 배치)·MXD5(Reimport 명령)와 요청 MXR1·MXR5의 
 
 세부는 [9장](09-MX2cApplyChanges.ko.md)이다.
 
-### 7.5 MX2d — Reimport와 제자리 재임포트(방향)
+### 7.5 MX2d — Reimport와 제자리 재임포트
 
-- 툴바 `Mesh` 묶음(MXD5)의 명령 이름·글·단축키는 UE `UI_COMMAND`(`StaticMeshEditorCommands.cpp`·`SkeletalMeshEditorCommands.cpp`)대로다. 명령은 MX1 명령 셋(`Strata.StaticMeshEditor`·`Strata.SkeletalMeshEditor`, 영역 "STRASMED"·"STRASKED")에 더한다.
-- 제자리 재임포트(MXR5): 열린 문서를 둔 채 다시 읽은 값으로 문서를 바꾸는 공개 진입점이다. Strata 23장 STD51(열린 출력을 먼저 닫고 dirty면 Busy)과의 관계를 MX2d 시작 때 23장 개정안으로 적어 Strata에 보낸다.
-- "+ LODs"·"Reimport Content"(Geometry·Skinning And Weights)는 MeshAnimationAssets 재임포트 보존 규칙을 따른다.
+세부는 [10장](10-MX2dReimport.ko.md)이다(초안).

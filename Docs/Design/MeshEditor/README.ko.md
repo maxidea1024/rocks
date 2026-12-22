@@ -6,7 +6,7 @@
 
 UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 21)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14)는 구현했다. MX2c4는 메시 축소기를 기다린다.
+상태: **설계(개정 22)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14)는 구현했다. MX2c4는 메시 축소기를 기다린다.
 
 ## 장
 
@@ -21,6 +21,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 | [07-MX2Details](07-MX2Details.ko.md) | MX2 세부: 단계 MX2a–MX2d, MX2a(Inspector 사용자 정의 행 — Strata 29장 ST6d4)와 EditorMesh 쪽 사용, MX2b·MX2c·MX2d 방향 |
 | [08-MX2bDetails](08-MX2bDetails.ko.md) | MX2b 세부: 단계 MX2b1–MX2b4, Details 상태 객체, Material Slots(UE 행·글·Transaction 제목), 범주 순서, MeshTools 공개 섹션 함수, LOD 섹션 행 방향, 요청 MXR8(공개 에셋 칸)·MXR9(필드 경로 행), 시험 |
 | [09-MX2cApplyChanges](09-MX2cApplyChanges.ko.md) | MX2c 세부: 정적 메시 LOD Settings 범주, 빌드 설정을 모아 Apply Changes로 적용, 닫기 전 물음, Remove LOD, 축소기 뒤에 할 일 |
+| [10-MX2dReimport](10-MX2dReimport.ko.md) | MX2d 세부(초안): 제자리 재임포트(메모리에서 고치고 실행 취소), 툴바 Reimport 명령, LOD Import, 에디터에 메시 임포터 등록, 단계 MX2d1–MX2d5 |
 
 ## 요약
 
@@ -42,6 +43,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 22 | 2026-12-22 | MX2d 세부 초안(10장 — 리뷰 전): 열린 메시를 닫지 않고 재임포트하고 실행 취소하게 함, LOD 원본 기록과 LOD Import, 에디터에 glTF·USD 임포터가 등록되지 않은 것을 단계에 넣음 |
 | 21 | 2026-12-22 | MX2c3·MXR14 구현 맞춤(9.5·9.10·9.11절), 쓰는 텍스처 모으기의 소유 에셋은 패키지 id(8.7.1절 — 방금 만든 머티리얼) |
 | 20 | 2026-12-22 | MX2b4·MXR12·MX2c1·MX2c2 구현 맞춤: 물음을 열지 못하면 닫지 않음, 이름은 물을 때 읽음, self-test가 원본 LOD를 넣어 펼친 빌드 묶음과 닫기 물음을 캡처(9.7·9.11절) |
 | 19 | 2026-12-22 | MX2c 리뷰 반영: 적용이 낸 알림은 모은 값을 조용히 지움, 살아 있는 칸만 확정, 읽기 전용·원본 없어짐 규칙, 끝내기 물음의 조건과 No의 뜻, `baseLod`는 바로 앞의 직접 만든 LOD, MXR14가 정할 것 여섯 |
