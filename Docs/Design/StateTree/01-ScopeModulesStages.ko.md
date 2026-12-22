@@ -166,7 +166,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(SR0 = 2장).
 - SR1은 UE 실행기 몫이 커서 SR1a(에셋·컴파일·instance data 배치 — 3장)·SR1b(실행기 핵심)·SR1c(시작 인자·나눠 부르는 Tick·요청 API)로 나눈다(SRD16).
-- SR2는 SR2a(스키마·문맥·외부 data — 6장)·SR2b(property binding — 7장)·SR2c(매개변수·property ref — 8장)로 나눈다(SRD41). SR2b는 다시 SR2b1(Core 값 자리·용도 플래그)·SR2b2(편집 데이터·컴파일)·SR2b3(실행 복사)로 나눈다(SRD47).
+- SR2는 SR2a(스키마·문맥·외부 data — 6장)·SR2b(property binding — 7장)·SR2c(매개변수·property ref — 8장)로 나눈다(SRD41). SR2b는 다시 SR2b1(Core 값 자리·용도 플래그)·SR2b2(편집 데이터·컴파일)·SR2b3(실행 복사)로 나눈다(SRD47). SR2c는 SR2c1(Core 묶음 멤버의 값 자리)·SR2c2(전역·상태 매개변수)·SR2c3(property ref)로 나눈다(8.1절).
 
 ### 1.7 결정
 
@@ -185,6 +185,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 23(2026-12-22): SR2c 설계(8장) — SR2c를 SR2c1–SR2c3으로 나눔, 외부 전역 매개변수 제외(SRD56), 묶음 멤버의 값 자리와 칸 접근 표(SRD57), 선택 때 임시 매개변수 자리(SRD58), property ref의 `TryRead`·`TryWrite`(SRD59).
 - 개정 22(2026-12-22): SR2b3 리뷰 반영(7.8–7.10절) — 소스 자리가 무효면 그 복사만 빼고 묶음을 계속한다(UE 활성 경로와 같다 — 앞 판의 "결과가 같다"는 틀렸다: 빈 선택 문맥 data가 같은 노드의 다른 입력을 막았다), 문맥 struct 출력의 allocator 계약, 완료 전환 나가기 중 할당 실패의 결과, 시험 NodeTargets·FailedOutput·Sustained·OptionalContextTask 추가.
 - 개정 21(2026-12-20): SR2b3 실행 복사(7.8·7.9절 정정, 4장 4.17절) — UE 대조로 고침: 상태 변화 event는 복사 결과를 보지 않고 condition을 부른다, condition 평가 복사가 실패하면 남은 condition을 평가하지 않는다, 전역 멈춤엔 전체 복사가 없다(나가기 처음의 것), 전역 소스 자리는 있으면 유효, 건너뜀 로그는 Debug. 구현 결정 — 한 길로 늘 검사, 할당 실패 Error 문구, 파생 문맥 view는 `reflectedBase`, weak 쓰기, 배열 승격 길이 세기, Float64 → Float32 IEEE.
 - 개정 20(2026-12-19): SR2b2 구현(7.4–7.7절, 1·3장 반영) — 에셋 `bindings`, 컴파일 8a단계(`StateTreeBindingCompiler`·`StateTreeCopyRules`), template 복사 표·묶음·단계 pool·형식 lease, 실행 노드 묶음 번호, Core 값 자리 끝 값 정보(원소·key 형식, 정적 배열 N, 원소 주소·연산, `Array` 길이 함수 `RuntimeStructFieldOps::resize`, InstancedStruct 담긴 값). 구현 결정 — 오류 코드 표, 추가 진단 문구, 노드 역할 기록, 정렬 키, 시험이 아직 다루지 못하는 것(7.7절 끝).
