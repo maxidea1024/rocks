@@ -25,6 +25,8 @@ constexpr Guid TintId{0x67, 41};
 constexpr Guid FirstCallId{0x14, 1};
 constexpr Guid SecondCallId{0x14, 2};
 constexpr Guid UsedLayerId{0x69, 11};
+// 루트 그래프의 AttributeLayers 노드다(레이어 파라미터 키의 호출 경로에 든다).
+constexpr Guid LayersNodeId{0x14, 5};
 
 // 텍스처 둘·부모와 자식 인스턴스·함수·SVT 둘을 더한 장면이다.
 struct UsedScene : ProcessorScene {
@@ -63,7 +65,8 @@ struct UsedScene : ProcessorScene {
             });
     }
 
-    // instance에 텍스처(또는 SVT) override를 더한다. call이 null이 아니면 그 호출 자리다.
+    // instance에 텍스처(또는 SVT) override를 더한다. at은 FunctionCall이면 호출 노드, Layer면
+    // 레이어 id다(레이어 키의 호출 경로는 LayersNodeId다 — 번역의 출처와 같다).
     bool Override(ObjectHandle instance, uint64 owner, Guid parameter, ObjectHandle texture,
                   material::ParameterScopeKind scope = material::ParameterScopeKind::Global,
                   Guid at = {}, bool sparseVolume = false) noexcept {
@@ -81,6 +84,9 @@ struct UsedScene : ProcessorScene {
             item.key.scope.kind = scope;
             if (scope == material::ParameterScopeKind::Layer) {
                 item.key.scope.layer = at;
+                if (!item.key.scope.callPath.TryPushBack(LayersNodeId)) {
+                    return false;
+                }
             } else if (scope == material::ParameterScopeKind::FunctionCall &&
                        !item.key.scope.callPath.TryPushBack(at)) {
                 return false;
@@ -316,17 +322,17 @@ TEST(MaterialCook_UsedTexturesLayers) {
     // 루트: AttributeLayers(레이어 하나 = Tint 함수) → BreakAttributes → Unlit Emissive.
     REQUIRE(
         asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
-            constexpr Guid LayersId{0x14, 5};
             constexpr Guid BreakId{0x14, 6};
             material::AttributeLayersProperties layers(registry.ObjectAllocator());
             material::LayerStackLayer layer(registry.ObjectAllocator());
             layer.layerId = UsedLayerId;
             layer.layer.assetId = asset_test::FixedId(UsedFunctionIdValue);
             return layers.defaultLayers.layers.TryPushBack(Move(layer)).IsOk() &&
-                   scene.AddNode(value.graph, LayersId, "Material.AttributeLayers", &layers) &&
+                   scene.AddNode(value.graph, LayersNodeId, "Material.AttributeLayers", &layers) &&
                    scene.AddNode<material::ConstantProperties>(
                        value.graph, BreakId, "Material.BreakAttributes", nullptr) &&
-                   scene.Connect(value.graph, LayersId, "Result", BreakId, "MaterialAttributes") &&
+                   scene.Connect(value.graph, LayersNodeId, "Result", BreakId,
+                                 "MaterialAttributes") &&
                    scene.DriveEmissive(value, BreakId, names.TryIntern("BaseColor").Value());
         }));
     CHECK(scene.Uses(scene.child, scene.brick));
