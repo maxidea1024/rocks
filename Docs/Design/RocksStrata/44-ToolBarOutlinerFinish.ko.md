@@ -1,6 +1,6 @@
 ## 44. 툴바·아웃라이너·상태바 마감(UD 상세 설계)
 
-상태: 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19, UE 5.8 스크린샷과 함께)가 범위를 정했다.
 
@@ -187,6 +187,36 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 
 **6. 확인.** snapshot 주 툴바를 4배로 잘라 UE 5.8 스크린샷과 나란히 본다: 바탕판 모서리·높이, Play 초록·Stop 빨강, 칸 사이 틈(Left 앞 10), ⋮ 화살표, Add 겹침, 잠금·잠금 해제 16픽셀 구분.
 
+#### 44.4.2 UD2 세부(개정 6)
+
+**1. 숨김 상태(World).** `Actor`에 `ROCKS_NATIVE() bool temporarilyHiddenInEditor_`(`#if ROCKS_WITH_EDITOR_DATA`)와 `IsTemporarilyHiddenInEditor`·`SetTemporarilyHiddenInEditor`를 둔다.
+- 리플렉션 필드가 아니다. 저장·복제·Tryout 복제·Details에 저절로 나오지 않는다(STD272의 "transient"를 가장 좁게 지킨다).
+- setter는 값이 바뀌면 이 Actor의 SceneComponent마다 보임 바뀜(`NotifyVisibilityChanged`)을 알린다. 부착 자식은 건드리지 않는다(전파는 편집기 몫 — UE도 항목마다 준다).
+
+**2. 그리지 않기(SP-RN3 취소).** `SceneComponent::IsVisible`이 편집 World(`WorldKind::Editor`)에서 소유 Actor의 숨김을 본다(UE `ShouldRender`와 같은 자리).
+- 메시·광원·안개·모양 선·아이콘이 모두 이 함수를 읽으므로 장면에서 빠진다. 그려지지 않으니 picking·사각형·외곽선에서도 빠진다. 렌더러의 숨김 표시(SP-RN3)는 필요 없다.
+- 게임·Tryout World는 이 값을 보지 않는다.
+
+**3. 기록(EditorBackend).** 숨김은 문서 내용이 아니다. 선택 단계(`SelectionStep`)와 같은 꼴의 구조 단계 `ActorVisibilityStep`으로 기록한다.
+- `ChangesContent` 거짓(문서 revision 그대로), `VisitPackageAnchors` 없음(패키지 깨끗), 객체를 붙잡지 않는다. 담는 것은 바뀐 Actor 목록과 뒤 값이다(앞 값은 그 반대 — 이미 그 값인 Actor는 넣지 않는다).
+- 적용할 때 없는 Actor는 건너뛴다(UE는 지운 Actor를 보이는 것으로 친다).
+- 명령은 `WorldCommands::SetActorsHidden(header, actors, hidden)`이다. 하나도 바뀌지 않으면 기록 없이 성공이다. 열린 Transaction 안이면 그 안의 단계가 된다(끌어 칠하기 하나 = 기록 하나 "Set Item Visibility").
+- 문서는 숨김이 바뀔 때마다 `WorldDocument::VisibilityRevision`을 올린다. Outliner는 이 값도 보고 눈 칸과 정렬을 다시 맞춘다(트리를 다시 짓지 않는다).
+
+**4. 눈 열(Outliner).** 열 순서는 [Visibility 24 고정][Item Label][Type]이다.
+- 머리는 아이콘(`HeaderColumnArgs::content` — 16×16 `Icons/Common/Visible.svg`)이고 `label`은 "Visibility"(열 메뉴 이름), 툴팁 "Visibility", 숨길 수 없다(`hideable` 거짓 — UE Gutter는 늘 보임).
+- 칸은 새 요소 `OutlinerVisibilityCell`이다: 16×16 SVG `Visible`·`Hidden`(UE의 올림 아이콘 둘은 같은 그림에 색만 다르게 한다 — Rocks SVG는 색을 입힌다). 색 규칙은 44.1의 `GetForegroundColor`와 같다.
+- 누름은 선택으로 가지 않는다. 누른 행이 선택에 있으면 선택 모두, 아니면 그 항목이다. 값은 누른 항목의 반대다. 부착 자손에게도 준다.
+- 누른 채 지나가는 행에 같은 값을 칠한다. 뗌·capture 잃음에서 기록을 닫는다. 칸이 capture를 쥐고 본체가 포인터 자리의 행을 찾는다(끌어 놓기 기능을 쓰지 않는다 — 놓을 곳 표시가 필요 없다).
+- World 줄은 자식 중 하나라도 보이면 보임이고, 누르면 모든 Actor에 준다.
+- 정렬: 머리를 누르면 보이는 것 먼저(오름차순)다. 같은 값은 이름 순이다.
+
+**5. 명령(레벨 편집 셋 — STD275).** 여덟을 UE 이름·툴팁으로 등록한다. 키는 H(Toggle Selected Hierarchy Visibility), Shift+H(Show Selected Hierarchy), Ctrl+H(Show All)다. viewport·Outliner가 함께 받는다. Outliner 문맥 메뉴와 viewport 문맥 메뉴의 "Visibility" 하위 메뉴에 넣는다(viewport 문맥 메뉴가 없으면 Outliner만 — ST9d).
+
+**6. 숨긴 Actor의 선택.** 숨겨도 선택은 그대로다. gizmo는 보인다(UE와 같다 — 선택한 것을 옮길 수 있다). 외곽선은 그릴 것이 없어 사라진다. F(Frame Selected)는 숨긴 Actor도 맞춘다.
+
+나눔: UD2a(1–3과 시험), UD2b(4), UD2c(5).
+
 ### 44.5 시험
 
 - EditorTests:
@@ -211,8 +241,8 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
   - `ColorRef::FromThemeScaled`(테마 슬롯 + 채도·명도 배율).
   - `HeaderRow` 아이콘 열 머리와 열 메뉴 이름.
 - EditorBackend: dirty 없는 기록(UE `SaveToTransactionBuffer(bMarkDirty=false)`)과 transient·EditorOnly 필드 기록 확인. 문서 revision이 오르지 않는 바뀜도 Outliner가 다시 그리도록 알림을 정한다(24장 STD64).
-- 렌더 SP-RN3: 에디터 숨김 표시(`SetEditorHidden(ObjectHandle, bool)` — SP-RN2 선택 표시와 같은 자리, 에디터 view만, 게임·Tryout view는 무시). picking 결과에서도 뺀다. SP-RN2가 push된 뒤 요청한다.
-- Actor(`Engine/Source/Runtime` World·Components): `temporarilyHiddenInEditor`는 `#if ROCKS_WITH_EDITOR_DATA` 안의 transient 필드다(Components 세션에 알림).
+- (취소 — 44.4.2 2) 렌더 SP-RN3: 에디터 숨김 표시(`SetEditorHidden(ObjectHandle, bool)` — SP-RN2 선택 표시와 같은 자리, 에디터 view만, 게임·Tryout view는 무시). picking 결과에서도 뺀다. SP-RN2가 push된 뒤 요청한다.
+- Actor(`Engine/Source/Runtime` World·Components): `temporarilyHiddenInEditor_`는 `#if ROCKS_WITH_EDITOR_DATA` 안의 native 값이다(44.4.2 1 — Components 세션에 알림).
 - 고칠 문서: 24장 STD63(눈 열)·STD64(정렬에 보임)·STD69(견본 눈은 이 장으로), 21장 STD39(콘솔 입력), 20장 STD161(설정 넘김·주 창 앞으로), 11장 차이표(빠진 열·Play 모드·Spawn player at·Multiplayer Options·Advanced Settings), 35장(Play Options 메뉴), 26장(숨기기 명령).
 
 ### 44.7 단계
@@ -233,3 +263,4 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 | 3 | 2026-12-19 | 44.4.1 UD1 세부: `ToolBarBlock::styleName`·`SetNextBlockStyle`·칸 스타일 찾기(Warning·테마 바뀜 다시 찾기), SubMenu 켜짐, `ColorRef::FromThemeScaled`(InvalidArgument·0..1 자름 — UI 세션 의견), backplate 여섯 값, Play Options 메뉴(Selected Viewport·안내 글), `MenuAction::overlayIcon`·`overlayColor`, 확인 방법 |
 | 4 | 2026-12-19 | UD1 구현 중 정정: 메뉴·Loc 이름은 셸 규칙(`Shell.MainToolBar.PlayOptions`·`Shell.ToolBar.*`), Selected Viewport는 UE대로 체크 항목·아이콘 Play·켜짐 `CanPlay`, 안내 글 UE 값(줄바꿈 250·여백 (16, 3)), Add 아이콘은 기존 `Toolbar/AddContent`를 바탕으로 바꾸고 배지 `Toolbar/AddContentBadge`를 더함, 시험 접근자(`ToolBar::BlockStyleName`·`BlockStyle`, `MenuRow::OverlayIcon`·`OverlayColor`). 칸 스타일 이름은 `ToolBarBlock::styleName` 대신 블록별 이름 목록(`ToolBar::InitArgs::styleNames`)이다. 리뷰 반영: 칸 대기는 예약이 걸렸을 때만 비교·다시 붙으면 버림, 안내 글 여백 Frame 바탕 없음, backplate 여백 이름 상수 |
 | 5 | 2026-12-22 | 사용자 요청: 툴바·상태바 높이와 묶음별 세로 구분선(STD280 — UD3에 넣음), 좌우 사이드바 탭(STD281·UD4 — UE `STabSidebar` 확인 사실) |
+| 6 | 2026-12-22 | 44.4.2 UD2 세부: 숨김은 Actor의 native 값, `SceneComponent::IsVisible`이 편집 World에서 봄(렌더 요청 SP-RN3 취소), 내용 아닌 구조 단계 `ActorVisibilityStep`, 눈 칸·끌어 칠하기·정렬, 명령 여덟, 나눔 UD2a–c |
