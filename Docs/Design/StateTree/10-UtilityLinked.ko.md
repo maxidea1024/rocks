@@ -196,7 +196,7 @@ patrolOpen->parameters = /* Door, Speed의 사본 */;
 patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 binding이 채운다
 ```
 
-나눔: SR4c1은 컴파일과 실행(여러 frame), SR4c2는 매개변수(override·`SubtreeParameterData`·부모 frame으로 이어지는 property ref)다.
+나눔: SR4c1은 컴파일과 실행(여러 frame), SR4c2a는 매개변수(override·`SubtreeParameterData`), SR4c2b는 부모 frame으로 이어지는 property ref다.
 
 | UE 5.8 | Rocks |
 |---|---|
@@ -220,7 +220,7 @@ patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 
 
 - 첫 차례는 맨 위 상태와 그 자손이다(지금과 같다). 둘째 차례는 위계 전체를 stack으로 돌며 Subtree를 만나면 부모 없는 상태로 번호를 주고 frame을 연다. 일반 상태 아래의 Subtree도, Subtree 아래의 Subtree도 같다. 편집 부모는 그대로 적어 binding의 볼 수 있는 범위와 "다른 subtree" 판정에 쓴다.
 - 연결 상태의 선택 방식은 `TryEnterState`로 고정하고 스키마에 묻지 않는다. 자식이 있으면 Warning `State Tree ({Asset}) state ({State}) is linked and can't have child states, they are ignored`이고 자식은 번호를 받지 않는다. 그 자식 아래의 Subtree는 둘째 차례가 찾는다.
-- 연결 대상 오류: 빈 id나 없는 상태는 Error `State Tree ({Asset}) state ({State}): Failed to resolve linked subtree '{Target}'`, Subtree가 아니면 Error `State Tree ({Asset}) state ({State}) is linked to '{Target}', which is not a subtree`, 자기나 편집 조상이면 Error `State Tree ({Asset}) state ({State}) is linked to its parent subtree '{Target}', which would create an infinite loop`이다.
+- 연결 대상 오류: 빈 id나 없는 상태는 Error `State Tree ({Asset}) state ({State}): Failed to resolve linked subtree '{Target}'`, Subtree가 아니면 Error `State Tree ({Asset}) state ({State}) is linked to '{Target}', which is not a subtree`, 자기나 편집 조상이면 Error `State Tree ({Asset}) state ({State}) is linked to its parent subtree '{Target}', which would create an infinite loop`이다. 순환은 Subtree인지보다 먼저 본다(UE). 연결 상태의 무시된 자식 아래에 있는 Subtree의 편집 부모는 그 연결 상태로 본다. 그래서 그 안에서 바깥 Subtree를 불러도 순환으로 알린다.
 - 전환의 대상이 Subtree면 Warning `State Tree ({Asset}) {Where}: Transitioning directly to a Subtree State '{Target}' is not recommended, as it may have unexpected results. Subtree States should be used with Linked States instead.`다. 막지는 않는다. `NextState` 계열도 Subtree 형제를 건너뛰지 않으므로 같은 Warning을 낸다(UE `GetNextSelectableSiblingState`).
 - 깊이는 frame 뿌리에서 센다.
 
@@ -230,7 +230,7 @@ patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 
 2. 연결 상태가 enter condition을 지나면 자식 대신 연결 대상을 걷는다. 연결 상태가 유지되면(실행 id가 같으면) 아래 frame의 상태도 유지할 수 있고, 새로 들어가면 모두 새로 고른다.
 3. 연결 대상이 이미 선택한 frame의 뿌리면 Error `State Tree ({Asset}) state '{State}' can't recursively enter subtree '{Target}'` 뒤 그 연결 상태는 실패다. frame 수를 넘어도 Error `State Tree ({Asset}) state '{State}' can't enter subtree '{Target}': more than {Limit} subtrees would be active` 뒤 실패다. 부모는 다음 자식을 시도한다.
 
-- 새로 여는 frame의 상태는 옛 frame의 instance를 읽지 않는다. 같은 Subtree가 활성이어도 연결 상태를 새로 들어가면 그 안의 condition은 소스가 없는 것으로 본다(UE와 같다).
+- 새로 여는 frame의 상태는 옛 frame의 instance를 읽지 않는다. 같은 Subtree가 활성이어도 연결 상태를 새로 들어가면 그 안의 condition은 소스가 없는 것으로 본다(UE와 같다). 고르기 전에 점수를 매기는 자식의 매개변수·필요 event도 같다. 유지되는 frame에서는 활성 값을 읽는다.
 - `NextSelectableSibling` fallback은 1에서 frame을 찾았으면 쓴다(SRD83).
 
 **들어가기·나가기·Tick**
@@ -247,13 +247,19 @@ patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 
 - 다시 판정할 때 부모 frame의 전환 task와 전역 task는 한 번 더 불린다(UE와 같다). 판정 밖에서 넣은 요청(5.4절)은 첫 판정에서만 꺼낸다.
 - 상태가 완료됐는지는 지금 활성인 실행 id로만 본다. 선택 안에서 새로 만든 id는 완료되지 않은 것으로 본다. UE는 같은 자리의 옛 상태 bit를 읽는다.
 
-**매개변수(SR4c2)**
+**매개변수(SR4c2a)**
 
 - Subtree의 매개변수는 부르는 쪽이 채우므로 binding의 대상이 될 수 없다. Error `State Tree ({Asset}) {Owner}: subtree parameters can't be bound, the linked state provides them`이다.
 - 연결 상태의 매개변수는 컴파일이 Subtree의 서술과 기본값에서 만들고, `parameterOverrides`에 든 id의 값만 `parameters`에서 가져온다. 편집기가 `parameters`의 서술을 늦게 고쳐도 결과의 배치는 늘 Subtree와 같다. override의 id가 Subtree에 없거나 값을 옮길 수 없으면 Warning `State Tree ({Asset}) state ({State}) parameter override {Id} does not match subtree '{Target}'. The default value is used`다(SRD84).
 - 연결 상태의 매개변수에는 binding을 걸 수 있다(`parametersId`가 대상). binding은 override보다 나중이므로 override한 값도 덮는다.
-- Subtree 안의 노드가 읽는 소스는 `SubtreeParameterData`다. frame이 연결 상태 아래면 그 연결 상태의 묶음(고르는 중이면 선택의 것 먼저)이고, 아니면(태그로 시작했거나 전환이 바로 골랐다) Subtree 자신의 기본값 자리다. 연결 상태 아래의 Subtree는 자기 자리를 만들지 않는다.
-- 연결 상태의 매개변수에 든 property ref는 부르는 쪽의 값을 가리킨다. Subtree 안의 노드 ref가 그 ref에 묶이면 부르는 frame에서 푼다. 세부는 SR4c2 착수 때 8.7절에 더한다.
+- Subtree의 매개변수 handle은 종류가 `SubtreeParameterData`이고, Subtree 안의 노드는 이것을 소스로 읽는다. frame이 연결 상태 아래면 그 연결 상태의 묶음(고르는 중이면 선택의 것 먼저)이고, 아니면(태그로 시작했거나 전환이 바로 골랐다) Subtree 자신의 기본값 자리다. 연결 상태 아래의 Subtree는 자기 값을 만들지 않고 자리만 비워 둔다(자리 번호는 부르는 방법과 상관없이 같다). 그래서 Subtree 안에서 property ref로 쓴 값은 연결 상태의 묶음에 남는다.
+- 연결 상태의 `parameters`에 있지만 `parameterOverrides`에 없는 값은 쓰지 않는다. 다른 종류의 상태에 있는 `parameterOverrides`도 쓰지 않는다. 연결 상태의 `parametersId`는 `parameters`가 비어 있지 않거나 id를 준 때만 id 검사에 든다(8.3절과 같은 규칙).
+- 실행 복사는 세 번이다. 고를 때는 다른 상태와 같고(8.6절), 들어갈 때 `StateChangeCondition` 콜백과 task보다 먼저, 나가기 처음에 그 상태의 task 입력보다 먼저 한다. 뒤의 둘은 연결 상태만 한다. `copyParameterBindingsOnTick`은 그대로 쓴다.
+
+**매개변수에 든 property ref(SR4c2b)**
+
+- 연결 상태의 매개변수에 든 property ref는 부르는 쪽의 값을 가리킨다. Subtree 안의 노드 ref가 그 ref에 묶이면 부르는 frame에서 푼다.
+- `StateTreePropertyRef`의 기대 형식은 C++ 선언이 주고 저장하지 않으므로 묶음의 서술로는 쓸 수 없다. 묶음에는 형식을 저장하는 다른 struct(UE `FStateTreeBlueprintPropertyRef`에 해당)를 둔다. 세부는 착수 때 8.7절에 더한다. 그 전에는 매개변수에 든 ref가 지금처럼 Unsupported Error다.
 
 | 번호 | 결정 | 까닭 |
 |---|---|---|
