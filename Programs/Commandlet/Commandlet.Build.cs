@@ -66,13 +66,14 @@ public sealed class CommandletHost : ModuleRules
         // no shader types. StaticLightingCook (Developer) is its type hook and cook processor (section 14.6.9).
         // TextCatalog comes from the Sandbox engine boot text service (Docs/Design/Localization section 8.3 "host wiring"); it registers no
         // shader types, and its module entry only registers the internationalization.culture user setting.
+        // DialogueTools (Developer): the dialogue-script-export and dialogue-script-import commands (Docs/Design/AudioSystem section 3.59.5).
         // UiWidget, UiScreens and UiWorld come from the Sandbox game HUD (Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md section 51.5);
         // UiWidget is also an asset type module (WidgetAsset). UiSampleContent (Developer): the ui-sample-content command that writes the
         // Sandbox HUD widget asset.
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
-            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "Material", "MaterialCook",
+            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "Material", "MaterialCook",
             "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiSampleContent", "UiAssetTools"]
     };
 }
