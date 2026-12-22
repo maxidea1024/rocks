@@ -428,7 +428,7 @@ public abstract class TestsModule : ModuleRules
         ["SparksTools"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         ["Task"] = ["TraceAnalysis"],
         // The startup culture tests call the module entry RegisterSettings on a config fixture (Docs/Design/Localization section 8.2).
-        ["TextCatalog"] = ["Config", "ConfigTestFixtures", "CoreTypeBindings", "ModuleLoader"],
+        ["TextCatalog"] = ["Config", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "ModuleLoader"],
         ["Texture"] = ["AssetTestFixtures", "ObjectSerialization"],
         ["TraceCapture"] = ["TraceAnalysis"],
         ["TraceControl"] = ["ConfigTestFixtures", "CoreTypeBindings", "TraceAnalysis"],

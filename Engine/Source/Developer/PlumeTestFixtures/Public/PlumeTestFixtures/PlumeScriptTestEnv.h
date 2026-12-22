@@ -373,20 +373,40 @@ inline void IrText(const PlumeCompiledScript& compiled, StringBuilderBase& out) 
 // ScriptRun 기본 ID 표 크기다(영속 ID — free 목록 0..크기−1, 행 수보다 커야 한다).
 inline constexpr usize ScriptRunIdCapacity = 64;
 
+// 매개변수 목록(이름·타입 — 목록 차례)으로 만든 데이터셋 1 layout이다(08.15.4절과 같은 규칙).
+template <class Parameter>
+PlumeDataSetLayout VmRunParameterLayout(Span<const Parameter> parameters) noexcept {
+    PlumeDataSetLayout layout;
+    for (const Parameter& parameter : parameters) {
+        Need(static_cast<bool>(layout.AddVariable(parameter.name.View(), parameter.type)),
+             "Plume script test parameter layout failed");
+    }
+
+    return layout;
+}
+
+// 임시 layout의 주소다(생성자 인자 식 안에서만 산다 — VmRun은 받은 layout을 복사한다).
+inline const PlumeDataSetLayout* VmRunAddress(const PlumeDataSetLayout& layout) noexcept {
+    return &layout;
+}
+
 // 바이트 코드를 layout 열로 rows행 실행하는 바탕이다. 입자 열은 이름으로 채우고 읽고 uniform은
-// slot으로 채운다. 영속 ID 표는 free 목록이 0..ScriptRunIdCapacity−1(행 r은 Capacity−1−r을 받음)인
+// slot으로 채운다. parameters(시스템 단계 인스턴스 매개변수 layout — 없으면 빔)가 있으면 데이터셋 1
+// 입력 열을 만들고 SetParameter로 행마다 채운다(08.15.5절). 영속 ID 표는 free 목록이
+// 0..Capacity−1(Capacity는 ScriptRunIdCapacity와 rows 중 큰 것 — 행 r은 Capacity−1−r을 받음)인
 // 기본 표를 묶는다. 컴파일 결과(ScriptRun)와 읽은 결과 형식(DataRun — PlumeDataRunTestEnv.h)이
 // 쓴다.
 struct VmRun {
-    VmRun(Span<const uint8> bytecode, const PlumeDataSetLayout& layoutIn, usize rows) noexcept
+    VmRun(Span<const uint8> bytecode, const PlumeDataSetLayout& layoutIn, usize rows,
+          const PlumeDataSetLayout* parameters = nullptr) noexcept
         : layout(layoutIn), data(rows), uniforms(TestAllocator()), idToIndex(TestAllocator()),
           freeIds(TestAllocator()), spawnedIds(TestAllocator()) {
-        Need(rows <= ScriptRunIdCapacity &&
-                 static_cast<bool>(idToIndex.TryResize(ScriptRunIdCapacity)) &&
-                 static_cast<bool>(freeIds.TryResize(ScriptRunIdCapacity)) &&
-                 static_cast<bool>(spawnedIds.TryResize(ScriptRunIdCapacity)),
+        const usize capacity = rows > ScriptRunIdCapacity ? rows : ScriptRunIdCapacity;
+        Need(static_cast<bool>(idToIndex.TryResize(capacity)) &&
+                 static_cast<bool>(freeIds.TryResize(capacity)) &&
+                 static_cast<bool>(spawnedIds.TryResize(capacity)),
              "id table failed");
-        for (usize index = 0; index < ScriptRunIdCapacity; ++index) {
+        for (usize index = 0; index < capacity; ++index) {
             idToIndex[index] = -1;
             freeIds[index] = static_cast<int32>(index);
             spawnedIds[index] = -1;
@@ -394,7 +414,7 @@ struct VmRun {
 
         ids.idToIndex = idToIndex.View();
         ids.freeIds = freeIds.View();
-        ids.freeCount = static_cast<int32>(ScriptRunIdCapacity);
+        ids.freeCount = static_cast<int32>(capacity);
         ids.spawnedIds = spawnedIds.View();
         data.ids = &ids;
         PlumeVmLoadRejection rejection;
@@ -413,6 +433,24 @@ struct VmRun {
         for (uint32 index = 0; index < layout.HalfComponentCount(); ++index) {
             data.AddHalfIn();
             data.AddHalfOut();
+        }
+
+        if (parameters != nullptr) {
+            for (int32 index = 0; index < parameters->VariableCount(); ++index) {
+                const PlumeDataSetVariable variable = parameters->Variable(index);
+                Need(static_cast<bool>(parameterLayout.AddVariable(variable.name, variable.type)),
+                     "Plume script test parameter layout failed");
+            }
+        }
+
+        Need(parameterLayout.HalfComponentCount() == 0,
+             "Plume script test parameter has half components");
+        for (uint32 index = 0; index < parameterLayout.FloatComponentCount(); ++index) {
+            data.AddParameterFloatIn();
+        }
+
+        for (uint32 index = 0; index < parameterLayout.Int32ComponentCount(); ++index) {
+            data.AddParameterIntIn();
         }
 
         Need(static_cast<bool>(uniforms.TryResize(program.UniformCount())), "uniforms failed");
@@ -447,6 +485,20 @@ struct VmRun {
         data.intIn[Variable(name).int32Start + component][row] = static_cast<uint32>(value);
     }
 
+    // 매개변수 name의 성분 component(float 성분 → int32 성분 차례) 행 row를 bits로 채운다.
+    void SetParameter(StringView name, uint32 component, usize row, uint32 bits) noexcept {
+        auto index = parameterLayout.FindVariable(name);
+        Need(static_cast<bool>(index), "Plume script test parameter is missing");
+        const PlumeDataSetVariable variable = parameterLayout.Variable(index.Value());
+        Need(component < variable.floatCount + variable.int32Count && row < data.rowCount,
+             "Plume script test parameter component is out of range");
+        if (component < variable.floatCount) {
+            data.parameterFloatIn[variable.floatStart + component][row] = bits;
+        } else {
+            data.parameterIntIn[variable.int32Start + component - variable.floatCount][row] = bits;
+        }
+    }
+
     // uniform slot 하나를 채운다.
     void SetSlot(uint32 slot, uint32 bits) noexcept {
         Need(slot < uniforms.Size(), "Plume script test uniform slot is out of range");
@@ -472,6 +524,7 @@ struct VmRun {
     }
 
     const PlumeDataSetLayout& layout;
+    PlumeDataSetLayout parameterLayout;
     PlumeVmProgram program;
     RunData data;
     Array<uint32> uniforms;
@@ -500,6 +553,43 @@ inline void VmRunCarry(VmRun& from, VmRun& to, const PlumeDataSetLayout& layout,
     }
 }
 
+// 프로그램 데이터셋이 매개변수 layout과 맞는가(08.15.4절 일치 규칙): 매개변수가 없으면 데이터셋
+// 하나, 있으면 둘이고 데이터셋 1은 layout 수만큼의 float·int32 입력뿐이며(half 입력·모든 출력 0)
+// ID 명령(acquire_index·acquire_id·update_id)이 없다.
+inline bool ParameterProgramFits(const PlumeVmProgram& program,
+                                 const PlumeDataSetLayout& parameters) noexcept {
+    if (parameters.VariableCount() == 0) {
+        return program.DataSetCount() == 1;
+    }
+
+    if (program.DataSetCount() != 2) {
+        return false;
+    }
+
+    constexpr usize floatKind = static_cast<usize>(PlumeVmComponentKind::Float);
+    constexpr usize intKind = static_cast<usize>(PlumeVmComponentKind::Int32);
+    constexpr usize halfKind = static_cast<usize>(PlumeVmComponentKind::Half);
+    const PlumeVmDataSetLayout& columns = program.DataSet(1);
+    return columns.inputs[floatKind] == parameters.FloatComponentCount() &&
+           columns.inputs[intKind] == parameters.Int32ComponentCount() &&
+           columns.inputs[halfKind] == 0 && columns.outputs[floatKind] == 0 &&
+           columns.outputs[intKind] == 0 && columns.outputs[halfKind] == 0 &&
+           !program.UsesAcquireIndex(1) && !program.UsesAcquireId(1) && !program.UsesUpdateId(1);
+}
+
+// 이름 name의 매개변수다(컴파일 결과·읽은 결과 형식 스크립트 — 없으면 nullptr).
+template <class Script>
+auto FindParameter(const Script& script, StringView name) noexcept
+    -> decltype(script.parameters.Data()) {
+    for (const auto& parameter : script.parameters) {
+        if (parameter.name.View() == name) {
+            return &parameter;
+        }
+    }
+
+    return nullptr;
+}
+
 // 성공한 컴파일 결과의 바이트 코드다(실패한 결과는 시험 준비 실패).
 inline Span<const uint8> ScriptRunBytecode(const PlumeCompiledScript& compiled) noexcept {
     Need(compiled.succeeded, "Plume script test compile failed");
@@ -509,7 +599,8 @@ inline Span<const uint8> ScriptRunBytecode(const PlumeCompiledScript& compiled) 
 // 컴파일 결과를 rows행 실행한다. 입자 열·uniform은 이름으로 채우고 읽는다.
 struct ScriptRun : VmRun {
     ScriptRun(const PlumeCompiledScript& compiledIn, usize rows) noexcept
-        : VmRun(ScriptRunBytecode(compiledIn), compiledIn.particleLayout, rows),
+        : VmRun(ScriptRunBytecode(compiledIn), compiledIn.particleLayout, rows,
+                VmRunAddress(VmRunParameterLayout(compiledIn.parameters.View()))),
           compiled(compiledIn) {
     }
 
@@ -522,6 +613,29 @@ struct ScriptRun : VmRun {
         }
 
         platform::Fatal("Plume script test uniform is missing");
+    }
+
+    // 외부 읽기 name(uniform이나 매개변수)이 있는가다.
+    bool HasExternal(StringView name) const noexcept {
+        for (const PlumeCompiledUniform& uniform : compiled.uniforms) {
+            if (uniform.name.View() == name) {
+                return true;
+            }
+        }
+
+        return FindParameter(compiled, name) != nullptr;
+    }
+
+    // 외부 읽기 name의 성분 component를 bits로 채운다: uniform이면 slot, 매개변수면 모든 행이다.
+    void SetExternal(StringView name, uint32 component, uint32 bits) noexcept {
+        if (FindParameter(compiled, name) == nullptr) {
+            SetUniform(name, component, bits);
+            return;
+        }
+
+        for (usize row = 0; row < data.rowCount; ++row) {
+            SetParameter(name, component, row, bits);
+        }
     }
 
     const PlumeCompiledScript& compiled;
@@ -565,6 +679,20 @@ inline PlumeVmExecutionReport OptimizeCheckExecute(ScriptRun& run) noexcept {
 
     for (usize slot = 0; slot < run.uniforms.Size(); ++slot) {
         run.uniforms[slot] = FloatBits(static_cast<float>(slot) + 0.5f);
+    }
+
+    for (usize column = 0; column < run.data.parameterFloatIn.Size(); ++column) {
+        for (usize row = 0; row < run.data.rowCount; ++row) {
+            run.data.parameterFloatIn[column][row] =
+                FloatBits(static_cast<float>(row) * 0.25f + static_cast<float>(column) + 0.75f);
+        }
+    }
+
+    for (usize column = 0; column < run.data.parameterIntIn.Size(); ++column) {
+        for (usize row = 0; row < run.data.rowCount; ++row) {
+            run.data.parameterIntIn[column][row] =
+                static_cast<uint32>(static_cast<int32>(row) * 2 + static_cast<int32>(column) * 7);
+        }
     }
 
     return run.Execute();

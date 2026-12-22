@@ -6,6 +6,8 @@ namespace rocks {
 
 PlumeCompiledScript::PlumeCompiledScript() noexcept
     : uniforms(detail::PlumeCompilerAllocator()), uniformSources(detail::PlumeCompilerAllocator()),
+      parameters(detail::PlumeCompilerAllocator()),
+      parameterSources(detail::PlumeCompilerAllocator()),
       attributesRead(detail::PlumeCompilerAllocator()),
       attributesWritten(detail::PlumeCompilerAllocator()),
       attributesMissing(detail::PlumeCompilerAllocator()),
