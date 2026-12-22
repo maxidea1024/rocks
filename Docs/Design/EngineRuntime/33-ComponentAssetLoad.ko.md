@@ -112,7 +112,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | ERD80 | bulk | 패키지 bulk는 ready에서 복사, 스트리밍 bulk는 lease로 비동기 | 게임 lane IO 대기 금지(렌더 요구 4) |
 | ERD82 | 의존 객체 사본 | 대표 에셋이 hard 참조하는 객체의 파생 값을 loader 객체 공유 값으로 나눔(키 = 객체 handle + 값 타입, loader는 약한 참조 — 수명은 값을 가진 쪽) | UE physics asset 객체 하나를 여러 메시가 씀, 의존 객체는 loader 항목이 없어 holder 수명을 못 씀 |
 | ERD168 | 리플렉션으로 바뀐 참조 | 참조 필드에 `ROCKS_SETTER` + `Apply`(교체 메서드) — 그 필드만 다시 요청한다 | UE는 편집마다 컴포넌트를 재등록한다(`PostEditChangeProperty`). Rocks `staticMesh`는 setter 없는 `ReadOnly`라 리플렉션 쓰기가 거부됐고(CN-D14) 인스펙터·배치가 메시를 바꿀 수 없었다(2026-12-18 Strata 기본 도형 배치에서 발견). setter·Apply는 쓰기와 undo 되쓰기를 한 곳에서 맞춘다(Actor `hidden` 등과 같은 꼴). 버린 대안: 타입 hook `AfterEdit`·`AfterUndo` — ReadOnly 거부가 그대로 남는다. 모든 필드 편집에 재등록 — 렌더·물리 상태를 필드마다 다시 만든다 |
-| ERD170 | 새 판 통지 | 같은 ready를 다시 부른다(`refreshed`). 새 통지 함수를 받지 않는다 | ready는 원래 "사본을 만들어 바꾸어 넣기"라 두 번째 호출도 같은 일이다. 등록된 통지 함수 여덟을 확인했고 블랙보드만 고쳤다(값을 담은 뒤에는 key 배치를 바꾸지 않는다 — 다음 초기화가 새 판을 쓴다) |
+| ERD183 | 새 판 통지 | 같은 ready를 다시 부른다(`refreshed`). 새 통지 함수를 받지 않는다 | ready는 원래 "사본을 만들어 바꾸어 넣기"라 두 번째 호출도 같은 일이다. 등록된 통지 함수 여덟을 확인했고 블랙보드만 고쳤다(값을 담은 뒤에는 key 배치를 바꾸지 않는다 — 다음 초기화가 새 판을 쓴다) |
 | ERD81 | 인스턴스 사이 사본 | 같은 대표 에셋 객체의 통지들이 loader 공유 값 하나를 나눔(키 = 객체 handle + 값 타입, 수명 = 그 객체를 쥔 항목이 있는 동안), 실패는 공유 안 함 | UE 컴포넌트들의 BodySetup은 메시 하나(`GetBodySetup`), 물리 장면 공유 형상이 원천 주소로 맞음 |
 
 시험 `WorldIntegration/Tests/StaticMeshLoadTests.cpp`(`MeshLoad_` 접두 — 쿠킹 StaticMesh 패키지와 손으로 돌리는 로더 IO·worker 위 AssetManager, 텍스처 렌더 캐시 시험과 같은 rig, 순서는 모두 시험이 정한다):
