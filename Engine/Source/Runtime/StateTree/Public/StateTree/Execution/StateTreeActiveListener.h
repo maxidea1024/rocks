@@ -11,6 +11,10 @@ class StateTreeExecutionContext;
 
 // dispatcher가 알릴 때 부르는 콜백이다(UE FSimpleDelegate — 인자는 SRD69). 받은 문맥에서 "지금
 // 노드"는 콜백을 묶은 노드다. 문맥은 콜백이 끝날 때까지만 쓴다.
+//
+// 알리는 쪽이 갱신 밖이면(약한 문맥의 BroadcastDelegate·FinishTask) 콜백도 갱신 밖에서 불린다.
+// 그때 문맥 data는 비어 있고 외부 data는 읽을 수 없다. 외부 data를 읽는 콜백은
+// IsExternalDataReady()를 먼저 묻는다.
 using StateTreeDelegateCallback = Delegate<void(StateTreeExecutionContext&)>;
 
 // 묶인 콜백 하나다(UE FStateTreeDelegateActiveListeners::FActiveListener — Docs/Design/StateTree

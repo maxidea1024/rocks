@@ -871,6 +871,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::TestSchema::allowScheduledTick",
+      "id": "6e95818a5f6c44e491a2c9bbec01480f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::TestStrongInstanceData::target",
       "id": "8c68db964abe4213bbd436808991926a",
       "aliases": [],

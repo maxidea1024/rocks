@@ -18,7 +18,7 @@ constexpr usize ManyCount = 32;
 // 실패할 할당 순번을 늘려 가는 상한이다.
 constexpr uint64 MaxFailureAttempts = 64;
 constexpr const char* OutsideError =
-    "State Tree ({Asset}) BroadcastDelegate was called outside a node callback";
+    "State Tree ({Asset}) {Function} was called outside a node callback";
 constexpr const char* NotProcessedError =
     "State Tree ({Asset}) FinishTask was called for task '{Node}' that is not being processed";
 

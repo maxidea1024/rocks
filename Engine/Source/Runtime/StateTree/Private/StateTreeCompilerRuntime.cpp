@@ -2,6 +2,7 @@
 #include "StateTreeLog.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <Object/RuntimeTypeOps.h>
 #include <StateTree/Execution/StateTreeExecutionTypes.h>
 #include <StateTree/Runtime/StateTreeRuntimeCondition.h>
@@ -111,6 +112,34 @@ Result<void> StateTreeCompiler::FinishRuntimeData() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void StateTreeCompiler::SetCustomTickRate(uint16 stateIndex, const StateTreeState& state,
+                                          StateTreeCompactState& compact) noexcept {
+    if (!state.hasCustomTickRate) {
+        return;
+    }
+
+    // UE는 음수를 0으로 바꾸고 Warning만 낸다(SRD73).
+    if (!math::IsFinite(state.customTickRate) || state.customTickRate < 0.0f) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) state ({State}): custom tick rate {Value} has to be "
+                   "finite and not negative",
+                   AssetName(), StateLabel(stateIndex).View(), state.customTickRate);
+        Fail(ErrorCode::InvalidArgument);
+        return;
+    }
+
+    if (!template_->scheduledTickAllowed_) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) state ({State}): custom tick rate is not used because "
+                     "the schema does not allow scheduled ticks",
+                     AssetName(), StateLabel(stateIndex).View());
+        return;
+    }
+
+    compact.hasCustomTickRate = true;
+    compact.customTickRate = state.customTickRate;
 }
 
 Result<void> StateTreeCompiler::AppendStateName(uint16 stateIndex) noexcept {

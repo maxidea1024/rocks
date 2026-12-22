@@ -47,6 +47,8 @@ struct StateTreeCompactState {
     bool checkPrerequisitesWhenActivatingChildDirectly = true;
     // Tick마다 그 상태 task 앞에서 매개변수 묶음을 다시 복사한다(UE bCopyParameterBindingsOnTick).
     bool copyParameterBindingsOnTick = false;
+    // 이 상태가 tick 간격(customTickRate초 — 0은 frame마다)을 정한다(9.13절).
+    bool hasCustomTickRate = false;
     // 들어가는 데 event가 필요한지와, 전환 요청이 성공하면 그 event를 대기열에서 빼는지다.
     bool hasRequiredEvent = false;
     bool consumeEventOnSelect = false;
@@ -70,6 +72,7 @@ struct StateTreeCompactState {
     // enter condition 평가 범위 instance 요구(byte 크기·정렬)다.
     uint32 enterConditionScopeSize = 0;
     uint32 enterConditionScopeAlignment = 1;
+    float customTickRate = 0.0f;
 };
 
 } // namespace rocks

@@ -167,6 +167,10 @@ private:
                                   uint8& count) noexcept;
     void CheckTransitionSupported(const StateTreeTransition& transition,
                                   const DiagnosticPlace& where) noexcept;
+    // 상태가 정한 tick 간격을 옮긴다(9.13절). 잘못된 값은 Error·Fail이고, 스키마가 허락하지 않으면
+    // Warning 뒤 쓰지 않는다.
+    void SetCustomTickRate(uint16 stateIndex, const StateTreeState& state,
+                           StateTreeCompactState& compact) noexcept;
     // 지연 값을 옮긴다(9.11절). 담을 수 없는 값은 Error와 Fail이다(SRD65).
     void SetTransitionDelay(const StateTreeTransition& transition, const DiagnosticPlace& where,
                             StateTreeCompactTransition& compact) noexcept;

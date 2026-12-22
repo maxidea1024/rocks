@@ -1,0 +1,175 @@
+#include "StateTreeActiveCoreScope.h"
+#include "StateTreeExecutionCore.h"
+
+#include <Core/Move.h>
+#include <StateTree/Execution/StateTreeWeakExecutionContext.h>
+#include <StateTree/Runtime/StateTreeRuntimeTask.h>
+
+// 약한 실행 문맥이다(UE FStateTreeWeakExecutionContext — Docs/Design/StateTree 9.13절).
+namespace rocks {
+
+namespace {
+
+// 갱신 밖에서 부른 Run 동안 단계를 External로 둔다. 갱신 중이면 그 단계 그대로다.
+class StateTreeExternalPhaseScope {
+public:
+    explicit StateTreeExternalPhaseScope(StateTreeUpdatePhase& phase) noexcept
+        : phase_(phase), previous_(phase) {
+        if (phase_ == StateTreeUpdatePhase::Unset) {
+            phase_ = StateTreeUpdatePhase::External;
+        }
+    }
+
+    ~StateTreeExternalPhaseScope() noexcept {
+        phase_ = previous_;
+    }
+
+    StateTreeExternalPhaseScope(const StateTreeExternalPhaseScope&) = delete;
+    StateTreeExternalPhaseScope& operator=(const StateTreeExternalPhaseScope&) = delete;
+
+private:
+    StateTreeUpdatePhase& phase_;
+    StateTreeUpdatePhase previous_;
+};
+
+} // namespace
+
+StateTreeWeakExecutionContext StateTreeExecutionContext::MakeWeakExecutionContext() const noexcept {
+    StateTreeWeakExecutionContext weak;
+    if (data_.anchor_.Get() == nullptr) {
+        return weak;
+    }
+
+    if (currentNode_ != nullptr) {
+        const StateTreeExecutionCore* const core = CallbackCore();
+        weak.stateId_ = core != nullptr ? core->CurrentStateId() : 0;
+        // 실행 id가 없는 상태의 노드는 나중에도 찾을 수 없으므로 무효인 채로 둔다.
+        if (currentState_.IsValid() && weak.stateId_ == 0) {
+            return weak;
+        }
+
+        weak.executionId_ = data_.executionId_;
+        weak.node_ = StateTreeIndex16{currentNode_->NodeIndex()};
+    }
+
+    weak.anchor_ = data_.anchor_;
+    weak.tags_ = tags_;
+    return weak;
+}
+
+bool StateTreeWeakExecutionContext::IsValid() const noexcept {
+    const SharedPtr<StateTreeInstanceAnchor> anchor = anchor_.Lock();
+    return anchor.Get() != nullptr && IsNodeActive(*anchor->data);
+}
+
+bool StateTreeWeakExecutionContext::IsNodeActive(const StateTreeInstanceData& data) const noexcept {
+    if (!node_.IsValid()) {
+        return true;
+    }
+
+    const StateTreeExecutionState& state = data.ExecutionState();
+    if (!state.hasFrame || data.executionId_ != executionId_) {
+        return false;
+    }
+
+    if (stateId_ != 0 && !state.frame.activeStates.Contains(stateId_)) {
+        return false;
+    }
+
+    // condition은 들어가기를 받지 않는다.
+    if (data.Template()->Node(node_.value).Kind() == StateTreeNodeKind::Condition) {
+        return true;
+    }
+
+    const StateTreeIndex16 entered = state.frame.activeNodeIndex;
+    return entered.IsValid() && node_.value <= entered.value;
+}
+
+bool StateTreeWeakExecutionContext::RunTarget(RunFunction function, void* target) const noexcept {
+    // 부르는 동안 이 문맥 자신이 사라져도(그것을 쥔 콜백이 풀려도) 되게 필요한 것을 먼저 꺼낸다.
+    const SharedPtr<StateTreeInstanceAnchor> anchor = anchor_.Lock();
+    if (anchor.Get() == nullptr || !IsNodeActive(*anchor->data)) {
+        return false;
+    }
+
+    StateTreeInstanceData& data = *anchor->data;
+    StateTreeExecutionContext context(data, tags_);
+    context.lent_ = true;
+    if (node_.IsValid()) {
+        context.currentNode_ = &data.Template()->Node(node_.value);
+        context.afterEvaluation_ = true;
+        if (stateId_ != 0) {
+            const StateTreeActiveStates& active = data.ExecutionState().frame.activeStates;
+            context.currentState_ = active[active.IndexOfReverse(stateId_)].state;
+        }
+    }
+
+    StateTreeExecutionCore core(context);
+    const StateTreeActiveCoreScope coreScope(context.core_, core);
+    const StateTreeExternalPhaseScope phase(data.state_.phase);
+    function(context, target);
+    return true;
+}
+
+bool StateTreeWeakExecutionContext::SendEvent(tags::Tag tag, InstancedStruct<> payload,
+                                              Name origin) const noexcept {
+    bool sent = false;
+    Run([&](StateTreeExecutionContext& context) noexcept {
+        sent = context.SendEvent(tag, Move(payload), origin);
+    });
+    return sent;
+}
+
+bool StateTreeWeakExecutionContext::RequestTransition(
+    StateTreeStateHandle target, StateTreeTransitionPriority priority,
+    StateTreeSelectionFallback fallback) const noexcept {
+    return Run([&](StateTreeExecutionContext& context) noexcept {
+        context.RequestTransition(target, priority, fallback);
+    });
+}
+
+bool StateTreeWeakExecutionContext::BroadcastDelegate(
+    const StateTreeDelegateDispatcher& dispatcher) const noexcept {
+    return node_.IsValid() && Run([&](StateTreeExecutionContext& context) noexcept {
+               context.BroadcastDelegate(dispatcher);
+           });
+}
+
+bool StateTreeWeakExecutionContext::UnbindDelegate(
+    const StateTreeDelegateListener& listener) const noexcept {
+    return Run(
+        [&](StateTreeExecutionContext& context) noexcept { context.UnbindDelegate(listener); });
+}
+
+bool StateTreeWeakExecutionContext::UpdateScheduledTickRequest(
+    StateTreeScheduledTickHandle handle, StateTreeScheduledTick tick) const noexcept {
+    bool updated = false;
+    Run([&](StateTreeExecutionContext& context) noexcept {
+        updated = context.UpdateScheduledTickRequest(handle, tick);
+    });
+    return updated;
+}
+
+bool StateTreeWeakExecutionContext::FinishTask(StateTreeFinishTaskType type) const noexcept {
+    bool finished = false;
+    Run([&](StateTreeExecutionContext& context) noexcept {
+        const StateTreeRuntimeNode* const node = context.CurrentNode();
+        if (node != nullptr && node->Kind() == StateTreeNodeKind::Task) {
+            context.FinishTask(static_cast<const StateTreeRuntimeTask&>(*node), type);
+            finished = true;
+        }
+    });
+    return finished;
+}
+
+Result<void>
+StateTreeWeakExecutionContext::BindDelegate(const StateTreeDelegateListener& listener,
+                                            StateTreeDelegateCallback callback) const noexcept {
+    Result<void> bound = Result<void>::Failure(ErrorCode::NotReady);
+    Run([&](StateTreeExecutionContext& context) noexcept {
+        bound = context.BindDelegate(listener, Move(callback));
+    });
+    return bound;
+}
+
+} // namespace rocks

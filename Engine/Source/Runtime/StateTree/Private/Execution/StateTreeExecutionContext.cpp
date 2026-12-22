@@ -1,3 +1,4 @@
+#include "StateTreeActiveCoreScope.h"
 #include "StateTreeExecutionCore.h"
 #include "../StateTreeLog.h"
 
@@ -23,27 +24,6 @@ bool StateTreeContextHasTemplate(const StateTreeInstanceData& data) noexcept {
 
 // frame이 없을 때의 빈 활성 경로다.
 const StateTreeActiveStates StateTreeNoActiveStates{};
-
-// 호출 동안 문맥이 실행 핵심을 가리키게 한다(바로 처리 요청이 쓴다 — 5.6절). 콜백 안에서 다시
-// 부른 Start·Tick도 끝나면 바깥 핵심으로 되돌린다.
-class StateTreeActiveCoreScope {
-public:
-    StateTreeActiveCoreScope(StateTreeExecutionCore*& slot, StateTreeExecutionCore& core) noexcept
-        : slot_(slot), previous_(slot) {
-        slot_ = &core;
-    }
-
-    ~StateTreeActiveCoreScope() noexcept {
-        slot_ = previous_;
-    }
-
-    StateTreeActiveCoreScope(const StateTreeActiveCoreScope&) = delete;
-    StateTreeActiveCoreScope& operator=(const StateTreeActiveCoreScope&) = delete;
-
-private:
-    StateTreeExecutionCore*& slot_;
-    StateTreeExecutionCore* previous_;
-};
 
 } // namespace
 

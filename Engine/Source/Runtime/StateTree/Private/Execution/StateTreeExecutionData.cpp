@@ -153,6 +153,11 @@ void StateTreeExecutionContext::SetExternalDataCollector(
     collector_ = collector;
 }
 
+bool StateTreeExecutionContext::IsExternalDataReady() const noexcept {
+    return externalCollection_ == ExternalCollection::Succeeded &&
+           dataViewsTemplate_ == data_.Template();
+}
+
 bool StateTreeExecutionContext::ExternalDescIndex(const StateTreeExternalDataHandle& handle,
                                                   usize& index) const noexcept {
     // UE GetExternalDataPtr: 무효 handle은 콜백 검사 앞에서 빈 값이다.
@@ -169,8 +174,7 @@ bool StateTreeExecutionContext::ExternalDescIndex(const StateTreeExternalDataHan
                         "handle");
     }
 
-    if (externalCollection_ != ExternalCollection::Succeeded ||
-        dataViewsTemplate_ != data_.Template()) {
+    if (!IsExternalDataReady()) {
         platform::Fatal("StateTreeExecutionContext external data read before a successful "
                         "collection");
     }

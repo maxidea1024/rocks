@@ -18,7 +18,9 @@ enum class StateTreeUpdatePhase : uint8 {
     Unset,
     StartTree,
     StopTree,
-    TickStateTree
+    TickStateTree,
+    // 갱신 밖에서 약한 실행 문맥이 일하는 중이다(9.13절).
+    External
 };
 
 // 실행 상태다(UE FStateTreeExecutionState 중 SR1b 칸 — Docs/Design/StateTree 4.3절).

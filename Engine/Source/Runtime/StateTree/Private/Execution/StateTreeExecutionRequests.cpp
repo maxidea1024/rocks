@@ -166,6 +166,7 @@ void StateTreeExecutionCore::QueueRequest(const StateTreeTransitionRequest& requ
     state_.pendingRequests[state_.pendingRequestCount] =
         StateTreePendingTransitionRequest{sourceStateId, request};
     ++state_.pendingRequestCount;
+    data_.WakeFor(StateTreeTickReason::TransitionRequest);
 }
 
 void StateTreeExecutionCore::ConsumePendingRequests() noexcept {
@@ -213,8 +214,7 @@ void StateTreeExecutionCore::FinishTask(const StateTreeRuntimeTask& task,
         const uint32 offset = nodeIndex - state.tasksBegin;
         const StateTreeTaskStatus previous = view.Status(offset);
         const StateTreeTaskStatus kept = view.SetStatusWithPriority(offset, status);
-        state_.hasPendingCompletedState = state_.hasPendingCompletedState || view.IsCompleted();
-        BroadcastCompletion(task, previous, kept);
+        MarkTaskFinished(task, view.IsCompleted(), previous, kept);
         return;
     }
 
@@ -222,8 +222,18 @@ void StateTreeExecutionCore::FinishTask(const StateTreeRuntimeTask& task,
     const uint32 offset = nodeIndex - templ_.GlobalTasksBegin();
     const StateTreeTaskStatus previous = view.Status(offset);
     const StateTreeTaskStatus kept = view.SetStatusWithPriority(offset, status);
-    state_.hasPendingCompletedState = state_.hasPendingCompletedState || view.IsCompleted();
-    BroadcastCompletion(task, previous, kept);
+    MarkTaskFinished(task, view.IsCompleted(), previous, kept);
+}
+
+void StateTreeExecutionCore::MarkTaskFinished(const StateTreeRuntimeTask& task, bool completed,
+                                              StateTreeTaskStatus previous,
+                                              StateTreeTaskStatus status) noexcept {
+    if (completed) {
+        state_.hasPendingCompletedState = true;
+        data_.WakeFor(StateTreeTickReason::CompletedState);
+    }
+
+    BroadcastCompletion(task, previous, status);
 }
 
 } // namespace rocks

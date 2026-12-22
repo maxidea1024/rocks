@@ -63,6 +63,11 @@ public:
     // Tick마다 그 상태 task 앞에서 매개변수 binding을 다시 복사한다(UE
     // bCopyParameterBindingsOnTick).
     ROCKS_PROPERTY(Edit, Category = "State") bool copyParameterBindingsOnTick = false;
+    // 이 상태가 활성일 때 tree의 tick 간격을 customTickRate로 정한다(UE bHasCustomTickRate). 활성
+    // 상태 여럿이 정하면 가장 짧은 것이다. 스키마가 일정 tick을 허락할 때만 쓴다.
+    ROCKS_PROPERTY(Edit, Category = "State") bool hasCustomTickRate = false;
+    // tick 간격(초)이다(UE CustomTickRate). 0은 frame마다다.
+    ROCKS_PROPERTY(Edit, Category = "State") float customTickRate = 0.0f;
     // 이 상태에 들어가는 데 event가 필요한지다(UE bHasRequiredEventToEnter).
     ROCKS_PROPERTY(Edit, Category = "State") bool hasRequiredEventToEnter = false;
     // 그 event의 서술이다(UE RequiredEventToEnter). 이 상태와 자손 상태의 노드는

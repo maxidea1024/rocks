@@ -47,6 +47,7 @@ bool StateTreeExecutionContext::SendEvent(tags::Tag tag, InstancedStruct<> paylo
         return false;
     }
 
+    data_.WakeFor(StateTreeTickReason::Event);
     return true;
 }
 

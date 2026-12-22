@@ -12,6 +12,8 @@
 #include <StateTree/Execution/StateTreeActiveStates.h>
 #include <StateTree/Execution/StateTreeDataView.h>
 #include <StateTree/Execution/StateTreeLoopEvents.h>
+#include <StateTree/Execution/StateTreeScheduledTick.h>
+#include <StateTree/Execution/StateTreeScheduledTickHandle.h>
 #include <StateTree/Execution/StateTreeSharedEvent.h>
 #include <StateTree/Execution/StateTreeStartParameters.h>
 #include <StateTree/Execution/StateTreeTransitionRequest.h>
@@ -31,6 +33,7 @@ class StateTreeInstanceData;
 class StateTreeRuntimeNode;
 class StateTreeRuntimeTask;
 class StateTreeTemplate;
+class StateTreeWeakExecutionContext;
 struct StateTreeDelegateDispatcher;
 struct StateTreePropertyRef;
 
@@ -178,8 +181,49 @@ public:
 
     // dispatcher를 듣는 콜백을 묶은 순서로 바로 부르고, 활성 상태의 OnDelegate 전환이 다음 판정에서
     // 보게 한다(UE BroadcastDelegate). 노드 콜백 안에서만 부른다 — 밖이면 Error 뒤 무시한다. 상태를
-    // 나간 노드의 콜백과, 부르는 동안 새로 묶은 콜백은 부르지 않는다.
+    // 나간 노드의 콜백과, 부르는 동안 새로 묶은 콜백은 부르지 않는다. 콜백은 이 문맥을 받으므로
+    // 갱신 밖에서 알리면 외부 data를 읽을 수 없다(StateTreeDelegateCallback).
     void BroadcastDelegate(const StateTreeDelegateDispatcher& dispatcher) noexcept;
+
+    // ---- 콜백 밖에서 이어 쓰기(9.13절)
+
+    // 지금 콜백 중인 노드·상태를 기억하는 약한 실행 문맥이다(UE MakeWeakExecutionContext). 비동기
+    // 일이 끝났을 때 그 노드가 아직 돌고 있으면 그것으로 이어 간다. 콜백 밖에서 만들면 instance
+    // data만 가리킨다. 예는 StateTreeWeakExecutionContext.h에 있다.
+    StateTreeWeakExecutionContext MakeWeakExecutionContext() const noexcept;
+
+    // 지금 콜백 중인 노드다(밖이면 nullptr).
+    const StateTreeRuntimeNode* CurrentNode() const noexcept {
+        return currentNode_;
+    }
+
+    // 지금 콜백 중인 노드의 입력·출력 binding을 다시 복사한다(UE 같은 이름). 콜백이 기다리는 동안
+    // 바뀐 입력을 읽거나, 비동기로 채운 출력을 바로 내보낼 때 쓴다. 모든 복사를 했거나 binding이
+    // 없으면 참이다. 거짓: 소스 자리가 지금 없어 일부를 건너뜀, 할당 실패(Error 뒤 tree를 멈춘다),
+    // 노드 콜백 밖(Error).
+    bool CopyInputBindings() noexcept;
+    bool CopyOutputBindings() noexcept;
+
+    // ---- 일정 tick(9.13절). 스키마의 IsScheduledTickAllowed가 참인 tree만 재운다.
+
+    // 다음에 언제 Tick을 불러야 하는지다(UE GetNextScheduledTick). 가진 쪽이 Start·Tick 뒤에
+    // 묻는다. 그 뒤 갱신 밖에서 일이 생기면 StateTreeTickScheduler가 알린다. 자다 깬 Tick에는
+    // 실제로 지난 시간을 넘긴다.
+    StateTreeScheduledTick NextScheduledTick() const noexcept;
+
+    // 이 실행이 tick 때에 넣을 요청을 더한다(UE AddScheduledTickRequest). 여러 요청은 EveryFrame,
+    // NextFrame, 가장 짧은 시간 순으로 하나를 고른다. 상태를 나가도 남으므로 노드는 ExitState에서
+    // 지운다. Start·Stop은 모두 지운다. 오류: 실행 중이 아님 NotReady, 할당 실패 OutOfMemory.
+    //
+    // 사용 예(0.5초마다 도는 task):
+    //   auto added = context.AddScheduledTickRequest(StateTreeScheduledTick::After(0.5f));
+    Result<StateTreeScheduledTickHandle>
+    AddScheduledTickRequest(StateTreeScheduledTick tick) noexcept;
+
+    // 요청을 바꾸거나 지운다. handle의 요청이 없으면 거짓이다.
+    bool UpdateScheduledTickRequest(StateTreeScheduledTickHandle handle,
+                                    StateTreeScheduledTick tick) noexcept;
+    bool RemoveScheduledTickRequest(StateTreeScheduledTickHandle handle) noexcept;
 
     // tree 실행 상태다(UE GetStateTreeRunStatus — 시작 전·Stop 뒤 Unset).
     StateTreeRunStatus RunStatus() const noexcept;
@@ -236,6 +280,13 @@ public:
     // 콜백 중인 노드가 없거나 이 문맥의 수집이 성공하지 않았거나 handle이 이 template의 서술과
     // 맞지 않으면 Fatal이다.
 
+    // 이 문맥으로 외부 data를 읽어도 되는지다(수집이 성공했다). 갱신이 부른 콜백에서는 늘 참이고,
+    // 약한 문맥의 Run 안과 거기서 알린 콜백에서는 거짓이다.
+    //
+    // 사용 예(delegate 콜백):
+    //   if (context.IsExternalDataReady()) { Use(*context.ExternalDataAs<Health>(health_)); }
+    bool IsExternalDataReady() const noexcept;
+
     // 수집한 view다(선택 data가 없으면 빈 view).
     StateTreeDataView ExternalData(const StateTreeExternalDataHandle& handle) const noexcept;
 
@@ -252,6 +303,7 @@ public:
 
 private:
     friend class StateTreeExecutionCore;
+    friend class StateTreeWeakExecutionContext;
     friend struct StateTreePropertyRef;
 
     // 외부 data 수집 결과다(문맥마다 한 번 — UE CollectedExternalCache, 6.6절 2).
@@ -278,6 +330,10 @@ private:
         return currentNode_ != nullptr ? core_ : nullptr;
     }
 
+    void ReportOutsideCallback(StringView function) const noexcept;
+    // 요청이 바뀐 뒤 다음 tick 때가 previous와 다르면 깨운다.
+    void WakeForScheduledTick(const StateTreeScheduledTick& previous) noexcept;
+
     StateTreeInstanceData& data_;
     const tags::TagDictionary* tags_ = nullptr;
     StateTreeExternalDataCollector* collector_ = nullptr;
@@ -292,6 +348,11 @@ private:
     const StateTreeRuntimeNode* currentNode_ = nullptr;
     // 지금 콜백 중인 노드가 속한 상태다(UE CurrentlyProcessedState — 전역 노드는 무효, 5.6절).
     StateTreeStateHandle currentState_;
+    // 약한 문맥이 빌려준 문맥이다. 문맥 data가 없으므로 Stop은 늘 미룬다(9.13절).
+    bool lent_ = false;
+    // 지금 노드를 나중에 부른 것이다(delegate 콜백·약한 문맥). condition의 평가 범위 instance는
+    // 이미 없다.
+    bool afterEvaluation_ = false;
 };
 
 } // namespace rocks

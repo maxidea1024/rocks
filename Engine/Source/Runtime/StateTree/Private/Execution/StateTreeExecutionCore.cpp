@@ -1,4 +1,5 @@
 #include "StateTreeExecutionCore.h"
+#include "StateTreeCompletionViews.h"
 #include "../StateTreeLog.h"
 
 #include <Core/Move.h>
@@ -180,6 +181,12 @@ StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) n
         return StateTreeRunStatus::Failed;
     }
 
+    // 빌려준 문맥에는 나가기 콜백이 쓸 문맥 data가 없다 — 수집하지 않고 미룬다(SRD72). 온전한
+    // 문맥이어도 약한 문맥의 Run 안이면 콜백이 도는 중이라 똑같이 미룬다.
+    if (context_.lent_ || state_.phase == StateTreeUpdatePhase::External) {
+        return DeferExternalStop(completion);
+    }
+
     // 6.6절: 미룰 Stop도 먼저 수집한다(UE :1689 순서). 실패면 멈추지 않는다.
     if (!CollectActiveExternalData("Stop", false)) {
         return StateTreeRunStatus::Failed;
@@ -209,6 +216,21 @@ StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) n
     // 4.6절 5: UE InstanceData.Reset — treeRunStatus도 Unset이 된다.
     data_.ResetExecution();
     return result;
+}
+
+StateTreeRunStatus
+StateTreeExecutionCore::DeferExternalStop(StateTreeRunStatus completion) noexcept {
+    const bool updating = state_.phase != StateTreeUpdatePhase::External;
+    if (!updating && state_.treeRunStatus != StateTreeRunStatus::Running) {
+        return state_.treeRunStatus;
+    }
+
+    const bool finished =
+        completion != StateTreeRunStatus::Unset && completion != StateTreeRunStatus::Running;
+    Log::Trace(LogStateTree, "Deferring Stop until the next update");
+    state_.requestedStop = finished ? completion : StateTreeRunStatus::Stopped;
+    data_.WakeFor(StateTreeTickReason::StopRequest);
+    return StateTreeRunStatus::Running;
 }
 
 StateTreeRunStatus StateTreeExecutionCore::Tick(float deltaTime) noexcept {
@@ -248,6 +270,12 @@ StateTreeRunStatus StateTreeExecutionCore::TickPrelude(StringView function) noex
         return StateTreeRunStatus::Failed;
     }
 
+    // 빌려준 문맥은 늘 갱신 중이다. 문맥 data가 없으므로 수집보다 먼저 거부한다.
+    if (context_.lent_) {
+        ReportTickWhileUpdating();
+        return StateTreeRunStatus::Failed;
+    }
+
     if (!CollectActiveExternalData(function, false)) {
         return StateTreeRunStatus::Failed;
     }
@@ -257,8 +285,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickPrelude(StringView function) noex
     }
 
     if (state_.phase != StateTreeUpdatePhase::Unset) {
-        Log::Error(LogStateTree, "State Tree ({Asset}) can't be ticked while it is updating",
-                   templ_.AssetName());
+        ReportTickWhileUpdating();
         return StateTreeRunStatus::Failed;
     }
 
@@ -268,6 +295,11 @@ StateTreeRunStatus StateTreeExecutionCore::TickPrelude(StringView function) noex
 
     state_.phase = StateTreeUpdatePhase::TickStateTree;
     return StateTreeRunStatus::Running;
+}
+
+void StateTreeExecutionCore::ReportTickWhileUpdating() const noexcept {
+    Log::Error(LogStateTree, "State Tree ({Asset}) can't be ticked while it is updating",
+               templ_.AssetName());
 }
 
 StateTreeRunStatus StateTreeExecutionCore::TickPostlude() noexcept {
@@ -346,7 +378,11 @@ void* StateTreeExecutionCore::NodeInstance(const StateTreeRuntimeNode& node,
         slot = handle.index < data_.slots_.Size() ? &data_.slots_[handle.index] : nullptr;
         break;
     case StateTreeDataSourceType::EvaluationScopeInstanceData: {
-        // 평가 범위 instance는 그 목록을 평가하는 동안만 산다(지금 노드 확인이 보장한다).
+        // 평가 범위 instance는 그 목록을 평가하는 동안만 산다.
+        if (context_.afterEvaluation_) {
+            return nullptr;
+        }
+
         const StateTreeRuntimeCondition& condition =
             static_cast<const StateTreeRuntimeCondition&>(node);
         type = templ_.InstanceTemplates()[node.InstanceTemplateIndex().value].Type().Id();
@@ -385,31 +421,25 @@ uint32 StateTreeExecutionCore::NextStateId() noexcept {
     return state_.uniqueIdGenerator;
 }
 
+uint32 StateTreeExecutionCore::CurrentStateId() const noexcept {
+    const uint32 selected =
+        selection_ != nullptr ? selection_->states.IdOfReverse(context_.currentState_) : 0;
+    return selected != 0 ? selected : state_.frame.activeStates.IdOfReverse(context_.currentState_);
+}
+
 void StateTreeExecutionCore::RequestStop(StateTreeRunStatus status) noexcept {
     state_.requestedStop = StateTreePriorityRunStatus(state_.requestedStop, status);
+    // 갱신 밖(약한 문맥의 Run)에서 생긴 실패다. 자는 tree도 다음 Tick에 멈추게 한다.
+    data_.WakeFor(StateTreeTickReason::StopRequest);
 }
 
 StateTreeTasksCompletionStatus StateTreeExecutionCore::GlobalTasksStatus() noexcept {
-    StateTreeExecutionFrame& frame = state_.frame;
-    return StateTreeTasksCompletionStatus(
-        &frame.firstCompletionBits[0], &frame.secondCompletionBits[0],
-        templ_.CompletionGlobalTasksMask(), 0, templ_.GlobalTasksNum(),
-        templ_.CompletionGlobalTasksControl());
+    return StateTreeGlobalTasksView(state_.frame, templ_);
 }
 
 StateTreeTasksCompletionStatus
 StateTreeExecutionCore::StateTasksStatus(StateTreeStateHandle state) noexcept {
-    const StateTreeCompactState& compact = StateOf(state);
-    StateTreeExecutionFrame& frame = state_.frame;
-    const uint32 buffer = compact.completionTasksMaskBufferIndex;
-    if (buffer >= StateTreeMaxTasksStatusMasks) {
-        platform::Fatal("StateTree state completion buffer is out of range");
-    }
-
-    return StateTreeTasksCompletionStatus(
-        &frame.firstCompletionBits[buffer], &frame.secondCompletionBits[buffer],
-        compact.completionTasksMask, compact.completionTasksMaskBitsOffset, compact.tasksNum,
-        compact.completionTasksControl);
+    return StateTreeStateTasksView(state_.frame, StateOf(state));
 }
 
 const StateTreeCompactState&

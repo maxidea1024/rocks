@@ -54,16 +54,19 @@ void StateTreeExecutionContext::BroadcastDelegate(
     const StateTreeDelegateDispatcher& dispatcher) noexcept {
     StateTreeExecutionCore* const core = CallbackCore();
     if (core == nullptr) {
-        const StateTreeTemplate* const templ = data_.Template();
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) BroadcastDelegate was called outside a node callback",
-                   templ != nullptr ? templ->AssetName() : StringView("None"));
+        ReportOutsideCallback("BroadcastDelegate");
         return;
     }
 
     if (dispatcher.IsBound()) {
         core->BroadcastDelegate(dispatcher.index);
     }
+}
+
+void StateTreeExecutionContext::ReportOutsideCallback(StringView function) const noexcept {
+    const StateTreeTemplate* const templ = data_.Template();
+    Log::Error(LogStateTree, "State Tree ({Asset}) {Function} was called outside a node callback",
+               templ != nullptr ? templ->AssetName() : StringView("None"), function);
 }
 
 // ---- 실행기
@@ -120,8 +123,10 @@ void StateTreeExecutionCore::CallListeners(StateTreeIndex16 dispatcher) noexcept
             state = active[activeIndex].state;
         }
 
-        CallNode(state, templ_.Node(entry.node.value),
-                 [&]() noexcept { static_cast<void>(entry.callback.ExecuteIfBound(context_)); });
+        CallNode(state, templ_.Node(entry.node.value), [&]() noexcept {
+            context_.afterEvaluation_ = true;
+            static_cast<void>(entry.callback.ExecuteIfBound(context_));
+        });
     }
 }
 
@@ -147,6 +152,7 @@ void StateTreeExecutionCore::MarkBroadcast(StateTreeIndex16 dispatcher) noexcept
             if (transition.transitionEnabled && transition.requiredDelegate == dispatcher) {
                 // CreateFrame이 자리를 잡아 두었으므로 실패하지 않는다.
                 static_cast<void>(broadcasts.TryPushBack(dispatcher));
+                data_.WakeFor(StateTreeTickReason::Delegate);
                 return;
             }
         }

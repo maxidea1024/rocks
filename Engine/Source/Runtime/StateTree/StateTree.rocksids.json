@@ -220,6 +220,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeState::customTickRate",
+      "id": "71440415775e4491af3e82f47c44242f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeState::enabled",
       "id": "d32738e09afd40edabcef9a6a83a651e",
       "aliases": [],
@@ -229,6 +236,13 @@
       "kind": "field",
       "name": "rocks::StateTreeState::enterConditions",
       "id": "1ca52e0673994e678a3a68c8c16da301",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::hasCustomTickRate",
+      "id": "2c2a5e0c0f1c40d884f1e648b19fadbc",
       "aliases": [],
       "retired": false
     },

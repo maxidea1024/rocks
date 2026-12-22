@@ -41,6 +41,7 @@ constexpr uint8 ConditionIndent = 2;
 constexpr StringView ParameterName = "Value";
 constexpr int32 GlobalParameterValue = 11;
 constexpr int32 StateParameterValue = 13;
+constexpr float CustomTickRate = 0.5f;
 // event 서술의 태그다.
 constexpr Guid EventTag{0x5352336100000000ull, 1};
 
@@ -66,6 +67,9 @@ bool FillParameters(state_tree_test::TreeScene& scene, ObjectHandle tree,
     treeData->parametersId = scene.NextId();
     rootData->parametersId = scene.NextId();
     rootData->copyParameterBindingsOnTick = true;
+    rootData->hasCustomTickRate = true;
+    rootData->customTickRate = CustomTickRate;
+    scene.Schema(tree)->allowScheduledTick = true;
     const StateTreeBindingSegment value[] = {
         state_tree_binding_test::Segment(state_tree_parameter_test::BagField(0))};
     return state_tree_binding_test::Bind(
@@ -203,6 +207,7 @@ bool SameState(const StateTreeCompactState& a, const StateTreeCompactState& b) n
            a.parameterTemplateIndex == b.parameterTemplateIndex &&
            a.parameterBindingsBatch == b.parameterBindingsBatch &&
            a.copyParameterBindingsOnTick == b.copyParameterBindingsOnTick &&
+           a.hasCustomTickRate == b.hasCustomTickRate && a.customTickRate == b.customTickRate &&
            a.completionTasksMask == b.completionTasksMask &&
            a.completionTasksMaskBufferIndex == b.completionTasksMaskBufferIndex &&
            a.completionTasksMaskBitsOffset == b.completionTasksMaskBitsOffset &&
@@ -313,6 +318,8 @@ TEST(StateTreeCompile_Deterministic) {
     CHECK(!templ.DefaultParameters().IsEmpty() && !StateDefaults(templ, 0).IsEmpty());
     CHECK(templ.States()[0].parameterBindingsBatch.IsValid());
     CHECK(templ.States()[0].copyParameterBindingsOnTick);
+    CHECK(templ.States()[0].hasCustomTickRate);
+    CHECK(templ.States()[0].customTickRate == CustomTickRate);
     CHECK(templ.PropertyReferences().Size() == 1 && ReferenceOf(templ).value == 0);
     CHECK(templ.NeedsTagDictionary() && templ.States()[1].hasRequiredEvent);
     CHECK(templ.States()[1].requiredEventToEnter.payloadType ==
@@ -426,6 +433,7 @@ TEST(StateTreeAsset_PackageRoundTrip) {
     CHECK(root->parametersId == source->parametersId);
     CHECK(!root->parameters.IsEmpty() && SameParameters(root->parameters, source->parameters));
     CHECK(root->copyParameterBindingsOnTick);
+    CHECK(root->hasCustomTickRate && root->customTickRate == CustomTickRate);
     // 전역 → R 매개변수 복사와 K의 property ref다.
     CHECK(loadedTree->bindings.Size() == 2);
     REQUIRE(root->children.Size() == 1 && root->tasks.Size() == 1);

@@ -248,6 +248,7 @@ Result<void> StateTreeCompiler::CreateStateTasks(uint16 stateIndex) noexcept {
     static_cast<StateTreeCompactParameters*>(parameters.Value().Data())->parameters =
         Move(copied.Value());
     compact.copyParameterBindingsOnTick = state.copyParameterBindingsOnTick;
+    SetCustomTickRate(stateIndex, state, compact);
     auto parameterTemplate = AddInstanceTemplate(Move(parameters.Value()));
     if (!parameterTemplate) {
         return Result<void>::Failure(parameterTemplate.Error());

@@ -61,6 +61,12 @@ public:
     // 노드가 아니면 Fatal이다.
     void* NodeInstance(const StateTreeRuntimeNode& node, TypeId& type) noexcept;
 
+    // 지금 노드의 묶음(입력 또는 출력)을 복사한다. 모두 복사했으면 참이다(9.13절).
+    bool CopyCurrentBindings(StateTreeIndex16 batch) noexcept;
+
+    // 지금 콜백 중인 상태의 실행 id다. 고르는 중이면 선택의 것이 먼저다. 어디에도 없으면 0이다.
+    uint32 CurrentStateId() const noexcept;
+
     // ---- StateTreeExecutionReferences.cpp (8.7절 — StateTreePropertyRef가 부른다)
     // 참조 index가 가리키는 값을 value(end가 말하는 C++ 형식 값)에 복사하거나 value에서 쓴다.
     // 오류는 StateTreePropertyRef의 것이다.
@@ -118,10 +124,12 @@ private:
         StateTreeExecutionContext& context;
         const StateTreeRuntimeNode* previousNode;
         StateTreeStateHandle previousState;
+        bool previousAfterEvaluation;
 
         ~CurrentNodeRestore() noexcept {
             context.currentNode_ = previousNode;
             context.currentState_ = previousState;
+            context.afterEvaluation_ = previousAfterEvaluation;
         }
     };
 
@@ -188,9 +196,11 @@ private:
     template <class Call>
     auto CallNode(StateTreeStateHandle state, const StateTreeRuntimeNode& node,
                   Call&& call) noexcept {
-        CurrentNodeRestore restore{context_, context_.currentNode_, context_.currentState_};
+        CurrentNodeRestore restore{context_, context_.currentNode_, context_.currentState_,
+                                   context_.afterEvaluation_};
         context_.currentNode_ = &node;
         context_.currentState_ = state;
+        context_.afterEvaluation_ = false;
         return call();
     }
 
@@ -198,6 +208,9 @@ private:
     // prelude가 Running이 아니면 그 결과를 바로 돌려준다.
     StateTreeRunStatus TickPrelude(StringView function) noexcept;
     StateTreeRunStatus TickPostlude() noexcept;
+    void ReportTickWhileUpdating() const noexcept;
+    // 약한 문맥의 Run 안에서 부른 Stop이다: 다음 갱신이 멈추게 적고 깨운다(9.13절).
+    StateTreeRunStatus DeferExternalStop(StateTreeRunStatus completion) noexcept;
     // 4.7절 2·3.
     void TickUpdateTasksInternal(float deltaTime) noexcept;
     void TickTriggerTransitionsInternal() noexcept;
@@ -291,6 +304,9 @@ private:
     bool TriggerTransitions() noexcept;
     // 5.4절 4: 대기열 요청을 넣은 순서대로 판정에 넣고 대기열을 비운다.
     void ConsumePendingRequests() noexcept;
+    // FinishTask의 끝이다: 상태(또는 전역)가 끝났으면 적고, task의 끝남을 알린다.
+    void MarkTaskFinished(const StateTreeRuntimeTask& task, bool completed,
+                          StateTreeTaskStatus previous, StateTreeTaskStatus status) noexcept;
     // 5.4절 3: 판정 밖 요청을 대기열에 넣는다.
     void QueueRequest(const StateTreeTransitionRequest& request) noexcept;
     void TriggerStateTransitions(uint32 activeIndex) noexcept;

@@ -44,6 +44,26 @@ bool OpenParameterSource(PropertyBag* parameters, TypeId type, void*& memory) no
 
 } // namespace
 
+bool StateTreeExecutionContext::CopyInputBindings() noexcept {
+    StateTreeExecutionCore* const core = CallbackCore();
+    if (core == nullptr) {
+        ReportOutsideCallback("CopyInputBindings");
+        return false;
+    }
+
+    return core->CopyCurrentBindings(currentNode_->BindingsBatch());
+}
+
+bool StateTreeExecutionContext::CopyOutputBindings() noexcept {
+    StateTreeExecutionCore* const core = CallbackCore();
+    if (core == nullptr) {
+        ReportOutsideCallback("CopyOutputBindings");
+        return false;
+    }
+
+    return core->CopyCurrentBindings(currentNode_->OutputBindingsBatch());
+}
+
 bool StateTreeExecutionCore::CopyInputs(const StateTreeRuntimeNode& node) noexcept {
     const StateTreeIndex16 batch = node.BindingsBatch();
     return !batch.IsValid() ||
@@ -55,6 +75,20 @@ void StateTreeExecutionCore::CopyOutputs(const StateTreeRuntimeNode& node) noexc
     if (batch.IsValid()) {
         static_cast<void>(CopyBatch(batch, BindingTarget(node)));
     }
+}
+
+bool StateTreeExecutionCore::CopyCurrentBindings(StateTreeIndex16 batch) noexcept {
+    if (!batch.IsValid()) {
+        return true;
+    }
+
+    // 평가가 끝난 condition에는 복사할 instance가 없다.
+    const StateTreeRuntimeNode& node = *context_.currentNode_;
+    if (context_.afterEvaluation_ && node.Kind() == StateTreeNodeKind::Condition) {
+        return false;
+    }
+
+    return CopyBatch(batch, BindingTarget(node)) == StateTreeCopyBatchResult::Copied;
 }
 
 void StateTreeExecutionCore::CopyAllBindingsOnExit() noexcept {

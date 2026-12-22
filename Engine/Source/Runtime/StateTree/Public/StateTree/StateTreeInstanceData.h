@@ -11,11 +11,16 @@
 #include <StateTree/Execution/StateTreeDelayedTransition.h>
 #include <StateTree/Execution/StateTreeEventQueue.h>
 #include <StateTree/Execution/StateTreeExecutionState.h>
+#include <StateTree/Execution/StateTreeInstanceAnchor.h>
+#include <StateTree/Execution/StateTreeScheduledTickRequests.h>
+#include <StateTree/Execution/StateTreeTickReason.h>
 #include <StateTree/StateTreeInstanceValue.h>
 #include <StateTree/StateTreeTemplate.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
+
+class StateTreeTickScheduler;
 
 // StateTree 실행 상태다(UE FStateTreeInstanceData — Docs/Design/StateTree 3.8·4.3절). 컴포넌트가
 // 가지고 StateTreeExecutionContext가 빌려 실행한다. template, 실행 상태(frame 하나), 전역 자리,
@@ -36,10 +41,11 @@ public:
     StateTreeInstanceData& operator=(const StateTreeInstanceData&) = delete;
 
     // templ을 쥐고 실행 상태를 초기값으로 둔다(앞 상태는 먼저 Reset한다). 자리는 Start가
-    // 만든다(SRD25). 오류: 빈 templ InvalidArgument.
+    // 만든다(SRD25). 오류: 빈 templ InvalidArgument, 할당 실패 OutOfMemory.
     Result<void> Initialize(SharedPtr<const StateTreeTemplate> templ) noexcept;
 
-    // 모든 자리를 소멸하고 template을 놓는다. 실행 중(노드 콜백 안)에 부르면 안 된다.
+    // 모든 자리를 소멸하고 template을 놓는다. 이 data의 약한 실행 문맥은 모두 무효가 된다. 실행
+    // 중(노드 콜백 안)에 부르면 안 된다.
     void Reset() noexcept;
 
     const StateTreeTemplate* Template() const noexcept {
@@ -70,6 +76,12 @@ public:
         return delayedTransitions_.View();
     }
 
+    // 자는 tree를 깨울 때 부를 쪽이다(9.13절 — nullptr이면 부르지 않는다). 이 data보다 오래 살아야
+    // 한다. Initialize·Reset 뒤에도 그대로다.
+    void SetTickScheduler(StateTreeTickScheduler* scheduler) noexcept {
+        tickScheduler_ = scheduler;
+    }
+
     // 전역 자리 수다(frame이 없으면 0).
     usize GlobalSlotCount() const noexcept {
         return globals_.Size();
@@ -90,6 +102,7 @@ public:
 private:
     friend class StateTreeExecutionContext;
     friend class StateTreeExecutionCore;
+    friend class StateTreeWeakExecutionContext;
 
     const StateTreeInstanceValue* Slot(StateTreeDataHandle handle) const noexcept;
 
@@ -104,14 +117,26 @@ private:
     // 둔다).
     void ResetExecution() noexcept;
 
+    // 갱신 밖에서 생긴 다음 일을 tickScheduler_에 알린다. 갱신 중이거나 돌고 있지 않으면 아무 일도
+    // 없다(구현은 StateTreeExecutionSchedule.cpp).
+    void WakeFor(StateTreeTickReason reason) noexcept;
+
     Allocator& allocator_;
     SharedPtr<const StateTreeTemplate> template_;
+    // 약한 실행 문맥이 이 data를 찾는 연결점이다(template이 있는 동안 있다).
+    SharedPtr<StateTreeInstanceAnchor> anchor_;
+    StateTreeTickScheduler* tickScheduler_ = nullptr;
+    // 지금(또는 마지막) 실행의 번호다. frame을 만들 때마다 바뀌고 Stop이 되돌리지 않는다. 0은 아직
+    // 없음이다.
+    uint32 executionId_ = 0;
     StateTreeExecutionState state_;
     PropertyBag globalParameters_;
     StateTreeEventQueue events_;
     Array<StateTreeDelayedTransition> delayedTransitions_;
     // 노드가 묶은 delegate 콜백이다(9.12절).
     StateTreeActiveListeners listeners_;
+    // 노드의 일정 tick 요청이다(9.13절).
+    StateTreeScheduledTickRequests scheduledTickRequests_;
     // OnDelegate 전환이 볼 dispatcher 번호다. 앞 processingBroadcasts_개는 지금 판정이 보는 것이고
     // 그 뒤는 다음 판정이 볼 것이다. frame이 두 몫의 자리를 잡아 둔다.
     Array<StateTreeIndex16> broadcasts_;

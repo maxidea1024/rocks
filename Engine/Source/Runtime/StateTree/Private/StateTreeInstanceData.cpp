@@ -16,7 +16,8 @@ constexpr usize StateTreeBroadcastLists = 2;
 
 StateTreeInstanceData::StateTreeInstanceData(Allocator& allocator) noexcept
     : allocator_(allocator), events_(allocator), delayedTransitions_(allocator),
-      listeners_(allocator), broadcasts_(allocator), globals_(allocator), slots_(allocator) {
+      listeners_(allocator), scheduledTickRequests_(allocator), broadcasts_(allocator),
+      globals_(allocator), slots_(allocator) {
 }
 
 StateTreeInstanceData::~StateTreeInstanceData() noexcept {
@@ -29,11 +30,19 @@ Result<void> StateTreeInstanceData::Initialize(SharedPtr<const StateTreeTemplate
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    auto anchor = SharedPtr<StateTreeInstanceAnchor>::TryMake(allocator_);
+    if (!anchor) {
+        return Result<void>::Failure(anchor.Error());
+    }
+
+    anchor_ = Move(anchor.Value());
+    anchor_->data = this;
     template_ = Move(templ);
     return Result<void>::Success();
 }
 
 void StateTreeInstanceData::Reset() noexcept {
+    anchor_.Reset();
     ResetExecution();
     template_.Reset();
 }
@@ -93,6 +102,12 @@ Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexc
     state_.frame = StateTreeExecutionFrame{};
     state_.frame.rootState = root;
     state_.hasFrame = true;
+    // 0은 없음이라 건너뛴다.
+    ++executionId_;
+    if (executionId_ == 0) {
+        ++executionId_;
+    }
+
     return Result<void>::Success();
 }
 
@@ -101,6 +116,7 @@ void StateTreeInstanceData::DestroyFrame() noexcept {
     listeners_.Clear();
     broadcasts_.Clear();
     processingBroadcasts_ = 0;
+    scheduledTickRequests_.Clear();
     // 활성 자리(잎 쪽이 뒤)를 먼저, 그다음 전역 자리를 만든 역순으로 소멸한다.
     slots_.Empty();
     globals_.Empty();

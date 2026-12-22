@@ -221,6 +221,11 @@ public:
         return needsTagDictionary_;
     }
 
+    // 할 일이 없으면 재울 수 있는지다(컴파일 때 스키마의 값 — 9.13절).
+    bool IsScheduledTickAllowed() const noexcept {
+        return scheduledTickAllowed_;
+    }
+
 private:
     friend class StateTreeCompiler;
     friend class StateTreeBindingCompiler;
@@ -266,6 +271,7 @@ private:
     uint16 globalInstanceDataNum_ = 0;
     StateTreeTaskCompletionType completionGlobalTasksControl_ = StateTreeTaskCompletionType::Any;
     bool needsTagDictionary_ = false;
+    bool scheduledTickAllowed_ = false;
     bool hasGlobalTickTasks_ = false;
     bool hasGlobalTransitionTasks_ = false;
     bool cachedRequestGlobalTick_ = false;
