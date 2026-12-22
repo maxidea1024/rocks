@@ -18,6 +18,7 @@
     {symbol: "AssetEditorArgs", name: "toolBar", reason: "menu registry name (identifier), not shown as text"},
     {symbol: "AssetEditorDesc", name: "name", reason: "asset editor name (identifier for menu and layout file names), not shown as text"},
     {symbol: "AssetKindRegistry::MenuName", name: "out", reason: "output buffer for the menu registry name (identifier)"},
+    {symbol: "AssetPreviewProfile", name: "name", reason: "profile name typed by the user, shown as entered"},
     {symbol: "AssetReferenceParts", name: "path", reason: "path or URL, not translated"},
     {symbol: "AssetReferenceParts", name: "toolName", reason: "asset reference syntax part (tool type name, UE export text), not translated"},
     {symbol: "BasicShape", name: "name", reason: "class icon table key and base of the placed object name (identifier), not shown as text"},
