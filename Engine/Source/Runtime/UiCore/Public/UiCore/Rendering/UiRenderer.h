@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/Rendering/ColorVision.h>
+#include <UiCore/Rendering/UiHdrOutput.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiCore/Rendering/UiMaterial.h>
 
@@ -148,6 +149,15 @@ public:
     //   windows.Renderer().SetColorVision({ColorVisionType::Deuteranope, 1.0f, true, false});
     Result<void> SetColorVision(const ColorVisionSettings& settings) noexcept;
     const ColorVisionSettings& ColorVision() const noexcept;
+    // 창을 HDR 화면에 내는 설정을 정한다(Docs/Design/Renderer 51.8.17절). 모든 창에 걸고, 화면의
+    // HDR이 꺼져 있는 창은 SDR 그대로다. 같은 값이면 아무 일도 없어 프레임마다 불러도 된다. 창은
+    // 바뀐 것이 없어도 다시 그려진다. 실패: 범위 밖 값은 InvalidArgument, HDR 창을 내지 못하는
+    // 렌더러는 Unsupported, 렌더 lane 게시 실패. 실패하면 앞 설정을 그대로 쓴다.
+    //
+    // 사용 예:
+    //   renderer.SetHdrOutput({.enabled = true, .encoding = UiHdrEncoding::ScRgb});
+    Result<void> SetHdrOutput(const UiHdrOutputSettings& settings) noexcept;
+    const UiHdrOutputSettings& HdrOutput() const noexcept;
     // 창 전체의 색을 바꾸는 설정이 바뀔 때마다 는다. 창은 그리기 목록이 바뀐 프레임만 제출하므로 이
     // 값이 달라지면 목록이 같아도 다시 제출한다.
     uint64 OutputRevision() const noexcept;
@@ -164,10 +174,13 @@ public:
 protected:
     // SetColorVision이 고친 설정을 구현에 넘긴다. 기본은 Unsupported다.
     virtual Result<void> ApplyColorVision(const ColorVisionSettings& settings) noexcept;
+    // SetHdrOutput이 고친 설정을 구현에 넘긴다. 기본은 Unsupported다.
+    virtual Result<void> ApplyHdrOutput(const UiHdrOutputSettings& settings) noexcept;
 
 private:
     UiDrawBuffer buffer_;
     ColorVisionSettings colorVision_;
+    UiHdrOutputSettings hdrOutput_;
     uint64 outputRevision_ = 0;
     bool acquired_ = false;
 };

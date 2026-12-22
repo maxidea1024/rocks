@@ -62,10 +62,10 @@ inline bool FillUiLayout(const shader::ShaderTypeDesc& type,
         return false;
     }
 
-    const char* const textures[] = {UiTextureName,          UiBackdropName,
-                                    UiBlurResultName,       UiBlurSourceName,
-                                    UiGlassFieldName,       render::CopyTextureSourceName,
-                                    UiColorVisionSourceName};
+    const char* const textures[] = {
+        UiTextureName,           UiBackdropName,   UiBlurResultName,
+        UiBlurSourceName,        UiGlassFieldName, render::CopyTextureSourceName,
+        UiColorVisionSourceName, UiHdrSceneName,   UiHdrLayerName};
     for (uint16 slot = 0; slot < sizeof(textures) / sizeof(textures[0]); ++slot) {
         shader::ShaderBindingResource texture;
         texture.kind = shader::ShaderResourceKind::SampledTexture;

@@ -358,6 +358,8 @@ ROCKS_RENDERER_API void FillViewDisplayOutput(ViewDisplayOutput& out,
                                               const graphics::SwapChainDisplay* display) noexcept;
 // 설정 render.hdr.enable 값이다. 호스트가 창의 스왑체인을 HDR로 바꿀지 정한다.
 ROCKS_RENDERER_API bool HdrOutputSetting() noexcept;
+// 설정 render.hdr.paper_white 값(nit)이다. 창 합성의 장면 흰색이다(51.8.17절).
+ROCKS_RENDERER_API float HdrPaperWhiteSetting() noexcept;
 
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에

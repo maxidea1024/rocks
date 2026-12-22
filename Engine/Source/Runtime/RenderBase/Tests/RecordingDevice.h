@@ -290,6 +290,16 @@ public:
         acceptsHdr_ = acceptsHdr;
     }
 
+    // None이 아니면 QuerySwapChainDisplay가 이 오류로 실패한다(창이 화면 밖이면 NotFound).
+    void SetDisplayQueryError(ErrorCode error) noexcept {
+        displayQueryError_ = error;
+    }
+
+    // QuerySwapChainDisplay를 부른 횟수다(실패 포함).
+    uint64 DisplayQueries() const noexcept {
+        return displayQueries_;
+    }
+
     // 스왑체인의 색 공간이다. stale handle은 Srgb다.
     graphics::SwapChainColorSpace
     SwapChainColorSpaceOf(graphics::SwapChainHandle swapChain) const noexcept;
@@ -868,6 +878,8 @@ private:
     SlotArray<SwapChainState> swapChains_;
     graphics::SwapChainDisplay display_;
     bool acceptsHdr_ = false;
+    ErrorCode displayQueryError_ = ErrorCode::None;
+    uint64 displayQueries_ = 0;
     // 장치 셰이더(단계)다. shaderGate_가 지킨다.
     platform::Mutex shaderGate_;
     SlotArray<uint8> shaders_;

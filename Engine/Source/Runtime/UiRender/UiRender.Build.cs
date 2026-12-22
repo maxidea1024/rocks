@@ -15,6 +15,7 @@ public sealed class UiRender : EngineModuleRules
     // The module lifetime object reads the host services (ModuleLoader start context).
     // nanosvg rasterizes SVG vector images and icons (UiToolkit 17.2); no nanosvg type appears in the public headers.
     // UiRender does not depend on RendererShaders so UI-only programs do not register the renderer shader types.
+    // Config: the render.hdr.ui.* settings (Docs/Design/Renderer section 51.8.17).
     // RasterCodec builds the signed distance fields of vector images for arbitrary glass shapes (UiToolkit 43.8).
-    protected override string[] PrivateDependencies => ["ModuleLoader", "NanoSvg", "RasterCodec"];
+    protected override string[] PrivateDependencies => ["Config", "ModuleLoader", "NanoSvg", "RasterCodec"];
 }

@@ -2,6 +2,7 @@
 
 #include "Home/HomeShell.h"
 #include "Projects/RecentProjects.h"
+#include "Rendering/EditorHdrOutput.h"
 #include "Rendering/EditorLaneProcessor.h"
 #include "Rendering/ShellSceneConnection.h"
 #include "Shell/ProjectRebuildWindow.h"
@@ -811,6 +812,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 로그 프레임 번호는 셸 것이다(STD180 3 — Tryout Engine은 알리지 않는다). 그 뒤 Tryout
         // 시작·RunFrame·끝이다(STD179·STD180 — 셸 프레임 경계).
         Log::SetFrame(++frame->shellFrame);
+        UpdateEditorHdrOutput(frame->windows->Renderer());
         // 원천 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
         frame->assetSource->Tick();
         // viewport 에셋을 거둔다(37.13절 4 — 편집 World 컴포넌트의 로드 통지가 World 서비스·Tryout

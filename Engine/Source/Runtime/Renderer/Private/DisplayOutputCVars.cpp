@@ -117,6 +117,10 @@ bool HdrOutputSetting() noexcept {
     return display_output_cvars_detail::HdrEnableVar.Get() != 0;
 }
 
+float HdrPaperWhiteSetting() noexcept {
+    return display_output_cvars_detail::PaperWhiteVar.Get();
+}
+
 void FillViewDisplayOutput(ViewDisplayOutput& out,
                            const graphics::SwapChainDisplay* display) noexcept {
     namespace cvars = display_output_cvars_detail;

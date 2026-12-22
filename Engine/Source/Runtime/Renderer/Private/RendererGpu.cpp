@@ -14106,7 +14106,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.clear = graphics::ClearColor{view.view.outputClear.r, view.view.outputClear.g,
                                                   view.view.outputClear.b, view.view.outputClear.a};
                 output.displayColor = targetTexture;
-            } else if (display != nullptr && !display->swapChain.IsNull()) {
+            } else if (display != nullptr &&
+                       (!display->swapChain.IsNull() || !display->texture.IsNull())) {
                 if (display->format != displayFormat) {
                     Log::Error(LogRenderer,
                                "Renderer display target format {Format} is not the "
@@ -14116,6 +14117,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 post.swapChain = display->swapChain;
+                post.outputTexture = display->texture;
                 post.clearOutput = !display->written;
                 post.clear = display->clear;
                 display->written = true;

@@ -393,6 +393,8 @@ private:
 
     // 장면 view 공급(이번 프레임 카메라 — RenderSceneViewSource)이다.
     static uint32 SceneViewOf(void* user, World& world, Span<render::ViewDesc> out) noexcept;
+    // 창의 HDR 출력을 설정 render.hdr.*에 맞춘다(Renderer 51.8.17절 — 장면이 있을 때 프레임마다).
+    void UpdateHdrOutput() noexcept;
     // 카메라 위치의 후처리 볼륨 혼합 결과를 view 후처리에 싣는다(SceneViewOf가 부른다).
     void ApplyPostProcessVolumes(World& world, render::ViewDesc& out) noexcept;
 
@@ -440,6 +442,7 @@ private:
     bool overlayWarned_ = false;
     // 게임 viewport UI를 빼고 보낸 프레임의 Warning을 이미 남겼다.
     bool gameViewportWarned_ = false;
+    bool hdrOutputWarned_ = false;
 };
 
 } // namespace sandbox::screen

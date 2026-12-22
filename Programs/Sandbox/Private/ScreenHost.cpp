@@ -21,6 +21,7 @@
 #include <Renderer/RendererSettings.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/ViewResolution.h>
+#include <UiRender/UiHdrSettings.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
 #include <VulkanGraphics/VulkanDevice.h>
@@ -690,6 +691,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.sparseVolumeTextureStreaming = render::SparseVolumeTextureStreamingSetting();
         // 지형 렌더 설정(terrain.* — Renderer 45.2.9절)도 같이 싣는다.
         packet.terrain = render::TerrainRenderSettingsFromCVars();
+        UpdateHdrOutput();
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;
@@ -823,7 +825,12 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.id = render::ViewId{SlotHandle{0, 1}};
     // 톤 매핑 LUT 설정과 카메라 fade(Docs/Design/Renderer 51.8.2절 PP5a)다.
     render::FillViewColorSettings(out.colorSettings);
-    render::FillViewDisplayOutput(out.displayOutput, nullptr);
+    // 창이 HDR로 나오면 view도 그 화면에 맞춘다(51.8.17절). 갈무리는 SDR 그림이라 view도 SDR로
+    // 그린다.
+    const ui::UiWindowOutput window = host.capture_.IsNull()
+                                          ? host.ui_.LaneRenderer().WindowOutput(host.surface_)
+                                          : ui::UiWindowOutput{};
+    render::FillViewDisplayOutput(out.displayOutput, window.IsHdr() ? &window.display : nullptr);
     out.fade = host.sceneFade_;
     out.cameraLocation = host.sceneCamera_.location;
     out.cameraRotation = host.sceneCamera_.rotation;
@@ -923,6 +930,17 @@ void ScreenHost::ApplyPostProcessVolumes(World& world, render::ViewDesc& out) no
     }
 
     (void)ApplyPostProcessToView(blended, out.post);
+}
+
+void ScreenHost::UpdateHdrOutput() noexcept {
+    const ui::UiHdrOutputSettings settings = ui::ReadUiHdrOutput(
+        render::HdrOutputSetting(), render::HdrPaperWhiteSetting(), ui::UiHdrEncoding::Hdr10);
+    if (auto applied = ui_.SetHdrOutput(settings); !applied && !hdrOutputWarned_) {
+        hdrOutputWarned_ = true;
+        Log::Warning(LogSandboxScreen,
+                     "The high dynamic range settings of the window could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
 }
 
 void ScreenHost::ProcessNotices() noexcept {

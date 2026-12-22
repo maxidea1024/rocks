@@ -1,3 +1,5 @@
+#include "UiTargetFormat.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderGraph/GraphPassAccesses.h>
@@ -19,12 +21,6 @@ struct ColorVisionConstants {
     Vec4 rows[3];
     Vec4 options;
 };
-
-// 창 형식이 부호화한 값을 그대로 담는지다: sRGB 짝이 있는데 sRGB가 아닌 형식(RGBA8Unorm 등)이다.
-bool StoresEncodedColor(graphics::PixelFormat format) noexcept {
-    const graphics::PixelFormatInfo& info = graphics::GetPixelFormatInfo(format);
-    return !info.srgb && info.srgbPair != graphics::PixelFormat::Unknown;
-}
 
 } // namespace
 

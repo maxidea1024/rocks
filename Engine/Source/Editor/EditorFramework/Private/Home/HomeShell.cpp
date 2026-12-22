@@ -3,6 +3,7 @@
 #include "HomeSelfTest.h"
 #include "HomeView.h"
 #include "../Projects/RecentProjects.h"
+#include "../Rendering/EditorHdrOutput.h"
 #include "../Shell/ProjectsWindow.h"
 #include "../Shell/ShellBoot.h"
 #include "../Shell/ShellExit.h"
@@ -180,7 +181,10 @@ int32 RunHome(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontTex
     windows.SetWindowImages(windowIcons.Images(), {}, {});
     // 저장소 세대가 바뀌면 타일을 다시 읽는다(Project Browser 창의 Remove from List — 43.4.1절 6).
     HomeView* home = view.Value().Get();
-    windows.SetFrameUpdate(Delegate<void()>::CreateLambda([home]() noexcept { home->Update(); }));
+    windows.SetFrameUpdate(Delegate<void()>::CreateLambda([home, &windows]() noexcept {
+        UpdateEditorHdrOutput(windows.Renderer());
+        home->Update();
+    }));
 
     // 제목은 "Rocks Strata {주}.{부}"다(UE HomeScreenDialogTitle).
     const EngineVersion engine = build::CurrentEngineVersion();

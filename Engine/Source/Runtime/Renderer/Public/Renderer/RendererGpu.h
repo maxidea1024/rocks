@@ -447,6 +447,8 @@ struct RendererDisplayTarget {
     graphics::PixelFormat format = RendererDisplayFormat;
     graphics::ClearColor clear;
     bool written = false;
+    // 스왑체인 대신 쓸 그래프 텍스처다(창의 장면 층 — 51.8.17절). swapChain과 하나만 준다.
+    GraphTexture texture{};
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).

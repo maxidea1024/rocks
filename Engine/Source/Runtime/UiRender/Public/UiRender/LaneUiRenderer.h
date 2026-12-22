@@ -145,6 +145,7 @@ public:
 protected:
     // 설정을 렌더 lane으로 보낸다. 오류: lane 작업 게시 실패.
     Result<void> ApplyColorVision(const ColorVisionSettings& settings) noexcept override;
+    Result<void> ApplyHdrOutput(const UiHdrOutputSettings& settings) noexcept override;
 
 private:
     struct TextureEntry {

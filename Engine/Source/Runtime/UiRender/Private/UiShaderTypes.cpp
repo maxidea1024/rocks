@@ -14,6 +14,7 @@ constexpr char ElementsPath[] = "/Engine/Private/Ui/UiElements.rsf";
 constexpr char BlurPath[] = "/Engine/Private/Ui/UiBackdropBlur.rsf";
 constexpr char BlurChainPath[] = "/Engine/Private/Ui/UiBackdropBlurChain.rsf";
 constexpr char ColorVisionPath[] = "/Engine/Private/Ui/UiColorVision.rsf";
+constexpr char HdrCompositePath[] = "/Engine/Private/Ui/UiHdrComposite.rsf";
 constexpr char GlassPath[] = "/Engine/Private/Ui/UiGlass.rsf";
 constexpr char PlanePath[] = "/Engine/Private/Ui/UiWorldPlane.rsf";
 constexpr char RoundedBoxPath[] = "/Engine/Private/Ui/UiRoundedBox.rsf";
@@ -71,6 +72,8 @@ constexpr shader::ShaderTypeDesc BlurUpsamplePixelDesc =
     Pixel(UiBlurUpsamplePixelType, BlurChainPath);
 constexpr shader::ShaderTypeDesc ColorVisionPixelDesc =
     Pixel(UiColorVisionPixelType, ColorVisionPath);
+constexpr shader::ShaderTypeDesc HdrCompositePixelDesc =
+    Pixel(UiHdrCompositePixelType, HdrCompositePath);
 constexpr shader::ShaderTypeDesc GlassVertexDesc = Vertex(UiGlassVertexType, GlassPath);
 constexpr shader::ShaderTypeDesc GlassPixelDesc = Pixel(UiGlassPixelType, GlassPath);
 constexpr shader::ShaderTypeDesc RoundedBoxVertexDesc =
@@ -117,7 +120,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&SolidVertexDesc,
                                                    &DistanceFieldTextVertexDesc,
                                                    &SdfTextPixelDesc,
                                                    &MsdfTextPixelDesc,
-                                                   &ColorVisionPixelDesc};
+                                                   &ColorVisionPixelDesc,
+                                                   &HdrCompositePixelDesc};
 
 Result<graphics::ShaderHandle> DeviceShader(render::ShaderSet& shaders,
                                             const shader::ShaderTypeName& type) noexcept {

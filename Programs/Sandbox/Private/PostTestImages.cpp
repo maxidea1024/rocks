@@ -23,6 +23,23 @@ usize TexelCount(IntVec2 size) noexcept {
     return static_cast<usize>(size.x) * static_cast<usize>(size.y);
 }
 
+void UnpackRgb10(const uint8* bytes, Image& image) noexcept {
+    const IntVec2 size = image.Size();
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            uint32 texel = 0;
+            memcpy(&texel, bytes, sizeof(texel));
+            bytes += sizeof(texel);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const uint32 value = (texel >> (channel * 10)) & 1023u;
+                image.Set(x, y, channel, static_cast<float>(value) / 1023.0f);
+            }
+
+            image.Set(x, y, 3, static_cast<float>(texel >> 30) / 3.0f);
+        }
+    }
+}
+
 void UnpackLdr(const uint8* bytes, Image& image) noexcept {
     const IntVec2 size = image.Size();
     for (int32 y = 0; y < size.y; ++y) {
@@ -162,6 +179,7 @@ usize Captures::EncodedTexelBytes(Encoding encoding) noexcept {
     case Encoding::Single:
         return TexelBytes(false);
     case Encoding::Ldr:
+    case Encoding::Rgb10:
         return 4;
     case Encoding::Float:
         return 4 * sizeof(float);
@@ -177,6 +195,10 @@ bool Captures::Add(render::GraphTexture texture, Image& image, IntVec2 size, boo
 
 bool Captures::AddLdr(render::GraphTexture texture, Image& image, IntVec2 size) noexcept {
     return Push(texture, image, size, Encoding::Ldr, 0);
+}
+
+bool Captures::AddRgb10(render::GraphTexture texture, Image& image, IntVec2 size) noexcept {
+    return Push(texture, image, size, Encoding::Rgb10, 0);
 }
 
 bool Captures::AddFloat(render::GraphTexture texture, Image& image, IntVec2 size) noexcept {
@@ -246,6 +268,8 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
                  .IsOk();
         if (ok && item.encoding == Captures::Encoding::Ldr) {
             UnpackLdr(bytes.Data(), *item.image);
+        } else if (ok && item.encoding == Captures::Encoding::Rgb10) {
+            UnpackRgb10(bytes.Data(), *item.image);
         } else if (ok && item.encoding == Captures::Encoding::Float) {
             UnpackFloat(bytes.Data(), *item.image);
         } else if (ok) {

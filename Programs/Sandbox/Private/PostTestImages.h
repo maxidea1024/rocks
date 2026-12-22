@@ -82,6 +82,9 @@ public:
     // RGBA8Unorm 텍스처를 [0, 1] 색으로 읽는다.
     bool AddLdr(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
 
+    // RGB10A2Unorm 텍스처를 [0, 1] 색으로 읽는다.
+    bool AddRgb10(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
+
     // RGBA32Float 텍스처를 읽는다.
     bool AddFloat(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
 
@@ -99,6 +102,8 @@ private:
         Single,
         // RGBA8Unorm이다.
         Ldr,
+        // RGB10A2Unorm이다.
+        Rgb10,
         // RGBA32Float다.
         Float
     };

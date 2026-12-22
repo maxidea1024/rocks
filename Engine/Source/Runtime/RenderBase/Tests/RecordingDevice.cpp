@@ -666,6 +666,11 @@ RecordingDevice::QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept {
         return Result<graphics::SwapChainDisplay>::Failure(ErrorCode::StaleHandle);
     }
 
+    ++displayQueries_;
+    if (displayQueryError_ != ErrorCode::None) {
+        return Result<graphics::SwapChainDisplay>::Failure(displayQueryError_);
+    }
+
     return Result<graphics::SwapChainDisplay>::Success(display_);
 }
 

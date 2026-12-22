@@ -193,6 +193,8 @@ struct SwapChainDisplay {
     float green[2] = {0.265f, 0.690f};
     float blue[2] = {0.150f, 0.060f};
     float white[2] = {0.3127f, 0.3290f};
+
+    bool operator==(const SwapChainDisplay&) const noexcept = default;
 };
 
 // 버퍼 용도다(RenderBase 4.4절 GX2, UE EBufferUsageFlags 대응). 여러 비트를 OR로 묶는다. 정점

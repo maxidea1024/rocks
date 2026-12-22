@@ -29,6 +29,9 @@
 // 표시 프레임은 장면 대신 TextureInspector 한 pass다(텍스처는 게임 lane이 올린 RenderHandle —
 // 18.5절 7항). 그래프는 마지막 스왑체인 pass 뒤에 한 번 present한다.
 //
+// 창이 HDR로 나오거나 view 출력이 float이면 장면·UI가 스왑체인 대신 창의 층에 그리고 마지막 pass가
+// 합친다(Renderer 51.8.17절). capture는 그때 SDR로 합친 그림이다.
+//
 // 창 스왑체인은 UI 창 표면이다(UiLaneRenderer가 가진다 — UE Slate가 창 viewport를 갖고 게임
 // viewport가 그 백버퍼에 바로 그리는 구조). 게임 lane은 Ui()를 짝으로 한 LaneUiRenderer로 창 표면을
 // 만들고 크기를 바꾼다. 프레임 함수는 packet의 창 id로 스왑체인을 찾고, 장면 pass 전에 packet
@@ -183,6 +186,20 @@ ROCKS_LANE_TRANSFERABLE(sandbox::screen::ScenesClose);
 
 namespace sandbox::screen {
 
+// 장면 pass가 쓰는 대상이다. SDR 창은 스왑체인이고, 아니면 창의 장면 층이다(Renderer 51.8.17절).
+struct ScreenTarget {
+    graphics::SwapChainHandle swapChain{};
+    render::GraphTexture layer{};
+
+    bool IsLayer() const noexcept {
+        return !layer.IsNull();
+    }
+
+    // 그래프의 첫 pass가 지우고 쓰는 대상으로 선언한다.
+    void Declare(render::GraphPassAccesses& accesses,
+                 const graphics::ClearColor& clear) const noexcept;
+};
+
 // 텍스처 표시 파이프라인 종류 수다(float 다섯 차원 + 정수 2D·2D 배열·volume × uint·int).
 inline constexpr uint32 InspectorKindCount = 11;
 
@@ -271,15 +288,19 @@ private:
     // 셰이더 교체 뒤 요청과 UI 파이프라인을 새 집합으로 다시 만든다. 요청 준비가 실패하면 false다
     // (UI 다시 만들기 실패는 Error를 남기고 옛 UI 파이프라인으로 계속 그린다).
     bool ApplyShaderSwap(render::RenderFrameContext& context) noexcept;
-    // Renderer 장면(packet.scenes)을 그린다 — 렌더러 후처리 사슬이 장면 색 view를 스왑체인에 쓴다
-    // (Renderer 29.2절). 장면 색이 없으면(view 없음) false이고 스왑체인에 아무 pass도 더하지
-    // 않는다(호출자가 내장 장면으로 그린다).
+    // packet의 장면이나 텍스처 표시를 더한다. 창이 HDR로 나오거나 view 출력이 float이면 장면 층을
+    // 만들어 그리고 target에 돌려준다. 실패하면 false다.
+    bool AddScene(render::RenderFrameContext& context, render::RenderGraph& graph, bool hdrWindow,
+                  const ScreenPacket& packet, ScreenTarget& target) noexcept;
+    // Renderer 장면(packet.scenes)을 그린다 — 렌더러 후처리 사슬이 장면 색 view를 target에 쓴다
+    // (Renderer 29.2절). format은 target의 형식이다. 장면 색이 없으면(view 없음) false이고 target에
+    // 아무 pass도 더하지 않는다(호출자가 내장 장면으로 그린다).
     bool AddRendererScenes(render::RenderFrameContext& context, render::RenderGraph& graph,
-                           graphics::SwapChainHandle swapChain,
+                           const ScreenTarget& target, graphics::PixelFormat format,
                            const ScreenPacket& packet) noexcept;
-    // 장면 색을 스왑체인에 tone map한다(스왑체인 첫 pass — Clear). 실패하면 false다.
+    // 장면 색을 target에 tone map한다(target의 첫 pass — Clear). 실패하면 false다.
     bool AddTonemapPass(render::RenderGraph& graph, render::GraphTexture sceneColor,
-                        graphics::SwapChainHandle swapChain, const ScreenPacket& packet) noexcept;
+                        const ScreenTarget& target, const ScreenPacket& packet) noexcept;
     // 그래프 실행 뒤 장면 도우미가 넘긴 handle을 lane Retire한다.
     void RetireSceneHandles(render::RenderLaneContext& context) noexcept;
     // 그래프 없이 끝나는 프레임의 장면 프레임을 닫는다(SVT 소스 놓기·picking 거부 결과 —
@@ -287,13 +308,22 @@ private:
     void DropSceneFrame(render::RenderLaneContext& context, const ScreenPacket& packet) noexcept;
     // 장면 pass(BasePass·Tonemap)를 더한다. 실패하면 false다(통계를 올렸다).
     bool AddScenePasses(render::RenderFrameContext& context, render::RenderGraph& graph,
-                        graphics::SwapChainHandle swapChain, const ScreenPacket& packet) noexcept;
+                        const ScreenTarget& target, const ScreenPacket& packet) noexcept;
     // 텍스처 표시 pass를 더한다(장면 대신 — 18.5절 6항). 실패하면 false다(통계를 올렸다).
     bool AddInspectorPass(render::RenderFrameContext& context, render::RenderGraph& graph,
-                          graphics::SwapChainHandle swapChain, const ScreenPacket& packet) noexcept;
-    // packet의 UI 대상을 같은 스왑체인에 Load로 더한다(18.5절 9항).
+                          const ScreenTarget& target, const ScreenPacket& packet) noexcept;
+    // packet의 UI 대상을 같은 스왑체인에 Load로 더한다(18.5절 9항). layers가 있으면 창의 UI 층에
+    // 쌓는다.
     void AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
-                     ScreenPacket& packet) noexcept;
+                     ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept;
+    // 장면 층과 UI 층을 합쳐 창에 쓴다. 갈무리를 요청한 프레임이면 capture에 그 장치 텍스처를
+    // 돌려준다. 실패하면 false다(통계를 올렸다).
+    bool AddLayerComposite(render::RenderFrameContext& context, render::RenderGraph& graph,
+                           ui::UiWindowLayers& layers, const ScreenPacket& packet,
+                           graphics::TextureHandle& capture) noexcept;
+    // 이 프레임의 갈무리 텍스처다. 요청이 없거나 크기가 창과 다르거나 준비되지 않았으면 null이다.
+    graphics::TextureHandle CaptureTexture(render::RenderFrameContext& context,
+                                           const ScreenPacket& packet) const noexcept;
     // capture를 요청했으면 스왑체인 마지막 내용을 capture 텍스처로 복사하는 pass를 더하고 그
     // 텍스처를 돌려준다(아니면 null).
     graphics::TextureHandle AddCapturePass(render::RenderFrameContext& context,
@@ -338,6 +368,7 @@ private:
     bool opened_ = false;
     // UI를 뺀 프레임의 Warning을 이미 남겼다.
     bool uiWarned_ = false;
+    bool compositeWarned_ = false;
 };
 
 // 프레임 packet 작업이다.

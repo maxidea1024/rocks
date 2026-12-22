@@ -133,6 +133,10 @@ Result<void> NullUiRenderer::ApplyColorVision(const ColorVisionSettings&) noexce
     return Result<void>::Success();
 }
 
+Result<void> NullUiRenderer::ApplyHdrOutput(const UiHdrOutputSettings&) noexcept {
+    return Result<void>::Success();
+}
+
 uint64 NullUiRenderer::TextureContentRevision() const noexcept {
     return textureContentRevision_;
 }
