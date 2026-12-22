@@ -1239,6 +1239,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "LightmapUvPackFailed";
     case AssetDiagnosticCode::LightmapSettingAdjusted:
         return "LightmapSettingAdjusted";
+    case AssetDiagnosticCode::ImportedLodReplaced:
+        return "ImportedLodReplaced";
+    case AssetDiagnosticCode::KeptLodDropped:
+        return "KeptLodDropped";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1451,6 +1455,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::StaleIndexTags:
     case AssetDiagnosticCode::LightmapUvPackFailed:
     case AssetDiagnosticCode::LightmapSettingAdjusted:
+    case AssetDiagnosticCode::ImportedLodReplaced:
+    case AssetDiagnosticCode::KeptLodDropped:
         return true;
     default:
         return false;

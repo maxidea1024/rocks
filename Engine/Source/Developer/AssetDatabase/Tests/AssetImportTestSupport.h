@@ -113,6 +113,8 @@ public:
 
         // 받은 원본 역할 순서를 남긴다(`role,role,…` — 가변 원본 순서 시험, A2f3b).
         lastRolesBytes = 0;
+        lastExistingOutputs = 0;
+        lastNewOutputs = 0;
         for (const AssetImportSource& source : context.Sources()) {
             for (usize at = 0;
                  at < source.role.ByteCount() && lastRolesBytes + 1 < sizeof(lastRoles); ++at) {
@@ -149,6 +151,23 @@ public:
 
             main = made.Value();
             TestAsset* asset = Pointer<TestAsset>(context.Registry(), main);
+            CountOutput(context, main);
+            // 다시 쓰기 전의 bulk는 그 출력에서 읽는다(OutputBulk).
+            lastOldBulkBytes = 0;
+            if (asset->pixels.bulkId != 0) {
+                auto old = context.OutputBulk(main);
+                if (!old) {
+                    return Result<void>::Failure(old.Error());
+                }
+
+                auto bytes = old.Value()->ReadBulk(asset->pixels);
+                if (!bytes) {
+                    return Result<void>::Failure(bytes.Error());
+                }
+
+                lastOldBulkBytes = bytes.Value().Size();
+            }
+
             asset->value = static_cast<int32>(total * scale);
             if (FindLine(first, "label", option) && !asset->label.TryAssign(option)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -207,6 +226,7 @@ public:
                     return Result<void>::Failure(made.Error());
                 }
 
+                CountOutput(context, made.Value());
                 if (TypeNamed(type) == IdOf<TestAsset>()) {
                     Pointer<TestAsset>(context.Registry(), made.Value())->value =
                         static_cast<int32>(total);
@@ -365,6 +385,15 @@ public:
     uint32 calls = 0;
     // 마지막으로 성공한 Import가 재임포트였는지다.
     bool lastReimport = false;
+    // 마지막 임포트가 받은 출력 가운데 전부터 있던 것과 새로 생긴 것의 수, 주 출력의 옛 bulk byte
+    // 수다.
+    uint32 lastExistingOutputs = 0;
+    uint32 lastNewOutputs = 0;
+    usize lastOldBulkBytes = 0;
+
+    void CountOutput(const AssetImportContext& context, ObjectHandle output) noexcept {
+        ++(context.IsExistingOutput(output) ? lastExistingOutputs : lastNewOutputs);
+    }
     // 마지막 Import가 받은 옛 기록 태그 수다(A2f3a).
     usize lastPreviousTags = 0;
     // 마지막 Import의 OpenAsset 오류다(None이면 성공이거나 열지 않음 — A2f3c).

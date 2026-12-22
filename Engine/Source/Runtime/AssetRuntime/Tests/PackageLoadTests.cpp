@@ -426,8 +426,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 라이트맵 설정 제약 경고다(Docs/Design/Ignis 14.7.3절 IG2b).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::LightmapSettingAdjusted);
+    // 마지막 값은 남길 스킨 LOD를 뺀 경고다(Docs/Design/MeshEditor 10장 MXD19).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::KeptLodDropped);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -445,5 +445,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::LocalizedVariantTypeNotSupported));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedLodReplaced));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::KeptLodDropped));
 }
 } // namespace package_load_tests_file

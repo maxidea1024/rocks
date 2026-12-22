@@ -462,6 +462,26 @@ public:
         return Result<BulkDataRef>::Failure(ErrorCode::InvalidArgument);
     }
 
+    bool IsExistingOutput(ObjectHandle output) const noexcept override {
+        for (const MadeOutput& made : outputs_) {
+            if (made.asset == output) {
+                return !made.created;
+            }
+        }
+
+        return false;
+    }
+
+    Result<PackageBulkSource*> OutputBulk(ObjectHandle output) noexcept override {
+        for (const MadeOutput& made : outputs_) {
+            if (made.asset == output) {
+                return Result<PackageBulkSource*>::Success(set_.Find(made.id)->store);
+            }
+        }
+
+        return Result<PackageBulkSource*>::Failure(ErrorCode::InvalidArgument);
+    }
+
     Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept override {
         if (!AssetDiagnosticIsWarning(code)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);

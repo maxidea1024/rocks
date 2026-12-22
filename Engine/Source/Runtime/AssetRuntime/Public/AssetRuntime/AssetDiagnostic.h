@@ -367,7 +367,12 @@ enum class AssetDiagnosticCode : uint16 {
     // EnforceStaticMeshLightmapRestrictions가 lightMapResolution·lightMapCoordinateIndex를 고쳤다
     // (바뀐 필드마다 하나, detail = StaticMeshLightmapField — 옛 값·새 값은 담지 않는다). 임포트·
     // 쿠킹·굽기 추출이 낸다.
-    LightmapSettingAdjusted
+    LightmapSettingAdjusted,
+    // 메시 재임포트가 LOD를 다룬 경고다(Docs/Design/MeshEditor 10장 MXD19 — detail = 재임포트 전
+    // LOD 번호): 따로 넣은 LOD가 파일이 준 같은 번호의 LOD로 바뀌었다(ImportedLodReplaced), 남길
+    // 스킨 LOD의 정점이 묶인 본이 새 메시에 없어 그 LOD를 뺐다(KeptLodDropped).
+    ImportedLodReplaced,
+    KeptLodDropped
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

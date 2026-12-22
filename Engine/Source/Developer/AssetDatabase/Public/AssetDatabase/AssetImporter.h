@@ -3,6 +3,7 @@
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/BulkData.h>
+#include <AssetRuntime/PackageWriter.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Guid.h>
@@ -106,6 +107,23 @@ public:
     // output(Output이 준 대표 에셋)의 패키지에 저장하지 않은 bulk를 더한다(BulkDataRef 필드에
     // 넣는다). 오류: Output이 주지 않은 객체 InvalidArgument, 할당 실패.
     virtual Result<BulkDataRef> AddBulk(ObjectHandle output, Array<uint8>&& raw) noexcept = 0;
+    // output이 이번 임포트 전부터 있던 에셋인지다(보존 규칙의 기준 — Docs/Design/MeshEditor 10장
+    // MXD19). 재임포트에서도 이번에 처음 생긴 출력은 거짓이라 새 임포트 기본값을 받는다. 기본
+    // 구현은 출력마다 구분하지 않는 문맥의 답(IsReimport)이다.
+    //
+    // 사용 예:
+    //   if (context.IsExistingOutput(output)) { /* 사용자가 바꾼 설정을 둔다 */ }
+    virtual bool IsExistingOutput(ObjectHandle output) const noexcept {
+        (void)output;
+        return IsReimport();
+    }
+    // output 패키지의 지금 bulk를 읽는 곳이다(남길 원본을 고쳐 다시 쓸 때 — 필드의 BulkDataRef로
+    // 읽는다). 수명은 Import 호출 동안이다. 오류: Output이 주지 않은 객체 InvalidArgument, 읽기를
+    // 지원하지 않는 문맥(기본 구현) Unsupported.
+    virtual Result<PackageBulkSource*> OutputBulk(ObjectHandle output) noexcept {
+        (void)output;
+        return Result<PackageBulkSource*>::Failure(ErrorCode::Unsupported);
+    }
     // 경고 하나를 남긴다(AssetDiagnosticIsWarning인 코드만 — 아니면 InvalidArgument). asset은 주
     // 출력, detail은 임포터가 정한다. 오류: 할당 실패.
     virtual Result<void> Warn(AssetDiagnosticCode code, uint64 detail = 0) noexcept = 0;

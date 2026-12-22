@@ -899,6 +899,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshLodImportFile::path",
+      "id": "462f6a4860f4415089ea86da775ee0cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodImportFile::root",
+      "id": "85a983fb87c24579a3fbc942d212519b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshMaterialSlot::importedSlotName",
       "id": "1a113ad1ab5b410aaebb710ee5ba657b",
       "aliases": [],
@@ -1718,6 +1732,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::importFile",
+      "id": "0952bc1b5a2b4b7eb6449e5a25cc9787",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::importedWithBase",
+      "id": "f9be03de4cb147bf9b10668e2899d2db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::lodHysteresis",
       "id": "1de68273c5674384b46b27e19aed2e26",
       "aliases": [],
@@ -2341,6 +2369,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::importFile",
+      "id": "0b0c2a343fcf4b6ba9552bc4940334b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::importedWithBase",
+      "id": "64adb8785c4c443a966556bbd17c9b39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMeshSourceLod::reduction",
       "id": "0b24d028ea594cf6993e071ee9b0147e",
       "aliases": [],
@@ -2644,6 +2686,13 @@
       "kind": "type",
       "name": "rocks::MeshFeatureImportance",
       "id": "754383d42d48490ba54450d82ca517cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshLodImportFile",
+      "id": "1f3c810b20cf485fb65fedf24d9a704d",
       "aliases": [],
       "retired": false
     },
