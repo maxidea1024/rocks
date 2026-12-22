@@ -106,5 +106,8 @@ inline constexpr StringView PlumeInactiveModeTypeName = "PlumeInactiveMode";
 inline constexpr StringView PlumeEmitterStateOptionsTypeName = "PlumeEmitterStateOptions";
 // UE ENiagara_InfiniteLoopDuration: Fixed, Infinite(Emitter State Loop Duration Mode — 06.12.24절).
 inline constexpr StringView PlumeInfiniteLoopDurationTypeName = "PlumeInfiniteLoopDuration";
+// UE ENiagaraSystemInactiveMode: CompleteLetEmittersFinishThenKillTheSystem,
+// KillSystemAndEmittersDieImmediately(System State Inactive Response — 06.12.25절).
+inline constexpr StringView PlumeSystemInactiveModeTypeName = "PlumeSystemInactiveMode";
 
 } // namespace rocks
