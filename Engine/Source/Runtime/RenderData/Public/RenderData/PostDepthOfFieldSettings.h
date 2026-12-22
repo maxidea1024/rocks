@@ -13,11 +13,12 @@
 //   desc.post = post;
 namespace rocks::render {
 
-// 렌즈 앞 matte box의 가림판 하나다(UE FMatteBoxFlag — PP2e가 쓴다).
+// 렌즈 통 끝에 붙는 matte box의 가림판 하나다(UE FMatteBoxFlag — 51.5.10절). 밝은 점의 흐림 모양을
+// 그쪽에서 잘라 낸다.
 struct PostMatteBoxFlag {
-    // 가림판이 렌즈 면과 이루는 각(도 — 0이면 렌즈 축과 나란하다)이다.
+    // 렌즈 축과 이루는 각(도, −90–90)이다. 0이면 축과 나란하고, 음수면 안쪽으로 기운다.
     float pitch = 0.0f;
-    // 렌즈 축을 도는 각(도 — 0이면 위쪽 판)이다.
+    // 렌즈 축을 도는 각(도)이다. 카메라가 보는 방향으로 0이면 왼쪽, 90이면 위쪽 판이다.
     float roll = 0.0f;
     // 판 길이(cm)다. 0이면 그 판이 없다.
     float length = 0.0f;
@@ -43,14 +44,17 @@ struct PostDepthOfFieldSettings {
     float depthBlurRadius = 0.0f;
     // 머리카락 깊이를 쓰는가다(UE DepthOfFieldUseHairDepth — 머리카락 렌더링이 생기면 쓴다).
     bool useHairDepth = false;
-    // Petzval 소용돌이 bokeh의 세기·감쇠 지수와 제외 사각형(반 크기·모서리 반경 — UV)이다(PP2e).
+    // Petzval 소용돌이 bokeh의 세기·감쇠 지수와 제외 사각형(반 크기·모서리 반경 — UV)이다다.
+    // 세기는 −10–10으로, 지수는 0–100으로 자른다. 양수면 흐림 모양이 화면 가운데를 보는 방향으로,
+    // 음수면 그에 수직인 방향으로 좁아진다. 제외 사각형 안은 그대로다.
     float petzvalBokeh = 0.0f;
     float petzvalBokehFalloff = 1.0f;
     float petzvalExclusionBoxExtents[2] = {0.0f, 0.0f};
     float petzvalExclusionBoxRadius = 0.0f;
     // 렌즈 모델이 쓰는 화면 비의 배율이다.
     float aspectRatioScalar = 1.0f;
-    // 렌즈 통의 반경·길이(cm — 길이 0이면 통 가림이 없다)와 가림판이다(PP2e).
+    // 렌즈 통의 반경·길이(cm — 길이 0이면 통 가림이 없다)와 가림판이다. 반경은 조리개보다 늘 크게
+    // 올린다. 통과 가림판은 흩뿌리는 밝은 점만 가린다.
     float barrelRadius = 5.0f;
     float barrelLength = 0.0f;
     PostMatteBoxFlag matteBoxFlags[MaxMatteBoxFlags];

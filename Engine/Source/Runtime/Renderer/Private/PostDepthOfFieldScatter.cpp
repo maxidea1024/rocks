@@ -192,18 +192,52 @@ struct ScatterLayer {
     GraphTexture occlusion;
 };
 
+// layer의 그리기 상수다.
+DepthOfFieldScatterConstants MakeScatterConstants(const DepthOfFieldScatterInputs& inputs,
+                                                  const ScatterLayer& layer, bool shaped) noexcept {
+    const DepthOfFieldPlan& plan = *inputs.plan;
+    const DepthOfFieldBokehModel& bokeh = *inputs.bokeh;
+    const DepthOfFieldPetzvalModel& petzval = plan.petzval;
+    const DepthOfFieldVignetteModel& vignette = plan.vignette;
+    const DepthOfFieldScatterLayout& layout = inputs.list.layout;
+    const auto flag = [&vignette](uint32 index) noexcept {
+        const DepthOfFieldVignetteModel::Flag& from = vignette.flags[index];
+        return shader::ShaderFloat4{from.direction[0], from.direction[1], from.limit, from.rise};
+    };
+    DepthOfFieldScatterConstants constants{};
+    // 원으로 그리는 판은 외접원이 CoC 원 자신이다.
+    constants.scatterView = {1.0f / static_cast<float>(plan.gatherSize.x),
+                             1.0f / static_cast<float>(plan.gatherSize.y), plan.EncodedToGather(),
+                             shaped ? bokeh.radiusToCircumscribed : 1.0f};
+    constants.scatterShape = {bokeh.squeeze, 1.0f / bokeh.squeeze, layer.foreground ? -1.0f : 1.0f,
+                              petzval.boxRadius};
+    constants.scatterFirstGroup = layer.foreground ? layout.foregroundBase : layout.backgroundBase;
+    constants.scatterBarrelRadius = vignette.barrelRadius;
+    constants.scatterAperture = {vignette.apertureBase, vignette.apertureSlope};
+    constants.scatterPetzval = {petzval.strength, petzval.falloff, petzval.boxExtents[0],
+                                petzval.boxExtents[1]};
+    constants.scatterBarrel = {vignette.slope[0] * vignette.barrelLength,
+                               vignette.slope[1] * vignette.barrelLength, vignette.slope[0],
+                               vignette.slope[1]};
+    constants.scatterFlag0 = flag(0);
+    constants.scatterFlag1 = flag(1);
+    constants.scatterFlag2 = flag(2);
+    return constants;
+}
+
 Result<void> AddScatterPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                             const DepthOfFieldShaders& opened,
                             const DepthOfFieldScatterInputs& inputs, GraphBuffer indices,
                             const ScatterLayer& layer) noexcept {
     const DepthOfFieldPlan& plan = *inputs.plan;
-    const DepthOfFieldBokehModel& bokeh = *inputs.bokeh;
     const bool shaped = plan.scatterBokeh && !inputs.luts.edgeFactor.IsNull();
-    const DepthOfFieldShaders::Pass& pixelPass =
-        opened.scatter[DepthOfFieldScatterPermutation(shaped, !layer.occlusion.IsNull())];
+    const uint32 permutation =
+        DepthOfFieldScatterPermutation(plan.scatterLens, shaped, !layer.occlusion.IsNull());
+    const DepthOfFieldShaders::Pass& pixelPass = opened.scatter[permutation];
     GraphicsPipelineRequest request;
     request.set = &shaders;
-    request.vertexEntry = opened.scatterVertexEntry;
+    request.vertexEntry =
+        opened.scatterVertexEntries[DepthOfFieldScatterVertexPermutation(permutation)];
     request.pixelEntry = pixelPass.entry;
     request.state.topology = graphics::PrimitiveTopology::TriangleList;
     request.state.colorTargetCount = 1;
@@ -233,19 +267,11 @@ Result<void> AddScatterPass(RenderGraph& graph, PipelineCache& cache, ShaderSet&
     }
 
     parameters->dofScatterOcclusion.texture = layer.occlusion;
-    const DepthOfFieldScatterLayout& layout = inputs.list.layout;
     ScatterRecord record;
     record.pipeline = pipeline.Value();
     record.map = pixelPass.map.Get();
     record.parameters = parameters;
-    // 원으로 그리는 판은 외접원이 CoC 원 자신이다.
-    record.constants.scatterView = {
-        1.0f / static_cast<float>(plan.gatherSize.x), 1.0f / static_cast<float>(plan.gatherSize.y),
-        plan.EncodedToGather(), shaped ? bokeh.radiusToCircumscribed : 1.0f};
-    record.constants.scatterShape = {bokeh.squeeze, 1.0f / bokeh.squeeze,
-                                     layer.foreground ? -1.0f : 1.0f, 0.0f};
-    record.constants.scatterGroups = {
-        layer.foreground ? layout.foregroundBase : layout.backgroundBase, 0u, 0u, 0u};
+    record.constants = MakeScatterConstants(inputs, layer, shaped);
     record.indices = indices;
     record.arguments = inputs.list.arguments;
     record.argumentsOffset = layer.foreground ? 0 : sizeof(graphics::DrawIndexedIndirectArguments);
@@ -295,17 +321,22 @@ Result<void> OpenScatter(Allocator& allocator, ShaderSet& shaders,
     }
 
     out.scatterPack = Move(pack.Value());
-    auto vertex =
-        shaders.FindEntry(DepthOfFieldScatterVertexType.hash, shader::NoVertexInputType, 0);
-    if (!vertex) {
-        return Result<void>::Failure(vertex.Error());
+    for (uint32 permutation = 0; permutation < DepthOfFieldScatterVertexPermutationCount;
+         ++permutation) {
+        auto vertex = shaders.FindEntry(DepthOfFieldScatterVertexType.hash,
+                                        shader::NoVertexInputType, permutation);
+        if (!vertex) {
+            return Result<void>::Failure(vertex.Error());
+        }
+
+        out.scatterVertexEntries[permutation] = vertex.Value();
     }
 
-    out.scatterVertexEntry = vertex.Value();
     for (uint32 permutation = 0; permutation < DepthOfFieldScatterPermutationCount; ++permutation) {
-        auto pixel = OpenPass(allocator, shaders, DepthOfFieldScatterPixelType, permutation,
-                              shader::ShaderParameterLayoutOf<DepthOfFieldScatterParameters>(),
-                              ScatterBindingNames(), vertex.Value());
+        auto pixel = OpenPass(
+            allocator, shaders, DepthOfFieldScatterPixelType, permutation,
+            shader::ShaderParameterLayoutOf<DepthOfFieldScatterParameters>(), ScatterBindingNames(),
+            out.scatterVertexEntries[DepthOfFieldScatterVertexPermutation(permutation)]);
         if (!pixel) {
             return Result<void>::Failure(pixel.Error());
         }

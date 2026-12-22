@@ -70,9 +70,12 @@ struct DepthOfFieldCocModel {
     // 거리 흐림의 최대 반경과 1 ÷ 절반 거리(cm)다. 거리 흐림이 없으면 둘 다 0이다.
     float depthBlurRadius = 0.0f;
     float depthBlurExponent = 0.0f;
-    // 렌즈 통의 반경·길이다(PP2e). 반경은 조리개보다 늘 크다.
+    // 렌즈 통의 반경·길이다. 반경은 조리개보다 늘 크다.
     float barrelRadius = 0.0f;
     float barrelLength = 0.0f;
+    // 초점이 맞은 것으로 보는 배경의 반경이다(ViewDesc::depthOfFieldInFocusDistance). 음수면 끈
+    // 것이다.
+    float inFocusRadius = -1.0f;
 };
 
 // view의 투영·post.depthOfField·depthOfFieldSettings로 렌즈 모델을 만든다(UE
@@ -107,6 +110,51 @@ ROCKS_RENDERER_API float DepthOfFieldMaxBackgroundRadius(const DepthOfFieldCocMo
                                                          float basis) noexcept;
 ROCKS_RENDERER_API float DepthOfFieldMinForegroundRadius(const DepthOfFieldCocModel& model,
                                                          float nearPlane, float basis) noexcept;
+
+// Petzval 렌즈의 소용돌이 bokeh 값이다(51.5.10절 PP2e — UE Petzval*). 자리는 화면 가운데가 0, 끝이
+// ±1이다.
+struct DepthOfFieldPetzvalModel {
+    // 양수면 흐림 모양이 화면 가운데를 보는 방향으로, 음수면 그에 수직인 방향으로 좁아진다.
+    float strength = 0.0f;
+    float falloff = 1.0f;
+    // 변환하지 않는 가운데 사각형의 반 크기와 그 모서리 반경이다.
+    float boxExtents[2] = {};
+    float boxRadius = 0.0f;
+
+    bool Active() const noexcept {
+        return strength != 0.0f;
+    }
+};
+
+ROCKS_RENDERER_API DepthOfFieldPetzvalModel
+MakeDepthOfFieldPetzvalModel(const PostDepthOfFieldSettings& lens) noexcept;
+
+// 렌즈 통과 matte box가 흐림 모양을 가리는 값이다(51.5.10절 PP2e — UE DOFVignetteCommon.ush). 통 끝
+// 면 위의 자리(cm)로 판정한다. 그 면의 방향은 화면과 반대다.
+struct DepthOfFieldVignetteModel {
+    // 가림판 하나다. 화면 자리 p의 점은 dot(면 위 자리, direction) > limit + rise × dot(p × slope,
+    // direction)이면 가려진다. 기본값은 아무것도 가리지 않는다.
+    struct Flag {
+        float direction[2] = {};
+        float limit = 1.0f;
+        float rise = 0.0f;
+    };
+
+    bool active = false;
+    float barrelRadius = 0.0f;
+    float barrelLength = 0.0f;
+    // 통 끝 면에서 본 조리개 반경 = apertureBase + apertureSlope × 부호 있는 CoC 반경(픽셀)이다.
+    float apertureBase = 0.0f;
+    float apertureSlope = 0.0f;
+    // 화면 끝(±1)을 보는 시선의 기울기다.
+    float slope[2] = {};
+    Flag flags[PostDepthOfFieldSettings::MaxMatteBoxFlags];
+};
+
+// basis는 CoC 반경을 재는 기준 폭(픽셀)이다. 통 길이와 가림판 길이가 모두 0이면 active가 거짓이고
+// 나머지 값은 아무것도 가리지 않는다.
+ROCKS_RENDERER_API DepthOfFieldVignetteModel MakeDepthOfFieldVignetteModel(
+    const PostDepthOfFieldSettings& lens, const DepthOfFieldCocModel& model, float basis) noexcept;
 
 // 조리개 모양이다(UE EBokehShape).
 enum class DepthOfFieldBokehShape : uint8 {
@@ -212,6 +260,11 @@ struct DepthOfFieldPlan {
     bool gatherBokeh = false;
     bool scatterBokeh = false;
     bool recombineBokeh = false;
+    // 소용돌이 bokeh와 렌즈 통·가림판이다(basis는 gather 폭). scatterLens는 흩뿌리는 점에 둘을 거는
+    // 가다(gather 품질 0이면 걸지 않는다 — UE).
+    DepthOfFieldPetzvalModel petzval;
+    DepthOfFieldVignetteModel vignette;
+    bool scatterLens = false;
     DepthOfFieldSetupOutput setupOutput = DepthOfFieldSetupOutput::Half;
     DepthOfFieldDilatePlan dilate;
 

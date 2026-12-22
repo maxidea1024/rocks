@@ -101,6 +101,7 @@ struct RenderView {
     // DepthOfFieldEnabled(Renderer/PostDepthOfField.h)다.
     bool depthOfField = true;
     bool visualizeDepthOfField = false;
+    float depthOfFieldInFocusDistance = 0.0f;
     ViewDepthOfFieldSettings depthOfFieldSettings;
     // 편집 보기 모드와 파생값이다(42.5a절 RN6a): lighting이 거짓이면 조명·AO·SSR·subsurface·GI·
     // 안개·대기 하늘을 그리지 않고, postProcessing이 거짓이면 post를

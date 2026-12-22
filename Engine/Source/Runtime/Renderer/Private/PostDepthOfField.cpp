@@ -24,6 +24,11 @@ constexpr float MinGatherRadius = 1.0f;
 constexpr float FullResolutionToHalf = 0.5f;
 // 배경 흩뿌리기가 gather의 가림을 비교하는 합성 방식이다(scatter.background_compositing).
 constexpr int32 ScatterCompositingOcclusion = 2;
+constexpr float MaxPetzvalStrength = 10.0f;
+constexpr float MaxPetzvalFalloff = 100.0f;
+constexpr float MaxMatteBoxPitch = 90.0f;
+// Petzval만 켠 view의 통 반경(cm)이다. 어떤 조리개도 가리지 않는다.
+constexpr float OpenBarrelRadius = 1000.0f;
 
 int32 DivideRoundUp(int32 value, int32 divisor) noexcept {
     return (value + divisor - 1) / divisor;
@@ -58,6 +63,35 @@ void ResolveDepthBlur(const RenderView& view, float& amount, float& radius) noex
              (1.0f + over * (math::Max(settings.depthBlurResolutionScale, 1.0f) - 1.0f));
     radius = settings.depthBlurScale > 0.0f ? radius * settings.depthBlurScale
                                             : -settings.depthBlurScale;
+}
+
+// 반경 inFocusRadius까지의 배경 흐림을 없앤다(셰이더 DepthOfFieldOffsetCoc와 같은 식 — UE
+// GetCocOffset의 LUT를 반경 32에서 맞춘 곡선 그대로 푼 것이다). 두 반경의 단위는 같기만 하면 된다.
+float OffsetCocRadius(float circle, float inFocusRadius) noexcept {
+    constexpr float Steepness = 15.3284f;
+    constexpr float Power = 7.12095f;
+    constexpr float MaxRatio = 9.0f;
+    if (inFocusRadius < 0.0f) {
+        return circle;
+    }
+
+    const float ratio = math::Clamp(circle / math::Max(inFocusRadius, 1.0e-20f), 1.0f, MaxRatio);
+    const float kept =
+        PlatformMath::Pow(1.0f + PlatformMath::Exp(Steepness * (1.0f - ratio)), -Power);
+    return math::Max(circle - (1.0f - kept) * inFocusRadius, 0.0f);
+}
+
+bool FiniteLensEffects(const PostDepthOfFieldSettings& lens) noexcept {
+    bool finite = math::IsFinite(lens.petzvalBokeh) && math::IsFinite(lens.petzvalBokehFalloff) &&
+                  math::IsFinite(lens.petzvalExclusionBoxExtents[0]) &&
+                  math::IsFinite(lens.petzvalExclusionBoxExtents[1]) &&
+                  math::IsFinite(lens.petzvalExclusionBoxRadius);
+    for (const PostMatteBoxFlag& flag : lens.matteBoxFlags) {
+        finite = finite && math::IsFinite(flag.pitch) && math::IsFinite(flag.roll) &&
+                 math::IsFinite(flag.length);
+    }
+
+    return finite;
 }
 
 } // namespace
@@ -101,6 +135,10 @@ const char* ValidateDepthOfFieldSettings(const ViewDepthOfFieldSettings& setting
         !math::IsFinite(lens.depthBlurRadius) || !math::IsFinite(lens.barrelRadius) ||
         !math::IsFinite(lens.barrelLength)) {
         return "depth of field lens values are not finite";
+    }
+
+    if (!FiniteLensEffects(lens)) {
+        return "depth of field petzval or matte box values are not finite";
     }
 
     if (!(lens.sensorWidth > 0.0f) || !math::IsFinite(lens.sensorWidth) ||
@@ -162,6 +200,11 @@ DepthOfFieldCocModel MakeDepthOfFieldCocModel(const RenderView& view) noexcept {
     const float vertical =
         uncroppedVertical * math::Max(model.renderAspect / desqueezedAspect, 1.0f);
     model.infinityRadius = vertical / model.renderAspect;
+    if (view.depthOfFieldInFocusDistance > 0.0f) {
+        const float nearness = model.focusDistance / view.depthOfFieldInFocusDistance;
+        model.inFocusRadius = math::Max(model.infinityRadius * (1.0f - nearness), 0.0f);
+    }
+
     return model;
 }
 
@@ -195,7 +238,8 @@ CircleDepthOfField MakeCircleDepthOfField(const RenderView& view) noexcept {
 }
 
 float DepthOfFieldCocRadius(const DepthOfFieldCocModel& model, float depth, float basis) noexcept {
-    const float circle = (depth - model.focusDistance) / depth * model.infinityRadius;
+    const float circle = OffsetCocRadius(
+        (depth - model.focusDistance) / depth * model.infinityRadius, model.inFocusRadius);
     const float blur =
         (1.0f - PlatformMath::Pow(2.0f, -depth * model.depthBlurExponent)) * model.depthBlurRadius;
     float radius = math::Max(math::Abs(circle), blur);
@@ -207,14 +251,81 @@ float DepthOfFieldCocRadius(const DepthOfFieldCocModel& model, float depth, floa
 }
 
 float DepthOfFieldMaxBackgroundRadius(const DepthOfFieldCocModel& model, float basis) noexcept {
-    return math::Min(math::Max(model.infinityRadius, model.depthBlurRadius),
-                     model.maxBackgroundRadius) *
-           basis;
+    const float circle = OffsetCocRadius(model.infinityRadius, model.inFocusRadius);
+    return math::Min(math::Max(circle, model.depthBlurRadius), model.maxBackgroundRadius) * basis;
 }
 
 float DepthOfFieldMinForegroundRadius(const DepthOfFieldCocModel& model, float nearPlane,
                                       float basis) noexcept {
     return DepthOfFieldCocRadius(model, nearPlane, basis);
+}
+
+DepthOfFieldPetzvalModel
+MakeDepthOfFieldPetzvalModel(const PostDepthOfFieldSettings& lens) noexcept {
+    DepthOfFieldPetzvalModel model;
+    model.strength = math::Clamp(lens.petzvalBokeh, -MaxPetzvalStrength, MaxPetzvalStrength);
+    model.falloff = math::Clamp(lens.petzvalBokehFalloff, 0.0f, MaxPetzvalFalloff);
+    model.boxExtents[0] = math::Max(lens.petzvalExclusionBoxExtents[0], 0.0f);
+    model.boxExtents[1] = math::Max(lens.petzvalExclusionBoxExtents[1], 0.0f);
+    model.boxRadius = math::Clamp(lens.petzvalExclusionBoxRadius, 0.0f, 1.0f) *
+                      math::Min(model.boxExtents[0], model.boxExtents[1]);
+    return model;
+}
+
+DepthOfFieldVignetteModel MakeDepthOfFieldVignetteModel(const PostDepthOfFieldSettings& lens,
+                                                        const DepthOfFieldCocModel& model,
+                                                        float basis) noexcept {
+    DepthOfFieldVignetteModel vignette;
+    vignette.barrelRadius = OpenBarrelRadius;
+    bool hasFlags = false;
+    for (const PostMatteBoxFlag& flag : lens.matteBoxFlags) {
+        hasFlags |= flag.length > 0.0f;
+    }
+
+    if (!hasFlags && !(model.barrelLength > 0.0f)) {
+        return vignette;
+    }
+
+    vignette.active = true;
+    vignette.barrelRadius = model.barrelRadius;
+    vignette.barrelLength = math::Max(model.barrelLength, 0.0f);
+    // 센서에서 렌즈까지의 거리다(얇은 렌즈 식). 초점이 없으면 무한에 맞춘 렌즈다.
+    const float imageDistance =
+        model.focusDistance > model.focalLength
+            ? model.focalLength * model.focusDistance / (model.focusDistance - model.focalLength)
+            : model.focalLength;
+    vignette.slope[0] = model.sensorWidth * 0.5f / imageDistance;
+    vignette.slope[1] = model.sensorHeight * 0.5f / imageDistance;
+    // 깊이 d의 점과 조리개를 잇는 빛다발은 통 끝에서 1 − 길이 ÷ d배로 좁아진다. 1 ÷ d는 CoC 반경의
+    // 일차식이다.
+    vignette.apertureBase = model.fstop > 0.0f ? model.focalLength / model.fstop * 0.5f : 0.0f;
+    const float infinity = model.infinityRadius * basis;
+    if (model.focusDistance > 0.0f && infinity > 0.0f) {
+        const float reach = vignette.barrelLength / model.focusDistance;
+        vignette.apertureSlope = vignette.apertureBase * reach / infinity;
+        vignette.apertureBase *= 1.0f - reach;
+    }
+
+    for (uint32 index = 0; index < PostDepthOfFieldSettings::MaxMatteBoxFlags; ++index) {
+        const PostMatteBoxFlag& flag = lens.matteBoxFlags[index];
+        if (!(flag.length > 0.0f)) {
+            continue;
+        }
+
+        const float pitch =
+            math::DegreesToRadians(math::Clamp(flag.pitch, -MaxMatteBoxPitch, MaxMatteBoxPitch));
+        const float roll = math::DegreesToRadians(flag.roll);
+        // 판의 바깥쪽 끝이 축에서 떨어진 거리와, 모든 값에 곱하는 기울기(판이 축에 수직이면 0)다.
+        const float lean = math::Cos(pitch);
+        const float edge = model.barrelRadius + math::Sin(pitch) * flag.length;
+        DepthOfFieldVignetteModel::Flag& out = vignette.flags[index];
+        out.direction[0] = math::Cos(roll) * lean;
+        out.direction[1] = math::Sin(roll) * lean;
+        out.limit = edge * lean;
+        out.rise = flag.length * lean;
+    }
+
+    return vignette;
 }
 
 DepthOfFieldBokehModel MakeDepthOfFieldBokehModel(const PostDepthOfFieldSettings& lens,
@@ -307,8 +418,12 @@ DepthOfFieldPlan PlanDepthOfField(const RenderView& view,
     plan.gatherBasis = static_cast<float>(plan.gatherSize.x);
     plan.encodedBasis = static_cast<float>(plan.preprocessSize.x);
     plan.maxBackgroundRadius = DepthOfFieldMaxBackgroundRadius(model, plan.gatherBasis);
-    plan.maxForegroundRadius = math::Abs(DepthOfFieldMinForegroundRadius(
-        model, static_cast<float>(view.nearPlane), plan.gatherBasis));
+    // 초점이 맞은 배경을 둔 view는 전경 흐림이 없다.
+    plan.maxForegroundRadius =
+        model.inFocusRadius >= 0.0f
+            ? 0.0f
+            : math::Abs(DepthOfFieldMinForegroundRadius(model, static_cast<float>(view.nearPlane),
+                                                        plan.gatherBasis));
     plan.maxRadius = math::Max(plan.maxBackgroundRadius, plan.maxForegroundRadius);
     plan.ringCount =
         math::Clamp(settings.gatherRingCount, MinDepthOfFieldRingCount, MaxDepthOfFieldRingCount);
@@ -351,6 +466,11 @@ DepthOfFieldPlan PlanDepthOfField(const RenderView& view,
     plan.gatherBokeh = settings.gatherBokeh && (plan.gatherForeground || plan.gatherBackground);
     plan.scatterBokeh = settings.scatterBokeh && (plan.scatterForeground || plan.scatterBackground);
     plan.recombineBokeh = settings.recombineBokeh && slightOutOfFocus;
+    plan.petzval = MakeDepthOfFieldPetzvalModel(view.post.depthOfField);
+    plan.vignette = MakeDepthOfFieldVignetteModel(view.post.depthOfField, model, plan.gatherBasis);
+    plan.scatterLens = settings.gatherAccumulatorQuality != 0 &&
+                       (plan.scatterForeground || plan.scatterBackground) &&
+                       (plan.petzval.Active() || plan.vignette.active);
     if (plan.divisor == 1) {
         plan.setupOutput = DepthOfFieldSetupOutput::Full;
     } else {

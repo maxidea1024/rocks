@@ -19,7 +19,8 @@
 
 // 깊이의 CoC 반경(encoded 기준 픽셀)이다.
 float DepthOfFieldSetupCoc(float deviceZ) {
-    return DepthOfFieldCocFromDeviceZ(deviceZ, DepthOfFieldSetupRoot.setupFocus, DepthOfFieldSetupRoot.setupBlur);
+    return DepthOfFieldCocFromDeviceZ(deviceZ, DepthOfFieldSetupRoot.setupFocus, DepthOfFieldSetupRoot.setupBlur,
+                                      DepthOfFieldSetupRoot.setupOffset.x);
 }
 
 [numthreads(8, 8, 1)]

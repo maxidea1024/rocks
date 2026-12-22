@@ -139,14 +139,22 @@ constexpr uint32 DepthOfFieldPostfilterPermutation(bool maximum, bool alpha) noe
     return (maximum ? 1u : 0u) | (alpha ? 2u : 0u);
 }
 
-// 흩뿌리기 PS 차원이다: 조리개 모양 LUT를 따르는가, 배경 가림을 비교하는가다.
+// 흩뿌리기 PS 차원이다: 렌즈 효과(Petzval 변환·렌즈 통·가림판)를 거는가, 조리개 모양 LUT를
+// 따르는가, 배경 가림을 비교하는가다. VS의 차원은 첫째뿐이다(번호 = 거는가).
+inline constexpr char DepthOfFieldScatterLensDimension[] = "DEPTH_OF_FIELD_SCATTER_LENS";
 inline constexpr char DepthOfFieldScatterBokehDimension[] = "DEPTH_OF_FIELD_SCATTER_BOKEH";
 inline constexpr char DepthOfFieldScatterOcclusionDimension[] = "DEPTH_OF_FIELD_SCATTER_OCCLUSION";
-inline constexpr uint32 DepthOfFieldScatterPermutationCount = 4;
+inline constexpr uint32 DepthOfFieldScatterVertexPermutationCount = 2;
+inline constexpr uint32 DepthOfFieldScatterPermutationCount = 8;
 
-// 흩뿌리기 PS 퍼뮤테이션 번호다(차원 순서 SCATTER_BOKEH, SCATTER_OCCLUSION).
-constexpr uint32 DepthOfFieldScatterPermutation(bool bokeh, bool occlusion) noexcept {
-    return (bokeh ? 1u : 0u) | (occlusion ? 2u : 0u);
+// 흩뿌리기 PS 퍼뮤테이션 번호다(차원 순서 SCATTER_LENS, SCATTER_BOKEH, SCATTER_OCCLUSION).
+constexpr uint32 DepthOfFieldScatterPermutation(bool lens, bool bokeh, bool occlusion) noexcept {
+    return (lens ? 1u : 0u) | (bokeh ? 2u : 0u) | (occlusion ? 4u : 0u);
+}
+
+// PS 퍼뮤테이션과 같이 쓰는 VS 퍼뮤테이션 번호다.
+constexpr uint32 DepthOfFieldScatterVertexPermutation(uint32 pixelPermutation) noexcept {
+    return pixelPermutation % DepthOfFieldScatterVertexPermutationCount;
 }
 
 // 합치기 차원이다: 품질(0 전체 해상도 모으기 없음, 1·2 표본 쌍 12·16개), 전경 층·배경 층이 있는가,

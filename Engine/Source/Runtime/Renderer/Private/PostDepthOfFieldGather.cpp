@@ -132,6 +132,10 @@ Result<GatherOutput> AddGatherPass(RenderGraph& graph, PipelineCache& cache, Sha
                               squeeze, 1.0f / squeeze};
     constants.gatherReduced = {reducedWidth, reducedHeight, 1.0f / reducedWidth,
                                1.0f / reducedHeight};
+    const DepthOfFieldPetzvalModel& petzval = plan.petzval;
+    constants.gatherPetzval = {petzval.strength, petzval.falloff, petzval.boxExtents[0],
+                               petzval.boxExtents[1]};
+    constants.gatherPetzvalBox = {petzval.boxRadius, 0.0f, 0.0f, 0.0f};
     const DepthOfFieldShaders::Pass& pass =
         opened.gather[DepthOfFieldGatherPermutation(kind, !bokehLut.IsNull(), plan.alpha)];
     if (auto added = AddComputeParametersPass(

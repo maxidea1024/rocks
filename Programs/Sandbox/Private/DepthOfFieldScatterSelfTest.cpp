@@ -47,6 +47,39 @@ constexpr uint32 LayerCount = 2;
 // 문턱에 아주 가까워 장치마다 갈릴 수 있는 픽셀의 한도다.
 constexpr uint32 AmbiguousMismatchLimit = 4;
 
+// f/0.1의 조리개 반경은 약 23 cm다. 통은 화면 바깥쪽 점의 흐림을 깎는다.
+constexpr float VignetteFstop = 0.1f;
+
+void RadialPetzval(render::PostDepthOfFieldSettings& lens) noexcept {
+    lens.petzvalBokeh = 2.0f;
+    lens.petzvalExclusionBoxExtents[0] = 0.2f;
+    lens.petzvalExclusionBoxExtents[1] = 0.1f;
+    lens.petzvalExclusionBoxRadius = 0.5f;
+}
+
+void TangentialPetzval(render::PostDepthOfFieldSettings& lens) noexcept {
+    lens.petzvalBokeh = -3.0f;
+    lens.petzvalBokehFalloff = 2.0f;
+}
+
+void LongBarrel(render::PostDepthOfFieldSettings& lens) noexcept {
+    lens.barrelLength = 120.0f;
+}
+
+// 왼쪽 판과 조금 비스듬한 위쪽 판이 안으로 기운다. 길이 0인 판은 없는 것이다.
+void MatteBox(render::PostDepthOfFieldSettings& lens) noexcept {
+    lens.barrelLength = 5.0f;
+    lens.barrelRadius = 26.0f;
+    lens.matteBoxFlags[0] = render::PostMatteBoxFlag{-20.0f, 0.0f, 30.0f};
+    lens.matteBoxFlags[1] = render::PostMatteBoxFlag{-15.0f, 100.0f, 40.0f};
+    lens.matteBoxFlags[2] = render::PostMatteBoxFlag{-45.0f, 180.0f, 0.0f};
+}
+
+void MatteBoxAndPetzval(render::PostDepthOfFieldSettings& lens) noexcept {
+    MatteBox(lens);
+    RadialPetzval(lens);
+}
+
 struct Case {
     const char* label;
     // 0이면 원, 1이면 곧은 날, 2면 둥근 날이다.
@@ -64,6 +97,9 @@ struct Case {
     float preExposure;
     float maxSpriteRatio;
     float distinctionLimit;
+    // 렌즈 효과를 더한다(null이면 없다).
+    void (*effects)(render::PostDepthOfFieldSettings& lens) noexcept = nullptr;
+    float fstop = Fstop;
 };
 
 constexpr Case Cases[] = {
@@ -80,6 +116,18 @@ constexpr Case Cases[] = {
      1.0f, 0.5f, 0.0f},
     {"background only, dropped bright spots", 0, 5, 1.0f, true, false, false, 1, 0, 1, -1.0f, 2.0f,
      0.5f, 300.0f},
+    {"circle, radial petzval", 0, 5, 1.0f, true, false, false, 1, 1, 1, -1.0f, 1.0f, 0.5f, 0.0f,
+     &RadialPetzval},
+    {"straight blades, squeezed, occluded background, tangential petzval", 1, 5, 1.5f, true, false,
+     false, 1, 1, 2, -1.0f, 1.0f, 0.5f, 0.0f, &TangentialPetzval},
+    {"rounded blades, long barrel", 2, 5, 1.0f, true, false, false, 1, 1, 1, -1.0f, 1.0f, 0.5f,
+     0.0f, &LongBarrel, VignetteFstop},
+    {"circle, alpha, matte box", 0, 5, 1.0f, true, true, false, 2, 1, 1, -1.0f, 1.0f, 0.5f, 0.0f,
+     &MatteBox, VignetteFstop},
+    {"stretched blades, upsampled input, matte box and petzval", 1, 7, 0.75f, true, false, true, 1,
+     1, 1, -1.0f, 1.0f, 0.5f, 0.0f, &MatteBoxAndPetzval, VignetteFstop},
+    {"low quality ignores the lens effects", 0, 5, 1.0f, true, false, false, 0, 1, 1, -1.0f, 1.0f,
+     0.5f, 0.0f, &MatteBoxAndPetzval, VignetteFstop},
     {"too many bright spots", 1, 5, 1.0f, true, false, false, 1, 1, 1, -1.0f, 1.0f, 1.0e-6f, 0.0f}};
 
 struct Outputs {
@@ -408,6 +456,13 @@ void CompareLayer(const Outputs& out, const ScatterSource& source,
     uint32 mismatches = 0;
     uint32 lit = 0;
     bool alphaKept = true;
+    // 렌즈 효과를 건 빛과 걸지 않은 빛의 합이다.
+    render::DepthOfFieldPlan plainPlan = *source.plan;
+    plainPlan.scatterLens = false;
+    ScatterSource plainSource = source;
+    plainSource.plan = &plainPlan;
+    double lensLight = 0.0;
+    double plainLight = 0.0;
     // 도형에서 직접 잰 모양과 뒤집은 모양이 각각 얼마나 다른가다.
     double turnedError[2] = {};
     for (int32 y = 0; y < size.y; ++y) {
@@ -429,7 +484,11 @@ void CompareLayer(const Outputs& out, const ScatterSource& source,
                     light[channel] += point.light[channel] * covered;
                 }
 
-                if (shaped && occlusion == nullptr) {
+                if (source.plan->scatterLens) {
+                    lensLight += covered;
+                    plainLight +=
+                        dof_test::ScatterCoverage(plainSource, point, pixel, edgeFactor, occlusion);
+                } else if (shaped && occlusion == nullptr) {
                     shape[0] += point.light[1] *
                                 dof_test::ScatterShapeCoverage(source, point, pixel, false);
                     shape[1] +=
@@ -461,7 +520,10 @@ void CompareLayer(const Outputs& out, const ScatterSource& source,
                                       : "the background gains the light of the scattered points");
     Check(alphaKept, "scattering keeps the layer alpha");
     Check(lit > 0, "the scattered points light some pixels of the layer");
-    if (shaped && occlusion == nullptr && source.bokeh->bladeCount % 2 == 1) {
+    if (source.plan->scatterLens) {
+        Check(lensLight > 0.1 * plainLight && lensLight < 0.97 * plainLight,
+              "the lens effects cut a part of the bokeh");
+    } else if (shaped && occlusion == nullptr && source.bokeh->bladeCount % 2 == 1) {
         // 전경은 조리개가 뒤집혀 맺히고 배경은 바로 맺힌다.
         const double right = turnedError[layer == 0 ? 1 : 0];
         const double wrong = turnedError[layer == 0 ? 0 : 1];
@@ -503,14 +565,18 @@ render::ViewDesc MakeDesc(const Case& entry) noexcept {
     desc.nearPlane = NearPlane;
     desc.renderSize = ViewSize;
     desc.bufferSize = ViewSize;
-    desc.post.cameraFstop = Fstop;
+    desc.post.cameraFstop = entry.fstop;
     desc.post.propagateAlpha = entry.alpha;
     render::PostDepthOfFieldSettings& lens = desc.post.depthOfField;
     lens.focalDistance = FocusDistance;
     lens.squeezeFactor = entry.squeeze;
     lens.bladeCount = entry.bladeCount;
     // f-stop이 최소 f-stop 이하면 원이고, 최소가 0이면 곧은 날이다.
-    lens.minFstop = entry.shape == 0 ? Fstop : entry.shape == 1 ? 0.0f : Fstop * 0.5f;
+    lens.minFstop = entry.shape == 0 ? entry.fstop : entry.shape == 1 ? 0.0f : entry.fstop * 0.5f;
+    if (entry.effects != nullptr) {
+        entry.effects(lens);
+    }
+
     render::ViewDepthOfFieldSettings& settings = desc.depthOfFieldSettings;
     settings.gatherAccumulatorQuality = entry.accumulatorQuality;
     settings.gatherDistinctionLimit = entry.distinctionLimit;
@@ -540,17 +606,18 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
         view.temporalUpsampling = true;
     }
 
-    const render::DepthOfFieldPlan plan =
-        render::PlanDepthOfField(view, render::MakeDepthOfFieldCocModel(view));
+    const render::DepthOfFieldCocModel model = render::MakeDepthOfFieldCocModel(view);
+    const render::DepthOfFieldPlan plan = render::PlanDepthOfField(view, model);
     const render::DepthOfFieldBokehModel bokeh =
         render::MakeDepthOfFieldBokehModel(view.post.depthOfField, view.post.cameraFstop);
     const bool scatters[LayerCount] = {entry.foregroundCompositing != 0,
                                        entry.backgroundCompositing != 0};
-    const bool planned = plan.enabled && plan.gatherForeground && plan.gatherBackground &&
-                         plan.scatterForeground == scatters[0] &&
-                         plan.scatterBackground == scatters[1] &&
-                         static_cast<int32>(bokeh.shape) == entry.shape &&
-                         (plan.preprocessSize == plan.gatherSize) != entry.upsampled;
+    const bool planned =
+        plan.enabled && plan.gatherForeground && plan.gatherBackground &&
+        plan.scatterForeground == scatters[0] && plan.scatterBackground == scatters[1] &&
+        plan.scatterLens == (entry.effects != nullptr && entry.accumulatorQuality != 0) &&
+        static_cast<int32>(bokeh.shape) == entry.shape &&
+        (plan.preprocessSize == plan.gatherSize) != entry.upsampled;
     Check(planned, "the plan scatters the layers of the case");
     Outputs out(allocator);
     if (!planned || !BuildInput(entry, plan, out)) {
@@ -582,6 +649,8 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
     source.plan = &plan;
     source.settings = &desc.depthOfFieldSettings;
     source.bokeh = &bokeh;
+    source.model = &model;
+    source.lens = &desc.post.depthOfField;
     source.exposure = entry.exposure >= 0.0f ? entry.exposure : 1.0;
     source.preExposure = entry.preExposure;
     const render::DepthOfFieldScatterLayout layout =
@@ -612,7 +681,8 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
             CompareLayer(out, source, points, layer);
         }
 
-        if ((layer == 0 || entry.backgroundCompositing == 1) && entry.distinctionLimit == 0.0f) {
+        if ((layer == 0 || entry.backgroundCompositing == 1) && entry.distinctionLimit == 0.0f &&
+            !plan.scatterLens) {
             CheckEnergy(out, plan, selected, layer);
         }
     }

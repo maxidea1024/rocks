@@ -9,14 +9,25 @@ static const int DepthOfFieldTileSide = 8;
 // 조리개 모양 LUT 한 변(C++ DepthOfFieldBokehLutSize)이다.
 static const int DepthOfFieldBokehLutSide = 32;
 
+// 반경 inFocusRadius까지의 배경 흐림을 없앤 CoC 반경이다(51.5.10절 PP2e — UE GetCocOffset). 그보다 큰 흐림은 줄인 몫이
+// 빠르게 0이 되어 원래 값으로 돌아간다. inFocusRadius가 음수면 끈 것이고, 켜면 전경 흐림도 0이다. C++ 짝은
+// PostDepthOfField.cpp OffsetCocRadius다.
+float DepthOfFieldOffsetCoc(float circle, float inFocusRadius) {
+    const float ratio = clamp(circle / max(inFocusRadius, 1.0e-20), 1.0, 9.0);
+    const float kept = exp2(-7.12095 * log2(1.0 + exp(15.3284 * (1.0 - ratio))));
+    return inFocusRadius >= 0.0 ? max(circle - (1.0 - kept) * inFocusRadius, 0.0) : circle;
+}
+
 // device Z의 CoC 반경이다. focus = (무한 배경 반경, 최소, 최대, 초점 거리), blur = (거리 흐림 반경, 지수, 1 ÷ 깊이 =
-// deviceZ × z + w). 반경은 부르는 쪽 기준 폭의 픽셀이다. 원근 투영은 1 ÷ 깊이가 device Z의 일차식이라 나눗셈 없이
-// 구하고, 하늘(깊이 무한)에서도 유한하다. 초점 면 정확히 위(circle = 0)는 거리 흐림도 0이다(UE sign).
-float DepthOfFieldCocFromDeviceZ(float deviceZ, float4 focus, float4 blur) {
+// deviceZ × z + w), inFocusRadius는 DepthOfFieldOffsetCoc의 것이다. 반경은 부르는 쪽 기준 폭의 픽셀이다. 원근 투영은 1 ÷
+// 깊이가 device Z의 일차식이라 나눗셈 없이 구하고, 하늘(깊이 무한)에서도 유한하다. 초점 흐림이 0인 곳의 거리 흐림은
+// 배경이다.
+float DepthOfFieldCocFromDeviceZ(float deviceZ, float4 focus, float4 blur, float inFocusRadius) {
     const float inverseDepth = max(deviceZ * blur.z + blur.w, 1.0e-20);
-    const float circle = (1.0 - focus.w * inverseDepth) * focus.x;
+    const float circle = DepthOfFieldOffsetCoc((1.0 - focus.w * inverseDepth) * focus.x, inFocusRadius);
     const float distanceBlur = (1.0 - exp2(-blur.y / inverseDepth)) * blur.x;
-    return clamp(max(abs(circle), distanceBlur) * sign(circle), focus.y, focus.z);
+    const float radius = max(abs(circle), distanceBlur);
+    return clamp(circle < 0.0 ? -radius : radius, focus.y, focus.z);
 }
 
 // 2 × 2의 index번째 자리다: (0, 0)·(1, 0)·(0, 1)·(1, 1). 모든 축소가 이 순서로 읽는다.

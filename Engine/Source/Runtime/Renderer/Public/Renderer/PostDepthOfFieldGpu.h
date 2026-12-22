@@ -66,7 +66,8 @@ struct DepthOfFieldShaders {
     Pass scatterSelect[2];
     Pass scatterPack;
     Pass scatter[DepthOfFieldScatterPermutationCount];
-    uint32 scatterVertexEntry = NoShaderSetEntry;
+    uint32 scatterVertexEntries[DepthOfFieldScatterVertexPermutationCount] = {NoShaderSetEntry,
+                                                                              NoShaderSetEntry};
     // 합치기다(컴파일하지 않는 퍼뮤테이션 자리는 비어 있다).
     Pass recombine[DepthOfFieldRecombinePermutationCount];
 

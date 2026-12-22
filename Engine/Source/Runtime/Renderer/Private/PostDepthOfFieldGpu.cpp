@@ -241,6 +241,7 @@ AddDepthOfFieldSetupPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
                             model.maxBackgroundRadius * basis, model.focusDistance};
     constants.setupBlur = {model.depthBlurRadius * basis, model.depthBlurExponent,
                            inputs.depthTransform.z, -inputs.depthTransform.w};
+    constants.setupOffset = {model.inFocusRadius * basis, 0.0f, 0.0f, 0.0f};
     const DepthOfFieldShaders::Pass& pass =
         opened.setup[DepthOfFieldSetupPermutation(full, half, plan.alpha)];
     if (auto added = AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map,

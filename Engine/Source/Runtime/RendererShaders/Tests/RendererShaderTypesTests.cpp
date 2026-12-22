@@ -558,9 +558,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // DOF CS(51.5.5절 PP2a1): setup 다섯, flatten 하나, dilate 셋, 이웃 비교용 축소 둘, 밉 넷,
         // 입력 시간 필터 여덟(51.5.6절 PP2a2), 조리개 모양 LUT 하나, gather 스물여섯(구멍 메움은
         // 조리개 모양이 없다), postfilter 넷(51.5.7절 PP2b), 밝은 점 고르기 둘,
-        // 묶기 하나, 흩뿌리기 VS 하나와 PS 넷(51.5.8절 PP2c), 합치기 서른여덟(품질 0은
+        // 묶기 하나, 흩뿌리기 VS 둘과 PS 여덟(51.5.8·51.5.10절), 합치기 서른여덟(품질 0은
         // 여섯, 1·2는 열여섯씩 — 51.5.9절 PP2d) 퍼뮤테이션이다.
-        constexpr usize DepthOfFieldTypeCount = 100;
+        constexpr usize DepthOfFieldTypeCount = 105;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;

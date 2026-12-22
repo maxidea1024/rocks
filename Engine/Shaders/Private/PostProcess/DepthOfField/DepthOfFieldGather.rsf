@@ -11,6 +11,7 @@
 #include "/Engine/Generated/RendererShaders/DepthOfFieldGatherParameters.rsh"
 #include "/Engine/Generated/RendererShaders/DepthOfFieldGatherConstants.rsh"
 #include "/Engine/Private/Lighting/ScreenRayNoise.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldPetzval.rsh"
 #include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldTileGather.rsh"
 
 #define DEPTH_OF_FIELD_GATHER_FOREGROUND (DEPTH_OF_FIELD_GATHER_KIND <= 1)
@@ -27,13 +28,15 @@ static const float DepthOfFieldLutRadius = 0.5 - 1.0 / float(DepthOfFieldBokehLu
 // 배경 커널을 줄이는 최대 횟수다.
 static const int DepthOfFieldMaxDensityChanges = 3;
 
-// 커널 하나다: 중심(난수 이동 포함), 고리 간격, 입력 밉과 그 texel 폭, 읽을 수 있는 가장 먼 자리다.
+// 커널 하나다: 중심(난수 이동 포함), 고리 간격, 입력 밉과 그 texel 폭, 읽을 수 있는 가장 먼 자리, 표본 자리에 거는
+// Petzval 역변환(낮은 품질은 항등)이다.
 struct DepthOfFieldKernel {
     float2 center;
     float spacing;
     float texelWidth;
     int mip;
     float2 farthest;
+    float3 petzval;
 };
 
 struct DepthOfFieldSample {
@@ -85,6 +88,13 @@ DepthOfFieldKernel DepthOfFieldMakeKernel(float2 center, float2 noise, float rad
     kernel.center = center + noise * range;
 #endif
     kernel.farthest = inputSize - 0.5 * kernel.texelWidth;
+#if DEPTH_OF_FIELD_GATHER_LOW
+    kernel.petzval = float3(1.0, 0.0, 1.0);
+#else
+    // 표본마다가 아니라 커널 가운데에서 한 번 정한다(UE — 큰 흐림은 조금 휘지만 밝은 점은 흩뿌리기가 맡는다).
+    kernel.petzval = DepthOfFieldPetzval(center / inputSize * 2.0 - 1.0, DepthOfFieldGatherRoot.gatherPetzval,
+                                         DepthOfFieldGatherRoot.gatherPetzvalBox.x, true);
+#endif
     return kernel;
 }
 
@@ -180,12 +190,18 @@ float4 DepthOfFieldPairOffsets(DepthOfFieldKernel kernel, int ring, int index, i
 #endif
 }
 
+// Petzval 변환을 건 표본 쌍의 자리다. 흐림이 닿는지는 변환 전 거리로 본다.
+float4 DepthOfFieldPetzvalOffsets(DepthOfFieldKernel kernel, float4 offsets) {
+    return float4(DepthOfFieldTransform(kernel.petzval, offsets.xy), DepthOfFieldTransform(kernel.petzval, offsets.zw));
+}
+
 // 고리 ring의 index번째 표본 쌍이다.
 void DepthOfFieldFetchPair(DepthOfFieldKernel kernel, int ring, int index, out DepthOfFieldSample a,
                            out DepthOfFieldSample b) {
     const float4 offsets = DepthOfFieldPairOffsets(kernel, ring, index, 4 * ring);
-    a = DepthOfFieldFetch(kernel, kernel.center + offsets.xy);
-    b = DepthOfFieldFetch(kernel, kernel.center + offsets.zw);
+    const float4 places = DepthOfFieldPetzvalOffsets(kernel, offsets);
+    a = DepthOfFieldFetch(kernel, kernel.center + places.xy);
+    b = DepthOfFieldFetch(kernel, kernel.center + places.zw);
 #if DEPTH_OF_FIELD_GATHER_SLIGHT
     const float2 toSample = float2(offsets.x * DepthOfFieldGatherRoot.gatherKernel.z, offsets.y);
     const float reach = length(toSample);
@@ -227,7 +243,8 @@ float4 DepthOfFieldGatherFast(float2 center, float2 noise, float radius) {
     [loop] for (int ring = 1; ring <= ringCount; ++ring) {
         const int pairCount = pairsPerRing * ring;
         [loop] for (int index = 0; index < pairCount; ++index) {
-            const float4 offsets = DepthOfFieldPairOffsets(kernel, ring, index, pairCount);
+            const float4 offsets =
+                DepthOfFieldPetzvalOffsets(kernel, DepthOfFieldPairOffsets(kernel, ring, index, pairCount));
             sum += dofGatherColor.SampleLevel(
                 dofGatherColorSampler, DepthOfFieldInside(kernel, kernel.center + offsets.xy) * toUv, level);
             sum += dofGatherColor.SampleLevel(

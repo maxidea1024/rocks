@@ -4,15 +4,22 @@
 // 만든다(index 버퍼는 사각형 16개). 퍼뮤테이션(PS):
 //   DEPTH_OF_FIELD_SCATTER_BOKEH 1: 조리개 모양 LUT(EdgeFactor)를 따른다(0이면 원).
 //   DEPTH_OF_FIELD_SCATTER_OCCLUSION 1: 배경 gather의 가림보다 먼 점을 어둡게 한다.
+//   DEPTH_OF_FIELD_SCATTER_LENS 1(VS·PS): Petzval 변환과 렌즈 통·가림판의 가림을 건다(51.5.10절 PP2e, UE
+//     DOFVignetteCommon.ush). 통 끝 면의 자리는 cm이고 화면과 방향이 반대다(점은 −렌즈 자리에 있다).
 //
 // root 상수 DepthOfFieldScatterRoot(C++ DepthOfFieldScatterConstants):
 //   - scatterView: gather 크기의 역, gather 폭 ÷ preprocess 폭, CoC 반경 → 외접원 배율,
-//   - scatterShape: squeeze, 1 ÷ squeeze, 조리개 방향(전경 −1, 배경 1), 0,
-//   - scatterGroups: 층의 첫 묶음 번호, 0, 0, 0.
+//   - scatterShape: squeeze, 1 ÷ squeeze, 조리개 방향(전경 −1, 배경 1), Petzval 제외 사각형의 모서리 반경,
+//   - scatterFirstGroup: 층의 첫 묶음 번호, scatterBarrelRadius: 통 반경(cm),
+//   - scatterAperture: 통 끝 면에서 본 조리개 반경 = x + y × 부호 있는 CoC 반경(cm),
+//   - scatterPetzval: DepthOfFieldPetzval의 petzval,
+//   - scatterBarrel: 화면 자리(±1)를 통 끝 면의 자리로 바꾸는 배율(cm)과 시선의 기울기,
+//   - scatterFlag0–2: 가림판의 방향 × 기울기 x·y, 가운데 점의 한계, 시선이 비스듬할 때 한계가 늘어나는 정도(cm).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/DepthOfFieldScatterConstants.rsh"
 #include "/Engine/Generated/RendererShaders/DepthOfFieldScatterParameters.rsh"
 #include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCommon.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldPetzval.rsh"
 #include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldScatterCommon.rsh"
 
 // 가장자리 한 픽셀을 부드럽게 한다. 반경 자리에서 정확히 절반이라 빛의 양이 유지된다.
@@ -25,12 +32,25 @@ struct DepthOfFieldScatterVaryings {
     nointerpolation float4 pixel1 : TEXCOORD2;
     nointerpolation float4 pixel2 : TEXCOORD3;
     nointerpolation float4 pixel3 : TEXCOORD4;
+#if DEPTH_OF_FIELD_SCATTER_LENS
+    // Petzval 변환(xx, xy, yy)과 가림판 0의 한계다.
+    nointerpolation float4 petzval : TEXCOORD5;
+    // 조리개 가운데가 통 끝 면에 온 자리와 가림판 1·2의 한계다.
+    nointerpolation float4 barrel : TEXCOORD6;
+#endif
 };
 
 #if defined(ROCKS_VERTEX_SHADER)
+#if DEPTH_OF_FIELD_SCATTER_LENS
+// 묶음 가운데 place(±1)에서 가림판이 가리기 시작하는 한계다.
+float DepthOfFieldScatterFlagLimit(float4 flag, float2 place) {
+    return flag.z + flag.w * dot(place * DepthOfFieldScatterRoot.scatterBarrel.zw, flag.xy);
+}
+#endif
+
 DepthOfFieldScatterVaryings DepthOfFieldScatterVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
     const uint slot = instanceId * DepthOfFieldScatterGroupsPerInstance + vertexId / 4u;
-    const int element = int(DepthOfFieldScatterElement(DepthOfFieldScatterRoot.scatterGroups.x, slot));
+    const int element = int(DepthOfFieldScatterElement(DepthOfFieldScatterRoot.scatterFirstGroup, slot));
     const float scaling = DepthOfFieldScatterRoot.scatterView.z;
     DepthOfFieldScatterVaryings output;
     output.center = dofScatterList[element].xy * scaling;
@@ -42,9 +62,22 @@ DepthOfFieldScatterVaryings DepthOfFieldScatterVertex(uint vertexId : SV_VertexI
     const float2 corner = float2(float(vertexId & 1u), float((vertexId >> 1u) & 1u)) * 2.0 - 1.0;
     // 묶음 가운데는 첫 픽셀에서 반 칸 떨어져 있다. 빈 자리(반경 0)는 넓이가 없다.
     const float middle = 0.5 * scaling;
-    const float2 reach = radius * DepthOfFieldScatterRoot.scatterView.w *
-                             float2(DepthOfFieldScatterRoot.scatterShape.y, 1.0) +
-                         middle + DepthOfFieldScatterFeather;
+    float2 extent = (radius * DepthOfFieldScatterRoot.scatterView.w + DepthOfFieldScatterFeather) *
+                    float2(DepthOfFieldScatterRoot.scatterShape.y, 1.0);
+#if DEPTH_OF_FIELD_SCATTER_LENS
+    const float2 place = (output.center + middle) * DepthOfFieldScatterRoot.scatterView.xy * 2.0 - 1.0;
+    const float4 petzval = DepthOfFieldScatterRoot.scatterPetzval;
+    const float boxRadius = DepthOfFieldScatterRoot.scatterShape.w;
+    output.petzval = float4(DepthOfFieldPetzval(place, petzval, boxRadius, false),
+                            DepthOfFieldScatterFlagLimit(DepthOfFieldScatterRoot.scatterFlag0, place));
+    output.barrel = float4(-place * DepthOfFieldScatterRoot.scatterBarrel.xy,
+                           DepthOfFieldScatterFlagLimit(DepthOfFieldScatterRoot.scatterFlag1, place),
+                           DepthOfFieldScatterFlagLimit(DepthOfFieldScatterRoot.scatterFlag2, place));
+    // 변환하기 전 타원(반축 extent)을 되돌린 도형을 감싸는 사각형이다.
+    const float3 inverse = DepthOfFieldPetzval(place, petzval, boxRadius, true);
+    extent = float2(length(inverse.xy * extent), length(inverse.yz * extent));
+#endif
+    const float2 reach = extent + middle;
     const float2 offset = radius > 0.0 ? reach * corner : float2(0.0, 0.0);
     const float2 uv = (output.center + middle + offset) * DepthOfFieldScatterRoot.scatterView.xy;
     output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
@@ -67,6 +100,25 @@ float DepthOfFieldScatterCoverage(float2 offset, float radius) {
 #endif
 }
 
+#if DEPTH_OF_FIELD_SCATTER_LENS
+// 점의 빛이 offset(DepthOfFieldScatterCoverage와 같다)을 지나 렌즈 통과 가림판을 통과하는 정도다. offset은 조리개 위의
+// 자리이기도 하므로 그 자리와 점을 잇는 빛이 통 끝 면을 지나는 자리를 본다.
+float DepthOfFieldScatterVisibility(DepthOfFieldScatterVaryings input, float2 offset, float radius) {
+    const float direction = DepthOfFieldScatterRoot.scatterShape.z;
+    const float aperture = max(DepthOfFieldScatterRoot.scatterAperture.x +
+                                   DepthOfFieldScatterRoot.scatterAperture.y * direction * radius,
+                               0.0);
+    const float2 place = input.barrel.xy - offset * (direction * aperture / max(radius, 1.0e-3));
+    const float barrelRadius = DepthOfFieldScatterRoot.scatterBarrelRadius;
+    const float3 limits = float3(input.petzval.w, input.barrel.zw);
+    const float3 reach =
+        float3(dot(place, DepthOfFieldScatterRoot.scatterFlag0.xy), dot(place, DepthOfFieldScatterRoot.scatterFlag1.xy),
+               dot(place, DepthOfFieldScatterRoot.scatterFlag2.xy));
+    const float3 flags = saturate(128.0 * (limits - reach));
+    return saturate(barrelRadius * barrelRadius - dot(place, place)) * flags.x * flags.y * flags.z;
+}
+#endif
+
 float4 DepthOfFieldScatterPixel(DepthOfFieldScatterVaryings input) : SV_Target0 {
     const float4 lights[4] = {input.pixel0, input.pixel1, input.pixel2, input.pixel3};
     const float scaling = DepthOfFieldScatterRoot.scatterView.z;
@@ -78,8 +130,14 @@ float4 DepthOfFieldScatterPixel(DepthOfFieldScatterVaryings input) : SV_Target0 
     [unroll] for (uint index = 0; index < DepthOfFieldScatterPixels; ++index) {
         const float radius = lights[index].w;
         float2 offset = input.position.xy - input.center - float2(DepthOfFieldSquare(index)) * scaling;
+#if DEPTH_OF_FIELD_SCATTER_LENS
+        offset = DepthOfFieldTransform(input.petzval.xyz, offset);
+#endif
         offset.x *= DepthOfFieldScatterRoot.scatterShape.x;
         float visible = DepthOfFieldScatterCoverage(offset, radius);
+#if DEPTH_OF_FIELD_SCATTER_LENS
+        visible *= DepthOfFieldScatterVisibility(input, offset, radius);
+#endif
 #if DEPTH_OF_FIELD_SCATTER_OCCLUSION
         // 모은 배경보다 더 흐린(먼) 점은 앞의 배경에 가려진다(Chebyshev 부등식, 빠른 gather의 오차 5%).
         const float behind = max(radius / scaling * 0.95 - occlusion.x, 0.0);

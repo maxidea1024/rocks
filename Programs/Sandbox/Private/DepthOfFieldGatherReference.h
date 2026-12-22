@@ -13,6 +13,17 @@ namespace sandbox::dof_test {
 // 조리개 모양(bokeh)의 중심에서 방향(라디안)으로 모서리까지의 거리다. CoC 반경 1 기준이다.
 double BokehEdgeDistance(const rocks::render::DepthOfFieldBokehModel& bokeh, double angle) noexcept;
 
+// 화면 자리 (x, y)(가운데가 0, 끝이 ±1)의 Petzval 변환이다(51.5.10절 PP2e). 대칭 행렬이다.
+struct PetzvalMatrix {
+    double xx = 1.0;
+    double xy = 0.0;
+    double yy = 1.0;
+};
+
+// inverse면 역행렬이다. 화면 가운데에서 본 방향과 그 수직 방향으로 나눠 늘린 뒤 되돌려 구한다.
+PetzvalMatrix PetzvalReference(const rocks::render::DepthOfFieldPetzvalModel& model, double x,
+                               double y, bool inverse) noexcept;
+
 // gather 픽셀 하나가 읽는 것들이다. 앞 단계 GPU 출력을 그대로 넣어 오차가 쌓이지 않는다.
 struct GatherSource {
     // 입력 밉(알파 view가 아니면 색의 알파가 CoC라 coc는 null)이다.

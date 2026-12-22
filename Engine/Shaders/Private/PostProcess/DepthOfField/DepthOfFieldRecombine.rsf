@@ -72,7 +72,8 @@ RecombineSample RecombineFetch(float2 position) {
     result.color = dofRecombineColor.Load(int3(rect.xy + pixel, 0));
     result.coc = DepthOfFieldCocFromDeviceZ(dofRecombineDepth.Load(int3(rect.xy + pixel, 0)),
                                             DepthOfFieldRecombineRoot.recombineFocus,
-                                            DepthOfFieldRecombineRoot.recombineBlur);
+                                            DepthOfFieldRecombineRoot.recombineBlur,
+                                            DepthOfFieldRecombineRoot.recombineOffset.x);
 #endif
     result.color.a = 1.0 - result.color.a;
     result.intersection = 1.0;

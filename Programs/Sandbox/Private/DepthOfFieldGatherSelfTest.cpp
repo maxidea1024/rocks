@@ -47,6 +47,19 @@ constexpr uint32 LayerCount = 4;
 // 반올림에 따라 다른 표본을 고를 수 있는 픽셀이 실제로 어긋나도 되는 비율이다.
 constexpr double AmbiguousMismatchLimit = 0.05;
 
+// 화면 가운데를 보는 방향으로 좁아지는 소용돌이다. 가운데 사각형은 그대로다.
+void RadialPetzval(render::PostDepthOfFieldSettings& lens) noexcept {
+    lens.petzvalBokeh = 3.0f;
+    lens.petzvalBokehFalloff = 1.5f;
+    lens.petzvalExclusionBoxExtents[0] = 0.25f;
+    lens.petzvalExclusionBoxExtents[1] = 0.125f;
+    lens.petzvalExclusionBoxRadius = 0.5f;
+}
+
+void TangentialPetzval(render::PostDepthOfFieldSettings& lens) noexcept {
+    lens.petzvalBokeh = -4.0f;
+}
+
 struct Case {
     const char* label;
     int32 accumulatorQuality;
@@ -63,26 +76,35 @@ struct Case {
     bool plainColor;
     Kind foreground;
     Kind background;
+    // 렌즈 효과를 더한다(null이면 없다).
+    void (*effects)(render::PostDepthOfFieldSettings& lens) noexcept = nullptr;
 };
 
-constexpr Case Cases[] = {{"high, circle", 1, 5, 1, 2, 0, 5, 1.0f, false, false, false,
-                           Kind::Foreground, Kind::Background},
-                          {"low, straight blades, squeezed", 0, 4, 2, 0, 1, 5, 1.5f, false, false,
-                           false, Kind::ForegroundLow, Kind::BackgroundLow},
-                          {"cinematic, rounded blades, alpha", 2, 3, 1, 2, 2, 6, 1.0f, true, false,
-                           false, Kind::Foreground, Kind::BackgroundCinematic},
-                          {"low, circle, alpha", 0, 3, 2, 1, 0, 5, 0.75f, true, false, false,
-                           Kind::ForegroundLow, Kind::BackgroundLow},
-                          {"cinematic, squeezed circle, upsampled input", 2, 5, 0, 2, 0, 5, 1.25f,
-                           false, true, false, Kind::Foreground, Kind::BackgroundCinematic},
-                          {"high, straight blades, alpha, upsampled input", 1, 3, 1, 2, 1, 7, 1.0f,
-                           true, true, false, Kind::Foreground, Kind::Background},
-                          {"plain color, high, rounded blades", 1, 5, 1, 2, 2, 5, 1.0f, false,
-                           false, true, Kind::Foreground, Kind::Background},
-                          {"plain color, low, alpha", 0, 4, 0, 0, 0, 5, 1.0f, true, false, true,
-                           Kind::ForegroundLow, Kind::BackgroundLow},
-                          {"plain color, cinematic, alpha", 2, 3, 2, 2, 1, 5, 1.0f, true, false,
-                           true, Kind::Foreground, Kind::BackgroundCinematic}};
+constexpr Case Cases[] = {
+    {"high, circle", 1, 5, 1, 2, 0, 5, 1.0f, false, false, false, Kind::Foreground,
+     Kind::Background},
+    {"low, straight blades, squeezed", 0, 4, 2, 0, 1, 5, 1.5f, false, false, false,
+     Kind::ForegroundLow, Kind::BackgroundLow},
+    {"cinematic, rounded blades, alpha", 2, 3, 1, 2, 2, 6, 1.0f, true, false, false,
+     Kind::Foreground, Kind::BackgroundCinematic},
+    {"low, circle, alpha", 0, 3, 2, 1, 0, 5, 0.75f, true, false, false, Kind::ForegroundLow,
+     Kind::BackgroundLow},
+    {"cinematic, squeezed circle, upsampled input", 2, 5, 0, 2, 0, 5, 1.25f, false, true, false,
+     Kind::Foreground, Kind::BackgroundCinematic},
+    {"high, straight blades, alpha, upsampled input", 1, 3, 1, 2, 1, 7, 1.0f, true, true, false,
+     Kind::Foreground, Kind::Background},
+    {"high, circle, radial petzval", 1, 5, 1, 2, 0, 5, 1.0f, false, false, false, Kind::Foreground,
+     Kind::Background, &RadialPetzval},
+    {"cinematic, squeezed blades, alpha, tangential petzval", 2, 4, 1, 2, 1, 5, 1.5f, true, false,
+     false, Kind::Foreground, Kind::BackgroundCinematic, &TangentialPetzval},
+    {"low, upsampled input, petzval in the small layers", 0, 4, 1, 0, 0, 5, 1.0f, false, true,
+     false, Kind::ForegroundLow, Kind::BackgroundLow, &TangentialPetzval},
+    {"plain color, high, rounded blades", 1, 5, 1, 2, 2, 5, 1.0f, false, false, true,
+     Kind::Foreground, Kind::Background},
+    {"plain color, low, alpha", 0, 4, 0, 0, 0, 5, 1.0f, true, false, true, Kind::ForegroundLow,
+     Kind::BackgroundLow},
+    {"plain color, cinematic, alpha", 2, 3, 2, 2, 1, 5, 1.0f, true, false, true, Kind::Foreground,
+     Kind::BackgroundCinematic}};
 
 struct LayerImages {
     explicit LayerImages(Allocator& allocator) noexcept
@@ -650,6 +672,10 @@ render::RenderView MakeView(const Case& entry) noexcept {
     lens.bladeCount = entry.bladeCount;
     // f-stop이 최소 f-stop 이하면 원이고, 최소가 0이면 곧은 날이다.
     lens.minFstop = entry.shape == 0 ? Fstop : entry.shape == 1 ? 0.0f : Fstop * 0.5f;
+    if (entry.effects != nullptr) {
+        entry.effects(lens);
+    }
+
     render::ViewDepthOfFieldSettings& settings = desc.depthOfFieldSettings;
     settings.gatherAccumulatorQuality = entry.accumulatorQuality;
     settings.gatherRingCount = entry.ringCount;
@@ -685,6 +711,7 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
                          plan.gatherSlightOutOfFocus && plan.gatherBackground &&
                          plan.foregroundKind == entry.foreground &&
                          plan.backgroundKind == entry.background &&
+                         plan.petzval.Active() == (entry.effects != nullptr) &&
                          static_cast<int32>(bokeh.shape) == entry.shape &&
                          (plan.preprocessSize == plan.gatherSize) != entry.upsampled;
     Check(planned, "the plan gathers every layer with the kernels of the case");

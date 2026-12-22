@@ -113,6 +113,9 @@ public:
         const float radius = 0.48f * math::Sqrt(Noise(0));
         const float turn = 2.0f * Pi * Noise(1);
         noise_ = Vec2(radius * math::Cos(turn), radius * math::Sin(turn));
+        petzval_ = PetzvalReference(
+            plan_.petzval, double{center_.x} / static_cast<double>(input.x) * 2.0 - 1.0,
+            double{center_.y} / static_cast<double>(input.y) * 2.0 - 1.0, true);
     }
 
     GatherPixel Run() noexcept {
@@ -187,6 +190,16 @@ private:
         }
 
         return tile;
+    }
+
+    // 표본 자리에 Petzval 역변환을 건다(낮은 품질은 그대로).
+    Vec2 Stretch(Vec2 offset) const noexcept {
+        if (low_ || !plan_.petzval.Active()) {
+            return offset;
+        }
+
+        return Vec2(static_cast<float>(petzval_.xx * offset.x + petzval_.xy * offset.y),
+                    static_cast<float>(petzval_.xy * offset.x + petzval_.yy * offset.y));
     }
 
     void MakeKernel(float radius, float rings, bool filtered) noexcept {
@@ -328,8 +341,8 @@ private:
 
     void FetchPair(int32 ring, int32 index, Sample& a, Sample& b) noexcept {
         const Pair offsets = Offsets(ring, index, 4 * ring);
-        a = Fetch(offsets.first);
-        b = Fetch(offsets.second);
+        a = Fetch(Stretch(offsets.first));
+        b = Fetch(Stretch(offsets.second));
         float reach = static_cast<float>(ring) * spacing_;
         if (slight_) {
             const Vec2 toSample(offsets.first.x * source_.squeeze, offsets.first.y);
@@ -377,8 +390,8 @@ private:
         for (int32 ring = 1; ring <= rings; ++ring) {
             for (int32 index = 0; index < pairsPerRing * ring; ++index) {
                 const Pair offsets = Offsets(ring, index, pairsPerRing * ring);
-                add(offsets.first);
-                add(offsets.second);
+                add(Stretch(offsets.first));
+                add(Stretch(offsets.second));
             }
         }
 
@@ -653,6 +666,8 @@ private:
     // 난수 이동 전 중심과 지름 0.96인 원 안의 이동 방향이다.
     Vec2 center_;
     Vec2 noise_;
+    // 커널 가운데의 Petzval 역변환이다.
+    PetzvalMatrix petzval_;
     // 지금 커널이다.
     Vec2 kernelCenter_;
     Vec2 farthest_;
@@ -666,6 +681,34 @@ private:
 };
 
 } // namespace
+
+PetzvalMatrix PetzvalReference(const render::DepthOfFieldPetzvalModel& model, double x, double y,
+                               bool inverse) noexcept {
+    // 둥근 제외 사각형의 모서리까지의 거리와 그 방향이다.
+    const double boxRadius = model.boxRadius;
+    double outX = math::Max(math::Abs(x) - model.boxExtents[0] + boxRadius, 0.0);
+    double outY = math::Max(math::Abs(y) - model.boxExtents[1] + boxRadius, 0.0);
+    outX = x < 0.0 ? -outX : outX;
+    outY = y < 0.0 ? -outY : outY;
+    const double reach = math::Sqrt(outX * outX + outY * outY);
+    PetzvalMatrix result;
+    if (!model.Active() || reach <= boxRadius) {
+        return result;
+    }
+
+    const double amount = PlatformMath::Pow(static_cast<float>(reach - boxRadius), model.falloff);
+    double stretch = 1.0 + math::Abs(double{model.strength}) * amount;
+    stretch = inverse ? 1.0 / stretch : stretch;
+    const double cosine = outX / reach;
+    const double sine = outY / reach;
+    // (바깥 방향, 그 수직 방향)의 배율이다.
+    const double outward = model.strength > 0.0f ? stretch : 1.0;
+    const double across = model.strength > 0.0f ? 1.0 : stretch;
+    result.xx = cosine * cosine * outward + sine * sine * across;
+    result.xy = cosine * sine * (outward - across);
+    result.yy = sine * sine * outward + cosine * cosine * across;
+    return result;
+}
 
 double BokehEdgeDistance(const render::DepthOfFieldBokehModel& bokeh, double angle) noexcept {
     if (bokeh.shape == render::DepthOfFieldBokehShape::Circle) {

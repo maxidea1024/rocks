@@ -96,6 +96,66 @@ Selected Select(const ScatterSource& source, IntVec2 pixel) noexcept {
     return result;
 }
 
+// 점의 자리에서 두 픽셀 자리만 다른 묶음의 가운데다(렌즈 효과는 묶음마다 하나다). 화면
+// 자리(가운데가 0, 끝이 ±1)로 준다.
+void GroupPlace(const ScatterSource& source, const ScatterPoint& point,
+                double (&place)[2]) noexcept {
+    const double scaling = source.plan->EncodedToGather();
+    const IntVec2 size = source.plan->gatherSize;
+    const double column = math::FloorToInt32(static_cast<float>(point.x / scaling)) / 2 * 2 + 1.0;
+    const double row = math::FloorToInt32(static_cast<float>(point.y / scaling)) / 2 * 2 + 1.0;
+    place[0] = column * scaling / size.x * 2.0 - 1.0;
+    place[1] = row * scaling / size.y * 2.0 - 1.0;
+}
+
+// 빛이 렌즈 통과 가림판을 지나는 정도다. offset은 점에서 픽셀까지의 자리(squeeze를 편 공간)다.
+// 길이는 cm이고 렌즈가 원점, 카메라가 보는 쪽이 +z, 오른쪽이 +x, 아래가 +y다.
+double LensVisibility(const ScatterSource& source, const ScatterPoint& point,
+                      const double (&place)[2], const double (&offset)[2]) noexcept {
+    const render::DepthOfFieldCocModel& model = *source.model;
+    const double coc = point.foreground ? -point.radius : point.radius;
+    const double infinity = double{model.infinityRadius} * source.plan->gatherBasis;
+    // 이 흐림이 나오는 깊이다.
+    const double depth = model.focusDistance / (1.0 - coc / infinity);
+    const double focal = model.focalLength;
+    const double imageDistance = 1.0 / (1.0 / focal - 1.0 / double{model.focusDistance});
+    const double aperture = focal / model.fstop * 0.5;
+    const double sensor[2] = {model.sensorWidth, model.sensorHeight};
+    double slope[2] = {};
+    double atEnd[2] = {};
+    double square = 0.0;
+    for (int32 axis = 0; axis < 2; ++axis) {
+        slope[axis] = place[axis] * sensor[axis] * 0.5 / imageDistance;
+        // 흐림 원 위의 자리는 빛이 지나는 조리개 위의 자리다(전경은 뒤집힌다).
+        const double onLens = offset[axis] / coc * aperture;
+        const double object = slope[axis] * depth;
+        atEnd[axis] = onLens + (object - onLens) * (model.barrelLength / depth);
+        square += atEnd[axis] * atEnd[axis];
+    }
+
+    double visible = Saturate(double{model.barrelRadius} * model.barrelRadius - square);
+    for (const render::PostMatteBoxFlag& flag : source.lens->matteBoxFlags) {
+        if (flag.length <= 0.0f) {
+            continue;
+        }
+
+        const double pitch = flag.pitch * math::Pi<double> / 180.0;
+        const double roll = flag.roll * math::Pi<double> / 180.0;
+        // 판이 붙은 쪽(roll 0이면 왼쪽)과, 판 끝의 거리와 앞으로 나온 길이다.
+        const double side[2] = {-math::Cos(roll), -math::Sin(roll)};
+        const double edge = model.barrelRadius + math::Sin(pitch) * flag.length;
+        const double forward = math::Cos(pitch) * flag.length;
+        double reach = 0.0;
+        for (int32 axis = 0; axis < 2; ++axis) {
+            reach += (atEnd[axis] + slope[axis] * forward) * side[axis];
+        }
+
+        visible *= Saturate(128.0 * math::Cos(pitch) * (edge - reach));
+    }
+
+    return visible;
+}
+
 } // namespace
 
 ScatterPixel ScatterSelectReference(const ScatterSource& source, IntVec2 pixel) noexcept {
@@ -152,8 +212,19 @@ bool ScatterPoints(const ScatterSource& source, Array<ScatterPoint>& out) noexce
 
 double ScatterCoverage(const ScatterSource& source, const ScatterPoint& point, IntVec2 pixel,
                        const Image* edgeFactor, const Image* occlusion) noexcept {
-    const double offsetX = (pixel.x + 0.5 - point.x) * source.bokeh->squeeze;
-    const double offsetY = pixel.y + 0.5 - point.y;
+    double offsetX = pixel.x + 0.5 - point.x;
+    double offsetY = pixel.y + 0.5 - point.y;
+    double place[2] = {};
+    if (source.plan->scatterLens) {
+        GroupPlace(source, point, place);
+        const PetzvalMatrix petzval =
+            PetzvalReference(source.plan->petzval, place[0], place[1], false);
+        const double x = offsetX;
+        offsetX = petzval.xx * x + petzval.xy * offsetY;
+        offsetY = petzval.xy * x + petzval.yy * offsetY;
+    }
+
+    offsetX *= source.bokeh->squeeze;
     const double square = offsetX * offsetX + offsetY * offsetY;
     double covered = 0.0;
     if (edgeFactor != nullptr) {
@@ -166,6 +237,11 @@ double ScatterCoverage(const ScatterSource& source, const ScatterPoint& point, I
         covered = Saturate(point.radius * edge - reach + 0.5);
     } else {
         covered = Saturate(0.5 * point.radius + 0.5 - square * 0.5 / point.radius);
+    }
+
+    if (source.plan->vignette.active && source.plan->scatterLens && covered > 0.0) {
+        const double offset[2] = {offsetX, offsetY};
+        covered *= LensVisibility(source, point, place, offset);
     }
 
     if (occlusion != nullptr && covered > 0.0) {

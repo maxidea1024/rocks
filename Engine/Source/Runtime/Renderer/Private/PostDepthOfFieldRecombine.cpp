@@ -91,6 +91,7 @@ ComputeDepthOfFieldRecombineConstants(const DepthOfFieldRecombineInputs& inputs)
                                 model.maxBackgroundRadius * basis, model.focusDistance};
     constants.recombineBlur = {model.depthBlurRadius * basis, model.depthBlurExponent,
                                inputs.depthTransform.z, -inputs.depthTransform.w};
+    constants.recombineOffset = {model.inFocusRadius * basis, 0.0f, 0.0f, 0.0f};
     return constants;
 }
 

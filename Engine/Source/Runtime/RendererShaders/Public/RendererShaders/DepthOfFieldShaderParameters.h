@@ -35,7 +35,7 @@ struct alignas(16) DepthOfFieldSetupParameters {
         dofCocTarget;
 };
 
-// setup CS의 dispatch별 상수다(48 byte — 셰이더는 DepthOfFieldSetupRoot.<멤버>).
+// setup CS의 dispatch별 상수다(64 byte — 셰이더는 DepthOfFieldSetupRoot.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldSetupRoot", RootConstants)
 struct alignas(16) DepthOfFieldSetupConstants {
     // 장면 색의 view 사각형 min x·y와 폭·높이다.
@@ -44,6 +44,8 @@ struct alignas(16) DepthOfFieldSetupConstants {
     shader::ShaderFloat4 setupFocus;
     // 거리 흐림 반경(× encoded 기준 폭)·지수(1 ÷ cm)와 1 ÷ 깊이 = device Z × z + w의 z·w다.
     shader::ShaderFloat4 setupBlur;
+    // 초점이 맞은 것으로 보는 배경의 CoC 반경(× encoded 기준 폭 — 음수면 끔), 나머지 0이다.
+    shader::ShaderFloat4 setupOffset;
 };
 
 // CoC 타일 flatten CS의 자원이다(51.5.5절 PP2a1 — 엔진 타입 DepthOfFieldCocFlattenCompute): CoC가
@@ -215,7 +217,7 @@ struct alignas(16) DepthOfFieldGatherParameters {
         dofGatherOcclusionTarget;
 };
 
-// gather CS의 dispatch별 상수다(48 byte — 셰이더는 DepthOfFieldGatherRoot.<멤버>).
+// gather CS의 dispatch별 상수다(80 byte — 셰이더는 DepthOfFieldGatherRoot.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldGatherRoot", RootConstants)
 struct alignas(16) DepthOfFieldGatherConstants {
     // 입력(preprocess) 크기와 gather 크기다.
@@ -224,6 +226,10 @@ struct alignas(16) DepthOfFieldGatherConstants {
     shader::ShaderFloat4 gatherKernel;
     // 입력 텍스처의 밉 0 크기와 그 역이다.
     shader::ShaderFloat4 gatherReduced;
+    // Petzval 변환(51.5.10절 PP2e): 세기, 감쇠 지수, 제외 사각형 반 크기 x·y와 그 모서리
+    // 반경(나머지 0)이다. 낮은 품질 판은 쓰지 않는다.
+    shader::ShaderFloat4 gatherPetzval;
+    shader::ShaderFloat4 gatherPetzvalBox;
 };
 
 // postfilter CS의 자원이다(51.5.7절 PP2b — 엔진 타입 DepthOfFieldPostfilterCompute): 모은 층의
@@ -307,15 +313,27 @@ struct alignas(16) DepthOfFieldScatterParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> dofScatterOcclusion;
 };
 
-// 흩뿌리기 그리기별 상수다(48 byte — 셰이더는 DepthOfFieldScatterRoot.<멤버>).
+// 흩뿌리기 그리기별 상수다(128 byte — 셰이더는 DepthOfFieldScatterRoot.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldScatterRoot", RootConstants)
 struct alignas(16) DepthOfFieldScatterConstants {
     // gather 크기의 역, gather 폭 ÷ preprocess 폭, CoC 반경 → 외접원 배율이다.
     shader::ShaderFloat4 scatterView;
-    // squeeze, 1 ÷ squeeze, 조리개 방향(전경 −1, 배경 1), 0이다.
+    // squeeze, 1 ÷ squeeze, 조리개 방향(전경 −1, 배경 1), Petzval 제외 사각형의 모서리 반경이다.
     shader::ShaderFloat4 scatterShape;
-    // 층의 첫 묶음 번호(나머지 0)다.
-    shader::ShaderUint4 scatterGroups;
+    // 층의 첫 묶음 번호다. 아래는 렌즈 판(DEPTH_OF_FIELD_SCATTER_LENS)만 읽는다.
+    uint32 scatterFirstGroup;
+    // 렌즈 통의 반경(cm)과, 통 끝 면에서 본 조리개 반경 = x + y × 부호 있는 CoC 반경(cm)이다.
+    float scatterBarrelRadius;
+    shader::ShaderFloat2 scatterAperture;
+    // Petzval 세기, 감쇠 지수, 제외 사각형 반 크기 x·y다.
+    shader::ShaderFloat4 scatterPetzval;
+    // 화면 자리(가운데 0, 끝 ±1)를 통 끝 면의 자리로 바꾸는 배율(cm)과 시선의 기울기다.
+    shader::ShaderFloat4 scatterBarrel;
+    // 가림판 셋: 방향 × 기울기 x·y, 화면 가운데 점의 한계, 시선이 비스듬할 때 한계가 늘어나는
+    // 정도(cm)다.
+    shader::ShaderFloat4 scatterFlag0;
+    shader::ShaderFloat4 scatterFlag1;
+    shader::ShaderFloat4 scatterFlag2;
 };
 
 // 합치기 CS의 자원이다(51.5.9절 PP2d — 엔진 타입 DepthOfFieldRecombineCompute): 전체 해상도
@@ -338,7 +356,7 @@ struct alignas(16) DepthOfFieldRecombineParameters {
         dofRecombineTarget;
 };
 
-// 합치기 CS의 dispatch별 상수다(96 byte — 셰이더는 DepthOfFieldRecombineRoot.<멤버>).
+// 합치기 CS의 dispatch별 상수다(112 byte — 셰이더는 DepthOfFieldRecombineRoot.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldRecombineRoot", RootConstants)
 struct alignas(16) DepthOfFieldRecombineConstants {
     // 장면 텍스처 안 view 사각형(최솟점, 크기)이다.
@@ -350,9 +368,10 @@ struct alignas(16) DepthOfFieldRecombineConstants {
     // 전체 해상도에서 모으는 가장 큰 CoC(gather 픽셀), encoded CoC → gather CoC 배율, divisor, 약한
     // 흐림 층의 범위를 넓히는 정도다.
     shader::ShaderFloat4 recombineCoc;
-    // DepthOfFieldCocFromDeviceZ의 focus와 blur다(gather 기준 폭).
+    // DepthOfFieldCocFromDeviceZ의 focus·blur·inFocusRadius(x)다(gather 기준 폭).
     shader::ShaderFloat4 recombineFocus;
     shader::ShaderFloat4 recombineBlur;
+    shader::ShaderFloat4 recombineOffset;
 };
 
 } // namespace rocks::render

@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
+#include <RenderData/PostDepthOfFieldSettings.h>
 #include <RenderData/ViewDepthOfFieldSettings.h>
 #include <Renderer/PostDepthOfField.h>
 
@@ -22,6 +23,9 @@ struct ScatterSource {
     const rocks::render::DepthOfFieldPlan* plan = nullptr;
     const rocks::render::ViewDepthOfFieldSettings* settings = nullptr;
     const rocks::render::DepthOfFieldBokehModel* bokeh = nullptr;
+    // 렌즈 효과(plan->scatterLens)를 잴 렌즈다.
+    const rocks::render::DepthOfFieldCocModel* model = nullptr;
+    const rocks::render::PostDepthOfFieldSettings* lens = nullptr;
     // 노출 텍스처 값(없으면 1)과 preExposure다.
     double exposure = 1.0;
     double preExposure = 1.0;
@@ -53,7 +57,8 @@ ScatterPixel ScatterSelectReference(const ScatterSource& source, rocks::IntVec2 
 bool ScatterPoints(const ScatterSource& source, rocks::Array<ScatterPoint>& out) noexcept;
 
 // 점 하나가 gather 픽셀 pixel에 더하는 정도(0–1, 색에 곱한다)다. edgeFactor가 null이면 원이고,
-// occlusion은 배경 가림(null이면 가리지 않는다)이다.
+// occlusion은 배경 가림(null이면 가리지 않는다)이다. 렌즈 통과 가림판의 가림은 셰이더 식이 아니라
+// 점과 조리개 위의 자리를 잇는 빛을 렌즈 앞에 직접 놓아 잰다.
 double ScatterCoverage(const ScatterSource& source, const ScatterPoint& point, rocks::IntVec2 pixel,
                        const Image* edgeFactor, const Image* occlusion) noexcept;
 

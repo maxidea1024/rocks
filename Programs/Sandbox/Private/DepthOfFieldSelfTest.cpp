@@ -180,12 +180,21 @@ void MutateAlphaUpsampled(render::RenderView& view) noexcept {
     view.temporalUpsampling = true;
 }
 
+// 초점(2 m)부터 5.5 m까지의 배경을 초점이 맞은 것으로 본다. 장면의 먼 경사면(5–11 m)이 흐림 0에서
+// 원래 흐림으로 돌아가는 구간을 지난다.
+void MutateInFocusWall(render::RenderView& view) noexcept {
+    MutateTwoPass(view);
+    view.depthOfFieldInFocusDistance = 550.0f;
+}
+
 constexpr Case Cases[] = {
     {"half", &MutateTwoPass, false, render::DepthOfFieldSetupOutput::FullAndHalf, 2, 3},
     {"full resolution", &MutateFullResolution, false, render::DepthOfFieldSetupOutput::Full, 1, 2},
     {"alpha full resolution", &MutateAlphaThreePass, false, render::DepthOfFieldSetupOutput::Full,
      3, 4},
     {"depth blur", &MutateDepthBlur, false, render::DepthOfFieldSetupOutput::Half, 2, 2},
+    {"in focus wall", &MutateInFocusWall, false, render::DepthOfFieldSetupOutput::FullAndHalf, 2,
+     3},
     {"alpha upsampled input", &MutateAlphaUpsampled, true, render::DepthOfFieldSetupOutput::Half, 2,
      3}};
 
@@ -590,7 +599,9 @@ void CompareSetup(const Outputs& out, const render::DepthOfFieldPlan& plan,
         }
     }
 
-    Check(foreground > 0 && background > 0, "the scene covers foreground and background blur");
+    const bool inFocusWall = model.inFocusRadius >= 0.0f;
+    Check((foreground > 0) != inFocusWall && background > 0,
+          "the scene covers background blur, and foreground blur without an in focus wall");
 }
 
 // 타일 하나의 여섯 값이다(전경 최소·최대, 배경 최대·최소·교차 최소·보수 거리).

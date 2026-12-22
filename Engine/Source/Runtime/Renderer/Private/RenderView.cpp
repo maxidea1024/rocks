@@ -186,6 +186,11 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return reason;
     }
 
+    if (!(desc.depthOfFieldInFocusDistance >= 0.0f) ||
+        !math::IsFinite(desc.depthOfFieldInFocusDistance)) {
+        return "depth of field in focus distance is negative or not finite";
+    }
+
     if (desc.renderPath != RenderPath::ForwardPlus && desc.renderPath != RenderPath::Deferred) {
         return "unknown render path";
     }
@@ -317,6 +322,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
 
     view.depthOfField = desc.depthOfField;
     view.visualizeDepthOfField = desc.visualizeDepthOfField;
+    view.depthOfFieldInFocusDistance = desc.depthOfFieldInFocusDistance;
     view.depthOfFieldSettings = desc.depthOfFieldSettings;
     // 노출 선택(51.4.6절 PP1f1 — UE GetAutoExposureMethod·GetEyeAdaptationScalarParameters가 읽는
     // CVar·show flag·FExposureSettings·IsAutoExposureDebugMode의 !Lighting)이다. 결정된 방식을

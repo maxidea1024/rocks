@@ -171,6 +171,123 @@ TEST(Renderer_PostDepthOfFieldDepthBlur) {
     CHECK(Near(model.depthBlurRadius * 1920.0, 40.0));
 }
 
+// 초점이 맞은 배경(LED 벽)을 둔 view는 그 거리까지 흐림이 0이고, 멀어지면 원래 흐림으로 이어지며,
+// 전경 흐림이 없다.
+TEST(Renderer_PostDepthOfFieldInFocusDistance) {
+    render::ViewDesc desc = ShallowView();
+    const render::DepthOfFieldCocModel plain = render::MakeDepthOfFieldCocModel(MakeView(desc));
+    CHECK(plain.inFocusRadius < 0.0f);
+    desc.depthOfFieldInFocusDistance = 250.0f;
+    const render::RenderView view = MakeView(desc);
+    const render::DepthOfFieldCocModel model = render::MakeDepthOfFieldCocModel(view);
+    CHECK(Near(model.inFocusRadius, model.infinityRadius * 0.2, 1.0e-6));
+    const float inFocus = render::DepthOfFieldCocRadius(plain, 250.0f, 960.0f);
+    const float depths[] = {20.0f, 150.0f, 200.0f, 225.0f, 248.0f};
+    for (const float depth : depths) {
+        CHECK(render::DepthOfFieldCocRadius(model, depth, 960.0f) == 0.0f);
+    }
+
+    // 경계에서는 원래 흐림의 1% 안쪽이 남고, 늘 늘어난다.
+    const float atWall = render::DepthOfFieldCocRadius(model, 250.0f, 960.0f);
+    CHECK(atWall > 0.0f && atWall < 0.01f * inFocus);
+    float previous = atWall;
+    for (float depth = 255.0f; depth < 600.0f; depth += 5.0f) {
+        const float radius = render::DepthOfFieldCocRadius(model, depth, 960.0f);
+        CHECK(radius > previous && radius <= render::DepthOfFieldCocRadius(plain, depth, 960.0f));
+        previous = radius;
+    }
+
+    CHECK(Near(render::DepthOfFieldCocRadius(model, 400.0f, 960.0f),
+               render::DepthOfFieldCocRadius(plain, 400.0f, 960.0f)));
+    CHECK(
+        Near(render::DepthOfFieldMaxBackgroundRadius(model, 960.0f), model.infinityRadius * 960.0));
+    const render::DepthOfFieldPlan plan = render::PlanDepthOfField(view, model);
+    CHECK(plan.enabled && plan.gatherBackground);
+    CHECK(!plan.gatherForeground && !plan.scatterForeground && !plan.gatherHoleFilling);
+
+    // 초점보다 가까운 벽은 배경을 그대로 둔다.
+    desc.depthOfFieldInFocusDistance = 150.0f;
+    const render::DepthOfFieldCocModel nearWall = render::MakeDepthOfFieldCocModel(MakeView(desc));
+    CHECK(nearWall.inFocusRadius == 0.0f);
+    CHECK(render::DepthOfFieldCocRadius(nearWall, 300.0f, 960.0f) ==
+          render::DepthOfFieldCocRadius(plain, 300.0f, 960.0f));
+    CHECK(render::DepthOfFieldCocRadius(nearWall, 100.0f, 960.0f) == 0.0f);
+
+    desc.depthOfFieldInFocusDistance = -1.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.depthOfFieldInFocusDistance = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+}
+
+// 소용돌이 bokeh 값은 범위로 자르고, 제외 사각형의 모서리 반경은 짧은 반 크기의 비율이다.
+TEST(Renderer_PostDepthOfFieldPetzvalModel) {
+    render::PostDepthOfFieldSettings lens;
+    CHECK(!render::MakeDepthOfFieldPetzvalModel(lens).Active());
+    lens.petzvalBokeh = -20.0f;
+    lens.petzvalBokehFalloff = 200.0f;
+    lens.petzvalExclusionBoxExtents[0] = 0.5f;
+    lens.petzvalExclusionBoxExtents[1] = 0.25f;
+    lens.petzvalExclusionBoxRadius = 0.5f;
+    const render::DepthOfFieldPetzvalModel model = render::MakeDepthOfFieldPetzvalModel(lens);
+    CHECK(model.Active() && model.strength == -10.0f && model.falloff == 100.0f);
+    CHECK(model.boxExtents[0] == 0.5f && model.boxExtents[1] == 0.25f);
+    CHECK(model.boxRadius == 0.125f);
+
+    render::ViewDesc desc = ShallowView();
+    CHECK(!PlanOf(desc).scatterLens);
+    desc.post.depthOfField.petzvalBokeh = 1.0f;
+    CHECK(PlanOf(desc).petzval.Active() && PlanOf(desc).scatterLens);
+    // 낮은 품질은 흩뿌리는 점에 걸지 않는다.
+    desc.depthOfFieldSettings.gatherAccumulatorQuality = 0;
+    CHECK(PlanOf(desc).petzval.Active() && !PlanOf(desc).scatterLens);
+    desc.depthOfFieldSettings.gatherAccumulatorQuality = 1;
+    desc.depthOfFieldSettings.scatterMaxSpriteRatio = 0.0f;
+    CHECK(!PlanOf(desc).scatterLens);
+}
+
+// 렌즈 통 끝에서 본 조리개는 점이 가까울수록 좁고, 가림판은 기울기와 길이만큼 다가온다.
+TEST(Renderer_PostDepthOfFieldVignetteModel) {
+    render::ViewDesc desc = ShallowView();
+    render::PostDepthOfFieldSettings& lens = desc.post.depthOfField;
+    const auto make = [&desc]() noexcept {
+        const render::DepthOfFieldCocModel model = render::MakeDepthOfFieldCocModel(MakeView(desc));
+        return render::MakeDepthOfFieldVignetteModel(desc.post.depthOfField, model, 960.0f);
+    };
+    render::DepthOfFieldVignetteModel vignette = make();
+    CHECK(!vignette.active && !PlanOf(desc).scatterLens);
+    // 끈 값은 아무것도 가리지 않는다.
+    CHECK(vignette.barrelRadius > 100.0f && vignette.flags[0].limit > 0.0f &&
+          vignette.flags[0].direction[0] == 0.0f);
+
+    lens.barrelLength = 20.0f;
+    vignette = make();
+    CHECK(vignette.active && PlanOf(desc).scatterLens);
+    CHECK(vignette.barrelRadius == 5.0f && vignette.barrelLength == 20.0f);
+    const render::DepthOfFieldCocModel model = render::MakeDepthOfFieldCocModel(MakeView(desc));
+    const double aperture = model.focalLength * 0.5;
+    const float depths[] = {100.0f, 200.0f, 1000.0f};
+    for (const float depth : depths) {
+        const double coc = double{model.infinityRadius} * 960.0 * (1.0 - 200.0 / depth);
+        CHECK(Near(vignette.apertureBase + vignette.apertureSlope * coc,
+                   aperture * (1.0 - 20.0 / depth)));
+    }
+
+    // 초점 면에 맺히는 화면 끝의 시선이다(초점이 멀면 화각과 같다).
+    CHECK(Near(vignette.slope[0], math::Tan(SmallFov * 0.5) * (200.0 - model.focalLength) / 200.0));
+    CHECK(Near(vignette.slope[1], vignette.slope[0] * 1080.0 / 1920.0));
+
+    lens.barrelLength = 0.0f;
+    lens.matteBoxFlags[1] = render::PostMatteBoxFlag{-30.0f, 90.0f, 4.0f};
+    vignette = make();
+    CHECK(vignette.active && Near(vignette.apertureBase, aperture));
+    CHECK(vignette.apertureSlope == 0.0f);
+    const double lean = math::Cos(math::Pi<double> / 6.0);
+    const render::DepthOfFieldVignetteModel::Flag& flag = vignette.flags[1];
+    CHECK(Near(flag.direction[0], 0.0) && Near(flag.direction[1], lean));
+    CHECK(Near(flag.limit, 3.0 * lean) && Near(flag.rise, 4.0 * lean));
+    CHECK(vignette.flags[0].direction[0] == 0.0f && vignette.flags[0].limit > 0.0f);
+}
+
 // 조리개 모양은 f-stop과 최소 f-stop이 정하고, 넓이는 늘 CoC 원과 같다.
 TEST(Renderer_PostDepthOfFieldBokehKeepsTheArea) {
     render::PostDepthOfFieldSettings lens;
@@ -449,10 +566,14 @@ TEST(Renderer_PostDepthOfFieldScatterLayout) {
     CHECK(render::MakeDepthOfFieldScatterLayout(plan, 0.1f, Plenty) ==
           render::DepthOfFieldScatterLayout{});
 
-    CHECK(render::DepthOfFieldScatterPermutation(true, false) == 1u);
-    CHECK(render::DepthOfFieldScatterPermutation(false, true) == 2u);
-    CHECK(render::DepthOfFieldScatterPermutation(true, true) + 1u ==
+    CHECK(render::DepthOfFieldScatterPermutation(true, false, false) == 1u);
+    CHECK(render::DepthOfFieldScatterPermutation(false, true, false) == 2u);
+    CHECK(render::DepthOfFieldScatterPermutation(false, false, true) == 4u);
+    CHECK(render::DepthOfFieldScatterPermutation(true, true, true) + 1u ==
           render::DepthOfFieldScatterPermutationCount);
+    // VS는 렌즈 효과만 가른다.
+    CHECK(render::DepthOfFieldScatterVertexPermutation(6u) == 0u);
+    CHECK(render::DepthOfFieldScatterVertexPermutation(7u) == 1u);
 }
 
 // 합치기 퍼뮤테이션 번호는 차원 순서(QUALITY, FOREGROUND, BACKGROUND, BOKEH, ALPHA)와 같고, 품질
@@ -520,6 +641,7 @@ TEST(Renderer_PostDepthOfFieldRecombineConstants) {
     CHECK(Near(constants.recombineFocus.y, model.minForegroundRadius * plan.gatherBasis));
     CHECK(Near(constants.recombineFocus.z, model.maxBackgroundRadius * plan.gatherBasis));
     CHECK(constants.recombineFocus.w == model.focusDistance);
+    CHECK(constants.recombineOffset.x < 0.0f);
     plan.temporal = true;
     constants = render::ComputeDepthOfFieldRecombineConstants(inputs);
     CHECK(Near(constants.recombineMapping.z, -0.125) && Near(constants.recombineMapping.w, 0.25));
@@ -622,6 +744,12 @@ TEST(Renderer_PostDepthOfFieldValidation) {
     CHECK(render::ValidateDepthOfFieldSettings({}, bad) != nullptr);
     bad = lens;
     bad.focalDistance = infinite;
+    CHECK(render::ValidateDepthOfFieldSettings({}, bad) != nullptr);
+    bad = lens;
+    bad.petzvalExclusionBoxExtents[1] = infinite;
+    CHECK(render::ValidateDepthOfFieldSettings({}, bad) != nullptr);
+    bad = lens;
+    bad.matteBoxFlags[2].roll = infinite;
     CHECK(render::ValidateDepthOfFieldSettings({}, bad) != nullptr);
     bad = lens;
     bad.aspectRatioScalar = -1.0f;

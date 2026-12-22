@@ -242,6 +242,10 @@ struct ViewDesc {
     bool depthOfField = true;
     // DOF 가시화(UE show flag VisualizeDOF — PP2f)다. 켜면 그 view는 DOF를 그리지 않는다.
     bool visualizeDepthOfField = false;
+    // 초점 거리부터 이 거리(cm)까지의 배경을 초점이 맞은 것으로 본다(0이면 끔 — UE
+    // View.InFocusDistance). 그보다 먼 배경은 이 거리에서 0으로 시작해 원래 흐림으로 이어지고,
+    // 전경 흐림은 없어진다. LED 벽을 촬영하는 view가 벽까지의 거리를 넣는다.
+    float depthOfFieldInFocusDistance = 0.0f;
     // DOF 품질·방식(CVar 값 — 호스트가 render::FillViewDepthOfFieldSettings로 채운다)이다.
     ViewDepthOfFieldSettings depthOfFieldSettings;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면

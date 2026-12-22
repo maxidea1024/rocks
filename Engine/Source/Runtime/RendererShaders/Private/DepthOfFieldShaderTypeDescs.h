@@ -106,7 +106,10 @@ inline constexpr shader::ShaderPermutationDimension PostfilterDimensions[] = {
 
 inline constexpr shader::ShaderPermutationDimension ScatterSelectDimensions[] = {
     shader::ShaderPermutationDimension::Bool(DepthOfFieldAlphaDimension)};
+inline constexpr shader::ShaderPermutationDimension ScatterVertexDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldScatterLensDimension)};
 inline constexpr shader::ShaderPermutationDimension ScatterDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldScatterLensDimension),
     shader::ShaderPermutationDimension::Bool(DepthOfFieldScatterBokehDimension),
     shader::ShaderPermutationDimension::Bool(DepthOfFieldScatterOcclusionDimension)};
 inline constexpr shader::ShaderPermutationDimension RecombineDimensions[] = {
@@ -185,8 +188,7 @@ MakeScatter(shader::ShaderTypeName name, uint32 stage,
 }
 
 inline constexpr shader::ShaderTypeDesc ScatterVertexDesc =
-    MakeScatter(DepthOfFieldScatterVertexType, shader::ShaderStageVertex,
-                Span<const shader::ShaderPermutationDimension>());
+    MakeScatter(DepthOfFieldScatterVertexType, shader::ShaderStageVertex, ScatterVertexDimensions);
 inline constexpr shader::ShaderTypeDesc ScatterPixelDesc =
     MakeScatter(DepthOfFieldScatterPixelType, shader::ShaderStagePixel, ScatterDimensions);
 
