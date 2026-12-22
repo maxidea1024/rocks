@@ -472,7 +472,7 @@
     },
     {
       "kind": "field",
-      "name": "rocks::Component::label",
+      "name": "rocks::Component::label_",
       "id": "afbcd1c8428d40c4bc9c435ddc8951c5",
       "aliases": [],
       "retired": false
