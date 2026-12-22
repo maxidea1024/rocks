@@ -15,7 +15,6 @@
 #include <World/WorldSettings.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 셀을 스트리밍하는 게임 World다. 셀 준비가 끝나는 때를 시험이
 // 정한다(WorldStreamingSubsystemTests).
@@ -29,6 +28,9 @@ inline constexpr double CellSpacing = 10000.0;
 inline constexpr double CellExtent = 100.0;
 inline constexpr double FrameSeconds = 1.0 / 60.0;
 inline constexpr uint32 MaxCells = 8;
+
+// 시험 Actor(PrefabHookActor 등)의 타입을 등록한다.
+[[nodiscard]] bool RegisterFixtureTypes(ModuleRegistration& modules) noexcept;
 
 inline uint64 StoppedClock(void*) noexcept {
     return 0;
@@ -153,8 +155,7 @@ struct StreamingScene {
     explicit StreamingScene(const SceneOptions& sceneOptions = {}) noexcept
         : options(sceneOptions), types(allocator), modules(types, allocator), names(allocator),
           mapBody(allocator), cellBodies(allocator), provider(allocator) {
-        ready = RegisterWorldTypes(modules).IsOk() &&
-                generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk() &&
+        ready = RegisterWorldTypes(modules).IsOk() && RegisterFixtureTypes(modules) &&
                 names.Initialize().IsOk() && Encode() && Start();
     }
 

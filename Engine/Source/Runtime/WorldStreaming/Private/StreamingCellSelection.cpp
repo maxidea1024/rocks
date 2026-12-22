@@ -6,7 +6,7 @@ namespace rocks {
 
 namespace {
 
-StreamingCellTarget TargetOf(StreamingSourceTargetState state) noexcept {
+StreamingCellTarget SourceTargetOf(StreamingSourceTargetState state) noexcept {
     return state == StreamingSourceTargetState::Loaded ? StreamingCellTarget::Loaded
                                                        : StreamingCellTarget::Activated;
 }
@@ -99,7 +99,7 @@ Result<void> StreamingCellSelection::Run(const StreamingCellIndex& index,
 Result<void>
 StreamingCellSelection::AddSource(const StreamingCellIndex& index, const StreamingSource& source,
                                   Span<const StreamingCellTarget> layerTargets) noexcept {
-    const StreamingCellTarget wanted = TargetOf(source.targetState);
+    const StreamingCellTarget wanted = SourceTargetOf(source.targetState);
     for (uint32 grid = 0; grid < index.GridCount(); ++grid) {
         if (!SelectsStreamingGrid(source, index.Grid(grid).name)) {
             continue;

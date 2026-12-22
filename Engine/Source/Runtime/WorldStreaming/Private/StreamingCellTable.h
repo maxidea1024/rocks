@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -68,7 +69,7 @@ public:
     ObjectHandle Level(uint32 cell) const noexcept;
 
 private:
-    static constexpr uint32 NoCell = ~uint32{0};
+    static constexpr uint32 NoCell = NumericLimits<uint32>::Max();
 
     struct Cell {
         StreamingCellState state = StreamingCellState::Unloaded;
