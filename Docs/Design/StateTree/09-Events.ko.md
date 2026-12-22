@@ -19,7 +19,7 @@ UE 5.8 원본을 대조했다. 이 장의 `:줄`은 아래 파일의 줄이다.
 | SR3a | event: 값과 대기열, `SendEvent`, OnEvent 전환, 상태의 필요 event, 소비, event를 소스로 하는 binding, event가 있을 때만 도는 task Tick | 9.2–9.8 |
 | SR3b | 전환 지연과 실행 난수(`RandomSeed` — SRD35). 지연이 붙잡은 event | 9.11 |
 | SR3c | delegate(dispatcher·listener·OnDelegate 전환·task 완료 알림) | 9.12 |
-| SR3d | 약한 실행 문맥(비동기 event·전환 요청·끝내기, property ref의 콜백 밖 사용), 일정 tick(`GetNextScheduledTick`·다음 Tick 예약) | SR3d 착수 때 |
+| SR3d | 약한 실행 문맥(비동기 event·전환 요청·끝내기, property ref의 콜백 밖 사용), 일정 tick(`GetNextScheduledTick`·다음 Tick 예약) | 9.13 |
 
 SR3a 범위 밖:
 - 여러 tree가 대기열 하나를 나누는 것(UE `SharedEventQueue`)과 "다음 판정까지 남기기" 범위(UE `FEventsPendingForNextTransitionProcessingScope`)는 SR5다. 쓰는 곳이 RunParallel task 하나다.
@@ -327,3 +327,112 @@ auto bound = context.BindDelegate(
 | SRD68 | dispatcher는 GUID가 아니라 template 안의 번호로 가린다 | UE는 컴파일마다 GUID를 만들고 앞 컴파일 결과를 에셋에 저장해 같은 값을 다시 준다. Rocks는 컴파일이 결정적이고 다시 컴파일한 template은 처음부터 다시 시작하므로 저장할 것이 없다. template 사이에서 나누지 않는 것은 UE도 같다 |
 | SRD69 | 콜백은 실행 문맥을 인자로 받는다 | UE 콜백은 인자가 없어 묶을 때 약한 문맥을 잡아 둔다. Rocks의 문맥은 호출마다 만드는 값이라 잡아 두면 안 된다. 알리는 쪽이 늘 문맥을 가지므로 넘기는 것이 안전하고 할당도 없다. 콜백 밖에서 쓸 약한 문맥은 SR3d다 |
 | SRD70 | 묶을 수 없는 자리(condition·매개변수)의 listener는 컴파일 Error다 | UE는 condition의 listener를 받지만, 평가마다 묶이고 instance는 바로 사라져 무엇을 부르는지 알 수 없다 |
+
+### 9.13 SR3d — 약한 실행 문맥과 일정 tick
+
+노드 콜백 밖(물리 콜백, 비동기 일의 끝, UI)에서 tree에 말을 걸려면 "그 노드가 아직 돌고 있는가"를 알아야 한다. 약한 실행 문맥이 그 일을 한다. 일정 tick은 tree가 다음에 언제 돌아야 하는지를 알려, 할 일이 없는 tree를 재운다. 자는 tree를 밖의 일이 깨우므로 둘을 함께 만든다.
+
+UE 5.8 원본: `ST/Public/StateTreeAsyncExecutionContext.h`·`.cpp`, `StateTreeExecutionTypes.h`의 `FStateTreeScheduledTick`·`ETickReason`, `StateTreeExecutionContext.cpp`의 `GetNextScheduledTick`(`:409-570`), 일정 요청(`:874-915`), `ScheduleNextTick`(`:945`), `StateTreeExecutionExtension.h`, `StateTreeCompiler.cpp`의 `CustomTickRate`(`:883-889`), 시험 `StateTreeWeakContextTest.cpp`·`StateTreeTestAsyncExecution.cpp`·`StateTreeTest.cpp`의 일정 tick 시험.
+
+**약한 실행 문맥**
+
+```cpp
+// 노드 콜백 안에서 만들어 간직한다. 복사할 수 있다.
+StateTreeWeakExecutionContext weak = context.MakeWeakExecutionContext();
+request.onFinished = [weak]() noexcept {
+    static_cast<void>(weak.FinishTask(StateTreeFinishTaskType::Succeeded));
+};
+
+// 여러 일을 한꺼번에 할 때다. 노드가 이미 나갔으면 부르지 않고 거짓이다.
+weak.Run([&](StateTreeExecutionContext& now) noexcept {
+    now.InstanceDataAs<LoadInstance>(*now.CurrentNode())->path = Move(path);
+    now.BroadcastDelegate(now.InstanceDataAs<LoadInstance>(*now.CurrentNode())->onLoaded);
+});
+```
+
+| 함수 | 뜻 |
+|---|---|
+| `StateTreeExecutionContext::MakeWeakExecutionContext()` | 지금 콜백 중인 노드·상태와 이 실행을 기억한 값이다. 할당하지 않는다. 콜백 밖에서 만들면 노드 없이 instance data만 가리킨다 |
+| `IsValid()` | instance data가 살아 있고, 노드에서 만들었으면 같은 실행의 그 상태가 활성이며 노드가 들어가기를 받고 나가지 않았다 |
+| `Run(call) → bool` | 유효하면 기억한 노드·상태를 "지금 노드·지금 상태"로 둔 실행 문맥을 만들어 `call(context)`를 부른다. 유효하지 않으면 부르지 않고 거짓이다. 문맥은 `call`이 끝날 때까지만 쓴다 |
+| `SendEvent`·`RequestTransition`·`FinishTask(type)`·`BroadcastDelegate`·`BindDelegate`·`UnbindDelegate`·`UpdateScheduledTickRequest` | 한 가지만 할 때의 줄임이다. `Run`으로 같은 이름의 문맥 함수를 부른다. 유효하지 않으면 거짓이다. `BindDelegate`만 `Result<void>`이고 유효하지 않으면 `NotReady`다 |
+
+- UE의 강한 문맥(`TStateTreeStrongExecutionContext`)은 owner·에셋·저장소를 붙잡고 일부 기능만 다시 구현한다. Rocks는 `Run`이 빌려주는 보통 실행 문맥으로 대신한다(SRD71). 그래서 property ref 읽기·쓰기(8.8절)와 `InstanceDataAs`도 콜백 안과 똑같이 된다.
+- instance data는 `Initialize`에서 작은 연결점(`StateTreeInstanceAnchor`)을 하나 만들어 쥔다. 약한 문맥은 그것을 `WeakPtr`로 본다. instance data의 `Reset`·소멸 뒤에는 모두 무효다. 약한 문맥은 instance data의 allocator보다 오래 살면 안 된다.
+- frame을 만들 때마다 새 실행 번호를 준다. 새로 `Start`하면 앞 실행의 노드에서 만든 문맥은 무효다. 실행 번호는 `Stop`이 되돌리지 않는다.
+- 유지 전환(Sustained)으로 나갔다 다시 들어온 노드는 같은 상태의 같은 실행이다. 앞에서 만든 문맥도 다시 유효하다(UE와 같다). 앞의 비동기 일과 구별하려면 `ExitState`에서 그 일을 취소한다.
+- condition 콜백에서 만든 문맥은 instance가 평가 뒤 사라지므로 상태만 본다: `InstanceDataOf`는 nullptr이고(`InstanceDataAs`는 instance가 없는 노드와 같이 Fatal이다), 활성이 아닌(고르는 중이었던) 상태에서 만든 것은 그 상태가 들어가기를 받은 뒤에야 유효하다.
+- 태그 사전 포인터를 이어받는다. 문맥 data와 외부 data는 이어받지 않는다(그 호출 동안만 유효한 값이다). `Run` 안의 문맥 data 읽기는 빈 값이고, 문맥 data를 소스로 하는 복사는 건너뛴다. 외부 data는 수집하지 않으므로 읽으면 Fatal이다(6.5절 규칙 그대로). `Run` 안에서 알리면 듣는 콜백도 이 문맥을 받으므로, 외부 data를 읽는 콜백은 `IsExternalDataReady()`를 먼저 묻는다.
+- 갱신 중(다른 노드 콜백 안)에 `Run`을 불러도 된다. 그때는 콜백 안에서 부른 것과 같다. 다른 것은 둘이다. `Stop`은 문맥 data를 보지 않고 바로 미룬다. `TriggerTransitions` 안의 전환 요청은 그 판정에 끼지 않고 대기열에 들어가 다음 판정이 본다(UE와 같다).
+- `Run` 안에서 instance data를 `Reset`하거나 없애지 않는다.
+- 갱신 밖의 `Run` 동안 단계는 `External`이다. 그 안에서 `Start`·`Tick`은 "갱신 중" Error로 거부한다. `Stop`은 미룬다. 멈추려면 문맥 data가 있는 온전한 문맥이 필요하고, 알리는 중인 콜백 목록을 지울 수 없기 때문이다. 미룬 `Stop`은 다음 `Tick`이 task를 갱신하지 않고 바로 처리한다(SRD72). 그 앞에 `Stop`·`Start`를 직접 불러도 된다. `Run` 안에서 온전한 문맥을 따로 만들어 부른 `Stop`도 똑같이 미루고 깨운다.
+- 갱신 밖의 복사가 할당에 실패하면 실행을 `Failed`로 끝내기로 적고 깨운다. 다음 `Tick`이 끝낸다.
+- 스레드: instance data를 가진 쪽 스레드 전용이다. 다른 스레드의 끝남은 그 스레드에서 약한 문맥을 부르지 않고, 가진 쪽 스레드로 넘긴 뒤 부른다.
+
+**다시 복사**: `CopyInputBindings()`·`CopyOutputBindings()`(UE 같은 이름)를 실행 문맥에 더한다. 지금 노드의 묶음을 다시 복사한다. 콜백 안과 `Run` 안에서 쓴다. 비동기로 채운 출력을 바로 내보낼 때 쓴다. 모든 복사를 했으면 참이다.
+
+**일정 tick 값**: `StateTreeScheduledTick`은 네 가지 가운데 하나와 까닭(`StateTreeTickReason`)이다.
+
+| 만들기 | 뜻 |
+|---|---|
+| `Sleep()` | 밖의 일이 깨울 때까지 돌지 않는다 |
+| `EveryFrame(reason)` | frame마다 돈다 |
+| `NextFrame(reason)` | 다음 frame에 한 번 돌고 다시 묻는다 |
+| `After(seconds, reason)` | 그 시간 뒤에 돈다. 0은 `NextFrame`이다. 음수나 유한하지 않은 값은 Error 로그 뒤 `NextFrame`이다. UE는 0을 frame마다로 본다 |
+
+**다음 tick 묻기**: `StateTreeExecutionContext::NextScheduledTick()`은 가진 쪽이 `Start`와 `Tick` 뒤에 부른다. 위에서부터 처음 맞는 것이다.
+
+| 순서 | 조건 | 답 |
+|---|---|---|
+| 1 | 돌고 있지 않다 | `Sleep` |
+| 2 | 미룬 `Stop`이 있다 | `NextFrame(StopRequest)` |
+| 3 | 스키마가 일정 tick을 허락하지 않는다 | `EveryFrame(Forced)` |
+| 4 | 활성 상태의 정한 간격(`customTickRate`) 가운데 가장 작은 것이 0이다 | `EveryFrame(StateCustomTickRate)` |
+| 5 | 정한 간격이 하나도 없고, 전역 task나 활성 상태의 task가 Tick을 바란다(`cachedRequestTick`, event가 있으면 OnlyOnEvents도) | `EveryFrame(TaskTicking)` |
+| 6 | 정한 간격이 하나도 없고, 활성 상태에 볼 전환이 있다(OnTick, event가 있을 때 OnEvent, 알림이 있을 때 OnDelegate) | `EveryFrame(TransitionTicking)` |
+| 7 | 노드의 일정 요청이 `EveryFrame`이나 `NextFrame`이다 | 그 요청 |
+| 8 | 기다리는 전환 요청이 있다 | `NextFrame(TransitionRequest)` |
+| 9 | 대기열에 event가 있거나(Tick이 비워야 한다) 판정을 기다리는 알림이 있다 | `NextFrame(Event)`, `NextFrame(Delegate)` |
+| 10 | 전역 task나 활성 상태의 완료가 처리되지 않았거나, 정한 간격이 없고 활성 상태에 켜진 task가 하나도 없다(Tick이 그 상태를 끝낸다 — 4.10절) | `NextFrame(CompletedState)` |
+| 11 | 정한 간격, 노드의 시간 요청, 지연 전환의 남은 시간 가운데 가장 짧은 것 | `After(...)` |
+| 12 | 그 밖 | `Sleep` |
+
+- 정한 간격이 하나라도 있으면 다른 상태의 Tick 바람보다 앞선다(UE와 같다). 느리게 돌아도 되는 상태를 디자이너가 정하는 칸이기 때문이다.
+- 가진 쪽은 `Tick`에 실제로 지난 시간을 넘긴다. 자는 동안의 시간도 합쳐 지연 전환과 task가 본다.
+- UE와 다른 곳: 전역 task의 까닭이 None이 아니라 `TaskTicking`이다(UE는 채우지 않는다). 2는 SRD72 때문에 더했다. 9의 알림과 10의 "켜진 task 없음"도 더했다. UE는 정한 간격이 있으면 알림을 그 간격만큼 늦게 보고, task가 없는 상태에서는 끝내 줄 Tick을 부르지 않아 거기서 잠든다.
+- 10은 완료 칸을 직접 본다. 들어가기·나가기 콜백이 다른 노드를 끝내면 그 갱신의 결과에는 남지 않기 때문이다.
+- evaluator는 tick 때를 정하지 않는다(UE와 같다). 자는 동안에도 값을 새로 내야 하는 evaluator가 있는 tree는 일정 요청이나 상태의 간격을 쓴다.
+
+**노드의 일정 요청**: `AddScheduledTickRequest(tick) → Result<StateTreeScheduledTickHandle>`, `UpdateScheduledTickRequest(handle, tick) → bool`, `RemoveScheduledTickRequest(handle) → bool`. 여러 요청은 `EveryFrame`, `NextFrame`, 가장 짧은 시간 순으로 하나를 고른다. 까닭이 None이면 `ScheduledTickRequest`로 채운다. 요청은 노드가 지운다(UE와 같다 — 상태를 나가도 남으므로 `ExitState`에서 지운다). `Start`·`Stop`은 모두 비운다.
+
+**깨우기**: `StateTreeTickScheduler`(UE `FStateTreeExecutionExtension::ScheduleNextTick`)는 가진 쪽이 구현하는 interface다. `StateTreeInstanceData::SetTickScheduler`로 둔다. instance data보다 오래 살아야 한다. 갱신 밖에서 다음 일이 생기면 `ScheduleNextTick(reason)`을 부른다: event 보내기, 전환 요청, 활성 전환이 듣는 알림, 상태를 끝낸 `FinishTask`, 일정 요청 바꾸기, 미룬 `Stop`, 복사 실패. 갱신 중에는 부르지 않는다. 가진 쪽이 갱신 뒤에 `NextScheduledTick()`을 묻기 때문이다. 스키마가 일정 tick을 허락하지 않으면 늘 frame마다 돌므로 부르지 않는다. 이 안에서 tree를 돌리지 않는다. 다음 tick만 예약한다.
+
+**에셋과 컴파일**
+
+| 칸 | 뜻 |
+|---|---|
+| `StateTreeSchema::IsScheduledTickAllowed()` | 기본 거짓(UE와 같다). template이 값을 간직한다 |
+| `StateTreeState::hasCustomTickRate`·`customTickRate`(초) | 압축 상태로 옮긴다. 음수나 유한하지 않은 값은 Error다(`State Tree ({Asset}) state ({State}): custom tick rate {Value} has to be finite and not negative`). UE는 음수를 0으로 바꾸고 Warning만 낸다(SRD73). 스키마가 허락하지 않으면 Warning 뒤 쓰지 않는다(`... custom tick rate is not used because the schema does not allow scheduled ticks`). UE는 조용히 버린다 |
+
+**시험**
+
+| 시험 | 내용 |
+|---|---|
+| `StateTreeWeak_Valid*` | UE `WeakContext` 시험 옮김: 상태 task·전역 task·condition·콜백 밖에서 만든 것, 나간 뒤, 같은 상태로 다시 들어간 뒤, 새 `Start`, `Reset`, data 소멸 뒤, 복사한 값 |
+| `StateTreeWeak_Run*` | 지금 노드·상태, property ref, 문맥 data 없음, 갱신 중 `Run`, `Start`·`Tick` 거부, 미룬 `Stop`(다음 Tick이 task를 갱신하지 않음, 직접 `Stop`·`Start`), 알리는 콜백 안의 `Stop`, `TriggerTransitions` 안의 전환 요청 |
+| `StateTreeWeak_Actions*` | 줄임 함수마다 유효·무효, `FinishTask`가 다음 Tick에 전환을 냄, 전환 요청의 원본 상태 |
+| `StateTreeWeak_CopyBindings` | 입력·출력 다시 복사, 묶음 없음, 없는 소스(`StateTreeWeak_CopyMissingSource`) |
+| `StateTreeSchedule_Next*` | 위 표의 줄마다 하나 이상과 앞뒤 줄의 우선순위, 간격 여럿의 최소, 지연과 요청의 최소, 시작·들어가기·나가기 콜백이 끝낸 다른 task와 전역 task |
+| `StateTreeSchedule_Request*` | 고르는 순서, 바꾸기·지우기, 없는 handle, `Start`·`Stop`이 비움, 할당 실패 |
+| `StateTreeSchedule_Wake*` | 까닭마다 한 번(온전한 문맥의 `Stop`, 복사 실패 포함), 갱신 중에는 없음, 듣는 전환이 없는 알림, 허락하지 않는 스키마 |
+| `StateTreeCompile_CustomTickRate` | 옮긴 값, 음수·NaN·무한대, 허락하지 않는 스키마 |
+
+**나눔**: SR3d1 약한 실행 문맥·다시 복사, SR3d2 일정 tick·깨우기.
+
+**결정**
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD71 | 강한 문맥 형식을 두지 않고 `Run`이 보통 실행 문맥을 빌려준다 | UE의 강한 문맥은 GC와 다른 스레드에서 소멸하는 저장소를 붙잡으려는 것이다. Rocks의 instance data는 한 스레드의 값이라 호출 동안 사라지지 않는다. 같은 기능을 두 번 구현하지 않으므로 콜백 안팎의 규칙이 갈리지 않는다 |
+| SRD72 | 갱신 밖 `Run` 안의 `Stop`은 다음 `Tick`이 처리한다 | 약한 문맥에는 나가기 콜백이 쓸 문맥 data가 없다. 콜백 안의 `Stop`이 미뤄지는 것과도 같다 |
+| SRD73 | 잘못된 간격은 컴파일 Error다 | 지연 값(SRD65)과 같다. 조용히 바꾸면 에셋의 값과 도는 값이 달라진다 |
