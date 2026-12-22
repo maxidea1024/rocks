@@ -122,6 +122,12 @@ public static class ModuleTypeRules
                 throw new ArgumentException($"Module {module.Name} has type {module.Type}, but the build reaches it: {reason} " +
                     "(Docs/Design/BuildTargets section 3.3).");
             }
+
+            // 규칙이 빌드할 수 없다고 밝힌 모듈(download 출처 저장소 없음 등)은 닿을 때만 오류다.
+            if (module.UnavailableReason is { } unavailable)
+            {
+                throw new ArgumentException($"Module {module.Name} cannot be built, but the build reaches it: {unavailable}");
+            }
         }
     }
 }

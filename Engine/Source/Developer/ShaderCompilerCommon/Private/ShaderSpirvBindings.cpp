@@ -667,6 +667,15 @@ bool CheckStorageImageFormats(StringView source, String& diagnostics) noexcept {
             return position;
         };
         usize before = skipSpace(at);
+        // 형식 지정과 타입 사이의 globallycoherent 한정자는 건너뛴다(7.2절 1항 개정 85).
+        constexpr StringView Coherent("globallycoherent");
+        if (before >= Coherent.ByteCount() &&
+            StringView(text + before - Coherent.ByteCount(), Coherent.ByteCount()) == Coherent &&
+            (before == Coherent.ByteCount() ||
+             !identifier(text[before - Coherent.ByteCount() - 1]))) {
+            before = skipSpace(before - Coherent.ByteCount());
+        }
+
         bool formatted = false;
         while (!formatted && before >= 2 && text[before - 1] == ']' && text[before - 2] == ']') {
             usize open = before - 2;

@@ -1,0 +1,407 @@
+// HDR 가시화 PS다(엔진 셰이더 타입 VisualizeHdrPixel — Docs/Design/Renderer 51.4.5절 PP1e3, UE PostProcessVisualizeHDR.usf
+// MainPS). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다 가운데 휘도 계(21 × 21 평균, NIT·EV100 숫자),
+// illuminance 계(VisualizeHdr.area.w — PP1e4 stamp 자리), 방식(VisualizeHdr.area.z — UE VisualizeDebugType: 0 LDR,
+// 1 histogram 백분위, 2 휘도 × 배율, 그 밖 검정)과 histogram 차트(테두리·영역·막대·tone 곡선·평균·노출 선·EV100
+// 숫자)를 LDR 중간(부호화 값)에 쓴다. 표본 규칙은 VisualizeLocalExposure.rsf와 같다: UV = 출력 사각형 UV, LDR(원점
+// 사각형)은 그 UV, HDR은 view 사각형 min + UV × 크기 위치를 view 사각형 안쪽 bilinear 경계로 잘라 읽는다. Histogram은 축소 histogram
+// (R32Float 64 × 1 — PostHistogramReduce.rsf), Exposure는 노출 텍스처(x 노출, z 평균 장면 휘도, w 보정 — UE
+// EyeAdaptationBuffer[0])다. 알파는 UE처럼 LDR 표본 a를 지나고(1·2 방식도 — UE 미정 값 대신), 계 안은 1, 차트 선의
+// float4 lerp는 UE 그대로다. 글자 줄(canvas)과 알파 전파·반전·표시 되돌림은 뒤 canvas pass가 한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VisualizeHdrConstants.rsh"
+#include "/Engine/Private/Color/FilmicToneCurve.rsh"
+#include "/Engine/Private/Common/MiniFont.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+Texture2D<float4> SceneColorTexture;
+Texture2D<float4> HDRSceneColorTexture;
+Texture2D<float4> Exposure;
+Texture2D<float> Histogram;
+
+// UE HISTOGRAM_SIZE다.
+static const uint VisualizeHdrHistogramSize = 64u;
+// 휘도 계: 영역 반폭·반높이, 계 반변(평균 걸음 −10…10), 숫자 자리(가운데에서 (11, 11)·(11, 22))와 줄 밀림(UE 60·100).
+static const float VisualizeHdrMeterRegionX = 180.0;
+static const float VisualizeHdrMeterRegionY = 42.0;
+static const int VisualizeHdrMeterSize = 10;
+static const int2 VisualizeHdrReadoutFirst = int2(11, 11);
+static const int2 VisualizeHdrReadoutSecond = int2(11, 22);
+static const int VisualizeHdrReadoutAdvance = 60;
+static const int VisualizeHdrReadoutWideAdvance = 100;
+static const float VisualizeHdrPrintFloatLimit = 1000.0;
+static const float VisualizeHdrPrintLargeLimit = 999999.0;
+static const uint VisualizeHdrPrintWideDigits = 10u;
+// illuminance 계: 가운데 위로 100 px, 변 20(평균 걸음 −8…7), 영역 (−20, 300) × (−20, 40)(UE DebugProbes.usf와 짝).
+static const int VisualizeHdrIlluminanceOffsetY = 100;
+static const int VisualizeHdrIlluminanceHalfSize = 10;
+static const int VisualizeHdrIlluminanceSampleInset = 2;
+static const float VisualizeHdrIlluminanceRegionMin = -20.0;
+static const float VisualizeHdrIlluminanceRegionMaxX = 300.0;
+static const float VisualizeHdrIlluminanceRegionMaxY = 40.0;
+// histogram 차트: 좌우 여백 64, 아래 여백 32, 높이 128, 바깥 테두리 4, 선 반폭 3·2, 숫자 밀림 6 글자 + 3, 선 시작
+// 높이 9·18.
+static const int VisualizeHdrChartMargin = 64;
+static const int VisualizeHdrChartBottom = 32;
+static const int VisualizeHdrChartHeight = 128;
+static const float VisualizeHdrChartOuterBorder = 4.0;
+static const float VisualizeHdrAverageLineHalfWidth = 3.0;
+static const float VisualizeHdrExposureLineHalfWidth = 2.0;
+static const int VisualizeHdrChartLabelShift = 6 * 8 + 3;
+static const int VisualizeHdrBiaslessLineTop = 9;
+static const int VisualizeHdrExposureLineTop = 18;
+static const float VisualizeHdrToneCurveSharpness = 100.0;
+static const float VisualizeHdrMiddleGrey = 0.18;
+static const float VisualizeHdrPi = 3.14159265358979;
+static const float3 VisualizeHdrNumberColor = float3(0.8, 0.85, 0.85);
+
+// UE GetHistogramBucket(축소 histogram).
+float VisualizeHdrBucket(uint bucket) {
+    return Histogram.Load(int3(int(bucket), 0, 0));
+}
+
+float VisualizeHdrHistogramMax() {
+    float maximum = 0.0;
+    for (uint i = 0u; i < VisualizeHdrHistogramSize; ++i) {
+        maximum = max(maximum, VisualizeHdrBucket(i));
+    }
+
+    return maximum;
+}
+
+// UE ComputeLogLuminanceFromHistogramPosition·ComputeHistogramPositionFromLuminance.
+float VisualizeHdrLogLuminanceAt(float position) {
+    return (position - VisualizeHdr.histogram.y) / VisualizeHdr.histogram.x;
+}
+
+float VisualizeHdrPositionOf(float luminance) {
+    return log2(luminance) * VisualizeHdr.histogram.x + VisualizeHdr.histogram.y;
+}
+
+// UE ComputePlaceInHistogram: bucket마다 [i ÷ 63, (i + 1) ÷ 63] 위치 log 휘도 사이 비율로 가중한 백분위.
+float VisualizeHdrPlaceInHistogram(float3 hdr) {
+    const float logLuminance = log2(dot(hdr, float3(1.0, 1.0, 1.0)) / 3.0);
+    float sumTotal = 0.0;
+    float sumBelow = 0.0;
+    for (uint i = 0u; i < VisualizeHdrHistogramSize; ++i) {
+        const float weight = VisualizeHdrBucket(i);
+        const float low = VisualizeHdrLogLuminanceAt(float(i) / float(VisualizeHdrHistogramSize - 1u));
+        const float high = VisualizeHdrLogLuminanceAt(float(i + 1u) / float(VisualizeHdrHistogramSize - 1u));
+        const float t = saturate((logLuminance - low) / (high - low));
+        sumBelow += weight * t;
+        sumTotal += weight;
+    }
+
+    return sumBelow / sumTotal;
+}
+
+// UE Colorize: 0 = 파랑 … 0.5 = 초록 … 1 = 빨강.
+float3 VisualizeHdrColorize(float x) {
+    x = saturate(x);
+    const float3 heat = float3(1.0, 0.0, 0.0);
+    const float3 middle = float3(0.0, 1.0, 0.0);
+    const float3 cold = float3(0.0, 0.0, 1.0);
+    const float3 coldHeat = lerp(cold, heat, x);
+    return lerp(middle, coldHeat, abs(0.5 - x) * 2.0);
+}
+
+// UE PrintSmallFloatWithSign(xx.yy)·PrintMediumFloatWithSign(xx.yyy): 첫 자리 반올림 0.005, 부호·10 이상 칸.
+void VisualizeHdrPrintSignedFloat(int2 pixelPos, inout float3 outColor, float3 fontColor, int2 leftTop, float number,
+                                  bool thousandths) {
+    int2 cursor = leftTop;
+    const bool hasSign = number < 0.0;
+    number = abs(number) + 0.005;
+    const bool greater10 = number >= 10.0;
+    if (hasSign && greater10) {
+        PrintCharacter(pixelPos, outColor, fontColor, cursor, MiniFontCharMinus);
+        PrintCharacter(pixelPos, outColor, fontColor, cursor, ExtractDigitFromFloat(number, 10.0));
+    } else if (greater10) {
+        cursor.x += MiniFontCharacterRes;
+        PrintCharacter(pixelPos, outColor, fontColor, cursor, ExtractDigitFromFloat(number, 10.0));
+    } else if (hasSign) {
+        cursor.x += MiniFontCharacterRes;
+        PrintCharacter(pixelPos, outColor, fontColor, cursor, MiniFontCharMinus);
+    } else {
+        cursor.x += 2 * MiniFontCharacterRes;
+    }
+
+    PrintCharacter(pixelPos, outColor, fontColor, cursor, ExtractDigitFromFloat(number, 1.0));
+    PrintCharacter(pixelPos, outColor, fontColor, cursor, MiniFontCharDot);
+    PrintCharacter(pixelPos, outColor, fontColor, cursor, ExtractDigitFromFloat(number, 0.1));
+    PrintCharacter(pixelPos, outColor, fontColor, cursor, ExtractDigitFromFloat(number, 0.01));
+    if (thousandths) {
+        PrintCharacter(pixelPos, outColor, fontColor, cursor, ExtractDigitFromFloat(number, 0.001));
+    }
+}
+
+// UE 계 숫자: 1000 미만 xxx.yyy, 999999 미만 정수 여섯 자리, 그 밖 열 자리. 다음 글자 자리 밀림을 돌려준다
+// (FXC가 중간 return을 초기화 안 된 값으로 보므로 return은 하나다).
+int VisualizeHdrPrintReadout(int2 pixelPos, inout float3 outColor, float3 fontColor, int2 leftTop, float number) {
+    int advance = VisualizeHdrReadoutAdvance;
+    if (number < VisualizeHdrPrintFloatLimit) {
+        PrintFloat(pixelPos, outColor, fontColor, leftTop, number);
+    } else if (number < VisualizeHdrPrintLargeLimit) {
+        PrintFloatNoFractionLarge(pixelPos, outColor, fontColor, leftTop, number);
+    } else {
+        PrintFloatNoFractionDigits(pixelPos, outColor, fontColor, leftTop, number, VisualizeHdrPrintWideDigits);
+        advance = VisualizeHdrReadoutWideAdvance;
+    }
+
+    return advance;
+}
+
+// illuminance 계 r·g·b 숫자(UE — 999999 이상은 NumberColor).
+void VisualizeHdrPrintChannel(int2 pixelPos, inout float3 outColor, float3 fontColor, int2 leftTop, float number) {
+    if (number < VisualizeHdrPrintFloatLimit) {
+        PrintFloat(pixelPos, outColor, fontColor, leftTop, number);
+    } else if (number < VisualizeHdrPrintLargeLimit) {
+        PrintFloatNoFractionLarge(pixelPos, outColor, fontColor, leftTop, number);
+    } else {
+        PrintFloatNoFractionDigits(pixelPos, outColor, VisualizeHdrNumberColor, leftTop, number,
+                                   VisualizeHdrPrintWideDigits);
+    }
+}
+
+float4 VisualizeHdrPixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
+    const int2 outputMin = VisualizeHdr.area.xy;
+    const float2 outputSize = VisualizeHdr.target.xy;
+    const int2 outputMax = outputMin + int2(outputSize);
+    const float2 uv = (position.xy - float2(outputMin)) / outputSize;
+    const int2 pixelPos = int2(position.xy);
+    const float2 sceneMin = float2(VisualizeHdr.scene.xy);
+    const float2 sceneSize = float2(VisualizeHdr.scene.zw);
+    const float2 hdrExtent = VisualizeHdr.extents.xy;
+    const float2 ldrSize = VisualizeHdr.extents.zw;
+    const float2 ldrExtentInverse = 1.0 / ldrSize;
+    const float oneOverPreExposure = VisualizeHdr.target.z;
+
+    const float4 exposureTexel = Exposure.Load(int3(0, 0, 0));
+    const float eyeAdaptationResult = exposureTexel.x;
+    const float averageSceneLuminance = exposureTexel.z;
+    const float resultWithoutBias = eyeAdaptationResult / exposureTexel.w;
+
+    const int2 outputCenter = int2(float2(outputMin) + outputSize / 2.0);
+    const float2 uvCenter = float2(0.5, 0.5);
+    const float4 ldrValue = PostLoadBilinear(SceneColorTexture, ldrSize, uv);
+
+    // 가운데 휘도 계(UE Luminance meter).
+    {
+        const float pixelDx = abs(float(pixelPos.x - outputCenter.x));
+        const float pixelDy = abs(float(pixelPos.y - outputCenter.y));
+        if (pixelDx < VisualizeHdrMeterRegionX && pixelDy < VisualizeHdrMeterRegionY) {
+            float3 hdrAverage = float3(0.0, 0.0, 0.0);
+            float3 ldrAverage = float3(0.0, 0.0, 0.0);
+            float sampleCount = 0.0;
+            for (int offsetX = -VisualizeHdrMeterSize; offsetX <= VisualizeHdrMeterSize; ++offsetX) {
+                for (int offsetY = -VisualizeHdrMeterSize; offsetY <= VisualizeHdrMeterSize; ++offsetY) {
+                    const float2 meterUv = uvCenter + float2(float(offsetX), float(offsetY)) * ldrExtentInverse;
+                    hdrAverage += PostSampleRect(HDRSceneColorTexture, hdrExtent, sceneMin, sceneMin + sceneSize,
+                                                 (sceneMin + meterUv * sceneSize) / hdrExtent)
+                                      .rgb;
+                    ldrAverage += PostLoadBilinear(SceneColorTexture, ldrSize, meterUv).rgb;
+                    sampleCount += 1.0;
+                }
+            }
+
+            hdrAverage = hdrAverage / sampleCount;
+            ldrAverage = ldrAverage / sampleCount;
+            hdrAverage *= oneOverPreExposure;
+
+            float4 outColor = ldrValue;
+            const float meterSize = float(VisualizeHdrMeterSize);
+            if (pixelDx < meterSize && pixelDy < meterSize) {
+                if (pixelDx == meterSize - 1.0 || pixelDy == meterSize - 1.0) {
+                    outColor = float4(1.0, 1.0, 1.0, 1.0);
+                } else {
+                    outColor = float4(ldrAverage, 1.0);
+                }
+            }
+
+            const float luminanceAverage = Luminance(hdrAverage);
+            int2 topLeft = outputCenter + VisualizeHdrReadoutFirst;
+            topLeft.x += VisualizeHdrPrintReadout(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft,
+                                                  luminanceAverage);
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontCharN);
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontCharI);
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontCharT);
+
+            topLeft = outputCenter + VisualizeHdrReadoutSecond;
+            const float ev100 = log2((luminanceAverage / VisualizeHdrMiddleGrey) / VisualizeHdr.luminance.y);
+            VisualizeHdrPrintSignedFloat(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, ev100, true);
+            topLeft.x += VisualizeHdrReadoutAdvance;
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontCharE);
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontCharV);
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontChar1);
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontChar0);
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontChar0);
+            return outColor;
+        }
+    }
+
+    // 카메라 앞 반구 illuminance 계(UE Illuminance meter — 가운데는 UE처럼 0.5를 더하지 않는 UV).
+    if (VisualizeHdr.area.w != 0) {
+        const int2 meterCenter = outputCenter - int2(0, VisualizeHdrIlluminanceOffsetY);
+        const float2 meterCenterUv = float2(meterCenter) * ldrExtentInverse;
+        const float pixelDx = float(pixelPos.x - meterCenter.x);
+        const float pixelDy = float(pixelPos.y - meterCenter.y);
+        if (pixelDx > VisualizeHdrIlluminanceRegionMin && pixelDx < VisualizeHdrIlluminanceRegionMaxX &&
+            pixelDy < VisualizeHdrIlluminanceRegionMaxY && pixelDy > VisualizeHdrIlluminanceRegionMin) {
+            float3 hdrAverage = float3(0.0, 0.0, 0.0);
+            float sampleCount = 0.0;
+            const int first = -VisualizeHdrIlluminanceHalfSize + VisualizeHdrIlluminanceSampleInset;
+            const int last = VisualizeHdrIlluminanceHalfSize - VisualizeHdrIlluminanceSampleInset;
+            for (int offsetX = first; offsetX < last; ++offsetX) {
+                for (int offsetY = first; offsetY < last; ++offsetY) {
+                    const float2 meterUv = meterCenterUv + float2(float(offsetX), float(offsetY)) * ldrExtentInverse;
+                    hdrAverage += PostSampleRect(HDRSceneColorTexture, hdrExtent, sceneMin, sceneMin + sceneSize,
+                                                 (sceneMin + meterUv * sceneSize) / hdrExtent)
+                                      .rgb;
+                    sampleCount += 1.0;
+                }
+            }
+
+            hdrAverage = hdrAverage / sampleCount;
+            hdrAverage *= oneOverPreExposure;
+
+            float4 outColor = ldrValue;
+            const int absDx = int(abs(pixelDx));
+            const int absDy = int(abs(pixelDy));
+            if (absDx < VisualizeHdrIlluminanceHalfSize && absDy < VisualizeHdrIlluminanceHalfSize) {
+                if (absDx == VisualizeHdrIlluminanceHalfSize - 1 || absDy == VisualizeHdrIlluminanceHalfSize - 1) {
+                    outColor = float4(1.0, 1.0, 1.0, 1.0);
+                }
+            }
+
+            const float3 illuminance = hdrAverage * VisualizeHdrPi;
+            const float meanIlluminance = Luminance(illuminance);
+            int2 topLeft = meterCenter + VisualizeHdrReadoutFirst;
+            topLeft.x += VisualizeHdrPrintReadout(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft,
+                                                  meanIlluminance);
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontCharL);
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontCharU);
+            PrintCharacter(pixelPos, outColor.xyz, VisualizeHdrNumberColor, topLeft, MiniFontCharX);
+
+            topLeft = meterCenter + VisualizeHdrReadoutSecond;
+            VisualizeHdrPrintChannel(pixelPos, outColor.xyz, float3(1.0, 0.5, 0.5), topLeft, illuminance.r);
+            topLeft.x += VisualizeHdrReadoutWideAdvance;
+            VisualizeHdrPrintChannel(pixelPos, outColor.xyz, float3(0.5, 1.0, 0.5), topLeft, illuminance.g);
+            topLeft.x += VisualizeHdrReadoutWideAdvance;
+            VisualizeHdrPrintChannel(pixelPos, outColor.xyz, float3(0.5, 0.5, 1.0), topLeft, illuminance.b);
+            return outColor;
+        }
+    }
+
+    float4 outColor = ldrValue;
+    const int debugType = VisualizeHdr.area.z;
+    if (debugType == 1) {
+        const float3 hdr =
+            PostSampleRect(HDRSceneColorTexture, hdrExtent, sceneMin, sceneMin + sceneSize,
+                           (sceneMin + uv * sceneSize) / hdrExtent)
+                .rgb *
+            oneOverPreExposure;
+        const float percentile = VisualizeHdrPlaceInHistogram(hdr);
+        outColor.rgb = float3(percentile, percentile, percentile);
+        if (percentile < VisualizeHdr.histogram.z) {
+            outColor.rgb = float3(0.5, 0.0, 0.0);
+        } else if (percentile >= VisualizeHdr.histogram.w) {
+            outColor.rgb = float3(0.0, 0.0, 0.5);
+        }
+    } else if (debugType == 2) {
+        const float3 hdr =
+            PostSampleRect(HDRSceneColorTexture, hdrExtent, sceneMin, sceneMin + sceneSize,
+                           (sceneMin + uv * sceneSize) / hdrExtent)
+                .rgb *
+            oneOverPreExposure;
+        const float luminance = max(dot(hdr, VisualizeHdr.tone.yzw), VisualizeHdr.luminance.x);
+        outColor.rgb = luminance * VisualizeHdr.target.www;
+    } else if (debugType != 0) {
+        outColor.rgb = float3(0.0, 0.0, 0.0);
+    }
+
+    // histogram 차트(UE — 왼쪽 위 테두리 밖 칸, 크기 (폭 − 128, 128)).
+    const int2 histogramLeftTop =
+        int2(outputMin.x + VisualizeHdrChartMargin, outputMax.y - VisualizeHdrChartHeight - VisualizeHdrChartBottom);
+    const int2 histogramSize = int2(outputMax.x - outputMin.x - VisualizeHdrChartMargin * 2, VisualizeHdrChartHeight);
+    const float2 insetPx = float2(pixelPos - histogramLeftTop);
+    const float2 insetUv = insetPx / float2(histogramSize);
+    const float3 borderColor = VisualizeHdrColorize(insetUv.x);
+    const float borderDistance = PostDistanceToRect(pixelPos, histogramLeftTop, histogramSize);
+    outColor.xyz = lerp(float3(0.0, 0.0, 0.0), outColor.xyz,
+                        saturate(borderDistance - (VisualizeHdrChartOuterBorder + 2.0)));
+    outColor.xyz = lerp(borderColor, outColor.xyz, saturate(borderDistance - (VisualizeHdrChartOuterBorder + 1.0)));
+    outColor.xyz = lerp(float3(0.0, 0.0, 0.0), outColor.xyz, saturate(borderDistance - 1.0));
+    if (borderDistance > 0.0) {
+        return outColor;
+    }
+
+    const uint bucket = uint(insetUv.x * float(VisualizeHdrHistogramSize));
+    const float minExposure = VisualizeHdr.luminance.z / VisualizeHdrMiddleGrey;
+    const float maxExposure = VisualizeHdr.luminance.w / VisualizeHdrMiddleGrey;
+    if (insetUv.x < VisualizeHdrPositionOf(minExposure)) {
+        outColor.xyz = lerp(outColor.xyz, float3(0.5, 0.5, 0.5), 0.5);
+    } else if (insetUv.x < VisualizeHdrPositionOf(maxExposure)) {
+        outColor.xyz = lerp(outColor.xyz, float3(0.5, 0.8, 0.5), 0.5);
+    } else {
+        outColor.xyz = lerp(outColor.xyz, float3(0.5, 0.5, 0.5), 0.5);
+    }
+
+    const float localHistogramValue = VisualizeHdrBucket(bucket) / VisualizeHdrHistogramMax();
+    if (localHistogramValue >= 1.0 - insetUv.y) {
+        outColor.xyz = lerp(outColor.xyz, VisualizeHdrColorize(insetUv.x), 0.5);
+    }
+
+    {
+        RocksFilmicParameters film;
+        film.slope = VisualizeHdr.film.x;
+        film.toe = VisualizeHdr.film.y;
+        film.shoulder = VisualizeHdr.film.z;
+        film.blackClip = VisualizeHdr.film.w;
+        film.whiteClip = VisualizeHdr.tone.x;
+        film.blueCorrection = 0.0;
+        film.expandGamut = 0.0;
+        film.toneCurveAmount = 1.0;
+        const float luminanceValue = exp2(VisualizeHdrLogLuminanceAt(insetUv.x));
+        const float adapted = eyeAdaptationResult * luminanceValue;
+        const float3 tonemapped = RocksFilmToneMap(float3(adapted, adapted, adapted), film);
+        const float3 distanceMask =
+            saturate(1.0 - VisualizeHdrToneCurveSharpness * abs(tonemapped - (1.0 - insetUv.y)));
+        outColor = lerp(outColor, float4(1.0, 1.0, 1.0, 0.0), float4(distanceMask, 0.0));
+    }
+
+    {
+        const float valuePx =
+            VisualizeHdrPositionOf(averageSceneLuminance / VisualizeHdrMiddleGrey) * float(histogramSize.x);
+        if (abs(insetPx.x - valuePx) < VisualizeHdrAverageLineHalfWidth) {
+            outColor = lerp(outColor, float4(0.0, 0.0, 1.0, 0.0), 0.5);
+        }
+    }
+
+    // 보정 없는 노출(보라).
+    {
+        const float oneOverResult = 1.0 / resultWithoutBias;
+        const float valuePx = VisualizeHdrPositionOf(oneOverResult) * float(histogramSize.x);
+        const float ev100 = log2(oneOverResult);
+        VisualizeHdrPrintSignedFloat(pixelPos, outColor.xyz, float3(1.0, 0.0, 1.0),
+                                     histogramLeftTop + int2(int(valuePx - float(VisualizeHdrChartLabelShift)), 1),
+                                     ev100, false);
+        if (abs(insetPx.x - valuePx) < VisualizeHdrExposureLineHalfWidth &&
+            pixelPos.y > histogramLeftTop.y + VisualizeHdrBiaslessLineTop) {
+            outColor = float4(0.5, 0.0, 0.5, 0.0);
+        }
+    }
+
+    // 노출(흰).
+    {
+        const float oneOverResult = 1.0 / eyeAdaptationResult;
+        const float valuePx = VisualizeHdrPositionOf(oneOverResult) * float(histogramSize.x);
+        const float ev100 = log2(oneOverResult / VisualizeHdr.luminance.y);
+        VisualizeHdrPrintSignedFloat(pixelPos, outColor.xyz, float3(1.0, 1.0, 1.0),
+                                     histogramLeftTop + int2(int(valuePx - float(VisualizeHdrChartLabelShift)), 1),
+                                     ev100, false);
+        if (abs(insetPx.x - valuePx) < VisualizeHdrExposureLineHalfWidth &&
+            pixelPos.y > histogramLeftTop.y + VisualizeHdrExposureLineTop) {
+            outColor = float4(1.0, 1.0, 1.0, 0.0);
+        }
+    }
+
+    return outColor;
+}

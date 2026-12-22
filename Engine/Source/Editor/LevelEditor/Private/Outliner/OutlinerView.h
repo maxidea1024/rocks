@@ -268,6 +268,9 @@ private:
     void RevealLastSelected() noexcept;
     // 밖에서 바뀐 선택 보이기 일이 걸려 있으면 한다(프레임 일·FlushRebuild).
     void RunSelectionReveal() noexcept;
+    // 끌어 놓기 부착 뒤 새 부모 펼치기·옮긴 항목 보이기가 걸려 있으면 한다(다시 만든 뒤 — 프레임
+    // 일·FlushRebuild, UE SSceneOutliner Moved 처리 SetItemExpansion).
+    void RunPendingExpand() noexcept;
     // self-check: Add 메뉴 Recent에 놓은 Point Light 행이 있는지다(36장 36.4절).
     bool CheckRecentPlaced() noexcept;
     OutlinerRow* RowFor(uint64 key) const noexcept;
@@ -411,6 +414,8 @@ private:
     SharedPtr<ui::UiTimer> frameTimer_;
     // 다음 프레임에 보이게 할 항목·이름 편집을 열 항목이다.
     Optional<uint64> pendingReveal_;
+    // 다음 다시 만들기 뒤 펼칠 새 부모 항목이다(끌어 놓기 부착 — 24.5절 세부 11).
+    Optional<uint64> pendingExpand_;
     Optional<uint64> pendingRename_;
     uint32 pendingRenameUser_ = 0;
     uint32 pendingRenameFrames_ = 0;

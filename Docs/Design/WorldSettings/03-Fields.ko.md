@@ -85,7 +85,7 @@ UE `PackedLightAndShadowMapTextureSize`(645 — 최상위, 비EditorOnly)는 Ign
 | `GameNetworkManagerClass` 638 | 그 단계가 정함(`ClassRef<Actor>`) | Networking(네트워크 관리자) |
 | `bReuseAddressAndPort` 530 | 그 단계가 정함(bool) | Networking |
 | `bUseClientSideLevelStreamingVolumes` 438 | 그 단계가 정함(bool) | 스트리밍(CR22) |
-| `WorldPartition` 551·`DynamicLoadingRangeScaling`·`bHideEnableStreamingWarning`·`DefaultWorldPartitionSettings`·`BaseNavmeshDataLayers`·`NavigationDataChunkGridSize`·`NavigationDataBuilderLoadingCellSize`·`DefaultPlacementGridSize` | 그 단계가 정함 | 스트리밍·World Partition 대응(CR22) |
+| `WorldPartition` 551·`DynamicLoadingRangeScaling`·`bHideEnableStreamingWarning`·`DefaultWorldPartitionSettings`·`BaseNavmeshDataLayers`·`NavigationDataChunkGridSize`·`NavigationDataBuilderLoadingCellSize`·`DefaultPlacementGridSize` | `WorldPartition`은 `WorldStreamingSettings streaming`([WorldStreaming](../WorldStreaming/02-DataModel.ko.md) 2.1절), 나머지는 그 단계가 정함 | 스트리밍·World Partition 대응(CR22) |
 | `LevelInstancePivotOffset` 537 | 그 단계가 정함(`Vector3`) | 레벨 인스턴스 단계 |
 | `InstancedFoliageGridSize` 557·`bShowInstancedFoliageGrid` | 그 단계가 정함 | foliage 대응 단계 |
 | `LandscapeSplineMeshesGridSize` | 그 단계가 정함 | 지형(Terrain) 스트리밍 분할 때 |

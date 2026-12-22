@@ -83,10 +83,14 @@ struct LevelBodyEncodeResult {
 // Level 판정(SoftEntityId 값이 crossLevelEntities에 들어가지 않는 값)에는 actors와 spawnedActors의
 // entityGuid, 저장하는 행의 대상 entity가 든다.
 //
+// 옮긴 Level(Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42절 T5): level이 World에 편입된
+// Level이고 World::GetLevelTransform이 항등이 아니면 인코딩 동안 Scene Component의 상대 Transform을
+// 레벨 좌표로 바꿔 쓰고 끝나면(실패 포함) 되돌린다(LevelTransformSaveSwap).
+//
 // 오류: graph 저장의 오류(외부 참조 — 본문 밖 강한 참조 InvalidArgument, 한도 CapacityExceeded,
 // Required InvalidArgument), DescribeLevelBody의 오류, level이 Level이 아님 TypeMismatch, 편입한
 // Level에 spawnedActors가 있는데 references가 null InvalidArgument(계약 위반 — 펼친 노드 weak가 행
-// 없이 사라진다), 맞바꾸기의 객체 접근 오류, 할당 실패.
+// 없이 사라진다), 맞바꾸기의 객체 접근 오류(옮긴 Level의 Transform 맞바꾸기 포함), 할당 실패.
 ROCKS_LEVELASSETS_API Result<void>
 EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                 const ObjectAccessContext& access, ObjectHandle level, LevelSaveConfig config,

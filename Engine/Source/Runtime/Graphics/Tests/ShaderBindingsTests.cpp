@@ -8,7 +8,7 @@
 #include <string.h>
 
 // 장치 셰이더 공용 처리 시험이다(Docs/Design/ShaderSystem 16.1절 SH2e2): 코드·layout 검사와 복사,
-// 고정 slot 이름 표 해석(PipelineBindingNames → backend 위치), 텍스처·샘플러의 값 1 slot 해석과
+// 고정 slot 이름 테이블 해석(PipelineBindingNames → backend 위치), 텍스처·샘플러의 값 1 slot 해석과
 // 짝(Docs/Design/RenderBase 9.13절), 정점 입력 원소 타입 대조.
 using namespace rocks;
 using namespace rocks::graphics;
@@ -83,7 +83,7 @@ TEST(ShaderBindings_DeviceShaderCodeChecksKindStageAndHeader) {
     desc.code = Span<const uint8>(Code, sizeof(Code));
     desc.bindingLayout = vertex.bytes.View();
     const char* reason = "";
-    // 다른 backend 코드 종류, 빈 코드, 단계 불일치, GLES 머리 유무 위반, 손상 layout.
+    // 다른 backend 코드 종류, 빈 코드, 단계 불일치, GLES 헤더 유무 위반, 손상 layout.
     CHECK(code.Load(desc, ShaderCodeKind::Spirv, &reason).Error() == ErrorCode::InvalidArgument);
     ShaderCodeDesc empty = desc;
     empty.code = {};
@@ -107,7 +107,7 @@ TEST(ShaderBindings_DeviceShaderCodeChecksKindStageAndHeader) {
     broken.bindingLayout = Span<const uint8>(vertex.bytes.Data(), vertex.bytes.Size() - 1);
     CHECK(!DeviceShaderCode(Allocator_()).Load(broken, ShaderCodeKind::Dxil, &reason));
 
-    // 표: 만들기·찾기·Retire 뒤 stale.
+    // 테이블: 만들기·찾기·Retire 뒤 stale.
     DeviceShaderTable table(Allocator_());
     auto handle = table.Create(desc, ShaderCodeKind::Dxil, &reason);
     REQUIRE(handle);
@@ -146,7 +146,7 @@ TEST(ShaderBindings_ResolveNamesToBackendSlots) {
     CHECK(slots.bindings[0].stage == ShaderStage::Vertex &&
           slots.bindings[0].role == PipelineSlotRole::BufferView && slots.bindings[0].slot == 0 &&
           slots.bindings[0].location == 2);
-    // 텍스처는 이름 표 없이 값 1 slot이고, 자기 샘플러와 서로의 위치를 pair로 잇는다.
+    // 텍스처는 이름 테이블 없이 값 1 slot이고, 자기 샘플러와 서로의 위치를 pair로 잇는다.
     CHECK(slots.bindings[1].role == PipelineSlotRole::Texture && slots.bindings[1].location == 0 &&
           slots.bindings[1].pair == 0);
     CHECK(slots.bindings[2].role == PipelineSlotRole::BufferView &&
@@ -161,7 +161,7 @@ TEST(ShaderBindings_ResolveNamesToBackendSlots) {
           slots.bufferSlots.structureStrides[2] == 32);
     CHECK(slots.rootConstantBytes[0] == 16 && slots.rootConstantBytes[1] == 32);
 
-    // 음성 대조: 루트 상수가 선언보다 큼, 표에 없는 이름, 짝이 아닌 샘플러.
+    // 음성 대조: 루트 상수가 선언보다 큼, 테이블에 없는 이름, 짝이 아닌 샘플러.
     CHECK(ResolvePipelineSlots(stages, names, 16, slots, error).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(strstr(error, "drawConstantBytes 16") != nullptr);
@@ -169,16 +169,25 @@ TEST(ShaderBindings_ResolveNamesToBackendSlots) {
     missing.bufferViews[2] = StringView();
     CHECK(!ResolvePipelineSlots(stages, missing, 32, slots, error));
     CHECK(strstr(error, "Items") != nullptr);
-    // buffer view 이름이 텍스처를 가리키면 typed buffer Lights가 표에 없다.
+    // buffer view 이름이 텍스처를 가리키면 typed buffer Lights가 테이블에 없다.
     PipelineBindingNames swapped = names;
     swapped.bufferViews[0] = "Albedo";
     CHECK(!ResolvePipelineSlots(stages, swapped, 32, slots, error));
     CHECK(strstr(error, "Lights") != nullptr);
+    // 마지막 이름 slot(15 — Renderer 45.2.10절 TNR1b3b0)도 같은 셰이더 위치로 풀린다.
+    PipelineBindingNames high;
+    high.bufferViews[MaxPipelineNamedSlots - 1] = "Lights";
+    high.bufferViews[MaxPipelineNamedSlots - 2] = "Items";
+    REQUIRE(ResolvePipelineSlots(stages, high, 32, slots, error));
+    CHECK(slots.bindings[0].slot == MaxPipelineNamedSlots - 1 && slots.bindings[0].location == 2);
+    CHECK(slots.bindings[3].slot == MaxPipelineNamedSlots - 2 && slots.bindings[3].location == 3);
+    CHECK(slots.bufferSlots.usedMask ==
+          ((1u << (MaxPipelineNamedSlots - 1)) | (1u << (MaxPipelineNamedSlots - 2))));
 }
 
 TEST(ShaderBindings_RejectsStageRulesAndMatchesVertexInputs) {
-    // VS 텍스처(이제 받는다), 상수 버퍼(이름 표 없이 받는다), 그래픽 단계 UAV, 같은 slot을 단계마다
-    // 다른 값 계열로 읽음.
+    // VS 텍스처(이제 받는다), 상수 버퍼(이름 테이블 없이 받는다), 그래픽 단계 UAV, 같은 slot을
+    // 단계마다 다른 값 계열로 읽음.
     Stage vertex(shader::ShaderStageVertex);
     REQUIRE(vertex.Add(Resource(ShaderResourceKind::SampledTexture, 0, "Albedo",
                                 ShaderResourceShape::Texture2D, ShaderComponentType::Float)));
@@ -199,7 +208,7 @@ TEST(ShaderBindings_RejectsStageRulesAndMatchesVertexInputs) {
     REQUIRE(constants.Add(view));
     REQUIRE(constants.Load(ShaderStage::Pixel));
     const DeviceShaderCode* buffer[] = {&constants.code};
-    // 상수 버퍼는 이름 표 없이 값 1 slot으로 받는다(RenderBase 9.11절 GX6).
+    // 상수 버퍼는 이름 테이블 없이 값 1 slot으로 받는다(RenderBase 9.11절 GX6).
     REQUIRE(ResolvePipelineSlots(buffer, names, 0, slots, error));
     CHECK(slots.constantSlots.usedMask[ConstantBufferStageIndex(ShaderStage::Pixel)] == 1u &&
           slots.constantSlots.bytes[ConstantBufferStageIndex(ShaderStage::Pixel)][0] == 16);
@@ -212,7 +221,43 @@ TEST(ShaderBindings_RejectsStageRulesAndMatchesVertexInputs) {
     writes.writableBuffers[0] = "Output";
     const DeviceShaderCode* writer[] = {&uav.code};
     CHECK(!ResolvePipelineSlots(writer, writes, 0, slots, error));
-    CHECK(strstr(error, "compute only") != nullptr);
+    CHECK(strstr(error, "only pixel shader storage textures") != nullptr);
+
+    // PS storage image(ShaderSystem 7.2절 13항 개정 88)는 writableTextures 이름 표 slot으로 받는다.
+    // VS storage image는 그대로 오류다. 장치 검사(CheckPixelWriteTextures)는 pixelStores와 PS
+    // storage image 한도를 본다(RenderBase 개정 93).
+    Stage marks(shader::ShaderStagePixel);
+    REQUIRE(marks.Add(Resource(ShaderResourceKind::StorageImage, 1, "Marks",
+                               ShaderResourceShape::Texture3D, ShaderComponentType::Uint)));
+    REQUIRE(marks.Load(ShaderStage::Pixel));
+    PipelineBindingNames markNames;
+    markNames.writableTextures[2] = "Marks";
+    const DeviceShaderCode* marker[] = {&marks.code};
+    REQUIRE(ResolvePipelineSlots(marker, markNames, 0, slots, error));
+    REQUIRE(slots.count == 1);
+    CHECK(slots.pixelWriteTextures && slots.writeTextures == 0b100 &&
+          slots.bindings[0].stage == ShaderStage::Pixel &&
+          slots.bindings[0].role == PipelineSlotRole::WritableTexture &&
+          slots.bindings[0].slot == 2 && slots.bindings[0].location == 1);
+    DeviceCaps caps;
+    caps.features.pixelStores = true;
+    caps.limits.pixel.storageImages = 1;
+    CHECK(CheckPixelWriteTextures(caps, slots, error));
+    caps.limits.pixel.storageImages = 0;
+    CHECK(CheckPixelWriteTextures(caps, slots, error).Error() == ErrorCode::Unsupported);
+    caps.limits.pixel.storageImages = 1;
+    caps.features.pixelStores = false;
+    CHECK(CheckPixelWriteTextures(caps, slots, error).Error() == ErrorCode::Unsupported);
+    CHECK(strstr(error, "no pixel shader storage writes") != nullptr);
+    Stage vertexMarks(shader::ShaderStageVertex);
+    REQUIRE(vertexMarks.Add(Resource(ShaderResourceKind::StorageImage, 1, "Marks",
+                                     ShaderResourceShape::Texture3D, ShaderComponentType::Uint)));
+    REQUIRE(vertexMarks.Load(ShaderStage::Vertex));
+    const DeviceShaderCode* vertexMarker[] = {&vertexMarks.code};
+    CHECK(!ResolvePipelineSlots(vertexMarker, markNames, 0, slots, error));
+    // PS storage image가 없는 파이프라인은 장치와 무관하게 통과한다.
+    REQUIRE(ResolvePipelineSlots(buffer, names, 0, slots, error));
+    CHECK(!slots.pixelWriteTextures && CheckPixelWriteTextures(caps, slots, error));
 
     Stage floats(shader::ShaderStageVertex);
     REQUIRE(floats.Add(Resource(ShaderResourceKind::SampledTexture, 1, "Codes",

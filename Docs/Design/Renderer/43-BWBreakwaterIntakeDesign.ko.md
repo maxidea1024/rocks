@@ -258,6 +258,7 @@ UE 근거는 UE/Source/Runtime/Renderer/Private/ReflectionEnvironmentRealTimeCap
 - **나눔.** BW4a(CPU — `SkyLightTimeSlice.h`의 설정·상태·`AdvanceSkyLightTimeSlice`, CVar 둘, `RendererGpuDesc::skyLightTimeSlice`, 단위 시험)와 BW4b(GPU — 면 범위 상수, 장면별 cube 셋, 상태별 pass, 장면 SK)로 나눈다.
   - 면 범위 상수는 `SkyLightPass.target`의 빈 칸 y(첫 면)를 쓴다(상수 크기 그대로). 면 수는 dispatch z다.
 - **BW4a 구현 기록(개정 376).** 설계대로다. 상태 기계는 상태 번호 −1·0–11과 면 단계를 UE 순서로 나아가고, 일을 `SkyLightTimeSliceTask`(Full·Idle·Sky·CaptureMips·Filter·Irradiance)로 돌려준다.
+  - 개정 454(44.5f절 VC6d1): 구름 상태(상태 1)는 Idle 대신 `Cloud`(하늘 상태와 같은 면 범위)다. 그 면의 구름을 추적하고 합성 PS가 구름·아래 반구를 capture cube에 섞는다.
   - 단위 `SkyLightTimeSlice_CycleFollowsTheUnrealStateOrder`(16프레임 한 바퀴·둘째 바퀴 첫 프레임 교대)·`_FacesPerFrameClamps`·`_DisabledAndResizedCaptureFully`·`_SmallCubeSkipsMissingMips`와 `RendererSettings_SkyLightTimeSliceDefaultsAndAssignment`가 통과한다. GPU 동작은 BW4b까지 그대로다.
 - **BW4b 구현 기록(개정 377).** 설계대로다.
   - 셰이더: capture·필터 CS의 면은 `SkyLightPass.target.y`(첫 면) + id.z다. `SkyWriteCube`도 y를 더한다(다른 CS는 0).

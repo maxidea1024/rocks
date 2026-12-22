@@ -6,6 +6,7 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
+#include <Plume/PlumeControlColumns.h>
 #include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
@@ -19,7 +20,7 @@ namespace {
 // 문자열·값 byte 정렬과 바이트 코드 정렬이다(06.12.11 PU4e3 공통 꼴).
 constexpr usize CompiledReadTextAlignment = 4;
 constexpr usize CompiledReadBytecodeAlignment = 8;
-// 이미터 표지 bit다.
+// 이미터 마커 bit다.
 constexpr uint32 CompiledReadEnabledFlag = 1u << 0;
 constexpr uint32 CompiledReadPersistentIdsFlag = 1u << 1;
 constexpr uint32 CompiledReadKnownFlags = CompiledReadEnabledFlag | CompiledReadPersistentIdsFlag;
@@ -267,9 +268,21 @@ Result<bool> CompiledReadSystemLayout(CompiledReadCursor& cursor,
             cursor.Fail("the system execution state index is outside the system layout"));
     }
 
+    if (!CompiledReadStateType(data.systemExecutionState, data.instanceLayout)) {
+        return Result<bool>::Success(
+            cursor.Fail("an execution state column is not an execution state"));
+    }
+
+    auto stateType = PlumeTypeRegistry::Find(PlumeExecutionStateTypeName);
+    if (!stateType) {
+        return Result<bool>::Failure(stateType.Error());
+    }
+
+    // 결합 규칙(PlumeControlColumns)으로 다시 만든 번호와 같아야 한다(06.12.23절).
     return Result<bool>::Success(
-        CompiledReadStateType(data.systemExecutionState, data.instanceLayout) ||
-        cursor.Fail("an execution state column is not an execution state"));
+        data.systemExecutionState ==
+            PlumeFindSystemStateColumn(data.instanceLayout, stateType.Value()) ||
+        cursor.Fail("an execution state index is not the bound column"));
 }
 
 // 이미터 하나다(이름 검사·겹침은 앞 이미터들과).
@@ -348,6 +361,26 @@ Result<bool> CompiledReadEmitter(CompiledReadCursor& cursor, PlumeCompiledSystem
         return Result<bool>::Success(cursor.Fail("a disabled emitter has execution data"));
     }
 
+    auto stateType = PlumeTypeRegistry::Find(PlumeExecutionStateTypeName);
+    auto spawnInfoType = PlumeTypeRegistry::Find(PlumeSpawnInfoTypeName);
+    if (!stateType) {
+        return Result<bool>::Failure(stateType.Error());
+    }
+
+    if (!spawnInfoType) {
+        return Result<bool>::Failure(spawnInfoType.Error());
+    }
+
+    const int32 boundState =
+        emitter.enabled ? PlumeFindEmitterStateColumn(data.instanceLayout, emitter.name.View(),
+                                                      stateType.Value())
+                        : CompiledReadNone;
+    if (emitter.executionState != boundState) {
+        return Result<bool>::Success(
+            cursor.Fail("an execution state index is not the bound column"));
+    }
+
+    int32 previous = CompiledReadNone;
     for (uint32 index = 0; index < spawnInfos; ++index) {
         int32 variable = 0;
         if (!cursor.I32(variable)) {
@@ -359,12 +392,40 @@ Result<bool> CompiledReadEmitter(CompiledReadCursor& cursor, PlumeCompiledSystem
                 cursor.Fail("a spawn info index is outside the system layout"));
         }
 
+        // 쓰기는 layout 차례로 모은다(06.12.11절) — 줄지 않고 겹치지 않는다.
+        if (variable <= previous) {
+            return Result<bool>::Success(cursor.Fail("spawn info indices are not in layout order"));
+        }
+
+        if (data.instanceLayout.Variable(variable).type != spawnInfoType.Value()) {
+            return Result<bool>::Success(cursor.Fail("a spawn info column is not a spawn info"));
+        }
+
+        previous = variable;
+
         if (!emitter.spawnInfos.TryPushBack(variable)) {
             return Result<bool>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
-    return Result<bool>::Success(true);
+    // 결합 규칙으로 다시 만든 목록과 정확히 같아야 한다: 다른 이미터의 열·빠진 열은 손상이다
+    // (06.12.23절). 비활성 이미터는 위에서 빈 목록만 받았다.
+    Array<int32> bound(detail::PlumeAllocator());
+    if (emitter.enabled) {
+        if (auto collected = PlumeCollectSpawnInfoColumns(data.instanceLayout, emitter.name.View(),
+                                                          spawnInfoType.Value(), bound);
+            !collected) {
+            return Result<bool>::Failure(collected.Error());
+        }
+    }
+
+    bool same = bound.Size() == emitter.spawnInfos.Size();
+    for (usize index = 0; same && index < bound.Size(); ++index) {
+        same = bound[index] == emitter.spawnInfos[index];
+    }
+
+    return Result<bool>::Success(same ||
+                                 cursor.Fail("the spawn info list differs from the bound columns"));
 }
 
 Result<bool> CompiledReadEmitters(CompiledReadCursor& cursor,

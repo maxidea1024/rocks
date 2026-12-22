@@ -1,0 +1,11 @@
+// PS storage image self-test 셰이더다(Docs/Design/Renderer 52.11절 TLV5b1, ShaderSystem 7.2절 13항).
+// 4×4 대상의 픽셀 (x, y)가 4×4×2 R32Uint 3D 텍스처 Marks의 slice 0에 x + 4y + 1, slice 1에 100 + x를
+// 쓴다. 색 출력은 파이프라인 쓰기 마스크 0으로 버린다. C++ 거울은 PixelStorageSelfTest.cpp다.
+ROCKS_IMAGE_FORMAT(r32ui) RWTexture3D<uint> Marks;
+
+float4 MarkPS(float4 position : SV_Position) : SV_Target0 {
+    const uint2 pixel = uint2(position.xy);
+    Marks[uint3(pixel, 0u)] = pixel.x + 4u * pixel.y + 1u;
+    Marks[uint3(pixel, 1u)] = 100u + pixel.x;
+    return float4(0.0, 0.0, 0.0, 0.0);
+}

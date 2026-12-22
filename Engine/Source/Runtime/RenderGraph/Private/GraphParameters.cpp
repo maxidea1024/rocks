@@ -107,14 +107,21 @@ Result<void> CollectShaderMember(GraphPassAccesses& out, GraphPassKind kind,
         return Fail(reason, "copy passes take no shader resource members");
     }
 
+    // Raster pass는 텍스처 UAV 멤버(PS storage image, ShaderSystem 7.2절 13항)만 쓴다. 버퍼 UAV
+    // 멤버는 compute pass만이다(7.2절 4항).
+    const bool pixelStorage = kind == GraphPassKind::Raster &&
+                              resource.kind == ShaderParameterResourceKind::GraphTextureUav;
     const bool uav = resource.kind == ShaderParameterResourceKind::GraphTextureUav ||
                      resource.kind == ShaderParameterResourceKind::GraphBufferUav;
-    if (uav && !IsComputeKind(kind)) {
-        return Fail(reason, "only compute passes write UAV members (ShaderSystem 7.2 item 4)");
+    if (uav && !IsComputeKind(kind) && !pixelStorage) {
+        return Fail(reason, "only compute passes write buffer UAV members and only compute or "
+                            "raster passes write texture UAV members (ShaderSystem 7.2 items 4 "
+                            "and 13)");
     }
 
     const graphics::ResourceAccess srv = SrvAccessOf(kind);
-    const graphics::ResourceAccess write = graphics::ResourceAccess::UavCompute;
+    const graphics::ResourceAccess write =
+        pixelStorage ? graphics::ResourceAccess::UavGraphics : graphics::ResourceAccess::UavCompute;
     switch (resource.kind) {
     case ShaderParameterResourceKind::GraphTexture:
         out.Texture(MemberAt<GraphTextureValue>(parameters, resource.offset).texture, srv);

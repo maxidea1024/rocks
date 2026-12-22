@@ -21,6 +21,8 @@ namespace rocks::graphics {
 
 // 그래픽 backend(Backend·BackendName)는 GraphicsTypes/GraphicsBackend.h에 있다(쿠커도 쓴다).
 
+class VulkanExtensionRequests;
+
 // backend 장치가 받는 셰이더 코드 종류다(D3D12 Dxil, D3D11 Dxbc, OpenGL Essl, Vulkan Spirv, Metal
 // Metallib).
 constexpr ShaderCodeKind ShaderCodeKindOf(Backend backend) noexcept {
@@ -101,6 +103,10 @@ struct DeviceDesc {
     uint64 uploadRingBytes = 0;
     // 스트리밍 staging pool 예산이다(0이면 DefaultStagingBudgetBytes).
     uint64 stagingBudgetBytes = 0;
+    // 외부 SDK가 켜 달라는 Vulkan 확장 등록부다(Graphics/VulkanExtensionRequests.h — 호스트
+    // 서비스, null이면 요청 없음). Vulkan만 쓰며 장치 생성 동안만 읽는다. 지원하지 않는 이름은
+    // 경고를 남기고 빼고 계속한다(그 SDK의 기능 확인이 실패를 낸다).
+    const VulkanExtensionRequests* vulkanExtensions = nullptr;
 };
 
 // 장치 생성 실패의 원인 기록이다(Docs/Design/LoggingSystem.ko.md 13절). 호출자 스택에 두고 생성
@@ -290,9 +296,9 @@ ROCKS_GRAPHICS_API Result<void> CheckBufferViewLimits(const DeviceLimits& limits
                                                       const ResolvedBufferView& resolved) noexcept;
 
 // 그리기에 묶는 버퍼 view slot 수다(GX6 파라미터 바인딩 전의 개발 경로 고정 slot, PipelineDesc
-// 주석). slot과 셰이더 자원은 이름 표(PipelineBindingNames)로 잇고 backend 위치는 셰이더 layout이
+// 주석). slot과 셰이더 자원은 이름 테이블(PipelineBindingNames)로 잇고 backend 위치는 셰이더 layout이
 // 정한다.
-inline constexpr uint32 MaxDrawBufferViews = 8;
+inline constexpr uint32 MaxDrawBufferViews = 16;
 static_assert(MaxDrawBufferViews == MaxPipelineNamedSlots,
               "named pipeline slots must cover every draw buffer view slot");
 
@@ -780,7 +786,7 @@ Span<const uint8> DrawConstantBytes(const T& constants) noexcept {
 // 받는다). 셰이더는 Device::CreateShader로 만든 VS·PS이고 단계 사이 연결(ShaderCore
 // CheckShaderStageLink)이 맞아야 한다. 자원은 셰이더 layout의 backend 위치에 묶인다. 상수 버퍼·
 // 텍스처·샘플러는 그 위치(값 1 slot)로 묶고(SetConstantBuffer·SetTexture·SetSampler), 버퍼 view는
-// bindings 이름 표로 고정 slot에 잇는다(ShaderCode.h PipelineBindingNames):
+// bindings 이름 테이블로 고정 slot에 잇는다(ShaderCode.h PipelineBindingNames):
 // - 그리기별 상수 drawConstantBytes byte(셰이더의 ROCKS_ROOT_CONSTANTS, ShaderSystem 7.2절 2항).
 //   단계마다 읽는 루트 상수 크기가 drawConstantBytes 이하여야 하고(작아도 된다), 넘으면
 //   InvalidArgument다. 값은 CommandContext::SetDrawConstants로 올린다.
@@ -793,7 +799,7 @@ Span<const uint8> DrawConstantBytes(const T& constants) noexcept {
 //   MaxStageSamplers를 넘으면 InvalidArgument다.
 // - VS·PS가 읽는 버퍼 view slot 0–3(bindings.bufferViews, SetBufferView): Buffer<T>·
 //   StructuredBuffer<T>·ByteAddressBuffer. 같은 이름을 두 단계가 읽으면 같은 view를 본다.
-// 이름 표에 없는 버퍼 view, 짝 텍스처가 없는 샘플러, VS·PS의 UAV를 선언한 셰이더는
+// 이름 테이블에 없는 버퍼 view, 짝 텍스처가 없는 샘플러, VS·PS의 UAV를 선언한 셰이더는
 // InvalidArgument다(LastError에 단계·자원 이름). OpenGL ES의 VS·PS storage block은 형식 상한(0)으로
 // 쿠킹 때 거부된다.
 //
@@ -822,7 +828,7 @@ struct PipelineDesc {
     // 장치 셰이더(CreateShader)다. 단계는 Vertex·Pixel이어야 한다.
     ShaderHandle vertexShader;
     ShaderHandle pixelShader;
-    // 고정 slot과 셰이더 자원 이름의 표다(ShaderCode.h PipelineBindingNames).
+    // 고정 slot과 셰이더 자원 이름의 테이블이다(ShaderCode.h PipelineBindingNames).
     PipelineBindingNames bindings;
     VertexLayout layout;
     PrimitiveTopology topology = PrimitiveTopology::TriangleList;
@@ -862,18 +868,18 @@ ROCKS_GRAPHICS_API Result<void> CheckPipelineFeatures(const DeviceCaps& caps,
 ROCKS_GRAPHICS_API bool PipelineWritesDepthStencil(const PipelineDesc& desc) noexcept;
 
 // compute 파이프라인 설정이다. 셰이더는 단계 Compute의 장치 셰이더(CreateShader)다. 자원은
-// PipelineDesc와 같이 bindings 이름 표로 고정 slot에 잇는다:
+// PipelineDesc와 같이 bindings 이름 테이블로 고정 slot에 잇는다:
 // - 그리기별 상수 drawConstantBytes byte(규칙은 PipelineDesc와 같다).
 // - 읽기 버퍼 view slot 0–3(bindings.bufferViews, SetBufferView)과 텍스처·샘플러(값 1 slot,
 //   SetTexture·SetSampler — 규칙은 PipelineDesc와 같다).
 // - 쓰기 slot 0–3(SetWritableBufferView·SetWritableTexture, 같은 번호 공간):
 //   bindings.writableBuffers(RWBuffer<T>·RWStructuredBuffer<T>·RWByteAddressBuffer)와
 //   bindings.writableTextures(RWTexture2D·RWTexture2DArray·RWTexture3D, 형식은 ROCKS_IMAGE_FORMAT).
-// 이름 표에 없는 버퍼 view·쓰기 자원은 InvalidArgument다.
+// 이름 테이블에 없는 버퍼 view·쓰기 자원은 InvalidArgument다.
 struct ComputePipelineDesc {
     // 장치 셰이더(CreateShader, 단계 Compute)다.
     ShaderHandle computeShader;
-    // 고정 slot과 셰이더 자원 이름의 표다(ShaderCode.h PipelineBindingNames).
+    // 고정 slot과 셰이더 자원 이름의 테이블이다(ShaderCode.h PipelineBindingNames).
     PipelineBindingNames bindings;
     // 그리기별 상수 byte 수다(0 = 없음, IsValidDrawConstantBytes).
     uint32 drawConstantBytes = 0;

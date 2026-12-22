@@ -2,21 +2,32 @@
 // PostProcessHistogramReduce.usf·PostProcessHistogramCommon.ush ComputeAverageLuminanceWithoutOutlier·
 // ComputeEyeAdaptation, PostProcessEyeAdaptation.usf EyeAdaptationCommon). 64 thread group 하나: thread i가 bucket
 // i를 histogram 모든 행에서 순서대로 더하고(결정적), thread 0이 외곽값을 뺀 평균 → 적응 한 걸음 → (노출 배율, 목표
-// 배율, 평균, 보정)을 ExposureTarget(RGBA32Float 1×1)에 쓴다. 수동이면 histogram을 읽지 않고 평균 = 최소 평균
-// 휘도다. 이력이 없으면 PreviousExposure를 읽지 않는다(이전 배율 0 — 1로 본다). CPU 참조는 Renderer/PostExposure.h다.
+// 배율, 평균, 보정)을 ExposureTarget(RGBA32Float 1×1)에 쓴다. 수동도 histogram 행(rows.x)을 읽는다(UE
+// AddHistogramEyeAdaptationPass는 수동에도 돈다 — PostProcessing.cpp:1449): histogram pass가 없으면 행이 0이라
+// bucket이 모두 0이고 평균은 빈 histogram 값(최소 평균 ÷ 0.18 — UE BlackDummy histogram), HDR 가시화가 histogram을
+// 강제하면(51.4.5절 PP1e3) 실제 평균이다. 이력이 없으면 PreviousExposure를 읽지
+// 않는다(이전 배율 0 — 1로 본다). 보정 커브가 켜져 있으면 CurveLut(R16Float 64 × 1)로 회색 보정을 곱한다(51.4.2절
+// PP1b3 — 수동도 그 평균으로 곱한다, UE와 같다). 평균 지역 노출(51.4.3절 PP1c1 — UE ComputeAverageLocalExposure)을
+// AverageLocalExposureTarget(RGBA32Float 1×1, x)에 쓴다: 상수 블록 LocalExposure가 켜져 있으면 bucket마다 log 휘도 +
+// log2 노출 배율을 밑으로 detail 0 지역 노출을 bucket 값으로 가중 평균해 exp2(Σ ÷ max(0.0001, Σ 값)), 꺼져 있으면 1이다
+// (bucket이 비면 1). CPU 참조는 Renderer/PostExposure.h·PostLocalExposure.h다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/EyeAdaptationConstants.rsh"
+#include "/Engine/Private/PostProcess/EyeAdaptationCommon.rsh"
+#include "/Engine/Private/PostProcess/LocalExposureCommon.rsh"
 
 #define EYE_ADAPTATION_BUCKETS 64
 
-// UE kMiddleGrey와 하한(max(0.0001, ·)), 백분율 같음 판정이다.
-static const float EyeAdaptationMiddleGrey = 0.18;
-static const float EyeAdaptationMinValue = 0.0001;
+// 백분율 같음 판정이다.
 static const float EyeAdaptationPercentEpsilon = 0.0001;
+// 평균 지역 노출 가중 하한이다(UE max(0.0001f, Sum.y)).
+static const float EyeAdaptationLocalMinWeight = 0.0001;
 
 Texture2D<float> Histogram;
 Texture2D<float4> PreviousExposure;
+Texture2D<float4> CurveLut;
 ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2D<float4> ExposureTarget;
+ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2D<float4> AverageLocalExposureTarget;
 
 groupshared float EyeAdaptationBuckets[EYE_ADAPTATION_BUCKETS];
 
@@ -58,14 +69,32 @@ float EyeAdaptationAverageLuminance() {
     return exp2(weightedLog / weight);
 }
 
+float EyeAdaptationAverageLocalExposure(float exposureScale, float compensation) {
+    if (!LocalExposureEnabled()) {
+        return 1.0;
+    }
+
+    const float scale = EyeAdaptation.histogram.x;
+    const float bias = EyeAdaptation.histogram.y;
+    const float logMiddleGrey = LocalExposureLogMiddleGrey(compensation);
+    const float logExposure = log2(exposureScale);
+    float2 sum = float2(0.0, 0.0);
+    for (uint bucket = 0; bucket < EYE_ADAPTATION_BUCKETS; ++bucket) {
+        const float logLuminance = (float(bucket) / float(EYE_ADAPTATION_BUCKETS - 1) - bias) / scale;
+        const float base = logLuminance + logExposure;
+        const float logLocal = CalculateLogLocalExposure(base, base, logMiddleGrey, localExposureContrast.x,
+                                                         localExposureContrast.y, 0.0);
+        sum += float2(logLocal, 1.0) * EyeAdaptationBuckets[bucket];
+    }
+
+    return exp2(sum.x / max(EyeAdaptationLocalMinWeight, sum.y));
+}
+
 [numthreads(EYE_ADAPTATION_BUCKETS, 1, 1)]
 void EyeAdaptationCompute(uint groupIndex : SV_GroupIndex) {
-    const bool manual = EyeAdaptation.control.z != 0.0;
     float bucketSum = 0.0;
-    if (!manual) {
-        for (uint row = 0; row < EyeAdaptation.rows.x; ++row) {
-            bucketSum += Histogram.Load(int3(groupIndex, row, 0));
-        }
+    for (uint row = 0; row < EyeAdaptation.rows.x; ++row) {
+        bucketSum += Histogram.Load(int3(groupIndex, row, 0));
     }
 
     EyeAdaptationBuckets[groupIndex] = bucketSum;
@@ -74,26 +103,11 @@ void EyeAdaptationCompute(uint groupIndex : SV_GroupIndex) {
         return;
     }
 
-    const float minAverage = EyeAdaptation.luminance.x;
-    const float maxAverage = EyeAdaptation.luminance.y;
-    const float compensation = EyeAdaptation.luminance.z;
-    const float average = manual ? minAverage : EyeAdaptationAverageLuminance();
-    const float target = clamp(average, minAverage, maxAverage) / EyeAdaptationMiddleGrey;
+    const float average = EyeAdaptationAverageLuminance();
     const float previousScale = EyeAdaptation.control.w != 0.0 ? PreviousExposure.Load(int3(0, 0, 0)).x : 0.0;
-    const float old = compensation / (previousScale != 0.0 ? previousScale : 1.0);
-    const float logTarget = log2(target);
-    const float logOld = log2(old);
-    const float logDiff = logTarget - logOld;
-    const float speed = logDiff > 0.0 ? EyeAdaptation.speed.x : EyeAdaptation.speed.y;
-    const float m = logDiff > 0.0 ? EyeAdaptation.speed.z : EyeAdaptation.speed.w;
-    const float frameTime = EyeAdaptation.luminance.w;
-    const float exponential = logOld + (logTarget - logOld) * (1.0 - exp2(-frameTime * speed)) * m;
-    const float offset = frameTime * speed;
-    const float linearStep = logOld < logTarget ? min(logTarget, logOld + offset) : max(logTarget, logOld - offset);
-    const float adapted = abs(logDiff) > EyeAdaptation.control.x ? linearStep : exponential;
-    const float estimated = EyeAdaptation.control.y != 0.0 ? target : exp2(adapted);
-    const float smoothed =
-        clamp(estimated, minAverage / EyeAdaptationMiddleGrey, maxAverage / EyeAdaptationMiddleGrey);
-    ExposureTarget[uint2(0, 0)] = float4(compensation / max(EyeAdaptationMinValue, smoothed),
-                                         compensation / max(EyeAdaptationMinValue, target), average, compensation);
+    const float curveFactor = EyeAdaptationCurveFactor(CurveLut, average, EyeAdaptation.curve);
+    const float4 exposure = EyeAdaptationAdapt(average, previousScale, EyeAdaptation.luminance, EyeAdaptation.speed,
+                                               EyeAdaptation.control, curveFactor);
+    ExposureTarget[uint2(0, 0)] = exposure;
+    AverageLocalExposureTarget[uint2(0, 0)] = float4(EyeAdaptationAverageLocalExposure(exposure.x, exposure.w), 0.0, 0.0, 0.0);
 }

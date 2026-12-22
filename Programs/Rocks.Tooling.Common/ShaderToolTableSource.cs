@@ -50,7 +50,8 @@ public static class ShaderToolTableSource
                 }
 
                 ThirdPartyManifest manifest = ThirdPartyManifest.Read(library);
-                if (manifest.Kind == ThirdPartyKind.Binary)
+                // download 출처(링크하는 SDK — 예: NVIDIA DLSS)는 셰이더 도구가 아니다.
+                if (manifest.Kind == ThirdPartyKind.Binary && manifest.Binary!.Origin != ThirdPartyBinaryOrigin.Download)
                 {
                     manifests.Add(manifest);
                 }

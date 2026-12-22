@@ -102,6 +102,8 @@ ROCKS_RENDERER_API SectionMaterialChoice ChooseSectionMaterial(const RenderMater
 // 고른 결과의 이름이다(영어 — 로그).
 ROCKS_RENDERER_API const char* SectionMaterialChoiceName(SectionMaterialChoice choice) noexcept;
 
+class RenderSparseVolumeTextureTable;
+
 // 판정 문맥이다(23.4절 개정 32). hook이 null이면 기본값을 쓴다.
 struct RendererMaterialContext {
     // 장치 셰이더 형식이다(RendererSupportsMaterial과 artifact 고르기 — formatId 필수).
@@ -126,7 +128,8 @@ struct RendererMaterialContext {
 // 살린다(RenderMaterialDesc 수명 규칙).
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
-        : textures(allocator), subsurfaceProfiles(allocator), constants(allocator) {
+        : textures(allocator), subsurfaceProfiles(allocator), sparseVolumeTextures(allocator),
+          constants(allocator) {
     }
 
     Span<const material::MaterialParameterInfo> parameters;
@@ -141,6 +144,10 @@ struct RenderMaterial {
     Array<RenderSubsurfaceProfileId> subsurfaceProfiles;
     uint32 subsurfaceProfileCount = 0;
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
+    // Material::referencedSparseVolumeTextures 순 SVT(복사본 — null은 없음 binding)와 검증 표
+    // 크기다(48.10절 3).
+    Array<RenderSparseVolumeTextureId> sparseVolumeTextures;
+    uint32 referencedSparseVolumeTextureCount = 0;
     // 고른 artifact(formatArtifacts가 가리키는 artifacts 번호 — 판정 문맥이 없거나 없으면
     // nullptr)다.
     const material::MaterialArtifact* artifact = nullptr;
@@ -181,17 +188,25 @@ public:
         profiles_ = profiles;
     }
 
+    // SVT 표다(48.10절 3 — 렌더러가 생성 때 준다). 머티리얼 추가·갱신이 null이 아닌 SVT id가 살아
+    // 있는지 본다(사용자 수는 잡지 않는다 — 나중에 지워진 SVT는 binding 조회가 없음으로 본다).
+    // null이면 SVT를 가리키는 머티리얼 추가·갱신이 NotFound다.
+    void SetSparseVolumeTextures(const RenderSparseVolumeTextureTable* table) noexcept {
+        sparseVolumeTextureTable_ = table;
+    }
+
     // 머티리얼을 넣고 판정한다. 오류: InvalidArgument(null id, RenderIdIndexLimit 이상 index,
     // textures 수가 referencedTextureCount와 다름, subsurfaceProfiles 수가 subsurfaceProfileCount와
-    // 다름), NotFound(살아 있지 않은 profile·override), AlreadyExists(같은 index가 살아 있음),
-    // StaleHandle(그 index의 지난 generation 이하), 할당 실패(표는 그대로). 쿠킹 데이터 손상은
-    // 오류가 아니라 자원 Failed(판정 Skip, Log Error 한 번)다.
+    // 다름, sparseVolumeTextures 수가 referencedSparseVolumeTextureCount와 다름), NotFound(살아
+    // 있지 않은 profile·override·SVT), AlreadyExists(같은 index가 살아 있음), StaleHandle(그
+    // index의 지난 generation 이하), 할당 실패(표는 그대로). 쿠킹 데이터 손상은 오류가 아니라 자원
+    // Failed(판정 Skip, Log Error 한 번)다.
     Result<void> Add(RenderMaterialId id, const RenderMaterialDesc& desc) noexcept;
 
-    // 파라미터·텍스처·profile을 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id),
-    // InvalidArgument(textures 수가 referencedTextureCount와, subsurfaceProfiles 수가 추가 때의
-    // subsurfaceProfileCount와 다름), NotFound(살아 있지 않은 profile·override), 할당
-    // 실패(머티리얼은 그대로).
+    // 파라미터·텍스처·profile·SVT를 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id),
+    // InvalidArgument(textures 수가 referencedTextureCount와,
+    // subsurfaceProfiles·sparseVolumeTextures 수가 추가 때의 수와 다름), NotFound(살아 있지 않은
+    // profile·override·SVT), 할당 실패(머티리얼은 그대로).
     Result<void> Update(const RenderMaterialUpdate& update) noexcept;
 
     // 머티리얼을 지우고 잡은 profile 사용자를 놓는다. 오류: StaleHandle(살아 있지 않은 id),
@@ -264,6 +279,8 @@ private:
     // 참).
     bool ProfilesLive(Span<const RenderSubsurfaceProfileId> profiles,
                       RenderSubsurfaceProfileId override) const noexcept;
+    // null이 아닌 SVT가 모두 살아 있는가다(SVT 표가 없으면 모두 null일 때만 참).
+    bool SparseVolumeTexturesLive(Span<const RenderSparseVolumeTextureId> ids) const noexcept;
     // material의 profile 표·override를 바꾸고 사용자 수를 옮긴다(ProfilesLive 전제). 오류: 할당
     // 실패(그대로).
     Result<void> ReplaceProfiles(RenderMaterial& material,
@@ -272,6 +289,7 @@ private:
 
     Allocator* allocator_;
     RenderSubsurfaceProfileTable* profiles_ = nullptr;
+    const RenderSparseVolumeTextureTable* sparseVolumeTextureTable_ = nullptr;
     // 상수 평가의 profile 행 입력이다(Evaluate 작업 공간).
     Array<uint32> profileRows_;
     RendererMaterialContext context_;

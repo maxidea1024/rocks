@@ -27,7 +27,7 @@ bool Matches(const render::SkyLightTimeSliceWork& work, const Expected& expected
         return false;
     }
 
-    if (work.task == SkyLightTimeSliceTask::Sky) {
+    if (work.task == SkyLightTimeSliceTask::Sky || work.task == SkyLightTimeSliceTask::Cloud) {
         return work.firstFace == expected.firstFace && work.faceCount == expected.faceCount;
     }
 
@@ -58,9 +58,9 @@ TEST(SkyLightTimeSlice_CycleFollowsTheUnrealStateOrder) {
     const Expected cycle[] = {{SkyLightTimeSliceTask::Sky, 0, 2, 0, 0},
                               {SkyLightTimeSliceTask::Sky, 2, 2, 0, 0},
                               {SkyLightTimeSliceTask::Sky, 4, 2, 0, 0},
-                              {SkyLightTimeSliceTask::Idle, 0, 0, 0, 0},
-                              {SkyLightTimeSliceTask::Idle, 0, 0, 0, 0},
-                              {SkyLightTimeSliceTask::Idle, 0, 0, 0, 0},
+                              {SkyLightTimeSliceTask::Cloud, 0, 2, 0, 0},
+                              {SkyLightTimeSliceTask::Cloud, 2, 2, 0, 0},
+                              {SkyLightTimeSliceTask::Cloud, 4, 2, 0, 0},
                               {SkyLightTimeSliceTask::CaptureMips, 0, 0, 0, 0},
                               {SkyLightTimeSliceTask::Filter, 0, 2, 0, 1},
                               {SkyLightTimeSliceTask::Filter, 2, 2, 0, 1},

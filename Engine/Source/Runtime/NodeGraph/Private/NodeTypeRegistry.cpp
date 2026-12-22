@@ -91,6 +91,19 @@ Result<void> GraphSchema::BuildMenuActionCommands(const GraphMenuQuery& query, u
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> GraphSchema::WriteNewNodeProperties(const GraphReadView& view,
+                                                 const NodeTypeDescriptor& type, GraphIdSource* ids,
+                                                 Allocator& allocator,
+                                                 Array<uint8>& out) const noexcept {
+    static_cast<void>(view);
+    static_cast<void>(ids);
+    static_cast<void>(allocator);
+    out.Clear();
+    // 속성 struct가 있는 종류의 기본 Record는 도메인만 안다(조용히 빈 속성을 넣지 않는다).
+    const bool hasProperties = type.propertiesStruct.high != 0 || type.propertiesStruct.low != 0;
+    return hasProperties ? Result<void>::Failure(ErrorCode::Unsupported) : Result<void>::Success();
+}
+
 StringView GraphSchema::ConnectReasonMessage(uint32 reasonCode) const noexcept {
     static_cast<void>(reasonCode);
     return StringView();

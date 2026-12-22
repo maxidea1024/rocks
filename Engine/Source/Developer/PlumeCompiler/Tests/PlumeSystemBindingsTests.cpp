@@ -243,8 +243,8 @@ TEST(PlumeCompiler_SystemLiveConstantTypeConflict) {
 
 TEST(PlumeCompiler_SystemExecutionStateColumns) {
     // 시스템·활성 이미터의 실행 상태 열 번호다. 쓰지 않으면 -1과 SystemStateNotWritten·
-    // EmitterStateNotWritten Warning이다(비활성 이미터는 -1이고 알리지 않는다). 생성 정보 타입이
-    // 아직 없어 spawnInfos는 비어 있다.
+    // EmitterStateNotWritten Warning이다(비활성 이미터는 -1이고 알리지 않는다). 기본 사슬은
+    // 생성 정보를 쓰지 않아 spawnInfos는 비어 있다.
     ScriptEnv env;
     for (const bool written : {true, false}) {
         SystemEmitterDoc emitterA(env);

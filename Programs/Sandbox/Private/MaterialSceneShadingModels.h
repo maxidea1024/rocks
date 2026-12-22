@@ -530,6 +530,10 @@ struct ShadingModelSceneReadback {
     bool deferredCustomData = true;
     // 장면 종류다(큐브 표와 대조 함수가 갈린다).
     ShadingModelSceneKind kind = ShadingModelSceneKind::ShadingModels;
+    // 장면 G holdout 판(46.5절 HO2)의 렌더러 지원(RendererDesc::supportPrimitiveAlphaHoldout)과
+    // view 알파 전파(PostSettings::propagateAlpha)다. 다른 실행은 둘 다 끔이다.
+    bool alphaHoldoutSupport = false;
+    bool alphaHoldoutPropagate = false;
     // 쿠킹의 셰이더 설정 ClearCoat 아래 법선(CookedManifest shaderSettings — 셰이더
     // CLEAR_COAT_BOTTOM_NORMAL)이다.
     bool clearCoatBottomNormal = false;
@@ -903,6 +907,17 @@ void CheckVoxelTranslucencyVolume(const char* label, const ShadingModelSceneRead
 // (contact 끈 판 − 광원 끈 판) × (1 − CPU 가림)(Renderer ComputeContactShadowReference — readback
 // 깊이·GBuffer·광원 데이터)과 허용 안(경계 픽셀 제외)이고 가림이 장면 색을 바꾼 픽셀 ≥ 256, 그림자
 // 없는 직접광 프레임과 Forward+ view(contact 없음 — UE)는 contact 끈 판과 byte 같다.
+// 장면 G holdout 판(46.5절 HO2 — DefaultLit 큐브가 holdout)을 대조한다. 두 경로 장면 색(직접광·
+// 그림자 프레임)에서 다음을 본다:
+// - 지원 끈 판(supportOff)은 전파 끈 판(propagateOff)과 byte 같다.
+// - 켠 판(holdout)의 holdout 큐브 안쪽 픽셀은 정확히 (0, 0, 0, 1)(half)이고, 그런 픽셀이 256
+//   이상이며, 전파 끈 판에서는 그 값이 아니다(공허한 통과 방지).
+// - 그 큐브에서 2 픽셀 넘게 떨어진 픽셀은 전파 끈 판과 byte 같다.
+void CheckAlphaHoldoutScene(const char* label, const ShadingModelSceneReadback& holdout,
+                            const ShadingModelSceneReadback& propagateOff,
+                            const ShadingModelSceneReadback& supportOff,
+                            ShadingModelSceneCheck check) noexcept;
+
 void CheckContactShadowScene(const char* label, const ShadingModelSceneReadback& on,
                              const ShadingModelSceneReadback& off,
                              const ShadingModelSceneReadback& lightOff, rocks::Allocator& allocator,

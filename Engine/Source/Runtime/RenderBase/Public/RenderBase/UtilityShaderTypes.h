@@ -31,15 +31,17 @@ enum class StorageImageFormat : uint8 {
     Rg16f,
     R16f,
     Rg32f,
-    R11g11b10f
+    R11g11b10f,
+    // 8 bit 단일 채널 unorm(FSR 누적·mask — Docs/Design/EngineShaders 14.4절 4항 개정 13)이다.
+    R8
 };
 
-inline constexpr uint32 StorageImageFormatCount = 12;
+inline constexpr uint32 StorageImageFormatCount = 13;
 // GLES 3.2 core image 형식 수(앞에서부터)다.
 inline constexpr uint32 GlesStorageImageFormatCount = 8;
 
-// 픽셀 형식의 storage image 형식이다(RGBA8Unorm → Rgba8 …). 대응이 없는 형식(sRGB·BGRA·8·16 bit
-// 정수· 깊이·압축 등)은 Unsupported다.
+// 픽셀 형식의 storage image 형식이다(RGBA8Unorm → Rgba8, R8Unorm → R8 …). 대응이 없는 형식
+// (sRGB·BGRA·8·16 bit 정수·깊이·압축 등)은 Unsupported다.
 ROCKS_RENDERBASE_API Result<StorageImageFormat>
 StorageImageFormatOf(graphics::PixelFormat format) noexcept;
 

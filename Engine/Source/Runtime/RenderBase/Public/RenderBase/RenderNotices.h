@@ -21,8 +21,8 @@ enum class RenderNoticeKind : uint8 {
     DeviceLost,
     // 렌더 lane 작업이 치명 오류를 보고했다(error).
     LaneFailed,
-    // 비동기 readback이 끝났다(frame 칸이 readback 번호, handle이 대상 텍스처). 결과는
-    // RenderLane::TakeReadback으로 가져간다. 실패면 error다.
+    // 비동기 readback이 끝났다(frame 칸이 readback 번호, handle이 대상 텍스처, value가 요청 tag —
+    // 기본 0). 결과는 RenderLane::TakeReadback으로 가져간다. 실패면 error다.
     ReadbackReady,
     // GPU가 끝낸 프레임의 timestamp 결과 하나다(GX9). frame 칸이 CommandContext::WriteTimestamp가
     // 돌려준 번호, value가 GPU tick(DeviceInfo::timestampFrequency)이다. 구간이 끊겨 값이
@@ -30,8 +30,8 @@ enum class RenderNoticeKind : uint8 {
     GpuTimestamp
 };
 
-// 완료 통지 하나다. 종류에 따라 frame·handle·value를 쓴다(ReadbackReady는 frame에 readback 번호,
-// GpuTimestamp는 frame에 timestamp 번호와 value에 tick).
+// 완료 통지 하나다. 종류에 따라 frame·handle·value를 쓴다(ReadbackReady는 frame에 readback 번호와
+// value에 tag, GpuTimestamp는 frame에 timestamp 번호와 value에 tick).
 struct RenderNotice {
     RenderNoticeKind kind = RenderNoticeKind::FrameCompleted;
     ErrorCode error = ErrorCode::None;

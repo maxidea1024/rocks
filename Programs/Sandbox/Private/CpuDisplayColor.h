@@ -18,12 +18,24 @@ struct DisplayPixel {
     int rgb[3];
 };
 
+// 선형 → sRGB 부호화 값([0, 1]로 자른 뒤 — 8 bit 반올림 전)이다.
+double EncodeSrgb(double linear) noexcept;
+
 // 선형 → sRGB 8 bit(스왑체인·capture sRGB view의 부호화)다.
 int EncodeSrgb8(double linear) noexcept;
 
 // 선형 sRGB 색의 filmic 표시 색(선형, 노출 배율 없음 — 후처리 사슬 CombineLUT 표본의 CPU 기준)이다.
 void FilmicDisplayLinear(const double (&linear)[3], const render::TonemapConstants& constants,
                          double (&display)[3]) noexcept;
+
+// UE FilmToneMap이다(입력 AP1, 출력 AP1 0 이상 — film 칸만 쓴다). exposure fusion CPU 참조(Renderer
+// 51.4.4절 PP1d)가 회색 (L, L, L)로 부른다.
+void FilmToneMapAP1(const double (&colorAP1)[3], const render::TonemapConstants& constants,
+                    double (&tone)[3]) noexcept;
+
+// UE FilmToneMapInverse다(입력 표시 값 sRGB — saturate, 출력 선형 sRGB 0 이상, min(w, 0.8)은 1e-10
+// 아래로 내리지 않는다 — FilmicToneCurve.rsh RocksFilmToneMapInverse와 같은 식).
+void FilmToneMapInverseSrgb(const double (&tone)[3], double (&linear)[3]) noexcept;
 
 // 장면 색(선형 HDR)의 tone map 결과다(노출 배율 포함, constants 기본값은 UE FPostProcessSettings).
 DisplayPixel ExpectedTonemapPixel(const float (&scene)[3],

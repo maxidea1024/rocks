@@ -1,6 +1,9 @@
 // 볼륨 구름 1/2 깊이 PS다(엔진 셰이더 타입 VolumetricCloudDepthDownsamplePixel — Docs/Design/Renderer 44.5b절 VC2, UE
 // DownsampleDepthPixelShader.usf:90–100 CBMINMAX). FullscreenTriangleVertex와 짝이다. 장면 깊이 2×2의 device Z 최소·최대를
 // checkerboard로 고른다(대상 픽셀 x 홀짝과 y 홀짝이 다르면 최대). R32Float, 크기는 추적 텍스처와 같다.
+// min/max 깊이 갈래(44.5g절 VC8c — UE DownsampleDepthPixelShader.usf:52–68, SceneRendering.cpp:6593–6624)는
+// 이 원문의 두 진입점이다: VolumetricCloudDepthMinMaxPixel(장면 깊이 2×2 → 1/2 (min, max))과
+// VolumetricCloudDepthMinMaxReducePixel(1/2 (min, max) 2×2 → 1/4). 둘 다 RG16Float다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
@@ -18,4 +21,31 @@ float VolumetricCloudDepthDownsamplePixel(float4 svPosition : SV_Position) : SV_
     const float minDeviceZ = min(min(depth0, depth1), min(depth2, depth3));
     const uint checker = (uint(target.x) & 1u) ^ (uint(target.y) & 1u);
     return checker != 0u ? maxDeviceZ : minDeviceZ;
+}
+
+// 장면 깊이 2×2의 (min, max) device Z다(UE OUTPUT_MIN_AND_MAX_DEPTH — 소스는 view 원점 + 2t, view 끝에서
+// 자른다). 크기는 재구성 크기(1/2)다.
+float2 VolumetricCloudDepthMinMaxPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 target = int2(svPosition.xy);
+    const int2 last = int2(viewRectMin + renderSize) - int2(1, 1);
+    const int2 source = int2(viewRectMin) + target * 2;
+    const float depth0 = sceneDepth.Load(int3(min(source, last), 0));
+    const float depth1 = sceneDepth.Load(int3(min(source + int2(0, 1), last), 0));
+    const float depth2 = sceneDepth.Load(int3(min(source + int2(1, 1), last), 0));
+    const float depth3 = sceneDepth.Load(int3(min(source + int2(1, 0), last), 0));
+    return float2(min(min(depth0, depth1), min(depth2, depth3)), max(max(depth0, depth1), max(depth2, depth3)));
+}
+
+// 1/2 (min, max) 2×2의 (min의 min, max의 max)다(UE OUTPUT_MINMAXDEPTH_FROM_MINMAXDEPTH — 소스 2t는 1/2
+// 크기 끝에서 자른다, UE SrcPixelCoordMinAndMax). 크기는 추적 크기(1/4)다.
+float2 VolumetricCloudDepthMinMaxReducePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 target = int2(svPosition.xy);
+    const int2 last = int2(cloudReconstructSize.xy) - int2(1, 1);
+    const int2 source = target * 2;
+    const float2 depth0 = minMaxDepth.Load(int3(min(source, last), 0)).xy;
+    const float2 depth1 = minMaxDepth.Load(int3(min(source + int2(0, 1), last), 0)).xy;
+    const float2 depth2 = minMaxDepth.Load(int3(min(source + int2(1, 1), last), 0)).xy;
+    const float2 depth3 = minMaxDepth.Load(int3(min(source + int2(1, 0), last), 0)).xy;
+    return float2(min(min(depth0.x, depth1.x), min(depth2.x, depth3.x)),
+                  max(max(depth0.y, depth1.y), max(depth2.y, depth3.y)));
 }

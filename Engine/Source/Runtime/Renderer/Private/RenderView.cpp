@@ -130,6 +130,43 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "pre-exposure is not positive";
     }
 
+    if (static_cast<uint8>(desc.preExposureMode) > LastPreExposureMode) {
+        return "unknown pre-exposure mode";
+    }
+
+    if (!math::IsFinite(desc.preExposureOverride)) {
+        return "pre-exposure override is not finite";
+    }
+
+    if (!math::IsFinite(desc.fixedExposureEv100)) {
+        return "fixed exposure EV100 is not finite";
+    }
+
+    // 노출 설정(51.4.6절 PP1f1·PP1f2)은 같은 이름 CVar의 범위다.
+    const ViewExposureSettings& exposure = desc.exposureSettings;
+    if (exposure.methodOverride < ExposureMinMethodOverride ||
+        exposure.methodOverride > ExposureMaxMethodOverride || exposure.quality < 0 ||
+        exposure.quality > ExposureMaxQuality) {
+        return "exposure method override or quality is out of range";
+    }
+
+    if (!(exposure.lensAttenuation >= 0.0f) || !math::IsFinite(exposure.lensAttenuation) ||
+        !(exposure.blackHistogramBucketInfluence >= 0.0f) ||
+        !math::IsFinite(exposure.blackHistogramBucketInfluence) ||
+        !(exposure.exponentialTransitionDistance >=
+          static_cast<float>(ExposureMinTransitionDistance)) ||
+        !math::IsFinite(exposure.exponentialTransitionDistance)) {
+        return "exposure lens attenuation, black bucket influence or transition distance is out "
+               "of range";
+    }
+
+    if (exposure.luminanceMethod < ExposureLuminanceMethodUniform ||
+        exposure.luminanceMethod > ExposureLuminanceMethodWorkingColorSpace ||
+        exposure.curveLutSamples < 1 || exposure.curveLutSamples > ExposureCurveLutMaxSamples ||
+        !math::IsFinite(exposure.curveLutMinX) || !math::IsFinite(exposure.curveLutMaxX)) {
+        return "exposure luminance method or curve LUT layout is out of range";
+    }
+
     if (desc.renderPath != RenderPath::ForwardPlus && desc.renderPath != RenderPath::Deferred) {
         return "unknown render path";
     }
@@ -171,6 +208,20 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         !math::IsFinite(background.r) || !math::IsFinite(background.g) ||
         !math::IsFinite(background.b)) {
         return "wireframe background is negative or not finite";
+    }
+
+    // 편집 선택 외곽선 색(49.5절 SP-RN2b)이다.
+    const LinearColor* const selectionColors[] = {&desc.editorSelectionColor,
+                                                  &desc.editorSubduedSelectionColor};
+    for (const LinearColor* color : selectionColors) {
+        if (!(color->r >= 0.0f) || !(color->g >= 0.0f) || !(color->b >= 0.0f) ||
+            !math::IsFinite(color->r) || !math::IsFinite(color->g) || !math::IsFinite(color->b)) {
+            return "editor selection color is negative or not finite";
+        }
+    }
+
+    if (!math::IsFinite(desc.editorSelectionHighlightIntensity)) {
+        return "editor selection highlight intensity is not finite";
     }
 
     // 지형 강제 LOD(45.2.9절 TNR1b3 — −1 = 없음)다.
@@ -240,6 +291,34 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
         view.post.exposureMethod = AutoExposureMethod::Manual;
         view.post.applyPhysicalCameraExposure = false;
     }
+
+    // 노출 선택(51.4.6절 PP1f1 — UE GetAutoExposureMethod·GetEyeAdaptationScalarParameters가 읽는
+    // CVar·show flag·FExposureSettings·IsAutoExposureDebugMode의 !Lighting)이다. 결정된 방식을
+    // post.exposureMethod에 써서 렌더러의 모든 소비자가 같은 방식을 본다.
+    const ViewExposureSettings& exposureSettings = desc.exposureSettings;
+    EyeAdaptationOptions& exposure = view.eyeAdaptation;
+    exposure.methodOverride = exposureSettings.methodOverride;
+    exposure.quality = exposureSettings.quality;
+    exposure.showFlag = desc.eyeAdaptation && exposure.quality > 0;
+    exposure.debugView = !view.lighting || !view.postProcessing;
+    exposure.fixedExposure = desc.fixedExposure;
+    exposure.fixedEv100 = desc.fixedExposureEv100;
+    exposure.extendLuminanceRange = exposureSettings.extendLuminanceRange;
+    exposure.lensAttenuation = exposureSettings.lensAttenuation;
+    exposure.blackBucketInfluence = exposureSettings.blackHistogramBucketInfluence;
+    exposure.transitionDistance = exposureSettings.exponentialTransitionDistance;
+    exposure.luminanceMethod = exposureSettings.luminanceMethod;
+    exposure.curveLut = exposureSettings.curveLut;
+    exposure.curveLutSamples = exposureSettings.curveLutSamples;
+    exposure.curveLutMinX = exposureSettings.curveLutMinX;
+    exposure.curveLutMaxX = exposureSettings.curveLutMaxX;
+    view.post.exposureMethod = ResolveAutoExposureMethod(view.post.exposureMethod, exposure);
+    // PostProcessing 끔(Unlit·Wireframe — RN6a)은 override가 있어도 수동이다(UE는 이때 최소
+    // 사슬이라 노출 pass가 없다 — PP1f1 리뷰 S3-1).
+    if (!view.postProcessing) {
+        view.post.exposureMethod = AutoExposureMethod::Manual;
+    }
+
     // UE도 [0.05, 1]로 자른다(SceneRendering.cpp — FViewInfo 설정).
     view.subsurfaceTransmittanceDistance =
         math::Clamp(desc.subsurfaceTransmittanceDistance, MinSubsurfaceTransmittanceDistance,
@@ -250,6 +329,11 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceScattering = desc.renderPath == RenderPath::Deferred && desc.subsurfaceEnable &&
                                 view.subsurfaceScale > 0.0f;
     // UE GetSubsurfaceModeForView: show flag가 꺼지면 Bypass, 아니면 r.SSS.HalfRes(32.8.3절).
+    view.heterogeneousVolumes = desc.heterogeneousVolumes;
+    view.offlineRender = desc.offlineRender;
+    view.visualizeLocalExposure = desc.visualizeLocalExposure;
+    // UE bVisualizeHDR = VisualizeHDR && !Wireframe(PostProcessing.cpp:492).
+    view.visualizeHdr = desc.visualizeHdr && !view.wireframe;
     view.subsurfaceMode = !desc.subsurfaceScatteringPass ? SubsurfaceMode::Bypass
                           : desc.subsurfaceHalfRes       ? SubsurfaceMode::HalfRes
                                                          : SubsurfaceMode::FullRes;
@@ -268,7 +352,16 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceBurleyBilateralNormal = desc.subsurfaceBurleyBilateralNormal;
     view.translucencyStandardSeparated = desc.translucencyStandardSeparated;
     view.editorView = desc.editorView;
+    view.editorSelectionColor = desc.editorSelectionColor;
+    view.editorSubduedSelectionColor = desc.editorSubduedSelectionColor;
+    view.editorSelectionHighlightIntensity =
+        math::Clamp(desc.editorSelectionHighlightIntensity, 0.0f, 1.0f);
+    // 직교 view는 반투명을 늘 고른다(UE SceneRendering.cpp:2921–2924).
+    view.editorAllowSelectTranslucent =
+        desc.editorAllowSelectTranslucent || desc.projection == ViewProjection::Orthographic;
     view.translucencySeparate = desc.translucencySeparate;
+    view.alphaInvert = desc.alphaInvert;
+    view.allowPrimitiveAlphaHoldout = desc.allowPrimitiveAlphaHoldout;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;
     const double width = static_cast<double>(desc.renderSize.x);
@@ -302,6 +395,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
 
         view.viewToClip = projection.Value();
         view.nearPlane = desc.orthoNearPlane;
+        view.orthoFarPlane = desc.orthoFarPlane;
     }
 
     // 극단 입력(아주 작은 화각·near·폭, 아주 큰 폭)은 역행렬·평면이 유한하지 않아 실패한다.
@@ -338,6 +432,8 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.realTime = desc.realTime;
     view.deltaTime = desc.deltaTime;
     view.preExposure = desc.preExposure;
+    view.preExposureMode = desc.preExposureMode;
+    view.preExposureOverride = desc.preExposureOverride;
     return Result<RenderView>::Success(view);
 }
 
@@ -367,6 +463,26 @@ Vec4 ComputeInvDeviceZToWorldZTransform(const Mat4d& viewToClip) noexcept {
 
 float ConvertFromDeviceZ(float deviceZ, const Vec4& transform) noexcept {
     return deviceZ * transform.x + transform.y + 1.0f / (deviceZ * transform.z - transform.w);
+}
+
+void MakeEditorViewConstants(const RenderView& view, const ViewConstants& scene,
+                             ViewConstants& out) noexcept {
+    out = scene;
+    out.translatedWorldToClip = ToShaderMatrix(view.translatedWorldToClipNoJitter);
+    out.clipToTranslatedWorld = ToShaderMatrix(view.clipToTranslatedWorldNoJitter);
+    out.viewToClip = ToShaderMatrix(view.viewToClipNoJitter);
+    out.clipToView = ToShaderMatrix(view.clipToViewNoJitter);
+    out.temporalAaParams = {0.0f, 1.0f, 0.0f, 0.0f};
+    const IntVec2 size =
+        view.outputSize.x > 0 && view.outputSize.y > 0 ? view.outputSize : view.renderSize;
+    const float width = static_cast<float>(size.x);
+    const float height = static_cast<float>(size.y);
+    out.renderSize = {width, height};
+    out.invRenderSize = {1.0f / width, 1.0f / height};
+    out.viewRectMin = {0.0f, 0.0f};
+    out.invBufferSize = {1.0f / width, 1.0f / height};
+    out.resolutionFraction = {1.0f, 1.0f};
+    out.msaaSampleCount = 1;
 }
 
 shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) noexcept {
@@ -459,9 +575,8 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     // profile 반사는 Deferred view만 이중 lobe다(32.6.13절 RS9b2a — UE FORWARD_SHADING).
     // 산란 마커(SubsurfaceViewScattering)는 재합성 pass를 붙이는 view(subsurfaceScattering —
     // Deferred ∧ enable ∧ 배율 > 0)만 켠다(RS9b2b2).
-    out.subsurfaceViewFlags =
-        (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
-        (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
+    out.viewFlags = (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
+                    (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
     out.deferredShading = current.renderPath == RenderPath::Deferred ? 1u : 0u;
     out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE

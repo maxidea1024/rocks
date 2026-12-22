@@ -153,9 +153,16 @@ public static partial class PolicyChecks
         return failures;
     }
 
+    // 경고 억제를 허용하는 파일이다: 고칠 수 없는(재배포 금지 원본) vendor SDK 헤더를 들이는 한 자리만 그 헤더의 경고를 끈다(UE
+    // THIRD_PARTY_INCLUDES_START·END 대응 — Docs/Design/Renderer 50.7절).
+    private static readonly HashSet<string> SourceWarningAllowances = new(StringComparer.Ordinal)
+    {
+        "Engine/Plugins/Runtime/NvidiaDlss/Source/NvidiaDlssUpscaler/Private/Win64/NvidiaDlssApi.h"
+    };
+
     public static IReadOnlyList<CheckFailure> SourceWarnings(string root) =>
-        Scan(root, OwnedSourceRoots, BannedSuppression,
-            "warning-source", "owned source suppresses warnings");
+        [.. Scan(root, OwnedSourceRoots, BannedSuppression, "warning-source", "owned source suppresses warnings")
+            .Where(failure => !SourceWarningAllowances.Contains(failure.Path))];
 
     private static readonly Regex OptimizationOverride = Pattern(
         "\\bROCKS_(?:DISABLE|ENABLE)_OPTIMIZATION\\b|#\\s*pragma\\s+(?:clang\\s+)?optimize\\b|_Pragma\\s*\\(\\s*\"(?:clang\\s+)?optimize\\b" +
@@ -298,6 +305,8 @@ public static partial class PolicyChecks
     /// <item>Programs/LaunchTests/Private/{Win64,Posix}/: Launch 내장 모드 시험 호스트(호스트 진입점·처리되지 않은 예외 처리).</item>
     /// <item>Engine/Source/{Runtime,Developer,Editor}/&lt;Module&gt;/Private/{Win64,Mac,Posix,Apple,Android,IOS}/: 창·그래픽
     /// backend처럼 OS SDK를 직접 쓰는 엔진 모듈 구현. 공개 헤더(Public/)와 공통 구현은 여전히 금지다.</item>
+    /// <item>Engine/Plugins/.../&lt;Plugin&gt;/Source/&lt;Module&gt;/Private/{Win64,Mac,Posix,Apple,Android,IOS}/: 플러그인 모듈의 같은 자리
+    /// (vendor SDK를 쓰는 업스케일러 플러그인 — Docs/Design/Renderer 50.7·50.8절).</item>
     /// </list>
     /// </summary>
     public static bool IsNativeBackend(string relative)
@@ -324,6 +333,14 @@ public static partial class PolicyChecks
             parts[2] is "Runtime" or "Developer" or "Editor" && parts[4] == "Private")
         {
             return parts[5] is "Win64" or "Mac" or "Posix" or "Apple" or "Android" or "IOS";
+        }
+
+        // 플러그인 모듈의 플랫폼 구현이다(Engine/Plugins/<분류...>/<플러그인>/Source/<모듈>/Private/<플랫폼>/).
+        if (parts.Length >= 8 && parts[0] == "Engine" && parts[1] == "Plugins")
+        {
+            int source = Array.IndexOf(parts, "Source", 3);
+            return source > 0 && parts.Length >= source + 5 && parts[source + 2] == "Private" &&
+                   parts[source + 3] is "Win64" or "Mac" or "Posix" or "Apple" or "Android" or "IOS";
         }
 
         // Windows 전용 공개 헤더(COM 참조·UTF-16 변환)다. 바로 아래 .h만이며 다른 모듈의 Private/Win64 구현만 포함한다.

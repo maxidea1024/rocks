@@ -10,8 +10,9 @@
 namespace rocks::render {
 
 Result<void> RendererGpu::AddSkyLightTimeSlicePasses(
-    RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers,
-    const SkyLightTimeSliceWork& work, const SkyLightCaptureInputs& inputs,
+    graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph,
+    PipelineCache& cache, SceneBuffers& buffers, const SkyLightTimeSliceWork& work,
+    const SkyLightCaptureInputs& inputs, const SkyCaptureCloudShadowSource& cloudSource,
     const SharedConstantBindings& bindings, uint32 size, Array<RenderHandle>& retired,
     GraphTexture& cube, GraphTexture& irradiance) noexcept {
     // 한 바퀴가 끝났으면 work cube가 ready가 되고 옛 ready가 다음 바퀴의 work다(UE
@@ -42,6 +43,16 @@ Result<void> RendererGpu::AddSkyLightTimeSlicePasses(
 
         break;
     }
+    case SkyLightTimeSliceTask::Cloud:
+        // 하늘 상태가 찍은 면에 구름·아래 반구를 합성한다(44.5f절 VC6d1 — UE 상태 1).
+        if (auto clouds = AddSkyCloudCapturePasses(device, handles, graph, cache, buffers,
+                                                   cloudSource, inputs, capture.Value(),
+                                                   work.firstFace, work.faceCount);
+            !clouds) {
+            return clouds;
+        }
+
+        break;
     case SkyLightTimeSliceTask::CaptureMips:
         if (auto downsampled = AddSkyCubeDownsamplePasses(graph, cache, *shaders_, skyLight_,
                                                           bindings, capture.Value(), size);

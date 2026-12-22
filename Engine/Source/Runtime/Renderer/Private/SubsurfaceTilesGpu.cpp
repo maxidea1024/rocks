@@ -124,8 +124,8 @@ Result<GraphBuffer> CreateUintBuffer(RenderGraph& graph, uint64 count, bool indi
     return graph.CreateBuffer(desc, name);
 }
 
-Result<GraphBufferView> CreateUintView(RenderGraph& graph, GraphBuffer buffer,
-                                       graphics::ViewAccess access) noexcept {
+Result<GraphBufferView> CreateTileUintView(RenderGraph& graph, GraphBuffer buffer,
+                                           graphics::ViewAccess access) noexcept {
     graphics::BufferViewDesc desc;
     desc.format = graphics::PixelFormat::R32Uint;
     desc.access = access;
@@ -218,11 +218,12 @@ Result<SubsurfaceTileOutputs> AddSubsurfaceTilePasses(RenderGraph& graph, Pipeli
     outputs.lists = lists.Value();
     outputs.counts = counts.Value();
     outputs.dispatch = dispatch.Value();
-    auto flagsWrite = CreateUintView(graph, outputs.flags, graphics::ViewAccess::ReadWrite);
-    auto flagsRead = CreateUintView(graph, outputs.flags, graphics::ViewAccess::Read);
-    auto listsWrite = CreateUintView(graph, outputs.lists, graphics::ViewAccess::ReadWrite);
-    auto countsWrite = CreateUintView(graph, outputs.counts, graphics::ViewAccess::ReadWrite);
-    auto dispatchWrite = CreateUintView(graph, outputs.dispatch, graphics::ViewAccess::ReadWrite);
+    auto flagsWrite = CreateTileUintView(graph, outputs.flags, graphics::ViewAccess::ReadWrite);
+    auto flagsRead = CreateTileUintView(graph, outputs.flags, graphics::ViewAccess::Read);
+    auto listsWrite = CreateTileUintView(graph, outputs.lists, graphics::ViewAccess::ReadWrite);
+    auto countsWrite = CreateTileUintView(graph, outputs.counts, graphics::ViewAccess::ReadWrite);
+    auto dispatchWrite =
+        CreateTileUintView(graph, outputs.dispatch, graphics::ViewAccess::ReadWrite);
     if (!flagsWrite || !flagsRead || !listsWrite || !countsWrite || !dispatchWrite) {
         return Result<SubsurfaceTileOutputs>::Failure(ErrorCode::OutOfMemory);
     }
@@ -321,10 +322,10 @@ Result<void> AddSubsurfaceTileTypeListPass(RenderGraph& graph, PipelineCache& ca
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto typeRead = CreateUintView(graph, typeFlags, graphics::ViewAccess::Read);
-    auto listsWrite = CreateUintView(graph, tiles.lists, graphics::ViewAccess::ReadWrite);
-    auto countsWrite = CreateUintView(graph, tiles.counts, graphics::ViewAccess::ReadWrite);
-    auto dispatchWrite = CreateUintView(graph, tiles.dispatch, graphics::ViewAccess::ReadWrite);
+    auto typeRead = CreateTileUintView(graph, typeFlags, graphics::ViewAccess::Read);
+    auto listsWrite = CreateTileUintView(graph, tiles.lists, graphics::ViewAccess::ReadWrite);
+    auto countsWrite = CreateTileUintView(graph, tiles.counts, graphics::ViewAccess::ReadWrite);
+    auto dispatchWrite = CreateTileUintView(graph, tiles.dispatch, graphics::ViewAccess::ReadWrite);
     SubsurfaceTileParameters* parameters = graph.AllocateParameters<SubsurfaceTileParameters>();
     if (!typeRead || !listsWrite || !countsWrite || !dispatchWrite || parameters == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);

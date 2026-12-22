@@ -474,6 +474,24 @@ bool D3D12Device::PrepareDraw(bool indexed) noexcept {
         }
     }
 
+    // PS가 쓰는 텍스처 view(RenderBase 개정 93): slot마다 묶여야 하고, 범위를 UAV 상태로 맞추되
+    // 이미 UAV면 UAV barrier를 내지 않는다(패스 안 그리기 사이 UAV 쓰기는 순서를 보장하지 않는다 —
+    // UE Raster pass와 같다).
+    for (uint32 slot = 0; slot < MaxDrawBufferViews; ++slot) {
+        if ((pipeline->writeTextures & (1u << slot)) == 0) {
+            continue;
+        }
+
+        const TextureRecord* view = textures_.Find(boundWriteTextures_[slot].slot);
+        TextureRecord* owner = view != nullptr ? textures_.Find(view->source) : nullptr;
+        if (owner == nullptr) {
+            return false;
+        }
+
+        TrackTransition(*owner, view->source, view->viewRange,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, false);
+    }
+
     return ApplyRootBindings(*pipeline);
 }
 

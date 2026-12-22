@@ -11,6 +11,8 @@
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
+#include <RenderData/RenderHeterogeneousVolumeDesc.h>
+#include <RenderData/RenderSparseVolumeTextureDesc.h>
 #include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
@@ -49,7 +51,22 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceNoDecals = 1u << 3,
     // contact shadow를 드리우지 않는다(UE bCastContactShadow 거짓 — 기본은 그림자를 드리우면
     // contact shadow도 드리운다, Renderer 34.2절 RS10e1). GBuffer per-object 비트가 0이 된다.
-    RenderInstanceNoContactShadow = 1u << 4
+    RenderInstanceNoContactShadow = 1u << 4,
+    // 장면에서 뚫린 자리로 그린다(UE bHoldout — Renderer 46.5절 HO2). 렌더러가 primitive alpha
+    // holdout을 지원하고 view가 알파를 전파하면 base pass가 장면 색 (0, 0, 0, 1)과 Unlit GBuffer를
+    // 쓴다(출력 알파에서 투명). 깊이·velocity·그림자는 그대로다.
+    RenderInstanceAlphaHoldout = 1u << 5,
+    // 편집 선택이다(Renderer 49.5절 SP-RN2b — UE IsIndividuallySelected). 에디터 view가 선택
+    // 외곽선(ViewDesc::editorSelectionColor)을 그린다.
+    RenderInstanceEditorSelected = 1u << 6,
+    // 하위 선택이다(UE IsParentSelected의 하위 선택색 — ViewDesc::editorSubduedSelectionColor).
+    // Selected와 함께 켜지면 하위 선택색이다.
+    RenderInstanceEditorSubdued = 1u << 7,
+    // 볼륨 반투명 그림자 시전이다(Renderer 52.12절 TLV6c — UE bCastVolumetricTranslucentShadow ∧
+    // CastShadow ∧ bCastDynamicShadow, PrimitiveSceneProxy.cpp:363). 반투명 그림자 켠 광원마다
+    // 물체별 반투명 그림자(Fourier opacity)를 만들고 볼륨 조명 반투명 self-shadow·불투명 받기가
+    // 읽는다.
+    RenderInstanceCastVolumetricTranslucentShadow = 1u << 8
 };
 
 struct RenderInstanceDesc {
@@ -111,6 +128,9 @@ struct SceneChangeList {
     // 머티리얼 추가·갱신 앞이라 머티리얼이 같은 packet의 새 profile을 가리킬 수 있다.
     Span<const RenderSubsurfaceProfileAdd> subsurfaceProfileAdds;
     Span<const RenderSubsurfaceProfileUpdate> subsurfaceProfileUpdates;
+    // sparse volume texture 추가(렌더러 전역 표 — Docs/Design/Renderer 48.8절 2)다. 머티리얼
+    // 추가 앞이라 머티리얼이 같은 packet의 새 SVT를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
+    Span<const RenderSparseVolumeTextureAdd> sparseVolumeTextureAdds;
     Span<const RenderMaterialAdd> materialAdds;
     Span<const RenderMaterialUpdate> materialUpdates;
     Span<const RenderMeshAdd> meshAdds;
@@ -127,6 +147,11 @@ struct SceneChangeList {
     Span<const RenderMaterialId> materialRemoves;
     // subsurface profile 제거다. 머티리얼 제거 뒤라 지운 머티리얼이 놓은 profile을 지울 수 있다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
+    // sparse volume texture 제거다(머티리얼 제거 뒤).
+    Span<const RenderSparseVolumeTextureId> sparseVolumeTextureRemoves;
+    // sparse volume texture 스트리밍 요청이다(48.9절 2 — SVT 추가 뒤 렌더러 전역 스트리밍 관리자에
+    // 넣는다, 없는 id는 무시).
+    Span<const RenderSparseVolumeTextureRequest> sparseVolumeTextureRequests;
     // 광원(Docs/Design/Renderer 24.2절 — 인스턴스 다음에 제거 → 추가 → 값 교체 → 변환 순으로
     // 적용)이다.
     Span<const RenderLightId> lightRemoves;
@@ -148,6 +173,11 @@ struct SceneChangeList {
     Span<const RenderLocalFogVolumeId> localFogVolumeRemoves;
     Span<const RenderLocalFogVolumeAdd> localFogVolumeAdds;
     Span<const RenderLocalFogVolumeUpdate> localFogVolumeUpdates;
+    // 이종 볼륨(Docs/Design/Renderer 47.5a절 HV1 — 지역 안개 볼륨 다음에 제거 → 추가 → 값 교체
+    // 순으로 적용, 변환도 값 교체로 온다)이다.
+    Span<const RenderHeterogeneousVolumeId> heterogeneousVolumeRemoves;
+    Span<const RenderHeterogeneousVolumeAdd> heterogeneousVolumeAdds;
+    Span<const RenderHeterogeneousVolumeUpdate> heterogeneousVolumeUpdates;
     // 지형 component(Docs/Design/Renderer 45.2.2절 TNR1 — 지역 안개 볼륨 다음, 머티리얼 제거 앞에
     // 제거 → 추가 → 값 교체 순으로 적용 — 같은 packet의 머티리얼 추가를 가리킬 수 있다)다.
     Span<const RenderTerrainId> terrainRemoves;
@@ -180,8 +210,10 @@ struct SceneChangeList {
 // viewport의 다시 그리기 판정(Docs/Design/RocksStrata 37.13절 4)이 같이 쓴다. 목록·바뀜 표시·기본
 // 머티리얼을 본다. pendingLoads는 packet마다 싣는 지금 값이라 보지 않는다. 천 갱신(clothUpdates)은
 // 매 packet 오므로 목록 유무로 보지 않는다(값이 바뀐 갱신은 렌더러가
-// RenderScene::ClothChangeFrame으로 따로 본다 — 38.5e절 RS12e). SceneChangeList에 칸을 더하면
-// 여기에도 더한다.
+// RenderScene::ClothChangeFrame으로 따로 본다 — 38.5e절 RS12e). sparse volume texture 스트리밍
+// 요청(sparseVolumeTextureRequests)도 소비자가 프레임마다 다시 싣는 지금 값이라 보지 않는다(48.9절
+// 2 — 재생 프레임 바뀜은 이종 볼륨 값 교체로 온다). SceneChangeList에 칸을 더하면 여기에도
+// 더한다.
 //
 // 사용 예(받아들여진 packet마다):
 //   if (HasSceneChanges(packet.changes)) { views.NotifySceneChanged(packet.scene); }
@@ -200,8 +232,11 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.decalRemoves.IsEmpty() || !changes.decalAdds.IsEmpty() ||
         !changes.decalUpdates.IsEmpty() || !changes.localFogVolumeRemoves.IsEmpty() ||
         !changes.localFogVolumeAdds.IsEmpty() || !changes.localFogVolumeUpdates.IsEmpty() ||
-        !changes.terrainRemoves.IsEmpty() || !changes.terrainAdds.IsEmpty() ||
-        !changes.terrainUpdates.IsEmpty();
+        !changes.heterogeneousVolumeRemoves.IsEmpty() ||
+        !changes.heterogeneousVolumeAdds.IsEmpty() ||
+        !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
+        !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
+        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
 }

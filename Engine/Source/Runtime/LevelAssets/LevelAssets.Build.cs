@@ -22,7 +22,8 @@ public sealed class LevelAssets : EngineModuleRules
     protected override string[] PublicDependencies =>
         ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime", "World", "WorldBody", "StaticLighting"];
 
-    // EngineAssets for the engine AssetManager the LevelLoader world subsystem binds to, Task for the worker validation and TraceCapture
-    // for the load stage measurement (section 3.3).
-    protected override string[] PrivateDependencies => ["EngineAssets", "Task", "TraceCapture"];
+    // EngineAssets for the engine AssetManager the LevelLoader world subsystem binds to, Task for the worker validation, TraceCapture
+    // for the load stage measurement (section 3.3) and ContentHashing for the level instance GUID derivation (Docs/Design/Prefab section
+    // 16.42.3 I3).
+    protected override string[] PrivateDependencies => ["EngineAssets", "Task", "TraceCapture", "ContentHashing"];
 }

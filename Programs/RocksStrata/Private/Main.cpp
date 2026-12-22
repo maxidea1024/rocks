@@ -36,6 +36,8 @@ namespace {
 
 constexpr rocks::StringView SelfTestArgument = "--self-test";
 constexpr rocks::StringView SnapshotArgument = "--snapshot";
+// 홈 창 self-test 인자다(Docs/Design/RocksStrata 43.4.1절 8 — --self-test와 함께만, 셸이 확인한다).
+constexpr rocks::StringView HomeTestArgument = "--home-test";
 constexpr rocks::StringView FrameStatsArgument = "--frame-stats";
 constexpr rocks::StringView NoSplashArgument = "--no-splash";
 // self-test가 Inspector에 보일지 볼 게임 타입 인자다(30.4절 9 ST7e2 — `--self-test-type=<도구
@@ -627,6 +629,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.modules = &context.Modules();
     args.selfTest = HasArgument(arguments, SelfTestArgument);
     args.snapshot = HasArgument(arguments, SnapshotArgument);
+    args.homeTest = HasArgument(arguments, HomeTestArgument);
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
     args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
     // 시작 레벨이다(38장 STD204 — UE 명령줄 맵 토큰).

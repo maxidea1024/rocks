@@ -101,7 +101,11 @@ public static class CookerModuleSet
         var failures = new List<CheckFailure>();
         foreach ((string target, IReadOnlyList<string> selected, IReadOnlySet<string> pluginModules) in shippingTargets)
         {
-            var reached = new SortedSet<string>(LinkClosure.Reachable(selected, byName,
+            // 플러그인 모듈의 의존은 따라가지 않는다: 플러그인을 거쳐서만 닿는 모듈(플러그인의 서드파티 SDK 등)은 플러그인 몫이다(3.10절 2항).
+            var engineView = byName.ToDictionary(pair => pair.Key, pair => pluginModules.Contains(pair.Key)
+                ? pair.Value with { PublicDependencies = [], PrivateDependencies = [], PluginModules = [], DynamicModules = [] }
+                : pair.Value, StringComparer.Ordinal);
+            var reached = new SortedSet<string>(LinkClosure.Reachable(selected, engineView,
                 (name, _) => throw new ArgumentException($"target {target}: unknown module {name}")), StringComparer.Ordinal);
             foreach (string name in reached)
             {

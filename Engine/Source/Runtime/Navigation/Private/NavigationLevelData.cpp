@@ -20,6 +20,7 @@
 #include <Navigation/NavMeshBuilder.h>
 #include <Navigation/NavigationAllocator.h>
 #include <Object/AssetId.h>
+#include <World/LevelTransform.h>
 #include <string.h>
 
 namespace rocks {
@@ -268,9 +269,26 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
         return;
     }
 
+    // 옮긴 레벨(Docs/Design/Prefab 16.42절 T6): 저장 tile은 레벨 좌표의 축 정렬 격자라 레벨
+    // Transform으로 옮겨 붙일 수 없다. 붙이지 않고 알린 뒤 쓸 데이터가 없는 레벨로 다룬다(UE는
+    // 그대로 붙여 원래 자리에 길이 생긴다 — 조용한 오동작이라 따르지 않는다).
+    bool moved = false;
+    if (!data.IsEmpty()) {
+        Result<Transform> levelTransform = world_->GetLevelTransform(level);
+        moved = levelTransform && !IsIdentityLevelTransform(levelTransform.Value());
+        if (moved) {
+            Log::Warning(navigation::LogNavigation,
+                         "Level {Level} was adopted with a level transform; its saved navigation "
+                         "tiles are in the level's own coordinates and were not attached; "
+                         "generate navigation at runtime for moved levels",
+                         LevelAssetOf(*world_, level));
+        }
+    }
+
     navigation::NavLevelDataState& state = *levelData_;
     const bool first = state.levels.IsEmpty();
-    const LevelAttach attached = data.IsEmpty() ? LevelAttach::Unusable : AttachLevel(level, data);
+    const LevelAttach attached =
+        data.IsEmpty() || moved ? LevelAttach::Unusable : AttachLevel(level, data);
     // 걷는 영역이 없는 레벨은 붙일 것도 알릴 것도 없다(데이터 모드에도 들지 않는다).
     if (attached == LevelAttach::NoArea) {
         if (!state.levelsWithoutArea.Add(level)) {

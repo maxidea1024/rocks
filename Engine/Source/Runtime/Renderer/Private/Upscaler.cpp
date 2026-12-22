@@ -23,6 +23,7 @@ constexpr uint32 TemporalQuantizationPeriod = 8;
 constexpr uint32 TemporalFlagCut = 1;
 constexpr uint32 TemporalFlagExposure = 2;
 constexpr uint32 TemporalFlagNoVelocity = 4;
+constexpr uint32 TemporalFlagAlpha = 8;
 
 // TAA dispatch 기록이다(pass 람다가 값으로 잡는다).
 struct TemporalDispatch {
@@ -69,6 +70,8 @@ UpscalerCaps SpatialUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const 
     UpscalerCaps out;
     out.supported = true;
     out.kind = UpscalerKind::Spatial;
+    out.propagatesAlpha = true;
+    out.orthographic = true;
     out.minFraction = ViewMinResolutionFraction;
     out.maxFraction = ViewMaxResolutionFraction;
     return out;
@@ -122,6 +125,8 @@ Result<GraphTexture> SpatialUpscaler::AddPasses(RenderGraph& graph, PipelineCach
     constants.sizes = {
         static_cast<float>(inputs.renderSize.x), static_cast<float>(inputs.renderSize.y),
         static_cast<float>(inputs.outputSize.x), static_cast<float>(inputs.outputSize.y)};
+    constants.alpha = {inputs.propagateAlpha ? 1 : 0,
+                       inputs.propagateAlpha && inputs.invertAlpha ? 1 : 0, 0, 0};
     const graphics::Viewport viewport{static_cast<float>(inputs.outputRectMin.x),
                                       static_cast<float>(inputs.outputRectMin.y),
                                       static_cast<float>(inputs.outputSize.x),
@@ -166,6 +171,8 @@ UpscalerCaps TemporalUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const
     UpscalerCaps out;
     out.supported = true;
     out.kind = UpscalerKind::Temporal;
+    out.propagatesAlpha = true;
+    out.orthographic = true;
     out.needsDepth = true;
     out.needsMotion = true;
     out.needsJitter = true;
@@ -252,7 +259,8 @@ Result<GraphTexture> TemporalUpscaler::AddPasses(RenderGraph& graph, PipelineCac
     const IntVec2 historySize = history ? inputs.historySize : inputs.colorExtent;
     const uint32 flags = (history ? 0u : TemporalFlagCut) |
                          (inputs.exposure.IsNull() ? 0u : TemporalFlagExposure) |
-                         (inputs.motion.IsNull() ? TemporalFlagNoVelocity : 0u);
+                         (inputs.motion.IsNull() ? TemporalFlagNoVelocity : 0u) |
+                         (inputs.propagateAlpha ? TemporalFlagAlpha : 0u);
     PostTemporalAAConstants& constants = dispatch.constants;
     constants.clipToPrevClip = ToShaderMatrix(history ? inputs.clipToPrevClip : Mat4d::Identity());
     constants.inputRect = {inputs.colorRectMin.x, inputs.colorRectMin.y, inputs.renderSize.x,

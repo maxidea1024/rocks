@@ -19,7 +19,6 @@ constexpr StringView PrerequisiteIds[MaterialPrerequisiteCount] = {
     "MPQ-PhysicalMaterial",
     "MPQ-VirtualizedGeometry",
     "MPQ-ColoredTransmittance",
-    "MPQ-AlphaHoldout",
     "MPQ-LightBake",
 };
 

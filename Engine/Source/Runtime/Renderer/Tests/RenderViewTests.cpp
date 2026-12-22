@@ -219,6 +219,26 @@ TEST(RenderView_ValidateRejectsContractViolations) {
     desc = PerspectiveView();
     desc.preExposure = 0.0f;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
+    // 노출 전 배율 방식·고정값(51.4.1절 PP1a): 모르는 방식과 유한하지 않은 고정값은 거부하고
+    // Automatic이어도 preExposure 규칙은 그대로다.
+    desc = PerspectiveView();
+    desc.preExposureMode = static_cast<render::PreExposureMode>(render::LastPreExposureMode + 1);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.preExposureMode = render::PreExposureMode::Automatic;
+    desc.preExposureOverride = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.preExposureOverride = 2.0f;
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
+    desc.preExposure = 0.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    // 고정 노출 EV100(51.4.6절 PP1f1)은 유한해야 한다.
+    desc = PerspectiveView();
+    CHECK(desc.eyeAdaptation && !desc.fixedExposure && desc.fixedExposureEv100 == 1.0f);
+    desc.fixedExposureEv100 = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.fixedExposureEv100 = -4.0f;
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
     desc = OrthographicView();
     desc.orthoFarPlane = desc.orthoNearPlane;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
@@ -487,19 +507,19 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     desc.renderPath = render::RenderPath::ForwardPlus;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
-    CHECK(constants.subsurfaceViewFlags == 0u);
+    CHECK(constants.viewFlags == 0u);
     // Deferred 표지(34.2절 RS10f — 반투명 머티리얼 contact shadow)도 Deferred view만 1이다.
     CHECK(constants.deferredShading == 0u);
     desc.renderPath = render::RenderPath::Deferred;
     CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
-    CHECK(constants.subsurfaceViewFlags ==
+    CHECK(constants.viewFlags ==
           (render::SubsurfaceViewDualSpecular | render::SubsurfaceViewScattering));
     CHECK(constants.deferredShading == 1u);
     desc.subsurfaceEnable = false;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
-    CHECK(constants.subsurfaceViewFlags == render::SubsurfaceViewDualSpecular);
+    CHECK(constants.viewFlags == render::SubsurfaceViewDualSpecular);
     desc.subsurfaceEnable = true;
     desc.subsurfaceScale = 0.0f;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
@@ -533,11 +553,12 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
 
 // 시험 5d: 공유 slot 등록 — 빈 테이블에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight·
 // ForwardScreenSpaceReflections·VoxelMaterial·VolumetricCloud·VolumetricCloudShadow·
-// CloudShadowSampling·CloudSkyAoSampling 열둘(26.6절·28장·30.2절·34.2절 RS10d·36.4b절 VC4a·44.5b절
-// VC2·44.5d절 VC4·VC4b·44.5e절 VC5b), 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈
-// 테이블은 실패, 같은 이름 다른 선언은 실패다.
+// CloudShadowSampling·CloudSkyAoSampling·TranslucencyLightingVolume·TranslucencyVolumeMark 열넷
+// (26.6절·28장·30.2절·34.2절 RS10d·36.4b절 VC4a·44.5b절 VC2·44.5d절 VC4·VC4b·44.5e절 VC5b·52.5절
+// TLV1·52.11절 TLV5b2), 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 테이블은 실패, 같은
+// 이름 다른 선언은 실패다.
 TEST(Renderer_SharedConstantSlotRegistration) {
-    constexpr usize RendererSlotCount = 12;
+    constexpr usize RendererSlotCount = 14;
     render::SharedConstantSlotTable table;
     REQUIRE(render::RegisterRendererSharedConstantSlots(table));
     CHECK(table.Count() == RendererSlotCount);
@@ -983,6 +1004,82 @@ TEST(Renderer_HzbSizeFollowsUe) {
     CHECK(render::HzbMipCountFor(IntVec2(1, 1)) == 1);
 }
 
+// MakeRenderView가 노출 선택을 채우고 결정된 방식을 쓴다(51.4.6절 PP1f1·개정 549).
+TEST(RenderView_FillsEyeAdaptationOptions) {
+    ViewDesc desc = PerspectiveView();
+    desc.post.exposureMethod = render::AutoExposureMethod::Basic;
+    RenderView view = render::MakeRenderView(desc).Value();
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Basic);
+    CHECK(view.eyeAdaptation.showFlag && !view.eyeAdaptation.debugView);
+    CHECK(!view.eyeAdaptation.fixedExposure);
+    CHECK(view.eyeAdaptation.methodOverride == render::ExposureNoMethodOverride);
+    CHECK(view.eyeAdaptation.quality == render::ExposureDefaultQuality);
+    CHECK(view.eyeAdaptation.extendLuminanceRange);
+
+    desc.eyeAdaptation = false;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(!view.eyeAdaptation.showFlag);
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Manual);
+
+    desc.eyeAdaptation = true;
+    desc.fixedExposure = true;
+    desc.fixedExposureEv100 = 2.5f;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(view.eyeAdaptation.fixedExposure && view.eyeAdaptation.fixedEv100 == 2.5f);
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Basic);
+
+    // 호스트 노출 설정(ViewDesc::exposureSettings — 개정 549)이 선택과 결정된 방식으로 간다.
+    desc = PerspectiveView();
+    desc.post.exposureMethod = render::AutoExposureMethod::Histogram;
+    desc.exposureSettings.quality = 0;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(!view.eyeAdaptation.showFlag);
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Manual);
+    desc.exposureSettings.quality = render::ExposureDefaultQuality;
+    desc.exposureSettings.methodOverride = render::ExposureOverrideBasic;
+    desc.exposureSettings.lensAttenuation = 0.65f;
+    desc.exposureSettings.blackHistogramBucketInfluence = 0.25f;
+    desc.exposureSettings.exponentialTransitionDistance = 3.0f;
+    desc.exposureSettings.extendLuminanceRange = false;
+    desc.exposureSettings.luminanceMethod = render::ExposureLuminanceMethodNtsc;
+    desc.exposureSettings.curveLut = false;
+    desc.exposureSettings.curveLutSamples = 16;
+    desc.exposureSettings.curveLutMinX = -5.0f;
+    desc.exposureSettings.curveLutMaxX = 15.0f;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Basic);
+    CHECK(view.eyeAdaptation.methodOverride == render::ExposureOverrideBasic);
+    CHECK(view.eyeAdaptation.lensAttenuation == 0.65f);
+    CHECK(view.eyeAdaptation.blackBucketInfluence == 0.25f);
+    CHECK(view.eyeAdaptation.transitionDistance == 3.0f);
+    CHECK(!view.eyeAdaptation.extendLuminanceRange);
+    CHECK(view.eyeAdaptation.luminanceMethod == render::ExposureLuminanceMethodNtsc);
+    CHECK(!view.eyeAdaptation.curveLut && view.eyeAdaptation.curveLutSamples == 16);
+    CHECK(view.eyeAdaptation.curveLutMinX == -5.0 && view.eyeAdaptation.curveLutMaxX == 15.0);
+    // PostProcessing 끔(Unlit)은 override가 있어도 수동이다(리뷰 S3-1).
+    desc.viewMode = render::RenderViewMode::Unlit;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(view.post.exposureMethod == render::AutoExposureMethod::Manual);
+    CHECK(view.eyeAdaptation.debugView);
+
+    // 범위 밖 노출 설정은 거부한다(CVar 범위와 같다).
+    const auto rejects = [](void (*mutate)(render::ViewExposureSettings&)) noexcept {
+        ViewDesc bad = PerspectiveView();
+        mutate(bad.exposureSettings);
+        return render::ValidateViewDesc(bad) != nullptr;
+    };
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept { s.methodOverride = 4; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept { s.quality = -1; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept { s.lensAttenuation = -0.1f; }));
+    CHECK(rejects(
+        [](render::ViewExposureSettings& s) noexcept { s.exponentialTransitionDistance = 0.0f; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept { s.luminanceMethod = 3; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept { s.curveLutSamples = 0; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept {
+        s.curveLutMaxX = NumericLimits<float>::Max() * 2.0f;
+    }));
+}
+
 // 시험 10b(42.5a절 RN6a): 보기 모드의 파생값이다. Lit·DetailLighting·LightingOnly·Reflections는
 // lighting·postProcessing 켬이고 post를 바꾸지 않는다. Unlit·Wireframe은 둘 다 끄고 AO·SSR·GI와
 // AA·bloom·sharpen·vignette·dither·자동 노출·물리 카메라 노출을 끈다. 모르는 값은 거부하고 View
@@ -1039,6 +1136,8 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
         render::ViewConstants constants;
         render::FillViewConstants(view, view, 0, constants);
         CHECK(constants.viewMode == static_cast<uint32>(row.mode));
+        // 노출 디버그 보기(51.4.6절 PP1f1 — UE IsAutoExposureDebugMode의 !Lighting)다.
+        CHECK(view.eyeAdaptation.debugView == !row.lit);
     }
 
     desc.viewMode = static_cast<render::RenderViewMode>(render::LastRenderViewMode + 1);

@@ -102,7 +102,9 @@ SkyLightTimeSliceWork AdvanceSkyLightTimeSlice(SkyLightTimeSliceState& state,
         chosen.firstFace = firstFace;
         chosen.faceCount = endFace - firstFace;
     } else if (state.step == SkyTimeSliceCloudStep) {
-        chosen = SkyTimeSliceIdle();
+        chosen.task = SkyLightTimeSliceTask::Cloud;
+        chosen.firstFace = firstFace;
+        chosen.faceCount = endFace - firstFace;
     } else if (state.step == SkyTimeSliceCaptureMipsStep) {
         chosen.task = SkyLightTimeSliceTask::CaptureMips;
     } else if (state.step >= SkyTimeSliceMip0FirstStep && state.step <= SkyTimeSliceMip0LastStep) {

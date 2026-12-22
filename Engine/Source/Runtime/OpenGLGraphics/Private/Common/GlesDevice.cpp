@@ -873,8 +873,16 @@ Result<PipelineHandle> GlesDevice::CreatePipeline(const PipelineDesc& desc) noex
         return Result<PipelineHandle>::Failure(rejected.Error());
     }
 
+    if (!CheckPixelWriteTextures(caps_, record.slots, error)) {
+        Diagnostic message;
+        message.Text(error);
+        auto rejected = Reject(message, ErrorCode::Unsupported);
+        return Result<PipelineHandle>::Failure(rejected.Error());
+    }
+
     // separate shader object를 쓰지 않고 VS·PS를 한 프로그램으로 잇는다(UE OpenGLBase.h:283–287).
     record.bufferSlots = record.slots.bufferSlots;
+    record.writeTextures = record.slots.writeTextures;
     auto linked = LinkProgram(stages, record);
     if (!linked) {
         return Result<PipelineHandle>::Failure(linked.Error());

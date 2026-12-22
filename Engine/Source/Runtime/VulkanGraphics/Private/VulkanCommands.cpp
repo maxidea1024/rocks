@@ -111,6 +111,7 @@ Result<void> VulkanDevice::BeginRecording() noexcept {
     frameRecord_ = picked.Value();
     recording_ = true;
     insideRenderPass_ = false;
+    nativeOpen_ = false;
     markerDepth_ = 0;
     boundPipeline_ = {};
     for (BoundVertexBuffer& bound : boundVertex_) {
@@ -705,6 +706,7 @@ Result<void> VulkanDevice::CopyPassTarget(TextureHandle destination) noexcept {
     if (sourceState == ResourceAccess::RenderTarget && AttachmentsReady()) {
         BeginRenderPass(true);
     }
+
     return Result<void>::Success();
 }
 

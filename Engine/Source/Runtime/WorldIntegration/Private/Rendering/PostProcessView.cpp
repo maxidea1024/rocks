@@ -76,7 +76,7 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     counter.Copy(s.overrideBloomThreshold, s.bloomThreshold, post.bloomThreshold);
     counter.Copy(s.overrideBloomSizeScale, s.bloomSizeScale, post.bloomSizeScale);
 
-    // 노출 방식은 Histogram·Manual만 있다(UE AEM_Basic은 렌더러 후속).
+    // 노출 방식은 이름대로 옮긴다(UE AEM_Basic — Docs/Design/Renderer 51.4.2절 PP1b2).
     if (s.overrideAutoExposureMethod) {
         switch (s.autoExposureMethod) {
         case AutoExposureMethod::Histogram:
@@ -88,7 +88,8 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
             ++counter.result.applied;
             break;
         case AutoExposureMethod::Basic:
-            counter.Unsupported(true, "AutoExposureMethod");
+            post.exposureMethod = render::AutoExposureMethod::Basic;
+            ++counter.result.applied;
             break;
         }
     }

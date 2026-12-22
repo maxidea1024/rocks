@@ -36,12 +36,11 @@ enum class MaterialPrerequisite : uint8 {
     PhysicalMaterial = 9,
     VirtualizedGeometry = 10,
     ColoredTransmittance = 11,
-    AlphaHoldout = 12,
-    LightBake = 13,
+    LightBake = 12,
 };
 
 // 선행 수다(None 포함, 마지막 값 + 1).
-inline constexpr uint32 MaterialPrerequisiteCount = 14;
+inline constexpr uint32 MaterialPrerequisiteCount = 13;
 
 // "MPQ-<이름>" 문자열이다(19.4.1절 ID). None·범위 밖이면 빈 문자열이다.
 ROCKS_MATERIALSCHEMA_API StringView
