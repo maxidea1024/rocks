@@ -488,9 +488,9 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 24 | 2026-12-22 | 17.11절 ST4c3a2: `StructRefArray` 필드의 undo 기록(원소 블록을 멤버마다 복사, 적용은 블록 소유 교환). 참조 끊기·교체도 원소 안 참조를 처리한다. MeshEditor MX2b1 머티리얼 슬롯 편집의 선행 |
 | 23 | 2026-12-16 | 17.9절: 일반 하위 객체 진입점 `NewSubobjectRecorded`·`DestroySubobjectsRecorded`(40장 개정 23 — SO1, 지형 TNR20) |
 | 21 | 2026-12-16 | 17.5절: 스냅샷이 리플렉션 graph 뒤 native 부가 byte 블록을 함께 쥔다(40장 40.6절 NP1) |
-| 24 | 2026-12-22 | 17.11절 ST4c3a2: `StructRefArray` 필드의 undo 기록(원소 블록을 멤버마다 복사, 적용은 블록 소유 교환). 참조 끊기·교체도 원소 안 참조를 처리한다. MeshEditor MX2b1 머티리얼 슬롯 편집의 선행 |
 | 22 | 2026-12-16 | 17.5절: 부가 byte는 `World::RestoreActor`·`RestoreComponent`의 로드 뒤·편입 전 콜백에서 읽는다(40장 개정 7 — UE 등록 전 순서) |
 | 20 | 2026-12-09 | 17.11절 c3: 루트 없는 Actor에 SceneComponent를 더하면 루트로 둔다(UE `AddNewSubobject`), 기록 `RootRecord`(Rocks Strata 24장 STD70 — Outliner self-test의 부착) |
 | 19 | 2026-12-08 | ST4c3c c3 재확인(17.11절): 되돌린 `Detach` 실패의 옮긴 수 0, 승격 자리 없음 `InvalidArgument`, 건너뛴 항목 뒤 형제 순서 한계, World 시험. 15.4절 대상 순서(값 단계 대상을 Outer 깊이 순으로 안정 정렬) 구현 |
