@@ -97,6 +97,13 @@ struct ShapeCase {
     void (*edit)(TextureBuildSettings& settings);
 };
 
+// 거리장 설정이다(둘레 여백이 크기에 더해지는 유일한 경우 — 해석이 함께 쓰는 압축·mip 조합).
+void DistanceFieldShape(TextureBuildSettings& settings) noexcept {
+    settings.compression = TextureCompressionSettings::HalfFloat;
+    settings.mipGenSettings = TextureMipGenSettings::NoMipmaps;
+    settings.distanceFieldSpread = 2;
+}
+
 // 설정이 요구하는 byte 수의 원본(texel 0.5)이다.
 void FillSource(const TextureBuildSettings& settings, Array<uint8>& bytes) noexcept {
     const bool volume = settings.dimension == TextureDimension::Volume;
@@ -367,6 +374,12 @@ TEST(TextureBuildLinear_DescribeMatchesBuild) {
              settings.dimension = TextureDimension::Volume;
              settings.numSlices = 20;
              settings.maxTextureSize = 8;
+         }},
+        {"distance field", DistanceFieldShape},
+        {"distance field over max size",
+         [](TextureBuildSettings& settings) {
+             DistanceFieldShape(settings);
+             settings.maxTextureSize = 12;
          }},
     };
     SystemAllocator allocator;

@@ -1,12 +1,14 @@
 // 머티리얼 텍스처 검사 시험이다(Docs/Design/Ignis 14.9.4·14.9.7절 "텍스처"): 검사·읽기·빌드
-// 함수(원본· 쿠킹 데이터·OnlyFirstMip·크기)와 추출 진단(IGN034 이유 2–4와 원인·노드, 조합마다 한
-// 번, IGN023 detail 3은 텍스처마다 한 번).
+// 함수(원본·쿠킹 데이터의 mip 사슬·OnlyFirstMip·저장 채널·크기)와 추출 진단(IGN034 이유 2–4와
+// 원인·노드, 조합마다 한 번, IGN023 detail 3은 텍스처마다 한 번). 풀 수 없는 합성 참조는 시험이
+// 없다(시험 패키지로는 끊긴 참조를 만들 수 없다 — 14.8.4절과 같다).
 #include "../Private/Texture/BakeTextureBuild.h"
 #include "../Private/Texture/BakeTextureInput.h"
 #include "../Private/Texture/BakeTextureSource.h"
 #include "IgnisExtractFixture.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <GraphicsTypes/GraphicsPlatform.h>
 #include <Material/TextureParameterOverride.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialReferenceSync.h>
@@ -35,6 +37,9 @@ constexpr uint64 CannotBuild = 3;
 constexpr uint64 NoData = 4;
 constexpr uint64 MaterialTextureDetail = 3;
 constexpr uint32 CauseShift = 32;
+// 상주 꼬리 bulk에서 mip 앞에 두는 빈 byte 수와 그 값이다(tailOffset이 쓰이는지 본다).
+constexpr usize TailPadding = 16;
+constexpr uint8 TailPaddingByte = 0xCD;
 
 // texel마다 다른 값이다(R32F로 정확한 1 / 64 배수).
 Array<LinearColor> MakeTexels(Allocator& allocator, uint32 slices) noexcept {
@@ -65,6 +70,62 @@ ObjectHandle RepresentativeOf(Fixture& fixture, AssetId id) noexcept {
                      ? fixture.set.Registry().FindChild(fixture.set.Access(), package.Value(), "")
                      : Result<ObjectHandle>::Failure(package.Error());
     return found ? found.Value() : ObjectHandle{};
+}
+
+// 대표 텍스처 객체를 고친다.
+template <class Fn>
+bool EditTexture(Fixture& fixture, AssetId id, Fn&& fn) noexcept {
+    auto borrowed = fixture.set.Registry().ResolveForWrite<Texture>(fixture.set.Access(),
+                                                                    RepresentativeOf(fixture, id));
+    if (!borrowed) {
+        return false;
+    }
+
+    auto value = borrowed.Value().Get();
+    return value && fn(*value.Value());
+}
+
+// 쿠킹 데이터만 있는 텍스처(mip 0은 자기 bulk)에 상주 꼬리 mip을 1 × 1까지 더한다. 꼬리 mip은 bulk
+// 하나에 있고 저마다 앞에 빈 byte가 있다. texels는 mip 1부터 이어 붙인 값이다.
+bool AddTailMips(Fixture& fixture, AssetId id, Span<const LinearColor> texels) noexcept {
+    Allocator& allocator = fixture.env.allocator;
+    Array<uint8> bytes(allocator);
+    Array<TextureMipData> mips(allocator);
+    usize first = 0;
+    for (uint32 size = TextureSize / 2; size != 0; size /= 2) {
+        const usize count = usize{size} * size;
+        for (usize index = 0; index < TailPadding; ++index) {
+            if (!bytes.TryPushBack(TailPaddingByte)) {
+                return false;
+            }
+        }
+
+        TextureMipData mip;
+        mip.sizeX = size;
+        mip.sizeY = size;
+        mip.sizeZ = 1;
+        mip.tailOffset = bytes.Size();
+        if (!ignis_test::detail::TextureBytes(texels.Slice(first, count),
+                                              graphics::PixelFormat::RGBA32Float, bytes)) {
+            return false;
+        }
+
+        mip.byteSize = bytes.Size() - mip.tailOffset;
+        if (!mips.TryPushBack(mip)) {
+            return false;
+        }
+
+        first += count;
+    }
+
+    auto staged = fixture.set.StageBulk(id, Move(bytes));
+    return staged && EditTexture(fixture, id, [&](Texture& texture) noexcept {
+               TexturePlatformData& data = texture.platformData;
+               data.tailBulk = staged.Value();
+               data.residentTailMips = static_cast<uint32>(mips.Size());
+               data.numMips = data.residentTailMips + 1;
+               return data.mips.TryAppend(mips.View()).IsOk();
+           });
 }
 
 // 원본도 쿠킹 데이터도 없는 Texture2D다.
@@ -234,27 +295,96 @@ TEST(BakeMaterialTextureExtract_BuildFromSource) {
     CHECK(first.texture.mips.Size() == 1 && first.texture.texels.Size() == texels.Size());
 }
 
-// OnlyFirstMip 텍스처(2의 거듭제곱)는 쿠킹처럼 mip 하나다.
+// OnlyFirstMip 텍스처(2의 거듭제곱)는 쿠킹처럼 mip 하나다. 텍스처 값 Default는 LOD 그룹 값이다.
 TEST(BakeMaterialTextureExtract_OnlyFirstMip) {
     Fixture fixture;
     REQUIRE(fixture.ready);
     const Array<LinearColor> texels = MakeTexels(fixture.env.allocator, 1);
     auto id = MakeBakeTestTexture(fixture.set, Seed, PlaneSpec("/Game/Ignis/T_FirstMip", texels));
     REQUIRE(static_cast<bool>(id));
-    {
-        auto borrowed = fixture.set.Registry().ResolveForWrite<Texture>(
-            fixture.set.Access(), RepresentativeOf(fixture, id.Value()));
-        REQUIRE(static_cast<bool>(borrowed));
-        auto value = borrowed.Value().Get();
-        REQUIRE(static_cast<bool>(value));
-        value.Value()->mipLoadOptions = TextureMipLoadOptions::OnlyFirstMip;
+    constexpr auto Only = TextureMipLoadOptions::OnlyFirstMip;
+    constexpr auto All = TextureMipLoadOptions::AllMips;
+    constexpr uint32 Chain = 3;
+    const struct {
+        TextureMipLoadOptions texture;
+        TextureMipLoadOptions group;
+        uint32 mips;
+    } cases[] = {{Only, All, 1},
+                 {TextureMipLoadOptions::Default, Only, 1},
+                 {TextureMipLoadOptions::Default, All, Chain},
+                 {All, Only, Chain}};
+    for (const auto& item : cases) {
+        TextureLodGroup group;
+        group.mipLoadOptions = item.group;
+        REQUIRE(fixture.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, group));
+        REQUIRE(EditTexture(fixture, id.Value(), [&](Texture& texture) noexcept {
+            texture.mipLoadOptions = item.texture;
+            return true;
+        }));
+        BuiltTexture built(fixture.env.allocator);
+        REQUIRE(built.Describe(fixture, id.Value()));
+        CHECK(!built.source.failure.failed && built.source.mips == item.mips);
+        REQUIRE(built.Build(fixture));
+        CHECK(built.texture.mips.Size() == item.mips);
+        CHECK(built.texture.mips[0].sizeX == TextureSize);
     }
+}
 
-    BuiltTexture built(fixture.env.allocator);
-    REQUIRE(built.Describe(fixture, id.Value()));
-    CHECK(!built.source.failure.failed && built.source.mips == 1);
-    REQUIRE(built.Build(fixture));
-    CHECK(built.texture.mips.Size() == 1 && built.texture.texels.Size() == texels.Size());
+// 저장 채널(IGD57): 머티리얼은 view swizzle 없는 값을 읽고, ASTC 노멀 배치만 Y를 G로 옮긴다. 그래서
+// 노멀은 BC5와 ASTC에서 같고, 비압축 배치는 B·A가 원본 값 그대로다. 단일 채널은 (r, 0, 0, 1)이다.
+TEST(BakeMaterialTextureExtract_StoredChannels) {
+    const LinearColor normal(0.75f, 0.25f, 0.5f, 0.125f);
+    const LinearColor gray(0.25f, 0.25f, 0.25f, 1.0f);
+    const struct {
+        LinearColor texel;
+        TextureCompressionSettings compression;
+        TextureGroup group;
+        bool android;
+        bool uncompressed;
+        LinearColor expected;
+    } cases[] = {
+        {normal, TextureCompressionSettings::Normalmap, TextureGroup::World, false, false,
+         LinearColor(0.75f, 0.25f, 0.0f, 1.0f)},
+        {normal, TextureCompressionSettings::Normalmap, TextureGroup::World, true, false,
+         LinearColor(0.75f, 0.25f, 0.0f, 1.0f)},
+        {normal, TextureCompressionSettings::Normalmap, TextureGroup::World, false, true, normal},
+        {gray, TextureCompressionSettings::Grayscale, TextureGroup::EightBitData, false, false,
+         LinearColor(0.25f, 0.0f, 0.0f, 1.0f)}};
+    SystemAllocator allocator;
+    for (const auto& item : cases) {
+        bake_texture::BakeTextureSource source(allocator);
+        source.mips = 1;
+        source.settings.format = TextureSourceFormat::RGBA32F;
+        source.settings.sizeX = TextureSize;
+        source.settings.sizeY = TextureSize;
+        source.settings.numSlices = 1;
+        source.settings.srgb = false;
+        source.settings.mipGenSettings = TextureMipGenSettings::NoMipmaps;
+        source.settings.compression = item.compression;
+        source.settings.compressionNone = item.uncompressed;
+        source.settings.lodGroup = item.group;
+        if (item.android) {
+            source.settings.cookPlatform = static_cast<uint8>(graphics::GraphicsPlatform::Android);
+        }
+
+        Array<LinearColor> texels(allocator);
+        for (uint32 index = 0; index < TextureSize * TextureSize; ++index) {
+            REQUIRE(texels.TryPushBack(item.texel).IsOk());
+        }
+
+        bake_texture::BakeTextureInput input(allocator);
+        REQUIRE(ignis_test::detail::TextureBytes(texels.View(), graphics::PixelFormat::RGBA32Float,
+                                                 input.bytes)
+                    .IsOk());
+        bake_texture::BakeTexture built(allocator);
+        bake_texture::BakeTextureFailure failure;
+        REQUIRE(
+            bake_texture::BuildBakeTexture(allocator, source, input, {}, built, failure).IsOk());
+        REQUIRE(!failure.failed && built.texels.Size() == texels.Size());
+        for (const LinearColor& texel : built.texels) {
+            CHECK(texel == item.expected);
+        }
+    }
 }
 
 // 쿠킹 데이터만 있으면 저장된 mip을 그대로 풀고, 아무것도 없으면 missing이다.
@@ -280,6 +410,40 @@ TEST(BakeMaterialTextureExtract_CookedAndMissing) {
     BuiltTexture missing(fixture.env.allocator);
     REQUIRE(missing.Describe(fixture, EmptyTextureId));
     CHECK(missing.source.failure.failed && missing.source.failure.missing);
+}
+
+// 쿠킹 데이터의 mip 사슬: 자기 bulk가 있는 mip과 상주 꼬리 bulk의 mip을 저장된 순서로 모두 푼다.
+TEST(BakeMaterialTextureExtract_CookedMips) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    const Array<LinearColor> texels = MakeTexels(fixture.env.allocator, 1);
+    BakeTestTextureSpec spec = PlaneSpec("/Game/Ignis/T_CookedMips", texels);
+    spec.cooked = true;
+    auto id = MakeBakeTestTexture(fixture.set, Seed, spec);
+    REQUIRE(static_cast<bool>(id));
+    // mip 1(2 × 2)과 mip 2(1 × 1)다. mip 0에 없는 값이라 섞이면 드러난다.
+    const LinearColor tail[] = {
+        LinearColor(10.0f, 11.0f, 12.0f, 13.0f), LinearColor(20.0f, 21.0f, 22.0f, 23.0f),
+        LinearColor(30.0f, 31.0f, 32.0f, 33.0f), LinearColor(40.0f, 41.0f, 42.0f, 43.0f),
+        LinearColor(50.0f, 51.0f, 52.0f, 53.0f)};
+    const Span<const LinearColor> tailTexels(tail);
+    REQUIRE(AddTailMips(fixture, id.Value(), tailTexels));
+
+    BuiltTexture built(fixture.env.allocator);
+    REQUIRE(built.Describe(fixture, id.Value()));
+    REQUIRE(!built.source.failure.failed);
+    CHECK(built.source.cooked && built.source.mips == 3);
+    const material::MaterialTextureExtent extent = built.source.Extent();
+    CHECK(extent.x == TextureSize && extent.y == TextureSize && extent.z == 1);
+    REQUIRE(built.Build(fixture));
+    REQUIRE(built.texture.mips.Size() == 3);
+    REQUIRE(built.texture.texels.Size() == texels.Size() + tailTexels.Size());
+    CHECK(built.texture.mips[1].sizeX == 2 && built.texture.mips[2].sizeX == 1);
+    for (usize index = 0; index < built.texture.texels.Size(); ++index) {
+        const LinearColor& expected =
+            index < texels.Size() ? texels[index] : tailTexels[index - texels.Size()];
+        CHECK(built.texture.texels[index] == expected);
+    }
 }
 
 // TextureSize의 z는 배열이면 층 수, 3D면 깊이, 그 밖은 1이다.
@@ -353,8 +517,10 @@ TEST(BakeMaterialTextureExtract_Diagnostics) {
         CHECK(CountCode(result, IgnisDiagnosticCode::MaterialTranslationFailed) == 0);
         const bool failed = item.detail != 0;
         CHECK(CountCode(result, IgnisDiagnosticCode::MaterialTextureMissing) == (failed ? 1u : 0u));
+        // 원본이 없다는 경고는 차원이 어긋난 쿠킹 데이터에도 그대로 나온다(둘 다 에셋의 문제다).
+        CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) ==
+              (item.which == Case::CookedShape ? 1u : 0u));
         if (!failed) {
-            CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 0);
             continue;
         }
 

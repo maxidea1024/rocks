@@ -20,6 +20,7 @@ namespace {
 using material::IrTextureGather;
 using material::IrTextureKind;
 using material::IrTextureMipMode;
+using material::SamplerType;
 
 // TextureSample 피연산자 자리다.
 constexpr uint32 TextureOperand = 0;

@@ -21,6 +21,7 @@ using material::IrSamplerSource;
 using material::IrTextureGather;
 using material::IrTextureKind;
 using material::IrTextureMipMode;
+using material::SamplerType;
 
 constexpr Guid TextureId{0x16A4u, 1u};
 constexpr uint32 LevelFloat = WarpOperandFloats;

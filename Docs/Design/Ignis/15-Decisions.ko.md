@@ -123,8 +123,9 @@
 
 ### 15.3 개정 기록
 
+- 개정 53(2026-12-22): IG4a4 구현 리뷰 반영(15.4절 리뷰 10) — 동작 변경 없음. 컴파일 오류 셋, 시험 보충(저장 채널·쿠킹 mip 사슬·`OnlyFirstMip` 그룹 값과 쿠킹 대조·거리장 크기), WARP 경우 수 정정(48개)
 - 개정 52(2026-12-22): IG4a5 세부(14.9.9절 새 파일) — 하위 단계 IG4a5a–IG4a5d, 자료형·표본 함수·채널 표기, 격자 덮기는 정수 변 함수(IGD59), 추출 연결 순서, 캐시 인자·키 표기(IGD60). 고침: lit 판정은 번역 모듈의 shading model 집합, `exportResolutionScale` [0.1, 10], `TranslucentColoredTransmittance` 채널
-- 개정 51(2026-12-22): IG4a4 구현 — 텍스처 자료 이름(`BakeTextureSource`·`BakeTextureOptions`·`BakeTextureFailure`), 섞는 식 a + (b − a) · w, 쿠킹 차원 불일치는 IGN034 이유 3 + `TypeMismatch`, 텍스처 피연산자·slot 범위 계약, WARP 텍스처 경우 47개(덮는 연산 92개)
+- 개정 51(2026-12-22): IG4a4 구현 — 텍스처 자료 이름(`BakeTextureSource`·`BakeTextureOptions`·`BakeTextureFailure`), 섞는 식 a + (b − a) · w, 쿠킹 차원 불일치는 IGN034 이유 3 + `TypeMismatch`, 텍스처 피연산자·slot 범위 계약, WARP 텍스처 경우 48개(덮는 연산 92개)
 - 개정 50(2026-12-22): IG4a4 설계 리뷰 반영(15.4절 리뷰 9) — `OnlyFirstMip` 판정을 쿠킹과 공유, 이방성은 mip filter가 같은 등방 filter로(IGD47), 캐시 키에 합성 원본·저장된 mip·`OnlyFirstMip`, 채널은 늘 `Stored`(IGD57), Border 색 성분, 유한하지 않은 좌표, cube 면 순서 Z·Y·X, `DescribeTextureLinear`과 빌드의 설정 검사 공유, 상수 블록 평가 시점, 합성 참조 검사, WARP 조건
 - 개정 49(2026-12-22): IG4a4 세부 — `BuildTextureLinear`은 이미 mip 전부를 냄(선택 항목 삭제), 머티리얼 값은 swizzle 없이(IGD57), 검사와 빌드 나눔·byte 상한 묶음(IGD58), 공급은 `Texture(slot)`만, 표본 식·고정값, 닿은 slot만 검사, Bias 표본도 미분, IGN034 원인 코드, WARP 텍스처 경우
 - 개정 48(2026-12-22): IG4a3c 구현 — 상수 블록 만들기·평가 두 함수와 파일, 시험 공급은 float 배열, WARP 경우 11개(덮는 연산 89개)
@@ -174,6 +175,21 @@
 - 개정 1(2026-12-16): 초안. IG0 범위 전부(1–15장). 사용자 결정 반영: 이름 Ignis·서술형 이름 유지(1.4절), WorldSettings 정식 구현 선행(IGD14), 없는 기반을 임시안으로 메우지 않음(하늘 capture 전부 계산 — 4.3절, 볼륨 라이트맵 레벨 나누기 — 9.5.2절).
 
 ### 15.4 리뷰
+
+리뷰 10(2026-12-22, IG4a4 구현 — 개정 51, 서브에이전트 하나, 읽기 전용). 지적 11건이고 동작 결함은 없었다. 빌드 전이라 컴파일·시험 결과는 묶음 끝에 확인한다.
+
+| 지적 | 반영 |
+| --- | --- |
+| 1·2 `SamplerType`을 namespace 없이 씀(평가기, WARP 경우) | using 추가 |
+| 3 `CHECK` 인자 안의 중괄호 쉼표 | 괄호 |
+| 4 합성 참조 누락 시험 없음 | 시험 장면으로 만들 수 없다고 기록(14.9.7절) |
+| 5 ASTC 노멀 배치·IGD57 채널 시험 없음 | `BakeMaterialTextureExtract_StoredChannels` |
+| 6 쿠킹 텍스처 시험의 mip이 하나뿐 | `BakeMaterialTextureExtract_CookedMips`(자기 bulk + 상주 꼬리) |
+| 7 `OnlyFirstMip` 판정과 쿠킹 결과를 대조하지 않음 | `TextureCook_StreamingRules`에서 대조, 추출 시험에 그룹 값 |
+| 8 `TextureCookSampler`를 부르는 시험 없음 | 바꾸지 않음. 쿠킹이 이 함수로 샘플러를 만들고 `TextureCook_SamplerAndNorm16`이 그 값을 확인한다 |
+| 9 거리장 크기 경우 없음 | 경우 둘 추가 |
+| 10 WARP 경우 수 47 → 48 | 정정 |
+| 11 차원이 어긋난 쿠킹 텍스처에 IGN023도 나옴 | 의도한 동작이라 단언 추가 |
 
 리뷰 9(2026-12-22, IG4a4 텍스처 설계 — 14.9.4절 개정 49, 서브에이전트 하나, 읽기 전용, 코드·D3D11.3 명세 대조). 지적 18건, 모두 반영했다(개정 50). 높음 셋과 M2·M7·M9는 코드로 다시 확인했다. D3D 명세에 대한 지적(M1·M4–M6)은 명세 원문을 다시 대조하지 않았다. 그 가운데 Border 색과 면 순서는 WARP 시험이 확인한다.
 

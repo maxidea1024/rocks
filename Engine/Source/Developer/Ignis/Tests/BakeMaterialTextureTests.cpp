@@ -127,7 +127,7 @@ TEST(BakeMaterialTexture_ScanSlots) {
     for (const BakeScanTexture& texture : scan.textures) {
         const Guid id = SlotOf(f, texture).id;
         const bool first = id == Guid{TextureHigh, 1};
-        CHECK(first || id == Guid{TextureHigh, 2});
+        CHECK(first || id == (Guid{TextureHigh, 2}));
         CHECK(texture.sampled == first);
         CHECK(first || scan.sizedTextures[0] == texture.slot);
     }
