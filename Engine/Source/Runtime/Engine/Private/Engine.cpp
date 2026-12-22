@@ -1311,6 +1311,12 @@ Result<void> Engine::Run() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 프레임이나 동기 구간 안이면 RunFrame이 모두 Busy다. 엔진을 Stopping으로 두지 않게 먼저
+    // 거절한다.
+    if (inFrame_ || blockingAllowed_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     Result<void> outcome = Result<void>::Success();
     SetEngineRunPhase(config_, platform::RunPhase::Running, EngineStageRun);
     while (!exitRequested_) {

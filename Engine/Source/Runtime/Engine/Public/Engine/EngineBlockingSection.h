@@ -8,7 +8,8 @@ class Engine;
 
 // 프레임 안에서 동기 로드를 허락하는 구간이다(Docs/Design/WorldStreaming 4.7.2절). 살아 있는 동안
 // Engine::IsBlockingAllowed()가 참이라 AssetManager::LoadBlocking이 프레임 안에서도 된다.
-// Engine::IsInFrame()은 바뀌지 않는다 — 구간 안에서 부른 OpenWorld도 지금처럼 미뤄진다.
+// Engine::IsInFrame()은 바뀌지 않는다 — 구간은 OpenWorld의 규칙을 바꾸지 않는다(프레임 안이면
+// 미뤄지고, 맵을 여는 중이면 Busy다).
 //
 // 기다리는 일만 감싼다. 수명 hook과 게임 코드를 부르는 일(편입·Spawn·BeginPlay)은 구간 밖에서
 // 한다. 맵 열기와 스트리밍 막고 기다리기만 쓴다. 게임 코드는 AssetManager::RequestAsset을 쓴다.

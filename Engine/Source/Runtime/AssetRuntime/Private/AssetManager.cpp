@@ -384,10 +384,14 @@ Result<void> AssetManager::SetPriority(const LoadTicket& ticket, LoadPriority pr
         return Result<void>::Success();
     }
 
-    // 준비 중이면 아직 로더 요청이 없다. 준비가 끝나 요청할 때 이 값을 쓴다.
-    record.priority = priority;
-    return record.preparing ? Result<void>::Success()
-                            : impl.loader->SetPriority(record.loaderHandle, priority);
+    // 준비 중이면 아직 로더 요청이 없다. 준비 순서를 바꾸고, 준비가 끝나 요청할 때 이 값을 쓴다.
+    auto changed = record.preparing ? impl.preparer->SetPriority(record.prepareHandle, priority)
+                                    : impl.loader->SetPriority(record.loaderHandle, priority);
+    if (changed) {
+        record.priority = priority;
+    }
+
+    return changed;
 }
 
 Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const char* site,

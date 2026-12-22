@@ -299,7 +299,14 @@ TEST(AssetManagerPrepare_SetPriorityWhilePreparing) {
     LoadTicket ticket = prepare.Watch(2, ready);
     REQUIRE(ticket.IsValid());
     REQUIRE(prepare.Snapshot().preparingTickets == 1);
+    // 준비자가 거절하면 그 오류이고 로더에 넘길 값도 그대로다(다음 성공이 정한다).
+    prepare.preparer.priorityError = ErrorCode::WrongContext;
+    CHECK(prepare.rig.manager->SetPriority(ticket, LoadPriority::Critical).Error() ==
+          ErrorCode::WrongContext);
+    prepare.preparer.priorityError = ErrorCode::None;
     REQUIRE(prepare.rig.manager->SetPriority(ticket, LoadPriority::High));
+    CHECK(prepare.preparer.priorityChanges == 1 &&
+          prepare.preparer.lastPriority == LoadPriority::High);
     prepare.rig.io.hold = true;
     REQUIRE(prepare.preparer.Cook(2));
     AssetManagerSnapshot snapshot = prepare.Snapshot();

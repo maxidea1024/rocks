@@ -258,13 +258,15 @@ public:
     // 같은 단계를 동기로: AssetManager::LoadBlocking → 본문·navigation·componentData 행 읽기를
     // 기다림 → 해석 → 검증(inline) → PrepareLevelBody(쿠킹 검사·componentData 적용)). 편입하지
     // 않는다 — 돌려준 PreparedLevel을 AdoptPreparedLevel에 넘긴다(lease와 navigation byte는
-    // PreparedLevel이 쥔다). options.main이면 주 Level로 편입한다. World의 게임 스레드에서, 프레임
-    // 실행·AssetManager callback 밖에서 부른다(LoadBlocking 계약). 오류: null·객체 경로 있음
-    // InvalidArgument, 묶인 manager 없음 Unsupported, World 종료 뒤 ShuttingDown, LoadBlocking의
-    // 오류(프레임 실행 중 WrongContext, 에셋 로드 오류 — 타입이 LevelAsset이 아님 TypeMismatch
-    // 포함), 주 Level이 아닌 스트리밍 레벨 Unsupported, 본문 읽기 오류, 본문 손상 CorruptData, 지문
-    // 다름 UnsupportedVersion·모르는 타입 NotFound, 쿠킹 componentData 오류, PrepareLevelBody의
-    // 오류(쿠킹 검사 위반 CorruptData 등), 할당 실패. 실패는 Error 로그를 남긴다.
+    // PreparedLevel이 쥔다). options.main이면 주 Level로 편입한다. World의 게임 스레드에서,
+    // AssetManager callback 밖에서 부르고, 프레임 실행 중이면 열린 EngineBlockingSection 안에서만
+    // 부른다(LoadBlocking 계약 — GameInstance의 맵 prepare는 구간 안에서 불린다). 오류: null·객체
+    // 경로 있음 InvalidArgument, 묶인 manager 없음 Unsupported, World 종료 뒤 ShuttingDown,
+    // LoadBlocking의 오류(구간 밖 프레임 실행 중 WrongContext, 에셋 로드 오류 — 타입이 LevelAsset이
+    // 아님 TypeMismatch 포함), 주 Level이 아닌 스트리밍 레벨 Unsupported, 본문 읽기 오류, 본문 손상
+    // CorruptData, 지문 다름 UnsupportedVersion·모르는 타입 NotFound, 쿠킹 componentData 오류,
+    // PrepareLevelBody의 오류(쿠킹 검사 위반 CorruptData 등), 할당 실패. 실패는 Error 로그를
+    // 남긴다.
     //
     // 사용 예(맵 열기):
     //   LevelLoadOptions options;

@@ -117,7 +117,7 @@ TEST(EngineBlockingSection_FramePhases) {
 }
 
 // 프레임 밖에서도 열린다. 겹친 구간은 열리지 않고, 닫혀도 바깥 구간을 닫지 않는다. 구간 안의
-// RunFrame·Shutdown은 Busy다.
+// RunFrame·Run·Shutdown은 Busy이고, Run이 엔진을 멈춘 상태로 만들지 않는다.
 TEST(EngineBlockingSection_NestingAndReentry) {
     SystemAllocator allocator;
     EngineConfig config;
@@ -135,6 +135,8 @@ TEST(EngineBlockingSection_NestingAndReentry) {
 
         CHECK(outer.IsOpen() && engine.IsBlockingAllowed());
         CHECK(engine.RunFrame().Error() == ErrorCode::Busy);
+        CHECK(engine.Run().Error() == ErrorCode::Busy);
+        CHECK(engine.State() == EngineState::Running);
         CHECK(engine.Shutdown().Error() == ErrorCode::Busy);
     }
 

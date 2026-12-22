@@ -104,6 +104,21 @@ public:
         return Result<AssetPrepareHandle>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    Result<void> SetPriority(AssetPrepareHandle handle, LoadPriority priority) noexcept override {
+        if (!Valid(handle)) {
+            ++contractViolations;
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        if (priorityError != ErrorCode::None) {
+            return Result<void>::Failure(priorityError);
+        }
+
+        ++priorityChanges;
+        lastPriority = priority;
+        return Result<void>::Success();
+    }
+
     AssetPrepareStatus Status(AssetPrepareHandle handle) const noexcept override {
         if (!Valid(handle)) {
             ++contractViolations;
@@ -290,6 +305,9 @@ public:
     void (*onPump)(void* context, AssetPrepareWork work) noexcept = nullptr;
     void* onPumpContext = nullptr;
     LoadPriority lastPriority = LoadPriority::Normal;
+    // SetPriority가 성공한 횟수와, None이 아니면 SetPriority가 돌려줄 오류다.
+    uint32 priorityChanges = 0;
+    ErrorCode priorityError = ErrorCode::None;
     uint32 begins = 0;
     uint32 releases = 0;
     uint32 recordsMade = 0;
