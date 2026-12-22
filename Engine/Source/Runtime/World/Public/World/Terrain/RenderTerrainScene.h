@@ -38,6 +38,14 @@ class RenderTerrainScene {
 public:
     virtual ~RenderTerrainScene() = default;
 
+    // 지금 렌더 연결의 번호다. 연결이 없으면 0이고, 연결이 붙을 때마다 이 장면이 전에 쓰지 않은
+    // 값이다. 연결이 떨어지면 삽입 텍스처와 component가 모두 사라지므로, 부르는 쪽은 handle과 함께
+    // 이 번호를 기억하고 다르면 옛 handle을 쓰지 않고 새로 만든다.
+    //
+    // 사용 예:
+    //   if (heightmapSerial != scene->ConnectionSerial()) { /* AddTexture를 다시 부른다 */ }
+    virtual uint64 ConnectionSerial() const noexcept = 0;
+
     // heightmap·weightmap 삽입 텍스처를 만든다(텍스처 에셋이 아니다 — Terrain 9.4절). pixels는 mip
     // 0부터 꽉 찬 행으로 이은 mip 사슬 전체(BGRA8 — 4 byte texel)이고 구현이 복사한다(호출 뒤
     // 버려도 된다). 돌려준 handle의 slot이 render::RenderTextureRef 값이다. 오류: 크기 0·mip 수 0

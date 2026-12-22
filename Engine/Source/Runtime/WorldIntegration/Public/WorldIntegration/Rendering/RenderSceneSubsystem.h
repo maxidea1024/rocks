@@ -89,7 +89,8 @@ public:
     void Deinitialize(World& world) noexcept override;
 
     // 연결을 직접 붙인다(엔진 서브시스템 없이 — 시험·도구). 붙어 있으면 옛 연결에서 뗀다. null이면
-    // 뗀다.
+    // 뗀다. 이미 등록된 모든 컴포넌트의 Render 상태를 다시 만들게 표시한다. 오류(연결은 붙지
+    // 않는다): 할당 실패, 연결의 AddWorld 오류.
     Result<void> AttachConnection(RenderSceneConnection* connection) noexcept;
 
     // --- 컴포넌트 ---
@@ -171,6 +172,10 @@ public:
     // 모두 정해진 프레임(Ready, 실패는 null로 바꾸고 Warning)에 추가·교체를 싣는다. 값 교체 전에
     // 렌더러가 가진 옛 머티리얼은 교체 packet이 받아들여진 뒤 놓고, 놓은 텍스처는 다음에 받아들여진
     // packet 뒤 lane에서 회수한다(그 텍스처를 가리키던 값의 제거·교체가 먼저 렌더러에 간다).
+    uint64 ConnectionSerial() const noexcept override {
+        return connection_ != nullptr ? connectionSerial_ : 0;
+    }
+
     Result<SlotHandle> AddTexture(const render::TerrainTextureDesc& desc,
                                   Span<const uint8> pixels) noexcept override;
     void RemoveTexture(SlotHandle texture) noexcept override;
@@ -477,9 +482,15 @@ private:
     // 연결을 뗄 때 모든 지형 항목·텍스처를 놓는다(텍스처는 바로 회수한다).
     void ClearTerrain() noexcept;
 
+    // World의 모든 컴포넌트 handle을 out에 담는다(먼저 비운다 — 늦은 연결이 다시 표시할 목록).
+    // 오류: 할당 실패.
+    Result<void> CollectWorldComponents(Array<ObjectHandle>& out) noexcept;
+
     Allocator& allocator_;
     World* world_ = nullptr;
     RenderSceneConnection* connection_ = nullptr;
+    // 연결을 붙인 횟수다(ConnectionSerial — 1부터).
+    uint64 connectionSerial_ = 0;
     render::RenderSceneId scene_{};
     Array<Primitive> primitives_;
     // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
@@ -591,9 +602,6 @@ private:
     bool multipleSkyReported_ = false;
     bool multipleCloudReported_ = false;
 };
-
-// 늦게 붙은 연결이 액터마다 다시 보는 컴포넌트 수 상한이다(넘으면 Warning).
-inline constexpr usize RenderSceneRescanComponents = 64;
 
 // 대기 프리미티브를 보고하는 프레임 수다(23.7절 — 한 번 Info).
 inline constexpr uint32 RenderSceneLongWaitFrames = 300;

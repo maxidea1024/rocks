@@ -159,43 +159,74 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         return Result<void>::Success();
     }
 
+    // 다시 표시할 컴포넌트는 붙이기 전에 모은다(할당에 실패하면 붙지 않은 채로 끝난다).
+    Array<ObjectHandle> components(allocator_);
+    if (auto collected = CollectWorldComponents(components); !collected) {
+        Log::Error(LogRenderScene,
+                   "The render connection was not attached: the registered components could not be "
+                   "listed ({Error})",
+                   ErrorCodeName(collected.Error()));
+        return collected;
+    }
+
     auto added = connection->AddWorld(*this);
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
 
     connection_ = connection;
+    ++connectionSerial_;
     scene_ = added.Value();
     defaultSent_ = false;
     defaultInFlight_ = false;
     // 월드가 연결보다 먼저 생겼으면(호스트가 lane을 엔진 초기화 뒤에 연다) 이미 등록된 컴포넌트는
     // 장면 없이 Render 상태를 가졌다(정적 메시·광원·안개·대기 — 모든 Render 상태 컴포넌트) — 다시
     // 만들게 표시한다(다음 PreRender, Render 상태가 없는 컴포넌트는 표시가 무동작이다).
-    if (world_ != nullptr) {
-        world_->ForEachActor([this](ObjectHandle actor) noexcept {
-            ObjectHandle components[RenderSceneRescanComponents];
-            auto count = world_->GetComponents(actor, Span<ObjectHandle>(components));
-            const usize visible =
-                count ? (count.Value() < RenderSceneRescanComponents ? count.Value()
-                                                                     : RenderSceneRescanComponents)
-                      : 0;
-            if (count && count.Value() > RenderSceneRescanComponents) {
-                Log::Warning(LogRenderScene,
-                             "Actor has {Count} components; only the first {Limit} are added to "
-                             "the render scene on a late connection",
-                             static_cast<uint64>(count.Value()),
-                             static_cast<uint64>(RenderSceneRescanComponents));
-            }
-
-            for (usize index = 0; index < visible; ++index) {
-                (void)world_->With<Component>(components[index], [](Component& component) noexcept {
-                    (void)component.MarkSystemStateDirty(SystemStateKind::Render);
-                });
-            }
+    for (const ObjectHandle handle : components) {
+        auto marked = world_->With<Component>(handle, [](Component& component) noexcept {
+            return component.MarkSystemStateDirty(SystemStateKind::Render);
         });
+        // 이미 사라진 컴포넌트는 다시 만들 것이 없다. 표시 목록 할당 실패만 알린다.
+        if (!marked && marked.Error() == ErrorCode::OutOfMemory) {
+            Log::Error(LogRenderScene,
+                       "Component (slot {Slot}) could not be marked for the new render connection "
+                       "({Error})",
+                       handle.slot, ErrorCodeName(marked.Error()));
+        }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> RenderSceneSubsystem::CollectWorldComponents(Array<ObjectHandle>& out) noexcept {
+    out.Clear();
+    if (world_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Result<void> collected = Result<void>::Success();
+    world_->ForEachActor([&](ObjectHandle actor) noexcept {
+        if (!collected) {
+            return;
+        }
+
+        // 파괴된 Actor는 컴포넌트가 없다(순회 중 레코드만 남을 수 있다).
+        const auto count = world_->GetComponents(actor, Span<ObjectHandle>());
+        if (!count || count.Value() == 0) {
+            return;
+        }
+
+        const usize first = out.Size();
+        const usize total = first + count.Value();
+        if (auto reserved = out.TryEnsureCapacity(total); !reserved) {
+            collected = Move(reserved);
+            return;
+        }
+
+        (void)out.TryResize(total);
+        (void)world_->GetComponents(actor, Span<ObjectHandle>(out.Data() + first, count.Value()));
+    });
+    return collected;
 }
 
 Result<RenderPrimitiveId> RenderSceneSubsystem::AddPrimitive(ObjectHandle component) noexcept {
@@ -410,7 +441,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     // 사라진 컴포넌트의 선택 표시를 지운다(49.5절 SP-RN2b — handle generation이 달라 새 객체와
-    // 섞이지 않지만 표가 자라지 않게).
+    // 섞이지 않지만 테이블이 자라지 않게).
     if (!editorSelections_.IsEmpty()) {
         World& world = *world_;
         (void)editorSelections_.EraseIf(

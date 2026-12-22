@@ -242,6 +242,9 @@ namespace render_scene_terrain_tests_file {
 // 시험 전용 두 번째 머티리얼 에셋이다(Loading으로 시작한다).
 constexpr AssetId SecondTerrainMaterial{Guid{0x5254455252000000ull, 20}};
 
+// 늦은 연결 시험의 컴포넌트 수다(전에 있던 Actor마다 64개 제한을 넘는다).
+constexpr usize LateConnectionComponents = 70;
+
 // lane이 받은 Retire 수다(대기 + 끝남).
 uint64 LaneRetires(const SceneRig& rig) noexcept {
     const render::RenderLaneStats stats = rig.lane.Stats();
@@ -249,6 +252,52 @@ uint64 LaneRetires(const SceneRig& rig) noexcept {
 }
 
 } // namespace render_scene_terrain_tests_file
+
+// 연결 번호(45.2.1절 개정 601): 연결이 없으면 0이고 붙을 때마다 새 값이다. 늦게 붙은 연결은 한
+// Actor의 컴포넌트를 수와 관계없이 모두 장면에 넣는다.
+TEST(WorldIntegration_RenderSceneTerrainConnectionSerial) {
+    SceneRig rig;
+    REQUIRE(rig.StartConnection());
+    REQUIRE(rig.world->Initialize());
+    rig.scene = rig.world->GetSubsystem<RenderSceneSubsystem>();
+    REQUIRE(rig.scene != nullptr);
+    RenderTerrainScene* terrain = rig.world->GetRenderTerrainScene();
+    REQUIRE(terrain != nullptr);
+    CHECK(terrain->ConnectionSerial() == 0);
+
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    ObjectHandle actor;
+    const ObjectHandle first = rig.AddMesh(actor);
+    REQUIRE(!first.IsNull());
+    for (usize index = 1; index < LateConnectionComponents; ++index) {
+        auto added = rig.world->AddComponent<StaticMeshComponent>(actor);
+        REQUIRE(added);
+        REQUIRE(rig.world->With<StaticMeshComponent>(
+            added.Value(), [&](StaticMeshComponent& component) noexcept {
+                SoftObjectRef<StaticMesh> mesh(rig.allocator);
+                mesh.asset = MeshAsset;
+                StaticMeshLoadInfo info(rig.allocator);
+                info.materialSlotCount = 1;
+                REQUIRE(component.SetStaticMesh(mesh));
+                REQUIRE(info.renderSlotMaterials.TryPushBack(MaterialAsset));
+                return component.ApplyLoadedMeshInfo(MeshAsset, info);
+            }));
+    }
+
+    REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    const uint64 serial = terrain->ConnectionSerial();
+    CHECK(serial != 0);
+    REQUIRE(rig.world->BeginPlay());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.scene->LivePrimitives() == LateConnectionComponents);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    CHECK(terrain->ConnectionSerial() == 0);
+    REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    CHECK(terrain->ConnectionSerial() != 0 && terrain->ConnectionSerial() != serial);
+}
 
 // 늦은 해제(45.2.1절): 교체 값이 새 머티리얼을 기다리는 동안 렌더러는 옛 값(옛 heightmap)을
 // 그리므로, 지운 옛 텍스처는 교체가 받아들여진 packet 뒤에야 회수한다. 같은 값을 거듭 교체해도
