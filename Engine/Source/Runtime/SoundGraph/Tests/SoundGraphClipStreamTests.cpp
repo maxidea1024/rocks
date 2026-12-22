@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <SoundGraph/SoundGraphInstance.h>
+#include <SoundGraph/SoundGraphParameterValue.h>
 #include <SoundGraph/SoundGraphProgram.h>
 #include <SoundGraph/SoundGraphProgramFormat.h>
 #include <TestSupport/Test.h>
@@ -170,6 +171,43 @@ TEST(SoundGraph_ClipStreamUnprepared) {
     instance->RenderBlock();
     CHECK(instance->FinishedFrame() == 0);
     CHECK(instance->Output(0)[Block - 1] == 0.0f);
+}
+
+// 파라미터 값: PCM 없이 stream만 있는 clip도 값에 남는다(단일·배열). 내용 비교는 stream까지 본다 —
+// 다른 stream clip을 같다고 보면 엔진이 앞 값을 다시 써 새 clip이 재생되지 않는다.
+TEST(SoundGraph_StreamClipParameterValues) {
+    SystemAllocator allocator;
+    const auto clipOf = [&allocator]() noexcept {
+        return SoundGraphClip{SharedPtr<const SoundPcm>(), SharedPtr<const SoundGraphClipInfo>(),
+                              MakePcm16Stream(allocator)};
+    };
+    const SoundGraphClip first = clipOf();
+    const SoundGraphClip second = clipOf();
+    auto value = SoundGraphParameterValue::MakeClip(allocator, first);
+    auto again = SoundGraphParameterValue::MakeClip(allocator, first);
+    auto other = SoundGraphParameterValue::MakeClip(allocator, second);
+    auto none = SoundGraphParameterValue::MakeClip(allocator, SoundGraphClip{});
+    REQUIRE(value && again && other && none);
+    REQUIRE(value.Value()->Value().clipValue != nullptr);
+    CHECK(value.Value()->Value().clipValue->stream.Get() == first.stream.Get());
+    CHECK(value.Value()->SameContent(*again.Value()));
+    CHECK(!value.Value()->SameContent(*other.Value()));
+    CHECK(!value.Value()->SameContent(*none.Value()));
+
+    const SoundGraphClip forward[] = {first, SoundGraphClip{}, second};
+    const SoundGraphClip backward[] = {second, SoundGraphClip{}, first};
+    auto array = SoundGraphParameterValue::MakeClipArray(allocator, forward);
+    auto same = SoundGraphParameterValue::MakeClipArray(allocator, forward);
+    auto swapped = SoundGraphParameterValue::MakeClipArray(allocator, backward);
+    REQUIRE(array && same && swapped);
+    const SoundValue& held = array.Value()->Value();
+    REQUIRE(held.arrayValue != nullptr && held.arrayValue->count == 3);
+    const SoundArrayView view = held.arrayValue->View();
+    REQUIRE(SoundArrayElement(held.type, view, 0).clipValue != nullptr);
+    CHECK(SoundArrayElement(held.type, view, 0).clipValue->stream.Get() == first.stream.Get());
+    CHECK(SoundArrayElement(held.type, view, 1).clipValue == nullptr);
+    CHECK(array.Value()->SameContent(*same.Value()));
+    CHECK(!array.Value()->SameContent(*swapped.Value()));
 }
 
 } // namespace sound_graph_clip_stream_tests_file

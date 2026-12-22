@@ -1561,6 +1561,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             screenHost->AttachFonts(nullptr);
         }
 
+        if (auto* viewports = engine.GetSubsystem<GameViewportUiSubsystem>()) {
+            viewports->SetTextShaper({});
+        }
+
         fonts.Reset();
     };
     if (options.hud && !screenHost) {
@@ -1577,6 +1581,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             fonts = Move(madeFonts.Value());
             if (loadedFonts.Value()) {
                 screenHost->AttachFonts(fonts.Get());
+                // 엔진이 스스로 만드는 화면(자막 — SubtitleUi)이 이 셰이퍼를 쓴다. HUD는 자기 트리에
+                // 따로 받는다.
+                if (auto* viewports = engine.GetSubsystem<GameViewportUiSubsystem>()) {
+                    viewports->SetTextShaper(fonts->Shaper());
+                }
             }
         } else {
             // 글꼴은 엔진 Shutdown 전에 놓는다.

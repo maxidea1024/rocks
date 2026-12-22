@@ -907,4 +907,12 @@ void CachedAudioChunkSource::Prefetch(uint32 index) noexcept {
     }
 }
 
+void CachedAudioChunkSource::CancelPrefetch(uint32 index) noexcept {
+    Held* held = FindHeld(index);
+    if (held != nullptr && held->prefetch) {
+        cache_->ReleasePrefetch(*data_, index);
+        RemoveHeld(*held);
+    }
+}
+
 } // namespace rocks

@@ -78,7 +78,7 @@ Result<void> SoundGraph::FillPlayable(SoundPlayable& playable) const noexcept {
 Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocator& allocator,
                                                 ObjectRegistry& registry,
                                                 const ObjectAccessContext& access) const noexcept {
-    // clip 원본: 상주 PCM 또는 상주 압축(3.57.34절). sidecar 스트리밍은 받지 않는다.
+    // clip 소스: 상주 PCM 또는 압축 데이터(상주·sidecar — 3.57.34·3.60.4a절)다.
     Array<const SoundClip*> sources(allocator);
     if (!sources.TryReserve(clips.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -91,19 +91,11 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
         }
 
         const SoundClip* clip = resolved.Value().Get().Value();
-        if (!clip->Pcm() && clip->Stream() && !clip->Stream()->HasAllPayload()) {
-            Log::Warning(LogSoundGraphAssets,
-                         "Sound graph clip {Index} streams from a sidecar; sound graphs play only "
-                         "resident clips",
-                         index);
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
         if (!clip->Pcm() && !clip->Stream()) {
             // 로드 전이면 준비되지 않은 것이다.
-            Log::Warning(
-                LogSoundGraphAssets,
-                "Sound graph clip {Index} has no resident data yet; the graph is not ready", index);
+            Log::Warning(LogSoundGraphAssets,
+                         "Sound graph clip {Index} has no loaded data yet; the graph is not ready",
+                         index);
             return Result<void>::Failure(ErrorCode::NotReady);
         }
 
@@ -118,7 +110,7 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
     }
 
     if (!same) {
-        // clip 표는 원본과 cue 정보다(3.57.33절).
+        // clip 테이블은 원본과 cue 정보다(3.57.33절).
         Array<soundgraph::SoundGraphClip> table(*allocator_);
         if (!table.TryReserve(sources.Size())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -158,17 +150,17 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
         clipSnapshots_ = Move(table);
     }
 
-    // 모듈레이터·매개변수 표(3.57.44절 f7c)는 재생마다 새 스냅숏이다.
+    // 모듈레이터·매개변수 테이블(3.57.44절 f7c)은 재생마다 새 스냅숏이다.
     if (auto filled = FillModulation(playable, allocator, registry, access); !filled) {
         return filled;
     }
 
-    // 신호 버스 표(3.57.44절 f7d)다.
+    // 신호 버스 테이블(3.57.44절 f7d)이다.
     if (auto filled = FillSignalBuses(playable, allocator, registry, access); !filled) {
         return filled;
     }
 
-    // WaveTable bank 표(3.57.47절 f10d3)다.
+    // WaveTable bank 테이블(3.57.47절 f10d3)이다.
     if (auto filled = FillWaveTableBanks(playable, allocator, registry, access); !filled) {
         return filled;
     }
