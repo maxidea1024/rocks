@@ -32,7 +32,7 @@ UiToolkit 7.3 (a) 표 그대로다: `Edit`(UE `EditAnywhere`, 11554회), `Displa
 
 ### 2.3 숫자 범위
 
-정수·실수 스칼라 필드와 그 배열·StaticArray·Optional(원소에 적용 — UE도 컨테이너 원소는 컨테이너 필드 메타를 쓴다, PN:3814-3828), 그리고 숫자 struct(2.4절 단위와 같은 판정) 필드에 쓴다.
+정수·실수 스칼라 필드와 그 배열·StaticArray·Optional(원소에 적용 — UE도 컨테이너 원소는 컨테이너 필드 메타를 쓴다, PN:3814-3828), 그리고 숫자 struct(2.4절 단위와 같은 판정) 필드에 쓴다. struct 필드의 범위는 그 안의 모든 숫자에 적용된다(벡터 성분, `PerPlatform*`의 기본값과 플랫폼별 값).
 
 | Rocks | UE 5.8 | 의미 |
 |---|---|---|
@@ -51,7 +51,7 @@ UiToolkit 7.3 (a) 표 그대로다: `Edit`(UE `EditAnywhere`, 11554회), `Displa
 2. `Min > Max`, `SliderMin > SliderMax`, `SliderMin < Min`, `SliderMax > Max`, 그리고 규칙 1로 채운 실효 끌기 범위의 양 끝이 같음은 빌드 오류다(UE는 `>=`를 경고하고 교집합으로 줄인다 — NPP:70, 83).
 3. 끌기는 양 끝이 다 정해졌을 때만 범위 슬라이더다. 한쪽만 있으면 범위 없는 끌기이고 강제 범위는 그대로 지킨다.
 4. 끌기·화살표 커밋은 `Step` 맞춤 → 끌기 범위 → 강제 범위 순이다. 강제 범위가 마지막이라 `Min = 0.3, Step = 1`이어도 결과가 강제 범위 안이다(UE는 자른 뒤 맞춰 범위를 벗어날 수 있다 — Spin:998-1009 뒤 1033-1041). 직접 입력은 강제 범위만 자른다(끌기 범위 밖이어도 받는다).
-5. 강제 범위는 정수·실수 모두 같은 함수 `ClampToEditRange(const FieldEditorMeta&, FieldValue&)`로 자른다(UE float 경로의 `%f` 문자열 왕복 정밀도 손실 — PHI:4231-4238 — 은 따라 하지 않는다). 붙여넣기·여러 대상 커밋·텍스트 가져오기도 같은 함수를 지난다(EM-D4).
+5. 편집 명령은 쓰는 값의 경로에 있는 모든 필드의 강제 범위로 바깥부터 차례로 자른다. 잎 필드만 보면 struct 필드에 붙은 범위(`boxExtent.x` 쓰기의 `boxExtent`)를 놓친다. 기본값 검사(`EditDefaults`)와 같은 규칙이다. 강제 범위는 정수·실수 모두 같은 함수 `ClampToEditRange(const FieldEditorMeta&, FieldValue&)`로 자른다(UE float 경로의 `%f` 문자열 왕복 정밀도 손실 — PHI:4231-4238 — 은 따라 하지 않는다). 붙여넣기·여러 대상 커밋·텍스트 가져오기도 같은 함수를 지난다(EM-D4).
 6. 실행 중 쓰기·저장 로드·스크립트 쓰기는 자르지 않는다(UE도 직렬화 경로에 소비처가 없다).
 
 ### 2.4 단위
@@ -63,7 +63,7 @@ UiToolkit 7.3 (a) 표 그대로다: `Edit`(UE `EditAnywhere`, 11554회), `Displa
 
 - 이름은 `DisplayUnit` 열거자 이름이고 대소문자를 구분한다(정규형). UE 엔진 소스는 주로 약어를 대소문자 무시로 쓴다(`Units=cm`·`s`·`deg`·`Hz` — `Runtime/Core/Private/Math/UnitConversion.cpp:690-706`). Rocks는 약어를 받지 않고, 이관 기록(4.5절 `05-Migration/README.ko.md`)에 약어 → `DisplayUnit` 대응을 둔다. 목록은 UE `EUnit`(`UnitConversion.h:19-97`)과 같되 철자 `Farenheit` → `Fahrenheit`로 바로잡고 `Unspecified`는 두지 않는다(값 없음 = 단위 없음). 대응표는 `DisplayUnit` 선언 주석에 둔다.
 - 저장 값은 늘 `Units` 기준이고, 입력 `"0.5km"`은 저장 단위로 바꿔 쓴다(UE `NumericUnitTypeInterface.inl:58-97`). 강제·끌기 범위 값도 저장 단위다.
-- 붙일 수 있는 필드: 숫자 스칼라와 그 컨테이너, 숫자 struct(모든 리플렉션 멤버가 재귀로 정수·실수인 struct — `Vec3d`·`Rotator` 등). UE UHT도 숫자·struct 필드만 받는다(`Specifiers/UhtDefaultSpecifiers.cs:229-245`). UE는 `ForceUnits`를 검사하지 않는다 — Rocks는 같은 규칙으로 본다.
+- 붙일 수 있는 필드: 숫자 스칼라와 그 컨테이너, 숫자 struct(모든 리플렉션 멤버가 재귀로 정수·실수인 struct — `Vec3d`·`Rotator` 등). 컨테이너 멤버는 원소로 판정하고, Map 멤버는 값으로 판정한다(키는 보지 않는다). 그래서 `PerPlatformFloat`·`PerPlatformInt32`도 숫자 struct이고 `PerPlatformBool`은 아니다. UE UHT도 숫자·struct 필드만 받는다(`Specifiers/UhtDefaultSpecifiers.cs:229-245`). UE는 `ForceUnits`를 검사하지 않는다 — Rocks는 같은 규칙으로 본다.
 - 공간 단위는 UE와 같은 cm·kg·초다(`Core/Math/UnitConversion.h` 머리 주석). 위치·거리 필드는 `Units = "Centimeters"`가 기본 표기다.
 - 단위 환산표·표시 단위 선택·입력 파싱은 Core `Math/DisplayUnitConversion.h`(`DisplayUnit.h`는 리플렉션 스키마가 include하므로 enum만)에 두고 숫자 입력 부품(UiToolkit 24장)이 쓴다(4.3절 CU1e2). 길이 차원 계수는 기존 `Core/Math/UnitConversion.h` 상수를 쓴다(공용 유틸을 둘로 두지 않는다).
 

@@ -1,6 +1,6 @@
 # 편집 메타데이터(CU1)
 
-기준일: 2026-12-19 · 개정 24 · 상태: **설계 확정**(교차 검증 반영)
+기준일: 2026-12-22 · 개정 25 · 상태: **설계 확정**(교차 검증 반영)
 
 리플렉션 필드·타입이 Inspector(디테일 패널)·프로젝트 설정·선택 목록에 어떻게 보이고 편집되는지를 정하는 데이터다. UiToolkit [7장](../UiToolkit/07-CorePrerequisites.ko.md) CU1과 7.3절(편집 위치·도움말·타입 표시·분류 계층·타입 단위 지정자)의 세부 설계이고, Strata [SP-RF3](../RocksStrata/08-Prerequisites.ko.md)의 내용이다. 소비처는 Strata Inspector(ST6 — UiToolkit 35장 PropertyGrid에 원본 서술을 넘긴다), UiDemo 프로젝트 설정 창, 클래스·자산 선택 목록, Sparks 언어 서버다.
 
@@ -69,3 +69,4 @@ UE 기준은 5.8.4(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f09
 | 24 | 2026-12-19 | 5.19절: 머티리얼 UE `Nanite` 범주를 "Virtualized Geometry"에서 사용자 결정 Rocks 이름 "Polyte"로(5.31절 메시 Polyte Settings와 맞춤), `MaterialAggregateAttributeType::SubstrateData` 표시 이름 "Surface", `virtualizedGeometryOverride` 표시 이름 "Polyte Override Material"(머티리얼·인스턴스, MaterialSystem 개정 145) |
 | 23 | 2026-12-16 | 기본 표시 이름은 원천 끝 밑줄을 뗀다(1.4절 — Rocks private 멤버 `id_`가 "Id "로 끝나던 것, Localization LZ5a2d3 리뷰에서 발견) |
 | 1 | 2026-12-04 | 초안: UE 5.8 Details 메타 조사(키 목록·소비처·UHT 검증·빈도)와 Rocks 현재 상태(`FieldSchema`의 `category`·`displayName`만, `Specifiers.cs:364-368`) 대조 |
+| 25 | 2026-12-22 | 2.3·2.4절(Strata 29장 ST6d8b): 숫자 struct 판정이 컨테이너 멤버의 원소·Map 값을 본다(`PerPlatformFloat`·`PerPlatformInt32`에 범위·단위), 편집 명령은 경로의 모든 필드 범위로 자른다(벡터 성분 쓰기가 바깥 필드 범위를 놓치던 것). 텍스처 `downscale` 0–8(5.30절), `SkinWeightProfileInfo::defaultProfileFromLod` 0 이상 |
