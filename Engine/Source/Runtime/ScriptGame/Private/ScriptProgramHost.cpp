@@ -48,14 +48,11 @@ Result<const ScriptProgram*> ScriptProgramHost::Keep(UniquePtr<ScriptProgram> pr
     return Result<const ScriptProgram*>::Success(pointer);
 }
 
-bool ScriptProgramHost::RefusedAssetsWithoutManager() const noexcept {
-    return assets_ && assets_->MissingManagerRefusals() != 0;
-}
-
 Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridges) noexcept {
-    // 에셋 bridge가 먼저다(각 bridge 계약). manager가 없으면 에셋 bridge가 그 사유로 에셋
-    // 리터럴을 거부한다.
-    auto assets = UniquePtr<ScriptAssetBridge>::TryMake(allocator_, bridges.assets);
+    // 에셋 bridge가 먼저다(각 bridge 계약). manager도 편집 조회도 없으면 에셋 bridge가
+    // 그 사유로 에셋 리터럴을 거부한다.
+    auto assets =
+        UniquePtr<ScriptAssetBridge>::TryMake(allocator_, bridges.assets, bridges.editAssets);
     if (!assets) {
         return Result<void>::Failure(assets.Error());
     }
@@ -217,6 +214,19 @@ Result<void> ScriptProgramHost::ReloadProgram() noexcept {
                      "Sparks program reload was not requested: {Path} has no modules; start the "
                      "script session again to unload every Sparks module",
                      programFile_.View());
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 뺀 코드가 다른 목록은 다른 타깃의 출력이다(SparksLanguage 14.7절).
+    if (loaded.Value()->Strip() != current_->Strip()) {
+        auto text = [](sparks::CodeStrip strip) noexcept {
+            return strip == sparks::CodeStrip::None ? StringView("no")
+                                                    : sparks::CodeStripName(strip);
+        };
+        Log::Warning(LogScriptGame,
+                     "Sparks program reload was not requested: {Path} was built with {Next} code "
+                     "left out, but the current program has {Current} code left out",
+                     programFile_.View(), text(loaded.Value()->Strip()), text(current_->Strip()));
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 

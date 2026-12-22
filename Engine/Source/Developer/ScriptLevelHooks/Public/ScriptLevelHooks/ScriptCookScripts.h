@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
 #include <ScriptLevelHooks/ScriptClassKeys.h>
 #include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
 
@@ -12,6 +13,7 @@
 // lp8-D2).
 namespace rocks {
 
+class AssetIndex;
 class ObjectRegistry;
 class TypeRegistry;
 
@@ -28,14 +30,14 @@ class TagDictionary;
 } // namespace tags
 
 // 쿠킹 동안 Sparks 프로그램을 "등록만, 실행 없음"으로 세운다: 셸과 같은 원천의 태그·액션 사전,
-// 프로그램 host(에셋 manager 없음), 그 session을 한 번 묶는 anchor Registry(클래스 등록은 여기서
-// 한 번 — 레벨마다의 합류는 등록하지 않는다), LevelAsset hook 표 확장으로 건 binder, 클래스 키
-// 공급.
+// 프로그램 host(에셋 manager 없이 저작 색인으로 답하는 편집 모드 — 51장 ea-D6), 그 session을 한 번
+// 묶는 anchor Registry(클래스 등록은 여기서 한 번 — 레벨마다의 합류는 등록하지 않는다), LevelAsset
+// hook 표 확장으로 건 binder, 클래스 키 공급.
 //
 // 사용 예(asset-cook 명령 호스트):
 //   ScriptCookScripts scripts(allocator);
 //   if (auto started = scripts.Start(programFile, layout.EngineDirectory(),
-//                                    layout.ConfigDirectory(), types, settings, hooks);
+//                                    layout.ConfigDirectory(), index, types, settings, hooks);
 //       !started) {
 //       return started;                 // 할당·hook 등록 실패
 //   }
@@ -44,7 +46,7 @@ class TagDictionary;
 //   levelProcessor.SetScriptClassKeySource(nullptr);
 //   // scripts 소멸: hook 토큰 → binder → 키 → anchor Shutdown → 묶음 해제 → host Close
 //
-// 수명: types·settings·hooks는 이 객체보다 오래 산다. 만든 스레드(쿠킹 주 스레드) 전용이다.
+// 수명: index·types·settings·hooks는 이 객체보다 오래 산다. 만든 스레드(쿠킹 주 스레드) 전용이다.
 class ROCKS_SCRIPTLEVELHOOKS_API ScriptCookScripts final {
 public:
     explicit ScriptCookScripts(Allocator& allocator) noexcept;
@@ -55,12 +57,14 @@ public:
 
     // 사전 → host Open(programFile, 목록 없음은 실패) → anchor 묶기 → binder hook 등록 → 키 공급
     // 순이다. 사전 실패는 Error이고 그 사전 없이 잇는다(그 리터럴을 쓰는 모듈은 링크가 거부된다).
-    // host 열기·anchor 묶기 실패는 원인 Error(에셋 리터럴이면 그 사실을 붙인다)이고 binder는 host
-    // 없이 건다 — 그 프로그램의 Sparks 클래스가 든 레벨만 모르는 형으로 쿠킹에 실패한다. 오류(명령
-    // 실패): 두 번째 Start WrongContext, 할당 실패, hook 등록 실패 — 그때는 만든 것을 되돌린다.
+    // 에셋 리터럴의 경로와 타입은 index가 답한다. host 열기·anchor 묶기 실패는 원인 Error이고
+    // binder는 host 없이 건다 — 그 프로그램의 Sparks 클래스가 든 레벨만 모르는 형으로 쿠킹에
+    // 실패한다. 오류(명령 실패): 두 번째 Start WrongContext, 할당 실패, hook 등록 실패 — 그때는
+    // 만든 것을 되돌린다.
     Result<void> Start(StringView programFile, StringView engineDirectory,
-                       StringView projectConfigDirectory, TypeRegistry& types,
-                       config::ConfigContext* settings, AssetTypeHookTable& hooks) noexcept;
+                       StringView projectConfigDirectory, const AssetIndex& index,
+                       TypeRegistry& types, config::ConfigContext* settings,
+                       AssetTypeHookTable& hooks) noexcept;
 
     // 클래스 키 공급이다(프로그램이 열리지 않았으면 null).
     const LevelScriptClassKeySource* KeySource() const noexcept;
@@ -87,6 +91,8 @@ private:
 
     Allocator& allocator_;
     bool started_ = false;
+    // host의 bridge가 빌리므로 host_보다 먼저 만들어 나중에 놓는다.
+    UniquePtr<ScriptAssetIndexLookup> assets_;
     UniquePtr<tags::TagDictionary> tags_;
     UniquePtr<input::ActionNameDictionary> actions_;
     UniquePtr<ObjectRegistry> anchor_;

@@ -9,6 +9,7 @@
 #include <Material/MaterialLightBakeOverrides.h>
 #include <Material/MaterialStaticPermutation.h>
 #include <Material/ParameterCollection.h>
+#include <Material/SparseVolumeTextureParameterOverride.h>
 #include <Material/TextureParameterOverride.h>
 #include <Material/UserSceneTextureOverride.h>
 #include <MaterialSchema/AssetParameterOverride.h>
@@ -55,7 +56,8 @@ public:
           userSceneTextureOverrides(allocator), staticSwitchOverrides(allocator),
           staticComponentMaskOverrides(allocator), staticEnumOverrides(allocator),
           traitOverrides(allocator), layerTextures(allocator), layerCollections(allocator),
-          layerSubsurfaceProfiles(allocator), staticPermutation(allocator)
+          layerSubsurfaceProfiles(allocator), layerSparseVolumeTextures(allocator),
+          staticPermutation(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           layerStack(allocator)
@@ -77,8 +79,9 @@ public:
     ROCKS_PROPERTY() Array<material::AssetParameterOverride> textureCollectionOverrides;
     // TODO(MPQ-VirtualTexture): RVT 에셋이 생기면 대상 클래스를 검사한다.
     ROCKS_PROPERTY() Array<material::AssetParameterOverride> virtualTextureOverrides;
-    // TODO(MPQ-SparseVolumeTexture): sparse volume texture 에셋이 생기면 대상 클래스를 검사한다.
-    ROCKS_PROPERTY() Array<material::AssetParameterOverride> sparseVolumeTextureOverrides;
+    // sparse volume texture 교체다(UE SparseVolumeTextureParameterValues — 6.14절 3항).
+    ROCKS_PROPERTY()
+    StructRefArray<SparseVolumeTextureParameterOverride> sparseVolumeTextureOverrides;
     ROCKS_PROPERTY() Array<material::FontParameterOverride> fontOverrides;
     ROCKS_PROPERTY() Array<UserSceneTextureOverride> userSceneTextureOverrides;
 
@@ -101,6 +104,9 @@ public:
     // 레이어 표에 없는 것). UE는 이 경우 profile 이름이 맞지 않아 기본값이 되는데 Rocks는 번호를
     // 준다.
     ROCKS_PROPERTY() ObjectRefArray<SubsurfaceProfile> layerSubsurfaceProfiles;
+    // 같은 규칙의 sparse volume texture 표다(6.14절 1항 — 루트 referencedSparseVolumeTextures와
+    // 조상의 레이어 표에 없는 것).
+    ROCKS_PROPERTY() ObjectRefArray<SparseVolumeTexture> layerSparseVolumeTextures;
 
     // static 변형의 쿠킹 데이터다(12.9절 MS6b2 — 에디터 패키지에서는 빈다, 변형이 아니면 쿠킹
     // 패키지에서도 빈다).

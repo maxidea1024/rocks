@@ -250,7 +250,7 @@ RS13d2는 둘이다: **RS13d2a** 틀(렌더 장면의 시각화 컴포넌트 목
     - Box: `DrawOrientedWireBox(원점, 크기 포함 축 X·Y·Z, BoxExtent)` — 모서리 12(UE/Private/Components/BoxComponent.cpp:200–207, PrimitiveDrawingUtils.cpp:1376–1410).
     - Sphere: 변 수 clamp(반경/4, 16, 64), 축은 단위 축 × 가장 작은 축 scale, 원 셋(XY·XZ·YZ, 반경 = 크기 없는 SphereRadius)(SphereComponent.cpp:154–166).
     - Capsule: `DrawWireCapsule(원점, 단위 축, 크기 반영 반경·반 높이, 변 clamp(반경/4, 16, 64))` — 반경은 반 높이로 자르고 원기둥 반 높이 = 반 높이 − 반경, 원 둘·반원 넷(변 수/2)·세로 선 넷(PrimitiveDrawingUtils.cpp:1223–1284, CapsuleComponent.cpp:59–71).
-    - `bDrawOnlyIfSelected`·선택·hover 색·show flag(Collision)는 에디터 몫이다(주의 — Strata).
+    - `bDrawOnlyIfSelected`·선택·hover 색·show flag(Collision)는 에디터 몫이다(주의 — Strata). 선택색은 들어갔다: 모양 선은 `SetEditorSelection` 표시를 따르고, 고르지 않은 선은 UE처럼 선형 0.5^2.2 배다(RocksStrata 42.9절 5 — 2026-12-22).
   - 결정:
     - **접점.** World 모듈이 렌더 장면을 모르므로 광원과 같이 접점 `RenderVisualizerScene`(World/Primitives — `AddVisualizer(component, kind)`·`RemoveVisualizer(slot)`)을 두고 `World::SetRenderVisualizerScene`으로 꽂는다(RenderSceneSubsystem이 구현 — Initialize에서 꽂고 Deinitialize에서 뗀다).
     - `RenderVisualizerKind`·`RenderVisualizerSlot`을 World/Primitives로 옮긴다(슬롯은 접점을 쓴다 — WorldIntegration 컴포넌트도 같은 슬롯). 종류에 Box·Sphere·Capsule을 더한다.

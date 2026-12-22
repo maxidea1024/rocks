@@ -62,7 +62,7 @@
 ### 31.5 찾기
 
 - `World::FindActorsWithTag(Name tag, Array<ObjectHandle>& out)`(UE `UGameplayStatics::GetAllActorsWithTag` — `E/Private/GameplayStatics.cpp:1140-1160`):
-  - out을 비우고 태그를 가진 Actor handle을 담는다. 순서는 정하지 않는다(World 레코드 순 — UE `FActorIterator`도 순서를 약속하지 않는다). 모든 Level의 Actor를 본다. UE `FActorIterator` 기본 flag는 `OnlyActiveLevels | SkipPendingKill`(`Engine/Source/Runtime/Engine/Public/EngineUtils.h:510`)이라 보이지 않는 Level도 뺀다 — Rocks는 Level 스트리밍 가시성(CR22)이 없어 그때 같은 거르기를 더한다. 파괴 대기 Actor는 뺀다. Constructed(지연 Spawn 중) Actor는 넣는다.
+  - out을 비우고 태그를 가진 Actor handle을 담는다. 순서는 정하지 않는다(World 레코드 순 — UE `FActorIterator`도 순서를 약속하지 않는다). 모든 Level의 Actor를 본다. UE `FActorIterator` 기본 flag는 `OnlyActiveLevels | SkipPendingKill`(`Engine/Source/Runtime/Engine/Public/EngineUtils.h:510`)이라 보이지 않는 Level도 뺀다 — Rocks는 읽기만 한 스트리밍 셀을 World에 편입하지 않으므로([WorldStreaming](../WorldStreaming/04-Runtime.ko.md) 4.10절) 따로 거르지 않는다. 파괴 대기 Actor는 뺀다. Constructed(지연 Spawn 중) Actor는 넣는다.
   - None이면 비운 채 성공한다(UE "태그가 없으면 모든 Actor가 아니라 아무것도").
   - 할당 실패는 `OutOfMemory`이고 out은 빈다.
 - `World::FindComponentsByTag(ObjectHandle actor, TypeId type, Name tag, Array<ObjectHandle>& out)`(UE `AActor::GetComponentsByTag(TSubclassOf<UActorComponent>, FName)` — `E/Classes/GameFramework/Actor.h:3815`): type이 null이면 모든 Component, 아니면 그 타입(파생 포함)만이다(UE는 null 클래스를 받지 않는다 — `IsA(nullptr)`가 `checkfSlow`, `UObjectBaseUtility.h:641`. Rocks는 null을 "모두"로 받는다). 순서는 Actor `components` 순서다(UE `GetComponents`는 순서를 약속하지 않는다). 파괴 대기 Component는 뺀다. None이면 비운 채 성공이다. 이 World의 Actor가 아니면 `StaleHandle`이다. World에 두는 까닭: 기존 `World::FindComponent<T>(actor)`와 같은 자리이고, Actor를 빌린 채 다른 객체를 빌리지 않는다.

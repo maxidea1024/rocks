@@ -41,7 +41,8 @@ constexpr StringView PackageSchemaText =
 { "name": "LevelScript", "id": @{LevelScript}, "kind": "object", "base": "Actor", "scriptExtensible": true },
 { "name": "WorldService", "id": @{WorldService}, "kind": "object", "scriptExtensible": true },
 { "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
-  { "name": "Service", "id": @{ScriptWorldContext:Service}, "typeParameters": [ { "name": "T", "constraint": "WorldService" } ], "returns": "T", "pure": true } ] }
+  { "name": "Service", "id": @{ScriptWorldContext:Service}, "typeParameters": [ { "name": "T", "constraint": "WorldService" } ], "returns": "T", "pure": true } ] },
+{ "name": "ScriptPack", "id": @{ScriptPack}, "kind": "asset" }
 ] })";
 
 // Seeded는 attribute가 없어 Transient다(저장·복사되지 않고 초기값으로 돌아온다).
@@ -407,8 +408,9 @@ struct PackageScene {
 // 저작 host에 묶인 편집 World다(셸 편집 World와 같은 편집 모드 — 생성자 밖 코드는 돌지 않는다).
 // 소멸: World Shutdown → EndWorld → World → host Close.
 struct SparksAuthor {
-    SparksAuthor(PackageScene& authorScene, StringView listPath) noexcept
-        : scene(authorScene), opened(authorScene.types.env.allocator, listPath) {
+    SparksAuthor(PackageScene& authorScene, StringView listPath,
+                 const ScriptProgramBridges& bridges = {}) noexcept
+        : scene(authorScene), opened(authorScene.types.env.allocator, listPath, bridges) {
     }
 
     ~SparksAuthor() {
@@ -508,6 +510,12 @@ struct GameLoad {
     }
 
     ~GameLoad() {
+        EndWorld();
+    }
+
+    // World를 끝낸다(소멸이 부른다 — 이 장면의 AssetManager를 쓰는 host는 먼저 불러 World를 끝내고
+    // host를 닫는다).
+    void EndWorld() noexcept {
         if (!world) {
             return;
         }
@@ -524,7 +532,11 @@ struct GameLoad {
     GameLoad& operator=(const GameLoad&) = delete;
 
     bool Start(const CookedLevel& cooked, ScriptProgramHost* scripts) noexcept {
-        host = scripts;
+        return StartManager(cooked) && StartWorld(scripts);
+    }
+
+    // 쿠킹 레벨을 AssetManager에 올린다. 다른 쿠킹 패키지는 앞서 rig.scene에 더한다.
+    bool StartManager(const CookedLevel& cooked) noexcept {
         asset_test::LoaderNode& node = rig.scene.Add(SparksLevelId);
         node.cookedPackage = cooked.sink.Bytes();
         node.cookedSidecar = cooked.sidecar.Bytes();
@@ -540,10 +552,12 @@ struct GameLoad {
         }
 
         rig.config.streamedIo = &io;
-        if (!rig.Start()) {
-            return FailWith("game", "manager");
-        }
+        return rig.Start() || FailWith("game", "manager");
+    }
 
+    // 게임 World를 만들고 scripts의 session에 묶는다(null이면 스크립트 없음).
+    bool StartWorld(ScriptProgramHost* scripts) noexcept {
+        host = scripts;
         subsystems[0] = LevelLoader::Type();
         subsystems[1] = ScriptWorldSubsystem::Type();
         WorldDesc desc;

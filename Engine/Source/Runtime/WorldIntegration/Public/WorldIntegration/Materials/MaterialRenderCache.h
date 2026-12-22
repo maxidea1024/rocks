@@ -37,6 +37,9 @@ class ObjectRegistry;
 //   null이거나 풀리지 않으면 Failed다(렌더러는 살아 있는 profile만 받는다).
 // - PostProcess 영역이면 후처리 속성과 사용자 장면 텍스처 이름 바꾸기를 사슬로 풀어 desc에 싣고
 //   (ResolveMaterialPostProcess), 섞기에 쓸 기반 값을 정보에 둔다(Renderer 51.9.7절).
+// - sparse volume texture 표(BuildMaterialSparseVolumeTextureTable — 번호 공간이 따로다)를 풀어
+//   칸마다 에셋 id를 준다. SVT 사용자와 렌더러 id는 장면 연결이 잡는다(MaterialSystem 6.14절 8항).
+//   그래서 Ready는 SVT를 기다리지 않는다.
 // - 참조 텍스처마다 TextureRenderCache 사용자를 잡고, 모든 텍스처가 handle을 갖거나 끝난
 //   상태(Failed·CpuPlaceholder — handle 없으면 null 참조)가 되면 Ready다.
 //
@@ -99,7 +102,7 @@ private:
         explicit Storage(Allocator& allocator) noexcept
             : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
               textures(allocator), profiles(allocator), userSceneTextures(allocator),
-              baseValues(allocator) {
+              baseValues(allocator), sparseVolumeTextureAssets(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
@@ -118,6 +121,8 @@ private:
         AssetId rootMaterial;
         bool hasPostProcess = false;
         bool isInstance = false;
+        // SVT 표 칸마다 에셋이다(MaterialRenderInfo::sparseVolumeTextureAssets).
+        Array<AssetId> sparseVolumeTextureAssets;
         render::RenderMaterialDesc desc;
     };
 

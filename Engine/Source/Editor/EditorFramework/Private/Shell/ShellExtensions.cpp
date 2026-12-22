@@ -429,6 +429,11 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
             });
     }
 
+    if (context.drawFrames.IsBound()) {
+        checkContext.drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
+            [source]() noexcept { return source->drawFrames.Execute(); });
+    }
+
     if (context.assetEditorOpen.IsBound() && context.closeAssetEditor.IsBound()) {
         checkContext.assetEditorOpen = PanelSelfCheckAssetEditor::CreateLambda(
             [source](AssetId asset) noexcept { return source->assetEditorOpen.Execute(asset); });
@@ -506,6 +511,31 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
         }
     }
 
+    return passed;
+}
+
+bool ShellExtensions::RunSelfCheck(StringView id, const PanelSelfCheckContext& context) noexcept {
+    const Entry* found = nullptr;
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->published && entry->extension.panel.id == id) {
+            found = entry.Get();
+            break;
+        }
+    }
+
+    const SharedPtr<ui::Element> content =
+        panels_ != nullptr && panels_->IsOpen(id) ? panels_->Content(id) : SharedPtr<ui::Element>();
+    if (found == nullptr || !found->extension.selfCheck.IsBound() || !content) {
+        Log::Error(LogEditorFramework,
+                   "Shell self-test check failed: panel extension '{Panel}' is open with a "
+                   "self-check",
+                   id);
+        return false;
+    }
+
+    checkSubject_ = content.Get();
+    const bool passed = found->extension.selfCheck.Execute(*content, context);
+    checkSubject_ = nullptr;
     return passed;
 }
 

@@ -96,12 +96,25 @@ inline HalfColumn MakeHalfColumn(usize rows) noexcept {
     return column;
 }
 
-// 데이터셋 하나(float·int32·half 열)로 program을 rows행 실행한다. ids가 있으면 바인딩에 건다.
+// 데이터셋 0(float·int32·half 열)으로 program을 rows행 실행한다. ids가 있으면 바인딩에 건다.
+// program 데이터셋이 둘이면 데이터셋 1은 parameterFloatIn·parameterIntIn 입력 열만 묶는다(시스템
+// 단계 인스턴스 매개변수 — 08.15.5절).
 struct RunData {
     explicit RunData(usize rows) noexcept
         : floatIn(TestAllocator()), intIn(TestAllocator()), halfIn(TestAllocator()),
           floatOut(TestAllocator()), intOut(TestAllocator()), halfOut(TestAllocator()),
-          rowCount(rows) {
+          parameterFloatIn(TestAllocator()), parameterIntIn(TestAllocator()), rowCount(rows) {
+    }
+
+    Column& AddParameterFloatIn() noexcept {
+        Need(static_cast<bool>(parameterFloatIn.TryPushBack(MakeColumn(rowCount))),
+             "column failed");
+        return parameterFloatIn.Last();
+    }
+
+    Column& AddParameterIntIn() noexcept {
+        Need(static_cast<bool>(parameterIntIn.TryPushBack(MakeColumn(rowCount))), "column failed");
+        return parameterIntIn.Last();
     }
 
     HalfColumn& AddHalfIn() noexcept {
@@ -140,6 +153,8 @@ struct RunData {
     Array<Column> floatOut;
     Array<Column> intOut;
     Array<HalfColumn> halfOut;
+    Array<Column> parameterFloatIn;
+    Array<Column> parameterIntIn;
     usize rowCount;
     Span<const uint32> uniforms;
     Span<const PlumeVmBoundExternal> externals;
@@ -195,10 +210,30 @@ inline Result<PlumeVmExecutionReport> Run(const PlumeVmProgram& program, RunData
     binding.outputHalf = Span<uint16* const>(halfOut.Data(), halfOut.Size());
     binding.outputCapacity = static_cast<int32>(data.rowCount);
     binding.ids = data.ids;
+    Array<const float*> parameterFloatIn(TestAllocator());
+    Array<const int32*> parameterIntIn(TestAllocator());
+    for (Column& column : data.parameterFloatIn) {
+        Need(static_cast<bool>(
+                 parameterFloatIn.TryPushBack(reinterpret_cast<const float*>(column.Data()))),
+             "column list failed");
+    }
+
+    for (Column& column : data.parameterIntIn) {
+        Need(static_cast<bool>(
+                 parameterIntIn.TryPushBack(reinterpret_cast<const int32*>(column.Data()))),
+             "column list failed");
+    }
+
+    PlumeVmDataSetBinding bindings[2];
+    bindings[0] = binding;
+    bindings[1].inputFloat =
+        Span<const float* const>(parameterFloatIn.Data(), parameterFloatIn.Size());
+    bindings[1].inputInt32 = Span<const int32* const>(parameterIntIn.Data(), parameterIntIn.Size());
+    bindings[1].inputRowCount = static_cast<int32>(data.rowCount);
     PlumeVmExecuteArgs args;
     args.rowCount = static_cast<int32>(data.rowCount);
     args.uniforms = data.uniforms;
-    args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
+    args.dataSets = Span<const PlumeVmDataSetBinding>(bindings, program.DataSetCount() > 1 ? 2 : 1);
     args.externals = data.externals;
     args.options.width = data.width;
     args.randomSeed = data.randomSeed;

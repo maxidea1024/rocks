@@ -6,6 +6,10 @@
 // 엔진 상수 표가 쓰는 비내장 타입이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절
 // 읽기 규칙 4).
 // - enum PlumeExecutionState: UE ENiagaraExecutionState 값(PlumeExecutionState.h).
+// - enum PlumeExecutionStateSource: UE ENiagaraExecutionStateSource 값
+//   (PlumeExecutionStateSource.h — System.·Emitter.ExecutionStateSource, 06.12.24절).
+// - enum PlumeExecutionStateManagement: UE ENiagaraExecutionStateManagement 값
+//   (PlumeExecutionStateManagement.h — Emitter State 규모 판정 반응, 06.12.24절).
 // - struct PlumeEmitterId{ID: int}: UE FNiagaraEmitterID.
 // - struct PlumeSpawnInfo{Count: int, InterpStartDt: float, IntervalDt: float, SpawnGroup: int}:
 //   UE FNiagaraSpawnInfo — clearEachFrame(06.12.23절 PUD124). 이미터 생성 모듈이 쓰고 런타임이
@@ -29,6 +33,8 @@
 namespace rocks {
 
 inline constexpr StringView PlumeExecutionStateTypeName = "PlumeExecutionState";
+inline constexpr StringView PlumeExecutionStateSourceTypeName = "PlumeExecutionStateSource";
+inline constexpr StringView PlumeExecutionStateManagementTypeName = "PlumeExecutionStateManagement";
 inline constexpr StringView PlumeEmitterIdTypeName = "PlumeEmitterId";
 inline constexpr StringView PlumeSpawnInfoTypeName = "PlumeSpawnInfo";
 inline constexpr StringView PlumeRandInfoTypeName = "PlumeRandInfo";

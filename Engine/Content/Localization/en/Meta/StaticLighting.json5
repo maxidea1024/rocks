@@ -40,6 +40,10 @@
       "source": "Input Fingerprint",
       "context": "rocks::LightBakeLightEntry::inputFingerprint DisplayName"
     },
+    "2eaedb93-f107-630b-603f-bfd712f8522f": {
+      "source": "Baked Settings",
+      "context": "rocks::LevelLightingData::bakedSettings DisplayName"
+    },
     "2f49de09-23b4-1ac8-5204-b093709ce83a": {
       "source": "Input Fingerprint",
       "context": "rocks::LightmapInstanceEntry::inputFingerprint DisplayName"
@@ -60,6 +64,10 @@
       "source": "Light Bake Light Entry",
       "context": "rocks::LightBakeLightEntry DisplayName"
     },
+    "42876d05-420b-c3b3-a24a-c7f2fa64576e": {
+      "source": "Baked Level Instances",
+      "context": "rocks::LevelLightingData::bakedLevelInstances DisplayName"
+    },
     "46d6ecc6-39f4-6bab-d445-333d5e357274": {
       "source": "High",
       "context": "rocks::LightBakeKey::high DisplayName"
@@ -75,6 +83,10 @@
     "583d1a54-6bb0-6ef5-ce80-21a0ae4fb795": {
       "source": "Relevant Static Lights",
       "context": "rocks::LightmapInstanceEntry::relevantStaticLights DisplayName"
+    },
+    "585586d3-a1ce-ac68-3055-535ec9f791f3": {
+      "source": "Baked Levels",
+      "context": "rocks::LevelLightingData::bakedLevels DisplayName"
     },
     "5af3b7b4-ebce-a0d1-c00c-733fa10f95c3": {
       "source": "Low",
@@ -156,6 +168,10 @@
       "source": "Atlas",
       "context": "rocks::LightmapInstanceEntry::atlas DisplayName"
     },
+    "8e6262a3-e526-0295-f494-bfdfd2b54be3": {
+      "source": "Baked Backend",
+      "context": "rocks::LevelLightingData::bakedBackend DisplayName"
+    },
     "8e749647-fbd8-70a4-2cd0-890a3d2750b7": {
       "source": "Volume Lightmap Entry",
       "context": "rocks::VolumeLightmapEntry DisplayName"
@@ -195,6 +211,10 @@
     "9c94006c-937c-0e10-d016-232a0469718e": {
       "source": "Lightmap",
       "context": "Category Lightmap"
+    },
+    "a20348a2-51f9-d9fd-cab9-e5b53a9ea6fc": {
+      "source": "Baked Quality",
+      "context": "rocks::LevelLightingData::bakedQuality DisplayName"
     },
     "a6b01bee-43b0-ad7a-09e8-d3168af4bd93": {
       "source": "Bounds",
@@ -263,6 +283,10 @@
     "e0a5e6bc-4eb2-fd76-4084-d87616ac6d62": {
       "source": "Has Static Lighting",
       "context": "rocks::LightBakeLightEntry::hasStaticLighting DisplayName"
+    },
+    "e1e06724-c4ab-8b11-7bb6-6ddcb4a19321": {
+      "source": "Fingerprint Version",
+      "context": "rocks::LevelLightingData::fingerprintVersion DisplayName"
     },
     "e74282e7-af88-81d4-9f80-47957fac1e5b": {
       "source": "Low quality directional lightmap coefficients (BGRA8, color on top, direction below).",

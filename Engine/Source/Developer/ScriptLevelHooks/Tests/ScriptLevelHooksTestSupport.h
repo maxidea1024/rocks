@@ -58,7 +58,7 @@ constexpr StringView ActionManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Pressed.Jump", "id": "00000000000000000000000000001b12", "aliases": [], "retired": false }
 ] })json";
 
-// 에셋 리터럴은 링크 때 AssetManager를 본다(쿠킹에는 없다 — EI6f3b4).
+// 에셋 리터럴은 링크 때 저작 색인을 본다(쿠킹 — 51장 ea-D6).
 constexpr StringView AssetProgram = R"(class Packed : CallTarget {
     var Pack: Soft<ScriptPack>? = Asset("/Game/P1");
 }
@@ -72,6 +72,8 @@ constexpr StringView AssetManifest = R"json({ "schema": 1, "entries": [
 constexpr TypeId ProbeType{0, 0x1b01};
 constexpr Guid ScoreId{0, 0x1b11};
 constexpr TypeId PressedType{0, 0x1b02};
+constexpr TypeId PackedType{0, 0x1b03};
+constexpr Guid PackId{0, 0x1b13};
 
 // 시험 Registry 문맥의 상위 값이다.
 constexpr uint64 HookContextHigh = 0x534c484bull;
@@ -116,10 +118,12 @@ struct HookProgram {
     bool written = false;
 };
 
-// program을 bridge 없이 연 host다(쿠킹·셸 모양 — 액션 사전도 AssetManager도 없다). 소멸 때 닫는다.
+// program을 bridges(기본은 비움 — 액션 사전도 AssetManager도 없다)로 연 host다. 소멸 때 닫는다.
 struct OpenedHost {
-    OpenedHost(Allocator& allocator, StringView listPath) noexcept : host(allocator) {
-        auto opened = host.Open(listPath, ScriptProgramBridges{}, ScriptProgramMissing::Fail);
+    OpenedHost(Allocator& allocator, StringView listPath,
+               const ScriptProgramBridges& bridges = {}) noexcept
+        : host(allocator) {
+        auto opened = host.Open(listPath, bridges, ScriptProgramMissing::Fail);
         ready = opened.IsOk() || FailWith("open", ErrorCodeName(opened.Error()));
     }
 

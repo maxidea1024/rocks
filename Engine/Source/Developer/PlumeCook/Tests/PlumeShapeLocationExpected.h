@@ -100,11 +100,6 @@ inline float SlFmod(float a, float b) noexcept {
     return a - b * quotient;
 }
 
-// sqrt: a > ε이면 √a, 아니면 0(VM Sqrt).
-inline float SlSqrt(float value) noexcept {
-    return VmGuardEpsilon < value ? platform::PlatformMath::Sqrt(value) : 0.0f;
-}
-
 // Direct V Position 경계다(Sphere·Cylinder 같은 식): |V| ≥ 1이고 정수면 1, 아니면 fmod(|V|, 1).
 inline float SlDirectV(float v) noexcept {
     const float magnitude = ShapeAbs(v);
@@ -184,7 +179,7 @@ inline VmVec3 SlSphereVectorOf(const SlSphereCase& test, usize row, const SlSeed
     if (test.distribution == SlSphereDirect) {
         // cos θ = 2V′ − 1(V′는 SlDirectV).
         const float cosTheta = SlDirectV(test.vPosition) * SlTwo - 1.0f;
-        const float sinTheta = SlSqrt(1.0f - cosTheta * cosTheta);
+        const float sinTheta = VmSqrt(1.0f - cosTheta * cosTheta);
         const VmVec3 direction{{probes.CosinePeriodOne(test.uPosition) * sinTheta,
                                 probes.SinePeriodOne(test.uPosition) * sinTheta, cosTheta}};
         return SlScale(SlScale(direction, test.radiusPosition), radius);
@@ -496,7 +491,7 @@ inline void SlCylinderRandomOf(const SlCylinderCase& test, usize row, FunctionPr
     // MapSet_11(부피)·_23(겉면): 극좌표와 높이.
     VmVec3 n;
     if (test.surfaceOnly) {
-        const float polarRadius = test.useEndcaps && isEndcap ? SlSqrt(random01.v[0]) : 1.0f;
+        const float polarRadius = test.useEndcaps && isEndcap ? VmSqrt(random01.v[0]) : 1.0f;
         const ShapePolarExpected polar = ShapePolarOf(random01.v[1], polarRadius, 1.0f, probes);
         float z = random01.v[2];
         if (test.useEndcaps && isEndcap) {
@@ -506,7 +501,7 @@ inline void SlCylinderRandomOf(const SlCylinderCase& test, usize row, FunctionPr
         n = VmVec3{{polar.x, polar.y, z}};
     } else {
         const ShapePolarExpected polar =
-            ShapePolarOf(random01.v[1], SlSqrt(random01.v[0]), 1.0f, probes);
+            ShapePolarOf(random01.v[1], VmSqrt(random01.v[0]), 1.0f, probes);
         n = VmVec3{{polar.x, polar.y, random01.v[2]}};
     }
 
@@ -684,7 +679,7 @@ inline void SlSphericalWedgeOf(const SlConeCase& test, usize row, FunctionProbes
     const float random = RandomExpectedFloat(
         SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlWedgeDistributionCounter),
         distribution, 1.0f);
-    const float radius = distribution == 1.0f ? distribution : SlSqrt(random);
+    const float radius = distribution == 1.0f ? distribution : VmSqrt(random);
     for (usize axis = 0; axis < VmVector3; ++axis) {
         const float scaled = direction.v[axis] * test.coneLength;
         vector.v[axis] = scaled * radius;
@@ -794,7 +789,7 @@ inline void SlRingUniformOf(const SlRingCase& test, usize row, FunctionProbes& p
     const float theta = static_cast<float>(index) * SlRingGoldenRatio;
     const float normalized = VmDiv(static_cast<float>(row), static_cast<float>(count));
     const float floored = VmMax(normalized, SlUniformRadiusFloor);
-    const float radius = probes.Pow(SlSqrt(floored), test.spiralFalloff);
+    const float radius = probes.Pow(VmSqrt(floored), test.spiralFalloff);
     const ShapePolarExpected polar = ShapePolarOf(theta, radius, test.spiralAmount, probes);
     for (usize axis = 0; axis < VmVector3; ++axis) {
         const float unit = axis == 0 ? polar.x : (axis == 1 ? polar.y : 0.0f);
@@ -847,7 +842,7 @@ inline void SlRingVectorOf(const SlRingCase& test, usize row, FunctionProbes& pr
     float u = test.uPosition;
     if (test.distribution == SlRingRandom) {
         const float low = VmClamp(1.0f - test.discCoverage, 0.0f, SlClampMax);
-        radius = SlSqrt(RandomExpectedFloat(
+        radius = VmSqrt(RandomExpectedFloat(
             SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlRingRadiusCounter), low,
             1.0f));
         u = RandomExpectedFloat(
@@ -941,7 +936,7 @@ inline SlRaw SlTorusRawOf(const SlTorusCase& test, usize row, FunctionProbes& pr
 
     ShapeTorusExpected torus;
     if (test.mode == SlTorusPlain) {
-        torus = ShapeTorusOf(SlSqrt(radius) * test.handleRadius, test.largeRadius, u, v, probes);
+        torus = ShapeTorusOf(VmSqrt(radius) * test.handleRadius, test.largeRadius, u, v, probes);
     } else {
         torus = ShapeTorusKnotOf(radius * test.handleRadius, test.largeRadius, test.helixLoops,
                                  test.ringLoops, u, probes);

@@ -40,6 +40,10 @@
       "source": "Sin Out",
       "context": "rocks::input::SmoothDeltaMethod::SinOut DisplayName"
     },
+    "0d2b84fa-c6a5-a074-6004-8b3dbce26331": {
+      "source": "Extra data for this mapping, such as action bar settings for the UI.",
+      "context": "rocks::input::PlayerMappingSettings::metadata Help"
+    },
     "0f143ac5-7c2c-f217-8401-90db1b992820": {
       "source": "Ease Out",
       "context": "rocks::input::SmoothDeltaMethod::EaseOut DisplayName"
@@ -483,6 +487,10 @@
     "aa5df6b0-2d79-234e-e5f0-66eab511aea1": {
       "source": "Elapsed Seconds",
       "context": "rocks::input::ActionEventData::elapsedSeconds DisplayName"
+    },
+    "aa6be6ea-0abf-c73d-b342-a25cb9f69396": {
+      "source": "Metadata",
+      "context": "rocks::input::PlayerMappingSettings::metadata DisplayName"
     },
     "ab62037a-7783-4d23-fe1c-baeeafe5a86d": {
       "source": "Response ZAsset",

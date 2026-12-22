@@ -13,9 +13,9 @@
 // data의 파라미터 목록). 쿠킹 처리기가 노드 값 hook으로 채우고, 인스턴스 override 해석(MS6)과
 // artifact 파라미터 slot이 이 표를 번호로 본다. 수 파라미터(Scalar·Vector·DoubleVector — custom
 // primitive data 파라미터 포함)와 텍스처 파라미터가 온다. 그룹·정렬 순위는 UE처럼 에디터 정보라
-// 쿠킹 데이터에 두지 않는다(UE FMaterialCachedParameterEditorInfo). TextureCollection·Font·RVT·SVT
-// 파라미터는 선행(MPQ-TextureCollection·MPQ-Font·MPQ-VirtualTexture·MPQ-SparseVolumeTexture)과
-// 함께 기본 asset 칸을 더한다.
+// 쿠킹 데이터에 두지 않는다(UE FMaterialCachedParameterEditorInfo). SVT 파라미터는 texture 칸을
+// SVT 번호 공간으로 쓴다(6.14절 2항). TextureCollection·Font·RVT 파라미터는
+// 선행(MPQ-TextureCollection·MPQ-Font·MPQ-VirtualTexture)과 함께 기본 asset 칸을 더한다.
 //
 // 사용 예:
 //   for (const MaterialParameterInfo& parameter : material.parameters) {
@@ -37,8 +37,9 @@ struct MaterialParameterInfo {
     ROCKS_PROPERTY() int32 primitiveDataIndex = NoPrimitiveDataIndex;
     // 수 기본값이다(성분 수만큼 — float도 double로).
     ROCKS_PROPERTY() double defaults[MaterialParameterComponents] = { 0.0, 0.0, 0.0, 0.0 };
-    // 텍스처 파라미터의 기본 텍스처 Material::referencedTextures 번호다(없으면
-    // NoMaterialReference).
+    // 기본 에셋의 주인 번호 공간 번호다(없으면 NoMaterialReference). 종류가 번호 공간을 정한다:
+    // Texture면 텍스처 표(Material::referencedTextures ++ 레이어 표), SparseVolumeTexture면 SVT
+    // 표(Material::referencedSparseVolumeTextures ++ 레이어 표 — 6.14절 2항)다.
     ROCKS_PROPERTY() uint32 texture = NoMaterialReference;
 };
 

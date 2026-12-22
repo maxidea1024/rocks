@@ -962,17 +962,6 @@ inline void AvWrite(BenchChain& chain, StringView name, StringView type, const f
     chain.Write(name, type, bytes);
 }
 
-inline void AvWriteInt(BenchChain& chain, StringView name, StringView type, int32 value,
-                       int32 base) noexcept {
-    if (value != base) {
-        chain.Write(name, type, plume_compiler_test::IntBytes({value}));
-    }
-}
-
-inline void AvWriteBool(BenchChain& chain, StringView name, bool value, bool base) noexcept {
-    AvWriteInt(chain, name, "bool", value ? VmTrue : 0, base ? VmTrue : 0);
-}
-
 // 앞 모듈 쓰기와 모듈 입력 override(별칭 이름 AddVelocity.<입력>)다.
 inline void AvInputs(BenchChain& chain, const AvCase& test) noexcept {
     const AvCase base;
@@ -992,17 +981,18 @@ inline void AvInputs(BenchChain& chain, const AvCase& test) noexcept {
     AvWrite(chain, "AddVelocity.Velocity Speed Scale", "float", &test.speedScale, &base.speedScale,
             1);
     AvWrite(chain, "AddVelocity.Velocity Speed", "float", &test.speed, &base.speed, 1);
-    AvWriteBool(chain, "AddVelocity.Use Falloff Distance", test.useFalloff, base.useFalloff);
+    BenchWriteBoolIfChanged(chain, "AddVelocity.Use Falloff Distance", test.useFalloff,
+                            base.useFalloff);
     AvWrite(chain, "AddVelocity.Constrain To Radius", "float", &test.constrain, &base.constrain, 1);
-    AvWriteBool(chain, "AddVelocity.Invert Velocity Falloff", test.invert, base.invert);
+    BenchWriteBoolIfChanged(chain, "AddVelocity.Invert Velocity Falloff", test.invert, base.invert);
     AvWrite(chain, "AddVelocity.Radius Falloff Near / Far", "vec2", test.nearFar, base.nearFar,
             AvNearFarComponents);
     AvWrite(chain, "AddVelocity.Radius Falloff Exponent", "float", &test.exponent, &base.exponent,
             1);
     AvWrite(chain, "AddVelocity.Origin Offset", "vec3", test.originOffset.v, base.originOffset.v,
             VmVector3);
-    AvWriteInt(chain, "AddVelocity.Origin Offset Coordinate Space", PlumeCoordinateSpaceTypeName,
-               test.originSpace, base.originSpace);
+    BenchWriteIntIfChanged(chain, "AddVelocity.Origin Offset Coordinate Space",
+                           PlumeCoordinateSpaceTypeName, test.originSpace, base.originSpace);
     if (test.overrideOrigin) {
         chain.Write("AddVelocity.Velocity Origin", "position",
                     plume_compiler_test::FloatBytes(
@@ -1019,16 +1009,17 @@ inline void AvInputs(BenchChain& chain, const AvCase& test) noexcept {
     AvWrite(chain, "AddVelocity.Cone Axis", "vec3", test.coneAxis.v, base.coneAxis.v, VmVector3);
     AvWrite(chain, "AddVelocity.Cone Angle", "float", &test.coneAngle, &base.coneAngle, 1);
     AvWrite(chain, "AddVelocity.Inner Cone Angle", "float", &test.innerCone, &base.innerCone, 1);
-    AvWriteBool(chain, "AddVelocity.UseVelDistribution", test.useVelDistribution,
-                base.useVelDistribution);
+    BenchWriteBoolIfChanged(chain, "AddVelocity.UseVelDistribution", test.useVelDistribution,
+                            base.useVelDistribution);
     AvWrite(chain, "AddVelocity.Distribution Along Cone Axis", "float", &test.distribution,
             &base.distribution, 1);
-    AvWriteBool(chain, "AddVelocity.UseConeFalloff", test.useConeFalloff, base.useConeFalloff);
+    BenchWriteBoolIfChanged(chain, "AddVelocity.UseConeFalloff", test.useConeFalloff,
+                            base.useConeFalloff);
     AvWrite(chain, "AddVelocity.Speed Falloff From Cone Axis", "float", &test.speedFalloff,
             &base.speedFalloff, 1);
-    AvWriteInt(chain, "AddVelocity.Random Seed", "int", test.seed, base.seed);
-    AvWriteInt(chain, "AddVelocity.Rotation Coordinate Space", PlumeCoordinateSpaceTypeName,
-               test.rotationSpace, base.rotationSpace);
+    BenchWriteIntIfChanged(chain, "AddVelocity.Random Seed", "int", test.seed, base.seed);
+    BenchWriteIntIfChanged(chain, "AddVelocity.Rotation Coordinate Space",
+                           PlumeCoordinateSpaceTypeName, test.rotationSpace, base.rotationSpace);
     AvWrite(chain, "AddVelocity.Yaw / Pitch / Roll", "vec3", test.yawPitchRoll.v,
             base.yawPitchRoll.v, VmVector3);
     AvWrite(chain, "AddVelocity.Rotation Axis", "vec3", test.rotationAxis.v, base.rotationAxis.v,
@@ -1037,8 +1028,8 @@ inline void AvInputs(BenchChain& chain, const AvCase& test) noexcept {
             1);
     AvWrite(chain, "AddVelocity.Rotation Quaternion", "quat", test.quaternion, base.quaternion,
             AvQuaternionComponents);
-    AvWriteBool(chain, "AddVelocity.Invert Rotation Quaternion", test.invertQuaternion,
-                base.invertQuaternion);
+    BenchWriteBoolIfChanged(chain, "AddVelocity.Invert Rotation Quaternion", test.invertQuaternion,
+                            base.invertQuaternion);
     AvWrite(chain, "AddVelocity.Additional Yaw / Pitch / Roll", "vec3",
             test.additionalYawPitchRoll.v, base.additionalYawPitchRoll.v, VmVector3);
 }

@@ -111,9 +111,13 @@ constexpr IrOpInfo IrOpInfos[IrOpCount] = {
     {"CustomOutput", 1},
     {"AggregateRef", 0},
     {"SubsurfaceProfile", 0},
+    {"SparseVolumeMipLevel", 0},
+    {"SparseVolumePageTable", 0},
+    {"SparseVolumeTileData", 0},
+    {"SparseVolumeCombine", 0},
 };
 
-static_assert(static_cast<uint32>(IrOp::SubsurfaceProfile) + 1 == IrOpCount,
+static_assert(static_cast<uint32>(IrOp::SparseVolumeCombine) + 1 == IrOpCount,
               "IrOpCount must follow the last IrOp value");
 
 } // namespace

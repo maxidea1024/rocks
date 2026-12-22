@@ -87,6 +87,11 @@ inline constexpr StringView TextCatalogStateReviewed = "reviewed";
 // 쓴다).
 inline constexpr StringView TextCatalogStateNew = "new";
 
+// 도구 모듈(Developer·Editor·Programs) 문구인 원문 언어 파일의 머리 `use` 값이다(Docs/Design/
+// Localization 7.6절 "LZ5b2b 구현 규칙"). 게임 모듈의 파일에는 `use`가 없다. text-sync가 적고,
+// 쿠킹은 TextCatalogReadScope::toolTexts로 이 파일의 문구를 뺀다.
+inline constexpr StringView TextCatalogUseTools = "tools";
+
 // 지원하는 번역 파일 판(`format`)이다.
 inline constexpr int64 TextCatalogFileFormat = 1;
 
@@ -149,6 +154,12 @@ struct TextCatalogReadScope {
     // 않는다(진단 없음 — UE GenerateTextLocalizationResource의 AllowStaleTranslations 없음과 같다).
     // Preview 방식의 확정 전 항목은 늘 지금 원문이라 상관없다. ReadSourceTexts는 보지 않는다.
     bool currentOnly = false;
+    // 거짓이면 도구 모듈의 코드 문구(원문 언어 파일 머리가 `use: "tools"` — TextCatalogUseTools)를
+    // 넣지 않는다(게임 쿠킹 — 7.6절 "LZ5b2b 구현 규칙"). 파일이 아니라 키로 뺀다: 도구 문구의
+    // 번역은 어느 언어 파일에 있어도 진단·항목 검사 없이 빠진다. 같은 키가 게임 모듈의 원문
+    // 파일에도 있으면 넣는다. 파일·필드 오류와 언어 파일 사이 같은 키는 도구 문구에서도 진단을
+    // 낸다. Meta·Assets는 상관없다.
+    bool toolTexts = true;
     // 비어 있지 않으면 파일 이름(확장자 뺀 것 — 파일 머리 domain)이 이 안에 있는 파일만 연다(원문
     // 언어 파일·언어 파일·Meta·Assets 모두 — 비ASCII Assets 파일 이름은 domain 문법이 아니므로
     // 고르면 열리지 않는다). byte 순 엄격 증가이고 이름마다 domain 문법(ASCII 글자·숫자·
@@ -250,8 +261,8 @@ struct TextCatalogReadResult {
 // source·args·asset·field만 갖고 원문·번역은 서식이다(7.2절 "LZ5c3b1 구현 규칙" — Assets 파일
 // 이름은 TextCatalogAssetsRootStem이거나 논리 경로 구성 요소). 세 범위는 한 표라 같은 키는 루트
 // 사이 합치기 규칙을 따른다. 파일의 culture 필드는 바깥 언어 폴더 태그와 정규화해 같아야 한다.
-// scope(TextCatalogReadScope)로 Meta·Assets를 빼거나 domain을 고르거나 낡은 번역을 뺄 수 있다
-// (쿠킹 — 7.6절 "LZ5b2a 구현 규칙").
+// scope(TextCatalogReadScope)로 Meta·Assets를 빼거나 domain을 고르거나 낡은 번역이나 도구 모듈의
+// 코드 문구를 뺄 수 있다(쿠킹 — 7.6절 "LZ5b2a 구현 규칙"·"LZ5b2b 구현 규칙").
 //
 // 파일·항목 거부는 실패가 아니라 진단이다(7.2절 — 파일 머리, JSON5 문법, 항목 필드, 원문에 없는
 // 키, 언어 파일 사이 중복 키). 확정 항목의 revision은 translatedFrom의 revision이라 원문이
@@ -314,7 +325,7 @@ struct TextSourceReadResult {
 // '<키>' cannot be a code text: …" 뒤 뺀다(그 항목 하나 때문에 SetCodeTextRegistry가 전체를
 // 거부하지 않게). memory는 ReadCultureCatalog와 같다(깨진 파일은 이전 내용으로 읽는다).
 //
-// scope는 domains만 본다(Meta·Assets는 원래 읽지 않고 currentOnly는 뜻이 없다).
+// scope는 domains와 toolTexts만 본다(Meta·Assets는 원래 읽지 않고 currentOnly는 뜻이 없다).
 //
 // 오류: 빈 루트·scope.domains 규칙 위반 InvalidArgument, 같은 키의 다른 원문·args·maxChars
 // AlreadyExists(두 자리를 Error 로그에 남긴다), 폴더 열거·파일 읽기 IO 오류(폴더·파일 없음은 오류가

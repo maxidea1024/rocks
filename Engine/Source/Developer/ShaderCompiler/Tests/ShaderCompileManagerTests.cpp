@@ -594,6 +594,60 @@ TEST(ShaderCompileManager_UsesWarmNuggetCache) {
     REQUIRE(scheduler.Shutdown());
 }
 
+// 스케줄러가 꽉 차 일괄 요청 항목을 하나도 받지 못해도(한 자리를 완료 이벤트가 쓴다) 모든 결과를
+// 저장하고 모두 적중한다. 받지 못한 항목을 미적중으로 읽으면 실행마다 다시 컴파일한다(10절 개정
+// 90).
+TEST(ShaderCompileManager_UsesTheNuggetCacheWhenTheSchedulerIsFull) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("managerfull", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileManager_UsesTheNuggetCacheWhenTheSchedulerIsFull: %s\n",
+                   skip);
+        }
+
+        return;
+    }
+
+    REQUIRE(test.fixture.Write("Project/Config/AssetNuggets.json5", NuggetSettings));
+    char project[ManagerPathBytes];
+    REQUIRE(test.fixture.Child("Project", project, sizeof(project)));
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    test.Jobs(jobs);
+    NuggetSystemClock clock;
+    WorkerScheduler scheduler(TestAllocator());
+    WorkerSchedulerConfig schedulerConfig;
+    schedulerConfig.maxInFlight = 1;
+    REQUIRE(scheduler.Start(schedulerConfig));
+
+    for (const bool second : {false, true}) {
+        NuggetCache cache(TestAllocator(), platform::PhysicalFileSystem(), clock);
+        REQUIRE(OpenShaderNuggetCache(cache, TestAllocator(), platform::PhysicalFileSystem(),
+                                      StringView(project), nullptr));
+        ShaderCompileManagerConfig config = test.Config("WorkFull");
+        config.cache = &cache;
+        config.scheduler = &scheduler;
+        config.workerCount = 1;
+        ShaderCompileManager manager(config);
+        REQUIRE(manager.Start());
+        Array<ShaderCompileJobResult> results(TestAllocator());
+        REQUIRE(manager.Compile(jobs.View(), results));
+        PrintFailures(results, results.Size());
+        for (usize index = 0; index < jobs.Size(); ++index) {
+            CHECK(results[index].status == ShaderCompileStatus::Success &&
+                  results[index].cacheHit == second);
+        }
+
+        const ShaderCompileProgress progress = manager.Progress();
+        CHECK(progress.cacheHits == (second ? jobs.Size() : 0) &&
+              (!second || progress.batches == 0) && progress.conflicts == 0);
+        manager.Shutdown();
+        cache.Shutdown(0);
+    }
+
+    REQUIRE(scheduler.Shutdown());
+}
+
 TEST(ShaderCompileManager_IsolatesFailingBatch) {
     ManagerCase test;
     const char* skip = nullptr;

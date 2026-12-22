@@ -65,16 +65,17 @@ public:
     uint32 IndexOf(const ParameterTableInputs& inputs,
                    const material::IrParameterOrigin& origin) const noexcept;
 
-    // index번째 항목의 기본 텍스처 AssetId다(텍스처 파라미터가 아니면 null).
+    // index번째 항목의 기본 텍스처·SVT AssetId다(그 두 형이 아니면 null).
     Guid DefaultTexture(uint32 index) const noexcept;
 
     usize Size() const noexcept {
         return entries_.Size();
     }
 
-    // 표를 out으로 옮긴다(out을 비우고 채운다 — 이름은 names에 intern, 기본 텍스처는 textureIndex가
-    // Material::referencedTextures 번호로 바꾼다 — 없으면 NoMaterialReference를 돌려주는 함수).
-    // 오류: 기본 텍스처를 찾지 못함 InvalidArgument, intern 실패, 할당 실패.
+    // 표를 out으로 옮긴다(out을 비우고 채운다 — 이름은 names에 intern, Texture·SparseVolumeTexture
+    // 파라미터의 기본 에셋은 textureIndex(type, asset)가 그 종류의 주인 번호 공간 번호로 바꾼다 —
+    // 없으면 NoMaterialReference를 돌려주는 함수, null 기본값은 NoMaterialReference 그대로).
+    // 오류: 기본 에셋을 찾지 못함 InvalidArgument, intern 실패, 할당 실패.
     template <class TextureIndex>
     Result<void> Emit(NamePool& names, TextureIndex&& textureIndex,
                       Array<material::MaterialParameterInfo>& out) const noexcept;
@@ -183,12 +184,14 @@ Result<void> ParameterTable::Emit(NamePool& names, TextureIndex&& textureIndex,
             info.defaults[index] = entry.defaults[index];
         }
 
-        if (entry.type == material::MaterialParameterType::Texture && !(entry.texture == Guid{})) {
-            info.texture = textureIndex(entry.texture);
+        const bool assetValued = entry.type == material::MaterialParameterType::Texture ||
+                                 entry.type == material::MaterialParameterType::SparseVolumeTexture;
+        if (assetValued && !(entry.texture == Guid{})) {
+            info.texture = textureIndex(entry.type, entry.texture);
             if (info.texture == material::NoMaterialReference) {
                 Log::Error(LogMaterialCook,
-                           "The default texture {Texture} of parameter {Name} is not in the "
-                           "material's referenced textures",
+                           "The default asset {Texture} of parameter {Name} is not in the "
+                           "material's reference table of its kind",
                            entry.texture, entry.name.View());
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }

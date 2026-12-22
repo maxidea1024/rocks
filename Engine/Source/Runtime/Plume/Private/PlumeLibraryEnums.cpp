@@ -196,6 +196,34 @@ constexpr PlumeEnumValue WrapClampValues[] = {
     {"Wrap", 1},
 };
 
+// Emitter State의 Life Cycle Mode·Scalability Mode가 함께 쓴다(06.12.24절 PU4f5c).
+constexpr PlumeEnumValue SystemSelfValues[] = {
+    {"System", 0},
+    {"Self", 1},
+};
+
+constexpr PlumeEnumValue InactiveModeValues[] = {
+    {"CompleteLetParticlesFinishThenKillEmitter", 0},
+    {"KillEmitterAndParticlesDieImmediately", 1},
+    {"ContinueEmitterDeactivatesButDoesntDieUntilSystemDoes", 2},
+};
+
+constexpr PlumeEnumValue EmitterStateOptionsValues[] = {
+    {"Infinite", 0},
+    {"Once", 1},
+    {"Multiple", 2},
+};
+
+constexpr PlumeEnumValue InfiniteLoopDurationValues[] = {
+    {"Fixed", 0},
+    {"Infinite", 1},
+};
+
+constexpr PlumeEnumValue SystemInactiveModeValues[] = {
+    {"CompleteLetEmittersFinishThenKillTheSystem", 0},
+    {"KillSystemAndEmittersDieImmediately", 1},
+};
+
 const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeCoordinateSpaceTypeName, Span<const PlumeEnumValue>(CoordinateSpaceValues)},
     {PlumeRandomnessModeTypeName, Span<const PlumeEnumValue>(RandomnessModeValues)},
@@ -237,6 +265,12 @@ const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeMeshOrSpriteTypeName, Span<const PlumeEnumValue>(MeshOrSpriteValues)},
     {PlumeFpsPlayrateTypeName, Span<const PlumeEnumValue>(FpsPlayrateValues)},
     {PlumeWrapClampTypeName, Span<const PlumeEnumValue>(WrapClampValues)},
+    {PlumeEmitterLifeCycleModeTypeName, Span<const PlumeEnumValue>(SystemSelfValues)},
+    {PlumeEmitterScalabilityModeLimitedTypeName, Span<const PlumeEnumValue>(SystemSelfValues)},
+    {PlumeInactiveModeTypeName, Span<const PlumeEnumValue>(InactiveModeValues)},
+    {PlumeEmitterStateOptionsTypeName, Span<const PlumeEnumValue>(EmitterStateOptionsValues)},
+    {PlumeInfiniteLoopDurationTypeName, Span<const PlumeEnumValue>(InfiniteLoopDurationValues)},
+    {PlumeSystemInactiveModeTypeName, Span<const PlumeEnumValue>(SystemInactiveModeValues)},
 };
 
 } // namespace

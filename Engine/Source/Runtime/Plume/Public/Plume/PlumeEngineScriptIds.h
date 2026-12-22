@@ -336,6 +336,57 @@ inline constexpr AssetId PlumeEngineScriptSubUVAnimationId{
 inline constexpr Guid PlumeEngineScriptSubUVAnimationVersionId{0xf9961d6410534c3full,
                                                                0xa1ce319b5cf2528aull};
 
+// 생성 모듈과 무작위 정보 함수(Functions/·Modules/Emitter/ — 06.12.23절 PU4f5b)다.
+// Get Random Info: 결정성·seed 설정으로 다른 무작위 함수가 쓸 RandInfo를 만든다.
+inline constexpr AssetId PlumeEngineScriptGetRandomInfoId{
+    Guid{0xc489158906ef468eull, 0x89acd8486be2a531ull}};
+inline constexpr Guid PlumeEngineScriptGetRandomInfoVersionId{0xb4b9ec9c5e0f44bfull,
+                                                              0xaf8f482b99121240ull};
+
+// Random Range Float: RandInfo로 [Min, Max) 무작위 float(숨김 — 생성 모듈 확률용).
+inline constexpr AssetId PlumeEngineScriptRandomRangeFloatId{
+    Guid{0x90c37c09201d48eeull, 0x9ed238caf080c553ull}};
+inline constexpr Guid PlumeEngineScriptRandomRangeFloatVersionId{0xf09405dd82684d4full,
+                                                                 0x919918667f663ef9ull};
+
+// Spawn Burst Instantaneous: 정한 시각에 입자 묶음을 한 번에 낳는다(SpawnInfo 출력).
+inline constexpr AssetId PlumeEngineScriptSpawnBurst_InstantaneousId{
+    Guid{0x01b13177d130471dull, 0x8f09dfd5182e074bull}};
+inline constexpr Guid PlumeEngineScriptSpawnBurst_InstantaneousVersionId{0xd2bb0f506e584786ull,
+                                                                         0xacbae286b6d1a31full};
+
+// Spawn Rate: 초당 비율로 입자를 이어서 낳는다(SpawnInfo 출력).
+inline constexpr AssetId PlumeEngineScriptSpawnRateId{
+    Guid{0xfeb16e0a798245c7ull, 0x8f35056fb7bf3478ull}};
+inline constexpr Guid PlumeEngineScriptSpawnRateVersionId{0x118640eb38cd4367ull,
+                                                          0xb2aaa7f794420d5dull};
+
+// 이미터 수명 주기 모듈과 상태 함수(Functions/Emitter/·Modules/Emitter/ — 06.12.24절 PU4f5c)다.
+// Emitter Change State: 출처 우선순위와 끝난 상태를 지켜 이미터 실행 상태를 바꾼다.
+inline constexpr AssetId PlumeEngineScriptEmitterChangeStateId{
+    Guid{0x0cb198e3840f4b87ull, 0xaac7da07014c85a9ull}};
+inline constexpr Guid PlumeEngineScriptEmitterChangeStateVersionId{0x38565cc4a4cf4c0dull,
+                                                                   0xa413a3aba4e18c2aull};
+
+// Emitter State: 이미터 나이·반복·규모 판정·실행 상태를 관리한다.
+inline constexpr AssetId PlumeEngineScriptEmitterStateId{
+    Guid{0x405ce537458e47b7ull, 0x8ffa9cd1ac224165ull}};
+inline constexpr Guid PlumeEngineScriptEmitterStateVersionId{0xf9d6c2ea40a34dc7ull,
+                                                             0x87acfbfdd94ff960ull};
+
+// 시스템 수명 주기 모듈과 상태 함수(Functions/System/·Modules/System/ — 06.12.25절 PU4f5d)다.
+// System Change State: 출처 우선순위를 지켜 시스템 실행 상태를 바꾼다.
+inline constexpr AssetId PlumeEngineScriptSystemChangeStateId{
+    Guid{0xd274e9d84b824ae4ull, 0xba5b6b508ab11d4eull}};
+inline constexpr Guid PlumeEngineScriptSystemChangeStateVersionId{0x1884c05a0af2483bull,
+                                                                  0x90ac257edfecb6ccull};
+
+// System State: 시스템 나이·반복·실행 상태를 관리한다.
+inline constexpr AssetId PlumeEngineScriptSystemStateId{
+    Guid{0xfed505e89192486dull, 0x9533851e283701bdull}};
+inline constexpr Guid PlumeEngineScriptSystemStateVersionId{0x6db7a024e737421eull,
+                                                            0x96e4224ac3f51cb3ull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
@@ -344,6 +395,12 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDragVelocityId, PlumeEngineScriptDragVelocityVersionId,
      "/Engine/Plume/Functions/Drag/DragVelocity",
      "SourceArt/Plume/Functions/Drag/DragVelocity.rplumescript"},
+    {PlumeEngineScriptEmitterChangeStateId, PlumeEngineScriptEmitterChangeStateVersionId,
+     "/Engine/Plume/Functions/Emitter/EmitterChangeState",
+     "SourceArt/Plume/Functions/Emitter/EmitterChangeState.rplumescript"},
+    {PlumeEngineScriptGetRandomInfoId, PlumeEngineScriptGetRandomInfoVersionId,
+     "/Engine/Plume/Functions/GetRandomInfo",
+     "SourceArt/Plume/Functions/GetRandomInfo.rplumescript"},
     {PlumeEngineScriptSetBoolByTimerId, PlumeEngineScriptSetBoolByTimerVersionId,
      "/Engine/Plume/Functions/Helpers/SetBoolByTimer",
      "SourceArt/Plume/Functions/Helpers/SetBoolByTimer.rplumescript"},
@@ -403,6 +460,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptRandomPointInBoxId, PlumeEngineScriptRandomPointInBoxVersionId,
      "/Engine/Plume/Functions/RandomPointInBox",
      "SourceArt/Plume/Functions/RandomPointInBox.rplumescript"},
+    {PlumeEngineScriptRandomRangeFloatId, PlumeEngineScriptRandomRangeFloatVersionId,
+     "/Engine/Plume/Functions/RandomRangeFloat",
+     "SourceArt/Plume/Functions/RandomRangeFloat.rplumescript"},
     {PlumeEngineScriptAngleUnitConverterId, PlumeEngineScriptAngleUnitConverterVersionId,
      "/Engine/Plume/Functions/Rotation/AngleUnitConverter",
      "SourceArt/Plume/Functions/Rotation/AngleUnitConverter.rplumescript"},
@@ -442,6 +502,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
      PlumeEngineScriptSphericalToCartesianCoordinatesVersionId,
      "/Engine/Plume/Functions/SphericalToCartesianCoordinates",
      "SourceArt/Plume/Functions/SphericalToCartesianCoordinates.rplumescript"},
+    {PlumeEngineScriptSystemChangeStateId, PlumeEngineScriptSystemChangeStateVersionId,
+     "/Engine/Plume/Functions/System/SystemChangeState",
+     "SourceArt/Plume/Functions/System/SystemChangeState.rplumescript"},
     {PlumeEngineScriptCalculateRandomBoolId, PlumeEngineScriptCalculateRandomBoolVersionId,
      "/Engine/Plume/Functions/V2/CalculateRandomBool",
      "SourceArt/Plume/Functions/V2/CalculateRandomBool.rplumescript"},
@@ -466,6 +529,16 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptRemapRangeId, PlumeEngineScriptRemapRangeVersionId,
      "/Engine/Plume/Functions/V2/RemapRange",
      "SourceArt/Plume/Functions/V2/RemapRange.rplumescript"},
+    {PlumeEngineScriptEmitterStateId, PlumeEngineScriptEmitterStateVersionId,
+     "/Engine/Plume/Modules/Emitter/EmitterState",
+     "SourceArt/Plume/Modules/Emitter/EmitterState.rplumescript"},
+    {PlumeEngineScriptSpawnBurst_InstantaneousId,
+     PlumeEngineScriptSpawnBurst_InstantaneousVersionId,
+     "/Engine/Plume/Modules/Emitter/SpawnBurst_Instantaneous",
+     "SourceArt/Plume/Modules/Emitter/SpawnBurst_Instantaneous.rplumescript"},
+    {PlumeEngineScriptSpawnRateId, PlumeEngineScriptSpawnRateVersionId,
+     "/Engine/Plume/Modules/Emitter/SpawnRate",
+     "SourceArt/Plume/Modules/Emitter/SpawnRate.rplumescript"},
     {PlumeEngineScriptApplyRotationVectorId, PlumeEngineScriptApplyRotationVectorVersionId,
      "/Engine/Plume/Modules/Solvers/ApplyRotationVector",
      "SourceArt/Plume/Modules/Solvers/ApplyRotationVector.rplumescript"},
@@ -481,6 +554,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptAddVelocityId, PlumeEngineScriptAddVelocityVersionId,
      "/Engine/Plume/Modules/Spawn/Velocity/AddVelocity",
      "SourceArt/Plume/Modules/Spawn/Velocity/AddVelocity.rplumescript"},
+    {PlumeEngineScriptSystemStateId, PlumeEngineScriptSystemStateVersionId,
+     "/Engine/Plume/Modules/System/SystemState",
+     "SourceArt/Plume/Modules/System/SystemState.rplumescript"},
     {PlumeEngineScriptScaleColorId, PlumeEngineScriptScaleColorVersionId,
      "/Engine/Plume/Modules/Update/Color/ScaleColor",
      "SourceArt/Plume/Modules/Update/Color/ScaleColor.rplumescript"},

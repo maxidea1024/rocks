@@ -165,11 +165,26 @@ enum class IrOp : uint8 {
     // 즉시값 [0]·[1]은 profile asset id(null이면 머티리얼 기본 profile — 쿠킹이 번역 순서 첫
     // profile 또는 기본 행으로 바꾼다)다. Float 스칼라, 빈도 Uniform, 상수 식 잎(쿠킹이 머티리얼
     // profile 번호로 바꾼다). 접지 않는다.
-    SubsurfaceProfile = 98
+    SubsurfaceProfile = 98,
+    // sparse volume texture 표본의 네 조각이다(6.14절 4항). 접지 않는다.
+    // 미분에서 얻는 mip 수준이다. 피연산자 [SVT, ddx Float3, ddy Float3, Float4(mip bias,
+    // SvPosition.x, SvPosition.y, float(StateFrameIndexMod8))], 결과 Float1.
+    SparseVolumeMipLevel = 99,
+    // page table 조회다. 피연산자 [SVT, uvw Float3, 정수 mip Float1], 결과 tile uvw Float3. 즉시값
+    // [0]은 축마다 2 bit 주소 모드(IrAddressMode*), [1]은 두 번째(위) mip 표본이면 1이다.
+    SparseVolumePageTable = 100,
+    // tile 표본이다. 피연산자 [SVT, tile uvw Float3], 결과 Float4. 즉시값 [0]은 속성(A 0, B 1),
+    // [1]은 두 번째 mip 표본이면 1이다.
+    SparseVolumeTileData = 101,
+    // 두 mip 표본의 보간이다. 피연산자 [아래 Float4, 위 Float4, 비율 Float1], 결과 Float4.
+    SparseVolumeCombine = 102
 };
 
 // 연산 수다(마지막 값 + 1).
-inline constexpr uint32 IrOpCount = 99;
+inline constexpr uint32 IrOpCount = 103;
+
+// sparse volume texture 속성 수(A·B)다.
+inline constexpr uint32 IrSparseVolumeAttributes = 2;
 
 // Pending 자리 값의 종류다.
 enum class IrPendingKind : uint8 {

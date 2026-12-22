@@ -53,7 +53,8 @@ Result<SharedPtr<MaterialBrush>> MaterialBrush::TryCreate(UiRenderer& renderer,
     }
 
     auto instance = material::DynamicMaterialInstance::TryCreate(
-        desc.parameters, static_cast<uint32>(desc.textures.Size()), allocator);
+        desc.parameters, static_cast<uint32>(desc.textures.Size()),
+        desc.referencedSparseVolumeTextureCount, allocator);
     if (!instance) {
         return fail(instance.Error());
     }
@@ -134,11 +135,18 @@ Result<void> MaterialBrush::SetBool(uint32 slot, bool value) noexcept {
 
 Result<void> MaterialBrush::SetTexture(uint32 slot, UiTextureId texture) noexcept {
     // 종류 검사(범위·static·Texture 아님)는 인스턴스와 같은 오류로 먼저 한다.
+    auto type = instance_.SlotType(slot);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    if (type.Value() != material::MaterialParameterType::Texture) {
+        return instance_.SetTexture(slot, material::NoMaterialReference);
+    }
+
     auto parent = instance_.ParentTexture(slot);
     if (!parent) {
-        auto type = instance_.SlotType(slot);
-        return type ? instance_.SetTexture(slot, material::NoMaterialReference)
-                    : Result<void>::Failure(type.Error());
+        return Result<void>::Failure(parent.Error());
     }
 
     uint32 reference = FindRuntimeSlot(slot);
@@ -196,9 +204,8 @@ Result<UiTextureId> MaterialBrush::GetTexture(uint32 slot) const noexcept {
     }
 
     const uint32 reference = FindRuntimeSlot(slot);
-    return Result<UiTextureId>::Success(reference == material::NoMaterialReference
-                                            ? NoUiTexture
-                                            : textures_[reference]);
+    return Result<UiTextureId>::Success(
+        reference == material::NoMaterialReference ? NoUiTexture : textures_[reference]);
 }
 
 Result<BlendMode> MaterialBrush::GetBlendMode() const noexcept {

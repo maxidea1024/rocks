@@ -125,6 +125,18 @@ public:
     // Double 값을 성분마다 주소 모드(modes — 2 bit씩, 성분 0이 하위)로 Float로 낮춘다.
     Result<IrValueId> AddressDemote(IrValueId operand, uint32 modes) noexcept;
 
+    // sparse volume texture 표본의 네 조각이다(6.14절 4항 — 뜻은 MaterialIrOp.h). texture는 종류
+    // SparseVolumeTexture인 텍스처 형 값이다. 오류: 피연산자 형·주소 모드·속성이 규칙 밖이면
+    // InvalidArgument.
+    Result<IrValueId> SparseVolumeMipLevel(IrValueId texture, IrValueId ddx, IrValueId ddy,
+                                           IrValueId extra) noexcept;
+    Result<IrValueId> SparseVolumePageTable(IrValueId texture, IrValueId uvw, IrValueId mip,
+                                            uint32 addressModes, bool secondMip) noexcept;
+    Result<IrValueId> SparseVolumeTileData(IrValueId texture, IrValueId tileUvw, uint32 attribute,
+                                           bool secondMip) noexcept;
+    Result<IrValueId> SparseVolumeCombine(IrValueId lower, IrValueId upper,
+                                          IrValueId fraction) noexcept;
+
     // 텍스처 표다(Texture 값의 즉시값 [3]이 가리킨다).
     Span<const IrTexture> Textures() const noexcept {
         return textures_.View();

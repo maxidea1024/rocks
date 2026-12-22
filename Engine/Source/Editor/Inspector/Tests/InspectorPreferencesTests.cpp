@@ -13,6 +13,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/File.h>
+#include <Platform/PlatformMath.h>
 #include <Platform/Process.h>
 #include <TestSupport/Test.h>
 #include <stdio.h>
@@ -136,6 +137,31 @@ TEST(InspectorPreferences_DetachedKeepsOwnValue) {
     CHECK(preferences.Values().preserveScaleRatio);
     REQUIRE(preferences.SetPreserveScaleRatio(false));
     CHECK(!preferences.Values().preserveScaleRatio);
+}
+
+// 컴포넌트 트리 높이의 몫(47장 47.4.1절 6): 붙지 않으면 자기 값, 붙으면 사용자 파일, 유한수가
+// 아니면 거부다. 다른 설정은 그대로다.
+TEST(InspectorPreferences_ComponentTreeRatio) {
+    InspectorPreferences preferences;
+    CHECK(preferences.Values().componentTreeRatio == InspectorUserSettings{}.componentTreeRatio);
+    REQUIRE(preferences.SetComponentTreeRatio(0.5f));
+    CHECK(preferences.Values().componentTreeRatio == 0.5f);
+    CHECK(preferences.SetComponentTreeRatio(platform::PlatformMath::QuietNaN<float>()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(preferences.Values().componentTreeRatio == 0.5f);
+
+    PreferencesFixture fixture("ratio", true);
+    REQUIRE(preferences.Attach(*fixture.config, platform::PhysicalFileSystem()));
+    REQUIRE(preferences.SetPreserveScaleRatio(true));
+    REQUIRE(preferences.SetComponentTreeRatio(0.25f));
+    CHECK(fixture.config->Get<InspectorUserSettings>().componentTreeRatio == 0.25f);
+    CHECK(preferences.Values().preserveScaleRatio);
+    bool existed = false;
+    const String saved = fixture.UserEditorFile(existed);
+    CHECK(existed);
+    CHECK(saved.View().Contains("\"componentTreeRatio\""));
+    CHECK(saved.View().Contains("\"preserveScaleRatio\""));
+    preferences.Release();
 }
 
 TEST(InspectorPreferences_AttachedWritesUserLayerAndFollowsSync) {

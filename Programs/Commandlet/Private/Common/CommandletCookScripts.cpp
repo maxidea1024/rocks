@@ -22,9 +22,9 @@ Result<void> BeginCommandletCookScripts(void* state, commandlet_host::EditSessio
         return Result<void>::Failure(made.Error());
     }
 
-    if (auto started = made.Value()->Start(programFile, session.layout.EngineDirectory(),
-                                           session.layout.ConfigDirectory(), session.types.Types(),
-                                           settings, session.hooks);
+    if (auto started = made.Value()->Start(
+            programFile, session.layout.EngineDirectory(), session.layout.ConfigDirectory(),
+            session.service->Index(), session.types.Types(), settings, session.hooks);
         !started) {
         return started;
     }

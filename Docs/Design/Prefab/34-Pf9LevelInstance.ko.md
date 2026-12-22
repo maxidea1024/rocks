@@ -19,7 +19,7 @@ PF9는 D1 (c)와 D9 (b)의 후속이다(5.2절). UE에서는 레벨 하나를 �
 | PF9a | 레벨 Transform(LevelPackage LP-W10). 편입 옵션에 Transform을 받아 root·absolute 성분을 옮기고, 저장은 역변환으로 원래 좌표에 쓴다 | 없음 | 이 장 |
 | PF9b | `LevelInstanceActor`(UE `ALevelInstance` + `LevelStreaming` 동작). 게임 World에서 Actor 위치에 레벨을 별도 Level로 읽고, 끝나면 내린다 | PF9a | 이 장 |
 | PF9c | Packed: 레벨을 렌더 instancing으로 굽는다(UE `APackedLevelActor`·`FPackedLevelActorBuilder`) | ISM 렌더(Components CM6a2–a4) | 막힘 |
-| PF9d | Embedded: 쿡 때 바깥 레벨에 굽는다(UE `Partitioned`, D9 (b)) | World Partition(CR22), D9 (b) 측정 | 막힘 |
+| PF9d | Embedded: 쿡 때 바깥 레벨에 굽는다(UE `Partitioned`, D9 (b)) | [WorldStreaming](../WorldStreaming/03-Cook.ko.md) 3.8절 WS7 | 설계 끝, WS3 뒤 구현 |
 
 PF9d가 CR22를 기다리는 이유가 있다. UE Embedded는 World Partition 셀 생성·쿡에 편입되는 동작이다(2.5절). 셀이 없는 Rocks 레벨에서 같은 이름으로 다른 동작을 만들지 않는다.
 
@@ -80,7 +80,7 @@ PF9d가 CR22를 기다리는 이유가 있다. UE Embedded는 World Partition �
 
 | ID | 결정 | 근거 |
 |---|---|---|
-| I1 | 클래스: LevelAssets 모듈 `LevelInstanceActor`(Actor, root는 기본 subobject `SceneComponent`). `ROCKS_PROPERTY(Edit) SoftObjectRef<LevelAsset> level`을 둔다. UE의 런타임 동작 칸은 값이 하나(Standalone)뿐이라 두지 않는다. Embedded(PF9d)가 생길 때 더한다. | Rocks 이름 규칙: UE 이름은 대응표에만 둔다. 하나뿐인 enum 칸은 의미가 없다. |
+| I1 | 클래스: LevelAssets 모듈 `LevelInstanceActor`(Actor, root는 기본 subobject `SceneComponent`). `ROCKS_PROPERTY(Edit) SoftObjectRef<LevelAsset> level`을 둔다. UE의 런타임 동작 칸은 값이 하나(Standalone)뿐이라 두지 않는다. Embedded(PF9d)가 생길 때 `runtimeBehavior`를 더한다([WorldStreaming](../WorldStreaming/03-Cook.ko.md) 3.8절 1). | Rocks 이름 규칙: UE 이름은 대응표에만 둔다. 하나뿐인 enum 칸은 의미가 없다. |
 | I2 | 진행은 World Subsystem `LevelInstanceSubsystem`(LevelAssets, UE `ULevelInstanceSubsystem`, 게임 World 전용 — `WorldSubsystemGameOnly`, LevelLoader에 의존)이 맡는다. UE처럼 Actor의 Component 등록 hook(`OnFrameworkComponentsRegistered` — UE `ALevelInstance::PostRegisterAllComponents` → `RegisterLevelInstance`)이 `Register(actor)`로 읽기를 줄에 넣고, 해제 hook(`OnFrameworkComponentsUnregistering` — UE `PostUnregisterAllComponents`)이 `Unregister(actor)`로 내리기를 줄에 넣는다. 줄은 Subsystem `OnTick`이 내리기 먼저, 읽기 나중으로 처리한다(UE `UpdateStreamingState`의 `LevelInstancesToUnload`·`LevelInstancesToLoadOrUpdate`와 같은 순서). 그래서 hook 안(Actor borrow·편입·정리 중)에서 Level을 만들거나 지우지 않는다. 둘은 Actor 수명 전용이라 게임 코드에 열지 않는다. Subsystem은 반사 타입이 아니므로 표(Actor → {티켓, `LoadedLevel`, 상태, 계보})를 멤버로 쥔다(RMC2205와 무관). Game·Tryout World(`WorldSubsystemGameOnly`)인데 Subsystem이 없으면 Actor는 Error 한 줄을 내고 아무것도 하지 않는다. 그 밖의 World 종류는 조용히 건너뛴다(I6). | UE 구조 그대로다. 등록 hook은 편입 안(`FinishActorBatchLifetimes`)에서 불리므로 거기서 바로 Level을 읽으면 편입이 겹친다. `LevelLoadTicket`·`LoadedLevel`은 반사 Actor가 아니라 Subsystem이 쥔다. |
 | I3 | 요청: `LevelLoader::RequestLevel(level, options, callback)`. `options.levelInstanceGuid = DeriveGuid(LevelInstanceDomain "Rocks.LevelAssets.LevelInstance.v1", Actor의 World 안 Entity ID)`이고, `options.levelTransform`은 그 순간 Actor root의 월드 Transform이다(root가 없으면 항등, root를 읽지 못하면 Error 한 줄과 `Failed` — 원점으로 대체하지 않는다). 게임 코드가 런타임에 spawn한 Actor는 spawn이 무작위 Entity ID를 주므로(`World::SpawnActor` — WorldEditing 2.2절) 유도한 값도 인스턴스마다 다르고 실행마다 달라진다(결정적이지 않다). 장부의 Actor는 Entity ID가 비지 않는다 — 비면 Error 한 줄과 `Failed`다. pivot offset은 Rocks WorldSettings에 칸이 없으므로 곱하지 않는다(I8). | 레벨 본문 Actor의 World 안 Entity ID는 이미 바깥 인스턴스 Guid로 유도되어 있다(WE-D15). 그래서 중첩 인스턴스도 결정적이고 서로 다르다. UE `LevelInstanceID`와 같은 목적이다. 런타임 Actor도 Entity ID가 있으므로 따로 발급하지 않는다. |
 | I4 | 읽은 뒤 Actor를 옮겨도 Level은 그대로다(UE 게임 World와 같다). `Unload`는 대기 중이면 티켓을 놓아 취소하고(callback이 오지 않는다), 편입했으면 `LevelLoader::UnloadLevel`로 내린다. 읽기 실패는 Error 한 줄과 상태 `Failed`이고, 다시 시도하지 않는다. | UE `UnloadInstance`와 같다. 중첩 인스턴스는 바깥 Level이 내려갈 때 그 Actor의 EndPlay로 함께 내려간다. |

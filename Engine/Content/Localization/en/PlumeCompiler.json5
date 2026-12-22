@@ -3,6 +3,7 @@
   "format": 1,
   "culture": "en",
   "domain": "PlumeCompiler",
+  "use": "tools",
   "texts": {
     "Plume.Compile.AddPositions": {
       "source": "The add operation cannot be used to add two positions. If this is intended, convert one or all of them to vectors first."

@@ -508,7 +508,7 @@ TEST(TextAssetExchange_ImportCreatesAssetsFile) {
 TEST(TextAssetExchange_ImportAssetsNeedCultureFolder) {
     CommandScratch scratch;
     const String root = RootArgument(scratch);
-    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/ZedMod.Build.cs", "// rules\n");
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/Zed.cpp",
                   "auto z = Loc(\"Zed.Name\", \"Zed\");\n");

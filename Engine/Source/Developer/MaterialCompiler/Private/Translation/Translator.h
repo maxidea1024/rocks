@@ -175,9 +175,10 @@ public:
         return input_.target;
     }
 
-    // 자기 샘플러를 쓰는 텍스처 slot(출처, id)을 센다. 이미 센 slot이면 그대로 참이고, 번역 대상
-    // maxSamplers를 넘으면 넣지 않고 거짓이다(6.10절 MS2c3 V9). count는 넣은 뒤의 수다.
-    Result<bool> ReferenceSampler(uint8 source, Guid id, uint32& count) noexcept;
+    // 자기 샘플러를 쓰는 텍스처 slot(출처, id)을 센다. samplers는 그 slot의 샘플러 수다(SVT slot은
+    // tile 샘플러 둘 — 6.14절 7항). 이미 센 slot이면 그대로 참이고, 번역 대상 maxSamplers를 넘으면
+    // 넣지 않고 거짓이다(6.10절 MS2c3 V9). count는 넣은 뒤의 샘플러 수다.
+    Result<bool> ReferenceSampler(uint8 source, Guid id, uint32 samplers, uint32& count) noexcept;
 
     // UserSceneTexture 이름을 번호로 바꾼다(처음 참조 순). 상한을 넘으면 거짓이다(6.10절 MS2c4).
     Result<bool> ReferenceUserSceneTexture(StringView name, uint32& index) noexcept;
@@ -637,6 +638,8 @@ private:
     };
 
     Array<SamplerSlot> samplers_;
+    // samplers_ slot들의 샘플러 수 합이다.
+    uint32 samplerCount_ = 0;
 
     // 지연 진단 하나다.
     struct DeferredError {

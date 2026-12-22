@@ -46,41 +46,27 @@ TextureKind KindOf(ObjectRegistry& registry, const ObjectAccessContext& access,
     return TextureKind::Texture2D;
 }
 
-} // namespace
-
-Result<void> BuildMaterialTextureTable(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                       Span<const ObjectHandle> baseTextures,
-                                       Span<const ObjectHandle> parameterTextures,
-                                       Array<material::MaterialParameterInfo>& parameters,
-                                       Array<ObjectHandle>& table) noexcept {
+// type parameter의 표를 만든다(공개 함수 둘의 공통 규칙). accept(index, chosen, fallback)가
+// 거짓이면 그 override를 쓰지 않는다.
+template <class Accept>
+Result<void> BuildTable(material::MaterialParameterType type, Span<const ObjectHandle> base,
+                        Span<const ObjectHandle> parameterTextures,
+                        Array<material::MaterialParameterInfo>& parameters,
+                        Array<ObjectHandle>& table, Accept&& accept) noexcept {
     table.Clear();
-    const usize rootCount = baseTextures.Size();
-    if (auto reserved = table.TryEnsureCapacity(rootCount); !reserved) {
-        return reserved;
-    }
-
-    for (usize index = 0; index < rootCount; ++index) {
-        (void)table.TryPushBack(baseTextures[index]);
+    if (auto copied = table.TryAppend(base); !copied) {
+        return copied;
     }
 
     for (usize index = 0; index < parameters.Size() && index < parameterTextures.Size(); ++index) {
         material::MaterialParameterInfo& parameter = parameters[index];
-        if (parameter.type != material::MaterialParameterType::Texture ||
-            parameter.texture >= rootCount) {
+        if (parameter.type != type || parameter.texture >= base.Size()) {
             continue;
         }
 
         const ObjectHandle chosen = parameterTextures[index];
-        const ObjectHandle fallback = table[parameter.texture];
-        if (chosen.IsNull() || chosen == fallback) {
-            continue;
-        }
-
-        if (KindOf(registry, access, chosen) != KindOf(registry, access, fallback)) {
-            Log::Error(LogMaterialTextureTable,
-                       "Material parameter #{Parameter} overrides a texture of another kind; the "
-                       "root texture is used",
-                       static_cast<uint64>(index));
+        const ObjectHandle fallback = base[parameter.texture];
+        if (chosen.IsNull() || chosen == fallback || !accept(index, chosen, fallback)) {
             continue;
         }
 
@@ -92,6 +78,36 @@ Result<void> BuildMaterialTextureTable(ObjectRegistry& registry, const ObjectAcc
     }
 
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> BuildMaterialTextureTable(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                       Span<const ObjectHandle> baseTextures,
+                                       Span<const ObjectHandle> parameterTextures,
+                                       Array<material::MaterialParameterInfo>& parameters,
+                                       Array<ObjectHandle>& table) noexcept {
+    const auto sameKind = [&](usize index, ObjectHandle chosen, ObjectHandle fallback) noexcept {
+        if (KindOf(registry, access, chosen) == KindOf(registry, access, fallback)) {
+            return true;
+        }
+
+        Log::Error(LogMaterialTextureTable,
+                   "Material parameter #{Parameter} overrides a texture of another kind; the root "
+                   "texture is used",
+                   static_cast<uint64>(index));
+        return false;
+    };
+    return BuildTable(material::MaterialParameterType::Texture, baseTextures, parameterTextures,
+                      parameters, table, sameKind);
+}
+
+Result<void> BuildMaterialSparseVolumeTextureTable(
+    Span<const ObjectHandle> baseSparseVolumeTextures, Span<const ObjectHandle> parameterTextures,
+    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& table) noexcept {
+    return BuildTable(material::MaterialParameterType::SparseVolumeTexture,
+                      baseSparseVolumeTextures, parameterTextures, parameters, table,
+                      [](usize, ObjectHandle, ObjectHandle) noexcept { return true; });
 }
 
 } // namespace rocks

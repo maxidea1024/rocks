@@ -10,7 +10,8 @@
 // PU4e2 시스템 실행 golden
 // 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2, 시험 목록
 // 06.12.12절 첫 항목): 이미터 둘(B는 비활성)인 시스템의 시스템 생성 → 갱신 → 입자 생성 → 갱신을
-// PlumeVm으로 돌린다. uniform은 근원 표(uniformSources)로만 채운다 — 인스턴스 열 값(A.Rate)이 입자
+// PlumeVm으로 돌린다. uniform·시스템 단계 인스턴스 매개변수는 근원 표(uniformSources·
+// parameterSources)로만 채운다 — 인스턴스 열 값(A.Rate)이 입자
 // 단계 uniform으로 가고, 엔진 값·User 값·즉시 상수도 근원 표를 따른다.
 namespace rocks::plume_compiler_test {
 
@@ -79,6 +80,28 @@ void RunFill(ScriptRun& run, const PlumeCompiledScript& script, const PlumeCompi
             }
 
             run.SetUniform(uniform.name.View(), component, bits);
+        }
+    }
+
+    // 시스템 단계 인스턴스 매개변수도 근원 표로 채운다(근원 Engine·User·Unbound — PU5a 8.15절).
+    Need(script.parameterSources.Size() == script.parameters.Size(),
+         "parameter sources are missing");
+    for (usize index = 0; index < script.parameters.Size(); ++index) {
+        const PlumeCompiledParameter& parameter = script.parameters[index];
+        const PlumeUniformSource& source = script.parameterSources[index];
+        const PlumeDataSetVariable column = run.parameterLayout.Variable(static_cast<int32>(index));
+        for (uint32 component = 0; component < column.floatCount + column.int32Count; ++component) {
+            uint32 bits = 0;
+            if (source.kind == PlumeUniformSourceKind::Engine) {
+                bits = RunEngineBits(PlumeEngineConstants()[source.index].name, component);
+            } else if (source.kind == PlumeUniformSourceKind::User) {
+                Need(parameter.name.View() == "User.Scale", "unexpected user parameter");
+                bits = FloatBits(RunUserScale);
+            }
+
+            for (usize row = 0; row < run.data.rowCount; ++row) {
+                run.SetParameter(parameter.name.View(), component, row, bits);
+            }
         }
     }
 }

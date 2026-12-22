@@ -81,8 +81,7 @@ inline SubUvFrames SubUvFramesOf(const SubUvCall& call) noexcept {
     }
 
     const float span = VmMax(out.start, out.end) - VmMin(out.start, out.end);
-    // f2i: 0 쪽 자름.
-    out.count = static_cast<int32>(span);
+    out.count = VmF2i(span);
     out.fraction = 1.0f / VmMax(span, 1.0f);
     return out;
 }

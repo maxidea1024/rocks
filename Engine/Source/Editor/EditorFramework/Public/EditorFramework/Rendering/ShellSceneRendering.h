@@ -124,10 +124,11 @@ public:
     // 처음 한 번만 남긴다.
     void Frame() noexcept;
 
-    // 붙은 연결의 남은 일(사라진 World의 장면 제거·자원 제거)을 한 프레임으로 보낸다(37.13절 5 —
-    // 재료가 떼기 전에, 렌더러가 놓은 자원을 lane 종료까지 쥐지 않게). 연결이 없거나 보낼 것이
-    // 없으면 무동작이다. 실패는 Frame()과 같이 Error다.
-    void FlushConnection() noexcept;
+    // 붙은 연결을 멈추고(RenderSceneConnection::Stop) 남은 일(사라진 World의 장면 제거·기본
+    // 머티리얼까지 모든 자원 제거)을 보낸 뒤 렌더 lane이 끝낼 때까지 기다린다(37.13절 5). 재료가
+    // 떼기 전에 부른다 — 렌더러는 쿠킹 머티리얼 데이터를 빌려 쓰므로 기다리지 않고 놓으면 lane이
+    // 해제된 데이터를 읽는다. 연결이 없으면 무동작이다. 실패와 남은 자원은 Error다.
+    void StopConnection() noexcept;
 
     // 시험 프레임을 다음 Frame()에 보낸다(self-test 전용 입구 — 37.10절 2). 시험 장면 하나·view
     // 하나로 target 전체에 그린다. 오류: 이 서비스가 만들지 않은 target InvalidArgument, 이미
@@ -151,6 +152,16 @@ public:
     // 같은 프레임의 편집 단순 요소 삼각형 수다(42.8절 gizmo — self-test·진단).
     uint64 LastEditorElementTriangles() const noexcept {
         return lastEditorElementTriangles_;
+    }
+
+    // 보낸 장면 프레임에 실은 편집 picking 요청 수의 누계다(42.9절 3 — self-test·진단).
+    uint64 EditorPicksSubmitted() const noexcept {
+        return editorPicksSubmitted_;
+    }
+
+    // view 공급자에 넘긴 picking 결과 수의 누계다(42.9절 3 — self-test의 결과 도착 gate).
+    uint64 EditorPickResultsDelivered() const noexcept {
+        return editorPickResultsDelivered_;
     }
 
     // view 등록부다(37.12절 2 — viewport 패널이 World에 공급자를 건다).
@@ -202,7 +213,7 @@ private:
     // 이번 프레임에 연결 packet을 만들 일이 있는가다(World가 있거나 남은 제거·놓기가 있다 — 준비된
     // 연결만).
     bool HasConnectionWork() const noexcept;
-    // 연결 일·시험 일을 한 프레임으로 보내고 결과를 남긴다(Frame·FlushConnection 공통).
+    // 연결 일·시험 일을 한 프레임으로 보내고 결과를 남긴다(Frame·StopConnection 공통).
     void SendFrame() noexcept;
     Result<void> SubmitPending(bool connectionWork) noexcept;
     // 연결 packet 만들기 오류를 남긴다(같은 오류가 이어지면 처음 한 번).
@@ -215,6 +226,18 @@ private:
     // packets 그대로). 공급자 오류는 그 view만 빼고 Warning 한 번이다. 오류: arena 할당 실패.
     Result<Span<const render::RendererFramePacket>>
     AppendViewElements(FrameArena& arena, Span<const render::RendererFramePacket> packets) noexcept;
+    // packet의 editorView view마다 공급자의 picking 요청을 물어 그 packet의 editorPicks로 건 packet
+    // 목록을 arena에 만든다(42.9절 3 — 요청이 없으면 packets 그대로). 요청을 실은 장면에는
+    // frameNumber(lane 프레임 번호)를 알려 편집 요소 표를 남긴다(실패하면 Warning 한 번 — 그
+    // 결과의 편집 요소는 빈 곳이다). 공급자 오류는 그 view만 빼고 Warning 한 번이다. 오류: arena
+    // 할당 실패.
+    Result<Span<const render::RendererFramePacket>>
+    AppendViewPicks(FrameArena& arena, Span<const render::RendererFramePacket> packets,
+                    uint64 frameNumber) noexcept;
+    // 거둔 통지 가운데 picking readback(ReadbackReady·EditorPickReadbackTag)을 꺼내 풀어 view
+    // 공급자에 넘긴다(42.9절 3 — 통지 순서에 기대지 않는다). 다른 tag의 readback은 건드리지
+    // 않는다. 꺼내기·풀기 실패는 그 결과를 잃고 Warning 한 번이며 공급자에 잃음을 알린다.
+    void DeliverPickResults() noexcept;
     // 받아들여진 프레임 뒤 공급자에 그려짐·장면 바뀜을 알린다.
     void NotifyAccepted(Span<const render::RendererFramePacket> packets) noexcept;
     // view 등록부의 레벨 내용 로드 질의다(37.16절 STD236 — user는 이 서비스). 연결이 없으면
@@ -251,6 +274,19 @@ private:
     uint64 lastEditorElementTriangles_ = 0;
     // 공급자 편집 요소 오류를 남겼다(성공하면 지운다).
     ErrorCode reportedViewElementsError_ = ErrorCode::None;
+    // view 하나의 picking 요청을 받는 칸이다(view마다 비우고 다시 쓴다 — 42.9절 3).
+    Array<render::EditorPickRequest> viewPicks_;
+    // 푼 picking 결과 칸이다(결과마다 다시 쓴다).
+    render::EditorPickResult pickResult_;
+    // 이번에 만든 프레임의 picking 요청 수다(보내면 누계에 더한다).
+    uint64 pendingEditorPicks_ = 0;
+    uint64 editorPicksSubmitted_ = 0;
+    uint64 editorPickResultsDelivered_ = 0;
+    // 공급자 picking 요청 오류·결과 꺼내기·풀기 오류를 남겼다(성공하면 지운다).
+    ErrorCode reportedViewPicksError_ = ErrorCode::None;
+    ErrorCode reportedPickResultError_ = ErrorCode::None;
+    // 편집 요소 표를 남기지 못한 오류다(성공하면 지운다).
+    ErrorCode reportedPickFrameError_ = ErrorCode::None;
     ShellSceneTestFrame testFrame_{};
     bool testFramePending_ = false;
     bool testRemovePending_ = false;

@@ -795,6 +795,12 @@ Result<void> LowerTextureSample(LoweringContext& context) noexcept {
                                  "Tex input requires a texture value");
         }
 
+        // UE TextureSample — SVT는 MCT_Texture가 아니다(HT:7020–7024).
+        if (value.type.texture == IrTextureKind::SparseVolumeTexture) {
+            return context.Error(MaterialDiagnosticCode::TypeMismatch, "TextureObject",
+                                 "Sampling unknown texture type: SparseVolumeTexture");
+        }
+
         texture = input.Value();
         samplerType = static_cast<uint8>((value.immediate[2] >> IrTextureSamplerTypeShift) &
                                          IrTextureSamplerTypeMask);
@@ -1141,7 +1147,7 @@ Result<IrValueId> TextureInput(LoweringContext& context, StringView message,
         return input;
     }
 
-    if (value.op != IrOp::Texture) {
+    if (value.op != IrOp::Texture || value.type.texture == IrTextureKind::SparseVolumeTexture) {
         if (auto reported =
                 context.Error(MaterialDiagnosticCode::TypeMismatch, "TextureObject", message);
             !reported) {

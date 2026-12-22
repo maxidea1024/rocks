@@ -1,0 +1,136 @@
+# 3. 쿠킹
+
+스트리밍 레벨(`streaming.enabled`)의 쿠킹은 레벨 쿠킹 처리기(LevelAssetsEditor `LevelCook`)가 한다. 결과는 **쿠킹 패키지 하나**다: 주 본문(항상 로드)과 셀 표, 셀마다 본문 bulk와 의존 목록을 담는다(WSD3 — UE는 셀마다 생성 패키지를 만든다). 셀 나누기 계산은 새 Developer 모듈 `WorldStreamingEditor`가 한다(`LevelCook`이 부른다).
+
+## 3.1 입력과 검사
+
+1. 편집기 Level 본문(Actor·Component·펼친 prefab 노드·배치 기록·펼친 노드 참조 행·componentData 행), `LevelAsset::streamingDescriptors`(2.5절), 주 Level `WorldSettings::streaming`.
+2. 기술자 표 대조는 종류마다 한다(2.5절). 다르면 `CorruptData`, 진단 `StreamingDescriptorsStale`(asset = 레벨, 첫 어긋난 entity). 쿠킹은 표를 고쳐 쓰지 않는다.
+   - `Actor` 행의 `entity` 집합 = EditorOnly를 뺀 본문 저장 Actor 집합. 행마다 `type`이 Actor 클래스와 같다.
+   - `Placement` 행의 `entity` 집합 = 본문 배치 기록의 instanceGuid 집합.
+   - 본문에 있는 Actor 사이 강한·weak 참조와 펼친 노드 참조 행은 모두 표의 `references`에 있어야 한다(표에만 있는 것은 괜찮다 — 묶음이 커질 뿐이다). 펼친 노드에서 나가는 참조는 본문에 없어 표만 믿는다.
+   - 배치의 prefab이 레벨 저장 뒤에 바뀌면 bounds와 나가는 참조가 낡을 수 있다. 배치 기록의 `baseRevision`이 지금 원형과 다르면 Warning `StreamingPlacementStale`이다(쿠킹은 계속한다 — prefab 하나를 고칠 때마다 모든 레벨을 다시 저장하게 하지 않는다).
+3. 배치는 묶음·셀 규칙에서 Actor와 같게 다룬다.
+4. 같은 Level 안이라 지형 이웃 조회(LP-D24)는 스트리밍 레벨이면 레벨 하나 안에서 끝난다 — 쿠커가 행을 셀로 나누는 것은 행 쿠킹 뒤다(3.7절).
+
+## 3.2 묶음(cluster)
+
+UE `GenerateObjectsClusters`(1.2.6절)와 같다.
+
+1. 기술자 행을 꼭짓점으로, `references`를 무향 간선으로 본 연결 요소가 묶음이다. 같은 Level에 없는 entity를 가리키는 참조는 무시한다(정의상 생기지 않는다 — 진단 없음).
+2. 묶음 안 어긋남을 고친다(UE `WorldPartitionStreamingGeneration.cpp:1693-1750`). 고침은 묶음 단위이고, 고칠 때마다 Warning 한 줄(묶음의 첫 entity·고친 칸):
+   - `spatiallyLoaded`가 섞이면 묶음 전부 거짓.
+   - 런타임 층 집합이 다르면 묶음 전부 층 없음.
+   - 격자가 다르면 묶음 전부 기본 격자.
+3. 묶음 bounds = 행 bounds 합집합. 묶음의 격자·공간 여부·층은 고친 뒤 공통 값이다.
+
+## 3.3 셀 배치
+
+격자마다 UE 느슨한 계층 격자(1.2.2절) 규칙 그대로다.
+
+1. 공간 로드 묶음: bounds(2D면 Z를 0으로)에서 단계 `L = ceil(max(log2(maxLength / cellSize), 0))`, L > 0이고 단계 L−1 셀 밖으로 나간 최대 길이 < `cellSize / 4`면 L−1. 셀 좌표 = `floor((중심 − origin) / (cellSize × 2^L))`(2D면 Z 좌표 0). `maxLength` = bounds 축 길이 최댓값.
+2. 공간 밖 묶음: 공간 밖 셀(좌표 없음).
+3. 셀 열쇠 = (격자 번호, 공간 여부, L, x, y, z, 층 번호 정렬 목록). 같은 열쇠의 묶음은 한 셀이다 — **층 조합마다 다른 셀**(UE `...HashSetStreamingGeneration.cpp:83-107`).
+4. 단계 상한 `MaxStreamingCellLevel = 40`(2^40 × cellSize가 좌표 범위를 넘는다). 넘으면 `InvalidArgument`(묶음이 지나치게 크다).
+5. 셀 bounds = 셀 좌표 칸(2D면 Z 무한). 내용 bounds = 묶음 bounds 합. **소스 교차와 정렬은 내용 bounds를 쓴다**. UE 새 맵의 기본 `UseContent`와 같다(`SetDefaultValues` — `RuntimePartition.cpp:20-28`. 생성자의 `UseMinContentCellBounds`는 옛 자료 호환용이다). bounds 방식을 고르는 칸은 두지 않는다.
+
+## 3.4 격자 고르기와 다른 기능의 격자
+
+- Actor의 `runtimeGrid`가 격자를 고른다(2.3절). 지형 region은 지형이 정한 격자 이름을 `runtimeGrid`로 적는다(지형 격자 크기는 region 크기 — Terrain 9장, 셀 크기와 따로). 지형이 자기 격자를 쓰려면 맵 `grids`에 그 이름이 있어야 한다(없으면 기본 격자 + Warning — 2.3절).
+- HLOD 격자(UE HLOD partition)는 CR36이 더한다. 지금 셀 표의 `hlod`는 늘 거짓이다.
+
+## 3.5 항상 로드
+
+공간 밖이고 층이 없는 셀은 **주 본문**이다(UE가 persistent Level로 옮기는 것과 같다 — 1.2.6절). 주 본문에는 그 Actor들과 Level 단위 객체(WorldSettings·레벨 스크립트·Level 소유 객체)가 든다. 공간 밖이지만 층이 있는 셀은 셀 표의 셀이다(층 상태로만 켜진다).
+
+## 3.6 쿠킹 출력
+
+`LevelAsset`에 쿠킹 전용 필드를 더한다(`ReadOnly` — 에디터 원천에서는 비어 있다).
+
+| 필드 | 형 | 뜻 |
+| --- | --- | --- |
+| `streamingCells` | `Array<StreamingCellRecord>` | 셀 표(열쇠 순 — 3.3절 열쇠 비교, 결정적) |
+
+기존 본문 필드(`body`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount`·`assetReferences`·`softReferences`·`entityLevels`·`componentData`·`navigationData`·`lightingData`)는 **주 본문**의 것이다.
+
+`StreamingCellRecord`(`ROCKS_STRUCT`):
+
+| 칸 | 형 | 뜻 |
+| --- | --- | --- |
+| `name` | `String` | 진단 이름 `<격자>_L<L>_X<x>_Y<y>[_Z<z>]` 또는 `<격자>_NonSpatial`, 층이 있으면 `_` + 층 번호들 |
+| `grid` | `uint16` | `streaming.grids` 번호 |
+| `spatial` | `bool` | |
+| `hierarchyLevel` | `uint8` | L. 공간 밖 셀은 `NonSpatialHierarchyLevel`(255 — UE도 최댓값, `...HashSetStreamingGeneration.cpp:166`) |
+| `coordinates` | `Array<int64>`(3) | x·y·z(공간 밖이면 0) |
+| `layers` | `Array<uint16>` | `streaming.layers` 번호(정렬) |
+| `cellBounds`·`contentBounds` | `Box3d` | 3.3절. 스트리밍 판정은 `contentBounds`를 쓴다 |
+| `priority` | `int32` | 격자 `priority` + 셀 층 `priority` 합 |
+| `blockOnSlowStreaming`·`clientOnlyVisible` | `bool` | 격자 값 |
+| `hlod` | `bool` | 늘 거짓(CR36 자리) |
+| `body`·`bodyCodec`·`bodyRawBytes`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount` | 주 본문과 같은 형 | 셀 본문(레벨 본문 인코딩 그대로 — 셀 Actor만) |
+| `assets` | `Array<SoftObjectRef<>>` | 셀 본문이 Hard로 쓰는 에셋(주 본문의 `assetReferences`에 해당) |
+| `softReferences` | `Array<SoftObjectRef<>>` | 셀 본문의 Soft 값 |
+| `componentData` | `Array<LevelComponentData>` | 셀 Actor의 componentData 행 |
+
+배치 기록과 펼친 노드 참조 행은 에셋 칸이 아니라 본문 graph 안 `Level` 객체의 필드다(`Level.h` — `placements`·`expandedReferences`). 셀 본문의 `Level` 객체가 자기 셀 몫을 가진다.
+
+셀 본문을 만드는 법: 쿠킹의 임시 Registry에서 EditorOnly를 뺀 뒤, 원래 `Level`의 `actors`·배치·참조 행을 셀별 새 `Level` 객체로 옮기고 하나씩 `EncodeLevelBody`한다. 원래 `Level`에는 주 본문 몫만 남는다. 지금은 본문 하나만 인코딩하므로, 나누는 World API(`SplitLevelForCells` — 편입하지 않은 `Level` 전용, `LevelStrip`과 같은 접근 자리)를 WS3에서 더한다.
+
+규칙:
+
+1. **셀 의존은 Soft로 적는다.** 주 패키지의 Hard 의존(`assetReferences`)은 주 본문의 것만이다. 셀의 Hard 에셋은 `assets`(Soft)에 두어 주 레벨과 함께 상주하지 않게 한다. 쿠커는 원천 간선(편집기 레벨의 Hard)을 따라 그 에셋을 쿠킹 대상에 넣는다. 매니페스트 검증은 대상 밖 Soft를 오류로 잡지 않으므로(로드 때 `NotFound`), 레벨 처리기가 셀 `assets`마다 쿠킹 대상인지 따로 검사하고 아니면 `MissingDependency`로 실패한다.
+2. 셀 본문 bulk는 주 본문과 같은 배치(sidecar가 있으면 sidecar)·같은 codec을 쓴다. 셀마다 범위 읽기 한 번이다(LevelLoader 본문 읽기와 같은 길).
+3. 셀 표는 entity가 셀 하나에만 든다(셀 사이 중복 없음). 주 본문 entity와도 겹치지 않는다. 본문 인코딩은 강한 참조로 닿는 객체를 모두 담으므로, 인코딩 뒤 본문 노드의 Actor 집합이 그 셀(또는 주 본문)의 소속과 정확히 같은지 검사한다. 다르면 `CorruptData`(`StreamingDescriptorsStale`)다.
+4. `entityLevels`(SoftEntityId가 가리키는 레벨 — Prefab 14.8절)는 주 Level 것 그대로다(셀은 같은 레벨 에셋의 일부다 — 4.8절).
+5. navigation 자료·`lightingData`는 이번 개정에서 주 Level에 그대로 둔다(셀별 나누기는 Navigation·Ignis 요청 — 5.4절 WS8).
+6. 쿠킹 키: 본문·기술자 표·WorldSettings 값은 이미 패키지 콘텐츠 해시에 든다. 처리기 버전 Guid를 올린다(출력 모양이 바뀜).
+
+셀 본문의 로드 검증: 지금 쿠킹 로드 검증(`CheckLevelActors`)은 모든 `Level`에 WorldSettings 하나를 요구한다. 셀 본문용 검증 지점을 더해 WorldSettings 0개·레벨 스크립트 0개를 요구한다(하나라도 있으면 `CorruptData`). 쿠킹도 셀 본문을 쓴 뒤 같은 검증을 돌린다. 편입 쪽은 주가 아닌 `Level`의 WorldSettings 0개를 이미 받는다.
+
+## 3.7 행 나누기
+
+- componentData 행(LevelPackage 7장)은 행 `entity`가 든 셀로 간다. 쿠킹 행 키·이웃 가장자리 hash는 나누기 전에 계산한다(같은 레벨 안 조회 — 3.1절 4).
+- 펼친 노드 참조 행(Prefab 14.8절)은 referrer가 든 셀로 간다. 행은 weak 참조라 대상도 묶음 규칙(2.5절 `references`)으로 같은 셀이다. 대상이 다른 셀이면 기술자 표와 본문이 어긋난 것이라 `CorruptData`다(4.8절).
+- 배치 기록은 기술자 행(3.1절 3)이 든 셀로 간다.
+
+## 3.8 레벨 인스턴스 굽기(Prefab PF9d)
+
+UE Partitioned(1.2.7절)에 해당한다. 바깥 레벨이 스트리밍 레벨일 때만 굽는다. 바깥 레벨이 스트리밍 레벨이 아니면 레벨 인스턴스는 지금처럼 로드 때 별도 Level로 편입한다(PF9b — UE도 World Partition이 아닌 World에서는 레벨 인스턴스를 레벨 스트리밍으로 연다).
+
+1. `LevelInstanceActor`에 `ROCKS_PROPERTY(Edit) LevelInstanceRuntimeBehavior runtimeBehavior`를 더한다 — `Embedded`(기본, UE `Partitioned` — `LevelInstanceActor.cpp:33`) · `Standalone`(UE `LevelStreaming`). Prefab 34장 I1의 "칸을 두지 않는다"는 PF9d에서 바뀐다.
+2. `Embedded` 인스턴스는 쿠커가 안쪽 레벨 원천을 의존 열기(`CookDependencyOpener`)로 열고 그 기술자 표·본문을 읽어, 안쪽 Actor를 바깥 Actor처럼 묶고 나눈다. 안쪽 레벨이 스트리밍 레벨일 필요는 없다(기술자 표는 모든 레벨에 있다 — 2.5절). 이 개정 앞에 저장해 표가 없는 레벨과 표가 낡은 레벨은 `CorruptData`다(3.1절 2와 같은 진단 — 다시 저장, asset = 안쪽 레벨). 안쪽 레벨의 `streaming` 설정(격자·층 목록)은 쓰지 않는다.
+3. 안쪽 Actor의 바깥 값(UE `WorldPartitionStreamingGeneration.cpp:1221-1374`):
+   - entity = PF9b 레벨 인스턴스 편입과 같은 유도(레벨 인스턴스 Guid 사슬 + 지역 entity — WE-D15). 실행 결과의 Entity ID가 Standalone과 같다. 셀 `Level`에는 인스턴스 Guid가 없어 실행 중 유도가 돌지 않으므로, 쿠킹이 안쪽 지역 값을 담은 자리를 모두 유도한 값으로 바꾼다(8번).
+   - bounds·Transform = 인스턴스 levelTransform을 적용한 값(PF9a T1 규칙 — 편입과 같은 함수).
+   - 공간 로드 = 안쪽 값 AND 인스턴스 Actor 값. 격자 = 인스턴스 Actor 사슬의 합친 격자가 있으면 그것, 없으면 안쪽 값(가장 바깥에서 처음으로 비지 않은 값이 이긴다 — 1.2.7절). 층 = 안쪽 ∪ 인스턴스 Actor 층.
+4. 중첩 `Embedded`는 되풀이로 내려간다. 순환(조상 레벨과 같은 에셋)은 `InvalidArgument`(PF9 순환 검사와 같은 진단). 깊이 상한은 Prefab `MaxPrefabEntityPathDepth`(64).
+5. 인스턴스 Actor 자신은 쿠킹 출력에 없다(UE도 컨테이너 Actor를 셀에 넣지 않는다 — :958-967). 다른 Actor가 인스턴스 Actor를 가리키면 쿠킹 Warning과 null.
+6. 안쪽 레벨의 WorldSettings·레벨 스크립트는 굽지 않는다(바깥 레벨 것만 — UE도 하위 컨테이너의 WorldSettings를 쓰지 않는다).
+7. 의존과 쿠킹 키: 어느 인스턴스가 `Embedded`인지는 본문 안에 있어 색인만 보는 쿠커가 알 수 없다. 저장이 `Embedded` 인스턴스의 레벨 에셋 id를 색인 태그 `Level.EmbeddedLevel`(정렬, 중복 없음)로 적는다. 이 태그를 되풀이로 따라간 닫힘(중첩 포함)을 "굽는 레벨 집합"이라 한다. 바깥 레벨이 스트리밍 레벨일 때만(색인 태그 `Level.Streaming`) 쓴다.
+   - 대상 계산: 처리기가 굽는 레벨로 가는 Soft 간선에 Follow로 답한다. 안쪽 레벨의 Hard 에셋이 그 레벨을 거쳐 쿠킹 대상에 든다. 안쪽 레벨 자신의 쿠킹 패키지도 만들어진다(다른 비스트리밍 레벨이 쓸 수 있다).
+   - 의존 부분집합 검사(LP4d): 허용 집합 = 바깥 레벨의 저장 의존 ∪ 굽는 레벨들의 저장 의존.
+   - 쿠킹 키(`WriteDerivedKey`): 굽는 레벨마다 id와 콘텐츠 해시를 넣는다. 배치·componentData 쿠커의 키 입력도 굽는 레벨마다 넣는다. 태그가 가리키는 레벨이 색인에 없으면 `NotFound`다.
+   - 본문의 실제 `Embedded` 집합이 태그와 다르면 `StreamingDescriptorsStale`이다.
+8. 유도한 값으로 바꾸는 자리(편입하지 않은 사본에서 `RemapEntities`로 — 대응표 = 안쪽 저장 Actor와 펼친 노드 파생 값마다 지역 값 → 유도 값). 표에 없는 값(다른 레벨의 Entity ID)은 그대로다.
+   - Actor의 `entityGuid`, 기술자 행의 `entity`·`references`(묶음 계산이 인스턴스 사이에서 섞이지 않게).
+   - Actor·Component·배치 원소(wire payload 포함)의 `SoftEntityId`.
+   - componentData 행의 `entity`, 펼친 노드 참조 행의 대상.
+   - 조명 구움 키는 World 안 Entity Guid라 바꾼 `entityGuid`에서 그대로 나온다.
+9. 안쪽 prefab 배치: 배치의 `instanceGuid`는 그대로 두고(바꾸면 펼친 값이 Standalone과 달라진다), `PrefabPlacement`에 쿠킹 전용 칸 `levelInstanceGuid`(기본 빈 Guid)를 더해 유도한 레벨 인스턴스 Guid를 적는다. spawn은 이 칸이 있으면 소유 `Level`의 인스턴스 Guid 자리에 이것을 쓴다.
+   - 추적 열쇠 = `PrefabInstanceKey(levelInstanceGuid, instanceGuid)`. 같은 안쪽 레벨을 두 번 놓아도 부딪치지 않는다.
+   - 펼친 Actor의 Entity ID = `DeriveGuid(LevelInstanceEntityDomain, levelInstanceGuid, 지역 값)`. 셀 `Level`은 유도하지 않으므로 spawn이 유도한 값을 넘긴다. 펼친 노드끼리의 `SoftEntityId`도 같은 값으로 다시 매긴다.
+   - 소유 `Level`에 인스턴스 Guid가 있는데 이 칸도 있으면 `InvalidArgument`다.
+   - 배치 Transform에는 인스턴스 levelTransform을 곱한 값을 적는다.
+
+## 3.9 진단
+
+| 코드 | 종류 | 뜻 |
+| --- | --- | --- |
+| `StreamingDescriptorsStale` | 오류(CorruptData) | 기술자 표와 본문이 다름 — 다시 저장 |
+| `StreamingClusterFixed` | Warning | 묶음 어긋남 고침(3.2절 2) |
+| `StreamingPlacementStale` | Warning | 배치의 prefab이 레벨 저장 뒤 바뀜(3.1절 2) |
+| `StreamingUnknownGrid` | Warning | 없는 격자 이름(격자마다 한 번) |
+| `StreamingUnknownLayer` | Warning | 맵에 없는 층(층마다 한 번) |
+| `StreamingCellTooLarge` | 오류(InvalidArgument) | 단계 상한 넘음 |
+| `StreamingEmbeddedLoop` | 오류(InvalidArgument) | 굽기 순환 |
+| `StreamingEmbeddedActorReferenced` | Warning | 굽는 인스턴스 Actor를 가리키는 참조를 null로 |

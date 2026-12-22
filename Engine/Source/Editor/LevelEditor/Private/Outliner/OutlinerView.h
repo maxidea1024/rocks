@@ -10,6 +10,7 @@
 #include <EditorBackend/Selection/SelectionListener.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/DragDrop/EditorDropHint.h>
+#include <EditorFramework/Style/ClassIconCache.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <Localization/Loc.h>
 #include <UiCore/Element.h>
@@ -397,10 +398,8 @@ private:
     EditorCommands* shellCommands_ = nullptr;
     ShellExtensions* extensions_ = nullptr;
     LevelViewportTracker* viewports_ = nullptr;
-    // TypeId별 클래스 아이콘 이름이다(PlacementCatalog 표의 정적 글 — ClassIcon).
-    HashMap<TypeId, StringView> classIcons_;
-    // 클래스 아이콘을 찾지 못한 Warning을 남겼다(행마다 되풀이하지 않는다).
-    bool classIconWarned_ = false;
+    // 행의 클래스 아이콘이다(TypeId마다 기억한다 — ClassIcon).
+    ClassIconCache classIcons_;
     SharedPtr<ui::CommandList> commands_;
     // LevelEditor 셋 목록이다(선택 단축키 — 없을 수 있다).
     SharedPtr<ui::CommandList> levelCommands_;

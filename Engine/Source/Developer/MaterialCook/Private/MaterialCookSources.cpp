@@ -20,6 +20,7 @@
 #include <Material/MaterialGraphReferences.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
+#include <Material/ParameterCollectionFlatten.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <MaterialCompiler/MaterialColorCurveSnapshot.h>
@@ -29,7 +30,10 @@
 #include <Material/MaterialAggregate.h>
 #include <Material/MaterialAggregateAttribute.generated.h>
 #include <MaterialCook/MaterialCookSources.h>
+#include <MaterialCook/MaterialTextureKind.h>
 #include <NodeGraph/GraphClone.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
@@ -103,9 +107,7 @@ struct MaterialCookSources::OwnedAggregate {
 
 namespace {
 
-// float4 하나에 묶는 scalar 수다(UE DivideAndRoundUp(ScalarParameters.Num(), 4)).
-constexpr uint32 ScalarsPerVector = 4;
-// 참조 사슬(컬렉션 base·함수 인스턴스 부모) 깊이 상한이다(순환 방어 — 정상 사슬은 몇 단계다).
+// 참조 사슬(함수 인스턴스 부모) 깊이 상한이다(순환 방어 — 정상 사슬은 몇 단계다).
 // 넘으면 그 참조는 열지 못한 것으로 둔다(번역이 진단한다).
 constexpr uint32 MaxReferenceChain = 64;
 
@@ -142,31 +144,12 @@ Result<AssetId> AssetOfObject(const MaterialCookGatherContext& context,
     return Result<AssetId>::Success(pointer.Value()->Id());
 }
 
-// 텍스처 종류다(UE 텍스처 클래스 — 2D 파생(atlas)도 2D).
-bool TextureKindOf(const TypeLease& type, material::IrTextureKind& out) noexcept {
-    if (type.IsA(TypeIdOf<Texture2D>())) {
-        out = material::IrTextureKind::Texture2D;
-    } else if (type.IsA(TypeIdOf<TextureCube>())) {
-        out = material::IrTextureKind::TextureCube;
-    } else if (type.IsA(TypeIdOf<Texture2DArray>())) {
-        out = material::IrTextureKind::Texture2DArray;
-    } else if (type.IsA(TypeIdOf<TextureCubeArray>())) {
-        out = material::IrTextureKind::TextureCubeArray;
-    } else if (type.IsA(TypeIdOf<VolumeTexture>())) {
-        out = material::IrTextureKind::Texture3D;
-    } else {
-        return false;
-    }
-
-    return true;
-}
-
 } // namespace
 
 MaterialCookSources::MaterialCookSources(Allocator& allocator) noexcept
     : allocator_(&allocator), graphs_(allocator), curves_(allocator), atlases_(allocator),
       ownedCollections_(allocator), aggregates_(allocator), textures_(allocator),
-      collections_(allocator), references_(allocator) {
+      sparseVolumeTextures_(allocator), collections_(allocator), references_(allocator) {
 }
 
 MaterialCookSources::~MaterialCookSources() = default;
@@ -178,6 +161,7 @@ void MaterialCookSources::Clear() noexcept {
     ownedCollections_.Clear();
     aggregates_.Clear();
     textures_.Clear();
+    sparseVolumeTextures_.Clear();
     collections_.Clear();
     references_.Clear();
 }
@@ -256,6 +240,16 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
             const material::MaterialTextureFacts swap = textures_[at];
             textures_[at] = textures_[at - 1];
             textures_[at - 1] = swap;
+        }
+    }
+
+    for (usize index = 1; index < sparseVolumeTextures_.Size(); ++index) {
+        for (usize at = index; at > 0 && GuidLess(sparseVolumeTextures_[at].asset,
+                                                  sparseVolumeTextures_[at - 1].asset);
+             --at) {
+            const material::MaterialSparseVolumeTextureFacts swap = sparseVolumeTextures_[at];
+            sparseVolumeTextures_[at] = sparseVolumeTextures_[at - 1];
+            sparseVolumeTextures_[at - 1] = swap;
         }
     }
 
@@ -367,10 +361,13 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
         reference.object = object.Value();
         return Result<void>::Success();
     case MaterialAssetReferenceRole::SparseVolumeTexture:
-        // TODO(MPQ-SparseVolumeTexture): 에셋 클래스가 생기면(MS12a2 — 6.14절 1항) 클래스를
-        // 검사하고 referencedSparseVolumeTextures 표에 넣는다. 그때까지 노드는
-        // PrerequisiteMissing이다.
-        return Result<void>::Success();
+        // SparseVolumeTexture 파생이 아니면 표에 넣지 않는다(Texture 역할과 같다 — 6.14절 1항).
+        if (!type.Value().IsA(TypeIdOf<SparseVolumeTexture>())) {
+            return Result<void>::Success();
+        }
+
+        reference.object = object.Value();
+        return AddSparseVolumeTexture(context, asset, object.Value());
     }
 
     return Result<void>::Success();
@@ -550,6 +547,37 @@ MaterialCookSources::CollectFunctionOverrides(const MaterialCookGatherContext& c
             }
         }
 
+        // SVT override도 같은 규칙이다(6.14절 3항 — 대상은 SparseVolumeTexture 역할 참조로 열어
+        // 머티리얼 referencedSparseVolumeTextures에 넣는다).
+        for (usize at = 0; at < instance.sparseVolumeTextureOverrides.Size(); ++at) {
+            const SparseVolumeTextureParameterOverride& item =
+                instance.sparseVolumeTextureOverrides[at];
+            if (item.value.Handle().IsNull()) {
+                continue;
+            }
+
+            const AssetId volume = PackageOf(registry, context.access, item.value.Handle());
+            if (volume == AssetId{}) {
+                Log::Warning(LogMaterialCook,
+                             "Material function instance {Asset}: the sparse volume texture "
+                             "override of parameter {Parameter} has no package; it is not applied",
+                             instance.Id(), item.key.parameterId);
+                continue;
+            }
+
+            if (auto added = add(item.key, MaterialParameterType::SparseVolumeTexture, nullptr, 0,
+                                 volume.value);
+                !added) {
+                return added;
+            }
+
+            if (auto pushed = pending.TryPushBack(MaterialCookReference{
+                    material::MaterialAssetReferenceRole::SparseVolumeTexture, volume, {}});
+                !pushed) {
+                return pushed;
+            }
+        }
+
         // 아직 적용하지 않는 종류다(조용히 버리지 않는다 — MS6a와 같은 대기 종류).
         const struct {
             usize count;
@@ -557,7 +585,6 @@ MaterialCookSources::CollectFunctionOverrides(const MaterialCookGatherContext& c
         } pendingKinds[] = {{instance.fontOverrides.Size(), "font"},
                             {instance.textureCollectionOverrides.Size(), "texture collection"},
                             {instance.virtualTextureOverrides.Size(), "runtime virtual texture"},
-                            {instance.sparseVolumeTextureOverrides.Size(), "sparse volume texture"},
                             {instance.collectionOverrides.Size(), "parameter collection"},
                             {instance.staticEnumOverrides.Size(), "static enum"}};
         for (const auto& kind : pendingKinds) {
@@ -923,7 +950,7 @@ Result<void> MaterialCookSources::AddTexture(const MaterialCookGatherContext& co
 
     material::MaterialTextureFacts facts;
     facts.asset = asset;
-    if (!TextureKindOf(type.Value(), facts.kind)) {
+    if (!MaterialTextureKindOf(type.Value(), facts.kind)) {
         return Result<void>::Success();
     }
 
@@ -958,31 +985,37 @@ Result<void> MaterialCookSources::AddTexture(const MaterialCookGatherContext& co
     return textures_.TryPushBack(facts);
 }
 
+Result<void> MaterialCookSources::AddSparseVolumeTexture(const MaterialCookGatherContext& context,
+                                                         Guid asset, ObjectHandle object) noexcept {
+    // 참조 닫힘이 (역할, asset)마다 한 번만 부르므로 겹치지 않는다.
+    auto borrow = context.registry->Resolve<SparseVolumeTexture>(context.access, object);
+    auto pointer =
+        borrow ? borrow.Value().Get() : Result<SparseVolumeTexture*>::Failure(borrow.Error());
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    material::MaterialSparseVolumeTextureFacts facts;
+    facts.asset = asset;
+    facts.address[0] = pointer.Value()->addressX;
+    facts.address[1] = pointer.Value()->addressY;
+    facts.address[2] = pointer.Value()->addressZ;
+    return sparseVolumeTextures_.TryPushBack(facts);
+}
+
 Result<void> MaterialCookSources::AddCollection(const MaterialCookGatherContext& context,
                                                 Guid asset, ObjectHandle object,
                                                 MaterialCookReference& reference) noexcept {
-    // UE GetParameterIndex 배치: 가장 깊은 base부터 [scalar float4 묶음][vector]를 쌓고 자기 것이
-    // 맨 끝이다(ParameterCollection.cpp:681–732).
-    ObjectRegistry& registry = *context.registry;
-    Array<ObjectHandle> chain(*allocator_);
-    for (ObjectHandle current = object; !current.IsNull();) {
-        // base 순환·너무 깊은 사슬은 열지 못한 참조다(번역이 컬렉션 없음으로 진단한다).
-        if (chain.Size() == MaxReferenceChain) {
+    // layout은 에셋 쪽 공용 함수가 펼친다(값은 쓰지 않는다 — semantic hash 밖).
+    FlattenedParameterCollection flat(*allocator_);
+    auto flattened = FlattenParameterCollection(*context.registry, context.access, object, flat);
+    if (!flattened) {
+        // base 순환·너무 깊은 사슬·손상된 참조는 열지 못한 참조다(번역이 컬렉션 없음으로 진단한다).
+        if (flattened.Error() == ErrorCode::CorruptData) {
             return Result<void>::Success();
         }
 
-        if (auto pushed = chain.TryPushBack(current); !pushed) {
-            return pushed;
-        }
-
-        auto borrow = registry.Resolve<ParameterCollection>(context.access, current);
-        auto pointer =
-            borrow ? borrow.Value().Get() : Result<ParameterCollection*>::Failure(borrow.Error());
-        if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
-        }
-
-        current = pointer.Value()->base.Handle();
+        return flattened;
     }
 
     auto owned = UniquePtr<OwnedCollection>::TryMake(*allocator_, *allocator_);
@@ -992,40 +1025,11 @@ Result<void> MaterialCookSources::AddCollection(const MaterialCookGatherContext&
 
     OwnedCollection& collection = *owned.Value();
     collection.asset = asset;
-    uint32 vector = 0;
-    for (usize level = chain.Size(); level > 0; --level) {
-        auto borrow = registry.Resolve<ParameterCollection>(context.access, chain[level - 1]);
-        auto pointer =
-            borrow ? borrow.Value().Get() : Result<ParameterCollection*>::Failure(borrow.Error());
-        if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
-        }
-
-        const ParameterCollection& item = *pointer.Value();
-        for (usize index = 0; index < item.scalars.Size(); ++index) {
-            const material::MaterialCollectionEntry entry{
-                item.scalars[index].id, vector + static_cast<uint32>(index / ScalarsPerVector),
-                static_cast<uint8>(index % ScalarsPerVector)};
-            if (auto pushed = collection.entries.TryPushBack(entry); !pushed) {
-                return pushed;
-            }
-        }
-
-        vector +=
-            static_cast<uint32>((item.scalars.Size() + ScalarsPerVector - 1) / ScalarsPerVector);
-        for (usize index = 0; index < item.vectors.Size(); ++index) {
-            const material::MaterialCollectionEntry entry{item.vectors[index].id,
-                                                          vector + static_cast<uint32>(index),
-                                                          material::MaterialCollectionWholeVector};
-            if (auto pushed = collection.entries.TryPushBack(entry); !pushed) {
-                return pushed;
-            }
-        }
-
-        vector += static_cast<uint32>(item.vectors.Size());
+    collection.vectors = static_cast<uint32>(flat.vectors.Size());
+    if (auto copied = collection.entries.TryAppend(flat.entries.View()); !copied) {
+        return copied;
     }
 
-    collection.vectors = vector;
     reference.object = object;
     return ownedCollections_.TryPushBack(Move(owned.Value()));
 }
@@ -1040,6 +1044,17 @@ const material::MaterialGraphSnapshot& MaterialCookSources::Graph(usize index) c
 
 const material::MaterialTextureFacts* MaterialCookSources::FindTexture(Guid asset) const noexcept {
     for (const material::MaterialTextureFacts& facts : textures_) {
+        if (facts.asset == asset) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
+const material::MaterialSparseVolumeTextureFacts*
+MaterialCookSources::FindSparseVolumeTexture(Guid asset) const noexcept {
+    for (const material::MaterialSparseVolumeTextureFacts& facts : sparseVolumeTextures_) {
         if (facts.asset == asset) {
             return &facts;
         }

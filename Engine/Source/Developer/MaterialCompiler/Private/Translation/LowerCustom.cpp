@@ -466,7 +466,9 @@ Result<void> LowerCustomHlsl(LoweringContext& context) noexcept {
 
         IrValueId argument = value.Value();
         const IrType type = context.TypeOf(argument);
-        if (type.scalar == IrScalar::Texture) {
+        // SVT는 자원 하나가 아니라 Custom 인자로 넘기지 못한다(UE CustomExpression도 "Bad type").
+        const bool sparseVolume = type.texture == IrTextureKind::SparseVolumeTexture;
+        if (type.scalar == IrScalar::Texture && !sparseVolume) {
             const IrValue& texture = context.Builder().Value(argument);
             const Guid id{texture.immediate[0], texture.immediate[1]};
             const IrTextureSource source =

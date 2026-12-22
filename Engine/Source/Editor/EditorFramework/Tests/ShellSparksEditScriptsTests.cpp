@@ -24,13 +24,21 @@ using rocks::test::script_game::ProgramFolderFiles;
 using rocks::test::script_world::Logs;
 using namespace rocks::shell_sparks_edit_test;
 
+namespace {
+
+// 시험 프로젝트의 ScriptPack 에셋 id다(`/Game/P1`·`/Game/P2`).
+constexpr uint64 EditPackAsset = 7301;
+constexpr uint64 EditHeldAsset = 7302;
+
+} // namespace
+
 // 재료 없음(b-D1): 프로젝트에 Sparks 프로그램이 없으면 session·알림 없이 끝이다. 두 번째 시작은
 // Warning 뒤 무시한다.
 TEST(ShellSparksEditScripts_NoMaterialNoSession) {
     Logs logs;
     EditBench bench("none");
     REQUIRE(bench.Make());
-    bench.edit.Start(ShellTryoutScripts{}, bench.scene.base.session.Layout(), nullptr,
+    bench.edit.Start(ShellTryoutScripts{}, bench.scene.base.session.Layout(), bench.Assets(),
                      bench.Level());
     CHECK(bench.edit.Session() == nullptr);
     CHECK(!bench.edit.RebuildPending());
@@ -250,7 +258,8 @@ TEST(ShellSparksEditScripts_RebuildsWithoutLevel) {
 }
 
 // 묶기 실패(b-D7): 빈 셸 사전이면 액션 리터럴 링크가 거부되어 레벨 World가 묶이지 않은 채 열린다.
-// 실패 알림은 World마다 하나이고 표지가 선다. 에셋 리터럴은 셸 AssetManager가 없다는 글이다(S1).
+// 실패 알림은 World마다 하나이고 표지가 선다. 색인에 없는 경로의 에셋 리터럴도 같다 — 그 에셋을
+// 만들고 레벨을 다시 열면 묶인다(51장 ea-D5).
 TEST(ShellSparksEditScripts_BindFailureNotifiesOnce) {
     {
         Logs logs;
@@ -279,13 +288,52 @@ TEST(ShellSparksEditScripts_BindFailureNotifiesOnce) {
     CHECK(bench.edit.Session()->BoundWorld() == nullptr);
     bench.Tick();
     CHECK(bench.list->Count() == 1);
-    CHECK(bench.LastNoticeIs(EditAssetsText, ui::NotificationCompletionState::Fail));
+    CHECK(bench.LastNoticeIs(EditLoadFailedText, ui::NotificationCompletionState::Fail));
+    CHECK(logs.Contains("no asset has the path '/Game/P1'"));
     CHECK(logs.Errors() == 1);
-    // 고칠 수 없는 원인(셸 AssetManager 없음)은 표지를 세우지 않는다 — 다음 저장 compile이 세운다
-    // (리뷰 N1).
-    CHECK(!bench.edit.RebuildPending());
-    bench.SaveCompiled();
     CHECK(bench.edit.RebuildPending());
+
+    REQUIRE(bench.CreatePack("/Game/P1", EditPackAsset));
+    REQUIRE(bench.scene.levels->Close(true));
+    CHECK(!bench.edit.RebuildPending());
+    REQUIRE(bench.Open());
+    REQUIRE(bench.edit.Session() != nullptr);
+    CHECK(bench.edit.Session()->BoundWorld() == &bench.LevelWorld());
+    CHECK(logs.Errors() == 1);
+}
+
+// 에셋 값의 저장·다시 열기(51장 ea-D3·ea-D5): 셸 AssetManager 없이 에셋 리터럴 기본값이 그 id이고,
+// 하드 필드에 쓴 상주하지 않은 에셋이 저장·닫기·다시 열기 뒤에도 같으며 레벨은 읽기 전용이 아니다.
+TEST(ShellSparksEditScripts_AssetFieldsSurviveReopen) {
+    Logs logs;
+    EditBench bench("assetfields");
+    REQUIRE(bench.Make());
+    REQUIRE(bench.CreatePack("/Game/P1", EditPackAsset));
+    REQUIRE(bench.CreatePack("/Game/P2", EditHeldAsset));
+    REQUIRE(bench.WriteSpecial(EditProgramAsset, EditAssetManifest));
+    bench.Start();
+    REQUIRE(bench.Open());
+    REQUIRE(bench.edit.Session()->BoundWorld() == &bench.LevelWorld());
+    const ObjectHandle packed = bench.SpawnType(EditPackedType);
+    REQUIRE(!packed.IsNull());
+    CHECK(bench.AssetIs(packed, EditPackId, EditPackAsset));
+    CHECK(bench.AssetIs(packed, EditHeldId, 0));
+    REQUIRE(bench.WriteAsset(packed, EditHeldId, EditHeldAsset));
+    CHECK(bench.AssetIs(packed, EditHeldId, EditHeldAsset));
+    const Guid entity = bench.LevelWorld().GetEntityId(packed);
+    REQUIRE(entity != Guid{});
+    REQUIRE(bench.scene.SaveSettled());
+
+    REQUIRE(bench.scene.levels->Close());
+    REQUIRE(bench.Open());
+    CHECK(!bench.scene.levels->IsReadOnly());
+    const ObjectHandle reopened = bench.LevelWorld().FindActorByEntityId(entity);
+    REQUIRE(!reopened.IsNull());
+    CHECK(bench.AssetIs(reopened, EditPackId, EditPackAsset));
+    CHECK(bench.AssetIs(reopened, EditHeldId, EditHeldAsset));
+    bench.Tick();
+    CHECK(bench.list->Count() == 0);
+    CHECK(logs.Warnings() == 0);
 }
 
 // drain 불완전(rm-D2): drain 전에 적용이 두 번이면(시험이 session에 직접 적용) 기록부가 비고

@@ -16,6 +16,7 @@
 namespace rocks {
 class AssetManager;
 class ProjectLayout;
+class ScriptAssetLookup;
 class ScriptProgramHost;
 class ScriptSession;
 class ScriptWorldRegistryBinder;
@@ -36,6 +37,19 @@ class EditorNotifications;
 class ShellOuterSubsystems;
 class ShellSparksSave;
 
+// 편집 bridge의 에셋 재료다(Docs/Design/ScriptRuntime/51-EditAssets.ko.md ea-D5).
+//
+// - manager: `Soft.Load`가 로드하는 AssetManager(셸은 ShellSceneConnection::Manager()). null이면 그
+//   로드가 실패로 끝난다(링크는 된다).
+// - lookup: 에셋 리터럴과 필드 값의 경로·타입을 답하는 저작 색인 조회다(셸은
+//   ScriptAssetIndexLookup). 둘 다 null이면 에셋을 쓰는 프로그램의 링크가 거부된다.
+//
+// 수명: 가리키는 것은 받는 ShellSparksEditScripts보다 오래 산다.
+struct ShellSparksEditAssets {
+    AssetManager* manager = nullptr;
+    const ScriptAssetLookup* lookup = nullptr;
+};
+
 // 레벨 편집 World의 Sparks session 소유자다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 —
 // UE 편집 World의 Blueprint 클래스 등록에 대응). 셸 수명 동안 ScriptProgramHost 하나를 쥐고 그
 // session을 셸 바깥 subsystem 표에 넣어 레벨 편집 World의 Sparks 서비스가 묶게 한다. 저장 compile이
@@ -44,14 +58,15 @@ class ShellSparksSave;
 // 적용할 수 없는 바뀜이면 host를 다시 세운다.
 //
 // RunWindows가 ShellOuterSubsystems 바로 뒤·ShellLevels 앞에 만들고(WorldEndHook()을 ShellLevels에
-// 넘긴다), 첫 레벨 열기 전에 Start를 부르며, 레벨 재료보다 먼저 BeginShutdown을 부르게 scope 종료에
-// 건다.
+// 넘긴다), viewport AssetManager가 선 뒤·첫 레벨 열기 전에 Start를 부르며, 레벨 재료보다 먼저
+// BeginShutdown을 부르게 scope 종료에 건다.
 //
 // 사용 예:
 //   ShellSparksEditScripts editScripts(allocator, outerSubsystems, notifications);
 //   ShellLevels levels(..., outerSubsystems.Lookup(), editScripts.WorldEndHook(), ...);
 //   ROCKS_ON_SCOPE_EXIT { editScripts.BeginShutdown(); };
-//   editScripts.Start(tryoutScripts, assets.Session().Layout(), nullptr,
+//   editScripts.Start(tryoutScripts, assets.Session().Layout(),
+//                     {sceneConnection.Manager(), &editAssetLookup},
 //                     {&assets.Hooks(), &assets.Types(), shellTags.Dictionary(), settings});
 //   ... 셸 프레임마다 editScripts.Tick(&levels.Session(), &sparksSave) ...
 //
@@ -75,16 +90,16 @@ public:
     // 프로젝트 프로그램(Editor 타깃 `Program.sparkprogram.json`)을 읽어 session을 세운다(b-D1).
     // 재료가 비면 Info 뒤 session 없이 끝이다. 목록이 없으면 빈 프로그램 session이다(첫 저장
     // compile이 reload로 더한다). 읽기 실패는 Warning·실패 알림과 다시 세움 표지다(b-D3). assets는
-    // 편집 bridge의 AssetManager(없으면 null — 에셋 리터럴 링크가 거부된다, 32.128절 b-D2)다. 두 번
-    // 부르면 아무것도 하지 않는다(Warning). level은 레벨 사본 binder 재료다(hooks·types가 null이면
-    // binder 없음 — 32.129절 c-D2). 재료가 비어도 binder는 건다(host 없는 binder — 레벨의 Sparks
-    // 클래스 노드는 모르는 형).
-    void Start(const ShellTryoutScripts& scripts, const ProjectLayout& layout, AssetManager* assets,
-               const ShellSparksLevelContext& level) noexcept;
+    // 편집 bridge의 에셋 재료다(51장 ea-D5). 두 번 부르면 아무것도 하지 않는다(Warning). level은
+    // 레벨 사본 binder 재료다(hooks·types가 null이면 binder 없음 — 32.129절 c-D2). 재료가 비어도
+    // binder는 건다(host 없는 binder — 레벨의 Sparks 클래스 노드는 모르는 형).
+    void Start(const ShellTryoutScripts& scripts, const ProjectLayout& layout,
+               const ShellSparksEditAssets& assets, const ShellSparksLevelContext& level) noexcept;
 
     // Start와 같되 목록 경로를 직접 받는다(Start가 프로젝트 재료로 경로를 만들어 부른다 — 시험은
     // 임시 폴더의 목록을 넘긴다). 목록이 없으면 빈 프로그램 session이다.
-    void StartProgram(StringView programFile, const ProjectLayout& layout, AssetManager* assets,
+    void StartProgram(StringView programFile, const ProjectLayout& layout,
+                      const ShellSparksEditAssets& assets,
                       const ShellSparksLevelContext& level) noexcept;
 
     // 셸이 닫히기 시작했다(레벨 세션 소멸의 hook에서 다시 세우지 않는다 — 32.104절 f3-D9).
@@ -145,7 +160,7 @@ private:
     ShellOuterSubsystems& outerSubsystems_;
     EditorNotifications& notifications_;
     const ProjectLayout* layout_ = nullptr;
-    AssetManager* assets_ = nullptr;
+    ShellSparksEditAssets assets_;
     String programFile_;
     UniquePtr<input::ActionNameDictionary> actions_;
     UniquePtr<ScriptProgramHost> host_;

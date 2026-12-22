@@ -70,7 +70,7 @@ RenderLane::Post(표면 작업) ──────────▶ 스왑체인 �
 1. 새 프레임 packet 차단.
 2. 마지막 slot의 GPU 완료 대기.
 3. 최종 GC와 `Retire` drain을 closure가 닫힐 때까지 반복한다. 최종 GC가 에셋을 파괴해 생긴 `Retire`도 이 반복에서 처리된다. 렌더 lane은 이 단계 내내 살아 있다.
-4. 엔진 셰이더 집합·내장 자원 `Retire`, 파이프라인 캐시 비우기, 회수 완료 대기.
+4. 엔진 셰이더 집합·내장 자원 `Retire`, 파이프라인 캐시 비우기, 회수 완료 대기. `OnLaneStop`은 lane 작업 안에서 `Retire`를 게시하므로, 게임 lane은 종료 작업이 끝난 것(마커)을 먼저 기다린 뒤 `Retire` drain을 한다. 종료 작업과 함께 게시한 마커 하나로는 그 뒤에 선 `Retire`를 놓쳐 남은 handle을 `Busy`로 잘못 알린다(2026-12-22 — Strata 셀프 테스트에서 확인).
 5. 스왑체인 파괴(표면 작업).
 6. 렌더 lane Drain(남은 작업 0 확인).
 7. 장치 소유권을 게임 lane으로 되돌림 → lane Join.

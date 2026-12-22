@@ -12,6 +12,10 @@
       "source": "Cook Bulk Codec",
       "context": "rocks::CookBulkCodec DisplayName"
     },
+    "09fa4a4a-861c-0833-265f-5bf073bdb040": {
+      "source": "Low Quality Lightmaps",
+      "context": "rocks::TargetProfile::lowQualityLightmaps DisplayName"
+    },
     "0b57c801-67aa-f1be-43f7-555a8b2aeb01": {
       "source": "None",
       "context": "rocks::CookBulkCodec::None DisplayName"
@@ -255,6 +259,10 @@
     "f9482bc2-2146-34dd-5b0a-977edbd8264f": {
       "source": "Bulk Alignment",
       "context": "rocks::TargetProfile::bulkAlignment DisplayName"
+    },
+    "ffb5fe2f-6ef3-ca69-c390-bafa24a132dc": {
+      "source": "High Quality Lightmaps",
+      "context": "rocks::TargetProfile::highQualityLightmaps DisplayName"
     }
   }
 }

@@ -14,16 +14,17 @@ namespace {
 
 using Part = EditorViewportGizmoPart;
 
-// 축 색(선형 — UE AxisDisplayInfo::GetAxisColor)이다.
-constexpr LinearColor GizmoAxisColors[3] = {
-    {0.594f, 0.0197f, 0.0f, 1.0f}, {0.1349f, 0.3959f, 0.0f, 1.0f}, {0.0251f, 0.207f, 0.85f, 1.0f}};
-// 상태 색(선형 — UE FTransformGizmoStyle HoverColor·InteractColor·GreyColor·WhiteColor)이다.
+// 끌기 가이드와 같이 쓰는 색이다.
+using detail::GizmoAxisColors;
+using detail::GizmoInteractColor;
+using detail::GizmoWhiteColor;
+// 상태 색(선형 — UE FTransformGizmoStyle HoverColor·GreyColor)이다.
 constexpr LinearColor GizmoHoverColor{1.0f, 0.552619f, 0.024453f, 1.0f};
-constexpr LinearColor GizmoInteractColor{1.0f, 1.0f, 0.0f, 1.0f};
 constexpr LinearColor GizmoGreyColor{0.6f, 0.6f, 0.6f, 1.0f};
-constexpr LinearColor GizmoWhiteColor{0.9f, 0.9f, 0.9f, 1.0f};
 // 원점 점 색(UE Translate Uniform Colors 기본 FLinearColor::White)이다.
 constexpr LinearColor GizmoOriginColor{1.0f, 1.0f, 1.0f, 1.0f};
+// arcball 테두리 색(UE FGizmoElementRotateArcballStyle LineColors — 0.9 × 0.25)이다.
+constexpr LinearColor GizmoArcballLineColor{0.225f, 0.225f, 0.225f, 1.0f};
 // 음영 바탕 밝기(UE ShadingAmbient — 42.8절 3 headlight 근사)다.
 constexpr float GizmoShadingAmbient = 0.8f;
 // 조각 수다(UE 화살표 NumSides 32, 고리 NumSegments 64·NumInnerSlices 8).
@@ -328,11 +329,12 @@ Vec3d GizmoAnchorOf(const detail::GizmoSpace& space, Part part) noexcept {
     return space.origin;
 }
 
-// 부위 색이다(끄는 부위는 노랑, hover는 주황, 아니면 기본).
+// 부위 색이다(끄는 부위는 노랑, hover는 주황, 아니면 기본 — 끄는 부위와 함께 움직이는 크기 축도
+// 기본이다).
 LinearColor GizmoPartColor(const EditorViewportGizmoState& state, Part part,
                            const LinearColor& normal) noexcept {
     if (state.active != Part::None) {
-        return GizmoInteractColor;
+        return state.active == part ? GizmoInteractColor : normal;
     }
 
     return state.hovered == part ? GizmoHoverColor : normal;
@@ -362,15 +364,23 @@ Result<void> DrawGizmoPart(GizmoPainter& painter, const detail::GizmoSpace& spac
     case Part::ScaleY:
     case Part::ScaleZ: {
         const LinearColor color = GizmoPartColor(state, part, GizmoAxisColors[axis]);
+        // 끄는 동안 머리는 끈 거리만큼 옮겨 가고, 줄이면 몸통이 그만큼 짧아진다(42.8절 8 — UE
+        // UGizmoElementScaleAxis::Render).
+        const double shift = detail::GizmoComponent(state.scaleDrag, axis) / space.unitPixels;
         const double bodyEnd = detail::GizmoAxisOffset + detail::GizmoScaleAxisLength;
-        if (auto body = painter.Cylinder(axis, detail::GizmoAxisOffset, bodyEnd,
-                                         detail::GizmoAxisRadius, color);
-            !body) {
-            return body;
+        const double bodyLength = detail::GizmoScaleAxisLength + math::Min(shift, 0.0);
+        if (bodyLength > 0.0) {
+            if (auto body = painter.Cylinder(axis, detail::GizmoAxisOffset,
+                                             detail::GizmoAxisOffset + bodyLength,
+                                             detail::GizmoAxisRadius, color);
+                !body) {
+                return body;
+            }
         }
 
         const double half = detail::GizmoScaleHeadSize * 0.5;
-        const Vec3d center = space.origin + space.axes[axis] * ((bodyEnd + half) * space.unitWorld);
+        const Vec3d center =
+            space.origin + space.axes[axis] * ((bodyEnd + half + shift) * space.unitWorld);
         return painter.Box(center, Vec3d(half, half, half), color);
     }
     case Part::TranslateXY:
@@ -479,7 +489,8 @@ Result<void> AppendEditorViewportGizmo(const EditorViewportProjection& projectio
     GizmoDrawItem items[GizmoMaxDrawItems];
     usize count = 0;
     for (const Part part : detail::GizmoPartsOf(state.mode)) {
-        if (state.active != Part::None && state.active != part) {
+        if (state.active != Part::None && state.active != part &&
+            !detail::GizmoScaleDragMovesAxis(state.active, part)) {
             continue;
         }
 
@@ -503,15 +514,25 @@ Result<void> AppendEditorViewportGizmo(const EditorViewportProjection& projectio
     }
 
     GizmoPainter painter(projection, space, out);
+    // arcball 테두리는 고리 뒤다(UE ViewDepthOffset 100 — 채움은 UI 층 가이드가 그린다, 42.8절 8).
+    if (state.mode == EditorViewportGizmoMode::Rotate &&
+        (state.active == Part::None || state.active == Part::RotateArcball)) {
+        const float thickness = static_cast<float>(detail::GizmoArcballLinePixels) * state.dpiScale;
+        if (auto circle =
+                painter.ScreenCircle(detail::GizmoRingRadius, thickness, GizmoArcballLineColor);
+            !circle) {
+            return circle;
+        }
+    }
+
     for (usize index = 0; index < count; ++index) {
         if (auto drawn = DrawGizmoPart(painter, space, state, items[index].part); !drawn) {
             return drawn;
         }
     }
 
-    // 이동 원점 점은 맨 위다(UE OriginElement).
-    if (state.mode == EditorViewportGizmoMode::Translate &&
-        (state.active == Part::None || state.active == Part::TranslateScreen)) {
+    // 이동 원점 점은 맨 위다(UE OriginElement — 끄는 동안에도 점선이 닿는 지금 원점을 보인다).
+    if (state.mode == EditorViewportGizmoMode::Translate) {
         return painter.Disc(detail::GizmoOriginRadius, GizmoOriginColor);
     }
 

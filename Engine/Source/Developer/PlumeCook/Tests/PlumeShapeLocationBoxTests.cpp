@@ -19,16 +19,17 @@ constexpr float SlBoundTolerance = 0.0001f;
 void SlBoxInputs(BenchChain& chain, const SlBoxCase& test) noexcept {
     const SlBoxCase base;
     SlWriteOrigin(chain, test.origin);
-    SlWriteInt(chain, "ShapeLocation.Random Seed", "int", test.randomSeed, base.randomSeed);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Random Seed", "int", test.randomSeed,
+                           base.randomSeed);
     SlWrite(chain, "ShapeLocation.Box Size", "vec3", test.boxSize.v, base.boxSize.v, VmVector3);
     SlWrite(chain, "ShapeLocation.Box Midpoint", "vec3", test.boxMidpoint.v, base.boxMidpoint.v,
             VmVector3);
     SlWrite(chain, "ShapeLocation.Surface Only Band Thickness", "float", &test.bandThickness,
             &base.bandThickness, 1);
-    SlWriteInt(chain, "ShapeLocation.Surface Expansion Mode", PlumeExpansionModeTypeName,
-               test.expansionMode, base.expansionMode);
-    SlWriteInt(chain, "ShapeLocation.Normalize Band Thickness", "bool",
-               test.normalizeBand ? VmTrue : 0, base.normalizeBand ? VmTrue : 0);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Surface Expansion Mode",
+                           PlumeExpansionModeTypeName, test.expansionMode, base.expansionMode);
+    BenchWriteBoolIfChanged(chain, "ShapeLocation.Normalize Band Thickness", test.normalizeBand,
+                            base.normalizeBand);
     SlWrite(chain, "ShapeLocation.Plane Size", "vec2", test.planeSize, base.planeSize,
             SlVector2Lanes);
     SlWrite(chain, "ShapeLocation.Plane Midpoint", "vec2", test.planeMidpoint, base.planeMidpoint,

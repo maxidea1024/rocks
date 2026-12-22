@@ -1427,6 +1427,8 @@ private:
     mutable uint64 validationErrors_ = 0;
     // 검증 메시지 원문을 ID마다 한 번만 남긴다(DrainValidationMessages가 쓴다).
     mutable ValidationMessageFilter validationFilter_;
+    // DXGI 메시지의 거르개다(ID 공간이 장치 메시지와 다르다).
+    mutable ValidationMessageFilter dxgiValidationFilter_;
     // 마지막 실패의 API 호출 이름·원본 HRESULT다(DeviceCreateReport).
     char failureStage_[sizeof(DeviceCreateReport{}.stage)]{};
     HRESULT failureResult_ = S_OK;

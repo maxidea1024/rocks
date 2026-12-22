@@ -12,8 +12,8 @@
 //   공유 샘플러                SharedWrapSampler·SharedClampSampler
 //   SVT slot k(Renderer 48.10절 2) page table MaterialTexture<k>, tile
 //   MaterialTexture<k>TileA·TileB,
-//                              그 짝 샘플러 MaterialTexture<k>TileASampler·TileBSampler
-//                              (ShaderSystem 7.2절 9항 — 텍스처마다 하나), packed 블록
+//                              tile 샘플러 MaterialTexture<k>TileASampler·TileBSampler(텍스처
+//                              X마다 XSampler 하나 — ShaderSystem 7.2절 9항), packed 블록
 //                              MaterialTexture<k>Uniforms(MaterialTexture<k>Packed0·Packed1)
 //
 // 사용 예(렌더러가 slot 자리를 찾을 때):

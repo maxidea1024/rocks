@@ -1,8 +1,10 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Time/GameClock.h>
 #include <RenderData/RenderSparseVolumeTextureStream.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // SVT 장면 연결 시험이다(Docs/Design/Renderer 48.9절 10 — SVT3b): 사용자 수와 렌더러 id, 자원이
@@ -17,6 +19,86 @@ using namespace rocks::test::render_scene_test_support;
 
 constexpr AssetId SvtAsset{Guid{0x5253535654000000ull, 10}};
 constexpr AssetId UnusedSvtAsset{Guid{0x5253535654000000ull, 11}};
+constexpr AssetId SecondSvtAsset{Guid{0x5253535654000000ull, 12}};
+constexpr AssetId SecondMaterial{Guid{0x5253535654000000ull, 13}};
+
+// material을 Ready로 두고 SVT 표 칸을 정한다.
+void ReadyWithVolumes(FakeResources& resources, AssetId material,
+                      Span<const AssetId> volumes) noexcept {
+    FakeResources::Entry& entry = resources.Ensure(material);
+    entry.state = MaterialRenderState::Ready;
+    entry.volumeCount = volumes.Size();
+    for (usize index = 0; index < volumes.Size(); ++index) {
+        entry.volumes[index] = volumes[index];
+    }
+}
+
+// 렌더 장면 Warning·Error 수를 센다(이 범위 동안 Log::*가 여기로 간다).
+struct ConnectionLogs {
+    ConnectionLogs() noexcept : logs(logAllocator, Config()), installed(logs) {
+        started = logs.Start().IsOk() && logs.AddSink(sink).IsOk();
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Warning;
+        return config;
+    }
+
+    uint32 Warnings() noexcept {
+        (void)logs.Pump();
+        return sink.warnings;
+    }
+
+    uint32 Errors() noexcept {
+        (void)logs.Pump();
+        return sink.errors;
+    }
+
+    class Sink final : public RuntimeLogSink {
+    public:
+        Result<void> Write(const LogEvent& event) noexcept override {
+            if (event.category == StringView("WorldIntegration.RenderScene")) {
+                warnings += event.level == LogLevel::Warning ? 1u : 0u;
+                errors += event.level == LogLevel::Error ? 1u : 0u;
+            }
+
+            return Result<void>::Success();
+        }
+
+        uint32 warnings = 0;
+        uint32 errors = 0;
+    };
+
+    Sink sink;
+    SystemAllocator logAllocator;
+    LogSystem logs;
+    LogInstallScope installed;
+    bool started = false;
+};
+
+// 기본 머티리얼을 실은 첫 프레임을 받아들인다(뒤 프레임은 시험이 더한 것만 싣는다).
+bool Prime(SceneRig& rig) noexcept {
+    RenderSceneFrame frame;
+    if (!rig.Frame(frame)) {
+        return false;
+    }
+
+    rig.connection->Commit(true);
+    return true;
+}
+
+// 받아들인 뒤 lane 표지를 기다려 Retiring 항목을 놓는다.
+bool Accept(SceneRig& rig) noexcept {
+    rig.connection->Commit(true);
+    if (!rig.Settle()) {
+        return false;
+    }
+
+    rig.connection->Update();
+    return true;
+}
 
 } // namespace render_scene_sparse_volume_texture_tests_file
 
@@ -127,6 +209,248 @@ TEST(WorldIntegration_RenderSceneSparseVolumeTextures) {
     CHECK(rig.connection->PendingReleases() == 0);
     CHECK(rig.resources.Find(SvtAsset)->releases == 2);
     CHECK(rig.resources.Find(SvtAsset)->svtAddsSent == 2);
+}
+
+// 머티리얼 SVT(MaterialSystem 6.14절 8항): 이미 준비된 SVT는 머티리얼과 같은 packet에 실리고 desc가
+// 같은 id를 갖는다. null 칸은 null id다. 거부되면 같은 id로 다시 싣고 사용자는 그대로다.
+TEST(WorldIntegration_RenderSceneMaterialSparseVolumeSamePacket) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    REQUIRE(Prime(rig));
+    const AssetId volumes[] = {SvtAsset, AssetId{}};
+    ReadyWithVolumes(rig.resources, MaterialAsset, volumes);
+    rig.resources.Ensure(SvtAsset).svtState = SparseVolumeTextureRenderState::Ready;
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+
+    render::RenderSparseVolumeTextureId id;
+    for (bool accepted : {false, true}) {
+        RenderSceneFrame frame;
+        REQUIRE(rig.Frame(frame));
+        const render::SceneChangeList& changes = frame.packets[0].changes;
+        REQUIRE(changes.sparseVolumeTextureAdds.Size() == 1);
+        REQUIRE(changes.materialAdds.Size() == 1);
+        CHECK(id.IsNull() || changes.sparseVolumeTextureAdds[0].id == id);
+        id = changes.sparseVolumeTextureAdds[0].id;
+        CHECK(!id.IsNull());
+        const render::RenderMaterialDesc& desc = changes.materialAdds[0].desc;
+        CHECK(desc.referencedSparseVolumeTextureCount == 2);
+        REQUIRE(desc.sparseVolumeTextures.Size() == 2);
+        CHECK(desc.sparseVolumeTextures[0] == id);
+        CHECK(desc.sparseVolumeTextures[1].IsNull());
+        CHECK(rig.resources.Find(SvtAsset)->users == 1);
+        rig.connection->Commit(accepted);
+    }
+
+    // 다음 프레임에는 추가가 없다. 컴포넌트를 지우면 머티리얼과 SVT 제거가 같은 packet이다.
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.sparseVolumeTextureAdds.IsEmpty());
+    CHECK(frame.packets[0].changes.materialAdds.IsEmpty());
+    REQUIRE(Accept(rig));
+    REQUIRE(rig.world->DestroyComponent(component));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialRemoves.Size() == 1);
+    REQUIRE(frame.packets[0].changes.sparseVolumeTextureRemoves.Size() == 1);
+    CHECK(frame.packets[0].changes.sparseVolumeTextureRemoves[0] == id);
+    CHECK(rig.connection->LiveSparseVolumeTextures() == 0);
+    REQUIRE(Accept(rig));
+    CHECK(rig.connection->PendingReleases() == 0);
+    CHECK(rig.resources.Find(SvtAsset)->releases == 1);
+}
+
+// SVT가 Loading이면 머티리얼 추가를 미루고, Ready·Failed로 모두 정해지면 싣는다. Failed 칸은 null
+// id다.
+TEST(WorldIntegration_RenderSceneMaterialSparseVolumeWaits) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    REQUIRE(Prime(rig));
+    const AssetId volumes[] = {SvtAsset, SecondSvtAsset};
+    ReadyWithVolumes(rig.resources, MaterialAsset, volumes);
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialAdds.IsEmpty());
+    CHECK(frame.packets[0].changes.sparseVolumeTextureAdds.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 하나만 정해지면 그 SVT는 실리지만 머티리얼은 기다린다.
+    rig.resources.Ensure(SvtAsset).svtState = SparseVolumeTextureRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.sparseVolumeTextureAdds.Size() == 1);
+    const render::RenderSparseVolumeTextureId id =
+        frame.packets[0].changes.sparseVolumeTextureAdds[0].id;
+    CHECK(frame.packets[0].changes.materialAdds.IsEmpty());
+    rig.connection->Commit(true);
+
+    rig.resources.Ensure(SecondSvtAsset).svtState = SparseVolumeTextureRenderState::Failed;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.sparseVolumeTextureAdds.IsEmpty());
+    REQUIRE(frame.packets[0].changes.materialAdds.Size() == 1);
+    const render::RenderMaterialDesc& desc = frame.packets[0].changes.materialAdds[0].desc;
+    REQUIRE(desc.sparseVolumeTextures.Size() == 2);
+    CHECK(desc.sparseVolumeTextures[0] == id);
+    CHECK(desc.sparseVolumeTextures[1].IsNull());
+    CHECK(rig.resources.Find(SvtAsset)->users == 1);
+    CHECK(rig.resources.Find(SecondSvtAsset)->users == 1);
+    REQUIRE(Accept(rig));
+
+    // 머티리얼을 지우면 Failed SVT의 사용자도 풀린다. 보낸 적이 없으므로 제거는 하나(Ready 몫)다.
+    REQUIRE(rig.world->DestroyComponent(component));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.sparseVolumeTextureRemoves.Size() == 1);
+    CHECK(frame.packets[0].changes.sparseVolumeTextureRemoves[0] == id);
+    REQUIRE(Accept(rig));
+    CHECK(rig.resources.Find(SvtAsset)->releases == 1);
+    CHECK(rig.resources.Find(SecondSvtAsset)->releases == 1);
+    CHECK(rig.connection->LiveSparseVolumeTextures() == 0);
+}
+
+// SVT를 기다리는 동안 머티리얼을 놓으면 SVT 사용자를 바로 놓고 추가·제거를 싣지 않는다.
+TEST(WorldIntegration_RenderSceneMaterialSparseVolumeUnsentRelease) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    REQUIRE(Prime(rig));
+    const AssetId volumes[] = {SvtAsset};
+    ReadyWithVolumes(rig.resources, MaterialAsset, volumes);
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.connection->LiveSparseVolumeTextures() == 1);
+    REQUIRE(Accept(rig));
+
+    REQUIRE(rig.world->DestroyComponent(component));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialRemoves.IsEmpty());
+    CHECK(frame.packets[0].changes.sparseVolumeTextureAdds.IsEmpty());
+    CHECK(frame.packets[0].changes.sparseVolumeTextureRemoves.IsEmpty());
+    CHECK(rig.connection->LiveSparseVolumeTextures() == 0);
+    CHECK(rig.resources.Find(SvtAsset)->releases == 1);
+    REQUIRE(Accept(rig));
+}
+
+// 한 칸의 요청이 실패하면 그 칸만 null이고 Warning 하나다. 머티리얼은 나머지 SVT로 실린다.
+TEST(WorldIntegration_RenderSceneMaterialSparseVolumeRefusedSlot) {
+    ConnectionLogs logs;
+    REQUIRE(logs.started);
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    REQUIRE(Prime(rig));
+    const AssetId volumes[] = {SecondSvtAsset, SvtAsset};
+    ReadyWithVolumes(rig.resources, MaterialAsset, volumes);
+    rig.resources.Ensure(SvtAsset).svtState = SparseVolumeTextureRenderState::Ready;
+    rig.resources.refusedVolume = SecondSvtAsset;
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    RenderSceneFrame frame;
+    for (bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].changes.sparseVolumeTextureAdds.Size() == 1);
+        REQUIRE(frame.packets[0].changes.materialAdds.Size() == 1);
+        const render::RenderMaterialDesc& desc = frame.packets[0].changes.materialAdds[0].desc;
+        REQUIRE(desc.sparseVolumeTextures.Size() == 2);
+        CHECK(desc.sparseVolumeTextures[0].IsNull());
+        CHECK(desc.sparseVolumeTextures[1] ==
+              frame.packets[0].changes.sparseVolumeTextureAdds[0].id);
+        rig.connection->Commit(accepted);
+    }
+
+    CHECK(logs.Warnings() == 1);
+    REQUIRE(rig.world->DestroyComponent(component));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.sparseVolumeTextureRemoves.Size() == 1);
+    REQUIRE(Accept(rig));
+}
+
+// 목록 기록 할당이 실패하면 그 머티리얼만 싣지 않고 매 프레임 다시 시도한다. Error는 한 번이고
+// SVT 사용자는 남지 않는다.
+TEST(WorldIntegration_RenderSceneMaterialSparseVolumeRecordFailure) {
+    SystemAllocator inner;
+    test::NFailAllocator gate(inner);
+    ConnectionLogs logs;
+    REQUIRE(logs.started);
+    SceneRig rig;
+    rig.connectionAllocator = &gate;
+    REQUIRE(rig.Begin());
+    REQUIRE(Prime(rig));
+    ObjectHandle actor;
+    REQUIRE(!rig.AddMesh(actor).IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    const AssetId volumes[] = {SvtAsset};
+    ReadyWithVolumes(rig.resources, MaterialAsset, volumes);
+    rig.resources.Ensure(SvtAsset).svtState = SparseVolumeTextureRenderState::Ready;
+
+    // 매 프레임 BuildFrame의 첫 할당(SVT 목록 복사)이 실패한다.
+    constexpr uint32 FailingFrames = 3;
+    for (uint32 attempt = 0; attempt < FailingFrames; ++attempt) {
+        (void)rig.arena.Reset();
+        REQUIRE(rig.world->Tick(1.0 / 60.0));
+        rig.connection->Update();
+        gate.FailOnAttempt(1);
+        auto built = rig.connection->BuildFrame(rig.arena, nullptr, nullptr, frame);
+        gate.DisableFailure();
+        REQUIRE(built);
+        CHECK(frame.packets[0].changes.materialAdds.IsEmpty());
+        CHECK(rig.connection->LiveSparseVolumeTextures() == 0);
+        rig.connection->Commit(true);
+    }
+
+    CHECK(logs.Errors() == 1);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.sparseVolumeTextureAdds.Size() == 1);
+    CHECK(rig.resources.Find(SvtAsset)->users == 1);
+    rig.connection->Commit(true);
+    CHECK(logs.Errors() == 1);
+}
+
+// 두 머티리얼이 SVT 하나를 나눠 쓰면 추가 하나이고, 마지막 머티리얼과 함께 제거한다.
+TEST(WorldIntegration_RenderSceneMaterialSparseVolumeShared) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    REQUIRE(Prime(rig));
+    const AssetId volumes[] = {SvtAsset};
+    ReadyWithVolumes(rig.resources, MaterialAsset, volumes);
+    ReadyWithVolumes(rig.resources, SecondMaterial, volumes);
+    rig.resources.Ensure(SvtAsset).svtState = SparseVolumeTextureRenderState::Ready;
+    ObjectHandle firstActor;
+    ObjectHandle secondActor;
+    const ObjectHandle first = rig.AddMeshTo(*rig.world, firstActor, MaterialAsset);
+    const ObjectHandle second = rig.AddMeshTo(*rig.world, secondActor, SecondMaterial);
+    REQUIRE(!first.IsNull() && !second.IsNull());
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.sparseVolumeTextureAdds.Size() == 1);
+    const render::RenderSparseVolumeTextureId id =
+        frame.packets[0].changes.sparseVolumeTextureAdds[0].id;
+    REQUIRE(frame.packets[0].changes.materialAdds.Size() == 2);
+    for (const render::RenderMaterialAdd& material : frame.packets[0].changes.materialAdds) {
+        REQUIRE(material.desc.sparseVolumeTextures.Size() == 1);
+        CHECK(material.desc.sparseVolumeTextures[0] == id);
+    }
+
+    REQUIRE(Accept(rig));
+    REQUIRE(rig.world->DestroyComponent(first));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialRemoves.Size() == 1);
+    CHECK(frame.packets[0].changes.sparseVolumeTextureRemoves.IsEmpty());
+    REQUIRE(Accept(rig));
+    REQUIRE(rig.world->DestroyComponent(second));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialRemoves.Size() == 1);
+    CHECK(frame.packets[0].changes.sparseVolumeTextureRemoves.Size() == 1);
+    REQUIRE(Accept(rig));
+    CHECK(rig.connection->LiveSparseVolumeTextures() == 0);
 }
 
 // 월드가 없을 때 SVT 제거만 남으면 관리용 장면 packet 하나에 싣는다.

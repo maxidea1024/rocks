@@ -3,6 +3,7 @@
   "format": 1,
   "culture": "en",
   "domain": "ToolElements",
+  "use": "tools",
   "texts": {
     "ToolElements.ChordEditBox.Conflict": {
       "source": "{Chord} is already bound to {Command}"

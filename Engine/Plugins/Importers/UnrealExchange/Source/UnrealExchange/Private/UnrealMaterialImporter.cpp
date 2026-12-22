@@ -202,6 +202,7 @@ Result<void> ValidateTranslation(AssetImportContext& context, CookDependencyOpen
         input.collections = sources.Collections();
         input.textures = sources.Textures();
         input.sources = &sources;
+        input.sparseVolumeTextures = sources.SparseVolumeTextures();
         material::MaterialTranslation translation(allocator);
         if (auto translated = material::TranslateMaterial(allocator, input, translation);
             !translated) {

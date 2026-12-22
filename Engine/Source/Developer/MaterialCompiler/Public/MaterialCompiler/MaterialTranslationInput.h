@@ -6,6 +6,7 @@
 #include <MaterialCompiler/MaterialCollectionLayout.h>
 #include <MaterialCompiler/MaterialLayerOverride.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
+#include <MaterialCompiler/MaterialSparseVolumeTextureFacts.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
@@ -54,6 +55,9 @@ struct MaterialTranslationInput {
     // defaultLayers 대신 이 목록을 읽는다(MaterialSample 사본 안 레이어 노드에는 걸지 않는다).
     Span<const MaterialLayerOverride> layers{};
     bool overridesLayers = false;
+    // 머티리얼이 참조하는 sparse volume texture 에셋 사실이다(6.14절 6항 — 없는 asset 참조는
+    // "Requires valid SparseVolumeTexture" 오류다).
+    Span<const MaterialSparseVolumeTextureFacts> sparseVolumeTextures{};
 };
 
 } // namespace rocks::material

@@ -19,7 +19,7 @@
 | LP-D9 | 다른 Level을 가리키는 `SoftEntityId`의 대상 레벨은 `LevelAsset.entityLevels` 표(Soft 의존, 정체성 아님). `SoftEntityId` 형식은 그대로 | `SoftEntityId`에 힌트 칸 — 본문 bulk 안이라 의존이 생기지 않고 `EntityRef`와 값이 갈린다(WE-D10). 힌트 없음 — 쿠킹·편집기가 대상 레벨을 모른다 |
 | LP-D10 | 레벨 복제는 복제 hook이 본문을 다시 인코딩하며 Actor `entityGuid`와 프리팹 배치 `instanceGuid`를 `DeriveGuid(DuplicatedEntity.v1, 새 AssetId, 옛 값)`으로 바꾸고 같은 Level 참조를 함께 고친다 | writer가 본문을 해석 — writer가 World 타입·`SoftEntityId`를 알아야 한다(AssetRuntime → World 의존) |
 | LP-D11 | 쿠킹은 본문을 Cooked 구성으로 다시 인코딩하고 EditorOnly 클래스 객체를 저장 집합에서 뺀다(소유 배열 압축) | 본문 byte 그대로 복사 — EditorOnly 필드·Actor가 게임 데이터에 남고 Cooked 기본값 기준 차이가 아니게 된다 |
-| LP-D12 | 런타임 로드: 해석 시작·생성·편입은 Game, Validate는 worker. 생성부터 편입까지 한 번에. 시간 분할은 CR22와 함께 | 지금 시간 분할 — 편입(29장)이 한 번에 도는 계약이라 함께 바꿔야 하고, 측정 전에 정할 근거가 없다 |
+| LP-D12 | 런타임 로드: 해석 시작·생성·편입은 Game, Validate는 worker. 생성부터 편입까지 한 번에. 시간 분할의 단위는 스트리밍 셀이다([WorldStreaming](../WorldStreaming/04-Runtime.ko.md) 4.6절 WSD11) | 지금 시간 분할 — 편입(29장)이 한 번에 도는 계약이라 함께 바꿔야 하고, 측정 전에 정할 근거가 없다 |
 | LP-D13 | 새 런타임 모듈 `LevelAssets`(본문·`LevelLoader`), 편집기 쪽은 Developer 모듈 `LevelAssetsEditor` | World에 둔다 — World가 ObjectSerialization·AssetRuntime에 의존하게 된다 |
 | LP-D14 | PrimaryAsset 타입 이름 `Level` | UE 이름 `Map` — Rocks 이름 규칙 |
 | LP-D15 | World 타입의 Soft 필드는 기본이 "레벨과 함께 읽음"(Hard)이고, 지연 의미는 필드 지정자 `LazyLoad`로 연다 | 기본 Soft — AS 6.3절(World 데이터의 Soft는 Hard 의미)과 어긋나고 메시·머티리얼이 편입 뒤 늦게 뜬다 |
@@ -31,7 +31,7 @@
 | LP-D21 | 쿠킹 행은 노드 타입부터 base 사슬로 찾은 쿠커(`AddComponentDataCooker` — 배치 쿠커와 같은 꼴)가 Cooked 인코딩 뒤 임시 Registry에서 만든다(`RecodeLevelBodyCooked` 콜백). Cooked 본문에 실리지 않은 노드의 행과 쿠커 없는 타입의 행(Info)은 버리고, 쿠커가 있는데 런타임 hook이 없으면 쿠킹 `Unsupported` | 에디터 byte 그대로 — 쿠킹 패키지에 편집 원천이 남는다. 정확한 TypeId로만 찾기 — 파생 지형 component의 쿠킹 데이터가 조용히 사라진다. 쿠커 없는 타입을 오류로 — native 편집 데이터는 정의상 편집 전용이라 쿠킹 데이터가 필요 없는 타입도 막힌다. Strip 뒤 노드로 거르기 — graph Exclude가 빼는 노드의 행이 남아 로드가 `CorruptPackage`가 된다 |
 | LP-D22 | 행마다 너겟(키 = 처리기·노드 타입·프로필 설정·쿠커 키 입력 — 지형은 이웃 가장자리 해시 포함)으로 component 단위 증분 쿠킹(7.5절) | 레벨 단위 cookKey만 — component 하나 고쳐도 모든 행 쿠킹을 다시 한다 |
 | LP-D23 | 런타임은 타입 hook `ReadCookedLevelData`(ObjectRuntime·MetaCompiler 함수표 칸, base에서 물려받음)를 `LevelBodyLoaded` 콜백(Commit 뒤·편입 전 — `Result`를 돌려주게 바꾼다)에서 부르고, 대조·읽기·hook 실패는 레벨 로드 실패다(편입하지 않는다). 다만 LP9로 건너뛴 노드의 행은 버리고 Warning이다. 풀기는 worker에서 한다 | 모듈별 함수 등록 표 — World·LevelAssets 의존 방향과 등록 시점(모듈 로드 순서)을 형마다 맞춰야 한다. 실패한 행만 빼고 편입 — 쿠킹 데이터 없는 지형이 보이지도 충돌하지도 않은 채 남는다. 콜백 void 그대로 — 실패해도 편입이 돈다 |
-| LP-D24 | 쿠커는 같은 레벨 행만 본다(다른 레벨의 같은 LOD 그룹 이웃은 "없음"으로 키·가장자리에 든다 — Terrain TN12 한계). 레벨 사이 조회는 CR22가 키 입력을 넓힌다 | 지금 레벨 사이 조회 — 셀 경계·로드 단위가 아직 없고, 다른 레벨 행을 의존으로 열면 레벨끼리 쿠킹이 묶인다 |
+| LP-D24 | 쿠커는 같은 레벨 행만 본다(다른 레벨의 같은 LOD 그룹 이웃은 "없음"으로 키·가장자리에 든다 — Terrain TN12 한계). 스트리밍 레벨은 원본이 레벨 하나라 행을 셀로 나누기 전에 같은 레벨 조회로 끝난다([WorldStreaming](../WorldStreaming/03-Cook.ko.md) 3.1절) | 지금 레벨 사이 조회 — 셀 경계·로드 단위가 아직 없고, 다른 레벨 행을 의존으로 열면 레벨끼리 쿠킹이 묶인다 |
 | LP-D25 | 타입이 달라진 행(형 교체 등)은 명시로 버리는 길(`DropLevelComponentData`·명령 `level-data-drop --mismatched`)로 읽기 전용을 푼다. 배치 prefab이 펼친 객체의 native 편집 데이터는 레벨에 저장하지 않고 Warning이다 | 열기가 자동으로 버림 — 데이터를 조용히 잃는다. 펼친 객체 행 저장 — 원형은 prefab 패키지이고 다시 펼치면 원형 값으로 돌아간다 |
 
 ## 5.2 단계

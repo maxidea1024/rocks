@@ -1246,7 +1246,7 @@ Result<IrValueId> IrBuilder::CollectionValue(Guid collection, uint32 index,
 
 Result<IrValueId> IrBuilder::Texture(const IrTexture& texture, uint8 samplerType) noexcept {
     if (texture.kind == IrTextureKind::None ||
-        static_cast<uint8>(texture.kind) > static_cast<uint8>(IrTextureKind::External)) {
+        static_cast<uint8>(texture.kind) > static_cast<uint8>(LastIrTextureKind)) {
         return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1300,7 +1300,9 @@ Result<IrValueId> IrBuilder::SampledTexture(IrValueId texture, IrSamplerSource s
 Result<IrValueId> IrBuilder::TextureSample(const IrTextureSampleDesc& desc, IrValueId texture,
                                            IrValueId uv, IrValueId first,
                                            IrValueId second) noexcept {
+    // SVT는 SparseVolume* 연산으로만 표본한다.
     if (!IsValid(texture) || !values_[texture].type.IsTexture() || !IsNumeric(uv) ||
+        values_[texture].type.texture == IrTextureKind::SparseVolumeTexture ||
         static_cast<uint8>(desc.mipMode) > static_cast<uint8>(IrTextureMipMode::Gradient) ||
         static_cast<uint8>(desc.samplerSource) > static_cast<uint8>(IrSamplerSource::SharedClamp) ||
         static_cast<uint8>(desc.gather) > static_cast<uint8>(IrTextureGather::Alpha)) {
@@ -1525,6 +1527,101 @@ Result<IrValueId> IrBuilder::TextureSize(IrValueId texture, bool texel) noexcept
     value.operandCount = 1;
     value.operands[0] = texture;
     value.immediate[0] = texel ? 1 : 0;
+    return Intern(value);
+}
+
+namespace {
+
+// 축 셋의 주소 모드가 정의 범위(Clamp·Wrap·Mirror) 안인가다.
+bool ValidSparseVolumeModes(uint32 modes) noexcept {
+    constexpr uint32 Axes = 3;
+    for (uint32 axis = 0; axis < Axes; ++axis) {
+        if (((modes >> (axis * IrAddressModeBits)) & IrAddressModeMask) > IrAddressModeMirror) {
+            return false;
+        }
+    }
+
+    return (modes >> (Axes * IrAddressModeBits)) == 0;
+}
+
+} // namespace
+
+Result<IrValueId> IrBuilder::SparseVolumeMipLevel(IrValueId texture, IrValueId ddx, IrValueId ddy,
+                                                  IrValueId extra) noexcept {
+    if (!IsValid(texture) || !IsNumeric(ddx) || !IsNumeric(ddy) || !IsNumeric(extra) ||
+        !(values_[texture].type == IrTextureType(IrTextureKind::SparseVolumeTexture)) ||
+        !(values_[ddx].type == IrFloat(3)) || !(values_[ddy].type == IrFloat(3)) ||
+        !(values_[extra].type == IrFloat(MaxIrComponents))) {
+        return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    IrValue value;
+    value.type = IrFloat(1);
+    value.op = IrOp::SparseVolumeMipLevel;
+    value.operandCount = 4;
+    value.operands[0] = texture;
+    value.operands[1] = ddx;
+    value.operands[2] = ddy;
+    value.operands[3] = extra;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::SparseVolumePageTable(IrValueId texture, IrValueId uvw, IrValueId mip,
+                                                   uint32 addressModes, bool secondMip) noexcept {
+    if (!IsValid(texture) || !IsNumeric(uvw) || !IsNumeric(mip) ||
+        !(values_[texture].type == IrTextureType(IrTextureKind::SparseVolumeTexture)) ||
+        !(values_[uvw].type == IrFloat(3)) || !(values_[mip].type == IrFloat(1)) ||
+        !ValidSparseVolumeModes(addressModes)) {
+        return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    IrValue value;
+    value.type = IrFloat(3);
+    value.op = IrOp::SparseVolumePageTable;
+    value.operandCount = 3;
+    value.operands[0] = texture;
+    value.operands[1] = uvw;
+    value.operands[2] = mip;
+    value.immediate[0] = addressModes;
+    value.immediate[1] = secondMip ? 1 : 0;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::SparseVolumeTileData(IrValueId texture, IrValueId tileUvw,
+                                                  uint32 attribute, bool secondMip) noexcept {
+    if (!IsValid(texture) || !IsNumeric(tileUvw) ||
+        !(values_[texture].type == IrTextureType(IrTextureKind::SparseVolumeTexture)) ||
+        !(values_[tileUvw].type == IrFloat(3)) || attribute >= IrSparseVolumeAttributes) {
+        return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    IrValue value;
+    value.type = IrFloat(MaxIrComponents);
+    value.op = IrOp::SparseVolumeTileData;
+    value.operandCount = 2;
+    value.operands[0] = texture;
+    value.operands[1] = tileUvw;
+    value.immediate[0] = attribute;
+    value.immediate[1] = secondMip ? 1 : 0;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::SparseVolumeCombine(IrValueId lower, IrValueId upper,
+                                                 IrValueId fraction) noexcept {
+    if (!IsNumeric(lower) || !IsNumeric(upper) || !IsNumeric(fraction) ||
+        !(values_[lower].type == IrFloat(MaxIrComponents)) ||
+        !(values_[upper].type == IrFloat(MaxIrComponents)) ||
+        !(values_[fraction].type == IrFloat(1))) {
+        return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    IrValue value;
+    value.type = IrFloat(MaxIrComponents);
+    value.op = IrOp::SparseVolumeCombine;
+    value.operandCount = 3;
+    value.operands[0] = lower;
+    value.operands[1] = upper;
+    value.operands[2] = fraction;
     return Intern(value);
 }
 

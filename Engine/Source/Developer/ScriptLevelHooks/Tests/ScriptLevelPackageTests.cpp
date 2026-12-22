@@ -52,8 +52,8 @@ struct Bench {
 
     // scripts를 listPath 프로그램으로 세운다(장면 hook 표에 binder를 건다).
     Result<void> StartScripts(ScriptCookScripts& scripts, StringView listPath) noexcept {
-        return scripts.Start(listPath, noEngine.View(), StringView(), types.env.types, nullptr,
-                             scene.hooks);
+        return scripts.Start(listPath, noEngine.View(), StringView(), scene.project.index,
+                             types.env.types, nullptr, scene.hooks);
     }
 
     // scripts의 키 공급으로 id 레벨을 쿠킹한다.

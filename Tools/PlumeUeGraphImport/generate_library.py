@@ -42,7 +42,16 @@ UPDATE_MODULE_HEADER = "particle update module, converted from the UE graph"
 SOLVE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3d"
 APPEARANCE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.21-UpdateAppearanceModules.ko.md PU4f4a"
 SUBUV_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.22-SubUvAnimation.ko.md PU4f4b"
+EMITTER_SPAWN_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.23-EmitterSpawnModules.ko.md PU4f5b"
+RANDOM_HEADER = "random number function, converted from the UE graph"
+EMITTER_MODULE_HEADER = "emitter spawn module, converted from the UE graph"
 HELPER_HEADER = "helper function, converted from the UE graph"
+EMITTER_STATE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.24-EmitterState.ko.md PU4f5c"
+EMITTER_STATE_FUNCTION_HEADER = "emitter execution state function, converted from the UE graph"
+EMITTER_STATE_HEADER = "emitter life cycle module, converted from the UE graph"
+SYSTEM_STATE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.25-SystemState.ko.md PU4f5d"
+SYSTEM_STATE_FUNCTION_HEADER = "system execution state function, converted from the UE graph"
+SYSTEM_STATE_HEADER = "system life cycle module, converted from the UE graph"
 # UE FNiagaraModuleDependency 기본 OnlyEvaluateInScriptUsage(Spawn·Update·Event·SimulationStage bit 1–4)다.
 ALL_DEPENDENCY_USAGES = 30
 PROJECT_FILE = '{\n  "fileVersion": 1,\n  "engineVersion": "0.1",\n  "plugins": []\n}\n'
@@ -54,6 +63,21 @@ SCRIPTS = [
     # 갱신 해석기 함수(06.12.20 PU4f3b).
     {"path": "Functions/Drag/DragVelocity", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 248,
      "visibility": "Unexposed", "doc": UPDATE_DOC, "header": UPDATE_HEADER},
+    # 이미터 상태 함수(06.12.24 PU4f5c) — Emitter State가 부른다.
+    {"path": "Functions/Emitter/EmitterChangeState", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 771,
+     "category": "Emitter",
+     "description": "Changes the Execution State of an emitter and checks for invalid state changes.",
+     "doc": EMITTER_STATE_DOC, "header": EMITTER_STATE_FUNCTION_HEADER},
+    # 시스템 상태 함수(06.12.25 PU4f5d) — System State가 부른다(mask 3075는 UE 값 그대로).
+    {"path": "Functions/System/SystemChangeState", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 3075,
+     "category": "System",
+     "description": "Changes the Execution State of a system and checks for invalid state changes.",
+     "doc": SYSTEM_STATE_DOC, "header": SYSTEM_STATE_FUNCTION_HEADER},
+    # 이미터 생성 모듈의 난수 함수(06.12.23 PU4f5b) — Random Range Float가 Get Random Info를 부른다.
+    {"path": "Functions/GetRandomInfo", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 504,
+     "category": "Math", "keywords": "Random",
+     "description": "Calculates info needed by other RNG functions about seeds and determinism,",
+     "doc": EMITTER_SPAWN_DOC, "header": RANDOM_HEADER},
     # SubUV Animation이 부르는 timer 함수(06.12.22 PU4f4b) — SubUV보다 먼저 만든다(부르는 쪽 인터페이스).
     {"path": "Functions/Helpers/SetBoolByTimer", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1,
      "category": "Helpers", "keywords": "Bool Timer",
@@ -76,11 +100,39 @@ SCRIPTS = [
      "category": "Coordinate Spaces", "keywords": "Coordinates, conversions, coords, polar, cylindrical, cylinder",
      "description": "Converts Polar Space coordinates to cartesian. Also provides the derivatives(tangents)."},
     {"path": "Functions/RandomPointInBox", "source": "NiagaraScriptSource_1", "minor": 1, "mask": 249},
+    {"path": "Functions/RandomRangeFloat", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 504,
+     "visibility": "Hidden", "category": "Math", "keywords": "Random",
+     "description": "Generates uniform random numbers in an interval for floating point types.\r\n\r\n"
+                    "Returns values between the Min and Max values, including Min but not Max.\r\n\r\n"
+                    "If \"Override Seed\" is checked, which allows a manual seed input, the user can "
+                    "optionally check \"Fixed Override Seed\" which will remove all additional seeding of the "
+                    "random number w/ Unique Particle ID or Engine.System.TickCount, allowing for a 100% stable "
+                    "random number based on the integer into the \"Seed\" input.",
+     "doc": EMITTER_SPAWN_DOC, "header": RANDOM_HEADER},
     {"path": "Functions/Rotation/RotateVector2D", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 249},
     {"path": "Functions/SphericalToCartesianCoordinates", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1,
      "description": "Generates Cartesian Coordinates from a spherical coordinate using normalized 0-1 angles, or radians.\n\nBy default, uses \nX = Cos(a) * Cos(p)\nY = Sin(a) * Cos(p)\nZ = Sin(p)\n\nToggling \"Use Polar Coordinate Form\"\nX = Cos(a) * Sin(a)\nY = Sin(p) * Sin(a)\nZ = Cos(a)"},
     {"path": "Functions/V2/RemapRange", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 7,
      "category": "Utility", "description": "Remaps an input value from the input range to the output range."},
+    # 이미터 생성 모듈(06.12.23 PU4f5b): 노출 판 소스는 Spawn Burst Instantaneous 1.1 = _1, Spawn Rate 1.0 = _0이다.
+    {"path": "Modules/Emitter/SpawnBurst_Instantaneous", "source": "NiagaraScriptSource_1", "minor": 1,
+     "mask": 3074, "role": "Module", "suggested": True, "category": "Spawning",
+     "description": "Spawns a burst of particles instantaneously.",
+     "doc": EMITTER_SPAWN_DOC, "header": EMITTER_MODULE_HEADER},
+    {"path": "Modules/Emitter/SpawnRate", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1536,
+     "role": "Module", "suggested": True, "category": "Spawning",
+     "description": "Spawns particles continuously at a particular rate.",
+     "doc": EMITTER_SPAWN_DOC, "header": EMITTER_MODULE_HEADER},
+    # 이미터 수명 주기 모듈(06.12.24 PU4f5c): 노출 판 1.0의 소스는 NiagaraScriptSource_0이다(설명 끝 빈칸은 UE 그대로).
+    {"path": "Modules/Emitter/EmitterState", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1024,
+     "role": "Module", "category": "Emitter", "description": "Manages the Life Cycle behavior ",
+     "doc": EMITTER_STATE_DOC, "header": EMITTER_STATE_HEADER},
+    # 시스템 수명 주기 모듈(06.12.25 PU4f5d): 버전은 1.0 하나다.
+    {"path": "Modules/System/SystemState", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 4096,
+     "role": "Module", "category": "Lifetime",
+     "description": "Manages the System.Age value as well as the System.ExecutionState as the child emitters "
+                    "update their states.",
+     "doc": SYSTEM_STATE_DOC, "header": SYSTEM_STATE_HEADER},
     # UE Modules/ 폴더의 함수(usage Function — 06.12.20 PU4f3b).
     {"path": "Modules/Solvers/ApplyRotationVector", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 249,
      "category": "Rotation", "keywords": "Rotation update velocity rate",

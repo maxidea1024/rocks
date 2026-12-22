@@ -1,4 +1,5 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -9,6 +10,8 @@
 #include <Material/MaterialModule.h>
 #include <Material/MaterialReferenceTables.h>
 #include <TestSupport/Test.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <WorldIntegration/Materials/MaterialTextureTable.h>
@@ -22,6 +25,9 @@ constexpr uint64 OwnerIdValue = 0x7b0;
 // 두 Texture parameter(키 순)다. 둘 다 루트 기본 텍스처 하나(번호 0)를 쓴다.
 constexpr Guid FirstTextureId{0x7b, 1};
 constexpr Guid SecondTextureId{0x7b, 2};
+// 두 SparseVolumeTexture parameter(키 순 — 텍스처 뒤)다. 둘 다 SVT 번호 0을 쓴다.
+constexpr Guid FirstVolumeId{0x7b, 3};
+constexpr Guid SecondVolumeId{0x7b, 4};
 
 template <class T>
 ObjectHandle MakeAsset(asset_test::AssetEnv& env, uint64 id, RootRef<Package>& package) noexcept {
@@ -41,10 +47,12 @@ void SetKey(material::ParameterKey& key, Guid id) noexcept {
     key.parameterId = id;
 }
 
-bool AddTextureParameter(Material& value, Guid id, uint32 texture) noexcept {
+bool AddTextureParameter(
+    Material& value, Guid id, uint32 texture,
+    material::MaterialParameterType type = material::MaterialParameterType::Texture) noexcept {
     material::MaterialParameterInfo info(value.parameters.GetAllocator());
     SetKey(info.key, id);
-    info.type = material::MaterialParameterType::Texture;
+    info.type = type;
     info.texture = texture;
     return value.parameters.TryPushBack(Move(info)).IsOk();
 }
@@ -136,6 +144,80 @@ TEST(WorldIntegration_MaterialTextureTableIsPerParameter) {
     REQUIRE(Build(source, wrongKind, parameters, table, allocator));
     REQUIRE(table.Size() == 1);
     CHECK(parameters[0].texture == 0 && parameters[1].texture == 0);
+}
+
+// sparse volume texture 표(MaterialSystem 6.14절 8항): 번호 공간이 텍스처와 따로다. 한 SVT
+// parameter를 override하면 그 SVT를 SVT 표 뒤에 붙이고 그 parameter만 새 번호다. 텍스처
+// parameter와 텍스처 표는 바뀌지 않는다.
+TEST(WorldIntegration_MaterialSparseVolumeTextureTable) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> packages[5];
+    const ObjectHandle root = MakeAsset<Material>(env, 0x7d0, packages[0]);
+    const ObjectHandle instance = MakeAsset<MaterialInstance>(env, 0x7d1, packages[1]);
+    const ObjectHandle texture = MakeAsset<Texture2D>(env, 0x7d2, packages[2]);
+    const ObjectHandle rootVolume = MakeAsset<StaticSparseVolumeTexture>(env, 0x7d3, packages[3]);
+    const ObjectHandle overrideVolume =
+        MakeAsset<AnimatedSparseVolumeTexture>(env, 0x7d4, packages[4]);
+    REQUIRE(!root.IsNull() && !instance.IsNull() && !texture.IsNull() && !rootVolume.IsNull() &&
+            !overrideVolume.IsNull());
+    constexpr auto Volume = material::MaterialParameterType::SparseVolumeTexture;
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        return source.AddReference(access, root, value.referencedTextures, texture).IsOk() &&
+               source.AddReference(access, root, value.referencedSparseVolumeTextures, rootVolume)
+                   .IsOk() &&
+               AddTextureParameter(value, FirstTextureId, 0) &&
+               AddTextureParameter(value, FirstVolumeId, 0, Volume) &&
+               AddTextureParameter(value, SecondVolumeId, 0, Volume);
+    }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, instance, [&](MaterialInstance& value) noexcept {
+            auto& overrides = value.sparseVolumeTextureOverrides;
+            if (!source.SetReference(access, instance, value.parent, root)) {
+                return false;
+            }
+
+            auto index = source.AddElement(access, instance, overrides);
+            if (!index) {
+                return false;
+            }
+
+            SetKey(overrides[index.Value()].key, SecondVolumeId);
+            return source
+                .SetElementReference(access, instance, overrides, index.Value(),
+                                     overrides[index.Value()].value, overrideVolume)
+                .IsOk();
+        }));
+
+    SystemAllocator allocator;
+    for (ObjectHandle material : {root, instance}) {
+        Array<material::MaterialParameterInfo> parameters(allocator);
+        Array<ObjectHandle> chosen(allocator);
+        auto resolved =
+            ResolveMaterialInstanceParameters(source, access, material, parameters, chosen);
+        REQUIRE(resolved);
+        MaterialReferenceTables owner(allocator);
+        REQUIRE(
+            ResolveMaterialReferenceTables(source, access, resolved.Value().artifactOwner, owner));
+        Array<ObjectHandle> textures(allocator);
+        REQUIRE(BuildMaterialTextureTable(source, access, owner.textures.View(), chosen.View(),
+                                          parameters, textures));
+        Array<ObjectHandle> volumes(allocator);
+        REQUIRE(BuildMaterialSparseVolumeTextureTable(owner.sparseVolumeTextures.View(),
+                                                      chosen.View(), parameters, volumes));
+        REQUIRE(parameters.Size() == 3);
+        REQUIRE(textures.Size() == 1);
+        CHECK(textures[0] == texture);
+        CHECK(parameters[0].texture == 0 && parameters[1].texture == 0);
+        const bool overridden = material == instance;
+        REQUIRE(volumes.Size() == (overridden ? 2u : 1u));
+        CHECK(volumes[0] == rootVolume);
+        CHECK(parameters[2].texture == (overridden ? 1u : 0u));
+        CHECK(!overridden || volumes[1] == overrideVolume);
+    }
 }
 
 } // namespace material_texture_table_tests_file

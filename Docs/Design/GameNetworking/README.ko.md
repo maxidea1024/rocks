@@ -1,0 +1,89 @@
+# 게임 네트워킹
+
+기준일: 2026-12-22 · 개정 9 · 상태: **구현 중(NW3 끝, 다음 NW4)**
+
+서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
+
+| 장 | 내용 |
+| --- | --- |
+| [1. 범위·대조](01-ScopeUe.ko.md) | 범위, 원칙, UE 5.8 구조(소스로 확인한 사실), UE가 겹쳐 가진 것과 Rocks의 선택, FishNet에서 가져온 것, Rocks 현재 상태, 이 기능을 기다리는 문서 |
+| [2. 모듈·실행 구조](02-Modules.ko.md) | 모듈과 의존, 타깃별 구성, 스레드, tick 순서, 고정 tick, 호스팅 형태, 오류 규칙 |
+| [3. 전송](03-Transport.ko.md) | 소켓, datagram 형식, 연결 수립, 패킷 번호·ACK, frame, 신뢰 stream, 조각, 대역 예산, timeout, 주소 이동, loopback |
+| [4. NAT 통과·릴레이](04-NatTraversal.ko.md) | 경로 추상화, rendezvous, 홀펀칭 절차, relay 프로토콜과 서버, 경로 선택·전환, 플랫폼 relay |
+| [5. 세션](05-Session.ko.md) | 접속 메시지, 검증, 승인, 플레이어 생성, 월드 전환, 재접속, 종료 사유, 세션 찾기, 기록 연결 |
+| [6. 복제](06-Replication.ko.md) | 복제 객체와 ID, schema, 양자화, 변경 통지, 상태 저장소, 생성·파괴, subobject, 참조, 조건, 휴면, 표준 타입, 역할 |
+| [7. 관심·우선순위·압축](07-InterestPriority.ko.md) | 필터 단계, 관심 격자, 월드 스트리밍 연동, 우선순위와 예산, 송신 주기 단계, delta, 패킷 쓰기, 손실 처리 |
+| [8. RPC](08-Rpc.ko.md) | 선언, 방향, 전달 종류, 순서, 검증·빈도 제한, Sparks 개정 |
+| [9. 예측](09-Prediction.ko.md) | tick 시계, 입력 stream, 보정·재실행, 실행 문맥, 화면 보간, lag compensation, 캐릭터 이동, 결정성 |
+| [10. 진단·통계](10-Diagnostics.ko.md) | 통계 체계와 카운터 표, Trace·로그, 콘솔, overlay, 조건 시뮬레이터, 패킷 캡처, 질의 도구, 예측 디버거, 운영 지표, 봇, Strata |
+| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD59, UE와 다른 점, 단계 NW1–NW19, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
+| [12. 매치메이킹](12-Matchmaking.ko.md) | 매치메이킹 서버 `NetMatch`: 신원, 대기열 정의, 파티와 매치 요청, 매치 구성, 수락 확인, 게임 서버 배정과 플레이어 호스팅, 승인 토큰·ticket 발급, 보충과 재참가, 평점과 저장소, 세션 목록 |
+| [13. 매치메이킹 운영](13-MatchmakingOperations.ko.md) | 지역과 ping, 방어와 한도, 장애와 재시작, 실행 구조와 규모, 진단, 게임 쪽 API, UE 대조, 시험 |
+
+## 용어
+
+| Rocks | UE 5.8 | 뜻 |
+| --- | --- | --- |
+| 연결(`NetConnection`) | `UNetConnection` | 두 끝점 사이의 암호화된 통신 하나 |
+| 경로(`NetPath`) | 없음(소켓 주소) | 연결이 지금 쓰는 길: 직접·홀펀칭·relay(4장) |
+| frame | bunch | 패킷 본문 안의 한 단위(3.5절). 채널 계층은 없다 |
+| 신뢰 stream | reliable bunch 순서 | 순서와 도착을 보장하는 메시지 흐름(3.6절) |
+| 복제 객체(`NetObject`) | replicated actor·subobject | 복제에 등록된 객체 |
+| `NetObjectId` | `FNetworkGUID`·`FNetRefHandle` | 복제 객체의 wire 식별자(slot + generation) |
+| 복제 schema(`NetSchema`) | replication protocol·state descriptor | 한 타입의 복제 필드 배치와 직렬화 규칙 |
+| 상태 저장소(`NetStateStore`) | Iris 양자화 상태 버퍼 | 게임 객체 밖에 둔 양자화 상태 사본(6.5절) |
+| 변경 통지 | push model·dirty tracker | 필드를 쓰는 쪽이 dirty를 세우는 것(6.4절) |
+| 범위(scope) | relevancy·scope | 한 연결이 지금 받는 복제 객체 집합 |
+| 필터(`NetFilter`) | `UNetObjectFilter`·relevancy | 범위를 정하는 단계(7.1절) |
+| 관심 격자(`InterestGrid`) | `UNetObjectGridFilter`·GridSpatialization2D | 2D 공간 필터(7.2절) |
+| 복제 그룹(`NetGroup`) | net object group·`COND_NetGroup` | 연결별로 허용·차단하는 객체 무리 |
+| 우선순위기(`NetPrioritizer`) | `UNetObjectPrioritizer` | 예산 안에서 보낼 순서를 정한다(7.6절) |
+| 역할(`NetRole`) | `ENetRole` | `Authority`·`Controlling`·`Observing`(6.14절) |
+| 휴면 | dormancy | 변경이 없을 객체를 갱신 대상에서 빼는 상태 |
+| 토큰 테이블 | NetToken store | 이름·태그·문자열을 번호로 바꾸는 표(6.9절) |
+| tick 시계(`NetClock`) | 없음(NetworkPrediction tick 정책) | 서버 tick 추정과 클라이언트 tick 길이 조절(9.1절) |
+| 복제 순번(`NetRevision`) | 없음 | 서버 송신 패스마다 1씩 오르는 번호. 변경 도장과 연결별 송신·확정 위치의 축(2.5절) |
+| 입력 stream | saved moves·input cmd | tick별 입력 기록과 전송(9.2절) |
+| 보정 | correction·`ClientAdjustPosition` | 서버 상태로 되돌리기 |
+| 재실행 | resimulation·replay moves | 보정 뒤 미확인 입력을 다시 실행 |
+| 되감기 판정 | lag compensation·rewind | 서버가 과거 시점 hit 기록으로 판정(9.10절) |
+| 기록 연결 | demo net driver·replay connection | 복제 stream을 파일로 받는 연결(5.10절) |
+| 조건 시뮬레이터 | packet simulation settings | 손실·지연·순서 뒤섞기 주입(10.9절) |
+| 매치 요청(`MatchRequest`) | 없음(플랫폼 서비스의 matchmaking ticket) | 대기열에 든 파티 하나(12.4절). ticket은 4장의 rendezvous·relay ticket만 가리킨다 |
+| host(`MatchHost`) | 없음 | 매치메이킹 서버에 등록한 게임 서버(12.7절) |
+| host 인증서·배정 증서 | 없음 | 게임 서버의 신원(fleet 키가 서명)과, 그 서버가 그 매치를 배정받았다는 `NetMatch`의 서명(12.7절) |
+| 승인 토큰 | 없음(`PreLogin` 옵션 문자열) | 게임 서버에 들어갈 자격을 증명하는 서명된 값(5.4·12.8절) |
+| 게임 규칙·상태 | GameMode·GameState·PlayerState | [엔진 런타임](../EngineRuntime/README.ko.md) 19·20장의 GameDirector·GameState·PlayerState |
+
+UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 이름을 쓴다.
+
+## 경로 약어
+
+- `EN/` = UE `Engine/Source/Runtime/Engine/`, `IR/` = UE `Engine/Source/Runtime/Net/Iris/`, `NC/` = UE `Engine/Source/Runtime/Net/Core/`, `EC/` = UE `Engine/Config/`, `EP/` = UE `Engine/Plugins/`.
+- 확인한 클론: `D:\github\UnrealEngine`(UE 5.8.4). 소스 읽기로 얻은 사실이고 실행 확인은 아니다.
+- FishNet: 공개 저장소 `FirstGearGames/FishNet` 커밋 `0b89e8b`(2026-12-17, Apache 2.0), `FN/` = `Assets/FishNet/Runtime/`. 설계만 참고했고 코드는 가져오지 않는다.
+
+## 다른 문서와의 관계
+
+- 전체 계획: [엔진 구현 계획](../EngineImplementationPlan.ko.md) 17장(이 문서가 구체안), 1.13절(관심 격자), 20장(게임 프레임워크).
+- 암호: [보안 채널](../SecureChannel.ko.md) 3–5절(Noise NK와 datagram 봉인은 구현됨, 4절이 3장의 요구사항).
+- 빌드: [전용 서버](../BuildTargets/03-Design/03.07-DedicatedServer.ko.md) 3.7절, BS7.
+- 게임 프레임워크: [엔진 런타임](../EngineRuntime/README.ko.md) 18장(`NetMode`), 19장(GameDirector), 20장(Controller·Pawn), 35장(캐릭터 이동, CR28).
+- 스크립트: [Sparks 14장](../SparksLanguage/14-Network.ko.md)(`@net`·`@rpc`), 6장(`@deterministic`과 부수 효과 장부).
+- 월드: [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9절(서버 방식), [레벨 패키지](../LevelPackage/README.ko.md).
+- 진단 기반: [Trace](../TraceSystem.ko.md) 6장(카운터·구간), [로깅](../LoggingSystem.ko.md), [CVar](../CVarSystem/01-Overview.ko.md).
+- 리플렉션: [변경 통지](../ChangeNotification.ko.md) 3.1·3.2절(생성 setter), [함수 리플렉션](../FunctionReflection.ko.md)(지정자).
+
+## 개정 기록
+
+| 개정 | 날짜 | 내용 |
+| --- | --- | --- |
+| 1 | 2026-12-22 | 첫 스펙. 조사(UE 5.8.4 소스, FishNet 소스, 공개 자료) 결과와 사용자 지시(호환 대상 없음, 진단 도구를 설계에 포함, 서버 플랫폼 Windows·Linux, 홀펀칭·릴레이 고려)를 반영 |
+| 2 | 2026-12-22 | 설계 리뷰 반영. 프로토콜: ACK 번호 부호화, 복제 순번(변경 도장을 tick에서 분리), 객체 참조의 generation과 월드 번호, `LevelBlock` 순서 보장, 생성·파괴 멱등, 보이는 필드가 바뀔 때의 재전송, 확정 막힘 풀기, 운반 자리 통일(제어 흐름 하나), pause 중 RPC, 재접속 때 복제 상태 비우기. 보안: 주소 차단 제거, 송신 잠금, ticket의 peer 서명, punch 후보 제한, 참가 전 한도. 예측: 예측 정밀도, 조종 연결에 예측 상태 전체 전송, 시계 조절. 규모: 범위 안 객체 수 목표, 평가 상한, 송신 기록 pool, delta 이력 깊이. 그 밖에 이름 문법(snake_case), UE 인용 정정, 다른 문서 개정 요청 보강, 진단 항목 추가(결정 NWD38–NWD44) |
+| 3 | 2026-12-22 | Sparks 14.10절의 질문 Q1–Q11 반영(8.8절의 표). 빈도 제한을 `NetRateLimit`·`NetBurst` 둘로, RPC 문맥의 `caller`를 `Player`로(소유 플레이어 없는 자기 호출은 null)·`NetRpcTime`, RPC 객체 인자의 범위 검사, 초기 통지 순서(BeginPlay 앞, `OnReplicated`만)와 적용 종류, 보통 컨테이너 필드의 직렬화, schema 해시를 안정 ID로, 정적 토큰 표를 쿠킹 대상과 무관하게, 보정 뒤 묶음 통지, 예측 묶음의 입력 조각과 배치 번호 |
+| 4 | 2026-12-22 | 매치메이킹 서버 추가(사용자 지시): 12장, 모듈 `NetMatchClient`·`NetMatchService`와 프로그램 `NetMatch`, 4장 ticket과 5.4절 승인 토큰의 내장 발급자, 가벼운 연결 설정(3.4절), 결정 NWD45–NWD52, 단계 NW18·NW19, 확인 항목 Q4·Q5 |
+| 5 | 2026-12-22 | 설계 리뷰 반영과 엔진 런타임 44장 맞춤. 매치메이킹: 12장을 12·13장으로 나눔, host 인증서와 배정 증서, 결과의 원자적·멱등 반영과 확인 응답, host 상태(`Suspect`·`Lost`)와 배정 취소, 재접속 때 상태 다시 보내기와 메시지의 ID, 재개 토큰, HMAC 대기 증명·파티 증서(직전 부팅·한 번), 복구 유예, 신원 확인 전 한도, `NetMatch` 시각 기준 만료, 자리 예약(보충·재참가), matcher의 집합 상태·결핍 채우기·되돌림·끌림 한계·대기 상한·작업 단위 예산·조각 실행, 분할 순서, 가벼운 연결 설정의 내역, 세션 토큰과 `NetSessionProvider` 개정, 모듈 의존 정리, 플레이어 호스팅의 판별 ticket·가명 명단, 진단 보강, UE 대조 정정(EOS·Steam은 매치메이킹 미지원). 그 밖: 입력 조각을 자리 번호로(배치 번호 삭제), 클라이언트의 복제 클래스 instance는 권한 없음, 큰 갱신 레코드의 길과 보통 컨테이너 상한, 통지 순서 보완, 정적 토큰 표의 경로 해시, 빌드 ID 미검증·빈도 제한을 해시에서 뺌, `fromNetwork`와 `caller` 수명, 제어 흐름 메시지의 가림. Sparks 답신 반영(`Caller`의 Sparks 타입 `SessionPlayer?`, `FromNetwork`, `HasAuthority`의 판정 단위를 루트 Actor 묶음으로). 엔진 런타임 44장이 다르게 정한 여덟 가지(누적 배율의 자리, `Player`·`PlayerJoinInfo`, 월드 전환 이어받기, `WorldReady` 범위와 초기 집합, BeginPlay 한 frame 뒤, 이동 스텝 연결, `NetHost` 소유, 비활성 PlayerState). 결정 NWD53–NWD59 |
+| 6 | 2026-12-22 | NW1 구현에서 정한 것: 소켓 API(받는 칸과 보내는 datagram의 형을 나눔, 통계 블록을 호출마다 받음, 처리한 개수, `Wake`·`TryRebind`), 네트워크 모듈의 할당기, `NetStat` 등록과 `NetStatPublisher`, 소켓 통계 세 개 추가, 조건 시뮬레이터의 손실·흔들림·순서 규칙과 난수 stream |
+| 7 | 2026-12-22 | NW2를 구현하기 전에 정한 것: ACK를 부르는 패킷의 구분, ACK frame 배치, 손실 시한의 여유, 난수 0인 `Ping`, 끝점과 연결 상태, Reject 처리, 쿠키 계산, `NetConnectionClient`, 수신 lane을 NW9로 나눔, `NetDiagnostics`와 `net-report`의 NW2 범위 |
+| 8 | 2026-12-22 | NW2 구현을 반영: 종류 6 이상은 모두 길이를 실음, prefix 한도와 handshake CVar, 정원 초과는 봉인한 `Close`, 수신 한도는 받아들인 연결에만, 진단 목록은 소유자가 두는 객체, 연결 지정 글, 캡처 ring·dump·연속 캡처의 한도, NW3·NW14로 미룬 것의 자리. 리뷰 반영: 키 합의만 세는 handshake 예산(위조로 막히지 않게), 손실 시한이 상대의 tick을 따름, 배포 클라이언트에서 캡처를 뺌 |
+| 9 | 2026-12-22 | NW3을 구현하기 전에 정한 것: 연결이 `Message`를 직접 처리, `Message` 배치와 1,024 byte 고정 조각, 512 KiB 크기 창과 위반 조건, 빚을 허용하는 예산, 손실률을 믿는 최소 표본, 경로 후보의 조건과 `Ping` 횟수, `net.sim.rebind`·`fail_path`, overlay 1의 범위. 8.6절을 Sparks SD89에 맞춤(타깃 종류로 본문 제거, `StrippedCode`). 구현 리뷰 반영: 옮기기 전 패킷은 새 경로의 손실·RTT에서 뺌, 경로 확인 1 s 시한, 빚의 한도, 참가 전 수신 제한, `CloseAfterMessages` |

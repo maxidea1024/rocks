@@ -18,7 +18,7 @@ namespace rocks::test::script_world {
 class WarningCapture final : public RuntimeLogSink {
 public:
     static constexpr uint32 MaxRecords = 32;
-    static constexpr usize TextBytes = 256;
+    static constexpr usize TextBytes = 512;
 
     Result<void> Write(const LogEvent& event) noexcept override {
         if (event.level < LogLevel::Warning || count == MaxRecords) {

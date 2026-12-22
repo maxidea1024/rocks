@@ -1188,7 +1188,18 @@ Result<void> RenderLane::CloseResources() noexcept {
         return posted;
     }
 
-    // OnLaneStop이 게시한 Retire까지 끝낸다.
+    // OnLaneStop이 lane 작업 안에서 게시하는 Retire는 지금 게시하는 마커보다 뒤에 설 수 있다(lane이
+    // 종료 작업을 아직 시작하지 않았을 때). 종료 작업이 끝난 것을 먼저 기다린 뒤 drain해야 그
+    // Retire까지 닫고 센다.
+    auto stopMarker = PostMarker();
+    if (!stopMarker) {
+        return Result<void>::Failure(stopMarker.Error());
+    }
+
+    if (auto stopped = WaitMarker(stopMarker.Value()); !stopped) {
+        return stopped;
+    }
+
     auto drained = DrainRetires();
     if (!drained) {
         return Result<void>::Failure(drained.Error());

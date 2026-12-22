@@ -277,9 +277,10 @@ Result<TypeLease> BagAcquireType(TypeRegistry& types, PropertyBagPropertyType ty
     }
 }
 
-// 묶음에 둘 수 있는 struct인지다(InstancedStruct 담기 조건, 묶음 struct 깊이 = struct 깊이 + 1).
+// 묶음에 둘 수 있는 struct인지다(InstancedStruct 담기 조건, 복사할 수 있음, 묶음 struct 깊이 =
+// struct 깊이 + 1). 묶음은 값으로 복사되므로 복사 연산이 없는 struct는 담지 않는다.
 Result<void> BagCheckStruct(const StructView& view, PropertyBagError& reason) noexcept {
-    if (!detail::CheckInstancedStructContent(view)) {
+    if (!detail::CheckInstancedStructContent(view) || view.StructOps().copy == nullptr) {
         reason = PropertyBagError::StructNotContainable;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

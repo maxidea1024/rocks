@@ -4,8 +4,7 @@
 // 원본), LOD, 부분 굽기, 거울 변환, half UV, 연 패키지 닫기, 텍스처 풀기(하늘 cube 면·회전·상자
 // 평균·쿠킹 데이터·IES·IGN030)와 장면 파일 왕복(IG3d3), ISM 가림 인스턴스와 Terrain IGN010(IG3e1).
 // Terrain 가림 메시는 IG3e2 시험이다.
-#include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
-#include "IgnisTestScenes.h"
+#include "IgnisExtractFixture.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/Package.generated.h>
@@ -17,10 +16,14 @@
 #include <Ignis/BakeExtractOptions.h>
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/BakeSceneExtract.h>
+#include <Material/EngineMaterialIds.h>
+#include <Material/MaterialModule.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
 #include <Meta/GeneratedType.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
+#include <Renderer/SkyAtmosphere.h>
+#include <ShaderCore/ShaderFormatFacts.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
 #include <TargetProfiles/TargetProfile.h>
@@ -36,15 +39,24 @@
 #include <TextureTools/TextureBuild.h>
 #include <TextureTools/TextureBuildPrepare.h>
 #include <World/Actor.generated.h>
+#include <World/Environment/SkyAtmosphereComponent.generated.h>
+#include <World/Environment/SkyAtmosphereComponent.h>
+#include <World/Environment/SkyAtmosphereSettings.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.h>
+#include <World/Lights/DirectionalLight.generated.h>
+#include <World/Lights/DirectionalLight.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
+#include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/Light.generated.h>
 #include <World/Lights/LightComponent.generated.h>
 #include <World/Lights/LightComponent.h>
 #include <World/Lights/LightComponentBase.generated.h>
+#include <World/Lights/LightProfileBrightness.h>
 #include <World/Lights/LocalLightComponent.generated.h>
 #include <World/Lights/LocalLightComponent.h>
 #include <World/Lights/RectLightComponent.generated.h>
+#include <World/Lights/RectLightComponent.h>
 #include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
 #include <World/Lights/SpotLightComponent.generated.h>
@@ -56,6 +68,7 @@
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Rendering/RenderSkyAtmosphereReader.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -66,385 +79,7 @@ namespace bake_scene_extract_tests_file {
 using namespace rocks::editor_set_test;
 using namespace rocks::ignis_test;
 
-namespace {
-
-constexpr uint64 Seed = 0x5eed;
-constexpr uint64 OtherSeed = 0x5eee;
-constexpr CornellBoxMaterials Materials{AssetId{Guid{0x4d41540000000000ull, 1}},
-                                        AssetId{Guid{0x4d41540000000000ull, 2}},
-                                        AssetId{Guid{0x4d41540000000000ull, 3}}};
-// 집합 색인에 없는 메시 id다.
-constexpr AssetId MissingMesh{Guid{0x4d495353494e4700ull, 1}};
-
-// Cornell box 기본 개수다(벽 다섯·블록 둘).
-constexpr usize CornellInstances = CornellWallCount + CornellBlockCount;
-
-// 벽 바깥 면까지의 X 가운데(cm)다 — 원점 = floor(center + 이 값).
-constexpr double BoundsCenterX = 5.0;
-
-// 라이트맵 해상도 시험 값이다(setter가 거부하는 값 — 저장 데이터처럼 Raw로 쓴다).
-constexpr int32 ZeroResolution = 0;
-constexpr int32 SmallResolution = 2;
-constexpr int32 NegativeResolution = -1;
-constexpr int32 HugeResolution = 5000;
-
-// 크기가 2의 거듭제곱이 아닌 packed 텍스처 크기다(IGN026).
-constexpr int32 BadTextureSize = 1000;
-
-// 광원 종류 시험 값이다.
-constexpr float SpotInner = 20.0f;
-constexpr float SpotOuter = 35.0f;
-constexpr float PointRadius = 700.0f;
-
-constexpr float Tolerance = 1.0e-3f;
-// 텍스처 빌드 프로필 id다(호스트 에디터 — Windows).
-constexpr StringView HostProfileId = "Windows";
-// 텍스처 scheduler 시험의 worker 수다.
-constexpr uint32 TestWorkerCount = 4;
-
-bool Near(float value, float expected, float tolerance = Tolerance) noexcept {
-    const bool same = math::Abs(value - expected) <= tolerance;
-    if (!same) {
-        printf("  value %.9g, expected %.9g\n", static_cast<double>(value),
-               static_cast<double>(expected));
-    }
-
-    return same;
-}
-
-bool NearVector(const Vec3& value, float x, float y, float z) noexcept {
-    const bool near = Near(value.x, x) && Near(value.y, y) && Near(value.z, z);
-    if (!near) {
-        printf("  vector (%g, %g, %g), expected (%g, %g, %g)\n", static_cast<double>(value.x),
-               static_cast<double>(value.y), static_cast<double>(value.z), static_cast<double>(x),
-               static_cast<double>(y), static_cast<double>(z));
-    }
-
-    return near;
-}
-
-bool HasFlag(const BakeInstance& instance, BakeInstanceFlags flag) noexcept {
-    return (instance.flags & BakeInstanceFlagBit(flag)) != 0;
-}
-
-// 편집 World 하나다(끝에 Shutdown).
-struct TestWorld {
-    TestWorld(AssetEnv& env, uint64 context) noexcept {
-        WorldDesc desc;
-        desc.name = "IgnisExtract";
-        desc.kind = WorldKind::Editor;
-        desc.context = {0x49474e5857000000ull | context, 1};
-        desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
-        if (!made || !made.Value()->Initialize()) {
-            return;
-        }
-
-        world = Move(made.Value());
-        auto created = world->CreateLevel("CornellBox");
-        if (created) {
-            level = created.Value();
-        }
-    }
-
-    ~TestWorld() noexcept {
-        if (world.Get() != nullptr) {
-            CHECK(world->Shutdown().IsOk());
-        }
-    }
-
-    bool Ready() const noexcept {
-        return world.Get() != nullptr && !level.IsNull() && !world->WorldSettingsActor().IsNull();
-    }
-
-    UniquePtr<World> world;
-    ObjectHandle level;
-};
-
-// 시험 환경이다: 에셋·World 타입, 메모리 프로젝트(disk가 있으면 그 루트 — 저장 시험), 빈 hook
-// 테이블로 연 에디터 패키지 집합, 편집 World 하나.
-struct Fixture {
-    explicit Fixture(const TempProject* disk = nullptr) noexcept
-        : registered(RegisterWorldIntegrationTypes(env.modules).IsOk() &&
-                     RegisterTerrainTypes(env.modules).IsOk()),
-          project(env.allocator, disk != nullptr ? disk->Root() : StringView(MemoryRoot)),
-          hooks(env.allocator, env.types), set(env.allocator, SaveConfig(env, project, hooks)),
-          scene(env, 1), profile(env.allocator) {
-        ready = env.Ready() && registered && project.ready && project.files.Ready() &&
-                project.Rebuild() && set.Initialize().IsOk() && scene.Ready() &&
-                profile.id.TryAssign(HostProfileId).IsOk();
-    }
-
-    World& GetWorld() noexcept {
-        return *scene.world;
-    }
-
-    // Cornell box 메시를 만들고 장면을 짓는다.
-    bool Build(const CornellBoxOptions& options = {}) noexcept {
-        auto made = MakeCornellBoxMesh(set, options.guidSeed);
-        if (!made) {
-            return false;
-        }
-
-        mesh = made.Value();
-        return BuildIn(scene, options);
-    }
-
-    bool BuildIn(TestWorld& target, const CornellBoxOptions& options) noexcept {
-        auto built = BuildCornellBox(*target.world, target.level, mesh, Materials, options);
-        if (!built) {
-            return false;
-        }
-
-        box = built.Value();
-        return true;
-    }
-
-    Result<void> Extract(BakeExtractResult& out, Span<const ObjectHandle> levels = {}) noexcept {
-        return ExtractIn(scene, out, levels);
-    }
-
-    Result<void> ExtractIn(TestWorld& target, BakeExtractResult& out,
-                           Span<const ObjectHandle> levels = {}) noexcept {
-        BakeExtractOptions options;
-        options.packages = &set;
-        options.profile = &profile;
-        options.buildLevels = levels;
-        return ExtractBakeScene(*target.world, options, out);
-    }
-
-    LightBakeKey KeyOf(ObjectHandle object) noexcept {
-        auto key = MakeLightBakeKey(GetWorld(), env.allocator, object);
-        return key ? key.Value() : LightBakeKey{};
-    }
-
-    LightBakeKey PartKey(CornellPart part) noexcept {
-        return KeyOf(box.meshes[static_cast<usize>(part)]);
-    }
-
-    template <class T, class Fn>
-    bool Edit(ObjectHandle object, Fn&& fn) noexcept {
-        return static_cast<bool>(GetWorld().With<T>(object, fn));
-    }
-
-    template <class Fn>
-    bool EditPart(CornellPart part, Fn&& fn) noexcept {
-        return Edit<StaticMeshComponent>(box.meshes[static_cast<usize>(part)], fn);
-    }
-
-    template <class Fn>
-    bool EditSettings(Fn&& fn) noexcept {
-        return static_cast<bool>(GetWorld().WithWorldSettings<WorldSettings>(fn));
-    }
-
-    // setter를 거치지 않는 int32 필드 쓰기다(저장 데이터처럼 setter 범위 밖 값을 만든다 — Raw
-    // 경로는 ReadOnly·setter·통지 없음).
-    bool RawWriteInt(CornellPart part, const char* field, int32 value) noexcept {
-        return RawWriteIntOn<StaticMeshComponent>(box.meshes[static_cast<usize>(part)], field,
-                                                  value);
-    }
-
-    // T 객체 하나의 int32 필드를 Raw 경로로 쓴다(RawWriteInt와 같다 — 타입은 객체의 타입).
-    template <class T>
-    bool RawWriteIntOn(ObjectHandle object, const char* field, int32 value) noexcept {
-        auto lease = env.types.Acquire(ObjectTypeIdOf<T>());
-        if (!lease) {
-            return false;
-        }
-
-        PropertyPathBuffer path;
-        if (!ParsePropertyPath(lease.Value(), field, path)) {
-            return false;
-        }
-
-        FieldValue written(env.allocator);
-        written.kind = ValueKind::Int32;
-        written.signedInteger = value;
-        World& world = GetWorld();
-        return Edit<T>(object, [&](T& component) noexcept {
-            return PathWrite(world.Objects(), world.Access(),
-                             PathTarget::Raw(component, lease.Value()), path.View(), written);
-        });
-    }
-
-    // 하늘을 SpecifiedCubemap으로 cube 에셋에 잇는다(회전 각도·목표 한 변 포함).
-    // 하반구 섞기는 lowerBlack일 때만이다(시험 기본은 끔 — 면 색을 그대로 본다).
-    bool UseSkyCube(AssetId cube, float angle, int32 resolution, bool lowerBlack = false,
-                    const LinearColor& lowerColor = LinearColor::Black()) noexcept {
-        SoftObjectRef<Object> reference(env.allocator);
-        if (!reference.TryAssign(cube, "").IsOk()) {
-            return false;
-        }
-
-        return Edit<SkyLightComponent>(box.sky, [&](SkyLightComponent& sky) noexcept {
-            if (auto source = sky.SetSourceType(SkyLightSourceType::SpecifiedCubemap); !source) {
-                return source;
-            }
-
-            if (auto black = sky.SetLowerHemisphereIsBlack(lowerBlack); !black) {
-                return black;
-            }
-
-            if (auto color = sky.SetLowerHemisphereColor(lowerColor); !color) {
-                return color;
-            }
-
-            if (auto assigned = sky.SetCubemap(reference); !assigned) {
-                return assigned;
-            }
-
-            if (auto rotated = sky.SetSourceCubemapAngle(angle); !rotated) {
-                return rotated;
-            }
-
-            return sky.SetCubemapResolution(resolution);
-        });
-    }
-
-    // 천장 광원에 IES 텍스처를 잇는다.
-    bool UseIes(AssetId texture) noexcept {
-        SoftObjectRef<Object> reference(env.allocator);
-        if (!reference.TryAssign(texture, "").IsOk()) {
-            return false;
-        }
-
-        return Edit<LightComponent>(box.light, [&](LightComponent& light) noexcept {
-            return light.SetIesTexture(reference);
-        });
-    }
-
-    // level에 Actor 하나와 그 ISM을 location·scale에 두고 인스턴스(지역 변환)를 넣는다. 메시는
-    // useMesh(비면 Cornell 육면체)다. 실패하면 null이다.
-    ObjectHandle SpawnIsm(ObjectHandle level, const Vec3d& location,
-                          Span<const Transform> instances,
-                          ComponentMobility mobility = ComponentMobility::Static,
-                          const Vec3d& scale = Vec3d::One(), AssetId useMesh = {}) noexcept {
-        World& world = GetWorld();
-        SpawnParams params;
-        params.level = level;
-        auto actor = world.SpawnActor<Actor>(params);
-        if (!actor) {
-            return {};
-        }
-
-        auto component = world.AddComponent<InstancedStaticMeshComponent>(actor.Value());
-        if (!component) {
-            return {};
-        }
-
-        SoftObjectRef<StaticMesh> meshRef(env.allocator);
-        if (!meshRef.TryAssign(useMesh.IsNull() ? mesh : useMesh, "").IsOk()) {
-            return {};
-        }
-
-        auto edited = world.With<InstancedStaticMeshComponent>(
-            component.Value(), [&](InstancedStaticMeshComponent& ism) noexcept -> Result<void> {
-                ism.SetMobility(mobility);
-                if (auto placed =
-                        ism.SetRelativeTransform(Transform(Quatd::Identity(), location, scale));
-                    !placed) {
-                    return placed;
-                }
-
-                if (auto set = ism.SetStaticMesh(meshRef); !set) {
-                    return set;
-                }
-
-                return ism.AddInstances(instances);
-            });
-        return edited ? component.Value() : ObjectHandle{};
-    }
-
-    // 라이트맵 해상도 override를 setter 범위 밖 값으로 둔다.
-    bool OverrideResolution(CornellPart part, int32 resolution) noexcept {
-        return EditPart(part,
-                        [](StaticMeshComponent& component) noexcept {
-                            component.SetOverrideLightMapRes(true);
-                        }) &&
-               RawWriteInt(part, "overriddenLightMapRes", resolution);
-    }
-
-    AssetEnv env;
-    bool registered = false;
-    Project project;
-    AssetTypeHookTable hooks;
-    EditorPackageSet set;
-    TestWorld scene;
-    // 텍스처 빌드 프로필이다(호스트 에디터 — 결정 IGD41).
-    TargetProfile profile;
-    AssetId mesh;
-    CornellBoxScene box;
-    bool ready = false;
-};
-
-usize CountCode(const BakeExtractResult& result, IgnisDiagnosticCode code) noexcept {
-    usize count = 0;
-    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
-        count += diagnostic.code == code ? 1 : 0;
-    }
-
-    return count;
-}
-
-const BakeDiagnostic* FindCode(const BakeExtractResult& result, IgnisDiagnosticCode code) noexcept {
-    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
-        if (diagnostic.code == code) {
-            return &diagnostic;
-        }
-    }
-
-    return nullptr;
-}
-
-void PrintDiagnostics(const BakeExtractResult& result) noexcept {
-    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
-        printf("  IGN%03u detail %llu\n", static_cast<unsigned>(diagnostic.code),
-               static_cast<unsigned long long>(diagnostic.detail));
-    }
-}
-
-const BakeInstance* FindInstance(const BakeExtractResult& result, const LightBakeKey& key,
-                                 uint32 lod = 0) noexcept {
-    for (const BakeInstance& instance : result.scene.instances) {
-        if (instance.key == key && instance.lod == lod) {
-            return &instance;
-        }
-    }
-
-    return nullptr;
-}
-
-usize InstanceCount(const BakeExtractResult& result, const LightBakeKey& key) noexcept {
-    usize count = 0;
-    for (const BakeInstance& instance : result.scene.instances) {
-        count += instance.key == key ? 1 : 0;
-    }
-
-    return count;
-}
-
-// 인스턴스의 할당 해상도다(없으면 0).
-uint32 ResolutionOf(const BakeExtractResult& result, const BakeInstance& instance) noexcept {
-    if (instance.allocation == BakeNoAllocation) {
-        return 0;
-    }
-
-    return result.scene.allocations[instance.allocation].resolution;
-}
-
-// 인스턴스의 첫 머티리얼 조합 에셋이다.
-AssetId FirstMaterialOf(const BakeExtractResult& result, const BakeInstance& instance) noexcept {
-    const uint32 combo = result.scene.instanceMaterials[instance.firstMaterial];
-    return result.scene.materialCombos[combo].material;
-}
-
-ContentHash RevisionOf(const BakeExtractResult& result) noexcept {
-    auto revision = BakeSceneRevision(result.scene);
-    CHECK(static_cast<bool>(revision));
-    return revision ? revision.Value() : ContentHash{};
-}
-
-} // namespace
+using namespace rocks::ignis_extract_test;
 
 // 14.8.7절 IG3d: 기본 장면은 인스턴스 7·할당 7(벽 128·블록 64)·rect 광원 1·메시 1·조합 3·중요도
 // 볼륨 1·진단 0이다. 원점 = floor(center + (5, 0, 0)), 키 = MakeLightBakeKey, 변환은 원점 기준이다.
@@ -919,6 +554,7 @@ TEST(BakeSceneExtract_SettingDiagnostics) {
         REQUIRE(fixture.Build());
         REQUIRE(fixture.EditSettings(
             [](WorldSettings& settings) noexcept { settings.forceNoPrecomputedLighting = true; }));
+        const usize opened = fixture.set.Count();
         BakeExtractResult result;
         REQUIRE(fixture.Extract(result).IsOk());
         CHECK(result.status == BakeExtractStatus::Disabled);
@@ -928,7 +564,7 @@ TEST(BakeSceneExtract_SettingDiagnostics) {
         CHECK(result.scene.instances.IsEmpty());
         CHECK(result.scene.lights.IsEmpty());
         // 메시를 열지 않았다(집합의 패키지 수가 그대로).
-        CHECK(fixture.set.Count() == 1);
+        CHECK(fixture.set.Count() == opened);
     }
 
     Fixture fixture;
@@ -1955,23 +1591,15 @@ TEST(BakeSceneExtract_SkyHdrRange) {
     }
 }
 
-// 14.8.7절: IES 밝기다 — iesBrightness가 에셋 brightness·textureMultiplier이고, 같은 IES 에셋을
-// 쓰는 광원은 같은 테이블이다. Directional에 IES면 밝기만 있고 테이블은 없다(UE GPU Lightmass 방향
-// 광원은 IES 모양을 쓰지 않는다).
+// 14.10.3절: 굽는 밝기는 IES 텍스처의 밝기까지 넣은 런타임 밝기다(ComputeLightBrightness).
+// Directional은 런타임처럼 IES를 쓰지 않아, 풀 수 없는 IES 텍스처를 이어도 진단이 없고 밝기가
+// 그대로다.
 TEST(BakeSceneExtract_IesBrightness) {
     constexpr float Brightness = 1500.0f;
     constexpr float Multiplier = 2.0f;
-    struct Case {
-        BakeLightType type;
-        // 풀 수 없는 쿠킹 형식(R8Sint)인지다 — Directional은 텍스처를 빌드·풀지 않으므로
-        // IGN030·IGN023이 없다(14.8.4절 IES).
-        bool undecodable;
-    };
-
-    for (const Case which :
-         {Case{BakeLightType::Rect, false}, Case{BakeLightType::Directional, false},
-          Case{BakeLightType::Directional, true}}) {
-        const BakeLightType type = which.type;
+    constexpr float Scale = 0.5f;
+    for (const BakeLightType type : {BakeLightType::Rect, BakeLightType::Directional}) {
+        const bool isDirectional = type == BakeLightType::Directional;
         Fixture fixture;
         REQUIRE(fixture.ready);
         CornellBoxOptions options;
@@ -1981,7 +1609,7 @@ TEST(BakeSceneExtract_IesBrightness) {
         BakeTestTextureSpec spec = IesSpec(texels);
         spec.iesBrightness = Brightness;
         spec.iesTextureMultiplier = Multiplier;
-        if (which.undecodable) {
+        if (isDirectional) {
             spec.cooked = true;
             spec.cookedFormat = graphics::PixelFormat::R8Sint;
         }
@@ -1989,18 +1617,229 @@ TEST(BakeSceneExtract_IesBrightness) {
         auto ies = MakeBakeTestTexture(fixture.set, Seed, spec);
         REQUIRE(static_cast<bool>(ies));
         REQUIRE(fixture.UseIes(ies.Value()));
+        for (const bool useBrightness : {false, true}) {
+            float expected = 0.0f;
+            REQUIRE(fixture.Edit<LightComponent>(
+                fixture.box.light, [&](LightComponent& light) noexcept -> Result<void> {
+                    if (auto use = light.SetUseIesBrightness(useBrightness); !use) {
+                        return use;
+                    }
+
+                    if (auto scaled = light.SetIesBrightnessScale(Scale); !scaled) {
+                        return scaled;
+                    }
+
+                    LightProfileBrightness profile;
+                    if (!isDirectional) {
+                        profile.present = true;
+                        profile.brightness = Brightness;
+                        profile.textureMultiplier = Multiplier;
+                    }
+
+                    expected = light.ComputeLightBrightness(profile);
+                    return Result<void>::Success();
+                }));
+            BakeExtractResult result;
+            REQUIRE(fixture.Extract(result).IsOk());
+            PrintDiagnostics(result);
+            CHECK(result.status == BakeExtractStatus::Ok);
+            CHECK(CountCode(result, IgnisDiagnosticCode::ReferencedTextureMissing) == 0);
+            CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 0);
+            REQUIRE(result.scene.lights.Size() == 1);
+            const BakeLight& light = result.scene.lights[0];
+            CHECK(expected > 0.0f);
+            CHECK(light.brightness == expected);
+            CHECK(light.iesProfile.HasValue() == !isDirectional);
+        }
+    }
+}
+
+// 14.10.3절: 색온도는 런타임처럼 색에 곱하고, EV 단위는 세기가 음수여도 굽으며, spot 원뿔 각은
+// 런타임이 자른 값이다.
+TEST(BakeSceneExtract_LightRuntimeValues) {
+    constexpr float Kelvin = 3000.0f;
+    constexpr float NegativeEv = -2.0f;
+    constexpr float WideInner = 60.0f;
+    constexpr float NarrowOuter = 30.0f;
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.light = BakeLightType::Spot;
+    REQUIRE(fixture.Build(options));
+    LinearColor color;
+    REQUIRE(fixture.Edit<SpotLightComponent>(
+        fixture.box.light, [&](SpotLightComponent& light) noexcept -> Result<void> {
+            color = light.LinearLightColor() * LinearColor::FromColorTemperature(Kelvin);
+            if (auto kelvin = light.SetTemperature(Kelvin); !kelvin) {
+                return kelvin;
+            }
+
+            if (auto use = light.SetUseTemperature(true); !use) {
+                return use;
+            }
+
+            if (auto units = light.SetIntensityUnits(LightUnits::EV); !units) {
+                return units;
+            }
+
+            if (auto inner = light.SetInnerConeAngle(WideInner); !inner) {
+                return inner;
+            }
+
+            if (auto outer = light.SetOuterConeAngle(NarrowOuter); !outer) {
+                return outer;
+            }
+
+            return light.SetIntensity(NegativeEv);
+        }));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    REQUIRE(result.scene.lights.Size() == 1);
+    const BakeLight& light = result.scene.lights[0];
+    CHECK(light.brightness > 0.0f);
+    CHECK(NearColor(light.color, color));
+    CHECK(light.color.b < light.color.r);
+    // 런타임은 바깥 각을 안쪽 각보다 조금(0.001 rad) 크게 둔다.
+    constexpr float ConeGap = 0.1f;
+    CHECK((light.outerConeAngle > WideInner && light.outerConeAngle < WideInner + ConeGap));
+    CHECK(light.innerConeAngle <= light.outerConeAngle);
+}
+
+// 결정 IGD79: 대기 태양의 색에 지면 투과율을 곱한다. 같은 번호에 더 밝은 Movable 태양이 있으면
+// 렌더러가 그쪽을 고르므로 Static 태양에는 곱하지 않는다. 대기 값은 레벨 지문을 바꾼다.
+TEST(BakeSceneExtract_AtmosphereSun) {
+    constexpr float BrighterScale = 10.0f;
+    constexpr double SunsetPitch = -5.0;
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.light = BakeLightType::Directional;
+    REQUIRE(fixture.Build(options));
+    float intensity = 0.0f;
+    REQUIRE(fixture.Edit<DirectionalLightComponent>(
+        fixture.box.light, [&](DirectionalLightComponent& light) noexcept -> Result<void> {
+            intensity = light.Intensity();
+            if (auto turned = light.SetRelativeRotation(
+                    Rotator<double>(SunsetPitch, 0.0, 0.0).ToQuaternion());
+                !turned) {
+                return turned;
+            }
+
+            return light.SetAtmosphereSunLight(true);
+        }));
+    BakeExtractResult without;
+    REQUIRE(fixture.Extract(without).IsOk());
+    REQUIRE(without.scene.lights.Size() == 1);
+    const LinearColor base = without.scene.lights[0].color;
+
+    World& world = fixture.GetWorld();
+    SpawnParams params;
+    params.level = fixture.scene.level;
+    auto actor = world.SpawnActor<Actor>(params);
+    REQUIRE(static_cast<bool>(actor));
+    auto component = world.AddComponent<SkyAtmosphereComponent>(actor.Value());
+    REQUIRE(static_cast<bool>(component));
+    render::RenderSkyAtmosphereDesc desc;
+    REQUIRE(fixture.Edit<SkyAtmosphereComponent>(component.Value(),
+                                                 [&](SkyAtmosphereComponent& atmosphere) noexcept {
+                                                     desc = MakeRenderSkyAtmosphereDesc(atmosphere);
+                                                     return Result<void>::Success();
+                                                 }));
+    BakeExtractResult with;
+    REQUIRE(fixture.Extract(with).IsOk());
+    REQUIRE(with.scene.lights.Size() == 1);
+    const BakeLight& sun = with.scene.lights[0];
+    const Vec3d transmittance =
+        render::ComputeSkyTransmittanceAtGround(desc, -Vec3d(sun.direction));
+    CHECK(NearColor(sun.color, LinearColor(base.r * static_cast<float>(transmittance.x),
+                                           base.g * static_cast<float>(transmittance.y),
+                                           base.b * static_cast<float>(transmittance.z), base.a)));
+    // 해가 낮으면 파랑이 빨강보다 많이 줄어든다.
+    CHECK(sun.color.b / base.b < sun.color.r / base.r);
+    CHECK(!(RevisionOf(with) == RevisionOf(without)));
+
+    SpawnParams movable;
+    movable.level = fixture.scene.level;
+    auto other = world.SpawnActor<DirectionalLight>(movable);
+    REQUIRE(static_cast<bool>(other));
+    ObjectHandle otherLight;
+    REQUIRE(fixture.Edit<Actor>(other.Value(), [&](Actor& value) noexcept {
+        otherLight = value.RootComponent();
+        return Result<void>::Success();
+    }));
+    REQUIRE(fixture.Edit<DirectionalLightComponent>(
+        otherLight, [&](DirectionalLightComponent& light) noexcept -> Result<void> {
+            light.SetMobility(ComponentMobility::Movable);
+            if (auto bright = light.SetIntensity(intensity * BrighterScale); !bright) {
+                return bright;
+            }
+
+            return light.SetAtmosphereSunLight(true);
+        }));
+    BakeExtractResult replaced;
+    REQUIRE(fixture.Extract(replaced).IsOk());
+    REQUIRE(replaced.scene.lights.Size() == 1);
+    CHECK(NearColor(replaced.scene.lights[0].color, base));
+}
+
+// 14.10.7절: rect 광원의 source texture는 첫 mip의 선형 RGB와 UV 배율·offset으로 담는다. 형이
+// Texture2D가 아니면 IGN030 detail 3이다.
+TEST(BakeSceneExtract_RectSourceTexture) {
+    const Vec2 scale(0.5f, 0.25f);
+    const Vec2 offset(0.125f, 0.5f);
+    for (const bool isTexture2D : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        const Array<LinearColor> texels = isTexture2D ? IesTexels(fixture.env.allocator)
+                                                      : SolidCube(fixture.env.allocator, SkySize);
+        BakeTestTextureSpec spec = IesSpec(texels);
+        spec.plainTexture2D = isTexture2D;
+        if (!isTexture2D) {
+            spec.cube = true;
+            spec.size = SkySize;
+            spec.slices = static_cast<uint32>(CubeFaces);
+        }
+
+        auto texture = MakeBakeTestTexture(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(texture));
+        SoftObjectRef<Object> reference(fixture.env.allocator);
+        REQUIRE(reference.TryAssign(texture.Value(), "").IsOk());
+        REQUIRE(fixture.Edit<RectLightComponent>(
+            fixture.box.light, [&](RectLightComponent& light) noexcept -> Result<void> {
+                if (auto assigned = light.SetSourceTexture(reference); !assigned) {
+                    return assigned;
+                }
+
+                if (auto scaled = light.SetSourceTextureScale(scale); !scaled) {
+                    return scaled;
+                }
+
+                return light.SetSourceTextureOffset(offset);
+            }));
         BakeExtractResult result;
         REQUIRE(fixture.Extract(result).IsOk());
         PrintDiagnostics(result);
+        if (!isTexture2D) {
+            CHECK(result.status == BakeExtractStatus::Blocked);
+            CHECK(HasDiagnosticKind(result, IgnisDiagnosticCode::ReferencedTextureMissing, 3,
+                                    IgnisDiagnosticSeverity::Error,
+                                    fixture.KeyOf(fixture.box.light)));
+            continue;
+        }
+
         CHECK(result.status == BakeExtractStatus::Ok);
-        CHECK(CountCode(result, IgnisDiagnosticCode::ReferencedTextureMissing) == 0);
-        CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 0);
         REQUIRE(result.scene.lights.Size() == 1);
-        const BakeLight& light = result.scene.lights[0];
-        REQUIRE(light.iesBrightness.HasValue());
-        CHECK(light.iesBrightness.Value().brightness == Brightness);
-        CHECK(light.iesBrightness.Value().textureMultiplier == Multiplier);
-        CHECK(light.iesProfile.HasValue() == (type != BakeLightType::Directional));
+        REQUIRE(result.scene.lights[0].sourceTexture.HasValue());
+        const BakeLightImage& image = result.scene.lights[0].sourceTexture.Value();
+        CHECK(image.width == IesSize && image.height == IesSize);
+        CHECK(image.scale.x == scale.x && image.scale.y == scale.y);
+        CHECK(image.offset.x == offset.x && image.offset.y == offset.y);
+        REQUIRE(image.texels.Size() == texels.Size());
+        for (usize index = 0; index < texels.Size(); ++index) {
+            CHECK(
+                NearVector(image.texels[index], texels[index].r, texels[index].g, texels[index].b));
+        }
     }
 }
 
@@ -2077,9 +1916,7 @@ TEST(BakeSceneExtract_TextureScheduler) {
     WorkerSchedulerConfig config;
     config.workerCount = TestWorkerCount;
     REQUIRE(workers.Start(config));
-    BakeExtractOptions parallel;
-    parallel.packages = &fixture.set;
-    parallel.profile = &fixture.profile;
+    BakeExtractOptions parallel = fixture.Options();
     parallel.scheduler = &workers;
     BakeExtractResult split;
     REQUIRE(ExtractBakeScene(fixture.GetWorld(), parallel, split).IsOk());

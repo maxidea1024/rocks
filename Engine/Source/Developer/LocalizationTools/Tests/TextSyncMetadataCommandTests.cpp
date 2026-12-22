@@ -112,7 +112,7 @@ void MakeMetaRepository(const CommandScratch& scratch) {
     scratch.Write("Core/Source/Runtime/Alpha/Tests/Inner/Inner.Build.cs", rules);
     scratch.Write("Core/Source/Runtime/Alpha/Tests/Inner/Inner.rocksids.json",
                   IdsFile(Span<const String>(tests)).View());
-    scratch.Write("Engine/Plugins/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Zed/Zed.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Zed/Source/ZedMod/ZedMod.Build.cs", rules);
     const String zed[] = {
         IdsEntry("type", ModeName, IdHex(GeneratedType<EditorMetaMode>::Id()).View(), false)};
@@ -382,7 +382,7 @@ TEST(TextSyncMetadataCommand_LexerErrorsFirstAndProjectPaths) {
           "an object with schema 1 and an entries array\n"
           "Core/Source/Runtime/Alpha/Private/Alpha.cpp:1:14: error: argument 1 (key) of Loc is "
           "not a string literal\n"
-          "text-sync: 1 errors in code texts; no file was changed\n");
+          "text-sync: 1 errors in code texts or module descriptors; no file was changed\n");
 
     // 프로젝트 루트의 귀속 파일은 프로젝트 폴더 기준 경로로 알린다.
     scratch.Write(AlphaIds, AlphaIdsFile(false, false).View());

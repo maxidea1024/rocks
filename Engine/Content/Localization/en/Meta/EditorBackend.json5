@@ -12,9 +12,17 @@
       "source": "None",
       "context": "rocks::editor::LevelLoadAtStartup::None DisplayName"
     },
+    "06e7c061-1cbf-d4c3-c562-9fb01b692c83": {
+      "source": "The languages the editor uses for its interface and for game previews.",
+      "context": "rocks::editor::RegionAndLanguageSettings Help"
+    },
     "0befc83b-21b8-b9c0-f4db-82c08e29159c": {
       "source": "Accessor",
       "context": "Category Accessor"
+    },
+    "100ebd34-b9d8-6d71-416e-c1fab7fb2cca": {
+      "source": "Editor Language",
+      "context": "rocks::editor::RegionAndLanguageSettings::editorLanguage DisplayName"
     },
     "150da7f4-2d2a-407d-78e0-8e7264d81c09": {
       "source": "Whether to automatically save maps during an autosave.",
@@ -44,6 +52,10 @@
       "source": "Visual Studio Code",
       "context": "rocks::editor::SourceCodeEditor::VisualStudioCode DisplayName"
     },
+    "43a3b06b-3689-edf2-004c-6f48626ef3f2": {
+      "source": "Internationalization",
+      "context": "Category Internationalization"
+    },
     "4a14acea-ae2f-c4d5-7e54-956aa1719dec": {
       "source": "The time interval after which to auto save.",
       "context": "rocks::editor::LoadingSavingSettings::intervalMinutes Help"
@@ -64,13 +76,25 @@
       "source": "Interaction Delay in Seconds",
       "context": "rocks::editor::LoadingSavingSettings::interactionDelaySeconds DisplayName"
     },
+    "68b095e0-757a-e562-0a8e-9d566de3637a": {
+      "source": "Culture tag the game text uses in Tryout, such as ko or pt-BR. Empty uses the source language.",
+      "context": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage Help"
+    },
     "6a09b1da-0276-5658-6565-9e099c7a9b2f": {
       "source": "Editor Startup",
       "context": "rocks::editor::EditorStartupSettings DisplayName"
     },
+    "7caf83bc-1c08-1b74-42a3-87207d04353c": {
+      "source": "Editor Culture Options",
+      "context": "rocks::editor::EditorCultureOptions DisplayName"
+    },
     "88a4ddce-103d-f9bf-537c-aa39a17387dd": {
       "source": "Whether to automatically save after a time interval.",
       "context": "rocks::editor::LoadingSavingSettings::enabled Help"
+    },
+    "898860c7-3e37-27dd-502c-5e3906791ed6": {
+      "source": "Preview Culture Options",
+      "context": "rocks::editor::PreviewCultureOptions DisplayName"
     },
     "9557a0fb-ff31-c44d-bf11-30ed77c017b0": {
       "source": "Project Default",
@@ -88,9 +112,17 @@
       "source": "Whether to automatically save content packages during an autosave.",
       "context": "rocks::editor::LoadingSavingSettings::assets Help"
     },
+    "af0bd931-851a-1bca-2c94-81040ca569eb": {
+      "source": "Preview Game Language",
+      "context": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage DisplayName"
+    },
     "b194e19d-512b-3308-d649-0572df9e646c": {
       "source": "Source Code",
       "context": "rocks::editor::SourceCodeAccessSettings DisplayName"
+    },
+    "b4c88e4b-60ed-c07a-3b4e-3c761dbccec4": {
+      "source": "Culture tag the editor UI uses, such as ko or pt-BR. Empty uses the OS UI languages and then the source language. --culture= on the command line wins.",
+      "context": "rocks::editor::RegionAndLanguageSettings::editorLanguage Help"
     },
     "b511c5a3-1f06-0d02-56a7-f2ee76e8e297": {
       "source": "Which level to load when the editor starts.",
@@ -103,6 +135,10 @@
     "bb396e39-31e9-c353-3bea-d970097d4dc2": {
       "source": "Frequency in Minutes",
       "context": "rocks::editor::LoadingSavingSettings::intervalMinutes DisplayName"
+    },
+    "bbf55749-167a-1af0-8f1c-67ac8bb1aa98": {
+      "source": "Region & Language",
+      "context": "rocks::editor::RegionAndLanguageSettings DisplayName"
     },
     "bdedbe78-912e-9db8-2948-0ba9251372ec": {
       "source": "Visual Studio",

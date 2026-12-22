@@ -195,6 +195,11 @@ public:
     // 열렸거나) 자리가 다르면 Error와 거짓이다. 모두 통과하면 참이다. context는 selfCheck에
     // 넘긴다(panels가 비었으면 붙은 등록부를 채운다).
     bool RunSelfChecks(ui::DockManager& area, const PanelSelfCheckContext& context) noexcept;
+    // 열린 확장 패널 하나의 selfCheck를 다시 부른다(Docs/Design/RocksStrata 42.9절 6 — 셸
+    // self-test가 레벨을 연 상태에서 레벨 viewport를 본다). context는 그대로 넘긴다(panels도
+    // 부르는 쪽이 채운다). 붙지 않았거나, 모르는 id거나, selfCheck가 없거나, 닫혀 있으면 Error와
+    // 거짓이다.
+    bool RunSelfCheck(StringView id, const PanelSelfCheckContext& context) noexcept;
     // RunSelfChecks가 지금 검사 중인 패널 내용이다(그 밖에는 null). 셸 캡처가 이 내용이 든 창을
     // 찍는다(새 창에 열린 패널 — 20.12절 STD167).
     const ui::Element* CheckSubject() const noexcept {

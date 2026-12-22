@@ -35,6 +35,10 @@
 #include <MaterialSchema/Nodes/Parameters/ParameterCollectionValueProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleParameterProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectParameterProperties.h>
@@ -44,6 +48,8 @@
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.h>
 #include <ObjectSerialization/StructRecord.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
@@ -1014,5 +1020,292 @@ TEST(MaterialCook_GatherAggregates) {
     CHECK(!(nameChanged == defaultChanged));
 }
 #endif
+
+// MS12a2(6.14절 1·3항): 그래프 SVT 노드와 함수 인스턴스 SVT override 대상은 SparseVolumeTexture
+// 역할 참조로 모이고(클래스가 SVT가 아니면 object null — 표에 들지 않는다), 함수 override 표에
+// SVT 항목(값 null인 override는 건너뜀)이 생긴다. 동기화는
+// Material::referencedSparseVolumeTextures를 AssetId 순으로 채우고, 표에서 빠지면 대조가 그
+// AssetId를 찾는다.
+TEST(MaterialCook_GatherSparseVolumeTextureReferences) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    TestOpener opener(env.allocator);
+    constexpr uint64 BaseIdValue = 0xa10;
+    constexpr uint64 InstanceIdValue = 0xa11;
+    constexpr uint64 CallerIdValue = 0xa12;
+    constexpr uint64 NodeVolumeIdValue = 0xa13;
+    constexpr uint64 OverrideVolumeIdValue = 0xa14;
+    const Guid volumeId{0x78, 1};
+    const Guid emptyId{0x78, 2};
+
+    RootRef<Package> packages[6];
+    const ObjectHandle base = MakeAsset<MaterialFunction>(env, BaseIdValue, packages[0], opener);
+    const ObjectHandle instance =
+        MakeAsset<MaterialFunctionInstance>(env, InstanceIdValue, packages[1], opener);
+    const ObjectHandle material = MakeAsset<Material>(env, CallerIdValue, packages[2], opener);
+    const ObjectHandle nodeVolume =
+        MakeAsset<StaticSparseVolumeTexture>(env, NodeVolumeIdValue, packages[3], opener);
+    const ObjectHandle overrideVolume =
+        MakeAsset<AnimatedSparseVolumeTexture>(env, OverrideVolumeIdValue, packages[4], opener);
+    const ObjectHandle brick = MakeAsset<Texture2D>(env, BrickIdValue, packages[5], opener);
+    REQUIRE(!base.IsNull() && !instance.IsNull() && !material.IsNull() && !nodeVolume.IsNull() &&
+            !overrideVolume.IsNull() && !brick.IsNull());
+
+    REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+        source, base, [&](MaterialFunction& value) noexcept {
+            value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
+            return true;
+        }));
+    // 함수 인스턴스: SVT override 하나와 값 없는 SVT override 하나(건너뛴다).
+    REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
+        source, instance, [&](MaterialFunctionInstance& value) noexcept {
+            auto& overrides = value.sparseVolumeTextureOverrides;
+            auto first = source.AddElement(access, instance, overrides);
+            if (!first) {
+                return false;
+            }
+
+            overrides[first.Value()].key.parameterId = volumeId;
+            if (!source.SetElementReference(access, instance, overrides, first.Value(),
+                                            overrides[first.Value()].value, overrideVolume)) {
+                return false;
+            }
+
+            auto empty = source.AddElement(access, instance, overrides);
+            if (!empty) {
+                return false;
+            }
+
+            overrides[empty.Value()].key.parameterId = emptyId;
+            return source.SetReference(access, instance, value.parent, base).IsOk();
+        }));
+    // 머티리얼: 함수 인스턴스 호출, SVT 노드, 텍스처 에셋을 가리키는 SVT 노드(클래스 불일치).
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        material::FunctionCallProperties call(source.ObjectAllocator());
+        call.materialFunction.assetId = asset_test::FixedId(InstanceIdValue);
+        material::SparseVolumeTextureObjectProperties volume;
+        volume.sparseVolumeTexture.assetId = asset_test::FixedId(NodeVolumeIdValue);
+        material::SparseVolumeTextureObjectProperties wrong;
+        wrong.sparseVolumeTexture.assetId = asset_test::FixedId(BrickIdValue);
+        value.graph.domain = source.Names()->TryIntern("Material").Value();
+        return AddNode(env, value.graph, Guid{0x45, 1}, "Material.FunctionCall", call) &&
+               AddNode(env, value.graph, Guid{0x45, 2}, "Material.SparseVolumeTextureObject",
+                       volume) &&
+               AddNode(env, value.graph, Guid{0x45, 3}, "Material.SparseVolumeTextureObject",
+                       wrong);
+    }));
+
+    const MaterialCookGatherContext gather{&source, access, &opener};
+    MaterialCookSources sources(env.allocator);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return sources.Gather(gather, value.graph).IsOk();
+    }));
+    const material::MaterialGraphSnapshot* snapshot =
+        sources.FindFunction(asset_test::FixedId(InstanceIdValue).value);
+    REQUIRE(snapshot != nullptr);
+    const Span<const Guid> none;
+    const auto* volumeOverride = material::FindMaterialFunctionParameterOverride(
+        snapshot->overrides, volumeId, none, material::MaterialParameterType::SparseVolumeTexture);
+    REQUIRE(volumeOverride != nullptr);
+    CHECK(volumeOverride->texture == asset_test::FixedId(OverrideVolumeIdValue).value);
+    CHECK(material::FindMaterialFunctionParameterOverride(
+              snapshot->overrides, emptyId, none,
+              material::MaterialParameterType::SparseVolumeTexture) == nullptr);
+    CHECK(snapshot->overrides.Size() == 1);
+
+    // SVT 역할 참조: 두 SVT는 열리고, 텍스처 에셋은 object null이다.
+    usize opened = 0;
+    bool wrongClosed = false;
+    for (const MaterialCookReference& reference : sources.References()) {
+        if (reference.role != material::MaterialAssetReferenceRole::SparseVolumeTexture) {
+            continue;
+        }
+
+        if (reference.asset == asset_test::FixedId(BrickIdValue)) {
+            wrongClosed = reference.object.IsNull();
+        } else {
+            opened += reference.object.IsNull() ? 0 : 1;
+        }
+    }
+
+    CHECK(opened == 2);
+    CHECK(wrongClosed);
+
+    // 사실(MS12b — 6.14절 6항): SVT 둘만 AssetId 순이고 주소 모드는 에셋 값이다.
+    REQUIRE(sources.SparseVolumeTextures().Size() == 2);
+    CHECK(sources.SparseVolumeTextures()[0].asset == asset_test::FixedId(NodeVolumeIdValue).value);
+    CHECK(sources.SparseVolumeTextures()[1].asset ==
+          asset_test::FixedId(OverrideVolumeIdValue).value);
+    CHECK(sources.FindSparseVolumeTexture(asset_test::FixedId(BrickIdValue).value) == nullptr);
+
+    // 번역 키는 주소 모드를 담는다. 되돌리면 같은 키다.
+    MaterialCookCatalog catalog(env.allocator, *source.Names());
+    REQUIRE(catalog.Initialize());
+    const auto keyOf = [&]() noexcept {
+        auto result = Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+        (void)asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            if (!sources.Gather(gather, value.graph)) {
+                return false;
+            }
+
+            const material::MaterialTraitsDesc traits;
+            MaterialTranslationKeyDesc desc;
+            desc.catalog = &catalog;
+            desc.registry = &source;
+            desc.access = access;
+            desc.root = &value.graph;
+            desc.traits = &traits;
+            desc.sources = &sources;
+            result = ComputeMaterialTranslationKey(desc);
+            return true;
+        });
+        return result;
+    };
+    const auto setAddress = [&](TextureAddress address) noexcept {
+        return asset_test::WithBorrow<StaticSparseVolumeTexture>(
+            source, nodeVolume, [&](StaticSparseVolumeTexture& value) noexcept {
+                value.addressY = address;
+                return true;
+            });
+    };
+    REQUIRE(setAddress(TextureAddress::Wrap));
+    auto wrapKey = keyOf();
+    REQUIRE(setAddress(TextureAddress::Mirror));
+    auto mirrorKey = keyOf();
+    REQUIRE(wrapKey);
+    REQUIRE(mirrorKey);
+    CHECK(sources.SparseVolumeTextures()[0].address[1] == TextureAddress::Mirror);
+    CHECK(!(wrapKey.Value() == mirrorKey.Value()));
+    REQUIRE(setAddress(TextureAddress::Wrap));
+    auto restored = keyOf();
+    REQUIRE(restored);
+    CHECK(restored.Value() == wrapKey.Value());
+
+    // 동기화: SVT 표는 AssetId 순 둘, 텍스처 표에는 들지 않는다. 두 번째는 바뀌지 않는다.
+    bool changed = false;
+    REQUIRE(SyncMaterialReferences(gather, material, changed));
+    CHECK(changed);
+    REQUIRE(SyncMaterialReferences(gather, material, changed));
+    CHECK(!changed);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return value.referencedSparseVolumeTextures.Size() == 2 &&
+               value.referencedSparseVolumeTextures[0] == nodeVolume &&
+               value.referencedSparseVolumeTextures[1] == overrideVolume &&
+               value.referencedTextures.IsEmpty();
+    }));
+    AssetId missing{};
+    auto inSync = MaterialReferencesInSync(gather, material, sources, missing);
+    REQUIRE(inSync);
+    CHECK(inSync.Value());
+
+    // 표에서 빠지면 대조가 첫 SVT의 AssetId를 찾는다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return source.ClearReferences(access, material, value.referencedSparseVolumeTextures)
+            .IsOk();
+    }));
+    inSync = MaterialReferencesInSync(gather, material, sources, missing);
+    REQUIRE(inSync);
+    CHECK(!inSync.Value());
+    CHECK(missing == asset_test::FixedId(NodeVolumeIdValue));
+}
+
+// 번역 키의 SVT 위치(6.14절 6항, 12.8절 MS3d1 규칙): 이름 있는 파라미터의 기본 SVT를 사실이 같은
+// 다른 SVT로 바꾸면 키가 같고 사실이 다르면 다르다. 이름 없는 파라미터 표본과 SVT 노드의 참조는
+// AssetId가 키에 든다.
+TEST(MaterialCook_SparseVolumeTextureKeySites) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    TestOpener opener(env.allocator);
+    constexpr uint64 MaterialIdValue = 0xa40;
+    constexpr uint64 VolumeIdValue = 0xa41;
+    constexpr uint64 TwinIdValue = 0xa42;
+    constexpr uint64 MirrorIdValue = 0xa43;
+    constexpr Guid SampleNode{0x46, 1};
+    RootRef<Package> packages[4];
+    const ObjectHandle material = MakeAsset<Material>(env, MaterialIdValue, packages[0], opener);
+    const ObjectHandle volume =
+        MakeAsset<StaticSparseVolumeTexture>(env, VolumeIdValue, packages[1], opener);
+    const ObjectHandle twin =
+        MakeAsset<StaticSparseVolumeTexture>(env, TwinIdValue, packages[2], opener);
+    const ObjectHandle mirror =
+        MakeAsset<StaticSparseVolumeTexture>(env, MirrorIdValue, packages[3], opener);
+    REQUIRE(!material.IsNull() && !volume.IsNull() && !twin.IsNull() && !mirror.IsNull());
+    REQUIRE(asset_test::WithBorrow<StaticSparseVolumeTexture>(
+        source, mirror, [](StaticSparseVolumeTexture& value) noexcept {
+            value.addressZ = TextureAddress::Mirror;
+            return true;
+        }));
+
+    const MaterialCookGatherContext gather{&source, access, &opener};
+    MaterialCookCatalog catalog(env.allocator, *source.Names());
+    REQUIRE(catalog.Initialize());
+    // 노드 하나인 그래프의 키다(그래프를 새로 만든다).
+    const auto keyWith = [&](StringView type, const auto& properties) noexcept {
+        auto result = Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+        (void)asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            value.graph.graphs.Clear();
+            value.graph.domain = source.Names()->TryIntern("Material").Value();
+            MaterialCookSources sources(env.allocator);
+            if (!AddNode(env, value.graph, SampleNode, type, properties) ||
+                !sources.Gather(gather, value.graph)) {
+                return false;
+            }
+
+            const material::MaterialTraitsDesc traits;
+            MaterialTranslationKeyDesc desc;
+            desc.catalog = &catalog;
+            desc.registry = &source;
+            desc.access = access;
+            desc.root = &value.graph;
+            desc.traits = &traits;
+            desc.sources = &sources;
+            result = ComputeMaterialTranslationKey(desc);
+            return true;
+        });
+        return result;
+    };
+    const auto parameterKey = [&](uint64 asset, StringView name) noexcept {
+        material::SparseVolumeTextureSampleParameterProperties properties;
+        properties.sparseVolumeTexture.assetId = asset_test::FixedId(asset);
+        properties.parameterId = Guid{0x79, 1};
+        if (!name.IsEmpty()) {
+            properties.parameterName = source.Names()->TryIntern(name).Value();
+        }
+
+        return keyWith("Material.SparseVolumeTextureSampleParameter", properties);
+    };
+    const auto objectKey = [&](uint64 asset) noexcept {
+        material::SparseVolumeTextureObjectProperties properties;
+        properties.sparseVolumeTexture.assetId = asset_test::FixedId(asset);
+        return keyWith("Material.SparseVolumeTextureObject", properties);
+    };
+
+    auto named = parameterKey(VolumeIdValue, "Smoke");
+    auto namedTwin = parameterKey(TwinIdValue, "Smoke");
+    auto namedMirror = parameterKey(MirrorIdValue, "Smoke");
+    REQUIRE(named);
+    REQUIRE(namedTwin);
+    REQUIRE(namedMirror);
+    CHECK(named.Value() == namedTwin.Value());
+    CHECK(!(named.Value() == namedMirror.Value()));
+
+    auto unnamed = parameterKey(VolumeIdValue, "");
+    auto unnamedTwin = parameterKey(TwinIdValue, "");
+    REQUIRE(unnamed);
+    REQUIRE(unnamedTwin);
+    CHECK(!(unnamed.Value() == unnamedTwin.Value()));
+
+    auto object = objectKey(VolumeIdValue);
+    auto objectTwin = objectKey(TwinIdValue);
+    REQUIRE(object);
+    REQUIRE(objectTwin);
+    CHECK(!(object.Value() == objectTwin.Value()));
+}
 
 } // namespace material_cook_sources_tests_file

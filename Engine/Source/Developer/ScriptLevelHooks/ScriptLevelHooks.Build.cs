@@ -15,11 +15,11 @@ public sealed class ScriptLevelHooks : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // LevelAssetsEditor: the binder and key source interfaces. ScriptGame: the program host the binder joins. AssetNugget: the cook key
-    // writer. AssetRuntime: the type hook table the binder is registered in.
-    protected override string[] PublicDependencies => ["Core", "LevelAssetsEditor", "ScriptGame", "ScriptWorld", "ScriptRuntime", "AssetNugget", "AssetRuntime"];
+    // writer. AssetRuntime: the type hook table the binder is registered in. ScriptAssets: the edit-mode asset lookup interface.
+    protected override string[] PublicDependencies => ["Core", "LevelAssetsEditor", "ScriptGame", "ScriptWorld", "ScriptRuntime", "AssetNugget", "AssetRuntime", "ScriptAssets"];
 
     // LevelAssets: the LevelAsset type the binder extension is registered under. SparksDictionaryExport: the tag and action sources the
     // cook setup reads (the same as the editor shell). SparksVm: the bytecode module classes and references. World: the Tryout World the
-    // binder borrows. Config, Tags and InputActions: the cook link context.
-    protected override string[] PrivateDependencies => ["LevelAssets", "SparksDictionaryExport", "SparksVm", "World", "Config", "Tags", "InputActions"];
+    // binder borrows. Config, Tags and InputActions: the cook link context. AssetDatabase: the authoring index the asset lookup reads.
+    protected override string[] PrivateDependencies => ["AssetDatabase", "LevelAssets", "SparksDictionaryExport", "SparksVm", "World", "Config", "Tags", "InputActions"];
 }

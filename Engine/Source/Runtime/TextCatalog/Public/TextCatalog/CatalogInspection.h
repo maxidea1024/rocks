@@ -41,7 +41,9 @@ struct TextArgumentInspection {
 // 규칙"). note는 메모(없으면 빈 값), maxChars는 글자 수 한도(0은 없음),
 // args 선언은 TextCatalogInspection::arguments의 [firstArgument, firstArgument + argumentCount)
 // 구간(적힌 순)이다 — 내보내기(text-export)가 쓴다. file은 TextCatalogInspection::files 색인(그
-// 키를 처음 정의한 원문 파일), line·column은 항목 자리다.
+// 키를 처음 정의한 원문 파일), line·column은 항목 자리다. toolOnly는 도구 모듈만 쓰는 코드
+// 문구인지다(그 키가 든 원문 파일이 모두 `use: "tools"` — 게임 쿠킹에 들지 않는다, 7.6절 "LZ5b2b
+// 구현 규칙").
 struct TextSourceInspection {
     StringView key;
     StringView source;
@@ -50,6 +52,7 @@ struct TextSourceInspection {
     StringView asset;
     StringView field;
     TextCatalogScope scope = TextCatalogScope::Code;
+    bool toolOnly = false;
     uint64 maxChars = 0;
     usize firstArgument = 0;
     usize argumentCount = 0;

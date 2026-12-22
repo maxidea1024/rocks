@@ -104,7 +104,7 @@ bool PsTagConstant(const Array<PlumeCompileTag>& tags, StringView name, bool val
             }
 
             platform::MemoryCopy(&bits, tag.value.Data(), sizeof(bits));
-            return bits == (value ? VmTrue : 0);
+            return bits == BenchBool(value);
         }
     }
 
@@ -135,7 +135,7 @@ bool PsRowIs(pct::VmRun& run, usize row, const PsParticle& particle) noexcept {
            pct::FloatBits(run.OutFloat(PsAgeName, 0, row)) == pct::FloatBits(particle.age) &&
            pct::FloatBits(run.OutFloat(PsNormalizedName, 0, row)) ==
                pct::FloatBits(particle.normalized) &&
-           run.OutInt(PsFirstName, 0, row) == (particle.first ? VmTrue : 0);
+           run.OutInt(PsFirstName, 0, row) == BenchBool(particle.first);
 }
 
 void PsCheck(const PsCase& test) noexcept {

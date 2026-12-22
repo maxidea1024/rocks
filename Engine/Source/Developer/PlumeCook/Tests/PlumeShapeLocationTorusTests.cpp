@@ -19,7 +19,8 @@ constexpr float SlSquareRootTwo = 1.41422f;
 void SlTorusInputs(BenchChain& chain, const SlTorusCase& test) noexcept {
     const SlTorusCase base;
     SlWriteOrigin(chain, test.origin);
-    SlWriteInt(chain, "ShapeLocation.Random Seed", "int", test.randomSeed, base.randomSeed);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Random Seed", "int", test.randomSeed,
+                           base.randomSeed);
     SlWrite(chain, "ShapeLocation.Handle Radius", "float", &test.handleRadius, &base.handleRadius,
             1);
     SlWrite(chain, "ShapeLocation.Large Radius", "float", &test.largeRadius, &base.largeRadius, 1);
@@ -31,8 +32,10 @@ void SlTorusInputs(BenchChain& chain, const SlTorusCase& test) noexcept {
             &base.vDistribution, 1);
     SlWrite(chain, "ShapeLocation.U Position", "float", &test.uPosition, &base.uPosition, 1);
     SlWrite(chain, "ShapeLocation.V Position", "float", &test.vPosition, &base.vPosition, 1);
-    SlWriteInt(chain, "ShapeLocation.Knot Helix Loops", "int", test.helixLoops, base.helixLoops);
-    SlWriteInt(chain, "ShapeLocation.Knot Ring Loops", "int", test.ringLoops, base.ringLoops);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Knot Helix Loops", "int", test.helixLoops,
+                           base.helixLoops);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Knot Ring Loops", "int", test.ringLoops,
+                           base.ringLoops);
     SlWrite(chain, "ShapeLocation.Torus Knot Tube Radius", "float", &test.tubeRadius,
             &base.tubeRadius, 1);
 }

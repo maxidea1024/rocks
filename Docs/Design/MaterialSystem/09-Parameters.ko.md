@@ -43,7 +43,8 @@
 | Collection 참조 | 컬렉션 에셋 | static 변형(layout이 원문에 들어간다) | MAT2 |
 | Layer Stack | 레이어·혼합 함수 목록 | static 변형 | MAT3 |
 | Double Vector(절대 위치 등) | `Double4`(5.3절 — uniform은 double high·low 두 slot) | 없음 | MS2c(19장) |
-| 가상 텍스처·텍스처 컬렉션·sparse volume·커브 atlas | 해당 에셋 참조 | 없음 | TODO — 노드 서술과 속성은 MS1b, lowering은 선행(19.4.1절 `MPQ-RuntimeVirtualTexture`·`MPQ-TextureCollection`·`MPQ-SparseVolumeTexture`) 뒤. 커브 atlas는 MS2c5(6.10절)에서 구현 — 행 번호 scalar 파라미터 |
+| sparse volume | `SparseVolumeTexture` 참조 | 없음 | 6.14절(MS12). 번호는 SVT 번호 공간이다 |
+| 가상 텍스처·텍스처 컬렉션·커브 atlas | 해당 에셋 참조 | 없음 | TODO — 노드 서술과 속성은 MS1b, lowering은 선행(19.4.1절 `MPQ-RuntimeVirtualTexture`·`MPQ-TextureCollection`) 뒤. 커브 atlas는 MS2c5(6.10절)에서 구현 — 행 번호 scalar 파라미터 |
 | font | — | — | TODO(`MPQ-Font`, 19.4.1절). 파라미터 노드 `FontSampleParameter`, 값은 (미리 구운 Font, 페이지). 함께 들일 비파라미터 노드 `FontSample`·`FontSignedDistance`, 단계 FT7 — [글꼴 설계](../Font/07-Consumers.ko.md) 7.4절 |
 | 지형 layer weight | (layer 이름, weightmap 번호) | static 변형 | 받은 요청(접수 전) — 지형 TNR4, 아래 |
 
@@ -73,7 +74,7 @@
   - 값 형: Float 명령은 float32로, Double 명령은 double로 계산한다(UE `FValue` 성분 형). 결과 성분 수는 명령 `components`다. 피연산자가 1성분이면 넓히고 성분 수 밖은 0이다(UE `AsType` — 컴파일러는 같은 형만 만든다). 연산별 피연산자 수(`MaterialConstantOperandCount`)·TextureSize 모드는 로드 검증과 평가가 같은 규칙으로 본다.
   - 연산 의미(UE `ShaderValue.cpp:965–1013`·`Preshader.cpp`): Divide·Reciprocal·Fmod·Modulo는 안전 제수(|x| < 1e-5면 부호대로 ±1e-5 — UE `GetSafeDivisor`, 0은 +), Fmod·Modulo는 그 뒤 C fmod(UE `FMath::Fmod` — |y| ≤ 1e-8이면 0), Round = floor(x + 0.5), Frac = x − floor(x), Sign = −1·0·1, Saturate = clamp(x, 0, 1), Clamp = min(max(x, lo), hi)(UE preshader `ShaderValue.cpp:1569–1572` — lo > hi면 hi), Min·Max = UE `(a < b)`, Abs = UE `(x < 0) ? −x : x`(−0 유지), Asin·Acos는 [−1, 1]로 자른 뒤(UE `FMath`), Exp2 = pow(2, x), Log2 = ln(x) × 1/ln 2(UE `FMath` 상수), Length = sqrt(dot), Normalize = x × 1/sqrt(max(dot, 1e-5²))(UE `NormalizeInPlace`), Log10 = ln(x)·(1/ln 10), Atan2(y, x), Splat·Swizzle(즉시값 2 bit씩 — 피연산자 성분 수 밖이면 0)·Append·Convert(Float↔Double — Double→Float은 float 반올림), Parameter = 표의 `defaults[0..components)`, Texture = slot 번호(TextureSize의 피연산자), TextureSize Logical = (x, y, z), Texel = (1/x, 1/y, z > 0 ? 1/z : 0) — 텍스처가 없으면(크기 0) UE처럼 (0, 0, 0).
   - slot 종류: Value는 값 성분(Double 값이면 float로), DoubleTile·DoubleOffset은 tile = floor(v / `MaterialDoubleTileSize` + 0.5)(double로 — 생성 원문 상수·`MaterialDouble.rsh`와 같은 규칙. UE `GetTileFor`는 float로 바꾼 뒤 floor해 큰 값 경계에서 다를 수 있다), offset = v − tile × 크기를 float로 쓴다.
-  - 결정성: 같은 실행 파일·같은 입력이면 같은 byte다(분기·순서가 입력에만 기댄다). 쿠킹 byte가 아니므로 플랫폼 사이 같음은 요구하지 않는다.
+  - 결정성: 같은 입력이면 모든 기계에서 같은 byte다(부동소수 환경이 기본일 때). 조명 굽기(Ignis 결정 IGD56)가 이 함수의 값을 그대로 구우므로, 초월 함수와 fmod는 CRT가 아니라 DeterministicMath로 계산한다(Float 명령은 double로 넓혀 계산해 float로 한 번 반올림). NaN은 `out`에 쓸 때 고정 quiet NaN(0x7FC00000)으로 바꾼다(CPU 기본 NaN의 부호가 다르다). 식의 모양과 특수값 처리는 위 UE 의미 그대로다.
 - **텍스처 slot 해석** `MaterialTextureReference(artifact, parameters, slot)`: 파라미터 slot이면 그 파라미터의 기본 텍스처 번호(`MaterialParameterInfo::texture` — 파라미터 번호가 표 밖이면 NoMaterialReference), 아니면 slot의 `texture` — 둘 다 `Material::referencedTextures` 번호다(없으면 NoMaterialReference — 렌더러는 Error 로그와 엔진 기본 텍스처, RenderBase 대체 규칙). 샘플러 상태는 slot `sampler`(텍스처 자기 샘플러·노드 샘플러)이고 장치 샘플러 선택은 렌더러 몫이다.
 - 시험(MS-T7 일부): 연산마다 UE 값 대조(안전 제수·Fmod 0·Normalize 0·Round 음수·Sign 0), 성분 넓히기, Double tile·offset 경계(±크기/2), TextureSize·TexelSize·텍스처 없음, 손상(피연산자 앞 번호 아님·slot 범위 밖·표 번호 밖) CorruptData, 출력 크기 InvalidArgument, 같은 입력 두 번 같은 byte, 렌더 상태·텍스처 slot 대상. 실제 쿠킹 artifact를 렌더러가 평가하는 사슬 시험은 RS0b 연결 때 둔다.
 
@@ -97,6 +98,7 @@
 ### 9.7 파라미터 컬렉션
 
 - **에셋.** scalar·vector 파라미터 목록(`ParameterId`·이름·기본값). layout = scalar를 4개씩 묶은 `float4` + vector `float4` 배열이다(UE와 같은 배치, `RE/Private/Materials/ParameterCollection.cpp:720–731`).
+- **펼치기(Ignis IGD54, 2026-12-22).** base 상속을 펼친 layout과 기본값(가까운 base override가 이김 — UE `GetParameterData`)은 Material 모듈 `FlattenParameterCollection`(`Material/ParameterCollectionFlatten.h`) 하나가 계산한다. 쿠킹의 layout, 조명 굽기의 값, 런타임 컬렉션 버퍼가 함께 쓴다. 항목 형 `MaterialCollectionEntry`는 MaterialSchema에 있다(MaterialCompiler에서 옮김).
 - **머티리얼당 개수.** 처음에는 2개다. UE 값과 같다(`RE/Public/ParameterCollection.h:13–18`). pass 셰이더 하나의 상수 버퍼는 공유 slot 5 + 정적 조명 1 + 머티리얼 블록 1 + 컬렉션 2 + pass 1 = 최대 10으로 형식 정의 상한 12–14 안이다(RenderBase 9.5절, 개정 5). 늘리려면 이 예산을 다시 본다.
 - **크기 상한(개정 5).** GLES는 상수 버퍼·루트 상수가 모두 uniform `vec4` 배열이라 단계의 합(렌더러 공유 slot·정적 조명·머티리얼 블록·컬렉션·pass 상수·루트 상수)이 PS 에뮬레이션 `vec4` 224 안이어야 하고, 셰이더 워커가 job 형식 상한으로 그 합을 검사한다(셰이더 시스템 7.2절 4항, RenderBase 9.5절). 그래서 컬렉션 하나의 `float4` 상한 = (224 − 렌더러 쪽 합 − 루트 상수 8 − 머티리얼 블록 상한) ÷ 2로 정한다. 렌더러 쪽 합이 구조체 확정(Renderer RS0) 뒤 정해지므로 값도 그때 정하고, 렌더러 추정(약 100, Renderer 15.2절)으로는 컬렉션당 약 50이다. 넘으면 컬렉션 에셋 저장·쿠킹 오류다(UE는 경고만 낸다).
 - **바인딩.** 컬렉션은 공유 상수 slot(RenderBase 9.5절)이다. slot 등록은 정적 표가 아니라 컬렉션 에셋 identity로 하는 동적 등록이다(16절 MRB4). 생성 원문은 `cbuffer MaterialCollection<k>`로 내고, layout 서명은 컬렉션 layout의 SHA-256이다.

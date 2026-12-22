@@ -15,6 +15,7 @@
 #include <Config/ConfigDump.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
+#include <DialogueTools/DialogueScriptCommandlets.h>
 #include <HostConfig/HostSettings.h>
 #include <LocalizationTools/TextAcceptCommandlet.h>
 #include <LocalizationTools/TextCheckCommandlet.h>
@@ -24,6 +25,7 @@
 #include <LocalizationTools/TextStatusCommandlet.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <NetCommandlets/NetReportCommandlet.h>
 #include <NodeGraphTools/GraphCommandlets.h>
 #include <Platform/File.h>
 #include <ShaderCompiler/ModuleShaderCookRegistrySource.h>
@@ -384,6 +386,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
         return 1;
     }
     registered = registry.Register(
+        {"net-report", "Summarize a network packet capture (.rnetcap): traffic, loss, RTT, frames.",
+         &net::RunNetReportCommand, nullptr});
+    if (!registered) {
+        return 1;
+    }
+    registered = registry.Register(
         {"log", "Log file tools: keygen, decode, seal. Never commit or cook the private key.",
          &RunLogCommand, &allocator});
     if (!registered) {
@@ -454,6 +462,21 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     if (!registered) {
         return 1;
     }
+
+    registered = registry.Register({DialogueScriptExportName,
+                                    "Write the dialogue recording script of a culture as CSV.",
+                                    &RunDialogueScriptExportCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({DialogueScriptImportName,
+                                    "Import recorded dialogue files as sound clips of the lines.",
+                                    &RunDialogueScriptImportCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
     registered = registry.Register({"asset-orphans-delete", "Delete an orphaned import output.",
                                     &RunAssetOrphansDeleteCommand, &assetContext});
     if (!registered) {

@@ -38,6 +38,7 @@
 #include <D3D11Graphics/D3D11Device.h>
 #include <D3D12Graphics/D3D12Device.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <EngineAssets/HostCookedTexts.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 #include <HostConfig/HostSettings.h>
 #include <RenderBase/GpuTrace.h>
@@ -45,6 +46,7 @@
 #include <VulkanGraphics/VulkanDevice.h>
 #include <Launch/EntryPoint.h>
 #include <Localization/TextContext.h>
+#include <Localization/TextMemory.h>
 #include <TextCatalog/HostTextService.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiWindowHost/Text/UiFontSettings.h>
@@ -212,7 +214,8 @@ int SelfTestExitCode(int code) noexcept {
 // 실행 중 언어를 고르는 TextService를 만든다(Docs/Design/Localization 8.3절 "호스트 연결").
 // UiDemo는 설정 문맥이 없어 명령줄(--culture=)·OS만 쓰고, 사람 없는 실행(self-test·snapshot 등)은
 // 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록도 쓰지 않는다. 엔진 디렉터리를 찾지 못하거나
-// 만들 수 없으면 Error 로그와 그 오류다.
+// 만들 수 없으면 Error 로그와 그 오류다. 엔진 쿠킹이 묶은 문구를 함께 준다 — Release와 원본 없이
+// 묶은 개발 빌드(iOS)는 쿠킹한 문구를 읽는다(7.6절 "LZ5b2c3 구현 규칙").
 Result<UniquePtr<TextService>> StartDemoTextService(Span<const StringView> arguments,
                                                     bool unattended) noexcept {
     char engine[DemoEngineDirectoryBytes];
@@ -227,6 +230,20 @@ Result<UniquePtr<TextService>> StartDemoTextService(Span<const StringView> argum
     desc.engineDir = StringView(engine, found.Value());
     desc.arguments = arguments;
     desc.useOsLanguages = !unattended;
+    String cookedRoot(TextAllocator());
+    if (auto resolved =
+            ResolveCookedRoot(StringView(), desc.engineDir, ResolveRuntimeProfile(StringView()),
+                              StringView(), cookedRoot);
+        !resolved) {
+        Log::Error(LogUiDemo, "The engine cook root could not be resolved: {Error}",
+                   ErrorCodeName(resolved.Error()));
+        return Result<UniquePtr<TextService>>::Failure(resolved.Error());
+    }
+
+    // 실패는 Open이 로그로 남겼다(쿠킹한 문구 없이 시작한다).
+    HostCookedTexts cookedTexts;
+    (void)cookedTexts.Open(cookedRoot.View());
+    desc.cookedTexts = cookedTexts.Files();
     // 실패 원인은 StartHostTextService가 Error로 남겼다.
     return StartHostTextService(desc);
 }

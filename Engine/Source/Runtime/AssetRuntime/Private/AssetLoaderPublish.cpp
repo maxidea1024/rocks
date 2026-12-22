@@ -60,6 +60,7 @@ void AssetLoader::Impl::InstantiateUnit(uint32 unit) noexcept {
     Array<PackageLoadState*> states(allocator);
     Array<ObjectHandle> handles(allocator);
     Array<RootRef<Object>> roots(allocator);
+    Array<Array<LocalizedAssetRedirect>> redirected(allocator);
     AssetDiagnostic diagnostic;
     diagnostic.asset = EntryAsset(units[unit].members[0]);
     ErrorCode step = ErrorCode::None;
@@ -69,6 +70,8 @@ void AssetLoader::Impl::InstantiateUnit(uint32 unit) noexcept {
     LoaderKeepFirst(step, loadedRoots.TryReserve(loadedRoots.Size() + count));
     LoaderKeepFirst(step, loadedHandles.TryReserve(loadedHandles.Size() + count));
     LoaderKeepFirst(step, slotStates.TryReserve(slotStates.Size() + count));
+    LoaderKeepFirst(step, slotRedirects.TryReserve(slotRedirects.Size() + count));
+    LoaderKeepFirst(step, KeepMemberRedirects(units[unit], redirected));
     LoaderKeepFirst(step, published.TryReserve(published.Size() + pendingPublished + count));
     if (step != ErrorCode::None) {
         diagnostic.error = step;
@@ -134,11 +137,13 @@ void AssetLoader::Impl::InstantiateUnit(uint32 unit) noexcept {
             entryLoaded[member] = slot;
             loadedRoots[slot] = Move(roots[index]);
             loadedHandles[slot] = handles[index];
+            slotRedirects[slot] = Move(redirected[index]);
             slotStates[slot] = static_cast<uint8>(LoaderSlot::Published);
         } else {
             entryLoaded[member] = static_cast<uint32>(loadedRoots.Size());
             (void)loadedRoots.TryPushBack(Move(roots[index]));
             (void)loadedHandles.TryPushBack(handles[index]);
+            (void)slotRedirects.TryPushBack(Move(redirected[index]));
             (void)slotStates.TryPushBack(static_cast<uint8>(LoaderSlot::Published));
         }
     }
@@ -315,6 +320,7 @@ void AssetLoader::Impl::ShutdownAll() noexcept {
     loadedRoots.Clear();
     loadedHandles.Clear();
     slotStates.Clear();
+    slotRedirects.Clear();
     freeLoadedSlots.Clear();
     published.Clear();
     pendingPublished = 0;

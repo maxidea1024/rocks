@@ -10,9 +10,11 @@
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialStaticVariant.h>
+#include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/Texture.generated.h>
 
-// 참조 동기화다(Docs/Design/MaterialSystem 12.8절 MS3c, Renderer 32.6.5절 — subsurface profile 표).
+// 참조 동기화다(Docs/Design/MaterialSystem 12.8절 MS3c·6.14절 1항, Renderer 32.6.5절 — subsurface
+// profile 표).
 namespace rocks {
 
 namespace {
@@ -23,7 +25,8 @@ using material::MaterialAssetReferenceRole;
 enum class ReferenceTable : uint8 {
     Textures,
     Collections,
-    SubsurfaceProfiles
+    SubsurfaceProfiles,
+    SparseVolumeTextures
 };
 
 // role이 table에 드는가.
@@ -36,6 +39,8 @@ bool InTable(MaterialAssetReferenceRole role, ReferenceTable table) noexcept {
         return role == MaterialAssetReferenceRole::Collection;
     case ReferenceTable::SubsurfaceProfiles:
         return role == MaterialAssetReferenceRole::SubsurfaceProfile;
+    case ReferenceTable::SparseVolumeTextures:
+        return role == MaterialAssetReferenceRole::SparseVolumeTexture;
     }
 
     return false;
@@ -65,7 +70,7 @@ Result<void> HandlesOf(const MaterialCookSources& sources, ReferenceTable table,
     return Result<void>::Success();
 }
 
-// sources의 세 표 handle이다.
+// sources의 네 표 handle이다.
 Result<void> HandlesOf(const MaterialCookSources& sources, MaterialReferenceTables& out) noexcept {
     if (auto collected = HandlesOf(sources, ReferenceTable::Textures, out.textures); !collected) {
         return collected;
@@ -76,7 +81,13 @@ Result<void> HandlesOf(const MaterialCookSources& sources, MaterialReferenceTabl
         return collected;
     }
 
-    return HandlesOf(sources, ReferenceTable::SubsurfaceProfiles, out.subsurfaceProfiles);
+    if (auto collected =
+            HandlesOf(sources, ReferenceTable::SubsurfaceProfiles, out.subsurfaceProfiles);
+        !collected) {
+        return collected;
+    }
+
+    return HandlesOf(sources, ReferenceTable::SparseVolumeTextures, out.sparseVolumeTextures);
 }
 
 template <typename T>
@@ -184,8 +195,14 @@ Result<void> SyncMaterialReferences(const MaterialCookGatherContext& context, Ob
         return synced;
     }
 
-    return SyncField(context, material, value.subsurfaceProfiles, wanted.subsurfaceProfiles,
-                     changed);
+    if (auto synced = SyncField(context, material, value.subsurfaceProfiles,
+                                wanted.subsurfaceProfiles, changed);
+        !synced) {
+        return synced;
+    }
+
+    return SyncField(context, material, value.referencedSparseVolumeTextures,
+                     wanted.sparseVolumeTextures, changed);
 #else
     (void)context;
     (void)material;
@@ -211,7 +228,9 @@ Result<bool> MaterialReferencesInSync(const MaterialCookGatherContext& context,
     ObjectHandle absent{};
     if (ContainsAll(pointer.Value()->referencedTextures, wanted.textures, absent) &&
         ContainsAll(pointer.Value()->parameterCollections, wanted.collections, absent) &&
-        ContainsAll(pointer.Value()->subsurfaceProfiles, wanted.subsurfaceProfiles, absent)) {
+        ContainsAll(pointer.Value()->subsurfaceProfiles, wanted.subsurfaceProfiles, absent) &&
+        ContainsAll(pointer.Value()->referencedSparseVolumeTextures, wanted.sparseVolumeTextures,
+                    absent)) {
         return Result<bool>::Success(true);
     }
 
@@ -247,14 +266,17 @@ auto TableOf(Tables& tables, ReferenceTable table) noexcept -> decltype((tables.
     case ReferenceTable::Collections:
         return tables.collections;
     case ReferenceTable::SubsurfaceProfiles:
+        return tables.subsurfaceProfiles;
+    case ReferenceTable::SparseVolumeTextures:
         break;
     }
 
-    return tables.subsurfaceProfiles;
+    return tables.sparseVolumeTextures;
 }
 
 constexpr ReferenceTable AllTables[] = {ReferenceTable::Textures, ReferenceTable::Collections,
-                                        ReferenceTable::SubsurfaceProfiles};
+                                        ReferenceTable::SubsurfaceProfiles,
+                                        ReferenceTable::SparseVolumeTextures};
 
 // sources의 참조 가운데 tables에 없는 첫 것의 AssetId다(없으면 null).
 AssetId FirstMissing(const MaterialCookSources& sources,
@@ -386,8 +408,14 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
         return synced;
     }
 
-    return SyncField(context, instance, value.layerSubsurfaceProfiles, wanted.subsurfaceProfiles,
-                     changed);
+    if (auto synced = SyncField(context, instance, value.layerSubsurfaceProfiles,
+                                wanted.subsurfaceProfiles, changed);
+        !synced) {
+        return synced;
+    }
+
+    return SyncField(context, instance, value.layerSparseVolumeTextures,
+                     wanted.sparseVolumeTextures, changed);
 #else
     (void)context;
     (void)instance;

@@ -699,8 +699,9 @@ TEST(TextFixIdsCommand_FailuresMakeNoPlan) {
     CapturedOutput scanned;
     CHECK(RunFixWith(registry.types, listing, args, Span<const StringView>(), scanned) ==
           TextFixIdsCommandFailed);
-    CHECK(scanned.err.View().EndsWith("text-fix-ids: 1 errors in code texts; no plan was made\n",
-                                      StringComparison::CaseSensitive));
+    CHECK(scanned.err.View().EndsWith(
+        "text-fix-ids: 1 errors in code texts or module descriptors; no plan was made\n",
+        StringComparison::CaseSensitive));
     CHECK(listing.lists == 0);
 }
 

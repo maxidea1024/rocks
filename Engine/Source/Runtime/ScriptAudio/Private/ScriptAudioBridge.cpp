@@ -1,11 +1,10 @@
 #include <ScriptAudio/ScriptAudioBridge.h>
 
 #include <AssetRuntime/AssetManager.h>
-#include <AudioAssets/SoundSource.generated.h>
-#include <AudioAssets/SoundSource.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <Core/Error.h>
 #include <Core/Math/Vector3.h>
+#include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <Platform/Memory.h>
 #include <ScriptAssets/ScriptAssetBridge.h>
@@ -360,30 +359,18 @@ bool ScriptAudioBridge::SnapshotOf(uint64 value, SoundSourceRef& out, StringBuil
         return false;
     }
 
-    bool sound = false;
-    Result<SoundSourceRef> made = Result<SoundSourceRef>::Failure(ErrorCode::NotFound);
-    auto opened = manager->With(*lease, [&](ObjectHandle object) noexcept {
-        ObjectRegistry& registry = manager->Registry();
-        const ObjectAccessContext access = registry.OwnerAccess();
-        auto borrowed = registry.Resolve<SoundSource>(access, object);
-        if (!borrowed) {
-            return;
-        }
-
-        auto pointer = borrowed.Value().Get();
-        if (!pointer) {
-            return;
-        }
-
-        sound = true;
-        made = pointer.Value()->MakePlayable(detail::ScriptAudioAllocator(), registry, access);
-    });
-    if (!opened) {
-        why.AppendFormat("the sound asset could not be opened ({})", ErrorCodeName(opened.Error()));
-        return false;
+    const AudioWorldSubsystem* audio = WorldAudio();
+    AudioEngineSubsystem* engine = audio != nullptr ? audio->EngineAudio() : nullptr;
+    if (engine == nullptr) {
+        // 엔진 오디오가 없는 실행이다(전용 서버). 재생 함수가 빈 handle을 주므로 데이터를 올리지
+        // 않고, 데이터가 없는 사운드도 실패로 세지 않는다. 오디오 World Subsystem이 없으면 부르는
+        // 쪽이 거부한다.
+        return true;
     }
 
-    if (!sound) {
+    // 처음 재생이면 쿠킹 데이터를 올린다(Docs/Design/AudioSystem 3.60.4절).
+    auto made = engine->MakeLoadedPlayable(*manager, *lease, detail::ScriptAudioAllocator());
+    if (!made && made.Error() == ErrorCode::TypeMismatch) {
         why.Append("the asset is not a sound source");
         return false;
     }

@@ -1,0 +1,605 @@
+#pragma once
+
+#include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <AssetRuntime/Tests/ManagerTestSupport.h>
+#include <Base/Compiler.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Object/ValueSame.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <StaticLighting/LevelLightingData.generated.h>
+#include <StaticLighting/LevelLightingData.h>
+#include <StaticLighting/LightBakeKey.generated.h>
+#include <StaticLighting/Lightmap/LightmapInstanceEntry.generated.h>
+#include <StaticLighting/Volume/VolumeLightmapData.generated.h>
+#include <StaticLighting/Volume/VolumeLightmapEntry.generated.h>
+#include <StaticLighting/Volume/VolumeLightmapLayer.generated.h>
+#include <StaticLighting/StaticLightingModule.h>
+#include <StaticLightingWorld/ComponentLightBakeKey.h>
+#include <StaticLightingWorld/LevelLightingRegistry.h>
+#include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/EntityRef.h>
+#include <World/Level.generated.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponent.h>
+#include <World/Lights/PointLightComponent.generated.h>
+#include <World/Lights/PointLightComponent.h>
+#include <World/World.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
+#include <World/WorldCreationPermit.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
+#include <string.h>
+
+// 등록부 시험의 장면이다(Docs/Design/Ignis 14.6.8절 — 시험 지원, 공개 헤더가 아니다). 쿠킹
+// LevelLightingData 패키지(atlas 텍스처 패키지 넷, 패키지 안 깊이 맵 bulk)를 시험 AssetManager에
+// 두고, 바깥 World(author)에서 지은 Level을 대상 World로 옮겨 편입한다. 등록부 시험과 유효성
+// 시험이 나눠 쓴다.
+namespace rocks::lighting_registry_test {
+
+using asset_test::AssetEnv;
+using asset_test::FixedId;
+
+// 조명 자료 에셋 id다(A·B·C), 색인에 없는 id, atlas 텍스처 패키지 id(hq·lq·sky·shadow 순).
+inline constexpr uint64 LitAId = 5701;
+inline constexpr uint64 LitBId = 5702;
+inline constexpr uint64 LitCId = 5703;
+inline constexpr uint64 LitMissingId = 5799;
+inline constexpr uint64 LitTextureIds[] = {5711, 5712, 5713, 5714};
+inline constexpr usize LitTextureCount = 4;
+
+// 깊이 맵(2 × 2 half)과 그 bulk id다.
+inline constexpr uint32 LitDepthSize = 2;
+inline constexpr usize LitDepthBytes = LitDepthSize * LitDepthSize * 2;
+inline constexpr uint32 LitDepthBulkId = 1;
+
+// 시험 굽기 키의 high다.
+inline constexpr uint64 LitKeyHigh = 0x51;
+
+// 볼륨 몫을 가진 인스턴스 Guid와 볼륨 몫이 없는 인스턴스 Guid다.
+inline constexpr Guid LitInstanceGuid{0x1A57, 7};
+inline constexpr Guid LitBareInstanceGuid{0x1A57, 8};
+
+// 볼륨 bounds.min.x로 어느 항목인지 구별한다(자기 몫·인스턴스 몫).
+inline constexpr double LitOwnVolumeMark = -100.0;
+inline constexpr double LitInstanceVolumeMark = -200.0;
+
+// 적재 규칙이 고치는 LQ 값(음수 scale·작은 add — NormalizeLightmapScaleAdd)이다.
+inline constexpr float LitNegativeScale = -1.0f;
+inline constexpr float LitTinyAdd = 0.001f;
+
+// 손상 자료의 atlas 번호다(atlas는 하나뿐 — Validate가 CorruptData로 거른다).
+inline constexpr int32 LitCorruptAtlas = 5;
+
+inline LightBakeKey LitKey(uint64 low) noexcept {
+    LightBakeKey key;
+    key.high = LitKeyHigh;
+    key.low = low;
+    return key;
+}
+
+// 조명 자료 하나의 모양이다.
+struct LitSpec {
+    uint64 id = 0;
+    LightBakeKey instanceKey;
+    LightBakeKey lightKey;
+    // 자기 몫 볼륨(빈 Guid)과 LitInstanceGuid 몫 볼륨을 둔다.
+    bool ownVolume = true;
+    bool instanceVolume = false;
+    // 참이면 인스턴스 항목이 없는 atlas를 가리킨다(Validate 실패).
+    bool corrupt = false;
+};
+
+// 등록부 Warning을 센다("could not be loaded"·"already provided").
+class RegistryWarningCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level != LogLevel::Warning ||
+            !(event.category == StringView("StaticLightingWorld"))) {
+            return Result<void>::Success();
+        }
+
+        if (Contains(event.messageTemplate, "could not be loaded")) {
+            ++unloadable;
+        } else if (Contains(event.messageTemplate, "already provided")) {
+            ++duplicates;
+        }
+
+        return Result<void>::Success();
+    }
+
+    static bool Contains(StringView text, const char* needle) noexcept {
+        const usize bytes = strlen(needle);
+        for (usize start = 0; start + bytes <= text.ByteCount(); ++start) {
+            if (memcmp(text.Data() + start, needle, bytes) == 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    uint32 unloadable = 0;
+    uint32 duplicates = 0;
+};
+
+// 시험 구간의 로그(Manual 모드 — Pump로 받는다)다.
+struct RegistryLogs {
+    RegistryLogs() noexcept : logs(logAllocator, Config()), installed(logs) {
+        started = logs.Start().IsOk() && logs.AddSink(counter).IsOk();
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Unloadable() noexcept {
+        (void)logs.Pump();
+        return counter.unloadable;
+    }
+
+    uint32 Duplicates() noexcept {
+        (void)logs.Pump();
+        return counter.duplicates;
+    }
+
+    RegistryWarningCounter counter;
+    SystemAllocator logAllocator;
+    LogSystem logs;
+    LogInstallScope installed;
+    bool started = false;
+};
+
+// 바뀜 알림 기록이다.
+struct ChangeRecord {
+    static void Record(void* owner, World& world, ObjectHandle level,
+                       LevelLightingChange change) noexcept {
+        auto* record = static_cast<ChangeRecord*>(owner);
+        if (record->count < Capacity) {
+            record->levels[record->count] = level;
+            record->changes[record->count] = change;
+        }
+
+        ++record->count;
+        auto* registry = world.GetSubsystem<LevelLightingRegistry>();
+        if (registry != nullptr) {
+            // 알림 안에서는 찾기만 된다(더하기·지우기는 Busy).
+            auto added = registry->AddChangeListener(&Record, nullptr);
+            record->addBusy = !added && added.Error() == ErrorCode::Busy;
+            auto removed = registry->RemoveChangeListener(&Record, owner);
+            record->removeBusy = !removed && removed.Error() == ErrorCode::Busy;
+            if (!record->watched.IsNull()) {
+                record->watchedFound = registry->FindInstance(record->watchedKey, 0).IsFound();
+            }
+
+            // 알림 안에서도 주 Level 볼륨은 기준 볼륨이다(World가 알림 앞에서 주 Level을 정한다).
+            if (record->count <= Capacity) {
+                record->isBase[record->count - 1] = registry->FindVolume(level).isBase;
+            }
+
+            if (AssetManager* manager = registry->Manager(); manager != nullptr) {
+                auto bound = registry->BindManager(*manager);
+                record->bindBusy = !bound && bound.Error() == ErrorCode::Busy;
+            }
+        }
+    }
+
+    bool Has(usize index, ObjectHandle level, LevelLightingChange change) const noexcept {
+        return index < count && index < Capacity && levels[index] == level &&
+               changes[index] == change;
+    }
+
+    static constexpr usize Capacity = 16;
+    ObjectHandle levels[Capacity];
+    LevelLightingChange changes[Capacity] = {};
+    // 알림 때 그 Level의 FindVolume(...).isBase다.
+    bool isBase[Capacity] = {};
+    usize count = 0;
+    bool addBusy = false;
+    bool removeBusy = false;
+    bool bindBusy = false;
+    // 비지 않으면 알림 때 watchedKey가 찾아지는지 기록한다.
+    ObjectHandle watched;
+    LightBakeKey watchedKey;
+    bool watchedFound = false;
+};
+
+// author World의 Level 하나와 그 첫 Actor 아래 컴포넌트다.
+struct AuthoredLevel {
+    ObjectHandle level;
+    ObjectHandle component;
+};
+
+// 쿠킹 조명 자료를 올린 AssetManager와 등록부를 가진 대상 World, Level을 짓는 author World다.
+struct RegistryScene {
+    explicit RegistryScene(AssetEnv& sceneEnv) noexcept
+        : env(sceneEnv), rig(sceneEnv), depth(sceneEnv.allocator) {
+    }
+
+    ~RegistryScene() {
+        if (world.Get() != nullptr) {
+            CHECK(world->Shutdown());
+        }
+
+        world.Reset();
+        if (author.Get() != nullptr) {
+            CHECK(author->Shutdown());
+        }
+
+        author.Reset();
+    }
+
+    bool MakeAuthor() noexcept {
+        WorldDesc desc;
+        desc.name = "LightingAuthor";
+        desc.context = {0x4c4155ull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+        if (!made || !made.Value()->Initialize()) {
+            return false;
+        }
+
+        author = Move(made.Value());
+        return true;
+    }
+
+    // author에 Level을 짓는다(main이면 WorldSettings 먼저, 다음 Actor 하나와 SceneComponent).
+    AuthoredLevel Author(bool main) noexcept {
+        AuthoredLevel authored;
+        auto level = author->CreateLevel("Lit");
+        if (!level) {
+            return authored;
+        }
+
+        SpawnParams params;
+        params.level = level.Value();
+        if (main && !author->SpawnActor<WorldSettings>(params)) {
+            return authored;
+        }
+
+        auto actor = author->SpawnActor<Actor>(params);
+        if (!actor) {
+            return authored;
+        }
+
+        auto component = author->AddComponent<SceneComponent>(actor.Value());
+        if (!component) {
+            return authored;
+        }
+
+        authored.level = level.Value();
+        authored.component = component.Value();
+        return authored;
+    }
+
+    // authored Level에 Movable 점광원을 가진 Actor 하나를 더한다(실패하면 null).
+    ObjectHandle AuthorLight(const AuthoredLevel& authored) noexcept {
+        SpawnParams params;
+        params.level = authored.level;
+        auto actor = author->SpawnActor<Actor>(params);
+        if (!actor) {
+            return {};
+        }
+
+        auto light = author->AddComponent<PointLightComponent>(actor.Value());
+        return light ? light.Value() : ObjectHandle{};
+    }
+
+    // author 컴포넌트의 단독 편입 뒤 키다(단독 편입은 Entity ID가 그대로다).
+    LightBakeKey AuthoredKey(const AuthoredLevel& authored) noexcept {
+        return AuthoredKey(authored.component);
+    }
+
+    LightBakeKey AuthoredKey(ObjectHandle component) noexcept {
+        auto key = MakeLightBakeKey(*author, env.allocator, component);
+        return key ? key.Value() : LightBakeKey{};
+    }
+
+    // atlas 텍스처 패키지 넷을 쓴다.
+    bool WriteTextures() noexcept {
+        ObjectRegistry& registry = *env.source;
+        for (usize index = 0; index < LitTextureCount; ++index) {
+            auto made = NewPackage(registry, registry.OwnerAccess(), FixedId(LitTextureIds[index]),
+                                   PackageKind::Cooked);
+            if (!made) {
+                return false;
+            }
+
+            texturePackages[index] = Move(made.Value());
+            textures[index] = asset_test::Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(),
+                                                          texturePackages[index].Handle(), "");
+            if (textures[index].IsNull() ||
+                !Keep(asset_test::Write(env.allocator, registry, texturePackages[index].Handle(),
+                                        asset_test::CookedOptions()),
+                      LitTextureIds[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // spec의 조명 자료 패키지를 쓴다.
+    bool WriteLighting(const LitSpec& spec) noexcept {
+        ObjectRegistry& registry = *env.source;
+        const ObjectAccessContext& access = registry.OwnerAccess();
+        auto made = NewPackage(registry, access, FixedId(spec.id), PackageKind::Cooked);
+        if (!made) {
+            return false;
+        }
+
+        RootRef<Package> package = Move(made.Value());
+        const ObjectHandle handle = asset_test::Make<LevelLightingData>(
+            registry, GeneratedType<LevelLightingData>::Id(), package.Handle(), "");
+        if (handle.IsNull()) {
+            return false;
+        }
+
+        if (depth.IsEmpty()) {
+            if (!depth.TryResize(LitDepthBytes)) {
+                return false;
+            }
+
+            for (usize index = 0; index < LitDepthBytes; ++index) {
+                depth[index] = static_cast<uint8>(0x31 + index * 3);
+            }
+        }
+
+        asset_test::TestBulkSource bulkSource;
+        const BulkDataRef depthRef = bulkSource.Add(LitDepthBulkId, depth.View());
+        const bool filled = asset_test::WithBorrow<LevelLightingData>(
+            registry, handle, [&](LevelLightingData& value) noexcept {
+                auto at = registry.AddElement(access, handle, value.atlases);
+                if (!at) {
+                    return false;
+                }
+
+                const usize index = at.Value();
+                LightmapAtlas& atlas = value.atlases[index];
+                if (!registry
+                         .SetElementReference(access, handle, value.atlases, index,
+                                              atlas.hqCoefficients, textures[0])
+                         .IsOk() ||
+                    !registry
+                         .SetElementReference(access, handle, value.atlases, index,
+                                              atlas.lqCoefficients, textures[1])
+                         .IsOk() ||
+                    !registry
+                         .SetElementReference(access, handle, value.atlases, index,
+                                              atlas.skyOcclusion, textures[2])
+                         .IsOk() ||
+                    !registry
+                         .SetElementReference(access, handle, value.atlases, index,
+                                              atlas.staticShadow, textures[3])
+                         .IsOk()) {
+                    return false;
+                }
+
+                auto instance = value.instances.TryEmplaceBack(env.allocator);
+                if (!instance) {
+                    return false;
+                }
+
+                LightmapInstanceEntry& entry = *instance.Value();
+                entry.key = spec.instanceKey;
+                entry.atlas = spec.corrupt ? LitCorruptAtlas : 0;
+                entry.lightmapCoordinateScaleBias = Vec4(0.5f, 0.5f, 0.25f, 0.0f);
+                entry.scaleVectors[2] = Vec4(LitNegativeScale, 1.0f, 1.0f, 1.0f);
+                entry.addVectors[2] = Vec4(LitTinyAdd, 0.5f, 0.5f, 0.0f);
+                entry.shadowChannelMask = 1;
+                if (!entry.irrelevantLights.TryPushBack(LitKey(0x99))) {
+                    return false;
+                }
+
+                LightBakeLightEntry light;
+                light.key = spec.lightKey;
+                light.shadowMapChannel = 0;
+                light.hasStaticLighting = true;
+                light.depthMap.sizeX = LitDepthSize;
+                light.depthMap.sizeY = LitDepthSize;
+                light.depthMap.depthSamples = depthRef;
+                if (!value.lights.TryPushBack(light)) {
+                    return false;
+                }
+
+                if (spec.ownVolume && !AddVolume(value, Guid{}, LitOwnVolumeMark)) {
+                    return false;
+                }
+
+                return !spec.instanceVolume ||
+                       AddVolume(value, LitInstanceGuid, LitInstanceVolumeMark);
+            });
+        if (!filled) {
+            return false;
+        }
+
+        PackageWriteOptions options = asset_test::CookedOptions();
+        options.bulkSource = &bulkSource;
+        return Keep(asset_test::Write(env.allocator, registry, package.Handle(), options), spec.id);
+    }
+
+    bool AddVolume(LevelLightingData& value, const Guid& instance, double mark) noexcept {
+        auto volume = value.volumes.TryEmplaceBack(env.allocator);
+        if (!volume) {
+            return false;
+        }
+
+        volume.Value()->levelInstance = instance;
+        volume.Value()->data.bounds.min = Vec3d(mark, -10.0, -10.0);
+        volume.Value()->data.bounds.max = Vec3d(10.0, 10.0, 10.0);
+        return true;
+    }
+
+    // 쓴 byte를 장면 노드로 둔다(쿠킹이 끝날 때까지 살아야 한다).
+    bool Keep(Array<uint8>&& bytes, uint64 id) noexcept {
+        if (bytes.IsEmpty() || packageCount == MaxPackages) {
+            return false;
+        }
+
+        auto kept = UniquePtr<Array<uint8>>::TryMake(env.allocator, Move(bytes));
+        if (!kept) {
+            return false;
+        }
+
+        rig.scene.Add(id).cookedPackage = kept.Value()->View();
+        packages[packageCount++] = Move(kept.Value());
+        return true;
+    }
+
+    // 텍스처와 specs를 쓰고 AssetManager를 시작한다.
+    bool Cook(Span<const LitSpec> specs) noexcept {
+        if (!WriteTextures()) {
+            return false;
+        }
+
+        for (const LitSpec& spec : specs) {
+            if (!WriteLighting(spec)) {
+                return false;
+            }
+        }
+
+        return rig.Cook() && rig.Start();
+    }
+
+    // 등록부를 가진 대상 World를 만든다. bind면 AssetManager에 묶는다.
+    bool MakeWorld(bool bind) noexcept {
+        subsystems[0] = LevelLightingRegistry::Type();
+        WorldDesc desc;
+        desc.name = "LightingTarget";
+        desc.context = {0x4c5447ull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+        if (!made || !made.Value()->Initialize()) {
+            return false;
+        }
+
+        world = Move(made.Value());
+        registry = world->GetSubsystem<LevelLightingRegistry>();
+        return registry != nullptr && (!bind || registry->BindManager(*rig.manager).IsOk());
+    }
+
+    // authored Level을 대상 World로 옮겨 편입한다(lighting이 0이면 자료 없음).
+    ObjectHandle Adopt(const AuthoredLevel& authored, uint64 lighting, Guid instance = {},
+                       bool main = false, AssetId levelAsset = {}) noexcept {
+        auto bytes =
+            SaveObjectGraph(env.allocator, author->Objects(), author->Access(), authored.level);
+        if (!bytes) {
+            return {};
+        }
+
+        Result<RootRef<Object>> loaded = Result<RootRef<Object>>::Failure(ErrorCode::NotFound);
+        {
+            // 바깥 생성 허가는 읽는 동안만 쥔다(편입은 World API다).
+            auto permit = world->BeginExternalCreation();
+            if (!permit) {
+                return {};
+            }
+
+            ObjectGraphLoadOptions load;
+            load.worldOnlyCreationKey = permit.Value().CreationKey();
+            loaded = LoadObjectGraph(env.allocator, world->Objects(), env.types, world->Access(),
+                                     bytes.Value().View(), load);
+        }
+
+        if (!loaded) {
+            return {};
+        }
+
+        const ObjectHandle level = loaded.Value().Handle();
+        LevelAdoptOptions options;
+        options.lightingData = lighting != 0 ? FixedId(lighting) : AssetId{};
+        options.levelInstanceGuid = instance;
+        options.levelAsset = levelAsset;
+        options.main = main;
+        auto adopted = world->AdoptLevel(Move(loaded.Value()), Move(options));
+        return adopted ? level : ObjectHandle{};
+    }
+
+    // 에셋을 상주시킨다(lease를 쥔다 — 상주 경로 시험).
+    bool MakeResident(uint64 id, AssetLease& lease) noexcept {
+        AssetRequest request;
+        request.id = FixedId(id);
+        auto loaded = rig.manager->LoadBlocking(request, "LevelLightingRegistryTests");
+        if (!loaded) {
+            return false;
+        }
+
+        lease = Move(loaded.Value());
+        return true;
+    }
+
+    // 대상 World에서 굽기 키가 key인 컴포넌트다(없으면 null).
+    ObjectHandle FindComponent(const LightBakeKey& key) noexcept {
+        ObjectHandle found;
+        world->ForEachActor([&](ObjectHandle actor) noexcept {
+            (void)world->With<Actor>(actor, [&](Actor& value) noexcept {
+                for (const ObjectHandle component : value.Components()) {
+                    auto made = MakeLightBakeKey(*world, env.allocator, component);
+                    if (made && made.Value() == key) {
+                        found = component;
+                    }
+                }
+            });
+        });
+        return found;
+    }
+
+    // 편입한 Level 첫 Actor의 첫 컴포넌트다.
+    ObjectHandle ComponentOf(ObjectHandle level) noexcept {
+        auto found = world->With<Level>(level, [this](Level& value) noexcept {
+            for (const ObjectHandle actor : value.Actors()) {
+                auto first = world->With<Actor>(actor, [](Actor& a) noexcept {
+                    return a.Components().IsEmpty() ? ObjectHandle{} : a.Components()[0];
+                });
+                if (first && !first.Value().IsNull()) {
+                    return first.Value();
+                }
+            }
+
+            return ObjectHandle{};
+        });
+        return found ? found.Value() : ObjectHandle{};
+    }
+
+    static constexpr usize MaxPackages = 12;
+    AssetEnv& env;
+    // 쓴 패키지 byte다. AssetManager(rig)가 쿠킹 byte를 가리키므로 rig보다 먼저 선언해 늦게 놓는다.
+    UniquePtr<Array<uint8>> packages[MaxPackages];
+    usize packageCount = 0;
+    asset_test::ManagerRig rig;
+    Array<uint8> depth;
+    RootRef<Package> texturePackages[LitTextureCount];
+    ObjectHandle textures[LitTextureCount];
+    WorldSubsystemType subsystems[1];
+    UniquePtr<World> author;
+    UniquePtr<World> world;
+    LevelLightingRegistry* registry = nullptr;
+};
+
+inline bool RegisterRegistryTypes(AssetEnv& env) noexcept {
+    return env.Ready() && RegisterWorldTypes(env.modules).IsOk() &&
+           RegisterStaticLightingTypes(env.modules).IsOk();
+}
+
+inline LitSpec SpecOf(uint64 id, uint64 keyLow, bool instanceVolume = false) noexcept {
+    LitSpec spec;
+    spec.id = id;
+    spec.instanceKey = LitKey(keyLow);
+    spec.lightKey = LitKey(keyLow + 0x100);
+    spec.instanceVolume = instanceVolume;
+    return spec;
+}
+
+} // namespace rocks::lighting_registry_test

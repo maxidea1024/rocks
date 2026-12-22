@@ -1752,6 +1752,10 @@
       "source": "Mip Level",
       "context": "rocks::material::RuntimeVirtualTextureMipValueMode::MipLevel DisplayName"
     },
+    "4ab70f22-a4ab-5888-5ce5-1bd56f1de965": {
+      "source": "Sparse Volume Texture",
+      "context": "rocks::material::MaterialTextureKind::SparseVolumeTexture DisplayName"
+    },
     "4ac64d05-7cad-da7d-9b81-958d448aab25": {
       "source": "Control Type",
       "context": "rocks::material::CurveAtlasRowParameterProperties::controlType DisplayName"

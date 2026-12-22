@@ -13,6 +13,7 @@
 #include <Core/ScopeExit.h>
 #include <Core/Text/Path.h>
 #include <HostConfig/HostSettings.h>
+#include <LocalizationTools/GameTextCook.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
@@ -405,7 +406,8 @@ Result<int32> WriteDiagnostics(CommandletOutput& output, Allocator& allocator,
     return Result<int32>::Success(0);
 }
 
-// 쿠킹 결과를 쓴다: 함수 오류는 실패 줄(단계가 멈췄으면 정체성·호출·형식), 그 밖은 진단 줄 →
+// 쿠킹 결과를 쓴다: 함수 오류는 실패 줄(단계가 멈췄으면 정체성·호출·형식, 문구를 쓰지 못했으면
+// 언어), 그 밖은 진단 줄 →
 // `--json`이면 보고서, 아니면 요약 줄. 종료 코드는 게시했으면 0이다.
 Result<int32> WriteCookOutcome(CommandletOutput& output, Allocator& allocator,
                                platform::FileSystem& files, const AssetIndex* index,
@@ -423,6 +425,12 @@ Result<int32> WriteCookOutcome(CommandletOutput& output, Allocator& allocator,
             return Fail(output, allocator, CookName, 1, "{}: {}: stage {} {}({}): the cook failed",
                         ErrorCodeName(cooked.Error()), root, stage.stage,
                         CookArtifactCallName(stage.call), stage.formatId.View());
+        }
+
+        if (!result.failedText.IsEmpty()) {
+            return Fail(output, allocator, CookName, 1,
+                        "{}: {}: could not write the texts of the culture '{}'",
+                        ErrorCodeName(cooked.Error()), root, result.failedText.View());
         }
 
         return Fail(output, allocator, CookName, 1, "{}: {}: the cook failed",
@@ -818,6 +826,33 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     }
 
     request.cookLock = &cookLock;
+    // 문구는 먼저 읽고 검사한다(Docs/Design/Localization 7.6절 "LZ5b2c 구현 규칙"): 번역 오류가
+    // 있으면 에셋도 게시하지 않는다. 만든 byte는 쿠커가 에셋과 한 번에 게시한다("LZ5b2c3 구현
+    // 규칙").
+    GameTextCookDesc textCook;
+    textCook.commandName = CookName;
+    textCook.files = &files;
+    textCook.engineDirectory = session.layout.EngineDirectory();
+    textCook.projectDirectory = parsed.engine ? StringView() : session.layout.Root();
+    textCook.cultures = settings.cultures.View();
+    PreparedTextCatalogs texts;
+    if (auto prepared = PrepareGameTexts(textCook, texts, output);
+        !prepared || prepared.Value() != 0) {
+        return prepared;
+    }
+
+    Array<CookTextFile> textFiles(allocator);
+    if (auto reserved = textFiles.TryReserve(texts.files.Size()); !reserved) {
+        return Result<int32>::Failure(reserved.Error());
+    }
+
+    for (const PreparedTextCatalog& file : texts.files) {
+        // 예약했다.
+        (void)textFiles.TryPushBack(CookTextFile{file.culture.View(), file.bytes.View()});
+    }
+
+    request.texts = textFiles.View();
+
     // 처리기 안 병렬(텍스처 블록 압축)은 쿠킹 전용 scheduler로 한다(12.17.9 4 — 잠금을 잡은 뒤에
     // 띄운다). scratch는 명령의 allocator(프로세스 기본 — 여러 스레드 동시 호출 안전)다.
     CookWorkScheduler cookWork(allocator);

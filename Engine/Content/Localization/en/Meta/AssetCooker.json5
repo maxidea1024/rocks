@@ -116,6 +116,10 @@
       "source": "Never Cook",
       "context": "rocks::CookSettings::neverCook DisplayName"
     },
+    "8543b7b4-53ff-ac3c-c465-bf03daf34138": {
+      "source": "Cultures",
+      "context": "rocks::CookSettings::cultures DisplayName"
+    },
     "9e4a45d3-5ded-5061-fea1-35cf22fa68a2": {
       "source": "Render Paths",
       "context": "rocks::CookSettings::renderPaths DisplayName"

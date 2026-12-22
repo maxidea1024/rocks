@@ -1,8 +1,10 @@
+#include "ScriptAssetIndexScene.h"
 #include "ScriptLevelHooksTestSupport.h"
 
 #include <AssetNugget/NuggetKey.h>
 #include <Platform/File.h>
 #include <ScriptGame/ScriptProgram.h>
+#include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
 #include <ScriptLevelHooks/ScriptClassKeys.h>
 #include <ScriptRuntime/ScriptModuleReferences.h>
 #include <SparksVm/Bytecode.h>
@@ -10,7 +12,8 @@
 // 레벨 cookKey의 Sparks 클래스 입력 시험이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절
 // b2-D3·b2-D7): 모듈 셋(기반 클래스 Lib ← 파생 Main, 관계없는 Other)에서 파생 클래스 키는 두 모듈의
 // (경로, contentHash)를 경로 순으로 담고 Other는 없다. Other만 바꾼 프로그램은 키가 같고 Lib을
-// 바꾸면 다르다. Sparks 아닌 형은 거짓이고 아무것도 쓰지 않는다.
+// 바꾸면 다르다. Sparks 아닌 형은 거짓이고 아무것도 쓰지 않는다. 에셋 리터럴의 경로가 다른 에셋을
+// 가리키면 그 모듈을 닫힘에 둔 클래스의 키만 바뀐다(51장 ea-D7).
 using namespace rocks;
 using namespace rocks::test::script_level_hooks;
 
@@ -46,6 +49,22 @@ constexpr StringView PairManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Derived", "id": "00000000000000000000000000001c02", "aliases": [], "retired": false }
 ] })json";
 
+// Lib에 에셋 리터럴 기본값을 둔 프로그램이다.
+constexpr StringView LibLiteral = R"(open class Base : CallTarget {
+    var Pack: Soft<ScriptPack>? = Asset("/Game/P1");
+
+    fn Level(): int {
+        return 1;
+    }
+}
+)";
+
+constexpr StringView PairLiteralManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Lib.Base", "id": "00000000000000000000000000001c01", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Derived", "id": "00000000000000000000000000001c02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lib.Base.Pack", "id": "00000000000000000000000000001c11", "aliases": [], "retired": false }
+] })json";
+
 constexpr StringView OtherV1 = R"(class Other : CallTarget {
     fn Value(): int {
         return 1;
@@ -70,11 +89,12 @@ constexpr TypeId OtherType{0, 0x1c03};
 
 // Lib·Main 쌍과 Other를 컴파일해 목록(Lib, Main, Other 순)으로 쓰고 읽은 프로그램이다.
 struct KeyProgram {
-    KeyProgram(HookTypes& types, const char* tag, StringView lib, StringView other) noexcept
+    KeyProgram(HookTypes& types, const char* tag, StringView lib, StringView other,
+               StringView pairManifest = PairManifest) noexcept
         : pair(types.env.allocator), single(types.env.allocator), folder("class-keys", tag),
           reason(types.env.allocator) {
         if (!pair.BuildPair(types.schema.View(), "Lib.spark", lib, "Main.spark", MainText,
-                            PairManifest)) {
+                            pairManifest)) {
             loaded = FailWith("compile", pair.FirstDiagnostic());
             return;
         }
@@ -128,10 +148,15 @@ StringView PathOf(const sparks::BytecodeModule& module) noexcept {
     return module.String(module.path);
 }
 
-// 모듈 하나의 (경로, contentHash) 기록이다(ScriptClassKeys의 기록 모양).
-void WriteModule(NuggetKeyWriter& writer, const sparks::BytecodeModule& module) noexcept {
+// 모듈 하나의 (경로, contentHash, 에셋 리터럴 답) 기록이다(ScriptClassKeys의 기록 모양).
+void WriteModule(NuggetKeyWriter& writer, const sparks::BytecodeModule& module,
+                 Span<const AssetId> literals = {}) noexcept {
     writer.WriteString(PathOf(module));
     writer.WriteBytes(Span<const uint8>(module.contentHash, sparks::BytecodeHashBytes));
+    writer.WriteU32(static_cast<uint32>(literals.Size()));
+    for (const AssetId& literal : literals) {
+        writer.WriteGuid(literal.value);
+    }
 }
 
 // type의 키 기록을 다 쓴 writer의 digest다. written은 공급의 참·거짓이다.
@@ -184,7 +209,7 @@ TEST(ScriptClassKeys_ClosureInPathOrder) {
     const ContentHash none = Finished(empty);
     CHECK(KeyOf(keys, DerivedType, written) == none);
     CHECK(!written);
-    REQUIRE(keys.Build(*program.program));
+    REQUIRE(keys.Build(*program.program, nullptr));
 
     NuggetKeyWriter derived;
     derived.WriteU32(2);
@@ -223,9 +248,9 @@ TEST(ScriptClassKeys_ChangesFollowImports) {
     ScriptClassKeys firstKeys(types.env.allocator);
     ScriptClassKeys otherKeys(types.env.allocator);
     ScriptClassKeys libKeys(types.env.allocator);
-    REQUIRE(firstKeys.Build(*first.program));
-    REQUIRE(otherKeys.Build(*otherChanged.program));
-    REQUIRE(libKeys.Build(*libChanged.program));
+    REQUIRE(firstKeys.Build(*first.program, nullptr));
+    REQUIRE(otherKeys.Build(*otherChanged.program, nullptr));
+    REQUIRE(libKeys.Build(*libChanged.program, nullptr));
     bool written = false;
     const ContentHash derived = KeyOf(firstKeys, DerivedType, written);
     const ContentHash base = KeyOf(firstKeys, BaseType, written);
@@ -236,6 +261,51 @@ TEST(ScriptClassKeys_ChangesFollowImports) {
     CHECK(KeyOf(libKeys, DerivedType, written) != derived);
     CHECK(KeyOf(libKeys, BaseType, written) != base);
     CHECK(KeyOf(libKeys, OtherType, written) == other);
+}
+
+// 에셋 리터럴의 답(51장 ea-D7): 같은 프로그램에서 `/Game/P1`이 다른 에셋을 가리키면 Lib을 닫힘에 둔
+// Base·Derived 키가 다르고 Other 키는 같다. 기록은 모듈마다 리터럴 수와 AssetId이고, 찾지 못한
+// 경로는 빈 id다.
+TEST(ScriptClassKeys_FollowsLiteralAssets) {
+    constexpr uint64 FirstAsset = 6301;
+    constexpr uint64 SecondAsset = 6302;
+    HookTypes types;
+    REQUIRE(types.prepared);
+    KeyProgram program(types, "literals", LibLiteral, OtherV1, PairLiteralManifest);
+    REQUIRE(program.loaded);
+    AssetIndexScene firstScene(types.env.allocator);
+    AssetIndexScene secondScene(types.env.allocator);
+    REQUIRE(firstScene.Add<asset_fixture::ScriptPack>(types.env, "P1.rasset", FirstAsset));
+    REQUIRE(secondScene.Add<asset_fixture::ScriptPack>(types.env, "P1.rasset", SecondAsset));
+    REQUIRE(firstScene.Rebuild());
+    REQUIRE(secondScene.Rebuild());
+    const ScriptAssetIndexLookup firstLookup(types.env.allocator, firstScene.Index());
+    const ScriptAssetIndexLookup secondLookup(types.env.allocator, secondScene.Index());
+    ScriptClassKeys firstKeys(types.env.allocator);
+    ScriptClassKeys secondKeys(types.env.allocator);
+    ScriptClassKeys blindKeys(types.env.allocator);
+    REQUIRE(firstKeys.Build(*program.program, &firstLookup));
+    REQUIRE(secondKeys.Build(*program.program, &secondLookup));
+    REQUIRE(blindKeys.Build(*program.program, nullptr));
+    bool written = false;
+    const ContentHash derived = KeyOf(firstKeys, DerivedType, written);
+    const ContentHash base = KeyOf(firstKeys, BaseType, written);
+    CHECK(KeyOf(secondKeys, DerivedType, written) != derived);
+    CHECK(KeyOf(secondKeys, BaseType, written) != base);
+    CHECK(KeyOf(secondKeys, OtherType, written) == KeyOf(firstKeys, OtherType, written));
+
+    const AssetId found[] = {asset_test::FixedId(FirstAsset)};
+    NuggetKeyWriter expected;
+    expected.WriteU32(2);
+    WriteModule(expected, program.Lib(), found);
+    WriteModule(expected, program.Main());
+    CHECK(derived == Finished(expected));
+
+    const AssetId missing[] = {AssetId{}};
+    NuggetKeyWriter blind;
+    blind.WriteU32(1);
+    WriteModule(blind, program.Lib(), missing);
+    CHECK(KeyOf(blindKeys, BaseType, written) == Finished(blind));
 }
 
 } // namespace script_class_keys_tests_file

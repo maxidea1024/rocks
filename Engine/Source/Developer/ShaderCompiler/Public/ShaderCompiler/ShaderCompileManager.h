@@ -65,6 +65,9 @@ namespace rocks::shader {
 // 16.4절 SSD82. 워커는 채널마다 살아 있으므로 묶음 크기는 메시지 파일 수만 바꾼다).
 inline constexpr uint32 DefaultShaderBatchJobs = 10;
 inline constexpr usize DefaultShaderBatchSourceBytes = usize{4} * 1024 * 1024;
+// 너겟 일괄 요청 하나의 항목 상한이다(10절 개정 90). 요청은 항목마다 작업 하나를 내므로 스케줄러
+// 기본 한도(WorkerSchedulerConfig::maxInFlight 256)보다 작아야 한다.
+inline constexpr usize ShaderNuggetRequestItems = 128;
 // 기본 워커 수 규칙의 값이다(UE ShaderCompiler.cpp CalculateNumberOfCompilingThreads,
 // BaseEngine.ini [DevOptions.Shaders] — SSD82): 논리 코어가 ShaderFewCoreThreshold 이하면 코어 - 1,
 // ShaderCompilerCoreCountThreshold 이하면 ShaderUnusedWorkerThreads개를 남기고, 그 위는

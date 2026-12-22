@@ -712,6 +712,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.sparseVolumeTextureStreaming = render::SparseVolumeTextureStreamingSetting();
         // 지형 렌더 설정(terrain.* — Renderer 45.2.9절)도 같이 싣는다.
         packet.terrain = render::TerrainRenderSettingsFromCVars();
+        // 후처리 사슬 설정(Renderer 41.6c절 개정 606)도 같이 싣는다.
+        packet.postChain = render::PostChainSettingsFromCVars();
         UpdateHdrOutput();
         contentReadyThisFrame_ = false;
         RenderSceneFrame frame;

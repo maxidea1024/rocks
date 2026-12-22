@@ -21,7 +21,8 @@ constexpr float SlDegreesToRadians = VmPi / 180.0f;
 void SlConeInputs(BenchChain& chain, const SlConeCase& test) noexcept {
     const SlConeCase base;
     SlWriteOrigin(chain, test.origin);
-    SlWriteInt(chain, "ShapeLocation.Random Seed", "int", test.randomSeed, base.randomSeed);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Random Seed", "int", test.randomSeed,
+                           base.randomSeed);
     SlWrite(chain, "ShapeLocation.Cone Angle", "float", &test.coneAngle, &base.coneAngle, 1);
     SlWrite(chain, "ShapeLocation.Cone Length", "float", &test.coneLength, &base.coneLength, 1);
     SlWrite(chain, "ShapeLocation.Cone Surface Distribution", "float", &test.surfaceDistribution,

@@ -90,6 +90,15 @@
 | 87 | 2026-12-19 | PU4f3–PU4f4b 묶음 첫 시험 실행 정정(24.68절): 모듈 기본값은 static 핀을 두고 값을 비움, `#Out` 키, 생성 없는 Scale Sprite Size는 음성 시험(`AttributeNotWritten`·`CannotFindBinding`), Solve manual은 static 맵 쓰기, Suggested 목록, 엔진 패키지 다섯 폴더 |
 | 88 | 2026-12-19 | PU4f5 설계(6.12.23절 새 파일): 셋으로 나눔(PUD123), 구조체 `PlumeSpawnInfo`·`PlumeRandInfo`·`clearEachFrame` 읽기 규칙(PUD124), `spawnInfo` 열 검사·판(형식 3·컴파일러 14), 시스템 여러 프레임 bench, Get Random Info·Random Range Float·Spawn Rate 1.0·Spawn Burst Instantaneous 1.1 판독·시험 |
 | 89 | 2026-12-20 | PU4f5 설계 리뷰 반영(24.69절)·PU4f5a 구현: Burst 창 [Age − dt, Age), 컴파일 키 타입 정의에 `clearEachFrame` 마커, 제어 열 결합 공용 함수와 읽기의 다시 만들어 비교(PUD125 — 세 제어 열), PUD124 적용 단계 넓힘, seed 경로(Rate·Burst·seed 호출 번호), 첫 프레임 나머지·다듬기, 음수 비율·Burst 수 시험, `BenchSystemFrames`는 PU4f5b로, 06.12.13·06.12.14 나눔 반영 |
+| 90 | 2026-12-22 | PU4f5b 구현·구현 리뷰 반영(24.70절): Get Random Info·Random Range Float·Spawn Rate·Spawn Burst Instantaneous 원본·패키지(호출 노드 184), 변환기 int 기본값은 UE `LexTryParseString` 규칙(실패·범위 밖은 `ConvertError` — UE는 0·포화로 조용히 받음)·구조체 0 기본값·UsageSelector, R = 0은 VM `div` 보호로 간격 0(정정), `BenchSystemFrames`(인스턴스 열 모두 씀 검사), 시험 11개(아주 작은 음수 비율 −0.0, 확률 생성·비생성 단언, 두 모듈 seed 번호 1, VM 난수 명령 수, SpawningbCanEverSpawn probe), `VmF2i`는 커널처럼 포화, `BenchModuleCall` static bool 핀 |
+| 91 | 2026-12-22 | PU4f5c 설계(6.12.24절 새 파일): 엔진 enum `PlumeExecutionStateSource`·`PlumeExecutionStateManagement`와 변환기 enum 값 리다이렉트(PUD126), 라이브러리 enum 다섯, Emitter Change State 1.0·Emitter State 1.0 판독(수명 주기·반복·지연·규모 판정·상태 바꾸기 차례·다시 깨우기·이동 거리), 시험 계획, PU4f5d System State 더함(PUD127). 설계 리뷰 반영(24.71절 — 소유자 비활성 호출은 두 수명 주기 모두, 시험 경우 넷·기존 시험 갱신, `Num`은 Management만, UE 근거 정정, PU4f5d 범위) |
+| 92 | 2026-12-22 | PU4f5c 구현·구현 리뷰 반영(24.72절): Emitter Change State·Emitter State 원본·패키지, 엔진 enum 둘·라이브러리 enum 다섯, 변환기 호출 이름 중복은 UE `GetUniqueName` 규칙으로 바꿈(PUD128 — FName 숫자 접미면 `ConvertError`), 함수 출력 핀은 Outputs 이름 별칭, 중첩 호출까지 Module 별칭 확인, 시험 bench 쓰기·비교 helper를 `PlumeModuleBench.h` 공용으로 합침, 이미터 상태 시험(최소 거리 판정·Kill/Continue 구별·Owner가 막는 Multiple) |
+| 93 | 2026-12-22 | PU4f5d 설계(6.12.25절 새 파일): 라이브러리 enum `PlumeSystemInactiveMode`, System Change State 1.0 판독(끝난 상태를 막지 않고 출처로만 지킴), System State 1.0 판독(반복·지연·다시 계산 하한 없음·완료 반응·소유자 호출 차례·죽은 `NumEmittersAlive` 가지), 같은 이름 호출 `SystemChangeState003`·`004`(PUD128), 시험 계획(시스템 갱신 모듈 bench, 전수 800행, 여러 프레임, System State + Emitter State + Spawn Burst 사슬). 설계 리뷰 반영(24.73절 — `Transient.ScalabilityExecutionState`는 앞의 규모 판정 모듈이 씀·규모 판정 대역 시험, Once·`Loop Duration` 0, Once 다시 계산, 사슬 전제값) |
+| 94 | 2026-12-22 | PU4f5d 구현·구현 리뷰 반영(24.74절): System Change State·System State 원본·패키지, 라이브러리 enum `PlumeSystemInactiveMode`, 시험 fixture 시스템 갱신 사슬(`SystemDoc` `openUpdate`·`CloseUpdate`), 사슬 golden의 지연 없는 경우는 `System.CurrentLoopDelay` `ParameterNotProvided` Warning 하나(PUD83 — 소음 여부는 PU6), 열 비교·전수 행 helper를 `PlumeModuleBench.h`·`PlumeEmitterStateExpected.h` 공용으로 합침, 시험 보강(규모 판정 중 Once 끝, 사슬 지연, Once 길이 0 하한, 전수 두 범주) |
+| 95 | 2026-12-22 | PU5 세부 단계 나눔(8.14절 새 파일 — PU5a–PU5h, PUD129)과 PU5a 설계(8.15절 새 파일 — 시스템 단계 외부 값 읽기를 데이터셋 1 매개변수로, PUD130), 새 인스턴스 생성 프레임 갱신(PUD131). 6.12.11절·5.7절에 매개변수 연결. 설계 리뷰 반영(24.75절 — 판정은 UE 이름공간 규칙, 시험 틀·단언 변경 목록, `ExtendInputs`, 엔진 값 공급·시드를 PU5b로, 형식 검사, 묶음 = 하나씩 시험, 묶음 실패 처리) |
+| 96 | 2026-12-22 | PU5a 구현·구현 리뷰 반영(24.76절): 시스템 단계 인스턴스 매개변수(데이터셋 1 입력 열 — 컴파일러 버전 15, 결과 형식 버전 4), 읽기는 바이트 코드를 보지 않고 프로그램 일치 검사는 PU5b로(8.15.4절), half 성분 타입은 uniform 그대로·half와 섞인 같은 이름은 `TypeMismatch`(8.15.2절), 데이터셋 1 번호 확인, 이름 표 해석 메시지 중립 문구, 바뀐 시험 기대 목록, 배포 모듈 여러 행 증명 시험 |
+| 97 | 2026-12-22 | PU5b 시뮬레이션 핵심 설계(8.16절): 세부 PU5b1–b3(PUD132), 실행 설정 구조체(PUD133), 엔진 값 공급 테이블 51개, 시드 규칙(PUD134·PUD135), 스크립트 입력 채우기 계획, 시스템 묶음·이미터 인스턴스·호스트 tick 차례, CPU·NoInterpolation만(PUD136). 설계 리뷰 반영(24.77절 — 공급 테이블 51개, Disabled 고정, 입자 VM seed에 InstanceSeed, User 선언 설정, 최소 완료 처리, dt < 1e-8, 바인딩 inputOffset) |
+| 98 | 2026-12-22 | PU5b1 구현(8.16.2–8.16.5절): 실행 설정 구조체, 엔진 값 공급(`PlumeEngineFrame`·`PlumeEngineValue` 51개·Owner 변환), 시드 규칙(`PlumeSimSeeds`), 스크립트 입력 채우기 계획(`PlumeScriptInputPlan`). `InternalError` 대신 `TypeMismatch`·`Unsupported`·`CorruptData`(Core에 없음). 활성 이미터가 없으면 인스턴스 시드를 뽑지 않음(8.16.4절). 8.16.9절 PU5b1 시험 칸의 설정·프레임 값 시험을 PU5b2로. 구현 리뷰 반영(24.78절) |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -164,3 +173,12 @@
 - [24.67 PU4f4b SubUV Animation 구현 리뷰](24-Revisions/24.67-Pu4f4bImplementationReview.ko.md)
 - [24.68 PU4f3–PU4f4b 묶음 첫 시험 실행 정정](24-Revisions/24.68-Pu4fBatchTestRun.ko.md)
 - [24.69 PU4f5 이미터 생성 모듈 설계 리뷰](24-Revisions/24.69-Pu4f5DesignReview.ko.md)
+- [24.70 PU4f5b 이미터 생성 모듈 구현 리뷰](24-Revisions/24.70-Pu4f5bImplementationReview.ko.md)
+- [24.71 PU4f5c 이미터 상태 모듈 설계 리뷰](24-Revisions/24.71-Pu4f5cDesignReview.ko.md)
+- [24.72 PU4f5c 이미터 상태 모듈 구현 리뷰](24-Revisions/24.72-Pu4f5cImplementationReview.ko.md)
+- [24.73 PU4f5d 시스템 상태 모듈 설계 리뷰](24-Revisions/24.73-Pu4f5dDesignReview.ko.md)
+- [24.74 PU4f5d 시스템 상태 모듈 구현 리뷰](24-Revisions/24.74-Pu4f5dImplementationReview.ko.md)
+- [24.75 PU5 세부 단계·PU5a 설계 리뷰](24-Revisions/24.75-Pu5aDesignReview.ko.md)
+- [24.76 PU5a 인스턴스 매개변수 구현 리뷰](24-Revisions/24.76-Pu5aImplementationReview.ko.md)
+- [24.77 PU5b 시뮬레이션 핵심 설계 리뷰](24-Revisions/24.77-Pu5bDesignReview.ko.md)
+- [24.78 PU5b1 엔진 값·시드·입력 계획 구현 리뷰](24-Revisions/24.78-Pu5b1ImplementationReview.ko.md)

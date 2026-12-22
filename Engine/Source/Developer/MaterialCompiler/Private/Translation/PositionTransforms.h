@@ -17,4 +17,9 @@ class LoweringContext;
 Result<IrValueId> TranslatedWorldPositionToWorld(LoweringContext& context, IrValueId value,
                                                  StringView pin) noexcept;
 
+// World 위치 value를 물체 Local(Float3)로 바꾼다(UE TransformPosition(MCB_World, MCB_Local)).
+// 진단과 NoIrValue 규칙은 위와 같다. sparse volume texture 표본의 기본 좌표가 쓴다(6.14절 5항).
+Result<IrValueId> WorldPositionToLocal(LoweringContext& context, IrValueId value,
+                                       StringView pin) noexcept;
+
 } // namespace rocks::material::detail

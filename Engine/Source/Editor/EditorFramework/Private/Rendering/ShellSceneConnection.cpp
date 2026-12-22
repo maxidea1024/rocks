@@ -305,9 +305,9 @@ void ShellSceneConnection::Teardown() noexcept {
     // Shutdown → 캐시·AssetManager 파괴 → 준비자 → loader → IO 순이다. 캐시는 준비 callback이
     // 가리키므로 AssetManager Shutdown이 끝난 뒤 부순다(TextureRenderCache 수명 계약).
     if (connection_.Get() != nullptr && scenes_.SceneConnection() == connection_.Get()) {
-        // 사라진 편집 World의 장면 제거·자원 제거를 떼기 전에 보낸다(렌더러가 놓은 자원을 lane
-        // 종료까지 쥐지 않게 — 편집 World는 이 객체보다 먼저 부서졌다).
-        scenes_.FlushConnection();
+        // 사라진 편집 World의 장면과 모든 자원을 렌더러에서 빼고 끝나기를 기다린다(렌더러가 빌린
+        // 머티리얼 데이터를 아래에서 놓는다 — 편집 World는 이 객체보다 먼저 부서졌다).
+        scenes_.StopConnection();
         scenes_.AttachConnection(nullptr, nullptr, nullptr);
     }
 

@@ -619,17 +619,11 @@ TEST(MaterialSchema_VocabularyNames) {
 TEST(MaterialSchema_PrerequisiteIdsMatchTable) {
     // 19.4.1절 표의 행 순서다.
     const StringView table[] = {
-        "MPQ-TextureCollection",
-        "MPQ-SparseVolumeTexture",
-        "MPQ-VirtualTexture",
-        "MPQ-ExternalTexture",
-        "MPQ-Font",
-        "MPQ-SpecularProfile",
-        "MPQ-ToonShading",
-        "MPQ-NeuralProfile",
-        "MPQ-PhysicalMaterial",
-        "MPQ-VirtualizedGeometry",
-        "MPQ-ColoredTransmittance",
+        "MPQ-TextureCollection",   "MPQ-VirtualTexture",
+        "MPQ-ExternalTexture",     "MPQ-Font",
+        "MPQ-SpecularProfile",     "MPQ-ToonShading",
+        "MPQ-NeuralProfile",       "MPQ-PhysicalMaterial",
+        "MPQ-VirtualizedGeometry", "MPQ-ColoredTransmittance",
         "MPQ-LightBake",
     };
     static_assert(sizeof(table) / sizeof(table[0]) + 1 == MaterialPrerequisiteCount,

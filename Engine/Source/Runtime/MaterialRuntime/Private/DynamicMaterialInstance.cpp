@@ -20,12 +20,12 @@ bool IsUnsupportedRuntimeType(MaterialParameterType type) noexcept {
     case MaterialParameterType::TextureCollection:
     case MaterialParameterType::Font:
     case MaterialParameterType::RuntimeVirtualTexture:
-    case MaterialParameterType::SparseVolumeTexture:
         return true;
     case MaterialParameterType::Scalar:
     case MaterialParameterType::Vector:
     case MaterialParameterType::DoubleVector:
     case MaterialParameterType::Texture:
+    case MaterialParameterType::SparseVolumeTexture:
     case MaterialParameterType::DynamicBool:
         return false;
     }
@@ -33,18 +33,28 @@ bool IsUnsupportedRuntimeType(MaterialParameterType type) noexcept {
     return true;
 }
 
+// 값이 참조 번호인 종류다(번호 공간은 종류마다 따로 — MaterialSystem 6.14절 2항).
+bool HasReferenceValue(MaterialParameterType type) noexcept {
+    return type == MaterialParameterType::Texture ||
+           type == MaterialParameterType::SparseVolumeTexture;
+}
+
 } // namespace
 
 Result<DynamicMaterialInstance>
 DynamicMaterialInstance::TryCreate(Span<const MaterialParameterInfo> parent, uint32 textureCount,
-                                   Allocator& allocator) noexcept {
+                                   uint32 sparseVolumeTextureCount, Allocator& allocator) noexcept {
     using Created = Result<DynamicMaterialInstance>;
     if (auto valid = ValidateMaterialParameterTable(parent); !valid) {
         return Created::Failure(valid.Error());
     }
 
     for (const MaterialParameterInfo& parameter : parent) {
-        if (parameter.texture != NoMaterialReference && parameter.texture >= textureCount) {
+        const uint32 count = parameter.type == MaterialParameterType::SparseVolumeTexture
+                                 ? sparseVolumeTextureCount
+                                 : textureCount;
+        if (HasReferenceValue(parameter.type) && parameter.texture != NoMaterialReference &&
+            parameter.texture >= count) {
             return Created::Failure(ErrorCode::CorruptData);
         }
     }
@@ -60,28 +70,30 @@ DynamicMaterialInstance::TryCreate(Span<const MaterialParameterInfo> parent, uin
     }
 
     for (const MaterialParameterInfo& parameter : parent) {
-        (void)parentTextures.TryPushBack(parameter.type == MaterialParameterType::Texture
-                                             ? parameter.texture
-                                             : NoMaterialReference);
+        (void)parentTextures.TryPushBack(HasReferenceValue(parameter.type) ? parameter.texture
+                                                                           : NoMaterialReference);
     }
 
-    return Created::Success(
-        DynamicMaterialInstance(Move(parameters.Value()), Move(parentTextures), textureCount));
+    return Created::Success(DynamicMaterialInstance(Move(parameters.Value()), Move(parentTextures),
+                                                    textureCount, sparseVolumeTextureCount));
 }
 
 DynamicMaterialInstance::DynamicMaterialInstance(Array<MaterialParameterInfo>&& parameters,
                                                  Array<uint32>&& parentTextures,
-                                                 uint32 textureCount) noexcept
+                                                 uint32 textureCount,
+                                                 uint32 sparseVolumeTextureCount) noexcept
     : parameters_(Move(parameters)), parentTextures_(Move(parentTextures)),
-      baseTextureCount_(textureCount), textureCount_(textureCount) {
+      baseTextureCount_(textureCount), textureCount_(textureCount),
+      sparseVolumeTextureCount_(sparseVolumeTextureCount) {
 }
 
 DynamicMaterialInstance::DynamicMaterialInstance(DynamicMaterialInstance&& other) noexcept
     : parameters_(Move(other.parameters_)), parentTextures_(Move(other.parentTextures_)),
       baseTextureCount_(other.baseTextureCount_), textureCount_(other.textureCount_),
-      version_(other.version_) {
+      sparseVolumeTextureCount_(other.sparseVolumeTextureCount_), version_(other.version_) {
     other.baseTextureCount_ = 0;
     other.textureCount_ = 0;
+    other.sparseVolumeTextureCount_ = 0;
     other.version_ = 0;
 }
 
@@ -92,9 +104,11 @@ DynamicMaterialInstance::operator=(DynamicMaterialInstance&& other) noexcept {
         parentTextures_ = Move(other.parentTextures_);
         baseTextureCount_ = other.baseTextureCount_;
         textureCount_ = other.textureCount_;
+        sparseVolumeTextureCount_ = other.sparseVolumeTextureCount_;
         version_ = other.version_;
         other.baseTextureCount_ = 0;
         other.textureCount_ = 0;
+        other.sparseVolumeTextureCount_ = 0;
         other.version_ = 0;
     }
 
@@ -197,12 +211,23 @@ Result<void> DynamicMaterialInstance::SetBool(uint32 slot, bool value) noexcept 
 }
 
 Result<void> DynamicMaterialInstance::SetTexture(uint32 slot, uint32 reference) noexcept {
-    auto parameter = Writable(slot, MaterialParameterType::Texture);
+    return StoreReference(slot, MaterialParameterType::Texture, reference, textureCount_);
+}
+
+Result<void> DynamicMaterialInstance::SetSparseVolumeTexture(uint32 slot,
+                                                             uint32 reference) noexcept {
+    return StoreReference(slot, MaterialParameterType::SparseVolumeTexture, reference,
+                          sparseVolumeTextureCount_);
+}
+
+Result<void> DynamicMaterialInstance::StoreReference(uint32 slot, MaterialParameterType type,
+                                                     uint32 reference, uint32 count) noexcept {
+    auto parameter = Writable(slot, type);
     if (!parameter) {
         return Result<void>::Failure(parameter.Error());
     }
 
-    if (reference != NoMaterialReference && reference >= textureCount_) {
+    if (reference != NoMaterialReference && reference >= count) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -220,7 +245,8 @@ Result<void> DynamicMaterialInstance::SetTextureCount(uint32 count) noexcept {
     }
 
     for (const MaterialParameterInfo& parameter : parameters_) {
-        if (parameter.texture != NoMaterialReference && parameter.texture >= count) {
+        if (parameter.type == MaterialParameterType::Texture &&
+            parameter.texture != NoMaterialReference && parameter.texture >= count) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
@@ -242,7 +268,7 @@ Result<uint32> DynamicMaterialInstance::ParentTexture(uint32 slot) const noexcep
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (parameters_[slot].type != MaterialParameterType::Texture) {
+    if (!HasReferenceValue(parameters_[slot].type)) {
         return Result<uint32>::Failure(ErrorCode::TypeMismatch);
     }
 

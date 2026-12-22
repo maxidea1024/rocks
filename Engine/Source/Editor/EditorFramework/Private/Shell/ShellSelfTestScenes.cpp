@@ -1,5 +1,7 @@
 #include "ShellSelfTestScenes.h"
 
+#include "ShellCapture.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
@@ -52,6 +54,14 @@ constexpr float ViewportSceneFogFalloff = 0.001f;
 // Realtime이 꺼진 viewport(원격 세션 기본 — 37.12절 5)는 바뀜 프레임이 받아들여진 다음 Step에
 // 바뀜 마커로 다시 그린다(37.13절 4 — 시간이 아니라 프레임 순서로 정해진다).
 constexpr uint32 ViewportSceneRedrawSteps = 2;
+// 창 캡처에서 장면 색으로 세는 픽셀의 우세 채널 차이다(sRGB byte — 테마 회색·글자 가장자리는 세지
+// 않는다).
+constexpr uint32 WindowSceneChannelMargin = 24;
+// 안개를 그린 viewport가 창 픽셀에서 차지하는 최소 몫의 분모다(1/20 — viewport가 창에서 가장 큰
+// 패널이라 넉넉한 하한이다).
+constexpr usize WindowSceneMinShare = 20;
+// 레벨을 닫은 뒤 남아도 되는 같은 색 픽셀 몫의 분모다(닫기 전의 1/50 — 초록 아이콘 몫).
+constexpr usize WindowSceneMaxRemainder = 50;
 
 Vec3d SceneCheckColor(uint32 channel) noexcept {
     return Vec3d(channel == 0 ? SceneCheckStrong : SceneCheckWeak,
@@ -162,6 +172,28 @@ bool SceneTargetShows(ShellSceneRendering& scenes, Array<uint8>& rgba, uint32 ch
     return false;
 }
 
+// 창 캡처에서 channel이 나머지 두 채널보다 뚜렷이 큰 픽셀 수다(창이 실제로 그린 viewport 그림을
+// 본다 — 렌더 타깃이 아니라 요소의 그리기를 확인한다).
+usize CountWindowSceneColor(const ShellImage& image, uint32 channel) noexcept {
+    usize count = 0;
+    const usize pixels = image.rgba.Size() / SceneCheckPixelBytes;
+    for (usize index = 0; index < pixels; ++index) {
+        const uint8* pixel = image.rgba.Data() + index * SceneCheckPixelBytes;
+        bool wins = true;
+        for (uint32 other = 0; other < SceneCheckChannels; ++other) {
+            if (other != channel &&
+                static_cast<uint32>(pixel[channel]) <
+                    static_cast<uint32>(pixel[other]) + WindowSceneChannelMargin) {
+                wins = false;
+            }
+        }
+
+        count += wins ? 1 : 0;
+    }
+
+    return count;
+}
+
 // 상한 Step 안에 viewport가 channel 우세 색을 그리는지 본다(Step마다 캡처).
 bool StepUntilViewportShows(ui::UiWindowSet& windows, ShellSceneRendering& scenes,
                             Array<uint8>& rgba, uint32 channel) noexcept {
@@ -233,7 +265,8 @@ bool RunSceneRenderingSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
 }
 
 bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, PanelRegistry& panels,
-                              EditorLevelSession& levels, ShellSceneRendering& scenes) noexcept {
+                              EditorLevelSession& levels, ShellSceneRendering& scenes,
+                              const ViewportPanelCheck& panelCheck) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -259,19 +292,16 @@ bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, Pa
     expect(scenes.Views().ViewCount(*world) == 1, "the level viewport puts one view on the World");
     expect(StepUntilSceneReady(windows, *connection),
            "the scene connection becomes ready (default material and shaders)");
+    expect(panelCheck.IsBound() && panelCheck.Execute(),
+           "the level viewport panel checks pass with an open level");
 
-    // 진한 안개를 놓으면 viewport 타깃이 그 색이다(Realtime은 다음 Step, 꺼져 있으면 바뀜 마커로
-    // 그 다음 Step).
+    // 진한 안개를 놓고 패널을 닫았다 연다: 타깃·view가 하나로 돌아오고(37.5절 — 남은 UI 텍스처 0),
+    // 새 view의 첫 프레임이 안개 색이다. 새 view는 노출을 바로 목표로 맞춘다(37.16절). 쓰던 view는
+    // 어두운 장면에 맞춘 노출이 실제 시간으로 천천히 내려와(37.18절) 안개가 몇 초 동안 하얗게
+    // 날아간다.
     Array<uint8> rgba(allocator);
     auto fog = world->SpawnActor<HeightFog>();
     expect(fog && SetViewportSceneFog(*world, fog.Value(), 0), "a dense height fog is placed");
-    expect(StepUntilViewportShows(windows, scenes, rgba, 0),
-           "the level viewport shows the height fog color");
-    expect(fog && SetViewportSceneFog(*world, fog.Value(), 1) &&
-               StepUntilViewportShows(windows, scenes, rgba, 1),
-           "the level viewport shows the changed fog color");
-
-    // 패널을 닫고 다시 열면 타깃·view가 하나로 돌아온다(37.5절 — 남은 UI 텍스처 0).
     const usize targets = scenes.LiveRenderTargets();
     const bool closed = panels.Close(ShellViewportPanelId).IsOk() && windows.Step().IsOk();
     expect(closed && scenes.Views().ViewCount(*world) == 0,
@@ -280,11 +310,33 @@ bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, Pa
     expect(reopened && scenes.LiveRenderTargets() == targets &&
                scenes.Views().ViewCount(*world) == 1,
            "reopening the level viewport makes one target and one view again");
+    expect(StepUntilViewportShows(windows, scenes, rgba, 0),
+           "the reopened level viewport shows the height fog color");
+    // 안개 색을 바꾸면 viewport 타깃이 따라온다(Realtime은 다음 Step, 꺼져 있으면 바뀜 마커로 그
+    // 다음 Step). 밝기가 비슷해 노출은 그대로 맞는다.
+    expect(fog && SetViewportSceneFog(*world, fog.Value(), 1) &&
+               StepUntilViewportShows(windows, scenes, rgba, 1),
+           "the level viewport shows the changed fog color");
 
-    // 레벨을 닫으면 편집 World가 연결에서 빠지고 view가 없다.
+    ui::UiWindow* primary = windows.Primary();
+    ShellImage shown(allocator);
+    const bool shownCaptured = primary != nullptr && CaptureShellWindow(windows, *primary, shown);
+    const usize shownPixels = shownCaptured ? CountWindowSceneColor(shown, 1) : 0;
+    expect(shownCaptured &&
+               shownPixels * WindowSceneMinShare >= static_cast<usize>(shown.width) * shown.height,
+           "the window shows the level viewport's fog color");
+
+    // 레벨을 닫으면 편집 World가 연결에서 빠지고 view가 없다. 창에는 닫은 레벨의 그림이 남지
+    // 않는다(37.13절 4 STD299).
     expect(levels.Close(true).IsOk() && windows.Step().IsOk(), "the self-test level closes");
     expect(connection->WorldCount() == 0 && scenes.Views().Size() == 0,
            "closing the level detaches its World and views");
+    ShellImage closedImage(allocator);
+    const bool closedCaptured =
+        primary != nullptr && CaptureShellWindow(windows, *primary, closedImage);
+    expect(closedCaptured &&
+               CountWindowSceneColor(closedImage, 1) * WindowSceneMaxRemainder <= shownPixels,
+           "the closed level's picture is gone from the window");
     return passed;
 }
 

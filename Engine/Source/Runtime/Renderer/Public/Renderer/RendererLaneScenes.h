@@ -131,6 +131,12 @@ public:
         renderer_.SetTerrainSettings(settings);
     }
 
+    // 후처리 사슬 설정을 준다(41.6c절 개정 606 — 렌더 lane은 설정을 읽지 않는다: 호스트가 게임
+    // lane에서 PostChainSettingsFromCVars()로 만들어 lane packet에 싣고 Record 전에 이것을 부른다).
+    void SetPostChainSettings(const PostChainSettings& settings) noexcept {
+        renderer_.SetPostChainSettings(settings);
+    }
+
     const Renderer& GetRenderer() const noexcept {
         return renderer_;
     }

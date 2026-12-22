@@ -96,6 +96,7 @@ Result<void> ScriptCookScripts::OpenProgram(StringView programFile, TypeRegistry
 
     ScriptProgramBridges bridges;
     bridges.actions = actions_.Get();
+    bridges.editAssets = assets_.Get();
     if (auto opened = host.Value()->Open(programFile, bridges, ScriptProgramMissing::Fail);
         !opened) {
         // 원인은 host가 Error로 이미 보고했다(R3 — 한 번). 여기서는 쿠킹 결과만 덧붙인다.
@@ -116,14 +117,10 @@ Result<void> ScriptCookScripts::OpenProgram(StringView programFile, TypeRegistry
     if (auto bound =
             host.Value()->Session().BindRegistry(registry, registry.OwnerAccess(), context, reason);
         !bound) {
-        const StringView assets = host.Value()->RefusedAssetsWithoutManager()
-                                      ? StringView(" (asset literals are not supported when "
-                                                   "cooking yet — EI6f3b4)")
-                                      : StringView();
         Log::Error(LogScriptLevelHooks,
-                   "Sparks program {Path} could not be linked for cooking{Assets}: {Reason}; "
-                   "levels with Sparks classes fail to cook with an unknown type",
-                   programFile, assets, reason.View());
+                   "Sparks program {Path} could not be linked for cooking: {Reason}; levels "
+                   "with Sparks classes fail to cook with an unknown type",
+                   programFile, reason.View());
         static_cast<void>(registry.Shutdown(registry.OwnerAccess()));
         Result<void> undone = Result<void>::Success();
         if (host.Value()->Session().BoundRegistry() == &registry) {
@@ -155,8 +152,8 @@ Result<void> ScriptCookScripts::OpenProgram(StringView programFile, TypeRegistry
 }
 
 Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineDirectory,
-                                      StringView projectConfigDirectory, TypeRegistry& types,
-                                      config::ConfigContext* settings,
+                                      StringView projectConfigDirectory, const AssetIndex& index,
+                                      TypeRegistry& types, config::ConfigContext* settings,
                                       AssetTypeHookTable& hooks) noexcept {
     if (started_) {
         Log::Error(LogScriptLevelHooks, "ScriptCookScripts::Start was called twice");
@@ -169,6 +166,12 @@ Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineD
         return failure;
     };
 
+    auto assets = UniquePtr<ScriptAssetIndexLookup>::TryMake(allocator_, allocator_, index);
+    if (!assets) {
+        return fail(Result<void>::Failure(assets.Error()));
+    }
+
+    assets_ = Move(assets.Value());
     if (auto built = BuildDictionaries(engineDirectory, projectConfigDirectory); !built) {
         return fail(Move(built));
     }
@@ -207,7 +210,7 @@ Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineD
             return fail(Result<void>::Failure(keys.Error()));
         }
 
-        if (auto keyed = keys.Value()->Build(*host_->CurrentProgram()); !keyed) {
+        if (auto keyed = keys.Value()->Build(*host_->CurrentProgram(), assets_.Get()); !keyed) {
             return fail(Move(keyed));
         }
 
@@ -248,6 +251,7 @@ void ScriptCookScripts::Stop() noexcept {
     anchor_.Reset();
     actions_.Reset();
     tags_.Reset();
+    assets_.Reset();
 }
 
 } // namespace rocks

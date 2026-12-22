@@ -384,6 +384,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         }
     }
 
+    ReportGraphStreamFailures();
+
     // 게임 스레드가 원자값 없이 읽도록 사본을 묶음에 싣는다.
     batch.stats = Stats();
 }
@@ -612,6 +614,9 @@ void AudioDeviceContext::Abandon() noexcept {
     // (3.57.44절 f7d). Wave Writer는 남은 표본을 쓰고 파일을 닫는다(f7f).
     DetachGraphPatches();
     DetachGraphWaveWriters();
+    // 장치가 닫혔고 디코드 서비스도 멈췄다. 그래프 인스턴스가 쥔 sidecar 참조와 청크를 캐시 종료
+    // 전에 놓는다(3.60.4a절).
+    mixer_.ReleaseGenerators();
     for (Record& record : records_) {
         ReleaseRecordModulation(record);
         ReleaseRecordSignalSends(record);
@@ -735,6 +740,11 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
                                                     : 0.0;
     stats.graphBlockMaxMicroseconds =
         static_cast<double>(graphMaxNanoseconds) / GraphNanosecondsPerMicrosecond;
+
+    stats.graphClipStarvedFrames =
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&graphStreamCounters_.starvedFrames);
+    stats.graphClipStreamFailures =
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&graphStreamCounters_.failures);
 
     stats.signalBusDropped = signalBusDropped_;
     stats.signalBusChannelMismatches = signalBusChannelMismatches_;
@@ -892,6 +902,8 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.optionUiSound = command.isUiSound;
     record.alwaysPlay = command.alwaysPlay || record.categoryValues.alwaysPlay;
     record.isUiSound = command.isUiSound || record.categoryValues.isUiSound;
+    record.subtitled = command.subtitled;
+    record.subtitlesNoted = false;
     record.reverb = command.reverb;
     record.reverbSend = false;
     // 일시정지된 scene의 UI 아닌 재생과 startPaused 재생은 시계가 멈춘 채 연다(3.44.2·3.58.2절).
@@ -944,7 +956,10 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.stopFade = NoPendingStop;
     record.resumePending = false;
     record.sequence = ++nextSequence_;
-    record.remainActive = command.remainActiveIfDropped;
+    // 자막이 있으면 voice를 잃어도 끝까지 진행한다. 생성기 원본은 끝을 생성기만 알아서 voice 없이는
+    // 끝나지 않으므로 뺀다(3.59.3절).
+    record.remainActive = command.remainActiveIfDropped ||
+                          (command.subtitled && record.sound.Get()->generator.Get() == nullptr);
     record.startNow = command.startNow;
     record.startFrame = command.startFrame;
     record.voiceStartFrame = command.startFrame;
@@ -1763,7 +1778,7 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
 
         soundgraph::SoundGraphInstance* instance = &created.Value()->Instance();
         soundgraph::SoundGraphGenerator* generator = created.Value().Get();
-        // 프로그램 clip 테이블의 상주 압축 clip 디코더를 준비한다(3.57.34절).
+        // 프로그램 clip 테이블의 압축 clip 디코더를 준비한다(3.57.34절).
         PrepareGraphProgramClips(*instance);
         // 감시 칸은 생성기를 믹서에 넣기 전에 켠다(첫 블록 값·trigger를 잃지 않는다 — f7a1b).
         BindGraphWatches(record, *services.Value(), instance->Program(), true);

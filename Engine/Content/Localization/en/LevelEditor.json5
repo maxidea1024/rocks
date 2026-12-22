@@ -3,6 +3,7 @@
   "format": 1,
   "culture": "en",
   "domain": "LevelEditor",
+  "use": "tools",
   "texts": {
     "LevelEditor.Commands.Category": {
       "source": "Level Editor"
@@ -202,6 +203,12 @@
     "LevelEditor.ViewportToolbar.CommonShowFlagsHeading": {
       "source": "Common Show Flags"
     },
+    "LevelEditor.ViewportToolbar.CoordinateSystem": {
+      "source": "Coordinate System"
+    },
+    "LevelEditor.ViewportToolbar.CoordinateSystemToolTip": {
+      "source": "Select between coordinate systems"
+    },
     "LevelEditor.ViewportToolbar.ExposureHeading": {
       "source": "Exposure"
     },
@@ -214,6 +221,9 @@
     "LevelEditor.ViewportToolbar.FixedEV100ToolTip": {
       "source": "Sets the exposure value of the camera using the specified EV100. Exposure = 1 / (1.2 * 2^EV100)"
     },
+    "LevelEditor.ViewportToolbar.LocalSpaceToolTip": {
+      "source": "Local Space. Click to cycle between coordinate systems."
+    },
     "LevelEditor.ViewportToolbar.MouseScrollCameraSpeed": {
       "source": "Mouse Scroll Camera Speed"
     },
@@ -222,6 +232,9 @@
     },
     "LevelEditor.ViewportToolbar.OrthographicHeading": {
       "source": "Orthographic"
+    },
+    "LevelEditor.ViewportToolbar.ParentSpaceToolTip": {
+      "source": "Parent Space. Click to cycle between coordinate systems."
     },
     "LevelEditor.ViewportToolbar.Performance": {
       "source": "Performance and Scalability"
@@ -246,6 +259,9 @@
     },
     "LevelEditor.ViewportToolbar.ViewportHeading": {
       "source": "Viewport"
+    },
+    "LevelEditor.ViewportToolbar.WorldSpaceToolTip": {
+      "source": "World Space. Click to cycle between coordinate systems."
     },
     "Outliner.Column.Label": {
       "source": "Item Label"

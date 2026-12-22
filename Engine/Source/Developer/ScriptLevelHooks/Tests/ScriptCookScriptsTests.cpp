@@ -1,3 +1,4 @@
+#include "ScriptAssetIndexScene.h"
 #include "ScriptLevelHooksTestSupport.h"
 
 #include <AssetRuntime/AssetTypeHooks.h>
@@ -9,9 +10,10 @@
 // R7): 정상 프로그램은 anchor Registry에 한 번 묶여 클래스가 한 번 등록되고, LevelAsset hook 표에서
 // binder를 찾을 수 있으며 키 공급이 있다. 레벨마다의 Bind·Release는 등록·retired 수를 바꾸지
 // 않는다. 프로그램이 없거나 링크가 거부되면 Start는 성공하고 원인 Error가 하나이며 binder는 host
-// 없이 걸린다.
+// 없이 걸린다. 에셋 리터럴은 저작 색인으로 링크된다(51장 ea-D6).
 using namespace rocks;
 using namespace rocks::test::script_level_hooks;
+using asset_test::FixedId;
 using reflection_fixture::CallTarget;
 using rocks::test::script_world::Logs;
 
@@ -25,12 +27,17 @@ constexpr StringView NoEngineDirectory = "rocks-level-hooks-no-engine";
 // hook 표와 쿠킹 재료 한 벌이다. 재료가 hook 표보다 먼저 없어진다.
 struct CookScene {
     explicit CookScene(HookTypes& types) noexcept
-        : hooks(types.env.allocator, types.env.types), scripts(types.env.allocator) {
+        : assets(types.env.allocator), hooks(types.env.allocator, types.env.types),
+          scripts(types.env.allocator) {
     }
 
     Result<void> Start(HookTypes& types, StringView programFile) noexcept {
-        return scripts.Start(programFile, NoEngineDirectory, StringView(), types.env.types, nullptr,
-                             hooks);
+        if (!assets.Rebuild()) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        return scripts.Start(programFile, NoEngineDirectory, StringView(), assets.Index(),
+                             types.env.types, nullptr, hooks);
     }
 
     const void* Extension() const noexcept {
@@ -38,6 +45,7 @@ struct CookScene {
                                    LevelScriptRegistryBinderExtension);
     }
 
+    AssetIndexScene assets;
     AssetTypeHookTable hooks;
     ScriptCookScripts scripts;
 };
@@ -54,11 +62,13 @@ TEST(ScriptCookScripts_AnchorRegistersOnce) {
     HookProgram program(types, "anchor", ProbeProgram, ProbeManifest);
     REQUIRE(program.written);
     AssetTypeHookTable hooks(types.env.allocator, types.env.types);
+    AssetIndexScene assets(types.env.allocator);
+    REQUIRE(assets.Rebuild());
     const uint32 before = types.env.types.Stats().registeredTypes;
     {
         ScriptCookScripts scripts(types.env.allocator);
-        REQUIRE(scripts.Start(program.ListPath(), NoEngineDirectory, StringView(), types.env.types,
-                              nullptr, hooks));
+        REQUIRE(scripts.Start(program.ListPath(), NoEngineDirectory, StringView(), assets.Index(),
+                              types.env.types, nullptr, hooks));
         REQUIRE(scripts.Host() != nullptr);
         REQUIRE(scripts.Binder() != nullptr);
         CHECK(scripts.KeySource() != nullptr);
@@ -81,8 +91,8 @@ TEST(ScriptCookScripts_AnchorRegistersOnce) {
         }
 
         CHECK(scripts
-                  .Start(program.ListPath(), NoEngineDirectory, StringView(), types.env.types,
-                         nullptr, hooks)
+                  .Start(program.ListPath(), NoEngineDirectory, StringView(), assets.Index(),
+                         types.env.types, nullptr, hooks)
                   .Error() == ErrorCode::WrongContext);
         CHECK(ErrorsAre(logs, 1));
     }
@@ -109,19 +119,18 @@ TEST(ScriptCookScripts_MissingProgram) {
     CHECK(ErrorsAre(logs, 1));
 }
 
-// 링크 거부: 액션 리터럴(사전 원천 없음)은 원인 Error 하나이고 에셋 리터럴이 아니라는 표시가 없다.
-// 에셋 리터럴(쿠킹에는 AssetManager가 없다)은 EI6f3b4 표시를 붙인다. 둘 다 binder는 host가 없고
-// 등록이 남지 않는다.
+// 링크 거부: 액션 리터럴(사전 원천 없음)과 색인에 없는 경로의 에셋 리터럴은 사유가 든 Error
+// 하나다. 둘 다 binder는 host가 없고 등록이 남지 않는다.
 TEST(ScriptCookScripts_LinkFailure) {
     struct Case {
         const char* tag;
         StringView program;
         StringView manifest;
-        bool assets;
+        StringView reason;
     };
     const Case cases[] = {
-        {"actions", ActionProgram, ActionManifest, false},
-        {"assets", AssetProgram, AssetManifest, true},
+        {"actions", ActionProgram, ActionManifest, "Jump"},
+        {"assets", AssetProgram, AssetManifest, "no asset has the path '/Game/P1'"},
     };
     for (const Case& refused : cases) {
         Logs logs;
@@ -140,13 +149,55 @@ TEST(ScriptCookScripts_LinkFailure) {
             CHECK(scene.Extension() == scene.scripts.Binder());
             CHECK(types.env.types.Stats().registeredTypes == before);
             CHECK(logs.Contains("could not be linked for cooking"));
-            CHECK(logs.Contains("asset literals are not supported when cooking yet") ==
-                  refused.assets);
+            CHECK(logs.Contains(refused.reason));
             CHECK(ErrorsAre(logs, 1));
         }
 
         CHECK(types.env.types.Stats().registeredTypes == before);
     }
+}
+
+// 에셋 리터럴(51장 ea-D6): 색인에 있는 에셋이면 AssetManager 없이 링크되고, 레벨 Registry에 만든
+// 객체의 기본값이 그 에셋 id다. 타입이 다른 에셋이면 원인 Error 하나이고 host가 없다.
+TEST(ScriptCookScripts_AssetLiterals) {
+    constexpr uint64 PackAsset = 6201;
+    constexpr uint64 OtherAsset = 6202;
+    HookTypes types;
+    REQUIRE(types.prepared);
+    HookProgram program(types, "asset-literals", AssetProgram, AssetManifest);
+    REQUIRE(program.written);
+    {
+        Logs logs;
+        CookScene scene(types);
+        REQUIRE(scene.assets.Add<asset_fixture::ScriptPack>(types.env, "P1.rasset", PackAsset));
+        REQUIRE(scene.Start(types, program.ListPath()));
+        REQUIRE(scene.scripts.Host() != nullptr);
+        CHECK(scene.scripts.KeySource() != nullptr);
+        ObjectRegistry registry(types.env.allocator, types.env.types, {HookContextHigh, 200});
+        REQUIRE(scene.scripts.Binder()->Bind(registry));
+        {
+            auto packed = registry.NewObject<CallTarget>(registry.OwnerAccess(), PackedType);
+            REQUIRE(packed);
+            FieldValue value(types.env.allocator);
+            const PathStep step{PackId};
+            REQUIRE(PathRead(registry, registry.OwnerAccess(), packed.Value().Handle(),
+                             PropertyPath{Span<const PathStep>(&step, 1)}, value));
+            CHECK(value.kind == ValueKind::SoftObjectReference);
+            CHECK(value.guid == FixedId(PackAsset).value);
+        }
+
+        REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+        scene.scripts.Binder()->Release(registry);
+        CHECK(ErrorsAre(logs, 0));
+    }
+
+    Logs logs;
+    CookScene scene(types);
+    REQUIRE(scene.assets.Add<asset_fixture::EditableAsset>(types.env, "P1.rasset", OtherAsset));
+    REQUIRE(scene.Start(types, program.ListPath()));
+    CHECK(scene.scripts.Host() == nullptr);
+    CHECK(logs.Contains("the asset at path '/Game/P1' is not of the literal's type"));
+    CHECK(ErrorsAre(logs, 1));
 }
 
 } // namespace script_cook_scripts_tests_file

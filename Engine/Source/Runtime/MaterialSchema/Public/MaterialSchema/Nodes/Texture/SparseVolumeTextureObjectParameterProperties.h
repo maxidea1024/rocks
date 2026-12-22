@@ -15,8 +15,8 @@ ROCKS_STRUCT()
 struct SparseVolumeTextureObjectParameterProperties {
     ROCKS_GENERATED_BODY()
 
-    // TODO(MPQ-SparseVolumeTexture): 대상 에셋 클래스가 생기면 그 클래스로 검사한다(19.4.3절).
-    // 기대 클래스는 SparseVolumeTexture다(19.4.3절).
+    // 기대 클래스는 SparseVolumeTexture(파생 포함)다. 다른 클래스는 번역이 없는 에셋으로
+    // 진단한다(6.14절 6항).
     ROCKS_PROPERTY(Edit, Category = "Sparse Volume Texture")
     MaterialAssetReference sparseVolumeTexture;
     ROCKS_PROPERTY(Edit, Category = "Material Parameter") Name parameterName;

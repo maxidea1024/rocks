@@ -41,6 +41,19 @@ struct LanguageWord {
     bool fullOnly;
 };
 
+// attribute 인자 하나다(`@net(OwnerOnly, Min: 0)`의 `OwnerOnly`·`Min:`). label이 `:`으로 끝나면
+// 이름 지정 인자이고 아니면 짧은 이름이다.
+struct LanguageAttributeArgument {
+    StringView attribute; // attribute 이름(`net`)
+    StringView label;     // 원문에 쓰는 글자(`OwnerOnly`, `Min:`)
+    uint8 stage;          // 자리 순서 — 더 큰 stage의 인자 뒤에는 쓸 수 없다(이름 지정은 모두 같다)
+    bool needsFirst;      // 앞에 첫 인자가 있어야 한다
+    StringView firstWord; // 첫 인자가 있으면 이 이름이어야 한다(빈 글자는 상관없음)
+    bool fullOnly;        // core 패키지에서 쓸 수 없다(S1113)
+    StringView help;      // 뜻(영어 한두 문장 — 언어 서버의 완성·hover)
+    StringView excludes;  // 앞에 이 이름이 있으면 쓸 수 없다(빈 글자는 없음)
+};
+
 // Unity 이름 하나와 대응하는 Rocks 이름이다(SL 13절). hook이면 수명 hook 이름, 아니면 엔진 함수
 // 이름(`GetComponent` → `Find`)이다.
 struct UnityAlias {
@@ -61,6 +74,11 @@ ROCKS_SPARKSCOMPILER_API StringView HookParameterText(HookParameters parameters)
 // attribute 전부다(attribute 규칙 표 순서). index가 범위 밖이면 빈 이름이다.
 ROCKS_SPARKSCOMPILER_API uint32 LanguageAttributeCount() noexcept;
 ROCKS_SPARKSCOMPILER_API LanguageWord LanguageAttributeAt(uint32 index) noexcept;
+
+// 짧은 이름·이름 지정 인자를 받는 attribute(`@edit`·`@net`·`@rpc`·`@tick`·`@cvar`)의 인자
+// 전부다(attribute마다 자리 순서). 이름 지정 인자의 값(`Phase: PostPhysics`)은 넣지 않는다.
+ROCKS_SPARKSCOMPILER_API Span<const LanguageAttributeArgument>
+LanguageAttributeArguments() noexcept;
 
 // 키워드 전부다(lexer 표 순서). index가 범위 밖이면 빈 이름이다.
 ROCKS_SPARKSCOMPILER_API uint32 LanguageKeywordCount() noexcept;

@@ -40,6 +40,16 @@ constexpr rocks::StringView SnapshotArgument = "--snapshot";
 constexpr rocks::StringView HomeTestArgument = "--home-test";
 constexpr rocks::StringView FrameStatsArgument = "--frame-stats";
 constexpr rocks::StringView NoSplashArgument = "--no-splash";
+// 그래픽 API 검증 계층과 GPU 기반 검증이다(Docs/Design/RocksStrata 16.5절 1 — UE -d3ddebug·
+// -gpuvalidation, Sandbox --gpu-validation과 같은 이름).
+constexpr rocks::StringView GraphicsValidationArgument = "--graphics-validation";
+constexpr rocks::StringView GpuValidationArgument = "--gpu-validation";
+// 자동 로드 파일을 보지 않고 홈 창으로 시작한다(43장 STD263 — UE -norecentproject).
+constexpr rocks::StringView NoRecentProjectArgument = "--no-recent-project";
+// 자동 로드를 건너뛰는 인자다: 시험·캡처·명령 모드가 사람의 "Load on Startup"에 따라 달라지지
+// 않는다.
+constexpr rocks::StringView AutoLoadSkipArguments[] = {
+    SelfTestArgument, SnapshotArgument, NoRecentProjectArgument, rocks::editor::StrataRunArgument};
 // self-test가 Inspector에 보일지 볼 게임 타입 인자다(30.4절 9 ST7e2 — `--self-test-type=<도구
 // 이름>`).
 constexpr rocks::StringView SelfTestTypeArgument = "--self-test-type=";
@@ -96,12 +106,22 @@ constexpr rocks::StringView StrataFeatureModules[] = {
 // 에디터가 싣는 엔진 런타임 리플렉션 모듈이다(40.14절 7 — UE 에디터가 엔진 런타임 모듈을 시작
 // 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
 // 갖춰진다.
-constexpr rocks::StringView StrataRuntimeModules[] = {
-    "Ai",          "EngineAudio",    "Plume",
-    "PlumeSchema", "ScriptRuntime",  "ScriptWorld",
-    "StateTree",   "StaticLighting", "StaticLightingWorld",
-    "Terrain",     "UiBudgetModels", "UiScreens",
-    "UiWidget",    "UiWorld",        "WorldIntegration"};
+constexpr rocks::StringView StrataRuntimeModules[] = {"Ai",
+                                                      "EngineAudio",
+                                                      "Plume",
+                                                      "PlumeSchema",
+                                                      "ScriptRuntime",
+                                                      "ScriptWorld",
+                                                      "StateTree",
+                                                      "StaticLighting",
+                                                      "StaticLightingWorld",
+                                                      "SubtitleUi",
+                                                      "Terrain",
+                                                      "UiBudgetModels",
+                                                      "UiScreens",
+                                                      "UiWidget",
+                                                      "UiWorld",
+                                                      "WorldIntegration"};
 
 // 붙인 프로젝트 게임 모듈이 엔진 모듈 묶음과 함께 시작했는지 모듈마다 기록한다(Docs/Design/
 // RocksStrata 30.4절 6 — 완료 확인 근거). 붙인 행은 로더 테이블의 마지막 AttachedModuleCount()개다.
@@ -631,6 +651,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.snapshot = HasArgument(arguments, SnapshotArgument);
     args.homeTest = HasArgument(arguments, HomeTestArgument);
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
+    args.graphicsValidation = HasArgument(arguments, GraphicsValidationArgument);
+    args.gpuValidation = HasArgument(arguments, GpuValidationArgument);
     args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
     // 시작 레벨이다(38장 STD204 — UE 명령줄 맵 토큰).
     args.startupLevel = ArgumentValue(arguments, rocks::editor::StartupLevelArgument);
@@ -800,7 +822,9 @@ const rocks::launch::ApplicationDescription& Describe() noexcept {
         .configure = &Configure,
         .run = &Run,
         .opensProject = true,
-        .projectOpenFailureExitCode = rocks::editor::ShellProjectOpenFailedExitCode};
+        .projectOpenFailureExitCode = rocks::editor::ShellProjectOpenFailedExitCode,
+        .autoLoadProjectFile = rocks::editor::ShellAutoLoadProjectFile,
+        .autoLoadSkipArguments = AutoLoadSkipArguments};
     return description;
 }
 

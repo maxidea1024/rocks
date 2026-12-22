@@ -605,6 +605,17 @@ Result<IrValueId> TranslatedWorldPositionToWorld(LoweringContext& context, IrVal
                          TransformExtras{}, 0);
 }
 
+Result<IrValueId> WorldPositionToLocal(LoweringContext& context, IrValueId value,
+                                       StringView pin) noexcept {
+    auto prepared = PrepareTransformInput(context, Basis::World, Basis::Local, value, true, pin);
+    if (!prepared || prepared.Value() == NoIrValue) {
+        return prepared;
+    }
+
+    return TransformBase(context, Basis::World, Basis::Local, prepared.Value(), true,
+                         TransformExtras{}, 0);
+}
+
 Span<const LoweringEntry> TransformLowerings() noexcept {
     return TransformEntries;
 }

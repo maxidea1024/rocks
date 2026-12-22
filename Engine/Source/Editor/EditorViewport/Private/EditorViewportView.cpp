@@ -202,12 +202,18 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
 void EditorViewportView::NotifySceneFrame() noexcept {
     // 받아들여진 프레임이 그린 바뀜까지를 그렸다고 적는다(거부된 프레임은 적지 않는다).
     redraw_.Drawn();
+    sceneImage_ = true;
     // 이미지 PaintBox는 그대로라 창이 다시 제출하도록 타깃 내용이 바뀐 것을 알린다(41.18절).
     if (scenes_ != nullptr && !target_.IsNull()) {
         scenes_->NoteTargetDrawn(target_);
     }
 
     InvalidatePaint();
+}
+
+void EditorViewportView::DropSceneImage() noexcept {
+    sceneImage_ = false;
+    MarkChanged();
 }
 
 void EditorViewportView::RequestRedraw() noexcept {
@@ -242,8 +248,8 @@ Result<void> EditorViewportView::OnPaint(ui::PaintList& list, int32 layer) const
     }
 
     // 이번 배치 크기의 타깃만 그린다(리사이즈 실패로 크기가 다르면 늘이지 않는다 — STD198 1:1).
-    // 사각형은 이미지가 없어도 커서를 따른다.
-    if (target_.IsNull() || !(targetSize_ == pixelSize_)) {
+    // 지금 World의 장면이 없으면 배경만이다(STD299). 사각형은 이미지가 없어도 커서를 따른다.
+    if (!sceneImage_ || target_.IsNull() || !(targetSize_ == pixelSize_)) {
         return PaintMarquee(list, layer);
     }
 

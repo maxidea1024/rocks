@@ -3,6 +3,7 @@
 #include <Platform/Fatal.h>
 #include <SparksCompiler/Compilation.h>
 #include <SparksCompiler/Diagnostic.h>
+#include <SparksCompiler/LanguageCatalog.h>
 #include <SparksCompiler/Source.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -246,6 +247,76 @@ constexpr StringView ConstProgram = "class Meter : Gauge {\n"                   
 
 constexpr usize ConstProgramDiagnostics = 7;
 
+// 네트워크 규칙(SL 14.2–14.4절)의 문장마다 하나씩 내는 프로그램이다.
+constexpr StringView NetProgram = "open class Base : ScriptableComponent {\n"
+                                  "    @edit @net var Peer: Base;\n"
+                                  "    var Count = 0;\n"
+                                  "    @net(Everyone) var Wide = 0;\n"
+                                  "    @net(SkipOwner, Predicted) var Speed = 0.0;\n"
+                                  "    @net(Min: 0) var Half = 0;\n"
+                                  "    @rpc(Server, Validate: Gone) fn A() {}\n"
+                                  "    @rpc(Server, Validate: Slow) fn B() {}\n"
+                                  "    @rpc(Server, Validate: Slot) fn C() {}\n"
+                                  "    @rpc(Server, Validate: Number) fn D() {}\n"
+                                  "    @rpc(Server, Validate: Marks) fn E() {}\n"
+                                  "    @rpc(Server, Validate: Quiet) open fn F() {}\n"
+                                  "    @rpc(AllClients, RateLimit: 5) fn G() {}\n"
+                                  "    @rpc(Server, Fast) fn H() {}\n"
+                                  "    async fn Slow(): bool { await NextTick(); return true; }\n"
+                                  "    fn Slot(value: int): bool { return value > 0; }\n"
+                                  "    fn Number(): int { return 1; }\n"
+                                  "    fn Marks(): bool { Count = 1; return true; }\n"
+                                  "    open fn Quiet(): bool { return true; }\n"
+                                  "    on Destroy() { Server.A(); }\n"
+                                  "}\n"
+                                  "class Loud : Base {\n"
+                                  "    override fn Quiet(): bool { Count = 2; return true; }\n"
+                                  "    @rpc(Server) override fn F() {}\n"
+                                  "}\n";
+
+// 언어 서버가 내는 attribute 인자와, 그 인자를 쓴 선언(진단이 없어야 한다)이다.
+struct ArgumentUse {
+    StringView attribute;
+    StringView label;
+    StringView declaration;
+};
+
+constexpr ArgumentUse ArgumentUses[] = {
+    {"edit", "Min:", "@edit(Min: 0) var X = 1;"},
+    {"edit", "Max:", "@edit(Max: 9) var X = 1;"},
+    {"net", "OwnerOnly", "@net(OwnerOnly) var X = 1;"},
+    {"net", "SkipOwner", "@net(SkipOwner) var X = 1;"},
+    {"net", "InitialOnly", "@net(InitialOnly) var X = 1;"},
+    {"net", "Predicted", "@net(Predicted) var X = 1;"},
+    {"net", "Group:", "@net(Group: \"A\") var X = 1;"},
+    {"net", "Min:", "@net(Min: 0, Max: 9) var X = 1;"},
+    {"net", "Max:", "@net(Max: 9, Min: 0) var X = 1;"},
+    {"net", "Precision:", "@net(Precision: 0.1) var X = 1.0;"},
+    {"net", "MaxCount:", "@net(MaxCount: 4) var X = \"\";"},
+    {"rpc", "Server", "@rpc(Server) fn X() {}"},
+    {"rpc", "AllClients", "@rpc(AllClients) fn X() {}"},
+    {"rpc", "OwnerClient", "@rpc(OwnerClient) fn X() {}"},
+    {"rpc", "Reliable", "@rpc(Server, Reliable) fn X() {}"},
+    {"rpc", "Unreliable", "@rpc(Server, Unreliable) fn X() {}"},
+    {"rpc", "SkipOwner", "@rpc(AllClients, SkipOwner) fn X() {}"},
+    {"rpc", "RateLimit:", "@rpc(Server, RateLimit: 5) fn X() {}"},
+    {"rpc", "Burst:", "@rpc(Server, RateLimit: 5, Burst: 9) fn X() {}"},
+    {"rpc",
+     "Validate:", "@rpc(Server, Validate: Check) fn X() {} fn Check(): bool { return true; }"},
+    {"tick", "Phase:", "@tick(Phase: PostPhysics) on Tick() {}"},
+    {"tick", "Interval:", "@tick(Interval: 0.5) on Tick() {}"},
+    {"tick", "Priority:", "@tick(Priority: 1) on Tick() {}"},
+    {"cvar", "Help:", "@cvar(\"a.b\", Help: \"H\") var X = 1;"},
+    {"cvar", "Min:", "@cvar(\"a.b\", Help: \"H\", Min: 0) var X = 1;"},
+    {"cvar", "Max:", "@cvar(\"a.b\", Help: \"H\", Max: 9) var X = 1;"},
+};
+
+constexpr StringView ArgumentSchema =
+    R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true },
+{ "name": "WorldService", "id": "5a7e0000000000000000000000000005", "kind": "object", "scriptExtensible": true }
+] })";
+
 } // namespace
 
 TEST(SparksRules_WideEventHandlerTypes) {
@@ -357,6 +428,120 @@ TEST(SparksRules_ConstOverrideMessages) {
                            "An '@pure' function cannot call engine functions that are not pure.",
                            move));
     }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 네트워크 규칙의 진단 문장·수정 예·위치다(SL 14.2–14.4절).
+TEST(SparksRules_NetworkMessages) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema(EngineSchema));
+        const uint32 game = fixture.Package("Game");
+        fixture.Module(game, "Game", "Main.spark", NetProgram);
+        REQUIRE(fixture.Check());
+        if (fixture.diagnostics.Count() != 14) {
+            fixture.Print();
+        }
+
+        REQUIRE(fixture.diagnostics.Count() == 14);
+        CHECK(fixture.Says(0, C::NotReplicable, 2, 26,
+                           "A '@net' field of the object type 'Base' must be optional.",
+                           "Write 'Base?'.",
+                           "The object may not exist yet on the machine that receives the field; "
+                           "it reads as 'null' until then."));
+        CHECK(fixture.Says(1, C::AttributeArgument, 4, 10,
+                           "'@net' takes one of 'OwnerOnly', 'SkipOwner' and 'InitialOnly', then "
+                           "'Predicted', then named arguments.",
+                           "Write '@net(OwnerOnly)'.",
+                           "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(2, C::AttributeArgument, 5, 21,
+                           "'Predicted' cannot be combined with 'SkipOwner'.",
+                           "Write '@net(Predicted)' or '@net(OwnerOnly, Predicted)'.",
+                           "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(3, C::AttributeArgument, 6, 10,
+                           "'@net' takes 'Min:' and 'Max:' together.",
+                           "Write both, as in '@net(Min: 0, Max: 100)'.",
+                           "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(4, C::RpcValidate, 7, 28, "'Gone' is not a function of this class.",
+                           "Write the name of an 'fn' of this class that returns 'bool'.",
+                           "The server runs the 'Validate' function before the RPC body, with the "
+                           "same arguments; 'false' disconnects the caller."));
+        CHECK(fixture.Says(5, C::RpcValidate, 8, 28, "'Slow' cannot be 'async'.",
+                           "Remove 'async'; the check answers at once.",
+                           "The server runs the 'Validate' function before the RPC body, with the "
+                           "same arguments; 'false' disconnects the caller."));
+        CHECK(fixture.Says(6, C::RpcValidate, 9, 28, "'Slot' must take the same parameters as 'C'.",
+                           "Give it the parameter types of 'C', in the same order.",
+                           "The server runs the 'Validate' function before the RPC body, with the "
+                           "same arguments; 'false' disconnects the caller."));
+        CHECK(fixture.Says(7, C::RpcValidate, 10, 28, "'Number' must return 'bool'.",
+                           "Return 'true' to accept the arguments and 'false' to reject them.",
+                           "The server runs the 'Validate' function before the RPC body, with the "
+                           "same arguments; 'false' disconnects the caller."));
+        CHECK(fixture.Says(
+            8, C::RpcValidate, 11, 28, "'Marks' cannot change fields.",
+            "Only compute the answer from the arguments and the fields, as in an '@pure fn'.",
+            "The server runs the 'Validate' function before the RPC body, with the same arguments; "
+            "'false' disconnects the caller."));
+        CHECK(fixture.Says(
+            9, C::RpcValidate, 12, 28,
+            "'Quiet' cannot change fields, and its override in 'Loud' does.",
+            "Only compute the answer from the arguments and the fields, as in an '@pure fn'.",
+            "The server runs the 'Validate' function before the RPC body, with the same arguments; "
+            "'false' disconnects the caller."));
+        CHECK(fixture.Says(10, C::AttributeArgument, 13, 22,
+                           "'RateLimit' is only for '@rpc(Server)'.", "Remove the argument.",
+                           "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(11, C::AttributeArgument, 14, 18,
+                           "'@rpc' takes 'Server', 'AllClients' or 'OwnerClient', then optionally "
+                           "'Reliable' or 'Unreliable', then 'SkipOwner' or named arguments.",
+                           "Write '@rpc(Server, Reliable)'.",
+                           "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(12, C::ContextEffect, 20, 20, "'on Destroy()' cannot call RPCs.",
+                           "Move this code to a hook or function that allows it, such as 'on "
+                           "Start()' or an event handler."));
+        CHECK(fixture.Says(
+            13, C::AttributeNotAllowed, 24, 5, "'@rpc' cannot be written on an override.",
+            "Remove '@rpc'.",
+            "An override keeps the '@rpc' of the function it overrides, with all its arguments."));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 언어 서버의 인자 목록(LanguageAttributeArguments)과 검사가 같은 말을 한다: 목록의 인자마다 그
+// 인자를 쓴 선언이 진단 없이 통과하고, 시험 표가 목록과 하나씩 맞는다.
+TEST(SparksRules_AttributeArgumentList) {
+    SystemAllocator allocator;
+    const Span<const LanguageAttributeArgument> list = LanguageAttributeArguments();
+    CHECK(list.Size() == sizeof(ArgumentUses) / sizeof(ArgumentUses[0]));
+    for (const LanguageAttributeArgument& entry : list) {
+        CHECK(!entry.help.IsEmpty());
+        const ArgumentUse* use = nullptr;
+        for (const ArgumentUse& candidate : ArgumentUses) {
+            if (candidate.attribute == entry.attribute && candidate.label == entry.label) {
+                use = &candidate;
+            }
+        }
+
+        REQUIRE(use != nullptr);
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema(ArgumentSchema));
+        const uint32 game = fixture.Package("Game");
+        StringBuilder<256> program(allocator);
+        program.Append("class A : ").Append(entry.attribute == "cvar" ? "WorldService" : "Actor");
+        program.Append(" { ").Append(use->declaration).Append(" }\n");
+        REQUIRE(!program.HasFailed());
+        fixture.Module(game, "Game", "Main.spark", program.View());
+        REQUIRE(fixture.Check());
+        if (fixture.diagnostics.Count() != 0) {
+            fixture.Print();
+        }
+
+        CHECK(fixture.diagnostics.Count() == 0);
+    }
+
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 

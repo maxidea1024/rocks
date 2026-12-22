@@ -1,0 +1,112 @@
+#include "StateTreeExecutionCore.h"
+#include "../StateTreeLog.h"
+
+#include <Core/Move.h>
+#include <StateTree/StateTreeCompactParameters.h>
+
+// 상태 매개변수의 실행 자리와 복사다(UE SelectStateInternal의 매개변수 복사·TickTasks의
+// bCopyParameterBindingsOnTick — Docs/Design/StateTree 8.6절).
+namespace rocks {
+
+bool StateTreeExecutionCore::PrepareSelectedParameters(
+    const StateTreeActiveState& selected) noexcept {
+    const StateTreeActiveStates& path = selection_->states;
+    if (ParameterCaller(path, path.IndexOfReverse(selected.id)) != nullptr) {
+        return true;
+    }
+
+    const StateTreeCompactState& state = StateOf(selected.state);
+    PropertyBag* parameters = SelectedParameters(selected);
+    if (parameters == nullptr) {
+        const StateTreeInstanceValue& defaults =
+            templ_.InstanceTemplates()[state.parameterTemplateIndex.value];
+        // 빈 묶음은 읽을 멤버가 없다(들어가기가 기본값으로 채운다).
+        if (static_cast<const StateTreeCompactParameters*>(defaults.Data())->parameters.IsEmpty()) {
+            return true;
+        }
+
+        auto made = defaults.TryClone(data_.allocator_);
+        Result<void> added = made ? selectedParameters_.TryPushBack(StateTreeSelectedParameters{
+                                        selected.id, Move(made.Value())})
+                                  : Result<void>::Failure(made.Error());
+        if (!added) {
+            // SRD26: condition instance와 같은 처리다(4.12절).
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) state ({State}) parameters can't be made: {Code}",
+                       templ_.AssetName(), StateNameOf(selected.state),
+                       ErrorCodeName(added.Error()));
+            RequestStop(StateTreeRunStatus::Failed);
+            return false;
+        }
+
+        parameters = SelectedParameters(selected);
+    }
+
+    // 빠진 복사는 선택에 영향을 주지 않는다(UE 7201 "The copy can fail").
+    return !state.parameterBindingsBatch.IsValid() ||
+           CopyBatch(state.parameterBindingsBatch, parameters->Data()) !=
+               StateTreeCopyBatchResult::Failed;
+}
+
+PropertyBag*
+StateTreeExecutionCore::SelectedParameters(const StateTreeActiveState& selected) noexcept {
+    for (StateTreeSelectedParameters& entry : selectedParameters_) {
+        if (entry.stateId == selected.id && !entry.value.IsEmpty()) {
+            return &static_cast<StateTreeCompactParameters*>(entry.value.Data())->parameters;
+        }
+    }
+
+    return state_.activeStates.Contains(selected.id) ? ActiveParameters(selected.state) : nullptr;
+}
+
+PropertyBag* StateTreeExecutionCore::FindStateParameters(StateTreeStateHandle state) noexcept {
+    if (selection_ != nullptr) {
+        const StateTreeActiveStates& path = selection_->states;
+        for (uint32 index = 0; index < path.Num(); ++index) {
+            if (path[index].state == state) {
+                const StateTreeActiveState* const caller = ParameterCaller(path, index);
+                return SelectedParameters(caller != nullptr ? *caller : path[index]);
+            }
+        }
+    }
+
+    return IsInNewFrame(state) ? nullptr : ActiveParameters(state);
+}
+
+const StateTreeActiveState*
+StateTreeExecutionCore::ParameterCaller(const StateTreeActiveStates& path,
+                                        uint32 index) const noexcept {
+    const uint32 frame = path.FrameOf(index);
+    return frame != 0 && StateOf(path[index].state).parameterDataHandle.source ==
+                             StateTreeDataSourceType::SubtreeParameterData
+               ? &path[path.Frames()[frame].statesBegin - 1u]
+               : nullptr;
+}
+
+PropertyBag* StateTreeExecutionCore::ActiveParameters(StateTreeStateHandle state) noexcept {
+    void* slot = data_.GetMutable(StateOf(state).parameterDataHandle);
+    return slot != nullptr ? &static_cast<StateTreeCompactParameters*>(slot)->parameters : nullptr;
+}
+
+void StateTreeExecutionCore::CopyParametersOnTick(StateTreeStateHandle handle) noexcept {
+    if (StateOf(handle).copyParameterBindingsOnTick) {
+        CopyActiveParameters(handle);
+    }
+}
+
+void StateTreeExecutionCore::CopyLinkedParameters(StateTreeStateHandle handle) noexcept {
+    if (StateTreeIsLinkedType(StateOf(handle).type)) {
+        CopyActiveParameters(handle);
+    }
+}
+
+void StateTreeExecutionCore::CopyActiveParameters(StateTreeStateHandle handle) noexcept {
+    const StateTreeCompactState& state = StateOf(handle);
+    PropertyBag* parameters =
+        state.parameterBindingsBatch.IsValid() ? ActiveParameters(handle) : nullptr;
+    if (parameters != nullptr) {
+        static_cast<void>(CopyBatch(state.parameterBindingsBatch, parameters->Data()));
+    }
+}
+
+} // namespace rocks

@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <Platform/Fatal.h>
@@ -37,6 +38,8 @@ struct TestOptions {
     bool highQualityArtifact = false;
     // 텍스처 slot이 Texture 파라미터(0번 — 기본 텍스처 0)를 읽는다(동적 인스턴스 런타임 칸).
     bool textureParameter = false;
+    // sparse volume texture slot 하나(SVT 0번)다. 상수 프로그램은 읽지 않는다.
+    bool usesSparseVolume = false;
 };
 
 // 상수 float4 하나를 value로 채우는 artifact다.
@@ -73,6 +76,16 @@ bool AddArtifact(Array<material::MaterialArtifact>& artifacts, const TestOptions
 
     if (options.usesCollection && !artifact.collections.TryPushBack(0u)) {
         return false;
+    }
+
+    if (options.usesSparseVolume) {
+        material::MaterialTextureSlot volumeSlot;
+        volumeSlot.kind = material::MaterialTextureKind::SparseVolumeTexture;
+        volumeSlot.sampler = material::MaterialSamplerSource::Own;
+        volumeSlot.texture = 0;
+        if (!artifact.textures.TryPushBack(volumeSlot)) {
+            return false;
+        }
     }
 
     if (options.usesTexture) {
@@ -132,6 +145,7 @@ struct TestMaterial {
 
         referencedTextureCount = options.usesTexture ? 1u : 0u;
         collectionCount = options.usesCollection ? 1u : 0u;
+        sparseVolumeCount = options.usesSparseVolume ? 1u : 0u;
         if (options.textureParameter) {
             ready = ready && parameters.TryEmplaceBack(allocator).IsOk();
             if (ready) {
@@ -149,6 +163,7 @@ struct TestMaterial {
         desc.formatArtifacts = formatArtifacts.View();
         desc.referencedTextureCount = referencedTextureCount;
         desc.parameterCollectionCount = collectionCount;
+        desc.referencedSparseVolumeTextureCount = sparseVolumeCount;
         auto copied = UiMaterialSource::TryCopy(desc, allocator);
         if (!copied) {
             platform::Fatal("UiMaterialSource::TryCopy failed in a test");
@@ -162,6 +177,7 @@ struct TestMaterial {
     Array<material::MaterialFormatArtifact> formatArtifacts;
     uint32 referencedTextureCount = 0;
     uint32 collectionCount = 0;
+    uint32 sparseVolumeCount = 0;
     bool ready = false;
 };
 
@@ -217,10 +233,17 @@ class WarningCount final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
         warnings += event.level == LogLevel::Warning ? 1u : 0u;
+        sparseVolumes +=
+            event.message.Contains("a UI material cannot sample a sparse volume texture",
+                                   StringComparison::CaseSensitive)
+                ? 1u
+                : 0u;
         return Result<void>::Success();
     }
 
     uint32 warnings = 0;
+    // sparse volume texture 거부 문구인 기록 수다(다른 Failed 원인과 가른다).
+    uint32 sparseVolumes = 0;
 };
 
 struct CapturedLogs {
@@ -405,6 +428,31 @@ TEST(UiRender_MaterialTableTextureInputs) {
     }
 }
 
+// UI 머티리얼은 sparse volume texture를 표본하지 않는다(MaterialSystem 6.14절 8항): 쿠킹 데이터는
+// 유효하지만 그 slot이 있으면 Failed다.
+TEST(UiRender_MaterialTableRejectsSparseVolume) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TestContext context;
+    const TestOptions options{.usesSparseVolume = true};
+    const TestMaterial material(allocator, options);
+    REQUIRE(material.ready);
+    // SVT 수를 알리지 않으면 slot 번호가 표 밖이라 손상이다.
+    REQUIRE(material::ValidateCookedMaterial(material.parameters.View(), material.artifacts.View(),
+                                             material.formatArtifacts.View(), 0, 0, 0, 1));
+    CHECK(!material::ValidateCookedMaterial(material.parameters.View(), material.artifacts.View(),
+                                            material.formatArtifacts.View(), 0, 0, 0, 0));
+    const UiMaterialSource source = material.Source(allocator);
+    CHECK(source.referencedSparseVolumeTextureCount == 1);
+    UiMaterialTable table(allocator);
+    table.SetContext(&context.context);
+    CHECK(Is(CreateOne(table, allocator, options), UiMaterialVerdict::Skip,
+             UiMaterialReason::Failed));
+    CHECK(logs.Warnings() == 1);
+    CHECK(logs.sink.sparseVolumes == 1);
+}
+
 // 동적 인스턴스 런타임 칸(41.12절 9항, 41.11절 b3a 리뷰 4항): 인스턴스가 붙인 칸 번호를 텍스처
 // 칸이 덮지 않으면 Failed("a runtime texture slot is missing")이고, 칸을 넘기면 그 텍스처로
 // 그린다.
@@ -414,7 +462,7 @@ TEST(UiRender_MaterialTableRuntimeTextureSlot) {
     const TestMaterial base(allocator, {.usesTexture = true, .textureParameter = true});
     REQUIRE(base.ready);
     auto instance =
-        material::DynamicMaterialInstance::TryCreate(base.parameters.View(), 1, allocator);
+        material::DynamicMaterialInstance::TryCreate(base.parameters.View(), 1, 0, allocator);
     REQUIRE(instance);
     REQUIRE(instance.Value().SetTextureCount(2));
     REQUIRE(instance.Value().SetTexture(0, 1));

@@ -48,7 +48,8 @@ ShellSceneRendering::ShellSceneRendering(Allocator& allocator, render::RenderLan
                                          render::SceneLaneRenderer& laneRenderer,
                                          ui::LaneUiRenderer& ui) noexcept
     : lane_(lane), device_(device), scenes_(lane, laneRenderer), ui_(ui), notices_(allocator),
-      targets_(allocator), views_(allocator), viewElements_(allocator) {
+      targets_(allocator), views_(allocator), viewElements_(allocator), viewPicks_(allocator),
+      pickResult_(allocator) {
     // 레벨 내용이 처음 준비된 프레임에 view cut을 건다(37.16절 STD236).
     views_.SetContentLoadingQuery(&ShellSceneRendering::ContentLoading, this);
 }
@@ -171,18 +172,53 @@ Result<void> ShellSceneRendering::CaptureRenderTarget(ui::UiTextureId target,
 
 void ShellSceneRendering::Frame() noexcept {
     TakeNotices();
+    // picking 결과로 바뀐 선택(외곽선 표시)이 이번 프레임 packet에 실리도록 프레임을 짓기 전에
+    // 넘긴다(42.9절 3).
+    DeliverPickResults();
     UpdateConnection();
     SendFrame();
 }
 
-void ShellSceneRendering::FlushConnection() noexcept {
+void ShellSceneRendering::StopConnection() noexcept {
     if (connection_ == nullptr) {
         return;
     }
 
     TakeNotices();
+    DeliverPickResults();
     UpdateConnection();
+    connection_->Stop();
     SendFrame();
+    auto marker = lane_.PostMarker();
+    if (!marker) {
+        // lane이 이미 멈췄으면(ShuttingDown) 그 뒤로 렌더 작업이 없으므로 기다릴 것도 없다.
+        if (marker.Error() != ErrorCode::ShuttingDown) {
+            Log::Error(LogEditorFramework,
+                       "The render lane could not be asked to finish the scene removal ({Error}); "
+                       "the scene resources are released anyway",
+                       ErrorCodeName(marker.Error()));
+        }
+
+        return;
+    }
+
+    if (auto waited = lane_.WaitMarker(marker.Value()); !waited) {
+        Log::Error(LogEditorFramework,
+                   "The render lane did not finish the scene removal ({Error}); the scene "
+                   "resources are released anyway",
+                   ErrorCodeName(waited.Error()));
+        return;
+    }
+
+    // 제거가 끝난 자원을 놓는다.
+    TakeNotices();
+    UpdateConnection();
+    if (const uint32 pending = connection_->PendingReleases(); pending != 0) {
+        Log::Error(LogEditorFramework,
+                   "{Count} scene resource(s) are still held by the renderer when the scene "
+                   "connection stops",
+                   pending);
+    }
 }
 
 void ShellSceneRendering::SendFrame() noexcept {
@@ -349,7 +385,13 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
         return fail(withElements.Error());
     }
 
-    auto appended = AppendTestPacket(arena, withElements.Value());
+    // 편집 view의 picking 요청을 싣는다(42.9절 3 — 그 프레임 view 카메라로 판정).
+    auto withPicks = AppendViewPicks(arena, withElements.Value(), frame.FrameNumber());
+    if (!withPicks) {
+        return fail(withPicks.Error());
+    }
+
+    auto appended = AppendTestPacket(arena, withPicks.Value());
     if (!appended) {
         return fail(appended.Error());
     }
@@ -398,6 +440,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
     ++framesSubmitted_;
     lastEditorElementLines_ = pendingEditorElementLines_;
     lastEditorElementTriangles_ = pendingEditorElementTriangles_;
+    editorPicksSubmitted_ += pendingEditorPicks_;
     if (built) {
         connection_->Commit(true);
         committedWorlds_ = connection_->WorldCount();
@@ -573,6 +616,121 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
     viewElements_.Clear();
     return Result<Packets>::Success(rewritten != nullptr ? Packets(rewritten, packets.Size())
                                                          : packets);
+}
+
+Result<Span<const render::RendererFramePacket>>
+ShellSceneRendering::AppendViewPicks(FrameArena& arena,
+                                     Span<const render::RendererFramePacket> packets,
+                                     uint64 frameNumber) noexcept {
+    using Packets = Span<const render::RendererFramePacket>;
+    using Picks = Span<const render::EditorPickRequest>;
+    pendingEditorPicks_ = 0;
+    render::RendererFramePacket* rewritten = nullptr;
+    for (usize packetIndex = 0; packetIndex < packets.Size(); ++packetIndex) {
+        const render::RendererFramePacket& packet = packets[packetIndex];
+        viewPicks_.Clear();
+        for (const render::ViewDesc& view : packet.views) {
+            if (!view.editorView) {
+                continue;
+            }
+
+            if (auto collected = views_.CollectPicks(view, viewPicks_); !collected) {
+                if (collected.Error() != reportedViewPicksError_) {
+                    reportedViewPicksError_ = collected.Error();
+                    Log::Warning(LogEditorFramework,
+                                 "A viewport's picking requests were left out of the scene frame "
+                                 "({Error})",
+                                 ErrorCodeName(collected.Error()));
+                }
+
+                continue;
+            }
+
+            reportedViewPicksError_ = ErrorCode::None;
+        }
+
+        if (viewPicks_.IsEmpty()) {
+            continue;
+        }
+
+        // 처음 요청이 나온 packet에서 packet 목록을 arena에 옮겨 쓴다(앞 단계 packet은 그대로).
+        if (rewritten == nullptr) {
+            auto made = arena.TryNewArray<render::RendererFramePacket>(packets.Size());
+            if (!made) {
+                return Result<Packets>::Failure(made.Error());
+            }
+
+            for (usize index = 0; index < packets.Size(); ++index) {
+                made.Value()[index] = packets[index];
+            }
+
+            rewritten = made.Value().Data();
+        }
+
+        auto copied = arena.TryNewArray<render::EditorPickRequest>(viewPicks_.Size());
+        if (!copied) {
+            return Result<Packets>::Failure(copied.Error());
+        }
+
+        for (usize index = 0; index < viewPicks_.Size(); ++index) {
+            copied.Value()[index] = viewPicks_[index];
+        }
+
+        rewritten[packetIndex].editorPicks = Picks(copied.Value().Data(), viewPicks_.Size());
+        pendingEditorPicks_ += viewPicks_.Size();
+        // 결과의 편집 요소 id(모양 선·billboard — Renderer 49.8절)를 컴포넌트로 되찾을 표다.
+        if (auto noted = views_.NotePickFrame(packet.scene, frameNumber); noted) {
+            reportedPickFrameError_ = ErrorCode::None;
+        } else if (noted.Error() != reportedPickFrameError_) {
+            reportedPickFrameError_ = noted.Error();
+            Log::Warning(LogEditorFramework,
+                         "The picked frame could not be noted ({Error}); shape wires and "
+                         "billboards are not picked by this click",
+                         ErrorCodeName(noted.Error()));
+        }
+    }
+
+    viewPicks_.Clear();
+    return Result<Packets>::Success(rewritten != nullptr ? Packets(rewritten, packets.Size())
+                                                         : packets);
+}
+
+void ShellSceneRendering::DeliverPickResults() noexcept {
+    for (const render::RenderNotice& notice : notices_) {
+        if (notice.kind != render::RenderNoticeKind::ReadbackReady ||
+            notice.value != render::EditorPickReadbackTag) {
+            continue;
+        }
+
+        ErrorCode failure = notice.error;
+        if (failure == ErrorCode::None) {
+            auto blob = lane_.TakeReadback(notice.frame);
+            if (!blob) {
+                failure = blob.Error();
+            } else if (auto decoded =
+                           render::DecodeEditorPickResult(blob.Value().View(), pickResult_);
+                       !decoded) {
+                failure = decoded.Error();
+            }
+        }
+
+        if (failure != ErrorCode::None) {
+            // 그 결과는 잃는다 — 공급자가 기다리는 요청을 버린다(42.9절 3).
+            views_.NotifyPickResultLost();
+            if (failure != reportedPickResultError_) {
+                reportedPickResultError_ = failure;
+                Log::Warning(LogEditorFramework,
+                             "A viewport picking result was lost ({Error}); the click is ignored",
+                             ErrorCodeName(failure));
+            }
+
+            continue;
+        }
+
+        reportedPickResultError_ = ErrorCode::None;
+        ++editorPickResultsDelivered_;
+        views_.DeliverPickResult(pickResult_);
+    }
 }
 
 void ShellSceneRendering::NotifyAccepted(Span<const render::RendererFramePacket> packets) noexcept {

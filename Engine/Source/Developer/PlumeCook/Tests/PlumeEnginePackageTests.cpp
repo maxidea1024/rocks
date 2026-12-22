@@ -381,7 +381,8 @@ TEST(PlumeCook_EnginePackagesCurrent) {
 }
 
 // UE bSuggested가 참인 엔진 스크립트(Add Velocity 1.2, RGBToHSV·HSVToRGB 2.0, Shape Location
-// 1.1, Scale Color 1.1)만 suggested다(원본 버전 속성 — 06.12.16·06.12.17·06.12.19·06.12.21절).
+// 1.1, Scale Color 1.1, Spawn Rate 1.0, Spawn Burst Instantaneous 1.1)만 suggested다(원본 버전 속성
+// — 06.12.16·06.12.17·06.12.19·06.12.21·06.12.23절).
 TEST(PlumeCook_EngineScriptsSuggested) {
     ModuleBench bench;
     REQUIRE(bench.ready);
@@ -391,23 +392,30 @@ TEST(PlumeCook_EngineScriptsSuggested) {
         const bool expected =
             id == PlumeEngineScriptAddVelocityId || id == PlumeEngineScriptRGBToHSVId ||
             id == PlumeEngineScriptHSVToRGBId || id == PlumeEngineScriptShapeLocationId ||
-            id == PlumeEngineScriptScaleColorId;
+            id == PlumeEngineScriptScaleColorId || id == PlumeEngineScriptSpawnRateId ||
+            id == PlumeEngineScriptSpawnBurst_InstantaneousId;
         CHECK(bench.Version(index).suggested == expected);
     }
 }
 
-// 라이브러리 목록에 보이는 범위는 UE 노출 판 값이다: Drag Velocity·Transform Stack Rotation만
-// Unexposed이고 나머지는 Library다(06.12.20 PU4f3b — 생성 도구 visibility 칸).
+// 라이브러리 목록에 보이는 범위는 UE 노출 판 값이다: Drag Velocity·Transform Stack Rotation은
+// Unexposed, Random Range Float는 Hidden이고 나머지는 Library다(06.12.20 PU4f3b — 생성 도구
+// visibility 칸, 06.12.23절 PU4f5b).
 TEST(PlumeCook_EngineScriptsVisibility) {
     ModuleBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.ImportAll());
     for (usize index = 0; index < bench.Count(); ++index) {
         const AssetId id = PlumeEngineScripts[index].id;
-        const bool hidden = id == PlumeEngineScriptDragVelocityId ||
-                            id == PlumeEngineScriptTransformStack_RotationId;
-        CHECK(bench.Version(index).libraryVisibility ==
-              (hidden ? PlumeLibraryVisibility::Unexposed : PlumeLibraryVisibility::Library));
+        PlumeLibraryVisibility expected = PlumeLibraryVisibility::Library;
+        if (id == PlumeEngineScriptDragVelocityId ||
+            id == PlumeEngineScriptTransformStack_RotationId) {
+            expected = PlumeLibraryVisibility::Unexposed;
+        } else if (id == PlumeEngineScriptRandomRangeFloatId) {
+            expected = PlumeLibraryVisibility::Hidden;
+        }
+
+        CHECK(bench.Version(index).libraryVisibility == expected);
     }
 }
 

@@ -404,6 +404,10 @@
       "source": "Parameter Collection",
       "context": "rocks::ParameterCollection DisplayName"
     },
+    "a0fc3d5f-a4bc-879c-fc38-3bb0800cb99f": {
+      "source": "Layer Sparse Volume Textures",
+      "context": "rocks::MaterialInstance::layerSparseVolumeTextures DisplayName"
+    },
     "a3b7a379-efb3-487b-8917-e74a304b78ae": {
       "source": "Material Function",
       "context": "rocks::MaterialFunction DisplayName"
@@ -411,6 +415,10 @@
     "a480d17d-443e-cd1b-1323-ba27057fae6c": {
       "source": "Scalar Base Overrides",
       "context": "rocks::ParameterCollection::scalarBaseOverrides DisplayName"
+    },
+    "a844cc6d-b5aa-6c19-ae3d-99230ae1a129": {
+      "source": "Key",
+      "context": "rocks::SparseVolumeTextureParameterOverride::key DisplayName"
     },
     "a8fc1b00-3100-feb6-711e-b84159ae317b": {
       "source": "Trait Overrides",
@@ -439,6 +447,10 @@
     "ada18f34-1761-3666-697b-630d4ac6473f": {
       "source": "Layer Textures",
       "context": "rocks::MaterialInstance::layerTextures DisplayName"
+    },
+    "af657777-3349-a55a-e07a-740ddb79b777": {
+      "source": "Value",
+      "context": "rocks::SparseVolumeTextureParameterOverride::value DisplayName"
     },
     "b3bca15d-5b49-97f7-6bad-612571e3dd34": {
       "source": "Settings",
@@ -520,6 +532,10 @@
       "source": "Polyte",
       "context": "Category Polyte"
     },
+    "e7632387-b5ba-db30-eb54-dcd68cfd6122": {
+      "source": "Sparse Volume Texture Parameter Override",
+      "context": "rocks::SparseVolumeTextureParameterOverride DisplayName"
+    },
     "e7976260-c86e-9da8-0c8b-9fc607b0d680": {
       "source": "Virtual Texture Overrides",
       "context": "rocks::MaterialFunctionInstance::virtualTextureOverrides DisplayName"
@@ -595,6 +611,10 @@
     "fd6d769e-0dab-c74a-bef9-e6dae8057d48": {
       "source": "Physical Material Map",
       "context": "rocks::Material::physicalMaterialMap DisplayName"
+    },
+    "fe2635b6-c567-1070-8a73-9f500f1dd4d8": {
+      "source": "Referenced Sparse Volume Textures",
+      "context": "rocks::Material::referencedSparseVolumeTextures DisplayName"
     },
     "fee16cc8-48fb-5632-d762-f28501f10ffe": {
       "source": "Not from Parent",

@@ -116,18 +116,6 @@ bool SuRandom(const SubUvCall& call) noexcept {
     return call.mode == SubUvRandom || call.randomStartFrame;
 }
 
-void SuWriteIfDifferent(BenchChain& update, StringView name, float value, float base) noexcept {
-    if (pct::FloatBits(value) != pct::FloatBits(base)) {
-        update.Write(name, "float", pct::FloatBytes({value}));
-    }
-}
-
-void SuWriteIntIfDifferent(BenchChain& update, StringView name, int32 value, int32 base) noexcept {
-    if (value != base) {
-        update.Write(name, "int", pct::IntBytes({value}));
-    }
-}
-
 void SuWriteVec2IfDifferent(BenchChain& update, StringView name, const VmVec2& value,
                             const VmVec2& base) noexcept {
     if (pct::FloatBits(value.v[0]) != pct::FloatBits(base.v[0]) ||
@@ -139,22 +127,24 @@ void SuWriteVec2IfDifferent(BenchChain& update, StringView name, const VmVec2& v
 // 입력 override다(모듈 기본값과 다른 값만 쓴다). X/Y 좌표는 행마다 다른 probe 속성에서 옮긴다.
 void SuInputs(BenchChain& update, const SubUvCall& call) noexcept {
     const SubUvCall base;
-    SuWriteIntIfDifferent(update, SuStartOverrideName, call.startOverride, base.startOverride);
-    SuWriteIntIfDifferent(update, SuEndOverrideName, call.endOverride, base.endOverride);
+    BenchWriteIntIfChanged(update, SuStartOverrideName, "int", call.startOverride,
+                           base.startOverride);
+    BenchWriteIntIfChanged(update, SuEndOverrideName, "int", call.endOverride, base.endOverride);
     SuWriteVec2IfDifferent(update, SuSizeName, call.size, base.size);
     if (call.blend) {
         update.Write(SuBlendName, "bool", pct::IntBytes({VmTrue}));
     }
 
-    SuWriteIfDifferent(update, SuLookupScaleName, call.lookupScale, base.lookupScale);
-    SuWriteIntIfDifferent(update, SuStartOffsetName, call.startFrameOffset, base.startFrameOffset);
-    SuWriteIfDifferent(update, SuPlayRateName, call.playRate, base.playRate);
-    SuWriteIntIfDifferent(update, SuFpsName, call.framesPerSecond, base.framesPerSecond);
-    SuWriteIfDifferent(update, SuStartTimeName, call.startTimeOffset, base.startTimeOffset);
+    BenchWriteFloatIfChanged(update, SuLookupScaleName, call.lookupScale, base.lookupScale);
+    BenchWriteIntIfChanged(update, SuStartOffsetName, "int", call.startFrameOffset,
+                           base.startFrameOffset);
+    BenchWriteFloatIfChanged(update, SuPlayRateName, call.playRate, base.playRate);
+    BenchWriteIntIfChanged(update, SuFpsName, "int", call.framesPerSecond, base.framesPerSecond);
+    BenchWriteFloatIfChanged(update, SuStartTimeName, call.startTimeOffset, base.startTimeOffset);
     SuWriteVec2IfDifferent(update, SuLoopBoundaryName, call.loopBoundary, base.loopBoundary);
-    SuWriteIfDifferent(update, SuDirectName, call.directIndex, base.directIndex);
-    SuWriteIntIfDifferent(update, SuRandomSeedName, call.randomSeed, base.randomSeed);
-    SuWriteIfDifferent(update, SuIntervalName, call.randomInterval, base.randomInterval);
+    BenchWriteFloatIfChanged(update, SuDirectName, call.directIndex, base.directIndex);
+    BenchWriteIntIfChanged(update, SuRandomSeedName, "int", call.randomSeed, base.randomSeed);
+    BenchWriteFloatIfChanged(update, SuIntervalName, call.randomInterval, base.randomInterval);
     if (call.indexByXY) {
         update.Copy(SuXProbe, SuXName, "float");
         update.Copy(SuYProbe, SuYName, "float");
@@ -613,7 +603,7 @@ TEST(PlumeCook_SetBoolByTimer) {
             const SubUvTimer expected =
                 SetBoolByTimerOf(SuTimerAmount, SuTimerAttributes[row], SuTimerDelta, trigger);
             CHECK(run.particleSpawn.OutInt(SuTimerActiveName, 0, row) ==
-                  (expected.active ? VmTrue : 0));
+                  BenchBool(expected.active));
             CHECK(pct::FloatBits(run.particleSpawn.OutFloat(SuTimerAttributeName, 0, row)) ==
                   pct::FloatBits(expected.attribute));
         }

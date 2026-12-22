@@ -24,6 +24,8 @@ inline constexpr StringView TextFileTextField = "text";
 inline constexpr StringView TextFileTranslatedFromField = "translatedFrom";
 inline constexpr StringView TextFileStateField = "state";
 inline constexpr StringView TextFileAcceptedField = "accepted";
+// 코드 범위 원문 언어 파일 머리의 선택 필드다(값은 TextCatalogUseTools).
+inline constexpr StringView TextFileUseField = "use";
 
 // 언어 항목에서 정한 순서로 먼저 쓰는 필드다(나머지는 이름 순).
 inline constexpr StringView TextLanguageFieldOrder[] = {
@@ -35,10 +37,11 @@ struct TextFieldOverride {
     StringView value;
 };
 
-// 파일 머리(`format`·`culture`·`domain` — domain이 비면 빼고)를 쓰고 entriesField 객체를 연다.
+// 파일 머리(`format`·`culture`·`domain`·`use` — domain·use가 비면 빼고)를 쓰고 entriesField 객체를
+// 연다. use는 도구 모듈의 원문 언어 파일만 갖는다(TextCatalogUseTools — 7.6절 "LZ5b2b 구현 규칙").
 // 오류: 쓰기(할당) 실패.
 Result<void> BeginTextFile(JsonWriter& writer, StringView culture, StringView domain,
-                           StringView entriesField) noexcept;
+                           StringView use, StringView entriesField) noexcept;
 
 // BeginTextFile이 연 두 객체를 닫고 끝낸다. 오류: 쓰기 실패.
 Result<void> EndTextFile(JsonWriter& writer) noexcept;

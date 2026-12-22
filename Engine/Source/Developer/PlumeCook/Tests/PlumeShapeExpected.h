@@ -128,8 +128,8 @@ inline float ShapeRemapIntOf(int32 value, int32 inputMin, int32 inputMax, int32 
 inline int32 ShapeRemapIntUnclampedOf(int32 value, int32 inputMin, int32 inputMax, int32 outputMin,
                                       int32 outputMax) noexcept {
     const int32 t = ShapeDivideInt(value - inputMin, inputMax - inputMin);
-    return static_cast<int32>(ShapeLerp(static_cast<float>(outputMin),
-                                        static_cast<float>(outputMax), static_cast<float>(t)));
+    return VmF2i(ShapeLerp(static_cast<float>(outputMin), static_cast<float>(outputMax),
+                           static_cast<float>(t)));
 }
 
 // ---- Spherical To Cartesian Coordinates ----

@@ -4,7 +4,7 @@
 
 `.spark` → 파서(오류 허용) → 타입 검사(binding schema·ids) → typed IR(문맥·대입·수명) → bytecode(bank 할당) → verifier → `.sparkc`
 
-`.sparkc`는 header(format·compiler version·모듈 ID·content hash·interface hash·profile), imports(의존 interface hash, native API의 FunctionId·시그니처 hash, Tag·Action GUID), types(TypeId·FieldId·SubobjectGuid·초기값·이벤트·RpcId), functions(bank 크기·실행 문맥·await 지점별 레지스터 형태), constants, 분리 디버그 정보로 구성한다. 출력은 입력이 같으면 바이트 단위로 같다. 컴파일에 실패하면 실행 중인 게임은 마지막 성공 revision을 유지한다.
+`.sparkc`는 header(format·compiler version·모듈 ID·content hash·interface hash·profile), imports(의존 interface hash, native API의 FunctionId·시그니처 hash, Tag·Action GUID), types(TypeId·FieldId·SubobjectGuid·초기값·이벤트·RpcId), 복제 schema(필드 표·RPC 표 — §14.8, EI7b), functions(bank 크기·실행 문맥·await 지점별 레지스터 형태), constants, 분리 디버그 정보로 구성한다. 출력은 입력이 같으면 바이트 단위로 같다. 컴파일에 실패하면 실행 중인 게임은 마지막 성공 revision을 유지한다.
 
 ### 12.2 안정 ID
 
@@ -14,7 +14,7 @@
 
 ### 12.3 증분 컴파일과 쿡
 
-파일마다 interface hash와 함수별 body hash를 분리하고 본문 변경은 해당 함수만 다시 컴파일한다(전체 계획 §27.2·§27.3). interface hash에는 선언 시그니처뿐 아니라 `const` 값과 함수별 추론 효과 집합(§6.2)을 포함하므로, 본문 변경으로 효과가 바뀌면 호출하는 모듈이 다시 검사된다. Tag·Action·CVar 사전과 WidgetAsset schema도 그것을 쓰는 모듈의 입력이다. 쿡은 전체 컴파일·검증, 리터럴 재검증, WidgetAsset 경로 대조, 하드 의존 예산, 소프트 대상 chunk 배정, prefab·save·RPC 호환 검사, 디버그 정보 분리를 수행한다.
+파일마다 interface hash와 함수별 body hash를 분리하고 본문 변경은 해당 함수만 다시 컴파일한다(전체 계획 §27.2·§27.3). interface hash에는 선언 시그니처뿐 아니라 `const` 값과 함수별 추론 효과 집합(§6.2)을 포함하므로, 본문 변경으로 효과가 바뀌면 호출하는 모듈이 다시 검사된다. Tag·Action·CVar 사전과 WidgetAsset schema도 그것을 쓰는 모듈의 입력이다. 쿡은 전체 컴파일·검증, 리터럴 재검증, WidgetAsset 경로 대조, 하드 의존 예산, 소프트 대상 chunk 배정, 빌드별 본문 제거(`StripCode` — §14.7), prefab·save·RPC 호환 검사, 디버그 정보 분리를 수행한다.
 
 ### 12.4 핫 리로드
 
@@ -27,7 +27,7 @@
 | R1 본문 교체 | 함수·handler 본문 | 새 revision을 게시한다. 이후 시작하는 handler·호출은 새 revision을 쓴다. 대기 중인 실행은 `ReloadExecutions`(아래)를 따른다 | LC7 |
 | R2 제자리 migration | Sparks 필드 추가·삭제·형식 변경, `on` 선언 추가·삭제·변경, 필드 기본값, `const`, Tag·Action·CVar 사전, WidgetAsset schema | reload 경계에서 FieldId migration·구독 연결 재구성. 사전·schema 변경은 그것을 쓰는 모듈을 다시 컴파일한 뒤 적용한다 | LC7(Sparks 필드·`on`·const), 사전·schema는 EI5 |
 | R3 instance 재생성 | 클래스 계층(기반 타입) 변경, `let` component 구성 변경(subobject 추가·삭제), struct 배치가 바뀌어 제자리 변환이 불가능한 경우 | 현재 필드 값을 FieldId별로 보관 → 정상 종료 hook(Disable·Destroy)과 Detach → 새 클래스로 재생성(subobject는 Prefab 3.2절 표대로, 삭제된 SubobjectGuid를 가리키던 prefab override는 Prefab 3.7절 고아 보존) → 보관한 값을 spawn parameter 단계에 덮어쓰기 → Awake·Enable. 같은 Actor graph의 재생성은 한 묶음이다. 편집 World(Tryout 밖)에 배치된 instance도 같은 경로로 재생성한다(UE reinstancing 대응) | L2 |
-| R4 복제 schema 교체 | `@net` 필드 추가·삭제·형식 변경, `@rpc` 추가·삭제·시그니처 변경 | `@rpc` 추가는 RpcId manifest에 덧붙여 즉시 반영한다. 그 밖에는 클래스의 복제 schema hash를 올리고 모든 Tryout process가 같은 프레임 경계에서 새 revision을 적용한다. 삭제·변경된 RpcId의 대기 메시지는 폐기·보고하고, 서버는 해당 클래스 instance의 전체 상태를 late join 경로(§5.3 활성화 전 적용 규칙)로 다시 보내며, 클라이언트는 hash가 맞을 때까지 그 instance의 복제 수신을 보류한다 | L3 |
+| R4 복제 schema 교체 | `@net` 필드 추가·삭제·형식 변경, `@rpc` 추가·삭제·시그니처 변경 | `@net`·`@rpc`의 인자 변경도 같다. RPC 번호와 표가 schema 해시에 들어가므로 `@rpc` 추가도 schema 교체다(SD87 — 즉시 반영하던 예외를 없앴다). 클래스의 복제 schema hash를 올리고 모든 Tryout process가 같은 프레임 경계에서 새 revision을 적용한다. 권한 측은 그 타입의 복제 상태 저장소를 새 schema로 다시 만든다(GN 6.2절). 접속 중인 클라이언트에 새 schema를 보내는 것은 개발 빌드뿐이고, 배포 빌드에는 실행 중 schema 교체가 없다. 그 클래스의 옛 schema로 온 대기 RPC는 모두 폐기·보고하고(번호가 밀려 다른 함수로 실행되지 않게), 서버는 해당 클래스 instance의 전체 상태를 late join 경로(§5.3 활성화 전 적용 규칙)로 다시 보내며, 클라이언트는 hash가 맞을 때까지 그 instance의 복제 수신을 보류한다 | L3 |
 | Tryout 재시작 | 엔진 C++ 변경, 패키지 의존 graph 변경 | 재시작 안내(자동 재시작하지 않음) | — |
 
 **원자적 적용과 롤백(SD29).**

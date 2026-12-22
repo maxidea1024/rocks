@@ -63,9 +63,10 @@ public:
         }
 
         if (tool_.ScanErrors() != 0) {
-            return tool_.Finish(CommandletStream::Error,
-                                "text-sync: {} errors in code texts; no file was changed\n",
-                                tool_.ScanErrors());
+            return tool_.Finish(
+                CommandletStream::Error,
+                "text-sync: {} errors in code texts or module descriptors; no file was changed\n",
+                tool_.ScanErrors());
         }
 
         TextSyncMetadata metadata = TextSyncMetadata::Keep;

@@ -52,6 +52,10 @@ struct UiMaterialDesc {
     // 표 크기 — 쿠킹 데이터 검증의 표 크기 이상이다)와 parameterCollections 수다.
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
+    // sparse volume texture 표 크기다(머티리얼이면 referencedSparseVolumeTextures 수, 인스턴스면
+    // override를 덧붙인 표 크기 — 쿠킹 데이터 검증에 쓴다). UI는 SVT를 그리지 않는다: 고른
+    // artifact가 SVT를 표본하면 그 머티리얼은 Failed다(MaterialSystem 6.14절 8항).
+    uint32 referencedSparseVolumeTextureCount = 0;
     // 텍스처다. 앞 referencedTextureCount 칸은 렌더 표 순(없는 텍스처는 NoUiTexture)이고, 그 뒤는
     // 소유자가 붙인 런타임 칸이다(참조 번호 referencedTextureCount + k — MaterialSystem 9.6절).
     // 수가 referencedTextureCount보다 작으면 InvalidArgument다.

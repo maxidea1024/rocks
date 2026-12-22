@@ -423,7 +423,7 @@ TEST(TextExport_RecordGoesToProject) {
     CommandScratch scratch;
     const String root = RootArgument(scratch);
     MakeCleanRepository(scratch);
-    scratch.Write("Game/Game.rocksproject", "{}\n");
+    scratch.Write("Game/Game.rocksproject", "{\"fileVersion\": 1, \"engineVersion\": \"0.1\"}\n");
     scratch.Write("Game/Source/Shooter/Shooter.Build.cs", "// rules\n");
     scratch.Write("Game/Source/Shooter/Private/Shooter.cpp",
                   "auto f = Loc(\"Shooter.Fire\", \"Fire\");\n");
@@ -540,7 +540,7 @@ TEST(TextExport_ScanErrorWritesNothing) {
     ExpectText(captured.err.View(),
                "Core/Source/Runtime/Alpha/Private/Alpha.cpp:1:14: error: argument 1 (key) of Loc "
                "is not a string literal\n"
-               "text-export: 1 errors in code texts; nothing was exported\n",
+               "text-export: 1 errors in code texts or module descriptors; nothing was exported\n",
                captured);
     CHECK(captured.out.View().IsEmpty());
     CHECK(scratch.Read("ko.po").View() == "<missing>");
@@ -550,7 +550,7 @@ TEST(TextExport_ScanErrorWritesNothing) {
 TEST(TextExport_SourceMergeFailureWritesNothing) {
     CommandScratch scratch;
     const String root = RootArgument(scratch);
-    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", PluginDescriptorText);
     MakeCleanRepository(scratch);
     Sync(root);
     scratch.Write("Engine/Plugins/Tools/Zed/Content/Localization/en/Zed.json5",
