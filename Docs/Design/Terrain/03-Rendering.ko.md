@@ -145,7 +145,7 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
 - **늦은 연결의 64개 제한.** `RenderSceneSubsystem::AttachConnection`은 Actor마다 앞 64개 component만 다시 표시한다(`RenderSceneRescanComponents`). 지형 주인 하나에 렌더·충돌 component가 128개를 넘으므로 이 제한을 없앤다: component 수만큼 배열을 잡아 모두 표시하고, 할당에 실패하면 Error를 남기고 연결을 실패로 끝낸다.
 - **실패 규칙.** `CreateSystemState(Render)`는 늘 성공을 돌려준다. 등록 중 실패를 돌려주면 component가 파괴 대기가 되어 편집 소스를 잃고, 갱신 지점의 실패는 상태 bit가 꺼져 다시 표시할 수 없다(`WorldComponents.cpp` `RegisterComponentNow`·`FlushSystemStateUpdates`).
   - 자료 없음·렌더 접점 없음·연결 없음은 정상인 "보내지 않음"이다. 콘솔 변수는 연결이 있을 때만 읽는다(설정 문맥이 없는 World가 있다 — 묶이지 않은 스레드의 읽기는 Fatal이다).
-  - `AddTexture`·`AddComponent`·`UpdateComponent`가 실패하면 Error 하나를 남기고 "보내지 않음"으로 둔다. 프레임마다 되풀이하지 않는다. 다음 값 변경이나 자료 갱신이 다시 보낸다. 보내기가 성공할 때까지 같은 오류는 다시 알리지 않는다.
+  - `AddTexture`·`AddComponent`·`UpdateComponent`가 실패하면 Error 하나를 남기고 "보내지 않음"으로 둔다. 프레임마다 되풀이하지 않는다. 다음 값 변경이나 자료 갱신이 다시 보낸다. 머티리얼 값을 되풀이해 주어 다시 보내는 동안의 같은 오류는 한 번만 알린다.
 - **보이기.** 규칙은 `MeshComponent`와 같다(`:249–253`).
   - 보이면 `visibleInMainPass` 참이다. 숨었으면 `castHiddenShadow`·`castShadow`·`castDynamicShadow`가 모두 참일 때만 `visibleInMainPass` 거짓으로 보내고, 아니면 보내지 않는다.
   - desc `castShadow` = `castShadow` && `castDynamicShadow`. contact shadow·custom depth·stencil 값·최대 그리기 거리는 component 값 그대로다.

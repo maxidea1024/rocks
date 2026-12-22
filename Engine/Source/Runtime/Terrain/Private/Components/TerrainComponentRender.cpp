@@ -352,6 +352,11 @@ Result<void> TerrainComponent::UpdateHeightmap(Span<const uint8> mips, const Box
 }
 
 void TerrainComponent::ResendRenderValues() noexcept {
+    sendError_ = ErrorCode::None;
+    RequestRenderResend();
+}
+
+void TerrainComponent::RequestRenderResend() noexcept {
     InvalidateBounds();
     if (!HasSystemState(SystemStateKind::Render)) {
         return;
@@ -399,7 +404,7 @@ void TerrainComponent::SyncMaterialParameters(uint64 revision) noexcept {
     if (renderState_.IsSent()) {
         // 번호가 어긋나 있으면 instance를 새로 만든다.
         if (renderState_.materialParameterRevision != revision) {
-            ResendRenderValues();
+            RequestRenderResend();
         }
 
         return;
@@ -408,7 +413,7 @@ void TerrainComponent::SyncMaterialParameters(uint64 revision) noexcept {
     // 보내지 않은 component는 보낼 때 모든 값을 넣는다. 보내야 하는데 앞서 실패했으면 다시 보낸다.
     const RenderTerrainScene* scene = GetWorld().GetRenderTerrainScene();
     if (WantsRenderValues(scene != nullptr ? scene->ConnectionSerial() : 0)) {
-        ResendRenderValues();
+        RequestRenderResend();
     }
 }
 
@@ -453,6 +458,7 @@ void TerrainComponent::DestroySystemState(SystemStateKind kind) noexcept {
         return;
     }
 
+    sendError_ = ErrorCode::None;
     RemoveRenderValues();
 }
 
@@ -482,15 +488,16 @@ void TerrainComponent::SendRenderValues() noexcept {
     }
 
     const Result<void> sent = TrySendRenderValues(*scene, serial);
-    const ErrorCode previousError = sendError_;
+    const ErrorCode reported = sendErrorSerial_ == serial ? sendError_ : ErrorCode::None;
     sendError_ = sent ? ErrorCode::None : sent.Error();
+    sendErrorSerial_ = serial;
     if (sent) {
         return;
     }
 
     RemoveRenderValues();
     // 머티리얼 값을 프레임마다 주면 실패도 프레임마다 되풀이된다. 같은 오류는 한 번만 알린다.
-    if (sendError_ != previousError) {
+    if (sendError_ != reported) {
         Log::Error(terrain::LogTerrain,
                    "Terrain component at section ({X}, {Y}) is not drawn: its render values could "
                    "not be sent: {Error}",

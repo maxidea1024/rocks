@@ -33,7 +33,7 @@
 | 렌더 기술 | LOD 식(3.1절 2·3)의 테이블 값, 강제 우선순위(충돌 보기 > view > render system > component), 이웃 LOD max, LOD 그룹 두 지형의 경계 LOD 일치, 조합 머티리얼 키 정렬 |
 | grass | 같은 seed·component → 같은 인스턴스, 밀도 0·1, `max_instances_per_component`를 넘으면 component 분할 수(clamp(ceil(N / √Max), 1, 16))와 하위 component별 수, Halton 시작 번호 이어짐, 격자, weight 감쇠 최대 크기 |
 | 내비 | heightfield 원소 → 삼각형 수·구멍 빼기, navmesh가 지형 높이를 따른다 |
-| 구멍 장면 | SandboxSource 쇼케이스 `terrain-holes`(14.7.4절 TN5f3). 실행: `SandboxSource.exe --engine --window --showcase terrain-holes --editor-source=Programs/Sandbox/TestContent --capture <png> --frames <상한> --ignore-input`. 종료 코드 0이 통과다. `--self-test`에는 들어 있지 않다 |
+| 구멍 장면 | SandboxSource 쇼케이스 `terrain-holes`(14.7.4절 TN5f3). 실행: `SandboxSource.exe --engine --window --showcase terrain-holes --editor-source=Programs/Sandbox/TestContent --capture <png> --frames <상한> --ignore-input`. 종료 코드 0이 통과다. 먼저 `RocksCommandlet asset-import /Game/Materials/M_TerrainHoles Programs/Sandbox/TestContent/Sources/Materials/M_TerrainHoles.rmaterial --asset-id=7c1f9a52-3d84-4e6b-b0a7-5e2d91c8f463 --project=Programs/Sandbox/TestContent`로 가져온 머티리얼이 있어야 한다. `--self-test`에는 들어 있지 않다 |
 | CVar | `terrain.*` 이름이 등록 규칙을 지난다(컴파일 시 검사), 기본값이 UE와 같다 |
 
 ### 12.2 에디터 시험

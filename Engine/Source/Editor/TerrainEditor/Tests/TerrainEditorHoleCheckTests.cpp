@@ -6,6 +6,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
@@ -259,7 +260,7 @@ TEST(TerrainEditor_HoleCheckSkipsBrokenComponents) {
     const auto setQuads = [&](int32 value) noexcept {
         CHECK(scene.editor.GetWorld().With<TerrainComponent>(
             broken, [&](TerrainComponent& component) noexcept {
-                quads = component.subsectionSizeQuads;
+                quads = math::Max(quads, component.subsectionSizeQuads);
                 component.subsectionSizeQuads = value;
             }));
     };
@@ -269,7 +270,13 @@ TEST(TerrainEditor_HoleCheckSkipsBrokenComponents) {
     CHECK(!scene.holes.Tick(2) && scene.editor.EditorWarnings() == 1);
     setQuads(quads);
     CHECK(scene.holes.Tick(3) && scene.holes.InvisibleCount() == 2);
-    CHECK(scene.editor.EditorWarnings() == 1 && scene.editor.EditorErrors() == 0);
+    // 이미 알린 component는 잠깐 볼 수 없었다가 돌아와도 다시 알리지 않는다.
+    setQuads(0);
+    CHECK(!scene.holes.Tick(4) && scene.holes.InvisibleCount() == 2);
+    CHECK(scene.editor.EditorWarnings() == 2);
+    setQuads(quads);
+    CHECK(!scene.holes.Tick(5) && scene.holes.InvisibleCount() == 2);
+    CHECK(scene.editor.EditorErrors() == 0);
     scene.holes.Detach();
     REQUIRE(scene.editor.GetWorld().Shutdown());
 }

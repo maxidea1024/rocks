@@ -17,7 +17,6 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
-#include <Terrain/Layers/TerrainHoleWeight.h>
 #include <Terrain/Render/TerrainCombinationSource.h>
 #include <Terrain/Render/TerrainCombinations.h>
 #include <Terrain/TerrainEngineAssetIds.h>
@@ -56,8 +55,9 @@ constexpr int32 HolesQuadCountX = HolesComponentQuads * HolesComponentCountX;
 constexpr int32 HolesQuadCountY = HolesComponentQuads * HolesComponentCountY;
 constexpr double HolesQuadSize = TerrainCreateParams::DefaultScale;
 
-// 구멍 원의 반지름(quad)이다. 지형 가운데에 두어 component 여섯을 모두 건드린다.
-constexpr double HolesRadius = 8.5;
+// 구멍 원의 반지름(quad)이다. 지형 가운데에 두어 네 정점이 모두 구멍인 칸이 component 여섯에 모두
+// 있다.
+constexpr double HolesRadius = 11.5;
 
 // 바닥은 지형 아래 50 cm다. 화면 끝 칸에서도 구멍으로 보이는 바닥이 그 칸 바로 아래에 남는다.
 constexpr double HolesFloorHeight = -50.0;
@@ -67,6 +67,9 @@ constexpr double HolesFloorScale = 80.0;
 // 정해지지 않으므로 Pawn의 pitch 한계만큼만 숙인다.
 constexpr double HolesCameraHeight = 2400.0;
 constexpr double HolesCameraPitch = -89.9;
+
+// 지형의 긴 변(X)을 화면의 가로에 맞춘다. 똑바로 아래를 볼 때 yaw 0이면 화면의 가로가 Y다.
+constexpr double HolesCameraYaw = 90.0;
 
 // 해가 똑바로 아래를 비춘다.
 constexpr double HolesSunPitch = -90.0;
@@ -323,7 +326,7 @@ uint32 TerrainHolesShowcase::CaptureSlotOf(Stage stage) noexcept {
 Result<void> TerrainHolesShowcase::Populate(World& world) noexcept {
     Transform eye = Transform::Identity();
     eye.translation = Vec3d(0.0, 0.0, HolesCameraHeight);
-    eye.rotation = Rotator<double>(HolesCameraPitch, 0.0, 0.0).ToQuaternion();
+    eye.rotation = Rotator<double>(HolesCameraPitch, HolesCameraYaw, 0.0).ToQuaternion();
     if (auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(eye)); !start) {
         return Result<void>::Failure(start.Error());
     }

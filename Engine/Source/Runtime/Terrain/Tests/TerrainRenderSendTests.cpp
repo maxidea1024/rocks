@@ -176,13 +176,12 @@ TEST(Terrain_RenderSendFailureWaitsForTheNextChange) {
     CHECK(rig.logs.Errors() == 1 && rig.scene.Count(SendCall::AddTexture) == 1);
     CHECK(!rig.IsSent(components[0]) && heightmap->UserCount() == 0);
 
-    // component 추가가 실패하면 잡은 텍스처를 되돌린다. 성공하기 전의 같은 오류는 다시 알리지
-    // 않는다.
+    // component 추가가 실패하면 잡은 텍스처를 되돌린다.
     rig.scene.failAddTexture = false;
     rig.scene.failAddComponent = true;
     REQUIRE(rig.On(components[0], resend));
     REQUIRE(rig.Tick() && rig.Tick());
-    CHECK(rig.logs.Errors() == 1 && rig.scene.textureCount == 0);
+    CHECK(rig.logs.Errors() == 2 && rig.scene.textureCount == 0);
     CHECK(heightmap->UserCount() == 0);
 
     rig.scene.failAddComponent = false;
@@ -192,12 +191,12 @@ TEST(Terrain_RenderSendFailureWaitsForTheNextChange) {
 
     rig.scene.failUpdateComponent = true;
     REQUIRE(rig.On(components[0], resend));
-    CHECK(rig.logs.Errors() == 2 && !rig.IsSent(components[0]));
+    CHECK(rig.logs.Errors() == 3 && !rig.IsSent(components[0]));
     CHECK(rig.scene.componentCount == 0 && rig.scene.textureCount == 0);
     rig.scene.failUpdateComponent = false;
     REQUIRE(rig.On(components[0], resend));
     REQUIRE(rig.Tick());
-    CHECK(rig.IsSent(components[0]) && rig.logs.Errors() == 2);
+    CHECK(rig.IsSent(components[0]) && rig.logs.Errors() == 3);
     REQUIRE(rig.GetWorld().Shutdown());
 }
 

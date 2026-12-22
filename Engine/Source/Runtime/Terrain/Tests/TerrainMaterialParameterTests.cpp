@@ -288,12 +288,26 @@ TEST(Terrain_MaterialParametersRecoverFromFailures) {
     REQUIRE(scene.SetWetness(ParameterWet) && scene.rig.Tick());
     REQUIRE(scene.SetWetness(ParameterWetter) && scene.rig.Tick());
     CHECK(scene.Drawn(0, 0) == nullptr && scene.rig.logs.Errors() == 1);
+
+    // 다른 까닭으로 다시 보내거나, 숨겼다 다시 보이면 같은 오류라도 또 알린다.
+    REQUIRE(scene.rig.On(scene.components[0],
+                         [](TerrainComponent& value) noexcept { value.ResendRenderValues(); }));
+    REQUIRE(scene.rig.Tick());
+    CHECK(scene.rig.logs.Errors() == 2);
+    for (const bool visible : {false, true}) {
+        REQUIRE(scene.rig.On(scene.components[0], [visible](TerrainComponent& value) noexcept {
+            value.SetVisibility(visible);
+        }));
+        REQUIRE(scene.rig.Tick());
+    }
+
+    CHECK(scene.rig.logs.Errors() == 3);
     scene.rig.materials.failCreate = false;
     REQUIRE(scene.SetWetness(ParameterWetter));
     REQUIRE(scene.rig.Tick());
     CHECK(scene.AllWet(ParameterWetter));
     CHECK(scene.rig.materials.LiveCount() == ParameterComponents * ParameterMaterials);
-    CHECK(scene.rig.logs.Errors() == 1);
+    CHECK(scene.rig.logs.Errors() == 3);
     REQUIRE(scene.rig.GetWorld().Shutdown());
 }
 

@@ -174,6 +174,13 @@ Result<void> TerrainEditorHoleCheck::Collect(Findings& found) noexcept {
                 return Result<void>::Failure(added.Error());
             }
 
+            // 보지 못한 동안에는 앞 상태로 둔다. 다시 볼 수 있을 때 같은 구멍을 또 알리지 않는다.
+            if (found_.invisible.Contains(component)) {
+                if (auto kept = found.invisible.Add(component); !kept) {
+                    return Result<void>::Failure(kept.Error());
+                }
+            }
+
             continue;
         }
 
