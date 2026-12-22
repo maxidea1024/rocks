@@ -34,8 +34,9 @@ AssetSystem A3(9.1절, 구현 `Engine/Source/Developer/AssetNugget`)을 그대�
 - 실패한 job(컴파일 오류·도구 오류)은 게시하지 않는다. 같은 입력을 다시 컴파일하면 같은 진단이 나오고, 실패를 캐시하면 도구·환경 문제의 회복이 늦어진다.
 - 조회: 값 선택을 비워 Record 전체를 청한다(값을 골라 청하면 없는 값 때문에 `Miss`가 되고 다시 만든 Put이 `Exists`가 되는 고리가 생긴다 — A3 Get은 청한 값이 하나라도 없으면 `PartialRecord` 없이 `Miss`다). 정책은 `Default`(`PartialRecord` 없음). 적중했는데 값 0이 없으면 손상으로 보고 진단·통계를 남긴 뒤 다시 컴파일한다.
 - 컴파일 묶음은 `NuggetGetRequest`로 모든 job을 한 번에 조회하고, 미적중만 워커에 보내고, 결과를 `NuggetPutRequest`로 게시한다(AssetSystem 9.1절 결정 12). 요청을 시작하고 기다리는 것은 관리자의 조정 스레드이며 그 scheduler의 worker가 아니다(같은 scheduler worker에서 진행 중 요청을 기다리거나 소멸하면 교착·Fatal — `NuggetRequest.h` 계약). 필요 시 컴파일(11.1절 결정 SC12) 한 건은 동기 `NuggetCache::Get`·`Put`이다.
+- 일괄 요청은 `ShaderNuggetRequestItems`(128)개씩 나눠 차례로 낸다(개정 90). `NuggetRequest`는 항목마다 작업 하나를 내고, 스케줄러가 받을 수 있는 수(`WorkerSchedulerConfig::maxInFlight`, 기본 256 — 완료 이벤트가 한 자리를 쓴다)를 넘으면 나머지 항목을 `Dropped`로 끝낸다. `Dropped`는 "캐시에 없다"가 아니라 "조회·저장을 하지 못했다"이므로, 조정 스레드가 그 항목만 동기 `NuggetCache::Get`·`Put`으로 처리한다.
 - Put은 값 버퍼를 옮겨 간다(`NuggetPutRequest::Start`·`NuggetCache::Put`). 관리자는 호출자에게 돌려줄 값을 게시 전에 결과 쪽에 복사해 둔다.
-- 결과 처리: `Hit` → 값 0을 쓴다. `Miss`·`Corrupt`·`DigestChanged`·`Dropped` → 다시 컴파일해 게시한다(DigestChanged 뒤 다시 만든 Record는 캐시가 Memory에 고정 보관한다 — 결정 11). `Cancelled`(캐시 Shutdown) → 그 job은 취소로 끝난다. Put 결과 `Conflict`는 결정성 위반이라 진단과 통계(결정성 gate)를 남기고 이번 결과를 쓴다. 캐시 실패(`failed`)는 설정 `required`면 job 오류, 아니면 진단만이다(R-1).
+- 결과 처리: `Hit` → 값 0을 쓴다. `Miss`·`Corrupt`·`DigestChanged` → 다시 컴파일해 게시한다(DigestChanged 뒤 다시 만든 Record는 캐시가 Memory에 고정 보관한다 — 결정 11). `Cancelled`(캐시 Shutdown) → 그 job은 취소로 끝난다. Put 결과 `Conflict`는 결정성 위반이라 진단과 통계(결정성 gate)를 남기고 이번 결과를 쓴다. 캐시 실패(`failed`)는 설정 `required`면 job 오류, 아니면 진단만이다(R-1). 저장하지 못한 결과(`failed`이거나 동기 처리 뒤에도 `Dropped`)는 수와 첫 오류를 Warning 한 줄로 남긴다(개정 90 — SSD84).
 
 공통 규칙을 따른 결과:
 - 툴체인 지문에 대상 triple(아키텍처·OS·배포 대상)이 들어가므로 Windows x64와 macOS arm64는 같은 셰이더도 키가 다르다. 셰이더 너겟은 호스트 사이에 공유하지 않는다(계획 §2.5 "host가 다르면 우선 분리"와 같은 방향). 키가 달라도 결정성 규칙(아래)은 그대로 적용한다.

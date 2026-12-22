@@ -124,6 +124,12 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
                "the level viewport is captured");
     }
 
+    // 클릭·사각형 선택: 셸 검사가 레벨을 연 채 이 패널을 다시 부를 때 본다(42.9절 6).
+    if (context.scratchProject && context.drawFrames.IsBound() && session_.IsOpen() &&
+        args_.assets != nullptr && !hinted) {
+        passed = CheckPicking(context) && passed;
+    }
+
     return passed;
 }
 

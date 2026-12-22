@@ -942,17 +942,39 @@ private:
 
         if (!asynchronous_ || config_.scheduler == nullptr) {
             for (const usize index : keyed) {
-                NuggetCacheGet get;
-                get.bucket = NuggetBucketShader;
-                get.key = out_[index].key;
-                Classify(index, config_.cache->Get(get));
+                LookUpNow(index);
             }
 
             return Result<void>::Success();
         }
 
+        const Span<const usize> all = keyed.View();
+        for (usize start = 0; start < all.Size();) {
+            const usize left = all.Size() - start;
+            const usize count = left < ShaderNuggetRequestItems ? left : ShaderNuggetRequestItems;
+            if (auto looked = LookUpPart(all.Slice(start, count)); !looked) {
+                return looked;
+            }
+
+            start += count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // job 하나를 호출 스레드에서 조회한다.
+    void LookUpNow(usize index) noexcept {
+        NuggetCacheGet get;
+        get.bucket = NuggetBucketShader;
+        get.key = out_[index].key;
+        Classify(index, config_.cache->Get(get));
+    }
+
+    // 일괄 요청 하나로 조회한다. scheduler가 받지 못한 항목(Dropped)은 조회하지 않은 것이지 캐시에
+    // 없는 것이 아니므로, 이 스레드가 직접 조회한다(10절 개정 90).
+    Result<void> LookUpPart(Span<const usize> part) noexcept {
         Array<NuggetGetItem> items(state_.allocator);
-        for (const usize index : keyed) {
+        for (const usize index : part) {
             NuggetGetItem item;
             item.bucket = NuggetBucketShader;
             item.key = out_[index].key;
@@ -973,8 +995,13 @@ private:
             return Result<void>::Failure(results.Error());
         }
 
-        for (usize item = 0; item < keyed.Size(); ++item) {
-            Classify(keyed[item], results.Value()[item]);
+        for (usize item = 0; item < part.Size(); ++item) {
+            const NuggetCacheGetResult& got = results.Value()[item];
+            if (got.status == NuggetStatus::Dropped) {
+                LookUpNow(part[item]);
+            } else {
+                Classify(part[item], got);
+            }
         }
 
         return Result<void>::Success();
@@ -1183,11 +1210,9 @@ private:
 
     // 게시하지 못한 결과를 알린다(16.4절 SSD84 — 다음 실행이 다시 컴파일한다): Warning 한 번과
     // job마다 진단, required 캐시면 job 실패다.
-    void PublishFailed(ErrorCode error) noexcept {
-        Log::Warning(LogShaderCompileManager,
-                     "{Count} compiled shader(s) could not be stored in the nugget cache ({Error})",
-                     static_cast<uint64>(publish_.Size()), ErrorCodeName(error));
-        for (const usize index : publish_) {
+    void PublishFailed(Span<const usize> part, ErrorCode error) noexcept {
+        LogUnstored(part.Size(), error);
+        for (const usize index : part) {
             if (config_.cache->IsRequired()) {
                 Fail(index, ShaderCompileStatus::CacheFailed,
                      "the required nugget cache failed to store", ErrorCodeName(error));
@@ -1198,74 +1223,116 @@ private:
         }
     }
 
-    // 새로 만든 결과를 게시한다(값은 결과에 남기고 사본을 넘긴다 — Put이 값을 옮겨 간다).
+    static void LogUnstored(usize count, ErrorCode error) noexcept {
+        Log::Warning(LogShaderCompileManager,
+                     "{Count} compiled shader(s) could not be stored in the nugget cache ({Error})",
+                     static_cast<uint64>(count), ErrorCodeName(error));
+    }
+
+    // 새로 만든 결과를 게시한다. 일괄 요청 하나의 항목 수를 ShaderNuggetRequestItems로 막는다.
     void Publish() noexcept {
-        if (config_.cache == nullptr || publish_.IsEmpty()) {
+        if (config_.cache == nullptr) {
+            return;
+        }
+
+        const Span<const usize> all = publish_.View();
+        for (usize start = 0; start < all.Size();) {
+            const usize left = all.Size() - start;
+            const usize count = left < ShaderNuggetRequestItems ? left : ShaderNuggetRequestItems;
+            PublishPart(all.Slice(start, count));
+            start += count;
+        }
+
+        if (unstored_ != 0) {
+            LogUnstored(unstored_, unstoredError_);
+        }
+    }
+
+    // index job의 결과 사본을 Put 값으로 만든다(값은 결과에 남긴다 — Put이 값을 옮겨 간다).
+    Result<void> CopyValuesForPut(usize index, Array<NuggetValue>& out) noexcept {
+        ShaderJobValues copy(state_.allocator);
+        const ShaderJobValues& values = out_[index].values;
+        for (uint32 id = 0; id < ShaderNuggetValueCount; ++id) {
+            const auto value = static_cast<ShaderNuggetValue>(id);
+            if (!values.Has(value)) {
+                continue;
+            }
+
+            Array<uint8> bytes(state_.allocator);
+            if (auto appended = bytes.TryAppend(values.Part(value).View()); !appended) {
+                return appended;
+            }
+
+            copy.Set(value, Move(bytes));
+        }
+
+        return MoveShaderValuesToNugget(copy, out);
+    }
+
+    // job 하나를 호출 스레드에서 게시한다.
+    void PublishNow(usize index) noexcept {
+        Array<NuggetValue> values(state_.allocator);
+        if (auto copied = CopyValuesForPut(index, values); !copied) {
+            PublishFailed(Span<const usize>(&index, 1), copied.Error());
+            return;
+        }
+
+        NuggetCachePut put;
+        put.bucket = NuggetBucketShader;
+        put.key = out_[index].key;
+        put.values = values.View();
+        Published(index, config_.cache->Put(put));
+    }
+
+    // 일괄 요청 하나로 게시한다. scheduler가 받지 못한 항목(Dropped)은 이 스레드가 직접 게시한다
+    // (10절 개정 90).
+    void PublishPart(Span<const usize> part) noexcept {
+        if (!asynchronous_ || config_.scheduler == nullptr) {
+            for (const usize index : part) {
+                PublishNow(index);
+            }
+
             return;
         }
 
         Allocator& allocator = state_.allocator;
         Array<NuggetPutItem> items(allocator);
-        for (const usize index : publish_) {
+        for (const usize index : part) {
             auto item = items.TryEmplaceBack(allocator);
             if (!item) {
-                PublishFailed(ErrorCode::OutOfMemory);
+                PublishFailed(part, ErrorCode::OutOfMemory);
                 return;
             }
 
             item.Value()->bucket = NuggetBucketShader;
             item.Value()->key = out_[index].key;
-            ShaderJobValues copy(allocator);
-            const ShaderJobValues& values = out_[index].values;
-            for (uint32 id = 0; id < ShaderNuggetValueCount; ++id) {
-                const auto value = static_cast<ShaderNuggetValue>(id);
-                if (!values.Has(value)) {
-                    continue;
-                }
-
-                Array<uint8> bytes(allocator);
-                if (!bytes.TryAppend(values.Part(value).View())) {
-                    PublishFailed(ErrorCode::OutOfMemory);
-                    return;
-                }
-
-                copy.Set(value, Move(bytes));
-            }
-
-            if (auto moved = MoveShaderValuesToNugget(copy, item.Value()->values); !moved) {
-                PublishFailed(moved.Error());
+            if (auto copied = CopyValuesForPut(index, item.Value()->values); !copied) {
+                PublishFailed(part, copied.Error());
                 return;
             }
         }
 
-        if (asynchronous_ && config_.scheduler != nullptr) {
-            NuggetPutRequest request(allocator);
-            if (auto started = request.Start(*config_.cache, items.View(), *config_.scheduler);
-                !started) {
-                PublishFailed(started.Error());
-                return;
-            }
-
-            (void)request.Handle().Wait();
-            auto results = request.Results();
-            if (!results) {
-                PublishFailed(results.Error());
-                return;
-            }
-
-            for (usize item = 0; item < publish_.Size(); ++item) {
-                Published(publish_[item], results.Value()[item]);
-            }
-
+        NuggetPutRequest request(allocator);
+        if (auto started = request.Start(*config_.cache, items.View(), *config_.scheduler);
+            !started) {
+            PublishFailed(part, started.Error());
             return;
         }
 
-        for (usize item = 0; item < publish_.Size(); ++item) {
-            NuggetCachePut put;
-            put.bucket = NuggetBucketShader;
-            put.key = items[item].key;
-            put.values = items[item].values.View();
-            Published(publish_[item], config_.cache->Put(put));
+        (void)request.Handle().Wait();
+        auto results = request.Results();
+        if (!results) {
+            PublishFailed(part, results.Error());
+            return;
+        }
+
+        for (usize item = 0; item < part.Size(); ++item) {
+            const NuggetCachePutResult& put = results.Value()[item];
+            if (put.status == NuggetStatus::Dropped && !put.failed) {
+                PublishNow(part[item]);
+            } else {
+                Published(part[item], put);
+            }
         }
     }
 
@@ -1275,6 +1342,13 @@ private:
             (void)AtomicFetchAdd(&state_.conflicts, 1u);
             (void)AppendText(out_[index].diagnostics,
                              "nugget conflict: the same key produced different shader bytes\n");
+        }
+
+        // 저장하지 못한 결과는 다음 실행이 다시 컴파일한다 — 수를 모아 Publish가 한 번 알린다.
+        if (result.failed ||
+            (result.status == NuggetStatus::Dropped && result.error != ErrorCode::None)) {
+            unstoredError_ = unstored_ == 0 ? result.error : unstoredError_;
+            ++unstored_;
         }
 
         if (result.failed && config_.cache->IsRequired()) {
@@ -1293,6 +1367,9 @@ private:
     Array<usize> pending_;
     Array<Batch*> batches_;
     Array<usize> publish_{state_.allocator};
+    // 저장하지 못한 결과 수와 첫 오류다(Publish가 Warning으로 알린다).
+    usize unstored_ = 0;
+    ErrorCode unstoredError_ = ErrorCode::None;
     Array<uint8> counted_{state_.allocator};
     // 병렬 준비 앞에서 한 system 도구 조회 결과다(그 형식의 job이 없으면 true).
     bool toolsReady_ = true;

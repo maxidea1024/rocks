@@ -2392,13 +2392,30 @@ int32 ExposureFusionLevelsSetting() noexcept {
     return renderer_settings_detail::ExposureFusionLevelsVar.Get();
 }
 
-void FillPostChainSettings(PostChainInputs& inputs) noexcept {
-    inputs.applyLocalExposureToBloom = ApplyLocalExposureToBloomSetting();
-    inputs.processingResolution = PostProcessingResolutionSetting();
-    inputs.downsampleQuality = PostDownsampleQualitySetting();
-    inputs.downsampleChainQuality = PostDownsampleChainQualitySetting();
-    inputs.exposureFusionTargetLuminance = ExposureFusionTargetLuminanceSetting();
-    inputs.exposureFusionLevels = ExposureFusionLevelsSetting();
+PostChainSettings PostChainSettingsFromCVars() noexcept {
+    PostChainSettings settings;
+    settings.applyLocalExposureToBloom = ApplyLocalExposureToBloomSetting();
+    settings.processingResolution = PostProcessingResolutionSetting();
+    settings.downsampleQuality = PostDownsampleQualitySetting();
+    settings.downsampleChainQuality = PostDownsampleChainQualitySetting();
+    settings.exposureFusionTargetLuminance = ExposureFusionTargetLuminanceSetting();
+    settings.exposureFusionLevels = ExposureFusionLevelsSetting();
+    settings.localExposureVisualizationMode = LocalExposureVisualizationModeSetting();
+    settings.eyeAdaptationVisualizeDebugType = EyeAdaptationVisualizeDebugTypeSetting();
+    settings.visualizeLuminanceScale = EyeAdaptationVisualizeLuminanceScaleSetting();
+    return settings;
+}
+
+void FillPostChainSettings(const PostChainSettings& settings, PostChainInputs& inputs) noexcept {
+    inputs.applyLocalExposureToBloom = settings.applyLocalExposureToBloom;
+    inputs.processingResolution = settings.processingResolution;
+    inputs.downsampleQuality = settings.downsampleQuality;
+    inputs.downsampleChainQuality = settings.downsampleChainQuality;
+    inputs.exposureFusionTargetLuminance = settings.exposureFusionTargetLuminance;
+    inputs.exposureFusionLevels = settings.exposureFusionLevels;
+    inputs.localExposureVisualizationMode = settings.localExposureVisualizationMode;
+    inputs.eyeAdaptationVisualizeDebugType = settings.eyeAdaptationVisualizeDebugType;
+    inputs.visualizeLuminanceScale = settings.visualizeLuminanceScale;
 }
 
 int32 LocalExposureVisualizationModeSetting() noexcept {
