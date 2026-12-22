@@ -144,8 +144,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // CS·합성 PS(52.9절 TLV4b)가 더해졌다. temporal CS(52.10절 TLV5a)가 더해졌다. voxel 표지
     // pass 타입 VS·PS(머티리얼 — 52.11절 TLV5b2)와 표지 소비 CS 넷(52.11절 TLV5b3)이 더해졌다.
     // 볼륨 조명 투명 pass VS·PS(머티리얼 — 52.12절 TLV6a)가 더해졌다. 반투명 그림자 깊이 VS·PS
-    // (머티리얼 — 52.12절 TLV6c2)가 더해졌다.
-    REQUIRE(types.Size() == 235);
+    // (머티리얼 — 52.12절 TLV6c2)가 더해졌다. voxel 구 시각화 VS·PS(52.12절 TLV7a)가 더해졌다.
+    REQUIRE(types.Size() == 237);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -375,6 +375,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             type->name == StringView("TranslucencyVolumeMarkGatherCompute") ||
             type->name == StringView("TranslucencyVolumeMarkIndirectArgsCompute") ||
             type->name == StringView("TranslucencyVolumeMarkCopyCompute") ||
+            type->name == StringView("TranslucencyLightingVolumeVisualizeVertex") ||
+            type->name == StringView("TranslucencyLightingVolumeVisualizePixel") ||
             type->name == StringView("AmbientCubemapCompositePixel")) {
             return true;
         }

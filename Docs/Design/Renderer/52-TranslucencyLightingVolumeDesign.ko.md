@@ -26,7 +26,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV6a | 스펙(개정 584·586·587)·코드(개정 586·587) | 52.12절, 1단계 traits·번역 정의(개정 586), 2단계 볼륨 타입·셰이더·렌더러·TestContent·장면 TV(개정 587 — 아직 빌드 전) | 빌드·쿠킹·import·시험(형식 넷) |
 | TLV6b | 스펙·코드(개정 588) | 52.12절 TLV6b 항, TLV6b1 볼륨 타입 방식 2·3·정점 보간자·장면 TV plane 다섯, TLV6b2 투명 타입 정점 forward 확산(`ForwardVertexDirectLighting`)·Forward+ 정점 CPU 대조(아직 빌드 전) | 빌드·시험(형식 넷) |
 | TLV6c | TLV6c1 CPU 검증, c2 깊이 pass·c3 self-shadow·c4 불투명 받기 구현(개정 593–596 — 미빌드) | 52.12절 TLV6c 항 | 묶음 빌드·장면 TW 검증 |
-| TLV7 | 시작 전 | 52.12절 개요 | TLV6c 뒤 |
+| TLV7 | TLV7a 스펙·코드(개정 597 — 아직 빌드 전) | 52.12절 TLV7 항 | TLV7a 빌드·장면 TX, TLV7b1 셰이더 print 기반 → TLV7b2 debug 출력 |
 
 ### 52.1 UE 근거와 범위
 
@@ -396,11 +396,21 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
   - **D3D11 Deferred(개정 596 — 이름 있는 차이).** D3D11 Deferred 조명 PS는 깊이·GBuffer 다섯·AO·조명 여섯(광원 데이터·격자·그림자 atlas·SSS profile·광원 profile·rect)·구름 그림자 둘·HV 둘로 SRV 16장을 이미 채워 atlas 자리가 없다(batch572 쿠킹 — 17장). D3D11은 Forward+처럼 Deferred에서도 불투명 받기를 끈다(self-shadow는 그대로). 장면 TW는 D3D11에서 벽 비율 1을 기대한다.
   - **시험.** 단위: 투영 맞춤(직교·원근, 구가 frustum 안), atlas 배치·넘침, Fourier 계수 CPU 식 왕복(층 여럿의 밀도 적분이 단순 합과 ringing 허용 안). 장면 TW: directional 광원 + flag 켠 반투명 판 둘(앞뒤)·불투명 바닥 — 바닥 그림자 투과·뒤 판 self-shadow를 CPU Fourier 식과 대조, flag 끈 run은 1. 형식 넷.
 - **TLV6c(개요).** self-shadow: 머티리얼 `castVolumetricTranslucentShadow` 프리미티브마다 directional 광원 하나에 대해 반투명 그림자 깊이(Fourier opacity map 두 장 — UE `TranslucentShadowDepth`·`FTranslucentSelfShadowUniformParameters`)를 그리고 반투명 pass가 `CalculateTranslucencyShadowingDensity`로 볼륨 확산의 directional 몫을 줄인다(`:336–396` — 머티리얼 self-shadow traits는 이미 있다). 기반(그림자 깊이 pass·atlas·uniform)을 같이 만든다.
+- **TLV7 — 시각화·debug(개정 597 — `TranslucentLighting.cpp:2255–2409`·`:3136–3279`, `TranslucencyVolumeVisualize.usf`, `TranslucentLightingShaders.usf:436–577`, `DeferredShadingRenderer.cpp:4201`).**
+  - **나눔.** TLV7a voxel 구 시각화, TLV7b debug 출력. UE debug는 `ShaderPrint`(글자·선·상자)로 그리는데 Rocks에는 그 기반(EngineShaders 4.20절 `Debug/ShaderDebugPrint.rsh`·`DebugPrintDraw.rsf`)이 아직 없다. 그래서 TLV7b1이 그 기반을 먼저 만들고 TLV7b2가 debug CS와 frustum 안 voxel 수 CS(UE `FFrustumCullVoxelsCS`)를 넣는다. TLV7b 규칙은 착수 때 이 절에 더한다.
+  - **TLV7a CVar·설정.** `render.translucency_lighting_volume.visualize`(0·1, 0), `.visualize.radius_scale`(float, 2, [0, 1e9]), `.visualize_cascade_index`(int, −1, [−1, 1] — −1이면 둘 다; UE는 자르고 Rocks CVar는 거부). `TranslucencyLightingVolumeSettings`의 `visualize`·`visualizeRadiusScale`·`visualizeCascadeIndex`이고 `ClampTranslucencyLightingVolumeSettings`가 뒤의 둘을 자른다.
+  - **조건·자리.** 볼륨이 있는 view(Deferred ∧ 볼륨 켬) ∧ `directLighting` ∧ `visualize`. UE 자리(반투명·광선 축 bloom 뒤, 장면 색 resolve·후처리 앞)와 같이 광선 축 bloom 뒤다. 장면 capture sky face는 빼고(UE 실시간 sky capture는 이 경로를 지나지 않는다), 볼륨은 주입·필터가 끝난 것이다.
+  - **그리기.** 엔진 타입 `TranslucencyLightingVolumeVisualizeVertex`·`Pixel`(Deferred 형식만, `Lighting/TranslucencyLightingVolumeVisualize.rsf`). cascade마다 pass 하나로 정육면체 인스턴스 Dim³개를 그린다(인스턴스 번호 → voxel x 먼저). 정점은 `SV_VertexID` 36개다(UE는 색인 cube — 모양은 같다). 반폭 = `radius_scale` × (cascade + 1) cm, 중심 = min + (voxel + ½) × voxel 크기다. 장면 색에 RGB만 쓰고(알파 유지), 깊이는 가까움(reversed-Z Greater)으로 시험하고 **쓴다**(UE와 같이 구가 아니라 정육면체 면의 깊이), cull 없음이다.
+  - **PS.** 카메라(translated 원점)에서 그 면으로 가는 광선과 구의 가까운 교점이 없거나 뒤쪽이면 버린다. 색 = `GetTranslucencyVolumeLightingDirectional`(그 voxel의 ambient·directional `Load`, 구 법선, 세기 1) × preExposure다.
+  - **상수.** root 상수 `TranslucencyLightingVolumeVisualizeRoot`(96 byte): `visualizeToClip`(translated world → clip, jitter 포함), `visualizeMin`(cascade translated min, voxel 크기), `visualizeParameters`(반폭, preExposure, Dim, 0). 공유 상수 slot은 쓰지 않는다. 텍스처 둘(`visualizeAmbient`·`visualizeDirectional`)은 `Load`라 샘플러가 없다.
+  - **파일.** R/`TranslucencyLightingVolumeVisualizeGpu.h/.cpp`(열기 `OpenTranslucencyLightingVolumeVisualize`, pass `AddTranslucencyLightingVolumeVisualizePasses`), CPU 참조는 R/`TranslucencyLightingVolume.h`(`TranslucencyVolumeProbeCenter`·`TranslucencyVolumeProbeRadius`·`TranslucencyVolumeVisualizesCascade`). 셰이더가 없는 옛 쿠킹이면 시각화를 켠 view에서 Error 한 번이고 볼륨 조명은 그대로다.
+  - **장면 TX.** 장면 TV의 Deferred run을 시각화 켬으로 한 번 더 그린다(반지름 배율 4, cascade 둘). 픽셀(3칸 간격)마다 CPU가 모든 voxel 구와 광선을 교차해 면 깊이가 가장 가까운 구의 색을 구해 대조하고, 어느 구도 맞지 않는 픽셀은 끔 run과 같아야 한다. 구 테두리와 깊이가 거의 같은 두 구의 픽셀은 판정하지 않는다.
 
 ### 52.13 개정
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 597 | 2026-12-22 | TLV7 구현 규칙(52.12절): TLV7a voxel 구 시각화(CVar 셋·자리·정육면체 인스턴스·구 교차 PS·root 상수·장면 TX), TLV7b는 셰이더 print 기반(TLV7b1)을 먼저 만들고 debug 출력(TLV7b2). |
 | 596 | 2026-12-22 | D3D11 Deferred 조명의 반투명 그림자 받기 끔(SRV 16장 — 이름 있는 차이), 장면 TW D3D11 벽 비율 1. |
 | 595 | 2026-12-22 | TLV6c 리뷰 반영(52.12절): CastDynamicShadowAsMasked 반투명은 깊이 pass에서 뺌, 시작 offset × 최대 축 scale, directional Hair 투과 그림자에 반투명 곱, self-shadow 위치 offset은 파티클 정점 형식 몫(메시 0), 정의 값 `u` 접미사, 장면 TW 판별력 단언. |
 | 594 | 2026-12-22 | TLV6c3·c4 구현 세부(52.12절): atlas를 2D 배열 한 장(층 2·atlas + 면)으로, view별 그림자 표(광원 데이터 뒤 — View 상수 예약 칸·광원 칸 10.z·w), self-shadow 찾기(GPU Scene 행)·번역 정의 일곱, 불투명 받기(UE BO_Min — directional 곱·local 최소, sharpen·fade), D3D11·OpenGL ES Forward+ 불투명 제외·깊이 [0, 1] 자르기(이름 있는 차이), 장면 TW. |

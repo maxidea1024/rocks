@@ -503,6 +503,14 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkGatherComputeType,
 ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkIndirectArgsComputeType,
                        "TranslucencyVolumeMarkIndirectArgsCompute");
 ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkCopyComputeType, "TranslucencyVolumeMarkCopyCompute");
+// 반투명 조명 볼륨 voxel 구 시각화 VS·PS다(Renderer 52.12절 TLV7a — Deferred만, 원문
+// Lighting/TranslucencyLightingVolumeVisualize.rsf, UE FVisualizeTranslucencyVolumeVS·PS): 정점
+// 입력 없이 정육면체 36 정점 × voxel 수 인스턴스, 텍스처 visualizeAmbient·visualizeDirectional,
+// root 상수 TranslucencyLightingVolumeVisualizeRoot.
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeVisualizeVertexType,
+                       "TranslucencyLightingVolumeVisualizeVertex");
+ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeVisualizePixelType,
+                       "TranslucencyLightingVolumeVisualizePixel");
 // ambient cubemap 합성 PS다(Renderer 52.9절 TLV4b, 원문
 // /Engine/Private/Deferred/AmbientCubemapComposite.rsf — Deferred만, FullscreenTriangleVertex와 짝,
 // 파라미터 View·AmbientCubemapComposite·root 상수 AmbientCubemapCompositeRoot, 퍼뮤테이션은

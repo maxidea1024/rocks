@@ -843,6 +843,8 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(volume.blur);
         CHECK(!volume.temporal && volume.historyWeight == 0.9f);
         CHECK(!volume.markVoxels);
+        CHECK(!volume.visualize && volume.visualizeRadiusScale == 2.0f &&
+              volume.visualizeCascadeIndex == -1);
     }
 
     {
@@ -865,7 +867,10 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
             {"render.translucency_lighting_volume.blur", "0"},
             {"render.translucency_lighting_volume.temporal", "1"},
             {"render.translucency_lighting_volume.temporal.history_weight", "0.5"},
-            {"render.translucency_lighting_volume.mark_voxels", "1"}};
+            {"render.translucency_lighting_volume.mark_voxels", "1"},
+            {"render.translucency_lighting_volume.visualize", "1"},
+            {"render.translucency_lighting_volume.visualize.radius_scale", "3.5"},
+            {"render.translucency_lighting_volume.visualize_cascade_index", "1"}};
         for (const auto& assignment : assignments) {
             REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                           assignment[1]));
@@ -884,6 +889,8 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(!volume.blur);
         CHECK(volume.temporal && volume.historyWeight == 0.5f);
         CHECK(volume.markVoxels);
+        CHECK(volume.visualize && volume.visualizeRadiusScale == 3.5f &&
+              volume.visualizeCascadeIndex == 1);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -914,6 +921,17 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
                                  "1.5"));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
                                  "render.translucency_lighting_volume.mark_voxels", "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.visualize", "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.visualize.radius_scale",
+                                 "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.visualize_cascade_index",
+                                 "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.visualize_cascade_index",
+                                 "-2"));
 }
 
 } // namespace renderer_settings_tests_file

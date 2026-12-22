@@ -736,6 +736,27 @@ constinit CVar<int32> TranslucencyLightingVolumeMarkVoxelsVar =
               "receive the batched light injection (UE r.TranslucencyLightingVolume.MarkVoxels).")
         .Range(0, 1);
 
+// voxel 구 시각화(Renderer 52.12절 TLV7a — UE TranslucentLighting.cpp
+// r.TranslucencyLightingVolume.Visualize·Visualize.RadiusScale·VisualizeCascadeIndex)다.
+constinit CVar<int32> TranslucencyLightingVolumeVisualizeVar =
+    cvar::Var("render.translucency_lighting_volume.visualize", 0)
+        .Help("Draws a sphere lit by the volume at every voxel (UE "
+              "r.TranslucencyLightingVolume.Visualize).")
+        .Range(0, 1);
+constinit CVar<float> TranslucencyLightingVolumeVisualizeRadiusScaleVar =
+    cvar::Var("render.translucency_lighting_volume.visualize.radius_scale",
+              TranslucencyLightingVolumeDefaultVisualizeRadiusScale)
+        .Help("Scales the radius of the visualized voxel spheres in centimeters (UE "
+              "r.TranslucencyLightingVolume.Visualize.RadiusScale).")
+        .Range(0.0f, TranslucencyLightingVolumeMaxDistance);
+constinit CVar<int32> TranslucencyLightingVolumeVisualizeCascadeIndexVar =
+    cvar::Var("render.translucency_lighting_volume.visualize_cascade_index",
+              TranslucencyLightingVolumeVisualizeAllCascades)
+        .Help("Volume cascade to visualize; -1 shows both (UE "
+              "r.TranslucencyLightingVolume.VisualizeCascadeIndex).")
+        .Range(TranslucencyLightingVolumeVisualizeAllCascades,
+               static_cast<int32>(TranslucencyLightingVolumeCascadeCount) - 1);
+
 // 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
 // 46–80)이다.
 constinit CVar<int32> VolumetricCloudVar =
@@ -1853,6 +1874,9 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TranslucencyLightingVolumeTemporalVar,
         renderer_settings_detail::TranslucencyLightingVolumeHistoryWeightVar,
         renderer_settings_detail::TranslucencyLightingVolumeMarkVoxelsVar,
+        renderer_settings_detail::TranslucencyLightingVolumeVisualizeVar,
+        renderer_settings_detail::TranslucencyLightingVolumeVisualizeRadiusScaleVar,
+        renderer_settings_detail::TranslucencyLightingVolumeVisualizeCascadeIndexVar,
         renderer_settings_detail::VolumetricCloudVar,
         renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
@@ -2184,6 +2208,9 @@ TranslucencyLightingVolumeSettings TranslucencyLightingVolumeSettingsFromCVars()
     settings.temporal = TranslucencyLightingVolumeTemporalVar.Get() != 0;
     settings.historyWeight = TranslucencyLightingVolumeHistoryWeightVar.Get();
     settings.markVoxels = TranslucencyLightingVolumeMarkVoxelsVar.Get() != 0;
+    settings.visualize = TranslucencyLightingVolumeVisualizeVar.Get() != 0;
+    settings.visualizeRadiusScale = TranslucencyLightingVolumeVisualizeRadiusScaleVar.Get();
+    settings.visualizeCascadeIndex = TranslucencyLightingVolumeVisualizeCascadeIndexVar.Get();
     return settings;
 }
 

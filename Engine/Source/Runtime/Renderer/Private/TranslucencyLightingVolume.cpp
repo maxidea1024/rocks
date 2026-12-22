@@ -66,7 +66,37 @@ bool ClampTranslucencyLightingVolumeSettings(
     TranslucencyVolumeClampSetting(settings.positionOffsetRadius, 0.0f,
                                    TranslucencyLightingVolumeMaxDistance, changed);
     TranslucencyVolumeClampSetting(settings.historyWeight, 0.0f, 1.0f, changed);
+    TranslucencyVolumeClampSetting(settings.visualizeRadiusScale, 0.0f,
+                                   TranslucencyLightingVolumeMaxDistance, changed);
+    const int32 cascadeIndex =
+        math::Max(math::Min(settings.visualizeCascadeIndex,
+                            static_cast<int32>(TranslucencyLightingVolumeCascadeCount) - 1),
+                  TranslucencyLightingVolumeVisualizeAllCascades);
+    changed = changed || cascadeIndex != settings.visualizeCascadeIndex;
+    settings.visualizeCascadeIndex = cascadeIndex;
     return changed;
+}
+
+bool TranslucencyVolumeVisualizesCascade(const TranslucencyLightingVolumeSettings& settings,
+                                         uint32 cascade) noexcept {
+    return cascade < TranslucencyLightingVolumeCascadeCount &&
+           (settings.visualizeCascadeIndex == TranslucencyLightingVolumeVisualizeAllCascades ||
+            settings.visualizeCascadeIndex == static_cast<int32>(cascade));
+}
+
+float TranslucencyVolumeProbeRadius(const TranslucencyLightingVolumeSettings& settings,
+                                    uint32 cascade) noexcept {
+    return settings.visualizeRadiusScale * static_cast<float>(cascade + 1);
+}
+
+Vec3d TranslucencyVolumeProbeCenter(const TranslucencyLightingVolumeConstants& space,
+                                    uint32 cascade, const IntVec3& coord) noexcept {
+    const shader::ShaderFloat4& min = cascade == 0 ? space.translucencyLightingVolumeMinInner
+                                                   : space.translucencyLightingVolumeMinOuter;
+    const double voxelSize = cascade == 0 ? space.translucencyLightingVolumeInvSizeInner.w
+                                          : space.translucencyLightingVolumeInvSizeOuter.w;
+    return Vec3d(min.x + (coord.x + 0.5) * voxelSize, min.y + (coord.y + 0.5) * voxelSize,
+                 min.z + (coord.z + 0.5) * voxelSize);
 }
 
 void ComputeTranslucencyLightingVolumeBounds(const RenderView& view,

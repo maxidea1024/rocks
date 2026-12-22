@@ -1298,6 +1298,14 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 그 볼륨의 voxel 구 시각화(52.12절 TLV7a)다. 없으면 켠 view에서 Error 한 번이다.
+    TranslucencyLightingVolumeVisualizeShaders translucencyLightingVolumeVisualize;
+    if (auto opened = OpenTranslucencyLightingVolumeVisualize(*allocator_, shaders,
+                                                              translucencyLightingVolumeVisualize);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1406,6 +1414,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
     translucencyLightingVolumeMissingReported_ = false;
     translucencyLightingVolumeUnsupportedReported_ = false;
+    translucencyLightingVolumeVisualize_ = Move(translucencyLightingVolumeVisualize);
+    translucencyLightingVolumeVisualizeMissingReported_ = false;
     sparseVolumeTextureShadersMissingReported_ = false;
     heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
@@ -2629,6 +2639,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     heterogeneousVolumePreshaded_ = UniquePtr<HeterogeneousVolumePreshadedShaders>{};
     sparseVolumeTextureShaders_ = SparseVolumeTextureShaders{};
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
+    translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -13012,6 +13023,40 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 shaft.bindings = &bindings;
                 if (auto added = addLightShaft(shaft, true); !added) {
                     return Result<void>::Failure(added.Error());
+                }
+            }
+        }
+
+        // 반투명 조명 볼륨 voxel 구 시각화(52.12절 TLV7a — UE
+        // RenderTranslucencyVolumeVisualization: 투명 뒤, 후처리 앞)다. sky capture face는 그리지
+        // 않는다.
+        if (translucencyVolumeSettings.visualize && view.view.directLighting &&
+            !view.skyLightCapture && !output.sceneColor.IsNull() &&
+            !output.translucencyLightingVolume.ambient[0].IsNull()) {
+            if (!translucencyLightingVolumeVisualize_.IsOpen()) {
+                if (!translucencyLightingVolumeVisualizeMissingReported_) {
+                    translucencyLightingVolumeVisualizeMissingReported_ = true;
+                    Log::Error(LogRenderer,
+                               "Renderer has no translucency lighting volume visualization "
+                               "shaders in the engine shader set (recook the engine shaders with "
+                               "the Deferred render path); the voxel spheres are not drawn");
+                }
+            } else {
+                TranslucencyLightingVolumeVisualizeInputs visualize;
+                visualize.volume = output.translucencyLightingVolume;
+                visualize.space = translucencyVolumeConstants;
+                visualize.settings = translucencyVolumeSettings;
+                visualize.translatedWorldToClip = ToShaderMatrix(view.view.translatedWorldToClip);
+                visualize.preExposure = view.view.preExposure;
+                visualize.sceneColor = output.sceneColor;
+                visualize.sceneDepth = depth.Value();
+                visualize.depthFormat = sceneDepthFormat_;
+                visualize.viewRectMin = view.view.viewRectMin;
+                visualize.renderSize = view.view.renderSize;
+                if (auto added = AddTranslucencyLightingVolumeVisualizePasses(
+                        graph, cache, *shaders_, translucencyLightingVolumeVisualize_, visualize);
+                    !added) {
+                    return added;
                 }
             }
         }

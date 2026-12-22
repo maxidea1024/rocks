@@ -55,6 +55,11 @@ inline constexpr float TranslucencyLightingVolumeDefaultFovSnapFactor = 10.0f;
 // temporal history 가중 기본값(UE r.TranslucencyLightingVolume.Temporal.HistoryWeight — 52.10절
 // TLV5a)이다. 범위는 [0, 1]이다.
 inline constexpr float TranslucencyLightingVolumeDefaultHistoryWeight = 0.9f;
+// voxel 구 시각화(52.12절 TLV7a)의 반지름 배율 기본값(UE
+// r.TranslucencyLightingVolume.Visualize.RadiusScale)과 "두 cascade 모두"를 뜻하는 번호다(UE
+// r.TranslucencyLightingVolume.VisualizeCascadeIndex 기본값).
+inline constexpr float TranslucencyLightingVolumeDefaultVisualizeRadiusScale = 2.0f;
+inline constexpr int32 TranslucencyLightingVolumeVisualizeAllCascades = -1;
 // 거리·반경 CVar 상한(cm — 범위 검사용, UE는 상한 없음)이다.
 inline constexpr float TranslucencyLightingVolumeMaxDistance = 1.0e9f;
 // 경계 구 중심의 먼 꼭짓점 가중 배율(UE FarVertexWeightScale)이다.
@@ -103,10 +108,16 @@ struct TranslucencyLightingVolumeSettings {
     // voxel 표지(52.11절 TLV5b2 — UE r.TranslucencyLightingVolume.MarkVoxels): 반투명 표면이 덮는
     // voxel을 표지 텍스처에 적는다(소비는 TLV5b3).
     bool markVoxels = false;
+    // voxel 구 시각화(52.12절 TLV7a — UE r.TranslucencyLightingVolume.Visualize·
+    // Visualize.RadiusScale·VisualizeCascadeIndex): voxel마다 볼륨 조명으로 칠한 구를 장면에
+    // 그린다. 반지름은 배율 × (cascade + 1) cm다.
+    bool visualize = false;
+    float visualizeRadiusScale = TranslucencyLightingVolumeDefaultVisualizeRadiusScale;
+    int32 visualizeCascadeIndex = TranslucencyLightingVolumeVisualizeAllCascades;
 };
 
-// 설정을 CVar 범위(Dim [4, 256], 거리·반경 [0, 1e9], FOV [0, 89], history 가중 [0, 1] — NaN은
-// 하한)로 자른다. 바꾼
+// 설정을 CVar 범위(Dim [4, 256], 거리·반경 [0, 1e9], FOV [0, 89], history 가중 [0, 1], 시각화
+// 반지름 배율 [0, 1e9]·cascade 번호 [−1, 1] — NaN은 하한)로 자른다. 바꾼
 // 값이 있으면 참이다(RendererDesc 값은 CVar 범위를 거치지 않는다 — Renderer가 Warning을 남긴다,
 // 52.6절 개정 562).
 ROCKS_RENDERER_API bool
@@ -197,6 +208,23 @@ ROCKS_RENDERER_API double TranslucencyVolumeBorderLerpFactor(const IntVec3& coor
 ROCKS_RENDERER_API void
 UpdateTranslucencyLightingVolumeHistory(const TranslucencyLightingVolumeBounds& bounds, int32 dim,
                                         TranslucencyLightingVolumeHistory& history) noexcept;
+
+// --- voxel 구 시각화(52.12절 TLV7a — TranslucencyLightingVolumeVisualize.rsf와 같은 식) ---
+
+// 이 cascade를 그리는가다(번호 −1이면 둘 다).
+ROCKS_RENDERER_API bool
+TranslucencyVolumeVisualizesCascade(const TranslucencyLightingVolumeSettings& settings,
+                                    uint32 cascade) noexcept;
+
+// 구 반지름(cm — UE ProbeRadius = 배율 × (cascade + 1))이다.
+ROCKS_RENDERER_API float
+TranslucencyVolumeProbeRadius(const TranslucencyLightingVolumeSettings& settings,
+                              uint32 cascade) noexcept;
+
+// voxel coord의 구 중심(translated world cm)이다: cascade min + (coord + ½) × voxel 크기.
+ROCKS_RENDERER_API Vec3d
+TranslucencyVolumeProbeCenter(const TranslucencyLightingVolumeConstants& space, uint32 cascade,
+                              const IntVec3& coord) noexcept;
 
 // --- 표본 식 CPU 참조(TranslucencyVolumeCommon.rsh와 같은 식 — double) ---
 

@@ -100,6 +100,8 @@ constexpr char TranslucencyLightingVolumeFilterSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeFilter.rsf";
 constexpr char TranslucencyLightingVolumeTemporalSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeTemporal.rsf";
+constexpr char TranslucencyLightingVolumeVisualizeSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeVisualize.rsf";
 constexpr char TranslucencyLightingVolumeAmbientCubemapSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf";
 constexpr char TranslucentShadowDepthSource[] = "/Engine/Private/Shadow/TranslucentShadowDepth.rsf";
@@ -1993,6 +1995,28 @@ constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkCopyComputeDesc =
                                           TranslucencyVolumeMarkCopySource,
                                           TranslucencyVolumeMarkCopyLayouts);
 
+// voxel 구 시각화 VS·PS(52.12절 TLV7a — Deferred만, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeVisualizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeVisualizeParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeVisualizeConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakeTranslucencyLightingVolumeVisualize(shader::ShaderTypeName name, uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, TranslucencyLightingVolumeVisualizeSource, name.name,
+                                   stage, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = TranslucencyLightingVolumeVisualizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeVisualizeVertexDesc =
+    MakeTranslucencyLightingVolumeVisualize(TranslucencyLightingVolumeVisualizeVertexType,
+                                            shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeVisualizePixelDesc =
+    MakeTranslucencyLightingVolumeVisualize(TranslucencyLightingVolumeVisualizePixelType,
+                                            shader::ShaderStagePixel);
+
 // ambient cubemap 합성 PS(52.9절 TLV4b — Deferred만, Deferred 조명과 같은 퍼뮤테이션)다.
 constexpr shader::ShaderParameterLayout AmbientCubemapCompositeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -2703,6 +2727,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &TranslucencyVolumeMarkGatherComputeDesc,
     &TranslucencyVolumeMarkIndirectArgsComputeDesc,
     &TranslucencyVolumeMarkCopyComputeDesc,
+    &TranslucencyLightingVolumeVisualizeVertexDesc,
+    &TranslucencyLightingVolumeVisualizePixelDesc,
     &AmbientCubemapCompositePixelDesc,
     &TranslucencyVolumeMarkVertexDesc,
     &TranslucencyVolumeMarkPixelDesc,

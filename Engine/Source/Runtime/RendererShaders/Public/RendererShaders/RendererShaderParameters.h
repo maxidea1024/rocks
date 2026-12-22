@@ -1720,6 +1720,25 @@ struct alignas(16) TranslucencyLightingVolumeTemporalConstants {
     shader::ShaderUint4 temporalMarkControl;
 };
 
+// 반투명 조명 볼륨 voxel 구 시각화 VS·PS의 자원이다(Renderer 52.12절 TLV7a — 엔진 타입
+// TranslucencyLightingVolumeVisualizeVertex·Pixel, UE FVisualizeTranslucencyVolumePS): 그리는
+// cascade의 ambient·directional(Load — PS만 읽는다)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeVisualize")
+struct alignas(16) TranslucencyLightingVolumeVisualizeParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<>> visualizeAmbient;
+    GraphTextureParameter<shader::ShaderTexture3D<>> visualizeDirectional;
+};
+
+// 시각화 draw 상수다(96 byte — 셰이더는 TranslucencyLightingVolumeVisualizeRoot.<멤버>).
+// visualizeToClip = translated world → clip, visualizeMin = (cascade translated min, voxel 크기
+// cm), visualizeParameters = (구 반지름 cm, preExposure, Dim, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeVisualizeRoot", RootConstants)
+struct alignas(16) TranslucencyLightingVolumeVisualizeConstants {
+    shader::ShaderFloat4x4 visualizeToClip;
+    shader::ShaderFloat4 visualizeMin;
+    shader::ShaderFloat4 visualizeParameters;
+};
+
 // 필터 CS의 dispatch별 상수다(16 byte — 셰이더는 TranslucencyLightingVolumeFilterRoot.<멤버>).
 // filterControl = (1 ÷ Dim, 0, 0, 0)이다(UE TexelSize).
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeFilterRoot", RootConstants)

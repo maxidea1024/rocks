@@ -11307,14 +11307,12 @@ struct TranslucentVolumeSceneReadback {
     bool ok = false;
 };
 
-void RenderTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
-                                  render::RenderHandleTable& handles,
-                                  render::ShaderSet& engineShaders,
-                                  render::ShaderSet& projectShaders,
-                                  const render::SharedConstantSlotTable& slots,
-                                  LoadedContent& content, const MaterialMesh& plane,
-                                  Array<render::RenderHandle>& removals, render::RenderPath path,
-                                  float radius, TranslucentVolumeSceneReadback& out) noexcept {
+void RenderTranslucentVolumeScene(
+    graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+    const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& plane,
+    Array<render::RenderHandle>& removals, render::RenderPath path, float radius,
+    TranslucentVolumeSceneReadback& out, float visualizeRadiusScale = 0.0f) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -11334,6 +11332,9 @@ void RenderTranslucentVolumeScene(graphics::Device& device, Allocator& allocator
     desc.translucencyLightingVolume.blur = false;
     desc.translucencyLightingVolume.temporal = false;
     desc.translucencyLightingVolume.positionOffsetRadius = radius;
+    // 장면 TX(voxel 구 시각화)만 배율을 준다.
+    desc.translucencyLightingVolume.visualize = visualizeRadiusScale > 0.0f;
+    desc.translucencyLightingVolume.visualizeRadiusScale = visualizeRadiusScale;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -11885,6 +11886,225 @@ void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
     Check(perVertexJitterBad == 0,
           "scene TV PerVertex planes ignore the offset radius (vertex samples have no offset)");
     Check(forwardLit > 0, "scene TV Forward+ planes are lit");
+}
+
+// 장면 TX(반투명 조명 볼륨 voxel 구 시각화 — Renderer 52.12절 TLV7a): 장면 TV의 Deferred run을
+// 시각화 끔·켬(배율 4, 두 cascade)으로 그린다. 픽셀(3칸 간격)마다 CPU가 모든 voxel의 정육면체·구와
+// 광선을 교차해, 구가 맞은 정육면체 가운데 가장 가까운 면(near 평면 앞은 뒤 면)의 voxel 조명을
+// 대조한다. 어느 구도 맞지 않는 픽셀은 끔 run과 같다. 구 테두리(반지름 2 %)와 깊이가 0.5 % 안으로
+// 겹치는 픽셀은 판정하지 않는다. 법선을 뒤집은 값과 구별되는 픽셀이 있어야 한다.
+constexpr float TranslucencyVisualizeSceneRadiusScale = 4.0f;
+constexpr int32 TranslucencyVisualizeSceneStride = 3;
+constexpr double TranslucencyVisualizeSceneRimMargin = 0.02;
+constexpr double TranslucencyVisualizeSceneDepthMargin = 0.005;
+constexpr uint32 TranslucencyVisualizeSceneMinimumPixels = 40;
+constexpr uint32 TranslucencyVisualizeScenePrintedMismatches = 4;
+
+// 한 광선이 먼저 만나는 voxel 구다.
+struct TranslucencyVisualizeSceneHit {
+    bool hit = false;
+    bool ambiguous = false;
+    uint32 cascade = 0;
+    IntVec3 coord;
+    Vec3d normal;
+};
+
+TranslucencyVisualizeSceneHit
+TraceTranslucencyVisualizeScene(const TranslucentVolumeSceneReadback& run,
+                                const render::TranslucencyLightingVolumeSettings& settings, int32 x,
+                                int32 y) noexcept {
+    const double ndcX = (x + 0.5) / TranslucentVolumeSceneSize * 2.0 - 1.0;
+    const double ndcY = 1.0 - (y + 0.5) / TranslucentVolumeSceneSize * 2.0;
+    const Vec4d nearClip = run.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+    const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w, nearClip.z / nearClip.w);
+    const Vec3d nearPoint = run.viewToTranslatedWorld.TransformPoint(nearView);
+    const double nearDistance = math::Sqrt(Dot(nearPoint, nearPoint));
+    const double direction[3] = {nearPoint.x / nearDistance, nearPoint.y / nearDistance,
+                                 nearPoint.z / nearDistance};
+    const Vec3d ray(direction[0], direction[1], direction[2]);
+    TranslucencyVisualizeSceneHit result;
+    double best = 1.0e300;
+    double second = 1.0e300;
+    double rim = 1.0e300;
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        const double radius = render::TranslucencyVolumeProbeRadius(settings, cascade);
+        for (int32 z = 0; z < TranslucencyVolumeMarkSceneDim; ++z) {
+            for (int32 row = 0; row < TranslucencyVolumeMarkSceneDim; ++row) {
+                for (int32 column = 0; column < TranslucencyVolumeMarkSceneDim; ++column) {
+                    const IntVec3 coord(column, row, z);
+                    const Vec3d center =
+                        render::TranslucencyVolumeProbeCenter(run.space, cascade, coord);
+                    const double along = Dot(center, ray);
+                    const double distanceSquared = Dot(center, center) - along * along;
+                    const double outer = radius * (1.0 + TranslucencyVisualizeSceneRimMargin);
+                    if (along < -2.0 * radius || distanceSquared > outer * outer) {
+                        continue;
+                    }
+
+                    // 정육면체 slab이다. 들어가는 면이 near 평면 앞이면 나가는 면이 보인다.
+                    const double centers[3] = {center.x, center.y, center.z};
+                    double enter = -1.0e300;
+                    double exit = 1.0e300;
+                    for (uint32 axis = 0; axis < 3; ++axis) {
+                        if (math::Abs(direction[axis]) < 1.0e-12) {
+                            continue;
+                        }
+
+                        const double a = (centers[axis] - radius) / direction[axis];
+                        const double b = (centers[axis] + radius) / direction[axis];
+                        enter = math::Max(enter, math::Min(a, b));
+                        exit = math::Min(exit, math::Max(a, b));
+                    }
+
+                    const double face = enter > nearDistance ? enter : exit;
+                    if (face <= nearDistance) {
+                        continue;
+                    }
+
+                    const double inner = radius * (1.0 - TranslucencyVisualizeSceneRimMargin);
+                    if (distanceSquared > inner * inner) {
+                        rim = math::Min(rim, face);
+                        continue;
+                    }
+
+                    const double nearHit = along - math::Sqrt(radius * radius - distanceSquared);
+                    if (nearHit < 0.0) {
+                        continue;
+                    }
+
+                    if (face < best) {
+                        second = best;
+                        best = face;
+                        result.hit = true;
+                        result.cascade = cascade;
+                        result.coord = coord;
+                        result.normal = Vec3d((ray.x * nearHit - center.x) / radius,
+                                              (ray.y * nearHit - center.y) / radius,
+                                              (ray.z * nearHit - center.z) / radius);
+                    } else {
+                        second = math::Min(second, face);
+                    }
+                }
+            }
+        }
+    }
+
+    // 테두리 구가 더 가깝거나(맞는지 정밀도로 갈린다) 두 면의 깊이가 거의 같으면 판정하지 않는다.
+    const double limit = best * (1.0 + TranslucencyVisualizeSceneDepthMargin);
+    result.ambiguous = result.hit ? (rim <= limit || second <= limit) : rim < 1.0e300;
+    return result;
+}
+
+void RunTranslucencyVisualizeScene(graphics::Device& device, Allocator& allocator,
+                                   render::RenderHandleTable& handles,
+                                   render::ShaderSet& engineShaders,
+                                   render::ShaderSet& projectShaders,
+                                   const render::SharedConstantSlotTable& slots,
+                                   LoadedContent& content, const MaterialMesh& plane,
+                                   Array<render::RenderHandle>& removals) noexcept {
+    if (!render::TranslucencyLightingVolumeSupported(device)) {
+        printf("    scene TX: translucency lighting volume storage is not supported; skipped\n");
+        return;
+    }
+
+    for (const TestMaterial material : TranslucentVolumeSceneMaterials) {
+        if (content.materials[static_cast<uint32>(material)] == nullptr) {
+            Check(false, "scene TX materials are cooked (M_TranslucentVolume*)");
+            return;
+        }
+    }
+
+    const uint64 nullBindingsBefore = device.NullTextureBindings();
+    TranslucentVolumeSceneReadback off(allocator);
+    TranslucentVolumeSceneReadback on(allocator);
+    RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, render::RenderPath::Deferred, 0.0f, off);
+    RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, render::RenderPath::Deferred, 0.0f, on,
+                                 TranslucencyVisualizeSceneRadiusScale);
+    Check(device.NullTextureBindings() == nullBindingsBefore,
+          "scene TX binds the visualized volumes (no null texture fallback)");
+    if (!off.ok || !on.ok) {
+        return;
+    }
+
+    render::TranslucencyLightingVolumeSettings settings;
+    settings.visualizeRadiusScale = TranslucencyVisualizeSceneRadiusScale;
+    constexpr usize Dim = static_cast<usize>(TranslucencyVolumeMarkSceneDim);
+    constexpr usize VoxelCount = Dim * Dim * Dim;
+    uint32 hits[render::TranslucencyLightingVolumeCascadeCount] = {};
+    uint32 misses = 0;
+    uint32 lit = 0;
+    uint32 normalMatters = 0;
+    uint32 badHits = 0;
+    uint32 badMisses = 0;
+    uint32 printed = 0;
+    for (int32 y = 0; y < TranslucentVolumeSceneSize; y += TranslucencyVisualizeSceneStride) {
+        for (int32 x = 0; x < TranslucentVolumeSceneSize; x += TranslucencyVisualizeSceneStride) {
+            const TranslucencyVisualizeSceneHit traced =
+                TraceTranslucencyVisualizeScene(on, settings, x, y);
+            if (traced.ambiguous) {
+                continue;
+            }
+
+            const Vec3d gpu = TranslucentVolumeSceneColor(on, x, y);
+            if (!traced.hit) {
+                ++misses;
+                const Vec3d before = TranslucentVolumeSceneColor(off, x, y);
+                badMisses += gpu.x != before.x || gpu.y != before.y || gpu.z != before.z ? 1u : 0u;
+                continue;
+            }
+
+            ++hits[traced.cascade];
+            const usize texel = static_cast<usize>(traced.coord.x) +
+                                Dim * (static_cast<usize>(traced.coord.y) +
+                                       Dim * static_cast<usize>(traced.coord.z));
+            const auto value = [&](uint32 kind, uint32 channel) noexcept {
+                return static_cast<double>(platform::PlatformMath::HalfToFloat(
+                    on.volume[((traced.cascade * 2 + kind) * VoxelCount + texel) * 4 + channel]));
+            };
+            const Vec4d ambient(value(0, 0), value(0, 1), value(0, 2), value(0, 3));
+            const Vec3d directional(value(1, 0), value(1, 1), value(1, 2));
+            const auto shade = [&](const Vec3d& normal) noexcept {
+                const Vec4d lighting = render::TranslucencyVolumeLightingDirectional(
+                    ambient, directional, normal, 1.0);
+                return Vec3d(lighting.x * on.preExposure, lighting.y * on.preExposure,
+                             lighting.z * on.preExposure);
+            };
+            const Vec3d expected = shade(traced.normal);
+            const Vec3d flipped =
+                shade(Vec3d(-traced.normal.x, -traced.normal.y, -traced.normal.z));
+            // SH 항 크기에 비례하는 허용 오차다(상쇄되는 방향 — 장면 TV와 같다).
+            const Vec4d ambientTerm = render::TranslucencyVolumeLightingNonDirectional(ambient);
+            const Vec3d terms(
+                (math::Abs(ambientTerm.x) + math::Abs(directional.x)) * on.preExposure,
+                (math::Abs(ambientTerm.y) + math::Abs(directional.y)) * on.preExposure,
+                (math::Abs(ambientTerm.z) + math::Abs(directional.z)) * on.preExposure);
+            const bool close = TranslucentVolumeSceneClose(gpu.x, expected.x, terms.x) &&
+                               TranslucentVolumeSceneClose(gpu.y, expected.y, terms.y) &&
+                               TranslucentVolumeSceneClose(gpu.z, expected.z, terms.z);
+            lit += expected.x > TranslucentVolumeSceneAbsoluteTolerance ? 1u : 0u;
+            normalMatters += TranslucentVolumeSceneClose(flipped.x, expected.x, terms.x) ? 0u : 1u;
+            if (!close) {
+                ++badHits;
+                if (printed++ < TranslucencyVisualizeScenePrintedMismatches) {
+                    printf("    scene TX cascade %u voxel (%d, %d, %d) pixel (%d, %d): GPU (%.5f, "
+                           "%.5f, %.5f) CPU (%.5f, %.5f, %.5f)\n",
+                           traced.cascade, traced.coord.x, traced.coord.y, traced.coord.z, x, y,
+                           gpu.x, gpu.y, gpu.z, expected.x, expected.y, expected.z);
+                }
+            }
+        }
+    }
+
+    printf("    scene TX: inner %u outer %u miss %u lit %u normal-dependent %u bad %u/%u\n",
+           hits[0], hits[1], misses, lit, normalMatters, badHits, badMisses);
+    Check(hits[0] >= TranslucencyVisualizeSceneMinimumPixels && hits[1] > 0,
+          "scene TX pixels see spheres of both cascades");
+    Check(lit >= TranslucencyVisualizeSceneMinimumPixels && normalMatters > 0,
+          "scene TX spheres are lit and depend on the sphere normal");
+    Check(badHits == 0, "scene TX sphere pixels match the CPU voxel lighting");
+    Check(badMisses == 0, "scene TX pixels without a sphere keep the scene color");
 }
 
 // 장면 TW(물체별 반투명 그림자 — Renderer 52.12절 TLV6c3·c4): Deferred view 하나(96 × 96)에 그림자
@@ -22913,6 +23133,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
                 // 장면 TV(볼륨 조명 반투명 — 52.12절 TLV6a).
                 RunTranslucentVolumeScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, plane, removals);
+                // 장면 TX(반투명 조명 볼륨 voxel 구 시각화 — 52.12절 TLV7a).
+                RunTranslucencyVisualizeScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, plane, removals);
                 // 장면 TW(물체별 반투명 그림자 — 52.12절 TLV6c).

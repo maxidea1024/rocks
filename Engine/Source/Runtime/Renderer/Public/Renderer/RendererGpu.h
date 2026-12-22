@@ -57,6 +57,7 @@
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
+#include <Renderer/TranslucencyLightingVolumeVisualizeGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
@@ -2563,6 +2564,9 @@ private:
     TranslucencyLightingVolumeShaders translucencyLightingVolume_;
     bool translucencyLightingVolumeMissingReported_ = false;
     bool translucencyLightingVolumeUnsupportedReported_ = false;
+    // voxel 구 시각화 VS·PS(52.12절 TLV7a — 옛 쿠킹이면 열리지 않고, 켠 view에서 Error 한 번)다.
+    TranslucencyLightingVolumeVisualizeShaders translucencyLightingVolumeVisualize_;
+    bool translucencyLightingVolumeVisualizeMissingReported_ = false;
     // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.
     bool translucencyVolumeMarkUnsupportedReported_ = false;
     // 표지 셰이더 없는 반투명 머티리얼을 알렸는가(한 번 — 52.11절 TLV5b3)다.
