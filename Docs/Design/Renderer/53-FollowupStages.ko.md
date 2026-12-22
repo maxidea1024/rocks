@@ -1,6 +1,6 @@
 # 53. 후속 묶음 설계(FU1–FU12)
 
-상태: 렌더러 개정 647(2026-12-23 — 장 신설, FU1 구현. 빌드·시험은 묶음 끝).
+상태: 렌더러 개정 649(2026-12-23 — FU1·FU2 구현. 빌드·시험은 묶음 끝).
 
 앞 장들이 "후속(RS-T번호)"으로 남긴 일을 기능별로 묶어 순서대로 끝낸다. 각 단계의 세부는 구현 직전에 이 장의 절로 적는다. 빌드와 시험은 묶음 끝에 한 번이다.
 
@@ -69,3 +69,44 @@
 **프로젝트 셰이더 설정.** ClearCoat 아래 법선·Eye 홍채 법선·Forward+ SSR 비트는 프로젝트 쿠킹 매니페스트 헤더에 있다. `ProjectShaderSettingsFrom`(RenderBase)이 그 비트를 풀고, Sandbox와 에디터가 `RendererStartupSettings::project`에 넣어 처리기에 넘긴다. 그 전에는 두 호스트가 늘 거짓이라, 그 설정으로 쿠킹한 프로젝트의 ClearCoat·Eye 머티리얼이 그려지지 않았다.
 
 **시험.** 단위: 시작·프레임 설정 묶음의 기본값이 desc 기본값과 같다, CVar를 바꾸면 묶음 값이 바뀐다, `SetSystemSettings`가 다음 `ApplyFrame`의 그림자 해상도·SSR 품질·occlusion에 닿는다, 장치 atlas 한도가 유지된다, 범위 밖 값은 잘리고 Warning 한 번이다, 광원 함수 atlas 끔·광원 상한. 화면: Sandbox를 `--set render.shadow.csm.max_resolution=256`으로 띄워 그림자가 거칠어지는지 캡처로 본다.
+
+## 53.2 FU2 — 하늘 메시와 하늘 capture(개정 649)
+
+**목표.** `traits.isSky` 재질을 UE처럼 하늘로 다룬다. 지금은 보통 불투명으로 그려 깊이를 쓰므로, 안개와 공중 원근이 돔 표면까지의 거리로 걸리고 구름이 돔에 가려진다.
+
+**재질 규칙.** isSky 재질은 Unlit이고 Opaque나 Masked여야 한다. 아니면 번역 오류 `ShadingModelRule`이다(UE `MaterialShared.cpp:6427`).
+
+**sky pass(RS-T28).** 새 `MeshPass::Sky`다.
+
+- isSky section의 항목은 Sky, custom depth(켠 행), Wireframe, hit proxy다. depth prepass, velocity, base pass, 그림자 항목은 없다(UE `ShouldIncludeMaterialInDefaultOpaquePass`).
+- base pass의 마지막에 이어 그린다. 셰이더와 색 타깃은 base pass의 것이다. 깊이는 시험만 하고 쓰지 않는다(GreaterEqual). Masked도 같다(prepass에 없으므로 셰이더가 자른다). decal 수신 스텐실은 쓰지 않는다.
+- 묶음은 base pass와 같은 간추리기 묶음(F)이다. 카메라를 감싸는 돔은 늘 보인다.
+- 지형과 볼륨 재질은 isSky를 쓸 수 없다. 지형은 물·반투명과 같은 이유로 거부한다.
+- **UE와 다른 점(FUD2).** UE는 base pass 뒤의 별도 pass이고 SceneColor만 쓴다. Rocks는 같은 pass 안의 마지막 그리기라 GBuffer에도 Unlit 값을 쓴다. 깊이가 0인 화소라 그 값을 읽는 pass가 없다.
+
+**대기 pass.** view에 보이는 sky 묶음이 있으면(`RenderViewResult::hasSkyMaterial` — UE `bSceneHasSkyMaterial`) 하늘 화소를 그리지 않는다. 표지는 `SkyAtmosphereFlagSkipSkyPixels`(8)다. 건너뛴 화소는 대상 값을 그대로 둔다. 알파 전파 view도 알파를 바꾸지 않는다(sky 메시가 1을 썼다).
+
+**capture view(RS-T28·RS-T29).**
+
+- 반사·sky light capture view의 `MaterialPassReflectionCapturePass`는 참이다. View 상수의 capture 표지를 읽는다. 실시간 sky capture의 구름 face view도 표지를 켠다.
+- capture view는 대기의 `renderInMainPass`를 보지 않는다(UE `SkyAtmosphere.usf:1005`).
+- 그림자 pass의 `MaterialPassShadowPass`도 늘 거짓이었다. 그림자 깊이 셰이더 타입에서 참으로 고친다(UE `ShadowReplace`, `ShadowDepthVertexShader.usf` `SHADOW_DEPTH_SHADER`).
+
+**실시간 sky light capture(RS-T27).** 장면에 sky 메시가 있으면 대기 CS 대신 sky 메시를 찍는다(UE `ReflectionEnvironmentRealTimeCapture.cpp:743`).
+
+- 장면 capture와 같은 face view 여섯으로 찍는다(30.3절 RS7b5c2의 길). 이 view는 Sky 묶음만 그린다. 깊이 쓰기가 없으므로 안개는 무한히 먼 값으로 걸리고 구름은 가려지지 않는다.
+- 노출은 실시간 capture와 같은 2⁻⁴이고, near는 capture 근평면이다. 안개와 구름은 실시간 capture 표시(`visibleInRealTimeSkyCaptures`)를 따른다.
+- 시간 분할을 켰으면 12프레임마다, 껐으면 매 프레임 다시 찍는다. 처음과 크기가 바뀐 때는 바로 찍는다. 장면 적재를 기다리지 않는다.
+- **UE와 다른 점(FUD3).** UE는 프레임마다 면 일부를 찍는다. Rocks는 12프레임에 한 번 여섯 면을 모두 찍는다. 갱신 간격은 같다. UE는 주 view에 보이는 sky 메시만 찍고, Rocks는 장면의 sky 메시를 모두 찍는다. UE는 capture 깊이 버퍼를 쓰고, Rocks는 겹친 sky 메시를 주 view처럼 그리는 순서로 쌓는다.
+
+**프리미티브 표시 셋.** 컴포넌트에 있으나 렌더러에 오지 않던 값이다.
+
+| 컴포넌트 | 플래그 | 뜻 |
+|---|---|---|
+| `renderInMainPass` 거짓 | `RenderInstanceNoMainPass` | depth·velocity·base·sky·물·반투명·Wireframe 묶음에서 빠진다. 그림자와 custom depth는 남는다 |
+| `visibleInReflectionCaptures` 거짓 | `RenderInstanceNoReflectionCapture` | 반사 capture와 장면 sky light capture view에서 뺀다 |
+| `visibleInRealTimeSkyCaptures` 거짓 | `RenderInstanceNoRealTimeSkyCapture` | 실시간 sky light capture view에서 뺀다 |
+
+**공중 원근 지평선(RS-T30).** UE와 같은 식이라 그대로 둔다. `SkyAerialPerspectiveVolumeCompute`를 UE `RenderCameraAerialPerspectiveVolumeCS`(`SkyAtmosphere.usf:1535`)와 줄마다 대조했다. 지면 아래·지평선 너머 판정, 카메라 0.02 km 올리기, 지평선 맞은편 점, 지면에 붙이기가 모두 같다. 칸 사이 값이 튀는 폭은 재지 않았다.
+
+**시험.** 단위: sky section의 항목 목록, 세 플래그의 묶음·가시 행, `hasSkyMaterial`과 대기 표지, capture view의 `renderInMainPass` 무시, 실시간 capture 주기, isSky 재질 규칙 오류 셋(Lit, 반투명, 둘 다). 화면: 장면 SK(sky 돔 + 불투명 판 + 안개)를 Forward+와 Deferred로 그린다. 돔 화소는 emissive × 안개(무한 거리)이고 대기의 하늘색이 섞이지 않는다. 판은 돔 앞에 있다. 돔이 카메라에서 가까워도(100 m) 결과가 같다. 실시간 capture의 cube가 돔 색이다.

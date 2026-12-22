@@ -165,6 +165,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
         desc.domain == MaterialDomain::DeferredDecal ? translation.decalWrites : uint8{0};
     out.decalResponse =
         desc.domain == MaterialDomain::Surface ? desc.decalResponse : DecalResponse::None;
+    out.isSky = desc.domain == MaterialDomain::Surface && desc.isSky;
     out.clearCoatBottomNormal = translation.clearCoatBottomNormal;
     out.irisNormal = translation.irisNormal;
     out.forwardScreenSpaceReflections = translation.forwardScreenSpaceReflections;

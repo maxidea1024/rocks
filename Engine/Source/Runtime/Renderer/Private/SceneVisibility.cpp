@@ -24,7 +24,7 @@ bool IsInstanceVisible(const BoxSphereBounds<double>& worldBounds, uint32 flags,
 
 Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view,
                                 WorkerScheduler& scheduler, Allocator& scratch,
-                                Array<uint32>& visibleRows) noexcept {
+                                Array<uint32>& visibleRows, uint32 hiddenFlags) noexcept {
     visibleRows.Clear();
     const uint32 rows = scene.RowCount();
     Array<uint8> visible(scratch);
@@ -36,11 +36,11 @@ Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view
     options.minBatchSize = VisibilityMinBatchRows;
     auto done = ParallelFor(
         scheduler, scratch, rows,
-        [&scene, &view, &visible](usize begin, usize end) noexcept {
+        [&scene, &view, &visible, hiddenFlags](usize begin, usize end) noexcept {
             for (usize row = begin; row < end; ++row) {
                 const uint32 index = static_cast<uint32>(row);
                 visible[row] =
-                    scene.IsRowAlive(index) &&
+                    scene.IsRowAlive(index) && (scene.Flags(index) & hiddenFlags) == 0 &&
                             IsInstanceVisible(scene.WorldBounds(index), scene.Flags(index),
                                               scene.MaxDrawDistance(index), view)
                         ? 1

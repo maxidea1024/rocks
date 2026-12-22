@@ -64,10 +64,13 @@ enum class MeshPass : uint8 {
     // custom depth(51.9.5절 PP6b — custom depth를 켠 행의 section만)다. CustomDepthMaterialNeeded
     // section은 section 머티리얼(DepthPassVertex·DepthPassPixel), 나머지는 머티리얼 없이 위치 전용
     // depth 셰이더로 그린다. custom depth 쓰기를 켜지 않은 반투명 section은 항목이 없다.
-    CustomDepth = 17
+    CustomDepth = 17,
+    // 하늘 메시(53.2절 FU2 — UE EMeshPass::SkyPass, isSky section만)다. base pass 셰이더로 base
+    // pass의 마지막에 그리고 깊이는 시험만 한다. depth·velocity·base·그림자 항목이 없다.
+    Sky = 18
 };
 
-inline constexpr uint32 MeshPassCount = 18;
+inline constexpr uint32 MeshPassCount = 19;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

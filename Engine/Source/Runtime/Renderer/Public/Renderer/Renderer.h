@@ -109,9 +109,12 @@ struct SkyLightFrame {
     uint32 resolution = 0;
     float exposure = 1.0f;
     float colorScale = 1.0f;
-    // 실시간이 아닌 CapturedScene이라 capture view가 장면을 찍는가(30.3절 RS7b5c2 — capture CS를
-    // 돌리지 않는다)와, 이번 프레임에 그 face view 6개가 Views()의 firstCaptureView부터 있는가다.
+    // CapturedScene을 capture view가 찍는가(실시간이 아닌 sky — 30.3절 RS7b5c2, 하늘 메시가 있는
+    // 실시간 sky — 53.2절 FU2. capture CS를 돌리지 않는다)와, 그 view가 하늘 메시만 그리는
+    // 실시간 capture인가와, 이번 프레임에 그 face view 6개가 Views()의 firstCaptureView부터
+    // 있는가다.
     bool sceneCapture = false;
+    bool skyMeshes = false;
     bool captureViews = false;
     uint32 firstCaptureView = 0;
     // 그 view의 near(cm — 문턱 거리, capture 근평면보다 작으면 근평면)다.
@@ -321,13 +324,14 @@ struct RenderViewResult {
         : localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
           visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
-          distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
-          customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
-          hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
-          lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
-          hitProxyElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
-          terrainDraws(allocator), postMaterials(allocator), postMaterialConstants(allocator) {
+          materialDepthBatches(allocator), baseBatches(allocator), skyBatches(allocator),
+          translucentBatches(allocator), distortionBatches(allocator), waterBatches(allocator),
+          wireframeBatches(allocator), customDepthBatches(allocator),
+          volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
+          selectionBatches(allocator), lights(allocator), lightGrid(allocator),
+          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
+          visibleTerrain(allocator), terrainLods(allocator), terrainDraws(allocator),
+          postMaterials(allocator), postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -419,6 +423,10 @@ struct RenderViewResult {
     Array<InstanceBatch> materialDepthBatches;
     // base pass 묶음(Draw section 전부 — 23.5절)이다.
     Array<InstanceBatch> baseBatches;
+    // 하늘 메시 묶음(53.2절 FU2 — base pass 끝, 깊이 쓰기 없음)과 하나라도 있는가다. 있으면 대기
+    // pass가 하늘 화소를 그리지 않는다(UE bSceneHasSkyMaterial ∧ 보이는 하늘 메시).
+    Array<InstanceBatch> skyBatches;
+    bool hasSkyMaterial = false;
     // 투명 묶음(28.3절 — 뒤 → 앞 거리 정렬, 묶음마다 인스턴스 1, 간추리기 없음)이다.
     Array<InstanceBatch> translucentBatches;
     // 굴절 누적 묶음(28.4절 RS5c — 투명과 같은 규칙)이다.
@@ -962,10 +970,16 @@ private:
     Result<void> BuildTerrain(const RenderScene& scene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
-    // 같이 쓴다. capture view(reflectionCapture)는 반사 capture를 셰이딩하지 않는다(30.3절).
+    // 같이 쓴다. capture view는 반사 capture를 셰이딩하지 않는다(30.3절). SkyMeshes는 실시간 sky
+    // light capture의 face view다(53.2절 FU2 — 하늘 메시·안개·구름만).
+    enum class ViewCaptureKind : uint8 {
+        None,
+        Reflection,
+        SkyMeshes
+    };
     Result<void> AddViewResult(const RenderScene& scene, const GpuScene& gpuScene, uint64 frame,
                                const RenderView& view, bool historyReset,
-                               const RenderView& previous, bool reflectionCapture,
+                               const RenderView& previous, ViewCaptureKind capture,
                                uint32& skipped) noexcept;
     // 반사 capture 계획과 프레임 값(30.3절 RS7b2)이다.
     Result<void> PlanReflectionCaptures(RenderScene& scene) noexcept;
@@ -1133,6 +1147,8 @@ private:
     uint32 maxReflectionCaptures_;
     uint32 reflectionCaptureResolution_;
     uint32 reflectionCapturesPerFrame_;
+    // 하늘 메시 실시간 capture의 주기를 정한다(53.2절 FU2 — RendererGpu와 같은 값).
+    SkyLightTimeSliceSettings skyLightTimeSlice_{};
     // capture 한도 넘침을 알린 직전 수(바뀔 때 Warning 한 번)다.
     uint32 lastCapturesDropped_ = 0;
     // 장면 준비 전이라 capture를 미뤘음을 알렸는가(Info — 미루기가 끝나면 다시 알릴 수 있다)다.

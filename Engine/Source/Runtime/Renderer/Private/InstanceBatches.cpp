@@ -96,8 +96,8 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
                                         Span<const uint32> visibleRows, MeshPass pass,
                                         const Vec3d& cameraLocation, usize maxIndices,
                                         Allocator& scratch, Array<uint32>& indices,
-                                        Array<InstanceBatch>& batches,
-                                        Array<uint32>* candidates) noexcept {
+                                        Array<InstanceBatch>& batches, Array<uint32>* candidates,
+                                        uint32 hiddenFlags) noexcept {
     // 정렬 항목(거리 제곱 — 내림차순)이다.
     struct TranslucentEntry {
         double distanceSquared = 0.0;
@@ -109,7 +109,7 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
     Array<TranslucentEntry> entries(scratch);
     for (const uint32 row : visibleRows) {
         const uint32 gpuRow = gpuScene.GpuRowOf(row);
-        if (gpuRow == NoGpuSceneRow) {
+        if (gpuRow == NoGpuSceneRow || (scene.Flags(row) & hiddenFlags) != 0) {
             continue;
         }
 
@@ -181,12 +181,14 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                      usize maxIndices, Allocator& scratch, Array<uint32>& indices,
                                      Array<InstanceBatch>& batches, bool movingOnly,
                                      Array<uint32>* candidates, uint32 candidateGroup,
-                                     const InstanceScreenSizeLimit* sizeLimit) noexcept {
+                                     const InstanceScreenSizeLimit* sizeLimit,
+                                     uint32 hiddenFlags) noexcept {
     Array<BatchEntry> entries(scratch);
     for (usize candidate = 0; candidate < visibleRows.Size(); ++candidate) {
         const uint32 row = visibleRows[candidate];
         const uint32 gpuRow = gpuScene.GpuRowOf(row);
-        if (gpuRow == NoGpuSceneRow || (movingOnly && !IsInstanceMoving(scene, row))) {
+        if (gpuRow == NoGpuSceneRow || (movingOnly && !IsInstanceMoving(scene, row)) ||
+            (scene.Flags(row) & hiddenFlags) != 0) {
             continue;
         }
 
@@ -211,7 +213,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             // item을 다시 만들지 않는다).
             // contact shadow 시전(34.2절 RS10e1 — UE proxy CastShadow ∧ bCastContactShadow)도 base
             // pass만 나눈다(그리기마다 GBuffer per-object 값 하나). holdout(46.5절 HO2)은 base
-            // pass와 물 pass(46.8절 HO5 — UE 물도 불투명 base pass다)만 나눈다(그리기 flag 하나).
+            // pass·하늘(53.2절)과 물 pass(46.8절 HO5 — UE 물도 불투명 base pass다)만 나눈다(그리기
+            // flag 하나).
             const uint32 instanceFlags = scene.Flags(row);
             uint32 passKey = 0;
             if (pass == MeshPass::BasePass) {
@@ -222,7 +225,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                : 0u;
             }
 
-            if (pass == MeshPass::BasePass || pass == MeshPass::SingleLayerWater) {
+            if (pass == MeshPass::BasePass || pass == MeshPass::Sky ||
+                pass == MeshPass::SingleLayerWater) {
                 passKey |=
                     (instanceFlags & RenderInstanceAlphaHoldout) != 0 ? BatchFlagAlphaHoldout : 0u;
             }

@@ -650,10 +650,12 @@ inline constexpr uint32 VolumetricFogFlagPrevConservativeDepth = 1u << 3;
 // 반사 capture view, SkyAtmosphereCommon.ush:54)와 AP CS가 Mie·Rayleigh 분리 볼륨을 쓰는가(44.5f절
 // VC6a2 — 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0)다. 360은 AP 볼륨이 위도·경도
 // 셀인가다 (44.5f절 VC6d2 — 실시간 sky light capture 구름의 capture 위치 볼륨, UE
-// RealTimeReflection360Mode).
+// RealTimeReflection360Mode). SkipSkyPixels는 하늘 메시가 보이는 view라 대기 pass가 깊이 0인 화소를
+// 그대로 두는가다(53.2절 FU2).
 inline constexpr uint32 SkyAtmosphereFlagAerialPerspectiveOnSurfaces = 1u << 0;
 inline constexpr uint32 SkyAtmosphereFlagSeparatedAerialPerspective = 1u << 1;
 inline constexpr uint32 SkyAtmosphereFlag360AerialPerspective = 1u << 2;
+inline constexpr uint32 SkyAtmosphereFlagSkipSkyPixels = 1u << 3;
 
 // sky atmosphere 상수 slot `SkyAtmosphere`다(Renderer 28.5절 RS5d2 — view마다 블록 하나, 수명
 // PerFrame, UE FAtmosphereUniformShaderParameters·FSkyAtmosphereInternalCommonParameters·view 몫을

@@ -104,7 +104,7 @@
 | `bCastRayTracedShadows` | 1077 | `traits.castRayTracedShadows` | 필드(효과는 Renderer) | ray tracing(M8) |
 | `bUseTranslucencyVertexFog` | 1081 | `traits.translucencyVertexFog` | 필드(효과는 Renderer) | Renderer 안개 |
 | `bApplyCloudFogging` | 1085 | `traits.applyCloudFogging` | 필드(효과는 Renderer) | Renderer 대기 |
-| `bIsSky` | 1089 | `traits.isSky` | 필드(효과는 Renderer) | Renderer 하늘 |
+| `bIsSky` | 1089 | `traits.isSky` | 필드(효과는 Renderer) | Renderer 53.2절(끝남 — Unlit·Opaque·Masked만) |
 | `bComputeFogPerPixel` | 1093 | `traits.fogPerPixel` | 필드(효과는 Renderer) | Renderer 안개 |
 | `bOutputTranslucentVelocity` | 1097 | `traits.outputTranslucentVelocity` | 필드(효과는 Renderer) | Renderer velocity |
 | `bIsTranslucencyVelocityFromDepth` | 1104 | `traits.translucencyVelocityFromDepth` | 필드(효과는 Renderer) | Renderer velocity |

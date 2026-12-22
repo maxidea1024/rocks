@@ -32,11 +32,13 @@ ROCKS_RENDERER_API bool IsInstanceVisible(const BoxSphereBounds<double>& worldBo
                                           double maxDrawDistance, const RenderView& view) noexcept;
 
 // scene의 살아 있는 행 가운데 보이는 행을 visibleRows에 오름차순으로 채운다(앞 내용은 지운다).
-// scratch는 ParallelFor helper 본문과 행 마커 배열을 할당한다(여러 스레드 해제 지원). 오류: 할당
-// 실패.
+// hiddenFlags의 RenderInstanceFlag 하나라도 켠 행은 보이지 않는다(capture view가 반사·하늘 capture
+// 표시를 준다 — 53.2절). scratch는 ParallelFor helper 본문과 행 마커 배열을 할당한다(여러 스레드
+// 해제 지원). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view,
                                                    WorkerScheduler& scheduler, Allocator& scratch,
-                                                   Array<uint32>& visibleRows) noexcept;
+                                                   Array<uint32>& visibleRows,
+                                                   uint32 hiddenFlags = 0) noexcept;
 
 // 지형 테이블의 보이는 행을 visibleRows에 오름차순으로 채운다(Docs/Design/Renderer 45.2.9절 TNR1b3
 // — 앞 내용은 지운다). 살아 있고 GPU 행과 LOD 칸이 있는 행 가운데 IsInstanceVisible(world bounds,

@@ -958,6 +958,8 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     sections.missingDefault = 0;
     waiting_ -= sections.waiting;
     sections.waiting = 0;
+    skySections_ -= sections.sky;
+    sections.sky = 0;
     sections.occlusionExempt = false;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
@@ -1083,6 +1085,20 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
             continue;
         }
 
+        // 하늘 section(53.2절 FU2)은 base pass 끝에서 깊이 쓰기 없이 그린다. 그림자도 없다(UE
+        // ShouldIncludeMaterialInDefaultOpaquePass — 모든 불투명 pass가 하늘을 뺀다).
+        if (SkyPassNeeded(material->traits)) {
+            sections.occlusionExempt = sections.occlusionExempt || material->traits.usesWpo;
+            (void)sections.items.TryPushBack(
+                DrawItemKey{MeshPass::Sky, mesh_[row], cull, id, section});
+            (void)sections.items.TryPushBack(
+                WireframeItem(material->traits, mesh_[row], cull, id, section));
+            (void)sections.items.TryPushBack(
+                HitProxyItem(MeshPass::HitProxy, material->traits, mesh_[row], cull, id, section));
+            ++sections.sky;
+            continue;
+        }
+
         const bool materialDepth = DepthPassVertexNeeded(material->traits);
         sections.occlusionExempt = sections.occlusionExempt || material->traits.usesWpo;
         const RenderMeshId mesh = mesh_[row];
@@ -1111,6 +1127,7 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     velocityExcluded_ += sections.velocityExcluded;
     missingDefault_ += sections.missingDefault;
     waiting_ += sections.waiting;
+    skySections_ += sections.sky;
     ++drawItemRebuilds_;
 }
 
@@ -1131,6 +1148,8 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
     sections.missingDefault = 0;
     waiting_ -= sections.waiting;
     sections.waiting = 0;
+    skySections_ -= sections.sky;
+    sections.sky = 0;
     sections.materials.Clear();
     sections.states.Clear();
     sections.items.Clear();

@@ -768,6 +768,19 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     component.CastsVolumetricTranslucentShadow()) {
                     flags |= render::RenderInstanceCastVolumetricTranslucentShadow;
                 }
+
+                // 주 pass·반사 capture·실시간 하늘 capture 표시(Renderer 53.2절 FU2 — 기본 참)다.
+                if (!component.RendersInMainPass()) {
+                    flags |= render::RenderInstanceNoMainPass;
+                }
+
+                if (!component.IsVisibleInReflectionCaptures()) {
+                    flags |= render::RenderInstanceNoReflectionCapture;
+                }
+
+                if (!component.IsVisibleInRealTimeSkyCaptures()) {
+                    flags |= render::RenderInstanceNoRealTimeSkyCapture;
+                }
             });
         // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.
         if (mark != EditorSelectionMark::None) {

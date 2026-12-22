@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 14;
+inline constexpr uint32 MaterialShaderTraitsVersion = 15;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -106,6 +106,9 @@ struct MaterialShaderTraits {
     // 후처리 머티리얼의 emissive에 렌더러가 pre-exposure를 곱한다(Renderer 51.9.6절 PP6c, 버전 13).
     // 자리가 tone map 앞이고 배율을 끄지 않았고 Modulate가 아닌 PostProcess 영역만 true다.
     bool postPreExposedOutput = false;
+    // 하늘을 대신하는 메시다(Renderer 53.2절 FU2 — UE IsSky, 버전 15). Surface 영역만 값이 있다.
+    // 렌더러는 깊이를 쓰지 않는 sky pass로만 그린다.
+    bool isSky = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

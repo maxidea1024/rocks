@@ -2463,6 +2463,21 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
+    // 하늘 규칙이다(Renderer 53.2절 FU2 — UE MaterialShared.cpp:6427). 배경을 온전히 대신해야 한다.
+    if (surfaceDomain && input_.traits.isSky &&
+        (shadingModels_ != (1u << static_cast<uint32>(ShadingModel::Unlit)) ||
+         (input_.traits.blendMode != BlendMode::Opaque &&
+          input_.traits.blendMode != BlendMode::Masked))) {
+        if (auto reported =
+                Report(nodegraph::GraphDiagnosticSeverity::Error,
+                       MaterialDiagnosticCode::ShadingModelRule, outputNode_->id, Name(),
+                       "Sky materials must be opaque or masked, and unlit; they "
+                       "replace the background completely");
+            !reported) {
+            return reported;
+        }
+    }
+
     if (auto budget = CheckInterpolantBudget(); !budget) {
         return budget;
     }

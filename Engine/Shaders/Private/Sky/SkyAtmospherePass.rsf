@@ -2,7 +2,8 @@
 // SkyAtmosphere.usf RenderSkyAtmosphereRayMarchingPS의 FASTSKY·FASTAERIALPERSPECTIVE 경로). FullscreenTriangleVertex와
 // 짝이고 렌더 타깃은 SceneColor 하나(블렌드 One·SrcAlpha, RGB만 — dst = L + dst × T)다. 픽셀마다:
 //   1. 깊이가 0(하늘)이면 대기 광원 둘의 원반 + 하늘(카메라가 대기 안이면 sky view LUT, 밖이면 직접 ray march)이고
-//      transmittance는 1(LUT 경로) 또는 적분 값이다.
+//      transmittance는 1(LUT 경로) 또는 적분 값이다. 하늘 메시가 보이는 view(53.2절 FU2 — UE
+//      bSceneHasSkyMaterial)는 그 화소를 그대로 둔다.
 //   2. 깊이가 있으면 깊이에서 되돌린 위치의 AP 볼륨 조회다.
 //   3. 휘도에 노출 전 배율을 곱하고 10비트 float 최대 × 0.5에서 자른다(UE PrepareOutput, alpha 전파 끔).
 // CPU 참조는 Renderer/SkyAtmosphere.cpp EvaluateSkyAtmospherePixel이다.
@@ -96,6 +97,13 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth) {
         }
     }
 
+    // 하늘 메시가 그 화소를 이미 채웠다(빛 0, transmittance 1, 전파 view의 coverage 0).
+    const bool skip = depth <= 0.0 && (atmosphereFlags.x & SkyAtmosphereFlagSkipSkyPixels) != 0u;
+    if (skip) {
+        luminance = float3(0.0, 0.0, 0.0);
+        transmittance = 1.0;
+    }
+
     float3 output = min(luminance * preExposure, SkyMaxOutputLuminance);
     float alpha = transmittance;
     // 출력 알파 전파(46.6절 HO3 — UE PrepareOutput·UpdateVisibleSkyAlpha, SkyAtmosphere.usf:879–907)면
@@ -104,7 +112,7 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth) {
     if (ViewPropagatesAlpha()) {
         const bool holdout = SkyAtmosphereHoldoutActive();
         output = holdout ? float3(0.0, 0.0, 0.0) : output;
-        alpha = depth > 0.0 || holdout ? 1.0 - transmittance : 1.0;
+        alpha = depth > 0.0 || holdout || skip ? 1.0 - transmittance : 1.0;
     }
 
     return float4(output, alpha);

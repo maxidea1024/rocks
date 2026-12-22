@@ -91,24 +91,28 @@ struct InstanceScreenSizeLimit {
 // scratch는 정렬용 임시 목록을 할당한다. movingOnly면 IsInstanceMoving인 행만 넣는다(velocity pass
 // — 22.9절). candidates가 있으면 indices에 붙인 항목마다 (visibleRows 안 번호 | candidateGroup)을
 // 나란히 붙인다(27.4절 — 둘의 길이가 같게 유지된다). sizeLimit이 있으면 화면에서 그보다 작은 행을
-// 뺀다. 오류: 할당 실패.
-ROCKS_RENDERER_API Result<uint32> AppendInstanceBatches(
-    const RenderScene& scene, const GpuScene& gpuScene, Span<const uint32> visibleRows,
-    MeshPass pass, usize maxIndices, Allocator& scratch, Array<uint32>& indices,
-    Array<InstanceBatch>& batches, bool movingOnly = false, Array<uint32>* candidates = nullptr,
-    uint32 candidateGroup = 0, const InstanceScreenSizeLimit* sizeLimit = nullptr) noexcept;
+// 뺀다. hiddenFlags의 RenderInstanceFlag 하나라도 켠 행은 넣지 않는다(주 pass 묶음이
+// RenderInstanceNoMainPass를 준다 — Renderer 53.2절). 오류: 할당 실패.
+ROCKS_RENDERER_API Result<uint32>
+AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
+                      Span<const uint32> visibleRows, MeshPass pass, usize maxIndices,
+                      Allocator& scratch, Array<uint32>& indices, Array<InstanceBatch>& batches,
+                      bool movingOnly = false, Array<uint32>* candidates = nullptr,
+                      uint32 candidateGroup = 0, const InstanceScreenSizeLimit* sizeLimit = nullptr,
+                      uint32 hiddenFlags = 0) noexcept;
 
 // 투명 묶음을 붙인다(28.3절 RS5b): visibleRows의 pass(Translucent·Distortion — 28.4절) 항목마다
 // 묶음 하나(인스턴스 1)를
 // 카메라(world cm) → world bounds 중심 거리 내림차순(UE SortByDistance), 같으면 행·section·항목
 // 오름차순으로 indices·batches 끝에 붙인다. candidates가 있으면 후보 그룹 0(간추리기 없음)을
-// 나란히 붙인다. 성공 값은 상한(maxIndices) 때문에 건너뛴 묶음 수다. 오류: 할당 실패.
+// 나란히 붙인다. 성공 값은 상한(maxIndices) 때문에 건너뛴 묶음 수다. hiddenFlags는
+// AppendInstanceBatches와 같다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<uint32>
 AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
                          Span<const uint32> visibleRows, MeshPass pass, const Vec3d& cameraLocation,
                          usize maxIndices, Allocator& scratch, Array<uint32>& indices,
-                         Array<InstanceBatch>& batches,
-                         Array<uint32>* candidates = nullptr) noexcept;
+                         Array<InstanceBatch>& batches, Array<uint32>* candidates = nullptr,
+                         uint32 hiddenFlags = 0) noexcept;
 
 // velocity를 그릴 만큼 움직였는가다(현재·이전 local→world 행렬 성분 차의 최댓값 > 1e-4 — UE
 // VelocityRendering.cpp:899–915, Renderer 22.9절). 이번 프레임에 pose가 바뀐 skinned 행도

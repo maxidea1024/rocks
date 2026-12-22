@@ -5195,7 +5195,8 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                 out.irradiance = irradiance.Value();
                 // 찍게 한 값과 찍힌 cube가 다르면(그 프레임이 기록 전에 실패했다 — 리뷰 반영)
                 // 옛 cube로 그리고 다시 찍게 한다(적재 대기 중에는 무해하다).
-                if (!SameSkyLightCapture(buffers.skyCaptured, frame.desc) &&
+                // 실시간 하늘 메시 capture(53.2절)는 주기마다 다시 찍으므로 값 변화를 보지 않는다.
+                if (!frame.skyMeshes && !SameSkyLightCapture(buffers.skyCaptured, frame.desc) &&
                     !skySceneCaptureUnrenderable_) {
                     renderer_->RetrySkyLightCapture(scene, SkyLightCaptureRetry::CubeMissing);
                 }
@@ -6752,6 +6753,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         declareSystemTextures(accesses);
 
+        // 하늘 메시(53.2절 FU2)는 base pass 셰이더·대상을 쓰고 깊이 상태만 다르다.
+        const bool basePass = pass == MeshPass::BasePass || pass == MeshPass::Sky;
         Array<GraphTexture> declared(*allocator_);
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
@@ -6878,7 +6881,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
-            if (pass == MeshPass::BasePass && gbuffer && !layered) {
+            if (basePass && gbuffer && !layered) {
                 const uint8 failure = GBufferDrawFailure(*passes, gbufferD, device.Caps().features);
                 writesGBufferD = WritesGBufferD(passes->gbuffer);
                 if (failure != 0) {
@@ -6900,7 +6903,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : pass == MeshPass::Wireframe              ? passes->wireframe
                 : pass == MeshPass::EditorSelection        ? passes->editorSelection
                 : IsEditorMeshPass(pass)                   ? passes->hitProxy
-                : pass != MeshPass::BasePass               ? passes->depth
+                : !basePass                                ? passes->depth
                 : layered                                  ? passes->layeredGBuffer
                 : gbuffer                                  ? passes->gbuffer
                                                            : passes->base;
@@ -6980,7 +6983,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 Span<const graphics::VertexAttribute>(layout.attributes, layout.attributeCount);
             request.state.layout.streams =
                 Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
-            if (pass == MeshPass::BasePass) {
+            if (basePass) {
                 if (layered) {
                     SetLayeredBasePassColorTargets(request.state);
                 } else {
@@ -6996,7 +6999,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     depth.depthCompare = graphics::CompareFunction::Equal;
                 }
 
-                request.state.depthStencil = WithReceiveDecalStencil(depth);
+                // 하늘은 깊이를 쓰지 않고 decal도 받지 않는다(UE SkyPassRendering.cpp —
+                // DepthRead·GreaterEqual).
+                request.state.depthStencil =
+                    pass == MeshPass::Sky ? DepthRead() : WithReceiveDecalStencil(depth);
             } else if (pass == MeshPass::Translucent) {
                 // 투명(28.3절): SceneColor 하나, 깊이 시험만(쓰기 없음), 머티리얼 블렌드 모드의
                 // UE 블렌드다.
@@ -7119,7 +7125,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (pass == MeshPass::TranslucencyVolumeMark) {
                 request.state.bindings.writableTextures[0] = TranslucencyVolumeMarkInnerName;
                 request.state.bindings.writableTextures[1] = TranslucencyVolumeMarkOuterName;
-            } else if (pass == MeshPass::BasePass && layered) {
+            } else if (basePass && layered) {
                 request.state.bindings.writableTextures[0] = LayeredStorageName;
             }
 
@@ -7272,9 +7278,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                     : pass == MeshPass::CustomDepth ? batch.customStencilValue
                                                                     : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
-            draw.alphaHoldout = (pass == MeshPass::BasePass || pass == MeshPass::Translucent ||
-                                 pass == MeshPass::SingleLayerWater) &&
-                                batch.alphaHoldout;
+            draw.alphaHoldout =
+                (basePass || pass == MeshPass::Translucent || pass == MeshPass::SingleLayerWater) &&
+                batch.alphaHoldout;
             draw.translucentHoldoutPass =
                 pass == MeshPass::Translucent && translucentBlend == TranslucentBlendPass::Holdout;
             draw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
@@ -8922,7 +8928,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         culling.totalIndices = static_cast<uint32>(renderer_->InstanceIndices().Size());
         {
             const Array<InstanceBatch>* lists[] = {&view.batches, &view.materialDepthBatches,
-                                                   &view.velocityBatches, &view.baseBatches};
+                                                   &view.velocityBatches, &view.baseBatches,
+                                                   &view.skyBatches};
             uint32 begin = culling.totalIndices;
             uint32 end = 0;
             for (const Array<InstanceBatch>* list : lists) {
@@ -8948,7 +8955,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(!starts ? starts.Error() : rows.Error());
             }
 
-            // view 묶음은 InstanceIndices에 이어 붙는다(Renderer::BuildViews — view마다 네 목록을
+            // view 묶음은 InstanceIndices에 이어 붙는다(Renderer::BuildViews — view마다 이 목록들을
             // 차례로, 그림자는 모든 view 뒤). 범위 안 항목이 모두 이 view 묶음이어야 간추리기가
             // 다른 view 후보 번호를 읽지 않는다 — 계약 위반은 크게 알린다.
             uint32 covered = 0;
@@ -9689,21 +9696,39 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 다층 저장 view는 화소 데이터 단어 셋과 최상층 데이터를 색 타깃으로, 나머지를 저장
         // 이미지로 쓴다(LayeredSurface 8.6절). 저장 이미지 쓰기는 앞당긴 깊이 시험으로 거르므로
         // 그 view는 늘 prepass다. GBuffer A–D는 바로 뒤 해독 pass가 채운다(8.7절).
+        // 하늘 메시(53.2절 FU2)는 같은 pass의 마지막 그리기다.
         const auto addBasePass = [&]() noexcept -> Result<void> {
             GraphPassAccesses baseAccesses(graph);
+            // 대상·저장 크기를 정할 때는 하늘 묶음도 base 묶음으로 센다.
+            const usize surfaceBatchCount = view.baseBatches.Size() + view.skyBatches.Size();
+            auto surfaceBatchArray = graph.Arena().TryNewArray<InstanceBatch>(
+                surfaceBatchCount > 0 ? surfaceBatchCount : 1u);
+            if (!surfaceBatchArray) {
+                return Result<void>::Failure(surfaceBatchArray.Error());
+            }
+
+            for (usize index = 0; index < surfaceBatchCount; ++index) {
+                surfaceBatchArray.Value()[index] =
+                    index < view.baseBatches.Size()
+                        ? view.baseBatches[index]
+                        : view.skyBatches[index - view.baseBatches.Size()];
+            }
+
+            const Span<const InstanceBatch> surfaceBatches(surfaceBatchArray.Value().Data(),
+                                                           surfaceBatchCount);
             // GBuffer D는 이 view의 GBuffer PS 가운데 D를 쓰는 것이 있을 때만 붙인다(32.3절 RS9a1).
             // 다층 저장 view는 D 모델이 있을 때 해독 pass가 D를 쓴다.
             // view shading model mask(32.6.13절 RS9b2b — 재합성 pass 요구)다.
             output.shadingModelMask =
-                deferred ? ViewShadingModelMask(device, view.baseBatches.View(), layeredView) : 0u;
+                deferred ? ViewShadingModelMask(device, surfaceBatches, layeredView) : 0u;
             const bool gbufferD =
                 layeredView ? (output.shadingModelMask & GBufferCustomDataShadingModels) != 0
-                            : deferred && ViewNeedsGBufferD(device, view.baseBatches.View());
+                            : deferred && ViewNeedsGBufferD(device, surfaceBatches);
             // GBuffer 저장 view에는 DBuffer가 없어(Deferred decal은 GBuffer에 쓴다 — 30.5절)
             // 머티리얼 DBuffer 조회가 (0, 0, 0, 1)이다(28.7.2절 RS5f2b — UE r.DBuffer 0과 같다).
             // 조용히 그 값이 되지 않게 처음 하나를 알린다.
             if (!dbufferView && !deferredDBufferLookupReported_) {
-                for (const InstanceBatch& batch : view.baseBatches.View()) {
+                for (const InstanceBatch& batch : surfaceBatches) {
                     const RenderMaterial* table = renderer_->Materials().Find(batch.material);
                     if (table == nullptr || !table->traits.usesDBufferLookup) {
                         continue;
@@ -9725,13 +9750,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(baseDraws.Error());
             }
 
-            auto baseCopy = copyDraws(baseDraws.Value());
-            if (!baseCopy) {
-                return Result<void>::Failure(baseCopy.Error());
+            auto skyDraws = recordMaterialDraws(MeshPass::Sky, view.skyBatches.View(), baseAccesses,
+                                                deferred, gbufferD);
+            if (!skyDraws) {
+                return Result<void>::Failure(skyDraws.Error());
             }
 
-            auto baseArgs =
-                makeIndirect(baseCopy.Value(), baseDraws.Value().Size(), finalList.Value());
+            const usize baseDrawCount = baseDraws.Value().Size() + skyDraws.Value().Size();
+            auto combinedDraws =
+                graph.Arena().TryNewArray<DrawBatch>(baseDrawCount > 0 ? baseDrawCount : 1u);
+            if (!combinedDraws) {
+                return Result<void>::Failure(combinedDraws.Error());
+            }
+
+            DrawBatch* const surfaceDraws = combinedDraws.Value().Data();
+            usize drawAt = 0;
+            for (const DrawBatch& draw : baseDraws.Value()) {
+                surfaceDraws[drawAt++] = draw;
+            }
+
+            for (const DrawBatch& draw : skyDraws.Value()) {
+                surfaceDraws[drawAt++] = draw;
+            }
+
+            auto baseArgs = makeIndirect(surfaceDraws, baseDrawCount, finalList.Value());
             if (!baseArgs) {
                 return Result<void>::Failure(baseArgs.Error());
             }
@@ -9755,7 +9797,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             LayeredSurfaceTargets layeredTargets;
             GraphTexture layeredDepthCopy{};
             if (layeredView) {
-                const LayeredMaterialUse use = ViewLayeredUse(device, view.baseBatches.View());
+                const LayeredMaterialUse use = ViewLayeredUse(device, surfaceBatches);
                 output.layeredClosures = use.closures;
                 auto created =
                     CreateLayeredSurfaceTargets(graph,
@@ -9786,7 +9828,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 baseAccesses.TextureView(layeredTargets.storage,
                                          graphics::ResourceAccess::UavGraphics);
                 // PDO 머티리얼은 깊이 시험을 앞당길 수 없어 prepass 깊이 사본과 직접 비교한다.
-                if (LayeredStorageNeedsDepthCopy(device, view.baseBatches.View())) {
+                if (LayeredStorageNeedsDepthCopy(device, surfaceBatches)) {
                     auto copied = AddDepthToColorCopyPass(
                         graph, cache, *shaders_, msaaResolve_, depthAttachment,
                         IntVec2(static_cast<int32>(depthDesc.width),
@@ -9931,7 +9973,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             MeshPassRecord baseRecord = record;
             baseRecord.parameters = baseParameters;
-            baseRecord.draws = Span<const DrawBatch>(baseCopy.Value(), baseDraws.Value().Size());
+            baseRecord.draws = Span<const DrawBatch>(surfaceDraws, baseDrawCount);
             baseRecord.failures = baseFailures.Value();
             baseRecord.passLabel = "base pass";
             if (layeredView) {

@@ -118,6 +118,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     debugPrint_ = settings.debugPrint;
     voxelConeTracing_ = settings.voxelConeTracing;
     reflectionCapturesPerFrame_ = settings.reflectionCapturesPerFrame;
+    skyLightTimeSlice_ = settings.skyLightTimeSlice;
     lightAtlases_ = settings.lightAtlases;
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
@@ -866,13 +867,35 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
                              ? 1.0f / static_cast<float>(1 << SkyLightCaptureExposureLog2)
                              : 1.0f;
     skyLight_.colorScale = 1.0f / skyLight_.exposure;
-    skyLight_.sceneCapture = !specified && !skyLight_.desc.realTimeCapture;
+    // 하늘 메시가 있는 실시간 sky는 대기 계산 대신 그 메시를 찍는다(53.2절 FU2 — UE
+    // ReflectionEnvironmentRealTimeCapture.cpp:743).
+    skyLight_.skyMeshes = !specified && skyLight_.desc.realTimeCapture && scene.HasSkySections();
+    skyLight_.sceneCapture = !specified && (!skyLight_.desc.realTimeCapture || skyLight_.skyMeshes);
     if (!skyLight_.sceneCapture) {
         planned = SkySceneCaptureState{};
     }
 
     if (specified) {
         // 원본이 cube라 capture 위치의 대기·안개 상수를 쓰지 않는다.
+        return;
+    }
+
+    if (skyLight_.skyMeshes) {
+        // 시간 분할이면 한 바퀴(12프레임)마다, 아니면 매 프레임이다. 장면 적재를 기다리지 않는다
+        // (대기 capture와 같다 — 다음 주기에 갱신한다).
+        const bool restart = !planned.captured || planned.resolution != skyLight_.resolution ||
+                             !planned.desc.realTimeCapture;
+        ++planned.framesSinceCapture;
+        if (restart || !skyLightTimeSlice_.enabled ||
+            planned.framesSinceCapture >= SkyLightTimeSliceStateCount) {
+            planned.captured = true;
+            planned.framesSinceCapture = 0;
+            planned.resolution = skyLight_.resolution;
+            skyLight_.captureNearPlane = SkyLightCaptureNearPlane;
+            skyLight_.captureViews = true;
+        }
+
+        planned.desc = skyLight_.desc;
         return;
     }
 
@@ -1012,6 +1035,8 @@ void Renderer::BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept {
         out.view = made.Value();
         FillViewConstants(out.view, out.view, frame_, out.constants);
         out.constants.msaaSampleCount = 1;
+        // 구름 머티리얼의 반사 capture pass 조건이 참이다(53.2절 RS-T28).
+        out.constants.reflectionCaptureParameters.x = 1u;
         out.cloudConstants =
             ComputeVolumetricCloudConstants(cloud, atmosphere, volumetricCloud_, cloudView);
         // 직접 배치·jitter 없음(첫 표본 0.5 × step — UE VolumetricCloud.usf:797–805)이다.
@@ -1300,8 +1325,8 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         }
 
         const RenderView& previous = historyReset ? view : entry->previous;
-        if (auto added =
-                AddViewResult(scene, gpuScene, frame, view, historyReset, previous, false, skipped);
+        if (auto added = AddViewResult(scene, gpuScene, frame, view, historyReset, previous,
+                                       ViewCaptureKind::None, skipped);
             !added) {
             return added;
         }
@@ -1364,8 +1389,10 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
 
 Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& gpuScene,
                                      uint64 frame, const RenderView& view, bool historyReset,
-                                     const RenderView& previous, bool reflectionCapture,
+                                     const RenderView& previous, ViewCaptureKind capture,
                                      uint32& skipped) noexcept {
+    const bool reflectionCapture = capture != ViewCaptureKind::None;
+    const bool skyMeshes = capture == ViewCaptureKind::SkyMeshes;
     auto next = NextViewResult();
     if (!next) {
         return Result<void>::Failure(next.Error());
@@ -1518,7 +1545,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
     // Unlit·Wireframe 보기 모드는 안개·대기를 그리지 않는다(42.5a절 RN6a — UE Fog·Atmosphere show
     // flag 끔).
-    const bool fogDrawn = fog.present && result.view.lighting;
+    // 하늘 메시 capture는 실시간 capture 표시를 본다(53.2절 — 대기 capture CS와 같다).
+    const bool fogDrawn =
+        fog.present && result.view.lighting && (!skyMeshes || fog.visibleInRealTimeSkyCaptures);
     result.fog = fogDrawn;
     result.heightFog = fogDrawn;
     result.fogConstants = NoHeightFogConstants();
@@ -1527,12 +1556,15 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                                         HeightFogSunOf(scene.Lights()),
                                                         HeightFogAtmosphereOf(scene.Lights()));
         // 주 pass 숨김(44.5f절 VC6c1)은 반사 capture view가 아닐 때만이다.
-        ApplyHeightFogVisibility(result.fogConstants, fog, reflectionCapture);
+        if (!skyMeshes) {
+            ApplyHeightFogVisibility(result.fogConstants, fog, reflectionCapture);
+        }
     }
 
     // 볼륨 안개(40.5b절 VF2 — UE ShouldRenderVolumetricFog·SetupVolumetricFogGlobalData)다.
-    result.volumetricFog =
-        fogDrawn ? ComputeVolumetricFogView(fog, volumetricFog_, result.view) : VolumetricFogView{};
+    result.volumetricFog = fogDrawn && !skyMeshes
+                               ? ComputeVolumetricFogView(fog, volumetricFog_, result.view)
+                               : VolumetricFogView{};
     // sky volumetric 배율은 sky light가 없으면 0이다(40.5b절 VF2r — UE
     // SceneRendering.cpp:2110–2118).
     const RenderSkyLightDesc& fogSkyLight = scene.Lights().SkyLight();
@@ -1544,7 +1576,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // 지역 안개 볼륨(40.5e절 LFV1 — UE InitLocalFogVolumesForViews, Fog show flag와 같은 조건).
     // 보이는 볼륨이 있으면 height fog가 없어도 안개 pass를 돈다(해석 안개 = (0, 1)).
     LocalFogVolumeSettings fogVolumeSettings = localFogVolume_;
-    fogVolumeSettings.enabled = fogVolumeSettings.enabled && result.view.lighting;
+    fogVolumeSettings.enabled = fogVolumeSettings.enabled && result.view.lighting && !skyMeshes;
     if (auto built = BuildLocalFogVolumeView(scene.LocalFogVolumes(), fogVolumeSettings,
                                              result.view, result.localFogVolumes);
         !built) {
@@ -1555,8 +1587,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // 반사 capture view는 장면 height fog가 반사 capture에 보이지 않으면 fog pass를 돌지
     // 않는다(44.5f절 개정 451 — UE FogRendering.cpp:520–531, 그 pass가 합성하는 지역 안개 볼륨도
     // 빠진다).
-    result.fogPass =
-        result.fog && !(reflectionCapture && fogDrawn && !fog.visibleInReflectionCaptures);
+    result.fogPass = result.fog && !(capture == ViewCaptureKind::Reflection && fogDrawn &&
+                                     !fog.visibleInReflectionCaptures);
     // 볼륨 주입(40.5f절 LFV2 — UE ShouldRenderLocalFogVolumeInVolumetricFog)이다.
     result.localFogVolumes.intoVolumetricFog = localFogVolume_.renderIntoVolumetricFog &&
                                                result.volumetricFog.enabled &&
@@ -1646,9 +1678,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         const RenderLightTable& cloudLights = scene.Lights();
         const RenderVolumetricCloudDesc& cloud = cloudLights.VolumetricCloud();
         // 반사·sky capture view는 구름의 주 pass 마커를 보지 않는다(44.5f절 VC6c2 — UE :2905).
-        result.volumetricCloud = cloud.present && (cloud.renderInMainPass || reflectionCapture) &&
-                                 volumetricCloud_.enabled && result.view.lighting &&
-                                 !cloud.material.IsNull();
+        // 하늘 메시 capture는 실시간 capture 표시를 본다(53.2절).
+        const bool cloudShown = skyMeshes ? cloud.visibleInRealTimeSkyCaptures
+                                          : cloud.renderInMainPass || reflectionCapture;
+        result.volumetricCloud = cloud.present && cloudShown && volumetricCloud_.enabled &&
+                                 result.view.lighting && !cloud.material.IsNull();
         result.volumetricCloudMaterial = cloud.material;
         // 볼륨 렌더 타깃 방식과 추적 크기다(44.5c절 VC3 — 오프셋·history는 GPU가 정한다).
         result.volumetricCloudMode =
@@ -1718,8 +1752,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 테이블이 고른다)다.
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
     result.skyAtmosphere = atmosphere.present;
-    result.skyAtmosphereMainPass =
-        atmosphere.present && atmosphere.renderInMainPass && result.view.lighting;
+    // capture view는 주 pass 표시를 보지 않는다(53.2절 RS-T29 — UE SkyAtmosphere.usf:1005).
+    result.skyAtmosphereMainPass = atmosphere.present &&
+                                   (atmosphere.renderInMainPass || reflectionCapture) &&
+                                   result.view.lighting;
     result.skyAtmosphereView = SkyAtmosphereViewData{};
     result.skyAtmosphereConstants = SkyAtmosphereConstants{};
     // 직교 view의 대기 보정(UE IsOrthoProjection 갈래 — 하늘·AP·sky view LUT)은 28.5절 RS-T13이다
@@ -1793,13 +1829,22 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     if (auto visible =
-            ComputeVisibleRows(scene, result.view, *scheduler_, *allocator_, result.visibleRows);
+            ComputeVisibleRows(scene, result.view, *scheduler_, *allocator_, result.visibleRows,
+                               skyMeshes           ? RenderInstanceNoRealTimeSkyCapture
+                               : reflectionCapture ? RenderInstanceNoReflectionCapture
+                                                   : 0u);
         !visible) {
         return visible;
     }
 
     // 지형(45.2.9절 TNR1b3 — Wireframe view도 Wireframe 항목을 만든다)이다.
-    if (auto terrain = AddViewTerrain(scene, result); !terrain) {
+    // 하늘 메시 capture는 지형을 그리지 않는다(53.2절).
+    if (skyMeshes) {
+        result.visibleTerrain.Clear();
+        result.terrainLods.Clear();
+        result.terrainDraws.Clear();
+        result.terrainWaiting = 0;
+    } else if (auto terrain = AddViewTerrain(scene, result); !terrain) {
         return terrain;
     }
 
@@ -1808,6 +1853,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.velocityBatches.Clear();
     result.materialDepthBatches.Clear();
     result.baseBatches.Clear();
+    result.skyBatches.Clear();
+    result.hasSkyMaterial = false;
     result.translucentBatches.Clear();
     result.distortionBatches.Clear();
     result.waterBatches.Clear();
@@ -1823,10 +1870,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // Wireframe view(42.5c절 RN6c)는 Wireframe 묶음만 만든다(간추리지 않는다 — 투명과 같다). 다른
     // pass 목록이 비어 그 pass들은 그리지 않는다.
     if (result.view.wireframe) {
-        auto wire = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
-                                          MeshPass::Wireframe, maxInstanceIndices_, *allocator_,
-                                          instanceIndices_, result.wireframeBatches, false,
-                                          &instanceCandidates_, InstanceCandidateUnculledGroup);
+        auto wire = AppendInstanceBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::Wireframe, maxInstanceIndices_,
+            *allocator_, instanceIndices_, result.wireframeBatches, false, &instanceCandidates_,
+            InstanceCandidateUnculledGroup, nullptr, RenderInstanceNoMainPass);
         if (!wire) {
             return Result<void>::Failure(wire.Error());
         }
@@ -1847,12 +1894,17 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     const PassBatches passes[] = {
         {MeshPass::PositionDepth, &result.batches, InstanceCandidateDepthGroup},
         {MeshPass::MaterialDepth, &result.materialDepthBatches, InstanceCandidateDepthGroup},
-        {MeshPass::BasePass, &result.baseBatches, InstanceCandidateFinalGroup}};
+        {MeshPass::BasePass, &result.baseBatches, InstanceCandidateFinalGroup},
+        {MeshPass::Sky, &result.skyBatches, InstanceCandidateFinalGroup}};
     for (const PassBatches& entry : passes) {
-        auto appended =
-            AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(), entry.pass,
-                                  maxInstanceIndices_, *allocator_, instanceIndices_,
-                                  *entry.batches, false, &instanceCandidates_, entry.group);
+        if (skyMeshes && entry.pass != MeshPass::Sky) {
+            continue;
+        }
+
+        auto appended = AppendInstanceBatches(
+            scene, gpuScene, result.visibleRows.View(), entry.pass, maxInstanceIndices_,
+            *allocator_, instanceIndices_, *entry.batches, false, &instanceCandidates_, entry.group,
+            nullptr, RenderInstanceNoMainPass);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }
@@ -1860,7 +1912,16 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         skipped += appended.Value();
     }
 
-    // velocity는 간추리기 네 목록의 마지막이다(RendererGpu가 view 항목 범위를 네 목록이 잇닿는
+    result.hasSkyMaterial = !result.skyBatches.IsEmpty();
+    if (result.hasSkyMaterial) {
+        result.skyAtmosphereConstants.atmosphereFlags.x |= SkyAtmosphereFlagSkipSkyPixels;
+    }
+
+    if (skyMeshes) {
+        return Result<void>::Success();
+    }
+
+    // velocity는 간추리기 목록의 마지막이다(RendererGpu가 view 항목 범위를 그 목록들이 잇닿는
     // 것으로 본다 — 투명·굴절 묶음보다 먼저 붙인다, 28.4.2절 RS5c3 구현에서 고침).
     if (!result.historyReset) {
         // 화면에서 작은 물체는 카메라 움직임만 쓴다(51.6.7절 PP3c — UE도 motion blur를 끈 view에
@@ -1873,7 +1934,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         auto velocity = AppendInstanceBatches(
             scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,
             *allocator_, instanceIndices_, result.velocityBatches, true, &instanceCandidates_,
-            InstanceCandidateFinalGroup, perObjectSize > 0.0f ? &sizeLimit : nullptr);
+            InstanceCandidateFinalGroup, perObjectSize > 0.0f ? &sizeLimit : nullptr,
+            RenderInstanceNoMainPass);
         if (!velocity) {
             return Result<void>::Failure(velocity.Error());
         }
@@ -1882,30 +1944,30 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     // 투명(28.3절)은 view마다 뒤 → 앞이다.
-    auto translucent =
-        AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(), MeshPass::Translucent,
-                                 result.view.cameraLocation, maxInstanceIndices_, *allocator_,
-                                 instanceIndices_, result.translucentBatches, &instanceCandidates_);
+    auto translucent = AppendTranslucentBatches(
+        scene, gpuScene, result.visibleRows.View(), MeshPass::Translucent,
+        result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+        result.translucentBatches, &instanceCandidates_, RenderInstanceNoMainPass);
     if (!translucent) {
         return Result<void>::Failure(translucent.Error());
     }
 
     skipped += translucent.Value();
     // 굴절 누적(28.4절)도 같은 규칙이다.
-    auto distortion =
-        AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(), MeshPass::Distortion,
-                                 result.view.cameraLocation, maxInstanceIndices_, *allocator_,
-                                 instanceIndices_, result.distortionBatches, &instanceCandidates_);
+    auto distortion = AppendTranslucentBatches(
+        scene, gpuScene, result.visibleRows.View(), MeshPass::Distortion,
+        result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+        result.distortionBatches, &instanceCandidates_, RenderInstanceNoMainPass);
     if (!distortion) {
         return Result<void>::Failure(distortion.Error());
     }
 
     skipped += distortion.Value();
     // 물(32.13절 RS9d3a)도 같은 규칙이다(깊이를 쓰지만 겹침이 드물어 정렬은 결과를 바꾸지 않는다).
-    auto water = AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(),
-                                          MeshPass::SingleLayerWater, result.view.cameraLocation,
-                                          maxInstanceIndices_, *allocator_, instanceIndices_,
-                                          result.waterBatches, &instanceCandidates_);
+    auto water = AppendTranslucentBatches(
+        scene, gpuScene, result.visibleRows.View(), MeshPass::SingleLayerWater,
+        result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+        result.waterBatches, &instanceCandidates_, RenderInstanceNoMainPass);
     if (!water) {
         return Result<void>::Failure(water.Error());
     }
@@ -2538,7 +2600,8 @@ Result<void> Renderer::AddSkyLightCaptureViews(const RenderScene& scene, const G
         desc.renderSize = IntVec2(size, size);
         desc.bufferSize = IntVec2(size, size);
         desc.outputSize = IntVec2(size, size);
-        desc.preExposure = 1.0f;
+        // 장면 capture는 1, 하늘 메시 실시간 capture는 2⁻⁴다(53.2절 — 대기 capture와 같은 배율).
+        desc.preExposure = skyLight_.exposure;
         desc.renderPath = RenderPath::ForwardPlus;
         desc.post.antiAliasing = AntiAliasingMethod::None;
         desc.subsurfaceTransmittanceDistance = captureSubsurfaceTransmittanceDistance_;
@@ -2548,7 +2611,9 @@ Result<void> Renderer::AddSkyLightCaptureViews(const RenderScene& scene, const G
         }
 
         if (auto added = AddViewResult(scene, gpuScene, frame, made.Value(), true, made.Value(),
-                                       true, skipped);
+                                       skyLight_.skyMeshes ? ViewCaptureKind::SkyMeshes
+                                                           : ViewCaptureKind::Reflection,
+                                       skipped);
             !added) {
             return added;
         }
@@ -2597,7 +2662,7 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
             }
 
             if (auto added = AddViewResult(scene, gpuScene, frame, made.Value(), true, made.Value(),
-                                           true, skipped);
+                                           ViewCaptureKind::Reflection, skipped);
                 !added) {
                 return added;
             }

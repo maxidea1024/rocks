@@ -3323,6 +3323,11 @@ bool SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& trait
            traits.shadingModels == ShadingModelBit(ShadingModel::SingleLayerWater);
 }
 
+bool SkyPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.isSky && traits.domain == MaterialDomain::Surface &&
+           (traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked);
+}
+
 bool GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
                            const shader::ShaderFormatFacts& format) noexcept {
     return (traits.shadingModels & GBufferCustomDataShadingModels) == 0 ||

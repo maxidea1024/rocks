@@ -7,6 +7,7 @@
 #include "MaterialSceneDepthOfField.h"
 #include "MaterialSceneCustomDepth.h"
 #include "MaterialSceneLayered.h"
+#include "MaterialSceneSky.h"
 #include "MaterialSceneToon.h"
 #include "MaterialSceneMotionBlur.h"
 #include "MaterialSceneMsaa.h"
@@ -306,6 +307,8 @@ enum class TestMaterial : uint8 {
     // Toon 재질 둘(ToonShading TO5 — TestContentLayered, 장면 TN만 쓴다): 비금속과 금속이다.
     ToonLit,
     ToonMetal,
+    // 하늘 머티리얼(53.2절 FU2 — 장면 SK만 쓴다)이다.
+    SkyDome,
     Count
 };
 
@@ -429,7 +432,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_LayerMix",
     "/Game/Materials/M_LayerCoat",
     "/Game/Materials/M_ToonLit",
-    "/Game/Materials/M_ToonMetal"};
+    "/Game/Materials/M_ToonMetal",
+    "/Game/Materials/M_SkyDome"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -460,7 +464,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.5f, 0.25f, 0.125f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1572,9 +1576,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 103, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 104, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -11698,6 +11703,172 @@ void CheckToonScenes(graphics::Device& device, Allocator& allocator,
         const ToonSceneImages* const images[ToonSceneRunCount] = {&gbuffer, &options, &layered,
                                                                   &forward};
         CheckToonScene(ramp.View(), images, layeredSupported, &Check);
+    }
+}
+
+// 장면 SK(하늘 메시 — 53.2절 FU2, MaterialSceneSky.h)를 그리고 대조한다. 안개는 실시간 capture에
+// 보이지 않게 두어 cube가 돔 색 그대로다.
+constexpr render::RenderSceneId SkySceneId{57, 1, 0};
+
+void RunSkyScene(graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+                 render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                 const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                 const MaterialMesh& cube, render::RenderPath path,
+                 Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.exportCaptureFaces = true;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene SK renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId instanceMaterials[] = {
+        MaterialIdOf(TestMaterial::SkyDome), MaterialIdOf(TestMaterial::UnlitConstant)};
+    constexpr uint32 DomeIndex = 0;
+    render::RenderInstanceAdd instances[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = index == DomeIndex
+                                         ? SkySceneDomeTransform(SkySceneFrame::NearDome)
+                                         : SkyScenePlateTransform();
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&instanceMaterials[index], 1);
+    }
+
+    render::RenderHeightFogDesc fog = SceneEFog();
+    fog.visibleInRealTimeSkyCaptures = false;
+    const render::ViewDesc view = MakeSkySceneView(path);
+    SkySceneImages images(allocator);
+    bool complete = true;
+    for (uint32 step = 0; complete && step < SkySceneFrameCount; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const SkySceneFrame kind = static_cast<SkySceneFrame>(step);
+        const render::RenderInstanceTransform transform{instances[DomeIndex].id,
+                                                        SkySceneDomeTransform(kind), Vec3d(), true};
+        const render::RenderInstanceFlagsUpdate flags{
+            instances[DomeIndex].id, kind == SkySceneFrame::NoDome
+                                         ? 0u
+                                         : static_cast<uint32>(render::RenderInstanceVisible)};
+        render::RendererFramePacket packet;
+        packet.scene = SkySceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = instances;
+            packet.changes.skyAtmosphereChanged = true;
+            packet.changes.skyAtmosphere = SceneEAtmosphere();
+            packet.changes.fogChanged = true;
+            packet.changes.fog = fog;
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = SkySceneSkyLight();
+        } else {
+            packet.changes.transforms = Span<const render::RenderInstanceTransform>(&transform, 1);
+            packet.changes.flagUpdates = Span<const render::RenderInstanceFlagsUpdate>(&flags, 1);
+            packet.changes.fogChanged = kind == SkySceneFrame::NoFog;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok =
+                renderer.ApplyFrame(packet, frame).IsOk() &&
+                gpu.UploadScene(device, handles, SkySceneId).IsOk() &&
+                gpu.AddScenePasses(device, handles, graph, cache, SkySceneId, outputs, frameRetired)
+                    .IsOk() &&
+                outputs.Size() == 1;
+            Check(ok, "scene SK applies, uploads and adds the scene passes");
+            if (ok) {
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene SK scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene SK graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene SK frame");
+        if (ok) {
+            const usize bytes =
+                static_cast<usize>(SkySceneSize.x) * static_cast<usize>(SkySceneSize.y) * 8;
+            Check(ReadExported(device, handles, exported, bytes, images.frames[step]),
+                  "scene SK scene color reads back");
+        }
+
+        if (ok && step == 0) {
+            const render::RendererGpu::SkyLightHandles sky = gpu.LatestSkyLight(SkySceneId);
+            auto faces = handles.Texture(sky.captureFaces);
+            const usize bytes =
+                static_cast<usize>(sky.size) * sky.size * 8 * render::ReflectionCaptureFaceCount;
+            Check(faces && sky.size == SkySceneCubeResolution && images.cube.TryResize(bytes) &&
+                      device.ReadTexture(faces.Value(), 0, 0, images.cube.View()).IsOk(),
+                  "scene SK real-time sky light faces read back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    close();
+    if (complete) {
+        CheckSkyScene(images, &Check);
     }
 }
 
@@ -25348,6 +25519,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                         *resources.ProjectShaders(),
                                         cooked.Host().SharedConstantSlots(), content, cube,
                                         removals, samples);
+                }
+
+                // 장면 SK(하늘 메시 — 53.2절 FU2): 두 렌더 경로다.
+                const render::RenderPath skyPaths[] = {render::RenderPath::Deferred,
+                                                       render::RenderPath::ForwardPlus};
+                for (const render::RenderPath skyPath : skyPaths) {
+                    RunSkyScene(device, allocator, handles, *resources.Shaders(),
+                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                content, cube, skyPath, removals);
                 }
 
                 // 장면 PM(후처리 머티리얼 — 51.9.6절 PP6c): Deferred, Forward+ 1표본, Forward+

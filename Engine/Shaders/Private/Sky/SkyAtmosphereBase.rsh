@@ -52,6 +52,7 @@ bool SkyAtmospherePresent() {
 static const uint SkyAtmosphereFlagAerialPerspectiveOnSurfaces = 1u;
 static const uint SkyAtmosphereFlagSeparatedAerialPerspective = 2u;
 static const uint SkyAtmosphereFlag360AerialPerspective = 4u;
+static const uint SkyAtmosphereFlagSkipSkyPixels = 8u;
 
 // 표면(반투명·구름)에 카메라 AP를 적용하는가다(44.5f절 — UE GetAerialPerspectiveLuminanceTransmittance
 // :54: 반사 capture가 아닌 view에서 대기를 주 pass에 그리지 않으면 (0, 1)).

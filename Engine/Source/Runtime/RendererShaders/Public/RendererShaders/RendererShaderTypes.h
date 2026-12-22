@@ -1216,6 +1216,9 @@ DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept
 // 갖는다 — UE와 같다).
 ROCKS_RENDERERSHADERS_API bool
 SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 하늘 section(Renderer 53.2절 FU2 — UE Material.IsSky())이다. 셰이더는 base pass 것 그대로다.
+ROCKS_RENDERERSHADERS_API bool
+SkyPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // WireframeMaterialVertex·WireframeMaterialPixel: Surface 영역이고 WPO를 쓴다(Renderer 42.5c절 RN6c
 // — UE는 위치를 바꾸는 머티리얼만 원래 머티리얼로 그린다, PrimitiveDrawingUtils.cpp:1640–1650).
 // 블렌드와 무관하다(투명·물 section도 Wireframe 항목을 갖는다).

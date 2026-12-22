@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 160 | 2026-12-23 | 하늘 재질(Renderer 53.2절 FU2): 셰이더 특성에 `isSky`(판 15)를 더했다. isSky 재질이 Unlit이 아니거나 Opaque·Masked가 아니면 `ShadingModelRule` 오류다. `ReflectionCaptureSwitch`는 capture view에서, `ShadowPassSwitch`는 그림자 깊이 셰이더에서 참이다 |
 | 159 | 2026-12-23 | 쇼케이스의 Toon과 Hatching 전시물을 `Surface Toon`으로 바꿨다([ToonShading](../ToonShading.ko.md) 8.1절). profile 에셋 둘과 빗금 texture를 더하고, 빗금의 먼 곳 흐리기 행을 뺐다 |
 | 158 | 2026-12-23 | Toon([ToonShading](../ToonShading.ko.md) TO1): `SurfaceToon` 번역, `ToonProfile` 에셋, IR·상수 프로그램 연산 `ToonProfile`(IR 연산 104개), `Material::toonProfiles`·`MaterialInstance::toonProfileOverride`, 상수 프로그램 판 3, 번역 너겟 판 8. `MPQ-ToonShading`은 충족이다(ID는 번호 보존을 위해 남긴다) |
 | 157 | 2026-12-23 | LayeredSurface LS2g1: Adaptive 대상의 closure 여럿 내보내기. IR 출력 `LayeredSurface`(11), 생성 원문 `EvaluateMaterialLayeredClosures`·`CombineMaterialLayeredClosures`, `MaterialSurfaceLayout::layeredShadingModels`(traits 버전 14), 번역 너겟 판 7. 6.11절 접기 항목을 고쳤다 |

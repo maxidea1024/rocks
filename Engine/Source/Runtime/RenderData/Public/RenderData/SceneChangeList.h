@@ -68,7 +68,15 @@ enum RenderInstanceFlagBits : uint32 {
     // CastShadow ∧ bCastDynamicShadow, PrimitiveSceneProxy.cpp:363). 반투명 그림자 켠 광원마다
     // 물체별 반투명 그림자(Fourier opacity)를 만들고 볼륨 조명 반투명 self-shadow·불투명 받기가
     // 읽는다.
-    RenderInstanceCastVolumetricTranslucentShadow = 1u << 8
+    RenderInstanceCastVolumetricTranslucentShadow = 1u << 8,
+    // 주 pass에 그리지 않는다(UE bRenderInMainPass 거짓 — Renderer 53.2절).
+    // 깊이·velocity·base·하늘· 물·반투명·Wireframe 묶음에서 빠지고 그림자와 custom depth는 남는다.
+    RenderInstanceNoMainPass = 1u << 9,
+    // 반사 capture와 장면 sky light capture가 찍지 않는다(UE bVisibleInReflectionCaptures 거짓).
+    RenderInstanceNoReflectionCapture = 1u << 10,
+    // 실시간 sky light capture가 찍지 않는다(UE bVisibleInRealTimeSkyCaptures 거짓). 하늘
+    // 머티리얼 section에만 뜻이 있다.
+    RenderInstanceNoRealTimeSkyCapture = 1u << 11
 };
 
 struct RenderInstanceDesc {

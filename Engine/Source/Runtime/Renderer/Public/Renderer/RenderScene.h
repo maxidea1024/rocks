@@ -52,6 +52,8 @@ struct SkySceneCaptureState {
     bool captured = false;
     RenderSkyLightDesc desc;
     uint32 resolution = 0;
+    // 실시간 capture가 하늘 메시를 찍은 뒤 지난 프레임 수다(53.2절 FU2 — 시간 분할 주기).
+    uint32 framesSinceCapture = 0;
     // 장면 준비 전이라 찍기를 미뤘음(Info)과 문턱을 근평면으로 올렸음(Warning)을
     // 알렸는가다(장면마다 한 번 — 미루기가 끝나거나 문턱이 다시 커지면 지운다).
     bool deferredReported = false;
@@ -282,6 +284,12 @@ public:
         return waiting_;
     }
 
+    // 하늘 머티리얼로 그리는 section이 있는가다(53.2절 FU2 — UE bSceneHasSkyMaterial). 참이면
+    // 실시간 sky light capture가 대기 계산 대신 그 메시를 찍는다.
+    bool HasSkySections() const noexcept {
+        return skySections_ > 0;
+    }
+
     // 이번 적용에서 바뀐 살아 있는 행(오름차순)과 지운 행(오름차순)이다. 다음 적용 전까지 유효하다.
     Span<const uint32> DirtyRows() const noexcept {
         return dirtyRows_.View();
@@ -407,6 +415,8 @@ private:
         uint32 missingDefault = 0;
         // 지금 Wait인 section 수다.
         uint32 waiting = 0;
+        // Sky 항목을 가진 section 수다(53.2절 FU2).
+        uint32 sky = 0;
         // Draw section에 WPO 머티리얼이 있는가(occlusion 제외 — 27.3절)다.
         bool occlusionExempt = false;
     };
@@ -511,6 +521,7 @@ private:
     uint64 velocityExcluded_ = 0;
     uint64 missingDefault_ = 0;
     uint64 waiting_ = 0;
+    uint64 skySections_ = 0;
     uint32 pendingLoads_ = 0;
 };
 

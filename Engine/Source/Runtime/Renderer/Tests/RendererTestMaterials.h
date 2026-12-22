@@ -36,6 +36,8 @@ struct TestMaterialOptions {
     bool usesPdo = false;
     // 반투명이 custom depth에도 그린다(51.9.5절 PP6b).
     bool translucentCustomDepthWrites = false;
+    // 하늘 머티리얼이다(53.2절 FU2).
+    bool isSky = false;
     uint32 shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
     // 파라미터 컬렉션 하나를 쓴다(RS0b 미지원 — Skip Collections).
     bool usesCollection = false;
@@ -71,6 +73,7 @@ struct TestMaterial {
         material::MaterialShaderTraits traits(allocator);
         traits.domain = options.domain;
         traits.decalWrites = options.decalWrites;
+        traits.isSky = options.isSky;
         traits.blendMode = options.blendMode;
         traits.twoSided = options.twoSided;
         traits.shadingModels = options.shadingModels;

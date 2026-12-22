@@ -226,6 +226,23 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     REQUIRE(addedFlags(flags));
     CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow));
 
+    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)은 끌 때만 플래그가 켜진다.
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetRenderInMainPass(false);
+        value.SetVisibleInReflectionCaptures(false);
+        value.SetVisibleInRealTimeSkyCaptures(false);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                    render::RenderInstanceNoMainPass | render::RenderInstanceNoReflectionCapture |
+                    render::RenderInstanceNoRealTimeSkyCapture));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetRenderInMainPass(true);
+        value.SetVisibleInReflectionCaptures(true);
+        value.SetVisibleInRealTimeSkyCaptures(true);
+    }));
+    REQUIRE(addedFlags(flags));
+
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetVisibility(false); }));
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
