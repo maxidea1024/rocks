@@ -1,7 +1,10 @@
 """Airframe of the sky carrier: a fork-nosed flying wing, 100 m span, 204 m long.
 
-Lift comes from long rectangular slots cut through the wings, thrust from six flat nozzles. The bridge is a
-tailplane between two swept fins, and an observation tower hangs below the belly.
+Lift comes from ten ducted fans sunk through the airframe: four per wing, graded along the sweep, and one in each
+prong to trim the nose. Every duct holds two counter-rotating rotors, which are separate meshes so a scene can spin
+them. Six flat nozzles at the stern drive the ship. The bridge is a
+tailplane between two swept fins. It is a warship: sloped armour covers the belly, machinery stays inside, and
+twin rail guns, launch cells and point defence cover both hemispheres.
 """
 import math, random
 import carrier_lib as lib
@@ -24,66 +27,152 @@ def upper(y):
     return lib.lerp_table(PLAN, abs(y))[2]
 
 
+# x, y, duct radius; mirrored to the other side
+FANS = [(5.0, 32.5, 4.8), (-15.5, 34.6, 7.2), (-39.5, 35.4, 7.2), (-60.5, 34.6, 4.8), (84.0, 11.0, 2.7)]
+ROTOR_RADIUS = 7.0                                       # the rotor meshes are modelled at this size and scaled per duct
+
+
+def fan_gap(x, y):
+    """Distance from a point to the nearest duct wall."""
+    return min(math.dist((x, abs(y)), (fx, fy)) - r for fx, fy, r in FANS)
+
+
 def airframe():
     p = lib.Part("SM_SkyCarrier_Airframe")
-    n = 44
-    rows = []
-    ys = [0, 2.75, 5.5, 7.5, 9.8, 12.2, 14.5, 16.7, 19] + lib.spaced(19, 50, 2.6)[1:]
+    n, rows = 84, []
+    ys = [0, 3.0, 5.5, 5.9, 6.3, 6.7, 7.1, 7.5, 9.3, 11.0, 14.5, 16.7, 19, 21.3, 23.7, 26, 28.5, 31, 33.5, 36, 38.5, 41, 43.5, 46, 48, 50]
     for y in [-v for v in ys[:0:-1]] + ys:
         le, te, top, _ = lib.lerp_table(PLAN, abs(y))
         xs = [le + (te - le) * i / n for i in range(n + 1)]
         rows.append(([(x, y, top) for x in xs] + [(x, y, under(x, y)) for x in reversed(xs)])[::-1])
-    def paint(c, normal, i):
-        if normal.z > .7:
-            return "Deck" if abs(c.y) < 26 else "HullDark"
-        if abs(normal.x) > .8:
-            return "Mech"
-        return "HullDark" if 6 < abs(c.y) < 26 and c.x < 40 else "HullLight"
-    faces = p.loft(rows, paint)
-    low = [f for f in faces if f.is_valid and f.normal.z < -.3]
-    p.relief(low, 3, .55, .10, (-.22, .34))
-    p.relief([f for f in faces if f.is_valid and f.normal.z > .7 and abs(f.calc_center_median().y) > 27], 4, .5, .10, (-.12, .20))
-    for s in (1, -1):                                  # armoured leading edges and drooped wing tips
-        for a, b in zip(PLAN[3:-1], PLAN[4:]):
-            p.cylinder((a[1] + .1, s * a[0], a[3] - a[4] * .08), (b[1] + .1, s * b[0], b[3] - b[4] * .08), a[4] * .085 + .25, "HullAccent", b[4] * .085 + .25, 10)
-        p.box((-47, s * 48.2, -6.2), (30, 1.4, 10), "HullLight", .3, Matrix.Rotation(s * .16, 3, "X"), (1.25, 1), (4, 0))
-        p.box((-47, s * 48.9, -10.6), (15, 1.6, .5), "LightCool", .1)
+    p.loft(rows, lambda c, q, i: "Deck" if q.z > .7 and abs(c.y) < 26 else "HullDark" if q.z > .7 or abs(q.x) > .8 else "HullLight")
     return p
 
 
-def slot(p, x, y, length, width, top, low):
-    """A lift slot: louvred intake above, guide vanes and lit throat below."""
-    for z, d in ((top, 1), (low, -1)):
-        if z is None:
-            continue
-        for sx, sy, bx, by in ((0, 1, length + 1.4, .7), (0, -1, length + 1.4, .7), (1, 0, .7, width), (-1, 0, .7, width)):
-            p.box((x + sx * (length / 2 + .35), y + sy * (width / 2 + .35), z + d * .30), (bx, by, 1.5), "Mech", .12)
-        p.box((x, y, z + d * .06), (length, width, .12), "ThrusterGlow")
-        n = round(length / 1.9)
-        for k in range(n):
-            p.box((x - length / 2 + (k + .5) * length / n, y, z + d * .52), (.16, width, .85), "HullDark", rot=Matrix.Rotation(d * .5, 3, "Y"))
+def cut_ducts(ob):
+    """Opens the ten ducts through the closed airframe."""
+    import bpy
+    cutter = lib.Part("DuctCutter")
+    for x, y, r in FANS:
+        for s in (1, -1):
+            cutter.cylinder((x, s * y, -30), (x, s * y, 5), r + .35, "HullDark", sides=64)
+    tool = cutter.build()
+    m = ob.modifiers.new("Ducts", "BOOLEAN")
+    m.operation, m.object, m.solver = "DIFFERENCE", tool, "EXACT"
+    mesh = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    ob.modifiers.clear()
+    old, ob.data = ob.data, mesh
+    bpy.data.meshes.remove(old); bpy.data.meshes.remove(tool.data)
+    mesh.name = ob.name
+    print("ducts cut", len(mesh.polygons))
+
+
+def edges():
+    """Rounded armoured leading edge and drooped wing tips."""
+    p = lib.Part("SM_SkyCarrier_Edges")
+    for s in (1, -1):
+        for a, b in zip(PLAN[3:-1], PLAN[4:]):
+            p.cylinder((a[1] + .1, s * a[0], a[3] - a[4] * .08), (b[1] + .1, s * b[0], b[3] - b[4] * .08), a[4] * .085 + .25, "HullDark", b[4] * .085 + .25, 24)
+        lean = Matrix.Rotation(s * .16, 3, "X")
+        p.box((-47, s * 47.85, -6.2), (30, 1.3, 10), "HullLight", .35, lean, (1.25, 1), (4, 0))
+        p.box((-47, s * 48.5, -10.6), (15, 1.5, .4), "LightCool", .1)
+    return p
+
+
+def duct(p, x, y, r):
+    """Fan duct: bell-mouth intake, armoured faceted shroud, guard beams above, swept stators below."""
+    k = r / 7.2
+    top = upper(abs(y))
+    low = min(under(x + a * r, abs(y) + b * r) for a in (-1, 0, 1) for b in (-1, 0, 1) if a * b == 0)
+    exit_z = low - 3.6 * k
+    at = (x, y, 0)
+    p.lathe(at, [(r * .97, exit_z), (r * .95, exit_z + 1.6 * k), (r, exit_z + 3.2 * k), (r, top - .6 * k), (r + .22 * k, top + .15 * k), (r + .75 * k, top + .62 * k),
+                 (r + 1.35 * k, top + .55 * k), (r + 1.75 * k, top + .10), (r + 1.8 * k, top - .3)], "BareMetal", 96)
+    for h in (.25, .55, .80):                            # wear bands and guide lights inside the duct
+        z = exit_z + (top - exit_z) * h
+        p.lathe(at, [(r - .02, z), (r - .10 * k, z + .05), (r - .10 * k, z + .30 * k), (r - .02, z + .36 * k)], "HullDark", 96)
+    p.lathe(at, [(r * .955 - .02, exit_z + 1.25 * k), (r * .955 - .05, exit_z + 1.42 * k)], "LightCool", 96)
+    sides = 16                                           # faceted armour ring below the wing
+    p.lathe(at, [(r + 1.7 * k, top - .5), (r + 2.3 * k, low + 1.2), (r + 2.3 * k, low - 1.2 * k), (r + 1.5 * k, exit_z), (r + .75 * k, exit_z - .38 * k), (r * .97, exit_z)], "HullLight", sides * 6)
+    for i in range(sides):
+        a = math.tau * (i + .5) / sides
+        turn = Matrix.Rotation(a, 3, "Z")
+        c = turn @ Vector((r + 2.02 * k, 0, 0))
+        w = math.tau * (r + 2.3 * k) / sides
+        p.box((x + c.x, y + c.y, low - 1.45 * k), (.62 * k, w * .90, 2.7 * k), "HullLight" if i % 4 else "HullDark", .16 * k, turn @ Matrix.Rotation(.20, 3, "Y"))
+        for e in (-.36, .36):
+            q = turn @ Vector((r + 2.42 * k, e * w, 0))
+            p.cylinder((x + q.x, y + q.y, low - .75 * k), (x + q.x * 1.0, y + q.y, low - 1.05 * k), .13 * k, "BareMetal", sides=8)
+    hub = r * .27
+    for i in range(3):                                   # armoured guard beams across the intake
+        turn = Matrix.Rotation(math.tau * i / 3 + math.pi / 2, 3, "Z")
+        for z, h, w in ((top - .15 * k, .95 * k, .62 * k),):
+            c = turn @ Vector(((hub + r + .5 * k) / 2, 0, 0))
+            p.box((x + c.x, y + c.y, z), (r + .5 * k - hub, w, h), "HullLight", .20 * k, turn)
+            c = turn @ Vector((r + .95 * k, 0, 0))
+            p.box((x + c.x, y + c.y, top + .55 * k), (1.7 * k, 1.5 * k, .8 * k), "HullDark", .18 * k, turn)
+    p.lathe(at, [(.02, top + .62 * k), (hub * .55, top + .55 * k), (hub * .92, top + .25 * k), (hub, top - .25 * k), (hub, top - .95 * k), (.02, top - .95 * k)], "HullLight", 48)
+    for i in range(11):                                  # stators carry the lower bearing
+        a = math.tau * i / 11
+        turn = Matrix.Rotation(a, 3, "Z")
+        c = turn @ Vector(((hub + r) / 2, 0, 0))
+        p.box((x + c.x, y + c.y, exit_z + 1.9 * k), (r - hub, .16 * k, 1.5 * k), "BareMetal", .05 * k, turn @ Matrix.Rotation(.22, 3, "X"))
+    p.lathe(at, [(hub * .9, exit_z + 2.9 * k), (hub, exit_z + 2.6 * k), (hub, exit_z + 1.1 * k), (hub * .7, exit_z + .2 * k), (.02, exit_z - .55 * k)], "HullDark", 48)
+    duct.levels[(x, y)] = (top - 1.9 * k, exit_z + 4.2 * k, r / ROTOR_RADIUS * .985)
+
+
+duct.levels = {}
+
+
+def rotor(name, blades, hand):
+    """One fan stage, origin on the shaft. hand is the direction of rotation seen from above."""
+    p, R, hub = lib.Part(name), ROTOR_RADIUS, ROTOR_RADIUS * .28
+    for i in range(blades):
+        rings = []
+        for t in lib.spaced(0, 1, .07):
+            r = hub * .96 + (R - hub * .96) * t
+            pitch = math.radians(46 - 26 * t)
+            sweep = hand * (.10 * math.sin(t * math.pi) - .20 * t * t)
+            chord = 1.65 + .55 * t + .35 * math.sin(t * math.pi)
+            thick = .20 - .14 * t
+            a = math.tau * i / blades + sweep
+            radial, tangent = Vector((math.cos(a), math.sin(a), 0)), Vector((-math.sin(a), math.cos(a), 0)) * hand
+            along, across = tangent * math.cos(pitch) + Vector((0, 0, math.sin(pitch))) , -tangent * math.sin(pitch) + Vector((0, 0, math.cos(pitch)))
+            foil = [(.5, 0), (.36, .42), (.10, .55), (-.22, .34), (-.5, .03), (-.22, -.18), (.10, -.30), (.36, -.30)]
+            rings.append([radial * r + along * (u * chord) + across * (v * thick) for u, v in foil])
+        faces = p.loft(rings if hand < 0 else [q[::-1] for q in rings], lambda c, n, k: "PaintAmber" if math.hypot(c.x, c.y) > R * .955 else "BladeMetal")
+    p.lathe((0, 0, 0), [(.02, .95), (hub * .45, .86), (hub * .80, .60), (hub, .20), (hub, -.70), (hub * .9, -.85), (.02, -.85)], "HullDark", 64)
+    p.lathe((0, 0, 0), [(hub + .02, .12), (hub + .05, .02), (hub + .02, -.08)], "BareMetal", 64)
+    return p
 
 
 def lift():
     p = lib.Part("SM_SkyCarrier_Lift")
     for s in (1, -1):
-        for k, y in enumerate((29.6, 33.4, 37.2, 41.0)):
-            le, te, top, _ = lib.lerp_table(PLAN, y)
-            length, x = (le - te) * .50, le + (te - le) * .50
-            for half in (1, -1):
-                cx = x + half * (length / 4 + .8)
-                slot(p, cx, s * y, length / 2 - .8, 2.3, top, under(cx, y) - .2)
-        for x in (44, 20, -26, -50):                   # belly slots
-            slot(p, x, s * 11.4, 19, 4.2, None, min(under(x + 9, 11.4), under(x - 9, 11.4)) - .3)
-        for y in (4.2, 11.6, 19.0):                    # main drive
+        for x, y, r in FANS:
+            duct(p, x, s * y, r)
+        for (x0, y0, r0), (x1, y1, r1) in zip(FANS[:3], FANS[1:4]):      # load frames that tie the ducts together
+            a, b = Vector((x0, s * y0, 0)), Vector((x1, s * y1, 0))
+            u = (b - a).normalized()
+            a, b = a + u * (r0 + 1.6), b - u * (r1 + 1.6)
+            m, yaw = (a + b) / 2, math.atan2(u.y, u.x)
+            z = under(m.x, m.y)
+            for q, w, h in ((-3.2, .9, 1.7), (0, 2.2, 1.2), (3.2, .9, 1.7)):
+                c = m + Matrix.Rotation(yaw, 3, "Z") @ Vector((0, q, 0))
+                p.box((c.x, c.y, z - h * .35), ((b - a).length + 1.2, w, h), "HullDark", .22, Matrix.Rotation(yaw, 3, "Z"))
+        for y in (4.2, 11.6, 19.0):                      # main drive
             x = lib.lerp_table(PLAN, y)[1]
             p.box((x + 3, s * y, -5.0), (22, 6.6, 7.4), "HullLight", .7, taper=(.9, .86))
             for q in (1, -1):
-                p.box((x - 11, s * y, -5 + q * 2.7), (8, 6.0, .45), "BareMetal", .1, Matrix.Rotation(q * .13, 3, "Y"))
-                p.box((x - 10, s * y + q * 3.0, -5), (6.5, .4, 5.2), "HullDark", .1)
-            p.box((x - 8.3, s * y, -5), (.2, 5.6, 4.9), "ThrusterGlow")
-            for k in range(3):
-                p.box((x - 10.5, s * y, -6.5 + k * 1.5), (3.2, 5.5, .16), "HullDark")
+                lean = Matrix.Rotation(q * .13, 3, "Y")
+                p.box((x - 11, s * y, -5 + q * 2.75), (8, 6.0, .55), "HullLight", .15, lean)
+                p.box((x - 11.2, s * y, -5 + q * 2.42), (7.4, 5.5, .12), "HotMetal", .03, lean)
+                p.box((x - 10, s * y + q * 3.0, -5), (6.5, .5, 5.2), "HullDark", .14)
+                for k in (-1.7, 1.7):
+                    p.cylinder((x - 7.6, s * y + k, -5 + q * 3.5), (x - 11.5, s * y + k, -5 + q * 3.25), .18, "BareMetal", sides=12)
+            p.box((x - 8.3, s * y, -5), (.2, 5.4, 4.5), "ThrusterGlow")
+            for k in range(4):
+                p.box((x - 10.3, s * y, -6.6 + k * 1.07), (3.0, 5.4, .20), "HotMetal", .06)
     return p
 
 
@@ -95,6 +184,12 @@ def fin(p, s):
         ring = [(x + c * .5, y, z), (x + c * .2, y + w * .5, z), (x - c * .3, y + w * .5, z), (x - c * .5, y, z), (x - c * .3, y - w * .5, z), (x + c * .2, y - w * .5, z)]
         rings.append(ring)
     p.loft(rings, lambda c, n, i: "HullAccent" if c.z > 22 else "HullLight")
+    for t in lib.spaced(.07, .93, .0716):               # ribs, seams and a formation light strip
+        x, y, z, c, w = -60 - 21 * t, s * (22.5 + 6 * t), 27 * t - .4, 25 - 13.5 * t, 2.5 - 1.5 * t
+        p.box((x - c * .05, y, z), (c * .50, w + .10, .10), "HullDark", .02)
+        p.box((x - c * .36, y, z + .8), (c * .10, w * .62, 1.1), "Mech", .04)
+        p.box((x + c * .06, y + s * (w * .5 + .02), z + .9), (1.1, .10, .22), "LightWarm" if .3 < t < .62 else "Glass", .02)
+    p.box((-62, s * 22.3, .5), (31, 5.0, 1.2), "HullDark", .35, taper=(.92, .74))
     p.box((-82.0, s * 28.6, 27.0), (13, .9, .8), "HullDark", .2)
     p.box((-87.8, s * 28.6, 27.3), (.7, .7, .7), "LightRed", .1)
 
@@ -109,28 +204,27 @@ def bridge():
         x, c, h = -66 - 5 * k, 17 - 5 * k, 5.2 - 2.2 * k
         rows.append([(x + c * .5, y, 14.2), (x + c * .38, y, 14.2 + h * .55), (x + c * .1, y, 14.2 + h), (x - c * .35, y, 14.2 + h * .8),
                      (x - c * .5, y, 14.0), (x - c * .3, y, 12.8), (x + c * .3, y, 12.8)])
-    p.loft(rows, lambda c, n, i: "Glass" if i == 1 and abs(c.y) < 19 else ("Mech" if n.z < -.5 else "HullLight"))
+    p.loft(rows, lambda c, n, i: "HullDark" if i == 1 else "HullLight")
     for y in lib.spaced(-18.75, 18.75, 2.5):
         k = abs(y) / 25
         x, c, h = -66 - 5 * k, 17 - 5 * k, 5.2 - 2.2 * k
         p.cylinder((x + c * .38 + .03, y, 14.25 + h * .55), (x + c * .1 + .03, y, 14.25 + h), .13, "HullDark", sides=6)
-        p.box((x + c * .47, y, 15.0), (.3, 1.4, .3), "LightWarm")
+        tilt = Matrix.Rotation(-math.atan2(c * .28, h * .45), 3, "Y")
+        p.box((x + c * .24, y, 14.2 + h * .80), (.36, 2.3, h * .30), "HullLight", .10, tilt)      # armoured visor plates
+        p.box((x + c * .385, y, 14.2 + h * .565), (.30, 2.0, .34), "Glass", .03, tilt)            # vision slit
+        p.box((x + c * .47, y, 14.75), (.3, 2.3, .7), "HullLight", .12)
         p.box((x, y, 12.7), (.5, .5, .2), "LightCool")
+    rng = random.Random(9)
+    for y in lib.spaced(-23, 23, 1.15):                 # roof plant and belly services of the bridge
+        k = abs(y) / 25
+        x, c, h = -66 - 5 * k, 17 - 5 * k, 5.2 - 2.2 * k
+        for _ in range(3):
+            q = rng.uniform(-.30, .02)
+            p.box((x + c * q, y, 14.2 + h * (.98 - .30 * max(0, -q))), (rng.uniform(.4, 1.8), rng.uniform(.3, 1.0), rng.uniform(.25, .8)), rng.choice(("Mech", "HullDark", "HullLight")), .04)
+        p.box((x + c * rng.uniform(-.25, .2), y, 12.7), (rng.uniform(.8, 3), .7, .35), "Mech", .04)
     p.box((-70, 0, 20.4), (7, 9, 3.4), "HullDark", .5, taper=(.6, .7), shift=(-1.2, 0))
     for y in (-3, 0, 3):
         p.cylinder((-71, y, 21.8), (-73, y, 30 - abs(y)), .14, "PaintWhite", .04, 8)
-    # observation tower under the belly
-    z0 = under(-3, 0) + .5
-    tiers = [(z0, 34, 13), (z0 - 5, 28, 11), (z0 - 5.2, 31, 13.5), (z0 - 9.0, 29, 12.5), (z0 - 9.2, 21, 8.5), (z0 - 14, 17, 7), (z0 - 14.2, 19, 8.5),
-             (z0 - 17, 15, 7), (z0 - 19.5, 7, 3.5)]
-    rings = [[(-3 + l * .5 - (z0 - z) * .5, w * .22, z), (-3 + l * .32 - (z0 - z) * .5, w * .5, z), (-3 - l * .38 - (z0 - z) * .5, w * .5, z), (-3 - l * .5 - (z0 - z) * .5, w * .25, z),
-              (-3 - l * .5 - (z0 - z) * .5, -w * .25, z), (-3 - l * .38 - (z0 - z) * .5, -w * .5, z), (-3 + l * .32 - (z0 - z) * .5, -w * .5, z), (-3 + l * .5 - (z0 - z) * .5, -w * .22, z)] for z, l, w in tiers]
-    p.loft([r[::-1] for r in rings], lambda c, n, i: "Glass" if z0 - 9 < c.z < z0 - 5.2 or z0 - 17 < c.z < z0 - 14.3 else "HullLight")
-    for z, l, w in ((z0 - 5.1, 31, 13.5), (z0 - 9.1, 29, 12.5), (z0 - 14.1, 19, 8.5)):
-        for s in (1, -1):
-            p.box((-3 - (z0 - z) * .5 - l * .03, s * w * .505, z), (l * .68, .12, .22), "LightWarm")
-    p.cylinder((-14.5, 0, z0 - 19), (-14.5, 0, z0 - 28), .35, "HullDark", .06, 10)
-    p.box((-14.5, 0, z0 - 21), (.8, .8, .5), "LightRed", .1)
     return p
 
 
@@ -163,11 +257,6 @@ def deck():
         for a, b in zip(PLAN[3:5], PLAN[4:6]):
             rail(p, (a[1] - 1.5, s * (a[0] - .6)), (b[1] - 1.5, s * (b[0] - .6)))
         rail(p, (58, s * 6.2), (104, s * 8.0)); rail(p, (-44, s * 26.4), (50, s * 26.4))
-        for x in (-34, 28):
-            p.cylinder((x, s * 23.2, 0), (x, s * 23.2, .8), 1.9, "HullDark", 1.7, 24)
-            p.box((x, s * 23.2, 1.6), (2.8, 2.2, 1.7), "HullLight", .3, taper=(.65, .8))
-            for k in (-.35, .35):
-                p.cylinder((x + 1, s * 23.2 + k, 1.7), (x + 4.4, s * 23.2 + k, 2.2), .11, "BareMetal", .08, 10)
     rail(p, (55, -5.2), (55, 5.2))
     for _ in range(26):
         x, y = rng.uniform(-44, 44), rng.choice((-1, 1)) * rng.uniform(24.4, 25.4)
@@ -176,154 +265,166 @@ def deck():
     return p
 
 
-class Cell:
-    """A frame bay on the lower skin: local x aft-fore, y across, h outwards (down)."""
-
-    def __init__(self, p, x, y, lx, ly):
-        self.p, self.lx, self.ly = p, lx, ly
-        slope = math.atan((under(x + 1, y) - under(x - 1, y)) / 2)
-        roll = math.atan((under(x, y + 1) - under(x, y - 1)) / 2)
-        self.rot = (Matrix.Rotation(-slope, 3, "Y") @ Matrix.Rotation(roll, 3, "X"))
-        self.at = Vector((x, y, under(x, y)))
-
-    def world(self, x, y, h):
-        return self.at + self.rot @ Vector((x, y, -h))
-
-    def box(self, x, y, h, size, mat, bevel=.04, turn=None):
-        self.p.box(self.world(x, y, h), size, mat, bevel, self.rot @ turn if turn else self.rot)
-
-    def tube(self, a, b, r, mat, sides=10):
-        self.p.cylinder(self.world(*a), self.world(*b), r, mat, sides=sides)
-
-    def frame(self, w, h, t, mat):
-        for s in (1, -1):
-            self.box(0, s * (w[1] / 2 - t / 2), h / 2, (w[0], t, h), mat)
-            self.box(s * (w[0] / 2 - t / 2), 0, h / 2, (t, w[1] - 2 * t, h), mat)
-
-
-def radiator(c, rng):
-    w = (c.lx * .84, c.ly * .80)
-    c.frame(w, .55, .22, "HullDark"); c.box(0, 0, .06, (w[0], w[1], .12), "Mech")
-    n = int(w[0] / .32)
-    for i in range(1, n):
-        c.box(-w[0] / 2 + i * w[0] / n, 0, .28, (.07, w[1] - .5, .42), "BareMetal", 0)
+def slab(p, corners, surface, thick, chamfer, mat):
+    """An armour slab lying on a surface: corners in x, y; thick > 0 grows along +z, < 0 along -z."""
+    cx, cy = sum(q[0] for q in corners) / 4, sum(q[1] for q in corners) / 4
+    outline = []                                         # clipped corners leave small notches between neighbours
+    for (x0, y0), (x1, y1) in zip(corners, corners[1:] + corners[:1]):
+        outline += [(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k) for k in (.07, .5, .93)]
+    sign = 1 if thick > 0 else -1
+    def ring(h, inset):
+        out = []
+        for x, y in outline:
+            k = max(.3, 1 - inset / math.dist((x, y), (cx, cy)))
+            x, y = cx + (x - cx) * k, cy + (y - cy) * k
+            out.append(p.bm.verts.new((x, y, surface(x, y) + h)))
+        return out
+    rings = [ring(-sign * .12, 0), ring(thick - sign * chamfer * .7, 0), ring(thick, chamfer)]
+    n, hub = len(outline), p.bm.verts.new((cx, cy, surface(cx, cy) + thick))
+    faces = [p.bm.faces.new((rings[2][i], rings[2][(i + 1) % n], hub)) for i in range(n)]
+    for lo, hi in zip(rings, rings[1:]):
+        faces += [p.bm.faces.new((lo[i], lo[(i + 1) % n], hi[(i + 1) % n], hi[i])) for i in range(n)]
+    faces[0].normal_update()
+    if faces[0].normal.z * sign < 0:
+        for f in faces:
+            f.normal_flip()
+    for f in faces:
+        f.material_index = p.slot(mat)
 
 
-def tanks(c, rng):
-    c.box(0, 0, .10, (c.lx * .86, c.ly * .80, .2), "HullDark")
-    n = rng.choice((2, 3))
-    r = min(.62, c.ly * .36 / n)
-    for i in range(n):
-        y, l = (i - (n - 1) / 2) * r * 2.5, c.lx * .34
-        c.tube((-l, y, r + .2), (l, y, r + .2), r, "HullLight", 20)
-        for s in (1, -1):
-            c.p.cylinder(c.world(s * l, y, r + .2), c.world(s * (l + r * .55), y, r + .2), r, "HullLight", r * .45, 20)
-            c.box(s * l * .55, y, r * .7 + .2, (.16, r * 2.2, r * 1.5), "Mech", .02)
-            c.tube((s * l * .55, y - r * 1.06, r + .2), (s * l * .55, y + r * 1.06, r + .2), .05, "BareMetal", 6)
-        c.tube((l * .2, y, r * 2 + .1), (l * .2, y, r * 2 + .42), .10, "PaintAmber", 8)
-
-
-def manifold(c, rng):
-    c.box(0, 0, .08, (c.lx * .88, c.ly * .82, .16), "Mech")
-    y = -c.ly * .36
-    while y < c.ly * .36:
-        r = rng.choice((.06, .09, .13, .19))
-        h, bend = .22 + r, rng.random() < .35
-        x = rng.uniform(-.25, .25) * c.lx if bend else c.lx * .5
-        c.tube((-c.lx * .5, y, h), (x, y, h), r, rng.choice(("BareMetal", "HullDark", "HullLight")))
-        if bend:
-            c.tube((x, y, h + r * .2), (x, y, .05), r, "BareMetal"); c.box(x, y, .2, (r * 3.4, r * 3.4, .16), "HullDark", .02)
-        y += r * 2 + rng.uniform(.06, .24)
-    for x in (-.32, 0, .32):
-        c.box(x * c.lx, 0, .30, (.14, c.ly * .80, .5), "HullDark", .02)
-
-
-def hatch(c, rng):
-    w = (c.lx * .72, c.ly * .68)
-    c.frame((w[0] + .5, w[1] + .5), .34, .3, "HullDark")
-    c.box(0, 0, .10, (w[0], w[1], .22), "HullLight", .06)
+def armour():
+    """One continuous, swept array of slabs follows the planform; then the keel wedge and the command casemate."""
+    p = lib.Part("SM_SkyCarrier_Armour")
+    def array(bands, cells, surface, thick, skip, t0=.035, t1=.955):
+        for j, (y0, y1, le_fixed) in enumerate(bands):
+            for s in (1, -1):
+                def at(t, y):
+                    le, te, _, _ = lib.lerp_table(PLAN, y)
+                    le = le_fixed or le
+                    return (le + (te - le) * t, s * y)
+                edges = [t0 + (t1 - t0) * k / cells for k in range(cells + 1)]
+                if j % 2:
+                    edges = [t0] + [(a + b) / 2 for a, b in zip(edges, edges[1:])] + [t1]
+                for a, b in zip(edges, edges[1:]):
+                    c = [at(a + .0008, y0 + .07), at(b - .0008, y0 + .07), at(b - .0008, y1 - .07), at(a + .0008, y1 - .07)]
+                    probes = [(c[i][0] + (c[(i + 1) % 4][0] - c[i][0]) * k, c[i][1] + (c[(i + 1) % 4][1] - c[i][1]) * k) for i in range(4) for k in (0, .33, .67)]
+                    if not any(skip(x, abs(y)) for x, y in probes + [(sum(q[0] for q in c) / 4, sum(q[1] for q in c) / 4)]):
+                        slab(p, c, surface, thick, .26 if abs(thick) > .4 else .12, "HullLight" if j % 3 else "HullDark")
+    near = lambda x, y: fan_gap(x, y) < 1.9 * (.45 if x > 60 else 1)
+    array([(3.4, 5.45, 56), (7.6, 11.2, None), (11.2, 14.5, None), (14.5, 19, None), (19, 24.6, None)], 15, under, -.70, near)
+    array([(24.6, 28.5, None), (28.5, 32.5, None), (32.5, 36.5, None), (36.5, 40.5, None), (40.5, 44.3, None), (44.3, 48.0, None)], 24, under, -.42, near)
+    array([(26.8, 30.6, None), (30.6, 34.6, None), (34.6, 38.6, None), (38.6, 43.4, None), (43.4, 48.2, None)], 24, lambda x, y: upper(y), .20,
+          lambda x, y: near(x, y) or x > 6 or 43.4 < y and -60 < x < -21)
+    # keel wedge: a V-shaped ridge that sheds hits, stepped along its length
+    for k, x in enumerate(lib.spaced(-78, 50, 8)[:-1]):
+        x0, x1 = x + .10, x + 7.9
+        def rib(x, grow):
+            t = min(1, (56 - x) / 26, (x + 90) / 26)
+            z, h, w = under(x, 0), 2.7 * t + grow, 3.5
+            return [(x, w, z + .3), (x, w * .86, z - h * .42), (x, .9, z - h), (x, -.9, z - h), (x, -w * .86, z - h * .42), (x, -w, z + .3)]
+        grow = .16 * (k % 2)
+        p.loft([rib(x0, 0), rib(x0 + .4, grow + .2), rib(x1 - .4, grow + .2), rib(x1, 0)], lambda c, n, i: "HullDark" if k % 4 == 3 else "HullLight")
+    # combat information centre: a low armoured casemate with vision slits only
+    for x0, half, h in ((-14, 14, 5.6), (-15, 10, 7.6)):
+        z = under(x0, 0)
+        def shell(k, d, w):
+            l = half * k
+            return [(x0 + l, w * .35, z - d), (x0 + l * .62, w, z - d), (x0 - l * .75, w, z - d), (x0 - l, w * .5, z - d),
+                    (x0 - l, -w * .5, z - d), (x0 - l * .75, -w, z - d), (x0 + l * .62, -w, z - d), (x0 + l, -w * .35, z - d)]
+        p.loft([shell(1.0, 0, 7.0), shell(.97, h * .45, 6.6), shell(.70, h * .92, 4.2), shell(.62, h, 3.6)], lambda c, n, i: "HullLight")
+    z = under(-14, 0)
     for s in (1, -1):
-        c.box(0, s * w[1] * .25, .24, (w[0] * .8, .10, .12), "HullDark", .02)
-        for x in (-.4, 0, .4):
-            c.tube((x * w[0] - .22, s * (w[1] / 2 + .12), .36), (x * w[0] + .22, s * (w[1] / 2 + .12), .36), .09, "BareMetal", 8)
-    for k in range(int(w[1] / .5)):
-        c.box(w[0] / 2 - .35, -w[1] / 2 + .3 + k * .5, .23, (.34, .2, .03), "PaintAmber", 0)
-    c.box(-w[0] / 2 + .1, 0, .42, (.22, .5, .16), rng.choice(("LightWarm", "LightCool", "LightRed")), .03)
+        for x in lib.spaced(-22, -7, 2.5):
+            p.box((x, s * 6.62, z - 2.35), (1.9, .22, .22), "Glass", .02)
+            p.box((x, s * 6.78, z - 1.95), (2.2, .5, .28), "HullDark", .06)
+    p.cylinder((-24, 0, z - 6), (-26, 0, z - 13), .22, "HullDark", .05, 10)
+    p.box((-15, 0, z - 7.75), (.5, .5, .3), "LightRed", .06)
+    return p
 
 
-def machinery(c, rng):
-    c.box(0, 0, .12, (c.lx * .88, c.ly * .84, .24), "HullDark", .05)
-    nx, ny = 4, 3
-    for i in range(nx):
-        for j in range(ny):
-            if rng.random() < .15:
-                continue
-            x, y = (i + .5) / nx - .5, (j + .5) / ny - .5
-            sx, sy, h = c.lx * .8 / nx * rng.uniform(.6, .92), c.ly * .76 / ny * rng.uniform(.6, .92), rng.choice((.3, .45, .7, 1.05))
-            px, py = x * c.lx * .82, y * c.ly * .78
-            c.box(px, py, .22 + h / 2, (sx, sy, h), rng.choice(("HullLight", "HullDark", "Mech")), .06)
-            kind = rng.random()
-            if kind < .35:
-                for k in range(4):
-                    c.box(px - sx * .3 + k * sx * .2, py, .24 + h, (sx * .07, sy * .7, .10), "HullDark", 0)
-            elif kind < .6:
-                r = min(sx, sy) * .3
-                c.tube((px, py, .2 + h), (px, py, .42 + h), r, "BareMetal", 16); c.tube((px, py, .3 + h), (px, py, .46 + h), r * .55, "HullDark", 12)
-            elif kind < .75:
-                c.box(px, py + sy * .3, .28 + h, (.24, .12, .10), rng.choice(("LightWarm", "LightCool", "LightCool")), .02)
+def turret(p, at, up, size, yaw, pitch=.10):
+    """Twin rail gun: ring, faceted low house, and split-rail barrels with a lit bore. up is 1 or -1."""
+    base = Matrix.Diagonal((1, 1, up)).to_4x4()
+    frame = Matrix.Translation(at) @ base @ Matrix.Rotation(yaw, 4, "Z") @ Matrix.Scale(size, 4)
+    first = len(p.bm.verts)
+    known = set(p.bm.verts)
+    faces0 = set(p.bm.faces)
+    p.cylinder((0, 0, -.6), (0, 0, .7), 4.5, "HullDark", 4.2, 48)
+    p.cylinder((0, 0, .7), (0, 0, 1.0), 3.9, "BareMetal", 3.9, 48)
+    for k in range(24):
+        a = k * math.tau / 24
+        p.box((4.25 * math.cos(a), 4.25 * math.sin(a), .72), (.26, .26, .2), "BareMetal", .03, Matrix.Rotation(a, 3, "Z"))
+    def house(z, k, nose):
+        return [(5.0 * k + nose, 1.5 * k, z), (3.0 * k, 3.5 * k, z), (-2.6 * k, 3.7 * k, z), (-4.9 * k, 2.3 * k, z), (-4.9 * k, -2.3 * k, z), (-2.6 * k, -3.7 * k, z), (3.0 * k, -3.5 * k, z), (5.0 * k + nose, -1.5 * k, z)]
+    p.loft([house(1.0, .92, 0), house(1.7, 1.0, .1), house(2.7, .86, -.5), house(3.35, .60, -1.0)], lambda c, n, i: "HullLight")
+    for s in (1, -1):                                  # side applique, sight, vents
+        p.box((-.2, s * 3.55, 2.0), (4.4, .35, 1.0), "HullLight", .12, Matrix.Rotation(-s * -.42, 3, "X"))
+        p.box((.9, s * 1.5, 3.4), (1.2, .7, .5), "HullDark", .10); p.box((1.52, s * 1.5, 3.42), (.06, .45, .25), "Glass")
+        for k in range(5):
+            p.box((-3.0 + k * .34, s * 1.1, 3.38), (.14, 1.2, .14), "HullDark", .02)
+        aim = Matrix.Rotation(-pitch, 3, "Y")
+        def b(x, y, z, size, mat, bevel=.05):
+            c = Vector((3.4, s * 1.25, 2.15)) + aim @ Vector((x, y, z))
+            p.box(c, size, mat, bevel, aim)
+        b(1.2, 0, 0, (3.0, 1.5, 1.35), "HullDark", .20)
+        for q in (1, -1):
+            b(7.6, 0, q * .30, (11.6, .62, .30), "HullLight", .06)
+            b(7.6, q * .36, 0, (10.4, .10, .34), "BareMetal", .02)
+        b(7.6, 0, 0, (11.0, .16, .12), "LightCool", 0)
+        for x in (3.4, 5.6, 7.8, 10.0, 12.2):
+            b(x, 0, 0, (.42, .98, 1.02), "HullDark", .10)
+        b(13.5, 0, 0, (.7, 1.0, 1.05), "BareMetal", .14)
+    verts = [v for v in p.bm.verts if v not in known]
+    for v in verts:
+        v.co = frame @ v.co
+    if up < 0:
+        import bmesh
+        bmesh.ops.reverse_faces(p.bm, faces=[f for f in p.bm.faces if f not in faces0])
 
 
-def turbine(c, rng):
-    r = min(c.lx, c.ly) * .36
-    c.box(0, 0, .12, (r * 2.5, r * 2.5, .24), "HullLight", .10)
-    c.p.cylinder(c.world(0, 0, .2), c.world(0, 0, .75), r * 1.06, "HullDark", r * .98, 32, False)
-    c.p.cylinder(c.world(0, 0, .75), c.world(0, 0, .3), r * .98, "BareMetal", r * .92, 32, False)
-    c.tube((0, 0, .2), (0, 0, .66), r * .24, "BareMetal", 16)
-    for k in range(14):
-        a = k * math.tau / 14
-        c.box(math.cos(a) * r * .58, math.sin(a) * r * .58, .42, (r * .72, .05, .26), "Mech", 0, Matrix.Rotation(-a, 3, "Z") @ Matrix.Rotation(.6, 3, "X"))
-
-
-def fittings():
-    """Machinery in the frame bays of the underside. Everything follows the rib and stringer grid."""
-    p, rng = lib.Part("SM_SkyCarrier_Fittings"), random.Random(77)
-    lx, ly = 6.4, 4.4
-    kinds = ((radiator, 3), (tanks, 2), (manifold, 4), (hatch, 4), (machinery, 6), (turbine, 1))
-    bag = [k for k, n in kinds for _ in range(n)]
-    def free(x, y):
-        y = abs(y)
-        le, te, _, _ = lib.lerp_table(PLAN, y)
-        lo, hi = (min(lib.lerp_table(PLAN, v)[0] for v in (y - ly / 2, y, y + ly / 2)), max(lib.lerp_table(PLAN, v)[1] for v in (y - ly / 2, y, y + ly / 2)))
-        if not hi + lx * .55 < x < lo - lx * .75:
-            return False
-        if 27 < y < 43.8 and abs((x - le) / (te - le) - .5) < .30:
-            return False
-        return not (7 < y < 16 and any(abs(x - q) < 13.2 for q in (44, 20, -26, -50))) and not (y < 9 and -34 < x < 22)
+def weapons():
+    p = lib.Part("SM_SkyCarrier_Weapons")
     for s in (1, -1):
-        for j in range(11):
-            y = ly * (j + .5)
-            for i in range(-16, 18):
-                x = i * lx
-                if free(x, y):
-                    rng.choice(bag)(Cell(p, x, s * y, lx, ly), rng)
-        for j in range(12):                              # stringers and ribs of the frame grid
-            y = max(.01, ly * j)
-            if y > 48:
-                continue
-            le, te, _, _ = lib.lerp_table(PLAN, y)
-            xs = lib.spaced(te + 2, le - 2, 3.2)
-            for a, b in zip(xs, xs[1:]):
-                m = (a + b) / 2
-                if not (27 < y < 43.8 and abs((m - le) / (te - le) - .5) < .30):
-                    p.box((m, s * y, (under(a, y) + under(b, y)) / 2 - .22), (math.dist((a, under(a, y)), (b, under(b, y))) + .05, .34, .62), "HullDark", .05,
-                          Matrix.Rotation(-math.atan2(under(b, y) - under(a, y), b - a), 3, "Y"))
-        for y in lib.spaced(15.5, 25, .95):              # lit galleries in the leading edge
-            le, _, top, depth = lib.lerp_table(PLAN, y)
-            p.box((le + .55, s * y, top - depth * .10), (.5, .6, .34), "LightWarm", .03)
+        turret(p, (20, s * 29.4, upper(29.4)), 1, .66, s * .10)
+        turret(p, (-70, s * 27.6, upper(27.6)), 1, .50, math.pi - s * .30)
+        turret(p, (68, s * 11.4, under(68, 11.4) - .5), -1, .80, s * .06, .12)
+        turret(p, (-8, s * 21, under(-8, 21) - .6), -1, .78, s * .35, .12)
+        turret(p, (-68, s * 11.4, under(-68, 11.4) - .5), -1, .66, math.pi - s * .25, .10)
+        for x, y in ((40, 23.0), (-36, 22), (-62, 22)):        # point defence, belly
+            turret(p, (x, s * y, under(x, y) - .60), -1, .26, s * .8, .5)
+        for x, y in ((40, 24.4), (-40, 24.4), (-70, 40.5)):                           # point defence, deck edge
+            turret(p, (x, s * y, upper(y)), 1, .28, s * .9, .5)
+        for i in range(13):                             # vertical launch cells in the outer wing
+            for j in range(2):
+                x, y = -26 - i * 2.3, s * (45.0 + j * 1.75)
+                z = upper(y) + .10
+                p.box((x, y, z), (2.1, 1.6, .34), "HullDark", .06)
+                p.box((x, y, z + .20), (1.7, 1.22, .16), "HullLight", .05)
+                p.box((x - .86, y, z + .24), (.14, .9, .16), "BareMetal", .02)
+        for x in (-26 + 1.6, -26 - 12 * 2.3 - 1.6):
+            p.box((x, s * 45.9, upper(45.9) + .12), (.3, 3.4, .06), "PaintAmber")
     return p
 
 
 def steps():
-    for make in (airframe, lift, bridge, deck, fittings):
-        make().build()
+    import bpy
+    for make in (airframe, edges, lift, armour, weapons, bridge, deck):
+        ob = make().build(smooth_deg=30)
+        if make is airframe:
+            cut_ducts(ob)
         yield
+    upper_stage = rotor("SM_LiftFan_Upper", 19, 1).build("LiftFans", smooth_deg=40)
+    lower_stage = rotor("SM_LiftFan_Lower", 15, -1).build("LiftFans", smooth_deg=40)
+    for o in (upper_stage, lower_stage):
+        o.location = (0, 0, 400)
+    group = bpy.data.collections.get("PreviewFans") or bpy.data.collections.new("PreviewFans")
+    if group.name not in bpy.context.scene.collection.children:
+        bpy.context.scene.collection.children.link(group)
+    for o in list(group.objects):
+        bpy.data.objects.remove(o)
+    for i, ((x, y), (z0, z1, size)) in enumerate(duct.levels.items()):
+        for z, stage in ((z0, upper_stage), (z1, lower_stage)):
+            o = bpy.data.objects.new("PreviewFan", stage.data)
+            o.location, o.scale, o.rotation_euler = (x, y, z), (size,) * 3, (0, 0, i * .37)
+            group.objects.link(o)
+    yield

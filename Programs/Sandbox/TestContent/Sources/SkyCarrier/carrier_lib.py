@@ -16,15 +16,30 @@ MATERIALS = {
     "PaintAmber":   (None, 1, (0.80, 0.33, 0.02), 0, 0.58, None, 0),
     "Glass":        (None, 1, (0.010, 0.016, 0.020), 0, 0.06, None, 0),
     "BareMetal":    (None, 1, (0.46, 0.45, 0.43), 1, 0.30, None, 0),
+    "HotMetal":     (None, 1, (0.27, 0.185, 0.150), 1, 0.36, None, 0),
+    "BladeMetal":   (None, 1, (0.20, 0.21, 0.225), 1, 0.27, None, 0),
     "Rubber":       (None, 1, (0.018, 0.018, 0.018), 0, 0.85, None, 0),
     "LightWarm":    (None, 1, (0.1, 0.1, 0.1), 0, 0.5, (1.0, 0.70, 0.38), 6),
     "LightCool":    (None, 1, (0.1, 0.1, 0.1), 0, 0.5, (0.55, 0.85, 1.0), 8),
     "LightRed":     (None, 1, (0.1, 0.0, 0.0), 0, 0.5, (1.0, 0.03, 0.02), 14),
     "LightGreen":   (None, 1, (0.0, 0.1, 0.0), 0, 0.5, (0.03, 1.0, 0.22), 10),
     "ThrusterGlow": (None, 1, (0.02, 0.05, 0.08), 0, 0.4, (0.05, 0.32, 1.0), 14),
+    "JetBurner":    (None, 1, (0.03, 0.025, 0.022), 1, 0.5, None, 0),
     "JetSkin":      ("Skin", 4, (0.30, 0.33, 0.36), 1, 1, None, 0),
     "JetDark":      ("Skin", 4, (0.09, 0.10, 0.115), 1, 1, None, 0),
 }
+
+
+def occlusion_node(m):
+    """The glTF exporter reads ambient occlusion from a node group with this exact name."""
+    group = bpy.data.node_groups.get("glTF Material Output")
+    if not group:
+        group = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
+        group.interface.new_socket("Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
+        group.nodes.new("NodeGroupInput")
+    node = m.node_tree.nodes.new("ShaderNodeGroup")
+    node.node_tree = group
+    return node
 
 
 def material(name):
@@ -34,6 +49,7 @@ def material(name):
     texture_set, _, tint, metallic, roughness, emissive, strength = MATERIALS[name]
     m = bpy.data.materials.new(name)
     m.use_nodes = True
+    m.use_backface_culling = True
     nodes, links = m.node_tree.nodes, m.node_tree.links
     bsdf = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Base Color"].default_value = (*tint, 1)
@@ -62,6 +78,7 @@ def material(name):
         links.new(image("ORM", False).outputs["Color"], split.inputs[0])
         links.new(split.outputs[1], bsdf.inputs["Roughness"])
         links.new(split.outputs[2], bsdf.inputs["Metallic"])
+        links.new(split.outputs[0], occlusion_node(m).inputs["Occlusion"])
         normal = nodes.new("ShaderNodeNormalMap")
         links.new(image("Normal", False).outputs["Color"], normal.inputs["Color"])
         links.new(normal.outputs["Normal"], bsdf.inputs["Normal"])
@@ -85,22 +102,47 @@ class Part:
         return f
 
     def box(self, centre, size, mat, bevel=0.0, rot=None, taper=(1, 1), shift=(0, 0)):
-        """taper scales the top face in x and y, shift moves it."""
-        hx, hy, hz = (s / 2 for s in size)
-        base = Matrix.Translation(centre) @ (rot.to_4x4() if rot else Matrix())
-        corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
-        low = [self.bm.verts.new(base @ Vector((x * hx, y * hy, -hz))) for x, y in corners]
-        top = [self.bm.verts.new(base @ Vector((x * hx * taper[0] + shift[0], y * hy * taper[1] + shift[1], hz)))
-               for x, y in corners]
-        faces = [self.bm.faces.new(low[::-1]), self.bm.faces.new(top)]
-        faces += [self.bm.faces.new((low[i], low[(i + 1) % 4], top[(i + 1) % 4], top[i])) for i in range(4)]
-        for f in faces:
-            f.material_index = self.slot(mat)
-        if bevel:
-            edges = list({e for f in faces for e in f.edges})
-            made = bmesh.ops.bevel(self.bm, geom=edges, offset=bevel, segments=1, affect="EDGES", profile=0.5)
-            for f in made["faces"]:
-                f.material_index = self.slot(mat)
+        """taper scales the top face in x and y, shift moves it. A bevel gives a chamfered box (26 faces)."""
+        half, centre = [v / 2 for v in size], Vector(centre)
+        c = min(bevel, min(half) * .9)
+        signs = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+        def place(q):
+            t = (q[2] / half[2] + 1) / 2
+            v = Vector((q[0] * (1 + (taper[0] - 1) * t) + shift[0] * t, q[1] * (1 + (taper[1] - 1) * t) + shift[1] * t, q[2]))
+            return centre + (rot @ v if rot else v)
+        new, slot, middle = self.bm.verts.new, self.slot(mat), centre + (rot @ Vector((shift[0] / 2, shift[1] / 2, 0)) if rot else Vector((shift[0] / 2, shift[1] / 2, 0)))
+        if c <= 0:
+            v = {q: new(place([q[i] * half[i] for i in range(3)])) for q in signs}
+            corner = lambda q, axis: v[q]
+        else:
+            v = {(q, k): new(place([q[i] * (half[i] - (0 if i == k else c)) for i in range(3)])) for q in signs for k in range(3)}
+            corner = lambda q, axis: v[(q, axis)]
+        loops = []
+        for k in range(3):
+            i, j = [m for m in range(3) if m != k]
+            for e in (-1, 1):
+                def at(u, w):
+                    q = [0, 0, 0]; q[k], q[i], q[j] = e, u, w
+                    return tuple(q)
+                loops.append([corner(at(*uw), k) for uw in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+        if c > 0:
+            for k in range(3):                           # edges parallel to axis k
+                i, j = [m for m in range(3) if m != k]
+                for u in (-1, 1):
+                    for w in (-1, 1):
+                        lo, hi = [0, 0, 0], [0, 0, 0]
+                        lo[k], hi[k] = -1, 1
+                        lo[i] = hi[i] = u
+                        lo[j] = hi[j] = w
+                        lo, hi = tuple(lo), tuple(hi)
+                        loops.append([v[(lo, i)], v[(hi, i)], v[(hi, j)], v[(lo, j)]])
+            loops += [[v[(q, 0)], v[(q, 1)], v[(q, 2)]] for q in signs]
+        faces = []
+        for loop in loops:
+            n = (loop[1].co - loop[0].co).cross(loop[2].co - loop[0].co)
+            f = self.bm.faces.new(loop if n.dot(loop[0].co + loop[1].co + loop[2].co - 3 * middle) > 0 else loop[::-1])
+            f.material_index = slot
+            faces.append(f)
         return faces
 
     def cylinder(self, a, b, r0, mat, r1=None, sides=16, caps=True):
@@ -116,6 +158,15 @@ class Part:
         for f in faces:
             f.material_index = self.slot(mat)
         return faces
+
+    def lathe(self, at, profile, mat, sides=64, closed=False):
+        """Revolves (radius, z) points about the vertical axis through at. Listed downwards, the wall faces outwards."""
+        rows = [[self.bm.verts.new((at[0] + r * math.cos(a), at[1] + r * math.sin(a), at[2] + z)) for a in (math.tau * i / sides for i in range(sides))] for r, z in profile]
+        slot = self.slot(mat)
+        for a, b in zip(rows, rows[1:] + (rows[:1] if closed else [])):
+            for i in range(sides):
+                j = (i + 1) % sides
+                self.bm.faces.new((a[i], b[i], b[j], a[j])).material_index = slot
 
     def loft(self, rings, pick, caps=True):
         """Skins closed rings of equal length. pick(centre, normal, segment) names the material."""
