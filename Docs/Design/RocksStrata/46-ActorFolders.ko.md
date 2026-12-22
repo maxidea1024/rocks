@@ -4,7 +4,7 @@
 
 ## 46. Actor 폴더(PA7c 상세 설계)
 
-[24장](24-LevelOutliner.ko.md) 24.7절과 [36장](36-PlacementAndMenus/README.ko.md) PA7c의 기준이다. Outliner에서 폴더를 만들고, 이름을 바꾸고, Actor와 폴더를 끌어 넣는다. 상태: 개정 1(2026-12-22 — 초안, 사용자 요청 "아웃라이너에 폴더 추가하는 기능도 없군"). 구현은 UD2(44장 — 눈 열) 뒤다.
+[24장](24-LevelOutliner.ko.md) 24.7절과 [36장](36-PlacementAndMenus/README.ko.md) PA7c의 기준이다. Outliner에서 폴더를 만들고, 이름을 바꾸고, Actor와 폴더를 끌어 넣는다. 상태: 개정 2(2026-12-23 — PA7c1 구현 결정). 개정 1(2026-12-22 — 초안, 사용자 요청 "아웃라이너에 폴더 추가하는 기능도 없군"). 구현은 UD2(44장 — 눈 열) 뒤다.
 
 ### 46.1 확인한 UE 5.8 사실
 
@@ -60,6 +60,10 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 - 부모와 자손을 함께 받으면 맨 위 것만 옮긴다(폴더와 부착 모두).
 - `WorldCommands::Attach`·`Detach`는 같은 Transaction에서 자손까지 폴더를 맞춘다(STD291).
 - 중간에 실패하면 범위를 취소해 처음 상태로 돌린다.
+- `Create`는 다른 Actor에 붙은 Actor를 옮기지 않는다. 그 Actor는 부모의 폴더를 따르기 때문이다(STD291). `MoveTo`는 떼고 옮긴다.
+- 새 폴더 자리(`CommonFolder`)는 고른 Actor의 폴더와 고른 폴더의 부모가 모두 같으면 그 폴더, 아니면 뿌리다. UE는 고른 폴더 자신을 공통 폴더로 치지만, 고른 폴더를 새 폴더에 넣는 규칙과 맞지 않아 부모를 쓴다.
+- 읽기는 `ActorFolderTree`가 한다. 저장된 목록의 사본을 만들고 영 id·겹친 id를 빼며, 없는 부모와 고리를 뿌리로 돌린다. Outliner도 이것을 쓴다.
+- 지우기에서 이름이 겹치는지 볼 때 함께 지우는 폴더의 이름은 빈 것으로 본다.
 
 ### 46.5 Outliner(PA7c2·PA7c3)
 
@@ -113,4 +117,5 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 2 | 2026-12-23 | PA7c1 구현 결정: 붙은 Actor의 `Create`·`MoveTo` 차이, 새 폴더 자리, `ActorFolderTree`, 지우는 이름 |
 | 1 | 2026-12-22 | 초안: UE 5.8 확인 사실, 결정 STD288–STD291, 데이터·명령·Outliner·현재 폴더, 단계 PA7c1–PA7c4 |

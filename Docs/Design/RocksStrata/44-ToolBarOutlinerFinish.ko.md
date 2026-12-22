@@ -196,7 +196,7 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 
 **2. 그리지 않기(SP-RN3 취소).** `SceneComponent::IsVisible`이 편집 World(`WorldKind::Editor`)에서 소유 Actor의 숨김을 본다(UE `ShouldRender`와 같은 자리).
 - 메시·광원·안개·모양 선·아이콘이 모두 이 함수를 읽으므로 장면에서 빠진다. 그려지지 않으니 picking·사각형·외곽선에서도 빠진다. 렌더러의 숨김 표시(SP-RN3)는 필요 없다.
-- 게임·Tryout World는 이 값을 보지 않는다.
+- 게임·Tryout World는 이 값을 보지 않는다. 라이트맵 굽기도 보지 않는다(Ignis는 `GetVisibleFlag`를 쓴다).
 
 **3. 기록(EditorBackend).** 숨김은 문서 내용이 아니다. 선택 단계(`SelectionStep`)와 같은 꼴의 구조 단계 `ActorVisibilityStep`으로 기록한다.
 - `ChangesContent` 거짓(문서 revision 그대로), `VisitPackageAnchors` 없음(패키지 깨끗), 객체를 붙잡지 않는다. 담는 것은 바뀐 Actor 목록과 뒤 값이다(앞 값은 그 반대 — 이미 그 값인 Actor는 넣지 않는다).
@@ -211,13 +211,14 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 - 누른 채 지나가는 행에 같은 값을 칠한다. 뗌·capture 잃음에서 기록을 닫는다. 칸이 capture를 쥐고 본체가 포인터 자리의 행을 찾는다(끌어 놓기 기능을 쓰지 않는다 — 놓을 곳 표시가 필요 없다).
 - World 줄은 자식 중 하나라도 보이면 보임이고(레벨이 비면 보임), 누르면 모든 Actor에 준다. 다른 행에서 누른 채 지나갈 때는 칠하지 않는다(한 번 스치면 레벨 전체가 바뀐다).
 - 전파와 World 줄은 UE처럼 트리의 자식을 쓴다. 검색으로 걸러진 자식에는 주지 않는다.
-- 빠르게 끌어 건너뛴 행은 지나간 선을 따라 채운다.
-- 정렬: 머리를 누르면 보이는 것 먼저(오름차순)다. 같은 값은 이름 순이다. 끌어 칠하는 동안은 다시 정렬하지 않고 뗀 뒤에 한 번 한다(행이 포인터 밑에서 움직이지 않게).
+- 빠르게 끌어 건너뛴 행은 지나간 선을 따라 채운다. 포인터가 눈 열을 벗어난 동안은 칠하지 않는다(UE `OnDragEnter`는 눈 칸에서만 온다).
+- 정렬: 머리를 누르면 숨긴 것 먼저(오름차순)다(UE `SortItems` — 보임 bool의 `<`). 같은 값은 이름 순이다. 끌어 칠하는 동안은 다시 정렬하지 않고 뗀 뒤에 한 번 한다(행이 포인터 밑에서 움직이지 않게).
 
 **5. 명령(레벨 편집 셋 — STD275).** 여덟을 UE 이름·툴팁으로 등록한다. 키는 H(Toggle Selected Hierarchy Visibility), Shift+H(Show Selected Hierarchy), Ctrl+H(Show All)다. viewport·Outliner가 함께 받는다. Outliner 문맥 메뉴와 viewport 문맥 메뉴의 "Visibility" 하위 메뉴에 넣는다(viewport 문맥 메뉴가 없으면 Outliner만 — ST9d).
 - 계산은 `LevelVisibility`(종류 여덟), 키와 메뉴의 매핑은 `MapLevelCommands` 하나다. Outliner와 레벨 viewport가 함께 쓴다. 이로써 viewport에 빠져 있던 선택 명령(Escape·Ctrl+D 계열·Ctrl+Shift+A)과 Ctrl+A도 함께 들어간다.
 - 기록 제목은 명령 이름이다. Hide 둘은 같은 기록에서 선택을 비운다(UE). Toggle은 고른 것이 모두 숨었을 때만 보인다.
 - 켜짐: Hide는 대상에 보이는 것이, Show는 숨긴 것이 있을 때다. Hierarchy는 자손까지 본다. Toggle과 Show Only Selected는 고른 Actor가 있어야 한다. UE의 Show Only는 선택 없이도 켜져 모두를 숨기지만, 실수로 빈 화면이 되므로 막는다. Show All은 늘 켜진다.
+- viewport에서 gizmo를 끄는 동안은 선택·보이기·지우기 키를 받지 않는다. 받으면 그 편집이 gizmo 기록에 들어가 놓을 때 함께 되돌려진다.
 - 메뉴는 Actor Options의 Select Immediate Children과 Attach To 사이 "Visibility"이고, 안은 Selection(여섯)과 World(둘) 두 묶음이다.
 
 **6. 숨긴 Actor의 선택.** 숨겨도 선택은 그대로다. gizmo는 보인다(UE와 같다 — 선택한 것을 옮길 수 있다). 외곽선은 그릴 것이 없어 사라진다. F(Frame Selected)는 숨긴 Actor도 맞춘다. Select All·Invert·Select All of Same Class는 숨긴 Actor를 새로 고르지 않는다(UE). 자식·자손 고르기는 숨김을 보지 않는다.
