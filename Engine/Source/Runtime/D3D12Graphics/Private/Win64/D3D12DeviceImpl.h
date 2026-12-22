@@ -5,6 +5,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <D3D12Graphics/D3D12Device.h>
+#include <DxgiGraphics/DxgiSwapChain.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GpuPageAllocator.h>
@@ -381,6 +382,9 @@ struct SwapChainRecord {
     uint32 width = 0;
     uint32 height = 0;
     bool vsync = true;
+    SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
+    // SetColorSpace1을 부른 적이 있다. 없으면 DXGI 기본값(sRGB)이다.
+    bool colorSpaceSet = false;
     // ResizeBuffers·버퍼 재취득이 실패해 버퍼가 없는 상태다. 다음 Resize가 성공할 때까지
     // BeginFrame은 DependencyFailed다.
     bool broken = false;
@@ -634,6 +638,11 @@ public:
 
     Result<void> ResizeSwapChain(SwapChainHandle handle, uint32 width,
                                  uint32 height) noexcept override;
+
+    Result<void> SetSwapChainColorSpace(SwapChainHandle handle,
+                                        SwapChainColorSpace colorSpace) noexcept override;
+
+    Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle handle) noexcept override;
 
     // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation). 초기 데이터는 업로드 ring에 쓰고
     // 복사를 기록한다. 소유 스레드의 다음 제출이 실행한다.
@@ -911,7 +920,7 @@ private:
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
         uint32 width = 0;
         uint32 height = 0;
-        // 패스 대상의 형식이다(스왑체인은 RGBA8UnormSrgb view).
+        // 패스 대상의 형식이다(스왑체인은 SwapChainFormat).
         PixelFormat format = PixelFormat::Unknown;
         // offscreen 패스의 대상 텍스처다(스왑체인 패스는 null).
         TextureHandle texture;
@@ -1098,6 +1107,13 @@ private:
     Result<void> CreateComputeObjects() noexcept;
 
     Result<void> CreateSwapChainViews(SwapChainRecord& record) noexcept;
+    // 버퍼를 놓고 새 크기와 색 공간으로 다시 만든다. GPU가 버퍼를 다 쓴 뒤에 부른다. 실패하면
+    // record는 broken이고 크기와 색 공간은 앞 값이다.
+    Result<void> RebuildSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
+                                  SwapChainColorSpace colorSpace) noexcept;
+    // record의 스왑체인에 색 공간을 알린다. 창이나 화면이 받지 않으면 Unsupported다.
+    Result<void> ApplySwapChainColorSpace(SwapChainRecord& record,
+                                          SwapChainColorSpace colorSpace) noexcept;
 
     // 소유 스레드가 value 완료를 직접 기다린다(업로드·readback·WaitIdle·저장소 재사용).
     Result<void> WaitFenceOwner(uint64 value) noexcept;
@@ -1372,6 +1388,7 @@ private:
     // AnisotropicPoint를 AnisotropicLinear로 만든 일을 로그에 남겼다(한 번만).
     bool anisotropicPointReported_ = false;
     ComRef<IDXGIFactory4> factory_;
+    dxgi::DisplayQuery displays_;
     ComRef<ID3D12Device> device_;
     ComRef<ID3D12InfoQueue> infoQueue_;
     ComRef<ID3D12CommandQueue> queue_;

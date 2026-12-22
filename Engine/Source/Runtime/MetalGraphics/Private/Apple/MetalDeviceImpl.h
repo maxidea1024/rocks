@@ -158,6 +158,7 @@ struct SwapChainRecord {
     uint32 width = 0;
     uint32 height = 0;
     bool vsync = true;
+    SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
     // drawable을 얻지 못한 상태다(BeginFrame은 DependencyFailed).
     bool broken = false;
     // present하지 않은 기록이 이 drawable에 그렸다. load Load는 이때만 받는다.
@@ -275,6 +276,9 @@ public:
     Result<SwapChainHandle> CreateSwapChain(const SwapChainDesc& desc) noexcept override;
     Result<void> ResizeSwapChain(SwapChainHandle swapChain, uint32 width,
                                  uint32 height) noexcept override;
+    Result<void> SetSwapChainColorSpace(SwapChainHandle swapChain,
+                                        SwapChainColorSpace colorSpace) noexcept override;
+    Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,
@@ -359,9 +363,9 @@ private:
         uint32 height = 0;
         uint32 colorCount = 0;
         uint32 sampleCount = 1;
-        // 색 0의 형식이다(스왑체인은 RGBA8UnormSrgb로 공개한다 — CopyPassTarget 대조).
+        // 색 0의 형식이다(스왑체인은 SwapChainFormat으로 공개한다 — CopyPassTarget 대조).
         PixelFormat format = PixelFormat::Unknown;
-        // 스왑체인 drawable 패스다(색 0이 BGRA8Unorm_sRGB).
+        // 스왑체인 drawable 패스다(Srgb 색 공간이면 색 0이 BGRA8Unorm_sRGB다).
         bool swapChain = false;
         // offscreen 패스의 색 0 텍스처다(스왑체인 패스는 null).
         TextureHandle texture;

@@ -4,6 +4,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <Platform/Memory.h>
 #include <PlatformWindow/Window.h>
 #include <ShaderCore/ShaderMetalCodeHeader.h>
@@ -24,7 +25,65 @@ struct LayerSetup {
     uint32 height = 0;
     bool attach = false;
     bool vsync = true;
+    // 색 공간을 바꾼다(attach는 늘 정한다). 받지 못하면 colorSpaceAccepted가 거짓이고 layer는
+    // 그대로다.
+    bool recolor = false;
+    SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
+    bool colorSpaceAccepted = true;
 };
+
+// scRGB의 1이 나타내는 휘도(nit)다.
+constexpr float ScRgbUnitNits = 80.0f;
+
+// layer의 픽셀 형식과 색 공간을 정한다(Renderer 51.8.16절). HDR 색 공간은 EDR layer이고 OS가
+// 받지 않으면 거짓이다.
+bool SetLayerColorSpace(CAMetalLayer* layer, SwapChainColorSpace colorSpace) noexcept {
+    if (@available(macOS 11.0, iOS 16.0, *)) {
+        const bool pq = colorSpace == SwapChainColorSpace::Hdr10;
+        const bool hdr = colorSpace != SwapChainColorSpace::Srgb;
+        CGColorSpaceRef space =
+            hdr ? CGColorSpaceCreateWithName(pq ? kCGColorSpaceITUR_2100_PQ
+                                                : kCGColorSpaceExtendedLinearSRGB)
+                : nullptr;
+        if (hdr && space == nullptr) {
+            return false;
+        }
+
+        [layer setWantsExtendedDynamicRangeContent:hdr ? YES : NO];
+        [layer setColorspace:space];
+        CGColorSpaceRelease(space);
+        // PQ는 값이 nit를 담는다. 선형 값은 1이 몇 nit인지 알려야 한다.
+        CAEDRMetadata* metadata = nil;
+        if (colorSpace == SwapChainColorSpace::ScRgb) {
+            const SwapChainDisplay display;
+            metadata = [CAEDRMetadata HDR10MetadataWithMinLuminance:display.minNits
+                                                       maxLuminance:display.maxNits
+                                                 opticalOutputScale:ScRgbUnitNits];
+        }
+
+        [layer setEDRMetadata:metadata];
+    } else if (colorSpace != SwapChainColorSpace::Srgb) {
+        return false;
+    }
+
+    // Metal layer는 RGBA8 순서를 받지 않는다. sRGB 쓰기 인코딩은 BGRA8Unorm_sRGB가 한다.
+    [layer setPixelFormat:colorSpace == SwapChainColorSpace::Srgb
+                              ? MTLPixelFormatBGRA8Unorm_sRGB
+                              : PixelFormatOf(SwapChainFormat(colorSpace))];
+    return true;
+}
+
+// 화면 조회를 메인 스레드에서 한다(AppKit·UIKit 화면 객체).
+struct ViewHdrQuery {
+    NSObject* view = nil;
+    bool hdr = false;
+    bool found = false;
+};
+
+void QueryViewHdrOnMainThread(void* raw) noexcept {
+    ViewHdrQuery& query = *static_cast<ViewHdrQuery*>(raw);
+    query.found = QueryViewHdr(query.view, query.hdr);
+}
 
 // view 참조를 메인 스레드에서 놓는다. 창이 먼저 부서졌으면 이것이 마지막 참조라 view가 여기서
 // 해제된다(AppKit·UIKit 객체는 메인 스레드에서만 해제한다).
@@ -41,8 +100,6 @@ void SetUpLayerOnMainThread(void* raw) noexcept {
         }
 
         [setup.layer setDevice:setup.device];
-        // Metal layer는 RGBA8 순서를 받지 않는다. sRGB 쓰기 인코딩은 BGRA8Unorm_sRGB가 한다.
-        [setup.layer setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
         // CopyPassTarget(화면 캡처)가 drawable을 셰이더로 읽으므로 framebufferOnly를 끈다.
         [setup.layer setFramebufferOnly:NO];
         // 스왑 체인 알파는 화면에 쓰지 않는다(D3D 스왑 체인과 같다). opaque가 아니면 창 합성이
@@ -50,6 +107,10 @@ void SetUpLayerOnMainThread(void* raw) noexcept {
         [setup.layer setOpaque:YES];
         ConfigurePlatformLayer(setup.layer, setup.vsync);
         [setup.layer setMaximumDrawableCount:3];
+    }
+
+    if (setup.attach || setup.recolor) {
+        setup.colorSpaceAccepted = SetLayerColorSpace(setup.layer, setup.colorSpace);
     }
 
     [setup.layer setContentsScale:ViewContentsScale(setup.view)];
@@ -185,7 +246,8 @@ Result<SwapChainHandle> MetalDevice::CreateSwapChain(const SwapChainDesc& desc) 
     }
 
     platform::LockGuard lock(gate_);
-    if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0) {
+    if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
+        !IsValidSwapChainColorSpace(desc.colorSpace)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -199,6 +261,7 @@ Result<SwapChainHandle> MetalDevice::CreateSwapChain(const SwapChainDesc& desc) 
     record.width = desc.width;
     record.height = desc.height;
     record.vsync = desc.vsync;
+    record.colorSpace = desc.colorSpace;
     LayerSetup setup;
     setup.view = record.view.Get();
     setup.device = device_.Get();
@@ -206,10 +269,15 @@ Result<SwapChainHandle> MetalDevice::CreateSwapChain(const SwapChainDesc& desc) 
     setup.height = desc.height;
     setup.attach = true;
     setup.vsync = desc.vsync;
+    setup.colorSpace = desc.colorSpace;
     platform::RunOnMainThread(&SetUpLayerOnMainThread, &setup);
     record.layer = ObjRef<CAMetalLayer*>::Adopt(setup.layer);
     if (!record.layer) {
         return FailWith<SwapChainHandle>("CAMetalLayer creation failed");
+    }
+
+    if (!setup.colorSpaceAccepted) {
+        return Result<SwapChainHandle>::Failure(ErrorCode::Unsupported);
     }
 
     auto added = swapChains_.TryAdd(Move(record));
@@ -245,6 +313,71 @@ Result<void> MetalDevice::ResizeSwapChain(SwapChainHandle handle, uint32 width,
     ConfigureLayer(*record);
     record->broken = false;
     return Result<void>::Success();
+}
+
+Result<void> MetalDevice::SetSwapChainColorSpace(SwapChainHandle handle,
+                                                 SwapChainColorSpace colorSpace) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_ || !IsValidSwapChainColorSpace(colorSpace)) {
+        return Result<void>::Failure(recording_ ? ErrorCode::Busy : ErrorCode::InvalidArgument);
+    }
+
+    if (record->colorSpace == colorSpace) {
+        return Result<void>::Success();
+    }
+
+    // layer가 새 drawable부터 새 형식을 쓴다. 그리는 중인 프레임은 버린다.
+    LayerSetup setup;
+    setup.layer = record->layer.Get();
+    setup.view = record->view.Get();
+    setup.width = record->width;
+    setup.height = record->height;
+    setup.recolor = true;
+    setup.colorSpace = colorSpace;
+    platform::RunOnMainThread(&SetUpLayerOnMainThread, &setup);
+    if (!setup.colorSpaceAccepted) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    record->drawable.Reset();
+    record->frameOpen = false;
+    record->colorSpace = colorSpace;
+    return Result<void>::Success();
+}
+
+// Metal은 화면의 휘도를 nit로 알리지 않는다. EDR을 낼 수 있는지만 알리고 나머지는 기본값이다.
+Result<SwapChainDisplay> MetalDevice::QuerySwapChainDisplay(SwapChainHandle handle) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<SwapChainDisplay>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    const SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<SwapChainDisplay>::Failure(ErrorCode::StaleHandle);
+    }
+
+    ViewHdrQuery query;
+    query.view = record->view.Get();
+    platform::RunOnMainThread(&QueryViewHdrOnMainThread, &query);
+    if (!query.found) {
+        return Result<SwapChainDisplay>::Failure(ErrorCode::NotFound);
+    }
+
+    SwapChainDisplay display;
+    display.hdr = query.hdr;
+    return Result<SwapChainDisplay>::Success(display);
 }
 
 void MetalDevice::ConfigureLayer(SwapChainRecord& record) noexcept {

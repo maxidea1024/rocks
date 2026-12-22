@@ -588,7 +588,15 @@ Result<SwapChainHandle> RecordingDevice::CreateSwapChain(const SwapChainDesc& de
         return Result<SwapChainHandle>::Failure(owner.Error());
     }
 
-    auto added = swapChains_.TryAdd(uint8{0});
+    if (!graphics::IsValidSwapChainColorSpace(desc.colorSpace)) {
+        return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (desc.colorSpace != graphics::SwapChainColorSpace::Srgb && !acceptsHdr_) {
+        return Result<SwapChainHandle>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto added = swapChains_.TryAdd(SwapChainState{false, desc.colorSpace});
     if (!added) {
         return Result<SwapChainHandle>::Failure(added.Error());
     }
@@ -611,9 +619,60 @@ Result<void> RecordingDevice::ResizeSwapChain(SwapChainHandle swapChain, uint32 
     }
 
     // 새 백버퍼라 그리는 중인 프레임을 버린다.
-    *swapChains_.Find(swapChain.slot) = 0;
+    swapChains_.Find(swapChain.slot)->frameOpen = false;
     Record(Op::ResizeSwapChain, (static_cast<uint64>(width) << 32) | height);
     return Result<void>::Success();
+}
+
+Result<void>
+RecordingDevice::SetSwapChainColorSpace(SwapChainHandle swapChain,
+                                        graphics::SwapChainColorSpace colorSpace) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    SwapChainState* state = swapChains_.Find(swapChain.slot);
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_ || !graphics::IsValidSwapChainColorSpace(colorSpace)) {
+        return Result<void>::Failure(recording_ ? ErrorCode::Busy : ErrorCode::InvalidArgument);
+    }
+
+    if (state->colorSpace == colorSpace) {
+        return Result<void>::Success();
+    }
+
+    if (colorSpace != graphics::SwapChainColorSpace::Srgb && !acceptsHdr_) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    state->frameOpen = false;
+    state->colorSpace = colorSpace;
+    Record(Op::SetSwapChainColorSpace, static_cast<uint64>(colorSpace));
+    return Result<void>::Success();
+}
+
+Result<graphics::SwapChainDisplay>
+RecordingDevice::QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<graphics::SwapChainDisplay>::Failure(owner.Error());
+    }
+
+    if (!swapChains_.IsValid(swapChain.slot)) {
+        return Result<graphics::SwapChainDisplay>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<graphics::SwapChainDisplay>::Success(display_);
+}
+
+graphics::SwapChainColorSpace
+RecordingDevice::SwapChainColorSpaceOf(SwapChainHandle swapChain) const noexcept {
+    const SwapChainState* state = swapChains_.Find(swapChain.slot);
+    return state != nullptr ? state->colorSpace : graphics::SwapChainColorSpace::Srgb;
 }
 
 Result<BufferHandle> RecordingDevice::CreateBuffer(const BufferDesc& desc,
@@ -847,12 +906,12 @@ Result<CommandContext*> RecordingDevice::BeginFrame(const SwapChainPassDesc& des
         --beginFrameSuccesses_;
     }
 
-    uint8& frameOpen = *swapChains_.Find(desc.swapChain.slot);
-    if (desc.load == LoadAction::Load && frameOpen == 0) {
+    SwapChainState& state = *swapChains_.Find(desc.swapChain.slot);
+    if (desc.load == LoadAction::Load && !state.frameOpen) {
         return Result<CommandContext*>::Failure(ErrorCode::InvalidArgument);
     }
 
-    frameOpen = 1;
+    state.frameOpen = true;
     frameSwapChain_ = desc.swapChain;
     presentOnEnd_ = desc.present;
     recording_ = true;
@@ -1055,9 +1114,9 @@ Result<GpuFencePoint> RecordingDevice::EndFrame() noexcept {
     Record(Op::EndFrame, value);
     // 스왑체인 기록이면 present한다(기록 중 Retire한 스왑체인은 생략한다).
     if (!frameSwapChain_.IsNull()) {
-        uint8* frameOpen = swapChains_.Find(frameSwapChain_.slot);
-        if (presentOnEnd_ && frameOpen != nullptr) {
-            *frameOpen = 0;
+        SwapChainState* state = swapChains_.Find(frameSwapChain_.slot);
+        if (presentOnEnd_ && state != nullptr) {
+            state->frameOpen = false;
             ++presents_;
             Record(Op::Present, frameSwapChain_.slot.index);
         }

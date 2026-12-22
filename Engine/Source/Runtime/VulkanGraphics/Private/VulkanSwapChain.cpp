@@ -1,9 +1,10 @@
 #include "VulkanDeviceImpl.h"
+#include "VulkanFormats.h"
 
 // 창 출력(swapchain)이다(Docs/Design/VulkanGraphics.ko.md 9절). 패스는 중간 이미지에 그리고
 // EndFrame이 swapchain 이미지를 얻어 blit한 뒤 present한다(UE 기본 경로
-// r.Vulkan.DelayAcquireBackBuffer=1과 같다). 그래서 swapchain 형식(BGRA·RGBA)과 상관없이
-// 파이프라인은 RGBA8UnormSrgb 하나로 호환된다.
+// r.Vulkan.DelayAcquireBackBuffer=1과 같다). 그래서 swapchain 형식의 채널 순서(BGRA·RGBA)와
+// 상관없이 파이프라인은 색 공간마다 SwapChainFormat 하나로 호환된다.
 namespace rocks::graphics::vulkan {
 
 namespace {
@@ -13,10 +14,31 @@ constexpr uint32 MaxPresentModes = 16;
 // surface가 크기를 swapchain에 맡긴다는 currentExtent 표지다(사양 VkSurfaceCapabilitiesKHR).
 constexpr uint32 SurfaceExtentUndefined = NumericLimits<uint32>::Max();
 
-// swapchain 이미지 형식의 선호 순서다(모두 UNORM, 색 공간 SRGB_NONLINEAR). 중간 이미지가 sRGB로
-// 인코딩한 byte를 blit이 그대로(채널 순서만 맞춰) 옮긴다.
-constexpr VkFormat PreferredFormats[] = {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM,
-                                         VK_FORMAT_A8B8G8R8_UNORM_PACK32};
+// 색 공간마다 swapchain 이미지 형식의 선호 순서다. 중간 이미지와 비트 수가 같아 blit이 값을 그대로
+// (채널 순서만 맞춰) 옮긴다. Srgb는 중간 이미지가 sRGB로 인코딩한 byte를 UNORM으로 옮긴다.
+constexpr VkFormat SrgbFormats[] = {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM,
+                                    VK_FORMAT_A8B8G8R8_UNORM_PACK32};
+constexpr VkFormat Hdr10Formats[] = {VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+                                     VK_FORMAT_A2R10G10B10_UNORM_PACK32};
+constexpr VkFormat ScRgbFormats[] = {VK_FORMAT_R16G16B16A16_SFLOAT};
+
+struct SurfaceColorSpace {
+    VkColorSpaceKHR colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    Span<const VkFormat> formats;
+};
+
+SurfaceColorSpace SurfaceColorSpaceOf(SwapChainColorSpace colorSpace) noexcept {
+    switch (colorSpace) {
+    case SwapChainColorSpace::Hdr10:
+        return {VK_COLOR_SPACE_HDR10_ST2084_EXT, Span<const VkFormat>(Hdr10Formats)};
+    case SwapChainColorSpace::ScRgb:
+        return {VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT, Span<const VkFormat>(ScRgbFormats)};
+    case SwapChainColorSpace::Srgb:
+        break;
+    }
+
+    return {VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, Span<const VkFormat>(SrgbFormats)};
+}
 
 uint32 Clamp(uint32 value, uint32 low, uint32 high) noexcept {
     return value < low ? low : (value > high ? high : value);
@@ -55,13 +77,15 @@ void VulkanDevice::ReturnAcquireSemaphore(VkSemaphore semaphore, uint64 fenceVal
 }
 
 Result<void> VulkanDevice::CreateSwapChainTarget(SwapChainRecord& record) noexcept {
-    // 중간 이미지는 UNORM으로 두고 그리기 view만 SRGB다(MUTABLE_FORMAT). blit은 UNORM끼리라 값을
-    // 바꾸지 않고, CopyPassTarget은 같은 크기 부류(SRGB RenderTarget)로 byte를 그대로 옮긴다.
+    // Srgb의 중간 이미지는 UNORM으로 두고 그리기 view만 SRGB다(MUTABLE_FORMAT). blit은 UNORM끼리라
+    // 값을 바꾸지 않고, CopyPassTarget은 같은 크기 부류(SRGB RenderTarget)로 byte를 그대로 옮긴다.
+    // 다른 색 공간은 두 형식이 같다.
+    const VkFormat viewFormat = TextureFormat(SwapChainFormat(record.colorSpace)).format;
     VkImageCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
     info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = VK_FORMAT_R8G8B8A8_UNORM;
+    info.format = TextureFormat(SwapChainBufferFormat(record.colorSpace)).format;
     info.extent = {record.width, record.height, 1};
     info.mipLevels = 1;
     info.arrayLayers = 1;
@@ -79,7 +103,7 @@ Result<void> VulkanDevice::CreateSwapChainTarget(SwapChainRecord& record) noexce
     view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     view.image = record.target;
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view.format = VK_FORMAT_R8G8B8A8_SRGB;
+    view.format = viewFormat;
     view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VkResult result = functions_.vkCreateImageView(device_, &view, nullptr, &record.targetView);
     if (result != VK_SUCCESS) {
@@ -88,8 +112,8 @@ Result<void> VulkanDevice::CreateSwapChainTarget(SwapChainRecord& record) noexce
         return Fail("vkCreateImageView", result);
     }
 
-    auto renderPass = RenderPassFor(VK_FORMAT_R8G8B8A8_SRGB, false);
-    auto loadPass = renderPass ? RenderPassFor(VK_FORMAT_R8G8B8A8_SRGB, true) : Move(renderPass);
+    auto renderPass = RenderPassFor(viewFormat, false);
+    auto loadPass = renderPass ? RenderPassFor(viewFormat, true) : Move(renderPass);
     if (!renderPass || !loadPass) {
         DestroySwapChainTarget(record);
         return Result<void>::Failure(!renderPass ? renderPass.Error() : loadPass.Error());
@@ -154,6 +178,43 @@ void VulkanDevice::DestroySwapChainImages(SwapChainRecord& record, bool keepSwap
     }
 }
 
+Result<VkSurfaceFormatKHR>
+VulkanDevice::ChooseSurfaceFormat(VkSurfaceKHR surface, SwapChainColorSpace colorSpace) noexcept {
+    VkSurfaceFormatKHR formats[MaxSurfaceFormats];
+    uint32 formatCount = 0;
+    VkResult result =
+        functions_.vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface, &formatCount, nullptr);
+    formatCount = formatCount < MaxSurfaceFormats ? formatCount : MaxSurfaceFormats;
+    if (result == VK_SUCCESS) {
+        result = functions_.vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface, &formatCount,
+                                                                 formats);
+    }
+
+    if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
+        return FailWith<VkSurfaceFormatKHR>("vkGetPhysicalDeviceSurfaceFormatsKHR", result);
+    }
+
+    const SurfaceColorSpace wanted = SurfaceColorSpaceOf(colorSpace);
+    for (const VkFormat preferred : wanted.formats) {
+        VkFormatProperties support = {};
+        functions_.vkGetPhysicalDeviceFormatProperties(physical_, preferred, &support);
+        if ((support.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) == 0) {
+            continue;
+        }
+
+        for (uint32 index = 0; index < formatCount; ++index) {
+            if (formats[index].format == preferred &&
+                formats[index].colorSpace == wanted.colorSpace) {
+                return Result<VkSurfaceFormatKHR>::Success(formats[index]);
+            }
+        }
+    }
+
+    auto failed = FailCode("ChooseSurfaceFormat", ErrorCode::Unsupported,
+                           "surface offers no usable format in the requested color space");
+    return Result<VkSurfaceFormatKHR>::Failure(failed.Error());
+}
+
 // swapchain을 (다시) 만든다. 앞 swapchain이 있으면 oldSwapchain으로 넘기고 만든 뒤 파괴한다.
 // 호출자가 queue idle을 보장한다(앞 present의 semaphore 대기가 끝났다).
 Result<void> VulkanDevice::BuildSwapChain(SwapChainRecord& record) noexcept {
@@ -182,36 +243,9 @@ Result<void> VulkanDevice::BuildSwapChain(SwapChainRecord& record) noexcept {
                         "swap chain images cannot be transfer destinations");
     }
 
-    VkSurfaceFormatKHR formats[MaxSurfaceFormats];
-    uint32 formatCount = 0;
-    result = functions_.vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, record.surface,
-                                                             &formatCount, nullptr);
-    formatCount = formatCount < MaxSurfaceFormats ? formatCount : MaxSurfaceFormats;
-    if (result == VK_SUCCESS) {
-        result = functions_.vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, record.surface,
-                                                                 &formatCount, formats);
-    }
-
-    if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
-        return Fail("vkGetPhysicalDeviceSurfaceFormatsKHR", result);
-    }
-
-    VkFormat chosen = VK_FORMAT_UNDEFINED;
-    for (const VkFormat preferred : PreferredFormats) {
-        for (uint32 index = 0; index < formatCount && chosen == VK_FORMAT_UNDEFINED; ++index) {
-            VkFormatProperties support = {};
-            functions_.vkGetPhysicalDeviceFormatProperties(physical_, preferred, &support);
-            if (formats[index].format == preferred &&
-                formats[index].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR &&
-                (support.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0) {
-                chosen = preferred;
-            }
-        }
-    }
-
-    if (chosen == VK_FORMAT_UNDEFINED) {
-        return FailCode("BuildSwapChain", ErrorCode::Unsupported,
-                        "surface offers no 8-bit UNORM format in the sRGB color space");
+    auto chosen = ChooseSurfaceFormat(record.surface, record.colorSpace);
+    if (!chosen) {
+        return Result<void>::Failure(chosen.Error());
     }
 
     VkPresentModeKHR modes[MaxPresentModes];
@@ -267,8 +301,8 @@ Result<void> VulkanDevice::BuildSwapChain(SwapChainRecord& record) noexcept {
     info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     info.surface = record.surface;
     info.minImageCount = imageCount;
-    info.imageFormat = chosen;
-    info.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    info.imageFormat = chosen.Value().format;
+    info.imageColorSpace = chosen.Value().colorSpace;
     info.imageExtent = extent;
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -287,7 +321,7 @@ Result<void> VulkanDevice::BuildSwapChain(SwapChainRecord& record) noexcept {
 
     record.swapchain = swapchain;
     record.extent = extent;
-    record.imageFormat = chosen;
+    record.imageFormat = chosen.Value().format;
     uint32 count = MaxSwapChainImages;
     result = functions_.vkGetSwapchainImagesKHR(device_, swapchain, &count, record.images);
     if (result != VK_SUCCESS) {
@@ -346,7 +380,8 @@ Result<SwapChainHandle> VulkanDevice::CreateSwapChain(const SwapChainDesc& desc)
     }
 
     platform::LockGuard lock(gate_);
-    if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0) {
+    if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
+        !IsValidSwapChainColorSpace(desc.colorSpace)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -366,6 +401,7 @@ Result<SwapChainHandle> VulkanDevice::CreateSwapChain(const SwapChainDesc& desc)
     record.width = desc.width;
     record.height = desc.height;
     record.vsync = desc.vsync;
+    record.colorSpace = desc.colorSpace;
     VkResult result = CreateSurface(functions_, instance_, desc.surface.window,
                                     desc.surface.instance, record.surface);
     if (result != VK_SUCCESS) {
@@ -431,16 +467,96 @@ Result<void> VulkanDevice::ResizeSwapChain(SwapChainHandle handle, uint32 width,
 
     (void)functions_.vkQueueWaitIdle(queue_);
     record = swapChains_.Find(handle.slot);
-    DestroySwapChainTarget(*record);
-    record->width = width;
-    record->height = height;
-    record->broken = true;
-    auto target = CreateSwapChainTarget(*record);
+    return RebuildSwapChain(*record, width, height, record->colorSpace);
+}
+
+Result<void> VulkanDevice::RebuildSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
+                                            SwapChainColorSpace colorSpace) noexcept {
+    DestroySwapChainTarget(record);
+    record.width = width;
+    record.height = height;
+    record.colorSpace = colorSpace;
+    record.broken = true;
+    auto target = CreateSwapChainTarget(record);
     if (!target) {
         return target;
     }
 
-    return RecreateSwapChain(*record);
+    return RecreateSwapChain(record);
+}
+
+Result<void> VulkanDevice::SetSwapChainColorSpace(SwapChainHandle handle,
+                                                  SwapChainColorSpace colorSpace) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_ || !IsValidSwapChainColorSpace(colorSpace)) {
+        return Result<void>::Failure(recording_ ? ErrorCode::Busy : ErrorCode::InvalidArgument);
+    }
+
+    if (record->colorSpace == colorSpace) {
+        return Result<void>::Success();
+    }
+
+    // 받지 않는 색 공간이면 지금 swapchain을 건드리지 않고 거절한다.
+    if (record->surface != VK_NULL_HANDLE && !record->surfaceLost) {
+        auto supported = ChooseSurfaceFormat(record->surface, colorSpace);
+        if (!supported) {
+            return Result<void>::Failure(supported.Error());
+        }
+    }
+
+    auto idle = WaitIdleLocked();
+    if (!idle) {
+        return idle;
+    }
+
+    (void)functions_.vkQueueWaitIdle(queue_);
+    record = swapChains_.Find(handle.slot);
+    const SwapChainColorSpace previous = record->colorSpace;
+    auto changed = RebuildSwapChain(*record, record->width, record->height, colorSpace);
+    if (!changed) {
+        // 되돌리지 못하면 broken이 남아 다음 ResizeSwapChain이 다시 만든다.
+        auto restored = RebuildSwapChain(*record, record->width, record->height, previous);
+        (void)restored;
+    }
+
+    return changed;
+}
+
+// Vulkan에는 화면의 휘도와 원색을 묻는 공통 확장이 없다. surface가 HDR10을 받는지만 알린다.
+Result<SwapChainDisplay> VulkanDevice::QuerySwapChainDisplay(SwapChainHandle handle) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<SwapChainDisplay>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    const SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<SwapChainDisplay>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->surface == VK_NULL_HANDLE || record->surfaceLost) {
+        return Result<SwapChainDisplay>::Failure(ErrorCode::NotFound);
+    }
+
+    auto hdr10 = ChooseSurfaceFormat(record->surface, SwapChainColorSpace::Hdr10);
+    if (!hdr10 && hdr10.Error() != ErrorCode::Unsupported) {
+        return Result<SwapChainDisplay>::Failure(hdr10.Error());
+    }
+
+    SwapChainDisplay display;
+    display.hdr = hdr10.IsOk();
+    return Result<SwapChainDisplay>::Success(display);
 }
 
 void VulkanDevice::Retire(SwapChainHandle handle) noexcept {

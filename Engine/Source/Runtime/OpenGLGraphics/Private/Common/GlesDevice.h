@@ -333,6 +333,9 @@ public:
     Result<SwapChainHandle> CreateSwapChain(const SwapChainDesc& desc) noexcept override;
     Result<void> ResizeSwapChain(SwapChainHandle handle, uint32 width,
                                  uint32 height) noexcept override;
+    Result<void> SetSwapChainColorSpace(SwapChainHandle handle,
+                                        SwapChainColorSpace colorSpace) noexcept override;
+    Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle handle) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,

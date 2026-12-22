@@ -143,7 +143,7 @@ Result<CommandContext*> MetalDevice::BeginFrame(const SwapChainPassDesc& desc) n
     target.width = record->width;
     target.height = record->height;
     target.colorCount = 1;
-    target.format = PixelFormat::RGBA8UnormSrgb;
+    target.format = SwapChainFormat(record->colorSpace);
     target.swapChain = true;
     @autoreleasepool {
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -1471,7 +1471,7 @@ id<MTLRenderPipelineState> MetalDevice::CopyPipelineFor(MTLPixelFormat format) n
     }
 }
 
-// 지금 패스의 색 0을 텍스처로 복사한다. 스왑체인 drawable은 BGRA8이라 그리기로 옮긴다
+// 지금 패스의 색 0을 텍스처로 복사한다. 스왑체인 drawable은 대상과 형식이 달라(Srgb는 BGRA8) 그리기로 옮긴다
 // (CopyPipelineFor).
 Result<void> MetalDevice::CopyPassTarget(TextureHandle destination) noexcept {
     platform::LockGuard lock(gate_);

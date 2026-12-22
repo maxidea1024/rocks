@@ -42,7 +42,7 @@ Result<CommandContext*> D3D11Device::BeginFrame(const SwapChainPassDesc& desc) n
     target.resource = record->buffer.Get();
     target.width = record->width;
     target.height = record->height;
-    target.format = PixelFormat::RGBA8UnormSrgb;
+    target.format = SwapChainFormat(record->colorSpace);
     target.colorCount = 1;
     target.rtvs[0] = target.rtv;
     PassDesc pass;

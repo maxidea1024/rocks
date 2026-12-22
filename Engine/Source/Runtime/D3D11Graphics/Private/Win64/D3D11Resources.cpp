@@ -19,15 +19,15 @@ Result<SwapChainHandle> D3D11Device::CreateSwapChain(const SwapChainDesc& desc) 
     }
 
     platform::LockGuard lock(gate_);
-    if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0) {
+    if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
+        !IsValidSwapChainColorSpace(desc.colorSpace)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
     DXGI_SWAP_CHAIN_DESC1 swapDesc = {};
     swapDesc.Width = desc.width;
     swapDesc.Height = desc.height;
-    // flip-model 버퍼는 _SRGB 형식을 쓸 수 없다. RTV를 sRGB로 만들어 쓰기 시 인코딩한다.
-    swapDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    swapDesc.Format = MappingOf(SwapChainBufferFormat(desc.colorSpace)).rtv;
     swapDesc.SampleDesc.Count = 1;
     swapDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     swapDesc.BufferCount = SwapChainBufferCount;
@@ -44,6 +44,12 @@ Result<SwapChainHandle> D3D11Device::CreateSwapChain(const SwapChainDesc& desc) 
     record.width = desc.width;
     record.height = desc.height;
     record.vsync = desc.vsync;
+    auto colored = ApplySwapChainColorSpace(record, desc.colorSpace);
+    if (!colored) {
+        return Result<SwapChainHandle>::Failure(colored.Error());
+    }
+
+    record.colorSpace = desc.colorSpace;
     auto reserved = ReserveRetireCapacity(1);
     if (!reserved) {
         return Result<SwapChainHandle>::Failure(reserved.Error());
@@ -86,29 +92,112 @@ Result<void> D3D11Device::ResizeSwapChain(SwapChainHandle handle, uint32 width,
         return idle;
     }
 
-    record->rtv.Reset();
-    record->buffer.Reset();
+    return RebuildSwapChain(*record, width, height, record->colorSpace);
+}
+
+Result<void> D3D11Device::RebuildSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
+                                           SwapChainColorSpace colorSpace) noexcept {
+    record.rtv.Reset();
+    record.buffer.Reset();
     // ResizeBuffers는 버퍼 참조가 모두 풀려야 한다. immediate context에 남은 묶음도 푼다.
     immediate_->ClearState();
     immediate_->Flush();
     // 이 시점부터 버퍼가 없으므로 성공할 때까지 그리기를 막는다. 그리는 중인 프레임도 버린다.
-    record->broken = true;
-    record->frameOpen = false;
-    const HRESULT resized = record->swapChain->ResizeBuffers(SwapChainBufferCount, width, height,
-                                                             DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+    record.broken = true;
+    record.frameOpen = false;
+    const HRESULT resized = record.swapChain->ResizeBuffers(
+        SwapChainBufferCount, width, height, MappingOf(SwapChainBufferFormat(colorSpace)).rtv, 0);
     if (FAILED(resized)) {
         return Fail("IDXGISwapChain::ResizeBuffers", resized);
     }
 
-    auto view = CreateSwapChainView(*record);
+    auto colored = ApplySwapChainColorSpace(record, colorSpace);
+    if (!colored) {
+        return colored;
+    }
+
+    const SwapChainColorSpace previous = record.colorSpace;
+    record.colorSpace = colorSpace;
+    auto view = CreateSwapChainView(record);
     if (!view) {
+        record.colorSpace = previous;
         return view;
     }
 
-    record->width = width;
-    record->height = height;
-    record->broken = false;
+    record.width = width;
+    record.height = height;
+    record.broken = false;
     return Result<void>::Success();
+}
+
+Result<void> D3D11Device::ApplySwapChainColorSpace(SwapChainRecord& record,
+                                                   SwapChainColorSpace colorSpace) noexcept {
+    if (colorSpace == SwapChainColorSpace::Srgb && !record.colorSpaceSet) {
+        return Result<void>::Success();
+    }
+
+    record.colorSpaceSet = true;
+    auto applied = dxgi::ApplyColorSpace(record.swapChain.Get(), colorSpace);
+    if (!applied) {
+        auto assigned = lastError_.TryAssign(
+            StringView("the window does not accept the swap chain color space"));
+        (void)assigned;
+    }
+
+    return applied;
+}
+
+Result<void> D3D11Device::SetSwapChainColorSpace(SwapChainHandle handle,
+                                                 SwapChainColorSpace colorSpace) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_ || !IsValidSwapChainColorSpace(colorSpace)) {
+        return Result<void>::Failure(recording_ ? ErrorCode::Busy : ErrorCode::InvalidArgument);
+    }
+
+    if (record->colorSpace == colorSpace) {
+        return Result<void>::Success();
+    }
+
+    auto idle = WaitIdleLocked();
+    record = swapChains_.Find(handle.slot);
+    if (!idle) {
+        return idle;
+    }
+
+    auto changed = RebuildSwapChain(*record, record->width, record->height, colorSpace);
+    if (!changed) {
+        // 되돌리지 못하면 broken이 남아 다음 ResizeSwapChain이 다시 만든다.
+        auto restored =
+            RebuildSwapChain(*record, record->width, record->height, record->colorSpace);
+        (void)restored;
+    }
+
+    return changed;
+}
+
+Result<SwapChainDisplay> D3D11Device::QuerySwapChainDisplay(SwapChainHandle handle) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<SwapChainDisplay>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    const SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<SwapChainDisplay>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return displays_.Query(record->swapChain.Get());
 }
 
 Result<void> D3D11Device::CreateSwapChainView(SwapChainRecord& record) noexcept {
@@ -119,7 +208,8 @@ Result<void> D3D11Device::CreateSwapChainView(SwapChainRecord& record) noexcept 
     }
 
     D3D11_RENDER_TARGET_VIEW_DESC view = {};
-    view.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    // flip model 버퍼는 _SRGB 형식을 쓸 수 없다. Srgb는 sRGB view가 쓸 때 부호화한다.
+    view.Format = MappingOf(SwapChainFormat(record.colorSpace)).rtv;
     view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
     result = device_->CreateRenderTargetView(record.buffer.Get(), &view, record.rtv.Out());
     if (FAILED(result)) {

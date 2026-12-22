@@ -137,12 +137,47 @@ struct NativeSurface {
     void* instance = nullptr;
 };
 
+// 스왑체인의 값을 화면이 푸는 방법이다(Renderer 51.8.16절 PP5d2).
+enum class SwapChainColorSpace : uint8 {
+    // SDR이다. sRGB 원색, 쓰기 때 sRGB 곡선으로 부호화한다.
+    Srgb,
+    // HDR10이다. Rec.2020 원색, 셰이더가 PQ(ST 2084, 1 = 10000 nit)로 부호화해서 쓴다.
+    Hdr10,
+    // scRGB다. sRGB 원색의 선형 값이고 1은 80 nit다. 1보다 크거나 음수인 값도 쓴다.
+    ScRgb
+};
+
+constexpr bool IsValidSwapChainColorSpace(SwapChainColorSpace colorSpace) noexcept {
+    return colorSpace <= SwapChainColorSpace::ScRgb;
+}
+
+// colorSpace의 스왑체인에 그리는 패스의 색 형식이다. 스왑체인에 그리는 파이프라인의 색 0 형식은
+// 이 값이어야 한다.
+//
+// 사용 예:
+//   pipelineDesc.colorFormats[0] = SwapChainFormat(SwapChainColorSpace::Hdr10); // RGB10A2Unorm
+constexpr PixelFormat SwapChainFormat(SwapChainColorSpace colorSpace) noexcept {
+    return colorSpace == SwapChainColorSpace::Hdr10   ? PixelFormat::RGB10A2Unorm
+           : colorSpace == SwapChainColorSpace::ScRgb ? PixelFormat::RGBA16Float
+                                                      : PixelFormat::RGBA8UnormSrgb;
+}
+
+// 버퍼 자체의 형식이다. flip model 버퍼는 sRGB 형식을 받지 않으므로 Srgb는 RGBA8Unorm 버퍼에
+// SwapChainFormat의 view로 그린다. backend가 쓴다.
+constexpr PixelFormat SwapChainBufferFormat(SwapChainColorSpace colorSpace) noexcept {
+    return colorSpace == SwapChainColorSpace::Srgb ? PixelFormat::RGBA8Unorm
+                                                   : SwapChainFormat(colorSpace);
+}
+
 struct SwapChainDesc {
     NativeSurface surface;
     uint32 width = 0;
     uint32 height = 0;
     // 수직 동기화로 present한다.
     bool vsync = true;
+    // 창이나 화면이 받지 않으면 만들기가 Unsupported다(SDR로 바꾸지 않는다). 있는 스왑체인은
+    // Device::SetSwapChainColorSpace로 바꾼다.
+    SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
 };
 
 // 스왑체인의 창이 놓인 화면이다(Renderer 51.8.16절 PP5d2). 화면이 알리지 않은 값은 기본값이다.
