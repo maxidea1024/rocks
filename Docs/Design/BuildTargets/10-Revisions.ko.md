@@ -51,3 +51,4 @@
 | 47 | 2026-12-20 | 3.10절: `cooker-module-set`은 플러그인 모듈의 의존을 따라가지 않는다 — 플러그인을 거쳐서만 닿는 모듈(DLSS·XeSS 플러그인의 SDK 모듈)은 2항 플러그인 몫이다(렌더러 50장 개정 517). 음성 대조에 플러그인 의존 모듈 행 |
 | 48 | 2026-12-23 | 3.7절 BS7: 서버 플랫폼에서 macOS를 뺐다(사용자 결정 2026-12-22). 그래픽 backend 여섯을 `ClientOnly`로 둔다. BS7을 a 플랫폼·모듈 type, b 설치 SDK의 Server 변형과 템플릿, c 화면 없는 부트로 나눴다 |
 | 49 | 2026-12-23 | 3.7절 BS7b 구현 세부: 엔진 타깃 `EngineServer`, `sdk --variants …+Server`·`--server-target`, `Configurations/<구성>/Server/` 배치(공개 헤더는 Game과 한 벌), manifest 18, 게임 템플릿의 Server 타깃과 실행 모듈. BD5·3.2절의 변형 목록 갱신 |
+| 50 | 2026-12-23 | 3.7절 BS7c 구현 세부: `DedicatedServer` 모듈(frame 박자 `ServerFramePacer`, 루프 `ServerLoop`, 부트 `RunDedicatedServer`), 사용자 설정 층을 읽지 않음, 오디오 엔진 없음, CVar `net.tick.rate`, 첫 Server 실행 파일 `Programs/SandboxServer` |
