@@ -2,6 +2,7 @@
 #include "../Private/SoundPreviewPlayer.h"
 #include "SoundPreviewTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 
 // 사운드 미리듣기 재생기 시험이다(Docs/Design/AudioSystem 3.60.5절): 첫 재생 때 엔진을 만들고, 한

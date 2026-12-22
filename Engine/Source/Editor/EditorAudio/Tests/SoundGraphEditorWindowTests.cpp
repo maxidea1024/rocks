@@ -1,6 +1,7 @@
 #include "../Private/SoundGraphEditorCommands.h"
 #include "SoundGraphEditorTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <EditorAudio/SoundGraphEditorIds.h>
 #include <EditorFramework/Menus/MenuOutlineItem.h>
@@ -352,9 +353,9 @@ TEST(EditorAudio_SoundGraphWindowFailures) {
     wrong.player = &scene.preview.player;
     CHECK(editor::MakeSoundGraphEditorCommandList(scene.allocator, wrong).Error() ==
           ErrorCode::InvalidArgument);
-    // 셋에 명령이 없다.
+    // 셋에 명령이 없으면 이을 수 없다.
     CHECK(editor::MakeSoundGraphEditorCommandList(scene.allocator, args).Error() ==
-          ErrorCode::NotFound);
+          ErrorCode::InvalidArgument);
 }
 
 } // namespace sound_graph_editor_window_tests_file

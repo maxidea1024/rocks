@@ -24,9 +24,9 @@ struct SoundGraphEditorCommandArgs {
     // Strata.SoundGraphEditor 셋이다. 목록이 공유 소유로 쥔다.
     SharedPtr<ui::CommandSet> set;
     const ui::BindingManager* bindings = nullptr;
-    WeakPtr<GraphCanvas> canvas;
+    WeakPtr<GraphCanvas> canvas{};
     // Home이 찾는 출력 노드 종류다(복사한다).
-    Span<const Name> outputTypes;
+    Span<const Name> outputTypes{};
     // 재생기다. null이면 재생 명령을 잇지 않는다(Patch 창).
     SoundPreviewPlayer* player = nullptr;
     AssetId asset{};

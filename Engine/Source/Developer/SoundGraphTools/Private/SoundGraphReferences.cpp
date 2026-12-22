@@ -1,5 +1,6 @@
 #include <SoundGraphTools/SoundGraphReferences.h>
 
+#include <Base/Compiler.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetRuntime/AssetDiagnostic.h>

@@ -2,6 +2,7 @@
 #include "EditorSoundTestSupport.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Base/Compiler.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/Commands/EditCommands.h>

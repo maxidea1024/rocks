@@ -1,5 +1,7 @@
 #include "SoundGraphEditorTestSupport.h"
 
+#include <Base/Compiler.h>
+
 // SoundGraph·Patch의 저장 전 hook 시험이다(Docs/Design/AudioSystem 3.60a.3절): 저장한 그래프의
 // 참조 배열은 문서와 같다. 맞추지 못하면 저장도 실패한다. Patch를 저장해 배열이 낡는 그래프는 알림
 // 하나로 이름을 보여 주고, 이미 그 참조를 가진 그래프는 알리지 않는다.

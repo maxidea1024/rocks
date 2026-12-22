@@ -179,8 +179,11 @@ bool SoundGraphEditorWindow::SelfCheckEdits() noexcept {
     selfCheckClipboard = nullptr;
     bool passed = Expect(pasted, "Copy and Paste add a copy of the selected node");
 
-    // 겹쳐 놓인 두 노드를 정렬하고 되돌린다.
+    // 겹쳐 놓인 두 노드를 정렬하고 되돌린다. 정렬은 잰 크기를 쓰므로 새 노드를 먼저 배치한다.
     canvas_->ClearSelection();
+    passed = Expect(canvas_->Arrange(canvas_->GetGeometry()).IsOk(),
+                    "the canvas lays out the new nodes") &&
+             passed;
     Array<Vec2> placed(allocator_);
     Array<Vec2> arranged(allocator_);
     Array<Vec2> restored(allocator_);

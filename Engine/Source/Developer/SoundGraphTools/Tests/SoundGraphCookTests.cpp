@@ -179,19 +179,31 @@ struct GraphCookScene {
         return ok && document.graphs.TryPushBack(Move(main)).IsOk();
     }
 
-    // slot번째 참조 에셋을 새 패키지에 만든다.
+    // slot번째 참조 에셋을 새 패키지에 만든다(에셋 id까지 든 대표 에셋이다).
     template <class T>
     ObjectHandle MakeAsset(usize slot, uint64 id) noexcept {
         extras[slot].Reset();
-        auto made = NewPackage(*editor, EditorAccess(), GraphCookAssetId(id), PackageKind::Editor);
+        ConstructionContext transaction(*editor, EditorAccess());
+        auto made = NewPackage(transaction, GraphCookAssetId(id), PackageKind::Editor);
         if (!made) {
             return ObjectHandle{};
         }
 
-        extras[slot] = Move(made.Value());
-        auto created =
-            editor->NewObject<T>(EditorAccess(), TypeIdOf<T>(), extras[slot].Handle(), "");
-        return created ? created.Value().Handle() : ObjectHandle{};
+        auto created = NewRepresentativeAsset(transaction, made.Value(), TypeIdOf<T>());
+        ObjectHandle handles[1] = {made.Value()};
+        RootRef<Object> roots[1];
+        if (!created ||
+            !transaction.Commit(Span<ObjectHandle>(handles), Span<RootRef<Object>>(roots))) {
+            return ObjectHandle{};
+        }
+
+        auto pinned = editor->TryPin<Package>(EditorAccess(), made.Value());
+        if (!pinned) {
+            return ObjectHandle{};
+        }
+
+        extras[slot] = Move(pinned.Value());
+        return created.Value();
     }
 
     // graph를 빌려 run(SoundGraph&)을 부른다.

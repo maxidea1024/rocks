@@ -20,6 +20,7 @@
 #include <ObjectSerialization/StructRecord.h>
 #include <SoundGraph/SoundGraph.generated.h>
 #include <SoundGraph/SoundGraph.h>
+#include <SoundGraph/SoundGraphAssetHooks.h>
 #include <SoundGraph/SoundGraphModuleTypes.h>
 #include <SoundGraph/SoundGraphPatch.generated.h>
 #include <SoundGraph/SoundGraphPatch.h>
@@ -73,8 +74,10 @@ struct SoundTypes {
 
 struct SoundScene {
     SoundScene(const char* projectTag, const char* engineTag) noexcept
-        : types(env), scene(env, projectTag, engineTag) {
-        ready = env.Ready() && types.ready && scene.Prepare(env, nullptr) && scene.Open(env);
+        : types(env), scene(env, projectTag, engineTag), hooks(env.allocator) {
+        // 저장이 부르는 Patch를 Build 의존으로 적는다(셸의 에셋 도구 모듈과 같다).
+        ready = env.Ready() && types.ready && RegisterSoundGraphAssetHooks(scene.hooks, hooks) &&
+                scene.Prepare(env, nullptr) && scene.Open(env);
     }
 
     EditorPackageSet& Packages() noexcept {
@@ -370,6 +373,7 @@ struct SoundScene {
     AssetEnv env;
     SoundTypes types;
     SessionScene scene;
+    Array<AssetTypeHookRegistration> hooks;
     bool ready = false;
 };
 

@@ -2,6 +2,7 @@
 #include "../Private/SoundGraphEditorCreate.h"
 #include "SoundGraphEditorTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <SoundGraphTools/SoundGraphCompiler.h>
 #include <SoundGraphTools/SoundGraphNodeRegistry.h>
 
@@ -78,7 +79,11 @@ TEST(EditorAudio_NewSoundGraphPatchChecks) {
                                             .registry = nodes.Registry(),
                                             .catalog = nodes.Catalog(),
                                             .names = names,
-                                            .asset = made.Value().value},
+                                            .clips = {},
+                                            .asset = made.Value().value,
+                                            .modulators = {},
+                                            .modulationParameters = {},
+                                            .signalBuses = {}},
                                            scene.allocator, diagnostics));
     CHECK(diagnostics.items.IsEmpty());
 }
