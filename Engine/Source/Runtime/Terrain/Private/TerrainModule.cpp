@@ -5,6 +5,7 @@
 #include <Core/Module/ModuleEntry.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/Terrain.module.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainModule.h>
@@ -13,8 +14,6 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <World/SubsystemCatalogOffer.h>
 #include <World/WorldSubsystemCatalog.h>
-
-#include "Render/TerrainConsoleSettings.h"
 
 namespace rocks {
 

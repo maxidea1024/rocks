@@ -10,14 +10,13 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/Render/TerrainLodConsoleValues.h>
 #include <Terrain/Render/TerrainLodMaterials.h>
 #include <Terrain/Render/TerrainLodSettings.h>
 #include <Terrain/Render/TerrainPerQualityFloat.h>
 #include <Terrain/Render/TerrainRenderBounds.h>
 #include <TestSupport/Test.h>
-
-#include "../Private/Render/TerrainConsoleSettings.h"
 
 namespace rocks::test::terrain_lod_settings_tests_file {
 

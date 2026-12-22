@@ -1,5 +1,5 @@
 // 지형 LOD 콘솔 변수와 품질 묶음(Docs/Design/Terrain 3.8절·3.10.1절).
-#include "TerrainConsoleSettings.h"
+#include <Terrain/Render/TerrainConsoleSettings.h>
 
 #include <Config/CVar.h>
 #include <Config/CVarGroup.h>

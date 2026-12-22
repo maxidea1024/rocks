@@ -13,6 +13,7 @@
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/Render/TerrainHeightmap.h>
 #include <Terrain/Render/TerrainHeightmapAssignment.h>
 #include <Terrain/TerrainAllocator.h>
@@ -21,7 +22,6 @@
 #include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 
-#include "../Private/Render/TerrainConsoleSettings.h"
 #include "TerrainWorldTestSupport.h"
 
 namespace rocks::test::terrain_render_send {
