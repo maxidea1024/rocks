@@ -26,6 +26,8 @@ Result<void> InventoryEntryWidget::OnInitializeTree(ObjectRegistry& objects) noe
 
 void InventoryEntryWidget::OnListItemObjectSet(ObjectHandle item) noexcept {
     item_ = item;
+    // 새로 받은 엔트리는 고르지 않은 모양에서 시작한다(고른 항목이면 목록이 이어서 알린다).
+    ApplySelection(false);
 }
 
 void InventoryEntryWidget::OnItemSelectionChanged(bool selected) noexcept {

@@ -5,6 +5,7 @@
 #include <UiInventorySample/InventoryScreen.generated.h>
 #include <UiInventorySample/InventoryScreen.h>
 #include <UiScreens/Screen.generated.h>
+#include <UiScreens/ScreenContainer.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Layout/WidgetSwitcherWidget.generated.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
@@ -14,6 +15,11 @@ namespace rocks::inventory_sample {
 namespace {
 
 constexpr LogCategory LogInventorySample{"InventorySample"};
+
+// 로그에 쓰는 보기 이름이다(목록 Widget 이름과 같다).
+StringView ViewName(uint32 view) noexcept {
+    return view == InventoryTilesIndex ? InventoryTilesName : InventoryRowsName;
+}
 
 } // namespace
 
@@ -45,7 +51,7 @@ void InventoryScreen::OnInitialized() noexcept {
 
 void InventoryScreen::OnActivated() noexcept {
     ui::Screen::OnActivated();
-    Log::Info(LogInventorySample, "Inventory opened (view {View})", ActiveView());
+    Log::Info(LogInventorySample, "Inventory opened (view {View})", ViewName(ActiveView()));
 }
 
 void InventoryScreen::OnDeactivated() noexcept {
@@ -100,11 +106,11 @@ bool InventoryScreen::UseSelected() noexcept {
             return false;
         }
 
+        // 배열에서 빠진 항목을 고른 상태는 고른 것이 없는 것과 같다(다음 새로 고침이 지운다).
         const ui::ListViewWidget& value = *list.Value().Get().Value();
-        selected = value.SelectedItem();
-        if (selected != ObjectHandle{}) {
-            const Optional<uint32> found = value.FindItem(selected);
-            index = found ? *found : 0;
+        if (const Optional<uint32> found = value.FindItem(value.SelectedItem()); found) {
+            selected = value.SelectedItem();
+            index = *found;
         }
     }
 
@@ -176,38 +182,52 @@ bool InventoryScreen::ToggleView() noexcept {
         }
     }
 
-    // 고른 항목을 새 목록에서도 고르고 그 행으로 navigation한다(UE NavigateToItem — 초점이 따른다).
-    if (selected != ObjectHandle{}) {
-        auto list = objects_->ResolveForWrite<ui::ListViewWidget>(access, toList);
-        if (!list) {
-            Log::Error(LogInventorySample, "The new view could not be written ({Error})",
-                       list.Error());
-            return true;
-        }
-
-        ui::ListViewWidget& value = *list.Value().Get().Value();
-        const Optional<uint32> index = value.FindItem(selected);
-        if (index) {
-            if (auto picked = value.SetSelectedItem(selected); !picked) {
-                Log::Warning(LogInventorySample, "The selection was not carried over ({Error})",
-                             picked.Error());
-            }
-
-            if (auto moved = value.NavigateToIndex(*index); !moved) {
-                Log::Warning(LogInventorySample, "The new view could not take focus ({Error})",
-                             moved.Error());
-            }
-        }
-    }
-
     if (auto target = SetFocusTarget(*objects_, toList); !target) {
         Log::Warning(LogInventorySample, "The focus target was not changed ({Error})",
                      target.Error());
     }
 
-    Log::Info(LogInventorySample, "Inventory view {View}",
-              to == InventoryTilesIndex ? InventoryTilesName : InventoryRowsName);
+    MoveFocusTo(toList, selected);
+    Log::Info(LogInventorySample, "Inventory view {View}", ViewName(to));
     return true;
+}
+
+void InventoryScreen::MoveFocusTo(ObjectHandle toList, ObjectHandle selected) noexcept {
+    ui::ScreenContainer* const container = Container();
+    const uint32 user = container != nullptr ? container->UserId() : 0;
+    {
+        auto list = objects_->ResolveForWrite<ui::ListViewWidget>(objects_->OwnerAccess(), toList);
+        if (!list) {
+            Log::Error(LogInventorySample, "The new view could not be written ({Error})",
+                       list.Error());
+            return;
+        }
+
+        ui::ListViewWidget& value = *list.Value().Get().Value();
+        if (!value.Items().IsEmpty()) {
+            // 고른 항목을 새 목록에서도 고르고 그 행으로 navigation한다(UE NavigateToItem — 초점이
+            // 따른다). 고른 것이 없으면 첫 행이다(숨은 목록에 초점이 남지 않게).
+            const Optional<uint32> index = value.FindItem(selected);
+            if (index) {
+                if (auto picked = value.SetSelectedItem(selected); !picked) {
+                    Log::Warning(LogInventorySample, "The selection was not carried over ({Error})",
+                                 picked.Error());
+                }
+            }
+
+            if (auto moved = value.NavigateToIndex(index ? *index : 0, user); !moved) {
+                Log::Warning(LogInventorySample, "The new view could not take focus ({Error})",
+                             moved.Error());
+            }
+
+            return;
+        }
+    }
+
+    // 빈 목록에는 갈 행이 없다. 화면의 초점 대상으로 되돌린다.
+    if (container != nullptr) {
+        (void)container->FocusDesiredTarget();
+    }
 }
 
 } // namespace rocks::inventory_sample

@@ -451,6 +451,17 @@ try
         File.WriteAllText(Path.Combine(directory, $"{Path.GetFileName(directory)}.rocksproject"), MinimalProjectDescriptor);
     }
 
+    string linkedPlugin = Path.Combine(indexDirectory, "LinkedPlugin");
+    string missingPlugin = Path.Combine(indexDirectory, "MissingPlugin");
+    string ghostDirectory = Path.Combine(missingPlugin, "Plugins", "GhostPlugin");
+    Directory.CreateDirectory(linkedPlugin);
+    Directory.CreateDirectory(ghostDirectory);
+    File.WriteAllText(Path.Combine(linkedPlugin, "LinkedPlugin.rocksproject"),
+        "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"UiInventorySample\", \"enabled\": true } ] }\n");
+    File.WriteAllText(Path.Combine(missingPlugin, "MissingPlugin.rocksproject"),
+        "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"GhostPlugin\", \"enabled\": true } ] }\n");
+    File.WriteAllText(Path.Combine(ghostDirectory, "GhostPlugin.rocksplugin"),
+        "{ \"fileVersion\": 1, \"modules\": [ { \"name\": \"GhostPlugin\", \"type\": \"Runtime\" } ] }\n");
     Directory.CreateDirectory(noDescriptor);
     Directory.CreateDirectory(outside);
     void WriteContent(string root, string relative, byte[] bytes)
@@ -511,6 +522,11 @@ try
     }
 
     await Check("asset-list empty project", ["asset-list", $"--project={empty}"], 0, "", "");
+    // 켠 플러그인: 실행 파일에 실린 견본 플러그인은 조용히 시작하고, 실리지 않은 모듈은 경고 줄을 쓰고 계속한다
+    // (UiToolkit 53.7.5절 6항 b).
+    await Check("asset-list linked plugin", ["asset-list", $"--project={linkedPlugin}"], 0, "", "");
+    await Check("asset-list plugin that is not linked", ["asset-list", $"--project={missingPlugin}"], 0, "",
+        "asset-list: warning: GhostPlugin: plugin module is not linked into this host");
     await Check("asset-list content is a file", ["asset-list", $"--project={fileContent}"], 1, "", "cannot scan");
     await Check("asset-list help", ["asset-list", "--help"], 0, "usage: asset-list", "");
     // class-defaults-dump(A5c 대조 2): 등록된 구체 클래스마다 한 줄, 사용법.

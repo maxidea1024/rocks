@@ -5,7 +5,7 @@
 #include <Core/Text/StringView.h>
 
 // inventory 견본의 고정 이름과 id다(Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md
-// 53.7.5절 6항 b·c). 견본 에셋을 쓰는 명령(ui-sample-content — UH3e3)과 화면·엔트리 controller가
+// 53.7.5절 6항 b·c). 견본 에셋을 쓰는 명령(ui-inventory-content — UH3e3)과 화면·엔트리 controller가
 // 같은 값을 쓴다. 액션 id는 입력 액션 에셋 id의 값이다(화면이 BindAction으로 묶는다).
 namespace rocks::inventory_sample {
 

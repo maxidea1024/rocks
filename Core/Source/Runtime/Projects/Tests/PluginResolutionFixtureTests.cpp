@@ -1,3 +1,5 @@
+#include "ProjectTestTree.h"
+
 #include <Core/FileRead.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Json.h>
@@ -9,9 +11,10 @@
 #include <TestSupport/Test.h>
 
 // C# Rocks.Build.Tests(묶음 descriptors)와 함께 읽는 플러그인 해석 fixture 시험이다(Docs/Design/
-// RocksStrata 30.4절 5): 저장소 뿌리(작업 폴더)의 Programs/Rocks.Build.Tests/Data/PluginResolution을 그
-// 자리에서 읽어, 경우마다 켠 플러그인(의존 순서)과 모듈 있는 플러그인(이름 순) 또는 오류 문장 일부가
-// C#과 같은지 본다. 대조 문장(DescribeDifference)도 fixture 프로젝트로 본다.
+// RocksStrata 30.4절 5): 저장소 뿌리(작업 폴더)의
+// Programs/Rocks.Build.Tests/Data/PluginResolution을 그 자리에서 읽어, 경우마다 켠 플러그인(의존
+// 순서)과 모듈 있는 플러그인(이름 순) 또는 오류 문장 일부가 C#과 같은지 본다. 대조
+// 문장(DescribeDifference)도 fixture 프로젝트로 본다.
 using namespace rocks;
 
 namespace plugin_resolution_fixture_tests_file {
@@ -117,18 +120,19 @@ TEST(PluginResolution_SharedFixtureMatchesCSharp) {
         const JsonValue references = test.Find("targetPlugins");
         for (usize index = 0; index < references.Size(); ++index) {
             REQUIRE(targetCount < MaxFixtureTargetPlugins);
-            targetPlugins[targetCount++] = PluginReference{
-                .name = references.At(index).Find("name").GetString(),
-                .enabled = references.At(index).Find("enabled").GetBool(),
-                .targets = {},
-                .platforms = {},
-                .configurations = {}};
+            targetPlugins[targetCount++] =
+                PluginReference{.name = references.At(index).Find("name").GetString(),
+                                .enabled = references.At(index).Find("enabled").GetBool(),
+                                .targets = {},
+                                .platforms = {},
+                                .configurations = {}};
         }
 
         const JsonValue context = test.Find("context");
         const usize target =
             NameIndex(DescriptorTargetTypeNames, context.Find("target").GetString());
-        const usize platform = NameIndex(DescriptorPlatformNames, context.Find("platform").GetString());
+        const usize platform =
+            NameIndex(DescriptorPlatformNames, context.Find("platform").GetString());
         const usize configuration =
             NameIndex(DescriptorConfigurationNames, context.Find("configuration").GetString());
         REQUIRE(target != IndexNone && platform != IndexNone && configuration != IndexNone);
@@ -138,15 +142,14 @@ TEST(PluginResolution_SharedFixtureMatchesCSharp) {
             .configuration = static_cast<DescriptorConfiguration>(configuration)};
 
         EnabledPluginSet enabled;
-        const Result<void> resolved =
-            enabled.TryResolve(resolveContext, "Target",
-                               Span<const PluginReference>(targetPlugins, targetCount),
-                               fixture.project, fixture.catalog);
+        const Result<void> resolved = enabled.TryResolve(
+            resolveContext, "Target", Span<const PluginReference>(targetPlugins, targetCount),
+            fixture.project, fixture.catalog);
         const JsonValue error = test.Find("error");
         if (error.IsValid()) {
-            const bool matched = !resolved && resolved.Error() == ErrorCode::CorruptData &&
-                                 enabled.ErrorText().Contains(error.GetString(),
-                                                              StringComparison::CaseSensitive);
+            const bool matched =
+                !resolved && resolved.Error() == ErrorCode::CorruptData &&
+                enabled.ErrorText().Contains(error.GetString(), StringComparison::CaseSensitive);
             if (!matched) {
                 RecordCaseFailure(name, enabled.ErrorText(), __LINE__);
             }
@@ -227,18 +230,73 @@ TEST(PluginResolution_DescribesDifferenceWithTheBuild) {
               .IsEmpty());
 
     // 실패한 해석은 비고 문장을 남긴다.
-    const PluginReference ghost[] = {PluginReference{.name = "Ghost",
-                                                     .enabled = true,
-                                                     .targets = {},
-                                                     .platforms = {},
-                                                     .configurations = {}}};
-    const Result<void> failed = enabled.TryResolve(context, "ProjectPluginsEditor",
-                                                   Span<const PluginReference>(ghost),
-                                                   fixture.project, fixture.catalog);
+    const PluginReference ghost[] = {PluginReference{
+        .name = "Ghost", .enabled = true, .targets = {}, .platforms = {}, .configurations = {}}};
+    const Result<void> failed =
+        enabled.TryResolve(context, "ProjectPluginsEditor", Span<const PluginReference>(ghost),
+                           fixture.project, fixture.catalog);
     CHECK(!failed && failed.Error() == ErrorCode::CorruptData && enabled.Count() == 0);
     CHECK(enabled.ErrorText().Contains(
         "target 'ProjectPluginsEditor' or project references unknown plugin 'Ghost'.",
         StringComparison::CaseSensitive));
+}
+
+// 호스트 도구 문맥(C#에 대응 없음 — BuildTargets 3.10절 2항): targetPlatforms에 호스트가 없어도
+// 풀리고, 다른 플랫폼 조건으로 꺼진 의존은 뺀다. 기술자가 끈 의존은 그대로 오류다.
+TEST(PluginResolution_HostToolIgnoresShippingPlatforms) {
+    projects_test::ProjectTestTree tree;
+    REQUIRE(tree.ready);
+    REQUIRE(tree.MakeDirectory("Game/Plugins/Upper"));
+    REQUIRE(tree.MakeDirectory("Game/Plugins/Lower"));
+    REQUIRE(tree.Write("Game/Plugins/Upper/Upper.rocksplugin",
+                       "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1.0\", "
+                       "\"friendlyName\": \"Upper\", \"modules\": [ { \"name\": \"Upper\", "
+                       "\"type\": \"Runtime\" } ], \"plugins\": [ { \"name\": \"Lower\", "
+                       "\"enabled\": true } ] }"));
+    REQUIRE(tree.Write("Game/Plugins/Lower/Lower.rocksplugin",
+                       "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1.0\", "
+                       "\"friendlyName\": \"Lower\", \"modules\": [ { \"name\": \"Lower\", "
+                       "\"type\": \"Runtime\" } ] }"));
+    char pluginsPath[256];
+    FixedStringBuilder pluginsText{Span<char>(pluginsPath)};
+    REQUIRE(pluginsText.TryAppendFormat("{}/Game/Plugins", tree.Root()));
+    char projectPath[256];
+    FixedStringBuilder projectText{Span<char>(projectPath)};
+    REQUIRE(projectText.TryAppendFormat("{}/Game/Game.rocksproject", tree.Root()));
+    PluginCatalog catalog;
+    REQUIRE(catalog.TryDiscover(Span<const StringView>(), pluginsText.View()));
+
+    PluginResolveContext build{.targetType = DescriptorTargetType::Editor,
+                               .platform = DescriptorPlatform::Windows,
+                               .configuration = DescriptorConfiguration::Development};
+    PluginResolveContext tool = build;
+    tool.hostTool = true;
+    EnabledPluginSet enabled;
+
+    REQUIRE(tree.Write("Game/Game.rocksproject",
+                       "{ \"fileVersion\": 1, \"targetPlatforms\": [ \"Android\" ], \"plugins\": "
+                       "[ { \"name\": \"Upper\", \"enabled\": true }, { \"name\": \"Lower\", "
+                       "\"enabled\": true, \"platforms\": [ \"Android\" ] } ] }"));
+    {
+        ProjectDescriptor project;
+        REQUIRE(project.TryRead(projectText.View()));
+        CHECK(!enabled.TryResolve(build, "GameEditor", Span<const PluginReference>(), project,
+                                  catalog));
+        CHECK(enabled.ErrorText().Contains("does not target Windows"));
+        REQUIRE(enabled.TryResolve(tool, "GameEditor", Span<const PluginReference>(), project,
+                                   catalog));
+        REQUIRE(enabled.Count() == 1);
+        CHECK(enabled.At(0).Name() == "Upper");
+    }
+
+    REQUIRE(tree.Write("Game/Game.rocksproject",
+                       "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"Upper\", "
+                       "\"enabled\": true }, { \"name\": \"Lower\", \"enabled\": false } ] }"));
+    ProjectDescriptor disabled;
+    REQUIRE(disabled.TryRead(projectText.View()));
+    CHECK(
+        !enabled.TryResolve(tool, "GameEditor", Span<const PluginReference>(), disabled, catalog));
+    CHECK(enabled.ErrorText().Contains("requires 'Lower'"));
 }
 
 } // namespace plugin_resolution_fixture_tests_file

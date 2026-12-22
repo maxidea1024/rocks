@@ -16,6 +16,10 @@ public sealed class SandboxSourceTarget : TargetRules
 
     public override IReadOnlyList<string> Modules => ["SandboxSource"];
 
+    // The plugins that TestContent enables: the source opens and cooks packages whose types these modules define (Docs/Design/UiToolkit
+    // section 53.7.5).
+    public override IReadOnlyList<PluginReference> Plugins => [new("UiInventorySample", true)];
+
     public override bool CheckPublicHeaders => true;
 
     // The source cooks materials with the development shader provider, which starts ShaderCompileWorker (the same prerequisite as Sandbox).

@@ -267,6 +267,16 @@ TEST(UiInventorySample_EntryShowsSelection) {
         InventoryEntryWidget& value = *widget.Value().Get().Value();
         value.OnListItemObjectSet(item);
         CHECK(value.Item() == item);
+        CHECK(!value.ShowsSelection());
+    }
+
+    // 항목을 받기만 해도 고르지 않은 모양이다(에셋에 저장된 tint가 무엇이든).
+    CHECK(InventoryEntryTint(bench, entry) == InventoryEntryNormalTint);
+
+    {
+        auto widget = bench.objects.ResolveForWrite<InventoryEntryWidget>(bench.access, entry);
+        REQUIRE(widget);
+        InventoryEntryWidget& value = *widget.Value().Get().Value();
         value.OnItemSelectionChanged(true);
         CHECK(value.ShowsSelection());
     }

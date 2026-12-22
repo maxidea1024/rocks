@@ -6,6 +6,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/AssetTypeSession.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <AssetDatabase/ProjectPluginModules.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Commandlet/Commandlet.h>
@@ -236,7 +237,7 @@ private:
 struct EditSession {
     explicit EditSession(const AssetCommandContext& command) noexcept
         : context(&command), layout(*command.allocator), scan(*command.allocator),
-          pluginModuleNames(*command.allocator), pluginModules(*command.allocator),
+          plugins(*command.allocator),
           types(*command.allocator, *command.modules, command.typeModule),
           hooks(*command.allocator, types.Types()), hookTokens(*command.allocator),
           importers(*command.allocator, types.Types()), importerTokens(*command.allocator),
@@ -247,11 +248,9 @@ struct EditSession {
     ProjectLayout layout;
     // 서비스(색인)보다 먼저 만들고 나중에 없앤다(서비스가 빌린다).
     ScanScheduler scan;
-    // 프로젝트가 켠 플러그인의 Runtime 모듈 이름과 그 view다(OpenSession이 채운다 — types가
-    // 빌리므로 types보다 먼저 선언한다,
-    // Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 6항 b).
-    Array<String> pluginModuleNames;
-    Array<StringView> pluginModules;
+    // 프로젝트가 켠 플러그인 모듈이다(OpenSession이 채운다 — types가 이름을 빌리므로 types보다 먼저
+    // 선언한다, Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 6항 b).
+    ProjectPluginModules plugins;
     AssetTypeSession types;
     AssetTypeHookTable hooks;
     // hook 등록 토큰이다(표보다 먼저 사라진다 — 선언 순서).
@@ -283,6 +282,15 @@ WriteFailure(CommandletOutput& output, Allocator& allocator, StringView command,
 ROCKS_ASSETCOMMANDLETS_API Result<int32> FlushCache(CommandletOutput& output, Allocator& allocator,
                                                     StringView command,
                                                     EditSession& session) noexcept;
+
+// 프로젝트가 켠 플러그인 모듈을 plugins에 모은다(OpenSession과 세션 없이 타입만 여는
+// asset-load-cooked <대상>이 쓴다). 이 실행 파일에 없는 모듈은 `<명령>: warning: <모듈>: ...` 줄을
+// 쓰고 계속한다. 거짓이면 `<명령>: <코드>: <경로>: <이유>` 줄을 쓰고 failure에 종료 코드를 두었다
+// (할당·출력 쓰기 실패는 그 오류).
+ROCKS_ASSETCOMMANDLETS_API bool
+CollectPluginModules(CommandletOutput& output, Allocator& allocator, StringView command,
+                     const ProjectLayout& layout, const ModuleLoader& modules,
+                     ProjectPluginModules& plugins, Result<int32>& failure) noexcept;
 
 // 프로젝트를 열고(write면 바로 잠그고 — 색인은 잠금 아래에서 만든다) 타입을 등록하고 서비스를
 // 만든다. engineDirectory는 OpenProject와 같다. 실패하면 `<명령>: <코드>: <대상>: <설명>` 줄을 쓰고

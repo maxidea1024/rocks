@@ -25,26 +25,18 @@ AssetTypeSession::~AssetTypeSession() noexcept {
 }
 
 Result<void> AssetTypeSession::Start() noexcept {
-    // 기본은 타입 모듈 목록 전부다(실패하면 그 모듈 이름을 남긴다).
-    const Span<const StringView> list = defaultModules_ ? Span<const StringView>(AssetTypeModules)
-                                                        : Span<const StringView>(&module_, 1);
-    for (StringView name : list) {
-        if (auto loaded = modules_->Load(name); !loaded.IsOk()) {
-            module_ = name;
-            return Result<void>::Failure(loaded.error != ErrorCode::None ? loaded.error
-                                                                         : ErrorCode::Unsupported);
-        }
-    }
-
-    // 프로젝트가 켠 플러그인의 Runtime 모듈이다(53.7.5절 6항 b). 실행 파일에 없는 모듈은 로더 표에
-    // 없어 NotFound다.
-    for (StringView name : extraModules_) {
-        if (auto loaded = modules_->Load(name); !loaded.IsOk()) {
-            module_ = name;
-            const ErrorCode error = loaded.code == ModuleLoadCode::NotFound ? ErrorCode::NotFound
-                                    : loaded.error != ErrorCode::None       ? loaded.error
-                                                                      : ErrorCode::Unsupported;
-            return Result<void>::Failure(error);
+    // 기본은 타입 모듈 목록 전부다. 그다음이 프로젝트가 켠 플러그인 모듈이다(53.7.5절 6항 b).
+    const Span<const StringView> types = defaultModules_ ? Span<const StringView>(AssetTypeModules)
+                                                         : Span<const StringView>(&module_, 1);
+    const Span<const StringView> lists[] = {types, extraModules_};
+    for (const Span<const StringView> list : lists) {
+        for (const StringView name : list) {
+            if (auto loaded = modules_->Load(name); !loaded.IsOk()) {
+                // 실패 줄이 쓰게 그 모듈 이름을 남긴다.
+                module_ = name;
+                return Result<void>::Failure(
+                    loaded.error != ErrorCode::None ? loaded.error : ErrorCode::Unsupported);
+            }
         }
     }
 

@@ -15,7 +15,7 @@ namespace rocks::inventory_sample {
 // - 사용(InventoryUseActionId — 패드 Accept·Enter): 보이는 목록의 고른 항목 수량을 하나
 //   줄인다(0이면 그대로 두고 Info 로그). 고른 항목이 없으면 Info 로그다.
 // - 보기 전환(InventoryViewActionId — 패드 왼쪽 위 버튼·Tab): 다른 목록을 보이고 고른 항목을 그
-//   목록에서 고르고 그 행으로 navigation한다(초점이 따라간다).
+//   목록에서 고르고 그 행으로 navigation한다(초점이 따라간다 — 고른 항목이 없으면 첫 행).
 // - 닫기: 화면 기본 뒤로(Back)다.
 // 동작은 처음 초기화 때 BindAction으로 묶어 동작 표시줄에 보인다. 열기·닫기·사용·보기 전환마다
 // `[Info][InventorySample]` 줄을 남긴다(Sandbox self-test가 읽는다 — UH3e4).
@@ -52,6 +52,9 @@ private:
     ObjectHandle FindNamed(StringView name) const noexcept;
     // 보기 번호 view의 목록 Widget이다(없으면 빈 handle).
     ObjectHandle ListOf(uint32 view) const noexcept;
+    // 보기를 바꾼 뒤 초점을 toList로 옮긴다: selected(빈 handle 가능)가 그 목록에 있으면 고르고 그
+    // 행으로, 없으면 첫 행으로, 목록이 비었으면 화면의 초점 대상으로. 실패는 로그다.
+    void MoveFocusTo(ObjectHandle toList, ObjectHandle selected) noexcept;
 
     ROCKS_NATIVE() ObjectRegistry* objects_ = nullptr;
 };

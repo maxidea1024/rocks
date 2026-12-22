@@ -50,7 +50,8 @@ StringView ContextText(const PluginResolveContext& context, Span<char> out) noex
 StringView ConditionText(const PluginReference& reference, Span<char> out) noexcept {
     FixedStringBuilder text{out};
     bool first = true;
-    auto append = [&](StringView key, DescriptorValueSet set, Span<const StringView> names) noexcept {
+    auto append = [&](StringView key, DescriptorValueSet set,
+                      Span<const StringView> names) noexcept {
         if (!set.listed) {
             return;
         }
@@ -125,8 +126,8 @@ private:
 
             for (usize earlier = 0; earlier < index; ++earlier) {
                 if (EqualsIgnoringAsciiCase(targetPlugins[earlier].name, reference.name)) {
-                    return Corrupt("target '{}' references plugin '{}' more than once.",
-                                   targetName, reference.name);
+                    return Corrupt("target '{}' references plugin '{}' more than once.", targetName,
+                                   reference.name);
                 }
             }
 
@@ -156,7 +157,7 @@ private:
     // C# DescriptorModuleSet.Resolve의 첫 검사다.
     bool CheckTargetPlatform() noexcept {
         const DescriptorValueSet platforms = project_.TargetPlatforms();
-        if (platforms.Contains(context_.platform)) {
+        if (context_.hostTool || platforms.Contains(context_.platform)) {
             return true;
         }
 
@@ -227,8 +228,8 @@ private:
             }
 
             if (choice_[plugin] != NoChoice) {
-                return Corrupt("{}: {} references plugin '{}' more than once.",
-                               project_.FilePath(), Label(), reference.name);
+                return Corrupt("{}: {} references plugin '{}' more than once.", project_.FilePath(),
+                               Label(), reference.name);
             }
 
             const bool matches = reference.Matches(context_);
@@ -252,12 +253,14 @@ private:
         for (usize index = 0; index < catalog_.Count(); ++index) {
             const PluginDescriptor& plugin = catalog_.At(index);
             const bool explicitly = choice_[index] != NoChoice;
-            const bool on = explicitly ? choice_[index] == ChoseOn
-                                       : applyDefaults && plugin.EnabledByDefault();
+            const bool on =
+                explicitly ? choice_[index] == ChoseOn : applyDefaults && plugin.EnabledByDefault();
             initial[index] = false;
             if (on && !Supported(index)) {
-                if (!explicitly) {
-                    continue; // 기본 활성으로만 켜질 플러그인은 지원하지 않는 플랫폼에서 조용히 뺀다.
+                if (!explicitly || context_.hostTool) {
+                    // 기본 활성으로만 켜질 플러그인은 지원하지 않는 플랫폼에서 조용히 뺀다.
+                    // 호스트 도구는 출시 플랫폼 전용 플러그인을 명시해 켰어도 뺀다.
+                    continue;
                 }
 
                 return Corrupt("{}: {} enables plugin '{}', which does not support {} (platforms "
@@ -280,6 +283,12 @@ private:
 
     bool Visit(usize index, usize requiredBy) noexcept {
         const PluginDescriptor& plugin = catalog_.At(index);
+        // 호스트 도구: 다른 플랫폼에서만 켜는 의존은 이 호스트에 없는 것이 맞다.
+        if (context_.hostTool && requiredBy != IndexNone &&
+            (offByCondition_[index] != nullptr || !Supported(index))) {
+            return true;
+        }
+
         if (requiredBy != IndexNone && choice_[index] == ChoseOff) {
             const StringView requirer = catalog_.At(requiredBy).Name();
             if (const PluginReference* conditioned = offByCondition_[index]) {
@@ -449,8 +458,7 @@ bool EnabledPluginSet::IncludesModule(const ModuleDescriptor& module,
     return typeAllowed && editorDataAllowed && module.platforms.Contains(context.platform);
 }
 
-StringView EnabledPluginSet::DescribeDifference(Span<const StringView> built,
-                                                PluginDifference mode,
+StringView EnabledPluginSet::DescribeDifference(Span<const StringView> built, PluginDifference mode,
                                                 Span<char> out) const noexcept {
     Allocator& allocator = detail::ProjectsAllocator();
     Array<StringView> onlyBuild(allocator);

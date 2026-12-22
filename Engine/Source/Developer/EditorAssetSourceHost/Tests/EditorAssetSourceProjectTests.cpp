@@ -88,6 +88,40 @@ TEST(EditorAssetSourceProject_OpenFailures) {
     CHECK(!project.IsOpen());
 }
 
+// 프로젝트가 켠 플러그인(Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 6항
+// b): 링크한 플러그인의 타입은 세션 타입 표에 있고, 링크되지 않은 모듈은 Warning 로그로 계속하며,
+// 모르는 플러그인을 켠 기술자는 이유 로그와 실패다.
+TEST(EditorAssetSourceProject_StartsProjectPlugins) {
+    editor_source_test::SourceLogs logs;
+    CommandScene scene("source-project-plugins");
+    REQUIRE(scene.ready && scene.MakeDirectory("Content"));
+    REQUIRE(scene.MakeDirectory("Plugins") && scene.MakeDirectory("Plugins/Ghost"));
+    REQUIRE(scene.WriteFile("Plugins/Ghost/Ghost.rocksplugin",
+                            "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1.0\", "
+                            "\"friendlyName\": \"Ghost\", \"modules\": [ { \"name\": "
+                            "\"GhostSourceModule\", \"type\": \"Runtime\" } ] }\n"));
+    REQUIRE(scene.WriteFile("Scene.rocksproject",
+                            "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": "
+                            "\"UiInventorySample\", \"enabled\": true }, { \"name\": \"Ghost\", "
+                            "\"enabled\": true } ] }\n"));
+    EditorAssetSourceProject project;
+    REQUIRE(project.Open(test::ProcessModules(), scene.root.Root(), ProjectFixtureOptions()));
+    const StringView screen = "InventoryScreen";
+    CHECK(static_cast<bool>(
+        project.Types().AcquireByToolName(Span<const char>(screen.Data(), screen.ByteCount()))));
+    CHECK(logs.Count(LogLevel::Warning, "'GhostSourceModule' is not linked into this host") == 1);
+    project.Close();
+
+    REQUIRE(scene.WriteFile("Scene.rocksproject",
+                            "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"NoSuchPlugin\", "
+                            "\"enabled\": true } ] }\n"));
+    const auto failed =
+        project.Open(test::ProcessModules(), scene.root.Root(), ProjectFixtureOptions());
+    CHECK(!failed && failed.Error() == ErrorCode::CorruptData);
+    CHECK(logs.Count(LogLevel::Error, "The project plugins could not be resolved",
+                     "NoSuchPlugin") == 1);
+}
+
 // Registry 문맥 상수: 원천·프로젝트 세션·명령은 서로 다르다.
 TEST(EditorAssetSourceProject_Contexts) {
     CHECK(!(EditorAssetSourceContext == EditorAssetSourceProjectContext));
