@@ -188,6 +188,125 @@ TEST(MeshLodEditing_AutoScreenSize) {
     CHECK(SizeOf(mesh, 2) == 0.125f);
 }
 
+// 섹션 정보 (lod, section)을 더한다. materialIndex로 어느 항목인지 알아본다.
+bool AddInfo(StaticMesh& mesh, int32 lod, int32 section, int32 mark) noexcept {
+    MeshSectionInfoEntry entry;
+    entry.lod = lod;
+    entry.section = section;
+    entry.info.materialIndex = mark;
+    return mesh.sectionInfo.TryPushBack(entry).IsOk();
+}
+
+bool IsInfo(const StaticMesh& mesh, usize index, int32 lod, int32 section, int32 mark) noexcept {
+    const MeshSectionInfoEntry& entry = mesh.sectionInfo[index];
+    return entry.lod == lod && entry.section == section && entry.info.materialIndex == mark;
+}
+
+// 가운데 LOD를 지우면 뒤 LOD와 그 섹션 정보가 하나씩 당겨지고, 다른 필드는 그대로다.
+TEST(MeshLodEditing_RemoveLodShiftsTheRest) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    const float sizes[] = {1.0f, 0.5f, 0.25f, 0.125f};
+    REQUIRE(AddLods(mesh, sizes));
+    mesh.minLod.defaultValue = 3;
+    mesh.lodForCollision = 3;
+    REQUIRE(AddInfo(mesh, 0, 0, 1) && AddInfo(mesh, 0, 1, 2) && AddInfo(mesh, 1, 0, 3) &&
+            AddInfo(mesh, 1, 2, 4) && AddInfo(mesh, 2, 1, 5) && AddInfo(mesh, 3, 0, 6));
+    REQUIRE(RemoveStaticMeshLod(mesh, 1));
+    REQUIRE(mesh.sourceLods.Size() == 3u);
+    CHECK(SizeOf(mesh, 0) == 1.0f && SizeOf(mesh, 1) == 0.25f && SizeOf(mesh, 2) == 0.125f);
+    REQUIRE(mesh.sectionInfo.Size() == 4u);
+    CHECK(IsInfo(mesh, 0, 0, 0, 1) && IsInfo(mesh, 1, 0, 1, 2));
+    CHECK(IsInfo(mesh, 2, 1, 1, 5) && IsInfo(mesh, 3, 2, 0, 6));
+    CHECK(mesh.minLod.defaultValue == 3);
+    CHECK(mesh.lodForCollision == 3);
+
+    // 끝 LOD는 그 항목만 없어진다.
+    REQUIRE(RemoveStaticMeshLod(mesh, 2));
+    REQUIRE(mesh.sourceLods.Size() == 2u && mesh.sectionInfo.Size() == 3u);
+    CHECK(IsInfo(mesh, 2, 1, 1, 5));
+}
+
+// LOD 0과 없는 LOD는 지우지 못한다.
+TEST(MeshLodEditing_RemoveLodRejects) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    auto empty = RemoveStaticMeshLod(mesh, 0);
+    CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
+    const float sizes[] = {1.0f, 0.5f};
+    REQUIRE(AddLods(mesh, sizes));
+    REQUIRE(AddInfo(mesh, 1, 0, 1));
+    const uint32 missing[] = {0, 2, NumericLimits<uint32>::Max()};
+    for (const uint32 lod : missing) {
+        auto removed = RemoveStaticMeshLod(mesh, lod);
+        CHECK(!removed && removed.Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(mesh.sourceLods.Size() == 2u && mesh.sectionInfo.Size() == 1u);
+}
+
+// 축소 기준: 지운 LOD보다 뒤면 당기고 앞이면 그대로다. 지운 LOD였으면 바로 앞의 직접 만든 LOD다.
+TEST(MeshLodEditing_RemoveLodMovesReductionBase) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    const float sizes[] = {1.0f, 0.5f, 0.25f, 0.125f, 0.0625f, 0.03125f};
+    REQUIRE(AddLods(mesh, sizes));
+    for (usize lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
+        mesh.sourceLods[lod].reduction.percentTriangles = 1.0f;
+    }
+
+    // 3은 생성 LOD(원본 없음)라 기준이 되지 못한다. 5는 자기 원본을 줄인다.
+    mesh.sourceLods[3].hasSource = false;
+    mesh.sourceLods[1].reduction.baseLod = 0;
+    mesh.sourceLods[3].reduction.baseLod = 2;
+    mesh.sourceLods[4].reduction.baseLod = 2;
+    mesh.sourceLods[5].reduction.baseLod = 5;
+    REQUIRE(RemoveStaticMeshLod(mesh, 2));
+    CHECK(mesh.sourceLods[1].reduction.baseLod == 0);
+    CHECK(mesh.sourceLods[2].reduction.baseLod == 1);
+    CHECK(mesh.sourceLods[3].reduction.baseLod == 1);
+    CHECK(mesh.sourceLods[4].reduction.baseLod == 4);
+    CHECK(mesh.sourceLods[2].reduction.percentTriangles == 1.0f);
+
+    // 앞에 직접 만든 LOD가 없으면 LOD 0이다.
+    mesh.sourceLods[2].reduction.baseLod = 1;
+    REQUIRE(RemoveStaticMeshLod(mesh, 1));
+    CHECK(mesh.sourceLods[1].reduction.baseLod == 0);
+}
+
+// 다른 LOD를 줄이는 LOD는 원본이 있어도 직접 만든 LOD가 아니고, 자기 원본을 줄이면 직접 만든 LOD다.
+TEST(MeshLodEditing_RemoveLodSkipsReducedBase) {
+    const bool reduced[] = {false, true};
+    for (const bool inlineReduced : reduced) {
+        SystemAllocator allocator;
+        StaticMesh mesh(allocator);
+        const float sizes[] = {1.0f, 0.5f, 0.25f, 0.125f};
+        REQUIRE(AddLods(mesh, sizes));
+        mesh.sourceLods[1].source.triangleCount = 100;
+        mesh.sourceLods[1].reduction.percentTriangles = 0.5f;
+        mesh.sourceLods[1].reduction.baseLod = inlineReduced ? 1 : 0;
+        REQUIRE(IsStaticMeshLodGenerated(mesh.sourceLods[1]));
+        mesh.sourceLods[3].reduction.baseLod = 2;
+        REQUIRE(RemoveStaticMeshLod(mesh, 2));
+        CHECK(mesh.sourceLods[2].reduction.baseLod == (inlineReduced ? 1 : 0));
+    }
+}
+
+// 범위 밖 기준은 0 이상, 그 LOD 번호 이하로 자른다. 지운 LOD 앞은 건드리지 않는다.
+TEST(MeshLodEditing_RemoveLodClampsReductionBase) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    const float sizes[] = {1.0f, 0.5f, 0.25f, 0.125f, 0.0625f};
+    REQUIRE(AddLods(mesh, sizes));
+    mesh.sourceLods[1].reduction.baseLod = 9;
+    mesh.sourceLods[3].reduction.baseLod = 9;
+    mesh.sourceLods[4].reduction.baseLod = -3;
+    REQUIRE(RemoveStaticMeshLod(mesh, 2));
+    CHECK(mesh.sourceLods[1].reduction.baseLod == 9);
+    CHECK(mesh.sourceLods[2].reduction.baseLod == 2);
+    CHECK(mesh.sourceLods[3].reduction.baseLod == 0);
+}
+
 // 축소기가 생길 때까지 거짓이다(생기면 MX2c4가 이 시험과 함께 바꾼다).
 TEST(MeshLodEditing_ReductionIsNotAvailable) {
     CHECK(!IsMeshReductionAvailable());

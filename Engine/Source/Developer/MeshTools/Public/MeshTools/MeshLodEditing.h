@@ -47,4 +47,16 @@ ApplyStaticMeshLodSettings(StaticMesh& mesh, Span<const StaticMeshLodBuildChange
 //   const bool changed = SetStaticMeshAutoScreenSize(mesh, false);
 ROCKS_MESHTOOLS_API bool SetStaticMeshAutoScreenSize(StaticMesh& mesh, bool automatic) noexcept;
 
+// 원본 LOD lod를 지운다(UE UStaticMesh::RemoveSourceModel). 뒤 LOD는 번호가 하나씩 당겨진다:
+// - 그 LOD의 섹션 정보를 지우고 뒤 LOD의 섹션 정보 번호를 하나 줄인다.
+// - 뒤 LOD의 축소 기준(reduction.baseLod)이 지운 LOD보다 뒤면 하나 줄이고, 지운 LOD면 바로 앞의
+//   직접 만든 LOD(없으면 LOD 0)로 바꾼다. 결과는 0 이상, 그 LOD 번호 이하다.
+// minLod·numStreamedLods·lodForCollision과 축소 비율은 고치지 않는다.
+//
+// 사용 예:
+//   if (auto removed = RemoveStaticMeshLod(mesh, 2); !removed) { return removed; }
+//
+// 오류: LOD 0이거나 없는 번호면 InvalidArgument(아무것도 쓰지 않는다).
+ROCKS_MESHTOOLS_API Result<void> RemoveStaticMeshLod(StaticMesh& mesh, uint32 lod) noexcept;
+
 } // namespace rocks

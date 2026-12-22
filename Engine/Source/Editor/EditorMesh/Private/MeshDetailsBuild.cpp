@@ -591,12 +591,10 @@ Result<void> MeshDetailsLayout::AddLodSettingsCategory(InspectorLayoutBuilder& l
     return layout.AddCustomRow(LodSettingsCategory, MakeApplyRow(LodSettingsApply));
 }
 
-InspectorCustomRow MeshDetailsLayout::MakeApplyRow(uint32 lod) noexcept {
-    const WeakPtr<MeshDetailsLayout> weak = WeakFromThis();
+InspectorCustomRow MeshDetailsLayout::MakeButtonRow(StringView tag, Text&& name) noexcept {
     InspectorCustomRow row;
-    row.tag = "ApplyChanges";
-    row.name = Text(ApplyChangesText);
-    // 이름 칸은 비운다(UE — 단추에 글이 있다). 행 이름은 검색과 접근성이 쓴다.
+    row.tag = tag;
+    row.name = Move(name);
     row.makeName = InspectorRowFactory::CreateLambda([](Allocator& allocator) noexcept {
         using ElementResult = Result<SharedPtr<ui::Element>>;
         auto empty = SharedPtr<ui::StackPanel>::TryMake(allocator, allocator,
@@ -604,6 +602,12 @@ InspectorCustomRow MeshDetailsLayout::MakeApplyRow(uint32 lod) noexcept {
         return empty ? ElementResult::Success(empty.Value())
                      : ElementResult::Failure(empty.Error());
     });
+    return row;
+}
+
+InspectorCustomRow MeshDetailsLayout::MakeApplyRow(uint32 lod) noexcept {
+    const WeakPtr<MeshDetailsLayout> weak = WeakFromThis();
+    InspectorCustomRow row = MakeButtonRow("ApplyChanges", Text(ApplyChangesText));
     row.enabled = Delegate<bool()>::CreateLambda([weak]() noexcept {
         const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
         return layout && layout->CanEdit();
@@ -669,46 +673,57 @@ MeshDetailsLayout::MakeAutoScreenSizeCheck(Allocator& allocator) noexcept {
     return ElementResult::Success(check.Value());
 }
 
-Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeApplyCell(Allocator& allocator,
-                                                                uint32 lod) noexcept {
-    using ElementResult = Result<SharedPtr<ui::Element>>;
+Result<MeshDetailsLayout::ButtonCell>
+MeshDetailsLayout::MakeButtonCell(Allocator& allocator, const Text& label,
+                                  Delegate<void()>&& onClicked) noexcept {
+    using CellResult = Result<ButtonCell>;
     auto holder =
         SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
     auto button = SharedPtr<ui::Button>::TryMake(allocator, allocator);
-    auto label =
-        ui::MakePlainLabel(allocator, rowUi_.shaper, Text(ApplyChangesText), rowUi_.fontSize);
-    if (!holder || !button || !label) {
-        return ElementResult::Failure(!holder   ? holder.Error()
-                                      : !button ? button.Error()
-                                                : label.Error());
+    auto text = ui::MakePlainLabel(allocator, rowUi_.shaper, label, rowUi_.fontSize);
+    if (!holder || !button || !text) {
+        return CellResult::Failure(!holder   ? holder.Error()
+                                   : !button ? button.Error()
+                                             : text.Error());
     }
 
-    auto made = button.Value()->Construct(
-        {.content = label.Value(),
-         .horizontalAlignment = ui::StackAlignment::Center,
-         .verticalAlignment = ui::StackAlignment::Center,
-         .onClicked = Delegate<void()>::CreateLambda([weak = WeakFromThis()]() noexcept {
-             if (const SharedPtr<MeshDetailsLayout> layout = weak.Lock()) {
-                 (void)layout->ApplyChanges();
-             }
-         })});
+    auto made = button.Value()->Construct({.content = text.Value(),
+                                           .horizontalAlignment = ui::StackAlignment::Center,
+                                           .verticalAlignment = ui::StackAlignment::Center,
+                                           .onClicked = Move(onClicked)});
     if (made) {
         made =
             holder.Value()->TryAddSlot(button.Value(), {.alignment = ui::StackAlignment::Center});
     }
 
     if (!made) {
-        return ElementResult::Failure(made.Error());
+        return CellResult::Failure(made.Error());
     }
 
-    button.Value()->SetEnabled(CanEdit() && IsApplyNeeded());
+    return CellResult::Success({.holder = holder.Value(), .button = button.Value()});
+}
+
+Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeApplyCell(Allocator& allocator,
+                                                                uint32 lod) noexcept {
+    using ElementResult = Result<SharedPtr<ui::Element>>;
+    auto cell = MakeButtonCell(allocator, Text(ApplyChangesText),
+                               Delegate<void()>::CreateLambda([weak = WeakFromThis()]() noexcept {
+                                   if (const SharedPtr<MeshDetailsLayout> layout = weak.Lock()) {
+                                       (void)layout->ApplyChanges();
+                                   }
+                               }));
+    if (!cell) {
+        return ElementResult::Failure(cell.Error());
+    }
+
+    cell.Value().button->SetEnabled(CanEdit() && IsApplyNeeded());
     if (lod == LodSettingsApply) {
-        applyButton_ = button.Value();
+        applyButton_ = cell.Value().button;
     } else if (lod < buildWidgets_.Size()) {
-        buildWidgets_[lod].apply = button.Value();
+        buildWidgets_[lod].apply = cell.Value().button;
     }
 
-    return ElementResult::Success(holder.Value());
+    return ElementResult::Success(cell.Value().holder);
 }
 
 // ---- 빌드 묶음 ----

@@ -357,9 +357,10 @@ MeshDetailsLayout::MakeLodCheck(Allocator& allocator, bool checked, const Text& 
 
 usize MeshDetailsLayout::LodSettingRows(uint32 lod) const noexcept {
     const LodState& state = shape_.lods[lod];
-    // 정적 메시는 Screen Size와, 원본이 있으면 빌드 묶음의 설정 행·Apply Changes다.
+    // 정적 메시는 Screen Size와, 원본이 있으면 빌드 묶음의 설정 행·Apply Changes, LOD 1부터 Remove
+    // LOD다.
     if (kind_ == MeshEditorKind::Static) {
-        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0);
+        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0) + (lod > 0 ? 1 : 0);
     }
 
     return LodInfoRowCount + (state.showsReduction ? 1 : 0) + (state.showsBuild ? 1 : 0);
@@ -408,11 +409,16 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
 
                 return manual.Value();
             }));
-        if (!added || !shape_.lods[lod].showsBuild) {
+        if (added && shape_.lods[lod].showsBuild) {
+            added = AddBuildGroup(layout, category, lod);
+        }
+
+        // LOD 0은 지우지 못한다(UE는 행이 없다).
+        if (!added || lod == 0) {
             return added;
         }
 
-        return AddBuildGroup(layout, category, lod);
+        return layout.AddCustomRow(category, MakeRemoveLodRow(lod));
     }
 
     // 행이 경로 글을 빌리므로 자리를 미리 잡아 옮겨지지 않게 한다.

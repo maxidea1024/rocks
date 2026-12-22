@@ -222,6 +222,43 @@ struct CloseQuestion {
 
 } // namespace
 
+// LOD 지우기 물음 하나를 잡아 두고 시험이 답한다(9.8절).
+struct RemoveQuestion {
+    explicit RemoveQuestion(Builds& details) noexcept : layout(details.layout) {
+        layout->SetRemoveLodHook(
+            MeshDetailsLayout::RemoveLodHook::CreateRaw(this, &RemoveQuestion::Ask));
+    }
+
+    ~RemoveQuestion() noexcept {
+        layout->SetRemoveLodHook({});
+    }
+
+    void Ask(const Text& text, MeshDetailsLayout::ConfirmReply&& reply) noexcept {
+        ++asked;
+        namesLodOne = ShowsAs(text, "Are you sure you want to remove LOD 1 from Box?");
+        pending = Move(reply);
+    }
+
+    void Answer(bool accepted) noexcept {
+        MeshDetailsLayout::ConfirmReply call = Move(pending);
+        pending = {};
+        call.ExecuteIfBound(accepted);
+    }
+
+    SharedPtr<MeshDetailsLayout> layout;
+    MeshDetailsLayout::ConfirmReply pending{};
+    bool namesLodOne = false;
+    uint32 asked = 0;
+};
+
+// Box에 화면 크기로 구분되는 LOD 둘을 더해 셋으로 만든다(1은 0.5, 2는 0.25).
+bool MakeThreeLods(Scene& scene) noexcept {
+    return AddLods(scene, 2) && scene.EditBox(LodFields, [](StaticMesh& mesh) noexcept {
+        mesh.sourceLods[1].screenSize.defaultValue = 0.5f;
+        mesh.sourceLods[2].screenSize.defaultValue = 0.25f;
+    });
+}
+
 // LOD Settings 범주: 행 차례와 켜짐(LOD 하나면 Minimum LOD·Num Streamed LODs 꺼짐, LOD 수는 늘
 // 꺼짐), 대신 보이는 기본 필드 행은 없다.
 TEST(MeshDetailsApply_LodSettingsRows) {
@@ -787,6 +824,221 @@ TEST(MeshDetailsApply_CloseReleasedWhileAsking) {
     CHECK(!details.layout->HasUnapplied());
     CHECK(question.Begin(*details.view) == ErrorCode::NotReady);
     CHECK(question.replies == 0u);
+}
+
+// Remove LOD 행은 LOD 1부터 범주 맨 끝에 있다(원본이 없는 LOD도). 읽기 전용이면 꺼진다.
+TEST(MeshDetailsApply_RemoveLodRow) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(AddLods(scene, 1));
+    REQUIRE(AddLods(scene, 1, false));
+    Builds details(scene);
+    REQUIRE(details.ready);
+    CHECK(details.KeyOf(0, "RemoveLOD") == 0u);
+    const StringView categories[] = {"LOD 1", "LOD 2"};
+    for (uint32 lod = 1; lod < 3; ++lod) {
+        const uint64 row = details.KeyOf(lod, "RemoveLOD");
+        REQUIRE(row != 0u);
+        const uint64 category = details.CategoryOf(categories[lod - 1]);
+        const uint32 rows = details.Source().ChildCount(category);
+        REQUIRE(rows > 0u);
+        CHECK(details.Source().ChildKey(category, rows - 1) == row);
+        CHECK(details.RowEnabled(row));
+    }
+
+    CHECK(details.KeyOf(2, "BuildSettings") == 0u);
+    SharedPtr<ui::Element> cell = details.Cell(details.KeyOf(1, "RemoveLOD"));
+    ui::Button* button = ButtonIn(cell);
+    REQUIRE(button != nullptr);
+    CHECK(FindText(cell.Get(), "Remove LOD") != nullptr);
+    CHECK(TipShows(button, "Removes this LOD from the Static Mesh"));
+
+    scene.boxDoc->SetReadOnly(true);
+    CHECK(!details.RowEnabled(details.KeyOf(1, "RemoveLOD")));
+    RemoveQuestion question(details);
+    WarningCapture logs;
+    details.layout->RemoveLod(1);
+    CHECK(question.asked == 0u);
+    CHECK(logs.Take() == 1u);
+}
+
+// 스킨 메시에는 행이 없다.
+TEST(MeshDetailsApply_RemoveLodIsStaticOnly) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Sections details(scene, MeshEditorKind::Skeletal);
+    REQUIRE(details.ready);
+    REQUIRE(details.layout->LodCount() > 1u);
+    CHECK(details.KeyOf(1, "RemoveLOD") == 0u);
+    WarningCapture logs;
+    details.layout->RemoveLod(1);
+    CHECK(logs.Take() == 1u);
+}
+
+// 단추가 묻고, No면 그대로, Yes면 지운다. 실행 취소 한 번에 LOD와 섹션 정보가 돌아온다.
+TEST(MeshDetailsApply_RemoveLodUndoRedo) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(MakeThreeLods(scene));
+    constexpr StringView InfoFields[] = {"sectionInfo"};
+    REQUIRE(scene.EditBox(InfoFields, [](StaticMesh& mesh) noexcept {
+        mesh.sectionInfo.Clear();
+        for (int32 lod = 1; lod < 3; ++lod) {
+            MeshSectionInfoEntry entry;
+            entry.lod = lod;
+            CHECK(mesh.sectionInfo.TryPushBack(entry));
+        }
+    }));
+    Builds details(scene);
+    REQUIRE(details.ready);
+    RemoveQuestion question(details);
+    SharedPtr<ui::Element> cell = details.Cell(details.KeyOf(1, "RemoveLOD"));
+    REQUIRE(ButtonIn(cell) != nullptr);
+    const uint64 revision = scene.boxDoc->Revision();
+    Press(*ButtonIn(cell));
+    CHECK(question.asked == 1u);
+    CHECK(question.namesLodOne);
+    question.Answer(false);
+    CHECK(scene.boxDoc->Revision() == revision);
+    CHECK(details.layout->LodCount() == 3u);
+
+    Press(*ButtonIn(cell));
+    question.Answer(true);
+    CHECK(question.asked == 2u);
+    CHECK(scene.boxDoc->History().NextUndoTitle() == StringView("Staticmesh editor: Remove LOD 1"));
+    details.view->FlushPending();
+    const auto infoCount = [&](usize count, int32 lastLod) noexcept {
+        return scene.ReadBox([&](const StaticMesh& mesh) noexcept {
+            return mesh.sectionInfo.Size() == count && mesh.sectionInfo[count - 1].lod == lastLod;
+        });
+    };
+    CHECK(details.layout->LodCount() == 2u);
+    CHECK(details.ScreenSize(1) == 0.25f);
+    CHECK(infoCount(1, 1));
+    CHECK(details.KeyOf(2, "RemoveLOD") == 0u);
+
+    REQUIRE(details.Undo());
+    CHECK(details.layout->LodCount() == 3u);
+    CHECK(details.ScreenSize(1) == 0.5f && details.ScreenSize(2) == 0.25f);
+    CHECK(infoCount(2, 2));
+    REQUIRE(details.Redo());
+    CHECK(details.layout->LodCount() == 2u);
+    CHECK(details.ScreenSize(1) == 0.25f);
+    CHECK(infoCount(1, 1));
+}
+
+// LOD 0과 없는 번호는 묻지 않는다. 묻는 동안 문서가 바뀌었으면 Yes여도 지우지 않고, 닫은 뒤의
+// 답은 아무 일도 하지 않는다.
+TEST(MeshDetailsApply_RemoveLodRejects) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(MakeThreeLods(scene));
+    Builds details(scene);
+    REQUIRE(details.ready);
+    RemoveQuestion question(details);
+    WarningCapture logs;
+    details.layout->RemoveLod(0);
+    details.layout->RemoveLod(3);
+    CHECK(question.asked == 0u);
+    CHECK(logs.Take() == 2u);
+
+    details.layout->RemoveLod(1);
+    REQUIRE(question.asked == 1u);
+    details.layout->AddSlot();
+    question.Answer(true);
+    CHECK(details.layout->LodCount() == 3u);
+    CHECK(logs.Take() == 1u);
+
+    // 묻는 동안 읽기 전용이 되면 편집 명령이 거절한다.
+    details.layout->RemoveLod(1);
+    REQUIRE(question.asked == 2u);
+    scene.boxDoc->SetReadOnly(true);
+    question.Answer(true);
+    scene.boxDoc->SetReadOnly(false);
+    CHECK(details.layout->LodCount() == 3u);
+    CHECK(logs.Take() == 1u);
+
+    details.layout->RemoveLod(1);
+    REQUIRE(question.asked == 3u);
+    details.layout->Release();
+    question.Answer(true);
+    CHECK(
+        scene.ReadBox([](const StaticMesh& mesh) noexcept { return mesh.sourceLods.Size() == 3; }));
+}
+
+// 지우면 모은 빌드 설정을 모두 버리고(LOD 수가 바뀜), Custom의 LOD 체크가 번호를 따라간다. 지우기
+// 전에 만든 단추는 묻지 않는다.
+TEST(MeshDetailsApply_RemoveLodDropsStagedAndMovesChecks) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(MakeThreeLods(scene));
+    REQUIRE(AddLods(scene, 1));
+    Builds details(scene);
+    REQUIRE(details.ready);
+    details.layout->SetLodChecked(3, false);
+    details.view->FlushPending();
+    REQUIRE(details.StageNormals(0));
+    REQUIRE(details.StageNormals(2));
+    RemoveQuestion question(details);
+    SharedPtr<ui::Element> old = details.Cell(details.KeyOf(1, "RemoveLOD"));
+    REQUIRE(ButtonIn(old) != nullptr);
+    WarningCapture logs;
+    details.layout->RemoveLod(1);
+    question.Answer(true);
+    CHECK(details.layout->LodCount() == 3u);
+    CHECK(!details.layout->IsApplyNeeded());
+    CHECK(logs.Take() == 2u);
+    CHECK(details.layout->IsLodChecked(1));
+    CHECK(!details.layout->IsLodChecked(2));
+
+    details.view->FlushPending();
+    CHECK(details.KeyOf(1, "RemoveLOD") != 0u);
+    CHECK(details.CategoryOf("LOD 2") == 0u);
+    SharedPtr<ui::Element> now = details.Cell(details.KeyOf(1, "RemoveLOD"));
+    REQUIRE(ButtonIn(now) != nullptr);
+    Press(*ButtonIn(old));
+    CHECK(question.asked == 1u);
+    Press(*ButtonIn(now));
+    CHECK(question.asked == 2u);
+}
+
+// 물음 창(hook 없음): 한 번에 하나만 열고, 창 X는 지우지 않는다. 열린 동안 닫기 물음은 Busy이고
+// Release가 창을 닫는다.
+TEST(MeshDetailsApply_RemoveLodWindow) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(MakeThreeLods(scene));
+    Builds details(scene);
+    REQUIRE(details.ready);
+    SharedPtr<ui::Element> cell = details.Cell(details.KeyOf(1, "RemoveLOD"));
+    REQUIRE(ButtonIn(cell) != nullptr);
+    ui::Application app(scene.allocator);
+    ui::Application dialogApp(scene.allocator);
+    auto modals = SharedPtr<CountingModals>::TryMake(scene.allocator, dialogApp);
+    REQUIRE(modals);
+    REQUIRE(app.SetModalWindowService(modals.Value()));
+    REQUIRE(dialogApp.SetModalWindowService(modals.Value()));
+    app.SetRoot(cell);
+
+    details.layout->RemoveLod(1);
+    CHECK(modals.Value()->opens == 1u);
+    details.layout->RemoveLod(1);
+    CHECK(modals.Value()->opens == 1u);
+    auto closing = details.layout->AskBeforeClose(*cell, {});
+    CHECK(!closing && closing.Error() == ErrorCode::Busy);
+    modals.Value()->PressClose();
+    CHECK(modals.Value()->closes == 1u);
+    CHECK(details.layout->LodCount() == 3u);
+
+    details.layout->RemoveLod(1);
+    CHECK(modals.Value()->opens == 2u);
+    details.layout->Release();
+    CHECK(modals.Value()->closes == 2u);
+    CHECK(modals.Value()->open == 0u);
+    CHECK(
+        scene.ReadBox([](const StaticMesh& mesh) noexcept { return mesh.sourceLods.Size() == 3; }));
+    dialogApp.SetRoot({});
+    app.SetRoot({});
 }
 
 } // namespace mesh_details_apply_tests_file

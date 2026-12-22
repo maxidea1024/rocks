@@ -98,6 +98,8 @@ public:
     using CloseAnswer = Delegate<void(ui::AppReturnType)>;
     // 닫기 물음을 묻는 hook이다(시험 — 비었으면 MessageDialog YesNoCancel).
     using CloseHook = Delegate<void(const Text& message, CloseAnswer&&)>;
+    // LOD 지우기를 묻는 hook이다(시험 — 비었으면 MessageDialog YesNo).
+    using RemoveLodHook = Delegate<void(const Text& message, ConfirmReply&&)>;
 
     struct StartArgs {
         MeshEditorKind kind = MeshEditorKind::Static;
@@ -130,6 +132,10 @@ public:
 
     void SetCloseHook(CloseHook&& hook) noexcept {
         closeHook_ = Move(hook);
+    }
+
+    void SetRemoveLodHook(RemoveLodHook&& hook) noexcept {
+        removeLodHook_ = Move(hook);
     }
 
     // ---- 행이 부르는 동작(시험도 부른다 — 8.3절 6 표) ----
@@ -235,6 +241,10 @@ public:
     // 닫고 부르지 않는다. 오류(reply를 부르지 않는다): 시작하지 않음 NotReady, 다른 물음이 열려
     // 있음 Busy, 에셋 이름 읽기·대화상자 오류.
     Result<void> AskBeforeClose(const ui::Element& from, CloseReply&& reply) noexcept;
+    // 원본 LOD lod를 지울지 묻고 Yes면 지운다(정적 메시 — MeshDetailsRemoveLod.cpp, 9.8절). LOD
+    // 0이거나 없는 번호면 Warning이다. 답하기 전에 문서가 바뀌었으면 Warning 뒤 지우지 않는다. 다른
+    // 물음이 열려 있으면 아무 일도 하지 않는다.
+    void RemoveLod(uint32 lod) noexcept;
     // 빈 원본을 가진 LOD를 끝에 더한다(self-test — LOD를 가져오는 화면은 MX2d다).
     bool AddSourceLod() noexcept;
     // 화면 크기 자동 계산을 켜거나 끈다(끄면 자동 값을 각 LOD에 옮긴다).
@@ -400,6 +410,8 @@ private:
         WeakPtr<ui::NumericEntryBox> numbers[BuildRowCount];
         WeakPtr<ui::VectorInputBox> scale;
         WeakPtr<ui::Button> apply;
+        // Remove LOD 단추다(빌드 묶음 밖 — LOD 범주 끝).
+        WeakPtr<ui::Button> removeLod;
         // 마지막으로 맞춘 값이다(치던 글이 이것과 같으면 아직 고치지 않은 글이다).
         MeshBuildSettings shown{};
     };
@@ -500,7 +512,7 @@ private:
     MakeLodCheck(Allocator& allocator, bool checked, const Text& toolTip,
                  Delegate<void(ui::CheckState)>&& onChanged) noexcept;
     // 섹션 묶음 뒤의 설정 행이다: 스킨 메시는 LOD Info 묶음·축소·빌드, 정적 메시는 Screen Size와
-    // 빌드 묶음이다.
+    // 빌드 묶음, LOD 1부터 Remove LOD다.
     Result<void> AddLodSettings(InspectorLayoutBuilder& layout, StringView category,
                                 uint32 lod) noexcept;
     // AddLodSettings가 쓰는 행 수다.
@@ -512,6 +524,23 @@ private:
                                uint32 lod) noexcept;
     // Apply Changes 행이다(lod의 뜻은 MakeApplyCell과 같다).
     InspectorCustomRow MakeApplyRow(uint32 lod) noexcept;
+    // 이름 칸을 비우고 값 칸에 단추를 두는 행이다(UE — 단추에 글이 있다). 행 이름은 검색과
+    // 접근성이 쓴다. enabled는 부르는 쪽이 정한다.
+    static InspectorCustomRow MakeButtonRow(StringView tag, Text&& name) noexcept;
+    // 글 단추를 왼쪽에 놓은 칸이다. 격자가 맨 위 요소의 켜짐을 덮으므로 단추는 안에 둔다.
+    struct ButtonCell {
+        SharedPtr<ui::Element> holder;
+        SharedPtr<ui::Button> button;
+    };
+    Result<ButtonCell> MakeButtonCell(Allocator& allocator, const Text& label,
+                                      Delegate<void()>&& onClicked) noexcept;
+    // Remove LOD 행이다(LOD 1부터).
+    InspectorCustomRow MakeRemoveLodRow(uint32 lod) noexcept;
+    Result<SharedPtr<ui::Element>> MakeRemoveLodCell(Allocator& allocator, uint32 lod) noexcept;
+    // 단추 pressed를 눌렀다. 살아 있는 단추가 아니면(다시 짓기 전 — 번호가 다른 LOD일 수 있다)
+    // 묻지 않는다.
+    void PressRemoveLod(uint32 lod, const ui::Button* pressed) noexcept;
+    void AnswerRemoveLod(uint32 lod, uint64 revision, bool accepted) noexcept;
     // 메시가 Polyte로 그려지는지다(지금 메시 값 — 읽지 못하면 Warning 뒤 거짓).
     bool UsesPolyte() const noexcept;
     Result<SharedPtr<ui::Element>> MakeBuildCell(Allocator& allocator, uint32 lod,
@@ -521,8 +550,7 @@ private:
     Result<SharedPtr<ui::Element>> MakeBuildScale(Allocator& allocator, uint32 lod) noexcept;
     Result<SharedPtr<ui::Element>> MakeLodCountBox(Allocator& allocator) noexcept;
     Result<SharedPtr<ui::Element>> MakeAutoScreenSizeCheck(Allocator& allocator) noexcept;
-    // Apply Changes 단추를 왼쪽에 놓은 칸이다. 격자가 맨 위 요소의 켜짐을 덮으므로 단추는 안에
-    // 둔다. lod가 LOD 수 이상이면 LOD Settings 범주의 단추다.
+    // Apply Changes 단추 칸이다. lod가 LOD 수 이상이면 LOD Settings 범주의 단추다.
     Result<SharedPtr<ui::Element>> MakeApplyCell(Allocator& allocator, uint32 lod) noexcept;
     // 숫자·벡터 칸의 확정이다. box가 살아 있는 칸이 아니면(다시 짓기 전의 칸) 모으지 않는다.
     void CommitBuildNumber(uint32 lod, usize row, const WeakPtr<ui::NumericEntryBox>& box,
@@ -646,9 +674,10 @@ private:
     Array<bool> lodUnchecked_;
     ConfirmHook confirmDelete_{};
     CloseHook closeHook_{};
+    RemoveLodHook removeLodHook_{};
     // 닫기 물음이 열린 동안 답할 곳이다.
     CloseReply closeReply_{};
-    // 열린 물음이다(지우기 경고·닫기 물음 — 답할 때까지 쥔다).
+    // 열린 물음이다(슬롯·LOD 지우기와 닫기 — 답할 때까지 쥔다).
     SharedPtr<ui::MessageDialog> dialog_;
     bool deleteWarningConsumed_ = false;
     uint32 sourceLoads_ = 0;

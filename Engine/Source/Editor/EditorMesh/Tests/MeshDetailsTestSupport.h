@@ -901,6 +901,48 @@ public:
     uint32 warnings = 0;
 };
 
+// 모달 창을 여는 가짜 서비스다(내용만 쥐고 열림·닫힘을 센다).
+class CountingModals final : public ui::ModalWindowService {
+public:
+    // dialogApp은 대화상자 창의 Application이다(실제 호스트처럼 내용을 바로 붙인다 — 대화상자가
+    // 거기서 서비스를 찾아 닫는다).
+    explicit CountingModals(ui::Application& dialogApp) noexcept : dialogApp_(dialogApp) {
+    }
+
+    Result<ui::ModalWindowId> OpenModal(ui::ModalWindowRequest&& request,
+                                        const SharedPtr<ui::Element>& content) noexcept override {
+        onCloseRequested = Move(request.onCloseRequested);
+        dialogApp_.SetRoot(content);
+        open = ++opens;
+        return Result<ui::ModalWindowId>::Success(open);
+    }
+
+    Result<void> CloseModal(ui::ModalWindowId id) noexcept override {
+        if (id == 0 || id != open) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        // 내용은 나중에 뗀다(실제 호스트는 다음 프레임 — 닫는 콜백 중에 루트를 바꾸지 않는다).
+        ++closes;
+        open = 0;
+        return Result<void>::Success();
+    }
+
+    // 창 X를 누른 것과 같다.
+    void PressClose() noexcept {
+        Delegate<void()> callback = Move(onCloseRequested);
+        callback.ExecuteIfBound();
+    }
+
+    Delegate<void()> onCloseRequested{};
+    uint32 opens = 0;
+    uint32 closes = 0;
+    ui::ModalWindowId open = 0;
+
+private:
+    ui::Application& dialogApp_;
+};
+
 // 시험 하나 동안 설치하는 Manual LogSystem이다. 설치 때 나오는 앞 시험의 버림 알림은 세지 않는다.
 struct WarningCapture {
     WarningCapture() noexcept : logs(allocator, MakeConfig()), installed(Started(logs, sink)) {
