@@ -130,6 +130,43 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "pre-exposure is not positive";
     }
 
+    if (static_cast<uint8>(desc.preExposureMode) > LastPreExposureMode) {
+        return "unknown pre-exposure mode";
+    }
+
+    if (!math::IsFinite(desc.preExposureOverride)) {
+        return "pre-exposure override is not finite";
+    }
+
+    if (!math::IsFinite(desc.fixedExposureEv100)) {
+        return "fixed exposure EV100 is not finite";
+    }
+
+    // 노출 설정(51.4.6절 PP1f1·PP1f2)은 같은 이름 CVar의 범위다.
+    const ViewExposureSettings& exposure = desc.exposureSettings;
+    if (exposure.methodOverride < ExposureMinMethodOverride ||
+        exposure.methodOverride > ExposureMaxMethodOverride || exposure.quality < 0 ||
+        exposure.quality > ExposureMaxQuality) {
+        return "exposure method override or quality is out of range";
+    }
+
+    if (!(exposure.lensAttenuation >= 0.0f) || !math::IsFinite(exposure.lensAttenuation) ||
+        !(exposure.blackHistogramBucketInfluence >= 0.0f) ||
+        !math::IsFinite(exposure.blackHistogramBucketInfluence) ||
+        !(exposure.exponentialTransitionDistance >=
+          static_cast<float>(ExposureMinTransitionDistance)) ||
+        !math::IsFinite(exposure.exponentialTransitionDistance)) {
+        return "exposure lens attenuation, black bucket influence or transition distance is out "
+               "of range";
+    }
+
+    if (exposure.luminanceMethod < ExposureLuminanceMethodUniform ||
+        exposure.luminanceMethod > ExposureLuminanceMethodWorkingColorSpace ||
+        exposure.curveLutSamples < 1 || exposure.curveLutSamples > ExposureCurveLutMaxSamples ||
+        !math::IsFinite(exposure.curveLutMinX) || !math::IsFinite(exposure.curveLutMaxX)) {
+        return "exposure luminance method or curve LUT layout is out of range";
+    }
+
     if (desc.renderPath != RenderPath::ForwardPlus && desc.renderPath != RenderPath::Deferred) {
         return "unknown render path";
     }
@@ -255,6 +292,33 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
         view.post.applyPhysicalCameraExposure = false;
     }
 
+    // 노출 선택(51.4.6절 PP1f1 — UE GetAutoExposureMethod·GetEyeAdaptationScalarParameters가 읽는
+    // CVar·show flag·FExposureSettings·IsAutoExposureDebugMode의 !Lighting)이다. 결정된 방식을
+    // post.exposureMethod에 써서 렌더러의 모든 소비자가 같은 방식을 본다.
+    const ViewExposureSettings& exposureSettings = desc.exposureSettings;
+    EyeAdaptationOptions& exposure = view.eyeAdaptation;
+    exposure.methodOverride = exposureSettings.methodOverride;
+    exposure.quality = exposureSettings.quality;
+    exposure.showFlag = desc.eyeAdaptation && exposure.quality > 0;
+    exposure.debugView = !view.lighting || !view.postProcessing;
+    exposure.fixedExposure = desc.fixedExposure;
+    exposure.fixedEv100 = desc.fixedExposureEv100;
+    exposure.extendLuminanceRange = exposureSettings.extendLuminanceRange;
+    exposure.lensAttenuation = exposureSettings.lensAttenuation;
+    exposure.blackBucketInfluence = exposureSettings.blackHistogramBucketInfluence;
+    exposure.transitionDistance = exposureSettings.exponentialTransitionDistance;
+    exposure.luminanceMethod = exposureSettings.luminanceMethod;
+    exposure.curveLut = exposureSettings.curveLut;
+    exposure.curveLutSamples = exposureSettings.curveLutSamples;
+    exposure.curveLutMinX = exposureSettings.curveLutMinX;
+    exposure.curveLutMaxX = exposureSettings.curveLutMaxX;
+    view.post.exposureMethod = ResolveAutoExposureMethod(view.post.exposureMethod, exposure);
+    // PostProcessing 끔(Unlit·Wireframe — RN6a)은 override가 있어도 수동이다(UE는 이때 최소
+    // 사슬이라 노출 pass가 없다 — PP1f1 리뷰 S3-1).
+    if (!view.postProcessing) {
+        view.post.exposureMethod = AutoExposureMethod::Manual;
+    }
+
     // UE도 [0.05, 1]로 자른다(SceneRendering.cpp — FViewInfo 설정).
     view.subsurfaceTransmittanceDistance =
         math::Clamp(desc.subsurfaceTransmittanceDistance, MinSubsurfaceTransmittanceDistance,
@@ -267,6 +331,9 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     // UE GetSubsurfaceModeForView: show flag가 꺼지면 Bypass, 아니면 r.SSS.HalfRes(32.8.3절).
     view.heterogeneousVolumes = desc.heterogeneousVolumes;
     view.offlineRender = desc.offlineRender;
+    view.visualizeLocalExposure = desc.visualizeLocalExposure;
+    // UE bVisualizeHDR = VisualizeHDR && !Wireframe(PostProcessing.cpp:492).
+    view.visualizeHdr = desc.visualizeHdr && !view.wireframe;
     view.subsurfaceMode = !desc.subsurfaceScatteringPass ? SubsurfaceMode::Bypass
                           : desc.subsurfaceHalfRes       ? SubsurfaceMode::HalfRes
                                                          : SubsurfaceMode::FullRes;
@@ -365,6 +432,8 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.realTime = desc.realTime;
     view.deltaTime = desc.deltaTime;
     view.preExposure = desc.preExposure;
+    view.preExposureMode = desc.preExposureMode;
+    view.preExposureOverride = desc.preExposureOverride;
     return Result<RenderView>::Success(view);
 }
 

@@ -426,6 +426,9 @@ private:
     friend struct detail::LevelGraphTestAccess;
     // 범위가 기록을 쌓고 끝낸다(11.3.2절).
     friend class ScopedMovementUpdate;
+    // 옮긴 Level 저장이 상대 Transform을 잠시 레벨 좌표로 바꾼다(World/LevelTransformSaveSwap.h —
+    // Prefab 16.42절 T5).
+    friend class LevelTransformSaveSwap;
 
     // 파괴 직전에 World가 부른다(등록 여부·파생 재정의와 무관). 부모에서 떼고 자식들을 루트로
     // 만든다(자식의 상대 Transform 유지, 월드 행렬은 다시 계산).

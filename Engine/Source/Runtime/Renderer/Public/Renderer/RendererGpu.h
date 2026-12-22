@@ -16,9 +16,11 @@
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
 #include <Renderer/DecalRendering.h>
@@ -57,6 +59,7 @@
 #include <Renderer/TemporalUpscalerViewStates.h>
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
+#include <Renderer/TranslucencyLightingVolumeGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
@@ -64,6 +67,7 @@
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
+#include <Renderer/PostExposureReadback.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <ShaderCore/ShaderType.h>
@@ -313,6 +317,16 @@ struct RendererSceneOutput {
     GraphTexture screenVoxelSpecular{};
     // 반투명 GI 볼륨(36.4e절 VC7a — 시험 readback, 모드 ≥ 1·볼륨 켬 view만, 아니면 null)이다.
     GraphTexture voxelTranslucencyVolume{};
+    // 반투명 조명 볼륨(52.5절 TLV1 — 볼륨을 만든 Deferred view만, 아니면 null)과 그 view의 상수
+    // slot TranslucencyLightingVolume 값(모든 view — 시험·진단)이다.
+    TranslucencyLightingVolumeTextures translucencyLightingVolume{};
+    TranslucencyLightingVolumeConstants translucencyLightingVolumeConstants{};
+    // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 표지를 그린 Deferred view만, 아니면 null —
+    // cascade마다 Dim³ R32Uint, 0 또는 255)다.
+    GraphTexture translucencyVolumeMark[TranslucencyLightingVolumeCascadeCount] = {};
+    // 소비 표지(52.11절 TLV5b3 — 표지 목록을 만든 view만, blur 켬이면 dilate 결과, 아니면 표지와
+    // 같다 — 시험·진단)다.
+    GraphTexture translucencyVolumeMarkUsed[TranslucencyLightingVolumeCascadeCount] = {};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -611,7 +625,7 @@ struct HeterogeneousVolumeOutputs {
 // 이종 볼륨 합성 PS의 이름 테이블이다(47.5e절 HV6c1 — 버퍼 view slot 0 광원 데이터, 1 AVSM 버퍼).
 ROCKS_RENDERER_API graphics::PipelineBindingNames HeterogeneousVolumeComposeBindingNames() noexcept;
 
-class ROCKS_RENDERER_API RendererGpu {
+class ROCKS_RENDERER_API RendererGpu final : public ExposureFeedbackSource {
 public:
     RendererGpu(Allocator& allocator, Renderer& renderer,
                 const RendererGpuDesc& desc = {}) noexcept;
@@ -860,6 +874,35 @@ public:
         return lastFrameDebugComposites_;
     }
 
+    // 마지막 AddScenePasses의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 선택이 있는 에디터 view마다
+    // 하나, 시험·진단).
+    uint32 LastFrameSelectionOutlinePasses() const noexcept {
+        return lastFrameSelectionOutlines_;
+    }
+
+    // view의 직전 노출 값이다(51.4.1절 PP1a — 노출 readback ring이 회수한 가장 새 값, 모르는
+    // 장면·view면 처음 값 0·0·1). Renderer::BuildViews가 Automatic view의 노출 전 배율을 정할 때
+    // 묻는다.
+    ViewExposureFeedback ExposureFeedbackOf(RenderSceneId scene,
+                                            ViewId view) const noexcept override;
+
+    // scene의 노출 readback ring을 회수해 view feedback을 갱신한다(51.4.1절 PP1a — UE
+    // UpdateLastExposureFromBuffer). Renderer::ApplyFrame(BuildViews가 feedback을 읽는다)보다 먼저
+    // 불러야 프레임 f 노출이 f+2 view의 노출 전 배율이 된다(UE와 같은 지연).
+    // RendererLaneScenes::Record가 packet마다 부르고, ApplyFrame을 직접 부르는 호출자도 같은 순서로
+    // 부른다. scene이 없으면 아무 일도 하지 않는다.
+    void CollectSceneExposureReadbacks(graphics::Device& device, RenderSceneId scene) noexcept;
+
+    // 마지막으로 처리한 scene의 CollectSceneExposureReadbacks가 회수한 판 수와 AddScenePasses가
+    // 요청한 노출 readback 수다(51.4.1절 — 진단·시험, scene마다 다시 센다).
+    uint32 LastFrameExposureReadbackRequests() const noexcept {
+        return lastFrameExposureReadbackRequests_;
+    }
+
+    uint32 LastFrameExposureReadbacksCollected() const noexcept {
+        return lastFrameExposureReadbacksCollected_;
+    }
+
     // 마지막 AddScenePasses에서 이어 쓴 광선 축 TAA history 수다(40.5h절 LS1c — 가림·bloom 광원마다
     // 하나, 시험·진단).
     uint32 LastFrameLightShaftHistories() const noexcept {
@@ -1022,6 +1065,28 @@ private:
         RenderHandle handle;
     };
 
+    // view 하나의 반투명 조명 볼륨 history 경계다(52.5절 TLV1 — UE view state
+    // TranslucencyLighting, 위치 고정 debug의 근거).
+    struct TranslucencyLightingVolumeViewEntry {
+        ViewId view;
+        TranslucencyLightingVolumeHistory history;
+    };
+
+    // view 하나의 노출 readback 상태다(51.4.1절 PP1a — ring·직전 값·알림).
+    struct ExposureReadbackState {
+        ViewId view;
+        ExposureReadbackRing ring;
+        ViewExposureFeedback feedback;
+        bool badValueReported = false;
+        // 회수 실패·요청 실패·판 상태 오류를 따로 한 번씩 알린다.
+        bool collectFailureReported = false;
+        bool requestFailureReported = false;
+        bool boardStateReported = false;
+        // ring이 가득 차 요청을 건너뛴 연속 프레임 수와 그 알림이다(ExposureReadbackStallFrames).
+        uint32 fullSkips = 0;
+        bool stallReported = false;
+    };
+
     // view 하나의 export한 TAA history다(29.9절 — 크기가 바뀌어도 이어 쓴다, render path 바뀜은
     // historyReset이 덮는다).
     // temporalAA가 거짓이면 시간 AA가 아닌 Forward+ view의 장면 색 추출(34.2절 RS10d3 — UE
@@ -1109,6 +1174,18 @@ private:
         float preExposure = 1.0f;
     };
 
+    // view 하나의 export한 반투명 조명 볼륨 history다(52.10절 TLV5a — UE
+    // FTranslucencyLightingViewState HistoryAmbient·HistoryDirectional): cascade마다 temporal pass
+    // 뒤·공간 blur 앞의 볼륨과 그 Dim이다. marks는 그 프레임의 소비 표지다(52.11절 TLV5b3 — 표지
+    // 목록이 있던 프레임만, 아니면 null — UE HistoryMark).
+    struct TranslucencyLightingVolumeHistoryEntry {
+        ViewId view;
+        RenderHandle ambient[TranslucencyLightingVolumeCascadeCount];
+        RenderHandle directional[TranslucencyLightingVolumeCascadeCount];
+        RenderHandle marks[TranslucencyLightingVolumeCascadeCount] = {};
+        int32 dim = 0;
+    };
+
     // view 하나의 export한 Burley 품질 history다(32.9.5절 RS9b4b2 — 산란 extent가 같을 때만 이어
     // 쓴다, UE처럼 historyReset에도 남긴다. 그 프레임 Burley 갈래를 타지 않으면 버린다).
     struct SubsurfaceHistoryEntry {
@@ -1150,9 +1227,16 @@ private:
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
-              cloudSkyAoSamplingConstants(allocator), latestHzb(allocator), previousHzb(allocator),
-              latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
-              latestTemporal(allocator), previousTemporal(allocator),
+              cloudSkyAoSamplingConstants(allocator),
+              translucencyLightingVolumeConstants(allocator),
+              translucencyVolumeMarkViewConstants(allocator),
+              translucencyVolumeMarkConstants(allocator),
+              translucencyLightingVolumeViews(allocator),
+              latestTranslucencyLightingVolume(allocator),
+              previousTranslucencyLightingVolume(allocator), latestHzb(allocator),
+              previousHzb(allocator), latestExposure(allocator), previousExposure(allocator),
+              temporalExposure(allocator), latestExposureReadback(allocator),
+              exposureReadbacks(allocator), latestTemporal(allocator), previousTemporal(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
@@ -1198,6 +1282,18 @@ private:
         Array<UniquePtr<ConstantBlock>> cloudShadowSamplingConstants;
         // view 순번마다 CloudSkyAoSampling 상수 블록이다(44.5e절 VC5b — 모든 view가 채운다).
         Array<UniquePtr<ConstantBlock>> cloudSkyAoSamplingConstants;
+        // view 순번마다 TranslucencyLightingVolume 상수 블록이다(52.5절 TLV1 — 모든 view가 채운다).
+        Array<UniquePtr<ConstantBlock>> translucencyLightingVolumeConstants;
+        // view 순번마다 voxel 표지 pass의 View(축소 rect 사본)·TranslucencyVolumeMark 상수 블록이다
+        // (52.11절 TLV5b2 — 표지를 그리는 view만 채운다).
+        Array<UniquePtr<ConstantBlock>> translucencyVolumeMarkViewConstants;
+        Array<UniquePtr<ConstantBlock>> translucencyVolumeMarkConstants;
+        // view마다 반투명 조명 볼륨 history 경계다(52.5절 TLV1 — 이번 프레임에 없는 view는 놓는다).
+        Array<TranslucencyLightingVolumeViewEntry> translucencyLightingVolumeViews;
+        // 마지막 AddScenePasses가 export한 반투명 조명 볼륨 history와 이어 쓸 직전 것이다(52.10절
+        // TLV5a — temporal이 켜진 view만 export한다).
+        Array<TranslucencyLightingVolumeHistoryEntry> latestTranslucencyLightingVolume;
+        Array<TranslucencyLightingVolumeHistoryEntry> previousTranslucencyLightingVolume;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -1206,6 +1302,10 @@ private:
         Array<ExposureEntry> previousExposure;
         // TAA 노출 lookup(29.9절 — historyReset이어도 직전 노출, 이번 프레임에 있는 view만)이다.
         Array<ExposureEntry> temporalExposure;
+        // 마지막 AddScenePasses가 export한 노출 readback 판(다음 AddScenePasses 시작에 요청한다)과
+        // view마다 readback 상태다(51.4.1절 PP1a).
+        Array<ExposureEntry> latestExposureReadback;
+        Array<ExposureReadbackState> exposureReadbacks;
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
@@ -1643,7 +1743,8 @@ private:
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
               wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
-              voxel(allocator), translucent(allocator), distortion(allocator), water(allocator),
+              voxel(allocator), translucent(allocator), translucentVolume(allocator),
+              translucencyVolumeMark(allocator), distortion(allocator), water(allocator),
               waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
               decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
               volumetricFogVoxelize(allocator), volumetricCloud(allocator),
@@ -1689,6 +1790,17 @@ private:
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
+        // 볼륨 조명 투명 pass(52.12절 TLV6a — Deferred view가 쓴다)다. translucentVolumeLighting은
+        // 조명 방식이 볼륨(NonDirectional·Directional·Surface)인가이고, 그런데 셰이더가 없으면(옛
+        // 쿠킹·Deferred를 쿠킹하지 않은 집합) Deferred view가 그 그리기를 Error 한 번과 함께 뺀다.
+        MaterialPassShaders translucentVolume;
+        bool hasTranslucentVolume = false;
+        bool translucentVolumeLighting = false;
+        bool translucentVolumeMissingReported = false;
+        // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 투명 블렌드 머티리얼, Deferred 경로, 묶음
+        // 필수 pass 아님, 쿠킹 형식·장치에 pixelStorage가 있을 때만)다.
+        MaterialPassShaders translucencyVolumeMark;
+        bool hasTranslucencyVolumeMark = false;
         // 굴절 누적 pass(28.4절 — 굴절 머티리얼)다.
         MaterialPassShaders distortion;
         bool hasDistortion = false;
@@ -2051,6 +2163,15 @@ private:
     // 깊이(1표본)다. 격자를 아직 만들지 않았으면 만든다(blueNoise·sceneParameters — 만들기 몫).
     // 빈 격자·장치 상한이면 dispatch하지 않고 성공이다(지운 타깃이 빈 격자 결과와 같다). CS가
     // 없으면(옛 쿠킹) Warning 한 번 뒤 성공이다. 오류: 파이프라인 실패·할당 실패.
+    // view 후처리 설정의 ambient cubemap 항목(52.9절 TLV4b)을 그래프 cube로 묶는다: Ready이고 장치
+    // slice가 6인 텍스처만 import하고(같은 handle은 한 번), 아닌 항목은 건너뛰며 그 ref에 Warning
+    // 한 번이다(다시 쓸 수 있게 되면 표지를 비운다). out은 MaxAmbientCubemaps 칸, count는 묶은
+    // 수다. 오류: import 실패.
+    Result<void> ResolveAmbientCubemapDraws(graphics::Device& device,
+                                            const RenderHandleTable& handles, RenderGraph& graph,
+                                            Array<ImportedTexture>& importedTextures,
+                                            const RenderViewResult& view, AmbientCubemapDraw* out,
+                                            uint32& count) noexcept;
     Result<void> AddHeterogeneousVolumeVoxelGridDebug(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
@@ -2157,6 +2278,14 @@ private:
                                                             usize index) noexcept;
     Result<ConstantBlock*> CloudSkyAoSamplingConstantBlock(SceneBuffers& scene,
                                                            usize index) noexcept;
+    Result<ConstantBlock*> TranslucencyLightingVolumeConstantBlock(SceneBuffers& scene,
+                                                                   usize index) noexcept;
+    // voxel 표지 pass의 View 블록(view 참)·TranslucencyVolumeMark 블록이다(52.11절 TLV5b2).
+    Result<ConstantBlock*> TranslucencyVolumeMarkConstantBlock(SceneBuffers& scene, usize index,
+                                                               bool view) noexcept;
+    // view의 반투명 조명 볼륨 history 칸이다(없으면 0으로 더한다 — UE view state, 실패면 null).
+    TranslucencyLightingVolumeHistory* TranslucencyLightingVolumeHistoryOf(SceneBuffers& scene,
+                                                                           ViewId view) noexcept;
     // view의 볼륨 머티리얼 묶음을 atlas 둘에 그린다(40.5i절 VF5 — bindings는 View·Scene·Fog).
     // 그린 묶음이 없으면 null atlas다.
     Result<VolumetricFogVoxelTargets> AddVolumetricFogVoxelizePasses(
@@ -2281,6 +2410,13 @@ private:
     Result<void> PrepareSceneDepth(graphics::Device& device) noexcept;
 
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
+    // 노출 readback을 요청한다(51.4.1절 PP1a — 그래프 기록 전, UE EnqueueExposureBufferReadback —
+    // 회수는 ApplyFrame 앞의 CollectSceneExposureReadbacks): 이번 프레임에 없는 view의 상태와
+    // readback을 끈 view의 ring을 놓고, readback view마다 직전 프레임 판을 요청한다. 담겨 있던 판
+    // handle은 모두 retired로 넘긴다.
+    void UpdateExposureReadbacks(graphics::Device& device, RenderHandleTable& handles,
+                                 SceneBuffers& buffers, Span<const RenderViewResult> frameViews,
+                                 Array<RenderHandle>& retired) noexcept;
     // 엔진 집합의 pass 셰이더·지도를 열고 그 집합 lease를 잡는다(지금 집합이 있으면 그 lease를
     // 놓는다 — 23.10절 RS0b6). 늦게 만드는 파이프라인을 비운다. Open과 ReplaceEngineShaders가
     // 부른다. 실패하면 멤버를 바꾸지 않는다.
@@ -2346,6 +2482,10 @@ private:
     bool wireframeClothOpen_ = false;
     bool wireframeTerrainOpen_ = false;
     bool wireframeMissingReported_ = false;
+    // illuminance 계 stamp PS 항목(51.4.5절 PP1e4 — GBuffer D 없는 판 0·있는 판 1, 없으면
+    // NoShaderSetEntry)과 없다고 알렸는가(한 번)다.
+    uint32 illuminanceMeterStampEntries_[2] = {NoShaderSetEntry, NoShaderSetEntry};
+    bool illuminanceMeterStampMissingReported_[2] = {false, false};
     // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2 — 엔진 HitProxyVertex와 HitProxyPixel·
     // EditorSelectionPixel)의 정점 입력마다(Static 0, Skinned 1, Morph 2, Cloth 3) 셰이더와
     // 열렸는가, 없다고 알렸는가(한 번)다.
@@ -2368,6 +2508,11 @@ private:
     // 마지막 장면 기록의 PC9a·PC9b 합성 pass 수다(39.5b절 RS13b — 시험용).
     uint32 lastFrameEditorComposites_ = 0;
     uint32 lastFrameDebugComposites_ = 0;
+    // 마지막 장면 기록의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 시험용).
+    uint32 lastFrameSelectionOutlines_ = 0;
+    // 마지막 AddScenePasses의 노출 readback 요청·회수 수다(51.4.1절 PP1a — 시험·진단).
+    uint32 lastFrameExposureReadbackRequests_ = 0;
+    uint32 lastFrameExposureReadbacksCollected_ = 0;
     uint32 lastFrameVolumetricFogHistoryViews_ = 0;
     uint32 lastFrameLightShaftHistories_ = 0;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
@@ -2405,6 +2550,12 @@ private:
     // Deferred view를 만나면 Error 한 번이다.
     SingleLayerWaterCompositeShaders waterComposite_;
     bool waterCompositeOpen_ = false;
+    // ambient cubemap 합성(52.9절 TLV4b — Deferred와 같이 쿠킹된다)이다. 열리지 않았는데 항목이
+    // 있는 Deferred view를 만나면 Error 한 번이다. 쓸 수 없는 cube ref는 항목 칸마다 Warning 한 번
+    // 표지다.
+    AmbientCubemapCompositeShaders ambientCubemapComposite_;
+    bool ambientCubemapCompositeMissingReported_ = false;
+    RenderTextureRef ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];
     // rect light source texture atlas 채우기·필터(32.14.5절 RS9e2c)와 알림 마커다.
     RectLightAtlasShaders rectAtlas_;
     bool rectAtlasOpen_ = false;
@@ -2514,6 +2665,15 @@ private:
     // 광선 축 pass 셰이더다(40.5g절 LS1b).
     LightShaftShaders lightShafts_;
     bool volumetricFogMissingReported_ = false;
+    // 반투명 조명 볼륨 CS 둘(52.5절 TLV1 — Deferred를 쿠킹하지 않은 집합이면 열리지 않고, 쓰려는
+    // view에서 Error 한 번)과 장치가 볼륨 형식 storage를 못 씀을 알렸는가(한 번)다.
+    TranslucencyLightingVolumeShaders translucencyLightingVolume_;
+    bool translucencyLightingVolumeMissingReported_ = false;
+    bool translucencyLightingVolumeUnsupportedReported_ = false;
+    // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.
+    bool translucencyVolumeMarkUnsupportedReported_ = false;
+    // 표지 셰이더 없는 반투명 머티리얼을 알렸는가(한 번 — 52.11절 TLV5b3)다.
+    bool translucencyVolumeMarkMaterialReported_ = false;
     // 볼륨 구름 엔진 PS 둘(44.5b절 VC2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)과
     // MSAA view에서 그리지 않음을 알렸는가(한 번)다.
     VolumetricCloudShaders volumetricCloud_;
@@ -2616,6 +2776,9 @@ private:
     // import가 거부한 cube(다른 cube가 올 때까지 sky light 없음 — 30.3절 RS7b5b)다.
     RenderTextureRef skyCubemapReported_;
     RenderTextureRef skyCubemapRejected_;
+    // 쓸 수 없다고 알린 마지막 노출 미터링 mask다(51.4.2절 PP1b3 — 같은 mask에는 Warning 한 번, 쓸
+    // 수 있게 되면 비운다).
+    RenderTextureRef meterMaskReported_;
     // 반사 capture의 같은 규칙이다(Ready 아님 Warning을 낸 cube, import가 거부한 cube — 거부한
     // cube의 capture는 다시 찍지 않는다, 30.3절 RS7b5c).
     RenderTextureRef captureCubemapReported_;

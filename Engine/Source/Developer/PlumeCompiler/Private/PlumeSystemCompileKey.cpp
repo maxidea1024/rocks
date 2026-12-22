@@ -27,12 +27,12 @@ namespace rocks {
 namespace {
 
 constexpr StringView CompileKeyMagic = "PlumeSystemCompileKey";
-// 표지 bit다(06.12.11 PU4e4 구현 결정 차례 2).
+// 마커 bit다(06.12.11 PU4e4 구현 결정 차례 2).
 constexpr uint32 CompileKeyOptimizeBit = 1u << 0;
 constexpr uint32 CompileKeyRapidIterationBit = 1u << 1;
 constexpr uint32 CompileKeyTrimBit = 1u << 2;
 constexpr uint32 CompileKeyCompressBit = 1u << 3;
-// 활성 이미터 문서 있음·없음 표지다.
+// 활성 이미터 문서 있음·없음 마커다.
 constexpr uint32 CompileKeyDocumentMissing = 0;
 constexpr uint32 CompileKeyDocumentPresent = 1;
 // 외부 함수 표 수다(PU7 데이터 인터페이스 노드 전까지 비어 있다).
@@ -524,7 +524,8 @@ private:
             }
         }
 
-        return true;
+        // clearEachFrame은 갱신 입력 읽기를 바꾸므로 타입 정의에 든다(06.12.23절 PUD124).
+        return writer.Bool(PlumeTypeRegistry::ClearsEachFrame(type));
     }
 
     Result<void> WriteTypes(CompileKeyWriter& writer) noexcept {

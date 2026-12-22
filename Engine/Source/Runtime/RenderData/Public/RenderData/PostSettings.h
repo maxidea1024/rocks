@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <RenderData/PostCurve.h>
+#include <RenderData/RenderIds.h>
 
 // view 하나의 후처리 설정이다(Docs/Design/Renderer 29.2절 RS6a). 기본값은 UE 5.8
 // FPostProcessSettings 생성자(Engine/Private/Scene.cpp)와 UE 템플릿의 확장 휘도 범위
@@ -16,13 +18,29 @@
 //   desc.post = post;
 namespace rocks::render {
 
-// 노출 방식이다(UE EAutoExposureMethod — AEM_Basic은 후속).
+// 노출 방식이다(UE EAutoExposureMethod — 값은 UE와 다르고 이름만 대응한다, Docs/Design/Renderer
+// 51.4.2절).
 enum class AutoExposureMethod : uint8 {
     // 휘도 histogram의 외곽값을 뺀 평균에 맞춘다(UE AEM_Histogram).
     Histogram = 0,
     // 물리 카메라 EV100(또는 EV100 0)으로 고정한다(UE AEM_Manual).
-    Manual = 1
+    Manual = 1,
+    // 장면 축소 사슬 마지막 단의 log 휘도 가중 평균에 맞춘다(UE AEM_Basic — PP1b2).
+    Basic = 2
 };
+
+inline constexpr AutoExposureMethod LastAutoExposureMethod = AutoExposureMethod::Basic;
+
+// 지역 노출 방식이다(UE ELocalExposureMethod — 값도 같다, Docs/Design/Renderer 51.4.3절 PP1c).
+enum class LocalExposureMethod : uint8 {
+    // 휘도 bilateral grid와 흐린 log 휘도로 밑 휘도를 정한다(UE Bilateral).
+    Bilateral = 0,
+    // 노출 셋을 Laplacian 피라미드로 섞는다(UE Fusion — 51.4.4절 PP1d — 대비 둘은 설정 값
+    // 그대로이고 ComputeLocalExposureParameters가 노출 배율로 바꾼다).
+    Fusion = 1
+};
+
+inline constexpr LocalExposureMethod LastLocalExposureMethod = LocalExposureMethod::Fusion;
 
 // anti-aliasing 방식이다(UE EAntiAliasingMethod — Docs/Design/Renderer 29.8절 RS6c FXAA, 29.9절
 // RS6d TAA).
@@ -102,6 +120,15 @@ enum class ReflectionMethod : uint8 {
 };
 inline constexpr uint8 LastReflectionMethod = 3;
 
+// ambient cubemap 항목 하나다(Docs/Design/Renderer 52.9절 TLV4b — UE
+// FFinalPostProcessSettings::FCubemapEntry, 알파는 셰이더가 쓰지 않아 뺀다). cubemap은 호스트가
+// 올린 TextureCube(mip 사슬)이고 tintMulScale은 섞기가 끝난 선형 색 배율(UE AmbientCubemapTint ×
+// AmbientCubemapIntensity)이다.
+struct PostAmbientCubemap {
+    RenderTextureRef cubemap;
+    float tintMulScale[3] = {0.0f, 0.0f, 0.0f};
+};
+
 struct PostSettings {
     // UE r.DefaultFeature.AutoExposure.Bias 기본값이다.
     static constexpr float DefaultExposureBias = 1.0f;
@@ -159,6 +186,14 @@ struct PostSettings {
     // histogram 범위(EV100, UE HistogramLogMin·HistogramLogMax)다.
     float histogramLogMin = DefaultHistogramLogMin;
     float histogramLogMax = DefaultHistogramLogMax;
+    // 노출 미터링 mask(UE AutoExposureMeterMask — Docs/Design/Renderer 51.4.2절 PP1b3)다. 빈 ref면
+    // mask가 없다(가중 1). 호스트 계약은 2D 색(float로 읽히는) 텍스처이고 mip 0 x 채널을 쓴다.
+    // 렌더러가 handle 표에서 찾고, Ready가 아니거나 slice가 1이 아니면 끄고 그 mask에 Warning 한
+    // 번이다(형식·차원은 보지 않는다).
+    RenderTextureRef autoExposureMeterMask;
+    // 노출 보정 커브(UE AutoExposureBiasCurve — x 평균 장면 EV100, y 보정 f-stop)다. present가
+    // 거짓이면 없다. 수동 노출도 빈 histogram 평균으로 곱한다(UE).
+    PostCurve autoExposureBiasCurve;
     // 수동 노출의 물리 카메라다(UE DepthOfFieldFstop·CameraShutterSpeed(1/초)·CameraISO·
     // AutoExposureApplyPhysicalCameraExposure). 끄면 EV100 0이다.
     float cameraFstop = DefaultCameraFstop;
@@ -222,6 +257,40 @@ struct PostSettings {
         {DefaultBloomTints[3], DefaultBloomTints[3], DefaultBloomTints[3]},
         {DefaultBloomTints[4], DefaultBloomTints[4], DefaultBloomTints[4]},
         {DefaultBloomTints[5], DefaultBloomTints[5], DefaultBloomTints[5]}};
+
+    // 지역 노출(Docs/Design/Renderer 51.4.3절 PP1c — UE LocalExposure*, Scene.cpp:525–534)
+    // 기본값이다. 대비 둘·detail이 1이고 커브가 없으면 지역 노출이 꺼져 있다.
+    static constexpr float DefaultLocalExposureContrastScale = 1.0f;
+    static constexpr float DefaultLocalExposureDetailStrength = 1.0f;
+    static constexpr float DefaultLocalExposureBlurredLuminanceBlend = 0.6f;
+    static constexpr float DefaultLocalExposureBlurredLuminanceKernelSizePercent = 50.0f;
+    static constexpr float DefaultLocalExposureThresholdStrength = 1.0f;
+
+    // 방식(UE LocalExposureMethod)이다. 알 수 없는 값이면 view를 그리지 않는다.
+    LocalExposureMethod localExposureMethod = LocalExposureMethod::Bilateral;
+    // 밑 휘도가 middle grey보다 밝은·어두운 쪽의 대비 배율(UE LocalExposureHighlightContrastScale·
+    // ShadowContrastScale — 1 미만이면 대비를 줄인다)과 평균 장면 EV100에 따른 곱 커브(UE
+    // LocalExposureHighlightContrastCurve·ShadowContrastCurve — present가 거짓이면 없다)다.
+    float localExposureHighlightContrastScale = DefaultLocalExposureContrastScale;
+    float localExposureShadowContrastScale = DefaultLocalExposureContrastScale;
+    PostCurve localExposureHighlightContrastCurve;
+    PostCurve localExposureShadowContrastCurve;
+    // 밑 휘도와의 차(detail)의 배율(UE LocalExposureDetailStrength)이다.
+    float localExposureDetailStrength = DefaultLocalExposureDetailStrength;
+    // bilateral 밑 휘도와 흐린 휘도를 섞는 비(UE LocalExposureBlurredLuminanceBlend — 0이면 흐린
+    // 휘도를 만들지 않는다)와 흐림 커널 폭(화면 폭 %, UE
+    // LocalExposureBlurredLuminanceKernelSizePercent)이다.
+    float localExposureBlurredLuminanceBlend = DefaultLocalExposureBlurredLuminanceBlend;
+    float localExposureBlurredLuminanceKernelSizePercent =
+        DefaultLocalExposureBlurredLuminanceKernelSizePercent;
+    // middle grey에서 이 EV 안은 대비를 바꾸지 않고(UE LocalExposureHighlightThreshold·
+    // ShadowThreshold) 그 밖으로 얼마나 부드럽게 넘어가는가(UE …ThresholdStrength — 1이면 바로)다.
+    float localExposureHighlightThreshold = 0.0f;
+    float localExposureShadowThreshold = 0.0f;
+    float localExposureHighlightThresholdStrength = DefaultLocalExposureThresholdStrength;
+    float localExposureShadowThresholdStrength = DefaultLocalExposureThresholdStrength;
+    // 지역 노출의 middle grey 보정(f-stop, UE LocalExposureMiddleGreyBias)이다.
+    float localExposureMiddleGreyBias = 0.0f;
 
     // 화면 AO(Docs/Design/Renderer 30.4절 RS7c) 기본값이다(UE FPostProcessSettings —
     // Scene.cpp:567–581). 반경은 화면 공간이면 400 단위 기준(UE ÷ 400)이다.
@@ -298,6 +367,26 @@ struct PostSettings {
     // 시작한다).
     uint32 pathTracingSamplesPerPixel = DefaultPathTracingSamplesPerPixel;
     uint32 pathTracingMaxBounces = DefaultPathTracingMaxBounces;
+
+    // ambient cubemap 목록(52.9절 TLV4b — UE FFinalPostProcessSettings::ContributingCubemaps,
+    // 섞기가 끝난 목록)이다. 앞 ambientCubemapCount개만 뜻이 있다. 이름 있는 차이: UE 목록은 길이
+    // 제한이 없다 — Rocks는 고정 MaxAmbientCubemaps개(값 타입)다. 호스트는
+    // UpdatePostAmbientCubemap으로 채운다(World 설정 섞기는 PP6). Deferred view만 그린다(합성
+    // pass·반투명 조명 볼륨).
+    static constexpr uint32 MaxAmbientCubemaps = 4;
+    PostAmbientCubemap ambientCubemaps[MaxAmbientCubemaps];
+    uint32 ambientCubemapCount = 0;
 };
+
+// ambient cubemap 하나를 목록에 섞는다(52.9절 TLV4b — UE FFinalPostProcessSettings::UpdateEntry).
+// weight가 NaN이거나 0 이하면 바꾸지 않고(참), 1을 넘으면 1로 자른다. 앞에서부터 같은 cubemap이면
+// lerp(기존, 새, w), 다른 cubemap이면 × (1 − w)이고, 그 뒤 거의 검정(UE IsAlmostBlack — 세 성분
+// 모두 제곱 < 10⁻⁵)이 된 항목은 순서를 지키며 뺀다. 같은 cubemap이 없었으면 새 색 × w가 거의
+// 검정이 아닐 때 끝에 더한다. 빈 cubemap ref이거나 더할 자리가 없으면(MaxAmbientCubemaps) 거짓이다
+// — 앞 항목의 갱신은 그대로 남는다(호출자가 알린다).
+// 예: UpdatePostAmbientCubemap(post, cube, {1.0f, 1.0f, 1.0f}, 0.5f)는 빈 목록에 색 0.5를 더한다.
+ROCKS_RENDERDATA_API bool UpdatePostAmbientCubemap(PostSettings& settings, RenderTextureRef cubemap,
+                                                   const float (&tintMulScale)[3],
+                                                   float weight) noexcept;
 
 } // namespace rocks::render

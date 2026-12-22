@@ -80,6 +80,9 @@ struct ShadowSettings {
     // UE r.Shadow.TexelsPerPixelPointlight·TexelsPerPixelSpotlight.
     float texelsPerPixelPoint = 1.27324f;
     float texelsPerPixelSpot = 2.0f * 1.27324f;
+    // 물체별 그림자의 texel 비율(UE r.Shadow.TexelsPerPixel — Renderer 52.12절 TLV6c1 반투명
+    // 그림자)이다.
+    float texelsPerPixel = 1.27324f;
     // UE
     // r.Shadow.CSMDepthBias·CSMSlopeScaleDepthBias·SpotLightDepthBias·SpotLightSlopeScaleDepthBias·
     // ShadowMaxSlopeScaleDepthBias.
@@ -102,6 +105,9 @@ struct ShadowSettings {
     // 그림자 local 광원 상한과 atlas 한 변 상한(26.2·26.4절).
     uint32 maxLocalLights = 64;
     uint32 atlasMaxSize = 8192;
+    // 물체별 반투명 그림자 atlas 한 변(52.12절 TLV6c1 — UE 그림자 깊이 해상도 2048 ÷
+    // GetTranslucentShadowDownsampleFactor)이다. 장면 atlas는 TranslucentShadowMaxAtlases장까지다.
+    uint32 translucentAtlasSize = 1024;
     // whole-scene 그림자 캐시(43.5c절 BW3a)다.
     ShadowCacheSettings cache;
     // 대기 광원 그림자 표본(UE r.SkyAtmosphere.SampleLightShadowmap 기본 1 — Renderer 44.5d절

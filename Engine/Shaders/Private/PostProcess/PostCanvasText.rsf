@@ -1,0 +1,71 @@
+// canvas 글자 PS다(엔진 셰이더 타입 PostCanvasTextPixel — Docs/Design/Renderer 51.4.5절 PP1e1, UE AddDrawCanvasPass +
+// FCanvas::DrawShadowedString을 mini font로). FullscreenTriangleVertex와 짝을 이뤄 출력 사각형 픽셀마다 입력 LDR(원점
+// 사각형, 장치 부호화 값)을 복사하면서 줄 목록을 돌아 줄 띠 안이면 그림자(검정, (1, 1) 밀림) 다음 글자색을 부호화 값으로
+// 섞는다(UE 순서 — Common/MiniFont.rsh PrintCharacter와 같은 식). 줄 표 CanvasLines(RGBA32Float 줄 수 × 2 — 행 0
+// (x, y, 문자 시작, 길이), 행 1 선형 색)와 문자 표 CanvasChars(R8Unorm 폭 PostCanvasText.sizes.z, 행 우선 — ASCII
+// code ÷ 255)를 Load한다. 결과는 부호화 값이고, 표시 대상(sRGB view)이면 선형으로 되돌린다. 알파는 FXAA와 같은
+// 규칙이다(전파·반전 — 46.4절 HO1).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PostCanvasTextConstants.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/Common/MiniFont.rsh"
+
+Texture2D<float4> LdrColor;
+Texture2D<float4> CanvasLines;
+Texture2D<float4> CanvasChars;
+
+// 문자 표 R8Unorm 값을 ASCII code로 되돌리는 배율이다.
+static const float CanvasCharScale = 255.0;
+
+// 나눗셈은 uint다(FXC 부호 있는 정수 나눗셈 경고 — 값은 모두 0 이상).
+int CanvasCharAt(int index) {
+    const uint width = uint(PostCanvasText.sizes.z);
+    const uint position = uint(index);
+    return int(CanvasChars.Load(int3(int(position % width), int(position / width), 0)).r * CanvasCharScale + 0.5);
+}
+
+// 글자 칸 cell(줄 안 글자 번호)의 code다. 줄 밖이면 공백(빈 글자)이다.
+int CanvasLineChar(int first, int count, int cell) {
+    return cell >= 0 && cell < count ? CanvasCharAt(first + cell) : MiniFontCharSpace;
+}
+
+float4 PostCanvasTextPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
+    const int2 texel = int2(position.xy) - PostCanvasText.area.xy;
+    const int2 maximum = PostCanvasText.sizes.xy - 1;
+    const float4 input = LdrColor.Load(int3(clamp(texel, int2(0, 0), maximum), 0));
+    float3 color = input.rgb;
+    const int lineCount = PostCanvasText.area.z;
+    for (int lineIndex = 0; lineIndex < lineCount; ++lineIndex) {
+        const float4 placement = CanvasLines.Load(int3(lineIndex, 0, 0));
+        const int2 rel = texel - int2(placement.xy);
+        const int first = int(placement.z);
+        const int count = int(placement.w);
+        if (rel.y < 0 || rel.y > MiniFontCharacterRes || rel.x < 0 ||
+            rel.x > count * MiniFontCharacterRes) {
+            continue;
+        }
+
+        const float4 lineColor = CanvasLines.Load(int3(lineIndex, 1, 0));
+        const float3 fontColor = LinearToSrgb(saturate(lineColor.rgb));
+        // 글자 a는 [0, 1]로 자른다(lerp 외삽 방지 — UE 정점 색 8 bit와 같은 범위).
+        const float lineAlpha = saturate(lineColor.a);
+        // 그림자: 왼쪽 위 (1, 1) 칸의 글자(UE DrawShadowedString 그림자 밀림)다.
+        const int2 shadowRel = rel - int2(1, 1);
+        const int shadowCell = shadowRel.x >= 0 ? int(uint(shadowRel.x) / uint(MiniFontCharacterRes)) : -1;
+        const int2 shadowPosition = int2(shadowRel.x - shadowCell * MiniFontCharacterRes, shadowRel.y);
+        const float shadow = SampleMiniFont(CanvasLineChar(first, count, shadowCell), shadowPosition);
+        color = lerp(color, float3(0.0, 0.0, 0.0), shadow * lineAlpha);
+        const int cell = int(uint(rel.x) / uint(MiniFontCharacterRes));
+        const int2 glyphPosition = int2(rel.x - cell * MiniFontCharacterRes, rel.y);
+        const float glyph = SampleMiniFont(CanvasLineChar(first, count, cell), glyphPosition);
+        color = lerp(color, fontColor, glyph * lineAlpha);
+    }
+
+    const float3 written = PostCanvasText.area.w != 0 ? SrgbToLinear(saturate(color)) : color;
+    float alpha = 1.0;
+    if (PostCanvasText.alpha.x != 0) {
+        alpha = PostCanvasText.alpha.y != 0 ? 1.0 - input.a : input.a;
+    }
+
+    return float4(written, alpha);
+}

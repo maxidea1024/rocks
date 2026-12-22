@@ -2,9 +2,12 @@
 // PostProcessHistogram.usf 비 bilateral 경로). group 8×4 thread가 64×32 texel을 맡고, thread마다 2×2 quad 16개를
 // 자기 histogram(groupshared, 2^19 고정소수 uint — 정수 합이라 결정적)에 더한 뒤 bucket마다 group 합 ÷ view 넓이를
 // HistogramTarget(R32Float, 폭 64, 행 = group x + y × group 수 x)에 쓴다. quad 왼쪽 위가 view 끝 − 1보다 작을
-// 때만 센다(홀수 끝 행·열 제외 — UE와 같다). CPU 참조는 Renderer/PostExposure.h AccumulateHistogram이다.
+// 때만 센다(홀수 끝 행·열 제외 — UE와 같다). 미터링 mask가 켜져 있으면 quad마다 왼쪽 위 texel의 UV((texel − min) ÷
+// 크기)로 한 번 표본해 두 bucket 가중에 곱한다(51.4.2절 PP1b3 — UE PostProcessHistogram.usf:139–141). CPU 참조는
+// Renderer/PostExposure.h AccumulateHistogram·MeterMaskWeight다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PostHistogramConstants.rsh"
+#include "/Engine/Private/PostProcess/EyeAdaptationCommon.rsh"
 
 #define POST_HISTOGRAM_SIZE 64
 #define POST_HISTOGRAM_GROUP_X 8
@@ -16,6 +19,7 @@
 static const float PostHistogramFixedScale = 524288.0;
 
 Texture2D<float4> SceneColor;
+Texture2D<float4> MeterMask;
 ROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> HistogramTarget;
 
 // [bucket][thread] 순 thread별 histogram이다(8 KiB).
@@ -26,7 +30,7 @@ void PostHistogramAdd(uint bucket, uint thread, float weight) {
     PostHistogramShared[index] = PostHistogramShared[index] + (uint)(weight * PostHistogramFixedScale);
 }
 
-void PostHistogramTexel(int2 texel, uint thread) {
+void PostHistogramTexel(int2 texel, uint thread, float screenWeight) {
     const float3 color = SceneColor.Load(int3(texel, 0)).rgb * PostHistogram.histogram.w;
     const float luminance = max(dot(color, PostHistogram.weights.xyz), PostHistogram.histogram.z);
     const float position =
@@ -39,8 +43,8 @@ void PostHistogramTexel(int2 texel, uint thread) {
         weight0 *= PostHistogram.weights.w;
     }
 
-    PostHistogramAdd(bucket0, thread, weight0);
-    PostHistogramAdd(bucket1, thread, weight1);
+    PostHistogramAdd(bucket0, thread, weight0 * screenWeight);
+    PostHistogramAdd(bucket1, thread, weight1 * screenWeight);
 }
 
 [numthreads(POST_HISTOGRAM_GROUP_X, POST_HISTOGRAM_GROUP_Y, 1)]
@@ -54,14 +58,19 @@ void PostHistogramCompute(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_G
     const int2 tile = int2(POST_HISTOGRAM_GROUP_X * POST_HISTOGRAM_LOOP, POST_HISTOGRAM_GROUP_Y * POST_HISTOGRAM_LOOP);
     const int2 leftTop = PostHistogram.rect.xy + int2(groupId.xy) * tile;
     const int2 last = PostHistogram.rect.zw - 1;
+    const bool masked = PostHistogram.mask.x != 0;
+    const float2 inverseSize = 1.0 / float2(PostHistogram.rect.zw - PostHistogram.rect.xy);
     for (int y = 0; y < tile.y; y += POST_HISTOGRAM_GROUP_Y * 2) {
         for (int x = 0; x < tile.x; x += POST_HISTOGRAM_GROUP_X * 2) {
             const int2 texel = leftTop + int2(x, y) + int2(groupThreadId.xy) * 2;
             if (all(texel < last)) {
-                PostHistogramTexel(texel, groupIndex);
-                PostHistogramTexel(texel + int2(1, 0), groupIndex);
-                PostHistogramTexel(texel + int2(0, 1), groupIndex);
-                PostHistogramTexel(texel + int2(1, 1), groupIndex);
+                const float screenWeight =
+                    masked ? ExposureMeterMaskWeight(MeterMask, float2(texel - PostHistogram.rect.xy) * inverseSize)
+                           : 1.0;
+                PostHistogramTexel(texel, groupIndex, screenWeight);
+                PostHistogramTexel(texel + int2(1, 0), groupIndex, screenWeight);
+                PostHistogramTexel(texel + int2(0, 1), groupIndex, screenWeight);
+                PostHistogramTexel(texel + int2(1, 1), groupIndex, screenWeight);
             }
         }
     }

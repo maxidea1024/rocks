@@ -486,6 +486,11 @@ bool D3D11Device::ApplySlots(const PipelineRecord& pipeline) noexcept {
             continue;
         }
         case PipelineSlotRole::WritableTexture: {
+            // PS storage image는 PrepareDraw가 OM UAV로 묶는다.
+            if (binding.stage == ShaderStage::Pixel) {
+                continue;
+            }
+
             const TextureRecord* record = textures_.Find(boundWriteTextures_[binding.slot].slot);
             unordered = record != nullptr ? record->uav.Get() : nullptr;
             deferred_->CSSetUnorderedAccessViews(location, 1, &unordered, nullptr);
@@ -565,7 +570,66 @@ bool D3D11Device::PrepareDraw(bool indexed) noexcept {
         inputsDirty_ = false;
     }
 
+    // PS storage image(RenderBase 개정 93)는 OM UAV slot [first, end)에 묶는다(render target은
+    // 그대로). PS UAV가 없는 그리기 앞에서는 앞서 묶은 UAV를 푼다(같은 자원을 SRV로 읽을 때
+    // 런타임이 입력을 null로 바꾸지 않게).
+    if (pipeline->pixelUavEnd > pipeline->pixelUavFirst) {
+        // UAV 시작 slot이 이 pass의 색 대상 수보다 작으면 런타임이 묶기를 거부한다(쓰기가 사라짐 —
+        // 무시한 그리기로 센다).
+        if (pipeline->pixelUavFirst < target_.colorCount) {
+            return false;
+        }
+
+        ID3D11UnorderedAccessView* uavs[MaxBoundUnorderedViews] = {};
+        for (uint32 index = 0; index < pipeline->slots.count; ++index) {
+            const PipelineSlotBinding& binding = pipeline->slots.bindings[index];
+            if (binding.stage != ShaderStage::Pixel ||
+                binding.role != PipelineSlotRole::WritableTexture) {
+                continue;
+            }
+
+            const TextureRecord* view = textures_.Find(boundWriteTextures_[binding.slot].slot);
+            if (view == nullptr || !view->uav) {
+                return false;
+            }
+
+            uavs[binding.location - pipeline->pixelUavFirst] = view->uav.Get();
+        }
+
+        // 같은 묶음이 이미 묶였으면 다시 걸지 않는다(RenderBase 개정 94 — 표지 pass는 그리기마다
+        // 같은 표지 둘이다). 묶인 view는 context가 참조를 쥐므로 주소 비교로 충분하다.
+        const uint32 count = pipeline->pixelUavEnd - pipeline->pixelUavFirst;
+        bool same =
+            pixelUavsBound_ && pixelUavFirst_ == pipeline->pixelUavFirst && pixelUavCount_ == count;
+        for (uint32 index = 0; same && index < count; ++index) {
+            same = pixelUavViews_[index] == uavs[index];
+        }
+
+        if (!same) {
+            deferred_->OMSetRenderTargetsAndUnorderedAccessViews(
+                D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL, nullptr, nullptr,
+                pipeline->pixelUavFirst, count, uavs, nullptr);
+            pixelUavsBound_ = true;
+            pixelUavFirst_ = pipeline->pixelUavFirst;
+            pixelUavCount_ = count;
+            for (uint32 index = 0; index < count; ++index) {
+                pixelUavViews_[index] = uavs[index];
+            }
+        }
+    } else if (pixelUavsBound_) {
+        UnbindPixelUavs();
+    }
+
     return ApplySlots(*pipeline);
+}
+
+void D3D11Device::UnbindPixelUavs() noexcept {
+    ID3D11UnorderedAccessView* none[MaxBoundUnorderedViews] = {};
+    const UINT first = target_.colorCount;
+    deferred_->OMSetRenderTargetsAndUnorderedAccessViews(
+        D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL, nullptr, nullptr, first,
+        MaxBoundUnorderedViews - first, none, nullptr);
+    pixelUavsBound_ = false;
 }
 
 bool D3D11Device::PrepareDispatch() noexcept {
@@ -601,6 +665,12 @@ bool D3D11Device::PrepareDispatch() noexcept {
         }
 
         uavs[slot] = view->uav.Get();
+    }
+
+    // 앞 그리기의 PS storage image(OM UAV)를 푼다(같은 자원을 CS가 묶는 hazard — 다음 그리기가 다시
+    // 묶는다).
+    if (pixelUavsBound_) {
+        UnbindPixelUavs();
     }
 
     // 그래픽 단계의 SRV를 먼저 풀어 같은 자원을 UAV로 묶을 때의 hazard를 없앤다. 다음 그리기가

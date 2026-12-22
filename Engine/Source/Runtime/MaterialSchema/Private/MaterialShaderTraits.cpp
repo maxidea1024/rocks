@@ -58,6 +58,7 @@ Result<void> WriteMaterialShaderTraits(const MaterialShaderTraits& traits,
     writer.WriteU8(traits.lightFunctionAtlasCompatible ? 1 : 0);
     writer.WriteU8(static_cast<uint8>(traits.forwardScreenSpaceReflections));
     writer.WriteU8(traits.contactShadows ? 1 : 0);
+    writer.WriteU8(static_cast<uint8>(traits.translucencyLightingMode));
     if (traits.customOutputs.Size() > NumericLimits<uint32>::Max()) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -116,6 +117,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     const uint8 lightFunctionAtlasCompatible = reader.ReadU8();
     const uint8 forwardScreenSpaceReflections = reader.ReadU8();
     const uint8 contactShadows = reader.ReadU8();
+    const uint8 translucencyLightingMode = reader.ReadU8();
     out.customOutputCount = reader.ReadLittleEndian<uint32>();
     if (reader.Failed() || version != MaterialShaderTraitsVersion || domain > LastDomain ||
         blend > LastBlendMode || pass > LastTranslucencyPass || quality > LastQuality ||
@@ -125,6 +127,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
         decalResponse > LastDecalResponse || clearCoatBottomNormal > 1 || irisNormal > 1 ||
         usesDBufferLookup > 1 || lightFunctionAtlasCompatible > 1 ||
         forwardScreenSpaceReflections > LastForwardScreenSpaceReflectionUse || contactShadows > 1 ||
+        translucencyLightingMode > LastTranslucencyLightingMode ||
         out.customOutputCount > reader.Remaining() / NameLengthBytes) {
         return false;
     }
@@ -137,6 +140,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     out.forwardScreenSpaceReflections =
         static_cast<ForwardScreenSpaceReflectionUse>(forwardScreenSpaceReflections);
     out.contactShadows = contactShadows == 1;
+    out.translucencyLightingMode = static_cast<TranslucencyLightingMode>(translucencyLightingMode);
     out.surface.materialType = static_cast<SurfaceMaterialType>(surfaceType);
     out.surface.complexity = static_cast<SurfaceComplexity>(complexity);
     out.surface.simplified = simplified == 1;
@@ -206,6 +210,7 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     out.lightFunctionAtlasCompatible = fixed.lightFunctionAtlasCompatible;
     out.forwardScreenSpaceReflections = fixed.forwardScreenSpaceReflections;
     out.contactShadows = fixed.contactShadows;
+    out.translucencyLightingMode = fixed.translucencyLightingMode;
     out.customOutputs.Clear();
     for (uint32 index = 0; index < fixed.customOutputCount; ++index) {
         const uint32 length = reader.ReadLittleEndian<uint32>();

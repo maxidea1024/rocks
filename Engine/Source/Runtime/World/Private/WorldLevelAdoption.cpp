@@ -12,6 +12,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/LevelTransform.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
@@ -42,7 +43,8 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
     }
 
-    if (hookDepth_ != 0) {
+    // hook 안은 Busy다. Tick의 레벨 편입 엔진 단계 콜백 안만 받는다(15.4절 ERD169).
+    if (!CanAdoptLevelNow()) {
         return Result<LevelAdoption>::Failure(ErrorCode::Busy);
     }
 
@@ -56,6 +58,22 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
 
     if (!unadopted.Value() || FindLevelRecord(level) != nullptr) {
         return Result<LevelAdoption>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    // 레벨 Transform(Docs/Design/Prefab 16.42.2절 T3 — 바꾸기 전): 받을 수 없는 값과 주 Level의
+    // Transform은 받지 않는다(UE 주 레벨에는 Transform이 없다).
+    const bool moved = !IsIdentityLevelTransform(options.levelTransform);
+    if (!IsAcceptableLevelTransform(options.levelTransform)) {
+        Log::Error(LogWorld, "Level adoption rejected: the level transform is not finite, its "
+                             "rotation is not a unit quaternion, or a scale component is zero");
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (moved && options.main) {
+        Log::Error(LogWorld,
+                   "Level adoption rejected: the main level cannot be adopted with a level "
+                   "transform");
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
     }
 
     LevelAdoption report;
@@ -152,6 +170,8 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     levelEntry.Value()->instanceGuid = options.levelInstanceGuid;
     levelEntry.Value()->levelAsset = options.levelAsset;
     levelEntry.Value()->lightingData = options.lightingData;
+    // 허용 오차 안의 값은 정확한 항등으로 둔다(GetLevelTransform을 보는 쪽 판정이 갈리지 않게).
+    levelEntry.Value()->levelTransform = moved ? options.levelTransform : Transform{};
     levelEntry.Value()->clustered = options.clustered;
     levelEntry.Value()->worldSettings = listedSettings.Value().first;
     levelEntry.Value()->levelScript = levelScript.Value();
@@ -196,6 +216,12 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     // 성공이 확정됐다. 살려 둘 것을 Level 레코드로 옮긴다(실패 경로에서는 호출자 소유로 남는다).
     if (LevelRecord* adoptedRecord = FindLevelRecord(level); adoptedRecord != nullptr) {
         adoptedRecord->keepAlive = Move(options.keepAlive);
+    }
+
+    // 레벨 Transform을 옮긴다(Docs/Design/Prefab 16.42.2절 T2 — 내비게이션·레벨 listener·부착
+    // 재구성 앞, 등록 전이라 알림 없이 relative를 바꾼다).
+    if (moved) {
+        ApplyLevelTransformToBatch(batch, options.levelTransform);
     }
 
     // 주 Level이 된다(예약이 있었으면 풀린다 — 예약한 handle과 같은 WorldSettings라 유효 것은
@@ -657,6 +683,26 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
 uint32 World::FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFailed) noexcept {
     RebuildActorBatchGraph(batch);
     return FinishActorBatchLifetimes(batch, groupFailed);
+}
+
+void World::ApplyLevelTransformToBatch(detail::ActorBatch& batch,
+                                       const Transform& levelTransform) noexcept {
+    // 최종 부모(정리 뒤 batch.components[i].parent — 묶음 밖 부모·Mobility 위반 부착은 이미
+    // 끊겼다)로 성분을 고른다. 구조 복원의 묶음 밖 World 부모(externalParent)도 부모가 있는 것이다.
+    for (const detail::BatchComponent& component : batch.components) {
+        if (!component.scene) {
+            continue;
+        }
+
+        const bool hasParent = !component.parent.IsNull();
+        (void)With<SceneComponent>(component.handle, [&](SceneComponent& value) noexcept {
+            const LevelTransformParts parts = LevelTransformPartsFor(
+                hasParent, value.absoluteLocation_, value.absoluteRotation_, value.absoluteScale_);
+            if (parts.Any()) {
+                value.relative_ = ApplyLevelTransformTo(levelTransform, value.relative_, parts);
+            }
+        });
+    }
 }
 
 void World::RebuildActorBatchGraph(detail::ActorBatch& batch) noexcept {

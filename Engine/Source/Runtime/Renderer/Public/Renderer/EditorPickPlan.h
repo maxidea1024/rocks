@@ -26,9 +26,10 @@ inline IntVec2 EditorPickOutputSize(const RenderView& view) noexcept {
     return view.outputSize.x > 0 && view.outputSize.y > 0 ? view.outputSize : view.renderSize;
 }
 
-// 결과 항목 용량이다: 점은 영역 픽셀 수, 사각형은 min(영역 픽셀 수, GPU Scene 행 수)(중복 없는 행
-// 집합이라 넘치지 않는다), 거부는 0이다.
-inline uint32 EditorPickCapacity(const EditorPickPlan& plan, uint32 gpuRows) noexcept {
+// 결과 항목 용량이다: 점은 영역 픽셀 수, 사각형은 min(영역 픽셀 수, GPU Scene 행 수 + 편집 요소 id
+// 최대)(중복 없는 행·요소 집합이라 넘치지 않는다 — 49.8절 SP-RN2c 가상 행), 거부는 0이다.
+inline uint32 EditorPickCapacity(const EditorPickPlan& plan, uint32 gpuRows,
+                                 uint32 elementIds) noexcept {
     if (plan.status != EditorPickStatus::Ok) {
         return 0;
     }
@@ -39,7 +40,8 @@ inline uint32 EditorPickCapacity(const EditorPickPlan& plan, uint32 gpuRows) noe
         return static_cast<uint32>(pixels);
     }
 
-    return pixels < gpuRows ? static_cast<uint32>(pixels) : gpuRows;
+    const uint64 rows = static_cast<uint64>(gpuRows) + elementIds;
+    return static_cast<uint32>(pixels < rows ? pixels : rows);
 }
 
 // 선택 코드(8 bit — UE EditorSelection stencil 식, HLSL EditorPickCommon.rsh EditorSelectionCode와

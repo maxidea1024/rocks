@@ -251,4 +251,15 @@ private:
     ROCKS_PROPERTY(Name = "keys") Array<TangentCurveKey> keys_;
 };
 
+// 키 span의 값이다(TangentCurve::Evaluate와 같은 식·같은 결과 — Evaluate가 이것을 부른다). 커브
+// 객체 없이 고정 용량 키 배열을 평가할 때 쓴다(예: Renderer 51.3절 PostCurve). keys는 Validate
+// 규칙(유한· 오름차순 시간)을 지켜야 한다. 할당하지 않는다. 사용 예:
+//   const float value = EvaluateTangentCurveKeys(Optional<float>(), CurveExtrapolation::Constant,
+//                                                CurveExtrapolation::Constant, keys, 2.5f);
+ROCKS_CURVES_API float EvaluateTangentCurveKeys(const Optional<float>& defaultValue,
+                                                CurveExtrapolation preExtrapolation,
+                                                CurveExtrapolation postExtrapolation,
+                                                Span<const TangentCurveKey> keys, float time,
+                                                float fallback = 0.0f) noexcept;
+
 } // namespace rocks

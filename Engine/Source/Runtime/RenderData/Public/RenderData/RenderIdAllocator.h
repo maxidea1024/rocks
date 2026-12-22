@@ -28,7 +28,9 @@ public:
     explicit RenderIdAllocator(Allocator& allocator,
                                uint32 maxGeneration = DefaultMaxGeneration) noexcept;
 
-    static constexpr uint32 DefaultMaxGeneration = NumericLimits<uint32>::Max();
+    // uint32 최대값은 편집 picking 결과의 요소 표지 generation이라(49.4절
+    // EditorPickElementGenerationValue) id generation이 되지 않게 하나 아래다.
+    static constexpr uint32 DefaultMaxGeneration = NumericLimits<uint32>::Max() - 1;
 
     RenderIdAllocator(const RenderIdAllocator&) = delete;
     RenderIdAllocator& operator=(const RenderIdAllocator&) = delete;

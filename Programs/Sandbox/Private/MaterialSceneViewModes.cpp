@@ -1,6 +1,7 @@
 #include "MaterialSceneViewModes.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Renderer/PostVisualizeHdr.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -314,6 +315,163 @@ void CheckWireframeScene(const WireframeSceneReadback& run, ViewModeSceneCheck c
 
     check(run.wpoShiftPixels >= SceneVwMinWpoShift,
           "scene VW box 1 WPO moves its wires by several pixels");
+}
+
+namespace {
+
+// stamp가 쓰는 GBuffer B·C byte다(UE DebugProbes.usf WriteOutMaterial: metallic·specular 0,
+// roughness 1, DefaultLit 1 ÷ 255 / base color 1, AO 0 — C는 sRGB 형식이라 1 → 255).
+constexpr rocks::uint8 SceneImStampB[4] = {0, 0, 255, 1};
+constexpr rocks::uint8 SceneImStampC[4] = {255, 255, 255, 0};
+constexpr rocks::uint8 SceneImStampD[4] = {0, 0, 0, 0};
+// TAA view의 해상도 비(render 160 ÷ 출력 320)다.
+constexpr float SceneImTemporalFraction = 0.5f;
+// HDR 가시화 illuminance 계 테두리(가운데 ± (반변 − 1))다(VisualizeHdr.rsf).
+constexpr rocks::int32 SceneImBorderOffset = 9;
+constexpr rocks::uint8 SceneImWhite = 255;
+
+// 두 GBuffer 행의 stamp 안·밖 대조다. 안 = expected, 밖 = 기준과 같다.
+rocks::uint32 SceneImGBufferMismatches(const rocks::Array<rocks::uint8>& stamped,
+                                       const rocks::Array<rocks::uint8>& base,
+                                       const rocks::uint8 (&expected)[4], rocks::IntVec2 size,
+                                       const rocks::render::IlluminanceMeterStamp& stamp,
+                                       rocks::uint32& inside, const char* what) noexcept {
+    rocks::uint32 mismatches = 0;
+    inside = 0;
+    for (rocks::int32 y = 0; y < size.y; ++y) {
+        for (rocks::int32 x = 0; x < size.x; ++x) {
+            const rocks::usize at = (static_cast<rocks::usize>(y) * size.x + x) * SceneVmPixelBytes;
+            const bool covered = rocks::render::IlluminanceMeterStampCovers(stamp, x, y);
+            inside += covered ? 1u : 0u;
+            for (rocks::uint32 channel = 0; channel < SceneVmPixelBytes; ++channel) {
+                const rocks::uint8 want = covered ? expected[channel] : base[at + channel];
+                if (stamped[at + channel] != want) {
+                    if (mismatches == 0) {
+                        printf("    scene IM %s (%d, %d) channel %u: %u, expected %u (%s)\n", what,
+                               x, y, channel, stamped[at + channel], want,
+                               covered ? "stamp" : "baseline");
+                    }
+
+                    ++mismatches;
+                }
+            }
+        }
+    }
+
+    return mismatches;
+}
+
+bool SceneImIsWhite(const rocks::Array<rocks::uint8>& image, rocks::int32 width, rocks::int32 x,
+                    rocks::int32 y) noexcept {
+    const rocks::uint8* pixel = SceneVmPixel(image, width, x, y);
+    return pixel[0] == SceneImWhite && pixel[1] == SceneImWhite && pixel[2] == SceneImWhite;
+}
+
+} // namespace
+
+void CheckIlluminanceMeterScene(const IlluminanceMeterSceneReadback& run,
+                                ViewModeSceneCheck check) noexcept {
+    char what[160];
+    const char* const variant = run.prepass ? "prepass, no GBuffer D" : "no prepass, GBuffer D";
+    (void)snprintf(what, sizeof(what), "scene IM (%s) has its readback", variant);
+    check(run.present, what);
+    if (!run.present) {
+        return;
+    }
+
+    const rocks::render::IlluminanceMeterStamp stamp =
+        rocks::render::ComputeIlluminanceMeterStamp(rocks::IntVec2(0, 0), run.size);
+    rocks::uint32 inside = 0;
+    const rocks::uint32 badB = SceneImGBufferMismatches(
+        run.gbufferB[0], run.gbufferB[1], SceneImStampB, run.size, stamp, inside, "GBuffer B");
+    const rocks::uint32 badC = SceneImGBufferMismatches(
+        run.gbufferC[0], run.gbufferC[1], SceneImStampC, run.size, stamp, inside, "GBuffer C");
+    const rocks::uint32 badD =
+        run.gbufferDPresent
+            ? SceneImGBufferMismatches(run.gbufferD[0], run.gbufferD[1], SceneImStampD, run.size,
+                                       stamp, inside, "GBuffer D")
+            : 0u;
+    rocks::uint32 badA = 0;
+    for (rocks::usize at = 0; at < run.gbufferA[0].Size(); ++at) {
+        badA += run.gbufferA[0][at] != run.gbufferA[1][at] ? 1u : 0u;
+    }
+
+    // 기준 view의 계 자리는 상자 앞면이다(shading model byte ≠ 0, stamp 값과 다르다 — stamp가 실제
+    // 기하를 덮어쓴다).
+    rocks::uint32 geometry = 0;
+    for (rocks::int32 y = 0; y < run.size.y; ++y) {
+        for (rocks::int32 x = 0; x < run.size.x; ++x) {
+            const rocks::uint8* base = SceneVmPixel(run.gbufferB[1], run.size.x, x, y);
+            geometry += rocks::render::IlluminanceMeterStampCovers(stamp, x, y) && base[3] != 0 &&
+                                memcmp(base, SceneImStampB, sizeof(SceneImStampB)) != 0
+                            ? 1u
+                            : 0u;
+        }
+    }
+
+    printf("    scene IM (%s): %u baseline geometry pixels under the patch\n", variant, geometry);
+    (void)snprintf(what, sizeof(what), "scene IM (%s) stamps over the box front face", variant);
+    check(geometry == inside && inside > 0, what);
+
+    printf("    scene IM (%s): %u stamped pixels, GBuffer mismatches A %u B %u C %u D %u\n",
+           variant, inside, badA, badB, badC, badD);
+    (void)snprintf(what, sizeof(what),
+                   "scene IM (%s) stamps a white diffuse patch into the GBuffer and keeps the rest",
+                   variant);
+    check(inside > 0 && badB == 0 && badC == 0 && badD == 0 &&
+              run.gbufferD[0].Size() == (run.gbufferDPresent ? run.gbufferB[0].Size() : 0u),
+          what);
+    (void)snprintf(what, sizeof(what), "scene IM (%s) keeps the scene normals under the patch",
+                   variant);
+    check(run.gbufferA[0].Size() == run.gbufferA[1].Size() && badA == 0, what);
+
+    // HDR 가시화 계 가운데(VisualizeHdr.rsf — int(출력 크기 ÷ 2) − (0, 100))다.
+    const rocks::int32 width = run.size.x;
+    const rocks::int32 meterX = run.size.x / 2;
+    const rocks::int32 meterY =
+        run.size.y / 2 - static_cast<rocks::int32>(rocks::render::IlluminanceMeterOffsetY);
+    const rocks::Array<rocks::uint8>& stamped = run.displays[IlluminanceMeterSceneStampDeferred];
+    const rocks::Array<rocks::uint8>& forward = run.displays[IlluminanceMeterSceneHdrForward];
+    const rocks::Array<rocks::uint8>& temporal = run.displays[IlluminanceMeterSceneTemporal];
+    check(SceneImIsWhite(stamped, width, meterX - SceneImBorderOffset, meterY) &&
+              SceneImIsWhite(stamped, width, meterX + SceneImBorderOffset, meterY),
+          "scene IM deferred HDR visualization draws the illuminance meter border");
+    check(!SceneImIsWhite(forward, width, meterX - SceneImBorderOffset, meterY) &&
+              !SceneImIsWhite(forward, width, meterX + SceneImBorderOffset, meterY),
+          "scene IM forward HDR visualization has no illuminance meter");
+    check(SceneImIsWhite(temporal, width, meterX - SceneImBorderOffset, meterY) &&
+              SceneImIsWhite(temporal, width, meterX + SceneImBorderOffset, meterY),
+          "scene IM temporal upsampling view draws the illuminance meter border at output size");
+
+    // TAA upsampling view: 계 자리 = 해상도 비 0.5(가운데 (80, 10), 반변 5)다.
+    const rocks::IntVec2 temporalSize(IlluminanceMeterSceneTemporalWidth,
+                                      IlluminanceMeterSceneTemporalHeight);
+    const rocks::render::IlluminanceMeterStamp temporalStamp =
+        rocks::render::ComputeIlluminanceMeterStamp(rocks::IntVec2(0, 0), temporalSize,
+                                                    SceneImTemporalFraction);
+    rocks::uint32 temporalInside = 0;
+    rocks::uint32 temporalBad = 0;
+    for (rocks::int32 y = 0; y < temporalSize.y; ++y) {
+        for (rocks::int32 x = 0; x < temporalSize.x; ++x) {
+            const rocks::uint8* pixel = SceneVmPixel(run.temporalGBufferB, temporalSize.x, x, y);
+            const bool stampedPixel = memcmp(pixel, SceneImStampB, sizeof(SceneImStampB)) == 0;
+            const bool covered = rocks::render::IlluminanceMeterStampCovers(temporalStamp, x, y);
+            temporalInside += covered ? 1u : 0u;
+            if (covered != stampedPixel) {
+                if (temporalBad == 0) {
+                    printf("    scene IM temporal GBuffer B (%d, %d): stamped %d, expected %d\n", x,
+                           y, stampedPixel ? 1 : 0, covered ? 1 : 0);
+                }
+
+                ++temporalBad;
+            }
+        }
+    }
+
+    printf("    scene IM temporal view: %u stamped pixels, %u mismatches\n", temporalInside,
+           temporalBad);
+    check(temporalInside > 0 && temporalBad == 0,
+          "scene IM temporal upsampling view stamps the patch scaled by the resolution fraction");
 }
 
 } // namespace sandbox

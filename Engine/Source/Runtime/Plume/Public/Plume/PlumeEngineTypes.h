@@ -7,6 +7,10 @@
 // 읽기 규칙 4).
 // - enum PlumeExecutionState: UE ENiagaraExecutionState 값(PlumeExecutionState.h).
 // - struct PlumeEmitterId{ID: int}: UE FNiagaraEmitterID.
+// - struct PlumeSpawnInfo{Count: int, InterpStartDt: float, IntervalDt: float, SpawnGroup: int}:
+//   UE FNiagaraSpawnInfo — clearEachFrame(06.12.23절 PUD124). 이미터 생성 모듈이 쓰고 런타임이
+//   생성 수를 모은다(8.5절).
+// - struct PlumeRandInfo{Seed1, Seed2, Seed3: int}: UE FNiagaraRandInfo(Get Random Info 출력).
 // 컴파일 상수(06-ScriptGraphAndCompile/06.12.11-Composition.ko.md)의 enum도 여기서 등록한다.
 // - enum PlumeSimTarget: Emitter.SimulationTarget(UE ENiagaraSimTarget — Cpu 0·Gpu 1).
 // - enum PlumeCompileUsage: Script.Usage(PlumeCompileUsage.h).
@@ -26,6 +30,8 @@ namespace rocks {
 
 inline constexpr StringView PlumeExecutionStateTypeName = "PlumeExecutionState";
 inline constexpr StringView PlumeEmitterIdTypeName = "PlumeEmitterId";
+inline constexpr StringView PlumeSpawnInfoTypeName = "PlumeSpawnInfo";
+inline constexpr StringView PlumeRandInfoTypeName = "PlumeRandInfo";
 inline constexpr StringView PlumeSimTargetTypeName = "PlumeSimTarget";
 inline constexpr StringView PlumeCompileUsageTypeName = "PlumeCompileUsage";
 inline constexpr StringView PlumeScriptContextTypeName = "PlumeScriptContext";

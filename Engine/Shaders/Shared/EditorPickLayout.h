@@ -16,9 +16,9 @@ ROCKS_EDITOR_PICK_CONSTANT EditorPickResultWidth = 256;
 // 머리 texel 수와 항목 하나의 texel 수(인스턴스 id index, generation)다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderTexels = 16;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickEntryTexels = 2;
-// 머리 첫 값("PICK")과 형식 번호다.
+// 머리 첫 값("PICK")과 형식 번호다(형식 2 — 판정 packet 프레임 번호와 편집 요소 항목, 49.8절).
 ROCKS_EDITOR_PICK_CONSTANT EditorPickMagic = 0x4B434950u;
-ROCKS_EDITOR_PICK_CONSTANT EditorPickFormatVersion = 1;
+ROCKS_EDITOR_PICK_CONSTANT EditorPickFormatVersion = 2;
 // 머리 texel 번호다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderMagic = 0;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderVersion = 1;
@@ -36,6 +36,18 @@ ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderCount = 11;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderDepthValid = 12;
 // 장면 깊이(view 거리 cm)의 float bit다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderSceneDepth = 13;
+// 판정 packet의 프레임 번호 하위·상위다(요소 id는 그 packet 기준 — 호스트가 그 프레임 표를 찾는다).
+ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderFrameLow = 14;
+ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderFrameHigh = 15;
+// 편집 요소 hit proxy(49.8절 SP-RN2c)다. hit proxy 픽셀 값의 bit 31이 요소 표지이고 아래 bit가 요소
+// id(1부터)다. 결과 항목은 (요소 id, 요소 generation)이다 — 인스턴스 generation은 이 값이 되지
+// 않는다.
+ROCKS_EDITOR_PICK_CONSTANT EditorPickElementMarker = 0x80000000u;
+ROCKS_EDITOR_PICK_CONSTANT EditorPickElementIdMask = EditorPickElementMarker - 1u;
+ROCKS_EDITOR_PICK_CONSTANT EditorPickElementGenerationValue =
+    EditorPickElementMarker | EditorPickElementIdMask;
+// packet 하나의 요소 id 상한이다(1–2^20).
+ROCKS_EDITOR_PICK_CONSTANT EditorPickMaxElementProxiesValue = 1u << 20;
 // 요청 종류·상태 값(EditorPickKind·EditorPickStatus와 같다)이다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickKindPointValue = 0;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickKindRectValue = 1;

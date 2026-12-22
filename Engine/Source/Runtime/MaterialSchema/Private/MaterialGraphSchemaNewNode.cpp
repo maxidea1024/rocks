@@ -40,8 +40,9 @@ constexpr MaterialNewNodeBool NewNodeBools[] = {
     {"Material.ComponentMask", "g"},
     {"Material.StaticComponentMaskParameter", "defaultR"},
 };
-// TODO(ME1e-TransformPosition): UE는 TransformPosition을 Local → World로 만든다(enum 칸 —
-// NodePropertyWriter에 enum 쓰기가 생기면 넣는다, 5.8절 ME1e 세부 3).
+
+// 남은 후속(머티리얼 에디터 5.8절 ME1e 세부 3): UE는 TransformPosition을 Local → World로 만든다. enum 칸이라
+// NodePropertyWriter에 enum 쓰기가 생기면 넣는다. 머티리얼 층 TODO 표기는 MPQ 선행 전용이라(19.2.1절) 산문으로 둔다.
 
 // 같은 종류가 아니어도 이름이 겹치는 파라미터 짝이다(UE HasClassAndNameCollision 재정의 —
 // ScalarParameter는 아틀라스 위치로 쓰는 CurveAtlasRowParameter와, VectorParameter는 채널

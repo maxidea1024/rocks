@@ -1,0 +1,35 @@
+// 반투명 조명 볼륨 ambient cubemap 주입 CS다(엔진 셰이더 타입 TranslucencyLightingVolumeAmbientCubemapCompute — Docs/Design/
+// Renderer 52.9절 TLV4b, UE TranslucentLightingShaders.usf InjectAmbientCubemapMainPS·CubemapCommon.ush
+// ComputeAmbientCubemapAvgColor). cascade 하나의 voxel마다 앞 ambient에 (평균 색 × tintMulScale, 0)을 더해 새 텍스처에 쓴다
+// (UE 가산 blend — directional은 C++가 그대로 넘긴다). 평균 색은 마지막 mip(표본 mip 20 — 장치가 마지막 mip으로 자른다)의
+// 여섯 face 중심 방향 표본 평균이다(이름 있는 차이 — UE는 방향 (0, 0, 0) 표본이라 face 선택이 장치마다 다르다). C++ 쪽은
+// Renderer/TranslucencyLightingVolumeGpu.h AddTranslucencyLightingVolumeAmbientCubemapPasses, CPU 참조는
+// Renderer/AmbientCubemap.h AmbientCubemapAverageColor다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeAmbientCubemapParameters.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeAmbientCubemapConstants.rsh"
+
+// UE ComputeAmbientCubemapAvgColor의 표본 mip(1×1까지 내려가는 값 — 장치가 마지막 mip으로 자른다)이다.
+static const float AmbientCubemapAverageMip = 20.0;
+
+static const float3 AmbientCubemapFaceDirections[6] = {float3(1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0),
+                                                       float3(0.0, -1.0, 0.0), float3(0.0, 0.0, 1.0), float3(0.0, 0.0, -1.0)};
+
+[numthreads(4, 4, 4)]
+void TranslucencyLightingVolumeAmbientCubemapCompute(uint3 coord : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    uint depth;
+    ambientTarget.GetDimensions(width, height, depth);
+    if (all(coord < uint3(width, height, depth))) {
+        float3 average = float3(0.0, 0.0, 0.0);
+        [unroll] for (uint face = 0u; face < 6u; ++face) {
+            average += ambientCubemap.SampleLevel(ambientCubemapSampler, AmbientCubemapFaceDirections[face],
+                                                  AmbientCubemapAverageMip)
+                           .rgb;
+        }
+
+        const float3 color = average * (1.0 / 6.0) * TranslucencyLightingVolumeAmbientCubemapRoot.tintMulScale.rgb;
+        ambientTarget[coord] = previousAmbient.Load(int4(int3(coord), 0)) + float4(color, 0.0);
+    }
+}

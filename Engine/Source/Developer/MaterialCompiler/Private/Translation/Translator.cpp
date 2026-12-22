@@ -11,6 +11,7 @@
 #include <MaterialSchema/MaterialPrerequisite.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <Platform/Memory.h>
 
 #include "CustomOutputTable.h"
 #include "LoweringContext.h"
@@ -2123,6 +2124,7 @@ Result<void> Translator::Run() noexcept {
     out_.forwardScreenSpaceReflections = ForwardScreenSpaceReflectionUse::None;
     out_.contactShadows = false;
     out_.cloudFogging = false;
+    out_.translucencyLightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
     out_.dependencies.Clear();
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
@@ -2338,6 +2340,38 @@ Result<void> Translator::Run() noexcept {
         out_.cloudFogging = true;
         if (auto added = defines_.TryPushBack(IrDefine{"MATERIAL_CLOUD_FOGGING", 1u}); !added) {
             return added;
+        }
+    }
+
+    // 반투명 조명 방식이다(Renderer 52.12절 TLV6a — UE TRANSLUCENCY_LIGHTING_* 정의,
+    // MaterialShared.cpp:2923–2938). 반투명 blend ∧ Unlit 밖 모델을 내는 번역만 값(0–5)을 내고
+    // 반투명 pass 원문이 UE 이름의 Bool 정의를 만든다. Directional·Surface는 방향 세기(UE
+    // GetMaterialTranslucencyDirectionalLightingIntensity)를 float bit 값으로 낸다(정의는 uint —
+    // 셰이더가 asfloat로 읽는다).
+    {
+        const MaterialTraitsDesc& traits = input_.traits;
+        const uint32 litModels = shadingModels_ & ~(1u << static_cast<uint32>(ShadingModel::Unlit));
+        if (IsTranslucent(traits.blendMode) && litModels != 0) {
+            const TranslucencyLightingMode mode = traits.translucency.lightingMode;
+            out_.translucencyLightingMode = mode;
+            if (auto added = defines_.TryPushBack(
+                    IrDefine{"TRANSLUCENCY_LIGHTING_MODE", static_cast<uint32>(mode)});
+                !added) {
+                return added;
+            }
+
+            if (mode == TranslucencyLightingMode::VolumetricDirectional ||
+                mode == TranslucencyLightingMode::VolumetricPerVertexDirectional ||
+                mode == TranslucencyLightingMode::Surface) {
+                uint32 bits = 0;
+                const float intensity = traits.translucency.directionalLightingIntensity;
+                platform::MemoryCopy(&bits, &intensity, sizeof(bits));
+                if (auto added = defines_.TryPushBack(IrDefine{
+                        "MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS", bits});
+                    !added) {
+                    return added;
+                }
+            }
         }
     }
 

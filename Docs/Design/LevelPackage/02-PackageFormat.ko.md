@@ -78,6 +78,7 @@ AS 6.3절 "World 데이터의 하드 의미는 그 World 데이터를 담는 패
 - `LazyLoad`는 `SoftObjectRef` 필드 지정자이고 FieldFlags 비트다 — struct·배열 안 값도 `effectiveFlags`로 전해진다(MetaCompiler 새 지정자, World 타입 필드에서만 뜻이 있다. 에셋 객체의 Soft 필드는 원래 Soft다). LP2에서 더했다(`FieldFlags::LazyLoad` = 1024, `PropagateFieldFlags`가 안쪽으로 전파, 종류 위반은 RMC2202 — 2026-12-04).
 - 본문 노드 타입이 Sparks 클래스여도 의존을 더하지 않는다. Sparks 클래스는 에셋이 아니라 프로그램이 등록한다(3.7절).
 - 정렬은 (AssetId, 객체 경로) byte 순, 같은 대상은 한 목록에 하나다.
+- **자기 에셋**: 대상이 그 레벨 자신의 에셋이면(본문 값이 자기 레벨을 가리킴 — 예: 자기를 다시 여는 Level 인스턴스 Actor, Prefab 34장 I5) 어느 목록에도 넣지 않는다(의존 없음, 아래 대상 판정도 하지 않는다). writer가 자기 의존을 버리고(`tally.asset == self`) prefab 규칙(`PrefabReferenceRules(asset)`)도 같다. 저장과 쿠킹이 같은 규칙 `LevelReferenceRules(self)`로 판정한다 — 쿠킹이 자기 값을 "저장된 의존 목록에 없는 대상"으로 보고 `MissingDependency`를 내던 결함(PF9b 시험에서 발견)을 고친다. 로더의 목록 밖 Soft 수(아래 로드 대조)도 자기 에셋 값은 세지 않는다.
 - Hard 목록 덕분에 writer가 대상을 ObjectImports·Dependencies(Hard)로 쓰고(`PackageWriter.cpp:131-161`·`1570-1577`), 로더는 `LevelAsset`을 공개하기 전에 그 대상을 읽는다. 레벨이 상주하는 동안 대상도 상주한다(에셋 Registry GC 간선). 쿠킹 폐포도 Hard로 따라간다(EE1의 `/Engine/Editor` 규칙 포함 — AS 10.5절). EditorOnly 목록은 쿠킹 대상 계산이 따라가지 않으므로 편집기 전용 Actor가 `/Engine/Editor` 에셋을 써도 쿠킹 오류가 아니다.
 - 다른 레벨을 Hard로 두지 않는 까닭: Hard는 전이이고(AS 6.2절 표) 서로 가리키는 레벨이 한 SCC로 묶여 함께 상주·함께 다시 쿠킹된다. 레벨 사이 값은 "그 레벨을 연다"는 뜻이라 Soft다.
 - **대상 판정**: Hard·EditorOnly 목록 대상은 `EditorPackageSet`에서 handle을 만든다(읽혀 있지 않으면 읽는다). Soft 목록 대상(다른 레벨·`LazyLoad`)은 AssetIndex로 존재와 대표 타입만 본다 — 읽으면 그 레벨의 Hard 폐포 전체가 편집기에 열린다.

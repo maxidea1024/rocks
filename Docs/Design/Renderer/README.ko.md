@@ -80,3 +80,5 @@
 - [48. sparse volume texture 설계(SVT1–SVT6 — 데이터·빌더·GPU page table·스트리밍·셰이더 표본·컨트롤러, 쿠킹·OpenVDB는 에셋 빌드)](48-SparseVolumeTextureDesign.ko.md)
 - [49. 편집 picking·선택 외곽선 설계(SP-RN2 — hit proxy pass·점·사각형 picking·선택 외곽선)](49-EditorPickingOutlineDesign.ko.md)
 - [50. 외부 업스케일러 어댑터 설계(UP1–UP4 — 공통 기반·FSR 3.1·DLSS·XeSS)](50-UpscalerAdapterDesign.ko.md)
+- [51. 후처리 catalog 설계(PP1–PP6 — 지역 노출·DOF·motion blur·렌즈/필름·색 보정·HDR 출력·PostProcess Volume·후처리 머티리얼)](51-PostProcessCatalogDesign.ko.md)
+- [52. 반투명 조명 볼륨 설계(TLV1–TLV7 — cascade 볼륨·광원 주입·그림자·ambient cubemap·temporal·반투명 머티리얼 소비·시각화)](52-TranslucencyLightingVolumeDesign.ko.md)
