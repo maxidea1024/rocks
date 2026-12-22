@@ -991,6 +991,7 @@ Result<void> ExecutePass(RenderGraph& graph, FrameArena& arena, GraphState& stat
             desc.swapChain = record.target.swapChain;
             desc.load = loadOf(record.target.load);
             desc.clear = record.target.clear;
+            desc.encoding = record.target.encoding;
             desc.present = false;
             if (state.mode == GraphMode::Deferred) {
                 for (const SwapChainUse& use : state.swapChains) {

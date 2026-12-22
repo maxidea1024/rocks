@@ -35,7 +35,7 @@
   - 개정 32(UH3e2·UH3e3 — 53.7.5절 6항 b·c): 프로젝트를 여는 도구가 프로젝트가 켠 플러그인 모듈을 시작한다(`ProjectPluginModules` — 링크 안 된 모듈은 경고, `PluginResolveContext::hostTool`), 견본 플러그인 `UiInventorySample`, 견본 에셋 명령 `ui-inventory-content`(플러그인 Developer 모듈), 견본 쓰기 공용 도구, 중첩 트리가 바깥 글꼴·OS 서비스를 쓴다(`FindTextShaper`·`FindPlatform`).
   - 개정 33(UH3e4 — 53.7.5절 8항): Sandbox 게임 UI 글꼴 서비스 `SandboxFonts`(Windows·macOS Debug·Development), HUD에서 여는 inventory 견본과 `--inventory`·self-test, UiDemo 픽셀 장면 `Inventory`, 객체 배열 1만 개 읽기 측정.
   - 개정 34(UH3e3 기반 — 53.7.5절 6항 c): ViewModel 결합이 칸 넷짜리 struct(`LinearColor`·`Vec4`)를 나른다 — 대상은 애니메이션 속성 표의 위젯 속성(`tint`·`padding`), 통지는 값 없이 받고 실행할 때 소스를 읽는다. 시험용 프로젝트 기술자에 `engineVersion`.
-  - 개정 35(UHB 세부 설계 — 53.8절): 대상 형식이 혼합 공간을 정한다(`RGBA8Unorm` = 감마, `RGBA8UnormSrgb` = 선형). 창·보관 표면·오프스크린은 감마, 월드 위젯과 3D 장면 텍스처는 선형 그대로다(UE `UWidgetComponent` 기본). Graphics `SwapChainPassDesc::encoding`(`Srgb`·`Raw`), GL ES는 sRGB 쓰기 스위치가 없으면 `glCopyImageSubData`로 같은 결과를 낸다. 색 선택기의 겹친 반투명 그라데이션은 불투명 열로 바꾼다. UHB1(Graphics)·UHB2(UiRender)·UHB3(소비자·기준)로 나누고 한 묶음으로 push한다.
+  - 개정 35(UHB 세부 설계 — 53.8절): 대상 형식이 혼합 공간을 정한다(`RGBA8Unorm` = 감마, `RGBA8UnormSrgb` = 선형). 창·보관 표면·오프스크린은 감마, 월드 위젯과 3D 장면 텍스처는 선형 그대로다(UE `UWidgetComponent` 기본). Graphics `SwapChainPassDesc::encoding`(`Srgb`·`Raw`), GL ES는 sRGB 쓰기 스위치가 없으면 `glCopyImageSubData`로 같은 결과를 낸다. 색 선택기의 겹친 반투명 그라데이션은 불투명 열로 바꾼다. UHB1(Graphics)·UHB2(UiRender)·UHB3(소비자·기준)로 나눈다. UHB1은 구현했다(기본값은 지금 동작).
 
 | 절 | 내용 |
 |---|---|

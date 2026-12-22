@@ -105,9 +105,13 @@ public:
         Present
     };
 
-    // Op::BeginFrame의 value다: 아래 bit가 present, 그 위가 load 동작 번호(graphics::LoadAction)다.
-    static constexpr uint64 SwapChainPassValue(graphics::LoadAction load, bool present) noexcept {
-        return (static_cast<uint64>(load) << 1) | (present ? 1u : 0u);
+    // Op::BeginFrame의 value다: 아래 bit가 present, 그 위가 load 동작 번호(graphics::LoadAction),
+    // bit 8이 Raw encoding이다.
+    static constexpr uint64 SwapChainPassValue(
+        graphics::LoadAction load, bool present,
+        graphics::SwapChainEncoding encoding = graphics::SwapChainEncoding::Srgb) noexcept {
+        return (static_cast<uint64>(encoding) << 8) | (static_cast<uint64>(load) << 1) |
+               (present ? 1u : 0u);
     }
 
     // Op::SetConstantBuffer·SetConstantData의 value다.

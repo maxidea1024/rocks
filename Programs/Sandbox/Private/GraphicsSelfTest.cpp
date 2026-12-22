@@ -1201,6 +1201,16 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     if (GraphicsSelfTestDeviceSelected("OpenGL ES")) {
         RunBackend("OpenGL ES", graphics::CreateOpenGLDevice(allocator, desc, esProfile, &report),
                    glesProfile, &report);
+
+        // sRGB 쓰기 스위치(GL_EXT_sRGB_write_control)가 없는 기기의 백버퍼 경로다(Docs/Design/
+        // UiToolkit 53.8절 2항). 스위치가 있는 PC에서 장치 선택 사항으로 켠다.
+        esProfile.copyRawSwapChain = true;
+        auto copying = graphics::CreateOpenGLDevice(allocator, desc, esProfile, &report);
+        if (copying) {
+            failures += RunSwapChainShareChecks("OpenGL ES raw copy", *copying.Value(), allocator);
+        } else {
+            printf("  [NOT RUN] OpenGL ES raw copy (%s)\n", report.detail);
+        }
     }
 
     graphics::OpenGLDeviceOptions desktopCore;

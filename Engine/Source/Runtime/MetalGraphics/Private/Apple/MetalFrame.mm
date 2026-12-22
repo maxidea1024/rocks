@@ -139,17 +139,32 @@ Result<CommandContext*> MetalDevice::BeginFrame(const SwapChainPassDesc& desc) n
         record->broken = false;
     }
 
+    // Raw는 같은 drawable을 부호화 없이 쓰는 view에 그린다.
+    id<MTLTexture> surface = [record->drawable.Get() texture];
+    if (desc.encoding == SwapChainEncoding::Raw) {
+        if (!record->rawView) {
+            record->rawView = ObjRef<id<MTLTexture>>::Adopt(
+                [surface newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm]);
+        }
+
+        if (!record->rawView) {
+            return FailWith<CommandContext*>("newTextureViewWithPixelFormat (swap chain)");
+        }
+
+        surface = record->rawView.Get();
+    }
+
     Target target;
     target.width = record->width;
     target.height = record->height;
     target.colorCount = 1;
-    target.format = PixelFormat::RGBA8UnormSrgb;
+    target.format = SwapChainPassFormat(desc.encoding);
     target.swapChain = true;
     @autoreleasepool {
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         MTLRenderPassColorAttachmentDescriptor* color =
             [[pass colorAttachments] objectAtIndexedSubscript:0];
-        [color setTexture:[record->drawable.Get() texture]];
+        [color setTexture:surface];
         [color setLoadAction:LoadOf(desc.load)];
         [color setStoreAction:MTLStoreActionStore];
         [color setClearColor:MTLClearColorMake(desc.clear.r, desc.clear.g, desc.clear.b,
@@ -560,6 +575,7 @@ Result<GpuFencePoint> MetalDevice::EndFrame() noexcept {
         if (record != nullptr && record->drawable) {
             // command buffer가 drawable을 쥔다. 다음 프레임은 새 drawable을 얻는다.
             [commands.Get() presentDrawable:record->drawable.Get()];
+            record->rawView.Reset();
             record->drawable.Reset();
             record->frameOpen = false;
             ++presents_;
@@ -1493,7 +1509,10 @@ Result<void> MetalDevice::CopyPassTarget(TextureHandle destination) noexcept {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        id<MTLTexture> source = [swapChain->drawable.Get() texture];
+        // 대상과 같은 뜻의 view로 읽어 byte를 그대로 옮긴다(Raw 패스는 rawView).
+        id<MTLTexture> source = target_.format == PixelFormat::RGBA8Unorm
+                                    ? swapChain->rawView.Get()
+                                    : [swapChain->drawable.Get() texture];
         id<MTLTexture> copy = record->texture.Get();
         id<MTLRenderPipelineState> state = CopyPipelineFor([copy pixelFormat]);
         if (state == nil) {

@@ -296,8 +296,8 @@ ROCKS_GRAPHICS_API Result<void> CheckBufferViewLimits(const DeviceLimits& limits
                                                       const ResolvedBufferView& resolved) noexcept;
 
 // 그리기에 묶는 버퍼 view slot 수다(GX6 파라미터 바인딩 전의 개발 경로 고정 slot, PipelineDesc
-// 주석). slot과 셰이더 자원은 이름 테이블(PipelineBindingNames)로 잇고 backend 위치는 셰이더 layout이
-// 정한다.
+// 주석). slot과 셰이더 자원은 이름 테이블(PipelineBindingNames)로 잇고 backend 위치는 셰이더
+// layout이 정한다.
 inline constexpr uint32 MaxDrawBufferViews = 16;
 static_assert(MaxDrawBufferViews == MaxPipelineNamedSlots,
               "named pipeline slots must cover every draw buffer view slot");
@@ -1030,6 +1030,17 @@ struct PassDesc {
     QueueKind queue = QueueKind::Graphics;
 };
 
+// 스왑체인 백버퍼에 쓰는 값의 뜻이다(Docs/Design/UiToolkit 53.8절 2항). 백버퍼 byte는 언제나 sRGB로
+// 부호화된 값이다.
+enum class SwapChainEncoding : uint8 {
+    // 셰이더는 선형 값을 내고 장치가 부호화한다. 블렌드는 선형 공간이고 패스 형식은
+    // RGBA8UnormSrgb다(3D 장면).
+    Srgb,
+    // 셰이더가 이미 부호화한 값을 내고 장치는 그대로 쓴다. 블렌드는 부호화된 값끼리 하고 패스
+    // 형식은 RGBA8Unorm이다(UI — UE Slate와 같은 감마 공간 혼합).
+    Raw
+};
+
 // 스왑체인 백버퍼 기록의 시작 설정이다(Device::BeginFrame, RenderBase 8절 "스왑체인 공유 설계").
 // 한 프레임을 기록 여러 개로 나눠 그릴 수 있다: present가 거짓인 기록은 제출만 하고 백버퍼를 그대로
 // 두며, 다음 BeginFrame이 같은 백버퍼에 이어 그린다(load Load). present가 참인 기록의 EndFrame이
@@ -1047,12 +1058,23 @@ struct PassDesc {
 // 규칙: load Load는 그 스왑체인에 present하지 않은 기록이 있을 때만 받는다(그리는 중인 프레임).
 // present 뒤·처음·ResizeSwapChain 뒤의 백버퍼 내용은 정의되지 않으므로 InvalidArgument다. Clear·
 // DontCare는 늘 받는다(DontCare는 백버퍼 전체를 덮어 그릴 때).
+//
+// 한 프레임의 기록마다 encoding이 달라도 된다: byte가 그대로 이어진다(장면은 Srgb, 그 위 UI는
+// Raw). 파이프라인의 색 형식과 CopyPassTarget 대상 형식은 encoding의 패스 형식과 같아야 하고,
+// clear 색도 encoding의 값이다(Raw면 변환 없이 쓴다).
 struct SwapChainPassDesc {
     SwapChainHandle swapChain;
     LoadAction load = LoadAction::Clear;
     ClearColor clear;
     bool present = true;
+    SwapChainEncoding encoding = SwapChainEncoding::Srgb;
 };
+
+// encoding으로 그리는 스왑체인 패스의 색 형식이다(파이프라인·CopyPassTarget 대상이 맞출 형식).
+constexpr PixelFormat SwapChainPassFormat(SwapChainEncoding encoding) noexcept {
+    return encoding == SwapChainEncoding::Raw ? PixelFormat::RGBA8Unorm
+                                              : PixelFormat::RGBA8UnormSrgb;
+}
 
 // viewport다(픽셀 단위, 원점은 대상 왼쪽 위). 깊이 범위 기본은 [0, 1]이다.
 struct Viewport {
