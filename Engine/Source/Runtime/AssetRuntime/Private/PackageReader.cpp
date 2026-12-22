@@ -1465,6 +1465,10 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::StaleIndexTags:
     case AssetDiagnosticCode::LightmapUvPackFailed:
     case AssetDiagnosticCode::LightmapSettingAdjusted:
+    case AssetDiagnosticCode::StreamingClusterFixed:
+    case AssetDiagnosticCode::StreamingPlacementStale:
+    case AssetDiagnosticCode::StreamingUnknownGrid:
+    case AssetDiagnosticCode::StreamingUnknownLayer:
         return true;
     default:
         return false;
