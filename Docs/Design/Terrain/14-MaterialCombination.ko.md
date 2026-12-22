@@ -659,6 +659,68 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 알림 | null 머티리얼, 엔진 기본의 자식 instance, Masked 자식은 알리지 않음, 구멍 머티리얼을 주면 잊음, 다시 생기면 다시 알림, 끄는 동안 보지 않음, 취소와 proxy 편집 뒤에 봄, 렌더 자료를 처리하면 봄, 볼 수 없는 component 하나가 다른 알림을 막지 않음 |
 | 장면 | 구멍 칸과 지형 칸의 픽셀 = 충돌 질의, 구멍 아래 바닥의 밝기 |
 
+### 14.7.5 TN5g 세부(2026-12-23, 개정 137)
+
+3.11절의 산맥 장면으로 TN5를 마친다. 장면에 필요한데 시스템에 없는 것은 먼저 시스템에 넣는다(TN5g1). 장면 코드에는 입력 값(높이, weight), 배치, 카메라만 남는다.
+
+| 단계 | 내용 | 자리 |
+| --- | --- | --- |
+| TN5g1 | 에셋 관리자에서 칠 layer와 충돌 값을 읽는 소스 | `TerrainTools` |
+| TN5g2 | 텍스처, layer info, 물리 재질, 산맥 머티리얼 에셋 | `Programs/Sandbox/TestContent` |
+| TN5g3 | 높이와 weight 만들기 | `Programs/Sandbox/EditorSource` |
+| TN5g4 | 장면 `--showcase terrain-mountain`과 그림 확인 | `Programs/Sandbox/EditorSource` |
+
+**TN5g1 — `TerrainLayerAssets`.** 병합은 칠 layer의 섞기 값과 충돌 값을 `TerrainPaintLayerSource`·`TerrainCollisionSource`로 묻는다. 지금 이것을 에셋으로 답하는 것은 편집 World(`TerrainEditorPaintLayers`·`TerrainEditorCollisionSource`)뿐이다. 실행 중에 지형을 만드는 도구, 자동화, 절차 생성은 편집 World가 없어 저마다 테이블을 지어야 했다(구멍 장면도 그랬다). `TerrainLayerAssets`는 `AssetManager` 하나로 두 물음에 답한다.
+
+- `Request(layerInfos)`가 layer info를 요청하고, `Update()`가 상태(`Loading`·`Ready`·`Failed`)를 돌려준다. 요청은 비동기다. 프레임 안에서 동기로 기다리는 길은 두지 않는다(에셋 관리자 11.7절 8). 물리 재질은 layer info의 Hard 의존이라 함께 온다. 구멍 layer는 늘 함께 요청한다.
+- `Ready`인 동안 lease를 쥔다. 다시 `Request`하면 새 목록이 앞 목록을 대신한다. 앞 요청의 늦은 응답은 버린다.
+- `Find`·`FindLayer`·`FindBodyMaterial`은 쥔 lease에서 읽는다. 요청하지 않은 id는 `NotFound`, 아직 오지 않은 id는 `NotReady`다. 값을 기억하지 않으므로 다시 가져온 layer info의 값도 다음 병합이 본다.
+- layer info에서 충돌 값을 읽는 부분은 편집 World의 소스와 같다. `ReadTerrainCollisionLayer`(TerrainTools)로 떼어 둘이 함께 쓴다.
+- 하나라도 읽지 못하면 `Failed`이고, 그 id와 오류를 `Failure()`로 준다.
+
+**TN5g2 — 콘텐츠.** 원본은 `Sources/Terrain`, 에디터 패키지는 `/Game/Terrain`이다. 출처, 라이선스, md5는 그 폴더의 `README.md`에 적는다. 모두 Poly Haven의 CC0이다.
+
+| layer | 원본 | 실제 크기 | 섞기 |
+| --- | --- | --- | --- |
+| `Grass` | `forrest_ground_01` | 2 m | HeightBlend |
+| `Scree` | `rocky_trail` | 2 m | HeightBlend |
+| `Rock` | `marble_cliff_02` | 6.8 m | HeightBlend, 세 평면 투영 |
+| `Snow` | `snow_02` | 2 m | HeightBlend |
+
+- layer마다 1024² 두 장으로 묶는다. `_BH`는 RGB 색(sRGB)과 A 높이, `_NRA`는 RG 법선 XY(+V 방향이 초록), B 거칠기, A 가림이다. `_NRA`는 선형으로 가져온다. 묶는 스크립트 `make_terrain.py`는 같은 입력에 같은 byte를 낸다. 받은 원본은 저장소에 넣지 않고 URL과 md5만 적는다.
+- 높이는 layer마다 가장 낮은 값과 높은 값(1과 99 백분위)을 0과 1로 편다. 그래야 `HeightBlend`가 layer 사이에서 고르게 겨룬다.
+- layer info 넷은 섞기 방식이 `FinalWeightBlending`이다. 물리 재질은 layer마다 하나이고 마찰만 다르다(눈 0.2, 자갈 0.6, 풀 0.7, 바위 0.8).
+- 머티리얼 `M_TerrainMountain`: `Material.MakeAttributes` 넷을 `Terrain.LayerBlend` 하나가 섞고 출력 노드의 Attributes로 나간다. 법선은 world 공간이다(`traits.tangentSpaceNormal` 끔). 투영마다 텍스처의 축이 world의 축과 같으므로, 지형 법선 N에 텍스처 법선 t를 `normalize(N + t.x · U축 + t.y · V축)`으로 더한다.
+- **절벽.** `Rock`은 `Terrain.LayerCoords` XZ와 YZ, 위를 보는 면은 XY로 읽고 |N|의 거듭제곱으로 섞는다. XY로만 읽으면 절벽에서 늘어난다. 나머지 layer는 XY 하나다.
+- **먼 거리.** 같은 텍스처를 가까운 크기와 그 열 배쯤의 크기로 읽고 카메라 거리로 넘어간다. 색에는 수백 m 주기의 큰 무늬(같은 텍스처의 높이 채널)를 곱한다. 두 크기의 비는 정수가 아니게 해서 무늬가 겹치지 않는다.
+- 색 보정(밝기, 채도, 색조)과 법선 세기는 파라미터다. 다른 지형은 머티리얼 instance로 바꿔 쓴다. sampler는 모두 공유 Wrap이다.
+
+**TN5g3 — 높이와 weight.** `BuildMountainTerrain(seed, size)`는 World를 모르는 순수 함수다. 같은 실행 파일에서 같은 seed와 크기면 byte가 같다(입력을 나누는 순서가 스레드 수와 무관하다).
+
+1. 성긴 격자(127²)에서 시작해 두 배씩(127 → 253 → 505 → 1009) 올라간다. 단계마다 융기와 하천 침식을 푼다: ∂z/∂t = U − K · A^m · S. A는 물이 모이는 넓이이고, 아래쪽부터 음해법으로 푼다. 웅덩이는 우선순위 큐로 채워 물길이 늘 가장자리까지 이어진다.
+2. 경사가 한계(곳마다 다르다)를 넘으면 무너뜨린다. 능선이 칼날처럼 서지 않고 비탈이 고르게 진다.
+3. 침식이 끝나면 바위의 잔 기복을 경사진 곳에만 더하고, 비탈 아래에 흙을 쌓는다.
+4. weight는 높이, 경사, 쌓인 흙, 물이 모이는 넓이로 정한다. 가파르면 바위, 쌓인 흙이 두꺼우면 자갈, 높고 완만하면 눈, 나머지가 풀이다. 네 값의 합은 255다.
+
+**TN5g4 — 장면.** 구멍 장면(14.7.4절)과 같은 `SourceShowcase`다. 두 장면이 함께 쓰는 것(해, 고정 노출, component의 조합 머티리얼 모으기, 병합과 렌더 자료 처리)은 `TerrainShowcaseSupport`로 떼어 구멍 장면도 쓴다. 구멍 장면의 테이블 소스는 `TerrainLayerAssets`로 바꾼다.
+
+- **지형.** component 8×8, subsection 63칸 둘(정점 1009²), 칸 400 cm라 한 변 4032 m다. `CreateTerrain`에 높이를 주고, `TerrainWorldEdit::WriteWeights`로 layer마다 weight를 쓴 뒤 병합한다. layer info가 `Ready`가 된 프레임에 만든다.
+- **조명.** 낮은 해(고도 약 25°, 능선에 비스듬히), 하늘 대기, 실시간 하늘빛, 높이 안개. 해의 그림자 거리는 지형 전체다. 노출은 고정한다.
+- **카메라.** 셋: 전경(능선 전체와 하늘), 중간(layer 경계가 보이는 비탈), 가까이(사람 눈높이의 지면). 자리는 높이와 weight에서 정한다: 전경은 가장 높은 곳을 바라보고, 중간과 가까이는 네 layer가 모두 있는 비탈을 고른다. seed를 바꿔도 장면이 선다.
+- **크기.** 창 크기를 정하는 호스트 옵션 `--window-size WxH`를 더한다(기본 1280×720). 이 장면은 1920×1080 이상으로 찍는다.
+- **weight 그림.** 같은 카메라에서 픽셀 격자마다 `LineTraceFirst`로 지형 자리를 찾고, 그 자리의 weight 넷을 정한 색으로 칠한 그림을 PNG로 남긴다. 병합 결과(`TerrainMergedData`)에서 읽으므로 화면과 따로 얻은 값이다.
+- **자동 판정.** 네 layer가 모두 전경의 픽셀에 정한 비율보다 많이 보인다. weight 그림에서 한 layer가 거의 전부인 자리의 화면 색이 그 layer끼리는 모이고 다른 layer와는 갈린다. 하늘 아래 지형 자리에 비는 픽셀(LOD 틈)이 없다. 하나라도 어긋나면 실행이 실패 코드로 끝난다.
+- **눈으로 확인.** 자동 판정은 그림이 그럴듯한지 모른다. 그림 셋과 weight 그림 셋을 직접 열어 3.11절의 완료 판정을 확인하고 사용자에게 보인다.
+
+**시험.**
+
+| 항목 | 단언 |
+| --- | --- |
+| layer 에셋 소스 | 오기 전 `NotReady`, 온 뒤 섞기 값과 충돌 값이 에셋과 같음, 요청하지 않은 id, 없는 id는 `Failed`와 그 id, 다른 클래스, 물리 재질이 빈 layer, 다시 요청하면 늦은 응답을 버림, 관리자보다 먼저 부수기, 할당 실패 |
+| 병합까지 | 이 소스로 만든 병합 결과가 테이블 소스로 만든 것과 같은 byte |
+| 높이와 weight | 같은 seed는 같은 byte, weight 합 255, 모든 자리가 유한, 네 layer가 모두 있음 |
+| 콘텐츠 | 산맥 머티리얼과 layer info의 이름이 짝이 맞음, 조합 머티리얼이 진단 없이 쿠킹됨 |
+
 ## 14.8 단계
 
 순서대로 하고 단계마다 시험과 리뷰를 둔다.
@@ -682,7 +744,10 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | TN5f1 | 머티리얼 값 API(14.7.4절) | 값이 새 component와 새 조합에도 적용됨 |
 | TN5f2 | 뚫리지 않는 구멍의 에디터 알림 | 14.7.4절 시험 |
 | TN5f3 | 구멍 장면 | 구멍 픽셀과 충돌 구멍이 맞음. 그림자가 캐시된 상태에서 구멍을 칠하면 그림자도 뚫림 |
-| TN5g | 산맥 장면으로 최종 확인 | 3.11절 |
+| TN5g1 | 에셋 관리자로 답하는 layer 소스(14.7.5절) | 테이블 소스와 같은 병합 결과 |
+| TN5g2 | 산맥 콘텐츠 | 진단 없이 쿠킹됨 |
+| TN5g3 | 높이와 weight 만들기 | 같은 seed는 같은 byte |
+| TN5g4 | 산맥 장면으로 최종 확인 | 3.11절 |
 
 ## 14.9 단계 세부에서 확인할 것
 
