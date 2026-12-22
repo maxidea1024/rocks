@@ -285,13 +285,26 @@ inline constexpr const char* DelegateTransitionPathTemplate =
 
 // 연결 상태의 매개변수 진단이다(Docs/Design/StateTree 10.9절, SR4c2a).
 inline constexpr const char* ParameterOverrideTemplate =
-    "State Tree ({Asset}) state ({State}) parameter override {Id} does not match subtree "
+    "State Tree ({Asset}) state ({State}) parameter override {Id} does not match {Kind} "
     "'{Target}'. The default value is used";
 inline constexpr const char* ParameterOverrideReferenceTemplate =
     "State Tree ({Asset}) state ({State}) parameter override {Id} holds a property reference. The "
-    "default value of subtree '{Target}' is used";
+    "default value of {Kind} '{Target}' is used";
 inline constexpr const char* SubtreeParametersBoundTemplate =
     "State Tree ({Asset}) state ({State}) parameters: subtree parameters can't be bound, the "
     "linked state provides them";
+
+// 다른 에셋을 부르는 상태의 진단이다(Docs/Design/StateTree 10.10절, SR4d1b).
+inline constexpr const char* NoLinkedAssetTemplate =
+    "State Tree ({Asset}) state ({State}) has no linked asset and no tag to override it, it can "
+    "never be entered";
+inline constexpr const char* LinkedToOwnAssetTemplate =
+    "State Tree ({Asset}) state ({State}) is linked to its own asset, which would create an "
+    "infinite loop";
+inline constexpr const char* LinkedAssetNoSchemaTemplate =
+    "State Tree ({Asset}) state ({State}): linked asset '{Target}' has no schema";
+inline constexpr const char* LinkedAssetSchemaTemplate =
+    "State Tree ({Asset}) state ({State}): linked asset '{Target}' has schema {TargetSchema}, "
+    "expected {Schema}";
 
 } // namespace rocks::state_tree_test

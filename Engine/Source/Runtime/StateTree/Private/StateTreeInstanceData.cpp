@@ -33,9 +33,10 @@ Result<void> StateTreeCloneValues(Span<const StateTreeInstanceValue> defaults,
 } // namespace
 
 StateTreeInstanceData::StateTreeInstanceData(Allocator& allocator) noexcept
-    : allocator_(allocator), frames_(allocator), events_(allocator), delayedTransitions_(allocator),
-      listeners_(allocator), scheduledTickRequests_(allocator), broadcasts_(allocator),
-      runtimes_(allocator), trees_(allocator), slots_(allocator), selectionCandidates_(allocator),
+    : allocator_(allocator), linkedTemplates_(allocator), missingTemplates_(allocator),
+      frames_(allocator), events_(allocator), delayedTransitions_(allocator), listeners_(allocator),
+      scheduledTickRequests_(allocator), broadcasts_(allocator), runtimes_(allocator),
+      trees_(allocator), slots_(allocator), selectionCandidates_(allocator),
       evaluationScope_(allocator), functionScope_(allocator) {
 }
 
@@ -63,7 +64,51 @@ Result<void> StateTreeInstanceData::Initialize(SharedPtr<const StateTreeTemplate
 void StateTreeInstanceData::Reset() noexcept {
     anchor_.Reset();
     ResetExecution();
+    linkedTemplates_.Empty();
     template_.Reset();
+}
+
+Result<void>
+StateTreeInstanceData::AddLinkedTemplate(SharedPtr<const StateTreeTemplate> templ) noexcept {
+    if (templ.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (template_.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    for (SharedPtr<const StateTreeTemplate>& entry : linkedTemplates_) {
+        if (entry->Asset() == templ->Asset()) {
+            entry = Move(templ);
+            return Result<void>::Success();
+        }
+    }
+
+    return linkedTemplates_.TryPushBack(Move(templ));
+}
+
+const SharedPtr<const StateTreeTemplate>*
+StateTreeInstanceData::FindLinkedTemplate(ObjectHandle asset) const noexcept {
+    for (const SharedPtr<const StateTreeTemplate>& entry : linkedTemplates_) {
+        if (entry->Asset() == asset) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+bool StateTreeInstanceData::ReportMissingTemplate(ObjectHandle asset) noexcept {
+    for (const ObjectHandle reported : missingTemplates_) {
+        if (reported == asset) {
+            return false;
+        }
+    }
+
+    // 적지 못하면 다음에 한 번 더 알린다.
+    static_cast<void>(missingTemplates_.TryPushBack(asset));
+    return true;
 }
 
 Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexcept {
@@ -171,6 +216,32 @@ StateTreeInstanceData::OpenTree(SharedPtr<const StateTreeTemplate> templ) noexce
     return Opened::Success(&tree);
 }
 
+void StateTreeInstanceData::RemoveTree(uint32 id) noexcept {
+    for (usize index = 0; index < trees_.Size(); ++index) {
+        if (trees_[index]->id != id) {
+            continue;
+        }
+
+        // 콜백이 전역 자리를 가리킬 수 있으므로 먼저 없앤다.
+        listeners_.RemoveTree(id);
+        for (usize at = broadcasts_.Size(); at != 0; --at) {
+            if (broadcasts_[at - 1].tree != id) {
+                continue;
+            }
+
+            static_cast<void>(broadcasts_.TryRemoveAt(at - 1, 1));
+            if (at <= processingBroadcasts_) {
+                --processingBroadcasts_;
+            }
+        }
+
+        // 전역 자리의 소멸자가 이 data를 볼 수 있으므로 목록에서 먼저 뺀다.
+        const UniquePtr<StateTreeInstanceTree> removed = Move(trees_[index]);
+        static_cast<void>(trees_.TryRemoveAt(index, 1));
+        return;
+    }
+}
+
 Result<StateTreeTemplateRuntime*>
 StateTreeInstanceData::RuntimeOf(const SharedPtr<const StateTreeTemplate>& templ) noexcept {
     using Found = Result<StateTreeTemplateRuntime*>;
@@ -230,6 +301,7 @@ void StateTreeInstanceData::ResetExecution() noexcept {
     globalParameters_.Reset();
     events_.Clear();
     delayedTransitions_.Empty();
+    missingTemplates_.Empty();
     state_ = StateTreeExecutionState{};
 }
 
@@ -252,6 +324,11 @@ const StateTreeInstanceTree* StateTreeInstanceData::FindTree(uint32 id) const no
     }
 
     return nullptr;
+}
+
+const StateTreeTemplate* StateTreeInstanceData::TemplateOf(uint32 tree) const noexcept {
+    const StateTreeInstanceTree* const found = FindTree(tree);
+    return found != nullptr ? found->templ.Get() : nullptr;
 }
 
 usize StateTreeInstanceData::GlobalSlotCount() const noexcept {
@@ -279,8 +356,10 @@ StateTreeInstanceData::Slot(StateTreeDataHandle handle,
             return nullptr;
         }
 
+        // tree의 첫 frame이 바로 든 Subtree는 부른 연결 상태가 없어 자기 묶음을 쓴다.
         const uint32 frame = active.FrameOf(index);
-        if (handle.source != StateTreeDataSourceType::SubtreeParameterData || frame == 0) {
+        if (handle.source != StateTreeDataSourceType::SubtreeParameterData ||
+            active.IsTreeRoot(frame)) {
             return ActiveSlot(frame, handle.index);
         }
 
@@ -303,11 +382,38 @@ void* StateTreeInstanceData::GetMutable(StateTreeDataHandle handle) noexcept {
     return slot != nullptr ? const_cast<void*>(slot->Data()) : nullptr;
 }
 
+void* StateTreeInstanceData::GetMutable(const StateTreeTemplate& templ,
+                                        StateTreeDataHandle handle) noexcept {
+    for (usize index = 0; index < trees_.Size(); ++index) {
+        const StateTreeInstanceTree& tree = *trees_[index];
+        // 첫 tree는 활성 상태가 없어도 돈다. 그 밖의 tree는 고르는 중일 수 있다.
+        if (tree.templ.Get() == &templ && (index == 0 || state_.activeStates.HasTree(tree.id))) {
+            const StateTreeInstanceValue* const slot = Slot(handle, tree);
+            return slot != nullptr ? const_cast<void*>(slot->Data()) : nullptr;
+        }
+    }
+
+    return nullptr;
+}
+
 void* StateTreeInstanceData::GetMutableExecutionRuntime(StateTreeIndex16 index) noexcept {
     // 첫 tree의 것이 늘 처음 만들어진다.
     return index.IsValid() && !runtimes_.IsEmpty() && index.value < runtimes_[0]->values.Size()
                ? runtimes_[0]->values[index.value].Data()
                : nullptr;
+}
+
+void* StateTreeInstanceData::GetMutableExecutionRuntime(const StateTreeTemplate& templ,
+                                                        StateTreeIndex16 index) noexcept {
+    for (const UniquePtr<StateTreeTemplateRuntime>& runtime : runtimes_) {
+        if (runtime->templ.Get() == &templ) {
+            return index.IsValid() && index.value < runtime->values.Size()
+                       ? runtime->values[index.value].Data()
+                       : nullptr;
+        }
+    }
+
+    return nullptr;
 }
 
 TypeId StateTreeInstanceData::TypeOf(StateTreeDataHandle handle) const noexcept {

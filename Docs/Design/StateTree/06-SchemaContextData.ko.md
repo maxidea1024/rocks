@@ -154,7 +154,7 @@ public:
 };
 ```
 
-**view 저장**: 문맥이 고정 칸 `InlineArray<StateTreeDataView, StateTreeMaxDataViews>`(64)를 가진다 — 앞은 문맥 data(template 수), 뒤는 수집한 외부 data다(UE `ContextAndExternalDataViews`). 외부 data view 자리는 `문맥 data 수 + 외부 번호`다. 처음 쓸 때(설정·수집) 그 template의 수로 연다. 문맥마다 저장하므로 부모 문맥 없이 콜백 안에서 새로 만든 문맥(5.6절)은 문맥 data가 비어 있다 — 그 문맥은 부모 문맥 생성자로 만들거나 다시 설정한다. 실행 중 할당이 없다(SRD44).
+**view 저장**: 문맥이 고정 칸 `InlineArray<StateTreeDataView, StateTreeMaxDataViews>`를 가진다 — 앞은 문맥 data(template 수), 뒤는 수집한 외부 data다(UE `ContextAndExternalDataViews`). SR4d1b부터 칸은 `StateTreeMaxContextDataViews`(128)개이고 template마다의 외부 data가 이어 쌓인다. 외부 data view 자리는 `그 template 묶음의 시작 + 외부 번호`다(10.10절). 처음 쓸 때(설정·수집) 그 template의 수로 연다. 문맥마다 저장하므로 부모 문맥 없이 콜백 안에서 새로 만든 문맥(5.6절)은 문맥 data가 비어 있다 — 그 문맥은 부모 문맥 생성자로 만들거나 다시 설정한다. 실행 중 할당이 없다(SRD44).
 
 ### 6.6 수집과 검사 시점
 

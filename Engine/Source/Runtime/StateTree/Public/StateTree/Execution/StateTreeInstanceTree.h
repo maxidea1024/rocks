@@ -13,8 +13,8 @@
 namespace rocks {
 
 // 실행 tree다: 지금 도는 에셋 하나의 몫이다(UE FStateTreeExecutionFrame의 전역 칸 — Docs/Design/
-// StateTree 10.10절 SRD86). 첫 tree는 Start가 만든다. 상태·노드·자리의 번호는 tree 안에서만 뜻이
-// 있다. frame은 자기 tree의 id를 가진다.
+// StateTree 10.10절 SRD86). 첫 tree는 Start가, 그 밖의 tree는 LinkedAsset 상태의 선택이 만든다.
+// 상태·노드·자리의 번호는 tree 안에서만 뜻이 있다. frame은 자기 tree의 id를 가진다.
 struct StateTreeInstanceTree {
     StateTreeInstanceTree(uint32 treeId, SharedPtr<const StateTreeTemplate> source,
                           StateTreeTemplateRuntime& templateRuntime, Allocator& allocator) noexcept
@@ -26,6 +26,9 @@ struct StateTreeInstanceTree {
     SharedPtr<const StateTreeTemplate> templ;
     // 같은 template의 tree가 함께 쓴다.
     StateTreeTemplateRuntime* runtime;
+    // 이 tree를 부른 LinkedAsset 상태의 실행 id다(첫 tree는 0). 그 상태의 매개변수가 이 tree의 전역
+    // 매개변수다.
+    uint32 callerStateId = 0;
     // 전역 노드의 instance 자리다.
     Array<StateTreeInstanceValue> globals;
     // 전역 task의 완료 칸 두 버퍼다(4.4절).

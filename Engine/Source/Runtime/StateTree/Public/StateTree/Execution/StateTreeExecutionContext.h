@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/InlineArray.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
@@ -34,6 +35,7 @@ class StateTreeRuntimeNode;
 class StateTreeRuntimeTask;
 class StateTreeTemplate;
 class StateTreeWeakExecutionContext;
+struct StateTreeDataDesc;
 struct StateTreeDelegateDispatcher;
 struct StateTreePropertyRef;
 
@@ -322,11 +324,13 @@ private:
     friend class StateTreeWeakExecutionContext;
     friend struct StateTreePropertyRef;
 
-    // 외부 data 수집 결과다(문맥마다 한 번 — UE CollectedExternalCache, 6.6절 2).
-    enum class ExternalCollection : uint8 {
-        NotCollected,
-        Succeeded,
-        Failed
+    // template 하나의 외부 data를 모은 결과다(문맥마다 한 번 — UE FCollectedExternalDataCache,
+    // 6.6절 2·10.10절). 모으지 못한 것도 남겨 다시 묻지 않는다.
+    struct ExternalDataSet {
+        SharedPtr<const StateTreeTemplate> templ;
+        // dataViews_에서 첫 외부 data 번호다.
+        uint16 begin = 0;
+        bool collected = false;
     };
 
     uint64 LastEventSequence() const noexcept;
@@ -336,9 +340,15 @@ private:
     void* ExecutionRuntimeDataOfType(const StateTreeRuntimeNode& node, TypeId type) noexcept;
     void* ExternalStructOfType(const StateTreeExternalDataHandle& handle,
                                TypeId type) const noexcept;
-    // handle의 template 서술 번호다(무효 handle은 거짓 — 계약 위반은 Fatal).
-    bool ExternalDescIndex(const StateTreeExternalDataHandle& handle, usize& index) const noexcept;
-    // view 칸을 지금 template의 문맥 + 외부 수로 연다(template이 바뀌었으면 비우고 다시 연다).
+    // handle의 서술과 view다(무효 handle은 nullptr — 계약 위반은 Fatal). handle은 지금 노드가 든
+    // template의 것이다.
+    const StateTreeDataDesc* FindExternalDesc(const StateTreeExternalDataHandle& handle,
+                                              StateTreeDataView& view) const noexcept;
+    // 지금 노드가 든 template이다(콜백 밖이면 첫 tree의 것).
+    const StateTreeTemplate* CurrentTemplate() const noexcept;
+    // templ의 외부 data를 모은 결과다(모은 적이 없으면 nullptr).
+    const ExternalDataSet* FindExternalSet(const StateTreeTemplate* templ) const noexcept;
+    // 문맥 data의 view 칸을 연다(template이 바뀌었으면 외부 data까지 비우고 다시 연다).
     void OpenDataViews() noexcept;
     // 번호의 문맥 data view다(칸을 아직 열지 않았으면 빈 view).
     StateTreeDataView ContextView(usize index) const noexcept;
@@ -354,11 +364,12 @@ private:
     StateTreeInstanceData& data_;
     const tags::TagDictionary* tags_ = nullptr;
     StateTreeExternalDataCollector* collector_ = nullptr;
-    // 문맥 data(앞, template 수) + 외부 data(뒤)다(UE ContextAndExternalDataViews — SRD44).
-    InlineArray<StateTreeDataView, StateTreeMaxDataViews> dataViews_;
+    // 문맥 data(앞, 첫 template의 수)와 template마다 모은 외부 data(뒤, externalSets_ 순)다(UE
+    // ContextAndExternalDataViews — SRD44·SRD88).
+    InlineArray<StateTreeDataView, StateTreeMaxContextDataViews> dataViews_;
     // dataViews_를 연 template이다(null이면 아직 열지 않았다).
     const StateTreeTemplate* dataViewsTemplate_ = nullptr;
-    ExternalCollection externalCollection_ = ExternalCollection::NotCollected;
+    InlineArray<ExternalDataSet, StateTreeMaxExternalDataSets> externalSets_;
     // 이 문맥으로 호출 중인 실행 핵심이다(Start·Stop·Tick 동안만 — 바로 처리 요청이 쓴다).
     StateTreeExecutionCore* core_ = nullptr;
     // 지금 콜백 중인 노드다(UE FNodeInstanceDataScope — 없으면 nullptr).

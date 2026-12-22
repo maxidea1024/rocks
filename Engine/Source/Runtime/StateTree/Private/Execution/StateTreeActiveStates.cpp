@@ -123,4 +123,26 @@ uint32 StateTreeActiveStates::FrameOf(uint32 index) const noexcept {
     return frame;
 }
 
+bool StateTreeActiveStates::IsTreeRoot(uint32 frame) const noexcept {
+    if (frame >= frameCount_) {
+        platform::Fatal("StateTreeActiveStates::IsTreeRoot frame is out of range");
+    }
+
+    return frame == 0 || frames_[frame - 1].tree != frames_[frame].tree;
+}
+
+bool StateTreeActiveStates::BeginsTree(uint32 index) const noexcept {
+    const uint32 frame = FrameOf(index);
+    return frames_[frame].statesBegin == index && IsTreeRoot(frame);
+}
+
+uint32 StateTreeActiveStates::FirstFrameOf(uint32 tree) const noexcept {
+    uint32 frame = 0;
+    while (frame < frameCount_ && frames_[frame].tree != tree) {
+        ++frame;
+    }
+
+    return frame;
+}
+
 } // namespace rocks

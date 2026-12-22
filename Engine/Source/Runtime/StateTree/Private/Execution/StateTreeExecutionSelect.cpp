@@ -41,10 +41,16 @@ void StateTreeRestoreSelection(StateTreeSelectionResult& out,
 
 StateTreeExecutionCore::SelectionScratchMark
 StateTreeExecutionCore::MarkSelectionScratch() const noexcept {
-    return SelectionScratchMark{selectedParameters_.Size(), droppedEvents_.Size()};
+    return SelectionScratchMark{selectedParameters_.Size(), droppedEvents_.Size(),
+                                data_.trees_.Size()};
 }
 
 void StateTreeExecutionCore::RestoreSelectionScratch(const SelectionScratchMark& mark) noexcept {
+    // 전역 노드가 멈추며 부른 상태의 임시 매개변수를 쓸 수 있으므로 tree를 먼저 닫는다.
+    while (data_.trees_.Size() > mark.trees) {
+        DiscardTree(data_.trees_[data_.trees_.Size() - 1]->id, StateTreeRunStatus::Stopped);
+    }
+
     static_cast<void>(selectedParameters_.TryRemoveAt(mark.parameters, selectedParameters_.Size() -
                                                                            mark.parameters));
     static_cast<void>(
@@ -79,13 +85,22 @@ bool StateTreeExecutionCore::SelectState(const SelectArgs& args,
     }
 
     // 10.9절 선택 1: 대상의 frame을 소스의 frame에서 위로 찾는다. 더 깊은 frame은 보지 않는다.
-    // 대상은 지금 tree의 상태라 다른 tree의 frame도 보지 않는다(10.10절).
+    // 대상은 지금 tree의 상태라 그 tree의 첫 frame까지만 본다(10.10절).
     const Span<const StateTreeActiveFrame> frames = args.active.Frames();
     uint32 frame = args.sourceCount != 0 ? args.active.FrameOf(args.sourceCount - 1) : 0;
+    // 따라가던 전환이 다른 에셋까지 들어갔으면 소스가 더 깊은 tree에 있다.
+    while (!frames.IsEmpty() && frames[frame].tree != tree_->id) {
+        if (frame == 0) {
+            platform::Fatal("StateTree transition target is not in an active tree");
+        }
+
+        --frame;
+    }
+
     bool frameFound = frames.IsEmpty() ? path[0] == state_.rootState : false;
     while (!frames.IsEmpty()) {
         frameFound = frames[frame].rootState == path[0];
-        if (frameFound || frame == 0 || frames[frame - 1].tree != tree_->id) {
+        if (frameFound || args.active.IsTreeRoot(frame)) {
             break;
         }
 
@@ -95,18 +110,18 @@ bool StateTreeExecutionCore::SelectState(const SelectArgs& args,
     out = StateTreeSelectionResult{};
     const SelectionScope selectionScope{selection_, selection_};
     selection_ = &out;
-    // 새 뿌리는 활성 상태와 소스를 보지 않는다(모두 Changed로 나간다 — 4.8절 6).
+    // 앞 frame들은 그대로 남는다. 뿌리를 찾지 못했으면 tree의 첫 frame을 바꾼다(SRD90).
+    out.states = args.active;
+    out.states.KeepFrames(frame);
+    const uint32 kept = out.states.Num();
+    for (uint32 index = 0; index < kept && !args.activeEvents.IsEmpty(); ++index) {
+        out.events[index] = args.activeEvents[index];
+    }
+
+    // 새 뿌리는 그 frame의 활성 상태와 소스를 보지 않는다(모두 Changed로 나간다 — 4.8절 6).
     WalkArgs walk;
     walk.path = Span<const StateTreeStateHandle>(path, depth);
     if (frameFound) {
-        // 앞 frame들은 그대로 남는다.
-        out.states = args.active;
-        out.states.KeepFrames(frame);
-        const uint32 kept = out.states.Num();
-        for (uint32 index = 0; index < kept && !args.activeEvents.IsEmpty(); ++index) {
-            out.events[index] = args.activeEvents[index];
-        }
-
         const Span<const StateTreeActiveState> active = args.active.View();
         walk.active = active.Mid(kept);
         walk.source = active.Left(args.sourceCount).Mid(kept);
@@ -276,6 +291,10 @@ bool StateTreeExecutionCore::SelectEntered(const SelectArgs& args, const WalkArg
         return SelectLinked(args, inner, entered, out);
     }
 
+    if (state.type == StateTreeStateType::LinkedAsset) {
+        return SelectLinkedAsset(args, inner, entered, out);
+    }
+
     switch (state.selectionBehavior) {
     case StateTreeStateSelectionBehavior::TryEnterState:
         return true;
@@ -435,6 +454,7 @@ bool StateTreeExecutionCore::FollowTransition(const StateTreeCompactTransition& 
     // 지금 선택을 활성으로 보고 마지막 선택 상태를 소스로 다시 고른다(UE SelectState).
     SelectArgs args{out.states};
     args.sourceCount = out.states.Num();
+    args.targetTree = tree_->id;
     args.target = transition.state;
     args.fallback = transition.fallback;
     args.reselectedCreatesNew =

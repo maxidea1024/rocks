@@ -84,7 +84,7 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     }
 
     // 9.3절: event 서술의 태그를 볼 수 없는 문맥으로는 시작하지 않는다.
-    if (!CheckTagDictionary()) {
+    if (!CheckTagDictionary(*templ_)) {
         return StateTreeRunStatus::Failed;
     }
 
@@ -124,6 +124,7 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
         state_.lastTickStatus = StateTreeRunStatus::Unset;
 
         SelectArgs args{state_.activeStates};
+        args.targetTree = tree_->id;
         args.target = startTarget;
         StateTreeSelectionResult selection;
         if (SelectState(args, selection)) {
@@ -312,8 +313,11 @@ StateTreeRunStatus StateTreeExecutionCore::TickPrelude(StringView function) noex
         return StateTreeRunStatus::Failed;
     }
 
-    if (!CheckTagDictionary()) {
-        return StateTreeRunStatus::Failed;
+    // 문맥은 호출마다 다를 수 있으므로 부른 에셋의 것도 다시 본다.
+    for (const UniquePtr<StateTreeInstanceTree>& tree : data_.trees_) {
+        if (!CheckTagDictionary(*tree->templ)) {
+            return StateTreeRunStatus::Failed;
+        }
     }
 
     state_.phase = StateTreeUpdatePhase::TickStateTree;
@@ -415,12 +419,25 @@ void StateTreeExecutionCore::TickEvaluators(float deltaTime) noexcept {
     const uint32 end = static_cast<uint32>(templ_->EvaluatorsBegin()) + templ_->EvaluatorsNum();
     for (uint32 index = templ_->EvaluatorsBegin(); index < end; ++index) {
         const StateTreeRuntimeEvaluator& evaluator = EvaluatorAt(index);
+        // 유지한 채 멈춘 전역을 다시 시작하기 전에 들어가기가 실패하면 시작하지 않은 채로 남는다.
+        if (!HasEntered(tree_->activeNodeIndex, index)) {
+            Log::Trace(LogStateTree,
+                       "  Skipped 'Tick' for evaluator that didn't get the TreeStart: '{Node}'",
+                       evaluator.NodeName());
+            return;
+        }
+
         static_cast<void>(CopyInputs(evaluator));
         Log::Trace(LogStateTree, "  Tick: '{Node}'", evaluator.NodeName());
         CallNode(StateTreeStateHandle::Invalid(), evaluator,
                  [&]() noexcept { evaluator.Tick(context_, deltaTime); });
         CopyOutputs(evaluator);
     }
+}
+
+bool StateTreeExecutionCore::IsGlobalTask(uint32 nodeIndex) const noexcept {
+    const uint32 begin = templ_->GlobalTasksBegin();
+    return nodeIndex >= begin && nodeIndex < begin + templ_->GlobalTasksNum();
 }
 
 uint32 StateTreeExecutionCore::NextStateId() noexcept {

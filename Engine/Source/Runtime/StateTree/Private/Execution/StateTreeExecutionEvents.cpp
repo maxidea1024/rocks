@@ -65,14 +65,14 @@ StateTreeSharedEvent StateTreeExecutionContext::NextEvent(uint64& sequence,
     return event != nullptr ? *event : nullptr;
 }
 
-bool StateTreeExecutionCore::CheckTagDictionary() const noexcept {
-    if (!templ_->NeedsTagDictionary() || context_.tags_ != nullptr) {
+bool StateTreeExecutionCore::CheckTagDictionary(const StateTreeTemplate& templ) const noexcept {
+    if (!templ.NeedsTagDictionary() || context_.tags_ != nullptr) {
         return true;
     }
 
     Log::Error(LogStateTree,
                "State Tree ({Asset}) needs a tag dictionary to match event tags ({Code})",
-               templ_->AssetName(), ErrorCodeName(ErrorCode::NotReady));
+               templ.AssetName(), ErrorCodeName(ErrorCode::NotReady));
     return false;
 }
 
@@ -83,7 +83,7 @@ bool StateTreeExecutionCore::EventMatches(const StateTreeEvent& event,
             return false;
         }
 
-        // 태그가 있는 서술은 Start·Tick이 사전을 확인했다(CheckTagDictionary).
+        // 태그가 있는 서술은 Start·Tick과 에셋 부르기가 사전을 확인했다(CheckTagDictionary).
         const tags::TagDictionary& dictionary = *context_.tags_;
         if (!dictionary.Matches(dictionary.FindById(event.tag.id),
                                 dictionary.FindById(desc.tag.id))) {
@@ -112,8 +112,8 @@ StateTreeExecutionCore::StateEvents(const SelectArgs& args, StateTreeStateHandle
     }
 
     // 자식 걷기도 경로 끝이라 isTarget이다. 요청의 event는 요청한 대상만 쓴다(UE 7213).
-    if (isTarget && handle == args.target && args.event.Get() != nullptr &&
-        EventMatches(*args.event, state.requiredEventToEnter)) {
+    if (isTarget && handle == args.target && tree_->id == args.targetTree &&
+        args.event.Get() != nullptr && EventMatches(*args.event, state.requiredEventToEnter)) {
         return EventCandidates::Single(args.event);
     }
 

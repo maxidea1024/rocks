@@ -73,6 +73,17 @@ void StateTreeActiveListeners::RemoveState(uint32 stateId) noexcept {
     }
 }
 
+void StateTreeActiveListeners::RemoveTree(uint32 tree) noexcept {
+    usize index = 0;
+    while (index < entries_.Size()) {
+        if (entries_[index]->tree == tree && !entries_[index]->removed) {
+            RemoveAt(index);
+        } else {
+            ++index;
+        }
+    }
+}
+
 void StateTreeActiveListeners::Clear() noexcept {
     CheckNotBroadcasting();
     while (!entries_.IsEmpty()) {

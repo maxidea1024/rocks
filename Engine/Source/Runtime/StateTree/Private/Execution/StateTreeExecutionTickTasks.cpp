@@ -23,27 +23,28 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
     }
 
     uint32 enabledTasks = 0;
-    TickEvaluators(deltaTime);
-
-    StateTreeTasksCompletionStatus globalStatus = GlobalTasksStatus();
-    // 9.8절: event가 있을 때만 도는 task는 부르는 순간의 대기열을 본다.
-    const bool tickGlobals =
-        templ_->HasGlobalTickTasks() ||
-        (data_.events_.HasEvents() && templ_->HasGlobalTickTasksOnlyOnEvents());
-    if (!globalStatus.HasAnyFailed() && tickGlobals) {
-        TickTaskRange(tree_->activeNodeIndex, StateTreeStateHandle::Invalid(),
-                      templ_->GlobalTasksBegin(), templ_->GlobalTasksNum(), globalStatus, true,
-                      deltaTime, 0);
-    }
-
-    const StateTreeTaskStatus globalTicked = globalStatus.CompletionStatus();
+    const StateTreeTaskStatus globalTicked = TickGlobals(deltaTime);
     if (globalTicked != StateTreeTaskStatus::Running) {
         RequestStop(StateTreeToRunStatus(globalTicked));
     } else {
         bool shouldTick = true;
+        // 실패로 더 보지 않는 frame이다(처음은 없음).
+        uint32 stoppedFrame = static_cast<uint32>(active.Frames().Size());
         for (uint32 index = 0; index < active.Num(); ++index) {
             const StateTreeStateHandle handle = active[index].state;
             const TreeScope tree(*this, active.TreeOf(index));
+            // 부른 tree의 전역이 끝나면 그 상태들과 더 깊은 frame은 돌지 않는다(10.10절).
+            if (index != 0 && active.BeginsTree(index) &&
+                TickGlobals(deltaTime) != StateTreeTaskStatus::Running) {
+                break;
+            }
+
+            // 상태가 실패하면 그 frame은 거기서 멈춘다. 더 깊은 frame의 task는 돌지 않지만 매개변수
+            // 복사와 부른 tree의 전역은 한다(UE와 같다).
+            if (active.FrameOf(index) == stoppedFrame) {
+                continue;
+            }
+
             const StateTreeCompactState& state = StateOf(handle);
             if (state.tasksNum != 0) {
                 Log::Trace(LogStateTree, "{Indent}State '{State}'", Indent(index + 1),
@@ -61,13 +62,15 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
                                   state.tasksNum, status, shouldTick, deltaTime, index + 1);
                 shouldTick = ticked && !status.HasAnyFailed();
                 if (!ticked) {
-                    break;
+                    stoppedFrame = active.FrameOf(index);
                 }
             }
         }
     }
 
-    // 결과 모으기(UE 4880–4921).
+    // 결과 모으기(UE 4880–4921). 부른 tree의 전역이 끝난 것은 이 Tick의 결과가 아니다. 전환 판정이
+    // 연결 상태의 결과로 옮긴다(CompleteCallers).
+    const bool calledCompleted = HasCompletedCalledTree();
     const StateTreeTaskStatus globalResult = GlobalTasksStatus().CompletionStatus();
     StateTreeRunStatus stateResult = StateTreeRunStatus::Running;
     for (uint32 index = 0; index < active.Num(); ++index) {
@@ -83,16 +86,33 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
         Log::Debug(LogStateTree, "Global tasks completed ({Status}), stopping the tree",
                    RunStatusName(globalRun));
         RequestStop(globalRun);
-    } else if (enabledTasks == 0 && stateResult == StateTreeRunStatus::Running) {
+    } else if (enabledTasks == 0 && stateResult == StateTreeRunStatus::Running &&
+               !calledCompleted) {
         // 켜진 task가 없으면 마지막 활성 상태가 끝난다(UE "No enabled tasks, done ticking").
         StateTreeTasksCompletionStatus last = StateTasksStatus(active.Num() - 1);
         last.SetCompletionStatus(StateTreeTaskStatus::Succeeded);
         stateResult = StateTreeRunStatus::Succeeded;
     }
 
-    state_.hasPendingCompletedState =
-        stateResult != StateTreeRunStatus::Running || globalResult != StateTreeTaskStatus::Running;
+    state_.hasPendingCompletedState = stateResult != StateTreeRunStatus::Running ||
+                                      globalResult != StateTreeTaskStatus::Running ||
+                                      calledCompleted;
     return stateResult;
+}
+
+StateTreeTaskStatus StateTreeExecutionCore::TickGlobals(float deltaTime) noexcept {
+    TickEvaluators(deltaTime);
+    StateTreeTasksCompletionStatus status = GlobalTasksStatus();
+    // 9.8절: event가 있을 때만 도는 task는 부르는 순간의 대기열을 본다.
+    const bool wantsTick = templ_->HasGlobalTickTasks() ||
+                           (data_.events_.HasEvents() && templ_->HasGlobalTickTasksOnlyOnEvents());
+    if (!status.HasAnyFailed() && wantsTick) {
+        TickTaskRange(tree_->activeNodeIndex, StateTreeStateHandle::Invalid(),
+                      templ_->GlobalTasksBegin(), templ_->GlobalTasksNum(), status, true, deltaTime,
+                      0);
+    }
+
+    return status.CompletionStatus();
 }
 
 bool StateTreeExecutionCore::TickTaskRange(StateTreeIndex16 entered, StateTreeStateHandle owner,

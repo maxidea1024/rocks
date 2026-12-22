@@ -56,22 +56,18 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
     }
 
     StateTreeRunStatus result = StateTreeRunStatus::Running;
-    // 나가기가 전역을 Sustained로 멈췄으면 첫 상태 전에 다시 시작한다(UE 3738–3748).
-    if (!tree_->haveEntered) {
-        StateTreeTransitionResult globalTransition = transition;
-        globalTransition.currentState = StateTreeStateHandle::Invalid();
-        globalTransition.changeType = StateTreeStateChangeType::Sustained;
-        result = StateTreePriorityRunStatus(result, StartGlobals(globalTransition));
-        if (result == StateTreeRunStatus::Failed) {
-            state_.hasPendingCompletedState = true;
-            return result;
-        }
-    }
-
     bool targetReached = false;
     for (uint32 index = 0; index < selection.states.Num(); ++index) {
         const StateTreeActiveState selected = selection.states[index];
         const TreeScope tree(*this, selection.states.TreeOf(index));
+        // 나가기가 전역을 Sustained로 멈췄으면 그 tree의 첫 상태 전에 다시 시작한다(UE 3738–3748).
+        if (!tree_->haveEntered && selection.states.BeginsTree(index)) {
+            result = StateTreePriorityRunStatus(result, RestartGlobals(transition));
+            if (result == StateTreeRunStatus::Failed) {
+                break;
+            }
+        }
+
         const bool common = active.Contains(selected.id);
         targetReached = targetReached || selected.id == selection.target.id;
         const bool sustained = common && targetReached;
@@ -180,6 +176,9 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
         }
     }
 
+    // 들어가지 못했거나 선택이 버린 실행 tree다. 전역 노드가 임시 자리를 쓸 수 있으므로 먼저
+    // 닫는다.
+    CloseUnusedTrees(nullptr);
     // 옮겨 가지 않은 임시 자리는 쓸 데가 없다(8.6절).
     selectedParameters_.Empty();
     // Start의 선택은 event를 소비하지 않는다(9.7절). 전환의 선택은 이미 소비했다.
@@ -225,48 +224,23 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
             break;
         }
 
-        const TreeScope tree(*this, active.TreeOf(index - 1));
-        const StateTreeCompactState& state = StateOf(exiting.state);
-        transition.currentState = exiting.state;
-        transition.changeType =
-            common ? StateTreeStateChangeType::Sustained : StateTreeStateChangeType::Changed;
-        Log::Debug(LogStateTree, "{Indent}State '{State}' ({ChangeType})", Indent(index),
-                   StateNameOf(exiting.state), ChangeTypeName(transition.changeType));
-
-        // 들어가기를 부른 task만 역순으로 나간다.
-        StateTreeExecutionFrame& frame = FrameOf(index - 1);
-        const uint32 tasksEnd = static_cast<uint32>(state.tasksBegin) + state.tasksNum;
-        const uint32 enteredEnd = StateTreeEnteredEnd(frame.activeNodeIndex);
-        const uint32 end = enteredEnd < tasksEnd ? enteredEnd : tasksEnd;
-        for (uint32 nodeIndex = end; nodeIndex > state.tasksBegin; --nodeIndex) {
-            const StateTreeRuntimeTask& task = TaskAt(nodeIndex - 1);
-            if (!task.TaskEnabled()) {
-                Log::Trace(LogStateTree, "{Indent}Skipped 'ExitState' for disabled Task: '{Node}'",
-                           Indent(1), task.NodeName());
-            } else if (!common || task.ShouldStateChangeOnReselect()) {
-                Log::Debug(LogStateTree, "{Indent}Task '{Node}'.ExitState()", Indent(index),
-                           task.NodeName());
-                CallNode(exiting.state, task,
-                         [&]() noexcept { task.ExitState(context_, transition); });
-                CopyOutputs(task);
-            }
-
-            frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
-        }
-
-        if (state.hasStateChangeConditions) {
-            CallStateChangeConditions(exiting.state, ConditionEvent::ExitState, transition,
-                                      StateTreeRunStatus::Unset);
-        }
-
-        if (!common) {
-            PopStateSlots();
-            PopActiveState();
+        // 뺀 뒤에는 읽을 수 없으므로 먼저 적는다.
+        const uint32 tree = active.TreeOf(index - 1);
+        const bool beginsLinkedTree = index != 1 && active.BeginsTree(index - 1);
+        const StateTreeStateHandle root = active.Frames()[active.FrameOf(index - 1)].rootState;
+        {
+            const TreeScope scope(*this, tree);
+            ExitActiveState(index - 1, common, transition);
         }
 
         if (common && exiting.id == selection->target.id) {
             reachedEnd = false;
             break;
+        }
+
+        // 부른 tree의 첫 상태까지 나갔다(UE ExitPreviousFrame).
+        if (beginsLinkedTree) {
+            LeaveTree(tree, root, selection, transition);
         }
     }
 
@@ -287,6 +261,47 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
         // 시작한다. 전역 자리는 둔다.
         globalTransition.changeType = StateTreeStateChangeType::Sustained;
         StopGlobals(globalTransition);
+    }
+}
+
+void StateTreeExecutionCore::ExitActiveState(uint32 activeIndex, bool sustained,
+                                             StateTreeTransitionResult& transition) noexcept {
+    const StateTreeActiveState exiting = state_.activeStates[activeIndex];
+    const StateTreeCompactState& state = StateOf(exiting.state);
+    transition.currentState = exiting.state;
+    transition.changeType =
+        sustained ? StateTreeStateChangeType::Sustained : StateTreeStateChangeType::Changed;
+    Log::Debug(LogStateTree, "{Indent}State '{State}' ({ChangeType})", Indent(activeIndex + 1),
+               StateNameOf(exiting.state), ChangeTypeName(transition.changeType));
+
+    // 들어가기를 부른 task만 역순으로 나간다.
+    StateTreeExecutionFrame& frame = FrameOf(activeIndex);
+    const uint32 tasksEnd = static_cast<uint32>(state.tasksBegin) + state.tasksNum;
+    const uint32 enteredEnd = StateTreeEnteredEnd(frame.activeNodeIndex);
+    const uint32 end = enteredEnd < tasksEnd ? enteredEnd : tasksEnd;
+    for (uint32 nodeIndex = end; nodeIndex > state.tasksBegin; --nodeIndex) {
+        const StateTreeRuntimeTask& task = TaskAt(nodeIndex - 1);
+        if (!task.TaskEnabled()) {
+            Log::Trace(LogStateTree, "{Indent}Skipped 'ExitState' for disabled Task: '{Node}'",
+                       Indent(1), task.NodeName());
+        } else if (!sustained || task.ShouldStateChangeOnReselect()) {
+            Log::Debug(LogStateTree, "{Indent}Task '{Node}'.ExitState()", Indent(activeIndex + 1),
+                       task.NodeName());
+            CallNode(exiting.state, task, [&]() noexcept { task.ExitState(context_, transition); });
+            CopyOutputs(task);
+        }
+
+        frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
+    }
+
+    if (state.hasStateChangeConditions) {
+        CallStateChangeConditions(exiting.state, ConditionEvent::ExitState, transition,
+                                  StateTreeRunStatus::Unset);
+    }
+
+    if (!sustained) {
+        PopStateSlots();
+        PopActiveState();
     }
 }
 

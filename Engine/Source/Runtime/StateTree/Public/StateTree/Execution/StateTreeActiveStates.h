@@ -82,6 +82,21 @@ public:
         return frames_[FrameOf(index)].tree;
     }
 
+    // frame번 frame이 자기 실행 tree의 첫 frame인지다(범위 밖이면 Fatal). 앞 frame의 상태가 부른
+    // Subtree의 frame은 아니다.
+    bool IsTreeRoot(uint32 frame) const noexcept;
+
+    // index번 상태가 자기 실행 tree의 첫 상태인지다(index가 Num() 이상이면 Fatal). 그 tree의 전역
+    // 노드는 이 상태보다 먼저 돈다.
+    bool BeginsTree(uint32 index) const noexcept;
+
+    // 실행 tree tree의 첫 frame 번호다(없으면 frame 수).
+    uint32 FirstFrameOf(uint32 tree) const noexcept;
+
+    bool HasTree(uint32 tree) const noexcept {
+        return FirstFrameOf(tree) != frameCount_;
+    }
+
     void Reset() noexcept {
         num_ = 0;
         frameCount_ = 0;

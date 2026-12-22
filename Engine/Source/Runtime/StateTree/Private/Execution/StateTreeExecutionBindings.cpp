@@ -90,7 +90,7 @@ bool StateTreeExecutionCore::CopyCurrentBindings(StateTreeIndex16 batch) noexcep
     return CopyBatch(batch, BindingTarget(node)) == StateTreeCopyBatchResult::Copied;
 }
 
-void StateTreeExecutionCore::CopyAllBindingsOnExit() noexcept {
+void StateTreeExecutionCore::CopyGlobalBindingsOnExit() noexcept {
     // 들어가기를 받은 노드만(번호 ≤ activeNodeIndex), 꺼진 task도 복사한다(UE :3245–3332).
     const uint32 evaluatorsEnd =
         static_cast<uint32>(templ_->EvaluatorsBegin()) + templ_->EvaluatorsNum();
@@ -109,10 +109,17 @@ void StateTreeExecutionCore::CopyAllBindingsOnExit() noexcept {
             static_cast<void>(CopyInputs(task));
         }
     }
+}
 
+void StateTreeExecutionCore::CopyAllBindingsOnExit() noexcept {
+    CopyGlobalBindingsOnExit();
     const StateTreeActiveStates& active = state_.activeStates;
     for (uint32 index = 0; index < active.Num(); ++index) {
         const TreeScope tree(*this, active.TreeOf(index));
+        if (index != 0 && active.BeginsTree(index)) {
+            CopyGlobalBindingsOnExit();
+        }
+
         const StateTreeCompactState& state = StateOf(active[index].state);
         CopyLinkedParameters(active[index].state);
         const uint32 tasksEnd = static_cast<uint32>(state.tasksBegin) + state.tasksNum;
@@ -232,8 +239,17 @@ bool StateTreeExecutionCore::IsInNewFrame(StateTreeStateHandle state) const noex
         return selected.Frames()[0].rootState != state_.rootState;
     }
 
-    // 부른 연결 상태가 그대로면 frame도 그대로다.
-    return !state_.activeStates.Contains(selected[selected.Frames()[frame].statesBegin - 1u].id);
+    // 부른 연결 상태와 뿌리가 그대로면 frame도 그대로다.
+    const StateTreeActiveStates& active = state_.activeStates;
+    const uint32 caller =
+        active.IndexOfReverse(selected[selected.Frames()[frame].statesBegin - 1u].id);
+    if (caller == active.Num()) {
+        return true;
+    }
+
+    const uint32 activeFrame = active.FrameOf(caller) + 1;
+    return activeFrame >= active.Frames().Size() ||
+           active.Frames()[activeFrame].rootState != selected.Frames()[frame].rootState;
 }
 
 bool StateTreeExecutionCore::FindSourceRoot(StateTreeDataHandle handle, TypeId type, void*& memory,
@@ -260,7 +276,7 @@ bool StateTreeExecutionCore::FindSourceRoot(StateTreeDataHandle handle, TypeId t
         return memory != nullptr;
     }
     case StateTreeDataSourceType::GlobalParameterData:
-        return OpenParameterSource(&data_.globalParameters_, type, memory);
+        return OpenParameterSource(TreeParameters(), type, memory);
     case StateTreeDataSourceType::StateParameterData:
     case StateTreeDataSourceType::SubtreeParameterData:
         return OpenParameterSource(FindStateParameters(handle.state), type, memory);

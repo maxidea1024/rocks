@@ -76,8 +76,9 @@ const StateTreeActiveState*
 StateTreeExecutionCore::ParameterCaller(const StateTreeActiveStates& path,
                                         uint32 index) const noexcept {
     const uint32 frame = path.FrameOf(index);
-    return frame != 0 && StateAt(path, index).parameterDataHandle.source ==
-                             StateTreeDataSourceType::SubtreeParameterData
+    // tree의 첫 frame이 바로 든 Subtree는 부른 연결 상태가 없다.
+    return !path.IsTreeRoot(frame) && StateAt(path, index).parameterDataHandle.source ==
+                                          StateTreeDataSourceType::SubtreeParameterData
                ? &path[path.Frames()[frame].statesBegin - 1u]
                : nullptr;
 }

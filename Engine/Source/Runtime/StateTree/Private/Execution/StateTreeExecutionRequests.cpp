@@ -156,16 +156,18 @@ void StateTreeExecutionCore::QueueRequest(const StateTreeTransitionRequest& requ
         return;
     }
 
-    // 소스는 지금 콜백 중인 상태, 없으면 뿌리다(UE 2229–2230).
-    uint32 sourceStateId = active.IdOf(context_.currentState_, CurrentTreeId());
-    if (sourceStateId == 0) {
-        sourceStateId = active[0].id;
+    // 소스는 지금 콜백 중인 상태, 없으면 지금 tree의 첫 상태다(UE 2229–2230). 고르는 중인 tree에는
+    // 아직 활성 상태가 없으므로 소비할 때 찾는다.
+    const uint32 tree = CurrentTreeId();
+    uint32 sourceStateId = active.IdOf(context_.currentState_, tree);
+    if (sourceStateId == 0 && active.HasTree(tree)) {
+        sourceStateId = active[active.Frames()[active.FirstFrameOf(tree)].statesBegin].id;
     }
 
     Log::Debug(LogStateTree, "Request transition to '{Target}' at priority {Priority}",
                StateNameOf(request.targetState), StateTreeRequestPriorityName(request.priority));
     state_.pendingRequests[state_.pendingRequestCount] =
-        StateTreePendingTransitionRequest{sourceStateId, request};
+        StateTreePendingTransitionRequest{sourceStateId, tree, request};
     ++state_.pendingRequestCount;
     data_.WakeFor(StateTreeTickReason::TransitionRequest);
 }
@@ -177,15 +179,20 @@ void StateTreeExecutionCore::ConsumePendingRequests() noexcept {
     const uint32 count = state_.pendingRequestCount;
     for (uint32 index = 0; index < count; ++index) {
         const StateTreePendingTransitionRequest& pending = state_.pendingRequests[index];
-        const uint32 source = state_.activeStates.IndexOfReverse(pending.sourceStateId);
-        if (source == state_.activeStates.Num()) {
+        const StateTreeActiveStates& active = state_.activeStates;
+        uint32 source = active.Num();
+        if (pending.sourceStateId != 0) {
+            source = active.IndexOfReverse(pending.sourceStateId);
+        } else if (active.HasTree(pending.tree)) {
+            source = active.Frames()[active.FirstFrameOf(pending.tree)].statesBegin;
+        }
+
+        if (source == active.Num()) {
             continue;
         }
 
-        // 대상은 소스 상태가 든 tree의 상태다.
-        const TreeScope tree(*this, state_.activeStates.TreeOf(source));
-
-        static_cast<void>(RequestTransition(pending.sourceStateId, pending.request.targetState,
+        const TreeScope tree(*this, pending.tree);
+        static_cast<void>(RequestTransition(active[source].id, pending.request.targetState,
                                             pending.request.priority, pending.request.fallback,
                                             StateTreeTransitionChangeTypeRules::Default));
     }

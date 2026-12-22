@@ -250,7 +250,7 @@ patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 
 **매개변수(SR4c2a)**
 
 - Subtree의 매개변수는 부르는 쪽이 채우므로 binding의 대상이 될 수 없다. Error `State Tree ({Asset}) {Owner}: subtree parameters can't be bound, the linked state provides them`이다.
-- 연결 상태의 매개변수는 컴파일이 Subtree의 서술과 기본값에서 만들고, `parameterOverrides`에 든 id의 값만 `parameters`에서 가져온다. 편집기가 `parameters`의 서술을 늦게 고쳐도 결과의 배치는 늘 Subtree와 같다. override의 id가 Subtree에 없거나 값을 옮길 수 없으면 Warning `State Tree ({Asset}) state ({State}) parameter override {Id} does not match subtree '{Target}'. The default value is used`다(SRD84).
+- 연결 상태의 매개변수는 컴파일이 Subtree의 서술과 기본값에서 만들고, `parameterOverrides`에 든 id의 값만 `parameters`에서 가져온다. 편집기가 `parameters`의 서술을 늦게 고쳐도 결과의 배치는 늘 Subtree와 같다. override의 id가 Subtree에 없거나 값을 옮길 수 없으면 Warning `State Tree ({Asset}) state ({State}) parameter override {Id} does not match {Kind} '{Target}'. The default value is used`다(SRD84). `{Kind}`는 `subtree`이고 LinkedAsset 상태에서는 `linked asset`이다.
 - 연결 상태의 매개변수에는 binding을 걸 수 있다(`parametersId`가 대상). binding은 override보다 나중이므로 override한 값도 덮는다.
 - Subtree의 매개변수 handle은 종류가 `SubtreeParameterData`이고, Subtree 안의 노드는 이것을 소스로 읽는다. frame이 연결 상태 아래면 그 연결 상태의 묶음(고르는 중이면 선택의 것 먼저)이고, 아니면(태그로 시작했거나 전환이 바로 골랐다) Subtree 자신의 기본값 자리다. 연결 상태 아래의 Subtree는 자기 값을 만들지 않고 자리만 비워 둔다(자리 번호는 부르는 방법과 상관없이 같다). 그래서 Subtree 안에서 property ref로 쓴 값은 연결 상태의 묶음에 남는다.
 - 연결 상태의 `parameters`에 있지만 `parameterOverrides`에 없는 값은 쓰지 않는다. 다른 종류의 상태에 있는 `parameterOverrides`도 쓰지 않는다. 연결 상태의 `parametersId`는 `parameters`가 비어 있지 않거나 id를 준 때만 id 검사에 든다(8.3절과 같은 규칙).
@@ -314,9 +314,9 @@ data.AddLinkedTemplate(combatTemplate);
 - 실행 tree는 지금 도는 에셋 하나의 몫이다: template, 전역 자리, 전역 task의 완료 bit, 전역 노드를 어디까지 시작했는지, 전역 매개변수를 넘긴 연결 상태의 실행 id. 첫 tree는 Start가 만들고, LinkedAsset 상태를 고를 때마다 하나씩 는다.
 - frame은 자기 tree의 번호(실행 안에서 겹치지 않는 id)를 가진다. Linked 상태가 연 frame은 부모 frame과 같은 tree다. handle(상태·노드·자리·복사 묶음 번호)은 tree 안에서만 뜻이 있으므로, 실행기는 "지금 tree"를 정하고 읽는다. 경로를 도는 loop는 상태마다 그 frame의 tree로 바꾼다(SRD86).
 - 같은 에셋의 tree가 둘일 수 있다. 연결 상태를 새로 들어가면 고르는 동안 옛 tree와 새 tree가 함께 있다. 그래서 template이 아니라 tree id로 구별한다.
-- tree id가 새로 붙는 곳: 약한 문맥, delegate listener와 알림(dispatcher 번호는 tree 안의 번호다), 판정 밖 전환 요청. 상태 실행 id를 가진 것은 그 상태의 frame에서 tree를 찾는다.
+- tree id가 새로 붙는 곳: 약한 문맥, delegate listener와 알림(dispatcher 번호는 tree 안의 번호다), 판정 밖 전환 요청. 상태 실행 id를 가진 것은 그 상태의 frame에서 tree를 찾는다. 아직 활성 상태가 없는 tree의 전역 노드가 낸 요청은 소스를 비워 두고, 소비할 때 그 tree의 첫 상태를 소스로 쓴다. 그때 tree가 없으면 버린다. Start가 첫 상태를 고르는 동안의 요청은 5.4절 3대로 Warning 뒤 버린다(UE와 같다).
 - 실행 runtime data(10.8절)는 template마다 한 벌이고 tree가 없어져도 남는다. 같은 에셋을 다시 부르면 이어 쓴다.
-- 밖에서 읽는 `StateTreeInstanceData::GetMutable(handle)`과 `GetMutableExecutionRuntime(index)`는 첫 tree를 읽는다. 부른 에셋의 것은 template을 함께 주는 overload로 읽는다. 그 template의 활성 tree가 없으면 nullptr이다(실행 runtime data는 있으면 준다).
+- 밖에서 읽는 `StateTreeInstanceData::GetMutable(handle)`과 `GetMutableExecutionRuntime(index)`는 첫 tree를 읽는다. 부른 에셋의 것은 template을 함께 주는 overload로 읽는다. 그 template의 활성 tree가 없으면 nullptr이다(실행 runtime data는 있으면 준다). 활성 상태의 번호를 읽을 template은 `TemplateOf(frame.tree)`로 찾는다.
 
 **template 찾기**
 
@@ -339,26 +339,26 @@ data.AddLinkedTemplate(combatTemplate);
    - 같은 에셋이 이미 고른 경로에 있다: `State Tree ({Asset}) state '{State}' can't recursively enter linked asset '{Target}'`(SRD87)
    - frame 수를 넘는다: 10.9절 문구의 subtree 자리에 에셋 이름
    - 스키마 클래스나 문맥 data 서술이 첫 tree와 다르다: `… linked asset '{Target}' does not have a compatible schema`
-   - 전역 매개변수의 배치가 이 상태의 매개변수와 다르다: `… parameters don't match linked asset '{Target}'. Compile '{Asset}' again`(SRD89)
+   - 전역 매개변수의 배치가 이 상태의 매개변수와 다르다: `… parameters don't match linked asset '{Target}'. Compile the calling asset again`(SRD89)
    - 태그 사전이 필요한데 문맥에 없다
 3. 외부 data를 모은다. 실패는 Debug 로그 뒤 이 상태의 실패다(UE VeryVerbose). 선택 data가 없는 것은 tree의 오류가 아니다.
-4. 전역 자리를 만들고 evaluator와 전역 task를 바로 시작한다(변화 종류 Changed). 부른 에셋의 condition이 고르는 동안 evaluator의 값을 읽기 때문이다. 결과가 Running이 아니면 바로 멈추고 이 상태는 실패다.
+4. 전역 자리를 만들고 evaluator와 전역 task를 바로 시작한다(변화 종류 Changed). 부른 에셋의 condition이 고르는 동안 evaluator의 값을 읽기 때문이다. 이때와 외부 data를 모으는 동안 낸 전환 요청은 다음 판정으로 미룬다. 결과가 Running이 아니면 바로 멈추고 이 상태는 실패다.
 5. 부른 에셋의 뿌리 상태를 걷는다. 실패하면 4에서 시작한 것을 Stopped로 멈추고 tree를 없앤다.
 
 - 고르다 만 tree는 남기지 않는다. 실패한 걷기는 자기가 연 tree를 역순으로 닫는다. 다른 전환이 앞선 선택을 밀어내면 앞선 선택만 쓰던 tree를 닫는다. TryFollowTransitions로 버린 tree는 그 선택이 끝날 때 닫는다.
-- 대상의 frame 찾기(10.9절 선택 1)는 소스와 같은 tree의 frame 안에서만 한다. 부른 에셋 안의 전환은 그 에셋의 상태만 가리킨다. 뿌리를 찾지 못하면 그 tree의 첫 frame의 뿌리를 바꾸고 tree는 그대로 둔다(SRD22를 tree마다로 넓힌 것 — SRD90).
+- 대상의 frame 찾기(10.9절 선택 1)는 전환이 속한 tree의 frame 안에서만 한다. 따라가던 전환이 다른 에셋까지 들어간 뒤 같은 상태의 다른 전환을 보면 소스가 더 깊은 tree에 있으므로, 전환이 속한 tree의 frame까지 먼저 올라간다. 부른 에셋 안의 전환은 그 에셋의 상태만 가리킨다. 뿌리를 찾지 못하면 그 tree의 첫 frame의 뿌리를 바꾸고 tree는 그대로 둔다(SRD22를 tree마다로 넓힌 것 — SRD90).
 
 **들어가기·나가기**
 
 - 들어갈 때는 4에서 시작한 전역을 다시 시작하지 않는다. tree를 활성으로 옮기기만 한다.
-- frame의 마지막 상태가 나간 뒤, 그 frame이 새 선택에 없으면 tree의 전역을 Changed로 멈추고 tree를 없앤다. frame의 뿌리 상태까지 Sustained로 나갔으면 전역도 Sustained로 멈추고, 들어가기가 Sustained로 다시 시작한다. 첫 tree의 지금 규칙(4.9절 2)과 같다.
+- frame의 마지막 상태가 나간 뒤, 그 frame이 새 선택에 없으면 tree의 전역을 Changed로 멈추고 tree를 없앤다. frame의 뿌리 상태까지 Sustained로 나갔으면 전역도 Sustained로 멈추고, 들어가기가 Sustained로 다시 시작한다. 그 앞에서 들어가기가 실패하면 시작하지 않은 채로 남고, 시작하지 않은 evaluator와 전역 task는 Tick을 받지 않는다(UE는 evaluator의 Tick을 부른다). 첫 tree의 지금 규칙(4.9절 2)과 같다.
 - 나가기 처음의 전체 복사는 frame 순서로 그 tree의 전역 노드를 상태보다 먼저 한다.
 - Tree의 Stop도 같은 길이다: 상태와 전역이 가장 깊은 frame부터 나간다.
 
 **Tick·완료**
 
-- frame 순서로, tree의 첫 frame이면 그 상태들 앞에 evaluator와 전역 task를 돈다. 전역 task가 끝났으면 그 frame의 상태와 더 깊은 frame은 이번 Tick에 돌지 않는다.
-- 첫 tree의 전역 task가 끝나면 전체가 끝난다(지금과 같다). 부른 tree의 전역 task가 끝나면 부른 연결 상태가 그 결과로 끝나고, 그 상태의 완료 전환이 돈다. 완료 판정은 뿌리 쪽부터 보며 frame마다 전역을 상태보다 먼저 본다.
+- frame 순서로, tree의 첫 frame이면 그 상태들 앞에 evaluator와 전역 task를 돈다. 전역 task가 끝났으면 그 frame의 상태와 더 깊은 frame은 이번 Tick에 돌지 않는다. 앞 상태의 task가 실패해 그 frame이 멈춰도 더 깊은 frame은 매개변수 복사와 부른 tree의 전역까지 하고 상태 task만 돌지 않는다(UE와 같다).
+- 첫 tree의 전역 task가 끝나면 전체가 끝난다(지금과 같다). 부른 tree의 전역 task가 끝나면 부른 연결 상태가 그 결과로 끝나고, 그 상태의 완료 전환이 돈다. 옮기는 때는 전환 판정이라 그 Tick의 결과는 Running이고 `StateCompleted`를 부르지 않는다(UE와 같다). 연결 상태의 task가 먼저 끝냈으면 그 결과를 둔다. 갱신 밖에서 끝난 것(약한 문맥의 `FinishTask`)은 다음 갱신의 판정이 옮긴다. 완료 판정은 뿌리 쪽부터 보며 frame마다 전역을 상태보다 먼저 본다.
 - 전환 판정 순서는 가장 깊은 frame부터이고, frame마다 상태(잎부터) 뒤에 그 tree의 전역 전환 task다.
 - 일정 tick은 도는 모든 tree의 전역 노드가 요구하는 것을 합친다. 재워도 되는지는 첫 tree의 스키마가 정한다.
 - event 대기열·난수·상태 실행 id는 모든 tree가 함께 쓴다.
@@ -366,7 +366,7 @@ data.AddLinkedTemplate(combatTemplate);
 **외부 data**
 
 - 문맥 data는 첫 tree의 것을 함께 쓴다(서술이 같아야 부를 수 있다).
-- 외부 data는 문맥 하나가 template마다 한 번 모은다. 문맥의 자리는 128개이고 문맥 data와 모든 template의 외부 data가 나눠 쓴다. 넘으면 그 tree를 열지 못한다(Error, SRD88). template 하나의 컴파일 상한은 64 그대로다. Tick의 처음에는 도는 모든 tree의 것을 모은다. 실패하면 지금처럼 그 호출이 실패한다.
+- 외부 data는 문맥 하나가 template마다 한 번 모은다. 문맥의 자리는 128개이고 문맥 data와 모든 template의 외부 data가 나눠 쓴다. 넘으면 그 tree를 열지 못한다(Error `State Tree ({Tree}) can't collect external data: more than {Views} context and external data values or {Trees} trees would share one execution context`, SRD88). 묶음은 문맥 하나에 16개이고, 첫 tree의 template이 늘 하나를 쓴다. 그 밖에는 외부 data가 있는 template만 쓴다. template 하나의 컴파일 상한은 64 그대로다. Tick의 처음에는 도는 모든 tree의 것을 모은다. 실패하면 지금처럼 그 호출이 실패한다.
 
 **전역 매개변수**
 
@@ -377,7 +377,7 @@ data.AddLinkedTemplate(combatTemplate);
 |---|---|---|
 | SRD86 | 에셋마다의 실행 몫을 frame에서 떼어 실행 tree로 둔다 | UE는 frame이 전역 자리의 번호를 저마다 베껴 가진다. 한곳에 두면 같은 에셋의 frame 여럿이 어긋나지 않고, 첫 tree와 부른 tree가 같은 코드로 돈다 |
 | SRD87 | 고른 경로에 같은 에셋은 한 번만 온다 | UE는 (에셋, 뿌리)로 비교해, 뿌리가 바뀐 에셋을 다시 부를 수 있다. 그 경우는 서로 부르는 순환이고, 번호만으로 상태를 말하는 로그·조회가 모호해진다 |
-| SRD88 | 외부 data 자리는 문맥에 128개이고 모든 template이 나눠 쓴다(SRD44를 다시 본 결과) | 문맥은 호출마다 만들므로 할당하지 않는다. 3 KB의 stack이다. 넘으면 Error로 알린다 |
+| SRD88 | 외부 data 자리는 문맥에 128개이고 모든 template이 나눠 쓴다(SRD44를 다시 본 결과) | 문맥은 호출마다 만들므로 할당하지 않는다. 묶음 표까지 약 3 KB의 stack이다. 넘으면 Error로 알린다 |
 | SRD89 | 매개변수 배치가 다르면 부르지 않는다 | 부른 에셋만 고치고 부르는 에셋을 다시 컴파일하지 않으면 생긴다. UE는 `check`이고 출시 빌드에서는 잘못된 메모리를 읽는다 |
 | SRD90 | 부른 tree 안에서 다른 맨 위 상태로 가도 전역은 계속 돈다 | UE는 새 frame을 만들고 시작 여부만 넘긴다. 결과(전역이 멈추지 않음)는 같고, 전역 instance가 기본값으로 돌아가는 부작용이 없다(SRD22와 같은 까닭) |
 

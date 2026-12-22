@@ -55,6 +55,10 @@ public:
     // 활성에서 빠진 상태의 항목을 지운다. 알리는 동안 부르면 Fatal이다.
     void RemoveState(uint32 stateId) noexcept;
 
+    // 없어지는 실행 tree의 항목을 뺀다. 알리는 동안에도 부를 수 있다(전환 task의 콜백 안에서 고르다
+    // 만 tree).
+    void RemoveTree(uint32 tree) noexcept;
+
     // 모두 지운다. 알리는 동안 부르면 Fatal이다.
     void Clear() noexcept;
 

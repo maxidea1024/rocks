@@ -75,15 +75,14 @@ void StateTreeExecutionContext::OpenDataViews() noexcept {
     }
 
     dataViews_.Clear();
-    externalCollection_ = ExternalCollection::NotCollected;
+    externalSets_.Clear();
     dataViewsTemplate_ = templ;
     if (templ == nullptr) {
         return;
     }
 
-    // 컴파일이 문맥 + 외부 수를 StateTreeMaxDataViews 이하로 지킨다(6.3절).
-    const usize count = templ->ContextDataDescs().Size() + templ->ExternalDataDescs().Size();
-    for (usize index = 0; index < count; ++index) {
+    // 컴파일이 StateTreeMaxDataViews 이하로 지킨다(6.3절).
+    for (usize index = 0; index < templ->ContextDataDescs().Size(); ++index) {
         dataViews_.PushBack(StateTreeDataView{});
     }
 }
@@ -153,16 +152,41 @@ void StateTreeExecutionContext::SetExternalDataCollector(
     collector_ = collector;
 }
 
-bool StateTreeExecutionContext::IsExternalDataReady() const noexcept {
-    return externalCollection_ == ExternalCollection::Succeeded &&
-           dataViewsTemplate_ == data_.Template();
+const StateTreeTemplate* StateTreeExecutionContext::CurrentTemplate() const noexcept {
+    const StateTreeExecutionCore* const core = CallbackCore();
+    return core != nullptr ? &core->CurrentTemplate() : data_.Template();
 }
 
-bool StateTreeExecutionContext::ExternalDescIndex(const StateTreeExternalDataHandle& handle,
-                                                  usize& index) const noexcept {
+const StateTreeExecutionContext::ExternalDataSet*
+StateTreeExecutionContext::FindExternalSet(const StateTreeTemplate* templ) const noexcept {
+    for (const ExternalDataSet& set : externalSets_) {
+        if (set.templ.Get() == templ) {
+            return &set;
+        }
+    }
+
+    return nullptr;
+}
+
+bool StateTreeExecutionContext::IsExternalDataReady() const noexcept {
+    const StateTreeTemplate* const root = data_.Template();
+    const ExternalDataSet* const rootSet = FindExternalSet(root);
+    if (dataViewsTemplate_ != root || rootSet == nullptr || !rootSet->collected) {
+        return false;
+    }
+
+    // 외부 data가 없는 에셋은 결과를 남기지 않는다(첫 tree만 남긴다).
+    const StateTreeTemplate* const current = CurrentTemplate();
+    const ExternalDataSet* const set = FindExternalSet(current);
+    return set != nullptr ? set->collected : current->ExternalDataDescs().IsEmpty();
+}
+
+const StateTreeDataDesc*
+StateTreeExecutionContext::FindExternalDesc(const StateTreeExternalDataHandle& handle,
+                                            StateTreeDataView& view) const noexcept {
     // UE GetExternalDataPtr: 무효 handle은 콜백 검사 앞에서 빈 값이다.
     if (handle.data.source == StateTreeDataSourceType::None) {
-        return false;
+        return nullptr;
     }
 
     if (currentNode_ == nullptr) {
@@ -179,54 +203,55 @@ bool StateTreeExecutionContext::ExternalDescIndex(const StateTreeExternalDataHan
                         "collection");
     }
 
-    const Span<const StateTreeDataDesc> descs = dataViewsTemplate_->ExternalDataDescs();
-    if (handle.data.index >= descs.Size() || descs[handle.data.index].type != handle.type) {
+    const StateTreeTemplate* const templ = CurrentTemplate();
+    const Span<const StateTreeDataDesc> descs = templ->ExternalDataDescs();
+    const ExternalDataSet* const set = FindExternalSet(templ);
+    if (set == nullptr || handle.data.index >= descs.Size() ||
+        descs[handle.data.index].type != handle.type) {
         platform::Fatal("StateTreeExecutionContext external data handle does not match the tree");
     }
 
-    index = handle.data.index;
-    return true;
+    view = dataViews_[static_cast<usize>(set->begin) + handle.data.index];
+    return &descs[handle.data.index];
 }
 
 StateTreeDataView
 StateTreeExecutionContext::ExternalData(const StateTreeExternalDataHandle& handle) const noexcept {
-    usize index = 0;
-    if (!ExternalDescIndex(handle, index)) {
-        return StateTreeDataView{};
-    }
-
-    return dataViews_[dataViewsTemplate_->ContextDataDescs().Size() + index];
+    StateTreeDataView view;
+    static_cast<void>(FindExternalDesc(handle, view));
+    return view;
 }
 
 void* StateTreeExecutionContext::ExternalStructOfType(const StateTreeExternalDataHandle& handle,
                                                       TypeId type) const noexcept {
-    usize index = 0;
-    if (!ExternalDescIndex(handle, index)) {
+    StateTreeDataView view;
+    const StateTreeDataDesc* const desc = FindExternalDesc(handle, view);
+    if (desc == nullptr) {
         return nullptr;
     }
 
     // 종류는 template 서술로 본다 — 빈 선택 data에서도 계약 위반을 잡는다.
-    if (dataViewsTemplate_->ExternalDataDescs()[index].kind != TypeKind::Struct ||
-        handle.type != type) {
+    if (desc->kind != TypeKind::Struct || handle.type != type) {
         platform::Fatal("StateTreeExecutionContext::ExternalDataAs type does not match the "
                         "external data");
     }
 
-    return dataViews_[dataViewsTemplate_->ContextDataDescs().Size() + index].Memory();
+    return view.Memory();
 }
 
 ObjectHandle StateTreeExecutionContext::ExternalObject(
     const StateTreeExternalDataHandle& handle) const noexcept {
-    usize index = 0;
-    if (!ExternalDescIndex(handle, index)) {
+    StateTreeDataView view;
+    const StateTreeDataDesc* const desc = FindExternalDesc(handle, view);
+    if (desc == nullptr) {
         return ObjectHandle{};
     }
 
-    if (dataViewsTemplate_->ExternalDataDescs()[index].kind == TypeKind::Struct) {
+    if (desc->kind == TypeKind::Struct) {
         platform::Fatal("StateTreeExecutionContext::ExternalObject used on struct external data");
     }
 
-    return dataViews_[dataViewsTemplate_->ContextDataDescs().Size() + index].Handle();
+    return view.Handle();
 }
 
 bool StateTreeExecutionCore::RejectWhileCollecting() noexcept {
@@ -239,14 +264,20 @@ bool StateTreeExecutionCore::RejectWhileCollecting() noexcept {
     return true;
 }
 
-// 6.6절. frame이 없으면(시작 frame 앞 수집은 예외) 보지 않는다 — UE는 frame마다 수집한다.
+// 6.6절. frame이 없으면(시작 frame 앞 수집은 예외) 보지 않는다. 도는 모든 tree의 것을 모은다(UE는
+// frame마다 수집한다).
 bool StateTreeExecutionCore::CollectActiveExternalData(StringView function,
                                                        bool startFrame) noexcept {
     if (!state_.hasFrame && !startFrame) {
         return true;
     }
 
-    if (CheckContextData() && CollectExternalData()) {
+    bool collected = CheckContextData() && CollectExternalData(data_.template_);
+    for (usize index = 1; collected && index < data_.trees_.Size(); ++index) {
+        collected = CollectExternalData(data_.trees_[index]->templ);
+    }
+
+    if (collected) {
         return true;
     }
 
@@ -272,34 +303,44 @@ bool StateTreeExecutionCore::CheckContextData() noexcept {
     return true;
 }
 
-// 6.6절 2–6: 문맥마다 한 번 수집하고 결과(실패 포함)를 기억한다(UE CollectedExternalCache).
-bool StateTreeExecutionCore::CollectExternalData() noexcept {
-    using Collection = StateTreeExecutionContext::ExternalCollection;
+// 6.6절 2–6: template마다 한 번 수집하고 결과(실패 포함)를 기억한다(UE CollectedExternalCache).
+bool StateTreeExecutionCore::CollectExternalData(
+    const SharedPtr<const StateTreeTemplate>& templ) noexcept {
     context_.OpenDataViews();
-    if (context_.externalCollection_ != Collection::NotCollected) {
-        return context_.externalCollection_ == Collection::Succeeded;
+    if (const auto* const found = context_.FindExternalSet(templ.Get()); found != nullptr) {
+        return found->collected;
     }
 
-    const Span<const StateTreeDataDesc> descs = templ_->ExternalDataDescs();
-    if (descs.IsEmpty()) {
-        context_.externalCollection_ = Collection::Succeeded;
+    const Span<const StateTreeDataDesc> descs = templ->ExternalDataDescs();
+    if (descs.IsEmpty() && templ.Get() != data_.Template()) {
         return true;
     }
 
-    const Span<StateTreeDataView> out =
-        context_.dataViews_.View().Slice(templ_->ContextDataDescs().Size(), descs.Size());
-    for (StateTreeDataView& view : out) {
-        view = StateTreeDataView{};
+    auto& views = context_.dataViews_;
+    auto& sets = context_.externalSets_;
+    const usize begin = views.Size();
+    if (sets.IsFull() || descs.Size() > views.Capacity() - begin) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Tree}) can't collect external data: more than {Views} context and "
+                   "external data values or {Trees} trees would share one execution context",
+                   templ->AssetName(), StateTreeMaxContextDataViews, StateTreeMaxExternalDataSets);
+        return false;
     }
 
+    sets.PushBack(StateTreeExecutionContext::ExternalDataSet{templ, static_cast<uint16>(begin)});
+    for (usize index = 0; index < descs.Size(); ++index) {
+        views.PushBack(StateTreeDataView{});
+    }
+
+    const Span<StateTreeDataView> out = views.View().Mid(begin);
     bool collected = true;
-    if (context_.collector_ == nullptr) {
+    if (!descs.IsEmpty() && context_.collector_ == nullptr) {
         // UE ensureMsgf 문구다. 빈 view로 이어 가 필수가 있으면 아래에서 실패한다.
         Log::Error(LogStateTree, "The StateTree asset has external data, expecting "
                                  "CollectExternalData delegate to be provided.");
-    } else {
+    } else if (!descs.IsEmpty()) {
         data_.collectingExternalData_ = true;
-        collected = context_.collector_->CollectExternalData(context_, *templ_, descs, out);
+        collected = context_.collector_->CollectExternalData(context_, *templ, descs, out);
         data_.collectingExternalData_ = false;
     }
 
@@ -308,13 +349,11 @@ bool StateTreeExecutionCore::CollectExternalData() noexcept {
     }
 
     // UE 되돌리기(SetNum(BaseIndex)): 실패면 외부 view를 남기지 않는다.
-    if (!collected) {
-        for (StateTreeDataView& view : out) {
-            view = StateTreeDataView{};
-        }
+    while (!collected && views.Size() > begin) {
+        static_cast<void>(views.PopBack());
     }
 
-    context_.externalCollection_ = collected ? Collection::Succeeded : Collection::Failed;
+    sets.Last().collected = collected;
     return collected;
 }
 

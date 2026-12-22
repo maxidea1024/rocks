@@ -27,10 +27,15 @@ inline constexpr uint32 StateTreeMaxTasksPerGroup = 32;
 // 상태 수 상한이다. 번호가 특별 handle 값(0xFFFC–0xFFFF)에 닿지 않는다(3.7절 1 — SRD21).
 inline constexpr uint32 StateTreeMaxStates = 0xFFFC;
 
-// 실행 문맥 하나가 담는 문맥 data·외부 data view 수 상한이다(Docs/Design/StateTree 6.5절 —
-// SRD44). 문맥이 고정 칸으로 가져 실행 중 할당이 없다. template의 문맥 + 외부 수가 넘으면 컴파일
-// Error다.
+// template 하나의 문맥 data와 외부 data 서술 수의 상한이다(Docs/Design/StateTree 6.5절 — SRD44).
+// 넘으면 컴파일 Error다.
 inline constexpr uint32 StateTreeMaxDataViews = 64;
+
+// 실행 문맥 하나가 담는 view 수와, 외부 data를 모으는 template 수의 상한이다(10.10절 — SRD88).
+// 도는 모든 에셋이 나눠 쓴다. 문맥이 고정 칸으로 가져 실행 중 할당이 없다. 넘으면 그 에셋을 부르지
+// 못한다(Error).
+inline constexpr uint32 StateTreeMaxContextDataViews = 128;
+inline constexpr uint32 StateTreeMaxExternalDataSets = 16;
 
 // 실행 결과다(UE EStateTreeRunStatus).
 ROCKS_ENUM()
@@ -42,7 +47,7 @@ enum class StateTreeRunStatus : uint8 {
     Unset
 };
 
-// 상태 종류다(UE EStateTreeStateType). LinkedAsset은 SR4d 전까지 컴파일 Unsupported다.
+// 상태 종류다(UE EStateTreeStateType).
 ROCKS_ENUM()
 enum class StateTreeStateType : uint8 {
     State,

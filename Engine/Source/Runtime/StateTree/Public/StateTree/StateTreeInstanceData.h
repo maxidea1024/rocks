@@ -7,6 +7,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
+#include <Object/ObjectHandle.h>
 #include <Object/PropertyBag.h>
 #include <StateTree/Execution/StateTreeActiveListeners.h>
 #include <StateTree/Execution/StateTreeBroadcast.h>
@@ -60,6 +61,26 @@ public:
         return template_.Get();
     }
 
+    // LinkedAsset 상태가 부를 에셋의 template을 넣는다(Docs/Design/StateTree 10.10절). 실행 중에는
+    // 만들지 않으므로 Start 전에 LinkedAssets()를 따라가며 모두 넣는다. 같은 에셋을 다시 넣으면
+    // 바꾼다 — 이미 도는 것은 옛 template을 계속 쓰고 다음에 부를 때부터 새것을 쓴다.
+    // Initialize와 Reset이 비우고 Stop은 그대로 둔다. 오류: 빈 templ InvalidArgument, Initialize
+    // 전 NotReady, 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   for (ObjectHandle asset : data.Template()->LinkedAssets()) {
+    //       if (auto added = data.AddLinkedTemplate(FindTemplate(asset)); !added) { return added; }
+    //   }
+    Result<void> AddLinkedTemplate(SharedPtr<const StateTreeTemplate> templ) noexcept;
+
+    // 활성 상태가 속한 에셋의 template이다. tree는 StateTreeActiveFrame::tree이고, 상태 번호는 이
+    // template에서 읽는다. 그 실행 tree가 없으면 nullptr이다.
+    //
+    // 사용 예:
+    //   const uint32 tree = context.ActiveStates().TreeOf(index);
+    //   StringView name = data.TemplateOf(tree)->StateName(context.ActiveStates()[index].state);
+    const StateTreeTemplate* TemplateOf(uint32 tree) const noexcept;
+
     // 실행 상태다(StateTreeExecutionContext가 바꾼다).
     const StateTreeExecutionState& ExecutionState() const noexcept {
         return state_;
@@ -100,13 +121,22 @@ public:
 
     // handle 자리의 값이다(GlobalInstanceData·ActiveInstanceData·StateParameterData·
     // SubtreeParameterData — 활성 자리는 handle 상태가 활성일 때만. 다른 종류·범위 밖·무효·instance
-    // 없는 자리는 nullptr). 연결 상태가 부른 Subtree의 매개변수는 그 연결 상태의 값이다.
+    // 없는 자리는 nullptr). 연결 상태가 부른 Subtree의 매개변수는 그 연결 상태의 값이다. handle은
+    // Template()의 것이다.
     void* GetMutable(StateTreeDataHandle handle) noexcept;
+
+    // 부른 에셋의 자리를 읽는다. handle은 templ의 것이고, templ로 도는 활성 실행 tree(뿌리 쪽부터
+    // 첫 번째)에서 찾는다. 없으면 nullptr이다.
+    void* GetMutable(const StateTreeTemplate& templ, StateTreeDataHandle handle) noexcept;
 
     // index번 실행 runtime data다(StateTreeRuntimeNode::ExecutionRuntimeIndex — 10.8절). tree가
     // 스스로 끝나도 남아 있고 다음 Start나 Stop이 없앤다. Start 전이거나 무효 번호면 nullptr이다.
     // 노드 콜백 안에서는 StateTreeExecutionContext의 것을 쓴다.
     void* GetMutableExecutionRuntime(StateTreeIndex16 index) noexcept;
+
+    // 부른 에셋의 것이다. 이 실행이 templ을 부른 적이 있으면 지금 돌지 않아도 있다.
+    void* GetMutableExecutionRuntime(const StateTreeTemplate& templ,
+                                     StateTreeIndex16 index) noexcept;
 
     // handle 자리 값의 형식이다(없으면 빈 TypeId).
     TypeId TypeOf(StateTreeDataHandle handle) const noexcept;
@@ -138,6 +168,15 @@ private:
     // 목록과 평가 범위 버퍼의 자리다(10.10절). 실패하면 더한 tree가 없다. 목록과 버퍼는 커진 채로
     // 둘 수 있다.
     Result<StateTreeInstanceTree*> OpenTree(SharedPtr<const StateTreeTemplate> templ) noexcept;
+    // id의 실행 tree를 없앤다(전역 노드는 부른 쪽이 먼저 멈춘다). 그 tree의 delegate 콜백과 알림도
+    // 없앤다. id가 없으면 아무 일도 없다.
+    void RemoveTree(uint32 id) noexcept;
+
+    // 넣어 둔 asset의 template이다(없으면 nullptr — 다음 AddLinkedTemplate까지 유효하다).
+    const SharedPtr<const StateTreeTemplate>* FindLinkedTemplate(ObjectHandle asset) const noexcept;
+    // asset의 template이 없음을 이번 실행에서 처음 알리는지다.
+    bool ReportMissingTemplate(ObjectHandle asset) noexcept;
+
     // templ의 실행 runtime data다(없으면 기본값으로 만든다).
     Result<StateTreeTemplateRuntime*>
     RuntimeOf(const SharedPtr<const StateTreeTemplate>& templ) noexcept;
@@ -156,6 +195,10 @@ private:
 
     Allocator& allocator_;
     SharedPtr<const StateTreeTemplate> template_;
+    // LinkedAsset 상태가 부를 template이다(에셋마다 하나 — 10.10절).
+    Array<SharedPtr<const StateTreeTemplate>> linkedTemplates_;
+    // 이 실행이 template이 없다고 알린 에셋이다.
+    Array<ObjectHandle> missingTemplates_;
     // 약한 실행 문맥이 이 data를 찾는 연결점이다(template이 있는 동안 있다).
     SharedPtr<StateTreeInstanceAnchor> anchor_;
     StateTreeTickScheduler* tickScheduler_ = nullptr;

@@ -318,6 +318,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeState::linkedAsset",
+      "id": "cf736932a189458dad032f5a05a34250",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeState::linkedSubtree",
       "id": "b9d13f0d9c3344b0bb0c0c7ef49f54de",
       "aliases": [],

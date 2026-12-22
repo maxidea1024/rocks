@@ -6,6 +6,7 @@
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
+#include <StateTree/StateTree.generated.h>
 #include <StateTree/StateTreeCompactParameters.generated.h>
 #include <StateTree/StateTreeCompactParameters.h>
 #include <StateTree/StateTreeEvaluator.generated.h>
@@ -222,22 +223,45 @@ Result<PropertyBag> StateTreeCompiler::MakeStateParameters(uint16 stateIndex) no
     const StateTreeState& state = *stateBuilds_[stateIndex].source.object;
     auto own = CopyParameters(state.parameters, state.parametersId, stateIndex);
     const StateTreeStateHandle linked = template_->states_[stateIndex].linkedState;
-    if (!own || !linked.IsValid()) {
+    const StateTreeIndex16 linkedAsset = template_->states_[stateIndex].linkedAssetIndex;
+    if (!own || (!linked.IsValid() && !linkedAsset.IsValid())) {
         return own;
     }
 
-    // 서술은 늘 Subtree의 것이다(편집기가 parameters를 늦게 고쳐도 배치가 어긋나지 않는다).
-    auto made = stateBuilds_[linked.index].source.object->parameters.TryClone(allocator_);
+    // 서술은 늘 불리는 쪽의 것이다(편집기가 parameters를 늦게 고쳐도 배치가 어긋나지 않는다).
+    if (linked.IsValid()) {
+        return MakeLinkedParameters(stateIndex, own.Value(),
+                                    stateBuilds_[linked.index].source.object->parameters, "subtree",
+                                    StateIdLabel(state.linkedSubtree));
+    }
+
+    const ObjectHandle asset = template_->linkedAssets_[linkedAsset.value];
+    auto opened = Open<StateTree>(asset);
+    if (!opened) {
+        return Result<PropertyBag>::Failure(opened.Error());
+    }
+
+    return MakeLinkedParameters(stateIndex, own.Value(), opened.Value().object->parameters,
+                                "linked asset", AssetLabel(asset));
+}
+
+Result<PropertyBag> StateTreeCompiler::MakeLinkedParameters(uint16 stateIndex, PropertyBag& own,
+                                                            const PropertyBag& source,
+                                                            StringView targetKind,
+                                                            const String& target) noexcept {
+    auto made = source.TryClone(allocator_);
     if (!made) {
         return made;
     }
 
-    auto applied = ApplyParameterOverrides(stateIndex, own.Value(), made.Value());
+    auto applied = ApplyParameterOverrides(stateIndex, own, made.Value(), targetKind, target);
     return applied ? Move(made) : Result<PropertyBag>::Failure(applied.Error());
 }
 
 Result<void> StateTreeCompiler::ApplyParameterOverrides(uint16 stateIndex, PropertyBag& values,
-                                                        PropertyBag& parameters) noexcept {
+                                                        PropertyBag& parameters,
+                                                        StringView targetKind,
+                                                        const String& target) noexcept {
     const StateTreeState& state = *stateBuilds_[stateIndex].source.object;
     Array<PropertyBagPropertyDesc> descs(allocator_);
     Array<Guid> skipped(allocator_);
@@ -256,14 +280,14 @@ Result<void> StateTreeCompiler::ApplyParameterOverrides(uint16 stateIndex, Prope
         }
 
         const PropertyBagPropertyDesc* desc = values.FindDescById(id);
-        const PropertyBagPropertyDesc* subtreeDesc = parameters.FindDescById(id);
-        // ref의 형식은 Subtree가 정하고 가리킬 자리는 binding이 정한다(8.7절).
-        if (subtreeDesc != nullptr && subtreeDesc->valueType == PropertyBagPropertyType::Struct &&
-            subtreeDesc->valueTypeId == GeneratedType<StateTreeParameterRef>::Id()) {
+        const PropertyBagPropertyDesc* targetDesc = parameters.FindDescById(id);
+        // ref의 형식은 불리는 쪽이 정하고 가리킬 자리는 binding이 정한다(8.7절).
+        if (targetDesc != nullptr && targetDesc->valueType == PropertyBagPropertyType::Struct &&
+            targetDesc->valueTypeId == GeneratedType<StateTreeParameterRef>::Id()) {
             continue;
         }
 
-        if (desc == nullptr || subtreeDesc == nullptr) {
+        if (desc == nullptr || targetDesc == nullptr) {
             if (auto pushed = skipped.TryPushBack(id); !pushed) {
                 return pushed;
             }
@@ -271,18 +295,17 @@ Result<void> StateTreeCompiler::ApplyParameterOverrides(uint16 stateIndex, Prope
             continue;
         }
 
-        auto held = HoldsParameterReference(assets_.Types(), allocator_, *subtreeDesc);
+        auto held = HoldsParameterReference(assets_.Types(), allocator_, *targetDesc);
         if (!held) {
             return Result<void>::Failure(held.Error());
         }
 
         if (held.Value()) {
-            // 값을 통째로 바꾸면 Subtree가 정한 ref의 형식까지 바뀐다.
+            // 값을 통째로 바꾸면 불리는 쪽이 정한 ref의 형식까지 바뀐다.
             Log::Warning(LogStateTree,
                          "State Tree ({Asset}) state ({State}) parameter override {Id} holds a "
-                         "property reference. The default value of subtree '{Target}' is used",
-                         AssetName(), StateLabel(stateIndex).View(), id,
-                         StateIdLabel(state.linkedSubtree).View());
+                         "property reference. The default value of {Kind} '{Target}' is used",
+                         AssetName(), StateLabel(stateIndex).View(), id, targetKind, target.View());
             continue;
         }
 
@@ -310,9 +333,8 @@ Result<void> StateTreeCompiler::ApplyParameterOverrides(uint16 stateIndex, Prope
     for (const Guid& id : skipped.View()) {
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) state ({State}) parameter override {Id} does not match "
-                     "subtree '{Target}'. The default value is used",
-                     AssetName(), StateLabel(stateIndex).View(), id,
-                     StateIdLabel(state.linkedSubtree).View());
+                     "{Kind} '{Target}'. The default value is used",
+                     AssetName(), StateLabel(stateIndex).View(), id, targetKind, target.View());
     }
 
     return Result<void>::Success();

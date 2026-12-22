@@ -17,6 +17,9 @@ struct StateTreeCompactState {
     StateTreeStateHandle parent;
     // Linked 상태가 부르는 Subtree다(그 밖의 종류는 무효).
     StateTreeStateHandle linkedState;
+    // LinkedAsset 상태가 부르는 에셋의 StateTreeTemplate::LinkedAssets() 번호다(에셋이 비었거나
+    // 다른 종류면 무효).
+    StateTreeIndex16 linkedAssetIndex;
     // 자식 범위 [childrenBegin, childrenEnd)다(childrenEnd는 다음 형제 번호).
     uint16 childrenBegin = 0;
     uint16 childrenEnd = 0;

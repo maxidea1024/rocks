@@ -211,12 +211,18 @@ private:
     // 매개변수(8.3절): 전역 묶음 사본과 매개변수 id 테이블. owner는 상태 번호(전역은
     // NoEditorParent)다.
     Result<void> CreateGlobalParameters() noexcept;
-    // 상태 매개변수의 기본값이다. 연결 상태는 Subtree의 서술과 값에 parameterOverrides의 값을
-    // 얹는다(SRD84).
+    // 상태 매개변수의 기본값이다. 연결 상태는 불리는 쪽(Subtree의 매개변수나 에셋의 전역
+    // 매개변수)의 서술과 값에 parameterOverrides의 값을 얹는다(SRD84).
     Result<PropertyBag> MakeStateParameters(uint16 stateIndex) noexcept;
+    // source의 사본에 own의 바꾼 값을 얹는다.
+    Result<PropertyBag> MakeLinkedParameters(uint16 stateIndex, PropertyBag& own,
+                                             const PropertyBag& source, StringView targetKind,
+                                             const String& target) noexcept;
     // values에서 parameterOverrides의 값을 parameters로 옮긴다. 맞지 않는 id는 Warning이다.
+    // targetKind와 target은 진단이 말하는 불리는 쪽의 종류와 이름이다.
     Result<void> ApplyParameterOverrides(uint16 stateIndex, PropertyBag& values,
-                                         PropertyBag& parameters) noexcept;
+                                         PropertyBag& parameters, StringView targetKind,
+                                         const String& target) noexcept;
     Result<PropertyBag> CopyParameters(const PropertyBag& parameters, const Guid& id,
                                        uint16 owner) noexcept;
     const StateTreeTemplate::IdEntry* FindParameters(const Guid& id) const noexcept;
@@ -245,9 +251,10 @@ private:
                                        HashSet<ObjectHandle>& visited,
                                        Array<SubtreeCandidate>& stack) noexcept;
     Result<void> BuildStateIds() noexcept;
-    // 연결 상태의 대상을 푼다(10.9절).
-    void LinkStates() noexcept;
+    // 연결 상태의 대상을 푼다(10.9·10.10절).
+    Result<void> LinkStates() noexcept;
     void LinkState(uint16 stateIndex) noexcept;
+    Result<void> LinkAsset(uint16 stateIndex) noexcept;
 
     // 2·3단계: evaluator와 전역 task.
     Result<void> CreateEvaluators() noexcept;
@@ -389,6 +396,7 @@ private:
     Result<void> AppendNodeName(Name name, String& out) const noexcept;
     String ObjectLabel(ObjectHandle handle, StringView unnamed) const noexcept;
     String FunctionLabel(const FunctionBuild& build) const noexcept;
+    String AssetLabel(ObjectHandle asset) const noexcept;
     String StateLabel(ObjectHandle handle, const StateTreeState& state) const noexcept;
     String StateLabel(uint16 stateIndex) const noexcept;
     String StateWhere(ObjectHandle handle, const StateTreeState& state) const noexcept;

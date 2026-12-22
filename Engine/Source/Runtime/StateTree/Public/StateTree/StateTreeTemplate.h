@@ -62,7 +62,15 @@ public:
         return frames_.View();
     }
 
-    // 실행 하나가 동시에 둘 수 있는 frame 수의 상한이다(연결 상태가 없으면 1 — 10.9절).
+    // LinkedAsset 상태들이 부르는 에셋이다(겹치지 않게, 상태 번호 순 — 10.10절). 실행 전에 이
+    // 에셋들과 그것들이 다시 부르는 에셋의 template을 StateTreeInstanceData::AddLinkedTemplate로
+    // 넣는다.
+    Span<const ObjectHandle> LinkedAssets() const noexcept {
+        return linkedAssets_.View();
+    }
+
+    // 실행 하나가 동시에 둘 수 있는 frame 수의 상한이다(연결 상태가 없으면 1 — 10.9절. LinkedAsset
+    // 상태가 있으면 StateTreeMaxActiveFrames — 10.10절).
     uint32 MaxActiveFrames() const noexcept {
         return maxActiveFrames_;
     }
@@ -259,6 +267,7 @@ private:
     Array<StateTreeCompactState> states_;
     Array<StateTreeCompactTransition> transitions_;
     Array<StateTreeCompactFrame> frames_;
+    Array<ObjectHandle> linkedAssets_;
     Array<UniquePtr<StateTreeRuntimeNode>> nodes_;
     Array<StateTreeInstanceValue> instanceTemplates_;
     Array<StateTreeInstanceValue> executionRuntimeTemplates_;
