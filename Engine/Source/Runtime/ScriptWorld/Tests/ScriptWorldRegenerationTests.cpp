@@ -598,6 +598,10 @@ struct ScriptCellMap final : public IStreamingSourceProvider {
             return Result<Array<StreamingCellInfo>>::Success(Move(cells));
         }
 
+        Result<Array<WorldLayerType>> MakeLayerTypes(Allocator& allocator) noexcept override {
+            return Result<Array<WorldLayerType>>::Success(Array<WorldLayerType>(allocator));
+        }
+
         Result<void> StartPrepare(uint32, LoadPriority) noexcept override {
             ++map_.starts;
             pending_ = true;

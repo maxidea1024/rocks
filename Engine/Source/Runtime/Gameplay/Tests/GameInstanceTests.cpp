@@ -161,12 +161,22 @@ MapDesc reenterMap;
 class LookupWorldSubsystem final : public WorldSubsystem {
 public:
     Result<void> Initialize(World& world) noexcept override {
+        if (recordStreaming) {
+            if (auto added = world.SetStreamingBlocker(&OnStreaming, this); !added) {
+                return added;
+            }
+        }
+
         const bool found = GetGameInstanceSubsystem<RecordingGameSubsystem>(world) != nullptr &&
                            GetEngineSubsystem<RecordingEngineSubsystem>(world) != nullptr;
         Record(found ? "ws.init:lookup" : "ws.init:none");
         dictionaryAtInitialize =
             world.FindOuterSubsystem(SubsystemKeyOf<input::ActionNameDictionary>());
         return Result<void>::Success();
+    }
+
+    static void OnStreaming(void*, World&, StreamingBlockScope scope) noexcept {
+        Record(scope == StreamingBlockScope::AllCells ? "ws.streaming:all" : "ws.streaming:slow");
     }
 
     void OnWorldBeginPlay(World&) noexcept override {
@@ -194,6 +204,8 @@ public:
     }
 
     static inline bool reenter = false;
+    // 참이면 셀을 기다리는 자리에 불린 것을 적는다.
+    static inline bool recordStreaming = false;
     // 창이 액션 이름 사전 키에 돌려준 값이다(Docs/Design/EngineRuntime 16.7절).
     static inline void* dictionaryAtInitialize = nullptr;
     static inline void* dictionaryAtDeinitialize = nullptr;
@@ -371,7 +383,8 @@ TEST(GameInstance_StartupAndShutdownFollowTheDocumentedOrder) {
     CHECK(fixture.engine->WorldCount() == 1);
     auto state = fixture.With([](TestGameInstance& game) noexcept {
         return game.LocalPlayerCount() == 1 && game.CurrentWorld() != nullptr &&
-               game.GetNetMode() == NetMode::Standalone && !game.IsDedicatedServer();
+               game.GetNetMode() == NetMode::Standalone && !game.IsDedicatedServer() &&
+               game.CurrentWorld()->StreamingMode() == WorldStreamingMode::BySources;
     });
     CHECK(state.Value());
     auto player =
@@ -393,6 +406,22 @@ TEST(GameInstance_StartupAndShutdownFollowTheDocumentedOrder) {
     CHECK(fixture.client->Instance().IsNull());
     CHECK(fixture.client->WithInstance([](GameInstance&) noexcept {}).Error() ==
           ErrorCode::StaleHandle);
+}
+
+// 맵을 채운 뒤 BeginPlay 전에 둘레의 셀을 모두 기다린다(Docs/Design/WorldStreaming 4.7.3절).
+TEST(GameInstance_WaitsForStreamingBeforeBeginPlay) {
+    LookupWorldSubsystem::recordStreaming = true;
+    {
+        Fixture fixture;
+        const bool started = fixture.Start().IsOk();
+        CHECK(started);
+        const char* const events[] = {"gi.init",          "gis.init",       "gi.postinit",
+                                      "lps.init:0",       "ws.init:lookup", "populate",
+                                      "ws.streaming:all", "ws.beginplay",   "gi.start"};
+        CHECK(EventsAre(events));
+    }
+
+    LookupWorldSubsystem::recordStreaming = false;
 }
 
 // 18.2절: OnEngineStart의 한 단계가 실패하면 앞 단계를 역순 정리하고 엔진 초기화가 실패한다
@@ -451,6 +480,26 @@ TEST(GameInstance_StartFailuresRollBackInReverse) {
     }
 }
 
+// 서버는 셀을 거리로 고르지 않는다(Docs/Design/WorldStreaming 4.9절).
+TEST(GameInstance_SetsStreamingModeForNetMode) {
+    const struct {
+        NetMode net;
+        WorldStreamingMode streaming;
+    } cases[] = {{NetMode::Standalone, WorldStreamingMode::BySources},
+                 {NetMode::Client, WorldStreamingMode::BySources},
+                 {NetMode::ListenServer, WorldStreamingMode::AllCells},
+                 {NetMode::DedicatedServer, WorldStreamingMode::AllCellsWithoutClientOnly}};
+    for (const auto& entry : cases) {
+        Fixture fixture;
+        fixture.game.netMode = entry.net;
+        REQUIRE(fixture.Start());
+        auto checked = fixture.With([&](TestGameInstance& game) noexcept {
+            return game.CurrentWorld()->StreamingMode() == entry.streaming;
+        });
+        CHECK(checked && checked.Value());
+    }
+}
+
 // 18.3절: 전용 서버에는 LocalPlayer가 없고 World는 BeginPlay한다.
 TEST(GameInstance_DedicatedServerHasNoLocalPlayers) {
     Fixture fixture;
@@ -462,6 +511,9 @@ TEST(GameInstance_DedicatedServerHasNoLocalPlayers) {
     auto checked = fixture.With([](TestGameInstance& game) noexcept {
         CHECK(game.IsDedicatedServer());
         CHECK(game.LocalPlayerCount() == 0);
+        // 셀을 거리로 고르지 않는다.
+        CHECK(game.CurrentWorld()->StreamingMode() ==
+              WorldStreamingMode::AllCellsWithoutClientOnly);
         CHECK(game.CreateLocalPlayer(0).Error() == ErrorCode::InvalidArgument);
         return game.CurrentWorld()->State() == WorldState::Playing;
     });

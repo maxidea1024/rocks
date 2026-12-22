@@ -83,7 +83,7 @@ struct LevelRecodePart {
 };
 
 // 쿠킹이 레벨 본문을 여러 본문으로 나누는 자리다(Docs/Design/WorldStreaming 3.6절 — 스트리밍 셀).
-// Tryout 복제는 주지 않는다. split은 배치 기록 고치기 뒤·인코딩 전에 한 번 불려, level의 Actor
+// Tryout 복제도 쓴다. split은 배치 기록 고치기 뒤·인코딩 전에 한 번 불려, level의 Actor
 // 일부를 새 Level들로 옮기고 cells에 더한다(더하지 않으면 나누지 않은 것이다). 본문마다 셀 검증
 // (LevelCheckPoint::CookedCell)과 인코딩을 하고 parts에 cells 순서로 둔다. 본문이 다른 본문의
 // Actor까지 담으면 — 강한 참조가 셀을 넘으면 — 다시 쓰기가 CorruptData로 실패한다

@@ -143,6 +143,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::streamingLayerTypes",
+      "id": "2e1e64d871e44e628969e0ae9364aeff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelComponentData::codec",
       "id": "9cf808038ff84fb9b80d87b93962e8e0",
       "aliases": [],

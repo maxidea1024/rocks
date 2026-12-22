@@ -37,7 +37,7 @@ constexpr ContextId LevelCookRegistryContext{0x4c45564c434f4f4bull, 1};
 struct LevelCookValues {
     explicit LevelCookValues(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), soft(allocator), entities(allocator),
-          references(allocator), componentData(allocator), cells(allocator) {
+          references(allocator), componentData(allocator), cells(allocator), layerTypes(allocator) {
     }
 
     BulkDataRef body{};
@@ -60,6 +60,8 @@ struct LevelCookValues {
     Array<LevelComponentData> componentData;
     // 스트리밍 셀 표다(Docs/Design/WorldStreaming 3.6절).
     Array<StreamingCellRecord> cells;
+    // 맵 층마다의 종류다.
+    Array<WorldLayerType> layerTypes;
 };
 
 template <class T>
@@ -122,6 +124,7 @@ Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessCon
     SwapValue(level.navigationRawBytes, values.navigationRawBytes);
     SwapValue(level.componentData, values.componentData);
     SwapValue(level.streamingCells, values.cells);
+    SwapValue(level.streamingLayerTypes, values.layerTypes);
     return Result<void>::Success();
 }
 
@@ -506,7 +509,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         componentData.user = &components;
         level_detail::LevelRecodeCells cells;
         cells.split = &level_detail::SplitLevelForStreaming;
-        cells.user = &streaming;
+        cells.user = static_cast<level_detail::LevelStreamingSplitState*>(&streaming);
         cells.parts = &parts;
         level_detail::LevelRecodeReport report;
         auto recoded = level_detail::RecodeLevelBodyCooked(
@@ -590,6 +593,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         !made) {
         return made;
     }
+
+    values.layerTypes = Move(streaming.layerTypes);
 
     // navigation 데이터는 다시 짓지 않고 byte를 옮긴다(Navigation 5.6절 — 배치·codec은 본문 규칙).
     // 읽거나 옮기지 못하면 Warning을 내고 데이터 없이 쿠킹한다(navmesh 때문에 레벨을 막지 않는다).

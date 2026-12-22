@@ -13,11 +13,14 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Engine/PendingWorkRegistry.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
@@ -40,6 +43,15 @@ constexpr TextLiteral TryoutRestartButtonText = Loc("Shell.Tryout.RestartButton"
 // Play가 Sparks 저장 compile을 기다리는 알림이다(32.101절 S1 — Stop이 기다림을 끝낸다).
 constexpr TextLiteral TryoutWaitingForSparksText =
     Loc("Shell.Tryout.WaitingForSparks", "Waiting for the Sparks compile before Play...");
+
+// 스트리밍 레벨을 셀로 나눠 돌리는지다. 설정이 없는 호스트는 기본값을 쓴다.
+bool StreamsTryoutWorld(const config::ConfigContext* settings) noexcept {
+    const void* found = settings != nullptr
+                            ? settings->FindSettings(GeneratedType<TryoutPlaySettings>::Id())
+                            : nullptr;
+    return found != nullptr ? static_cast<const TryoutPlaySettings*>(found)->worldStreaming
+                            : TryoutPlaySettings{}.worldStreaming;
+}
 
 } // namespace
 
@@ -413,6 +425,15 @@ void ShellTryout::StartSession() noexcept {
         !encoded) {
         NotifyStartFailed(encoded.Error());
         return;
+    }
+
+    if (StreamsTryoutWorld(settings_)) {
+        if (auto encoded = EncodeLevelStreamingForTryout(allocator_, *edit, level.Level(),
+                                                         levels_.Hooks(), levels_.Packages(), body);
+            !encoded) {
+            NotifyStartFailed(encoded.Error());
+            return;
+        }
     }
 
     // 엔진 묶음은 셸이 하나 쥔다(STD175 — Stop마다 묶음 모듈이 내려가지 않게).

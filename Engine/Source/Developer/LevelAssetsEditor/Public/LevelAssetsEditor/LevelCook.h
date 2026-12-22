@@ -54,7 +54,8 @@ class ConfigContext;
 // 29-Pf8Cook.ko.md 16.37.2절 C5 3). 판 3: 배치 쿠커가 배치 원소를 고치고 payload Soft 값이 의존에
 // 든다(16.37.3절 B2 — 쿠킹 출력 의미가 바뀌면 판을 올린다). 판 4: componentData 행을 component
 // 쿠커로 쿠킹해 싣는다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 판 5: 스트리밍
-// 레벨을 셀로 나눠 싣는다(Docs/Design/WorldStreaming 3장). componentData 쿠킹 실패 진단의 detail 값
+// 레벨을 셀로 나눠 싣는다(Docs/Design/WorldStreaming 3장). 판 6: 스트리밍 레벨에 층 종류를 싣는다
+// (Docs/Design/WorldStreaming 3장 streamingLayerTypes). componentData 쿠킹 실패 진단의 detail 값
 // — 실패가 행 하나에 매이지 않을 때다(표 위반·Actor 표 만들기·할당 실패 등 —
 // Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 행 실패의 detail은 그 행의 에디터 표
 // 색인이다.
@@ -66,7 +67,7 @@ inline constexpr char LevelComponentDataNuggetBucket[] = "level_component";
 
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
-    Guid{0x524f434b4c455656ull, 0x0000000000000005ull}};
+    Guid{0x524f434b4c455656ull, 0x0000000000000006ull}};
 
 // GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
 // 바뀐다). 등록이 건 TypeRegistry는 처리기보다 오래 산다. Cook 오류(진단은 context.failure):

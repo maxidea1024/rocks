@@ -53,6 +53,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 | 필드 | 형 | 뜻 |
 | --- | --- | --- |
 | `streamingCells` | `Array<StreamingCellRecord>` | 셀 표(열쇠 순 — 3.3절 열쇠 비교, 결정적) |
+| `streamingLayerTypes` | `Array<WorldLayerType>` | `WorldStreamingSettings::layers`와 같은 순서의 층 종류. 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다. 색인에 없는 층은 `Editor`다 |
 
 기존 본문 필드(`body`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount`·`assetReferences`·`softReferences`·`entityLevels`·`componentData`·`navigationData`·`lightingData`)는 **주 본문**의 것이다.
 

@@ -29,6 +29,7 @@
 #include <Platform/File.h>
 #include <Platform/Fatal.h>
 #include <World/DiagnosticText.h>
+#include <World/Streaming/WorldStreamingMode.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <World/WorldSubsystemCatalog.h>
@@ -38,6 +39,22 @@
 namespace rocks {
 
 namespace {
+
+// 서버는 원격 플레이어가 어디에 있어도 되게 셀을 모두 읽는다(UE 서버 스트리밍의 기본값 —
+// Docs/Design/WorldStreaming 4.9절).
+WorldStreamingMode StreamingModeOf(NetMode mode) noexcept {
+    switch (mode) {
+    case NetMode::DedicatedServer:
+        return WorldStreamingMode::AllCellsWithoutClientOnly;
+    case NetMode::ListenServer:
+        return WorldStreamingMode::AllCells;
+    case NetMode::Standalone:
+    case NetMode::Client:
+        break;
+    }
+
+    return WorldStreamingMode::BySources;
+}
 
 // OpenWorld 실패를 단계 이름과 함께 한 번 기록한다.
 void LogOpenFailure(StringView map, const char* stage, ErrorCode error) noexcept {
@@ -613,6 +630,8 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
         gameplay->hasAuthority_ = netMode_ != NetMode::Client;
     }
 
+    world->SetStreamingMode(StreamingModeOf(netMode_));
+
     // 맵 Level을 편입 전에 준비해 주 예약한다(21.2절 5a단계 — Director 선택이 맵의 WorldSettings를
     // 본다, WorldSettings 4.4절).
     if (map.prepare != nullptr) {
@@ -740,6 +759,12 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
 
     // 편집·비활성 World는 시작하지 않는다(16.4절).
     if (map.kind != WorldKind::Editor && map.kind != WorldKind::Inactive) {
+        // 플레이어 둘레의 셀이 들어온 채로 시작한다(UE AGameMode::StartPlay 앞의
+        // BlockTillLevelStreamingCompleted — Docs/Design/WorldStreaming 4.7.3절).
+        if (auto streamed = world->BlockTillStreamed(StreamingBlockScope::AllCells); !streamed) {
+            return unwind("Streaming", streamed.Error());
+        }
+
         if (auto begun = world->BeginPlay(); !begun) {
             return unwind("BeginPlay", begun.Error());
         }

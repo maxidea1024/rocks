@@ -860,6 +860,11 @@ TEST(LevelStreamingCook_Warnings) {
     CookedStreamingLevel level(scene, cooked, 50);
     REQUIRE(level.asset != nullptr);
     CHECK(level.asset->streamingCells.Size() == 4);
+    // 맵 층 순서대로 종류를 싣는다. 에셋이 없는 층은 Editor 종류로 다룬다.
+    const Array<WorldLayerType>& layerTypes = level.asset->streamingLayerTypes;
+    REQUIRE(layerTypes.Size() == 3);
+    CHECK(layerTypes[0] == WorldLayerType::Runtime);
+    CHECK(layerTypes[1] == WorldLayerType::Editor && layerTypes[2] == WorldLayerType::Editor);
     for (const int64 x : {0, 1, 2, 4}) {
         CHECK(level.Cell(0, true, x, 0, 0) != nullptr);
     }

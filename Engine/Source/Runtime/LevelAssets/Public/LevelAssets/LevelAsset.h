@@ -8,6 +8,7 @@
 #include <LevelAssets/LevelComponentData.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
 #include <LevelAssets/StreamingCellRecord.h>
+#include <LevelAssets/WorldLayerType.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
 #include <StaticLighting/LevelLightingData.h>
@@ -51,7 +52,7 @@ public:
           streamingDescriptors(allocator),
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
-          lightingData(allocator), streamingCells(allocator) {
+          lightingData(allocator), streamingCells(allocator), streamingLayerTypes(allocator) {
     }
 
     // 레벨 본문 — graph v2 byte(2.3절). 에디터 패키지는 패키지 안 bulk(Zstd), 쿠킹 패키지는
@@ -111,6 +112,9 @@ public:
     // 순). 쿠킹 패키지에만 있다. 셀이 있으면 위 본문 필드와 componentData는 늘 읽는 Actor의 것이다.
     // 셀은 Actor보다 많을 수 없어 상한이 Level::actors와 같다.
     ROCKS_PROPERTY(ReadOnly, MaxElements = 1048576) Array<StreamingCellRecord> streamingCells;
+    // WorldStreamingSettings::layers와 같은 순서의 층 종류다. 스트리밍 레벨의 쿠킹 패키지에만 있다.
+    // 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다.
+    ROCKS_PROPERTY(ReadOnly) Array<WorldLayerType> streamingLayerTypes;
 };
 
 } // namespace rocks
