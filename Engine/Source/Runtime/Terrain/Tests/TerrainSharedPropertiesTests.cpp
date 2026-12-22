@@ -541,6 +541,8 @@ TEST(Terrain_CopySharedPropertiesKeepsOverrides) {
     REQUIRE(holdoutChanged);
     CHECK(holdoutChanged.Value().written == 1 && holdoutChanged.Value().unchanged == 1);
     CHECK(recorder.befores == 2 && recorder.objects == 1);
+    // 편집 항목(undo 기록)은 다른 필드 하나뿐이다.
+    CHECK(recorder.items == 1);
     CHECK(world.With<TerrainRegion>(
         plain.Value(), [](TerrainRegion& region) noexcept { CHECK(!region.holdout); }));
 

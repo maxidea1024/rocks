@@ -35,7 +35,7 @@ bool TerrainRegion::CanEdit(const EditQuery& query) const noexcept {
     }
 
     // 원형(World 밖 — UE IsTemplate)은 상속 필드를 연다(ALandscapeProxy). 덮어쓰기 가능 필드는
-    // 원형이어도 표지를 본다(ALandscapeStreamingProxy).
+    // 원형이어도 마커를 본다(ALandscapeStreamingProxy).
     if (shared->kind == TerrainSharedPropertyKind::Inherited) {
         return !HasWorld();
     }
@@ -44,7 +44,7 @@ bool TerrainRegion::CanEdit(const EditQuery& query) const noexcept {
         return false;
     }
 
-    // World 밖 객체는 이름 pool을 볼 수 없어 표지 이름을 대조하지 못한다 — 표지가 있으면 연다(2.2절
+    // World 밖 객체는 이름 pool을 볼 수 없어 마커 이름을 대조하지 못한다 — 마커가 있으면 연다(2.2절
     // 한계).
     if (!HasWorld()) {
         return true;

@@ -24,6 +24,7 @@
 #include <Meta/GeneratedType.h>
 #include <Meta/TypeSchema.h>
 #include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Object/ValueCopy.h>
 #include <Object/ValueSame.h>
 #include <World/Lights/LightingChannels.generated.h>
@@ -209,6 +210,30 @@ bool TerrainSharedDiffers(void* user, ObjectHandle object, uint32 objectIndex) n
         return !inner || inner.Value();
     });
     return !differs || differs.Value();
+}
+
+// regions 가운데 하나라도 쓸 필드를 fields(테이블 순서)에 표시한다. 편집 항목은 이 필드만이다 —
+// undo 기록이 region마다 항목 수만큼 값을 담는다.
+Result<void> TerrainSharedFindDiffering(const TerrainSharedCopy& copy,
+                                        Span<const ObjectHandle> regions,
+                                        bool (&fields)[TerrainSharedPropertyCount]) noexcept {
+    World& world = *copy.world;
+    return world.With<Terrain>(copy.terrain, [&](Terrain& owner) noexcept -> Result<void> {
+        for (const ObjectHandle handle : regions) {
+            auto compared = world.With<TerrainRegion>(handle, [&](TerrainRegion& region) noexcept {
+                for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
+                    fields[index] = fields[index] ||
+                                    (TerrainSharedCopies(copy, region, index) &&
+                                     !TerrainSharedPropertyOpsTable[index].same(region, owner));
+                }
+            });
+            if (!compared) {
+                return compared;
+            }
+        }
+
+        return Result<void>::Success();
+    });
 }
 
 EditWrite TerrainSharedWrite(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
@@ -574,7 +599,16 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
         return Result<EditOutcome>::Failure(looked.Error());
     }
 
+    bool differing[TerrainSharedPropertyCount] = {};
+    if (auto found = TerrainSharedFindDiffering(copy, regions, differing); !found) {
+        return Result<EditOutcome>::Failure(found.Error());
+    }
+
     for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
+        if (!differing[index]) {
+            continue;
+        }
+
         const StringView name = TerrainSharedPropertyTable[index].name;
         if (auto parsed = ParsePropertyPath(lease.Value(), name, paths[index]); !parsed) {
             Log::Error(terrain::LogTerrain,
@@ -588,6 +622,12 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
             !added) {
             return Result<EditOutcome>::Failure(added.Error());
         }
+    }
+
+    if (items.IsEmpty()) {
+        EditOutcome same;
+        same.unchanged = static_cast<uint32>(regions.Size());
+        return Result<EditOutcome>::Success(same);
     }
 
     const EditRequest request{
@@ -860,10 +900,41 @@ Result<TerrainSharedPlacement> TerrainSharedReadPlacement(World& world,
     });
 }
 
-// region transform 편집 한 번의 상태다(EditObjects 콜백이 받는다). expected는 대상 순서다.
+// transform 멤버 하나의 경로 이름과 값이다.
+struct TerrainSharedTransformMember {
+    StringView path;
+    double (*read)(const Transform& transform) noexcept;
+};
+
+constexpr TerrainSharedTransformMember TerrainSharedTransformMembers[] = {
+    {"relativeTransform.translation.x",
+     [](const Transform& value) noexcept { return value.translation.x; }},
+    {"relativeTransform.translation.y",
+     [](const Transform& value) noexcept { return value.translation.y; }},
+    {"relativeTransform.translation.z",
+     [](const Transform& value) noexcept { return value.translation.z; }},
+    {"relativeTransform.rotation.x",
+     [](const Transform& value) noexcept { return value.rotation.x; }},
+    {"relativeTransform.rotation.y",
+     [](const Transform& value) noexcept { return value.rotation.y; }},
+    {"relativeTransform.rotation.z",
+     [](const Transform& value) noexcept { return value.rotation.z; }},
+    {"relativeTransform.rotation.w",
+     [](const Transform& value) noexcept { return value.rotation.w; }},
+    {"relativeTransform.scale.x", [](const Transform& value) noexcept { return value.scale.x; }},
+    {"relativeTransform.scale.y", [](const Transform& value) noexcept { return value.scale.y; }},
+    {"relativeTransform.scale.z", [](const Transform& value) noexcept { return value.scale.z; }},
+};
+
+constexpr usize TerrainSharedTransformMemberCount =
+    sizeof(TerrainSharedTransformMembers) / sizeof(TerrainSharedTransformMembers[0]);
+
+// region transform 편집 한 번의 상태다(EditObjects 콜백이 받는다). expected는 대상 순서, paths는
+// TerrainSharedTransformMembers 순서다.
 struct TerrainSharedTransformEdit {
     World* world = nullptr;
     Span<const Transform> expected;
+    PropertyPathBuffer paths[TerrainSharedTransformMemberCount];
 };
 
 bool TerrainSharedTransformDiffers(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
@@ -877,31 +948,31 @@ bool TerrainSharedTransformDiffers(void* user, ObjectHandle object, uint32 objec
 
 EditWrite TerrainSharedTransformWrite(void* user, ObjectHandle object,
                                       uint32 objectIndex) noexcept {
+    // 경로 쓰기는 생성 setter를 지나 변환 전파를 미룬다. 실행 중 API(SetRelativeTransform)는 통지
+    // 묶음 안에서 바로 전파해 구독자가 나머지 region이 옛 자리인 상태를 본다(Docs/Design/
+    // WorldEditing.ko.md 3.1절 3항).
     const auto& edit = *static_cast<const TerrainSharedTransformEdit*>(user);
-    auto written = edit.world->With<SceneComponent>(object, [&](SceneComponent& scene) noexcept {
-        const Transform before = scene.RelativeTransform();
-        EditWrite result;
-        if (auto moved = scene.SetRelativeTransform(edit.expected[objectIndex]); !moved) {
-            result.error = moved.Error();
+    World& world = *edit.world;
+    const Transform& expected = edit.expected[objectIndex];
+    EditWrite result;
+    for (usize index = 0; index < TerrainSharedTransformMemberCount; ++index) {
+        FieldValue value(TerrainAllocator());
+        value.kind = ValueKind::Float64;
+        value.float64 = TerrainSharedTransformMembers[index].read(expected);
+        if (auto written =
+                PathWrite(world.Objects(), world.Access(), object, edit.paths[index].View(), value);
+            !written) {
+            result.error = written.Error();
+            result.state = result.changed ? EditWriteState::Partial : EditWriteState::NotWritten;
+            return result;
         }
 
-        // 통지에서 실패해도 값은 쓰였을 수 있다.
-        result.changed = !TerrainSharedSameTransform(before, scene.RelativeTransform());
-        if (result.error == ErrorCode::None) {
-            result.state = EditWriteState::Written;
-        } else if (result.changed) {
-            result.state = EditWriteState::Partial;
-        }
-
-        return result;
-    });
-    if (!written) {
-        EditWrite failed;
-        failed.error = written.Error();
-        return failed;
+        // 대상은 differs가 고른 객체라 끝까지 쓰면 값이 다르다.
+        result.changed = true;
     }
 
-    return written.Value();
+    result.state = EditWriteState::Written;
+    return result;
 }
 
 } // namespace
@@ -963,6 +1034,17 @@ Result<EditOutcome> EditTerrainRegionTransforms(World& world, ObjectHandle terra
     TerrainSharedTransformEdit edit;
     edit.world = &world;
     edit.expected = expected.View();
+    for (usize index = 0; index < TerrainSharedTransformMemberCount; ++index) {
+        const StringView member = TerrainSharedTransformMembers[index].path;
+        if (auto parsed = ParsePropertyPath(lease.Value(), member, edit.paths[index]); !parsed) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain region transforms could not be edited: the scene component type "
+                       "has no {Member} member",
+                       member);
+            return Result<EditOutcome>::Failure(parsed.Error());
+        }
+    }
+
     const EditItem items[] = {EditItem{path.View(), EditChangeKind::Committed}};
     const EditRequest request{
         .objects = roots.View(), .items = items, .origin = EditOrigin::Propagation};

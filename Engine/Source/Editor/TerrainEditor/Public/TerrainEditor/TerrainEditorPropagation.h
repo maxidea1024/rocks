@@ -22,9 +22,17 @@ class World;
 //
 // 사용 예(처리기):
 //   // OnAfterEdit — 진행 중이 아닌 편집에서 쓰인 주인마다
-//   if (TerrainEditorPropagation::EditsSharedProperty(batch)) { propagation.MarkShared(owner); }
-//   // OnTransactionClosing — 병합보다 먼저
-//   propagation.Flush();
+//   if (TerrainEditorPropagation::EditsSharedProperty(batch)) {
+//       propagation.MarkShared(owner, history.OpenId());
+//   }
+//   // OnTransactionClosing(history, id) — 병합보다 먼저
+//   propagation.FlushTransaction(id);
+//   // Tick·저장 전의 기록 없는 구간
+//   propagation.FlushAll();
+//
+// 표시는 편집이 든 Transaction의 id(TransactionHistory::OpenId — Transaction 밖이면 0)와 함께 둔다.
+// 닫기는 그 Transaction의 표시만 쓴다: 다른 편집의 쓰기가 섞이면 그 Transaction의 undo가 region만
+// 되돌리고, 다른 Transaction의 취소가 표시를 지운다.
 //
 // 수명: world를 빌린다. 게임 스레드 전용이다.
 class ROCKS_TERRAINEDITOR_API TerrainEditorPropagation final {
@@ -39,38 +47,48 @@ public:
     // 있는지다. 항목 없는 묶음은 모든 필드로 본다. 지형 proxy를 편집한 묶음에만 뜻이 있다.
     static bool EditsSharedProperty(const EditBatch& batch) noexcept;
 
-    // 주인 terrain의 공유 속성·transform을 region에 쓸 것으로 표시한다(같은 주인은 한 항목). 표시
-    // 자리를 못 잡으면 Error 로그다(그 편집은 region에 가지 않는다 — 다시 등록할 때 맞는다).
-    void MarkShared(ObjectHandle terrain) noexcept;
-    void MarkTransform(ObjectHandle terrain) noexcept;
+    // 주인 terrain의 공유 속성·transform을 region에 쓸 것으로 표시한다(같은 주인과 Transaction은 한
+    // 항목). transaction은 편집이 든 Transaction의 id다(밖이면 0). 표시 자리를 못 잡으면 Error
+    // 로그다(그 편집은 region에 가지 않는다 — 다시 등록할 때 맞는다).
+    void MarkShared(ObjectHandle terrain, uint64 transaction) noexcept;
+    void MarkTransform(ObjectHandle terrain, uint64 transaction) noexcept;
 
-    // 표시가 남았는지다.
+    // 표시가 남았는지, 그중 transaction의 것이 있는지다.
     bool Any() const noexcept {
         return !pending_.IsEmpty();
     }
 
-    // 표시를 지운다(Transaction 취소·처리기 떼기).
+    bool AnyOf(uint64 transaction) const noexcept;
+
+    // 표시를 모두 지운다(처리기 떼기).
     void Clear() noexcept {
         pending_.Clear();
     }
 
+    // transaction의 표시만 지운다(Transaction 취소 — 주인 값이 되돌아가 쓸 것이 없다).
+    void ClearTransaction(uint64 transaction) noexcept;
+
     // 표시한 주인마다 등록된 region 모두에 공유 속성(CopyTerrainSharedProperties), 이어서
-    // transform(EditTerrainRegionTransforms)을 쓰고 표시를 모두 지운다. 편집 진입이 열려 있을 때
-    // 부른다(부르는 쪽이 Transaction이나 기록 없는 구간을 연다). 없어진 주인과 지형 색인의 주인이
-    // 아닌 Terrain은 건너뛴다. 실패와 일부 region 거부는 Error 로그이고 나머지를 이어 쓴다(다시
-    // 하지 않는다 — 다음 주인 편집이나 다시 등록할 때 맞는다).
-    void Flush() noexcept;
+    // transform(EditTerrainRegionTransforms)을 쓰고 그 표시를 지운다. FlushTransaction은 닫는
+    // Transaction의 표시만, FlushAll은 남은 표시 모두다(열린 Transaction이 없을 때 — 기록 없는
+    // 구간). 편집 진입이 열려 있을 때 부른다. 없어졌거나 파괴 대기인 주인·region과 지형 색인의
+    // 주인이 아닌 Terrain은 건너뛴다. 실패와 일부 region 거부는 Error 로그이고 나머지를 이어
+    // 쓴다(다시 하지 않는다 — 다음 주인 편집이나 다시 등록할 때 맞는다).
+    void FlushTransaction(uint64 transaction) noexcept;
+    void FlushAll() noexcept;
 
 private:
     // 표시한 주인 하나다.
     struct PendingOwner {
         ObjectHandle terrain{};
+        // 편집이 든 Transaction의 id다(0 = Transaction 밖).
+        uint64 transaction = 0;
         bool shared = false;
         bool transform = false;
     };
 
-    // terrain의 항목이다(없으면 만든다 — 자리를 못 잡으면 Error 로그와 nullptr).
-    PendingOwner* FindOrAdd(ObjectHandle terrain) noexcept;
+    // terrain과 transaction의 항목이다(없으면 만든다 — 자리를 못 잡으면 Error 로그와 nullptr).
+    PendingOwner* FindOrAdd(ObjectHandle terrain, uint64 transaction) noexcept;
 
     // 표시한 주인 하나를 쓴다.
     void FlushOwner(const PendingOwner& owner) noexcept;

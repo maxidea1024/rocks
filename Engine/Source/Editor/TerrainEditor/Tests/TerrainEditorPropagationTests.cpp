@@ -1,15 +1,17 @@
 // 주인 지형 편집의 region 전파 시험이다(Docs/Design/Terrain 2.7절 TN2d6 — 에디터 데이터 빌드):
-// 상속· 덮어쓰기 가능 값이 region 모두에 가고 덮어쓰기 마커가 있는 필드는 그대로, 주인을 옮기면
-// region이 따라 놓임, undo·redo 한 번에 함께, 끄는 동안은 그대로이고 놓을 때(값이 같은 놓기 포함)
-// 전파, 취소· 공유 속성이 아닌 필드·region root 편집은 전파 없음, 한 Transaction의 여러 편집은
-// region마다 한 번, Transaction 밖 편집은 다음 Tick, 전파한 충돌 값은 같은 닫기에서 region 충돌을
-// 다시 만듦.
+// 상속·덮어쓰기 가능 값이 region 모두에 가고 덮어쓰기 마커가 있는 필드와 다른 지형의 region은
+// 그대로, 주인을 옮기면 region이 따라 놓임, undo·redo 한 번에 함께, 끄는 동안은 그대로이고 값이
+// 같은 채 놓을 때 전파, 취소·공유 속성이 아닌 필드·region root 편집은 전파 없음, 한 Transaction의
+// 여러 편집은 region마다 한 번, Transaction 밖 편집은 다음 Tick(그 사이 다른 Transaction의 닫기·
+// 취소에 섞이지 않음), 파괴 대기 region은 빼고 나머지에 전파, 전파한 충돌 값은 같은 닫기에서
+// region 충돌을 다시 만듦.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
@@ -35,6 +37,9 @@ constexpr int64 PropagateMaxLod = 2;
 constexpr int64 PropagateMip = 1;
 constexpr double PropagateMoveX = 500.0;
 constexpr double PropagateScale = 2.0;
+// z축 90도 회전의 quaternion 두 성분이다(정규화된 값 — 멤버마다 편집한다).
+constexpr double PropagateQuarterTurn = 0.70710678118654757;
+constexpr Guid PropagateOtherGuid{0x5150, 0x0201};
 constexpr IntVec2 PropagateRegionBase{OpsQuads, 0};
 constexpr IntVec2 PropagateSecondBase{0, OpsQuads};
 
@@ -62,6 +67,25 @@ public:
     uint32 regionWrites = 0;
     uint32 rootWrites = 0;
 };
+
+// 끌기의 쓰기 상태다.
+struct PropagateDragWrite {
+    World* world = nullptr;
+    const PropertyPathBuffer* path = nullptr;
+    const FieldValue* value = nullptr;
+};
+
+EditWrite PropagateWriteDrag(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    (void)objectIndex;
+    const auto& write = *static_cast<const PropagateDragWrite*>(user);
+    if (auto written = PathWrite(write.world->Objects(), write.world->Access(), object,
+                                 write.path->View(), *write.value);
+        !written) {
+        return EditWrite{EditWriteState::NotWritten, false, written.Error()};
+    }
+
+    return EditWrite{EditWriteState::Written, true, ErrorCode::None};
+}
 
 ObjectHandle PropagateRootOf(World& world, ObjectHandle actor) noexcept {
     auto root =
@@ -125,34 +149,42 @@ struct PropagateRig {
         return editor.scene.region;
     }
 
-    // type의 필드 name을 number(int32)로 편집한다(Transaction은 부르는 쪽).
-    bool EditInt(ObjectHandle target, const char* name, int64 number,
-                 EditChangeKind kind = EditChangeKind::Committed) noexcept {
+    FieldValue Int(int64 number) noexcept {
         FieldValue value(editor.allocator);
         value.kind = ValueKind::Int32;
         value.signedInteger = number;
-        return Edit(ObjectTypeIdOf<TerrainProxy>(), target, name, value, kind);
+        return value;
+    }
+
+    FieldValue Double(double number) noexcept {
+        FieldValue value(editor.allocator);
+        value.kind = ValueKind::Float64;
+        value.float64 = number;
+        return value;
+    }
+
+    // proxy의 필드 name을 number(int32)로 편집한다(Transaction은 부르는 쪽).
+    bool EditInt(ObjectHandle target, const char* name, int64 number) noexcept {
+        return Edit(ObjectTypeIdOf<TerrainProxy>(), target, name, Int(number));
     }
 
     bool EditBool(ObjectHandle target, const char* name, bool set) noexcept {
         FieldValue value(editor.allocator);
         value.kind = ValueKind::Bool;
         value.boolean = set;
-        return Edit(ObjectTypeIdOf<TerrainProxy>(), target, name, value, EditChangeKind::Committed);
+        return Edit(ObjectTypeIdOf<TerrainProxy>(), target, name, value);
     }
 
     // actor root의 relativeTransform 멤버를 number로 편집한다.
-    bool EditRoot(ObjectHandle actor, const char* name, double number,
-                  EditChangeKind kind = EditChangeKind::Committed) noexcept {
-        FieldValue value(editor.allocator);
-        value.kind = ValueKind::Float64;
-        value.float64 = number;
+    bool EditRoot(ObjectHandle actor, const char* name, double number) noexcept {
         return Edit(ObjectTypeIdOf<SceneComponent>(), PropagateRootOf(GetWorld(), actor), name,
-                    value, kind);
+                    Double(number));
     }
 
-    bool Edit(TypeId type, ObjectHandle target, const char* name, const FieldValue& value,
-              EditChangeKind kind) noexcept {
+    // 끌기 하나다: 시작 → value로 갱신 → Tick → dragging() → 같은 값으로 놓기.
+    template <typename Dragging>
+    bool Drag(TypeId type, ObjectHandle target, const char* name, const FieldValue& value,
+              Dragging&& dragging) noexcept {
         World& world = GetWorld();
         auto lease = world.Objects().Types().Acquire(type);
         PropertyPathBuffer path;
@@ -161,8 +193,31 @@ struct PropagateRig {
         }
 
         const ObjectHandle targets[] = {target};
-        return EditField(world.Objects(), world.Access(), targets, path.View(), value, kind,
-                         EditOrigin::User)
+        const EditItem items[] = {{path.View(), EditChangeKind::Interactive}};
+        auto drag = InteractiveEdit::Begin(world.Objects(), world.Access(),
+                                           {targets, items, EditOrigin::User});
+        PropagateDragWrite write{&world, &path, &value};
+        if (!drag || !drag.Value().Update(&PropagateWriteDrag, &write)) {
+            return false;
+        }
+
+        merge.Tick();
+        dragging();
+        return drag.Value().Commit(&PropagateWriteDrag, &write).IsOk();
+    }
+
+    bool Edit(TypeId type, ObjectHandle target, const char* name,
+              const FieldValue& value) noexcept {
+        World& world = GetWorld();
+        auto lease = world.Objects().Types().Acquire(type);
+        PropertyPathBuffer path;
+        if (!lease || !ParsePropertyPath(lease.Value(), StringView(name), path)) {
+            return false;
+        }
+
+        const ObjectHandle targets[] = {target};
+        return EditField(world.Objects(), world.Access(), targets, path.View(), value,
+                         EditChangeKind::Committed, EditOrigin::User)
             .IsOk();
     }
 
@@ -207,11 +262,21 @@ struct PropagateRig {
 } // namespace
 
 // 상속 값은 region 둘 모두에, 덮어쓰기 가능 값은 마커 없는 region에만 간다. undo·redo 한 번이
-// 주인과 region을 함께 되돌린다.
+// 주인과 region을 함께 되돌린다. 다른 지형의 region은 그대로다.
 TEST(TerrainEditor_PropagateSharedProperties) {
     PropagateRig rig;
     REQUIRE(rig.ready);
     World& world = rig.GetWorld();
+    auto other = world.SpawnActorDeferred<TerrainRegion>();
+    REQUIRE(other);
+    REQUIRE(world.With<TerrainProxy>(other.Value(), [](TerrainProxy& proxy) noexcept {
+        proxy.terrainGuid = PropagateOtherGuid;
+        proxy.componentSizeQuads = OpsQuads;
+        proxy.subsectionSizeQuads = OpsQuads;
+        proxy.numSubsections = 1;
+    }));
+    REQUIRE(world.FinishSpawning(other.Value()));
+    const int32 otherBefore = rig.MaxLod(other.Value());
     const int32 before = rig.MaxLod(rig.Owner());
     const bool shadow = rig.CastShadow(rig.Owner());
     {
@@ -231,6 +296,7 @@ TEST(TerrainEditor_PropagateSharedProperties) {
 
     CHECK(rig.MaxLod(rig.Region()) == PropagateMaxLod);
     CHECK(rig.MaxLod(rig.second) == PropagateMaxLod);
+    CHECK(otherBefore != PropagateMaxLod && rig.MaxLod(other.Value()) == otherBefore);
     CHECK(rig.CastShadow(rig.Region()) == !shadow);
     CHECK(rig.CastShadow(rig.second) == shadow);
 
@@ -246,7 +312,7 @@ TEST(TerrainEditor_PropagateSharedProperties) {
     CHECK(rig.editor.EditorErrors() == 0 && rig.editor.BackendWarnings() == 0);
 }
 
-// 주인을 옮기고 키우면 region 둘이 따라 놓이고, undo 한 번에 함께 돌아온다.
+// 주인을 옮기고 돌리고 키우면 region 둘이 따라 놓이고, undo 한 번에 함께 돌아온다.
 TEST(TerrainEditor_PropagateTransform) {
     PropagateRig rig;
     REQUIRE(rig.ready);
@@ -257,6 +323,8 @@ TEST(TerrainEditor_PropagateTransform) {
     {
         TransactionScope scope(rig.editor.History(), "Move Terrain");
         REQUIRE(rig.EditRoot(rig.Owner(), "relativeTransform.translation.x", PropagateMoveX));
+        REQUIRE(rig.EditRoot(rig.Owner(), "relativeTransform.rotation.z", PropagateQuarterTurn));
+        REQUIRE(rig.EditRoot(rig.Owner(), "relativeTransform.rotation.w", PropagateQuarterTurn));
         REQUIRE(rig.EditRoot(rig.Owner(), "relativeTransform.scale.x", PropagateScale));
     }
 
@@ -266,7 +334,8 @@ TEST(TerrainEditor_PropagateTransform) {
 
     REQUIRE(rig.editor.History().Undo());
     const Transform undone = rig.Root(rig.Region());
-    CHECK(undone.translation == region.translation && undone.scale == region.scale);
+    CHECK(undone.translation == region.translation && undone.rotation == region.rotation &&
+          undone.scale == region.scale);
     CHECK(rig.Follows(rig.second, PropagateSecondBase));
 
     REQUIRE(rig.editor.History().Redo());
@@ -280,19 +349,24 @@ TEST(TerrainEditor_PropagateAfterDrag) {
     REQUIRE(rig.ready);
     const int32 before = rig.MaxLod(rig.Region());
     {
-        TransactionScope scope(rig.editor.History(), "Drag Terrain");
-        REQUIRE(
-            rig.EditInt(rig.Owner(), "maxLodLevel", PropagateMaxLod, EditChangeKind::Interactive));
-        REQUIRE(rig.EditRoot(rig.Owner(), "relativeTransform.translation.x", PropagateMoveX,
-                             EditChangeKind::Interactive));
-        rig.merge.Tick();
-        CHECK(rig.MaxLod(rig.Region()) == before);
-        CHECK(!rig.Follows(rig.Region(), PropagateRegionBase));
-        REQUIRE(rig.EditInt(rig.Owner(), "maxLodLevel", PropagateMaxLod));
-        REQUIRE(rig.EditRoot(rig.Owner(), "relativeTransform.translation.x", PropagateMoveX));
+        TransactionScope scope(rig.editor.History(), "Drag Max LOD");
+        REQUIRE(rig.Drag(ObjectTypeIdOf<TerrainProxy>(), rig.Owner(), "maxLodLevel",
+                         rig.Int(PropagateMaxLod), [&]() noexcept {
+                             CHECK(rig.MaxLod(rig.Owner()) == PropagateMaxLod);
+                             CHECK(rig.MaxLod(rig.Region()) == before);
+                         }));
     }
 
     CHECK(rig.MaxLod(rig.Region()) == PropagateMaxLod);
+    {
+        TransactionScope scope(rig.editor.History(), "Drag Terrain");
+        REQUIRE(
+            rig.Drag(ObjectTypeIdOf<SceneComponent>(), PropagateRootOf(rig.GetWorld(), rig.Owner()),
+                     "relativeTransform.translation.x", rig.Double(PropagateMoveX),
+                     [&]() noexcept { CHECK(!rig.Follows(rig.Region(), PropagateRegionBase)); }));
+    }
+
+    CHECK(rig.Root(rig.Owner()).translation.x == PropagateMoveX);
     CHECK(rig.Follows(rig.Region(), PropagateRegionBase));
     CHECK(rig.editor.EditorErrors() == 0);
 }
@@ -371,6 +445,60 @@ TEST(TerrainEditor_PropagateUnrecordedAtTick) {
     CHECK(rig.MaxLod(rig.Region()) == PropagateMaxLod);
     CHECK(rig.MaxLod(rig.second) == PropagateMaxLod);
     CHECK(rig.editor.EditorErrors() == 0 && rig.editor.BackendWarnings() == 0);
+}
+
+// 기록 없는 주인 편집의 전파는 그 사이 닫거나 취소한 다른 Transaction에 섞이지 않는다: 닫기가 쓰지
+// 않아 그 undo가 region만 되돌리지 않고, 취소가 표시를 지우지 않는다.
+TEST(TerrainEditor_PropagateKeepsTransactionsApart) {
+    PropagateRig rig;
+    REQUIRE(rig.ready);
+    editor::TransactionHistory& history = rig.editor.History();
+    const int32 before = rig.MaxLod(rig.Region());
+    {
+        auto unrecorded = history.BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(rig.EditInt(rig.Owner(), "maxLodLevel", PropagateMaxLod));
+    }
+
+    {
+        TransactionScope scope(history, "Edit Region Actor");
+        REQUIRE(rig.EditRoot(rig.Region(), "relativeTransform.translation.z", PropagateMoveX));
+    }
+
+    CHECK(rig.MaxLod(rig.Region()) == before);
+    auto opened = history.Begin("Cancelled Edit");
+    REQUIRE(opened);
+    REQUIRE(rig.EditRoot(rig.second, "relativeTransform.translation.z", PropagateMoveX));
+    REQUIRE(history.Cancel(opened.Value()));
+    CHECK(rig.MaxLod(rig.Region()) == before);
+
+    rig.merge.Tick();
+    CHECK(rig.MaxLod(rig.Region()) == PropagateMaxLod);
+    CHECK(rig.MaxLod(rig.second) == PropagateMaxLod);
+    CHECK(rig.editor.EditorErrors() == 0);
+}
+
+// 파괴 대기 region(정리 전)은 빼고 나머지 region에 전파한다.
+TEST(TerrainEditor_PropagateSkipsPendingDestroy) {
+    PropagateRig rig;
+    REQUIRE(rig.ready);
+    World& world = rig.GetWorld();
+    {
+        auto unrecorded = rig.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(world.DestroyActor(rig.second));
+    }
+
+    REQUIRE(world.IsPendingDestroy(rig.second));
+    {
+        TransactionScope scope(rig.editor.History(), "Edit Terrain");
+        REQUIRE(rig.EditInt(rig.Owner(), "maxLodLevel", PropagateMaxLod));
+        REQUIRE(rig.EditRoot(rig.Owner(), "relativeTransform.translation.x", PropagateMoveX));
+    }
+
+    CHECK(rig.MaxLod(rig.Region()) == PropagateMaxLod);
+    CHECK(rig.Follows(rig.Region(), PropagateRegionBase));
+    CHECK(rig.editor.EditorErrors() == 0);
 }
 
 // 전파한 충돌 값은 같은 닫기에서 region 충돌을 다시 만들고, undo가 되돌린다.

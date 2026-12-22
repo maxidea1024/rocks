@@ -617,7 +617,7 @@ void TerrainEditorMerge::NotePropagation(ObjectHandle object, const EditBatch& b
 
     if (kind.Value() == EditorMergeObject::Terrain) {
         if (TerrainEditorPropagation::EditsSharedProperty(batch)) {
-            propagation_.MarkShared(object);
+            propagation_.MarkShared(object, history_.OpenId());
         }
 
         return;
@@ -629,7 +629,7 @@ void TerrainEditorMerge::NotePropagation(ObjectHandle object, const EditBatch& b
     }
 
     if (const ObjectHandle terrain = EditorMergeRootTerrain(world_, object); !terrain.IsNull()) {
-        propagation_.MarkTransform(terrain);
+        propagation_.MarkTransform(terrain, history_.OpenId());
     }
 }
 
@@ -1012,8 +1012,8 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
     }
 
     if (event.kind == editor::TransactionEventKind::Canceled) {
-        // 주인 값이 되돌아가 region에 쓸 것이 없다.
-        propagation_.Clear();
+        // 그 Transaction의 주인 값이 되돌아가 region에 쓸 것이 없다.
+        propagation_.ClearTransaction(event.id);
     }
 
     if (!event.revived.IsEmpty()) {
@@ -1045,15 +1045,15 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
 void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& history,
                                               uint64 id) noexcept {
     (void)history;
-    (void)id;
     constexpr const char* where = "at transaction closing";
     if (processing_) {
         return;
     }
 
-    // 전파가 만든 예약을 아래 병합이 함께 처리한다.
-    if (propagation_.Any() && CanProcessNow(where)) {
-        propagation_.Flush();
+    // 전파가 만든 예약을 아래 병합이 함께 처리한다. Transaction 밖 편집의 표시는 Tick이 쓴다(여기서
+    // 쓰면 이 Transaction의 undo가 region만 되돌린다).
+    if (propagation_.AnyOf(id) && CanProcessNow(where)) {
+        propagation_.FlushTransaction(id);
     }
 
     if (!AnyRequests()) {
@@ -1134,7 +1134,7 @@ void TerrainEditorMerge::TickMerge() noexcept {
         return;
     }
 
-    propagation_.Flush();
+    propagation_.FlushAll();
     // 실패로 남은 예약은 프레임마다 되풀이하지 않는다(목록을 못 만든 실패 포함 — 다음 조작·닫기·
     // 저장 전이 다시 한다).
     if (!ProcessAt(where)) {
@@ -1157,7 +1157,7 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
         return;
     }
 
-    propagation_.Flush();
+    propagation_.FlushAll();
     if (auto merged = ProcessPending(); !merged) {
         Log::Error(LogTerrainEditor,
                    "Terrain merge before saving failed; the level is saved without it and the "

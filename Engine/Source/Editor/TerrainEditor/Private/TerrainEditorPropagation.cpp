@@ -63,15 +63,16 @@ bool TerrainEditorPropagation::EditsSharedProperty(const EditBatch& batch) noexc
 }
 
 TerrainEditorPropagation::PendingOwner*
-TerrainEditorPropagation::FindOrAdd(ObjectHandle terrain) noexcept {
+TerrainEditorPropagation::FindOrAdd(ObjectHandle terrain, uint64 transaction) noexcept {
     for (PendingOwner& owner : pending_) {
-        if (owner.terrain == terrain) {
+        if (owner.terrain == terrain && owner.transaction == transaction) {
             return &owner;
         }
     }
 
     PendingOwner made;
     made.terrain = terrain;
+    made.transaction = transaction;
     if (auto added = pending_.TryPushBack(made); !added) {
         Log::Error(LogTerrainEditor,
                    "An edit of terrain actor {Slot}:{Generation} will not be copied to its "
@@ -83,19 +84,53 @@ TerrainEditorPropagation::FindOrAdd(ObjectHandle terrain) noexcept {
     return &pending_[pending_.Size() - 1];
 }
 
-void TerrainEditorPropagation::MarkShared(ObjectHandle terrain) noexcept {
-    if (PendingOwner* owner = FindOrAdd(terrain)) {
+void TerrainEditorPropagation::MarkShared(ObjectHandle terrain, uint64 transaction) noexcept {
+    if (PendingOwner* owner = FindOrAdd(terrain, transaction)) {
         owner->shared = true;
     }
 }
 
-void TerrainEditorPropagation::MarkTransform(ObjectHandle terrain) noexcept {
-    if (PendingOwner* owner = FindOrAdd(terrain)) {
+void TerrainEditorPropagation::MarkTransform(ObjectHandle terrain, uint64 transaction) noexcept {
+    if (PendingOwner* owner = FindOrAdd(terrain, transaction)) {
         owner->transform = true;
     }
 }
 
-void TerrainEditorPropagation::Flush() noexcept {
+bool TerrainEditorPropagation::AnyOf(uint64 transaction) const noexcept {
+    for (const PendingOwner& owner : pending_) {
+        if (owner.transaction == transaction) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void TerrainEditorPropagation::ClearTransaction(uint64 transaction) noexcept {
+    for (usize index = pending_.Size(); index > 0; --index) {
+        if (pending_[index - 1].transaction == transaction) {
+            (void)pending_.TryRemoveAt(index - 1, 1);
+        }
+    }
+}
+
+void TerrainEditorPropagation::FlushTransaction(uint64 transaction) noexcept {
+    // 쓰기가 관찰자를 다시 부르므로 항목을 먼저 떼어 낸다(region 쓰기는 다시 표시되지 않아 같은
+    // transaction의 항목은 줄기만 한다).
+    usize index = 0;
+    while (index < pending_.Size()) {
+        if (pending_[index].transaction != transaction) {
+            ++index;
+            continue;
+        }
+
+        const PendingOwner owner = pending_[index];
+        (void)pending_.TryRemoveAt(index, 1);
+        FlushOwner(owner);
+    }
+}
+
+void TerrainEditorPropagation::FlushAll() noexcept {
     // 쓰기가 관찰자를 다시 부르므로 목록을 먼저 떼어 낸다.
     const Array<PendingOwner> owners(Move(pending_));
     pending_.Clear();
@@ -105,6 +140,10 @@ void TerrainEditorPropagation::Flush() noexcept {
 }
 
 void TerrainEditorPropagation::FlushOwner(const PendingOwner& owner) noexcept {
+    if (world_.IsPendingDestroy(owner.terrain)) {
+        return;
+    }
+
     auto guid = world_.With<Terrain>(owner.terrain,
                                      [](Terrain& value) noexcept { return value.terrainGuid; });
     if (!guid) {
@@ -128,7 +167,13 @@ void TerrainEditorPropagation::FlushOwner(const PendingOwner& owner) noexcept {
     // 쓰기가 지형 색인을 바꿀 수 있으므로 region 목록을 먼저 옮긴다.
     Array<ObjectHandle> regions(TerrainAllocator());
     for (usize index = 0; index < info->RegionCount(); ++index) {
-        if (auto added = regions.TryPushBack(info->RegionAt(index)); !added) {
+        const ObjectHandle region = info->RegionAt(index);
+        // 파괴 대기 region은 정리될 때까지 색인에 남는데, 편집이 거부해 나머지 region까지 막는다.
+        if (world_.IsPendingDestroy(region)) {
+            continue;
+        }
+
+        if (auto added = regions.TryPushBack(region); !added) {
             Log::Error(LogTerrainEditor,
                        "Terrain {Terrain} could not list its regions to copy an edit: {Error}",
                        guid.Value(), ErrorCodeName(added.Error()));

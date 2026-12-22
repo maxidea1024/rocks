@@ -310,16 +310,16 @@ UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`
 - **표시.** `OnAfterEdit`에서 묶음 kind와 항목 kind가 Interactive가 아니고 쓰기가 있는 객체(`write != NotWritten`)만 본다. `changed`는 보지 않는다: 끌기를 놓는 Commit은 마지막 갱신과 값이 같아 `changed`가 아니지만 끄는 동안 바뀐 값은 아직 전파되지 않았다. 값이 같은 region은 쓰기가 빼므로 더 표시해도 해가 없다.
   - 주인 `Terrain`: 첫 필드가 공유 속성(`FindTerrainSharedPropertyByField`)인 항목이 있으면 공유 속성을 표시한다. 항목 없는 묶음은 모든 필드로 본다.
   - 주인 root `SceneComponent`의 `relativeTransform`: transform을 표시한다. region root 편집은 표시하지 않는다.
-  - 주인마다 한 항목(주인 handle, 공유 속성·transform 마커)이다. 편집 출처는 가리지 않는다(전파가 쓰는 것은 region뿐이라 되돌아 표시되지 않는다).
-- **쓰기.** 표시가 있으면 Transaction 닫기 직전(`OnTransactionClosing`)에 병합보다 먼저 쓴다. 주인 편집과 같은 Transaction에 들어 undo 한 번에 함께 되돌아가고, 전파가 만든 충돌·렌더 예약을 같은 닫기에서 처리한다. 병합 예약이 없을 때 일찍 돌아가는 길보다도 앞이다.
-  - 대상은 주인 GUID의 `TerrainInfo`에 등록된 region 모두다(region 순서 그대로). 주인이 그 `TerrainInfo`의 주인이 아니거나 region이 없으면 표시만 지운다.
-  - 공유 속성은 `CopyTerrainSharedProperties`, transform은 새 함수 `EditTerrainRegionTransforms(world, terrain, regions)`다(`EditObjects` 한 번, 대상은 region root component, origin `Propagation`, 값은 `AlignTerrainRegionTransform`과 같은 식, 같은 값이면 빠짐). 공유 속성이 먼저다.
+  - 주인과 Transaction마다 한 항목(주인 handle, 편집이 든 Transaction id — 밖이면 0, 공유 속성·transform 마커)이다. 편집 출처는 가리지 않는다(전파가 쓰는 것은 region뿐이라 되돌아 표시되지 않는다).
+- **쓰기.** 닫는 Transaction의 표시가 있으면 닫기 직전(`OnTransactionClosing`)에 병합보다 먼저 쓴다. 다른 Transaction이나 Transaction 밖 편집의 표시는 쓰지 않는다(쓰면 이 Transaction의 undo가 region만 되돌린다). 주인 편집과 같은 Transaction에 들어 undo 한 번에 함께 되돌아가고, 전파가 만든 충돌·렌더 예약을 같은 닫기에서 처리한다. 병합 예약이 없을 때 일찍 돌아가는 길보다도 앞이다.
+  - 대상은 주인 GUID의 `TerrainInfo`에 등록된 region 모두다(region 순서 그대로). 파괴 대기 region은 뺀다(정리될 때까지 색인에 남는데 `BeforeEdit`가 `Destroyed`로 거부해 `EditObjects` 전체가 실패한다). 주인이 그 `TerrainInfo`의 주인이 아니거나 region이 없으면 표시만 지운다.
+  - 공유 속성은 `CopyTerrainSharedProperties`, transform은 새 함수 `EditTerrainRegionTransforms(world, terrain, regions)`다(`EditObjects` 한 번, 대상은 region root component, origin `Propagation`, 값은 `AlignTerrainRegionTransform`과 같은 식, 같은 값이면 빠짐). 공유 속성이 먼저다. 공유 속성의 편집 항목은 어느 region에든 쓸 필드만이다(undo가 region마다 항목 수만큼 값을 기록하므로, 필드 약 40개를 모두 넣으면 region이 많을 때 오래된 undo가 예산에서 밀려난다). transform은 멤버 경로 쓰기(`PathWrite`)로 쓴다: 실행 중 API `SetRelativeTransform`은 통지 묶음 안에서 바로 전파하므로 편집 쓰기에 쓰지 않는다(WorldEditing 3.1절 3항).
   - 하나가 실패해도 나머지를 이어 한다. 실패와 일부 region 거부(`EditOutcome::failed`)는 Error 로그(지형 GUID, 실패 수, 첫 오류)를 남기고 표시를 지운다. 사용자 편집 자체는 그대로 확정한다. 어긋난 region은 다음 주인 편집이나 다시 등록할 때(TN2c1) 맞는다.
-  - 닫을 때 다른 Interactive 편집이 열려 있거나 편집 진입이 막혔으면(`CanProcessNow`) 표시를 남겨 다음 처리 지점이 한다.
+  - 닫을 때 다른 Interactive 편집이 열려 있거나 편집 진입이 막혔으면(`CanProcessNow`) 표시를 남겨 다음 `Tick`이나 저장 전 처리가 기록 없이 쓴다. 이때 주인 편집을 undo하면 주인만 되돌아가고 region은 다음 주인 편집이나 다시 등록할 때 맞는다(닫을 때 Interactive 편집이 열려 있는 드문 경우다).
 - **Transaction 밖 편집**(기록 없는 구간)은 닫기 지점이 없다. `Tick`이 열린 Transaction·Interactive 편집이 없을 때 기록 없는 구간을 열어 쓴다. 저장 전 처리(`ProcessBeforeSave`)도 병합 전에 쓴다.
-- **undo·redo·Cancel.** `OnUndoApplied`는 표시하지 않는다(region 쓰기가 같은 Transaction에 있어 함께 되돌아간다). `Canceled`는 표시를 지운다.
+- **undo·redo·Cancel.** `OnUndoApplied`는 표시하지 않는다(region 쓰기가 같은 Transaction에 있어 함께 되돌아간다). `Canceled`는 그 Transaction의 표시만 지운다. 주인 편집 뒤에 불러온 region은 그 편집의 undo를 따라가지 않는다(UE `ALandscape::PostEditUndo`도 전파하지 않는다).
 - **UE와 다른 점.** UE는 region `sectionBase`가 component 크기의 배수가 아니면 `FixupProxiesTransform` 안에서 Warning과 함께 고친다. Rocks의 전파는 `sectionBase`를 고치지 않고 있는 값으로 위치만 맞춘다(지형 색인은 component의 `sectionBase`가 배수가 아니면 등록 때 Error로 거부한다 — TN2c1). UE는 속성 하나를 바꿀 때마다 바로 전파하고 Rocks는 Transaction 끝에 한 번 전파한다(결과는 같다).
-- **시험**(EditorTests `TerrainEditor_Propagate*`): 상속·덮어쓰기 가능 값이 region 둘에 감, 덮어쓰기 마커가 있는 필드는 그대로, transform 이동·회전·scale 뒤 region 위치, undo·redo 한 번에 주인과 region이 함께, 끄는 동안 region 그대로이고 놓을 때 한 번(같은 값으로 놓기 포함), Cancel 뒤 region 그대로, 한 Transaction의 여러 편집이 region마다 한 번 쓰기, 공유 속성이 아닌 필드는 전파 없음, 다른 지형의 region은 그대로, 기록 없는 구간 편집은 다음 `Tick`에 전파, 전파한 충돌 값이 region 충돌을 같은 닫기에서 다시 만듦, 렌더 연결이 있으면 region component가 새 값을 보냄.
+- **시험**(EditorTests `TerrainEditor_Propagate*`): 상속·덮어쓰기 가능 값이 region 둘에 감, 덮어쓰기 마커가 있는 필드는 그대로, transform 이동·회전·scale 뒤 region 위치, undo·redo 한 번에 주인과 region이 함께, 끄는 동안 region 그대로이고 놓을 때 한 번(같은 값으로 놓기 포함), Cancel 뒤 region 그대로, 한 Transaction의 여러 편집이 region마다 한 번 쓰기, 공유 속성이 아닌 필드는 전파 없음, 다른 지형의 region은 그대로, 기록 없는 구간 편집은 다음 `Tick`에 전파하고 그 사이 다른 Transaction의 닫기·Cancel에 섞이지 않음, 파괴 대기 region은 빼고 나머지에 전파, 전파한 충돌 값이 region 충돌을 같은 닫기에서 다시 만듦, 렌더 연결이 있으면 region component가 새 값을 보냄.
 
 ### 2.8 크기 계산 예
 
