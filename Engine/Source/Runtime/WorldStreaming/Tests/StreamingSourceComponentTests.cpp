@@ -20,7 +20,7 @@ using namespace streaming_world_test;
 namespace {
 
 constexpr double QuarterTurn = 90.0;
-constexpr double AngleTolerance = 1.0e-9;
+constexpr double AngleTolerance = 1.0e-6;
 
 struct SourceWorld {
     explicit SourceWorld(WorldKind kind) noexcept : modules(types, allocator) {
@@ -154,7 +154,7 @@ TEST(StreamingSourceComponent_CopiesItsFields) {
     REQUIRE(sources.Size() == 1);
     const StreamingSource& made = sources[0];
     CHECK(made.location == Vec3d(10.0, 20.0, 30.0));
-    CHECK(math::Abs(math::Abs(made.rotation.Dot(turned)) - 1.0) < AngleTolerance);
+    CHECK(AngularDistance(made.rotation, turned) < AngleTolerance);
     CHECK(made.targetState == StreamingSourceTargetState::Activated);
     CHECK(made.priority == StreamingSourcePriority::High);
     CHECK(made.targetBehavior == StreamingSourceTargetBehavior::Exclude);
