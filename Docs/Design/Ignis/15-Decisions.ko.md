@@ -124,6 +124,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 55(2026-12-22): IG4a5 구현 — 파일 배치, 작업 자료 상한 둘을 추출 인자로, Volume 표면 크기와 `variantHash` 규칙, 캐시 키에서 custom primitive data 제외(공급이 읽지 않음)
 - 개정 54(2026-12-22): IG4a5 설계 리뷰 반영(15.4절 리뷰 11) — 불투명도는 `Opacity` 진입점, 캐시 키에 라이트맵 UV 채널, 보수적 덮기(IGD61), 유효 traits·`signedNormal` 보관, 너겟 version Guid와 바꾸는 조건, 묶음 byte 세는 법, 키 계산 스레드, Surface가 아닌 도메인, `MPQ-LightBake` 정리
 - 개정 53(2026-12-22): IG4a4 구현 리뷰 반영(15.4절 리뷰 10) — 동작 변경 없음. 컴파일 오류 셋, 시험 보충(저장 채널·쿠킹 mip 사슬·`OnlyFirstMip` 그룹 값과 쿠킹 대조·거리장 크기), WARP 경우 수 정정(48개)
 - 개정 52(2026-12-22): IG4a5 세부(14.9.9절 새 파일) — 하위 단계 IG4a5a–IG4a5d, 자료형·표본 함수·채널 표기, 격자 덮기는 정수 변 함수(IGD59), 추출 연결 순서, 캐시 인자·키 표기(IGD60). 고침: lit 판정은 번역 모듈의 shading model 집합, `exportResolutionScale` [0.1, 10], `TranslucentColoredTransmittance` 채널
