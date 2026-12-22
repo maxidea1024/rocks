@@ -104,23 +104,36 @@ Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowVi
                                         bool split, ShadowViewBatches& range) noexcept {
     range.terrainOffset = static_cast<uint32>(shadows_.terrainDraws.Size());
     range.terrainCount = 0;
-    // VoxelSun은 VoxelConeTracing 몫이다(TNR1d).
-    if (!terrainSettings_.allowShadows || setup.kind == ShadowViewKind::VoxelSun ||
-        viewCount_ == 0) {
+    if (!terrainSettings_.allowShadows || viewCount_ == 0) {
         return Result<void>::Success();
     }
 
-    // LOD 블록은 그 그림자 view의 주 view 것이다(cascade는 그 view, local은 view 0 — UE
-    // FindViewForShadow가 처음 관련 view를 고른다).
-    const uint32 lodView = setup.kind == ShadowViewKind::Cascade ? setup.viewIndex : 0u;
-    if (lodView >= viewCount_) {
-        return Result<void>::Success();
+    Span<const float> lodBlock;
+    if (setup.kind == ShadowViewKind::VoxelSun) {
+        // voxel 태양 그림자는 voxel과 같은 표면이 드리운다(45.2.12절 TNR1d3c — 그 단계의 voxel LOD
+        // 블록). 블록이 없으면(상한 초과) voxel에도 지형이 없다.
+        const usize cells = scene.Terrains().LodCellCount();
+        if ((setup.index + 1) * cells > terrainVoxelLods_.Size()) {
+            return Result<void>::Success();
+        }
+
+        lodBlock = terrainVoxelLods_.View().Slice(setup.index * cells, cells);
+        range.terrainLodBlock = TerrainVoxelLodBlock(setup.index);
+    } else {
+        // LOD 블록은 그 그림자 view의 주 view 것이다(cascade는 그 view, local은 view 0 — UE
+        // FindViewForShadow가 처음 관련 view를 고른다).
+        const uint32 lodView = setup.kind == ShadowViewKind::Cascade ? setup.viewIndex : 0u;
+        if (lodView >= viewCount_) {
+            return Result<void>::Success();
+        }
+
+        lodBlock = views_[lodView].terrainLods.View();
+        range.terrainLodBlock = lodView;
     }
 
-    range.terrainLodBlock = lodView;
-    if (auto appended = AppendTerrainShadowDraws(scene.Terrains(), materials_, setup,
-                                                 views_[lodView].terrainLods.View(), split,
-                                                 shadows_.terrainDraws, shadows_.staticCasters);
+    if (auto appended =
+            AppendTerrainShadowDraws(scene.Terrains(), materials_, setup, lodBlock, split,
+                                     shadows_.terrainDraws, shadows_.staticCasters);
         !appended) {
         return appended;
     }

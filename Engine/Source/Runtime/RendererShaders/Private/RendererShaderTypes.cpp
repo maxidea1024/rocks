@@ -133,6 +133,7 @@ constexpr char DeferredDecalAmbientOcclusionSource[] =
     "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
 constexpr char VoxelizeSource[] = "/Engine/Private/VoxelConeTracing/Voxelize.rsf";
+constexpr char VoxelizeTerrainSource[] = "/Engine/Private/VoxelConeTracing/VoxelizeTerrain.rsf";
 constexpr char VoxelizeMaterialSource[] = "/Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf";
 constexpr char VoxelGatherMaterialSource[] =
     "/Engine/Private/VoxelConeTracing/VoxelGatherMaterial.rsf";
@@ -809,6 +810,21 @@ constexpr shader::ShaderTypeDesc VoxelClearBrickComputeDesc =
     MakeVoxelizeCompute(VoxelClearBrickComputeType, "VoxelClearBrickCompute");
 constexpr shader::ShaderTypeDesc VoxelizeOpacityComputeDesc =
     MakeVoxelizeCompute(VoxelizeOpacityComputeType, "VoxelizeOpacityCompute");
+
+// 지형 voxel화 CS(45.2.12절 TNR1d3c — 퍼뮤테이션 없음, 모든 형식)다.
+constexpr shader::ShaderParameterLayout VoxelizeTerrainLayouts[] = {
+    shader::ShaderParameterLayoutOf<VoxelizeTerrainConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelizeTerrainParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelizeTerrainCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VoxelizeTerrainOpacityComputeType, VoxelizeTerrainSource, "VoxelizeTerrainOpacityCompute",
+        shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelizeTerrainLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelizeTerrainOpacityComputeDesc = MakeVoxelizeTerrainCompute();
 
 // VoxelConeTracing voxel AO CS(36.4a절 VC3b — 퍼뮤테이션 없음, 모든 형식)다.
 constexpr shader::ShaderParameterLayout VoxelAmbientOcclusionLayouts[] = {
@@ -2582,6 +2598,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ScreenSpaceReflectionsTemporalPixelDesc,
     &VoxelClearBrickComputeDesc,
     &VoxelizeOpacityComputeDesc,
+    &VoxelizeTerrainOpacityComputeDesc,
     &VoxelAmbientOcclusionComputeDesc,
     &VoxelGatherMaterialComputeDesc,
     &VoxelInjectLightComputeDesc,

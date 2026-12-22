@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·600·601·640·641·642)
+## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·600·601·640–647)
 
 [지형](../Terrain/README.ko.md) 10.3절이 보낸 요청 TNR1(17.3절)과 머티리얼 사용 대상 요청 TNR4의 사용 대상 몫을 접수한 설계다. 설계 근거는 [지형 3장](../Terrain/03-Rendering.ko.md)이다(UE 식·배치 확인 — 3.1절). 구현은 지형 세션이 한다(사용자 결정 2026-12-17 — 막힌 요청은 지형 세션이 직접 구현한다). 렌더 세션 소관 파일(Renderer·RendererShaders·RenderData·WorldIntegration)을 고치므로, 바꾸는 곳은 이 장에 모두 적고 렌더 세션에 알린다. 개정 번호 454–459는 렌더 세션의 볼륨 구름 단계(44장 VC6d)가 쓰므로 이 장은 460부터 쓴다.
 
@@ -330,7 +330,8 @@
   - `TerrainRenderDesc::heightBlocks`를 더한다. component를 한 변 8칸 묶음으로 나누고 묶음마다 local 최소·최대 높이를 둔다(가장자리 정점 포함, 배치는 `RenderData/TerrainHeightBlocks.h`). `TerrainRenderData::ComputeHeightBlocks`가 `localBox`·`mipToMipMaxDeltas`와 같은 자리에서 mip 사슬로 계산해 `TerrainHeightmapSlot::heightBlocks`에 두고, Tryout 복제에도 싣는다. 편집하면 바뀐 component의 묶음을 모두 다시 계산한다(그 component의 mip 사슬과 LOD 오차를 이미 통째로 다시 만든다). component는 묶음 수가 맞지 않는 자리를 거부한다. `TerrainRenderDesc`에서 비어 있으면 component 상자 전체를 표면으로 본다. 이것이 d3의 선행이다(d3a).
   - 묶음마다 world 상자를 만들고 그 상자가 지나는 페이지를 단계마다 점유로 표시한다(`AppendTerrainVoxelBounds`·`MarkTerrainVoxelPages`). 단계마다 LOD와 넣는 행이 다르므로 clipmap은 메시 상자와 따로 단계별 페이지 표시를 받는다. 창이나 지형 행이 바뀐 단계만 다시 만든다.
   - 거친 LOD의 표면은 자기 묶음의 최소·최대 안에 있지 않다. LOD L의 정점 높이는 LOD 0 texel 2^L개 구간의 평균이고, 정점 자리는 subsection에 맞춰 늘어나 그 구간과 최대 2^L − 1칸 어긋난다. 그래서 한 점의 높이는 그 점에서 2^(L+1) − 1칸 안의 texel만으로 정해진다. 상자의 높이 범위는 그 거리까지의 이웃 묶음을 합친 것이다(LOD 0은 자기 묶음만). 평균과 정수 반올림은 범위를 넘지 않으므로 여유 값이 필요 없고 `mipToMipMaxDeltas`도 쓰지 않는다. LOD ≥ 4는 묶음 2^L ÷ 8개를 한 상자로 합친다.
-- **불투명도.** 새 엔진 compute `VoxelizeTerrainOpacityCompute`(`VoxelConeTracing/VoxelizeTerrain.rsf`)가 heightmap을 읽어 칸마다 삼각형 둘을 voxel화한다. 삼각형과 상자의 겹침 판정은 `Voxelize.rsf`의 함수를 공용 파일로 꺼내 같이 쓴다. 칸의 대각선과 정점 texel은 공유 기하·`ComputeTerrainVertex`와 같다. 셰이더는 heightmap mip 하나를 정수 좌표 `Load`로 읽는다. 정점 단계의 `lodValue − mipBias` point 읽기와 같은 texel이어야 하고, GL ES의 BGRA 채널 순서도 정점 경로와 같은 함수로 푼다. CPU가 페이지 상자를 component local로 되돌려 겹치는 칸 범위만 보낸다(subsection마다 dispatch 하나). 칸 범위가 비면 dispatch가 없다.
+- **불투명도.** 새 엔진 compute `VoxelizeTerrainOpacityCompute`(`VoxelConeTracing/VoxelizeTerrain.rsf`)가 heightmap을 읽어 칸마다 삼각형 둘을 voxel화한다. 삼각형과 상자의 겹침 판정은 `Voxelize.rsf`의 함수를 공용 파일(`VoxelTriangle.rsh`)로 꺼내 같이 쓴다. 높이 복원 식도 정점 경로와 한 파일(`VertexInput/TerrainHeight.rsh`)이다. 칸의 대각선과 정점 texel은 공유 기하·`ComputeTerrainVertex`와 같다. 셰이더는 heightmap mip 하나를 정수 좌표 `Load`로 읽는다. 정점 단계의 `lodValue − mipBias` point 읽기와 같은 texel이어야 하고, GL ES의 BGRA 채널 순서도 정점 경로와 같은 함수로 푼다. CPU가 페이지 상자를 component local로 되돌려 겹치는 칸 범위만 보낸다(subsection마다 dispatch 하나). 칸 범위가 비면 dispatch가 없다.
+  - 이 셰이더가 없는 오래된 쿠킹이면 메시 voxel은 그대로 만들고 지형은 VoxelSun까지 함께 뺀다. 이유는 Error로 한 번 남긴다. 그림자만 남기면 voxel에 없는 지형이 바닥을 어둡게 하기 때문이다.
 - **구멍·마스크.** 불투명도 compute는 머티리얼을 평가하지 않는다. 마스크 메시와 같이 뚫린 자리도 막힌 voxel이 된다. 동굴 입구 같은 큰 구멍은 간접광이 막히는 제한이 있다.
 - **재질.** 겹친 지형 행을 `BuildVoxelMaterialBatches`가 지형 묶음으로 붙이고 `MeshPass::VoxelMaterial`(이미 `Terrain`으로 컴파일된다)이 그린다. LOD 블록은 그 갱신의 단계 것이다. 지금 코드는 메시 번호가 하나도 없으면 재질 pass를 통째로 건너뛰므로(`voxelIndices` 검사), 조건을 "묶음이 있으면"으로 바꾸고 번호가 없으면 한 칸짜리 버퍼를 묶는다.
 - **바뀜 추적.** `VoxelConeTracingViewState`에 지형 행 상태(`TerrainVoxelRow`)를 둔다. voxel 결과를 바꾸는 값만 비교한다: 변환, 배치, heightmap 참조와 내용 번호, 단계마다 고른 LOD·머티리얼과 그 구조·값 번호, 넣는 단계인지. 행 revision은 그림자 설정처럼 voxel과 무관한 값에도 오르므로 쓰지 않는다. 달라지면 바뀐 단계에서만 옛 상자와 새 상자를 dirty로 둔다(머티리얼만 바뀌면 그 머티리얼을 쓰는 단계뿐이다). 지형은 늘 정적 층이다.
@@ -424,3 +425,9 @@
   - `VoxelClipmap`: 단계별 페이지 점유를 받는 `Update`, 단계를 고르는 `MarkDirty`, `MarkStale`, brick이 모자랄 때 먼 페이지에서 옮기기. 메시만 있는 장면에도 적용된다. brick이 모자라지 않으면 결과가 전과 같다.
   - `Renderer`: `BuildTerrainVoxelLods`(view 뒤, 그림자 앞), `TerrainVoxelLods`, `TerrainVoxelLodBlock`. `TerrainFrameElementCount`가 상한 판정과 `BuildTerrainFrame`에 같은 식을 쓴다.
   - 시험: `TerrainVoxelsTests.cpp`(새), `VoxelConeTracingTests.cpp`(`VoxelConeTracing_BrickMovesToNearerPages`·`VoxelConeTracing_BrickShortageKeepsUpdating`·`VoxelConeTracing_StalePagesTakeTurns`).
+- **TNR1d3c(2026-12-22, 개정 647).** 45.2.12절 d3의 불투명도 compute·재질 묶음·VoxelSun을 구현했다(빌드·시험 전. 셰이더는 D3D12와 D3D11 컴파일만 확인했다).
+  - 셰이더: `VoxelConeTracing/VoxelizeTerrain.rsf`(그룹 8 × 8, 스레드마다 LOD 칸 하나), `VoxelTriangle.rsh`, `VertexInput/TerrainHeight.rsh`. 파라미터는 `VoxelizeTerrainConstants`(루트 상수 112 byte)·`VoxelizeTerrainParameters`다.
+  - Renderer: `AppendTerrainVoxelPatches`(`TerrainVoxels.h`)가 페이지와 겹치는 칸 범위 `TerrainVoxelPatch`를 subsection마다 하나씩 만들고, `TerrainVoxelsGpu.h/.cpp`의 `AddVoxelizeTerrainPass`가 조각마다 dispatch한다. pass 순서는 brick 비우기, 지형, 메시다.
+  - 태양 재주입: 준비된 행이 바뀌거나 지형 voxel이 dirty가 되면 `terrainShadowChanged`가 모든 단계의 태양 radiance를 다시 주입하게 한다.
+  - 시험: `TerrainVoxelPatchTests.cpp`(조각의 voxel이 정점 셰이더가 그리는 메시의 voxel과 같음, 칸 범위와 mip, VoxelSun의 voxel LOD 블록).
+  - Sandbox: 장면 TV(`MaterialSceneTerrainVoxel.h/.cpp`). 지형만 있는 run은 세 단계의 opacity를 CPU 참조와 비교하고 재질 색과 법선을 본다. 바닥이 있는 run은 heightmap이 준비되기 전, 준비된 뒤, 지형 그림자를 끈 뒤의 바닥 radiance를 비교한다. 시험 머티리얼 `M_LitConstant`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다). 재질 pass의 GPU 시간은 빌드한 뒤 재서 적는다.

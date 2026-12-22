@@ -562,8 +562,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize RectLightAtlasTypeCount = 2;
         constexpr usize LightProfileAtlasTypeCount = 1;
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
-        // 6방향 축소 CS(36.6d절 BW5d)를 더한다.
-        constexpr usize VoxelizeTypeCount = 7;
+        // 6방향 축소 CS(36.6d절 BW5d)와 지형 voxel화 CS(45.2.12절 TNR1d3c)를 더한다.
+        constexpr usize VoxelizeTypeCount = 8;
         // 위치 전용 depth 하나 + 그림자 엔진 메시 타입 둘 + Wireframe 엔진 타입 둘(42.5c절 RN6c) ×
         // 그리는 정점 입력 다섯(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
         // RS12c, SkinnedMeshCloth — 38.5e절 RS12e, Terrain — 45.2.8절 TNR1b2)과 velocity 엔진 타입

@@ -2325,6 +2325,33 @@ struct alignas(16) VoxelizeParameters {
         voxelBrickAtlas;
 };
 
+// VoxelConeTracing 지형 voxel화 CS 상수다(Renderer 45.2.12절 TNR1d3c — dispatch마다 루트 상수
+// 112 byte). 값은 Renderer/TerrainVoxelPatch.h다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelizeTerrainPass", RootConstants)
+struct alignas(16) VoxelizeTerrainConstants {
+    // component local 위치 → brick voxel 좌표 행렬의 세 행이다(VoxelizeConstants와 같다).
+    shader::ShaderFloat4 localToVoxel0;
+    shader::ShaderFloat4 localToVoxel1;
+    shader::ShaderFloat4 localToVoxel2;
+    // (subsection 원점의 local x·y, LOD 칸 하나의 local 폭 x·y)다.
+    shader::ShaderFloat4 placement;
+    // subsection 안 local 위치 → heightmap mip texel의 (scale x·y, bias x·y)다.
+    shader::ShaderFloat4 texelScaleBias;
+    // (첫 칸 x·y, 칸 수 x·y)다(subsection 안 LOD 칸).
+    shader::ShaderUint4 quads;
+    // brick atlas 안 brick 원점 texel(x, y, z)과 읽을 heightmap mip이다.
+    shader::ShaderUint4 brick;
+};
+
+// VoxelConeTracing 지형 voxel화 CS의 자원이다: heightmap(BGRA8 — R·G가 높이 16 bit), brick atlas다.
+ROCKS_SHADER_PARAMETERS(Name = "VoxelizeTerrainResources")
+struct alignas(16) VoxelizeTerrainParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelTerrainHeightmap;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        voxelBrickAtlas;
+};
+
 // VoxelConeTracing 재질 모으기 CS 상수다(Renderer 36.4b절 VC4a — 루트 상수 16 byte): atlas 안 brick
 // 원점 texel(xyz)과 slice 대상 안 갱신 번호(w — 타일 행 3w·3w + 1·3w + 2)다.
 ROCKS_SHADER_PARAMETERS(Name = "VoxelGatherPass", RootConstants)

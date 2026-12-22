@@ -61,6 +61,7 @@
 #include <Renderer/TranslucencyComposition.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
+#include <Renderer/TerrainVoxelsGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
@@ -1476,18 +1477,21 @@ private:
     // 텍스처다. 채우기 셰이더가 없으면 Error 한 번 뒤 같은 검은 텍스처다.
     // VoxelConeTracing을 요청한 view마다 clipmap 갱신 페이지를 voxel화하고 페이지 테이블을
     // 올린다(36.5절 VC2b). 장치 능력·셰이더·설정이 없으면 렌더러마다 Warning·Error 한 번이고
-    // 아무것도 넣지 않는다. imported는 같은 그래프의 메시 버퍼 import 목록이다(handle마다 한 번).
+    // 아무것도 넣지 않는다. imported·importedTextures는 같은 그래프의 메시 버퍼·텍스처 import
+    // 목록이다(handle마다 한 번).
     Result<void> AddVoxelConeTracingPasses(graphics::Device& device,
                                            const RenderHandleTable& handles, RenderGraph& graph,
                                            PipelineCache& cache, SceneBuffers& buffers,
                                            const RenderScene& scene,
                                            Array<ImportedBuffer>& imported,
+                                           Array<ImportedTexture>& importedTextures,
                                            Array<RenderHandle>& retired) noexcept;
-    Result<void> AddVoxelViewPasses(const RenderHandleTable& handles, RenderGraph& graph,
-                                    PipelineCache& cache, const RenderScene& scene,
-                                    const Vec3d& camera, uint32 materialUpdateLimit,
-                                    VoxelConeTracingViewState& state,
+    Result<void> AddVoxelViewPasses(graphics::Device& device, const RenderHandleTable& handles,
+                                    RenderGraph& graph, PipelineCache& cache,
+                                    const RenderScene& scene, const Vec3d& camera,
+                                    uint32 materialUpdateLimit, VoxelConeTracingViewState& state,
                                     Array<ImportedBuffer>& imported,
+                                    Array<ImportedTexture>& importedTextures,
                                     Array<RenderHandle>& retired) noexcept;
     // 결정 GI가 VoxelConeTracing인 view의 화면 AO를 voxel AO로 바꾼다(36.4a절 VC3b — 화면 AO =
     // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
@@ -2078,7 +2082,9 @@ private:
     // pass에 GBuffer D가 붙었는가, prepass는 깊이를 prepass가 만들었는가(base 깊이 상태)다.
     // withoutDepth·translucentBlend는 투명 pass 상태이고 translucentVolumeView는 투명 pass가 볼륨
     // 조명 셰이더를 고르는 view인가다(셋 다 메시 묶음과 섞는 pass — 45.2.12절 TNR1d2).
-    // shadowCache는 그림자 캐시 정적 pass에 그리는가다(진단 값). phase는 가림 단계다(Direct가
+    // shadowCache는 그림자 캐시 정적 pass에 그리는가다(진단 값). skipUnready는 heightmap이 Ready가
+    // 아닌 행을 검정 fallback으로 그리지 않고 빼는가다(voxel 태양 그림자 — voxel에 없는 표면이
+    // 그림자만 드리우지 않게, 45.2.12절 TNR1d3c). phase는 가림 단계다(Direct가
     // 아니면 부르는 쪽이 그 단계의 간접 인자를 만든다 — NoteTerrainIndirect).
     struct TerrainDrawRequest {
         TerrainPassGroup group = TerrainPassGroup::Base;
@@ -2093,6 +2099,7 @@ private:
         TranslucentBlendPass translucentBlend = TranslucentBlendPass::Standard;
         bool translucentVolumeView = false;
         bool shadowCache = false;
+        bool skipUnready = false;
         TerrainDrawPhase phase = TerrainDrawPhase::Direct;
     };
 
@@ -2633,6 +2640,10 @@ private:
     // 설정 오류·위치 stream 없는 메시 Error — 렌더러마다 한 번).
     VoxelizeShaders voxelize_;
     bool voxelizeOpen_ = false;
+    // 지형 voxel화 CS(45.2.12절 TNR1d3c)와 옛 쿠킹 알림 마커다.
+    VoxelizeTerrainShaders voxelizeTerrain_;
+    bool voxelizeTerrainOpen_ = false;
+    bool voxelizeTerrainMissingReported_ = false;
     // voxel AO CS(36.4a절 VC3b)와 알림 마커·묶기 실패 수다.
     VoxelAmbientOcclusionShaders voxelAmbientOcclusion_;
     bool voxelAmbientOcclusionOpen_ = false;

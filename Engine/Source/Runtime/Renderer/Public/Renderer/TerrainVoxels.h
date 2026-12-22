@@ -7,9 +7,11 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <Renderer/TerrainVoxelPatch.h>
 #include <Renderer/VoxelConeTracing.h>
 
-// VoxelConeTracing이 지형을 voxel로 만들 때 쓰는 계산이다(Docs/Design/Renderer 45.2.12절 TNR1d3b).
+// VoxelConeTracing이 지형을 voxel로 만들 때 쓰는 계산이다(Docs/Design/Renderer 45.2.12절
+// TNR1d3b·d3c).
 // UE에는 대응이 없다(UE는 Lumen heightfield). 모두 GPU 없이 도는 순수 함수다.
 namespace rocks::render {
 
@@ -48,5 +50,20 @@ ROCKS_RENDERER_API void MarkTerrainVoxelPages(const VoxelConeTracingSettings& se
                                               uint32 level, const IntVec3& windowOrigin,
                                               Span<const VoxelBounds> bounds,
                                               Span<uint8> levelPages) noexcept;
+
+// component를 lod로 voxel화할 때 단계 level의 페이지 page와 xy가 겹치는 조각(subsection마다 최대
+// 하나)을 out 뒤에 붙인다. 높이는 보지 않는다(페이지 밖 칸은 GPU가 버린다). brickOrigin은 그
+// 페이지 brick의 atlas 원점(VoxelBrickOrigin)이다. localToWorld의 역행렬이 없으면(scale 0) 칸
+// 전체를 넣는다. 오류: 할당 실패(앞부분만 붙었을 수 있다).
+//
+// 사용 예(갱신 페이지마다 겹친 행에서):
+//   AppendTerrainVoxelPatches(table.Desc(row), rows[row].lods[update.level], settings,
+//   update.level,
+//                             update.page, VoxelBrickOrigin(settings, update.brick), patches);
+ROCKS_RENDERER_API Result<void> AppendTerrainVoxelPatches(const TerrainRenderDesc& desc, uint32 lod,
+                                                          const VoxelConeTracingSettings& settings,
+                                                          uint32 level, const IntVec3& page,
+                                                          const IntVec3& brickOrigin,
+                                                          Array<TerrainVoxelPatch>& out) noexcept;
 
 } // namespace rocks::render

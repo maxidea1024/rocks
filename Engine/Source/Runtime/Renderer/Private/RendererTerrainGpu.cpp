@@ -303,6 +303,11 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     auto heightmapState = frame.handles->State(heightmapHandle);
     const RenderResourceState state =
         heightmapState ? heightmapState.Value() : RenderResourceState::Failed;
+    if (request.skipUnready && state != RenderResourceState::Ready) {
+        outcome.incomplete = true;
+        return Result<bool>::Success(false);
+    }
+
     ReportTerrainHeightmapState(*frame.buffers, item.row, heightmapHandle, state);
     GraphTexture heightmap;
     const bool fallback = state != RenderResourceState::Ready;

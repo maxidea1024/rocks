@@ -18,6 +18,7 @@
 #include "MaterialSceneTerrainBlend.h"
 #include "MaterialSceneTerrainContent.h"
 #include "MaterialSceneTerrainOcclusion.h"
+#include "MaterialSceneTerrainVoxel.h"
 #include "MaterialSceneTerrainWorld.h"
 #include "MaterialSceneSkyTimeSlice.h"
 #include "MaterialSceneVoxelRelight.h"
@@ -14297,6 +14298,43 @@ void RunSkyTimeSliceScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// view의 마지막 voxel 자원(재질 atlas 셋, opacity·radiance atlas, 페이지 테이블, 창 원점)을 읽는다.
+// 자원이 없거나 읽지 못하면 거짓이다(장면 VR·TV).
+bool ReadVoxelSceneResources(graphics::Device& device, render::RenderHandleTable& handles,
+                             const render::RendererGpu::VoxelConeTracingInfo& info,
+                             const render::VoxelConeTracingSettings& settings,
+                             VoxelSceneViewReadback& voxel) noexcept {
+    const usize resolution = settings.brickPoolResolution;
+    const usize texels = resolution * resolution * resolution;
+    auto atlas = handles.Texture(info.atlas);
+    auto table = handles.Texture(info.pageTable);
+    auto radiance = handles.Texture(info.radianceAtlas);
+    bool read = info.clipmap != nullptr && atlas && table && radiance;
+    Array<uint8>* const materialBytes[3] = {&voxel.albedo, &voxel.normal, &voxel.emissive};
+    const usize materialTexelBytes[3] = {4, 4, 8};
+    for (uint32 index = 0; read && index < 3; ++index) {
+        auto material = handles.Texture(info.materialAtlases[index]);
+        read = material && materialBytes[index]->TryResize(texels * materialTexelBytes[index]) &&
+               device.ReadTexture(material.Value(), 0, 0, materialBytes[index]->View()).IsOk();
+    }
+
+    read = read && voxel.atlas.TryResize(texels * 4) &&
+           voxel.pageTable.TryResize(info.clipmap->PageTableTexelCount()) &&
+           voxel.radiance.TryResize(texels * 8) &&
+           device.ReadTexture(atlas.Value(), 0, 0, voxel.atlas.View()).IsOk() &&
+           device
+               .ReadTexture(table.Value(), 0, 0,
+                            Span<uint8>(reinterpret_cast<uint8*>(voxel.pageTable.Data()),
+                                        voxel.pageTable.Size() * sizeof(uint32)))
+               .IsOk() &&
+           device.ReadTexture(radiance.Value(), 0, 0, voxel.radiance.View()).IsOk();
+    for (uint32 level = 0; read && level < settings.levels; ++level) {
+        voxel.origins[level] = info.clipmap->WindowOrigin(level);
+    }
+
+    return read;
+}
+
 // 장면 VR(voxel 시간 분할 재조명 — 36.6b절 BW5b)이다: M_LitConstant 바닥과 상자 둘을 directional
 // 빛 하나로 모드 1·bounce 1·재조명 예산 VoxelRelightSceneBudget으로 그린다. 프레임 1에 상자 하나를
 // 옮기고 대기 brick이 0이 될 때까지 더 그린 뒤 그 프레임의 voxel 자원을 읽는다.
@@ -14479,36 +14517,7 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
         if (drained) {
             // 대기가 비었다: 이 프레임의 voxel 자원을 읽는다(장면 V와 같은 readback).
             VoxelSceneViewReadback& voxel = out.voxel;
-            const usize resolution = settings.brickPoolResolution;
-            const usize texels = resolution * resolution * resolution;
-            auto atlas = handles.Texture(info.atlas);
-            auto table = handles.Texture(info.pageTable);
-            auto radiance = handles.Texture(info.radianceAtlas);
-            bool read = info.clipmap != nullptr && atlas && table && radiance;
-            Array<uint8>* const materialBytes[3] = {&voxel.albedo, &voxel.normal, &voxel.emissive};
-            const usize materialTexelBytes[3] = {4, 4, 8};
-            for (uint32 index = 0; read && index < 3; ++index) {
-                auto material = handles.Texture(info.materialAtlases[index]);
-                read =
-                    material &&
-                    materialBytes[index]->TryResize(texels * materialTexelBytes[index]) &&
-                    device.ReadTexture(material.Value(), 0, 0, materialBytes[index]->View()).IsOk();
-            }
-
-            read = read && voxel.atlas.TryResize(texels * 4) &&
-                   voxel.pageTable.TryResize(info.clipmap->PageTableTexelCount()) &&
-                   voxel.radiance.TryResize(texels * 8) &&
-                   device.ReadTexture(atlas.Value(), 0, 0, voxel.atlas.View()).IsOk() &&
-                   device
-                       .ReadTexture(table.Value(), 0, 0,
-                                    Span<uint8>(reinterpret_cast<uint8*>(voxel.pageTable.Data()),
-                                                voxel.pageTable.Size() * sizeof(uint32)))
-                       .IsOk() &&
-                   device.ReadTexture(radiance.Value(), 0, 0, voxel.radiance.View()).IsOk();
-            for (uint32 level = 0; read && level < settings.levels; ++level) {
-                voxel.origins[level] = info.clipmap->WindowOrigin(level);
-            }
-
+            const bool read = ReadVoxelSceneResources(device, handles, info, settings, voxel);
             voxel.lights.Clear();
             if (const render::RenderScene* lit = renderer.FindScene(VoxelRelightSceneId)) {
                 const render::RenderLightTable& table = lit->Lights();
@@ -14552,6 +14561,228 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
     }
 
     printf(" (injected/pending)\n");
+    close();
+}
+
+// 장면 TV(지형 voxel — 45.2.12절 TNR1d3, MaterialSceneTerrainVoxel.h)다. TerrainOnly는 heightmap을
+// 이은 지형만 한 프레임 그린다. FloorShadow는 지형 아래 바닥을 두고 heightmap을 나중에
+// 잇는다(시간에 기대지 않는 gate).
+constexpr render::RenderSceneId TerrainVoxelSceneId{50, 1, 0};
+
+void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& plane, TerrainVoxelSceneMode mode,
+                          Array<render::RenderHandle>& removals,
+                          TerrainVoxelSceneReadback& out) noexcept {
+    const bool floorShadow = mode == TerrainVoxelSceneMode::FloorShadow;
+    const uint32 frameCount = floorShadow ? TerrainVoxelSceneFloorFrames : 1u;
+    const uint32 bindFrame = floorShadow ? TerrainVoxelSceneBindFrame : 0u;
+    const render::VoxelConeTracingSettings settings = TerrainVoxelSceneSettings();
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 16;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.voxelConeTracing = settings;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TV renderer opens with its material context");
+    // 장치의 GI 능력을 알린다(없으면 VoxelConeTracing 요청이 None으로 낮아진다).
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    render::RenderHandle heightmaps[TerrainSceneComponents] = {};
+    bool bound[TerrainSceneComponents] = {};
+    bool reserved = true;
+    for (render::RenderHandle& heightmap : heightmaps) {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        reserved = reserved && handle.IsOk();
+        heightmap = handle ? handle.Value() : render::RenderHandle{};
+    }
+
+    Check(reserved, "scene TV reserves its heightmap handles");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+            if (bound[index]) {
+                RetireHandle(device, handles, heightmaps[index], removals);
+            } else if (!heightmaps[index].IsNull()) {
+                AbandonHandle(handles, heightmaps[index]);
+            }
+        }
+    };
+    if (!opened || !reserved) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    render::RenderTerrainAdd terrainAdds[TerrainSceneComponents];
+    render::RenderTerrainUpdate shadowOff[TerrainSceneComponents];
+    for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+        terrainAdds[index].id = render::RenderTerrainId{SlotHandle{index, 1}};
+        terrainAdds[index].desc = TerrainSceneDesc(
+            index % TerrainSceneComponentGrid, index / TerrainSceneComponentGrid, heightmaps[index],
+            Span<const render::RenderMaterialId>(&litMaterial, 1),
+            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+        shadowOff[index].id = terrainAdds[index].id;
+        shadowOff[index].desc = terrainAdds[index].desc;
+        shadowOff[index].desc.castShadow = false;
+    }
+
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(plane, true)};
+    render::RenderInstanceAdd floor;
+    floor.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    floor.desc.mesh = meshAdd.id;
+    floor.desc.localToWorld =
+        Mat4d::Scale(Vec3d(TerrainVoxelSceneFloorScale, TerrainVoxelSceneFloorScale,
+                           TerrainVoxelSceneFloorScale)) *
+        Mat4d::Translation(TerrainVoxelSceneFloor);
+    floor.desc.actorWorldPosition = TerrainVoxelSceneFloor;
+    floor.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    floor.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = TerrainVoxelSceneSunToward.TryNormalize().Value();
+    sun.tangent = (Vec3d(1.0, 0.0, 0.0) - sun.direction * Dot(Vec3d(1.0, 0.0, 0.0), sun.direction))
+                      .TryNormalize()
+                      .Value();
+    sun.color =
+        Vec3d(TerrainVoxelSceneSunLevel, TerrainVoxelSceneSunLevel, TerrainVoxelSceneSunLevel);
+    sun.castShadows = true;
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}}, sun};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
+    out.frames.Clear();
+    Array<uint8> pixels(allocator);
+    for (uint32 step = 0; step < frameCount; ++step) {
+        const uint64 frame = FirstFrame + step;
+        if (!out.frames.TryPushBack(VoxelSceneViewReadback(allocator))) {
+            Check(false, "scene TV reserves its frame readbacks");
+            break;
+        }
+
+        render::RendererFramePacket packet;
+        packet.scene = TerrainVoxelSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.terrainAdds =
+                Span<const render::RenderTerrainAdd>(terrainAdds, TerrainSceneComponents);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+            if (floorShadow) {
+                packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+                packet.changes.adds = Span<const render::RenderInstanceAdd>(&floor, 1);
+            }
+        } else if (step == TerrainVoxelSceneShadowOffFrame) {
+            packet.changes.terrainUpdates =
+                Span<const render::RenderTerrainUpdate>(shadowOff, TerrainSceneComponents);
+        }
+
+        if (step == bindFrame) {
+            // heightmap을 잇는다(Pending → Ready — 장면 변경 목록은 그대로다).
+            bool created = true;
+            for (uint32 index = 0; created && index < TerrainSceneComponents; ++index) {
+                created = FillTerrainSceneHeightmap(index % TerrainSceneComponentGrid,
+                                                    index / TerrainSceneComponentGrid, pixels);
+                auto texture =
+                    created ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                            : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+                created = texture.IsOk() && handles.BindTexture(heightmaps[index], texture.Value());
+                if (texture && !created) {
+                    device.Retire(texture.Value());
+                }
+
+                bound[index] = created;
+            }
+
+            Check(created, "scene TV creates and binds its heightmap textures");
+            if (!created) {
+                break;
+            }
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TerrainVoxelSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, TerrainVoxelSceneId, outputs,
+                                    frameRetired)
+                     .IsOk();
+            Check(ok, "scene TV applies, uploads and adds the scene passes");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TV graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TV frame");
+        if (ok) {
+            ok = ReadVoxelSceneResources(device, handles,
+                                         gpu.LatestVoxelConeTracing(TerrainVoxelSceneId, view.id),
+                                         settings, out.frames[step]);
+            Check(ok, "scene TV voxel resources read back");
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == frameCount;
+    }
+
     close();
 }
 
@@ -23310,6 +23541,24 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals, blendRuns);
                 CheckTerrainBlendScene(blendRuns, &Check);
+            }
+
+            // 장면 TV(지형 voxel — 45.2.12절 TNR1d3): voxel이 CPU 참조와 같고, 메시가 없어도 재질을
+            // 갖고, 아래 바닥에 voxel 태양 그림자를 드리운다.
+            if (meshes && testContent) {
+                TerrainVoxelSceneReadback terrainOnly(allocator);
+                TerrainVoxelSceneReadback floorShadow(allocator);
+                const TerrainVoxelSceneMode voxelModes[] = {TerrainVoxelSceneMode::TerrainOnly,
+                                                            TerrainVoxelSceneMode::FloorShadow};
+                TerrainVoxelSceneReadback* const voxelRuns[] = {&terrainOnly, &floorShadow};
+                for (uint32 index = 0; index < 2; ++index) {
+                    RunTerrainVoxelScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, plane,
+                                         voxelModes[index], removals, *voxelRuns[index]);
+                }
+
+                CheckTerrainVoxelScene(name, terrainOnly, floorShadow, &Check);
             }
 
             // 장면 TW(World 지형 — 지형 3.10.4절 TN4d, 45.4절 TNR1b4): World에서 만든 지형의 깊이가

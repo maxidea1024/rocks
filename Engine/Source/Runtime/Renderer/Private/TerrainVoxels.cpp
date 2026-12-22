@@ -4,7 +4,7 @@
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/TerrainLod.h>
 
-// 지형 voxel LOD와 점유다(Docs/Design/Renderer 45.2.12절 TNR1d3b).
+// 지형 voxel LOD·점유(Docs/Design/Renderer 45.2.12절 TNR1d3b)와 voxel화할 칸 조각(TNR1d3c)이다.
 namespace rocks::render {
 
 namespace {
@@ -63,6 +63,28 @@ TerrainPageRange ClampPageRange(double min, double max, double pageSize, int32 o
 
     return TerrainPageRange{static_cast<int32>(math::Max(first, 0.0)),
                             static_cast<int32>(math::Min(last, static_cast<double>(side - 1)))};
+}
+
+// 페이지 상자를 넓히는 폭(voxel 단위)이다. GPU는 float 행렬로 옮긴 삼각형을 보므로 경계에 닿은
+// 칸이 반올림으로 빠지지 않게 한다.
+constexpr double TerrainPatchMarginVoxels = 1.0e-2;
+
+// LOD 칸 번호 범위(first > last면 겹치는 칸이 없다)다.
+struct TerrainQuadRange {
+    int32 first = 0;
+    int32 last = -1;
+};
+
+// local 구간 [min, max]와 겹치는 칸이다. 칸 i는 [i, i + 1] × quadSize(양 끝 포함)다.
+TerrainQuadRange ClampQuadRange(double min, double max, double quadSize, int32 quads) noexcept {
+    const double first = math::Floor(min / quadSize);
+    const double last = math::Floor(max / quadSize);
+    if (!(first <= last) || first >= quads || last < 0.0) {
+        return {};
+    }
+
+    return TerrainQuadRange{static_cast<int32>(math::Max(first, 0.0)),
+                            static_cast<int32>(math::Min(last, static_cast<double>(quads - 1)))};
 }
 
 } // namespace
@@ -201,6 +223,76 @@ void MarkTerrainVoxelPages(const VoxelConeTracingSettings& settings, uint32 leve
             }
         }
     }
+}
+
+Result<void> AppendTerrainVoxelPatches(const TerrainRenderDesc& desc, uint32 lod,
+                                       const VoxelConeTracingSettings& settings, uint32 level,
+                                       const IntVec3& page, const IntVec3& brickOrigin,
+                                       Array<TerrainVoxelPatch>& out) noexcept {
+    const uint32 subsectionVerts = desc.subsectionSizeQuads + 1;
+    const int32 lodQuads = static_cast<int32>(subsectionVerts >> lod) - 1;
+    if (lodQuads <= 0) {
+        return Result<void>::Success();
+    }
+
+    // 페이지 상자를 component local로 옮긴 xy 범위다. 역행렬이 없으면 component 전체다.
+    const double pageSize = VoxelPageSizeOfLevel(settings, level);
+    const double margin = VoxelSizeOfLevel(settings, level) * TerrainPatchMarginVoxels;
+    Vec3d localMin(0.0, 0.0, 0.0);
+    Vec3d localMax(desc.componentSizeQuads, desc.componentSizeQuads, 0.0);
+    if (const auto worldToLocal = desc.localToWorld.TryInverse(); worldToLocal) {
+        const Vec3d min(page.x * pageSize - margin, page.y * pageSize - margin,
+                        page.z * pageSize - margin);
+        const double side = pageSize + margin * 2.0;
+        const VoxelBounds local =
+            TransformTerrainBox(worldToLocal.Value(), min, min + Vec3d(side, side, side));
+        localMin = local.min;
+        localMax = local.max;
+    }
+
+    // 정점 셰이더와 같은 배치다(TerrainVertexFetch.rsh ComputeTerrainVertex): 한 LOD의 정점은
+    // subsection 폭에 고르게 놓이고, 높이는 texel 중심 UV를 그 LOD mip 크기로 옮긴 texel이다.
+    const double quadSize = static_cast<double>(desc.subsectionSizeQuads) / lodQuads;
+    const uint32 streamedMips = static_cast<uint32>(math::Max(desc.lodBias, 0));
+    const uint32 sourceMip = math::Max(lod, streamedMips);
+    const double width = math::Max(math::Max(desc.heightmapSize.x, 1) >> sourceMip, 1);
+    const double height = math::Max(math::Max(desc.heightmapSize.y, 1) >> sourceMip, 1);
+    const double subsectionU =
+        static_cast<double>(subsectionVerts) / math::Max(desc.heightmapSize.x, 1);
+    const double subsectionV =
+        static_cast<double>(subsectionVerts) / math::Max(desc.heightmapSize.y, 1);
+    const Vec4& uv = desc.heightmapScaleBias;
+    TerrainVoxelPatch patch;
+    patch.localToVoxel = ComputeVoxelLocalToVoxel(settings, level, page, desc.localToWorld);
+    patch.brickOrigin = brickOrigin;
+    patch.mip = sourceMip - streamedMips;
+    patch.quadSize = static_cast<float>(quadSize);
+    patch.texelScale = Vec2(static_cast<float>(uv.x * width), static_cast<float>(uv.y * height));
+    for (uint32 y = 0; y < desc.numSubsections; ++y) {
+        const double originY = static_cast<double>(y) * desc.subsectionSizeQuads;
+        const TerrainQuadRange ys =
+            ClampQuadRange(localMin.y - originY, localMax.y - originY, quadSize, lodQuads);
+        for (uint32 x = 0; x < desc.numSubsections; ++x) {
+            const double originX = static_cast<double>(x) * desc.subsectionSizeQuads;
+            const TerrainQuadRange xs =
+                ClampQuadRange(localMin.x - originX, localMax.x - originX, quadSize, lodQuads);
+            if (xs.first > xs.last || ys.first > ys.last) {
+                continue;
+            }
+
+            patch.subsectionOrigin = Vec2(static_cast<float>(originX), static_cast<float>(originY));
+            patch.texelBias =
+                Vec2(static_cast<float>((uv.z + 0.5 * uv.x + x * subsectionU) * width),
+                     static_cast<float>((uv.w + 0.5 * uv.y + y * subsectionV) * height));
+            patch.firstQuad = IntVec2(xs.first, ys.first);
+            patch.quadCount = IntVec2(xs.last - xs.first + 1, ys.last - ys.first + 1);
+            if (auto pushed = out.TryPushBack(patch); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::render

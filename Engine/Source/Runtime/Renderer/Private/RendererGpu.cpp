@@ -975,6 +975,16 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 지형 voxel화 CS(45.2.12절 TNR1d3c): NotFound(옛 쿠킹)면 지형이 있는 장면을 만날 때 Error 한
+    // 번 뒤 지형을 voxel에서 뺀다.
+    VoxelizeTerrainShaders voxelizeTerrain;
+    bool voxelizeTerrainOpen = false;
+    if (auto opened = OpenVoxelizeTerrain(*allocator_, shaders, voxelizeTerrain); opened) {
+        voxelizeTerrainOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // voxel AO CS(36.4a절 VC3b): NotFound(옛 쿠킹)면 결정 GI가 VoxelConeTracing인 view를 만날 때
     // Error 한 번이다.
     // 재질 모으기 CS(36.4b절 VC4a): NotFound(옛 쿠킹)면 재질 voxel화를 하지 않는다(그때 재질 atlas
@@ -1351,6 +1361,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     rectAtlasMissingReported_ = false;
     rectAtlasGlesReported_ = false;
     voxelize_ = Move(voxelize);
+    voxelizeTerrain_ = Move(voxelizeTerrain);
+    voxelizeTerrainOpen_ = voxelizeTerrainOpen;
+    voxelizeTerrainMissingReported_ = false;
     voxelAmbientOcclusion_ = Move(voxelAmbientOcclusion);
     voxelGather_ = Move(voxelGather);
     voxelGatherOpen_ = voxelGatherOpen;
@@ -2510,6 +2523,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     rectAtlas_ = RectLightAtlasShaders{};
     rectAtlasOpen_ = false;
     voxelize_ = VoxelizeShaders{};
+    voxelizeTerrain_ = VoxelizeTerrainShaders{};
+    voxelizeTerrainOpen_ = false;
     voxelAmbientOcclusion_ = VoxelAmbientOcclusionShaders{};
     voxelGather_ = VoxelGatherShaders{};
     voxelGatherOpen_ = false;
@@ -5950,7 +5965,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     parameters->sceneResources.clothVertices.view = clothVerticesView;
     // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
     if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
-                                               imported, retired);
+                                               imported, importedTextures, retired);
         !added) {
         return added;
     }
@@ -6967,12 +6982,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 캐시를 쓰지 않는 view(나누지 않는 view, 나누는 view라도 예산 초과·투영 비호환 첫
             // 프레임·종류 꺼짐)는 지형을 atlas에 매 프레임 그린다(45.2.10절 TNR1b3b2).
             Span<const DrawBatch> shadowTerrain;
-            if (!cached) {
+            // voxel 태양 그림자는 지형이 voxel에 들어갈 때만 그린다(45.2.12절 TNR1d3c).
+            const bool voxelSun = setup.kind == ShadowViewKind::VoxelSun;
+            if (!cached && (!voxelSun || voxelizeTerrainOpen_)) {
                 TerrainDrawRequest terrainRequest;
                 terrainRequest.group = TerrainPassGroup::Shadow;
                 terrainRequest.items =
                     shadowFrame.terrainDraws.View().Slice(range.terrainOffset, range.terrainCount);
                 terrainRequest.blockStart = range.terrainLodBlock * terrainLodCells;
+                terrainRequest.skipUnready = voxelSun;
                 auto made = recordTerrain(terrainRequest, shadowAccesses);
                 if (!made) {
                     return Result<void>::Failure(made.Error());
@@ -7289,7 +7307,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         MeshPassParameters* voxelParameters = parameters;
         Array<DrawBatch> sliceDraws(*allocator_);
-        if (!voxelIndices.IsEmpty()) {
+        if (!voxelBatches.IsEmpty()) {
+            // 지형 묶음만 있으면 instance 목록이 비지만 모든 메시 pass 셰이더가 이 view를 묶는다.
+            // 빈 버퍼는 만들 수 없어 읽지 않는 원소 하나를 둔다.
+            if (voxelIndices.IsEmpty()) {
+                if (auto pushed = voxelIndices.TryPushBack(0u); !pushed) {
+                    return pushed;
+                }
+            }
+
             // R32Uint 읽기 view(InstanceIndices와 같은 형식)다.
             auto voxelIndexRead =
                 UploadUintBuffer(graph, voxelIndices.View(), "VoxelInstanceIndices");
