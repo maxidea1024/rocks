@@ -48,7 +48,7 @@
 | font | — | — | TODO(`MPQ-Font`, 19.4.1절). 파라미터 노드 `FontSampleParameter`, 값은 (미리 구운 Font, 페이지). 함께 들일 비파라미터 노드 `FontSample`·`FontSignedDistance`, 단계 FT7 — [글꼴 설계](../Font/07-Consumers.ko.md) 7.4절 |
 | 지형 layer weight | (layer 이름, weightmap 번호) | static 변형 | 지형 TN5b, 아래 |
 
-- **지형 layer weight(개정 156 — 요청 TNR4, 지형 TN5b).** 규칙은 [지형 14.6.2절](../Terrain/14-MaterialCombination.ko.md)이 정한다. 다른 static 종류와 다른 점은 셋이다. (1) 키가 parameterId가 아니라 layer 이름이다. 그래서 `MaterialStaticParameterValue`에 넣지 않고 따로 `MaterialInstance::staticLayerWeights`, `MaterialTranslationInput::layerWeights`를 둔다. (2) 사슬에서 이름마다 합치지 않고 목록이 있는 가장 가까운 instance의 목록 전체를 쓴다. (3) 노드는 공개 문맥의 `StaticLayerWeight`로 읽고, 번역이 그래프에 노드가 없는 파라미터(`Weightmap<i>`, `LayerMask_<이름>`)를 만든다. 이 파라미터의 owner는 `GeneratedMaterialParameterOwner`이고 `IrParameterOrigin::generated`가 참이다. 그래프의 파라미터가 같은 이름이면 ParameterConflict다.
+- **지형 layer weight(개정 157 — 요청 TNR4, 지형 TN5b).** 규칙은 [지형 14.6.2절](../Terrain/14-MaterialCombination.ko.md)이 정한다. 다른 static 종류와 다른 점은 셋이다. (1) 키가 parameterId가 아니라 layer 이름이다. 그래서 `MaterialStaticParameterValue`에 넣지 않고 따로 `MaterialInstance::staticLayerWeights`, `MaterialTranslationInput::layerWeights`를 둔다. (2) 사슬에서 이름마다 합치지 않고 목록이 있는 가장 가까운 instance의 목록 전체를 쓴다. (3) 노드는 공개 문맥의 `StaticLayerWeight`로 읽고, 번역이 그래프에 노드가 없는 파라미터(`Weightmap<i>`, `LayerMask_<이름>`)를 만든다. 이 파라미터의 owner는 `GeneratedMaterialParameterOwner`이고 `IrParameterOrigin::generated`가 참이다. 그래프의 파라미터가 같은 이름이면 ParameterConflict다.
 
 - **IR 정체(6.12절 MS2e2).** 번역은 파라미터를 ParameterKey에서 만든 정체 Guid로 구분한다: 주 그래프 파라미터는 ParameterId, 함수 안은 SHA-256(소유 에셋, ParameterId[, 호출 경로 — "공유"가 아니면]) 앞 128 bit. IR 파라미터·텍스처 표는 이 정체로 찾고, static 값 입력은 원래 ParameterId로 찾는다(개정 74 — 12.9절 MS6c 10항, UE StaticParameters 이름 일치).
 

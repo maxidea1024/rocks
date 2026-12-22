@@ -253,6 +253,62 @@ TEST(NodeGraph_PinValueWriterFieldKinds) {
     CHECK(layoutReader.Value().ReadText("bubble").Value() == "note");
 }
 
+// struct 배열: 원소의 Record가 순서대로 읽히고, 리플렉션 codec이 쓴 원소 형식과 같다. 원소 타입이나
+// 원소의 Record가 다르면 담기지 않는다.
+TEST(NodeGraph_PropertyWriterStructArray) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    const TypeSchema& element = GeneratedType<PinValueEntry>::Schema();
+    const StringView names[] = {"A", "B"};
+    Array<Array<uint8>> records(env.allocator);
+    for (const StringView name : names) {
+        NodePropertyWriter entry(env.allocator, element);
+        REQUIRE(entry.WriteText("pin", name));
+        auto bytes = entry.Finish();
+        REQUIRE(bytes);
+        REQUIRE(records.TryPushBack(Move(bytes.Value())));
+    }
+
+    const Span<const uint8> elements[] = {records[0].View(), records[1].View()};
+    NodePropertyWriter node(env.allocator, GeneratedType<GraphNode>::Schema());
+    CHECK(node.WriteStructArray("missing", element, elements).Error() == ErrorCode::NotFound);
+    CHECK(node.WriteStructArray("id", element, elements).Error() == ErrorCode::TypeMismatch);
+    CHECK(node.WriteStructArray("inputDefaults", GeneratedType<Vec4>::Schema(), elements).Error() ==
+          ErrorCode::TypeMismatch);
+    const Array<uint8> other = PinValueTestRecord(env.allocator, 1.0f, true);
+    const Span<const uint8> foreign[] = {records[0].View(), other.View()};
+    CHECK(node.WriteStructArray("inputDefaults", element, foreign).Error() ==
+          ErrorCode::InvalidArgument);
+    // 실패한 쓰기는 필드를 담지 않으므로 다시 쓸 수 있다.
+    REQUIRE(node.WriteStructArray("inputDefaults", element, elements));
+    CHECK(node.WriteStructArray("inputDefaults", element, elements).Error() ==
+          ErrorCode::AlreadyExists);
+    auto bytes = node.Finish();
+    REQUIRE(bytes);
+    auto reader = NodePropertyReader::Open(env.allocator, bytes.Value().View(),
+                                           GeneratedType<GraphNode>::Schema());
+    REQUIRE(reader);
+    auto list = reader.Value().OpenStructArray("inputDefaults", element);
+    REQUIRE(list);
+    REQUIRE(list.Value().Count() == 2);
+    for (usize index = 0; index < 2; ++index) {
+        auto entry = list.Value().Element(index);
+        REQUIRE(entry);
+        CHECK(entry.Value().ReadText("pin").Value() == names[index]);
+    }
+
+    NodePropertyWriter empty(env.allocator, GeneratedType<GraphNode>::Schema());
+    REQUIRE(empty.WriteStructArray("inputDefaults", element, {}));
+    auto emptyBytes = empty.Finish();
+    REQUIRE(emptyBytes);
+    auto emptyReader = NodePropertyReader::Open(env.allocator, emptyBytes.Value().View(),
+                                                GeneratedType<GraphNode>::Schema());
+    REQUIRE(emptyReader);
+    auto emptyList = emptyReader.Value().OpenStructArray("inputDefaults", element);
+    REQUIRE(emptyList);
+    CHECK(emptyList.Value().Count() == 0);
+}
+
 // 기본값과 같으면 저장 값이 없을 때 명령 없음, 있으면 Reset이다. 다르면 Set(Encode byte)이다.
 TEST(NodeGraph_PinValueCommandsDefault) {
     TestEnv env;

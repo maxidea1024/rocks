@@ -177,6 +177,11 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 새 노드 속성 hook은 속성 Record를 쓰므로 속성이 있어야 한다.
+    if (definition.newProperties != nullptr && definition.propertiesSchema == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 에셋 참조 선언은 속성(또는 그 struct 배열의 원소)의 MaterialAssetReference 필드이고 같은
     // 필드는 한 번이다.
     if (!definition.assetReferences.IsEmpty()) {

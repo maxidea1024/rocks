@@ -219,14 +219,14 @@
 
 | UE 5.8 | Rocks 노드(가칭) | 등록 모듈 | 비고 |
 |---|---|---|---|
-| `UMaterialExpressionLandscapeGrassOutput` | `Landscape.GrassOutput` | Landscape 모듈 | UE도 Landscape 모듈 |
-| `UMaterialExpressionLandscapeLayerBlend` | `Landscape.LayerBlend` | Landscape 모듈 | UE도 Landscape 모듈 |
-| `UMaterialExpressionLandscapeLayerCoords` | `Landscape.LayerCoords` | Landscape 모듈 | UE도 Landscape 모듈 |
-| `UMaterialExpressionLandscapeLayerSample` | `Landscape.LayerSample` | Landscape 모듈 | UE도 Landscape 모듈 |
-| `UMaterialExpressionLandscapeLayerSwitch` | `Landscape.LayerSwitch` | Landscape 모듈 | UE도 Landscape 모듈 |
-| `UMaterialExpressionLandscapeLayerWeight` | `Landscape.LayerWeight` | Landscape 모듈 | UE도 Landscape 모듈 |
-| `UMaterialExpressionLandscapePhysicalMaterialOutput` | `Landscape.PhysicalMaterialOutput` | Landscape 모듈 | UE도 Landscape 모듈 |
-| `UMaterialExpressionLandscapeVisibilityMask` | `Landscape.VisibilityMask` | Landscape 모듈 | UE도 Landscape 모듈 |
+| `UMaterialExpressionLandscapeGrassOutput` | `Terrain.GrassOutput` | TerrainMaterial 모듈 | UE도 Landscape 모듈 |
+| `UMaterialExpressionLandscapeLayerBlend` | `Terrain.LayerBlend` | TerrainMaterial 모듈 | UE도 Landscape 모듈 |
+| `UMaterialExpressionLandscapeLayerCoords` | `Terrain.LayerCoords` | TerrainMaterial 모듈 | UE도 Landscape 모듈 |
+| `UMaterialExpressionLandscapeLayerSample` | `Terrain.LayerSample` | TerrainMaterial 모듈 | UE도 Landscape 모듈 |
+| `UMaterialExpressionLandscapeLayerSwitch` | `Terrain.LayerSwitch` | TerrainMaterial 모듈 | UE도 Landscape 모듈 |
+| `UMaterialExpressionLandscapeLayerWeight` | `Terrain.LayerWeight` | TerrainMaterial 모듈 | UE도 Landscape 모듈 |
+| `UMaterialExpressionLandscapePhysicalMaterialOutput` | `Terrain.PhysicalMaterialOutput` | TerrainMaterial 모듈 | UE도 Landscape 모듈 |
+| `UMaterialExpressionLandscapeVisibilityMask` | `Terrain.VisibilityMask` | TerrainMaterial 모듈 | UE도 Landscape 모듈 |
 | `UMaterialExpressionMaterialXAppend3Vector` | `MaterialX.Append3Vector` | MaterialX 임포터 | UE Interchange MaterialX 전용(Private) |
 | `UMaterialExpressionMaterialXAppend4Vector` | `MaterialX.Append4Vector` | MaterialX 임포터 | UE Interchange MaterialX 전용(Private) |
 | `UMaterialExpressionMaterialXBurn` | `MaterialX.Burn` | MaterialX 임포터 | UE Interchange MaterialX 전용(Private) |

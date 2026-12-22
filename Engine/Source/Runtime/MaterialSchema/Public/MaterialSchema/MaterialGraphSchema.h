@@ -66,9 +66,10 @@ public:
     // UMaterialEditingLibrary::CreateMaterialExpressionEx). 쓰지 않은 필드는 struct 기본값(UE
     // 생성자 값)이다. 쓰는 것: 정의 textDefaults, 파라미터 노드의 parameterId(ids 새 Guid)와 같은
     // 종류 노드끼리 겹치지 않는 parameterName(기본 이름, 겹치면 "_1"·"_2"…), 함수 입출력 노드
-    // id(ids 새 Guid), UE가 새 노드에서 덮는 값(ComponentMask r·g, StaticComponentMaskParameter
-    // defaultR). ids가 null(메뉴 거르기 시험 노드)이면 Guid 칸과 이름 겹침 피하기를 하지 않는다.
-    // 오류: 모르는 종류 NotFound, Record 쓰기·읽기·할당 오류.
+    // id(ids 새 Guid), 정의의 newProperties hook(ids가 있을 때), UE가 새 노드에서 덮는
+    // 값(ComponentMask r·g, StaticComponentMaskParameter defaultR). ids가 null(메뉴 거르기 시험
+    // 노드)이면 Guid 칸과 이름 겹침 피하기를 하지 않는다. 오류: 모르는 종류 NotFound, Record
+    // 쓰기·읽기·할당 오류.
     Result<void> WriteNewNodeProperties(const nodegraph::GraphReadView& view,
                                         const nodegraph::NodeTypeDescriptor& type,
                                         nodegraph::GraphIdSource* ids, Allocator& allocator,

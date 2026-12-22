@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
+#include <Serialization/RecordList.h>
 
 // 값 struct Record 쓰기다(Docs/Design/NodeGraph 11.4.7절 NG5e2).
 namespace rocks::nodegraph {
@@ -230,6 +231,60 @@ Result<void> NodePropertyWriter::WriteText(StringView field, StringView value) n
     }
 
     return Store(index.Value(), static_cast<uint32>(WireType::String), payload.View());
+}
+
+Result<void> NodePropertyWriter::WriteStructArray(StringView field, const TypeSchema& element,
+                                                  Span<const Span<const uint8>> elements) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    const FieldSchema& schema = schema_->fields[index.Value()];
+    if (schema.value.kind != ValueKind::Array || schema.element.kind != ValueKind::Struct ||
+        schema.element.type != element.id) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (elements.Size() > schema.maxElements) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    auto list = RecordListWriter::Begin(payload, static_cast<uint32>(elements.Size()));
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    for (const Span<const uint8> record : elements) {
+        auto header = ReadRecordHeader(record);
+        if (!header) {
+            return Result<void>::Failure(header.Error());
+        }
+
+        if (header.Value().schema != element.id ||
+            header.Value().schemaVersion != element.version) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto begun = list.Value().BeginItem(); !begun) {
+            return begun;
+        }
+
+        if (auto written = payload.WriteRaw(record); !written) {
+            return written;
+        }
+
+        if (auto ended = list.Value().EndItem(); !ended) {
+            return ended;
+        }
+    }
+
+    if (auto ended = list.Value().End(); !ended) {
+        return ended;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::RecordList), payload.View());
 }
 
 Result<Array<uint8>> NodePropertyWriter::Finish() const noexcept {

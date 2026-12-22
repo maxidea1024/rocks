@@ -158,6 +158,22 @@ TEST(MaterialNodeLibrary_RegisterRejects) {
     CHECK(clash.IsOk());
 }
 
+// 새 노드 속성 hook은 속성이 있는 노드에만 둘 수 있다.
+TEST(MaterialNodeLibrary_NewPropertiesNeedSchema) {
+    SystemAllocator allocator;
+    MaterialNodeLibrary library(allocator);
+    const auto hook = [](nodegraph::NodePropertyWriter&, nodegraph::GraphIdSource&,
+                         Allocator&) noexcept { return Result<void>::Success(); };
+    const MaterialNodeDefinition without[] = {
+        LibraryNode("Test.NewProperties").NewProperties(hook)};
+    const Span<const MaterialNodeDefinition> withoutLists[] = {without};
+    CHECK(library.Register(Group("Without", withoutLists)).Error() == ErrorCode::InvalidArgument);
+    const MaterialNodeDefinition with[] = {
+        without[0].Properties(&GeneratedType<LayerStackDefaults>::Schema)};
+    const Span<const MaterialNodeDefinition> withLists[] = {with};
+    CHECK(library.Register(Group("With", withLists)).IsOk());
+}
+
 // 사용자 출력 정의의 오류마다 등록이 실패하고 라이브러리가 그대로다.
 TEST(MaterialNodeLibrary_CustomOutputRejects) {
     SystemAllocator allocator;

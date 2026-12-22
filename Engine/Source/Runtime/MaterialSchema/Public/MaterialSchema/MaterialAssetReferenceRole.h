@@ -25,11 +25,14 @@ enum class MaterialAssetReferenceRole : uint8 {
     SubsurfaceProfile = 7,
     // sparse volume texture(SparseVolumeTexture 파생 — Hard, referencedSparseVolumeTextures,
     // 6.14절 MS12).
-    SparseVolumeTexture = 8
+    SparseVolumeTexture = 8,
+    // 물리 재질(PhysicalMaterial — Build 의존. 번역은 내용을 읽지 않는다. 지형 물리 재질 출력을
+    // 읽는 쪽이 출력 번호와 짝지운다, Docs/Design/Terrain 14.6.3절).
+    PhysicalMaterial = 9
 };
 
 // 마지막 역할이다(등록 검사의 범위).
 inline constexpr MaterialAssetReferenceRole LastMaterialAssetReferenceRole =
-    MaterialAssetReferenceRole::SparseVolumeTexture;
+    MaterialAssetReferenceRole::PhysicalMaterial;
 
 } // namespace rocks::material

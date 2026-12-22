@@ -1,7 +1,5 @@
 #include "../../MaterialCompiler/Tests/MaterialLayerWeightTestNodes.h"
-#include "MaterialBundleCompileTestSupport.h"
-#include "MaterialCookProcessorTestSupport.h"
-#include "MaterialVariantSceneTestSupport.h"
+#include "MaterialLayerWeightSceneTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
@@ -25,45 +23,13 @@ namespace node_test = material_node_test_support;
 
 constexpr Guid LayerWeightNodeId{0x4c57ull, 1};
 constexpr Guid LayerWeightProductId{0x4c57ull, 2};
-constexpr usize EmptyWeightmapSlot = 2;
 constexpr StringView ReservedMaskName = "LAYERMASK_Grass";
 
-struct SceneWeight {
-    StringView layer;
-    uint32 weightmap = 0;
-};
-
 // 머티리얼이 Test.LayerWeight(Grass) × Gloss를 PixelDepthOffset에 내는 인스턴스 장면이다.
-struct LayerWeightScene {
-    // hasEmptyWeightmap이 거짓이면 엔진의 빈 weightmap이 없는 장면이다.
-    explicit LayerWeightScene(bool hasEmptyWeightmap = true) noexcept {
-        auto registered = material::RegisterMaterialNodes(node_test::TestLayerWeightModule());
-        if (!registered || !variants.ready) {
-            return;
-        }
-
-        registration = Move(registered.Value());
-        if (hasEmptyWeightmap) {
-            emptyWeightmap = variants.scene.MakeAsset<Texture2D>(material::EmptyWeightmapTextureId,
-                                                                 EmptyWeightmapSlot);
-            if (emptyWeightmap.IsNull() || !SetLinear(true)) {
-                return;
-            }
-        }
-
-        ready = BuildLayerGraph();
-    }
-
-    ObjectRegistry& Registry() noexcept {
-        return *variants.scene.env.source;
-    }
-
-    bool SetLinear(bool linear) noexcept {
-        return asset_test::WithBorrow<Texture2D>(Registry(), emptyWeightmap,
-                                                 [&](Texture2D& value) noexcept {
-                                                     value.srgb = linear ? 0 : 1;
-                                                     return true;
-                                                 });
+struct LayerWeightScene : WeightedMaterialScene {
+    explicit LayerWeightScene(bool hasEmptyWeightmap = true) noexcept
+        : WeightedMaterialScene(node_test::TestLayerWeightModule(), hasEmptyWeightmap) {
+        ready = ready && BuildLayerGraph();
     }
 
     bool BuildLayerGraph() noexcept {
@@ -111,71 +77,6 @@ struct LayerWeightScene {
                 return false;
             });
     }
-
-    // index 인스턴스의 목록을 바꾼다(부모와 다른 값은 그대로다).
-    bool SetWeights(usize index, Span<const SceneWeight> weights) noexcept {
-        return asset_test::WithBorrow<MaterialInstance>(
-            Registry(), variants.handles[index], [&](MaterialInstance& value) noexcept {
-                value.staticLayerWeights.Clear();
-                for (const SceneWeight& weight : weights) {
-                    material::StaticLayerWeightOverride item;
-                    if (!weight.layer.IsEmpty()) {
-                        auto name = Registry().Names()->TryIntern(weight.layer);
-                        if (!name) {
-                            return false;
-                        }
-
-                        item.layerName = name.Value();
-                    }
-
-                    item.weightmapIndex = weight.weightmap;
-                    if (!value.staticLayerWeights.TryPushBack(item)) {
-                        return false;
-                    }
-                }
-
-                return true;
-            });
-    }
-
-    // 참조를 동기화하고 바뀌었는가를 돌려준다(1·0, 오류는 -1).
-    int32 Sync(usize index) noexcept {
-        auto nodes = material::MaterialNodeLibrary::Get().Current();
-        if (!nodes) {
-            return -1;
-        }
-
-        const MaterialCookGatherContext gather{&Registry(), Registry().OwnerAccess(),
-                                               &variants.scene.opener, nodes.Value().Get()};
-        bool changed = false;
-        if (!SyncMaterialInstanceReferences(gather, variants.handles[index], changed)) {
-            return -1;
-        }
-
-        return changed ? 1 : 0;
-    }
-
-    // layerTextures가 빈 weightmap 하나인가(1), 비었는가(0), 그 밖(-1)이다.
-    int32 LayerTextures(usize index) noexcept {
-        int32 result = -1;
-        (void)asset_test::WithBorrow<MaterialInstance>(
-            Registry(), variants.handles[index], [&](MaterialInstance& value) noexcept {
-                if (value.layerTextures.IsEmpty()) {
-                    result = 0;
-                } else if (value.layerTextures.Size() == 1 &&
-                           value.layerTextures[0] == emptyWeightmap) {
-                    result = 1;
-                }
-
-                return true;
-            });
-        return result;
-    }
-
-    VariantScene variants;
-    material::MaterialNodeRegistration registration;
-    ObjectHandle emptyWeightmap{};
-    bool ready = false;
 };
 
 // index 인스턴스의 유효 목록이 expected인가다(정규형).
@@ -352,8 +253,8 @@ TEST(MaterialCook_LayerWeightParameterTable) {
     CookOut empty(base.env.allocator);
     CookContext brickContext = base.Context(base.packages[1].Handle(), BrickIdValue, brick);
     REQUIRE(textures.Cook(brickContext));
-    CookContext emptyContext =
-        base.Context(base.packages[EmptyWeightmapSlot].Handle(), BrickIdValue, empty);
+    CookContext emptyContext = base.Context(
+        base.packages[LayerWeightScene::EmptyWeightmapSlot].Handle(), BrickIdValue, empty);
     base.entry.id = material::EmptyWeightmapTextureId;
     REQUIRE(textures.Cook(emptyContext));
 
@@ -507,98 +408,33 @@ TEST(MaterialCook_LayerWeightTranslationKey) {
 
 namespace {
 
-// weightmap 여러 개를 읽는 instance를 실제 형식으로 쿠킹하고 컴파일하는 도구다.
-struct LayerWeightCompiler {
-    explicit LayerWeightCompiler(const char* folder) noexcept {
-        available = manager_test::WorkerExecutable(worker) && work.Make(folder) &&
-                    manager_test::ToolsReady(worker, work);
+// Grass가 weightmap 0..count-1에 있는 instance를 컴파일한다.
+Result<void> CompileLayerWeights(WeightedMaterialCompiler& compiler, const CompiledFormat& format,
+                                 uint32 count, shader::ShaderLibraryCookReport& report) noexcept {
+    LayerWeightScene scene;
+    Array<SceneWeight> weights(manager_test::TestAllocator());
+    for (uint32 index = 0; index < count; ++index) {
+        if (auto added = weights.TryPushBack(SceneWeight{"Grass", index}); !added) {
+            return added;
+        }
     }
 
-    // Grass가 weightmap 0..count-1에 있는 instance를 컴파일한다. 준비가 실패하면 InvalidArgument다.
-    Result<void> Compile(StringView format, StringView backend, uint32 count,
-                         shader::ShaderLibraryCookReport& report) noexcept {
-        const auto failed = []() noexcept {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        };
-        shader::ShaderFormatSnapshot snapshot(manager_test::TestAllocator());
-        LayerWeightScene scene;
-        VariantScene& variants = scene.variants;
-        ProcessorScene& base = variants.scene;
-        if (!scene.ready ||
-            !shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, format, snapshot) ||
-            !base.UseFormat(shader::MakeShaderFormatFacts(snapshot.definition), backend) ||
-            !variants.Setup(0, base.material, -1, NoEdit)) {
-            return failed();
-        }
-
-        Array<SceneWeight> weights(base.env.allocator);
-        for (uint32 index = 0; index < count; ++index) {
-            if (!weights.TryPushBack(SceneWeight{"Grass", index})) {
-                return failed();
-            }
-        }
-
-        // 형식을 바꾼 뒤의 사실로 쿠킹한다(장면의 처리기는 만들 때의 형식을 쥔다).
-        MaterialShaderBundleTable table(base.env.allocator);
-        MaterialCookProcessor materials(
-            base.env.allocator, Span<const shader::ShaderFormatFacts>(base.formats), nullptr);
-        materials.SetBundleTable(&table);
-        MaterialInstanceCookProcessor instances(materials);
-        CookOut out(base.env.allocator);
-        if (!scene.SetWeights(0, weights.View()) || scene.Sync(0) != 1) {
-            return failed();
-        }
-
-        CookContext context =
-            base.Context(variants.packages[0].Handle(), VariantScene::FirstIdValue, out);
-        if (!instances.Cook(context)) {
-            return failed();
-        }
-
-        char workRoot[manager_test::ManagerPathBytes];
-        if (snprintf(workRoot, sizeof(workRoot), "%s/Work%.*s%u", work.Path(),
-                     static_cast<int>(backend.ByteCount()), backend.Data(), count) <= 0) {
-            return failed();
-        }
-
-        return CompileMaterialBundles(base, table, asset_test::FixedId(VariantScene::FirstIdValue),
-                                      GeneratedType<MaterialInstance>::Id(), snapshot,
-                                      StringView(worker), StringView(workRoot), report);
-    }
-
-    char worker[manager_test::ManagerPathBytes] = {};
-    shader_source_test::Fixture work;
-    bool available = false;
-};
-
-void PrintFailures(const shader::ShaderLibraryCookReport& report) noexcept {
-    for (const shader::ShaderLibraryCookJobFailure& failure : report.failures) {
-        fprintf(stderr, "%s %s: %.*s\n", failure.formatId, failure.typeName,
-                static_cast<int>(failure.diagnostics.ByteCount()), failure.diagnostics.Data());
-    }
+    return compiler.Compile(scene, format.format, format.backend, weights.View(), count, report);
 }
 
 } // namespace
 
 // weightmap 둘을 더해 자르는 셰이더가 형식 넷에서 컴파일된다.
 TEST(MaterialCook_LayerWeightCompilesPerFormat) {
-    LayerWeightCompiler compiler("materialcooklayerweight");
+    WeightedMaterialCompiler compiler("materialcooklayerweight");
     if (!compiler.available) {
         printf("[SKIP] MaterialCook_LayerWeightCompilesPerFormat: no shader compile tools\n");
         return;
     }
 
-    struct Case {
-        StringView format;
-        StringView backend;
-    };
-    const Case cases[] = {{"D3D12_SM6", "D3D12"},
-                          {"VULKAN_SM5", "Vulkan"},
-                          {"D3D11_SM5", "D3D11"},
-                          {"GLES31_PC", "OpenGL"}};
-    for (const Case& one : cases) {
+    for (const CompiledFormat& one : CompiledFormats) {
         shader::ShaderLibraryCookReport report(manager_test::TestAllocator());
-        const Result<void> compiled = compiler.Compile(one.format, one.backend, 2, report);
+        const Result<void> compiled = CompileLayerWeights(compiler, one, 2, report);
         if (HasUnsupportedFormat(report)) {
             printf("[SKIP] MaterialCook_LayerWeightCompilesPerFormat: this host cannot build "
                    "%.*s\n",
@@ -606,7 +442,7 @@ TEST(MaterialCook_LayerWeightCompilesPerFormat) {
             continue;
         }
 
-        PrintFailures(report);
+        PrintCompileFailures(report);
         CHECK(compiled);
         CHECK(report.failures.IsEmpty());
     }
@@ -618,7 +454,7 @@ TEST(MaterialCook_LayerWeightCompilesPerFormat) {
 TEST(MaterialCook_LayerWeightGlesTextureSlots) {
     constexpr uint32 GlesWeightmaps = 8;
     constexpr uint32 SampledTextureLimit = 16;
-    LayerWeightCompiler compiler("materialcooklayerslots");
+    WeightedMaterialCompiler compiler("materialcooklayerslots");
     if (!compiler.available) {
         printf("[SKIP] MaterialCook_LayerWeightGlesTextureSlots: no shader compile tools\n");
         return;
@@ -629,7 +465,8 @@ TEST(MaterialCook_LayerWeightGlesTextureSlots) {
     bool skipped = false;
     const auto fits = [&](uint32 count) noexcept {
         shader::ShaderLibraryCookReport report(manager_test::TestAllocator());
-        const Result<void> compiled = compiler.Compile("GLES31_PC", "OpenGL", count, report);
+        const Result<void> compiled =
+            CompileLayerWeights(compiler, {"GLES31_PC", "OpenGL"}, count, report);
         skipped = skipped || HasUnsupportedFormat(report);
         if (compiled) {
             return 1;
@@ -637,7 +474,7 @@ TEST(MaterialCook_LayerWeightGlesTextureSlots) {
 
         for (const shader::ShaderLibraryCookJobFailure& failure : report.failures) {
             if (!failure.diagnostics.View().Contains("sampled texture count")) {
-                PrintFailures(report);
+                PrintCompileFailures(report);
                 return -1;
             }
         }

@@ -23,6 +23,7 @@ public sealed class MaterialCook : EngineModuleRules
 
     // Texture, CurveAssets and CurveAtlas for reading the referenced assets, ObjectRuntime for Registry access.
     // ShaderCompilerCommon and HostConfig for reading the shader format definitions, ModuleLoader for the module lifetime object
-    // that registers the bundle source, TargetProfiles for the profile shader formats.
-    protected override string[] PrivateDependencies => ["ContentHashing", "Texture", "CurveAssets", "CurveAtlas", "Curves", "ObjectRuntime", "ObjectSerialization", "NodeGraph", "NodeGraphTools", "ReflectionText", "ShaderCompilerCommon", "HostConfig", "ModuleLoader", "TargetProfiles", "PlatformBase"];
+    // that registers the bundle source, TargetProfiles for the profile shader formats. PhysicsAssets checks the class of the physical
+    // materials a graph references (Docs/Design/Terrain 14.6.3).
+    protected override string[] PrivateDependencies => ["ContentHashing", "Texture", "CurveAssets", "CurveAtlas", "Curves", "ObjectRuntime", "ObjectSerialization", "NodeGraph", "NodeGraphTools", "PhysicsAssets", "ReflectionText", "ShaderCompilerCommon", "HostConfig", "ModuleLoader", "TargetProfiles", "PlatformBase"];
 }

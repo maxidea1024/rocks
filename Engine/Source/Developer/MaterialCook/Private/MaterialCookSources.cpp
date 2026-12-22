@@ -30,6 +30,8 @@
 #include <Material/MaterialAggregateAttribute.generated.h>
 #include <MaterialCook/MaterialCookSources.h>
 #include <NodeGraph/GraphClone.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
@@ -387,6 +389,17 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
 
         reference.object = object.Value();
         return AddSparseVolumeTexture(context, asset, object.Value());
+    case MaterialAssetReferenceRole::PhysicalMaterial:
+        // 번역은 내용을 읽지 않는다. 잘못 고른 에셋만 알린다.
+        if (!type.Value().IsA(TypeIdOf<PhysicalMaterial>())) {
+            Log::Warning(LogMaterialCook,
+                         "Physical material reference {Asset} is not a PhysicalMaterial asset",
+                         reference.asset);
+            return Result<void>::Success();
+        }
+
+        reference.object = object.Value();
+        return Result<void>::Success();
     }
 
     return Result<void>::Success();

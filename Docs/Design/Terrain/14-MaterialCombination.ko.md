@@ -321,7 +321,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 번호 공간에 들어가려면 instance가 하드 참조를 쥐어야 한다. `SyncMaterialInstanceReferences`는 레이어 스택을 덮는 instance와 함께 `staticLayerWeights`가 있는 instance도 다룬다. 조상의 테이블에 없는 것만 `layerTextures`에 넣는다. 목록을 물려받기만 하는 자식은 부모의 테이블을 쓴다.
 - 목록을 비우면 다음 동기화가 참조를 지운다.
 - 부모의 목록을 비우거나 채우면 자기 목록을 가진 자식의 `layerTextures`도 낡는다(조상 테이블에 있던 것이 사라지거나 생긴다). 자식을 다시 동기화할 때까지 자식 쿠킹은 MaterialReferencesOutOfSync로 실패한다. 조용히 틀린 번호로 읽지 않는다. 조합은 파생 에셋이라 부모가 바뀌면 다시 만들며 동기화한다(TN5d1).
-- 빈 weightmap을 열 수 없으면 동기화는 Error를 남기고 NotFound로 실패한다. 참조가 빠진 채 저장하지 않는다. 쿠킹은 번역의 PrerequisiteMissing 진단이 같은 에셋을 이름으로 알린다.
+- 빈 weightmap을 열 수 없으면 동기화는 Error를 남기고 NotFound로 실패한다. 참조가 빠진 채 저장하지 않는다. 쿠킹은 번역의 InvalidProperty 진단이 같은 에셋을 이름으로 알린다.
 - 저장하지 않고 만들어진 instance(파생 에셋)도 같은 함수를 부른다(TN5d1).
 
 **GL ES.** 결합 sampler라 weightmap마다 텍스처 slot을 하나 쓴다. 한도를 넘으면 기존 검사의 쿠킹 오류다(`MaterialCook_TextureBudgetPerFormat`과 같은 길). 셰이더가 쓰는 엔진 텍스처를 뺀 남은 slot 수는 시험이 잰다.
@@ -341,6 +341,113 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 쿠킹 | 형식 넷(D3D12·Vulkan·D3D11·GL ES)이 컴파일됨. 쿠킹한 테이블에 두 파라미터와 기본값이 있음. 예약된 이름과 겹치면 ParameterConflict. 참조가 빠지면 MaterialReferencesOutOfSync |
 | 참조 | 목록을 넣고 동기화하면 `layerTextures`에 빈 weightmap 하나, 비우면 0. 자식은 0 |
 | GL ES | weightmap을 하나씩 늘려 처음 실패하는 수를 재고 그 수를 고정. 실패는 예산 오류 |
+
+### 14.6.3 TN5c 세부(2026-12-22, 개정 122)
+
+**모듈.** `TerrainMaterial`(Developer, `Engine/Source/Developer/TerrainMaterial`)이 노드 8개의 속성, 정의, lowering을 갖는다. 의존은 MaterialCompiler, MaterialSchema, Terrain(구멍 layer 이름)이다. 런타임은 이 모듈을 링크하지 않는다. 쿠킹한 머티리얼에는 그래프가 없다.
+
+- 모듈 객체가 Startup에서 `RegisterMaterialNodes`를 부르고 Shutdown에서 등록을 놓는다. 등록이 실패하면 Startup도 실패한다.
+- 올리는 자리는 `AssetTypeModules`(AssetDatabase) 하나다. 노드 속성도 에셋에 저장되는 타입이라 이 목록의 뜻에 맞고, 명령 실행 파일, 에디터 셸, Sandbox의 에디터 에셋 소스가 모두 이 목록으로 타입 세션을 연다. 세션은 첫 쿠킹 pass보다 먼저 열리므로 세 프로그램의 설정 키가 같다. 링크는 `ProductAssetHooks`의 의존으로 따라온다. Strata는 `StrataRuntimeModules`에도 넣어 그래프 편집기의 catalog가 처음부터 노드를 갖게 한다.
+
+**이름.** 종류 이름은 `Landscape.*`에서 `Terrain.*`으로 바꾼다. 런타임 기능 모듈의 이름을 접두사로 쓴다. 노드 카탈로그의 모듈 칸은 `TerrainMaterial`이다. 저장된 콘텐츠에 `Landscape.*` 노드가 없음을 저장소 전체 검색으로 확인했다. 구현된 적이 없는 이름이라 옛 이름 읽기는 두지 않는다.
+
+**속성.** 모두 UE 기본값이다.
+
+| 노드 | 속성 |
+| --- | --- |
+| `Terrain.LayerBlend` | `layers[]`: `id`, `layerName`, `blendType`(WeightBlend·AlphaBlend·HeightBlend), `previewWeight` 0, `constLayerInput` (0,0,0), `constHeightInput` 0 |
+| `Terrain.LayerWeight` | `parameterName`, `previewWeight` 0, `constBase` (0,0,0) |
+| `Terrain.LayerSample` | `parameterName`, `previewWeight` 0 |
+| `Terrain.LayerSwitch` | `parameterName`, `previewUsed` 참 |
+| `Terrain.VisibilityMask` | 없음. layer 이름은 `EngineTerrainHoleLayerName` |
+| `Terrain.LayerCoords` | `mappingType`(Auto·XY·XZ·YZ), `customUvType`(None·CustomUv0–2·WeightmapUv), `mappingScale` 0, `mappingRotation` 0, `mappingPanU` 0, `mappingPanV` 0 |
+| `Terrain.GrassOutput` | `grassTypes[]`: `id`, `name`. 새 노드는 `Grass` 하나 |
+| `Terrain.PhysicalMaterialOutput` | `inputs[]`: `id`, `physicalMaterial` |
+
+- grass 에셋 필드는 TN11이 그 에셋과 함께 더한다. 지금 두면 가리킬 타입이 없는 참조가 저장된다.
+- 물리 재질 에셋은 있으므로 참조 역할 `PhysicalMaterial`을 지금 더한다. 번역은 이 에셋의 내용을 읽지 않아 번역 키에는 역할과 AssetId만 들어간다. 쿠킹 입력을 모을 때 PhysicalMaterial이 아닌 에셋이면 Warning을 남긴다.
+
+**핀.** UE는 입력을 배열 원소 안에 두어 layer 이름을 바꾸거나 순서를 옮겨도 연결이 따라온다. Rocks의 연결은 핀 키를 가리키므로 원소의 `id`로 키를 만든다: `L_<id>`(layer), `H_<id>`(height), `G_<id>`(grass), `M_<id>`(물리 재질). 표시 이름은 UE와 같다("Layer Grass", "Height Grass", grass 이름).
+
+- 물리 재질 핀의 표시 이름은 UE에서 에셋 이름이다. 동적 핀 계산은 에셋을 읽지 않으므로 "Input <번호>"로 표시한다. 에디터가 에셋 이름을 보여 주는 일은 속성 편집(ME2)과 함께한다.
+- 핀 순서는 배열 순서이고 height 핀은 자기 layer 바로 뒤다. height 핀은 HeightBlend에만 있다.
+- `id`가 겹치거나 비면 핀을 계산할 수 없다. 그래프 진단이 그 노드를 가리킨다. 이름이 같은 layer 둘은 오류가 아니다(UE와 같다).
+- 원소를 더하거나 복제할 때 새 `id`를 주는 것, grass 이름을 유일하게 만드는 것(UE `ValidateInputName`: 비면 "Input", 겹치면 번호)은 속성을 고치는 쪽의 일이다. 지금 노드 속성을 고치는 화면이 없으므로 ME2 요구 사항으로 적는다(머티리얼 에디터 4장).
+- 새 노드의 `Grass` 원소를 만들기 위해 `NodePropertyWriter`에 struct 배열 쓰기를, 노드 정의에 새 노드 속성 hook `newProperties`를 더한다. `WriteNewNodeProperties`가 `ids`가 있을 때 부른다.
+
+**LayerBlend.** 핀 타입은 layer가 Any, height가 Float1이다. UE의 두 단계를 그대로 따른다.
+
+1. AlphaBlend가 아닌 layer마다 weight를 얻는다. 미리보기 weight는 0보다 클 때만 넘긴다. HeightBlend의 weight는 `clamp(lerp(-1, 1, w) + height, 0.0001, 1)`이고, 하나라도 있으면 weight의 합으로 나눈다.
+2. 숫자면 0에서 시작해 `Σ layer * w`(나눌 때는 `layer * ((1 / 합) * w)`)를 더한다.
+3. AlphaBlend layer를 배열 순서로 `lerp(결과, layer, w)`한다.
+
+- 연결이 없는 layer는 `constLayerInput`(float3), 연결이 없는 height는 `constHeightInput`이다.
+- 없는 layer의 layer 입력과 height 입력은 번역하지 않는다. UE는 없는 layer의 height도 번역하지만 결과에는 쓰지 않는다. Rocks는 쓰지 않는 텍스처를 셰이더에 남기지 않는다.
+- 없는 layer만 있으면 결과는 0(숫자) 또는 빈 속성 집합이다.
+- **속성 집합.** 연결된 layer 입력 가운데 하나라도 속성 집합이면 결과도 속성 집합이다. 이어진 핀의 타입만 보고 정하므로 layer가 모두 없는 조합에서도 종류가 같다. 속성마다 `기본값 + Σ (layer − 기본값) * w`를 쓰고, 나누기와 AlphaBlend는 숫자와 같다. 어느 layer도 설정하지 않은 속성은 설정하지 않은 채로 둔다. 값은 같고(모든 차이가 0) IR이 작다.
+- UE에는 0에서 시작하는 옛 식이 있고 `landscape.UseLegacyLayerBlendMaterialExpressionBehavior`의 기본값이 그쪽이다. UE 도움말이 이 식을 옳지 않다고 적는다(Specular의 기본값은 0.5인데 0과 섞인다). Rocks에는 옛 콘텐츠가 없으므로 옳은 식만 둔다. weight의 합이 1인 곳에서는 두 식이 같다.
+- 연결이 없는 layer는 속성마다 `constLayerInput`의 앞 성분이다. 넷째 성분은 0이다.
+- ShadingModel은 DefaultLit에서 시작해 `BlendShadingModel`로 고른다. Surface 타입 속성은 섞지 않는다(내장 속성 섞기와 같다).
+- 오류 문구는 UE와 같다. "Height input (<이름>) does not accept MaterialAttributes", "Cannot mix MaterialAttributes and non MaterialAttributes nodes". 없는 layer의 연결도 검사한다.
+
+**나머지 노드.** `w`는 `StaticLayerWeight`의 결과다.
+
+| 노드 | 있을 때 | 없을 때 | 미리보기 weight |
+| --- | --- | --- | --- |
+| LayerWeight | `Base + Layer * w` | Base | `previewWeight` |
+| LayerSample | `w` | 0 | `previewWeight` |
+| LayerSwitch | LayerUsed | LayerNotUsed | `previewUsed`면 1, 아니면 없음 |
+| VisibilityMask | `1 − w` | 1 | 0 |
+
+- LayerWeight의 Base는 연결, `constBase`(숫자), 속성 기본값(속성 집합) 순이다. Layer가 연결되지 않으면 Base다. UE 도움말의 "Ignored if not specified"를 따른다. 속성 집합은 한쪽이라도 설정한 속성을 `Base 값 + Layer 값 * w`로 섞는다. 설정하지 않은 쪽은 기본값이다. 어느 쪽도 설정하지 않은 속성은 UE 식이면 `기본값 * (1 + w)`가 되지만, 쓰는 사람이 건드리지 않은 속성이 바뀌는 것이라 설정하지 않은 채로 둔다. ShadingModel은 `BlendShadingModel`이다.
+- LayerSwitch는 `ChooseInput`으로 고른 쪽만 번역한다. 고른 쪽의 연결이 없으면 UE처럼 오류다.
+- LayerWeight와 LayerSwitch도 속성 집합과 숫자를 섞으면 LayerBlend와 같은 오류다.
+- LayerBlend, LayerWeight, LayerSwitch는 늦은 입력 노드다.
+
+**LayerCoords.** `customUvType`이 None이 아니면 텍스처 좌표 0, 1, 2, 3(WeightmapUv)을 그대로 낸다. None이면 Auto·XY는 좌표 0, XZ는 좌표 1, YZ는 (좌표 0의 y, 좌표 1의 y)를 `(dot(uv, (cos·s, sin·s)), dot(uv, (−sin·s, cos·s))) + pan`으로 바꾼다. `s`는 `1 / mappingScale`이고 0이면 1이다. 지형 정점 입력의 좌표 배치(0 = layer XY, 1 = XZ, 2 = YZ, 3 = weightmap)는 이미 UE와 같다. sin·cos는 `DeterministicMath`로 계산해 어느 기계에서 쿠킹해도 같은 상수가 된다.
+
+**출력 둘.** 동적 사용자 출력이다(14.6.1절).
+
+| 노드 | 이름 | 폭 | 연결 없음 | 최대 수 |
+| --- | --- | --- | --- | --- |
+| GrassOutput | `GrassWeight` / `GRASS_WEIGHT` | 1 | 0 | 32 |
+| PhysicalMaterialOutput | `PhysicalMaterial` / `PHYSICAL_MATERIAL` | 1 | "Input missing" 오류 | 16 |
+
+- `outputChecks`가 최대 수(넘으면 `BudgetExceeded` 오류)와 물리 재질이 빈 원소("Physical material not set.")를 검사한다.
+- 두 출력을 읽는 pass는 TN11(grass)과 TN15(물리 재질)가 만든다. 그때까지 노드가 있으면 쿠킹 Warning이다: 출력이 계산되지만 아직 읽는 곳이 없다고 알린다. 소비자를 만드는 단계가 이 Warning을 지운다.
+
+**구현에서 정한 것(TN5c1, 개정 123).**
+
+- 이어 붙인 핀 표시 이름은 `PinList::AddWithName`이 갖는다(NodeGraph 개정 41). 노드 속성 byte를 가리킬 수 없는 이름의 수명을 목록이 책임진다.
+- LayerBlend의 ShadingModel은 나누기 전 weight로 고른다(UE와 같다). 속성 집합에서 연결이 없는 layer는 ShadingModel에 영향이 없다: 상수는 shading model이 아니다.
+- LayerWeight는 Layer가 연결됐을 때만 weight를 읽는다. 쓰지 않는 weightmap을 셰이더에 남기지 않는다.
+- LayerCoords의 회전은 `CosPi(각도 / 180)`, `SinPi(각도 / 180)`로 계산한다. 90도의 상수에 오차가 없다.
+- 읽는 곳이 없다는 Warning의 코드는 `PrerequisiteMissing`이다.
+- 물리 재질 참조는 Build 의존이다. 머티리얼의 의존 hook이 Hard 필드로 옮기는 역할만 빼고 모두 더하므로 따로 고친 곳은 없다.
+
+**Unreal 교환(TN5c2).** 노드 8개가 교환의 번역 대상이 된다. 일반 칸은 이름 규칙으로 옮겨지고, 다음은 새 규칙이다.
+
+- `Layers`·`GrassTypes`·`Inputs` 배열은 원소의 일반 칸만 옮긴다. 원소 안의 입력(`LayerInput`, `HeightInput`, `Input`)은 연결 목록이 따로 옮기므로 버린다. 원소 `id`는 노드 id와 원소 번호의 해시다. 다시 가져와도 같다.
+- 입력 이름은 표시 이름으로 맞춘다("Layer <이름>", "Height <이름>"). 이름이 겹칠 수 있으므로 이 세 클래스는 입력 번호로 먼저 맞춘다.
+- 구멍 layer의 UE 이름은 `__LANDSCAPE_VISIBILITY__`이고 Rocks는 `Hole`이다. VisibilityMask는 이름 속성이 없어 저절로 맞는다. 다른 노드의 layer 이름이 `__LANDSCAPE_VISIBILITY__`면 `Hole`로 바꾼다.
+- `GrassType`은 TN11까지 UnsupportedSetting 경고다.
+
+**나누기.** TN5c1 모듈, 노드, 이름, 올리는 자리, 에디터 표시 → TN5c2 Unreal 교환. 리뷰는 둘 다 끝나고 한 번이다.
+
+**시험.**
+
+| 항목 | 단언 |
+| --- | --- |
+| 정의 | 8개가 등록되고 카탈로그 JSON·Unreal 클래스 테이블과 이름이 같음. 해제하면 모르는 노드가 됨 |
+| 핀 | layer 순서, HeightBlend에만 height 핀, 표시 이름. layer 이름을 바꿔도 연결이 남음. 겹친 `id`는 진단 |
+| LayerBlend | 노드마다 내장 노드로 만든 같은 식과 `irHash`가 같음: WeightBlend 둘, HeightBlend 섞임(나누기), AlphaBlend가 앞에 있어도 마지막에 섞임, 연결 없는 layer와 height의 상수, 없는 layer, 모두 없음, 미리보기 |
+| LayerBlend 속성 집합 | 한 layer만 설정한 Specular가 0.5에서 섞임, 아무도 설정하지 않은 속성은 결과에 없음, ShadingModel 고르기, 모두 없는 조합도 속성 집합, 오류 둘 |
+| LayerWeight·Sample·Switch·VisibilityMask | 있을 때·없을 때·미리보기를 내장 식과 대조. Switch는 고르지 않은 쪽의 오류 노드를 진단하지 않음 |
+| LayerCoords | 종류 넷과 사용자 UV 넷, 회전 90도와 scale 0·2, pan |
+| 출력 | 번호와 연결 없음, 최대 수 초과, 물리 재질이 빈 원소, 소비자 없음 Warning |
+| 새 노드 | 메뉴로 만든 GrassOutput에 `Grass` 원소 하나와 비지 않은 `id` |
+| 쿠킹 | 지형 머티리얼(LayerBlend 셋, VisibilityMask)이 형식 넷에서 컴파일됨. 물리 재질 참조가 에셋 의존에 나옴 |
+| 교환 | UE 덤프의 8개 노드가 속성·연결까지 옮겨지고 번역됨. 같은 이름의 layer 둘도 연결이 섞이지 않음. 다시 가져오면 같은 byte |
 
 ## 14.7 지형 쪽(TN5)
 
@@ -365,7 +472,8 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | TNR1d1–d3 | HZB 가림·holdout, 투명·물·Volume, VoxelConeTracing(렌더러 45.2.12) | 렌더러 45.2.12 |
 | TN5a1–a4 | 노드 라이브러리와 쿠킹 pass, 공개 lowering 문맥, 사용자 출력, 에디터 catalog(14.6.1절) | 변하는 핀·Material Attributes·늦은 입력·사용자 출력을 쓰는 시험 노드. lowering 판을 올리면 키가 바뀜. 모듈 내리기 |
 | TN5b | layer weight 정적 값과 번역 함수, 노드 없는 파라미터, 빈 weightmap(14.6.2절) | 형식 넷 컴파일, 조합마다 다른 키, 대소문자만 다른 이름은 같은 키, 함수 둘에서 같은 layer, GL ES slot 측정 |
-| TN5c | `TerrainMaterial` 노드 8개와 이름 바꿈(10.4절) | 노드마다 UE 식 대조("layer 없음"과 미리보기 포함), 옛 이름 문서 읽기 |
+| TN5c1 | `TerrainMaterial` 모듈과 노드 8개, 이름 바꿈(10.4절, 14.6.3절) | 노드마다 UE 식 대조("layer 없음"과 미리보기 포함), 세 프로그램의 설정 키가 같음 |
+| TN5c2 | 노드 8개의 Unreal 교환(14.6.3절) | UE 덤프의 속성과 연결이 옮겨짐, 다시 가져오면 같은 byte |
 | TN5d1 | 파생 에셋: 레시피·생성기·가상 색인 항목·키·전체 쿠킹 | 같은 레시피는 같은 id와 byte. 쓰는 조합만 쿠킹. 원본이나 생성기 판이 바뀌면 다시 쿠킹 |
 | TN5d2 | 부분 쿠킹, 사라진 조합, 묶음 복제, 게임 로드 | 기존 조합이 있는 부분 쿠킹, 부모 없음·NeverCook 오류, 복제한 레벨이 복제한 머티리얼의 조합을 씀 |
 | TN5d3 | 에디터 소스 | 저장하지 않은 레시피 쿠킹, 다시 켰을 때 재쿠킹 0, World 둘이 같은 레시피를 쓰다 하나만 닫기 |
@@ -381,5 +489,5 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 2. (확인함 — 14.6.1) 쿠킹 파라미터 테이블은 노드 없는 파라미터를 받지 않는다. 받게 하는 설계는 TN5b에서 한다: 출처에 타입·기본값·이름, `AddOrigin`, 너겟 형식, 기본 텍스처(빈 weightmap)의 고정 참조.
 3. (확인함 — 14.6.1) 머티리얼 에디터는 `MaterialEditorRegistration::EnsureCatalog`에서 자기 catalog를 만든다.
 4. (확인함 — 14.4) 에셋을 다시 불러온 것이 `MaterialRenderCache`에 닿는 길은 없다. MS5 몫이다.
-5. LayerCoords·GrassOutput·PhysicalMaterialOutput의 UE 식 대조(TN5c).
+5. (확인함 — 14.6.3) LayerCoords·GrassOutput·PhysicalMaterialOutput의 UE 식 대조(TN5c).
 6. 함께 고칠 문서: 머티리얼 8.4절·12.8절(사용 대상), 9.3절(정적 종류), 19장(노드 테이블), 에셋 시스템 10장·22장(가상 항목), 렌더러 45장(`holeMaterial`, revision). 그 단계의 스펙 커밋에서 고친다.

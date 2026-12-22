@@ -11,8 +11,9 @@
 // 값 struct Record 쓰기다(Docs/Design/NodeGraph 11.4.7절 NG5e2 — NodePropertyReader의 짝). 화면이
 // 핀 값을 저장할 때 객체 Registry 없이 schema 필드 이름으로 Record byte를 만든다(NodeGraph는
 // TypeLease를 쥐지 않는다 — nodegraph-boundary). wire는 리플렉션 codec과 같은 규칙(정수 폭 한도
-// 포함)이다. 단일 값 필드(Bool·정수·Float32·Float64·Guid·String·Name)만 받는다 — enum 필드는 선언
-// 값 검사에 TypeRegistry가 필요해 받지 않는다(도메인은 정수 필드에 안정 값을 담는다). 필드는 schema
+// 포함)이다. 단일 값 필드(Bool·정수·Float32·Float64·Guid·String·Name)와 struct 배열 필드만 받는다 —
+// enum 필드는 선언 값 검사에 TypeRegistry가 필요해 받지 않는다(도메인은 정수 필드에 안정 값을
+// 담는다). 필드는 schema
 // 순서로 담는다(부른 순서와 무관하게 같은 값은 같은 byte). 모든 필드를 쓴 Record는
 // SaveStructRecord와 byte가 같다. 쓰지 않은 필드는 읽을 때 기본값이다(누락 = 기준).
 //
@@ -48,6 +49,18 @@ public:
     Result<void> WriteGuid(StringView field, Guid value) noexcept;
     // String·Name 필드의 원문이다(Name은 표시 문자열 — 빈 문자열이 None).
     Result<void> WriteText(StringView field, StringView value) noexcept;
+    // struct 배열 필드다. elements는 원소마다의 Record byte다(원소 schema로 만든 writer의 Finish
+    // 결과). 추가 오류: 원소가 struct가 아니거나 element가 필드의 원소 타입이 아니면 TypeMismatch,
+    // 원소의 Record가 element의 것이 아니면 InvalidArgument, 배열 한도 CapacityExceeded.
+    //
+    // 사용 예(layer 하나):
+    //   NodePropertyWriter layer(allocator, GeneratedType<Layer>::Schema());
+    //   layer.WriteText("name", "Grass");
+    //   auto bytes = layer.Finish();
+    //   const Span<const uint8> elements[] = {bytes.Value().View()};
+    //   writer.WriteStructArray("layers", GeneratedType<Layer>::Schema(), elements);
+    Result<void> WriteStructArray(StringView field, const TypeSchema& element,
+                                  Span<const Span<const uint8>> elements) noexcept;
 
     // 담은 필드로 Record byte를 만든다(header schema = schema.id, version = schema.version). 필드를
     // 하나도 쓰지 않았어도 빈 Record를 만든다. writer는 그대로 남는다(다시 부르면 같은 byte).

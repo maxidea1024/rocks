@@ -37,6 +37,7 @@
   - 에셋 편집기 창 상태 표시줄(4.4절)
   - `/Engine` 시험 머티리얼 콘텐츠 쿠킹
 - **ME2 선행:** Inspector struct 값 대상이다.
+- **ME2 요구 사항(지형 14.6.3절):** 배열 원소에 `id`가 있는 노드 속성(`Terrain.LayerBlend` 등)은 원소를 더하거나 복제할 때 새 `id`를 준다. 핀 키가 `id`로 만들어지므로 그대로 복제하면 핀 계산이 실패한다. `Terrain.GrassOutput`은 이름을 유일하게 만든다(UE `ValidateInputName`: 비면 "Input", 겹치면 번호). `Terrain.PhysicalMaterialOutput`의 핀은 물리 재질 에셋의 이름으로 보여 준다.
 - **ME3 선행:** 옆줄 탭(sidebar)과 MaterialSystem E15다.
 - **MS5**(CompileCoordinator·PreviewSession)는 MaterialSystem 단계다. ME5 착수 때 MS5 세부를 MaterialSystem 문서에 먼저 쓴다.
 - **Strata ST9b**(`EditorViewport` — 장면 그리기)는 렌더 세션 몫이다(SP-RN1·SP-RN3).
