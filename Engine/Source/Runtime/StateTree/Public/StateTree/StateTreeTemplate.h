@@ -19,6 +19,7 @@
 #include <StateTree/StateTreeCopyBatch.h>
 #include <StateTree/StateTreeDataDesc.h>
 #include <StateTree/StateTreeInstanceValue.h>
+#include <StateTree/StateTreeObjectService.h>
 #include <StateTree/StateTreePropertyCopy.h>
 #include <StateTree/StateTreePropertyReference.h>
 #include <StateTree/StateTreeTypes.h>
@@ -255,6 +256,11 @@ public:
         return needsObjectAccess_;
     }
 
+    // 그 객체 접근이 주어야 하는 서비스다(겹치지 않음 — 12.2절). 하나라도 없으면 위와 같다.
+    Span<const StateTreeObjectService> ObjectServices() const noexcept {
+        return objectServices_.View();
+    }
+
     // 할 일이 없으면 재울 수 있는지다(컴파일 때 스키마의 값 — 9.13절).
     bool IsScheduledTickAllowed() const noexcept {
         return scheduledTickAllowed_;
@@ -294,6 +300,7 @@ private:
     Array<StateTreePropertyReference> propertyReferences_;
     Array<StateTreeCompletionDispatcher> completionDispatchers_;
     Array<TypeLease> bindingTypes_;
+    Array<StateTreeObjectService> objectServices_;
     // 상태 이름 범위다(states_와 같은 번호).
     Array<TextRange> stateNames_;
     // 노드 이름 글자다(노드 NodeName이 가리킨다).

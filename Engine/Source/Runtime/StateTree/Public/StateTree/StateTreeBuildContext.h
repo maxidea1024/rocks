@@ -1,11 +1,14 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Core/TypeKey.h>
 #include <StateTree/Runtime/StateTreeRuntimeNode.h>
+#include <StateTree/StateTreeObjectService.h>
 
 namespace rocks {
 
@@ -92,6 +95,19 @@ public:
         needsObjectAccess_ = true;
     }
 
+    // 객체 접근이 T 서비스까지 주어야 한다고 알린다(StateTreeObjectAccess::FindService — 12.2절).
+    // 없으면 객체 접근이 없을 때처럼 실행이 거부된다. name은 로그에 쓰는 정적 문자열이다. 오류:
+    // 할당 실패.
+    //
+    // 사용 예:
+    //   auto required = context.RequireObjectService<MyAccess>("MyAccess");
+    template <class T>
+    Result<void> RequireObjectService(const char* name) noexcept {
+        return RequireObjectService(StateTreeObjectService{TypeKeyOf<T>(), name});
+    }
+
+    Result<void> RequireObjectService(const StateTreeObjectService& service) noexcept;
+
 private:
     friend class StateTreeCompiler;
 
@@ -106,6 +122,8 @@ private:
     StringView treeName_;
     StringView nodeName_;
     StateTreeLinker* linker_ = nullptr;
+    // 만드는 template의 목록이다.
+    Array<StateTreeObjectService>* objectServices_ = nullptr;
     bool needsTagDictionary_ = false;
     bool needsObjectAccess_ = false;
 };

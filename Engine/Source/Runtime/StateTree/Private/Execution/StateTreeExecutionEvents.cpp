@@ -3,6 +3,7 @@
 
 #include <Core/Move.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
+#include <StateTree/Execution/StateTreeObjectAccess.h>
 #include <StateTree/StateTreeEvent.generated.h>
 #include <StateTree/StateTreeInstanceData.h>
 #include <Tags/TagDictionary.h>
@@ -82,13 +83,27 @@ bool StateTreeExecutionCore::CheckRequirements(const StateTreeTemplate& templ) c
         return false;
     }
 
-    if (!templ.NeedsObjectAccess() || context_.objects_ != nullptr) {
+    if (!templ.NeedsObjectAccess()) {
         return true;
     }
 
-    Log::Error(LogStateTree, "State Tree ({Asset}) needs object access to test objects ({Code})",
-               templ.AssetName(), ErrorCodeName(ErrorCode::NotReady));
-    return false;
+    if (context_.objects_ == nullptr) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) needs object access to test objects ({Code})",
+                   templ.AssetName(), ErrorCodeName(ErrorCode::NotReady));
+        return false;
+    }
+
+    for (const StateTreeObjectService& service : templ.ObjectServices()) {
+        if (context_.objects_->FindServiceByKey(service.key) == nullptr) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) needs {Service} from its object access ({Code})",
+                       templ.AssetName(), service.name, ErrorCodeName(ErrorCode::NotReady));
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool StateTreeExecutionCore::CheckOpenTrees() const noexcept {

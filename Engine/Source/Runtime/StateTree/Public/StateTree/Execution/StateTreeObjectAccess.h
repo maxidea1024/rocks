@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/TypeKey.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
@@ -44,6 +45,22 @@ public:
     // 같은 객체이거나 둘 다 없는지다(UE의 참조는 사라진 객체를 null로 본다). 어느 쪽이든 거부되면
     // 모르는 것이라 거짓이다.
     bool AreSame(ObjectHandle left, ObjectHandle right) const noexcept;
+
+    // 파생 클래스가 더 주는 것이다(없으면 nullptr — Docs/Design/StateTree 12.2절). 노드가
+    // StateTreeBuildContext::RequireObjectService<T>로 바라면 그것이 없는 실행은 시작하지 못한다.
+    //
+    // 사용 예(노드 콜백):
+    //   const MyAccess& mine = *context.ObjectAccess()->FindService<MyAccess>();
+    template <class T>
+    const T* FindService() const noexcept {
+        return static_cast<const T*>(FindServiceByKey(TypeKeyOf<T>()));
+    }
+
+    // key 서비스의 주소다. 파생 클래스는 자기가 주는 형식의 열쇠에 그 형식의 주소를 돌려준다.
+    virtual const void* FindServiceByKey(const void* key) const noexcept {
+        static_cast<void>(key);
+        return nullptr;
+    }
 
 private:
     ObjectRegistry& registry_;

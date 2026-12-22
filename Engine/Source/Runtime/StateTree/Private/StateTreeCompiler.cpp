@@ -140,6 +140,7 @@ Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHand
     context_.treeName_ = AssetName();
     context_.needsTagDictionary_ = false;
     context_.needsObjectAccess_ = false;
+    context_.objectServices_ = &template_->objectServices_;
 
     auto opened = Open<StateTree>(tree);
     if (!opened) {
