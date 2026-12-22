@@ -66,6 +66,10 @@ public:
     // - AddStatScope: PlumeVmMaxStatScopes를 넘거나 이름이 PlumeIrMaxNameBytes를 넘으면
     //   CapacityExceeded. 이름이 비었거나 UTF-8이 아니면 InvalidArgument.
     uint16 AddDataSet(const PlumeVmDataSetLayout& layout) noexcept;
+    // 선언한 dataSet의 kind 입력 성분 수를 count만큼 늘린다(늘기만 한다 — 번역 중에 찾는 시스템
+    // 단계 매개변수 열, 8.15절 PU5a). 늘린 뒤의 Input은 새 수로 검사한다. 선언하지 않은 dataSet·
+    // 잘못된 kind면 InvalidArgument, uint16을 넘으면 CapacityExceeded다.
+    void ExtendInputs(uint16 dataSet, PlumeVmComponentKind kind, uint16 count) noexcept;
     uint32 AddUniform(PlumeIrType type) noexcept;
     uint32 AddExternal(uint16 portSlot, StringView name, Span<const PlumeIrType> inputs,
                        Span<const PlumeIrType> outputs, uint8 flags = 0) noexcept;

@@ -533,6 +533,7 @@ TEST(PlumeCompiler_ScriptRapidNotCandidates) {
             RapidCompile(doc, RapidStage(doc, "Flags", CallScriptId(1)));
         REQUIRE(compiled.succeeded);
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
     }
 }
 
@@ -614,6 +615,7 @@ TEST(PlumeCompiler_ScriptRapidInputUsage) {
             RapidCompile(doc, RapidStageWrite(doc, scale, "Output"));
         REQUIRE(compiled.succeeded);
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
         CHECK(RapidRunAge(compiled, StringView(), 0.0f, 0) == entry.expected);
     }
 
@@ -689,6 +691,7 @@ TEST(PlumeCompiler_ScriptRapidStaticInputUsage) {
             RapidCompileStatic(doc, RapidStageWrite(doc, choose, "Value"), entry.name, 2);
         REQUIRE(compiled.succeeded);
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
         CHECK(RapidRunAge(compiled, StringView(), 0.0f, 0) == entry.expected);
     }
 }
@@ -820,6 +823,7 @@ TEST(PlumeCompiler_ScriptAssignment) {
             RapidCompile(doc, RapidAssignmentStage(doc, set, front));
         REQUIRE(compiled.succeeded);
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
         CHECK(RapidRunAge(compiled, StringView(), 0.0f, 0) == RapidOverrideValue);
     }
 
@@ -861,6 +865,7 @@ TEST(PlumeCompiler_ScriptAssignment) {
             RapidCompile(doc, RapidAssignmentStage(doc, set, Guid{}));
         REQUIRE(compiled.succeeded);
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
     }
 
     {
@@ -886,6 +891,7 @@ TEST(PlumeCompiler_ScriptAssignment) {
                 RapidCompile(doc, RapidAssignmentStage(doc, set, Guid{}));
             REQUIRE(compiled.succeeded);
             CHECK(compiled.uniforms.IsEmpty());
+            CHECK(compiled.parameters.IsEmpty());
             CHECK(RapidRunAge(compiled, StringView(), 0.0f, 0) == entry.expected);
         }
     }
@@ -949,6 +955,7 @@ TEST(PlumeCompiler_ScriptAssignmentStatic) {
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
         CHECK(RapidRunAge(compiled, StringView(), 0.0f, 0) == entry.expected);
     }
 }

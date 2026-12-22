@@ -657,6 +657,82 @@ Result<bool> CompiledReadUniforms(CompiledReadCursor& cursor, const PlumeCompile
     return Result<bool>::Success(true);
 }
 
+// 스크립트 하나의 인스턴스 매개변수 표다(8.15.4절 — Engine·User index는 이름 표 번호 그대로, 뒤에
+// 바꾼다). 매개변수는 시스템 단계 스크립트에만 있고, 근원은 Engine·User·Unbound만이며, 타입은
+// half 성분이 없는 데이터셋 열 타입이다. 목록 차례로 parameterLayout을 만든다.
+Result<bool> CompiledReadInstanceParameters(CompiledReadCursor& cursor,
+                                            const PlumeCompiledSystemData& data,
+                                            PlumeCompiledScriptData& script) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    const bool systemStage =
+        script.role == PlumeScriptRole::SystemSpawn || script.role == PlumeScriptRole::SystemUpdate;
+    if (count != 0 && !systemStage) {
+        return Result<bool>::Success(
+            cursor.Fail("a particle stage script has instance parameters"));
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        StringView name;
+        PlumeCompiledParameterData parameter(detail::PlumeAllocator());
+        uint32 kind = 0;
+        if (!cursor.Text(name) || !cursor.Type(parameter.type) || !cursor.U32(kind) ||
+            !cursor.I32(parameter.source.index) || !cursor.I32(parameter.source.emitter)) {
+            return Result<bool>::Success(false);
+        }
+
+        for (const PlumeCompiledParameterData& earlier : script.parameters) {
+            if (NameTextEquals(earlier.name.View(), name)) {
+                return Result<bool>::Success(
+                    cursor.Fail("a parameter name appears twice in a script"));
+            }
+        }
+
+        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(parameter.type);
+        if (layout == nullptr || !layout->IsDataSetType() || !layout->halfOffsets.IsEmpty()) {
+            return Result<bool>::Success(
+                cursor.Fail("a parameter type cannot be a parameter column"));
+        }
+
+        if (kind != static_cast<uint32>(PlumeUniformSourceKind::Engine) &&
+            kind != static_cast<uint32>(PlumeUniformSourceKind::User) &&
+            kind != static_cast<uint32>(PlumeUniformSourceKind::Unbound)) {
+            return Result<bool>::Success(cursor.Fail("a parameter source kind is not allowed"));
+        }
+
+        parameter.source.kind = static_cast<PlumeUniformSourceKind>(kind);
+        if (!CompiledReadEmitterField(data, parameter.source)) {
+            return Result<bool>::Success(
+                cursor.Fail("a parameter source emitter does not match its kind"));
+        }
+
+        if (parameter.source.kind == PlumeUniformSourceKind::Unbound &&
+            parameter.source.index != CompiledReadNone) {
+            return Result<bool>::Success(
+                cursor.Fail("a parameter source index is out of range (unbound)"));
+        }
+
+        auto added = script.parameterLayout.AddVariable(name, parameter.type);
+        if (!added) {
+            if (added.Error() == ErrorCode::OutOfMemory) {
+                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Result<bool>::Success(
+                cursor.Fail("the parameter layout cannot be rebuilt (invalid variable)"));
+        }
+
+        if (!parameter.name.TryAppend(name) || !script.parameters.TryPushBack(Move(parameter))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
 // 이름 표 한 줄이 가리키는 근원이다(엔진 상수 표 번호 또는 userNames 번호).
 struct CompiledReadName {
     PlumeUniformSourceKind kind = PlumeUniformSourceKind::Unbound;
@@ -718,6 +794,58 @@ Result<bool> CompiledReadNameTable(CompiledReadCursor& cursor, PlumeCompiledSyst
     return Result<bool>::Success(true);
 }
 
+// Engine·User 근원의 이름 표 번호를 근원 번호(엔진 상수 표·userNames)로 바꾼다. 엔진 값은 표
+// 타입이 type과 같아야 하고, 이미터 값은 이미터 번호가 있어야 한다. 쓴 줄은 used에 표시한다.
+Result<bool> CompiledReadResolveName(CompiledReadCursor& cursor, Span<const CompiledReadName> table,
+                                     Array<uint8>& used, PlumeTypeId type,
+                                     PlumeUniformSource& source) noexcept {
+    if (source.kind != PlumeUniformSourceKind::Engine &&
+        source.kind != PlumeUniformSourceKind::User) {
+        return Result<bool>::Success(true);
+    }
+
+    if (source.index < 0 || static_cast<usize>(source.index) >= table.Size()) {
+        return Result<bool>::Success(cursor.Fail("a source index is out of range (name table)"));
+    }
+
+    used[source.index] = 1;
+    const CompiledReadName& entry = table[source.index];
+    if (entry.kind != source.kind) {
+        return Result<bool>::Success(
+            cursor.Fail("a source kind does not match its name table entry"));
+    }
+
+    source.index = entry.index;
+    if (source.kind != PlumeUniformSourceKind::Engine) {
+        return Result<bool>::Success(true);
+    }
+
+    const PlumeEngineConstant& constant = PlumeEngineConstants()[source.index];
+    auto constantType = PlumeEngineConstantType(constant);
+    if (!constantType) {
+        if (constantType.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<bool>::Success(cursor.Fail("an engine constant type is not registered"));
+    }
+
+    if (constantType.Value() != type) {
+        return Result<bool>::Success(
+            cursor.Fail("an engine constant type differs from the declared type"));
+    }
+
+    const bool emitterValue =
+        constant.name.StartsWith(CompiledReadEmitterEnginePrefix,
+                                 StringComparison::CaseSensitive) ||
+        constant.name.StartsWith(CompiledReadEmitterPrefix, StringComparison::CaseSensitive);
+    if (emitterValue && source.emitter == CompiledReadNone) {
+        return Result<bool>::Success(cursor.Fail("an emitter engine value has no emitter"));
+    }
+
+    return Result<bool>::Success(true);
+}
+
 Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSystemData& data,
                                     Span<PlumeCompiledScriptData* const> scripts) noexcept {
     uint32 count = 0;
@@ -732,6 +860,11 @@ Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSys
 
     for (PlumeCompiledScriptData* script : scripts) {
         auto read = CompiledReadUniforms(cursor, data, *script);
+        if (!read || !read.Value()) {
+            return read;
+        }
+
+        read = CompiledReadInstanceParameters(cursor, data, *script);
         if (!read || !read.Value()) {
             return read;
         }
@@ -752,60 +885,25 @@ Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSys
         flag = 0;
     }
 
-    const Span<const PlumeEngineConstant> engine = PlumeEngineConstants();
     for (PlumeCompiledScriptData* script : scripts) {
         for (PlumeCompiledUniformData& uniform : script->uniforms) {
-            PlumeUniformSource& source = uniform.source;
-            if (source.kind != PlumeUniformSourceKind::Engine &&
-                source.kind != PlumeUniformSourceKind::User) {
-                continue;
+            auto resolved =
+                CompiledReadResolveName(cursor, table.View(), used, uniform.type, uniform.source);
+            if (!resolved || !resolved.Value()) {
+                return resolved;
             }
+        }
 
-            if (source.index < 0 || static_cast<usize>(source.index) >= table.Size()) {
-                return Result<bool>::Success(
-                    cursor.Fail("a uniform source index is out of range (name table)"));
-            }
-
-            used[source.index] = 1;
-            const CompiledReadName& entry = table[source.index];
-            if (entry.kind != source.kind) {
-                return Result<bool>::Success(
-                    cursor.Fail("a uniform source kind does not match its name table entry"));
-            }
-
-            source.index = entry.index;
-            if (source.kind != PlumeUniformSourceKind::Engine) {
-                continue;
-            }
-
-            // 엔진 값은 표 타입과 같아야 하고, 이미터 값은 활성 이미터 번호가 있어야 한다.
-            const PlumeEngineConstant& constant = engine[source.index];
-            auto type = PlumeEngineConstantType(constant);
-            if (!type) {
-                if (type.Error() == ErrorCode::OutOfMemory) {
-                    return Result<bool>::Failure(ErrorCode::OutOfMemory);
-                }
-
-                return Result<bool>::Success(
-                    cursor.Fail("an engine constant type is not registered"));
-            }
-
-            if (type.Value() != uniform.type) {
-                return Result<bool>::Success(
-                    cursor.Fail("an engine constant type differs from its uniform"));
-            }
-
-            const bool emitterValue = constant.name.StartsWith(CompiledReadEmitterEnginePrefix,
-                                                               StringComparison::CaseSensitive) ||
-                                      constant.name.StartsWith(CompiledReadEmitterPrefix,
-                                                               StringComparison::CaseSensitive);
-            if (emitterValue && source.emitter == CompiledReadNone) {
-                return Result<bool>::Success(cursor.Fail("an emitter engine value has no emitter"));
+        for (PlumeCompiledParameterData& parameter : script->parameters) {
+            auto resolved = CompiledReadResolveName(cursor, table.View(), used, parameter.type,
+                                                    parameter.source);
+            if (!resolved || !resolved.Value()) {
+                return resolved;
             }
         }
     }
 
-    // 정규 꼴: 이름 표 줄은 모두 어떤 uniform이 가리킨다.
+    // 정규 꼴: 이름 표 줄은 모두 어떤 uniform·매개변수가 가리킨다.
     for (const uint8 flag : used) {
         if (flag == 0) {
             return Result<bool>::Success(cursor.Fail("a name table entry is not used"));
