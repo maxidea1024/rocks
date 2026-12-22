@@ -4,6 +4,7 @@
 #include <StateTreeTestFixtures/TestEvaluator.h>
 #include <StateTreeTestFixtures/TestEvaluatorNoInstance.h>
 #include <StateTreeTestFixtures/TestEvaluatorRuntime.h>
+#include <StateTreeTestFixtures/ProbeExecutionRuntimeData.generated.h>
 #include <StateTreeTestFixtures/TestStrongInstanceData.generated.h>
 #include <StateTreeTestFixtures/TestStrongTask.h>
 #include <StateTreeTestFixtures/TestTask.h>
