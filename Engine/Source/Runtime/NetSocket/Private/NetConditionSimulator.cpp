@@ -12,6 +12,14 @@
 #include "NetHeldPacket.h"
 
 namespace rocks::net {
+
+const char* NetSimulationPresetName(NetSimulationPreset preset) noexcept {
+    static constexpr const char* Names[NetSimulationPresetCount] = {"None", "Good",   "Average",
+                                                                    "Poor", "Mobile", "Terrible"};
+    const uint8 index = static_cast<uint8>(preset);
+    return index < NetSimulationPresetCount ? Names[index] : "Unknown";
+}
+
 NetSimulationConditions NetSimulationPresetConditions(NetSimulationPreset preset) noexcept {
     NetSimulationConditions result;
     switch (preset) {
