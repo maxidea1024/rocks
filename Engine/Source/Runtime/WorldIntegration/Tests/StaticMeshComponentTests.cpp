@@ -657,11 +657,13 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     // Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a): lightmapType 하나와 에디터 데이터
     // 빌드의 EditorOnly lightBakeSettings.
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
+    // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
+    constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         76 + PrimitiveBakeFields, true},
+         76 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(),
-         103 + PrimitiveBakeFields, false},
+         103 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
