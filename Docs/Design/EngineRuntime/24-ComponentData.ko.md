@@ -152,8 +152,8 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
   - `affectsWorld`는 Mobility와 무관하게 거부한다(UE: 실행 중 바꿀 수 없다). 진단은 `ComponentDataLockedInGame`이다.
   - Mobility 거부는 `InvalidArgument`와 Warning 진단 `StaticComponentDataChanged`다. UE는 조용히 무시한다. Rocks는 이동 검사(`StaticComponentMoved`)와 같게 오류로 알린다.
   - 검사는 `SceneComponent`의 protected 함수다: `IsPastGameInitialization()`(23.3절 이동 검사와 같은 조건 — `CheckMovable`도 이것을 쓴다), `CheckDynamicDataChange(property, blockStationary)`, `CheckChangeBeforeGameInitialization(property)`. D2 이후 컴포넌트도 쓴다.
-  - UE는 등록된 Static 광원을 편집기 World에서도 setter로 바꾸지 못한다(편집기 속성 창은 setter를 거치지 않는다). Rocks는 CU5 전까지 편집도 setter로 하므로 편집 World에서는 막지 않는다.
-- 값이 실제로 바뀌면 Render 시스템 상태 다시 보내기를 표시한다(24.1절).
+  - UE는 등록된 Static 광원을 편집기 World에서도 setter로 바꾸지 못한다(편집기 속성 창은 setter를 거치지 않는다). Rocks는 편집 World에서 막지 않는다. 속성 창의 편집은 24.2.9절이다.
+- 검사를 지난 값은 필드의 생성 setter(`Assign…` — 24.2.9절)로 쓴다. 값이 실제로 바뀌면 Render 시스템 상태 다시 보내기를 표시하고(24.1절) 필드 통지를 낸다.
 - `PointLightComponent::SetUseInverseSquaredFalloff(false)`는 단위를 `Unitless`로 되돌린다. 1/r²가 꺼진 동안 `SetIntensityUnits`는 Unitless 밖을 거부한다(UE는 로드·편집에서 Unitless로 되돌린다 — `PointLightComponent.cpp:230`·`270`). Point의 `IntensityUnits()`는 1/r²가 꺼져 있으면 저장 값과 무관하게 Unitless를 돌려준다. 그래서 저장 파일의 어긋난 조합(1/r² 꺼짐 + Candelas)도 UE 로드 결과와 같은 뜻으로 읽힌다.
 - 색: `SetLightColor(Color)`는 sRGB byte를 그대로 둔다. `SetLightColor(LinearColor, bool srgb = true)`는 UE처럼 참이면 sRGB 인코딩(`ToSRGB`), 거짓이면 인코딩 없이 byte로 양자화(`QuantizeRound`)한다(`LightComponent.cpp:1130`). 비유한 성분은 거부한다. `LinearLightColor()`는 sRGB 해독 값이다(UE `GetLightColor`).
 
@@ -227,6 +227,46 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 | Spot 원뿔 경계 구(`ComputeBoundingSphereForCone`)·원뿔 `AffectsBounds` | 렌더 culling(RS1)과 함께 |
 | 색온도 색(`GetColorTemperature`·`GetColoredLightBrightness`) | 작업 색 공간(color management)이 생길 때 — 필드는 지금 넣는다 |
 | `ALight` `bEnabled` 복제 | 네트워크 단계(CR24) |
+
+#### 24.2.9 광원 필드 편집(CR8)
+
+속성 창, 레벨 배치, prefab override, 텍스트 붙여넣기가 광원 필드를 쓰는 길이다. 전에는 필드가 setter 없는 `ReadOnly`라 이 쓰기가 모두 거부됐다(CN-D14).
+
+- `Edit` 필드마다 `ROCKS_SETTER(Assign…)`를 두고 `Notify`와 `Apply = "MarkLightDataChanged"`를 단다(WE-D7·WE-D16). `ReadOnly`는 그대로다. 편집, undo, 실행 중 API가 같은 생성 setter와 `Apply`를 지나므로 Render 다시 보내기를 한 곳에서 맞춘다. `lightBakeSettings`는 굽기만 읽고 EditorOnly라 setter만 있고 `Notify`와 `Apply`가 없다(RMC2901).
+- 생성 setter는 값을 거부하지 않는다(CN-D13). 24.2.3절의 범위와 Mobility 검사는 실행 중 API의 것이다. 편집은 Static 광원에도 쓴다.
+- 편집한 값이 범위를 벗어나면 편집 뒤 hook(`AfterEdit`)이 범위 안으로 옮긴다. 필드와 범위는 UE `PostEditChangeProperty`를 따르고, 다른 점은 아래 넷이다.
+  - 편집한 필드만 옮긴다. UE는 모든 필드를 옮기지만 그러면 undo가 되돌리지 못하는 변경이 생긴다.
+  - UE가 맞추지 않아도 렌더러가 광원째 거부하는 값은 맞춘다. `lightFunctionScale` 성분과 `lightFunctionFadeDistance`는 0.0001 이상, `disabledBrightness`는 0 이상, `barnDoorAngle`은 0–88, `barnDoorLength`는 0.1 이상, `lightFunctionConeAngle`은 0–89, `lightSourceAngle`과 `lightSourceSoftAngle`은 0 이상이다.
+  - `inverseExposureBlend`는 Rect에서도 0–1로 맞춘다.
+  - Static으로 바뀐 광원의 `lightFunctionMaterial`을 비우지 않고 편집만 막는다. UE는 값을 비우고 따로 보관했다가 Static이 아니게 되면 되돌린다.
+- 컴포넌트가 받는 범위가 렌더러보다 넓은 그림자 값은 컴포넌트 값을 두고 렌더 광원을 만들 때 맞춘다. `shadowBias`와 `shadowSlopeBias`는 0–10, `shadowSharpen`은 0–1이고, `shadowResolutionScale`이 0이면 그림자가 없다.
+- 편집할 수 있는 조건(`EnableIf`)은 UE `CanEditChange`를 따른다. 표는 [EditorMetadata 5.5절](../EditorMetadata/05-Migration/5.5-WorldLights.ko.md)이다.
+- 편집이 다른 필드도 바꾸는 것은 셋이다. 바뀔 필드는 동반 필드(CN-D31)로 알려 undo가 함께 되돌린다.
+
+| 편집한 필드 | 함께 바뀌는 필드 | UE |
+|---|---|---|
+| `intensityUnits` | EV가 아니면 `intensity`를 0 이상으로 | `LocalLightComponent.cpp:115` |
+| `useInverseSquaredFalloff` | 끄면 `intensityUnits`를 Unitless로, `intensity`를 0 이상으로 | `PointLightComponent.cpp:270` |
+| `innerConeAngle`·`outerConeAngle` | 안쪽 각이 바깥 각보다 크지 않게 다른 쪽을 옮긴다 | `SpotLightComponent.cpp:230` |
+
+- `intensityUnits`는 1/r²가 꺼져 있으면 편집할 수 없다(`CanEdit` — UE `UPointLightComponent::CanEditChange`).
+- 비유한 값은 받는다. 속성 창은 만들지 못하고 저장된 에셋에도 있을 수 있는 값이다(WE-D8과 같다).
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| ERD170 | 광원 필드는 필드마다 생성 setter, `Apply` 하나를 나눠 쓰고, 범위는 편집 뒤 hook이 맞춘다 | UE는 편집마다 컴포넌트를 다시 등록한다. Rocks는 값만 바뀐 광원을 다시 만들지 않는다. setter에서 거부하면 끌어서 바꾸는 동안 범위를 넘을 때마다 편집이 실패한다 |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `LightEdit_EveryEditFieldHasASetter` | 놓을 수 있는 광원 다섯의 `Edit` 필드(물려받은 것 포함)가 모두 setter, 통지, `Apply`를 갖는다(`mobility`는 구조 명령이라 제외, EditorOnly 필드는 setter만) |
+| `LightEdit_WritesAndUpdatesTheRenderLight` | 편집과 undo가 값을 바꾸고 렌더 광원에 값 dirty를 낸다, 세기 0은 광원을 뺀다, 같은 값은 쓰지 않는다 |
+| `LightEdit_StaticLightAcceptsEdits` | Static 광원에도 쓴다 |
+| `LightEdit_ClampsToTheUnrealRange` | 형식마다 범위 밖 값 |
+| `LightEdit_LinkedFieldsUndoTogether` | 함께 바뀌는 필드 셋과 undo |
+| `LightEdit_UnitsNeedInverseSquaredFalloff` | `CanEdit` |
+| `WorldIntegration_RenderSceneLightClampsToTheRendererRange` | 렌더러 범위를 벗어난 그림자 값과 source 각을 맞춰서 보낸다 |
 
 ### 24.3 D2 — PrimitiveComponent·Shape·Trigger
 

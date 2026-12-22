@@ -293,156 +293,211 @@ public:
     Result<void> SetCastShadowsOnClouds(bool cast) noexcept;
 
 protected:
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
     bool LimitsShadowBias() const noexcept override {
         return true;
     }
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "lightSourceAngle", Edit, Category = "Light", Min = 0,
-                   SliderMax = 5, Units = "Degrees", DisplayName = "Source Angle",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "lightSourceAngle",
+                   Edit, Category = "Light", Min = 0, SliderMax = 5, Units = "Degrees",
+                   DisplayName = "Source Angle",
                    Help = "Angle subtended by the light source. Softens shadows.")
     float lightSourceAngle_ = DefaultLightSourceAngle;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightSourceSoftAngle", Edit, Category = "Light", Min = 0,
-                   SliderMax = 5, Units = "Degrees", DisplayName = "Source Soft Angle",
-                   Help = "Soft angle of the light source.")
+    ROCKS_SETTER(AssignLightSourceAngle, lightSourceAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "lightSourceSoftAngle",
+                   Edit, Category = "Light", Min = 0, SliderMax = 5, Units = "Degrees",
+                   DisplayName = "Source Soft Angle", Help = "Soft angle of the light source.")
     float lightSourceSoftAngle_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowAmount", Edit, Advanced, Category = "Light", Min = 0,
-                   Max = 1, Help = "Amount of shadowing. Zero removes shadows.")
+    ROCKS_SETTER(AssignLightSourceSoftAngle, lightSourceSoftAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "shadowAmount", Edit,
+                   Advanced, Category = "Light", Min = 0, Max = 1,
+                   Help = "Amount of shadowing. Zero removes shadows.")
     float shadowAmount_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "dynamicShadowDistanceMovableLight", Edit,
+    ROCKS_SETTER(AssignShadowAmount, shadowAmount_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "dynamicShadowDistanceMovableLight", Edit,
                    Category = "Cascaded Shadow Maps",
                    EnableIf = "castShadows && castDynamicShadows", Min = 0, SliderMax = 20000,
                    Units = "Centimeters", DisplayName = "Dynamic Shadow Distance MovableLight",
                    Help = "Distance covered by cascaded shadows when the light is movable.")
     float dynamicShadowDistanceMovableLight_ = DefaultDynamicShadowDistanceMovableLight;
-    ROCKS_PROPERTY(ReadOnly, Name = "dynamicShadowDistanceStationaryLight", Edit,
+    ROCKS_SETTER(AssignDynamicShadowDistanceMovableLight, dynamicShadowDistanceMovableLight_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "dynamicShadowDistanceStationaryLight", Edit,
                    Category = "Cascaded Shadow Maps",
                    EnableIf = "castShadows && castDynamicShadows", Min = 0, SliderMax = 20000,
                    Units = "Centimeters", DisplayName = "Dynamic Shadow Distance StationaryLight",
                    Help = "Distance covered by cascaded shadows when the light is stationary.")
     float dynamicShadowDistanceStationaryLight_ = 0.0f;
+    ROCKS_SETTER(AssignDynamicShadowDistanceStationaryLight, dynamicShadowDistanceStationaryLight_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "dynamicShadowCascades", Edit, Category = "Cascaded Shadow Maps",
+        ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "dynamicShadowCascades", Edit,
+        Category = "Cascaded Shadow Maps",
         EnableIf = "castShadows && castDynamicShadows && mobility != ComponentMobility::Static",
         Min = 0, Max = 10, SliderMax = 4, DisplayName = "Num Dynamic Shadow Cascades",
         Help = "Number of cascades for the shadow distance.")
     int32 dynamicShadowCascades_ = DefaultDynamicShadowCascades;
+    ROCKS_SETTER(AssignDynamicShadowCascades, dynamicShadowCascades_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "cascadeDistributionExponent", Edit, Category = "Cascaded Shadow Maps",
+        ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "cascadeDistributionExponent",
+        Edit, Category = "Cascaded Shadow Maps",
         EnableIf = "castShadows && castDynamicShadows && mobility != ComponentMobility::Static",
         Min = 0.1, Max = 10, SliderMin = 1, SliderMax = 4, DisplayName = "Distribution Exponent",
         Help = "How cascades are spread. Higher values put more resolution near the camera.")
     float cascadeDistributionExponent_ = DefaultCascadeDistributionExponent;
+    ROCKS_SETTER(AssignCascadeDistributionExponent, cascadeDistributionExponent_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "cascadeTransitionFraction", Edit, Category = "Cascaded Shadow Maps",
+        ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "cascadeTransitionFraction", Edit,
+        Category = "Cascaded Shadow Maps",
         EnableIf = "castShadows && castDynamicShadows && mobility != ComponentMobility::Static",
         Min = 0.0001, Max = 0.3, DisplayName = "Transition Fraction",
         Help = "Fraction of each cascade used to blend into the next one.")
     float cascadeTransitionFraction_ = DefaultCascadeFraction;
+    ROCKS_SETTER(AssignCascadeTransitionFraction, cascadeTransitionFraction_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "shadowDistanceFadeoutFraction", Edit, Category = "Cascaded Shadow Maps",
+        ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "shadowDistanceFadeoutFraction",
+        Edit, Category = "Cascaded Shadow Maps",
         EnableIf = "castShadows && castDynamicShadows && mobility != ComponentMobility::Static",
         Min = 0, Max = 1, DisplayName = "Distance Fadeout Fraction",
         Help = "Fraction of the shadow distance over which shadows fade out.")
     float shadowDistanceFadeoutFraction_ = DefaultCascadeFraction;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowCascadeBiasDistribution", Edit, Advanced,
-                   Category = "Light", Min = 0, Max = 1,
-                   Help = "How depth bias is spread across cascades.")
+    ROCKS_SETTER(AssignShadowDistanceFadeoutFraction, shadowDistanceFadeoutFraction_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "shadowCascadeBiasDistribution", Edit, Advanced, Category = "Light",
+                   Min = 0, Max = 1, Help = "How depth bias is spread across cascades.")
     float shadowCascadeBiasDistribution_ = DefaultShadowCascadeBiasDistribution;
+    ROCKS_SETTER(AssignShadowCascadeBiasDistribution, shadowCascadeBiasDistribution_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "farShadowCascadeCount", Edit, Advanced, Category = "Cascaded Shadow Maps",
+        ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "farShadowCascadeCount", Edit,
+        Advanced, Category = "Cascaded Shadow Maps",
         EnableIf = "castShadows && castDynamicShadows && mobility != ComponentMobility::Static",
         Min = 0, Max = 10, SliderMax = 4,
         Help = "Number of far cascades for primitives that cast far shadows.")
     int32 farShadowCascadeCount_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "farShadowDistance", Edit, Advanced,
-                   Category = "Cascaded Shadow Maps",
+    ROCKS_SETTER(AssignFarShadowCascadeCount, farShadowCascadeCount_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "farShadowDistance",
+                   Edit, Advanced, Category = "Cascaded Shadow Maps",
                    EnableIf = "castShadows && castDynamicShadows && mobility != "
                               "ComponentMobility::Static && farShadowCascadeCount > 0",
                    Min = 0, SliderMax = 800000, Units = "Centimeters",
                    Help = "Distance covered by far shadow cascades.")
     float farShadowDistance_ = DefaultFarShadowDistance;
-    ROCKS_PROPERTY(ReadOnly, Name = "forwardShadingPriority", Edit, Advanced, Category = "Light",
-                   Min = 0,
+    ROCKS_SETTER(AssignFarShadowDistance, farShadowDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "forwardShadingPriority", Edit, Advanced, Category = "Light", Min = 0,
                    Help = "Priority for being the main directional light in forward shading.")
     int32 forwardShadingPriority_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunLight", Edit, Category = "Atmosphere And Cloud",
+    ROCKS_SETTER(AssignForwardShadingPriority, forwardShadingPriority_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "atmosphereSunLight",
+                   Edit, Category = "Atmosphere And Cloud",
                    Help = "Use the light as a sun for the sky atmosphere and clouds.")
     bool atmosphereSunLight_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunLightIndex", Edit, Advanced,
-                   Category = "Atmosphere And Cloud", Min = 0, Max = 1,
-                   Help = "Index of the atmosphere sun light.")
+    ROCKS_SETTER(AssignAtmosphereSunLight, atmosphereSunLight_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "atmosphereSunLightIndex", Edit, Advanced,
+                   Category = "Atmosphere And Cloud", EnableIf = "atmosphereSunLight", Min = 0,
+                   Max = 1, Help = "Index of the atmosphere sun light.")
     int32 atmosphereSunLightIndex_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunDiskColorScale", Edit, Advanced,
-                   Category = "Atmosphere And Cloud", Help = "Color scale of the sun disk.")
+    ROCKS_SETTER(AssignAtmosphereSunLightIndex, atmosphereSunLightIndex_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "atmosphereSunDiskColorScale", Edit, Advanced,
+                   Category = "Atmosphere And Cloud", EnableIf = "atmosphereSunLight",
+                   Help = "Color scale of the sun disk.")
     LinearColor atmosphereSunDiskColorScale_ = LinearColor::White();
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudScatteredLuminanceScale", Edit, Advanced,
-                   Category = "Atmosphere And Cloud",
+    ROCKS_SETTER(AssignAtmosphereSunDiskColorScale, atmosphereSunDiskColorScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "cloudScatteredLuminanceScale", Edit, Advanced,
+                   Category = "Atmosphere And Cloud", EnableIf = "atmosphereSunLight",
                    Help = "Scales the luminance the volumetric cloud scatters from this light.")
     LinearColor cloudScatteredLuminanceScale_ = LinearColor::White();
-    ROCKS_PROPERTY(ReadOnly, Name = "enableLightShaftOcclusion", Edit, Category = "Light Shafts",
+    ROCKS_SETTER(AssignCloudScatteredLuminanceScale, cloudScatteredLuminanceScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "enableLightShaftOcclusion", Edit, Category = "Light Shafts",
                    DisplayName = "Light Shaft Occlusion",
                    Help = "Occlude fog inscattering with screen space blurred occlusion from "
                           "this light.")
     bool enableLightShaftOcclusion_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "occlusionMaskDarkness", Edit, Category = "Light Shafts",
-                   Min = 0, Max = 1,
-                   Help = "How dark the occlusion masking is. One means no darkening.")
+    ROCKS_SETTER(AssignEnableLightShaftOcclusion, enableLightShaftOcclusion_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "occlusionMaskDarkness",
+                   Edit, Category = "Light Shafts", EnableIf = "enableLightShaftOcclusion", Min = 0,
+                   Max = 1, Help = "How dark the occlusion masking is. One means no darkening.")
     float occlusionMaskDarkness_ = DefaultOcclusionMaskDarkness;
-    ROCKS_PROPERTY(ReadOnly, Name = "occlusionDepthRange", Edit, Category = "Light Shafts", Min = 0,
+    ROCKS_SETTER(AssignOcclusionMaskDarkness, occlusionMaskDarkness_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "occlusionDepthRange",
+                   Edit, Category = "Light Shafts", EnableIf = "enableLightShaftOcclusion", Min = 0,
                    SliderMax = 500000, Units = "Centimeters",
                    Help = "Everything closer to the camera than this occludes light shafts.")
     float occlusionDepthRange_ = DefaultOcclusionDepthRange;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightShaftOverrideDirection", Edit, Advanced,
-                   Category = "Light Shafts",
+    ROCKS_SETTER(AssignOcclusionDepthRange, occlusionDepthRange_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "lightShaftOverrideDirection", Edit, Advanced, Category = "Light Shafts",
                    Help = "Makes light shafts come from another direction. Zero uses the light "
                           "direction.")
     Vec3d lightShaftOverrideDirection_;
-    ROCKS_PROPERTY(ReadOnly, Name = "castShadowsOnClouds", Edit, Category = "Atmosphere And Cloud",
-                   EnableIf = "atmosphereSunLight",
+    ROCKS_SETTER(AssignLightShaftOverrideDirection, lightShaftOverrideDirection_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "castShadowsOnClouds",
+                   Edit, Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight && atmosphereSunLightIndex == 0",
                    Help = "Cast shadows from opaque meshes onto the volumetric clouds.")
     bool castShadowsOnClouds_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castCloudShadows", Edit, Category = "Atmosphere And Cloud",
-                   EnableIf = "atmosphereSunLight",
+    ROCKS_SETTER(AssignCastShadowsOnClouds, castShadowsOnClouds_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "castCloudShadows",
+                   Edit, Category = "Atmosphere And Cloud", EnableIf = "atmosphereSunLight",
                    Help = "Cast cloud shadows onto the atmosphere and other scene elements.")
     bool castCloudShadows_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowStrength", Edit, Advanced,
-                   Category = "Atmosphere And Cloud",
+    ROCKS_SETTER(AssignCastCloudShadows, castCloudShadows_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "cloudShadowStrength",
+                   Edit, Advanced, Category = "Atmosphere And Cloud",
                    EnableIf = "atmosphereSunLight && castCloudShadows", Min = 0, SliderMax = 1,
                    Help = "Overall strength of the cloud shadow. Higher values block more light.")
     float cloudShadowStrength_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowOnAtmosphereStrength", Edit, Advanced,
+    ROCKS_SETTER(AssignCloudShadowStrength, cloudShadowStrength_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "cloudShadowOnAtmosphereStrength", Edit, Advanced,
                    Category = "Atmosphere And Cloud",
                    EnableIf = "atmosphereSunLight && castCloudShadows", Min = 0, SliderMax = 1,
                    Help = "Strength of the cloud shadow on the atmosphere. Zero disables it.")
     float cloudShadowOnAtmosphereStrength_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowOnSurfaceStrength", Edit, Advanced,
+    ROCKS_SETTER(AssignCloudShadowOnAtmosphereStrength, cloudShadowOnAtmosphereStrength_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "cloudShadowOnSurfaceStrength", Edit, Advanced,
                    Category = "Atmosphere And Cloud",
                    EnableIf = "atmosphereSunLight && castCloudShadows", Min = 0, SliderMax = 1,
                    Help = "Strength of the cloud shadow on surfaces and volumetric fog. Zero "
                           "disables it.")
     float cloudShadowOnSurfaceStrength_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowDepthBias", Edit, Advanced,
-                   Category = "Atmosphere And Cloud",
+    ROCKS_SETTER(AssignCloudShadowOnSurfaceStrength, cloudShadowOnSurfaceStrength_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "cloudShadowDepthBias",
+                   Edit, Advanced, Category = "Atmosphere And Cloud",
                    EnableIf = "atmosphereSunLight && castCloudShadows", SliderMin = -1,
                    SliderMax = 1, Units = "Kilometers",
                    Help = "Bias applied to the front depth of the cloud shadow map.")
     float cloudShadowDepthBias_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowExtent", Edit, Advanced,
-                   Category = "Atmosphere And Cloud",
+    ROCKS_SETTER(AssignCloudShadowDepthBias, cloudShadowDepthBias_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "cloudShadowExtent",
+                   Edit, Advanced, Category = "Atmosphere And Cloud",
                    EnableIf = "atmosphereSunLight && castCloudShadows", Min = 1, Max = 16000,
                    Units = "Kilometers", Help = "Radius of the cloud shadow map around the camera.")
     float cloudShadowExtent_ = DefaultCloudShadowExtent;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowMapResolutionScale", Edit, Advanced,
+    ROCKS_SETTER(AssignCloudShadowExtent, cloudShadowExtent_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "cloudShadowMapResolutionScale", Edit, Advanced,
                    Category = "Atmosphere And Cloud",
                    EnableIf = "atmosphereSunLight && castCloudShadows", Min = 0.25, SliderMax = 8,
                    Help = "Scales the cloud shadow map resolution. The base resolution is 512.")
     float cloudShadowMapResolutionScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowRaySampleCountScale", Edit, Advanced,
+    ROCKS_SETTER(AssignCloudShadowMapResolutionScale, cloudShadowMapResolutionScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "cloudShadowRaySampleCountScale", Edit, Advanced,
                    Category = "Atmosphere And Cloud",
                    EnableIf = "atmosphereSunLight && castCloudShadows", Min = 0.25, SliderMax = 8,
                    Help = "Scales the cloud shadow map tracing sample count.")
     float cloudShadowRaySampleCountScale_ = 1.0f;
+    ROCKS_SETTER(AssignCloudShadowRaySampleCountScale, cloudShadowRaySampleCountScale_)
 };
 
 } // namespace rocks

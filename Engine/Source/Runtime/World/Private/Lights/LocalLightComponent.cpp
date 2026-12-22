@@ -20,25 +20,52 @@ Result<void> LocalLightComponent::SetIntensityUnits(LightUnits units) noexcept {
         return component_checks::Invalid();
     }
 
-    if (auto changed = ChangeLightData(intensityUnits_, units, "intensityUnits"); !changed) {
+    auto changed =
+        ChangeLightData(&LocalLightComponent::AssignIntensityUnits, units, "intensityUnits");
+    if (!changed && intensityUnits_ != units) {
         return changed;
     }
 
     // clamp는 단위 대입 뒤다. 렌더 장면 판정(다시 만들기·값 읽기)은 프레임 끝이라 최종 세기를 본다.
-    ClampIntensityForUnits();
-    return Result<void>::Success();
+    // 값을 쓴 뒤 통지가 실패했어도 세기를 마저 맞추고 첫 오류를 낸다.
+    auto clamped = ClampIntensityForUnits();
+    return changed ? Move(clamped) : Move(changed);
 }
 
 bool LocalLightComponent::ShouldAddToRenderScene() const noexcept {
     return LightComponent::ShouldAddToRenderScene() && attenuationRadius_ > 0.0f;
 }
 
-void LocalLightComponent::ClampIntensityForUnits() noexcept {
+Result<void> LocalLightComponent::ClampIntensityForUnits() noexcept {
     // UE PostEditChangeProperty(LightComponent.cpp:781): EV가 아니면 세기를 0 이상으로 둔다.
-    if (IntensityUnits() != LightUnits::EV && intensity_ < 0.0f) {
-        intensity_ = 0.0f;
-    }
+    return IntensityUnits() != LightUnits::EV && intensity_ < 0.0f ? AssignIntensity(0.0f)
+                                                                   : Result<void>::Success();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> LocalLightComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {
+    if (field ==
+        GeneratedType<LocalLightComponent>::NotifyId<&LocalLightComponent::intensityUnits_>()) {
+        return out.Add(
+            GeneratedType<LightComponentBase>::NotifyId<&LocalLightComponent::intensity_>());
+    }
+
+    return LightComponent::AddLinkedFields(field, out);
+}
+
+Result<void> LocalLightComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<LocalLightComponent>;
+    if (field == Type::NotifyId<&LocalLightComponent::intensityUnits_>()) {
+        return ClampIntensityForUnits();
+    }
+
+    if (field == Type::NotifyId<&LocalLightComponent::inverseExposureBlend_>()) {
+        return AssignInverseExposureBlend(math::Clamp(inverseExposureBlend_, 0.0f, 1.0f));
+    }
+
+    return LightComponent::SettleEditedField(field);
+}
+#endif
 
 Result<void> LocalLightComponent::SetAttenuationRadius(float radius) noexcept {
     // 음수 반경은 경계 구가 뒤집힌다(UE UIMin 8 — 거부는 0 미만만).
@@ -47,7 +74,8 @@ Result<void> LocalLightComponent::SetAttenuationRadius(float radius) noexcept {
     }
 
     // UE SetAttenuationRadius는 AreDynamicDataChangesAllowed(false)다(Stationary도 막는다).
-    return ChangeLightData(attenuationRadius_, radius, "attenuationRadius", true);
+    return ChangeLightData(&LocalLightComponent::AssignAttenuationRadius, radius,
+                           "attenuationRadius", true);
 }
 
 Result<void> LocalLightComponent::SetInverseExposureBlend(float blend) noexcept {
@@ -55,7 +83,8 @@ Result<void> LocalLightComponent::SetInverseExposureBlend(float blend) noexcept 
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(inverseExposureBlend_, blend, "inverseExposureBlend");
+    return ChangeLightData(&LocalLightComponent::AssignInverseExposureBlend, blend,
+                           "inverseExposureBlend");
 }
 
 float LocalLightComponent::UnitsConversionFactor(LightUnits from, LightUnits to,

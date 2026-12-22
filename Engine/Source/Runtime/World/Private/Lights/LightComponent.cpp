@@ -1,5 +1,6 @@
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Lights/LightComponentBase.generated.h>
@@ -14,6 +15,26 @@
 // 광원 컴포넌트다(Docs/Design/EngineRuntime 24.2절, D1). 데이터·순수 계산만 있고 렌더 연결은 RS
 // 단계다.
 namespace rocks {
+
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// lightBakeSettings의 id다. EditorOnly 필드는 통지 id를 갖지 않아 스키마에서 찾는다.
+Guid LightBakeSettingsField() noexcept {
+    static const Guid field = [] noexcept {
+        for (const FieldSchema& schema : GeneratedType<LightComponent>::Schema().fields) {
+            if (StringView(schema.name.Data(), schema.name.Size()) == "lightBakeSettings_") {
+                return schema.id;
+            }
+        }
+
+        platform::Fatal("LightComponent has no lightBakeSettings field");
+    }();
+    return field;
+}
+
+} // namespace
+#endif
 
 bool LightComponent::ShouldAddToRenderScene() const noexcept {
     return LightComponentBase::ShouldAddToRenderScene() &&
@@ -53,24 +74,11 @@ Result<void> LightComponent::SetIesTexture(const SoftObjectRef<Object>& texture)
         return valid;
     }
 
-    if (auto allowed = CheckDynamicDataChange("iesTexture", false); !allowed) {
-        return allowed;
-    }
-
-    if (iesTexture_ == texture) {
-        return Result<void>::Success();
-    }
-
-    if (auto assigned = iesTexture_.TryAssign(texture); !assigned) {
-        return assigned;
-    }
-
-    MarkLightDataChanged();
-    return Result<void>::Success();
+    return ChangeLightData(&LightComponent::AssignIesTexture, texture, "iesTexture");
 }
 
 Result<void> LightComponent::SetUseIesBrightness(bool use) noexcept {
-    return ChangeLightData(useIesBrightness_, use, "useIesBrightness");
+    return ChangeLightData(&LightComponent::AssignUseIesBrightness, use, "useIesBrightness");
 }
 
 Result<void> LightComponent::SetIesBrightnessScale(float scale) noexcept {
@@ -78,7 +86,7 @@ Result<void> LightComponent::SetIesBrightnessScale(float scale) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(iesBrightnessScale_, scale, "iesBrightnessScale");
+    return ChangeLightData(&LightComponent::AssignIesBrightnessScale, scale, "iesBrightnessScale");
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -89,8 +97,7 @@ Result<void> LightComponent::SetLightBakeSettings(const LightBakeLightSettings& 
         return component_checks::Invalid();
     }
 
-    lightBakeSettings_ = settings;
-    return Result<void>::Success();
+    return AssignLightBakeSettings(settings);
 }
 #endif
 
@@ -100,20 +107,8 @@ LightComponent::SetLightFunctionMaterial(const SoftObjectRef<Object>& material) 
         return valid;
     }
 
-    if (auto allowed = CheckDynamicDataChange("lightFunctionMaterial", true); !allowed) {
-        return allowed;
-    }
-
-    if (lightFunctionMaterial_ == material) {
-        return Result<void>::Success();
-    }
-
-    if (auto assigned = lightFunctionMaterial_.TryAssign(material); !assigned) {
-        return assigned;
-    }
-
-    MarkLightDataChanged();
-    return Result<void>::Success();
+    return ChangeLightData(&LightComponent::AssignLightFunctionMaterial, material,
+                           "lightFunctionMaterial", true);
 }
 
 Result<void> LightComponent::SetLightFunctionScale(const Vec3d& scale) noexcept {
@@ -122,7 +117,8 @@ Result<void> LightComponent::SetLightFunctionScale(const Vec3d& scale) noexcept 
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(lightFunctionScale_, scale, "lightFunctionScale", true);
+    return ChangeLightData(&LightComponent::AssignLightFunctionScale, scale, "lightFunctionScale",
+                           true);
 }
 
 Result<void> LightComponent::SetLightFunctionFadeDistance(float distance) noexcept {
@@ -130,7 +126,8 @@ Result<void> LightComponent::SetLightFunctionFadeDistance(float distance) noexce
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(lightFunctionFadeDistance_, distance, "lightFunctionFadeDistance", true);
+    return ChangeLightData(&LightComponent::AssignLightFunctionFadeDistance, distance,
+                           "lightFunctionFadeDistance", true);
 }
 
 Result<void> LightComponent::SetDisabledBrightness(float brightness) noexcept {
@@ -138,11 +135,13 @@ Result<void> LightComponent::SetDisabledBrightness(float brightness) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(disabledBrightness_, brightness, "disabledBrightness", true);
+    return ChangeLightData(&LightComponent::AssignDisabledBrightness, brightness,
+                           "disabledBrightness", true);
 }
 
 Result<void> LightComponent::SetEnableLightShaftBloom(bool enable) noexcept {
-    return ChangeLightData(enableLightShaftBloom_, enable, "enableLightShaftBloom");
+    return ChangeLightData(&LightComponent::AssignEnableLightShaftBloom, enable,
+                           "enableLightShaftBloom");
 }
 
 Result<void> LightComponent::SetBloomScale(float scale) noexcept {
@@ -150,7 +149,7 @@ Result<void> LightComponent::SetBloomScale(float scale) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(bloomScale_, scale, "bloomScale");
+    return ChangeLightData(&LightComponent::AssignBloomScale, scale, "bloomScale");
 }
 
 Result<void> LightComponent::SetBloomThreshold(float threshold) noexcept {
@@ -158,7 +157,7 @@ Result<void> LightComponent::SetBloomThreshold(float threshold) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(bloomThreshold_, threshold, "bloomThreshold");
+    return ChangeLightData(&LightComponent::AssignBloomThreshold, threshold, "bloomThreshold");
 }
 
 Result<void> LightComponent::SetBloomMaxBrightness(float brightness) noexcept {
@@ -166,11 +165,12 @@ Result<void> LightComponent::SetBloomMaxBrightness(float brightness) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(bloomMaxBrightness_, brightness, "bloomMaxBrightness");
+    return ChangeLightData(&LightComponent::AssignBloomMaxBrightness, brightness,
+                           "bloomMaxBrightness");
 }
 
 Result<void> LightComponent::SetBloomTint(Color tint) noexcept {
-    return ChangeLightData(bloomTint_, tint, "bloomTint");
+    return ChangeLightData(&LightComponent::AssignBloomTint, tint, "bloomTint");
 }
 
 Result<void> LightComponent::SetTemperature(float kelvin) noexcept {
@@ -178,11 +178,11 @@ Result<void> LightComponent::SetTemperature(float kelvin) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(temperature_, kelvin, "temperature");
+    return ChangeLightData(&LightComponent::AssignTemperature, kelvin, "temperature");
 }
 
 Result<void> LightComponent::SetUseTemperature(bool use) noexcept {
-    return ChangeLightData(useTemperature_, use, "useTemperature");
+    return ChangeLightData(&LightComponent::AssignUseTemperature, use, "useTemperature");
 }
 
 Result<void> LightComponent::SetMaxDrawDistance(float distance) noexcept {
@@ -190,7 +190,7 @@ Result<void> LightComponent::SetMaxDrawDistance(float distance) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(maxDrawDistance_, distance, "maxDrawDistance");
+    return ChangeLightData(&LightComponent::AssignMaxDrawDistance, distance, "maxDrawDistance");
 }
 
 Result<void> LightComponent::SetMaxDistanceFadeRange(float range) noexcept {
@@ -198,7 +198,8 @@ Result<void> LightComponent::SetMaxDistanceFadeRange(float range) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(maxDistanceFadeRange_, range, "maxDistanceFadeRange");
+    return ChangeLightData(&LightComponent::AssignMaxDistanceFadeRange, range,
+                           "maxDistanceFadeRange");
 }
 
 Result<void> LightComponent::SetSpecularScale(float scale) noexcept {
@@ -207,7 +208,7 @@ Result<void> LightComponent::SetSpecularScale(float scale) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(specularScale_, scale, "specularScale");
+    return ChangeLightData(&LightComponent::AssignSpecularScale, scale, "specularScale");
 }
 
 Result<void> LightComponent::SetDiffuseScale(float scale) noexcept {
@@ -215,7 +216,7 @@ Result<void> LightComponent::SetDiffuseScale(float scale) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(diffuseScale_, scale, "diffuseScale");
+    return ChangeLightData(&LightComponent::AssignDiffuseScale, scale, "diffuseScale");
 }
 
 Result<void> LightComponent::SetShadowResolutionScale(float scale) noexcept {
@@ -223,7 +224,8 @@ Result<void> LightComponent::SetShadowResolutionScale(float scale) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(shadowResolutionScale_, scale, "shadowResolutionScale");
+    return ChangeLightData(&LightComponent::AssignShadowResolutionScale, scale,
+                           "shadowResolutionScale");
 }
 
 Result<void> LightComponent::SetShadowBias(float bias) noexcept {
@@ -232,7 +234,7 @@ Result<void> LightComponent::SetShadowBias(float bias) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(shadowBias_, bias, "shadowBias");
+    return ChangeLightData(&LightComponent::AssignShadowBias, bias, "shadowBias");
 }
 
 Result<void> LightComponent::SetShadowSlopeBias(float bias) noexcept {
@@ -241,7 +243,7 @@ Result<void> LightComponent::SetShadowSlopeBias(float bias) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(shadowSlopeBias_, bias, "shadowSlopeBias");
+    return ChangeLightData(&LightComponent::AssignShadowSlopeBias, bias, "shadowSlopeBias");
 }
 
 Result<void> LightComponent::SetShadowSharpen(float sharpen) noexcept {
@@ -249,7 +251,7 @@ Result<void> LightComponent::SetShadowSharpen(float sharpen) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(shadowSharpen_, sharpen, "shadowSharpen");
+    return ChangeLightData(&LightComponent::AssignShadowSharpen, sharpen, "shadowSharpen");
 }
 
 Result<void> LightComponent::SetContactShadowLength(float length) noexcept {
@@ -257,11 +259,12 @@ Result<void> LightComponent::SetContactShadowLength(float length) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(contactShadowLength_, length, "contactShadowLength");
+    return ChangeLightData(&LightComponent::AssignContactShadowLength, length,
+                           "contactShadowLength");
 }
 
 Result<void> LightComponent::SetContactShadowLengthInWorldSpace(bool worldSpace) noexcept {
-    return ChangeLightData(contactShadowLengthInWorldSpace_, worldSpace,
+    return ChangeLightData(&LightComponent::AssignContactShadowLengthInWorldSpace, worldSpace,
                            "contactShadowLengthInWorldSpace");
 }
 
@@ -270,7 +273,7 @@ Result<void> LightComponent::SetContactShadowCastingIntensity(float intensity) n
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(contactShadowCastingIntensity_, intensity,
+    return ChangeLightData(&LightComponent::AssignContactShadowCastingIntensity, intensity,
                            "contactShadowCastingIntensity");
 }
 
@@ -279,25 +282,67 @@ Result<void> LightComponent::SetContactShadowNonCastingIntensity(float intensity
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(contactShadowNonCastingIntensity_, intensity,
+    return ChangeLightData(&LightComponent::AssignContactShadowNonCastingIntensity, intensity,
                            "contactShadowNonCastingIntensity");
 }
 
 Result<void> LightComponent::SetCastTranslucentShadows(bool cast) noexcept {
-    return ChangeLightData(castTranslucentShadows_, cast, "castTranslucentShadows");
+    return ChangeLightData(&LightComponent::AssignCastTranslucentShadows, cast,
+                           "castTranslucentShadows");
 }
 
 Result<void> LightComponent::SetLightingChannels(const rocks::LightingChannels& channels) noexcept {
     // UE SetLightingChannels는 Mobility를 보지 않는다(LightComponent.cpp:1366).
-    if (!(lightingChannels_ == channels)) {
-        lightingChannels_ = channels;
-        MarkLightDataChanged();
-    }
-
-    return Result<void>::Success();
+    return AssignLightingChannels(channels);
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+Result<void> LightComponent::SettleEditedField(Guid field) noexcept {
+    // UE LightComponent.cpp:785·786, LocalLightComponent.cpp:122,
+    // DirectionalLightComponent.cpp:1107. 광원 함수 값은 UE가 맞추지 않는다(렌더러가 광원을
+    // 거부하지 않게 하는 Rocks 범위다).
+    using Type = GeneratedType<LightComponent>;
+    if (field == Type::NotifyId<&LightComponent::specularScale_>()) {
+        return AssignSpecularScale(math::Clamp(specularScale_, 0.0f, 1.0f));
+    }
+
+    if (field == Type::NotifyId<&LightComponent::diffuseScale_>()) {
+        return AssignDiffuseScale(math::Clamp(diffuseScale_, 0.0f, 1.0f));
+    }
+
+    if (field == Type::NotifyId<&LightComponent::shadowBias_>() && LimitsShadowBias()) {
+        return AssignShadowBias(math::Clamp(shadowBias_, 0.0f, MaxShadowBias));
+    }
+
+    if (field == Type::NotifyId<&LightComponent::shadowSlopeBias_>() && LimitsShadowBias()) {
+        return AssignShadowSlopeBias(math::Clamp(shadowSlopeBias_, 0.0f, MaxShadowBias));
+    }
+
+    if (field == Type::NotifyId<&LightComponent::lightFunctionScale_>()) {
+        return AssignLightFunctionScale(
+            Vec3d(math::Max(lightFunctionScale_.x, MinLightFunctionScale),
+                  math::Max(lightFunctionScale_.y, MinLightFunctionScale),
+                  math::Max(lightFunctionScale_.z, MinLightFunctionScale)));
+    }
+
+    if (field == Type::NotifyId<&LightComponent::lightFunctionFadeDistance_>()) {
+        return AssignLightFunctionFadeDistance(
+            math::Max(lightFunctionFadeDistance_, MinLightFunctionFadeDistance));
+    }
+
+    if (field == Type::NotifyId<&LightComponent::disabledBrightness_>()) {
+        return AssignDisabledBrightness(math::Max(disabledBrightness_, 0.0f));
+    }
+
+    if (field == LightBakeSettingsField() && lightBakeSettings_.indirectLightingSaturation < 0.0f) {
+        LightBakeLightSettings settings = lightBakeSettings_;
+        settings.indirectLightingSaturation = 0.0f;
+        return AssignLightBakeSettings(settings);
+    }
+
+    return LightComponentBase::SettleEditedField(field);
+}
+
 Color LightComponent::EditorSpriteTint() const noexcept {
     return LightColor().ReinterpretAsLinear().ToSRGB();
 }
