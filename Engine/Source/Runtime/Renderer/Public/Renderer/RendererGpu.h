@@ -152,6 +152,10 @@ inline constexpr graphics::ClearColor RendererSceneColorClear{0.0f, 0.0f, 0.0f, 
 // 굴절 누적 텍스처 형식이다(28.4절 RS5c — UE PF_FloatRGBA, offset 양수부·음수부).
 inline constexpr graphics::PixelFormat RendererDistortionFormat =
     graphics::PixelFormat::RGBA16Float;
+// 물체별 반투명 그림자 atlas 형식이다(52.12절 TLV6c2 — UE PF_FloatRGBA 두 장, Fourier 계수는 음수도
+// 된다).
+inline constexpr graphics::PixelFormat TranslucentShadowAtlasFormat =
+    graphics::PixelFormat::RGBA16Float;
 // GBuffer A·B·C 형식이다(25.3절 — UE r.GBufferFormat 1, Renderer/GBufferEncoding.h 배치). 모두
 // 0으로 지운다(A = 0·B.a = Unlit — 조명 pass가 건너뛴다).
 inline constexpr graphics::PixelFormat RendererGBufferAFormat = graphics::PixelFormat::RGB10A2Unorm;
@@ -1199,7 +1203,8 @@ private:
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), editorViewConstants(allocator), shadowConstants(allocator),
-              shadowCache(allocator), voxelMaterialConstants(allocator), fogConstants(allocator),
+              translucentShadowConstants(allocator), shadowCache(allocator),
+              voxelMaterialConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
@@ -1236,6 +1241,8 @@ private:
         Array<UniquePtr<ConstantBlock>> editorViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
+        // 반투명 그림자 순번마다 TranslucentShadowDepth 상수 블록이다(52.12절 TLV6c2).
+        Array<UniquePtr<ConstantBlock>> translucentShadowConstants;
         // whole-scene 그림자 캐시 항목이다(43.5c절 BW3a).
         Array<UniquePtr<ShadowCacheEntry>> shadowCache;
         // 재질 voxel화 slice마다 VoxelMaterial 상수 블록이다(36.4b절 VC4a).
@@ -1768,6 +1775,10 @@ private:
         // 필수 pass 아님, 쿠킹 형식·장치에 pixelStorage가 있을 때만)다.
         MaterialPassShaders translucencyVolumeMark;
         bool hasTranslucencyVolumeMark = false;
+        // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — 투명 블렌드 머티리얼, 두 경로, 묶음 필수 pass
+        // 아님 — 없으면 그 그림자에서 뺀다)다.
+        MaterialPassShaders translucentShadowDepth;
+        bool hasTranslucentShadowDepth = false;
         // 굴절 누적 pass(28.4절 — 굴절 머티리얼)다.
         MaterialPassShaders distortion;
         bool hasDistortion = false;
@@ -2259,6 +2270,8 @@ private:
     // 장면의 SkyLight 상수 블록(30.2절 RS7a2 — 없으면 만든다)이다. 값은 PrepareSkyLight가 채운다.
     Result<ConstantBlock*> SkyLightConstantBlock(SceneBuffers& scene) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,
+                                                          usize index) noexcept;
     Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
     // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
@@ -2538,6 +2551,8 @@ private:
     bool translucencyVolumeMarkUnsupportedReported_ = false;
     // 표지 셰이더 없는 반투명 머티리얼을 알렸는가(한 번 — 52.11절 TLV5b3)다.
     bool translucencyVolumeMarkMaterialReported_ = false;
+    // 반투명 그림자 깊이 셰이더 없는 반투명 머티리얼을 알렸는가(한 번 — 52.12절 TLV6c2)다.
+    bool translucentShadowDepthMaterialReported_ = false;
     // 볼륨 구름 엔진 PS 둘(44.5b절 VC2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)과
     // MSAA view에서 그리지 않음을 알렸는가(한 번)다.
     VolumetricCloudShaders volumetricCloud_;

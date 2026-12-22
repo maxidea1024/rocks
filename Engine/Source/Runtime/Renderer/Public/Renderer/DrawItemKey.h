@@ -56,10 +56,14 @@ enum class MeshPass : uint8 {
     // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 항목이 없는 그리기 전용 pass: view의 Translucent
     // 묶음을 ¼ 축소 viewport에 깊이 없이 TranslucencyVolumeMarkVertex·TranslucencyVolumeMarkPixel로
     // 그린다, UE EMeshPass::LumenTranslucencyRadianceCacheMark)다.
-    TranslucencyVolumeMark = 15
+    TranslucencyVolumeMark = 15,
+    // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — 항목이 없는 그리기 전용 pass: 반투명 그림자마다 그
+    // 인스턴스의 Translucent 묶음을 atlas 타일에 깊이 없이 TranslucentShadowDepthVertex·
+    // TranslucentShadowDepthPixel로 그린다, UE TranslucencyShadowDepth)다.
+    TranslucentShadowDepth = 16
 };
 
-inline constexpr uint32 MeshPassCount = 16;
+inline constexpr uint32 MeshPassCount = 17;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

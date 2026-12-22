@@ -278,13 +278,24 @@ struct ShadowFrame {
 };
 
 // 장면 하나의 물체별 반투명 그림자 프레임이다(52.12절 TLV6c1 — 마지막 ApplyFrame).
+// 반투명 그림자 하나의 깊이 pass 묶음 범위(TranslucentShadowFrame::batches 안)다(52.12절 TLV6c2).
+struct TranslucentShadowBatches {
+    uint32 offset = 0;
+    uint32 count = 0;
+};
+
 struct TranslucentShadowFrame {
-    explicit TranslucentShadowFrame(Allocator& allocator) noexcept : shadows(allocator) {
+    explicit TranslucentShadowFrame(Allocator& allocator) noexcept
+        : shadows(allocator), batches(allocator), ranges(allocator) {
     }
 
     // 광원 순(그림자 directional → 그림자 local 행 순)·인스턴스 행 순이다. placed가 거짓이면
     // atlas에 못 들어가 그 그림자를 뺀다.
     Array<TranslucentShadowSetup> shadows;
+    // 깊이 pass 묶음(그 인스턴스의 Translucent 항목 — offset은 Renderer::InstanceIndices() 안)과
+    // 그림자마다의 범위(shadows와 같은 번호 — 배치되지 않은 그림자는 비었다)다(52.12절 TLV6c2).
+    Array<InstanceBatch> batches;
+    Array<TranslucentShadowBatches> ranges;
     // 쓴 atlas 수와 한 변이다.
     uint32 atlasCount = 0;
     uint32 atlasSize = 0;
@@ -867,7 +878,8 @@ private:
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
     // 물체별 반투명 그림자 목록·atlas 배치를 만든다(52.12절 TLV6c1 —
     // RendererTranslucentShadows.cpp, BuildShadows 뒤).
-    Result<void> BuildTranslucentShadows(const RenderScene& scene) noexcept;
+    Result<void> BuildTranslucentShadows(const RenderScene& scene,
+                                         const GpuScene& gpuScene) noexcept;
     // view마다 HV 그림자 맵을 만들고 기록을 광원 데이터 뒤에 붙인다(47.5e절 HV6a —
     // RendererHeterogeneousVolumeShadow.cpp, BuildShadows 뒤).
     Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;

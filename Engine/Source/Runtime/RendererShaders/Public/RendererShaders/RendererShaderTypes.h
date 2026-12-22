@@ -517,6 +517,13 @@ ROCKS_SHADER_TYPE_NAME(AmbientCubemapCompositePixelType, "AmbientCubemapComposit
 // 둘(아래 이름 — 쓰기 텍스처 slot 0 inner·1 outer, R32Uint 3D)에 쓴다.
 ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkVertexType, "TranslucencyVolumeMarkVertex");
 ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkPixelType, "TranslucencyVolumeMarkPixel");
+// 물체별 반투명 그림자 깊이 pass(Renderer 52.12절 TLV6c2, 원문
+// /Engine/Private/Shadow/TranslucentShadowDepth.rsf — UE TranslucencyShadowDepthVS·MainOpacityPS):
+// 투명 블렌드 머티리얼의 머티리얼 pass 타입(두 렌더 경로, 묶음 필수 pass 아님 — 없으면 그 그림자를
+// 뺀다)이다. 파라미터는 메시 pass 넷 + TranslucentShadowDepth이고 PS는 RGBA16F 대상 둘(Fourier
+// 계수)에 덧셈으로 쓴다.
+ROCKS_SHADER_TYPE_NAME(TranslucentShadowDepthVertexType, "TranslucentShadowDepthVertex");
+ROCKS_SHADER_TYPE_NAME(TranslucentShadowDepthPixelType, "TranslucentShadowDepthPixel");
 inline constexpr char TranslucencyVolumeMarkInnerName[] = "TranslucencyVolumeMarkInner";
 inline constexpr char TranslucencyVolumeMarkOuterName[] = "TranslucencyVolumeMarkOuter";
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";

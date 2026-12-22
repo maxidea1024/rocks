@@ -289,11 +289,13 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     BuildSimpleElements(packet);
     auto shadows = BuildShadows(scene, gpuScene);
     if (shadows) {
-        shadows = BuildTranslucentShadows(scene);
+        shadows = BuildTranslucentShadows(scene, gpuScene);
     }
 
     if (!shadows) {
         translucentShadows_.shadows.Clear();
+        translucentShadows_.batches.Clear();
+        translucentShadows_.ranges.Clear();
         translucentShadows_.atlasCount = 0;
         viewCount_ = 0;
         instanceIndices_.Clear();

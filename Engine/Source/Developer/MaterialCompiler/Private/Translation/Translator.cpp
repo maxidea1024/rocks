@@ -2343,6 +2343,23 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
+    // 물체별 반투명 그림자 깊이의 밀도 배율·시작 offset(Renderer 52.12절 TLV6c2 — UE
+    // GetTranslucentShadowDensityScale·GetTranslucentShadowStartOffset)이다. 반투명 blend 번역만
+    // float bit 값으로 낸다(조명 모델과 무관 — 깊이 pass는 opacity만 읽는다).
+    if (IsTranslucent(input_.traits.blendMode)) {
+        const float values[] = {input_.traits.translucency.shadowDensityScale,
+                                input_.traits.translucency.shadowStartOffset};
+        const char* names[] = {"MATERIAL_TRANSLUCENT_SHADOW_DENSITY_SCALE_BITS",
+                               "MATERIAL_TRANSLUCENT_SHADOW_START_OFFSET_BITS"};
+        for (usize index = 0; index < 2; ++index) {
+            uint32 bits = 0;
+            platform::MemoryCopy(&bits, &values[index], sizeof(bits));
+            if (auto added = defines_.TryPushBack(IrDefine{names[index], bits}); !added) {
+                return added;
+            }
+        }
+    }
+
     // 반투명 조명 방식이다(Renderer 52.12절 TLV6a — UE TRANSLUCENCY_LIGHTING_* 정의,
     // MaterialShared.cpp:2923–2938). 반투명 blend ∧ Unlit 밖 모델을 내는 번역만 값(0–5)을 내고
     // 반투명 pass 원문이 UE 이름의 Bool 정의를 만든다. Directional·Surface는 방향 세기(UE

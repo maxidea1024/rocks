@@ -307,6 +307,41 @@ TEST(MaterialSurface_TranslucentCloudFoggingDefine) {
 // 모델이면 TRANSLUCENCY_LIGHTING_MODE(방식 값)를, Directional·PerVertex Directional·Surface면 방향
 // 세기 float bit(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)를 낸다. Unlit·불투명은
 // 둘 다 없고 번역 결과·셰이더 traits의 방식은 SurfacePerPixelLighting이다.
+// 반투명 blend 번역은 조명 모델과 무관하게 반투명 그림자 밀도 배율·시작 offset을 float bit 정의로
+// 낸다(Renderer 52.12절 TLV6c2). 불투명은 내지 않는다.
+TEST(MaterialSurface_TranslucentShadowDefines) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        BlendMode blend;
+        ShadingModelPreset preset;
+        bool expected;
+    } cases[] = {{BlendMode::Translucent, ShadingModelPreset::DefaultLit, true},
+                 {BlendMode::Additive, ShadingModelPreset::Unlit, true},
+                 {BlendMode::Opaque, ShadingModelPreset::DefaultLit, false}};
+    for (const auto& entry : cases) {
+        MaterialTraitsDesc traits = Traits(entry.blend);
+        traits.translucency.shadowDensityScale = 2.0f;
+        traits.translucency.shadowStartOffset = 0.5f;
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, entry.preset);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out, MaterialTranslationTarget{}));
+        REQUIRE(out.succeeded);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, traits, TestAssetId, MainGraphId,
+                                    source));
+        const StringView text = source.text.View();
+        // 2.0f = 0x40000000, 0.5f = 0x3f000000이다.
+        CHECK(
+            HasText(text, "#define MATERIAL_TRANSLUCENT_SHADOW_DENSITY_SCALE_BITS 1073741824\n") ==
+            entry.expected);
+        CHECK(HasText(text, "#define MATERIAL_TRANSLUCENT_SHADOW_START_OFFSET_BITS 1056964608\n") ==
+              entry.expected);
+    }
+}
+
 TEST(MaterialSurface_TranslucencyLightingModeDefine) {
     TranslatorEnv env;
     REQUIRE(env.ready);

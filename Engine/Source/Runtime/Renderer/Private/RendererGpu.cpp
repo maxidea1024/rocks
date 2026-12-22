@@ -118,6 +118,7 @@ constexpr graphics::ClearColor SeparatedTranslucencyColorClear{0.0f, 0.0f, 0.0f,
 constexpr graphics::ClearColor SeparatedTranslucencyTransmittanceClear{1.0f, 1.0f, 1.0f, 1.0f};
 TraceScopeName DistortionPassName("Renderer.DistortionAccumulate");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
+TraceScopeName TranslucentShadowDepthPassName("Renderer.TranslucentShadowDepth");
 TraceScopeName ShadowCacheStaticPassName("Renderer.ShadowCacheStatic");
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
 
@@ -3050,6 +3051,22 @@ Result<ConstantBlock*> RendererGpu::ShadowConstantBlock(SceneBuffers& scene, usi
     return Result<ConstantBlock*>::Success(scene.shadowConstants[index].Get());
 }
 
+Result<ConstantBlock*> RendererGpu::TranslucentShadowConstantBlock(SceneBuffers& scene,
+                                                                   usize index) noexcept {
+    while (scene.translucentShadowConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_,
+            shader::ShaderParameterLayoutOf<TranslucentShadowDepthConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.translucentShadowConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.translucentShadowConstants[index].Get());
+}
+
 Result<ConstantBlock*> RendererGpu::VoxelMaterialConstantBlock(SceneBuffers& scene,
                                                                usize index) noexcept {
     while (scene.voxelMaterialConstants.Size() <= index) {
@@ -4221,6 +4238,22 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 }
 
                 target->hasTranslucencyVolumeMark = true;
+            }
+
+            // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — 묶음 필수 pass 아님, 없으면 그 머티리얼은
+            // 반투명 그림자를 드리우지 않는다)다.
+            auto shadowVertex = project_->FindMaterialEntry(
+                found->bundleId, TranslucentShadowDepthVertexType.hash, meshInput);
+            auto shadowPixel = project_->FindMaterialEntry(
+                found->bundleId, TranslucentShadowDepthPixelType.hash, meshInput);
+            if (shadowVertex && shadowPixel) {
+                if (!OpenMaterialPass(*project_, shadowVertex.Value(), *project_,
+                                      shadowPixel.Value(), textureCount,
+                                      target->translucentShadowDepth)) {
+                    return "material translucent shadow depth binding maps could not be built";
+                }
+
+                target->hasTranslucentShadowDepth = true;
             }
         }
 
@@ -6343,7 +6376,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            if (pass == MeshPass::TranslucentShadowDepth && mesh != nullptr && passes != nullptr &&
+                passes->hasTranslucent && !passes->hasTranslucentShadowDepth &&
+                !translucentShadowDepthMaterialReported_) {
+                translucentShadowDepthMaterialReported_ = true;
+                Log::Warning(LogRenderer,
+                             "Render material {Index}:{Generation} has no translucent shadow depth "
+                             "shaders (recook it); it casts no per-object translucent shadow "
+                             "(reported once)",
+                             batch.material.slot.index, batch.material.slot.generation);
+            }
+
             if (mesh == nullptr || material == nullptr || passes == nullptr ||
+                (pass == MeshPass::TranslucentShadowDepth && !passes->hasTranslucentShadowDepth) ||
                 (pass == MeshPass::MaterialDepth && !passes->hasDepth) ||
                 (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
                 (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
@@ -6383,6 +6428,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : translucentVolumeDraw                    ? passes->translucentVolume
                 : pass == MeshPass::Translucent            ? passes->translucent
                 : pass == MeshPass::TranslucencyVolumeMark ? passes->translucencyVolumeMark
+                : pass == MeshPass::TranslucentShadowDepth ? passes->translucentShadowDepth
                 : pass == MeshPass::Distortion             ? passes->distortion
                 : pass == MeshPass::Wireframe              ? passes->wireframe
                 : pass == MeshPass::EditorSelection        ? passes->editorSelection
@@ -6499,6 +6545,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.colorFormats[0] = TranslucencyVolumeMarkTargetFormat;
                 request.state.blend[0].writeMask = graphics::ColorWriteMask::None;
                 request.state.depthStencil = graphics::DepthStencilState{};
+            } else if (pass == MeshPass::TranslucentShadowDepth) {
+                // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — UE 덧셈 blend·깊이 없음): RGBA16F 둘
+                // (Fourier 계수)에 One·One 가산이다.
+                graphics::ColorTargetBlend additive;
+                additive.enable = true;
+                additive.sourceColor = graphics::BlendFactor::One;
+                additive.destinationColor = graphics::BlendFactor::One;
+                additive.sourceAlpha = graphics::BlendFactor::One;
+                additive.destinationAlpha = graphics::BlendFactor::One;
+                request.state.colorTargetCount = TranslucentShadowSurfaceCount;
+                for (uint32 target = 0; target < TranslucentShadowSurfaceCount; ++target) {
+                    request.state.colorFormats[target] = TranslucentShadowAtlasFormat;
+                    request.state.blend[target] = additive;
+                }
+
+                request.state.depthStencil = graphics::DepthStencilState{};
             } else if (pass == MeshPass::SingleLayerWater) {
                 // 물(32.13절 RS9d3a): Forward+는 장면 색, Deferred는 장면 색 + GBuffer A·B·C(D
                 // 없음), 깊이 쓰기(UE depth prepass 없는 갈래 — DepthWrite).
@@ -6556,12 +6618,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         : pass == MeshPass::Distortion ||
                                                 pass == MeshPass::VoxelMaterial ||
                                                 pass == MeshPass::TranslucencyVolumeMark ||
+                                                pass == MeshPass::TranslucentShadowDepth ||
                                                 (pass == MeshPass::Translucent && withoutDepth)
                                             ? graphics::PixelFormat::Unknown
                                             : sceneDepthFormat_;
             request.state.sampleCount =
                 pass == MeshPass::ShadowMaterial || pass == MeshPass::VoxelMaterial ||
-                        pass == MeshPass::TranslucencyVolumeMark || IsEditorMeshPass(pass)
+                        pass == MeshPass::TranslucencyVolumeMark ||
+                        pass == MeshPass::TranslucentShadowDepth || IsEditorMeshPass(pass)
                     ? 1u
                     : viewSamples;
             // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
@@ -6599,6 +6663,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // View 상수 표본 수가 대상 표본 수와 다르면 masked coverage가 틀린다(31.10절 RS8c1 —
             // 14장 계약 위반, 그림자 depth는 clip만 쓰고 view 0 View 블록을 함께 쓴다).
             if (recorded && pass != MeshPass::ShadowMaterial && pass != MeshPass::VoxelMaterial &&
+                pass != MeshPass::TranslucentShadowDepth &&
                 viewConstantSamples != request.state.sampleCount) {
                 recorded = false;
                 failedStep = "View msaaSampleCount differs from the target sample count";
@@ -6738,6 +6803,137 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             Span<const DrawBatch>(draws.Value().Data(), drawCount));
     };
 
+    // 물체별 반투명 그림자 atlas(52.12절 TLV6c2 — atlas마다 Fourier 계수 두 장, 없으면 null)다.
+    GraphTexture translucentShadowAtlases[TranslucentShadowMaxAtlases]
+                                         [TranslucentShadowSurfaceCount] = {};
+    const auto addTranslucentShadowDepth = [&](ConstantBlock* viewBlock,
+                                               const Vec3d& camera) noexcept -> Result<void> {
+        const TranslucentShadowFrame& frame = renderer_->TranslucentShadows();
+        const Span<const InstanceBatch> shadowBatches = frame.batches.View();
+        for (uint32 atlasIndex = 0; atlasIndex < frame.atlasCount; ++atlasIndex) {
+            GraphPassAccesses accesses(graph);
+            Array<DrawBatch> atlasDraws(*allocator_);
+            for (usize index = 0; index < frame.shadows.Size(); ++index) {
+                const TranslucentShadowSetup& setup = frame.shadows[index];
+                const TranslucentShadowBatches& range = frame.ranges[index];
+                if (!setup.placed || setup.atlas != atlasIndex || range.count == 0) {
+                    continue;
+                }
+
+                auto block = TranslucentShadowConstantBlock(buffers, index);
+                auto tileBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
+                auto tileViewport = graph.Arena().TryNew<graphics::Viewport>(graphics::Viewport{
+                    static_cast<float>(setup.atlasX), static_cast<float>(setup.atlasY),
+                    static_cast<float>(setup.tileResolution),
+                    static_cast<float>(setup.tileResolution), 0.0f, 1.0f});
+                auto tileScissor =
+                    graph.Arena().TryNew<graphics::ScissorRect>(graphics::ScissorRect{
+                        setup.atlasX, setup.atlasY, setup.tileResolution, setup.tileResolution});
+                if (!block || !tileBindings || !tileViewport || !tileScissor) {
+                    return Result<void>::Failure(!block ? block.Error() : ErrorCode::OutOfMemory);
+                }
+
+                // 행 0–3만 쓴다(광원 칸은 깊이 pass가 읽지 않는다).
+                shader::ShaderFloat4 rows[TranslucentShadowFloat4Count];
+                PackTranslucentShadowData(setup, RenderLightDesc{}, camera, frame.atlasSize, rows);
+                TranslucentShadowDepthConstants constants;
+                constants.translucentShadowClipX = rows[0];
+                constants.translucentShadowClipY = rows[1];
+                constants.translucentShadowClipW = rows[2];
+                constants.translucentShadowDepth = rows[3];
+                constants.translucentShadowParameters = {
+                    static_cast<float>(1.0 / (setup.maxSubjectZ - setup.minSubjectZ)), 0.0f, 0.0f,
+                    0.0f};
+                if (auto set = block.Value()->SetStruct(constants); !set) {
+                    return set;
+                }
+
+                if (auto committed = block.Value()->Commit(device); !committed) {
+                    return committed;
+                }
+
+                SharedConstantBindings& tile = *tileBindings.Value();
+                if (!tile.Bind("View", viewBlock) ||
+                    !tile.Bind("Scene", buffers.sceneConstants.Get()) ||
+                    !tile.Bind("TranslucentShadowDepth", block.Value())) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                auto made =
+                    recordMaterialDraws(MeshPass::TranslucentShadowDepth,
+                                        shadowBatches.Slice(range.offset, range.count), accesses);
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                for (DrawBatch draw : made.Value()) {
+                    draw.viewport = tileViewport.Value();
+                    draw.scissor = tileScissor.Value();
+                    draw.bindings = tileBindings.Value();
+                    if (auto pushed = atlasDraws.TryPushBack(draw); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+
+            auto combined = graph.Arena().TryNewArray<DrawBatch>(atlasDraws.Size() + 1);
+            auto failures = graph.Arena().TryNew<PassFailures>();
+            if (!combined || !failures) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            for (usize index = 0; index < atlasDraws.Size(); ++index) {
+                combined.Value()[index] = atlasDraws[index];
+            }
+
+            for (uint32 surface = 0; surface < TranslucentShadowSurfaceCount; ++surface) {
+                graphics::TextureDesc desc;
+                desc.width = frame.atlasSize;
+                desc.height = frame.atlasSize;
+                desc.format = TranslucentShadowAtlasFormat;
+                desc.usage = graphics::TextureUsage::RenderTarget;
+                auto texture = graph.CreateTexture(desc, surface == 0 ? "TranslucentShadowAtlas0"
+                                                                      : "TranslucentShadowAtlas1");
+                if (!texture) {
+                    return Result<void>::Failure(texture.Error());
+                }
+
+                translucentShadowAtlases[atlasIndex][surface] = texture.Value();
+                GraphColorTarget target;
+                target.texture = texture.Value();
+                target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+                accesses.ColorTarget(target);
+            }
+
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+            SharedConstantBindings passBindings(*slots_);
+            const MeshPassRecord record{
+                Span<const DrawBatch>(combined.Value().Data(), atlasDraws.Size()),
+                passBindings,
+                shadowShaders_.slotMap,
+                shadowShaders_.resourceMap.Get(),
+                parameters,
+                graphics::Viewport{0.0f, 0.0f, static_cast<float>(frame.atlasSize),
+                                   static_cast<float>(frame.atlasSize), 0.0f, 1.0f},
+                graphics::ScissorRect{0, 0, frame.atlasSize, frame.atlasSize},
+                failures.Value(),
+                "translucent shadow depth pass"};
+            if (auto added = graph.AddPass(
+                    TranslucentShadowDepthPassName, GraphPassKind::Raster, GraphPassFlags::None,
+                    accesses,
+                    [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    };
     // 그림자 depth(26.6절 RS3b): 장면 그림자 atlas를 한 번 지우고(1.0) 그림자 view마다 타일
     // viewport에 caster를 그린다(view pass 앞 — base pass·Deferred 조명이 읽는다). 그림자 pass의
     // View 상수는 view 0이고 행렬도 view 0 카메라 기준 translated world다.
@@ -7038,6 +7234,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        });
             !added) {
             return Result<void>::Failure(added.Error());
+        }
+
+        // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — UE RenderTranslucencyShadowDepths): atlas마다
+        // RGBA16F 두 장을 0으로 지우고 그림자마다 그 인스턴스의 반투명 section을 타일 viewport에
+        // 덧셈으로 그린다. View 블록과 행렬은 불투명 그림자처럼 view 0 카메라 기준이다.
+        const TranslucentShadowFrame& translucentFrame = renderer_->TranslucentShadows();
+        if (materials && translucentFrame.atlasCount > 0) {
+            if (auto drawn = addTranslucentShadowDepth(shadowViewBlock.Value(), camera); !drawn) {
+                return drawn;
+            }
         }
     }
 

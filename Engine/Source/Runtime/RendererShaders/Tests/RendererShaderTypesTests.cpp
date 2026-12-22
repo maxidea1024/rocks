@@ -143,8 +143,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 주입 CS(52.6절 TLV2)가 더해졌다. 공간 필터 CS(52.9절 TLV4a)가 더해졌다. ambient cubemap 주입
     // CS·합성 PS(52.9절 TLV4b)가 더해졌다. temporal CS(52.10절 TLV5a)가 더해졌다. voxel 표지
     // pass 타입 VS·PS(머티리얼 — 52.11절 TLV5b2)와 표지 소비 CS 넷(52.11절 TLV5b3)이 더해졌다.
-    // 볼륨 조명 투명 pass VS·PS(머티리얼 — 52.12절 TLV6a)가 더해졌다.
-    REQUIRE(types.Size() == 233);
+    // 볼륨 조명 투명 pass VS·PS(머티리얼 — 52.12절 TLV6a)가 더해졌다. 반투명 그림자 깊이 VS·PS
+    // (머티리얼 — 52.12절 TLV6c2)가 더해졌다.
+    REQUIRE(types.Size() == 235);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -813,6 +814,22 @@ TEST(RendererShaders_TranslucentVolumePassLayouts) {
     }
 }
 
+// 반투명 그림자 깊이 pass(52.12절 TLV6c2)는 메시 pass 넷 + TranslucentShadowDepth를 읽고 경로를
+// 가리지 않으며 투명 블렌드 머티리얼만 컴파일한다.
+TEST(RendererShaders_TranslucentShadowDepthPassLayouts) {
+    const StringView names[] = {"TranslucentShadowDepthVertex", "TranslucentShadowDepthPixel"};
+    for (const StringView name : names) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK(type->entryPoint == name);
+        CHECK(type->sourcePath == StringView("/Engine/Private/Shadow/TranslucentShadowDepth.rsf"));
+        CHECK(type->renderPaths == 0);
+        CHECK((type->flags & shader::ShaderTypeMaterialShader) != 0);
+        REQUIRE(type->parameterLayouts.Size() == 5);
+        CHECK(type->parameterLayouts[4].name == StringView("TranslucentShadowDepth"));
+    }
+}
+
 TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
     const StringView translucentTypes[] = {"TranslucentVertex", "TranslucentPixel"};
     const StringView waterTypes[] = {"SingleLayerWaterVertex", "SingleLayerWaterForwardPixel",
@@ -1091,18 +1108,19 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         {shader::ShaderRenderPathForwardPlus,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         17},
+         19},
         // Deferred는 voxel 표지 pass VS·PS(52.11절 TLV5b2)와 볼륨 조명 투명 pass VS·PS(52.12절
-        // TLV6a)를 더한다(둘 다 Deferred만).
+        // TLV6a)를 더한다(둘 다 Deferred만). 경로와 무관한 반투명 그림자 깊이 VS·PS(52.12절
+        // TLV6c2)는 셋 모두에 더해진다.
         {shader::ShaderRenderPathDeferred,
          {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         21},
+         23},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "VoxelMaterialVertex", "VoxelMaterialPixel"},
          6,
-         23}};
+         25}};
     // 메시 정점 입력 둘(StaticMesh·SkinnedMesh — 38.5a절 RS12a)마다 같은 조합이다.
     const usize meshInputs = render::RendererVertexInputTypes().Size();
     constexpr uint64 Bundle = 7;

@@ -24,8 +24,11 @@ bool HasTranslucentDraw(const RenderScene& scene, uint32 row) noexcept {
 
 } // namespace
 
-Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene) noexcept {
+Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
+                                               const GpuScene& gpuScene) noexcept {
     translucentShadows_.shadows.Clear();
+    translucentShadows_.batches.Clear();
+    translucentShadows_.ranges.Clear();
     translucentShadows_.atlasCount = 0;
     translucentShadows_.atlasSize = shadowSettings_.translucentAtlasSize;
     translucentShadows_.dropped = 0;
@@ -135,6 +138,40 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene) noexcep
     for (const TranslucentShadowSetup& setup : translucentShadows_.shadows) {
         translucentShadows_.dropped += setup.placed ? 0u : 1u;
     }
+
+    // 배치된 그림자마다 그 인스턴스의 Translucent 묶음이다(52.12절 TLV6c2 — 깊이 pass가 같은 항목을
+    // 반투명 그림자 깊이 셰이더로 그린다). 정렬 기준 위치는 view 0 카메라다(덧셈 blend라 순서는
+    // 결과를 바꾸지 않는다).
+    if (auto resized = translucentShadows_.ranges.TryResize(translucentShadows_.shadows.Size());
+        !resized) {
+        return resized;
+    }
+
+    const Vec3d sortOrigin = views.IsEmpty() ? Vec3d() : views[0].view.cameraLocation;
+    uint32 skipped = 0;
+    for (usize index = 0; index < translucentShadows_.shadows.Size(); ++index) {
+        const TranslucentShadowSetup& setup = translucentShadows_.shadows[index];
+        TranslucentShadowBatches& range = translucentShadows_.ranges[index];
+        range = TranslucentShadowBatches{};
+        if (!setup.placed) {
+            continue;
+        }
+
+        range.offset = static_cast<uint32>(translucentShadows_.batches.Size());
+        const uint32 row = setup.instanceRow;
+        auto appended = AppendTranslucentBatches(scene, gpuScene, Span<const uint32>(&row, 1),
+                                                 MeshPass::Translucent, sortOrigin,
+                                                 maxInstanceIndices_, *allocator_, instanceIndices_,
+                                                 translucentShadows_.batches, &instanceCandidates_);
+        if (!appended) {
+            return Result<void>::Failure(appended.Error());
+        }
+
+        skipped += appended.Value();
+        range.count = static_cast<uint32>(translucentShadows_.batches.Size()) - range.offset;
+    }
+
+    skippedBatches_ += skipped;
 
     // atlas 넘침은 수가 바뀔 때 Warning 한 번이다(52.12절 — 조용히 빠뜨리지 않는다).
     if (translucentShadows_.dropped != lastTranslucentShadowDropped_ &&

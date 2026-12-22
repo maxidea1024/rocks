@@ -277,6 +277,21 @@ struct alignas(16) SkyLightConstants {
     shader::ShaderFloat4 skyLightParameters;
 };
 
+// 물체별 반투명 그림자 깊이 상수 slot `TranslucentShadowDepth`다(Renderer 52.12절 TLV6c2 — 반투명
+// 그림자마다 블록 하나, 수명 PerFrame, Renderer/TranslucentShadows.h PackTranslucentShadowData의 행
+// 0–3). 셰이더 /Engine/Private/Shadow/TranslucentShadowDepth.rsf가 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucentShadowDepth")
+struct alignas(16) TranslucentShadowDepthConstants {
+    // translated world → 그림자 타일 clip x·y·w 행이다(clip = dot(float4(p, 1), 행)).
+    shader::ShaderFloat4 translucentShadowClipX;
+    shader::ShaderFloat4 translucentShadowClipY;
+    shader::ShaderFloat4 translucentShadowClipW;
+    // 선형 정규화 깊이 행(d = dot(float4(p, 1), 행))이다.
+    shader::ShaderFloat4 translucentShadowDepth;
+    // (1 ÷ subject 깊이 폭 — 머티리얼 시작 offset을 깊이 단위로, 0, 0, 0)이다.
+    shader::ShaderFloat4 translucentShadowParameters;
+};
+
 // 그림자 depth 상수 slot `ShadowDepth`다(Renderer 26.6절 RS3b — 그림자 view마다 블록 하나, 수명
 // PerFrame). HLSL 이름은 멤버 이름 그대로다(셰이더 /Engine/Private/Shadow/ShadowDepthCommon.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "ShadowDepth")
