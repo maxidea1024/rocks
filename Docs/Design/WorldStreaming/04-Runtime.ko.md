@@ -209,8 +209,8 @@ Result<WorldLayerState> GetEffectiveLayerState(AssetId layer) const noexcept;
 
 스크립트 재생성(reload): 준비만 하고 편입하지 않은 셀은 World 장부 밖이라 재생성이 닿지 않는다. 더구나 재생성 기록은 World 장부 밖 객체를 만나면 reload 전체를 `Unsupported`로 끝낸다(`ScriptWorldRegeneration::CaptureOne`). 그래서 재생성 대상을 모으기 **앞에** `Loading`·`Loaded` 셀을 버린다.
 
-- World에 재생성 준비 listener(`World::AddRegenerationPrepareListener`)를 더한다. `ScriptSession`이 reload 대상을 모으기 앞에 `World::NotifyRegenerationPrepare()`를 부른다. 지금 있는 `AddRegenerationHandleListener`는 다시 매기기 끝에 불려 늦다.
-- Subsystem은 그 알림에서 걸린 준비를 취소하고 `PreparedLevel`을 놓는다. 놓은 객체는 회수되기 전까지 살아 있는 객체 목록에 남으므로, 놓은 것이 있으면 `ScriptSession`이 대상을 모으기 전에 한 번 회수(Collect)한다.
+- World에 재생성 준비 listener(`World::AddRegenerationPrepareListener`)를 더한다. `ScriptSession::ApplyPendingReload`가 `ReloadModules` 호출 바로 앞에서(요청 검사와 `@cvar` 등록 뒤, 묶인 World가 있을 때) `World::NotifyRegenerationPrepare()`를 부른다. 앞의 검사에서 거부된 reload는 셀을 버리지 않는다. `ReloadModules` 안에서 거부되거나 제자리 교체뿐인 reload는 셀을 버린 뒤에 알게 되지만, 다음 판정이 다시 거므로 동작은 맞다. 지금 있는 `AddRegenerationHandleListener`는 다시 매기기 끝에 불려 늦다.
+- Subsystem은 그 알림에서 걸린 준비를 취소하고 `PreparedLevel`을 놓는다. 놓은 객체는 회수되기 전까지 살아 있는 객체 목록에 남으므로, 놓은 것이 있으면 `ScriptSession`이 대상을 모으기 전에 한 번 회수(Collect)한다. 게임 World의 적용은 `ScriptWorldSubsystem::RunFrameEnd`(World Tick 단계 안)에서 돈다. 그 자리에서 회수를 부를 수 있는지는 WS5에서 먼저 확인한다. 안 되면 버리기와 회수를 그 프레임에 하고 적용을 한 프레임 미룬다.
 - 다음 판정에서 다시 건다. `Activated` 셀은 보통 Level처럼 재생성된다.
 
 셀 Level의 편입 옵션은 `levelAsset` = 주 레벨 AssetId, `main` = 거짓, 인스턴스 Guid 없음, 항등 Transform이다. 어느 셀인지는 새 옵션 `LevelAdoptOptions::streamingCell`(기본 −1)로 Level 레코드에 적고 `World::GetLevelStreamingCell(level)`로 읽는다.

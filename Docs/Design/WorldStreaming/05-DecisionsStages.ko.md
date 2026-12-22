@@ -75,9 +75,9 @@
 | Components | CM11 `StreamingSourceComponent`를 2.6.4절 모양으로(WS5 뒤) | 아니오 |
 | Terrain | TN12b region을 공간 로드 Actor로, 지형 격자 이름을 `runtimeGrid`에(WS3 뒤). 공유 속성을 가진 `Terrain`은 `CanBeSpatiallyLoaded()` 거짓 | 아니오 |
 | Navigation | 셀별 tile 자료를 셀 표에 둘지, 주 Level 자료를 셀 편입에 맞춰 붙일지 정하기(ND22·WS8). 그때까지 주 Level 자료를 한꺼번에 붙인다 | 아니오 |
-| Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 그때까지 셀 Actor는 구움 자료를 못 찾는다 | WS5 전에 필요 |
+| Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 그때까지 셀 Actor는 구움 자료를 못 찾는다. Ignis가 `LevelLightingRegistry`에서 고친다(볼륨 조회 포함) — WS4 push 커밋을 알린다 | WS5 전에 필요 |
 | Physics | region 격자가 `World::WithWorldSettings`로 `streaming.grids`의 셀 크기를 읽기(2.2절) | 아니오 |
-| Sparks | reload 대상을 모으기 앞에 `World::NotifyRegenerationPrepare()`와 회수(4.6절)는 WS5에서 이 세션이 `ScriptSession`에 넣는다 — 그 자리를 고치는 중이면 알려 달라. EI4e: `Teleport` prefetch(4.7.1절), 층 API(4.4.4절), 셀 사이 참조(4.8절) — WS6 뒤 | 아니오 |
+| Sparks | reload 대상을 모으기 앞에 `World::NotifyRegenerationPrepare()`와 회수(4.6절)는 WS5에서 이 세션이 `ScriptSession::ApplyPendingReload`에 넣는다(자리는 Sparks와 정함). EI4e: `Teleport` prefetch(4.7.1절), 층 API(4.4.4절), 셀 사이 참조(4.8절) — WS6 뒤 | 아니오 |
 | Strata | `streaming` 설정·Actor 칸은 Inspector에 그대로 나온다. 층 창·셀 보기는 후속 | 아니오 |
 
 ## 5.5 시험
@@ -90,7 +90,7 @@
 | WS2 | 묶음(무향·사슬·자기 참조·없는 대상), 어긋남 셋과 Warning, 단계 계산 경계값(크기 = 셀·바로 위·1/4 넘침 규칙 양쪽), 음수 좌표, 원점 이동, 3D 격자, 층 조합, 단계 상한, 입력 순서를 섞어도 같은 결과 |
 | WS3 | 모든 Actor가 주 본문이나 셀 하나에 정확히 한 번, 셀 의존이 주 Hard 의존에 없음, 행 나누기, 낡은 기술자 `CorruptData`(Actor·배치·참조·`streaming` 칸마다), 셀 밖 Actor가 본문에 딸려 들어가면 실패, 셀 본문 검증(WorldSettings·레벨 스크립트가 있으면 거절), 셀 `assets`가 쿠킹 대상 밖이면 실패, 모르는 격자·층 Warning, 두 번 쿠킹 byte 동일, sidecar·패키지 안 bulk 두 프로필, 의존 에셋이 쿠킹 대상에 듦 |
 | WS4 | 맵 이동 재현(프레임 안 `OpenWorld` + 레벨 패키지 맵), 동기 구간 겹침·World Tick 안 거절, 구간 안 `IsInFrame()` 그대로, 편입 hook의 `OpenWorld`(미뤄짐)·`LoadBlocking`(`WrongContext`), 셀 본문이 WorldSettings 없이 준비됨, 우선순위 바꾸기(단계마다·끝난 요청), 준비 시간 한도(한 프레임에 여러 셀이 끝남·적어도 하나·`main` 제외), 준비만 하기·취소(단계마다)·동기로 끝내기, 셀 의존 하나 실패, 번호 밖, 함께 쓸 수 없는 옵션, lease가 셀 Level과 함께 놓임 |
-| WS5 | 구·부채꼴·상대 위치·2D/3D 교차, 격자 고르기(Include·Exclude·빈 목록), 여러 소스 합치기, 정렬 규칙 하나마다(공간 밖 셀 포함), 셀 칸 밖으로 나간 내용의 선택, 예산(걸린 수·활성 먼저), 상태 이동 표 행마다, 내리는 중 다시 원함(prefab 배치가 든 셀 포함 — `AlreadyExists` 없음), 실패와 재시도, 시간 예산(가짜 시계 — 준비와 편입 나눠 쓰기), 스크립트 Actor가 든 준비된 셀이 있을 때 reload 성공, pause, 건너뛰기(양자화 안·밖), 모으기 실패, 할당 실패, 주 Level 제거, World 종료(상태마다) |
+| WS5 | 구·부채꼴·상대 위치·2D/3D 교차, 격자 고르기(Include·Exclude·빈 목록), 여러 소스 합치기, 정렬 규칙 하나마다(공간 밖 셀 포함), 셀 칸 밖으로 나간 내용의 선택, 예산(걸린 수·활성 먼저), 상태 이동 표 행마다, 내리는 중 다시 원함(prefab 배치가 든 셀 포함 — `AlreadyExists` 없음), 실패와 재시도, 시간 예산(가짜 시계 — 준비와 편입 나눠 쓰기), 스크립트 Actor가 든 준비된 셀이 있을 때 reload 성공과 셀 다시 준비, 거부된 reload 뒤 셀 다시 준비, pause, 건너뛰기(양자화 안·밖), 모으기 실패, 할당 실패, 주 Level 제거, World 종료(상태마다) |
 | WS6 | 층 상태·부모 사슬·재귀·알림 중 변경, `Or`·`And`, 완료 질의(공간 밖·Loaded 목표·실패 셀), 막고 기다리기(편입이 소스를 더함·되풀이 상한·요청 표시·블록 안에서 내리는 중인 셀을 다시 원함), 느린 판정 경계값(막지 않는 소스가 더 가까움 포함), 서버 방식 셋, BeginPlay 앞 편입, Tryout과 쿠킹 게임의 셀 표 일치, 덤프 |
 | WS7 | 안쪽 Actor와 안쪽 prefab 노드의 Entity ID가 `Standalone`과 같음, 같은 레벨 인스턴스 둘 + 안쪽 prefab 배치, 다시 쓰는 자리마다(`SoftEntityId`·배치 payload·componentData 행·참조 행), Transform·층·공간 여부 합치기, 격자 상속(인스턴스 격자 있음·없음·중첩), 스트리밍을 켜지 않은 안쪽 레벨을 기본값으로 놓기, 안쪽 레벨만 쓰는 에셋이 쿠킹 대상에 듦, 색인 태그와 본문이 다름, 중첩, 순환, 낡거나 없는 안쪽 기술자, 안쪽 레벨 변경이 바깥 재쿠킹을 부름, 스트리밍 아닌 바깥 레벨은 그대로 |
 
