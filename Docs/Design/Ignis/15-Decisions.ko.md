@@ -121,6 +121,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 51(2026-12-22): IG4a4 구현 — 텍스처 자료 이름(`BakeTextureSource`·`BakeTextureOptions`·`BakeTextureFailure`), 섞는 식 a + (b − a) · w, 쿠킹 차원 불일치는 IGN034 이유 3 + `TypeMismatch`, 텍스처 피연산자·slot 범위 계약, WARP 텍스처 경우 47개(덮는 연산 92개)
 - 개정 50(2026-12-22): IG4a4 설계 리뷰 반영(15.4절 리뷰 9) — `OnlyFirstMip` 판정을 쿠킹과 공유, 이방성은 mip filter가 같은 등방 filter로(IGD47), 캐시 키에 합성 원본·저장된 mip·`OnlyFirstMip`, 채널은 늘 `Stored`(IGD57), Border 색 성분, 유한하지 않은 좌표, cube 면 순서 Z·Y·X, `DescribeTextureLinear`과 빌드의 설정 검사 공유, 상수 블록 평가 시점, 합성 참조 검사, WARP 조건
 - 개정 49(2026-12-22): IG4a4 세부 — `BuildTextureLinear`은 이미 mip 전부를 냄(선택 항목 삭제), 머티리얼 값은 swizzle 없이(IGD57), 검사와 빌드 나눔·byte 상한 묶음(IGD58), 공급은 `Texture(slot)`만, 표본 식·고정값, 닿은 slot만 검사, Bias 표본도 미분, IGN034 원인 코드, WARP 텍스처 경우
 - 개정 48(2026-12-22): IG4a3c 구현 — 상수 블록 만들기·평가 두 함수와 파일, 시험 공급은 float 배열, WARP 경우 11개(덮는 연산 89개)
