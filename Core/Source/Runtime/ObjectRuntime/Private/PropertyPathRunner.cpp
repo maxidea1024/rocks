@@ -134,6 +134,7 @@ bool ReadsThroughGetter(PathOperation operation, usize steps) noexcept {
     case PathOperation::QueryOptional:
     case PathOperation::Contains:
     case PathOperation::ReadKeys:
+    case PathOperation::ReadReferences:
     case PathOperation::QueryInstanced:
     case PathOperation::QueryPropertyBag:
         return true;
@@ -409,6 +410,7 @@ Result<void> PathRunner::RunThroughGetter(PathCursor& cursor, PropertyPath path)
                      cursor.input_, cursor.output_, cursor.failure_);
     inner.box_ = cursor.box_;
     inner.keys_ = cursor.keys_;
+    inner.references_ = cursor.references_;
     inner.instancedOut_ = cursor.instancedOut_;
     Result<void> result = RunSteps(inner, path);
     cursor.length_ = inner.length_;
@@ -449,13 +451,18 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     }
 
     if ((operation == PathOperation::Length || operation == PathOperation::Clear ||
-         operation == PathOperation::ReadKeys) &&
+         operation == PathOperation::ReadKeys || operation == PathOperation::ReadReferences) &&
         lastSelector != PathSelector::None) {
         return cursor.Fail(ErrorCode::InvalidArgument, PropertyPathError::IndexNotAllowed);
     }
 
     // 키 읽기(PathReadKeys — 리플렉션 B9i4)는 출력 키 목록이 있어야 한다.
     if ((operation == PathOperation::ReadKeys) != (cursor.keys_ != nullptr)) {
+        return cursor.Fail(ErrorCode::InvalidArgument);
+    }
+
+    // 참조 배열 읽기(PathReadReferences)도 출력 목록이 있어야 한다.
+    if ((operation == PathOperation::ReadReferences) != (cursor.references_ != nullptr)) {
         return cursor.Fail(ErrorCode::InvalidArgument);
     }
 
@@ -501,7 +508,8 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
             operation == PathOperation::Read || operation == PathOperation::Write ||
             operation == PathOperation::Length || operation == PathOperation::Insert ||
             operation == PathOperation::Remove || operation == PathOperation::Clear ||
-            operation == PathOperation::Contains || operation == PathOperation::EraseKey;
+            operation == PathOperation::Contains || operation == PathOperation::EraseKey ||
+            operation == PathOperation::ReadReferences;
         if (!staged || cursor.IsDetached() || cursor.reference_ || cursor.box_) {
             return cursor.Fail(ErrorCode::InvalidArgument);
         }
@@ -723,6 +731,14 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     if (operation == PathOperation::ReadKeys && end.field->value.kind != ValueKind::Map &&
         end.field->value.kind != ValueKind::Set) {
         return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotKeyed);
+    }
+
+    // 참조 배열 읽기의 끝은 ObjectRefArray다(강한 참조 원소의 동적 배열은 이것뿐이다 — 정적 배열은
+    // 원소마다 읽는다).
+    if (operation == PathOperation::ReadReferences &&
+        (end.field->value.kind != ValueKind::Array ||
+         end.field->element.kind != ValueKind::ObjectReference)) {
+        return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotArray);
     }
 
     // 정적 배열(리플렉션 B9g)은 길이가 N으로 고정이다: 원소 삽입·삭제·비우기는 값·쓰기 검증보다
@@ -1287,7 +1303,7 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     }
 
     if (operation == PathOperation::Read || operation == PathOperation::Detach ||
-        operation == PathOperation::ReadKeys) {
+        operation == PathOperation::ReadKeys || operation == PathOperation::ReadReferences) {
         if (auto pinned = cursor.Pin(); !pinned) {
             return pinned;
         }
@@ -1911,6 +1927,15 @@ Result<void> PathReadKeys(ObjectRegistry& registry, const ObjectAccessContext& a
     detail::PathCursor cursor = PathRunner::Make(registry, access, target, PathOperation::ReadKeys,
                                                  nullptr, nullptr, failure);
     PathRunner::BindKeys(cursor, out);
+    return PathRunner::Run(cursor, path);
+}
+
+Result<void> PathReadReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                const PathTarget& target, PropertyPath path,
+                                Array<ObjectHandle>& out, PropertyPathFailure* failure) noexcept {
+    detail::PathCursor cursor = PathRunner::Make(
+        registry, access, target, PathOperation::ReadReferences, nullptr, nullptr, failure);
+    PathRunner::BindReferences(cursor, out);
     return PathRunner::Run(cursor, path);
 }
 
