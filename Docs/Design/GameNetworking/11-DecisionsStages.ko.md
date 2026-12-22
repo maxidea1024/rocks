@@ -1,0 +1,184 @@
+# 11. 결정·단계
+
+[표지](README.ko.md)
+
+## 11.1 결정
+
+모두 권장안으로 확정한 것이다. 사용자가 직접 정한 것은 표시했다. 기존 문서의 정의를 바꾸는 것은 11.6절에 다시 올렸다.
+
+| 번호 | 결정 | 근거 |
+| --- | --- | --- |
+| NWD1 | 모듈은 `NetBase`·`NetSocket`·`NetTransport`·`NetReplication`·`NetPrediction`·`NetGame`·`NetDiagnostics`·`ScriptNet`. 앞의 셋은 Core 계층에만 의존한다 | relay 서버가 엔진 없이 전송 코드를 쓴다. 17장 초안의 두 모듈로는 경계가 모자란다 |
+| NWD2 | 네트워크 상태는 전부 `NetHost`에 달린다. 전역 없음. 프로세스당 매치 하나만 첫 시험 대상 | 프로세스 안 서버 + 클라이언트, 봇, 시험이 같은 구조를 쓴다 |
+| NWD3 | 한 World가 서버와 클라이언트를 겸하는 형태를 만들지 않는다. 플레이어 호스팅은 프로세스 안 서버 World + 클라이언트 World | 2.7절. 게임 코드의 경우가 둘로 준다 |
+| NWD4 | 변경은 통지로만 안다. polling 경로 없음. 놓친 통지는 검증 도구로 찾는다 | UE가 push model과 polling을 함께 유지하는 비용을 피한다 |
+| NWD5 | 고정 tick 하나가 시간축. 기본 60 Hz. 서버 frame = tick 하나 | 입력·상태·예측·되감기·기록이 같은 번호를 쓴다 |
+| NWD6 | 서버 타깃과 서버용 도구는 Windows x64·Linux x64만 | **사용자 결정(2026-12-22)** |
+| NWD7 | 채널 계층 없음. 패킷 = frame 나열, 신뢰 전달은 메시지 흐름(제어 흐름 하나 + 루트 객체별 객체 흐름) | UE의 채널·bunch 이중 구조를 하나로 |
+| NWD8 | 패킷 번호 = 봉인 counter. 한 frame에 받은 묶음은 번호 순으로 정렬해 처리하고, frame을 넘긴 늦은 패킷은 버린다 | 상태를 옛 값으로 되돌리지 않는 가장 단순한 규칙. UE는 재정렬 cache로 순서를 맞춘다(3.4절). 늦어서 버린 수는 상대에게 알려 손실 통계와 가른다 |
+| NWD9 | 명시적 휴면 상태 없음 | 6.11절. 바뀌지 않는 객체의 비용이 구조상 0이다 |
+| NWD10 | datagram 상한 1,200 byte 고정. 경로 MTU 탐색 없음 | 조각 없는 안전값. 탐색은 필요가 측정될 때 |
+| NWD11 | 모든 연결 암호화. 예외는 프로세스 안 연결뿐 | 평문 경로를 따로 유지하지 않는다 |
+| NWD12 | 플랫폼 경로 위에서도 자체 연결(암호화 포함)을 그대로 쓴다 | 코드 경로와 서버 키 확인을 하나로 |
+| NWD13 | 경로는 연결과 독립. 직접·홀펀칭·relay·플랫폼. 홀펀칭과 relay 준비를 겹쳐 진행하고 연결 중 전환한다. port 예측은 하지 않는다 | **사용자 요구(홀펀칭·릴레이 고려)**. 4장 |
+| NWD14 | rendezvous·relay는 backend 조회 없이 서명 ticket과 peer 서명만 검증한다(메모리에 두는 것은 등록·slot 표뿐). 자체 프로그램 `NetRelay` | backend 의존 없이 지역별로 늘린다 |
+| NWD15 | 직렬화 실행부는 descriptor를 읽는 것 하나. 타입별 생성 코드는 측정 뒤의 최적화 | Sparks hot reload가 실행 중 schema 교체를 요구한다. 경로를 둘 두지 않는다 |
+| NWD16 | 상태 저장소 + 필드별 변경 순번 + 연결별 `sentRev`·`ackedRev`. 연결별 변경 mask 사본 없음 | 메모리가 연결 수와 무관. 손실 처리가 순번 하나를 되돌리는 것으로 끝난다 |
+| NWD17 | 레벨 배치 객체는 `LevelBlock`으로 묶고 생성 레코드를 보내지 않는다 | 초기 동기화 비용이 바뀐 필드에만 든다 |
+| NWD18 | 필드 조건은 `OwnerOnly`·`SkipOwner`·`InitialOnly`·그룹 + 필드 문 | UE 17개 중 replay용과 역할 중복을 뺀 것 |
+| NWD19 | 신뢰 RPC의 순서 단위는 루트 객체 | 무관한 객체끼리 막지 않는다 |
+| NWD20 | 관심 격자는 2D, 떠남은 0.2 s 지연 + 거리 10% 여유 | Iris와 같은 지연 값(6 frame @ 30 Hz), FishNet의 거리 여유 |
+| NWD21 | 우선순위 = 정적 인자 × 기다린 tick 수. 누적값 저장 없음 | 굶지 않고 상태가 없다 |
+| NWD22 | 거리 단계별 송신 주기(1·2·4 tick) | 먼 객체의 대역과 CPU를 함께 줄인다 |
+| NWD23 | 값 delta의 기준은 객체별 공유 이력(깊이는 시간으로). `NetDelta` 타입에만 | Iris의 (객체, 연결)별 기준과 객체 수 한도(기본 2,048)가 필요 없다 |
+| NWD24 | 연결 작업 병렬이 기본. 바뀐 객체는 공통 레코드를 한 번 직렬화 | 병렬을 옵션으로 두면 시험되지 않는다 |
+| NWD25 | 연결 대역 상한 기본 64,000 byte/s, 손실·RTT로 조절 | UE 기본(100,000)보다 낮게 시작하고 측정으로 올린다 |
+| NWD26 | 수신 없음 timeout 10 s(로드 중 60 s), 재접속 창 30 s | UE 기본 60 s는 끊긴 플레이어가 너무 오래 남는다 |
+| NWD27 | 시계: 서버가 입력 여유를 보고하고 클라이언트가 누적 속도를 ±2% 안에서 조절 | FishNet의 틀. 기준 신호는 RTT 추정이 아니라 실제 여유 |
+| NWD28 | 조종 객체는 입력 stream + 상태 비교 + 재실행. 이동 전용 RPC 쌍 없음. 양쪽이 예측 정밀도 값으로 이어 가고, 조종 연결에는 예측 상태 전체를 매번 보낸다 | 이동 말고도 같은 틀을 쓴다. 손실 구간에서도 비교가 멈추지 않는다 |
+| NWD29 | 관찰 객체는 버퍼 보간. 남의 입력 전달은 하지 않는다 | 단순하고 대역이 작다. 후속으로 더할 수 있다 |
+| NWD30 | 되감기는 이력의 도형으로 직접 계산(물리 body를 옮기지 않는다). 상한 250 ms | 다른 시뮬레이션에 영향이 없다 |
+| NWD31 | 캐릭터 이동은 단독 실행에서도 고정 스텝 `NetStep` 경로 | 이동 경로를 둘 두지 않는다 |
+| NWD32 | 통계는 3단계. 뜨거운 경로는 잠금·atomic 없는 블록별 덧셈 | 10.1·10.2절 |
+| NWD33 | 캡처는 평문 지점에서 뜨고 형식은 하나(분석·기록 재생·golden·압축 학습 공용) | wire가 암호화돼 외부 도구로 볼 수 없다 |
+| NWD34 | 운영 지표는 로그·파일·statsd로 내보낸다. 서버가 HTTP endpoint를 열지 않는다 | 공격면과 의존을 늘리지 않는다 |
+| NWD35 | 수신 경로는 어떤 입력에도 assert·abort하지 않는다. 위반은 세고, 누적되면 닫는다 | 서버 안정성 |
+| NWD36 | RPC는 `Send<이름>`으로 보내고, 선언한 함수는 본문이다 | UE의 `_Implementation` 접미사 규칙을 쓰지 않는다 |
+| NWD37 | 하지 않는 것: 호스트 이전, TCP 터널 relay, 다중 서버 월드, 패킷 엔트로피 부호화(후속) | 1.2·4.9·7.8절 |
+| NWD38 | 변경 도장과 연결별 송신·확정 위치는 tick이 아니라 복제 순번(송신 패스마다 1 오른다) | 일시정지 중이거나 고정 스텝이 없는 frame의 변경도 빠지지 않는다(2.5절) |
+| NWD39 | 객체 참조와 클라이언트 → 서버 RPC의 대상은 generation을 싣는다. `State`·`Input`·`Rpc` frame은 월드 번호를 싣는다 | slot 재사용·월드 전환과 엇갈린 참조를 위반이 아니라 "대상 없음"으로 가른다 |
+| NWD40 | 주소 prefix 차단을 하지 않는다. 남용에는 쿠키를 강제한다 | 출발 주소 위조로 남의 주소를 차단시키는 수단을 주지 않는다(3.12절) |
+| NWD41 | ticket에 peer 공개키를 넣고, 묶을 때 서버 쿠키에 서명하게 한다 | 평문으로 오가는 ticket의 재생으로 등록·slot을 가로채지 못한다(4.2절) |
+| NWD42 | 조각·재전송을 하는 운반로는 제어 흐름 하나. 객체 흐름은 순서 영역이다 | 방향마다 운반 자리가 하나다(3.5·3.6절) |
+| NWD43 | 받은 값은 필드에 직접 쓰고 frame 끝에 반영 hook → 변경 통지 → `OnReplicated` 순으로 부른다 | setter의 검증은 권한 측 몫이고, 통지는 모든 값이 들어간 뒤여야 한다(7.11절) |
+| NWD44 | CVar·명령·통계 이름의 마디는 snake_case | Config D7의 이름 문법 |
+
+## 11.2 UE와 다른 점
+
+1.5절(겹친 구조를 하나로)에 더해 게임 코드를 쓰는 사람이 알아야 할 차이다.
+
+| UE 5.8 | Rocks |
+| --- | --- |
+| listen server | 없음. 프로세스 안 서버 World(2.7절) |
+| `GetLocalRole`·`GetRemoteRole` | `GetNetRole()` 하나. 조종 연결은 등록부에 묻는다 |
+| `DOREPLIFETIME` 등록 함수 | 지정자만 쓴다. 등록 코드 없음 |
+| `ReplicatedUsing`의 OnRep | `OnReplicated = 함수` |
+| 필드를 그냥 쓰면 다음 polling에 잡힌다(push model이 아닐 때) | setter 또는 `MarkNetDirty`가 필요하다. 놓치면 `net.debug.verify_dirty`가 잡는다 |
+| dormancy와 `FlushNetDormancy` | 없음 |
+| `IsNetRelevantFor` 가상 함수(게임 스레드, 객체 접근 가능) | `NetFilter`(worker에서 실행, 게임 객체를 읽지 않는다) |
+| `NetUpdateFrequency`(Hz) | `minInterval`(tick 수)과 거리 단계 |
+| RPC 본문 `Foo_Implementation`, 호출 `Foo()` | 본문 `Foo`, 호출 `SendFoo()` |
+| 신뢰 RPC 순서: Actor 채널 안 | 루트 객체 안(같다) |
+| `ServerMove`·`ClientAdjustPosition` | 입력 stream과 보정(9장) |
+| CharacterMovement가 가변 delta | 고정 tick |
+| seamless travel의 중간 월드 | 없음. 연결을 유지한 채 월드를 바꾼다 |
+| replay 전용 조건·드라이버 | 기록 연결 |
+| 연결 timeout 60 s | 10 s |
+| 순서가 어긋난 패킷을 cache에 모아 순서대로 처리(`net.DoPacketOrderCorrection`) | 한 frame 안에서만 정렬하고 frame을 넘긴 것은 버린다 |
+| 기본 암호화 없음(패킷 처리기 선택) | 항상 암호화 |
+| NAT 통과는 OnlineSubsystem·플랫폼 몫 | 내장 rendezvous·홀펀칭·relay + 플랫폼 provider 자리 |
+| Network Profiler·Networking Insights(별도 도구) | 통계·캡처·`net-report`·질의 명령(10장) |
+
+## 11.3 단계
+
+순서대로 한다. 각 단계는 기능과 그 진단을 함께 끝낸다. 경로 추상화(`receiverIndex` 조회, `NetPath`)는 NW2부터 들어가 있고 NW14는 provider를 더한다.
+
+| 단계 | 기능 | 진단(같은 단계에 끝낸다) |
+| --- | --- | --- |
+| NW1 | `NetBase`(bit reader·writer, tick 타입), `NetSocket`(Win64·Posix·메모리) | 통계 등록부, `socket.*`, 조건 시뮬레이터, `NetTestBed` 뼈대(가상 시각) |
+| NW2 | 연결: handshake(보안 채널 4절), 패킷 번호·ACK·RTT, frame, keep-alive·timeout·`Close`, 방어(3.12절) | `handshake.*`·`packet.*`·`conn.*`, 연결 이벤트 이력, 캡처 ring과 `net-report` 기본, `net.conns` |
+| NW3 | 신뢰 메시지·조각, 대역 예산과 적응, 주소 이동·경로 확인 | `reliable.*`·`rate.*`·`budget.*`, overlay 1 |
+| NW4 | 세션: `NetHost`, 접속 검증·승인, `NetMode::Client` 경로, `open`·`disconnect`, LAN 찾기, 상태 질의, Server 타깃 실행(BuildTargets BS7) | `session.*`, 종료 사유, `net.status`, 접속 요약 로그 |
+| NW5 | schema(메타 컴파일러 지정자), 직렬화기, 양자화, 변경 통지, 상태 저장소 | `net.schema`, `verify_dirty`, `quantize.clamped` |
+| NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly` | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
+| NW7 | RPC(8장), 치트 전달 | `rpc.*`, `net.rpcs` |
+| NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계 | `net.why`, `net.grid`, `draw_scope`, `interest.*`·`priority.*` |
+| NW9 | 병렬과 규모: 수신 lane, 양자화·선직렬화·연결 작업 병렬, 공통 레코드, `NetBot`(store), 규모 시험(11.4절). 측정에 따라 Registered I/O·GSO | `tick.stage.*`, 필드별 bit(주석 sink), 운영 지표, 단계별 비용 측정 |
+| NW10 | delta 압축(`NetDelta`) | `delta.*` |
+| NW11 | tick 시계, 입력 stream, 예측 틀(`NetStep`·보정·재실행·`Once`), 화면 표현, 관찰 객체 보간 | `clock.*`·`input.*`·`predict.*`·`interp.*`, overlay 2·3, 보정 기록, `draw_prediction` |
+| NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28) | 입력 timeline |
+| NW13 | 되감기 판정 | `rewind.*`, `draw_rewind`, 서버 디버그 도형 전달 |
+| NW14 | rendezvous·홀펀칭·relay(`NetRelay`), 경로 전환, 플레이어 호스팅(프로세스 안 서버), 주소 숨김 모드 | `nat.*`·`path.*`·`relay.*`, relay 지표, NAT 모형 시험 |
+| NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거 | Sparks 쪽 진단 문구 |
+| NW16 | 재접속, 월드 전환, 기록 연결과 재생 | `session.reconnect.*`, 캡처를 재생 source로 |
+| NW17 | Strata 패널과 Tryout 다중 클라이언트, `NetBot`(full), 장시간 시험 | 패널 전체 |
+
+후속(단계 번호 없음, 필요가 확인되면 스펙부터): 물리 body 예측·재시뮬레이션(9.12절), 예측 생성(9.13절), 패킷 엔트로피 부호화·사전 학습(7.8절), 플랫폼 경로 provider(4.8절), 서버 거리 스트리밍(7.4절), 남의 입력 전달(9.9절).
+
+## 11.4 시험과 완료 기준
+
+시험은 실제 시계에 기대지 않는다. `NetTestBed`가 메모리 소켓과 가상 시각으로 tick을 한 칸씩 진행하고, 망 조건은 seed로 정한다.
+
+| 종류 | 내용 |
+| --- | --- |
+| 단위 | bit reader·writer 경계, 직렬화기마다 round-trip·범위·잘린 입력, ACK·손실 판정, 신뢰 메시지 순서와 창, token bucket, 격자 등록·이동 |
+| 시나리오 | 접속과 사유별 거절, 참가 전 시한·상한, 재접속(복제 상태 비우기 포함), 월드 전환과 엇갈린 frame, 범위 들어옴·떠남과 지연, 멈춤 상태에서의 파괴, RPC 순서·소유 검사·빈도 제한, 파괴·소유 변경과 엇갈린 RPC, pause 중 RPC와 복제, 주소 이동, 경로 전환(올리기·내리기), 초기 동기화 순서와 완료, 생성·파괴 레코드의 중복 도착, `LevelBlock`과 상태의 도착 순서, slot 재사용 뒤의 옛 참조, ACK 손실 뒤의 번호 복원, 위조 주소 패킷 속에서 연결 유지 |
+| **수렴 불변식** | 임의 연산 열(필드 쓰기, spawn·destroy, 범위 변화, 소유 변경, 그룹 가입·탈퇴, 필드 문, pause 중 쓰기)과 임의 망 조건(손실·순서 바뀜·중복·지연) 뒤에 연산을 멈추고 충분히 진행하면 **클라이언트 저장소가 서버 저장소의 그 연결 몫과 같다**. seed를 바꿔 가며 대량으로 돌린다. 실패하면 seed와 연산 열을 남긴다 |
+| 병렬 동등성 | `net.send.parallel` 0과 1, `net.recv.inline` 0과 1의 출력 byte가 같다 |
+| wire golden | 정해진 시나리오의 캡처 파일을 golden과 비교한다. 프로토콜 번호를 올릴 때만 갱신한다 |
+| 적대적 입력 | 복호 뒤 평문을 변형한 패킷(bit 뒤집기, 절단, 범위 밖 값, 모르는 index)을 수신 경로에 넣는다. crash·assert 없음, 위반 수만 오른다. 고정 seed |
+| NAT 모형 | 메모리 소켓 위에 NAT 층(mapping: 목적지 무관·대칭, filtering: 주소·port 제한, hairpin 여부)을 얹어 조합마다 기대 경로(홀펀칭 성공 / relay)가 나오는지 본다 |
+| 예측 | 손실·지연 조합에서 보정 뒤 상태가 서버와 같아진다. 시계 조절이 목표 여유로 수렴한다. `Once` 효과가 재실행에서 한 번만 난다. 되감기 질의가 기록한 시점의 도형으로 판정한다 |
+| 플랫폼 교차 | Windows 클라이언트 ↔ Linux 서버, 그 반대. wire와 schema 해시가 같다 |
+| 장시간 | 봇으로 24 h. 메모리 증가 없음. tick과 복제 순번을 wire 범위의 끝 근처에서 시작시켜 세션 닫기 규칙(2.5절)을 본다 |
+
+완료 기준(단계 공통): 그 단계의 진단 칸이 끝났다, 위 표에서 해당하는 시험이 통과한다, 서버 타깃이 Windows·Linux에서 빌드되고 돈다.
+
+**규모 목표(NW9)** — 권장안이다(11.6절).
+
+| 항목 | 목표 |
+| --- | --- |
+| 연결 | 100 |
+| 등록 객체 | 100,000(그중 매 tick 움직이는 것 10,000) |
+| tick rate | 60 Hz, `tick.overrun` 0 |
+| 서버 네트워크 단계 합(`NetReceive` + `NetSend`) | tick당 4 ms 이하(기준 장비와 worker 수는 NW9에서 기록한다) |
+| 연결당 범위 안에서 매 패스 바뀌는 객체 | 150(이동 객체 10,000개가 맵에 퍼진 상태). 이보다 빽빽한 장면은 `rate` 상한을 올려서 다룬다 |
+| 연결당 송신 | 위 조건과 64,000 byte/s에서 `priority.starved` 0 |
+| 공통 레코드 사용률 | 위 조건에서 `shared_hits` 비율 70% 이상 |
+| 서버 네트워크 메모리 | 150 MiB 이하(상태 저장소 15, 연결 100개 × 약 0.5, delta 이력, 격자. 캡처 ring 제외) |
+| 정상 상태 heap 할당 | 0(`mem.tick_allocs`) |
+| 진단 비용 | 단계 0 ≤ 0.5%, 단계 1 ≤ 3%(10.1절) |
+
+연결당 64,000 byte/s는 60 Hz에서 패스당 약 1,060 byte, 객체 레코드로 70–100개다. 범위 안에서 바뀌는 객체 150개가 거리 단계(7.7절)에 면적 비율 16%·33%·51%로 나뉘면 패스당 수요가 `150 × (0.16 + 0.33 / 2 + 0.51 / 4) ≈ 68`개라 예산 안에 든다. 범위 안의 바뀌는 객체가 수백 개를 넘는 장면은 이 예산으로 굶지 않을 수 없다. 그때는 `staleness` 순서로 고르게 늦어지고 연결 작업의 비용은 평가 상한(7.6절)에 묶인다.
+
+목표에 못 미치면 구간별 숫자(`tick.stage.*`)로 원인을 적고 구조를 고친다. 객체 수를 줄이라는 권고로 끝내지 않는다.
+
+**예측 품질(NW11–NW12).** 손실 없는 조건·같은 플랫폼에서 걷는 캐릭터의 보정이 10 s에 1회 이하. `Average` preset에서 `predict.snaps` 0.
+
+## 11.5 다른 문서 개정 요청
+
+이 문서는 아래 문서를 직접 고치지 않는다. 담당 세션에 알리고 각 문서의 개정으로 반영한다.
+
+| 문서 | 요청 |
+| --- | --- |
+| [엔진 구현 계획](../EngineImplementationPlan.ko.md) 17장 | 이 문서를 정본으로 가리키게 줄인다. 모듈 이름(NWD1), 초기 목표(11.4절 — 17.1절의 "dedicated server와 16 client"를 대체), "listen server는 후속"·"P2P·NAT 통과 범위 밖" 문구 삭제(NWD3, 4장) |
+| [보안 채널](../SecureChannel.ko.md) 4절 | datagram 종류 3·5와 16–33 예약(3.2절), `Open` frame으로 클라이언트 index 전달, 프로세스 안 연결의 무봉인 예외, Hello 길이를 "고정 1,200 byte"에서 "경로의 datagram 상한"으로(relay 1,189 — 3.2절), relay 캡슐, `DatagramSealer`를 연결별 송신 잠금 아래에서만 쓰는 규칙(2.4절) |
+| [BuildTargets](../BuildTargets/03-Design/03.07-DedicatedServer.ko.md) 3.7·BS7 | 서버 플랫폼을 Windows·Linux로(macOS 삭제, NWD6). `ROCKS_WITH_SERVER_CODE` 매크로. `Programs/NetRelay`·`NetBot` 타깃(Linux의 `NetBot`은 Program 타깃 — `store` 방식) |
+| [엔진 런타임](../EngineRuntime/README.ko.md) 5장 | `TimeStepPolicy`에 누적 배율(2.5절) |
+| 엔진 런타임 15장 | `EngineStage`에 `NetReceive`·`NetReconcile`·`NetInterpolate`·`NetStepBegin`·`NetStepEnd`·`NetSend`(2.6절). `NetSend`는 `LevelStreaming` 뒤, `NetInterpolate`는 첫 가변 Tick 앞. 네트워크 권한 World에서는 물리 결과 반영을 고정 스텝마다(2.5절) |
+| 엔진 런타임 18장 | `NetMode::ListenServer` 삭제(NWD3), `Client` 경로(5.3절), `NetHost` 소유. 한 Engine에 GameInstance 여럿(인스턴스마다 `NetMode`·World·`NetHost`) — 플레이어 호스팅, Tryout 다중 클라이언트, `NetBot`의 `full` 방식(2.7절) |
+| 엔진 런타임 19–21장 | `ApproveJoin`, `Login(NetPlayer&)`, `OnPlayerDisconnected`·`OnPlayerReconnected`, `Player` 공통 기반, 클라이언트 World의 BeginPlay 시점, `CopyForTravel`, 월드 전환의 `OpenWorld` 정리에서 `Logout` 대신 `OnTravelDetach`(21.3절), 정원 설정(5.2–5.7절) |
+| 엔진 런타임 35장 | CR28: 이동을 `NetStep` 고정 스텝 경로 하나로(9.11절) |
+| ObjectRuntime | hot 레코드의 "복제 등록됨" bit(6.4절) |
+| [변경 통지](../ChangeNotification.ko.md) 3.2절·CN-D10 | 생성 setter 끝과 중앙 쓰기 지점(Registry 참조 API, 리플렉션·경로 쓰기)에 복제 dirty hook(6.4절), `ROCKS_NET_DIRTY`, 생성 setter의 "대입 뒤" 부분(반영·통지)만 부르는 복제 적용 입구(7.11절) |
+| 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetLod`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
+| [Sparks 14장](../SparksLanguage/14-Network.ko.md)·6장·12장 | 8.8절 목록, 6.2절의 schema 생성과 hot reload 규칙 |
+| [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9·5.2절 | 클라이언트 셀 보고와 `LevelBlock`(7.4절), listen server 언급 삭제, 쿠킹이 셀별 복제 객체 목록을 낸다 |
+| 레벨 패키지·쿠킹 | 복제 배치 객체의 안정 순서 목록, 정적 토큰 표, 콘텐츠 manifest 해시(5.2·6.1·6.9절) |
+| 물리 | 판정 도형의 tick별 transform 읽기(9.10절), 관찰 객체의 kinematic 전환(9.12절), 네트워크 권한 World에서 고정 스텝마다 결과 반영(2.5절) |
+| [Trace](../TraceSystem.ko.md) | `net.*` 채널, 역할을 붙인 counter 이름 `net.sv.*`·`net.cl.*`(10.2절), `trace-report --net`(10.4절) |
+| CVar 13.2절·24장 | `Authority` 치트의 전달 경로(8.7절). `ConfigContext::SetNetworkRole`을 `NetHost`가 부른다. 문맥의 네트워크 역할을 GameInstance 단위로(한 프로세스에 서버와 클라이언트가 함께 있을 때) |
+| Strata | Tryout 네트워크 설정과 네트워크 패널(10.16절) |
+| 오디오 | 음성용 `Datagram` frame 예약(3.5절) |
+
+## 11.6 확인 필요
+
+권장안으로 진행하되 사용자의 확인을 받아 둘 항목이다.
+
+| 번호 | 항목 | 권장안 | 다른 선택 |
+| --- | --- | --- | --- |
+| Q1 | 규모 목표 | 연결 100·객체 10만(11.4절). 자료 구조의 기본 크기와 NW9의 합격선이 여기서 나온다 | 더 큰 목표(수백 연결)면 수신 lane 수와 연결 작업 배분을 NW9에서 더 다룬다. 구조는 같다 |
+| Q2 | listen server 제거(NWD3) | 프로세스 안 서버 World. 엔진 런타임 18장과 월드 스트리밍의 기존 정의를 바꾼다 | UE처럼 한 World가 겸하게 하면 호스트의 메모리·CPU가 줄지만 게임 코드의 경우가 하나 늘고 예측·보간 분기가 생긴다 |
+| Q3 | rendezvous·relay 운영 | 자체 `NetRelay`를 NW14에 만든다(개발·LAN·자체 호스팅용으로도 필요). 플랫폼 relay는 provider 자리만 둔다 | 플랫폼 relay만 쓰면 NW14가 줄지만 플랫폼 SDK 없이는 NAT 뒤 호스팅을 시험할 수 없다 |
+
+정해진 것(다시 묻지 않는다): 서버 플랫폼은 Windows·Linux(NWD6), 기존 초안과의 호환은 고려하지 않는다(1.3절 원칙 1).

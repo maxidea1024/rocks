@@ -58,6 +58,39 @@ inline EmitterExecution EmitterChangeStateStep(EmitterExecution current, int32 n
     return out;
 }
 
+// Change State 전수 축의 값 수다(실행 상태 다섯 — Disabled 포함, 출처 넷, 조건 둘). Emitter·System
+// Change State 전수 시험이 같이 쓴다.
+inline constexpr usize ExecutionStateCount = 5;
+inline constexpr usize ExecutionSourceCount = 4;
+inline constexpr usize ExecutionConditionCount = 2;
+inline constexpr usize ExecutionChangeRows = ExecutionStateCount * ExecutionSourceCount *
+                                             ExecutionStateCount * ExecutionSourceCount *
+                                             ExecutionConditionCount;
+
+// Change State 전수 한 행이다(지금 상태·출처와 함수 입력 셋).
+struct ExecutionChangeRow {
+    EmitterExecution current;
+    int32 newState = 0;
+    bool condition = false;
+    int32 newSource = 0;
+};
+
+// 행 번호의 입력이다(조건 → 새 출처 → 새 상태 → 출처 → 상태 차례로 자리 올림).
+inline ExecutionChangeRow ExecutionChangeRowOf(usize index) noexcept {
+    ExecutionChangeRow row;
+    usize rest = index;
+    row.condition = rest % ExecutionConditionCount != 0;
+    rest /= ExecutionConditionCount;
+    row.newSource = static_cast<int32>(rest % ExecutionSourceCount);
+    rest /= ExecutionSourceCount;
+    row.newState = static_cast<int32>(rest % ExecutionStateCount);
+    rest /= ExecutionStateCount;
+    row.current.source = static_cast<int32>(rest % ExecutionSourceCount);
+    rest /= ExecutionSourceCount;
+    row.current.state = static_cast<int32>(rest);
+    return row;
+}
+
 // Emitter State 호출 입력이다(static 아홉 — 기본은 첫 항목, 모듈 입력 — UE 기본값).
 struct EmitterStateCall {
     bool lifeCycleSelf = false;

@@ -374,6 +374,19 @@ inline constexpr AssetId PlumeEngineScriptEmitterStateId{
 inline constexpr Guid PlumeEngineScriptEmitterStateVersionId{0xf9d6c2ea40a34dc7ull,
                                                              0x87acfbfdd94ff960ull};
 
+// 시스템 수명 주기 모듈과 상태 함수(Functions/System/·Modules/System/ — 06.12.25절 PU4f5d)다.
+// System Change State: 출처 우선순위를 지켜 시스템 실행 상태를 바꾼다.
+inline constexpr AssetId PlumeEngineScriptSystemChangeStateId{
+    Guid{0xd274e9d84b824ae4ull, 0xba5b6b508ab11d4eull}};
+inline constexpr Guid PlumeEngineScriptSystemChangeStateVersionId{0x1884c05a0af2483bull,
+                                                                  0x90ac257edfecb6ccull};
+
+// System State: 시스템 나이·반복·실행 상태를 관리한다.
+inline constexpr AssetId PlumeEngineScriptSystemStateId{
+    Guid{0xfed505e89192486dull, 0x9533851e283701bdull}};
+inline constexpr Guid PlumeEngineScriptSystemStateVersionId{0x6db7a024e737421eull,
+                                                            0x96e4224ac3f51cb3ull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
@@ -489,6 +502,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
      PlumeEngineScriptSphericalToCartesianCoordinatesVersionId,
      "/Engine/Plume/Functions/SphericalToCartesianCoordinates",
      "SourceArt/Plume/Functions/SphericalToCartesianCoordinates.rplumescript"},
+    {PlumeEngineScriptSystemChangeStateId, PlumeEngineScriptSystemChangeStateVersionId,
+     "/Engine/Plume/Functions/System/SystemChangeState",
+     "SourceArt/Plume/Functions/System/SystemChangeState.rplumescript"},
     {PlumeEngineScriptCalculateRandomBoolId, PlumeEngineScriptCalculateRandomBoolVersionId,
      "/Engine/Plume/Functions/V2/CalculateRandomBool",
      "SourceArt/Plume/Functions/V2/CalculateRandomBool.rplumescript"},
@@ -538,6 +554,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptAddVelocityId, PlumeEngineScriptAddVelocityVersionId,
      "/Engine/Plume/Modules/Spawn/Velocity/AddVelocity",
      "SourceArt/Plume/Modules/Spawn/Velocity/AddVelocity.rplumescript"},
+    {PlumeEngineScriptSystemStateId, PlumeEngineScriptSystemStateVersionId,
+     "/Engine/Plume/Modules/System/SystemState",
+     "SourceArt/Plume/Modules/System/SystemState.rplumescript"},
     {PlumeEngineScriptScaleColorId, PlumeEngineScriptScaleColorVersionId,
      "/Engine/Plume/Modules/Update/Color/ScaleColor",
      "SourceArt/Plume/Modules/Update/Color/ScaleColor.rplumescript"},

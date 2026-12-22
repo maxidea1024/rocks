@@ -60,4 +60,4 @@ class CutsceneTrigger : ScriptableComponent {
 
 - `Random`은 instance별 결정적 stream이다. seed는 (World seed, instance 안정 key, 클래스 TypeId)에서 만들고 World seed는 AppInfo의 고정 seed(`--deterministic` 실행)나 World 생성 시 값이다. 호출 순서가 같으면 플랫폼·backend(VM·AOT)와 무관하게 같은 값이 나온다.
 - `Map`·`Set`은 삽입 순서로 순회하므로 순회 결과가 결정적이다. 초월 함수는 두 backend가 같은 Core Math 함수를 부르고(부록 B), 부동소수점은 FMA 축약·재결합 없이 계산한다(§11, §12.5). 따라서 backend 사이 결과는 같고, 플랫폼 사이 결과는 Core Math의 결정성 수준을 따른다.
-- `@deterministic fn`(full)은 rollback 재시뮬레이션에서 다시 실행될 수 있으므로 emit·Changed·일회성 효과를 side-effect ledger로 기록하고 재실행 중에는 억제한다(입력 상세안 §23.2 VM bridge). 이 문맥의 결정성 수준은 CurveData D17과 같은 "UE 수준"(같은 빌드·같은 플랫폼 계열에서 같은 결과)이다.
+- `@deterministic fn`(full)은 rollback 재시뮬레이션에서 다시 실행될 수 있으므로 emit·Changed·일회성 효과를 side-effect ledger로 기록하고 재실행 중에는 억제한다(입력 상세안 §23.2 VM bridge). 장부의 key는 예측 이력의 tick별 key 집합에 들어간다. 예측 실행 문맥(`NetSteppable.NetStep`)의 쓰기 규칙, 장부 key, `Changed` 묶기, `Random`의 seed는 §14.6이 정한다. 이 문맥의 결정성 수준은 CurveData D17과 같은 "UE 수준"(같은 빌드·같은 플랫폼 계열에서 같은 결과)이다.

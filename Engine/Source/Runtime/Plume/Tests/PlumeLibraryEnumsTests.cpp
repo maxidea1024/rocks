@@ -76,10 +76,13 @@ constexpr StringView LibraryInactiveMode[] = {
     "ContinueEmitterDeactivatesButDoesntDieUntilSystemDoes"};
 constexpr StringView LibraryEmitterStateOptions[] = {"Infinite", "Once", "Multiple"};
 constexpr StringView LibraryInfiniteLoopDuration[] = {"Fixed", "Infinite"};
+// 06.12.25절 PU4f5d가 더한 enum이다.
+constexpr StringView LibrarySystemInactiveMode[] = {"CompleteLetEmittersFinishThenKillTheSystem",
+                                                    "KillSystemAndEmittersDieImmediately"};
 
 // 문서 표의 타입 수다(06.12.15절 표 30 + 06.12.17절 1 + 06.12.21절 1 + 06.12.22절 5 + 06.12.24절
-// 5).
-constexpr usize LibraryEnumCount = 42;
+// 5 + 06.12.25절 1).
+constexpr usize LibraryEnumCount = 43;
 
 const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeCoordinateSpace", Span<const StringView>(LibraryCoordinateSpace)},
@@ -125,6 +128,7 @@ const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeInactiveMode", Span<const StringView>(LibraryInactiveMode)},
     {"PlumeEmitterStateOptions", Span<const StringView>(LibraryEmitterStateOptions)},
     {"PlumeInfiniteLoopDuration", Span<const StringView>(LibraryInfiniteLoopDuration)},
+    {"PlumeSystemInactiveMode", Span<const StringView>(LibrarySystemInactiveMode)},
 };
 
 // 공개 이름 상수다(문서 표와 같은 차례).
@@ -171,6 +175,7 @@ const StringView LibraryNameConstants[] = {
     PlumeInactiveModeTypeName,
     PlumeEmitterStateOptionsTypeName,
     PlumeInfiniteLoopDurationTypeName,
+    PlumeSystemInactiveModeTypeName,
 };
 
 } // namespace

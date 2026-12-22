@@ -26,12 +26,6 @@ namespace pct = plume_compiler_test;
 
 // ---- Emitter Change State 전수 ----
 
-// 전수 축의 값 수다(실행 상태 다섯 — Disabled 포함, 출처 넷, 조건 둘).
-constexpr usize EstStateCount = 5;
-constexpr usize EstSourceCount = 4;
-constexpr usize EstConditionCount = 2;
-constexpr usize EstChangeRows =
-    EstStateCount * EstSourceCount * EstStateCount * EstSourceCount * EstConditionCount;
 // 불일치를 stderr에 적는 행 수 상한이다.
 constexpr usize EstReportLimit = 16;
 
@@ -42,30 +36,6 @@ constexpr StringView EstSourceName = "A.ExecutionStateSource";
 constexpr StringView EstNewStateName = "A.TestNewState";
 constexpr StringView EstConditionName = "A.TestCondition";
 constexpr StringView EstNewSourceName = "A.TestNewSource";
-
-// 전수 한 행이다.
-struct EstChangeRow {
-    EmitterExecution current;
-    int32 newState = 0;
-    bool condition = false;
-    int32 newSource = 0;
-};
-
-// 행 번호의 입력이다(조건 → 새 출처 → 새 상태 → 출처 → 상태 차례로 자리 올림).
-EstChangeRow EstChangeRowOf(usize index) noexcept {
-    EstChangeRow row;
-    usize rest = index;
-    row.condition = rest % EstConditionCount != 0;
-    rest /= EstConditionCount;
-    row.newSource = static_cast<int32>(rest % EstSourceCount);
-    rest /= EstSourceCount;
-    row.newState = static_cast<int32>(rest % EstStateCount);
-    rest /= EstStateCount;
-    row.current.source = static_cast<int32>(rest % EstSourceCount);
-    rest /= EstSourceCount;
-    row.current.state = static_cast<int32>(rest);
-    return row;
-}
 
 // Emitter Change State 전수 이미터다: 이미터 생성이 실행 상태·출처와 시험 입력 셋을 써 인스턴스
 // 속성으로 만들고, 이미터 갱신이 시험 입력을 읽어 함수 호출 핀에 잇는다. 입자 단계는 통과.
@@ -408,33 +378,6 @@ pct::SystemDoc EstSystem(ModuleBench& bench) noexcept {
                            {"System.bCompleteOnInactive", "bool"}});
 }
 
-// 열 name이 layout에 있는가. 없고 required면 stderr에 적는다.
-bool EstHas(pct::VmRun& run, StringView name, bool required) noexcept {
-    const bool present = static_cast<bool>(run.layout.FindVariable(name));
-    if (!present && required) {
-        fprintf(stderr, "emitter state %.*s: column missing\n", static_cast<int>(name.ByteCount()),
-                name.Data());
-    }
-
-    return present;
-}
-
-// float 열 name이 expected와 bit로 같은가. 열이 없으면 required일 때만 실패다(모듈이 쓰지 않는
-// 길 — 있으면 비교한다).
-bool EstFloatIs(pct::VmRun& run, StringView name, float expected, usize frame,
-                bool required = true) noexcept {
-    if (!EstHas(run, name, required)) {
-        return !required;
-    }
-
-    return BenchInstanceFloatIs(run, EstLabel, name, expected, frame);
-}
-
-// int 열(int·bool·enum) name이 expected인가.
-bool EstIntIs(pct::VmRun& run, StringView name, int32 expected, usize frame) noexcept {
-    return EstHas(run, name, true) && BenchInstanceIntIs(run, EstLabel, name, expected, frame);
-}
-
 // 프레임마다 본 실행 상태 결과다(경우가 의도한 전이를 지났는지 시험이 확인한다).
 struct EstTrace {
     int32 states[EstMaxFrames] = {};
@@ -492,31 +435,44 @@ void EstCheck(ModuleBench& bench, const EstCase& test, EstTrace& trace) noexcept
         trace.states[frame] = values.execution.state;
         trace.sources[frame] = values.execution.source;
         trace.ages[frame] = values.age;
-        same = EstFloatIs(run, EstAgeName, values.age, frame) && same;
-        same = EstFloatIs(run, EstLoopedAgeName, values.loopedAge, frame) && same;
-        same = EstFloatIs(run, EstNormalizedName, values.normalizedLoopAge, frame) && same;
-        same = EstIntIs(run, EstLoopCountName, values.loopCount, frame) && same;
-        same = EstFloatIs(run, EstDurationName, values.currentLoopDuration, frame) && same;
-        same = EstFloatIs(run, EstDelayName, values.currentLoopDelay, frame,
-                          !call.lifeCycleSelf || call.useLoopDelay) &&
+        same = BenchColumnFloatIs(run, EstLabel, EstAgeName, values.age, frame) && same;
+        same = BenchColumnFloatIs(run, EstLabel, EstLoopedAgeName, values.loopedAge, frame) && same;
+        same =
+            BenchColumnFloatIs(run, EstLabel, EstNormalizedName, values.normalizedLoopAge, frame) &&
+            same;
+        same = BenchColumnIntIs(run, EstLabel, EstLoopCountName, values.loopCount, frame) && same;
+        same =
+            BenchColumnFloatIs(run, EstLabel, EstDurationName, values.currentLoopDuration, frame) &&
+            same;
+        same = BenchColumnFloatIs(run, EstLabel, EstDelayName, values.currentLoopDelay, frame,
+                                  !call.lifeCycleSelf || call.useLoopDelay) &&
                same;
-        same = EstFloatIs(run, EstFractionName, values.distanceFraction, frame,
-                          !call.scalabilitySelf || call.distanceCulling) &&
+        same = BenchColumnFloatIs(run, EstLabel, EstFractionName, values.distanceFraction, frame,
+                                  !call.scalabilitySelf || call.distanceCulling) &&
                same;
-        same = EstFloatIs(run, EstTraveledName, values.distanceTraveled, frame) && same;
-        same = EstIntIs(run, EstStateName, values.execution.state, frame) && same;
-        same = EstIntIs(run, EstSourceName, values.execution.source, frame) && same;
-        same = EstIntIs(run, EstFirstFrameProbe, BenchBool(probe.firstFrame), frame) && same;
+        same = BenchColumnFloatIs(run, EstLabel, EstTraveledName, values.distanceTraveled, frame) &&
+               same;
+        same = BenchColumnIntIs(run, EstLabel, EstStateName, values.execution.state, frame) && same;
+        same =
+            BenchColumnIntIs(run, EstLabel, EstSourceName, values.execution.source, frame) && same;
+        same = BenchColumnIntIs(run, EstLabel, EstFirstFrameProbe, BenchBool(probe.firstFrame),
+                                frame) &&
+               same;
         if (EstProbesScalability(call)) {
-            same = EstIntIs(run, EstScalabilityProbe, probe.scalabilityState, frame) && same;
+            same = BenchColumnIntIs(run, EstLabel, EstScalabilityProbe, probe.scalabilityState,
+                                    frame) &&
+                   same;
         }
 
         if (EstWritesSpawnScale(call)) {
-            same = EstFloatIs(run, EstSpawnScaleProbe, probe.spawnCountScale, frame) && same;
+            same = BenchColumnFloatIs(run, EstLabel, EstSpawnScaleProbe, probe.spawnCountScale,
+                                      frame) &&
+                   same;
         }
 
         if (call.lifeCycleSelf) {
-            same = EstIntIs(run, EstIncreasedProbe, BenchBool(probe.loopCountIncreased), frame) &&
+            same = BenchColumnIntIs(run, EstLabel, EstIncreasedProbe,
+                                    BenchBool(probe.loopCountIncreased), frame) &&
                    same;
         }
     };
@@ -579,7 +535,7 @@ TEST(PlumeCook_EmitterChangeStateExhaustive) {
     usize visited = 0;
     usize changed = 0;
     const auto prepare = [&](usize frame, pct::VmRun& run) noexcept {
-        const EstChangeRow row = EstChangeRowOf(frame);
+        const ExecutionChangeRow row = ExecutionChangeRowOf(frame);
         const usize at = pct::DataRunInstanceRow;
         run.SetInt(EstStateName, 0, at, row.current.state);
         run.SetInt(EstSourceName, 0, at, row.current.source);
@@ -589,7 +545,7 @@ TEST(PlumeCook_EmitterChangeStateExhaustive) {
     };
     const auto visit = [&](usize frame, pct::VmRun& run) noexcept {
         visited = frame + 1;
-        const EstChangeRow row = EstChangeRowOf(frame);
+        const ExecutionChangeRow row = ExecutionChangeRowOf(frame);
         const EmitterExecution expected =
             EmitterChangeStateStep(row.current, row.newState, row.condition, row.newSource);
         const bool moved =
@@ -613,11 +569,11 @@ TEST(PlumeCook_EmitterChangeStateExhaustive) {
         ++mismatches;
     };
 
-    BenchSystemFrames(compiled.data, BenchValues, EstChangeRows, prepare, visit);
-    CHECK(visited == EstChangeRows);
+    BenchSystemFrames(compiled.data, BenchValues, ExecutionChangeRows, prepare, visit);
+    CHECK(visited == ExecutionChangeRows);
     CHECK(mismatches == 0);
     CHECK(changed > 0);
-    CHECK(changed < EstChangeRows);
+    CHECK(changed < ExecutionChangeRows);
 }
 
 // 기본 호출(static 핀 아홉에 저장 값 없음 — 피호출 기본값 System·System·Infinite·Fixed·Complete와

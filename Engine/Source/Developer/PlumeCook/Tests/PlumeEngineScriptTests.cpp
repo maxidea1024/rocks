@@ -38,8 +38,8 @@ constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 // SampleCurve 2·GetSubUVDetails 4, 06.12.22절 PU4f4b + Random Range Float 1 — Get Random Info,
 // Spawn Rate 1 — Random Range Float, Spawn Burst Instantaneous 1 — Calculate Random Range Float,
 // 06.12.23절 PU4f5b + Emitter State 10 — Emitter Change State 9, 포트 호출 SampleCurve 1,
-// 06.12.24절 PU4f5c).
-constexpr usize EngineScriptCallNodes = 194;
+// 06.12.24절 PU4f5c + System State 5 — System Change State 5, 06.12.25절 PU4f5d).
+constexpr usize EngineScriptCallNodes = 199;
 // 데이터 포트 함수 호출(스크립트 없이 함수 이름·포트 타입 — 06.12.17절 PU4f2d3·06.12.19절)의
 // 함수·포트 타입 쌍과 쌍마다의 호출 수다(Initialize Particle 메시 수 2, Shape Location Lathe 곡선
 // 2와 Scale Sprite Size Uniform Curve 1과 SubUV Animation Curve·재생 배율 커브 2와 Emitter State

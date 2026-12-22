@@ -488,6 +488,36 @@ inline bool BenchInstanceIntIs(plume_compiler_test::VmRun& run, StringView label
     return same;
 }
 
+// run의 layout에 열 name이 있는가. 없고 required면 stderr에 "label name: column missing"을 적는다.
+inline bool BenchHasColumn(plume_compiler_test::VmRun& run, StringView label, StringView name,
+                           bool required) noexcept {
+    const bool present = static_cast<bool>(run.layout.FindVariable(name));
+    if (!present && required) {
+        fprintf(stderr, "%.*s %.*s: column missing\n", static_cast<int>(label.ByteCount()),
+                label.Data(), static_cast<int>(name.ByteCount()), name.Data());
+    }
+
+    return present;
+}
+
+// 인스턴스 float 열 name이 expected와 bit로 같은가. 열이 없으면 required일 때만 실패다(모듈이 쓰지
+// 않는 길 — 있으면 비교한다). 예: BenchColumnFloatIs(run, "system state", "System.Age", 0.5f, 3).
+inline bool BenchColumnFloatIs(plume_compiler_test::VmRun& run, StringView label, StringView name,
+                               float expected, usize frame, bool required = true) noexcept {
+    if (!BenchHasColumn(run, label, name, required)) {
+        return !required;
+    }
+
+    return BenchInstanceFloatIs(run, label, name, expected, frame);
+}
+
+// 인스턴스 정수형 열(int·bool·enum) name이 expected인가. 열이 없으면 실패다.
+inline bool BenchColumnIntIs(plume_compiler_test::VmRun& run, StringView label, StringView name,
+                             int32 expected, usize frame) noexcept {
+    return BenchHasColumn(run, label, name, true) &&
+           BenchInstanceIntIs(run, label, name, expected, frame);
+}
+
 // 엔진 값 함수다: Engine.DeltaTime만 BenchDeltaTime, 나머지 엔진·User 값은 0이다.
 inline uint32 BenchValues(PlumeUniformSourceKind kind, StringView name, uint32 component) noexcept {
     if (kind == PlumeUniformSourceKind::Engine && name == "Engine.DeltaTime" && component == 0) {

@@ -219,6 +219,11 @@ constexpr PlumeEnumValue InfiniteLoopDurationValues[] = {
     {"Infinite", 1},
 };
 
+constexpr PlumeEnumValue SystemInactiveModeValues[] = {
+    {"CompleteLetEmittersFinishThenKillTheSystem", 0},
+    {"KillSystemAndEmittersDieImmediately", 1},
+};
+
 const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeCoordinateSpaceTypeName, Span<const PlumeEnumValue>(CoordinateSpaceValues)},
     {PlumeRandomnessModeTypeName, Span<const PlumeEnumValue>(RandomnessModeValues)},
@@ -265,6 +270,7 @@ const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeInactiveModeTypeName, Span<const PlumeEnumValue>(InactiveModeValues)},
     {PlumeEmitterStateOptionsTypeName, Span<const PlumeEnumValue>(EmitterStateOptionsValues)},
     {PlumeInfiniteLoopDurationTypeName, Span<const PlumeEnumValue>(InfiniteLoopDurationValues)},
+    {PlumeSystemInactiveModeTypeName, Span<const PlumeEnumValue>(SystemInactiveModeValues)},
 };
 
 } // namespace

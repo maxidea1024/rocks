@@ -212,3 +212,4 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 - [6.12.22 SubUV Animation(PU4f4b)](06-ScriptGraphAndCompile/06.12.22-SubUvAnimation.ko.md)
 - [6.12.23 이미터 생성 모듈(PU4f5a·PU4f5b)](06-ScriptGraphAndCompile/06.12.23-EmitterSpawnModules.ko.md)
 - [6.12.24 이미터 상태 모듈(PU4f5c·PU4f5d)](06-ScriptGraphAndCompile/06.12.24-EmitterState.ko.md)
+- [6.12.25 시스템 상태 모듈(PU4f5d)](06-ScriptGraphAndCompile/06.12.25-SystemState.ko.md)
