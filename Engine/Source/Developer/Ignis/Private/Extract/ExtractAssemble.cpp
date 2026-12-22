@@ -1,3 +1,4 @@
+#include "../Fingerprint/BakeFingerprints.h"
 #include "ExtractState.h"
 
 #include <Base/NumericLimits.h>
@@ -248,7 +249,8 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }));
     };
 
-    if (!scene.instances.TryReserve(order.Size()) || !out.instanceLevels.TryReserve(order.Size())) {
+    if (!scene.instances.TryReserve(order.Size()) || !out.instanceLevels.TryReserve(order.Size()) ||
+        !out.instanceFingerprints.TryReserve(order.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -275,7 +277,17 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }
         }
 
+        uint64 fingerprint = 0;
         if (record.resolution > 0) {
+            const InstanceFingerprintInput input{record.lod, component.world,
+                                                 component.overridesResolution,
+                                                 component.overriddenResolution, mesh.shapeKey};
+            auto made = InstanceFingerprint(input);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            fingerprint = made.Value();
             instance.allocation = static_cast<uint32>(scene.allocations.Size());
             const BakeAllocation allocation{static_cast<uint32>(scene.instances.Size()),
                                             record.resolution, mesh.lightmapChannel};
@@ -286,6 +298,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
 
         (void)scene.instances.TryPushBack(instance);
         (void)out.instanceLevels.TryPushBack(component.level);
+        (void)out.instanceFingerprints.TryPushBack(fingerprint);
     }
 
     return Result<void>::Success();
@@ -296,7 +309,8 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
     BakeScene& scene = out.scene;
     SortByKey(state.lights, [](const LightRecord& value) noexcept { return value.light.key; });
     if (!scene.lights.TryReserve(state.lights.Size()) ||
-        !out.lightLevels.TryReserve(state.lights.Size())) {
+        !out.lightLevels.TryReserve(state.lights.Size()) ||
+        !out.lightFingerprints.TryReserve(state.lights.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -304,6 +318,7 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
         record.light.position = ToFloat(record.worldPosition - scene.origin);
         (void)scene.lights.TryPushBack(Move(record.light));
         (void)out.lightLevels.TryPushBack(record.level);
+        (void)out.lightFingerprints.TryPushBack(record.fingerprint);
     }
 
     if (!state.skies.IsEmpty() && state.skies[0].usable && state.skies[0].sky.resolution > 0) {
@@ -457,6 +472,16 @@ Result<void> AddDiagnostic(ExtractState& state, IgnisDiagnosticCode code,
     diagnostic.hasObject = !object.IsNull();
     diagnostic.detail = detail;
     return state.diagnostics.TryPushBack(diagnostic);
+}
+
+bool HasError(const ExtractState& state) noexcept {
+    for (const PendingDiagnostic& diagnostic : state.diagnostics) {
+        if (diagnostic.severity == IgnisDiagnosticSeverity::Error) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> AssembleScene(ExtractState& state, BakeExtractResult& out) noexcept {

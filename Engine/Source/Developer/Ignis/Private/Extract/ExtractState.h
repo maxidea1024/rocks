@@ -72,6 +72,8 @@ struct MeshAsset {
     MeshAsset& operator=(MeshAsset&&) noexcept = default;
 
     AssetId asset;
+    // 굽기 모양 키다(빌드했으면 있다 — 인스턴스 지문의 재료, 14.9.10절).
+    ContentHash shapeKey{};
     // 빌드했다. 거짓이면 failure가 IGN032 detail이다(1 열기, 2 빌드).
     bool usable = false;
     uint64 failure = 0;
@@ -161,6 +163,14 @@ struct LightRecord {
     AssetId ies;
     // IES 방향 테이블을 담는지다(국소 광원만 — Directional은 밝기만, 14.8.4절).
     bool iesTable = false;
+    // 항목 지문이다(14.9.10절).
+    uint64 fingerprint = 0;
+};
+
+// 순회한 Level 하나다(편입 순서).
+struct TargetLevelRecord {
+    BakeTargetLevel target;
+    bool main = false;
 };
 
 // 중요도·밀도 볼륨 하나다(형상은 world).
@@ -247,6 +257,8 @@ struct MaterialRecord {
     // 이 조합의 파라미터·텍스처·컬렉션 값이다(IG4a3b — 번역과 달리 나눠 쓰지 않는다). null이면
     // 평가할 수 없다(번역을 못 쓰거나 값 만들기 실패 — 진단을 이미 냈다).
     UniquePtr<bake_material::BakeMaterialValues> values;
+    // 레벨 지문에 드는 머티리얼 요약이다(표면 단계가 계획을 만든 뒤 채운다 — 14.9.10절).
+    ContentHash digest{};
 };
 
 struct ExtractState {
@@ -257,11 +269,13 @@ struct ExtractState {
           meshes(extractAllocator), meshIndex(extractAllocator), meshComponents(extractAllocator),
           instances(extractAllocator), lights(extractAllocator),
           importanceVolumes(extractAllocator), densityVolumes(extractAllocator),
-          portals(extractAllocator), skies(extractAllocator), materials(extractAllocator),
-          translations(extractAllocator), materialTextures(extractAllocator),
-          diagnostics(extractAllocator), formats(extractOptions.formats),
-          instanceOrder(extractAllocator), textureWorkingBytes(extractOptions.textureWorkingBytes),
-          surfaceWorkingBytes(extractOptions.surfaceWorkingBytes), nuggets(extractOptions.nuggets) {
+          portals(extractAllocator), skies(extractAllocator), levels(extractAllocator),
+          materials(extractAllocator), translations(extractAllocator),
+          materialTextures(extractAllocator), diagnostics(extractAllocator),
+          formats(extractOptions.formats), instanceOrder(extractAllocator),
+          textureWorkingBytes(extractOptions.textureWorkingBytes),
+          surfaceWorkingBytes(extractOptions.surfaceWorkingBytes), nuggets(extractOptions.nuggets),
+          evaluateSurfaces(extractOptions.evaluateSurfaces) {
     }
 
     World& world;
@@ -280,6 +294,7 @@ struct ExtractState {
     Array<VolumeRecord> densityVolumes;
     Array<PortalRecord> portals;
     Array<SkyRecord> skies;
+    Array<TargetLevelRecord> levels;
     // 머티리얼 조합(material 순)과 번역(처음 만든 순)이다.
     Array<MaterialRecord> materials;
     Array<UniquePtr<MaterialTranslationRecord>> translations;
@@ -300,6 +315,8 @@ struct ExtractState {
     // 표면 캐시다(추출 인자 — null이면 없음)와 표면 단계의 통계다.
     NuggetCache* nuggets = nullptr;
     BakeSurfaceStats surfaceStats;
+    // 거짓이면 표면을 평가하지 않는다(추출 인자 — 지문만 필요할 때).
+    bool evaluateSurfaces = true;
 };
 
 // 섹션의 머티리얼이다: 컴포넌트 override → 메시 슬롯 머티리얼 → 엔진 기본 머티리얼(렌더러와 같은
@@ -311,6 +328,9 @@ AssetId SectionMaterial(const MeshComponent& component, const MeshAsset& mesh,
 Result<void> AddDiagnostic(ExtractState& state, IgnisDiagnosticCode code,
                            IgnisDiagnosticSeverity severity, ObjectHandle object,
                            const LightBakeKey& objectKey, uint64 detail) noexcept;
+
+// 모은 진단에 Error가 있는지다(막힌 장면).
+bool HasError(const ExtractState& state) noexcept;
 
 // 조합 진단을 더한다(object = 조합의 첫 사용자, asset = 조합 머티리얼 — 14.9.8절,
 // ExtractMaterials.cpp). node는 원인 그래프 노드다(없으면 빈 값).
@@ -348,8 +368,14 @@ Result<void> AssembleScene(ExtractState& state, BakeExtractResult& out) noexcept
 // 머티리얼 조합과 인스턴스 공간 section의 표면을 평가해 scene.materialSurfaces·instanceSurfaces를
 // 채운다(ExtractSurfaces.cpp — 14.9.5·14.9.9절). AssembleScene 뒤에 부른다. Error 진단이 이미
 // 있으면 평가하지 않고, 여기서 생기면 두 배열을 비운다. 평가 실패는 IGN033, 텍스처 실패는 IGN034다.
-// state.nuggets가 있으면 표면마다 먼저 찾고, 평가한 것은 넣는다.
+// state.nuggets가 있으면 표면마다 먼저 찾고, 평가한 것은 넣는다. 조합마다 레벨 지문의 머티리얼
+// 요약(MaterialRecord::digest)도 만든다. state.evaluateSurfaces가 거짓이면 표면 자리와 요약까지만
+// 만든다(채널이 빈다).
 Result<void> BakeSurfaces(ExtractState& state, BakeScene& scene) noexcept;
+
+// 레벨 지문과 bakedLevels를 채운다(ExtractFingerprints.cpp — 14.9.10절). BakeSurfaces 뒤에 부른다.
+// Error 진단이 있으면 항목 지문도 비운다(막힌 장면은 게시하지 않는다).
+Result<void> FingerprintLevels(ExtractState& state, BakeExtractResult& out) noexcept;
 
 // 모은 진단을 정렬해 out.diagnostics에 옮기고 상태를 정한다(ExtractAssemble.cpp). 마지막 단계다.
 Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept;

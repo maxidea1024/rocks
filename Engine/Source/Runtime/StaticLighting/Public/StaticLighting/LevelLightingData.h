@@ -21,8 +21,9 @@
 namespace rocks {
 
 // LevelLightingData 형식 판이다(필드 뜻을 바꾸면 올린다 — Docs/Design/Ignis 14.6.4절). 판 2는
-// 굽기 설정 snapshot 칸(bakedBackend·bakedQuality·bakedSettings)을 더했다(14.8.1절).
-inline constexpr uint32 LevelLightingDataFormatVersion = 2;
+// 굽기 설정 snapshot 칸(bakedBackend·bakedQuality·bakedSettings)을 더했다(14.8.1절). 판 3은
+// fingerprintVersion·bakedLevels를 더했다(14.9.10절).
+inline constexpr uint32 LevelLightingDataFormatVersion = 3;
 
 // 레벨 하나의 굽기 결과 에셋이다(Docs/Design/Ignis 9.6·14.6.4절 — UE UMapBuildDataRegistry,
 // `<레벨>_BuiltData`). 레벨 패키지와 따로 저장되고 LevelAsset.lightingData가 Soft로 가리킨다(결정
@@ -38,9 +39,9 @@ inline constexpr uint32 LevelLightingDataFormatVersion = 2;
 //   허용), brickSize가 0이면 벽돌 층이 모두 빈다.
 //
 // 에디터 데이터 빌드만 가진 헤더(bakeSceneRevision·checksum·seed·backendVersion·
-// levelFingerprint·bakedBackend·bakedQuality·bakedSettings)는 굽기 재현과 최신성 판단(3.5·12.3·
-// 12.5절)에 쓰고 쿠킹 패키지에는 없다. bakedBackend는 실제로 쓴 Cpu·Gpu다(Auto는 Validate가
-// CorruptData로 거부한다).
+// levelFingerprint·bakedBackend·bakedQuality·bakedSettings·fingerprintVersion·bakedLevels)는 굽기
+// 재현과 최신성 판단(3.5·12.3·12.5·14.9.10절)에 쓰고 쿠킹 패키지에는 없다. bakedBackend는 실제로 쓴
+// Cpu·Gpu다(Auto는 Validate가 CorruptData로 거부한다).
 //
 // 사용 예(등록부가 올리기 전):
 //   if (auto valid = data.Validate(); !valid) { /* CorruptData — 그 Level은 미구움으로 그린다 */ }
@@ -55,7 +56,7 @@ public:
     explicit LevelLightingData(Allocator& allocator) noexcept
         :
 #if ROCKS_WITH_EDITOR_DATA
-          backendVersion(allocator),
+          backendVersion(allocator), bakedLevels(allocator),
 #endif
           atlases(allocator), instances(allocator), lights(allocator), volumes(allocator) {
     }
@@ -94,6 +95,17 @@ public:
     // 굽기 때 WorldSettings 굽기 설정 snapshot이다(다시 굽기 판정·재개 manifest 대조 — 12.3절).
     ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
     LightBakeWorldSettings bakedSettings;
+
+    // 항목 지문(instances·lights의 inputFingerprint)의 정의 버전이다(14.9.10절). 지금 정의와 다르면
+    // 비교하지 않고 유효로 본다.
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
+    uint32 fingerprintVersion = 0;
+
+    // 굽기 때 World에 있던 Level의 에셋 id다(오름차순, Level 인스턴스 제외 — 14.9.10절). 참조가
+    // 아니라 id라 Level을 읽게 만들지 않는다. 지금 없는 Level이 있으면 찾지 못한 관련 광원을
+    // 지워진 것으로 보지 않는다.
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
+    Array<Guid> bakedLevels;
 #endif
 
     ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Lighting Data")

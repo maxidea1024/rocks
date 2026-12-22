@@ -13,7 +13,8 @@
 
 // 굽기 장면 추출의 진입점이다(Docs/Design/Ignis 14.8.4절): 설정 판정 → World 순회 → 메시 →
 // 하늘 고르기 → 텍스처 → 머티리얼(14.9.1절) → 머티리얼 텍스처 검사(14.9.4절) → 조립 →
-// 표면(14.9.9절) → 진단. 추출이 연 패키지는 성공·실패 모두 끝에 닫는다(결정 IGD37).
+// 표면(14.9.9절) → 지문(14.9.10절) → 진단. 추출이 연 패키지는 성공·실패 모두 끝에 닫는다(결정
+// IGD37).
 namespace rocks {
 
 namespace bake_scene_extract {
@@ -62,6 +63,9 @@ Result<void> RunStages(bake_extract::ExtractState& state, Span<const ObjectHandl
     }
 
     out.surfaceStats = state.surfaceStats;
+    if (auto fingerprints = bake_extract::FingerprintLevels(state, out); !fingerprints) {
+        return fingerprints;
+    }
 
     return bake_extract::AssembleDiagnostics(state, out);
 }
@@ -119,7 +123,7 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
     bake_extract::ExtractState state(world, options, allocator);
     state.settings = BakeSceneSettingsFrom(values.settings, values.forceVolumeLightmapsOnly);
 
-    // 추출 전에 열려 있던 패키지다(id 순 — CloseOpened 계약).
+    // 추출 전에 열려 있던 패키지다(id 순 — CloseTemporary 계약).
     EditorPackageSet& packages = *options.packages;
     Array<AssetId> before(allocator);
     if (auto reserved = before.TryReserve(packages.Count()); !reserved) {
@@ -151,7 +155,7 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
     }
 
     // 추출이 연 메시·텍스처 패키지를 닫는다(원래 열려 있던 것은 그대로).
-    auto closed = packages.CloseOpened(before.View());
+    auto closed = packages.CloseTemporary(before.View());
     if (!ran || !closed) {
         out = BakeExtractResult();
         if (!ran) {

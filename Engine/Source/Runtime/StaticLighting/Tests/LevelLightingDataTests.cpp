@@ -68,6 +68,12 @@ const LightBakeKey KeyC = KeyOf(3);
 // 두 번째 볼륨 몫의 레벨 인스턴스 Guid다(빈 Guid 뒤).
 constexpr Guid SecondLevelInstance = {0, 1};
 
+#if ROCKS_WITH_EDITOR_DATA
+// 굽기 때 있던 Level 둘이다(오름차순).
+constexpr Guid BakedLevelA = {0x4c564c, 1};
+constexpr Guid BakedLevelB = {0x4c564c, 2};
+#endif
+
 // Validate·왕복이 같이 쓰는 bulk ref 묶음이다.
 struct LightingBulk {
     BulkDataRef depth;
@@ -321,6 +327,8 @@ TEST(StaticLighting_LevelLightingDataValidateRejectsHeaderAndInstances) {
     CheckCorrupt([](LevelLightingData& data) { data.formatVersion = 0; });
     // 판 1(설정 snapshot 칸이 없던 IG1 자료)은 옮기지 않고 거부한다(14.8.1절, IGD32).
     CheckCorrupt([](LevelLightingData& data) { data.formatVersion = 1; });
+    // 판 2는 지문 정의 버전과 구운 Level 목록이 없다(14.9.10절).
+    CheckCorrupt([](LevelLightingData& data) { data.formatVersion = 2; });
 #if ROCKS_WITH_EDITOR_DATA
     // 실제로 쓴 백엔드만 담는다(Auto·범위 밖 거부), 등급도 범위 안이어야 한다.
     CheckCorrupt([](LevelLightingData& data) { data.bakedBackend = LightBakeBackend::Auto; });
@@ -559,7 +567,10 @@ bool FillRoundTrip(LightingRig& rig, const ObjectHandle (&textures)[AtlasTexture
             value.bakedSettings.maxBounces = 7;
             value.bakedSettings.environmentColor = LinearColor{0.25f, 0.5f, 0.75f, 1.0f};
             value.bakedSettings.denoiser = LightBakeDenoiser::FireflyRemover;
-            if (!value.backendVersion.TryAssign(StringView("Ignis.Cpu.1")).IsOk()) {
+            value.fingerprintVersion = 3;
+            if (!value.backendVersion.TryAssign(StringView("Ignis.Cpu.1")).IsOk() ||
+                !value.bakedLevels.TryPushBack(BakedLevelA).IsOk() ||
+                !value.bakedLevels.TryPushBack(BakedLevelB).IsOk()) {
                 return false;
             }
 #else
@@ -744,11 +755,15 @@ void CheckRoundTrip(PackageKind kind) noexcept {
         CHECK(loaded->bakedQuality == LightBakeQuality::Production);
         CHECK(loaded->bakedSettings == rig.data->bakedSettings);
         CHECK(loaded->bakedSettings.maxBounces == 7);
+        CHECK(loaded->fingerprintVersion == 3);
+        REQUIRE(loaded->bakedLevels.Size() == 2);
+        CHECK(loaded->bakedLevels[0] == BakedLevelA && loaded->bakedLevels[1] == BakedLevelB);
     } else {
         CHECK(loaded->seed == 0);
         CHECK(loaded->bakedBackend == LightBakeBackend::Cpu);
         CHECK(loaded->bakedSettings == LightBakeWorldSettings{});
         CHECK(loaded->levelFingerprint == 0);
+        CHECK(loaded->fingerprintVersion == 0 && loaded->bakedLevels.IsEmpty());
         CHECK(loaded->backendVersion.View().IsEmpty());
         CHECK(loaded->bakeSceneRevision == ContentHash{});
     }

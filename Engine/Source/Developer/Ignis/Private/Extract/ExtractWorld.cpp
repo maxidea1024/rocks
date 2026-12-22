@@ -1,4 +1,6 @@
+#include "../Fingerprint/BakeFingerprints.h"
 #include "ExtractState.h"
+#include "LightValues.h"
 
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
@@ -14,18 +16,8 @@
 #include <World/LightBake/LightBakeVolumeShape.h>
 #include <World/LightBake/VolumeLightmapDensityVolumeComponent.generated.h>
 #include <World/LightBake/VolumeLightmapDensityVolumeComponent.h>
-#include <World/Lights/DirectionalLightComponent.generated.h>
-#include <World/Lights/DirectionalLightComponent.h>
-#include <World/Lights/LightComponent.generated.h>
-#include <World/Lights/LightUnits.h>
-#include <World/Lights/PointLightComponent.generated.h>
-#include <World/Lights/PointLightComponent.h>
-#include <World/Lights/RectLightComponent.generated.h>
-#include <World/Lights/RectLightComponent.h>
 #include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
-#include <World/Lights/SpotLightComponent.generated.h>
-#include <World/Lights/SpotLightComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
@@ -40,14 +32,6 @@ namespace rocks::bake_extract {
 namespace extract_world {
 
 namespace {
-
-static_assert(static_cast<uint8>(LightUnits::Nits) == static_cast<uint8>(BakeLightUnits::Nits) &&
-                  static_cast<uint8>(LightUnits::EV) == static_cast<uint8>(BakeLightUnits::EV) &&
-                  static_cast<uint8>(LightUnits::Lumens) ==
-                      static_cast<uint8>(BakeLightUnits::Lumens) &&
-                  static_cast<uint8>(LightUnits::Candelas) ==
-                      static_cast<uint8>(BakeLightUnits::Candelas),
-              "BakeLightUnits mirrors LightUnits");
 
 // 순회 중인 Level이다.
 struct LevelScope {
@@ -77,23 +61,6 @@ bool InBuildSet(Span<const ObjectHandle> buildLevels, ObjectHandle level) noexce
 template <class T>
 bool IsA(World& world, ObjectHandle handle) noexcept {
     return world.Resolve<T>(handle).IsOk();
-}
-
-BakeLightMobility ToBakeMobility(ComponentMobility mobility) noexcept {
-    return mobility == ComponentMobility::Stationary ? BakeLightMobility::Stationary
-                                                     : BakeLightMobility::Static;
-}
-
-// 행렬 축의 단위 벡터다(길이 0이면 fallback).
-Vec3 UnitAxis(const Mat4d& matrix, int axis, const Vec3& fallback) noexcept {
-    const Vec3d scaled = matrix.GetScaledAxis(axis);
-    const double length = scaled.Length();
-    if (!(length > 0.0)) {
-        return fallback;
-    }
-
-    const Vec3d unit = scaled / length;
-    return Vec3(static_cast<float>(unit.x), static_cast<float>(unit.y), static_cast<float>(unit.z));
 }
 
 // 3 × 3 부분의 행을 수정 Gram-Schmidt로 직교화해 shear를 없앤다(행 길이·X 방향은 둔다 — UE
@@ -279,136 +246,16 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
     return Result<void>::Success();
 }
 
-// 광원 종류다(파생 먼저 — spot은 point의 파생).
-enum class LightKind : uint8 {
-    None,
-    Directional,
-    Point,
-    Spot,
-    Rect,
-};
-
-LightKind LightKindOf(World& world, ObjectHandle component) noexcept {
-    if (IsA<SpotLightComponent>(world, component)) {
-        return LightKind::Spot;
-    }
-
-    if (IsA<PointLightComponent>(world, component)) {
-        return LightKind::Point;
-    }
-
-    if (IsA<RectLightComponent>(world, component)) {
-        return LightKind::Rect;
-    }
-
-    if (IsA<DirectionalLightComponent>(world, component)) {
-        return LightKind::Directional;
-    }
-
-    return LightKind::None;
-}
-
-BakeLightType BakeTypeOf(LightKind kind) noexcept {
-    switch (kind) {
-    case LightKind::Directional:
-        return BakeLightType::Directional;
-    case LightKind::Spot:
-        return BakeLightType::Spot;
-    case LightKind::Rect:
-        return BakeLightType::Rect;
-    default:
-        return BakeLightType::Point;
-    }
-}
-
 // 광원 하나를 모은다(14.8.4절 광원 — Static·Stationary, affectsWorld, 세기 > 0).
-Result<void> CollectLight(ExtractState& state, const LevelScope& scope, ObjectHandle component,
-                          LightKind kind) noexcept {
-    LightRecord record;
-    BakeLight& light = record.light;
-    light.type = BakeTypeOf(kind);
-    bool included = false;
-    bool lightFunction = false;
-    auto common = state.world.With<LightComponent>(component, [&](LightComponent& value) noexcept {
-        const ComponentMobility mobility = value.Mobility();
-        included = mobility != ComponentMobility::Movable && value.AffectsWorld() &&
-                   value.Intensity() > 0.0f;
-        const Mat4d world = value.WorldMatrix();
-        light.mobility = ToBakeMobility(mobility);
-        record.worldPosition = world.Row(3).Xyz();
-        const Vec3d direction = value.Direction();
-        light.direction = Vec3(static_cast<float>(direction.x), static_cast<float>(direction.y),
-                               static_cast<float>(direction.z));
-        light.tangent = UnitAxis(world, 2, Vec3(0.0f, 0.0f, 1.0f));
-        light.color = value.LinearLightColor();
-        light.intensity = value.Intensity();
-        light.intensityUnits = static_cast<BakeLightUnits>(value.IntensityUnits());
-        light.indirectLightingIntensity = value.IndirectLightingIntensity();
-        light.indirectLightingSaturation = value.LightBakeSettings().indirectLightingSaturation;
-        light.useAreaShadowsForStationaryLight =
-            value.LightBakeSettings().useAreaShadowsForStationaryLight;
-        light.castShadow = value.CastsShadows() && value.CastsStaticShadows();
-        light.useIesBrightness = value.UsesIesBrightness();
-        light.iesBrightnessScale = value.IesBrightnessScale();
-        lightFunction = !value.LightFunctionMaterial().asset.IsNull();
-        // IES 밝기는 모든 종류가 쓰고(UE ComputeLightBrightness), 방향 테이블은 국소 광원만
-        // 쓴다(UE GPU Lightmass 방향 광원 IESAtlasIndex = INDEX_NONE — 14.8.4절).
-        record.ies = value.IesTexture().asset;
-        record.iesTable = kind != LightKind::Directional;
-    });
-    if (!common) {
-        return common;
+Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
+                          ObjectHandle component) noexcept {
+    LightValues values;
+    if (auto read = ReadLightValues(state.world, component, values); !read) {
+        return read;
     }
 
-    if (!included) {
+    if (!values.bakeable || !(values.light.intensity > 0.0f)) {
         return Result<void>::Success();
-    }
-
-    Result<void> specific = Result<void>::Success();
-    switch (kind) {
-    case LightKind::Point:
-    case LightKind::Spot:
-        specific = state.world.With<PointLightComponent>(
-            component, [&](PointLightComponent& value) noexcept {
-                light.attenuationRadius = value.AttenuationRadius();
-                light.useInverseSquaredFalloff = value.UsesInverseSquaredFalloff();
-                light.lightFalloffExponent = value.LightFalloffExponent();
-                light.sourceRadius = value.SourceRadius();
-                light.softSourceRadius = value.SoftSourceRadius();
-                light.sourceLength = value.SourceLength();
-            });
-        if (specific && kind == LightKind::Spot) {
-            specific = state.world.With<SpotLightComponent>(
-                component, [&](SpotLightComponent& value) noexcept {
-                    light.innerConeAngle = value.InnerConeAngle();
-                    light.outerConeAngle = value.OuterConeAngle();
-                });
-        }
-
-        break;
-    case LightKind::Rect:
-        specific = state.world.With<RectLightComponent>(
-            component, [&](RectLightComponent& value) noexcept {
-                light.attenuationRadius = value.AttenuationRadius();
-                light.sourceWidth = value.SourceWidth();
-                light.sourceHeight = value.SourceHeight();
-                light.barnDoorAngle = value.BarnDoorAngle();
-                light.barnDoorLength = value.BarnDoorLength();
-            });
-        break;
-    case LightKind::Directional:
-        specific = state.world.With<DirectionalLightComponent>(
-            component, [&](DirectionalLightComponent& value) noexcept {
-                light.lightSourceAngle = value.LightSourceAngle();
-                light.lightSourceSoftAngle = value.LightSourceSoftAngle();
-            });
-        break;
-    default:
-        break;
-    }
-
-    if (!specific) {
-        return specific;
     }
 
     auto key = MakeLightBakeKey(state.world, state.allocator, component);
@@ -416,13 +263,26 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope, ObjectHa
         return Result<void>::Failure(key.Error());
     }
 
-    light.key = key.Value();
+    // 지문은 IES 테이블을 채우기 전 값으로 만든다(편집기의 판정이 같은 값을 읽는다).
+    auto fingerprint = LightFingerprint(values);
+    if (!fingerprint) {
+        return Result<void>::Failure(fingerprint.Error());
+    }
+
+    LightRecord record;
+    record.light = Move(values.light);
+    record.light.key = key.Value();
+    record.worldPosition = values.worldPosition;
     record.level = scope.target;
     record.component = component;
+    record.ies = values.ies;
+    record.iesTable = values.iesTable;
+    record.fingerprint = fingerprint.Value();
     // 광원 함수는 굽기가 쓰지 않는다(UE와 같다 — 7.4.1절).
-    if (lightFunction) {
-        if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::LightFunctionIgnored,
-                                       IgnisDiagnosticSeverity::Warning, component, light.key, 0);
+    if (values.lightFunction) {
+        if (auto added =
+                AddDiagnostic(state, IgnisDiagnosticCode::LightFunctionIgnored,
+                              IgnisDiagnosticSeverity::Warning, component, record.light.key, 0);
             !added) {
             return added;
         }
@@ -615,9 +475,8 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
         return CollectSky(state, component);
     }
 
-    const LightKind kind = LightKindOf(world, component);
-    if (kind != LightKind::None) {
-        return CollectLight(state, scope, component, kind);
+    if (IsBakeLightComponent(world, component)) {
+        return CollectLight(state, scope, component);
     }
 
     if (IsA<LightBakeImportanceVolumeComponent>(world, component)) {
@@ -726,6 +585,11 @@ Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLev
 
         scope.target.level = asset.Value();
         scope.target.levelInstance = instance.Value();
+        const TargetLevelRecord record{scope.target, level == world.MainLevel()};
+        if (auto pushed = state.levels.TryPushBack(record); !pushed) {
+            return pushed;
+        }
+
         if (auto collected = extract_world::CollectLevel(state, scope); !collected) {
             return collected;
         }

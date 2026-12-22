@@ -456,6 +456,10 @@ Result<void> EditorPackageSet::CloseOpened(Span<const AssetId> before) noexcept 
     return CloseNotIn(before, true);
 }
 
+Result<void> EditorPackageSet::CloseTemporary(Span<const AssetId> before) noexcept {
+    return CloseNotIn(before, false);
+}
+
 Result<void> EditorPackageSet::CloseNotIn(Span<const AssetId> before, bool guarded) noexcept {
     auto wasOpen = [before](AssetId id) noexcept {
         const usize at = algo::LowerBound(before, id, [](AssetId left, AssetId key) noexcept {

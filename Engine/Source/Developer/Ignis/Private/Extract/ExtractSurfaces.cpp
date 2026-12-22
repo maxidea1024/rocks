@@ -93,16 +93,6 @@ struct EvaluateTask {
     Optional<bake_surface::BakeSurfaceFailure> failure;
 };
 
-bool HasError(const ExtractState& state) noexcept {
-    for (const PendingDiagnostic& diagnostic : state.diagnostics) {
-        if (diagnostic.severity == IgnisDiagnosticSeverity::Error) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // 메시 정점 수다(정점 평가의 채널 크기).
 uint32 VertexCountOf(const BakeScene& scene, const BakeInstance& instance) noexcept {
     return static_cast<uint32>(scene.meshes[instance.mesh].positions.Size());
@@ -112,7 +102,7 @@ class SurfaceStage {
 public:
     SurfaceStage(ExtractState& state, BakeScene& scene) noexcept
         : state_(state), scene_(scene), table_(state.allocator), combos_(state.allocator),
-          jobs_(state.allocator), textures_(state) {
+          jobs_(state.allocator), textures_(state), keys_(state) {
     }
 
     Result<void> Run() noexcept {
@@ -124,11 +114,19 @@ public:
             return prepared;
         }
 
+        if (auto digested = DigestMaterials(); !digested) {
+            return digested;
+        }
+
         if (auto created = CreateSurfaces(); !created) {
             return created;
         }
 
         state_.surfaceStats.surfaces = static_cast<uint32>(jobs_.Size());
+        if (!state_.evaluateSurfaces) {
+            return Result<void>::Success();
+        }
+
         if (auto looked = ReadNuggets(); !looked) {
             return looked;
         }
@@ -215,6 +213,29 @@ private:
 
         algo::Sort(work.sources.View());
         return work.textures.TryResize(values.slotTextures.Size());
+    }
+
+    // 조합마다 레벨 지문에 드는 요약을 만든다(14.9.10절 "머티리얼 요약").
+    Result<void> DigestMaterials() noexcept {
+        if (auto ready = keys_.Initialize(); !ready) {
+            return ready;
+        }
+
+        // 못 쓰는 조합이 있으면 막힌 장면이라 요약을 쓸 곳이 없다.
+        if (HasError(state_)) {
+            return Result<void>::Success();
+        }
+
+        for (uint32 combo = 0; combo < combos_.Size(); ++combo) {
+            auto digest = keys_.MaterialDigest(combo, combos_[combo].plan);
+            if (!digest) {
+                return Result<void>::Failure(digest.Error());
+            }
+
+            state_.materials[combo].digest = digest.Value();
+        }
+
+        return Result<void>::Success();
     }
 
     // 장면 표면 자리를 만들고 평가할 표면을 조합 순으로 늘어놓는다.
@@ -354,13 +375,8 @@ private:
         return jobs_.TryResize(left);
     }
 
-    // jobs_마다 키와 읽은 값이 맞아야 하는 모양이다.
+    // jobs_마다 키와 읽은 값이 맞아야 하는 모양이다(keys_는 DigestMaterials가 준비했다).
     Result<void> MakeKeys(Array<SurfaceNuggetShape>& shapes) noexcept {
-        SurfaceKeys keys(state_);
-        if (auto ready = keys.Initialize(); !ready) {
-            return ready;
-        }
-
         if (auto sized = shapes.TryResize(jobs_.Size()); !sized) {
             return sized;
         }
@@ -376,9 +392,9 @@ private:
                     InstanceSurfaceInputOf(state_, scene_, scene_.instanceSurfaces[job.surface]);
                 shape.sampling = input.sampling;
                 shape.instanceSize = input.size;
-                key = keys.InstanceKey(job.combo, plan, input);
+                key = keys_.InstanceKey(job.combo, plan, input);
             } else {
-                key = keys.MaterialKey(job.combo, plan);
+                key = keys_.MaterialKey(job.combo, plan);
             }
 
             if (!key) {
@@ -795,6 +811,7 @@ private:
     Array<ComboWork> combos_;
     Array<SurfaceJob> jobs_;
     SurfaceTextures textures_;
+    SurfaceKeys keys_;
 };
 
 } // namespace
@@ -802,7 +819,7 @@ private:
 } // namespace extract_surfaces
 
 Result<void> BakeSurfaces(ExtractState& state, BakeScene& scene) noexcept {
-    if (extract_surfaces::HasError(state)) {
+    if (HasError(state)) {
         return Result<void>::Success();
     }
 
@@ -811,7 +828,7 @@ Result<void> BakeSurfaces(ExtractState& state, BakeScene& scene) noexcept {
     }
 
     // 막힌 장면에는 덜 찬 표면을 남기지 않는다.
-    if (extract_surfaces::HasError(state)) {
+    if (HasError(state)) {
         scene.materialSurfaces.Clear();
         scene.instanceSurfaces.Clear();
     }

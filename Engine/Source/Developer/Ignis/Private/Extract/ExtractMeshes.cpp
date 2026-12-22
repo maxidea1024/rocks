@@ -10,6 +10,7 @@
 #include <MeshTools/LightmapUvCheck.h>
 #include <MeshTools/LightmapUvLodCompare.h>
 #include <MeshTools/StaticMeshBakeLods.h>
+#include <MeshTools/StaticMeshBakeShapeKey.h>
 #include <MeshTools/StaticMeshLightmapRules.h>
 #include <Object/ObjectRegistry.h>
 
@@ -75,6 +76,12 @@ Result<void> ReadMesh(MeshAsset& asset, const StaticMesh& mesh, const Package& p
         return Result<void>::Success();
     }
 
+    auto shapeKey = ComputeStaticMeshBakeShapeKey(packages.Registry(), packages.Access(), mesh);
+    if (!shapeKey) {
+        return Result<void>::Failure(shapeKey.Error());
+    }
+
+    asset.shapeKey = shapeKey.Value();
     if (auto reserved = asset.slotMaterials.TryReserve(mesh.materialSlots.Size()); !reserved) {
         return reserved;
     }

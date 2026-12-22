@@ -31,7 +31,7 @@ struct InstanceSurfaceInput;
 
 // 표면 너겟 키다(Docs/Design/Ignis 14.9.5절 "캐시"·14.9.9절 IG4a5d). 채널 값에 닿는 입력을 모두
 // 담는다. two-sided와 clip은 채널 값을 바꾸지 않아 넣지 않는다. 조합·텍스처·메시 부분은 한 번만
-// 계산해 나눠 쓴다.
+// 계산해 나눠 쓴다. 레벨 지문(14.9.10절)도 조합·메시 부분을 쓴다.
 //
 // 사용 예:
 //   SurfaceKeys keys(state);
@@ -54,10 +54,17 @@ public:
     Result<ContentHash> InstanceKey(uint32 combo, const bake_surface::BakeSurfacePlan& plan,
                                     const InstanceSurfaceInput& input) noexcept;
 
+    // 레벨 지문에 드는 조합의 요약이다(14.9.10절 "머티리얼 요약"): 조합 부분에 plan이 따로 읽는
+    // two-sided·clip 등을 더한다. Volume 도메인이면 조합 부분 대신 표지를 쓴다.
+    Result<ContentHash> MaterialDigest(uint32 combo,
+                                       const bake_surface::BakeSurfacePlan& plan) noexcept;
+
+    // ExtractState::meshes의 mesh 번 LOD의 빌드 자료 해시다(Initialize 없이도 부른다).
+    Result<ContentHash> MeshDigest(uint32 mesh, uint32 lod) noexcept;
+
 private:
     Result<ContentHash> ComboDigest(uint32 combo) noexcept;
     Result<ContentHash> TextureDigest(uint32 source) noexcept;
-    Result<ContentHash> MeshDigest(const InstanceSurfaceInput& input) noexcept;
     Result<void> WriteTextures(NuggetKeyWriter& writer, uint32 combo) noexcept;
     Result<void> WriteTextureBuild(NuggetKeyWriter& writer,
                                    const bake_texture::BakeTextureSource& source) noexcept;

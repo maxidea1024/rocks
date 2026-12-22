@@ -32,35 +32,6 @@ constexpr int32 NewResolution = 64;
 constexpr Vec3d NewBuildScale(1.0, 1.0, 2.0);
 constexpr Vec3d MovedIsm(2500.0, 100.0, 0.0);
 
-// id 패키지의 대표 객체를 고친다.
-template <typename T, typename Edit>
-bool EditAsset(Fixture& fixture, AssetId id, Edit&& edit) noexcept {
-    ObjectRegistry& registry = fixture.set.Registry();
-    const ObjectAccessContext access = fixture.set.Access();
-    auto package = fixture.set.Open(id);
-    if (!package) {
-        return false;
-    }
-
-    auto object = registry.FindChild(access, package.Value(), "");
-    if (!object) {
-        return false;
-    }
-
-    auto borrowed = registry.ResolveForWrite<T>(access, object.Value());
-    if (!borrowed) {
-        return false;
-    }
-
-    auto value = borrowed.Value().Get();
-    if (!value) {
-        return false;
-    }
-
-    edit(*value.Value());
-    return true;
-}
-
 bool ExtractCached(Fixture& fixture, NuggetScene& nuggets, BakeExtractResult& out) noexcept {
     BakeExtractOptions options = fixture.Options();
     options.nuggets = nuggets.cache.Get();

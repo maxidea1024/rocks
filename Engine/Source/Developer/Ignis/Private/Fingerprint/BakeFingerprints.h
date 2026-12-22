@@ -1,0 +1,64 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Hash/ContentHash.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Result.h>
+
+namespace rocks {
+
+class NuggetKeyWriter;
+
+} // namespace rocks
+
+namespace rocks::bake_extract {
+
+struct LightValues;
+
+// 굽기 입력 지문이다(Docs/Design/Ignis 14.9.10절). 추출과 편집기 판정(IgnisValidityProvider)이 같은
+// 함수를 부른다. 0은 "굽기 대상이 아님"이고 계산한 지문은 0이 아니다.
+
+// 항목 지문의 정의 버전이다(LevelLightingData::fingerprintVersion). 아래 두 지문이나 메시 모양 키에
+// 드는 값을 바꾸면 올린다.
+inline constexpr uint32 BakeFingerprintVersion = 1;
+
+// 인스턴스 LOD 하나의 지문 재료다.
+struct InstanceFingerprintInput {
+    uint32 lod = 0;
+    // 컴포넌트 world 행렬이다.
+    Mat4d world;
+    // 컴포넌트의 라이트맵 해상도 override다(overridesResolution이 거짓이면 값은 쓰지 않는다).
+    bool overridesResolution = false;
+    int32 overriddenResolution = 0;
+    // ComputeStaticMeshBakeShapeKey 값이다.
+    ContentHash shapeKey{};
+};
+
+Result<uint64> InstanceFingerprint(const InstanceFingerprintInput& input) noexcept;
+
+// 광원 지문이다. UE가 라이트맵을 떼는 값만 본다: Stationary의 세기·색과 광원 크기는 빼고,
+// Directional은 위치를 뺀다. 굽기 대상이 아니면(Movable, World에 닿지 않음, 세기 0인 Static) 0이다.
+Result<uint64> LightFingerprint(const LightValues& values) noexcept;
+
+// 지문 종류다(값은 저장된 지문에 든다 — 바꾸지 않는다).
+enum class FingerprintKind : uint32 {
+    Instance = 1,
+    Light = 2,
+    Level = 3,
+};
+
+// 지문 하나의 머리를 쓴다.
+void WriteFingerprintHead(NuggetKeyWriter& writer, FingerprintKind kind) noexcept;
+
+// 앞 8 byte를 지문으로 만든다(0이면 1). 한 번만 부른다. 오류: 기록기 오류.
+Result<uint64> FinishFingerprint(NuggetKeyWriter& writer) noexcept;
+
+// −0을 +0으로 바꿔 쓴다(기록기는 둘을 다르게 쓴다).
+void WriteReal(NuggetKeyWriter& writer, float value) noexcept;
+void WriteReal(NuggetKeyWriter& writer, double value) noexcept;
+void WriteReals(NuggetKeyWriter& writer, const Vec3& value) noexcept;
+void WriteReals(NuggetKeyWriter& writer, const Vec3d& value) noexcept;
+void WriteReals(NuggetKeyWriter& writer, const Mat4d& value) noexcept;
+
+} // namespace rocks::bake_extract

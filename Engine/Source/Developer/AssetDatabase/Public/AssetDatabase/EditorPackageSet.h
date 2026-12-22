@@ -762,6 +762,17 @@ public:
     // 닫는다). 닫을 것이 없으면 성공이다.
     Result<void> CloseOpened(Span<const AssetId> before) noexcept;
 
+    // CloseOpened와 같지만 닫기 guard에 묻지도 알리지도 않는다. 읽기만 하려고 잠깐 연 패키지를 연
+    // 바로 그 호출이 되돌려 닫을 때 쓴다: guard의 알림은 에셋 undo 기록을 지우고, 끌기 중에는
+    // 닫기를 거부한다(Docs/Design/Ignis 14.9.10절). 호출 사이에 열려 있던 패키지, 곧 사용자나 다른
+    // 코드가 볼 수 있었던 패키지에는 쓰지 않는다. 오류는 CloseOpened와 같다(guard 오류는 없다).
+    //
+    // 사용 예:
+    //   Array<AssetId> before(allocator);   // 열기 전에 set.At(i).id를 차례로
+    //   auto opened = set.Open(id);         // 읽는다
+    //   auto closed = set.CloseTemporary(before.View());
+    Result<void> CloseTemporary(Span<const AssetId> before) noexcept;
+
     // 공개 닫기(Close·CloseOpened)가 닫기 전에 묻고 닫은 뒤 알릴 guard를 건다(null이면 뗀다 —
     // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절, AssetEditing이 건다). guard가 실패를
     // 돌려주면 그 닫기는 아무것도 닫지 않고 그 오류다(진단 None). 한 호출 안에서 연 패키지의

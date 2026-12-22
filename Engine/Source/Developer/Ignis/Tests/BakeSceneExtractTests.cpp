@@ -543,6 +543,7 @@ TEST(BakeSceneExtract_SettingDiagnostics) {
         REQUIRE(fixture.Build());
         REQUIRE(fixture.EditSettings(
             [](WorldSettings& settings) noexcept { settings.forceNoPrecomputedLighting = true; }));
+        const usize opened = fixture.set.Count();
         BakeExtractResult result;
         REQUIRE(fixture.Extract(result).IsOk());
         CHECK(result.status == BakeExtractStatus::Disabled);
@@ -552,7 +553,7 @@ TEST(BakeSceneExtract_SettingDiagnostics) {
         CHECK(result.scene.instances.IsEmpty());
         CHECK(result.scene.lights.IsEmpty());
         // 메시를 열지 않았다(집합의 패키지 수가 그대로).
-        CHECK(fixture.set.Count() == 1);
+        CHECK(fixture.set.Count() == opened);
     }
 
     Fixture fixture;

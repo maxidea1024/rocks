@@ -241,16 +241,38 @@ Result<ContentHash> SurfaceKeys::ComboDigest(uint32 combo) noexcept {
     return digest;
 }
 
+Result<ContentHash>
+SurfaceKeys::MaterialDigest(uint32 combo, const bake_surface::BakeSurfacePlan& plan) noexcept {
+    const bool volume = state_.materials[combo].volume;
+    NuggetKeyWriter writer;
+    writer.WriteBool(volume);
+    if (!volume) {
+        auto digest = ComboDigest(combo);
+        if (!digest) {
+            return digest;
+        }
+
+        writer.WriteDigest(digest.Value());
+    }
+
+    writer.WriteU32(static_cast<uint32>(plan.blendMode));
+    writer.WriteBool(plan.twoSided);
+    writer.WriteBool(plan.castShadowAsMasked);
+    writer.WriteF32(plan.opacityClip);
+    writer.WriteBool(plan.constant);
+    return writer.Finish();
+}
+
 // LOD의 빌드 자료 전체다(공급이 읽는 배열).
-Result<ContentHash> SurfaceKeys::MeshDigest(const InstanceSurfaceInput& input) noexcept {
+Result<ContentHash> SurfaceKeys::MeshDigest(uint32 mesh, uint32 lod) noexcept {
     using namespace extract_surface_keys;
     constexpr uint32 MeshShift = 32;
-    const uint64 number = (static_cast<uint64>(input.mesh) << MeshShift) | input.lod;
+    const uint64 number = (static_cast<uint64>(mesh) << MeshShift) | lod;
     if (const ContentHash* found = meshes_.Find(number); found != nullptr) {
         return Result<ContentHash>::Success(*found);
     }
 
-    const StaticMeshBuildResult& built = *input.built;
+    const StaticMeshBuildResult& built = state_.meshes[mesh].lods[lod];
     NuggetKeyWriter writer;
     WriteArray(writer, built.positions);
     WriteArray(writer, built.normals);
@@ -309,7 +331,7 @@ Result<ContentHash> SurfaceKeys::InstanceKey(uint32 combo,
         return Result<ContentHash>::Failure(head.Error());
     }
 
-    auto mesh = MeshDigest(input);
+    auto mesh = MeshDigest(input.mesh, input.lod);
     if (!mesh) {
         return mesh;
     }

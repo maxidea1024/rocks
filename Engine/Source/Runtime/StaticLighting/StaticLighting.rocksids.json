@@ -31,6 +31,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelLightingData::bakedLevels",
+      "id": "05c34ef32d5f4c2ea5cb57f36e0f93c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelLightingData::bakedQuality",
       "id": "51a1b792f6d24ea18e34b3254ce53926",
       "aliases": [],
@@ -47,6 +54,13 @@
       "kind": "field",
       "name": "rocks::LevelLightingData::checksum",
       "id": "6c04036ae22f4fbd925ffb67428f0031",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::fingerprintVersion",
+      "id": "6fe5e860935b48e0bd924e4c37bc9bd2",
       "aliases": [],
       "retired": false
     },
