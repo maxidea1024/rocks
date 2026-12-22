@@ -6,6 +6,7 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Selection/SelectionTypes.h>
 #include <Object/PropertyPath.h>
 
 namespace rocks::editor {
@@ -197,6 +198,20 @@ public:
     CommandResult Select(const CommandHeader& header, const SelectionEdit& edit,
                          StringView title = {}) noexcept;
 
+    // Select가 새로 고르려는 대상마다 물을 함수를 단다(Docs/Design/RocksStrata 51장 51.8절 — 편집
+    // 모드의 선택 막기). 하나만 둘 수 있고 빈 Delegate를 주면 뗀다. 거부된 대상만 빠지고 결과의
+    // selection.refused로 센다. 모두 거부되면 선택은 그대로이고 결과는 성공이다(까닭은 거르는 쪽이
+    // 알린다). 묻지 않는 것: 이미 고른 대상, 빼기, 실행 취소, 새로 만든 Actor를 고르기
+    // (WorldCommands). 부르는 쪽은 자기가 사라지기 전에 떼야 한다. 거르는 함수 안에서 부르면 안
+    // 된다.
+    //
+    // 사용 예:
+    //   commands.SetSelectionFilter(SelectionFilter::CreateLambda(
+    //       [this](DocumentId document, ObjectHandle object) noexcept {
+    //           return AllowsSelection(document, object);
+    //       }));
+    void SetSelectionFilter(SelectionFilter&& filter) noexcept;
+
     // 끌기를 시작한다(18.6절 명령 표 — 기록부 토큰을 열고 InteractiveEdit::Begin). 결과의
     // transactionId가 끌기 번호다(뒤 Update·Commit·Cancel의 header.transactionId). 끝날 때까지 그
     // Registry의 다른 명령은 Busy다(끌기 자신의 Update·Commit·Cancel은 빠진다). 값은 보지 않고
@@ -247,6 +262,7 @@ private:
     Allocator& allocator_;
     EditDocuments& documents_;
     Array<UniquePtr<Drag>> drags_;
+    SelectionFilter selectionFilter_;
 };
 
 } // namespace rocks::editor
