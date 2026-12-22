@@ -3,6 +3,7 @@
   "format": 1,
   "culture": "en",
   "domain": "UiDemo",
+  "use": "tools",
   "texts": {
     "Gallery.Charts.Count": {
       "source": "Count"

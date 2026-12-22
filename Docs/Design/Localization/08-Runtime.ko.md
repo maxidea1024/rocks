@@ -99,6 +99,8 @@ public:
       HostTextServiceRole role = HostTextServiceRole::Ui;  // GamePreview는 8.4절 — 고르기·따르기 없음
       StringView engineDir;              // 엔진 디렉터리(Projects FindEngineDirectory) — 비면 Warning, 엔진 번역 없음
       StringView projectDir;             // 프로젝트 디렉터리(비면 엔진만)
+      StringView cookedRoot;             // 쿠킹 루트(비면 늘 JSON5) — 고르는 규칙은 7.6절 "LZ5b2c 구현 규칙"
+      bool cookedRootConfigured = false; // cookedRoot가 asset.cooked_root로 정한 값인지
       Span<const StringView> arguments;  // 호스트 명령줄(--culture=)
       StringView setting;                // 설정 문맥이 없는 호스트만(config가 있는 Ui 역할은 비움 — 따르는 설정에서 읽음, LZ5e5a1)
       StringView cultureSettingName;     // 따를 설정의 콘솔 이름(LZ5e5a1 — 게임 CultureSettingName, Strata EditorCultureSettingName)

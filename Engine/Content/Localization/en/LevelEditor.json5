@@ -3,6 +3,7 @@
   "format": 1,
   "culture": "en",
   "domain": "LevelEditor",
+  "use": "tools",
   "texts": {
     "LevelEditor.Commands.Category": {
       "source": "Level Editor"

@@ -59,7 +59,7 @@ Result<void> FileWritingEntry(JsonWriter& writer, StringView key, JsonValue valu
 } // namespace
 
 Result<void> BeginTextFile(JsonWriter& writer, StringView culture, StringView domain,
-                           StringView entriesField) noexcept {
+                           StringView use, StringView entriesField) noexcept {
     if (auto written = writer.BeginObject(); !written) {
         return written;
     }
@@ -86,6 +86,16 @@ Result<void> BeginTextFile(JsonWriter& writer, StringView culture, StringView do
         }
 
         if (auto written = writer.String(domain); !written) {
+            return written;
+        }
+    }
+
+    if (!use.IsEmpty()) {
+        if (auto written = writer.Key(TextFileUseField); !written) {
+            return written;
+        }
+
+        if (auto written = writer.String(use); !written) {
             return written;
         }
     }
@@ -289,7 +299,8 @@ Result<void> BuildTextFile(StringView culture, StringView domain, JsonValue text
     JsonWriterOptions options;
     options.mode = JsonNumberMode::Preserve;
     JsonWriter writer(out, options);
-    if (auto begun = BeginTextFile(writer, culture, domain, TextFileTextsField); !begun) {
+    if (auto begun = BeginTextFile(writer, culture, domain, StringView(), TextFileTextsField);
+        !begun) {
         return begun;
     }
 

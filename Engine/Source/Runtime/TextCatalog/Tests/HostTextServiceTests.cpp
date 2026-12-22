@@ -1,8 +1,14 @@
 #include "TextServiceTestSupport.h"
+#include "../Private/HostTextSource.h"
+#include "../Private/TextCatalogSettings.h"
 
+#include <Base/Compiler.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CatalogBinary.h>
 #include <Localization/CodeTextRegistry.h>
 #include <TextCatalog/HostTextService.h>
+#include <TextCatalog/StartupCulture.h>
 
 using namespace rocks;
 namespace host_text_service_tests_file {
@@ -243,6 +249,178 @@ TEST(HostTextService_FillsTheCodeTextRegistry) {
     CHECK(logs.Count(LogLevel::Info, NoSourceFilesTemplate) == 1);
     CHECK(CodeTextRegistrySize() == 0);
     CHECK(RegisteredSource("Edit.Copy").View() == "<missing>");
+}
+
+constexpr const char* CookedChosenTemplate = "Texts are read from the cooked folder '{Folder}'";
+constexpr const char* FilesChosenTemplate =
+    "Texts are read from the translation files, not from the cooked folder '{Folder}' (cooked "
+    "texts there: {Cooked})";
+constexpr const char* NoCookedSourceTemplate =
+    "The cooked folder '{Folder}' has no source text catalog; translations may be missing (cook "
+    "the content again with asset-cook)";
+constexpr const char* PreviewCookedTemplate =
+    "The game preview text service reads translation files; the host must leave the cooked root "
+    "empty";
+constexpr const char* NotWatchedTemplate = "Translation files are not watched ({Error})";
+
+// scratch의 `Cooked/Localization/<culture>.textcat`에 코드 문구 하나(key·source)를 쓴다. text가
+// 번역이다. 원문 언어면 키 표도 쓴다.
+bool WriteHostCookedText(const CatalogScratchDirectory& folder, StringView culture, StringView key,
+                         StringView source, StringView text) noexcept {
+    const CatalogEntry entries[] = {{CodeKeyTextId(key), CodeTextSourceRevision(source), text}};
+    auto made = CatalogSnapshot::Create(culture, 1, Span<const CatalogEntry>(entries));
+    if (!made) {
+        return false;
+    }
+
+    const StringView keys[] = {key};
+    Array<uint8> bytes(TextAllocator());
+    auto written = culture == SourceCultureFolder
+                       ? WriteCatalogBinary(made.Value(), Span<const StringView>(keys), bytes)
+                       : WriteCatalogBinary(made.Value(), bytes);
+    StringBuilder<256> path(TextAllocator());
+    path.Append("Cooked/Localization/").Append(culture).Append(CookedTextCatalogExtension);
+    return written && folder.MakeFolders("Cooked/Localization") &&
+           folder.Write(path.View(),
+                        StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()));
+}
+
+// 고르는 규칙의 모든 조합이다(7.6절 "LZ5b2c 구현 규칙" 호스트 — 출시 빌드 규칙은 개발 빌드에서
+// 값으로 본다).
+TEST(HostTextService_CookedTextRules) {
+    constexpr uint32 InputBits = 5;
+    for (uint32 bits = 0; bits < (1u << InputBits); ++bits) {
+        textcatalog::HostTextSourceInput input;
+        input.release = (bits & 1u) != 0;
+        input.hasCookedRoot = (bits & 2u) != 0;
+        input.configured = (bits & 4u) != 0;
+        input.hasCookedSource = (bits & 8u) != 0;
+        input.hasEngineTexts = (bits & 16u) != 0;
+        bool expected = false;
+        if (input.hasCookedRoot && input.release) {
+            expected = true;
+        } else if (input.hasCookedRoot && input.configured && input.hasCookedSource) {
+            expected = true;
+        } else if (input.hasCookedRoot && !input.hasEngineTexts && input.hasCookedSource) {
+            expected = true;
+        }
+
+        CHECK(textcatalog::ReadsCookedTexts(input) == expected);
+    }
+}
+
+// 정한 쿠킹 루트는 쿠킹한 문구를(번역·등록부·언어 바꾸기) 읽는다. 개발 빌드는 정하지 않은 루트와
+// en.textcat이 없는 정한 루트면 번역 파일을, 엔진 번역 폴더가 없으면 쿠킹한 문구를 읽는다. 출시
+// 빌드는 늘 쿠킹한 문구이고 en.textcat이 없으면 Error 뒤 시작한다.
+TEST(HostTextService_ReadsCookedTexts) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteHostCatalogs(folder));
+    REQUIRE(WriteHostCookedText(folder, "ko", "Edit.Copy", "Copy", "쿠킹한 복사"));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const String cooked = CatalogRootPath(folder, "Cooked");
+    HostTextServiceDesc desc = FixedDesc(engine.View(), {});
+    desc.setting = "ko";
+    desc.cookedRoot = cooked.View();
+    desc.cookedRootConfigured = true;
+
+    // 쿠킹한 원문 catalog가 없으면 정한 루트도 번역 파일이다(출시 빌드는 쿠킹한 문구와 Error).
+    const StringView withoutConfigured = IsReleaseBuild ? "쿠킹한 복사" : "복사";
+    {
+        auto started = StartHostTextService(desc);
+        REQUIRE(started);
+        CHECK(ShowWith(started.Value()->Acquire(), "Edit.Copy", "Copy").View() ==
+              withoutConfigured);
+        CHECK(logs.Count(LogLevel::Info, FilesChosenTemplate) == (IsReleaseBuild ? 0u : 1u));
+        CHECK(logs.Count(LogLevel::Error, NoCookedSourceTemplate) == (IsReleaseBuild ? 1u : 0u));
+    }
+
+    REQUIRE(WriteHostCookedText(folder, "en", "Edit.Copy", "Copy", "Copy"));
+    {
+        HostTextServiceDesc owner = desc;
+        owner.fillsCodeTextRegistry = true;
+        auto started = StartHostTextService(owner);
+        REQUIRE(started);
+        CHECK(started.Value()->Culture() == "ko");
+        CHECK(ShowWith(started.Value()->Acquire(), "Edit.Copy", "Copy").View() == "쿠킹한 복사");
+        CHECK(CodeTextRegistrySize() == 1);
+        CHECK(RegisteredSource("Edit.Copy").View() == "Copy");
+        CHECK(logs.Count(LogLevel::Info, CookedChosenTemplate) == 1);
+        REQUIRE(started.Value()->SetCulture("en"));
+        CHECK(ShowWith(started.Value()->Acquire(), "Edit.Copy", "Copy").View() == "Copy");
+        REQUIRE(started.Value()->SetCulture("ko"));
+        CHECK(ShowWith(started.Value()->Acquire(), "Edit.Copy", "Copy").View() == "쿠킹한 복사");
+    }
+
+    // 정하지 않은 기본 루트는 엔진 번역 폴더가 있으면 번역 파일이다(출시 빌드는 쿠킹한 문구).
+    desc.cookedRootConfigured = false;
+    {
+        auto started = StartHostTextService(desc);
+        REQUIRE(started);
+        CHECK(ShowWith(started.Value()->Acquire(), "Edit.Copy", "Copy").View() ==
+              withoutConfigured);
+        CHECK(logs.Count(LogLevel::Info, FilesChosenTemplate) == (IsReleaseBuild ? 0u : 2u));
+    }
+
+    // 원본 없이 묶은 개발 빌드다.
+    const String bundle = CatalogRootPath(folder, "Bundle");
+    desc.engineDir = bundle.View();
+    {
+        auto started = StartHostTextService(desc);
+        REQUIRE(started);
+        CHECK(ShowWith(started.Value()->Acquire(), "Edit.Copy", "Copy").View() == "쿠킹한 복사");
+        CHECK(logs.Count(LogLevel::Info, CookedChosenTemplate) == (IsReleaseBuild ? 3u : 2u));
+    }
+
+    CHECK(logs.Count(LogLevel::Warning, NoEngineDirTemplate) == 0);
+}
+
+// 설정 문맥이 있어도 쿠킹한 문구는 감시하지 않고(경고도 sync hook도 없다) 언어 설정은 따른다.
+TEST(HostTextService_CookedTextsFollowTheSettingUnwatched) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteHostCatalogs(folder));
+    REQUIRE(WriteHostCookedText(folder, "en", "Edit.Copy", "Copy", "Copy"));
+    REQUIRE(WriteHostCookedText(folder, "ko", "Edit.Copy", "Copy", "쿠킹한 복사"));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const String cooked = CatalogRootPath(folder, "Cooked");
+    test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+    config::ConfigContext& settings = fixture.Context();
+    REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
+    REQUIRE(settings.Sync());
+    HostTextServiceDesc desc = FixedDesc(engine.View(), {});
+    desc.cookedRoot = cooked.View();
+    desc.cookedRootConfigured = true;
+    desc.cultureSettingName = CultureSettingName;
+    desc.config = &settings;
+    auto started = StartHostTextService(desc);
+    REQUIRE(started);
+    TextService& service = *started.Value();
+    CHECK(service.Culture() == "en");
+    CHECK(logs.Count(LogLevel::Info, CookedChosenTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Warning, NotWatchedTemplate) == 0);
+
+    REQUIRE(
+        settings.AddAssignment(config::ConfigLayer::Console, "korean", CultureSettingName, "ko"));
+    REQUIRE(settings.Sync());
+    CHECK(service.Culture() == "ko");
+    CHECK(ShowWith(service.Acquire(), "Edit.Copy", "Copy").View() == "쿠킹한 복사");
+}
+
+// 게임 미리보기는 쿠킹한 문구를 받지 않는다(조용히 무시하지 않는다).
+TEST(HostTextService_PreviewRejectsTheCookedRoot) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    HostTextServiceDesc desc = FixedDesc({}, {});
+    desc.role = HostTextServiceRole::GamePreview;
+    desc.cookedRoot = "Cooked";
+    auto rejected = StartHostTextService(desc);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Count(LogLevel::Error, PreviewCookedTemplate) == 1);
 }
 
 } // namespace host_text_service_tests_file

@@ -1,0 +1,76 @@
+# 게임 네트워킹
+
+기준일: 2026-12-22 · 개정 2 · 상태: **설계(NW1 착수 전)**
+
+서버 권한 멀티플레이를 위한 전송·복제·RPC·예측과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
+
+| 장 | 내용 |
+| --- | --- |
+| [1. 범위·대조](01-ScopeUe.ko.md) | 범위, 원칙, UE 5.8 구조(소스로 확인한 사실), UE가 겹쳐 가진 것과 Rocks의 선택, FishNet에서 가져온 것, Rocks 현재 상태, 이 기능을 기다리는 문서 |
+| [2. 모듈·실행 구조](02-Modules.ko.md) | 모듈과 의존, 타깃별 구성, 스레드, tick 순서, 고정 tick, 호스팅 형태, 오류 규칙 |
+| [3. 전송](03-Transport.ko.md) | 소켓, datagram 형식, 연결 수립, 패킷 번호·ACK, frame, 신뢰 stream, 조각, 대역 예산, timeout, 주소 이동, loopback |
+| [4. NAT 통과·릴레이](04-NatTraversal.ko.md) | 경로 추상화, rendezvous, 홀펀칭 절차, relay 프로토콜과 서버, 경로 선택·전환, 플랫폼 relay |
+| [5. 세션](05-Session.ko.md) | 접속 메시지, 검증, 승인, 플레이어 생성, 월드 전환, 재접속, 종료 사유, 세션 찾기, 기록 연결 |
+| [6. 복제](06-Replication.ko.md) | 복제 객체와 ID, schema, 양자화, 변경 통지, 상태 저장소, 생성·파괴, subobject, 참조, 조건, 휴면, 표준 타입, 역할 |
+| [7. 관심·우선순위·압축](07-InterestPriority.ko.md) | 필터 단계, 관심 격자, 월드 스트리밍 연동, 우선순위와 예산, 송신 주기 단계, delta, 패킷 쓰기, 손실 처리 |
+| [8. RPC](08-Rpc.ko.md) | 선언, 방향, 전달 종류, 순서, 검증·빈도 제한, Sparks 개정 |
+| [9. 예측](09-Prediction.ko.md) | tick 시계, 입력 stream, 보정·재실행, 실행 문맥, 화면 보간, lag compensation, 캐릭터 이동, 결정성 |
+| [10. 진단·통계](10-Diagnostics.ko.md) | 통계 체계와 카운터 표, Trace·로그, 콘솔, overlay, 조건 시뮬레이터, 패킷 캡처, 질의 도구, 예측 디버거, 운영 지표, 봇, Strata |
+| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD44, UE와 다른 점, 단계 NW1–NW17, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
+
+## 용어
+
+| Rocks | UE 5.8 | 뜻 |
+| --- | --- | --- |
+| 연결(`NetConnection`) | `UNetConnection` | 두 끝점 사이의 암호화된 통신 하나 |
+| 경로(`NetPath`) | 없음(소켓 주소) | 연결이 지금 쓰는 길: 직접·홀펀칭·relay(4장) |
+| frame | bunch | 패킷 본문 안의 한 단위(3.5절). 채널 계층은 없다 |
+| 신뢰 stream | reliable bunch 순서 | 순서와 도착을 보장하는 메시지 흐름(3.6절) |
+| 복제 객체(`NetObject`) | replicated actor·subobject | 복제에 등록된 객체 |
+| `NetObjectId` | `FNetworkGUID`·`FNetRefHandle` | 복제 객체의 wire 식별자(slot + generation) |
+| 복제 schema(`NetSchema`) | replication protocol·state descriptor | 한 타입의 복제 필드 배치와 직렬화 규칙 |
+| 상태 저장소(`NetStateStore`) | Iris 양자화 상태 버퍼 | 게임 객체 밖에 둔 양자화 상태 사본(6.5절) |
+| 변경 통지 | push model·dirty tracker | 필드를 쓰는 쪽이 dirty를 세우는 것(6.4절) |
+| 범위(scope) | relevancy·scope | 한 연결이 지금 받는 복제 객체 집합 |
+| 필터(`NetFilter`) | `UNetObjectFilter`·relevancy | 범위를 정하는 단계(7.1절) |
+| 관심 격자(`InterestGrid`) | `UNetObjectGridFilter`·GridSpatialization2D | 2D 공간 필터(7.2절) |
+| 복제 그룹(`NetGroup`) | net object group·`COND_NetGroup` | 연결별로 허용·차단하는 객체 무리 |
+| 우선순위기(`NetPrioritizer`) | `UNetObjectPrioritizer` | 예산 안에서 보낼 순서를 정한다(7.6절) |
+| 역할(`NetRole`) | `ENetRole` | `Authority`·`Controlling`·`Observing`(6.14절) |
+| 휴면 | dormancy | 변경이 없을 객체를 갱신 대상에서 빼는 상태 |
+| 토큰 테이블 | NetToken store | 이름·태그·문자열을 번호로 바꾸는 표(6.9절) |
+| tick 시계(`NetClock`) | 없음(NetworkPrediction tick 정책) | 서버 tick 추정과 클라이언트 tick 길이 조절(9.1절) |
+| 복제 순번(`NetRevision`) | 없음 | 서버 송신 패스마다 1씩 오르는 번호. 변경 도장과 연결별 송신·확정 위치의 축(2.5절) |
+| 입력 stream | saved moves·input cmd | tick별 입력 기록과 전송(9.2절) |
+| 보정 | correction·`ClientAdjustPosition` | 서버 상태로 되돌리기 |
+| 재실행 | resimulation·replay moves | 보정 뒤 미확인 입력을 다시 실행 |
+| 되감기 판정 | lag compensation·rewind | 서버가 과거 시점 hit 기록으로 판정(9.10절) |
+| 기록 연결 | demo net driver·replay connection | 복제 stream을 파일로 받는 연결(5.10절) |
+| 조건 시뮬레이터 | packet simulation settings | 손실·지연·순서 뒤섞기 주입(10.9절) |
+| 게임 규칙·상태 | GameMode·GameState·PlayerState | [엔진 런타임](../EngineRuntime/README.ko.md) 19·20장의 GameDirector·GameState·PlayerState |
+
+UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 이름을 쓴다.
+
+## 경로 약어
+
+- `EN/` = UE `Engine/Source/Runtime/Engine/`, `IR/` = UE `Engine/Source/Runtime/Net/Iris/`, `NC/` = UE `Engine/Source/Runtime/Net/Core/`, `EC/` = UE `Engine/Config/`, `EP/` = UE `Engine/Plugins/`.
+- 확인한 클론: `D:\github\UnrealEngine`(UE 5.8.4). 소스 읽기로 얻은 사실이고 실행 확인은 아니다.
+- FishNet: 공개 저장소 `FirstGearGames/FishNet` 커밋 `0b89e8b`(2026-12-17, Apache 2.0), `FN/` = `Assets/FishNet/Runtime/`. 설계만 참고했고 코드는 가져오지 않는다.
+
+## 다른 문서와의 관계
+
+- 전체 계획: [엔진 구현 계획](../EngineImplementationPlan.ko.md) 17장(이 문서가 구체안), 1.13절(관심 격자), 20장(게임 프레임워크).
+- 암호: [보안 채널](../SecureChannel.ko.md) 3–5절(Noise NK와 datagram 봉인은 구현됨, 4절이 3장의 요구사항).
+- 빌드: [전용 서버](../BuildTargets/03-Design/03.07-DedicatedServer.ko.md) 3.7절, BS7.
+- 게임 프레임워크: [엔진 런타임](../EngineRuntime/README.ko.md) 18장(`NetMode`), 19장(GameDirector), 20장(Controller·Pawn), 35장(캐릭터 이동, CR28).
+- 스크립트: [Sparks 14장](../SparksLanguage/14-Network.ko.md)(`@net`·`@rpc`), 6장(`@deterministic`과 부수 효과 장부).
+- 월드: [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9절(서버 방식), [레벨 패키지](../LevelPackage/README.ko.md).
+- 진단 기반: [Trace](../TraceSystem.ko.md) 6장(카운터·구간), [로깅](../LoggingSystem.ko.md), [CVar](../CVarSystem/01-Overview.ko.md).
+- 리플렉션: [변경 통지](../ChangeNotification.ko.md) 3.1·3.2절(생성 setter), [함수 리플렉션](../FunctionReflection.ko.md)(지정자).
+
+## 개정 기록
+
+| 개정 | 날짜 | 내용 |
+| --- | --- | --- |
+| 1 | 2026-12-22 | 첫 스펙. 조사(UE 5.8.4 소스, FishNet 소스, 공개 자료) 결과와 사용자 지시(호환 대상 없음, 진단 도구를 설계에 포함, 서버 플랫폼 Windows·Linux, 홀펀칭·릴레이 고려)를 반영 |
+| 2 | 2026-12-22 | 설계 리뷰 반영. 프로토콜: ACK 번호 부호화, 복제 순번(변경 도장을 tick에서 분리), 객체 참조의 generation과 월드 번호, `LevelBlock` 순서 보장, 생성·파괴 멱등, 보이는 필드가 바뀔 때의 재전송, 확정 막힘 풀기, 운반 자리 통일(제어 흐름 하나), pause 중 RPC, 재접속 때 복제 상태 비우기. 보안: 주소 차단 제거, 송신 잠금, ticket의 peer 서명, punch 후보 제한, 참가 전 한도. 예측: 예측 정밀도, 조종 연결에 예측 상태 전체 전송, 시계 조절. 규모: 범위 안 객체 수 목표, 평가 상한, 송신 기록 pool, delta 이력 깊이. 그 밖에 이름 문법(snake_case), UE 인용 정정, 다른 문서 개정 요청 보강, 진단 항목 추가(결정 NWD38–NWD44) |

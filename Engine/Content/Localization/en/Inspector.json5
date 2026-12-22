@@ -3,6 +3,7 @@
   "format": 1,
   "culture": "en",
   "domain": "Inspector",
+  "use": "tools",
   "texts": {
     "Inspector.Asset.Browse": {
       "source": "Browse"

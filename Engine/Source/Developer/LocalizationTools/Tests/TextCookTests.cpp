@@ -376,6 +376,136 @@ TEST(TextCook_DomainsAndArguments) {
     CHECK(CookTextCatalogs(input.desc, result).Error() == ErrorCode::InvalidArgument);
 }
 
+// 도구 모듈의 문구는 기본 쿠킹에 없고(en·ko 모두, 번역이 게임 domain 파일에 있어도 — 항목 검사
+// 오류·확정 전 Warning도 없음) --tool-texts면 있다. 원문에 없는 키는 여전히 오류다.
+TEST(TextCook_LeavesOutToolTexts) {
+    CommandScratch scratch;
+    const String root = RootArgument(scratch);
+    scratch.Write("Engine/Source/Editor/Panel/Panel.Build.cs", "// rules\n");
+    scratch.Write("Engine/Source/Editor/Panel/Panel.cpp",
+                  "auto a = Loc(\"Panel.Title\", \"Panel {Name}\");\n"
+                  "auto b = Loc(\"Panel.Open\", \"Open\");\n"
+                  "auto c = Loc(\"Common.Ok\", \"OK\");\n");
+    MakeCookRepository(scratch, root);
+    StringBuilder<1024> alpha(TextAllocator());
+    AppendAccepted(alpha, "Alpha.Hello", "안녕 {Name}", "Hello {Name}");
+    AppendAccepted(alpha, "Panel.Open", "열기", "Open");
+    alpha.Append("    \"Panel.Title\": { text: \"패널\", translatedFrom: \"Panel {Name}\" },\n");
+    CHECK(alpha.Status());
+    WriteKorean(scratch, "Alpha", alpha.View());
+    scratch.Write("Engine/Content/Localization/ko/Panel.json5",
+                  "{format: 1, culture: 'ko', domain: 'Panel', texts: {}}");
+    StringBuilder<1024> ui(TextAllocator());
+    AppendAccepted(ui, "Common.Ok", "확인", "OK");
+    WriteKorean(scratch, "Ui", ui.View());
+
+    CookInput input(scratch);
+    TextCookResult game;
+    REQUIRE(CookTextCatalogs(input.desc, game));
+    CHECK(game.errorCount == 0);
+    CHECK(game.diagnostics.IsEmpty());
+    CHECK(CookedEntries(CookedFile(scratch, "en.textcat")) == 3);
+    CHECK(CookedEntries(CookedFile(scratch, "ko.textcat")) == 2);
+
+    // Panel.Title은 확정 전이라 Warning 뒤 빠진다.
+    input.desc.toolTexts = true;
+    TextCookResult tools;
+    REQUIRE(CookTextCatalogs(input.desc, tools));
+    CHECK(tools.errorCount == 0);
+    CHECK(tools.diagnostics.Size() == 1);
+    CHECK(CookedEntries(CookedFile(scratch, "en.textcat")) == 5);
+    CHECK(CookedEntries(CookedFile(scratch, "ko.textcat")) == 3);
+
+    const String out = RootArgument(scratch, "--out=", CookOutput);
+    const StringView gameArgs[] = {root.View(), out.View()};
+    CapturedOutput gameCook;
+    CHECK(RunCook(Span<const StringView>(gameArgs), gameCook) == TextCookCommandSuccess);
+    CHECK(CookedEntries(CookedFile(scratch, "ko.textcat")) == 2);
+    const StringView toolArgs[] = {root.View(), out.View(), "--tool-texts"};
+    CapturedOutput toolCook;
+    CHECK(RunCook(Span<const StringView>(toolArgs), toolCook) == TextCookCommandSuccess);
+    CHECK(CookedEntries(CookedFile(scratch, "ko.textcat")) == 3);
+    const StringView twice[] = {root.View(), out.View(), "--tool-texts", "--tool-texts"};
+    CapturedOutput usage;
+    CHECK(RunCook(Span<const StringView>(twice), usage) == TextCookCommandUsage);
+
+    AppendAccepted(ui, "Gone.Key", "사라짐", "Gone");
+    WriteKorean(scratch, "Ui", ui.View());
+    input.desc.toolTexts = false;
+    TextCookResult unknown;
+    REQUIRE(CookTextCatalogs(input.desc, unknown));
+    CHECK(unknown.errorCount == 1);
+
+    // 도구 문구의 확정 번역에 항목 검사 오류(원문에 없는 인자)가 있어도 게임 쿠킹은 보지 않는다.
+    ui.Clear();
+    AppendAccepted(ui, "Common.Ok", "확인", "OK");
+    WriteKorean(scratch, "Ui", ui.View());
+    alpha.Clear();
+    AppendAccepted(alpha, "Alpha.Hello", "안녕 {Name}", "Hello {Name}");
+    AppendAccepted(alpha, "Panel.Title", "패널 {Nom}", "Panel {Name}");
+    WriteKorean(scratch, "Alpha", alpha.View());
+    TextCookResult skipped;
+    REQUIRE(CookTextCatalogs(input.desc, skipped));
+    CHECK(skipped.errorCount == 0);
+    CHECK(skipped.diagnostics.IsEmpty());
+    input.desc.toolTexts = true;
+    TextCookResult checked;
+    REQUIRE(CookTextCatalogs(input.desc, checked));
+    CHECK(checked.errorCount == 1);
+}
+
+// 파일 머리 use: 틀린 값과 언어 파일의 use는 파일 거부다. 두 원문 파일이 같은 키를 다른 쓰임으로
+// 가지면 게임 문구다(읽는 순서와 상관없이).
+TEST(TextCook_ToolUseHeader) {
+    CommandScratch scratch;
+    scratch.Write("One/en/Edit.json5",
+                  "{format: 1, culture: 'en', domain: 'Edit', use: 'tools', texts: {"
+                  "'Common.Ok': {source: 'OK'}, 'Edit.X': {source: 'X'}}}");
+    scratch.Write("Two/en/Play.json5", "{format: 1, culture: 'en', domain: 'Play', texts: {"
+                                       "'Common.Ok': {source: 'OK'}}}");
+    const String one = scratch.Path("One");
+    const String two = scratch.Path("Two");
+    TextCatalogReadScope scope;
+    scope.toolTexts = false;
+    const StringView toolFirst[] = {one.View(), two.View()};
+    const StringView gameFirst[] = {two.View(), one.View()};
+    const Span<const StringView> orders[] = {Span<const StringView>(toolFirst),
+                                             Span<const StringView>(gameFirst)};
+    for (const Span<const StringView> roots : orders) {
+        auto read = ReadSourceTexts(platform::PhysicalFileSystem(), roots, nullptr, scope);
+        REQUIRE(read);
+        CHECK(read.Value().errorCount == 0);
+        REQUIRE(read.Value().texts.Size() == 1);
+        CHECK(read.Value().texts[0].key == StringView("Common.Ok"));
+        auto all = ReadSourceTexts(platform::PhysicalFileSystem(), roots);
+        REQUIRE(all);
+        CHECK(all.Value().texts.Size() == 2);
+    }
+
+    scratch.Write("One/en/Edit.json5",
+                  "{format: 1, culture: 'en', domain: 'Edit', use: 'game', texts: {}}");
+    const StringView onlyOne[] = {one.View()};
+    auto badValue =
+        ReadSourceTexts(platform::PhysicalFileSystem(), Span<const StringView>(onlyOne));
+    REQUIRE(badValue);
+    REQUIRE(badValue.Value().errorCount == 1);
+    CHECK(badValue.Value().diagnostics[0].fileRejected);
+    CHECK(badValue.Value().diagnostics[0].message.View() == "'use' must be 'tools'");
+
+    scratch.Write("Two/ko/Play.json5",
+                  "{format: 1, culture: 'ko', domain: 'Play', use: 'tools', texts: {}}");
+    auto ko = CultureTag::Parse("ko");
+    REQUIRE(ko);
+    const StringView onlyTwo[] = {two.View()};
+    auto language =
+        ReadCultureCatalog(platform::PhysicalFileSystem(), Span<const StringView>(onlyTwo),
+                           ko.Value(), TextCatalogReadMode::Accepted);
+    REQUIRE(language);
+    REQUIRE(language.Value().errorCount == 1);
+    CHECK(language.Value().diagnostics[0].fileRejected);
+    CHECK(language.Value().diagnostics[0].message.View() == "unknown file field 'use'");
+}
+
 // 읽기 범위: Meta 빼기, 범위 밖 깨진 파일은 진단 없음, 낡은 번역 빼기(Preview는 그대로).
 TEST(TextCook_ReadScope) {
     CommandScratch scratch;

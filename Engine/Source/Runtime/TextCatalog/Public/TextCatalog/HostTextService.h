@@ -13,6 +13,10 @@ namespace rocks {
 // 엔진·프로젝트 디렉터리 아래 catalog 폴더(Localization 루트)다.
 inline constexpr StringView LocalizationContentPath = "Content/Localization";
 
+// 쿠킹 루트 아래 문구 폴더 이름이다(`<쿠킹 루트>/Localization/<언어>.textcat` — asset-cook이 쓰고
+// StartHostTextService가 읽는다, Docs/Design/Localization 7.6절 "LZ5b2c 구현 규칙").
+inline constexpr StringView CookedTextFolderName = "Localization";
+
 // 호스트 서비스의 쓰임이다(Docs/Design/Localization 8.4절).
 enum class HostTextServiceRole : uint8 {
     // 화면 UI 언어다(게임·Sandbox·UiDemo, Strata 에디터 UI): 처음 언어를 고르고
@@ -30,9 +34,19 @@ struct HostTextServiceDesc {
     HostTextServiceRole role = HostTextServiceRole::Ui;
     // 엔진 디렉터리다(Projects FindEngineDirectory — Config·Content의 부모). 비면 Warning을
     // 남기고 엔진 루트 없이 시작한다(엔진 폴더 없이 코드 기본값으로 도는 호스트 — 엔진 번역 없음).
+    // 쿠킹한 문구를 고르면 루트를 쓰지 않으므로 Warning도 없다.
     StringView engineDir;
     // 프로젝트 디렉터리다. 비어 있으면 엔진 루트만 쓴다.
     StringView projectDir;
+    // 쿠킹 루트다(EngineAssets ResolveCookedRoot — 그 아래 CookedTextFolderName 폴더의 쿠킹한
+    // 문구). 비면 늘 번역 파일(JSON5)을 읽는다. 있으면 다음 차례로 쿠킹한 문구를 고른다(7.6절
+    // "LZ5b2c 구현 규칙"): 출시 빌드, cookedRootConfigured이고 쿠킹한 원문 catalog(en.textcat)가
+    // 있음, 엔진의 LocalizationContentPath 폴더가 없고 en.textcat이 있음(원본 없이 묶은 개발 빌드).
+    // 그 밖은 번역 파일이다. GamePreview 역할은 비워야 한다(InvalidArgument — 미리보기는 고치는
+    // 중인 번역 파일을 본다).
+    StringView cookedRoot;
+    // cookedRoot가 사용자가 정한 값(`asset.cooked_root`)인지다. 그 쿠킹의 에셋과 같은 문구를 쓴다.
+    bool cookedRootConfigured = false;
     // 호스트 명령줄 인자다(`--culture=` — ApplyStartupCulture).
     Span<const StringView> arguments;
     // 처음 언어 고르기의 사용자 설정 값이다. 설정 문맥이 없는 호스트(UiDemo·시험)만 쓴다. config가
@@ -47,9 +61,9 @@ struct HostTextServiceDesc {
     // 기계의 OS 언어에 따라 달라지지 않게.
     bool useOsLanguages = true;
     // 설정 문맥이다. 있으면 Ui 역할은 FollowCultureSetting(cultureSettingName의 설정이 바뀌면 다시
-    // 고른다 — 8.3절 "설정 따르기")을 걸고, 두 역할 모두 출시 빌드가 아니면
+    // 고른다 — 8.3절 "설정 따르기")을 걸고, 두 역할 모두 출시 빌드가 아니고 번역 파일을 읽으면
     // StartWatching과 ReloadAtConfigSync를 부른다(엔진 프레임 sync 지점에서 재게시 — "파일
-    // 감시와 재게시").
+    // 감시와 재게시"). 쿠킹한 문구는 감시하지 않는다.
     // 프레임마다 설정을 sync하지 않는 호스트(UiDemo)는 비워 둔다. 서비스보다 오래 살아야 한다.
     config::ConfigContext* config = nullptr;
     // 원문 언어 파일로 코드 문구 등록부를 채울지다(TextService::FillCodeTextRegistry — Docs/Design/
@@ -59,14 +73,18 @@ struct HostTextServiceDesc {
     bool fillsCodeTextRegistry = true;
 };
 
-// 루트(엔진, 그다음 프로젝트의 LocalizationContentPath — 폴더가 없어도 된다)로 TextService를
-// 만들고, fillsCodeTextRegistry면 감시를 연 뒤 코드 문구 등록부를 채우고(원문 파일 문제는 Error
-// 로그만 남기고 계속한다), Ui 역할이면 ApplyStartupCulture로 처음 언어를 고른다(명령줄 → 설정 →
-// OS → 원문). GamePreview 역할은 원문 언어 그대로 돌려준다. 게임 스레드에서 부른다.
+// 쿠킹한 문구(cookedRoot를 고른 때 — 고른 쪽을 Info 로그로 남긴다) 또는 루트(엔진, 그다음
+// 프로젝트의 LocalizationContentPath — 폴더가 없어도 된다)로 TextService를 만들고,
+// fillsCodeTextRegistry면 감시를 연 뒤 코드 문구 등록부를 채우고(원문 파일 문제는 Error 로그만
+// 남기고 계속한다), Ui 역할이면 ApplyStartupCulture로 처음 언어를 고른다(명령줄 → 설정 → OS →
+// 원문). GamePreview 역할은 원문 언어 그대로 돌려준다. 출시 빌드의 쿠킹한 폴더에 en.textcat이
+// 없으면 Error 로그를 남기고 있는 언어 파일만으로 시작한다(번역 파일로 대신하지 않는다). 게임
+// 스레드에서 부른다.
 //
 // 오류(모두 Error 로그를 남긴다 — 호스트는 다시 남기지 않고 시작 실패로 끝낸다): 루트 경로를
-// 만들 수 없음(할당 실패 — 기본 문구 allocator면 Fatal), TextService::Create의 오류, config가 있는
-// Ui 역할의 빈 cultureSettingName·비지 않은 setting InvalidArgument, FollowCultureSetting의
+// 만들 수 없음(할당 실패 — 기본 문구 allocator면 Fatal), cookedRoot를 준 GamePreview 역할
+// InvalidArgument, 쿠킹한 문구가 있는지 볼 수 없음(IO 오류), TextService::Create의 오류, config가
+// 있는 Ui 역할의 빈 cultureSettingName·비지 않은 setting InvalidArgument, FollowCultureSetting의
 // 오류(등록되지 않은 이름 NotFound, 문자열이 아닌 설정 TypeMismatch, 다른 스레드 WrongThread, 복사
 // 실패), 등록부를 다른 서비스가 소유 중
 // AlreadyRegistered(호스트 구성 오류 — fillsCodeTextRegistry인 서비스 둘),

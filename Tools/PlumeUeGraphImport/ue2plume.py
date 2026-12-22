@@ -91,6 +91,7 @@ UE_ENUMS = {
     "ENiagaraInactiveMode": "PlumeInactiveMode",
     "ENiagara_EmitterStateOptions": "PlumeEmitterStateOptions",
     "ENiagara_InfiniteLoopDuration": "PlumeInfiniteLoopDuration",
+    "ENiagaraSystemInactiveMode": "PlumeSystemInactiveMode",
 }
 # 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
