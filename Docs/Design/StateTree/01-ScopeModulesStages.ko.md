@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 39(2026-12-22): SR4c2b 매개변수에 든 property ref 설계 — `StateTreeParameterRef`와 간접 참조(8.7절, SRD85).
 - 개정 38(2026-12-22): SR4c2를 SR4c2a(매개변수)와 SR4c2b(매개변수에 든 property ref)로 나누고 SR4c2a 세부 확정(10.9절) — 빈 Subtree 자리, 쓰지 않는 값, 들어가기·나가기 복사의 자리. SR4c1 리뷰 반영 — 새 frame의 utility 점수가 옛 frame의 매개변수·event를 읽지 않음, 순환 오류를 먼저 보고 무시된 자식 아래까지 찾음.
 - 개정 37(2026-12-22): SR4c1 구현 — 활성 경로와 frame 경계, 연결 풀기, 완료 전파(10.9절). `NextState`가 Subtree 형제를 건너뛰지 않음과 Subtree 전환 Warning 문구를 UE에 맞게 정정. `StateTreeScheduledTick::Sleep`을 `Sleeping`으로 개명(9.13절 — 정책 검사가 OS `Sleep` 호출로 본다). 3–7장 반영.
 - 개정 36(2026-12-22): SR4c 여러 frame·Subtree·Linked 상태 설계(10.9절, SRD81–SRD84) — 활성 경로 하나와 frame 경계, 선택·완료 전파, 연결 상태의 매개변수. SR4c1(실행)과 SR4c2(매개변수)로 나눈다.

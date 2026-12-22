@@ -259,7 +259,7 @@ patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 
 **매개변수에 든 property ref(SR4c2b)**
 
 - 연결 상태의 매개변수에 든 property ref는 부르는 쪽의 값을 가리킨다. Subtree 안의 노드 ref가 그 ref에 묶이면 부르는 frame에서 푼다.
-- `StateTreePropertyRef`의 기대 형식은 C++ 선언이 주고 저장하지 않으므로 묶음의 서술로는 쓸 수 없다. 묶음에는 형식을 저장하는 다른 struct(UE `FStateTreeBlueprintPropertyRef`에 해당)를 둔다. 세부는 착수 때 8.7절에 더한다. 그 전에는 매개변수에 든 ref가 지금처럼 Unsupported Error다.
+- `StateTreePropertyRef`의 기대 형식은 C++ 선언이 주고 저장하지 않으므로 묶음의 서술로는 쓸 수 없다. 묶음에는 형식을 저장하는 다른 struct(UE `FStateTreeBlueprintPropertyRef`에 해당)를 둔다. 이름은 `StateTreeParameterRef`이고 세부는 8.7절에 있다.
 
 | 번호 | 결정 | 까닭 |
 |---|---|---|
@@ -267,6 +267,7 @@ patrolOpen->parameterOverrides = {speedId};      // Speed만 바꾼다. Door는 
 | SRD82 | 활성 경로는 32개, frame은 8개까지다 | UE는 frame 수를 막지 않고 배열을 늘린다. 실행 중 할당을 없애고 agent 하나의 크기를 묶는다. 넘으면 Error로 알린다 |
 | SRD83 | fallback은 대상의 frame을 찾았으면 늘 쓴다 | UE는 찾은 frame이 첫 frame이고 소스가 더 깊으면 fallback을 건너뛴다. `TargetFrameID`를 한 frame 늦게 정하는 구현의 결과이고, 주석이 말하는 뜻(새 frame을 고를 때만 뺀다)과 다르다 |
 | SRD84 | 맞지 않는 override는 Warning 뒤 기본값이다 | UE는 편집기가 조용히 지운다. Subtree의 매개변수를 고친 뒤 부르는 쪽을 열지 않아도 컴파일은 되고, 빠진 값은 보인다 |
+| SRD85 | 매개변수에 든 ref는 별도 struct이고, 그것을 소스로 하는 참조는 늘 간접이다 | 노드 ref의 기대 형식은 C++ 선언의 정적 표라 에셋에 남지 않는다. 간접으로 통일하면 노드를 매개변수보다 먼저 푸는 순서와 상관없고 frame마다 다른 규칙이 없다. 값 하나를 더 읽을 뿐이다 |
 
 **시험**
 

@@ -245,7 +245,39 @@ binding 컴파일이 대상 경로의 끝 값 형식이 `StateTreePropertyRef`�
 - 컴파일은 번호를 instance 기본값(template 자리)의 ref 값에 써 넣는다. instance 자리는 기본값의 사본이라 실행 중 따로 할 일이 없다. 묶이지 않은 Optional ref는 번호가 무효다. 첫 단계 ref와 묶는 ref는 번호를 먼저 지우므로, 실행 중 값을 에셋 기본값에 대입해 옛 번호가 남아 있어도 된다. 묶지 않은 안쪽 ref는 지우지 않으므로 그런 값을 기본값으로 쓰지 않는다.
 - **연쇄**: 소스가 ref면 새 칸을 만들지 않고 소스 ref가 받은 번호를 쓴다. 참조는 노드 번호 순으로 푼다. 노드 번호는 evaluator → 전역 task → 상태 task(깊이 우선) → condition 순(3.7절)이고 소스는 evaluator·task뿐이므로, 볼 수 있는 소스 ref는 늘 먼저 풀려 있다. 아니면 Fatal(내부 오류)이다. 소스 ref가 묶이지 않았으면 대상이 Optional일 때 대상도 무효로 두고, 아니면 Error `... referenced {Source} is not bound`다. 소스 ref의 binding이 오류로 풀리지 않은 때도 같은 Error가 이어서 나온다(UE는 첫 오류에서 멈춘다).
 - 연쇄의 형식 비교는 UE와 다르다. UE `ArePropertyRefsCompatible`은 pin 형식 하나로 비교해 여러 형식을 받는 ref끼리는 늘 맞다고 본다. Rocks는 소스 ref가 받는 형식을 대상이 모두 받아야 하므로 실행 중 형식이 어긋나지 않는다.
-- 부모 frame으로 건너가는 연쇄(연결 상태의 매개변수에 든 ref)는 SR4다.
+- 부모 frame으로 건너가는 연쇄(연결 상태의 매개변수에 든 ref)는 아래 SR4c2b다.
+
+**매개변수에 든 ref(SR4c2b)**
+
+매개변수로 "값이 있는 자리"를 넘긴다. 부르는 쪽이 자리를 정하고, Subtree 안의 노드가 그 자리를 읽고 쓴다.
+
+예: "체력 회복" Subtree가 부르는 쪽이 정한 체력 값을 고친다.
+
+```cpp
+// Subtree와 연결 상태의 매개변수: 멤버 Health, 종류 Struct, 형식 StateTreeParameterRef.
+StateTreeParameterRef health = StateTreeParameterRef::To<float>();
+// 연결 상태: 대상 {linked->parametersId, "Health"} ← 소스 {rootTask.id, "health"}(출력 멤버)
+// Subtree 안의 노드: 대상 {healTask.id, "target"} ← 소스 {subtree->parametersId, "Health"}
+```
+
+- `StateTreeParameterRef`(UE `FStateTreeBlueprintPropertyRef`)는 가리킬 형식을 값으로 저장한다: `valueType`(`StateTreeRefValueType` — 묶음 값 종류와 같은 목록), `typeId`(enum·struct·대상 클래스), `isArray`, `optional`. 번호는 저장하지 않는다. 형식은 하나뿐이다. 여러 형식을 받는 것은 노드의 `StateTreePropertyRef`만 한다(UE와 같다).
+- 매개변수 묶음의 최상위 멤버로만 쓴다. 노드 instance에 두고 묶으면 Error `... parameter reference {Path} can only be used in parameters`다. 묶음에 `StateTreePropertyRef`를 두면 형식이 저장되지 않으므로 지금처럼 Unsupported Error다.
+- 전역 매개변수에 든 ref는 채울 부모가 없다. 소스로 쓰면 Unsupported Error다. 연결 에셋(SR4d)이 푼다.
+
+| 대상 | 소스 | 결과 |
+|---|---|---|
+| 상태 매개변수의 ref | 8.7절 표의 가리킬 수 있는 소스 | 그 자리의 참조 |
+| 상태 매개변수의 ref | 노드의 ref | 그 ref의 번호. 이미 풀려 있다(노드를 먼저 푼다) |
+| 노드의 ref, 상태 매개변수의 ref | 볼 수 있는 상태·Subtree 매개변수의 ref | **간접 참조**: 그 매개변수 자리를 가리키고 `indirect`를 켠다 |
+
+- 간접 참조는 실행 중 매개변수 자리에 든 ref의 번호를 읽어 그 참조로 이어 간다. UE는 Subtree·전역 매개변수일 때만 이렇게 하고 같은 frame의 상태 매개변수는 컴파일 때 번호를 나눈다. Rocks는 매개변수에 든 ref면 모두 간접이다(SRD85).
+- 자리 handle은 상태로 찾으므로(10.9절 활성 경로) 이어 갈 때 frame을 바꿀 필요가 없다. 한 번 이어 갈 때마다 자리가 활성 경로의 앞쪽으로 가므로 끝난다.
+- 연결 상태의 ref 번호는 그 상태의 기본값 자리에 쓴다. Subtree의 기본값에는 번호가 없으므로 연결 없이 들어가면 그 ref는 묶이지 않은 것이다(`NotReady`). 노드의 `IsBound()`는 참이다.
+- 형식: 대상 ref가 받는 형식에 `StateTreeParameterRef`의 형식이 들어야 한다. 매개변수의 ref에 묶는 소스도 그 형식과 정확히 같아야 한다. 소스가 여러 형식을 받는 노드 ref면 그 형식이 모두 같아야 한다.
+- 연결 상태와 일반 상태의 매개변수에 있는 ref는 Optional이 아니면 묶여야 한다. 아니면 노드와 같은 Error다. UE는 노드만 검사해서 실행 중 조용히 실패한다. Subtree와 전역은 검사하지 않는다(부르는 쪽이 채운다).
+- 묶이지 않은 Optional 매개변수 ref를 노드의 필수 ref에 이으면 Error로 막지 않는다. 어느 연결 상태가 부를지 컴파일이 정할 수 없다. 실행 중 `NotReady`다.
+- 연결 상태의 `parameterOverrides`가 ref 멤버를 가리키면 조용히 건너뛴다. 값이 형식뿐이고 형식은 Subtree가 정한다.
+- 매개변수의 ref를 보통 복사로 묶지 않는다. 대상이나 소스가 매개변수의 ref인데 다른 쪽이 ref가 아니면 형식 Error다.
 
 **실행**
 
