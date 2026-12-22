@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Collision/CollisionShape.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>

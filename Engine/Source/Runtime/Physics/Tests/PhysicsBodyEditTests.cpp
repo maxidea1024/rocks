@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <World/Tests/ComponentEditTestSupport.h>
 
 #include "PhysicsBodyFixture.h"
@@ -6,9 +7,10 @@
 // 미룬 효과로 body를 다시 만들고, 실행 중 API는 body를 그대로 두고 값만 바꾼다.
 #if ROCKS_WITH_EDITOR_DATA
 using namespace rocks;
+namespace physics_body_edit_tests_file {
+
 using namespace physics_test_support;
 using namespace component_edit_test_support;
-namespace physics_body_edit_tests_file {
 
 namespace {
 

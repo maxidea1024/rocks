@@ -39,10 +39,11 @@
 // StaticMeshComponent setter와 SetStaticMesh Mobility, 로드 정보 bounds(UE CalcBounds 손계산),
 // StaticMeshActor, 리플렉션 형태와 저장 왕복(soft 참조).
 using namespace rocks;
+namespace static_mesh_component_tests_file {
+
 #if ROCKS_WITH_EDITOR_DATA
 using namespace component_edit_test_support;
 #endif
-namespace static_mesh_component_tests_file {
 
 namespace {
 

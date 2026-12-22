@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Color.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Meta/Annotations.h>

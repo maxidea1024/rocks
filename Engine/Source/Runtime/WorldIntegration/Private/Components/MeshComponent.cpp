@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAssets/ComponentAssetLoader.h>

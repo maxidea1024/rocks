@@ -5,6 +5,7 @@
 // 시험에서도 돈다.
 #include "PhysicsBodyFixture.h"
 
+#include <Base/Compiler.h>
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Tests/ComponentEditTestSupport.h>

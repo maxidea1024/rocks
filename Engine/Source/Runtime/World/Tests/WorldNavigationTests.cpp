@@ -1,5 +1,6 @@
 // World 내비게이션 접점 시험이다(Docs/Design/Navigation 4.6절 NV2a·4.7절): SetNavigationSystem 상태
 // 규칙, Primitive 내비 관여 기본값·판정, Primitive 바뀜 통지(2.5절 NV4a1).
+#include <Base/Compiler.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
 #include <Collision/CollisionTypes.generated.h>

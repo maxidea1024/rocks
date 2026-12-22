@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
@@ -25,8 +26,9 @@
 // setter, bounds와 크기, 범위 맞춤, 충돌 profile 편집과 undo, profile이 막는 필드.
 #if ROCKS_WITH_EDITOR_DATA
 using namespace rocks;
-using namespace component_edit_test_support;
 namespace world_primitive_edit_tests_file {
+
+using namespace component_edit_test_support;
 
 namespace {
 

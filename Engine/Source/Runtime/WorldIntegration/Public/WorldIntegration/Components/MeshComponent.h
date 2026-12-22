@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Collision/BodyMaterial.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>

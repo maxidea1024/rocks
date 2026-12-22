@@ -399,6 +399,8 @@ TEST(StateTreeBindingObject_StartsFromParameters) {
         CHECK(run.context.Stop() == Status::Stopped);
     }
 
+    // 끝낼 때도 복사하므로(ExitState) 시작 앞의 수와 견준다.
+    const uint32 skippedBefore = logs.Count(LogLevel::Debug, SkippedTemplate);
     StateTreeStartParameters parameters;
     parameters.globalParameters = &given;
     ObjectRun run(tree, built.Value(), tree.scene.env.allocator);
@@ -408,7 +410,7 @@ TEST(StateTreeBindingObject_StartsFromParameters) {
     CHECK(run.Values()->amount == FirstCount);
     CHECK(run.Values()->precise == SecondCount);
     CHECK(run.Values()->count == KeptValue);
-    CHECK(logs.Count(LogLevel::Debug, SkippedTemplate) == 4);
+    CHECK(logs.Count(LogLevel::Debug, SkippedTemplate) == skippedBefore + 1);
     CHECK(logs.Count(LogLevel::Warning, UnreadableTemplate) == 0);
     CHECK(run.context.Stop() == Status::Stopped);
 }

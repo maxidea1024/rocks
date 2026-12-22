@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/EditObjects.h>
@@ -29,8 +30,9 @@
 // undo의 값과 렌더 광원 갱신, Static 광원, 범위 맞춤, 함께 바뀌는 필드, 편집할 수 없는 단위.
 #if ROCKS_WITH_EDITOR_DATA
 using namespace rocks;
-using namespace component_edit_test_support;
 namespace world_light_edit_tests_file {
+
+using namespace component_edit_test_support;
 
 namespace {
 

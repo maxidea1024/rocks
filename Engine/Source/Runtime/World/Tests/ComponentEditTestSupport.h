@@ -2,6 +2,7 @@
 
 // 컴포넌트 필드 편집 시험의 공용 틀이다(Docs/Design/EngineRuntime 24.2.9·24.3.10절). 사용자 편집
 // 경로(EditField)로 값을 쓰고, 편집이 알린 필드로 undo한다.
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
