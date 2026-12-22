@@ -10,15 +10,15 @@ namespace rocks::render {
 namespace {
 
 constexpr usize DepthOfFieldLabelBytes = 96;
-constexpr float CentimetersToMillimeters = 10.0f;
+constexpr float LensCentimetersToMillimeters = 10.0f;
 constexpr LinearColor DepthOfFieldTitleColor{1.0f, 1.0f, 0.0f, 1.0f};
 constexpr LinearColor DepthOfFieldLabelColor{1.0f, 1.0f, 1.0f, 1.0f};
 constexpr LinearColor DepthOfFieldLensColor{0.5f, 0.5f, 1.0f, 1.0f};
 
 // 줄을 위에서 아래로 쌓는다.
-class LabelWriter {
+class DepthOfFieldLabelWriter {
 public:
-    explicit LabelWriter(PostCanvasText& canvas) noexcept : canvas_(canvas) {
+    explicit DepthOfFieldLabelWriter(PostCanvasText& canvas) noexcept : canvas_(canvas) {
     }
 
     void Text(const char* text, LinearColor color = DepthOfFieldLabelColor,
@@ -74,16 +74,16 @@ DepthOfFieldVisualization MakeDepthOfFieldVisualization(const RenderView& view) 
     out.depthBlurRadius = lens.depthBlurRadius;
     out.fieldOfView =
         Vec2(FieldOfViewDegrees(view.tanHalfFov[0]), FieldOfViewDegrees(view.tanHalfFov[1]));
-    out.focalLength = model.focalLength * CentimetersToMillimeters;
+    out.focalLength = model.focalLength * LensCentimetersToMillimeters;
     out.squeeze = model.squeeze;
-    out.sensorSize = Vec2(model.sensorWidth * CentimetersToMillimeters,
-                          model.sensorHeight * CentimetersToMillimeters);
+    out.sensorSize = Vec2(model.sensorWidth * LensCentimetersToMillimeters,
+                          model.sensorHeight * LensCentimetersToMillimeters);
     return out;
 }
 
 uint32 AddVisualizeDepthOfFieldLabels(PostCanvasText& canvas,
                                       const DepthOfFieldVisualization& visualization) noexcept {
-    LabelWriter labels(canvas);
+    DepthOfFieldLabelWriter labels(canvas);
     labels.Text("Visualize Depth of Field", DepthOfFieldTitleColor, VisualizeDepthOfFieldTitleX);
     labels.BlankLine();
     labels.Text("Cinematic DOF (blue is far, green is near, black is in focus)");

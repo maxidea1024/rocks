@@ -32,13 +32,13 @@ TraceScopeName SceneFftPassName("Renderer.BloomSceneFft");
 // 공유 메모리 FFT가 긴 줄(4096)을 담는 데 필요한 byte다.
 constexpr uint32 LongLineBytes = static_cast<uint32>(BloomFftLongLength) * 2 * sizeof(float);
 
-graphics::PipelineBindingNames ReduceBindingNames() noexcept {
+graphics::PipelineBindingNames KernelReduceBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "bloomReduceTarget";
     return names;
 }
 
-graphics::PipelineBindingNames FilterBindingNames() noexcept {
+graphics::PipelineBindingNames KernelFilterBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "bloomFilterTarget";
     return names;
@@ -115,7 +115,7 @@ Result<GraphTexture> AddReduce(const PassContext& context, const PostLensTexture
         constants.reduceShape = {survey.diameter, 0.0f, 0.0f, 0.0f};
         const PostShaderPass& pass = context.opened.kernelReduce[static_cast<uint32>(kind)];
         if (auto added = AddComputeParametersPass(context.graph, context.cache, context.shaders,
-                                                  pass.entry, *pass.map, ReduceBindingNames(),
+                                                  pass.entry, *pass.map, KernelReduceBindingNames(),
                                                   parameters, &constants, GroupsOf(reduced),
                                                   KernelReducePassName, "bloom kernel reduce");
             !added) {
@@ -158,7 +158,7 @@ Result<GraphTexture> AddFilter(const PassContext& context, GraphTexture source, 
     constants.filterSizes = {inputSize.x, inputSize.y, outputSize.x, outputSize.y};
     const PostShaderPass& pass = context.opened.kernelFilter[downsample ? 1 : 0];
     if (auto added = AddComputeParametersPass(context.graph, context.cache, context.shaders,
-                                              pass.entry, *pass.map, FilterBindingNames(),
+                                              pass.entry, *pass.map, KernelFilterBindingNames(),
                                               parameters, &constants, GroupsOf(outputSize),
                                               KernelFilterPassName, "bloom kernel filter");
         !added) {
@@ -231,14 +231,14 @@ Result<void> OpenConvolutionBloom(Allocator& allocator, ShaderSet& shaders,
     ConvolutionBloomShaders opened;
     if (auto passes = OpenPasses(allocator, shaders, BloomKernelReduceComputeType,
                                  shader::ShaderParameterLayoutOf<BloomKernelReduceParameters>(),
-                                 ReduceBindingNames(), opened.kernelReduce);
+                                 KernelReduceBindingNames(), opened.kernelReduce);
         !passes) {
         return passes;
     }
 
     if (auto passes = OpenPasses(allocator, shaders, BloomKernelFilterComputeType,
                                  shader::ShaderParameterLayoutOf<BloomKernelFilterParameters>(),
-                                 FilterBindingNames(), opened.kernelFilter);
+                                 KernelFilterBindingNames(), opened.kernelFilter);
         !passes) {
         return passes;
     }

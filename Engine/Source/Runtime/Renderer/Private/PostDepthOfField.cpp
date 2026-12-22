@@ -1,5 +1,7 @@
 #include <Renderer/PostDepthOfField.h>
 
+#include "PostMath.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
@@ -9,8 +11,11 @@ namespace rocks::render {
 namespace {
 
 using platform::PlatformMath;
+using post_math::DivideRoundUp;
+using post_math::Inside;
+using post_math::Within;
 
-constexpr float MillimetersToCentimeters = 0.1f;
+constexpr float LensMillimetersToCentimeters = 0.1f;
 constexpr float KilometersToCentimeters = 100000.0f;
 constexpr float ReferenceWidth = 1920.0f;
 constexpr float MinSqueeze = 0.1f;
@@ -30,24 +35,8 @@ constexpr float MaxMatteBoxPitch = 90.0f;
 // Petzval만 켠 view의 통 반경(cm)이다. 어떤 조리개도 가리지 않는다.
 constexpr float OpenBarrelRadius = 1000.0f;
 
-int32 DivideRoundUp(int32 value, int32 divisor) noexcept {
-    return (value + divisor - 1) / divisor;
-}
-
-IntVec2 DivideRoundUp(IntVec2 value, int32 divisor) noexcept {
-    return IntVec2(DivideRoundUp(value.x, divisor), DivideRoundUp(value.y, divisor));
-}
-
 int32 CeilToInt(float value) noexcept {
     return static_cast<int32>(PlatformMath::Ceil(value));
-}
-
-bool Inside(float value, float minimum, float maximum) noexcept {
-    return value >= minimum && value <= maximum;
-}
-
-bool Within(int32 value, int32 minimum, int32 maximum) noexcept {
-    return value >= minimum && value <= maximum;
 }
 
 // 거리 흐림의 절반 거리(km)와 반경(1920 폭 픽셀)에 CVar 보정을 건다(UE SceneView.cpp
@@ -175,7 +164,7 @@ DepthOfFieldCocModel MakeDepthOfFieldCocModel(const RenderView& view) noexcept {
     model.renderAspect = static_cast<float>(view.outputSize.x) /
                          static_cast<float>(math::Max(view.outputSize.y, 1)) *
                          lens.aspectRatioScalar;
-    model.sensorWidth = lens.sensorWidth * MillimetersToCentimeters;
+    model.sensorWidth = lens.sensorWidth * LensMillimetersToCentimeters;
     model.sensorHeight = model.sensorWidth / (model.renderAspect / model.squeeze);
     model.focalLength = 0.5f * model.sensorHeight * static_cast<float>(view.invTanHalfFov[1]);
     const bool hasAperture = model.fstop > 0.0f;
@@ -228,7 +217,7 @@ CircleDepthOfField MakeCircleDepthOfField(const RenderView& view) noexcept {
     // 해상도 반경(÷ 4)으로 둔다.
     const float width = static_cast<float>(view.renderSize.x);
     const float focalLength = 0.5f * lens.sensorWidth * static_cast<float>(view.invTanHalfFov[0]);
-    const float focalDistance = lens.focalDistance / MillimetersToCentimeters;
+    const float focalDistance = lens.focalDistance / LensMillimetersToCentimeters;
     const float denominator = view.post.cameraFstop * (focalDistance - focalLength);
     if (denominator != 0.0f && lens.sensorWidth > 0.0f) {
         circle.radius = focalLength * focalLength / denominator * width / lens.sensorWidth * 0.25f;

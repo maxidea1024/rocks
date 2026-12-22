@@ -1,5 +1,7 @@
 #include <Renderer/PostConvolutionBloom.h>
 
+#include "PostMath.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/PostSettings.h>
@@ -9,7 +11,9 @@ namespace rocks::render {
 
 namespace {
 
-constexpr double PercentToFraction = 0.01;
+using post_math::Inside;
+
+constexpr double ScreenPercentToFraction = 0.01;
 constexpr double DiameterToRadius = 0.5;
 // 한 축의 가장 짧은 변환이다(radix-4 단계 하나).
 constexpr int32 MinTransformLength = 4;
@@ -33,10 +37,6 @@ constexpr double KernelFadeRadius = 127.0;
 constexpr double KernelScatterShare = 0.35;
 
 // NaN이면 거짓이다.
-bool Inside(float value, float low, float high) noexcept {
-    return value >= low && value <= high;
-}
-
 bool Positive(float value) noexcept {
     return value >= 0.0f && math::IsFinite(value);
 }
@@ -128,7 +128,7 @@ bool PlanConvolutionBloom(IntVec2 renderSize, const PostSettings& settings,
         DiameterToRadius * (clampScale > 0.0 ? math::Min(support, clampScale) : support);
     const int32 longSide = math::Max(renderSize.x, renderSize.y);
     double fraction =
-        math::Clamp(static_cast<double>(view.screenPercentage) * PercentToFraction, 0.0, 1.0);
+        math::Clamp(static_cast<double>(view.screenPercentage) * ScreenPercentToFraction, 0.0, 1.0);
     int32 longImage = CeilToInt(static_cast<double>(longSide) * fraction);
     if (longImage >= maxLength) {
         // 여백까지 한 번에 변환할 수 있는 크기로 줄인다.

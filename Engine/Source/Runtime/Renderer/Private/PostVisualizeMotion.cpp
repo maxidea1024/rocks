@@ -14,9 +14,9 @@ constexpr uint32 ViewHashMask = 0xffffu;
 constexpr LinearColor MotionBlurLabelColor{1.0f, 1.0f, 0.0f, 1.0f};
 
 // 이름과 값을 한 줄에 쓰며 위에서 아래로 쌓는다.
-class LabelWriter {
+class MotionBlurLabelWriter {
 public:
-    explicit LabelWriter(PostCanvasText& canvas) noexcept : canvas_(canvas) {
+    explicit MotionBlurLabelWriter(PostCanvasText& canvas) noexcept : canvas_(canvas) {
     }
 
     void Text(int32 x, StringView text) noexcept {
@@ -91,7 +91,7 @@ uint32 AddVisualizeMotionBlurLabels(PostCanvasText& canvas,
         return 0;
     }
 
-    LabelWriter labels(canvas);
+    MotionBlurLabelWriter labels(canvas);
     labels.NextLine();
     labels.Text(VisualizeMotionBlurLabelX, "Visualize MotionBlur");
     labels.Value("FrameNo:", StringView("{}"), visualization.frameIndex);

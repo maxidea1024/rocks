@@ -1,5 +1,7 @@
 #include <Renderer/ExposureIlluminance.h>
 
+#include "PostMath.h"
+
 #include <Core/Math/MathUtility.h>
 
 // illuminance 노출의 선택·사각형·CPU 참조다(Docs/Design/Renderer 51.4.6절 PP1f4).
@@ -7,13 +9,11 @@ namespace rocks::render {
 
 namespace {
 
+using post_math::DivideRoundUp;
+
 int32 ClampFactor(int32 factor) noexcept {
     return math::Clamp(factor, MinExposureIlluminanceDownscaleFactor,
                        MaxExposureIlluminanceDownscaleFactor);
-}
-
-int32 DivideRoundUp(int32 value, int32 divisor) noexcept {
-    return (value + divisor - 1) / divisor;
 }
 
 } // namespace

@@ -1,5 +1,7 @@
 #include <Renderer/PostLens.h>
 
+#include "PostMath.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/PostSettings.h>
@@ -10,18 +12,22 @@ namespace rocks::render {
 
 namespace {
 
+using post_math::AllFinite;
+using post_math::Inside;
+using post_math::PercentToFraction;
+using post_math::Within;
+
 // 색수차 식의 상수다(UE PostProcessTonemap.cpp): 빨강·초록·파랑의 파장(nm)과 파장 차이에 곱하는
 // 값이다. 파랑이 제자리다.
 constexpr float RedWavelength = 611.3f;
 constexpr float GreenWavelength = 549.1f;
 constexpr float BlueWavelength = 464.3f;
 constexpr float WavelengthScale = 0.007f;
-constexpr float PercentToFraction = 0.01f;
 // 이보다 화면 끝에 가까운 시작 거리는 배율이 0이다(나누는 값이 0이 된다).
 constexpr float MaxFringeStart = 1.0f - 1.0e-4f;
 
 // sRGB 작업 공간의 휘도 가중이다(셰이더 PostLuminanceWeights와 같다).
-constexpr float LuminanceWeights[3] = {0.2126390059f, 0.7151686788f, 0.0721923154f};
+constexpr float SceneTintLuminanceWeights[3] = {0.2126390059f, 0.7151686788f, 0.0721923154f};
 
 // 내장 grain의 난수(고정 seed)와 이웃 1-2-1 흐리기의 가중 합이다.
 constexpr uint32 GrainSeed = 0x9E3779B9u;
@@ -38,26 +44,6 @@ constexpr float BokehCenter = 0.7f;
 constexpr float BokehRimStart = 0.65f;
 constexpr float BokehRimEnd = 0.9f;
 constexpr float BokehEdgeStart = 0.93f;
-
-bool Within(int32 value, int32 low, int32 high) noexcept {
-    return value >= low && value <= high;
-}
-
-// NaN이면 거짓이다.
-bool Inside(float value, float low, float high) noexcept {
-    return value >= low && value <= high;
-}
-
-template <usize Count>
-bool AllFinite(const float (&values)[Count]) noexcept {
-    for (const float value : values) {
-        if (!math::IsFinite(value)) {
-            return false;
-        }
-    }
-
-    return true;
-}
 
 // 유한하고 음수가 아닌가다.
 bool AllPositive(Span<const float> values) noexcept {
@@ -167,9 +153,9 @@ void ResolveLensSettings(const ViewDesc& desc, bool postProcessing, PostSettings
 }
 
 float SceneColorTintLuminance(const PostLensSettings& lens) noexcept {
-    return lens.sceneColorTint[0] * LuminanceWeights[0] +
-           lens.sceneColorTint[1] * LuminanceWeights[1] +
-           lens.sceneColorTint[2] * LuminanceWeights[2];
+    return lens.sceneColorTint[0] * SceneTintLuminanceWeights[0] +
+           lens.sceneColorTint[1] * SceneTintLuminanceWeights[1] +
+           lens.sceneColorTint[2] * SceneTintLuminanceWeights[2];
 }
 
 FringeScales ComputeFringeScales(const PostLensSettings& lens) noexcept {

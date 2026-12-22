@@ -2,6 +2,7 @@
 
 #include "ComputeParametersPass.h"
 #include "PostLensFlarePasses.h"
+#include "PostMath.h"
 #include "PostPassHelpers.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -25,6 +26,7 @@ namespace rocks::render {
 
 namespace {
 
+using post_math::PercentToFraction;
 using post_pass::BilinearSampler;
 using post_pass::CreateTarget;
 using post_pass::GroupsOf;
@@ -33,7 +35,6 @@ using post_pass::OpenPass;
 TraceScopeName LensFlareBlurPassName("Renderer.LensFlareBlur");
 TraceScopeName LensFlareCompositePassName("Renderer.LensFlareComposite");
 
-constexpr float PercentToFraction = 0.01f;
 // 흐린 그림은 화면을 반으로 줄인 것이라 상의 배율은 2, 넓이는 ¼이다(UE GuardBandScale).
 constexpr float GuardScale = 2.0f;
 constexpr float GuardAreaInverse = 1.0f / (GuardScale * GuardScale);
@@ -51,7 +52,7 @@ graphics::PipelineBindingNames CompositeBindingNames() noexcept {
     return names;
 }
 
-uint32 HalfBits(float value) noexcept {
+uint32 ClampedHalfBits(float value) noexcept {
     return platform::PlatformMath::FloatToHalf(math::Clamp(value, -MaxHalf, MaxHalf));
 }
 
@@ -279,8 +280,9 @@ LensFlareCompositeConstants MakeLensFlareCompositeConstants(const PostLensSettin
         const float scale = (flare.position * PositionScale - PositionScale * 0.5f) * GuardScale;
         const bool drawn = math::Abs(scale) >= MinFlareScale;
         inverse[index] = drawn ? 1.0f / scale : 1.0f;
-        redGreen[index] = drawn ? HalfBits(flare.color[0]) | (HalfBits(flare.color[1]) << 16u) : 0u;
-        blue[index] = drawn ? HalfBits(flare.color[2]) : 0u;
+        redGreen[index] =
+            drawn ? ClampedHalfBits(flare.color[0]) | (ClampedHalfBits(flare.color[1]) << 16u) : 0u;
+        blue[index] = drawn ? ClampedHalfBits(flare.color[2]) : 0u;
     }
 
     constants.flareInverseScales0 = {inverse[0], inverse[1], inverse[2], inverse[3]};

@@ -11,7 +11,7 @@ namespace {
 // 그림 한 픽셀을 이루는 가로 표본 수다(UE DownsampleFactor).
 constexpr int32 ScopeSamples = 4;
 constexpr int32 LabelHeight = 8;
-constexpr usize LabelBytes = 16;
+constexpr usize ColorGradingLabelBytes = 16;
 constexpr float SmallestLabelValue = 0.001f;
 constexpr LinearColor LabelColor{1.0f, 1.0f, 1.0f, 1.0f};
 
@@ -57,7 +57,7 @@ uint32 AddColorScopeLabels(PostCanvasText& canvas, const ColorScopeLayout& layou
         // 아래 끝 글자는 선 위, 위 끝 글자는 선 아래, 나머지는 선 가운데다.
         const int32 line = (last - tick) * layout.paradeSize.y / last;
         const int32 offset = tick == 0 ? -LabelHeight : tick == last ? 0 : -LabelHeight / 2;
-        char storage[LabelBytes];
+        char storage[ColorGradingLabelBytes];
         FixedStringBuilder text{Span<char>(storage)};
         // 부호 자리를 비워 숫자를 맞춘다(UE "% 0.2f").
         if (text.TryAppendFormat(value < 0.0f ? "{:.2f}" : " {:.2f}", value).IsOk()) {

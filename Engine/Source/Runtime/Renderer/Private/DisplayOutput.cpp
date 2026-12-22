@@ -1,5 +1,7 @@
 #include <Renderer/DisplayOutput.h>
 
+#include "PostMath.h"
+
 #include <Core/Math/MathUtility.h>
 
 // 표시 출력 설정의 규칙이다(Docs/Design/Renderer 51.8.15절 PP5d1).
@@ -7,9 +9,7 @@ namespace rocks::render {
 
 namespace {
 
-bool Inside(float value, float low, float high) noexcept {
-    return value >= low && value <= high;
-}
+using post_math::Inside;
 
 // 원색 셋이 만드는 삼각형의 넓이(두 배)다. 유한하지 않은 값이 있으면 NaN이나 무한대다.
 double GamutArea(const ColorChromaticities& gamut) noexcept {

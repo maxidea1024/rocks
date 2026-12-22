@@ -2,6 +2,7 @@
 
 #include "ComputeParametersPass.h"
 #include "PostDepthOfFieldPass.h"
+#include "TemporalResolveFlags.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -31,13 +32,7 @@ TraceScopeName DepthOfFieldDilatePassName("Renderer.DepthOfFieldCocDilate");
 TraceScopeName DepthOfFieldDownsamplePassName("Renderer.DepthOfFieldDownsample");
 TraceScopeName DepthOfFieldReducePassName("Renderer.DepthOfFieldReduce");
 
-// DepthOfFieldTemporal.rsf의 표지 bit와 양자화 프레임 주기다.
-constexpr uint32 TemporalFlagCut = 1;
-constexpr uint32 TemporalFlagExposure = 2;
-constexpr uint32 TemporalFlagNoVelocity = 4;
-constexpr uint32 TemporalQuantizationPeriod = 8;
-
-graphics::PipelineBindingNames SetupBindingNames() noexcept {
+graphics::PipelineBindingNames CocSetupBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "dofFullTarget";
     names.writableTextures[1] = "dofHalfTarget";
@@ -66,7 +61,7 @@ graphics::PipelineBindingNames DownsampleBindingNames() noexcept {
     return names;
 }
 
-graphics::PipelineBindingNames ReduceBindingNames() noexcept {
+graphics::PipelineBindingNames CocReduceBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "dofReduceColorTarget";
     names.writableTextures[1] = "dofReduceCocTarget";
@@ -139,7 +134,7 @@ Result<void> OpenDepthOfField(Allocator& allocator, ShaderSet& shaders,
     DepthOfFieldShaders opened;
     if (auto setup = OpenPasses(allocator, shaders, DepthOfFieldSetupComputeType,
                                 shader::ShaderParameterLayoutOf<DepthOfFieldSetupParameters>(),
-                                SetupBindingNames(), opened.setup);
+                                CocSetupBindingNames(), opened.setup);
         !setup) {
         return setup;
     }
@@ -177,7 +172,7 @@ Result<void> OpenDepthOfField(Allocator& allocator, ShaderSet& shaders,
 
     if (auto reduce = OpenPasses(allocator, shaders, DepthOfFieldReduceComputeType,
                                  shader::ShaderParameterLayoutOf<DepthOfFieldReduceParameters>(),
-                                 ReduceBindingNames(), opened.reduce);
+                                 CocReduceBindingNames(), opened.reduce);
         !reduce) {
         return reduce;
     }
@@ -245,7 +240,7 @@ AddDepthOfFieldSetupPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
     const DepthOfFieldShaders::Pass& pass =
         opened.setup[DepthOfFieldSetupPermutation(full, half, plan.alpha)];
     if (auto added = AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map,
-                                              SetupBindingNames(), parameters, &constants,
+                                              CocSetupBindingNames(), parameters, &constants,
                                               GroupsOf(half ? plan.gatherSize : plan.fullSize),
                                               DepthOfFieldSetupPassName, "depth of field setup");
         !added) {
@@ -298,9 +293,9 @@ AddDepthOfFieldTemporalPass(RenderGraph& graph, PipelineCache& cache, ShaderSet&
     parameters->dofTemporalExposure.texture = inputs.exposure.IsNull() ? none : inputs.exposure;
     parameters->dofTemporalTarget.view = color.Value().write;
     parameters->dofTemporalCocTarget.view = coc.Value().write;
-    const uint32 flags = (history ? 0u : TemporalFlagCut) |
-                         (inputs.exposure.IsNull() ? 0u : TemporalFlagExposure) |
-                         (inputs.velocity.IsNull() ? TemporalFlagNoVelocity : 0u);
+    const uint32 flags = (history ? 0u : temporal_resolve::FlagCut) |
+                         (inputs.exposure.IsNull() ? 0u : temporal_resolve::FlagExposure) |
+                         (inputs.velocity.IsNull() ? temporal_resolve::FlagNoVelocity : 0u);
     const IntVec2 historyView = history ? previous.viewSize : plan.fullSize;
     DepthOfFieldTemporalConstants constants{};
     constants.temporalClipToPrevClip =
@@ -312,10 +307,10 @@ AddDepthOfFieldTemporalPass(RenderGraph& graph, PipelineCache& cache, ShaderSet&
     constants.temporalJitter = {inputs.jitter.x, inputs.jitter.y,
                                 history ? inputs.preExposure / previous.preExposure : 1.0f,
                                 1.0f / inputs.preExposure};
-    constants.temporalOptions = {math::Clamp(inputs.cocBilateralStrength, 0.0f, 1.0f),
-                                 static_cast<float>(flags),
-                                 static_cast<float>(inputs.frameIndex % TemporalQuantizationPeriod),
-                                 static_cast<float>(plan.divisor)};
+    constants.temporalOptions = {
+        math::Clamp(inputs.cocBilateralStrength, 0.0f, 1.0f), static_cast<float>(flags),
+        static_cast<float>(inputs.frameIndex % temporal_resolve::QuantizationPeriod),
+        static_cast<float>(plan.divisor)};
     const DepthOfFieldShaders::Pass& pass = opened.temporal[DepthOfFieldTemporalPermutation(
         plan.temporalUpsampling, inputs.quality > 0, plan.alpha)];
     if (auto added = AddComputeParametersPass(
@@ -555,7 +550,7 @@ Result<void> AddReduceMips(RenderGraph& graph, const graphics::Device& device, P
         const DepthOfFieldShaders::Pass& pass =
             opened.reduce[DepthOfFieldReducePermutation(first, plan.alpha)];
         if (auto added = AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map,
-                                                  ReduceBindingNames(), parameters, &constants,
+                                                  CocReduceBindingNames(), parameters, &constants,
                                                   GroupsOf(outputSize), DepthOfFieldReducePassName,
                                                   "depth of field reduce");
             !added) {

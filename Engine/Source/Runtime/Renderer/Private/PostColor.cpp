@@ -1,5 +1,7 @@
 #include <Renderer/PostColor.h>
 
+#include "PostMath.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/PostSettings.h>
@@ -11,6 +13,9 @@ namespace rocks::render {
 namespace {
 
 using platform::PlatformMath;
+using post_math::AllFinite;
+using post_math::Inside;
+using post_math::Within;
 
 // 이보다 작은 흰색 균형 차이는 없는 것으로 본다(UE Epsilon).
 constexpr float MinWhiteBalanceOffset = 1.0e-8f;
@@ -23,26 +28,6 @@ constexpr float MinGradeGamma = 1.0e-4f;
 // 이보다 가벼운 LUT는 버리고, 합이 이 이하면 LUT를 쓰지 않는다(UE).
 constexpr float MinLutWeight = 1.0f / 512.0f;
 constexpr float MinLutWeightSum = 0.001f;
-
-bool Within(int32 value, int32 low, int32 high) noexcept {
-    return value >= low && value <= high;
-}
-
-// NaN이면 거짓이다.
-bool Inside(float value, float low, float high) noexcept {
-    return value >= low && value <= high;
-}
-
-template <usize Count>
-bool AllFinite(const float (&values)[Count]) noexcept {
-    for (const float value : values) {
-        if (!math::IsFinite(value)) {
-            return false;
-        }
-    }
-
-    return true;
-}
 
 bool AllFinite(const ColorGradeRange& range) noexcept {
     return AllFinite(range.saturation) && AllFinite(range.contrast) && AllFinite(range.gamma) &&

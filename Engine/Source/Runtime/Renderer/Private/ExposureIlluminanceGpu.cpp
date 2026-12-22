@@ -22,7 +22,7 @@ TraceScopeName ExposureIlluminancePassName("Renderer.ExposureIlluminance");
 // 두 CS의 한 group 폭(셰이더 numthreads(8, 8, 1))이다.
 constexpr uint32 ExposureIlluminanceGroupSide = 8;
 
-graphics::PipelineBindingNames SetupBindingNames() noexcept {
+graphics::PipelineBindingNames IlluminanceSetupBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "illuminanceSetupTarget";
     return names;
@@ -144,9 +144,9 @@ Result<GraphTexture> AddLuminancePass(RenderGraph& graph, PipelineCache& cache, 
                                       inputs.renderSize.x, inputs.renderSize.y};
     constants.illuminanceWeights = WeightsOf(*inputs.exposure);
     constants.illuminanceScales = {colorScale, luminanceScale, clamped ? 1.0f : 0.0f, 0.0f};
-    if (auto added = AddComputeParametersPass(graph, cache, shaders, opened.setupEntry,
-                                              *opened.setupMap, SetupBindingNames(), parameters,
-                                              &constants, GroupsOf(rect), pass, texture);
+    if (auto added = AddComputeParametersPass(
+            graph, cache, shaders, opened.setupEntry, *opened.setupMap,
+            IlluminanceSetupBindingNames(), parameters, &constants, GroupsOf(rect), pass, texture);
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -186,7 +186,7 @@ Result<void> OpenExposureIlluminance(Allocator& allocator, ShaderSet& shaders,
     auto setupMap =
         BuildResourceMap(allocator, shaders, setup.Value(),
                          shader::ShaderParameterLayoutOf<ExposureIlluminanceSetupParameters>(),
-                         SetupBindingNames(), ExposureIlluminanceSetupComputeType.name);
+                         IlluminanceSetupBindingNames(), ExposureIlluminanceSetupComputeType.name);
     if (!setupMap) {
         return Result<void>::Failure(setupMap.Error());
     }

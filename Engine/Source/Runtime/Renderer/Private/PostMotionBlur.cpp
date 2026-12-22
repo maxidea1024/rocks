@@ -1,5 +1,7 @@
 #include <Renderer/PostMotionBlur.h>
 
+#include "PostMath.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Renderer/RenderView.h>
 
@@ -8,9 +10,12 @@ namespace rocks::render {
 
 namespace {
 
+using post_math::Inside;
+using post_math::PercentToFraction;
+using post_math::Within;
+
 // 이보다 작은 세기·최대 길이는 끔이다(UE IsMotionBlurEnabled).
 constexpr float MinMotionBlurValue = 0.001f;
-constexpr float PercentToFraction = 0.01f;
 // 표본이 픽셀 양쪽으로 가므로 한쪽은 움직임의 절반이다.
 constexpr float HalfBlur = 0.5f;
 constexpr float MinRealDeltaTime = 1.0e-8f;
@@ -18,15 +23,6 @@ constexpr float MinRealDeltaTime = 1.0e-8f;
 constexpr float AverageDeltaWeight = 0.1f;
 // 품질 하나마다 느는 표본 상한이다.
 constexpr int32 SamplesPerQuality = 4;
-
-bool Within(int32 value, int32 low, int32 high) noexcept {
-    return value >= low && value <= high;
-}
-
-// NaN이면 거짓이다.
-bool Inside(float value, float low, float high) noexcept {
-    return value >= low && value <= high;
-}
 
 } // namespace
 

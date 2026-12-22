@@ -53,7 +53,7 @@ graphics::PipelineBindingNames TileGatherBindingNames() noexcept {
     return names;
 }
 
-graphics::PipelineBindingNames FilterBindingNames() noexcept {
+graphics::PipelineBindingNames MotionFilterBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "motionBlurFilterTarget";
     return names;
@@ -312,7 +312,7 @@ Result<GraphTexture> AddFilterPass(RenderGraph& graph, PipelineCache& cache, Sha
                                0.0f, 0.0f};
     const PostShaderPass& pass = opened.filter[MotionBlurDirectionsPermutation(plan.directions)];
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, pass.entry, *pass.map, FilterBindingNames(), parameters,
+            graph, cache, shaders, pass.entry, *pass.map, MotionFilterBindingNames(), parameters,
             &constants, GroupsOf(plan.colorSize), MotionBlurFilterPassName, "motion blur filter");
         !added) {
         return ResultType::Failure(added.Error());
@@ -365,7 +365,7 @@ Result<void> OpenMotionBlur(Allocator& allocator, ShaderSet& shaders,
     opened.tileScatter = Move(scatter.Value());
     if (auto filter = OpenPasses(allocator, shaders, MotionBlurFilterComputeType,
                                  shader::ShaderParameterLayoutOf<MotionBlurFilterParameters>(),
-                                 FilterBindingNames(), opened.filter);
+                                 MotionFilterBindingNames(), opened.filter);
         !filter) {
         return filter;
     }
