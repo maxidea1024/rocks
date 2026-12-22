@@ -145,7 +145,7 @@ void ServerLoop::ReportDropped(uint64 now, uint64 dropped) noexcept {
 
     Log::Warning(LogDedicatedServer,
                  "The server fell behind and dropped {Dropped} ticks; the slowest tick took "
-                 "{Milliseconds} ms of {Budget} ms",
+                 "{Milliseconds:.2f} ms of {Budget:.2f} ms",
                  unreportedDrops_, static_cast<double>(maxTickSinceReport_) * 1.0e-6,
                  1000.0 / static_cast<double>(desc_.tickRate));
     lastDropReport_ = now;

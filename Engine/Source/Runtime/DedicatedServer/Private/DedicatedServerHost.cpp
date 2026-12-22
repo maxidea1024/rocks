@@ -219,7 +219,7 @@ int RunServerEngine(const ServerRun& run) noexcept {
     const ServerLoopStats& stats = loop.Stats();
     Log::Info(LogDedicatedServer,
               "{Server} stopped after {Ticks} ticks: {Dropped} dropped, {Overruns} over budget, "
-              "slowest {Milliseconds} ms",
+              "slowest {Milliseconds:.2f} ms",
               StringView(run.desc.name), stats.ticks, stats.droppedTicks, stats.overrunTicks,
               static_cast<double>(stats.maxTickNanoseconds) * 1.0e-6);
     return ran && closed ? ServerExitOk : ServerExitFailed;
