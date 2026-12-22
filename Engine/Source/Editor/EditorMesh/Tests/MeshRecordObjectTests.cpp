@@ -4,6 +4,8 @@
 #include <Animation/AnimationClip.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
 #include <EditorBackend/RegistryEditing.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Material/Material.generated.h>
@@ -31,6 +33,7 @@ namespace mesh_record_object_tests_file {
 
 using namespace rocks;
 using asset_test::AssetEnv;
+using asset_test::FixedId;
 using editor::RegistryEditing;
 using editor::TransactionHistory;
 using editor::TransactionScope;
@@ -50,9 +53,20 @@ struct Fixture {
                RegisterMeshTypes(env.modules).IsOk() && editing.Start().IsOk();
     }
 
+    // 새 패키지의 대표 에셋이다(에셋 Registry는 패키지 밖 객체를 만들지 않는다).
+    template <class T>
+    Result<RootRef<T>> Make() noexcept {
+        auto package = NewPackage(registry, access, FixedId(++packages), PackageKind::Editor);
+        if (!package) {
+            return Result<RootRef<T>>::Failure(package.Error());
+        }
+
+        return registry.NewObject<T>(access, TypeIdOf<T>(), package.Value().Handle(), "");
+    }
+
     template <class T>
     ErrorCode Records() noexcept {
-        auto made = registry.NewObject<T>(access, TypeIdOf<T>(), {}, {});
+        auto made = Make<T>();
         if (!made) {
             return made.Error();
         }
@@ -99,6 +113,7 @@ struct Fixture {
     ObjectRegistry& registry;
     ObjectAccessContext access;
     RegistryEditing editing;
+    uint64 packages = 0;
 };
 
 } // namespace
@@ -126,8 +141,8 @@ TEST(MeshRecordObject_StaticMeshRoundTrip) {
     Fixture fixture(env);
     REQUIRE(fixture.Start());
     ObjectRegistry& registry = fixture.registry;
-    auto mesh = registry.NewObject<StaticMesh>(fixture.access, TypeIdOf<StaticMesh>(), {}, {});
-    auto material = registry.NewObject<Material>(fixture.access, TypeIdOf<Material>(), {}, {});
+    auto mesh = fixture.Make<StaticMesh>();
+    auto material = fixture.Make<Material>();
     REQUIRE(mesh && material);
     const ObjectHandle object = mesh.Value().Handle();
     const ObjectHandle surface = material.Value().Handle();
@@ -165,8 +180,8 @@ TEST(MeshRecordObject_MaterialAndTextureRoundTrip) {
     Fixture fixture(env);
     REQUIRE(fixture.Start());
     ObjectRegistry& registry = fixture.registry;
-    auto material = registry.NewObject<Material>(fixture.access, TypeIdOf<Material>(), {}, {});
-    auto texture = registry.NewObject<Texture2D>(fixture.access, TypeIdOf<Texture2D>(), {}, {});
+    auto material = fixture.Make<Material>();
+    auto texture = fixture.Make<Texture2D>();
     REQUIRE(material && texture);
     const ObjectHandle surface = material.Value().Handle();
     const ObjectHandle image = texture.Value().Handle();
@@ -200,8 +215,7 @@ TEST(MeshRecordObject_KeepsEarlierFieldRecord) {
     REQUIRE(env.Ready());
     Fixture fixture(env);
     REQUIRE(fixture.Start());
-    auto clip = fixture.registry.NewObject<AnimationClip>(fixture.access, TypeIdOf<AnimationClip>(),
-                                                          {}, {});
+    auto clip = fixture.Make<AnimationClip>();
     REQUIRE(clip);
     const ObjectHandle object = clip.Value().Handle();
     TransactionHistory& history = fixture.History();
@@ -249,10 +263,8 @@ TEST(MeshRecordObject_AnimationAdditiveRoundTrip) {
     REQUIRE(env.Ready());
     Fixture fixture(env);
     REQUIRE(fixture.Start());
-    auto clip = fixture.registry.NewObject<AnimationClip>(fixture.access, TypeIdOf<AnimationClip>(),
-                                                          {}, {});
-    auto base = fixture.registry.NewObject<AnimationClip>(fixture.access, TypeIdOf<AnimationClip>(),
-                                                          {}, {});
+    auto clip = fixture.Make<AnimationClip>();
+    auto base = fixture.Make<AnimationClip>();
     REQUIRE(clip && base);
     const ObjectHandle object = clip.Value().Handle();
     const auto is = [&](bool edited) noexcept {
