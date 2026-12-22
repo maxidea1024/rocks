@@ -494,8 +494,14 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
    - **그 밖의 로드.** 그 뒤의 로드(끌어 놓기·새 Actor·머티리얼 교체)는 cut이 아니다. UE의 비동기 로드 완료와 같다.
    - **cut의 범위.** cut은 노출뿐 아니라 TAA·GTAO·SSR 이력을 모두 새로 시작한다. UE 카메라 cut과 같고, 한 프레임이다.
    - **빈 레벨.** 로드가 없으므로 첫 프레임이 곧 cut이다. 새 view의 첫 프레임과 같다.
+   - **STD321 머티리얼 셰이더 컴파일도 기다린다(2026-12-23).** 자원이 준비돼도 셰이더 묶음을 컴파일하는 동안 렌더러는 그 머티리얼을 엔진 기본 머티리얼로 그린다(MaterialSystem 11.6절 MDS7).
+     - 판정: `RenderSceneConnection::IsWaitingForMaterialShaders`. 쓰이는 머티리얼 가운데 자원은 Ready이고 묶음이 기다림인 것이 있으면 참이다. 실패한 묶음은 기다림이 아니다.
+     - `ShellSceneRendering::IsContentLoading`이 이 판정을 함께 본다. 그래서 내용 대기 cut은 제 머티리얼이 처음 그려지는 프레임에 켜지고, self-test 캡처도 그때까지 기다린다.
+     - 컴파일이 끝난 것은 packet의 바뀜이 아니다. 기다리는 동안과 끝난 첫 프레임에 모든 view 공급자에 `NotifyContentChanged`를 보내 다시 그린다. Realtime이 꺼진 viewport도 제 머티리얼로 바뀐다. `ShellSceneConnection::HasPendingWork`도 참이라 유휴 대기가 짧다.
 5. **시험.**
+   - EngineTests: 묶음 상태(기다림·실패·모름·게시)마다 `IsWaitingForMaterialShaders`를 본다.
    - EditorTests(`SceneViewRegistry`):
+     - 내용 바뀜 알림은 모든 공급자에 간다.
      - 질의가 로드 중이면 cut이 없다.
      - 로드가 끝난 첫 채우기에 cut이 켜진다.
      - 받아들인 뒤에는 cut이 없다.

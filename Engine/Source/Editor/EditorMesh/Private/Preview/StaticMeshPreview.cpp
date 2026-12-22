@@ -35,7 +35,7 @@ constexpr TextLiteral StaticMeshPreviewFailedText =
         "The mesh could not be shown. See the Output Log for details.");
 constexpr StringView StaticMeshPreviewCaptureName = "StaticMeshPreview.ppm";
 constexpr StringView StaticMeshPreviewTopCaptureName = "StaticMeshPreviewTop.ppm";
-// self-test가 메시·셰이더 준비를 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
+// self-test가 메시·머티리얼 셰이더 준비를 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
 constexpr double StaticMeshPreviewReadySeconds = 300.0;
 
 } // namespace
