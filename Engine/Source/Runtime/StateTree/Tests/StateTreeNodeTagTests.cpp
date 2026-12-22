@@ -2,6 +2,7 @@
 #include "StateTreeNodeTestSupport.h"
 #include "StateTreeTagTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <StateTree/Conditions/StateTreeTagMatchCondition.generated.h>
 #include <StateTree/Conditions/StateTreeTagMatchCondition.h>
 #include <StateTree/Conditions/StateTreeTagQueryCondition.generated.h>
