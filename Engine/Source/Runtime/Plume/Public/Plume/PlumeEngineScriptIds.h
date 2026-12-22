@@ -361,6 +361,19 @@ inline constexpr AssetId PlumeEngineScriptSpawnRateId{
 inline constexpr Guid PlumeEngineScriptSpawnRateVersionId{0x118640eb38cd4367ull,
                                                           0xb2aaa7f794420d5dull};
 
+// 이미터 수명 주기 모듈과 상태 함수(Functions/Emitter/·Modules/Emitter/ — 06.12.24절 PU4f5c)다.
+// Emitter Change State: 출처 우선순위와 끝난 상태를 지켜 이미터 실행 상태를 바꾼다.
+inline constexpr AssetId PlumeEngineScriptEmitterChangeStateId{
+    Guid{0x0cb198e3840f4b87ull, 0xaac7da07014c85a9ull}};
+inline constexpr Guid PlumeEngineScriptEmitterChangeStateVersionId{0x38565cc4a4cf4c0dull,
+                                                                   0xa413a3aba4e18c2aull};
+
+// Emitter State: 이미터 나이·반복·규모 판정·실행 상태를 관리한다.
+inline constexpr AssetId PlumeEngineScriptEmitterStateId{
+    Guid{0x405ce537458e47b7ull, 0x8ffa9cd1ac224165ull}};
+inline constexpr Guid PlumeEngineScriptEmitterStateVersionId{0xf9d6c2ea40a34dc7ull,
+                                                             0x87acfbfdd94ff960ull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
@@ -369,6 +382,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDragVelocityId, PlumeEngineScriptDragVelocityVersionId,
      "/Engine/Plume/Functions/Drag/DragVelocity",
      "SourceArt/Plume/Functions/Drag/DragVelocity.rplumescript"},
+    {PlumeEngineScriptEmitterChangeStateId, PlumeEngineScriptEmitterChangeStateVersionId,
+     "/Engine/Plume/Functions/Emitter/EmitterChangeState",
+     "SourceArt/Plume/Functions/Emitter/EmitterChangeState.rplumescript"},
     {PlumeEngineScriptGetRandomInfoId, PlumeEngineScriptGetRandomInfoVersionId,
      "/Engine/Plume/Functions/GetRandomInfo",
      "SourceArt/Plume/Functions/GetRandomInfo.rplumescript"},
@@ -497,6 +513,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptRemapRangeId, PlumeEngineScriptRemapRangeVersionId,
      "/Engine/Plume/Functions/V2/RemapRange",
      "SourceArt/Plume/Functions/V2/RemapRange.rplumescript"},
+    {PlumeEngineScriptEmitterStateId, PlumeEngineScriptEmitterStateVersionId,
+     "/Engine/Plume/Modules/Emitter/EmitterState",
+     "SourceArt/Plume/Modules/Emitter/EmitterState.rplumescript"},
     {PlumeEngineScriptSpawnBurst_InstantaneousId,
      PlumeEngineScriptSpawnBurst_InstantaneousVersionId,
      "/Engine/Plume/Modules/Emitter/SpawnBurst_Instantaneous",

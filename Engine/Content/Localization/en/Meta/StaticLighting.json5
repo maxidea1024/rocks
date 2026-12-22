@@ -40,6 +40,10 @@
       "source": "Input Fingerprint",
       "context": "rocks::LightBakeLightEntry::inputFingerprint DisplayName"
     },
+    "2eaedb93-f107-630b-603f-bfd712f8522f": {
+      "source": "Baked Settings",
+      "context": "rocks::LevelLightingData::bakedSettings DisplayName"
+    },
     "2f49de09-23b4-1ac8-5204-b093709ce83a": {
       "source": "Input Fingerprint",
       "context": "rocks::LightmapInstanceEntry::inputFingerprint DisplayName"
@@ -156,6 +160,10 @@
       "source": "Atlas",
       "context": "rocks::LightmapInstanceEntry::atlas DisplayName"
     },
+    "8e6262a3-e526-0295-f494-bfdfd2b54be3": {
+      "source": "Baked Backend",
+      "context": "rocks::LevelLightingData::bakedBackend DisplayName"
+    },
     "8e749647-fbd8-70a4-2cd0-890a3d2750b7": {
       "source": "Volume Lightmap Entry",
       "context": "rocks::VolumeLightmapEntry DisplayName"
@@ -195,6 +203,10 @@
     "9c94006c-937c-0e10-d016-232a0469718e": {
       "source": "Lightmap",
       "context": "Category Lightmap"
+    },
+    "a20348a2-51f9-d9fd-cab9-e5b53a9ea6fc": {
+      "source": "Baked Quality",
+      "context": "rocks::LevelLightingData::bakedQuality DisplayName"
     },
     "a6b01bee-43b0-ad7a-09e8-d3168af4bd93": {
       "source": "Bounds",

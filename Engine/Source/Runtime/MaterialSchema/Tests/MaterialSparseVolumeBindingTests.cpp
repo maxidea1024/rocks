@@ -7,8 +7,9 @@
 #include <MaterialSchema/MaterialTextureSlot.h>
 #include <TestSupport/Test.h>
 
-// SVT4a 시험이다(Docs/Design/Renderer 48.10절 2): SVT slot 자원 이름(접미 넷·번호 자리수·접미 없는
-// 판), SparseVolumeTexture 종류(7) 검증 — texture 번호는 sparseVolumeTextures 표 안, 종류 8 거부.
+// SVT4a 시험이다(Docs/Design/Renderer 48.10절 2): SVT slot 자원 이름(접미 여섯·번호 자리수·접미
+// 없는 판), SparseVolumeTexture 종류(7) 검증 — texture 번호는 sparseVolumeTextures 표 안, 종류 8
+// 거부.
 using namespace rocks;
 using namespace rocks::material;
 
@@ -41,6 +42,11 @@ TEST(MaterialSparseVolumeBinding_Names) {
           StringView("MaterialTexture3TileB"));
     CHECK(MaterialTextureName(7, MaterialSamplerSuffix, name) ==
           StringView("MaterialTexture7Sampler"));
+    // tile 샘플러는 텍스처마다 하나다. 가장 긴 이름도 잘리지 않는다.
+    CHECK(MaterialTextureName(2, SparseVolumeTileASamplerSuffix, name) ==
+          StringView("MaterialTexture2TileASampler"));
+    CHECK(MaterialTextureName(4294967295u, SparseVolumeTileBSamplerSuffix, name) ==
+          StringView("MaterialTexture4294967295TileBSampler"));
     CHECK(MaterialTextureName(4294967295u, SparseVolumeUniformsSuffix, name) ==
           StringView("MaterialTexture4294967295Uniforms"));
     // 이름은 NUL로 끝난다(장치 binding 조회가 C 문자열로 읽는 자리가 있다).

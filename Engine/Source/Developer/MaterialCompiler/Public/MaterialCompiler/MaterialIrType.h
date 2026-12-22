@@ -35,7 +35,7 @@ enum class IrScalar : uint8 {
 };
 
 // 텍스처 자원 종류다(UE MCT_Texture2D·TextureCube·Texture2DArray·TextureCubeArray·VolumeTexture·
-// TextureExternal).
+// TextureExternal·SparseVolumeTexture).
 enum class IrTextureKind : uint8 {
     None = 0,
     Texture2D = 1,
@@ -43,8 +43,13 @@ enum class IrTextureKind : uint8 {
     Texture2DArray = 3,
     TextureCubeArray = 4,
     Texture3D = 5,
-    External = 6
+    External = 6,
+    // page table·tile 둘·packed 상수를 묶은 slot이다(6.14절 — 표본은 SparseVolume* 연산만 한다).
+    SparseVolumeTexture = 7
 };
+
+// 마지막 텍스처 종류다(범위 검사).
+inline constexpr IrTextureKind LastIrTextureKind = IrTextureKind::SparseVolumeTexture;
 
 struct IrType {
     IrScalar scalar = IrScalar::Float;
@@ -133,7 +138,7 @@ constexpr IrType IrFloatMatrix(uint8 rows, uint8 columns) noexcept {
 constexpr bool IsValidIrType(IrType type) noexcept {
     if (type.scalar == IrScalar::Texture) {
         return type.components == 1 && type.rows == 1 && type.texture != IrTextureKind::None &&
-               static_cast<uint8>(type.texture) <= static_cast<uint8>(IrTextureKind::External);
+               static_cast<uint8>(type.texture) <= static_cast<uint8>(LastIrTextureKind);
     }
 
     if (type.scalar == IrScalar::Surface || type.scalar == IrScalar::Attributes ||
@@ -170,6 +175,7 @@ constexpr uint8 IrTextureUvComponents(IrTextureKind kind) noexcept {
     case IrTextureKind::TextureCube:
     case IrTextureKind::Texture2DArray:
     case IrTextureKind::Texture3D:
+    case IrTextureKind::SparseVolumeTexture:
         return 3;
     default:
         return 2;
@@ -184,6 +190,7 @@ constexpr uint8 IrTextureGradientComponents(IrTextureKind kind) noexcept {
     case IrTextureKind::TextureCube:
     case IrTextureKind::TextureCubeArray:
     case IrTextureKind::Texture3D:
+    case IrTextureKind::SparseVolumeTexture:
         return 3;
     default:
         return 2;

@@ -30,6 +30,9 @@ namespace rocks {
 // - subsurface profile 표(artifact 주인 번호 공간)와 override를 풀어 칸마다 에셋 id와 값을 복사한다
 //   (profile은 머티리얼의 Hard 참조라 lease와 함께 로드되어 있다 — Renderer 32.6.12절). 칸이
 //   null이거나 풀리지 않으면 Failed다(렌더러는 살아 있는 profile만 받는다).
+// - sparse volume texture 표(BuildMaterialSparseVolumeTextureTable — 번호 공간이 따로다)를 풀어
+//   칸마다 에셋 id를 준다. SVT 사용자와 렌더러 id는 장면 연결이 잡는다(MaterialSystem 6.14절 8항).
+//   그래서 Ready는 SVT를 기다리지 않는다.
 // - 참조 텍스처마다 TextureRenderCache 사용자를 잡고, 모든 텍스처가 handle을 갖거나 끝난
 //   상태(Failed·CpuPlaceholder — handle 없으면 null 참조)가 되면 Ready다.
 //
@@ -91,7 +94,7 @@ private:
     struct Storage {
         explicit Storage(Allocator& allocator) noexcept
             : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
-              textures(allocator), profiles(allocator) {
+              textures(allocator), profiles(allocator), sparseVolumeTextureAssets(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
@@ -103,6 +106,8 @@ private:
         Array<render::RenderTextureRef> textures;
         // subsurface profile 칸·override다(MaterialRenderInfo::subsurfaceProfileAssets).
         MaterialProfileTable profiles;
+        // SVT 표 칸마다 에셋이다(MaterialRenderInfo::sparseVolumeTextureAssets).
+        Array<AssetId> sparseVolumeTextureAssets;
         render::RenderMaterialDesc desc;
     };
 
