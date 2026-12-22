@@ -8,6 +8,7 @@
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
+#include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Render/TerrainHeightmap.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
@@ -25,6 +26,7 @@ using terrain_render_send::SendStep;
 
 namespace {
 
+constexpr uint16 RenderFirstBrushHeight = 36000;
 constexpr uint16 RenderBrushHeight = 40000;
 constexpr IntVec2 RenderOwnerBase{0, 0};
 constexpr IntVec2 RenderRegionBase{OpsQuads, 0};
@@ -98,15 +100,18 @@ TEST(TerrainEditor_MergeRenderDataAfterOpenAndBrush) {
     REQUIRE(rig.Tick(merge));
     CHECK(rig.scene.callCount == from);
 
-    // region 안쪽 정점 하나를 올리면 region component만 텍스처 사각형을 올린다.
+    // 첫 붓은 기본 법선인 이웃의 경계도 바꾼다. 둘째 붓은 region 안쪽만 바꾸므로 region
+    // component만 텍스처 사각형을 올린다.
     TerrainDiscardChangeSink sink;
     TerrainVertexRect rect;
     rect.min = IntVec2(OpsQuads + OpsQuads / 2, OpsQuads / 2);
     rect.max = rect.min;
-    REQUIRE(rig.editor.WriteHeights(sink, OpsUpper, rect, RenderBrushHeight));
-    REQUIRE(scene.Subsystem().RequestMerge(OpsTerrainGuid(), scene.regionComponent,
-                                           TerrainMergeKind::Heightmap));
-    {
+    const uint16 heights[] = {RenderFirstBrushHeight, RenderBrushHeight};
+    for (const uint16 height : heights) {
+        from = rig.scene.callCount;
+        REQUIRE(rig.editor.WriteHeights(sink, OpsUpper, rect, height));
+        REQUIRE(scene.Subsystem().RequestMerge(OpsTerrainGuid(), scene.regionComponent,
+                                               TerrainMergeKind::Heightmap));
         auto unrecorded = rig.editor.History().BeginUnrecorded();
         REQUIRE(unrecorded);
         REQUIRE(merge.ProcessPending());
@@ -117,7 +122,8 @@ TEST(TerrainEditor_MergeRenderDataAfterOpenAndBrush) {
     CHECK(region->desc.localBounds.extent.z > 0.0);
     CHECK(rig.scene.Count(SendCall::AddTexture, from) == 0);
     CHECK(rig.scene.Count(SendCall::AddComponent, from) == 0);
-    CHECK(rig.scene.Count(SendCall::UpdateComponent, from) == 1);
+    // 경계 필드 쓰기(AfterEdit)와 새 상자가 한 번씩 보낸다.
+    CHECK(rig.scene.Count(SendCall::UpdateComponent, from) == 2);
     int32 mips = 0;
     REQUIRE(
         world.With<TerrainComponent>(scene.regionComponent, [&](TerrainComponent& value) noexcept {
@@ -145,8 +151,14 @@ TEST(TerrainEditor_MergeRenderResendsAfterUndoAndRegionSync) {
     REQUIRE(rig.editor.History().Undo());
     CHECK(rig.scene.Find(RenderOwnerBase)->desc.forcedLod == -1);
 
-    // 주인의 상속 값이 region component까지 간다.
+    // 주인의 상속 값을 region에 복사하면 region component까지 간다.
     REQUIRE(rig.EditInt(ObjectTypeIdOf<Terrain>(), scene.owner, "maxLodLevel", 0));
+    {
+        TransactionScope scope(rig.editor.History(), "Copy Terrain Settings");
+        const ObjectHandle regions[] = {scene.region};
+        REQUIRE(CopyTerrainSharedProperties(world, scene.owner, regions));
+    }
+
     REQUIRE(rig.scene.Find(RenderRegionBase) != nullptr);
     CHECK(rig.scene.Find(RenderRegionBase)->desc.lastLodIndex == 0);
     CHECK(rig.scene.Count(SendCall::RemoveComponent) == 0);

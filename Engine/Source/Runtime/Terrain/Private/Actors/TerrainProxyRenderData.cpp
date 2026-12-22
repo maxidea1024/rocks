@@ -93,6 +93,12 @@ TerrainRenderCopyReadHeightmaps(ByteReader& reader,
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
+        // 가장 큰 mip이 남은 byte에 들어야 한다. 그러면 사슬 크기의 합이 usize를 넘지 않는다.
+        if (static_cast<usize>(width) * static_cast<usize>(height) >
+            reader.Remaining() / TerrainHeightmap::BytesPerTexel) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
         const Span<const uint8> bytes =
             reader.Take(TerrainHeightmap::MipChainByteSize(IntVec2(width, height), mips));
         if (reader.Failed()) {

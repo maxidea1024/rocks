@@ -165,9 +165,9 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
 
 - **렌더 예약.** `TerrainWorldSubsystem`이 지형마다 병합 예약과 따로 든다(에디터 데이터 빌드).
   - 종류 둘: proxy의 Structure(배치와 텍스처를 모두 다시 만듦)와 component의 Heightmap(그 영역만 갱신). 같은 proxy에 Structure가 있으면 Heightmap은 버린다. 자리가 없는 component의 Heightmap은 그 proxy의 Structure로 바꾼다.
-  - API: `RequestRenderData(guid, proxy)`, `RequestRenderHeightmap(guid, component)`, `TakeRenderRequests(guid, out)`, `RestoreRenderRequests(guid, requests)`, `HasRenderRequests(guid)`, `RenderRequestSerial()`. `PurgeGone`·`DropProxy`·component 해제가 예약도 지운다.
+  - API: `RequestRenderData(guid, proxy)`, `RequestRenderHeightmap(guid, component)`, `TakeRenderRequests(guid, out)`, `RestoreRenderRequests(guid, requests)`, `HasRenderRequests(guid)`, `RenderRequestSerial()`. `PurgeGone`·`DropProxy`·component 해제가 예약도 지운다. component가 빠지면 남은 proxy에 Structure를 건다.
   - `RenderRequestSerial`은 새 예약마다 커지는 World 하나의 번호다. 되돌리기(`RestoreRenderRequests`)는 올리지 않는다.
-  - 거는 곳: 지형 색인에 component가 들고 날 때와 편집 소스를 바꿀 때 Structure, `NotifyMergedDataChanged`의 Heightmap 종류가 Heightmap이다. 병합은 법선만 바뀐 이웃에도 이 통지를 보내므로 이웃 법선도 갱신된다.
+  - 거는 곳: 지형 색인에 component가 들고 날 때와 편집 소스를 바꿀 때 Structure, `NotifyMergedDataChanged`의 Heightmap 종류가 Heightmap이다. 병합은 법선 값이 바뀐 이웃에만 이 통지를 보낸다. 그래서 안쪽만 고친 붓은 그 component만 올리고, 경계에 닿은 붓은 이웃도 올린다.
 - **`TerrainWorldRenderData::Process(world, terrainGuid)`**. 지형 전체 편집 묶음(`TerrainWorldEdit::Open`)을 열지 않고 component마다 병합 결과를 빌려 읽는다. 편집 소스나 병합 결과가 없는 component는 그 component만 건너뛰고(Warning 한 번, 다시 예약하지 않는다) 나머지를 만든다.
   - 실패한 proxy·component는 Error를 남기고 예약을 되돌린다. 나머지는 이어서 처리하고 첫 오류를 돌려준다.
   - Structure: 그 proxy의 component(병합 결과가 있는 것) 칸을 감싸는 사각형이 `TerrainHeightmapSharing`의 묶음 격자다. component가 하나라도 놓이는 텍스처만 만든다. 병합 결과가 없는 component의 자리는 비운다.
@@ -181,7 +181,9 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
   1. 넘어온 mip 사슬의 크기를 검사한다. 2. CPU 사슬에 복사한다(할당 없음 — 실패하지 않는다). 3. handle이 있으면 mip마다 `UpdateTextureRegion`을 부른다. 4. 상자나 LOD 오차가 마지막에 보낸 값과 다르면 `UpdateComponent`를 부른다.
   - 3이 실패하면 CPU는 새 값이고 lane은 섞인 상태다. Error를 남기고 그 component의 Heightmap 예약을 되돌린다(다시 처리하면 모든 mip을 다시 올린다).
 - **Tryout.** Tryout World에는 병합 처리기가 없다(편집 World 서비스 전용). 렌더 자료는 `TerrainProxy`의 native 편집 데이터 hook 짝이 복제한다: 용도 Tryout일 때만 heightmap(크기·mip 사슬)과 component 자리(`sectionBase`로 찾는다)를 쓰고, 읽는 쪽이 component에 넣는다. 다른 용도에서는 아무것도 쓰지 않는다(편집 World가 예약으로 다시 만든다).
-  - 읽기는 World 등록 전이라 component를 찾을 수 없다. proxy가 자리를 `sectionBase`별로 들고 있다가(`TerrainPendingHeightmapSlot`), component가 등록될 때(`TerrainComponent::OnRegister`) 자기 자리를 가져간다. 그래서 첫 Render 상태가 바로 보낸다. 가져간 자리가 그 component에 맞지 않으면 Error를 남기고 자료 없이 등록한다.
+  - 읽기는 World 등록 전이라 component를 찾을 수 없다. proxy가 자리를 `sectionBase`별로 들고 있다가(`TerrainPendingHeightmapSlot`), component가 등록될 때(`TerrainComponent::OnRegister`) 자기 자리를 가져간다. 그래서 첫 Render 상태가 바로 보낸다. 가져간 자리가 그 component에 맞지 않으면 Error를 남기고 자료 없이 등록한다. Actor의 component 등록이 끝나면 남은 자리를 버린다.
+  - hook은 타입에 붙으므로 다른 용도에서도 지형 Actor가 "native 데이터가 있는 노드"로 잡힌다. 레벨 저장에는 Actor마다 0 byte 행이 하나 생긴다. 배치로 펼친 지형의 저장 Warning도 Actor 몫이 하나 더 나온다(같은 지형의 component가 이미 내는 Warning이다). 용도별 hook 판정은 메타 형식을 바꿔야 해서 두지 않는다.
+  - native 레코드 하나는 4 GB까지다. proxy 하나의 mip 사슬이 이를 넘으면 Tryout 시작이 `CapacityExceeded`로 실패한다(큰 지형은 region으로 나눈다).
   - 복제 전에 따로 처리할 예약은 없다: 셸은 편집 World 서비스 Tick(병합 처리기)을 부른 바로 다음에 Tryout을 시작한다. 그 사이 취소한 Transaction은 취소 통지가 처리한다.
 - **메모리.** CPU mip 사슬은 편집 World에서 계속 든다(늦은 연결·다시 연결·Tryout 복제가 읽는다 — UE 에디터도 heightmap 소스를 든다). 8192 × 8192 지형이면 약 358 MB이고 병합 결과와 GPU 사본은 따로다. 쿠킹 게임은 올린 뒤 놓고 다시 필요하면 bulk에서 읽는다(TN12가 정하고 잰다).
 

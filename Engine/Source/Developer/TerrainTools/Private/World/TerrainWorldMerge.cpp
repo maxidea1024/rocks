@@ -387,6 +387,8 @@ void TerrainWorldMergeNormals(TerrainWorldMergeState& state) noexcept {
                     continue;
                 }
 
+                // 값이 그대로인 이웃은 알리지 않는다(이웃의 렌더 자료를 다시 올리지 않게).
+                bool changed = false;
                 TerrainMergedData& merged = edit.EditData(target).merged;
                 for (int32 y = minY; y <= maxY; ++y) {
                     for (int32 x = minX; x <= maxX; ++x) {
@@ -396,12 +398,14 @@ void TerrainWorldMergeNormals(TerrainWorldMergeState& state) noexcept {
                         const usize to =
                             static_cast<usize>(y - cy * quads) * static_cast<usize>(quads + 1) +
                             static_cast<usize>(x - cx * quads);
+                        changed = changed || merged.normalX[to] != normalX[from] ||
+                                  merged.normalY[to] != normalY[from];
                         merged.normalX[to] = normalX[from];
                         merged.normalY[to] = normalY[from];
                     }
                 }
 
-                if (!state.entries[target].normalsWritten) {
+                if (changed && !state.entries[target].normalsWritten) {
                     state.entries[target].normalsWritten = true;
                     ++state.outcome.normalComponents;
                 }

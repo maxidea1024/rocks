@@ -365,12 +365,13 @@ public:
     // AppendNativeEditData·ApplyNativeEditData가 부른다.
     //
     // 쓰기: 용도가 Tryout일 때만 쓰고 다른 용도에서는 아무것도 붙이지 않는다(편집 World는 병합
-    // 결과에서 다시 만든다). 오류: component를 빌리지 못한 오류, 할당 실패, 수가 uint32를 넘음
-    // Overflow.
+    // 결과에서 다시 만든다). 오류: component를 빌리지 못한 오류, 할당 실패.
     Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept;
 
-    // 읽기: 자리를 들고 있다가 component가 등록될 때 TakePendingHeightmapSlot으로 준다. 0 byte면
-    // 들고 있던 것만 비운다. 오류(들고 있는 자리가 없다): 손상 CorruptData, 할당 OutOfMemory.
+    // 읽기: 자리를 들고 있다가 component가 등록될 때 TakePendingHeightmapSlot으로 준다. Actor의
+    // component 등록이 끝나면 남은 자리를 버린다(나중에 더한 component가 옛 자료를 받지 않게). 0
+    // byte면 들고 있던 것만 비운다. 오류(들고 있는 자리가 없다): 손상 CorruptData, 할당
+    // OutOfMemory.
     Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
 #endif
 

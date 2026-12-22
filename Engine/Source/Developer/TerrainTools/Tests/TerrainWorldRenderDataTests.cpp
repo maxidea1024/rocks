@@ -37,6 +37,7 @@ constexpr Guid DataGuid{0x72656e6465726461ull, 1};
 constexpr IntVec2 DataBases[] = {IntVec2{-7, 7}, IntVec2{0, 7}, IntVec2{-7, 14}, IntVec2{0, 14}};
 constexpr usize DataComponents = 4;
 constexpr uint16 DataRaise = 900;
+constexpr double DataStep = 1.0 / 60.0;
 
 // 칸마다 다른 병합 높이다.
 TerrainComponentEditData DataEditData(IntVec2 base) noexcept {
@@ -312,6 +313,7 @@ TEST(TerrainTools_RenderDataRequests) {
     REQUIRE(subsystem.RestoreRenderRequests(DataGuid, taken));
     CHECK(subsystem.HasRenderRequests(DataGuid) && subsystem.RenderRequestSerial() == serial);
     REQUIRE(world.DestroyComponent(scene.components[0]));
+    REQUIRE(world.Tick(DataStep));
     CHECK(subsystem.RenderRequestSerial() != serial);
     TerrainRenderRequests after;
     REQUIRE(subsystem.TakeRenderRequests(DataGuid, after));

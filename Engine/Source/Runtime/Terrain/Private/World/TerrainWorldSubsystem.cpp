@@ -524,6 +524,10 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
             (void)info.renderComponents_.Erase(value.component);
+            // 남은 component의 배치를 다시 정한다(빠진 자리의 텍스처를 놓는다).
+            if (info.IsRegistered(value.proxy)) {
+                ReserveRenderData(info, value.proxy, ObjectHandle{});
+            }
 #endif
             if (ProxyEntry* entry = proxies_.Find(value.proxy);
                 entry != nullptr && entry->components != 0) {

@@ -258,6 +258,8 @@ Result<void> TerrainProxy::PushSharedCollisionSettings() noexcept {
 }
 
 void TerrainProxy::OnFrameworkComponentsRegistered() noexcept {
+    // 등록하지 못한 component의 자리가 CPU heightmap을 붙들지 않게 버린다.
+    pendingHeightmapSlots_.Clear();
     if (!HasWorld()) {
         return;
     }
