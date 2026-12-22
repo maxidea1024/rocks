@@ -251,3 +251,43 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
 7. **세션.** `EditorAssetSession::Import`는 확장자로 고를 때 임포터 이름을 서비스에 주지 않는다. 그래야 서비스가 내용으로 고른다. `FindImporter`는 `AssetService::FindImporter(file)`로 같은 답을 얻는다. 미리 보기가 실패하면 확장자 기본 임포터를 답하고, 실제 원인은 임포트가 알린다. "Reimport with New File"은 원본 전체를 바꾸므로(`replaceSources`) 새 파일 옆의 외부 파일을 찾는다. 기록의 옛 외부 파일은 쓰지 않는다.
 8. **Import 필터.** Asset Browser의 파일 필터는 임포터 표에서 만든다. 등록하면 `gltf`·`glb`·`usda`·`usd`가 나타나고 코드를 고칠 것은 없다. 스킨 임포터는 확장자가 없어 필터에 따로 나오지 않는다.
 9. **시험.** 서비스: 내용으로 고르기(이름을 주면 바꾸지 않음, 표에 없는 이름), 외부 파일 순서 1–4, 확인할 수 없는 파일, 이름이 다른 기록 파일의 경고, 없는 그림의 기록 유지, 새 참조·없어진 참조의 재임포트, 새 파일로 바꾸기, 미리 보기 실패, 등록 규칙 위반, 할당 실패마다 아무것도 남지 않음. 플러그인: glTF·USD의 고르기와 외부 파일 목록(percent-encoding, UTF-16 짝, `data:`, GLB). 세션: 내용으로 고르기, 기록의 옛 그림이 없는 재임포트, 주 원본이 없으면 닫지 않고 거부. 임포터 묶음 목록: 더하기·빼기, 순서대로 등록, 실패한 묶음만 빠짐, 할당 실패. self-test: 세션 표에 네 확장자가 있음(플러그인 모듈이 시작해 올렸다는 확인). Commandlet: `Extras/MeshImport`의 두 스크립트가 스킨 자동 선택, 외부 파일 찾기, 없는 그림(법선·발광 입력 제외, USD fallback, 기록 유지)을 실제 파일로 본다.
+
+### 10.13 MX2d3 세부 — 툴바 재임포트와 공용 흐름
+
+메시 창의 툴바에 재임포트 단추를 넣는다. 흐름(원본 확인 → 파일 물음 → 진행 창 → 임포트 → 알림)은 메시에만 해당하지 않으므로 셸에 한 번 두고, 텍스처 편집기 등 다른 에셋 창도 같은 것을 쓴다. UE도 `FReimportManager` 하나가 모든 편집기의 재임포트를 맡는다.
+
+1. **`AssetWindowReimport`**(EditorFramework 공개, `EditorFramework/Shell/AssetWindowReimport.h`). 에셋 창 하나의 재임포트 흐름이다. host가 창마다 하나 만들고 `AssetEditorArgs::reimport`로 넘긴다. 창 내용의 release까지 산다.
+   - `CanReimport()`: 임포트할 수 있는 세션이고, 이 에셋이 소유 임포트 기록을 가졌고, 패키지가 읽기 전용이 아니고, 이 흐름이 이미 돌고 있지 않다. 툴바가 자주 묻기 때문에 기록은 패키지 세대가 바뀔 때만 다시 읽는다.
+   - `Request(AssetReimportMode)`: `Recorded`(기록된 원본)나 `NewFile`(새 파일)로 시작한다. 이미 돌고 있으면 Busy다.
+   - 끌기나 열린 Transaction이 있으면 `ReimportOpen`이 Busy로 거부한다. 이것은 아래 5의 실패 창으로 알린다.
+2. **차례.**
+   1. `Recorded`면 `ReimportStatus`로 고정 역할 원본이 있는지 본다. 있으면 바로 4로 간다. 없으면 2로 간다(MXD15). UE처럼 먼저 묻는 창 없이 파일 고르기 창을 띄운다. 제목이 까닭을 알린다.
+   2. 파일 고르기 창은 창 호스트의 시스템 모달 작업으로 연다(Asset Browser와 같다 — RocksStrata STD59). 이 에셋의 주 출력 타입을 만드는 임포터의 확장자만 보인다. 처음 폴더는 기록된 원본의 폴더이고, 그 폴더가 없으면 마지막에 고른 폴더다.
+   3. 취소하면 아무 일도 없다. 고르는 동안 창이 닫혔으면 결과를 버린다.
+   4. 진행 창(최상위 Blocking 작업, 취소 불가)을 띄우고 `EditorAssetSession::ReimportOpen`을 부른다. 글은 Asset Browser와 같다: "Reimporting..."과 "Reimporting \"{Name}\"...".
+3. **파일 고르기 창 글.** 새 파일을 고르는 명령이면 "Reimport '{Name}'", 원본이 없어 묻는 것이면 "Reimport '{Name}': '{File}' was not found"다.
+4. **성공 알림**(UE `ReimportSuccessfulFrom`, 3초): "Successfully Reimported: {ObjectName} ({ObjectType}) from file ({SourceFile})". 원본이 여럿이면 "… from file ({SourceFile}) and {Number} more"다. UE의 "Successfuly" 오타는 고친다. 경고가 있으면 개수를 덧붙이고 Show Log 링크를 단다. 경고의 본문은 로그에 있다.
+5. **실패 창.** 원인을 알리는 메시지 창이다(MXD15). UE는 "Failed to Reimport: …" 알림만 띄우고 까닭은 메시지 로그에 둔다. 진단 글은 Asset Browser의 재임포트 실패와 같은 함수를 쓴다.
+6. **공용으로 옮기는 것.** Asset Browser 비공개에 있던 셋을 `EditorFramework`로 옮기고 Asset Browser도 그것을 쓴다. 같은 일을 하는 코드를 둘 두지 않는다.
+   - 파일 고르기 창(`AssetBrowserImportDialog`)의 필터 만들기와 여는 부분. 출력 타입으로 좁히는 인자를 더한다.
+   - 진행 작업(`AssetBrowserImportProgress`).
+   - 임포트 실패 진단의 글.
+7. **툴바와 명령**(EditorMesh). 명령 셋 둘(정적·스킨)에 명령 둘씩을 넣는다. 글과 도움말은 10.2절 1의 표다. 단축키는 없다.
+
+   | 자리 | 항목 |
+   |---|---|
+   | 툴바 `Mesh` 묶음(CommonActions 바로 뒤) | "Reimport Mesh" 단추, 옆의 펼침 |
+   | 펼침 메뉴 `AssetEditor.<편집기>.ToolBar.Reimport`의 `Reimport` 묶음 | Reimport Mesh, Reimport Mesh With New File |
+
+   - 펼침은 앞 단추에 붙은 좁은 콤보다(UE `bSimpleComboBox`). 메뉴 등록부의 SubMenu 항목은 글이 있어야 하므로, 화면에 보이지 않는 접근 이름 "Reimport Options"를 준다. 이 이름은 넘침 메뉴에서만 보인다.
+   - 아이콘은 `Common/Import`가 아니라 재임포트 전용 SVG(`MeshEditor/Reimport`)다. UE `ContentBrowser.AssetActions.ReimportAsset`에 대응한다.
+   - "+ LODs" 두 항목은 MX2d4에서, 스킨 메시 "Reimport Content"는 MX2d5에서 더한다. "With Dialog" 단추와 펼침은 임포터에 옵션 struct가 있을 때만 보이는데 glTF·USD에는 없으므로 아직 만들지 않는다.
+8. **창의 다시 읽기.** 재임포트는 `StepRecorded` 통지 한 번으로 끝나므로 Details는 지금의 통지 경로로 다시 읽는다. 고른 LOD는 LOD 수 안에 있으면 유지하고, 넘으면 마지막 LOD로 옮긴다. 적용하지 않은 빌드 설정은 9장의 규칙(LOD 수가 바뀌면 버림)을 따른다.
+9. **UE와 다른 점.**
+   - 임포트 기록이 없는 메시는 단추가 꺼진다. UE는 켜 두고 파일을 물어 새로 임포트한다. 기록이 없는 에셋은 어느 임포터의 것인지, 어떤 출력을 가졌는지 모르므로 제자리로 고칠 근거가 없다. 도움말에는 까닭을 적지 않고 문서의 한계로 둔다.
+   - 비동기가 아니다(10.6절 4).
+10. **시험.**
+    - EditorFramework: 원본이 있을 때 바로 임포트, 없을 때 파일 물음, 취소하면 그대로, 고르는 동안 창이 닫힘, 새 파일, 끌기 중 실패 창, 돌고 있을 때 Busy, 켜짐 조건(기록 없음·읽기 전용·`/Engine`·임포터 없는 세션), 알림 글(원본 하나·여럿·경고 있음), 할당 실패. 파일 고르기 창과 진행 작업은 시험용 대역을 끼운다.
+    - EditorMesh: 명령과 툴바 항목이 정적·스킨 모두에 있음, 재임포트 뒤 Details의 새 값과 고른 LOD, 실행 취소.
+    - Asset Browser: 옮긴 뒤에도 지금 시험이 그대로 통과.
+    - self-test: 정적 메시 창의 툴바와 펼친 메뉴를 `StaticMeshReimport.ppm`에 쓴다. 캡처는 직접 본다.
