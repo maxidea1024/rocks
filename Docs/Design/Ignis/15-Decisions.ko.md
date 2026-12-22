@@ -119,6 +119,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 48(2026-12-22): IG4a3c 구현 — 상수 블록 만들기·평가 두 함수와 파일, 시험 공급은 float 배열, WARP 경우 11개(덮는 연산 89개)
 - 개정 47(2026-12-22): IG4a3b·IG4a3c 리뷰 반영 — 상수 블록을 만들기(번역 직후)와 평가(텍스처 크기를 안 뒤)로 나눔, 닿은 `TextureSize`만 크기 요구, profile 연결은 기본 행 하나, NaN bit 고정, 캐시 키에 닿은 멤버의 배치와 값, 손상 모듈 범위 검사, 시험 보충
 - 개정 46(2026-12-22): IG4a3c 설계 바꿈 — 파라미터 식은 런타임 상수 프로그램 값을 그대로 읽는다(IGD56). `EvaluateMaterialConstants` 초월 함수의 결정성, 공용 함수 `MakeMaterialArtifactConstants`, 공급의 `Parameter`·`SubsurfaceProfile`을 `Constants`로 바꿈, Uniform 오차 줄 없앰
 - 개정 45(2026-12-22): IG4a3b 구현 — 공용 linker·override 적용·컬렉션 펼치기의 실제 모양, 조합마다의 값 `BakeMaterialValues`(텍스처 slot 포함), IGN021 순서, 레이어 scope 시험은 쿠킹 시험이 맡음
