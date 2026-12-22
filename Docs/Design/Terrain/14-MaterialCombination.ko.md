@@ -123,18 +123,18 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 ## 14.5 파생 에셋(에셋 시스템)
 
-- **레시피** `DerivedAssetRecipe{ generator, source(AssetId), value(정규형 byte) }`. 파생 id는 콘텐츠 해시(BLAKE3) 앞 128 bit로 만든다. 디스크 에셋과 id가 겹치면 오류로 멈춘다.
-- **생성기** `DerivedAssetGenerator`는 Developer 모듈이 등록한다. 레시피에서 편집용 패키지를 메모리에 만든다. 파일은 쓰지 않는다. 결과는 레시피와 원본에만 기댄다.
-- **가상 색인 항목.** 쿠커와 에디터 원천은 여러 자리에서 색인 항목과 파일을 본다: 대상 폐포(`CookTargets.cpp:820`), 기존 항목 판정(`:931`), 키와 digest(`CookKeys.cpp:123·172`), 순서와 패키지 열기(`CookRun.cpp:130–187`), 원천의 준비·client·기록 거르기(`EditorPrepareTable.cpp`, `EditorPrepareCook.cpp`, `EditorAssetSourceClient.cpp`, `EditorAssetSource.cpp:112`). 자리마다 예외를 두지 않고, 파생 에셋을 색인의 가상 항목으로 둔다.
-  - 항목은 id, 타입, 원본으로 가는 Hard 의존, export 타입, 태그(`Material.StaticVariant` 포함), 콘텐츠 digest(레시피 + 생성기 판), 패키지를 만드는 공급자를 갖는다.
-  - 찾기·digest·참조자·패키지 열기가 디스크 항목과 같은 함수로 돌려준다. 색인 캐시 파일, 경로 목록, 콘텐츠 브라우저에는 나오지 않고 Refresh 뒤에도 남는다.
-- **선언.** 패키지는 쓰는 레시피를 저장 태그로 낸다. 태그의 `source`는 에셋 참조 칸(`AddAsset`)이고 `value`는 글 칸이다. 묶음 복제가 `source`를 사본으로 바꾸고, 파생 id는 읽을 때 계산한다(태그에 저장하지 않는다). 레벨은 노드 태그 hook(3.10.4절)을 쓴다.
-- **쿠킹.** 레시피를 선언한 레벨 항목은 파생 id로 가는 Hard 의존을 함께 갖는다. 매니페스트 의존은 쿠킹한 패키지 안의 의존을 옮긴 것이므로(`CookRun.cpp:285–338`), 레벨 쿠킹이 그 의존을 패키지에 쓴다.
-  - 부분 쿠킹은 기존 항목을 판정하기 전에 기존 레벨과 대상 레벨의 레시피를 모두 푼다. 어느 레벨도 선언하지 않은 파생 id만 사라진 항목이다.
-  - 부모가 없거나 NeverCook이면 선언한 레벨의 쿠킹 오류다.
-- **에디터.** 저장하지 않은 편집도 바로 그려야 한다. Runtime에 레시피 등록 interface를 두고 에디터 원천이 구현한다. World마다 사용자 수를 센다. 준비 스레드는 색인 스냅숏을 뜨는 자리에서 레시피 테이블도 복사해 읽으므로 잠금이 늘지 않는다. 스냅숏은 색인과 레시피 revision을 함께 비교한다. 에디터를 다시 켜도 쿠킹 기록을 재사용한다.
-  - 저장하지 않은 **머티리얼** 편집은 저장한 뒤 보인다. 지금 메시와 같은 규칙이다.
-- **게임.** 쿠킹한 component가 파생 id를 갖는다. 게임에는 레시피와 생성기 코드가 없다. 매니페스트에 없는 id면 Error와 엔진 기본 머티리얼이다.
+파생 에셋의 설계는 [에셋 시스템 23장](../AssetSystem/23-DerivedAssets.ko.md)에 있다. 레시피와 id, 저장 태그, 생성기, 색인의 가상 항목, 쿠킹, 패키지 만들기, 에디터의 저장하지 않은 레시피, 게임을 거기서 정한다. 이 절은 지형이 쓰는 생성기만 적는다.
+
+### 14.5.1 지형 조합 생성기(TN5d1)
+
+`TerrainMaterialCombination`(모듈 TerrainMaterial)이 생성기 `TerrainMaterial`이다. 원본은 지형 머티리얼(`MaterialBase`)이고, 값은 어느 layer가 몇 번 weightmap에 있는지다.
+
+- **값.** `<번호>:<layer 이름>`을 쉼표로 잇는다. 예: `0:grass,1:rock`. 이름은 14.6.2절 키와 같은 규칙으로 소문자화하고, 이름 byte 순으로 둔다. 이름의 `%`, `,`, 제어 문자는 `%` 뒤 16진 두 자리로 적는다. 같은 이름이 둘이면 InvalidArgument다. 빈 목록은 빈 글이다. 칠한 layer가 없는 지형도 지형 정점 입력을 가진 조합이 필요하다.
+- **항목.** 타입은 `MaterialInstance`다. 의존은 원본(Hard·Build)과, 목록이 비지 않으면 빈 weightmap 텍스처(Hard)다. 태그는 `Material.StaticVariant`다.
+- **만들기.** `parent`에 원본을 넣고 `staticLayerWeights`를 채운다. `traitOverrides`에는 정점 입력 `Terrain`을 더하고 메시 정점 입력 넷(`StaticMesh`, `SkinnedMesh`, `SkinnedMeshMorph`, `SkinnedMeshCloth`)을 뺀다. 그 뒤 `SyncMaterialInstanceReferences`를 부른다. 원본이 `MaterialBase`가 아니면 TypeMismatch다.
+- 메시 정점 입력의 이름은 `MeshVertexInputNames`(MaterialSchema) 한 곳에 둔다.
+- 부모가 자기 layer 목록을 가진 instance여도 조합의 목록이 통째로 대신한다. 다만 빈 목록은 "부모 목록을 쓴다"는 뜻이므로, 부모에 목록이 있는데 칠한 layer가 없는 지형에서는 부모의 목록이 쓰인다. UE에서 그런 부모를 만드는 화면은 없고 Rocks도 두지 않는다.
+- 지형 쪽 encoder `EncodeTerrainMaterialCombination(목록, 글)`은 Runtime `Terrain`에 둔다. 조합을 고르는 쪽(TN5e1)과 생성기가 같은 함수를 쓴다.
 
 ## 14.6 노드 등록과 layer weight(머티리얼 시스템)
 
