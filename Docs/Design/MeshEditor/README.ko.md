@@ -6,7 +6,7 @@
 
 UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 22)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14)는 구현했다. MX2c4는 메시 축소기를 기다린다.
+상태: **설계(개정 23)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14)는 구현했다. MX2c4는 메시 축소기를 기다린다.
 
 ## 장
 
@@ -43,6 +43,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 23 | 2026-12-22 | MX2d 리뷰 반영(10장): 재임포트가 지키는 것의 테이블(MXD19 — 따로 넣은 LOD·단순 충돌·머티리얼 그래프), 일부만 저장했을 때(MXD20), 판정은 열린 패키지로, 새 출력은 실행 취소해도 남음, 진입점은 세션, 메시 읽기 인터페이스, 단계를 여덟로 나눔, UE 사실 고침 |
 | 22 | 2026-12-22 | MX2d 세부 초안(10장 — 리뷰 전): 열린 메시를 닫지 않고 재임포트하고 실행 취소하게 함, LOD 원본 기록과 LOD Import, 에디터에 glTF·USD 임포터가 등록되지 않은 것을 단계에 넣음 |
 | 21 | 2026-12-22 | MX2c3·MXR14 구현 맞춤(9.5·9.10·9.11절), 쓰는 텍스처 모으기의 소유 에셋은 패키지 id(8.7.1절 — 방금 만든 머티리얼) |
 | 20 | 2026-12-22 | MX2b4·MXR12·MX2c1·MX2c2 구현 맞춤: 물음을 열지 못하면 닫지 않음, 이름은 물을 때 읽음, self-test가 원본 LOD를 넣어 펼친 빌드 묶음과 닫기 물음을 캡처(9.7·9.11절) |
