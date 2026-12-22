@@ -184,6 +184,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - Recompute Tangents 항목(P 6390행): "Disabled", "Enabled with no mask", "Enabled using red mask", "Enabled using green mask", "Enabled using blue mask"다. 항목 툴팁도 UE 글이다.
 5. **쓰기**: 모두 `EditFields` 하나(undo 하나)다. 같은 값이면 기록이 없다.
    - 플래그는 `SectionInfoForEdit` → 고침 → `SetSectionInfo`로 `sectionInfo`에 쓴다. 항목이 없던 LOD는 LOD 0 항목 사본에서 시작하므로 다른 값이 바뀌지 않는다.
+   - 스킨 메시 LOD 0의 플래그를 쓸 때, 항목이 없어 그 값을 물려받던 다른 LOD는 같은 쓰기에서 지금 값을 항목으로 남긴다. UE 스킨 메시는 섹션 값이 `LODModel.Sections`에 LOD마다 있어 LOD 0만 바뀌기 때문이다. 정적 메시는 UE도 LOD 0으로 대신하므로(`FMeshSectionInfoMap::Get`) 함께 바뀐다.
    - 정적 메시 슬롯: 항목 `materialIndex`다(S 2250행).
    - 스킨 메시 슬롯: 그 LOD `lodMaterialMap[section]`이다(P 6615행). 기본 슬롯은 덮어쓰기를 뺀(`lodMaterialMap` 빈 Span) `ResolveSectionSlots` 값이다. 고른 값이 기본과 같으면 -1로 두고(배열이 짧으면 그대로), 다르면 배열을 -1로 늘려 쓴다.
    - 제목(정적 메시, 앞에 "Staticmesh editor: "): "Section material slot changed", "Set·Clear Shadow Casting For section", "Set·Clear Collision For section", "Set VisibleInRayTracing For section, the section will be visible in ray tracing effects"·"Clear VisibleInRayTracing For section", "Set AffectDistanceFieldLighting For section, the section will be affect distance field lighting"·"Clear AffectDistanceFieldLighting For section", "Set Force Opaque For section, the section will be considered opaque in ray tracing effects"·"Clear Force Opaque For section", "Pasted section list", "Pasted section item"이다.
@@ -202,7 +203,10 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - `sectionInfo` 필드 행은 숨긴다(섹션 행이 대신한다).
    - 원본을 읽지 못한 LOD에서 이름이나 묶음 번호로 고르던 섹션은 슬롯을 모른다. 콤보 글은 "Unknown"이고, 복사는 `materialIndex`를 적지 않는다. 명시 번호(`lodMaterialMap`·항목 `materialIndex`)인 섹션은 그 번호를 보인다. 두 경우 모두 콤보 툴팁은 "Cannot change the material slot because the source mesh of this LOD could not be read."다.
    - 원본 자료가 없는 LOD는 머리에 "Triangles"를 보이지 않는다.
-   - 붙여넣은 `generateUpToLodIndex`가 그 LOD 번호보다 작거나 127보다 크면 그 키만 건너뛰고 Warning이다. 목록 붙여넣기에 맞는 섹션이 하나도 없으면 쓰지 않고 Warning이다.
+   - 붙여넣은 `generateUpToLodIndex`가 그 LOD 번호보다 작거나 127보다 크면 그 키만 건너뛰고 Warning이다. 행 붙여넣기에 아는 키가 없거나 목록 붙여넣기에 맞는 섹션이 없으면 쓰지 않고 Warning이다.
+   - 행 검색 글은 섹션 머티리얼의 에셋 이름이다(PCH `AddCustomRow` — 없으면 행 이름). 그래서 섹션 머티리얼이 바뀌면 다시 짓는다.
+   - 짓기 한 번의 사용자 정의 행 상한(`InspectorMaxCustomRows` 1024)을 넘는 LOD는 섹션 행 대신 "Too many sections to show ({Count})" 행 하나와 Warning이다. 슬롯 행과 다른 LOD는 그대로 보인다. UE에는 상한이 없다.
+   - 글자 모드인 Generate Up To 칸이 아직 편집되지 않았으면 문서 값을 따라 글도 바꾼다(8.2절 5의 이름 칸과 같은 까닭). 편집 중인 글은 그대로 둔다.
 9. **UE와 다른 점**:
    - 슬롯 번호가 슬롯 수 밖인 섹션: UE는 행을 만들지 않는다(P 5177행, S 2228행 — 화면에서 고칠 수 없다). Rocks는 머티리얼 "None"과 "[{번호}]" 글로 보이고 콤보로 고칠 수 있다.
    - 정적 메시 복사: UE는 셋(`MaterialIndex`·`EnableCollision`·`CastShadow`)만 복사한다. Rocks는 행에 보이는 값을 모두 복사한다.

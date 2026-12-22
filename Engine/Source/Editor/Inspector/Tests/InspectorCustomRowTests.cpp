@@ -378,6 +378,8 @@ struct MenuState {
     InspectorSource* rebuildInHeader = nullptr;
     // 묶음 머리 delegate가 도는 동안 표를 다시 짓는 원본이다(null이면 하지 않는다).
     InspectorSource* rebuildInGroup = nullptr;
+    // 있으면 둘째 항목의 활성을 물을 때마다 다시 짓는다.
+    InspectorSource* rebuildInEnabled = nullptr;
     uint32 customizes = 0;
     InspectorRefreshRequest refresh;
     ErrorCode emptyHeader = ErrorCode::None;
@@ -434,6 +436,10 @@ struct MenuState {
     }
 
     bool SecondEnabled() noexcept {
+        if (rebuildInEnabled != nullptr) {
+            CHECK(rebuildInEnabled->Rebuild().IsOk());
+        }
+
         return secondEnabled;
     }
 
@@ -1009,6 +1015,18 @@ TEST(InspectorCustomRow_RowMenuItems) {
     first->Invoke();
     CHECK(state.firsts == 2u);
 
+    // 누를 때 활성을 묻는 동안 표를 다시 지으면 새 기록의 항목을 실행한다.
+    REQUIRE(grid.OpenRowMenu(row).IsOk());
+    REQUIRE(frame());
+    second = FindMenuRow(*overlay.Value(), "Second Action");
+    REQUIRE(second != nullptr);
+    const uint32 rebuilt = state.customizes;
+    state.rebuildInEnabled = static_cast<InspectorSource*>(&grid.Source());
+    second->Invoke();
+    state.rebuildInEnabled = nullptr;
+    CHECK(state.customizes > rebuilt);
+    CHECK(state.seconds == 2u);
+
     // 메뉴를 연 뒤 꺼진 항목은 누를 때 다시 물어 실행하지 않는다(Warning).
     REQUIRE(grid.OpenRowMenu(row).IsOk());
     REQUIRE(frame());
@@ -1017,7 +1035,7 @@ TEST(InspectorCustomRow_RowMenuItems) {
     CHECK(second->IsEnabled());
     state.secondEnabled = false;
     second->Invoke();
-    CHECK(state.seconds == 1u);
+    CHECK(state.seconds == 2u);
 
     // 행이 꺼지면 항목도 꺼진다.
     state.rowEnabled = false;

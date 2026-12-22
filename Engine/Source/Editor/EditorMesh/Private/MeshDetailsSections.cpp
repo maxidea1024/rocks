@@ -8,6 +8,7 @@
 
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Inspector/InspectorLayoutBuilder.h>
 #include <Inspector/InspectorObjectEntryBox.h>
 #include <MeshTools/MeshSectionEditing.h>
 
@@ -30,7 +31,9 @@
 #include <UiCore/ColorRef.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboButton.h>
+#include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -54,6 +57,8 @@ constexpr TextLiteral LodTrianglesText =
 // 섹션 목록·행이다(UE PCH FSectionList·FSectionItemView).
 constexpr TextLiteral SectionsText = Loc("MeshEditor.Details.Sections.Name", "Sections");
 constexpr TextLiteral NoSectionsText = Loc("MeshEditor.Details.Sections.None", "No Sections");
+constexpr TextLiteral TooManySectionsText =
+    Loc("MeshEditor.Details.Sections.TooMany", "Too many sections to show ({Count})");
 constexpr TextLiteral SectionNameText =
     Loc("MeshEditor.Details.Sections.Element", "Section {Section}");
 constexpr TextLiteral SectionEnableText = Loc("MeshEditor.Details.Sections.Enable", "Enable");
@@ -283,10 +288,11 @@ Result<SharedPtr<ui::StackPanel>> MakePanel(Allocator& allocator,
     return SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, direction);
 }
 
-// "이름 [칸]" 줄이다(이름 최소 폭 65, 칸은 채움 — UE 섹션 칸 줄).
-Result<SharedPtr<ui::StackPanel>> MakeLabelledLine(Allocator& allocator, const InspectorRowUi& ui,
-                                                   const Text& label, const Text& toolTip,
-                                                   const SharedPtr<ui::Element>& field) noexcept {
+// "이름 [칸]" 줄이다(이름 최소 폭 65, 칸은 채움 — UE 섹션 칸 줄). named가 있으면 이름표를 준다.
+Result<SharedPtr<ui::StackPanel>>
+MakeLabelledLine(Allocator& allocator, const InspectorRowUi& ui, const Text& label,
+                 const Text& toolTip, const SharedPtr<ui::Element>& field,
+                 SharedPtr<ui::TextLabel>* named = nullptr) noexcept {
     using LineResult = Result<SharedPtr<ui::StackPanel>>;
     auto line = MakePanel(allocator, ui::StackDirection::Horizontal);
     auto name = ui::MakePlainLabel(allocator, ui.shaper, label, ui.fontSize);
@@ -304,6 +310,10 @@ Result<SharedPtr<ui::StackPanel>> MakeLabelledLine(Allocator& allocator, const I
 
     if (made) {
         made = ui::SetTextToolTip(*name.Value(), allocator, ui.shaper, toolTip);
+    }
+
+    if (named != nullptr) {
+        *named = name.Value();
     }
 
     return made ? LineResult::Success(line.Value()) : LineResult::Failure(made.Error());
@@ -416,8 +426,36 @@ Text MeshDetailsLayout::SectionSlotToolTip(uint32 lod, const SectionState& state
 
 // ---- 행 ----
 
-Result<void> MeshDetailsLayout::AddLodCategory(InspectorLayoutBuilder& layout,
-                                               uint32 lod) noexcept {
+Text MeshDetailsLayout::SectionFilterText(uint32 lod, uint32 section) const noexcept {
+    const SectionState* state = FindSection(lod, section);
+    String name(allocator_);
+    if (state != nullptr && !state->material.IsNull() && AssetNameOf(state->material, name)) {
+        return Text::FromValue(name.View());
+    }
+
+    return SectionNameText.Format({{"Section", section}});
+}
+
+Result<void> MeshDetailsLayout::AddLodCategory(InspectorLayoutBuilder& layout, uint32 lod,
+                                               usize& rowsLeft) noexcept {
+    // 남은 LOD마다 알림 행 하나를 남긴다. 그만큼도 없으면 이 LOD는 보이지 않는다.
+    const usize later = LodCount() - lod - 1;
+    const usize room = rowsLeft > later ? rowsLeft - later : 0;
+    const usize sections = SectionCount(lod);
+    const bool tooMany = sections > room;
+    if (tooMany) {
+        Log::Warning(LogEditorMesh,
+                     "The mesh details cannot show the {Count} sections of LOD {Lod}: the panel "
+                     "has {Room} rows left",
+                     sections, lod, room);
+    }
+
+    if (room == 0) {
+        return Result<void>::Success();
+    }
+
+    rowsLeft -= tooMany || sections == 0 ? 1 : sections;
+
     StringBuilder<> category(allocator_);
     if (auto written = category.TryAppendFormat("LOD{}", lod); !written) {
         return written;
@@ -443,14 +481,14 @@ Result<void> MeshDetailsLayout::AddLodCategory(InspectorLayoutBuilder& layout,
         }
     }
 
-    return AddSectionRows(layout, category.View(), lod);
+    return AddSectionRows(layout, category.View(), lod, tooMany);
 }
 
 Result<void> MeshDetailsLayout::AddSectionRows(InspectorLayoutBuilder& layout, StringView category,
-                                               uint32 lod) noexcept {
+                                               uint32 lod, bool tooMany) noexcept {
     const WeakPtr<MeshDetailsLayout> weak = WeakFromThis();
     const bool skeletal = kind_ == MeshEditorKind::Skeletal;
-    const uint32 count = SectionCount(lod);
+    const uint32 count = tooMany ? 0 : SectionCount(lod);
     // 행이 이름·메뉴 항목을 빌리므로 세 배열은 자리를 미리 잡아 옮겨지지 않게 한다.
     constexpr usize MenuItemsPerRow = 2;
     Array<String> tags(allocator_);
@@ -473,7 +511,7 @@ Result<void> MeshDetailsLayout::AddSectionRows(InspectorLayoutBuilder& layout, S
         InspectorCustomRow row;
         row.tag = tags[section].View();
         row.name = SectionNameText.Format({{"Section", section}});
-        row.filterText = row.name.Clone();
+        row.filterText = SectionFilterText(lod, section);
         row.valueWidth = SectionValueWidth;
         if (skeletal && (lod == GenerateUpToLod || FindSection(lod, section)->info.disabled)) {
             row.makeName = InspectorRowFactory::CreateLambda(
@@ -521,16 +559,23 @@ Result<void> MeshDetailsLayout::AddSectionRows(InspectorLayoutBuilder& layout, S
     }
 
     if (count == 0) {
-        InspectorCustomRow none;
-        none.tag = "NoSections";
-        none.name = Text(NoSectionsText);
-        none.makeWholeRow =
-            InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
+        InspectorCustomRow note;
+        note.tag = tooMany ? "TooManySections" : "NoSections";
+        note.name = tooMany ? TooManySectionsText.Format({{"Count", SectionCount(lod)}})
+                            : Text(NoSectionsText);
+        note.makeWholeRow =
+            InspectorRowFactory::CreateLambda([weak, lod, tooMany](Allocator& allocator) noexcept {
                 const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-                return layout ? layout->MakeNoSections(allocator)
-                              : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+                if (!layout) {
+                    return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+                }
+
+                return layout->MakeSectionNote(
+                    allocator,
+                    tooMany ? TooManySectionsText.Format({{"Count", layout->SectionCount(lod)}})
+                            : Text(NoSectionsText));
             });
-        (void)rows.TryPushBack(Move(none));
+        (void)rows.TryPushBack(Move(note));
     }
 
     InspectorCustomGroup group;
@@ -605,11 +650,11 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodHeader(Allocator& alloc
     return made ? ElementResult::Success(line.Value()) : ElementResult::Failure(made.Error());
 }
 
-Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeNoSections(Allocator& allocator) noexcept {
+Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionNote(Allocator& allocator,
+                                                                  const Text& text) noexcept {
     using ElementResult = Result<SharedPtr<ui::Element>>;
     auto line = MakePanel(allocator, ui::StackDirection::Horizontal);
-    auto label =
-        ui::MakePlainLabel(allocator, rowUi_.shaper, Text(NoSectionsText), rowUi_.fontSize);
+    auto label = ui::MakePlainLabel(allocator, rowUi_.shaper, text, rowUi_.fontSize);
     if (!line || !label) {
         return ElementResult::Failure(!line ? line.Error() : label.Error());
     }
@@ -743,6 +788,7 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionName(Allocator& all
     entry.SetVisibility(limited ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     widgets->generate = check.Value();
     widgets->generateUpTo = box.Value();
+    widgets->shownUpTo = current;
     return ElementResult::Success(column.Value());
 }
 
@@ -811,8 +857,9 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionValue(Allocator& al
     }
 
     combo->SetEnabled(CanChangeSectionSlot(lod, section));
+    SharedPtr<ui::TextLabel> slotNameLabel;
     auto slotLine = MakeLabelledLine(allocator, rowUi_, Text(SectionSlotLabelText), slotToolTip,
-                                     slotCombo.Value());
+                                     slotCombo.Value(), &slotNameLabel);
     if (!slotLine) {
         return ElementResult::Failure(slotLine.Error());
     }
@@ -947,6 +994,7 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionValue(Allocator& al
     widgets->material = material.Value();
     widgets->slot = slotCombo.Value();
     widgets->slotText = slotLabel.Value();
+    widgets->slotLabel = slotNameLabel;
     return ElementResult::Success(material.Value());
 }
 
@@ -1043,6 +1091,11 @@ void MeshDetailsLayout::SyncSection(uint32 lod, uint32 section) noexcept {
             ui::SetTextToolTip(*combo, allocator_, rowUi_.shaper, SectionSlotToolTip(lod, *state)));
     }
 
+    if (const SharedPtr<ui::TextLabel> label = widgets->slotLabel.Lock()) {
+        keep(
+            ui::SetTextToolTip(*label, allocator_, rowUi_.shaper, SectionSlotToolTip(lod, *state)));
+    }
+
     if (const SharedPtr<ui::TextLabel> label = widgets->recomputeText.Lock()) {
         keep(ui::BindPlainLabel(*label, rowUi_.shaper,
                                 Text(RecomputeChoices[RecomputeChoiceOf(state->info)].label),
@@ -1073,11 +1126,24 @@ void MeshDetailsLayout::SyncSection(uint32 lod, uint32 section) noexcept {
         keep(check->SetState(CheckOf(limited)));
     }
 
-    // 글자 모드인 칸은 값만 받고 글자는 그대로 둔다(SpinBox::SetValue).
+    // 글자 모드인 칸은 값만 받고 글자는 그대로 둔다(SpinBox::SetValue). 아직 편집하지 않은 글이면
+    // 새 값으로 바꾼다 — 초점을 잃을 때 옛 글을 확정해 다른 편집·실행 취소를 되무르지 않게 한다.
     if (const SharedPtr<ui::NumericEntryBox> box = widgets->generateUpTo.Lock()) {
         if (limited) {
             keep(box->SetValue(static_cast<double>(upTo)));
+            const ui::SpinBox* spin = box->Spin();
+            if (upTo != widgets->shownUpTo && spin != nullptr && spin->IsEditing()) {
+                StringBuilder<> shown(allocator_);
+                StringBuilder<> next(allocator_);
+                keep(shown.TryAppendFormat("{}", widgets->shownUpTo));
+                keep(next.TryAppendFormat("{}", upTo));
+                if (spin->Editor()->GetText() == shown.View()) {
+                    keep(spin->Editor()->SetText(next.View()));
+                }
+            }
         }
+
+        widgets->shownUpTo = upTo;
 
         box->SetVisibility(limited ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     }
@@ -1092,6 +1158,36 @@ void MeshDetailsLayout::SyncSection(uint32 lod, uint32 section) noexcept {
 Array<MeshSectionInfoEntry>& MeshDetailsLayout::SectionTable(const MeshView& view) noexcept {
     return view.staticMesh != nullptr ? view.staticMesh->sectionInfo
                                       : view.skeletalMesh->sectionInfo;
+}
+
+Result<bool> MeshDetailsLayout::WriteSectionInfo(const MeshView& view, uint32 lod, uint32 section,
+                                                 const MeshSectionInfo& info) const noexcept {
+    Array<MeshSectionInfoEntry>& table = SectionTable(view);
+    if (view.staticMesh != nullptr || lod != 0) {
+        return SetSectionInfo(table, lod, section, info);
+    }
+
+    // 쓰기 전 값을 기억했다가 되쓴다(자기 항목이 있거나 값이 같으면 아무 일도 없다).
+    Array<MeshSectionInfo> kept(allocator_);
+    for (uint32 other = 1; other < LodCount(); ++other) {
+        if (auto added = kept.TryPushBack(SectionInfoForEdit(table.View(), other, section));
+            !added) {
+            return Result<bool>::Failure(added.Error());
+        }
+    }
+
+    auto written = SetSectionInfo(table, lod, section, info);
+    for (uint32 other = 1; written && other < LodCount(); ++other) {
+        if (section >= SectionCount(other)) {
+            continue;
+        }
+
+        if (auto restored = SetSectionInfo(table, other, section, kept[other - 1]); !restored) {
+            return restored;
+        }
+    }
+
+    return written;
 }
 
 Result<bool> MeshDetailsLayout::WriteSectionSlot(const MeshView& view, uint32 lod, uint32 section,
@@ -1143,10 +1239,9 @@ void MeshDetailsLayout::EditSection(uint32 lod, uint32 section, StringView title
     const StringView fields[] = {"sectionInfo"};
     Edit(fields, title,
          MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
-             Array<MeshSectionInfoEntry>& table = SectionTable(view);
-             MeshSectionInfo info = SectionInfoForEdit(table.View(), lod, section);
+             MeshSectionInfo info = SectionInfoForEdit(SectionTable(view).View(), lod, section);
              change.Execute(info);
-             return SetSectionInfo(table, lod, section, info);
+             return WriteSectionInfo(view, lod, section, info);
          }));
     // 쓰지 못했으면 누른 체크를 문서 값으로 돌려놓는다(썼으면 이미 맞췄다).
     SyncSection(lod, section);
@@ -1313,9 +1408,11 @@ Result<void> MeshDetailsLayout::ReadPastedSection(JsonValue value, uint32 lod,
         }
 
         out.info.*flag.value = found.GetBool();
+        out.known = true;
     }
 
     if (const JsonValue found = value.Find(MaterialIndexKey); found.IsValid()) {
+        out.known = true;
         auto slot = found.TryGetInt64();
         if (!slot) {
             return Result<void>::Failure(slot.Error());
@@ -1351,9 +1448,11 @@ Result<void> MeshDetailsLayout::ReadPastedSection(JsonValue value, uint32 lod,
         }
 
         out.info.recomputeTangentsVertexMaskChannel = channel->channel;
+        out.known = true;
     }
 
     if (const JsonValue found = value.Find(GenerateUpToKey); found.IsValid()) {
+        out.known = true;
         auto upTo = found.TryGetInt64();
         if (!upTo) {
             return Result<void>::Failure(upTo.Error());
@@ -1387,7 +1486,7 @@ void MeshDetailsLayout::ApplyPastedSections(uint32 lod, Span<const PastedSection
                  MeshSectionInfo info = one.info;
                  info.materialIndex =
                      SectionInfoForEdit(table.View(), lod, one.section).materialIndex;
-                 auto written = SetSectionInfo(table, lod, one.section, info);
+                 auto written = WriteSectionInfo(view, lod, one.section, info);
                  if (!written) {
                      return written;
                  }
@@ -1512,6 +1611,11 @@ void MeshDetailsLayout::PasteSection(uint32 lod, uint32 section) noexcept {
                           return read;
                       }
 
+                      // 아는 키가 없으면 섹션 값이 아니다(목록·머티리얼 슬롯을 복사한 글).
+                      if (!pasted.known) {
+                          return Result<void>::Failure(ErrorCode::NotFound);
+                      }
+
                       ApplyPastedSections(lod, Span<const PastedSection>(&pasted, 1),
                                           Title("Persona editor: Pasted section item",
                                                 "Staticmesh editor: Pasted section item"));
@@ -1541,12 +1645,16 @@ void MeshDetailsLayout::PasteSections(uint32 lod) noexcept {
                               return read;
                           }
 
+                          if (!one.known) {
+                              continue;
+                          }
+
                           if (auto added = pasted.TryPushBack(one); !added) {
                               return Result<void>::Failure(added.Error());
                           }
                       }
 
-                      // 맞는 섹션이 하나도 없으면 섹션 목록이 아니다.
+                      // 맞는 섹션 값이 하나도 없으면 섹션 목록이 아니다.
                       if (pasted.IsEmpty()) {
                           return Result<void>::Failure(ErrorCode::NotFound);
                       }

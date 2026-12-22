@@ -5,6 +5,7 @@
 #include "MeshDetailsTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Diagnostics/LogSystem.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboButton.h>
@@ -16,7 +17,7 @@
 // 메시 편집기 LOD 범주·섹션 행 시험이다(Docs/Design/MeshEditor 8.6절 10 MX2b2b): 범주 이름·머리 글,
 // 섹션 수·No Sections·처음 펼침, 슬롯 콤보(글·Modified·Default·되돌리면 -1·천·범위 밖·읽지 못한
 // 원본), 체크마다 쓰기·제목·실행 취소와 다른 LOD 값, 충돌 체크 조건, Generate Up To, Recompute
-// Tangents 다섯 항목, Enable·Disable, 행·목록 복사 붙여넣기.
+// Tangents 다섯 항목, Enable·Disable, 행·목록 복사 붙여넣기, 행 상한, 검색 글, 창에 붙은 보기.
 namespace mesh_details_section_tests_file {
 
 using namespace mesh_details_test;
@@ -232,6 +233,48 @@ struct MenuBench {
 
     ui::Application app;
     SharedPtr<ui::Overlay> overlay;
+};
+
+// Warning 이상 로그를 센다.
+class WarningSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        warnings += event.level >= LogLevel::Warning ? 1 : 0;
+        return Result<void>::Success();
+    }
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+};
+
+// 시험 하나 동안 설치하는 Manual LogSystem이다.
+struct WarningCapture {
+    WarningCapture() noexcept : logs(allocator, MakeConfig()) {
+        REQUIRE(logs.AddSink(sink));
+        REQUIRE(logs.Start());
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Trace;
+        return config;
+    }
+
+    // 앞서 부른 뒤로 남은 Warning 수다.
+    uint32 Take() noexcept {
+        logs.Pump();
+        const uint32 taken = sink.warnings;
+        sink.warnings = 0;
+        return taken;
+    }
+
+    SystemAllocator allocator;
+    WarningSink sink;
+    LogSystem logs;
 };
 
 // 섹션 체크 하나의 기대다.
@@ -558,6 +601,9 @@ TEST(MeshDetailsSections_SkeletalSlot) {
     }));
     CHECK(FindCombo(value.Get(), "[2] Extra (Modified)") == combo);
     CHECK(TipShows(combo, "This section material slot was change from the default value [1]."));
+    // 살아 있는 이름표 툴팁도 함께 바뀐다.
+    CHECK(TipShows(FindText(value.Get(), "Material Slot"),
+                   "This section material slot was change from the default value [1]."));
     CHECK(details.layout->FindSection(1, 1)->slot == 1u);
 
     {
@@ -627,6 +673,196 @@ TEST(MeshDetailsSections_SkeletalFlags) {
     const usize before = history.UndoCount();
     details.layout->SetSectionFlag(0, 0, SectionFlag::ForceOpaque, true);
     CHECK(history.UndoCount() == before);
+}
+
+// 스킨 메시 LOD 0 쓰기는 항목이 없던 다른 LOD로 번지지 않는다(UE는 섹션 값이 LOD마다 따로다). 한
+// 번의 실행 취소로 모두 되돌린다. 정적 메시는 LOD 0으로 대신하는 규칙 그대로다.
+TEST(MeshDetailsSections_SkeletalLodZeroStaysLocal) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Sections details(scene, MeshEditorKind::Skeletal);
+    REQUIRE(details.ready);
+    editor::TransactionHistory& history = scene.bodyDoc->History();
+    const usize before = history.UndoCount();
+    details.layout->SetSectionFlag(0, 0, SectionFlag::CastShadow, false);
+    CHECK(history.UndoCount() == before + 1);
+    CHECK(!details.layout->FindSection(0, 0)->info.castShadow);
+    CHECK(details.layout->FindSection(1, 0)->info.castShadow);
+    REQUIRE(scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess());
+    CHECK(details.layout->FindSection(0, 0)->info.castShadow);
+    CHECK(scene.ReadBody(
+        [](const SkeletalMesh& mesh) noexcept { return mesh.sectionInfo.IsEmpty(); }));
+
+    REQUIRE(WriteTestClipboard("{\"castShadow\": false, \"visibleInRayTracing\": false}"));
+    details.Source().OnPaste(details.SectionKey(0, 1));
+    CHECK(history.UndoCount() == before + 1);
+    CHECK(!details.layout->FindSection(0, 1)->info.castShadow);
+    CHECK(!details.layout->FindSection(0, 1)->info.visibleInRayTracing);
+    CHECK(details.layout->FindSection(1, 1)->info.castShadow);
+    CHECK(details.layout->FindSection(1, 1)->info.visibleInRayTracing);
+    CHECK(details.layout->FindSection(1, 0)->info.castShadow);
+
+    // LOD 1에 이미 항목이 있으면 그 값이 남는다.
+    details.layout->SetSectionFlag(1, 0, SectionFlag::CastShadow, false);
+    details.layout->SetSectionFlag(0, 0, SectionFlag::VisibleInRayTracing, false);
+    CHECK(!details.layout->FindSection(1, 0)->info.castShadow);
+    CHECK(details.layout->FindSection(1, 0)->info.visibleInRayTracing);
+}
+
+// 글자 모드인 Generate Up To 칸: 편집하지 않은 글은 실행 취소를 따라가 늦은 확정이 값을 되무르지
+// 않고, 편집 중인 글은 그대로 남아 확정된다.
+TEST(MeshDetailsSections_GenerateUpToTextMode) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Sections details(scene, MeshEditorKind::Skeletal);
+    REQUIRE(details.ready);
+    editor::TransactionHistory& history = scene.bodyDoc->History();
+    const auto upTo = [&]() noexcept {
+        return details.layout->FindSection(0, 0)->info.generateUpToLodIndex;
+    };
+    details.layout->SetGenerateUpTo(0, 0, 2);
+    details.layout->SetGenerateUpTo(0, 0, 5);
+    SharedPtr<ui::Element> name = details.NameCell(0, 0);
+    ui::NumericEntryBox* box = FindNumber(name.Get());
+    REQUIRE(box != nullptr);
+    ui::SpinBox* spin = box->Spin();
+    REQUIRE(spin != nullptr);
+    input::InputEvent enter;
+    enter.type = input::InputEventType::KeyDown;
+    enter.key = input::Key::Enter;
+    (void)spin->OnKeyEvent({.user = SectionTestUser, .input = enter});
+    REQUIRE(spin->IsEditing());
+    REQUIRE(spin->Editor() != nullptr);
+    spin->Editor()->OnFocusReceived(SectionTestUser);
+    CHECK(spin->Editor()->GetText() == StringView("5"));
+    REQUIRE(scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess());
+    CHECK(upTo() == 2);
+    CHECK(spin->Editor()->GetText() == StringView("2"));
+    const usize undone = history.UndoCount();
+    spin->Editor()->OnFocusLost(SectionTestUser);
+    CHECK(upTo() == 2);
+    CHECK(history.UndoCount() == undone);
+
+    (void)spin->OnKeyEvent({.user = SectionTestUser, .input = enter});
+    REQUIRE(spin->IsEditing());
+    spin->Editor()->OnFocusReceived(SectionTestUser);
+    REQUIRE(spin->Editor()->SetText("7"));
+    const StringView table[] = {"sectionInfo"};
+    REQUIRE(scene.EditBody(table, [](SkeletalMesh& mesh) noexcept {
+        mesh.sectionInfo[0].info.generateUpToLodIndex = 3;
+    }));
+    CHECK(upTo() == 3);
+    CHECK(spin->Editor()->GetText() == StringView("7"));
+    spin->Editor()->OnFocusLost(SectionTestUser);
+    CHECK(upTo() == 7);
+}
+
+// 다시 지은 뒤 옛 칸이 늦게 확정해도 쓰지 않는다(값이 켜져 있어도).
+TEST(MeshDetailsSections_OldGenerateUpToBox) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Sections details(scene, MeshEditorKind::Skeletal);
+    REQUIRE(details.ready);
+    details.layout->SetGenerateUpTo(0, 0, 2);
+    SharedPtr<ui::Element> old = details.NameCell(0, 0);
+    ui::NumericEntryBox* oldBox = FindNumber(old.Get());
+    REQUIRE(oldBox != nullptr);
+    details.layout->SetSectionEnabled(0, 1, false);
+    SharedPtr<ui::Element> now = details.NameCell(0, 0);
+    ui::NumericEntryBox* box = FindNumber(now.Get());
+    REQUIRE(box != nullptr);
+    REQUIRE(box != oldBox);
+    const usize before = scene.bodyDoc->History().UndoCount();
+    REQUIRE(TypeNumber(*oldBox, "6"));
+    CHECK(scene.bodyDoc->History().UndoCount() == before);
+    CHECK(details.layout->FindSection(0, 0)->info.generateUpToLodIndex == 2);
+    REQUIRE(TypeNumber(*box, "4"));
+    CHECK(details.layout->FindSection(0, 0)->info.generateUpToLodIndex == 4);
+}
+
+// 행 상한(1024)을 넘는 LOD만 알림 행 하나가 되고 Material Slots와 다른 LOD는 그대로 보인다.
+TEST(MeshDetailsSections_TooManySections) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Sections details(scene, MeshEditorKind::Skeletal);
+    REQUIRE(details.ready);
+    const uint32 slotRows = details.CategoryRows();
+    WarningCapture logs;
+    const StringView lods[] = {"sourceLods"};
+    REQUIRE(scene.EditBody(lods, [](SkeletalMesh& mesh) noexcept {
+        for (usize lod = 0; lod < 2; ++lod) {
+            mesh.sourceLods[lod].source.topology.bulkId = 7700 + lod;
+            mesh.sourceLods[lod].source.polygonGroupCount = 600;
+        }
+    }));
+    CHECK(logs.Take() > 0u);
+    CHECK(details.layout->SectionCount(0) == 600u);
+    CHECK(details.layout->SectionCount(1) == 600u);
+    CHECK(details.RootName(0) == CategoryName);
+    CHECK(details.CategoryRows() == slotRows);
+    CHECK(details.Source().ChildCount(details.GroupKey(0)) == 600u);
+    CHECK(details.Source().ChildCount(details.GroupKey(1)) == 1u);
+    CHECK(details.KeyOf(2, "Sections/NoSections") != 0u);
+    const uint64 note = details.KeyOf(1, "Sections/TooManySections");
+    REQUIRE(note != 0u);
+    ui::PropertyGridItem item;
+    REQUIRE(details.Source().Describe(note, item));
+    auto whole = details.Source().MakeWholeRowElement(item, scene.allocator);
+    REQUIRE(whole);
+    CHECK(FindText(whole.Value().Get(), "Too many sections to show (600)") != nullptr);
+
+    REQUIRE(scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess());
+    CHECK(details.SectionKey(1, 1) != 0u);
+    CHECK(details.KeyOf(1, "Sections/TooManySections") == 0u);
+}
+
+// 행 검색 글은 섹션 머티리얼 이름이고(없으면 행 이름), 머티리얼이 바뀌면 따라간다.
+TEST(MeshDetailsSections_FilterText) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Sections details(scene, MeshEditorKind::Static);
+    REQUIRE(details.ready);
+    const auto filterShows = [&](uint32 section, StringView text) noexcept {
+        ui::PropertyGridItem item;
+        return details.Source().Describe(details.SectionKey(0, section), item) &&
+               StringView(item.filterText).Contains(text, StringComparison::CaseSensitive);
+    };
+    CHECK(filterShows(0, "Section"));
+    details.layout->SetSlotMaterial(0, scene.red);
+    CHECK(filterShows(0, "M_Red"));
+    CHECK(filterShows(1, "Section"));
+    details.layout->SetSectionSlot(0, 1, 0);
+    CHECK(filterShows(1, "M_Red"));
+    details.layout->SetSlotMaterial(0, scene.blue);
+    CHECK(filterShows(0, "M_Blue"));
+}
+
+// 창에 붙은 보기는 다시 짓기를 다음 프레임으로 미룬다. 그 사이에도 옛 행 편집이 안전하고, 프레임
+// 뒤에는 새 행이다.
+TEST(MeshDetailsSections_AttachedViewRebuild) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Sections details(scene, MeshEditorKind::Skeletal);
+    REQUIRE(details.ready);
+    MenuBench bench(scene.allocator, details.view);
+    CHECK(!details.NameCell(1, 0));
+    details.layout->SetSectionEnabled(1, 0, false);
+    // 아직 옛 표다.
+    CHECK(!details.NameCell(1, 0));
+    details.layout->SetSectionFlag(1, 0, SectionFlag::CastShadow, false);
+    CHECK(!details.layout->FindSection(1, 0)->info.castShadow);
+    bench.Frame();
+    bench.Frame();
+    CHECK(FindText(details.NameCell(1, 0).Get(), "Disabled") != nullptr);
+
+    // 붙여넣기 delegate 안에서 행 구성이 바뀌는 경우다.
+    REQUIRE(WriteTestClipboard("{\"Section_0\": {\"disabled\": false}, "
+                               "\"Section_1\": {\"disabled\": true}}"));
+    details.Source().OnPaste(details.GroupKey(1));
+    bench.Frame();
+    bench.Frame();
+    CHECK(!details.NameCell(1, 0));
+    CHECK(FindText(details.NameCell(1, 1).Get(), "Disabled") != nullptr);
 }
 
 // Generate Up To: 체크를 켜면 그 LOD 번호, 숫자 확정은 한 번 쓰기, 끄면 -1이다. 꺼져 있으면 숫자
@@ -822,6 +1058,16 @@ TEST(MeshDetailsSections_StaticCopyPaste) {
 
     REQUIRE(WriteTestClipboard("{\"materialIndex\": \"three\"}"));
     details.Source().OnPaste(details.SectionKey(0, 1));
+    CHECK(history.UndoCount() == before + 2);
+
+    // 아는 키가 없는 객체는 조용히 끝나지 않는다(행·목록 모두 Warning).
+    WarningCapture logs;
+    REQUIRE(WriteTestClipboard("{\"slotName\": \"Red\"}"));
+    details.Source().OnPaste(details.SectionKey(0, 1));
+    CHECK(logs.Take() == 1u);
+    REQUIRE(WriteTestClipboard("{\"Section_0\": {\"slotName\": \"Red\"}}"));
+    details.Source().OnPaste(details.GroupKey(0));
+    CHECK(logs.Take() == 1u);
     CHECK(history.UndoCount() == before + 2);
 }
 

@@ -169,6 +169,8 @@ public:
         uint32 defaultSlot = UnknownSlot;
         // 천에 묶였는지다(그 LOD clothBindings에 있음 — 슬롯을 바꿀 수 없다).
         bool cloth = false;
+        // 슬롯의 머티리얼이다(행 검색 글 — 모르는 슬롯·없는 슬롯은 빈 값).
+        ObjectHandle material{};
         MeshSectionInfo info{};
     };
 
@@ -241,8 +243,8 @@ private:
             : used(allocator), overlay(allocator), lods(allocator) {
         }
 
-        // 행 구성이 같은지다(다르면 다시 짓는다). 슬롯 사용·섹션 슬롯·플래그처럼 살아 있는 요소에
-        // 맞출 수 있는 값은 보지 않는다(SyncWidgets).
+        // 행 구성이 같은지다(다르면 다시 짓는다 — 섹션 머티리얼은 행 검색 글이라 본다). 슬롯 사용·
+        // 섹션 슬롯·플래그처럼 살아 있는 요소에 맞출 수 있는 값은 보지 않는다(SyncWidgets).
         bool SameRows(const Shape& other) const noexcept;
 
         uint32 slots = 0;
@@ -272,11 +274,15 @@ private:
         WeakPtr<InspectorObjectEntryBox> material;
         WeakPtr<ui::ComboButton> slot;
         WeakPtr<ui::TextLabel> slotText;
+        // "Material Slot" 이름표다(콤보와 같은 툴팁).
+        WeakPtr<ui::TextLabel> slotLabel;
         WeakPtr<ui::TextLabel> recomputeText;
         // SectionFlag 차례다.
         WeakPtr<ui::CheckBox> flags[SectionFlagCount];
         WeakPtr<ui::CheckBox> generate;
         WeakPtr<ui::NumericEntryBox> generateUpTo;
+        // 마지막으로 맞춘 Generate Up To 값이다(글자 모드 칸의 글이 이것과 다르면 편집 중이다).
+        int32 shownUpTo = -1;
     };
 
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
@@ -312,11 +318,17 @@ private:
                                                    const InspectorRowUi& ui) noexcept;
 
     // LOD 범주·섹션 행 공장이다(MeshDetailsSections.cpp — 8.6절 1–4).
-    Result<void> AddLodCategory(InspectorLayoutBuilder& layout, uint32 lod) noexcept;
-    Result<void> AddSectionRows(InspectorLayoutBuilder& layout, StringView category,
-                                uint32 lod) noexcept;
+    // rowsLeft는 이 짓기에 더 넣을 수 있는 사용자 정의 행 수다(쓴 만큼 줄인다). 섹션이 그보다
+    // 많으면 섹션 행 대신 알림 행 하나와 Warning이다(배치 전체가 실패하지 않는다 — 8.6절 8).
+    Result<void> AddLodCategory(InspectorLayoutBuilder& layout, uint32 lod,
+                                usize& rowsLeft) noexcept;
+    Result<void> AddSectionRows(InspectorLayoutBuilder& layout, StringView category, uint32 lod,
+                                bool tooMany) noexcept;
+    // 섹션 행의 검색 글이다(머티리얼 에셋 이름 — UE와 같다, 없으면 행 이름).
+    Text SectionFilterText(uint32 lod, uint32 section) const noexcept;
     Result<SharedPtr<ui::Element>> MakeLodHeader(Allocator& allocator, uint32 lod) noexcept;
-    Result<SharedPtr<ui::Element>> MakeNoSections(Allocator& allocator) noexcept;
+    // 섹션 행 자리의 가운데 글 한 줄이다(섹션 없음·너무 많음).
+    Result<SharedPtr<ui::Element>> MakeSectionNote(Allocator& allocator, const Text& text) noexcept;
     Result<SharedPtr<ui::Element>> MakeSectionName(Allocator& allocator, uint32 lod,
                                                    uint32 section) noexcept;
     Result<SharedPtr<ui::Element>> MakeSectionValue(Allocator& allocator, uint32 lod,
@@ -350,6 +362,8 @@ private:
     struct PastedSection {
         uint32 section = 0;
         uint32 slot = UnknownSlot;
+        // 아는 키가 하나라도 있었는지다.
+        bool known = false;
         MeshSectionInfo info{};
     };
     Result<void> ReadPastedSection(JsonValue value, uint32 lod, PastedSection& out) noexcept;
@@ -375,6 +389,10 @@ private:
     Result<bool> VisitMesh(bool write, const MeshVisitor& visit) const noexcept;
     // 메시의 섹션 정보 표다.
     static Array<MeshSectionInfoEntry>& SectionTable(const MeshView& view) noexcept;
+    // 섹션 정보 하나를 info로 쓴다(바꿨으면 참). 스킨 메시 LOD 0이면 그 값을 물려받던 다른 LOD는
+    // 지금 값을 항목으로 남긴다(UE 스킨 메시는 섹션 값이 LOD마다 따로다 — 8.6절 5).
+    Result<bool> WriteSectionInfo(const MeshView& view, uint32 lod, uint32 section,
+                                  const MeshSectionInfo& info) const noexcept;
     // 섹션 슬롯을 쓴다(SetSectionSlot 규칙 — 바꿨으면 참).
     static Result<bool> WriteSectionSlot(const MeshView& view, uint32 lod, uint32 section,
                                          uint32 slot, uint32 defaultSlot) noexcept;

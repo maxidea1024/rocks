@@ -95,13 +95,18 @@ Result<void> InspectorSource::TakeCustoms(InspectorLayoutBuilder& layout,
 }
 
 bool InspectorSource::CustomShown(uint32 custom) const noexcept {
+    // 부모까지 같은 묶음에서 읽는다(visible이 표를 다시 지으면 번호가 다른 기록을 가리킨다).
     const CustomCall call(*this);
-    const InspectorLayoutBuilder::Custom& record = Customs()[custom];
-    if (record.row.visible.IsBound() && !record.row.visible.Execute()) {
-        return false;
+    const Span<const InspectorLayoutBuilder::Custom> customs = Customs();
+    for (uint32 at = custom; at != InspectorLayoutBuilder::NoCustomParent;
+         at = customs[at].parent) {
+        const Delegate<bool()>& visible = customs[at].row.visible;
+        if (visible.IsBound() && !visible.Execute()) {
+            return false;
+        }
     }
 
-    return record.parent == InspectorLayoutBuilder::NoCustomParent || CustomShown(record.parent);
+    return true;
 }
 
 void InspectorSource::ReadCustoms() noexcept {
@@ -267,9 +272,10 @@ bool InspectorSource::CanRunMenuItem(uint64 key, usize index) const noexcept {
 }
 
 void InspectorSource::RunMenuItem(uint64 key, usize index) noexcept {
+    // 활성을 물은 뒤의 묶음을 쥔다(enabled가 표를 다시 지었을 수 있다).
+    const bool allowed = CanRunMenuItem(key, index);
     const CustomCall call(*this);
-    const InspectorRowMenuItem* item =
-        CanRunMenuItem(key, index) ? MenuItemOf(key, index) : nullptr;
+    const InspectorRowMenuItem* item = allowed ? MenuItemOf(key, index) : nullptr;
     // 활성을 묻는 사이 다시 지어 항목이 없어졌을 수 있다.
     if (item == nullptr) {
         Log::Warning(LogInspector, "The Inspector row {Key} cannot run its menu item {Index}", key,

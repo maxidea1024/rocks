@@ -87,7 +87,8 @@ bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
         }
 
         for (usize section = 0; section < left.sections.Size(); ++section) {
-            if (left.sections[section].info.disabled != right.sections[section].info.disabled) {
+            if (left.sections[section].info.disabled != right.sections[section].info.disabled ||
+                !(left.sections[section].material == right.sections[section].material)) {
                 return false;
             }
         }
@@ -231,8 +232,11 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
         return added;
     }
 
+    // 머리 행과 슬롯 행(없으면 No Materials 한 행)이 쓰고 남은 행이다.
+    const usize slotRows = 1 + (shape_.slots > 0 ? shape_.slots : 1);
+    usize rowsLeft = slotRows < InspectorMaxCustomRows ? InspectorMaxCustomRows - slotRows : 0;
     for (uint32 lod = 0; lod < shape_.lods.Size(); ++lod) {
-        if (auto added = AddLodCategory(layout, lod); !added) {
+        if (auto added = AddLodCategory(layout, lod, rowsLeft); !added) {
             return added;
         }
     }
@@ -439,17 +443,25 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         bool hasSource = false;
     };
 
+    struct SourceSlot {
+        Name imported;
+        ObjectHandle material;
+        bool overlay = false;
+    };
+
     int32 collisionLod = 0;
     Array<SourceLod> lods(allocator_);
     Array<MeshSectionInfoEntry> table(allocator_);
-    Array<Name> imported(allocator_);
-    Array<bool> overlays(allocator_);
+    Array<SourceSlot> sourceSlots(allocator_);
     auto copied = VisitMesh(
         false, MeshVisitor::CreateLambda([&](const MeshView& view) noexcept {
             const StructRefArray<MeshMaterialSlot>& slots = *view.slots;
             for (usize index = 0; index < slots.Size(); ++index) {
-                if (!imported.TryPushBack(slots[index].importedSlotName) ||
-                    !overlays.TryPushBack(!slots[index].overlayMaterial.Handle().IsNull())) {
+                const MeshMaterialSlot& slot = slots[index];
+                if (!sourceSlots.TryPushBack(
+                        {.imported = slot.importedSlotName,
+                         .material = slot.material.Handle(),
+                         .overlay = !slot.overlayMaterial.Handle().IsNull()})) {
                     return Result<bool>::Failure(ErrorCode::OutOfMemory);
                 }
             }
@@ -502,8 +514,8 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
 
     Array<NameLease> leases(allocator_);
     Array<StringView> slotNames(allocator_);
-    for (const Name name : imported) {
-        auto lease = pool->Acquire(name);
+    for (const SourceSlot& slot : sourceSlots) {
+        auto lease = pool->Acquire(slot.imported);
         if (!lease) {
             return Result<void>::Failure(lease.Error());
         }
@@ -514,7 +526,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         }
     }
 
-    const uint32 slotCount = static_cast<uint32>(imported.Size());
+    const uint32 slotCount = static_cast<uint32>(sourceSlots.Size());
     out.slots = slotCount;
     out.usageKnown = true;
     out.collisionLod = collisionLod;
@@ -528,7 +540,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     const bool overlayFlag = MeshOverlayCVarOn(kind_);
     for (uint32 slot = 0; slot < slotCount; ++slot) {
         out.used[slot] = false;
-        (void)out.overlay.TryPushBack(overlayFlag || overlays[slot]);
+        (void)out.overlay.TryPushBack(overlayFlag || sourceSlots[slot].overlay);
     }
 
     if (resolved != nullptr) {
@@ -609,6 +621,10 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                 value.slot = slotOf(shown[section]);
                 value.defaultSlot = slotOf(defaults[section]);
                 value.cloth = ContainsSection(lods[lod].clothSections, section);
+                if (value.slot < sourceSlots.Size()) {
+                    value.material = sourceSlots[value.slot].material;
+                }
+
                 value.info = ChooseSectionInfo(table.View(), lod, section).info;
                 if (!state.sections.TryPushBack(value)) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
