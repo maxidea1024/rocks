@@ -35,17 +35,23 @@ struct SceneWeight {
 
 // 머티리얼이 Test.LayerWeight(Grass) × Gloss를 PixelDepthOffset에 내는 인스턴스 장면이다.
 struct LayerWeightScene {
-    LayerWeightScene() noexcept {
+    // hasEmptyWeightmap이 거짓이면 엔진의 빈 weightmap이 없는 장면이다.
+    explicit LayerWeightScene(bool hasEmptyWeightmap = true) noexcept {
         auto registered = material::RegisterMaterialNodes(node_test::TestLayerWeightModule());
         if (!registered || !variants.ready) {
             return;
         }
 
         registration = Move(registered.Value());
-        ProcessorScene& scene = variants.scene;
-        emptyWeightmap =
-            scene.MakeAsset<Texture2D>(material::EmptyWeightmapTextureId, EmptyWeightmapSlot);
-        ready = !emptyWeightmap.IsNull() && SetLinear(true) && BuildLayerGraph();
+        if (hasEmptyWeightmap) {
+            emptyWeightmap = variants.scene.MakeAsset<Texture2D>(material::EmptyWeightmapTextureId,
+                                                                 EmptyWeightmapSlot);
+            if (emptyWeightmap.IsNull() || !SetLinear(true)) {
+                return;
+            }
+        }
+
+        ready = BuildLayerGraph();
     }
 
     ObjectRegistry& Registry() noexcept {
@@ -266,20 +272,81 @@ TEST(MaterialCook_LayerWeightReferences) {
     CHECK(scene.LayerTextures(0) == 0);
 }
 
-// 쿠킹한 파라미터 테이블에 두 파라미터가 기본값과 함께 있고, 키는 런타임이 만드는 키와 같다.
+// 자기 목록이 있는 자식(레이어 스택도 덮는다)은 부모의 테이블에 빈 weightmap이 있는 동안 더하지
+// 않는다. 부모가 목록을 비우면 자식은 다시 동기화할 때까지 쿠킹이 실패한다.
+TEST(MaterialCook_LayerWeightChildReferences) {
+    LayerWeightScene scene;
+    REQUIRE(scene.ready);
+    VariantScene& variants = scene.variants;
+    ProcessorScene& base = variants.scene;
+    REQUIRE(variants.Setup(0, base.material, -1, NoEdit));
+    REQUIRE(variants.Setup(1, variants.handles[0], -1,
+                           [](ObjectRegistry&, MaterialInstance& value) noexcept {
+                               value.overridesLayerStack = true;
+                               return true;
+                           }));
+    const SceneWeight parent[] = {{"Grass", 0}};
+    const SceneWeight child[] = {{"Dirt", 0}, {"Grass", 1}};
+    REQUIRE(scene.SetWeights(0, parent));
+    REQUIRE(scene.SetWeights(1, child));
+    REQUIRE(scene.Sync(0) == 1);
+    CHECK(scene.Sync(1) == 0);
+    CHECK(scene.LayerTextures(1) == 0);
+    {
+        CookOut out(base.env.allocator);
+        CHECK(variants.Cook(1, out));
+    }
+
+    REQUIRE(scene.SetWeights(0, {}));
+    REQUIRE(scene.Sync(0) == 1);
+    {
+        CookOut out(base.env.allocator);
+        CHECK(!variants.Cook(1, out));
+        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
+    }
+
+    CHECK(scene.Sync(1) == 1);
+    CHECK(scene.LayerTextures(1) == 1);
+    CookOut out(base.env.allocator);
+    CHECK(variants.Cook(1, out));
+}
+
+// 엔진의 빈 weightmap을 열지 못하면 동기화와 쿠킹이 모두 실패한다.
+TEST(MaterialCook_LayerWeightMissingEmptyWeightmap) {
+    LayerWeightScene scene(false);
+    REQUIRE(scene.ready);
+    VariantScene& variants = scene.variants;
+    REQUIRE(variants.Setup(0, variants.scene.material, -1, NoEdit));
+    CHECK(scene.Sync(0) == 0);
+    const SceneWeight weights[] = {{"Grass", 0}};
+    REQUIRE(scene.SetWeights(0, weights));
+    CHECK(scene.Sync(0) == -1);
+    CookOut out(variants.scene.env.allocator);
+    CHECK(!variants.Cook(0, out));
+}
+
+// 쿠킹한 파라미터 테이블에 두 파라미터가 기본값과 함께 있고, 키는 런타임이 만드는 키와 같다. 목록을
+// 물려받는 변형 자식의 테이블도 같다.
 TEST(MaterialCook_LayerWeightParameterTable) {
     LayerWeightScene scene;
     REQUIRE(scene.ready);
     VariantScene& variants = scene.variants;
     ProcessorScene& base = variants.scene;
     REQUIRE(variants.Setup(0, base.material, -1, NoEdit));
+    REQUIRE(variants.Setup(1, variants.handles[0], -1,
+                           [](ObjectRegistry&, MaterialInstance& value) noexcept {
+                               value.traitOverrides.blendMode = BlendMode::Masked;
+                               return true;
+                           }));
     const SceneWeight weights[] = {{"Grass", 0}};
     REQUIRE(scene.SetWeights(0, weights));
     REQUIRE(scene.Sync(0) == 1);
     CookOut root(base.env.allocator);
     CookOut instance(base.env.allocator);
+    CookOut child(base.env.allocator);
     REQUIRE(base.Cook(root));
     REQUIRE(variants.Cook(0, instance));
+    REQUIRE(variants.Cook(1, child));
     DefaultCookProcessor textures;
     CookOut brick(base.env.allocator);
     CookOut empty(base.env.allocator);
@@ -290,44 +357,49 @@ TEST(MaterialCook_LayerWeightParameterTable) {
     base.entry.id = material::EmptyWeightmapTextureId;
     REQUIRE(textures.Cook(emptyContext));
 
-    Array<uint8> files[4] = {asset_test::Copy(base.env.allocator, instance.sink.Bytes()),
-                             asset_test::Copy(base.env.allocator, root.sink.Bytes()),
-                             asset_test::Copy(base.env.allocator, brick.sink.Bytes()),
-                             asset_test::Copy(base.env.allocator, empty.sink.Bytes())};
-    RootRef<Object> loaded[4];
-    ObjectHandle handles[4];
+    constexpr usize PackageCount = 5;
+    constexpr usize InstanceCount = 2;
+    Array<uint8> files[PackageCount] = {asset_test::Copy(base.env.allocator, instance.sink.Bytes()),
+                                        asset_test::Copy(base.env.allocator, child.sink.Bytes()),
+                                        asset_test::Copy(base.env.allocator, root.sink.Bytes()),
+                                        asset_test::Copy(base.env.allocator, brick.sink.Bytes()),
+                                        asset_test::Copy(base.env.allocator, empty.sink.Bytes())};
+    RootRef<Object> loaded[PackageCount];
+    ObjectHandle handles[PackageCount];
     REQUIRE(asset_test::LoadAll(base.env, *base.env.target, files, PackageKind::Cooked, nullptr,
                                 loaded, handles));
-    auto found =
-        base.env.target->FindObject(base.env.target->OwnerAccess(), handles[0], StringView());
-    REQUIRE(found);
-    const MaterialInstance* cooked =
-        asset_test::Pointer<MaterialInstance>(*base.env.target, found.Value());
-    REQUIRE(cooked != nullptr);
-    const Array<material::MaterialParameterInfo>& table = cooked->staticPermutation.parameters;
-    CHECK(material::ValidateMaterialParameterTable(table.View()));
-    REQUIRE(table.Size() == 3);
     material::ParameterKey weightmapKey(base.env.allocator);
     material::ParameterKey maskKey(base.env.allocator);
     material::MakeGeneratedParameterKey("Weightmap0", weightmapKey);
     material::MakeGeneratedParameterKey("LayerMask_grass", maskKey);
-    const material::MaterialParameterInfo* weightmap = nullptr;
-    const material::MaterialParameterInfo* mask = nullptr;
-    for (const material::MaterialParameterInfo& parameter : table) {
-        if (material::CompareParameterKeys(parameter.key, weightmapKey) == 0) {
-            weightmap = &parameter;
-        } else if (material::CompareParameterKeys(parameter.key, maskKey) == 0) {
-            mask = &parameter;
+    for (usize index = 0; index < InstanceCount; ++index) {
+        auto found = base.env.target->FindObject(base.env.target->OwnerAccess(), handles[index],
+                                                 StringView());
+        REQUIRE(found);
+        const MaterialInstance* cooked =
+            asset_test::Pointer<MaterialInstance>(*base.env.target, found.Value());
+        REQUIRE(cooked != nullptr);
+        const Array<material::MaterialParameterInfo>& table = cooked->staticPermutation.parameters;
+        CHECK(material::ValidateMaterialParameterTable(table.View()));
+        REQUIRE(table.Size() == 3);
+        const material::MaterialParameterInfo* weightmap = nullptr;
+        const material::MaterialParameterInfo* mask = nullptr;
+        for (const material::MaterialParameterInfo& parameter : table) {
+            if (material::CompareParameterKeys(parameter.key, weightmapKey) == 0) {
+                weightmap = &parameter;
+            } else if (material::CompareParameterKeys(parameter.key, maskKey) == 0) {
+                mask = &parameter;
+            }
         }
-    }
 
-    REQUIRE(weightmap != nullptr && mask != nullptr);
-    CHECK(weightmap->type == material::MaterialParameterType::Texture);
-    // 번호 공간은 루트의 테이블(벽돌 하나) 뒤에 instance의 layerTextures가 온다.
-    CHECK(weightmap->texture == 1);
-    CHECK(mask->type == material::MaterialParameterType::Vector);
-    CHECK(mask->defaults[0] == 1.0 && mask->defaults[1] == 0.0 && mask->defaults[2] == 0.0 &&
-          mask->defaults[3] == 0.0);
+        REQUIRE(weightmap != nullptr && mask != nullptr);
+        CHECK(weightmap->type == material::MaterialParameterType::Texture);
+        // 번호 공간은 루트의 테이블(벽돌 하나) 뒤에 부모 instance의 layerTextures가 온다.
+        CHECK(weightmap->texture == 1);
+        CHECK(mask->type == material::MaterialParameterType::Vector);
+        CHECK(mask->defaults[0] == 1.0 && mask->defaults[1] == 0.0 && mask->defaults[2] == 0.0 &&
+              mask->defaults[3] == 0.0);
+    }
 }
 
 // 그래프의 파라미터가 예약된 이름을 쓰면 오류다. 칠 layer가 없는 변형에서는 막지 않는다.

@@ -294,7 +294,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 목록에서 이름이 같은 항목(대소문자를 구분하지 않는다)마다 `dot(Weightmap<i> 샘플, LayerMask_<이름>)`을 더한다. 둘 이상이면 0–1로 자른다.
 - 맞는 항목이 없고 `MaterialTranslationInput::preview`가 참이며 `previewWeight`가 있으면 그 상수다. 그 밖은 "없음"이다. UE의 순서(목록 먼저, 미리보기 다음)와 같다.
 - 샘플은 텍스처 좌표 3(지형 정점 입력의 weightmap UV), sampler 종류 Masks, 공유 Clamp sampler, view mip bias 있음, 정점 문맥의 mip 0이다. sampler 종류와 텍스처 압축 설정의 대조(V10)는 하지 않는다. UE도 이 샘플은 검사하지 않고, 실제로 꽂히는 것은 런타임 weightmap이다.
-- 도달 판정 모드(`allStaticBranches`)에서 맞는 항목이 없으면 상수 1이다. 다른 조합에서는 그 layer가 있을 수 있으므로 섞는 노드의 입력을 모두 닿는 것으로 본다.
+- 도달 판정 모드(`allStaticBranches`)에서 맞는 항목이 없으면 상수가 아닌 값(텍스처 좌표 3의 한 성분)이다. 다른 조합에서는 그 layer가 있을 수 있으므로 섞는 노드의 입력을 모두 닿는 것으로 본다. 상수를 주면 접기가 `lerp(Base, Layer, 1)`에서 Base를 지워 그쪽 입력을 놓친다. 이 판정은 IR을 셰이더로 쓰지 않으므로 값 자체에는 뜻이 없다. 미리보기 weight가 있어도 같다.
 - 이름이 빈 노드는 오류다(InvalidProperty).
 - `preview`를 켜는 쪽은 머티리얼 에디터 미리보기(ME2)다. 쿠킹은 늘 거짓이다.
 
@@ -320,6 +320,8 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 유효 목록이 비지 않은 변형은 `Gather`가 이 텍스처를 추가 참조로 연다. 그래서 텍스처 사실, 번역 의존 대조, artifact의 텍스처 번호가 노드 참조와 같은 길을 탄다.
 - 번호 공간에 들어가려면 instance가 하드 참조를 쥐어야 한다. `SyncMaterialInstanceReferences`는 레이어 스택을 덮는 instance와 함께 `staticLayerWeights`가 있는 instance도 다룬다. 조상의 테이블에 없는 것만 `layerTextures`에 넣는다. 목록을 물려받기만 하는 자식은 부모의 테이블을 쓴다.
 - 목록을 비우면 다음 동기화가 참조를 지운다.
+- 부모의 목록을 비우거나 채우면 자기 목록을 가진 자식의 `layerTextures`도 낡는다(조상 테이블에 있던 것이 사라지거나 생긴다). 자식을 다시 동기화할 때까지 자식 쿠킹은 MaterialReferencesOutOfSync로 실패한다. 조용히 틀린 번호로 읽지 않는다. 조합은 파생 에셋이라 부모가 바뀌면 다시 만들며 동기화한다(TN5d1).
+- 빈 weightmap을 열 수 없으면 동기화는 Error를 남기고 NotFound로 실패한다. 참조가 빠진 채 저장하지 않는다. 쿠킹은 번역의 PrerequisiteMissing 진단이 같은 에셋을 이름으로 알린다.
 - 저장하지 않고 만들어진 instance(파생 에셋)도 같은 함수를 부른다(TN5d1).
 
 **GL ES.** 결합 sampler라 weightmap마다 텍스처 slot을 하나 쓴다. 한도를 넘으면 기존 검사의 쿠킹 오류다(`MaterialCook_TextureBudgetPerFormat`과 같은 길). 셰이더가 쓰는 엔진 텍스처를 뺀 남은 slot 수는 시험이 잰다.

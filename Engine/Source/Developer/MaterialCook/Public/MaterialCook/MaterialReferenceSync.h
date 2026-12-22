@@ -42,7 +42,8 @@ MaterialReferencesInSync(const MaterialCookGatherContext& context, ObjectHandle 
 // 루트 테이블과 조상 레이어 테이블에 없는 것으로 바꾸고, 아니면 비운다. 등록되지 않은 종류의
 // 노드가 있으면 SyncMaterialReferences처럼 더하기만 한다. 인스턴스를 만들거나 고치는
 // 쪽(Unreal 교환 인스턴스 임포트·에디터 저장)이 부른다. changed는 필드가 바뀌었는가다. 오류:
-// instance가 MaterialInstance가 아니면 TypeMismatch, 부모 없음 NotFound, 유효 스택·모으기 오류,
+// instance가 MaterialInstance가 아니면 TypeMismatch, 부모 없음 NotFound, staticLayerWeights가
+// 있는데 빈 weightmap 엔진 텍스처를 열지 못하면 NotFound(Error 로그), 유효 스택·모으기 오류,
 // Registry 참조 변경 오류, 할당 실패. 에디터 데이터 없는 빌드에서는 Unsupported다.
 //
 // 사용 예:

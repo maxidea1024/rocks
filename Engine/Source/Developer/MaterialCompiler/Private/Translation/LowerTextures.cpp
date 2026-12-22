@@ -48,6 +48,8 @@ struct SampleSettings {
     bool viewMipBias = true;
     uint8 constCoordinate = 0;
     int32 constMipValue = -1;
+    // 부르는 노드의 MipValue 핀을 읽는가다(노드의 샘플이 아닌 만들어진 샘플은 읽지 않는다).
+    bool readMipPin = true;
 };
 
 bool IsVirtualSamplerType(uint8 type) noexcept {
@@ -519,12 +521,13 @@ Result<IrValueId> SampleAt(LoweringContext& context, IrValueId texture, IrValueI
         first = gradients[0];
         second = gradients[1];
     } else {
-        auto mip = context.NamedDynamicInput("MipValue", Optional<float>());
+        auto mip = settings.readMipPin ? context.NamedDynamicInput("MipValue", Optional<float>())
+                                       : Result<IrValueId>::Success(NoIrValue);
         if (!mip) {
             return mip;
         }
 
-        if (mip.Value() == NoIrValue && context.Poisoned()) {
+        if (settings.readMipPin && mip.Value() == NoIrValue && context.Poisoned()) {
             return Result<IrValueId>::Success(NoIrValue);
         }
 
@@ -1775,6 +1778,7 @@ Result<IrValueId> SampleWeightmap(LoweringContext& context, IrValueId texture,
     settings.samplerType = WeightmapSamplerType;
     settings.samplerSource = SamplerSourceMode::ClampWorldGroupSettings;
     settings.constMipValue = 0;
+    settings.readMipPin = false;
     return SampleAt(context, texture, uv, settings, WeightmapSamplerType, true);
 }
 

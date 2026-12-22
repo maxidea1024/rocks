@@ -387,6 +387,19 @@ TEST(MaterialLayerWeight_ReachSeesAbsentLayer) {
                                      reached));
     REQUIRE(reached.Size() == 1);
     CHECK(reached[0].node == placeholder);
+
+    // Base 쪽도 닿는다(weight가 1로 접히면 사라진다).
+    GraphFixture under(scene.env);
+    const Guid upper = under.Add(LayerBlendType);
+    const Guid below = under.Add(LayerPlaceholderType);
+    under.Connect(below, "Out", upper, "Base");
+    under.Connect(AddConstant(under, AbsentLayerWeight), "Result", upper, "Layer");
+    EmitWeight(under, upper, false);
+    reached.Clear();
+    REQUIRE(FindReachingUnknownNodes(scene.env.allocator, scene.InputOf(under, traits), targets,
+                                     reached));
+    REQUIRE(reached.Size() == 1);
+    CHECK(reached[0].node == below);
 }
 
 } // namespace material_layer_weight_tests_file

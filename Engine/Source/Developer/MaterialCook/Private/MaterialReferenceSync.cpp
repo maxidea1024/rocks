@@ -1,3 +1,5 @@
+#include "MaterialCookLog.h"
+
 #include <Base/Compiler.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -376,6 +378,24 @@ AssetId FirstMissing(const MaterialCookSources& sources,
     return AssetId{};
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 칠 layer weight가 쓰는 엔진 텍스처가 열렸는가다. 열리지 않았는데 동기화하면 있던 참조를 지우고
+// 성공해 버린다.
+Result<void> CheckEmptyWeightmap(const MaterialCookSources& sources) noexcept {
+    for (const MaterialCookReference& reference : sources.References()) {
+        if (reference.asset == material::EmptyWeightmapTextureId && !reference.object.IsNull()) {
+            return Result<void>::Success();
+        }
+    }
+
+    Log::Error(LogMaterialCook,
+               "The engine texture /Engine/Materials/T_EmptyWeightmap ({Asset}) could not be "
+               "opened; a material instance with layer weights needs it",
+               material::EmptyWeightmapTextureId);
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+#endif
+
 } // namespace
 
 Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& context,
@@ -451,6 +471,12 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
             }
 
             addOnly = unknown.Value();
+        }
+
+        if (!inputs.layerWeights.IsEmpty()) {
+            if (auto checked = CheckEmptyWeightmap(sources); !checked) {
+                return checked;
+            }
         }
 
         Array<ObjectHandle> all(allocator);

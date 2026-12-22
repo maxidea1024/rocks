@@ -24,8 +24,8 @@ namespace {
 constexpr uint32 WeightmapTexCoordChannel = 3;
 // 값을 넣기 전의 layer mask다(UE VectorParameter 기본값).
 constexpr double DefaultLayerMask[MaxIrComponents] = {1.0, 0.0, 0.0, 0.0};
-// 도달 판정 모드에서 이 조합에 없는 layer의 weight다(0이 아니어야 섞는 노드가 입력을 모두 본다).
-constexpr float ReachableLayerWeight = 1.0f;
+// 도달 판정 모드에서 없는 layer의 weight로 쓰는 UV 성분이다.
+constexpr uint8 ReachableWeightComponents[] = {0};
 
 // 만들어진 파라미터 하나의 출처를 적는다(같은 이름이면 한 번).
 Result<Guid> RecordGeneratedParameter(LoweringContext& context, StringView name,
@@ -62,8 +62,8 @@ Result<IrValueId> WeightmapTexture(LoweringContext& context, uint32 index) noexc
     const MaterialTextureFacts* facts = context.FindTexture(empty);
     if (facts == nullptr) {
         auto reported = context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
-                                      "The engine's empty weightmap texture is not among the "
-                                      "material's textures; save the material instance again");
+                                      "The engine texture /Engine/Materials/T_EmptyWeightmap "
+                                      "could not be opened");
         return reported ? Result<IrValueId>::Success(NoIrValue)
                         : Result<IrValueId>::Failure(reported.Error());
     }
@@ -136,6 +136,13 @@ Result<IrValueId> LayerWeightTerm(LoweringContext& context, StringView layerName
     return mask ? DotValue(context, sample.Value(), mask.Value()) : Move(mask);
 }
 
+// 도달 판정 모드에서 이 조합에 없는 layer의 weight다. 상수면 안 된다: 0이나 1이면 섞는 식이 접혀
+// 한쪽 입력이 사라진다. 이 IR은 셰이더가 되지 않으므로 값의 뜻은 없다.
+Result<IrValueId> ReachableLayerWeight(LoweringContext& context) noexcept {
+    auto uv = TexCoord(context, WeightmapTexCoordChannel);
+    return uv ? context.Swizzle(uv.Value(), ReachableWeightComponents) : Move(uv);
+}
+
 } // namespace
 
 Result<bool> StaticLayerWeightValue(LoweringContext& context, StringView layerName,
@@ -203,12 +210,13 @@ Result<bool> StaticLayerWeightValue(LoweringContext& context, StringView layerNa
         return Result<bool>::Success(false);
     }
 
-    auto constant = context.FloatScalar(preview ? *previewWeight : ReachableLayerWeight);
-    if (!constant) {
-        return Result<bool>::Failure(constant.Error());
+    auto weight = context.AllStaticBranches() ? ReachableLayerWeight(context)
+                                              : context.FloatScalar(*previewWeight);
+    if (!weight) {
+        return Result<bool>::Failure(weight.Error());
     }
 
-    out = constant.Value();
+    out = weight.Value();
     return Result<bool>::Success(true);
 }
 
