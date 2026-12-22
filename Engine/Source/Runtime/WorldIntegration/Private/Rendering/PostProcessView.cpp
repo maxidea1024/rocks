@@ -29,6 +29,41 @@ struct PostProcessViewCounter {
         }
     }
 
+    void Copy(bool overridden, const Vec2d& from, float (&to)[2]) noexcept {
+        if (overridden) {
+            to[0] = static_cast<float>(from.x);
+            to[1] = static_cast<float>(from.y);
+            ++result.applied;
+        }
+    }
+
+    void Copy(bool overridden, const LinearColor& from, float (&to)[3]) noexcept {
+        if (overridden) {
+            to[0] = from.r;
+            to[1] = from.g;
+            to[2] = from.b;
+            ++result.applied;
+        }
+    }
+
+    // 렌더러가 음수를 거부하는 크기와 색이다.
+    void CopyPositive(bool overridden, const Vec2d& from, float (&to)[2]) noexcept {
+        Copy(overridden, Vec2d(math::Max(from.x, 0.0), math::Max(from.y, 0.0)), to);
+    }
+
+    void CopyPositive(bool overridden, const LinearColor& from, float (&to)[3]) noexcept {
+        Copy(overridden,
+             LinearColor(math::Max(from.r, 0.0f), math::Max(from.g, 0.0f), math::Max(from.b, 0.0f),
+                         from.a),
+             to);
+    }
+
+    // World와 렌더러가 같은 순서로 갖는 enum이다(아래 static_assert).
+    template <class From, class To>
+    void CopyEnum(bool overridden, From from, To& to) noexcept {
+        Copy(overridden, static_cast<To>(from), to);
+    }
+
     // World는 음수 세기도 받지만 렌더러는 거부한다. 음수는 끔이다.
     void CopyIntensity(bool overridden, float from, float& to) noexcept {
         Copy(overridden, math::Max(from, 0.0f), to);
@@ -37,6 +72,37 @@ struct PostProcessViewCounter {
 
 // 렌더러는 0 이하의 색온도를 거부한다.
 constexpr float MinWhiteTemperature = 1.0f;
+// 렌더러는 0 이하의 종횡비 배율을 거부한다.
+constexpr float MinAspectRatioScalar = 0.001f;
+
+// CopyEnum으로 옮기는 enum의 순서가 같은지다.
+template <class From, class To>
+constexpr bool SamePostProcessEnumerator(From from, To to) noexcept {
+    return static_cast<uint8>(from) == static_cast<uint8>(to);
+}
+
+static_assert(SamePostProcessEnumerator(LocalExposureMethod::Bilateral,
+                                        render::LocalExposureMethod::Bilateral));
+static_assert(SamePostProcessEnumerator(LocalExposureMethod::Fusion,
+                                        render::LocalExposureMethod::Fusion));
+static_assert(SamePostProcessEnumerator(VignetteType::CosineFourthLaw,
+                                        render::VignetteType::CosineFourthLaw));
+static_assert(SamePostProcessEnumerator(VignetteType::Texture, render::VignetteType::Texture));
+static_assert(SamePostProcessEnumerator(VignetteType::Oval, render::VignetteType::Oval));
+static_assert(SamePostProcessEnumerator(DynamicGlobalIlluminationMethod::None,
+                                        render::DynamicGiMethod::None));
+static_assert(SamePostProcessEnumerator(DynamicGlobalIlluminationMethod::VoxelConeTracing,
+                                        render::DynamicGiMethod::VoxelConeTracing));
+static_assert(SamePostProcessEnumerator(DynamicGlobalIlluminationMethod::Radia,
+                                        render::DynamicGiMethod::Radia));
+static_assert(SamePostProcessEnumerator(DynamicGlobalIlluminationMethod::RayTraced,
+                                        render::DynamicGiMethod::RayTraced));
+static_assert(SamePostProcessEnumerator(ReflectionMethod::None, render::ReflectionMethod::None));
+static_assert(SamePostProcessEnumerator(ReflectionMethod::ScreenSpace,
+                                        render::ReflectionMethod::ScreenSpace));
+static_assert(SamePostProcessEnumerator(ReflectionMethod::Radia, render::ReflectionMethod::Radia));
+static_assert(SamePostProcessEnumerator(ReflectionMethod::RayTraced,
+                                        render::ReflectionMethod::RayTraced));
 
 } // namespace
 
@@ -143,6 +209,238 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     counter.Copy(s.overrideMotionBlurTargetFps, s.motionBlurTargetFps, post.motionBlur.targetFps);
     counter.Copy(s.overrideMotionBlurPerObjectSize, s.motionBlurPerObjectSize,
                  post.motionBlur.perObjectSize);
+
+    // 어두운·중간·밝은 구간의 색 보정과 구간 경계다. 전체 보정에 곱한다(offset은 더한다).
+    counter.Copy(s.overrideColorSaturationShadows, s.colorSaturationShadows,
+                 post.color.shadows.saturation);
+    counter.Copy(s.overrideColorContrastShadows, s.colorContrastShadows,
+                 post.color.shadows.contrast);
+    counter.Copy(s.overrideColorGammaShadows, s.colorGammaShadows, post.color.shadows.gamma);
+    counter.Copy(s.overrideColorGainShadows, s.colorGainShadows, post.color.shadows.gain);
+    counter.Copy(s.overrideColorOffsetShadows, s.colorOffsetShadows, post.color.shadows.offset);
+    counter.Copy(s.overrideColorSaturationMidtones, s.colorSaturationMidtones,
+                 post.color.midtones.saturation);
+    counter.Copy(s.overrideColorContrastMidtones, s.colorContrastMidtones,
+                 post.color.midtones.contrast);
+    counter.Copy(s.overrideColorGammaMidtones, s.colorGammaMidtones, post.color.midtones.gamma);
+    counter.Copy(s.overrideColorGainMidtones, s.colorGainMidtones, post.color.midtones.gain);
+    counter.Copy(s.overrideColorOffsetMidtones, s.colorOffsetMidtones, post.color.midtones.offset);
+    counter.Copy(s.overrideColorSaturationHighlights, s.colorSaturationHighlights,
+                 post.color.highlights.saturation);
+    counter.Copy(s.overrideColorContrastHighlights, s.colorContrastHighlights,
+                 post.color.highlights.contrast);
+    counter.Copy(s.overrideColorGammaHighlights, s.colorGammaHighlights,
+                 post.color.highlights.gamma);
+    counter.Copy(s.overrideColorGainHighlights, s.colorGainHighlights, post.color.highlights.gain);
+    counter.Copy(s.overrideColorOffsetHighlights, s.colorOffsetHighlights,
+                 post.color.highlights.offset);
+    counter.Copy(s.overrideColorCorrectionShadowsMax, s.colorCorrectionShadowsMax,
+                 post.color.shadowsMax);
+    counter.Copy(s.overrideColorCorrectionHighlightsMin, s.colorCorrectionHighlightsMin,
+                 post.color.highlightsMin);
+    counter.Copy(s.overrideColorCorrectionHighlightsMax, s.colorCorrectionHighlightsMax,
+                 post.color.highlightsMax);
+    counter.Copy(s.overrideBlueCorrection, s.blueCorrection, post.blueCorrection);
+    counter.Copy(s.overrideExpandGamut, s.expandGamut, post.expandGamut);
+    counter.Copy(s.overrideToneCurveAmount, s.toneCurveAmount, post.toneCurveAmount);
+    counter.CopyPositive(s.overrideSceneColorTint, s.sceneColorTint, post.lens.sceneColorTint);
+    counter.CopyIntensity(s.overrideChromaticAberrationStartOffset,
+                          s.chromaticAberrationStartOffset, post.lens.fringeStartOffset);
+
+    // Gaussian 단마다 크기(화면 폭 %)와 색, convolution 커널의 세기·크기·앞 필터다.
+    counter.Copy(s.overrideBloomGaussianIntensity, s.bloomGaussianIntensity,
+                 post.bloomGaussianIntensity);
+    counter.Copy(s.overrideBloom1Size, s.bloom1Size, post.bloomSizes[0]);
+    counter.Copy(s.overrideBloom1Tint, s.bloom1Tint, post.bloomTints[0]);
+    counter.Copy(s.overrideBloom2Size, s.bloom2Size, post.bloomSizes[1]);
+    counter.Copy(s.overrideBloom2Tint, s.bloom2Tint, post.bloomTints[1]);
+    counter.Copy(s.overrideBloom3Size, s.bloom3Size, post.bloomSizes[2]);
+    counter.Copy(s.overrideBloom3Tint, s.bloom3Tint, post.bloomTints[2]);
+    counter.Copy(s.overrideBloom4Size, s.bloom4Size, post.bloomSizes[3]);
+    counter.Copy(s.overrideBloom4Tint, s.bloom4Tint, post.bloomTints[3]);
+    counter.Copy(s.overrideBloom5Size, s.bloom5Size, post.bloomSizes[4]);
+    counter.Copy(s.overrideBloom5Tint, s.bloom5Tint, post.bloomTints[4]);
+    counter.Copy(s.overrideBloom6Size, s.bloom6Size, post.bloomSizes[5]);
+    counter.Copy(s.overrideBloom6Tint, s.bloom6Tint, post.bloomTints[5]);
+    counter.Copy(s.overrideBloomConvolutionIntensity, s.bloomConvolutionIntensity,
+                 post.convolutionBloom.intensity);
+    counter.Copy(s.overrideBloomConvolutionScatterDispersion, s.bloomConvolutionScatterDispersion,
+                 post.convolutionBloom.scatterDispersion);
+    counter.Copy(s.overrideBloomConvolutionSize, math::Clamp(s.bloomConvolutionSize, 0.0f, 1.0f),
+                 post.convolutionBloom.size);
+    counter.CopyIntensity(s.overrideBloomConvolutionPreFilterMin, s.bloomConvolutionPreFilterMin,
+                          post.convolutionBloom.preFilterMin);
+    counter.CopyIntensity(s.overrideBloomConvolutionPreFilterMax, s.bloomConvolutionPreFilterMax,
+                          post.convolutionBloom.preFilterMax);
+    counter.CopyIntensity(s.overrideBloomConvolutionPreFilterMultiplier,
+                          s.bloomConvolutionPreFilterMultiplier,
+                          post.convolutionBloom.preFilterMultiplier);
+    counter.Copy(s.overrideBloomConvolutionBufferScale,
+                 math::Clamp(s.bloomConvolutionBufferScale, 0.0f, 1.0f),
+                 post.convolutionBloom.bufferScale);
+    counter.Copy(s.overrideHistogramLogMin, s.histogramLogMin, post.histogramLogMin);
+    counter.Copy(s.overrideHistogramLogMax, s.histogramLogMax, post.histogramLogMax);
+
+    // 지역 노출.
+    counter.CopyEnum(s.overrideLocalExposureMethod, s.localExposureMethod,
+                     post.localExposureMethod);
+    counter.Copy(s.overrideLocalExposureHighlightContrastScale,
+                 s.localExposureHighlightContrastScale, post.localExposureHighlightContrastScale);
+    counter.Copy(s.overrideLocalExposureShadowContrastScale, s.localExposureShadowContrastScale,
+                 post.localExposureShadowContrastScale);
+    counter.Copy(s.overrideLocalExposureHighlightThreshold, s.localExposureHighlightThreshold,
+                 post.localExposureHighlightThreshold);
+    counter.Copy(s.overrideLocalExposureShadowThreshold, s.localExposureShadowThreshold,
+                 post.localExposureShadowThreshold);
+    counter.Copy(s.overrideLocalExposureDetailStrength, s.localExposureDetailStrength,
+                 post.localExposureDetailStrength);
+    counter.Copy(s.overrideLocalExposureBlurredLuminanceBlend, s.localExposureBlurredLuminanceBlend,
+                 post.localExposureBlurredLuminanceBlend);
+    counter.Copy(s.overrideLocalExposureBlurredLuminanceKernelSizePercent,
+                 s.localExposureBlurredLuminanceKernelSizePercent,
+                 post.localExposureBlurredLuminanceKernelSizePercent);
+    counter.Copy(s.overrideLocalExposureHighlightThresholdStrength,
+                 s.localExposureHighlightThresholdStrength,
+                 post.localExposureHighlightThresholdStrength);
+    counter.Copy(s.overrideLocalExposureShadowThresholdStrength,
+                 s.localExposureShadowThresholdStrength, post.localExposureShadowThresholdStrength);
+    counter.Copy(s.overrideLocalExposureMiddleGreyBias, s.localExposureMiddleGreyBias,
+                 post.localExposureMiddleGreyBias);
+    counter.Copy(s.overrideLensFlareTint, s.lensFlareTint, post.lens.lensFlareTint);
+    counter.CopyIntensity(s.overrideLensFlareBokehSize, s.lensFlareBokehSize,
+                          post.lens.lensFlareBokehSize);
+    counter.CopyIntensity(s.overrideLensFlareThreshold, s.lensFlareThreshold,
+                          post.lens.lensFlareThreshold);
+    if (s.overrideLensFlareTints) {
+        for (uint32 index = 0; index < render::PostLensSettings::LensFlareCount; ++index) {
+            const LinearColor& tint = s.lensFlareTints[index];
+            post.lens.lensFlareTints[index] =
+                render::LensFlareTint{{tint.r, tint.g, tint.b}, tint.a};
+        }
+
+        ++counter.result.applied;
+    }
+
+    counter.CopyEnum(s.overrideVignetteType, s.vignetteType, post.lens.vignetteType);
+    counter.Copy(s.overrideVignetteCenter, s.vignetteCenter, post.lens.vignetteCenter);
+    counter.Copy(s.overrideVignetteColor, s.vignetteColor, post.lens.vignetteColor);
+    counter.Copy(s.overrideVignetteSize, s.vignetteSize, post.lens.vignetteSize);
+    counter.Copy(s.overrideVignetteSoftness, s.vignetteSoftness, post.lens.vignetteSoftness);
+    counter.Copy(s.overrideSharpen, s.sharpen, post.sharpen);
+    counter.CopyIntensity(s.overrideFilmGrainIntensityShadows, s.filmGrainIntensityShadows,
+                          post.lens.filmGrainIntensityShadows);
+    counter.CopyIntensity(s.overrideFilmGrainIntensityMidtones, s.filmGrainIntensityMidtones,
+                          post.lens.filmGrainIntensityMidtones);
+    counter.CopyIntensity(s.overrideFilmGrainIntensityHighlights, s.filmGrainIntensityHighlights,
+                          post.lens.filmGrainIntensityHighlights);
+    counter.CopyIntensity(s.overrideFilmGrainShadowsMax, s.filmGrainShadowsMax,
+                          post.lens.filmGrainShadowsMax);
+    counter.CopyIntensity(s.overrideFilmGrainHighlightsMin, s.filmGrainHighlightsMin,
+                          post.lens.filmGrainHighlightsMin);
+    counter.CopyIntensity(s.overrideFilmGrainHighlightsMax, s.filmGrainHighlightsMax,
+                          post.lens.filmGrainHighlightsMax);
+    counter.CopyPositive(s.overrideFilmGrainScale, s.filmGrainScale, post.lens.filmGrainScale);
+    counter.Copy(s.overrideAmbientOcclusionRadiusInWorldSpace, s.ambientOcclusionRadiusInWorldSpace,
+                 post.ambientOcclusionRadiusInWorldSpace);
+    counter.Copy(s.overrideAmbientOcclusionFadeDistance, s.ambientOcclusionFadeDistance,
+                 post.ambientOcclusionFadeDistance);
+    counter.Copy(s.overrideAmbientOcclusionFadeRadius, s.ambientOcclusionFadeRadius,
+                 post.ambientOcclusionFadeRadius);
+    counter.Copy(s.overrideAmbientOcclusionPower, s.ambientOcclusionPower,
+                 post.ambientOcclusionPower);
+    counter.Copy(s.overrideAmbientOcclusionBias, s.ambientOcclusionBias, post.ambientOcclusionBias);
+    counter.Copy(s.overrideAmbientOcclusionQuality, s.ambientOcclusionQuality,
+                 post.ambientOcclusionQuality);
+    counter.Copy(s.overrideAmbientOcclusionMipBlend, s.ambientOcclusionMipBlend,
+                 post.ambientOcclusionMipBlend);
+    counter.Copy(s.overrideAmbientOcclusionMipScale, s.ambientOcclusionMipScale,
+                 post.ambientOcclusionMipScale);
+    counter.Copy(s.overrideAmbientOcclusionMipThreshold, s.ambientOcclusionMipThreshold,
+                 post.ambientOcclusionMipThreshold);
+    counter.Copy(s.overrideAmbientOcclusionTemporalBlendWeight,
+                 s.ambientOcclusionTemporalBlendWeight, post.ambientOcclusionTemporalBlendWeight);
+
+    // 간접광·반사·path tracing.
+    counter.CopyEnum(s.overrideDynamicGlobalIlluminationMethod, s.dynamicGlobalIlluminationMethod,
+                     post.dynamicGlobalIlluminationMethod);
+    counter.Copy(s.overrideIndirectLightingColor, s.indirectLightingColor,
+                 post.indirectLightingColor);
+    counter.Copy(s.overrideIndirectLightingIntensity, s.indirectLightingIntensity,
+                 post.indirectLightingIntensity);
+    counter.CopyEnum(s.overrideReflectionMethod, s.reflectionMethod, post.reflectionMethod);
+    counter.Copy(s.overrideScreenSpaceReflectionIntensity, s.screenSpaceReflectionIntensity,
+                 post.screenSpaceReflectionIntensity);
+    counter.Copy(s.overrideScreenSpaceReflectionQuality, s.screenSpaceReflectionQuality,
+                 post.screenSpaceReflectionQuality);
+    counter.Copy(s.overrideScreenSpaceReflectionMaxRoughness, s.screenSpaceReflectionMaxRoughness,
+                 post.screenSpaceReflectionMaxRoughness);
+    counter.Copy(s.overridePathTracingMaxBounces, static_cast<uint32>(s.pathTracingMaxBounces),
+                 post.pathTracingMaxBounces);
+    counter.Copy(s.overridePathTracingSamplesPerPixel,
+                 static_cast<uint32>(s.pathTracingSamplesPerPixel),
+                 post.pathTracingSamplesPerPixel);
+
+    // 조리개·렌즈 모양과 모바일 DOF.
+    counter.Copy(s.overrideDepthOfFieldEnabled, s.depthOfFieldEnabled, post.depthOfField.enabled);
+    counter.Copy(s.overrideDepthOfFieldMinFstop, s.depthOfFieldMinFstop,
+                 post.depthOfField.minFstop);
+    counter.Copy(s.overrideDepthOfFieldBladeCount, s.depthOfFieldBladeCount,
+                 post.depthOfField.bladeCount);
+    counter.Copy(s.overrideDepthOfFieldSqueezeFactor, s.depthOfFieldSqueezeFactor,
+                 post.depthOfField.squeezeFactor);
+    counter.Copy(s.overrideDepthOfFieldDepthBlurAmount, s.depthOfFieldDepthBlurAmount,
+                 post.depthOfField.depthBlurAmount);
+    counter.Copy(s.overrideDepthOfFieldDepthBlurRadius, s.depthOfFieldDepthBlurRadius,
+                 post.depthOfField.depthBlurRadius);
+    counter.Copy(s.overrideDepthOfFieldUseHairDepth, s.depthOfFieldUseHairDepth,
+                 post.depthOfField.useHairDepth);
+    counter.Copy(s.overrideDepthOfFieldPetzvalBokeh, s.depthOfFieldPetzvalBokeh,
+                 post.depthOfField.petzvalBokeh);
+    counter.Copy(s.overrideDepthOfFieldPetzvalBokehFalloff, s.depthOfFieldPetzvalBokehFalloff,
+                 post.depthOfField.petzvalBokehFalloff);
+    counter.Copy(s.overrideDepthOfFieldPetzvalExclusionBoxExtents,
+                 s.depthOfFieldPetzvalExclusionBoxExtents,
+                 post.depthOfField.petzvalExclusionBoxExtents);
+    counter.Copy(s.overrideDepthOfFieldPetzvalExclusionBoxRadius,
+                 s.depthOfFieldPetzvalExclusionBoxRadius,
+                 post.depthOfField.petzvalExclusionBoxRadius);
+    counter.Copy(s.overrideDepthOfFieldAspectRatioScalar,
+                 math::Max(s.depthOfFieldAspectRatioScalar, MinAspectRatioScalar),
+                 post.depthOfField.aspectRatioScalar);
+    counter.Copy(s.overrideDepthOfFieldBarrelRadius, s.depthOfFieldBarrelRadius,
+                 post.depthOfField.barrelRadius);
+    counter.Copy(s.overrideDepthOfFieldBarrelLength, s.depthOfFieldBarrelLength,
+                 post.depthOfField.barrelLength);
+    if (s.overrideDepthOfFieldMatteBoxFlags) {
+        for (uint32 index = 0; index < render::PostDepthOfFieldSettings::MaxMatteBoxFlags;
+             ++index) {
+            const PostProcessMatteBoxFlag& flag = s.depthOfFieldMatteBoxFlags[index];
+            post.depthOfField.matteBoxFlags[index] =
+                render::PostMatteBoxFlag{flag.pitch, flag.roll, flag.length};
+        }
+
+        ++counter.result.applied;
+    }
+
+    counter.Copy(s.overrideDepthOfFieldFocalRegion, s.depthOfFieldFocalRegion,
+                 post.depthOfField.focalRegion);
+    counter.Copy(s.overrideDepthOfFieldNearTransitionRegion, s.depthOfFieldNearTransitionRegion,
+                 post.depthOfField.nearTransitionRegion);
+    counter.Copy(s.overrideDepthOfFieldFarTransitionRegion, s.depthOfFieldFarTransitionRegion,
+                 post.depthOfField.farTransitionRegion);
+    counter.Copy(s.overrideDepthOfFieldScale, s.depthOfFieldScale, post.depthOfField.scale);
+    counter.Copy(s.overrideDepthOfFieldNearBlurSize, s.depthOfFieldNearBlurSize,
+                 post.depthOfField.nearBlurSize);
+    counter.Copy(s.overrideDepthOfFieldFarBlurSize, s.depthOfFieldFarBlurSize,
+                 post.depthOfField.farBlurSize);
+    counter.Copy(s.overrideDepthOfFieldOcclusion, s.depthOfFieldOcclusion,
+                 post.depthOfField.occlusion);
+    counter.Copy(s.overrideDepthOfFieldSkyFocusDistance, s.depthOfFieldSkyFocusDistance,
+                 post.depthOfField.skyFocusDistance);
+    counter.Copy(s.overrideDepthOfFieldVignetteSize, s.depthOfFieldVignetteSize,
+                 post.depthOfField.vignetteSize);
+    counter.Copy(s.overrideMobileHqGaussian, s.mobileHqGaussian,
+                 post.depthOfField.mobileHqGaussian);
     return counter.result;
 }
 

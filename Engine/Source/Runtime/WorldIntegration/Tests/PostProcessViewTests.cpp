@@ -1,4 +1,8 @@
+#include <Core/Diagnostics/LogStructure.h>
 #include <TestSupport/Test.h>
+#include <World/PostProcess/PostProcessMatteBoxFlag.generated.h>
+#include <World/PostProcess/PostProcessSettings.generated.h>
+#include <World/PostProcess/PostProcessTypes.generated.h>
 #include <WorldIntegration/Rendering/PostProcessView.h>
 
 // World 후처리 값 → 장면 view 후처리 변환 시험이다(Docs/Design/EngineRuntime 28.4.1절).
@@ -225,4 +229,85 @@ TEST(PostProcessView_BloomLensDepthOfFieldAndMotionCopied) {
     const rocks::PostProcessViewApply only = rocks::ApplyPostProcessToView(basic, other);
     CHECK(only.applied == 1u);
     CHECK(other.exposureMethod == rocks::render::AutoExposureMethod::Basic);
+}
+
+namespace {
+
+// 리플렉션으로 표지를 모두 켜고 센다.
+struct EnableEveryPostProcessOverride {
+    rocks::uint32 count = 0;
+
+    template <class T>
+    void Field(rocks::LogStaticName, const T&) noexcept {
+    }
+
+    // 값이 bool인 필드는 이름으로 가른다.
+    void Field(rocks::LogStaticName name, const bool& member) noexcept {
+        if (name.View().StartsWith(rocks::StringView("override"))) {
+            // member는 시험이 만든 non-const 설정의 필드다.
+            const_cast<bool&>(member) = true;
+            ++count;
+        }
+    }
+};
+
+} // namespace
+
+// 표지마다 옮기는 곳이 하나씩 있다. 필드를 더하고 view 복사를 빠뜨리면 수가 어긋난다. 기본값을 모두
+// 옮겨도 렌더 기본값은 lens flare 세기만 달라진다(UE도 생성자 기본과 프로젝트 기본이 다르다).
+TEST(PostProcessView_EveryOverrideIsCopied) {
+    rocks::PostProcessSettings settings;
+    EnableEveryPostProcessOverride visitor;
+    rocks::GeneratedType<rocks::PostProcessSettings>::VisitFields(settings, visitor);
+    rocks::render::PostSettings post;
+    const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
+    CHECK(visitor.count > 0u && result.applied == visitor.count);
+
+    const rocks::render::PostSettings initial;
+    CHECK(post.color == initial.color && post.motionBlur == initial.motionBlur);
+    for (rocks::uint32 stage = 0; stage < rocks::render::PostSettings::BloomStageCount; ++stage) {
+        CHECK(post.bloomSizes[stage] == initial.bloomSizes[stage]);
+        CHECK(post.bloomTints[stage][2] == initial.bloomTints[stage][2]);
+    }
+
+    for (rocks::uint32 index = 0; index < rocks::render::PostLensSettings::LensFlareCount;
+         ++index) {
+        CHECK(post.lens.lensFlareTints[index] == initial.lens.lensFlareTints[index]);
+    }
+
+    CHECK(post.lens.lensFlareIntensity == 1.0f && initial.lens.lensFlareIntensity == 0.0f);
+    CHECK(post.depthOfField.minFstop == initial.depthOfField.minFstop);
+    CHECK(post.depthOfField.vignetteSize == initial.depthOfField.vignetteSize);
+    CHECK(post.histogramLogMax == initial.histogramLogMax);
+    CHECK(post.ambientOcclusionMipBlend == initial.ambientOcclusionMipBlend);
+    CHECK(post.reflectionMethod == initial.reflectionMethod);
+    CHECK(post.pathTracingSamplesPerPixel == initial.pathTracingSamplesPerPixel);
+}
+
+// 렌더러가 거부하는 값은 받는 가장 가까운 값이 된다(Docs/Design/Renderer 51.9.2절).
+TEST(PostProcessView_ValuesOutsideTheRendererRangeAreClamped) {
+    rocks::PostProcessSettings settings;
+    settings.overrideBloomConvolutionSize = true;
+    settings.bloomConvolutionSize = 4.0f;
+    settings.overrideBloomConvolutionPreFilterMin = true;
+    settings.bloomConvolutionPreFilterMin = -2.0f;
+    settings.overrideDepthOfFieldAspectRatioScalar = true;
+    settings.depthOfFieldAspectRatioScalar = 0.0f;
+    settings.overrideFilmGrainScale = true;
+    settings.filmGrainScale = rocks::Vec2d(-1.0, 2.0);
+    settings.overrideSceneColorTint = true;
+    settings.sceneColorTint = rocks::LinearColor(-1.0f, 0.5f, 2.0f);
+    settings.overrideLensFlareTints = true;
+    settings.lensFlareTints[1] = rocks::LinearColor(0.25f, 0.5f, 0.75f, 0.1f);
+    settings.overrideDepthOfFieldMatteBoxFlags = true;
+    settings.depthOfFieldMatteBoxFlags[0].roll = 90.0f;
+    rocks::render::PostSettings post;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 7u);
+    CHECK(post.convolutionBloom.size == 1.0f && post.convolutionBloom.preFilterMin == 0.0f);
+    CHECK(post.depthOfField.aspectRatioScalar > 0.0f);
+    CHECK(post.lens.filmGrainScale[0] == 0.0f && post.lens.filmGrainScale[1] == 2.0f);
+    CHECK(post.lens.sceneColorTint[0] == 0.0f && post.lens.sceneColorTint[2] == 2.0f);
+    CHECK(post.lens.lensFlareTints[1].color[1] == 0.5f &&
+          post.lens.lensFlareTints[1].position == 0.1f);
+    CHECK(post.depthOfField.matteBoxFlags[0].roll == 90.0f);
 }
