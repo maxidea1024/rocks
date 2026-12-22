@@ -3,6 +3,7 @@
 #include "../LevelEditorLog.h"
 
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -41,7 +42,7 @@ int32 LevelOutputPixel(double pixel, int32 size) noexcept {
 } // namespace
 
 LevelViewportPicking::LevelViewportPicking(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator) {
+    : allocator_(allocator), entries_(allocator), selected_(allocator) {
 }
 
 void LevelViewportPicking::Bind(World* world, EditDocument* document,
@@ -226,7 +227,7 @@ void LevelViewportPicking::ApplyResult(const render::EditorPickResult& result) n
     ApplyMarquee(entry, actors.View());
 }
 
-ObjectHandle LevelViewportPicking::ActorOf(render::RenderInstanceId instance) const noexcept {
+LevelViewportPickHit LevelViewportPicking::HitOf(render::RenderInstanceId instance) const noexcept {
     if (instance.IsNull()) {
         return {};
     }
@@ -238,24 +239,26 @@ ObjectHandle LevelViewportPicking::ActorOf(render::RenderInstanceId instance) co
         component = scene->FindComponent(instance);
     }
 
-    return OwnerOf(component);
+    return HitOfComponent(component);
 }
 
-ObjectHandle LevelViewportPicking::ActorOfElement(uint64 frame, uint32 element) const noexcept {
+LevelViewportPickHit LevelViewportPicking::HitOfElement(uint64 frame,
+                                                        uint32 element) const noexcept {
     if (element == 0) {
         return {};
     }
 
     if (elementResolver_.IsBound()) {
-        return OwnerOf(elementResolver_.Execute(frame, element));
+        return HitOfComponent(elementResolver_.Execute(frame, element));
     }
 
     const auto* scene = world_->GetSubsystem<RenderSceneSubsystem>();
-    return scene != nullptr ? OwnerOf(scene->FindVisualizerComponent(frame, element))
-                            : ObjectHandle{};
+    return scene != nullptr ? HitOfComponent(scene->FindVisualizerComponent(frame, element))
+                            : LevelViewportPickHit{};
 }
 
-ObjectHandle LevelViewportPicking::OwnerOf(const Optional<ObjectHandle>& component) const noexcept {
+LevelViewportPickHit
+LevelViewportPicking::HitOfComponent(const Optional<ObjectHandle>& component) const noexcept {
     if (!component.HasValue() || component.Value().IsNull()) {
         return {};
     }
@@ -266,21 +269,21 @@ ObjectHandle LevelViewportPicking::OwnerOf(const Optional<ObjectHandle>& compone
         return {};
     }
 
-    return actor;
+    return LevelViewportPickHit{.actor = actor, .component = component.Value()};
 }
 
-ObjectHandle LevelViewportPicking::ActorAt(const render::EditorPickResult& result,
-                                           usize cell) const noexcept {
+LevelViewportPickHit LevelViewportPicking::HitAt(const render::EditorPickResult& result,
+                                                 usize cell) const noexcept {
     // 편집 요소 칸은 인스턴스가 null이고 elements에 id가 있다(Renderer 49.8절 5).
     if (!result.instances[cell].IsNull()) {
-        return ActorOf(result.instances[cell]);
+        return HitOf(result.instances[cell]);
     }
 
-    return cell < result.elements.Size() ? ActorOfElement(result.frame, result.elements[cell])
-                                         : ObjectHandle{};
+    return cell < result.elements.Size() ? HitOfElement(result.frame, result.elements[cell])
+                                         : LevelViewportPickHit{};
 }
 
-ObjectHandle
+LevelViewportPickHit
 LevelViewportPicking::PickPoint(const render::EditorPickResult& result) const noexcept {
     const int64 width = result.size.x;
     const int64 height = result.size.y;
@@ -291,13 +294,13 @@ LevelViewportPicking::PickPoint(const render::EditorPickResult& result) const no
 
     // 자른 영역의 가운데 칸으로 시작한다(UE FViewport::GetHitProxy — actor는 우선순위가 같다).
     const usize center = static_cast<usize>((height / 2) * width + width / 2);
-    if (const ObjectHandle actor = ActorAt(result, center); !actor.IsNull()) {
-        return actor;
+    if (const LevelViewportPickHit hit = HitAt(result, center); !hit.IsEmpty()) {
+        return hit;
     }
 
     for (usize cell = 0; cell < result.instances.Size(); ++cell) {
-        if (const ObjectHandle actor = ActorAt(result, cell); !actor.IsNull()) {
-            return actor;
+        if (const LevelViewportPickHit hit = HitAt(result, cell); !hit.IsEmpty()) {
+            return hit;
         }
     }
 
@@ -317,13 +320,13 @@ Result<void> LevelViewportPicking::PickRect(const render::EditorPickResult& resu
         return picked.TryPushBack(LevelPickedActor{order ? order.Value() : 0, actor});
     };
     for (const render::RenderInstanceId instance : result.instances) {
-        if (auto added = add(ActorOf(instance)); !added) {
+        if (auto added = add(HitOf(instance).actor); !added) {
             return added;
         }
     }
 
     for (const uint32 element : result.elements) {
-        if (auto added = add(ActorOfElement(result.frame, element)); !added) {
+        if (auto added = add(HitOfElement(result.frame, element).actor); !added) {
             return added;
         }
     }
@@ -349,45 +352,88 @@ Result<void> LevelViewportPicking::PickRect(const render::EditorPickResult& resu
 }
 
 void LevelViewportPicking::ApplyClick(const LevelViewportPickEntry& entry,
-                                      ObjectHandle actor) noexcept {
-    const ObjectHandle one[] = {actor};
-    const Span<const ObjectHandle> hit(one, 1);
+                                      const LevelViewportPickHit& hit) noexcept {
+    if (auto read = selected_.Read(*world_, document_->Selection().Elements()); !read) {
+        Log::Warning(LogLevelEditor, "The viewport click could not read the selection ({Error})",
+                     ErrorCodeName(read.Error()));
+        return;
+    }
+
+    // 맞은 것 가운데 고를 것이다(47.1절 — UE GetSelectionElementStatic): 그 Actor만 골라져 있고,
+    // 고른 컴포넌트가 없으면 두 번 누르기, 있으면 한 번 누르기일 때 컴포넌트다.
+    const bool componentsSelected = !selected_.Components().IsEmpty();
+    const bool pickComponent =
+        selected_.IsOnlyActor(hit.actor) && componentsSelected != entry.doubleClick;
+    const ObjectHandle target = pickComponent ? hit.component : hit.actor;
+    // 컴포넌트를 고르면 소유 Actor가 늘 함께다(47.1절 — UE SelectComponentElement).
+    const ObjectHandle withOwner[] = {hit.actor, hit.component};
+    const Span<const ObjectHandle> whole(withOwner, pickComponent ? 2u : 1u);
+    const Span<const ObjectHandle> one(&target, 1);
     const bool control = entry.modifiers.control;
     const bool shift = entry.modifiers.shift;
     // UE ClickElement·ClickBackdrop(42.9절 4 표 — Ctrl이 Shift보다 먼저).
     if (entry.button == EditorViewportButton::Right) {
-        if (control || actor.IsNull() || document_->Selection().Contains(actor)) {
+        if (control || hit.IsEmpty() || selected_.Contains(target)) {
             return;
         }
 
-        Select(SelectionMode::Replace, hit, LevelClickElementsTitle);
+        Select(SelectionMode::Replace, whole, LevelClickElementsTitle);
         return;
     }
 
-    if (entry.doubleClick) {
-        if (actor.IsNull()) {
+    if (hit.IsEmpty()) {
+        // Ctrl로 빈 곳을 누르면 그대로다(두 번 누르기는 수정키를 보지 않는다).
+        if (entry.doubleClick || !control) {
             Select(SelectionMode::Clear, {}, LevelClickBackgroundTitle);
-        } else {
-            Select(SelectionMode::Replace, hit, LevelClickElementsTitle);
         }
 
         return;
     }
 
-    if (control) {
-        if (!actor.IsNull()) {
-            Select(SelectionMode::Toggle, hit, LevelClickElementsTitle);
+    // 컴포넌트가 골라진 채 Actor를 누르면 Ctrl·Shift도 그냥 누르기다(47.1절 — UE
+    // AllowSelectionModifiers).
+    const bool modifiers = !entry.doubleClick && (pickComponent || !componentsSelected);
+    if (modifiers && control) {
+        Select(SelectionMode::Toggle, one, LevelClickElementsTitle);
+        return;
+    }
+
+    if (modifiers && shift) {
+        Select(SelectionMode::Add, one, LevelClickElementsTitle);
+        return;
+    }
+
+    Select(SelectionMode::Replace, whole, LevelClickElementsTitle);
+}
+
+void LevelViewportPicking::RemoveMarquee(Span<const ObjectHandle> actors) noexcept {
+    // 빼는 Actor의 고른 컴포넌트도 함께 뺀다(컴포넌트만 남으면 소유 Actor가 없는 선택이 된다).
+    HashSet<ObjectHandle> removed(allocator_);
+    Array<ObjectHandle> handles(allocator_);
+    Result<void> gathered = selected_.Read(*world_, document_->Selection().Elements());
+    for (usize index = 0; gathered && index < actors.Size(); ++index) {
+        gathered = handles.TryPushBack(actors[index]);
+        if (gathered) {
+            if (auto added = removed.Add(actors[index]); !added) {
+                gathered = Result<void>::Failure(added.Error());
+            }
         }
+    }
 
+    const Span<const ObjectHandle> components = selected_.Components();
+    for (usize index = 0; gathered && index < components.Size(); ++index) {
+        if (removed.Contains(world_->GetOwningActor(components[index]))) {
+            gathered = handles.TryPushBack(components[index]);
+        }
+    }
+
+    if (!gathered) {
+        Log::Warning(LogLevelEditor, "The marquee selection could not be gathered ({Error})",
+                     ErrorCodeName(gathered.Error()));
         return;
     }
 
-    if (actor.IsNull()) {
-        Select(SelectionMode::Clear, {}, LevelClickBackgroundTitle);
-        return;
-    }
-
-    Select(shift ? SelectionMode::Add : SelectionMode::Replace, hit, LevelClickElementsTitle);
+    Select(SelectionMode::Remove, handles.View(), LevelMarqueeTitle);
 }
 
 void LevelViewportPicking::ApplyMarquee(const LevelViewportPickEntry& entry,
@@ -396,7 +442,7 @@ void LevelViewportPicking::ApplyMarquee(const LevelViewportPickEntry& entry,
     // 42.9절 4).
     if (entry.orthographic && entry.modifiers.control) {
         if (!actors.IsEmpty()) {
-            Select(SelectionMode::Remove, actors, LevelMarqueeTitle);
+            RemoveMarquee(actors);
         }
 
         return;

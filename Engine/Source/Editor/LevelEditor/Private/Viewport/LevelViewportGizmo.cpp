@@ -31,8 +31,6 @@ constexpr StringView ScaleActorsTitle = "Scale Actors";
 constexpr double GizmoMinimumScale = 0.0001;
 // 시작 크기가 0이라고 보는 절댓값이다(UE FMath::IsNearlyZero 기본 UE_SMALL_NUMBER).
 constexpr double GizmoZeroScale = 1.0e-8;
-// 조상을 따라 올라가는 최대 단계다(부착 고리를 끊는다 — 정상 World에는 고리가 없다).
-constexpr uint32 MaxAttachDepth = 1024;
 // 축 수다(x·y·z).
 constexpr usize AxisCount = 3;
 // quaternion 성분 수다(x·y·z·w).
@@ -98,7 +96,8 @@ bool IsIdentityDelta(const EditorViewportGizmoDelta& delta) noexcept {
 
 LevelViewportGizmo::LevelViewportGizmo(Allocator& allocator, EditorLevelSession& session,
                                        EditorViewportView& viewport) noexcept
-    : allocator_(allocator), session_(session), viewport_(viewport), targets_(allocator) {
+    : allocator_(allocator), session_(session), viewport_(viewport), targets_(allocator),
+      selected_(allocator), roots_(allocator) {
 }
 
 LevelViewportGizmo::~LevelViewportGizmo() noexcept {
@@ -118,6 +117,7 @@ Result<void> LevelViewportGizmo::Connect() noexcept {
     listened_ = nullptr;
     drag_.End();
     targets_.Clear();
+    rootsRead_ = false;
     transaction_ = 0;
     written_ = false;
     failed_ = false;
@@ -370,56 +370,49 @@ Optional<EditorViewportProjection> LevelViewportGizmo::Projection() const noexce
     return EditorViewportProjection::Make(viewport_.Navigation().Camera(), viewport_.PixelSize());
 }
 
-ObjectHandle LevelViewportGizmo::ManipulableRoot(ObjectHandle actor) const noexcept {
-    World* world = session_.GetWorld();
-    if (world == nullptr || world->IsPendingDestroy(actor)) {
-        return ObjectHandle{};
-    }
-
-    auto root =
-        world->With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
-    return root ? root.Value() : ObjectHandle{};
-}
-
-bool LevelViewportGizmo::HasSelectedAncestor(ObjectHandle actor) const noexcept {
-    World* world = session_.GetWorld();
-    if (world == nullptr || listened_ == nullptr) {
-        return false;
-    }
-
-    const SelectionSet& selection = listened_->Selection();
-    ObjectHandle component = ManipulableRoot(actor);
-    for (uint32 depth = 0; depth < MaxAttachDepth && !component.IsNull(); ++depth) {
-        auto parent = world->With<SceneComponent>(
-            component, [](SceneComponent& scene) noexcept { return scene.Parent(); });
-        if (!parent || parent.Value().IsNull()) {
-            return false;
-        }
-
-        auto owner = world->With<SceneComponent>(
-            parent.Value(), [](SceneComponent& scene) noexcept { return scene.GetOwner(); });
-        if (owner && owner.Value() != actor && selection.Contains(owner.Value())) {
-            return true;
-        }
-
-        component = parent.Value();
-    }
-
-    return false;
-}
-
-Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() const noexcept {
+Span<const ObjectHandle> LevelViewportGizmo::Roots() noexcept {
     World* world = session_.GetWorld();
     if (world == nullptr || listened_ == nullptr) {
         return {};
     }
 
-    // 마지막으로 고른 끌 수 있는 actor다(UE GetLastSelectedEditorManipulableElement).
-    const Span<const ObjectHandle> selected = listened_->Selection().Elements();
-    for (usize index = selected.Size(); index > 0; --index) {
-        const ObjectHandle actor = selected[index - 1];
-        const ObjectHandle root = ManipulableRoot(actor);
-        if (root.IsNull() || HasSelectedAncestor(actor)) {
+    // 그릴 때마다 부르므로 선택과 문서가 그대로면 읽어 둔 것을 쓴다.
+    const uint64 serial = listened_->Selection().Serial();
+    const uint64 revision = listened_->Revision();
+    if (rootsRead_ && rootsSerial_ == serial && rootsRevision_ == revision) {
+        return roots_.View();
+    }
+
+    // 실패도 이 선택의 답이다(같은 Warning을 프레임마다 되풀이하지 않는다).
+    rootsRead_ = true;
+    rootsSerial_ = serial;
+    rootsRevision_ = revision;
+    roots_.Clear();
+    Result<void> read = selected_.Read(*world, listened_->Selection().Elements());
+    if (read) {
+        read = selected_.ManipulationRoots(*world, roots_);
+    }
+
+    if (!read) {
+        Log::Warning(LogLevelEditor, "The gizmo could not read the selection ({Error})",
+                     ErrorCodeName(read.Error()));
+    }
+
+    return roots_.View();
+}
+
+Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() noexcept {
+    World* world = session_.GetWorld();
+    if (world == nullptr || listened_ == nullptr) {
+        return {};
+    }
+
+    // 마지막으로 고른 끌 수 있는 것이다(UE GetLastSelectedEditorManipulableElement).
+    const Span<const ObjectHandle> roots = Roots();
+    for (usize index = roots.Size(); index > 0; --index) {
+        const ObjectHandle root = roots[index - 1];
+        // 문서를 거치지 않은 파괴는 revision을 올리지 않는다.
+        if (world->IsPendingDestroy(root)) {
             continue;
         }
 
@@ -460,30 +453,29 @@ bool LevelViewportGizmo::CollectTargets() noexcept {
         return false;
     }
 
-    for (const ObjectHandle actor : listened_->Selection().Elements()) {
-        const ObjectHandle root = ManipulableRoot(actor);
-        if (root.IsNull() || HasSelectedAncestor(actor)) {
+    for (const ObjectHandle root : Roots()) {
+        if (world->IsPendingDestroy(root)) {
             continue;
         }
 
         auto read = world->With<SceneComponent>(root, [root](SceneComponent& scene) noexcept {
             LevelViewportGizmoTarget value;
-            value.root = root;
+            value.component = root;
             value.startRelative = scene.RelativeTransform();
             value.startWorldLocation = scene.WorldLocation();
             value.startWorldRotation = scene.WorldQuaternion();
             return value;
         });
         if (!read) {
-            // 선택 목록과 World가 어긋났다(같은 프레임에 지워짐 등) — 그 actor는 빠진다.
+            // 선택 목록과 World가 어긋났다(같은 프레임에 지워짐 등) — 그것은 빠진다.
             Log::Warning(LogLevelEditor,
-                         "The gizmo skips an actor whose root cannot be read ({Error})",
+                         "The gizmo skips a selected component that cannot be read ({Error})",
                          ErrorCodeName(read.Error()));
             continue;
         }
 
-        // world 값을 상대 값으로 바꿀 수 없는 actor(부모 틀 역행렬이 없음 — 크기 0 축 등)는 시작
-        // 때 뺀다. 넣어 두면 첫 걸음에서 실패해 함께 고른 actor까지 모두 멈춘다.
+        // world 값을 상대 값으로 바꿀 수 없는 것(부모 틀 역행렬이 없음 — 크기 0 축 등)는 시작
+        // 때 뺀다. 넣어 두면 첫 걸음에서 실패해 함께 고른 것까지 모두 멈춘다.
         const LevelViewportGizmoTarget& start = read.Value();
         auto convertible =
             world->With<SceneComponent>(root, [&start](SceneComponent& scene) noexcept {
@@ -493,13 +485,14 @@ bool LevelViewportGizmo::CollectTargets() noexcept {
         if (!convertible) {
             const auto error = convertible.Error();
             Log::Warning(LogLevelEditor,
-                         "The gizmo skips an actor it cannot convert to its parent frame ({Error})",
+                         "The gizmo skips a component it cannot convert to its parent frame "
+                         "({Error})",
                          ErrorCodeName(error));
             continue;
         }
 
         if (auto added = targets_.TryPushBack(read.Value()); !added) {
-            Log::Warning(LogLevelEditor, "The gizmo could not list the selected actors ({Error})",
+            Log::Warning(LogLevelEditor, "The gizmo could not list its targets ({Error})",
                          ErrorCodeName(added.Error()));
             targets_.Clear();
             return false;
@@ -573,7 +566,7 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
         // 부모 틀·socket·절대 성분은 SceneComponent가 SetWorldLocationAndRotation과 같은 식으로
         // 바꾼다(42.8절 4).
         auto relative = world->With<SceneComponent>(
-            target.root, [&worldLocation, &worldRotation](SceneComponent& scene) noexcept {
+            target.component, [&worldLocation, &worldRotation](SceneComponent& scene) noexcept {
                 return scene.TryRelativeTransformForWorld(worldLocation, worldRotation);
             });
         if (!relative) {
@@ -588,13 +581,14 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
             const Quatd& rotation = relative.Value().rotation;
             const double parts[QuaternionCount] = {rotation.x, rotation.y, rotation.z, rotation.w};
             for (usize index = 0; index < QuaternionCount; ++index) {
-                if (!WriteComponent(target.root, RotationPaths[index], parts[index])) {
+                if (!WriteComponent(target.component, RotationPaths[index], parts[index])) {
                     return false;
                 }
             }
         } else if (mode == EditorViewportGizmoMode::Scale) {
             for (usize axis = 0; axis < AxisCount; ++axis) {
-                if (!WriteComponent(target.root, ScalePaths[axis], AxisOf(relativeScale, axis))) {
+                if (!WriteComponent(target.component, ScalePaths[axis],
+                                    AxisOf(relativeScale, axis))) {
                     return false;
                 }
             }
@@ -608,7 +602,7 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
 
         target.locationWritten = true;
         for (usize axis = 0; axis < AxisCount; ++axis) {
-            if (!WriteComponent(target.root, TranslationPaths[axis],
+            if (!WriteComponent(target.component, TranslationPaths[axis],
                                 AxisOf(relative.Value().translation, axis))) {
                 return false;
             }
@@ -622,14 +616,15 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
     return true;
 }
 
-bool LevelViewportGizmo::WriteComponent(ObjectHandle root, StringView path, double value) noexcept {
+bool LevelViewportGizmo::WriteComponent(ObjectHandle component, StringView path,
+                                        double value) noexcept {
     World* world = session_.GetWorld();
     if (world == nullptr || listened_ == nullptr) {
         return false;
     }
 
     PropertyPathBuffer parsed;
-    if (!ParsePropertyPath(world->Objects(), world->Access(), root, path, parsed)) {
+    if (!ParsePropertyPath(world->Objects(), world->Access(), component, path, parsed)) {
         // SceneComponent에는 relativeTransform이 늘 있다 — 찾지 못하면 계약 위반이다.
         Log::Error(LogLevelEditor, "The gizmo target has no '{Field}' field", path);
         return false;
@@ -641,7 +636,7 @@ bool LevelViewportGizmo::WriteComponent(ObjectHandle root, StringView path, doub
     CommandHeader header;
     header.document = listened_->Id();
     header.transactionId = transaction_;
-    const ObjectHandle targets[] = {root};
+    const ObjectHandle targets[] = {component};
     const CommandResult set =
         session_.Commands().SetProperty(header, targets, parsed.View(), field);
     if (!set.IsSuccess()) {
