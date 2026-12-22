@@ -107,10 +107,10 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| TN4a | 공유 속성·component 덮어쓰기 필드(머티리얼·scalable LOD), LOD CVar와 품질 묶음, `TerrainLodSettings` 계산, LOD 머티리얼 목록, component bounds, `CreateTerrain` 머티리얼 인자 | 단위: 필드 복사·덮어쓰기, LOD 설정 값(UE 식), LOD 머티리얼 번호, bounds 확장 |
-| TN4b | 렌더 자료 자리(`TerrainHeightmap`·`TerrainHeightmapSlot`), 연결 번호와 64개 제한 없애기(WorldIntegration), lane 텍스처 수명, component Render 상태와 desc 송신, LOD 그룹 격자 좌표 | World 시험(가짜 `RenderTerrainScene`과 실제 `RenderSceneSubsystem`): 송신 값·텍스처 수명·늦은 연결·다시 연결·실패 뒤 다시 보내기 |
-| TN4c | 렌더 예약, `TerrainTools` 렌더 자료 만들기와 부분 갱신, 에디터 처리기 연결, Tryout 복제 | World 시험: 전체 만들기, 붓 한 번에 바뀐 component만 갱신, 부분 갱신 = 전체 만들기(byte 비교), 병합할 것이 없는 지형을 연 직후 자료 있음, Tryout World에서 보임 |
-| TN4d | 패키지 태그 `TerrainMaterial`, World에서 만든 지형의 Sandbox 장면(렌더러 TNR1b4와 같은 장면) | 형식 넷 이미지 해시, 이음매, 화면 직접 확인 |
+| TN4a(끝 — 개정 101) | 공유 속성·component 덮어쓰기 필드(머티리얼·scalable LOD), LOD CVar와 품질 묶음, `TerrainLodSettings` 계산, LOD 머티리얼 목록, component bounds, `CreateTerrain` 머티리얼 인자 | 단위: 필드 복사·덮어쓰기, LOD 설정 값(UE 식), LOD 머티리얼 번호, bounds 확장 |
+| TN4b(끝 — 개정 101) | 렌더 자료 자리(`TerrainHeightmap`·`TerrainHeightmapSlot`), 연결 번호와 64개 제한 없애기(WorldIntegration), lane 텍스처 수명, component Render 상태와 desc 송신, LOD 그룹 격자 좌표 | World 시험(가짜 `RenderTerrainScene`과 실제 `RenderSceneSubsystem`): 송신 값·텍스처 수명·늦은 연결·다시 연결·실패 뒤 다시 보내기 |
+| TN4c(끝 — 개정 101) | 렌더 예약, `TerrainTools` 렌더 자료 만들기와 부분 갱신, 에디터 처리기 연결, Tryout 복제 | World 시험: 전체 만들기, 붓 한 번에 바뀐 component만 갱신, 부분 갱신 = 전체 만들기(byte 비교), 병합할 것이 없는 지형을 연 직후 자료 있음, Tryout World에서 보임 |
+| TN4d(끝 — 개정 103) | 패키지 태그 `TerrainMaterial`, World에서 만든 지형의 Sandbox 장면(렌더러 TNR1b4와 같은 장면) | 형식 넷 이미지 해시, 이음매, 화면 직접 확인 |
 
 **구멍은 TN5로 옮긴다.** 구멍 mask는 노드 `Terrain.VisibilityMask`(TN5)와 weightmap 텍스처 파라미터(조합 instance — TN5·TNR1c)가 있어야 픽셀을 버린다. TN4는 `holeMaterial`을 null로 보내고, 구멍 weight가 있는 component는 구멍 없이 그린다. World마다 한 번 Info를 남긴다. `terrainHoleMaterial`·`overrideHoleMaterial`·`useDynamicMaterialInstance`는 쓰는 단계인 TN5가, `streamingDistanceMultiplier`는 텍스처 스트리밍(TNR3)이 더한다.
 
@@ -223,3 +223,15 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
 - 실패: `AddTexture`·`AddComponent` 실패 뒤 component와 편집 소스가 남고 다음 변경에 다시 보냄, `SetHeightmaps` 할당 실패 뒤 자료가 그대로임, mip 올리기 하나가 실패한 뒤 다시 처리하면 전체 만들기와 같음, 실패가 프레임마다 로그를 내지 않음.
 - 다시 보내기: region 맞춤·undo·CVar 변경이 값을 보냄, 머티리얼 변경에 `RemoveComponent`가 불리지 않음, 끄는 동안 상자가 높이를 따라감.
 - LOD 그룹: 두 지형의 격자 좌표, 돌린 그룹에서 칸이 겹치지 않음, 해상도가 다르면 Warning 한 번.
+
+### 3.11 산맥 장면(TN5 완료 조건)
+
+사용자 요구(2026-12-22): 지형은 기능 시험만으로 끝내지 않는다. 산맥이 제대로 표현되고 텍스처 스플래팅까지 갖춘 스크린샷을 보여 준다. 장면 TR·TW(3.10.4절)는 깊이·이음매 시험용이라 이 요구를 채우지 못한다. 세부는 TN5 스펙 때 확정한다.
+
+- **지형.** `CreateTerrain`으로 만든 실제 World 지형이다. 크기는 정점 1009×1009(component 8×8, subsection 63칸 둘 — UE 권장 크기), 가로·세로 수 km다. 높이는 능선·계곡·퇴적 비탈이 보이는 산맥이다: ridged noise에 물 침식과 흙 무너짐을 계산해 만들고, 같은 seed면 결과 byte가 같다.
+- **칠 layer.** 풀·흙과 자갈·바위 절벽·눈 넷 이상. weight는 높이·경사·물이 모이는 양에서 계산하고, 칠 layer 데이터로 넣어 병합과 weightmap을 거친다. 머티리얼이 높이·경사로 layer를 직접 고르는 방식은 스플래팅 확인이 되지 않으므로 쓰지 않는다.
+- **머티리얼.** `Terrain.LayerBlend`(높이 섞기 포함)와 `Terrain.LayerCoords`로 layer마다 색·법선·거칠기 텍스처를 섞는다. 절벽의 늘어남과 먼 거리의 반복 무늬가 보이지 않게 한다. 조합 머티리얼 instance(3.4절)로 그린다.
+- **텍스처.** 저장소에 지면 텍스처가 없다. 출처와 라이선스를 기록할 수 있는 CC0 원본을 들인다(HDRI 하늘과 같은 방식 — 렌더러 28.10절).
+- **조명.** 낮은 해와 그림자, 하늘 대기와 하늘빛, 거리 안개.
+- **스크린샷.** 1920×1080 이상 셋: 산맥 전경, layer 경계가 보이는 중간 거리, 텍스처 결이 보이는 지면 가까이. 같은 자리의 layer weight 색 그림을 함께 남겨 섞인 비율과 비교한다.
+- **완료 판정.** 네 layer가 모두 화면에 보이고, weight 경계가 부드럽게 섞이고, component 경계에 색·법선 줄이 없고, LOD 틈이 없다. 그림은 직접 열어 확인한 뒤 사용자에게 보인다.
