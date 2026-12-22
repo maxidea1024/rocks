@@ -5,6 +5,9 @@
 #include <Config/CVarGroup.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/PostChainGpu.h>
+#include <Renderer/PostExposure.h>
+#include <Renderer/PostLocalExposure.h>
 #include <Renderer/TerrainSharedGeometry.h>
 #include <Shared/GpuSceneLayout.h>
 
@@ -109,6 +112,154 @@ constinit CVar<float> SubsurfaceScaleVar =
     cvar::Var("render.subsurface.scale", DefaultSubsurfaceScale)
         .Help("Scale of screen space subsurface scattering; 0 turns it off (UE r.SSS.Scale).")
         .Range(MinSubsurfaceScale, MaxSubsurfaceScale);
+
+constinit CVar<float> PreExposureOverrideVar =
+    cvar::Var("render.eye_adaptation.pre_exposure_override", 0.0f)
+        .Help("Fixed pre-exposure of automatic pre-exposure views; 0 lets the renderer pick it "
+              "from the last exposure (UE r.EyeAdaptation.PreExposureOverride).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<int32> ApplyLocalExposureToBloomVar =
+    cvar::Var("render.bloom.apply_local_exposure", 1)
+        .Help("Apply the bilateral local exposure to the bloom setup as well (1) or bloom the "
+              "scene color without it (0) (UE r.Bloom.ApplyLocalExposure).")
+        .Range(0, 1);
+
+constinit CVar<int32> PostProcessingResolutionVar =
+    cvar::Var("render.post_processing.quarter_resolution_downsample", 0)
+        .Help(
+            "Resolution of the scene color that feeds exposure, local exposure and bloom: 0 half, "
+            "1 quarter, 2 eighth (UE r.PostProcessing.QuarterResolutionDownsample).")
+        .Range(0, static_cast<int32>(LastPostProcessingResolution));
+
+constinit CVar<int32> PostDownsampleQualityVar =
+    cvar::Var("render.post_processing.downsample_quality", 0)
+        .Help("Quality of the half, quarter and eighth resolution scene color downsamples: 0 one "
+              "bilinear sample, 1 four bilinear samples (UE r.PostProcessing.DownsampleQuality).")
+        .Range(0, 1);
+
+constinit CVar<int32> PostDownsampleChainQualityVar =
+    cvar::Var("render.post_processing.downsample_chain_quality", 1)
+        .Help(
+            "Quality of the scene and bloom downsample chain stages: 0 one bilinear sample, 1 four "
+            "bilinear samples (UE r.PostProcessing.DownsampleChainQuality).")
+        .Range(0, 1);
+
+constinit CVar<float> ExposureFusionTargetLuminanceVar =
+    cvar::Var("render.local_exposure.fusion_target_luminance", DefaultExposureFusionTargetLuminance)
+        .Help("Target tone mapped luminance that weighs the exposures of exposure fusion local "
+              "exposure (UE r.LocalExposure.ExposureFusion.TargetLuminance).")
+        .Range(NumericLimits<float>::Lowest(), NumericLimits<float>::Max());
+
+constinit CVar<int32> ExposureFusionLevelsVar =
+    cvar::Var("render.local_exposure.fusion_levels", DefaultExposureFusionLevels)
+        .Help("Number of Laplacian pyramid levels of exposure fusion local exposure; clamped to 1 "
+              "through the levels the scene color size allows (UE "
+              "r.LocalExposure.ExposureFusion.NumLevels).")
+        .Range(NumericLimits<int32>::Min(), NumericLimits<int32>::Max());
+
+constinit CVar<int32> EyeAdaptationVisualizeDebugTypeVar =
+    cvar::Var("render.eye_adaptation.visualize_debug_type", 0)
+        .Help("HDR visualization mode when the view visualizes HDR: 0 the tone mapped image, 1 the "
+              "histogram percentile with the clipped low and high parts in red and blue, 2 the "
+              "luminance times render.eye_adaptation.visualize_luminance_scale; other values draw "
+              "black (UE r.EyeAdaptation.VisualizeDebugType).")
+        .Range(NumericLimits<int32>::Min(), NumericLimits<int32>::Max());
+
+constinit CVar<float> EyeAdaptationVisualizeLuminanceScaleVar =
+    cvar::Var("render.eye_adaptation.visualize_luminance_scale", 1.0f)
+        .Help("Scale of the luminance the HDR visualization draws in debug type 2 (UE "
+              "r.EyeAdaptation.VisualizeLuminanceScale).")
+        .Range(NumericLimits<float>::Lowest(), NumericLimits<float>::Max());
+
+constinit CVar<int32> EyeAdaptationMethodOverrideVar =
+    cvar::Var("render.eye_adaptation.method_override", ExposureNoMethodOverride)
+        .Help("Override the auto exposure method of every view: 1 histogram, 2 basic, 3 manual; "
+              "-1 and -2 keep the view setting (UE r.EyeAdaptation.MethodOverride).")
+        .Range(ExposureMinMethodOverride, ExposureMaxMethodOverride);
+
+constinit CVar<int32> EyeAdaptationQualityVar =
+    cvar::Var("render.eye_adaptation_quality", ExposureDefaultQuality)
+        .Help("Eye adaptation quality: 0 turns auto exposure off (manual exposure with a white "
+              "point of 1), 1 uses the basic method for automatic views, 2 and 3 keep the view "
+              "method (UE r.EyeAdaptationQuality).")
+        .Range(0, ExposureMaxQuality);
+
+constinit CVar<float> EyeAdaptationLensAttenuationVar =
+    cvar::Var("render.eye_adaptation.lens_attenuation", static_cast<float>(ExposureLensAttenuation))
+        .Help("Camera lens attenuation q: 0.78 makes 1 cd/m2 exposure 1 at EV100 0, 0.65 matches "
+              "older versions (UE r.EyeAdaptation.LensAttenuation).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<float> EyeAdaptationBlackHistogramBucketInfluenceVar =
+    cvar::Var("render.eye_adaptation.black_histogram_bucket_influence",
+              static_cast<float>(ExposureBlackBucketInfluence))
+        .Help("Weight of fully dark pixels in the exposure histogram: 1 counts them normally, 0 "
+              "ignores them (UE r.EyeAdaptation.BlackHistogramBucketInfluence).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<float> EyeAdaptationExponentialTransitionDistanceVar =
+    cvar::Var("render.eye_adaptation.exponential_transition_distance",
+              static_cast<float>(ExposureExponentialTransitionDistance))
+        .Help("F-stops from the target exposure at which the linear adaptation switches to the "
+              "slower exponential curve (UE r.EyeAdaptation.ExponentialTransitionDistance; values "
+              "below 0.001 would make the curve infinite and are rejected).")
+        .Range(static_cast<float>(ExposureMinTransitionDistance), NumericLimits<float>::Max());
+
+constinit CVar<int32> AutoExposureExtendLuminanceRangeVar =
+    cvar::Var("render.auto_exposure.extend_default_luminance_range", 1)
+        .Help("Auto exposure brightness and histogram settings are EV100 (1) or luminance and "
+              "log2 luminance with a white point of 1 (0); with 0 the host must give post settings "
+              "in luminance units, the defaults stay EV100 (UE "
+              "r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange, which also changes the "
+              "post process defaults and does not change at run time).")
+        .Range(0, 1);
+
+constinit CVar<int32> AutoExposureLuminanceMethodVar =
+    cvar::Var("render.auto_exposure.luminance_method", ExposureLuminanceMethodUniform)
+        .Help("Luminance weights of auto exposure: 0 uniform RGB, 1 NTSC (0.3, 0.59, 0.11), 2 "
+              "working color space (Rec.709) (UE r.AutoExposure.LuminanceMethod).")
+        .Range(ExposureLuminanceMethodUniform, ExposureLuminanceMethodWorkingColorSpace);
+
+constinit CVar<int32> EyeAdaptationCurveLutVar =
+    cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut", 1)
+        .Help(
+            "Bake the exposure compensation curve to a LUT read on the GPU (1), or evaluate it on "
+            "the CPU from the previous average scene luminance (0) (UE "
+            "r.EyeAdaptation.ExposureCompensationCurveLUT).")
+        .Range(0, 1);
+
+constinit CVar<int32> EyeAdaptationCurveLutSamplesVar =
+    cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut.num_samples",
+              static_cast<int32>(ExposureCurveLutSize))
+        .Help("Samples of the exposure compensation curve LUT (UE "
+              "r.EyeAdaptation.ExposureCompensationCurveLUT.NumSamples).")
+        .Range(1, ExposureCurveLutMaxSamples);
+
+constinit CVar<float> EyeAdaptationCurveLutMinXVar =
+    cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut.min_x",
+              static_cast<float>(ExposureCurveLutMinEv))
+        .Help("Lowest average scene EV100 baked into the exposure compensation curve LUT (UE "
+              "r.EyeAdaptation.ExposureCompensationCurveLUT.MinX).")
+        .Range(NumericLimits<float>::Lowest(), NumericLimits<float>::Max());
+
+constinit CVar<float> EyeAdaptationCurveLutMaxXVar =
+    cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut.max_x",
+              static_cast<float>(ExposureCurveLutMaxEv))
+        .Help("Highest average scene EV100 baked into the exposure compensation curve LUT; max_x "
+              "below min_x bakes a reversed axis and max_x equal to min_x uses the curve value at "
+              "min_x (UE "
+              "r.EyeAdaptation.ExposureCompensationCurveLUT.MaxX).")
+        .Range(NumericLimits<float>::Lowest(), NumericLimits<float>::Max());
+
+constinit CVar<int32> LocalExposureVisualizationModeVar =
+    cvar::Var("render.local_exposure.visualization_mode", 0)
+        .Help("Local exposure visualization mode when the view visualizes local exposure: 0 "
+              "overview, 1 local exposure, 2 thresholds, 3 base luminance, 4 detail luminance, 5 "
+              "valid bilateral grid lookup, 6 fusion base exposure, 7 fusion shadows exposure, 8 "
+              "fusion highlights exposure, 9 fusion weights; clamped to 0 through 9 (UE "
+              "r.LocalExposure.VisualizationMode).")
+        .Range(NumericLimits<int32>::Min(), NumericLimits<int32>::Max());
 
 constinit CVar<int32> SubsurfaceHalfResVar =
     cvar::Var("render.subsurface.half_res", 1)
@@ -473,6 +624,117 @@ constinit CVar<float> LightShaftFirstPassDistanceVar =
         .Help("Fraction of the distance to the light blurred by the first radial blur pass (UE "
               "r.LightShaftFirstPassDistance).")
         .Range(0.0f, 1.0f);
+
+// 반투명 조명 볼륨(Renderer 52.5절 TLV1 — UE r.TranslucencyLightingVolume.* 기본값,
+// TranslucentLighting.cpp:76–268)이다.
+constinit CVar<int32> TranslucencyLightingVolumeVar =
+    cvar::Var("render.translucency_lighting_volume", 1)
+        .Help("Deferred views build the translucency lighting volume (UE "
+              "r.TranslucencyLightingVolume).")
+        .Range(0, 1);
+
+constinit CVar<int32> TranslucencyLightingVolumeDimVar =
+    cvar::Var("render.translucency_lighting_volume.dim", TranslucencyLightingVolumeDefaultDim)
+        .Help("Dimension of the translucency lighting volume textures (UE "
+              "r.TranslucencyLightingVolume.Dim).")
+        .Range(TranslucencyLightingVolumeMinDim, TranslucencyLightingVolumeMaxDim);
+
+constinit CVar<float> TranslucencyLightingVolumeInnerDistanceVar =
+    cvar::Var("render.translucency_lighting_volume.inner_distance",
+              TranslucencyLightingVolumeDefaultInnerDistance)
+        .Help("Distance from the camera where the first volume cascade ends (UE "
+              "r.TranslucencyLightingVolume.InnerDistance).")
+        .Range(0.0f, TranslucencyLightingVolumeMaxDistance);
+
+constinit CVar<float> TranslucencyLightingVolumeOuterDistanceVar =
+    cvar::Var("render.translucency_lighting_volume.outer_distance",
+              TranslucencyLightingVolumeDefaultOuterDistance)
+        .Help("Distance from the camera where the second volume cascade ends (UE "
+              "r.TranslucencyLightingVolume.OuterDistance).")
+        .Range(0.0f, TranslucencyLightingVolumeMaxDistance);
+
+constinit CVar<float> TranslucencyLightingVolumeMinFovVar =
+    cvar::Var("render.translucency_lighting_volume.min_fov",
+              TranslucencyLightingVolumeDefaultMinFov)
+        .Help("Smallest field of view in degrees used to fit the volume when it adapts to the "
+              "perspective (UE r.TranslucencyLightingVolume.MinFOV).")
+        .Range(0.0f, TranslucencyLightingVolumeMaxFov);
+
+constinit CVar<float> TranslucencyLightingVolumeFovSnapFactorVar =
+    cvar::Var("render.translucency_lighting_volume.fov_snap_factor",
+              TranslucencyLightingVolumeDefaultFovSnapFactor)
+        .Help("Field of view snap step in degrees used to fit the volume (UE "
+              "r.TranslucencyLightingVolume.FOVSnapFactor).")
+        .Range(0.0f, TranslucencyLightingVolumeMaxFov);
+
+constinit CVar<int32> TranslucencyLightingVolumeAdaptToPerspectiveVar =
+    cvar::Var("render.translucency_lighting_volume.adapt_to_perspective", 0)
+        .Help("The volume adapts to the perspective field of view (UE "
+              "r.TranslucencyLightingVolume.AdaptToPerspective).")
+        .Range(0, 1);
+
+constinit CVar<int32> TranslucencyLightingVolumeFreezePositionVar =
+    cvar::Var("render.translucency_lighting_volume.debug.freeze_position", 0)
+        .Help("The volume keeps the bounds of the last update (UE "
+              "r.TranslucencyLightingVolume.Debug.FreezePosition).")
+        .Range(0, 1);
+
+constinit CVar<float> TranslucencyLightingVolumePositionOffsetRadiusVar =
+    cvar::Var("render.translucency_lighting_volume.position_offset_radius", 0.0f)
+        .Help("Radius of the per-pixel position offset when sampling the volume (UE "
+              "r.TranslucencyLightingVolume.PositionOffsetRadius).")
+        .Range(0.0f, TranslucencyLightingVolumeMaxDistance);
+
+// 광원 주입(Renderer 52.6절 TLV2 — UE TranslucentLighting.cpp:172–190)이다.
+constinit CVar<int32> TranslucencyLightingVolumeBatchVar =
+    cvar::Var("render.translucency_lighting_volume.batch", 1)
+        .Help("Batches the supported local lights into one injection dispatch per cascade (UE "
+              "r.TranslucencyLightingVolume.Batch).")
+        .Range(0, 1);
+
+constinit CVar<int32> TranslucencyLightingVolumeAccurateRectLightsVar =
+    cvar::Var("render.translucency_lighting_volume.accurate_rect_lights", 1)
+        .Help("Rect lights integrate their area in the volume; off approximates them as spot "
+              "lights (UE r.TranslucencyLightingVolume.AccurateRectLights).")
+        .Range(0, 1);
+
+// 그림자 주입(Renderer 52.7절 TLV3a — UE TranslucentLighting.cpp
+// r.TranslucencyLightingVolume.InjectDirectionalLightCSM)이다.
+constinit CVar<int32> TranslucencyLightingVolumeInjectDirectionalLightCsmVar =
+    cvar::Var("render.translucency_lighting_volume.inject_directional_light_csm", 1)
+        .Help("Directional light cascade entries sample the cascaded shadow maps; off keeps only "
+              "the cascade clip and masking (UE "
+              "r.TranslucencyLightingVolume.InjectDirectionalLightCSM).")
+        .Range(0, 1);
+
+// 공간 blur(Renderer 52.9절 TLV4a — UE TranslucentLighting.cpp:101–108)다.
+constinit CVar<int32> TranslucencyLightingVolumeBlurVar =
+    cvar::Var("render.translucency_lighting_volume.blur", 1)
+        .Help("Blurs the translucency lighting volumes after injection (UE "
+              "r.TranslucencyLightingVolume.Blur).")
+        .Range(0, 1);
+
+// temporal 누적(Renderer 52.10절 TLV5a — UE TranslucentLighting.cpp:139–151)이다.
+constinit CVar<int32> TranslucencyLightingVolumeTemporalVar =
+    cvar::Var("render.translucency_lighting_volume.temporal", 0)
+        .Help("Accumulates the translucency lighting volumes over frames with a reprojected "
+              "history (UE r.TranslucencyLightingVolume.Temporal).")
+        .Range(0, 1);
+
+constinit CVar<float> TranslucencyLightingVolumeHistoryWeightVar =
+    cvar::Var("render.translucency_lighting_volume.temporal.history_weight",
+              TranslucencyLightingVolumeDefaultHistoryWeight)
+        .Help("Weight of the history in the temporal accumulation (UE "
+              "r.TranslucencyLightingVolume.Temporal.HistoryWeight).")
+        .Range(0.0f, 1.0f);
+
+// voxel 표지(Renderer 52.11절 TLV5b2 — UE TranslucentLighting.cpp
+// r.TranslucencyLightingVolume.MarkVoxels)다.
+constinit CVar<int32> TranslucencyLightingVolumeMarkVoxelsVar =
+    cvar::Var("render.translucency_lighting_volume.mark_voxels", 0)
+        .Help("Translucent surfaces mark the volume voxels they cover so that only marked voxels "
+              "receive the batched light injection (UE r.TranslucencyLightingVolume.MarkVoxels).")
+        .Range(0, 1);
 
 // 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
 // 46–80)이다.
@@ -1491,6 +1753,27 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::FsrSharpnessVar, renderer_settings_detail::PropagateAlphaVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
+        renderer_settings_detail::PreExposureOverrideVar,
+        renderer_settings_detail::ApplyLocalExposureToBloomVar,
+        renderer_settings_detail::PostProcessingResolutionVar,
+        renderer_settings_detail::PostDownsampleQualityVar,
+        renderer_settings_detail::PostDownsampleChainQualityVar,
+        renderer_settings_detail::ExposureFusionTargetLuminanceVar,
+        renderer_settings_detail::ExposureFusionLevelsVar,
+        renderer_settings_detail::LocalExposureVisualizationModeVar,
+        renderer_settings_detail::EyeAdaptationVisualizeDebugTypeVar,
+        renderer_settings_detail::EyeAdaptationVisualizeLuminanceScaleVar,
+        renderer_settings_detail::EyeAdaptationMethodOverrideVar,
+        renderer_settings_detail::EyeAdaptationQualityVar,
+        renderer_settings_detail::EyeAdaptationLensAttenuationVar,
+        renderer_settings_detail::EyeAdaptationBlackHistogramBucketInfluenceVar,
+        renderer_settings_detail::EyeAdaptationExponentialTransitionDistanceVar,
+        renderer_settings_detail::AutoExposureExtendLuminanceRangeVar,
+        renderer_settings_detail::AutoExposureLuminanceMethodVar,
+        renderer_settings_detail::EyeAdaptationCurveLutVar,
+        renderer_settings_detail::EyeAdaptationCurveLutSamplesVar,
+        renderer_settings_detail::EyeAdaptationCurveLutMinXVar,
+        renderer_settings_detail::EyeAdaptationCurveLutMaxXVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
         renderer_settings_detail::SubsurfaceSubpixelThresholdVar,
         renderer_settings_detail::SubsurfaceSampleSetVar,
@@ -1554,6 +1837,22 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::LightShaftDownsampleFactorVar,
         renderer_settings_detail::LightShaftBlurPassesVar,
         renderer_settings_detail::LightShaftFirstPassDistanceVar,
+        renderer_settings_detail::TranslucencyLightingVolumeVar,
+        renderer_settings_detail::TranslucencyLightingVolumeDimVar,
+        renderer_settings_detail::TranslucencyLightingVolumeInnerDistanceVar,
+        renderer_settings_detail::TranslucencyLightingVolumeOuterDistanceVar,
+        renderer_settings_detail::TranslucencyLightingVolumeMinFovVar,
+        renderer_settings_detail::TranslucencyLightingVolumeFovSnapFactorVar,
+        renderer_settings_detail::TranslucencyLightingVolumeAdaptToPerspectiveVar,
+        renderer_settings_detail::TranslucencyLightingVolumeFreezePositionVar,
+        renderer_settings_detail::TranslucencyLightingVolumePositionOffsetRadiusVar,
+        renderer_settings_detail::TranslucencyLightingVolumeBatchVar,
+        renderer_settings_detail::TranslucencyLightingVolumeAccurateRectLightsVar,
+        renderer_settings_detail::TranslucencyLightingVolumeInjectDirectionalLightCsmVar,
+        renderer_settings_detail::TranslucencyLightingVolumeBlurVar,
+        renderer_settings_detail::TranslucencyLightingVolumeTemporalVar,
+        renderer_settings_detail::TranslucencyLightingVolumeHistoryWeightVar,
+        renderer_settings_detail::TranslucencyLightingVolumeMarkVoxelsVar,
         renderer_settings_detail::VolumetricCloudVar,
         renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
@@ -1865,6 +2164,29 @@ LightShaftSettings LightShaftSettingsFromCVars() noexcept {
     return settings;
 }
 
+TranslucencyLightingVolumeSettings TranslucencyLightingVolumeSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    TranslucencyLightingVolumeSettings settings;
+    settings.enabled = TranslucencyLightingVolumeVar.Get() != 0;
+    settings.dim = TranslucencyLightingVolumeDimVar.Get();
+    settings.innerDistance = TranslucencyLightingVolumeInnerDistanceVar.Get();
+    settings.outerDistance = TranslucencyLightingVolumeOuterDistanceVar.Get();
+    settings.minFov = TranslucencyLightingVolumeMinFovVar.Get();
+    settings.fovSnapFactor = TranslucencyLightingVolumeFovSnapFactorVar.Get();
+    settings.adaptToPerspective = TranslucencyLightingVolumeAdaptToPerspectiveVar.Get() != 0;
+    settings.freezePosition = TranslucencyLightingVolumeFreezePositionVar.Get() != 0;
+    settings.positionOffsetRadius = TranslucencyLightingVolumePositionOffsetRadiusVar.Get();
+    settings.batch = TranslucencyLightingVolumeBatchVar.Get() != 0;
+    settings.accurateRectLights = TranslucencyLightingVolumeAccurateRectLightsVar.Get() != 0;
+    settings.injectDirectionalLightCsm =
+        TranslucencyLightingVolumeInjectDirectionalLightCsmVar.Get() != 0;
+    settings.blur = TranslucencyLightingVolumeBlurVar.Get() != 0;
+    settings.temporal = TranslucencyLightingVolumeTemporalVar.Get() != 0;
+    settings.historyWeight = TranslucencyLightingVolumeHistoryWeightVar.Get();
+    settings.markVoxels = TranslucencyLightingVolumeMarkVoxelsVar.Get() != 0;
+    return settings;
+}
+
 VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     using namespace renderer_settings_detail;
     VolumetricCloudSettings settings;
@@ -2035,6 +2357,120 @@ bool SubsurfaceEnableSetting() noexcept {
 
 float SubsurfaceScaleSetting() noexcept {
     return renderer_settings_detail::SubsurfaceScaleVar.Get();
+}
+
+float PreExposureOverrideSetting() noexcept {
+    return renderer_settings_detail::PreExposureOverrideVar.Get();
+}
+
+bool ApplyLocalExposureToBloomSetting() noexcept {
+    return renderer_settings_detail::ApplyLocalExposureToBloomVar.Get() != 0;
+}
+
+PostProcessingResolution PostProcessingResolutionSetting() noexcept {
+    return static_cast<PostProcessingResolution>(
+        renderer_settings_detail::PostProcessingResolutionVar.Get());
+}
+
+BloomDownsampleMode PostDownsampleQualitySetting() noexcept {
+    return renderer_settings_detail::PostDownsampleQualityVar.Get() != 0
+               ? BloomDownsampleMode::High
+               : BloomDownsampleMode::Bilinear;
+}
+
+BloomDownsampleMode PostDownsampleChainQualitySetting() noexcept {
+    return renderer_settings_detail::PostDownsampleChainQualityVar.Get() != 0
+               ? BloomDownsampleMode::High
+               : BloomDownsampleMode::Bilinear;
+}
+
+float ExposureFusionTargetLuminanceSetting() noexcept {
+    return renderer_settings_detail::ExposureFusionTargetLuminanceVar.Get();
+}
+
+int32 ExposureFusionLevelsSetting() noexcept {
+    return renderer_settings_detail::ExposureFusionLevelsVar.Get();
+}
+
+void FillPostChainSettings(PostChainInputs& inputs) noexcept {
+    inputs.applyLocalExposureToBloom = ApplyLocalExposureToBloomSetting();
+    inputs.processingResolution = PostProcessingResolutionSetting();
+    inputs.downsampleQuality = PostDownsampleQualitySetting();
+    inputs.downsampleChainQuality = PostDownsampleChainQualitySetting();
+    inputs.exposureFusionTargetLuminance = ExposureFusionTargetLuminanceSetting();
+    inputs.exposureFusionLevels = ExposureFusionLevelsSetting();
+}
+
+int32 LocalExposureVisualizationModeSetting() noexcept {
+    return renderer_settings_detail::LocalExposureVisualizationModeVar.Get();
+}
+
+int32 EyeAdaptationVisualizeDebugTypeSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationVisualizeDebugTypeVar.Get();
+}
+
+float EyeAdaptationVisualizeLuminanceScaleSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationVisualizeLuminanceScaleVar.Get();
+}
+
+int32 EyeAdaptationMethodOverrideSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationMethodOverrideVar.Get();
+}
+
+int32 EyeAdaptationQualitySetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationQualityVar.Get();
+}
+
+double EyeAdaptationLensAttenuationSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationLensAttenuationVar.Get();
+}
+
+double EyeAdaptationBlackHistogramBucketInfluenceSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationBlackHistogramBucketInfluenceVar.Get();
+}
+
+double EyeAdaptationExponentialTransitionDistanceSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationExponentialTransitionDistanceVar.Get();
+}
+
+bool AutoExposureExtendLuminanceRangeSetting() noexcept {
+    return renderer_settings_detail::AutoExposureExtendLuminanceRangeVar.Get() != 0;
+}
+
+void FillViewExposureSettings(ViewExposureSettings& out) noexcept {
+    out.methodOverride = EyeAdaptationMethodOverrideSetting();
+    out.quality = EyeAdaptationQualitySetting();
+    out.lensAttenuation = renderer_settings_detail::EyeAdaptationLensAttenuationVar.Get();
+    out.blackHistogramBucketInfluence =
+        renderer_settings_detail::EyeAdaptationBlackHistogramBucketInfluenceVar.Get();
+    out.exponentialTransitionDistance =
+        renderer_settings_detail::EyeAdaptationExponentialTransitionDistanceVar.Get();
+    out.extendLuminanceRange = AutoExposureExtendLuminanceRangeSetting();
+    out.luminanceMethod = renderer_settings_detail::AutoExposureLuminanceMethodVar.Get();
+    out.curveLut = renderer_settings_detail::EyeAdaptationCurveLutVar.Get() != 0;
+    out.curveLutSamples = renderer_settings_detail::EyeAdaptationCurveLutSamplesVar.Get();
+    out.curveLutMinX = renderer_settings_detail::EyeAdaptationCurveLutMinXVar.Get();
+    out.curveLutMaxX = renderer_settings_detail::EyeAdaptationCurveLutMaxXVar.Get();
+}
+
+int32 AutoExposureLuminanceMethodSetting() noexcept {
+    return renderer_settings_detail::AutoExposureLuminanceMethodVar.Get();
+}
+
+bool EyeAdaptationCurveLutSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationCurveLutVar.Get() != 0;
+}
+
+int32 EyeAdaptationCurveLutSamplesSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationCurveLutSamplesVar.Get();
+}
+
+double EyeAdaptationCurveLutMinXSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationCurveLutMinXVar.Get();
+}
+
+double EyeAdaptationCurveLutMaxXSetting() noexcept {
+    return renderer_settings_detail::EyeAdaptationCurveLutMaxXVar.Get();
 }
 
 bool SubsurfaceHalfResSetting() noexcept {

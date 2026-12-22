@@ -50,11 +50,16 @@ enum class MeshPass : uint8 {
     // 반투명 section의 편집 hit proxy(49.4절 — view가 반투명 선택을 허용할 때만 묶는다)다.
     HitProxyTranslucent = 13,
     // 편집 선택 깊이(49.5절 SP-RN2b — 항목이 없는 그리기 전용 pass: 선택·하위 선택 행의 HitProxy·
-    // HitProxyTranslucent 항목을 컬 없이 EditorSelectionPixel·EditorSelectionMaterialPixel로 그린다)다.
-    EditorSelection = 14
+    // HitProxyTranslucent 항목을 컬 없이 EditorSelectionPixel·EditorSelectionMaterialPixel로
+    // 그린다)다.
+    EditorSelection = 14,
+    // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 항목이 없는 그리기 전용 pass: view의 Translucent
+    // 묶음을 ¼ 축소 viewport에 깊이 없이 TranslucencyVolumeMarkVertex·TranslucencyVolumeMarkPixel로
+    // 그린다, UE EMeshPass::LumenTranslucencyRadianceCacheMark)다.
+    TranslucencyVolumeMark = 15
 };
 
-inline constexpr uint32 MeshPassCount = 15;
+inline constexpr uint32 MeshPassCount = 16;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

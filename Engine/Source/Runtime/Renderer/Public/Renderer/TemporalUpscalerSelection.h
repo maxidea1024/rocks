@@ -60,6 +60,13 @@ struct TemporalUpscalerResolution {
 // jitter·내장 TAA가 upsampling 판인가다(50.5절 3): temporalUpsampling이거나 외부 방식을 골랐다.
 ROCKS_RENDERER_API bool UsesTemporalUpsampling(const PostSettings& post) noexcept;
 
+// TAA 결과가 출력 크기인가다(post 사슬 TAA 자리와 illuminance 계 해상도 비가 같은 조건을 쓴다 —
+// 51.4.5절 PP1e4): TAA이고, 외부 어댑터이거나 내장 upsampling(UsesTemporalUpsampling)이다.
+inline bool TemporalOutputAtOutputSize(bool temporalAA, bool upsampling,
+                                       bool externalAdapter) noexcept {
+    return temporalAA && (externalAdapter || upsampling);
+}
+
 // 이번 프레임 방식이다(50.5절 3·50.6절 UP2c). AA가 TemporalAA가 아니거나 Builtin이면 Builtin(이유
 // 없음), 고른 어댑터가 없음·지원 안 함·fraction(render 폭 ÷ 출력 폭)이 범위 밖(NaN 포함)·알파
 // 전파 view인데 어댑터가 알파를 옮기지 않음·직교 view(orthographic)인데 어댑터가 원근만 받음이면 그

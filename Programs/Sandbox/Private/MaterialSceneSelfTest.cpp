@@ -31,6 +31,8 @@
 #include "MaterialSceneSupplyGBuffer.h"
 #include "MaterialSceneSubsurfaceTiles.h"
 #include "MaterialSceneTransmission.h"
+#include "AmbientCubemapSelfTest.h"
+#include "TranslucencyLightingVolumeSelfTest.h"
 
 #include "CookedSelfTestShaders.h"
 #include "SandboxGame.h"
@@ -73,7 +75,9 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
+#include <Platform/PlatformMath.h>
 #include <Platform/Memory.h>
+#include <Platform/Thread.h>
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/NoiseTextures.h>
 #include <RenderBase/CookedTexture.h>
@@ -89,7 +93,9 @@
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/RendererSettings.h>
 #include <Renderer/ScreenSpaceReflections.h>
+#include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/SceneSupply.h>
 #include <Renderer/ShadowSetup.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -253,6 +259,15 @@ enum class TestMaterial : uint8 {
     // 1·0, 장면 CL 빈 공간 run만 쓴다).
     VolumeEmptySpaceFull,
     VolumeEmptySpaceNone,
+    // 볼륨 조명 반투명 판 셋(52.12절 TLV6a — DefaultLit Translucent, base 0.6, opacity 0.5, 방식
+    // Volumetric NonDirectional·Directional·Surface TranslucencyVolume, 장면 TV만 쓴다).
+    TranslucentVolumeNonDirectional,
+    TranslucentVolumeDirectional,
+    TranslucentVolumeSurface,
+    // 정점 볼륨 조명 반투명 판 둘(52.12절 TLV6b1 — 같은 값, 방식 Volumetric PerVertex
+    // NonDirectional·Directional, 장면 TV만 쓴다).
+    TranslucentVolumePerVertexNonDirectional,
+    TranslucentVolumePerVertexDirectional,
     Count
 };
 
@@ -267,83 +282,89 @@ constexpr bool IsClearCoatNormalMaterial(uint32 index) noexcept {
 }
 
 // 칸 수는 아래 static_assert가 강제한다(병합 때 한 칸이 빠지면 컴파일이 실패한다).
-constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
-                                         "/Game/Materials/M_UnlitTexture",
-                                         "/Game/Materials/M_Masked",
-                                         "/Game/Materials/M_TwoSided",
-                                         "/Game/Materials/M_Wpo",
-                                         "/Game/Materials/M_Pdo",
-                                         "/Game/Materials/M_SharedSampler",
-                                         "/Game/Materials/M_SharedSamplerClamp",
-                                         "/Game/Materials/M_LitConstant",
-                                         "/Game/Materials/M_Translucent",
-                                         "/Game/Materials/M_Additive",
-                                         "/Game/Materials/M_Modulate",
-                                         "/Game/Materials/M_AlphaComposite",
-                                         "/Game/Materials/M_Refraction2D",
-                                         "/Game/Materials/M_RefractionIor",
-                                         "/Game/Materials/M_LitOccluded",
-                                         "/Game/Materials/M_DecalBaseColor",
-                                         "/Game/Materials/M_DecalNormalRoughness",
-                                         "/Game/Materials/M_DecalEmissive",
-                                         "/Game/Materials/M_DecalOcclusion",
-                                         "/Game/Materials/M_MaskedCoverage",
-                                         "/Game/Materials/M_ClearCoat",
-                                         "/Game/Materials/M_Subsurface",
-                                         "/Game/Materials/M_TwoSidedFoliage",
-                                         "/Game/Materials/M_Cloth",
-                                         "/Game/Materials/M_ProfileSkinDefault",
-                                         "/Game/Materials/M_ProfileSkinCustom",
-                                         "/Game/Materials/M_ProfileNone",
-                                         "/Game/Materials/M_ProfileBelowThreshold",
-                                         "/Game/Materials/M_ProfileTranslucent",
-                                         "/Game/Materials/M_ProfileTransmission",
-                                         "/Game/Materials/M_Eye",
-                                         "/Game/Materials/M_EyeNoTangent",
-                                         "/Game/Materials/M_Hair",
-                                         "/Game/Materials/M_HairRough",
-                                         "/Game/Materials/M_ThinTranslucent",
-                                         "/Game/Materials/M_ThinTranslucentAfterDof",
-                                         "/Game/Materials/M_Water",
-                                         "/Game/Materials/M_WaterRefract",
-                                         "/Game/Materials/M_ClearCoatBottomNormal",
-                                         "/Game/Materials/M_ClearCoatNoBottomNormal",
-                                         "/Game/Materials/M_EyeIrisNormal",
-                                         "/Game/Materials/M_EyeIrisNormalNone",
-                                         "/Game/Materials/M_NoiseLut",
-                                         "/Game/Materials/M_SceneDepthFade",
-                                         "/Game/Materials/M_SceneColorTint",
-                                         "/Game/Materials/M_SceneSupplyProbe",
-                                         "/Game/Materials/M_SceneSupplyVertexProbe",
-                                         "/Game/Materials/M_SceneSupplyGBufferNormal",
-                                         "/Game/Materials/M_SceneSupplyGBufferSurface",
-                                         "/Game/Materials/M_SceneSupplyGBufferColor",
-                                         "/Game/Materials/M_SceneSupplyGBufferMisc",
-                                         "/Game/Materials/M_SceneSupplyGBufferDerived",
-                                         "/Game/Materials/M_SceneSupplyGBufferCustom",
-                                         "/Game/Materials/M_TranslucentAfterDof",
-                                         "/Game/Materials/M_AdditiveAfterDof",
-                                         "/Game/Materials/M_ModulateAfterDof",
-                                         "/Game/Materials/M_AlphaCompositeAfterDof",
-                                         "/Game/Materials/M_TranslucentAfterMotionBlur",
-                                         "/Game/Materials/M_DBufferLookupColor",
-                                         "/Game/Materials/M_DBufferLookupNormal",
-                                         "/Game/Materials/M_DBufferLookupSurface",
-                                         "/Game/Materials/M_DBufferLookupAlpha",
-                                         "/Game/Materials/M_LightFunctionPattern",
-                                         "/Game/Materials/M_LightFunctionConstant",
-                                         "/Game/Materials/M_LightFunctionCoordinate",
-                                         "/Game/Materials/M_SsrMirror",
-                                         "/Game/Materials/M_TranslucentContact",
-                                         "/Game/Materials/M_TranslucentContactOff",
-                                         "/Game/Materials/M_VolumeConstant",
-                                         "/Game/Materials/M_VolumeHalfSpace",
-                                         "/Game/Materials/M_VolumeConstantRayMarch",
-                                         "/Game/Materials/M_VolumeGroundContribution",
-                                         "/Game/Materials/M_TranslucentCloudFogging",
-                                         "/Game/Materials/M_AlphaHoldout",
-                                         "/Game/Materials/M_VolumeEmptySpaceFull",
-                                         "/Game/Materials/M_VolumeEmptySpaceNone"};
+constexpr const char* MaterialPaths[] = {
+    "/Game/Materials/M_UnlitConstant",
+    "/Game/Materials/M_UnlitTexture",
+    "/Game/Materials/M_Masked",
+    "/Game/Materials/M_TwoSided",
+    "/Game/Materials/M_Wpo",
+    "/Game/Materials/M_Pdo",
+    "/Game/Materials/M_SharedSampler",
+    "/Game/Materials/M_SharedSamplerClamp",
+    "/Game/Materials/M_LitConstant",
+    "/Game/Materials/M_Translucent",
+    "/Game/Materials/M_Additive",
+    "/Game/Materials/M_Modulate",
+    "/Game/Materials/M_AlphaComposite",
+    "/Game/Materials/M_Refraction2D",
+    "/Game/Materials/M_RefractionIor",
+    "/Game/Materials/M_LitOccluded",
+    "/Game/Materials/M_DecalBaseColor",
+    "/Game/Materials/M_DecalNormalRoughness",
+    "/Game/Materials/M_DecalEmissive",
+    "/Game/Materials/M_DecalOcclusion",
+    "/Game/Materials/M_MaskedCoverage",
+    "/Game/Materials/M_ClearCoat",
+    "/Game/Materials/M_Subsurface",
+    "/Game/Materials/M_TwoSidedFoliage",
+    "/Game/Materials/M_Cloth",
+    "/Game/Materials/M_ProfileSkinDefault",
+    "/Game/Materials/M_ProfileSkinCustom",
+    "/Game/Materials/M_ProfileNone",
+    "/Game/Materials/M_ProfileBelowThreshold",
+    "/Game/Materials/M_ProfileTranslucent",
+    "/Game/Materials/M_ProfileTransmission",
+    "/Game/Materials/M_Eye",
+    "/Game/Materials/M_EyeNoTangent",
+    "/Game/Materials/M_Hair",
+    "/Game/Materials/M_HairRough",
+    "/Game/Materials/M_ThinTranslucent",
+    "/Game/Materials/M_ThinTranslucentAfterDof",
+    "/Game/Materials/M_Water",
+    "/Game/Materials/M_WaterRefract",
+    "/Game/Materials/M_ClearCoatBottomNormal",
+    "/Game/Materials/M_ClearCoatNoBottomNormal",
+    "/Game/Materials/M_EyeIrisNormal",
+    "/Game/Materials/M_EyeIrisNormalNone",
+    "/Game/Materials/M_NoiseLut",
+    "/Game/Materials/M_SceneDepthFade",
+    "/Game/Materials/M_SceneColorTint",
+    "/Game/Materials/M_SceneSupplyProbe",
+    "/Game/Materials/M_SceneSupplyVertexProbe",
+    "/Game/Materials/M_SceneSupplyGBufferNormal",
+    "/Game/Materials/M_SceneSupplyGBufferSurface",
+    "/Game/Materials/M_SceneSupplyGBufferColor",
+    "/Game/Materials/M_SceneSupplyGBufferMisc",
+    "/Game/Materials/M_SceneSupplyGBufferDerived",
+    "/Game/Materials/M_SceneSupplyGBufferCustom",
+    "/Game/Materials/M_TranslucentAfterDof",
+    "/Game/Materials/M_AdditiveAfterDof",
+    "/Game/Materials/M_ModulateAfterDof",
+    "/Game/Materials/M_AlphaCompositeAfterDof",
+    "/Game/Materials/M_TranslucentAfterMotionBlur",
+    "/Game/Materials/M_DBufferLookupColor",
+    "/Game/Materials/M_DBufferLookupNormal",
+    "/Game/Materials/M_DBufferLookupSurface",
+    "/Game/Materials/M_DBufferLookupAlpha",
+    "/Game/Materials/M_LightFunctionPattern",
+    "/Game/Materials/M_LightFunctionConstant",
+    "/Game/Materials/M_LightFunctionCoordinate",
+    "/Game/Materials/M_SsrMirror",
+    "/Game/Materials/M_TranslucentContact",
+    "/Game/Materials/M_TranslucentContactOff",
+    "/Game/Materials/M_VolumeConstant",
+    "/Game/Materials/M_VolumeHalfSpace",
+    "/Game/Materials/M_VolumeConstantRayMarch",
+    "/Game/Materials/M_VolumeGroundContribution",
+    "/Game/Materials/M_TranslucentCloudFogging",
+    "/Game/Materials/M_AlphaHoldout",
+    "/Game/Materials/M_VolumeEmptySpaceFull",
+    "/Game/Materials/M_VolumeEmptySpaceNone",
+    "/Game/Materials/M_TranslucentVolumeNonDirectional",
+    "/Game/Materials/M_TranslucentVolumeDirectional",
+    "/Game/Materials/M_TranslucentVolumeSurface",
+    "/Game/Materials/M_TranslucentVolumePerVertexNonDirectional",
+    "/Game/Materials/M_TranslucentVolumePerVertexDirectional"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -368,7 +389,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
     {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f}, {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f}};
+    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1454,9 +1476,14 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 77, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 82, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -5756,6 +5783,1189 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 PK(편집 picking·선택 외곽선 — 49.6절 SP-RN2a·b, 49.8절 SP-RN2c)다. 에디터 view 하나와 게임
+// view 하나(같은 카메라)에 인스턴스 여섯과 편집 수집 단순 요소를 그리고, 둘째 프레임에 picking
+// 요청을 실어 렌더 lane readback(RendererGpu::PostEditorPickReadbacks — tag
+// EditorPickReadbackTag)으로 결과를 받는다. CPU 참조는 장면 D와 같은 광선 교차(ReferenceScene)다.
+// - 0 앞 상자(선택 없음, 가까이 — 1의 왼쪽 경계를 가린다), 1 뒤 상자(선택 — 가린 경계는 무늬),
+//   2 마스크 판(사분면 0이 구멍 — 너머는 3), 3 벽(엔진 기본 머티리얼 — 마스크 판·sprite 뒤),
+//   4 반투명 판, 5 그 뒤 상자(하위 선택).
+// - 요소(편집 수집): World 선 A(앞, hit proxy 1)·B(상자 0 뒤 — 가린 데는 인스턴스, hit proxy 1),
+//   Foreground 선 C(hit proxy 2 — hit proxy pass는 UE 수집기처럼 Foreground도 깊이 시험이라
+//   상자 0이 가린 데는 인스턴스, 열린 데는 요소), World sprite(벽 앞, 오른쪽 반 masked, hit proxy
+//   3), World 선 D(벽 앞, hit proxy 0 — hit proxy에 없어 벽이 보인다).
+constexpr render::RenderSceneId EditorPickSceneId{41, 1, 0};
+constexpr uint64 EditorPickSceneExportFrame = FirstFrame + 1;
+constexpr uint32 EditorPickSceneViewCount = 2;
+constexpr uint32 EditorPickSceneInstanceCount = 6;
+constexpr uint32 EditorPickSceneFront = 0;
+constexpr uint32 EditorPickSceneSelected = 1;
+constexpr uint32 EditorPickSceneMasked = 2;
+constexpr uint32 EditorPickSceneWall = 3;
+constexpr uint32 EditorPickSceneTranslucent = 4;
+constexpr uint32 EditorPickSceneSubdued = 5;
+const SceneInstance EditorPickScene[EditorPickSceneInstanceCount] = {
+    {Shape::Cube, TestMaterial::Count,
+     Place(Vec3d(0.3, 0.3, 0.3), Rotator<double>(), Vec3d(150.0, -30.0, 20.0))},
+    {Shape::Cube, TestMaterial::Count,
+     Place(Vec3d(0.6, 0.6, 0.6), Rotator<double>(), Vec3d(450.0, -30.0, 40.0))},
+    {Shape::Plane, TestMaterial::Masked,
+     Place(Vec3d(0.9, 0.9, 0.9), Rotator<double>(90.0, 0.0, 0.0), Vec3d(300.0, 90.0, 40.0))},
+    {Shape::Plane, TestMaterial::Count,
+     Place(Vec3d(4.0, 4.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(700.0, 200.0, 0.0))},
+    {Shape::Plane, TestMaterial::Translucent,
+     Place(Vec3d(0.6, 0.6, 0.6), Rotator<double>(90.0, 0.0, 0.0), Vec3d(250.0, -60.0, -60.0))},
+    {Shape::Cube, TestMaterial::Count,
+     Place(Vec3d(0.6, 0.6, 0.6), Rotator<double>(), Vec3d(400.0, -60.0, -60.0))}};
+// 반투명 허용 끔 run의 CPU 참조는 반투명 판을 카메라 뒤로 옮긴다(hit proxy에 없다).
+const Mat4d EditorPickSceneAway =
+    Place(Vec3d(0.6, 0.6, 0.6), Rotator<double>(90.0, 0.0, 0.0), Vec3d(-100000.0, 0.0, 0.0));
+// 요소 hit proxy id(packet 안 — 컴포넌트 칸 + 1 흉내)다.
+constexpr uint32 EditorPickWireProxy = 1;
+constexpr uint32 EditorPickForegroundProxy = 2;
+constexpr uint32 EditorPickSpriteProxy = 3;
+// 선 끝점(world cm, 카메라 상대 offset — x 깊이)이다. B·C는 상자 0 화면 영역을 가로지르고 화면 행
+// 가운데(B 100.5, C 103.5 — 초점 거리 128 px, 깊이 600)에 있다. D는 벽 앞(행 153.5)이다.
+const render::RenderSimpleLine EditorPickWorldLines[] = {
+    {Vec3d(CameraX + 300.0, -120.0, 100.0), Vec3d(CameraX + 300.0, 120.0, 100.0),
+     render::RenderSimpleColor(30, 220, 40), 0.0f, EditorPickWireProxy},
+    {Vec3d(CameraX + 600.0, -250.0, 128.90625), Vec3d(CameraX + 600.0, -40.0, 128.90625),
+     render::RenderSimpleColor(30, 220, 40), 0.0f, EditorPickWireProxy},
+    {Vec3d(CameraX + 300.0, 5.0, -59.765625), Vec3d(CameraX + 300.0, 40.0, -59.765625),
+     render::RenderSimpleColor(220, 30, 210), 0.0f, 0}};
+const render::RenderSimpleLine EditorPickForegroundLines[] = {
+    {Vec3d(CameraX + 600.0, -250.0, 114.84375), Vec3d(CameraX + 600.0, -40.0, 114.84375),
+     render::RenderSimpleColor(240, 220, 20), 0.0f, EditorPickForegroundProxy}};
+const Vec3d EditorPickSpritePosition(CameraX + 300.0, 120.0, -40.0);
+// 선 A·B·C·D의 차례다(EditorPickWorldLines 0·1·2와 EditorPickForegroundLines 0).
+constexpr uint32 EditorPickLineFront = 0;
+constexpr uint32 EditorPickLineBehind = 1;
+constexpr uint32 EditorPickLineNoProxy = 2;
+// 선 B·C 위 표본 점의 world y(상자 0 가운데 열 — B·C는 거기서 가려진다)와 C가 열린 곳(상자 0
+// 왼쪽)이다.
+constexpr double EditorPickLineSampleY = -120.0;
+constexpr double EditorPickForegroundOpenY = -230.0;
+// sprite 가운데에서 가로로 잰 표본 거리(픽셀 — 불투명 반·masked 반 안쪽)다.
+constexpr int32 EditorPickSpriteSampleX = 6;
+// 요소 둘레에서 지도 대조를 건너뛰는 폭(픽셀 — 1픽셀 선 래스터 여유)과 sprite 반 크기 여유다.
+constexpr int32 EditorPickElementMargin = 3;
+// 요청 순서(번호 = 차례 + 1)다. 점 열·사각형 셋·거부 둘.
+enum class EditorPickProbe : uint32 {
+    FrontCube,
+    MaskedHole,
+    MaskedOpaque,
+    Translucent,
+    LineFront,
+    LineHidden,
+    Foreground,
+    ForegroundHidden,
+    SpriteOpaque,
+    SpriteMasked,
+    LineNoProxy,
+    RectAll,
+    RectFront,
+    RectEmpty,
+    GameView,
+    Outside,
+    Count
+};
+constexpr uint32 EditorPickProbeCount = static_cast<uint32>(EditorPickProbe::Count);
+// 빈 사각형(장면 밖 아래 왼쪽 — 기하·요소 없음)이다.
+constexpr IntVec2 EditorPickEmptyMin(8, 200);
+constexpr IntVec2 EditorPickEmptyMax(40, 240);
+// 앞 상자 사각형 반 폭(픽셀)이다.
+constexpr int32 EditorPickFrontRectHalf = 3;
+// 출력 밖 점이다.
+constexpr IntVec2 EditorPickOutsidePoint(SceneSize + 44, 10);
+// readback 통지를 기다리는 횟수와 그 사이 쉼(ms)이다(fence 관찰 스레드가 통지를 게시한다).
+constexpr uint32 EditorPickWaitAttempts = 2000;
+constexpr uint32 EditorPickWaitMilliseconds = 5;
+// 장면 깊이 허용(상대·절대 cm)이다.
+constexpr double EditorPickDepthRelative = 0.01;
+constexpr double EditorPickDepthAbsolute = 1.0;
+// 외곽선 색 허용(sRGB byte)과 선택 경계에서 표시가 바뀔 수 있는 거리(픽셀 — 정찰 ±2 + 대각 1)다.
+constexpr int32 EditorPickOutlineByteTolerance = 2;
+constexpr int32 EditorPickOutlineReach = 3;
+constexpr uint32 EditorPickMinimumBorderPixels = 10;
+constexpr uint32 EditorPickDisplayBytes = 4;
+
+enum class EditorPickSceneMode : uint8 {
+    // 선택 둘(1 선택, 5 하위 선택)·반투명 허용.
+    Selected,
+    // 같고 반투명 허용 끔(EditorAllowSelectTranslucent).
+    NoTranslucent,
+    // 선택 없음(외곽선 pass 없음).
+    NoSelection
+};
+
+struct EditorPickSceneReadback {
+    explicit EditorPickSceneReadback(Allocator& allocator) noexcept
+        : display(allocator),
+          results{render::EditorPickResult(allocator), render::EditorPickResult(allocator),
+                  render::EditorPickResult(allocator), render::EditorPickResult(allocator),
+                  render::EditorPickResult(allocator), render::EditorPickResult(allocator),
+                  render::EditorPickResult(allocator), render::EditorPickResult(allocator),
+                  render::EditorPickResult(allocator), render::EditorPickResult(allocator),
+                  render::EditorPickResult(allocator), render::EditorPickResult(allocator),
+                  render::EditorPickResult(allocator), render::EditorPickResult(allocator),
+                  render::EditorPickResult(allocator), render::EditorPickResult(allocator)} {
+    }
+
+    bool present = false;
+    IntVec2 size;
+    render::RenderView view;
+    // 에디터 view 표시(RGBA8 sRGB)다.
+    Array<uint8> display;
+    uint32 outlinePasses = 0;
+    // 첫 프레임 view로 고른 점(마스크 판 구멍·불투명 사분면, 반투명 판이 하위 선택 상자를 덮는
+    // 곳)이다.
+    IntVec2 maskedHole;
+    IntVec2 maskedOpaque;
+    IntVec2 translucent;
+    // 요청마다 결과(차례 = EditorPickProbe)와 받았는가다.
+    render::EditorPickResult results[EditorPickProbeCount];
+    bool received[EditorPickProbeCount] = {};
+};
+static_assert(EditorPickProbeCount == 16,
+              "EditorPickSceneReadback initializes one result per probe");
+
+// world 점의 픽셀이다(viewport — y 아래).
+IntVec2 EditorPickPixelOf(const render::RenderView& view, const Vec3d& world) noexcept {
+    const Vec3d relative = world - view.cameraLocation;
+    const Vec4d clip =
+        view.translatedWorldToClip.TransformVector4(Vec4d(relative.x, relative.y, relative.z, 1.0));
+    const double x = (clip.x / clip.w * 0.5 + 0.5) * view.renderSize.x + view.viewRectMin.x;
+    const double y = (clip.y / clip.w * -0.5 + 0.5) * view.renderSize.y + view.viewRectMin.y;
+    return IntVec2(static_cast<int32>(math::Floor(x)), static_cast<int32>(math::Floor(y)));
+}
+
+render::RenderSimpleSprite EditorPickSprite(render::RenderTextureRef texture) noexcept {
+    render::RenderSimpleSprite sprite = SimpleSceneSprite(texture);
+    sprite.position = EditorPickSpritePosition;
+    sprite.hitProxy = EditorPickSpriteProxy;
+    return sprite;
+}
+
+// 반투명 허용 끔이면 반투명 판을 뺀 CPU 참조 인스턴스다.
+void EditorPickSceneInstances(EditorPickSceneMode mode,
+                              SceneInstance (&out)[EditorPickSceneInstanceCount]) noexcept {
+    for (uint32 index = 0; index < EditorPickSceneInstanceCount; ++index) {
+        out[index] = EditorPickScene[index];
+    }
+
+    if (mode == EditorPickSceneMode::NoTranslucent) {
+        out[EditorPickSceneTranslucent].localToWorld = EditorPickSceneAway;
+    }
+}
+
+// CPU 참조 인스턴스 차례(없으면 NoHit)다.
+uint32 EditorPickReferenceIndex(const Array<PixelReference>& reference, int32 width, int32 x,
+                                int32 y) noexcept {
+    const uint32 id = reference[static_cast<usize>(y) * width + x].id;
+    return id == NoHit ? NoHit : id / 4;
+}
+
+// (x, y) 3 × 3 이웃의 CPU 참조가 모두 같은가다(밖 칸은 다르다고 본다).
+bool EditorPickReferenceUniform(const Array<PixelReference>& reference, IntVec2 size, int32 x,
+                                int32 y) noexcept {
+    if (x < 1 || y < 1 || x + 1 >= size.x || y + 1 >= size.y) {
+        return false;
+    }
+
+    const uint32 center = EditorPickReferenceIndex(reference, size.x, x, y);
+    for (int32 dy = -1; dy <= 1; ++dy) {
+        for (int32 dx = -1; dx <= 1; ++dx) {
+            if (EditorPickReferenceIndex(reference, size.x, x + dx, y + dy) != center) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// hit proxy 요소(선 A·B·C, sprite)의 화면 영역(± EditorPickElementMargin)을 표시한다. 선 D는 hit
+// proxy가 없어 표시하지 않는다(그 둘레는 인스턴스 대조에 남는다).
+void MarkEditorPickElements(const render::RenderView& view, IntVec2 size,
+                            Array<uint8>& zones) noexcept {
+    const auto mark = [&](int32 x, int32 y) noexcept {
+        for (int32 dy = -EditorPickElementMargin; dy <= EditorPickElementMargin; ++dy) {
+            for (int32 dx = -EditorPickElementMargin; dx <= EditorPickElementMargin; ++dx) {
+                const int32 px = x + dx;
+                const int32 py = y + dy;
+                if (px >= 0 && py >= 0 && px < size.x && py < size.y) {
+                    zones[static_cast<usize>(py) * size.x + px] = 1;
+                }
+            }
+        }
+    };
+    const auto markLine = [&](const render::RenderSimpleLine& line) noexcept {
+        if (line.hitProxy == 0) {
+            return;
+        }
+
+        const IntVec2 start = EditorPickPixelOf(view, line.start);
+        const IntVec2 end = EditorPickPixelOf(view, line.end);
+        const int32 steps =
+            math::Max(math::Abs(end.x - start.x), math::Abs(end.y - start.y)) * 4 + 1;
+        for (int32 step = 0; step <= steps; ++step) {
+            const double t = static_cast<double>(step) / steps;
+            mark(static_cast<int32>(math::Floor(start.x + (end.x - start.x) * t + 0.5)),
+                 static_cast<int32>(math::Floor(start.y + (end.y - start.y) * t + 0.5)));
+        }
+    };
+    for (const render::RenderSimpleLine& line : EditorPickWorldLines) {
+        markLine(line);
+    }
+
+    for (const render::RenderSimpleLine& line : EditorPickForegroundLines) {
+        markLine(line);
+    }
+
+    const render::RenderSimpleSprite sprite = EditorPickSprite(render::RenderTextureRef{});
+    const IntVec2 center = EditorPickPixelOf(view, sprite.position);
+    const IntVec2 corner =
+        EditorPickPixelOf(view, sprite.position + Vec3d(0.0, sprite.sizeX, sprite.sizeY));
+    const int32 half = math::Max(math::Abs(corner.x - center.x), math::Abs(corner.y - center.y));
+    for (int32 y = center.y - half; y <= center.y + half; ++y) {
+        for (int32 x = center.x - half; x <= center.x + half; ++x) {
+            mark(x, y);
+        }
+    }
+}
+
+// 인스턴스 하나만의 픽셀 교차다(카메라 상대 광선 — ReferenceScene과 같은 식). 맞으면 UV를 준다.
+bool EditorPickInstanceHit(const render::RenderView& view, const SceneInstance& instance, int32 x,
+                           int32 y, double& u, double& v) noexcept {
+    Vec3d origin;
+    Vec3d direction;
+    PixelCenterRay(view, x, y, origin, direction);
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    const Mat4d inverse = (instance.localToWorld * toCameraRelative).TryInverse().Value();
+    double t = 1e300;
+    return IntersectMesh(instance.shape, inverse.TransformPoint(origin),
+                         inverse.TransformVector(direction), IsTwoSided(instance.material),
+                         FrontSign(), t, u, v);
+}
+
+// 5 × 5 이웃이 모두 accept인 첫 픽셀을 찾는다(행 순서 — 래스터 여유 2 픽셀).
+template <class Accept>
+bool FindEditorPickPixel(IntVec2 size, Accept&& accept, IntVec2& out) noexcept {
+    constexpr int32 reach = 2;
+    for (int32 y = reach; y + reach < size.y; ++y) {
+        for (int32 x = reach; x + reach < size.x; ++x) {
+            bool all = true;
+            for (int32 dy = -reach; all && dy <= reach; ++dy) {
+                for (int32 dx = -reach; all && dx <= reach; ++dx) {
+                    all = accept(x + dx, y + dy);
+                }
+            }
+
+            if (all) {
+                out = IntVec2(x, y);
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// 첫 프레임 view로 마스크 판의 구멍·불투명 사분면 점과 반투명 판이 하위 선택 상자를 덮는 점을
+// 고른다(사분면 경계·texel 가장자리에서 떨어진 5 × 5).
+bool ChooseEditorPickPoints(const render::RenderView& view, IntVec2 size, Allocator& allocator,
+                            EditorPickSceneReadback& out) noexcept {
+    const usize pixels = static_cast<usize>(size.x) * size.y;
+    constexpr uint8 none = 0xFF;
+    constexpr uint8 hole = 0;
+    constexpr uint8 opaque = 3;
+    Array<uint8> quadrant(allocator);
+    Array<uint8> covered(allocator);
+    if (!quadrant.TryResize(pixels) || !covered.TryResize(pixels)) {
+        return false;
+    }
+
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            const usize pixel = static_cast<usize>(y) * size.x + x;
+            double u = 0.0;
+            double v = 0.0;
+            quadrant[pixel] =
+                EditorPickInstanceHit(view, EditorPickScene[EditorPickSceneMasked], x, y, u, v) &&
+                        !NearTexelEdge(u, v, false)
+                    ? static_cast<uint8>(QuadrantOf(u, v))
+                    : none;
+            covered[pixel] = EditorPickInstanceHit(
+                                 view, EditorPickScene[EditorPickSceneTranslucent], x, y, u, v) &&
+                                     EditorPickInstanceHit(
+                                         view, EditorPickScene[EditorPickSceneSubdued], x, y, u, v)
+                                 ? 1
+                                 : 0;
+        }
+    }
+
+    const auto at = [&](const Array<uint8>& map, int32 x, int32 y) noexcept {
+        return map[static_cast<usize>(y) * size.x + x];
+    };
+    return FindEditorPickPixel(
+               size, [&](int32 x, int32 y) noexcept { return at(quadrant, x, y) == hole; },
+               out.maskedHole) &&
+           FindEditorPickPixel(
+               size, [&](int32 x, int32 y) noexcept { return at(quadrant, x, y) == opaque; },
+               out.maskedOpaque) &&
+           FindEditorPickPixel(
+               size, [&](int32 x, int32 y) noexcept { return at(covered, x, y) != 0; },
+               out.translucent);
+}
+
+ROCKS_NOINLINE void
+RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::RenderLane& lane,
+                   render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                   const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                   const MaterialMesh& cube, const MaterialMesh& plane, EditorPickSceneMode mode,
+                   Array<render::RenderHandle>& removals, EditorPickSceneReadback& out) noexcept {
+    render::RenderHandleTable& handles = lane.Handles();
+    out.size = IntVec2(SceneSize, SceneSize);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene PK renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    render::RenderMaterialId sections[EditorPickSceneInstanceCount];
+    render::RenderInstanceAdd instances[EditorPickSceneInstanceCount];
+    for (uint32 index = 0; index < EditorPickSceneInstanceCount; ++index) {
+        const SceneInstance& source = EditorPickScene[index];
+        sections[index] = source.material == TestMaterial::Count ? render::RenderMaterialId{}
+                                                                 : MaterialIdOf(source.material);
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[source.shape == Shape::Cube ? 0 : 1].id;
+        instance.desc.localToWorld = source.localToWorld;
+        instance.desc.actorWorldPosition = source.localToWorld.TransformPoint(Vec3d());
+        instance.desc.flags = render::RenderInstanceVisible;
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
+    }
+
+    if (mode != EditorPickSceneMode::NoSelection) {
+        instances[EditorPickSceneSelected].desc.flags |= render::RenderInstanceEditorSelected;
+        instances[EditorPickSceneSubdued].desc.flags |=
+            render::RenderInstanceEditorSelected | render::RenderInstanceEditorSubdued;
+    }
+
+    // sprite 시험 텍스처(장면 X와 같은 4×4 — 오른쪽 반 알파 0)를 lane handle 표에 올린다.
+    uint8 texels[SimpleSceneSpriteTextureBytes] = {};
+    FillSimpleSceneSpriteTexels(texels);
+    graphics::TextureDesc spriteTextureDesc;
+    spriteTextureDesc.width = SimpleSceneSpriteTextureSize;
+    spriteTextureDesc.height = SimpleSceneSpriteTextureSize;
+    spriteTextureDesc.format = graphics::PixelFormat::RGBA8Unorm;
+    auto spriteHandle = handles.Reserve(render::RenderResourceKind::Texture);
+    auto spriteTexture =
+        spriteHandle
+            ? device.CreateTexture(spriteTextureDesc,
+                                   Span<const uint8>(texels, SimpleSceneSpriteTextureBytes))
+            : Result<graphics::TextureHandle>::Failure(spriteHandle.Error());
+    const bool spriteReady = spriteHandle && spriteTexture &&
+                             handles.BindTexture(spriteHandle.Value(), spriteTexture.Value());
+    Check(spriteReady, "scene PK uploads its sprite texture");
+    if (!spriteReady) {
+        if (spriteTexture) {
+            device.Retire(spriteTexture.Value());
+        }
+
+        if (spriteHandle) {
+            AbandonHandle(handles, spriteHandle.Value());
+        }
+
+        close();
+        return;
+    }
+
+    const render::RenderSimpleSprite sprite =
+        EditorPickSprite(render::RenderTextureRef{spriteHandle.Value().slot});
+    render::RenderSimpleElementSet sets[2];
+    sets[0].collection = render::RenderSimpleElementCollection::Editor;
+    sets[0].lines = Span<const render::RenderSimpleLine>(EditorPickWorldLines);
+    sets[0].sprites = Span<const render::RenderSimpleSprite>(&sprite, 1);
+    sets[1].collection = render::RenderSimpleElementCollection::Editor;
+    sets[1].group = render::RenderDepthGroup::Foreground;
+    sets[1].lines = Span<const render::RenderSimpleLine>(EditorPickForegroundLines);
+    render::ViewDesc views[EditorPickSceneViewCount];
+    views[0].id = render::ViewId{SlotHandle{0, 1}};
+    views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[0].renderSize = out.size;
+    views[0].bufferSize = out.size;
+    views[0].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[0].post.ambientOcclusionIntensity = 0.0f;
+    views[0].editorView = true;
+    views[0].editorAllowSelectTranslucent = mode != EditorPickSceneMode::NoTranslucent;
+    views[1] = views[0];
+    views[1].id = render::ViewId{SlotHandle{1, 1}};
+    views[1].editorView = false;
+    render::EditorPickRequest picks[EditorPickProbeCount];
+    for (uint64 frame = FirstFrame; frame <= EditorPickSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = EditorPickSceneId;
+        packet.views = Span<const render::ViewDesc>(views, EditorPickSceneViewCount);
+        packet.simpleElements = Span<const render::RenderSimpleElementSet>(sets, 2);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, EditorPickSceneInstanceCount);
+        }
+
+        // 요청 점은 첫 프레임 view(같은 카메라·jitter 없음)로 고른다.
+        if (frame == EditorPickSceneExportFrame) {
+            const render::RenderView& view = out.view;
+            const bool chosen = ChooseEditorPickPoints(view, out.size, allocator, out);
+            Check(chosen, "scene PK finds its masked, opaque and translucent probe pixels");
+            const auto point = [&](EditorPickProbe probe, IntVec2 pixel) noexcept {
+                render::EditorPickRequest& request = picks[static_cast<uint32>(probe)];
+                request.view = views[0].id;
+                request.request = static_cast<uint64>(probe) + 1;
+                request.kind = render::EditorPickKind::Point;
+                request.point = pixel;
+            };
+            const auto rect = [&](EditorPickProbe probe, IntVec2 low, IntVec2 high) noexcept {
+                render::EditorPickRequest& request = picks[static_cast<uint32>(probe)];
+                request.view = views[0].id;
+                request.request = static_cast<uint64>(probe) + 1;
+                request.kind = render::EditorPickKind::Rect;
+                request.rectMin = low;
+                request.rectMax = high;
+            };
+            const IntVec2 front = EditorPickPixelOf(
+                view, EditorPickScene[EditorPickSceneFront].localToWorld.TransformPoint(Vec3d()));
+            point(EditorPickProbe::FrontCube, front);
+            point(EditorPickProbe::MaskedHole, out.maskedHole);
+            point(EditorPickProbe::MaskedOpaque, out.maskedOpaque);
+            point(EditorPickProbe::Translucent, out.translucent);
+            const render::RenderSimpleLine& lineA = EditorPickWorldLines[EditorPickLineFront];
+            point(EditorPickProbe::LineFront,
+                  EditorPickPixelOf(view, (lineA.start + lineA.end) * 0.5));
+            const render::RenderSimpleLine& lineB = EditorPickWorldLines[EditorPickLineBehind];
+            point(EditorPickProbe::LineHidden,
+                  EditorPickPixelOf(view,
+                                    Vec3d(lineB.start.x, EditorPickLineSampleY, lineB.start.z)));
+            const render::RenderSimpleLine& lineC = EditorPickForegroundLines[0];
+            point(EditorPickProbe::Foreground,
+                  EditorPickPixelOf(
+                      view, Vec3d(lineC.start.x, EditorPickForegroundOpenY, lineC.start.z)));
+            point(EditorPickProbe::ForegroundHidden,
+                  EditorPickPixelOf(view,
+                                    Vec3d(lineC.start.x, EditorPickLineSampleY, lineC.start.z)));
+            const IntVec2 spriteCenter = EditorPickPixelOf(view, EditorPickSpritePosition);
+            point(EditorPickProbe::SpriteOpaque,
+                  IntVec2(spriteCenter.x - EditorPickSpriteSampleX, spriteCenter.y));
+            point(EditorPickProbe::SpriteMasked,
+                  IntVec2(spriteCenter.x + EditorPickSpriteSampleX, spriteCenter.y));
+            const render::RenderSimpleLine& lineD = EditorPickWorldLines[EditorPickLineNoProxy];
+            point(EditorPickProbe::LineNoProxy,
+                  EditorPickPixelOf(view, (lineD.start + lineD.end) * 0.5));
+            rect(EditorPickProbe::RectAll, IntVec2(0, 0), IntVec2(SceneSize - 1, SceneSize - 1));
+            // 뒤집힌 축은 렌더러가 바꿔 쓴다(49.4절).
+            rect(EditorPickProbe::RectFront,
+                 IntVec2(front.x + EditorPickFrontRectHalf, front.y - EditorPickFrontRectHalf),
+                 IntVec2(front.x - EditorPickFrontRectHalf, front.y + EditorPickFrontRectHalf));
+            rect(EditorPickProbe::RectEmpty, EditorPickEmptyMin, EditorPickEmptyMax);
+            point(EditorPickProbe::GameView, front);
+            picks[static_cast<uint32>(EditorPickProbe::GameView)].view = views[1].id;
+            point(EditorPickProbe::Outside, EditorPickOutsidePoint);
+            packet.editorPicks = Span<const render::EditorPickRequest>(picks, EditorPickProbeCount);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        bool executedOk = false;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, EditorPickSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, EditorPickSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == EditorPickSceneViewCount;
+            Check(ok, "scene PK applies, uploads and adds the scene passes of two views");
+            if (ok && frame == FirstFrame) {
+                out.view = renderer.Views()[0].view;
+            }
+
+            if (ok && frame == EditorPickSceneExportFrame) {
+                auto handle =
+                    outputs[0].displayColor.IsNull()
+                        ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                        : graph.ExportTexture(outputs[0].displayColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                out.outlinePasses = gpu.LastFrameSelectionOutlinePasses();
+                Check(ok, "scene PK display output exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene PK graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            executedOk = executed.IsOk();
+            ok = executedOk;
+        }
+
+        // 렌더 lane 처리기와 같은 순서: 그래프 실행 뒤 결과 readback 게시(요청마다 결과 하나).
+        gpu.PostEditorPickReadbacks(
+            lane, executedOk, Span<const render::RendererFramePacket>(&packet, 1), frameRetired);
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene PK frame");
+        if (frame == EditorPickSceneExportFrame) {
+            Array<render::RenderNotice> notices(allocator);
+            uint32 received = 0;
+            bool decoded = true;
+            for (uint32 attempt = 0;
+                 attempt < EditorPickWaitAttempts && received < EditorPickProbeCount; ++attempt) {
+                if (attempt != 0) {
+                    platform::SleepFor(EditorPickWaitMilliseconds);
+                }
+
+                notices.Clear();
+                if (!lane.Drain(render::RenderDrainReason::Test) ||
+                    !lane.Notices().TakeAll(notices)) {
+                    decoded = false;
+                    break;
+                }
+
+                for (const render::RenderNotice& notice : notices) {
+                    if (notice.kind != render::RenderNoticeKind::ReadbackReady ||
+                        notice.value != render::EditorPickReadbackTag) {
+                        continue;
+                    }
+
+                    auto blob = lane.TakeReadback(notice.frame);
+                    render::EditorPickResult result(allocator);
+                    const bool read = notice.error == ErrorCode::None && blob &&
+                                      render::DecodeEditorPickResult(blob.Value().View(), result);
+                    const uint64 index = result.request - 1;
+                    if (!read || result.request == 0 || index >= EditorPickProbeCount ||
+                        out.received[index]) {
+                        decoded = false;
+                        continue;
+                    }
+
+                    out.results[index] = Move(result);
+                    out.received[index] = true;
+                    ++received;
+                }
+            }
+
+            printf("    scene PK: %u of %u pick results received\n", received,
+                   EditorPickProbeCount);
+            Check(decoded && received == EditorPickProbeCount,
+                  "scene PK pick results arrive through the render lane readback and decode");
+            if (ok) {
+                const usize displayBytes =
+                    static_cast<usize>(out.size.x) * out.size.y * EditorPickDisplayBytes;
+                out.present = ReadExported(device, handles, exported, displayBytes, out.display);
+                Check(out.present, "scene PK display reads back");
+            }
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    RetireHandle(device, handles, spriteHandle.Value(), removals);
+    close();
+}
+
+render::RenderInstanceId EditorPickInstanceId(uint32 index) noexcept {
+    return index == NoHit ? render::RenderInstanceId{}
+                          : render::RenderInstanceId{SlotHandle{index, 1}};
+}
+
+uint32 EditorPickElementAt(const render::EditorPickResult& result, usize cell) noexcept {
+    return result.elements.IsEmpty() ? 0u : result.elements[cell];
+}
+
+// 점 결과의 요청 픽셀 칸(지도 가운데 — 시험 점은 출력 가장자리에서 반지름보다 멀다)이다. 지도가
+// 그보다 작으면 칸 수다.
+usize EditorPickCenterCell(const render::EditorPickResult& result) noexcept {
+    if (result.size.x <= render::EditorPickRadius || result.size.y <= render::EditorPickRadius) {
+        return result.instances.Size();
+    }
+
+    const usize cell =
+        static_cast<usize>(render::EditorPickRadius) * result.size.x + render::EditorPickRadius;
+    return cell < result.instances.Size() ? cell : result.instances.Size();
+}
+
+// 한 run의 picking 결과를 CPU 참조와 대조한다.
+void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
+                        EditorPickSceneMode mode, Allocator& allocator) noexcept {
+    SceneInstance instances[EditorPickSceneInstanceCount];
+    EditorPickSceneInstances(mode, instances);
+    const usize pixels = static_cast<usize>(run.size.x) * run.size.y;
+    Array<PixelReference> reference(allocator);
+    Array<uint8> zones(allocator);
+    if (!reference.TryResize(pixels) || !zones.TryResize(pixels)) {
+        Check(false, "scene PK reference allocates");
+        return;
+    }
+
+    ReferenceScene(run.view, Span<const SceneInstance>(instances), CheckerQuadrants, reference);
+    for (uint8& zone : zones) {
+        zone = 0;
+    }
+
+    MarkEditorPickElements(run.view, run.size, zones);
+    const auto probe = [&](EditorPickProbe which) noexcept -> const render::EditorPickResult& {
+        return run.results[static_cast<uint32>(which)];
+    };
+
+    // 거부 둘과 판정 열셋의 머리다.
+    bool headers = true;
+    for (uint32 index = 0; index < EditorPickProbeCount; ++index) {
+        const render::EditorPickResult& result = run.results[index];
+        const auto which = static_cast<EditorPickProbe>(index);
+        const bool rejected =
+            which == EditorPickProbe::GameView || which == EditorPickProbe::Outside;
+        const bool rect = which == EditorPickProbe::RectAll ||
+                          which == EditorPickProbe::RectFront ||
+                          which == EditorPickProbe::RectEmpty;
+        const bool ok = run.received[index] && result.request == index + 1 &&
+                        result.status == (rejected ? render::EditorPickStatus::Rejected
+                                                   : render::EditorPickStatus::Ok) &&
+                        (rejected || (result.kind == (rect ? render::EditorPickKind::Rect
+                                                           : render::EditorPickKind::Point) &&
+                                      result.frame == EditorPickSceneExportFrame));
+        if (!ok && headers) {
+            printf("    scene PK %s probe %u: received %s, request %llu, status %u, kind %u, frame "
+                   "%llu\n",
+                   label, index, run.received[index] ? "yes" : "no",
+                   static_cast<unsigned long long>(result.request),
+                   static_cast<uint32>(result.status), static_cast<uint32>(result.kind),
+                   static_cast<unsigned long long>(result.frame));
+        }
+
+        headers = headers && ok;
+    }
+
+    Check(headers, "scene PK results carry their request, kind, frame and status (game view and "
+                   "outside point are rejected)");
+
+    // 점 지도: 요소 영역 밖·CPU 참조 3 × 3이 고른 칸은 참조 인스턴스(없으면 null)이고 요소 0이다.
+    uint32 compared = 0;
+    uint32 mismatches = 0;
+    for (uint32 index = 0; index <= static_cast<uint32>(EditorPickProbe::LineNoProxy); ++index) {
+        const render::EditorPickResult& result = run.results[index];
+        const bool shaped =
+            result.size.x == 2 * render::EditorPickRadius + 1 &&
+            result.size.y == 2 * render::EditorPickRadius + 1 &&
+            result.instances.Size() == static_cast<usize>(result.size.x) * result.size.y &&
+            (result.elements.IsEmpty() || result.elements.Size() == result.instances.Size());
+        if (!shaped) {
+            ++mismatches;
+            printf("    scene PK %s probe %u map is %d x %d with %llu instances\n", label, index,
+                   result.size.x, result.size.y,
+                   static_cast<unsigned long long>(result.instances.Size()));
+            continue;
+        }
+
+        for (int32 cy = 0; cy < result.size.y; ++cy) {
+            for (int32 cx = 0; cx < result.size.x; ++cx) {
+                const int32 x = result.origin.x + cx;
+                const int32 y = result.origin.y + cy;
+                if (x < 0 || y < 0 || x >= run.size.x || y >= run.size.y ||
+                    zones[static_cast<usize>(y) * run.size.x + x] != 0 ||
+                    !EditorPickReferenceUniform(reference, run.size, x, y)) {
+                    continue;
+                }
+
+                const usize cell = static_cast<usize>(cy) * result.size.x + cx;
+                const uint32 expected = EditorPickReferenceIndex(reference, run.size.x, x, y);
+                const bool match = result.instances[cell] == EditorPickInstanceId(expected) &&
+                                   EditorPickElementAt(result, cell) == 0;
+                ++compared;
+                if (!match) {
+                    if (mismatches < 4) {
+                        printf("    scene PK %s probe %u pixel (%d, %d): instance slot %u, element "
+                               "%u, CPU instance %d\n",
+                               label, index, x, y, result.instances[cell].slot.index,
+                               EditorPickElementAt(result, cell),
+                               expected == NoHit ? -1 : static_cast<int32>(expected));
+                    }
+
+                    ++mismatches;
+                }
+            }
+        }
+    }
+
+    printf("    scene PK %s point maps: %u cells compared, %u mismatches\n", label, compared,
+           mismatches);
+    Check(compared >= 200 && mismatches == 0,
+          "scene PK point maps match the CPU ray cast away from simple elements");
+
+    // 점 가운데 칸이다.
+    const auto centerInstance = [&](EditorPickProbe which, uint32 expected) noexcept {
+        const render::EditorPickResult& result = probe(which);
+        const usize cell = EditorPickCenterCell(result);
+        const bool ok = cell < result.instances.Size() &&
+                        result.instances[cell] == EditorPickInstanceId(expected) &&
+                        EditorPickElementAt(result, cell) == 0;
+        if (!ok) {
+            printf("    scene PK %s probe %u center: instance slot %u, element %u, expected "
+                   "instance %d\n",
+                   label, static_cast<uint32>(which),
+                   cell < result.instances.Size() ? result.instances[cell].slot.index : 0u,
+                   cell < result.instances.Size() ? EditorPickElementAt(result, cell) : 0u,
+                   expected == NoHit ? -1 : static_cast<int32>(expected));
+        }
+
+        return ok;
+    };
+    const auto centerElement = [&](EditorPickProbe which, uint32 expected) noexcept {
+        const render::EditorPickResult& result = probe(which);
+        const usize cell = EditorPickCenterCell(result);
+        const bool ok = cell < result.instances.Size() &&
+                        EditorPickElementAt(result, cell) == expected &&
+                        result.instances[cell] == render::RenderInstanceId{};
+        if (!ok) {
+            printf("    scene PK %s probe %u center: element %u, instance slot %u, expected "
+                   "element %u\n",
+                   label, static_cast<uint32>(which),
+                   cell < result.instances.Size() ? EditorPickElementAt(result, cell) : 0u,
+                   cell < result.instances.Size() ? result.instances[cell].slot.index : 0u,
+                   expected);
+        }
+
+        return ok;
+    };
+    const auto referenceAt = [&](EditorPickProbe which) noexcept {
+        const render::EditorPickResult& result = probe(which);
+        return EditorPickReferenceIndex(reference, run.size.x,
+                                        result.origin.x + render::EditorPickRadius,
+                                        result.origin.y + render::EditorPickRadius);
+    };
+
+    const render::EditorPickResult& front = probe(EditorPickProbe::FrontCube);
+    const usize frontCell = EditorPickCenterCell(front);
+    const double frontDepth =
+        frontCell < front.instances.Size()
+            ? reference[static_cast<usize>(front.origin.y + render::EditorPickRadius) * run.size.x +
+                        front.origin.x + render::EditorPickRadius]
+                  .viewZ
+            : 0.0;
+    const bool depthOk =
+        front.depthValid && math::Abs(front.sceneDepth - frontDepth) <=
+                                EditorPickDepthRelative * frontDepth + EditorPickDepthAbsolute;
+    printf("    scene PK %s front cube depth: %.2f cm (CPU %.2f cm, valid %s)\n", label,
+           front.sceneDepth, frontDepth, front.depthValid ? "yes" : "no");
+    Check(centerInstance(EditorPickProbe::FrontCube, EditorPickSceneFront) && depthOk,
+          "scene PK point pick finds the front cube and its scene depth");
+    Check(centerInstance(EditorPickProbe::MaskedHole, EditorPickSceneWall) &&
+              centerInstance(EditorPickProbe::MaskedOpaque, EditorPickSceneMasked),
+          "scene PK point pick sees through the masked material hole and hits its opaque texels");
+    Check(centerInstance(EditorPickProbe::Translucent, mode == EditorPickSceneMode::NoTranslucent
+                                                           ? EditorPickSceneSubdued
+                                                           : EditorPickSceneTranslucent),
+          mode == EditorPickSceneMode::NoTranslucent
+              ? "scene PK point pick ignores translucent objects when selecting translucency is "
+                "off"
+              : "scene PK point pick hits translucent objects when selecting translucency is on");
+    Check(centerElement(EditorPickProbe::LineFront, EditorPickWireProxy) &&
+              centerInstance(EditorPickProbe::LineHidden, EditorPickSceneFront) &&
+              centerElement(EditorPickProbe::Foreground, EditorPickForegroundProxy) &&
+              centerInstance(EditorPickProbe::ForegroundHidden, EditorPickSceneFront),
+          "scene PK simple element lines pick their hit proxy id and are depth tested against "
+          "instances in both depth groups (UE collector hit proxies)");
+    Check(centerElement(EditorPickProbe::SpriteOpaque, EditorPickSpriteProxy) &&
+              centerInstance(EditorPickProbe::SpriteMasked,
+                             referenceAt(EditorPickProbe::SpriteMasked)),
+          "scene PK sprite picks its hit proxy id and its masked texels show what is behind");
+    Check(referenceAt(EditorPickProbe::LineNoProxy) == EditorPickSceneWall &&
+              centerInstance(EditorPickProbe::LineNoProxy, EditorPickSceneWall),
+          "scene PK simple elements without a hit proxy id are not pickable (the wall behind "
+          "shows)");
+
+    // 사각형: 전체는 CPU 참조의 확실한 인스턴스를 모두 담고 참조에 없는 것은 없다, 요소는 셋.
+    bool required[EditorPickSceneInstanceCount] = {};
+    bool allowed[EditorPickSceneInstanceCount] = {};
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            const uint32 index = EditorPickReferenceIndex(reference, run.size.x, x, y);
+            if (index == NoHit) {
+                continue;
+            }
+
+            allowed[index] = true;
+            required[index] =
+                required[index] || (zones[static_cast<usize>(y) * run.size.x + x] == 0 &&
+                                    EditorPickReferenceUniform(reference, run.size, x, y));
+        }
+    }
+
+    const render::EditorPickResult& all = probe(EditorPickProbe::RectAll);
+    bool seen[EditorPickSceneInstanceCount] = {};
+    bool setOk = true;
+    for (const render::RenderInstanceId id : all.instances) {
+        const uint32 index = id.slot.index;
+        setOk = setOk && index < EditorPickSceneInstanceCount && id.slot.generation == 1 &&
+                allowed[index] && !seen[index];
+        if (index < EditorPickSceneInstanceCount) {
+            seen[index] = true;
+        }
+    }
+
+    for (uint32 index = 0; index < EditorPickSceneInstanceCount; ++index) {
+        setOk = setOk && (!required[index] || seen[index]);
+    }
+
+    bool elementSeen[EditorPickSpriteProxy + 1] = {};
+    bool elementsOk = all.elements.Size() == EditorPickSpriteProxy;
+    for (const uint32 element : all.elements) {
+        elementsOk =
+            elementsOk && element >= 1 && element <= EditorPickSpriteProxy && !elementSeen[element];
+        if (element <= EditorPickSpriteProxy) {
+            elementSeen[element] = true;
+        }
+    }
+
+    printf("    scene PK %s whole view rectangle: %llu instances, %llu elements\n", label,
+           static_cast<unsigned long long>(all.instances.Size()),
+           static_cast<unsigned long long>(all.elements.Size()));
+    Check(setOk, "scene PK rectangle pick collects every visible instance once");
+    Check(elementsOk, "scene PK rectangle pick collects the line, Foreground line and sprite hit "
+                      "proxies once each");
+    const render::EditorPickResult& frontRect = probe(EditorPickProbe::RectFront);
+    Check(frontRect.instances.Size() == 1 &&
+              frontRect.instances[0] == EditorPickInstanceId(EditorPickSceneFront) &&
+              frontRect.elements.IsEmpty() &&
+              frontRect.size ==
+                  IntVec2(2 * EditorPickFrontRectHalf + 1, 2 * EditorPickFrontRectHalf + 1),
+          "scene PK rectangle pick inside the front cube (flipped corners) collects only it");
+    bool emptyReference = true;
+    for (int32 y = EditorPickEmptyMin.y; y <= EditorPickEmptyMax.y; ++y) {
+        for (int32 x = EditorPickEmptyMin.x; x <= EditorPickEmptyMax.x; ++x) {
+            emptyReference =
+                emptyReference && EditorPickReferenceIndex(reference, run.size.x, x, y) == NoHit;
+        }
+    }
+
+    const render::EditorPickResult& empty = probe(EditorPickProbe::RectEmpty);
+    Check(emptyReference && empty.instances.IsEmpty() && empty.elements.IsEmpty(),
+          "scene PK rectangle pick over empty space collects nothing");
+}
+
+// 두 picking 결과가 같은가다(선택은 hit proxy를 바꾸지 않는다).
+bool SameEditorPickResult(const render::EditorPickResult& left,
+                          const render::EditorPickResult& right) noexcept {
+    if (left.status != right.status || left.kind != right.kind || left.origin != right.origin ||
+        left.size != right.size || left.depthValid != right.depthValid ||
+        left.sceneDepth != right.sceneDepth || left.instances.Size() != right.instances.Size() ||
+        left.elements.Size() != right.elements.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.instances.Size(); ++index) {
+        if (left.instances[index] != right.instances[index]) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < left.elements.Size(); ++index) {
+        if (left.elements[index] != right.elements[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 선택 외곽선을 대조한다: 선택 경계에서 먼 픽셀은 선택 없는 run과 같고, 배경에 닿은 보이는 경계는
+// 선택색(하위 선택 상자는 하위 선택색), 앞 상자에 가린 경계는 바뀌되 선택색이 아니다(무늬).
+void CheckEditorPickOutline(const EditorPickSceneReadback& selected,
+                            const EditorPickSceneReadback& plain, Allocator& allocator) noexcept {
+    const IntVec2 size = selected.size;
+    const usize pixels = static_cast<usize>(size.x) * size.y;
+    if (!selected.present || !plain.present || selected.display.Size() != pixels * 4 ||
+        plain.display.Size() != pixels * 4) {
+        Check(false, "scene PK outline runs read back their displays");
+        return;
+    }
+
+    SceneInstance instances[EditorPickSceneInstanceCount];
+    EditorPickSceneInstances(EditorPickSceneMode::Selected, instances);
+    Array<PixelReference> reference(allocator);
+    Array<uint8> code(allocator);
+    Array<uint8> zones(allocator);
+    if (!reference.TryResize(pixels) || !code.TryResize(pixels) || !zones.TryResize(pixels)) {
+        Check(false, "scene PK outline reference allocates");
+        return;
+    }
+
+    ReferenceScene(selected.view, Span<const SceneInstance>(instances), CheckerQuadrants,
+                   reference);
+    for (uint8& zone : zones) {
+        zone = 0;
+    }
+
+    MarkEditorPickElements(selected.view, size, zones);
+    // 선택 마스크(가림 없는 실루엣 — 선택 깊이 pass는 장면 깊이로 가리지 않는다): 1 선택, 2 하위.
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            double u = 0.0;
+            double v = 0.0;
+            code[static_cast<usize>(y) * size.x + x] =
+                EditorPickInstanceHit(selected.view, instances[EditorPickSceneSelected], x, y, u, v)
+                    ? 1
+                : EditorPickInstanceHit(selected.view, instances[EditorPickSceneSubdued], x, y, u,
+                                        v)
+                    ? 2
+                    : 0;
+        }
+    }
+
+    const auto codeAt = [&](int32 x, int32 y) noexcept {
+        return x < 0 || y < 0 || x >= size.x || y >= size.y
+                   ? uint8{0}
+                   : code[static_cast<usize>(y) * size.x + x];
+    };
+    const auto referenceAt = [&](int32 x, int32 y) noexcept {
+        return x < 0 || y < 0 || x >= size.x || y >= size.y
+                   ? NoHit
+                   : EditorPickReferenceIndex(reference, size.x, x, y);
+    };
+    const auto isBorder = [&](int32 x, int32 y) noexcept {
+        const uint8 center = codeAt(x, y);
+        for (int32 dy = -1; dy <= 1; ++dy) {
+            for (int32 dx = -1; dx <= 1; ++dx) {
+                if (codeAt(x + dx, y + dy) != center) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    };
+    const auto nearBorder = [&](int32 x, int32 y) noexcept {
+        for (int32 dy = -EditorPickOutlineReach; dy <= EditorPickOutlineReach; ++dy) {
+            for (int32 dx = -EditorPickOutlineReach; dx <= EditorPickOutlineReach; ++dx) {
+                if (isBorder(x + dx, y + dy)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    };
+    const auto pixelOf = [&](const Array<uint8>& image, int32 x, int32 y) noexcept {
+        return image.Data() + (static_cast<usize>(y) * size.x + x) * EditorPickDisplayBytes;
+    };
+    const auto isColor = [&](int32 x, int32 y, const Color& color) noexcept {
+        if (x < 0 || y < 0 || x >= size.x || y >= size.y) {
+            return false;
+        }
+
+        const uint8* value = pixelOf(selected.display, x, y);
+        const uint8 expected[3] = {color.r, color.g, color.b};
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            if (math::Abs(static_cast<int32>(value[channel]) - expected[channel]) >
+                EditorPickOutlineByteTolerance) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const auto nearColor = [&](int32 x, int32 y, const Color& color) noexcept {
+        for (int32 dy = -1; dy <= 1; ++dy) {
+            for (int32 dx = -1; dx <= 1; ++dx) {
+                if (isColor(x + dx, y + dy, color)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    };
+    const auto changed = [&](int32 x, int32 y) noexcept {
+        return memcmp(pixelOf(selected.display, x, y), pixelOf(plain.display, x, y),
+                      EditorPickDisplayBytes) != 0;
+    };
+
+    const render::ViewDesc defaults;
+    const Color selectionColor = defaults.editorSelectionColor.ToSRGB();
+    const Color subduedColor = defaults.editorSubduedSelectionColor.ToSRGB();
+    uint32 farChanged = 0;
+    uint32 visibleBorders[2] = {};
+    uint32 visibleMisses[2] = {};
+    uint32 hiddenBorders = 0;
+    uint32 hiddenMisses = 0;
+    for (int32 y = 1; y + 1 < size.y; ++y) {
+        for (int32 x = 1; x + 1 < size.x; ++x) {
+            if (!nearBorder(x, y)) {
+                farChanged += changed(x, y) ? 1u : 0u;
+                continue;
+            }
+
+            const uint8 center = codeAt(x, y);
+            if (center == 0 || zones[static_cast<usize>(y) * size.x + x] != 0) {
+                continue;
+            }
+
+            // 대각 이웃에 배경(참조 없음·선택 밖)이 있으면 보이는 경계, 앞 상자(가림)가 있으면 가린
+            // 경계 후보다.
+            bool background = false;
+            bool outside = false;
+            for (int32 dy = -1; dy <= 1; dy += 2) {
+                for (int32 dx = -1; dx <= 1; dx += 2) {
+                    outside = outside || codeAt(x + dx, y + dy) != center;
+                    background = background || (codeAt(x + dx, y + dy) == 0 &&
+                                                referenceAt(x + dx, y + dy) == NoHit);
+                }
+            }
+
+            const uint32 visibleIndex =
+                center == 1 ? EditorPickSceneSelected : EditorPickSceneSubdued;
+            if (outside && background && referenceAt(x, y) == visibleIndex) {
+                const Color& expected = center == 1 ? selectionColor : subduedColor;
+                ++visibleBorders[center - 1];
+                if (!nearColor(x, y, expected)) {
+                    if (visibleMisses[center - 1] < 2) {
+                        const uint8* value = pixelOf(selected.display, x, y);
+                        printf("    scene PK outline %s border pixel (%d, %d): (%u, %u, %u), "
+                               "expected (%u, %u, %u)\n",
+                               center == 1 ? "selected" : "subdued", x, y, value[0], value[1],
+                               value[2], expected.r, expected.g, expected.b);
+                    }
+
+                    ++visibleMisses[center - 1];
+                }
+            }
+
+            if (center == 1 && outside && referenceAt(x, y) == EditorPickSceneFront) {
+                bool visibleNear = false;
+                for (int32 dy = -EditorPickOutlineReach; dy <= EditorPickOutlineReach; ++dy) {
+                    for (int32 dx = -EditorPickOutlineReach; dx <= EditorPickOutlineReach; ++dx) {
+                        visibleNear =
+                            visibleNear || referenceAt(x + dx, y + dy) != EditorPickSceneFront;
+                    }
+                }
+
+                if (visibleNear) {
+                    continue;
+                }
+
+                ++hiddenBorders;
+                bool anyChanged = false;
+                for (int32 dy = -1; dy <= 1; ++dy) {
+                    for (int32 dx = -1; dx <= 1; ++dx) {
+                        anyChanged = anyChanged || changed(x + dx, y + dy);
+                    }
+                }
+
+                if (!anyChanged || nearColor(x, y, selectionColor)) {
+                    if (hiddenMisses < 2) {
+                        const uint8* value = pixelOf(selected.display, x, y);
+                        printf("    scene PK outline hidden border pixel (%d, %d): (%u, %u, %u), "
+                               "changed %s\n",
+                               x, y, value[0], value[1], value[2], anyChanged ? "yes" : "no");
+                    }
+
+                    ++hiddenMisses;
+                }
+            }
+        }
+    }
+
+    printf("    scene PK outline: %u far pixels changed, selected border %u (%u misses), subdued "
+           "border %u (%u misses), hidden border %u (%u misses), passes %u / %u\n",
+           farChanged, visibleBorders[0], visibleMisses[0], visibleBorders[1], visibleMisses[1],
+           hiddenBorders, hiddenMisses, selected.outlinePasses, plain.outlinePasses);
+    Check(selected.outlinePasses == 1 && plain.outlinePasses == 0,
+          "scene PK selection outline runs once for the editor view with a selection and not "
+          "without one");
+    Check(farChanged == 0, "scene PK selection outline leaves pixels away from selected borders "
+                           "unchanged");
+    Check(visibleBorders[0] >= EditorPickMinimumBorderPixels && visibleMisses[0] == 0,
+          "scene PK visible selected borders take the selection color");
+    Check(visibleBorders[1] >= EditorPickMinimumBorderPixels && visibleMisses[1] == 0,
+          "scene PK visible subdued borders take the subdued selection color");
+    Check(hiddenBorders >= EditorPickMinimumBorderPixels && hiddenMisses == 0,
+          "scene PK selected borders hidden behind another object draw the faint pattern");
+}
+
+void CheckEditorPickScene(const EditorPickSceneReadback& selected,
+                          const EditorPickSceneReadback& noTranslucent,
+                          const EditorPickSceneReadback& noSelection,
+                          Allocator& allocator) noexcept {
+    CheckEditorPickRun("selected", selected, EditorPickSceneMode::Selected, allocator);
+    CheckEditorPickRun("no translucent", noTranslucent, EditorPickSceneMode::NoTranslucent,
+                       allocator);
+    bool same = true;
+    for (uint32 index = 0; index < EditorPickProbeCount; ++index) {
+        same = same && selected.received[index] && noSelection.received[index] &&
+               SameEditorPickResult(selected.results[index], noSelection.results[index]);
+    }
+
+    Check(same, "scene PK pick results do not depend on the selection");
+    CheckEditorPickOutline(selected, noSelection, allocator);
+}
+
 // 장면 Y(볼륨 안개 — 40.5b·40.5c절 VF2·VF3)다: 긴 상자(엔진 기본 머티리얼, 그림자 드리움)와 투명
 // 판을 균일 안개·그림자 directional 아래 Forward+·Deferred view로 그리고 두 장면 색을 읽는다.
 // mode가 Off면 같은 장면에서 볼륨 안개만 끄고, Cut이면 네 프레임 중 넷째가 cut(frameIndex는 첫
@@ -8130,6 +9340,288 @@ void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 EX(노출 readback·자동 노출 전 배율 — 51.4.1절 PP1a)다: 기하 없는 높이 안개 장면을 같은
+// 카메라 view 둘(Automatic, Fixed 1)로 여러 프레임 그린다. 프레임 f의 노출 판은 f+1 시작에 요청되고
+// f+2 시작(ApplyFrame 앞)에 회수되어 f+2 view의 노출 전 배율이 된다(UE 지연 — 장치가 프레임마다
+// 끝난다 — WaitIdle). 노출이 프레임마다 달라지게 프레임 간격을 두고 노출 bias를 바꾼다(지연을
+// 하나로 가려낸다).
+constexpr render::RenderSceneId ExposureReadbackSceneId{31, 1, 0};
+constexpr uint32 ExposureReadbackSceneFrames = 7;
+constexpr int32 ExposureReadbackSceneSize = 64;
+constexpr uint32 ExposureReadbackAutomaticView = 0;
+constexpr uint32 ExposureReadbackFixedView = 1;
+constexpr uint32 ExposureReadbackViewCount = 2;
+// 판 요청과 회수, view 배율에 쓰이기까지의 프레임 지연이다.
+constexpr uint64 ExposureReadbackRequestLag = 1;
+constexpr uint64 ExposureReadbackCollectLag = 2;
+constexpr uint64 ExposureReadbackApplyLag = 2;
+// 프레임 간격(초)과 프레임마다 더하는 노출 bias(f-stop)다.
+constexpr float ExposureReadbackDeltaTime = 1.0f / 30.0f;
+constexpr float ExposureReadbackBiasStep = 0.5f;
+// 두 view 표시(RGBA8 sRGB)의 허용 차다: 노출 전 배율이 다르면 half 장면 색 반올림만 다르다.
+constexpr int32 ExposureReadbackDisplayTolerance = 2;
+
+struct ExposureReadbackFrame {
+    float exposure[4] = {};
+    bool exposurePresent = false;
+    float preExposure = 0.0f;
+    bool readback = false;
+    uint32 requests = 0;
+    uint32 collected = 0;
+    render::ViewExposureFeedback automaticFeedback;
+    render::ViewExposureFeedback fixedFeedback;
+};
+
+void RunExposureReadbackScene(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                              render::ShaderSet& projectShaders,
+                              const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                              Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 16;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk();
+    Check(opened, "the scene EX renderer opens");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderHeightFogDesc fog;
+    fog.present = true;
+    fog.density[0] = 2.0e-3f;
+    fog.inscatteringColor = Vec3d(0.4, 0.5, 0.6);
+    render::ViewDesc views[ExposureReadbackViewCount];
+    for (uint32 index = 0; index < ExposureReadbackViewCount; ++index) {
+        render::ViewDesc& view = views[index];
+        view.id = render::ViewId{SlotHandle{index, 1}};
+        view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+        view.renderSize = IntVec2(ExposureReadbackSceneSize, ExposureReadbackSceneSize);
+        view.bufferSize = view.renderSize;
+        view.post.antiAliasing = render::AntiAliasingMethod::None;
+        view.post.ambientOcclusionIntensity = 0.0f;
+        view.deltaTime = ExposureReadbackDeltaTime;
+    }
+
+    views[ExposureReadbackAutomaticView].preExposureMode = render::PreExposureMode::Automatic;
+    const render::ViewId automaticId = views[ExposureReadbackAutomaticView].id;
+    const render::ViewId fixedId = views[ExposureReadbackFixedView].id;
+    ExposureReadbackFrame frames[ExposureReadbackSceneFrames];
+    Array<uint8> displays[ExposureReadbackViewCount] = {Array<uint8>(allocator),
+                                                        Array<uint8>(allocator)};
+    bool displaysRead = false;
+    bool ok = true;
+    // 마지막 프레임 뒤 한 프레임은 Fixed view만 그려 Automatic view의 readback 상태가 놓이는지
+    // 본다.
+    for (uint64 step = 0; ok && step <= ExposureReadbackSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        const bool lastDrawn = step + 1 == ExposureReadbackSceneFrames;
+        const bool fixedOnly = step == ExposureReadbackSceneFrames;
+        render::RendererFramePacket packet;
+        packet.scene = ExposureReadbackSceneId;
+        packet.views = fixedOnly
+                           ? Span<const render::ViewDesc>(&views[ExposureReadbackFixedView], 1)
+                           : Span<const render::ViewDesc>(views, ExposureReadbackViewCount);
+        if (step == 0) {
+            packet.changes.fogChanged = true;
+            packet.changes.fog = fog;
+        }
+
+        for (render::ViewDesc& view : views) {
+            view.post.exposureBias = ExposureReadbackBiasStep * static_cast<float>(step);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[ExposureReadbackViewCount] = {};
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            gpu.CollectSceneExposureReadbacks(device, ExposureReadbackSceneId);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, ExposureReadbackSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, ExposureReadbackSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == packet.views.Size();
+            Check(ok, "scene EX applies, uploads and adds the scene passes");
+            if (ok && !fixedOnly) {
+                ExposureReadbackFrame& record = frames[step];
+                record.preExposure =
+                    renderer.Views()[ExposureReadbackAutomaticView].view.preExposure;
+                record.readback =
+                    renderer.Views()[ExposureReadbackAutomaticView].view.exposureReadback;
+                record.requests = gpu.LastFrameExposureReadbackRequests();
+                record.collected = gpu.LastFrameExposureReadbacksCollected();
+                record.automaticFeedback =
+                    gpu.ExposureFeedbackOf(ExposureReadbackSceneId, automaticId);
+                record.fixedFeedback = gpu.ExposureFeedbackOf(ExposureReadbackSceneId, fixedId);
+            }
+
+            if (ok && lastDrawn) {
+                for (uint32 index = 0; ok && index < ExposureReadbackViewCount; ++index) {
+                    const render::GraphTexture texture = outputs[index].displayColor;
+                    auto handle =
+                        texture.IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(texture);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene EX display outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene EX graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene EX frame");
+        if (ok && !fixedOnly) {
+            // 이번 프레임 노출(29.3절 1×1 RGBA32Float)이다.
+            ExposureReadbackFrame& record = frames[step];
+            const render::RenderHandle exposureHandle =
+                gpu.LatestExposure(ExposureReadbackSceneId, automaticId);
+            auto exposure = handles.Texture(exposureHandle);
+            record.exposurePresent =
+                !exposureHandle.IsNull() && exposure &&
+                device
+                    .ReadTexture(exposure.Value(), 0, 0,
+                                 Span<uint8>(reinterpret_cast<uint8*>(record.exposure),
+                                             sizeof(record.exposure)))
+                    .IsOk();
+        }
+
+        if (ok && lastDrawn) {
+            const usize bytes =
+                static_cast<usize>(ExposureReadbackSceneSize) * ExposureReadbackSceneSize * 4;
+            displaysRead = true;
+            for (uint32 index = 0; index < ExposureReadbackViewCount; ++index) {
+                displaysRead = displaysRead && ReadExported(device, handles, exported[index], bytes,
+                                                            displays[index]);
+            }
+        }
+
+        if (ok && fixedOnly) {
+            const render::ViewExposureFeedback released =
+                gpu.ExposureFeedbackOf(ExposureReadbackSceneId, automaticId);
+            Check(released.lastExposure == 0.0f && gpu.LastFrameExposureReadbackRequests() == 0,
+                  "scene EX releases the readback state of a view absent this frame");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    close();
+    if (!ok) {
+        return;
+    }
+
+    bool exposuresRead = true;
+    for (const ExposureReadbackFrame& record : frames) {
+        exposuresRead = exposuresRead && record.exposurePresent;
+    }
+
+    Check(exposuresRead, "scene EX reads every frame's exposure");
+    bool exposuresDiffer = exposuresRead;
+    for (uint64 step = 1; exposuresRead && step < ExposureReadbackSceneFrames; ++step) {
+        exposuresDiffer =
+            exposuresDiffer && platform::BitCast<uint32>(frames[step].exposure[0]) !=
+                                   platform::BitCast<uint32>(frames[step - 1].exposure[0]);
+    }
+
+    Check(exposuresDiffer,
+          "scene EX exposure changes every frame (the lag checks can tell frames apart)");
+    for (uint64 step = 0; exposuresRead && step < ExposureReadbackSceneFrames; ++step) {
+        const ExposureReadbackFrame& record = frames[step];
+        printf("    scene EX frame %llu: exposure %g, pre-exposure %g, requests %u, collected %u\n",
+               static_cast<unsigned long long>(step), record.exposure[0], record.preExposure,
+               record.requests, record.collected);
+        Check(record.readback, "scene EX Automatic view asks for the exposure readback");
+        Check(record.fixedFeedback.lastExposure == 0.0f,
+              "scene EX Fixed view keeps no exposure readback state");
+        Check(record.requests == (step >= ExposureReadbackRequestLag ? 1u : 0u),
+              "scene EX requests the previous frame's exposure board once a frame");
+        Check(record.collected == (step >= ExposureReadbackCollectLag ? 1u : 0u),
+              "scene EX collects the board requested one frame before");
+        if (step >= ExposureReadbackCollectLag) {
+            const ExposureReadbackFrame& source = frames[step - ExposureReadbackCollectLag];
+            const render::ViewExposureFeedback& feedback = record.automaticFeedback;
+            Check(platform::BitCast<uint32>(feedback.lastExposure) ==
+                          platform::BitCast<uint32>(source.exposure[0]) &&
+                      platform::BitCast<uint32>(feedback.lastAverageSceneLuminance) ==
+                          platform::BitCast<uint32>(source.exposure[2]) &&
+                      feedback.lastAverageLocalExposure == 1.0f,
+                  "scene EX readback equals the exposure texture bits two frames before");
+        }
+
+        // 기본 tint 휘도 1·평균 지역 노출 1이면 노출 전 배율은 직전 노출 그대로다(UE
+        // UpdatePreExposure).
+        const float expected = step >= ExposureReadbackApplyLag
+                                   ? frames[step - ExposureReadbackApplyLag].exposure[0]
+                                   : 1.0f;
+        Check(platform::BitCast<uint32>(record.preExposure) == platform::BitCast<uint32>(expected),
+              "scene EX pre-exposure is the exposure read back two frames before");
+    }
+
+    Check(displaysRead, "scene EX display outputs read back");
+    if (!displaysRead) {
+        return;
+    }
+
+    int32 maxDiff = 0;
+    for (usize at = 0; at < displays[0].Size(); ++at) {
+        const int32 diff = static_cast<int32>(displays[ExposureReadbackAutomaticView][at]) -
+                           static_cast<int32>(displays[ExposureReadbackFixedView][at]);
+        maxDiff = math::Max(maxDiff, diff < 0 ? -diff : diff);
+    }
+
+    const usize center =
+        (static_cast<usize>(ExposureReadbackSceneSize / 2) * ExposureReadbackSceneSize +
+         ExposureReadbackSceneSize / 2) *
+        4;
+    printf("    scene EX display: center (%u, %u, %u), Automatic vs Fixed max diff %d\n",
+           displays[0][center], displays[0][center + 1], displays[0][center + 2], maxDiff);
+    Check(displays[0][center] != 0 || displays[0][center + 1] != 0 || displays[0][center + 2] != 0,
+          "scene EX display shows the fog");
+    Check(maxDiff <= ExposureReadbackDisplayTolerance,
+          "scene EX Automatic pre-exposure display equals the Fixed 1 display");
+}
+
 // 장면 VM(편집 보기 모드 — 42.5a절 RN6a)이다: 장면 Y의 directional 광원·높이·볼륨 안개 아래
 // M_LitConstant 상자를 Lit(Forward+)·Unlit(Forward+)·Unlit(Deferred) view 셋으로 그리고 둘째
 // 프레임의 표시 텍스처를 읽는다.
@@ -8307,6 +9799,2234 @@ void RunViewModeScene(graphics::Device& device, Allocator& allocator,
     }
 
     close();
+}
+
+// 장면 IM(illuminance 계 stamp — 51.4.5절 PP1e4)이다: directional 광원 하나 아래 상자를 view
+// 넷(Deferred + HDR 가시화, Deferred 기준, Forward+ + HDR 가시화, Deferred + HDR 가시화 + TAA
+// upsampling)으로 그리고 둘째 프레임의 표시와 Deferred view의 GBuffer를 읽는다. prepass와 머티리얼
+// (GBuffer D 유무)은 run마다 다르다.
+constexpr render::RenderSceneId IlluminanceMeterSceneId{42, 1, 0};
+constexpr uint64 IlluminanceMeterSceneExportFrame = FirstFrame + 1;
+// view마다 export 자리(표시 하나 + Deferred view는 GBuffer A·B·C·D)다.
+constexpr uint32 IlluminanceMeterSceneExports = 5;
+constexpr double IlluminanceMeterSceneCameraZ = -150.0;
+
+void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                              render::ShaderSet& projectShaders,
+                              const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                              const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                              bool prepass, TestMaterial material,
+                              IlluminanceMeterSceneReadback& out) noexcept {
+    out.size = IntVec2(IlluminanceMeterSceneWidth, IlluminanceMeterSceneHeight);
+    out.prepass = prepass;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = prepass;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene IM renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId litMaterial = MaterialIdOf(material);
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Translation(SimpleSceneCubeCenter);
+    instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       VolumetricFogSceneLight()};
+    render::ViewDesc views[IlluminanceMeterSceneViewCount];
+    // 카메라를 상자 아래로 내려 상자 앞면이 계 자리(view 가운데 위 100 px)를 덮게 한다(stamp가
+    // 실제 기하의 GBuffer를 덮어쓰는지 본다 — 앞면 z 100..200 cm 위 → 화면 y 약 −8..56 px).
+    views[IlluminanceMeterSceneStampDeferred].cameraLocation =
+        Vec3d(CameraX, 0.0, IlluminanceMeterSceneCameraZ);
+    views[IlluminanceMeterSceneStampDeferred].renderSize = out.size;
+    views[IlluminanceMeterSceneStampDeferred].bufferSize = out.size;
+    views[IlluminanceMeterSceneStampDeferred].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[IlluminanceMeterSceneStampDeferred].post.ambientOcclusionIntensity = 0.0f;
+    views[IlluminanceMeterSceneStampDeferred].renderPath = render::RenderPath::Deferred;
+    views[IlluminanceMeterSceneStampDeferred].visualizeHdr = true;
+    views[IlluminanceMeterSceneBaseDeferred] = views[IlluminanceMeterSceneStampDeferred];
+    views[IlluminanceMeterSceneBaseDeferred].visualizeHdr = false;
+    views[IlluminanceMeterSceneHdrForward] = views[IlluminanceMeterSceneStampDeferred];
+    views[IlluminanceMeterSceneHdrForward].renderPath = render::RenderPath::ForwardPlus;
+    // TAA upsampling view: render 160 × 120 → 출력 320 × 240(HDR 가시화는 출력 해상도 — 계 자리에
+    // 해상도 비 0.5).
+    views[IlluminanceMeterSceneTemporal] = views[IlluminanceMeterSceneStampDeferred];
+    views[IlluminanceMeterSceneTemporal].renderSize =
+        IntVec2(IlluminanceMeterSceneTemporalWidth, IlluminanceMeterSceneTemporalHeight);
+    views[IlluminanceMeterSceneTemporal].bufferSize =
+        views[IlluminanceMeterSceneTemporal].renderSize;
+    views[IlluminanceMeterSceneTemporal].outputSize = out.size;
+    views[IlluminanceMeterSceneTemporal].post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    views[IlluminanceMeterSceneTemporal].post.temporalUpsampling = true;
+    for (uint32 index = 0; index < IlluminanceMeterSceneViewCount; ++index) {
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+    }
+
+    // 반투명 조명 볼륨(52.5절 TLV1)의 표본 대조 CS다(렌더러가 만든 볼륨을 읽는다). 표본은 view 0
+    // 볼륨의 voxel 중심(7칸 간격 — 그 cascade만 읽는 자리)이고 기대값은 렌더러 광원 데이터로 만든
+    // CPU 주입 참조다(52.6절 TLV2).
+    render::TranslucencyLightingVolumeShaders volumeProbe;
+    Check(
+        render::OpenTranslucencyLightingVolume(allocator, engineShaders, slots, volumeProbe).IsOk(),
+        "scene IM opens the translucency lighting volume probe");
+    constexpr int32 VolumeProbeStride = 7;
+    Array<TranslucencyVolumeProbePoint> volumeProbes(allocator);
+    Array<TranslucencyVolumeVoxelProbe> volumeVoxels(allocator);
+    render::TranslucencyLightingVolumeInjection volumeInjection(allocator);
+    Array<shader::ShaderFloat4> volumeLightData(allocator);
+    render::TranslucencyLightingVolumeConstants volumeSpace{};
+    for (uint64 frame = FirstFrame; frame <= IlluminanceMeterSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = IlluminanceMeterSceneId;
+        packet.views = Span<const render::ViewDesc>(views, IlluminanceMeterSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[IlluminanceMeterSceneViewCount]
+                                     [IlluminanceMeterSceneExports] = {};
+        render::RenderHandle volumeProbeExport;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, IlluminanceMeterSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, IlluminanceMeterSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == IlluminanceMeterSceneViewCount;
+            Check(ok, "scene IM applies, uploads and adds the scene passes of four views");
+            if (ok && frame == IlluminanceMeterSceneExportFrame) {
+                for (uint32 index = 0; ok && index < IlluminanceMeterSceneViewCount; ++index) {
+                    const render::RendererSceneOutput& output = outputs[index];
+                    const bool deferredView = index < IlluminanceMeterSceneDeferredViews;
+                    const bool temporalView = index == IlluminanceMeterSceneTemporal;
+                    const render::GraphTexture textures[IlluminanceMeterSceneExports] = {
+                        output.displayColor,
+                        deferredView ? output.gbufferA : render::GraphTexture{},
+                        deferredView || temporalView ? output.gbufferB : render::GraphTexture{},
+                        deferredView ? output.gbufferC : render::GraphTexture{},
+                        deferredView ? output.gbufferD : render::GraphTexture{}};
+                    if (index == 0) {
+                        out.gbufferDPresent = !output.gbufferD.IsNull();
+                    }
+
+                    for (uint32 slot = 0; ok && slot < IlluminanceMeterSceneExports; ++slot) {
+                        const bool wanted = slot == 0 || (deferredView && slot < 4) ||
+                                            (deferredView && slot == 4 && out.gbufferDPresent) ||
+                                            (temporalView && slot == 2);
+                        if (!wanted) {
+                            continue;
+                        }
+
+                        auto handle =
+                            textures[slot].IsNull()
+                                ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                                : graph.ExportTexture(textures[slot]);
+                        ok = handle.IsOk();
+                        exported[index][slot] = handle ? handle.Value() : render::RenderHandle{};
+                    }
+                }
+
+                Check(ok, "scene IM outputs export");
+                // 반투명 조명 볼륨(52.5절 TLV1): Deferred view만 볼륨이 있고, 상수 slot 값은 모든
+                // view가 CPU 경계 식 값이다. 첫 view 볼륨은 clear 뒤라 표본이 0이다.
+                const render::TranslucencyLightingVolumeSettings& volumeSettings =
+                    renderer.GetTranslucencyLightingVolumeSettings();
+                bool volumePresence = true;
+                bool volumeConstants = true;
+                for (uint32 index = 0; ok && index < IlluminanceMeterSceneViewCount; ++index) {
+                    const render::RendererSceneOutput& output = outputs[index];
+                    const bool expected = volumeSettings.enabled &&
+                                          render::TranslucencyLightingVolumeSupported(device) &&
+                                          views[index].renderPath == render::RenderPath::Deferred;
+                    const render::TranslucencyLightingVolumeTextures& volume =
+                        output.translucencyLightingVolume;
+                    for (uint32 cascade = 0; cascade < 2; ++cascade) {
+                        volumePresence = volumePresence &&
+                                         volume.ambient[cascade].IsNull() != expected &&
+                                         volume.directional[cascade].IsNull() != expected;
+                    }
+
+                    const render::RenderView& renderView = renderer.Views()[index].view;
+                    render::TranslucencyLightingVolumeBounds bounds;
+                    render::ComputeTranslucencyLightingVolumeBounds(renderView, volumeSettings,
+                                                                    nullptr, bounds);
+                    render::TranslucencyLightingVolumeConstants constants{};
+                    render::FillTranslucencyLightingVolumeConstants(renderView, bounds,
+                                                                    volumeSettings, constants);
+                    volumeConstants =
+                        volumeConstants &&
+                        memcmp(&constants, &output.translucencyLightingVolumeConstants,
+                               sizeof(constants)) == 0;
+                }
+
+                Check(
+                    volumePresence,
+                    "scene IM builds the translucency lighting volume for the Deferred views only");
+                Check(volumeConstants,
+                      "scene IM translucency lighting volume constants equal the CPU bounds");
+                if (ok && volumeProbe.IsOpen() &&
+                    !outputs[0].translucencyLightingVolume.ambient[0].IsNull()) {
+                    const render::RenderViewResult& probedView = renderer.Views()[0];
+                    volumeSpace = outputs[0].translucencyLightingVolumeConstants;
+                    render::TranslucencyLightingVolumeBounds bounds;
+                    render::ComputeTranslucencyLightingVolumeBounds(probedView.view, volumeSettings,
+                                                                    nullptr, bounds);
+                    const bool prepared =
+                        MakeTranslucencyVolumeVoxelProbes(volumeSpace, volumeSettings.dim,
+                                                          VolumeProbeStride, volumeProbes,
+                                                          volumeVoxels)
+                            .IsOk() &&
+                        render::BuildTranslucencyLightingVolumeInjection(
+                            bounds, volumeSettings, probedView.translucencyLights.View(),
+                            probedView.lightGrid.forwardLightData.View(), volumeInjection)
+                            .IsOk() &&
+                        volumeLightData.TryAppend(probedView.lightGrid.forwardLightData.View())
+                            .IsOk();
+                    auto probe =
+                        prepared
+                            ? AddTranslucencyVolumeProbeExport(
+                                  graph, cache, engineShaders, volumeProbe,
+                                  outputs[0].translucencyLightingVolume, volumeSpace,
+                                  volumeProbes.View())
+                            : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+                    Check(probe.IsOk(),
+                          "scene IM probes the renderer translucency lighting volume");
+                    volumeProbeExport = probe ? probe.Value() : render::RenderHandle{};
+                }
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene IM graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene IM frame");
+        if (ok && frame == IlluminanceMeterSceneExportFrame) {
+            const usize bytes = static_cast<usize>(out.size.x) * static_cast<usize>(out.size.y) * 4;
+            out.present = true;
+            for (uint32 index = 0; index < IlluminanceMeterSceneViewCount; ++index) {
+                out.present = out.present && ReadExported(device, handles, exported[index][0],
+                                                          bytes, out.displays[index]);
+            }
+
+            for (uint32 index = 0; index < IlluminanceMeterSceneDeferredViews; ++index) {
+                out.present =
+                    out.present &&
+                    ReadExported(device, handles, exported[index][1], bytes, out.gbufferA[index]) &&
+                    ReadExported(device, handles, exported[index][2], bytes, out.gbufferB[index]) &&
+                    ReadExported(device, handles, exported[index][3], bytes, out.gbufferC[index]) &&
+                    (!out.gbufferDPresent ||
+                     ReadExported(device, handles, exported[index][4], bytes, out.gbufferD[index]));
+            }
+
+            const usize temporalBytes = static_cast<usize>(IlluminanceMeterSceneTemporalWidth) *
+                                        IlluminanceMeterSceneTemporalHeight * 4;
+            out.present = out.present &&
+                          ReadExported(device, handles, exported[IlluminanceMeterSceneTemporal][2],
+                                       temporalBytes, out.temporalGBufferB);
+
+            Check(out.present, "scene IM outputs read back");
+            if (!volumeProbeExport.IsNull()) {
+                Array<float> volumeResults(allocator);
+                const bool read =
+                    volumeResults
+                        .TryResize(volumeProbes.Size() * TranslucencyVolumeProbeResultFloats)
+                        .IsOk() &&
+                    ReadTranslucencyVolumeProbeResults(device, handles, volumeProbeExport,
+                                                       volumeResults.View());
+                Check(read, "scene IM translucency lighting volume probes read back");
+                // 그림자 항목(52.7절 TLV3a)과 광원 함수·구름·HV 광원(52.8절 TLV3b)은 atlas·맵을
+                // 읽지 않은 CPU 값(그 항 1)이 위 한계다.
+                const render::RenderViewResult& volumeView = renderer.Views()[0];
+                bool shadowed = false;
+                for (usize entry = 0; entry < volumeInjection.entries.Size();
+                     entry += render::TranslucencyLightingVolumeInjectEntryUints) {
+                    const uint32 light = volumeInjection.entries[entry];
+                    const usize row = usize{light} * render::ForwardLightFloat4Count;
+                    const uint32 select =
+                        volumeInjection
+                            .entries[entry + render::TranslucencyLightingVolumeInjectEntryUints -
+                                     1];
+                    bool cloud = false;
+                    for (uint32 atmosphere = 0; atmosphere < render::VolumetricCloudShadowMaxLights;
+                         ++atmosphere) {
+                        cloud = cloud || (volumeView.volumetricCloudShadow &&
+                                          volumeView.volumetricCloudShadowDirectional[atmosphere] ==
+                                              static_cast<int32>(light));
+                    }
+
+                    shadowed =
+                        shadowed ||
+                        (select & render::TranslucencyLightingVolumeInjectEntryShadowMask) != 0u ||
+                        volumeLightData[row + 7].w > 0.0f || volumeLightData[row + 10].y >= 0.0f ||
+                        cloud;
+                }
+
+                render::TranslucencyVolumeInjectOptions volumeOptions;
+                volumeOptions.accurateRect =
+                    renderer.GetTranslucencyLightingVolumeSettings().accurateRectLights;
+                volumeOptions.directionalCsm =
+                    renderer.GetTranslucencyLightingVolumeSettings().injectDirectionalLightCsm;
+                volumeOptions.viewForward =
+                    renderer.Views()[0].view.viewToTranslatedWorld.TransformVector(
+                        Vec3d(0.0, 0.0, 1.0));
+                // 공간 blur(52.9절 TLV4a)가 켜졌으면 CPU 주입 값에 같은 커널을 건다.
+                TranslucencyVolumeInjectPost volumePost;
+                volumePost.filterDim = renderer.GetTranslucencyLightingVolumeSettings().blur
+                                           ? renderer.GetTranslucencyLightingVolumeSettings().dim
+                                           : 0;
+                const uint32 mismatches =
+                    read ? CountTranslucencyVolumeInjectMismatches(
+                               volumeResults.View(), volumeVoxels.View(), volumeLightData.View(),
+                               volumeInjection, volumeSpace, volumeOptions, shadowed, "scene IM",
+                               volumePost)
+                         : 1u;
+                printf("    scene IM translucency lighting volume: %zu dispatches, shadowed %s, "
+                       "blur %s\n",
+                       volumeInjection.dispatches.Size(), shadowed ? "yes" : "no",
+                       volumePost.filterDim > 0 ? "yes" : "no");
+                Check(!volumeInjection.dispatches.IsEmpty() && mismatches == 0,
+                      "scene IM translucency lighting volume voxels equal the CPU injection of "
+                      "the renderer lights (an upper bound for shadowed lights)");
+            }
+        }
+
+        RetireHandle(device, handles, volumeProbeExport, removals);
+
+        for (const auto& viewExports : exported) {
+            for (const render::RenderHandle handle : viewExports) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 TL(반투명 조명 볼륨 temporal — 52.10절 TLV5a, TLV4a·TLV4b의 렌더러 수준 시험을 겸한다)이다:
+// 광원 없는 Deferred view 하나에 ambient cubemap 항목 하나(시험 cube — export한 handle이라 handle
+// 표에 Ready TextureCube다)를 두고 Dim 8·blur 켬·temporal 켬·가중 0.9로 네 프레임을 그린다.
+// 프레임마다 색 배율이 다르고, 셋째 프레임은 카메라를 inner voxel 둘만큼 앞으로 옮기고 넷째는
+// cut이다. 프레임마다 렌더러 볼륨의 voxel 중심을 표본해 CPU 참조(직전 프레임 blur 전 기대 볼륨 —
+// half 저장값 — 로 재투영한 temporal 결과에 공간 blur를 건 값)와 대조해 history가 blur 전에
+// export됨을 보고, pass 순서(ambient cubemap 주입 → temporal, 반사 합성 → ambient cubemap 합성)를
+// 본다.
+constexpr render::RenderSceneId TranslucencyVolumeTemporalSceneId{43, 1, 0};
+constexpr uint32 TranslucencyVolumeSceneFrames = 4;
+constexpr int32 TranslucencyVolumeSceneDim = 8;
+constexpr int32 TranslucencyVolumeSceneSize = 64;
+constexpr float TranslucencyVolumeSceneHistoryWeight = 0.9f;
+constexpr float TranslucencyVolumeSceneTints[TranslucencyVolumeSceneFrames][3] = {
+    {1.0f, 0.5f, 0.25f}, {0.25f, 1.0f, 0.5f}, {0.5f, 0.25f, 1.0f}, {1.0f, 1.0f, 0.5f}};
+// 카메라를 옮기는 프레임·cut 프레임(순번)과 옮기는 inner voxel 수다.
+constexpr uint32 TranslucencyVolumeSceneMovedFrame = 2;
+constexpr uint32 TranslucencyVolumeSceneCutFrame = 3;
+constexpr double TranslucencyVolumeSceneMoveVoxels = 2.0;
+// half 저장(프레임마다 반올림 — 2⁻¹¹)·float 식 여유다.
+constexpr double TranslucencyVolumeSceneRelativeTolerance = 2.0e-3;
+constexpr double TranslucencyVolumeSceneAbsoluteTolerance = 1.0e-4;
+constexpr uint32 TranslucencyVolumeScenePrintedMismatches = 4;
+// pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
+constexpr const char* TranslucencyVolumeAmbientCubemapPassLabel =
+    "Renderer.TranslucencyLightingVolumeAmbientCubemap";
+constexpr const char* TranslucencyVolumeTemporalPassLabel =
+    "Renderer.TranslucencyLightingVolumeTemporal";
+constexpr const char* AmbientCubemapCompositePassLabel = "Renderer.AmbientCubemapComposite";
+constexpr const char* AmbientCubemapReflectionPassLabel = "Renderer.ReflectionEnvironment";
+
+// 이름이 name인 첫·마지막 pass 번호다(없으면 PassCount).
+struct GraphPassSpan {
+    uint32 first = 0;
+    uint32 last = 0;
+    uint32 count = 0;
+};
+
+GraphPassSpan FindGraphPasses(const render::RenderGraph& graph, const char* name) noexcept {
+    const StringView wanted(name);
+    GraphPassSpan span;
+    span.first = graph.PassCount();
+    span.last = graph.PassCount();
+    for (uint32 index = 0; index < graph.PassCount(); ++index) {
+        if (graph.PassName(render::GraphPass{index}) == wanted) {
+            span.first = span.count == 0 ? index : span.first;
+            span.last = index;
+            ++span.count;
+        }
+    }
+
+    return span;
+}
+
+double TranslucencyVolumeSceneHalf(double value) noexcept {
+    return static_cast<double>(platform::PlatformMath::HalfToFloat(
+        platform::PlatformMath::FloatToHalf(static_cast<float>(value))));
+}
+
+void RunTranslucencyVolumeTemporalScene(graphics::Device& device, Allocator& allocator,
+                                        render::RenderHandleTable& handles,
+                                        render::ShaderSet& engineShaders,
+                                        render::ShaderSet& projectShaders,
+                                        const render::SharedConstantSlotTable& slots,
+                                        LoadedContent& content, const MaterialMesh& cube,
+                                        Array<render::RenderHandle>& removals) noexcept {
+    if (!render::TranslucencyLightingVolumeSupported(device)) {
+        printf("    scene TL: RGBA16Float storage writes are not supported; skipped\n");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.translucencyLightingVolume.dim = TranslucencyVolumeSceneDim;
+    desc.translucencyLightingVolume.blur = true;
+    desc.translucencyLightingVolume.temporal = true;
+    desc.translucencyLightingVolume.historyWeight = TranslucencyVolumeSceneHistoryWeight;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TL renderer opens with its material context");
+    render::RenderHandle cubeHandle;
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        RetireHandle(device, handles, cubeHandle, removals);
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    // 시험 cube(mip 사슬 — 마지막 mip face 평균이 주입 색)를 export해 handle 표에 둔다.
+    const AmbientTestCube testCube = MakeAmbientTestCube(1.0);
+    {
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = FirstFrame;
+        render::RenderGraph graph(graphDesc);
+        auto uploaded = UploadAmbientTestCube(graph, allocator, testCube);
+        auto handle = uploaded ? graph.ExportTexture(uploaded.Value())
+                               : Result<render::RenderHandle>::Failure(uploaded.Error());
+        cubeHandle = handle ? handle.Value() : render::RenderHandle{};
+        Check(handle.IsOk() && graph.Execute().IsOk(),
+              "scene TL uploads and exports its ambient test cube");
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene TL cube upload");
+    render::TranslucencyLightingVolumeShaders volumeProbe;
+    Check(
+        render::OpenTranslucencyLightingVolume(allocator, engineShaders, slots, volumeProbe).IsOk(),
+        "scene TL opens the translucency lighting volume probe");
+    if (cubeHandle.IsNull() || !volumeProbe.IsOpen()) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Translation(SimpleSceneCubeCenter);
+    instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(TranslucencyVolumeSceneSize, TranslucencyVolumeSceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.ambientCubemapCount = 1;
+    view.post.ambientCubemaps[0].cubemap = render::RenderTextureRef{cubeHandle.slot};
+    view.renderPath = render::RenderPath::Deferred;
+
+    // CPU 기대 볼륨(cascade마다 Dim³ ambient rgb — half 저장값: blur 전·blur 뒤)과 history 경계다.
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeSceneDim) *
+                                 TranslucencyVolumeSceneDim * TranslucencyVolumeSceneDim;
+    Array<Vec3d> expected(allocator);
+    Array<Vec3d> previous(allocator);
+    Array<Vec3d> displayed(allocator);
+    Array<Vec4d> blurSource(allocator);
+    Check(expected.TryResize(VoxelCount * render::TranslucencyLightingVolumeCascadeCount).IsOk() &&
+              previous.TryResize(VoxelCount * render::TranslucencyLightingVolumeCascadeCount)
+                  .IsOk() &&
+              displayed.TryResize(VoxelCount * render::TranslucencyLightingVolumeCascadeCount)
+                  .IsOk() &&
+              blurSource.TryResize(VoxelCount).IsOk(),
+          "scene TL allocates its CPU volumes");
+    if (expected.Size() != VoxelCount * render::TranslucencyLightingVolumeCascadeCount ||
+        previous.Size() != expected.Size() || displayed.Size() != expected.Size() ||
+        blurSource.Size() != VoxelCount) {
+        close();
+        return;
+    }
+
+    const auto voxelIndex = [](uint32 cascade, const IntVec3& coord) noexcept {
+        return static_cast<usize>(cascade) * VoxelCount +
+               static_cast<usize>(coord.x + TranslucencyVolumeSceneDim *
+                                                (coord.y + TranslucencyVolumeSceneDim * coord.z));
+    };
+    const Vec3d average = AmbientTestCubeAverage(testCube);
+    render::TranslucencyLightingVolumeHistory cpuHistory;
+    bool cpuHistoryPresent = false;
+    Array<TranslucencyVolumeProbePoint> volumeProbes(allocator);
+    Array<TranslucencyVolumeVoxelProbe> volumeVoxels(allocator);
+    for (uint32 step = 0; step < TranslucencyVolumeSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            view.post.ambientCubemaps[0].tintMulScale[channel] =
+                TranslucencyVolumeSceneTints[step][channel];
+        }
+
+        // 직전 프레임 inner cascade voxel 둘만큼 앞(+X)으로 옮긴다.
+        if (step == TranslucencyVolumeSceneMovedFrame) {
+            view.cameraLocation.x += TranslucencyVolumeSceneMoveVoxels * cpuHistory.size[0].x /
+                                     static_cast<double>(TranslucencyVolumeSceneDim);
+        }
+
+        view.cut = step == TranslucencyVolumeSceneCutFrame;
+        render::RendererFramePacket packet;
+        packet.scene = TranslucencyVolumeTemporalSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle probeExport;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TranslucencyVolumeTemporalSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache,
+                                    TranslucencyVolumeTemporalSceneId, outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1 && !outputs[0].translucencyLightingVolume.ambient[0].IsNull();
+            Check(ok, "scene TL applies, uploads and adds the scene passes with a volume");
+            if (ok) {
+                // pass 순서: ambient cubemap 주입(cascade 둘)이 temporal 앞, temporal(cascade 둘)은
+                // 이어지는 프레임(둘째·셋째)만, ambient cubemap 합성은 반사 합성 뒤다.
+                const GraphPassSpan inject =
+                    FindGraphPasses(graph, TranslucencyVolumeAmbientCubemapPassLabel);
+                const GraphPassSpan temporal =
+                    FindGraphPasses(graph, TranslucencyVolumeTemporalPassLabel);
+                const GraphPassSpan composite =
+                    FindGraphPasses(graph, AmbientCubemapCompositePassLabel);
+                const GraphPassSpan reflection =
+                    FindGraphPasses(graph, AmbientCubemapReflectionPassLabel);
+                const bool continued = step == 1 || step == TranslucencyVolumeSceneMovedFrame;
+                const uint32 temporalPasses =
+                    continued ? render::TranslucencyLightingVolumeCascadeCount : 0u;
+                Check(inject.count == render::TranslucencyLightingVolumeCascadeCount &&
+                          temporal.count == temporalPasses &&
+                          (!continued || inject.last < temporal.first),
+                      "scene TL injects the ambient cubemap before the temporal pass, which runs "
+                      "only on continued frames");
+                Check(composite.count == 1 && reflection.count == 1 &&
+                          reflection.last < composite.first,
+                      "scene TL composites the ambient cubemap after the reflection environment");
+                Check(renderer.Views()[0].historyReset ==
+                          (step == 0 || step == TranslucencyVolumeSceneCutFrame),
+                      "scene TL resets the view history on the first and the cut frames only");
+
+                const render::TranslucencyLightingVolumeConstants& space =
+                    outputs[0].translucencyLightingVolumeConstants;
+                const bool prepared =
+                    MakeTranslucencyVolumeVoxelProbes(space, TranslucencyVolumeSceneDim, 1,
+                                                      volumeProbes, volumeVoxels)
+                        .IsOk() &&
+                    !volumeProbes.IsEmpty();
+                auto probe =
+                    prepared
+                        ? AddTranslucencyVolumeProbeExport(graph, cache, engineShaders, volumeProbe,
+                                                           outputs[0].translucencyLightingVolume,
+                                                           space, volumeProbes.View())
+                        : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+                Check(probe.IsOk(), "scene TL probes the renderer translucency lighting volume");
+                probeExport = probe ? probe.Value() : render::RenderHandle{};
+                ok = probe.IsOk();
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TL graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TL frame");
+        if (ok) {
+            // CPU 참조: 렌더러와 같은 경계·history 규칙으로 이번 기대 볼륨을 만든다.
+            const render::RenderViewResult& result = renderer.Views()[0];
+            const render::TranslucencyLightingVolumeSettings& settings =
+                renderer.GetTranslucencyLightingVolumeSettings();
+            render::TranslucencyLightingVolumeBounds bounds;
+            render::ComputeTranslucencyLightingVolumeBounds(result.view, settings, &cpuHistory,
+                                                            bounds);
+            const bool continued = cpuHistoryPresent && !result.historyReset;
+            render::TranslucencyLightingVolumeTemporalSpace temporalSpace;
+            render::FillTranslucencyLightingVolumeTemporalSpace(
+                result.view, bounds, cpuHistory, settings.dim, settings.historyWeight,
+                temporalSpace);
+            const Vec3d injected(average.x * TranslucencyVolumeSceneTints[step][0],
+                                 average.y * TranslucencyVolumeSceneTints[step][1],
+                                 average.z * TranslucencyVolumeSceneTints[step][2]);
+            const Vec3d current(TranslucencyVolumeSceneHalf(injected.x),
+                                TranslucencyVolumeSceneHalf(injected.y),
+                                TranslucencyVolumeSceneHalf(injected.z));
+            uint32 rejected = 0;
+            for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount;
+                 ++cascade) {
+                for (int32 z = 0; z < TranslucencyVolumeSceneDim; ++z) {
+                    for (int32 y = 0; y < TranslucencyVolumeSceneDim; ++y) {
+                        for (int32 x = 0; x < TranslucencyVolumeSceneDim; ++x) {
+                            const IntVec3 coord(x, y, z);
+                            Vec3d value = current;
+                            if (continued) {
+                                const render::TranslucencyVolumeTemporalTap tap =
+                                    render::TranslucencyVolumeTemporalReproject(
+                                        temporalSpace, cascade, coord, settings.dim);
+                                const Vec3d& history =
+                                    previous[voxelIndex(cascade, tap.historyCoord)];
+                                value = Vec3d(TranslucencyVolumeSceneHalf(
+                                                  current.x + (history.x - current.x) * tap.blend),
+                                              TranslucencyVolumeSceneHalf(
+                                                  current.y + (history.y - current.y) * tap.blend),
+                                              TranslucencyVolumeSceneHalf(
+                                                  current.z + (history.z - current.z) * tap.blend));
+                                // outer는 경계 fade가 가장자리를 늘 0으로 두므로 inner만 센다.
+                                rejected += cascade == 0 && tap.blend == 0.0 ? 1u : 0u;
+                            }
+
+                            expected[voxelIndex(cascade, coord)] = value;
+                        }
+                    }
+                }
+            }
+
+            // 공간 blur(52.9절 TLV4a)는 history export 뒤라 표본 볼륨만 거른다(history는 거르기 전
+            // 값이다).
+            for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount;
+                 ++cascade) {
+                for (usize index = 0; index < VoxelCount; ++index) {
+                    const Vec3d& value = expected[cascade * VoxelCount + index];
+                    blurSource[index] = Vec4d(value.x, value.y, value.z, 0.0);
+                }
+
+                const Span<const Vec4d> source(blurSource.Data(), blurSource.Size());
+                for (int32 z = 0; z < TranslucencyVolumeSceneDim; ++z) {
+                    for (int32 y = 0; y < TranslucencyVolumeSceneDim; ++y) {
+                        for (int32 x = 0; x < TranslucencyVolumeSceneDim; ++x) {
+                            const IntVec3 coord(x, y, z);
+                            const Vec4d filtered = render::TranslucencyVolumeSpatialFilterVoxel(
+                                source, TranslucencyVolumeSceneDim, coord);
+                            displayed[voxelIndex(cascade, coord)] =
+                                Vec3d(TranslucencyVolumeSceneHalf(filtered.x),
+                                      TranslucencyVolumeSceneHalf(filtered.y),
+                                      TranslucencyVolumeSceneHalf(filtered.z));
+                        }
+                    }
+                }
+            }
+
+            render::UpdateTranslucencyLightingVolumeHistory(bounds, settings.dim, cpuHistory);
+            cpuHistoryPresent = true;
+
+            Array<float> results(allocator);
+            const bool read =
+                results.TryResize(volumeProbes.Size() * TranslucencyVolumeProbeResultFloats)
+                    .IsOk() &&
+                ReadTranslucencyVolumeProbeResults(device, handles, probeExport, results.View());
+            Check(read, "scene TL translucency lighting volume probes read back");
+            uint32 mismatches = read ? 0u : 1u;
+            for (usize index = 0; read && index < volumeVoxels.Size(); ++index) {
+                const TranslucencyVolumeVoxelProbe& voxel = volumeVoxels[index];
+                const Vec3d& want = displayed[voxelIndex(voxel.cascade, voxel.coord)];
+                const float* ambient =
+                    results.Data() + index * TranslucencyVolumeProbeResultFloats + 2 * 4;
+                const float* directional = ambient + 4;
+                const double wants[3] = {want.x, want.y, want.z};
+                bool good = ambient[3] == 0.0f && directional[0] == 0.0f &&
+                            directional[1] == 0.0f && directional[2] == 0.0f;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    good = good && math::Abs(ambient[channel] - wants[channel]) <=
+                                       TranslucencyVolumeSceneAbsoluteTolerance +
+                                           TranslucencyVolumeSceneRelativeTolerance *
+                                               math::Abs(wants[channel]);
+                }
+
+                if (!good) {
+                    if (mismatches < TranslucencyVolumeScenePrintedMismatches) {
+                        printf(
+                            "    scene TL frame %u cascade %u voxel (%d, %d, %d): ambient (%.6g, "
+                            "%.6g, %.6g, %.6g) CPU (%.6g, %.6g, %.6g), directional (%.6g, "
+                            "%.6g, %.6g)\n",
+                            step + 1, voxel.cascade, voxel.coord.x, voxel.coord.y, voxel.coord.z,
+                            ambient[0], ambient[1], ambient[2], ambient[3], want.x, want.y, want.z,
+                            directional[0], directional[1], directional[2]);
+                    }
+
+                    ++mismatches;
+                }
+            }
+
+            printf("    scene TL frame %u: %zu probed voxels, history %s, %u inner voxels without "
+                   "history\n",
+                   step + 1, volumeVoxels.Size(), continued ? "continued" : "reset", rejected);
+            Check(mismatches == 0,
+                  "scene TL volume voxels equal the CPU temporal and blur reference of the "
+                  "ambient cubemap injection");
+            // 움직인 프레임은 이동한 voxel 줄 수 × Dim² 개가, 움직이지 않은 이어진 프레임은 0개가
+            // history를 잃는다.
+            const uint32 movedOut = static_cast<uint32>(TranslucencyVolumeSceneMoveVoxels) *
+                                    static_cast<uint32>(TranslucencyVolumeSceneDim) *
+                                    static_cast<uint32>(TranslucencyVolumeSceneDim);
+            Check(!continued ||
+                      rejected == (step == TranslucencyVolumeSceneMovedFrame ? movedOut : 0u),
+                  "scene TL drops exactly the history of the inner voxels that moved out of the "
+                  "volume");
+            for (usize index = 0; index < expected.Size(); ++index) {
+                previous[index] = expected[index];
+            }
+        }
+
+        RetireHandle(device, handles, probeExport, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 TM(반투명 조명 볼륨 voxel 표지 — 52.11절 TLV5b2)이다: Deferred view(64 × 64, AA 없음) 하나에
+// 보이는 반투명 plane A, 불투명 cube C, C 뒤에 숨은 반투명 plane B를 두고 표지를 켠 한 프레임을
+// 그려 표지 텍스처 둘을 읽는다. CPU 참조는 같은 상수(출력 TranslucencyLightingVolume 값)로 만든다:
+// - 가능 집합: A 표면(가장자리 여유 포함)의 촘촘한 점마다 TranslucencyVolumeMarkPosition 합집합 —
+//   GPU 표지(값 0이 아닌 voxel)는 모두 이 안이고 값은 255다.
+// - 확정 집합: ¼ 축소 viewport 픽셀 중심 광선이 A 안쪽(UV 5 % 여유)에 맞는 점의 모서리(바닥 좌표·
+//   lerp가 경계에서 먼 것만) — 모두 GPU 표지에 있다.
+// - 숨은 집합: B 표면 점의 표지 중 가능 집합 밖 — HZB 시험으로 버려져 모두 0이다(하나 이상).
+constexpr render::RenderSceneId TranslucencyVolumeMarkSceneId{44, 1, 0};
+constexpr int32 TranslucencyVolumeMarkSceneSize = 64;
+constexpr int32 TranslucencyVolumeMarkSceneDim = 32;
+constexpr float TranslucencyVolumeMarkSceneInnerDistance = 300.0f;
+constexpr float TranslucencyVolumeMarkSceneOuterDistance = 1200.0f;
+// A·C·B 배치(카메라 상대 cm — Place가 카메라 위치를 더한다)다. 16 × 16 축소 viewport에서 A는
+// 4 × 4 픽셀 남짓, B는 2 × 2 픽셀 남짓을 덮는다. B는 C의 화면 덮개(tan y [0, 0.86], z ±0.43)
+// 안쪽에서 HZB mip 1 texel(tan 0.125) 하나 이상 떨어진 texel들(tan y [0.125, 0.5], z ±0.125)
+// 안에 있다.
+const Mat4d TranslucencyVolumeMarkVisiblePlane =
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(200.0, -100.0, 0.0));
+const Mat4d TranslucencyVolumeMarkOccluder =
+    Place(Vec3d(1.2, 1.2, 1.2), Rotator<double>(), Vec3d(200.0, 60.0, 0.0));
+const Mat4d TranslucencyVolumeMarkHiddenPlane =
+    Place(Vec3d(0.8, 0.8, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(360.0, 108.0, 0.0));
+// 표면 표본 격자(한 변 점 수)와 가능 집합 가장자리 여유(plane 한 변 비), 확정 집합 UV 여유,
+// 모서리 바닥·lerp 경계 여유다.
+constexpr uint32 TranslucencyVolumeMarkSceneSurfaceSamples = 160;
+constexpr double TranslucencyVolumeMarkScenePossibleMargin = 0.04;
+constexpr double TranslucencyVolumeMarkSceneDefiniteMargin = 0.05;
+constexpr double TranslucencyVolumeMarkSceneCoordMargin = 0.02;
+constexpr double TranslucencyVolumeMarkSceneLerpMargin = 0.01;
+constexpr uint32 TranslucencyVolumeMarkScenePrintedMismatches = 4;
+
+void RunTranslucencyVolumeMarkScene(
+    graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+    const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& cube,
+    const MaterialMesh& plane, Array<render::RenderHandle>& removals) noexcept {
+    if (!render::TranslucencyLightingVolumeSupported(device) ||
+        !render::TranslucencyVolumeMarkSupported(device)) {
+        printf("    scene TM: pixel shader storage writes are not supported; skipped\n");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.translucencyLightingVolume.dim = TranslucencyVolumeMarkSceneDim;
+    desc.translucencyLightingVolume.innerDistance = TranslucencyVolumeMarkSceneInnerDistance;
+    desc.translucencyLightingVolume.outerDistance = TranslucencyVolumeMarkSceneOuterDistance;
+    desc.translucencyLightingVolume.markVoxels = true;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TM renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    const render::RenderMaterialId translucentMaterial = MaterialIdOf(TestMaterial::Translucent);
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    const Mat4d* const placements[] = {&TranslucencyVolumeMarkVisiblePlane,
+                                       &TranslucencyVolumeMarkOccluder,
+                                       &TranslucencyVolumeMarkHiddenPlane};
+    render::RenderInstanceAdd instances[3];
+    for (uint32 index = 0; index < 3; ++index) {
+        const bool occluder = index == 1;
+        instances[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instances[index].desc.mesh = meshAdds[occluder ? 0 : 1].id;
+        instances[index].desc.localToWorld = *placements[index];
+        instances[index].desc.actorWorldPosition = placements[index]->GetTranslation();
+        instances[index].desc.flags = render::RenderInstanceVisible;
+        instances[index].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(occluder ? &litMaterial : &translucentMaterial, 1);
+    }
+
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(TranslucencyVolumeMarkSceneSize, TranslucencyVolumeMarkSceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.renderPath = render::RenderPath::Deferred;
+    render::RendererFramePacket packet;
+    packet.scene = TranslucencyVolumeMarkSceneId;
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 3);
+
+    const uint64 frame = FirstFrame + 1;
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = frame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle markExports[render::TranslucencyLightingVolumeCascadeCount];
+    render::TranslucencyLightingVolumeConstants space{};
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+             gpu.UploadScene(device, handles, TranslucencyVolumeMarkSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, TranslucencyVolumeMarkSceneId,
+                                outputs, frameRetired)
+                 .IsOk() &&
+             outputs.Size() == 1 && !outputs[0].translucencyVolumeMark[0].IsNull() &&
+             !outputs[0].translucencyVolumeMark[1].IsNull();
+        Check(ok, "scene TM applies, uploads and adds the scene passes with voxel marks");
+        if (ok) {
+            space = outputs[0].translucencyLightingVolumeConstants;
+            const GraphPassSpan clearPass =
+                FindGraphPasses(graph, "Renderer.TranslucencyVolumeMarkClear");
+            const GraphPassSpan markPass =
+                FindGraphPasses(graph, "Renderer.TranslucencyVolumeMark");
+            const GraphPassSpan translucentPass = FindGraphPasses(graph, "Renderer.Translucent");
+            // clear는 표지 clear와 dilate 새 표지 clear(52.11절 TLV5b3 — blur 켬) 둘이다.
+            Check(clearPass.count == 2 && markPass.count == 1 && clearPass.first < markPass.first &&
+                      markPass.first < clearPass.last && translucentPass.count == 1 &&
+                      markPass.first < translucentPass.first,
+                  "scene TM clears the voxel marks and draws one mark pass before translucency");
+            // 표지 소비(52.11절 TLV5b3 — blur 켬이라 dilate): cascade마다 dilate·gather·간접 인자
+            // pass가 표지 pass 뒤에 있고 소비 표지가 출력에 있다.
+            const GraphPassSpan dilatePass =
+                FindGraphPasses(graph, "Renderer.TranslucencyVolumeMarkDilate");
+            const GraphPassSpan gatherPass =
+                FindGraphPasses(graph, "Renderer.TranslucencyVolumeMarkGather");
+            const GraphPassSpan argsPass =
+                FindGraphPasses(graph, "Renderer.TranslucencyVolumeMarkIndirectArgs");
+            Check(dilatePass.count == render::TranslucencyLightingVolumeCascadeCount &&
+                      gatherPass.count == render::TranslucencyLightingVolumeCascadeCount &&
+                      argsPass.count == render::TranslucencyLightingVolumeCascadeCount &&
+                      markPass.first < dilatePass.first && dilatePass.first < gatherPass.first &&
+                      gatherPass.first < argsPass.first &&
+                      !outputs[0].translucencyVolumeMarkUsed[0].IsNull() &&
+                      !outputs[0].translucencyVolumeMarkUsed[1].IsNull(),
+                  "scene TM dilates the marks and gathers the marked voxel lists per cascade");
+            for (uint32 cascade = 0; ok && cascade < render::TranslucencyLightingVolumeCascadeCount;
+                 ++cascade) {
+                auto exported = graph.ExportTexture(outputs[0].translucencyVolumeMark[cascade]);
+                ok = exported.IsOk();
+                markExports[cascade] = exported ? exported.Value() : render::RenderHandle{};
+            }
+
+            Check(ok, "scene TM exports its voxel mark textures");
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene TM graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene TM frame");
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                 TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
+    constexpr usize CascadeVoxels = VoxelCount * render::TranslucencyLightingVolumeCascadeCount;
+    Array<uint32> marks(allocator);
+    Array<uint8> possible(allocator);
+    Array<uint8> definite(allocator);
+    Array<uint8> hidden(allocator);
+    Array<uint8> bytes(allocator);
+    bool read =
+        ok && marks.TryResize(CascadeVoxels).IsOk() && possible.TryResize(CascadeVoxels).IsOk() &&
+        definite.TryResize(CascadeVoxels).IsOk() && hidden.TryResize(CascadeVoxels).IsOk() &&
+        bytes.TryResize(VoxelCount * sizeof(uint32)).IsOk();
+    for (uint32 cascade = 0; read && cascade < render::TranslucencyLightingVolumeCascadeCount;
+         ++cascade) {
+        auto texture = handles.Texture(markExports[cascade]);
+        read = texture && device.ReadTexture(texture.Value(), 0, 0, bytes.View()).IsOk();
+        if (read) {
+            platform::MemoryCopy(marks.Data() + cascade * VoxelCount, bytes.Data(),
+                                 VoxelCount * sizeof(uint32));
+        }
+    }
+
+    Check(read, "scene TM voxel marks read back");
+    if (read) {
+        const render::RenderView& result = renderer.Views()[0].view;
+        const auto voxelIndex = [](uint32 cascade, const IntVec3& coord) noexcept {
+            return static_cast<usize>(cascade) * VoxelCount +
+                   static_cast<usize>(coord.x +
+                                      TranslucencyVolumeMarkSceneDim *
+                                          (coord.y + TranslucencyVolumeMarkSceneDim * coord.z));
+        };
+        for (usize index = 0; index < CascadeVoxels; ++index) {
+            possible[index] = 0;
+            definite[index] = 0;
+            hidden[index] = 0;
+        }
+
+        // 표면 점(plane local [−50, 50]² — 여유 margin 비만큼 넓힌다)의 표지를 set에 더한다.
+        const auto markSurface = [&](const Mat4d& localToWorld, double margin,
+                                     Array<uint8>& set) noexcept {
+            const double half = 50.0 * (1.0 + margin);
+            for (uint32 j = 0; j <= TranslucencyVolumeMarkSceneSurfaceSamples; ++j) {
+                for (uint32 i = 0; i <= TranslucencyVolumeMarkSceneSurfaceSamples; ++i) {
+                    const double step = 2.0 * half / TranslucencyVolumeMarkSceneSurfaceSamples;
+                    const Vec3d local(-half + step * i, -half + step * j, 0.0);
+                    const Vec3d translated =
+                        localToWorld.TransformPoint(local) - view.cameraLocation;
+                    render::TranslucencyVolumeMarkVoxels voxels;
+                    render::TranslucencyVolumeMarkPosition(space, translated,
+                                                           TranslucencyVolumeMarkSceneDim, voxels);
+                    for (uint32 cascade = 0;
+                         cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+                        for (uint32 corner = 0; corner < voxels.counts[cascade]; ++corner) {
+                            set[voxelIndex(cascade, voxels.corners[cascade][corner])] = 1;
+                        }
+                    }
+                }
+            }
+        };
+        markSurface(TranslucencyVolumeMarkVisiblePlane, TranslucencyVolumeMarkScenePossibleMargin,
+                    possible);
+        markSurface(TranslucencyVolumeMarkHiddenPlane, 0.0, hidden);
+
+        // 확정 집합: 축소 viewport 픽셀 중심 광선(View 축소 rect — UE GetScaledRect)이다.
+        const render::TranslucencyVolumeMarkRect rect = render::TranslucencyVolumeMarkScaledRect(
+            result.viewRectMin, result.renderSize, render::TranslucencyVolumeMarkDownsampleFactor);
+        const double frontSign = FrontSign();
+        const Mat4d inverse =
+            (TranslucencyVolumeMarkVisiblePlane * Mat4d::Translation(-view.cameraLocation))
+                .TryInverse()
+                .Value();
+        const double invDim = static_cast<double>(space.translucencyLightingVolumeMinInner.w);
+        for (int32 y = 0; y < rect.size.y; ++y) {
+            for (int32 x = 0; x < rect.size.x; ++x) {
+                const double ndcX = (x + 0.5) / rect.size.x * 2.0 - 1.0;
+                const double ndcY = 1.0 - (y + 0.5) / rect.size.y * 2.0;
+                const Vec4d nearClip =
+                    result.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+                const Vec4d midClip =
+                    result.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
+                const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w,
+                                     nearClip.z / nearClip.w);
+                const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w,
+                                    midClip.z / midClip.w);
+                const Vec3d origin = result.viewToTranslatedWorld.TransformPoint(nearView);
+                const Vec3d direction =
+                    result.viewToTranslatedWorld.TransformVector(midView - nearView);
+                double t = 1e300;
+                double u = 0.0;
+                double v = 0.0;
+                if (!IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
+                                   inverse.TransformVector(direction), false, frontSign, t, u, v) ||
+                    u < TranslucencyVolumeMarkSceneDefiniteMargin ||
+                    u > 1.0 - TranslucencyVolumeMarkSceneDefiniteMargin ||
+                    v < TranslucencyVolumeMarkSceneDefiniteMargin ||
+                    v > 1.0 - TranslucencyVolumeMarkSceneDefiniteMargin) {
+                    continue;
+                }
+
+                const Vec3d hit = origin + direction * t;
+                const render::TranslucencyVolumeUvs uvs =
+                    render::ComputeTranslucencyVolumeUvs(space, hit, Vec3d(0.0, 0.0, 0.0));
+                const bool cascades[render::TranslucencyLightingVolumeCascadeCount] = {
+                    uvs.lerpFactor > TranslucencyVolumeMarkSceneLerpMargin,
+                    uvs.lerpFactor < 1.0 - TranslucencyVolumeMarkSceneLerpMargin};
+                const Vec3d cascadeUvs[render::TranslucencyLightingVolumeCascadeCount] = {
+                    uvs.inner, uvs.outer};
+                for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount;
+                     ++cascade) {
+                    if (!cascades[cascade]) {
+                        continue;
+                    }
+
+                    const double coords[3] = {cascadeUvs[cascade].x / invDim - 0.5,
+                                              cascadeUvs[cascade].y / invDim - 0.5,
+                                              cascadeUvs[cascade].z / invDim - 0.5};
+                    bool clear = true;
+                    for (const double coord : coords) {
+                        const double fraction = coord - math::Floor(coord);
+                        clear = clear && fraction > TranslucencyVolumeMarkSceneCoordMargin &&
+                                fraction < 1.0 - TranslucencyVolumeMarkSceneCoordMargin;
+                    }
+
+                    if (!clear) {
+                        continue;
+                    }
+
+                    for (uint32 corner = 0; corner < render::TranslucencyVolumeMarkCorners;
+                         ++corner) {
+                        const IntVec3 coord(static_cast<int32>(math::Floor(coords[0])) +
+                                                static_cast<int32>(corner & 1u),
+                                            static_cast<int32>(math::Floor(coords[1])) +
+                                                static_cast<int32>((corner >> 1u) & 1u),
+                                            static_cast<int32>(math::Floor(coords[2])) +
+                                                static_cast<int32>((corner >> 2u) & 1u));
+                        if (coord.x >= 0 && coord.y >= 0 && coord.z >= 0 &&
+                            coord.x < TranslucencyVolumeMarkSceneDim &&
+                            coord.y < TranslucencyVolumeMarkSceneDim &&
+                            coord.z < TranslucencyVolumeMarkSceneDim) {
+                            definite[voxelIndex(cascade, coord)] = 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        uint32 marked = 0;
+        uint32 definiteCount = 0;
+        uint32 hiddenOnly = 0;
+        uint32 outside = 0;
+        uint32 missing = 0;
+        uint32 hiddenMarked = 0;
+        uint32 badValues = 0;
+        uint32 printed = 0;
+        for (usize index = 0; index < CascadeVoxels; ++index) {
+            const uint32 value = marks[index];
+            const bool on = value != 0;
+            marked += on ? 1u : 0u;
+            badValues += on && value != render::TranslucencyVolumeMarkValue ? 1u : 0u;
+            definiteCount += definite[index] != 0 ? 1u : 0u;
+            const bool hiddenVoxel = hidden[index] != 0 && possible[index] == 0;
+            hiddenOnly += hiddenVoxel ? 1u : 0u;
+            const bool wrong = (on && possible[index] == 0) || (!on && definite[index] != 0);
+            outside += on && possible[index] == 0 ? 1u : 0u;
+            missing += !on && definite[index] != 0 ? 1u : 0u;
+            hiddenMarked += on && hiddenVoxel ? 1u : 0u;
+            if (wrong && printed < TranslucencyVolumeMarkScenePrintedMismatches) {
+                ++printed;
+                const usize voxel = index % VoxelCount;
+                printf("    scene TM cascade %u voxel (%zu, %zu, %zu): mark %u, possible %u, "
+                       "definite %u\n",
+                       static_cast<uint32>(index / VoxelCount),
+                       voxel % TranslucencyVolumeMarkSceneDim,
+                       (voxel / TranslucencyVolumeMarkSceneDim) % TranslucencyVolumeMarkSceneDim,
+                       voxel / (static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                TranslucencyVolumeMarkSceneDim),
+                       value, static_cast<uint32>(possible[index]),
+                       static_cast<uint32>(definite[index]));
+            }
+        }
+
+        printf("    scene TM: %u marked voxels, %u definite, %u hidden-only, %u outside the "
+               "possible set, %u definite missing, %u hidden marked\n",
+               marked, definiteCount, hiddenOnly, outside, missing, hiddenMarked);
+        Check(badValues == 0, "scene TM marks hold 0 or 255");
+        Check(definiteCount > 0 && outside == 0 && missing == 0,
+              "scene TM marks equal the CPU trilinear corners of the visible translucent plane");
+        Check(hiddenOnly > 0 && hiddenMarked == 0,
+              "scene TM leaves the voxels of the plane behind the opaque cube unmarked (HZB test)");
+    }
+
+    for (const render::RenderHandle handle : markExports) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// 장면 TM 표지 소비(52.11절 TLV5b3 — UE GatherTranslucencyVolumeMarkedVoxels·USE_MARK_TEXTURE)다:
+// 장면 TM과 같은 배치에 그림자 없는 점 광원 하나(batch 항목)를 더해 설정 셋을 따로 렌더러로 한
+// 프레임씩 그리고(temporal 끔 — 같은 텍스처 두 번 export 금지), 볼륨 넷과 소비 표지를 통째로
+// 읽는다.
+// - A(표지 켬·blur 끔): 표지 voxel은 B와 bit까지 같고(같은 CS 식·같은 항목 순서) 표지 밖은 0이다.
+// - B(표지 끔·blur 끔): 모든 voxel에 batch 주입이다.
+// - C(표지 켬·blur 켬): 소비 표지 = dilate 표지(A 표지 ⊂ C 표지), 볼륨 = CPU 공간 필터(B 볼륨을 C
+//   표지 밖 0으로 둔 값) — C 표지 밖 0(half 허용 오차는 장면 TL과 같다).
+constexpr render::RenderSceneId TranslucencyVolumeMarkConsumeSceneId{45, 1, 0};
+constexpr uint32 TranslucencyVolumeMarkConsumeVolumes =
+    2 * render::TranslucencyLightingVolumeCascadeCount;
+
+// 점 광원이다: plane A 앞 위(카메라 상대 (180, −100, 60) cm), 반경 400 cm, 그림자 없음.
+render::RenderLightDesc TranslucencyVolumeMarkSceneLight() noexcept {
+    render::RenderLightDesc desc;
+    desc.position = Vec3d(CameraX + 180.0, -100.0, 60.0);
+    desc.attenuationRadius = 400.0;
+    desc.sourceRadius = 5.0f;
+    desc.color = Vec3d(40000.0, 30000.0, 20000.0);
+    return desc;
+}
+
+// 설정 하나의 readback이다. volume은 (cascade × 2 + ambient 0·directional 1) 순서로 Dim³ × RGBA
+// half, marks는 cascade 순서로 Dim³ 소비 표지(표지 끔이면 비었다)다.
+struct TranslucencyVolumeConsumeReadback {
+    explicit TranslucencyVolumeConsumeReadback(Allocator& allocator) noexcept
+        : volume(allocator), marks(allocator) {
+    }
+
+    Array<uint16> volume;
+    Array<uint32> marks;
+    bool ok = false;
+};
+
+void RenderTranslucencyVolumeConsumeScene(
+    graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+    const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& cube,
+    const MaterialMesh& plane, Array<render::RenderHandle>& removals, bool marks, bool blur,
+    TranslucencyVolumeConsumeReadback& out) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.translucencyLightingVolume.dim = TranslucencyVolumeMarkSceneDim;
+    desc.translucencyLightingVolume.innerDistance = TranslucencyVolumeMarkSceneInnerDistance;
+    desc.translucencyLightingVolume.outerDistance = TranslucencyVolumeMarkSceneOuterDistance;
+    desc.translucencyLightingVolume.markVoxels = marks;
+    desc.translucencyLightingVolume.blur = blur;
+    desc.translucencyLightingVolume.temporal = false;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TM consume renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    const render::RenderMaterialId translucentMaterial = MaterialIdOf(TestMaterial::Translucent);
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    const Mat4d* const placements[] = {&TranslucencyVolumeMarkVisiblePlane,
+                                       &TranslucencyVolumeMarkOccluder,
+                                       &TranslucencyVolumeMarkHiddenPlane};
+    render::RenderInstanceAdd instances[3];
+    for (uint32 index = 0; index < 3; ++index) {
+        const bool occluder = index == 1;
+        instances[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instances[index].desc.mesh = meshAdds[occluder ? 0 : 1].id;
+        instances[index].desc.localToWorld = *placements[index];
+        instances[index].desc.actorWorldPosition = placements[index]->GetTranslation();
+        instances[index].desc.flags = render::RenderInstanceVisible;
+        instances[index].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(occluder ? &litMaterial : &translucentMaterial, 1);
+    }
+
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       TranslucencyVolumeMarkSceneLight()};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(TranslucencyVolumeMarkSceneSize, TranslucencyVolumeMarkSceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.renderPath = render::RenderPath::Deferred;
+    render::RendererFramePacket packet;
+    packet.scene = TranslucencyVolumeMarkConsumeSceneId;
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 3);
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+
+    const uint64 frame = FirstFrame + 1;
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = frame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle volumeExports[TranslucencyVolumeMarkConsumeVolumes];
+    render::RenderHandle markExports[render::TranslucencyLightingVolumeCascadeCount];
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+             gpu.UploadScene(device, handles, TranslucencyVolumeMarkConsumeSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, TranslucencyVolumeMarkConsumeSceneId,
+                                outputs, frameRetired)
+                 .IsOk() &&
+             outputs.Size() == 1 && !outputs[0].translucencyLightingVolume.ambient[0].IsNull() &&
+             (!marks || (!outputs[0].translucencyVolumeMarkUsed[0].IsNull() &&
+                         !outputs[0].translucencyVolumeMarkUsed[1].IsNull()));
+        Check(ok, "scene TM consume applies, uploads and adds the scene passes with a volume and "
+                  "the consumed marks");
+        for (uint32 cascade = 0; ok && cascade < render::TranslucencyLightingVolumeCascadeCount;
+             ++cascade) {
+            const render::TranslucencyLightingVolumeTextures& volume =
+                outputs[0].translucencyLightingVolume;
+            auto ambient = graph.ExportTexture(volume.ambient[cascade]);
+            auto directional = graph.ExportTexture(volume.directional[cascade]);
+            ok = ambient.IsOk() && directional.IsOk();
+            volumeExports[cascade * 2] = ambient ? ambient.Value() : render::RenderHandle{};
+            volumeExports[cascade * 2 + 1] =
+                directional ? directional.Value() : render::RenderHandle{};
+            if (ok && marks) {
+                auto mark = graph.ExportTexture(outputs[0].translucencyVolumeMarkUsed[cascade]);
+                ok = mark.IsOk();
+                markExports[cascade] = mark ? mark.Value() : render::RenderHandle{};
+            }
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene TM consume graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene TM consume frame");
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                 TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
+    bool read =
+        ok && out.volume.TryResize(VoxelCount * 4 * TranslucencyVolumeMarkConsumeVolumes).IsOk() &&
+        out.marks.TryResize(marks ? VoxelCount * render::TranslucencyLightingVolumeCascadeCount : 0)
+            .IsOk();
+    for (uint32 index = 0; read && index < TranslucencyVolumeMarkConsumeVolumes; ++index) {
+        auto texture = handles.Texture(volumeExports[index]);
+        read = texture &&
+               device
+                   .ReadTexture(texture.Value(), 0, 0,
+                                Span<uint8>(reinterpret_cast<uint8*>(out.volume.Data() +
+                                                                     index * VoxelCount * 4),
+                                            VoxelCount * 4 * sizeof(uint16)))
+                   .IsOk();
+    }
+
+    for (uint32 cascade = 0;
+         read && marks && cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        auto texture = handles.Texture(markExports[cascade]);
+        read = texture && device
+                              .ReadTexture(texture.Value(), 0, 0,
+                                           Span<uint8>(reinterpret_cast<uint8*>(
+                                                           out.marks.Data() + cascade * VoxelCount),
+                                                       VoxelCount * sizeof(uint32)))
+                              .IsOk();
+    }
+
+    Check(!ok || read, "scene TM consume volumes and marks read back");
+    out.ok = ok && read;
+    for (const render::RenderHandle handle : volumeExports) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : markExports) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// 장면 TV(볼륨 조명 반투명 — 52.12절 TLV6a, UE GetTranslucencyVolumeLighting)다: 장면 TM 볼륨
+// 설정(Dim 32, inner 300·outer 1200 cm, 표지·blur·temporal 끔)에 그림자 없는 점 광원 하나와
+// DefaultLit Translucent plane 셋(방식 Volumetric NonDirectional·Directional·Surface
+// TranslucencyVolume — base 0.6, opacity 0.5)을 둔다. 배경은 검정이고 sky·안개·반사 capture·SVOTI가
+// 없어 plane 픽셀 = opacity × 볼륨 확산 × 0.6 × preExposure다(Surface의 IBL 반사도 0).
+// - Deferred run: 최종 볼륨 넷을 export해 CPU 삼선형(half, bilinear clamp)으로 픽셀 중심 광선의
+// plane
+//   점에서 SH 식을 풀어 장면 색과 대조한다(UV 5 % 여유 안 픽셀, 하드웨어 필터 가중 정밀도 여유).
+// - 위치 offset 반경 run(1.5 voxel): 픽셀 값이 offset 상자(각 축 ±반경/2)의 5³ CPU 값 범위 안이고
+//   반경 0 run과 다른 픽셀이 있다.
+// - Forward+ run: 볼륨이 없고 plane이 Forward 직접광으로 밝으며 Deferred 볼륨 값과 다른 plane이
+// 있다.
+// - PerVertex plane 둘(TLV6b1 — 아래 줄): 정점(plane 네 모서리)의 CPU 볼륨 벡터를 맞은 삼각형의
+//   무게중심 가중으로 보간해 SH 식을 푼다(VS 보간과 같다). offset 반경 run도 반경 0 run과 같다(VS는
+//   offset 없음 — UE). Forward+ run(TLV6b2)은 정점 forward 확산 직접광(UE GetSimpleDynamicLighting
+//   — 점 광원 역제곱 1/(d² + 1) × 반경 mask × NoL ÷ π)의 같은 보간 × 0.6 × opacity × preExposure다.
+constexpr render::RenderSceneId TranslucentVolumeSceneId{46, 1, 0};
+constexpr int32 TranslucentVolumeSceneSize = 96;
+constexpr uint32 TranslucentVolumeScenePlanes = 5;
+constexpr uint32 TranslucentVolumeScenePlaneVertices = 4;
+constexpr uint32 TranslucentVolumeSceneVolumes = 2 * render::TranslucencyLightingVolumeCascadeCount;
+constexpr double TranslucentVolumeSceneOpacity = 0.5;
+constexpr double TranslucentVolumeSceneDiffuse = 0.6;
+constexpr float TranslucentVolumeSceneOffsetRadius = 1.5f;
+constexpr double TranslucentVolumeSceneUvMargin = 0.05;
+constexpr double TranslucentVolumeSceneRelativeTolerance = 0.03;
+constexpr double TranslucentVolumeSceneAbsoluteTolerance = 2.0e-3;
+constexpr uint32 TranslucentVolumeSceneMinimumPixels = 40;
+constexpr uint32 TranslucentVolumeSceneOffsetSteps = 5;
+constexpr uint32 TranslucentVolumeScenePrintedMismatches = 4;
+const Mat4d TranslucentVolumeScenePlacements[TranslucentVolumeScenePlanes] = {
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+          Vec3d(CameraX + 250.0, -120.0, 0.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(CameraX + 250.0, 0.0, 0.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+          Vec3d(CameraX + 250.0, 120.0, 0.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+          Vec3d(CameraX + 250.0, -60.0, -110.0)),
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+          Vec3d(CameraX + 250.0, 60.0, -110.0))};
+const TestMaterial TranslucentVolumeSceneMaterials[TranslucentVolumeScenePlanes] = {
+    TestMaterial::TranslucentVolumeNonDirectional, TestMaterial::TranslucentVolumeDirectional,
+    TestMaterial::TranslucentVolumeSurface, TestMaterial::TranslucentVolumePerVertexNonDirectional,
+    TestMaterial::TranslucentVolumePerVertexDirectional};
+
+bool TranslucentVolumeScenePerVertex(uint32 planeIndex) noexcept {
+    return TranslucentVolumeSceneMaterials[planeIndex] ==
+               TestMaterial::TranslucentVolumePerVertexNonDirectional ||
+           TranslucentVolumeSceneMaterials[planeIndex] ==
+               TestMaterial::TranslucentVolumePerVertexDirectional;
+}
+
+// 그림자 없는 점 광원(plane 앞 50 cm, 역제곱)이다.
+render::RenderLightDesc TranslucentVolumeSceneLight() noexcept {
+    render::RenderLightDesc desc = TranslucencyVolumeMarkSceneLight();
+    desc.position = Vec3d(CameraX + 200.0, 0.0, 80.0);
+    desc.attenuationRadius = 500.0;
+    return desc;
+}
+
+// run 하나의 readback이다. volume은 (cascade × 2 + ambient 0·directional 1) 순서로 Dim³ × RGBA
+// half(Forward+ run은 비었다), color는 장면 색 RGBA16Float다.
+struct TranslucentVolumeSceneReadback {
+    explicit TranslucentVolumeSceneReadback(Allocator& allocator) noexcept
+        : volume(allocator), color(allocator) {
+    }
+
+    Array<uint16> volume;
+    Array<uint8> color;
+    render::TranslucencyLightingVolumeConstants space{};
+    Mat4d clipToView;
+    Mat4d viewToTranslatedWorld;
+    Vec3d cameraLocation;
+    double preExposure = 1.0;
+    bool ok = false;
+};
+
+void RenderTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
+                                  render::RenderHandleTable& handles,
+                                  render::ShaderSet& engineShaders,
+                                  render::ShaderSet& projectShaders,
+                                  const render::SharedConstantSlotTable& slots,
+                                  LoadedContent& content, const MaterialMesh& plane,
+                                  Array<render::RenderHandle>& removals, render::RenderPath path,
+                                  float radius, TranslucentVolumeSceneReadback& out) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.translucencyLightingVolume.dim = TranslucencyVolumeMarkSceneDim;
+    desc.translucencyLightingVolume.innerDistance = TranslucencyVolumeMarkSceneInnerDistance;
+    desc.translucencyLightingVolume.outerDistance = TranslucencyVolumeMarkSceneOuterDistance;
+    desc.translucencyLightingVolume.markVoxels = false;
+    desc.translucencyLightingVolume.blur = false;
+    desc.translucencyLightingVolume.temporal = false;
+    desc.translucencyLightingVolume.positionOffsetRadius = radius;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TV renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(plane, true)};
+    render::RenderMaterialId materials[TranslucentVolumeScenePlanes];
+    render::RenderInstanceAdd instances[TranslucentVolumeScenePlanes];
+    for (uint32 index = 0; index < TranslucentVolumeScenePlanes; ++index) {
+        materials[index] = MaterialIdOf(TranslucentVolumeSceneMaterials[index]);
+        instances[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instances[index].desc.mesh = meshAdd.id;
+        instances[index].desc.localToWorld = TranslucentVolumeScenePlacements[index];
+        instances[index].desc.actorWorldPosition =
+            TranslucentVolumeScenePlacements[index].GetTranslation();
+        instances[index].desc.flags = render::RenderInstanceVisible;
+        instances[index].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&materials[index], 1);
+    }
+
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       TranslucentVolumeSceneLight()};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(TranslucentVolumeSceneSize, TranslucentVolumeSceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.renderPath = path;
+    render::RendererFramePacket packet;
+    packet.scene = TranslucentVolumeSceneId;
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+    packet.changes.adds =
+        Span<const render::RenderInstanceAdd>(instances, TranslucentVolumeScenePlanes);
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+
+    const bool deferred = path == render::RenderPath::Deferred;
+    const uint64 frame = FirstFrame + 1;
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = frame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle volumeExports[TranslucentVolumeSceneVolumes];
+    render::RenderHandle colorExport;
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+             gpu.UploadScene(device, handles, TranslucentVolumeSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, TranslucentVolumeSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == 1 &&
+             outputs[0].translucencyLightingVolume.ambient[0].IsNull() == !deferred;
+        Check(ok, "scene TV applies, uploads and adds the scene passes (a volume only in the "
+                  "Deferred view)");
+        if (ok) {
+            out.space = outputs[0].translucencyLightingVolumeConstants;
+            const render::RenderView& result = renderer.Views()[0].view;
+            out.clipToView = result.clipToView;
+            out.viewToTranslatedWorld = result.viewToTranslatedWorld;
+            out.cameraLocation = view.cameraLocation;
+            out.preExposure = result.preExposure;
+            auto color = graph.ExportTexture(outputs[0].sceneColor);
+            ok = color.IsOk();
+            colorExport = color ? color.Value() : render::RenderHandle{};
+        }
+
+        for (uint32 cascade = 0;
+             ok && deferred && cascade < render::TranslucencyLightingVolumeCascadeCount;
+             ++cascade) {
+            const render::TranslucencyLightingVolumeTextures& volume =
+                outputs[0].translucencyLightingVolume;
+            auto ambient = graph.ExportTexture(volume.ambient[cascade]);
+            auto directional = graph.ExportTexture(volume.directional[cascade]);
+            ok = ambient.IsOk() && directional.IsOk();
+            volumeExports[cascade * 2] = ambient ? ambient.Value() : render::RenderHandle{};
+            volumeExports[cascade * 2 + 1] =
+                directional ? directional.Value() : render::RenderHandle{};
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene TV graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene TV frame");
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                 TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
+    constexpr usize Pixels =
+        static_cast<usize>(TranslucentVolumeSceneSize) * TranslucentVolumeSceneSize;
+    bool read =
+        ok && ReadExported(device, handles, colorExport, Pixels * 4 * sizeof(uint16), out.color);
+    read =
+        read &&
+        out.volume.TryResize(deferred ? VoxelCount * 4 * TranslucentVolumeSceneVolumes : 0).IsOk();
+    for (uint32 index = 0; read && deferred && index < TranslucentVolumeSceneVolumes; ++index) {
+        auto texture = handles.Texture(volumeExports[index]);
+        read = texture &&
+               device
+                   .ReadTexture(texture.Value(), 0, 0,
+                                Span<uint8>(reinterpret_cast<uint8*>(out.volume.Data() +
+                                                                     index * VoxelCount * 4),
+                                            VoxelCount * 4 * sizeof(uint16)))
+                   .IsOk();
+    }
+
+    Check(!ok || read, "scene TV scene color and volumes read back");
+    out.ok = ok && read;
+    RetireHandle(device, handles, colorExport, removals);
+    for (const render::RenderHandle handle : volumeExports) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// half RGBA 3D 텍스처 하나(Dim³)의 bilinear clamp 표본이다(texel 중심 = (i + 0.5) ÷ Dim).
+Vec4d SampleTranslucentVolumeHalf(const uint16* texels, int32 dim, const Vec3d& uv) noexcept {
+    const double coords[3] = {uv.x * dim - 0.5, uv.y * dim - 0.5, uv.z * dim - 0.5};
+    int32 base[3];
+    double fraction[3];
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        const double floor = platform::PlatformMath::Floor(coords[axis]);
+        base[axis] = static_cast<int32>(floor);
+        fraction[axis] = coords[axis] - floor;
+    }
+
+    const auto clampIndex = [dim](int32 index) noexcept {
+        return index < 0 ? 0 : index > dim - 1 ? dim - 1 : index;
+    };
+    double sum[4] = {};
+    for (uint32 corner = 0; corner < 8; ++corner) {
+        const int32 x = clampIndex(base[0] + static_cast<int32>(corner & 1u));
+        const int32 y = clampIndex(base[1] + static_cast<int32>((corner >> 1u) & 1u));
+        const int32 z = clampIndex(base[2] + static_cast<int32>((corner >> 2u) & 1u));
+        const double weight = ((corner & 1u) != 0 ? fraction[0] : 1.0 - fraction[0]) *
+                              (((corner >> 1u) & 1u) != 0 ? fraction[1] : 1.0 - fraction[1]) *
+                              (((corner >> 2u) & 1u) != 0 ? fraction[2] : 1.0 - fraction[2]);
+        const uint16* texel =
+            texels +
+            (static_cast<usize>(x) + static_cast<usize>(dim) * (y + static_cast<usize>(dim) * z)) *
+                4;
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            sum[channel] += platform::PlatformMath::HalfToFloat(texel[channel]) * weight;
+        }
+    }
+
+    return Vec4d(sum[0], sum[1], sum[2], sum[3]);
+}
+
+// lerp(outer, inner, f)다(UE GetAmbientLightingVectorFromTranslucentLightingVolume).
+Vec4d TranslucentVolumeSceneLerp(const Vec4d& outer, const Vec4d& inner, double f) noexcept {
+    return Vec4d(outer.x + (inner.x - outer.x) * f, outer.y + (inner.y - outer.y) * f,
+                 outer.z + (inner.z - outer.z) * f, outer.w + (inner.w - outer.w) * f);
+}
+
+// 한 위치의 CPU 볼륨 벡터(두 cascade lerp — ambient rgba, directional rgb)다.
+void TranslucentVolumeSceneVectors(const TranslucentVolumeSceneReadback& run,
+                                   const Vec3d& translated, const Vec3d& offset, Vec4d& ambient,
+                                   Vec3d& directional) noexcept {
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                 TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
+    const render::TranslucencyVolumeUvs uvs =
+        render::ComputeTranslucencyVolumeUvs(run.space, translated, offset);
+    const auto volume = [&](uint32 cascade, uint32 kind, const Vec3d& uv) noexcept {
+        return SampleTranslucentVolumeHalf(run.volume.Data() +
+                                               (cascade * 2 + kind) * VoxelCount * 4,
+                                           TranslucencyVolumeMarkSceneDim, uv);
+    };
+    ambient = TranslucentVolumeSceneLerp(volume(1, 0, uvs.outer), volume(0, 0, uvs.inner),
+                                         uvs.lerpFactor);
+    const Vec4d lerped = TranslucentVolumeSceneLerp(volume(1, 1, uvs.outer),
+                                                    volume(0, 1, uvs.inner), uvs.lerpFactor);
+    directional = Vec3d(lerped.x, lerped.y, lerped.z);
+}
+
+// plane 한 점의 CPU 픽셀 값(opacity × 볼륨 확산 × 0.6 × preExposure)이다. PerVertex plane(TLV6b1)은
+// 정점 벡터를 맞은 삼각형의 무게중심 가중(weights — 정점 수 칸)으로 보간하고 ambient a는 1이다(UE
+// float4(AmbientLightingVector, 1)), offset은 쓰지 않는다.
+// terms는 SH 항 크기(ambient 항 + |directional|, 같은 배율)다 — Directional 식이 상쇄되는 픽셀의
+// 허용 오차가 결과가 아니라 항 크기에 비례한다(half 볼륨·필터 가중 오차).
+Vec3d TranslucentVolumeScenePixel(const TranslucentVolumeSceneReadback& run, uint32 planeIndex,
+                                  const Vec3d& translated, const Vec3d& normal, const Vec3d& offset,
+                                  Span<const double> weights, Vec3d* terms = nullptr) noexcept {
+    Vec4d ambient;
+    Vec3d directional;
+    if (TranslucentVolumeScenePerVertex(planeIndex)) {
+        const render::BuiltinMeshData data = render::GetBuiltinMeshData(render::BuiltinMesh::Plane);
+        const Mat4d toTranslated =
+            TranslucentVolumeScenePlacements[planeIndex] * Mat4d::Translation(-run.cameraLocation);
+        ambient = Vec4d(0.0, 0.0, 0.0, 1.0);
+        directional = Vec3d(0.0, 0.0, 0.0);
+        for (usize index = 0; index < data.vertices.Size() && index < weights.Size(); ++index) {
+            Vec4d vertexAmbient;
+            Vec3d vertexDirectional;
+            TranslucentVolumeSceneVectors(
+                run, toTranslated.TransformPoint(PositionOf(data.vertices[index])),
+                Vec3d(0.0, 0.0, 0.0), vertexAmbient, vertexDirectional);
+            const double weight = weights[index];
+            ambient =
+                Vec4d(ambient.x + vertexAmbient.x * weight, ambient.y + vertexAmbient.y * weight,
+                      ambient.z + vertexAmbient.z * weight, 1.0);
+            directional = Vec3d(directional.x + vertexDirectional.x * weight,
+                                directional.y + vertexDirectional.y * weight,
+                                directional.z + vertexDirectional.z * weight);
+        }
+    } else {
+        TranslucentVolumeSceneVectors(run, translated, offset, ambient, directional);
+    }
+
+    const TestMaterial material = TranslucentVolumeSceneMaterials[planeIndex];
+    const Vec4d lighting =
+        material == TestMaterial::TranslucentVolumeNonDirectional ||
+                material == TestMaterial::TranslucentVolumePerVertexNonDirectional
+            ? render::TranslucencyVolumeLightingNonDirectional(ambient)
+            : render::TranslucencyVolumeLightingDirectional(ambient, directional, normal, 1.0);
+    if (terms != nullptr) {
+        const Vec4d ambientTerm = render::TranslucencyVolumeLightingNonDirectional(ambient);
+        const double termScale =
+            TranslucentVolumeSceneOpacity * TranslucentVolumeSceneDiffuse * run.preExposure;
+        *terms = Vec3d((math::Abs(ambientTerm.x) + math::Abs(directional.x)) * termScale,
+                       (math::Abs(ambientTerm.y) + math::Abs(directional.y)) * termScale,
+                       (math::Abs(ambientTerm.z) + math::Abs(directional.z)) * termScale);
+    }
+
+    const double scale =
+        TranslucentVolumeSceneOpacity * TranslucentVolumeSceneDiffuse * run.preExposure;
+    return Vec3d(lighting.x * scale, lighting.y * scale, lighting.z * scale);
+}
+
+// PerVertex plane의 Forward+ CPU 픽셀 값이다(52.12절 TLV6b2): 정점마다 UE GetSimpleDynamicLighting
+// 확산(흰 확산 — 점 광원 color × NoL × 1/(d² + 1) × (1 − (d²/r²)²)² ÷ π)을 무게중심 가중으로
+// 보간하고 0.6 × opacity × preExposure를 곱한다.
+Vec3d TranslucentVolumeSceneVertexForward(const TranslucentVolumeSceneReadback& run,
+                                          uint32 planeIndex, const Vec3d& normal,
+                                          Span<const double> weights) noexcept {
+    const render::BuiltinMeshData data = render::GetBuiltinMeshData(render::BuiltinMesh::Plane);
+    const Mat4d toTranslated =
+        TranslucentVolumeScenePlacements[planeIndex] * Mat4d::Translation(-run.cameraLocation);
+    const render::RenderLightDesc light = TranslucentVolumeSceneLight();
+    const Vec3d lightPosition = light.position - run.cameraLocation;
+    const double invRadius = 1.0 / light.attenuationRadius;
+    Vec3d sum(0.0, 0.0, 0.0);
+    for (usize index = 0; index < data.vertices.Size() && index < weights.Size(); ++index) {
+        const Vec3d position = toTranslated.TransformPoint(PositionOf(data.vertices[index]));
+        const Vec3d toLight = lightPosition - position;
+        const double distSqr = Dot(toLight, toLight);
+        const double noL = math::Clamp(Dot(normal, toLight) / math::Sqrt(distSqr), 0.0, 1.0);
+        const double mask = math::Clamp(
+            1.0 - (distSqr * invRadius * invRadius) * (distSqr * invRadius * invRadius), 0.0, 1.0);
+        const double attenuation = mask * mask / (distSqr + 1.0);
+        const double weight = weights[index] * noL * attenuation / math::Pi<double>;
+        sum = Vec3d(sum.x + light.color.x * weight, sum.y + light.color.y * weight,
+                    sum.z + light.color.z * weight);
+    }
+
+    const double scale =
+        TranslucentVolumeSceneOpacity * TranslucentVolumeSceneDiffuse * run.preExposure;
+    return Vec3d(sum.x * scale, sum.y * scale, sum.z * scale);
+}
+
+// 픽셀 (x, y) 중심 광선이 plane 안쪽(UV 여유)에 맞으면 그 plane 번호와 translated 점·법선이다.
+bool TranslucentVolumeSceneHit(const TranslucentVolumeSceneReadback& run, int32 x, int32 y,
+                               uint32& planeIndex, Vec3d& hit, Vec3d& normal,
+                               Span<double> weights) noexcept {
+    const double ndcX = (x + 0.5) / TranslucentVolumeSceneSize * 2.0 - 1.0;
+    const double ndcY = 1.0 - (y + 0.5) / TranslucentVolumeSceneSize * 2.0;
+    const Vec4d nearClip = run.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+    const Vec4d midClip = run.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
+    const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w, nearClip.z / nearClip.w);
+    const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w, midClip.z / midClip.w);
+    const Vec3d origin = run.viewToTranslatedWorld.TransformPoint(nearView);
+    const Vec3d direction = run.viewToTranslatedWorld.TransformVector(midView - nearView);
+    const double frontSign = FrontSign();
+    for (uint32 index = 0; index < TranslucentVolumeScenePlanes; ++index) {
+        const Mat4d toTranslated =
+            TranslucentVolumeScenePlacements[index] * Mat4d::Translation(-run.cameraLocation);
+        const Mat4d inverse = toTranslated.TryInverse().Value();
+        double t = 1e300;
+        double u = 0.0;
+        double v = 0.0;
+        Vec3d faceNormal;
+        if (!IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
+                           inverse.TransformVector(direction), false, frontSign, t, u, v,
+                           &faceNormal, weights) ||
+            u < TranslucentVolumeSceneUvMargin || u > 1.0 - TranslucentVolumeSceneUvMargin ||
+            v < TranslucentVolumeSceneUvMargin || v > 1.0 - TranslucentVolumeSceneUvMargin) {
+            continue;
+        }
+
+        planeIndex = index;
+        hit = Vec3d(origin.x + direction.x * t, origin.y + direction.y * t,
+                    origin.z + direction.z * t);
+        // GPU 정점 법선과 같은 앞면 법선(IntersectMesh가 컬에 쓰는 면)이다.
+        normal = toTranslated.TransformVector(faceNormal).TryNormalize().Value();
+        return true;
+    }
+
+    return false;
+}
+
+Vec3d TranslucentVolumeSceneColor(const TranslucentVolumeSceneReadback& run, int32 x,
+                                  int32 y) noexcept {
+    uint16 halves[4];
+    platform::MemoryCopy(halves,
+                         run.color.Data() +
+                             (static_cast<usize>(y) * TranslucentVolumeSceneSize + x) * 4 *
+                                 sizeof(uint16),
+                         sizeof(halves));
+    return Vec3d(platform::PlatformMath::HalfToFloat(halves[0]),
+                 platform::PlatformMath::HalfToFloat(halves[1]),
+                 platform::PlatformMath::HalfToFloat(halves[2]));
+}
+
+// gpu와 cpu가 절대 + 상대(max(|cpu|, terms) — terms는 SH 항 크기) 오차 안인가다.
+bool TranslucentVolumeSceneClose(double gpu, double cpu, double terms = 0.0) noexcept {
+    const double difference = gpu > cpu ? gpu - cpu : cpu - gpu;
+    const double magnitude = math::Max(cpu < 0.0 ? -cpu : cpu, terms);
+    return difference <= TranslucentVolumeSceneAbsoluteTolerance +
+                             TranslucentVolumeSceneRelativeTolerance * magnitude;
+}
+
+void RunTranslucentVolumeScene(graphics::Device& device, Allocator& allocator,
+                               render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                               render::ShaderSet& projectShaders,
+                               const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                               const MaterialMesh& plane,
+                               Array<render::RenderHandle>& removals) noexcept {
+    if (!render::TranslucencyLightingVolumeSupported(device)) {
+        printf("    scene TV: translucency lighting volume storage is not supported; skipped\n");
+        return;
+    }
+
+    for (const TestMaterial material : TranslucentVolumeSceneMaterials) {
+        if (content.materials[static_cast<uint32>(material)] == nullptr) {
+            Check(false, "scene TV materials are cooked (M_TranslucentVolume*)");
+            return;
+        }
+    }
+
+    if (render::GetBuiltinMeshData(render::BuiltinMesh::Plane).vertices.Size() !=
+        TranslucentVolumeScenePlaneVertices) {
+        Check(false, "scene TV plane mesh has four vertices (PerVertex CPU interpolation)");
+        return;
+    }
+
+    const uint64 nullBindingsBefore = device.NullTextureBindings();
+    TranslucentVolumeSceneReadback still(allocator);
+    TranslucentVolumeSceneReadback jittered(allocator);
+    TranslucentVolumeSceneReadback forward(allocator);
+    RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, render::RenderPath::Deferred, 0.0f,
+                                 still);
+    RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, render::RenderPath::Deferred,
+                                 TranslucentVolumeSceneOffsetRadius, jittered);
+    RenderTranslucentVolumeScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                 content, plane, removals, render::RenderPath::ForwardPlus, 0.0f,
+                                 forward);
+    // 볼륨 조명 셰이더의 자원(볼륨 넷·파란 잡음)이 모두 묶였다(null 대체 없음 — 리뷰 1).
+    Check(device.NullTextureBindings() == nullBindingsBefore,
+          "scene TV binds every translucent volume resource (no null texture fallback)");
+    if (!still.ok || !jittered.ok || !forward.ok) {
+        return;
+    }
+
+    uint32 pixels[TranslucentVolumeScenePlanes] = {};
+    uint32 lit[TranslucentVolumeScenePlanes] = {};
+    uint32 forwardDifferent[TranslucentVolumeScenePlanes] = {};
+    uint32 forwardLit = 0;
+    uint32 bad = 0;
+    uint32 badJittered = 0;
+    uint32 jitterMoved = 0;
+    uint32 perVertexJitterBad = 0;
+    uint32 forwardVertexBad = 0;
+    uint32 printed = 0;
+    const double halfRadius = 0.5 * TranslucentVolumeSceneOffsetRadius;
+    const double step = 2.0 * halfRadius / (TranslucentVolumeSceneOffsetSteps - 1);
+    for (int32 y = 0; y < TranslucentVolumeSceneSize; ++y) {
+        for (int32 x = 0; x < TranslucentVolumeSceneSize; ++x) {
+            uint32 planeIndex = 0;
+            Vec3d hit;
+            Vec3d normal;
+            double weights[TranslucentVolumeScenePlaneVertices] = {};
+            if (!TranslucentVolumeSceneHit(
+                    still, x, y, planeIndex, hit, normal,
+                    Span<double>(weights, TranslucentVolumeScenePlaneVertices))) {
+                continue;
+            }
+
+            ++pixels[planeIndex];
+            Vec3d terms;
+            const Vec3d expected = TranslucentVolumeScenePixel(
+                still, planeIndex, hit, normal, Vec3d(0.0, 0.0, 0.0),
+                Span<const double>(weights, TranslucentVolumeScenePlaneVertices), &terms);
+            const Vec3d gpu = TranslucentVolumeSceneColor(still, x, y);
+            lit[planeIndex] += expected.x > 1.0e-3 ? 1u : 0u;
+            const bool close = TranslucentVolumeSceneClose(gpu.x, expected.x, terms.x) &&
+                               TranslucentVolumeSceneClose(gpu.y, expected.y, terms.y) &&
+                               TranslucentVolumeSceneClose(gpu.z, expected.z, terms.z);
+            if (!close) {
+                ++bad;
+                if (printed++ < TranslucentVolumeScenePrintedMismatches) {
+                    printf("    scene TV plane %u pixel (%d, %d): GPU (%.5f, %.5f, %.5f) CPU "
+                           "(%.5f, %.5f, %.5f)\n",
+                           planeIndex, x, y, gpu.x, gpu.y, gpu.z, expected.x, expected.y,
+                           expected.z);
+                }
+            }
+
+            // offset 반경 run: 5³ offset 상자의 CPU 값 범위 안이다(PerVertex plane은 offset이
+            // 없어 값 하나 — 반경 0 run과 같다).
+            const Vec3d moved = TranslucentVolumeSceneColor(jittered, x, y);
+            const uint32 steps = TranslucentVolumeScenePerVertex(planeIndex)
+                                     ? 1u
+                                     : TranslucentVolumeSceneOffsetSteps;
+            Vec3d low(1e300, 1e300, 1e300);
+            Vec3d high(-1e300, -1e300, -1e300);
+            for (uint32 i = 0; i < steps; ++i) {
+                for (uint32 j = 0; j < steps; ++j) {
+                    for (uint32 k = 0; k < steps; ++k) {
+                        const Vec3d offset(-halfRadius + step * i, -halfRadius + step * j,
+                                           -halfRadius + step * k);
+                        const Vec3d value = TranslucentVolumeScenePixel(
+                            jittered, planeIndex, hit, normal, offset,
+                            Span<const double>(weights, TranslucentVolumeScenePlaneVertices));
+                        low = Vec3d(math::Min(low.x, value.x), math::Min(low.y, value.y),
+                                    math::Min(low.z, value.z));
+                        high = Vec3d(math::Max(high.x, value.x), math::Max(high.y, value.y),
+                                     math::Max(high.z, value.z));
+                    }
+                }
+            }
+
+            const auto inside = [](double value, double lower, double upper,
+                                   double termSize) noexcept {
+                const double slack =
+                    TranslucentVolumeSceneAbsoluteTolerance +
+                    TranslucentVolumeSceneRelativeTolerance * math::Max(upper, termSize);
+                return value >= lower - slack && value <= upper + slack;
+            };
+            badJittered += inside(moved.x, low.x, high.x, terms.x) &&
+                                   inside(moved.y, low.y, high.y, terms.y) &&
+                                   inside(moved.z, low.z, high.z, terms.z)
+                               ? 0u
+                               : 1u;
+            if (TranslucentVolumeScenePerVertex(planeIndex)) {
+                perVertexJitterBad +=
+                    TranslucentVolumeSceneClose(moved.x, gpu.x, terms.x) &&
+                            TranslucentVolumeSceneClose(moved.y, gpu.y, terms.y) &&
+                            TranslucentVolumeSceneClose(moved.z, gpu.z, terms.z)
+                        ? 0u
+                        : 1u;
+            } else {
+                jitterMoved += TranslucentVolumeSceneClose(moved.x, gpu.x) ? 0u : 1u;
+            }
+
+            // Forward+ run: Forward 직접광으로 밝고 볼륨 값과 다르다.
+            const Vec3d forwardColor = TranslucentVolumeSceneColor(forward, x, y);
+            forwardLit += forwardColor.x > 1.0e-3 ? 1u : 0u;
+            forwardDifferent[planeIndex] +=
+                TranslucentVolumeSceneClose(forwardColor.x, gpu.x) ? 0u : 1u;
+            if (TranslucentVolumeScenePerVertex(planeIndex)) {
+                const Vec3d vertexForward = TranslucentVolumeSceneVertexForward(
+                    forward, planeIndex, normal,
+                    Span<const double>(weights, TranslucentVolumeScenePlaneVertices));
+                const bool vertexClose =
+                    TranslucentVolumeSceneClose(forwardColor.x, vertexForward.x) &&
+                    TranslucentVolumeSceneClose(forwardColor.y, vertexForward.y) &&
+                    TranslucentVolumeSceneClose(forwardColor.z, vertexForward.z);
+                if (!vertexClose) {
+                    ++forwardVertexBad;
+                    if (printed++ < TranslucentVolumeScenePrintedMismatches) {
+                        printf(
+                            "    scene TV Forward+ PerVertex plane %u pixel (%d, %d): GPU (%.5f, "
+                            "%.5f, %.5f) CPU (%.5f, %.5f, %.5f)\n",
+                            planeIndex, x, y, forwardColor.x, forwardColor.y, forwardColor.z,
+                            vertexForward.x, vertexForward.y, vertexForward.z);
+                    }
+                }
+            }
+        }
+    }
+
+    for (uint32 index = 0; index < TranslucentVolumeScenePlanes; ++index) {
+        printf("    scene TV plane %u: pixels %u lit %u, Forward+ different %u\n", index,
+               pixels[index], lit[index], forwardDifferent[index]);
+    }
+
+    printf("    scene TV: mismatches %u, offset run outside %u moved %u, PerVertex offset run "
+           "changed %u, Forward+ lit %u\n",
+           bad, badJittered, jitterMoved, perVertexJitterBad, forwardLit);
+    for (uint32 index = 0; index < TranslucentVolumeScenePlanes; ++index) {
+        Check(pixels[index] >= TranslucentVolumeSceneMinimumPixels,
+              "scene TV covers each plane with enough pixels");
+        Check(lit[index] * 2 >= pixels[index],
+              "scene TV volume lights at least half of each plane");
+        Check(forwardDifferent[index] > 0,
+              "scene TV Forward+ view lights each plane with forward lighting, not the volume");
+    }
+
+    Check(bad == 0, "scene TV Deferred plane pixels equal the CPU volume lighting");
+    Check(badJittered == 0,
+          "scene TV offset radius run pixels lie inside the CPU offset box range");
+    Check(jitterMoved > 0, "scene TV offset radius moves some pixels");
+    Check(forwardVertexBad == 0, "scene TV Forward+ PerVertex planes equal the CPU vertex "
+                                 "forward diffuse lighting (TLV6b2)");
+    Check(perVertexJitterBad == 0,
+          "scene TV PerVertex planes ignore the offset radius (vertex samples have no offset)");
+    Check(forwardLit > 0, "scene TV Forward+ planes are lit");
+}
+
+void RunTranslucencyVolumeMarkConsumeScenes(
+    graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+    const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& cube,
+    const MaterialMesh& plane, Array<render::RenderHandle>& removals) noexcept {
+    if (!render::TranslucencyLightingVolumeSupported(device) ||
+        !render::TranslucencyVolumeMarkSupported(device)) {
+        printf("    scene TM consume: pixel shader storage writes are not supported; skipped\n");
+        return;
+    }
+
+    TranslucencyVolumeConsumeReadback marked(allocator);
+    TranslucencyVolumeConsumeReadback unmarked(allocator);
+    TranslucencyVolumeConsumeReadback blurred(allocator);
+    RenderTranslucencyVolumeConsumeScene(device, allocator, handles, engineShaders, projectShaders,
+                                         slots, content, cube, plane, removals, true, false,
+                                         marked);
+    RenderTranslucencyVolumeConsumeScene(device, allocator, handles, engineShaders, projectShaders,
+                                         slots, content, cube, plane, removals, false, false,
+                                         unmarked);
+    RenderTranslucencyVolumeConsumeScene(device, allocator, handles, engineShaders, projectShaders,
+                                         slots, content, cube, plane, removals, true, true,
+                                         blurred);
+    if (!marked.ok || !unmarked.ok || !blurred.ok) {
+        return;
+    }
+
+    constexpr usize VoxelCount = static_cast<usize>(TranslucencyVolumeMarkSceneDim) *
+                                 TranslucencyVolumeMarkSceneDim * TranslucencyVolumeMarkSceneDim;
+    constexpr int32 Dim = TranslucencyVolumeMarkSceneDim;
+    const auto half = [](uint16 bits) noexcept {
+        return static_cast<double>(platform::PlatformMath::HalfToFloat(bits));
+    };
+    // A = B(표지 voxel — 장면 볼륨 허용 오차, 주입 순서가 달라 합 반올림이 다를 수 있다), A =
+    // 0(표지 밖 — 정확히). 표지 voxel·표지 밖 voxel 모두에 빛이 닿는가(B)도 센다.
+    uint32 markedCount = 0;
+    uint32 markedLit = 0;
+    uint32 unmarkedLit = 0;
+    uint32 badMarked = 0;
+    uint32 dilatedCount = 0;
+    uint32 notDilated = 0;
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        for (usize voxel = 0; voxel < VoxelCount; ++voxel) {
+            const bool on = marked.marks[cascade * VoxelCount + voxel] != 0;
+            const bool dilated = blurred.marks[cascade * VoxelCount + voxel] != 0;
+            markedCount += on ? 1u : 0u;
+            dilatedCount += dilated ? 1u : 0u;
+            notDilated += on && !dilated ? 1u : 0u;
+            bool lit = false;
+            bool bad = false;
+            for (uint32 kind = 0; kind < 2; ++kind) {
+                const usize base = ((cascade * 2 + kind) * VoxelCount + voxel) * 4;
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    const uint16 a = marked.volume[base + channel];
+                    const uint16 b = unmarked.volume[base + channel];
+                    lit = lit || half(b) != 0.0;
+                    const double difference = half(a) - half(b);
+                    const double magnitude = half(b) < 0.0 ? -half(b) : half(b);
+                    const double tolerance = TranslucencyVolumeSceneAbsoluteTolerance +
+                                             TranslucencyVolumeSceneRelativeTolerance * magnitude;
+                    bad = bad || (on ? (difference < 0.0 ? -difference : difference) > tolerance
+                                     : half(a) != 0.0);
+                }
+            }
+
+            markedLit += on && lit ? 1u : 0u;
+            unmarkedLit += !on && lit ? 1u : 0u;
+            badMarked += bad ? 1u : 0u;
+        }
+    }
+
+    // C = CPU 공간 필터(B 볼륨을 C 표지 밖 0으로 둔 값), C 표지 밖 0이다.
+    Array<Vec4d> source(allocator);
+    Check(source.TryResize(VoxelCount).IsOk(), "scene TM consume CPU filter source fits");
+    uint32 badBlurred = 0;
+    uint32 printed = 0;
+    for (uint32 volume = 0; volume < TranslucencyVolumeMarkConsumeVolumes && !source.IsEmpty();
+         ++volume) {
+        const uint32 cascade = volume / 2;
+        const uint32* marks = blurred.marks.Data() + cascade * VoxelCount;
+        const uint16* original = unmarked.volume.Data() + volume * VoxelCount * 4;
+        const uint16* result = blurred.volume.Data() + volume * VoxelCount * 4;
+        for (usize voxel = 0; voxel < VoxelCount; ++voxel) {
+            const uint16* texel = original + voxel * 4;
+            source[voxel] = marks[voxel] != 0 ? Vec4d(half(texel[0]), half(texel[1]),
+                                                      half(texel[2]), half(texel[3]))
+                                              : Vec4d(0.0, 0.0, 0.0, 0.0);
+        }
+
+        for (int32 z = 0; z < Dim; ++z) {
+            for (int32 y = 0; y < Dim; ++y) {
+                for (int32 x = 0; x < Dim; ++x) {
+                    const usize voxel = static_cast<usize>(x + Dim * (y + Dim * z));
+                    const Vec4d filtered = marks[voxel] != 0
+                                               ? render::TranslucencyVolumeSpatialFilterVoxel(
+                                                     source.View(), Dim, IntVec3(x, y, z))
+                                               : Vec4d(0.0, 0.0, 0.0, 0.0);
+                    const double expected[4] = {TranslucencyVolumeSceneHalf(filtered.x),
+                                                TranslucencyVolumeSceneHalf(filtered.y),
+                                                TranslucencyVolumeSceneHalf(filtered.z),
+                                                TranslucencyVolumeSceneHalf(filtered.w)};
+                    bool bad = false;
+                    for (uint32 channel = 0; channel < 4; ++channel) {
+                        const double value = half(result[voxel * 4 + channel]);
+                        const double difference = math::Abs(value - expected[channel]);
+                        bad = bad ||
+                              (marks[voxel] == 0
+                                   ? value != 0.0
+                                   : difference > TranslucencyVolumeSceneAbsoluteTolerance +
+                                                      TranslucencyVolumeSceneRelativeTolerance *
+                                                          math::Abs(expected[channel]));
+                    }
+
+                    if (bad && printed < TranslucencyVolumeScenePrintedMismatches) {
+                        ++printed;
+                        printf("    scene TM C volume %u voxel (%d, %d, %d): mark %u, (%.6g, %.6g, "
+                               "%.6g, %.6g) CPU (%.6g, %.6g, %.6g, %.6g)\n",
+                               volume, x, y, z, marks[voxel], half(result[voxel * 4]),
+                               half(result[voxel * 4 + 1]), half(result[voxel * 4 + 2]),
+                               half(result[voxel * 4 + 3]), expected[0], expected[1], expected[2],
+                               expected[3]);
+                    }
+
+                    badBlurred += bad ? 1u : 0u;
+                }
+            }
+        }
+    }
+
+    printf("    scene TM consume: A %u marked voxels (%u lit), %u lit voxels outside the marks, "
+           "C %u dilated marks, %u A/B mismatches, %u C mismatches\n",
+           markedCount, markedLit, unmarkedLit, dilatedCount, badMarked, badBlurred);
+    Check(markedLit > 0 && unmarkedLit > 0,
+          "scene TM consume lights marked and unmarked voxels (the marks restrict the batch)");
+    Check(badMarked == 0, "scene TM A (marks, no blur) equals B on the marked voxels and is zero "
+                          "outside the marks");
+    Check(notDilated == 0 && dilatedCount > markedCount,
+          "scene TM C consumes the dilated marks (a superset of the marks of A)");
+    Check(badBlurred == 0, "scene TM C (marks, blur) equals the CPU spatial filter of B inside the "
+                           "dilated marks and is zero outside");
 }
 
 // 장면 VO(보기 모드 재정의 — 42.5b절 RN6b)다: 안개·sky·반사 capture 없이 directional 광원 하나 아래
@@ -10641,6 +14361,8 @@ constexpr uint32 BurleyBufferExportCount = 3;
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
 constexpr const char* DeferredLightingPassLabel = "Renderer.DeferredLighting";
+// 반투명 조명 볼륨 pass 이름 앞부분이다(주입 52.6절 TLV2·blur 52.9절 TLV4a).
+constexpr const char* TranslucencyVolumePassPrefix = "Renderer.TranslucencyLightingVolume";
 // 반사 합성 pass(34.2절 RS10a — 조명 pass 바로 뒤)다.
 constexpr const char* ReflectionEnvironmentPassLabel = "Renderer.ReflectionEnvironment";
 constexpr const char* SubsurfaceRecombinePassLabel = "Renderer.SubsurfaceRecombine";
@@ -10867,9 +14589,19 @@ void ReadRecombinePassOrder(const render::RenderGraph& graph,
                 --previous;
             }
 
+            // 반사 합성과 조명 사이에는 반투명 조명 볼륨 주입·blur(52.6절 TLV2·52.9절 TLV4a —
+            // 직접광 바로 뒤)만 있다.
+            uint32 lit =
+                previous > 1 && graph.PassName(render::GraphPass{previous - 1}) == reflection
+                    ? previous - 1
+                    : 0;
+            while (lit > 0 && graph.PassName(render::GraphPass{lit - 1})
+                                  .StartsWith(StringView(TranslucencyVolumePassPrefix))) {
+                --lit;
+            }
+
             out.recombineAfterLighting =
-                previous > 1 && graph.PassName(render::GraphPass{previous - 1}) == reflection &&
-                graph.PassName(render::GraphPass{previous - 2}) == lighting;
+                lit > 0 && graph.PassName(render::GraphPass{lit - 1}) == lighting;
         } else if (name == atmosphere && recombineSeen) {
             out.atmosphereAfterRecombine = true;
         } else if (name == fog && out.atmosphereAfterRecombine) {
@@ -17878,7 +21610,19 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
     }
 
     const uint64 validationBefore = device.ValidationErrorCount();
-    render::RenderHandleTable handles(allocator);
+    // 렌더 자원 handle 표는 Inline 렌더 lane의 것이다: 장면 PK의 picking 결과가 lane readback
+    // (RendererGpu::PostEditorPickReadbacks)으로 온다(49.6절). 다른 장면은 이 표를 lane 없이 쓴다
+    // (Inline이라 이 스레드가 lane이다).
+    render::RenderLane lane(allocator, device);
+    render::RenderLaneConfig laneConfig;
+    laneConfig.mode = render::RenderLaneMode::Inline;
+    const bool laneStarted = lane.Start(laneConfig).IsOk();
+    Check(laneStarted, "the material scene inline render lane starts");
+    if (!laneStarted) {
+        return;
+    }
+
+    render::RenderHandleTable& handles = lane.Handles();
     Array<render::RenderHandle> removals(allocator);
     {
         render::EngineRenderResources resources(allocator);
@@ -18387,6 +22131,27 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
             }
 
+            // 장면 PK(편집 picking·선택 외곽선 — 49.6·49.8절 SP-RN2a·b·c): 선택·반투명 허용 끔·
+            // 선택 없음 run.
+            if (meshes && testContent) {
+                EditorPickSceneReadback pickRuns[] = {EditorPickSceneReadback(allocator),
+                                                      EditorPickSceneReadback(allocator),
+                                                      EditorPickSceneReadback(allocator)};
+                const EditorPickSceneMode pickModes[] = {EditorPickSceneMode::Selected,
+                                                         EditorPickSceneMode::NoTranslucent,
+                                                         EditorPickSceneMode::NoSelection};
+                static_assert(sizeof(pickRuns) / sizeof(pickRuns[0]) ==
+                              sizeof(pickModes) / sizeof(pickModes[0]));
+                for (usize index = 0; index < sizeof(pickModes) / sizeof(pickModes[0]); ++index) {
+                    RunEditorPickScene(device, allocator, lane, *resources.Shaders(),
+                                       *resources.ProjectShaders(),
+                                       cooked.Host().SharedConstantSlots(), content, cube, plane,
+                                       pickModes[index], removals, pickRuns[index]);
+                }
+
+                CheckEditorPickScene(pickRuns[0], pickRuns[1], pickRuns[2], allocator);
+            }
+
             // 장면 Y(볼륨 안개 — 40.5b절 VF2): 그림자 밖 열·그림자 속 열·끈 run·투명 판·구름
             // 그림자.
             if (meshes && testContent) {
@@ -18555,6 +22320,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckViewportTargetScene(viewportRun, &Check);
                 // 장면 lane 경로(41.6c절 RS14c): LaneSceneRenderer → SceneLaneRenderer = 직접 경로.
                 RunSceneLaneChecks(name, device, allocator, cooked.Host(), &Check);
+                // 장면 EX(노출 readback·자동 노출 전 배율 — 51.4.1절 PP1a).
+                RunExposureReadbackScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, removals);
             }
 
             // 장면 VM(편집 보기 모드 — 42.5a절 RN6a): Unlit = 확산 + 0.45·F0 + 발광, gamma만.
@@ -18577,6 +22346,41 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                   *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                   content, cube, removals, wireframeRun);
                 CheckWireframeScene(wireframeRun, &Check);
+                // 장면 IM(illuminance 계 stamp — 51.4.5절 PP1e4).
+                // run 둘: prepass 켬 + GBuffer D 없음(stamp PS 넷 대상), prepass 끔 + ClearCoat
+                // (GBuffer D — 다섯 대상).
+                const bool illuminancePrepass[] = {true, false};
+                const TestMaterial illuminanceMaterials[] = {TestMaterial::LitConstant,
+                                                             TestMaterial::ClearCoat};
+                for (usize run = 0; run < 2; ++run) {
+                    IlluminanceMeterSceneReadback illuminanceRun(allocator);
+                    RunIlluminanceMeterScene(device, allocator, handles, *resources.Shaders(),
+                                             *resources.ProjectShaders(),
+                                             cooked.Host().SharedConstantSlots(), content, cube,
+                                             removals, illuminancePrepass[run],
+                                             illuminanceMaterials[run], illuminanceRun);
+                    CheckIlluminanceMeterScene(illuminanceRun, &Check);
+                    Check(!illuminanceRun.present ||
+                              illuminanceRun.gbufferDPresent == !illuminancePrepass[run],
+                          "scene IM runs bind GBuffer D only for the clear coat box");
+                }
+
+                // 장면 TL(반투명 조명 볼륨 temporal·ambient cubemap — 52.10절 TLV5a).
+                RunTranslucencyVolumeTemporalScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals);
+                // 장면 TM(반투명 조명 볼륨 voxel 표지 — 52.11절 TLV5b2).
+                RunTranslucencyVolumeMarkScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
+                // 장면 TM 표지 소비(52.11절 TLV5b3 — 설정 A·B·C 볼륨 대조).
+                RunTranslucencyVolumeMarkConsumeScenes(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
+                // 장면 TV(볼륨 조명 반투명 — 52.12절 TLV6a).
+                RunTranslucentVolumeScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, plane, removals);
                 // 장면 PR(Project 집합 교체 — MaterialSystem 11.6절 MDS-3 세부).
                 RunProjectSwapScene(device, allocator, handles, *resources.Shaders(),
                                     *resources.ProjectShaders(), cooked.Host(),
@@ -19065,6 +22869,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
     for (const render::RenderHandle handle : removals) {
         Check(handles.Remove(handle).IsOk(), "retired handles are removed after the GPU finishes");
     }
+
+    const usize liveHandles = handles.Count();
+    const bool laneShut = lane.Shutdown().IsOk();
+    printf("    material scene lane: %llu live handles at shutdown\n",
+           static_cast<unsigned long long>(liveHandles));
+    Check(laneShut, "the material scene render lane shuts down with no live handles");
 
     Check(device.ValidationErrorCount() == validationBefore,
           "no validation errors from the material scene");

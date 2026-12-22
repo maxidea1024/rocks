@@ -1,0 +1,45 @@
+// 반투명 조명 볼륨 공간 필터 CS다(엔진 셰이더 타입 TranslucencyLightingVolumeFilterCompute — Docs/Design/Renderer 52.9절
+// TLV4a, UE TranslucentLightingShaders.usf FilterTranslucentVolumeCS USE_SPATIAL_FILTER 1·USE_TEMPORAL_FILTER 0·
+// INJECT_MEGALIGHTS 0 — USE_MARK_TEXTURE는 퍼뮤테이션 TRANSLUCENCY_VOLUME_MARK_TEXTURE, 52.11절 TLV5b3). voxel 중심 UV에서 ±0.5 texel 떨어진 여덟 자리의 trilinear 표본(bilinear clamp
+// 샘플러 — 표본 하나가 이웃 2³ texel 평균) 평균을 새 텍스처에 쓴다. C++ 쪽은 Renderer/TranslucencyLightingVolumeGpu.h
+// AddTranslucencyLightingVolumeFilterPasses, CPU 참조는 Renderer/TranslucencyLightingVolume.h
+// TranslucencyVolumeSpatialFilterVoxel이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeFilterParameters.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeFilterConstants.rsh"
+
+// UE 표본 순서다((1,1,1)·(−1,1,1)·(1,−1,1)·(−1,−1,1)·(1,1,−1)·(−1,1,−1)·(1,−1,−1)·(−1,−1,−1)).
+static const float3 TranslucencyVolumeFilterTaps[8] = {
+    float3(1.0, 1.0, 1.0),   float3(-1.0, 1.0, 1.0),   float3(1.0, -1.0, 1.0),   float3(-1.0, -1.0, 1.0),
+    float3(1.0, 1.0, -1.0),  float3(-1.0, 1.0, -1.0),  float3(1.0, -1.0, -1.0),  float3(-1.0, -1.0, -1.0)};
+
+[numthreads(4, 4, 4)]
+void TranslucencyLightingVolumeFilterCompute(uint3 coord : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    uint depth;
+    ambientTarget.GetDimensions(width, height, depth);
+    if (all(coord < uint3(width, height, depth))) {
+#if TRANSLUCENCY_VOLUME_MARK_TEXTURE
+        // 표지 없는 voxel은 비운다(52.11절 TLV5b3 — UE USE_MARK_TEXTURE "Skip empty voxels").
+        if (filterMarks.Load(int4(int3(coord), 0)) == 0u) {
+            ambientTarget[coord] = float4(0.0, 0.0, 0.0, 0.0);
+            directionalTarget[coord] = float4(0.0, 0.0, 0.0, 0.0);
+            return;
+        }
+#endif
+
+        const float texelSize = TranslucencyLightingVolumeFilterRoot.filterControl.x;
+        const float3 volumeUv = (float3(coord) + 0.5) * texelSize;
+        float4 ambient = float4(0.0, 0.0, 0.0, 0.0);
+        float4 directional = float4(0.0, 0.0, 0.0, 0.0);
+        [unroll] for (uint tap = 0u; tap < 8u; ++tap) {
+            const float3 uv = volumeUv + 0.5 * texelSize * TranslucencyVolumeFilterTaps[tap];
+            ambient += filterAmbient.SampleLevel(filterAmbientSampler, uv, 0.0);
+            directional += filterDirectional.SampleLevel(filterDirectionalSampler, uv, 0.0);
+        }
+
+        ambientTarget[coord] = ambient * (1.0 / 8.0);
+        directionalTarget[coord] = directional * (1.0 / 8.0);
+    }
+}

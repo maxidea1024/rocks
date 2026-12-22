@@ -1055,11 +1055,17 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
                 passName, resource.name));
         }
 
-        if (graphics::HasAnyAccess(access.access, forbidden)) {
+        // Raster pass의 텍스처 UavGraphics는 PS storage image다(RenderBase 개정 93). 버퍼 UAV와
+        // UavCompute는 그대로 compute만이다.
+        const ResourceAccess allowedHere = raster && access.kind == GraphResourceKind::Texture
+                                               ? ResourceAccess::UavGraphics
+                                               : ResourceAccess::Unknown;
+        if (graphics::HasAnyAccess(access.access, forbidden & ~allowedHere)) {
             if (raster && graphics::HasAnyAccess(access.access, graphics::UavAccessMask)) {
                 return rollback(RecordGraphError(
                     state, ErrorCode::InvalidArgument, true,
-                    "raster pass '{}' declares UAV access {} to '{}'; UAVs are compute only",
+                    "raster pass '{}' declares UAV access {} to '{}'; raster passes write UAVs "
+                    "only as textures with UavGraphics (pixel shader storage images)",
                     passName, StringView(accessName), resource.name));
             }
 

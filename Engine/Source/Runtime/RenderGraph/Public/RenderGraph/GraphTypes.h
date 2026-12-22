@@ -101,8 +101,8 @@ struct GraphPass {
 // pass 종류다(UE ERDGPassFlags의 Raster·Compute·AsyncCompute·Copy). 종류가 허용하는 접근이 다르다:
 // - Raster: attachment(GraphPassAccesses::RenderTarget·ColorTarget·DepthTarget) 또는 스왑체인
 //   타깃(SwapChainTarget, 같은 스왑체인의 pass들은 백버퍼 하나를 함께 쓴다)이 있어야 한다. 셰이더
-//   읽기는 SrvGraphics·Constant·VertexOrIndex·IndirectArgs. UAV는 검증 오류다(셰이더 시스템 7.2절
-//   4항: UAV는 compute만).
+//   읽기는 SrvGraphics·Constant·VertexOrIndex·IndirectArgs. UAV는 텍스처 UavGraphics(PS storage
+//   image — 셰이더 시스템 7.2절 13항, RenderBase 개정 93)만이고 버퍼 UAV·UavCompute는 검증 오류다.
 // - Compute: SRV·UAV·Constant·IndirectArgs. 렌더 타깃 없음(열린 기록이 없으면 attachment 없는
 //   기록을 연다).
 // - Copy: CopySource·CopyDestination만(그래픽 pipe, 기록은 Compute와 같다).

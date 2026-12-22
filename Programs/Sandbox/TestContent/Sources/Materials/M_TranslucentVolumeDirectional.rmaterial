@@ -1,0 +1,103 @@
+// Renderer TLV6a self-test material (Docs/Design/Renderer 52.12): DefaultLit, Translucent, one-sided, base color (0.6, 0.6, 0.6), opacity = constant 0.5, translucency lighting Volumetric Directional (directional intensity 1). Translucency pass Before DOF.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.translucency.lightingMode": "VolumetricDirectional",
+    "traits.translucency.pass": "BeforeDepthOfField",
+    "traits.blendMode": "Translucent",
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0f60-0002-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0f60-0002-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0f60-0002-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0f60-0002-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0f60-0002-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.6,
+                  "b": 0.6,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0f60-0002-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0f60-0002-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0f60-0002-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0f60-0002-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0f60-0002-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0f60-0002-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0f60-0002-000000000002",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -119,4 +119,26 @@ ROCKS_RENDERER_API uint32 BuildSimpleElementVertices(const RenderView& view,
                                                      uint32 maxVertices,
                                                      SimpleElementViewVertices& out) noexcept;
 
+// 편집 hit proxy 정점 생성 결과다(49.8절 SP-RN2c): 정점 상한·할당 실패로 뺀 요소 수, id가 범위
+// 밖([1, EditorPickMaxElementProxies] 밖)이라 뺀 요소 수(호출자가 Warning), 그린 요소의 최대
+// id(모음 CS 가상 행 수 — 없으면 0)다.
+struct SimpleElementHitProxyBuild {
+    uint32 dropped = 0;
+    uint32 outOfRange = 0;
+    uint32 maxElementId = 0;
+};
+
+// hitProxy가 0이 아닌 요소만 편집 hit proxy 정점으로 out 뒤에 붙인다(49.8절 SP-RN2c — UE
+// FBatchedElements::Draw(bHitTesting)). 색 칸은 id | EditorPickElementMarker(R = 하위 byte)이고
+// 투영은 jitter 없는 행렬, pixelSize는 hit proxy 대상 크기다. 나머지 규칙(수집·view·상한)은
+// BuildSimpleElementVertices와 같다.
+//
+// 사용 예(렌더러 — picking 요청이 있는 편집 view):
+//   const SimpleElementHitProxyBuild built = BuildSimpleElementHitProxyVertices(
+//       view, packet.simpleElements, EditorPickOutputSize(view), allCollections, maxVertices,
+//       result.hitProxyElements);
+ROCKS_RENDERER_API SimpleElementHitProxyBuild BuildSimpleElementHitProxyVertices(
+    const RenderView& view, Span<const RenderSimpleElementSet> sets, IntVec2 pixelSize,
+    uint32 collectionMask, uint32 maxVertices, SimpleElementViewVertices& out) noexcept;
+
 } // namespace rocks::render

@@ -129,6 +129,7 @@ void D3D11Device::EndNativeCommands() noexcept {
     inputsDirty_ = false;
     // FinishCommandList가 OM attachment도 풀었다. 다음 그리기가 다시 묶는다.
     targetsUnbound_ = target_.colorCount != 0 || !target_.depth.IsNull();
+    pixelUavsBound_ = false;
     // 그리기별 상수 버퍼(b13)와 그 내용도 다시 건다(동적 버퍼 내용은 새 기록에서 DISCARD 전까지
     // 정해지지 않는다 — 값은 SetDrawConstants가 준 그대로).
     ID3D11DeviceContext* context = deferred_.Get();

@@ -834,6 +834,12 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // SubsurfaceProfile 산란은 설정 render.subsurface.enable·scale이다(32.6.13절 RS9b2b).
     out.subsurfaceEnable = render::SubsurfaceEnableSetting();
     out.subsurfaceScale = render::SubsurfaceScaleSetting();
+    // 게임 화면 view의 노출 전 배율은 직전 노출로 정한다(Docs/Design/Renderer 51.4.1절 PP1a — UE
+    // 실제 view), 고정값은 설정 render.eye_adaptation.pre_exposure_override다.
+    out.preExposureMode = render::PreExposureMode::Automatic;
+    out.preExposureOverride = render::PreExposureOverrideSetting();
+    // 노출 설정(51.4.6절 PP1f1·PP1f2 — render.eye_adaptation.*·render.auto_exposure.*)이다.
+    render::FillViewExposureSettings(out.exposureSettings);
     // 산란 해상도·passthrough 문턱은 설정
     // render.subsurface.half_res·subpixel_threshold다(32.8.3절).
     out.subsurfaceHalfRes = render::SubsurfaceHalfResSetting();

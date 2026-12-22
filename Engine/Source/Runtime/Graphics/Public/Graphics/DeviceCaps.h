@@ -208,8 +208,9 @@ struct DeviceFeatures {
     // 거짓이다.
     bool srgbPairView = false;
     // VS·PS가 storage 자원에 쓸 수 있다(Vulkan vertexPipelineStoresAndAtomics·
-    // fragmentStoresAndAtomics, D3D11·D3D12는 PS 늘 참·VS는 FL 11.1 이상, OpenGL ES는 단계별
-    // storage 한도가 0보다 클 때). 형식 정의는 UAV를 CS만 쓰므로 판단용으로만 공개한다.
+    // fragmentStoresAndAtomics, D3D11·D3D12는 PS 늘 참·VS는 FL 11.1 이상, OpenGL ES는 VS가 단계
+    // storage 한도가 0보다 클 때·PS가 PS image 한도가 0보다 클 때 — PS 쓰기는 형식 기능
+    // pixelStorage의 storage image만이다).
     bool vertexStores = false;
     bool pixelStores = false;
     // 셰이더가 확장 storage image 형식(rg16f·r16f·r8·rg8·r16 등 — Vulkan

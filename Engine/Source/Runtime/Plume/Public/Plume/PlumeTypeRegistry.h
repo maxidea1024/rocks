@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Plume/PlumeStructOptions.h>
 #include <Plume/PlumeTypeId.h>
 #include <Plume/PlumeTypeLayout.h>
 
@@ -51,12 +52,14 @@ public:
     // 사용자 단순 struct를 등록한다. 성분은 하나 이상이고 이름이 서로 달라야 하며, 타입은
     // Numeric·Enum·Struct만 된다. 값 layout은 성분을 선언 순서로 자연 정렬해 놓고 크기를 4의
     // 배수로 올린다. 성분 struct는 펼친다. 같은 이름이 같은 정의로 이미 있으면 그 번호를 돌려준다
-    // (값·성분 이름 비교도 ASCII 대소문자 무시). position 성분은 시뮬레이션 공간 float 3개로 펼치며
-    // 저장소의 LWC tile 재계산 대상이 아니다(데이터셋 position 속성과 같다 — 5.8.1절).
+    // (값·성분 이름 비교도 ASCII 대소문자 무시, options도 같아야 한다). position 성분은 시뮬레이션
+    // 공간 float 3개로 펼치며 저장소의 LWC tile 재계산 대상이 아니다(데이터셋 position 속성과 같다
+    // — 5.8.1절). options는 PlumeStructOptions(clearEachFrame 등)다.
     // 오류: InvalidArgument(빈 이름·성분 없음·이름 중복·금지 성분 타입·값 크기 65535 byte 초과),
-    // AlreadyExists, CapacityExceeded, OutOfMemory.
+    // AlreadyExists(options만 다른 재등록 포함), CapacityExceeded, OutOfMemory.
     static Result<PlumeTypeId> RegisterStruct(StringView name,
-                                              Span<const PlumeStructMember> members) noexcept;
+                                              Span<const PlumeStructMember> members,
+                                              PlumeStructOptions options = {}) noexcept;
 
     // 이름으로 찾는다(ASCII 대소문자 무시). 엔진 타입(PlumeEngineTypes.h·PlumeLibraryEnums.h)은
     // 처음 찾을 때 RegisterPlumeEngineTypes로 한꺼번에 등록한다.
@@ -75,6 +78,10 @@ public:
 
     // struct 성분 목록이다(사용자 struct가 아니면 빈 Span).
     static Span<const PlumeStructMember> StructMembers(PlumeTypeId type) noexcept;
+
+    // clearEachFrame으로 등록한 struct인가(PlumeStructOptions — 그 밖의 타입·등록되지 않은
+    // 번호는 거짓). 컴파일러가 갱신 단계 입력 읽기에서 본다.
+    static bool ClearsEachFrame(PlumeTypeId type) noexcept;
 };
 
 } // namespace rocks

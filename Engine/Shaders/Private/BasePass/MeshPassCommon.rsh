@@ -50,6 +50,17 @@ VertexInputVaryings MeshPassMaterialVertex(VertexInputAttributes input, uint ins
     return VertexInputGetVaryings(input, intermediates, result, translated, GpuSceneClipPosition(translated));
 }
 
+// 머티리얼 VS의 픽셀 입력 전체와 정점 world 법선이다(UE VertexParameters.TangentToWorld[2] — 정점 조명, Renderer
+// 52.12절 TLV6b2).
+VertexInputVaryings MeshPassMaterialVertexWithNormal(VertexInputAttributes input, uint instanceId,
+                                                     out float3 worldNormal) {
+    const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
+    MaterialVertexResult result;
+    const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
+    worldNormal = VertexInputGetWorldNormal(intermediates);
+    return VertexInputGetVaryings(input, intermediates, result, translated, GpuSceneClipPosition(translated));
+}
+
 // 머티리얼 VS의 clip 위치만이다(픽셀 셰이더가 머티리얼 값을 읽지 않는 depth — UE TDepthOnlyVS의 위치 전용 출력).
 float4 MeshPassMaterialClipPosition(VertexInputAttributes input, uint instanceId) {
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);

@@ -134,7 +134,7 @@ TEST(Plume_RegisterEnum) {
     const PlumeEnumValue changed[] = {{"Off", 0}, {"Low", 2}, {"High", 7}};
     CHECK(PlumeTypeRegistry::RegisterEnum("PlumeTestQuality", changed).Error() ==
           ErrorCode::AlreadyExists);
-    // 숨김 표지도 정의다(UE UMETA(Hidden)) — 다르면 다른 정의다.
+    // 숨김 마커도 정의다(UE UMETA(Hidden)) — 다르면 다른 정의다.
     CHECK(!stored[0].hidden);
     const PlumeEnumValue hidden[] = {{"Off", 0}, {"Low", 1}, {"High", 7, true}};
     CHECK(PlumeTypeRegistry::RegisterEnum("PlumeTestQuality", hidden).Error() ==
@@ -212,6 +212,35 @@ TEST(Plume_RegisterStructFlattensMembers) {
     // 같은 이름의 enum이 있으면 struct로 등록할 수 없다.
     CHECK(PlumeTypeRegistry::RegisterStruct("PlumeTestHitKind", hitMembers).Error() ==
           ErrorCode::AlreadyExists);
+}
+
+TEST(Plume_RegisterStructClearEachFrame) {
+    // clearEachFrame 마커는 같은 정의 판정에 든다: 마커까지 같으면 같은 번호, 마커만 다르면
+    // AlreadyExists다. ClearsEachFrame은 마커 있는 struct만 참이다(06.12.23절 PUD124).
+    const PlumeStructMember members[] = {{"Count", PlumeTypes::Int}, {"Dt", PlumeTypes::Float}};
+    PlumeStructOptions cleared;
+    cleared.clearEachFrame = true;
+    auto info = PlumeTypeRegistry::RegisterStruct("PlumeTestClearInfo", members, cleared);
+    REQUIRE(static_cast<bool>(info));
+    CHECK(PlumeTypeRegistry::ClearsEachFrame(info.Value()));
+    auto again = PlumeTypeRegistry::RegisterStruct("PlumeTestClearInfo", members, cleared);
+    REQUIRE(static_cast<bool>(again));
+    CHECK(again.Value() == info.Value());
+    CHECK(PlumeTypeRegistry::RegisterStruct("PlumeTestClearInfo", members).Error() ==
+          ErrorCode::AlreadyExists);
+
+    auto kept = PlumeTypeRegistry::RegisterStruct("PlumeTestKeptInfo", members);
+    REQUIRE(static_cast<bool>(kept));
+    CHECK(!PlumeTypeRegistry::ClearsEachFrame(kept.Value()));
+    CHECK(PlumeTypeRegistry::RegisterStruct("PlumeTestKeptInfo", members, cleared).Error() ==
+          ErrorCode::AlreadyExists);
+
+    const PlumeEnumValue kinds[] = {{"A", 0}};
+    auto kind = PlumeTypeRegistry::RegisterEnum("PlumeTestClearKind", kinds);
+    REQUIRE(static_cast<bool>(kind));
+    CHECK(!PlumeTypeRegistry::ClearsEachFrame(kind.Value()));
+    CHECK(!PlumeTypeRegistry::ClearsEachFrame(PlumeTypes::Float));
+    CHECK(!PlumeTypeRegistry::ClearsEachFrame(PlumeTypeId{}));
 }
 
 TEST(Plume_RegisterStructRejectsForbiddenMembers) {

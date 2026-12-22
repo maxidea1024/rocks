@@ -47,6 +47,9 @@ struct RenderSimpleLine {
     Vec3d end;
     uint32 color = 0;
     float thickness = 0.0f;
+    // 편집 hit proxy id(49.8절 SP-RN2c — UE PDI SetHitProxy)다. 0은 없음(hit proxy pass에 그리지
+    // 않는다), 아니면 packet 안에서 호스트가 정한 [1, EditorPickMaxElementProxies] id다.
+    uint32 hitProxy = 0;
 };
 
 // 점 하나다(위치 world cm, 색, 크기 — 화면 픽셀 정사각형 한 변, 1 이상).
@@ -54,6 +57,9 @@ struct RenderSimplePoint {
     Vec3d position;
     uint32 color = 0;
     float size = 1.0f;
+    // 편집 hit proxy id(49.8절 SP-RN2c — UE PDI SetHitProxy)다. 0은 없음(hit proxy pass에 그리지
+    // 않는다), 아니면 packet 안에서 호스트가 정한 [1, EditorPickMaxElementProxies] id다.
+    uint32 hitProxy = 0;
 };
 
 // 삼각형 하나다(39.5d절 RS13d1 — 디버그 메시, UE DrawDebugMesh·DrawDebugSolidBox): world 꼭짓점
@@ -63,6 +69,9 @@ struct RenderSimpleTriangle {
     Vec3d b;
     Vec3d c;
     uint32 color = 0;
+    // 편집 hit proxy id(49.8절 SP-RN2c — UE PDI SetHitProxy)다. 0은 없음(hit proxy pass에 그리지
+    // 않는다), 아니면 packet 안에서 호스트가 정한 [1, EditorPickMaxElementProxies] id다.
+    uint32 hitProxy = 0;
 };
 
 // sprite 하나다(39.5c절 RS13c·39.5c2절 RS13c2 — UE DrawSprite·SE_BLEND_Masked): 위치 world cm,
@@ -80,6 +89,9 @@ struct RenderSimpleSprite {
     float sizeY = 1.0f;
     uint32 color = 0xFFFF'FFFFu;
     float maskReference = 0.5f;
+    // 편집 hit proxy id(49.8절 SP-RN2c — UE PDI SetHitProxy)다. 0은 없음(hit proxy pass에 그리지
+    // 않는다), 아니면 packet 안에서 호스트가 정한 [1, EditorPickMaxElementProxies] id다.
+    uint32 hitProxy = 0;
 };
 
 // 집합 하나다. view가 null이면 packet의 모든 view에 그린다.
