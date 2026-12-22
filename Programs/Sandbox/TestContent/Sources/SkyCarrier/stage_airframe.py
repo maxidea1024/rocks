@@ -79,12 +79,22 @@ def edges():
     return p
 
 
+def duct_shape(x, y, r):
+    """Scale, top, lower skin and exit height of a duct."""
+    k = r / 7.2
+    low = min(under(x + a * r, abs(y) + b * r) for a in (-1, 0, 1) for b in (-1, 0, 1) if a * b == 0)
+    return k, upper(abs(y)), low, low - 3.6 * k
+
+
+def rotor_levels(x, y, r):
+    """Heights of the upper and lower rotor and the scale of both."""
+    k, top, _, exit_z = duct_shape(x, y, r)
+    return top - 1.9 * k, exit_z + 4.2 * k, r / ROTOR_RADIUS * .985
+
+
 def duct(p, x, y, r):
     """Fan duct: bell-mouth intake, armoured faceted shroud, guard beams above, swept stators below."""
-    k = r / 7.2
-    top = upper(abs(y))
-    low = min(under(x + a * r, abs(y) + b * r) for a in (-1, 0, 1) for b in (-1, 0, 1) if a * b == 0)
-    exit_z = low - 3.6 * k
+    k, top, low, exit_z = duct_shape(x, y, r)
     at = (x, y, 0)
     p.lathe(at, [(r * .97, exit_z), (r * .95, exit_z + 1.6 * k), (r, exit_z + 3.2 * k), (r, top - .6 * k), (r + .22 * k, top + .15 * k), (r + .75 * k, top + .62 * k),
                  (r + 1.35 * k, top + .55 * k), (r + 1.75 * k, top + .10), (r + 1.8 * k, top - 1.5)], "BareMetal", 96)
@@ -118,7 +128,7 @@ def duct(p, x, y, r):
         c = turn @ Vector(((hub + r) / 2, 0, 0))
         p.box((x + c.x, y + c.y, exit_z + 1.9 * k), (r - hub, .16 * k, 1.5 * k), "BareMetal", .05 * k, turn @ Matrix.Rotation(.22, 3, "X"))
     p.lathe(at, [(hub * .9, exit_z + 2.9 * k), (hub, exit_z + 2.6 * k), (hub, exit_z + 1.1 * k), (hub * .7, exit_z + .2 * k), (.02, exit_z - .55 * k)], "HullDark", 48)
-    duct.levels[(x, y)] = (top - 1.9 * k, exit_z + 4.2 * k, r / ROTOR_RADIUS * .985)
+    duct.levels[(x, y)] = rotor_levels(x, y, r)
 
 
 duct.levels = {}

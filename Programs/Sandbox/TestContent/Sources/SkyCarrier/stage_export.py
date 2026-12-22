@@ -1,6 +1,7 @@
 """Exports each asset as its own GLB (one mesh per file, origin at zero, metres, tangents included).
 
-Aircraft and rotors are never part of the carrier mesh: scenes place and animate them.
+Aircraft and rotors are never part of the carrier mesh: scenes place and animate them. Rotor files carry named material
+slots but no images: scenes give the slots the materials imported with the carrier or the aircraft.
 """
 import pathlib
 import bmesh
@@ -22,7 +23,7 @@ def clean(mesh):
         print(mesh.name, "had invalid geometry, repaired")
 
 
-def write(name, objects):
+def write(name, objects, images=True):
     copies = []
     for o in objects:
         c = bpy.data.objects.new(name, o.data.copy())
@@ -48,7 +49,7 @@ def write(name, objects):
     OUT.mkdir(exist_ok=True)
     path = OUT / f"{name}.glb"
     bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", use_selection=True, export_apply=True, export_tangents=True,
-                              export_vertex_color="ACTIVE", export_all_vertex_colors=False,
+                              export_image_format="AUTO" if images else "NONE", export_vertex_color="ACTIVE", export_all_vertex_colors=False,
                               export_yup=True, export_animations=False, export_cameras=False, export_lights=False)
     for m, worn, bsdf in plain:
         m.node_tree.links.new(next(s for s in worn.outputs if s.type == "RGBA"), bsdf.inputs["Base Color"])
@@ -61,8 +62,8 @@ def write(name, objects):
 def steps():
     write("SM_SkyCarrier", list(bpy.data.collections["SkyCarrier"].objects)); yield
     for name in ("SM_LiftFan_Upper", "SM_LiftFan_Lower"):
-        write(name, [bpy.data.objects[name]]); yield
+        write(name, [bpy.data.objects[name]], images=False); yield
     write("SM_CarrierFighter", [bpy.data.objects["SM_CarrierFighter"]]); yield
     import stage_drones
     for name in stage_drones.ASSETS:
-        write(name, [bpy.data.objects[name]]); yield
+        write(name, [bpy.data.objects[name]], images=not name.endswith(("_Propeller", "_Rotor"))); yield

@@ -28,7 +28,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour]
 - 덕트와 주기 위치의 정본은 Blender 스크립트다. 배치 표는 `make_carrier_layout.py`가 생성 헤더 `SkyCarrierLayout.h`로 내보내며 손으로 고치지 않는다.
 - 회전하는 부품(팬·프로펠러·로터)의 GLB에는 텍스처를 넣지 않고, 본체를 임포트해 생긴 머티리얼을 배치할 때 지정한다. 같은 텍스처를 여러 벌 저장하지 않기 위해서다.
 - 임포트는 `Programs/Sandbox/TestContent/Sources/SkyCarrier/import_carrier.sh`가 고정 에셋 id로 한다. 같은 입력을 다시 돌리면 같은 결과가 나온다.
-- 임포트한 텍스처의 압축, 최대 크기, 저장소에 넣을 용량은 첫 임포트에서 잰 뒤 이 절에 적고 정한다. GLB 여덟 개는 합쳐 약 245 MB라 그대로 커밋하지 않는다.
+- 임포트한 텍스처의 압축, 최대 크기, 저장소에 넣을 용량은 첫 임포트에서 잰 뒤 이 절에 적고 정한다. GLB 여덟 개는 합쳐 약 187 MB(회전 부품 넷은 0.6 MB)라 그대로 커밋하지 않는다.
 
 ## 장면
 
