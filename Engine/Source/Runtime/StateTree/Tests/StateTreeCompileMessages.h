@@ -281,4 +281,12 @@ inline constexpr const char* DelegateTransitionTemplate =
 inline constexpr const char* DelegateTransitionPathTemplate =
     "State Tree ({Asset}) {Where}: only the delegate listener of a transition can be bound";
 
+// 연결 상태의 매개변수 진단이다(Docs/Design/StateTree 10.9절, SR4c2a).
+inline constexpr const char* ParameterOverrideTemplate =
+    "State Tree ({Asset}) state ({State}) parameter override {Id} does not match subtree "
+    "'{Target}'. The default value is used";
+inline constexpr const char* SubtreeParametersBoundTemplate =
+    "State Tree ({Asset}) state ({State}) parameters: subtree parameters can't be bound, the "
+    "linked state provides them";
+
 } // namespace rocks::state_tree_test

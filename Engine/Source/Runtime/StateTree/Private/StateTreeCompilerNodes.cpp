@@ -196,6 +196,84 @@ Result<PropertyBag> StateTreeCompiler::CopyParameters(const PropertyBag& paramet
     return parameters.TryClone(allocator_);
 }
 
+Result<PropertyBag> StateTreeCompiler::MakeStateParameters(uint16 stateIndex) noexcept {
+    const StateTreeState& state = *stateBuilds_[stateIndex].source.object;
+    auto own = CopyParameters(state.parameters, state.parametersId, stateIndex);
+    const StateTreeStateHandle linked = template_->states_[stateIndex].linkedState;
+    if (!own || !linked.IsValid()) {
+        return own;
+    }
+
+    // 서술은 늘 Subtree의 것이다(편집기가 parameters를 늦게 고쳐도 배치가 어긋나지 않는다).
+    auto made = stateBuilds_[linked.index].source.object->parameters.TryClone(allocator_);
+    if (!made) {
+        return made;
+    }
+
+    auto applied = ApplyParameterOverrides(stateIndex, own.Value(), made.Value());
+    return applied ? Move(made) : Result<PropertyBag>::Failure(applied.Error());
+}
+
+Result<void> StateTreeCompiler::ApplyParameterOverrides(uint16 stateIndex, PropertyBag& values,
+                                                        PropertyBag& parameters) noexcept {
+    const StateTreeState& state = *stateBuilds_[stateIndex].source.object;
+    Array<PropertyBagPropertyDesc> descs(allocator_);
+    Array<Guid> skipped(allocator_);
+    for (const Guid& id : state.parameterOverrides.View()) {
+        bool repeated = false;
+        for (const PropertyBagPropertyDesc& kept : descs.View()) {
+            repeated = repeated || kept.id == id;
+        }
+
+        for (const Guid& other : skipped.View()) {
+            repeated = repeated || other == id;
+        }
+
+        if (repeated) {
+            continue;
+        }
+
+        const PropertyBagPropertyDesc* desc = values.FindDescById(id);
+        if (desc == nullptr || parameters.FindDescById(id) == nullptr) {
+            if (auto pushed = skipped.TryPushBack(id); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        PropertyBagPropertyDesc copy(allocator_);
+        if (auto copied = copy.TryCopyFrom(*desc); !copied) {
+            return copied;
+        }
+
+        if (auto pushed = descs.TryPushBack(Move(copy)); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (!descs.IsEmpty()) {
+        // 바꾼 값만 남긴 묶음에서 옮긴다.
+        if (auto kept = values.MigrateTo(assets_.Types(), allocator_, descs.View()); !kept) {
+            return kept;
+        }
+
+        if (auto moved = parameters.CopyMatchingValuesById(values, &skipped); !moved) {
+            return moved;
+        }
+    }
+
+    for (const Guid& id : skipped.View()) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) state ({State}) parameter override {Id} does not match "
+                     "subtree '{Target}'. The default value is used",
+                     AssetName(), StateLabel(stateIndex).View(), id,
+                     StateIdLabel(state.linkedSubtree).View());
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> StateTreeCompiler::CreateStateTasksAndParameters() noexcept {
     for (usize index = 0; index < stateBuilds_.Size(); ++index) {
         auto created = CreateStateTasks(static_cast<uint16>(index));
@@ -237,7 +315,7 @@ Result<void> StateTreeCompiler::CreateStateTasks(uint16 stateIndex) noexcept {
         return Result<void>::Failure(parameters.Error());
     }
 
-    auto copied = CopyParameters(state.parameters, state.parametersId, stateIndex);
+    auto copied = MakeStateParameters(stateIndex);
     if (!copied) {
         return Result<void>::Failure(copied.Error());
     }
@@ -253,8 +331,10 @@ Result<void> StateTreeCompiler::CreateStateTasks(uint16 stateIndex) noexcept {
 
     const StateTreeStateHandle self{stateIndex};
     compact.parameterTemplateIndex = parameterTemplate.Value();
-    compact.parameterDataHandle =
-        StateTreeDataHandle{StateTreeDataSourceType::StateParameterData, build.firstSlot, self};
+    compact.parameterDataHandle = StateTreeDataHandle{
+        state.type == StateTreeStateType::Subtree ? StateTreeDataSourceType::SubtreeParameterData
+                                                  : StateTreeDataSourceType::StateParameterData,
+        build.firstSlot, self};
     uint32 slotCount = 1;
 
     compact.tasksBegin = static_cast<uint16>(template_->nodes_.Size());

@@ -10,6 +10,11 @@ namespace rocks {
 
 bool StateTreeExecutionCore::PrepareSelectedParameters(
     const StateTreeActiveState& selected) noexcept {
+    const StateTreeActiveStates& path = selection_->states;
+    if (ParameterCaller(path, path.IndexOfReverse(selected.id)) != nullptr) {
+        return true;
+    }
+
     const StateTreeCompactState& state = StateOf(selected.state);
     PropertyBag* parameters = SelectedParameters(selected);
     if (parameters == nullptr) {
@@ -56,14 +61,26 @@ StateTreeExecutionCore::SelectedParameters(const StateTreeActiveState& selected)
 
 PropertyBag* StateTreeExecutionCore::FindStateParameters(StateTreeStateHandle state) noexcept {
     if (selection_ != nullptr) {
-        for (const StateTreeActiveState& selected : selection_->states.View()) {
-            if (selected.state == state) {
-                return SelectedParameters(selected);
+        const StateTreeActiveStates& path = selection_->states;
+        for (uint32 index = 0; index < path.Num(); ++index) {
+            if (path[index].state == state) {
+                const StateTreeActiveState* const caller = ParameterCaller(path, index);
+                return SelectedParameters(caller != nullptr ? *caller : path[index]);
             }
         }
     }
 
     return IsInNewFrame(state) ? nullptr : ActiveParameters(state);
+}
+
+const StateTreeActiveState*
+StateTreeExecutionCore::ParameterCaller(const StateTreeActiveStates& path,
+                                        uint32 index) const noexcept {
+    const uint32 frame = path.FrameOf(index);
+    return frame != 0 && StateOf(path[index].state).parameterDataHandle.source ==
+                             StateTreeDataSourceType::SubtreeParameterData
+               ? &path[path.Frames()[frame].statesBegin - 1u]
+               : nullptr;
 }
 
 PropertyBag* StateTreeExecutionCore::ActiveParameters(StateTreeStateHandle state) noexcept {
@@ -72,12 +89,21 @@ PropertyBag* StateTreeExecutionCore::ActiveParameters(StateTreeStateHandle state
 }
 
 void StateTreeExecutionCore::CopyParametersOnTick(StateTreeStateHandle handle) noexcept {
-    const StateTreeCompactState& state = StateOf(handle);
-    if (!state.copyParameterBindingsOnTick || !state.parameterBindingsBatch.IsValid()) {
-        return;
+    if (StateOf(handle).copyParameterBindingsOnTick) {
+        CopyActiveParameters(handle);
     }
+}
 
-    PropertyBag* parameters = ActiveParameters(handle);
+void StateTreeExecutionCore::CopyLinkedParameters(StateTreeStateHandle handle) noexcept {
+    if (StateTreeIsLinkedType(StateOf(handle).type)) {
+        CopyActiveParameters(handle);
+    }
+}
+
+void StateTreeExecutionCore::CopyActiveParameters(StateTreeStateHandle handle) noexcept {
+    const StateTreeCompactState& state = StateOf(handle);
+    PropertyBag* parameters =
+        state.parameterBindingsBatch.IsValid() ? ActiveParameters(handle) : nullptr;
     if (parameters != nullptr) {
         static_cast<void>(CopyBatch(state.parameterBindingsBatch, parameters->Data()));
     }

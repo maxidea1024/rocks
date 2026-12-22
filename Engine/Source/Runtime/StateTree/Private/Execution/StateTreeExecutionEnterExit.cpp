@@ -113,6 +113,8 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
             state_.stateEvents[activeIndex] = selection.events[index];
         }
 
+        // 앞 상태의 task가 바꾼 값을 아래 frame이 보게 한다.
+        CopyLinkedParameters(selected.state);
         const uint32 depth = activeIndex + 1;
         transition.currentState = selected.state;
         transition.changeType =
@@ -483,7 +485,8 @@ Result<void> StateTreeExecutionCore::PushStateSlots(const StateTreeActiveState& 
 
     if (selectedValue != nullptr) {
         slots[first] = Move(*selectedValue);
-    } else if (state.parameterTemplateIndex.IsValid()) {
+    } else if (state.parameterTemplateIndex.IsValid() &&
+               ParameterCaller(state_.activeStates, state_.activeStates.Num() - 1) == nullptr) {
         auto parameters = templates[state.parameterTemplateIndex.value].TryClone(data_.allocator_);
         if (!parameters) {
             return rollback(Result<void>::Failure(parameters.Error()));

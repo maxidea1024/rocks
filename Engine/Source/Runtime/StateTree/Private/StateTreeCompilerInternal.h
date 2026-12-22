@@ -211,6 +211,12 @@ private:
     // 매개변수(8.3절): 전역 묶음 사본과 매개변수 id 테이블. owner는 상태 번호(전역은
     // NoEditorParent)다.
     Result<void> CreateGlobalParameters() noexcept;
+    // 상태 매개변수의 기본값이다. 연결 상태는 Subtree의 서술과 값에 parameterOverrides의 값을
+    // 얹는다(SRD84).
+    Result<PropertyBag> MakeStateParameters(uint16 stateIndex) noexcept;
+    // values에서 parameterOverrides의 값을 parameters로 옮긴다. 맞지 않는 id는 Warning이다.
+    Result<void> ApplyParameterOverrides(uint16 stateIndex, PropertyBag& values,
+                                         PropertyBag& parameters) noexcept;
     Result<PropertyBag> CopyParameters(const PropertyBag& parameters, const Guid& id,
                                        uint16 owner) noexcept;
     const StateTreeTemplate::IdEntry* FindParameters(const Guid& id) const noexcept;

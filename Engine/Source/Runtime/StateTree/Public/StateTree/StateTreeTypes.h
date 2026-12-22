@@ -42,8 +42,7 @@ enum class StateTreeRunStatus : uint8 {
     Unset
 };
 
-// 상태 종류다(UE EStateTreeStateType). Linked·LinkedAsset·Subtree는 SR4 전까지 컴파일
-// Unsupported다.
+// 상태 종류다(UE EStateTreeStateType). LinkedAsset은 SR4d 전까지 컴파일 Unsupported다.
 ROCKS_ENUM()
 enum class StateTreeStateType : uint8 {
     State,
@@ -52,6 +51,11 @@ enum class StateTreeStateType : uint8 {
     LinkedAsset,
     Subtree
 };
+
+// 다른 상태의 묶음을 부르는 종류인지다. 선택 방식이 고정이고 자식을 쓰지 않는다.
+constexpr bool StateTreeIsLinkedType(StateTreeStateType type) noexcept {
+    return type == StateTreeStateType::Linked || type == StateTreeStateType::LinkedAsset;
+}
 
 // 자식 선택 방식이다(UE EStateTreeStateSelectionBehavior). Utility 둘은 자식의 점수(weight ×
 // considerations 식)로 고른다(Docs/Design/StateTree 10.4절).
@@ -273,6 +277,9 @@ enum class StateTreeDataSourceType : uint8 {
     ActiveInstanceData,
     // 상태 매개변수 자리다(StateTreeCompactParameters).
     StateParameterData,
+    // Subtree의 매개변수다. 연결 상태가 불렀으면 그 연결 상태의 묶음이고, 아니면 자기
+    // 자리다(10.9절).
+    SubtreeParameterData,
     // 전역 매개변수 묶음이다(번호 없음 — instance data의 GlobalParameters).
     GlobalParameterData,
     // condition·consideration이 평가하는 동안만 사는 자리다.

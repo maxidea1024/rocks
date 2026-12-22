@@ -304,6 +304,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeState::parameterOverrides",
+      "id": "6ea6468b2d3e4dfa9380c04f21160af7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeState::parameters",
       "id": "b908d9a660764938935288422f4edebf",
       "aliases": [],

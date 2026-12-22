@@ -206,6 +206,15 @@ bool StateTreeBindingCompiler::FindTarget(const Guid& id, usize& target) noexcep
         return false;
     }
 
+    if (template_.states_[parameters->index].type == StateTreeStateType::Subtree) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) state ({State}) parameters: subtree parameters can't be "
+                   "bound, the linked state provides them",
+                   compiler_.AssetName(), compiler_.StateLabel(parameters->index).View());
+        compiler_.Fail(ErrorCode::InvalidArgument);
+        return false;
+    }
+
     if (StateParameters(parameters->index).IsEmpty()) {
         Log::Error(LogStateTree, "State Tree ({Asset}) binding target ({Id}) has no data",
                    compiler_.AssetName(), id);

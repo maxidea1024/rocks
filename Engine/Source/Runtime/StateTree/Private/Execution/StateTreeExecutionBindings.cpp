@@ -112,6 +112,7 @@ void StateTreeExecutionCore::CopyAllBindingsOnExit() noexcept {
     const StateTreeActiveStates& active = state_.activeStates;
     for (uint32 index = 0; index < active.Num(); ++index) {
         const StateTreeCompactState& state = StateOf(active[index].state);
+        CopyLinkedParameters(active[index].state);
         const uint32 tasksEnd = static_cast<uint32>(state.tasksBegin) + state.tasksNum;
         const StateTreeExecutionFrame& frame = FrameOf(index);
         for (uint32 nodeIndex = state.tasksBegin; nodeIndex < tasksEnd; ++nodeIndex) {
@@ -258,6 +259,7 @@ bool StateTreeExecutionCore::FindSourceRoot(StateTreeDataHandle handle, TypeId t
     case StateTreeDataSourceType::GlobalParameterData:
         return OpenParameterSource(&data_.globalParameters_, type, memory);
     case StateTreeDataSourceType::StateParameterData:
+    case StateTreeDataSourceType::SubtreeParameterData:
         return OpenParameterSource(FindStateParameters(handle.state), type, memory);
     case StateTreeDataSourceType::GlobalInstanceData:
     case StateTreeDataSourceType::ActiveInstanceData: {

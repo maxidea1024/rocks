@@ -199,21 +199,37 @@ void StateTreeInstanceData::ResetExecution() noexcept {
     state_ = StateTreeExecutionState{};
 }
 
+const StateTreeInstanceValue* StateTreeInstanceData::ActiveSlot(uint32 frame,
+                                                                uint16 index) const noexcept {
+    const usize slot = static_cast<usize>(frames_[frame].slotsBegin) + index;
+    return slot < slots_.Size() ? &slots_[slot] : nullptr;
+}
+
 const StateTreeInstanceValue*
 StateTreeInstanceData::Slot(StateTreeDataHandle handle) const noexcept {
     switch (handle.source) {
     case StateTreeDataSourceType::GlobalInstanceData:
         return handle.index < globals_.Size() ? &globals_[handle.index] : nullptr;
     case StateTreeDataSourceType::ActiveInstanceData:
-    case StateTreeDataSourceType::StateParameterData: {
+    case StateTreeDataSourceType::StateParameterData:
+    case StateTreeDataSourceType::SubtreeParameterData: {
         // 다른 상태의 자리를 돌려주지 않게 handle 상태가 활성인지 본다.
         const StateTreeActiveStates& active = state_.activeStates;
         for (uint32 index = 0; index < active.Num(); ++index) {
-            if (active[index].state == handle.state) {
-                const usize slot =
-                    static_cast<usize>(frames_[active.FrameOf(index)].slotsBegin) + handle.index;
-                return slot < slots_.Size() ? &slots_[slot] : nullptr;
+            if (active[index].state != handle.state) {
+                continue;
             }
+
+            const uint32 frame = active.FrameOf(index);
+            if (handle.source != StateTreeDataSourceType::SubtreeParameterData || frame == 0) {
+                return ActiveSlot(frame, handle.index);
+            }
+
+            // 연결 상태가 부른 Subtree는 그 연결 상태(앞 frame의 잎)의 묶음을 본다.
+            const StateTreeStateHandle caller =
+                active[active.Frames()[frame].statesBegin - 1u].state;
+            return ActiveSlot(frame - 1,
+                              template_->States()[caller.index].parameterDataHandle.index);
         }
 
         return nullptr;

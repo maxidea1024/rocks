@@ -64,11 +64,6 @@ StringView StateTreeUnsupportedStateType(StateTreeStateType type) noexcept {
     return "an unknown state type";
 }
 
-// 다른 상태의 묶음을 부르는 종류인지다. 선택 방식이 고정이고 자식을 쓰지 않는다.
-bool StateTreeIsLinkedType(StateTreeStateType type) noexcept {
-    return type == StateTreeStateType::Linked || type == StateTreeStateType::LinkedAsset;
-}
-
 // 받지 않는 선택 방식의 이름이다(받는 방식은 빈 글자).
 StringView StateTreeUnsupportedSelection(StateTreeStateSelectionBehavior behavior) noexcept {
     switch (behavior) {

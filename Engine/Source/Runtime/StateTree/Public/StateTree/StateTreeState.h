@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
@@ -30,8 +31,8 @@ class ROCKS_STATETREE_API StateTreeState final : public Object {
 
 public:
     explicit StateTreeState(Allocator& allocator) noexcept
-        : considerations(allocator), enterConditions(allocator), tasks(allocator),
-          transitions(allocator), children(allocator) {
+        : parameterOverrides(allocator), considerations(allocator), enterConditions(allocator),
+          tasks(allocator), transitions(allocator), children(allocator) {
     }
 
     // 상태 id다(UE ID — 전환 대상·이름 표·기록 전환). 에셋 안에서 비지 않고 겹치지 않아야 한다.
@@ -65,6 +66,10 @@ public:
     // 상태 매개변수의 서술과 기본값이다(UE Parameters.Parameters). 이 상태와 자손 상태의 노드가
     // binding 소스로 쓴다.
     ROCKS_PROPERTY(Edit, Category = "State") PropertyBag parameters;
+    // Linked 상태가 바꾼 매개변수의 서술 id다(UE Parameters.PropertyOverrides). 연결된 Subtree의
+    // 매개변수 가운데 여기 든 것만 parameters의 값을 쓰고, 나머지는 Subtree의 기본값이다. binding은
+    // 어느 쪽 값이든 덮는다. 다른 종류의 상태는 쓰지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "State") Array<Guid> parameterOverrides;
     // Tick마다 그 상태 task 앞에서 매개변수 binding을 다시 복사한다(UE
     // bCopyParameterBindingsOnTick).
     ROCKS_PROPERTY(Edit, Category = "State") bool copyParameterBindingsOnTick = false;

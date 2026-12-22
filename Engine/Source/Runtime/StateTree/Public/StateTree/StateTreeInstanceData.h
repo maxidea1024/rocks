@@ -95,8 +95,9 @@ public:
         return slots_.Size();
     }
 
-    // handle 자리의 값이다(GlobalInstanceData·ActiveInstanceData·StateParameterData — 활성
-    // 자리는 handle 상태가 활성일 때만. 다른 종류·범위 밖·무효·instance 없는 자리는 nullptr).
+    // handle 자리의 값이다(GlobalInstanceData·ActiveInstanceData·StateParameterData·
+    // SubtreeParameterData — 활성 자리는 handle 상태가 활성일 때만. 다른 종류·범위 밖·무효·instance
+    // 없는 자리는 nullptr). 연결 상태가 부른 Subtree의 매개변수는 그 연결 상태의 값이다.
     void* GetMutable(StateTreeDataHandle handle) noexcept;
 
     // index번 실행 runtime data다(StateTreeRuntimeNode::ExecutionRuntimeIndex — 10.8절). tree가
@@ -113,6 +114,8 @@ private:
     friend class StateTreeWeakExecutionContext;
 
     const StateTreeInstanceValue* Slot(StateTreeDataHandle handle) const noexcept;
+    // frame번째 frame의 index번 활성 자리다(없으면 nullptr).
+    const StateTreeInstanceValue* ActiveSlot(uint32 frame, uint16 index) const noexcept;
 
     // root를 뿌리로 첫 frame을 만든다(실행 runtime data·전역 자리 기본값 복사, 평가 범위 버퍼
     // — 4.5절 4b). 실패하면 만든 것을 소멸하고 frame이 없는 채로 남는다.

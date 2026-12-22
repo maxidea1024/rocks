@@ -535,6 +535,13 @@ private:
     PropertyBag* ActiveParameters(StateTreeStateHandle state) noexcept;
     // copyParameterBindingsOnTick 상태의 입력 묶음을 활성 자리에 복사한다(4.10절 3).
     void CopyParametersOnTick(StateTreeStateHandle state) noexcept;
+    // 연결 상태면 입력 묶음을 활성 자리에 복사한다(들어가기·나가기 — 10.9절).
+    void CopyLinkedParameters(StateTreeStateHandle state) noexcept;
+    void CopyActiveParameters(StateTreeStateHandle state) noexcept;
+    // path의 index번째 상태가 연결 상태가 부른 Subtree면 그 연결 상태다(매개변수를 그 상태가
+    // 가진다). 아니면 nullptr이다.
+    const StateTreeActiveState* ParameterCaller(const StateTreeActiveStates& path,
+                                                uint32 index) const noexcept;
 
     StateTreeExecutionContext& context_;
     StateTreeInstanceData& data_;
