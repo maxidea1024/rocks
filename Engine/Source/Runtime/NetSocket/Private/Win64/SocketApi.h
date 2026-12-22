@@ -8,11 +8,17 @@
 #include <ws2tcpip.h>
 #include <mstcpip.h>
 #include <mswsock.h>
+#include <iphlpapi.h>
 #include <Platform/Win64/WindowsHeadersEnd.h>
 
 namespace rocks::net {
 
 using SocketAddressLength = int;
+using NativeSocket = SOCKET;
+
+inline int LastSocketError() noexcept {
+    return WSAGetLastError();
+}
 
 // getaddrinfo가 이름은 있으나 주소가 없을 때 내는 오류다. SDK는 EAI_NODATA를 EAI_NONAME과 같게 두고
 // 이 값을 따로 낸다.

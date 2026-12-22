@@ -693,6 +693,10 @@ Result<TypeLease> PropertyBagLayouts::Acquire(Span<const PropertyBagPropertyDesc
     return finish(Move(lease));
 }
 
+Result<TypeLease> PropertyBagLayouts::AcquireById(TypeId type) noexcept {
+    return types_.AcquirePropertyBagStruct(type);
+}
+
 Result<usize> PropertyBagLayouts::Collect() noexcept {
     if (!OnTypeOwnerThread(types_.ownerThread_)) {
         return Result<usize>::Failure(ErrorCode::WrongThread);

@@ -2,7 +2,9 @@
 #include <ReflectionTestFixtures/AssignFixture.generated.h>
 #include <ReflectionTestFixtures/IntegerWidthFixture.generated.h>
 #include <ReflectionTestFixtures/MapFixture.generated.h>
+#include <ReflectionTestFixtures/PropertyBagFixture.generated.h>
 #include <ReflectionTestFixtures/TextFixture.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ExternalFieldOps.h>
@@ -17,15 +19,17 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// 묶음(PropertyBag) root의 값 자리 시험이다(Docs/Design/StateTree/08-ParametersPropertyRef.ko.md
-// 8.2·8.8절): 칸 값(수·enum·참조)의 load·store와 정규형, 주소가 있는 멤버와 struct 안 경로, 생성
-// 상자·형식 지움 Array의 원소·길이, 형식 지움 컨테이너 복사, 실패 사유.
+// 묶음(PropertyBag) root와 PropertyBag 멤버 안의 값 자리
+// 시험이다(Docs/Design/StateTree/08-ParametersPropertyRef.ko.md 8.2·8.8절): 칸 값(수·enum·참조)의
+// load·store와 정규형, 주소가 있는 멤버와 struct 안 경로, 생성 상자·형식 지움 Array의 원소·길이,
+// 형식 지움 컨테이너 복사, 실패 사유.
 using namespace rocks;
 using reflection_fixture::AssignInner;
 using reflection_fixture::AssignKindBase;
 using reflection_fixture::AssignKindCurrent;
 using reflection_fixture::ByteOffset;
 using reflection_fixture::MapColor;
+using reflection_fixture::PropertyBagHost;
 using reflection_fixture::TextQuality;
 namespace value_location_bag_tests_file {
 
@@ -180,6 +184,48 @@ Failure Fails(Fixture& fixture, const PropertyBag& bag, const PathStep (&steps)[
 bool Same(const Failure& failure, ErrorCode code, PropertyPathError reason, usize step) noexcept {
     return failure.code == code && failure.reason == reason && failure.step == step;
 }
+
+// struct의 PropertyBag 멤버 bag 안으로 내려가는 장면이다. 묶음은 {Small, Inner, Numbers}다.
+struct HostedBag {
+    explicit HostedBag(Fixture& source) noexcept : fixture(source) {
+        Allocator& allocator = fixture.allocator;
+        const PropertyBagPropertyDesc descs[] = {
+            Desc(allocator, SmallId, "Small", PropertyBagPropertyType::Int8),
+            Desc(allocator, InnerId, "Inner", PropertyBagPropertyType::Struct,
+                 GeneratedType<AssignInner>::Id()),
+            ArrayDesc(allocator, NumbersId, "Numbers", PropertyBagPropertyType::Int32)};
+        auto type =
+            fixture.types.AcquireValueType(GeneratedType<PropertyBagHost>::Id(), TypeKind::Struct);
+        ready = type && host.bag.MigrateTo(fixture.types, allocator, descs);
+        if (type) {
+            root = Move(type.Value());
+        }
+
+        bagType = host.bag.StructType().Id();
+    }
+
+    // bag 다음에 steps를 붙인 경로를 푼다. content는 bag 단계에 줄 묶음 형식이다.
+    template <usize N>
+    Failure Resolve(const PathStep (&steps)[N], ValueLocation& out, TypeId content) noexcept {
+        PathStep all[N + 1] = {PathStep{FieldOf<PropertyBagHost>("bag")}};
+        TypeId instanced[N + 1] = {content};
+        for (usize index = 0; index < N; ++index) {
+            all[index + 1] = steps[index];
+        }
+
+        PropertyPathFailure failure;
+        auto resolved = ResolveValueLocation(fixture.types, root,
+                                             PropertyPath{Span<const PathStep>(all, N + 1)},
+                                             Span<const TypeId>(instanced, N + 1), out, &failure);
+        return resolved ? Failure{} : Failure{resolved.Error(), failure.reason, failure.step};
+    }
+
+    Fixture& fixture;
+    TypeLease root;
+    PropertyBagHost host;
+    TypeId bagType{};
+    bool ready = false;
+};
 
 } // namespace
 
@@ -699,6 +745,116 @@ TEST(ValueLocation_BagResolveFailures) {
         const PathStep nestedMissing[] = {PathStep{InnerId}, PathStep{MissingId}};
         CHECK(Same(Fails(fixture, bag, nestedMissing), ErrorCode::NotFound,
                    PropertyPathError::UnknownField, 1));
+    }
+
+    CHECK(fixture.Finish());
+}
+
+// PropertyBag 멤버 안: 칸 값·struct 안 멤버·배열 원소까지 내려가고, 배치 lease를 쥔다.
+TEST(ValueLocation_BagMemberSteps) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    {
+        HostedBag hosted(fixture);
+        REQUIRE(hosted.ready);
+        PropertyBagHost& host = hosted.host;
+        ValueLocation small;
+        const PathStep smallSteps[] = {PathStep{SmallId}};
+        REQUIRE(hosted.Resolve(smallSteps, small, hosted.bagType).code == ErrorCode::None);
+        REQUIRE(small.Steps().Size() == 3);
+        CHECK(small.Steps()[0].kind == ValueLocationStepKind::Member);
+        CHECK(small.Steps()[1].kind == ValueLocationStepKind::Bag);
+        CHECK(small.Steps()[1].bagLayout == host.bag.Layout());
+        CHECK(small.Steps()[2].kind == ValueLocationStepKind::RuntimeMember);
+        CHECK(small.Kind() == ValueKind::Int8 && small.CanCopy());
+        REQUIRE(small.InstancedLeases().Size() == 1);
+        CHECK(small.InstancedLeases()[0].Id() == hosted.bagType);
+        const ValueSlotAccess* const access = small.SlotAccess();
+        REQUIRE(access != nullptr);
+        void* const slot = ResolveValueSteps(small.Steps(), &host);
+        const int8 written = -7;
+        REQUIRE(slot != nullptr && access->store(slot, &written));
+        auto stored = host.bag.GetInt64("Small");
+        CHECK(stored && stored.Value() == written);
+
+        ValueLocation inner;
+        const PathStep innerSteps[] = {PathStep{InnerId}, PathStep{FieldOf<AssignInner>("value")}};
+        REQUIRE(hosted.Resolve(innerSteps, inner, hosted.bagType).code == ErrorCode::None);
+        auto content = host.bag.GetStruct("Inner", GeneratedType<AssignInner>::Id());
+        REQUIRE(content);
+        CHECK(ResolveValueSteps(inner.Steps(), &host) ==
+              &static_cast<const AssignInner*>(content.Value())->value);
+
+        ValueLocation number;
+        const PathStep numberSteps[] = {PathStep{NumbersId, 0, PathSelector::Index}};
+        REQUIRE(hosted.Resolve(numberSteps, number, hosted.bagType).code == ErrorCode::None);
+        ValueLocationMiss miss;
+        CHECK(ResolveValueSteps(number.Steps(), &host, &miss) == nullptr);
+        CHECK(miss.reason == ValueLocationMissReason::ArrayIndexOutOfRange && miss.step == 3);
+    }
+
+    CHECK(fixture.Finish());
+}
+
+// PropertyBag 멤버가 비었거나 배치가 바뀌면 실행 중에 자리가 없다. 같은 배치로 돌아오면 다시 있다.
+TEST(ValueLocation_BagMemberLayoutChanges) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    {
+        HostedBag hosted(fixture);
+        REQUIRE(hosted.ready);
+        ValueLocation small;
+        const PathStep steps[] = {PathStep{SmallId}};
+        REQUIRE(hosted.Resolve(steps, small, hosted.bagType).code == ErrorCode::None);
+        PropertyBag other;
+        const PropertyBagPropertyDesc descs[] = {
+            Desc(fixture.allocator, SmallId, "Small", PropertyBagPropertyType::Int8)};
+        REQUIRE(other.MigrateTo(fixture.types, fixture.allocator, descs));
+        PropertyBagHost changed;
+        changed.bag = Move(other);
+        PropertyBagHost empty;
+        for (PropertyBagHost* const host : {&changed, &empty}) {
+            ValueLocationMiss miss;
+            CHECK(ResolveValueSteps(small.Steps(), host, &miss) == nullptr);
+            CHECK(miss.reason == ValueLocationMissReason::BagLayoutMismatch && miss.step == 1);
+        }
+
+        auto cloned = hosted.host.bag.TryClone(fixture.allocator);
+        REQUIRE(cloned);
+        changed.bag = Move(cloned.Value());
+        CHECK(ResolveValueSteps(small.Steps(), &changed) != nullptr);
+    }
+
+    CHECK(fixture.Finish());
+}
+
+// PropertyBag 멤버의 실패 사유다. 단계 번호는 경로 전체에서 센다.
+TEST(ValueLocation_BagMemberFailures) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    {
+        HostedBag hosted(fixture);
+        REQUIRE(hosted.ready);
+        ValueLocation out;
+        const PathStep small[] = {PathStep{SmallId}};
+        CHECK(Same(hosted.Resolve(small, out, TypeId{}), ErrorCode::NotFound,
+                   PropertyPathError::InstancedEmpty, 0));
+        // 묶음 struct가 아닌 형식과 등록되지 않은 형식이다.
+        for (const TypeId content : {GeneratedType<AssignInner>::Id(), TypeId{0x5281, 77}}) {
+            CHECK(Same(hosted.Resolve(small, out, content), ErrorCode::NotFound,
+                       PropertyPathError::NotStruct, 0));
+        }
+
+        const PathStep missing[] = {PathStep{MissingId}};
+        CHECK(Same(hosted.Resolve(missing, out, hosted.bagType), ErrorCode::NotFound,
+                   PropertyPathError::UnknownField, 1));
+        const PathStep intoNumber[] = {PathStep{SmallId}, PathStep{MissingId}};
+        CHECK(Same(hosted.Resolve(intoNumber, out, hosted.bagType), ErrorCode::TypeMismatch,
+                   PropertyPathError::NotStruct, 2));
+        const PathStep innerMissing[] = {PathStep{InnerId}, PathStep{MissingId}};
+        CHECK(Same(hosted.Resolve(innerMissing, out, hosted.bagType), ErrorCode::NotFound,
+                   PropertyPathError::UnknownField, 2));
+        CHECK(out.Steps().Size() == 0);
     }
 
     CHECK(fixture.Finish());

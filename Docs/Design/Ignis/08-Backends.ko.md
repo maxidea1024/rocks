@@ -66,7 +66,7 @@ GPU 셰이더는 같은 식을 HLSL로 다시 쓴다(C++와 HLSL을 한 원본�
 | 커널 | 한 thread | 하는 일 |
 | --- | --- | --- |
 | `IgnisTexelPath` | texel 하나(표본 구간을 번호 순서로) | 7.4절 경로 하나, 항별 누적 버퍼에 더함 |
-| `IgnisShadowMask` | texel × Stationary 광원 하나(표본 구간을 번호 순서로) | 7.5절 가림 표본 |
+| `IgnisTraceOccluders` | 광선 하나 | 막는 표면까지의 거리(`BakeBackend::TraceOccluders`, 14.11.5절). 정적 그림자와 깊이 맵이 쓴다 |
 | `IgnisVolumeProbe` | 볼륨 표본점 하나(표본 구간을 번호 순서로) | 7.4절 경로(방향 SH 투영) |
 | `IgnisSkyCapture` | 하늘 cube texel | 4.3절 하늘 capture |
 

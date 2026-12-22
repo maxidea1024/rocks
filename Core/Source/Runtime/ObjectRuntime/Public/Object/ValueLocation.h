@@ -9,8 +9,9 @@
 // 풀고(ResolveValueLocation), 실행 때 그 단계 목록으로 값 주소를 얻는다(ResolveValueSteps). UE는
 // FProperty offset 사슬을 쓰지만 Rocks 리플렉션은 offset을 공개하지 않으므로 단계가 struct 멤버
 // 함수표의 값 자리 thunk(RuntimeStructFieldOps::address·element·instancedContent)를 가리킨다.
-// 클래스 필드 주소는 공개하지 않는다 — root는 struct다. root가 묶음(PropertyBag) struct면 첫 단계는
-// 멤버 번호로 칸을 찾는다(Docs/Design/StateTree/08-ParametersPropertyRef.ko.md 8.2절).
+// 클래스 필드 주소는 공개하지 않는다 — root는 struct다. root가 묶음(PropertyBag) struct거나 묶음 값
+// 안으로 내려가면 그다음 단계는 멤버 번호로 칸을 찾는다(Docs/Design/StateTree/
+// 08-ParametersPropertyRef.ko.md 8.2절).
 //
 // 사용 예(컴파일 때 풀고 실행 때 주소를 얻는다):
 //   ValueLocation location;
@@ -18,6 +19,8 @@
 //   ValueLocationMiss miss;
 //   void* value = ResolveValueSteps(location.Steps(), instanceMemory, &miss);
 namespace rocks {
+
+class PropertyBagLayout;
 
 // bit 멤버 끝 값의 읽기·쓰기다(bit를 담은 struct 값 주소를 받는다 — RuntimeStructFieldOps::readBit·
 // writeBit).
@@ -58,9 +61,11 @@ enum class ValueLocationStepKind : uint8 {
     // InstancedStruct 값 → 담긴 struct 값(instanced — 담긴 형식이 instancedType이나 그 파생이어야
     // 한다, UE IsChildOf).
     Instanced,
-    // 묶음 값 → index번 멤버의 칸 안 slotPart 자리(root 단계만). 번호는 그 배치의 것이다 — 단계를
-    // 푼 배치와 같은 배치의 값에만 쓴다(부르는 쪽이 확인한다).
-    RuntimeMember
+    // 묶음 struct 값 → index번 멤버의 칸 안 slotPart 자리(root 단계거나 Bag 단계 바로 뒤). 번호는
+    // 그 배치의 것이다 — root면 단계를 푼 배치와 같은 배치의 값에만 쓴다(부르는 쪽이 확인한다).
+    RuntimeMember,
+    // PropertyBag 값 → 담긴 묶음 struct 값(지금 배치가 bagLayout이어야 한다).
+    Bag
 };
 
 // 값 자리 단계 하나다. 함수 주소는 등록 사본이 아니라 모듈 정적 thunk(생성 함수표)라 그 모듈이
@@ -76,6 +81,8 @@ struct ValueLocationStep {
     void* (*instanced)(void* instancedValue, const TypeLease*& type) noexcept = nullptr;
     // Instanced 단계의 담긴 struct 형식이다(그 밖은 빈 값).
     TypeId instancedType{};
+    // Bag 단계의 배치다(그 밖은 null). ValueLocation::InstancedLeases의 lease가 붙잡는다.
+    const PropertyBagLayout* bagLayout = nullptr;
 };
 
 // 실행 중 값 자리를 얻지 못한 사유다.
@@ -84,7 +91,9 @@ enum class ValueLocationMissReason : uint8 {
     // Array<E> 원소 단계의 index가 범위 밖이다.
     ArrayIndexOutOfRange,
     // InstancedStruct가 비었거나 담긴 형식이 단계 형식(또는 그 파생)이 아니다.
-    InstancedTypeMismatch
+    InstancedTypeMismatch,
+    // PropertyBag이 비었거나 단계를 푼 뒤 배치가 바뀌었다.
+    BagLayoutMismatch
 };
 
 struct ValueLocationMiss {
@@ -94,9 +103,10 @@ struct ValueLocationMiss {
     usize step = 0;
 };
 
-// struct 형식 하나의 경로를 푼 결과다: 단계 목록과 끝 값의 정보, InstancedStruct 단계의 담긴 형식
-// lease. 컴파일 동안 쓰는 지역 값이다(이동 전용) — 쓰는 쪽은 단계를 복사하고 lease를 옮겨 쥔다
-// (InstancedLeases). 단계의 멤버 struct 기록은 root 등록이 붙잡으므로 root lease도 쓰는 쪽이 쥔다.
+// struct 형식 하나의 경로를 푼 결과다: 단계 목록과 끝 값의 정보, InstancedStruct·PropertyBag
+// 단계의 담긴 형식 lease. 컴파일 동안 쓰는 지역 값이다(이동 전용) — 쓰는 쪽은 단계를 복사하고
+// lease를 옮겨 쥔다 (InstancedLeases). 단계의 멤버 struct 기록은 root 등록이 붙잡으므로 root
+// lease도 쓰는 쪽이 쥔다.
 class ROCKS_OBJECTRUNTIME_API ValueLocation {
 public:
     ValueLocation() noexcept = default;
@@ -228,8 +238,8 @@ public:
         return Span<const ValueLocationStep>(steps_, stepCount_);
     }
 
-    // InstancedStruct 단계의 담긴 형식 lease다(단계 순서). 쓰는 쪽이 옮겨 쥐어 실행 동안 그 형식
-    // 등록을 붙잡는다.
+    // InstancedStruct·PropertyBag 단계의 담긴 형식 lease다(단계 순서). 쓰는 쪽이 옮겨 쥐어 실행
+    // 동안 그 형식 등록을 붙잡는다.
     Span<TypeLease> InstancedLeases() noexcept {
         return Span<TypeLease>(leases_, leaseCount_);
     }
@@ -237,7 +247,7 @@ public:
 private:
     friend struct ValueLocationBuilder;
 
-    // 멤버 단계·원소 단계·Instanced 단계가 경로 단계마다 최대 셋이다.
+    // 멤버 단계·원소 단계·Instanced(또는 Bag) 단계가 경로 단계마다 최대 셋이다.
     static constexpr usize MaxSteps = 3 * MaxPropertyPathSteps;
 
     ValueLocationStep steps_[MaxSteps];
@@ -269,16 +279,17 @@ private:
 };
 
 // root struct 형식의 path를 값 자리로 푼다. instancedTypes는 경로 단계마다 하나(빈 Span 또는 단계
-// 수와 같음)이며 InstancedStruct 값으로 끝나는 단계에서 다음 단계가 들어갈 담긴 struct 형식이다(UE
-// segment InstanceStruct — 마지막 단계와 InstancedStruct가 아닌 단계의 항목은 보지 않는다). out은
-// 덮어쓴다(실패하면 비어 있다).
+// 수와 같음)이며 InstancedStruct 값으로 끝나는 단계에서 다음 단계가 들어갈 담긴 struct 형식,
+// PropertyBag 값으로 끝나는 단계에서 그 묶음 struct 형식(PropertyBag::StructType)이다(UE segment
+// InstanceStruct — 마지막 단계와 그 밖의 단계의 항목은 보지 않는다). out은 덮어쓴다(실패하면 비어
+// 있다).
 //
 // 단계 규칙: 멤버 단계는 스키마 멤버를 찾고(selector None), 원소 단계(selector Index)는 정적 배열
 // (범위를 여기서 본다)·Array<E>(실행 중에 본다)만, key 단계는 받지 않는다. 다음 단계로 내려가는
 // 값은 struct·struct 원소이거나 InstancedStruct(instancedTypes의 형식 — 비지 않은 struct,
-// InstancedStruct Base의 파생)다. bit 멤버는 마지막 단계만이다. root가 묶음이면 첫 단계의 fieldId는
-// 서술 id이고, struct 멤버와 struct 원소 안으로만 내려간다. 다른 struct의 묶음 멤버 안으로는
-// 내려가지 않는다(NotStruct).
+// InstancedStruct Base의 파생)·PropertyBag(instancedTypes의 묶음 struct)이다. bit 멤버는 마지막
+// 단계만이다. root가 묶음이거나 바로 앞 단계가 묶음이면 fieldId는 서술 id이고, 그 멤버에서는 struct
+// 멤버와 struct 원소 안으로만 내려간다.
 //
 // 오류(failure에 사유와 단계 번호):
 //   - root가 struct가 아님: TypeMismatch(NotStruct).
@@ -289,10 +300,10 @@ private:
 //     (IndexOutOfRange). 정규형이 아닌 단계(원소 단계가 아닌데 index가 있음 등): InvalidArgument
 //     (Syntax). key 단계:
 //     Unsupported(NotKeyed).
-//   - struct·InstancedStruct가 아닌 값(Optional·Map·Set·묶음·bit 포함) 안으로 내려감: TypeMismatch
-//     (NotStruct). InstancedStruct 형식이 빈 값: NotFound(InstancedEmpty). 그 형식이 등록되지 않음:
-//     NotFound(NotStruct), struct가 아님: TypeMismatch(NotStruct), Base 파생이 아니거나
-//     InstancedStruct에 담을 수 없는 struct(detail::CheckInstancedStructContent):
+//   - struct·InstancedStruct·PropertyBag이 아닌 값(Optional·Map·Set·bit 포함) 안으로 내려감:
+//     TypeMismatch(NotStruct). InstancedStruct·PropertyBag 형식이 빈 값: NotFound(InstancedEmpty).
+//     그 형식이 등록되지 않음: NotFound(NotStruct), struct가 아님: TypeMismatch(NotStruct), Base
+//     파생이 아니거나 InstancedStruct에 담을 수 없는 struct(detail::CheckInstancedStructContent):
 //     TypeMismatch(StaticTypeMismatch).
 ROCKS_OBJECTRUNTIME_API Result<void>
 ResolveValueLocation(TypeRegistry& types, const TypeLease& root, PropertyPath path,

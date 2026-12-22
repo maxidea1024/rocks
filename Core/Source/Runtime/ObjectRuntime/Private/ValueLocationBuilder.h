@@ -94,6 +94,12 @@ struct ValueLocationBuilder {
         out.canCopy_ = out.ops_ != nullptr && out.ops_->copy != nullptr;
     }
 
+    // 묶음 멤버의 끝 값에 거기까지 온 경로의 플래그를 준다(root가 묶음이면 0이다).
+    static void SetFlags(ValueLocation& out, uint32 flags, uint32 rootFlags) noexcept {
+        out.flags_ = flags;
+        out.rootFieldFlags_ = rootFlags;
+    }
+
     // 묶음 컨테이너 멤버 통째의 내부 값 정보다(컨테이너가 아니면 아무것도 하지 않는다).
     static void SetBagContainer(ValueLocation& out, const FieldSchema& field,
                                 ValueElementAddress element, const RuntimeValueOps* elementOps,

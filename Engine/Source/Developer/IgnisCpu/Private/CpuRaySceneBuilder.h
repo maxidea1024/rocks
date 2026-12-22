@@ -43,6 +43,8 @@ private:
     ErrorCode BuildRoot() noexcept;
     ErrorCode AddInstance(uint32 instance) noexcept;
     ErrorCode NewScene(EmbreeScene& out) noexcept;
+    // Embree가 BVH를 만드는 중에 부른다. 거짓이면 Embree가 RTC_ERROR_CANCELLED로 끝낸다.
+    static bool ContinueBuild(void* user, double fraction) noexcept;
 
     const BakeScene& scene_;
     const CpuBackendOptions& options_;

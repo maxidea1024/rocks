@@ -5,6 +5,9 @@
 #include <Core/Math/Vector2.h>
 #include <IgnisCore/Estimate/BakeGeometry.h>
 
+#include "BakeTexelRange.h"
+#include "BakeTexelTriangleReader.h"
+
 namespace rocks::ignis {
 
 namespace BakeTexelPoints_cpp {
@@ -19,12 +22,15 @@ constexpr uint8 NearestCoverage = 1;
 // texel 사각형과 겹친 넓이(texel²)가 이보다 커야 겹친 것이다. 차트가 texel 경계에 딱 맞을 때 옆
 // texel이 반올림으로 켜지지 않게 한다.
 constexpr double MinimumOverlapArea = 1.0 / 65536;
+// 삼각형의 변에서 이보다(texel) 가까운 표본점은 안쪽으로 옮긴다. 맞닿은 두 벽의 모서리에 점이
+// 놓이면 옆 벽이 거리 0에 있어, 반올림에 따라 광선이 막히거나 새어 나간다. 어느 변이 면의
+// 가장자리인지 가리지 않으므로 두 삼각형이 함께 쓰는 변 가까이의 점도 옮긴다.
+constexpr double EdgeInset = 1.0 / 16;
+// 옮길 때 보는 상자의 반폭이다. 축에 나란한 변 위의 점은 이 반만큼 안으로 들어가고, 기울어진 변과
+// 꼭짓점에서는 조금 덜 들어간다.
+constexpr double InsetBoxExtent = 2.0 * EdgeInset;
 // 삼각형을 반평면 넷으로 자른 다각형의 최대 꼭짓점 수다.
 constexpr usize MaxClippedVertices = 7;
-
-double EdgeOf(const Vec2d& from, const Vec2d& to, const Vec2d& point) noexcept {
-    return (to.x - from.x) * (point.y - from.y) - (to.y - from.y) * (point.x - from.x);
-}
 
 bool IsBefore(const Vec2d& left, const Vec2d& right) noexcept {
     return left.x != right.x ? left.x < right.x : left.y < right.y;
@@ -33,14 +39,8 @@ bool IsBefore(const Vec2d& left, const Vec2d& right) noexcept {
 // 변의 두 끝을 늘 같은 순서로 놓고 계산한다. 변을 함께 쓰는 두 삼각형이 정확히 부호만 다른 값을
 // 얻어 그 사이로 빠지는 점이 없다.
 double SharedEdge(const Vec2d& from, const Vec2d& to, const Vec2d& point) noexcept {
-    return IsBefore(to, from) ? -EdgeOf(to, from, point) : EdgeOf(from, to, point);
+    return IsBefore(to, from) ? -BakeTexelEdge(to, from, point) : BakeTexelEdge(from, to, point);
 }
-
-struct TexelTriangle {
-    Vec2d corners[3];
-    // UV에서 도는 방향이다(+1 또는 −1).
-    double orientation = 1.0;
-};
 
 // 정규화하지 않은 무게중심 좌표다. 안쪽이면 모두 0 이상이다.
 struct TriangleWeights {
@@ -55,7 +55,7 @@ struct TriangleWeights {
     }
 };
 
-TriangleWeights WeightsAt(const TexelTriangle& triangle, const Vec2d& point) noexcept {
+TriangleWeights WeightsAt(const BakeTexelTriangle& triangle, const Vec2d& point) noexcept {
     TriangleWeights out;
     for (uint32 corner = 0; corner < 3; ++corner) {
         out.values[corner] =
@@ -63,36 +63,6 @@ TriangleWeights WeightsAt(const TexelTriangle& triangle, const Vec2d& point) noe
                                               triangle.corners[(corner + 2) % 3], point);
     }
 
-    return out;
-}
-
-// 삼각형 상자가 닿는 texel 범위다(끝은 포함하지 않는다).
-struct TexelRange {
-    uint32 minX = 0;
-    uint32 minY = 0;
-    uint32 endX = 0;
-    uint32 endY = 0;
-};
-
-uint32 ClampTexel(double value, uint32 resolution) noexcept {
-    if (!(value > 0.0)) {
-        return 0;
-    }
-
-    return value >= resolution ? resolution : static_cast<uint32>(value);
-}
-
-TexelRange RangeOf(const TexelTriangle& triangle, uint32 resolution) noexcept {
-    const Vec2d* corners = triangle.corners;
-    const double minX = math::Min(math::Min(corners[0].x, corners[1].x), corners[2].x);
-    const double minY = math::Min(math::Min(corners[0].y, corners[1].y), corners[2].y);
-    const double maxX = math::Max(math::Max(corners[0].x, corners[1].x), corners[2].x);
-    const double maxY = math::Max(math::Max(corners[0].y, corners[1].y), corners[2].y);
-    TexelRange out;
-    out.minX = ClampTexel(minX, resolution);
-    out.minY = ClampTexel(minY, resolution);
-    out.endX = ClampTexel(maxX + 1.0, resolution);
-    out.endY = ClampTexel(maxY + 1.0, resolution);
     return out;
 }
 
@@ -130,7 +100,8 @@ ClippedPolygon ClipHalfPlane(const ClippedPolygon& input, uint32 axis, double li
 double DoubleAreaOf(const ClippedPolygon& polygon) noexcept {
     double sum = 0.0;
     for (usize index = 2; index < polygon.count; ++index) {
-        sum += EdgeOf(polygon.vertices[0], polygon.vertices[index - 1], polygon.vertices[index]);
+        sum += BakeTexelEdge(polygon.vertices[0], polygon.vertices[index - 1],
+                             polygon.vertices[index]);
     }
 
     return math::Abs(sum);
@@ -156,6 +127,65 @@ Vec2d ClosestOnSegment(const Vec2d& from, const Vec2d& to, const Vec2d& point) n
     return Vec2d(from.x + x * t, from.y + y * t);
 }
 
+// 삼각형에서 두 모서리가 low와 high인 사각형 안의 부분이다.
+ClippedPolygon ClipToBox(const BakeTexelTriangle& triangle, const Vec2d& low,
+                         const Vec2d& high) noexcept {
+    ClippedPolygon polygon;
+    for (const Vec2d& corner : triangle.corners) {
+        polygon.vertices[polygon.count] = corner;
+        ++polygon.count;
+    }
+
+    polygon = ClipHalfPlane(polygon, 0, low.x, 1.0);
+    polygon = ClipHalfPlane(polygon, 0, high.x, -1.0);
+    polygon = ClipHalfPlane(polygon, 1, low.y, 1.0);
+    return ClipHalfPlane(polygon, 1, high.y, -1.0);
+}
+
+bool IsNearEdge(const BakeTexelTriangle& triangle, const Vec2d& point) noexcept {
+    for (uint32 corner = 0; corner < 3; ++corner) {
+        const Vec2d& from = triangle.corners[corner];
+        const Vec2d& to = triangle.corners[(corner + 1) % 3];
+        // 변까지의 거리 × 변의 길이다.
+        const double scaled = BakeTexelEdge(from, to, point);
+        if (scaled * scaled < EdgeInset * EdgeInset * DistanceSquaredOf(from, to)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 변에 가까운 점을 삼각형 안쪽으로 옮긴다. 둘레의 작은 상자와 삼각형이 겹친 부분의 무게중심이라,
+// 길고 얇은 삼각형에서도 InsetBoxExtent보다 멀리 가지 않는다.
+Vec2d InsetFromEdges(const BakeTexelTriangle& triangle, const Vec2d& point) noexcept {
+    if (!IsNearEdge(triangle, point)) {
+        return point;
+    }
+
+    const ClippedPolygon polygon =
+        ClipToBox(triangle, Vec2d(point.x - InsetBoxExtent, point.y - InsetBoxExtent),
+                  Vec2d(point.x + InsetBoxExtent, point.y + InsetBoxExtent));
+    double areaSum = 0.0;
+    Vec2d weighted;
+    for (usize index = 2; index < polygon.count; ++index) {
+        const Vec2d& a = polygon.vertices[0];
+        const Vec2d& b = polygon.vertices[index - 1];
+        const Vec2d& c = polygon.vertices[index];
+        const double area = BakeTexelEdge(a, b, c);
+        areaSum += area;
+        // 상자 중심 기준으로 더해 자릿수를 지킨다.
+        weighted.x += area * ((a.x - point.x) + (b.x - point.x) + (c.x - point.x));
+        weighted.y += area * ((a.y - point.y) + (b.y - point.y) + (c.y - point.y));
+    }
+
+    if (areaSum == 0.0) {
+        return point;
+    }
+
+    return Vec2d(point.x + weighted.x / (3.0 * areaSum), point.y + weighted.y / (3.0 * areaSum));
+}
+
 // 부분 위치를 하나도 덮지 못한 texel의 후보다.
 struct NearestPoint {
     double distanceSquared = 0.0;
@@ -164,17 +194,9 @@ struct NearestPoint {
 };
 
 // 삼각형과 texel 사각형이 겹친 부분에서 중심과 가장 가까운 점이다. 겹치지 않으면 false다.
-bool FindNearest(const TexelTriangle& triangle, uint32 x, uint32 y, NearestPoint& out) noexcept {
-    ClippedPolygon polygon;
-    for (const Vec2d& corner : triangle.corners) {
-        polygon.vertices[polygon.count] = corner;
-        ++polygon.count;
-    }
-
-    polygon = ClipHalfPlane(polygon, 0, x, 1.0);
-    polygon = ClipHalfPlane(polygon, 0, x + 1.0, -1.0);
-    polygon = ClipHalfPlane(polygon, 1, y, 1.0);
-    polygon = ClipHalfPlane(polygon, 1, y + 1.0, -1.0);
+bool FindNearest(const BakeTexelTriangle& triangle, uint32 x, uint32 y,
+                 NearestPoint& out) noexcept {
+    const ClippedPolygon polygon = ClipToBox(triangle, Vec2d(x, y), Vec2d(x + 1.0, y + 1.0));
     if (polygon.count < 3 || !(DoubleAreaOf(polygon) > 2.0 * MinimumOverlapArea)) {
         return false;
     }
@@ -203,10 +225,13 @@ bool FindNearest(const TexelTriangle& triangle, uint32 x, uint32 y, NearestPoint
 // 할당 안 사각형 하나의 표본점을 만드는 상태다.
 class TexelPointBuilder {
 public:
+    // triangles는 rect와 겹칠 수 있는 삼각형 번호(오름차순)다. nullptr이면 메시 전체다.
     TexelPointBuilder(const BakeMesh& mesh, const BakeInstance& instance, uint32 resolution,
-                      const BakeTexelRect& rect, Allocator& allocator) noexcept
-        : mesh_(mesh), instance_(instance), resolution_(resolution), rect_(rect),
-          owners_(allocator), nearestSlots_(allocator), nearest_(allocator), result_(allocator) {
+                      const BakeTexelRect& rect, const Span<const uint32>* triangles,
+                      Allocator& allocator) noexcept
+        : mesh_(mesh), instance_(instance), reader_(mesh, instance, resolution),
+          resolution_(resolution), rect_(rect), triangles_(triangles), owners_(allocator),
+          nearestSlots_(allocator), nearest_(allocator), result_(allocator) {
     }
 
     Result<BakeTexelPoints> Build() noexcept {
@@ -224,13 +249,14 @@ public:
             slot = NoIndex;
         }
 
-        const uint32 triangleCount = static_cast<uint32>(mesh_.indices.Size() / 3);
-        for (uint32 triangle = 0; triangle < triangleCount; ++triangle) {
-            RasterizeSubPositions(triangle);
+        const usize candidateCount =
+            triangles_ != nullptr ? triangles_->Size() : reader_.TriangleCount();
+        for (usize index = 0; index < candidateCount; ++index) {
+            RasterizeSubPositions(CandidateAt(index));
         }
 
-        for (uint32 triangle = 0; triangle < triangleCount; ++triangle) {
-            if (auto found = CollectNearest(triangle); !found) {
+        for (usize index = 0; index < candidateCount; ++index) {
+            if (auto found = CollectNearest(CandidateAt(index)); !found) {
                 return Result<BakeTexelPoints>::Failure(found.Error());
             }
         }
@@ -243,32 +269,8 @@ public:
     }
 
 private:
-    Vec3 WorldCorner(uint32 triangle, uint32 corner) const noexcept {
-        const uint32 vertex = mesh_.indices[static_cast<usize>(triangle) * 3 + corner];
-        return TransformBakePoint(instance_.localToWorld, mesh_.positions[vertex]);
-    }
-
-    Vec3d FrontOf(uint32 triangle) const noexcept {
-        return BakeTriangleFront(
-            WorldCorner(triangle, 0), WorldCorner(triangle, 1), WorldCorner(triangle, 2),
-            HasBakeInstanceFlag(instance_, BakeInstanceFlags::NegativeDeterminant));
-    }
-
-    // 삼각형의 texel 좌표를 읽는다. UV나 장면에서 넓이가 0이면 false다.
-    bool ReadTriangle(uint32 triangle, TexelTriangle& out) const noexcept {
-        constexpr uint32 PaddedResolution = 3;
-        const bool padded = resolution_ >= PaddedResolution;
-        const double margin = padded ? 1.0 : 0.0;
-        const double scale = resolution_ - 2.0 * margin;
-        for (uint32 corner = 0; corner < 3; ++corner) {
-            const Vec2& uv =
-                mesh_.lightmapUvs[mesh_.indices[static_cast<usize>(triangle) * 3 + corner]];
-            out.corners[corner] = Vec2d(uv.x * scale + margin, uv.y * scale + margin);
-        }
-
-        const double area = EdgeOf(out.corners[0], out.corners[1], out.corners[2]);
-        out.orientation = area < 0.0 ? -1.0 : 1.0;
-        return area != 0.0 && static_cast<bool>(FrontOf(triangle).TryNormalize());
+    uint32 CandidateAt(usize index) const noexcept {
+        return triangles_ != nullptr ? (*triangles_)[index] : static_cast<uint32>(index);
     }
 
     static Vec2d SubPositionOf(uint32 x, uint32 y, uint32 sub) noexcept {
@@ -280,8 +282,8 @@ private:
     }
 
     // 삼각형 상자와 만들 사각형이 겹친 범위다.
-    TexelRange RangeInRect(const TexelTriangle& triangle) const noexcept {
-        TexelRange out = RangeOf(triangle, resolution_);
+    BakeTexelRange RangeInRect(const BakeTexelTriangle& triangle) const noexcept {
+        BakeTexelRange out = BakeTexelRangeOf(triangle, resolution_);
         out.minX = math::Max(out.minX, rect_.x);
         out.minY = math::Max(out.minY, rect_.y);
         out.endX = math::Min(out.endX, rect_.EndX());
@@ -291,12 +293,12 @@ private:
 
     // 삼각형을 번호 순서로 부르므로 먼저 적은 번호가 가장 작다.
     void RasterizeSubPositions(uint32 triangle) noexcept {
-        TexelTriangle texels;
-        if (!ReadTriangle(triangle, texels)) {
+        BakeTexelTriangle texels;
+        if (!reader_.Read(triangle, texels)) {
             return;
         }
 
-        const TexelRange range = RangeInRect(texels);
+        const BakeTexelRange range = RangeInRect(texels);
         for (uint32 y = range.minY; y < range.endY; ++y) {
             for (uint32 x = range.minX; x < range.endX; ++x) {
                 const usize first = TexelOf(x, y) * SubPositionCount;
@@ -322,12 +324,12 @@ private:
     }
 
     Result<void> CollectNearest(uint32 triangle) noexcept {
-        TexelTriangle texels;
-        if (!ReadTriangle(triangle, texels)) {
+        BakeTexelTriangle texels;
+        if (!reader_.Read(triangle, texels)) {
             return Result<void>::Success();
         }
 
-        const TexelRange range = RangeInRect(texels);
+        const BakeTexelRange range = RangeInRect(texels);
         for (uint32 y = range.minY; y < range.endY; ++y) {
             for (uint32 x = range.minX; x < range.endX; ++x) {
                 const usize texel = TexelOf(x, y);
@@ -393,10 +395,10 @@ private:
     }
 
     BakeTexelPoint MakePoint(uint32 triangle, const Vec2d& at) const noexcept {
-        TexelTriangle texels;
-        (void)ReadTriangle(triangle, texels);
-        TriangleWeights weights = WeightsAt(texels, at);
-        // 가장 가까운 점은 변 위에 있어 반올림으로 조금 벗어날 수 있다.
+        BakeTexelTriangle texels;
+        (void)reader_.Read(triangle, texels);
+        TriangleWeights weights = WeightsAt(texels, InsetFromEdges(texels, at));
+        // 아주 얇은 삼각형에서는 반올림으로 조금 벗어날 수 있다.
         for (double& weight : weights.values) {
             weight = math::Max(weight, 0.0);
         }
@@ -406,9 +408,10 @@ private:
         out.triangle = triangle;
         out.weightB = sum > 0.0 ? static_cast<float>(weights.values[1] / sum) : 0.0f;
         out.weightC = sum > 0.0 ? static_cast<float>(weights.values[2] / sum) : 0.0f;
-        out.position = BlendBakeTriangle(WorldCorner(triangle, 0), WorldCorner(triangle, 1),
-                                         WorldCorner(triangle, 2), out.weightB, out.weightC);
-        out.geometricNormal = Vec3(FrontOf(triangle).NormalizedOr(Vec3d::UnitZ()));
+        out.position =
+            BlendBakeTriangle(reader_.WorldCorner(triangle, 0), reader_.WorldCorner(triangle, 1),
+                              reader_.WorldCorner(triangle, 2), out.weightB, out.weightC);
+        out.geometricNormal = Vec3(reader_.FrontOf(triangle).NormalizedOr(Vec3d::UnitZ()));
         out.shadingNormal = BakeShadingNormal(mesh_, instance_, triangle, out.weightB, out.weightC,
                                               out.geometricNormal);
         return out;
@@ -416,8 +419,10 @@ private:
 
     const BakeMesh& mesh_;
     const BakeInstance& instance_;
+    BakeTexelTriangleReader reader_;
     uint32 resolution_;
     BakeTexelRect rect_;
+    const Span<const uint32>* triangles_;
     // texel × 부분 위치마다 덮은 삼각형 번호다.
     Array<uint32> owners_;
     // texel마다 nearest_ 번호다.
@@ -426,12 +431,8 @@ private:
     BakeTexelPoints result_;
 };
 
-} // namespace BakeTexelPoints_cpp
-
-Result<BakeTexelPoints> BuildTexelSamplePoints(const BakeScene& scene, uint32 allocation,
-                                               const BakeTexelRect& rect,
-                                               Allocator& allocator) noexcept {
-    using namespace BakeTexelPoints_cpp;
+Result<BakeTexelPoints> Build(const BakeScene& scene, uint32 allocation, const BakeTexelRect& rect,
+                              const Span<const uint32>* triangles, Allocator& allocator) noexcept {
     if (allocation >= scene.allocations.Size()) {
         return Result<BakeTexelPoints>::Failure(ErrorCode::InvalidArgument);
     }
@@ -446,8 +447,23 @@ Result<BakeTexelPoints> BuildTexelSamplePoints(const BakeScene& scene, uint32 al
         return Result<BakeTexelPoints>::Failure(ErrorCode::InvalidArgument);
     }
 
-    TexelPointBuilder builder(mesh, instance, target.resolution, rect, allocator);
+    TexelPointBuilder builder(mesh, instance, target.resolution, rect, triangles, allocator);
     return builder.Build();
+}
+
+} // namespace BakeTexelPoints_cpp
+
+Result<BakeTexelPoints> BuildTexelSamplePoints(const BakeScene& scene, uint32 allocation,
+                                               const BakeTexelRect& rect,
+                                               Allocator& allocator) noexcept {
+    return BakeTexelPoints_cpp::Build(scene, allocation, rect, nullptr, allocator);
+}
+
+Result<BakeTexelPoints> BuildTexelSamplePoints(const BakeScene& scene, uint32 allocation,
+                                               const BakeTexelRect& rect,
+                                               Span<const uint32> triangles,
+                                               Allocator& allocator) noexcept {
+    return BakeTexelPoints_cpp::Build(scene, allocation, rect, &triangles, allocator);
 }
 
 } // namespace rocks::ignis

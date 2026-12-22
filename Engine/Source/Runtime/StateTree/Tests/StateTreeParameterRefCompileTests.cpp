@@ -247,14 +247,13 @@ TEST(StateTreeParameterRef_CompileOverrideHolder) {
     CHECK(held->reference.valueType == StateTreeRefValueType::Int32);
 }
 
-// 그 밖의 오류: 노드에 둔 매개변수 ref(대상·소스), 전역 매개변수의 ref, 보통 복사, 출력, 형식 없는
+// 그 밖의 오류: 노드에 둔 매개변수 ref(대상·소스), 보통 복사, 출력, 형식 없는
 // ref, 노드 ref와 다른 형식, 여러 형식을 받는 노드 ref를 소스로 하는 ref.
 TEST(StateTreeParameterRef_CompileErrors) {
     enum class Case : uint8 {
         NodeTarget,
         NodeSource,
         NodeSourceToParameters,
-        GlobalSource,
         Copy,
         Output,
         NoType,
@@ -270,7 +269,6 @@ TEST(StateTreeParameterRef_CompileErrors) {
     const Row rows[] = {{Case::NodeTarget, ParameterReferencePlaceTemplate},
                         {Case::NodeSource, ParameterReferencePlaceTemplate},
                         {Case::NodeSourceToParameters, ParameterReferencePlaceTemplate},
-                        {Case::GlobalSource, ReferenceInParametersTemplate},
                         {Case::Copy, IncompatibleTemplate},
                         {Case::Output, OutputToReferenceTemplate},
                         {Case::NoType, ReferenceNoTypeTemplate},
@@ -293,8 +291,7 @@ TEST(StateTreeParameterRef_CompileErrors) {
         const StateTreeBindingSegment bag[] = {BagValue()};
         const StateTreeBindingSegment count[] = {FieldSegment<PropertyRefData>(tree, "count")};
         const StateTreeBindingSegment result[] = {tree.SourceField("result")};
-        if (row.item != Case::NodeSourceToParameters && row.item != Case::GlobalSource &&
-            row.item != Case::ManyTypes) {
+        if (row.item != Case::NodeSourceToParameters && row.item != Case::ManyTypes) {
             REQUIRE(tree.Point(tree.sourceTask, tree.SourceField("result"), tree.own));
         }
 
@@ -308,12 +305,6 @@ TEST(StateTreeParameterRef_CompileErrors) {
         case Case::NodeSourceToParameters:
             REQUIRE(tree.Point(holder, held, tree.own));
             break;
-        case Case::GlobalSource: {
-            StateTree* asset = tree.Get<StateTree>(tree.tree);
-            REQUIRE(MakeReferenceBag(tree, StateTreeParameterRef::To<int32>(), asset->parameters));
-            REQUIRE(tree.Point(tree.globals, BagValue(), tree.own));
-            break;
-        }
         case Case::Copy:
             REQUIRE(FeedNode(tree, tree.inner, IdOf<ProbeTask>(tree, tree.xt)));
             break;

@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "type",
+      "name": "rocks::gameplay_state_tree_fixture::TestAiCondition",
+      "id": "11ba906036dc41d2ac685e56e8fafd89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::gameplay_state_tree_fixture::TestAiTask",
+      "id": "d0ae8c30b96a4954af5e9d849c15d8ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::gameplay_state_tree_fixture::TestWorldTask",
+      "id": "e2618310f7764a25b6e0bae228c99366",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}
