@@ -15,6 +15,10 @@ struct ShaderFormatFacts;
 
 } // namespace shader
 
+// 표면 평가 작업 자료의 기본 상한이다(14.9.4·14.9.9절).
+inline constexpr uint64 BakeTextureWorkingBytes = 2ull << 30;
+inline constexpr uint64 BakeSurfaceWorkingBytes = 512ull << 20;
+
 // 굽기 장면 추출 인자다(Docs/Design/Ignis 14.8.4절).
 // - buildLevels: 라이트맵을 굽는 Level이다(굽기 집합). 비면 World에 편입된 Level 전부다. 그 밖
 //   Level의 메시는 가림·반사만 한다(OccluderOnly). 광원·하늘·볼륨은 늘 모든 Level에서 모은다.
@@ -26,7 +30,12 @@ struct ShaderFormatFacts;
 // - formats: 셰이더 형식 정의 사실 표다(쿠킹 처리기와 같은 LoadMaterialCookFormats 표 — 호스트가
 //   한 번 읽어 넘긴다). 머티리얼 굽기 번역 대상은 profile의 첫 backend 첫 형식 사실이다(14.9.1절,
 //   결정 IGD42). 그 형식이 표에 없으면 Error IGN033(detail 1)이다.
-// - scheduler: UV 검사·LOD 대조를 나눌 worker다. null이면 차례로 한다(결과는 같다).
+// - scheduler: UV 검사·LOD 대조, 텍스처 빌드, 표면 평가를 나눌 worker다. null이면 차례로 한다
+//   (결과는 같다).
+// - textureWorkingBytes·surfaceWorkingBytes: 머티리얼 표면을 평가하는 동안 함께 두는 텍스처와
+// 격자의
+//   예상 byte 상한이다. 작으면 여러 번에 나눠 할 뿐 결과는 같다. 하나가 상한을 넘으면 그것 혼자
+//   처리한다.
 //
 // 예:
 //   BakeExtractOptions options;
@@ -40,6 +49,8 @@ struct BakeExtractOptions {
     const TargetProfile* profile = nullptr;
     Span<const shader::ShaderFormatFacts> formats;
     WorkerScheduler* scheduler = nullptr;
+    uint64 textureWorkingBytes = BakeTextureWorkingBytes;
+    uint64 surfaceWorkingBytes = BakeSurfaceWorkingBytes;
 };
 
 } // namespace rocks

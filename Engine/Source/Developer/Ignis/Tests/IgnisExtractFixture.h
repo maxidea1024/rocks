@@ -247,12 +247,18 @@ struct Fixture {
         return ExtractIn(scene, out, levels);
     }
 
-    Result<void> ExtractIn(TestWorld& target, BakeExtractResult& out,
-                           Span<const ObjectHandle> levels = {}) noexcept {
+    // 이 환경의 추출 인자다(차례로 하고 기본 상한 — 시험이 필요한 것만 바꾼다).
+    BakeExtractOptions Options() noexcept {
         BakeExtractOptions options;
         options.packages = &set;
         options.profile = &profile;
         options.formats = Formats();
+        return options;
+    }
+
+    Result<void> ExtractIn(TestWorld& target, BakeExtractResult& out,
+                           Span<const ObjectHandle> levels = {}) noexcept {
+        BakeExtractOptions options = Options();
         options.buildLevels = levels;
         return ExtractBakeScene(*target.world, options, out);
     }

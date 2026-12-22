@@ -1701,10 +1701,7 @@ TEST(BakeSceneExtract_TextureScheduler) {
     WorkerSchedulerConfig config;
     config.workerCount = TestWorkerCount;
     REQUIRE(workers.Start(config));
-    BakeExtractOptions parallel;
-    parallel.packages = &fixture.set;
-    parallel.profile = &fixture.profile;
-    parallel.formats = fixture.Formats();
+    BakeExtractOptions parallel = fixture.Options();
     parallel.scheduler = &workers;
     BakeExtractResult split;
     REQUIRE(ExtractBakeScene(fixture.GetWorld(), parallel, split).IsOk());

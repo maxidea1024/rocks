@@ -12,8 +12,8 @@
 #include <World/WorldSettings.h>
 
 // 굽기 장면 추출의 진입점이다(Docs/Design/Ignis 14.8.4절): 설정 판정 → World 순회 → 메시 →
-// 하늘 고르기 → 텍스처 → 머티리얼(14.9.1절) → 머티리얼 텍스처 검사(14.9.4절) → 조립. 추출이 연
-// 패키지는 성공·실패 모두 끝에 닫는다(결정 IGD37).
+// 하늘 고르기 → 텍스처 → 머티리얼(14.9.1절) → 머티리얼 텍스처 검사(14.9.4절) → 조립 →
+// 표면(14.9.9절) → 진단. 추출이 연 패키지는 성공·실패 모두 끝에 닫는다(결정 IGD37).
 namespace rocks {
 
 namespace bake_scene_extract {
@@ -53,7 +53,15 @@ Result<void> RunStages(bake_extract::ExtractState& state, Span<const ObjectHandl
         return materialTextures;
     }
 
-    return bake_extract::Assemble(state, out);
+    if (auto scene = bake_extract::AssembleScene(state, out); !scene) {
+        return scene;
+    }
+
+    if (auto surfaces = bake_extract::BakeSurfaces(state, out.scene); !surfaces) {
+        return surfaces;
+    }
+
+    return bake_extract::AssembleDiagnostics(state, out);
 }
 
 // forceNoPrecomputedLighting: 굽지 않는다(Info IGN027 — object는 WorldSettings Actor).

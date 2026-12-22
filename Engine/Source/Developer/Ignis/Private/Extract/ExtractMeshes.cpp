@@ -1,3 +1,4 @@
+#include "ExtractParallel.h"
 #include "ExtractState.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -11,7 +12,6 @@
 #include <MeshTools/StaticMeshBakeLods.h>
 #include <MeshTools/StaticMeshLightmapRules.h>
 #include <Object/ObjectRegistry.h>
-#include <Task/ParallelFor.h>
 
 // 메시 단계다(Docs/Design/Ignis 14.8.4절 "원본 열기"·"메시 인스턴스" 2–5항): 메시 에셋마다 에디터
 // 패키지 집합에서 열어 굽기 LOD를 빌드하고(게임 스레드), 라이트맵 UV 검사·LOD 공유 대조를
@@ -226,27 +226,8 @@ Result<void> RunMeshTasks(ExtractState& state) noexcept {
         }
     }
 
-    if (state.scheduler == nullptr) {
-        for (const MeshTask& task : tasks) {
-            if (const ErrorCode error = RunTask(state, task); error != ErrorCode::None) {
-                return Result<void>::Failure(error);
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    return ParallelFor(*state.scheduler, state.allocator, tasks.Size(),
-                       [&](usize begin, usize end) noexcept -> ErrorCode {
-                           for (usize index = begin; index < end; ++index) {
-                               if (const ErrorCode error = RunTask(state, tasks[index]);
-                                   error != ErrorCode::None) {
-                                   return error;
-                               }
-                           }
-
-                           return ErrorCode::None;
-                       });
+    return RunExtractTasks(state, tasks.Size(),
+                           [&](usize index) noexcept { return RunTask(state, tasks[index]); });
 }
 
 // 컴포넌트가 쓰는 LOD 범위다(공유면 LOD 0만).

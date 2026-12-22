@@ -2,8 +2,10 @@
 
 #include "../Material/BakeMaterialScan.h"
 #include "../Material/BakeMaterialValues.h"
+#include "../Material/BakeSupplyView.h"
 #include "../Texture/BakeTextureSource.h"
 
+#include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Guid.h>
@@ -111,6 +113,8 @@ struct MeshComponent {
     // ExtractState::meshes 번호다.
     uint32 mesh = 0;
     Mat4d world;
+    // Actor의 world 위치다(머티리얼 ActorPosition 값).
+    Vec3d actorPosition;
     // 컴포넌트 값에서 정해지는 플래그(그림자·양면·emissive·행렬식)다.
     uint32 flags = 0;
     float diffuseBoost = 1.0f;
@@ -207,6 +211,17 @@ struct MaterialTranslationRecord {
 
 inline constexpr uint32 NoMaterialTranslation = 0xffffffffu;
 
+// 머티리얼 진단 detail 가운데 두 단계가 함께 쓰는 값이다(14.9.8절): IGN033 계약 위반, IGN034 읽기·
+// 빌드 실패.
+inline constexpr uint64 MaterialContractViolation = 3;
+inline constexpr uint64 MaterialTextureCannotBuild = 3;
+
+// IGN034 detail이다: 아래 32 bit가 이유, 위 32 bit가 원인 진단이다(없으면 0).
+constexpr uint64 MaterialTextureFailureDetail(uint64 reason, AssetDiagnosticCode cause) noexcept {
+    constexpr uint32 CauseShift = 32;
+    return reason | (static_cast<uint64>(cause) << CauseShift);
+}
+
 // 머티리얼 조합 하나다(BakeMaterialCombo — material 순, 14.9.1절).
 struct MaterialRecord {
     AssetId material;
@@ -242,7 +257,9 @@ struct ExtractState {
           importanceVolumes(extractAllocator), densityVolumes(extractAllocator),
           portals(extractAllocator), skies(extractAllocator), materials(extractAllocator),
           translations(extractAllocator), materialTextures(extractAllocator),
-          diagnostics(extractAllocator), formats(extractOptions.formats) {
+          diagnostics(extractAllocator), formats(extractOptions.formats),
+          instanceOrder(extractAllocator), textureWorkingBytes(extractOptions.textureWorkingBytes),
+          surfaceWorkingBytes(extractOptions.surfaceWorkingBytes) {
     }
 
     World& world;
@@ -270,6 +287,14 @@ struct ExtractState {
     Array<PendingDiagnostic> diagnostics;
     // 셰이더 형식 정의 사실 표다(추출 인자).
     Span<const shader::ShaderFormatFacts> formats;
+    // 장면 인스턴스 번호마다의 instances 번호다(조립이 정한 정렬 순서 — 표면 단계가 장면
+    // 인스턴스에서 기록을 찾는다).
+    Array<uint32> instanceOrder;
+    // 굽기 번역 대상의 view 값이다(ResolveMaterials가 채운다 — gridSide는 표면마다 다르다).
+    bake_material::BakeSupplyView bakeView;
+    // 표면 단계가 한 번에 쓰는 작업 자료의 상한이다(추출 인자).
+    uint64 textureWorkingBytes = 0;
+    uint64 surfaceWorkingBytes = 0;
 };
 
 // 섹션의 머티리얼이다: 컴포넌트 override → 메시 슬롯 머티리얼 → 엔진 기본 머티리얼(렌더러와 같은
@@ -311,7 +336,16 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept;
 // 수 없는 텍스처는 IGN034, 원본 없음은 IGN023이다.
 Result<void> ResolveMaterialTextures(ExtractState& state) noexcept;
 
-// 원점을 정하고 정렬·번호를 매겨 out을 채운다(ExtractAssemble.cpp).
-Result<void> Assemble(ExtractState& state, BakeExtractResult& out) noexcept;
+// 원점을 정하고 정렬·번호를 매겨 out.scene(표면은 빼고)과 대상 Level을 채우고 장면 단위 진단을
+// 더한다(ExtractAssemble.cpp).
+Result<void> AssembleScene(ExtractState& state, BakeExtractResult& out) noexcept;
+
+// 머티리얼 조합과 인스턴스 공간 section의 표면을 평가해 scene.materialSurfaces·instanceSurfaces를
+// 채운다(ExtractSurfaces.cpp — 14.9.5·14.9.9절). AssembleScene 뒤에 부른다. Error 진단이 이미
+// 있으면 평가하지 않고, 여기서 생기면 두 배열을 비운다. 평가 실패는 IGN033, 텍스처 실패는 IGN034다.
+Result<void> BakeSurfaces(ExtractState& state, BakeScene& scene) noexcept;
+
+// 모은 진단을 정렬해 out.diagnostics에 옮기고 상태를 정한다(ExtractAssemble.cpp). 마지막 단계다.
+Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept;
 
 } // namespace rocks::bake_extract

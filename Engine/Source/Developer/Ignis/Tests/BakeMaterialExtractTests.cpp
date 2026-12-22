@@ -5,15 +5,11 @@
 #include "../Private/Material/BakeMaterialContextValues.h"
 #include "../Private/Material/BakeMaterialOperations.h"
 #include "../Private/Material/BakeMaterialScan.h"
-#include "IgnisExtractFixture.h"
+#include "IgnisMaterialExtractFixture.h"
 
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <RenderData/MaterialEnums.h>
-#include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.generated.h>
-#include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.h>
-#include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
-#include <MaterialSchema/Nodes/Math/ComponentMaskProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
 #include <TestSupport/Test.h>
@@ -26,12 +22,7 @@ using namespace rocks::ignis_extract_test;
 
 namespace {
 
-constexpr uint64 TestMaterialHigh = 0x49474e4d41540000ull;
 constexpr AssetId MissingMaterial{Guid{TestMaterialHigh, 0xdead}};
-
-constexpr AssetId TestMaterialId(uint64 number) noexcept {
-    return AssetId{Guid{TestMaterialHigh, number}};
-}
 
 // 문맥 값 번호다(없으면 NoContextValue — 시험이 실패한다).
 uint32 ContextIndex(StringView name) noexcept {
@@ -48,53 +39,6 @@ uint32 ContextIndex(StringView name) noexcept {
 uint64 ExternDetail(StringView name) noexcept {
     return static_cast<uint64>(material::IrOp::Extern) |
            (static_cast<uint64>(ContextIndex(name)) << bake_material::ContextDetailShift);
-}
-
-// from(fromPin)의 첫 성분을 BaseColor에 잇는다(스칼라는 세 성분으로 넓어진다).
-Result<void> FirstComponentToBaseColor(TestMaterialGraph& graph, Guid from,
-                                       StringView fromPin) noexcept {
-    material::ComponentMaskProperties mask;
-    mask.r = true;
-    const Guid node = TestMaterialNode(90);
-    if (auto added = graph.Add(node, "Material.ComponentMask", mask); !added) {
-        return added;
-    }
-
-    if (auto connected = graph.Connect(from, fromPin, node, "Input"); !connected) {
-        return connected;
-    }
-
-    return graph.ToSurface(node, "BaseColor");
-}
-
-// type 노드(속성 없음) 하나의 출력 pin 첫 성분을 BaseColor로 쓰는 머티리얼이다.
-Result<void> MakeReadingMaterial(Fixture& fixture, AssetId id, StringView path, StringView type,
-                                 StringView pin = "Result") noexcept {
-    return MakeTestMaterial(fixture.set, id, path,
-                            [&](TestMaterialGraph& graph, Material&) noexcept {
-                                const Guid node = TestMaterialNode(1);
-                                if (auto added = graph.Add(node, type); !added) {
-                                    return added;
-                                }
-
-                                return FirstComponentToBaseColor(graph, node, pin);
-                            });
-}
-
-// 채널 index TexCoord의 첫 성분을 BaseColor로 쓰는 머티리얼이다.
-Result<void> MakeTexCoordMaterial(Fixture& fixture, AssetId id, StringView path,
-                                  int32 index) noexcept {
-    return MakeTestMaterial(
-        fixture.set, id, path, [&](TestMaterialGraph& graph, Material&) noexcept {
-            material::TextureCoordinateProperties coordinate;
-            coordinate.coordinateIndex = index;
-            const Guid node = TestMaterialNode(1);
-            if (auto added = graph.Add(node, "Material.TextureCoordinate", coordinate); !added) {
-                return added;
-            }
-
-            return FirstComponentToBaseColor(graph, node, "Result");
-        });
 }
 
 // 상수 노멀(0, 0, 1)을 쓰는 머티리얼이다(tangentSpace면 tangent 공간 노멀 map, 아니면 world 노멀 —
@@ -114,28 +58,6 @@ Result<void> MakeNormalMaterial(Fixture& fixture, AssetId id, StringView path, B
 
             return graph.ToSurface(node, "Normal");
         });
-}
-
-// part의 슬롯 0 머티리얼을 material로 바꾼다.
-bool UseMaterial(Fixture& fixture, CornellPart part, AssetId material) noexcept {
-    SoftObjectRef<MaterialBase> reference(fixture.env.allocator);
-    if (!reference.TryAssign(material, "").IsOk()) {
-        return false;
-    }
-
-    return fixture.EditPart(part, [&](StaticMeshComponent& component) noexcept {
-        return component.SetMaterial(0, reference);
-    });
-}
-
-const BakeMaterialCombo* FindCombo(const BakeExtractResult& result, AssetId material) noexcept {
-    for (const BakeMaterialCombo& combo : result.scene.materialCombos) {
-        if (combo.material == material) {
-            return &combo;
-        }
-    }
-
-    return nullptr;
 }
 
 const BakeDiagnostic* FindMaterialDiagnostic(const BakeExtractResult& result,
@@ -163,11 +85,6 @@ usize CountMaterialDiagnostics(const BakeExtractResult& result) noexcept {
 
 bool IsZero(const ContentHash& hash) noexcept {
     return hash == ContentHash{};
-}
-
-// 한 머티리얼을 Floor에 쓴 장면을 추출한다.
-bool ExtractWith(Fixture& fixture, AssetId material, BakeExtractResult& out) noexcept {
-    return UseMaterial(fixture, CornellPart::Floor, material) && fixture.Extract(out).IsOk();
 }
 
 } // namespace

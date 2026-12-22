@@ -1,12 +1,12 @@
 #include "../Texture/BakeCube.h"
 #include "../Texture/BakeTextureBuild.h"
+#include "ExtractParallel.h"
 #include "ExtractState.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/ObjectRegistry.h>
-#include <Task/ParallelFor.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <Texture/TextureLightProfile.generated.h>
@@ -325,32 +325,11 @@ Result<void> RunJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept {
         sky.lowerHemisphereColor = record.sky.lowerHemisphereColor;
     }
 
-    const auto run = [&](TextureJob& job) noexcept -> ErrorCode {
+    return RunExtractTasks(state, jobs.Size(), [&](usize index) noexcept {
+        TextureJob& job = jobs[index];
         return job.failure.failed || !job.needsTexels ? ErrorCode::None
                                                       : RunJob(state.allocator, job, sky);
-    };
-
-    if (state.scheduler == nullptr) {
-        for (TextureJob& job : jobs) {
-            if (const ErrorCode error = run(job); error != ErrorCode::None) {
-                return Result<void>::Failure(error);
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    return ParallelFor(*state.scheduler, state.allocator, jobs.Size(),
-                       [&](usize begin, usize end) noexcept -> ErrorCode {
-                           for (usize index = begin; index < end; ++index) {
-                               if (const ErrorCode error = run(jobs[index]);
-                                   error != ErrorCode::None) {
-                                   return error;
-                               }
-                           }
-
-                           return ErrorCode::None;
-                       });
+    });
 }
 
 // 하늘 job 결과를 넣고 진단을 낸다(게임 스레드).

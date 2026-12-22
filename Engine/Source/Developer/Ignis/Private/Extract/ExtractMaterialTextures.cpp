@@ -15,12 +15,11 @@ namespace extract_material_textures {
 
 namespace {
 
-// IGN034 detail 아래 32 bit의 이유다. 위 32 bit는 원인 AssetDiagnosticCode다(없으면 0).
+// IGN034 detail 아래 32 bit의 이유다(MaterialTextureFailureDetail).
 constexpr uint64 EmptySlot = 1;
 constexpr uint64 WrongClass = 2;
-constexpr uint64 CannotBuild = 3;
+constexpr uint64 CannotBuild = MaterialTextureCannotBuild;
 constexpr uint64 NoData = 4;
-constexpr uint32 CauseShift = 32;
 // IGN023 detail이다(1 하늘, 2 IES — ExtractTextures.cpp).
 constexpr uint64 MaterialTextureDetail = 3;
 
@@ -31,7 +30,7 @@ struct SlotCheck {
     uint32 source = bake_material::NoBakeTextureSource;
 
     uint64 Detail() const noexcept {
-        return reason | (static_cast<uint64>(cause) << CauseShift);
+        return MaterialTextureFailureDetail(reason, cause);
     }
 };
 

@@ -135,7 +135,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
     Allocator& allocator = state.allocator;
 
     // 인스턴스 정렬(번호 배열을 정렬해 큰 기록을 옮기지 않는다).
-    Array<uint32> order(allocator);
+    Array<uint32>& order = state.instanceOrder;
     if (auto resized = order.TryResize(state.instances.Size()); !resized) {
         return resized;
     }
@@ -395,7 +395,7 @@ bool DiagnosticLess(const PendingDiagnostic& left, const PendingDiagnostic& righ
 }
 
 // 진단을 정렬해 EntityRef로 바꾸고 상태를 정한다.
-Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept {
+Result<void> FillDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept {
     algo::Sort(state.diagnostics.View(), DiagnosticLess);
     if (auto reserved = out.diagnostics.TryReserve(state.diagnostics.Size()); !reserved) {
         return reserved;
@@ -459,7 +459,7 @@ Result<void> AddDiagnostic(ExtractState& state, IgnisDiagnosticCode code,
     return state.diagnostics.TryPushBack(diagnostic);
 }
 
-Result<void> Assemble(ExtractState& state, BakeExtractResult& out) noexcept {
+Result<void> AssembleScene(ExtractState& state, BakeExtractResult& out) noexcept {
     out.scene.settings = state.settings;
     out.scene.origin = extract_assemble::OriginOf(state);
     if (auto instances = extract_assemble::AssembleInstances(state, out); !instances) {
@@ -470,11 +470,11 @@ Result<void> Assemble(ExtractState& state, BakeExtractResult& out) noexcept {
         return lights;
     }
 
-    if (auto scene = extract_assemble::AddSceneDiagnostics(state, out.scene); !scene) {
-        return scene;
-    }
+    return extract_assemble::AddSceneDiagnostics(state, out.scene);
+}
 
-    return extract_assemble::AssembleDiagnostics(state, out);
+Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept {
+    return extract_assemble::FillDiagnostics(state, out);
 }
 
 } // namespace rocks::bake_extract

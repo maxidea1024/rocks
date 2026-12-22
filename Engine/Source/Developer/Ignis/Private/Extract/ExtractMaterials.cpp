@@ -32,7 +32,7 @@ namespace {
 // IGN033 detail이다(14.9.8절).
 constexpr uint64 FormatFactsMissing = 1;
 constexpr uint64 DependencyMissing = 2;
-constexpr uint64 ContractViolation = 3;
+constexpr uint64 ContractViolation = MaterialContractViolation;
 constexpr uint64 MaterialUnavailable = 4;
 constexpr uint64 TranslationErrorBase = 100;
 
@@ -443,6 +443,8 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
     EditorDependencyOpener opener(state.packages, opens);
     const MaterialCookGatherContext gather{&registry, state.packages.Access(), &opener};
     const material::MaterialTranslationTarget target = extract_materials::BakeTarget(state, *facts);
+    state.bakeView.deferred = (facts->renderPaths & shader::ShaderRenderPathDeferred) != 0;
+    state.bakeView.capabilityTier = facts->capabilityTier;
     MaterialTranslationPrepared prepared(state.allocator);
     extract_materials::MaterialPass pass{
         state, registry, state.packages.Access(), opener, gather, catalog, target, prepared};

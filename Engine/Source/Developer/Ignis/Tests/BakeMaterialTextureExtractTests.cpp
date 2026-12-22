@@ -5,7 +5,7 @@
 #include "../Private/Texture/BakeTextureBuild.h"
 #include "../Private/Texture/BakeTextureInput.h"
 #include "../Private/Texture/BakeTextureSource.h"
-#include "IgnisExtractFixture.h"
+#include "IgnisMaterialExtractFixture.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <GraphicsTypes/GraphicsPlatform.h>
@@ -40,6 +40,8 @@ constexpr uint32 CauseShift = 32;
 // 상주 꼬리 bulk에서 mip 앞에 두는 빈 byte 수와 그 값이다(tailOffset이 쓰이는지 본다).
 constexpr usize TailPadding = 16;
 constexpr uint8 TailPaddingByte = 0xCD;
+// 패키지에 없는 bulk 번호를 만드는 값이다.
+constexpr uint32 UnknownBulkOffset = 1000;
 
 // texel마다 다른 값이다(R32F로 정확한 1 / 64 배수).
 Array<LinearColor> MakeTexels(Allocator& allocator, uint32 slices) noexcept {
@@ -212,17 +214,6 @@ bool MakeTextureInstance(Fixture& fixture, AssetId id, StringView path, AssetId 
                                                        index.Value(), item.value, target);
                })
                .IsOk();
-}
-
-bool UseMaterial(Fixture& fixture, CornellPart part, AssetId material) noexcept {
-    SoftObjectRef<MaterialBase> reference(fixture.env.allocator);
-    if (!reference.TryAssign(material, "").IsOk()) {
-        return false;
-    }
-
-    return fixture.EditPart(part, [&](StaticMeshComponent& component) noexcept {
-        return component.SetMaterial(0, reference);
-    });
 }
 
 const BakeDiagnostic* FindFor(const BakeExtractResult& result, IgnisDiagnosticCode code,
@@ -478,6 +469,7 @@ TEST(BakeMaterialTextureExtract_Diagnostics) {
         OtherClass,
         Empty,
         CookedShape,
+        MissingBulk,
     };
     const struct {
         Case which;
@@ -487,7 +479,10 @@ TEST(BakeMaterialTextureExtract_Diagnostics) {
         {Case::OtherClass, WrongClass},
         {Case::Empty, NoData},
         {Case::CookedShape,
-         CannotBuild | (static_cast<uint64>(AssetDiagnosticCode::TypeMismatch) << CauseShift)}};
+         CannotBuild | (static_cast<uint64>(AssetDiagnosticCode::TypeMismatch) << CauseShift)},
+        // 검사는 byte를 읽지 않으므로 없는 bulk는 표면 단계가 빌드하다 안다(이유 3, 원인 있음).
+        {Case::MissingBulk,
+         CannotBuild | (static_cast<uint64>(AssetDiagnosticCode::InvalidSource) << CauseShift)}};
     for (const auto& item : cases) {
         Fixture fixture;
         REQUIRE(fixture.ready);
@@ -508,6 +503,13 @@ TEST(BakeMaterialTextureExtract_Diagnostics) {
             texture = made.Value();
         }
 
+        if (item.which == Case::MissingBulk) {
+            REQUIRE(EditTexture(fixture, texture, [](Texture& value) noexcept {
+                value.source.bulk.bulkId += UnknownBulkOffset;
+                return true;
+            }));
+        }
+
         REQUIRE(MakeTextureMaterial(fixture, 1));
         REQUIRE(MakeTextureInstance(fixture, FirstInstanceId, "/Game/Ignis/MI_First", texture));
         REQUIRE(UseMaterial(fixture, CornellPart::Floor, FirstInstanceId));
@@ -520,6 +522,8 @@ TEST(BakeMaterialTextureExtract_Diagnostics) {
         // 원본이 없다는 경고는 차원이 어긋난 쿠킹 데이터에도 그대로 나온다(둘 다 에셋의 문제다).
         CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) ==
               (item.which == Case::CookedShape ? 1u : 0u));
+        // 막힌 추출에는 표면이 없다.
+        CHECK(result.scene.materialSurfaces.IsEmpty() == failed);
         if (!failed) {
             continue;
         }
@@ -552,6 +556,54 @@ TEST(BakeMaterialTextureExtract_OncePerCombo) {
     CHECK(FindFor(result, IgnisDiagnosticCode::MaterialTextureMissing, FirstInstanceId) != nullptr);
     CHECK(FindFor(result, IgnisDiagnosticCode::MaterialTextureMissing, SecondInstanceId) !=
           nullptr);
+}
+
+// 텍스처 상한을 1 byte로 줄여(조합마다 한 묶음) 다시 빌드해도 장면 byte가 같다.
+TEST(BakeMaterialTextureExtract_BatchesKeepBytes) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const Array<LinearColor> texels = MakeTexels(fixture.env.allocator, 1);
+    BakeTestTextureSpec spec = PlaneSpec("/Game/Ignis/T_First", texels);
+    auto first = MakeBakeTestTexture(fixture.set, Seed, spec);
+    spec.path = "/Game/Ignis/T_Second";
+    spec.variant = 1;
+    spec.adjustBrightness = 0.5f;
+    auto second = MakeBakeTestTexture(fixture.set, Seed, spec);
+    REQUIRE(static_cast<bool>(first) && static_cast<bool>(second));
+    REQUIRE(MakeTextureMaterial(fixture, 1));
+    REQUIRE(MakeTextureInstance(fixture, FirstInstanceId, "/Game/Ignis/MI_First", first.Value()));
+    REQUIRE(
+        MakeTextureInstance(fixture, SecondInstanceId, "/Game/Ignis/MI_Second", second.Value()));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, FirstInstanceId));
+    REQUIRE(UseMaterial(fixture, CornellPart::Ceiling, SecondInstanceId));
+    BakeExtractResult together;
+    REQUIRE(fixture.Extract(together).IsOk());
+    REQUIRE(together.status == BakeExtractStatus::Ok);
+    BakeExtractOptions options = fixture.Options();
+    options.textureWorkingBytes = 1;
+    BakeExtractResult apart;
+    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, apart).IsOk());
+    REQUIRE(apart.status == BakeExtractStatus::Ok);
+    CHECK(RevisionOf(apart) == RevisionOf(together));
+    // 두 텍스처의 밝기가 달라 두 표면도 다르다(같은 텍스처를 잘못 이은 것이 아니다).
+    const Array<BakeMaterialSurface>& surfaces = apart.scene.materialSurfaces;
+    const BakeSurfaceImage* albedos[2] = {};
+    for (usize combo = 0; combo < apart.scene.materialCombos.Size(); ++combo) {
+        const AssetId material = apart.scene.materialCombos[combo].material;
+        if (material == FirstInstanceId || material == SecondInstanceId) {
+            albedos[material == FirstInstanceId ? 0 : 1] = &surfaces[combo].channels.albedo;
+        }
+    }
+
+    REQUIRE(albedos[0] != nullptr && albedos[1] != nullptr);
+    REQUIRE(albedos[0]->values.Size() == albedos[1]->values.Size());
+    bool differs = false;
+    for (usize index = 0; index < albedos[0]->values.Size() && !differs; ++index) {
+        differs = albedos[0]->values[index] != albedos[1]->values[index];
+    }
+
+    CHECK(differs);
 }
 
 // 원본 없는 텍스처를 두 조합이 써도 IGN023 detail 3은 한 번이고 오류가 아니다.

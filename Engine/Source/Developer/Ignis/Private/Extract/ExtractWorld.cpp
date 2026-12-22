@@ -260,6 +260,13 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
         asset.firstLightmapUserKey = key.Value();
     }
 
+    auto location =
+        state.world.With<Actor>(actor, [](Actor& value) noexcept { return value.ActorLocation(); });
+    if (!location) {
+        return Result<void>::Failure(location.Error());
+    }
+
+    snapshot.actorPosition = location.Value();
     snapshot.component = component;
     snapshot.key = key.Value();
     snapshot.mesh = meshNumber;
