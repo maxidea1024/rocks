@@ -762,6 +762,65 @@ TEST(Terrain_AlignRegionTransformFollowsTerrain) {
     CHECK(logs.Infos() == expectedInfos);
     REQUIRE(world.Shutdown());
 }
+
+// region transform 편집(TN2d6): 여러 region을 한 번에 주인에 맞추고, 이미 맞은 region은 빠진다.
+// 다른 component에 붙은 region은 Error와 함께 failed로 세고 나머지는 맞춘다. 형이 다르면 아무것도
+// 쓰지 않는다.
+TEST(Terrain_EditRegionTransforms) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto terrain = world.SpawnActor<Terrain>();
+    auto attached = world.SpawnActor<TerrainRegion>();
+    auto region = world.SpawnActor<TerrainRegion>();
+    REQUIRE(terrain && attached && region);
+    const ObjectHandle regions[] = {attached.Value(), region.Value()};
+    for (const ObjectHandle actor : regions) {
+        REQUIRE(world.With<TerrainProxy>(actor, [](TerrainProxy& proxy) noexcept {
+            proxy.sectionBase = TerrainSharedRegionBase;
+        }));
+    }
+
+    const Transform owner(Quatd::Identity(), Vec3d(TerrainSharedOriginX, 0.0, 0.0),
+                          Vec3d(TerrainSharedScaleXY, TerrainSharedScaleXY, TerrainSharedScaleZ));
+    REQUIRE(TerrainSharedSetRootRelative(world, terrain.Value(), owner));
+    const Vec3d offset(static_cast<double>(TerrainSharedRegionBase.x),
+                       static_cast<double>(TerrainSharedRegionBase.y), 0.0);
+
+    // 형이 다른 대상이 섞이면 아무것도 쓰지 않는다.
+    const ObjectHandle wrong[] = {region.Value(), terrain.Value()};
+    CHECK(EditTerrainRegionTransforms(world, terrain.Value(), wrong).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(EditTerrainRegionTransforms(world, region.Value(), regions).Error() ==
+          ErrorCode::TypeMismatch);
+    auto untouched = TerrainSharedRootRelative(world, region.Value());
+    REQUIRE(untouched);
+    CHECK(untouched.Value().translation == Vec3d(0.0, 0.0, 0.0));
+
+    const ObjectHandle ownerRoot = TerrainSharedRoot(world, terrain.Value());
+    REQUIRE(world.With<SceneComponent>(
+        TerrainSharedRoot(world, attached.Value()),
+        [&](SceneComponent& root) noexcept { return root.AttachTo(ownerRoot); }));
+    auto edited = EditTerrainRegionTransforms(world, terrain.Value(), regions);
+    REQUIRE(edited);
+    CHECK(edited.Value().written == 1 && edited.Value().failed == 1);
+    CHECK(edited.Value().firstError == ErrorCode::InvalidArgument);
+    CHECK(logs.Errors() == 1);
+    auto moved = TerrainSharedRootRelative(world, region.Value());
+    REQUIRE(moved);
+    CHECK(moved.Value().translation == owner.TransformPoint(offset));
+    CHECK(moved.Value().scale == owner.scale);
+
+    const ObjectHandle single[] = {region.Value()};
+    auto again = EditTerrainRegionTransforms(world, terrain.Value(), single);
+    REQUIRE(again);
+    CHECK(again.Value().written == 0 && again.Value().unchanged == 1);
+    auto none = EditTerrainRegionTransforms(world, terrain.Value(), Span<const ObjectHandle>());
+    REQUIRE(none);
+    CHECK(none.Value().written == 0 && none.Value().failed == 0);
+    REQUIRE(world.Shutdown());
+}
 #endif
 
 } // namespace rocks::test::terrain_shared_properties_tests_file

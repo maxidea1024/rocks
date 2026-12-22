@@ -1,5 +1,5 @@
 // 병합 처리기의 렌더 자료 시험이다(Docs/Design/Terrain 3.10.3절 TN4c·3.10.5절): 병합할 것이 없는
-// 지형도 첫 Tick에 그려지고, 편집 한 번은 바뀐 component만 갱신하며, 필드 undo와 region 맞춤이 값을
+// 지형도 첫 Tick에 그려지고, 편집 한 번은 바뀐 component만 갱신하며, 필드 undo와 region 전파가 값을
 // 다시 보내고, 실패한 처리는 프레임마다 되풀이하지 않는다.
 #include <Base/Compiler.h>
 
@@ -8,7 +8,6 @@
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
-#include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Render/TerrainHeightmap.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
@@ -151,14 +150,8 @@ TEST(TerrainEditor_MergeRenderResendsAfterUndoAndRegionSync) {
     REQUIRE(rig.editor.History().Undo());
     CHECK(rig.scene.Find(RenderOwnerBase)->desc.forcedLod == -1);
 
-    // 주인의 상속 값을 region에 복사하면 region component까지 간다.
+    // 주인의 상속 값은 닫기 직전에 region으로 전파되어 region component까지 간다(2.7절 TN2d6).
     REQUIRE(rig.EditInt(ObjectTypeIdOf<Terrain>(), scene.owner, "maxLodLevel", 0));
-    {
-        TransactionScope scope(rig.editor.History(), "Copy Terrain Settings");
-        const ObjectHandle regions[] = {scene.region};
-        REQUIRE(CopyTerrainSharedProperties(world, scene.owner, regions));
-    }
-
     REQUIRE(rig.scene.Find(RenderRegionBase) != nullptr);
     CHECK(rig.scene.Find(RenderRegionBase)->desc.lastLodIndex == 0);
     CHECK(rig.scene.Count(SendCall::RemoveComponent) == 0);

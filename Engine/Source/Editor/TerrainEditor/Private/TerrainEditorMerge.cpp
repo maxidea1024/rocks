@@ -36,6 +36,7 @@
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainEditor/TerrainEditorPropagation.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/Collision/TerrainCollisionBuild.h>
 #include <TerrainTools/Collision/TerrainCollisionLayer.h>
@@ -396,7 +397,8 @@ Result<bool> EditorMergeUsesPhysicalMaterial(World& world, const TerrainInfo& in
 TerrainEditorMerge::TerrainEditorMerge(World& world, editor::TransactionHistory& history,
                                        TerrainPaintLayerSource& paintLayers,
                                        TerrainCollisionSource& collision) noexcept
-    : world_(world), history_(history), paintLayers_(paintLayers), collision_(collision) {
+    : world_(world), history_(history), paintLayers_(paintLayers), collision_(collision),
+      propagation_(world) {
 }
 
 TerrainEditorMerge::~TerrainEditorMerge() {
@@ -472,6 +474,7 @@ void TerrainEditorMerge::Detach() noexcept {
     deferredPending_ = false;
     dragStopped_ = false;
     renderedSerial_ = 0;
+    propagation_.Clear();
 }
 
 Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
@@ -594,10 +597,39 @@ void TerrainEditorMerge::OnAfterEdit(const EditBatch& batch) noexcept {
             // 중 미리보기에서 건너뛴 충돌 값 변경을 여기서 예약한다(4.6절 5 TN3c2 세부).
             NoticeProxyEdit(result.object);
         }
+
+        if (committed && result.write != EditWriteState::NotWritten) {
+            NotePropagation(result.object, batch);
+        }
     }
 
     if (releasing) {
         skippedSerial_ = 0;
+    }
+}
+
+void TerrainEditorMerge::NotePropagation(ObjectHandle object, const EditBatch& batch) noexcept {
+    // 읽기 실패는 같은 객체의 병합 예약이 이미 남겼다.
+    auto kind = EditorMergeClassify(world_, object);
+    if (!kind) {
+        return;
+    }
+
+    if (kind.Value() == EditorMergeObject::Terrain) {
+        if (TerrainEditorPropagation::EditsSharedProperty(batch)) {
+            propagation_.MarkShared(object);
+        }
+
+        return;
+    }
+
+    if (kind.Value() != EditorMergeObject::Scene ||
+        EditorMergeTouches(batch, &relativeTransformField_) != EditorMergeTouch::Committed) {
+        return;
+    }
+
+    if (const ObjectHandle terrain = EditorMergeRootTerrain(world_, object); !terrain.IsNull()) {
+        propagation_.MarkTransform(terrain);
     }
 }
 
@@ -979,6 +1011,11 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         return;
     }
 
+    if (event.kind == editor::TransactionEventKind::Canceled) {
+        // 주인 값이 되돌아가 region에 쓸 것이 없다.
+        propagation_.Clear();
+    }
+
     if (!event.revived.IsEmpty()) {
         ReserveRevived(event.revived);
     }
@@ -1012,6 +1049,11 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
     constexpr const char* where = "at transaction closing";
     if (processing_) {
         return;
+    }
+
+    // 전파가 만든 예약을 아래 병합이 함께 처리한다.
+    if (propagation_.Any() && CanProcessNow(where)) {
+        propagation_.Flush();
     }
 
     if (!AnyRequests()) {
@@ -1074,7 +1116,7 @@ void TerrainEditorMerge::TickMerge() noexcept {
     }
 
     dragStopped_ = false;
-    if ((!newRequests_ && !deferredPending_) || history_.IsOpen()) {
+    if ((!newRequests_ && !deferredPending_ && !propagation_.Any()) || history_.IsOpen()) {
         return;
     }
 
@@ -1092,6 +1134,7 @@ void TerrainEditorMerge::TickMerge() noexcept {
         return;
     }
 
+    propagation_.Flush();
     // 실패로 남은 예약은 프레임마다 되풀이하지 않는다(목록을 못 만든 실패 포함 — 다음 조작·닫기·
     // 저장 전이 다시 한다).
     if (!ProcessAt(where)) {
@@ -1114,6 +1157,7 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
         return;
     }
 
+    propagation_.Flush();
     if (auto merged = ProcessPending(); !merged) {
         Log::Error(LogTerrainEditor,
                    "Terrain merge before saving failed; the level is saved without it and the "

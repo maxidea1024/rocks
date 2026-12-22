@@ -780,10 +780,17 @@ Result<EditOutcome> SetTerrainSharedPropertyOverride(World& world, ObjectHandle 
 #if ROCKS_WITH_EDITOR_DATA
 namespace {
 
-// region transform 맞춤의 본체다(주인·region 값을 읽은 뒤 — 두 공개 함수가 같이 쓴다).
-Result<bool> TerrainSharedAlignPlacements(World& world, ObjectHandle terrain,
-                                          const TerrainSharedPlacement& owner, ObjectHandle region,
-                                          const TerrainSharedPlacement& proxy) noexcept {
+// 지금 값(current)과 주인에 맞는 값(expected)이다.
+struct TerrainSharedAlignment {
+    Transform current = Transform::Identity();
+    Transform expected = Transform::Identity();
+};
+
+// region root의 지금 transform과 맞는 transform을 읽는다. 어느 root가 다른 component에 붙어 있으면
+// InvalidArgument(Error 로그)다.
+Result<TerrainSharedAlignment>
+TerrainSharedReadAlignment(World& world, ObjectHandle terrain, const TerrainSharedPlacement& owner,
+                           ObjectHandle region, const TerrainSharedPlacement& proxy) noexcept {
     auto ownerTransform = TerrainSharedRootTransform(world, owner.root);
     auto regionTransform = TerrainSharedRootTransform(world, proxy.root);
     if (!ownerTransform || !regionTransform) {
@@ -797,16 +804,31 @@ Result<bool> TerrainSharedAlignPlacements(World& world, ObjectHandle terrain,
                        TerrainSharedObjectName(world, terrain).View(), terrain.slot);
         }
 
-        return Result<bool>::Failure(error);
+        return Result<TerrainSharedAlignment>::Failure(error);
     }
 
     const Transform& actorToWorld = ownerTransform.Value();
     const IntVec2 offset{proxy.sectionBase.x - owner.sectionBase.x,
                          proxy.sectionBase.y - owner.sectionBase.y};
     const Vec3d local(static_cast<double>(offset.x), static_cast<double>(offset.y), 0.0);
-    const Transform expected(actorToWorld.rotation, actorToWorld.TransformPoint(local),
-                             actorToWorld.scale);
-    const Transform current = regionTransform.Value();
+    TerrainSharedAlignment alignment;
+    alignment.current = regionTransform.Value();
+    alignment.expected =
+        Transform(actorToWorld.rotation, actorToWorld.TransformPoint(local), actorToWorld.scale);
+    return Result<TerrainSharedAlignment>::Success(alignment);
+}
+
+// region transform 맞춤의 본체다(주인·region 값을 읽은 뒤 — 직접 쓰는 두 공개 함수가 같이 쓴다).
+Result<bool> TerrainSharedAlignPlacements(World& world, ObjectHandle terrain,
+                                          const TerrainSharedPlacement& owner, ObjectHandle region,
+                                          const TerrainSharedPlacement& proxy) noexcept {
+    auto alignment = TerrainSharedReadAlignment(world, terrain, owner, region, proxy);
+    if (!alignment) {
+        return Result<bool>::Failure(alignment.Error());
+    }
+
+    const Transform& current = alignment.Value().current;
+    const Transform& expected = alignment.Value().expected;
     if (TerrainSharedSameTransform(current, expected)) {
         return Result<bool>::Success(false);
     }
@@ -829,20 +851,139 @@ Result<bool> TerrainSharedAlignPlacements(World& world, ObjectHandle terrain,
     return Result<bool>::Success(true);
 }
 
+// 주인·region의 배치 값을 읽는다(형이 다르면 그 조회 오류).
+template <typename Proxy>
+Result<TerrainSharedPlacement> TerrainSharedReadPlacement(World& world,
+                                                          ObjectHandle proxy) noexcept {
+    return world.With<Proxy>(proxy, [](Proxy& value) noexcept {
+        return TerrainSharedPlacement{value.sectionBase, value.SceneRootHandle()};
+    });
+}
+
+// region transform 편집 한 번의 상태다(EditObjects 콜백이 받는다). expected는 대상 순서다.
+struct TerrainSharedTransformEdit {
+    World* world = nullptr;
+    Span<const Transform> expected;
+};
+
+bool TerrainSharedTransformDiffers(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    const auto& edit = *static_cast<const TerrainSharedTransformEdit*>(user);
+    auto differs = edit.world->With<SceneComponent>(object, [&](SceneComponent& scene) noexcept {
+        return !TerrainSharedSameTransform(scene.RelativeTransform(), edit.expected[objectIndex]);
+    });
+    // 판정할 수 없으면 참이다(쓰기가 그 오류를 낸다 — EditDiffersFunction 규칙).
+    return !differs || differs.Value();
+}
+
+EditWrite TerrainSharedTransformWrite(void* user, ObjectHandle object,
+                                      uint32 objectIndex) noexcept {
+    const auto& edit = *static_cast<const TerrainSharedTransformEdit*>(user);
+    auto written = edit.world->With<SceneComponent>(object, [&](SceneComponent& scene) noexcept {
+        const Transform before = scene.RelativeTransform();
+        EditWrite result;
+        if (auto moved = scene.SetRelativeTransform(edit.expected[objectIndex]); !moved) {
+            result.error = moved.Error();
+        }
+
+        // 통지에서 실패해도 값은 쓰였을 수 있다.
+        result.changed = !TerrainSharedSameTransform(before, scene.RelativeTransform());
+        if (result.error == ErrorCode::None) {
+            result.state = EditWriteState::Written;
+        } else if (result.changed) {
+            result.state = EditWriteState::Partial;
+        }
+
+        return result;
+    });
+    if (!written) {
+        EditWrite failed;
+        failed.error = written.Error();
+        return failed;
+    }
+
+    return written.Value();
+}
+
 } // namespace
+
+Result<EditOutcome> EditTerrainRegionTransforms(World& world, ObjectHandle terrain,
+                                                Span<const ObjectHandle> regions) noexcept {
+    auto owner = TerrainSharedReadPlacement<Terrain>(world, terrain);
+    if (!owner) {
+        return Result<EditOutcome>::Failure(owner.Error());
+    }
+
+    EditOutcome rejected;
+    Array<ObjectHandle> roots(TerrainAllocator());
+    Array<Transform> expected(TerrainAllocator());
+    for (const ObjectHandle region : regions) {
+        auto proxy = TerrainSharedReadPlacement<TerrainRegion>(world, region);
+        if (!proxy) {
+            return Result<EditOutcome>::Failure(proxy.Error());
+        }
+
+        auto alignment =
+            TerrainSharedReadAlignment(world, terrain, owner.Value(), region, proxy.Value());
+        if (!alignment) {
+            // 이 region만 빼고 나머지를 맞춘다.
+            EditOutcome failed;
+            failed.failed = 1;
+            failed.firstError = alignment.Error();
+            TerrainSharedAddOutcome(rejected, failed);
+            continue;
+        }
+
+        if (auto added = roots.TryPushBack(proxy.Value().root); !added) {
+            return Result<EditOutcome>::Failure(added.Error());
+        }
+
+        if (auto added = expected.TryPushBack(alignment.Value().expected); !added) {
+            return Result<EditOutcome>::Failure(added.Error());
+        }
+    }
+
+    if (roots.IsEmpty()) {
+        return Result<EditOutcome>::Success(rejected);
+    }
+
+    ObjectRegistry& registry = world.Objects();
+    auto lease = registry.Types().Acquire(ObjectTypeIdOf<SceneComponent>());
+    if (!lease) {
+        return Result<EditOutcome>::Failure(lease.Error());
+    }
+
+    PropertyPathBuffer path;
+    if (auto parsed = ParsePropertyPath(lease.Value(), "relativeTransform", path); !parsed) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain region transforms could not be edited: the scene component type has no "
+                   "relativeTransform field");
+        return Result<EditOutcome>::Failure(parsed.Error());
+    }
+
+    TerrainSharedTransformEdit edit;
+    edit.world = &world;
+    edit.expected = expected.View();
+    const EditItem items[] = {EditItem{path.View(), EditChangeKind::Committed}};
+    const EditRequest request{
+        .objects = roots.View(), .items = items, .origin = EditOrigin::Propagation};
+    auto edited = EditObjects(registry, world.Access(), request, &TerrainSharedTransformWrite,
+                              &edit, &TerrainSharedTransformDiffers);
+    if (!edited) {
+        return edited;
+    }
+
+    TerrainSharedAddOutcome(rejected, edited.Value());
+    return Result<EditOutcome>::Success(rejected);
+}
 
 Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
                                          ObjectHandle region) noexcept {
-    auto owner = world.With<Terrain>(terrain, [](Terrain& value) noexcept {
-        return TerrainSharedPlacement{value.sectionBase, value.SceneRootHandle()};
-    });
+    auto owner = TerrainSharedReadPlacement<Terrain>(world, terrain);
     if (!owner) {
         return Result<bool>::Failure(owner.Error());
     }
 
-    auto proxy = world.With<TerrainRegion>(region, [](TerrainRegion& value) noexcept {
-        return TerrainSharedPlacement{value.sectionBase, value.SceneRootHandle()};
-    });
+    auto proxy = TerrainSharedReadPlacement<TerrainRegion>(world, region);
     if (!proxy) {
         return Result<bool>::Failure(proxy.Error());
     }

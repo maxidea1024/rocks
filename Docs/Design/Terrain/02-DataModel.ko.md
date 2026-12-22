@@ -306,7 +306,7 @@ UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`
 
 **TN2d6 세부 — 주인 편집을 열린 region에 전파.** 근거(UE 5.8): `ALandscape::PostEditChangeProperty`(`L/Private/LandscapeEdit.cpp:6784–6810` — 공유 속성이고 Interactive가 아니면 `Info->ForEachLandscapeProxy`로 주인을 뺀 모든 proxy에 `SynchronizeSharedProperties`), transform 필드(`:6691–6700` — `FixupProxiesTransform(true)`), `ALandscape::PostEditMove`(`:5181–5191` — `bFinished`일 때만 `FixupProxiesTransform(true)`), `ULandscapeInfo::FixupProxiesTransform`(`L/Private/Landscape.cpp:6127–6185` — `bDirty`면 proxy마다 `Modify`). 등록 때 맞춤(TN2c1)은 직접 쓰기라 따로고, 이 단계는 편집 중 전파만이다.
 
-- **맡는 곳은 `TerrainEditorMerge`다**(편집 World의 편집 관찰자이면서 Transaction 닫기 구독자 — 5.7절 TN2d4c). 타입 hook은 World에 닿지 못하고(개정 57), 관찰자 콜백 안의 `EditObjects`는 Busy라 콜백에서는 표시만 한다. 새 코드는 새 파일 `TerrainEditorPropagation.h/.cpp`(비공개 클래스 `TerrainEditorPropagation` — 표시 목록과 쓰기)에 두고 처리기가 부른다.
+- **맡는 곳은 `TerrainEditorMerge`다**(편집 World의 편집 관찰자이면서 Transaction 닫기 구독자 — 5.7절 TN2d4c). 타입 hook은 World에 닿지 못하고(개정 57), 관찰자 콜백 안의 `EditObjects`는 Busy라 콜백에서는 표시만 한다. 새 코드는 새 파일 `TerrainEditorPropagation.h/.cpp`(클래스 `TerrainEditorPropagation` — 표시 목록과 쓰기. 처리기가 값으로 가지므로 공개 헤더다)에 두고 처리기가 부른다.
 - **표시.** `OnAfterEdit`에서 묶음 kind와 항목 kind가 Interactive가 아니고 쓰기가 있는 객체(`write != NotWritten`)만 본다. `changed`는 보지 않는다: 끌기를 놓는 Commit은 마지막 갱신과 값이 같아 `changed`가 아니지만 끄는 동안 바뀐 값은 아직 전파되지 않았다. 값이 같은 region은 쓰기가 빼므로 더 표시해도 해가 없다.
   - 주인 `Terrain`: 첫 필드가 공유 속성(`FindTerrainSharedPropertyByField`)인 항목이 있으면 공유 속성을 표시한다. 항목 없는 묶음은 모든 필드로 본다.
   - 주인 root `SceneComponent`의 `relativeTransform`: transform을 표시한다. region root 편집은 표시하지 않는다.

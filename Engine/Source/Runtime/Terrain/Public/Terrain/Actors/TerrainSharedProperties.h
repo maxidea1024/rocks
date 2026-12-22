@@ -52,8 +52,8 @@ FindTerrainSharedPropertyByField(Guid field) noexcept;
 // 이름은 Name 비교다(ASCII 대소문자 무시 — UE FName과 같다). EditObjects 한 번(origin
 // Propagation)이라 열린 Transaction 하나에 남고, 모든 값이 이미 같은 region은 빠진다(실수는 비트
 // 비교). 쓰인 region은 자기 AfterEdit로 component 렌더 값을 한 번 다시 넣는다. undo·redo에서는 다시
-// 복사하지 않는다(호출자가 주인 편집 뒤에 부른다 — TerrainInfo가 TN2c에서 건다). UE Synchronize의
-// root scale 맞춤은 AlignTerrainRegionTransform이 맡으므로 함께 부른다.
+// 복사하지 않는다(TerrainEditor의 병합 처리기가 주인 편집 뒤에 부른다 — 2.7절 TN2d6). UE
+// Synchronize의 root scale 맞춤은 AlignTerrainRegionTransform이 맡으므로 함께 부른다.
 //
 // 인자: terrain은 Terrain Actor, regions는 TerrainRegion Actor들(비면 주인 형만 확인하고 빈
 // 결과다). 지형 GUID도 상속 필드라 복사되므로 region이 그 지형의 것인지는 호출자(지형 색인)가
@@ -107,13 +107,29 @@ SetTerrainSharedPropertyOverride(World& world, ObjectHandle terrain,
 // 위치·회전·scale을 각각 정확히 비교하고(같은 계산이면 같은 double — UE는 허용 오차 비교) 다르면
 // region root의 상대 transform을 고치고 Info 로그(지형·region 이름과 handle slot, 옛·새 위치)를
 // 남긴다. 고쳤으면 참이다. 편집 시스템 밖의 직접 쓰기다(Transaction·dirty에 남지 않는다) —
-// 로드·등록 때 맞춤용이고, 주인 transform 편집 뒤의 맞춤은 편집으로 남겨야 한다(TN2c).
+// 로드·등록 때 맞춤용이고, 주인 transform 편집 뒤의 맞춤은 EditTerrainRegionTransforms다(TN2d6).
 //
 // 오류: terrain·region이 그 형이 아니면 그 조회 오류, 어느 root가 다른 component에 붙어 있으면
 // InvalidArgument(Error 로그 — 지형 Actor의 root는 부모가 없어야 한다), transform 쓰기 오류.
 // 예: auto moved = AlignTerrainRegionTransform(world, terrain, region);
 ROCKS_TERRAIN_API Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
                                                            ObjectHandle region) noexcept;
+
+// regions의 root transform을 주인에 맞추는 편집이다(Docs/Design/Terrain 2.7절 TN2d6 — UE
+// ULandscapeInfo::FixupProxiesTransform(true), 주인을 옮긴 뒤 proxy마다 Modify). 맞는 값은
+// AlignTerrainRegionTransform과 같다. EditObjects 한 번(origin Propagation, 대상은 region root
+// component)이라 열린 Transaction에 남아 undo가 되돌리고, 이미 맞은 region은 빠진다(outcome
+// unchanged).
+//
+// 인자: terrain은 Terrain Actor, regions는 그 지형의 TerrainRegion Actor들(비면 주인 형만 확인하고
+// 빈 결과). 오류: terrain·region이 그 형이 아니면 그 조회 오류, 할당 실패 OutOfMemory, EditObjects
+// 오류(Busy 등) — 모두 아무것도 쓰지 않는다. 어느 root가 다른 component에 붙어 있는 region은
+// Error 로그와 함께 빼고 나머지를 맞춘다(outcome failed·firstError — InvalidArgument). 예:
+//   auto moved = EditTerrainRegionTransforms(world, terrain, regions);
+//   if (moved && moved.Value().failed != 0) { /* 일부 region이 제자리에 없다 */ }
+ROCKS_TERRAIN_API Result<EditOutcome>
+EditTerrainRegionTransforms(World& world, ObjectHandle terrain,
+                            Span<const ObjectHandle> regions) noexcept;
 
 // 등록 때 region을 주인에 맞춘다(Docs/Design/Terrain 2.7절 TN2c1 — UE FixupSharedData·
 // FixupProxiesTransform). 공유 속성은 CopyTerrainSharedProperties와 같은 규칙으로 쓰고(값이 다른

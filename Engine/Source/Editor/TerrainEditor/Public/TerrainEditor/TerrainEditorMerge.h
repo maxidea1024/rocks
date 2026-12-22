@@ -16,6 +16,7 @@
 #include <Object/EditObjects.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/World/TerrainMergeKind.h>
+#include <TerrainEditor/TerrainEditorPropagation.h>
 
 namespace rocks {
 
@@ -54,6 +55,11 @@ class TransactionHistory;
 //   RequestHeightmapUpdate·RequestWeightmapUpdate). 같은 통지 뒤 처리가 다시 만든다.
 // - edit layer의 outer가 Terrain이 아니면(TerrainRegion 등) 예약하지 않는다. 읽기 Busy·예약 실패는
 //   Warning이다(예약을 잃으면 화면이 낡는다).
+//
+// 주인 편집 전파(2.7절 TN2d6 — TerrainEditorPropagation): 진행 중이 아닌 편집이 Terrain의 공유
+// 속성이나 그 root의 relativeTransform을 쓰면(changed가 아닌 놓기 포함) 표시하고, 닫기 직전에
+// 병합보다 먼저 등록된 region 모두에 쓴다(같은 Transaction). Transaction 밖 편집은 다음 Tick·저장
+// 전이 기록 없는 구간에서 쓴다. undo·redo는 표시하지 않고 Cancel은 표시를 지운다.
 //
 // 처리 시점:
 // - 조작 직후: 도구가 TerrainWorldEdit를 놓고 sink EndOperation 뒤 ProcessPending을 부른다.
@@ -310,6 +316,10 @@ private:
     void ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept;
     void ReserveComponent(ObjectHandle component) noexcept;
 
+    // 진행 중이 아닌 편집이 쓴 object가 주인 지형이나 그 root면 region 전파를 표시한다(2.7절
+    // TN2d6).
+    void NotePropagation(ObjectHandle object, const EditBatch& batch) noexcept;
+
     // 예약이 남은 지형이 있는지다.
     bool AnyRequests() const noexcept;
 
@@ -338,6 +348,8 @@ private:
     Guid relativeTransformField_{};
     // 설정 때문에 끄는 동안 갱신을 건너뛴 편집 serial이다(0 = 없음).
     uint64 skippedSerial_ = 0;
+    // region에 쓸 주인 편집 표시다.
+    TerrainEditorPropagation propagation_;
     bool processing_ = false;
     bool newRequests_ = false;
     // 마지막에 처리한 렌더 예약 번호다(TerrainWorldSubsystem::RenderRequestSerial). 달 때 0이라
