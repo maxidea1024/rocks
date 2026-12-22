@@ -31,14 +31,27 @@ MX2b는 7.3절 방향의 구현이다. UE 근거는 `ED/Persona/Private/PersonaM
    - 모양 기록: 지금 모양을 상태 객체에 적는다.
 5. **값 갱신.**
    - 사용자 정의 행의 값은 Inspector가 모른다(29장 ST6d4). 상태 객체가 문서 구독(`DocumentListener`)으로 직접 맞춘다.
-   - revision 통지를 받으면 다음 프레임에 한 번 처리한다(화면 트리 밖이면 바로).
+   - revision 통지를 받으면 바로 처리한다(문서 하나의 명령 하나에 통지 하나라 미룰 까닭이 없다).
      - 모양이 바뀌었으면 다시 짓기를 요청한다. UE의 `OnMaterialListDirty`(P 5413행)와 `ForceRefreshDetails`에 해당한다.
-     - 모양이 그대로면 살아 있는 행 요소의 값만 지금 값으로 맞춘다. 대상: 슬롯 이름 칸(초점이 있으면 그대로), 에셋 칸, 슬롯 수 글자, 체크.
+     - 모양이 그대로면 살아 있는 행 요소의 값만 지금 값으로 맞춘다. 대상: 슬롯 이름 칸, 에셋 칸, 지우기 단추 켜짐.
+     - 이름 칸은 편집 중일 때만 그대로 둔다. 편집 중은 초점이 있고 글이 마지막으로 맞춘 값과 다른 상태다. 초점만 있고 편집하지 않은 칸은 맞춘다. 옛 글로 두면 초점을 잃을 때 확정되어 방금 한 실행 취소를 무른다.
    - 행 요소는 상태 객체의 약한 참조 목록에 둔다. 행 공장이 만들 때 등록하고, 가상화로 버려진 요소는 다음 맞추기에서 지운다.
 6. **쓰기.**
    - 모든 쓰기는 함수 편집 명령 `EditFields`(Strata 18장 ST4d6)다. 고칠 최상위 필드를 밝히고, UE Transaction 제목(8.3절·8.6절 표)으로 undo 하나를 만든다.
    - 값이 같으면 쓰기 함수가 거짓을 돌려 기록이 없다(UE도 같은 값이면 `Modify`하지 않는 곳과 같은 결과).
    - 명령 결과가 Success가 아니면 Warning 로그를 남긴다(문구는 명령 이름과 결과).
+
+7. **구현 세부(MX2b1).**
+   - 상태 객체는 `MeshDetailsLayout`(EditorMesh Private `MeshDetailsLayout.h` — 행 공장·쓰기는 `MeshDetailsSlots.cpp`)다. `Start(document, commands, mesh, kind)`가 문서 구독을 걸고 `Release()`가 푼다. 창이 세부 내용 release 다음에 부른다.
+   - 지우기 경고는 `confirmDelete` hook(`Delegate<void(Delegate<void(bool)>&&)>`)이 비었으면 `MessageDialog`(OkCancel)를 Delete 단추 창에 연다. 시험은 hook으로 답한다(사람 없는 시험 — 대화상자 없음).
+   - 상태 객체는 `SharedPtr`로 만들고 행 delegate는 약하게 잡는다. 창을 닫아도 격자는 다음 배치까지 행 요소를 쥔다. 그 사이 이름 칸이 초점을 잃으면 확정(`FocusLost`)이 불린다. 상태 객체가 사라졌거나 `Release()` 뒤면 아무것도 쓰지 않는다. 다시 짓기 전의 이름 칸이 낸 확정도 쓰지 않는다(번호가 다른 슬롯일 수 있다).
+   - `Release()`는 열린 지우기 경고를 닫는다. 경고에 답할 때 문서 revision이 물을 때와 다르면 Warning을 남기고 지우지 않는다. 지우기 직전에 범위와 사용 표를 다시 본다.
+   - LOD 원본 하나를 읽지 못해도 Material Slots 범주는 그대로 보인다. 그 LOD가 쓰는 슬롯을 모르므로 지우기만 끄고 Warning을 남긴다. 그 원본은 정체가 바뀔 때 다시 연다.
+   - 덧씌움 줄의 CVar는 다음 문서 revision이나 다시 짓기에서 반영된다.
+   - 두 CVar는 EditorMesh 모듈의 `RegisterSettings`가 등록하고, 설정 문맥이 없는 스레드(시험·self-test 전)에서는 기본값(꺼짐)이다.
+   - 머티리얼 슬롯 쓰기의 실행 취소는 코어 `StructRefArray` 기록(Rocks Strata 17.11절 ST4c3a2)이 맡는다. 그 전에는 `materialSlots`가 `Unsupported`라 기록에 남지 않았다.
+   - 이름 칸은 None을 빈 글로 보이고, 빈 글을 확정하면 None이다.
+   - 의존: EditorMesh에 Inspector·EditorBackend·MeshTools·MeshSource·AssetDatabase·ReflectionText·Config를 더한다(Private).
 
 ### 8.3 MX2b1 — Material Slots
 
@@ -78,9 +91,9 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - 줄 툴팁은 "Original Imported Material Name: {가져온 이름}"이다(P 5222행 — 가져온 이름이 None이면 "None").
 5. **덧씌움 줄.**
    - 보이는 조건은 CVar가 켜졌거나 덧씌움이 이미 있을 때다(UE 기본 꺼짐).
-     - 스킨 메시 CVar는 `SkeletalMesh.FeatureFlags.UI.ShowMaterialSlotOverlayMaterial`이다(P 84행).
-     - 정적 메시 CVar는 `StaticMesh.FeatureFlags.UI.ShowMaterialSlotOverlayMaterial`이다(S 84행).
-     - 두 CVar는 EditorMesh가 등록한다(CVar 시스템 — 이름·기본값·설명 UE와 같음).
+     - 스킨 메시 CVar는 `mesh.skeletal.ui_show_material_slot_overlay`다(UE `SkeletalMesh.FeatureFlags.UI.ShowMaterialSlotOverlayMaterial` — P 84행).
+     - 정적 메시 CVar는 `mesh.static.ui_show_material_slot_overlay`다(UE `StaticMesh.FeatureFlags.UI.ShowMaterialSlotOverlayMaterial` — S 84행).
+     - 이름은 CVar 시스템 규칙(소문자 점 경로, 첫 마디는 등록된 영역)이라 UE 이름을 그대로 쓰지 못한다. EditorMesh가 영역 `mesh`(기본 영역 테이블에 없다 — `terrain`·`asset`과 같이 더한다, 이미 있으면 그대로)와 두 CVar를 등록한다. 기본값(꺼짐)은 UE와 같고 설명은 UE 설명 끝에 UE 이름을 붙인다.
    - 모양: 글 "Overlay Material"과 에셋 칸(허용 `MaterialBase`, 비우기 있음)이다.
 6. **쓰기**(모두 `EditFields(fields = {materialSlots})`, 섹션을 고치면 그 필드도 더한다):
 
@@ -96,7 +109,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    | 목록 붙여넣기 | "Persona editor: Pasted material list" | "Staticmesh editor: Pasted material list" | 앞에서부터 겹치는 슬롯마다 머티리얼·덧씌움 |
 
 7. **슬롯 지우기.**
-   - 조건: 슬롯을 쓰는 섹션이 없을 때만 된다(단추가 꺼져 있다 — PCH 2088행).
+   - 조건: 슬롯을 쓰는 섹션이 없고 모든 LOD 원본을 읽었을 때만 된다(아니면 단추가 꺼져 있다 — PCH 2088행).
    - 경고: 상태 객체에서 처음 지울 때 한 번 묻는다. `MessageDialog` OkCancel, 글은 "WARNING - Deleting a material slot can break the game play blueprint or the game play code. All indexes after the delete slot will change"다. Cancel이면 아무것도 하지 않는다.
    - 쓰기: 슬롯을 지우고 섹션 번호를 고친다(8.5절 `ShiftSlotIndicesAfterRemove`). 지운 슬롯 뒤를 쓰던 섹션은 지운 뒤에도 같은 슬롯을 쓴다. 고칠 필드는 `materialSlots`·`sectionInfo`이고, 스킨 메시는 `sourceLods`(`lodMaterialMap`)도 고친다.
    - UE 스킨 메시(P 5400–5418행 — 지운 번호보다 큰 슬롯을 쓰는 섹션마다 `LODMaterialMap`에 줄인 번호를 써 넣음)와 같은 결과다(8.8절 4).
@@ -106,10 +119,12 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - 새 값이 있고 `importedSlotName`이 None이면 고유한 이름을 쓴다. 후보는 머티리얼 이름, `{이름}_1`, `{이름}_2`…이고, 다른 슬롯의 `importedSlotName`과 겹치지 않는 첫 이름이다.
    - 값이 모두 같으면 쓰지 않는다.
    - 쓰기 순서: 고른 에셋은 `onChanged` 전에 에셋 칸이 연다(29장 ST6d5 — 콜백은 열린 대표 객체 handle을 받는다). apply 안에서는 명령을 부르지 않는다(Busy — 18장 `EditFields` 계약). 슬롯의 `material`·`overlayMaterial`은 StructRefArray 원소 참조라 `ObjectRegistry::SetElementReference`로 쓴다(`MeshMaterialSlot` 규칙 — 참조 멤버는 Registry가 쓴다). 이름 필드는 원소(`operator[]`)에 직접 쓴다. 슬롯 더하기·지우기도 Registry의 원소 API다.
-9. **복사 글**: 리플렉션 JSON(`ReflectionText` `ExportJson`, 용도 Copy — UE `FJsonObjectConverter`)이다.
-   - 행 복사는 `MeshMaterialSlot` 객체, 목록 복사는 슬롯 배열이다.
-   - 붙여넣기는 `ImportJson`으로 임시 값에 읽은 뒤, 위 표의 필드만 옮긴다.
-   - 읽지 못하면 Warning만 남기고 쓰지 않는다. UE는 조용히 무시한다(8.8절 6).
+9. **복사 글**: 리플렉션 JSON 표기(UE `FJsonObjectConverter`)다.
+   - 행 복사는 `MeshMaterialSlot` 객체 하나, 목록 복사는 그 객체의 배열이다.
+   - 키는 필드 도구 이름(`slotName`·`importedSlotName`·`material`·`overlayMaterial`)이다. Name은 문자열, 참조는 `AssetTextResolver` 글(`/Game/M_Red` — null은 `null`)로 `ReflectionText`와 같은 표기다.
+   - `ExportJson`·`ImportJson`을 부르지 않고 `JsonWriter`·`JsonDocument`로 쓴다. 참조 struct 값은 `AssignmentTarget::Value` 대상이 될 수 없고(강한 참조 — TextAssignments.h), `StructRefArray` 원소 대입은 Unsupported이기 때문이다. `uvDensity`는 쓰지 않는다(DisplayOnly 값 — 붙여넣기가 쓰지 않음).
+   - 붙여넣기는 글을 `JsonDocument`로 읽고 `material`·`overlayMaterial` 글을 resolver로 풀어(Hard — 닫힌 패키지는 연다, 타입 `MaterialBase`) 위 표의 필드만 옮긴다. 키가 없으면 그 필드는 그대로다.
+   - 읽지 못하면(JSON 형식·객체 아님·참조 풀기 실패) Warning만 남기고 쓰지 않는다. UE는 조용히 무시한다(8.8절 6).
 
 ### 8.4 범주 순서
 
@@ -144,7 +159,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
   - 시험 `MeshSectionEditing_*`(EngineTests `MeshSectionEditingTests.cpp`): `ChooseSectionInfo`, `SectionSourceOf`, `ResolveSectionSlotsMatchesBuild`, `SetSectionInfo`, `ShiftStaticSlots`, `ShiftSkeletalSlots`.
 - 사용 표(슬롯마다 쓰는 (LOD, 섹션) 목록 — UE `MaterialUsedMap`)는 Details 상태 객체가 원본 있는 LOD마다 `ResolveSectionSlots`로 만든다. 원본은 `SectionSourceOf`가 고른 `MeshSourceData`를 기존 함수로 연다.
 - 섹션 수는 원본 `polygonGroupCount`다. baked 원본이 있는 생성 LOD는 baked 원본이다(쿠킹과 같은 원본 — 5장 3.2절 8).
-- 원본을 매번 열지 않는다. 상태 객체는 LOD마다 묶음 슬롯 이름 목록(`MaterialSlotName` 값)을 원본 정체(BulkDataRef 해시)를 키로 기억하고, revision마다 표 계산(`ResolveSectionSlots`의 이름 비교 단계는 기억한 목록으로)만 다시 한다. 그래서 이름 바꾸기·머티리얼 바꾸기는 원본을 열지 않는다. 원본 정체가 바뀐 LOD(재임포트·LOD 적용)만 다시 연다.
+- 원본을 매번 열지 않는다. 상태 객체는 LOD마다 묶음 슬롯 이름 목록(`MaterialSlotName` 값)을 원본 정체를 키로 기억하고, revision마다 표 계산(`ResolveSectionSlots`의 이름 비교 단계는 기억한 목록으로)만 다시 한다. 그래서 이름 바꾸기·머티리얼 바꾸기는 원본을 열지 않는다. 원본 정체가 바뀐 LOD(재임포트·LOD 적용)만 다시 연다. 정체는 위상 bulk와 묶음 속성 `MaterialSlotName` bulk의 내용(`BulkDataRef::SameContent`)과 묶음 수다. 이름은 위상과 다른 bulk라, 이름만 바뀐 원본은 위상이 같다.
 
 ### 8.6 MX2b2 — LOD n 범주와 섹션 행
 
@@ -201,7 +216,7 @@ UE 사실은 지금까지 읽은 것이다. 세부 표(행 순서·툴팁·`IsEn
   - `SectionSourceOf`: 생성 LOD baked·원본·원본 없음(쿠킹 입력 고르기와 같음).
   - `SetSectionInfo`: 정렬 넣기, 같은 값이면 넣지 않음, LOD 0 대체에서 `disabled` 거짓, LOD 0 항목이 없을 때 넣은 뒤 `ResolveSectionSlots` 값 그대로(`materialIndex = -1`).
   - `ShiftSlotIndicesAfterRemove`: 명시 번호 큼·같음·작음, 묶음 번호 대체 섹션에 줄인 번호를 써 넣음, 이름 대응 섹션 그대로. 고친 뒤 `ResolveSectionSlots`가 지우기 전과 같은 슬롯(번호는 하나 줄인 값)을 준다.
-- **EditorMesh**(`MeshDetailsLayoutTests.cpp` — 창을 지어 세부 표를 읽는다):
+- **EditorMesh**(`MeshDetailsLayoutTests.cpp` — 디스크 임시 프로젝트 세션의 메시 에셋 문서에 `InspectorView`를 `instanceLayouts`(창과 같은 배치)로 지어 격자 원본을 읽는다. 창 연결은 self-test):
   - 범주 순서(스킨·정적), `materialSlots` 필드 행 없음.
   - 머리 행 글(0·1·2 슬롯 — 복수형), "No Materials", 슬롯이 없으면 목록 복사 꺼짐.
   - 더하기 → 슬롯 수와 다시 짓기, undo·redo, 제목.

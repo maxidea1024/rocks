@@ -18,12 +18,16 @@ public sealed class EditorMesh : EngineModuleRules
     protected override string[] PublicDependencies => ["Core"];
 
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor)
-    // and the command sets. ObjectRuntime, Mesh: the mesh types. ToolElements, UiFramework, UiCore: the dock area and the tab labels.
-    // TextLayout: the wrapped viewport hint. Localization: the tab and kind names.
-    // The later stages add their own dependencies (section 6.2 item 2).
+    // and the command sets. ObjectRuntime, Mesh: the mesh types. ToolElements, UiFramework, UiCore: the dock area, the tab labels and
+    // the delete warning dialog. TextLayout: the wrapped viewport hint. Localization: the tab and kind names.
+    // Details (section 8 MX2b1): Inspector (instanced layout, custom rows, asset entry box), EditorBackend (document listener, EditFields),
+    // MeshTools and MeshSource (section slot rules and the source polygon group slot names), AssetRuntime (the package bulk),
+    // AssetDatabase (asset names and the reference text resolver of the copy text), Material (the MaterialBase type), Config (the overlay
+    // material CVars). The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
         "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
-        "TextLayout", "Localization"
+        "TextLayout", "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
+        "Material", "Config", "ReflectionText", "MetaSchema"
     ];
 }

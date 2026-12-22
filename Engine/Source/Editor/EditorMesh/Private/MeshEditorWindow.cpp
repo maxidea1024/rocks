@@ -8,12 +8,18 @@
 #include <EditorMesh/MeshEditorIds.h>
 
 #include "EditorMeshLog.h"
+#include "MeshDetailsLayout.h"
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Loc.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/NativeClass.h>
 #include <TextLayout/TextLayoutModel.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/Brush.h>
@@ -128,9 +134,34 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // Details 상태를 먼저 짓고 세부 공장에 인스턴스 배치로 건다(8.2절 2 — 메시 타입).
+    auto layout = SharedPtr<MeshDetailsLayout>::TryMake(allocator_, allocator_);
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+
+    if (auto started = layout.Value()->Start({.kind = args.kind,
+                                              .document = editor.details.document,
+                                              .commands = editor.details.commands,
+                                              .mesh = editor.details.object});
+        !started) {
+        return started;
+    }
+
+    released_ = false;
+    layout_ = Move(layout.Value());
+    instanceLayouts_[0] = {.type = args.kind == MeshEditorKind::Skeletal
+                                       ? ObjectTypeIdOf<SkeletalMesh>()
+                                       : ObjectTypeIdOf<StaticMesh>(),
+                           .customize = Delegate<Result<void>(InspectorLayoutBuilder&)>::CreateRaw(
+                               layout_.Get(), &MeshDetailsLayout::Customize)};
+    AssetDetailsArgs detailsArgs = editor.details;
+    detailsArgs.instanceLayouts = Span<const InspectorInstanceLayout>(instanceLayouts_, 1);
+
     // 세부는 셸 세부 공장(Inspector)이 만든다 — 대상은 메시 객체다(6.7절 1).
-    auto details = args.extensions->MakeAssetDetails(editor.details);
+    auto details = args.extensions->MakeAssetDetails(detailsArgs);
     if (!details) {
+        Release();
         return Result<void>::Failure(details.Error());
     }
 
@@ -245,6 +276,11 @@ void MeshEditorWindow::Release() noexcept {
     if (details_.release.IsBound()) {
         Delegate<void()> release = Move(details_.release);
         release.Execute();
+    }
+
+    // 세부 내용이 먼저, 상태 객체가 뒤다(29장 ST6d4 "인스턴스 배치").
+    if (const SharedPtr<MeshDetailsLayout> layout = Move(layout_)) {
+        layout->Release();
     }
 }
 

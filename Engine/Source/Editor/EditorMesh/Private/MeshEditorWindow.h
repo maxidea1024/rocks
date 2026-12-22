@@ -14,6 +14,7 @@ class Element;
 
 namespace rocks::editor {
 
+class MeshDetailsLayout;
 class ShellExtensions;
 
 // 메시 편집기 창의 종류다(Docs/Design/MeshEditor 6.7절 — 탭 id·글·기본 배치가 갈린다).
@@ -34,7 +35,8 @@ struct MeshEditorWindowArgs {
 // FSkeletalMeshEditor의 탭 셋 가운데 이 단계 몫). 독 영역 하나에 Viewport(자리 글)와 세부 탭(정적
 // Details·스킨 Asset Details — Inspector 세부 공장, 메시 객체)을 등록하고 UE 기본 배치로 연다(정적:
 // 오른쪽 기둥 0.25 / 0.95, 스킨: 오른쪽 0.2, Viewport 탭 줄 숨김). Release는 세부 내용을 놓는다(그
-// 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유 스레드 전용이다.
+// 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 세부에는 Details 상태
+// MeshDetailsLayout을 인스턴스 배치로 건다(8.2절 — 메시 타입). 소유 스레드 전용이다.
 //
 // 수명: 독 영역·탭 내용은 창이 쥔다(탭 생성기가 내용 SharedPtr과 세부 내용의 lease를 쥔다 — 창이
 // 부서질 때까지 Inspector 코드를 보존한다). 이 객체는 host가 쥔 release가 쥐고 release 뒤 부서진다.
@@ -66,6 +68,11 @@ public:
         return docks_;
     }
 
+    // Details 상태다(Build 전·Release 뒤에는 null — 시험·self-test).
+    MeshDetailsLayout* DetailsLayout() const noexcept {
+        return layout_.Get();
+    }
+
     // 세부 탭 내용이다(Inspector 세부 — 시험·self-test).
     const SharedPtr<ui::Element>& Details() const noexcept {
         return details_.element;
@@ -86,6 +93,10 @@ private:
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
     AssetDetailsContent details_{};
+    // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
+    // 약하게 잡는다.
+    SharedPtr<MeshDetailsLayout> layout_;
+    InspectorInstanceLayout instanceLayouts_[1]{};
     SharedPtr<ui::Element> viewport_;
     SharedPtr<ui::DockManager> docks_;
     bool released_ = false;

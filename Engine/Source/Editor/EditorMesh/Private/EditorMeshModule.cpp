@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "EditorMeshLog.h"
+#include "MeshEditorCVars.h"
 #include "MeshEditorRegistration.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -22,6 +23,11 @@ namespace {
 class EditorMeshModule final : public ModuleImplementation {
 public:
     EditorMeshModule() noexcept : registration_(allocator_) {
+    }
+
+    // 메시 편집기 CVar(덧씌움 줄 — Docs/Design/MeshEditor 8.3절 5)를 올린다.
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return RegisterMeshEditorCVars(context);
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
