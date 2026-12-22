@@ -620,6 +620,22 @@ TEST(BakeMaterialEvaluator_FailuresNameTheValue) {
     }
 
     {
+        // 상수 프로그램 전용 연산도 멤버를 거치지 않으면 조용히 0을 내지 않고 Unsupported다.
+        EvalFixture f;
+        IrParameter parameter;
+        parameter.id = Guid{3, 4};
+        parameter.type = IrFloat(1);
+        const IrValueId outputs[] = {f.Unary(IrOp::Negate, f.Take(f.builder.Parameter(parameter)))};
+        REQUIRE(f.BuildModule(outputs));
+        const IrValueId source = f.module.Values()[f.outputs[0]].operands[0];
+        REQUIRE(f.module.Values()[source].op == IrOp::Parameter);
+        f.outputs[0] = source;
+        REQUIRE(f.Prepare().IsOk());
+        CHECK(f.Run(BakeMaterialLanes).Error() == ErrorCode::Unsupported);
+        CHECK(f.evaluator.FailedValue() == source);
+    }
+
+    {
         EvalFixture f;
         const IrValueId w = f.Input("WorldPosition", IrDouble(3), IrFrequency::Pixel);
         const IrValueId outputs[] = {f.Unary(IrOp::WorldPositionTile, w)};

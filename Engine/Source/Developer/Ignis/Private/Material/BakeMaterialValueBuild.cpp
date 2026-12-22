@@ -98,6 +98,11 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
                                                         BakeMaterialValues& out) noexcept {
     using namespace bake_material_value_build;
     out.parameters.Clear();
+    out.program.floatVectors = 0;
+    out.program.constants.Clear();
+    out.program.program.Clear();
+    out.program.parameters.Clear();
+    out.program.textures.Clear();
     out.constants.Clear();
     out.slotTextures.Clear();
     out.collections.Clear();

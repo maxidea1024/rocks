@@ -3,6 +3,8 @@
 #include "../Private/Material/BakeMaterialInputs.h"
 #include "BakeMaterialWarpInputs.h"
 
+#include <Base/Guid.h>
+
 // WARP 대조 하네스의 시험 공급이다(Docs/Design/Ignis 14.9.2절 IG4a2c "CPU 쪽"). pass 셰이더
 // (IgnisMaterialEvalPass.rsf)가 GPU에 주는 값과 같은 값을 준다:
 // - 픽셀 단계(batch.corner 없음): 칸 = 픽셀 번호. TexCoord(채널)는 버퍼 칸, 정점 색·world 위치는

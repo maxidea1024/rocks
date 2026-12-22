@@ -31,7 +31,7 @@ ROCKS_MATERIALCOOK_API Result<void> MakeMaterialArtifact(const MaterialTranslati
 // artifact의 상수 부분(floatVectors·constants·program·parameters·textures)만 만든다. 생성 원문이
 // 필요 없어 조명 굽기(Docs/Design/Ignis 14.9.3절 "상수 블록")가 직접 부르고, MakeMaterialArtifact도
 // 이 함수를 쓴다. 다섯 필드를 비우고 채우며 다른 필드는 건드리지 않는다. links의
-// parameters·textures· textureParameters·subsurfaceProfiles를 읽는다(규칙과 오류는
+// parameters·textures·textureParameters·subsurfaceProfiles를 읽는다(규칙과 오류는
 // MakeMaterialArtifact와 같다. 파라미터 수는 links.parameters의 길이다).
 //
 // 사용 예:
