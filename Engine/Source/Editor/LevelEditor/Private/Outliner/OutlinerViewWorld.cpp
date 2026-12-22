@@ -1,7 +1,6 @@
 #include "OutlinerView.h"
 
 #include "../LevelEditorLog.h"
-#include "../Placement/PlacementCatalog.h"
 #include "../Viewport/LevelViewportTracker.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -26,9 +25,6 @@ namespace {
 // LevelEditor.WorldProperties.Tab).
 constexpr ui::VectorImageKey OutlinerWorldSettingsIcon =
     ui::VectorImageKey::FromPath("Toolbar/WorldSettings");
-// 타입 등록부가 없거나 찾지 못한 Actor의 아이콘 이름이다(PlacementCatalog 표의 첫 이름).
-constexpr StringView OutlinerFallbackClassIcon = "Actor";
-
 } // namespace
 
 void OutlinerView::LevelName(String& out) const noexcept {
@@ -57,44 +53,7 @@ void OutlinerView::LevelName(String& out) const noexcept {
 }
 
 ui::VectorImageKey OutlinerView::ClassIcon(TypeId type) noexcept {
-    if (const StringView* known = classIcons_.Find(type)) {
-        return PlacementCatalog::ClassIconKey(*known);
-    }
-
-    // 찾지 못한 경우는 기억하지 않는다(다음 행이 다시 찾는다 — 잠시의 실패를 굳히지 않는다).
-    // Warning은 한 번이다(행마다 되풀이하지 않는다).
-    const auto fallback = [this](StringView reason, ErrorCode error) noexcept {
-        if (!classIconWarned_) {
-            classIconWarned_ = true;
-            Log::Warning(LogLevelEditor,
-                         "The Outliner could not find an actor class icon ({Reason}: {Error}); "
-                         "the Actor icon is shown",
-                         reason, ErrorCodeName(error));
-        }
-
-        return PlacementCatalog::ClassIconKey(OutlinerFallbackClassIcon);
-    };
-    TypeRegistry* types = session_.Types();
-    if (types == nullptr) {
-        return fallback("no type registry", ErrorCode::NotReady);
-    }
-
-    if (type == TypeId{}) {
-        return fallback("unknown actor type", ErrorCode::NotFound);
-    }
-
-    PlacementCatalog catalog(allocator_, *types);
-    auto found = catalog.ClassIconName(type);
-    if (!found) {
-        return fallback("class lookup", found.Error());
-    }
-
-    // 기억하지 못해도 이번 행은 그린다(다음 행이 다시 찾는다).
-    if (!classIcons_.Insert(type, found.Value())) {
-        Log::Warning(LogLevelEditor, "The Outliner could not remember a class icon");
-    }
-
-    return PlacementCatalog::ClassIconKey(found.Value());
+    return classIcons_.Find(session_.Types(), type);
 }
 
 bool OutlinerView::IsOnlyWorldSelected() const noexcept {

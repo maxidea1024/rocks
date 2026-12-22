@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::InspectorUserSettings::componentTreeRatio",
+      "id": "4dcfee750ff041a8a1706a8b926927b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::InspectorUserSettings::preserveScaleRatio",
       "id": "47f98e89a06a4102b1ab4ba00e2db588",
       "aliases": [],

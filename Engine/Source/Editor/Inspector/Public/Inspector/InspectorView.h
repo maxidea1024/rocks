@@ -42,11 +42,14 @@ struct InspectorInstanceLayout;
 // 격자 기본, 있으면 보기보다 오래 산다). layouts는 클래스 배치 등록부다(29장 ST6d 세부 2 — null이면
 // 배치 없음, 있으면 보기보다 오래 산다). preferences는 사용자 설정이다(29장 ST6d2c2 — null이면 배율
 // 잠금 버튼이 없고 비율 맞춤도 없다, 있으면 보기보다 오래 산다). lockable이면 격자 위에 이름
-// 줄(선택 이름·잠금 단추 — 29장 ST6d3a, UE bLockable)을 둔다. defaults는 다름·되돌리기 hook이다
-// (31장 STD132 — null이면 클래스 기본값·노드 기준, 있으면 보기보다 오래 산다). editGate는 행
-// 편집 상태 hook이다(31장 세부 14 c1 — null이면 필드 메타·편집 명령만, 있으면 보기보다 오래 산다).
-// valueColumnRatio는 값 열의 처음 비율이다(UE FDetailsViewArgs::ColumnWidth — World Settings 패널은
-// 0.5, 41.3절 2). 0 초과 1 미만이 아니거나 NaN이면 Initialize가 InvalidArgument다.
+// 줄(선택 이름·잠금 단추 — 29장 ST6d3a, UE bLockable)을 둔다. customNameArea면 이름 줄을 만들되
+// 배치하지 않는다 — 호출자가 NameArea()를 자기 자식으로 놓는다(47장 STD293, UE
+// bCustomNameAreaLocation. lockable이 아니면 Initialize가 InvalidArgument다). defaults는
+// 다름·되돌리기 hook이다 (31장 STD132 — null이면 클래스 기본값·노드 기준, 있으면 보기보다 오래
+// 산다). editGate는 행 편집 상태 hook이다(31장 세부 14 c1 — null이면 필드 메타·편집 명령만, 있으면
+// 보기보다 오래 산다). valueColumnRatio는 값 열의 처음 비율이다(UE FDetailsViewArgs::ColumnWidth —
+// World Settings 패널은 0.5, 41.3절 2). 0 초과 1 미만이 아니거나 NaN이면 Initialize가
+// InvalidArgument다.
 struct InspectorViewArgs {
     const InspectorValueEditors* editors = nullptr;
     StringView viewId = InspectorDefaultViewId;
@@ -54,6 +57,7 @@ struct InspectorViewArgs {
     const InspectorClassLayouts* layouts = nullptr;
     InspectorPreferences* preferences = nullptr;
     bool lockable = false;
+    bool customNameArea = false;
     InspectorDefaultsProvider* defaults = nullptr;
     InspectorEditGate* editGate = nullptr;
     float valueColumnRatio = ui::PropertyGridValueColumnRatio;
@@ -140,6 +144,8 @@ public:
     ui::TextLabel* Message() const noexcept;
     // 이름 줄이다(lockable이 아니면 null — 시험).
     InspectorNameArea* NameArea() const noexcept;
+    // customNameArea 보기의 이름 줄을 호출자가 자식으로 놓을 때 쓴다(없으면 null).
+    SharedPtr<ui::Element> SharedNameArea() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -165,6 +171,8 @@ private:
     void ApplyLock(bool locked) noexcept;
     // 이름 줄 선택 이름을 고친다(29장 ST6d3a — 실패는 Warning).
     void UpdateName() noexcept;
+    // 이름 줄을 이 보기가 놓는지다(보이는 때만).
+    bool PlacesNameArea() const noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -173,6 +181,7 @@ private:
     SharedPtr<ui::PropertyGrid> grid_;
     SharedPtr<ui::TextLabel> message_;
     SharedPtr<InspectorNameArea> nameArea_;
+    bool customNameArea_ = false;
     Delegate<void(bool)> lockChanged_;
     SharedPtr<ui::UiTimer> frameTimer_;
     EditDocument* watched_ = nullptr;

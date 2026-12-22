@@ -154,10 +154,16 @@ public:
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;
-    // 대상 하나의 이름 줄 Text다(29장 ST6d3a — Outliner 행과 같은 규칙: Actor면 label 값, 비었거나
-    // Actor가 아니면 형식 표시 이름 Text — Docs/Design/Localization 6.2절 LZ5a3b2). 대상이 하나가
-    // 아니면 WrongContext, 그 밖은 Actor 읽기·TypeDisplayName 오류, 할당 실패 OutOfMemory.
+    // 이름 줄이 보일 객체다(47장 47.1절 — UE ComponentsAndActorsUseNameArea): World 문서면 대상이
+    // 모두 속한 Actor, 아니면 하나뿐인 대상이다. 하나로 정해지지 않으면 null이다.
+    ObjectHandle NamedObject() const noexcept;
+    // NamedObject의 이름 Text다(29장 ST6d3a — Outliner 행과 같은 규칙: Actor면 label 값, 비었거나
+    // Actor가 아니면 형식 표시 이름 Text — Docs/Design/Localization 6.2절 LZ5a3b2). 그 객체가
+    // 없으면 WrongContext, 그 밖은 Actor 읽기·TypeDisplayName 오류, 할당 실패 OutOfMemory.
     Result<Text> TargetName() const noexcept;
+    // NamedObject의 타입과 그 등록부다(World 문서가 아니거나 읽지 못하면 등록부가 null — 아이콘이
+    // 없다).
+    TypeRegistry* NamedType(TypeId& type) const noexcept;
     Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
     Result<AssetId> SelectedAsset(uint64 key) const noexcept;
     Result<void> BrowseToAsset(uint64 key) const noexcept;

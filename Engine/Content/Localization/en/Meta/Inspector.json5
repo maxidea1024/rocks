@@ -19,6 +19,18 @@
     "b2d9fdc0-ed12-6356-db0b-54cc55e5e11d": {
       "source": "Inspector",
       "context": "rocks::editor::InspectorUserSettings DisplayName"
+    },
+    "dc7142d2-2679-7fdd-f63c-71a5324f3fff": {
+      "source": "The share of the Inspector height that the component tree takes.",
+      "context": "rocks::editor::InspectorUserSettings::componentTreeRatio Help"
+    },
+    "e7b7c922-bf67-313d-42a8-9a213631c79a": {
+      "source": "Layout",
+      "context": "Category Layout"
+    },
+    "f5ed6c93-fead-5c00-423a-23fc66369754": {
+      "source": "Component Tree Height",
+      "context": "rocks::editor::InspectorUserSettings::componentTreeRatio DisplayName"
     }
   }
 }

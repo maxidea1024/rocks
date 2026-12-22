@@ -4,6 +4,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <World/Actor.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -38,6 +39,40 @@ Result<bool> LevelFocusComponentsOf(World& world, ObjectHandle actor,
     return Result<bool>::Success(true);
 }
 
+// component가 프리미티브면 merged에 그 상자를 합치고 참이다(아니면 거짓).
+bool LevelFocusMergePrimitive(World& world, ObjectHandle component, Box<double>& merged) noexcept {
+    // 프리미티브가 아니면(SceneComponent 등) With가 실패한다 — 건너뛴다.
+    auto bounds = world.With<PrimitiveComponent>(
+        component, [](PrimitiveComponent& value) noexcept { return value.Bounds(); });
+    if (!bounds) {
+        return false;
+    }
+
+    const ComponentBounds& value = bounds.Value();
+    merged =
+        merged.Union(Box<double>(value.origin - value.boxExtent, value.origin + value.boxExtent));
+    return true;
+}
+
+// 고른 컴포넌트들의 상자다(자리가 있는 것이 없으면 비어 있다).
+Box<double> LevelFocusComponentsBox(World& world, Span<const ObjectHandle> components) noexcept {
+    Box<double> merged = Box<double>::Empty();
+    for (const ObjectHandle component : components) {
+        if (LevelFocusMergePrimitive(world, component, merged)) {
+            continue;
+        }
+
+        // SceneComponent가 아니면 자리가 없다(UE도 맞추지 않는다).
+        auto location = world.With<SceneComponent>(
+            component, [](SceneComponent& value) noexcept { return value.WorldLocation(); });
+        if (location) {
+            merged = merged.ExpandedToInclude(location.Value());
+        }
+    }
+
+    return merged;
+}
+
 } // namespace
 
 Vec3d LevelViewportPlacementLocation(const EditorViewportCamera& camera) noexcept {
@@ -52,18 +87,25 @@ Vec3d LevelViewportPlacementLocation(const EditorViewportCamera& camera) noexcep
 Result<Optional<Box<double>>> LevelSelectionFocusBox(World& world,
                                                      Span<const ObjectHandle> selection,
                                                      Allocator& allocator) noexcept {
+    // 파괴 대기는 빠진다(화면에서 사라질 것이라 맞추지 않는다 — Outliner 행과 같다).
+    LevelSelectionView selected(allocator);
+    if (auto read = selected.Read(world, selection); !read) {
+        return Result<Optional<Box<double>>>::Failure(read.Error());
+    }
+
+    if (!selected.Components().IsEmpty()) {
+        const Box<double> box = LevelFocusComponentsBox(world, selected.Components());
+        return Result<Optional<Box<double>>>::Success(box.IsValid() ? Optional<Box<double>>(box)
+                                                                    : Optional<Box<double>>());
+    }
+
     Box<double> merged = Box<double>::Empty();
     bool any = false;
     Array<ObjectHandle> components(allocator);
-    for (const ObjectHandle actor : selection) {
-        // 파괴 대기 Actor는 화면에서 사라질 것이라 맞추지 않는다(Outliner 행과 같다).
-        if (world.IsPendingDestroy(actor)) {
-            continue;
-        }
-
+    for (const ObjectHandle actor : selected.Actors()) {
         auto root =
             world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
-        // 이 World의 Actor가 아니거나(지워졌거나 다른 종류) 루트가 없으면 빠진다.
+        // 루트가 없으면 빠진다.
         if (!root || root.Value().IsNull()) {
             continue;
         }
@@ -84,17 +126,7 @@ Result<Optional<Box<double>>> LevelSelectionFocusBox(World& world,
                 continue;
             }
 
-            // 프리미티브가 아니면(SceneComponent 등) With가 실패한다 — 건너뛴다.
-            auto bounds = world.With<PrimitiveComponent>(
-                component, [](PrimitiveComponent& value) noexcept { return value.Bounds(); });
-            if (!bounds) {
-                continue;
-            }
-
-            const ComponentBounds& value = bounds.Value();
-            merged = merged.Union(
-                Box<double>(value.origin - value.boxExtent, value.origin + value.boxExtent));
-            primitive = true;
+            primitive = LevelFocusMergePrimitive(world, component, merged) || primitive;
         }
 
         if (!primitive) {
