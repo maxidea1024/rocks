@@ -114,6 +114,16 @@ public:
                (present ? 1u : 0u);
     }
 
+    // SwapChainPassValue로 적은 value의 load 동작과 encoding이다. 시험은 bit 자리를 직접 다루지
+    // 않는다.
+    static constexpr graphics::LoadAction SwapChainPassLoad(uint64 value) noexcept {
+        return static_cast<graphics::LoadAction>((value & 0xFF) >> 1);
+    }
+
+    static constexpr graphics::SwapChainEncoding SwapChainPassEncoding(uint64 value) noexcept {
+        return static_cast<graphics::SwapChainEncoding>(value >> 8);
+    }
+
     // Op::SetConstantBuffer·SetConstantData의 value다.
     static constexpr uint64 ConstantValue(graphics::ShaderStage stage, uint32 slot,
                                           uint32 word) noexcept {
